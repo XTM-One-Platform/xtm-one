@@ -17,15 +17,10 @@ from __future__ import annotations
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-
-from app.services.skill_source import (
-    GitHubSkillSource,
-    classify_github_failure,
-    contents_api_url,
-    diagnose_not_found,
-    parse_github_skill_url,
-    repo_api_url,
-)
+from app.services.skill_source import (GitHubSkillSource,
+                                       classify_github_failure,
+                                       contents_api_url, diagnose_not_found,
+                                       parse_github_skill_url, repo_api_url)
 
 # ---------------------------------------------------------------------------
 # URL parsing — recognised shapes
@@ -141,10 +136,7 @@ def test_parse_github_skill_url_ref_override_disambiguates_slashed_branch():
 
 def test_parse_github_skill_url_ref_override_matches_fully_qualified_form():
     """An override also matches through a ``refs/heads/`` prefix."""
-    url = (
-        "https://raw.githubusercontent.com/sopra/agent-skills"
-        "/refs/heads/release/2026-07/docs/SKILL.md"
-    )
+    url = "https://raw.githubusercontent.com/sopra/agent-skills/refs/heads/release/2026-07/docs/SKILL.md"
     source = parse_github_skill_url(url, ref_override="release/2026-07")
     assert source is not None
     assert source.ref == "release/2026-07"
@@ -166,9 +158,7 @@ def test_parse_github_skill_url_ignores_non_matching_override():
 
 
 def test_contents_api_url_uses_ref_from_url():
-    source = GitHubSkillSource(
-        owner="sopra", repo="agent-skills", path="skills/SKILL.md", ref="main"
-    )
+    source = GitHubSkillSource(owner="sopra", repo="agent-skills", path="skills/SKILL.md", ref="main")
     assert contents_api_url(source) == (
         "https://api.github.com/repos/sopra/agent-skills/contents/skills/SKILL.md?ref=main"
     )
@@ -176,9 +166,7 @@ def test_contents_api_url_uses_ref_from_url():
 
 def test_contents_api_url_explicit_ref_wins():
     """``AgentSkill.source_ref`` overrides whatever the URL carried."""
-    source = GitHubSkillSource(
-        owner="sopra", repo="agent-skills", path="SKILL.md", ref="main"
-    )
+    source = GitHubSkillSource(owner="sopra", repo="agent-skills", path="SKILL.md", ref="main")
     assert contents_api_url(source, ref="develop").endswith("?ref=develop")
 
 
@@ -196,9 +184,7 @@ def test_contents_api_url_omits_ref_for_default_branch_tracking():
 
 
 def test_contents_api_url_encodes_path_but_keeps_separators():
-    source = GitHubSkillSource(
-        owner="sopra", repo="agent-skills", path="my skills/a?b/SKILL.md", ref="main"
-    )
+    source = GitHubSkillSource(owner="sopra", repo="agent-skills", path="my skills/a?b/SKILL.md", ref="main")
     url = contents_api_url(source)
     assert "/contents/my%20skills/a%3Fb/SKILL.md?ref=main" in url
 

@@ -31,7 +31,6 @@ from __future__ import annotations
 
 import jsonschema
 import pytest
-
 from app.agents.builtin_agents import BUILTIN_AGENTS
 from app.agents.output_schema import cti_stix_transformer_schema
 from app.agents.seed import _resolve_seed_schema
@@ -167,20 +166,14 @@ def harvester_schema() -> dict:
 @pytest.fixture(scope="module")
 def transformer_schema() -> dict:
     schema = _agent(_TRANSFORMER_SLUG)["output_schema"]
-    assert isinstance(schema, dict), (
-        f"{_TRANSFORMER_SLUG} must carry an inline resolved output schema"
-    )
+    assert isinstance(schema, dict), f"{_TRANSFORMER_SLUG} must carry an inline resolved output schema"
     return schema
 
 
 @pytest.fixture(scope="module", params=[_HARVESTER_SLUG, _TRANSFORMER_SLUG])
 def bundle_schema(request, harvester_schema, transformer_schema) -> dict:
     """Both agents' schemas — every acceptance test runs against each."""
-    return (
-        harvester_schema
-        if request.param == _HARVESTER_SLUG
-        else transformer_schema
-    )
+    return harvester_schema if request.param == _HARVESTER_SLUG else transformer_schema
 
 
 def _bundle(*objects: dict) -> dict:
@@ -201,16 +194,12 @@ def _errors(schema: dict, bundle: dict) -> list:
 class TestSharedSourceOfTruth:
     """The transformer must stay a thin derivation of the harvester schema."""
 
-    def test_transformer_differs_only_in_min_items(
-        self, harvester_schema, transformer_schema
-    ):
+    def test_transformer_differs_only_in_min_items(self, harvester_schema, transformer_schema):
         assert harvester_schema["properties"]["objects"]["minItems"] == 1
         assert transformer_schema["properties"]["objects"]["minItems"] == 0
 
         relaxed = cti_stix_transformer_schema()
-        relaxed["properties"]["objects"]["minItems"] = harvester_schema[
-            "properties"
-        ]["objects"]["minItems"]
+        relaxed["properties"]["objects"]["minItems"] = harvester_schema["properties"]["objects"]["minItems"]
         assert relaxed == harvester_schema, (
             "cti_stix_transformer_schema() must derive from the harvester "
             "schema with only objects.minItems relaxed, so a fix to the "
@@ -224,9 +213,7 @@ class TestSharedSourceOfTruth:
         every custom SDO unrepresentable.
         """
         branches = bundle_schema["properties"]["objects"]["items"]["anyOf"]
-        custom_branch = next(
-            branch for branch in branches if "allOf" in branch
-        )
+        custom_branch = next(branch for branch in branches if "allOf" in branch)
         gate = custom_branch["allOf"][0]
         assert "oneOf" not in gate, (
             "the custom-object branch must not gate on 'oneOf': 'core' and "
@@ -247,36 +234,28 @@ class TestSharedSourceOfTruth:
 
 
 class TestCustomObjectsValidate:
-    @pytest.mark.parametrize(
-        "obj", _CUSTOM_SDOS, ids=lambda obj: str(obj["type"])
-    )
+    @pytest.mark.parametrize("obj", _CUSTOM_SDOS, ids=lambda obj: str(obj["type"]))
     def test_custom_sdo_is_accepted(self, bundle_schema, obj):
         errors = _errors(bundle_schema, _bundle(obj))
         assert not errors, (
             f"a well-formed custom SDO of type {obj['type']!r} must validate; "
-            "rejected with: "
-            + "; ".join(err.message[:200] for err in errors)
+            "rejected with: " + "; ".join(err.message[:200] for err in errors)
         )
 
     def test_media_content_still_validates(self, bundle_schema):
         """The one custom object that passed before must keep passing."""
         assert not _errors(bundle_schema, _bundle(_MEDIA_CONTENT))
 
-    def test_custom_and_standard_objects_mix_in_one_bundle(
-        self, bundle_schema
-    ):
+    def test_custom_and_standard_objects_mix_in_one_bundle(self, bundle_schema):
         bundle = _bundle(*_CUSTOM_SDOS, _MEDIA_CONTENT, *_STANDARD_OBJECTS)
         errors = _errors(bundle_schema, bundle)
-        assert not errors, (
-            "a realistic mixed bundle must validate; rejected at: "
-            + "; ".join(str(list(err.absolute_path)) for err in errors)
+        assert not errors, "a realistic mixed bundle must validate; rejected at: " + "; ".join(
+            str(list(err.absolute_path)) for err in errors
         )
 
 
 class TestStandardObjectsKeepTheirConstraints:
-    @pytest.mark.parametrize(
-        "obj", _STANDARD_OBJECTS, ids=lambda obj: str(obj["type"])
-    )
+    @pytest.mark.parametrize("obj", _STANDARD_OBJECTS, ids=lambda obj: str(obj["type"]))
     def test_standard_object_is_accepted(self, bundle_schema, obj):
         assert not _errors(bundle_schema, _bundle(obj))
 

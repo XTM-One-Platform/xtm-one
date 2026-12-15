@@ -16,12 +16,13 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.config import settings
-from app.services import ctem_case_loop, ctem_code_findings, ctem_scanner_findings, ctem_signals
+from app.services import (ctem_case_loop, ctem_code_findings,
+                          ctem_scanner_findings)
 from app.services import ctem_signal_sources as sources
+from app.services import ctem_signals
 from app.services import exposure_findings as ef
+from sqlalchemy.ext.asyncio import AsyncSession
 
 ORG = uuid.uuid4()
 ASSET = "asset-1"

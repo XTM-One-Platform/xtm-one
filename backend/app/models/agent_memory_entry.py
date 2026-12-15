@@ -14,12 +14,11 @@ This complements (not replaces) the Redis layer:
 import uuid
 from datetime import UTC, datetime
 
+from app.core.database import Base
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Text, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
 
 
 class AgentMemoryEntry(Base):

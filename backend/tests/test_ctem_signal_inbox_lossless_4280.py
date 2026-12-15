@@ -18,9 +18,8 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from sqlalchemy.dialects import postgresql
-
 from app.services import ctem_signal_inbox as inbox
+from sqlalchemy.dialects import postgresql
 
 
 def _sql(statement: Any) -> str:
@@ -195,7 +194,8 @@ async def test_the_drain_pass_refreshes_the_dead_letter_gauge_without_an_admin_r
 
 
 async def test_the_signal_inbox_pass_calls_the_dead_letter_refresh(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_background_passes, ctem_pass_runs, ctem_signal_inbox_metrics
+    from app.services import (ctem_background_passes, ctem_pass_runs,
+                              ctem_signal_inbox_metrics)
 
     seen: list[int] = []
 

@@ -17,14 +17,9 @@ assignment runs and plain REST rely on.
 from __future__ import annotations
 
 from app.tools.approval import evaluate_gate, fingerprint
-from app.tools.base import (
-    CallableToolExecutor,
-    CompositeToolExecutor,
-    HumanInputRequestedError,
-    ScopedToolExecutor,
-    ToolCall,
-    ToolDefinition,
-)
+from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                            HumanInputRequestedError, ScopedToolExecutor,
+                            ToolCall, ToolDefinition)
 
 SCHEMA = {"type": "object", "properties": {"target": {"type": "string"}}}
 
@@ -40,11 +35,7 @@ def _build(*names: str, whitelist: frozenset[str] = frozenset()):
             return f"{_name} ran"
 
         callable_exec.register(name, _handler)
-        definitions.append(
-            ToolDefinition(
-                name=name, description=f"does {name}", input_schema=SCHEMA, source="test"
-            )
-        )
+        definitions.append(ToolDefinition(name=name, description=f"does {name}", input_schema=SCHEMA, source="test"))
 
     composite = CompositeToolExecutor()
     composite.add_tools(definitions, callable_exec)
@@ -58,9 +49,7 @@ def _build(*names: str, whitelist: frozenset[str] = frozenset()):
             current_fingerprint=fingerprint(SCHEMA),
         )
         if decision.action == "pause":
-            raise HumanInputRequestedError(
-                question=f"Approve {call.name}?", tool_call_id=call.id, conversation=[]
-            )
+            raise HumanInputRequestedError(question=f"Approve {call.name}?", tool_call_id=call.id, conversation=[])
 
     composite.set_approval_gate(gate)
     return composite, executed, definitions
@@ -120,9 +109,7 @@ async def test_bypass_is_additive():
     composite.bypass_approval_for({"c1"})
     composite.bypass_approval_for({"c2"})
 
-    assert composite.screen_for_approval(
-        [_call("c1", "a_tool"), _call("c2", "b_tool")]
-    ) == []
+    assert composite.screen_for_approval([_call("c1", "a_tool"), _call("c2", "b_tool")]) == []
 
 
 async def test_scoped_executor_delegates_the_bypass():
@@ -147,8 +134,7 @@ def test_loop_accepts_an_approval_channel():
     params = inspect.signature(run_agent_loop).parameters
     assert "request_approval" in params
     assert params["request_approval"].default is None, (
-        "the channel must be opt-in — assignment runs and REST rely on the "
-        "loop unwinding instead"
+        "the channel must be opt-in — assignment runs and REST rely on the loop unwinding instead"
     )
 
 
@@ -163,12 +149,9 @@ def test_loop_waits_when_a_channel_is_supplied():
     # Raced against the turn's cancel: a stop must end the wait, or an answer
     # given afterwards would run a tool for a stopped turn.
     assert "request_approval(_proposals), cancel_event" in source
-    assert "bypass_approval_for" in source, (
-        "approved calls would re-gate and the turn would ask forever"
-    )
+    assert "bypass_approval_for" in source, "approved calls would re-gate and the turn would ask forever"
     assert "_apply_approval_decisions" in source, (
-        "decisions must produce tool results, or the turn resumes with "
-        "unanswered tool calls"
+        "decisions must produce tool results, or the turn resumes with unanswered tool calls"
     )
 
 
@@ -196,8 +179,7 @@ def test_run_agent_chat_forwards_the_approval_channel():
     assert "request_approval" in inspect.signature(run_agent_chat).parameters
     source = inspect.getsource(run_agent_chat)
     assert "request_approval=request_approval" in source, (
-        "the channel is accepted but not passed on, so the loop would still "
-        "unwind instead of waiting"
+        "the channel is accepted but not passed on, so the loop would still unwind instead of waiting"
     )
 
 
@@ -214,8 +196,7 @@ def test_platform_streaming_chat_supplies_a_channel():
 
     assert "_request_approval if body.supports_tool_approval" in source
     assert '"type": "approval_required"' in source, (
-        "the client is never told a decision is needed, so the turn waits on "
-        "an approval nobody can see"
+        "the client is never told a decision is needed, so the turn waits on an approval nobody can see"
     )
     assert "await_approval_decision" in source
 
@@ -265,8 +246,7 @@ def test_web_chat_supplies_a_channel_and_handles_the_reply():
     assert "_turn_request_approval" in source
     assert '"type": "approval_required"' in source
     assert "apply_approval_decisions(" in inspect.getsource(chat_web_stream.approve_web_chat_tools), (
-        "the client's decision is read by nobody, so the turn waits on "
-        "an answer that already arrived"
+        "the client's decision is read by nobody, so the turn waits on an answer that already arrived"
     )
 
 
@@ -315,8 +295,7 @@ def test_run_general_chat_forwards_the_approval_channel():
     assert "request_approval" in inspect.signature(run_general_chat).parameters
     source = inspect.getsource(run_general_chat)
     assert "request_approval=request_approval" in source, (
-        "the channel is accepted but not passed on, so the turn would still "
-        "unwind instead of waiting"
+        "the channel is accepted but not passed on, so the turn would still unwind instead of waiting"
     )
 
 
@@ -326,17 +305,15 @@ def test_the_general_assistant_is_offered_the_channel_over_the_web_chat():
     call = _general_chat_call_in_the_runner()
 
     assert "request_approval=" in call, (
-        "the General Assistant branch never hands over the channel, so every "
-        "gated call there still ends the turn"
+        "the General Assistant branch never hands over the channel, so every gated call there still ends the turn"
     )
     assert '_turn_supports_approval["value"]' in call, (
-        "same opt-in as the agent branch: a stale bundle would be prompted and "
-        "never answer"
+        "same opt-in as the agent branch: a stale bundle would be prompted and never answer"
     )
 
 
 def test_a_standing_approval_from_the_general_assistant_is_recorded():
-    """"Yes, always" promises the reviewer this also covers their scheduled
+    """ "Yes, always" promises the reviewer this also covers their scheduled
     runs. Without ``on_approve_always`` the loop has nowhere to report the
     verdict, so nothing is persisted and the tool asks again next turn — the
     disclosure they were shown becomes false.
@@ -348,15 +325,11 @@ def test_a_standing_approval_from_the_general_assistant_is_recorded():
     source = inspect.getsource(run_general_chat)
     assert "on_approve_always=" in source
     assert "grant_chat_standing_approval(" in source, (
-        "the callback has to write the same preference a run would create, or "
-        "the standing approval only lasts the turn"
+        "the callback has to write the same preference a run would create, or the standing approval only lasts the turn"
     )
-    assert "turn_impersonated_by=" in source, (
-        "an impersonated admin's consent must name both identities (FR-017b)"
-    )
+    assert "turn_impersonated_by=" in source, "an impersonated admin's consent must name both identities (FR-017b)"
     assert "approval_outcomes=" in source, (
-        "a human verdict is the call's gate outcome (FR-020) and only the loop "
-        "sees it"
+        "a human verdict is the call's gate outcome (FR-020) and only the loop sees it"
     )
 
 
@@ -370,9 +343,7 @@ def test_the_general_assistant_moves_its_own_deadline_for_a_pause():
     from app.services import general_chat
 
     source = inspect.getsource(general_chat.run_general_chat)
-    assert "asyncio.timeout(chat_loop_timeout)" in source, (
-        "wait_for cannot be extended once started"
-    )
+    assert "asyncio.timeout(chat_loop_timeout)" in source, "wait_for cannot be extended once started"
     assert "reschedule(" in source and "on_approval_wait=" in source
 
 
@@ -572,9 +543,7 @@ def test_the_loop_can_report_how_long_a_reviewer_took():
 
     params = inspect.signature(run_agent_loop).parameters
     assert "on_approval_wait" in params
-    assert params["on_approval_wait"].default is None, (
-        "a loop without a channel must not require one"
-    )
+    assert params["on_approval_wait"].default is None, "a loop without a channel must not require one"
 
     source = inspect.getsource(run_agent_loop)
     assert "wall_clock_deadline += _paused_for" in source, (
@@ -597,9 +566,7 @@ def test_chat_moves_its_own_deadline_for_a_pause():
     from app.services import agent_chat
 
     source = inspect.getsource(agent_chat)
-    assert "asyncio.timeout(chat_loop_timeout)" in source, (
-        "wait_for cannot be extended once started"
-    )
+    assert "asyncio.timeout(chat_loop_timeout)" in source, "wait_for cannot be extended once started"
     assert "reschedule(" in source and "on_approval_wait" in source
 
 
@@ -625,8 +592,7 @@ def test_the_web_chat_scopes_the_decision_to_the_conversation_owner():
     apply = inspect.getsource(platform.apply_approval_decisions)
 
     assert "Conversation.user_id == user.id" in owner, (
-        "the decision must scope the conversation to the caller before "
-        "pushing anything to the waiting turn"
+        "the decision must scope the conversation to the caller before pushing anything to the waiting turn"
     )
     assert 'reason="not_the_paused_user"' in owner
     # And the row is written only when the conversation exists. Otherwise an
@@ -713,9 +679,7 @@ async def test_a_cancel_ends_an_approval_wait_and_runs_nothing():
 
     executor = _GatedExecutor()
     tools = [
-        ToolDefinition(
-            name=name, description="test", input_schema={"type": "object", "properties": {}}
-        )
+        ToolDefinition(name=name, description="test", input_schema={"type": "object", "properties": {}})
         for name in ("send_mail", "read_inbox")
     ]
 
@@ -768,9 +732,7 @@ async def test_an_answer_landing_with_the_cancel_runs_nothing():
 
     executor = _GatedExecutor()
     tools = [
-        ToolDefinition(
-            name=name, description="test", input_schema={"type": "object", "properties": {}}
-        )
+        ToolDefinition(name=name, description="test", input_schema={"type": "object", "properties": {}})
         for name in ("send_mail", "read_inbox")
     ]
 
@@ -813,9 +775,7 @@ def test_every_resume_hands_the_turn_cancel_to_the_calls_it_runs():
             if name not in helpers:
                 continue
             passes = any(
-                kw.arg == "cancel_event"
-                and isinstance(kw.value, ast.Name)
-                and kw.value.id == "cancel_event"
+                kw.arg == "cancel_event" and isinstance(kw.value, ast.Name) and kw.value.id == "cancel_event"
                 for kw in node.keywords
             )
             calls.append((path, node.lineno, passes))

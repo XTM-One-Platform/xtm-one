@@ -16,16 +16,9 @@ import json
 from typing import Any
 
 import pytest
-
-from app.llm.base import (
-    BaseLLMProvider,
-    ChatMessage,
-    ChatResponse,
-    ContextOverflowError,
-    overflow_api_message,
-    overflow_error_type,
-    overflow_friendly_message,
-)
+from app.llm.base import (BaseLLMProvider, ChatMessage, ChatResponse,
+                          ContextOverflowError, overflow_api_message,
+                          overflow_error_type, overflow_friendly_message)
 from app.tools.base import ToolDefinition
 
 # ---------------------------------------------------------------------------
@@ -78,10 +71,7 @@ class _MinimalProvider(BaseLLMProvider):
         **kwargs: Any,
     ) -> ChatResponse:
         # Build a minimal OAI-format representation so the measurement works
-        oai_msgs = [
-            {"role": m.role, "content": m.content or ""}
-            for m in messages
-        ]
+        oai_msgs = [{"role": m.role, "content": m.content or ""} for m in messages]
         tc, ic, nb = self._measure_oai_payload(oai_msgs)
         self._check_resolved_overflow(
             text_chars=tc,
@@ -162,8 +152,10 @@ class TestContextOverflowError:
 class TestOverflowMessages:
     def test_friendly_message_context_overflow(self) -> None:
         exc = ContextOverflowError(
-            estimated_tokens=200_000, context_window=128_000,
-            tool_tokens=10_000, message_tokens=80_000,
+            estimated_tokens=200_000,
+            context_window=128_000,
+            tool_tokens=10_000,
+            message_tokens=80_000,
         )
         msg = overflow_friendly_message(exc)
         assert "conversation" in msg.lower() or "context" in msg.lower()
@@ -171,39 +163,49 @@ class TestOverflowMessages:
 
     def test_friendly_message_tool_overflow(self) -> None:
         exc = ContextOverflowError(
-            estimated_tokens=200_000, context_window=128_000,
-            tool_tokens=80_000, message_tokens=20_000,
+            estimated_tokens=200_000,
+            context_window=128_000,
+            tool_tokens=80_000,
+            message_tokens=20_000,
         )
         msg = overflow_friendly_message(exc)
         assert "tool" in msg.lower()
 
     def test_api_message_context_overflow(self) -> None:
         exc = ContextOverflowError(
-            estimated_tokens=200_000, context_window=128_000,
-            tool_tokens=10_000, message_tokens=80_000,
+            estimated_tokens=200_000,
+            context_window=128_000,
+            tool_tokens=10_000,
+            message_tokens=80_000,
         )
         msg = overflow_api_message(exc)
         assert "context" in msg.lower() or "conversation" in msg.lower()
 
     def test_api_message_tool_overflow(self) -> None:
         exc = ContextOverflowError(
-            estimated_tokens=200_000, context_window=128_000,
-            tool_tokens=80_000, message_tokens=20_000,
+            estimated_tokens=200_000,
+            context_window=128_000,
+            tool_tokens=80_000,
+            message_tokens=20_000,
         )
         msg = overflow_api_message(exc)
         assert "tool" in msg.lower()
 
     def test_error_type_context(self) -> None:
         exc = ContextOverflowError(
-            estimated_tokens=200_000, context_window=128_000,
-            tool_tokens=10_000, message_tokens=80_000,
+            estimated_tokens=200_000,
+            context_window=128_000,
+            tool_tokens=10_000,
+            message_tokens=80_000,
         )
         assert overflow_error_type(exc) == "context_overflow"
 
     def test_error_type_tool(self) -> None:
         exc = ContextOverflowError(
-            estimated_tokens=200_000, context_window=128_000,
-            tool_tokens=80_000, message_tokens=20_000,
+            estimated_tokens=200_000,
+            context_window=128_000,
+            tool_tokens=80_000,
+            message_tokens=20_000,
         )
         assert overflow_error_type(exc) == "tool_overflow"
 
@@ -439,10 +441,7 @@ class TestMeasureOaiPayload:
             }
         ]
         tc, _, _ = BaseLLMProvider._measure_oai_payload(msgs)
-        expected = (
-            len("tool_a") + len('{"x": 1}')
-            + len("tool_b") + len('{"y": 2}')
-        )
+        expected = len("tool_a") + len('{"x": 1}') + len("tool_b") + len('{"y": 2}')
         assert tc == expected
 
     def test_assistant_message_with_content_and_tool_calls(self) -> None:
@@ -620,9 +619,7 @@ class TestMeasureAnthropicPayload:
     """Tests for AnthropicProvider._measure_anthropic_payload."""
 
     @staticmethod
-    def _measure(
-        system_msg: str | None, conversation: list[dict]
-    ) -> tuple[int, int, int]:
+    def _measure(system_msg: str | None, conversation: list[dict]) -> tuple[int, int, int]:
         from app.llm.anthropic_provider import AnthropicProvider
 
         return AnthropicProvider._measure_anthropic_payload(system_msg, conversation)
@@ -776,13 +773,7 @@ class TestMeasureAnthropicPayload:
             },
         ]
         tc, ic, nb = self._measure("sys", msgs)
-        expected_text = (
-            len("sys")
-            + len("Hello")
-            + len("Look:")
-            + len(json.dumps(tool_input))
-            + len("ok")
-        )
+        expected_text = len("sys") + len("Hello") + len("Look:") + len(json.dumps(tool_input)) + len("ok")
         assert tc == expected_text
         assert ic == 1
         assert nb == 150
@@ -797,9 +788,7 @@ class TestMeasureBedrockPayload:
     """Tests for BedrockProvider._measure_bedrock_payload."""
 
     @staticmethod
-    def _measure(
-        system_parts: list[dict], converse_messages: list[dict]
-    ) -> tuple[int, int, int]:
+    def _measure(system_parts: list[dict], converse_messages: list[dict]) -> tuple[int, int, int]:
         from app.llm.bedrock_provider import BedrockProvider
 
         return BedrockProvider._measure_bedrock_payload(system_parts, converse_messages)
@@ -873,9 +862,7 @@ class TestMeasureBedrockPayload:
         msgs = [
             {
                 "role": "assistant",
-                "content": [
-                    {"toolUse": {"toolUseId": "t1", "name": "fn", "input": tool_input}}
-                ],
+                "content": [{"toolUse": {"toolUseId": "t1", "name": "fn", "input": tool_input}}],
             }
         ]
         tc, _, _ = self._measure([], msgs)
@@ -935,9 +922,7 @@ class TestMeasureBedrockPayload:
             },
         ]
         tc, ic, nb = self._measure([{"text": "sys"}], msgs)
-        expected_text = (
-            len("sys") + len("See this:") + len(json.dumps(tool_input)) + len("done")
-        )
+        expected_text = len("sys") + len("See this:") + len(json.dumps(tool_input)) + len("done")
         assert tc == expected_text
         assert ic == 1
         assert nb == 400
@@ -1008,9 +993,7 @@ class TestMeasureGeminiPayload:
         assert nb == 0
 
     def test_inline_image(self) -> None:
-        contents = [
-            self._content("user", [self._part_inline_image(b"\x89PNG", "image/png")])
-        ]
+        contents = [self._content("user", [self._part_inline_image(b"\x89PNG", "image/png")])]
         tc, ic, nb = self._measure(None, contents)
         assert ic == 1
         assert tc == 0
@@ -1018,20 +1001,14 @@ class TestMeasureGeminiPayload:
 
     def test_inline_non_image_file(self) -> None:
         pdf_data = b"\x25PDF" * 100  # 400 bytes
-        contents = [
-            self._content(
-                "user", [self._part_inline_file(pdf_data, "application/pdf")]
-            )
-        ]
+        contents = [self._content("user", [self._part_inline_file(pdf_data, "application/pdf")])]
         tc, ic, nb = self._measure(None, contents)
         assert nb == 400
         assert ic == 0
         assert tc == 0
 
     def test_file_data_counts_as_image(self) -> None:
-        contents = [
-            self._content("user", [self._part_file_data("gs://b/img.png")])
-        ]
+        contents = [self._content("user", [self._part_file_data("gs://b/img.png")])]
         tc, ic, nb = self._measure(None, contents)
         assert ic == 1
         assert tc == 0

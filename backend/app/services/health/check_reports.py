@@ -270,7 +270,8 @@ async def apply_verdicts(
 
     Nothing is committed: the caller writes the report in the same transaction.
     """
-    from app.models.health_check import STATUS_DISMISSED, STATUS_OPEN, STATUS_RESOLVED, HealthCheckFinding
+    from app.models.health_check import (STATUS_DISMISSED, STATUS_OPEN,
+                                         STATUS_RESOLVED, HealthCheckFinding)
     from app.services.health.engine import dismissal_live, finding_key
 
     subject = {"registration_id": str(registration_id)}
@@ -335,9 +336,8 @@ async def weekly_module_summary(db: AsyncSession, *, since: datetime, until: dat
     reports, ``registrations`` the registrations they cover; ``most_failed`` ranks the
     checks by the rounds that failed them (warn counted apart), ties by check id.
     """
-    from sqlalchemy import select
-
     from app.models.health_module_analyst import HealthModuleCheckReport
+    from sqlalchemy import select
 
     rows = (
         await db.execute(

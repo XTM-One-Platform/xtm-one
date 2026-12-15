@@ -9,16 +9,10 @@ for "read on" is where the delivered part ends, on any model.
 from __future__ import annotations
 
 import pytest
-
 from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse
 from app.tools import agent_loop as al
-from app.tools.base import (
-    CallableToolExecutor,
-    ToolCall,
-    ToolDefinition,
-    limiting_tool_results,
-    tool_result_char_cap,
-)
+from app.tools.base import (CallableToolExecutor, ToolCall, ToolDefinition,
+                            limiting_tool_results, tool_result_char_cap)
 
 
 class _ScriptedLLM(BaseLLMProvider):

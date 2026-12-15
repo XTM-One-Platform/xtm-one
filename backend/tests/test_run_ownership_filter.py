@@ -14,12 +14,11 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
-
 from app.api.v1 import assignments as assignments_api
 from app.api.v1.assignments import _filtered_runs_query
 from app.api.v1.flow_runs import list_all_flow_runs
 from app.api.v1.schemas.assignment import BulkDeleteRunsRequest
+from fastapi import HTTPException
 
 BAD_VALUES = ["min", "everyone", "company_managed", "own"]
 

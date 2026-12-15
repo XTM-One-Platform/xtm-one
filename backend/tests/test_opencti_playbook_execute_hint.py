@@ -13,9 +13,8 @@ No network: ``_graphql`` is stubbed.
 import json
 from typing import Any
 
-import pytest
-
 import app.integrations.providers.opencti.playbooks as playbooks_mod
+import pytest
 from app.services.content_safety import untrusted_block_spans
 from app.tools.base import CallableToolExecutor, ToolCall
 

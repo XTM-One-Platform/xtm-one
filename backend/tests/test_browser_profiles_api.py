@@ -16,11 +16,10 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from fastapi import HTTPException
-
 from app.models.agent import Agent
 from app.models.agent_copy import build_agent_copy_kwargs
 from app.models.browser_profile import BrowserProfile
+from fastapi import HTTPException
 
 A, B = str(uuid.uuid4()), str(uuid.uuid4())
 
@@ -78,7 +77,10 @@ async def test_an_agent_write_binding_nothing_checks_nothing(monkeypatch):
 
     calls: list = []
     monkeypatch.setattr("app.api.v1.binding_access.refused_additions", _refusing(calls, []))
-    assert await agents._checked_browser_profile_ids(None, SimpleNamespace(), [], baseline=[A], company_managed=False) is None
+    assert (
+        await agents._checked_browser_profile_ids(None, SimpleNamespace(), [], baseline=[A], company_managed=False)
+        is None
+    )
     assert calls == []
 
 
@@ -112,8 +114,10 @@ def test_a_copy_keeps_the_agent_bindings_and_their_read_only_marks():
 
 
 def test_the_keepalive_runs_from_an_adapter_of_its_own():
-    from app.services.orchestration_adapters import list_adapters, register_builtin_adapters
-    from app.services.orchestration_adapters.browser_profiles import ADAPTER_NAME
+    from app.services.orchestration_adapters import (list_adapters,
+                                                     register_builtin_adapters)
+    from app.services.orchestration_adapters.browser_profiles import \
+        ADAPTER_NAME
 
     register_builtin_adapters()
     assert ADAPTER_NAME in list_adapters()
@@ -121,7 +125,8 @@ def test_the_keepalive_runs_from_an_adapter_of_its_own():
 
 async def test_the_keepalive_sweep_starts_at_most_once_per_interval(monkeypatch):
     from app.services.browser_profiles import keepalive
-    from app.services.orchestration_adapters.browser_profiles import BrowserProfileSessionsAdapter
+    from app.services.orchestration_adapters.browser_profiles import \
+        BrowserProfileSessionsAdapter
 
     runs: list = []
 
@@ -139,8 +144,10 @@ async def test_the_keepalive_sweep_starts_at_most_once_per_interval(monkeypatch)
 
 async def test_the_first_keepalive_sweep_runs_on_a_host_booted_minutes_ago(monkeypatch):
     from app.services.browser_profiles import keepalive
-    from app.services.orchestration_adapters import browser_profiles as adapter_module
-    from app.services.orchestration_adapters.browser_profiles import BrowserProfileSessionsAdapter
+    from app.services.orchestration_adapters import \
+        browser_profiles as adapter_module
+    from app.services.orchestration_adapters.browser_profiles import \
+        BrowserProfileSessionsAdapter
 
     runs: list = []
 

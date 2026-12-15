@@ -20,9 +20,6 @@ import pathlib
 import uuid
 
 import pytest
-from fastapi import HTTPException
-from sqlalchemy import text
-
 from app.api.v1 import custom_tool_versions as versions_api
 from app.api.v1 import custom_tools as tools_api
 from app.api.v1.schemas.custom_tool import CustomToolCreate, CustomToolUpdate
@@ -30,6 +27,8 @@ from app.api.v1.schemas.versioning import RollbackRequest
 from app.core.config import settings
 from app.models.custom_tool import CustomTool
 from app.models.user import User
+from fastapi import HTTPException
+from sqlalchemy import text
 from tests.test_a2a_hooks_postgres import _temp_database
 
 pytestmark = pytest.mark.integration
@@ -126,7 +125,9 @@ async def test_a_shared_tool_by_tier_and_its_history():
                 (2, "two", "Editor", True),
                 (1, "Initial version", "Owner", False),
             ]
-            diff = await versions_api.diff_custom_tool_versions(tool_id, from_version=1, to_version=2, user=reader, db=db)
+            diff = await versions_api.diff_custom_tool_versions(
+                tool_id, from_version=1, to_version=2, user=reader, db=db
+            )
             assert (diff.added, diff.removed) == (1, 1)
 
         async with sm() as db:

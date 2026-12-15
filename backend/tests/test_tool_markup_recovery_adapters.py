@@ -13,21 +13,13 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-from anthropic.types import (
-    Message,
-    MessageDeltaUsage,
-    RawContentBlockDeltaEvent,
-    RawContentBlockStartEvent,
-    RawContentBlockStopEvent,
-    RawMessageDeltaEvent,
-    RawMessageStartEvent,
-    RawMessageStopEvent,
-    TextBlock,
-    TextDelta,
-    Usage,
-)
+from anthropic.types import (Message, MessageDeltaUsage,
+                             RawContentBlockDeltaEvent,
+                             RawContentBlockStartEvent,
+                             RawContentBlockStopEvent, RawMessageDeltaEvent,
+                             RawMessageStartEvent, RawMessageStopEvent,
+                             TextBlock, TextDelta, Usage)
 from anthropic.types.raw_message_delta_event import Delta
-
 from app.llm.anthropic_provider import AnthropicProvider
 from app.llm.base import ChatMessage
 from app.llm.bedrock_provider import BedrockProvider
@@ -142,9 +134,7 @@ def _anthropic_stream_events(*chunks: str) -> list:
                 usage=Usage(input_tokens=1, output_tokens=1),
             ),
         ),
-        RawContentBlockStartEvent(
-            type="content_block_start", index=0, content_block=TextBlock(type="text", text="")
-        ),
+        RawContentBlockStartEvent(type="content_block_start", index=0, content_block=TextBlock(type="text", text="")),
         *(
             RawContentBlockDeltaEvent(
                 type="content_block_delta",
@@ -238,9 +228,7 @@ async def test_anthropic_stream_keeps_fenced_markup_as_text():
     async def on_token(chunk: str) -> None:
         tokens.append(chunk)
 
-    chunks = [
-        c async for c in _anthropic_stream(answer).chat_stream(_MESSAGES, model=ANTHROPIC_MODEL)
-    ]
+    chunks = [c async for c in _anthropic_stream(answer).chat_stream(_MESSAGES, model=ANTHROPIC_MODEL)]
     response = await _anthropic_stream(answer).chat_stream_with_tools(
         _MESSAGES, _TOOLS, on_token=on_token, model=ANTHROPIC_MODEL
     )
@@ -271,10 +259,7 @@ def _bedrock(text: str) -> BedrockProvider:
     """A provider answering *text*: whole from ``converse``, a few characters
     per delta from ``converse_stream``."""
     provider = BedrockProvider("us-east-1")
-    deltas = [
-        {"contentBlockDelta": {"contentBlockIndex": 0, "delta": {"text": chunk}}}
-        for chunk in _chunks(text)
-    ]
+    deltas = [{"contentBlockDelta": {"contentBlockIndex": 0, "delta": {"text": chunk}}} for chunk in _chunks(text)]
 
     class _Client:
         def converse(self, **_kwargs):
@@ -309,9 +294,7 @@ async def test_bedrock_chat_recovers_a_claude_leak():
 
 @pytest.mark.asyncio
 async def test_bedrock_stream_recovers_a_claude_leak():
-    response = await _bedrock(_LEAK).chat_stream_with_tools(
-        _MESSAGES, _TOOLS, model=BEDROCK_CLAUDE
-    )
+    response = await _bedrock(_LEAK).chat_stream_with_tools(_MESSAGES, _TOOLS, model=BEDROCK_CLAUDE)
     _assert_recovered(response)
 
 
@@ -322,9 +305,7 @@ async def test_bedrock_stream_shows_only_the_text_before_a_claude_leak():
     async def on_token(chunk: str) -> None:
         tokens.append(chunk)
 
-    await _bedrock(_LEAK).chat_stream_with_tools(
-        _MESSAGES, _TOOLS, on_token=on_token, model=BEDROCK_CLAUDE
-    )
+    await _bedrock(_LEAK).chat_stream_with_tools(_MESSAGES, _TOOLS, on_token=on_token, model=BEDROCK_CLAUDE)
     assert "".join(tokens).rstrip() == "Running it now."
 
 

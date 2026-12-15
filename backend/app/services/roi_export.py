@@ -35,10 +35,9 @@ from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
+from app.services import roi, roi_figures, roi_report
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.services import roi, roi_figures, roi_report
 
 #: What a masked cost reads in an export: never 0, never a blank that reads as nothing spent.
 HIDDEN_COST = roi_report.HIDDEN_COST

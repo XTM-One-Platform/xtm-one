@@ -36,11 +36,10 @@ from collections import defaultdict
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import delete, literal, select, text, tuple_
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.utils import format_exception_message
 from app.models.ctem_signal import CtemSignal
+from sqlalchemy import delete, literal, select, text, tuple_
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -64,7 +63,8 @@ _UPGRADE_LOCK_KEY = "ctem-family-key-repair"
 def corrected_key(row: CtemSignal) -> str | None:
     """The dedupe key #4282 and #4367 give *row*, ``None`` when it is not a (CVE, family) key or did not change."""
     from app.services.ctem_primary_assets import software_family
-    from app.services.ctem_signals import SOFTWARE_VERSIONS_EVIDENCE, default_dedupe_key
+    from app.services.ctem_signals import (SOFTWARE_VERSIONS_EVIDENCE,
+                                           default_dedupe_key)
 
     key = str(row.dedupe_key or "")
     if not key.startswith(KEY_PREFIX) or "|" not in key:

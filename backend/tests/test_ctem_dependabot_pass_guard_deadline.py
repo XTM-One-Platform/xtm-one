@@ -14,7 +14,6 @@ import time
 from typing import Any
 
 import pytest
-
 from app.services import ctem_case_loop as loop
 from app.services import ctem_dependabot_close_guard as close_guard
 from app.services import ctem_dependabot_gone as gone

@@ -21,7 +21,6 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
-
 from app.services import ctem_case_versions as versions
 from app.services.inventory import query as q
 from app.services.software_names import normalize_software

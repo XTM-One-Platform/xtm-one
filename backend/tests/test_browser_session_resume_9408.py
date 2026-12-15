@@ -13,7 +13,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-
 from app.services import browser_tool
 
 LAB = "http://10.42.3.17:3100"
@@ -141,7 +140,9 @@ def _launch(monkeypatch, outcomes: list[str]) -> FakeLaunch:
 
 async def _kept_by_another_process() -> None:
     signed_in = browser_tool.BrowserSession(
-        pw=None, browser=None, context=SimpleNamespace(storage_state=AsyncMock(return_value=STATE)),
+        pw=None,
+        browser=None,
+        context=SimpleNamespace(storage_state=AsyncMock(return_value=STATE)),
         page=SimpleNamespace(url=PAGE),
     )
     await browser_tool._remember_state(KEY, signed_in)

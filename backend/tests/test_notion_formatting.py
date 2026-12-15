@@ -19,16 +19,12 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
-
-from app.integrations.providers.notion import (
-    _NOTION_RICH_TEXT_LIMIT,
-    _build_nested_list,
-    _normalize_notion_language,
-    _normalize_table_row_cells,
-    _parse_inline_markdown,
-    _text_to_blocks,
-    build_tools,
-)
+from app.integrations.providers.notion import (_NOTION_RICH_TEXT_LIMIT,
+                                               _build_nested_list,
+                                               _normalize_notion_language,
+                                               _normalize_table_row_cells,
+                                               _parse_inline_markdown,
+                                               _text_to_blocks, build_tools)
 from app.integrations.providers.notion.formatting import _sanitize_blocks
 from app.services.integration_tools import _SafeIntegrationExecutor
 from app.tools.base import ToolCall
@@ -192,9 +188,7 @@ def test_blocks_paragraph_has_inline_formatting():
 
 
 def test_blocks_bullets_numbered_and_todos():
-    blocks = _text_to_blocks(
-        "- bullet\n* star bullet\n1. first\n2) second\n[] open\n[x] done"
-    )
+    blocks = _text_to_blocks("- bullet\n* star bullet\n1. first\n2) second\n[] open\n[x] done")
     types = [b["type"] for b in blocks]
     assert types == [
         "bulleted_list_item",
@@ -320,9 +314,7 @@ async def test_append_notion_blocks_emits_annotations_not_literal_markdown():
     executor = _SafeIntegrationExecutor()
     build_tools("fake-token", executor)
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (httpx.Response(200, json={}), None)
         result = await executor.execute_tool(
             ToolCall(
@@ -393,9 +385,7 @@ def test_normalize_cells_empty_list_cells_preserved():
 
 def test_normalize_cells_mixed_annotations_sanitized():
     """Misplaced annotations inside text are moved to a sibling during normalization."""
-    cells = [
-        [{"type": "text", "text": {"content": "Hi", "annotations": {"bold": True}}}]
-    ]
+    cells = [[{"type": "text", "text": {"content": "Hi", "annotations": {"bold": True}}}]]
     result = _normalize_table_row_cells(cells)
     assert len(result) == 1
     item = result[0][0]

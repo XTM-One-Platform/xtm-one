@@ -12,7 +12,6 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.services import ctem_cases_source as source
 
 STACK = [{"name": "Tomcat", "vendor": "Apache", "version": "9.0.1"}]

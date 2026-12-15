@@ -6,11 +6,12 @@ import json
 
 import httpx
 import pytest
-
 from app.api.v1.integration_catalog import PROVIDER_CATALOG, build_dummy_token
 from app.integrations.providers import quotapath
-from app.integrations.providers.quotapath import _client, _payouts, _tools, events
-from app.services.integration_read_only import integration_tool_access, withhold_write_tools
+from app.integrations.providers.quotapath import (_client, _payouts, _tools,
+                                                  events)
+from app.services.integration_read_only import (integration_tool_access,
+                                                withhold_write_tools)
 from app.services.integration_tools import PROVIDER_TOOLS
 from app.tools.base import CallableToolExecutor
 

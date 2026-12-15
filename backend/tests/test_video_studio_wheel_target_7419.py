@@ -16,9 +16,9 @@ import time
 from types import SimpleNamespace
 
 import numpy as np
-
 from app.services.video_studio import capture, scroll_pacing
-from app.services.video_studio.spec import parse_take_script, validate_take_script
+from app.services.video_studio.spec import (parse_take_script,
+                                            validate_take_script)
 
 BAR = (800.0, 30.0)
 CONTAINER_CENTRE = [800.0, 480.0]

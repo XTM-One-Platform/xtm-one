@@ -11,13 +11,13 @@ from __future__ import annotations
 import uuid
 
 import pytest
-from sqlalchemy import select
-
 from app.models.agent import Agent
 from app.models.assignment import Assignment
 from app.models.platform_settings import PlatformSettings
 from app.services.organization.injection import platform_enabled
-from tests.test_agent_builder_versions_postgres import _builder, _only_agent_id, _user
+from sqlalchemy import select
+from tests.test_agent_builder_versions_postgres import (_builder,
+                                                        _only_agent_id, _user)
 from tests.test_provisioning_postgres import _temp_database
 
 pytestmark = pytest.mark.integration

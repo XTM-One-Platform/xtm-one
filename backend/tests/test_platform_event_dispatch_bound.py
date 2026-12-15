@@ -8,7 +8,6 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import ctem_case_opening, platform_events
 
 

@@ -75,18 +75,14 @@ from typing import Any
 
 from app.core.redaction import redact_frame
 from app.core.utils import chat_processing_key, format_exception_message
-from app.services.chat_turn_guard import (
-    REST_REFRESH_INTERVAL_SECONDS,
-    get_pending_approvals,
-    interrupted_turn,
-    mark_turn_interrupted,
-)
+from app.services.chat_turn_guard import (REST_REFRESH_INTERVAL_SECONDS,
+                                          get_pending_approvals,
+                                          interrupted_turn,
+                                          mark_turn_interrupted)
 from app.services.cut_turn_resume import RESUMING_FRAME_TYPE
-from app.services.runner_activity import (
-    CONSULT_PROGRESS_STATUS,
-    MAX_CONSULT_DEPTH,
-    unwrap_consult_frame,
-)
+from app.services.runner_activity import (CONSULT_PROGRESS_STATUS,
+                                          MAX_CONSULT_DEPTH,
+                                          unwrap_consult_frame)
 
 logger = logging.getLogger(__name__)
 
@@ -185,9 +181,7 @@ TERMINAL_REASON_LOST = "lost"
 TURN_INTERRUPTED_MESSAGE = "The response was interrupted before it completed."
 #: What a viewer is told when the relay closes a turn whose end it could not
 #: recover: the turn may well have finished, so the history is where to look.
-TURN_LOST_MESSAGE = (
-    "The end of this response could not be delivered. Reload the conversation to see it."
-)
+TURN_LOST_MESSAGE = "The end of this response could not be delivered. Reload the conversation to see it."
 
 
 def interrupted_frame() -> dict:
@@ -430,13 +424,10 @@ def coalesce_frames(batch: list[dict]) -> list[dict]:
     for frame in batch:
         if out:
             prev = out[-1]
-            if (_is_stream(frame) and _is_stream(prev)) or (
-                _is_thinking_text(frame) and _is_thinking_text(prev)
-            ):
+            if (_is_stream(frame) and _is_stream(prev)) or (_is_thinking_text(frame) and _is_thinking_text(prev)):
                 out[-1] = {
                     **prev,
-                    "content": str(prev.get("content") or "")
-                    + str(frame.get("content") or ""),
+                    "content": str(prev.get("content") or "") + str(frame.get("content") or ""),
                 }
                 continue
         out.append(frame)
@@ -514,11 +505,7 @@ def _read_agentic_actions(raw: str | None) -> dict[str, int]:
         return {}
     if not isinstance(totals, dict):
         return {}
-    return {
-        str(period): count
-        for period, count in totals.items()
-        if _is_count(count)
-    }
+    return {str(period): count for period, count in totals.items() if _is_count(count)}
 
 
 def _journaled_status(frame: dict) -> bool:
@@ -546,9 +533,7 @@ class TurnPublisher:
     (REST, parent wake), so a viewer sees those run step by step too.
     """
 
-    def __init__(
-        self, conversation_id: str, turn_token: str, *, origin: str | None = None
-    ) -> None:
+    def __init__(self, conversation_id: str, turn_token: str, *, origin: str | None = None) -> None:
         self.conversation_id = conversation_id
         self.turn_token = turn_token
         #: Identity of the producer — the client's id for a web chat send, a
@@ -611,9 +596,7 @@ class TurnPublisher:
         """
         if self._task is not None or self._closed:
             return
-        self._task = asyncio.create_task(
-            self._run(), name=f"chat-turn-publisher:{self.conversation_id}"
-        )
+        self._task = asyncio.create_task(self._run(), name=f"chat-turn-publisher:{self.conversation_id}")
         self.offer({**(ack or {}), "type": "thinking"})
 
     def offer(self, frame: Any) -> None:
@@ -677,9 +660,7 @@ class TurnPublisher:
         task = self._task
         if task is not None:
             try:
-                await asyncio.wait_for(
-                    asyncio.shield(task), timeout=PUBLISH_TIMEOUT_SECONDS + 0.5
-                )
+                await asyncio.wait_for(asyncio.shield(task), timeout=PUBLISH_TIMEOUT_SECONDS + 0.5)
             except (TimeoutError, asyncio.CancelledError):
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError, Exception):
@@ -693,9 +674,7 @@ class TurnPublisher:
                     exc_info=True,
                 )
         await self._drop_journal()
-        if not self._tombstoned or (
-            self._terminal is not None and not self._terminal_published
-        ):
+        if not self._tombstoned or (self._terminal is not None and not self._terminal_published):
             self._start_recovery()
 
     async def _run(self) -> None:
@@ -773,9 +752,7 @@ class TurnPublisher:
             if not final:
                 self._journal(pipe, frames)
             if frames:
-                pipe.publish(
-                    turn_channel(self.conversation_id), json.dumps(frames, default=str)
-                )
+                pipe.publish(turn_channel(self.conversation_id), json.dumps(frames, default=str))
             if final:
                 self._queue_journal_drop(pipe)
             await asyncio.wait_for(pipe.execute(), timeout=PUBLISH_TIMEOUT_SECONDS)
@@ -803,9 +780,7 @@ class TurnPublisher:
         and the ``thinking`` acks are not journaled — the resume synthesizes
         its own ack, and a journal only exists while the turn does.
         """
-        state, status_list, reasoning, answer = journal_keys(
-            self.conversation_id, self.turn_token
-        )
+        state, status_list, reasoning, answer = journal_keys(self.conversation_id, self.turn_token)
         for frame in frames:
             ftype = frame.get("type")
             if ftype == "stream":
@@ -813,9 +788,7 @@ class TurnPublisher:
             elif ftype == "status":
                 st = frame.get("status")
                 if st == "thinking_text":
-                    self._append_text(
-                        pipe, reasoning, frame.get("content"), "_reasoning_len"
-                    )
+                    self._append_text(pipe, reasoning, frame.get("content"), "_reasoning_len")
                     continue
                 if st in ("thinking", "stream_retract"):
                     pipe.delete(answer)
@@ -884,9 +857,7 @@ class TurnPublisher:
         hub reconnect, a listener overflow - is handed the end it missed
         instead of being left inside the turn.
         """
-        state, status_list, reasoning, answer = journal_keys(
-            self.conversation_id, self.turn_token
-        )
+        state, status_list, reasoning, answer = journal_keys(self.conversation_id, self.turn_token)
         pipe.delete(status_list, reasoning, answer)
         mapping: dict[str, Any] = {"ended": 1}
         terminal = self._current_stamped_terminal()
@@ -924,9 +895,7 @@ class TurnPublisher:
     def _start_recovery(self) -> None:
         if self._recovery is not None and not self._recovery.done():
             return
-        task = asyncio.create_task(
-            self._recover(), name=f"chat-turn-terminal-recovery:{self.conversation_id}"
-        )
+        task = asyncio.create_task(self._recover(), name=f"chat-turn-terminal-recovery:{self.conversation_id}")
         self._recovery = task
         _background_tasks.add(task)
         task.add_done_callback(_background_tasks.discard)
@@ -978,9 +947,7 @@ class TurnPublisher:
             if publish:
                 self._terminal_published = True
             self._tombstoned = True
-            logger.info(
-                "chat turn end of %s delivered after a Redis failure", self.conversation_id
-            )
+            logger.info("chat turn end of %s delivered after a Redis failure", self.conversation_id)
             return
 
 
@@ -1137,17 +1104,13 @@ async def read_snapshot(conversation_id: str) -> TurnSnapshot | None:
     except Exception:
         logger.debug("Pending approvals unreadable for %s", conversation_id, exc_info=True)
     try:
-        state_key, status_key, reasoning_key, answer_key = journal_keys(
-            conversation_id, token
-        )
+        state_key, status_key, reasoning_key, answer_key = journal_keys(conversation_id, token)
         pipe = r.pipeline(transaction=True)
         pipe.hgetall(state_key)
         pipe.lrange(status_key, 0, -1)
         pipe.get(reasoning_key)
         pipe.get(answer_key)
-        state, raw_statuses, reasoning, answer = await asyncio.wait_for(
-            pipe.execute(), timeout=PUBLISH_TIMEOUT_SECONDS
-        )
+        state, raw_statuses, reasoning, answer = await asyncio.wait_for(pipe.execute(), timeout=PUBLISH_TIMEOUT_SECONDS)
     except asyncio.CancelledError:
         raise
     except Exception:
@@ -1210,22 +1173,16 @@ async def probe_turn_end(conversation_id: str, token: str) -> TurnEnd | None:
         pipe = r.pipeline(transaction=True)
         pipe.get(chat_processing_key(conversation_id))
         pipe.hgetall(_state_key(conversation_id, token))
-        marker, state = await asyncio.wait_for(
-            pipe.execute(), timeout=PUBLISH_TIMEOUT_SECONDS
-        )
+        marker, state = await asyncio.wait_for(pipe.execute(), timeout=PUBLISH_TIMEOUT_SECONDS)
     except asyncio.CancelledError:
         raise
     except Exception:
-        logger.debug(
-            "chat turn liveness unreadable for %s", conversation_id, exc_info=True
-        )
+        logger.debug("chat turn liveness unreadable for %s", conversation_id, exc_info=True)
         return None
     state = {_as_str(k): _as_str(v) for k, v in (state or {}).items()}
     ended = bool(state.get("ended"))
     if ended or _as_str(marker) != token:
-        return TurnEnd(
-            over=True, ended=ended, terminal=_decode_terminal(state.get("terminal"))
-        )
+        return TurnEnd(over=True, ended=ended, terminal=_decode_terminal(state.get("terminal")))
     return TurnEnd(over=False)
 
 
@@ -1256,9 +1213,7 @@ async def current_turn_id(conversation_id: str) -> str | None:
     return public_turn_id(token) if token else None
 
 
-async def fold_turn_id(
-    conversation_id: str, accepted_token: str | None, *, folded: bool
-) -> str | None:
+async def fold_turn_id(conversation_id: str, accepted_token: str | None, *, folded: bool) -> str | None:
     """The ``turn_id`` a send that started no turn is told.
 
     Folded: the turn that accepted the message, named from the token the
@@ -1319,9 +1274,7 @@ def resume_frames(snapshot: TurnSnapshot, *, now: float | None = None) -> list[d
         frames.append(charge)
     frames.extend(_replayed_status(status, now) for status in snapshot.statuses)
     if snapshot.reasoning:
-        frames.append(
-            {"type": "status", "status": "thinking_text", "content": snapshot.reasoning}
-        )
+        frames.append({"type": "status", "status": "thinking_text", "content": snapshot.reasoning})
     if snapshot.answer:
         frames.append({"type": "stream", "content": snapshot.answer})
     # Last, so it lands on the rebuilt state: without it a stream attaching
@@ -1436,16 +1389,11 @@ class _RelayHub:
                     first = not listeners
                     listeners.add(queue)
                     if self._task is None or self._task.done():
-                        self._task = asyncio.create_task(
-                            self._run(), name="chat-turn-relay-hub"
-                        )
+                        self._task = asyncio.create_task(self._run(), name="chat-turn-relay-hub")
                     elif first:
                         self._confirmed[channel] = asyncio.Event()
                         apply_now = self._ready
-                    elif (
-                        self._confirmed.get(channel) is not None
-                        and self._confirmed[channel].is_set()
-                    ):
+                    elif self._confirmed.get(channel) is not None and self._confirmed[channel].is_set():
                         # Already subscribed and confirmed: nothing will
                         # announce this listener, so ask it to read the
                         # journal now.
@@ -1505,9 +1453,7 @@ class _RelayHub:
                 wanted = channel in self._listeners
             if wanted and channel not in self._wire:
                 try:
-                    await asyncio.wait_for(
-                        pubsub.subscribe(channel), timeout=PUBLISH_TIMEOUT_SECONDS
-                    )
+                    await asyncio.wait_for(pubsub.subscribe(channel), timeout=PUBLISH_TIMEOUT_SECONDS)
                 except asyncio.CancelledError:
                     raise
                 except Exception:
@@ -1532,9 +1478,7 @@ class _RelayHub:
                 except asyncio.CancelledError:
                     raise
                 except Exception:
-                    logger.debug(
-                        "chat turn relay unsubscribe failed for %s", channel, exc_info=True
-                    )
+                    logger.debug("chat turn relay unsubscribe failed for %s", channel, exc_info=True)
                     return
                 if pubsub is self._pubsub:
                     self._wire.discard(channel)
@@ -1621,12 +1565,8 @@ class _RelayHub:
                     backoff = 1.0
                     while self._listeners:
                         if self._resubscribe:
-                            raise _SubscribeFailedError(
-                                "a channel subscription failed on the live connection"
-                            )
-                        message = await self._pubsub.get_message(
-                            ignore_subscribe_messages=False, timeout=1.0
-                        )
+                            raise _SubscribeFailedError("a channel subscription failed on the live connection")
+                        message = await self._pubsub.get_message(ignore_subscribe_messages=False, timeout=1.0)
                         if message:
                             self._dispatch(message)
                 except asyncio.CancelledError:
@@ -1650,9 +1590,7 @@ class _RelayHub:
             await self._close_pubsub()
 
 
-_hubs: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, _RelayHub] = (
-    weakref.WeakKeyDictionary()
-)
+_hubs: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, _RelayHub] = weakref.WeakKeyDictionary()
 
 
 def _hub() -> _RelayHub:
@@ -1803,9 +1741,7 @@ class _TurnRelay:
         except asyncio.CancelledError:
             raise
         except Exception:
-            logger.debug(
-                "interrupted turn unreadable for %s", self.conversation_id, exc_info=True
-            )
+            logger.debug("interrupted turn unreadable for %s", self.conversation_id, exc_info=True)
             return True
         if cut is None or cut.interrupted_at is None or cut.token in self._ended:
             return True
@@ -1852,9 +1788,7 @@ class _TurnRelay:
         except asyncio.CancelledError:
             raise
         except Exception:
-            logger.debug(
-                "chat turn resync failed for %s", self.conversation_id, exc_info=True
-            )
+            logger.debug("chat turn resync failed for %s", self.conversation_id, exc_info=True)
             return True  # a shown turn stays owed: the liveness probe ends it
         if self.shown is not None and (snapshot is None or snapshot.token != self.shown):
             if snapshot is not None:

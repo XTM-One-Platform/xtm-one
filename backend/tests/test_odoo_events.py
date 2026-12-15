@@ -6,7 +6,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.api.v1.integration_catalog import PROVIDER_CATALOG
 from app.integrations.providers.odoo import events as odoo_events
 from app.integrations.providers.odoo._client import OdooCredential

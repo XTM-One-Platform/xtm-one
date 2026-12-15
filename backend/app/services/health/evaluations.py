@@ -41,20 +41,22 @@ from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
 
-from sqlalchemy import func, select, update
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.agent import Agent
 from app.models.dataset import Dataset, EvaluationDataset
-from app.models.evaluation import Evaluation, EvaluationAgent, EvaluationResult, EvaluationRun
+from app.models.evaluation import (Evaluation, EvaluationAgent,
+                                   EvaluationResult, EvaluationRun)
 from app.models.evaluation_metric import EvaluationMetric
 from app.models.flow import Flow
-from app.services.evaluation.launch import add_launch_runs, check_launchable, plan_launch
+from app.services.evaluation.launch import (add_launch_runs, check_launchable,
+                                            plan_launch)
 from app.services.evaluation.sandbox_cases import SANDBOX_KEY
-from app.services.evaluation_comparison import COMPARED_METRICS, QUALITY_METRIC, compare_metric
+from app.services.evaluation_comparison import (COMPARED_METRICS,
+                                                QUALITY_METRIC, compare_metric)
 from app.services.health import budget
 from app.services.health.consent import in_supervision_scope
 from app.services.health.datasets import DATASET_FAMILY
+from sqlalchemy import func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 

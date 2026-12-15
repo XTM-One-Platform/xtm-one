@@ -48,9 +48,8 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.services.ctem_code_findings import FindingSpec
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -260,8 +259,11 @@ def secrets_query(offset: int = 0) -> dict[str, Any]:
 async def read_alerts(token: str, paths: tuple[str, ...], *, client: Any = None) -> PrismaRead:
     """The open alerts of *paths* the integration reaches (``api_url||access_key_id||secret_key``); never raises."""
     from app.core.egress import egress_client
-    from app.integrations.http import TRANSIENT_RETRY_STATUSES, parse_compound_token, safe_request
-    from app.integrations.providers.prisma_cloud import build_prisma_headers, prisma_api_url, request_prisma_token
+    from app.integrations.http import (TRANSIENT_RETRY_STATUSES,
+                                       parse_compound_token, safe_request)
+    from app.integrations.providers.prisma_cloud import (build_prisma_headers,
+                                                         prisma_api_url,
+                                                         request_prisma_token)
 
     result = PrismaRead()
     raw_url, access_key_id, secret_key = (p.strip() for p in parse_compound_token(token or "", 3, greedy_last=True))
@@ -378,7 +380,9 @@ async def sync(
     """Read every connected Prisma Cloud integration the sources keep and record its open alerts. Commits."""
     from app.models.integration import Integration
     from app.services import ctem_code_findings
-    from app.services.ctem_signal_sources import excluded_integrations, integration_excluded, platform_connected_ids
+    from app.services.ctem_signal_sources import (excluded_integrations,
+                                                  integration_excluded,
+                                                  platform_connected_ids)
     from app.services.integration_tools import _get_token
 
     counts = {"recorded": 0, "closed": 0, "failed": 0}
@@ -437,7 +441,10 @@ async def _take_slot(seconds: int) -> bool:
 async def paths_on() -> tuple[str, ...]:
     """The paths whose ``prisma_cloud:sync`` source is included (all off by default)."""
     from app.core.database import async_session
-    from app.services.ctem_signal_sources import cached_exclusions, excluded_sources, is_excluded, remember_exclusions
+    from app.services.ctem_signal_sources import (cached_exclusions,
+                                                  excluded_sources,
+                                                  is_excluded,
+                                                  remember_exclusions)
     from app.services.organizations import get_primary
 
     cached = cached_exclusions()

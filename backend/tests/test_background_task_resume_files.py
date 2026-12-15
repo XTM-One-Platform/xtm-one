@@ -19,15 +19,12 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-
 from app.core import worker_shutdown
 from app.llm.base import ChatMessage, FileRef
 from app.services import background_checkpoint, sub_agent, sub_agent_files
 from app.services.background_checkpoint import TaskReplay
-from app.services.sub_agent_files import (
-    RecordingFileContext,
-    resumed_file_refs,
-)
+from app.services.sub_agent_files import (RecordingFileContext,
+                                          resumed_file_refs)
 from app.services.turn_checkpoint import ResumedWork
 from app.tools.base import FileContext, ToolCall
 
@@ -128,13 +125,10 @@ def test_the_resumed_files_are_readable_and_inherited_never_counted_as_this_atte
 
 async def test_a_task_handed_back_by_its_stopping_worker_reads_its_contact_sheet_again(monkeypatch):
     """The graceful SIGTERM leg: hand-back recorded, next attempt replays, the sheet is in its context."""
-    from tests.test_background_edition_gate import (
-        ENTERPRISE,
-        _patch_task_collaborators,
-        _pin,
-        _task_row,
-        _TaskSession,
-    )
+    from tests.test_background_edition_gate import (ENTERPRISE,
+                                                    _patch_task_collaborators,
+                                                    _pin, _task_row,
+                                                    _TaskSession)
 
     _pin(monkeypatch, **ENTERPRISE)
     monkeypatch.setattr("app.services.quota.quota_store_out", AsyncMock(return_value=False))

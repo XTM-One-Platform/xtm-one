@@ -30,10 +30,9 @@ import re
 import uuid
 from typing import Any
 
+from app.models.user import User
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.user import User
 
 # The stamp opens a paragraph: "2026-11-20 22:21Z (run <uuid>"; a run named
 # deeper in a note body is not the note's author and is not resolved.
@@ -109,7 +108,8 @@ async def note_runs(db: AsyncSession, description: str | None, viewer: User) -> 
     The agent is named only when the viewer may see it; the run is
     ``accessible`` when the viewer may open it (``run_visible_filter``).
     """
-    from app.api.v1.helpers import get_user_group_ids, run_visible_filter, user_visible_filter
+    from app.api.v1.helpers import (get_user_group_ids, run_visible_filter,
+                                    user_visible_filter)
     from app.models.agent import Agent
     from app.models.assignment import AssignmentRun
 

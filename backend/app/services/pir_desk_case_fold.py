@@ -56,9 +56,8 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import Text, cast, or_, select, text
-
 from app.core.utils import format_exception_message
+from sqlalchemy import Text, cast, or_, select, text
 
 logger = logging.getLogger(__name__)
 
@@ -520,8 +519,8 @@ async def known_name(db: Any, oid: str) -> tuple[str, str]:
 async def lookup_entity(db: Any, reader: uuid.UUID, oid: str) -> Entity:
     """One OpenCTI object read with *reader*'s own access, markings included (#5088); never raises."""
     import httpx
-
-    from app.integrations.providers.opencti._common import _DRAFT_HEADER, _graphql
+    from app.integrations.providers.opencti._common import (_DRAFT_HEADER,
+                                                            _graphql)
     from app.integrations.providers.opencti.capabilities import attach_probe
     from app.services.ctem_metrics_collector import _user_creds
 
@@ -700,7 +699,8 @@ async def threat_names(db: Any, got: EntityRead) -> dict[str, str]:
 
 
 async def _draft_threats(client: Any, base_url: str, headers: Any, draft_id: str) -> EntityRead:
-    from app.integrations.providers.opencti._common import _DRAFT_HEADER, _graphql
+    from app.integrations.providers.opencti._common import (_DRAFT_HEADER,
+                                                            _graphql)
     from app.integrations.providers.opencti.capabilities import attach_probe
 
     live = {k: v for k, v in dict(headers).items() if k != _DRAFT_HEADER}
@@ -729,7 +729,8 @@ async def _draft_threats(client: Any, base_url: str, headers: Any, draft_id: str
 
 
 async def _rule_threats(client: Any, base_url: str, headers: Any, rule_id: str) -> EntityRead:
-    from app.integrations.providers.opencti._common import _DRAFT_HEADER, _graphql
+    from app.integrations.providers.opencti._common import (_DRAFT_HEADER,
+                                                            _graphql)
     from app.integrations.providers.opencti.capabilities import attach_probe
 
     live = {k: v for k, v in dict(headers).items() if k != _DRAFT_HEADER}
@@ -777,7 +778,6 @@ async def read_card_entities(db: Any, item: Any, card: Card, *, lookup: EntityLo
     threats its rule ``indicates``. The first threat's name is read too, so its case is titled with it.
     """
     import httpx
-
     from app.services import work_item_case_decision_fold as fold
 
     person = fold.person_of(item)

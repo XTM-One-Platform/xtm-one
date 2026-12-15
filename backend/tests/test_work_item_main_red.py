@@ -8,13 +8,9 @@ The store path (any key, any owner, the lock, ``get_work_item``'s
 from __future__ import annotations
 
 import pytest
-
-from app.services.work_item_main_red import (
-    main_red_key_of,
-    normalize_main_red,
-    red_key,
-    same_red_text,
-)
+from app.services.work_item_main_red import (main_red_key_of,
+                                             normalize_main_red, red_key,
+                                             same_red_text)
 
 
 def _red(**fields) -> dict:

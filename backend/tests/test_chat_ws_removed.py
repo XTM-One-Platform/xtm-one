@@ -52,9 +52,8 @@ async def test_no_websocket_is_accepted_on_the_chat_route():
 
 
 def test_no_chat_websocket_route_is_registered():
-    from starlette.routing import WebSocketRoute
-
     from app.main import application
+    from starlette.routing import WebSocketRoute
 
     chat_sockets = [
         route.path

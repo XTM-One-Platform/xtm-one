@@ -14,13 +14,14 @@ from urllib.parse import parse_qs, unquote, urlsplit
 import httpx
 import jwt
 import pytest
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import ec, rsa
-
-from app.api.v1.integration_catalog import PROVIDER_CATALOG, build_dummy_token, build_tools_for_provider
+from app.api.v1.integration_catalog import (PROVIDER_CATALOG,
+                                            build_dummy_token,
+                                            build_tools_for_provider)
 from app.integrations.http import _APP_TOKEN_CACHE
 from app.integrations.providers import netsuite
 from app.tools.base import CallableToolExecutor
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from tests.integration_file_fakes import call, fake_api
 
 _ACCOUNT = "1234567_SB1"

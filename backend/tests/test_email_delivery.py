@@ -11,16 +11,11 @@ from __future__ import annotations
 import smtplib
 
 import pytest
-
 from app.core.config import settings
 from app.services import email as email_service
-from app.services.email import (
-    AUTOMATED_EMAIL_HEADERS,
-    EmailDeliveryError,
-    deliver_email,
-    email_paragraph,
-    email_paragraph_html,
-)
+from app.services.email import (AUTOMATED_EMAIL_HEADERS, EmailDeliveryError,
+                                deliver_email, email_paragraph,
+                                email_paragraph_html)
 
 
 def _message(**overrides):

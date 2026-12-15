@@ -41,14 +41,14 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal, get_args
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.utils import format_exception_message
 from app.llm.base import ChatMessage
 from app.llm.cut_answers import chat_retrying_a_cut
-from app.services.template_generation import extract_json_object, validation_problem
+from app.services.template_generation import (extract_json_object,
+                                              validation_problem)
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -193,13 +193,10 @@ async def wizard_offer(db: AsyncSession, user: Any) -> WizardOffer:
     from app.models.agent_template import AgentTemplate
     from app.models.integration import Integration
     from app.services.flow_access import catalog_sources
-    from app.services.flow_catalog import (
-        SOURCE_AGENTS,
-        SOURCE_KNOWLEDGE_BASES,
-        SOURCE_MODELS,
-        SOURCE_SKILLS,
-        SOURCE_TOOLS,
-    )
+    from app.services.flow_catalog import (SOURCE_AGENTS,
+                                           SOURCE_KNOWLEDGE_BASES,
+                                           SOURCE_MODELS, SOURCE_SKILLS,
+                                           SOURCE_TOOLS)
 
     group_ids = await get_user_group_ids(db, user.id)
     sources = await catalog_sources(

@@ -9,7 +9,6 @@ from typing import Any, cast
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-
 from app.models.activity import Activity
 from app.services import kb_sync_scheduler
 

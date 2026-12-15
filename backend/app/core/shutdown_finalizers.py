@@ -33,7 +33,8 @@ import time
 from collections.abc import Awaitable, Callable, Coroutine, Iterator
 from typing import Any
 
-from app.core.utils import GRACEFUL_SHUTDOWN_CANCEL_HINT, format_exception_message
+from app.core.utils import (GRACEFUL_SHUTDOWN_CANCEL_HINT,
+                            format_exception_message)
 
 logger = logging.getLogger(__name__)
 

@@ -35,15 +35,14 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import Select, and_, delete, extract, func, or_, select, text
-from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.database import async_session
 from app.models.agent_account import AgentAccountDecision, AgentAccountReply
 from app.models.annotation import Annotation
 from app.services.agent_accounts.events import AccountEvent
 from app.services.agent_accounts.rules import Decision
+from sqlalchemy import Select, and_, delete, extract, func, or_, select, text
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -202,9 +201,7 @@ async def record_decision(
         logger.warning("Could not record a decision of agent account %s", account_id, exc_info=True)
 
 
-async def record_turn_trace(
-    account_id: str, conversation_id: str, message_ids: list[str], trace_id: str
-) -> None:
+async def record_turn_trace(account_id: str, conversation_id: str, message_ids: list[str], trace_id: str) -> None:
     """Name on every message of one turn the trace that answered it.
 
     A message merged into another's turn (``coalesced``) is answered by that
@@ -429,8 +426,9 @@ async def activity_stats(db: AsyncSession, account_id: uuid.UUID, *, period: str
     heard = for_agent_total = 0
     for conversation_type, value, respond, count in (
         await db.execute(
-            _in_window(window, AgentAccountDecision.conversation_type, outcome, AgentAccountDecision.respond, func.count())
-            .group_by(AgentAccountDecision.conversation_type, outcome, AgentAccountDecision.respond)
+            _in_window(
+                window, AgentAccountDecision.conversation_type, outcome, AgentAccountDecision.respond, func.count()
+            ).group_by(AgentAccountDecision.conversation_type, outcome, AgentAccountDecision.respond)
         )
     ).all():
         heard += count
@@ -557,9 +555,7 @@ async def activity_stats(db: AsyncSession, account_id: uuid.UUID, *, period: str
     }
     median_answer = (
         await db.execute(
-            select(
-                _median(extract("epoch", AgentAccountReply.created_at - AgentAccountDecision.message_at))
-            )
+            select(_median(extract("epoch", AgentAccountReply.created_at - AgentAccountDecision.message_at)))
             .select_from(AgentAccountReply)
             .join(AgentAccountDecision, AgentAccountDecision.reply_id == AgentAccountReply.id)
             .where(

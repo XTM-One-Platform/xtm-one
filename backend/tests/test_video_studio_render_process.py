@@ -18,9 +18,9 @@ import time
 from types import SimpleNamespace
 
 import pytest
-
 from app.core.config import settings
-from app.models.video_studio import JOB_CANCELLED, JOB_FAILED, JOB_PENDING, JOB_READY, JOB_RUNNING
+from app.models.video_studio import (JOB_CANCELLED, JOB_FAILED, JOB_PENDING,
+                                     JOB_READY, JOB_RUNNING)
 from app.services.video_studio import render_process, resources
 
 posix = pytest.mark.skipif(os.name != "posix", reason="signals and process groups")
@@ -270,6 +270,7 @@ async def test_a_cancelled_render_says_cancelled(row):
 
 async def test_a_render_replaced_while_its_process_went_down_stays_replaced(row, monkeypatch):
     """The row read in progress, cancelled by a newer render before the failure is written."""
+
     async def load(kind, job_id):
         loaded = SimpleNamespace(status=row.status)
         row.status = JOB_CANCELLED  # replaced right after the read

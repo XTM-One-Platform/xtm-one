@@ -7,7 +7,6 @@ The pre-agent-attribution 4-segment key was folded away long before its
 from __future__ import annotations
 
 import pytest
-
 from app.services import quota as quota_module
 
 

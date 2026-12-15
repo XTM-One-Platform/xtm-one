@@ -32,10 +32,8 @@ from __future__ import annotations
 from typing import Any
 
 from app.services.integration_credentials import normalize_acting_user_id
-from app.services.integration_user_credentials import (
-    credential_holder_id,
-    is_user_credential,
-)
+from app.services.integration_user_credentials import (credential_holder_id,
+                                                       is_user_credential)
 
 #: The Filigran modules whose calls must carry the acting person's identity.
 MODULE_PROVIDERS: frozenset[str] = frozenset({"opencti", "openaev", "opencrq"})
@@ -55,9 +53,8 @@ def acts_as(holder: Any, acting_user_id: Any) -> bool:
 
 async def platform_is_registered(db: Any, provider: str) -> bool:
     """Whether a registered (``platform_managed``) integration exists for *provider*."""
-    from sqlalchemy import select
-
     from app.models.integration import Integration
+    from sqlalchemy import select
 
     row = await db.execute(
         select(Integration.id)
@@ -72,9 +69,7 @@ def refused_for_unattended(provider: str, holder: Any, acting_user_id: Any) -> b
     return provider in MODULE_PROVIDERS and not acts_as(holder, acting_user_id)
 
 
-def service_account_refusal(
-    provider: str, integration: Any, acting_user_id: Any, *, registered: bool
-) -> str | None:
+def service_account_refusal(provider: str, integration: Any, acting_user_id: Any, *, registered: bool) -> str | None:
     """The reason an organization-context sync must not read *integration*'s credential for
     *acting_user_id*, or ``None`` when the call acts as that person or the deployment is
     not *registered* (its static key is then the only way in, used as before)."""

@@ -14,15 +14,12 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
-from app.api.v1.webhooks import (
-    _assignment_matcher,
-    _match_provider_assignments,
-    _ProviderRouting,
-    _trigger_filter_reason,
-)
+from app.api.v1.webhooks import (_assignment_matcher,
+                                 _match_provider_assignments, _ProviderRouting,
+                                 _trigger_filter_reason)
 from app.services import graph_event_subscriptions as subs
-from app.services.integration_event_filters import event_filter_reason, payload_filter_reason
+from app.services.integration_event_filters import (event_filter_reason,
+                                                    payload_filter_reason)
 
 _REPOS = ["XTM-One-Platform/xtm-one", "FiligranHQ/platform"]
 _FILTER = {"action": "completed", "workflow_run.conclusion": "failure", "repository.full_name": _REPOS}
@@ -136,7 +133,9 @@ def test_the_snapshot_matcher_carries_the_filter():
     assert matcher is not None and matcher.payload_filter == _FILTER
     # Still hashable: the dict is left out of the hash.
     hash(matcher)
-    webhook = _assignment_matcher("github", uuid.uuid4(), uuid.uuid4(), "webhook", {"path": "github", "filter": _FILTER})
+    webhook = _assignment_matcher(
+        "github", uuid.uuid4(), uuid.uuid4(), "webhook", {"path": "github", "filter": _FILTER}
+    )
     assert webhook is not None and webhook.payload_filter is None
 
 

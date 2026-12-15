@@ -19,11 +19,10 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import and_, or_, select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-
 from app.models.llm_trace import LLMScore, LLMSpan, LLMTrace
 from app.services.tracing.clickhouse_sink import ClickHouseSink
+from sqlalchemy import and_, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 
 @dataclass(slots=True)
@@ -81,9 +80,7 @@ class TraceBackfillService:
                 spans_by_trace: dict[UUID, list[LLMSpan]] = {trace_id: [] for trace_id in trace_ids}
                 for span in span_rows:
                     spans_by_trace.setdefault(span.trace_id, []).append(span)
-                scores_by_trace: dict[UUID, list[LLMScore]] = {
-                    trace_id: [] for trace_id in trace_ids
-                }
+                scores_by_trace: dict[UUID, list[LLMScore]] = {trace_id: [] for trace_id in trace_ids}
                 for score in score_rows:
                     scores_by_trace.setdefault(score.trace_id, []).append(score)
 

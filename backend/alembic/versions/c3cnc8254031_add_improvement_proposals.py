@@ -21,10 +21,9 @@ Revises: c2cnc8254021
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-from sqlalchemy.dialects import postgresql
-
 from alembic import op
 from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
+from sqlalchemy.dialects import postgresql
 
 revision: str = "c3cnc8254031"
 down_revision: str | Sequence[str] | None = "c2cnc8254021"
@@ -66,8 +65,7 @@ def _has_table(conn, name: str) -> bool:
     return bool(
         conn.execute(
             sa.text(
-                "SELECT 1 FROM information_schema.tables "
-                "WHERE table_schema = current_schema() AND table_name = :n"
+                "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = :n"
             ),
             {"n": name},
         ).scalar()
@@ -153,6 +151,7 @@ _INDEXES: tuple[tuple[str, list[str], bool, str | None], ...] = (
     ),
     ("uq_improvement_proposals_open_dedup", ["dedup_key"], True, _OPEN),
 )
+
 
 def upgrade() -> None:
     conn = op.get_bind()

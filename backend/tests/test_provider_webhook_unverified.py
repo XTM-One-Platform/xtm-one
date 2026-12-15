@@ -22,26 +22,19 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from fastapi import HTTPException
-from sqlalchemy.dialects import postgresql
-
 from app.api.v1 import security_audit, webhooks
-from app.api.v1.webhooks import (
-    _AssignmentMatcher,
-    _ProviderRouting,
-    _verify_provider_signatures,
-    provider_webhook_unverified_reason,
-)
+from app.api.v1.webhooks import (_AssignmentMatcher, _ProviderRouting,
+                                 _verify_provider_signatures,
+                                 provider_webhook_unverified_reason)
 from app.core import log_once
 from app.core.config import settings
 from app.core.security import encrypt_value
 from app.services import integration_notification_auth
 from app.services.integration_notification_auth import (
-    NO_CLIENT_SECRET,
-    NO_OAUTH_DEFAULT,
-    NO_WEBHOOK_SECRET,
-    warn_unverified_provider_delivery,
-)
+    NO_CLIENT_SECRET, NO_OAUTH_DEFAULT, NO_WEBHOOK_SECRET,
+    warn_unverified_provider_delivery)
+from fastapi import HTTPException
+from sqlalchemy.dialects import postgresql
 from tests.notice_store import new_process, share_notices
 
 CONTROL = "integrations.notifications_require_verification"
@@ -258,9 +251,7 @@ def test_the_binding_test_on_stored_text_is_postgresqls_key_test(bindings, bound
 
 @pytest.mark.asyncio
 async def test_under_the_option_a_provider_without_an_admin_app_reaches_nothing():
-    findings, _db = await _audit(
-        {"github": 1, "gmail": 1}, [_default("gmail", config={})], strict=True
-    )
+    findings, _db = await _audit({"github": 1, "gmail": 1}, [_default("gmail", config={})], strict=True)
     [finding] = findings
     assert finding.id == "integrations.provider_webhook_unverified"
     assert "1 active assignment(s)" in finding.description
@@ -569,9 +560,7 @@ async def test_an_unsigned_delivery_to_an_admin_app_without_a_secret_still_runs_
 @pytest.mark.asyncio
 async def test_a_signed_delivery_is_not_reported(caplog):
     with caplog.at_level(logging.WARNING, logger=AUTH_LOGGER):
-        response, trigger = await _deliver(
-            _default(config={"webhook_secret": "s3cret"}), headers=_signed("s3cret")
-        )
+        response, trigger = await _deliver(_default(config={"webhook_secret": "s3cret"}), headers=_signed("s3cret"))
     assert response["count"] == 1
     trigger.assert_awaited_once()
     assert UNVERIFIED not in caplog.text
@@ -613,7 +602,7 @@ async def _outcome(oauth_default, headers, *, report: bool, caplog):
     trigger = AsyncMock(return_value="run-1")
     unreported = patch.object(webhooks, "provider_webhook_unverified_reason", lambda _provider, _default: None)
     try:
-        with caplog.at_level(logging.WARNING, logger=AUTH_LOGGER), (nullcontext() if report else unreported):
+        with caplog.at_level(logging.WARNING, logger=AUTH_LOGGER), nullcontext() if report else unreported:
             response = await _deliver(oauth_default, headers=headers, trigger=trigger, on_admin_app=True)
         answer = (200, response[0], None)
     except HTTPException as refused:

@@ -13,17 +13,13 @@ import struct
 
 import httpx
 import pytest
-from cryptography.fernet import InvalidToken
-
 from app.integrations.http import format_network_error
 from app.models.relay import RELAY_PROTOCOL_VERSION
 from app.services import relay_transport as rt
-from app.services.relays import (
-    DestinationPatternError,
-    allows_all,
-    destination_allowed,
-    normalize_destination_patterns,
-)
+from app.services.relays import (DestinationPatternError, allows_all,
+                                 destination_allowed,
+                                 normalize_destination_patterns)
+from cryptography.fernet import InvalidToken
 
 # -- Frame codec ---------------------------------------------------------------
 

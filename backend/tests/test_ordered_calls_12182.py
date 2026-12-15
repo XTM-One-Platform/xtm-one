@@ -13,10 +13,10 @@ import asyncio
 import itertools
 
 import pytest
-
 from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse
 from app.tools import agent_loop as al
-from app.tools.base import CallableToolExecutor, CompositeToolExecutor, ToolCall, ToolDefinition
+from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                            ToolCall, ToolDefinition)
 
 
 class _ScriptedLLM(BaseLLMProvider):

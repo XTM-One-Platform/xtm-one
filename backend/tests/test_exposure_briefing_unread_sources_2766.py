@@ -10,16 +10,12 @@ it at the end of the summary; the schema carries that list without breaking olde
 from typing import Any
 
 import pytest
-from jsonschema import Draft202012Validator, ValidationError, validate
-
-from app.agents.builtin_agents import (
-    _EXPOSURE_BRIEFING_PERSONA,
-    _EXPOSURE_BRIEFING_PROMPT,
-    _EXPOSURE_BRIEFING_SCHEMA,
-    BUILTIN_AGENTS,
-    BUILTIN_ASSIGNMENTS,
-)
+from app.agents.builtin_agents import (_EXPOSURE_BRIEFING_PERSONA,
+                                       _EXPOSURE_BRIEFING_PROMPT,
+                                       _EXPOSURE_BRIEFING_SCHEMA,
+                                       BUILTIN_AGENTS, BUILTIN_ASSIGNMENTS)
 from app.agents.seed import _resolve_seed_schema
+from jsonschema import Draft202012Validator, ValidationError, validate
 
 
 def _briefing(**coverage: Any) -> dict[str, Any]:

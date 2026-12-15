@@ -9,17 +9,11 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
-
 from app.services.platform_insights import traces as insights_traces
 from app.services.tracing import run_rollup
-from app.services.tracing.run_rollup import (
-    LARGEST_RESULTS,
-    MAX_TOOLS,
-    percentile,
-    rollup_from_spans,
-    rollup_percentiles,
-    stored_rollup,
-)
+from app.services.tracing.run_rollup import (LARGEST_RESULTS, MAX_TOOLS,
+                                             percentile, rollup_from_spans,
+                                             rollup_percentiles, stored_rollup)
 
 
 def _span(kind: str, name: str = "x", **fields):
@@ -41,11 +35,18 @@ def _run_spans():
             duration_ms=1200.0,
             input_tokens=1000,
             output_tokens=50,
-            usage_details={"input": 1000, "output": 50, "cache_read_input_tokens": 800, "cache_creation_input_tokens": 100},
+            usage_details={
+                "input": 1000,
+                "output": 50,
+                "cache_read_input_tokens": 800,
+                "cache_creation_input_tokens": 100,
+            },
         ),
         _tool("sandbox_grep", ms=40.0, output={"r": "a" * 300}),
         _span("ITERATION", "iteration-2"),
-        _span("GENERATION", "llm", duration_ms=800.0, input_tokens=2000, output_tokens=80, usage_details={"input": 2000}),
+        _span(
+            "GENERATION", "llm", duration_ms=800.0, input_tokens=2000, output_tokens=80, usage_details={"input": 2000}
+        ),
         _tool("get_github_file", ms=600.0, output="c" * 9000),
         _tool("wait", ms=30000.0, output="waited"),
         _tool("create_github_commit", ms=900.0, output=None, level="ERROR"),
@@ -174,9 +175,7 @@ def test_percentile_interpolates_between_ranks():
 
 
 def test_rollup_percentiles_give_p50_and_p90_and_skip_missing_figures():
-    figures = [
-        {"wall_ms": float(v), "iterations": v, "total_cost": None, "flag": True} for v in range(1, 11)
-    ]
+    figures = [{"wall_ms": float(v), "iterations": v, "total_cost": None, "flag": True} for v in range(1, 11)]
     figures[0]["cache_write_tokens"] = 40
     summary = rollup_percentiles(figures)
     assert summary["runs"] == 10

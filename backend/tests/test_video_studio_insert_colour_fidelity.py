@@ -34,10 +34,10 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from PIL import Image, ImageDraw
-
-from app.services.video_studio import compositor, insert_checks, render_checks, screen_insert, timeline
+from app.services.video_studio import (compositor, insert_checks,
+                                       render_checks, screen_insert, timeline)
 from app.services.video_studio.compositor_page import ORIGIN
+from PIL import Image, ImageDraw
 
 W, H = 960, 540
 #: The screen's true corners (pixels) in the shot: a monitor seen a little from the side.
@@ -118,7 +118,9 @@ def _composed(light: float, *, keyed: bool = False) -> tuple[dict, list, dict]:
     picture = _dark_ui()
     for n, frame in enumerate(frames):
         ahead = [(n + k, frames[n + k]) for k in (1, 2) if n + k < len(frames)]
-        layer = screen_insert.compose(insert, picture, (W, H), n, footage=frame, surface=surface, state=state, footage_ahead=ahead)
+        layer = screen_insert.compose(
+            insert, picture, (W, H), n, footage=frame, surface=surface, state=state, footage_ahead=ahead
+        )
         assert layer is not None
         audits["frames"][str(n)] = layer.audit.as_dict()
     placed = {KEY: insert_checks.Placed(KEY, "s1", LABEL, 0.0, FRAMES / FPS, light=light, keyed=keyed)}
@@ -136,9 +138,14 @@ def test_a_dark_ui_in_a_blue_lit_shot_fails_the_colour_gate_at_light_0_6_and_pas
     assert render_checks.INSERT_COLOUR_SHIFT in kinds, [f.message for f, _p in found]
     finding = kinds[render_checks.INSERT_COLOUR_SHIFT]
     assert finding.severity == render_checks.FAIL and finding.scene_id == "s1"
-    assert finding.message.startswith("insert colour shift at t=0:00.") and f"{LABEL} is drawn with its blacks lifted " in finding.message
+    assert (
+        finding.message.startswith("insert colour shift at t=0:00.")
+        and f"{LABEL} is drawn with its blacks lifted " in finding.message
+    )
     structured = {"action", "excluded"}
-    assert all(type(value) in (float, int, str, type(None)) for name, value in finding.data.items() if name not in structured), finding.data
+    assert all(
+        type(value) in (float, int, str, type(None)) for name, value in finding.data.items() if name not in structured
+    ), finding.data
     assert finding.data["gate"] == "colour_shift" and finding.data["action"]["kind"] == insert_checks.LOWER_LIGHT
     assert "lower its light (light: 0.6 now; 0.15 is the default, 0 draws the source as it is)" in finding.message
     assert finding.data["light"] == 0.6 and finding.data["black_lift"] > screen_insert.MAX_BLACK_LIFT
@@ -219,7 +226,14 @@ def test_the_colour_measure_names_a_tint_a_turned_hue_and_lifted_blacks():
 def test_a_tinted_insert_s_finding_reads_tinted_blue_with_its_blacks_lifted():
     placed = {KEY: insert_checks.Placed(KEY, "s1", LABEL, 1.0, 3.0, light=0.15)}
     frames = {
-        str(n): {"black_lift": 0.18, "luma_shift": 0.12, "cast": 9.0, "cast_hue": 228.0, "contrast": 0.71, "hue_rotation": None}
+        str(n): {
+            "black_lift": 0.18,
+            "luma_shift": 0.12,
+            "cast": 9.0,
+            "cast_hue": 228.0,
+            "contrast": 0.71,
+            "hue_rotation": None,
+        }
         for n in range(40, 60)
     }
     [(finding, _proof)] = insert_checks.findings({KEY: {"frames": frames, "evidence": {}}}, placed, fps=30)
@@ -230,23 +244,36 @@ def test_a_tinted_insert_s_finding_reads_tinted_blue_with_its_blacks_lifted():
         "luminance +12.0%, blacks +18.0%, cast 9.0 grey levels (blue), contrast 0.71x)"
     ) in finding.message
     # One action: its light, the one setting the fixtures show moving lifted blacks (0.6 fails, 0.15 passes).
-    assert "lower its light (light: 0.15 now" in finding.message and finding.data["action"]["kind"] == insert_checks.LOWER_LIGHT
+    assert (
+        "lower its light (light: 0.15 now" in finding.message
+        and finding.data["action"]["kind"] == insert_checks.LOWER_LIGHT
+    )
 
 
 def test_light_is_a_screen_insert_field_defaulting_to_0_15_carried_to_the_page_the_ranges_and_the_builds():
     from app.services.video_studio import insert_builds, render_ranges
     from app.services.video_studio.spec import INSERT_DEFAULT_LIGHT, Overlay
 
-    overlay = Overlay.model_validate({"type": "screen_insert", "source": {"asset": "logo"}, "quad": [list(p) for p in QUAD]})
+    overlay = Overlay.model_validate(
+        {"type": "screen_insert", "source": {"asset": "logo"}, "quad": [list(p) for p in QUAD]}
+    )
     assert overlay.light is None and timeline.insert_light(overlay) == INSERT_DEFAULT_LIGHT == 0.15
     assert timeline.insert_light(overlay.model_copy(update={"light": 0.0})) == 0.0
     with pytest.raises(ValueError):
-        Overlay.model_validate({"type": "screen_insert", "source": {"asset": "logo"}, "quad": [list(p) for p in QUAD], "light": 1.5})
+        Overlay.model_validate(
+            {"type": "screen_insert", "source": {"asset": "logo"}, "quad": [list(p) for p in QUAD], "light": 1.5}
+        )
     # A text overlay takes no light: the field is dropped with the insert's other fields.
-    assert "light" not in Overlay.model_validate({"type": "callout", "text": "x", "light": 0.4}).model_dump(exclude_none=True)
+    assert "light" not in Overlay.model_validate({"type": "callout", "text": "x", "light": 0.4}).model_dump(
+        exclude_none=True
+    )
     # Carried to a range's worker with the insert, and read back.
     lit = dataclasses.replace(_insert(0.4), box=tuple(screen_insert.grown_box(QUAD, W / H)))
-    published = json.loads(json.dumps(render_ranges._manifest(compositor.CompositorAssets(inserts={KEY: lit}), lambda path: path), default=str))
+    published = json.loads(
+        json.dumps(
+            render_ranges._manifest(compositor.CompositorAssets(inserts={KEY: lit}), lambda path: path), default=str
+        )
+    )
     assert published["inserts"][KEY]["light"] == 0.4
     # The editor's build of the insert is drawn again when its light changes.
     build = insert_builds.InsertBuild(KEY, "s1", "f", "s", "image", QUAD, 0.0, 2.0, ())
@@ -309,7 +336,17 @@ def _checks(size: tuple[int, int]) -> tuple[dict, list[str], str]:
         "flicker_frames": 0,
         "sharpness": 0.92,
         "halo": None,
-        "colour": {"light": 0.15, "luma_shift": 0.01, "black_lift": 0.02, "hue_rotation": None, "cast": 0.3, "cast_hue": 30.0, "saturation": None, "contrast": 0.97, "frames_failed": 0},
+        "colour": {
+            "light": 0.15,
+            "luma_shift": 0.01,
+            "black_lift": 0.02,
+            "hue_rotation": None,
+            "cast": 0.3,
+            "cast_hue": 30.0,
+            "saturation": None,
+            "contrast": 0.97,
+            "frames_failed": 0,
+        },
         "measured_at": list(size),
         "cropped_at": list(size),
         "crops": [
@@ -317,12 +354,15 @@ def _checks(size: tuple[int, int]) -> tuple[dict, list[str], str]:
             for n, word, crop_id in zip((7, 15, 23), ("first", "middle", "last"), crop_ids, strict=True)
         ],
     }
-    finding = render_checks.Finding(render_checks.INSERT_HALO, 0.5, 0.8, "s1", "insert halo at t=0:00.50", data={"frame_file_id": proof_id})
+    finding = render_checks.Finding(
+        render_checks.INSERT_HALO, 0.5, 0.8, "s1", "insert halo at t=0:00.50", data={"frame_file_id": proof_id}
+    )
     return render_checks.Checks(inserts=[report], findings=[finding]).as_dict(), crop_ids, proof_id
 
 
 def _tools(monkeypatch, row: SimpleNamespace) -> tuple:
-    from app.services.builtin_tools.video_studio import build_video_studio_tools
+    from app.services.builtin_tools.video_studio import \
+        build_video_studio_tools
     from app.services.video_studio import jobs, projects
 
     project = SimpleNamespace(id=uuid.uuid4(), title="Booth film", revision=3)
@@ -389,7 +429,11 @@ def test_every_crop_of_a_preview_is_attached_and_named_by_the_id_that_opens(monk
     checks, crop_ids, proof_id = _checks((1280, 720))
     row = _row(checks, (1280, 720), scene_id="s1")
     (_defs, executor), project = _tools(monkeypatch, row)
-    result = asyncio.run(executor.execute_tool(ToolCall(id="p1", name="render_video_scene", arguments={"video_id": str(project.id), "scene": "s1"})))
+    result = asyncio.run(
+        executor.execute_tool(
+            ToolCall(id="p1", name="render_video_scene", arguments={"video_id": str(project.id), "scene": "s1"})
+        )
+    )
     assert not result.is_error, result.content
     attached = [ref.file_id for ref in result.files or []]
     # The scene's three frames, every crop of every insert, then the frame each finding shows: all attached, as the
@@ -399,7 +443,9 @@ def test_every_crop_of_a_preview_is_attached_and_named_by_the_id_that_opens(monk
     outcome = json.loads(result.content.split("\n", 1)[0])
     [report] = outcome["checks"]["inserts"]
     assert [crop["file_id"] for crop in report["crops"]] == [f"conv-{fid}" for fid in crop_ids]
-    assert all(crop["file_id"] in attached for crop in report["crops"]), "a crop the answer names that read_file_content refuses"
+    assert all(crop["file_id"] in attached for crop in report["crops"]), (
+        "a crop the answer names that read_file_content refuses"
+    )
     # The frame a finding shows by the same id; no id of the render's own is ever given. Its findings are the
     # answer's own, never a second list under the checks.
     [finding] = outcome["findings"]
@@ -409,7 +455,10 @@ def test_every_crop_of_a_preview_is_attached_and_named_by_the_id_that_opens(monk
     for own in (*crop_ids, proof_id):
         assert own not in result.content.replace(f"conv-{own}", "")
     # The answer's Insert line names the same ids, its colours at its light and the draft's resolution.
-    assert f"first frame file `conv-{crop_ids[0]}`" in result.content and "100% crops of the 1280x720 frame" in result.content
+    assert (
+        f"first frame file `conv-{crop_ids[0]}`" in result.content
+        and "100% crops of the 1280x720 frame" in result.content
+    )
     assert "colour at light 0.15: luminance +1.0%, blacks +2.0%" in result.content
     assert "measured on 1280x720 frames" in result.content
     assert "a render measures and crops them again on its own frames (3840x2160 for ultra)" in result.content
@@ -446,23 +495,41 @@ def test_save_video_frame_cuts_a_region_of_any_moment_at_100_percent(monkeypatch
     monkeypatch.setattr(clips, "frame_picture", picture)
     monkeypatch.setattr(_shared, "_persist_generated_file", persist)
     monkeypatch.setattr(FileRef, "from_attachment", staticmethod(lambda row: row))
-    from app.services.builtin_tools.video_studio import build_video_studio_tools
+    from app.services.builtin_tools.video_studio import \
+        build_video_studio_tools
 
     _defs, executor = build_video_studio_tools(user_id=str(uuid.UUID(int=1)), conversation_id=str(uuid.uuid4()))
-    call = ToolCall(id="f1", name="save_video_frame", arguments={"file_id": str(uuid.uuid4()), "at_seconds": 2.0, "region": {"box": [0.25, 0.25, 0.75, 0.5]}})
+    call = ToolCall(
+        id="f1",
+        name="save_video_frame",
+        arguments={"file_id": str(uuid.uuid4()), "at_seconds": 2.0, "region": {"box": [0.25, 0.25, 0.75, 0.5]}},
+    )
     result = asyncio.run(executor.execute_tool(call))
     assert not result.is_error, result.content
     # Cut from the frame at its own size - never scaled - and at 100 %: the region's own pixels.
     assert asked["max_side"] == clips.REGION_FRAME_MAX_SIDE
     cut = Image.open(io.BytesIO(asked["raw_bytes"]))
     assert cut.size == (1920, 540) and cut.getpixel((10, 10)) == (200, 40, 40)
-    assert "cut at 100% (1920x540 px of the 3840x2160 frame)" in result.content and asked["filename"].endswith(" - region.png")
+    assert "cut at 100% (1920x540 px of the 3840x2160 frame)" in result.content and asked["filename"].endswith(
+        " - region.png"
+    )
     # A quad is cut by its bounding box; a region that encloses nothing is refused before anything is read.
     assert clips.frame_region({"quad": [[0.3, 0.2], [0.7, 0.22], [0.69, 0.7], [0.31, 0.68]]}) == (0.3, 0.2, 0.7, 0.7)
-    for wrong in ({"box": [0.5, 0.5, 0.4, 0.6]}, {"box": [0.1, 0.1]}, {"box": [0, 0, 1, 1], "quad": [[0, 0]] * 4}, "box"):
+    for wrong in (
+        {"box": [0.5, 0.5, 0.4, 0.6]},
+        {"box": [0.1, 0.1]},
+        {"box": [0, 0, 1, 1], "quad": [[0, 0]] * 4},
+        "box",
+    ):
         with pytest.raises(clips.ClipError):
             clips.frame_region(wrong)
-    refused = asyncio.run(executor.execute_tool(ToolCall(id="f2", name="save_video_frame", arguments={"file_id": "x", "region": {"box": [0.5, 0.5, 0.4, 0.6]}})))
+    refused = asyncio.run(
+        executor.execute_tool(
+            ToolCall(
+                id="f2", name="save_video_frame", arguments={"file_id": "x", "region": {"box": [0.5, 0.5, 0.4, 0.6]}}
+            )
+        )
+    )
     assert refused.is_error and "region encloses nothing" in refused.content
 
 
@@ -475,7 +542,9 @@ class _Route:
         self.status: object = None
         self.body = b""
 
-    async def fulfill(self, status: int, body: bytes = b"", content_type: str | None = None, headers: dict | None = None) -> None:
+    async def fulfill(
+        self, status: int, body: bytes = b"", content_type: str | None = None, headers: dict | None = None
+    ) -> None:
         self.status, self.body = status, body
 
     async def abort(self, reason: str) -> None:
@@ -493,7 +562,9 @@ def test_an_ultra_render_measures_and_crops_its_inserts_on_2160p_frames(tmp_path
     Image.fromarray(_blue_lit_shot(3)).resize((1920, 1080), Image.Resampling.BILINEAR).save(still)
     source = tmp_path / "ui.png"
     _dark_ui().save(source)
-    insert = screen_insert.InsertSource(str(source), "image", QUAD, footage=screen_insert.Footage(str(still), "image"), label=LABEL)
+    insert = screen_insert.InsertSource(
+        str(source), "image", QUAD, footage=screen_insert.Footage(str(still), "image"), label=LABEL
+    )
     segments = tmp_path / compositor.SEGMENTS_DIR
     server = compositor.FrameServer(
         compositor.CompositorAssets(inserts={KEY: insert}),
@@ -514,14 +585,18 @@ def test_an_ultra_render_measures_and_crops_its_inserts_on_2160p_frames(tmp_path
     asyncio.run(server.crop(12, shot.getvalue(), {KEY: rect}, (1920, 1080)))
     taken = server.take_audits(0, 30)
     assert taken[KEY]["frames"]["12"]["size"] == [3840, 2160] and taken[KEY]["crop_frame"] == [3840, 2160]
-    (segments / (Path(compositor.segment_name(0, 30)).stem + compositor.AUDIT_SUFFIX)).write_text(json.dumps(taken), encoding="utf-8")
+    (segments / (Path(compositor.segment_name(0, 30)).stem + compositor.AUDIT_SUFFIX)).write_text(
+        json.dumps(taken), encoding="utf-8"
+    )
     merged = compositor.segment_audits(segments, [(0, 30)])
     placed = {KEY: insert_checks.Placed(KEY, "s1", LABEL, 0.0, 1.0, light=insert.light)}
     [report] = insert_checks.reports(merged, placed, fps=30)
     assert report["measured_at"] == [3840, 2160] and report["cropped_at"] == [3840, 2160]
     [crop] = report["crops"]
     assert Image.open(crop["path"]).size == (rect[2] * 2, rect[3] * 2)
-    assert crop["box"] == pytest.approx([rect[0] / 1920, rect[1] / 1080, (rect[0] + rect[2]) / 1920, (rect[1] + rect[3]) / 1080], abs=1e-4)
+    assert crop["box"] == pytest.approx(
+        [rect[0] / 1920, rect[1] / 1080, (rect[0] + rect[2]) / 1920, (rect[1] + rect[3]) / 1080], abs=1e-4
+    )
     crop["file_id"] = crop.pop("path")
     [line] = render_checks.insert_lines(render_checks.Checks(inserts=[report]).as_dict())
     assert "measured on 3840x2160 frames" in line and "100% crops of the 3840x2160 frame" in line
@@ -534,10 +609,19 @@ def test_an_ultra_render_s_answer_says_its_numbers_and_crops_are_its_own_2160p_f
     checks, crop_ids, proof = _checks((3840, 2160))
     row = _row(checks, (3840, 2160), scene_id=None)
     (_defs, executor), project = _tools(monkeypatch, row)
-    result = asyncio.run(executor.execute_tool(ToolCall(id="r1", name="render_video", arguments={"video_id": str(project.id), "quality": "ultra"})))
+    result = asyncio.run(
+        executor.execute_tool(
+            ToolCall(id="r1", name="render_video", arguments={"video_id": str(project.id), "quality": "ultra"})
+        )
+    )
     assert not result.is_error, result.content
     # The poster, the crops, then the frame the finding shows: every file the checks name is attached.
-    assert [ref.file_id for ref in result.files or []] == [f"conv-{fid}" for fid in [row.poster_file_id, *crop_ids, proof]]
-    assert "Its numbers (sharpness, colours) were measured on this render's own 3840x2160 frames, never on a preview's." in result.content
+    assert [ref.file_id for ref in result.files or []] == [
+        f"conv-{fid}" for fid in [row.poster_file_id, *crop_ids, proof]
+    ]
+    assert (
+        "Its numbers (sharpness, colours) were measured on this render's own 3840x2160 frames, never on a preview's."
+        in result.content
+    )
     assert "measured on 3840x2160 frames" in result.content and "100% crops of the 3840x2160 frame" in result.content
     assert f"first frame file `conv-{crop_ids[0]}`" in result.content

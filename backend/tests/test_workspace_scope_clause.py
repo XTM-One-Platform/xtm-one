@@ -10,14 +10,13 @@ is resolved when the list runs.
 import uuid
 
 import pytest
-from fastapi import HTTPException
-from sqlalchemy.dialects import postgresql
-
 from app.api.v1.helpers import workspace_filter
 from app.models.shared_state import SharedState
 from app.models.work_item import WorkItem
 from app.models.workset import Workset
 from app.services.fleet_views import workspace_scope_clause
+from fastapi import HTTPException
+from sqlalchemy.dialects import postgresql
 
 
 def _sql(clause) -> str:

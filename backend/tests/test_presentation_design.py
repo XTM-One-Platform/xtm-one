@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-from app.services.presentation_design import (
-    TemplateDesign,
-    normalize_template_design,
-    template_design,
-)
+from app.services.presentation_design import (TemplateDesign,
+                                              normalize_template_design,
+                                              template_design)
 from app.services.template_container_seed import _FILIGRAN_BRAND_DESIGN
 
 FLAT = {

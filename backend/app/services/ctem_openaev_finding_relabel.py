@@ -26,10 +26,9 @@ import re
 import uuid
 from typing import Any
 
+from app.models.ctem_signal import CtemSignal
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.ctem_signal import CtemSignal
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +61,8 @@ def is_candidate(label: str | None, evidence: Any) -> bool:
 
 
 def _integration_of(evidence: dict[str, Any]) -> str | None:
-    from app.services.ctem_signals import INTEGRATION_EVIDENCE, INTEGRATIONS_EVIDENCE
+    from app.services.ctem_signals import (INTEGRATION_EVIDENCE,
+                                           INTEGRATIONS_EVIDENCE)
 
     first = evidence.get(INTEGRATION_EVIDENCE)
     if first:
@@ -85,7 +85,10 @@ def relabelled(finding: Any, evidence: dict[str, Any], label: str | None) -> tup
     The facts and asset keys of ``ctem_signal_listeners._openaev_signal``; the label the
     signal carried is kept as ``openaev_message`` when it was OpenAEV's line.
     """
-    from app.services.ctem_signal_listeners import DISPLAY_LABEL, finding_evidence, finding_label, finding_meta
+    from app.services.ctem_signal_listeners import (DISPLAY_LABEL,
+                                                    finding_evidence,
+                                                    finding_label,
+                                                    finding_meta)
 
     facts = finding_meta(finding)
     merged = dict(evidence)

@@ -21,12 +21,10 @@ from app.core.config import settings
 from app.services.tracing.base import TracingBackend
 from app.services.tracing.clickhouse_sink import ClickHouseSink
 from app.services.tracing.local_sink import LocalPGSink
-from app.services.tracing.read_store import (
-    ClickHouseTraceReadStore,
-    PostgresTraceReadStore,
-    TraceReadStore,
-    TraceStoreProvider,
-)
+from app.services.tracing.read_store import (ClickHouseTraceReadStore,
+                                             PostgresTraceReadStore,
+                                             TraceReadStore,
+                                             TraceStoreProvider)
 
 
 @dataclass(slots=True)
@@ -35,10 +33,7 @@ class TraceStoreNotSupportedError(RuntimeError):
     operation: str
 
     def __str__(self) -> str:  # pragma: no cover - trivial formatting
-        return (
-            f"Trace store provider '{self.provider}' does not support operation "
-            f"'{self.operation}' yet"
-        )
+        return f"Trace store provider '{self.provider}' does not support operation '{self.operation}' yet"
 
 
 class MirrorTracingSink:

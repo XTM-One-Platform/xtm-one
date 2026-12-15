@@ -8,22 +8,13 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import jwt as pyjwt
 import pytest
+from app.core.config import settings
+from app.core.xtm_auth import (CrossJWTPayload, _get_jwk_client, _hkdf_derive,
+                               _kid, _normalize_url, _private_key,
+                               _public_key_raw, get_jwks_payload,
+                               issue_xtm_jwt, verify_xtm_jwt)
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
-
-from app.core.config import settings
-from app.core.xtm_auth import (
-    CrossJWTPayload,
-    _get_jwk_client,
-    _hkdf_derive,
-    _kid,
-    _normalize_url,
-    _private_key,
-    _public_key_raw,
-    get_jwks_payload,
-    issue_xtm_jwt,
-    verify_xtm_jwt,
-)
 
 _BASE_URL = _normalize_url(settings.base_url)
 
@@ -68,9 +59,7 @@ class TestKeyDerivation:
         assert len(_public_key_raw) == 32
 
     def test_private_key_matches_public(self):
-        pub = _private_key.public_key().public_bytes(
-            encoding=Encoding.Raw, format=PublicFormat.Raw
-        )
+        pub = _private_key.public_key().public_bytes(encoding=Encoding.Raw, format=PublicFormat.Raw)
         assert pub == _public_key_raw
 
     def test_different_secret_yields_different_key(self):
@@ -89,7 +78,9 @@ class TestIssueXtmJwt:
         user_id = uuid.uuid4()
         token = issue_xtm_jwt(user_id, "alice@example.com", "https://target.test")
         decoded = pyjwt.decode(
-            token, _private_key.public_key(), algorithms=["EdDSA"],
+            token,
+            _private_key.public_key(),
+            algorithms=["EdDSA"],
             audience="https://target.test",
         )
         assert decoded["sub"] == str(user_id)
@@ -106,7 +97,9 @@ class TestIssueXtmJwt:
     def test_audience_always_present(self):
         token = issue_xtm_jwt(uuid.uuid4(), "a@b.com", "https://target.test")
         decoded = pyjwt.decode(
-            token, _private_key.public_key(), algorithms=["EdDSA"],
+            token,
+            _private_key.public_key(),
+            algorithms=["EdDSA"],
             audience="https://target.test",
         )
         assert decoded["aud"] == "https://target.test"
@@ -115,7 +108,9 @@ class TestIssueXtmJwt:
         """External audience URL is not normalized — used exactly as provided."""
         token = issue_xtm_jwt(uuid.uuid4(), "a@b.com", "https://target.test/")
         decoded = pyjwt.decode(
-            token, _private_key.public_key(), algorithms=["EdDSA"],
+            token,
+            _private_key.public_key(),
+            algorithms=["EdDSA"],
             audience="https://target.test/",
         )
         assert decoded["aud"] == "https://target.test/"
@@ -125,21 +120,22 @@ class TestIssueXtmJwt:
         wrong_seed = _hkdf_derive(b"wrong-secret", b"xtm:jwt:ed25519:seed::v1")
         wrong_key = Ed25519PrivateKey.from_private_bytes(wrong_seed)
         with pytest.raises(pyjwt.InvalidSignatureError):
-            pyjwt.decode(token, wrong_key.public_key(), algorithms=["EdDSA"],
-                         audience="https://target.test")
+            pyjwt.decode(token, wrong_key.public_key(), algorithms=["EdDSA"], audience="https://target.test")
 
     def test_expired_token_rejected(self):
         now = datetime.now(UTC)
         payload = {
-            "iss": _BASE_URL, "sub": str(uuid.uuid4()), "email": "a@b.com",
+            "iss": _BASE_URL,
+            "sub": str(uuid.uuid4()),
+            "email": "a@b.com",
             "aud": "https://target.test",
-            "iat": now - timedelta(minutes=20), "exp": now - timedelta(minutes=10),
+            "iat": now - timedelta(minutes=20),
+            "exp": now - timedelta(minutes=10),
             "jti": str(uuid.uuid4()),
         }
         token = pyjwt.encode(payload, _private_key, algorithm="EdDSA", headers={"kid": _kid})
         with pytest.raises(pyjwt.ExpiredSignatureError):
-            pyjwt.decode(token, _private_key.public_key(), algorithms=["EdDSA"],
-                         audience="https://target.test")
+            pyjwt.decode(token, _private_key.public_key(), algorithms=["EdDSA"], audience="https://target.test")
 
 
 # ---------------------------------------------------------------------------
@@ -230,9 +226,7 @@ def _make_mock_db(
     (none when not *trusted*), reached on *api_url* when given."""
     mock_result = MagicMock()
     mock_result.all.return_value = (
-        [SimpleNamespace(platform_identifier="openaev", platform_url=platform_url, api_url=api_url)]
-        if trusted
-        else []
+        [SimpleNamespace(platform_identifier="openaev", platform_url=platform_url, api_url=api_url)] if trusted else []
     )
     db = AsyncMock()
     db.execute = AsyncMock(return_value=mock_result)
@@ -240,15 +234,21 @@ def _make_mock_db(
 
 
 def _sign_remote_token(
-    issuer: str, email: str, audience: str,
+    issuer: str,
+    email: str,
+    audience: str,
     private_key: Ed25519PrivateKey | None = None,
-    kid: str | None = None, expired: bool = False,
+    kid: str | None = None,
+    expired: bool = False,
 ) -> str:
     pk = private_key or _private_key
     k = kid or _kid
     now = datetime.now(UTC)
     payload = {
-        "iss": issuer, "sub": str(uuid.uuid4()), "email": email, "aud": audience,
+        "iss": issuer,
+        "sub": str(uuid.uuid4()),
+        "email": email,
+        "aud": audience,
         "iat": now - timedelta(minutes=20) if expired else now,
         "exp": now - timedelta(minutes=10) if expired else now + timedelta(minutes=10),
         "jti": str(uuid.uuid4()),
@@ -257,7 +257,9 @@ def _sign_remote_token(
 
 
 def _mock_signing_key(public_key_raw: bytes):
-    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import \
+        Ed25519PublicKey
+
     pub = Ed25519PublicKey.from_public_bytes(public_key_raw)
     sk = MagicMock()
     sk.key = pub
@@ -292,8 +294,7 @@ class TestVerifyXtmJwt:
 
     async def test_missing_iss_claim_returns_none(self):
         now = datetime.now(UTC)
-        payload = {"sub": str(uuid.uuid4()), "email": "a@b.com",
-                   "iat": now, "exp": now + timedelta(minutes=10)}
+        payload = {"sub": str(uuid.uuid4()), "email": "a@b.com", "iat": now, "exp": now + timedelta(minutes=10)}
         token = pyjwt.encode(payload, _private_key, algorithm="EdDSA", headers={"kid": _kid})
         db = _make_mock_db()
         assert await verify_xtm_jwt(token, db) is None
@@ -301,8 +302,14 @@ class TestVerifyXtmJwt:
     async def test_missing_email_claim_returns_none(self):
         issuer = "https://remote.test"
         now = datetime.now(UTC)
-        payload = {"iss": issuer, "sub": str(uuid.uuid4()), "aud": _BASE_URL,
-                   "iat": now, "exp": now + timedelta(minutes=10), "jti": str(uuid.uuid4())}
+        payload = {
+            "iss": issuer,
+            "sub": str(uuid.uuid4()),
+            "aud": _BASE_URL,
+            "iat": now,
+            "exp": now + timedelta(minutes=10),
+            "jti": str(uuid.uuid4()),
+        }
         token = pyjwt.encode(payload, _private_key, algorithm="EdDSA", headers={"kid": _kid})
         db = _make_mock_db(trusted=True)
 
@@ -314,6 +321,7 @@ class TestVerifyXtmJwt:
 
     async def test_jwks_fetch_failure_returns_none(self):
         from jwt import PyJWKClientError
+
         token = _sign_remote_token("https://remote.test", "a@b.com", _BASE_URL)
         db = _make_mock_db(trusted=True)
 
@@ -351,7 +359,9 @@ class TestVerifyXtmJwt:
 
 class TestJwksRoundTrip:
     def test_consumer_can_verify_via_jwks(self):
-        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import \
+            Ed25519PublicKey
+
         token = issue_xtm_jwt(uuid.uuid4(), "alice@example.com", "https://target.test")
         key_data = get_jwks_payload()["keys"][0]
         x_padded = key_data["x"] + "=" * (-len(key_data["x"]) % 4)

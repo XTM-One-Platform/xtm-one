@@ -10,12 +10,12 @@ from __future__ import annotations
 import uuid
 
 import pytest
-
 from app.core.config import Settings, settings
 from app.services.sandbox_workspace import checks, labs, services
 from app.services.sandbox_workspace.manifest import Limits
 from app.services.sandbox_workspace.session import WorkspaceSession
-from app.services.sandbox_workspace.store import MemoryWorkspaceStore, WorkspaceScope
+from app.services.sandbox_workspace.store import (MemoryWorkspaceStore,
+                                                  WorkspaceScope)
 
 SERVICES = """
 [service.search]

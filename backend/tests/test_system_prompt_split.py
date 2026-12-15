@@ -13,13 +13,14 @@ import uuid
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-
 from app.llm.anthropic_provider import AnthropicProvider, _apply_prompt_caching
 from app.llm.base import ChatMessage
-from app.llm.system_prompt_split import SYSTEM_VOLATILE_TAIL_MARKER, split_system_prompt
+from app.llm.system_prompt_split import (SYSTEM_VOLATILE_TAIL_MARKER,
+                                         split_system_prompt)
 from app.models.agent import Agent
 from app.models.assignment import Assignment
-from app.services.builtin_tools.prompting import TIME_QUOTING_RULE, format_datetime_prompt
+from app.services.builtin_tools.prompting import (TIME_QUOTING_RULE,
+                                                  format_datetime_prompt)
 
 _CACHE = {"type": "ephemeral"}
 

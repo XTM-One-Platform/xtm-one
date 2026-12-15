@@ -14,7 +14,6 @@ from typing import Any
 
 import numpy as np
 import pytest
-
 from app.services.video_studio import cut_blend, encoder, render_checks
 
 PLAN: dict[str, Any] = {

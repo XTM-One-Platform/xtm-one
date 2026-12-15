@@ -16,7 +16,6 @@ Create Date: 2026-09-03 13:10:00.000000
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-
 from alembic import op
 from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
 
@@ -36,10 +35,7 @@ def upgrade() -> None:
         return
     terminate_lock_holders(conn, "channel_bots")
     set_lock_timeout(conn)
-    op.execute(
-        "ALTER TABLE channel_bots ADD COLUMN IF NOT EXISTS "
-        "requires_approval BOOLEAN NOT NULL DEFAULT TRUE"
-    )
+    op.execute("ALTER TABLE channel_bots ADD COLUMN IF NOT EXISTS requires_approval BOOLEAN NOT NULL DEFAULT TRUE")
 
 
 def downgrade() -> None:

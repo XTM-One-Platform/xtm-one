@@ -42,42 +42,40 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from app.enterprise import license_certificate, licensing
+from app.enterprise import platform_license_validator as plv
+from app.enterprise.license_certificate import (MAX_LICENSE_PEM_CHARS,
+                                                TolerantLicenseCertificate,
+                                                load_license_certificate)
+from app.enterprise.licensing import (LICENSE_OID_CREATOR,
+                                      LICENSE_OID_DAILY_QUOTA,
+                                      LICENSE_OID_MONTHLY_QUOTA,
+                                      LICENSE_OID_OPENCTI_IDS,
+                                      LICENSE_OID_YEARLY_QUOTA, LicenseInfo,
+                                      LicenseValidationError, XTMLicenseInfo,
+                                      _get_extension_value,
+                                      _load_trust_anchor_public_key,
+                                      clear_license_cache,
+                                      decode_xtm_license_pem,
+                                      extract_license_product,
+                                      get_license_info, get_xtm_license_info,
+                                      validate_enterprise_license_for_install)
+from app.enterprise.platform_license_validator import (
+    OPENAEV_CA_PEM, OPENCTI_CA_PEM, validate_platform_license)
+from app.enterprise.xtm_ca import XTM_CA_PEM
+from app.services.agent_failure_pool import (POOL_RECHARGE_KIND,
+                                             SUPPORT_CODE_PREFIX,
+                                             verify_support_code)
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
-from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat, PublicFormat
+from cryptography.hazmat.primitives.serialization import (Encoding,
+                                                          NoEncryption,
+                                                          PrivateFormat,
+                                                          PublicFormat)
 from cryptography.utils import CryptographyDeprecationWarning
 from cryptography.x509.name import _ASN1Type
 from cryptography.x509.oid import NameOID
-
-from app.enterprise import license_certificate, licensing
-from app.enterprise import platform_license_validator as plv
-from app.enterprise.license_certificate import (
-    MAX_LICENSE_PEM_CHARS,
-    TolerantLicenseCertificate,
-    load_license_certificate,
-)
-from app.enterprise.licensing import (
-    LICENSE_OID_CREATOR,
-    LICENSE_OID_DAILY_QUOTA,
-    LICENSE_OID_MONTHLY_QUOTA,
-    LICENSE_OID_OPENCTI_IDS,
-    LICENSE_OID_YEARLY_QUOTA,
-    LicenseInfo,
-    LicenseValidationError,
-    XTMLicenseInfo,
-    _get_extension_value,
-    _load_trust_anchor_public_key,
-    clear_license_cache,
-    decode_xtm_license_pem,
-    extract_license_product,
-    get_license_info,
-    get_xtm_license_info,
-    validate_enterprise_license_for_install,
-)
-from app.enterprise.platform_license_validator import OPENAEV_CA_PEM, OPENCTI_CA_PEM, validate_platform_license
-from app.enterprise.xtm_ca import XTM_CA_PEM
-from app.services.agent_failure_pool import POOL_RECHARGE_KIND, SUPPORT_CODE_PREFIX, verify_support_code
 
 APP = Path(__file__).resolve().parent.parent / "app"
 

@@ -5,14 +5,9 @@ can self-correct (fixes "No executor registered for tool: evaluate" bug)."""
 import asyncio
 import re
 
-from app.tools.base import (
-    CallableToolExecutor,
-    CompositeToolExecutor,
-    ScopedToolExecutor,
-    ToolCall,
-    ToolDefinition,
-    _format_tool_not_found,
-)
+from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                            ScopedToolExecutor, ToolCall, ToolDefinition,
+                            _format_tool_not_found)
 
 #: The aliases the tools of these tests declare, as their owners do.
 _DECLARED_ALIASES = {"search_github_issues": ("list_github_issues",)}
@@ -112,9 +107,7 @@ def test_unregistered_tool_truncates_long_tool_lists():
 
     assert result.is_error
     match = re.search(r"\.\.\. and (\d+) more", result.content)
-    assert match is not None, (
-        f"Expected truncation marker in error content: {result.content!r}"
-    )
+    assert match is not None, f"Expected truncation marker in error content: {result.content!r}"
     truncated_count = int(match.group(1))
     assert 0 < truncated_count < total_tools
     assert sorted(tool_names)[0] in result.content

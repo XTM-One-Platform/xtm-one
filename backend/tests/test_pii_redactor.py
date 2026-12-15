@@ -16,13 +16,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
-
-from app.services.pii_redactor import (
-    ALL_ENTITY_TYPES,
-    RedactionConfig,
-    RedactionResult,
-    redact_pii,
-)
+from app.services.pii_redactor import (ALL_ENTITY_TYPES, RedactionConfig,
+                                       RedactionResult, redact_pii)
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -33,8 +28,7 @@ def _assert_placeholder(result: RedactionResult, entity_type: str) -> None:
     """Assert that the redacted text contains the placeholder for *entity_type*."""
     placeholder = f"[{entity_type}]"
     assert placeholder in result.redacted_text, (
-        f"Expected placeholder {placeholder!r} in redacted text: "
-        f"{result.redacted_text!r}"
+        f"Expected placeholder {placeholder!r} in redacted text: {result.redacted_text!r}"
     )
     assert result.summary.get(entity_type, 0) >= 1
     assert result.was_redacted
@@ -43,8 +37,7 @@ def _assert_placeholder(result: RedactionResult, entity_type: str) -> None:
 def _assert_not_in_result(result: RedactionResult, sensitive: str) -> None:
     """Assert that *sensitive* text does not appear in the redacted output."""
     assert sensitive not in result.redacted_text, (
-        f"Sensitive value {sensitive!r} should have been redacted but is "
-        f"still present in: {result.redacted_text!r}"
+        f"Sensitive value {sensitive!r} should have been redacted but is still present in: {result.redacted_text!r}"
     )
 
 
@@ -201,11 +194,7 @@ def test_ssn_does_not_match_invalid():
 
 
 def test_jwt_token():
-    jwt = (
-        "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9"
-        ".eyJzdWIiOiJ1c2VyXzEyMyJ9"
-        ".SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
-    )
+    jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyXzEyMyJ9.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
     result = redact_pii(f"Authorization: Bearer {jwt}")
     _assert_placeholder(result, "JWT_TOKEN")
     _assert_not_in_result(result, jwt)
@@ -270,11 +259,7 @@ def test_private_key_rsa_block():
 
 
 def test_private_key_openssh_block():
-    pem = (
-        "-----BEGIN OPENSSH PRIVATE KEY-----\n"
-        "b3BlbnNzaC1rZXktdjEAAAAA\n"
-        "-----END OPENSSH PRIVATE KEY-----"
-    )
+    pem = "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\n-----END OPENSSH PRIVATE KEY-----"
     result = redact_pii(pem)
     _assert_placeholder(result, "PRIVATE_KEY")
 
@@ -354,9 +339,7 @@ def test_private_key_assignment_keeps_specific_classification():
     survives.
     """
     text = (
-        "private_key=-----BEGIN RSA PRIVATE KEY-----\n"
-        "MIIEpAIBAAKCAQEA1234567890abcdef\n"
-        "-----END RSA PRIVATE KEY-----"
+        "private_key=-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEA1234567890abcdef\n-----END RSA PRIVATE KEY-----"
     )
     result = redact_pii(text)
     assert "[PRIVATE_KEY]" in result.redacted_text
@@ -450,9 +433,7 @@ def test_stack_trace_with_ip():
 
 
 def test_config_disable_email():
-    config = RedactionConfig(
-        enabled_types=ALL_ENTITY_TYPES - frozenset({"EMAIL"})
-    )
+    config = RedactionConfig(enabled_types=ALL_ENTITY_TYPES - frozenset({"EMAIL"}))
     text = "Contact user@example.com at 10.0.0.1"
     result = redact_pii(text, config=config)
     # Email should NOT be redacted
@@ -533,9 +514,7 @@ async def test_create_github_issue_keeps_email_in_title():
 
     issue_response = {"number": 42, "html_url": "https://github.com/org/repo/issues/42"}
 
-    with patch(
-        "app.integrations.providers.github._common.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.github._common.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (_mock_http_response(issue_response), None)
         result = await fn(
             repo="org/repo",
@@ -558,9 +537,7 @@ async def test_create_github_issue_keeps_ip_in_body():
 
     issue_response = {"number": 7, "html_url": "https://github.com/org/repo/issues/7"}
 
-    with patch(
-        "app.integrations.providers.github._common.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.github._common.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (_mock_http_response(issue_response), None)
         await fn(
             repo="org/repo",
@@ -582,9 +559,7 @@ async def test_create_github_issue_clean_input_unchanged():
 
     issue_response = {"number": 1, "html_url": "https://github.com/org/repo/issues/1"}
 
-    with patch(
-        "app.integrations.providers.github._common.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.github._common.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (_mock_http_response(issue_response), None)
         await fn(
             repo="org/repo",
@@ -609,9 +584,7 @@ async def test_create_github_issue_logs_warning_on_secret(caplog):
 
     issue_response = {"number": 99, "html_url": "https://github.com/org/repo/issues/99"}
 
-    with patch(
-        "app.integrations.providers.github._common.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.github._common.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (_mock_http_response(issue_response), None)
         with caplog.at_level(logging.WARNING, logger="app.integrations.providers.github.write_redaction"):
             result = await fn(

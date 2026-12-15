@@ -27,16 +27,15 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
-from sqlalchemy import inspect, select
-from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.email_domains import parse_allowed_domains
 from app.core.security import SecretReferenceError, decrypt_value
 from app.core.utils import format_exception_message
 from app.models.scim_token import ScimToken
 from app.models.sso_config import SSOConfig
 from app.models.user import User
+from sqlalchemy import inspect, select
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +51,10 @@ def _oidc_secret(ciphertext: str | None, label: str) -> str | None:
     try:
         return decrypt_value(ciphertext)
     except SecretReferenceError:
-        logger.warning("The stored OIDC %s is a vault reference, which this field does not read: OIDC sign-in is off until it is replaced", label)
+        logger.warning(
+            "The stored OIDC %s is a vault reference, which this field does not read: OIDC sign-in is off until it is replaced",
+            label,
+        )
         return None
 
 
@@ -227,9 +229,7 @@ async def license_end_notice(db: AsyncSession) -> LicenseEndNotice | None:
         return None
     row = (await db.execute(select(SSOConfig).limit(1))).scalar_one_or_none()
     sso = row is not None and _stores_sso(row)
-    scim = (
-        await db.execute(select(ScimToken.id).where(ScimToken.revoked_at.is_(None)).limit(1))
-    ).first() is not None
+    scim = (await db.execute(select(ScimToken.id).where(ScimToken.revoked_at.is_(None)).limit(1))).first() is not None
     if not (sso or scim):
         return None
     return LicenseEndNotice(ends_at=ends_at, sso=sso, scim=scim)

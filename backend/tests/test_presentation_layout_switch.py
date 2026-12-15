@@ -21,23 +21,18 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from app.services.presentation_layout_switch import (LayoutSwitch,
+                                                     LayoutSwitchError,
+                                                     layout_label,
+                                                     switch_slide_layout)
 from fastapi import HTTPException
-
-from app.services.presentation_layout_switch import (
-    LayoutSwitch,
-    LayoutSwitchError,
-    layout_label,
-    switch_slide_layout,
-)
 
 #: The v1 layout ids retired by #5257 (migration u5257presv101 rewrote the stored ones).
 RETIRED_LAYOUTS: tuple[str, ...] = ("two_columns", "comparison", "generic")
-from app.services.presentation_spec import (
-    SLIDE_LAYOUTS,
-    slide_model,
-    validate_spec,
-)
-from app.services.presentations import serialize_presentation, template_supported_layouts
+from app.services.presentation_spec import (SLIDE_LAYOUTS, slide_model,
+                                            validate_spec)
+from app.services.presentations import (serialize_presentation,
+                                        template_supported_layouts)
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 FRONTEND_ROOT = BACKEND_ROOT.parent / "frontend"
@@ -194,7 +189,13 @@ def _dashboard_slide() -> dict:
         "title": "Adoption keeps compounding",
         "subtitle": "Q4 in numbers",
         "tiles": [
-            {"value": "6,250", "label": "Active instances", "delta": "+9%", "trend": "up", "sparkline": [4.8, 5.3, 6.25]},
+            {
+                "value": "6,250",
+                "label": "Active instances",
+                "delta": "+9%",
+                "trend": "up",
+                "sparkline": [4.8, 5.3, 6.25],
+            },
             {"value": "38%", "label": "On 6.x", "trend": "up"},
             {"value": "112", "label": "EE trials", "tone": "success"},
         ],
@@ -427,7 +428,9 @@ def test_leaving_the_agenda_reports_the_style_that_changed_the_look():
     auto rule draws - `grid` at three columns, `list` at two - is a default said
     out loud and stays silent, like `flow: "row"`."""
     grid_items = {"items": [{"title": f"Section {n}"} for n in range(1, 7)]}
-    chips_on_the_grid = switch_slide_layout({**_agenda_slide(), **grid_items, "columns": 3, "style": "list"}, "takeaways")
+    chips_on_the_grid = switch_slide_layout(
+        {**_agenda_slide(), **grid_items, "columns": 3, "style": "list"}, "takeaways"
+    )
     assert chips_on_the_grid.slide["columns"] == 3
     assert "style" not in chips_on_the_grid.slide
     assert any("List style" in note and "only an agenda slide draws it" in note for note in chips_on_the_grid.dropped)
@@ -665,7 +668,10 @@ def test_content_to_dashboard_reads_metrics_as_tiles_and_figures_as_panels():
         "layout": "content",
         "title": "Q4 in figures",
         "blocks": [
-            {"type": "metrics_grid", "items": [{"value": "42%", "label": "Fewer alerts"}, {"value": "11 min", "label": "Triage"}]},
+            {
+                "type": "metrics_grid",
+                "items": [{"value": "42%", "label": "Fewer alerts"}, {"value": "11 min", "label": "Triage"}],
+            },
             {"type": "heading", "content": "Alerts per week", "level": 3},
             {
                 "type": "chart",

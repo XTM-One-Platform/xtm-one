@@ -18,12 +18,11 @@ reach the artifact's files alone (``file_access.can_read_file``).
 import uuid
 from datetime import UTC, datetime
 
+from app.core.database import Base
+from app.models.visibility import VisibilityColumns
 from sqlalchemy import DateTime, ForeignKey, Index, String, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
-from app.models.visibility import VisibilityColumns
 
 
 class ChatArtifactShare(VisibilityColumns, Base):

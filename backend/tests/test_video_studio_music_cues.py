@@ -6,16 +6,10 @@ the join of the cues' samples, the ranges each AI cue is composed for, and the s
 
 import numpy as np
 import pytest
-
 from app.services.video_studio import music
-from app.services.video_studio.spec import (
-    Music,
-    VideoSpecError,
-    authored_spec,
-    music_cue_ranges,
-    parse_video_spec,
-    referenced_ids,
-)
+from app.services.video_studio.spec import (Music, VideoSpecError,
+                                            authored_spec, music_cue_ranges,
+                                            parse_video_spec, referenced_ids)
 
 TRACK_A = "00000000-0000-0000-0000-0000000000a1"
 TRACK_B = "00000000-0000-0000-0000-0000000000a2"

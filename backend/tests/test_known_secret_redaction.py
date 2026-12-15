@@ -14,26 +14,18 @@ import logging
 import uuid
 
 import pytest
-from sqlalchemy import JSON, Column, Integer, String, Text, create_engine, insert, select, text, update
-from sqlalchemy.orm import DeclarativeBase, Session
-
 from app.core.database import json_serializer
-from app.core.redaction import (
-    MIN_KNOWN_SECRET_LENGTH,
-    SECRET_DISPLAY_TEXT,
-    SECRET_MARKER_RE,
-    KnownSecretStream,
-    bind_known_secrets,
-    current_known_secrets,
-    known_secrets_scope,
-    known_secrets_scoped,
-    redact_known_secrets,
-    redact_known_secrets_for_display,
-    redact_log_event,
-    redact_secrets,
-    remember_secret_value,
-    restore_known_secrets,
-)
+from app.core.redaction import (MIN_KNOWN_SECRET_LENGTH, SECRET_DISPLAY_TEXT,
+                                SECRET_MARKER_RE, KnownSecretStream,
+                                bind_known_secrets, current_known_secrets,
+                                known_secrets_scope, known_secrets_scoped,
+                                redact_known_secrets,
+                                redact_known_secrets_for_display,
+                                redact_log_event, redact_secrets,
+                                remember_secret_value, restore_known_secrets)
+from sqlalchemy import (JSON, Column, Integer, String, Text, create_engine,
+                        insert, select, text, update)
+from sqlalchemy.orm import DeclarativeBase, Session
 
 TOKEN_ID = "11111111-1111-4111-8111-111111111111"
 TOKEN = "ghp_SuperSecretValue42"
@@ -92,7 +84,7 @@ def test_a_value_escaped_inside_a_json_string_is_redacted_too():
         remember_secret_value(PASSWORD_ID, PASSWORD)
         for document in (json.dumps({"password": PASSWORD}), json.dumps({"password": PASSWORD}, ensure_ascii=False)):
             stored = redact_known_secrets(document)
-            assert "pa\\\"ss" not in stored and "word\\nwith" not in stored
+            assert 'pa\\"ss' not in stored and "word\\nwith" not in stored
             assert _markers(stored) == [PASSWORD_ID]
             # The marker needs no escaping: the document stays valid JSON.
             assert json.loads(stored)["password"].startswith("[[SECRET_VARIABLE:")
@@ -298,7 +290,9 @@ def test_a_value_that_starts_a_longer_one_is_held_until_the_next_chunk(display):
     whole = "".join(shown)
     assert "MORESECRET" not in whole and "abcdefgh" not in whole
     assert shown[0] == "key "
-    assert whole == (f"key {SECRET_DISPLAY_TEXT} done" if display else whole) and (display or _markers(whole) == [long_id])
+    assert whole == (f"key {SECRET_DISPLAY_TEXT} done" if display else whole) and (
+        display or _markers(whole) == [long_id]
+    )
     assert "abcdefgh" not in "".join(alone_shown)
     assert display or _markers("".join(alone_shown)) == [TOKEN_ID]
 
@@ -405,7 +399,9 @@ async def test_split_reasoning_never_shows_a_value_in_part():
         await on_event({"status": "tool_start", "tool": "http_request"})
         await release()
 
-    reasoning = "".join(item["content"] for kind, item in wire if kind == "event" and item.get("status") == "thinking_text")
+    reasoning = "".join(
+        item["content"] for kind, item in wire if kind == "event" and item.get("status") == "thinking_text"
+    )
     for kind, item in wire:
         if kind == "event" and item.get("status") == "thinking_text":
             assert "Super" not in item["content"] and "Value42" not in item["content"]
@@ -519,7 +515,9 @@ def test_the_frontend_shows_markers_with_the_backends_pattern_and_text():
     import re
     from pathlib import Path
 
-    mirror = (Path(__file__).resolve().parents[2] / "frontend/src/pages/chat/secretMarkers.ts").read_text(encoding="utf-8")
+    mirror = (Path(__file__).resolve().parents[2] / "frontend/src/pages/chat/secretMarkers.ts").read_text(
+        encoding="utf-8"
+    )
     frontend_pattern = re.search(r"SECRET_MARKER_RE =\s*/(.+?)/g;", mirror, re.S).group(1)
     # The same marker, without the backend's capture groups.
     assert frontend_pattern == SECRET_MARKER_RE.pattern.replace("(", "").replace(")", "")
@@ -684,7 +682,8 @@ def test_a_loaded_row_keeps_what_this_flush_does_not_write(sqlite_engine):
 
 
 def test_the_trace_sanitizers_redact_in_the_capturing_task():
-    from app.services.langfuse_tracing import _sanitize_for_langfuse, _sanitize_for_storage
+    from app.services.langfuse_tracing import (_sanitize_for_langfuse,
+                                               _sanitize_for_storage)
 
     payload = {"messages": [{"role": "system", "content": f"key {TOKEN}"}], "id": str(uuid.uuid4())}
     with known_secrets_scope("run-1"):

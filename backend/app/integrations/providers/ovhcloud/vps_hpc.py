@@ -6,7 +6,8 @@ from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._common import LIMIT, OFFSET, OvhClient, clamp, list_with_details, page_note, render, seg, tool
+from ._common import (LIMIT, OFFSET, OvhClient, clamp, list_with_details,
+                      page_note, render, seg, tool)
 
 _VPS = {"type": "string", "description": "VPS service name, e.g. vps-1a2b3c4d.vps.ovh.net."}
 _HPC = {"type": "string", "description": "Hosted Private Cloud service name, e.g. pcc-1-2-3-4."}

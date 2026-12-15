@@ -7,9 +7,8 @@ overlap; an unknown or missing column keeps the newest-first order. ``action``,
 """
 
 import pytest
-from sqlalchemy.dialects import postgresql
-
 from app.api.v1 import audit_logs
+from sqlalchemy.dialects import postgresql
 
 
 def _sql(clauses) -> list[str]:

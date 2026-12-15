@@ -30,11 +30,10 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.agents.builtin_agents import BUILTIN_SKILLS
 from app.models.agent_skill import AgentSkill
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 #: The built-in skills a General Assistant carries until its admin chooses.
 GENERAL_ASSISTANT_SKILL_SLUGS: tuple[str, ...] = tuple(

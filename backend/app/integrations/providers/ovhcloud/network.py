@@ -6,7 +6,8 @@ from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._common import LIMIT, OFFSET, OvhClient, clamp, list_with_details, page_note, render, seg, tool
+from ._common import (LIMIT, OFFSET, OvhClient, clamp, list_with_details,
+                      page_note, render, seg, tool)
 
 _IP_BLOCK = {"type": "string", "description": "IP block, e.g. 203.0.113.0/28 or 203.0.113.4/32."}
 _IPLB = {"type": "string", "description": "IP Load Balancing service name, e.g. loadbalancer-1a2b3c."}

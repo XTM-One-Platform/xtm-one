@@ -25,11 +25,6 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from pydantic import BaseModel, Field, model_validator
-from sqlalchemy.exc import DBAPIError
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import get_current_user, require_admin
 from app.core.config import settings
 from app.core.database import async_session, get_db
@@ -57,6 +52,10 @@ from app.services import ctem_version_match as version_match
 from app.services.ctem_case_chat import CaseChatTarget
 from app.services.ctem_verticals import normalize_vertical
 from app.services.organizations import get_primary
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from pydantic import BaseModel, Field, model_validator
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -487,11 +486,10 @@ def sort_rows(rows: list[dict[str, Any]], sort: str, order: str) -> list[dict[st
 
 async def _asset_group_names(db: AsyncSession, organization_id: uuid.UUID, group_id: uuid.UUID) -> tuple[str, ...]:
     """The names of the inventory assets of one asset group, and their records' names (#5204); 404 when unknown."""
-    from sqlalchemy import select
-
     from app.models.organization_asset import OrganizationAsset
     from app.models.organization_asset_record import OrganizationAssetGroup
     from app.services.inventory.asset_store import assets_in_groups
+    from sqlalchemy import select
 
     found = (
         await db.execute(
@@ -864,9 +862,8 @@ class CaseBulkDelete(BaseModel):
 
 
 async def _delete(db: AsyncSession, admin: User, cases: list[Any], reason: str | None, dry_run: bool) -> dict[str, Any]:
-    from sqlalchemy.exc import DBAPIError
-
     from app.services import ctem_case_delete as case_delete
+    from sqlalchemy.exc import DBAPIError
 
     try:
         result = await case_delete.delete_cases(db, cases, actor=admin, reason=reason, dry_run=dry_run)
@@ -1050,11 +1047,10 @@ async def repair_ctem_first_measurements(
     triaged is kept. ``dry_run`` answers the counts and writes nothing.
     """
     _require_xtm_one()
-    from sqlalchemy import select
-
     from app.models.ctem_case import OPEN_STATES, CtemCase
     from app.services import ctem_case_loop as loop
     from app.services import ctem_case_opening as case_opening
+    from sqlalchemy import select
 
     vertical = normalize_vertical(body.vertical or getattr(admin, "ctem_vertical", None))
 

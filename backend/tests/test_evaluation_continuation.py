@@ -5,9 +5,8 @@ from types import SimpleNamespace
 from typing import cast
 
 import pytest
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.services import evaluation_continuation as ec
+from sqlalchemy.ext.asyncio import AsyncSession
 
 
 class _ScalarResult:
@@ -73,11 +72,7 @@ def test_process_resume_episode_without_final_output_keeps_resumed(monkeypatch):
         _mock_append_step,
     )
 
-    asyncio.run(
-        ec.process_resume_episode(
-            cast(AsyncSession, db), episode_id=str(episode.id)
-        )
-    )
+    asyncio.run(ec.process_resume_episode(cast(AsyncSession, db), episode_id=str(episode.id)))
 
     assert episode.status == "resumed"
     assert len(appended_steps) == 1
@@ -157,11 +152,7 @@ def test_process_resume_episode_with_final_output_updates_run_progress(monkeypat
     monkeypatch.setattr(ec, "_score_resumed_answer", _mock_score_answer)
     monkeypatch.setattr(ec, "_reconcile_run_status", _mock_reconcile_run)
 
-    asyncio.run(
-        ec.process_resume_episode(
-            cast(AsyncSession, db), episode_id=str(episode.id)
-        )
-    )
+    asyncio.run(ec.process_resume_episode(cast(AsyncSession, db), episode_id=str(episode.id)))
 
     assert episode.status == "completed"
     assert eval_result.agent_output == "final answer"
@@ -292,11 +283,7 @@ def test_every_episode_write_path_locks_its_run_first():
 
     src = pathlib.Path(ec.__file__).read_text(encoding="utf-8")
     tree = ast.parse(src)
-    funcs = {
-        n.name: n
-        for n in tree.body
-        if isinstance(n, ast.AsyncFunctionDef | ast.FunctionDef)
-    }
+    funcs = {n.name: n for n in tree.body if isinstance(n, ast.AsyncFunctionDef | ast.FunctionDef)}
 
     def _statements(fn):
         seen, out = set(), []
@@ -333,10 +320,7 @@ def test_every_episode_write_path_locks_its_run_first():
         if "EvaluationEpisode" not in seg:
             return False
         seg = re.sub(r"with_for_update\(\s*of=EvaluationRun\b[^)]*\)", "", seg)
-        return any(
-            marker in seg
-            for marker in ("with_for_update", "update(", ".values(", "delete(")
-        )
+        return any(marker in seg for marker in ("with_for_update", "update(", ".values(", "delete("))
 
     # Every module-level entry point that finalizes an episode. A NEW one that
     # is not listed here fails the coverage assertion below rather than
@@ -362,8 +346,7 @@ def test_every_episode_write_path_locks_its_run_first():
     discovered = {
         name
         for name, fn in funcs.items()
-        if not name.startswith("_")
-        and any(_writes_episode(seg) for seg in _statements(fn))
+        if not name.startswith("_") and any(_writes_episode(seg) for seg in _statements(fn))
     }
     assert discovered == guarded, (
         "an episode-writing entry point appeared or vanished; classify it "
@@ -373,15 +356,10 @@ def test_every_episode_write_path_locks_its_run_first():
 
     for name in sorted(guarded):
         segments = _statements(funcs[name])
-        first_run = next(
-            (i for i, seg in enumerate(segments) if _locks_run(seg)), None
-        )
-        first_episode = next(
-            (i for i, seg in enumerate(segments) if _writes_episode(seg)), None
-        )
+        first_run = next((i for i, seg in enumerate(segments) if _locks_run(seg)), None)
+        first_episode = next((i for i, seg in enumerate(segments) if _writes_episode(seg)), None)
         assert first_run is not None, (
-            f"{name} writes an episode but never locks its run — it will "
-            "deadlock against every path that does"
+            f"{name} writes an episode but never locks its run — it will deadlock against every path that does"
         )
         assert first_episode is not None and first_run < first_episode, (
             f"{name} touches an episode before locking its run (run at "
@@ -460,15 +438,11 @@ def test_timeout_waiting_episodes_reconciles_each_run_once(monkeypatch):
         )
         reconcile_calls.append(run_id)
 
-    monkeypatch.setattr(
-        ec.ConversationContinuationService, "finalize_episode", _mock_finalize
-    )
+    monkeypatch.setattr(ec.ConversationContinuationService, "finalize_episode", _mock_finalize)
     monkeypatch.setattr(ec, "_reconcile_run_status", _mock_reconcile)
 
     assert asyncio.run(ec.timeout_waiting_episodes(cast(AsyncSession, db))) == 2
-    assert reconcile_calls == [run_id], (
-        f"expected one reconcile for the run, got {len(reconcile_calls)}"
-    )
+    assert reconcile_calls == [run_id], f"expected one reconcile for the run, got {len(reconcile_calls)}"
     assert db.commits == 1
 
 
@@ -513,10 +487,7 @@ def test_timeout_waiting_episodes_skips_locked_rows(monkeypatch):
     monkeypatch.setattr(ec, "_reconcile_run_status", _mock_reconcile)
 
     assert asyncio.run(ec.timeout_waiting_episodes(cast(AsyncSession, db))) == 0
-    assert db.commits == 0, (
-        "the skip-all path must leave the transaction — and its run locks — "
-        "to the caller"
-    )
+    assert db.commits == 0, "the skip-all path must leave the transaction — and its run locks — to the caller"
     assert reconcile_calls == []
 
 
@@ -541,9 +512,7 @@ def test_the_stranded_sweep_orders_and_skips_on_every_lock_it_takes():
 
     src = inspect.getsource(mod)
     fn = next(
-        n
-        for n in ast.walk(ast.parse(src))
-        if isinstance(n, ast.AsyncFunctionDef) and n.name == "sweep_stranded_runs"
+        n for n in ast.walk(ast.parse(src)) if isinstance(n, ast.AsyncFunctionDef) and n.name == "sweep_stranded_runs"
     )
     locking = [
         seg
@@ -603,22 +572,14 @@ def test_the_run_dispatch_reads_its_row_under_a_lock():
 
     src = pathlib.Path(evaluation_engine.__file__).read_text(encoding="utf-8")
     tree = ast.parse(src)
-    fn = next(
-        n
-        for n in ast.walk(tree)
-        if isinstance(n, ast.AsyncFunctionDef) and n.name == "execute_evaluation_run"
-    )
+    fn = next(n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef) and n.name == "execute_evaluation_run")
     # The first statement in the function that loads the run row.
     loads = [
         seg
         for node in ast.walk(fn)
-        if isinstance(node, ast.stmt)
-        and "select(EvaluationRun)" in (seg := ast.get_source_segment(src, node) or "")
+        if isinstance(node, ast.stmt) and "select(EvaluationRun)" in (seg := ast.get_source_segment(src, node) or "")
     ]
-    assert loads, (
-        "execute_evaluation_run no longer selects EvaluationRun; this guard is "
-        "pointed at code that moved"
-    )
+    assert loads, "execute_evaluation_run no longer selects EvaluationRun; this guard is pointed at code that moved"
     assert any("with_for_update" in seg for seg in loads), (
         "execute_evaluation_run reads its run WITHOUT a row lock, so the "
         "'status must be pending' check and the transition to 'running' are two "
@@ -644,12 +605,12 @@ async def _resume_on_postgres(
     keys are added to *metric_keys*. Returns the stored result. Skips if PostgreSQL is
     unavailable.
     """
-    from sqlalchemy import select
-
     from app.models.agent import Agent
     from app.models.dataset import Dataset, DatasetEntry
     from app.models.dataset_version import DatasetVersion, DatasetVersionEntry
-    from app.models.evaluation import Evaluation, EvaluationEpisode, EvaluationResult, EvaluationRun
+    from app.models.evaluation import (Evaluation, EvaluationEpisode,
+                                       EvaluationResult, EvaluationRun)
+    from sqlalchemy import select
     from tests.scratch_database import ALL_TABLES, scratch_database
 
     monkeypatch.setattr("app.services.evaluation_engine.score_result", judge)
@@ -667,10 +628,18 @@ async def _resume_on_postgres(
             s.add_all([entry, version])
             await s.flush()
             snapshot = DatasetVersionEntry(
-                version_id=version.id, entry_id=entry.id, position=0, input_prompt="Capital of France?", expected_answer="Paris"
+                version_id=version.id,
+                entry_id=entry.id,
+                position=0,
+                input_prompt="Capital of France?",
+                expected_answer="Paris",
             )
             run = EvaluationRun(
-                evaluation_id=evaluation.id, agent_id=agent.id, model_id="gpt-4o", trigger_reason="manual", status="running"
+                evaluation_id=evaluation.id,
+                agent_id=agent.id,
+                model_id="gpt-4o",
+                trigger_reason="manual",
+                status="running",
             )
             s.add_all([snapshot, run])
             await s.flush()
@@ -830,7 +799,8 @@ async def test_a_callback_answer_made_under_refused_model_calls_is_scored_for_in
     """The first turn's chain had model calls the platform refused: the resumed answer is
     a platform error, out of every headline, judged and scored for information only, as a
     fresh answer would be. The fresh pass's classification runs after the entry parked."""
-    from app.services.evaluation.framing import ANOMALY_KIND_PLATFORM_ERROR, REFUSED_CALLS_KEY
+    from app.services.evaluation.framing import (ANOMALY_KIND_PLATFORM_ERROR,
+                                                 REFUSED_CALLS_KEY)
     from app.services.run_ledger import CHAIN_KEY
 
     record = {"traces": [], CHAIN_KEY: _chain(None, "provider_auth_rejected", "provider_auth_rejected")}
@@ -895,7 +865,12 @@ async def test_a_callback_with_no_stored_result_is_judged_on_the_live_entry(monk
     stored = await _resume_on_postgres(monkeypatch, _recording(seen))
 
     assert seen == [
-        {"expected": "the live answer", "instructions": "Accept the city name alone.", "tool_calls": [], "available_tools": None}
+        {
+            "expected": "the live answer",
+            "instructions": "Accept the city name alone.",
+            "tool_calls": [],
+            "available_tools": None,
+        }
     ]
     assert _judge_steps(stored) == [("judge", "the resumed verdict")]
 
@@ -933,9 +908,7 @@ async def test_a_resumed_answer_drops_the_token_f1_of_the_answer_it_replaced(mon
 async def test_a_resume_whose_scoring_fails_still_drops_the_replaced_answers_token_f1(monkeypatch):
     """The savepoint undoes a failed scoring, never the answer's replacement, nor the
     F1 that went with the replaced answer."""
-    stored = await _resume_on_postgres(
-        monkeypatch, _unreachable_judge, existing={"score": 91.0, "f1_score": 60.0}
-    )
+    stored = await _resume_on_postgres(monkeypatch, _unreachable_judge, existing={"score": 91.0, "f1_score": 60.0})
 
     assert (stored.agent_output, stored.score, stored.f1_score) == ("Paris", 91.0, None)
 
@@ -948,11 +921,11 @@ async def test_the_run_reconcile_reads_the_run_as_committed_not_as_its_session_l
     ``running`` copy, all entries done, would have marked it completed."""
     from datetime import UTC, datetime
 
-    from sqlalchemy import update
-
     from app.models.agent import Agent
     from app.models.dataset import Dataset, DatasetEntry
-    from app.models.evaluation import Evaluation, EvaluationEpisode, EvaluationRun
+    from app.models.evaluation import (Evaluation, EvaluationEpisode,
+                                       EvaluationRun)
+    from sqlalchemy import update
     from tests.scratch_database import ALL_TABLES, scratch_database
 
     async with scratch_database("reconcile", tables=ALL_TABLES, extensions=("vector",)) as db:
@@ -964,12 +937,19 @@ async def test_the_run_reconcile_reads_the_run_as_committed_not_as_its_session_l
             await s.flush()
             entry = DatasetEntry(dataset_id=dataset.id, position=0, input_prompt="q", expected_answer="a")
             run = EvaluationRun(
-                evaluation_id=evaluation.id, agent_id=agent.id, model_id="gpt-4o", trigger_reason="manual",
-                status="running", total_entries=1, started_at=datetime.now(UTC),
+                evaluation_id=evaluation.id,
+                agent_id=agent.id,
+                model_id="gpt-4o",
+                trigger_reason="manual",
+                status="running",
+                total_entries=1,
+                started_at=datetime.now(UTC),
             )
             s.add_all([entry, run])
             await s.flush()
-            s.add(EvaluationEpisode(run_id=run.id, entry_id=entry.id, correlation_id=uuid.uuid4().hex, status="completed"))
+            s.add(
+                EvaluationEpisode(run_id=run.id, entry_id=entry.id, correlation_id=uuid.uuid4().hex, status="completed")
+            )
             await s.commit()
             run_id = run.id
 

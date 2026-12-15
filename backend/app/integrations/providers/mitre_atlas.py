@@ -61,7 +61,6 @@ from urllib.parse import urljoin, urlparse, urlunparse
 
 import httpx
 import yaml
-
 from app.core.egress import egress_client
 from app.integrations.base import BaseIntegration, OAuthDefaults
 from app.integrations.http import safe_request
@@ -78,9 +77,7 @@ ATLAS_PUBLIC_URL = "https://atlas.mitre.org"
 # Official distributed data location (data format v6). The path is a git
 # symlink whose raw content names the current release file - see the module
 # docstring and _fetch_yaml_text() for the one-level indirection resolution.
-ATLAS_DEFAULT_SOURCE_URL = (
-    "https://raw.githubusercontent.com/mitre-atlas/atlas-data/main/dist/v6/ATLAS-latest.yaml"
-)
+ATLAS_DEFAULT_SOURCE_URL = "https://raw.githubusercontent.com/mitre-atlas/atlas-data/main/dist/v6/ATLAS-latest.yaml"
 
 # The content updates roughly monthly - a 6 h TTL keeps every worker within
 # a few upstream fetches per day while staying fresh after a new release.
@@ -158,8 +155,7 @@ def resolve_atlas_source_url(override: str | None = None) -> str:
     # request and the server logs - reject outright.
     if any(ch < " " or ch == "\x7f" for ch in candidate):
         logger.warning(
-            "MITRE ATLAS: ignoring source_url override containing control "
-            "characters - using the official default"
+            "MITRE ATLAS: ignoring source_url override containing control characters - using the official default"
         )
         return ATLAS_DEFAULT_SOURCE_URL
     try:
@@ -170,8 +166,7 @@ def resolve_atlas_source_url(override: str | None = None) -> str:
         return ATLAS_DEFAULT_SOURCE_URL
     if parsed.username or parsed.password:
         logger.warning(
-            "MITRE ATLAS: ignoring source_url override carrying userinfo "
-            "credentials - using the official default"
+            "MITRE ATLAS: ignoring source_url override carrying userinfo credentials - using the official default"
         )
         return ATLAS_DEFAULT_SOURCE_URL
     # A static release file has no use for a query or fragment; dropping
@@ -265,9 +260,7 @@ def _looks_like_symlink_body(text: str) -> bool:
     return body.endswith((".yaml", ".yml"))
 
 
-async def _fetch_yaml_text(
-    client: httpx.AsyncClient, source_url: str
-) -> tuple[str | None, str | None]:
+async def _fetch_yaml_text(client: httpx.AsyncClient, source_url: str) -> tuple[str | None, str | None]:
     """Fetch the ATLAS YAML, resolving one level of git-symlink indirection.
 
     Returns ``(yaml_text, None)`` or ``(None, error_string)``.
@@ -340,12 +333,8 @@ def _flatten_relationships(raw: Any) -> list[_Edge]:
                         description=str(e.get("description") or ""),
                         tactic=str(e.get("tactic") or ""),
                         step_id=str(e.get("step-id") or ""),
-                        leads_to=[str(s) for s in leads_to]
-                        if isinstance(leads_to, list)
-                        else [],
-                        position=e.get("position")
-                        if isinstance(e.get("position"), int)
-                        else None,
+                        leads_to=[str(s) for s in leads_to] if isinstance(leads_to, list) else [],
+                        position=e.get("position") if isinstance(e.get("position"), int) else None,
                     )
                 )
     return edges
@@ -381,18 +370,10 @@ def _build_index(data: dict, source_url: str) -> _AtlasIndex:
     matrix = data.get("matrix") or {}
     # str(k): every downstream consumer (id lookups, search's oid.lower())
     # assumes string keys - YAML happily yields non-string mapping keys.
-    tactics: dict[str, dict] = {
-        str(k): v for k, v in (data.get("tactics") or {}).items()
-    }
-    techniques: dict[str, dict] = {
-        str(k): v for k, v in (data.get("techniques") or {}).items()
-    }
-    mitigations: dict[str, dict] = {
-        str(k): v for k, v in (data.get("mitigations") or {}).items()
-    }
-    case_studies: dict[str, dict] = {
-        str(k): v for k, v in (data.get("case-studies") or {}).items()
-    }
+    tactics: dict[str, dict] = {str(k): v for k, v in (data.get("tactics") or {}).items()}
+    techniques: dict[str, dict] = {str(k): v for k, v in (data.get("techniques") or {}).items()}
+    mitigations: dict[str, dict] = {str(k): v for k, v in (data.get("mitigations") or {}).items()}
+    case_studies: dict[str, dict] = {str(k): v for k, v in (data.get("case-studies") or {}).items()}
 
     objects: dict[str, dict] = {}
     for bucket in (tactics, techniques, mitigations, case_studies):
@@ -415,9 +396,7 @@ def _build_index(data: dict, source_url: str) -> _AtlasIndex:
             attack_index.setdefault(str(ref["id"]).upper(), []).append(oid)
 
     matrix_id = str(matrix.get("id") or "ATLAS-matrix")
-    sequence_edges = [
-        e for e in forward.get(matrix_id, []) if e.rel_type == "sequences"
-    ]
+    sequence_edges = [e for e in forward.get(matrix_id, []) if e.rel_type == "sequences"]
     sequence_edges.sort(key=lambda e: (e.position is None, e.position or 0))
     matrix_tactic_order = [e.target for e in sequence_edges if e.target in tactics]
     # Defensive: any tactic missing from the sequences layout still shows up.
@@ -445,19 +424,14 @@ def _build_index(data: dict, source_url: str) -> _AtlasIndex:
 def _serve_cached(cached: _AtlasIndex) -> bool:
     """True while *cached* needs no refetch (fresh TTL, or backing off)."""
     now = time.monotonic()
-    return (
-        now - cached.fetched_at < _CACHE_TTL_SECONDS or now < cached.retry_after
-    )
+    return now - cached.fetched_at < _CACHE_TTL_SECONDS or now < cached.retry_after
 
 
-def _defer_and_serve_stale(
-    cached: _AtlasIndex, reason: str
-) -> tuple[_AtlasIndex, None]:
+def _defer_and_serve_stale(cached: _AtlasIndex, reason: str) -> tuple[_AtlasIndex, None]:
     """Serve stale data over a hard failure and back off the next retry."""
     cached.retry_after = time.monotonic() + _STALE_RETRY_SECONDS
     logger.warning(
-        "MITRE ATLAS refresh failed (%s) - serving cached release %s, "
-        "next retry in %d min",
+        "MITRE ATLAS refresh failed (%s) - serving cached release %s, next retry in %d min",
         reason,
         cached.version,
         _STALE_RETRY_SECONDS // 60,
@@ -465,9 +439,7 @@ def _defer_and_serve_stale(
     return cached, None
 
 
-async def fetch_atlas_dataset(
-    source_url: str, *, force_refresh: bool = False
-) -> tuple[_AtlasIndex | None, str | None]:
+async def fetch_atlas_dataset(source_url: str, *, force_refresh: bool = False) -> tuple[_AtlasIndex | None, str | None]:
     """Fetch, parse, and index the ATLAS dataset (TTL-cached per source URL).
 
     Returns ``(index, None)`` on success or ``(None, error_string)`` on
@@ -521,9 +493,7 @@ async def fetch_atlas_dataset(
         format_version = str(data.get("format-version") or "")
         if not format_version.startswith("6."):
             if cached is not None:
-                return _defer_and_serve_stale(
-                    cached, f"unsupported format version '{format_version}'"
-                )
+                return _defer_and_serve_stale(cached, f"unsupported format version '{format_version}'")
             return None, (
                 f"Error: unsupported ATLAS data format version "
                 f"'{format_version or 'unknown'}' - this integration reads "
@@ -534,9 +504,7 @@ async def fetch_atlas_dataset(
         shape_err = _validate_section_shapes(data)
         if shape_err:
             if cached is not None:
-                return _defer_and_serve_stale(
-                    cached, f"malformed dataset: {shape_err}"
-                )
+                return _defer_and_serve_stale(cached, f"malformed dataset: {shape_err}")
             return None, (
                 f"Error: the MITRE ATLAS source returned a malformed dataset "
                 f"({shape_err}). The source_url must point to a data format "
@@ -547,8 +515,7 @@ async def fetch_atlas_dataset(
         index = _build_index(data, source_url)
         _CACHE[source_url] = index
         logger.info(
-            "MITRE ATLAS release %s loaded from %s: %d tactics, %d techniques, "
-            "%d mitigations, %d case studies",
+            "MITRE ATLAS release %s loaded from %s: %d tactics, %d techniques, %d mitigations, %d case studies",
             index.version,
             source_url,
             len(index.tactics),
@@ -602,9 +569,7 @@ def _normalize_atlas_id(raw: str) -> str:
     value = (raw or "").strip().upper()
     if not value:
         return ""
-    if not value.startswith("AML.") and re.match(
-        r"^(TA\d{4}|T\d{4}(\.\d{3})?|M\d{4}|CS\d{4})$", value
-    ):
+    if not value.startswith("AML.") and re.match(r"^(TA\d{4}|T\d{4}(\.\d{3})?|M\d{4}|CS\d{4})$", value):
         value = f"AML.{value}"
     return value
 
@@ -651,10 +616,7 @@ def _offset_error(total: int, offset: int) -> str:
 def _more_hint(total: int, limit: int, offset: int) -> str:
     shown_up_to = offset + limit
     if total > shown_up_to:
-        return (
-            f"\n[{total - shown_up_to} more result(s) - "
-            f"pass offset={shown_up_to} to continue]"
-        )
+        return f"\n[{total - shown_up_to} more result(s) - pass offset={shown_up_to} to continue]"
     return ""
 
 
@@ -687,19 +649,13 @@ def _summary_line(obj: dict) -> str:
 
 def _technique_tactics(index: _AtlasIndex, technique_id: str) -> list[str]:
     """Tactic ids a technique achieves (directly, from its forward edges)."""
-    return [
-        e.target
-        for e in index.forward.get(technique_id, [])
-        if e.rel_type == "achieves"
-    ]
+    return [e.target for e in index.forward.get(technique_id, []) if e.rel_type == "achieves"]
 
 
 def _techniques_for_tactic(index: _AtlasIndex, tactic_id: str) -> list[str]:
     """Technique ids that achieve a tactic (reverse edges), in id order."""
     ids = [
-        e.source
-        for e in index.reverse.get(tactic_id, [])
-        if e.rel_type == "achieves" and e.source in index.techniques
+        e.source for e in index.reverse.get(tactic_id, []) if e.rel_type == "achieves" and e.source in index.techniques
     ]
     return sorted(set(ids))
 
@@ -712,18 +668,12 @@ def _parent_technique(index: _AtlasIndex, technique_id: str) -> str:
 
 
 def _sub_techniques(index: _AtlasIndex, technique_id: str) -> list[str]:
-    return sorted(
-        e.source
-        for e in index.reverse.get(technique_id, [])
-        if e.rel_type == "specializes"
-    )
+    return sorted(e.source for e in index.reverse.get(technique_id, []) if e.rel_type == "specializes")
 
 
 def _mitigations_for_technique(index: _AtlasIndex, technique_id: str) -> list[_Edge]:
     return [
-        e
-        for e in index.reverse.get(technique_id, [])
-        if e.rel_type == "mitigates" and e.source in index.mitigations
+        e for e in index.reverse.get(technique_id, []) if e.rel_type == "mitigates" and e.source in index.mitigations
     ]
 
 
@@ -816,10 +766,7 @@ def build_tools(
             top_level = [t for t in technique_ids if "." not in t.split("AML.T")[-1]]
             subs = len(technique_ids) - len(top_level)
             sub_part = f" + {subs} sub-techniques" if subs else ""
-            lines.append(
-                f"  {pos}. [{tid}] {tactic.get('name', '?')} - "
-                f"{len(top_level)} techniques{sub_part}"
-            )
+            lines.append(f"  {pos}. [{tid}] {tactic.get('name', '?')} - {len(top_level)} techniques{sub_part}")
         lines.append(
             "\nUse get_atlas_tactic for a tactic's techniques, "
             "list_atlas_techniques to filter techniques, or search_atlas "
@@ -832,10 +779,7 @@ def build_tools(
         index, err = await _index()
         if err:
             return err
-        ordered = [
-            index.tactics[tid] for tid in index.matrix_tactic_order
-            if tid in index.tactics
-        ]
+        ordered = [index.tactics[tid] for tid in index.matrix_tactic_order if tid in index.tactics]
         page, total, lim, off = _paginate(ordered, limit, offset)
         if not page and total:
             return _offset_error(total, off)
@@ -846,13 +790,8 @@ def build_tools(
             desc = _trunc(tactic.get("description"), 160)
             first_sentence = desc.split(". ")[0].rstrip(".") if desc else ""
             summary = f" {first_sentence}." if first_sentence else ""
-            lines.append(
-                f"  [{tid}] {tactic.get('name', '?')} - "
-                f"{n_techniques} technique(s).{summary}"
-            )
-        lines.append(
-            "\nUse get_atlas_tactic(tactic_id) for detail and the technique list."
-        )
+            lines.append(f"  [{tid}] {tactic.get('name', '?')} - {n_techniques} technique(s).{summary}")
+        lines.append("\nUse get_atlas_tactic(tactic_id) for detail and the technique list.")
         return "\n".join(lines) + _more_hint(total, lim, off)
 
     async def get_atlas_tactic(tactic_id: str) -> str:
@@ -875,9 +814,7 @@ def build_tools(
         ]
         ref = tactic.get("attack-reference")
         if isinstance(ref, dict) and ref.get("id"):
-            lines.append(
-                f"ATT&CK counterpart: {ref['id']} ({ref.get('url', 'no url')})"
-            )
+            lines.append(f"ATT&CK counterpart: {ref['id']} ({ref.get('url', 'no url')})")
         lines.append(f"\n{_trunc(tactic.get('description'))}")
         technique_ids = _techniques_for_tactic(index, tid)
         if technique_ids:
@@ -885,9 +822,7 @@ def build_tools(
             for t_id in technique_ids:
                 technique = index.techniques.get(t_id) or {}
                 maturity = technique.get("maturity") or "?"
-                lines.append(
-                    f"  [{t_id}] {technique.get('name', '?')} ({maturity})"
-                )
+                lines.append(f"  [{t_id}] {technique.get('name', '?')} ({maturity})")
         lines.append("\nUse get_atlas_technique(technique_id) for a full dossier.")
         return "\n".join(lines)
 
@@ -918,22 +853,14 @@ def build_tools(
 
         if platform:
             wanted = platform.strip().lower()
-            candidates = [
-                t
-                for t in candidates
-                if any(wanted == str(p).lower() for p in (t.get("platforms") or []))
-            ]
+            candidates = [t for t in candidates if any(wanted == str(p).lower() for p in (t.get("platforms") or []))]
 
         if maturity:
             wanted = maturity.strip().lower()
-            candidates = [
-                t for t in candidates if str(t.get("maturity", "")).lower() == wanted
-            ]
+            candidates = [t for t in candidates if str(t.get("maturity", "")).lower() == wanted]
 
         if parent_only:
-            candidates = [
-                t for t in candidates if "." not in str(t.get("id", ""))[5:]
-            ]
+            candidates = [t for t in candidates if "." not in str(t.get("id", ""))[5:]]
 
         candidates.sort(key=lambda t: str(t.get("id", "")))
         page, total, lim, off = _paginate(candidates, limit, offset)
@@ -978,29 +905,19 @@ def build_tools(
             f"[{t_id}] {technique.get('name', '?')} (technique)",
             f"Link: {_deep_link(technique)}",
             f"Maturity: {technique.get('maturity', '?')} | Platforms: "
-            + (
-                ", ".join(str(p) for p in (technique.get("platforms") or []))
-                or "N/A"
-            )
+            + (", ".join(str(p) for p in (technique.get("platforms") or [])) or "N/A")
             + f" | Modified: {technique.get('modified-date', '?')}",
         ]
         ref = technique.get("attack-reference")
         if isinstance(ref, dict) and ref.get("id"):
-            lines.append(
-                f"ATT&CK counterpart: {ref['id']} ({ref.get('url', 'no url')})"
-            )
+            lines.append(f"ATT&CK counterpart: {ref['id']} ({ref.get('url', 'no url')})")
         parent = _parent_technique(index, t_id)
         if parent:
             parent_obj = index.techniques.get(parent) or {}
-            lines.append(
-                f"Sub-technique of: [{parent}] {parent_obj.get('name', '?')}"
-            )
+            lines.append(f"Sub-technique of: [{parent}] {parent_obj.get('name', '?')}")
         tactic_ids = _technique_tactics(index, t_id)
         if tactic_ids:
-            named = [
-                f"[{tid}] {(index.tactics.get(tid) or {}).get('name', '?')}"
-                for tid in tactic_ids
-            ]
+            named = [f"[{tid}] {(index.tactics.get(tid) or {}).get('name', '?')}" for tid in tactic_ids]
             lines.append(f"Tactics: {', '.join(named)}")
         lines.append(f"\n{_trunc(technique.get('description'), 1400)}")
 
@@ -1023,10 +940,7 @@ def build_tools(
             lines.append(f"\nCase studies employing this technique ({len(cs_ids)}):")
             for cid in cs_ids[:10]:
                 cs = index.case_studies.get(cid) or {}
-                lines.append(
-                    f"  [{cid}] {cs.get('name', '?')} "
-                    f"({cs.get('type', '?')}, {cs.get('date', '?')})"
-                )
+                lines.append(f"  [{cid}] {cs.get('name', '?')} ({cs.get('type', '?')}, {cs.get('date', '?')})")
             if len(cs_ids) > 10:
                 lines.append(f"  ... and {len(cs_ids) - 10} more")
 
@@ -1099,9 +1013,7 @@ def build_tools(
         lines = [f"Found {total} ATLAS object(s) matching '{query}':"]
         for _score, _oid, obj in page:
             lines.append(f"  {_summary_line(obj)}")
-        lines.append(
-            "\nUse the matching get_atlas_* tool with the id for full detail."
-        )
+        lines.append("\nUse the matching get_atlas_* tool with the id for full detail.")
         return "\n".join(lines) + _more_hint(total, lim, off)
 
     async def get_atlas_status(refresh: bool = False) -> str:
@@ -1122,17 +1034,13 @@ def build_tools(
                 f"(the upstream source is unreachable; see server logs)"
             )
         elif fetched_now:
-            freshness = "just refreshed" + (
-                " (new data loaded)" if refresh and cached is not None else ""
-            )
+            freshness = "just refreshed" + (" (new data loaded)" if refresh and cached is not None else "")
         else:
             freshness = f"cached {age_s // 60} min ago"
         # Only the well-known official URL is surfaced; a configured mirror
         # may be internal infrastructure and never leaves the server.
         source_label = (
-            source_url
-            if source_url == ATLAS_DEFAULT_SOURCE_URL
-            else "custom mirror (configured in the integration)"
+            source_url if source_url == ATLAS_DEFAULT_SOURCE_URL else "custom mirror (configured in the integration)"
         )
         lines = [
             f"MITRE ATLAS release {index.version} "
@@ -1173,21 +1081,12 @@ def build_tools(
 
         if category:
             wanted = category.strip().lower()
-            candidates = [
-                m
-                for m in candidates
-                if any(wanted == str(c).lower() for c in (m.get("categories") or []))
-            ]
+            candidates = [m for m in candidates if any(wanted == str(c).lower() for c in (m.get("categories") or []))]
 
         if lifecycle_phase:
             wanted = lifecycle_phase.strip().lower()
             candidates = [
-                m
-                for m in candidates
-                if any(
-                    wanted == str(p).lower()
-                    for p in (m.get("lifecycle-phases") or [])
-                )
+                m for m in candidates if any(wanted == str(p).lower() for p in (m.get("lifecycle-phases") or []))
             ]
 
         if technique_id:
@@ -1212,17 +1111,9 @@ def build_tools(
         lines = [f"Found {total} ATLAS mitigation(s):"]
         for mitigation in page:
             m_id = str(mitigation.get("id", "?"))
-            n_techniques = len(
-                [
-                    e
-                    for e in index.forward.get(m_id, [])
-                    if e.rel_type == "mitigates"
-                ]
-            )
+            n_techniques = len([e for e in index.forward.get(m_id, []) if e.rel_type == "mitigates"])
             cats = ", ".join(str(c) for c in (mitigation.get("categories") or []))
-            phases = ", ".join(
-                str(p) for p in (mitigation.get("lifecycle-phases") or [])
-            )
+            phases = ", ".join(str(p) for p in (mitigation.get("lifecycle-phases") or []))
             lines.append(
                 f"  [{m_id}] {mitigation.get('name', '?')}"
                 + (f" - {cats}" if cats else "")
@@ -1250,25 +1141,15 @@ def build_tools(
             f"[{m_id}] {mitigation.get('name', '?')} (mitigation)",
             f"Link: {_deep_link(mitigation)}",
             "Categories: "
-            + (
-                ", ".join(str(c) for c in (mitigation.get("categories") or []))
-                or "N/A"
-            )
+            + (", ".join(str(c) for c in (mitigation.get("categories") or [])) or "N/A")
             + " | Lifecycle phases: "
-            + (
-                ", ".join(str(p) for p in (mitigation.get("lifecycle-phases") or []))
-                or "N/A"
-            ),
+            + (", ".join(str(p) for p in (mitigation.get("lifecycle-phases") or [])) or "N/A"),
         ]
         ref = mitigation.get("attack-reference")
         if isinstance(ref, dict) and ref.get("id"):
-            lines.append(
-                f"ATT&CK counterpart: {ref['id']} ({ref.get('url', 'no url')})"
-            )
+            lines.append(f"ATT&CK counterpart: {ref['id']} ({ref.get('url', 'no url')})")
         lines.append(f"\n{_trunc(mitigation.get('description'))}")
-        edges = [
-            e for e in index.forward.get(m_id, []) if e.rel_type == "mitigates"
-        ]
+        edges = [e for e in index.forward.get(m_id, []) if e.rel_type == "mitigates"]
         if edges:
             lines.append(f"\nMitigated techniques ({len(edges)}):")
             for e in edges:
@@ -1305,9 +1186,7 @@ def build_tools(
                     "Valid values: Incident (real-world attack), Exercise "
                     "(red-team / research demonstration)."
                 )
-            candidates = [
-                c for c in candidates if str(c.get("type", "")).lower() == wanted
-            ]
+            candidates = [c for c in candidates if str(c.get("type", "")).lower() == wanted]
 
         if technique_id:
             t_id = _normalize_atlas_id(technique_id)
@@ -1322,10 +1201,7 @@ def build_tools(
                 c
                 for c in candidates
                 if needle
-                in " ".join(
-                    str(c.get(k) or "")
-                    for k in ("name", "description", "actor", "target", "reporter")
-                ).lower()
+                in " ".join(str(c.get(k) or "") for k in ("name", "description", "actor", "target", "reporter")).lower()
             ]
 
         try:
@@ -1336,8 +1212,7 @@ def build_tools(
             candidates = [
                 c
                 for c in candidates
-                if str(c.get("date") or "")[:4].isdigit()
-                and int(str(c["date"])[:4]) >= since_year
+                if str(c.get("date") or "")[:4].isdigit() and int(str(c["date"])[:4]) >= since_year
             ]
 
         candidates.sort(key=lambda c: str(c.get("date") or ""), reverse=True)
@@ -1353,18 +1228,13 @@ def build_tools(
         lines = [f"Found {total} ATLAS {noun} (newest first):"]
         for cs in page:
             c_id = str(cs.get("id", "?"))
-            n_steps = len(
-                [e for e in index.forward.get(c_id, []) if e.rel_type == "employs"]
-            )
+            n_steps = len([e for e in index.forward.get(c_id, []) if e.rel_type == "employs"])
             lines.append(
                 f"  [{c_id}] {cs.get('name', '?')} - {cs.get('type', '?')} | "
                 f"{cs.get('date', '?')} | target: {cs.get('target', '?')} | "
                 f"{n_steps} attack step(s)"
             )
-        lines.append(
-            "\nUse get_atlas_case_study(case_study_id) for the full report "
-            "and attack chain."
-        )
+        lines.append("\nUse get_atlas_case_study(case_study_id) for the full report and attack chain.")
         return "\n".join(lines) + _more_hint(total, lim, off)
 
     async def get_atlas_case_study(case_study_id: str) -> str:
@@ -1390,9 +1260,7 @@ def build_tools(
             f"\n{_trunc(cs.get('description'), 1400)}",
         ]
 
-        steps = [
-            e for e in index.forward.get(c_id, []) if e.rel_type == "employs"
-        ]
+        steps = [e for e in index.forward.get(c_id, []) if e.rel_type == "employs"]
         # Follow the documented step order: step-id ("S00", "S01", ...) is the
         # authoring order of the attack chain (leads-to encodes branches).
         steps.sort(key=lambda e: e.step_id or "")
@@ -1401,16 +1269,10 @@ def build_tools(
             for e in steps:
                 technique = index.techniques.get(e.target) or {}
                 tactic = index.tactics.get(e.tactic) or {}
-                branch = (
-                    f" -> {', '.join(e.leads_to)}"
-                    if e.leads_to and len(e.leads_to) > 1
-                    else ""
-                )
+                branch = f" -> {', '.join(e.leads_to)}" if e.leads_to and len(e.leads_to) > 1 else ""
                 lines.append(
                     f"  {e.step_id or '?'}: [{e.target}] "
-                    f"{technique.get('name', '?')}"
-                    + (f" ({tactic.get('name', '?')})" if tactic else "")
-                    + branch
+                    f"{technique.get('name', '?')}" + (f" ({tactic.get('name', '?')})" if tactic else "") + branch
                 )
                 if e.description:
                     lines.append(f"    {_trunc(e.description, 300)}")
@@ -1446,21 +1308,12 @@ def build_tools(
         rel_filter = (relationship_type or "").strip().lower()
         if rel_filter and rel_filter not in _REL_TYPES:
             return (
-                f"Error: '{relationship_type}' is not a valid relationship "
-                f"type. Valid values: {', '.join(_REL_TYPES)}."
+                f"Error: '{relationship_type}' is not a valid relationship type. Valid values: {', '.join(_REL_TYPES)}."
             )
 
         lines = [f"Relationships of {_summary_line(obj)}:"]
-        outgoing = [
-            e
-            for e in index.forward.get(oid, [])
-            if not rel_filter or e.rel_type == rel_filter
-        ]
-        incoming = [
-            e
-            for e in index.reverse.get(oid, [])
-            if not rel_filter or e.rel_type == rel_filter
-        ]
+        outgoing = [e for e in index.forward.get(oid, []) if not rel_filter or e.rel_type == rel_filter]
+        incoming = [e for e in index.reverse.get(oid, []) if not rel_filter or e.rel_type == rel_filter]
         if outgoing:
             lines.append(f"\nOutgoing ({len(outgoing)}):")
             for e in outgoing:
@@ -1473,9 +1326,7 @@ def build_tools(
                 lines.append(f"  <--{e.rel_type}-- {_summary_line(source)}")
         if not outgoing and not incoming:
             lines.append(
-                "  No relationships"
-                + (f" of type '{rel_filter}'" if rel_filter else "")
-                + " found for this object."
+                "  No relationships" + (f" of type '{rel_filter}'" if rel_filter else "") + " found for this object."
             )
         else:
             lines.append(
@@ -1496,14 +1347,10 @@ def build_tools(
         if not wanted:
             if not index.attack_index:
                 return "No ATT&CK-mapped objects exist in this ATLAS release."
-            lines = [
-                f"All ATT&CK -> ATLAS mappings in release {index.version} "
-                f"({len(index.attack_index)} ATT&CK ids):"
-            ]
+            lines = [f"All ATT&CK -> ATLAS mappings in release {index.version} ({len(index.attack_index)} ATT&CK ids):"]
             for aid in sorted(index.attack_index):
                 mapped = ", ".join(
-                    f"[{oid}] {(index.objects.get(oid) or {}).get('name', '?')}"
-                    for oid in index.attack_index[aid]
+                    f"[{oid}] {(index.objects.get(oid) or {}).get('name', '?')}" for oid in index.attack_index[aid]
                 )
                 lines.append(f"  {aid} -> {mapped}")
             return "\n".join(lines)
@@ -1531,9 +1378,7 @@ def build_tools(
             link = _deep_link(obj)
             if link:
                 lines.append(f"    Link: {link}")
-        lines.append(
-            "\nUse the matching get_atlas_* tool with the ATLAS id for detail."
-        )
+        lines.append("\nUse the matching get_atlas_* tool with the ATLAS id for detail.")
         return "\n".join(lines)
 
     # ══════════════════════════════════════════════════════════════════════
@@ -1784,10 +1629,7 @@ def build_tools(
                     },
                     "technique_id": {
                         "type": "string",
-                        "description": (
-                            "Only mitigations addressing this technique "
-                            "(e.g. AML.T0051)."
-                        ),
+                        "description": ("Only mitigations addressing this technique (e.g. AML.T0051)."),
                     },
                     **_pagination_props,
                 },
@@ -1840,16 +1682,12 @@ def build_tools(
                     },
                     "technique_id": {
                         "type": "string",
-                        "description": (
-                            "Only case studies employing this technique "
-                            "(e.g. AML.T0051)."
-                        ),
+                        "description": ("Only case studies employing this technique (e.g. AML.T0051)."),
                     },
                     "keyword": {
                         "type": "string",
                         "description": (
-                            "Substring match over name, summary, actor, target, "
-                            "and reporter (e.g. 'ChatGPT')."
+                            "Substring match over name, summary, actor, target, and reporter (e.g. 'ChatGPT')."
                         ),
                     },
                     "since_year": {
@@ -1903,8 +1741,7 @@ def build_tools(
                     "object_id": {
                         "type": "string",
                         "description": (
-                            "Any ATLAS id: AML.TA#### / AML.T#### / "
-                            "AML.T####.### / AML.M#### / AML.CS####."
+                            "Any ATLAS id: AML.TA#### / AML.T#### / AML.T####.### / AML.M#### / AML.CS####."
                         ),
                     },
                     "relationship_type": {
@@ -1941,8 +1778,7 @@ def build_tools(
                     "attack_id": {
                         "type": "string",
                         "description": (
-                            "ATT&CK id, e.g. TA0043, T1595, T1595.002, or "
-                            "M1056. Empty = list all mappings."
+                            "ATT&CK id, e.g. TA0043, T1595, T1595.002, or M1056. Empty = list all mappings."
                         ),
                     },
                 },

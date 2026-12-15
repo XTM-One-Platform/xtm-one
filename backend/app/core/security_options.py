@@ -56,16 +56,10 @@ from types import MappingProxyType
 from typing import Any, Literal
 
 import app.core.config as _config
-from app.core.config import (
-    MAX_SCANNED_TOOLS,
-    SESSION_IDLE_MINUTES_MIN,
-    SESSION_MINUTES_MAX,
-    Settings,
-    parse_allowed_modules,
-    parse_scanned_tools,
-    parse_trusted_certificates,
-    parse_trusted_origins,
-)
+from app.core.config import (MAX_SCANNED_TOOLS, SESSION_IDLE_MINUTES_MIN,
+                             SESSION_MINUTES_MAX, Settings,
+                             parse_allowed_modules, parse_scanned_tools,
+                             parse_trusted_certificates, parse_trusted_origins)
 
 logger = logging.getLogger(__name__)
 
@@ -393,9 +387,7 @@ SECURITY_OPTIONS: Mapping[str, SecurityOption] = MappingProxyType(
                 "Require verified integration notifications",
             ),
             SecurityOption("public_widget_strict_rendering", "bool", "web", "Strict widget rendering"),
-            SecurityOption(
-                "prompt_guard_block_public_widget", "bool", "agents", "Prompt guards block widget messages"
-            ),
+            SecurityOption("prompt_guard_block_public_widget", "bool", "agents", "Prompt guards block widget messages"),
             SecurityOption(
                 "prompt_guard_block_general_assistant",
                 "bool",
@@ -461,9 +453,7 @@ SECURITY_OPTIONS: Mapping[str, SecurityOption] = MappingProxyType(
             SecurityOption(
                 "custom_tool_extra_allowed_modules", "modules", "tools", "Custom tools: re-enabled Python modules"
             ),
-            SecurityOption(
-                "custom_tool_node_permission", "bool", "tools", "Node.js permission model for custom tools"
-            ),
+            SecurityOption("custom_tool_node_permission", "bool", "tools", "Node.js permission model for custom tools"),
         )
     }
 )

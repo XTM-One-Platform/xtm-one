@@ -10,11 +10,9 @@ catalog, and the spec still accepts ``current`` everywhere.
 from __future__ import annotations
 
 from app.services.presentation_spec import layout_catalog, validate_spec
-from app.services.template_container_seed import (
-    BUILTIN_TEMPLATE_CONTAINERS,
-    _build_layouts,
-    _layouts_for_design,
-)
+from app.services.template_container_seed import (BUILTIN_TEMPLATE_CONTAINERS,
+                                                  _build_layouts,
+                                                  _layouts_for_design)
 
 
 def _agenda(entries: list[dict]) -> dict:

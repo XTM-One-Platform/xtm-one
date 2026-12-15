@@ -21,19 +21,20 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-from starlette.requests import Request
-from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware, _TrustedHosts
-
 from app.api.v1 import security_audit
 from app.core import log_once, rate_limit, security_options, undeclared_proxy
 from app.core.config import settings
-from app.core.utils import client_address_is_forwarded, forwarded_proto_claim, request_client_ip
+from app.core.utils import (client_address_is_forwarded, forwarded_proto_claim,
+                            request_client_ip)
 from app.models.audit_log import AuditLog
 from app.services import audit as audit_service
 from app.services.audit import _get_client_ip, log_audit
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from starlette.requests import Request
 from tests.notice_store import new_process, share_notices
+from uvicorn.middleware.proxy_headers import (ProxyHeadersMiddleware,
+                                              _TrustedHosts)
 
 _LOGGER = undeclared_proxy.__name__
 PROXY = "10.42.3.7"
@@ -1070,7 +1071,9 @@ _PROXY_SHAPES = [
 _SHAPE_FIELDS = ("peer", "trusted", "headers", "answers", "finding", "finding_on_main")
 
 
-async def _serve(peer: str, trusted: str | None, headers: tuple[tuple[str, str], ...]) -> tuple[httpx.Response, Request]:
+async def _serve(
+    peer: str, trusted: str | None, headers: tuple[tuple[str, str], ...]
+) -> tuple[httpx.Response, Request]:
     """One audited request through the installed uvicorn's proxy middleware, answered with what it decides."""
     seen: dict[str, Request] = {}
     app = FastAPI()

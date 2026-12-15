@@ -9,13 +9,8 @@ import asyncio
 from unittest.mock import MagicMock
 
 import pytest
-
-from app.llm.base import (
-    BaseLLMProvider,
-    ChatMessage,
-    ChatResponse,
-    retry_llm_call,
-)
+from app.llm.base import (BaseLLMProvider, ChatMessage, ChatResponse,
+                          retry_llm_call)
 from app.tools import agent_loop as al
 
 
@@ -101,9 +96,7 @@ async def test_continuation_emits_subspan_per_continuation():
         "attempt:continuation:2",
     ]
     assert all(c.kwargs["as_type"] == "generation" for c in cont_calls)
-    assert all(
-        c.kwargs["metadata"]["observation_kind"] == "continuation" for c in cont_calls
-    )
+    assert all(c.kwargs["metadata"]["observation_kind"] == "continuation" for c in cont_calls)
     # delta_messages carries only the appended pair, never the full history.
     for c in cont_calls:
         assert len(c.kwargs["input"]["messages"]) == 2
@@ -258,9 +251,7 @@ async def test_retry_inside_continuation_nests_under_continuation_gen():
                 attempts["n"] += 1
                 if attempts["n"] == 1:
                     raise RuntimeError("transient")
-                return ChatResponse(
-                    content="tail", model="stub", stop_reason="end_turn"
-                )
+                return ChatResponse(content="tail", model="stub", stop_reason="end_turn")
 
             return await retry_llm_call(
                 _inner,
@@ -307,10 +298,7 @@ async def test_retry_inside_continuation_nests_under_continuation_gen():
     iter_children = iter_span.start_observation.call_args_list
     assert len(iter_children) == 1
     assert iter_children[0].kwargs["name"] == "attempt:continuation:1"
-    assert all(
-        not c.kwargs.get("name", "").startswith("attempt:retry:")
-        for c in iter_children
-    )
+    assert all(not c.kwargs.get("name", "").startswith("attempt:retry:") for c in iter_children)
 
     # The continuation gen (returned mock from iter_span.start_observation)
     # saw the retry event.
@@ -383,10 +371,7 @@ async def test_continuation_propagates_cancellederror_after_closing_gen(monkeypa
     # The continuation generation was closed with the cancellation
     # recorded (not left dangling) before the CancelledError propagated.
     cont_ends = [c for c in end_calls if "error" in c]
-    assert len(cont_ends) == 1, (
-        f"continuation generation must be closed exactly once on cancellation; "
-        f"got {cont_ends}"
-    )
+    assert len(cont_ends) == 1, f"continuation generation must be closed exactly once on cancellation; got {cont_ends}"
     assert isinstance(cont_ends[0]["error"], asyncio.CancelledError), (
         f"error annotation must be the CancelledError instance so the facade "
         f"renders 'CancelledError: ...'; got {cont_ends[0]['error']!r}"
@@ -470,9 +455,6 @@ async def test_continuation_streaming_strips_on_thinking_from_llm_extra():
     # never had two values for the same kwarg.  ``reasoning_effort``
     # survived because it isn't the collision target.
     assert captured_kwargs["on_thinking"] is explicit_cb, (
-        "the continuation's own on_thinking must be forwarded; got "
-        f"{captured_kwargs.get('on_thinking')!r}"
+        f"the continuation's own on_thinking must be forwarded; got {captured_kwargs.get('on_thinking')!r}"
     )
-    assert captured_kwargs["reasoning_effort"] == "medium", (
-        "non-colliding llm_extra keys must still flow through"
-    )
+    assert captured_kwargs["reasoning_effort"] == "medium", "non-colliding llm_extra keys must still flow through"

@@ -12,12 +12,9 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import pytest
-
 from app.services.assignment_helpers import select_best_result_summary
-from app.tools.agent_loop import (
-    _LEAKED_TOOL_CALL_NUDGE,
-    _STALL_CONTINUATION_NUDGE,
-)
+from app.tools.agent_loop import (_LEAKED_TOOL_CALL_NUDGE,
+                                  _STALL_CONTINUATION_NUDGE)
 
 
 @dataclass

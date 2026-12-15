@@ -31,7 +31,6 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import httpx
-
 from app.core.egress import EgressRoute, egress_client
 from app.integrations.lifecycle import IntegrationUpdate, register_lifecycle
 from app.integrations.providers import lmstudio as client
@@ -291,9 +290,7 @@ def integration_http_client(config_id: uuid.UUID | None, *, timeout: httpx.Timeo
 # ---------------------------------------------------------------------------
 
 
-async def _on_integration_update(
-    db: AsyncSession, integration: Integration, update: IntegrationUpdate
-) -> None:
+async def _on_integration_update(db: AsyncSession, integration: Integration, update: IntegrationUpdate) -> None:
     """Follow an edit of the integration: what the provider reads, and who may feed it.
 
     The server URL, the token and the relay group are read again on the next

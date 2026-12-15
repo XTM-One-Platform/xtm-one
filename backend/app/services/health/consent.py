@@ -60,15 +60,14 @@ from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from sqlalchemy import and_, exists, false, or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.sql.elements import ColumnElement
-
 from app.models.agent import Agent
 from app.models.flow import Flow
 from app.models.user import User
 from app.services.health.availability import health_enabled
 from app.services.health.settings import HealthSettings, load_health_settings
+from sqlalchemy import and_, exists, false, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.elements import ColumnElement
 
 logger = logging.getLogger(__name__)
 
@@ -361,7 +360,8 @@ async def audit_content_read(
     to anchor it on): a read that cannot be audited does not happen.
     """
     from app.services.audit import log_system_audit
-    from app.services.health.identity import HEALTH_ACTOR, current_health_principal
+    from app.services.health.identity import (HEALTH_ACTOR,
+                                              current_health_principal)
 
     agent, flow, user = _uuid(agent_id), _uuid(flow_id), _uuid(user_id)
     anchor = await _anchor_user_id(db, user_id=user, agent_id=agent, flow_id=flow)

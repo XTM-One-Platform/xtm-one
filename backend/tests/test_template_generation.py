@@ -17,15 +17,11 @@ import json
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import template_generation as gen
-from app.services.presentation_spec import (
-    PRESENTATION_ASPECT_RATIOS,
-    PRESENTATION_THEMES,
-    PRESENTATION_TRANSITIONS,
-    SLIDE_LAYOUTS,
-    layout_catalog,
-)
+from app.services.presentation_spec import (PRESENTATION_ASPECT_RATIOS,
+                                            PRESENTATION_THEMES,
+                                            PRESENTATION_TRANSITIONS,
+                                            SLIDE_LAYOUTS, layout_catalog)
 from app.services.presentations import THEME_CONFIG_KEYS, THEME_FILE_ID_KEYS
 from app.services.reports import REPORT_THEME_CONFIG_KEYS
 
@@ -189,8 +185,7 @@ def test_deck_defaults_keep_the_per_cover_objects_through_the_one_whitelist():
     # An entry dropped INSIDE a kept object is named too, with its reason: the
     # agent must not believe the closing's cover landed with the title's.
     assert (
-        "deck_defaults.hero_defaults.closing = 'neon' is not one of plain, gradient, split, spotlight; "
-        "it was dropped."
+        "deck_defaults.hero_defaults.closing = 'neon' is not one of plain, gradient, split, spotlight; it was dropped."
     ) in joined
     assert "deck_defaults.hero_defaults.content is not a cover layout (title / closing only); it was dropped." in joined
     assert "hero_defaults.title" not in joined and "hero_tones.title" not in joined
@@ -499,12 +494,11 @@ def test_palette_extraction_never_raises():
 def _generate_client(monkeypatch, *, llm_calls: list):
     import uuid
 
-    from fastapi import FastAPI
-    from fastapi.testclient import TestClient
-
     from app.api import deps
     from app.api.v1 import ai as ai_mod
     from app.core.database import get_db
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
 
     user = SimpleNamespace(id=uuid.uuid4(), is_admin=False, role="user", full_name="Dana")
 

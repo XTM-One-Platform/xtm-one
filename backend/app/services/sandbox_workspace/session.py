@@ -36,24 +36,19 @@ from dataclasses import dataclass
 
 from app.core.utils import format_exception_message
 from app.services.sandbox_workspace import metrics
-from app.services.sandbox_workspace.manifest import (
-    CommitPlan,
-    Limits,
-    ManifestDiff,
-    ManifestEntry,
-    QuotaExceededError,
-    format_manifest,
-)
+from app.services.sandbox_workspace.manifest import (CommitPlan, Limits,
+                                                     ManifestDiff,
+                                                     ManifestEntry,
+                                                     QuotaExceededError,
+                                                     format_manifest)
 from app.services.sandbox_workspace.paths import is_under, normalize
-from app.services.sandbox_workspace.store import (
-    BlobReleasedError,
-    MemoryWorkspaceStore,
-    WorkspaceAccessError,
-    WorkspaceRecord,
-    WorkspaceScope,
-    WorkspaceStore,
-    default_store,
-)
+from app.services.sandbox_workspace.store import (BlobReleasedError,
+                                                  MemoryWorkspaceStore,
+                                                  WorkspaceAccessError,
+                                                  WorkspaceRecord,
+                                                  WorkspaceScope,
+                                                  WorkspaceStore,
+                                                  default_store)
 
 logger = logging.getLogger(__name__)
 
@@ -399,7 +394,9 @@ class WorkspaceSession:
             self._entries = None
             return plan
 
-    async def put_bytes(self, path: str, data: bytes, *, mtime: float | None = None, operation: str = "put") -> tuple[ManifestEntry, CommitPlan]:
+    async def put_bytes(
+        self, path: str, data: bytes, *, mtime: float | None = None, operation: str = "put"
+    ) -> tuple[ManifestEntry, CommitPlan]:
         rel = normalize(path)
         entry = ManifestEntry(path=rel, size=len(data), sha256=sha256_bytes(data), mtime=mtime or time.time())
         return entry, await self.commit([PendingFile(entry, data=data)], operation=operation)
@@ -442,7 +439,9 @@ class WorkspaceSession:
             removals += [p for p in dropped if p in current and p not in pending and p not in removals]
         return await self.commit(pending.values(), removals, operation=operation)
 
-    async def relink(self, entries: Iterable[ManifestEntry], removals: Iterable[str], *, operation: str = "move") -> CommitPlan:
+    async def relink(
+        self, entries: Iterable[ManifestEntry], removals: Iterable[str], *, operation: str = "move"
+    ) -> CommitPlan:
         """Point *entries* at blobs the workspace already holds and drop *removals*, in one commit; nothing is uploaded.
 
         A move: the moved files keep their content, so the change set is only

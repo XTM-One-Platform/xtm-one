@@ -32,14 +32,10 @@ from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
-
 from app.llm.base import ChatMessage
 from app.services import platform_events as pe
 from tests.test_run_ledger import (  # noqa: F401 - the fixture is used by name
-    _agentic_ai_available,
-    _execute,
-    _task_and_agent,
-)
+    _agentic_ai_available, _execute, _task_and_agent)
 
 
 def _source() -> str:
@@ -108,11 +104,10 @@ def test_the_failed_event_counts_the_logged_calls() -> None:
 
 
 def test_a_run_root_is_a_trace_whose_parent_is_another_runs() -> None:
-    from sqlalchemy import select
-    from sqlalchemy.dialects import postgresql
-
     from app.models.llm_trace import LLMTrace
     from app.services.builtin_tools import traces as traces_module
+    from sqlalchemy import select
+    from sqlalchemy.dialects import postgresql
 
     statement = select(LLMTrace.id).where(traces_module._run_root_clause())
     sql = str(statement.compile(dialect=postgresql.dialect()))  # type: ignore[no-untyped-call]

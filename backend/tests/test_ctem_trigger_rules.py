@@ -148,9 +148,8 @@ def test_thresholds_come_from_the_policy_with_defaults_70_and_75() -> None:
 
 def test_policy_thresholds_are_bounded_0_to_100() -> None:
     import pytest
-    from pydantic import ValidationError
-
     from app.services.organization.profile import PrioritizationPolicy
+    from pydantic import ValidationError
 
     with pytest.raises(ValidationError):
         PrioritizationPolicy(pir_min_score_vulnerability=101)

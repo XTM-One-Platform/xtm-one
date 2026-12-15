@@ -16,14 +16,12 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
-
 from app.integrations.providers import microsoft as ms
 from app.integrations.providers.microsoft import build_tools
 from app.integrations.providers.microsoft.teams_scope import (
-    TEAMS_CHANNEL_SCOPE_KEY,
-    teams_channel_scope_from_bindings,
-)
-from app.services.teams_format import MentionPlacementError, build_graph_chat_body
+    TEAMS_CHANNEL_SCOPE_KEY, teams_channel_scope_from_bindings)
+from app.services.teams_format import (MentionPlacementError,
+                                       build_graph_chat_body)
 from app.tools.base import CallableToolExecutor, ToolCall
 
 GRAPH = "https://graph.microsoft.com/v1.0"
@@ -444,7 +442,8 @@ async def test_an_edit_carries_a_chat_mention(graph):
 
 
 async def test_the_chat_listing_reads_back_a_chat_mention():
-    from app.integrations.providers.microsoft._teams import _format_message_mentions
+    from app.integrations.providers.microsoft._teams import \
+        _format_message_mentions
 
     suffix = _format_message_mentions(
         {

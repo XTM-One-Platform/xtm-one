@@ -8,12 +8,9 @@ that does not resolve names the variable, the failing segment and the syntax.
 import time
 
 import pytest
-
-from app.tools.agent_loop import (
-    _navigate_session_path,
-    _resolve_session_reference,
-    _session_reference_error,
-)
+from app.tools.agent_loop import (_navigate_session_path,
+                                  _resolve_session_reference,
+                                  _session_reference_error)
 
 _EXT = "extension-definition--ea279b3e-5c71-4632-ac08-831c66a786ba"
 _BUNDLE = {

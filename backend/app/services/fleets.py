@@ -44,23 +44,17 @@ from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 from typing import Any
 
+from app.models.agent import Agent
+from app.models.fleet import (FLEET_CONTEXT_INCLUSIONS, FLEET_HANDOVER_TYPES,
+                              FLEET_ROLE_CONNECTED, FLEET_ROLE_MEMBER, Fleet,
+                              FleetMember)
+from app.models.workspace import Workspace
+from app.services.workspaces import SLUG_MAX_LENGTH, slugify
 from sqlalchemy import select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
 from sqlalchemy.orm.util import identity_key
-
-from app.models.agent import Agent
-from app.models.fleet import (
-    FLEET_CONTEXT_INCLUSIONS,
-    FLEET_HANDOVER_TYPES,
-    FLEET_ROLE_CONNECTED,
-    FLEET_ROLE_MEMBER,
-    Fleet,
-    FleetMember,
-)
-from app.models.workspace import Workspace
-from app.services.workspaces import SLUG_MAX_LENGTH, slugify
 
 logger = logging.getLogger(__name__)
 
@@ -188,9 +182,7 @@ def ensure_workspace_can_host(fleet_company_managed: bool, workspace: Workspace)
     if workspace.is_archived:
         raise FleetActionRefusedError(400, "That workspace is archived.")
     if fleet_company_managed and not workspace.is_company_managed:
-        raise FleetActionRefusedError(
-            400, "A company-managed fleet needs a company-managed workspace."
-        )
+        raise FleetActionRefusedError(400, "A company-managed fleet needs a company-managed workspace.")
 
 
 # ── Membership ───────────────────────────────────────────────────────────────
@@ -256,9 +248,7 @@ async def fleet_members(db: AsyncSession, fleet_id: uuid.UUID) -> list[FleetMemb
 
 async def _member_row(db: AsyncSession, fleet: Fleet, member_id: uuid.UUID) -> FleetMember:
     row = (
-        await db.execute(
-            select(FleetMember).where(FleetMember.id == member_id, FleetMember.fleet_id == fleet.id)
-        )
+        await db.execute(select(FleetMember).where(FleetMember.id == member_id, FleetMember.fleet_id == fleet.id))
     ).scalar_one_or_none()
     if row is None:
         raise FleetActionRefusedError(404, "Fleet member not found")
@@ -308,7 +298,8 @@ def ensure_builtin_fleet_writable(fleet: Fleet, fields: Iterable[str] | None = N
     that is not a field update (a member, the exposure, a delete, a spec
     apply), always refused on a built-in fleet. The seed itself never calls it.
     """
-    from app.services.health.read_only import HEALTH_READ_ONLY_REFUSAL, is_health_fleet
+    from app.services.health.read_only import (HEALTH_READ_ONLY_REFUSAL,
+                                               is_health_fleet)
 
     if not getattr(fleet, "is_builtin", False):
         return
@@ -370,7 +361,9 @@ async def add_home_member(
     if parent_member_id is not None:
         parent = await _member_row(db, fleet, parent_member_id)
         if parent.role != FLEET_ROLE_MEMBER:
-            raise FleetActionRefusedError(400, "A member reports to another member of the fleet, never to a connected one.")
+            raise FleetActionRefusedError(
+                400, "A member reports to another member of the fleet, never to a connected one."
+            )
     row = FleetMember(
         fleet_id=fleet.id,
         agent_id=agent.id,
@@ -384,9 +377,7 @@ async def add_home_member(
             await db.flush()
     except IntegrityError:
         # A concurrent add on another replica won the home-fleet index.
-        raise FleetActionRefusedError(
-            409, f"'{agent.name}' was just added to another fleet."
-        ) from None
+        raise FleetActionRefusedError(409, f"'{agent.name}' was just added to another fleet.") from None
     return row
 
 
@@ -591,9 +582,7 @@ async def bulk_update_members(
     rows = (
         (
             await db.execute(
-                select(FleetMember)
-                .where(FleetMember.fleet_id == fleet.id, FleetMember.id.in_(ids))
-                .with_for_update()
+                select(FleetMember).where(FleetMember.fleet_id == fleet.id, FleetMember.id.in_(ids)).with_for_update()
             )
         )
         .scalars()
@@ -1130,7 +1119,9 @@ async def ensure_fleet_past_due_listener(
     if is_health_fleet(fleet):
         return False
     from app.models.assignment import Assignment
-    from app.services.assignment_pause import CREATED_DISABLED_REASON, is_emergency_stopped, pause_assignment
+    from app.services.assignment_pause import (CREATED_DISABLED_REASON,
+                                               is_emergency_stopped,
+                                               pause_assignment)
 
     existing = (
         (
@@ -1199,7 +1190,9 @@ async def ensure_fleet_health_answered(
     if is_health_fleet(fleet):
         return False
     from app.models.assignment import Assignment
-    from app.services.assignment_pause import CREATED_DISABLED_REASON, is_emergency_stopped, pause_assignment
+    from app.services.assignment_pause import (CREATED_DISABLED_REASON,
+                                               is_emergency_stopped,
+                                               pause_assignment)
 
     existing = (
         (
@@ -1413,7 +1406,8 @@ async def ensure_fleet_health_check(
     *refreshed*, so the caller commits it (#4389).
     """
     from app.models.assignment import Assignment
-    from app.services.assignment_pause import CREATED_DISABLED_REASON, pause_assignment
+    from app.services.assignment_pause import (CREATED_DISABLED_REASON,
+                                               pause_assignment)
     from app.services.health.read_only import is_health_fleet
 
     if is_health_fleet(fleet):
@@ -1521,9 +1515,8 @@ async def _cancel_moot_health_items(
     Those keyed ``fleet-health:<fleet_id>:*`` and those its runs (*run_ids*)
     filed, ownerless ones included.
     """
-    from sqlalchemy import or_
-
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
+    from sqlalchemy import or_
 
     clauses = [WorkItem.correlation_key.like(f"fleet-health:{fleet_id}:%")]
     if run_ids:
@@ -1611,7 +1604,8 @@ async def gate_fleet_refusal(db: AsyncSession, check: object) -> str | None:
     Read on every check of a chain (``also`` / ``or``); a placeholder or a
     value that is not an id is left to the run. ``None`` when it may be saved.
     """
-    from app.services.assignment_activation_check import chained_checks, stored_activation_check
+    from app.services.assignment_activation_check import (
+        chained_checks, stored_activation_check)
 
     stored = stored_activation_check(check)
     if stored is None:
@@ -1755,9 +1749,7 @@ async def _crossing_unexposed(
     homes = await home_fleets_of(db, [*target_ids, *([source_id] if source_id else [])])
     source_fleet = homes.get(source_id).fleet_id if source_id and source_id in homes else None
     return {
-        t: homes[t]
-        for t in target_ids
-        if t in homes and homes[t].fleet_id != source_fleet and not homes[t].is_exposed
+        t: homes[t] for t in target_ids if t in homes and homes[t].fleet_id != source_fleet and not homes[t].is_exposed
     }
 
 
@@ -1782,9 +1774,7 @@ async def refused_cross_fleet_handovers(
     refused = await _crossing_unexposed(db, source_agent_id, added)
     if not refused:
         return
-    names = dict(
-        (await db.execute(select(Agent.id, Agent.name).where(Agent.id.in_(list(refused))))).all()
-    )
+    names = dict((await db.execute(select(Agent.id, Agent.name).where(Agent.id.in_(list(refused))))).all())
     first_id, first = next(iter(refused.items()))
     raise FleetActionRefusedError(
         422,
@@ -1862,10 +1852,14 @@ async def unreached_deprecated_handovers(db: AsyncSession, agent: Agent, person_
         # The run's own peer load, the deprecated grant withheld.
         group_ids = await get_user_group_ids(db, person_id) if person_id is not None else []
         opened = (
-            await db.execute(
-                select(Agent.id).where(Agent.id.in_(unreached), handover_peer_clause(person_id, group_ids, ()))
+            (
+                await db.execute(
+                    select(Agent.id).where(Agent.id.in_(unreached), handover_peer_clause(person_id, group_ids, ()))
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         unreached -= set(opened)
     return unreached
 
@@ -1926,12 +1920,11 @@ def handover_deprecated_clause(source: Any, target_id: uuid.UUID) -> Any:
     list of the agent it was copied from, every target deprecated once that
     agent is gone.
     """
+    from app.core.json_sql import when_json_parseable
+    from app.models.sandbox_copy import SOURCE_AGENT, SandboxCopy
     from sqlalchemy import and_, cast, exists, not_, or_
     from sqlalchemy.dialects.postgresql import JSONB
     from sqlalchemy.orm import aliased
-
-    from app.core.json_sql import when_json_parseable
-    from app.models.sandbox_copy import SOURCE_AGENT, SandboxCopy
 
     def names(row: Any) -> Any:
         # False, never NULL, on an agent with no list: the clause is negated.
@@ -1967,6 +1960,7 @@ def handover_audience(agent: Any) -> tuple:
     """What decides whether *agent* reaches, or is reached by, its handover
     peers: compare it before and after a write to know whether
     :func:`refresh_deprecated_handovers` has work to do."""
+
     def read(name: str) -> Any:
         return getattr(agent, name, None)
 
@@ -2020,7 +2014,12 @@ async def refresh_deprecated_handovers(
         conditions.append(Agent.user_id.in_(owners_list[start : start + _REFRESH_CHUNK]))
     for start in range(0, len(targets_list), _REFRESH_CHUNK):
         conditions.append(
-            or_(*(cast(Agent.handover_agent_ids, SAText).contains(t) for t in targets_list[start : start + _REFRESH_CHUNK]))
+            or_(
+                *(
+                    cast(Agent.handover_agent_ids, SAText).contains(t)
+                    for t in targets_list[start : start + _REFRESH_CHUNK]
+                )
+            )
         )
     if not conditions:
         return 0
@@ -2119,9 +2118,7 @@ async def _handover_pairs_reached(
     return reached
 
 
-async def deprecated_handover_targets(
-    db: AsyncSession, agent: Agent, viewer_id: uuid.UUID
-) -> list[dict[str, Any]]:
+async def deprecated_handover_targets(db: AsyncSession, agent: Agent, viewer_id: uuid.UUID) -> list[dict[str, Any]]:
     """The stored handover targets of *agent* its handovers do not grant
     (:func:`configured_handover_reach`), ``{id, name, reason}`` each:
     ``reason`` is ``deprecated`` (the stored mark: inactive until shared back)
@@ -2129,9 +2126,9 @@ async def deprecated_handover_targets(
     of another fleet). The name is given only for a target *viewer_id* may
     open (``None`` otherwise), named ones first in name order; ``reached``
     says whether the viewer's own turns still reach it."""
+    from app.api.v1.helpers import (get_user_group_ids,
+                                    visible_to_user_column_clause)
     from sqlalchemy import case, literal
-
-    from app.api.v1.helpers import get_user_group_ids, visible_to_user_column_clause
 
     targets = [t for t in _as_uuids(agent.handover_agent_ids) if t != agent.id]
     if not targets:
@@ -2175,9 +2172,8 @@ def handover_holder_reach_clause(source: Any, target: Any) -> Any:
     ``validate_company_managed_bindings`` applies when the handover is
     written.
     """
-    from sqlalchemy import and_, or_
-
     from app.api.v1.helpers import visible_to_user_column_clause
+    from sqlalchemy import and_, or_
 
     return or_(
         and_(source.is_company_managed.is_(True), target.is_company_managed.is_(True)),
@@ -2199,9 +2195,8 @@ def handover_peer_clause(
     sandbox agent is never a peer. With no acting person the grant is not
     applied: the run keeps the peers it loaded before.
     """
-    from sqlalchemy import and_, or_
-
     from app.api.v1.helpers import hidden_rows_excluded, user_visible_filter
+    from sqlalchemy import and_, or_
 
     if user_id is None:
         # No acting person: the company-managed tier the visibility filter
@@ -2267,10 +2262,11 @@ async def build_fleet_card(db: AsyncSession, fleet: Fleet) -> dict:
     """
     members = await fleet_members(db, fleet.id)
     exposed = exposed_agent_ids(fleet, members)
-    agents = {
-        a.id: a
-        for a in (await db.execute(select(Agent).where(Agent.id.in_(exposed)))).scalars().all()
-    } if exposed else {}
+    agents = (
+        {a.id: a for a in (await db.execute(select(Agent).where(Agent.id.in_(exposed)))).scalars().all()}
+        if exposed
+        else {}
+    )
     workspace_name = (
         await db.execute(select(Workspace.name).where(Workspace.id == fleet.workspace_id))
     ).scalar_one_or_none()

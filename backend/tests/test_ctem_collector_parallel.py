@@ -158,10 +158,12 @@ async def test_aev_domain_coverage_tolerates_name_keyed_rows(monkeypatch):
         if path == "/api/domains":
             return None, "no domains endpoint"
         if path == "/api/injector_contracts/domain-counts":
-            return _FakeResp([
-                {"domain": "Endpoint", "count": 10},
-                {"domain": "Web App", "count": 3},
-            ]), None
+            return _FakeResp(
+                [
+                    {"domain": "Endpoint", "count": 10},
+                    {"domain": "Web App", "count": 3},
+                ]
+            ), None
         raise AssertionError(f"unexpected path {path}")
 
     monkeypatch.setattr(collector, "_api", fake_api)
@@ -187,9 +189,7 @@ async def test_finished_exercises_windowed_falls_back_on_filter_error(monkeypatc
 
     monkeypatch.setattr(collector, "_api", fake_api)
 
-    sims, total = await collector._aev_finished_exercises(
-        "http://fake", {}, None, since_iso="2026-03-01T00:00:00.000Z"
-    )
+    sims, total = await collector._aev_finished_exercises("http://fake", {}, None, since_iso="2026-03-01T00:00:00.000Z")
     assert seen_date_filter == [True, False]  # windowed first, then unwindowed retry
     assert total == 1
     assert sims == [{"exercise_id": "e1"}]
@@ -207,9 +207,7 @@ async def test_finished_exercises_windowed_empty_is_kept(monkeypatch):
 
     monkeypatch.setattr(collector, "_api", fake_api)
 
-    sims, total = await collector._aev_finished_exercises(
-        "http://fake", {}, None, since_iso="2026-03-01T00:00:00.000Z"
-    )
+    sims, total = await collector._aev_finished_exercises("http://fake", {}, None, since_iso="2026-03-01T00:00:00.000Z")
     assert calls == [True]  # windowed only - no fallback retry
     assert sims == []
     assert total == 0

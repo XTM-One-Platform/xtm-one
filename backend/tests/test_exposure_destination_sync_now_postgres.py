@@ -13,16 +13,16 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import cast
 
-import pytest
-from sqlalchemy import Table
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.api.v1 import exposure_findings as route
 from app.models.organization_profile import OrganizationContextSync
 from app.models.user import User
 from app.services import exposure_destinations as dest
 from app.services.inventory import sync as osync
-from tests.scratch_database import scratch_database, with_referenced_tables, with_request_tables
+from sqlalchemy import Table
+from tests.scratch_database import (scratch_database, with_referenced_tables,
+                                    with_request_tables)
 
 pytestmark = pytest.mark.integration
 

@@ -17,7 +17,6 @@ from __future__ import annotations
 import uuid
 
 import pytest
-
 from app.services import ctem_validation_scenario as vs
 from app.services.ctem_card_quality import refuse_low_quality
 from app.services.decision_ask import lead_full_context

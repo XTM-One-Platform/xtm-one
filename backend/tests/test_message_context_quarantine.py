@@ -11,7 +11,6 @@ exactly what it always did.
 from __future__ import annotations
 
 import pytest
-
 from app.services.builtin_tools import build_identity_context
 from app.services.content_safety import UNTRUSTED_HEADER, untrusted_block_spans
 from app.services.message_context import render_message_context
@@ -70,7 +69,12 @@ _STRUCTURAL = {
     "context",
     [
         _STRUCTURAL,
-        {"platform": "teams", "channel_type": "group_chat", "is_direct_message": False, "team_id": "19:abc@thread.tacv2"},
+        {
+            "platform": "teams",
+            "channel_type": "group_chat",
+            "is_direct_message": False,
+            "team_id": "19:abc@thread.tacv2",
+        },
         {"platform": "discord", "is_dm": True, "channel_id": 123456789},
         {"platform": "whatsapp"},
     ],
@@ -85,7 +89,16 @@ def test_a_context_with_no_member_typed_value_renders_as_before(context):
 
 @pytest.mark.parametrize(
     "key",
-    ["contact_name", "channel_name", "team_name", "guild_name", "username", "first_name", "sender_name", "sender_email"],
+    [
+        "contact_name",
+        "channel_name",
+        "team_name",
+        "guild_name",
+        "username",
+        "first_name",
+        "sender_name",
+        "sender_email",
+    ],
 )
 def test_a_member_typed_value_is_only_inside_a_fence(key):
     section, quarantined = render_message_context({**_STRUCTURAL, key: _PLANTED})
@@ -155,7 +168,9 @@ def test_the_same_context_gives_the_same_system_prompt_every_turn():
     token = first.split("<<UNTRUSTED-", 1)[1].split(">>", 1)[0]
     assert renamed.split("<<UNTRUSTED-", 1)[1].split(">>", 1)[0] != token
     identity = [p for p in build_identity_context(None, context=context, is_anonymous=True) if "platform-reported" in p]
-    assert identity == [p for p in build_identity_context(None, context=context, is_anonymous=True) if "platform-reported" in p]
+    assert identity == [
+        p for p in build_identity_context(None, context=context, is_anonymous=True) if "platform-reported" in p
+    ]
 
 
 def test_a_stable_fence_is_keyed_by_the_platform_secret(monkeypatch):

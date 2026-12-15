@@ -19,18 +19,14 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
-import pytest
-
 import app.services.shared_state as shared_state_service
 import app.services.work_item as wi_service
-from app.services.builtin_tools import build_shared_state_tools, build_work_item_tools
+import pytest
+from app.services.builtin_tools import (build_shared_state_tools,
+                                        build_work_item_tools)
 from app.services.company_managed_writes import (
-    PLATFORM_WRITER,
-    CompanyManagedWriteRefusedError,
-    agent_writer,
-    flow_writer,
-    person_writer,
-)
+    PLATFORM_WRITER, CompanyManagedWriteRefusedError, agent_writer,
+    flow_writer, person_writer)
 from app.tools.base import ToolCall
 
 PERSONAL_AGENT = agent_writer(is_company_managed=False)
@@ -160,9 +156,7 @@ def _item(**over) -> SimpleNamespace:
 
 
 async def _call(executor, name, /, **arguments):
-    return await executor.execute_tool(
-        ToolCall(id=str(uuid.uuid4()), name=name, arguments=arguments)
-    )
+    return await executor.execute_tool(ToolCall(id=str(uuid.uuid4()), name=name, arguments=arguments))
 
 
 # ── The rule ───────────────────────────────────────────────────────────────────
@@ -326,9 +320,7 @@ def test_every_write_function_requires_its_writer(module):
     public = {
         name
         for name, fn in vars(module).items()
-        if inspect.iscoroutinefunction(fn)
-        and not name.startswith("_")
-        and fn.__module__ == module.__name__
+        if inspect.iscoroutinefunction(fn) and not name.startswith("_") and fn.__module__ == module.__name__
     }
     unclassified = public - set(_WRITE_FUNCTIONS[module]) - _NOT_WRITER_GATED[module]
     assert not unclassified, f"classify {sorted(unclassified)} in this test"
@@ -459,9 +451,7 @@ async def test_a_personal_agent_cannot_resolve_or_delete_a_company_managed_entry
         CompanyManagedWriteRefusedError,
         match=f"Only company-managed agents can {action} company-managed shared state",
     ):
-        await getattr(shared_state_service, function)(
-            user_id=str(row.user_id), writer=PERSONAL_AGENT, **arguments
-        )
+        await getattr(shared_state_service, function)(user_id=str(row.user_id), writer=PERSONAL_AGENT, **arguments)
     assert row.status == "active"
     assert session.deleted == [] and session.committed is False
 
@@ -472,14 +462,10 @@ async def test_a_company_managed_agent_resolves_and_deletes_a_company_managed_en
 ):
     row = _state()
     session = _use_session(monkeypatch, row)
-    out = await shared_state_service.resolve_state(
-        user_id=None, key="fleet-incident", writer=COMPANY_AGENT
-    )
+    out = await shared_state_service.resolve_state(user_id=None, key="fleet-incident", writer=COMPANY_AGENT)
     assert out["status"] == "resolved"
 
-    assert await shared_state_service.delete_state(
-        user_id=None, key="fleet-incident", writer=COMPANY_AGENT
-    )
+    assert await shared_state_service.delete_state(user_id=None, key="fleet-incident", writer=COMPANY_AGENT)
     assert session.deleted == [row]
 
 
@@ -487,9 +473,7 @@ async def test_a_company_managed_agent_resolves_and_deletes_a_company_managed_en
 async def test_the_platform_clears_the_decision_signal_of_the_run_it_drives(monkeypatch):
     row = _state(key="autonomous_run:r1:decision")
     session = _use_session(monkeypatch, row)
-    assert await shared_state_service.delete_state(
-        user_id=str(row.user_id), key=row.key, writer=PLATFORM_WRITER
-    )
+    assert await shared_state_service.delete_state(user_id=str(row.user_id), key=row.key, writer=PLATFORM_WRITER)
     assert session.deleted == [row]
 
 
@@ -505,9 +489,7 @@ async def test_the_platform_clears_the_decision_signal_of_the_run_it_drives(monk
         ("delete_shared_state", {}, "delete"),
     ],
 )
-async def test_the_tools_of_a_personal_agent_refuse_a_company_managed_entry(
-    monkeypatch, tool, arguments, action
-):
+async def test_the_tools_of_a_personal_agent_refuse_a_company_managed_entry(monkeypatch, tool, arguments, action):
     row = _state()
     session = _use_session(monkeypatch, row)
     _, executor = build_shared_state_tools(None, str(row.user_id), str(uuid.uuid4()))
@@ -515,10 +497,7 @@ async def test_the_tools_of_a_personal_agent_refuse_a_company_managed_entry(
     result = await _call(executor, tool, key="fleet-incident", **arguments)
 
     assert result.is_error
-    assert (
-        f"Only company-managed agents can {action} company-managed shared state"
-        in result.content
-    )
+    assert f"Only company-managed agents can {action} company-managed shared state" in result.content
     assert "nothing was written" in result.content
     assert "try again" not in result.content.lower()
     assert session.committed is False and session.deleted == []
@@ -538,9 +517,7 @@ async def test_the_tools_of_a_company_managed_agent_write_a_company_managed_entr
         company_managed_agent=True,
     )
 
-    result = await _call(
-        executor, "set_shared_state", key="fleet-incident", value_json='{"stage": "x"}'
-    )
+    result = await _call(executor, "set_shared_state", key="fleet-incident", value_json='{"stage": "x"}')
     assert not result.is_error
     assert "Saved shared state" in result.content
     assert "read-only" not in result.content
@@ -563,9 +540,7 @@ async def test_a_personal_agent_reads_a_company_managed_entry_as_read_only(monke
     assert "read-only" in listed.content
     assert "look stale" not in listed.content
 
-    _, company = build_shared_state_tools(
-        None, str(row.user_id), str(uuid.uuid4()), company_managed_agent=True
-    )
+    _, company = build_shared_state_tools(None, str(row.user_id), str(uuid.uuid4()), company_managed_agent=True)
     read = await _call(company, "get_shared_state", key="fleet-incident")
     assert "read-only" not in read.content
     assert "Note: this entry is STALE" in read.content
@@ -594,9 +569,7 @@ async def test_a_personal_agent_cannot_write_or_take_over_a_company_managed_item
         CompanyManagedWriteRefusedError,
         match=f"Only company-managed agents can {action} company-managed work items",
     ):
-        await getattr(wi_service, function)(
-            str(row.id), user_id=str(row.user_id), writer=PERSONAL_AGENT, **arguments
-        )
+        await getattr(wi_service, function)(str(row.id), user_id=str(row.user_id), writer=PERSONAL_AGENT, **arguments)
     assert row.status == "open" and row.claimed_by_agent_id is None
     assert session.committed is False and session.deleted == []
 
@@ -609,13 +582,9 @@ async def test_a_company_managed_agent_claims_and_completes_a_company_managed_it
     session = _use_session(monkeypatch, row)
     agent_id = str(uuid.uuid4())
 
-    claim = await wi_service.claim_work_item(
-        str(row.id), agent_id=agent_id, user_id=None, writer=COMPANY_AGENT
-    )
+    claim = await wi_service.claim_work_item(str(row.id), agent_id=agent_id, user_id=None, writer=COMPANY_AGENT)
     assert claim["claimed"] is True
-    done = await wi_service.complete_work_item(
-        str(row.id), user_id=None, result="contained", writer=COMPANY_AGENT
-    )
+    done = await wi_service.complete_work_item(str(row.id), user_id=None, result="contained", writer=COMPANY_AGENT)
     assert done["status"] == "done"
     assert session.committed is True
 
@@ -666,9 +635,7 @@ async def test_creating_a_company_managed_item_needs_a_company_managed_writer(mo
         ("complete_work_item", {"result": "closed"}, "complete"),
     ],
 )
-async def test_the_tools_of_a_personal_agent_refuse_a_company_managed_item(
-    monkeypatch, tool, arguments, action
-):
+async def test_the_tools_of_a_personal_agent_refuse_a_company_managed_item(monkeypatch, tool, arguments, action):
     row = _item()
     session = _use_session(monkeypatch, row)
     _, executor = build_work_item_tools(None, str(row.user_id), str(uuid.uuid4()))
@@ -676,10 +643,7 @@ async def test_the_tools_of_a_personal_agent_refuse_a_company_managed_item(
     result = await _call(executor, tool, work_item_id=str(row.id), **arguments)
 
     assert result.is_error
-    assert (
-        f"Only company-managed agents can {action} company-managed work items"
-        in result.content
-    )
+    assert f"Only company-managed agents can {action} company-managed work items" in result.content
     assert "nothing was written" in result.content
     assert "Another agent likely already picked it up" not in result.content
     assert session.committed is False
@@ -712,8 +676,6 @@ async def test_a_personal_agent_lists_company_managed_items_as_read_only(monkeyp
     listed = await _call(personal, "list_work_items")
     assert "company-managed, read-only for this agent" in listed.content
 
-    _, company = build_work_item_tools(
-        None, str(row.user_id), str(uuid.uuid4()), company_managed_agent=True
-    )
+    _, company = build_work_item_tools(None, str(row.user_id), str(uuid.uuid4()), company_managed_agent=True)
     listed = await _call(company, "list_work_items")
     assert "read-only" not in listed.content

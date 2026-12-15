@@ -23,7 +23,6 @@ Create Date: 2026-08-25 02:00:00.000000
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-
 from alembic import op
 from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
 
@@ -68,12 +67,7 @@ def upgrade() -> None:
     set_lock_timeout(conn)
 
     # 4. The guarded DDL. A constant default is metadata-only — no rewrite.
-    op.execute(
-        sa.text(
-            f"ALTER TABLE {_TABLE} ADD COLUMN IF NOT EXISTS {_COLUMN} "
-            "BOOLEAN NOT NULL DEFAULT false"
-        )
-    )
+    op.execute(sa.text(f"ALTER TABLE {_TABLE} ADD COLUMN IF NOT EXISTS {_COLUMN} BOOLEAN NOT NULL DEFAULT false"))
 
 
 def downgrade() -> None:

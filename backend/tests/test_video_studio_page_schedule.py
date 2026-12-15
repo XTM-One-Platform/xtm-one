@@ -23,9 +23,11 @@ import random
 from datetime import UTC, datetime
 
 import pytest
-
-from app.services.video_studio import compositor, page_schedule, render_preflight, screen_insert, surface_refine
-from app.services.video_studio.page_schedule import FrameCosts, FramePrices, PageWork, Piece
+from app.services.video_studio import (compositor, page_schedule,
+                                       render_preflight, screen_insert,
+                                       surface_refine)
+from app.services.video_studio.page_schedule import (FrameCosts, FramePrices,
+                                                     PageWork, Piece)
 
 FPS = 60
 #: The 22 Oct render: 8,462 frames, two screen-insert scenes of 360 and 420 frames, 18 crossfades of 0.6 s.
@@ -100,7 +102,10 @@ def test_the_segments_are_cut_and_shared_out_by_what_they_cost():
 def test_an_idle_page_takes_a_piece_no_page_started_then_cuts_the_one_with_most_work_left():
     prices = FramePrices(render_preflight.FrameKinds(float(FPS), 2400, ()), 0, 2400)
     work = PageWork([(0, 600), (600, 1200), (1200, 1800), (1800, 2400)], 2, prices, COSTS)
-    assert [[piece.span for piece in queue] for queue in work.queues] == [[(0, 600), (600, 1200)], [(1200, 1800), (1800, 2400)]]
+    assert [[piece.span for piece in queue] for queue in work.queues] == [
+        [(0, 600), (600, 1200)],
+        [(1200, 1800), (1800, 2400)],
+    ]
     assert work.take(0).span == (0, 600) and work.take(1).span == (1200, 1800)
     # Its own run first.
     assert work.take(0).span == (600, 1200) and work.moved == 0
@@ -198,7 +203,10 @@ def test_the_status_line_says_the_frames_left_the_pace_over_the_last_minute_and_
     assert left == pytest.approx(max(page_schedule.simulate(work)))
     now = datetime(2026, 10, 22, 17, 0, tzinfo=UTC)
     said = page_schedule.status_line(87, left=1104, per_second=rate.per_second(), seconds_left=150, now=now)
-    assert said == "Drawing frames (87%): 1,104 left, 5.0 frames/s over the last minute, ETA 17:02 UTC (in about 2 min 30 s)"
+    assert (
+        said
+        == "Drawing frames (87%): 1,104 left, 5.0 frames/s over the last minute, ETA 17:02 UTC (in about 2 min 30 s)"
+    )
     assert page_schedule.status_line(3, left=10, per_second=None, seconds_left=None) == "Drawing frames (3%): 10 left"
     # The ETA comes down as the pages draw.
     for page in range(work.pages):

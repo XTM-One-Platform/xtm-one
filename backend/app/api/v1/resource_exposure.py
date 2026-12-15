@@ -39,27 +39,15 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import get_current_user
-from app.api.v1.helpers import (
-    can_manage,
-    get_user_channel_bot,
-    get_user_custom_tool,
-    get_user_group_ids,
-    get_user_integration,
-    get_user_mcp_server,
-    parse_path_id,
-    user_visible_filter,
-)
-from app.api.v1.schemas.exposure import (
-    ExposurePreviewOut,
-    ExposurePreviewRequest,
-    ExposureSummariesOut,
-    ResourceExposureOut,
-)
+from app.api.v1.helpers import (can_manage, get_user_channel_bot,
+                                get_user_custom_tool, get_user_group_ids,
+                                get_user_integration, get_user_mcp_server,
+                                parse_path_id, user_visible_filter)
+from app.api.v1.schemas.exposure import (ExposurePreviewOut,
+                                         ExposurePreviewRequest,
+                                         ExposureSummariesOut,
+                                         ResourceExposureOut)
 from app.core.database import get_db
 from app.core.utils import safe_uuid
 from app.models.agent import Agent
@@ -74,6 +62,9 @@ from app.models.prompt import Prompt
 from app.models.user import User
 from app.models.variable import Variable
 from app.services import resource_exposure as exposure
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 router = APIRouter()
 

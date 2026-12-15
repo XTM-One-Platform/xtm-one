@@ -14,17 +14,14 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
-from app.services.integration_tools import (
-    DIRECT_BINDING_ORIGIN,
-    INHERITED_TEMPLATE_PICKS_KEY,
-    TEMPLATE_ORIGIN_COMPANY_FALLBACK,
-    TEMPLATE_ORIGIN_OWN,
-    inherited_template_candidate,
-    inherited_template_picks,
-    resolve_template_integration,
-    template_picks,
-)
+from app.services.integration_tools import (DIRECT_BINDING_ORIGIN,
+                                            INHERITED_TEMPLATE_PICKS_KEY,
+                                            TEMPLATE_ORIGIN_COMPANY_FALLBACK,
+                                            TEMPLATE_ORIGIN_OWN,
+                                            inherited_template_candidate,
+                                            inherited_template_picks,
+                                            resolve_template_integration,
+                                            template_picks)
 
 USER = uuid.uuid4()
 OTHER = uuid.uuid4()

@@ -39,20 +39,17 @@ import statistics
 import uuid
 from collections import defaultdict
 
+from app.models.evaluation_metric import EvaluationMetric
+from app.services.evaluation.metric_package import (MACRO_CLASSES,
+                                                    MACRO_COUNT_KEYS,
+                                                    POOLED_DENOMINATOR,
+                                                    POOLED_NUMERATOR,
+                                                    is_macro_key,
+                                                    is_pooled_key,
+                                                    is_quality_key,
+                                                    macro_f1_from_counts)
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.evaluation_metric import EvaluationMetric
-from app.services.evaluation.metric_package import (
-    MACRO_CLASSES,
-    MACRO_COUNT_KEYS,
-    POOLED_DENOMINATOR,
-    POOLED_NUMERATOR,
-    is_macro_key,
-    is_pooled_key,
-    is_quality_key,
-    macro_f1_from_counts,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +58,7 @@ logger = logging.getLogger(__name__)
 # the older ``total_seconds`` key are left alone.
 RUN_DURATION_KEY = "run_duration_seconds"
 JUDGE_SECONDS_KEY = "judge_seconds"
+
 
 def is_platform_metric_key(key: str) -> bool:
     """Whether *key* belongs to this module rather than to the metric package.
@@ -76,6 +74,7 @@ def is_platform_metric_key(key: str) -> bool:
     platform's. ``test_every_package_metric_key_is_namespaced`` pins that convention.
     """
     return "." not in key
+
 
 # Read off the column so widening it cannot leave a stale number here. ``None`` when
 # the type has no limit (a ``Text`` column): no length to enforce.
@@ -104,7 +103,6 @@ def _is_storable_key(key: str) -> bool:
     return "\x00" not in key
 
 
-
 def _as_finite_number(raw: object) -> float | None:
     """*raw* as a float when it is genuinely a finite number, otherwise nothing.
 
@@ -127,9 +125,7 @@ def _as_finite_number(raw: object) -> float | None:
     return number if math.isfinite(number) else None
 
 
-def extract_metrics(
-    execution_details: dict | None, *, is_reused: bool = False
-) -> dict[str, float]:
+def extract_metrics(execution_details: dict | None, *, is_reused: bool = False) -> dict[str, float]:
     """Extract per-result scalar metrics from ``execution_details``.
 
     Returns the platform's own measurements (``judge_seconds``,
@@ -197,9 +193,7 @@ def _scored_outcomes(execution_details: dict | None) -> dict[str, dict]:
     return {
         str(key): blob
         for key, blob in package_results.items()
-        if isinstance(blob, dict)
-        and blob.get("status") == "scored"
-        and not is_platform_metric_key(str(key))
+        if isinstance(blob, dict) and blob.get("status") == "scored" and not is_platform_metric_key(str(key))
     }
 
 
@@ -285,9 +279,7 @@ def extract_class_counts(
             if isinstance(held, dict)
         }
         if len(parsed) != len(classes) or not all(
-            isinstance(n, int) and not isinstance(n, bool) and n >= 0
-            for held in parsed.values()
-            for n in held.values()
+            isinstance(n, int) and not isinstance(n, bool) and n >= 0 for held in parsed.values() for n in held.values()
         ):
             _refuse(key, "a class without non-negative integer tp, fp and fn")
             continue
@@ -341,9 +333,7 @@ async def log_judge_seconds(
 ) -> None:
     """Upsert one result's Judge Time alone, for a judge-only replay: the agent did not
     re-run, so its other measurements stand. No commit."""
-    await _upsert_metric(
-        db, result_id, run_id, JUDGE_SECONDS_KEY, round(judge_duration_ms / 1000, 3)
-    )
+    await _upsert_metric(db, result_id, run_id, JUDGE_SECONDS_KEY, round(judge_duration_ms / 1000, 3))
 
 
 async def log_result_metrics(
@@ -377,9 +367,7 @@ async def log_result_metrics(
                 key[:60],
             )
             continue
-        await _upsert_metric(
-            db, result_id, run_id, key, value, counts.get(key), class_counts.get(key)
-        )
+        await _upsert_metric(db, result_id, run_id, key, value, counts.get(key), class_counts.get(key))
     if replace:
         # Quality keys only: a package key is namespaced (an unprefixed one is the
         # platform's, ``is_platform_metric_key``), and a rescore keeps ``performance.*``.
@@ -434,8 +422,6 @@ def aggregate_metrics(rows: list[tuple[str, float | None]]) -> dict[str, dict]:
 async def get_run_aggregates(db: AsyncSession, run_id: uuid.UUID) -> dict[str, dict]:
     """Compute per-key metric aggregates for one run."""
     result = await db.execute(
-        select(EvaluationMetric.key, EvaluationMetric.value).where(
-            EvaluationMetric.run_id == run_id
-        )
+        select(EvaluationMetric.key, EvaluationMetric.value).where(EvaluationMetric.run_id == run_id)
     )
     return aggregate_metrics([(k, v) for k, v in result.all()])

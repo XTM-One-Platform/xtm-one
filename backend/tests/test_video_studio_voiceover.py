@@ -25,12 +25,14 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
 from app.llm import identity
 from app.models.user import User
-from app.models.video_studio import JOB_FAILED, JOB_PENDING, VideoMusic, VideoProject, VideoRender
-from app.services.video_studio import jobs, lexicon_store, music, projects, render, runners, voice
-from app.services.video_studio.spec import SpecProblem, VideoSpecError, parse_video_spec
+from app.models.video_studio import (JOB_FAILED, JOB_PENDING, VideoMusic,
+                                     VideoProject, VideoRender)
+from app.services.video_studio import (jobs, lexicon_store, music, projects,
+                                       render, runners, voice)
+from app.services.video_studio.spec import (SpecProblem, VideoSpecError,
+                                            parse_video_spec)
 
 PLATFORM_ID = uuid.uuid4()
 OTHER_ID = uuid.uuid4()
@@ -424,7 +426,8 @@ def test_a_spoken_narration_is_measured_from_its_wav_header(tmp_path):
 def test_a_narration_s_length_is_read_from_the_voice_cache_once(monkeypatch):
     from collections import OrderedDict
 
-    from app.services.file_storage import FileNotFoundInStorageError, file_storage
+    from app.services.file_storage import (FileNotFoundInStorageError,
+                                           file_storage)
 
     reads: list[str] = []
 
@@ -631,11 +634,10 @@ def test_a_narration_is_spoken_once_as_its_maker_whatever_the_previews(monkeypat
 
 
 def test_the_editor_plays_a_spoken_narration_by_its_token(monkeypatch, tmp_path):
-    from fastapi import FastAPI
-    from fastapi.testclient import TestClient
-
     from app.api.v1 import video_studio as api
     from app.services.video_studio import media
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
 
     audio = tmp_path / "voice.m4a"
     audio.write_bytes(b"\x00\x00\x00\x18ftypM4A ")

@@ -27,11 +27,11 @@ Design: ``dev-docs/asset-model.md`` section 4.
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import DateTime, ForeignKey, Index, String, UniqueConstraint, text
+from app.core.database import Base
+from sqlalchemy import (DateTime, ForeignKey, Index, String, UniqueConstraint,
+                        text)
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
 
 #: What an owner row is about.
 SUBJECT_KINDS: tuple[str, ...] = ("asset", "asset_group")

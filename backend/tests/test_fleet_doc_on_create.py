@@ -7,7 +7,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import fleet_doc_on_create as on_create
 from app.services.fleet_spec import FleetSpecPlan
 

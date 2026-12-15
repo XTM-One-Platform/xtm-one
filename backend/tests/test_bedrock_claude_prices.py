@@ -22,7 +22,6 @@ from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
-
 from app.services.tracing import cost_calculator, price_loader
 from app.services.tracing.cost_calculator import _match_price
 from app.tools import run_budget

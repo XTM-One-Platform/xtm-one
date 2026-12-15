@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from app.agents import ctem_third_party_risk as f5
 from app.agents import fleet_seed
-from app.agents.builtin_agents import ADMIN_OPT_IN_BUILTIN_ASSIGNMENTS, BUILTIN_AGENTS, BUILTIN_ASSIGNMENTS
+from app.agents.builtin_agents import (ADMIN_OPT_IN_BUILTIN_ASSIGNMENTS,
+                                       BUILTIN_AGENTS, BUILTIN_ASSIGNMENTS)
 from app.agents.builtin_fleets import BUILTIN_FLEETS
 from app.agents.seed import SEED_DATA_DIR
-from app.services.opencti_trigger_provisioning import TRACKED_SCOPE, read_provision_spec
+from app.services.opencti_trigger_provisioning import (TRACKED_SCOPE,
+                                                       read_provision_spec)
 
 
 def _agents() -> dict[str, dict]:

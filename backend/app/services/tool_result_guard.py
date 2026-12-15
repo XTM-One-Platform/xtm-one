@@ -322,7 +322,8 @@ async def _screened_text(job: _Evaluation) -> str:
 
 async def _verdict(job: _Evaluation, bound: float) -> GuardVerdict:
     """The guard's verdict on *job* within *bound* seconds. Never raises: fail-open."""
-    from app.services.prompt_guards import NOT_FLAGGED, SURFACE_TOOL_RESULT, evaluate_text, known_unconnected
+    from app.services.prompt_guards import (NOT_FLAGGED, SURFACE_TOOL_RESULT,
+                                            evaluate_text, known_unconnected)
 
     if bound <= 0:
         logger.warning("No time left to screen the result of tool '%s' with the prompt guard, skipped", job.tool)

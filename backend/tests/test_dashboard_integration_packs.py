@@ -14,7 +14,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import dashboard_integration_packs as packs
 from app.services.integration_tools import PROVIDER_TOOLS
 from app.services.tool_classification import definition_tool_type
@@ -33,7 +32,8 @@ def test_every_shipped_file_is_read():
 @pytest.mark.parametrize("provider", sorted(p.stem for p in packs.DASHBOARD_DIR.glob("*.json")))
 def test_a_shipped_dashboard_reads_only_its_provider_s_read_tools(provider):
     """A tool renamed or removed from the provider would leave a panel saying "integration unavailable"."""
-    from app.api.v1.integration_catalog import PROVIDER_CATALOG, build_dummy_token
+    from app.api.v1.integration_catalog import (PROVIDER_CATALOG,
+                                                build_dummy_token)
 
     assert provider in PROVIDER_CATALOG, "a shipped dashboard is named after a catalog provider"
     builder = PROVIDER_TOOLS[provider]
@@ -49,7 +49,9 @@ def test_binding_names_the_integration_in_every_integration_source():
     sources = [s for s in bound["dataSources"].values() if s["type"] == "integration"]
     assert sources and {s["options"]["integration_id"] for s in sources} == {str(integration_id)}
     # The shipped template itself stays unbound.
-    assert all("integration_id" not in s["options"] for s in packs.shipped_dashboard("abliteration")["dataSources"].values())
+    assert all(
+        "integration_id" not in s["options"] for s in packs.shipped_dashboard("abliteration")["dataSources"].values()
+    )
 
 
 def test_a_source_of_one_installation_is_refused():

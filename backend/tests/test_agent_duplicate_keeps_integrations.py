@@ -19,8 +19,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
-
 from app.api.v1 import agent_import as agent_import_api
 from app.api.v1 import agents as agents_api
 from app.models.agent import Agent
@@ -28,6 +26,7 @@ from app.models.agent_copy import AGENT_COPY_SKIP_FIELDS
 from app.models.assignment import Assignment
 from app.models.mcp_server import MCPServer
 from app.services import agent_bundle_projection
+from fastapi import HTTPException
 
 
 class _Result:
@@ -143,9 +142,7 @@ def _stub_duplicate_dependencies(monkeypatch, source: Agent):
     monkeypatch.setattr(agents_api, "generate_unique_agent_slug", _unique_slug)
     monkeypatch.setattr(agents_api, "seed_initial_agent_versions", _noop)
     monkeypatch.setattr(agents_api, "log_audit", _noop)
-    monkeypatch.setattr(
-        agents_api, "_to_response", lambda row, *a, **k: SimpleNamespace(model_dump=dict)
-    )
+    monkeypatch.setattr(agents_api, "_to_response", lambda row, *a, **k: SimpleNamespace(model_dump=dict))
     monkeypatch.setattr(agents_api, "DuplicateAgentResponse", lambda **kwargs: kwargs)
 
 
@@ -154,9 +151,7 @@ async def _duplicate(monkeypatch, source: Agent) -> Agent:
     db = _FakeDB()
     user = _user()
     request = SimpleNamespace(client=None, headers={}, url=None)
-    await agents_api.duplicate_agent(
-        str(source.id), request, user=user, db=db, _agentic_gate=None
-    )
+    await agents_api.duplicate_agent(str(source.id), request, user=user, db=db, _agentic_gate=None)
     return next(obj for obj in db.added if isinstance(obj, Agent))
 
 
@@ -167,9 +162,7 @@ async def test_duplicate_keeps_per_user_integration_bindings(monkeypatch):
     copy = await _duplicate(monkeypatch, source)
 
     assert copy.integration_template_bindings == ["opencti"]
-    assert copy.integration_allowed_tools == {
-        "opencti": ["list_reports", "create_dashboard"]
-    }
+    assert copy.integration_allowed_tools == {"opencti": ["list_reports", "create_dashboard"]}
 
 
 @pytest.mark.asyncio
@@ -337,9 +330,7 @@ async def test_export_bundle_carries_the_portable_access_config():
 
     assert exported["integration_template_bindings"] == ["opencti"]
     assert exported["tool_deny_list"] == ["delete_opencti_entity"]
-    assert exported["integration_allowed_tools"] == {
-        "opencti": ["list_reports", "create_dashboard"]
-    }
+    assert exported["integration_allowed_tools"] == {"opencti": ["list_reports", "create_dashboard"]}
     assert exported["hide_runs"] is True
     assert exported["human_in_the_loop"] is True
     assert exported["supported_verticals"] == ["cti"]
@@ -605,9 +596,7 @@ async def _import_bundle(monkeypatch, bundle, *, visible=(), existing=(), user=N
     monkeypatch.setattr(agent_import_api, "log_audit", _noop)
 
     db = _ImportDB(visible, existing)
-    imported = await agent_import_api.create_agent_from_bundle(
-        db, user=user or _user(), bundle=bundle
-    )
+    imported = await agent_import_api.create_agent_from_bundle(db, user=user or _user(), bundle=bundle)
     servers = [o for o in db.added if isinstance(o, MCPServer)]
     assignments = [o for o in db.added if isinstance(o, Assignment)]
     return imported, servers, assignments, db
@@ -630,8 +619,7 @@ def _scoped_bundle(*scopes, servers=None) -> dict:
         "agent": {"name": "Scoped"},
         "mcp_servers": servers,
         "assignments": [
-            {"name": f"Scope {i}", "prompt": "Work", "tool_sources": scope}
-            for i, scope in enumerate(scopes)
+            {"name": f"Scope {i}", "prompt": "Work", "tool_sources": scope} for i, scope in enumerate(scopes)
         ],
     }
 
@@ -642,9 +630,7 @@ async def test_import_never_binds_a_server_the_importer_cannot_see(monkeypatch):
     so an id carried by a bundle (a same-instance export, a crafted file) must
     not reach an imported assignment unless the importer may use that server."""
     foreign = str(uuid.uuid4())
-    imported, [server], [wf], _db = await _import_bundle(
-        monkeypatch, _scoped_bundle(["mcp-0", foreign])
-    )
+    imported, [server], [wf], _db = await _import_bundle(monkeypatch, _scoped_bundle(["mcp-0", foreign]))
 
     assert wf.tool_sources == [str(server.id)]
     assert len(imported.warnings) == 1
@@ -702,9 +688,7 @@ async def test_an_admin_import_keeps_a_colleagues_private_server(monkeypatch):
 async def test_a_scope_with_nothing_left_stays_scoped_to_no_server(monkeypatch, entry):
     """An empty ``tool_sources`` means every server of the agent: a scope
     whose entries all fail to resolve keeps a marker that names no server."""
-    imported, _servers, [wf], _db = await _import_bundle(
-        monkeypatch, _scoped_bundle([entry])
-    )
+    imported, _servers, [wf], _db = await _import_bundle(monkeypatch, _scoped_bundle([entry]))
 
     assert wf.tool_sources == [_NO_SERVER]
     assert agent_import_api.UNRESOLVED_TOOL_SOURCE == _NO_SERVER
@@ -722,9 +706,7 @@ async def test_an_inherited_scope_stays_inherited(monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "value", ["mcp-0", {"mcp-0": True}, 7, ["mcp-0", 7], [None]]
-)
+@pytest.mark.parametrize("value", ["mcp-0", {"mcp-0": True}, 7, ["mcp-0", 7], [None]])
 async def test_import_refuses_a_malformed_scope(monkeypatch, value):
     """Coercing a malformed scope to ``[]`` would widen it to every server."""
     with pytest.raises(HTTPException) as exc:
@@ -763,14 +745,10 @@ async def test_a_non_string_server_ref_is_refused(monkeypatch, ref):
     """Any other non-string is a 400 naming the field, never a server
     silently left unnamed."""
     with pytest.raises(HTTPException) as exc:
-        await _import_bundle(
-            monkeypatch, _scoped_bundle(["mcp-0"], servers=[_server_entry(ref=ref)])
-        )
+        await _import_bundle(monkeypatch, _scoped_bundle(["mcp-0"], servers=[_server_entry(ref=ref)]))
 
     assert exc.value.status_code == 400
-    assert exc.value.detail == (
-        f"Imported MCP server entry 'ref' must be a string, got {type(ref).__name__}."
-    )
+    assert exc.value.detail == (f"Imported MCP server entry 'ref' must be a string, got {type(ref).__name__}.")
 
 
 @pytest.mark.asyncio
@@ -854,9 +832,7 @@ def test_bundle_tool_sources_resolve_refs_and_visible_ids_only():
         ["new-a", "new-b"],
         0,
     )
-    assert resolve(
-        [own.upper(), "mcp-9", str(uuid.uuid4())], id_by_ref=refs, visible_ids={own}
-    ) == ([own], 2)
+    assert resolve([own.upper(), "mcp-9", str(uuid.uuid4())], id_by_ref=refs, visible_ids={own}) == ([own], 2)
     assert resolve(["mcp-9"], id_by_ref=refs, visible_ids=set()) == ([_NO_SERVER], 1)
     assert resolve(["mcp-0", "mcp-0"], id_by_ref=refs, visible_ids=set()) == (
         ["new-a"],
@@ -931,9 +907,7 @@ async def test_duplicated_assignment_keeps_its_scope_and_loop_guard(monkeypatch)
     (copy,) = await _duplicate_with_assignments(monkeypatch, source, [src_wf])
 
     assert copy.runner_ids == []  # [] = "no runners", NOT "inherit the agent"
-    assert copy.integration_element_bindings == {
-        "github:organization": [{"id": "filigran"}]
-    }
+    assert copy.integration_element_bindings == {"github:organization": [{"id": "filigran"}]}
     assert copy.hide_runs is True
     assert copy.manual_trigger_parameters == {"since": {"type": "string"}}
     assert copy.ignore_self_triggered_events is True
@@ -944,9 +918,7 @@ async def test_duplicated_assignment_keeps_its_scope_and_loop_guard(monkeypatch)
 async def test_duplicated_assignment_never_inherits_the_run_as_identity(monkeypatch):
     """Any user who can see a company-managed agent may duplicate it."""
     source = _opencti_agent()
-    (copy,) = await _duplicate_with_assignments(
-        monkeypatch, source, [_assignment(source.id)]
-    )
+    (copy,) = await _duplicate_with_assignments(monkeypatch, source, [_assignment(source.id)])
 
     assert copy.run_as_user_id is None
     assert copy.run_as_all_users in (False, None)

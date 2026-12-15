@@ -22,12 +22,12 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from PIL import Image, ImageDraw
-
 from app.services import image_geometry
 from app.services.video_studio import figure_twins, figures, projects
 from app.services.video_studio.figure_twins import Asset, Tone
-from app.services.video_studio.spec import parse_video_spec, validate_video_spec
+from app.services.video_studio.spec import (parse_video_spec,
+                                            validate_video_spec)
+from PIL import Image, ImageDraw
 
 BRAND = Path(__file__).resolve().parents[1] / "app" / "agents" / "seed_data" / "brand_assets" / "filigran"
 CONTAINER = "00000000-0000-0000-0000-00000000c373"
@@ -170,13 +170,37 @@ def _deck_slide(ids: dict[str, str]) -> dict:
             {
                 "type": "architecture",
                 "zones": [
-                    {"label": "Platform", "logo_file_id": ids["xtm-one-logo-light.svg"], "row": 1, "col": 1, "col_span": 4}
+                    {
+                        "label": "Platform",
+                        "logo_file_id": ids["xtm-one-logo-light.svg"],
+                        "row": 1,
+                        "col": 1,
+                        "col_span": 4,
+                    }
                 ],
                 "nodes": [
-                    {"id": "intel", "label": "Intel", "logo_file_id": ids["opencti-logo-light.svg"], "row": 1, "col": 1},
-                    {"id": "aev", "label": "Validation", "logo_file_id": ids["openaev-logo-light.svg"].upper(), "row": 1, "col": 2},
+                    {
+                        "id": "intel",
+                        "label": "Intel",
+                        "logo_file_id": ids["opencti-logo-light.svg"],
+                        "row": 1,
+                        "col": 1,
+                    },
+                    {
+                        "id": "aev",
+                        "label": "Validation",
+                        "logo_file_id": ids["openaev-logo-light.svg"].upper(),
+                        "row": 1,
+                        "col": 2,
+                    },
                     {"id": "hub", "label": "Hub", "logo_file_id": ids["xtm-hub-logo-light.svg"], "row": 1, "col": 3},
-                    {"id": "partner", "label": "Partner", "logo_file_id": ids["not-a-template-asset"], "row": 1, "col": 4},
+                    {
+                        "id": "partner",
+                        "label": "Partner",
+                        "logo_file_id": ids["not-a-template-asset"],
+                        "row": 1,
+                        "col": 4,
+                    },
                 ],
             }
         ],
@@ -221,7 +245,9 @@ def test_a_light_decks_logos_are_drawn_as_their_dark_twins_on_a_dark_figure(bran
     themed = asyncio.run(figure_twins.themed(None, source, scheme="dark", user=user))
     # Only the pictures with a declared twin, and their twins, are read.
     assert sorted(brand.reads) == sorted(
-        f"{name}{tone}.svg" for name in ("xtm-one-logo", "opencti-logo", "openaev-logo", "xtm-hub-logo") for tone in ("", "-light")
+        f"{name}{tone}.svg"
+        for name in ("xtm-one-logo", "opencti-logo", "openaev-logo", "xtm-hub-logo")
+        for tone in ("", "-light")
     )
     block = themed.slide["blocks"][0]
     drawn = [part["logo_file_id"] for part in (*block["zones"], *block["nodes"])]
@@ -235,7 +261,8 @@ def test_a_light_decks_logos_are_drawn_as_their_dark_twins_on_a_dark_figure(bran
     # What the figure page may fetch follows the slide; the deck it reads through stays.
     assert themed.files == frozenset(drawn) and themed.presentation_id == source.presentation_id
     assert {(twin.filename, twin.twin_filename) for twin in themed.twins} == {
-        (f"{name}-light.svg", f"{name}.svg") for name in ("xtm-one-logo", "opencti-logo", "openaev-logo", "xtm-hub-logo")
+        (f"{name}-light.svg", f"{name}.svg")
+        for name in ("xtm-one-logo", "opencti-logo", "openaev-logo", "xtm-hub-logo")
     }
     # The deck's own slide is never written to.
     assert slide["blocks"][0]["nodes"][0]["logo_file_id"] == brand.ids["opencti-logo-light.svg"]
@@ -255,13 +282,20 @@ def _raster_slide(file_id: str) -> dict:
     """A light deck's slide 7: its architecture places the OpenCRQ logo the template keeps as a raster."""
     return {
         "layout": "content",
-        "blocks": [{"type": "architecture", "nodes": [{"id": "crq", "label": "Risk", "logo_file_id": file_id, "row": 1, "col": 1}]}],
+        "blocks": [
+            {
+                "type": "architecture",
+                "nodes": [{"id": "crq", "label": "Risk", "logo_file_id": file_id, "row": 1, "col": 1}],
+            }
+        ],
     }
 
 
 def _themed(slide: dict, scheme: str):
     source = figures.FigureSource("architecture", slide, uuid.UUID(DECK_ID), frozenset(figures.figure_file_ids(slide)))
-    return asyncio.run(figure_twins.themed(None, source, scheme=scheme, user=SimpleNamespace(id=uuid.uuid4(), role="user")))
+    return asyncio.run(
+        figure_twins.themed(None, source, scheme=scheme, user=SimpleNamespace(id=uuid.uuid4(), role="user"))
+    )
 
 
 def test_a_raster_is_drawn_as_its_vector_successors_twin_on_a_dark_video(brand):
@@ -306,8 +340,24 @@ def test_a_raster_twin_is_drawn_as_its_own_vector(brand, monkeypatch):
     assets = _manifest()
     light, dark = assets["opencrq-logo-light.png"], assets["opencrq-logo.png"]
     renamed = {
-        light.id: Asset(light.id, light.filename, "OpenCRQ logo, dark-on-light; opencrq-logo.png is the light-on-dark twin.", CONTAINER, light.storage_key, light.content_type, 1000),
-        dark.id: Asset(dark.id, dark.filename, "OpenCRQ logo, light-on-dark; place opencrq-logo.svg instead.", CONTAINER, dark.storage_key, dark.content_type, 1000),
+        light.id: Asset(
+            light.id,
+            light.filename,
+            "OpenCRQ logo, dark-on-light; opencrq-logo.png is the light-on-dark twin.",
+            CONTAINER,
+            light.storage_key,
+            light.content_type,
+            1000,
+        ),
+        dark.id: Asset(
+            dark.id,
+            dark.filename,
+            "OpenCRQ logo, light-on-dark; place opencrq-logo.svg instead.",
+            CONTAINER,
+            dark.storage_key,
+            dark.content_type,
+            1000,
+        ),
     }
     rows = [renamed.get(asset.id, asset) for asset in assets.values()]
 
@@ -331,7 +381,11 @@ def test_a_successor_is_a_vector_of_the_rasters_shape_and_tone():
     raster = asset("logo.png", "image/png")
     mine = Tone(0.02, False, 4.8)
     same = asset("logo.svg", "image/svg+xml; charset=utf-8")
-    other_tone, other_shape, raster_twin = asset("logo-dark.svg", "image/svg+xml"), asset("mark.svg", "image/svg+xml"), asset("logo-2.png", "image/png")
+    other_tone, other_shape, raster_twin = (
+        asset("logo-dark.svg", "image/svg+xml"),
+        asset("mark.svg", "image/svg+xml"),
+        asset("logo-2.png", "image/png"),
+    )
     candidates = [
         (other_tone, Tone(0.85, False, 4.8)),
         (other_shape, Tone(0.02, False, 1.0)),

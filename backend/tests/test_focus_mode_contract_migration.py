@@ -19,7 +19,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.core.migration_ddl import STARTING_HEADS_ATTRIBUTE
 
 BACKEND = pathlib.Path(__file__).resolve().parents[1]
@@ -178,9 +177,8 @@ async def _read(engine, migration) -> dict:
 @pytest.mark.integration
 class TestOnPostgres:
     async def test_the_downgrade_the_drop_and_the_round_trip(self, migration):
-        from sqlalchemy import text
-
         from app.models.user import User
+        from sqlalchemy import text
         from tests.scratch_database import ALL_TABLES, scratch_database
 
         async with scratch_database("focdrop", tables=ALL_TABLES, extensions=("vector",)) as db:

@@ -61,21 +61,16 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import cast, select
-from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.agents.openaev_detection_desk import (
-    EXECUTION_FAILURE_ACCEPT,
-    EXECUTION_FAILURE_ACCEPT_INJECTOR,
-    EXECUTION_FAILURE_FIXED,
-    EXECUTION_FAILURE_PREFIX,
-    EXECUTION_FAILURE_ROUTE,
-)
+    EXECUTION_FAILURE_ACCEPT, EXECUTION_FAILURE_ACCEPT_INJECTOR,
+    EXECUTION_FAILURE_FIXED, EXECUTION_FAILURE_PREFIX, EXECUTION_FAILURE_ROUTE)
 from app.core.config import settings
 from app.core.json_sql import when_json_parseable
 from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
 from app.services.decision_ask import normalize_ask, unreadable_reasons
+from sqlalchemy import cast, select
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -1371,7 +1366,8 @@ async def merge_open_faults(db: AsyncSession, *, now: datetime) -> dict[str, int
     answered when another is kept, is left as it is. Never an answer given.
     """
     from app.services.fleet_health_cards import card_in_hand
-    from app.services.work_item_case_decision_fold import platform_cancel, prepend_note
+    from app.services.work_item_case_decision_fold import (platform_cancel,
+                                                           prepend_note)
 
     rows = (
         (

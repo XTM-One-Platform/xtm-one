@@ -20,10 +20,10 @@ import re
 
 import httpx
 import pytest
-
 from app.llm import router, video
 from app.llm.gemini_provider import GeminiProvider
-from app.llm.video import VideoGenerationError, VideoModelNotServedError, VideoProviderBusyError, VideoRequest
+from app.llm.video import (VideoGenerationError, VideoModelNotServedError,
+                           VideoProviderBusyError, VideoRequest)
 
 _REAL_CLIENT = httpx.AsyncClient
 _MP4 = b"\x00\x00\x00\x18ftypmp42omni"
@@ -41,7 +41,9 @@ def _listing(ids) -> GeminiProvider:
 
 
 def test_gemini_lists_omni_under_video_and_starts_with_it():
-    gemini = _listing(["gemini-3.5-flash", OMNI, "gemini-omni-flash-preview", "gemini-3.8-flash-tts", "veo-3.1-generate-001"])
+    gemini = _listing(
+        ["gemini-3.5-flash", OMNI, "gemini-omni-flash-preview", "gemini-3.8-flash-tts", "veo-3.1-generate-001"]
+    )
     assert asyncio.run(gemini.list_video_models()) == ["veo-3.1-generate-001", "gemini-omni-flash-preview", OMNI]
     # Omni answers in text too (the catalog lists it as chat): it stays a chat model as well.
     assert asyncio.run(gemini.list_models()) == ["gemini-omni-flash-preview", OMNI, "gemini-3.5-flash"]
@@ -106,7 +108,10 @@ def _completed(data: bytes = _MP4) -> dict:
         "steps": [
             {"type": "user_input", "content": [{"type": "text", "text": "..."}]},
             {"type": "thought", "content": [{"type": "thought", "text": "..."}]},
-            {"type": "model_output", "content": [{"type": "video", "mime_type": "video/mp4", "data": base64.b64encode(data).decode()}]},
+            {
+                "type": "model_output",
+                "content": [{"type": "video", "mime_type": "video/mp4", "data": base64.b64encode(data).decode()}],
+            },
         ],
     }
 
@@ -141,7 +146,9 @@ def _generate(request: VideoRequest, **kwargs):
 
 
 def test_a_clip_is_a_background_interaction_polled_until_its_video_comes(api):
-    api.answers[("POST", "/v1beta/interactions")] = [httpx.Response(200, json={"id": "v1_abc", "status": "in_progress"})]
+    api.answers[("POST", "/v1beta/interactions")] = [
+        httpx.Response(200, json={"id": "v1_abc", "status": "in_progress"})
+    ]
     api.answers[("GET", "/v1beta/interactions/v1_abc")] = [
         httpx.Response(200, json={"id": "v1_abc", "status": "in_progress"}),
         httpx.Response(200, json=_completed()),
@@ -177,7 +184,9 @@ def test_a_resumed_shot_polls_its_interaction_and_never_starts_another(api):
 
 
 def test_an_interaction_a_resumed_shot_started_that_is_gone_says_so(api):
-    api.answers[("GET", "/v1beta/interactions/v1_old")] = [httpx.Response(404, json={"error": {"message": "not found"}})]
+    api.answers[("GET", "/v1beta/interactions/v1_old")] = [
+        httpx.Response(404, json={"error": {"message": "not found"}})
+    ]
     with pytest.raises(VideoGenerationError, match="no longer knows the generation this shot started"):
         _generate(VideoRequest(model=OMNI, prompt="A cow"), resume_job="v1_old")
 
@@ -202,14 +211,18 @@ def test_a_refused_interaction_says_why_before_anything_is_polled(api, status, r
     ("answer", "said"),
     [
         pytest.param(
-            {"id": "v1_abc", "status": "failed", "error": {"message": "safety filter"}}, "not made: safety filter", id="failed"
+            {"id": "v1_abc", "status": "failed", "error": {"message": "safety filter"}},
+            "not made: safety filter",
+            id="failed",
         ),
         pytest.param({"id": "v1_abc", "status": "cancelled"}, "the interaction was cancelled", id="cancelled"),
         pytest.param({"id": "v1_abc", "status": "completed", "steps": []}, "returned no video", id="no-video"),
     ],
 )
 def test_an_interaction_that_ends_without_a_video_says_why(api, answer, said):
-    api.answers[("POST", "/v1beta/interactions")] = [httpx.Response(200, json={"id": "v1_abc", "status": "in_progress"})]
+    api.answers[("POST", "/v1beta/interactions")] = [
+        httpx.Response(200, json={"id": "v1_abc", "status": "in_progress"})
+    ]
     api.answers[("GET", "/v1beta/interactions/v1_abc")] = [httpx.Response(200, json=answer)]
     with pytest.raises(VideoGenerationError, match=re.escape(said)):
         _generate(VideoRequest(model=OMNI, prompt="A cow"))

@@ -16,29 +16,20 @@ from pathlib import Path
 
 import httpx
 import pytest
-
-from app.api.v1.chat import (
-    MAX_CONFIRMED_PACKS,
-    MAX_PACK_OPTION_TEXT,
-    InvalidPackOptionsError,
-    pack_options_from_frame,
-)
+from app.api.v1.chat import (MAX_CONFIRMED_PACKS, MAX_PACK_OPTION_TEXT,
+                             InvalidPackOptionsError, pack_options_from_frame)
 from app.services import deep_investigation_chat as dic
 from app.services import investigation_queriers as queriers
-from app.services.investigation_orchestrator import DeepInvestigationOrchestrator, SourceOutcome
-from app.services.investigation_packs import (
-    DISINFO_INFRASTRUCTURE_SLUG,
-    MAX_ALL_IP_PIVOTS,
-    MAX_SHARED_IP_PIVOTS,
-    PIVOT_DEPTH_OPTION,
-    PackChoice,
-    PackOption,
-    SourceDefinition,
-    UnknownPackOptionError,
-    disinfo_infrastructure_pack,
-    list_summary,
-    with_seeds,
-)
+from app.services.investigation_orchestrator import (
+    DeepInvestigationOrchestrator, SourceOutcome)
+from app.services.investigation_packs import (DISINFO_INFRASTRUCTURE_SLUG,
+                                              MAX_ALL_IP_PIVOTS,
+                                              MAX_SHARED_IP_PIVOTS,
+                                              PIVOT_DEPTH_OPTION, PackChoice,
+                                              PackOption, SourceDefinition,
+                                              UnknownPackOptionError,
+                                              disinfo_infrastructure_pack,
+                                              list_summary, with_seeds)
 
 from .test_chat_web_steering import fake_rl, ws_env  # noqa: F401
 from .test_deep_investigation_chat import _StubSession as _ChatStubSession

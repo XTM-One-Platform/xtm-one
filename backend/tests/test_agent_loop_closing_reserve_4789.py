@@ -11,11 +11,11 @@ from __future__ import annotations
 import asyncio
 import time
 
-import pytest
-
 import app.tools.agent_loop as al
+import pytest
 from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse
-from app.tools.base import CallableToolExecutor, CompositeToolExecutor, ToolCall, ToolDefinition
+from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                            ToolCall, ToolDefinition)
 
 
 class _OneToolThenAnswerLLM(BaseLLMProvider):

@@ -12,7 +12,6 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import pytest
-
 from app.services.builtin_tools import fleets as fleet_tools
 
 

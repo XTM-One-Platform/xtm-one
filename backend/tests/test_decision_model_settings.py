@@ -6,17 +6,13 @@ from types import SimpleNamespace
 import httpx
 import openai
 import pytest
-from fastapi import HTTPException
-from pydantic import ValidationError
-
 from app.api.deps import require_admin
 from app.api.v1.schemas.settings import GeneralAssistantConfigRequest
-from app.api.v1.settings import (
-    _list_models_by_capability,
-    _write_decision_model,
-    router,
-)
+from app.api.v1.settings import (_list_models_by_capability,
+                                 _write_decision_model, router)
 from app.llm.openai_provider import OpenAIProvider
+from fastapi import HTTPException
+from pydantic import ValidationError
 
 
 def test_a_decision_model_longer_than_its_column_is_a_422_not_a_500():

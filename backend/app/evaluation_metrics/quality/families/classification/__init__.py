@@ -13,10 +13,10 @@
 
 """CLASSIFICATION — Classification metrics (vocabulary gate, dataset)."""
 
-from app.evaluation_metrics.quality.families.classification.dataset import classification_dataset
-from app.evaluation_metrics.quality.families.classification.vocabulary import (
-    label_vocabulary_validity,
-)
+from app.evaluation_metrics.quality.families.classification.dataset import \
+    classification_dataset
+from app.evaluation_metrics.quality.families.classification.vocabulary import \
+    label_vocabulary_validity
 
 __all__ = [
     "classification_dataset",

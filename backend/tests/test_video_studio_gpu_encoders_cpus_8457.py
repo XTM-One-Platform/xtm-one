@@ -13,7 +13,6 @@ Slice 16: two encoders on 4 CPUs (take 07a5505d) held the container back longer 
 from __future__ import annotations
 
 import pytest
-
 from app.services.video_studio import canvas_alone, capture_rate, resources
 
 

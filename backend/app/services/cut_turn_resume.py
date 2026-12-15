@@ -369,9 +369,7 @@ async def enqueue_cut_turn(
         # a stale member paired with a record the caller reported as not queued.
         # A stale member with no record leaves the queue at the next
         # sweep (take_cut_turn).
-        await client.eval(
-            _QUEUE_CUT_TURN, 2, record_key(cid), PENDING_KEY, record.to_json(), RECORD_TTL_SECONDS, cid
-        )
+        await client.eval(_QUEUE_CUT_TURN, 2, record_key(cid), PENDING_KEY, record.to_json(), RECORD_TTL_SECONDS, cid)
     except Exception as exc:
         logger.warning(
             "Could not queue the cut turn of conversation %s for its automatic resume; "
@@ -689,9 +687,7 @@ async def sweep_cut_turns(
     return handed
 
 
-async def _freed_dead_lock(
-    cid: str, now: datetime, release_dead_lock: Callable[[str, str], Awaitable[bool]]
-) -> bool:
+async def _freed_dead_lock(cid: str, now: datetime, release_dead_lock: Callable[[str, str], Awaitable[bool]]) -> bool:
     """Free the lock of *cid* when it still holds the cut turn's token past the drain; whether it was."""
     cut = await peek_cut_turn(cid)
     if cut is None or not cut.lock_token:
@@ -816,9 +812,8 @@ async def cut_turn_trace_id(db: Any, cut: CutTurn, *, not_before: datetime | Non
     earlier turn's trace is never taken for it. ``None`` when the cut process
     could not flush it: the link is then missing, never wrong. Never raises.
     """
-    from sqlalchemy import select
-
     from app.models.llm_trace import LLMTrace
+    from sqlalchemy import select
 
     try:
         stmt = select(LLMTrace.id).where(
@@ -872,9 +867,8 @@ async def mark_trace_resume_skipped(db: Any, cut_trace_id: object, reason: str) 
 
 async def _merge_trace_metadata(db: Any, trace_id: object, patch_value: dict) -> bool:
     import sqlalchemy as sa
-    from sqlalchemy.dialects.postgresql import JSONB
-
     from app.models.llm_trace import LLMTrace
+    from sqlalchemy.dialects.postgresql import JSONB
 
     try:
         patch = sa.literal(patch_value, type_=JSONB)

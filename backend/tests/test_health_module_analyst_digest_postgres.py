@@ -27,12 +27,9 @@ from datetime import timedelta
 from decimal import Decimal
 from typing import Any
 
+import app.models  # noqa: F401 - registers every table on Base.metadata
 import httpx
 import pytest
-from fastapi import FastAPI
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-
-import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.api import deps
 from app.api.v1 import platform_health_analysis
 from app.core.database import get_db
@@ -41,6 +38,8 @@ from app.models.health_module_analyst import HealthFindingRecommendation
 from app.services.health import module_analyst_budget
 from app.services.health.digest import build_digest
 from app.services.health.engine import CheckResult, finding_key, record_results
+from fastapi import FastAPI
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from tests.frozen_clock import FROZEN_NOW, freeze_datetime
 from tests.health_support import health_database, make_user
 

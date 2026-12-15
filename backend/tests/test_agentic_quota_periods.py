@@ -13,7 +13,6 @@ from datetime import UTC, datetime
 from unittest.mock import AsyncMock
 
 import pytest
-
 from app.services import quota
 
 USER = uuid.UUID("11111111-1111-1111-1111-111111111111")

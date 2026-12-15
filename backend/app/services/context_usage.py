@@ -124,10 +124,7 @@ def read_context_usage(source: Mapping[str, Any]) -> ContextUsage | None:
         cleaned = {
             k: v
             for k, v in raw_breakdown.items()
-            if isinstance(k, str)
-            and isinstance(v, int)
-            and not isinstance(v, bool)
-            and v > 0
+            if isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool) and v > 0
         }
         # All-or-nothing, deliberately. The readout shows the per-bucket lines
         # AND the headline together, so a breakdown whose parts no longer add up
@@ -140,9 +137,7 @@ def read_context_usage(source: Mapping[str, Any]) -> ContextUsage | None:
             breakdown = cleaned
 
     level = source.get("context_level")
-    return ContextUsage(
-        tokens, window, breakdown, level if level in CONTEXT_LEVELS else None
-    )
+    return ContextUsage(tokens, window, breakdown, level if level in CONTEXT_LEVELS else None)
 
 
 def context_usage_from_event(event: Mapping[str, Any]) -> ContextUsage | None:
@@ -190,9 +185,7 @@ def provider_prompt_usage(event: Mapping[str, Any]) -> ProviderUsage | None:
     from app.services.langfuse_tracing import usage_detail_buckets
 
     buckets = usage_detail_buckets(usage)
-    prompt = buckets.get("input", 0) + sum(
-        v for k, v in buckets.items() if k.startswith("input_")
-    )
+    prompt = buckets.get("input", 0) + sum(v for k, v in buckets.items() if k.startswith("input_"))
     if prompt <= 0:
         return None
     cached = buckets.get("cache_read_input_tokens", 0) + buckets.get("input_cached_tokens", 0)

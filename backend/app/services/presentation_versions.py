@@ -53,19 +53,14 @@ import uuid
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 
+from app.models.presentation import (PRESENTATION_VERSION_RETENTION,
+                                     VERSION_SOURCE_AGENT,
+                                     VERSION_SOURCE_MANUAL,
+                                     VERSION_SOURCE_RESTORE, VERSION_SOURCES,
+                                     Presentation, PresentationVersion)
+from app.models.user import User
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.presentation import (
-    PRESENTATION_VERSION_RETENTION,
-    VERSION_SOURCE_AGENT,
-    VERSION_SOURCE_MANUAL,
-    VERSION_SOURCE_RESTORE,
-    VERSION_SOURCES,
-    Presentation,
-    PresentationVersion,
-)
-from app.models.user import User
 
 logger = logging.getLogger(__name__)
 
@@ -156,7 +151,9 @@ def _as_stored_today(spec: Mapping[str, object]) -> Mapping[str, object]:
     none is matched by position (``_assign_slide_ids`` would mint one), and
     a spec today's validator refuses is compared raw.
     """
-    from app.services.presentation_spec import MAX_SLIDE_CAP, PresentationSpecError, validate_spec
+    from app.services.presentation_spec import (MAX_SLIDE_CAP,
+                                                PresentationSpecError,
+                                                validate_spec)
 
     try:
         # A read, not a write: a stored deck is normalised whatever its cap

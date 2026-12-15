@@ -22,7 +22,6 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-
 from app.a2a.client import registration
 from tests.a2a_client_stubs import resolve_public
 
@@ -146,27 +145,20 @@ class TestReadingThePartnersDeclaration:
     def test_a_declared_path_is_read_from_the_extension(self):
         from app.a2a.extensions import PARTNER_DISCOVERY_URI
 
-        card = self._card(
-            [{"uri": PARTNER_DISCOVERY_URI, "params": {"path": "/elsewhere/agents"}}]
-        )
+        card = self._card([{"uri": PARTNER_DISCOVERY_URI, "params": {"path": "/elsewhere/agents"}}])
         assert card.partner_discovery_path == "/elsewhere/agents"
 
     def test_a_card_that_declares_nothing_reads_as_none(self):
         assert self._card([]).partner_discovery_path is None
         from app.a2a.client.sdk import project_card
 
-        assert (
-            project_card({"name": "P"}, signature_verified=False).partner_discovery_path
-            is None
-        )
+        assert project_card({"name": "P"}, signature_verified=False).partner_discovery_path is None
 
     def test_another_extension_is_not_ours(self):
         """Matched on the URI and nothing else — the URI IS the extension's
         name, so a partner declaring some unrelated extension must not be
         read as offering discovery."""
-        card = self._card(
-            [{"uri": "https://example.org/some/other/extension/v1", "params": {"path": "/x"}}]
-        )
+        card = self._card([{"uri": "https://example.org/some/other/extension/v1", "params": {"path": "/x"}}])
         assert card.partner_discovery_path is None
 
     def test_a_terse_declaration_falls_back_to_the_default_path(self):
@@ -174,7 +166,8 @@ class TestReadingThePartnersDeclaration:
         implements it, and the extension's own definition names the path.
         Reading that as "declares nothing" would refuse to ask a partner that
         just told us it answers."""
-        from app.a2a.extensions import PARTNER_DISCOVERY_PATH, PARTNER_DISCOVERY_URI
+        from app.a2a.extensions import (PARTNER_DISCOVERY_PATH,
+                                        PARTNER_DISCOVERY_URI)
 
         for entry in (
             {"uri": PARTNER_DISCOVERY_URI},
@@ -183,15 +176,14 @@ class TestReadingThePartnersDeclaration:
         ):
             assert self._card([entry]).partner_discovery_path == PARTNER_DISCOVERY_PATH
 
-    @pytest.mark.parametrize(
-        "path", ["//evil.example/agents", "https://evil.example/agents", "agents", ""]
-    )
+    @pytest.mark.parametrize("path", ["//evil.example/agents", "https://evil.example/agents", "agents", ""])
     def test_a_path_that_could_move_us_is_dropped(self, path):
         """The declaration is a PARTNER-authored value. The caller joins it to
         the origin it authenticated to, so a protocol-relative ``//host`` is
         the one shape that could still change the host it reaches — refused
         along with everything else that is not a single rooted path."""
-        from app.a2a.extensions import PARTNER_DISCOVERY_PATH, PARTNER_DISCOVERY_URI
+        from app.a2a.extensions import (PARTNER_DISCOVERY_PATH,
+                                        PARTNER_DISCOVERY_URI)
 
         card = self._card([{"uri": PARTNER_DISCOVERY_URI, "params": {"path": path}}])
         assert card.partner_discovery_path == PARTNER_DISCOVERY_PATH
@@ -207,29 +199,27 @@ class TestReadingThePartnersDeclaration:
         from app.a2a.extensions import PARTNER_DISCOVERY_PATH
 
         agent = SimpleNamespace(
-            id=uuid.uuid4(), name="A", description="d", output_format="markdown",
-            output_schema=None, builtin_tool_ids=[], custom_tool_ids=[],
-            mcp_server_ids=[], knowledge_base_ids=[], integration_bindings={},
+            id=uuid.uuid4(),
+            name="A",
+            description="d",
+            output_format="markdown",
+            output_schema=None,
+            builtin_tool_ids=[],
+            custom_tool_ids=[],
+            mcp_server_ids=[],
+            knowledge_base_ids=[],
+            integration_bindings={},
         )
-        exposure = SimpleNamespace(
-            card_token="tok", run_as_user_id=uuid.uuid4(), allowed_tools=None
-        )
-        ours = build_agent_card(
-            agent, exposure, base_url=ORIGIN, version="1.0", app_version="1.0"
-        )
-        assert (
-            project_card(ours, signature_verified=False).partner_discovery_path
-            == PARTNER_DISCOVERY_PATH
-        )
+        exposure = SimpleNamespace(card_token="tok", run_as_user_id=uuid.uuid4(), allowed_tools=None)
+        ours = build_agent_card(agent, exposure, base_url=ORIGIN, version="1.0", app_version="1.0")
+        assert project_card(ours, signature_verified=False).partner_discovery_path == PARTNER_DISCOVERY_PATH
 
 
 class TestAskingOnlyPartnersThatDeclareIt:
     """Three states, because "no declaration stored" has two meanings."""
 
     async def test_a_declaring_partner_is_asked_where_it_said(self, partner):
-        partner["existing"] = [
-            _target(CARD_A, declares="/custom/agents", fingerprint="fp")
-        ]
+        partner["existing"] = [_target(CARD_A, declares="/custom/agents", fingerprint="fp")]
         partner["response"] = _agents(CARD_A, CARD_B)
         added, _ = await registration.discover_partner_agents(_Db(), _integration())
         assert added == 2
@@ -293,12 +283,21 @@ class TestTheVerdictRecordsTheDeclaration:
         from app.models.a2a import USABILITY_USABLE
 
         row = SimpleNamespace(
-            partner_discovery_path="/stale", accepted_card_fingerprint="fp",
-            card_fingerprint="fp", usability=USABILITY_USABLE, signature_state=None,
-            agreed_protocol_version=None, pinned_origin=None, invocation_url=None,
-            declared_name=None, declared_description=None, declared_skills=None,
-            declared_input_types=None, declared_output_types=None,
-            unusable_reason=None, last_verified_at=None,
+            partner_discovery_path="/stale",
+            accepted_card_fingerprint="fp",
+            card_fingerprint="fp",
+            usability=USABILITY_USABLE,
+            signature_state=None,
+            agreed_protocol_version=None,
+            pinned_origin=None,
+            invocation_url=None,
+            declared_name=None,
+            declared_description=None,
+            declared_skills=None,
+            declared_input_types=None,
+            declared_output_types=None,
+            unusable_reason=None,
+            last_verified_at=None,
             last_verification_error=None,
         )
 
@@ -411,9 +410,7 @@ class TestPartnersThatDoNotImplementItAreNotReProbed:
         assert await registration.discover_partner_agents(_Db(), _integration()) == (0, 0)
         assert "urls" not in partner["synced"]
 
-    async def test_a_fresh_machine_probes_from_the_first_minute(
-        self, partner, monkeypatch
-    ):
+    async def test_a_fresh_machine_probes_from_the_first_minute(self, partner, monkeypatch):
         # ``time.monotonic`` counts from BOOT. An absent backoff mark must not
         # be read as "marked at boot": with a zero default every partner is
         # silently skipped for the machine's first ten minutes of uptime —
@@ -434,9 +431,7 @@ class TestPartnersThatDoNotImplementItAreNotReProbed:
         added, _ = await registration.discover_partner_agents(_Db(), _integration())
         assert added == 2
 
-    async def test_a_partner_that_starts_answering_is_no_longer_backed_off(
-        self, partner
-    ):
+    async def test_a_partner_that_starts_answering_is_no_longer_backed_off(self, partner):
         # Enabling the feature on the partner's side must take effect, so a
         # successful answer clears the mark rather than leaving it to expire.
         partner["response"] = _agents(CARD_A)
@@ -452,9 +447,7 @@ class TestTheCachesAreBounded:
     async def test_the_backoff_cache_evicts_expired_entries(self, partner):
         import time
 
-        registration._UNSUPPORTED["gone"] = (
-            time.monotonic() - registration._UNSUPPORTED_BACKOFF_SECONDS - 1
-        )
+        registration._UNSUPPORTED["gone"] = time.monotonic() - registration._UNSUPPORTED_BACKOFF_SECONDS - 1
         partner["response"] = httpx.Response(404)
         await registration.discover_partner_agents(_Db(), _integration())
         assert "gone" not in registration._UNSUPPORTED
@@ -471,9 +464,7 @@ class TestTheCachesAreBounded:
 
         monkeypatch.setattr(registration, "discover_partner_agents", _quiet)
         a2a_client._LAST_DISCOVERY.clear()
-        a2a_client._LAST_DISCOVERY["gone"] = (
-            time.monotonic() - a2a_client._DISCOVERY_THROTTLE_SECONDS - 1
-        )
+        a2a_client._LAST_DISCOVERY["gone"] = time.monotonic() - a2a_client._DISCOVERY_THROTTLE_SECONDS - 1
         await a2a_client._discover_if_due(_Db(), _integration())
         assert "gone" not in a2a_client._LAST_DISCOVERY
         assert _integration().id in a2a_client._LAST_DISCOVERY

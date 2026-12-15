@@ -22,10 +22,10 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from PIL import Image, ImageDraw
-
-from app.services.video_studio import clips, insert_bezels, screens, spec, surface_refine
+from app.services.video_studio import clips, insert_bezels, screens, spec
 from app.services.video_studio import stray_screens as stray
+from app.services.video_studio import surface_refine
+from PIL import Image, ImageDraw
 
 pytestmark = pytest.mark.usefixtures("no_default_video_template")
 
@@ -70,7 +70,9 @@ def _bowed(bow: float, colour=(0, 177, 64), *, top_only: bool = False) -> Image.
     return image
 
 
-def _turned(degrees: float, *, fill=(16, 16, 20), wall=(150, 146, 140)) -> tuple[Image.Image, list[tuple[float, float]]]:
+def _turned(
+    degrees: float, *, fill=(16, 16, 20), wall=(150, 146, 140)
+) -> tuple[Image.Image, list[tuple[float, float]]]:
     """A flat 16:9 screen turned *degrees* about the vertical, in the middle of the frame, seen through the lens
     ``surface_refine`` assumes: the picture and its corners (pixels)."""
     focal = surface_refine.ASSUMED_FOCAL * SIZE[0]
@@ -111,7 +113,11 @@ def planned(monkeypatch):
     shown: dict = {}
 
     async def resolve(_db, _user_id, *, model=None, provider_id=None, **_kwargs):
-        return OpenAIProvider.__new__(OpenAIProvider), model or "sora-2", SimpleNamespace(id=uuid.uuid4(), provider="openai")
+        return (
+            OpenAIProvider.__new__(OpenAIProvider),
+            model or "sora-2",
+            SimpleNamespace(id=uuid.uuid4(), provider="openai"),
+        )
 
     async def reference(*_args, **_kwargs):
         return {"reference_file_id": START}
@@ -167,7 +173,9 @@ def test_a_flat_dark_screen_at_35_degrees_validates_and_says_its_angle_as_a_fact
     surface, notes = asyncio.run(clips.lint_surface(None, USER, {"reference_file_id": START}, screen, insert=None))
     shape = surface_refine.Flatness.from_dict(surface["flatness"])
     assert shape.flat and shape.fault() is None and 34.0 <= shape.degrees <= 36.0
-    assert notes == ["The start picture's screen is seen at 35 degrees: a fact, not a fault - flat, the insert is drawn onto it exactly."]
+    assert notes == [
+        "The start picture's screen is seen at 35 degrees: a fact, not a fault - flat, the insert is drawn onto it exactly."
+    ]
     # Saved as a screen insert on it: the angle is a note, never a finding.
     given = tuple((x / SIZE[0], y / SIZE[1]) for x, y in corners)
     bezel = surface_refine.measure_bezel(np.asarray(picture), given=given)
@@ -175,7 +183,14 @@ def test_a_flat_dark_screen_at_35_degrees_validates_and_says_its_angle_as_a_fact
     authored = {
         "title": "Booth",
         "freestyle": True,
-        "scenes": [{"id": "s1", "type": "clip", "clip_id": CLIP, "overlays": [{"type": "screen_insert", "quad": [list(p) for p in given]}]}],
+        "scenes": [
+            {
+                "id": "s1",
+                "type": "clip",
+                "clip_id": CLIP,
+                "overlays": [{"type": "screen_insert", "quad": [list(p) for p in given]}],
+            }
+        ],
     }
     resolved = insert_bezels.resolve(authored, [item])
     assert not resolved.problems and any("is seen at 35 degrees" in note for note in resolved.notes)
@@ -237,8 +252,12 @@ def test_an_edge_is_as_straight_as_the_curve_its_points_follow():
     xs = np.arange(320.0, 961.0)
     ys = np.arange(170.0, 551.0)
     straight = np.concatenate(
-        [np.column_stack([xs, np.full_like(xs, 170.0)]), np.column_stack([np.full_like(ys, 960.0), ys]),
-         np.column_stack([xs, np.full_like(xs, 550.0)]), np.column_stack([np.full_like(ys, 320.0), ys])]
+        [
+            np.column_stack([xs, np.full_like(xs, 170.0)]),
+            np.column_stack([np.full_like(ys, 960.0), ys]),
+            np.column_stack([xs, np.full_like(xs, 550.0)]),
+            np.column_stack([np.full_like(ys, 320.0), ys]),
+        ]
     )
     assert screens.edge_straightness(straight, corners) == (1.0, 1.0, 1.0, 1.0)
     # The top edge on an arc of 12% of its length: a chord over a longer curve.
@@ -263,7 +282,9 @@ def test_the_angle_is_read_off_the_quad_and_never_fails_it():
     folded = surface_refine.flatness([(320, 170), (960, 170), (640, 300), (320, 550)], size=SIZE)
     assert not folded.flat and folded.fault() == "its corners fold into a quad that is not convex"
     # An older record, sides 50% apart and no bow, no degrees read: flat, by design, said by its sides.
-    old = surface_refine.Flatness.from_dict({"sides": [645.0, 280.0, 645.0, 420.0], "bows": [0.0, 0.0, 0.0, 0.0], "flat": False})
+    old = surface_refine.Flatness.from_dict(
+        {"sides": [645.0, 280.0, 645.0, 420.0], "bows": [0.0, 0.0, 0.0, 0.0], "flat": False}
+    )
     assert old.flat and old.degrees is None and old.seen_at() == "seen at an angle: left side 50% taller than right"
 
 
@@ -284,7 +305,9 @@ class _Videos:
 
 
 def _scene(*, inserted: bool, kind: str = "clip") -> dict:
-    overlays = [{"type": "screen_insert", "source": {"file_id": START}}] if inserted else [{"type": "image", "file_id": START}]
+    overlays = (
+        [{"type": "screen_insert", "source": {"file_id": START}}] if inserted else [{"type": "image", "file_id": START}]
+    )
     if kind == "statement":
         return {"id": "s1", "type": "statement", "lines": ["Live"], "backdrop": {"clip_id": CLIP}, "overlays": overlays}
     return {"id": "s1", "type": "clip", "clip_id": CLIP, "overlays": overlays}
@@ -304,7 +327,10 @@ def test_a_shot_generated_again_is_checked_only_where_a_scene_draws_an_insert_on
     def lint(db):
         return asyncio.run(clips.lint_surface(db, USER, reference, None, insert=None, clip_id=CLIP))
 
-    with pytest.raises(clips.ClipError, match=r"past 5%\) - a planar insert cannot cover it \(scene `s1` of the video `Booth` draws a screen insert on this shot\)"):
+    with pytest.raises(
+        clips.ClipError,
+        match=r"past 5%\) - a planar insert cannot cover it \(scene `s1` of the video `Booth` draws a screen insert on this shot\)",
+    ):
         lint(_Videos({"scenes": [_scene(inserted=True)]}))
     # Another person's video using the shot decides it too, its title not said.
     with pytest.raises(clips.ClipError, match=r"\(scene `s1` of a video draws a screen insert on this shot\)"):

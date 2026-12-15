@@ -19,11 +19,11 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_background_passes as passes
-from app.services import ctem_cve_software, ctem_threat_software
+from app.services import ctem_cve_software
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
+from app.services import ctem_threat_software
 
 NOW = datetime(2026, 12, 8, 13, 0, tzinfo=UTC)
 #: The real OpenCRQ read, kept before the ``no_io`` fixture stubs it.
@@ -271,7 +271,8 @@ async def test_the_risk_scenarios_are_read_once_per_session_across_chunks(
 async def test_a_hanging_opencrq_read_defers_the_rows_by_the_deadline(
     no_io: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from app.services.inventory import opencrq_primary_assets as organization_context_opencrq
+    from app.services.inventory import \
+        opencrq_primary_assets as organization_context_opencrq
 
     async def _connection(*_a: Any, **_kw: Any) -> Any:
         return "http://opencrq.invalid", {}

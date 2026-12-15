@@ -54,14 +54,13 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import Request
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.agent import Agent
 from app.models.fleet import FLEET_ROLE_CONNECTED, FLEET_ROLE_MEMBER, Fleet
 from app.models.user import User
 from app.services.fleets import FleetActionRefusedError, fleet_members
+from fastapi import Request
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 RESET_REFUSED_CUSTOM = "Only a built-in fleet can be reset to its factory state; a custom fleet has no factory state."
 RESET_REFUSED_DURING_STOP = "An emergency stop is in effect. Lift it (profile menu or banner) before resetting a fleet."
@@ -194,7 +193,9 @@ def _agent_specs() -> dict[str, dict[str, Any]]:
 
 async def _seeded_bindings(db: AsyncSession, slug: str) -> tuple[dict[str, list[str]], set[str], set[str]]:
     """The integration bindings, knowledge base ids and skill ids the seed itself gives *slug*."""
-    from app.agents.builtin_agents import BUILTIN_INTEGRATIONS, BUILTIN_KNOWLEDGE_BASES, BUILTIN_SKILLS
+    from app.agents.builtin_agents import (BUILTIN_INTEGRATIONS,
+                                           BUILTIN_KNOWLEDGE_BASES,
+                                           BUILTIN_SKILLS)
     from app.agents.seed import _seed_slug_tag
     from app.models.agent_skill import AgentSkill
     from app.models.integration import Integration
@@ -285,7 +286,8 @@ async def _reset_agent(
             changed = True
     if apply and changed:
         from app.agents.seed import _sync_agent_fields
-        from app.services.agent_config_versioning import record_agent_version_changes, versioned_agent_values
+        from app.services.agent_config_versioning import (
+            record_agent_version_changes, versioned_agent_values)
 
         before = versioned_agent_values(agent)
         if spec is not None:
@@ -311,7 +313,8 @@ async def reset_builtin_fleet(
     from app.agents.fleet_seed import SEEDED_FLEET_AUTONOMY_LEVEL
     from app.agents.seed import _is_anthropic_enabled
     from app.services.fleet_autonomy import effective_level
-    from app.services.fleet_control import _fleet_automations, unset_fleet, unsettable_count
+    from app.services.fleet_control import (_fleet_automations, unset_fleet,
+                                            unsettable_count)
     from app.services.panic import platform_stop_open
 
     if not getattr(fleet, "is_builtin", False):
@@ -427,9 +430,8 @@ async def _open_member_work(db: AsyncSession, agent_ids: list[Any]) -> tuple[int
 
     A decision item is an open item with ``needs_human`` set (a gate waiting for a person).
     """
-    from sqlalchemy import func
-
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
+    from sqlalchemy import func
 
     if not agent_ids:
         return 0, 0
@@ -450,7 +452,8 @@ async def _open_member_work(db: AsyncSession, agent_ids: list[Any]) -> tuple[int
 
 async def _restore_shipped_documentation(db: AsyncSession, fleet: Fleet) -> None:
     """Drop a local documentation version so the shipped one is written, as a fresh seed does."""
-    from app.agents.builtin_fleet_docs import builtin_fleet_documentation, builtin_fleet_structured
+    from app.agents.builtin_fleet_docs import (builtin_fleet_documentation,
+                                               builtin_fleet_structured)
     from app.services.fleet_docs import seed_documentation
 
     entry = _seed_entry(fleet.slug)

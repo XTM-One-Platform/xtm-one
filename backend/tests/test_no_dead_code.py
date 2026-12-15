@@ -11,9 +11,8 @@ import contextlib
 import io
 from pathlib import Path
 
-from vulture import Vulture
-
 from tests import app_sources
+from vulture import Vulture
 
 BACKEND = app_sources.BACKEND_DIR
 

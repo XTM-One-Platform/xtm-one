@@ -152,13 +152,9 @@ def test_web_workers_default_is_consistent_everywhere() -> None:
     from app.core.config import Settings
 
     launcher = LAUNCHER.read_text(encoding="utf-8")
-    match = re.search(
-        r'_pi WEB_WORKERS "\$\{WEB_WORKERS:-(\d+)\}" (\d+)', launcher
-    )
+    match = re.search(r'_pi WEB_WORKERS "\$\{WEB_WORKERS:-(\d+)\}" (\d+)', launcher)
     assert match is not None, "WEB_WORKERS default not found in start-uvicorn.sh"
-    assert match.group(1) == match.group(2), (
-        "start-uvicorn.sh: env default and _pi fallback for WEB_WORKERS differ"
-    )
+    assert match.group(1) == match.group(2), "start-uvicorn.sh: env default and _pi fallback for WEB_WORKERS differ"
     launcher_default = int(match.group(1))
 
     settings_default = Settings.model_fields["web_workers"].default
@@ -170,9 +166,7 @@ def test_web_workers_default_is_consistent_everywhere() -> None:
 
     compose = COMPOSE_FILE.read_text(encoding="utf-8")
     compose_match = re.search(r"WEB_WORKERS: \$\{WEB_WORKERS:-(\d+)\}", compose)
-    assert compose_match is not None, (
-        "WEB_WORKERS default not found in docker-compose.yml"
-    )
+    assert compose_match is not None, "WEB_WORKERS default not found in docker-compose.yml"
     assert int(compose_match.group(1)) == launcher_default, (
         f"docker-compose.yml WEB_WORKERS default ({compose_match.group(1)}) "
         f"drifted from the start-uvicorn.sh default ({launcher_default})"
@@ -214,9 +208,7 @@ def test_start_uvicorn_custom_recycle_jitter(tmp_path: Path) -> None:
 def test_start_uvicorn_invalid_recycle_jitter_falls_back_and_warns(
     tmp_path: Path,
 ) -> None:
-    _, stderr = _run_launcher(
-        tmp_path, max_requests="8000", max_requests_jitter="lots"
-    )
+    _, stderr = _run_launcher(tmp_path, max_requests="8000", max_requests_jitter="lots")
     assert "WARNING" in stderr
     assert _app_env(tmp_path)["XTM_ONE_RECYCLE_JITTER"] == "4000"
 

@@ -10,17 +10,9 @@ from app.integrations.http import format_entity_list
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition
 
 from . import _common
-from ._common import (
-    _PROVIDER,
-    _RISK_LIBRARY_GROUPS,
-    _coerce_int,
-    _empty,
-    _full_name,
-    _ids_from_csv,
-    _int_csv,
-    _render_evidence_file,
-    _resolve_uploaded_evidence_file,
-)
+from ._common import (_PROVIDER, _RISK_LIBRARY_GROUPS, _coerce_int, _empty,
+                      _full_name, _ids_from_csv, _int_csv,
+                      _render_evidence_file, _resolve_uploaded_evidence_file)
 
 #: Drata public API v2 caps a risk note ``comment`` at 768 characters.
 _RISK_NOTE_MAX_CHARS = 768

@@ -50,10 +50,6 @@ from itertools import product
 from types import SimpleNamespace
 from typing import Any
 
-from fastapi import HTTPException
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.config import settings
 from app.core.utils import safe_uuid
 from app.models.agent import Agent
@@ -62,33 +58,29 @@ from app.models.group import GROUP_KINDS, Group, GroupMember
 from app.models.llm_trace import LLMDailyStats, LLMTrace
 from app.models.platform_settings import PlatformSettings
 from app.models.user import User
-from app.services.departments import (
-    UNASSIGNED_KEY,
-    UNATTRIBUTED_KEY,
-    department_label,
-    load_department_map,
-)
-from app.services.platform_builds import history_note, release_order, release_windows
-from app.services.platform_insights.projection import (
-    DEFAULT_LAST_N,
-    PROJECTION_METHODS,
-    ProjectionError,
-    add_months,
-    fit,
-)
-from app.services.platform_insights.scope import (
-    COST_MASKED_NOTE,
-    CURRENT_MEMBERSHIP_NOTE,
-    InsightRefusedError,
-    InsightScope,
-    as_list,
-    group_member_ids,
-    parse_instant,
-    resolve_groups,
-    resolve_users,
-)
+from app.services.departments import (UNASSIGNED_KEY, UNATTRIBUTED_KEY,
+                                      department_label, load_department_map)
+from app.services.platform_builds import (history_note, release_order,
+                                          release_windows)
+from app.services.platform_insights.projection import (DEFAULT_LAST_N,
+                                                       PROJECTION_METHODS,
+                                                       ProjectionError,
+                                                       add_months, fit)
+from app.services.platform_insights.scope import (COST_MASKED_NOTE,
+                                                  CURRENT_MEMBERSHIP_NOTE,
+                                                  InsightRefusedError,
+                                                  InsightScope, as_list,
+                                                  group_member_ids,
+                                                  parse_instant,
+                                                  resolve_groups,
+                                                  resolve_users)
 from app.services.tracing.attribution import RESIDUAL_NOTES
-from app.services.tracing.breakdown import ATTRIBUTION_MODES, UNSTAMPED, BreakdownRow, Selection, Sums, breakdown
+from app.services.tracing.breakdown import (ATTRIBUTION_MODES, UNSTAMPED,
+                                            BreakdownRow, Selection, Sums,
+                                            breakdown)
+from fastapi import HTTPException
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 METRICS: tuple[str, ...] = (
     "cost",
@@ -205,7 +197,11 @@ def capabilities() -> dict[str, Any]:
             "group_kinds",
             "attribution",
         ],
-        "projection": {"methods": list(PROJECTION_METHODS), "group_by": "month", "max_horizon_months": MAX_HORIZON_MONTHS},
+        "projection": {
+            "methods": list(PROJECTION_METHODS),
+            "group_by": "month",
+            "max_horizon_months": MAX_HORIZON_MONTHS,
+        },
         "compare_to": ["previous_period"],
         "export": ["csv"],
     }
@@ -542,7 +538,14 @@ async def _parse(db: AsyncSession, scope: InsightScope, args: dict[str, Any]) ->
 
 
 #: The breakdown key each dimension is read by; a group is folded from its members' rows.
-_SQL_KEY = {"department": "department", "group": "person", "user": "person", "agent": "agent", "model": "model", "source": "source"}
+_SQL_KEY = {
+    "department": "department",
+    "group": "person",
+    "user": "person",
+    "agent": "agent",
+    "model": "model",
+    "source": "source",
+}
 
 
 @dataclass
@@ -563,7 +566,9 @@ async def _memberships(
     if kinds:
         statement = statement.where(Group.kind.in_(sorted(kinds)))
     for index in range(0, len(ids), 5000):
-        for user_id, group_id in (await db.execute(statement.where(GroupMember.user_id.in_(ids[index : index + 5000])))).all():
+        for user_id, group_id in (
+            await db.execute(statement.where(GroupMember.user_id.in_(ids[index : index + 5000])))
+        ).all():
             if listed is None or str(group_id) in listed:
                 groups_of[str(user_id)].append(str(group_id))
     group_ids = sorted({group_id for values in groups_of.values() for group_id in values})
@@ -714,7 +719,9 @@ async def _compute(
         values = sorted({key[position] for key in cells}, key=str)
         if dim == "agent":
             identities = await agent_identities(db, [value for value in values if value])
-            labels[dim] = {value: identities[value]["name"] if value in identities else NO_AGENT_LABEL for value in values}
+            labels[dim] = {
+                value: identities[value]["name"] if value in identities else NO_AGENT_LABEL for value in values
+            }
             for value in values:
                 identity = identities.get(value) if value else None
                 extras[dim][value] = (
@@ -734,7 +741,11 @@ async def _compute(
                 db, [value for value in values if value], kinds=None, listed=request.listed_groups, team=False
             )
             for value in values:
-                names = {people.names[group_id] for group_id in people.groups_of.get(value or "", []) if group_id in people.names}
+                names = {
+                    people.names[group_id]
+                    for group_id in people.groups_of.get(value or "", [])
+                    if group_id in people.names
+                }
                 extras[dim][value] = {"groups": sorted(names, key=str.casefold)}
     return _Read(cells=cells, labels=labels, extras=extras, totals=totals, ungrouped=ungrouped, overlapping=overlapping)
 
@@ -780,7 +791,9 @@ def _partial(bucket: str | None, value: Any, start: datetime, end: datetime) -> 
     return begins < start or finishes > end
 
 
-async def _unattributed(db: AsyncSession, scope: InsightScope, request: _Request, *, start, end) -> dict[str, Any] | None:
+async def _unattributed(
+    db: AsyncSession, scope: InsightScope, request: _Request, *, start, end
+) -> dict[str, Any] | None:
     from app.services.tracing.read_store import use_daily_stats
 
     rows = await breakdown(
@@ -839,7 +852,9 @@ def _rank_value(metric: str, sums: Sums) -> float:
     return float(value or 0)
 
 
-def _format_rows(request: _Request, read: _Read, *, windows: list) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+def _format_rows(
+    request: _Request, read: _Read, *, windows: list
+) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
     """The tidy rows of *read* for the request's metric, and what the ``limit`` folded."""
     metric, dims, bucket = request.metric, request.dims, request.bucket
     other: dict[str, Any] | None = None
@@ -893,7 +908,9 @@ def _format_rows(request: _Request, read: _Read, *, windows: list) -> tuple[list
     elif bucket is not None:
         rows.sort(key=lambda row: (str(row["bucket"]), str(row["dimension"])))
     else:
-        rows.sort(key=lambda row: (row["value"] is None, -(row["value"] or 0), str(row.get("bucket")), str(row["dimension"])))
+        rows.sort(
+            key=lambda row: (row["value"] is None, -(row["value"] or 0), str(row.get("bucket")), str(row["dimension"]))
+        )
     return rows, other
 
 
@@ -942,13 +959,20 @@ def _project(request: _Request, read: _Read, *, coverage: date | None, now: date
             entry["current_month"] = {
                 "bucket": current.isoformat(),
                 "actual_to_date": actual,
-                "run_rate": (actual * days_in_month / elapsed) if additive and actual is not None and elapsed > 0 else actual,
+                "run_rate": (actual * days_in_month / elapsed)
+                if additive and actual is not None and elapsed > 0
+                else actual,
                 "elapsed_days": round(elapsed, 2),
                 "days_in_month": days_in_month,
                 "partial": True,
             }
         try:
-            fitted = fit(spec["method"], [value for _month, value in basis], horizon=spec["horizon_months"], last_n=spec["last_n"])
+            fitted = fit(
+                spec["method"],
+                [value for _month, value in basis],
+                horizon=spec["horizon_months"],
+                last_n=spec["last_n"],
+            )
         except ProjectionError as exc:
             entry["error"] = str(exc)
             result_series.append(entry)
@@ -956,7 +980,11 @@ def _project(request: _Request, read: _Read, *, coverage: date | None, now: date
         last = basis[-1][0]
         offset = len(basis) - len(fitted.fitted)
         entry["basis"] = [
-            {"bucket": month.isoformat(), "actual": value, "fitted": fitted.fitted[index - offset] if index >= offset else None}
+            {
+                "bucket": month.isoformat(),
+                "actual": value,
+                "fitted": fitted.fitted[index - offset] if index >= offset else None,
+            }
             for index, (month, value) in enumerate(basis)
         ]
         entry["projected"] = [
@@ -1006,9 +1034,7 @@ async def _coverage(db: AsyncSession) -> dict[str, Any]:
     candidates = [value for value in (aggregate, raw) if value is not None]
     last = (
         await db.execute(
-            select(PlatformSettings.last_aggregation_at)
-            .order_by(PlatformSettings.created_at.desc())
-            .limit(1)
+            select(PlatformSettings.last_aggregation_at).order_by(PlatformSettings.created_at.desc()).limit(1)
         )
     ).scalar()
     if last is not None and last.tzinfo is None:
@@ -1114,7 +1140,9 @@ async def query_platform_analytics(
             )
         extras["ungrouped"] = _ungrouped_block(read.ungrouped) if "group" in request.dims else None
         if request.compare_to:
-            previous = await _compute(db, scope, request, start=request.prev_start, end=request.prev_end, windows=windows)
+            previous = await _compute(
+                db, scope, request, start=request.prev_start, end=request.prev_end, windows=windows
+            )
             previous_totals = previous.totals
             before = {key: metric_value(request.metric, sums) for key, sums in previous.cells.items()}
             for row in rows:
@@ -1127,9 +1155,7 @@ async def query_platform_analytics(
                 prior = before.get(key)
                 row["previous_value"] = prior
                 row["delta"] = None if row["value"] is None or prior is None else row["value"] - prior
-                row["delta_pct"] = (
-                    100 * (row["value"] - prior) / prior if row["value"] is not None and prior else None
-                )
+                row["delta_pct"] = 100 * (row["value"] - prior) / prior if row["value"] is not None and prior else None
             extras["compared_window"] = {"start": request.prev_start.isoformat(), "end": request.prev_end.isoformat()}
         if request.projection:
             extras["projection"] = _project(request, read, coverage=coverage["stats_coverage_start"], now=now)
@@ -1144,8 +1170,7 @@ async def query_platform_analytics(
         extras["department_resolution"] = resolution
         if not resolution["configured"]:
             caveats.append(
-                "No department is defined yet (Settings > Organization > Departments): everyone reads as "
-                "Unassigned."
+                "No department is defined yet (Settings > Organization > Departments): everyone reads as Unassigned."
             )
     if totals_sums.unstamped_count:
         caveats.append(
@@ -1156,7 +1181,9 @@ async def query_platform_analytics(
         caveats.append("Cached tokens are recorded since attribution: older usage counts none.")
     if coverage["aggregation_stale"]:
         caveats.append(STALE_NOTE)
-    starts_before = coverage["stats_coverage_start"] is not None and request.start.date() < coverage["stats_coverage_start"]
+    starts_before = (
+        coverage["stats_coverage_start"] is not None and request.start.date() < coverage["stats_coverage_start"]
+    )
     if starts_before:
         caveats.append(
             f"This window starts before the oldest data the platform still holds "
@@ -1171,7 +1198,11 @@ async def query_platform_analytics(
             f"{unknown_cost} trace(s) of the window have no known cost, left out of every cost: "
             + (f"no price for {', '.join(item['model'] for item in unpriced[:5])}" if unpriced else "")
             + ("; " if unpriced and unrepriced else "")
-            + (f"priced since, not repriced yet: {', '.join(item['model'] for item in unrepriced[:5])}" if unrepriced else "")
+            + (
+                f"priced since, not repriced yet: {', '.join(item['model'] for item in unrepriced[:5])}"
+                if unrepriced
+                else ""
+            )
             + ". An administrator sets a price with its effective date in Settings > Usage and quotas > Model pricing "
             "and reprices from that date."
         )
@@ -1224,7 +1255,8 @@ async def query_platform_analytics(
 async def _latency_rows(db: AsyncSession, scope: InsightScope, request: _Request) -> tuple[list[dict[str, Any]], Sums]:
     """``latency`` (the median) from the latency histograms; the total from the grouped read."""
     from app.services.tracing.read_store import use_daily_stats
-    from app.services.tracing.store import build_trace_read_store, ensure_trace_read_provider_supported
+    from app.services.tracing.store import (
+        build_trace_read_store, ensure_trace_read_provider_supported)
 
     selection = request.selection
     if selection.department_keys is not None or selection.exclude_department_keys or selection.complement:
@@ -1253,7 +1285,12 @@ async def _latency_rows(db: AsyncSession, scope: InsightScope, request: _Request
     viewer = SimpleNamespace(id=scope.user.id, is_admin=True)
     use_daily = use_daily_stats(request.start, request.end)
     latency = await store.analytics_latency(
-        db, filters=filters, user=viewer, user_group_ids=list(scope.group_ids), start=request.start, end=request.end,
+        db,
+        filters=filters,
+        user=viewer,
+        user_group_ids=list(scope.group_ids),
+        start=request.start,
+        end=request.end,
         use_daily=use_daily,
     )
     rows: list[dict[str, Any]] = []

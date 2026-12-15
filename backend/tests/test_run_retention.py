@@ -10,14 +10,13 @@ import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import pytest
-from sqlalchemy.dialects import postgresql
-
 import app.services.autonomous as autonomous
 import app.services.coordination_retention as cr
 import app.services.run_retention as rr
+import pytest
 from app.core.config import Settings
 from app.services.platform_insights.overview import _coordination_retention
+from sqlalchemy.dialects import postgresql
 
 
 def _sql(statement) -> str:
@@ -159,7 +158,9 @@ async def test_the_selection_keeps_live_held_and_parent_runs(monkeypatch):
 
 
 def test_the_terminal_statuses_exclude_every_live_one():
-    from app.services.assignment_engine import ACTIVE_RUN_STATUSES, QUEUED_RUN_STATUS, TERMINAL_RUN_STATUSES
+    from app.services.assignment_engine import (ACTIVE_RUN_STATUSES,
+                                                QUEUED_RUN_STATUS,
+                                                TERMINAL_RUN_STATUSES)
 
     assert not set(TERMINAL_RUN_STATUSES) & {*ACTIVE_RUN_STATUSES, QUEUED_RUN_STATUS}
     assert "awaiting_human" not in TERMINAL_RUN_STATUSES

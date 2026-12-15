@@ -36,19 +36,16 @@ import logging
 import uuid
 from dataclasses import dataclass
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.utils import format_exception_message
 from app.llm.base import ChatMessage
 from app.llm.cut_answers import chat_retrying_a_cut
 from app.models.agent import Agent
 from app.models.fleet import FLEET_ROLE_CONNECTED, Fleet, FleetMember
-from app.services.fleets import (
-    MEMBER_INSTRUCTION_MAX_LENGTH,
-    FleetActionRefusedError,
-    ensure_builtin_fleet_writable,
-)
+from app.services.fleets import (MEMBER_INSTRUCTION_MAX_LENGTH,
+                                 FleetActionRefusedError,
+                                 ensure_builtin_fleet_writable)
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 

@@ -6,11 +6,11 @@ import time
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
-from prometheus_client import REGISTRY
-
 from app.services.assignment_engine import _run_event_latency
 from app.services.sub_agent import _with_watch_event_latency
-from app.services.tracing.event_latency import event_latency, observe, task_event_latency
+from app.services.tracing.event_latency import (event_latency, observe,
+                                                task_event_latency)
+from prometheus_client import REGISTRY
 
 T0 = datetime(2026, 11, 2, 1, 0, 0, tzinfo=UTC)
 
@@ -109,7 +109,9 @@ def test_a_run_without_an_event_origin_or_with_bad_timestamps():
 
 def test_a_naive_timestamp_is_read_as_utc():
     figures = event_latency(
-        {"type": "platform_event", "occurred_at": "2026-11-02T01:00:00"}, created_at=None, started_at=T0 + timedelta(seconds=1)
+        {"type": "platform_event", "occurred_at": "2026-11-02T01:00:00"},
+        created_at=None,
+        started_at=T0 + timedelta(seconds=1),
     )
     assert figures["event_to_run_ms"] == 1000.0
 

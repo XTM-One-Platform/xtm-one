@@ -13,7 +13,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services.builtin_tools import build_organization_context_write_tools
 from app.services.builtin_tools import organization_write as module
 from app.services.organization import profile as org_context

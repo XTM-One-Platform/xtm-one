@@ -25,33 +25,22 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import pytest
-
 from app.core.config import settings
 from app.models.presentation import PresentationPublicLink
 from app.services import presentation_export as export
 from app.services import presentation_public_links as links
-from app.services.presentation_public_links import (
-    OUTCOME_CREATED,
-    OUTCOME_PDF_ON,
-    OUTCOME_REGENERATED,
-    format_public_link_result,
-    normalize_download_flag,
-    pdf_fingerprint,
-    public_link_status_line,
-    set_pdf_download,
-)
-from tests.test_presentations import (
-    _account,
-    _audit_rows,
-    _build_tools,
-    _compiled,
-    _deck_lookup,
-    _FakeSession,
-    _q3_deck,
-    _Result,
-    _run_tool,
-    _session_factory,
-)
+from app.services.presentation_public_links import (OUTCOME_CREATED,
+                                                    OUTCOME_PDF_ON,
+                                                    OUTCOME_REGENERATED,
+                                                    format_public_link_result,
+                                                    normalize_download_flag,
+                                                    pdf_fingerprint,
+                                                    public_link_status_line,
+                                                    set_pdf_download)
+from tests.test_presentations import (_account, _audit_rows, _build_tools,
+                                      _compiled, _deck_lookup, _FakeSession,
+                                      _q3_deck, _Result, _run_tool,
+                                      _session_factory)
 
 
 @pytest.fixture

@@ -15,16 +15,10 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import fleet_doc_generation as gen
-from app.services.fleet_doc_findings import (
-    GATES_PRINT_KEY,
-    clean_findings,
-    dismissal_record,
-    gates_print,
-    stable_findings,
-    with_restored,
-)
+from app.services.fleet_doc_findings import (GATES_PRINT_KEY, clean_findings,
+                                             dismissal_record, gates_print,
+                                             stable_findings, with_restored)
 from app.services.fleet_docs import DOC_SECTIONS
 
 ROLE = {"kind": "member_without_role", "member": "", "finding": "Members have no role label."}
@@ -151,7 +145,8 @@ async def test_regenerate_three_times_without_a_change_keeps_the_set(no_database
 
 
 async def test_restore_after_a_regeneration_keeps_the_finding_active(no_database) -> None:
-    from app.services.fleet_docs import dismiss_findings, documentation_view, restore_findings
+    from app.services.fleet_docs import (dismiss_findings, documentation_view,
+                                         restore_findings)
 
     fleet = _fleet()
     await gen.regenerate_fleet_documentation(object(), uuid.uuid4(), fleet, llm=_Model([LEGAL, ROLE]))

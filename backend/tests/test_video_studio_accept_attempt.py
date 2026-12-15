@@ -5,7 +5,6 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-
 from app.models.video_studio import JOB_FAILED, JOB_READY
 from app.services.video_studio import clips, frame_qc
 
@@ -27,7 +26,9 @@ def _record(*boxes: list[float]) -> dict:
     }
 
 
-def _ready_clip(record: dict, *, insert: bool = True, reason: str = "text drift: the video model redrew ...") -> SimpleNamespace:
+def _ready_clip(
+    record: dict, *, insert: bool = True, reason: str = "text drift: the video model redrew ..."
+) -> SimpleNamespace:
     attempt = {
         "attempt": 2,
         "status": JOB_FAILED,
@@ -47,8 +48,11 @@ def _ready_clip(record: dict, *, insert: bool = True, reason: str = "text drift:
         clips.ATTEMPTS: [attempt],
     }
     return SimpleNamespace(
-        status=JOB_READY, file_id="aaaaaaaa-0000-0000-0000-000000000000", poster_file_id="bbbbbbbb-0000-0000-0000-000000000000",
-        params=params, error=None,
+        status=JOB_READY,
+        file_id="aaaaaaaa-0000-0000-0000-000000000000",
+        poster_file_id="bbbbbbbb-0000-0000-0000-000000000000",
+        params=params,
+        error=None,
     )
 
 
@@ -73,7 +77,11 @@ def test_a_finding_outside_the_screen_refuses_the_promotion():
 
 
 def test_a_failed_word_without_a_box_counts_as_outside():
-    record = {"status": "failed", "invented": [], "failure": {"word": "Filigran", "seen": "Filigarn", "frame": "last_frame"}}
+    record = {
+        "status": "failed",
+        "invented": [],
+        "failure": {"word": "Filigran", "seen": "Filigarn", "frame": "last_frame"},
+    }
     with pytest.raises(clips.ClipError, match="Filigarn"):
         clips.promote_attempt(_ready_clip(record), "11111111-1111-1111-1111-111111111111")
 
@@ -97,7 +105,10 @@ def test_an_unknown_file_is_refused():
 def test_the_failed_take_of_a_failed_shot_is_promoted_in_place():
     params = {"insert": True, clips.SURFACE: {"quad": QUAD}, frame_qc.QC_KEY: {frame_qc.TEXT_CHECK: _record(UNDER)}}
     clip = SimpleNamespace(
-        status=JOB_FAILED, file_id="cccccccc-0000-0000-0000-000000000000", poster_file_id=None, params=params,
+        status=JOB_FAILED,
+        file_id="cccccccc-0000-0000-0000-000000000000",
+        poster_file_id=None,
+        params=params,
         error="text drift: ...",
     )
     columns, _notes = clips.promote_attempt(clip, "cccccccc-0000-0000-0000-000000000000")

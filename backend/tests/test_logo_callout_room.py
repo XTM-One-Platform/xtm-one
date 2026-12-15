@@ -13,7 +13,8 @@ layout-check E2E (``tests_e2e/presentation-layout-check.spec.ts``).
 from __future__ import annotations
 
 from app.services.presentation_export import LAYOUT_AUDIT_JS
-from app.services.presentation_layout import LOGO_MIN_COVERAGE, findings_from_observations
+from app.services.presentation_layout import (LOGO_MIN_COVERAGE,
+                                              findings_from_observations)
 
 
 def _spec() -> dict:

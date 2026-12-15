@@ -11,26 +11,21 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import agent_memory as agent_memory_mod
 from app.services.agent_memory import format_memory_for_prompt
 from app.services.builtin_tools import traces as traces_module
 from app.services.builtin_tools.memory import _search_row
-from app.services.leaked_reasoning import (
-    REASONING_OMITTED,
-    serialized_without_reasoning,
-    strip_leading_reasoning,
-    strip_reasoning_blocks,
-    without_reasoning,
-)
+from app.services.leaked_reasoning import (REASONING_OMITTED,
+                                           serialized_without_reasoning,
+                                           strip_leading_reasoning,
+                                           strip_reasoning_blocks,
+                                           without_reasoning)
 from app.services.persistent_memory import _entry_line, persist_memory
-from tests.test_memory_truncation import AGENT_ID, _fake_llm, _run_consolidation
-from tests.test_trace_builtin_tools import (
-    _call_payload_tool,
-    _fake_span,
-    _fake_trace,
-    _install_payload_fixtures,
-)
+from tests.test_memory_truncation import (AGENT_ID, _fake_llm,
+                                          _run_consolidation)
+from tests.test_trace_builtin_tools import (_call_payload_tool, _fake_span,
+                                            _fake_trace,
+                                            _install_payload_fixtures)
 
 LEAK = "<reasoning>Need to update memory, concise. Let me rewrite.</reasoning>"
 OMITTED = f"{REASONING_OMITTED} "
@@ -285,9 +280,7 @@ _OUTPUT = {
     "reasoning": "z" * 5000,
 }
 _INPUT = {
-    "messages": [
-        {"role": "tool", "content": f"Remembered context follows:\n[consolidated] (id=1) {LEAK}{SUMMARY}"}
-    ]
+    "messages": [{"role": "tool", "content": f"Remembered context follows:\n[consolidated] (id=1) {LEAK}{SUMMARY}"}]
 }
 
 
@@ -297,9 +290,7 @@ async def test_a_trace_payload_page_leaves_reasoning_out_and_pages_consistently(
     span = _fake_span(output=_OUTPUT, input=_INPUT)
     trace = _fake_trace(agent_id)
     _install_payload_fixtures(monkeypatch, trace=trace, span=span)
-    _defs, executor = traces_module.build_trace_tools(
-        db=object(), user_id=str(uuid.uuid4()), agent_id=agent_id
-    )
+    _defs, executor = traces_module.build_trace_tools(db=object(), user_id=str(uuid.uuid4()), agent_id=agent_id)
 
     out = json.loads(
         (await _call_payload_tool(executor, trace_id=str(trace.id), span_id=str(span.id), field="output")).content
@@ -327,9 +318,7 @@ async def test_get_trace_payload_returns_reasoning_when_asked(monkeypatch):
     span = _fake_span(output=_OUTPUT)
     trace = _fake_trace(agent_id)
     _install_payload_fixtures(monkeypatch, trace=trace, span=span)
-    _defs, executor = traces_module.build_trace_tools(
-        db=object(), user_id=str(uuid.uuid4()), agent_id=agent_id
-    )
+    _defs, executor = traces_module.build_trace_tools(db=object(), user_id=str(uuid.uuid4()), agent_id=agent_id)
 
     page = json.loads(
         (

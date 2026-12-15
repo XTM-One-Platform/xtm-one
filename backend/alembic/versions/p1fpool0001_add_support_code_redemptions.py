@@ -19,10 +19,9 @@ Create Date: 2026-08-25 12:00:00.000000
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-from sqlalchemy.dialects import postgresql
-
 from alembic import op
 from app.core.migration_ddl import set_lock_timeout
+from sqlalchemy.dialects import postgresql
 
 revision: str = "p1fpool0001"
 down_revision: str | Sequence[str] | None = "a2a2intmodel1"
@@ -36,8 +35,7 @@ def _has_table(conn, name: str) -> bool:
     return bool(
         conn.execute(
             sa.text(
-                "SELECT 1 FROM information_schema.tables "
-                "WHERE table_schema = current_schema() AND table_name = :n"
+                "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = :n"
             ),
             {"n": name},
         ).scalar()
@@ -85,9 +83,7 @@ def upgrade() -> None:
         sa.Column("note", sa.Text(), nullable=True),
         sa.UniqueConstraint("code_id", name="uq_support_code_redemptions_code_id"),
     )
-    op.create_index(
-        "ix_support_code_redemptions_code_id", _TABLE, ["code_id"]
-    )
+    op.create_index("ix_support_code_redemptions_code_id", _TABLE, ["code_id"])
     op.create_index(
         "ix_support_code_redemptions_redeemed_by_user_id",
         _TABLE,

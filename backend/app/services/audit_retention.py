@@ -27,10 +27,9 @@ import logging
 import time
 from datetime import UTC, datetime, timedelta
 
+from app.services.login_history import HISTORY_METHODS
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.services.login_history import HISTORY_METHODS
 
 logger = logging.getLogger(__name__)
 

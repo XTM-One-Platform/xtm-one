@@ -21,12 +21,12 @@ from types import SimpleNamespace
 import httpcore
 import httpx
 import pytest
-
 from app.integrations import file_delivery
 from app.integrations.file_delivery import FetchError, fetch_file
 from app.integrations.providers import social_media
 from app.services import web_fetch
-from app.services.builtin_tools.image_assets import ImageAssetError, download_public_image
+from app.services.builtin_tools.image_assets import (ImageAssetError,
+                                                     download_public_image)
 
 
 class _ConnectAttemptError(Exception):
@@ -206,9 +206,7 @@ async def test_a_trusted_origin_on_the_private_network_is_connected_to(monkeypat
 
 
 @pytest.mark.parametrize("address", ["169.254.169.254", "127.0.0.1", "169.254.10.1"])
-async def test_a_trusted_origin_still_never_reaches_metadata_loopback_or_link_local(
-    monkeypatch, connects, address
-):
+async def test_a_trusted_origin_still_never_reaches_metadata_loopback_or_link_local(monkeypatch, connects, address):
     _resolve(monkeypatch, {"pds.corp.test": [address]})
     answer = await social_media.fetch_public_media(
         "https://pds.corp.test/xrpc/com.atproto.sync.getBlob?cid=b",

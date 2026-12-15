@@ -8,16 +8,9 @@ the resolver, the composite and the scope must forget a dropped name at once.
 from __future__ import annotations
 
 import pytest
-
-from app.tools.base import (
-    CompositeToolExecutor,
-    FileContext,
-    ScopedToolExecutor,
-    ToolCall,
-    ToolDefinition,
-    ToolNameResolver,
-    ToolResult,
-)
+from app.tools.base import (CompositeToolExecutor, FileContext,
+                            ScopedToolExecutor, ToolCall, ToolDefinition,
+                            ToolNameResolver, ToolResult)
 
 
 def _tool(name: str) -> ToolDefinition:

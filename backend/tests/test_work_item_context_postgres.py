@@ -17,9 +17,8 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 
-import pytest
-
 import app.models  # noqa: F401 - every table, for ALL_TABLES
+import pytest
 from app.models.agent import Agent
 from app.models.assignment import Assignment, AssignmentRun
 from app.models.chat import Conversation
@@ -28,7 +27,8 @@ from app.models.flow_run import FlowRun
 from app.models.user import User
 from app.services import work_item as wi_service
 from app.services import work_item_context as ctx
-from app.services.company_managed_writes import PLATFORM_WRITER, agent_writer, person_writer
+from app.services.company_managed_writes import (PLATFORM_WRITER, agent_writer,
+                                                 person_writer)
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -109,9 +109,7 @@ class _World:
 async def test_agents_are_named_only_when_the_reader_may_open_them():
     async with _database() as sessions:
         world = await _World().create(sessions)
-        item = await world.item(
-            owner_agent_id=str(world.theirs.id), created_by_agent_id=str(world.mine.id)
-        )
+        item = await world.item(owner_agent_id=str(world.theirs.id), created_by_agent_id=str(world.mine.id))
         context = await world.describe(item)
 
     # A colleague's private OWNER agent keeps its name, read-only: no id, no
@@ -174,20 +172,14 @@ async def test_the_origin_links_back_only_to_what_the_reader_may_open():
             flow = Flow(id=uuid.uuid4(), user_id=world.member.id, name="Triage flow", graph={})
             db.add_all([my_run, their_run, flow])
             await db.flush()
-            flow_run = FlowRun(
-                id=uuid.uuid4(), flow_id=flow.id, user_id=world.member.id, trigger_type="manual"
-            )
+            flow_run = FlowRun(id=uuid.uuid4(), flow_id=flow.id, user_id=world.member.id, trigger_type="manual")
             db.add(flow_run)
             await db.commit()
 
         from_chat = await world.item(origin=wi_service.WorkItemOrigin(conversation_id=my_chat.id))
         from_run = await world.item(origin=wi_service.WorkItemOrigin(run_id=str(my_run.id)))
-        from_flow = await world.item(
-            source="flow", origin=wi_service.WorkItemOrigin(flow_run_id=flow_run.id)
-        )
-        hidden = await world.item(
-            origin=wi_service.WorkItemOrigin(conversation_id=their_chat.id, run_id=their_run.id)
-        )
+        from_flow = await world.item(source="flow", origin=wi_service.WorkItemOrigin(flow_run_id=flow_run.id))
+        hidden = await world.item(origin=wi_service.WorkItemOrigin(conversation_id=their_chat.id, run_id=their_run.id))
         dropped = await world.item(origin=wi_service.WorkItemOrigin(conversation_id="not-a-uuid"))
         chat_ctx = await world.describe(from_chat)
         run_ctx = await world.describe(from_run)
@@ -297,9 +289,7 @@ async def test_requeue_clears_the_claim_so_the_item_can_be_claimed_again():
             item["id"], agent_id=str(world.mine.id), user_id=str(world.member.id), writer=writer
         )
         assert claim["claimed"] is True
-        await wi_service.complete_work_item(
-            item["id"], user_id=str(world.member.id), result="done once", writer=writer
-        )
+        await wi_service.complete_work_item(item["id"], user_id=str(world.member.id), result="done once", writer=writer)
 
         # A plain status edit leaves the claim behind: the item could never be
         # claimed again, which is what requeue exists for.

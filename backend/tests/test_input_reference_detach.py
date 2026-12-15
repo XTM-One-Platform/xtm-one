@@ -4,20 +4,17 @@ import json
 from typing import Any
 
 import pytest
-
 from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse
 from app.services.builtin_tools import build_stix_bundle_validator_tool
 from app.services.builtin_tools.media import collect_sandbox_inputs
 from app.tools import agent_loop as al
-from app.tools.base import CallableToolExecutor, CompositeToolExecutor, FileContext, ToolCall
-from app.tools.session_input import (
-    INPUT_INLINE_MAX_CHARS,
-    INPUT_MOUNT_NAME,
-    detach_input_document,
-    input_document_bytes,
-    input_reference_block,
-    normalize_input_placeholder,
-)
+from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                            FileContext, ToolCall)
+from app.tools.session_input import (INPUT_INLINE_MAX_CHARS, INPUT_MOUNT_NAME,
+                                     detach_input_document,
+                                     input_document_bytes,
+                                     input_reference_block,
+                                     normalize_input_placeholder)
 
 _INSTRUCTIONS = "Add the label phishing to the report.\n--- STIX BUNDLE ---\n"
 _TRAILER = "\n--- END ---\nAnswer with the patch only."

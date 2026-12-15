@@ -48,10 +48,6 @@ from typing import Any
 from urllib.parse import quote
 
 import httpx
-from redis.asyncio import Redis
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.egress import EgressRoute, egress_client, egress_route
 from app.core.redis import redis_client
 from app.core.security import decrypt_value
@@ -64,64 +60,47 @@ from app.integrations.providers.quotapath import events as quotapath_events
 from app.models.agent import Agent
 from app.models.assignment import Assignment
 from app.models.integration import Integration
-from app.services import (
-    dealhub_events,
-    event_coalescing,
-    jira_events,
-    netsuite_events,
-    opencrq_job_events,
-    pennylane_events,
-)
-from app.services.agent_posts import (
-    is_agent_mail,
-    is_agent_slack_post,
-    is_agent_teams_post,
-)
+from app.services import (dealhub_events, event_coalescing, jira_events,
+                          netsuite_events, opencrq_job_events,
+                          pennylane_events)
+from app.services.agent_posts import (is_agent_mail, is_agent_slack_post,
+                                      is_agent_teams_post)
 from app.services.assignment_dispatch import CONVERSATION_KEY_FIELD
-from app.services.assignment_engine import (
-    batched_wakes,
-    full_queue_assignment_ids,
-    trigger_or_queue_assignment,
-)
-from app.services.assignment_pause import (
-    AssignmentOwnerDeactivatedError,
-    owner_not_deactivated,
-)
+from app.services.assignment_engine import (batched_wakes,
+                                            full_queue_assignment_ids,
+                                            trigger_or_queue_assignment)
+from app.services.assignment_pause import (AssignmentOwnerDeactivatedError,
+                                           owner_not_deactivated)
 from app.services.graph_event_subscriptions import CATCH_UP_KEY_PREFIX
 from app.services.integration_credentials import agent_acting_user_id
-from app.services.integration_event_filters import (
-    FILTER_SIGNALS_KEY,
-    event_filter_reason,
-    needs_mail_headers,
-    needs_mailbox,
-    reason_label,
-    record_filter_reasons,
-    record_filtered_events,
-    trigger_filter,
-    without_filter_signals,
-)
-from app.services.integration_user_credentials import connected_for_clause, reader_clause, resolve_token_holder
+from app.services.integration_event_filters import (FILTER_SIGNALS_KEY,
+                                                    event_filter_reason,
+                                                    needs_mail_headers,
+                                                    needs_mailbox,
+                                                    reason_label,
+                                                    record_filter_reasons,
+                                                    record_filtered_events,
+                                                    trigger_filter,
+                                                    without_filter_signals)
+from app.services.integration_user_credentials import (connected_for_clause,
+                                                       reader_clause,
+                                                       resolve_token_holder)
 from app.services.relays import integration_egress_route
-from app.services.slack_conversations import conversation_key as slack_conversation_key
-from app.services.slack_events import (
-    assignment_slack_channels,
-    claim_seen,
-    release_seen,
-    slack_message_key,
-    slack_message_skipped,
-)
+from app.services.slack_conversations import \
+    conversation_key as slack_conversation_key
+from app.services.slack_events import (assignment_slack_channels, claim_seen,
+                                       release_seen)
 from app.services.slack_events import seen_set_key as event_seen_set_key
-from app.services.teams_chat_posts import (
-    chat_conversation_key,
-    is_agent_teams_chat_post,
-    thread_conversation_key,
-)
+from app.services.slack_events import slack_message_key, slack_message_skipped
+from app.services.teams_chat_posts import (chat_conversation_key,
+                                           is_agent_teams_chat_post,
+                                           thread_conversation_key)
 from app.services.trigger_integration_access import (
-    TriggerIntegrationVisibility,
-    assignment_acting_user_id,
-    log_unseen_trigger_integration,
-    trigger_integration_id,
-)
+    TriggerIntegrationVisibility, assignment_acting_user_id,
+    log_unseen_trigger_integration, trigger_integration_id)
+from redis.asyncio import Redis
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -478,9 +457,8 @@ async def _dispatch_poll_page(
     polled again once the queue has room), ``owner_paused`` / ``refused`` (given
     back, see below) or ``seeded``.
     """
-    from fastapi import HTTPException
-
     from app.services.agentic_gate import refusal_code
+    from fastapi import HTTPException
 
     # Shared with the Slack events endpoint, which claims a message here before
     # triggering it in real time.
@@ -514,7 +492,6 @@ async def _dispatch_poll_page(
         await _restore_cursor(redis, cursor_key, cursor_after)
         cursor_pending = False
 
-
     filter_config = trigger_filter(getattr(wf, "trigger_config", None))
     mailbox: set[str] | None = None
     filtered = 0
@@ -535,12 +512,8 @@ async def _dispatch_poll_page(
             if filter_config:
                 if mailbox is None and needs_mailbox(filter_config):
                     with egress_route(route):
-                        mailbox = await mailbox_addresses(
-                            redis, http, provider, access_token, str(integration_id)
-                        )
-                reason = event_filter_reason(
-                    event_type, event_payload, filter_config, mailbox=mailbox or ()
-                )
+                        mailbox = await mailbox_addresses(redis, http, provider, access_token, str(integration_id))
+                reason = event_filter_reason(event_type, event_payload, filter_config, mailbox=mailbox or ())
                 if reason is not None:
                     filtered += 1
                     label = reason_label(reason)
@@ -771,9 +744,7 @@ async def poll_integration_events(db: AsyncSession) -> int:
                 # said so. No acting user (an owner-less
                 # company-managed assignment): the gate above alone.
                 acting_user_id = assignment_acting_user_id(wf, agent)
-                if acting_user_id is not None and not await visibility.sees(
-                    db, acting_user_id, integration.id
-                ):
+                if acting_user_id is not None and not await visibility.sees(db, acting_user_id, integration.id):
                     log_unseen_trigger_integration(
                         "assignment",
                         wf.id,
@@ -943,8 +914,10 @@ async def _poll_integration(db: Any, wf: Any, agent: Any, config: dict[str, Any]
     if integration_id:
         return integration_id, agent_acting_user_id(agent), ""
     provider = str(config.get("provider") or "")
-    from app.services.fleet_run_as import NO_RUN_AS_REASON, provisioning_user_id
-    from app.services.trigger_provisioning import template_integration_id, uses_template
+    from app.services.fleet_run_as import (NO_RUN_AS_REASON,
+                                           provisioning_user_id)
+    from app.services.trigger_provisioning import (template_integration_id,
+                                                   uses_template)
 
     if not uses_template(agent, provider):
         return None, None, f"no {provider} integration bound to the trigger or its agent"
@@ -1303,7 +1276,8 @@ async def _poll_jira_issues(
     connected account (``GET /myself``, cached a day). The first poll starts
     from now.
     """
-    from app.integrations.providers.jira._common import jira_headers, parse_jira_token
+    from app.integrations.providers.jira._common import (jira_headers,
+                                                         parse_jira_token)
 
     cursor_key = f"event_cursor:{wf.id}"
     since_raw = await redis.get(cursor_key)
@@ -1543,12 +1517,7 @@ async def _poll_microsoft_emails(
         order, top = "desc", _MICROSOFT_MAIL_PAGE
     listing = _mail_listing(wf)
     base, select = listing
-    url = (
-        f"{base}"
-        f"?$top={top}"
-        f"&$orderby=receivedDateTime {order}"
-        f"&$select={select}"
-    )
+    url = f"{base}?$top={top}&$orderby=receivedDateTime {order}&$select={select}"
     if last_seen_dt:
         url += f"&$filter=receivedDateTime gt {last_seen_dt}"
 
@@ -1912,7 +1881,9 @@ async def _poll_microsoft_teams_replies(
     return events
 
 
-def teams_chat_payload(msg: dict, *, chat_id: str, chat_topic: str = "", chat_type: str = "", signals: bool = False) -> dict:
+def teams_chat_payload(
+    msg: dict, *, chat_id: str, chat_topic: str = "", chat_type: str = "", signals: bool = False
+) -> dict:
     """The trigger payload of a Teams chat message (1:1 or group), polled or notified."""
     name, user_id = _graph_author(msg)
     payload = {
@@ -2156,7 +2127,9 @@ def flag_change_payload(msg: dict, previous: str | None, *, signals: bool = Fals
             "flag_status": status,
             "previous_flag_status": previous or "",
             "flag_due_at": ((msg.get("flag") or {}).get("dueDateTime") or {}).get("dateTime", ""),
-            "message_id": f"{msg.get('id', '')}:{status}:{msg.get('lastModifiedDateTime', '')}" if msg.get("id") else "",
+            "message_id": f"{msg.get('id', '')}:{status}:{msg.get('lastModifiedDateTime', '')}"
+            if msg.get("id")
+            else "",
         }
     )
     return payload
@@ -2646,9 +2619,7 @@ async def _poll_slack_messages(
                     "event": "new_slack_message",
                     "provider": "slack",
                     # One turn per conversation, as the events endpoint stamps it.
-                    CONVERSATION_KEY_FIELD: slack_conversation_key(
-                        channel_id, msg.get("ts", ""), msg.get("thread_ts")
-                    ),
+                    CONVERSATION_KEY_FIELD: slack_conversation_key(channel_id, msg.get("ts", ""), msg.get("thread_ts")),
                 }
             )
 
@@ -2754,9 +2725,7 @@ async def _poll_google_emails(
         message_ids = [m["id"] for m in data.get("messages", [])]
         if not message_ids:
             if not last_seen_ts:
-                await redis.set(
-                    cursor_key, str(int(datetime.now(UTC).timestamp())), ex=_CURSOR_TTL_SECONDS
-                )
+                await redis.set(cursor_key, str(int(datetime.now(UTC).timestamp())), ex=_CURSOR_TTL_SECONDS)
             return []
 
         page_ids = message_ids[:_GMAIL_PAGE]
@@ -2798,9 +2767,7 @@ async def _poll_google_emails(
                 )
                 continue
             msg = resp.json()
-            headers = {
-                h["name"]: h["value"] for h in msg.get("payload", {}).get("headers", [])
-            }
+            headers = {h["name"]: h["value"] for h in msg.get("payload", {}).get("headers", [])}
             event = {
                 "from": headers.get("From", ""),
                 "to": _header_addresses(headers.get("To", "")),

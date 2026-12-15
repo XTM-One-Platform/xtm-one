@@ -7,24 +7,16 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-
-from app.services.health.flow_lab import (
-    MIN_PATH_RUNS,
-    excerpt,
-    flow_trigger_for_assignment_run,
-    modal_path,
-    node_stats,
-    path_verdict,
-    repeated_ngrams,
-    switch_over_refusal,
-    tool_sequence,
-    trigger_takeover_refusal,
-)
+from app.services.health.flow_lab import (MIN_PATH_RUNS, excerpt,
+                                          flow_trigger_for_assignment_run,
+                                          modal_path, node_stats, path_verdict,
+                                          repeated_ngrams, switch_over_refusal,
+                                          tool_sequence,
+                                          trigger_takeover_refusal)
 
 
 def _assignment(trigger_type: str = "schedule") -> SimpleNamespace:
     return SimpleNamespace(id=uuid.uuid4(), name="Daily triage", trigger_type=trigger_type)
-
 
 
 # ── Agent-to-flow path ─────────────────────────────────────────────────────
@@ -139,7 +131,10 @@ def test_manual_has_no_flow_counterpart():
 
 
 def _graph(*nodes: tuple[str, dict]) -> dict:
-    return {"nodes": [{"id": f"n{i}", "kind": kind, "config": config} for i, (kind, config) in enumerate(nodes)], "edges": []}
+    return {
+        "nodes": [{"id": f"n{i}", "kind": kind, "config": config} for i, (kind, config) in enumerate(nodes)],
+        "edges": [],
+    }
 
 
 def test_a_flow_takes_a_schedule_over_only_on_the_same_cron():
@@ -169,7 +164,9 @@ def test_a_flow_needs_exactly_the_assignments_one_automatic_trigger(graph):
 
 
 def test_a_schedule_take_over_needs_the_same_timezone():
-    assignment = SimpleNamespace(trigger_type="schedule", trigger_config={"cron": "0 7 * * *", "timezone": "Europe/Paris"})
+    assignment = SimpleNamespace(
+        trigger_type="schedule", trigger_config={"cron": "0 7 * * *", "timezone": "Europe/Paris"}
+    )
     refusal = "the flow's schedule timezone differs from the assignment's"
 
     def flow(**config):
@@ -187,7 +184,9 @@ def test_a_schedule_take_over_needs_the_same_timezone():
 def test_a_work_item_take_over_needs_the_same_queue_prefix_and_priority():
     agent_id, other_agent = uuid.uuid4(), uuid.uuid4()
     assignment = SimpleNamespace(
-        trigger_type="work_item", agent_id=agent_id, trigger_config={"correlation_prefix": "inc-", "priority_min": "high"}
+        trigger_type="work_item",
+        agent_id=agent_id,
+        trigger_config={"correlation_prefix": "inc-", "priority_min": "high"},
     )
     other_queue = "the flow drains another agent's work items than the assignment"
 
@@ -205,7 +204,9 @@ def test_a_work_item_take_over_needs_the_same_queue_prefix_and_priority():
         "the flow takes work items of another minimum priority than the assignment"
     )
     # A handover assignment drains the queue its config names, not its agent's.
-    handover = SimpleNamespace(trigger_type="work_item", agent_id=agent_id, trigger_config={"owner_agent_id": str(other_agent)})
+    handover = SimpleNamespace(
+        trigger_type="work_item", agent_id=agent_id, trigger_config={"owner_agent_id": str(other_agent)}
+    )
     unfiltered = {"correlation_prefix": "", "priority_min": ""}
     assert trigger_takeover_refusal(handover, None, flow(owner_agent_id=str(other_agent), **unfiltered)) is None
     assert trigger_takeover_refusal(handover, None, flow(**unfiltered)) == other_queue
@@ -213,7 +214,9 @@ def test_a_work_item_take_over_needs_the_same_queue_prefix_and_priority():
 
 def test_an_integration_event_take_over_matches_integration_event_and_no_filter():
     integration_id = str(uuid.uuid4())
-    assignment = SimpleNamespace(trigger_type="integration_event", trigger_config={"provider": "microsoft", "event": "new_email"})
+    assignment = SimpleNamespace(
+        trigger_type="integration_event", trigger_config={"provider": "microsoft", "event": "new_email"}
+    )
     filtered = SimpleNamespace(
         trigger_type="integration_event",
         trigger_config={"provider": "microsoft", "event": "new_email", "filter": {"to_me": True}},
@@ -221,7 +224,9 @@ def test_an_integration_event_take_over_matches_integration_event_and_no_filter(
     agent = SimpleNamespace(integration_bindings={"microsoft": [integration_id]})
 
     def flow(**config):
-        return _graph(("trigger.integration_event", {"integration_id": integration_id, "event_type": "new_email", **config}))
+        return _graph(
+            ("trigger.integration_event", {"integration_id": integration_id, "event_type": "new_email", **config})
+        )
 
     refusal = "the flow or the assignment filters events: their filter languages differ"
     assert trigger_takeover_refusal(assignment, agent, flow()) is None
@@ -240,7 +245,10 @@ def test_an_integration_event_take_over_matches_integration_event_and_no_filter(
 def test_a_per_user_assignment_is_never_taken_over():
     assignment = SimpleNamespace(trigger_type="schedule", trigger_config={"cron": "0 8 * * *"}, run_as_all_users=True)
     refusal = "a per-user assignment (one run for each user) cannot be replaced by a single flow"
-    assert trigger_takeover_refusal(assignment, SimpleNamespace(), _graph(("trigger.schedule", {"cron": "0 8 * * *"}))) == refusal
+    assert (
+        trigger_takeover_refusal(assignment, SimpleNamespace(), _graph(("trigger.schedule", {"cron": "0 8 * * *"})))
+        == refusal
+    )
     fan_out = SimpleNamespace(id=uuid.uuid4(), name="Per-user digest", trigger_type="schedule", run_as_all_users=True)
     verdict = path_verdict(fan_out, [("a", "b")] * 10)
     assert (verdict.stable, verdict.switchable, verdict.reasons) == (True, False, (refusal,))

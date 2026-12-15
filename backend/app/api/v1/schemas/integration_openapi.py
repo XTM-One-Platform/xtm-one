@@ -13,9 +13,9 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
+from app.services.openapi_import import (MAX_ARCHIVE_BYTES, MAX_OPERATIONS,
+                                         MAX_SPEC_BYTES)
 from pydantic import BaseModel, Field
-
-from app.services.openapi_import import MAX_ARCHIVE_BYTES, MAX_OPERATIONS, MAX_SPEC_BYTES
 
 #: Base64 length of the largest archive (4 characters per 3 bytes).
 _MAX_ARCHIVE_CHARS = (MAX_ARCHIVE_BYTES + 2) // 3 * 4

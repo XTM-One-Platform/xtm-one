@@ -31,12 +31,17 @@ from typing import Any
 from app.core.egress import egress_client
 from app.integrations.base import BaseIntegration, OAuthDefaults
 from app.integrations.file_delivery import deliver_file, read_pipe_file
-from app.integrations.http import bearer_auth_headers, parse_compound_token, safe_request
-from app.integrations.providers.whatsapp_bot import _is_meta_media_host, _media_kind
-from app.integrations.providers.whatsapp_gateway import build_tools as gateway_build_tools
-from app.integrations.providers.whatsapp_gateway import gateway_only_definitions, is_gateway_token
+from app.integrations.http import (bearer_auth_headers, parse_compound_token,
+                                   safe_request)
+from app.integrations.providers.whatsapp_bot import (_is_meta_media_host,
+                                                     _media_kind)
+from app.integrations.providers.whatsapp_gateway import \
+    build_tools as gateway_build_tools
+from app.integrations.providers.whatsapp_gateway import (
+    gateway_only_definitions, is_gateway_token)
 from app.services.outbound_links import markdown_links_as_plain_urls
-from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.base import (CallableToolExecutor, FileContext, ToolDefinition,
+                            ToolResult)
 
 logger = logging.getLogger(__name__)
 

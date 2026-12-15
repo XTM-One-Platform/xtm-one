@@ -63,7 +63,8 @@ def signals_tool_names() -> tuple[str, ...]:
     """The functions of the ``signals`` tile (#5222): signals, sources, triage, passes and their settings."""
     from .ctem_admin import CTEM_ADMIN_TOOL_NAMES, TICKET_PRIORITIES_TOOL
     from .ctem_repair import PASSES_TOOL
-    from .ctem_settings import SIGNALS_SETTINGS_TOOL, SIGNALS_SETTINGS_UPDATE_TOOL
+    from .ctem_settings import (SIGNALS_SETTINGS_TOOL,
+                                SIGNALS_SETTINGS_UPDATE_TOOL)
     from .ctem_signals import CTEM_SIGNAL_TOOL_NAMES
 
     return (
@@ -80,7 +81,9 @@ def cases_tool_names() -> tuple[str, ...]:
     """The functions of the ``ctem`` tile (#5222): cases, stage assessment, ticket priorities, case settings."""
     from .ctem_admin import TICKET_PRIORITIES_TOOL
     from .ctem_cases import CTEM_CASE_TOOL_NAMES
-    from .ctem_settings import CASES_SETTINGS_TOOL, CASES_SETTINGS_UPDATE_TOOL, TICKET_BEHAVIORS_TOOL
+    from .ctem_settings import (CASES_SETTINGS_TOOL,
+                                CASES_SETTINGS_UPDATE_TOOL,
+                                TICKET_BEHAVIORS_TOOL)
     from .ctem_stage_assessment import STAGE_ASSESSMENT_TOOL
 
     return (
@@ -324,13 +327,15 @@ def build_ctem_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefinitio
     for name in (d.name for d in admin_defs):
         executor.register(name, admin_exec.handler(name))  # type: ignore[arg-type]
     # The stage assessments with their history, for a trend (#2936).
-    from .ctem_stage_assessment import STAGE_ASSESSMENT_TOOL, build_ctem_stage_assessment_tools
+    from .ctem_stage_assessment import (STAGE_ASSESSMENT_TOOL,
+                                        build_ctem_stage_assessment_tools)
 
     stage_defs, stage_exec = build_ctem_stage_assessment_tools(user_id=user_id)
     executor.register(STAGE_ASSESSMENT_TOOL, stage_exec.handler(STAGE_ASSESSMENT_TOOL))  # type: ignore[arg-type]
     # The CTEM settings reads (#5188); the inventory summary and the findings reads are the
     # inventory tile's (#5222, builtin_tools/inventory_tile.py).
-    from .ctem_settings import CTEM_SETTINGS_TOOL_NAMES, build_ctem_settings_tools
+    from .ctem_settings import (CTEM_SETTINGS_TOOL_NAMES,
+                                build_ctem_settings_tools)
 
     settings_defs, settings_exec = build_ctem_settings_tools(user_id=user_id)
     settings_defs = [d for d in settings_defs if d.name in CTEM_SETTINGS_TOOL_NAMES]

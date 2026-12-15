@@ -9,27 +9,17 @@ refuses ``thinking.type.disabled``.
 from __future__ import annotations
 
 import pytest
-
 from app.core.config import settings
 from app.llm import anthropic_provider
 from app.llm.base import ChatMessage
-from tests.live.live_llm_support import (
-    REASONING_ANSWER,
-    ReasoningCollector,
-    RequestSpy,
-    assert_answer_is,
-    assert_reasoning_kept_out_of,
-    assert_tool_loop_answered,
-    build_live_provider,
-    call_api,
-    capture_request,
-    close_provider,
-    leaked_reasoning,
-    live_marks,
-    model_for,
-    run_tool_loop,
-    stream_turn,
-)
+from tests.live.live_llm_support import (REASONING_ANSWER, ReasoningCollector,
+                                         RequestSpy, assert_answer_is,
+                                         assert_reasoning_kept_out_of,
+                                         assert_tool_loop_answered,
+                                         build_live_provider, call_api,
+                                         capture_request, close_provider,
+                                         leaked_reasoning, live_marks,
+                                         model_for, run_tool_loop, stream_turn)
 
 pytestmark = live_marks("anthropic")
 

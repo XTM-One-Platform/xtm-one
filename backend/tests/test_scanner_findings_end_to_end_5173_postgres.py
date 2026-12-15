@@ -14,9 +14,8 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-import pytest
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.models.exposure_finding import ExposureFinding
 from app.models.oauth_default import OAuthDefault
 from app.models.organization import Organization

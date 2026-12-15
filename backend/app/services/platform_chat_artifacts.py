@@ -39,21 +39,16 @@ import uuid
 from dataclasses import dataclass
 from typing import Any
 
+from app.channels.base import (_DASHBOARD_MARKER_RE, _PRESENTATION_MARKER_RE,
+                               _REPORT_MARKER_RE, _VIDEO_MARKER_RE,
+                               artifact_scope_filter,
+                               resolve_channel_dashboard_markers,
+                               resolve_channel_presentation_markers,
+                               resolve_channel_report_markers,
+                               resolve_channel_video_markers)
+from app.core.utils import safe_uuid
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.channels.base import (
-    _DASHBOARD_MARKER_RE,
-    _PRESENTATION_MARKER_RE,
-    _REPORT_MARKER_RE,
-    _VIDEO_MARKER_RE,
-    artifact_scope_filter,
-    resolve_channel_dashboard_markers,
-    resolve_channel_presentation_markers,
-    resolve_channel_report_markers,
-    resolve_channel_video_markers,
-)
-from app.core.utils import safe_uuid
 
 PRESENTATION = "presentation"
 REPORT = "report"
@@ -428,10 +423,9 @@ async def download_response(db: AsyncSession, kind: str, artifact_id: object, fm
     connection released while the browser paints); a video downloads its
     current render. Raises :class:`ArtifactDownloadError`.
     """
-    from fastapi.responses import Response
-
     from app.core.database import release_db_connection_before_loop
     from app.core.utils import build_content_disposition
+    from fastapi.responses import Response
 
     fmt = (fmt or "").strip().lower()
     if kind not in ARTIFACT_KINDS:

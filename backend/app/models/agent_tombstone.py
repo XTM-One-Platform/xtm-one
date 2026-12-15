@@ -18,11 +18,10 @@ too, and a name is all a reader needs from them.
 import uuid
 from datetime import UTC, datetime
 
+from app.core.database import Base
 from sqlalchemy import Boolean, DateTime, String
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
 
 
 class AgentTombstone(Base):

@@ -13,7 +13,6 @@ import json
 from types import SimpleNamespace
 
 import pytest
-
 from app.models.ctem_case import CtemCaseEvent, CtemCaseIssue
 from app.services import ctem_case_loop
 from app.services import ctem_cases as rules

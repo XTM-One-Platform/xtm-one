@@ -34,10 +34,9 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.services.ctem_code_findings import FindingSpec
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.services.ctem_code_findings import FindingSpec
 
 logger = logging.getLogger(__name__)
 
@@ -251,7 +250,8 @@ async def _read(get_json: GetJson, path: str, action: str) -> list[Mapping[str, 
 def _http_get(token: str) -> GetJson:
     from app.core.egress import egress_client
     from app.integrations.http import TRANSIENT_RETRY_STATUSES, safe_request
-    from app.integrations.providers.securityscorecard import SECURITYSCORECARD_API, build_securityscorecard_headers
+    from app.integrations.providers.securityscorecard import (
+        SECURITYSCORECARD_API, build_securityscorecard_headers)
 
     headers = build_securityscorecard_headers(token)
 
@@ -347,7 +347,9 @@ async def sync_securityscorecard(db: AsyncSession, organization_id: uuid.UUID) -
     """Read every connected SecurityScorecard integration not taken off the source and record its ratings."""
     from app.models.integration import Integration
     from app.services import ctem_code_findings
-    from app.services.ctem_signal_sources import excluded_integrations, integration_excluded, platform_connected_ids
+    from app.services.ctem_signal_sources import (excluded_integrations,
+                                                  integration_excluded,
+                                                  platform_connected_ids)
     from app.services.integration_tools import _get_token
 
     counts = {"recorded": 0, "closed": 0, "failed": 0}
@@ -386,7 +388,10 @@ async def sync_securityscorecard(db: AsyncSession, organization_id: uuid.UUID) -
 async def source_off() -> bool:
     """Whether ``securityscorecard:sync`` is off on path 11 (default off: until an administrator includes it)."""
     from app.core.database import async_session
-    from app.services.ctem_signal_sources import cached_exclusions, excluded_sources, is_excluded, remember_exclusions
+    from app.services.ctem_signal_sources import (cached_exclusions,
+                                                  excluded_sources,
+                                                  is_excluded,
+                                                  remember_exclusions)
     from app.services.organizations import get_primary
 
     cached = cached_exclusions()

@@ -7,7 +7,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_primary_assets as pa
 
 

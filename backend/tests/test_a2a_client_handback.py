@@ -14,24 +14,13 @@ import uuid
 
 import httpx
 import pytest
-
 from app.a2a.client import delegation, tool
 from app.a2a.client.delegation import CallingRun, DelegationResult
-from app.models.a2a import (
-    MECHANISM_ASKED,
-    OUTCOME_COMPLETED,
-    OUTCOME_STILL_RUNNING,
-    OUTCOME_TIMEOUT,
-)
-from tests.a2a_client_stubs import (
-    PollClock,
-    RecordingDb,
-    SlowPartnerTask,
-    client_for,
-    integration_row,
-    rpc,
-    settings_row,
-)
+from app.models.a2a import (MECHANISM_ASKED, OUTCOME_COMPLETED,
+                            OUTCOME_STILL_RUNNING, OUTCOME_TIMEOUT)
+from tests.a2a_client_stubs import (PollClock, RecordingDb, SlowPartnerTask,
+                                    client_for, integration_row, rpc,
+                                    settings_row)
 
 pytestmark = pytest.mark.asyncio
 
@@ -48,9 +37,7 @@ def _env(monkeypatch):
 
     monkeypatch.setattr(delegation, "outbound_headers", _headers)
     # Short enough that a live task reaches the hand-back inside the test.
-    monkeypatch.setattr(
-        delegation.app_settings, "a2a_client_delegation_ceiling_seconds", 0.05
-    )
+    monkeypatch.setattr(delegation.app_settings, "a2a_client_delegation_ceiling_seconds", 0.05)
 
 
 def _calling(**kw):
@@ -107,7 +94,10 @@ class TestALiveTaskIsHandedBack:
         partner = SlowPartnerTask()
         monkeypatch.setattr(httpx, "AsyncClient", client_for(partner.handler))
         result = await delegation.delegate(
-            RecordingDb(), integration_row(), settings_row(), message="x",
+            RecordingDb(),
+            integration_row(),
+            settings_row(),
+            message="x",
             calling=_calling(),
         )
         assert result.still_running
@@ -118,7 +108,10 @@ class TestALiveTaskIsHandedBack:
         partner = SlowPartnerTask(task_id="task-abc")
         monkeypatch.setattr(httpx, "AsyncClient", client_for(partner.handler))
         result = await delegation.delegate(
-            RecordingDb(), integration_row(), settings_row(), message="x",
+            RecordingDb(),
+            integration_row(),
+            settings_row(),
+            message="x",
             calling=_calling(),
         )
         assert result.partner_task_id == "task-abc"
@@ -128,7 +121,10 @@ class TestALiveTaskIsHandedBack:
         partner = SlowPartnerTask()
         monkeypatch.setattr(httpx, "AsyncClient", client_for(partner.handler))
         await delegation.delegate(
-            RecordingDb(), integration_row(), settings_row(), message="x",
+            RecordingDb(),
+            integration_row(),
+            settings_row(),
+            message="x",
             calling=_calling(),
         )
         # By operation, not method name: the vocabulary follows the agreed
@@ -144,9 +140,7 @@ class TestALiveTaskIsHandedBack:
         partner = SlowPartnerTask()
         monkeypatch.setattr(httpx, "AsyncClient", client_for(partner.handler))
         db, calling = RecordingDb(), _calling(conversation_ref=uuid.uuid4())
-        await delegation.delegate(
-            db, integration_row(), settings_row(), message="x", calling=calling
-        )
+        await delegation.delegate(db, integration_row(), settings_row(), message="x", calling=calling)
         assert len(db.added) == 1
         row = db.added[0]
         assert row.outcome is None and row.terminal_at is None
@@ -167,7 +161,10 @@ class TestAPartnerThatStopsAnsweringStillTimesOut:
 
         monkeypatch.setattr(httpx, "AsyncClient", client_for(_hang))
         result = await delegation.delegate(
-            RecordingDb(), integration_row(), settings_row(), message="x",
+            RecordingDb(),
+            integration_row(),
+            settings_row(),
+            message="x",
             calling=_calling(),
         )
         assert result.outcome == OUTCOME_TIMEOUT
@@ -207,9 +204,7 @@ class TestRunningOutOfClockIsNotAPartnerGoingQuiet:
             await asyncio.Event().wait()
             raise AssertionError("unreachable")
 
-        monkeypatch.setattr(
-            delegation.app_settings, "a2a_client_grace_seconds", 0.05
-        )
+        monkeypatch.setattr(delegation.app_settings, "a2a_client_grace_seconds", 0.05)
         monkeypatch.setattr(httpx, "AsyncClient", client_for(_submit_then_hang))
 
         async def _reachable():
@@ -308,8 +303,11 @@ class TestCollecting:
         partner.finish("the rules")
         monkeypatch.setattr(httpx, "AsyncClient", client_for(partner.handler))
         result = await delegation.delegate(
-            RecordingDb(), integration_row(), settings_row(),
-            continue_task_id=partner.task_id, calling=_calling(),
+            RecordingDb(),
+            integration_row(),
+            settings_row(),
+            continue_task_id=partner.task_id,
+            calling=_calling(),
         )
         assert result.succeeded
         assert "the rules" in (result.result_text or "")
@@ -321,8 +319,11 @@ class TestCollecting:
         partner.finish()
         monkeypatch.setattr(httpx, "AsyncClient", client_for(partner.handler))
         await delegation.delegate(
-            RecordingDb(), integration_row(), settings_row(),
-            continue_task_id=partner.task_id, calling=_calling(),
+            RecordingDb(),
+            integration_row(),
+            settings_row(),
+            continue_task_id=partner.task_id,
+            calling=_calling(),
         )
         assert partner.operations == ["get"]
 
@@ -330,8 +331,11 @@ class TestCollecting:
         partner = SlowPartnerTask()
         monkeypatch.setattr(httpx, "AsyncClient", client_for(partner.handler))
         result = await delegation.delegate(
-            RecordingDb(), integration_row(), settings_row(),
-            continue_task_id=partner.task_id, calling=_calling(),
+            RecordingDb(),
+            integration_row(),
+            settings_row(),
+            continue_task_id=partner.task_id,
+            calling=_calling(),
         )
         assert result.still_running
 
@@ -339,14 +343,15 @@ class TestCollecting:
         """The tool bounds a collect at the grace (integration_tools). With a
         partner that never finishes and a ceiling far longer, the attempt ends
         at that bound, still running, and cancels nothing."""
-        monkeypatch.setattr(
-            delegation.app_settings, "a2a_client_delegation_ceiling_seconds", 300
-        )
+        monkeypatch.setattr(delegation.app_settings, "a2a_client_delegation_ceiling_seconds", 300)
         partner = SlowPartnerTask()
         monkeypatch.setattr(httpx, "AsyncClient", client_for(partner.handler))
         result = await delegation.delegate(
-            RecordingDb(), integration_row(), settings_row(),
-            continue_task_id=partner.task_id, calling=_calling(),
+            RecordingDb(),
+            integration_row(),
+            settings_row(),
+            continue_task_id=partner.task_id,
+            calling=_calling(),
             ceiling_seconds=3,
         )
         assert result.still_running
@@ -358,8 +363,11 @@ class TestCollecting:
         continuation passes."""
         monkeypatch.setattr(httpx, "AsyncClient", client_for(lambda _r: rpc({})))
         result = await delegation.delegate(
-            RecordingDb(owns_continuation=False), integration_row(), settings_row(),
-            continue_task_id="someone-elses-task", calling=_calling(),
+            RecordingDb(owns_continuation=False),
+            integration_row(),
+            settings_row(),
+            continue_task_id="someone-elses-task",
+            calling=_calling(),
         )
         assert not result.succeeded
         assert not result.still_running
@@ -370,9 +378,7 @@ class TestWhatTheModelSees:
         return tool.render_result(result, partner_name="Partner")
 
     def test_the_fourth_shape_is_distinct_from_a_failure(self):
-        rendered = self._render(
-            DelegationResult(outcome=OUTCOME_STILL_RUNNING, partner_task_id="t-1")
-        )
+        rendered = self._render(DelegationResult(outcome=OUTCOME_STILL_RUNNING, partner_task_id="t-1"))
         assert rendered["status"] == "still_running"
         assert rendered["collect_task_id"] == "t-1"
 
@@ -454,9 +460,7 @@ class TestWhatTheAgentIsToldToDoNext:
     def test_both_forbid_re_sending(self):
         """The observed failure, under either mechanism."""
         for awaiting in (True, False):
-            assert "Do not send this work again" in self._detail(
-                awaiting_callback=awaiting
-            )
+            assert "Do not send this work again" in self._detail(awaiting_callback=awaiting)
 
     def test_a_run_that_may_end_is_told_where_the_answer_goes(self) -> None:
         """#12079: an assignment or scheduled run ends with its work and is not
@@ -547,9 +551,7 @@ class TestStoppingIsSomethingTheUserAsksFor:
         """The turn is ending with work still running, and this is the only
         moment the user hears they can stop it."""
         rendered = tool.render_result(
-            DelegationResult(
-                outcome=OUTCOME_STILL_RUNNING, partner_task_id="t-1"
-            ),
+            DelegationResult(outcome=OUTCOME_STILL_RUNNING, partner_task_id="t-1"),
             partner_name="Partner",
         )
         assert "ask you to stop" in rendered["if_the_user_wants_to_stop"]
@@ -566,9 +568,7 @@ class TestStoppingIsSomethingTheUserAsksFor:
     def test_the_tool_forbids_deciding_alone(self):
         from types import SimpleNamespace
 
-        definition = tool.build_cancel_tool(
-            SimpleNamespace(id=uuid.uuid4(), name="Partner", provider="oauth_a2a")
-        )
+        definition = tool.build_cancel_tool(SimpleNamespace(id=uuid.uuid4(), name="Partner", provider="oauth_a2a"))
         assert "ONLY when the user asks" in definition.description
         assert "never invent one" in definition.description, (
             "nothing is required, so the guard against guessing is the words"
@@ -642,9 +642,7 @@ class TestStoppingWorksWhenTheIdHasScrolledAway:
     def _definition(self):
         from types import SimpleNamespace
 
-        return tool.build_cancel_tool(
-            SimpleNamespace(id=uuid.uuid4(), name="Partner", provider="oauth_a2a")
-        )
+        return tool.build_cancel_tool(SimpleNamespace(id=uuid.uuid4(), name="Partner", provider="oauth_a2a"))
 
     def test_the_id_is_optional_because_the_scope_is_not_the_id(self):
         assert self._definition().input_schema.get("required", []) == []
@@ -655,15 +653,11 @@ class TestStoppingWorksWhenTheIdHasScrolledAway:
         described = self._definition().description
         assert "NO arguments" in described
         assert "do not need a task id" in described
-        assert "ONLY when the user asks" in described, (
-            "the decision is still the user's"
-        )
+        assert "ONLY when the user asks" in described, "the decision is still the user's"
 
     async def test_calling_it_with_no_id_stops_this_conversation_s_work(self):
         calls = await _drive_cancel()
-        assert calls == [None], (
-            "an id was invented, or the call was refused for want of one"
-        )
+        assert calls == [None], "an id was invented, or the call was refused for want of one"
 
     async def test_the_hand_back_s_own_spelling_is_accepted(self):
         """``render_result`` hands the id back as ``collect_task_id``; a model
@@ -707,9 +701,7 @@ async def _drive_cancel(*, stopped=True, _want=None, **kwargs):
     try:
         answer = await integration_tools._cancel_partner_task(
             _Db(),
-            calling=SimpleNamespace(
-                run_ref=None, conversation_ref=_uuid.uuid4()
-            ),
+            calling=SimpleNamespace(run_ref=None, conversation_ref=_uuid.uuid4()),
             integration=SimpleNamespace(id=_uuid.uuid4()),
             **kwargs,
         )
@@ -734,6 +726,7 @@ class TestTheCancelToolIsScopedToItsOwnPartner:
     async def test_the_handler_passes_its_own_registration(self):
         assert await _drive_cancel(_want="integration_id") is not None
 
+
 class TestTheHandBackNamesTheToolThatStopsIt:
     """The hand-back is the only moment a user is told the work can be
     stopped, so it names the tool that stops it.
@@ -746,9 +739,7 @@ class TestTheHandBackNamesTheToolThatStopsIt:
 
     def _handback(self, cancel_tool="cancel_task_at_partner"):
         return tool.render_result(
-            DelegationResult(
-                outcome=OUTCOME_STILL_RUNNING, partner_task_id="t-1"
-            ),
+            DelegationResult(outcome=OUTCOME_STILL_RUNNING, partner_task_id="t-1"),
             partner_name="Partner",
             cancel_tool=cancel_tool,
         )
@@ -846,9 +837,7 @@ class TestPartnerWorkIsInTheListTheModelReachesFor:
         listed = await self._tools(monkeypatch, partner=[])()
         assert "partner" in listed.lower()
 
-    async def test_an_unreadable_registration_still_lists_sub_agents(
-        self, monkeypatch
-    ):
+    async def test_an_unreadable_registration_still_lists_sub_agents(self, monkeypatch):
         """The A2A half is additive; it must never cost the half that works."""
         listing = self._tools(
             monkeypatch,

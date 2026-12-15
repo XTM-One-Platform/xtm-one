@@ -11,7 +11,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.llm.base import ChatMessage
 from app.services import frictions, turn_checkpoint
 from app.tools import agent_loop as al

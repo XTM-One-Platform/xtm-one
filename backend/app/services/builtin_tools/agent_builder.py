@@ -27,73 +27,59 @@ import uuid
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import select as sa_select
-from sqlalchemy.exc import IntegrityError
-
-from app.api.v1.helpers import (
-    agent_tool_admin_bypass,
-    package_origin_custom_tool_error,
-    package_origin_knowledge_base_error,
-    source_managed_custom_tool_error,
-    workspace_managed_knowledge_base_error,
-    writable_agent_error,
-    writable_assignment_error,
-    writable_knowledge_base_error,
-)
+from app.api.v1.helpers import (agent_tool_admin_bypass,
+                                package_origin_custom_tool_error,
+                                package_origin_knowledge_base_error,
+                                source_managed_custom_tool_error,
+                                workspace_managed_knowledge_base_error,
+                                writable_agent_error,
+                                writable_assignment_error,
+                                writable_knowledge_base_error)
 from app.core.feature_flags import FeatureFlag, is_feature_enabled
 from app.core.http_headers import headers_problem
 from app.core.lone_surrogates import lone_surrogate_error
 from app.core.security_options import security_option
-from app.core.utils import (
-    MCP_SERVER_URL_LABELS,
-    MaskedArgumentError,
-    format_exception_message,
-    is_statement_timeout,
-    redact_secret_text,
-    restore_masked_args,
-    restore_masked_text,
-    safe_uuid,
-    schedule_trigger_error,
-)
+from app.core.utils import (MCP_SERVER_URL_LABELS, MaskedArgumentError,
+                            format_exception_message, is_statement_timeout,
+                            redact_secret_text, restore_masked_args,
+                            restore_masked_text, safe_uuid,
+                            schedule_trigger_error)
 from app.models.assignment import new_trigger_config
 from app.models.general_assistant_config import MAX_ITERATIONS_CEILING
-from app.services.assignment_activation_check import describe_check as _describe_gate_check
+from app.services.assignment_activation_check import \
+    describe_check as _describe_gate_check
 from app.services.builtin_tool_groups import BUILTIN_TOOL_GROUPS
-from app.services.element_scope import ScopeEnforcementError, parse_scope_enforcement
+from app.services.element_scope import (ScopeEnforcementError,
+                                        parse_scope_enforcement)
 from app.services.handover_types import is_legacy_handover_map
-from app.services.integration_auth_guard import UNREADABLE_STOP_REASON, auth_failures_line
-from app.services.integration_credentials import (
-    PIPELINE_TOOL_REF_FIELDS,
-    added_integration_bindings,
-    flatten_binding_ids,
-    pipeline_refs_refusal,
-)
-from app.services.vault import (
-    holds_any_reference,
-    reference_problem,
-    retained_reference_writer_problem,
-    secret_fields_problem,
-    secret_fields_writer_problem,
-    variable_reference_problem,
-)
+from app.services.integration_auth_guard import (UNREADABLE_STOP_REASON,
+                                                 auth_failures_line)
+from app.services.integration_credentials import (PIPELINE_TOOL_REF_FIELDS,
+                                                  added_integration_bindings,
+                                                  flatten_binding_ids,
+                                                  pipeline_refs_refusal)
+from app.services.vault import (holds_any_reference, reference_problem,
+                                retained_reference_writer_problem,
+                                secret_fields_problem,
+                                secret_fields_writer_problem,
+                                variable_reference_problem)
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from sqlalchemy import select as sa_select
+from sqlalchemy.exc import IntegrityError
 
 from ._shared import _bounded_display, _platform_label, logger
 
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.models.agent import Agent
     from app.tools.base import FileContext
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 # ── Agent Builder ─────────────────────────────────────────────────────────────
 
 
 #: The update_agent arguments create_agent has no use for: the agent to edit,
 #: and how a binding field merges with the agent's current set.
-UPDATE_AGENT_ONLY_FIELDS = frozenset(
-    {"agent_id", "binding_mode", "mode", "field", "edits", "section", "content"}
-)
+UPDATE_AGENT_ONLY_FIELDS = frozenset({"agent_id", "binding_mode", "mode", "field", "edits", "section", "content"})
 
 #: The text fields ``update_agent`` edits partially (mode edit, append,
 #: replace_section, insert_after), the first the default.
@@ -188,9 +174,7 @@ BUILDER_EDIT_COMMIT_MESSAGE = "Edited through the agent builder"
 #: update path: the versions recorded then are the agent's initial ones, with
 #: no baseline of the creation defaults. A context variable, not an argument,
 #: because ``update_agent`` is the tool's handler and the model must not set it.
-_CONFIGURING_NEW_AGENT: ContextVar[bool] = ContextVar(
-    "agent_builder_configuring_new_agent", default=False
-)
+_CONFIGURING_NEW_AGENT: ContextVar[bool] = ContextVar("agent_builder_configuring_new_agent", default=False)
 
 
 class _AgentUpdated(str):
@@ -298,11 +282,10 @@ async def _granted_kb_locks(db: Any, kb_ids: list[str]) -> dict[str, str]:
     (``helpers.content_locked_knowledge_base_ids``), so get_agent shows a write
     grant the run would strip as such instead of ``[writable]``.
     """
-    from sqlalchemy import select
-
     from app.api.v1.helpers import content_locked_knowledge_base_ids
     from app.core.utils import safe_uuid
     from app.models.knowledge_base import KnowledgeBase
+    from sqlalchemy import select
 
     uuids = [u for k in kb_ids if (u := safe_uuid(k))]
     if not uuids:
@@ -347,7 +330,7 @@ def _tool_slug_argument(value: object) -> tuple[str | None, str | None]:
 #: in the Integrations UI's words. Kept short: every character counts toward
 #: the built-in tool schema ceiling (tests/test_builtin_tool_groups.py).
 _SHARE_CONNECTED_ACCOUNT_RULE = (
-    " share_connected_account false = \"Don't share my connected account\" "
+    ' share_connected_account false = "Don\'t share my connected account" '
     "(per_user): others connect their own; the owner's agents keep it in "
     "assignments and flows."
 )
@@ -370,10 +353,8 @@ def _share_connected_account_argument(
     map to the ``share_credentials`` of ``apply_oauth_share_consent``; both
     omitted (``None`` or blank) is ``(None, None)``: no choice.
     """
-    from app.services.integration_credentials import (
-        PER_USER_CREDENTIAL_MODE,
-        SHARED_CREDENTIAL_MODE,
-    )
+    from app.services.integration_credentials import (PER_USER_CREDENTIAL_MODE,
+                                                      SHARED_CREDENTIAL_MODE)
 
     choice: bool | None = None
     if isinstance(share_connected_account, bool):
@@ -396,9 +377,7 @@ def _share_connected_account_argument(
         return None, "credential_mode must be 'shared' or 'per_user'."
 
     if choice is not None and mode_choice is not None and choice != mode_choice:
-        return None, (
-            "share_connected_account and credential_mode disagree: give one of them."
-        )
+        return None, ("share_connected_account and credential_mode disagree: give one of them.")
     return (choice if choice is not None else mode_choice), None
 
 
@@ -440,10 +419,7 @@ def _credential_mode_line(integration: Any, connected_people: int | None = None)
     if getattr(integration, "auth_type", None) != "oauth":
         return ""
     if getattr(integration, "credential_mode", None) == PER_USER_CREDENTIAL_MODE:
-        line = (
-            "per_user (the connected account stays its owner's; everyone else "
-            "it is shared with authorizes their own"
-        )
+        line = "per_user (the connected account stays its owner's; everyone else it is shared with authorizes their own"
         if connected_people is not None:
             line += f"; {connected_people} connected their own account"
         return line + ")"
@@ -459,10 +435,7 @@ def _unapplied_share_choice_note(integration: Any, share_choice: bool) -> str:
     from app.services.integration_credentials import is_shared_integration
 
     if getattr(integration, "auth_type", None) != "oauth":
-        return (
-            "\n  • share_connected_account applies to OAuth integrations only: "
-            "nothing changed."
-        )
+        return "\n  • share_connected_account applies to OAuth integrations only: nothing changed."
     if not is_shared_integration(integration):
         return (
             "\n  • The integration is not shared, so its connected account is its "
@@ -520,24 +493,16 @@ def _trigger_refusal_message(refusal, assignment, agent) -> str:
     """Word a shared ``ManualTriggerRefusal`` for the ``trigger_assignment`` tool."""
     active = refusal.active_run
     wait_for = (
-        f" {active.describe()} Wait for that run (its id is what `until` takes) "
-        "instead of triggering it again."
+        f" {active.describe()} Wait for that run (its id is what `until` takes) instead of triggering it again."
         if active is not None
         else " Wait for it to finish before triggering it again."
     )
     return {
-        "assignment_disabled": (
-            f"Assignment **{assignment.name}** is disabled. Enable it first."
-        ),
+        "assignment_disabled": (f"Assignment **{assignment.name}** is disabled. Enable it first."),
         "agent_disabled": f"Agent **{agent.name}** is disabled. Enable it first.",
         "admin_only": f"{refusal.detail}.",
-        "own_run_active": (
-            "You already have a run in progress for assignment "
-            f"**{assignment.name}**.{wait_for}"
-        ),
-        "run_active": (
-            f"Assignment **{assignment.name}** already has an active run.{wait_for}"
-        ),
+        "own_run_active": (f"You already have a run in progress for assignment **{assignment.name}**.{wait_for}"),
+        "run_active": (f"Assignment **{assignment.name}** already has an active run.{wait_for}"),
     }.get(refusal.reason, f"{refusal.detail}.")
 
 
@@ -637,10 +602,7 @@ def _format_imported_tool_listing(
         access = [op["access"] for op in operations]
         reads = access.count("read")
         total += len(operations)
-        lines = [
-            f"**{name}** (`{iid}`) - {len(operations)} tools "
-            f"({reads} read, {len(operations) - reads} write):"
-        ]
+        lines = [f"**{name}** (`{iid}`) - {len(operations)} tools ({reads} read, {len(operations) - reads} write):"]
         for op, value in zip(operations, access, strict=True):
             request = f"{op['method']} {op['path']}".strip()
             line = f"  - {op['name']} [{value}] `{request}`"
@@ -748,19 +710,15 @@ async def _apply_agent_company_managed_toggle(
     The caller MUST enforce the admin gate first. Returns a friendly error
     string (the caller should roll back) or ``None`` on success.
     """
-    from fastapi import HTTPException
-
     from app.models.assignment import Assignment, AssignmentRun
-
     # Lazy import to avoid a module-load cycle (agents.py imports builtin_tools
     # for the chat agent-builder tool). These are the single source of truth
     # for the toggle's side effects — reused, never reimplemented.
-    from app.services.agent_bindings import (
-        revert_company_managed_to_private,
-        strip_personal_bindings,
-        validate_company_managed_bindings,
-    )
+    from app.services.agent_bindings import (revert_company_managed_to_private,
+                                             strip_personal_bindings,
+                                             validate_company_managed_bindings)
     from app.services.workset import retier_agent_worksets
+    from fastapi import HTTPException
 
     agent.is_company_managed = want_company_managed
     # The corpora the agent's chats and assignment runs built follow it, or
@@ -788,9 +746,7 @@ async def _apply_agent_company_managed_toggle(
             .values(is_company_managed=True, user_id=agent.user_id)
         )
         await _db.execute(
-            AssignmentRun.__table__.update()
-            .where(AssignmentRun.agent_id == agent.id)
-            .values(is_company_managed=True)
+            AssignmentRun.__table__.update().where(AssignmentRun.agent_id == agent.id).values(is_company_managed=True)
         )
         # Defence-in-depth: after stripping, every remaining binding should be
         # company-managed already, but re-validate to match the REST contract.
@@ -855,22 +811,16 @@ async def _load_writable_assignment_for_builder(
     # Locked until the caller's commit: a write is validated against this row
     # (a schedule's cron against its stored trigger type), so a concurrent write
     # must not change it in between.
-    assignment_row = await find_user_assignment(
-        _db, uid, assignment_uuid, group_ids, lock=True
-    )
+    assignment_row = await find_user_assignment(_db, uid, assignment_uuid, group_ids, lock=True)
     bypassed = False
     if assignment_row is None and agent_tool_admin_bypass(user):
-        assignment_row = await find_user_assignment(
-            _db, uid, assignment_uuid, group_ids, is_admin=True, lock=True
-        )
+        assignment_row = await find_user_assignment(_db, uid, assignment_uuid, group_ids, is_admin=True, lock=True)
         bypassed = assignment_row is not None
     if assignment_row is None:
         # Same existence-hiding contract as the agent loader.
         return None, None, f"Assignment `{assignment_uuid}` not found."
 
-    agent_result = await _db.execute(
-        sa_select(_Agent).where(_Agent.id == assignment_row.agent_id)
-    )
+    agent_result = await _db.execute(sa_select(_Agent).where(_Agent.id == assignment_row.agent_id))
     agent_row = agent_result.scalar_one_or_none()
     if agent_row is None:
         # The parent-agent row should always exist (FK constraint) —
@@ -902,9 +852,7 @@ async def _load_writable_assignment_for_builder(
 _DELETE_BLOCKING_RUNS_SHOWN = 5
 
 
-async def _active_runs_blocking_delete(
-    _db: AsyncSession, assignment_id: uuid.UUID
-) -> list[uuid.UUID]:
+async def _active_runs_blocking_delete(_db: AsyncSession, assignment_id: uuid.UUID) -> list[uuid.UUID]:
     """The runs of the assignment still in flight, newest first.
 
     ``assignment_runs.assignment_id`` cascades on delete, so deleting an
@@ -929,9 +877,7 @@ async def _active_runs_blocking_delete(
     return list(result.scalars().all())
 
 
-def _delete_blocked_by_runs_message(
-    assignment_id: str, name: str, run_ids: list[uuid.UUID]
-) -> str:
+def _delete_blocked_by_runs_message(assignment_id: str, name: str, run_ids: list[uuid.UUID]) -> str:
     """The refusal of ``delete_assignment`` while runs are in flight."""
     shown = ", ".join(f"`{rid}`" for rid in run_ids[:_DELETE_BLOCKING_RUNS_SHOWN])
     more = " and more" if len(run_ids) > _DELETE_BLOCKING_RUNS_SHOWN else ""
@@ -961,16 +907,14 @@ async def _schedule_assignment_retirement(
     the deletion.
     """
     from app.models.user import User as _User
-    from app.services.assignment_pause import actor_display_name, record_pause_audit
-    from app.services.assignment_retire import RETIRE_AFTER_RUN_REASON, mark_retire_after_run
+    from app.services.assignment_pause import (actor_display_name,
+                                               record_pause_audit)
+    from app.services.assignment_retire import (RETIRE_AFTER_RUN_REASON,
+                                                mark_retire_after_run)
 
-    acting_user = (
-        await _db.execute(sa_select(_User).where(_User.id == uid))
-    ).scalar_one_or_none()
+    acting_user = (await _db.execute(sa_select(_User).where(_User.id == uid))).scalar_one_or_none()
     actor_label = actor_display_name(acting_user) if acting_user else str(uid)
-    details = mark_retire_after_run(
-        assignment, actor_user_id=uid, actor_label=actor_label, run_ids=run_ids
-    )
+    details = mark_retire_after_run(assignment, actor_user_id=uid, actor_label=actor_label, run_ids=run_ids)
     if acting_user is not None:
         await record_pause_audit(
             _db,
@@ -1001,9 +945,7 @@ async def _schedule_assignment_retirement(
     )
 
 
-def _validate_id_arg(
-    value: object, arg_name: str
-) -> tuple[uuid.UUID | None, str | None]:
+def _validate_id_arg(value: object, arg_name: str) -> tuple[uuid.UUID | None, str | None]:
     """Validate a UUID-typed agent-builder tool argument.
 
     The LLM supplies ``agent_id`` / ``assignment_id`` as free-form strings, so
@@ -1039,9 +981,7 @@ def _validate_id_arg(
 _MAX_PAGE_SIZE = 200
 
 
-def _coerce_page_args(
-    limit: object, offset: object, *, default_limit: int
-) -> tuple[int, int, str | None]:
+def _coerce_page_args(limit: object, offset: object, *, default_limit: int) -> tuple[int, int, str | None]:
     """Coerce LLM-supplied ``limit`` / ``offset`` pagination arguments.
 
     Tool arguments arrive as raw JSON, so the model may send an int, an
@@ -1081,16 +1021,10 @@ def _coerce_page_args(
 
     parsed_limit = _to_int(limit, default_limit)
     if parsed_limit is None:
-        return 0, 0, (
-            f"limit must be an integer between 1 and {_MAX_PAGE_SIZE}. "
-            f"Got: {_bounded_display(limit)}"
-        )
+        return 0, 0, (f"limit must be an integer between 1 and {_MAX_PAGE_SIZE}. Got: {_bounded_display(limit)}")
     parsed_offset = _to_int(offset, 0)
     if parsed_offset is None:
-        return 0, 0, (
-            f"offset must be a non-negative integer. Got: "
-            f"{_bounded_display(offset)}"
-        )
+        return 0, 0, (f"offset must be a non-negative integer. Got: {_bounded_display(offset)}")
     return (
         max(1, min(parsed_limit, _MAX_PAGE_SIZE)),
         max(0, parsed_offset),
@@ -1169,11 +1103,9 @@ def _run_status_vocabulary() -> tuple[str, ...]:
     status validation AND its tool-schema description so the two can
     never drift.
     """
-    from app.services.assignment_engine import (
-        ACTIVE_RUN_STATUSES,
-        QUEUED_RUN_STATUS,
-        TERMINAL_RUN_STATUSES,
-    )
+    from app.services.assignment_engine import (ACTIVE_RUN_STATUSES,
+                                                QUEUED_RUN_STATUS,
+                                                TERMINAL_RUN_STATUSES)
 
     return (*ACTIVE_RUN_STATUSES, QUEUED_RUN_STATUS, *TERMINAL_RUN_STATUSES)
 
@@ -1242,8 +1174,7 @@ def _iter_run_search_sections(
             return str(value)
 
     sections: list[tuple[str, str]] = []
-    for label in ("result_summary", "error", "human_input_question",
-                  "human_input_response"):
+    for label in ("result_summary", "error", "human_input_question", "human_input_response"):
         value = getattr(run, label, None)
         if value:
             sections.append((label, str(value)))
@@ -1265,11 +1196,7 @@ def _iter_run_search_sections(
             value = {k: v for k, v in value.items() if k != "_webhook_meta"}
             value = without_hidden_parent(value, not hide_parent)
         elif label == "trigger_context" and isinstance(value, dict):
-            value = {
-                k: v
-                for k, v in value.items()
-                if k not in ("headers", "body")
-            }
+            value = {k: v for k, v in value.items() if k not in ("headers", "body")}
         if value:
             sections.append((label, _dump(value)))
     if not include_messages:
@@ -1315,12 +1242,11 @@ def _searchable_trigger_payload():
     ``\\\\u0000`` — safe to parse — and is not excluded, nor is one holding a
     valid surrogate pair (an emoji).
     """
-    from sqlalchemy import Text, cast
-    from sqlalchemy.dialects.postgresql import JSONB, array
-
     from app.api.v1.helpers import PARENT_RUN_PAYLOAD_KEYS
     from app.core.json_sql import when_json_parseable
     from app.models.assignment import AssignmentRun
+    from sqlalchemy import Text, cast
+    from sqlalchemy.dialects.postgresql import JSONB, array
 
     # The keys naming a delegation's parent are not searched either: a
     # caller who may not open the parent must not probe a run by its id,
@@ -1424,8 +1350,7 @@ def _search_run_content(run, search: str, *, hide_parent: bool = False, include_
     for label, text in _iter_run_search_sections(run, hide_parent=hide_parent, include_messages=include_messages):
         if total >= _RUN_SEARCH_MAX_TOTAL:
             parts.append(
-                f"\n(Stopped after {_RUN_SEARCH_MAX_TOTAL} matches — "
-                "narrow the search term for more precision.)"
+                f"\n(Stopped after {_RUN_SEARCH_MAX_TOTAL} matches — narrow the search term for more precision.)"
             )
             break
         excerpts = _search_section_excerpts(
@@ -1445,9 +1370,7 @@ def _search_run_content(run, search: str, *, hide_parent: bool = False, include_
             "trigger_payload",
             "trigger_context",
         ):
-            section_body = wrap_untrusted(
-                section_body, source=f"{trigger_type} trigger ({label})"
-            )
+            section_body = wrap_untrusted(section_body, source=f"{trigger_type} trigger ({label})")
         parts.append(section_body)
     if not parts:
         log = (
@@ -1473,9 +1396,7 @@ def _search_run_content(run, search: str, *, hide_parent: bool = False, include_
 INHERIT_VALUE = "inherit"
 
 
-def _parse_optional_bool_arg(
-    raw: object, *, allow_inherit: bool = False
-) -> tuple[bool | None, str | None, bool]:
+def _parse_optional_bool_arg(raw: object, *, allow_inherit: bool = False) -> tuple[bool | None, str | None, bool]:
     """Parse a string-typed boolean argument for the ``update_assignment`` tool.
 
     The update tools express "leave unchanged" as a blank string (the same
@@ -1612,10 +1533,7 @@ def work_item_trigger_error(trigger_type: object, trigger_config: object) -> str
         return "Invalid trigger_config: correlation_prefix must be a string."
     priority = trigger_config.get("priority_min")
     if priority not in (None, "") and priority not in WORK_ITEM_PRIORITIES:
-        return (
-            "Invalid trigger_config: priority_min must be one of "
-            f"{', '.join(WORK_ITEM_PRIORITIES)}."
-        )
+        return f"Invalid trigger_config: priority_min must be one of {', '.join(WORK_ITEM_PRIORITIES)}."
     owner = trigger_config.get("owner_agent_id")
     if owner not in (None, "") and safe_uuid(owner) is None:
         return "Invalid trigger_config: owner_agent_id must be an agent id (a UUID)."
@@ -1639,10 +1557,7 @@ def _parse_trigger_config_arg(raw: str) -> tuple[dict | None, str | None]:
     except json.JSONDecodeError:
         return None, f"Invalid trigger_config: must be a valid JSON string {example}"
     if not isinstance(parsed, dict):
-        return None, (
-            f"Invalid trigger_config: must decode to a JSON object {example}, "
-            f"got {type(parsed).__name__}."
-        )
+        return None, (f"Invalid trigger_config: must decode to a JSON object {example}, got {type(parsed).__name__}.")
     # A ``"\ud800"`` escape decodes to a lone surrogate, stored as a row every
     # read fails on.
     surrogate_err = lone_surrogate_error("trigger_config", parsed)
@@ -1753,12 +1668,10 @@ async def _trigger_integration_error(
     """
     from types import SimpleNamespace
 
-    from app.api.v1.binding_access import (
-        TRIGGER_INTEGRATION_REFUSED_DETAIL,
-        trigger_integration_ref,
-        trigger_integration_refused,
-        trigger_integration_unchanged,
-    )
+    from app.api.v1.binding_access import (TRIGGER_INTEGRATION_REFUSED_DETAIL,
+                                           trigger_integration_ref,
+                                           trigger_integration_refused,
+                                           trigger_integration_unchanged)
 
     if trigger_integration_ref(trigger_config) is None:
         return None
@@ -1929,9 +1842,8 @@ def _agent_share_tier(raw: object) -> str | None:
 
 async def _group_member_counts(_db: AsyncSession, group_ids: list[str]) -> dict[str, int]:
     """``{group id: member count}`` for *group_ids*, the count ``GET /groups`` serves everyone."""
-    from sqlalchemy import func
-
     from app.models.group import GroupMember
+    from sqlalchemy import func
 
     valid = [u for g in group_ids if (u := safe_uuid(g))]
     if not valid:
@@ -1952,7 +1864,8 @@ async def _agent_audience_lines(_db: AsyncSession, agent: Any) -> list[str]:
     whoever holds the ids - the agent's readers do), each with its tier and
     its id so a read-modify-write of ``shared_group_ids`` / ``users`` is exact.
     """
-    from app.services.share_principals import entity_grants, load_principals, stored_grants
+    from app.services.share_principals import (entity_grants, load_principals,
+                                               stored_grants)
 
     index = await load_principals(_db, agent)
     groups = stored_grants(*entity_grants(agent, "group"))
@@ -2044,10 +1957,15 @@ def _parse_group_sharing_args(
                     else None
                 )
         if not isinstance(raw, dict):
-            return None, None, (
-                "shared_group_permissions must be a JSON object {group_id: 'use' | 'manage'} "
-                "or 'group_id:use' pairs."
-            ), True
+            return (
+                None,
+                None,
+                (
+                    "shared_group_permissions must be a JSON object {group_id: 'use' | 'manage'} "
+                    "or 'group_id:use' pairs."
+                ),
+                True,
+            )
         perms = {}
         bad: list[str] = []
         for group_id, tier in raw.items():
@@ -2058,10 +1976,15 @@ def _parse_group_sharing_args(
                 continue
             perms[str(parsed)] = stored
         if bad:
-            return None, None, (
-                f"Invalid shared_group_permissions entry(ies): {', '.join(bad)}. Each key "
-                "is a group UUID and each value 'use' (bind and run it) or 'manage' (also edit it)."
-            ), True
+            return (
+                None,
+                None,
+                (
+                    f"Invalid shared_group_permissions entry(ies): {', '.join(bad)}. Each key "
+                    "is a group UUID and each value 'use' (bind and run it) or 'manage' (also edit it)."
+                ),
+                True,
+            )
     return ids, perms, None, True
 
 
@@ -2077,9 +2000,8 @@ async def _apply_group_sharing(
     added group must exist, a stored one whose group was deleted is dropped,
     and the groups are locked against a concurrent deletion.
     """
-    from fastapi import HTTPException
-
     from app.api.v1.helpers import normalize_group_grants
+    from fastapi import HTTPException
 
     final_ids = ids if ids is not None else [str(g) for g in entity.shared_group_ids or []]
     current = dict(entity.shared_group_permissions or {})
@@ -2092,10 +2014,8 @@ async def _apply_group_sharing(
             )
         current = perms
     try:
-        entity.shared_group_ids, entity.shared_group_permissions = (
-            await normalize_group_grants(
-                _db, final_ids, current, existing_ids=entity.shared_group_ids
-            )
+        entity.shared_group_ids, entity.shared_group_permissions = await normalize_group_grants(
+            _db, final_ids, current, existing_ids=entity.shared_group_ids
         )
     except HTTPException as exc:
         return f"{exc.detail}"
@@ -2121,9 +2041,7 @@ _CATALOG_ACCESS_PROPERTIES: dict[str, Any] = {
     "binding_mode": {"type": "string", "enum": ["replace", "add", "remove"]},
 }
 
-_CATALOG_ACCESS_DESCRIPTION = (
-    " Owner change: administrator only; sharing as update_agent."
-)
+_CATALOG_ACCESS_DESCRIPTION = " Owner change: administrator only; sharing as update_agent."
 
 
 async def _catalog_access_lines(_db: AsyncSession, entity: Any) -> list[str]:
@@ -2138,14 +2056,10 @@ async def _catalog_access_lines(_db: AsyncSession, entity: Any) -> list[str]:
     owner = "None (company-managed)" if getattr(entity, "is_company_managed", False) else "None"
     owner_id = getattr(entity, "user_id", None)
     if owner_id is not None:
-        rows = await _db.execute(
-            sa_select(User.email, User.full_name).where(User.id == owner_id)
-        )
+        rows = await _db.execute(sa_select(User.email, User.full_name).where(User.id == owner_id))
         found = rows.all()
         owner = (
-            f"{person_label(found[0][1], found[0][0])} (`{owner_id}`)"
-            if found
-            else f"a deleted account (`{owner_id}`)"
+            f"{person_label(found[0][1], found[0][0])} (`{owner_id}`)" if found else f"a deleted account (`{owner_id}`)"
         )
     return [f"  • Owner: {owner}", *await _agent_audience_lines(_db, entity)]
 
@@ -2172,18 +2086,14 @@ async def _apply_catalog_access(
     applies the people and the groups as on ``update_agent``: 'replace' (the
     default), 'add' or 'remove'. A refusal changes nothing: the caller rolls back.
     """
+    from app.api.v1.helpers import (apply_owner_transfer,
+                                    apply_user_share_fields)
+    from app.services.share_principals import (MAX_PRINCIPALS_PER_CALL,
+                                               PrincipalIndex, SharingChange,
+                                               plan_grants, principal_entries,
+                                               resolve_principals,
+                                               stored_grants)
     from fastapi import HTTPException
-
-    from app.api.v1.helpers import apply_owner_transfer, apply_user_share_fields
-    from app.services.share_principals import (
-        MAX_PRINCIPALS_PER_CALL,
-        PrincipalIndex,
-        SharingChange,
-        plan_grants,
-        principal_entries,
-        resolve_principals,
-        stored_grants,
-    )
 
     updated: list[str] = []
     lines: list[str] = []
@@ -2200,9 +2110,7 @@ async def _apply_catalog_access(
     op = (binding_mode or "").strip().lower() if isinstance(binding_mode, str) else ""
     op = op or "replace"
     if op not in ("replace", "add", "remove"):
-        return updated, lines, (
-            f"Invalid binding_mode '{binding_mode}': use 'replace' (default), 'add' or 'remove'."
-        )
+        return updated, lines, (f"Invalid binding_mode '{binding_mode}': use 'replace' (default), 'add' or 'remove'.")
 
     # 1. The owner, first: the people named next are judged against the new one.
     if owner_given:
@@ -2211,9 +2119,10 @@ async def _apply_catalog_access(
         # The admin gate comes before the lookup, as in ``apply_owner_transfer``:
         # a non-admin never learns whether an address has an account.
         if not getattr(caller, "is_admin", False):
-            return updated, lines, (
-                f"Only an administrator can change the owner of {noun} **{entity.name}**. "
-                "Nothing was changed."
+            return (
+                updated,
+                lines,
+                (f"Only an administrator can change the owner of {noun} **{entity.name}**. Nothing was changed."),
             )
         resolved = await resolve_principals(_db, [owner.strip()])
         refusal = resolved.refusal(granting=True)
@@ -2241,42 +2150,62 @@ async def _apply_catalog_access(
     # 2. The people.
     if users_given or tier_given:
         if not users_given:
-            return updated, lines, (
-                "users_permission names the access given to the people in `users`; "
-                "pass `users` too (emails or user ids)."
+            return (
+                updated,
+                lines,
+                (
+                    "users_permission names the access given to the people in `users`; "
+                    "pass `users` too (emails or user ids)."
+                ),
             )
-        tier = (
-            _CATALOG_SHARE_TIERS.get(str(users_permission).strip().lower())
-            if tier_given
-            else "read_only"
-        )
+        tier = _CATALOG_SHARE_TIERS.get(str(users_permission).strip().lower()) if tier_given else "read_only"
         if tier is None:
-            return updated, lines, (
-                f"Invalid users_permission: use 'use' (attach and read the {noun}, the "
-                "default) or 'manage' (also edit it)."
+            return (
+                updated,
+                lines,
+                (
+                    f"Invalid users_permission: use 'use' (attach and read the {noun}, the "
+                    "default) or 'manage' (also edit it)."
+                ),
             )
         clear = isinstance(users, str) and users.strip().lower() in ("none", "clear")
         if clear and op != "replace":
-            return updated, lines, (
-                "'none'/'clear' removes every per-user share and is only valid with "
-                "binding_mode='replace' (the default)."
+            return (
+                updated,
+                lines,
+                (
+                    "'none'/'clear' removes every per-user share and is only valid with "
+                    "binding_mode='replace' (the default)."
+                ),
             )
         entries = [] if clear else principal_entries(users)
         if not entries and not clear:
-            return updated, lines, (
-                "No valid users found in the input — provide one or more email addresses "
-                "or user ids (a list, or comma-separated), or 'none'/'clear'."
+            return (
+                updated,
+                lines,
+                (
+                    "No valid users found in the input — provide one or more email addresses "
+                    "or user ids (a list, or comma-separated), or 'none'/'clear'."
+                ),
             )
         if len(entries) > MAX_PRINCIPALS_PER_CALL:
-            return updated, lines, (
-                f"One call names at most {MAX_PRINCIPALS_PER_CALL} people - share with "
-                "a group instead, or split the list."
+            return (
+                updated,
+                lines,
+                (
+                    f"One call names at most {MAX_PRINCIPALS_PER_CALL} people - share with "
+                    "a group instead, or split the list."
+                ),
             )
         if getattr(entity, "is_company_managed", False) and not getattr(entity, "access_restricted", False):
-            return updated, lines, (
-                f"{noun.capitalize()} **{entity.name}** is company-managed: everyone on the "
-                "platform can already use it, so it is not shared with individual people. "
-                "Nothing was changed."
+            return (
+                updated,
+                lines,
+                (
+                    f"{noun.capitalize()} **{entity.name}** is company-managed: everyone on the "
+                    "platform can already use it, so it is not shared with individual people. "
+                    "Nothing was changed."
+                ),
             )
         resolved = await resolve_principals(_db, entries)
         refusal = resolved.refusal(granting=op != "remove")
@@ -2326,9 +2255,10 @@ async def _apply_catalog_access(
         current_ids = [str(g) for g in entity.shared_group_ids or []]
         current_perms = dict(entity.shared_group_permissions or {})
         if group_ids == [] and shared_group_ids is not None and op != "replace":
-            return updated, lines, (
-                "'none'/'clear' unshares every group and is only valid with "
-                "binding_mode='replace' (the default)."
+            return (
+                updated,
+                lines,
+                ("'none'/'clear' unshares every group and is only valid with binding_mode='replace' (the default)."),
             )
         final_ids, final_perms = group_ids, group_perms
         if op == "add":
@@ -2401,12 +2331,9 @@ async def _apply_integration_lending(db: AsyncSession, agent: Any, actor_id: Any
     """
     from datetime import UTC, datetime
 
-    from fastapi import HTTPException
-
     from app.services.integration_credentials import (
-        checked_integration_withholding,
-        lendable_integration_ids,
-    )
+        checked_integration_withholding, lendable_integration_ids)
+    from fastapi import HTTPException
 
     if not _arg_provided(raw):
         return None
@@ -2451,9 +2378,7 @@ def _parse_lending_bool(raw: object) -> bool | None:
     return None
 
 
-def _parse_optional_json_arg(
-    raw: object, label: str
-) -> tuple[dict | None, str | None, bool]:
+def _parse_optional_json_arg(raw: object, label: str) -> tuple[dict | None, str | None, bool]:
     """Parse a JSON-object argument that also accepts a clear sentinel.
 
     Returns ``(value, error, provided)``. Blank / ``None`` = leave unchanged.
@@ -2653,11 +2578,8 @@ async def _load_manageable_entity_for_builder(
     (``is_company_managed`` + ``user_id`` + ``shared_group_ids``): Prompt,
     AgentSkill, MCPServer, CustomTool, KnowledgeBase, Variable, Integration.
     """
-    from app.api.v1.helpers import (
-        can_manage_entity,
-        get_user_group_ids,
-        user_visible_filter,
-    )
+    from app.api.v1.helpers import (can_manage_entity, get_user_group_ids,
+                                    user_visible_filter)
 
     user = await _load_caller_user_for_builder(_db, uid)
     if user is None:
@@ -2673,18 +2595,12 @@ async def _load_manageable_entity_for_builder(
     result = await _db.execute(query)
     entity = result.scalar_one_or_none()
     if entity is None:
-        return None, (
-            f"{entity_label} `{entity_uuid}` not found or you don't have access."
-        )
+        return None, (f"{entity_label} `{entity_uuid}` not found or you don't have access.")
 
     if not await can_manage_entity(_db, user, entity, group_ids):
         if getattr(entity, "is_company_managed", False):
-            return None, (
-                f"Only admins can {action} company-managed {entity_label}s."
-            )
-        return None, (
-            f"You don't have permission to {action} this {entity_label}."
-        )
+            return None, (f"Only admins can {action} company-managed {entity_label}s.")
+        return None, (f"You don't have permission to {action} this {entity_label}.")
     return entity, None
 
 
@@ -2887,12 +2803,9 @@ def build_agent_builder_tool(
         a prefix starting none is answered "not found" like a full id of an
         object the caller cannot see (deleted, or never there), never as a
         malformed argument."""
-        from app.api.v1.helpers import (
-            assignment_visible_filter,
-            caller_visible_filter,
-            get_user_group_ids,
-            run_visible_filter,
-        )
+        from app.api.v1.helpers import (assignment_visible_filter,
+                                        caller_visible_filter,
+                                        get_user_group_ids, run_visible_filter)
         from app.core.database import async_session as _builder_session
         from app.models.agent import Agent
         from app.models.agent_skill import AgentSkill
@@ -2943,16 +2856,13 @@ def build_agent_builder_tool(
     # ── list_agent_templates ──────────────────────────────────────────
 
     async def _list_agent_templates() -> str:
-        from sqlalchemy import select
-
         from app.core.database import async_session as _builder_session
         from app.models.agent_template import AgentTemplate
+        from sqlalchemy import select
 
         async with _builder_session() as _db:
             result = await _db.execute(
-                select(AgentTemplate)
-                .where(AgentTemplate.enabled.is_(True))
-                .order_by(AgentTemplate.name)
+                select(AgentTemplate).where(AgentTemplate.enabled.is_(True)).order_by(AgentTemplate.name)
             )
             templates = result.scalars().all()
             if not templates:
@@ -2961,14 +2871,10 @@ def build_agent_builder_tool(
             parts: list[str] = ["Available agent templates:\n"]
             for t in templates:
                 required = (
-                    f"  Required integrations: {', '.join(t.required_integrations)}"
-                    if t.required_integrations
-                    else ""
+                    f"  Required integrations: {', '.join(t.required_integrations)}" if t.required_integrations else ""
                 )
                 assignments = (
-                    f"  Default assignments: {len(t.default_assignments or [])}"
-                    if t.default_assignments
-                    else ""
+                    f"  Default assignments: {len(t.default_assignments or [])}" if t.default_assignments else ""
                 )
                 parts.append(
                     f"• **{t.name}** (slug: `{t.slug}`, category: {t.category})\n"
@@ -2980,14 +2886,14 @@ def build_agent_builder_tool(
     # ── list_available_resources ──────────────────────────────────────
 
     async def _list_available_resources(resource_type: str = "all") -> str:
-        from sqlalchemy import select
-
-        from app.api.v1.helpers import caller_visible_filter, get_user_group_ids
+        from app.api.v1.helpers import (caller_visible_filter,
+                                        get_user_group_ids)
         from app.core.database import async_session as _builder_session
         from app.models.custom_tool import CustomTool
         from app.models.integration import Integration
         from app.models.knowledge_base import KnowledgeBase
         from app.models.mcp_server import MCPServer
+        from sqlalchemy import select
 
         try:
             uid = uuid.UUID(user_id)
@@ -3015,14 +2921,13 @@ def build_agent_builder_tool(
                     parts.append("**Connected Integrations:**")
                     for i in integrations:
                         cm = " [company-managed]" if i.is_company_managed else ""
-                        parts.append(
-                            f"  • {i.name} (id: `{i.id}`, provider: {i.provider}){cm}"
-                        )
+                        parts.append(f"  • {i.name} (id: `{i.id}`, provider: {i.provider}){cm}")
                 else:
                     parts.append("**Connected Integrations:** None")
                 # The ones in trouble, with why and since when (#1665): a binding
                 # or a gate check on them fails until they are reconnected.
-                from app.services.integration_status import UNUSABLE_STATUSES, describe_unusable
+                from app.services.integration_status import (UNUSABLE_STATUSES,
+                                                             describe_unusable)
 
                 broken = (
                     (
@@ -3077,9 +2982,7 @@ def build_agent_builder_tool(
                     parts.append("\n**MCP Servers:**")
                     for srv in mcps:
                         cm = " [company-managed]" if srv.is_company_managed else ""
-                        parts.append(
-                            f"  • {srv.name} (id: `{srv.id}`, transport: {srv.transport}){cm}"
-                        )
+                        parts.append(f"  • {srv.name} (id: `{srv.id}`, transport: {srv.transport}){cm}")
                 else:
                     parts.append("\n**MCP Servers:** None")
 
@@ -3278,8 +3181,7 @@ def build_agent_builder_tool(
         slug_now, binding_lines = await _describe_agent_bindings(agent_id)
         if slug_now:
             result_parts = [
-                f"  • Slug: `{slug_now}`" if part.startswith("  • Slug:") else part
-                for part in result_parts
+                f"  • Slug: `{slug_now}`" if part.startswith("  • Slug:") else part for part in result_parts
             ]
         result_parts.extend(binding_lines)
         result_parts.extend(await _suggested_skill_lines(agent_id))
@@ -3293,16 +3195,13 @@ def build_agent_builder_tool(
         for the built-in groups the agent carries, resolved to the skills the
         caller may attach; nothing when the agent already has a skill.
         """
-        from sqlalchemy import select
-
         from app.api.v1.helpers import get_user_group_ids
         from app.core.database import async_session as _builder_session
         from app.models.agent import Agent
         from app.models.agent_skill import AgentSkill
         from app.services.agent_template_skills import (
-            suggested_skill_slugs,
-            visible_skill_ids_by_slug,
-        )
+            suggested_skill_slugs, visible_skill_ids_by_slug)
+        from sqlalchemy import select
 
         uid = safe_uuid(user_id)
         if uid is None:
@@ -3348,20 +3247,19 @@ def build_agent_builder_tool(
         Counted per binding, not per provider, so two accounts of one provider
         read as two, and named so the caller can check every one it passed.
         """
-        from sqlalchemy import select
-
-        from app.api.v1.helpers import caller_visible_filter, get_user_group_ids
+        from app.api.v1.helpers import (caller_visible_filter,
+                                        get_user_group_ids)
         from app.core.database import async_session as _builder_session
         from app.models.agent import Agent
         from app.models.integration import Integration
-        from app.services.integration_read_only import read_only_integration_ids
+        from app.services.integration_read_only import \
+            read_only_integration_ids
+        from sqlalchemy import select
 
         uid = safe_uuid(user_id)
         try:
             async with _builder_session() as _db:
-                agent = (
-                    await _db.execute(select(Agent).where(Agent.id == uuid.UUID(agent_id)))
-                ).scalar_one_or_none()
+                agent = (await _db.execute(select(Agent).where(Agent.id == uuid.UUID(agent_id)))).scalar_one_or_none()
                 if agent is None:
                     return None, []
                 slug_now = agent.slug
@@ -3385,9 +3283,7 @@ def build_agent_builder_tool(
             # Describing is a courtesy: the agent exists whatever this read does.
             logger.warning("Could not describe the bindings of agent %s", agent_id, exc_info=True)
             return None, []
-        lines = [
-            f"  • Integrations: {len(pairs)} binding{'' if len(pairs) == 1 else 's'}"
-        ]
+        lines = [f"  • Integrations: {len(pairs)} binding{'' if len(pairs) == 1 else 's'}"]
         for provider, iid in pairs:
             label = f"    - {provider}:{iid}"
             if iid in names:
@@ -3422,16 +3318,11 @@ def build_agent_builder_tool(
         from app.core.utils import slugify
         from app.models.agent import Agent
         from app.models.agent_template import (
-            AgentTemplate,
-            default_assignment_manual_parameters,
-            default_assignment_text,
-            default_assignment_trigger_config,
-        )
+            AgentTemplate, default_assignment_manual_parameters,
+            default_assignment_text, default_assignment_trigger_config)
         from app.models.assignment import Assignment
         from app.models.general_assistant_config import (
-            MAX_ITERATIONS_CEILING,
-            clamp_max_iterations,
-        )
+            MAX_ITERATIONS_CEILING, clamp_max_iterations)
 
         try:
             try:
@@ -3447,18 +3338,10 @@ def build_agent_builder_tool(
             # is validated + clamped to the shared ceiling (mirrors the REST
             # create endpoint). A bool is never a valid limit.
             if max_iterations is not None:
-                if not isinstance(max_iterations, int) or isinstance(
-                    max_iterations, bool
-                ):
-                    return (
-                        "max_iterations must be an integer (or omitted to use "
-                        "the platform default)."
-                    )
+                if not isinstance(max_iterations, int) or isinstance(max_iterations, bool):
+                    return "max_iterations must be an integer (or omitted to use the platform default)."
                 if max_iterations < 1 or max_iterations > MAX_ITERATIONS_CEILING:
-                    return (
-                        f"max_iterations must be between 1 and "
-                        f"{MAX_ITERATIONS_CEILING}."
-                    )
+                    return f"max_iterations must be between 1 and {MAX_ITERATIONS_CEILING}."
 
             async with _builder_session() as _db:
                 # Creating a company-managed (platform-wide) agent is admin-only,
@@ -3475,9 +3358,7 @@ def build_agent_builder_tool(
                 # ``update_agent`` — otherwise a bogus id would persist a dead
                 # binding and later raise ``ValueError`` in the downstream
                 # ``uuid.UUID(id)`` conversions during integration/tool loading.
-                def _csv_uuid_list(
-                    raw: str, label: str
-                ) -> tuple[list[str] | None, str | None]:
+                def _csv_uuid_list(raw: str, label: str) -> tuple[list[str] | None, str | None]:
                     ids: list[str] = []
                     invalid: list[str] = []
                     for token in raw.split(","):
@@ -3490,8 +3371,7 @@ def build_agent_builder_tool(
                             invalid.append(token)
                     if invalid:
                         return None, (
-                            f"Invalid {label}: {', '.join(invalid)} — each id must "
-                            "be a valid UUID (comma-separated)."
+                            f"Invalid {label}: {', '.join(invalid)} — each id must be a valid UUID (comma-separated)."
                         )
                     return ids, None
 
@@ -3501,9 +3381,7 @@ def build_agent_builder_tool(
                 # Per-KB write access (mirrors update_agent + the REST create
                 # endpoint). Read is the default; only "write" grants are kept,
                 # and grants for unbound KBs are pruned after construction.
-                kb_perms, _perm_err, _ = _parse_kb_permissions_arg(
-                    knowledge_base_permissions
-                )
+                kb_perms, _perm_err, _ = _parse_kb_permissions_arg(knowledge_base_permissions)
                 if _perm_err:
                     return _perm_err
                 mcp_ids, _err = _csv_uuid_list(mcp_server_ids, "mcp_server_ids")
@@ -3512,9 +3390,7 @@ def build_agent_builder_tool(
                 ct_ids, _err = _csv_uuid_list(custom_tool_ids, "custom_tool_ids")
                 if _err:
                     return _err
-                tag_list = (
-                    [x.strip() for x in tags.split(",") if x.strip()] if tags else []
-                )
+                tag_list = [x.strip() for x in tags.split(",") if x.strip()] if tags else []
 
                 # Parse + validate integration bindings
                 # (format: "provider:id,provider:id"). Mirrors ``update_agent``:
@@ -3555,9 +3431,9 @@ def build_agent_builder_tool(
                 # persisting so a mixed binding fails fast with a clear,
                 # actionable error instead of the generic create failure below.
                 if is_company_managed:
+                    from app.services.agent_bindings import \
+                        validate_company_managed_bindings
                     from fastapi import HTTPException
-
-                    from app.services.agent_bindings import validate_company_managed_bindings
 
                     try:
                         await validate_company_managed_bindings(
@@ -3583,10 +3459,10 @@ def build_agent_builder_tool(
                 # closes the create-path half of the same gap update_agent
                 # already guards.
                 elif kb_ids or mcp_ids or ct_ids or bindings:
-                    from fastapi import HTTPException
-
                     from app.api.v1.helpers import get_user_group_ids
-                    from app.services.agent_bindings import validate_personal_agent_bindings
+                    from app.services.agent_bindings import \
+                        validate_personal_agent_bindings
+                    from fastapi import HTTPException
 
                     _pb_caller = await _load_caller_user_for_builder(_db, uid)
                     _pb_group_ids = await get_user_group_ids(_db, uid)
@@ -3616,9 +3492,7 @@ def build_agent_builder_tool(
 
                 counter = 0
                 while True:
-                    exists = await _db.execute(
-                        sa_select(Agent.id).where(Agent.slug == slug).limit(1)
-                    )
+                    exists = await _db.execute(sa_select(Agent.id).where(Agent.slug == slug).limit(1))
                     if not exists.scalar_one_or_none():
                         break
                     counter += 1
@@ -3645,9 +3519,8 @@ def build_agent_builder_tool(
                 template_skill_ids: list[str] = []
                 if template is not None and template.default_skills:
                     from app.api.v1.helpers import get_user_group_ids
-                    from app.services.agent_template_skills import (
-                        template_default_skill_ids,
-                    )
+                    from app.services.agent_template_skills import \
+                        template_default_skill_ids
 
                     _ts_caller = await _load_caller_user_for_builder(_db, uid)
                     template_skill_ids = await template_default_skill_ids(
@@ -3677,11 +3550,7 @@ def build_agent_builder_tool(
                     skill_ids=template_skill_ids,
                     integration_bindings=bindings or {},
                     is_company_managed=is_company_managed,
-                    max_iterations=(
-                        clamp_max_iterations(max_iterations)
-                        if max_iterations is not None
-                        else None
-                    ),
+                    max_iterations=(clamp_max_iterations(max_iterations) if max_iterations is not None else None),
                     # Web chat only, as the REST create: external channels
                     # are opted into (channel_config / available_channel_types).
                     available_channel_types=["web"],
@@ -3692,7 +3561,8 @@ def build_agent_builder_tool(
                 _db.add(agent)
                 await _db.flush()
                 # The history every other way of creating an agent seeds.
-                from app.services.agent_config_versioning import seed_initial_agent_versions
+                from app.services.agent_config_versioning import \
+                    seed_initial_agent_versions
 
                 await seed_initial_agent_versions(_db, agent=agent, author_id=uid)
 
@@ -3702,14 +3572,13 @@ def build_agent_builder_tool(
                 if create_default_assignments and template and template.default_assignments:
                     from types import SimpleNamespace
 
-                    from app.api.v1.binding_access import trigger_config_for_copy
+                    from app.api.v1.binding_access import \
+                        trigger_config_for_copy
                     from app.core.utils import ensure_webhook_secret
 
                     _tmpl_caller = await _load_caller_user_for_builder(_db, uid)
                     for wf_def in template.default_assignments:
-                        wf_trigger_type = default_assignment_text(
-                            template_slug, wf_def, "trigger_type", "manual"
-                        )
+                        wf_trigger_type = default_assignment_text(template_slug, wf_def, "trigger_type", "manual")
                         wf_trigger_config, lost = await trigger_config_for_copy(
                             _db,
                             user=_tmpl_caller or SimpleNamespace(id=uid, is_admin=False),
@@ -3725,9 +3594,7 @@ def build_agent_builder_tool(
                             # so a company-managed agent's automations are shared
                             # too (parity with the REST create + the toggle).
                             is_company_managed=is_company_managed,
-                            name=default_assignment_text(
-                                template_slug, wf_def, "name", "Assignment"
-                            ),
+                            name=default_assignment_text(template_slug, wf_def, "name", "Assignment"),
                             description=wf_def.get("description"),
                             trigger_type=wf_trigger_type,
                             # Webhook assignments are born with a fresh
@@ -3740,9 +3607,7 @@ def build_agent_builder_tool(
                             prompt=wf_def.get("prompt", ""),
                             ai_label=wf_def.get("ai_label", True),
                             human_in_the_loop=wf_def.get("human_in_the_loop", True),
-                            delay=default_assignment_text(
-                                template_slug, wf_def, "delay", None
-                            ),
+                            delay=default_assignment_text(template_slug, wf_def, "delay", None),
                             # null = inherit (agent override -> platform
                             # default). Clamp a real value to the shared
                             # ceiling, mirroring the REST create path
@@ -3754,23 +3619,17 @@ def build_agent_builder_tool(
                             # crashing agent creation.
                             max_iterations=(
                                 clamp_max_iterations(_wf_mi)
-                                if isinstance(
-                                    _wf_mi := wf_def.get("max_iterations"), int
-                                )
+                                if isinstance(_wf_mi := wf_def.get("max_iterations"), int)
                                 and not isinstance(_wf_mi, bool)
                                 else None
                             ),
                             timeout_seconds=(
                                 _wf_ts
-                                if isinstance(
-                                    _wf_ts := wf_def.get("timeout_seconds"), int
-                                )
+                                if isinstance(_wf_ts := wf_def.get("timeout_seconds"), int)
                                 and not isinstance(_wf_ts, bool)
                                 else 300
                             ),
-                            manual_trigger_parameters=default_assignment_manual_parameters(
-                                wf_def
-                            ),
+                            manual_trigger_parameters=default_assignment_manual_parameters(wf_def),
                             enabled=wf_def.get("enabled", True),
                         )
                         _db.add(wf)
@@ -3786,9 +3645,7 @@ def build_agent_builder_tool(
                 if template:
                     result_parts.append(f"  • Template: {template.name}")
                 if assignment_count:
-                    result_parts.append(
-                        f"  • Default assignments created: {assignment_count}"
-                    )
+                    result_parts.append(f"  • Default assignments created: {assignment_count}")
                 if lost_trigger_integrations:
                     one = lost_trigger_integrations == 1
                     result_parts.append(
@@ -3835,42 +3692,34 @@ def build_agent_builder_tool(
         persistent memory travels with *copy_memory*, under the memory API's
         read rule. The result is a diff against the source.
         """
-        from fastapi import HTTPException
-        from sqlalchemy import select
-
-        from app.api.v1.binding_access import ids_matching, integration_binding_ids
-        from app.api.v1.helpers import (
-            generate_unique_agent_slug,
-            get_user_group_ids,
-            lower_budget_to_ceiling,
-            user_visible_filter,
-        )
+        from app.api.v1.binding_access import (ids_matching,
+                                               integration_binding_ids)
+        from app.api.v1.helpers import (generate_unique_agent_slug,
+                                        get_user_group_ids,
+                                        lower_budget_to_ceiling,
+                                        user_visible_filter)
         from app.core.database import async_session as _builder_session
         from app.models.agent import Agent
-        from app.models.agent_copy import build_agent_copy_kwargs, split_reserved_agent_tags
+        from app.models.agent_copy import (build_agent_copy_kwargs,
+                                           split_reserved_agent_tags)
         from app.models.general_assistant_config import clamp_max_iterations
         from app.models.integration import Integration
         from app.models.knowledge_base import KnowledgeBase
         from app.services.agent_bindings import (
-            BINDING_MODELS,
-            copy_warnings,
-            retain_agent_bindings,
-            retain_copier_channels,
-            retain_copier_pipeline_refs,
-            validate_personal_agent_bindings,
-        )
-        from app.services.agent_config_versioning import seed_initial_agent_versions
+            BINDING_MODELS, copy_warnings, retain_agent_bindings,
+            retain_copier_channels, retain_copier_pipeline_refs,
+            validate_personal_agent_bindings)
+        from app.services.agent_config_versioning import \
+            seed_initial_agent_versions
         from app.services.audit import log_audit
         from app.services.llm_provider_deletion import (
-            ProviderLockBusyError,
-            lock_provider_configs,
-            provider_reference_problem,
-        )
-        from app.services.persistent_memory import (
-            MEMORY_COPY_REFUSED,
-            copy_agent_memories,
-            memory_content_restricted,
-        )
+            ProviderLockBusyError, lock_provider_configs,
+            provider_reference_problem)
+        from app.services.persistent_memory import (MEMORY_COPY_REFUSED,
+                                                    copy_agent_memories,
+                                                    memory_content_restricted)
+        from fastapi import HTTPException
+        from sqlalchemy import select
 
         uid = safe_uuid(user_id)
         if uid is None:
@@ -3912,10 +3761,7 @@ def build_agent_builder_tool(
         add_kbs, bad_add_kbs = _parse_uuid_csv(add_knowledge_base_ids)
         remove_kbs, bad_remove_kbs = _parse_uuid_csv(remove_knowledge_base_ids)
         if bad_add_kbs or bad_remove_kbs:
-            return (
-                f"Invalid knowledge base id(s): {', '.join(bad_add_kbs + bad_remove_kbs)} "
-                "- each must be a UUID."
-            )
+            return f"Invalid knowledge base id(s): {', '.join(bad_add_kbs + bad_remove_kbs)} - each must be a UUID."
         add_tools = _csv_str_list(add_builtin_tool_ids)
         remove_tools = _csv_str_list(remove_builtin_tool_ids)
         unknown_tools = [t for t in add_tools if t not in _VALID_BUILTIN_TOOL_IDS]
@@ -3936,7 +3782,8 @@ def build_agent_builder_tool(
             if caller is None:
                 return "User not found."
             # An administrator-only group (#11594) is added by an administrator alone.
-            from app.services.builtin_tools.organization_write import refused_admin_bound_ids
+            from app.services.builtin_tools.organization_write import \
+                refused_admin_bound_ids
 
             _copy_refused = refused_admin_bound_ids(add_tools, caller_is_admin=bool(caller.is_admin))
             if _copy_refused:
@@ -3980,15 +3827,11 @@ def build_agent_builder_tool(
                     slug=await generate_unique_agent_slug(_db, name),
                     llm_provider_id=copied_provider_id,
                     max_iterations=(
-                        clamp_max_iterations(source.max_iterations)
-                        if source.max_iterations is not None
-                        else None
+                        clamp_max_iterations(source.max_iterations) if source.max_iterations is not None else None
                     ),
                     budget_config=lower_budget_to_ceiling(source.budget_config, user=caller),
                     available_channel_types=(
-                        list(source.available_channel_types)
-                        if source.available_channel_types
-                        else ["web"]
+                        list(source.available_channel_types) if source.available_channel_types else ["web"]
                     ),
                     web_enabled=False,
                 )
@@ -4006,7 +3849,8 @@ def build_agent_builder_tool(
                         _db, model, ids, user_visible_filter(model, uid, group_ids, is_admin=False)
                     )
                 # A supervision target is kept only when the caller may read its traces.
-                from app.services.builtin_tools.traces import agents_whose_traces_user_may_read
+                from app.services.builtin_tools.traces import \
+                    agents_whose_traces_user_may_read
 
                 keep["trace_supervision_target_agent_ids"] = await agents_whose_traces_user_may_read(
                     _db, caller, clone.trace_supervision_target_agent_ids or [], group_ids
@@ -4042,7 +3886,8 @@ def build_agent_builder_tool(
             tools.extend(t for t in add_tools if t not in tools)
             if not caller.is_admin:
                 # A non-administrator's copy never carries an administrator-only group (#11594).
-                from app.services.builtin_tools.organization_write import ADMIN_BOUND_BUILTIN_TOOL_IDS
+                from app.services.builtin_tools.organization_write import \
+                    ADMIN_BOUND_BUILTIN_TOOL_IDS
 
                 tools = [t for t in tools if t not in ADMIN_BOUND_BUILTIN_TOOL_IDS]
             clone.builtin_tool_ids = tools
@@ -4111,42 +3956,48 @@ def build_agent_builder_tool(
 
             removed_pairs = sorted(copied_pairs - _binding_pairs(clone.integration_bindings))
             removed_kbs = [k for k in copied_kbs if k not in kbs]
-            named_ids = [
-                u for _, i in added_pairs + removed_pairs if (u := safe_uuid(i))
-            ]
-            integration_names = {
-                str(row[0]): row[1]
-                for row in (
-                    await _db.execute(
-                        select(Integration.id, Integration.name).where(
-                            Integration.id.in_(named_ids),
-                            user_visible_filter(Integration, uid, group_ids, is_admin=admin_bypass),
+            named_ids = [u for _, i in added_pairs + removed_pairs if (u := safe_uuid(i))]
+            integration_names = (
+                {
+                    str(row[0]): row[1]
+                    for row in (
+                        await _db.execute(
+                            select(Integration.id, Integration.name).where(
+                                Integration.id.in_(named_ids),
+                                user_visible_filter(Integration, uid, group_ids, is_admin=admin_bypass),
+                            )
                         )
-                    )
-                ).all()
-            } if named_ids else {}
+                    ).all()
+                }
+                if named_ids
+                else {}
+            )
             kb_lookup = [u for k in added_kbs + removed_kbs if (u := safe_uuid(k))]
-            kb_names = {
-                str(row[0]): row[1]
-                for row in (
-                    await _db.execute(
-                        select(KnowledgeBase.id, KnowledgeBase.name).where(
-                            KnowledgeBase.id.in_(kb_lookup),
-                            user_visible_filter(KnowledgeBase, uid, group_ids, is_admin=admin_bypass),
+            kb_names = (
+                {
+                    str(row[0]): row[1]
+                    for row in (
+                        await _db.execute(
+                            select(KnowledgeBase.id, KnowledgeBase.name).where(
+                                KnowledgeBase.id.in_(kb_lookup),
+                                user_visible_filter(KnowledgeBase, uid, group_ids, is_admin=admin_bypass),
+                            )
                         )
-                    )
-                ).all()
-            } if kb_lookup else {}
+                    ).all()
+                }
+                if kb_lookup
+                else {}
+            )
             clone_id, clone_slug = str(clone.id), clone.slug
             source_name = source.name
             source_persona = source.persona or ""
             clone_persona = clone.persona or ""
             provider_pin_dropped = source.llm_provider_id is not None and copied_provider_id is None
-            not_requested_removals = [
-                f"{p}:{i}" for p, ids in remove_pairs.items() for i in ids if (p, i) not in copied_pairs
-            ] + [k for k in remove_kbs if k not in copied_kbs] + [
-                t for t in remove_tools if t not in copied_tools
-            ]
+            not_requested_removals = (
+                [f"{p}:{i}" for p, ids in remove_pairs.items() for i in ids if (p, i) not in copied_pairs]
+                + [k for k in remove_kbs if k not in copied_kbs]
+                + [t for t in remove_tools if t not in copied_tools]
+            )
             try:
                 await _db.commit()
             except Exception:
@@ -4160,9 +4011,7 @@ def build_agent_builder_tool(
         diff = [f"  • name: '{source_name}' -> '{name}'"]
         if clone_persona != source_persona:
             how = "replaced" if (persona or "").strip() else "appended to"
-            diff.append(
-                f"  • persona: {how} ({len(source_persona)} -> {len(clone_persona)} characters)"
-            )
+            diff.append(f"  • persona: {how} ({len(source_persona)} -> {len(clone_persona)} characters)")
         for provider, iid in added_pairs:
             diff.append(f"  • + integration {_named(f'{provider}:{iid}', integration_names, iid)}")
         for provider, iid in removed_pairs:
@@ -4181,13 +4030,10 @@ def build_agent_builder_tool(
             diff.append("  • model provider pin not copied: you may not use that provider")
         diff.extend(f"  • {warning}" for warning in copy_warnings(dropped))
         if not_requested_removals:
-            diff.append(
-                "  • not on the source, nothing removed: " + ", ".join(not_requested_removals)
-            )
+            diff.append("  • not on the source, nothing removed: " + ", ".join(not_requested_removals))
         if dropped_tags:
             diff.append(
-                "  • reserved tags not copied (the clone is not the platform's agent): "
-                + ", ".join(dropped_tags)
+                "  • reserved tags not copied (the clone is not the platform's agent): " + ", ".join(dropped_tags)
             )
         if want_memory:
             diff.append(
@@ -4201,7 +4047,8 @@ def build_agent_builder_tool(
         # does not take the clone for an interchangeable copy in a connected
         # platform's AI component.
         from .intent_bindings import BIND_TOOL
-        from .intent_bindings import source_intent_bindings as _source_intent_bindings
+        from .intent_bindings import \
+            source_intent_bindings as _source_intent_bindings
 
         try:
             async with _builder_session() as _intent_db:
@@ -4272,14 +4119,12 @@ def build_agent_builder_tool(
         so an agent that sends or writes can be smoke-tested safely.
         """
         from app.core.database import async_session as _builder_session
-        from app.services.sub_agent import (
-            RUN_DRY_RUN_KEY,
-            RUN_ONCE_TRIGGER_TYPE,
-            create_sub_agent_task,
-            get_task_result,
-            wait_for_tasks,
-        )
-        from app.services.sub_agent_files import MAX_TURN_FILES, TURN_FILE_IDS_KEY
+        from app.services.sub_agent import (RUN_DRY_RUN_KEY,
+                                            RUN_ONCE_TRIGGER_TYPE,
+                                            create_sub_agent_task,
+                                            get_task_result, wait_for_tasks)
+        from app.services.sub_agent_files import (MAX_TURN_FILES,
+                                                  TURN_FILE_IDS_KEY)
 
         uid = safe_uuid(user_id)
         if uid is None:
@@ -4317,7 +4162,8 @@ def build_agent_builder_tool(
             if wanted:
                 if len(wanted) > MAX_TURN_FILES:
                     return f"At most {MAX_TURN_FILES} files ride on one message ({len(wanted)} given). Nothing was run."
-                from app.services.work_item_files import resolve_attachable_files
+                from app.services.work_item_files import \
+                    resolve_attachable_files
                 from app.tools.base import FileContext as _FileContext
 
                 attachable = await resolve_attachable_files(
@@ -4375,16 +4221,16 @@ def build_agent_builder_tool(
         read-only binding enforces. A provider whose every integration is its
         own API lists the operations of each integration's imported spec.
         """
-        from sqlalchemy import select
-
-        from app.api.v1.integration_catalog import PROVIDER_CATALOG, build_tools_for_provider
+        from app.api.v1.integration_catalog import (PROVIDER_CATALOG,
+                                                    build_tools_for_provider)
         from app.core.database import async_session as _builder_session
-        from app.models.custom_integration_definition import CustomIntegrationDefinition
+        from app.models.custom_integration_definition import \
+            CustomIntegrationDefinition
         from app.services.integration_read_only import integration_tool_access
         from app.services.integration_tools import custom_declared_tool_names
-        from app.services.openapi_import.service import (
-            PER_USER_UNRESOLVABLE_PROVIDERS as _SPEC_PROVIDERS,
-        )
+        from app.services.openapi_import.service import \
+            PER_USER_UNRESOLVABLE_PROVIDERS as _SPEC_PROVIDERS
+        from sqlalchemy import select
 
         key = (provider or "").strip() if isinstance(provider, str) else ""
         raw_id = (integration_id or "").strip() if isinstance(integration_id, str) else ""
@@ -4417,10 +4263,7 @@ def build_agent_builder_tool(
             listing = _format_imported_tool_listing(rows)
             label = PROVIDER_CATALOG.get(key, {}).get("name", key)
             if listing is None:
-                return (
-                    f"{label} (`{key}`) has no tools: none of its integrations "
-                    "you can see has an imported spec."
-                )
+                return f"{label} (`{key}`) has no tools: none of its integrations you can see has an imported spec."
             return (
                 f"{label} (`{key}`): each integration's tools come from "
                 f"its own imported spec.\n\n{listing}\n{_READ_ONLY_TOOL_NOTE}"
@@ -4429,9 +4272,7 @@ def build_agent_builder_tool(
             async with _builder_session() as _db:
                 row = (
                     await _db.execute(
-                        select(CustomIntegrationDefinition).where(
-                            CustomIntegrationDefinition.provider_key == key
-                        )
+                        select(CustomIntegrationDefinition).where(CustomIntegrationDefinition.provider_key == key)
                     )
                 ).scalar_one_or_none()
             if row is None:
@@ -4454,10 +4295,7 @@ def build_agent_builder_tool(
         if not names:
             return f"{label} (`{key}`) has no tools."
         reads = sum(1 for value in access.values() if value == "read")
-        lines = [
-            f"**{label}** (`{key}`) - {len(names)} tools "
-            f"({reads} read, {len(names) - reads} write):"
-        ]
+        lines = [f"**{label}** (`{key}`) - {len(names)} tools ({reads} read, {len(names) - reads} write):"]
         lines.extend(f"  - {name} [{access[name]}]" for name in names)
         lines.append(_READ_ONLY_TOOL_NOTE)
         lines.append(
@@ -4497,8 +4335,10 @@ def build_agent_builder_tool(
         organization_context_mode: str = "",
         organization_context_categories: object = None,
     ) -> str:
-        from app.models.assignment import Assignment, assignment_text_length_error
-        from app.services.assignment_activation_check import parse_activation_check
+        from app.models.assignment import (Assignment,
+                                           assignment_text_length_error)
+        from app.services.assignment_activation_check import \
+            parse_activation_check
 
         try:
             try:
@@ -4537,10 +4377,7 @@ def build_agent_builder_tool(
 
             name = (name or "").strip()
             if not name:
-                return (
-                    "Assignment name is required (whitespace-only names are not "
-                    "allowed)."
-                )
+                return "Assignment name is required (whitespace-only names are not allowed)."
             # Measured as stored, stripped. ``trigger_type`` needs no check: the
             # allow-list below admits only types shorter than its column.
             for _len_field, _len_value in (("name", name), ("delay", (delay or "").strip())):
@@ -4570,7 +4407,8 @@ def build_agent_builder_tool(
                 )
                 operator_added = bool(agent is not None and agent.is_builtin)
                 if operator_added:
-                    from app.services.builtin_overrides import operator_assignment_name_error
+                    from app.services.builtin_overrides import \
+                        operator_assignment_name_error
 
                     if _name_err := operator_assignment_name_error(agent, name):
                         return f"{_name_err} Nothing was saved."
@@ -4581,24 +4419,17 @@ def build_agent_builder_tool(
                     if _gate_refusal is not None:
                         return f"{_gate_refusal} Nothing was saved."
                 if perm_err is not None or agent is None:
-                    return perm_err or (
-                        f"Agent `{agent_id}` not found or you don't have access to it."
-                    )
+                    return perm_err or (f"Agent `{agent_id}` not found or you don't have access to it.")
 
                 trig_config: dict = {}
                 if trigger_config:
-                    parsed_config, config_err = _parse_trigger_config_arg(
-                        trigger_config
-                    )
+                    parsed_config, config_err = _parse_trigger_config_arg(trigger_config)
                     if config_err is not None:
                         return config_err
                     trig_config = parsed_config
 
                 if trigger_type not in ASSIGNMENT_TRIGGER_TYPES:
-                    return (
-                        "Invalid trigger_type: must be one of "
-                        f"{', '.join(ASSIGNMENT_TRIGGER_TYPES)}"
-                    )
+                    return f"Invalid trigger_type: must be one of {', '.join(ASSIGNMENT_TRIGGER_TYPES)}"
                 work_item_err = work_item_trigger_error(trigger_type, trig_config)
                 if work_item_err is not None:
                     return work_item_err
@@ -4615,7 +4446,8 @@ def build_agent_builder_tool(
                 ctem_err = await ctem_event_error(trigger_type, trig_config, user_id)
                 if ctem_err is not None:
                     return ctem_err
-                from app.services.trigger_provisioning import provision_spec_error
+                from app.services.trigger_provisioning import \
+                    provision_spec_error
 
                 provision_err = provision_spec_error(trigger_type, trig_config)
                 if provision_err is not None:
@@ -4642,32 +4474,22 @@ def build_agent_builder_tool(
                     if not isinstance(_int_value, int) or isinstance(_int_value, bool):
                         return f"{_int_label} must be an integer."
                     if _int_value < _int_min or _int_value > _int_max:
-                        return (
-                            f"{_int_label} must be between {_int_min} and "
-                            f"{_int_max}."
-                        )
+                        return f"{_int_label} must be between {_int_min} and {_int_max}."
 
                 # max_iterations is inherit-able for assignments: None = inherit
                 # (agent override -> platform default). A real value OVERRIDES
                 # the agent and is clamped to the shared ceiling.
                 from app.models.general_assistant_config import (
-                    MAX_ITERATIONS_CEILING,
-                    clamp_max_iterations,
-                )
+                    MAX_ITERATIONS_CEILING, clamp_max_iterations)
 
                 if max_iterations is not None:
-                    if not isinstance(max_iterations, int) or isinstance(
-                        max_iterations, bool
-                    ):
+                    if not isinstance(max_iterations, int) or isinstance(max_iterations, bool):
                         return (
                             "max_iterations must be an integer (or omitted to "
                             "inherit from the agent / platform default)."
                         )
                     if max_iterations < 1 or max_iterations > MAX_ITERATIONS_CEILING:
-                        return (
-                            f"max_iterations must be between 1 and "
-                            f"{MAX_ITERATIONS_CEILING}."
-                        )
+                        return f"max_iterations must be between 1 and {MAX_ITERATIONS_CEILING}."
                     max_iterations = clamp_max_iterations(max_iterations)
 
                 # wait_policy: narrows the agent's / platform's wait
@@ -4685,7 +4507,8 @@ def build_agent_builder_tool(
                     except ValueError as exc:
                         return f"Invalid {exc}."
                 # organization_context_categories: omitted / "inherit" = inherit (#11533).
-                from app.services.organization.categories import check_categories
+                from app.services.organization.categories import \
+                    check_categories
 
                 try:
                     _org_categories = check_categories(organization_context_categories)
@@ -4697,13 +4520,8 @@ def build_agent_builder_tool(
                 # Python) would otherwise be persisted as the wrong value or
                 # rejected by the ORM. ``human_in_the_loop`` is tri-state
                 # (None = inherit from the agent); the rest must be real bools.
-                if human_in_the_loop is not None and not isinstance(
-                    human_in_the_loop, bool
-                ):
-                    return (
-                        "human_in_the_loop must be true, false, or null "
-                        "(inherit from the agent)."
-                    )
+                if human_in_the_loop is not None and not isinstance(human_in_the_loop, bool):
+                    return "human_in_the_loop must be true, false, or null (inherit from the agent)."
                 for _bool_label, _bool_value in (
                     ("enabled", enabled),
                     ("ai_label", ai_label),
@@ -4737,9 +4555,7 @@ def build_agent_builder_tool(
                     name=name,
                     description=(description or "").strip() or None,
                     trigger_type=trigger_type,
-                    trigger_config=ensure_webhook_secret(
-                        trigger_type, new_trigger_config(trigger_type, trig_config)
-                    ),
+                    trigger_config=ensure_webhook_secret(trigger_type, new_trigger_config(trigger_type, trig_config)),
                     prompt=prompt,
                     # Optional activation gate ("should I run?") - distinct from
                     # the action ``prompt``. Empty/whitespace or the literal
@@ -4749,8 +4565,7 @@ def build_agent_builder_tool(
                     # stored bytes) and the action ``prompt`` above.
                     activation_prompt=(
                         None
-                        if not (activation_prompt or "").strip()
-                        or activation_prompt.strip().lower() == "none"
+                        if not (activation_prompt or "").strip() or activation_prompt.strip().lower() == "none"
                         else activation_prompt
                     ),
                     # The tool-capable gate, evaluated before the prompt gate.
@@ -4758,12 +4573,7 @@ def build_agent_builder_tool(
                     # Normalise delay like the other free-text fields: strip,
                     # and treat blank / the literal "none" as NULL (no delay) so
                     # a padded value or " none " can't persist confusing state.
-                    delay=(
-                        None
-                        if not (delay or "").strip()
-                        or delay.strip().lower() == "none"
-                        else delay.strip()
-                    ),
+                    delay=(None if not (delay or "").strip() or delay.strip().lower() == "none" else delay.strip()),
                     human_in_the_loop=human_in_the_loop,
                     # Optional per-assignment prompt overrides: blank or the
                     # literal "none" means "use the platform default" (stored as
@@ -4778,8 +4588,7 @@ def build_agent_builder_tool(
                     ai_label=ai_label,
                     ai_label_prompt=(
                         None
-                        if not (ai_label_prompt or "").strip()
-                        or ai_label_prompt.strip().lower() == "none"
+                        if not (ai_label_prompt or "").strip() or ai_label_prompt.strip().lower() == "none"
                         else ai_label_prompt
                     ),
                     notify_on_complete=notify_on_complete,
@@ -4807,12 +4616,11 @@ def build_agent_builder_tool(
                 # Tri-state HITL: None = inherit from the agent (matches the
                 # persisted column), so don't render it as a plain "No".
                 hitl_display = (
-                    "Inherit from agent"
-                    if human_in_the_loop is None
-                    else ("Yes" if human_in_the_loop else "No")
+                    "Inherit from agent" if human_in_the_loop is None else ("Yes" if human_in_the_loop else "No")
                 )
                 # A gate check on an integration in error is saved, and named (#1665).
-                from app.services.integration_status import gate_check_integration_warning
+                from app.services.integration_status import \
+                    gate_check_integration_warning
 
                 _gate_warning = await gate_check_integration_warning(_db, check_value) if check_value else None
                 return (
@@ -4831,9 +4639,8 @@ def build_agent_builder_tool(
     # ── get_agent ─────────────────────────────────────────────────────
 
     async def _get_agent(agent_id: str, sections: list[str] | str | None = None) -> str:
-        from sqlalchemy import func, select
-
-        from app.api.v1.helpers import caller_visible_filter, get_user_group_ids
+        from app.api.v1.helpers import (caller_visible_filter,
+                                        get_user_group_ids)
         from app.core.database import async_session as _builder_session
         from app.core.utils import safe_uuid
         from app.models.agent import Agent
@@ -4844,6 +4651,7 @@ def build_agent_builder_tool(
         from app.models.knowledge_base import KnowledgeBase
         from app.models.mcp_server import MCPServer
         from app.models.prompt import Prompt
+        from sqlalchemy import func, select
 
         agent_uuid, id_err = await _id_arg(agent_id, "agent_id")
         if id_err:
@@ -4876,18 +4684,12 @@ def build_agent_builder_tool(
                 # queries.
                 caller = await _load_caller_user_for_builder(_db, uid)
                 if agent_tool_admin_bypass(caller):
-                    result = await _db.execute(
-                        select(Agent).where(Agent.id == agent_uuid)
-                    )
+                    result = await _db.execute(select(Agent).where(Agent.id == agent_uuid))
                     agent = result.scalar_one_or_none()
             if not agent:
                 return f"Agent `{agent_id}` not found or you don't have access."
 
-            wf_q = (
-                select(func.count())
-                .select_from(Assignment)
-                .where(Assignment.agent_id == agent.id)
-            )
+            wf_q = select(func.count()).select_from(Assignment).where(Assignment.agent_id == agent.id)
             wf_count = (await _db.execute(wf_q)).scalar() or 0
 
             # Resolve attached prompts, skills, and handover targets to their
@@ -4912,9 +4714,7 @@ def build_agent_builder_tool(
                 if not valid:
                     return {}
                 rows = await _db.execute(
-                    select(model.id, model.name).where(
-                        model.id.in_(valid), _visible_clause(model)
-                    )
+                    select(model.id, model.name).where(model.id.in_(valid), _visible_clause(model))
                 )
                 return {str(r[0]): r[1] for r in rows.all()}
 
@@ -4947,12 +4747,7 @@ def build_agent_builder_tool(
             # agent to reconstruct bindings from its persona and risk dropping
             # or swapping them when it had to re-send the whole set.
             raw_bindings = agent.integration_bindings or {}
-            flat_integ_ids = [
-                u
-                for ids in raw_bindings.values()
-                for i in (ids or [])
-                if (u := safe_uuid(i))
-            ]
+            flat_integ_ids = [u for ids in raw_bindings.values() for i in (ids or []) if (u := safe_uuid(i))]
             # Same visibility gate as the other name lookups (see
             # ``_visible_clause``): never reveal the NAME of an integration the
             # caller can't see, even when a visible agent row references its id.
@@ -4975,16 +4770,15 @@ def build_agent_builder_tool(
             # its runs refuse their tools (drop_orphaned_bindings).
             _orphaned_ids: set[str] = set()
             if flat_integ_ids and not getattr(agent, "is_company_managed", False):
-                from app.services.integration_credentials import orphaned_binding_ids
+                from app.services.integration_credentials import \
+                    orphaned_binding_ids
 
                 _orphaned_ids = await orphaned_binding_ids(_db, getattr(agent, "user_id", None), flat_integ_ids)
 
             def _fmt_named(ids: list[str], names: dict[str, str]) -> str:
                 if not ids:
                     return "None"
-                items = [
-                    (f"{names[i]} (`{i}`)" if i in names else f"`{i}`") for i in ids
-                ]
+                items = [(f"{names[i]} (`{i}`)" if i in names else f"`{i}`") for i in ids]
                 return f"{len(ids)} — " + ", ".join(items)
 
             def _fmt_handovers() -> str:
@@ -4996,9 +4790,7 @@ def build_agent_builder_tool(
                     # entry runs as "delegate", while an empty map is the legacy
                     # mode that gives every target every handover type.
                     htype = (
-                        "all types"
-                        if is_legacy_handover_map(handover_types)
-                        else handover_types.get(hid, "delegate")
+                        "all types" if is_legacy_handover_map(handover_types) else handover_types.get(hid, "delegate")
                     )
                     label = f"{handover_names[hid]} (`{hid}`)" if hid in handover_names else f"`{hid}`"
                     cond = handover_conditions.get(hid)
@@ -5006,20 +4798,20 @@ def build_agent_builder_tool(
                     items.append(f"{label}{suffix}")
                 return f"{len(handover_ids)} — " + ", ".join(items)
 
-            from app.services.email_signature_settings import override_label, stored_overrides
-            from app.services.integration_read_only import read_only_integration_ids
+            from app.services.email_signature_settings import (
+                override_label, stored_overrides)
+            from app.services.integration_read_only import \
+                read_only_integration_ids
 
             _read_only_ids = read_only_integration_ids(agent)
             _signature_overrides = stored_overrides(getattr(agent, "integration_signatures", None))
-            from app.services.integration_live_writes import (
-                override_label as live_writes_label,
-            )
-            from app.services.integration_live_writes import (
-                stored_live_writes,
-            )
+            from app.services.integration_live_writes import \
+                override_label as live_writes_label
+            from app.services.integration_live_writes import stored_live_writes
 
             _live_overrides = stored_live_writes(getattr(agent, "integration_live_writes", None))
-            from app.services.tool_scope_names import unknown_integration_tool_names
+            from app.services.tool_scope_names import \
+                unknown_integration_tool_names
 
             # A stored list is never refused on read; a name its provider no
             # longer exposes is flagged so a sweep can clean it.
@@ -5030,7 +4822,8 @@ def build_agent_builder_tool(
             def _fmt_outside_builtin_allowlist() -> str:
                 # A function shipped in a scoped group after the list was
                 # written is never granted silently, nor hidden (#12192).
-                from app.services.builtin_allowed_tools import builtin_functions_outside_allowlist
+                from app.services.builtin_allowed_tools import \
+                    builtin_functions_outside_allowlist
 
                 outside = builtin_functions_outside_allowlist(_g("builtin_allowed_tools", None))
                 if not outside:
@@ -5040,7 +4833,8 @@ def build_agent_builder_tool(
             def _fmt_allowlist_not_enabled() -> str:
                 # An entry for a group the agent does not enable grants
                 # nothing: flagged, never shown as a grant (#1428).
-                from app.services.builtin_allowed_tools import allowlisted_groups_not_enabled
+                from app.services.builtin_allowed_tools import \
+                    allowlisted_groups_not_enabled
 
                 groups = allowlisted_groups_not_enabled(
                     _g("builtin_tool_ids", None) or [], _g("builtin_allowed_tools", None)
@@ -5052,7 +4846,8 @@ def build_agent_builder_tool(
             # Lending: sharing the agent lends the owner's personal
             # integrations it binds; what the owner withholds (names only when
             # the caller sees the row) and who set it when.
-            from app.services.integration_credentials import withheld_integration_ids
+            from app.services.integration_credentials import \
+                withheld_integration_ids
 
             _withheld_ids = sorted(withheld_integration_ids(agent))
             _withholding_raw = getattr(agent, "integration_withholding", None) or {}
@@ -5071,9 +4866,7 @@ def build_agent_builder_tool(
             def _fmt_integration_lending() -> str:
                 if not _withheld_ids:
                     return "on: every personal integration of the owner it binds is lent (integration_lending='false' withholds them)"
-                named = ", ".join(
-                    f"`{i}` ({integ_names[i]})" if i in integ_names else f"`{i}`" for i in _withheld_ids
-                )
+                named = ", ".join(f"`{i}` ({integ_names[i]})" if i in integ_names else f"`{i}`" for i in _withheld_ids)
                 who = _withholding_by or str(_withholding_raw.get("set_by") or "unknown")
                 return (
                     f"{len(_withheld_ids)} withheld: {named}; set by {who} at "
@@ -5133,9 +4926,7 @@ def build_agent_builder_tool(
                             else " [writable]"
                         )
                     items.append(label)
-                suffix = (
-                    f" ({_writable_kb_count} writable)" if _writable_kb_count else ""
-                )
+                suffix = f" ({_writable_kb_count} writable)" if _writable_kb_count else ""
                 return f"{len(kb_id_list)}{suffix} — " + ", ".join(items)
 
             # ``getattr`` defaults keep the read tool resilient against partial
@@ -5196,13 +4987,12 @@ def build_agent_builder_tool(
                 from app.api.v1.helpers import can_manage
 
                 _token_caller = await _load_caller_user_for_builder(_db, uid)
-                _web_token_visible = _token_caller is not None and can_manage(
-                    _token_caller, agent, group_ids
-                )
+                _web_token_visible = _token_caller is not None and can_manage(_token_caller, agent, group_ids)
 
             # The agent's tool approval policy, resolved as the gate resolves
             # it, and the platform tool rules for an administrator (#2189).
-            from app.services.agent_approval_policy import approval_policy_lines
+            from app.services.agent_approval_policy import \
+                approval_policy_lines
 
             _approval_caller = await _load_caller_user_for_builder(_db, uid) if uid else None
             _approval_lines = await approval_policy_lines(
@@ -5213,7 +5003,8 @@ def build_agent_builder_tool(
 
             # Self fan-out: the stored setting and what it does once the
             # platform switch and the delegation depth are applied.
-            from app.services.builtin_tools.handover import self_fanout_effective_text
+            from app.services.builtin_tools.handover import \
+                self_fanout_effective_text
 
             _self_fanout_stored = _g("allow_self_fanout", True) is not False
             _self_fanout_effective = self_fanout_effective_text(_self_fanout_stored)
@@ -5273,11 +5064,7 @@ def build_agent_builder_tool(
                 # max_iterations is the per-agent agentic-loop cap; NULL falls
                 # back to the platform default (an assignment can override it).
                 "  • Max iterations: "
-                + (
-                    str(_agent_max_iterations)
-                    if _agent_max_iterations is not None
-                    else "Platform default"
-                ),
+                + (str(_agent_max_iterations) if _agent_max_iterations is not None else "Platform default"),
                 "",
                 "Tools & resources:",
                 f"  • Knowledge bases: {_fmt_kbs()}",
@@ -5366,7 +5153,8 @@ def build_agent_builder_tool(
                 parts.append(_hitl_prompt)
             # The intents a connected platform offers this agent under
             # (global bindings and the caller's own overrides).
-            from .intent_bindings import agent_binding_lines, catalog_eligibility
+            from .intent_bindings import (agent_binding_lines,
+                                          catalog_eligibility)
 
             _intent_lines = await agent_binding_lines(_db, agent, uid) or []
             parts.append("")
@@ -5395,13 +5183,12 @@ def build_agent_builder_tool(
         listed for an admin's agent (the agent tools' one admin bypass), counted
         for everyone else.
         """
-        from sqlalchemy import func, select
-
         from app.api.v1.helpers import get_user_group_ids
         from app.core.database import async_session as _builder_session
         from app.models.group import Group, GroupMember
         from app.models.user import User
         from app.services.share_principals import person_label
+        from sqlalchemy import func, select
 
         try:
             uid = uuid.UUID(user_id)
@@ -5430,9 +5217,7 @@ def build_agent_builder_tool(
             if term:
                 q = q.where(func.lower(Group.name).contains(term, autoescape=True))
             total = (await _db.execute(select(func.count()).select_from(q.subquery()))).scalar() or 0
-            rows = (
-                await _db.execute(q.order_by(func.lower(Group.name).asc()).limit(limit).offset(offset))
-            ).all()
+            rows = (await _db.execute(q.order_by(func.lower(Group.name).asc()).limit(limit).offset(offset))).all()
             own_group_ids = set(await get_user_group_ids(_db, uid))
 
             members_by_group: dict[str, list[str]] = {}
@@ -5495,26 +5280,21 @@ def build_agent_builder_tool(
         offset: int = 0,
         detail: str = "summary",
     ) -> str:
-        from sqlalchemy import func, select
-
-        from app.api.v1.helpers import (
-            caller_visible_filter,
-            get_user_group_ids,
-            resolve_owner_names,
-            user_visible_filter,
-        )
+        from app.api.v1.helpers import (caller_visible_filter,
+                                        get_user_group_ids,
+                                        resolve_owner_names,
+                                        user_visible_filter)
         from app.core.database import async_session as _builder_session
         from app.models.agent import Agent
         from app.models.assignment import Assignment
+        from sqlalchemy import func, select
 
         try:
             uid = uuid.UUID(user_id)
         except (ValueError, AttributeError):
             uid = None
 
-        limit, offset, page_err = _coerce_page_args(
-            limit, offset, default_limit=50
-        )
+        limit, offset, page_err = _coerce_page_args(limit, offset, default_limit=50)
         if page_err:
             return page_err
 
@@ -5539,9 +5319,7 @@ def build_agent_builder_tool(
         async with _builder_session() as _db:
             admin_all = False
             if scope == "all":
-                caller = (
-                    await _load_caller_user_for_builder(_db, uid) if uid else None
-                )
+                caller = await _load_caller_user_for_builder(_db, uid) if uid else None
                 if not agent_tool_admin_bypass(caller):
                     return (
                         "Only admins can list ALL agents across the platform "
@@ -5554,18 +5332,14 @@ def build_agent_builder_tool(
 
             # The ``is_admin`` bypass ignores group ids, so skip the group
             # membership query on the admin-wide path.
-            group_ids = (
-                await get_user_group_ids(_db, uid) if uid and not admin_all else []
-            )
+            group_ids = await get_user_group_ids(_db, uid) if uid and not admin_all else []
 
             if admin_all:
                 # Admin-requested platform-wide listing — mirrors the REST
                 # admin contract (``GET /agents/all`` and the ``is_admin``
                 # bypass in ``user_visible_filter``). Explicit opt-in only:
                 # the default scope stays the caller's three-tier visibility.
-                visibility = user_visible_filter(
-                    Agent, uid, group_ids, is_admin=True
-                )
+                visibility = user_visible_filter(Agent, uid, group_ids, is_admin=True)
             else:
                 visibility = caller_visible_filter(Agent, uid, group_ids)
 
@@ -5573,23 +5347,14 @@ def build_agent_builder_tool(
             if search:
                 base = base.where(Agent.name.ilike(f"%{search}%"))
 
-            total = (
-                await _db.execute(
-                    select(func.count()).select_from(base.subquery())
-                )
-            ).scalar() or 0
+            total = (await _db.execute(select(func.count()).select_from(base.subquery()))).scalar() or 0
             if not total:
                 return "No agents found."
 
-            result = await _db.execute(
-                base.order_by(Agent.name, Agent.id).limit(limit).offset(offset)
-            )
+            result = await _db.execute(base.order_by(Agent.name, Agent.id).limit(limit).offset(offset))
             agents = result.scalars().all()
             if not agents:
-                return (
-                    f"No agents on this page (offset {offset} of {total} "
-                    "total). Use a smaller offset."
-                )
+                return f"No agents on this page (offset {offset} of {total} total). Use a smaller offset."
 
             agent_ids = [a.id for a in agents]
             count_q = (
@@ -5604,11 +5369,7 @@ def build_agent_builder_tool(
             # don't own" are identifiable at a glance. The full-detail view
             # also resolves owners: bulk reconciliation workloads (e.g.
             # syncing an external inventory) key rows on (name, owner).
-            owner_names = (
-                await resolve_owner_names(_db, agents)
-                if (admin_all or full_detail)
-                else {}
-            )
+            owner_names = await resolve_owner_names(_db, agents) if (admin_all or full_detail) else {}
 
             # Full detail: batch-resolve bound-resource names for the WHOLE
             # page in two queries (KBs + integrations) instead of forcing one
@@ -5626,9 +5387,7 @@ def build_agent_builder_tool(
 
                 def _detail_visible_clause(model):
                     if admin_all:
-                        return user_visible_filter(
-                            model, uid, group_ids, is_admin=True
-                        )
+                        return user_visible_filter(model, uid, group_ids, is_admin=True)
                     return caller_visible_filter(model, uid, group_ids)
 
                 page_kb_ids = {
@@ -5640,9 +5399,7 @@ def build_agent_builder_tool(
                 page_integ_ids = {
                     u
                     for a in agents
-                    for ids in (
-                        getattr(a, "integration_bindings", None) or {}
-                    ).values()
+                    for ids in (getattr(a, "integration_bindings", None) or {}).values()
                     for i in (ids or [])
                     if (u := safe_uuid(str(i)))
                 }
@@ -5675,14 +5432,10 @@ def build_agent_builder_tool(
                 if bindings:
                     entries: list[str] = []
                     for provider in sorted(bindings):
-                        generic = PROVIDER_CATALOG.get(provider, {}).get(
-                            "name", provider
-                        )
+                        generic = PROVIDER_CATALOG.get(provider, {}).get("name", provider)
                         instances = [
                             integ_names.get(sid, f"`{sid}`")
-                            for sid in sorted(
-                                str(i) for i in (bindings[provider] or [])
-                            )
+                            for sid in sorted(str(i) for i in (bindings[provider] or []))
                         ]
                         suffix = f": {', '.join(instances)}" if instances else ""
                         entries.append(f"{generic} [`{provider}`]{suffix}")
@@ -5690,53 +5443,35 @@ def build_agent_builder_tool(
                 else:
                     lines.append("  Integrations: None")
                 # What the owner withholds from the people it is shared with.
-                from app.services.integration_credentials import withheld_integration_ids
+                from app.services.integration_credentials import \
+                    withheld_integration_ids
 
                 _withheld = withheld_integration_ids(a)
                 lines.append(
-                    f"  Integration lending: on, {len(_withheld)} withheld" if _withheld else "  Integration lending: on"
+                    f"  Integration lending: on, {len(_withheld)} withheld"
+                    if _withheld
+                    else "  Integration lending: on"
                 )
 
-                kb_ids = [
-                    str(k)
-                    for k in (getattr(a, "knowledge_base_ids", None) or [])
-                    if k
-                ]
+                kb_ids = [str(k) for k in (getattr(a, "knowledge_base_ids", None) or []) if k]
                 if kb_ids:
-                    kb_items = [
-                        (f"{kb_names[k]} (`{k}`)" if k in kb_names else f"`{k}`")
-                        for k in kb_ids
-                    ]
+                    kb_items = [(f"{kb_names[k]} (`{k}`)" if k in kb_names else f"`{k}`") for k in kb_ids]
                     lines.append(f"  Knowledge bases: {', '.join(kb_items)}")
                 else:
                     lines.append("  Knowledge bases: None")
 
                 web = "Yes" if getattr(a, "web_enabled", False) else "No"
                 act = getattr(a, "available_channel_types", None)
-                channels = (
-                    "All channels"
-                    if act is None
-                    else (", ".join(str(c) for c in act) if act else "None")
-                )
-                catalog = (
-                    "; public catalog: Yes"
-                    if getattr(a, "is_public_catalog", False)
-                    else ""
-                )
-                lines.append(
-                    f"  Exposure: web widget: {web}; channels: {channels}"
-                    f"{catalog}"
-                )
+                channels = "All channels" if act is None else (", ".join(str(c) for c in act) if act else "None")
+                catalog = "; public catalog: Yes" if getattr(a, "is_public_catalog", False) else ""
+                lines.append(f"  Exposure: web widget: {web}; channels: {channels}{catalog}")
                 return lines
 
             scope_label = "all agents (admin)" if admin_all else "visible agents"
             detail_label = ", full detail" if full_detail else ""
             first = offset + 1
             last = offset + len(agents)
-            parts: list[str] = [
-                f"Found {total} agent(s) [{scope_label}{detail_label}] — "
-                f"showing {first}-{last}:\n"
-            ]
+            parts: list[str] = [f"Found {total} agent(s) [{scope_label}{detail_label}] — showing {first}-{last}:\n"]
             for a in agents:
                 cm = " [company-managed]" if a.is_company_managed else ""
                 owner = ""
@@ -5755,8 +5490,7 @@ def build_agent_builder_tool(
                 parts.append(block)
             if last < total:
                 parts.append(
-                    f"\n{total - last} more agent(s). Call list_agents again "
-                    f"with offset={last} for the next page."
+                    f"\n{total - last} more agent(s). Call list_agents again with offset={last} for the next page."
                 )
             return "\n".join(parts)
 
@@ -5841,10 +5575,10 @@ def build_agent_builder_tool(
         from app.core.database import async_session as _builder_session
         from app.models.agent import Agent
         from app.models.general_assistant_config import (
-            MAX_ITERATIONS_CEILING,
-            clamp_max_iterations,
-        )
-        from app.services.skill_edits import SkillEditError, partial_mode_args, partial_text_update
+            MAX_ITERATIONS_CEILING, clamp_max_iterations)
+        from app.services.skill_edits import (SkillEditError,
+                                              partial_mode_args,
+                                              partial_text_update)
 
         try:
             uid = uuid.UUID(user_id)
@@ -5874,14 +5608,9 @@ def build_agent_builder_tool(
         async with _builder_session() as _db:
             # A model choice is serialized with provider deletions,
             # like the REST update: shared lock, before the agent is read.
-            if any(
-                isinstance(value, str) and value.strip()
-                for value in (llm_model, llm_provider, llm_provider_id)
-            ):
+            if any(isinstance(value, str) and value.strip() for value in (llm_model, llm_provider, llm_provider_id)):
                 from app.services.llm_provider_deletion import (
-                    ProviderLockBusyError,
-                    lock_provider_configs,
-                )
+                    ProviderLockBusyError, lock_provider_configs)
 
                 try:
                     await lock_provider_configs(_db, shared=True)
@@ -5895,26 +5624,21 @@ def build_agent_builder_tool(
             # block built-in modifications when the user happened to be
             # the legacy owner) and too strict (it blocked admins from
             # editing company-managed agents that the UI lets them edit).
-            agent, perm_err = await _load_writable_agent_for_builder(
-                _db, uid, agent_uuid, action="edit"
-            )
+            agent, perm_err = await _load_writable_agent_for_builder(_db, uid, agent_uuid, action="edit")
             if perm_err is not None or agent is None:
-                return perm_err or (
-                    f"Agent `{agent_id}` not found or you don't have "
-                    "permission to edit it."
-                )
+                return perm_err or (f"Agent `{agent_id}` not found or you don't have permission to edit it.")
 
             from app.services.agent_config_versioning import (
-                INITIAL_COMMIT_MESSAGE,
-                record_agent_version_changes,
-                versioned_agent_values,
-            )
-            from app.services.prompt_versioning import AgentVersionLockBusyError
+                INITIAL_COMMIT_MESSAGE, record_agent_version_changes,
+                versioned_agent_values)
+            from app.services.prompt_versioning import \
+                AgentVersionLockBusyError
 
             # What the REST update versions, versioned here too.
             versioned_before = versioned_agent_values(agent)
             stored_handover_agent_ids = list(getattr(agent, "handover_agent_ids", None) or [])
-            from app.services.fleets import handover_audience, refresh_after_agent_write
+            from app.services.fleets import (handover_audience,
+                                             refresh_after_agent_write)
 
             audience_before = handover_audience(agent)
             # Share grants and tiers are the owner's and an admin's alone,
@@ -6055,10 +5779,7 @@ def build_agent_builder_tool(
             # to silently drop or swap bindings.
             binding_op = (binding_mode or "").strip().lower() or "replace"
             if binding_op not in ("replace", "add", "remove"):
-                return (
-                    "Invalid binding_mode: must be 'replace' (default), 'add', "
-                    "or 'remove'."
-                )
+                return "Invalid binding_mode: must be 'replace' (default), 'add', or 'remove'."
 
             # Free-text fields are guarded on ``.strip()`` truthiness so a
             # whitespace-only value is treated as "leave unchanged" (it can't
@@ -6091,10 +5812,7 @@ def build_agent_builder_tool(
                 fmt = (output_format or "").strip()
                 valid_formats = ("markdown", "html", "json", "plain_text")
                 if fmt not in valid_formats:
-                    return (
-                        "Invalid output_format: must be one of "
-                        f"{', '.join(valid_formats)}"
-                    )
+                    return f"Invalid output_format: must be one of {', '.join(valid_formats)}"
                 agent.output_format = fmt
                 updated.append("output_format")
             if (llm_model or "").strip():
@@ -6135,17 +5853,12 @@ def build_agent_builder_tool(
                 else:
                     _lpid_uuid = safe_uuid(_lpid)
                     if _lpid_uuid is None:
-                        return (
-                            "Invalid llm_provider_id: must be a valid UUID, or "
-                            "'none'/'clear' to clear it."
-                        )
+                        return "Invalid llm_provider_id: must be a valid UUID, or 'none'/'clear' to clear it."
                     # Clearing the provider below clears this id too: it is
                     # never stored.
                     if (llm_provider or "").strip().lower() not in ("none", "clear"):
                         from app.services.llm_provider_deletion import (
-                            ProviderLockBusyError,
-                            provider_reference_problem,
-                        )
+                            ProviderLockBusyError, provider_reference_problem)
 
                         try:
                             _lpid_problem = await provider_reference_problem(
@@ -6165,13 +5878,10 @@ def build_agent_builder_tool(
                         ):
                             from app.llm.provider_access import (
                                 RESTRICTED_PROVIDER_MESSAGE,
-                                provider_id_usable_by,
-                            )
+                                provider_id_usable_by)
 
                             if not await provider_id_usable_by(_db, _lpid_uuid, uid):
-                                return RESTRICTED_PROVIDER_MESSAGE.format(
-                                    label="this agent's model"
-                                )
+                                return RESTRICTED_PROVIDER_MESSAGE.format(label="this agent's model")
                     agent.llm_provider_id = _lpid_uuid
                 updated.append("llm_provider_id")
 
@@ -6196,9 +5906,7 @@ def build_agent_builder_tool(
             # so a chosen model is never ignored behind it. On the routing
             # model the agent keeps no model of its own.
             if _model_source:
-                agent.llm_model_source = (
-                    _model_source if _model_source in ("routing", "decision") else None
-                )
+                agent.llm_model_source = _model_source if _model_source in ("routing", "decision") else None
                 updated.append("llm_model_source")
             elif (
                 getattr(agent, "llm_model_source", None)
@@ -6237,11 +5945,7 @@ def build_agent_builder_tool(
                 if _mi_provided:
                     if _mi_err:
                         return _mi_err
-                    agent.max_iterations = (
-                        clamp_max_iterations(_mi_val)
-                        if _mi_val is not None
-                        else None
-                    )
+                    agent.max_iterations = clamp_max_iterations(_mi_val) if _mi_val is not None else None
                     updated.append("max_iterations")
 
             # wait_policy: a JSON object narrows the platform wait
@@ -6321,9 +6025,7 @@ def build_agent_builder_tool(
                     return [i for i in cur if i not in drop]
                 return incoming
 
-            def _apply_bindings(
-                current: dict | None, incoming: dict[str, list[str]]
-            ) -> dict[str, list[str]]:
+            def _apply_bindings(current: dict | None, incoming: dict[str, list[str]]) -> dict[str, list[str]]:
                 # binding_op-aware merge/subtract for the {provider: [ids]} map.
                 # 'remove' drops a provider key whose id list becomes empty.
                 cur = {p: list(ids) for p, ids in (current or {}).items()}
@@ -6390,9 +6092,7 @@ def build_agent_builder_tool(
             # one KB capability the tool previously couldn't set. Parsed AFTER
             # ``knowledge_base_ids`` above so a grant set in the same call as
             # the binding is honoured by the prune below.
-            perms, perm_err, perms_provided = _parse_kb_permissions_arg(
-                knowledge_base_permissions
-            )
+            perms, perm_err, perms_provided = _parse_kb_permissions_arg(knowledge_base_permissions)
             if perm_err:
                 return perm_err
             if perms_provided:
@@ -6403,9 +6103,7 @@ def build_agent_builder_tool(
             # binding set OR the grants changed, mirroring the REST endpoint's
             # ``prune_orphaned_knowledge_base_permissions`` call so a stale grant
             # can never linger after a KB is detached in the same update.
-            if {"knowledge_base_ids", "knowledge_base_permissions"}.intersection(
-                updated
-            ):
+            if {"knowledge_base_ids", "knowledge_base_permissions"}.intersection(updated):
                 agent.prune_orphaned_knowledge_base_permissions()
 
             if (integration_bindings or "").strip():
@@ -6422,9 +6120,7 @@ def build_agent_builder_tool(
                 # *before* mutating the agent so a formatting slip can't silently
                 # drop entries or wipe the existing bindings (the early return
                 # skips the commit, so no partial change is persisted).
-                _stored_integration_ids = flatten_binding_ids(
-                    agent.integration_bindings
-                )
+                _stored_integration_ids = flatten_binding_ids(agent.integration_bindings)
                 if integration_bindings.strip().lower() in ("none", "clear"):
                     if binding_op != "replace":
                         return _sentinel_mode_error("integration_bindings")
@@ -6470,9 +6166,7 @@ def build_agent_builder_tool(
                             "be a valid UUID) separated by commas, or 'none'/'clear' "
                             "to clear all bindings."
                         )
-                    agent.integration_bindings = _apply_bindings(
-                        agent.integration_bindings, bindings
-                    )
+                    agent.integration_bindings = _apply_bindings(agent.integration_bindings, bindings)
                     updated.append("integration_bindings")
 
             # Read-only bindings: 'provider:id' pairs whose write tools
@@ -6481,26 +6175,16 @@ def build_agent_builder_tool(
             # leaves, so a mark can never name an integration the agent does
             # not bind (where it would protect nothing).
             from app.services.integration_read_only import (
-                parse_integration_read_only,
-                unbound_read_only_entries,
-            )
+                parse_integration_read_only, unbound_read_only_entries)
 
-            _ro_val, _ro_err, _ro_provided = parse_integration_read_only(
-                integration_read_only
-            )
+            _ro_val, _ro_err, _ro_provided = parse_integration_read_only(integration_read_only)
             if _ro_provided:
                 if _ro_err:
                     return _ro_err
                 if _ro_val is None and binding_op != "replace":
                     return _sentinel_mode_error("integration_read_only")
-                _ro_next = (
-                    _apply_bindings(agent.integration_read_only, _ro_val)
-                    if _ro_val
-                    else {}
-                )
-                _ro_unbound = unbound_read_only_entries(
-                    _ro_next, agent.integration_bindings
-                )
+                _ro_next = _apply_bindings(agent.integration_read_only, _ro_val) if _ro_val else {}
+                _ro_unbound = unbound_read_only_entries(_ro_next, agent.integration_bindings)
                 if _ro_unbound:
                     return (
                         "integration_read_only names integrations this agent does "
@@ -6516,15 +6200,10 @@ def build_agent_builder_tool(
             # them all), checked against the bindings this call leaves by the
             # rule the REST update applies.
             from app.services.email_signature_settings import (
-                SignatureSettingError,
-                checked_integration_signatures,
-                merge_signatures,
-                parse_integration_signatures,
-            )
+                SignatureSettingError, checked_integration_signatures,
+                merge_signatures, parse_integration_signatures)
 
-            _sig_val, _sig_err, _sig_provided = parse_integration_signatures(
-                integration_signatures
-            )
+            _sig_val, _sig_err, _sig_provided = parse_integration_signatures(integration_signatures)
             if _sig_provided:
                 if _sig_err:
                     return _sig_err
@@ -6548,15 +6227,10 @@ def build_agent_builder_tool(
             # checked against the bindings this call leaves by the rule the
             # REST update applies (Live needs the integration's editor).
             from app.services.integration_live_writes import (
-                LiveWritesSettingError,
-                checked_integration_live_writes,
-                merge_live_writes,
-                parse_integration_live_writes,
-            )
+                LiveWritesSettingError, checked_integration_live_writes,
+                merge_live_writes, parse_integration_live_writes)
 
-            _lw_val, _lw_err, _lw_provided = parse_integration_live_writes(
-                integration_live_writes
-            )
+            _lw_val, _lw_err, _lw_provided = parse_integration_live_writes(integration_live_writes)
             if _lw_provided:
                 if _lw_err:
                     return _lw_err
@@ -6606,9 +6280,7 @@ def build_agent_builder_tool(
                     return f"Invalid slug: {exc}"
                 if new_slug != agent.slug:
                     exists = await _db.execute(
-                        sa_select(Agent.id)
-                        .where(Agent.slug == new_slug, Agent.id != agent.id)
-                        .limit(1)
+                        sa_select(Agent.id).where(Agent.slug == new_slug, Agent.id != agent.id).limit(1)
                     )
                     if exists.scalar_one_or_none():
                         return f"Slug '{new_slug}' is already taken."
@@ -6629,10 +6301,7 @@ def build_agent_builder_tool(
                 elif re_val in ("low", "medium", "high", "max"):
                     agent.reasoning_effort = re_val
                 else:
-                    return (
-                        "Invalid reasoning_effort: must be 'low', 'medium', "
-                        "'high', 'max', or 'none' to clear."
-                    )
+                    return "Invalid reasoning_effort: must be 'low', 'medium', 'high', 'max', or 'none' to clear."
                 updated.append("reasoning_effort")
 
             # organization_context_mode — inherit/always/off (#11533).
@@ -6646,7 +6315,8 @@ def build_agent_builder_tool(
                 updated.append("organization_context_mode")
             # organization_context_categories: a list, "none" (empty) or "inherit" (#11533).
             if organization_context_categories is not None and organization_context_categories != "":
-                from app.services.organization.categories import check_categories
+                from app.services.organization.categories import \
+                    check_categories
 
                 try:
                     agent.organization_context_categories = check_categories(organization_context_categories)
@@ -6691,11 +6361,7 @@ def build_agent_builder_tool(
             # updated``. Keying off the stored ``agent.web_enabled`` instead
             # would backfill a token onto a legacy ``web_enabled=True,
             # web_token=NULL`` row on ANY unrelated update, diverging from REST.
-            if (
-                "web_enabled" in updated
-                and agent.web_enabled
-                and not getattr(agent, "web_token", None)
-            ):
+            if "web_enabled" in updated and agent.web_enabled and not getattr(agent, "web_token", None):
                 import secrets
 
                 agent.web_token = secrets.token_urlsafe(24)
@@ -6703,9 +6369,7 @@ def build_agent_builder_tool(
             # human_in_the_loop_prompt — free text; "none"/"clear" resets.
             if (human_in_the_loop_prompt or "").strip():
                 hp = human_in_the_loop_prompt.strip()
-                agent.human_in_the_loop_prompt = (
-                    None if hp.lower() in ("none", "clear") else hp
-                )
+                agent.human_in_the_loop_prompt = None if hp.lower() in ("none", "clear") else hp
                 updated.append("human_in_the_loop_prompt")
 
             # builtin_tool_ids — CSV of the supported builtin tools, or clear.
@@ -6731,7 +6395,8 @@ def build_agent_builder_tool(
                         )
                     _bt_after = _apply_builtin_binding_mode(_bt_before, bt, binding_op)
                     # An administrator-only group (#11594) is bound by an administrator alone.
-                    from app.services.builtin_tools.organization_write import refused_admin_bound_ids
+                    from app.services.builtin_tools.organization_write import \
+                        refused_admin_bound_ids
 
                     _bt_caller = await _load_caller_user_for_builder(_db, uid)
                     _bt_refused = refused_admin_bound_ids(
@@ -6748,7 +6413,8 @@ def build_agent_builder_tool(
 
             # tool_deny_list — CSV of tool names to always block, or clear.
             if (tool_deny_list or "").strip():
-                from app.services.builtin_tools.scheduling import normalize_tool_deny_list
+                from app.services.builtin_tools.scheduling import \
+                    normalize_tool_deny_list
 
                 try:
                     _denied = (
@@ -6765,18 +6431,13 @@ def build_agent_builder_tool(
             # Same rule as the REST validator: an OpenAPI integration is its
             # own API and never resolves per user.
             if (integration_template_bindings or "").strip():
-                from app.services.openapi_import.service import (
-                    per_user_binding_error,
-                )
+                from app.services.openapi_import.service import \
+                    per_user_binding_error
 
                 _template_providers = (
                     []
-                    if integration_template_bindings.strip().lower()
-                    in ("none", "clear")
-                    else [
-                        p.lower()
-                        for p in _csv_str_list(integration_template_bindings)
-                    ]
+                    if integration_template_bindings.strip().lower() in ("none", "clear")
+                    else [p.lower() for p in _csv_str_list(integration_template_bindings)]
                 )
                 _template_error = per_user_binding_error(_template_providers)
                 if _template_error:
@@ -6790,19 +6451,13 @@ def build_agent_builder_tool(
             # checked against the template bindings this call leaves.
             from app.services.integration_read_only import (
                 parse_integration_template_read_only,
-                untemplated_read_only_detail,
-                untemplated_read_only_providers,
-            )
+                untemplated_read_only_detail, untemplated_read_only_providers)
 
-            _tro_val, _tro_err, _tro_provided = parse_integration_template_read_only(
-                integration_template_read_only
-            )
+            _tro_val, _tro_err, _tro_provided = parse_integration_template_read_only(integration_template_read_only)
             if _tro_provided:
                 if _tro_err:
                     return _tro_err
-                _tro_untemplated = untemplated_read_only_providers(
-                    _tro_val, agent.integration_template_bindings
-                )
+                _tro_untemplated = untemplated_read_only_providers(_tro_val, agent.integration_template_bindings)
                 if _tro_untemplated:
                     return untemplated_read_only_detail(_tro_untemplated)
                 agent.integration_template_read_only = _tro_val or None
@@ -6814,11 +6469,7 @@ def build_agent_builder_tool(
                 if web_suggested_prompts.strip().lower() in ("none", "clear"):
                     agent.web_suggested_prompts = None
                 else:
-                    _wsp = [
-                        ln.strip()
-                        for ln in web_suggested_prompts.splitlines()
-                        if ln.strip()
-                    ]
+                    _wsp = [ln.strip() for ln in web_suggested_prompts.splitlines() if ln.strip()]
                     agent.web_suggested_prompts = _wsp or None
                 updated.append("web_suggested_prompts")
 
@@ -6863,11 +6514,9 @@ def build_agent_builder_tool(
             # A decision agent decides between config.decision's labels: the
             # REST update's check, refused before anything is committed.
             if {"config", "llm_model_source"} & set(updated):
-                from app.services.decision_agent import (
-                    DecisionConfigError,
-                    is_decision_agent,
-                    parse_decision_config,
-                )
+                from app.services.decision_agent import (DecisionConfigError,
+                                                         is_decision_agent,
+                                                         parse_decision_config)
 
                 if is_decision_agent(agent):
                     try:
@@ -6885,9 +6534,8 @@ def build_agent_builder_tool(
             if _sgp_prov and _sgp_err:
                 return _sgp_err
             if _sg_given or _sgp_prov:
-                from fastapi import HTTPException
-
                 from app.api.v1.helpers import normalize_group_grants
+                from fastapi import HTTPException
 
                 try:
                     (
@@ -6937,9 +6585,7 @@ def build_agent_builder_tool(
                         return _serr
                     if isinstance(_sv, dict):
                         cleaned = {k: v for k, v in _sv.items() if v is not None}
-                        _shape_err = _validate_scoping_map(
-                            _sf_name, cleaned, is_bindings=_sf_is_bindings
-                        )
+                        _shape_err = _validate_scoping_map(_sf_name, cleaned, is_bindings=_sf_is_bindings)
                         if _shape_err:
                             return _shape_err
                         _sv = cleaned or None
@@ -6948,13 +6594,11 @@ def build_agent_builder_tool(
                         # closest valid names given; nothing is saved. An
                         # ``openapi`` list is checked against the bound
                         # OpenAPI integrations (bindings are applied above).
-                        from app.services.openapi_import import (
-                            openapi_integration_ids as _openapi_ids,
-                        )
+                        from app.services.openapi_import import \
+                            openapi_integration_ids as _openapi_ids
                         from app.services.tool_scope_names import (
                             IntegrationAllowedToolsError,
-                            validate_integration_allowed_tools,
-                        )
+                            validate_integration_allowed_tools)
 
                         try:
                             await validate_integration_allowed_tools(_db, _sv, _openapi_ids(agent.integration_bindings))
@@ -6969,17 +6613,13 @@ def build_agent_builder_tool(
             # builtin_allowed_tools: built-in group id -> function
             # names, validated against the group's functions like REST (the
             # error names the valid ones); null or {} = no scoping.
-            _ba_v, _ba_err, _ba_prov = _parse_optional_json_arg(
-                builtin_allowed_tools, "builtin_allowed_tools"
-            )
+            _ba_v, _ba_err, _ba_prov = _parse_optional_json_arg(builtin_allowed_tools, "builtin_allowed_tools")
             if _ba_prov:
                 if _ba_err:
                     return _ba_err
                 from app.services.builtin_allowed_tools import (
-                    BuiltinAllowedToolsError,
-                    normalize_builtin_allowed_tools,
-                    record_person_scope,
-                )
+                    BuiltinAllowedToolsError, normalize_builtin_allowed_tools,
+                    record_person_scope)
 
                 _ba_before = agent.builtin_allowed_tools
                 try:
@@ -6991,7 +6631,8 @@ def build_agent_builder_tool(
                 updated.append("builtin_allowed_tools")
 
             if {"builtin_tool_ids", "builtin_allowed_tools"}.intersection(updated):
-                from app.services.builtin_allowed_tools import not_enabled_written_or_pruned
+                from app.services.builtin_allowed_tools import \
+                    not_enabled_written_or_pruned
 
                 _ba_refusal = not_enabled_written_or_pruned(agent, _ba_stored or None)
                 if _ba_refusal:
@@ -7001,9 +6642,7 @@ def build_agent_builder_tool(
             # OpenAPI integration (mirrors REST), also when the bindings change.
             if {"integration_allowed_tools", "integration_bindings"}.intersection(updated):
                 from app.services.openapi_import import (
-                    openapi_integration_ids,
-                    per_integration_tool_scopes,
-                )
+                    openapi_integration_ids, per_integration_tool_scopes)
 
                 agent.integration_allowed_tools = await per_integration_tool_scopes(
                     _db,
@@ -7032,32 +6671,23 @@ def build_agent_builder_tool(
                     else:
                         _ee_items = _csv_str_list(_ee_text)
                     try:
-                        agent.integration_element_enforcement = (
-                            parse_scope_enforcement(_ee_items) or None
-                        )
+                        agent.integration_element_enforcement = parse_scope_enforcement(_ee_items) or None
                     except ScopeEnforcementError as exc:
                         return str(exc)
                 updated.append("integration_element_enforcement")
-            if {"integration_element_bindings", "integration_element_enforcement"}.intersection(
-                updated
-            ):
+            if {"integration_element_bindings", "integration_element_enforcement"}.intersection(updated):
                 agent.prune_orphaned_element_enforcement()
 
             # Prune integration scope/tool entries for providers no longer active
             # whenever a binding set changed (mirrors REST).
-            if {"integration_bindings", "integration_template_bindings"}.intersection(
-                updated
-            ):
+            if {"integration_bindings", "integration_template_bindings"}.intersection(updated):
                 agent.prune_orphaned_integration_scopes()
 
             # available_channel_types — admin-only; "none"/"clear" = all channels.
             if (available_channel_types or "").strip():
                 caller = await _load_caller_user_for_builder(_db, uid)
                 if caller is None or not caller.is_admin:
-                    return (
-                        "Only admins can change channel routing "
-                        "(available_channel_types)."
-                    )
+                    return "Only admins can change channel routing (available_channel_types)."
                 agent.available_channel_types = (
                     None
                     if available_channel_types.strip().lower() in ("none", "clear")
@@ -7069,11 +6699,10 @@ def build_agent_builder_tool(
             # available_channel_types from it (mirrors REST); validated below.
             _channel_config_changed = False
             if _arg_provided(channel_config):
-                from app.services.agent_bindings import derive_available_channel_types
+                from app.services.agent_bindings import \
+                    derive_available_channel_types
 
-                _cc_val, _cc_err, _cc_prov = _parse_optional_json_arg(
-                    channel_config, "channel_config"
-                )
+                _cc_val, _cc_err, _cc_prov = _parse_optional_json_arg(channel_config, "channel_config")
                 if _cc_err:
                     return _cc_err
                 if _cc_prov:
@@ -7087,9 +6716,7 @@ def build_agent_builder_tool(
                     # friendly, correctable error. Reject non-object values up
                     # front. JSON object keys are always strings, so only the
                     # values need a shape check.
-                    if _cc_val is not None and not all(
-                        v is None or isinstance(v, dict) for v in _cc_val.values()
-                    ):
+                    if _cc_val is not None and not all(v is None or isinstance(v, dict) for v in _cc_val.values()):
                         return (
                             "channel_config values must be JSON objects (a JSON "
                             "object mapping each channel type to its config "
@@ -7101,12 +6728,10 @@ def build_agent_builder_tool(
                         # extra_config (#9898): a channel or key left out
                         # keeps its value, null drops it. Setting one flag
                         # never drops the bot id of another channel.
-                        from app.api.v1.integrations import merge_extra_config_values
+                        from app.api.v1.integrations import \
+                            merge_extra_config_values
 
-                        _cc_val = (
-                            merge_extra_config_values(_cc_stored or {}, _cc_val)
-                            or None
-                        )
+                        _cc_val = merge_extra_config_values(_cc_stored or {}, _cc_val) or None
                     agent.channel_config = _cc_val
                     agent.available_channel_types = derive_available_channel_types(
                         _cc_val, agent.available_channel_types
@@ -7124,10 +6749,8 @@ def build_agent_builder_tool(
                     agent.handover_types = {}
                 else:
                     from app.services.handover_types import (
-                        handover_type_set,
-                        merged_handover_types,
-                        parse_handover_type_entry,
-                    )
+                        handover_type_set, merged_handover_types,
+                        parse_handover_type_entry)
 
                     ht_parts: dict[str, set[str]] = {}
                     ht_malformed: list[str] = []
@@ -7167,9 +6790,7 @@ def build_agent_builder_tool(
 
             # handover_conditions — JSON {agent_id: condition}, or "none"/"clear".
             if _arg_provided(handover_conditions):
-                _hc_val, _hc_err, _hc_prov = _parse_optional_json_arg(
-                    handover_conditions, "handover_conditions"
-                )
+                _hc_val, _hc_err, _hc_prov = _parse_optional_json_arg(handover_conditions, "handover_conditions")
                 if _hc_err:
                     return _hc_err
                 if _hc_prov:
@@ -7181,9 +6802,7 @@ def build_agent_builder_tool(
                     # crash) instead of a friendly, correctable error. JSON
                     # object keys are always strings, so only the values need a
                     # shape check here.
-                    if _hc_val is not None and not all(
-                        isinstance(v, str) for v in _hc_val.values()
-                    ):
+                    if _hc_val is not None and not all(isinstance(v, str) for v in _hc_val.values()):
                         return (
                             "handover_conditions values must be strings (a JSON "
                             "object mapping each agent_id to its routing "
@@ -7200,32 +6819,24 @@ def build_agent_builder_tool(
                 "handover_types",
                 "handover_conditions",
             }.intersection(updated):
+                from app.services.agent_bindings import (
+                    sanitize_handover_config, validate_handover_conditions)
                 from fastapi import HTTPException
 
-                from app.services.agent_bindings import (
-                    sanitize_handover_config,
-                    validate_handover_conditions,
-                )
-
-                cleaned_ids, cleaned_types, cleaned_conditions = (
-                    sanitize_handover_config(
-                        agent.handover_agent_ids,
-                        agent.handover_types,
-                        agent.handover_conditions,
-                        types_before=stored_handover_types,
-                    )
+                cleaned_ids, cleaned_types, cleaned_conditions = sanitize_handover_config(
+                    agent.handover_agent_ids,
+                    agent.handover_types,
+                    agent.handover_conditions,
+                    types_before=stored_handover_types,
                 )
                 allowed_ids = {str(a) for a in cleaned_ids}
                 cleaned_conditions = {
                     aid: cond
                     for aid, cond in cleaned_conditions.items()
-                    if aid in allowed_ids
-                    and cleaned_types.get(aid) == "mandatory_transfer"
+                    if aid in allowed_ids and cleaned_types.get(aid) == "mandatory_transfer"
                 } or {}
                 try:
-                    validate_handover_conditions(
-                        cleaned_ids, cleaned_types, cleaned_conditions
-                    )
+                    validate_handover_conditions(cleaned_ids, cleaned_types, cleaned_conditions)
                 except HTTPException as exc:
                     return str(exc.detail)
                 agent.handover_agent_ids = cleaned_ids
@@ -7245,12 +6856,9 @@ def build_agent_builder_tool(
                     caller = await _load_caller_user_for_builder(_db, uid)
                     if caller is None or not caller.is_admin:
                         return (
-                            "Only admins can change the company-managed "
-                            "(platform-wide visibility) status of an agent."
+                            "Only admins can change the company-managed (platform-wide visibility) status of an agent."
                         )
-                    cm_err = await _apply_agent_company_managed_toggle(
-                        _db, agent, want_cm, caller.id
-                    )
+                    cm_err = await _apply_agent_company_managed_toggle(_db, agent, want_cm, caller.id)
                     if cm_err:
                         await _db.rollback()
                         return cm_err
@@ -7260,9 +6868,7 @@ def build_agent_builder_tool(
             # published, and an admin gate applies (mirrors REST). Applied AFTER
             # the company-managed toggle so an agent made company-managed in the
             # same call can be published in one shot.
-            _ipc_val, _ipc_err, _ipc_prov = _parse_bool_arg(
-                is_public_catalog, "is_public_catalog"
-            )
+            _ipc_val, _ipc_err, _ipc_prov = _parse_bool_arg(is_public_catalog, "is_public_catalog")
             if _ipc_prov:
                 if _ipc_err:
                     return _ipc_err
@@ -7274,9 +6880,7 @@ def build_agent_builder_tool(
                         )
                     caller = await _load_caller_user_for_builder(_db, uid)
                     if caller is None or not caller.is_admin:
-                        return (
-                            "Only admins can publish an agent to the public catalog."
-                        )
+                        return "Only admins can publish an agent to the public catalog."
                 agent.is_public_catalog = _ipc_val
                 updated.append("is_public_catalog")
 
@@ -7290,13 +6894,8 @@ def build_agent_builder_tool(
                 if _cipt_err:
                     return _cipt_err
                 _cipt_caller = await _load_caller_user_for_builder(_db, uid)
-                if _cipt_caller is None or (
-                    agent.is_company_managed and not _cipt_caller.is_admin
-                ):
-                    return (
-                        "Only admins can change the catalog settings of "
-                        "company-managed entities."
-                    )
+                if _cipt_caller is None or (agent.is_company_managed and not _cipt_caller.is_admin):
+                    return "Only admins can change the catalog settings of company-managed entities."
                 agent.catalog_include_personal_tools = _cipt_val
                 updated.append("catalog_include_personal_tools")
 
@@ -7313,18 +6912,12 @@ def build_agent_builder_tool(
             _users_given = _arg_provided(users)
             _tier_given = _arg_provided(users_permission)
             if _users_given or _tier_given:
-                from fastapi import HTTPException
-
                 from app.api.v1.helpers import apply_user_share_fields
                 from app.services.share_principals import (
-                    MAX_PRINCIPALS_PER_CALL,
-                    PrincipalIndex,
-                    SharingChange,
-                    plan_grants,
-                    principal_entries,
-                    resolve_principals,
-                    stored_grants,
-                )
+                    MAX_PRINCIPALS_PER_CALL, PrincipalIndex, SharingChange,
+                    plan_grants, principal_entries, resolve_principals,
+                    stored_grants)
+                from fastapi import HTTPException
 
                 if not _users_given:
                     return (
@@ -7408,9 +7001,7 @@ def build_agent_builder_tool(
                 if _delta.retiered:
                     _share_lines.append(f"Now {_share_tier}: {_named(_delta.retiered)}.")
                 if _delta.removed:
-                    _share_lines.append(
-                        f"Access removed, they can no longer use it: {_named(_delta.removed)}."
-                    )
+                    _share_lines.append(f"Access removed, they can no longer use it: {_named(_delta.removed)}.")
                 if _delta.unchanged:
                     _share_lines.append(f"Already {_share_tier}, unchanged: {_named(_delta.unchanged)}.")
                 if _delta.not_shared:
@@ -7440,13 +7031,11 @@ def build_agent_builder_tool(
                 "integration_bindings",
                 "handover_agent_ids",
             }
-            if _cm_validated_binding_fields.intersection(
-                updated
-            ) and agent.is_company_managed:
-                from fastapi import HTTPException
-
+            if _cm_validated_binding_fields.intersection(updated) and agent.is_company_managed:
                 from app.api.v1.binding_access import added_entries
-                from app.services.agent_bindings import validate_company_managed_bindings
+                from app.services.agent_bindings import \
+                    validate_company_managed_bindings
+                from fastapi import HTTPException
 
                 try:
                     await validate_company_managed_bindings(
@@ -7456,9 +7045,7 @@ def build_agent_builder_tool(
                         integration_bindings=agent.integration_bindings,
                         # Only a target this call adds: a stored one that has
                         # since gone private grants nothing and blocks nothing.
-                        handover_agent_ids=added_entries(
-                            agent.handover_agent_ids, stored_handover_agent_ids
-                        ),
+                        handover_agent_ids=added_entries(agent.handover_agent_ids, stored_handover_agent_ids),
                     )
                 except HTTPException as exc:
                     await _db.rollback()
@@ -7491,11 +7078,11 @@ def build_agent_builder_tool(
                 and binding_op != "remove"
                 and _personal_binding_fields.intersection(updated)
             ):
-                from fastapi import HTTPException
-
                 from app.api.v1.binding_access import added_entries
                 from app.api.v1.helpers import get_user_group_ids
-                from app.services.agent_bindings import validate_personal_agent_bindings
+                from app.services.agent_bindings import \
+                    validate_personal_agent_bindings
+                from fastapi import HTTPException
 
                 _pb_caller = await _load_caller_user_for_builder(_db, uid)
                 _pb_group_ids = await get_user_group_ids(_db, uid)
@@ -7505,43 +7092,23 @@ def build_agent_builder_tool(
                         uid,
                         _pb_group_ids,
                         is_admin=agent_tool_admin_bypass(_pb_caller),
-                        mcp_server_ids=(
-                            agent.mcp_server_ids
-                            if "mcp_server_ids" in updated
-                            else None
-                        ),
-                        knowledge_base_ids=(
-                            agent.knowledge_base_ids
-                            if "knowledge_base_ids" in updated
-                            else None
-                        ),
+                        mcp_server_ids=(agent.mcp_server_ids if "mcp_server_ids" in updated else None),
+                        knowledge_base_ids=(agent.knowledge_base_ids if "knowledge_base_ids" in updated else None),
                         # Only an id this call adds; the merged map also
                         # holds bindings someone else set earlier.
                         integration_bindings=(
-                            added_integration_bindings(
-                                agent.integration_bindings, _stored_integration_ids
-                            )
+                            added_integration_bindings(agent.integration_bindings, _stored_integration_ids)
                             if "integration_bindings" in updated
                             else None
                         ),
                         handover_agent_ids=(
-                            added_entries(
-                                agent.handover_agent_ids, stored_handover_agent_ids
-                            )
+                            added_entries(agent.handover_agent_ids, stored_handover_agent_ids)
                             if "handover_agent_ids" in updated
                             else None
                         ),
-                        custom_tool_ids=(
-                            agent.custom_tool_ids
-                            if "custom_tool_ids" in updated
-                            else None
-                        ),
-                        skill_ids=(
-                            agent.skill_ids if "skill_ids" in updated else None
-                        ),
-                        prompt_ids=(
-                            agent.prompt_ids if "prompt_ids" in updated else None
-                        ),
+                        custom_tool_ids=(agent.custom_tool_ids if "custom_tool_ids" in updated else None),
+                        skill_ids=(agent.skill_ids if "skill_ids" in updated else None),
+                        prompt_ids=(agent.prompt_ids if "prompt_ids" in updated else None),
                     )
                 except HTTPException as exc:
                     await _db.rollback()
@@ -7554,12 +7121,10 @@ def build_agent_builder_tool(
             if _channel_config_changed:
                 from types import SimpleNamespace
 
-                from fastapi import HTTPException
-
-                from app.api.v1.binding_access import (
-                    assert_channel_bot_additions_allowed,
-                )
+                from app.api.v1.binding_access import \
+                    assert_channel_bot_additions_allowed
                 from app.services.agent_bindings import validate_channel_config
+                from fastapi import HTTPException
 
                 _cc_caller = await _load_caller_user_for_builder(_db, uid)
                 try:
@@ -7591,16 +7156,11 @@ def build_agent_builder_tool(
             # validators for the same reason as REST (the derived entities are
             # owned by the skill, not the caller).
             _skill_pkg_changes = None
-            if {"skill_ids", "knowledge_base_ids", "custom_tool_ids"}.intersection(
-                updated
-            ):
-                from app.services.skill_package_bindings import (
-                    reconcile_agent_skill_package_bindings,
-                )
+            if {"skill_ids", "knowledge_base_ids", "custom_tool_ids"}.intersection(updated):
+                from app.services.skill_package_bindings import \
+                    reconcile_agent_skill_package_bindings
 
-                _skill_pkg_changes = await reconcile_agent_skill_package_bindings(
-                    _db, agent
-                )
+                _skill_pkg_changes = await reconcile_agent_skill_package_bindings(_db, agent)
 
             # A config grantee edits the configuration, never who reaches the
             # agent or with which tier (#4681): refused whole, nothing written.
@@ -7666,11 +7226,7 @@ def build_agent_builder_tool(
                     summary=f"Updated agent '{agent.name}'",
                     details={
                         "slug": getattr(agent, "slug", None),
-                        **(
-                            {"catalog_include_personal_tools": _cipt_val}
-                            if _cipt_caller is not None
-                            else {}
-                        ),
+                        **({"catalog_include_personal_tools": _cipt_val} if _cipt_caller is not None else {}),
                         **_version_audit,
                         **({"fields": _audit_fields} if _audit_fields else {}),
                         "via": "agent",
@@ -7718,20 +7274,14 @@ def build_agent_builder_tool(
                 _result += f"\n{text_read_back}"
             if _share_lines:
                 _result += (
-                    " "
-                    + " ".join(_share_lines)
-                    + " This applies now: a person given access finds the agent in "
+                    " " + " ".join(_share_lines) + " This applies now: a person given access finds the agent in "
                     "their agent list and can chat with it; one removed cannot "
-                    "open it any more.\n"
-                    + "\n".join(_audience)
+                    "open it any more.\n" + "\n".join(_audience)
                 )
             # A skip is reported even when nothing else changed: silently dropping
             # a skill's knowledge base is exactly the surprise the caller needs to
             # hear about.
-            if _skill_pkg_changes and (
-                _skill_pkg_changes.changed
-                or _skill_pkg_changes.skipped_knowledge_base_ids
-            ):
+            if _skill_pkg_changes and (_skill_pkg_changes.changed or _skill_pkg_changes.skipped_knowledge_base_ids):
 
                 def _plural(ids: list[str], label: str) -> str:
                     return f"{len(ids)} {label}{'' if len(ids) == 1 else 's'}"
@@ -7746,17 +7296,11 @@ def build_agent_builder_tool(
                     if _ids:
                         _derived.append(f"{_sign}{_plural(_ids, _label)}")
                 if _derived:
-                    _result += (
-                        " Skill-package resources followed their skills: "
-                        + ", ".join(_derived)
-                        + "."
-                    )
+                    _result += " Skill-package resources followed their skills: " + ", ".join(_derived) + "."
                 if _skill_pkg_changes.skipped_knowledge_base_ids:
                     _result += (
                         " Not bound: "
-                        + _plural(
-                            _skill_pkg_changes.skipped_knowledge_base_ids, "packaged KB"
-                        )
+                        + _plural(_skill_pkg_changes.skipped_knowledge_base_ids, "packaged KB")
                         + " — a company-managed agent can only bind company-managed "
                         "knowledge bases."
                     )
@@ -7792,14 +7336,9 @@ def build_agent_builder_tool(
             # group-shared agents require ``config`` permission.  Re-checked
             # on each attempt so a retry runs against a clean session.
             nonlocal agent_name
-            agent, perm_err = await _load_writable_agent_for_builder(
-                _db, uid, agent_uuid, action="delete"
-            )
+            agent, perm_err = await _load_writable_agent_for_builder(_db, uid, agent_uuid, action="delete")
             if perm_err is not None or agent is None:
-                return perm_err or (
-                    f"Agent `{agent_id}` not found or you don't have "
-                    "permission to delete it."
-                )
+                return perm_err or (f"Agent `{agent_id}` not found or you don't have permission to delete it.")
             agent_name = agent.name
             caller = await _load_caller_user_for_builder(_db, uid)
             return caller if caller is not None else "User not found."
@@ -7816,9 +7355,7 @@ def build_agent_builder_tool(
             # the tool caller gets a generic retry message — raw exception
             # strings can leak DB constraint names, pool/connection hints, or
             # other internal schema details we don't want to expose to the LLM.
-            logger.exception(
-                "delete_agent failed for agent %s by user %s", agent_id, user_id
-            )
+            logger.exception("delete_agent failed for agent %s by user %s", agent_id, user_id)
             return f"Failed to delete agent `{agent_id}`. Please try again."
         if refusal is not None:
             return refusal
@@ -7829,19 +7366,16 @@ def build_agent_builder_tool(
                 "who can use it; the others keep their history and can be continued "
                 "with another agent."
             )
-        return _AgentDeleted(
-            f"Agent **{agent_name}** and all its assignments "
-            "have been deleted."
-        )
+        return _AgentDeleted(f"Agent **{agent_name}** and all its assignments have been deleted.")
 
     # ── list_assignments ──────────────────────────────────────────────
 
     async def _list_assignments(agent_id: str = "") -> str:
-        from sqlalchemy import select
-
-        from app.api.v1.helpers import assignment_visible_filter, get_user_group_ids
+        from app.api.v1.helpers import (assignment_visible_filter,
+                                        get_user_group_ids)
         from app.core.database import async_session as _builder_session
         from app.models.assignment import Assignment
+        from sqlalchemy import select
 
         try:
             uid = uuid.UUID(user_id)
@@ -7865,9 +7399,7 @@ def build_agent_builder_tool(
             # caller can see, every assignment for an admin (unless
             # AGENT_TOOLS_STRICT_ADMIN_ACCESS).
             q = select(Assignment).where(
-                assignment_visible_filter(
-                    uid, group_ids, is_admin=agent_tool_admin_bypass(caller)
-                )
+                assignment_visible_filter(uid, group_ids, is_admin=agent_tool_admin_bypass(caller))
             )
             if agent_uuid is not None:
                 q = q.where(Assignment.agent_id == agent_uuid)
@@ -7876,10 +7408,7 @@ def build_agent_builder_tool(
 
             if not assignments:
                 if agent_id:
-                    return (
-                        f"No assignments found for agent `{agent_id}` (it may "
-                        "not exist or not be visible to you)."
-                    )
+                    return f"No assignments found for agent `{agent_id}` (it may not exist or not be visible to you)."
                 return "No assignments found."
 
             from app.services.assignment_pause import paused_entity_ids
@@ -7891,8 +7420,7 @@ def build_agent_builder_tool(
                 if w.id in owner_paused:
                     enabled += ", paused: its owner's account is deactivated"
                 parts.append(
-                    f"• **{w.name}** (id: `{w.id}`, trigger: {w.trigger_type}, "
-                    f"{enabled})\n  Agent: `{w.agent_id}`"
+                    f"• **{w.name}** (id: `{w.id}`, trigger: {w.trigger_type}, {enabled})\n  Agent: `{w.agent_id}`"
                 )
             return "\n".join(parts)
 
@@ -7901,11 +7429,10 @@ def build_agent_builder_tool(
     async def _get_assignment(assignment_id: str, sections: list[str] | str | None = None) -> str:
         import json as json_mod
 
-        from sqlalchemy import select
-
         from app.api.v1.helpers import find_user_assignment, get_user_group_ids
         from app.core.database import async_session as _builder_session
         from app.models.agent import Agent
+        from sqlalchemy import select
 
         assignment_uuid, id_err = await _id_arg(assignment_id, "assignment_id")
         if id_err:
@@ -7937,14 +7464,10 @@ def build_agent_builder_tool(
             )
             agent = None
             if assignment is not None:
-                agent_result = await _db.execute(
-                    select(Agent).where(Agent.id == assignment.agent_id)
-                )
+                agent_result = await _db.execute(select(Agent).where(Agent.id == assignment.agent_id))
                 agent = agent_result.scalar_one_or_none()
             if assignment is None or agent is None:
-                return (
-                    f"Assignment `{assignment_id}` not found or you don't " "have access."
-                )
+                return f"Assignment `{assignment_id}` not found or you don't have access."
 
             # Mirror the REST API's ``_visible_trigger_config`` contract via
             # the shared ``webhook_secret_visible`` helper: the
@@ -7954,26 +7477,18 @@ def build_agent_builder_tool(
             # grantees and non-admin viewers of company-managed assignments
             # get it redacted), or the tool becomes a redaction bypass.
             visible_config = assignment.trigger_config
-            if isinstance(visible_config, dict) and visible_config.get(
-                "webhook_secret"
-            ):
+            if isinstance(visible_config, dict) and visible_config.get("webhook_secret"):
                 from app.api.v1.helpers import webhook_secret_visible
 
-                if caller is None or not webhook_secret_visible(
-                    caller, assignment, agent, group_ids
-                ):
+                if caller is None or not webhook_secret_visible(caller, assignment, agent, group_ids):
                     from app.core.utils import strip_webhook_secret
 
                     visible_config = strip_webhook_secret(visible_config)
 
-            trig_cfg = (
-                json_mod.dumps(visible_config) if visible_config else "{}"
-            )
+            trig_cfg = json_mod.dumps(visible_config) if visible_config else "{}"
 
             from app.services.assignment_pause import (
-                OWNER_DEACTIVATED_MESSAGE,
-                is_paused_by_deactivated_owner,
-            )
+                OWNER_DEACTIVATED_MESSAGE, is_paused_by_deactivated_owner)
 
             # No query when the caller owns it: a signed-in account is an active
             # one. ``getattr`` guard for partial test doubles, like the fields
@@ -7988,9 +7503,7 @@ def build_agent_builder_tool(
             # ``getattr`` defaults keep the read tool working against partial
             # test doubles; a real Assignment row always carries these columns.
             hitl = getattr(assignment, "human_in_the_loop", None)
-            hitl_display = (
-                "Inherit from agent" if hitl is None else ("Yes" if hitl else "No")
-            )
+            hitl_display = "Inherit from agent" if hitl is None else ("Yes" if hitl else "No")
 
             def _yn(field: str, default: bool = False) -> str:
                 return "Yes" if getattr(assignment, field, default) else "No"
@@ -8004,9 +7517,7 @@ def build_agent_builder_tool(
             if _assignment_mi is not None:
                 _assignment_max_iterations_display = str(_assignment_mi)
             elif _agent_mi is not None:
-                _assignment_max_iterations_display = (
-                    f"Inherited from agent ({_agent_mi})"
-                )
+                _assignment_max_iterations_display = f"Inherited from agent ({_agent_mi})"
             else:
                 _assignment_max_iterations_display = "Inherited (platform default)"
 
@@ -8019,9 +7530,7 @@ def build_agent_builder_tool(
             # the stored value alone hid a raised budget.
             from app.core.config import settings as _settings
             from app.services.assignment_engine import (
-                describe_effective_timeout,
-                resolve_run_max_iterations,
-            )
+                describe_effective_timeout, resolve_run_max_iterations)
 
             try:
                 _effective_timeout_display = describe_effective_timeout(
@@ -8048,16 +7557,14 @@ def build_agent_builder_tool(
                 f"  • Notify on complete: {_yn('notify_on_complete')}",
                 f"  • Show in digest: {_yn('show_in_digest')}",
                 f"  • Dry run: {_yn('dry_run')}",
-                f"  • Ignore self-triggered events: "
-                f"{_yn('ignore_self_triggered_events')}",
+                f"  • Ignore self-triggered events: {_yn('ignore_self_triggered_events')}",
                 f"  • Retry on failure: {_yn('retry_on_failure')}",
                 f"  • Max retries: {getattr(assignment, 'max_retries', 3)}",
                 # max_iterations is inherit-able: NULL falls back to the agent's
                 # override, then the platform default. Surface which is in effect
                 # so the builder can reason about (and re-edit) it correctly.
                 f"  • Max iterations: {_assignment_max_iterations_display}",
-                f"  • Timeout (seconds): "
-                f"{getattr(assignment, 'timeout_seconds', 300)}",
+                f"  • Timeout (seconds): {getattr(assignment, 'timeout_seconds', 300)}",
                 f"  • Effective timeout: {_effective_timeout_display}",
                 f"  • Organization context: "
                 f"{getattr(assignment, 'organization_context_mode', None) or 'inherit'}"
@@ -8074,7 +7581,8 @@ def build_agent_builder_tool(
             # by the scheduler's own ``next_cron_run``, and the warning when
             # ``trigger_config.timezone`` is not a zone (read as UTC).
             if assignment.trigger_type == "schedule":
-                from app.core.utils import describe_schedule_next_run, schedule_base
+                from app.core.utils import (describe_schedule_next_run,
+                                            schedule_base)
 
                 _sched = describe_schedule_next_run(
                     assignment.trigger_config,
@@ -8082,8 +7590,7 @@ def build_agent_builder_tool(
                 )
                 if _sched["next_run_at"]:
                     parts.append(
-                        f"  • Next run: {_sched['next_run_local']} ({_sched['timezone']}), "
-                        f"{_sched['next_run_at']} UTC"
+                        f"  • Next run: {_sched['next_run_local']} ({_sched['timezone']}), {_sched['next_run_at']} UTC"
                     )
                 else:
                     parts.append("  • Next run: none (cron not parseable)")
@@ -8104,7 +7611,8 @@ def build_agent_builder_tool(
             # trigger's filter dropped before any run.
             if assignment.trigger_type == "integration_event":
                 from app.core.redis import redis_client
-                from app.services.graph_event_subscriptions import delivery_mode
+                from app.services.graph_event_subscriptions import \
+                    delivery_mode
 
                 try:
                     delivery = await delivery_mode(await redis_client(), assignment)
@@ -8120,9 +7628,7 @@ def build_agent_builder_tool(
                     parts.append("  • Delivery: webhook (provider URL)")
                 elif delivery:
                     reason = f" - {delivery['reason']}" if delivery.get("reason") else ""
-                    parts.append(
-                        f"  • Delivery: poll every {delivery.get('interval_seconds', 300) // 60} min{reason}"
-                    )
+                    parts.append(f"  • Delivery: poll every {delivery.get('interval_seconds', 300) // 60} min{reason}")
                 if delivery.get("mode") != "webhook":
                     _catching_up = " (still reading a backlog)" if delivery.get("catching_up") else ""
                     parts.append(f"  • Last poll: {delivery.get('last_poll_at') or 'never'}{_catching_up}")
@@ -8132,7 +7638,8 @@ def build_agent_builder_tool(
                 _filtered = getattr(assignment, "events_filtered_count", None)
                 parts.append(f"  • Events filtered: {_filtered if isinstance(_filtered, int) else 0}")
                 # Why, over the last week: reason -> count, top 10.
-                from app.services.integration_event_filters import filtered_reasons
+                from app.services.integration_event_filters import \
+                    filtered_reasons
 
                 _reasons = await filtered_reasons(assignment.id)
                 if _reasons:
@@ -8226,8 +7733,11 @@ def build_agent_builder_tool(
     ) -> str:
         from app.core.database import async_session as _builder_session
         from app.models.assignment import assignment_text_length_error
-        from app.services.assignment_activation_check import parse_activation_check
-        from app.services.skill_edits import SkillEditError, partial_mode_args, partial_text_update
+        from app.services.assignment_activation_check import \
+            parse_activation_check
+        from app.services.skill_edits import (SkillEditError,
+                                              partial_mode_args,
+                                              partial_text_update)
 
         try:
             uid = uuid.UUID(user_id)
@@ -8344,11 +7854,9 @@ def build_agent_builder_tool(
                 _db, uid, assignment_uuid, action="edit", written=_written, trigger_config=_gate_config
             )
             if perm_err is not None or assignment is None:
-                return perm_err or (
-                    f"Assignment `{assignment_id}` not found or you don't have "
-                    "permission to edit it."
-                )
-            from app.services.builtin_overrides import is_seeded_assignment as _is_seeded_assignment
+                return perm_err or (f"Assignment `{assignment_id}` not found or you don't have permission to edit it.")
+            from app.services.builtin_overrides import \
+                is_seeded_assignment as _is_seeded_assignment
 
             _override_target = _agent is not None and _is_seeded_assignment(_agent, assignment)
             _stored_trigger_before = (
@@ -8403,9 +7911,7 @@ def build_agent_builder_tool(
             # builder).
             if (activation_prompt or "").strip():
                 assignment.activation_prompt = (
-                    None
-                    if activation_prompt.strip().lower() == "none"
-                    else activation_prompt
+                    None if activation_prompt.strip().lower() == "none" else activation_prompt
                 )
                 updated.append("activation_prompt (gate)")
             if check_provided:
@@ -8417,36 +7923,24 @@ def build_agent_builder_tool(
                         return f"{_gate_refusal} Nothing was saved."
                 assignment.activation_check = check_value
                 # A gate check on an integration in error is saved, and named (#1665).
-                from app.services.integration_status import gate_check_integration_warning
+                from app.services.integration_status import \
+                    gate_check_integration_warning
 
                 _gate_warning = await gate_check_integration_warning(_db, check_value) if check_value else None
                 updated.append("activation_check (tool gate)" + (f". {_gate_warning}" if _gate_warning else ""))
             if (description or "").strip():
-                assignment.description = (
-                    None
-                    if description.strip().lower() == "none"
-                    else description.strip()
-                )
+                assignment.description = None if description.strip().lower() == "none" else description.strip()
                 updated.append("description")
             if (ai_label_prompt or "").strip():
-                assignment.ai_label_prompt = (
-                    None
-                    if ai_label_prompt.strip().lower() == "none"
-                    else ai_label_prompt
-                )
+                assignment.ai_label_prompt = None if ai_label_prompt.strip().lower() == "none" else ai_label_prompt
                 updated.append("ai_label_prompt")
             if (human_in_the_loop_prompt or "").strip():
                 assignment.human_in_the_loop_prompt = (
-                    None
-                    if human_in_the_loop_prompt.strip().lower() == "none"
-                    else human_in_the_loop_prompt
+                    None if human_in_the_loop_prompt.strip().lower() == "none" else human_in_the_loop_prompt
                 )
                 updated.append("human_in_the_loop_prompt")
             if trigger_type and trigger_type not in ASSIGNMENT_TRIGGER_TYPES:
-                return (
-                    f"Invalid trigger_type: must be one of "
-                    f"{', '.join(ASSIGNMENT_TRIGGER_TYPES)}"
-                )
+                return f"Invalid trigger_type: must be one of {', '.join(ASSIGNMENT_TRIGGER_TYPES)}"
             parsed_config: dict | None = None
             if trigger_config:
                 parsed_config, config_err = _parse_trigger_config_arg(trigger_config)
@@ -8493,7 +7987,8 @@ def build_agent_builder_tool(
                 if ctem_err is not None:
                     return f"{ctem_err} Nothing was saved."
                 if parsed_config is not None:
-                    from app.services.trigger_provisioning import provision_spec_error
+                    from app.services.trigger_provisioning import \
+                        provision_spec_error
 
                     provision_err = provision_spec_error(trigger_type or assignment.trigger_type, parsed_config)
                     if provision_err is not None:
@@ -8533,9 +8028,7 @@ def build_agent_builder_tool(
             if "trigger_type" in updated or "trigger_config" in updated:
                 from app.core.utils import ensure_webhook_secret
 
-                assignment.trigger_config = ensure_webhook_secret(
-                    assignment.trigger_type, assignment.trigger_config
-                )
+                assignment.trigger_config = ensure_webhook_secret(assignment.trigger_type, assignment.trigger_config)
             if (delay or "").strip():
                 # Strip for both the "provided" check and the clear sentinel so a
                 # padded "  none  " clears the delay and whitespace isn't stored.
@@ -8547,9 +8040,7 @@ def build_agent_builder_tool(
             # (the last clears the override back to NULL so it inherits from the
             # parent agent). This is the on/off boolean - distinct from the
             # ``human_in_the_loop_prompt`` override handled above.
-            hitl_value, hitl_err, hitl_provided = _parse_optional_bool_arg(
-                human_in_the_loop, allow_inherit=True
-            )
+            hitl_value, hitl_err, hitl_provided = _parse_optional_bool_arg(human_in_the_loop, allow_inherit=True)
             if hitl_provided:
                 if hitl_err:
                     return f"Invalid human_in_the_loop: {hitl_err}"
@@ -8571,18 +8062,12 @@ def build_agent_builder_tool(
                 ("ignore_self_triggered_events", ignore_self_triggered_events),
                 ("retry_on_failure", retry_on_failure),
             ):
-                _bool_val, _bool_err, _bool_provided = _parse_optional_bool_arg(
-                    _bool_raw
-                )
+                _bool_val, _bool_err, _bool_provided = _parse_optional_bool_arg(_bool_raw)
                 if not _bool_provided:
                     continue
                 if _bool_err:
                     return f"Invalid {_bool_field}: {_bool_err}"
-                if (
-                    _bool_field == "enabled"
-                    and _bool_val is True
-                    and is_emergency_stopped(assignment)
-                ):
+                if _bool_field == "enabled" and _bool_val is True and is_emergency_stopped(assignment):
                     # Same boundary as the REST route: an assignment the
                     # emergency stop paused is only resumed by lifting the
                     # stop, with a recorded reason — never one at a time by
@@ -8618,9 +8103,7 @@ def build_agent_builder_tool(
             # it inherits (agent override -> platform default). A real value is
             # clamped to the shared ceiling.
             from app.models.general_assistant_config import (
-                MAX_ITERATIONS_CEILING,
-                clamp_max_iterations,
-            )
+                MAX_ITERATIONS_CEILING, clamp_max_iterations)
 
             if isinstance(max_iterations, str) and max_iterations.strip().lower() in (
                 "none",
@@ -8639,11 +8122,7 @@ def build_agent_builder_tool(
                 if _mi_provided:
                     if _mi_err:
                         return _mi_err
-                    assignment.max_iterations = (
-                        clamp_max_iterations(_mi_val)
-                        if _mi_val is not None
-                        else None
-                    )
+                    assignment.max_iterations = clamp_max_iterations(_mi_val) if _mi_val is not None else None
                     updated.append("max_iterations")
 
             # wait_policy: wins over the agent's; "none" clears it.
@@ -8665,7 +8144,8 @@ def build_agent_builder_tool(
                 updated.append("organization_context_mode")
             # organization_context_categories: a list, "none" (empty) or "inherit" (#11533).
             if organization_context_categories is not None and organization_context_categories != "":
-                from app.services.organization.categories import check_categories
+                from app.services.organization.categories import \
+                    check_categories
 
                 try:
                     assignment.organization_context_categories = check_categories(organization_context_categories)
@@ -8679,21 +8159,17 @@ def build_agent_builder_tool(
             # A seeded assignment of a built-in agent: the execution settings just
             # written are the operator's overrides, stored apart so a boot keeps them (#5350).
             if _override_target:
-                from app.services.builtin_overrides import (
-                    ASSIGNMENT_OVERRIDE_FIELDS as _OVR_FIELDS,
-                )
-                from app.services.builtin_overrides import (
-                    OverrideError as _OverrideError,
-                )
-                from app.services.builtin_overrides import (
-                    normalize_overrides as _normalize_overrides,
-                )
-                from app.services.builtin_overrides import (
-                    override_only_trigger_change as _override_only_trigger_change,
-                )
-                from app.services.builtin_overrides import (
-                    write_override as _write_override,
-                )
+                from app.services.builtin_overrides import \
+                    ASSIGNMENT_OVERRIDE_FIELDS as _OVR_FIELDS
+                from app.services.builtin_overrides import \
+                    OverrideError as _OverrideError
+                from app.services.builtin_overrides import \
+                    normalize_overrides as _normalize_overrides
+                from app.services.builtin_overrides import \
+                    override_only_trigger_change as \
+                    _override_only_trigger_change
+                from app.services.builtin_overrides import \
+                    write_override as _write_override
 
                 _raw_ovr = {f: getattr(assignment, f) for f in _OVR_FIELDS if f in updated}
                 if "trigger_config" in updated:
@@ -8732,36 +8208,26 @@ def build_agent_builder_tool(
             # Best-effort: a failure to resolve the acting user must not block
             # the update the LLM asked for.
             if "enabled" in updated and was_enabled != assignment.enabled:
+                from app.models.user import User as _User
+                from app.services.assignment_pause import \
+                    actor_display_name as _actor_display_name
+                from app.services.assignment_pause import \
+                    pause_assignment as _pause_assignment
+                from app.services.assignment_pause import \
+                    record_pause_audit as _record_pause_audit
+                from app.services.assignment_pause import \
+                    resume_assignment as _resume_assignment
+                from app.services.assignment_pause import \
+                    switch_off_reason as _switch_off_reason
                 from sqlalchemy import select as _select
 
-                from app.models.user import User as _User
-                from app.services.assignment_pause import (
-                    actor_display_name as _actor_display_name,
-                )
-                from app.services.assignment_pause import (
-                    pause_assignment as _pause_assignment,
-                )
-                from app.services.assignment_pause import (
-                    record_pause_audit as _record_pause_audit,
-                )
-                from app.services.assignment_pause import (
-                    resume_assignment as _resume_assignment,
-                )
-                from app.services.assignment_pause import (
-                    switch_off_reason as _switch_off_reason,
-                )
-
-                _actor_res = await _db.execute(
-                    _select(_User).where(_User.id == uid)
-                )
+                _actor_res = await _db.execute(_select(_User).where(_User.id == uid))
                 acting_user = _actor_res.scalar_one_or_none()
                 # Same label rule as every other caller: a display name, not
                 # an email. This banner renders to everyone who can read the
                 # assignment, so an agent-driven pause must not leak the acting
                 # user's email where a UI pause shows only their name.
-                actor_label = (
-                    _actor_display_name(acting_user) if acting_user else str(uid)
-                )
+                actor_label = _actor_display_name(acting_user) if acting_user else str(uid)
                 if not assignment.enabled:
                     _pause_details = (
                         "Paused by an agent through the agent-builder "
@@ -8786,19 +8252,15 @@ def build_agent_builder_tool(
                             details=_pause_details,
                         )
                 elif acting_user is not None:
-                    await _resume_assignment(
-                        _db, assignment=assignment, user=acting_user
-                    )
+                    await _resume_assignment(_db, assignment=assignment, user=acting_user)
                 else:
                     # Unresolvable actor (deleted user): still drop the stamp,
                     # or an *enabled* assignment would keep claiming it is
                     # paused.
-                    from app.services.assignment_pause import (
-                        clear_pause_provenance as _clear_pause_provenance,
-                    )
-                    from app.services.assignment_pause import (
-                        mark_schedule_resumed as _mark_schedule_resumed,
-                    )
+                    from app.services.assignment_pause import \
+                        clear_pause_provenance as _clear_pause_provenance
+                    from app.services.assignment_pause import \
+                        mark_schedule_resumed as _mark_schedule_resumed
 
                     _clear_pause_provenance(assignment)
                     _mark_schedule_resumed(assignment)
@@ -8851,8 +8313,7 @@ def build_agent_builder_tool(
             )
             if perm_err is not None or assignment is None:
                 return perm_err or (
-                    f"Assignment `{assignment_id}` not found or you don't have "
-                    "permission to delete it."
+                    f"Assignment `{assignment_id}` not found or you don't have permission to delete it."
                 )
 
             wf_name = assignment.name
@@ -8860,14 +8321,10 @@ def build_agent_builder_tool(
             # end "no longer recorded": refuse and name it.
             blocking_runs = await _active_runs_blocking_delete(_db, assignment.id)
             if blocking_runs and defer:
-                return await _schedule_assignment_retirement(
-                    _db, uid, assignment, assignment_id, blocking_runs
-                )
+                return await _schedule_assignment_retirement(_db, uid, assignment, assignment_id, blocking_runs)
             if blocking_runs:
                 await _db.rollback()
-                return _delete_blocked_by_runs_message(
-                    assignment_id, wf_name, blocking_runs
-                )
+                return _delete_blocked_by_runs_message(assignment_id, wf_name, blocking_runs)
             # A deleted seeded fleet health check stays deleted: its fleet opts out.
             from app.services.fleets import record_health_check_deleted
 
@@ -8894,19 +8351,16 @@ def build_agent_builder_tool(
     async def _trigger_assignment_tool(assignment_id: str, payload: str = "") -> str:
         import json as json_mod
 
-        from sqlalchemy import select as sa_select
-
-        from app.api.v1.helpers import (
-            active_run_refusal,
-            find_user_assignment,
-            get_user_group_ids,
-            manual_trigger_overlap,
-            manual_trigger_refusal,
-            manual_trigger_run_scope,
-            manual_trigger_skipped,
-        )
+        from app.api.v1.helpers import (active_run_refusal,
+                                        find_user_assignment,
+                                        get_user_group_ids,
+                                        manual_trigger_overlap,
+                                        manual_trigger_refusal,
+                                        manual_trigger_run_scope,
+                                        manual_trigger_skipped)
         from app.core.database import async_session as _builder_session
         from app.models.agent import Agent
+        from sqlalchemy import select as sa_select
 
         try:
             uid = uuid.UUID(user_id)
@@ -8932,14 +8386,10 @@ def build_agent_builder_tool(
             )
             agent = None
             if assignment is not None:
-                agent_result = await _db.execute(
-                    sa_select(Agent).where(Agent.id == assignment.agent_id)
-                )
+                agent_result = await _db.execute(sa_select(Agent).where(Agent.id == assignment.agent_id))
                 agent = agent_result.scalar_one_or_none()
             if assignment is None or agent is None:
-                return (
-                    f"Assignment `{assignment_id}` not found or you don't " "have access."
-                )
+                return f"Assignment `{assignment_id}` not found or you don't have access."
 
             # The REST ``trigger_assignment_manual`` gate, shared: enabled
             # assignment and agent, company-managed admin-only unless it runs
@@ -8950,14 +8400,10 @@ def build_agent_builder_tool(
                 return _trigger_refusal_message(refusal, assignment, agent)
 
             from app.services.assignment_pause import (
-                OWNER_DEACTIVATED_MESSAGE,
-                AssignmentOwnerDeactivatedError,
-                is_paused_by_deactivated_owner,
-            )
+                OWNER_DEACTIVATED_MESSAGE, AssignmentOwnerDeactivatedError,
+                is_paused_by_deactivated_owner)
 
-            paused_answer = (
-                f"Assignment **{assignment.name}** was not triggered. {OWNER_DEACTIVATED_MESSAGE}"
-            )
+            paused_answer = f"Assignment **{assignment.name}** was not triggered. {OWNER_DEACTIVATED_MESSAGE}"
             # Paused while its owner is deactivated, like the REST
             # trigger route: after the shared gate, before the overlap guard.
             if await is_paused_by_deactivated_owner(_db, assignment):
@@ -8975,9 +8421,8 @@ def build_agent_builder_tool(
                     return "Invalid payload: must be valid JSON."
 
             try:
-                from app.services.assignment_engine import (
-                    trigger_assignment as _do_trigger,
-                )
+                from app.services.assignment_engine import \
+                    trigger_assignment as _do_trigger
 
                 run_scope = manual_trigger_run_scope(assignment, agent, uid)
                 run_id = await _do_trigger(
@@ -8996,15 +8441,11 @@ def build_agent_builder_tool(
                     owed_conversation_id=owed_conversation_id,
                 )
                 if run_id is None:
-                    refusal = await active_run_refusal(
-                        _db, assignment.id, run_scope
-                    ) or manual_trigger_skipped(run_scope)
+                    refusal = await active_run_refusal(_db, assignment.id, run_scope) or manual_trigger_skipped(
+                        run_scope
+                    )
                     return _trigger_refusal_message(refusal, assignment, agent)
-                told = (
-                    "\n  • This conversation is told when the run ends."
-                    if owed_conversation_id is not None
-                    else ""
-                )
+                told = "\n  • This conversation is told when the run ends." if owed_conversation_id is not None else ""
                 return (
                     f"Assignment **{assignment.name}** triggered successfully!\n"
                     f"  • Run ID: `{run_id}`\n"
@@ -9067,13 +8508,11 @@ def build_agent_builder_tool(
         from app.api.v1.helpers import agent_tool_admin_bypass
         from app.core.database import async_session as _builder_session
         from app.services.audit import log_audit
-        from app.services.run_bulk_cancel import (
-            CANCELLABLE_RUN_STATUSES,
-            BulkCancelFilter,
-            BulkCancelFilterError,
-            cancel_waiting_runs,
-            count_cancellable_runs,
-        )
+        from app.services.run_bulk_cancel import (CANCELLABLE_RUN_STATUSES,
+                                                  BulkCancelFilter,
+                                                  BulkCancelFilterError,
+                                                  cancel_waiting_runs,
+                                                  count_cancellable_runs)
 
         try:
             uid = uuid.UUID(user_id)
@@ -9089,9 +8528,10 @@ def build_agent_builder_tool(
             assignment_uuid, id_err = _validate_id_arg(assignment_id, "assignment_id")
             if id_err:
                 return id_err
-        statuses = tuple(
-            dict.fromkeys(s.strip().lower() for s in (status or "").split(",") if s.strip())
-        ) or CANCELLABLE_RUN_STATUSES
+        statuses = (
+            tuple(dict.fromkeys(s.strip().lower() for s in (status or "").split(",") if s.strip()))
+            or CANCELLABLE_RUN_STATUSES
+        )
         before = None
         if created_before:
             try:
@@ -9166,7 +8606,9 @@ def build_agent_builder_tool(
     async def _partner_list_runs(
         agent_id: str, assignment_id: str, status: str, search: str, scope: str, limit: int, offset: int
     ) -> str | None:
-        from app.a2a.partner_owner_reads import audit_partner_read, list_owner_runs, partner_owner_id
+        from app.a2a.partner_owner_reads import (audit_partner_read,
+                                                 list_owner_runs,
+                                                 partner_owner_id)
         from app.a2a.partner_runs import list_partner_runs
         from app.a2a.partner_scope import current_partner
 
@@ -9202,7 +8644,9 @@ def build_agent_builder_tool(
         return await list_partner_runs(partner, agent_id=agent_uuid, status=status, limit=limit, offset=offset)
 
     async def _partner_get_run(run_id: str) -> str | None:
-        from app.a2a.partner_owner_reads import audit_partner_read, get_owner_run, partner_owner_id
+        from app.a2a.partner_owner_reads import (audit_partner_read,
+                                                 get_owner_run,
+                                                 partner_owner_id)
         from app.a2a.partner_runs import get_partner_run
         from app.a2a.partner_scope import current_partner
 
@@ -9231,12 +8675,11 @@ def build_agent_builder_tool(
         limit: int = 20,
         offset: int = 0,
     ) -> str:
-        from sqlalchemy import Text, cast, func, or_, select
-
         from app.api.v1.helpers import run_visible_filter
         from app.core.database import async_session as _builder_session
         from app.models.agent import Agent
         from app.models.assignment import Assignment, AssignmentRun
+        from sqlalchemy import Text, cast, func, or_, select
 
         partner_reply = await _partner_list_runs(agent_id, assignment_id, status, search, scope, limit, offset)
         if partner_reply is not None:
@@ -9254,25 +8697,18 @@ def build_agent_builder_tool(
                 return id_err
         assignment_uuid = None
         if assignment_id:
-            assignment_uuid, id_err = await _id_arg(
-                assignment_id, "assignment_id"
-            )
+            assignment_uuid, id_err = await _id_arg(assignment_id, "assignment_id")
             if id_err:
                 return id_err
 
-        limit, offset, page_err = _coerce_page_args(
-            limit, offset, default_limit=20
-        )
+        limit, offset, page_err = _coerce_page_args(limit, offset, default_limit=20)
         if page_err:
             return page_err
 
         _known_statuses = _run_status_vocabulary()
         status = (status or "").strip().lower()
         if status and status not in _known_statuses:
-            return (
-                f"Invalid status `{status}`. Use one of: "
-                f"{', '.join(_known_statuses)}."
-            )
+            return f"Invalid status `{status}`. Use one of: {', '.join(_known_statuses)}."
 
         scope = (scope or "visible").strip().lower()
         if scope not in ("visible", "all"):
@@ -9340,9 +8776,7 @@ def build_agent_builder_tool(
                 pattern = f"%{search}%"
                 payload_searchable = _searchable_trigger_payload()
                 q = (
-                    q.join(
-                        Agent, AssignmentRun.agent_id == Agent.id, isouter=True
-                    )
+                    q.join(Agent, AssignmentRun.agent_id == Agent.id, isouter=True)
                     .join(
                         Assignment,
                         AssignmentRun.assignment_id == Assignment.id,
@@ -9355,9 +8789,7 @@ def build_agent_builder_tool(
                             AssignmentRun.result_summary.ilike(pattern),
                             AssignmentRun.error.ilike(pattern),
                             payload_searchable.ilike(pattern),
-                            cast(AssignmentRun.actions_taken, Text).ilike(
-                                pattern
-                            ),
+                            cast(AssignmentRun.actions_taken, Text).ilike(pattern),
                         )
                     )
                 )
@@ -9403,10 +8835,7 @@ def build_agent_builder_tool(
                 runs = runs[:limit]
                 if not runs:
                     if offset:
-                        return (
-                            f"No more runs matching `{search}` at offset "
-                            f"{offset}. Use a smaller offset."
-                        )
+                        return f"No more runs matching `{search}` at offset {offset}. Use a smaller offset."
                     # A bare "No runs found." sends the model into a loop of
                     # search-term variants — spell out what was
                     # searched and what to try instead.
@@ -9427,56 +8856,34 @@ def build_agent_builder_tool(
                         "again."
                     )
             else:
-                total = (
-                    await _db.execute(
-                        select(func.count()).select_from(q.subquery())
-                    )
-                ).scalar() or 0
+                total = (await _db.execute(select(func.count()).select_from(q.subquery()))).scalar() or 0
                 if not total:
                     return "No runs found."
 
                 result = await _db.execute(
-                    q.order_by(
-                        AssignmentRun.created_at.desc(), AssignmentRun.id
-                    )
-                    .limit(limit)
-                    .offset(offset)
+                    q.order_by(AssignmentRun.created_at.desc(), AssignmentRun.id).limit(limit).offset(offset)
                 )
                 runs = result.scalars().all()
                 if not runs:
-                    return (
-                        f"No runs on this page (offset {offset} of {total} "
-                        "total). Use a smaller offset."
-                    )
+                    return f"No runs on this page (offset {offset} of {total} total). Use a smaller offset."
 
             # Batch-resolve agent / assignment names for display.
             run_agent_ids = {r.agent_id for r in runs if r.agent_id}
             run_wf_ids = {r.assignment_id for r in runs if r.assignment_id}
             agent_names: dict = {}
             if run_agent_ids:
-                rows = await _db.execute(
-                    select(Agent.id, Agent.name).where(
-                        Agent.id.in_(run_agent_ids)
-                    )
-                )
+                rows = await _db.execute(select(Agent.id, Agent.name).where(Agent.id.in_(run_agent_ids)))
                 agent_names = {row[0]: row[1] for row in rows.fetchall()}
             wf_names: dict = {}
             if run_wf_ids:
-                rows = await _db.execute(
-                    select(Assignment.id, Assignment.name).where(
-                        Assignment.id.in_(run_wf_ids)
-                    )
-                )
+                rows = await _db.execute(select(Assignment.id, Assignment.name).where(Assignment.id.in_(run_wf_ids)))
                 wf_names = {row[0]: row[1] for row in rows.fetchall()}
 
             scope_label = "all runs (admin)" if admin_all else "visible runs"
             first = offset + 1
             last = offset + len(runs)
             if total is not None:
-                header = (
-                    f"Found {total} run(s) [{scope_label}] — "
-                    f"showing {first}-{last}, most recent first:\n"
-                )
+                header = f"Found {total} run(s) [{scope_label}] — showing {first}-{last}, most recent first:\n"
             else:
                 # Search mode has no exact total (see the COUNT(*) note
                 # above) — "N+" signals that more matches exist.
@@ -9489,22 +8896,16 @@ def build_agent_builder_tool(
             parts: list[str] = [header]
             for r in runs:
                 agent_name = agent_names.get(r.agent_id, "Unknown agent")
-                wf_name = (
-                    wf_names.get(r.assignment_id, "Unknown assignment")
-                    if r.assignment_id
-                    else "(no assignment)"
-                )
+                wf_name = wf_names.get(r.assignment_id, "Unknown assignment") if r.assignment_id else "(no assignment)"
                 created = r.created_at.isoformat() if r.created_at else "?"
-                line = (
-                    f"• `{r.id}` — **{agent_name}** / {wf_name}\n"
-                    f"  Status: {r.status} | Created: {created}"
-                )
+                line = f"• `{r.id}` — **{agent_name}** / {wf_name}\n  Status: {r.status} | Created: {created}"
                 if r.completed_at and r.started_at:
                     secs = (r.completed_at - r.started_at).total_seconds()
                     line += f" | Duration: {secs:.0f}s"
                 if r.status in ("pending", "delayed") and r.assignment_id:
                     # Why it waits and its place in the queue (#2040).
-                    from app.services.run_queue_starvation import queue_wait_line
+                    from app.services.run_queue_starvation import \
+                        queue_wait_line
 
                     waiting = await queue_wait_line(_db, r.id)
                     if waiting:
@@ -9523,31 +8924,23 @@ def build_agent_builder_tool(
                 parts.append(line)
             if total is not None and last < total:
                 parts.append(
-                    f"\n{total - last} more run(s). Call list_runs again "
-                    f"with offset={last} for the next page."
+                    f"\n{total - last} more run(s). Call list_runs again with offset={last} for the next page."
                 )
             elif has_more:
                 parts.append(
-                    f"\nMore matching run(s) exist. Call list_runs again "
-                    f"with offset={last} for the next page."
+                    f"\nMore matching run(s) exist. Call list_runs again with offset={last} for the next page."
                 )
-            parts.append(
-                "\nUse get_run with a run id for full details "
-                "(complete result, error, token usage)."
-            )
+            parts.append("\nUse get_run with a run id for full details (complete result, error, token usage).")
             return "\n".join(parts)
 
     # ── get_run ───────────────────────────────────────────────────────
 
     async def _run_budget_line(_db: AsyncSession, run_uuid: uuid.UUID) -> str | None:
         """``Budget: ...`` of an assignment run, read off its execution payload."""
-        from sqlalchemy import select
-
         from app.models.orchestration import OrchestrationExecution
         from app.services.orchestration_engine import (
-            QUEUE_WAIT_PAYLOAD_KEY,
-            START_BUDGET_PAYLOAD_KEY,
-        )
+            QUEUE_WAIT_PAYLOAD_KEY, START_BUDGET_PAYLOAD_KEY)
+        from sqlalchemy import select
 
         try:
             payload = (
@@ -9572,18 +8965,15 @@ def build_agent_builder_tool(
         return line
 
     async def _get_run(run_id: str, search: str = "") -> str:
-        from sqlalchemy import select
-
-        from app.api.v1.helpers import (
-            openable_parent_runs,
-            run_transcript_readable,
-            run_visible_filter,
-        )
+        from app.api.v1.helpers import (openable_parent_runs,
+                                        run_transcript_readable,
+                                        run_visible_filter)
         from app.core.database import async_session as _builder_session
         from app.models.agent import Agent
         from app.models.assignment import Assignment, AssignmentRun
         from app.services.assignment_engine import TERMINAL_RUN_STATUSES
         from app.services.assignment_run_wake import mark_told
+        from sqlalchemy import select
 
         partner_reply = await _partner_get_run(run_id)
         if partner_reply is not None:
@@ -9607,17 +8997,13 @@ def build_agent_builder_tool(
             # visible-run path costs no extra query — same pattern as
             # ``get_agent``'s admin fallback.
             result = await _db.execute(
-                select(AssignmentRun).where(
-                    AssignmentRun.id == run_uuid, run_visible_filter(uid)
-                )
+                select(AssignmentRun).where(AssignmentRun.id == run_uuid, run_visible_filter(uid))
             )
             run = result.scalar_one_or_none()
             if run is None:
                 caller = await _load_caller_user_for_builder(_db, uid)
                 if agent_tool_admin_bypass(caller):
-                    result = await _db.execute(
-                        select(AssignmentRun).where(AssignmentRun.id == run_uuid)
-                    )
+                    result = await _db.execute(select(AssignmentRun).where(AssignmentRun.id == run_uuid))
                     run = result.scalar_one_or_none()
             if run is None:
                 return f"Run `{run_uuid}` not found."
@@ -9626,9 +9012,7 @@ def build_agent_builder_tool(
             # the same rule as the run itself.
             parent_shown = True
             if run.parent_run_id:
-                openable = await openable_parent_runs(
-                    _db, {run.parent_run_id}, uid, is_admin=False
-                )
+                openable = await openable_parent_runs(_db, {run.parent_run_id}, uid, is_admin=False)
                 if run.parent_run_id not in openable:
                     caller = await _load_caller_user_for_builder(_db, uid)
                     parent_shown = agent_tool_admin_bypass(caller)
@@ -9654,25 +9038,17 @@ def build_agent_builder_tool(
             agent_name = None
             if run.agent_id:
                 agent_name = (
-                    await _db.execute(
-                        select(Agent.name).where(Agent.id == run.agent_id)
-                    )
+                    await _db.execute(select(Agent.name).where(Agent.id == run.agent_id))
                 ).scalar_one_or_none()
             wf_name = None
             if run.assignment_id:
                 wf_name = (
-                    await _db.execute(
-                        select(Assignment.name).where(
-                            Assignment.id == run.assignment_id
-                        )
-                    )
+                    await _db.execute(select(Assignment.name).where(Assignment.id == run.assignment_id))
                 ).scalar_one_or_none()
 
             trigger_source = None
             if isinstance(run.trigger_context, dict):
-                trigger_source = run.trigger_context.get(
-                    "type"
-                ) or run.trigger_context.get("source")
+                trigger_source = run.trigger_context.get("type") or run.trigger_context.get("source")
 
             parts = [
                 f"# Run `{run.id}`",
@@ -9723,7 +9099,8 @@ def build_agent_builder_tool(
                 if budget_line:
                     parts.append(budget_line)
                 if run.status in ("pending", "delayed"):
-                    from app.services.run_queue_starvation import queue_wait_line
+                    from app.services.run_queue_starvation import \
+                        queue_wait_line
 
                     waiting = await queue_wait_line(_db, run.id)
                     if waiting:
@@ -9735,10 +9112,7 @@ def build_agent_builder_tool(
                 # Counted apart: a pause for a person is neither queue nor work time (#1645).
                 parts.append(f"Waiting for a person: {_paused:.0f}s (within the duration)")
             if run.total_input_tokens or run.total_output_tokens:
-                parts.append(
-                    f"Tokens: {run.total_input_tokens or 0} in / "
-                    f"{run.total_output_tokens or 0} out"
-                )
+                parts.append(f"Tokens: {run.total_input_tokens or 0} in / {run.total_output_tokens or 0} out")
             if run.retry_count:
                 parts.append(f"Retries: {run.retry_count}")
             if run.actions_taken:
@@ -9774,11 +9148,11 @@ def build_agent_builder_tool(
     # ── list_knowledge_bases ──────────────────────────────────────────
 
     async def _list_knowledge_bases() -> str:
-        from sqlalchemy import select
-
-        from app.api.v1.helpers import caller_visible_filter, get_user_group_ids
+        from app.api.v1.helpers import (caller_visible_filter,
+                                        get_user_group_ids)
         from app.core.database import async_session as _builder_session
         from app.models.knowledge_base import KnowledgeBase
+        from sqlalchemy import select
 
         try:
             uid = uuid.UUID(user_id)
@@ -9810,9 +9184,7 @@ def build_agent_builder_tool(
 
     # ── create_knowledge_base ─────────────────────────────────────────
 
-    async def _create_knowledge_base(
-        name: str, description: str = "", is_company_managed: bool = False
-    ) -> str:
+    async def _create_knowledge_base(name: str, description: str = "", is_company_managed: bool = False) -> str:
         from app.core.database import async_session as _builder_session
         from app.models.knowledge_base import KnowledgeBase
 
@@ -9824,10 +9196,7 @@ def build_agent_builder_tool(
         # row use the stripped form; reject a whitespace-only name.
         name = (name or "").strip()
         if not name:
-            return (
-                "Knowledge base name is required (whitespace-only names are not "
-                "allowed)."
-            )
+            return "Knowledge base name is required (whitespace-only names are not allowed)."
 
         # Friendly tool message used for both the pre-check hit and the
         # post-IntegrityError race-window recovery — same shape so the LLM
@@ -9867,10 +9236,7 @@ def build_agent_builder_tool(
                 if is_company_managed:
                     caller = await _load_caller_user_for_builder(_db, uid)
                     if caller is None or not caller.is_admin:
-                        return (
-                            "Only admins can create company-managed knowledge "
-                            "bases."
-                        )
+                        return "Only admins can create company-managed knowledge bases."
                 try:
                     # Best-effort pre-check: handles the common case where
                     # the LLM retries the same ``create_knowledge_base``
@@ -9955,16 +9321,14 @@ def build_agent_builder_tool(
                             existing = existing_result.scalars().first()
                         except Exception:
                             logger.exception(
-                                "Agent builder create_knowledge_base race-window "
-                                "re-check failed for user %s",
+                                "Agent builder create_knowledge_base race-window re-check failed for user %s",
                                 uid,
                             )
                             return _failed_message
                         if existing:
                             return _existing_kb_message(existing)
                         logger.exception(
-                            "Agent builder create_knowledge_base integrity error "
-                            "for user %s without race-window match",
+                            "Agent builder create_knowledge_base integrity error for user %s without race-window match",
                             uid,
                         )
                         return _failed_message
@@ -10001,28 +9365,19 @@ def build_agent_builder_tool(
             # in-session block already ran and the failure is during
             # ``__aexit__``.
             if session_acquired:
-                logger.exception(
-                    "Agent builder create_knowledge_base session teardown failed"
-                )
+                logger.exception("Agent builder create_knowledge_base session teardown failed")
             else:
-                logger.exception(
-                    "Agent builder create_knowledge_base failed to acquire session"
-                )
+                logger.exception("Agent builder create_knowledge_base failed to acquire session")
             return _failed_message
 
     # ── add_kb_document ───────────────────────────────────────────────
 
     async def _add_kb_document(knowledge_base_id: str, title: str, content: str) -> str:
-        from app.api.v1.helpers import (
-            get_user_group_ids,
-            user_visible_filter,
-        )
+        from app.api.v1.helpers import get_user_group_ids, user_visible_filter
         from app.core.database import async_session as _builder_session
         from app.models.knowledge_base import KnowledgeBase, KnowledgeDocument
-        from app.services.kb_helpers import (
-            bump_kb_revision,
-            enqueue_document_processing,
-        )
+        from app.services.kb_helpers import (bump_kb_revision,
+                                             enqueue_document_processing)
 
         try:
             uid = uuid.UUID(user_id)
@@ -10052,9 +9407,7 @@ def build_agent_builder_tool(
             kb_result = await _db.execute(
                 sa_select(KnowledgeBase).where(
                     KnowledgeBase.id == kb_uuid,
-                    user_visible_filter(
-                        KnowledgeBase, uid, group_ids, is_admin=agent_tool_admin_bypass(caller)
-                    ),
+                    user_visible_filter(KnowledgeBase, uid, group_ids, is_admin=agent_tool_admin_bypass(caller)),
                 )
             )
             kb = kb_result.scalar_one_or_none()
@@ -10063,10 +9416,7 @@ def build_agent_builder_tool(
                 # ``get_user_knowledge_base``): covers both "row does
                 # not exist" and "row exists but is invisible to the
                 # caller" so a probe cannot distinguish them.
-                return (
-                    f"Knowledge base `{knowledge_base_id}` not found or "
-                    "you don't have access."
-                )
+                return f"Knowledge base `{knowledge_base_id}` not found or you don't have access."
 
             # The REST add-document gate, locks and caller rights alike:
             # package-installed, built-in, company-managed (admin only),
@@ -10111,11 +9461,11 @@ def build_agent_builder_tool(
     # ── list_custom_tools ─────────────────────────────────────────────
 
     async def _list_custom_tools() -> str:
-        from sqlalchemy import select
-
-        from app.api.v1.helpers import caller_visible_filter, get_user_group_ids
+        from app.api.v1.helpers import (caller_visible_filter,
+                                        get_user_group_ids)
         from app.core.database import async_session as _builder_session
         from app.models.custom_tool import CustomTool
+        from sqlalchemy import select
 
         try:
             uid = uuid.UUID(user_id)
@@ -10139,10 +9489,7 @@ def build_agent_builder_tool(
             for ct in tools:
                 cm = " [company-managed]" if ct.is_company_managed else ""
                 enabled = "enabled" if ct.enabled else "disabled"
-                parts.append(
-                    f"• **{ct.name}** (id: `{ct.id}`, {enabled}){cm}\n"
-                    f"  {ct.description or 'No description'}"
-                )
+                parts.append(f"• **{ct.name}** (id: `{ct.id}`, {enabled}){cm}\n  {ct.description or 'No description'}")
             return "\n".join(parts)
 
     # ── get_custom_tool ───────────────────────────────────────────────
@@ -10150,11 +9497,11 @@ def build_agent_builder_tool(
     async def _get_custom_tool(tool_id: str) -> str:
         import json as json_mod
 
-        from sqlalchemy import select
-
-        from app.api.v1.helpers import caller_visible_filter, get_user_group_ids
+        from app.api.v1.helpers import (caller_visible_filter,
+                                        get_user_group_ids)
         from app.core.database import async_session as _builder_session
         from app.models.custom_tool import CustomTool
+        from sqlalchemy import select
 
         tool_uuid, id_err = _validate_id_arg(tool_id, "tool_id")
         if id_err:
@@ -10174,13 +9521,9 @@ def build_agent_builder_tool(
             result = await _db.execute(q)
             ct = result.scalar_one_or_none()
             if not ct:
-                return (
-                    f"Custom tool `{tool_id}` not found or you don't " "have access."
-                )
+                return f"Custom tool `{tool_id}` not found or you don't have access."
 
-            schema_str = (
-                json_mod.dumps(ct.input_schema, indent=2) if ct.input_schema else "None"
-            )
+            schema_str = json_mod.dumps(ct.input_schema, indent=2) if ct.input_schema else "None"
             parts = [
                 f"**{ct.name}**",
                 f"  • ID: `{ct.id}`",
@@ -10195,11 +9538,11 @@ def build_agent_builder_tool(
     # ── list_integrations ─────────────────────────────────────────────
 
     async def _list_integrations() -> str:
-        from sqlalchemy import select
-
-        from app.api.v1.helpers import caller_visible_filter, get_user_group_ids
+        from app.api.v1.helpers import (caller_visible_filter,
+                                        get_user_group_ids)
         from app.core.database import async_session as _builder_session
         from app.models.integration import Integration
+        from sqlalchemy import select
 
         try:
             uid = uuid.UUID(user_id)
@@ -10219,16 +9562,17 @@ def build_agent_builder_tool(
             if not integrations:
                 return "No integrations found."
 
-            from app.services.integration_credentials import PER_USER_CREDENTIAL_MODE
-            from app.services.integration_user_credentials import connected_user_counts
+            from app.services.integration_credentials import \
+                PER_USER_CREDENTIAL_MODE
+            from app.services.integration_user_credentials import \
+                connected_user_counts
 
             # On a per_user OAuth row, how many people connected their own
             # account: one grouped count for the page, never who.
             per_user_ids = [
                 i.id
                 for i in integrations
-                if i.auth_type == "oauth"
-                and getattr(i, "credential_mode", None) == PER_USER_CREDENTIAL_MODE
+                if i.auth_type == "oauth" and getattr(i, "credential_mode", None) == PER_USER_CREDENTIAL_MODE
             ]
             connected = await connected_user_counts(_db, per_user_ids) if per_user_ids else {}
             # Which way each A2A partner relationship points: one grouped read.
@@ -10264,11 +9608,11 @@ def build_agent_builder_tool(
     async def _list_prompts(
         search: str = "", compact: bool = False, limit: object = None, offset: object = None
     ) -> str:
-        from sqlalchemy import select
-
-        from app.api.v1.helpers import caller_visible_filter, get_user_group_ids
+        from app.api.v1.helpers import (caller_visible_filter,
+                                        get_user_group_ids)
         from app.core.database import async_session as _builder_session
         from app.models.prompt import Prompt
+        from sqlalchemy import select
 
         try:
             uid = uuid.UUID(user_id)
@@ -10285,22 +9629,22 @@ def build_agent_builder_tool(
             rows: list[tuple[str, str, str, str]] = []
             for p in prompts:
                 cm = " [company-managed]" if p.is_company_managed else ""
-                rows.append((
-                    p.name,
-                    p.description or "",
-                    f"• **{p.name}** (id: `{p.id}`){cm}\n  {p.description or 'No description'}",
-                    f"{p.id} | {p.name}{cm}",
-                ))
-            return _catalog_list_page(
-                rows, noun="prompt", search=search, compact=compact, limit=limit, offset=offset
-            )
+                rows.append(
+                    (
+                        p.name,
+                        p.description or "",
+                        f"• **{p.name}** (id: `{p.id}`){cm}\n  {p.description or 'No description'}",
+                        f"{p.id} | {p.name}{cm}",
+                    )
+                )
+            return _catalog_list_page(rows, noun="prompt", search=search, compact=compact, limit=limit, offset=offset)
 
     async def _get_prompt(prompt_id: str) -> str:
-        from sqlalchemy import select
-
-        from app.api.v1.helpers import caller_visible_filter, get_user_group_ids
+        from app.api.v1.helpers import (caller_visible_filter,
+                                        get_user_group_ids)
         from app.core.database import async_session as _builder_session
         from app.models.prompt import Prompt
+        from sqlalchemy import select
 
         prompt_uuid, id_err = _validate_id_arg(prompt_id, "prompt_id")
         if id_err:
@@ -10361,9 +9705,7 @@ def build_agent_builder_tool(
                 return "User not found."
             if is_company_managed and not caller.is_admin:
                 return "Only admins can create company-managed prompts."
-            tag_list = (
-                [t.strip() for t in tags.split(",") if t.strip()] if tags else []
-            )
+            tag_list = [t.strip() for t in tags.split(",") if t.strip()] if tags else []
             prompt = Prompt(
                 user_id=uid,
                 name=name,
@@ -10385,9 +9727,7 @@ def build_agent_builder_tool(
                 )
                 await _db.commit()
             except Exception:
-                logger.exception(
-                    "Agent builder create_prompt failed for user %s", uid
-                )
+                logger.exception("Agent builder create_prompt failed for user %s", uid)
                 await _db.rollback()
                 return "Failed to create prompt. Please try again."
             return (
@@ -10418,7 +9758,9 @@ def build_agent_builder_tool(
         from app.models.prompt import Prompt
         from app.services.prompt_versioning import create_prompt_version
         from app.services.sandbox_workspace.editing import unified_diff
-        from app.services.skill_edits import SKILL_UPDATE_MODES, SkillEditError, new_skill_content
+        from app.services.skill_edits import (SKILL_UPDATE_MODES,
+                                              SkillEditError,
+                                              new_skill_content)
 
         try:
             uid = uuid.UUID(user_id)
@@ -10524,19 +9866,16 @@ def build_agent_builder_tool(
                     )
                 await _db.commit()
             except Exception:
-                logger.exception(
-                    "Agent builder update_prompt failed for prompt %s", prompt_id
-                )
+                logger.exception("Agent builder update_prompt failed for prompt %s", prompt_id)
                 await _db.rollback()
                 return f"Failed to update prompt `{prompt_id}`. Please try again."
             return f"Prompt **{prompt.name}** updated: {', '.join(updated)}.{detail}{access_note}"
 
     async def _delete_prompt(prompt_id: str) -> str:
-        from sqlalchemy import select
-
         from app.core.database import async_session as _builder_session
         from app.models.agent import Agent
         from app.models.prompt import Prompt
+        from sqlalchemy import select
 
         try:
             uid = uuid.UUID(user_id)
@@ -10563,23 +9902,19 @@ def build_agent_builder_tool(
             try:
                 await _db.commit()
             except Exception:
-                logger.exception(
-                    "Agent builder delete_prompt failed for prompt %s", prompt_id
-                )
+                logger.exception("Agent builder delete_prompt failed for prompt %s", prompt_id)
                 await _db.rollback()
                 return f"Failed to delete prompt `{prompt_id}`. Please try again."
             return f"Prompt **{p_name}** has been deleted."
 
     # ── Skills ────────────────────────────────────────────────────────
 
-    async def _list_skills(
-        search: str = "", compact: bool = False, limit: object = None, offset: object = None
-    ) -> str:
-        from sqlalchemy import select
-
-        from app.api.v1.helpers import caller_visible_filter, get_user_group_ids
+    async def _list_skills(search: str = "", compact: bool = False, limit: object = None, offset: object = None) -> str:
+        from app.api.v1.helpers import (caller_visible_filter,
+                                        get_user_group_ids)
         from app.core.database import async_session as _builder_session
         from app.models.agent_skill import AgentSkill
+        from sqlalchemy import select
 
         try:
             uid = uuid.UUID(user_id)
@@ -10598,16 +9933,15 @@ def build_agent_builder_tool(
                 cm = " [company-managed]" if s.is_company_managed else ""
                 src = "URL" if s.url else "inline"
                 state = "enabled" if s.enabled is not False else "disabled"
-                rows.append((
-                    s.name,
-                    s.description or "",
-                    f"• **{s.name}** (id: `{s.id}`, source: {src}){cm}\n"
-                    f"  {s.description or 'No description'}",
-                    f"{s.id} | {s.name} | {state}{cm}",
-                ))
-            return _catalog_list_page(
-                rows, noun="skill", search=search, compact=compact, limit=limit, offset=offset
-            )
+                rows.append(
+                    (
+                        s.name,
+                        s.description or "",
+                        f"• **{s.name}** (id: `{s.id}`, source: {src}){cm}\n  {s.description or 'No description'}",
+                        f"{s.id} | {s.name} | {state}{cm}",
+                    )
+                )
+            return _catalog_list_page(rows, noun="skill", search=search, compact=compact, limit=limit, offset=offset)
 
     async def _search_config_text(query: str = "", scope: object = "") -> str:
         from app.services.config_text_search import search_config_text
@@ -10615,12 +9949,13 @@ def build_agent_builder_tool(
         return await search_config_text(user_id, query, scope)
 
     async def _get_skill(skill_id: str, outline: bool = False, section: str = "") -> str:
-        from sqlalchemy import select
-
-        from app.api.v1.helpers import caller_visible_filter, get_user_group_ids
+        from app.api.v1.helpers import (caller_visible_filter,
+                                        get_user_group_ids)
         from app.core.database import async_session as _builder_session
         from app.models.agent_skill import AgentSkill
-        from app.services.skill_edits import SkillEditError, format_outline, resolve_section
+        from app.services.skill_edits import (SkillEditError, format_outline,
+                                              resolve_section)
+        from sqlalchemy import select
 
         skill_uuid, id_err = await _id_arg(skill_id, "skill_id")
         if id_err:
@@ -10691,11 +10026,11 @@ def build_agent_builder_tool(
     ) -> str:
         from datetime import UTC, datetime
 
-        from fastapi import HTTPException
-
         from app.core.database import async_session as _builder_session
         from app.models.agent_skill import AgentSkill
-        from app.services.skill_source import fetch_skill_content, parse_skill_frontmatter
+        from app.services.skill_source import (fetch_skill_content,
+                                               parse_skill_frontmatter)
+        from fastapi import HTTPException
 
         try:
             uid = uuid.UUID(user_id)
@@ -10717,10 +10052,7 @@ def build_agent_builder_tool(
             # ``content`` is treated as "not provided" (consistent with the
             # emptiness check above), so ``url`` + padded ``content`` is not
             # spuriously rejected as "both".
-            return (
-                "Provide either 'url' (to fetch a SKILL.md) or 'content' (inline "
-                "markdown), not both."
-            )
+            return "Provide either 'url' (to fetch a SKILL.md) or 'content' (inline markdown), not both."
 
         raw_content: str | None = None
         meta: dict[str, str] = {}
@@ -10746,9 +10078,7 @@ def build_agent_builder_tool(
 
         resolved_name = (name or "").strip() or meta.get("name")
         if not resolved_name:
-            resolved_name = (
-                url.rsplit("/", 1)[-1].replace(".md", "") if url else "Untitled Skill"
-            )
+            resolved_name = url.rsplit("/", 1)[-1].replace(".md", "") if url else "Untitled Skill"
 
         async with _builder_session() as _db:
             caller = await _load_caller_user_for_builder(_db, uid)
@@ -10756,9 +10086,7 @@ def build_agent_builder_tool(
                 return "User not found."
             if is_company_managed and not caller.is_admin:
                 return "Only admins can create company-managed skills."
-            tag_list = (
-                [t.strip() for t in tags.split(",") if t.strip()] if tags else []
-            )
+            tag_list = [t.strip() for t in tags.split(",") if t.strip()] if tags else []
             skill = AgentSkill(
                 user_id=uid,
                 url=url or None,
@@ -10773,17 +10101,14 @@ def build_agent_builder_tool(
             )
             _db.add(skill)
             try:
-                from app.services.skill_versioning import version_skill_if_changed
+                from app.services.skill_versioning import \
+                    version_skill_if_changed
 
                 await _db.flush()
-                await version_skill_if_changed(
-                    _db, skill, author_id=uid, commit_message="Initial version"
-                )
+                await version_skill_if_changed(_db, skill, author_id=uid, commit_message="Initial version")
                 await _db.commit()
             except Exception:
-                logger.exception(
-                    "Agent builder create_skill failed for user %s", uid
-                )
+                logger.exception("Agent builder create_skill failed for user %s", uid)
                 await _db.rollback()
                 return "Failed to create skill. Please try again."
             return (
@@ -10816,13 +10141,15 @@ def build_agent_builder_tool(
     ) -> str:
         from datetime import UTC, datetime
 
-        from fastapi import HTTPException
-
         from app.core.database import async_session as _builder_session
         from app.models.agent_skill import AgentSkill
-        from app.services.skill_edits import SKILL_UPDATE_MODES, SkillEditError, new_skill_content
-        from app.services.skill_source import fetch_skill_content, parse_skill_frontmatter
+        from app.services.skill_edits import (SKILL_UPDATE_MODES,
+                                              SkillEditError,
+                                              new_skill_content)
+        from app.services.skill_source import (fetch_skill_content,
+                                               parse_skill_frontmatter)
         from app.services.skill_versioning import version_skill_if_changed
+        from fastapi import HTTPException
 
         try:
             uid = uuid.UUID(user_id)
@@ -10851,10 +10178,7 @@ def build_agent_builder_tool(
         # body is still stored verbatim (its internal/trailing whitespace is
         # meaningful) via the unstripped ``content`` in the storage block.
         if url and (content or "").strip():
-            return (
-                "Provide either 'url' (to re-fetch a SKILL.md) or 'content' "
-                "(inline markdown), not both."
-            )
+            return "Provide either 'url' (to re-fetch a SKILL.md) or 'content' (inline markdown), not both."
         if (content or "").strip():
             # Enforce the same 1 MB size guard as the REST API before storing
             # inline content (``parse_skill_frontmatter`` raises ``HTTPException`` for
@@ -10874,12 +10198,10 @@ def build_agent_builder_tool(
             )
             if perm_err is not None or skill is None:
                 return perm_err or f"Skill `{skill_id}` not found."
-            from app.services.builtin_overrides import (
-                OverrideError,
-                builtin_skill_refusal,
-                is_builtin_skill,
-                normalize_skill_notes,
-            )
+            from app.services.builtin_overrides import (OverrideError,
+                                                        builtin_skill_refusal,
+                                                        is_builtin_skill,
+                                                        normalize_skill_notes)
 
             notes_sent = isinstance(customer_notes, str) and bool(customer_notes.strip())
             if is_builtin_skill(skill):
@@ -11033,25 +10355,24 @@ def build_agent_builder_tool(
             try:
                 # A version per change, as every writer writes: a bad write
                 # is rolled back from the skill's history.
-                await version_skill_if_changed(
-                    _db, skill, author_id=uid, commit_message=f"update_skill ({mode})"
-                )
+                await version_skill_if_changed(_db, skill, author_id=uid, commit_message=f"update_skill ({mode})")
                 await _db.commit()
             except Exception:
-                logger.exception(
-                    "Agent builder update_skill failed for skill %s", skill_id
-                )
+                logger.exception("Agent builder update_skill failed for skill %s", skill_id)
                 await _db.rollback()
                 return f"Failed to update skill `{skill_id}`. Please try again."
-            size = f" Content: {len(skill.content)} characters." if new_content is not None and skill.content is not None else ""
+            size = (
+                f" Content: {len(skill.content)} characters."
+                if new_content is not None and skill.content is not None
+                else ""
+            )
             return f"Skill **{skill.name}** updated: {', '.join(updated)}.{detail}{size}{access_note}"
 
     async def _delete_skill(skill_id: str) -> str:
-        from sqlalchemy import select
-
         from app.core.database import async_session as _builder_session
         from app.models.agent import Agent
         from app.models.agent_skill import AgentSkill
+        from sqlalchemy import select
 
         try:
             uid = uuid.UUID(user_id)
@@ -11080,9 +10401,7 @@ def build_agent_builder_tool(
             try:
                 await _db.commit()
             except Exception:
-                logger.exception(
-                    "Agent builder delete_skill failed for skill %s", skill_id
-                )
+                logger.exception("Agent builder delete_skill failed for skill %s", skill_id)
                 await _db.rollback()
                 return f"Failed to delete skill `{skill_id}`. Please try again."
             return f"Skill **{s_name}** has been deleted."
@@ -11096,11 +10415,11 @@ def build_agent_builder_tool(
         return None
 
     async def _list_variables() -> str:
-        from sqlalchemy import select
-
-        from app.api.v1.helpers import caller_visible_filter, get_user_group_ids
+        from app.api.v1.helpers import (caller_visible_filter,
+                                        get_user_group_ids)
         from app.core.database import async_session as _builder_session
         from app.models.variable import Variable
+        from sqlalchemy import select
 
         disabled = _variables_disabled()
         if disabled:
@@ -11135,11 +10454,11 @@ def build_agent_builder_tool(
             return "\n".join(parts)
 
     async def _get_variable(variable_id: str) -> str:
-        from sqlalchemy import select
-
-        from app.api.v1.helpers import caller_visible_filter, get_user_group_ids
+        from app.api.v1.helpers import (caller_visible_filter,
+                                        get_user_group_ids)
         from app.core.database import async_session as _builder_session
         from app.models.variable import Variable
+        from sqlalchemy import select
 
         disabled = _variables_disabled()
         if disabled:
@@ -11205,9 +10524,7 @@ def build_agent_builder_tool(
                 return "Only admins can create company-managed variables."
             if is_secret and (problem := await _vault_writer_refusal(uid, {"value": value}, _db)):
                 return f"Variable not created - {problem}."
-            tag_list = (
-                [t.strip() for t in tags.split(",") if t.strip()] if tags else []
-            )
+            tag_list = [t.strip() for t in tags.split(",") if t.strip()] if tags else []
             var = Variable(
                 user_id=uid,
                 name=clean_name,
@@ -11225,9 +10542,7 @@ def build_agent_builder_tool(
             try:
                 await _db.commit()
             except Exception:
-                logger.exception(
-                    "Agent builder create_variable failed for user %s", uid
-                )
+                logger.exception("Agent builder create_variable failed for user %s", uid)
                 await _db.rollback()
                 return "Failed to create variable. Please try again."
             return (
@@ -11289,12 +10604,7 @@ def build_agent_builder_tool(
             # it lives encrypted in ``value_enc`` and is NOT decrypted into the
             # plaintext ``value`` column here, so the variable would resolve to
             # an empty string at runtime.  Require an explicit new value.
-            if (
-                was_secret
-                and not var.is_secret
-                and not value
-                and var.value_enc is not None
-            ):
+            if was_secret and not var.is_secret and not value and var.value_enc is not None:
                 return (
                     "Turning off 'is_secret' requires a new 'value': the existing "
                     "secret is stored encrypted and is not revealed into the "
@@ -11377,11 +10687,11 @@ def build_agent_builder_tool(
     # ── MCP Servers ───────────────────────────────────────────────────
 
     async def _list_mcp_servers() -> str:
-        from sqlalchemy import select
-
-        from app.api.v1.helpers import caller_visible_filter, get_user_group_ids
+        from app.api.v1.helpers import (caller_visible_filter,
+                                        get_user_group_ids)
         from app.core.database import async_session as _builder_session
         from app.models.mcp_server import MCPServer
+        from sqlalchemy import select
 
         try:
             uid = uuid.UUID(user_id)
@@ -11401,21 +10711,18 @@ def build_agent_builder_tool(
             for srv in servers:
                 cm = " [company-managed]" if srv.is_company_managed else ""
                 enabled = "enabled" if srv.enabled else "disabled"
-                tool_count = (
-                    len(srv.discovered_tools) if srv.discovered_tools else 0
-                )
+                tool_count = len(srv.discovered_tools) if srv.discovered_tools else 0
                 parts.append(
-                    f"• **{srv.name}** (id: `{srv.id}`, transport: "
-                    f"{srv.transport}, {enabled}, {tool_count} tools){cm}"
+                    f"• **{srv.name}** (id: `{srv.id}`, transport: {srv.transport}, {enabled}, {tool_count} tools){cm}"
                 )
             return "\n".join(parts)
 
     async def _get_mcp_server(server_id: str) -> str:
-        from sqlalchemy import select
-
-        from app.api.v1.helpers import caller_visible_filter, get_user_group_ids
+        from app.api.v1.helpers import (caller_visible_filter,
+                                        get_user_group_ids)
         from app.core.database import async_session as _builder_session
         from app.models.mcp_server import MCPServer
+        from sqlalchemy import select
 
         srv_uuid, id_err = _validate_id_arg(server_id, "server_id")
         if id_err:
@@ -11471,16 +10778,15 @@ def build_agent_builder_tool(
         Masked as the REST responses mask it: the sensitive-name heuristic and
         the secrets a custom bundle's schema declares.
         """
-        from app.api.v1.integration_catalog import missing_required_extra_fields
+        from app.api.v1.integration_catalog import \
+            missing_required_extra_fields
         from app.api.v1.integrations import masked_stored_extra_config
 
         stored = await masked_stored_extra_config(_db, integ)
         # The validation status (#9898): the catalog's required keys, read on
         # the stored config (masked values count as present).
         missing = missing_required_extra_fields(integ.provider, stored)
-        status_line = (
-            "valid" if not missing else "invalid: " + ", ".join(f"{key} missing" for key in missing)
-        )
+        status_line = "valid" if not missing else "invalid: " + ", ".join(f"{key} missing" for key in missing)
         return (
             f"\n  • Extra config now stored (secrets masked): {json.dumps(stored, sort_keys=True, default=str)}"
             f"\n  • Configuration: {status_line}"
@@ -11488,7 +10794,8 @@ def build_agent_builder_tool(
 
     def _platform_base_url_refusal(extra: dict | None) -> str | None:
         """The REST routes' rule (#8386): platform_managed needs a base_url."""
-        from app.api.v1.integration_catalog import PLATFORM_MANAGED_NEEDS_BASE_URL, platform_base_url
+        from app.api.v1.integration_catalog import (
+            PLATFORM_MANAGED_NEEDS_BASE_URL, platform_base_url)
 
         return None if platform_base_url(extra) else PLATFORM_MANAGED_NEEDS_BASE_URL
 
@@ -11497,9 +10804,7 @@ def build_agent_builder_tool(
         if not token_url:
             return None
         from app.integrations.token_endpoint import (
-            TokenEndpointRefusedError,
-            assert_token_endpoint_allowed,
-        )
+            TokenEndpointRefusedError, assert_token_endpoint_allowed)
 
         try:
             await assert_token_endpoint_allowed(token_url)
@@ -11509,11 +10814,9 @@ def build_agent_builder_tool(
 
     async def _mcp_url_refusal(url: str, transport: str, *, routed: bool) -> str | None:
         """The MCP server URL policy the REST routes apply on save."""
-        from app.tools.mcp_destinations import (
-            REMOTE_TRANSPORTS,
-            MCPServerURLRefusedError,
-            assert_server_url_allowed,
-        )
+        from app.tools.mcp_destinations import (REMOTE_TRANSPORTS,
+                                                MCPServerURLRefusedError,
+                                                assert_server_url_allowed)
 
         if transport not in REMOTE_TRANSPORTS:
             return None
@@ -11563,9 +10866,7 @@ def build_agent_builder_tool(
         if transport == "stdio" and not command:
             return "Invalid MCP server: the 'stdio' transport requires a 'command'."
         if transport in ("sse", "streamable_http") and not url:
-            return (
-                f"Invalid MCP server: the '{transport}' transport requires a 'url'."
-            )
+            return f"Invalid MCP server: the '{transport}' transport requires a 'url'."
         if url_error := await _mcp_url_refusal(url, transport, routed=False):
             return url_error
 
@@ -11608,18 +10909,14 @@ def build_agent_builder_tool(
                 args=arg_list or None,
                 env_enc=encrypt_value(json.dumps(env_dict)) if env_dict else None,
                 url=url or None,
-                headers_enc=(
-                    encrypt_value(json.dumps(headers_dict)) if headers_dict else None
-                ),
+                headers_enc=(encrypt_value(json.dumps(headers_dict)) if headers_dict else None),
                 is_company_managed=is_company_managed,
             )
             _db.add(srv)
             try:
                 await _db.commit()
             except Exception:
-                logger.exception(
-                    "Agent builder create_mcp_server failed for user %s", uid
-                )
+                logger.exception("Agent builder create_mcp_server failed for user %s", uid)
                 await _db.rollback()
                 return "Failed to create MCP server. Please try again."
             return (
@@ -11750,8 +11047,10 @@ def build_agent_builder_tool(
                         f"The {label} is still masked and does not match the "
                         f"stored one. Ask the user for the full {label}."
                     )
-                if field == "token_url" and restored_urls[field] != value and (
-                    token_url_error := await _token_url_refusal(restored_urls[field])
+                if (
+                    field == "token_url"
+                    and restored_urls[field] != value
+                    and (token_url_error := await _token_url_refusal(restored_urls[field]))
                 ):
                     return token_url_error
             url = restored_urls.get("url", url)
@@ -11783,7 +11082,9 @@ def build_agent_builder_tool(
             if new_args is not None:
                 changes["args"] = new_args
             repoints = any(getattr(srv, field) != value for field, value in changes.items())
-            replaced = {column for column, value in (("env_enc", env_dict), ("headers_enc", headers_dict)) if value is not None}
+            replaced = {
+                column for column, value in (("env_enc", env_dict), ("headers_enc", headers_dict)) if value is not None
+            }
             if client_secret:
                 replaced.add("client_secret_enc")
             if problem := await _retained_reference_refusal(srv, uid, _db, repoints=repoints, replaced=replaced):
@@ -11878,9 +11179,7 @@ def build_agent_builder_tool(
             try:
                 await _db.commit()
             except Exception:
-                logger.exception(
-                    "Agent builder update_mcp_server failed for server %s", server_id
-                )
+                logger.exception("Agent builder update_mcp_server failed for server %s", server_id)
                 await _db.rollback()
                 return f"Failed to update MCP server `{server_id}`. Please try again."
             # A save rediscovers the server's tools (#3946), as the page's
@@ -11914,11 +11213,10 @@ def build_agent_builder_tool(
         return f" Tools rediscovered: {len(tools)}."
 
     async def _delete_mcp_server(server_id: str) -> str:
-        from sqlalchemy import select
-
         from app.core.database import async_session as _builder_session
         from app.models.agent import Agent
         from app.models.mcp_server import MCPServer
+        from sqlalchemy import select
 
         try:
             uid = uuid.UUID(user_id)
@@ -11945,16 +11243,12 @@ def build_agent_builder_tool(
             agents_result = await _db.execute(select(Agent))
             for agent in agents_result.scalars().all():
                 if agent.mcp_server_ids and sid in agent.mcp_server_ids:
-                    agent.mcp_server_ids = [
-                        v for v in agent.mcp_server_ids if v != sid
-                    ]
+                    agent.mcp_server_ids = [v for v in agent.mcp_server_ids if v != sid]
             await _db.delete(srv)
             try:
                 await _db.commit()
             except Exception:
-                logger.exception(
-                    "Agent builder delete_mcp_server failed for server %s", server_id
-                )
+                logger.exception("Agent builder delete_mcp_server failed for server %s", server_id)
                 await _db.rollback()
                 return f"Failed to delete MCP server `{server_id}`. Please try again."
             return f"MCP server **{s_name}** has been deleted."
@@ -11978,7 +11272,8 @@ def build_agent_builder_tool(
     ) -> str:
         from app.core.database import async_session as _builder_session
         from app.models.custom_tool import CustomTool
-        from app.services.custom_tool_versioning import record_custom_tool_version
+        from app.services.custom_tool_versioning import \
+            record_custom_tool_version
 
         disabled = _custom_tools_disabled()
         if disabled:
@@ -11989,10 +11284,7 @@ def build_agent_builder_tool(
             return "Custom tool creation is not available for anonymous users."
         name = (name or "").strip()
         if not name:
-            return (
-                "Custom tool name is required (whitespace-only names are not "
-                "allowed)."
-            )
+            return "Custom tool name is required (whitespace-only names are not allowed)."
         if language not in ("javascript", "python"):
             return "Invalid language: must be 'javascript' or 'python'."
 
@@ -12006,9 +11298,7 @@ def build_agent_builder_tool(
                 return "User not found."
             if is_company_managed and not caller.is_admin:
                 return "Only admins can create company-managed tools."
-            tag_list = (
-                [t.strip() for t in tags.split(",") if t.strip()] if tags else []
-            )
+            tag_list = [t.strip() for t in tags.split(",") if t.strip()] if tags else []
             tool = CustomTool(
                 user_id=uid,
                 name=name,
@@ -12024,9 +11314,7 @@ def build_agent_builder_tool(
                 await record_custom_tool_version(_db, tool, author_id=uid)
                 await _db.commit()
             except Exception:
-                logger.exception(
-                    "Agent builder create_custom_tool failed for user %s", uid
-                )
+                logger.exception("Agent builder create_custom_tool failed for user %s", uid)
                 await _db.rollback()
                 return "Failed to create custom tool. Please try again."
             return (
@@ -12048,7 +11336,8 @@ def build_agent_builder_tool(
     ) -> str:
         from app.core.database import async_session as _builder_session
         from app.models.custom_tool import CustomTool
-        from app.services.custom_tool_versioning import record_custom_tool_version
+        from app.services.custom_tool_versioning import \
+            record_custom_tool_version
 
         disabled = _custom_tools_disabled()
         if disabled:
@@ -12089,9 +11378,7 @@ def build_agent_builder_tool(
                 or language
                 or tags
             )
-            if content_change and (
-                synced_err := await source_managed_custom_tool_error(_db, tool)
-            ):
+            if content_change and (synced_err := await source_managed_custom_tool_error(_db, tool)):
                 return f"{synced_err}."
             # A tool without history keeps what this edit replaces.
             await record_custom_tool_version(_db, tool, author_id=None)
@@ -12127,19 +11414,16 @@ def build_agent_builder_tool(
                 await record_custom_tool_version(_db, tool, author_id=uid)
                 await _db.commit()
             except Exception:
-                logger.exception(
-                    "Agent builder update_custom_tool failed for tool %s", tool_id
-                )
+                logger.exception("Agent builder update_custom_tool failed for tool %s", tool_id)
                 await _db.rollback()
                 return f"Failed to update custom tool `{tool_id}`. Please try again."
             return f"Custom tool **{tool.name}** updated: {', '.join(updated)}."
 
     async def _delete_custom_tool(tool_id: str) -> str:
-        from sqlalchemy import select
-
         from app.core.database import async_session as _builder_session
         from app.models.agent import Agent
         from app.models.custom_tool import CustomTool
+        from sqlalchemy import select
 
         disabled = _custom_tools_disabled()
         if disabled:
@@ -12163,29 +11447,21 @@ def build_agent_builder_tool(
             )
             if perm_err is not None or tool is None:
                 return perm_err or f"Custom tool `{tool_id}` not found."
-            if origin_err := await package_origin_custom_tool_error(
-                _db, tool.id, action="deleted"
-            ):
+            if origin_err := await package_origin_custom_tool_error(_db, tool.id, action="deleted"):
                 return f"{origin_err}."
-            if synced_err := await source_managed_custom_tool_error(
-                _db, tool, action="deleted"
-            ):
+            if synced_err := await source_managed_custom_tool_error(_db, tool, action="deleted"):
                 return f"{synced_err}."
             t_name = tool.name
             tid = str(tool.id)
             agents_result = await _db.execute(select(Agent))
             for agent in agents_result.scalars().all():
                 if agent.custom_tool_ids and tid in agent.custom_tool_ids:
-                    agent.custom_tool_ids = [
-                        v for v in agent.custom_tool_ids if v != tid
-                    ]
+                    agent.custom_tool_ids = [v for v in agent.custom_tool_ids if v != tid]
             await _db.delete(tool)
             try:
                 await _db.commit()
             except Exception:
-                logger.exception(
-                    "Agent builder delete_custom_tool failed for tool %s", tool_id
-                )
+                logger.exception("Agent builder delete_custom_tool failed for tool %s", tool_id)
                 await _db.rollback()
                 return f"Failed to delete custom tool `{tool_id}`. Please try again."
             return f"Custom tool **{t_name}** has been deleted."
@@ -12193,11 +11469,11 @@ def build_agent_builder_tool(
     # ── Knowledge Bases (get / update / delete + documents) ───────────
 
     async def _get_knowledge_base(knowledge_base_id: str) -> str:
-        from sqlalchemy import select
-
-        from app.api.v1.helpers import caller_visible_filter, get_user_group_ids
+        from app.api.v1.helpers import (caller_visible_filter,
+                                        get_user_group_ids)
         from app.core.database import async_session as _builder_session
         from app.models.knowledge_base import KnowledgeBase
+        from sqlalchemy import select
 
         kb_uuid, id_err = _validate_id_arg(knowledge_base_id, "knowledge_base_id")
         if id_err:
@@ -12214,10 +11490,7 @@ def build_agent_builder_tool(
             result = await _db.execute(q)
             kb = result.scalar_one_or_none()
             if not kb:
-                return (
-                    f"Knowledge base `{knowledge_base_id}` not found or "
-                    "you don't have access."
-                )
+                return f"Knowledge base `{knowledge_base_id}` not found or you don't have access."
             parts = [
                 f"**{kb.name}**",
                 f"  • ID: `{kb.id}`",
@@ -12299,9 +11572,9 @@ def build_agent_builder_tool(
                             "(platform-wide visibility) status of a knowledge "
                             "base."
                         )
+                    from app.api.v1.helpers import \
+                        handle_company_managed_toggle
                     from fastapi import HTTPException
-
-                    from app.api.v1.helpers import handle_company_managed_toggle
 
                     try:
                         await handle_company_managed_toggle(
@@ -12326,21 +11599,17 @@ def build_agent_builder_tool(
                     knowledge_base_id,
                 )
                 await _db.rollback()
-                return (
-                    f"Failed to update knowledge base `{knowledge_base_id}`. "
-                    "Please try again."
-                )
+                return f"Failed to update knowledge base `{knowledge_base_id}`. Please try again."
             return f"Knowledge base **{kb.name}** updated: {', '.join(updated)}."
 
     async def _delete_knowledge_base(knowledge_base_id: str) -> str:
-        from sqlalchemy import delete as sa_delete
-        from sqlalchemy import select
-
         from app.core.database import async_session as _builder_session
         from app.models.agent import Agent
         from app.models.assignment import Assignment
         from app.models.embedding import Embedding
         from app.models.knowledge_base import KnowledgeBase, KnowledgeDocument
+        from sqlalchemy import delete as sa_delete
+        from sqlalchemy import select
 
         try:
             uid = uuid.UUID(user_id)
@@ -12384,40 +11653,24 @@ def build_agent_builder_tool(
             agents_result = await _db.execute(select(Agent))
             for agent in agents_result.scalars().all():
                 if agent.knowledge_base_ids and kid in agent.knowledge_base_ids:
-                    agent.knowledge_base_ids = [
-                        v for v in agent.knowledge_base_ids if v != kid
-                    ]
+                    agent.knowledge_base_ids = [v for v in agent.knowledge_base_ids if v != kid]
             assignments_result = await _db.execute(select(Assignment))
             for assignment in assignments_result.scalars().all():
-                if (
-                    assignment.read_knowledge_base_ids
-                    and kid in assignment.read_knowledge_base_ids
-                ):
-                    assignment.read_knowledge_base_ids = [
-                        v for v in assignment.read_knowledge_base_ids if v != kid
-                    ]
+                if assignment.read_knowledge_base_ids and kid in assignment.read_knowledge_base_ids:
+                    assignment.read_knowledge_base_ids = [v for v in assignment.read_knowledge_base_ids if v != kid]
 
             doc_ids = [
                 str(doc_id)
                 for doc_id in (
-                    await _db.execute(
-                        select(KnowledgeDocument.id).where(
-                            KnowledgeDocument.knowledge_base_id == kb.id
-                        )
-                    )
+                    await _db.execute(select(KnowledgeDocument.id).where(KnowledgeDocument.knowledge_base_id == kb.id))
                 )
                 .scalars()
                 .all()
             ]
-            await _db.execute(
-                sa_delete(Embedding).where(Embedding.knowledge_base_id == kb.id)
-            )
-            await _db.execute(
-                sa_delete(KnowledgeDocument).where(
-                    KnowledgeDocument.knowledge_base_id == kb.id
-                )
-            )
-            from app.services.kb_helpers import cancel_document_jobs_after_commit
+            await _db.execute(sa_delete(Embedding).where(Embedding.knowledge_base_id == kb.id))
+            await _db.execute(sa_delete(KnowledgeDocument).where(KnowledgeDocument.knowledge_base_id == kb.id))
+            from app.services.kb_helpers import \
+                cancel_document_jobs_after_commit
 
             cancel_document_jobs_after_commit(_db, doc_ids)
             await _db.delete(kb)
@@ -12429,18 +11682,15 @@ def build_agent_builder_tool(
                     knowledge_base_id,
                 )
                 await _db.rollback()
-                return (
-                    f"Failed to delete knowledge base `{knowledge_base_id}`. "
-                    "Please try again."
-                )
+                return f"Failed to delete knowledge base `{knowledge_base_id}`. Please try again."
             return f"Knowledge base **{kb_name}** and its documents have been deleted."
 
     async def _list_kb_documents(knowledge_base_id: str) -> str:
-        from sqlalchemy import select
-
-        from app.api.v1.helpers import caller_visible_filter, get_user_group_ids
+        from app.api.v1.helpers import (caller_visible_filter,
+                                        get_user_group_ids)
         from app.core.database import async_session as _builder_session
         from app.models.knowledge_base import KnowledgeBase, KnowledgeDocument
+        from sqlalchemy import select
 
         kb_uuid, id_err = _validate_id_arg(knowledge_base_id, "knowledge_base_id")
         if id_err:
@@ -12456,10 +11706,7 @@ def build_agent_builder_tool(
             kb_q = kb_q.where(caller_visible_filter(KnowledgeBase, uid, group_ids))
             kb = (await _db.execute(kb_q)).scalar_one_or_none()
             if not kb:
-                return (
-                    f"Knowledge base `{knowledge_base_id}` not found or "
-                    "you don't have access."
-                )
+                return f"Knowledge base `{knowledge_base_id}` not found or you don't have access."
             docs_result = await _db.execute(
                 select(KnowledgeDocument)
                 .where(KnowledgeDocument.knowledge_base_id == kb.id)
@@ -12469,22 +11716,17 @@ def build_agent_builder_tool(
             docs = docs_result.scalars().all()
             if not docs:
                 return f"Knowledge base **{kb.name}** has no documents."
-            parts: list[str] = [
-                f"Documents in **{kb.name}** ({len(docs)} shown):\n"
-            ]
+            parts: list[str] = [f"Documents in **{kb.name}** ({len(docs)} shown):\n"]
             for d in docs:
-                parts.append(
-                    f"• **{d.filename}** (id: `{d.id}`, type: {d.source_type}, "
-                    f"status: {d.status})"
-                )
+                parts.append(f"• **{d.filename}** (id: `{d.id}`, type: {d.source_type}, status: {d.status})")
             return "\n".join(parts)
 
     async def _get_kb_document(knowledge_base_id: str, document_id: str) -> str:
-        from sqlalchemy import select
-
-        from app.api.v1.helpers import caller_visible_filter, get_user_group_ids
+        from app.api.v1.helpers import (caller_visible_filter,
+                                        get_user_group_ids)
         from app.core.database import async_session as _builder_session
         from app.models.knowledge_base import KnowledgeBase, KnowledgeDocument
+        from sqlalchemy import select
 
         kb_uuid, id_err = _validate_id_arg(knowledge_base_id, "knowledge_base_id")
         if id_err:
@@ -12506,10 +11748,7 @@ def build_agent_builder_tool(
             kb_q = kb_q.where(caller_visible_filter(KnowledgeBase, uid, group_ids))
             kb = (await _db.execute(kb_q)).scalar_one_or_none()
             if not kb:
-                return (
-                    f"Knowledge base `{knowledge_base_id}` not found or "
-                    "you don't have access."
-                )
+                return f"Knowledge base `{knowledge_base_id}` not found or you don't have access."
             doc = (
                 await _db.execute(
                     select(KnowledgeDocument).where(
@@ -12519,10 +11758,7 @@ def build_agent_builder_tool(
                 )
             ).scalar_one_or_none()
             if not doc:
-                return (
-                    f"Document `{document_id}` not found in knowledge base "
-                    f"**{kb.name}**."
-                )
+                return f"Document `{document_id}` not found in knowledge base **{kb.name}**."
 
             # Exact, deterministic fetch by id — NOT semantic ranking. The raw
             # text is stored on the document row at insert time, so it is
@@ -12548,7 +11784,8 @@ def build_agent_builder_tool(
                     "via search_knowledge."
                 )
             if doc.status == "error" and doc.error_message:
-                from app.services.kb_document_errors import public_error_message
+                from app.services.kb_document_errors import \
+                    public_error_message
 
                 parts.append(f"  • Error: {public_error_message(doc.error_message)}")
 
@@ -12564,16 +11801,13 @@ def build_agent_builder_tool(
                 parts.append("Content (full):")
                 parts.append(doc.content)
             else:
-                parts.append(
-                    "Content (full): (no stored text content for this document)"
-                )
+                parts.append("Content (full): (no stored text content for this document)")
             return "\n".join(parts)
 
     async def _delete_kb_document(knowledge_base_id: str, document_id: str) -> str:
-        from sqlalchemy import select
-
         from app.core.database import async_session as _builder_session
         from app.models.knowledge_base import KnowledgeBase, KnowledgeDocument
+        from sqlalchemy import select
 
         try:
             uid = uuid.UUID(user_id)
@@ -12599,9 +11833,7 @@ def build_agent_builder_tool(
                 return perm_err or f"Knowledge base `{knowledge_base_id}` not found."
             # Caller rights were checked by the loader; the KB's own locks
             # (package-installed, built-in, read-only) come from the shared gate.
-            if write_err := await writable_knowledge_base_error(
-                _db, kb, content_action="delete documents from it"
-            ):
+            if write_err := await writable_knowledge_base_error(_db, kb, content_action="delete documents from it"):
                 return _as_sentence(write_err)
 
             doc = (
@@ -12616,9 +11848,7 @@ def build_agent_builder_tool(
                 return f"Document `{document_id}` not found in this knowledge base."
 
             from app.services.kb_helpers import (
-                bump_kb_revision,
-                cancel_document_jobs_after_commit,
-            )
+                bump_kb_revision, cancel_document_jobs_after_commit)
 
             doc_name = doc.filename
             doc_chunks = doc.chunk_count or 0
@@ -12628,9 +11858,8 @@ def build_agent_builder_tool(
             # ``knowledge_base_id`` cascades), so they are NOT removed when the
             # document row is deleted and would keep surfacing in RAG / hybrid
             # search.  Keep the KB's denormalised ``chunk_count`` in sync.
-            from sqlalchemy import delete as sa_delete
-
             from app.models.embedding import Embedding
+            from sqlalchemy import delete as sa_delete
 
             await _db.execute(
                 sa_delete(Embedding).where(
@@ -12653,9 +11882,7 @@ def build_agent_builder_tool(
             try:
                 await _db.commit()
             except Exception:
-                logger.exception(
-                    "Agent builder delete_kb_document failed for doc %s", document_id
-                )
+                logger.exception("Agent builder delete_kb_document failed for doc %s", document_id)
                 await _db.rollback()
                 return f"Failed to delete document `{document_id}`. Please try again."
             return f"Document **{doc_name}** deleted from **{kb.name}**."
@@ -12677,17 +11904,14 @@ def build_agent_builder_tool(
         """
         import hashlib
 
-        from sqlalchemy import select
-
         from app.core.database import async_session as _builder_session
         from app.models.knowledge_base import KnowledgeBase, KnowledgeDocument
-        from app.services.kb_helpers import (
-            apply_document_write_timeout,
-            bump_kb_revision,
-            enqueue_document_processing,
-            log_kb_activity,
-            reset_changed_document,
-        )
+        from app.services.kb_helpers import (apply_document_write_timeout,
+                                             bump_kb_revision,
+                                             enqueue_document_processing,
+                                             log_kb_activity,
+                                             reset_changed_document)
+        from sqlalchemy import select
 
         try:
             uid = uuid.UUID(user_id)
@@ -12795,10 +12019,10 @@ def build_agent_builder_tool(
             "Platform events (trigger_type 'platform_event', trigger_config "
             '{"event": one event name below or a list of them, '
             '"filter": {"status": "done"} (the filter keys below, dotted paths; a list value means any of; '
-            'a value on a list-valued key such as fleet_impact.targets matches when it is one of its elements; '
-            'a key also takes an operator object: eq, ne, in, not_in, starts_with, ends_with, contains, '
+            "a value on a list-valued key such as fleet_impact.targets matches when it is one of its elements; "
+            "a key also takes an operator object: eq, ne, in, not_in, starts_with, ends_with, contains, "
             'matches (a whole-value regular expression), exists, e.g. {"correlation_key": {"starts_with": "mail:"}}, '
-            'and filters combine with all / any (lists of filters) and not (one filter)), '
+            "and filters combine with all / any (lists of filters) and not (one filter)), "
             '"scope": "own", "fleet" or "all", '
             '"once": true or false, "expires_at": "2026-11-02T09:00:00Z" (optional deadline)}; '
             "'own' (default) delivers only events on objects the assignment's agent created, "
@@ -12824,7 +12048,8 @@ def build_agent_builder_tool(
     ) -> str:
         """Set a one-off watch that wakes a background task of *agent_id*."""
         from app.core.database import async_session as _builder_session
-        from app.services.platform_event_task_watches import TaskWatchError, create_watch
+        from app.services.platform_event_task_watches import (TaskWatchError,
+                                                              create_watch)
 
         uid = safe_uuid(user_id)
         if uid is None:
@@ -12836,7 +12061,7 @@ def build_agent_builder_tool(
             try:
                 filter = json.loads(filter)
             except ValueError:
-                return "filter must be a JSON object, for example {\"correlation_key\": \"dev:x\"}."
+                return 'filter must be a JSON object, for example {"correlation_key": "dev:x"}.'
         async with _builder_session() as _db:
             agent, perm_err = await _load_writable_agent_for_builder(_db, uid, agent_uuid, action="run")
             if perm_err is not None or agent is None:
@@ -12865,7 +12090,8 @@ def build_agent_builder_tool(
     async def _list_platform_event_watches(include_ended: bool = False) -> str:
         """The caller's task watches."""
         from app.core.database import async_session as _builder_session
-        from app.services.platform_event_task_watches import list_watches, state
+        from app.services.platform_event_task_watches import (list_watches,
+                                                              state)
 
         uid = safe_uuid(user_id)
         if uid is None:
@@ -12890,7 +12116,8 @@ def build_agent_builder_tool(
     async def _cancel_platform_event_watch(watch_id: str = "") -> str:
         """Cancel one of the caller's armed task watches."""
         from app.core.database import async_session as _builder_session
-        from app.services.platform_event_task_watches import cancel_watch, state
+        from app.services.platform_event_task_watches import (cancel_watch,
+                                                              state)
 
         uid = safe_uuid(user_id)
         if uid is None:
@@ -12937,11 +12164,11 @@ def build_agent_builder_tool(
         return "\n".join(parts)
 
     async def _get_integration(integration_id: str) -> str:
-        from sqlalchemy import select
-
-        from app.api.v1.helpers import caller_visible_filter, get_user_group_ids
+        from app.api.v1.helpers import (caller_visible_filter,
+                                        get_user_group_ids)
         from app.core.database import async_session as _builder_session
         from app.models.integration import Integration
+        from sqlalchemy import select
 
         integ_uuid, id_err = await _id_arg(integration_id, "integration_id")
         if id_err:
@@ -12957,10 +12184,7 @@ def build_agent_builder_tool(
             q = q.where(caller_visible_filter(Integration, uid, group_ids))
             integ = (await _db.execute(q)).scalar_one_or_none()
             if not integ:
-                return (
-                    f"Integration `{integration_id}` not found or "
-                    "you don't have access."
-                )
+                return f"Integration `{integration_id}` not found or you don't have access."
             parts = [
                 f"**{integ.name}**",
                 f"  • ID: `{integ.id}`",
@@ -12980,7 +12204,8 @@ def build_agent_builder_tool(
             from app.api.v1.integration_catalog import PROVIDER_CATALOG
 
             if "webhook_secret" in ((PROVIDER_CATALOG.get(integ.provider) or {}).get("extra_fields") or {}):
-                from app.services.trigger_provisioning import webhook_secret_state
+                from app.services.trigger_provisioning import \
+                    webhook_secret_state
 
                 parts.append(f"  • Webhook secret: {await webhook_secret_state(integ)}")
             # Which way an A2A partner relationship points (update_integration's
@@ -13010,9 +12235,7 @@ def build_agent_builder_tool(
             # people connected their own - a count, never who.
             if getattr(integ, "auth_type", None) == "oauth":
                 from app.services.integration_user_credentials import (
-                    connected_user_counts,
-                    is_per_user,
-                )
+                    connected_user_counts, is_per_user)
 
                 connected = None
                 if is_per_user(integ):
@@ -13025,16 +12248,13 @@ def build_agent_builder_tool(
                 from app.models.group import Group
 
                 group_uuids = [u for g in shared if (u := safe_uuid(g))]
-                group_rows = await _db.execute(
-                    select(Group.id, Group.name).where(Group.id.in_(group_uuids))
-                )
+                group_rows = await _db.execute(select(Group.id, Group.name).where(Group.id.in_(group_uuids)))
                 group_names = {str(row[0]): row[1] for row in group_rows.all()}
                 tiers = integ.shared_group_permissions or {}
                 parts.append(
                     "  • Shared with groups: "
                     + ", ".join(
-                        f"{group_names.get(g, 'unknown group')} (`{g}`, "
-                        f"{_share_tier_label(tiers.get(g))})"
+                        f"{group_names.get(g, 'unknown group')} (`{g}`, {_share_tier_label(tiers.get(g))})"
                         for g in shared
                     )
                 )
@@ -13043,7 +12263,8 @@ def build_agent_builder_tool(
             # Agents bound to it whose owner lost access: their runs refuse
             # its tools. Names only of the agents the caller can see.
             from app.models.agent import Agent
-            from app.services.resource_exposure import orphaned_agents_of_integration
+            from app.services.resource_exposure import \
+                orphaned_agents_of_integration
 
             orphans = await orphaned_agents_of_integration(_db, integ)
             if orphans:
@@ -13080,25 +12301,20 @@ def build_agent_builder_tool(
         a2a_direction: str = "",
         file_context: FileContext | None = None,
     ) -> str:
-        from fastapi import HTTPException
-
         from app.a2a.providers import requested_direction
         from app.api.v1.integration_catalog import (
-            PROVIDER_CATALOG,
-            is_registration_only_provider,
-            supported_auth_types,
-            unsupported_auth_type_message,
-        )
+            PROVIDER_CATALOG, is_registration_only_provider,
+            supported_auth_types, unsupported_auth_type_message)
         from app.core.database import async_session as _builder_session
         from app.core.security import encrypt_value
         from app.models.integration import Integration
-        from app.services.integration_credentials import apply_oauth_share_consent
-        from app.services.integration_state import (
-            admin_oauth_app,
-            put_on_admin_oauth_app,
-            takes_admin_oauth_app,
-        )
+        from app.services.integration_credentials import \
+            apply_oauth_share_consent
+        from app.services.integration_state import (admin_oauth_app,
+                                                    put_on_admin_oauth_app,
+                                                    takes_admin_oauth_app)
         from app.services.openapi_import import builder_tools as spec_tools
+        from fastapi import HTTPException
 
         try:
             uid = uuid.UUID(user_id)
@@ -13110,15 +12326,9 @@ def build_agent_builder_tool(
 
         catalog = PROVIDER_CATALOG.get(provider)
         if not catalog:
-            return (
-                f"Unknown integration provider: '{provider}'. "
-                "Use `list_integration_catalog` to see valid providers."
-            )
+            return f"Unknown integration provider: '{provider}'. Use `list_integration_catalog` to see valid providers."
         if is_registration_only_provider(provider):
-            return (
-                f"{provider} integrations are managed via platform registration "
-                "and cannot be created manually."
-            )
+            return f"{provider} integrations are managed via platform registration and cannot be created manually."
         # The REST create's rule: an A2A integration always has a direction,
         # inbound unless asked otherwise; any other provider takes none.
         try:
@@ -13159,13 +12369,13 @@ def build_agent_builder_tool(
         if extra_obj:
             from app.api.v1.integration_catalog import (
                 missing_required_extra_fields,
-                missing_required_extra_fields_message,
-            )
+                missing_required_extra_fields_message)
 
             if missing := missing_required_extra_fields(provider, extra_obj):
                 return f"Integration not created - {missing_required_extra_fields_message(provider, missing)}"
             # The REST create's typed-value rule (a domain list, a bounded number).
-            from app.api.v1.integration_catalog import invalid_extra_fields, normalize_typed_extra_fields
+            from app.api.v1.integration_catalog import (
+                invalid_extra_fields, normalize_typed_extra_fields)
 
             if invalid := invalid_extra_fields(provider, extra_obj):
                 return f"Integration not created - {' '.join(invalid)}"
@@ -13178,9 +12388,7 @@ def build_agent_builder_tool(
         wanted_slug, slug_err = _tool_slug_argument(tool_slug)
         if slug_err:
             return f"Integration not created - {slug_err}"
-        share_choice, share_choice_err = _share_connected_account_argument(
-            share_connected_account, credential_mode
-        )
+        share_choice, share_choice_err = _share_connected_account_argument(share_connected_account, credential_mode)
         if share_choice_err:
             return f"Integration not created - {share_choice_err}"
 
@@ -13190,9 +12398,7 @@ def build_agent_builder_tool(
                 return "User not found."
             if is_company_managed and not caller.is_admin:
                 return "Only admins can create company-managed integrations."
-            if problem := await _vault_writer_refusal(
-                uid, {"client_secret": client_secret, "api_key": api_key}, _db
-            ):
+            if problem := await _vault_writer_refusal(uid, {"client_secret": client_secret, "api_key": api_key}, _db):
                 return f"Integration not created - {problem}."
             if problem := await variable_reference_problem(
                 _db, {"client_secret": client_secret, "api_key": api_key}, viewer_ids=[uid]
@@ -13249,7 +12455,8 @@ def build_agent_builder_tool(
             if wanted_slug:
                 # The REST update's check: unique per provider in the
                 # owner scope. The id is set first so the count excludes none.
-                from app.services.integration_tool_slugs import ToolSlugError, validate_tool_slug_change
+                from app.services.integration_tool_slugs import (
+                    ToolSlugError, validate_tool_slug_change)
 
                 integ.id = uuid.uuid4()
                 try:
@@ -13304,9 +12511,7 @@ def build_agent_builder_tool(
                     await provision_settings(_db, integ, direction)
                 await _db.commit()
             except Exception:
-                logger.exception(
-                    "Agent builder create_integration failed for user %s", uid
-                )
+                logger.exception("Agent builder create_integration failed for user %s", uid)
                 await _db.rollback()
                 return "Failed to create integration. Please try again."
             note = spec_tools.tools_line(spec_row) if spec_row is not None else ""
@@ -13315,15 +12520,11 @@ def build_agent_builder_tool(
 
                 note += NEXT_TURN_LINE
             if effective_auth == "oauth":
-                note += (
-                    "\n  • Ready to connect with the platform's OAuth app." if on_admin_app else ""
-                ) + (
+                note += ("\n  • Ready to connect with the platform's OAuth app." if on_admin_app else "") + (
                     "\n  • OAuth integrations still need to be authorized from the "
                     "Integrations UI before they can be used."
                 )
-            slug_line = (
-                f"\n  • Tool suffix: `__{integ.tool_slug}`" if getattr(integ, "tool_slug", None) else ""
-            )
+            slug_line = f"\n  • Tool suffix: `__{integ.tool_slug}`" if getattr(integ, "tool_slug", None) else ""
             if mode_line := _credential_mode_line(integ):
                 note += f"\n  • Credential mode: {mode_line}"
             if share_choice is not None:
@@ -13364,22 +12565,14 @@ def build_agent_builder_tool(
         from app.core.security import decrypt_json, encrypt_value
         from app.models.integration import Integration
         from app.services.integration_credentials import (
-            ShareConsentRefusedError,
-            may_consent_to_share,
-        )
+            ShareConsentRefusedError, may_consent_to_share)
         from app.services.integration_state import (
-            api_key_binding_of,
-            forget_key_bound_elsewhere,
-            repair_onto_admin_oauth_app,
-            replace_oauth_client_id,
-            status_for_auth_type,
-        )
+            api_key_binding_of, forget_key_bound_elsewhere,
+            repair_onto_admin_oauth_app, replace_oauth_client_id,
+            status_for_auth_type)
         from app.services.integration_user_credentials import (
-            apply_share_choice,
-            delete_user_credentials,
-            is_per_user,
-            prune_unreachable_user_credentials,
-        )
+            apply_share_choice, delete_user_credentials, is_per_user,
+            prune_unreachable_user_credentials)
 
         try:
             uid = uuid.UUID(user_id)
@@ -13398,9 +12591,7 @@ def build_agent_builder_tool(
         wanted_slug, slug_err = _tool_slug_argument(tool_slug)
         if slug_err:
             return f"Integration not updated - {slug_err}"
-        share_choice, share_choice_err = _share_connected_account_argument(
-            share_connected_account, credential_mode
-        )
+        share_choice, share_choice_err = _share_connected_account_argument(share_connected_account, credential_mode)
         if share_choice_err:
             return f"Integration not updated - {share_choice_err}"
 
@@ -13474,16 +12665,12 @@ def build_agent_builder_tool(
             wanted_direction = (a2a_direction or "").strip() if isinstance(a2a_direction, str) else ""
             direction_changed = False
             if wanted_direction:
-                from fastapi import HTTPException
-
-                from app.a2a.providers import (
-                    ALL_A2A_PROVIDERS,
-                    DirectionChangeRefusedError,
-                    change_direction,
-                    get_settings,
-                    requested_direction,
-                )
+                from app.a2a.providers import (ALL_A2A_PROVIDERS,
+                                               DirectionChangeRefusedError,
+                                               change_direction, get_settings,
+                                               requested_direction)
                 from app.api.deps import require_chat_enabled
+                from fastapi import HTTPException
 
                 if integ.provider not in ALL_A2A_PROVIDERS:
                     return "Integration not updated - a2a_direction applies only to A2A integrations."
@@ -13507,17 +12694,14 @@ def build_agent_builder_tool(
             # /{id}/openapi's rule): refused before any change, so the guard
             # compares the stored type, never one this call would set.
             if spec_options is not None and auth_type and auth_type != integ.auth_type:
-                return (
-                    "Integration not updated - an API spec replacement cannot be "
-                    "combined with an auth_type change."
-                )
-            if problem := await _vault_writer_refusal(
-                uid, {"client_secret": client_secret, "api_key": api_key}, _db
-            ):
+                return "Integration not updated - an API spec replacement cannot be combined with an auth_type change."
+            if problem := await _vault_writer_refusal(uid, {"client_secret": client_secret, "api_key": api_key}, _db):
                 return f"Integration not updated - {problem}."
             # Resolved with the owner's visibility at use time: both must see it.
             if problem := await variable_reference_problem(
-                _db, {"client_secret": client_secret, "api_key": api_key}, viewer_ids=[uid, getattr(integ, "user_id", None)]
+                _db,
+                {"client_secret": client_secret, "api_key": api_key},
+                viewer_ids=[uid, getattr(integ, "user_id", None)],
             ):
                 return f"Integration not updated - {problem}."
             try:
@@ -13530,10 +12714,10 @@ def build_agent_builder_tool(
             # kept), a secret sent back as the mask kept as stored.
             new_extra = None
             if extra_obj is not None:
-                from fastapi import HTTPException
-
-                from app.api.v1.integration_catalog import normalize_typed_extra_fields
+                from app.api.v1.integration_catalog import \
+                    normalize_typed_extra_fields
                 from app.api.v1.integrations import merged_extra_config
+                from fastapi import HTTPException
 
                 try:
                     new_extra = await merged_extra_config(
@@ -13555,9 +12739,15 @@ def build_agent_builder_tool(
             # Blank strings mean "leave unchanged" here.
             repoints = (new_extra is not None and new_extra != stored_extra) or any(
                 value and value != getattr(integ, field)
-                for field, value in (("authorize_url", authorize_url), ("token_url", token_url), ("auth_type", auth_type))
+                for field, value in (
+                    ("authorize_url", authorize_url),
+                    ("token_url", token_url),
+                    ("auth_type", auth_type),
+                )
             )
-            replaced = {column for column, value in (("api_key_enc", api_key), ("client_secret_enc", client_secret)) if value}
+            replaced = {
+                column for column, value in (("api_key_enc", api_key), ("client_secret_enc", client_secret)) if value
+            }
             # Cleared below only by a switch to platform_managed, never by an edit of one.
             if auth_type == "platform_managed" and integ.auth_type != "platform_managed":
                 replaced |= {"api_key_enc", "client_secret_enc"}
@@ -13577,7 +12767,8 @@ def build_agent_builder_tool(
             if wanted_slug and wanted_slug != getattr(integ, "tool_slug", None):
                 # PUT /integrations/{id}'s path: the same uniqueness
                 # check per provider and owner scope, its message as the answer.
-                from app.services.integration_tool_slugs import ToolSlugError, validate_tool_slug_change
+                from app.services.integration_tool_slugs import (
+                    ToolSlugError, validate_tool_slug_change)
 
                 try:
                     integ.tool_slug = await validate_tool_slug_change(_db, integ, wanted_slug)
@@ -13645,10 +12836,8 @@ def build_agent_builder_tool(
             # type happens before the commit, so no partial change is persisted.
             if auth_type and auth_type != integ.auth_type:
                 from app.api.v1.integration_catalog import (
-                    PROVIDER_CATALOG,
-                    supported_auth_types,
-                    unsupported_auth_type_message,
-                )
+                    PROVIDER_CATALOG, supported_auth_types,
+                    unsupported_auth_type_message)
 
                 new_auth = auth_type
                 catalog = PROVIDER_CATALOG.get(integ.provider, {})
@@ -13684,9 +12873,7 @@ def build_agent_builder_tool(
                 elif old_auth == "platform_managed":
                     integ.status = "not_connected"
                 updated.append("auth_type")
-            api_key_forgotten = forget_key_bound_elsewhere(
-                integ, key_binding_before, new_key_given=bool(api_key)
-            )
+            api_key_forgotten = forget_key_bound_elsewhere(integ, key_binding_before, new_key_given=bool(api_key))
 
             # A new API spec: PUT /{id}/openapi's own path (the admin switch,
             # the rate limit, the same credential type, tool overrides carried,
@@ -13696,9 +12883,7 @@ def build_agent_builder_tool(
                 spec_caller = await _load_caller_user_for_builder(_db, uid)
                 if spec_caller is None:
                     return "User not found."
-                spec_row, spec_refusal = await spec_tools.replace_for_update(
-                    _db, integ, spec_caller, spec_options
-                )
+                spec_row, spec_refusal = await spec_tools.replace_for_update(_db, integ, spec_caller, spec_options)
                 if spec_refusal is not None:
                     return f"Integration not updated - {_as_sentence(spec_refusal)}"
                 updated.append(spec_tools.SPEC_ARGUMENT)
@@ -13715,9 +12900,7 @@ def build_agent_builder_tool(
             # writes them; the run-time rule that a shared agent only resolves
             # the bindings its user may use is ``integration_tools.resolve_agent_integration_bindings``.
             if sharing_given:
-                share_err = await _apply_group_sharing(
-                    _db, integ, share_ids, share_perms
-                )
+                share_err = await _apply_group_sharing(_db, integ, share_ids, share_perms)
                 if share_err:
                     return share_err
                 updated.append("sharing")
@@ -13726,7 +12909,8 @@ def build_agent_builder_tool(
             # same helper (grants cleared going company-managed, agents of
             # other owners unbound going private).
             if cm_change and cm_caller is not None and want_cm is not None:
-                from app.api.v1.integrations import apply_integration_company_managed
+                from app.api.v1.integrations import \
+                    apply_integration_company_managed
 
                 await apply_integration_company_managed(_db, integ, want_cm, actor=cm_caller)
                 updated.append("company-managed")
@@ -13763,9 +12947,7 @@ def build_agent_builder_tool(
                     integ,
                     share_credentials=share_choice,
                     sharing_changed=bool({"auth_type", "sharing", "company-managed"} & set(updated)),
-                    may_consent=may_consent_to_share(
-                        integ, uid, is_admin=bool(getattr(_caller, "is_admin", False))
-                    ),
+                    may_consent=may_consent_to_share(integ, uid, is_admin=bool(getattr(_caller, "is_admin", False))),
                 )
             except ShareConsentRefusedError as exc:
                 await _db.rollback()
@@ -13791,13 +12973,11 @@ def build_agent_builder_tool(
                     integration_id,
                 )
                 await _db.rollback()
-                return (
-                    f"Failed to update integration `{integration_id}`. "
-                    "Please try again."
-                )
+                return f"Failed to update integration `{integration_id}`. Please try again."
             # The agent accounts acting with it are checked again now, as
             # the REST update does, not at their next hourly resync (#9903).
-            from app.services.agent_accounts.listening import sync_integration_accounts
+            from app.services.agent_accounts.listening import \
+                sync_integration_accounts
 
             await sync_integration_accounts(str(integ.id))
             note = ""
@@ -13833,7 +13013,8 @@ def build_agent_builder_tool(
                     f"\n  • A2A direction: {wanted_direction}; the credentials and "
                     "targets of the previous direction were cleared."
                 )
-            from app.services.tool_surface_timing import integration_change_line
+            from app.services.tool_surface_timing import \
+                integration_change_line
 
             note += integration_change_line(updated)
             # Never echo credentials — only report which fields changed.
@@ -13841,11 +13022,10 @@ def build_agent_builder_tool(
             return f"Integration **{integ.name}** updated: {changed}.{note}"
 
     async def _delete_integration(integration_id: str) -> str:
-        from sqlalchemy import select
-
         from app.core.database import async_session as _builder_session
         from app.models.agent import Agent
         from app.models.integration import Integration
+        from sqlalchemy import select
 
         try:
             uid = uuid.UUID(user_id)
@@ -13880,12 +13060,8 @@ def build_agent_builder_tool(
             for agent in agents_result.scalars().all():
                 bindings = agent.integration_bindings or {}
                 if any(iid in ids for ids in bindings.values()):
-                    cleaned = {
-                        k: [v for v in ids if v != iid] for k, ids in bindings.items()
-                    }
-                    agent.integration_bindings = {
-                        k: v for k, v in cleaned.items() if v
-                    }
+                    cleaned = {k: [v for v in ids if v != iid] for k, ids in bindings.items()}
+                    agent.integration_bindings = {k: v for k, v in cleaned.items() if v}
             await _db.delete(integ)
             try:
                 await _db.commit()
@@ -13895,28 +13071,20 @@ def build_agent_builder_tool(
                     integration_id,
                 )
                 await _db.rollback()
-                return (
-                    f"Failed to delete integration `{integration_id}`. "
-                    "Please try again."
-                )
+                return f"Failed to delete integration `{integration_id}`. Please try again."
             return f"Integration **{i_name}** has been deleted."
 
     async def _import_agent_memory(agent_id: str, entries: object = None) -> str:
         """Recreate exported persistent memory entries on an agent."""
-        from pydantic import TypeAdapter, ValidationError
-
-        from app.api.v1.agent_memory import (
-            ImportMemoryEntry,
-            import_scope_error,
-            unknown_user_ids,
-        )
+        from app.api.v1.agent_memory import (ImportMemoryEntry,
+                                             import_scope_error,
+                                             unknown_user_ids)
         from app.core.database import async_session as _builder_session
-        from app.services.persistent_memory import (
-            MEMORY_IMPORT_MAX_ENTRIES,
-            MemoryImportEntry,
-            MemoryImportError,
-            import_memories,
-        )
+        from app.services.persistent_memory import (MEMORY_IMPORT_MAX_ENTRIES,
+                                                    MemoryImportEntry,
+                                                    MemoryImportError,
+                                                    import_memories)
+        from pydantic import TypeAdapter, ValidationError
 
         try:
             uid = uuid.UUID(user_id)
@@ -13933,10 +13101,7 @@ def build_agent_builder_tool(
         if not isinstance(entries, list) or not entries:
             return "`entries` must be a non-empty list of memory entries."
         if len(entries) > MEMORY_IMPORT_MAX_ENTRIES:
-            return (
-                f"At most {MEMORY_IMPORT_MAX_ENTRIES} entries per call; "
-                f"got {len(entries)}. Split the import."
-            )
+            return f"At most {MEMORY_IMPORT_MAX_ENTRIES} entries per call; got {len(entries)}. Split the import."
         try:
             parsed = TypeAdapter(list[ImportMemoryEntry]).validate_python(entries)
         except ValidationError as exc:
@@ -13968,10 +13133,7 @@ def build_agent_builder_tool(
             except MemoryImportError as exc:
                 await _db.rollback()
                 return f"Nothing imported: {exc}"
-            return (
-                f"Imported {len(created)} memory entries into agent "
-                f"**{agent.name}** (`{agent.id}`)."
-            )
+            return f"Imported {len(created)} memory entries into agent **{agent.name}** (`{agent.id}`)."
 
     # Register all functions
     executor.register("list_agent_templates", _list_agent_templates)
@@ -14272,8 +13434,7 @@ def build_agent_builder_tool(
                     "add_builtin_tool_ids": {
                         "type": "string",
                         "description": (
-                            "Built-in tools to enable, comma-separated "
-                            f"({', '.join(_advertised_builtin_tool_ids())})"
+                            f"Built-in tools to enable, comma-separated ({', '.join(_advertised_builtin_tool_ids())})"
                         ),
                         "default": "",
                     },
@@ -14351,8 +13512,7 @@ def build_agent_builder_tool(
                     "provider": {
                         "type": "string",
                         "description": (
-                            "Provider key of the integration catalog "
-                            "(list_integration_catalog lists them)"
+                            "Provider key of the integration catalog (list_integration_catalog lists them)"
                         ),
                     },
                     "integration_id": {
@@ -14475,10 +13635,7 @@ def build_agent_builder_tool(
                     },
                     "ai_label": {
                         "type": "boolean",
-                        "description": (
-                            "If true, outgoing messages are labelled as "
-                            "AI-generated. Default: true"
-                        ),
+                        "description": ("If true, outgoing messages are labelled as AI-generated. Default: true"),
                         "default": True,
                     },
                     "ai_label_prompt": {
@@ -14492,10 +13649,7 @@ def build_agent_builder_tool(
                     },
                     "notify_on_complete": {
                         "type": "boolean",
-                        "description": (
-                            "If true, send the user a notification when the run "
-                            "finishes. Default: false"
-                        ),
+                        "description": ("If true, send the user a notification when the run finishes. Default: false"),
                         "default": False,
                     },
                     "show_in_digest": {
@@ -14536,8 +13690,7 @@ def build_agent_builder_tool(
                     "max_retries": {
                         "type": "integer",
                         "description": (
-                            "Number of retry attempts before giving up when "
-                            "retry_on_failure is true (0-10). Default: 3"
+                            "Number of retry attempts before giving up when retry_on_failure is true (0-10). Default: 3"
                         ),
                         "default": 3,
                     },
@@ -14623,10 +13776,7 @@ def build_agent_builder_tool(
                 "properties": {
                     "search": {
                         "type": "string",
-                        "description": (
-                            "Optional search filter on agent name "
-                            "(case-insensitive substring match)"
-                        ),
+                        "description": ("Optional search filter on agent name (case-insensitive substring match)"),
                         "default": "",
                     },
                     "scope": {
@@ -14644,17 +13794,13 @@ def build_agent_builder_tool(
                     "limit": {
                         "type": "integer",
                         "description": (
-                            "Page size (1-200). Default: 50. Use with "
-                            "offset to page through large platforms."
+                            "Page size (1-200). Default: 50. Use with offset to page through large platforms."
                         ),
                         "default": 50,
                     },
                     "offset": {
                         "type": "integer",
-                        "description": (
-                            "Number of agents to skip (for pagination). "
-                            "Default: 0."
-                        ),
+                        "description": ("Number of agents to skip (for pagination). Default: 0."),
                         "default": 0,
                     },
                     "detail": {
@@ -14694,17 +13840,13 @@ def build_agent_builder_tool(
                 "properties": {
                     "search": {
                         "type": "string",
-                        "description": (
-                            "Optional filter on the group name "
-                            "(case-insensitive substring match)."
-                        ),
+                        "description": ("Optional filter on the group name (case-insensitive substring match)."),
                         "default": "",
                     },
                     "members": {
                         "type": "string",
                         "description": (
-                            "'true' to list the members of each group "
-                            "(administrators only; others see the count)."
+                            "'true' to list the members of each group (administrators only; others see the count)."
                         ),
                         "default": "",
                     },
@@ -14742,27 +13884,20 @@ def build_agent_builder_tool(
                 "properties": {
                     "agent_id": {
                         "type": "string",
-                        "description": (
-                            "Optional agent id (or its first 8+ hex "
-                            "characters) — only runs of this agent"
-                        ),
+                        "description": ("Optional agent id (or its first 8+ hex characters) — only runs of this agent"),
                         "default": "",
                     },
                     "assignment_id": {
                         "type": "string",
                         "description": (
-                            "Optional assignment id (or its first 8+ hex "
-                            "characters) — only runs of this assignment"
+                            "Optional assignment id (or its first 8+ hex characters) — only runs of this assignment"
                         ),
                         "default": "",
                     },
                     "status": {
                         "type": "string",
                         "description": (
-                            "Optional status filter. One of: "
-                            + ", ".join(
-                                f"'{s}'" for s in _run_status_vocabulary()
-                            )
+                            "Optional status filter. One of: " + ", ".join(f"'{s}'" for s in _run_status_vocabulary())
                         ),
                         "default": "",
                     },
@@ -14800,10 +13935,7 @@ def build_agent_builder_tool(
                     },
                     "offset": {
                         "type": "integer",
-                        "description": (
-                            "Number of runs to skip (for pagination). "
-                            "Default: 0."
-                        ),
+                        "description": ("Number of runs to skip (for pagination). Default: 0."),
                         "default": 0,
                     },
                 },
@@ -14839,16 +13971,13 @@ def build_agent_builder_tool(
                     "status": {
                         "type": "string",
                         "description": (
-                            "Comma-separated statuses among 'pending', "
-                            "'delayed', 'queued'. Default: all three."
+                            "Comma-separated statuses among 'pending', 'delayed', 'queued'. Default: all three."
                         ),
                         "default": "",
                     },
                     "created_before": {
                         "type": "string",
-                        "description": (
-                            "ISO-8601 date-time: only runs created before it."
-                        ),
+                        "description": ("ISO-8601 date-time: only runs created before it."),
                         "default": "",
                     },
                     "dry_run": {
@@ -14881,10 +14010,7 @@ def build_agent_builder_tool(
                 "properties": {
                     "run_id": {
                         "type": "string",
-                        "description": (
-                            "The id of the run to retrieve, or its first 8+ "
-                            "hex characters"
-                        ),
+                        "description": ("The id of the run to retrieve, or its first 8+ hex characters"),
                     },
                     "search": {
                         "type": "string",
@@ -14952,16 +14078,12 @@ def build_agent_builder_tool(
                     },
                     "enabled": {
                         "type": "string",
-                        "description": (
-                            "Set to 'true' or 'false' to enable/disable " "the agent"
-                        ),
+                        "description": ("Set to 'true' or 'false' to enable/disable the agent"),
                         "default": "",
                     },
                     "tags": {
                         "type": "string",
-                        "description": (
-                            "Comma-separated tags (replaces existing tags)"
-                        ),
+                        "description": ("Comma-separated tags (replaces existing tags)"),
                         "default": "",
                     },
                     "icon": {
@@ -14971,10 +14093,7 @@ def build_agent_builder_tool(
                     },
                     "output_format": {
                         "type": "string",
-                        "description": (
-                            "Response output format: 'markdown', 'html', "
-                            "'json', or 'plain_text'"
-                        ),
+                        "description": ("Response output format: 'markdown', 'html', 'json', or 'plain_text'"),
                         "default": "",
                     },
                     "llm_model": {
@@ -15042,33 +14161,25 @@ def build_agent_builder_tool(
                     },
                     "mcp_server_ids": {
                         "type": "string",
-                        "description": (
-                            "Comma-separated MCP server UUIDs to attach "
-                            "(REPLACES the current set)"
-                        ),
+                        "description": ("Comma-separated MCP server UUIDs to attach (REPLACES the current set)"),
                         "default": "",
                     },
                     "custom_tool_ids": {
                         "type": "string",
-                        "description": (
-                            "Comma-separated custom tool UUIDs to attach "
-                            "(REPLACES the current set)"
-                        ),
+                        "description": ("Comma-separated custom tool UUIDs to attach (REPLACES the current set)"),
                         "default": "",
                     },
                     "prompt_ids": {
                         "type": "string",
                         "description": (
-                            "Comma-separated prompt UUIDs to inject into the "
-                            "system prompt (REPLACES the current set)"
+                            "Comma-separated prompt UUIDs to inject into the system prompt (REPLACES the current set)"
                         ),
                         "default": "",
                     },
                     "skill_ids": {
                         "type": "string",
                         "description": (
-                            "Comma-separated skill UUIDs to inject into the "
-                            "system prompt (REPLACES the current set)"
+                            "Comma-separated skill UUIDs to inject into the system prompt (REPLACES the current set)"
                         ),
                         "default": "",
                     },
@@ -15088,8 +14199,7 @@ def build_agent_builder_tool(
                     "handover_agent_ids": {
                         "type": "string",
                         "description": (
-                            "Comma-separated agent UUIDs this agent can hand "
-                            "over to (REPLACES the current set)"
+                            "Comma-separated agent UUIDs this agent can hand over to (REPLACES the current set)"
                         ),
                         "default": "",
                     },
@@ -15354,39 +14464,29 @@ def build_agent_builder_tool(
                     },
                     "memory_medium_term_enabled": {
                         "type": "string",
-                        "description": (
-                            "'true'/'false' — Redis 30d consolidated summary."
-                        ),
+                        "description": ("'true'/'false' — Redis 30d consolidated summary."),
                         "default": "",
                     },
                     "memory_persistent_enabled": {
                         "type": "string",
-                        "description": (
-                            "'true'/'false' — durable PostgreSQL fact memory."
-                        ),
+                        "description": ("'true'/'false' — durable PostgreSQL fact memory."),
                         "default": "",
                     },
                     "memory_user_enabled": {
                         "type": "string",
-                        "description": (
-                            "'true'/'false' — cross-agent per-user memory."
-                        ),
+                        "description": ("'true'/'false' — cross-agent per-user memory."),
                         "default": "",
                     },
                     "human_in_the_loop": {
                         "type": "string",
                         "description": (
-                            "'true'/'false' — agent-level HITL default "
-                            "(assignments inherit unless they override)."
+                            "'true'/'false' — agent-level HITL default (assignments inherit unless they override)."
                         ),
                         "default": "",
                     },
                     "human_in_the_loop_prompt": {
                         "type": "string",
-                        "description": (
-                            "Custom HITL instruction prompt. 'none'/'clear' "
-                            "resets to the default."
-                        ),
+                        "description": ("Custom HITL instruction prompt. 'none'/'clear' resets to the default."),
                         "default": "",
                     },
                     "available_channel_types": {
@@ -15426,8 +14526,7 @@ def build_agent_builder_tool(
                     "is_public_catalog": {
                         "type": "string",
                         "description": (
-                            "'true'/'false' - publish to the Filigran AI "
-                            "Catalog (company-managed agent, admin only)."
+                            "'true'/'false' - publish to the Filigran AI Catalog (company-managed agent, admin only)."
                         ),
                         "default": "",
                     },
@@ -15441,10 +14540,7 @@ def build_agent_builder_tool(
                     },
                     "disable_chat": {
                         "type": "string",
-                        "description": (
-                            "'true'/'false' - hide the agent from chat and the "
-                            "LLM proxy."
-                        ),
+                        "description": ("'true'/'false' - hide the agent from chat and the LLM proxy."),
                         "default": "",
                     },
                     "allow_self_fanout": {
@@ -15458,10 +14554,7 @@ def build_agent_builder_tool(
                     },
                     "accept_caller_output_format": {
                         "type": "string",
-                        "description": (
-                            "'true'/'false' - accept a caller's output_schema "
-                            "(default off)."
-                        ),
+                        "description": ("'true'/'false' - accept a caller's output_schema (default off)."),
                         "default": "",
                     },
                     "shared_group_ids": {
@@ -15476,8 +14569,7 @@ def build_agent_builder_tool(
                     "shared_group_permissions": {
                         "type": "string",
                         "description": (
-                            "JSON object {group_id: permission} for per-group "
-                            "access. 'none'/'clear' resets."
+                            "JSON object {group_id: permission} for per-group access. 'none'/'clear' resets."
                         ),
                         "default": "",
                     },
@@ -15515,10 +14607,7 @@ def build_agent_builder_tool(
                     },
                     "config": {
                         "type": "string",
-                        "description": (
-                            "Free-form agent config as a JSON object. "
-                            "'none'/'clear' resets."
-                        ),
+                        "description": ("Free-form agent config as a JSON object. 'none'/'clear' resets."),
                         "default": "",
                     },
                     "binding_mode": {
@@ -15656,10 +14745,7 @@ def build_agent_builder_tool(
                     },
                     "prompt": {
                         "type": "string",
-                        "description": (
-                            "New action prompt (the main instruction executed "
-                            "when the gate passes)"
-                        ),
+                        "description": ("New action prompt (the main instruction executed when the gate passes)"),
                         "default": "",
                     },
                     "activation_prompt": {
@@ -15675,24 +14761,20 @@ def build_agent_builder_tool(
                     },
                     "description": {
                         "type": "string",
-                        "description": (
-                            "New short description. Pass 'none' to clear it."
-                        ),
+                        "description": ("New short description. Pass 'none' to clear it."),
                         "default": "",
                     },
                     "ai_label_prompt": {
                         "type": "string",
                         "description": (
-                            "Custom AI-label prompt override. Pass 'none' to "
-                            "reset to the platform default."
+                            "Custom AI-label prompt override. Pass 'none' to reset to the platform default."
                         ),
                         "default": "",
                     },
                     "human_in_the_loop_prompt": {
                         "type": "string",
                         "description": (
-                            "Custom human-in-the-loop prompt override. Pass "
-                            "'none' to reset to the platform default."
+                            "Custom human-in-the-loop prompt override. Pass 'none' to reset to the platform default."
                         ),
                         "default": "",
                     },
@@ -15711,7 +14793,7 @@ def build_agent_builder_tool(
                         "type": "string",
                         "description": (
                             "New trigger configuration as a JSON string. An "
-                            "integration_event trigger may carry a \"filter\" object; "
+                            'integration_event trigger may carry a "filter" object; '
                             "list_integration_catalog lists each event and its filter keys. "
                             "A work_item trigger takes '{}' or the optional "
                             "correlation_prefix / priority_min keys, and "
@@ -15727,18 +14809,12 @@ def build_agent_builder_tool(
                     "activation_check": _ACTIVATION_CHECK_SCHEMA,
                     "delay": {
                         "type": "string",
-                        "description": (
-                            "New delay before execution (e.g. '10m', '1h'), "
-                            "or 'none' to remove"
-                        ),
+                        "description": ("New delay before execution (e.g. '10m', '1h'), or 'none' to remove"),
                         "default": "",
                     },
                     "enabled": {
                         "type": ["string", "boolean"],
-                        "description": (
-                            "Set to 'true' or 'false' to enable/disable "
-                            "the assignment"
-                        ),
+                        "description": ("Set to 'true' or 'false' to enable/disable the assignment"),
                         "default": "",
                     },
                     "human_in_the_loop": {
@@ -15753,25 +14829,20 @@ def build_agent_builder_tool(
                     },
                     "ai_label": {
                         "type": ["string", "boolean"],
-                        "description": (
-                            "Set to 'true' or 'false' to label outgoing messages "
-                            "as AI-generated."
-                        ),
+                        "description": ("Set to 'true' or 'false' to label outgoing messages as AI-generated."),
                         "default": "",
                     },
                     "notify_on_complete": {
                         "type": ["string", "boolean"],
                         "description": (
-                            "Set to 'true' or 'false' to send the user a "
-                            "notification when the run finishes."
+                            "Set to 'true' or 'false' to send the user a notification when the run finishes."
                         ),
                         "default": "",
                     },
                     "show_in_digest": {
                         "type": ["string", "boolean"],
                         "description": (
-                            "Set to 'true' or 'false' to show the result in "
-                            "'Latest Results' on the dashboard."
+                            "Set to 'true' or 'false' to show the result in 'Latest Results' on the dashboard."
                         ),
                         "default": "",
                     },
@@ -15793,10 +14864,7 @@ def build_agent_builder_tool(
                     },
                     "retry_on_failure": {
                         "type": ["string", "boolean"],
-                        "description": (
-                            "Set to 'true' or 'false' to automatically "
-                            "re-execute the run when it fails."
-                        ),
+                        "description": ("Set to 'true' or 'false' to automatically re-execute the run when it fails."),
                         "default": "",
                     },
                     "max_retries": {
@@ -15888,9 +14956,7 @@ def build_agent_builder_tool(
                     },
                     "payload": {
                         "type": "string",
-                        "description": (
-                            "Optional JSON payload to pass as trigger context"
-                        ),
+                        "description": ("Optional JSON payload to pass as trigger context"),
                         "default": "",
                     },
                 },
@@ -15959,9 +15025,7 @@ def build_agent_builder_tool(
                 "properties": {
                     "knowledge_base_id": {
                         "type": "string",
-                        "description": (
-                            "The UUID of the knowledge base to add the " "document to"
-                        ),
+                        "description": ("The UUID of the knowledge base to add the document to"),
                     },
                     "title": {
                         "type": "string",
@@ -15969,10 +15033,7 @@ def build_agent_builder_tool(
                     },
                     "content": {
                         "type": "string",
-                        "description": (
-                            "The text content of the document "
-                            "(markdown or plain text)"
-                        ),
+                        "description": ("The text content of the document (markdown or plain text)"),
                     },
                 },
                 "required": ["knowledge_base_id", "title", "content"],
@@ -16082,10 +15143,7 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="update_custom_tool",
-            description=(
-                "Update an existing custom tool. Provide only the fields to "
-                "change. Creator or admin only."
-            ),
+            description=("Update an existing custom tool. Provide only the fields to change. Creator or admin only."),
             input_schema={
                 "type": "object",
                 "properties": {
@@ -16252,10 +15310,7 @@ def build_agent_builder_tool(
                 "properties": {
                     "integration_id": {
                         "type": "string",
-                        "description": (
-                            "The id of the integration, or its first 8+ hex "
-                            "characters"
-                        ),
+                        "description": ("The id of the integration, or its first 8+ hex characters"),
                     },
                 },
                 "required": ["integration_id"],
@@ -16306,8 +15361,7 @@ def build_agent_builder_tool(
                     "extra_config": {
                         "type": "string",
                         "description": (
-                            "JSON object string for provider-specific config "
-                            '(e.g. \'{"base_url": "https://..."}\')'
+                            'JSON object string for provider-specific config (e.g. \'{"base_url": "https://..."}\')'
                         ),
                         "default": "",
                     },
@@ -16338,8 +15392,7 @@ def build_agent_builder_tool(
                 "with a group only uses the integrations each member may use."
                 + _SHARE_CONNECTED_ACCOUNT_RULE
                 + " Creator, config-tier "
-                "member or admin only."
-                + _spec_tools.UPDATE_HINT
+                "member or admin only." + _spec_tools.UPDATE_HINT
             ),
             input_schema={
                 "type": "object",
@@ -16408,10 +15461,7 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="delete_integration",
-            description=(
-                "Delete an integration. Creator or admin only. This action cannot "
-                "be undone."
-            ),
+            description=("Delete an integration. Creator or admin only. This action cannot be undone."),
             input_schema={
                 "type": "object",
                 "properties": {
@@ -16475,17 +15525,14 @@ def build_agent_builder_tool(
         # ── Prompts ───────────────────────────────────────────────────
         ToolDefinition(
             name="list_prompts",
-            description=(
-                "List prompts visible to the user (attachable to agents)."
-            ),
+            description=("List prompts visible to the user (attachable to agents)."),
             input_schema=_catalog_list_schema(),
             source="builtin:platform",
         ),
         ToolDefinition(
             name="get_prompt",
             description=(
-                "Get a prompt's details, including its full content "
-                "(never truncated) so it can be faithfully edited."
+                "Get a prompt's details, including its full content (never truncated) so it can be faithfully edited."
             ),
             input_schema={
                 "type": "object",
@@ -16539,8 +15586,7 @@ def build_agent_builder_tool(
             name="update_prompt",
             description=(
                 "Update a prompt; only the fields given change. 'mode' as "
-                "update_skill. A content edit writes a version. Creator or admin only."
-                + _CATALOG_ACCESS_DESCRIPTION
+                "update_skill. A content edit writes a version. Creator or admin only." + _CATALOG_ACCESS_DESCRIPTION
             ),
             input_schema={
                 "type": "object",
@@ -16584,10 +15630,7 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="delete_prompt",
-            description=(
-                "Delete a prompt. Creator or admin only. This action cannot be "
-                "undone."
-            ),
+            description=("Delete a prompt. Creator or admin only. This action cannot be undone."),
             input_schema={
                 "type": "object",
                 "properties": {
@@ -16603,9 +15646,7 @@ def build_agent_builder_tool(
         # ── Skills ────────────────────────────────────────────────────
         ToolDefinition(
             name="list_skills",
-            description=(
-                "List skills visible to the user (instruction sets for agents)."
-            ),
+            description=("List skills visible to the user (instruction sets for agents)."),
             input_schema=_catalog_list_schema(),
             source="builtin:platform",
         ),
@@ -16649,8 +15690,7 @@ def build_agent_builder_tool(
                     "section": {
                         "type": "string",
                         "description": (
-                            "ONE section verbatim: heading text, path "
-                            "'Parent > Child' or outline index '#3'."
+                            "ONE section verbatim: heading text, path 'Parent > Child' or outline index '#3'."
                         ),
                         "default": "",
                     },
@@ -16673,24 +15713,17 @@ def build_agent_builder_tool(
                 "properties": {
                     "name": {
                         "type": "string",
-                        "description": (
-                            "Skill name (optional — derived from frontmatter / "
-                            "URL when omitted)"
-                        ),
+                        "description": ("Skill name (optional — derived from frontmatter / URL when omitted)"),
                         "default": "",
                     },
                     "url": {
                         "type": "string",
-                        "description": (
-                            "URL of a SKILL.md (this or 'content', exactly one)."
-                        ),
+                        "description": ("URL of a SKILL.md (this or 'content', exactly one)."),
                         "default": "",
                     },
                     "content": {
                         "type": "string",
-                        "description": (
-                            "Inline Markdown (this or 'url', exactly one)."
-                        ),
+                        "description": ("Inline Markdown (this or 'url', exactly one)."),
                         "default": "",
                     },
                     "description": {"type": "string", "default": ""},
@@ -16720,8 +15753,7 @@ def build_agent_builder_tool(
                 "Update a skill; only given fields change. 'content' replaces "
                 "the body, drops any URL; 'url' re-fetches SKILL.md (not "
                 "both). Edit long skills by mode, never resend. "
-                "Content edits write a version. Creator or admin only."
-                + _CATALOG_ACCESS_DESCRIPTION
+                "Content edits write a version. Creator or admin only." + _CATALOG_ACCESS_DESCRIPTION
             ),
             input_schema={
                 "type": "object",
@@ -16776,8 +15808,7 @@ def build_agent_builder_tool(
                     "edits": {
                         "type": "array",
                         "description": (
-                            "Mode 'edit': exact find/replace, each find unique "
-                            "(or replace_all); all or nothing."
+                            "Mode 'edit': exact find/replace, each find unique (or replace_all); all or nothing."
                         ),
                         "items": {
                             "type": "object",
@@ -16791,10 +15822,7 @@ def build_agent_builder_tool(
                     },
                     "confirm_shrink": {
                         "type": "boolean",
-                        "description": (
-                            "true lets 'replace' drop over half of a skill "
-                            "of 2,000+ characters."
-                        ),
+                        "description": ("true lets 'replace' drop over half of a skill of 2,000+ characters."),
                         "default": False,
                     },
                     **_CATALOG_ACCESS_PROPERTIES,
@@ -16805,10 +15833,7 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="delete_skill",
-            description=(
-                "Delete a skill. Creator or admin only. This action cannot be "
-                "undone."
-            ),
+            description=("Delete a skill. Creator or admin only. This action cannot be undone."),
             input_schema={
                 "type": "object",
                 "properties": {
@@ -16834,10 +15859,7 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="get_variable",
-            description=(
-                "Get a variable's details. Secret values are masked and never "
-                "returned in plaintext."
-            ),
+            description=("Get a variable's details. Secret values are masked and never returned in plaintext."),
             input_schema={
                 "type": "object",
                 "properties": {
@@ -16885,10 +15907,7 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="update_variable",
-            description=(
-                "Update a variable. Provide only the fields to change. Creator or "
-                "admin only."
-            ),
+            description=("Update a variable. Provide only the fields to change. Creator or admin only."),
             input_schema={
                 "type": "object",
                 "properties": {
@@ -16912,10 +15931,7 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="delete_variable",
-            description=(
-                "Delete a variable. Creator or admin only. This action cannot be "
-                "undone."
-            ),
+            description=("Delete a variable. Creator or admin only. This action cannot be undone."),
             input_schema={
                 "type": "object",
                 "properties": {
@@ -16940,9 +15956,7 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="get_mcp_server",
-            description=(
-                "Get an MCP server's details, including its discovered tools."
-            ),
+            description=("Get an MCP server's details, including its discovered tools."),
             input_schema={
                 "type": "object",
                 "properties": {
@@ -16970,9 +15984,7 @@ def build_agent_builder_tool(
                     "name": {"type": "string", "description": "Server name"},
                     "transport": {
                         "type": "string",
-                        "description": (
-                            "'streamable_http' (default), 'sse', or 'stdio'"
-                        ),
+                        "description": ("'streamable_http' (default), 'sse', or 'stdio'"),
                         "default": "streamable_http",
                     },
                     "command": {
@@ -16982,9 +15994,7 @@ def build_agent_builder_tool(
                     },
                     "args": {
                         "type": "string",
-                        "description": (
-                            "Arguments — a JSON array string or comma-separated"
-                        ),
+                        "description": ("Arguments — a JSON array string or comma-separated"),
                         "default": "",
                     },
                     "url": {
@@ -16994,16 +16004,12 @@ def build_agent_builder_tool(
                     },
                     "env": {
                         "type": "string",
-                        "description": (
-                            "JSON object string of env vars (stored encrypted)"
-                        ),
+                        "description": ("JSON object string of env vars (stored encrypted)"),
                         "default": "",
                     },
                     "headers": {
                         "type": "string",
-                        "description": (
-                            "JSON object string of HTTP headers (stored encrypted)"
-                        ),
+                        "description": ("JSON object string of HTTP headers (stored encrypted)"),
                         "default": "",
                     },
                     "is_company_managed": {
@@ -17130,10 +16136,7 @@ def build_agent_builder_tool(
         # ── Knowledge Bases (get / update / delete + documents) ───────
         ToolDefinition(
             name="get_knowledge_base",
-            description=(
-                "Get a knowledge base's details (document count, chunk count, "
-                "tags, visibility)."
-            ),
+            description=("Get a knowledge base's details (document count, chunk count, tags, visibility)."),
             input_schema={
                 "type": "object",
                 "properties": {
@@ -17233,10 +16236,7 @@ def build_agent_builder_tool(
                     },
                     "document_id": {
                         "type": "string",
-                        "description": (
-                            "The UUID of the document to fetch "
-                            "(e.g. from list_kb_documents)"
-                        ),
+                        "description": ("The UUID of the document to fetch (e.g. from list_kb_documents)"),
                     },
                 },
                 "required": ["knowledge_base_id", "document_id"],
@@ -17246,8 +16246,7 @@ def build_agent_builder_tool(
         ToolDefinition(
             name="delete_kb_document",
             description=(
-                "Delete a single document from a knowledge base. Creator or admin "
-                "only. This action cannot be undone."
+                "Delete a single document from a knowledge base. Creator or admin only. This action cannot be undone."
             ),
             input_schema={
                 "type": "object",
@@ -17302,9 +16301,7 @@ def build_agent_builder_tool(
     # ── Workspaces: their own module, the same executor ───────
     from .workspaces import build_workspace_tools
 
-    workspace_defs, workspace_handlers = build_workspace_tools(
-        user_id, conversation_id=conversation_id
-    )
+    workspace_defs, workspace_handlers = build_workspace_tools(user_id, conversation_id=conversation_id)
     for tool_name, handler in workspace_handlers.items():
         executor.register(tool_name, handler)
     definitions.extend(workspace_defs)

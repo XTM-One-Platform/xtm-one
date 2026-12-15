@@ -16,14 +16,13 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-import pytest
-from sqlalchemy.dialects import postgresql
-
 import app.core.database as database
 import app.services.builtin_tools.scheduling as scheduling
+import pytest
 from app.services import scheduled_work_items as swi
 from app.services.builtin_tools import build_scheduling_tools
 from app.tools.base import CallableToolExecutor, ToolCall
+from sqlalchemy.dialects import postgresql
 
 USER = str(uuid.uuid4())
 AGENT = str(uuid.uuid4())

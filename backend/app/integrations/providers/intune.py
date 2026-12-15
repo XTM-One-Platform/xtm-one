@@ -20,10 +20,10 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 import httpx
-
 from app.core.egress import egress_client
 from app.integrations.base import BaseIntegration, OAuthDefaults
-from app.integrations.http import AutoRefreshClient, format_entity_list, safe_request
+from app.integrations.http import (AutoRefreshClient, format_entity_list,
+                                   safe_request)
 from app.integrations.providers.intune_management import management_tools
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
@@ -425,9 +425,7 @@ def build_tools(
 
             return f"Compliance Policy: {p.get('displayName', 'Unnamed')}\n{json.dumps(p, indent=2, default=str)}"
 
-    async def intune_get_compliance_policy_device_statuses(
-        policy_id: str, top: int = 50
-    ) -> str:
+    async def intune_get_compliance_policy_device_statuses(policy_id: str, top: int = 50) -> str:
         async with _client() as client:
             resp, err = await safe_request(
                 client,
@@ -441,9 +439,7 @@ def build_tools(
                 return err
             data = resp.json()  # type: ignore[union-attr]
             statuses = data.get("value", [])
-            return format_entity_list(
-                statuses, _fmt_compliance_status, noun="device status"
-            )
+            return format_entity_list(statuses, _fmt_compliance_status, noun="device status")
 
     # ── Configuration profiles ───────────────────────────────────────────
 
@@ -461,9 +457,7 @@ def build_tools(
                 return err
             data = resp.json()  # type: ignore[union-attr]
             profiles = data.get("value", [])
-            return format_entity_list(
-                profiles, _fmt_config_profile, noun="configuration profile"
-            )
+            return format_entity_list(profiles, _fmt_config_profile, noun="configuration profile")
 
     async def intune_get_config_profile(profile_id: str) -> str:
         async with _client() as client:
@@ -496,9 +490,7 @@ def build_tools(
                 return err
             data = resp.json()  # type: ignore[union-attr]
             cats = data.get("value", [])
-            return format_entity_list(
-                cats, _fmt_device_category, noun="device category"
-            )
+            return format_entity_list(cats, _fmt_device_category, noun="device category")
 
     # ── Role assignments (RBAC) ──────────────────────────────────────────
 
@@ -515,9 +507,7 @@ def build_tools(
                 return err
             data = resp.json()  # type: ignore[union-attr]
             roles = data.get("value", [])
-            return format_entity_list(
-                roles, _fmt_role_assignment, noun="role assignment"
-            )
+            return format_entity_list(roles, _fmt_role_assignment, noun="role assignment")
 
     # ── Device compliance overview ───────────────────────────────────────
 
@@ -566,9 +556,7 @@ def build_tools(
     executor.register("intune_lock_device", intune_lock_device)
     executor.register("intune_retire_device", intune_retire_device)
     executor.register("intune_wipe_device", intune_wipe_device)
-    executor.register(
-        "intune_list_compliance_policies", intune_list_compliance_policies
-    )
+    executor.register("intune_list_compliance_policies", intune_list_compliance_policies)
     executor.register("intune_get_compliance_policy", intune_get_compliance_policy)
     executor.register(
         "intune_get_compliance_policy_device_statuses",

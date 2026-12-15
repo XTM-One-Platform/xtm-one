@@ -11,16 +11,13 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 import pytest
-
 from app.core.config import settings
 from app.integrations.pull_request_events import PullRequestEvent
-from app.services.work_item_blocked_refs import (
-    apply_reference_event,
-    carried_deployment_ref,
-    carried_note,
-    normalize_blocked_on_refs,
-    pending_deployments,
-)
+from app.services.work_item_blocked_refs import (apply_reference_event,
+                                                 carried_deployment_ref,
+                                                 carried_note,
+                                                 normalize_blocked_on_refs,
+                                                 pending_deployments)
 
 NOW = datetime(2026, 11, 8, 3, 40, tzinfo=UTC)
 REPO = "xtm-one-platform/xtm-one"

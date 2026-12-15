@@ -5,35 +5,20 @@
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import (
-    DateTime,
-    ForeignKey,
-    Index,
-    Integer,
-    String,
-    Text,
-    UniqueConstraint,
-    text,
-)
+from app.core.database import Base
+from sqlalchemy import (DateTime, ForeignKey, Index, Integer, String, Text,
+                        UniqueConstraint, text)
 from sqlalchemy.dialects.postgresql import JSON, UUID
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
 
 
 class DatasetVersion(Base):
     """Immutable snapshot header of a dataset at a point in time."""
 
     __tablename__ = "dataset_versions"
-    __table_args__ = (
-        UniqueConstraint(
-            "dataset_id", "version_number", name="uq_dataset_version_number"
-        ),
-    )
+    __table_args__ = (UniqueConstraint("dataset_id", "version_number", name="uq_dataset_version_number"),)
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     dataset_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("datasets.id", ondelete="CASCADE"),
@@ -52,13 +37,9 @@ class DatasetVersion(Base):
 
     # ``Dataset.label_vocabulary`` as the version was cut. No family
     # snapshot: a run takes its family from the evaluation.
-    label_vocabulary: Mapped[list | None] = mapped_column(
-        JSON, nullable=True, default=None
-    )
+    label_vocabulary: Mapped[list | None] = mapped_column(JSON, nullable=True, default=None)
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
 
 
 class DatasetVersionEntry(Base):
@@ -74,9 +55,7 @@ class DatasetVersionEntry(Base):
         ),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     version_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("dataset_versions.id", ondelete="CASCADE"),
@@ -96,10 +75,6 @@ class DatasetVersionEntry(Base):
     expected_answer: Mapped[str] = mapped_column(Text, nullable=False)
     evaluation_prompt: Mapped[str | None] = mapped_column(Text, nullable=True)
     file_ids: Mapped[list | None] = mapped_column(JSON, nullable=True, default=None)
-    output_schema: Mapped[dict | None] = mapped_column(
-        JSON, nullable=True, default=None
-    )
+    output_schema: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=None)
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))

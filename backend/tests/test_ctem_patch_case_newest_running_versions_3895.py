@@ -16,7 +16,6 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
-
 from app.services import ctem_case_versions as versions
 
 OLD = datetime(2026, 12, 1, tzinfo=UTC)

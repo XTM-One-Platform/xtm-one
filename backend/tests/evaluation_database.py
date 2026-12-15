@@ -14,10 +14,8 @@ from __future__ import annotations
 import contextlib
 import uuid
 
-import pytest
-from sqlalchemy import select
-
 import app.models  # noqa: F401 - register model metadata
+import pytest
 from app.api.v1 import evaluations as evaluations_api
 from app.core.database import json_serializer
 from app.models.agent import Agent
@@ -25,21 +23,18 @@ from app.models.audit_log import AuditLog
 from app.models.dataset import Dataset, DatasetEntry, EvaluationDataset
 from app.models.dataset_trajectory import DatasetTrajectory
 from app.models.dataset_version import DatasetVersion, DatasetVersionEntry
-from app.models.evaluation import (
-    Evaluation,
-    EvaluationAgent,
-    EvaluationEpisode,
-    EvaluationPlaceboComparison,
-    EvaluationResult,
-    EvaluationResultTrace,
-    EvaluationRun,
-)
+from app.models.evaluation import (Evaluation, EvaluationAgent,
+                                   EvaluationEpisode,
+                                   EvaluationPlaceboComparison,
+                                   EvaluationResult, EvaluationResultTrace,
+                                   EvaluationRun)
 from app.models.evaluation_metric import EvaluationMetric
 from app.models.evaluation_param import EvaluationRunParam
 from app.models.flow import Flow
 from app.models.group import Group, GroupMember
 from app.models.orchestration import OrchestrationExecution
 from app.models.user import User
+from sqlalchemy import select
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 _TABLES = [
@@ -144,9 +139,7 @@ async def _linked_dataset(session, evaluation, *, family) -> Dataset:
 async def _active_runs_fixture(sm, specs):
     """Build one evaluation with a run per (status, owner, **kwargs) spec."""
     async with sm() as s:
-        admin = (
-            await s.execute(select(User).where(User.email == "a@x.io"))
-        ).scalar_one_or_none() or await _admin(s)
+        admin = (await s.execute(select(User).where(User.email == "a@x.io"))).scalar_one_or_none() or await _admin(s)
         evaluation = Evaluation(name="Eval", family="STIX_BUNDLE")
         s.add(evaluation)
         await s.flush()
@@ -195,9 +188,7 @@ async def _stranded_fixture(
     async with sm() as s:
         # Reused, not created: some tests need MORE THAN ONE stranded run, and
         # ``_admin`` inserts a fixed-email user (unique index).
-        admin = (
-            await s.execute(select(User).where(User.email == "a@x.io"))
-        ).scalar_one_or_none() or await _admin(s)
+        admin = (await s.execute(select(User).where(User.email == "a@x.io"))).scalar_one_or_none() or await _admin(s)
         evaluation = Evaluation(name=f"Eval-{execution_id.hex[:8]}", family="STIX_BUNDLE")
         s.add(evaluation)
         await s.flush()
@@ -205,10 +196,7 @@ async def _stranded_fixture(
         ds = Dataset(name=f"ds-{execution_id.hex[:8]}", family="STIX_BUNDLE")
         s.add_all([agent, ds])
         await s.flush()
-        entry_rows = [
-            DatasetEntry(dataset_id=ds.id, position=i, expected_answer="a")
-            for i in range(entries)
-        ]
+        entry_rows = [DatasetEntry(dataset_id=ds.id, position=i, expected_answer="a") for i in range(entries)]
         s.add_all(entry_rows)
         await s.flush()
 

@@ -36,10 +36,9 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
+from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
 
 logger = logging.getLogger(__name__)
 
@@ -265,7 +264,8 @@ async def covering_scenarios(
     *protocols* (#4623): the protocols the case's ports carry; a scan counts only when it reads
     every one of them (a TCP-only scan never covers a UDP port). ``None``: any port scan.
     """
-    from app.integrations.providers.openaev._common import _multi_contains_filter, _search_body
+    from app.integrations.providers.openaev._common import (
+        _multi_contains_filter, _search_body)
 
     try:
         found = await reader(

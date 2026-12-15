@@ -15,14 +15,11 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.api.v1 import assignments as assignments_module
-from app.api.v1.assignments import (
-    _build_run_execution_trace,
-    _extract_run_task,
-    followup_run_chat,
-)
-from app.api.v1.schemas.assignment import FollowupChatRequest, FollowupRunRequest
+from app.api.v1.assignments import (_build_run_execution_trace,
+                                    _extract_run_task, followup_run_chat)
+from app.api.v1.schemas.assignment import (FollowupChatRequest,
+                                           FollowupRunRequest)
 
 # ---------------------------------------------------------------------------
 # Fakes
@@ -172,9 +169,7 @@ def test_build_execution_trace_truncates_long_results():
 async def test_followup_chat_creates_seeded_conversation(monkeypatch):
     user = _make_user()
     agent = SimpleNamespace(id=uuid.uuid4(), enabled=True, name="Issue Validator")
-    assignment = SimpleNamespace(
-        id=uuid.uuid4(), name="Validate new issues", prompt="cfg prompt"
-    )
+    assignment = SimpleNamespace(id=uuid.uuid4(), name="Validate new issues", prompt="cfg prompt")
     parent_run = SimpleNamespace(
         id=uuid.uuid4(),
         status="completed",
@@ -369,12 +364,8 @@ async def test_followup_run_not_blocked_by_active_runs(monkeypatch):
 
     sentinel = object()
 
-    monkeypatch.setattr(
-        "app.services.assignment_engine.trigger_assignment", _fake_trigger
-    )
-    monkeypatch.setattr(
-        assignments_module, "_run_to_response", lambda r, **_k: sentinel
-    )
+    monkeypatch.setattr("app.services.assignment_engine.trigger_assignment", _fake_trigger)
+    monkeypatch.setattr(assignments_module, "_run_to_response", lambda r, **_k: sentinel)
 
     async def _fake_audit(*_a, **_k):
         return None

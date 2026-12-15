@@ -15,9 +15,9 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import fleet_spec_generation as gen
-from app.services.fleet_spec import FLEET_SPEC_API_VERSION, FleetSpecError, FleetSpecPlan
+from app.services.fleet_spec import (FLEET_SPEC_API_VERSION, FleetSpecError,
+                                     FleetSpecPlan)
 
 
 def _answer() -> dict:

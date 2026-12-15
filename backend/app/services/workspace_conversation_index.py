@@ -52,12 +52,11 @@ import logging
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import and_, delete, exists, func, not_, or_, select, text
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.chat import Conversation, Message
 from app.models.knowledge_base import KnowledgeBase, KnowledgeDocument
 from app.models.workspace import Workspace, WorkspaceConversationIndex
+from sqlalchemy import and_, delete, exists, func, not_, or_, select, text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -184,10 +183,9 @@ async def pick_idle_conversations(db: AsyncSession, *, limit: int = PICK_BATCH) 
 
 async def enqueue(conversation_id: uuid.UUID) -> bool:
     """Queue one conversation's indexing; deduplicated by key."""
-    from saq import Job
-
     from app.core.config import settings
     from app.worker import queue
+    from saq import Job
 
     try:
         await asyncio.wait_for(
@@ -443,19 +441,16 @@ async def _write(
     """Phase three of :func:`index_conversation`: write under the lock."""
     from app.core.database import async_session
     from app.services import kb_documents
-    from app.services.kb_helpers import (
-        cancel_document_jobs_after_commit,
-        enqueue_document_processing,
-        reset_changed_document,
-    )
-    from app.services.workspaces import WORKSPACE_KB_CONVERSATIONS, ensure_workspace_kb
+    from app.services.kb_helpers import (cancel_document_jobs_after_commit,
+                                         enqueue_document_processing,
+                                         reset_changed_document)
+    from app.services.workspaces import (WORKSPACE_KB_CONVERSATIONS,
+                                         ensure_workspace_kb)
 
     document_id: uuid.UUID | None = None
     async with async_session() as db:
         # One write for a conversation at a time, fleet-wide.
-        await db.execute(
-            text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": f"wsconv:{conv_id}"}
-        )
+        await db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": f"wsconv:{conv_id}"})
         conversation = (
             await db.execute(select(Conversation).where(Conversation.id == conv_id, eligible_clause()))
         ).scalar_one_or_none()
@@ -662,11 +657,7 @@ async def run_tick(db: AsyncSession, *, pick: bool) -> tuple[int, int]:
 async def index_counts(db: AsyncSession, workspace_id: uuid.UUID) -> dict[str, int]:
     """``{indexed, pending}`` for a workspace's panel: eligible conversations
     with a current document, and those waiting (never indexed or behind)."""
-    eligible = (
-        select(Conversation.id)
-        .where(Conversation.workspace_id == workspace_id, eligible_clause())
-        .subquery()
-    )
+    eligible = select(Conversation.id).where(Conversation.workspace_id == workspace_id, eligible_clause()).subquery()
     total = (await db.execute(select(func.count()).select_from(eligible))).scalar() or 0
 
     async def _rows(*statuses: str) -> int:

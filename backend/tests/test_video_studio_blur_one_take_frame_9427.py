@@ -23,8 +23,8 @@ import subprocess
 
 import numpy as np
 import pytest
-
-from app.services.video_studio import compositor_page, motion_design, screen_insert
+from app.services.video_studio import (compositor_page, motion_design,
+                                       screen_insert)
 from app.services.video_studio.double_frames import read_blend
 
 OUT_FPS = 60

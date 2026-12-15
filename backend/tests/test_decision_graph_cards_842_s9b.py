@@ -16,7 +16,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.core.config import settings
 from app.integrations.providers.microsoft._cards import parse_card
 from app.services import decision_graph_cards as cards

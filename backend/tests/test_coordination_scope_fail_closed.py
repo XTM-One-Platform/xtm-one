@@ -29,13 +29,9 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
-from app.core.scopes import (
-    COORDINATION_SCOPE_FLOW,
-    COORDINATION_SCOPE_GLOBAL,
-    COORDINATION_SCOPE_RUN,
-    COORDINATION_SCOPE_WORKSPACE,
-)
+from app.core.scopes import (COORDINATION_SCOPE_FLOW,
+                             COORDINATION_SCOPE_GLOBAL, COORDINATION_SCOPE_RUN,
+                             COORDINATION_SCOPE_WORKSPACE)
 from app.services.flow_runner import FlowWalker
 from app.services.workspaces import WorkspaceScopeError
 
@@ -75,16 +71,12 @@ def _runner(scope: str, *, workspace_id: str | None = None) -> FlowWalker:
 def test_run_and_flow_still_namespace_as_before() -> None:
     """The fix must not change the two scopes that already worked."""
     runner = _runner(COORDINATION_SCOPE_RUN)
-    _tools, namespace, _peers, workspace_ref, _wi_ws = runner._wired_coordination(
-        AGENT_NODE, None
-    )
+    _tools, namespace, _peers, workspace_ref, _wi_ws = runner._wired_coordination(AGENT_NODE, None)
     assert namespace == f"flow-run:{runner.run.id}"
     assert workspace_ref is None
 
     runner = _runner(COORDINATION_SCOPE_FLOW)
-    _tools, namespace, _peers, workspace_ref, _wi_ws = runner._wired_coordination(
-        AGENT_NODE, None
-    )
+    _tools, namespace, _peers, workspace_ref, _wi_ws = runner._wired_coordination(AGENT_NODE, None)
     assert namespace == f"flow:{runner.run.flow_id}"
     assert workspace_ref is None
 
@@ -92,9 +84,7 @@ def test_run_and_flow_still_namespace_as_before() -> None:
 def test_global_still_means_no_namespace() -> None:
     """`global` is the one scope for which an absent namespace is CORRECT."""
     runner = _runner(COORDINATION_SCOPE_GLOBAL)
-    _tools, namespace, _peers, workspace_ref, _wi_ws = runner._wired_coordination(
-        AGENT_NODE, None
-    )
+    _tools, namespace, _peers, workspace_ref, _wi_ws = runner._wired_coordination(AGENT_NODE, None)
     assert namespace is None
     assert workspace_ref is None
 
@@ -121,9 +111,7 @@ def test_the_workspace_scope_defers_resolution_to_the_caller() -> None:
     """
     wid = str(uuid.uuid4())
     runner = _runner(COORDINATION_SCOPE_WORKSPACE, workspace_id=wid)
-    tools, namespace, _peers, workspace_ref, _wi_ws = runner._wired_coordination(
-        AGENT_NODE, None
-    )
+    tools, namespace, _peers, workspace_ref, _wi_ws = runner._wired_coordination(AGENT_NODE, None)
     assert "shared_state" in tools
     assert namespace is None
     assert workspace_ref == wid
@@ -136,9 +124,7 @@ def test_the_workspace_scope_with_no_workspace_defers_an_empty_ref() -> None:
     the same trap the unknown-scope branch fell into.
     """
     runner = _runner(COORDINATION_SCOPE_WORKSPACE)
-    _tools, namespace, _peers, workspace_ref, _wi_ws = runner._wired_coordination(
-        AGENT_NODE, None
-    )
+    _tools, namespace, _peers, workspace_ref, _wi_ws = runner._wired_coordination(AGENT_NODE, None)
     assert namespace is None
     assert workspace_ref == ""
 
@@ -157,13 +143,9 @@ def test_an_explicit_global_wired_first_is_not_overridden() -> None:
             "config": {"scope": COORDINATION_SCOPE_WORKSPACE, "workspace_id": str(uuid.uuid4())},
         }
     )
-    runner.graph["edges"].append(
-        {"id": "e2", "source": "cap-2", "target": AGENT_NODE, "target_handle": "shared_state"}
-    )
+    runner.graph["edges"].append({"id": "e2", "source": "cap-2", "target": AGENT_NODE, "target_handle": "shared_state"})
     runner.nodes = {n["id"]: n for n in runner.graph["nodes"]}
-    _tools, namespace, _peers, workspace_ref, _wi_ws = runner._wired_coordination(
-        AGENT_NODE, None
-    )
+    _tools, namespace, _peers, workspace_ref, _wi_ws = runner._wired_coordination(AGENT_NODE, None)
     assert namespace is None
     assert workspace_ref is None
 

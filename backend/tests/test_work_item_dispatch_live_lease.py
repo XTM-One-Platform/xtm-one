@@ -17,10 +17,9 @@ import uuid
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
-import pytest
-
 import app.services.autonomous as autonomous_mod
 import app.services.work_item as wi_service
+import pytest
 from app.services import shared_state_pull_requests as leases_mod
 
 REPO = "acme/widgets"

@@ -20,15 +20,11 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 import pytest
-
 from app.a2a import partner_fleet, partner_owner_reads
-from app.a2a.partner_scope import (
-    PARTNER_PRINCIPAL_PAYLOAD_KEY,
-    PARTNER_TASK_PAYLOAD_KEY,
-    PartnerPrincipal,
-    partner_task_scope,
-    queued_partner_principal,
-)
+from app.a2a.partner_scope import (PARTNER_PRINCIPAL_PAYLOAD_KEY,
+                                   PARTNER_TASK_PAYLOAD_KEY, PartnerPrincipal,
+                                   partner_task_scope,
+                                   queued_partner_principal)
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 OWNER = uuid.UUID(int=99)

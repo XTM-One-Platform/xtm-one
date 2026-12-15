@@ -16,7 +16,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
 from app.llm.elevenlabs_provider import ElevenLabsProvider, ignores_speed
 from app.llm.gateway_provider import FiligranGatewayProvider
 from app.llm.router import SpeechTarget

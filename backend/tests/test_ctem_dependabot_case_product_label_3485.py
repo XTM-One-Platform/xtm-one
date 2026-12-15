@@ -16,7 +16,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_case_loop as loop
 from app.services import ctem_case_versions as versions
 from app.services import ctem_version_match as version_match
@@ -211,7 +210,8 @@ async def test_the_case_assets_of_an_unlabelled_case_read_the_signal_package(mon
 async def test_the_agent_case_read_serves_the_signal_version_with_no_inventory_row(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from app.services import ctem_case_routing, ctem_gate_order, ctem_validation_scopes
+    from app.services import (ctem_case_routing, ctem_gate_order,
+                              ctem_validation_scopes)
     from app.services.builtin_tools import ctem_cases
 
     async def _places(_db: object, _ids: object) -> dict[str, Any]:

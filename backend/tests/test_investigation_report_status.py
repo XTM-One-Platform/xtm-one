@@ -14,13 +14,13 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import deep_investigation_chat as dic
 from app.services import investigation_report_status as status
 from app.services.investigation_orchestrator import SourceOutcome
 from app.services.investigation_packs import SourceDefinition, SourcePack
 
-from .test_deep_investigation_chat import _install, _patch_querier, _StubSession
+from .test_deep_investigation_chat import (_install, _patch_querier,
+                                           _StubSession)
 
 
 class _FakeRedis:
@@ -136,7 +136,8 @@ async def test_a_run_that_raises_leaves_no_marker(monkeypatch, redis):
 
 @pytest.mark.asyncio
 async def test_the_hook_runs_once_with_the_run_id_before_any_source(monkeypatch):
-    from app.services.investigation_orchestrator import DeepInvestigationOrchestrator
+    from app.services.investigation_orchestrator import \
+        DeepInvestigationOrchestrator
 
     queried: list[str] = []
     created: list[tuple[uuid.UUID, int]] = []

@@ -11,22 +11,15 @@ from __future__ import annotations
 import json
 import uuid
 
-import pytest
-from fastapi import HTTPException
-from sqlalchemy import select
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
+import pytest
 from app.api.deps import AfterCommit
 from app.api.v1 import integrations as integrations_mod
 from app.api.v1 import lmstudio as console
 from app.api.v1.schemas.integration import UpdateIntegrationRequest
-from app.api.v1.schemas.lmstudio import (
-    DownloadRequest,
-    LinkProviderRequest,
-    LoadRequest,
-    ProviderModelsRequest,
-    UnloadRequest,
-)
+from app.api.v1.schemas.lmstudio import (DownloadRequest, LinkProviderRequest,
+                                         LoadRequest, ProviderModelsRequest,
+                                         UnloadRequest)
 from app.core.egress import current_route
 from app.core.security import decrypt_value, encrypt_value
 from app.integrations.providers import lmstudio as client
@@ -37,6 +30,8 @@ from app.models.llm_config import LLMProviderConfig
 from app.models.relay import RelayGroup
 from app.models.user import User
 from app.services import lmstudio_llm_provider as llm_link
+from fastapi import HTTPException
+from sqlalchemy import select
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -199,19 +194,35 @@ async def test_the_console_follows_the_manage_rule_and_the_server_holder_changes
         load = LoadRequest(model="qwen/qwen3-4b", context_length=8192)
         for user in (editor, group_editor):
             assert await _status(console.load_model(iid, load, None, user=user, db=session, _ai_gate=None)) == 403
-            assert await _status(
-                console.unload_model(iid, UnloadRequest(instance_id="qwen/qwen3-4b"), None, user=user, db=session, _ai_gate=None)
-            ) == 403
-            assert await _status(
-                console.start_download(iid, DownloadRequest(model="qwen/qwen3-4b"), None, user=user, db=session, _ai_gate=None)
-            ) == 403
+            assert (
+                await _status(
+                    console.unload_model(
+                        iid, UnloadRequest(instance_id="qwen/qwen3-4b"), None, user=user, db=session, _ai_gate=None
+                    )
+                )
+                == 403
+            )
+            assert (
+                await _status(
+                    console.start_download(
+                        iid, DownloadRequest(model="qwen/qwen3-4b"), None, user=user, db=session, _ai_gate=None
+                    )
+                )
+                == 403
+            )
         assert fake.made("load") == fake.made("unload") == fake.made("download") == []
 
         await console.load_model(iid, load, None, user=owner, db=session, _ai_gate=None)
-        await console.unload_model(iid, UnloadRequest(instance_id="qwen/qwen3-4b"), None, user=owner, db=session, _ai_gate=None)
+        await console.unload_model(
+            iid, UnloadRequest(instance_id="qwen/qwen3-4b"), None, user=owner, db=session, _ai_gate=None
+        )
         job = await console.start_download(
-            iid, DownloadRequest(model="https://huggingface.co/lmstudio-community/Qwen3-4B-GGUF", quantization="Q4_K_M"),
-            None, user=owner, db=session, _ai_gate=None,
+            iid,
+            DownloadRequest(model="https://huggingface.co/lmstudio-community/Qwen3-4B-GGUF", quantization="Q4_K_M"),
+            None,
+            user=owner,
+            db=session,
+            _ai_gate=None,
         )
         # A grantee follows a download it can see.
         status = await console.get_download(iid, job.job_id, user=editor, db=session, _ai_gate=None)
@@ -220,8 +231,14 @@ async def test_the_console_follows_the_manage_rule_and_the_server_holder_changes
         assert all(c[-1].group_id == relays.id for c in fake.calls)
 
         audits = (
-            await session.execute(select(AuditLog).where(AuditLog.entity_id == integration.id).order_by(AuditLog.created_at))
-        ).scalars().all()
+            (
+                await session.execute(
+                    select(AuditLog).where(AuditLog.entity_id == integration.id).order_by(AuditLog.created_at)
+                )
+            )
+            .scalars()
+            .all()
+        )
         assert [a.summary for a in audits] == [
             "Loaded model 'qwen/qwen3-4b' on LM Studio integration 'GPU box'",
             "Unloaded model instance 'qwen/qwen3-4b' on LM Studio integration 'GPU box'",
@@ -297,13 +314,26 @@ async def test_an_admin_feeds_the_platform_provider_which_follows_the_integratio
             available_models=["openai/gpt-oss-20b", "qwen/qwen3-4b"], default_model="openai/gpt-oss-20b"
         )
         # A personal integration is its owner's, even an admin's.
-        assert await _status(
-            console.link_provider(str(personal.id), selection, None, user=admin, db=session, _ai_gate=None)
-        ) == 409
+        assert (
+            await _status(
+                console.link_provider(str(personal.id), selection, None, user=admin, db=session, _ai_gate=None)
+            )
+            == 409
+        )
         # A model the server does not hold is refused before anything is written.
-        assert await _status(
-            console.link_provider(cid, LinkProviderRequest(available_models=["meta/not-there"]), None, user=admin, db=session, _ai_gate=None)
-        ) == 422
+        assert (
+            await _status(
+                console.link_provider(
+                    cid,
+                    LinkProviderRequest(available_models=["meta/not-there"]),
+                    None,
+                    user=admin,
+                    db=session,
+                    _ai_gate=None,
+                )
+            )
+            == 422
+        )
         assert (await session.execute(select(LLMProviderConfig))).scalars().all() == []
 
         created = await console.link_provider(cid, selection, None, user=admin, db=session, _ai_gate=None)
@@ -323,31 +353,55 @@ async def test_an_admin_feeds_the_platform_provider_which_follows_the_integratio
         # group, the server's root and the token.
         target = await llm_link.resolve_target(config_id)
         assert (target.integration_id, target.route.group_id, target.route.source_type, target.route.source_id) == (
-            company.id, relays.id, "integration", str(company.id)
+            company.id,
+            relays.id,
+            "integration",
+            str(company.id),
         )
         assert (target.connection.base_url, target.connection.token) == ("http://gpu-host:1234", _TOKEN)
 
         # Picking models: a new one gets its window, the default follows.
         updated = await console.update_provider_models(
-            cid, created.id, ProviderModelsRequest(available_models=["qwen/qwen3-4b", "text-embedding-nomic-embed-text-v1.5"]),
-            None, user=admin, db=session, _ai_gate=None,
+            cid,
+            created.id,
+            ProviderModelsRequest(available_models=["qwen/qwen3-4b", "text-embedding-nomic-embed-text-v1.5"]),
+            None,
+            user=admin,
+            db=session,
+            _ai_gate=None,
         )
-        assert (updated.default_model, updated.context_windows["text-embedding-nomic-embed-text-v1.5"]) == ("qwen/qwen3-4b", 2_048)
-        assert await _status(
-            console.update_provider_models(
-                cid, created.id, ProviderModelsRequest(available_models=["meta/not-there"]), None, user=admin, db=session, _ai_gate=None,
+        assert (updated.default_model, updated.context_windows["text-embedding-nomic-embed-text-v1.5"]) == (
+            "qwen/qwen3-4b",
+            2_048,
+        )
+        assert (
+            await _status(
+                console.update_provider_models(
+                    cid,
+                    created.id,
+                    ProviderModelsRequest(available_models=["meta/not-there"]),
+                    None,
+                    user=admin,
+                    db=session,
+                    _ai_gate=None,
+                )
             )
-        ) == 422
+            == 422
+        )
 
         # An edit of the integration is followed on the next request: another
         # relay group, another token.
         after_commit = AfterCommit()
         await integrations_mod.update_integration(
-            cid, UpdateIntegrationRequest(
+            cid,
+            UpdateIntegrationRequest(
                 extra_config={"base_url": "http://gpu-host:1234", "api_token": "rotated-token"},
                 relay_group_id=str(other_relays.id),
-            ), None,
-            user=admin, db=session, after_commit=after_commit,
+            ),
+            None,
+            user=admin,
+            db=session,
+            after_commit=after_commit,
         )
         await after_commit.run()
         target = await llm_link.resolve_target(config_id)
@@ -359,7 +413,12 @@ async def test_an_admin_feeds_the_platform_provider_which_follows_the_integratio
         # requests to the server directly.
         after_commit = AfterCommit()
         await integrations_mod.update_integration(
-            cid, UpdateIntegrationRequest(relay_group_id=None), None, user=admin, db=session, after_commit=after_commit,
+            cid,
+            UpdateIntegrationRequest(relay_group_id=None),
+            None,
+            user=admin,
+            db=session,
+            after_commit=after_commit,
         )
         await after_commit.run()
         await session.refresh(company)
@@ -371,7 +430,12 @@ async def test_an_admin_feeds_the_platform_provider_which_follows_the_integratio
         company.relay_group_id = relays.id
         await session.commit()
         await integrations_mod.update_integration(
-            cid, UpdateIntegrationRequest(is_company_managed=False), None, user=admin, db=session, after_commit=AfterCommit(),
+            cid,
+            UpdateIntegrationRequest(is_company_managed=False),
+            None,
+            user=admin,
+            db=session,
+            after_commit=AfterCommit(),
         )
         await session.refresh(config)
         assert config.source_integration_id is None
@@ -430,10 +494,15 @@ async def test_an_lm_studio_integration_is_created_direct_or_routed_and_connecte
         session.add_all([admin, relays])
         await session.commit()
 
-        direct = CreateIntegrationRequest(provider="lmstudio", name="Local box", extra_config={"base_url": "http://localhost:1234"})
+        direct = CreateIntegrationRequest(
+            provider="lmstudio", name="Local box", extra_config={"base_url": "http://localhost:1234"}
+        )
         await integrations_mod.create_integration(direct, None, user=admin, db=session)
         routed = CreateIntegrationRequest(
-            provider="lmstudio", name="GPU box", extra_config={"base_url": "http://gpu-host:1234"}, relay_group_id=str(relays.id)
+            provider="lmstudio",
+            name="GPU box",
+            extra_config={"base_url": "http://gpu-host:1234"},
+            relay_group_id=str(relays.id),
         )
         await integrations_mod.create_integration(routed, None, user=admin, db=session)
         rows = {r.name: r for r in (await session.execute(select(Integration))).scalars().all()}

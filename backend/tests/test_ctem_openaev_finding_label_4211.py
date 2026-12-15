@@ -7,7 +7,6 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.services import ctem_openaev_events as events
 from app.services import ctem_signal_listeners as listeners
 from app.services import ctem_signal_resync as resync

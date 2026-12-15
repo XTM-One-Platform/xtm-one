@@ -20,7 +20,6 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-
 from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.services import ctem_atomic_test_watch as watch
 from app.services import ctem_gate_answer as answer

@@ -1871,11 +1871,8 @@ async def load_index(
     """
     from app.models.organization_asset import OrganizationAssetSoftware
     from app.models.organization_asset_record import (
-        OrganizationAssetGroup,
-        OrganizationAssetGroupMember,
-        OrganizationAssetRecord,
-        OrganizationPrimaryAssetLink,
-    )
+        OrganizationAssetGroup, OrganizationAssetGroupMember,
+        OrganizationAssetRecord, OrganizationPrimaryAssetLink)
 
     link = OrganizationPrimaryAssetLink
     rows = (
@@ -2024,14 +2021,10 @@ async def primary_asset_supporters(
     count of every row the search keeps; ``counts`` splits the rows of the whole
     primary asset (search ignored) by how they reach it and by source.
     """
-    from sqlalchemy import case, func, literal, or_, union_all
-
     from app.models.organization_asset_record import (
-        OrganizationAssetGroup,
-        OrganizationAssetGroupMember,
-        OrganizationAssetRecord,
-        OrganizationPrimaryAssetLink,
-    )
+        OrganizationAssetGroup, OrganizationAssetGroupMember,
+        OrganizationAssetRecord, OrganizationPrimaryAssetLink)
+    from sqlalchemy import case, func, literal, or_, union_all
 
     rec, link, member, grp = (
         OrganizationAssetRecord,
@@ -2145,11 +2138,8 @@ async def asset_primary_assets(
     the agent tools and the asset page read it.
     """
     from app.models.organization_asset_record import (
-        OrganizationAssetGroup,
-        OrganizationAssetGroupMember,
-        OrganizationAssetRecord,
-        OrganizationPrimaryAssetLink,
-    )
+        OrganizationAssetGroup, OrganizationAssetGroupMember,
+        OrganizationAssetRecord, OrganizationPrimaryAssetLink)
 
     rec, link, member, grp = (
         OrganizationAssetRecord,

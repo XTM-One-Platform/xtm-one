@@ -12,20 +12,10 @@ from typing import Any
 from app.integrations.http import format_entity_list, safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._common import (
-    _PROVIDER,
-    _SOURCE,
-    MISSING_SERVICE_KEY_MSG,
-    SERVICE_API,
-    clamp,
-    client,
-    dt,
-    is_valid_ip_or_network,
-    is_valid_object_id,
-    page_footer,
-    trunc,
-    validate_iso_datetime,
-)
+from ._common import (_PROVIDER, _SOURCE, MISSING_SERVICE_KEY_MSG, SERVICE_API,
+                      clamp, client, dt, is_valid_ip_or_network,
+                      is_valid_object_id, page_footer, trunc,
+                      validate_iso_datetime)
 
 _ACTIONS = (
     "list",
@@ -61,16 +51,8 @@ def _format_allowlist(a: dict[str, Any]) -> str:
     subscribers = a.get("subscribers") or []
     return (
         f"  {a.get('name', '?')} [{a.get('id', '?')}]"
-        + (
-            f" | items: {a['total_items']}"
-            if a.get("total_items") is not None
-            else ""
-        )
-        + (
-            f" | subscribers: {len(subscribers)}"
-            if isinstance(subscribers, list) and subscribers
-            else ""
-        )
+        + (f" | items: {a['total_items']}" if a.get("total_items") is not None else "")
+        + (f" | subscribers: {len(subscribers)}" if isinstance(subscribers, list) and subscribers else "")
         + (f" | updated: {dt(a.get('updated_at'))}" if a.get("updated_at") else "")
         + (f"\n    {trunc(a.get('description'), 140)}" if a.get("description") else "")
     )
@@ -112,16 +94,10 @@ def register(
             return f"Error: action must be one of {', '.join(_ACTIONS)}."
         allowlist_id = str(allowlist_id or "").strip()
         if act in _NEEDS_LIST_ID and not is_valid_object_id(allowlist_id):
-            return (
-                f"Error: allowlist_id (24-char id, from action='list') is "
-                f"required for action '{act}'."
-            )
+            return f"Error: allowlist_id (24-char id, from action='list') is required for action '{act}'."
         item_id = str(item_id or "").strip()
         if act in _NEEDS_ITEM_ID and not is_valid_object_id(item_id):
-            return (
-                f"Error: item_id (24-char id, from action='items') is required "
-                f"for action '{act}'."
-            )
+            return f"Error: item_id (24-char id, from action='items') is required for action '{act}'."
         base = f"{SERVICE_API}/allowlists"
         page_params = {
             "page": clamp(page, default=1, hi=10_000),
@@ -260,20 +236,14 @@ def register(
                 return out + page_footer(data)
 
             if act == "add_items":
-                candidates = [
-                    str(i).strip() for i in (items or []) if str(i or "").strip()
-                ]
+                candidates = [str(i).strip() for i in (items or []) if str(i or "").strip()]
                 cleaned = [i for i in candidates if is_valid_ip_or_network(i)]
                 invalid = [i for i in candidates if not is_valid_ip_or_network(i)]
                 if not cleaned:
-                    return (
-                        "Error: provide at least one valid IP or CIDR network "
-                        "in 'items'."
-                    )
+                    return "Error: provide at least one valid IP or CIDR network in 'items'."
                 if not str(description or "").strip():
                     return (
-                        "Error: 'description' is required when adding allowlist "
-                        "items (why these values are trusted)."
+                        "Error: 'description' is required when adding allowlist items (why these values are trusted)."
                     )
                 body = {"items": cleaned, "description": str(description).strip()}
                 expiration = str(expiration or "").strip()
@@ -296,9 +266,7 @@ def register(
                 out = f"Added {len(cleaned)} value(s) to allowlist {allowlist_id}"
                 out += f" (expire {expiration})." if expiration else " (no expiration)."
                 if invalid:
-                    out += f"\nSkipped {len(invalid)} invalid value(s): " + ", ".join(
-                        invalid[:20]
-                    )
+                    out += f"\nSkipped {len(invalid)} invalid value(s): " + ", ".join(invalid[:20])
                 return out
 
             if act == "update_item":
@@ -312,10 +280,7 @@ def register(
                         return exp_err
                     body["expiration"] = expiration
                 if not body:
-                    return (
-                        "Error: nothing to update - pass description and/or "
-                        "expiration."
-                    )
+                    return "Error: nothing to update - pass description and/or expiration."
                 _, err = await safe_request(
                     http,
                     "patch",
@@ -345,14 +310,8 @@ def register(
             if act == "subscribe":
                 etype = str(entity_type or "").strip().lower()
                 if etype not in _ENTITY_TYPES:
-                    return (
-                        f"Error: entity_type must be one of {', '.join(_ENTITY_TYPES)}."
-                    )
-                ids = [
-                    str(i).strip()
-                    for i in (subscriber_ids or [])
-                    if str(i or "").strip()
-                ]
+                    return f"Error: entity_type must be one of {', '.join(_ENTITY_TYPES)}."
+                ids = [str(i).strip() for i in (subscriber_ids or []) if str(i or "").strip()]
                 if not ids:
                     return "Error: subscriber_ids is required for 'subscribe'."
                 _, err = await safe_request(

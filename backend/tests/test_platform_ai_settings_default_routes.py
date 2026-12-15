@@ -14,8 +14,8 @@ import json
 import uuid
 
 import pytest
-
-from tests.test_platform_ai_settings_default_provider import ADMIN_ID, lab  # noqa: F401 - the fixture
+from tests.test_platform_ai_settings_default_provider import (  # noqa: F401 - the fixture
+    ADMIN_ID, lab)
 
 
 @pytest.fixture

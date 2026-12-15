@@ -20,11 +20,8 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
-import pytest
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 import app.models  # noqa: F401 - registers every mapper
+import pytest
 from app.api.v1.platform_settings_helpers import get_platform_settings
 from app.core.config import settings
 from app.core.security import decrypt_value
@@ -32,6 +29,8 @@ from app.models.general_assistant_config import GeneralAssistantConfig
 from app.models.llm_config import LLMProviderConfig
 from app.models.user import User
 from app.services import model_catalog_announcements as mca
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -99,9 +98,7 @@ async def _boot() -> None:
 async def _platform(sessions) -> dict:
     async with sessions() as db:
         ps = await get_platform_settings(db)
-        ga = (
-            await db.execute(select(GeneralAssistantConfig).limit(1))
-        ).scalar_one_or_none()
+        ga = (await db.execute(select(GeneralAssistantConfig).limit(1))).scalar_one_or_none()
         return {
             "agent_default_model": ps.agent_default_model,
             "agent_default_provider": ps.agent_default_provider,
@@ -124,9 +121,7 @@ async def _administrator_picks(sessions) -> None:
         ps = await get_platform_settings(db)
         for field, value in ADMIN_CHOICE.items():
             setattr(ps, field, value)
-        ga = (
-            await db.execute(select(GeneralAssistantConfig).limit(1))
-        ).scalar_one_or_none()
+        ga = (await db.execute(select(GeneralAssistantConfig).limit(1))).scalar_one_or_none()
         if ga is not None:
             ga.llm_model = "gpt-4.1-mini"
         await db.commit()
@@ -229,11 +224,7 @@ async def test_byollm_applies_default_model_from_the_provider_seeded_second(
 
         import os as _os
 
-        seeded_order = [
-            k
-            for k in _os.environ
-            if k.startswith("LLM_PROVIDER_") and k.endswith("_API_KEY")
-        ]
+        seeded_order = [k for k in _os.environ if k.startswith("LLM_PROVIDER_") and k.endswith("_API_KEY")]
         assert seeded_order == [
             "LLM_PROVIDER_ANTHROPIC_API_KEY",
             "LLM_PROVIDER_OPENAI_API_KEY",
@@ -288,9 +279,7 @@ async def test_byollm_lets_the_general_assistant_stay_on_agent_default(monkeypat
         await _boot()
 
         async with sessions() as db:
-            ga = (
-                await db.execute(select(GeneralAssistantConfig).limit(1))
-            ).scalar_one()
+            ga = (await db.execute(select(GeneralAssistantConfig).limit(1))).scalar_one()
             ga.llm_model = None
             ga.llm_provider = None
             ga.llm_provider_id = None
@@ -332,10 +321,9 @@ async def test_the_general_assistant_route_accepts_a_locked_field_under_byollm(
     Pinning it here means a later re-ordering of the route cannot keep
     refusing the save while the helper reports nothing as env-managed.
     """
-    from fastapi import BackgroundTasks, HTTPException
-
     from app.api.v1.schemas.settings import GeneralAssistantConfigRequest
     from app.api.v1.settings import update_general_assistant_config
+    from fastapi import BackgroundTasks, HTTPException
 
     async def _save(db, admin, effort: str):
         await update_general_assistant_config(
@@ -352,9 +340,7 @@ async def test_the_general_assistant_route_accepts_a_locked_field_under_byollm(
 
         # A real row: the save writes an audit log that references it.
         async with sessions() as db:
-            admin = User(
-                email="admin@acme.one.test", full_name="Admin", role="admin"
-            )
+            admin = User(email="admin@acme.one.test", full_name="Admin", role="admin")
             db.add(admin)
             await db.commit()
             admin_id = admin.id
@@ -390,11 +376,7 @@ async def test_byollm_leaves_provider_credentials_env_managed(monkeypatch):
 
         async with sessions() as db:
             row = (
-                await db.execute(
-                    select(LLMProviderConfig).where(
-                        LLMProviderConfig.provider == "openai"
-                    )
-                )
+                await db.execute(select(LLMProviderConfig).where(LLMProviderConfig.provider == "openai"))
             ).scalar_one()
             assert decrypt_value(row.api_key_enc) == "sk-openai-rotated"
             assert row.is_from_env is True
@@ -411,11 +393,7 @@ async def test_byollm_lets_an_admin_curate_the_env_seeded_catalog(monkeypatch):
 
         async with sessions() as db:
             row = (
-                await db.execute(
-                    select(LLMProviderConfig).where(
-                        LLMProviderConfig.provider == "openai"
-                    )
-                )
+                await db.execute(select(LLMProviderConfig).where(LLMProviderConfig.provider == "openai"))
             ).scalar_one()
             row.available_models = [*(row.available_models or []), "o4-mini"]
             await db.commit()
@@ -427,11 +405,7 @@ async def test_byollm_lets_an_admin_curate_the_env_seeded_catalog(monkeypatch):
 
         async with sessions() as db:
             row = (
-                await db.execute(
-                    select(LLMProviderConfig).where(
-                        LLMProviderConfig.provider == "openai"
-                    )
-                )
+                await db.execute(select(LLMProviderConfig).where(LLMProviderConfig.provider == "openai"))
             ).scalar_one()
             assert "o4-mini" in (row.available_models or [])
             assert "gpt-4.1-mini" not in (row.available_models or [])

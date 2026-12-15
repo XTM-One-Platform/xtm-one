@@ -4,10 +4,9 @@ content slide - the spec models, the validator's rules and the tool contract."""
 from __future__ import annotations
 
 import pytest
-from pydantic import ValidationError
-
 from app.services.builtin_tools.presentation import _EDIT_DESCRIPTION
 from app.services.presentation_spec import SLIDE_PALETTES, slide_model
+from pydantic import ValidationError
 
 
 def _image(file_id: str = "00000000-0000-0000-0000-000000000001") -> dict:

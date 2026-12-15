@@ -18,7 +18,6 @@ from collections.abc import Iterator
 from types import ModuleType
 
 import pytest
-
 from tests.test_lab_seed_declarations import CHECKS, LAB
 
 SCRIPT = LAB.parent / "lab_http.py"

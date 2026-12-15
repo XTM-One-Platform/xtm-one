@@ -11,9 +11,8 @@ falls back to the default title exactly as ``""`` always did.
 """
 
 import pytest
-from pydantic import ValidationError
-
 from app.api.v1.chat import ConversationCreate, ConversationUpdate
+from pydantic import ValidationError
 
 # A NUL is stripped from every bound string by the engine, so a title made of
 # NUL and whitespace would reach the column empty: it is blank too.

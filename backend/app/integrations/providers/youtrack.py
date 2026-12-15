@@ -26,25 +26,16 @@ from typing import Any
 from urllib.parse import quote, urljoin
 
 import httpx
-
 from app.core.egress import egress_client
 from app.integrations.base import BaseIntegration, OAuthDefaults
-from app.integrations.file_delivery import (
-    deliver_file,
-    fetch_file,
-    file_content_type,
-    format_kb,
-    format_mb,
-    read_pipe_file,
-    uploaded_file_answer,
-)
-from app.integrations.http import (
-    format_entity_list,
-    format_pagination_hint,
-    parse_compound_token,
-    safe_request,
-)
-from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.integrations.file_delivery import (deliver_file, fetch_file,
+                                            file_content_type, format_kb,
+                                            format_mb, read_pipe_file,
+                                            uploaded_file_answer)
+from app.integrations.http import (format_entity_list, format_pagination_hint,
+                                   parse_compound_token, safe_request)
+from app.tools.base import (CallableToolExecutor, FileContext, ToolDefinition,
+                            ToolResult)
 
 _PROVIDER = "YouTrack"
 
@@ -82,10 +73,7 @@ _MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024
 
 # Fields to request for global work item search results
 _WORK_ITEM_SEARCH_FIELDS = (
-    "id,text,date,duration(minutes),"
-    "author(login,fullName),"
-    "issue(id,idReadable,summary,project(shortName)),"
-    "type(name)"
+    "id,text,date,duration(minutes),author(login,fullName),issue(id,idReadable,summary,project(shortName)),type(name)"
 )
 
 
@@ -93,10 +81,7 @@ class YouTrackIntegration(BaseIntegration):
     provider_name = "youtrack"
     display_name = "YouTrack"
     icon = "ClipboardList"
-    description = (
-        "Connect JetBrains YouTrack for issue tracking, project management, "
-        "time tracking, and agile boards."
-    )
+    description = "Connect JetBrains YouTrack for issue tracking, project management, time tracking, and agile boards."
     auth_types = ["api_key"]
 
     def get_oauth_defaults(self) -> OAuthDefaults | None:
@@ -163,12 +148,8 @@ def _format_issue(issue: dict, *, detail: bool = False) -> str:
     state = (issue.get("state") or {}).get("name", "?")
     priority = (issue.get("priority") or {}).get("name", "?")
     issue_type = (issue.get("type") or {}).get("name", "?")
-    assignee = (issue.get("assignee") or {}).get("fullName") or (
-        issue.get("assignee") or {}
-    ).get("login", "Unassigned")
-    reporter = (issue.get("reporter") or {}).get("fullName") or (
-        issue.get("reporter") or {}
-    ).get("login", "?")
+    assignee = (issue.get("assignee") or {}).get("fullName") or (issue.get("assignee") or {}).get("login", "Unassigned")
+    reporter = (issue.get("reporter") or {}).get("fullName") or (issue.get("reporter") or {}).get("login", "?")
     created = issue.get("created")
     updated = issue.get("updated")
 
@@ -201,21 +182,10 @@ def _format_issue(issue: dict, *, detail: bool = False) -> str:
                 if val is None:
                     val_str = "—"
                 elif isinstance(val, dict):
-                    val_str = (
-                        val.get("name")
-                        or val.get("fullName")
-                        or val.get("login")
-                        or val.get("text")
-                        or str(val)
-                    )
+                    val_str = val.get("name") or val.get("fullName") or val.get("login") or val.get("text") or str(val)
                 elif isinstance(val, list):
                     val_str = ", ".join(
-                        (
-                            v.get("name") or v.get("fullName") or str(v)
-                            if isinstance(v, dict)
-                            else str(v)
-                        )
-                        for v in val
+                        (v.get("name") or v.get("fullName") or str(v) if isinstance(v, dict) else str(v)) for v in val
                     )
                 else:
                     val_str = str(val)
@@ -231,9 +201,7 @@ def _attachment_url(base_url: str, attachment: dict) -> str:
 
 
 def _live_attachments(attachments: Any) -> list[dict]:
-    return [
-        a for a in attachments or [] if isinstance(a, dict) and a.get("id") and not a.get("removed")
-    ]
+    return [a for a in attachments or [] if isinstance(a, dict) and a.get("id") and not a.get("removed")]
 
 
 def _format_attachment(base_url: str, attachment: dict) -> str:
@@ -261,9 +229,7 @@ def _ms_to_str(ms: Any) -> str:
     try:
         from datetime import datetime
 
-        return datetime.fromtimestamp(int(ms) / 1000, tz=UTC).strftime(
-            "%Y-%m-%d %H:%M UTC"
-        )
+        return datetime.fromtimestamp(int(ms) / 1000, tz=UTC).strftime("%Y-%m-%d %H:%M UTC")
     except Exception:
         return str(ms)
 
@@ -271,9 +237,7 @@ def _ms_to_str(ms: Any) -> str:
 def _format_work_item(wi: dict) -> str:
     """Format a YouTrack work item into a readable string."""
     wi_id = wi.get("id", "?")
-    author = (wi.get("author") or {}).get("fullName") or (
-        wi.get("author") or {}
-    ).get("login", "?")
+    author = (wi.get("author") or {}).get("fullName") or (wi.get("author") or {}).get("login", "?")
     minutes = (wi.get("duration") or {}).get("minutes", 0)
     hours = minutes // 60
     mins = minutes % 60
@@ -293,9 +257,7 @@ def _format_work_item(wi: dict) -> str:
 # ---------------------------------------------------------------------------
 
 
-def build_tools(
-    token: str, executor: CallableToolExecutor, **_kwargs: Any
-) -> list[ToolDefinition]:
+def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> list[ToolDefinition]:
     _base_raw, api_key = parse_compound_token(token, 2)
     base_url = _base_raw.rstrip("/")
 
@@ -337,18 +299,14 @@ def build_tools(
             ]
             if me.get("guest"):
                 lines.append("  (Guest account)")
-            lines.append(
-                "\nUse the login value for issue queries like 'assignee: LOGIN'."
-            )
+            lines.append("\nUse the login value for issue queries like 'assignee: LOGIN'.")
             return "\n".join(lines)
 
     # ══════════════════════════════════════════════════════════════════════
     # 1. PROJECTS
     # ══════════════════════════════════════════════════════════════════════
 
-    async def list_youtrack_projects(
-        query: str = "", limit: int = 50, skip: int = 0
-    ) -> str:
+    async def list_youtrack_projects(query: str = "", limit: int = 50, skip: int = 0) -> str:
         """List YouTrack projects accessible to the current user.
 
         Optionally filter by name using the query parameter.
@@ -480,9 +438,7 @@ def build_tools(
                 if isinstance(comments, list) and comments:
                     result += f"\n\nComments ({len(comments)}):"
                     for c in comments:
-                        author = (c.get("author") or {}).get("fullName") or (
-                            c.get("author") or {}
-                        ).get("login", "?")
+                        author = (c.get("author") or {}).get("fullName") or (c.get("author") or {}).get("login", "?")
                         created = _ms_to_str(c.get("created")) if c.get("created") else "?"
                         text = c.get("text", "")
                         preview = text[:400] + ("…" if len(text) > 400 else "")
@@ -663,9 +619,7 @@ def build_tools(
     # 3. WORK ITEMS (TIME TRACKING)
     # ══════════════════════════════════════════════════════════════════════
 
-    async def list_youtrack_work_items(
-        issue_id: str, limit: int = 25, skip: int = 0
-    ) -> str:
+    async def list_youtrack_work_items(issue_id: str, limit: int = 25, skip: int = 0) -> str:
         """List time tracking work items for a YouTrack issue.
 
         Returns work items with duration, author, date, and notes.
@@ -804,9 +758,7 @@ def build_tools(
 
             def _fmt_search_wi(wi: dict) -> str:
                 wi_id = wi.get("id", "?")
-                author = (wi.get("author") or {}).get("fullName") or (
-                    wi.get("author") or {}
-                ).get("login", "?")
+                author = (wi.get("author") or {}).get("fullName") or (wi.get("author") or {}).get("login", "?")
                 minutes = (wi.get("duration") or {}).get("minutes", 0)
                 hours, mins = divmod(minutes, 60)
                 duration_str = f"{hours}h {mins}m" if hours else f"{mins}m"
@@ -842,9 +794,7 @@ def build_tools(
     # 4. CUSTOM FIELDS
     # ══════════════════════════════════════════════════════════════════════
 
-    async def list_youtrack_custom_fields(
-        project_id: str, limit: int = 50, skip: int = 0
-    ) -> str:
+    async def list_youtrack_custom_fields(project_id: str, limit: int = 50, skip: int = 0) -> str:
         """List custom field definitions for a YouTrack project.
 
         project_id: the project short name (e.g. 'PROJ') or internal ID.
@@ -879,9 +829,7 @@ def build_tools(
                 values = bundle.get("values", [])
                 val_str = ""
                 if values and isinstance(values, list):
-                    val_names = [
-                        v.get("name", "?") for v in values[:10] if isinstance(v, dict)
-                    ]
+                    val_names = [v.get("name", "?") for v in values[:10] if isinstance(v, dict)]
                     if val_names:
                         val_str = f" [values: {', '.join(val_names)}"
                         if len(values) > 10:
@@ -895,9 +843,7 @@ def build_tools(
             )
             return result + hint
 
-    async def get_youtrack_issue_custom_fields(
-        issue_id: str, limit: int = 50, skip: int = 0
-    ) -> str:
+    async def get_youtrack_issue_custom_fields(issue_id: str, limit: int = 50, skip: int = 0) -> str:
         """Get the custom field values currently set on a YouTrack issue.
 
         issue_id: the readable ID (e.g. 'PROJ-123') or internal ID.
@@ -940,12 +886,7 @@ def build_tools(
                     )
                 elif isinstance(val, list):
                     val_str = ", ".join(
-                        (
-                            v.get("name") or v.get("fullName") or str(v)
-                            if isinstance(v, dict)
-                            else str(v)
-                        )
-                        for v in val
+                        (v.get("name") or v.get("fullName") or str(v) if isinstance(v, dict) else str(v)) for v in val
                     )
                 else:
                     val_str = str(val)
@@ -961,9 +902,7 @@ def build_tools(
     # 5. TAGS
     # ══════════════════════════════════════════════════════════════════════
 
-    async def list_youtrack_tags(
-        query: str = "", limit: int = 50, skip: int = 0
-    ) -> str:
+    async def list_youtrack_tags(query: str = "", limit: int = 50, skip: int = 0) -> str:
         """List issue tags available in the YouTrack instance.
 
         Optionally filter by tag name using the query parameter.
@@ -997,14 +936,10 @@ def build_tools(
             lines = [f"Issue tags ({len(tags)}):"]
             for t in tags:
                 name = t.get("name", "?")
-                owner = (t.get("owner") or {}).get("fullName") or (
-                    t.get("owner") or {}
-                ).get("login", "")
+                owner = (t.get("owner") or {}).get("fullName") or (t.get("owner") or {}).get("login", "")
                 owner_str = f" (owner: {owner})" if owner else ""
                 lines.append(f"  tag: {name}{owner_str}")
-            lines.append(
-                "\nUse these in issue search queries, e.g. 'tag: bug project: PROJ'."
-            )
+            lines.append("\nUse these in issue search queries, e.g. 'tag: bug project: PROJ'.")
             result = "\n".join(lines)
             hint = format_pagination_hint(
                 skip + len(tags) if len(tags) == min(limit, 200) else None,
@@ -1043,16 +978,12 @@ def build_tools(
         lines.append("\nTip: download_youtrack_attachment(issue_id, attachment_id) stores one as a file.")
         return "\n".join(lines)
 
-    async def download_youtrack_attachment(
-        issue_id: str, attachment_id: str
-    ) -> str | ToolResult:
+    async def download_youtrack_attachment(issue_id: str, attachment_id: str) -> str | ToolResult:
         """Download an issue attachment and store it as a file of the run."""
         attachments, err = await _issue_attachments(issue_id)
         if err:
             return err
-        attachment = next(
-            (a for a in attachments if str(a.get("id")) == str(attachment_id).strip()), None
-        )
+        attachment = next((a for a in attachments if str(a.get("id")) == str(attachment_id).strip()), None)
         if attachment is None:
             listed = ", ".join(f"{a.get('name')} (id: {a.get('id')})" for a in attachments)
             return f"Error: no attachment '{attachment_id}' on {issue_id}." + (
@@ -1086,9 +1017,7 @@ def build_tools(
         return await deliver_file(
             data=fetched.data,
             filename=name,
-            content_type=file_content_type(
-                attachment.get("mimeType") or fetched.content_type, name
-            ),
+            content_type=file_content_type(attachment.get("mimeType") or fetched.content_type, name),
             source="YouTrack",
             persist_file_fn=persist_file_fn,
             links=[("Download URL", url)],
@@ -1102,9 +1031,7 @@ def build_tools(
         file_context: FileContext | None = None,
     ) -> str | ToolResult:
         """Attach a file of the run to an issue, byte-for-byte."""
-        piped = await read_pipe_file(
-            file_context, file_id, max_bytes=_MAX_ATTACHMENT_BYTES, target="YouTrack"
-        )
+        piped = await read_pipe_file(file_context, file_id, max_bytes=_MAX_ATTACHMENT_BYTES, target="YouTrack")
         if isinstance(piped, str):
             return ToolResult(tool_call_id="", content=piped, is_error=True)
         data, piped_name, content_type = piped
@@ -1159,9 +1086,7 @@ def build_tools(
     executor.register("search_youtrack_work_items", search_youtrack_work_items)
     # 4. Custom Fields
     executor.register("list_youtrack_custom_fields", list_youtrack_custom_fields)
-    executor.register(
-        "get_youtrack_issue_custom_fields", get_youtrack_issue_custom_fields
-    )
+    executor.register("get_youtrack_issue_custom_fields", get_youtrack_issue_custom_fields)
     # 5. Tags
     executor.register("list_youtrack_tags", list_youtrack_tags)
     # 6. Attachments
@@ -1435,9 +1360,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="add_youtrack_comment",
-            description=(
-                "Add a comment to a YouTrack issue. Markdown formatting is supported in the text."
-            ),
+            description=("Add a comment to a YouTrack issue. Markdown formatting is supported in the text."),
             input_schema={
                 "type": "object",
                 "properties": {

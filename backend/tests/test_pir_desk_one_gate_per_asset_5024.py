@@ -12,7 +12,6 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-
 from app.agents import opencti_pir_desk as pir
 from app.agents.builtin_agents import BUILTIN_ASSIGNMENTS
 
@@ -45,7 +44,10 @@ def test_two_rules_of_two_threats_on_one_host_give_one_open_decision(name):
     assert "One open decision per asset, across rules and threats" in prompt
     assert "never create a second gate on it" in prompt
     # The second hit is evidence on the open decision: rule, count, window.
-    assert "add a note on that open item with the new hit (its rule's OpenCTI id and threat, the hit count, the time window" in prompt
+    assert (
+        "add a note on that open item with the new hit (its rule's OpenCTI id and threat, the hit count, the time window"
+        in prompt
+    )
 
 
 @pytest.mark.parametrize("name", _PACKAGE_PROMPTS)
@@ -68,9 +70,7 @@ def test_a_hit_on_a_different_asset_still_opens_its_own_gate(name):
 @pytest.mark.parametrize("name", _PACKAGE_PROMPTS)
 def test_the_asset_rule_comes_after_the_per_rule_hits_rule(name):
     prompt = _seeded(name)["prompt"]
-    assert prompt.index("create exactly one work item per rule keyed") < prompt.index(
-        "One open decision per asset"
-    )
+    assert prompt.index("create exactly one work item per rule keyed") < prompt.index("One open decision per asset")
 
 
 def test_the_run_schema_counts_joined_hits():

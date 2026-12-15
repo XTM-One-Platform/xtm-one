@@ -10,16 +10,10 @@ match the items it lists.
 
 from __future__ import annotations
 
+from app.agents.builtin_agents import (_STAGE_AGENTS, _STAGE_ASSESSMENT_SCHEMA,
+                                       _STAGE_ASSIGNMENTS, _STAGE_DEFS,
+                                       _stage_persona, _stage_prompt)
 from jsonschema import ValidationError, validate
-
-from app.agents.builtin_agents import (
-    _STAGE_AGENTS,
-    _STAGE_ASSESSMENT_SCHEMA,
-    _STAGE_ASSIGNMENTS,
-    _STAGE_DEFS,
-    _stage_persona,
-    _stage_prompt,
-)
 
 _VALIDATION = next(d for d in _STAGE_DEFS if d["key"] == "validation")
 

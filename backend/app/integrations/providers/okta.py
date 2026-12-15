@@ -47,12 +47,9 @@ from typing import Any
 from urllib.parse import parse_qs, quote, urlparse
 
 from app.core.egress import egress_client
-from app.integrations.http import (
-    TRANSIENT_RETRY_STATUSES,
-    format_entity_list,
-    parse_compound_token,
-    safe_request,
-)
+from app.integrations.http import (TRANSIENT_RETRY_STATUSES,
+                                   format_entity_list, parse_compound_token,
+                                   safe_request)
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 logger = logging.getLogger(__name__)

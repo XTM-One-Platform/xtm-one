@@ -14,7 +14,6 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-
 from app.api.v1.integration_catalog import PROVIDER_CATALOG
 from app.integrations.http import _APP_TOKEN_CACHE
 from app.integrations.providers import docusign
@@ -87,7 +86,9 @@ def _api(envelopes: list[dict]):
         if url == "https://account-d.docusign.com/oauth/userinfo":
             return httpx.Response(
                 200,
-                json={"accounts": [{"account_id": _ACCOUNT, "is_default": True, "base_uri": "https://demo.docusign.net"}]},
+                json={
+                    "accounts": [{"account_id": _ACCOUNT, "is_default": True, "base_uri": "https://demo.docusign.net"}]
+                },
             )
         if url == f"{_BASE}/envelopes" and request.method == "GET":
             return httpx.Response(200, json={"envelopes": envelopes, "resultSetSize": str(len(envelopes))})
@@ -115,7 +116,12 @@ _ENVELOPES = [
             _signer("2", "di@client.example", "sent"),
         ],
     ),
-    _envelope("env-old", "completed", "2026-10-31T07:50:00Z", [_signer("1", "ed@client.example", "completed", "2026-10-31T07:50:00Z")]),
+    _envelope(
+        "env-old",
+        "completed",
+        "2026-10-31T07:50:00Z",
+        [_signer("1", "ed@client.example", "completed", "2026-10-31T07:50:00Z")],
+    ),
 ]
 
 
@@ -191,7 +197,10 @@ def test_a_docusign_timestamp_with_seven_fractional_digits_is_read():
 def test_the_filters_select_envelopes_signers_senders_and_subjects():
     done = docusign.envelope_events(_ENVELOPES[0], "envelope_completed")[0]
     assert event_filter_reason("envelope_completed", done, {"envelope_ids": ["ENV-DONE"]}) is None
-    assert event_filter_reason("envelope_completed", done, {"envelope_ids": ["env-x"]}) == "envelope is not in envelope_ids"
+    assert (
+        event_filter_reason("envelope_completed", done, {"envelope_ids": ["env-x"]})
+        == "envelope is not in envelope_ids"
+    )
     assert event_filter_reason("envelope_completed", done, {"signer_emails": ["client.example"]}) is None
     assert event_filter_reason("envelope_completed", done, {"signer_emails": ["other.example"]})
     assert event_filter_reason("envelope_completed", done, {"sender_emails": ["sam@acme.example"]}) is None

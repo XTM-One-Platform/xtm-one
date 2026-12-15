@@ -37,12 +37,11 @@ from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Final
 
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.health import HealthCycle
 from app.models.health_cycle import HealthCycleRun
 from app.services.health.identity import MODULE_CHECKER_ROLES
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -174,7 +173,8 @@ async def _proposals(db: AsyncSession, w: Window) -> dict[str, Any] | None:
 
 async def _recommendations(db: AsyncSession, w: Window) -> dict[str, int] | None:
     """Recommendations attached to the module registration's findings in the window, by confidence."""
-    from app.models.health_module_analyst import RECOMMENDATION_CONFIDENCES, HealthFindingRecommendation
+    from app.models.health_module_analyst import (RECOMMENDATION_CONFIDENCES,
+                                                  HealthFindingRecommendation)
 
     if w.target_type != "module" or w.target_id is None:
         return None

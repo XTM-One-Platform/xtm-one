@@ -26,13 +26,9 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 
+import app.models  # noqa: F401 - registers every table on Base.metadata
 import httpx
 import pytest
-from fastapi import FastAPI
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
-import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.api import deps
 from app.api.v1 import video_studio
 from app.core.config import settings
@@ -40,10 +36,14 @@ from app.core.database import get_db
 from app.models.audit_log import AuditLog
 from app.models.orchestration import OrchestrationExecution
 from app.models.user import User
-from app.models.video_studio import JOB_CANCELLED, JOB_PENDING, JOB_RUNNING, VideoProject, VideoRender
+from app.models.video_studio import (JOB_CANCELLED, JOB_PENDING, JOB_RUNNING,
+                                     VideoProject, VideoRender)
 from app.services.builtin_tools import video_studio as tool
 from app.services.video_studio import jobs
 from app.tools.base import ToolCall
+from fastapi import FastAPI
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("video_studio_enabled")]
@@ -128,7 +128,9 @@ async def test_a_relaunch_on_a_revision_in_flight_answers_the_same_render() -> N
             assert row.status == JOB_PENDING
             triggers = (
                 await db.execute(
-                    select(func.count()).select_from(AuditLog).where(AuditLog.action == "trigger", AuditLog.entity_id == project.id)
+                    select(func.count())
+                    .select_from(AuditLog)
+                    .where(AuditLog.action == "trigger", AuditLog.entity_id == project.id)
                 )
             ).scalar_one()
             assert triggers == 1
@@ -202,7 +204,9 @@ async def test_the_preview_lane_is_dealt_round_robin_by_video(monkeypatch) -> No
             queued = await _queued_previews(db, other, owner, 10)
             await db.commit()
         async with scratch.sessions() as db:
-            before = [(await jobs.queue_place("render", await db.get(VideoRender, r.id), db=db)).position for r in queued]
+            before = [
+                (await jobs.queue_place("render", await db.get(VideoRender, r.id), db=db)).position for r in queued
+            ]
         assert before == list(range(1, 11))
 
         async with _client(scratch.sessions, owner) as client:
@@ -216,7 +220,8 @@ async def test_the_preview_lane_is_dealt_round_robin_by_video(monkeypatch) -> No
             [preview] = await _render_rows(db, edited, previews=True)
             # Its slots claim it so: the other video's first, then this one, then the other video's second.
             from app.services import orchestration_engine as engine
-            from app.services.orchestration_adapters.video_studio import VideoPreviewAdapter
+            from app.services.orchestration_adapters.video_studio import \
+                VideoPreviewAdapter
 
             claimed = await engine.claim_due(
                 db, adapter=jobs.PREVIEW_ADAPTER, worker_id="w1", limit=3, deal=VideoPreviewAdapter().deal_claims
@@ -227,15 +232,21 @@ async def test_the_preview_lane_is_dealt_round_robin_by_video(monkeypatch) -> No
             [preview] = await _render_rows(db, edited, previews=True)
             # In the preview lane, like every other preview: never on a whole render's slot.
             adapters = (
-                await db.execute(
-                    select(OrchestrationExecution.adapter).where(
-                        OrchestrationExecution.id.in_([preview.execution_id, *(row.execution_id for row in queued)])
+                (
+                    await db.execute(
+                        select(OrchestrationExecution.adapter).where(
+                            OrchestrationExecution.id.in_([preview.execution_id, *(row.execution_id for row in queued)])
+                        )
                     )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             assert set(adapters) == {jobs.PREVIEW_ADAPTER}
             # The other video's first keeps its place, each of the others moves back one: one turn in two each.
-            after = [(await jobs.queue_place("render", await db.get(VideoRender, r.id), db=db)).position for r in queued]
+            after = [
+                (await jobs.queue_place("render", await db.get(VideoRender, r.id), db=db)).position for r in queued
+            ]
             assert after == [1, *range(3, 12)]
 
         async with _client(scratch.sessions, owner) as client:

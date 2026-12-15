@@ -28,22 +28,17 @@ import asyncio
 from typing import Any
 from urllib.parse import quote
 
-from app.integrations.file_delivery import (
-    SEALED_ARCHIVE_PASSWORD,
-    PersistFileFn,
-    deliver_file,
-    deliver_live_artefact,
-    fetch_file,
-    file_content_type,
-    format_kb,
-    link_lines,
-    read_pipe_file,
-    untrusted_file_facts,
-    uploaded_file_answer,
-)
+from app.integrations.file_delivery import (SEALED_ARCHIVE_PASSWORD,
+                                            PersistFileFn, deliver_file,
+                                            deliver_live_artefact, fetch_file,
+                                            file_content_type, format_kb,
+                                            link_lines, read_pipe_file,
+                                            untrusted_file_facts,
+                                            uploaded_file_answer)
 from app.integrations.http import safe_request
 from app.integrations.providers.social_media import fetch_public_media
-from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.base import (CallableToolExecutor, FileContext, ToolDefinition,
+                            ToolResult)
 
 from ._common import _PROVIDER, _SOURCE, client, data_of, gui_link, trunc
 
@@ -125,10 +120,7 @@ def register(
                     return f"Google TI could not build the sample ZIP (status: {status})."
                 await asyncio.sleep(_ZIP_POLL_INTERVAL)
             else:
-                return (
-                    f"The sample ZIP {zip_id} is still {status or 'being built'} - "
-                    "call the tool again in a moment."
-                )
+                return f"The sample ZIP {zip_id} is still {status or 'being built'} - call the tool again in a moment."
             resp, err = await safe_request(
                 c,
                 "get",
@@ -189,9 +181,7 @@ def register(
             links=links,
         )
 
-    async def export_gti_collection_iocs(
-        collection_id: str, format: str = "json"
-    ) -> str | ToolResult:
+    async def export_gti_collection_iocs(collection_id: str, format: str = "json") -> str | ToolResult:
         """Store the IoCs of a report / threat / campaign / vulnerability as a JSON, CSV or STIX file."""
         collection_id = (collection_id or "").strip()
         if not collection_id:
@@ -226,10 +216,7 @@ def register(
     # -- DTM alert attachments -------------------------------------------------
 
     def _attachment_url(alert_id: str, attachment_id: str) -> str:
-        return (
-            f"{dtm_api}/alerts/{quote(alert_id, safe='')}/attachments/"
-            f"{quote(attachment_id, safe='')}/download"
-        )
+        return f"{dtm_api}/alerts/{quote(alert_id, safe='')}/attachments/{quote(attachment_id, safe='')}/download"
 
     async def _alert_attachments(alert_id: str) -> tuple[list[dict[str, Any]], str | None]:
         async with client() as c:
@@ -269,9 +256,7 @@ def register(
         lines.append("download_gti_dtm_alert_attachment(alert_id, attachment_id) stores one as a file.")
         return "\n".join(lines)
 
-    async def download_gti_dtm_alert_attachment(
-        alert_id: str, attachment_id: str
-    ) -> str | ToolResult:
+    async def download_gti_dtm_alert_attachment(alert_id: str, attachment_id: str) -> str | ToolResult:
         """Store a file attached to a DTM alert's analysis as a file of the run."""
         alert_id = (alert_id or "").strip()
         attachment_id = (attachment_id or "").strip()
@@ -314,9 +299,7 @@ def register(
         alert_id = (alert_id or "").strip()
         if not alert_id:
             return "Error: alert_id is required (from list_gti_dtm_alerts)."
-        piped = await read_pipe_file(
-            file_context, file_id, max_bytes=_MAX_DOWNLOAD_BYTES, target=_PROVIDER
-        )
+        piped = await read_pipe_file(file_context, file_id, max_bytes=_MAX_DOWNLOAD_BYTES, target=_PROVIDER)
         if isinstance(piped, str):
             return ToolResult(tool_call_id="", content=piped, is_error=True)
         data, filename, content_type = piped

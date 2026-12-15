@@ -17,10 +17,9 @@ from collections.abc import AsyncIterator
 from unittest.mock import AsyncMock
 
 import pytest
-from PIL import Image
-
 from app.services import browser_tool
 from app.services.image_summary import looks_blank, summarize_image_bytes
+from PIL import Image
 
 pytestmark = pytest.mark.chromium
 

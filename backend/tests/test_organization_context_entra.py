@@ -7,7 +7,6 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.services.inventory import platform_import as imp
 from app.services.inventory.asset_identity import BUILTIN_SOURCE_CLASSES
 from app.services.inventory.connectors import entra

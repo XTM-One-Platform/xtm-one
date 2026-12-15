@@ -34,20 +34,16 @@ import uuid
 from collections.abc import Collection, Mapping, Sequence
 from typing import Any
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.v1.helpers import get_user_group_ids, user_visible_query
 from app.api.v1.schemas.settings import QuotaConfig, QuotaUsageEntry
 from app.core.redis import redis_client
 from app.models.chat import MessageFeedback
 from app.models.prompt import Prompt
 from app.models.user import User
-from app.services.quota import (
-    get_agentic_quota_periods,
-    get_user_quota_usage,
-    resolve_full_quota_info,
-)
+from app.services.quota import (get_agentic_quota_periods,
+                                get_user_quota_usage, resolve_full_quota_info)
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 # The period of the legacy single-period fields when no agentic quota resolves:
 # the bucket the enforced counters fall back to (``increment_agentic_usage``).

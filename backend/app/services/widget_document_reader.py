@@ -42,7 +42,8 @@ import weakref
 from collections.abc import Callable
 from typing import Any
 
-from app.core.worker_process import ProcessWorker, exit_with_parent, limit_address_space
+from app.core.worker_process import (ProcessWorker, exit_with_parent,
+                                     limit_address_space)
 
 logger = logging.getLogger(__name__)
 
@@ -88,8 +89,8 @@ def _init_worker() -> None:
 def _start_worker() -> None:
     """A fresh worker's first task: the decoders' imports, out of the read's timeout."""
     import PIL.Image  # noqa: F401
-
-    from app.services import attachment_extract, chunking, widget_upload_inspection  # noqa: F401
+    from app.services import (attachment_extract, chunking,  # noqa: F401
+                              widget_upload_inspection)
 
 
 def _inspect(filename: str, data: bytes) -> str | None:

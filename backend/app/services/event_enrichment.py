@@ -43,22 +43,22 @@ import json
 import logging
 from typing import Any
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.utils import format_exception_message, safe_uuid
-from app.integrations.event_enrichment import PermanentEnrichmentError, event_enricher
+from app.integrations.event_enrichment import (PermanentEnrichmentError,
+                                               event_enricher)
 from app.models.integration import Integration
 from app.services.integration_credentials import agent_acting_user_id
-from app.services.integration_event_filters import (
-    ENRICHED_KEY,
-    ENRICHMENT_UNAVAILABLE_KEY,
-    filter_keys,
-    needs_enrichment,
-    trigger_filter,
-)
-from app.services.integration_user_credentials import connected_for_clause, reader_clause, resolve_token_holder
+from app.services.integration_event_filters import (ENRICHED_KEY,
+                                                    ENRICHMENT_UNAVAILABLE_KEY,
+                                                    filter_keys,
+                                                    needs_enrichment,
+                                                    trigger_filter)
+from app.services.integration_user_credentials import (connected_for_clause,
+                                                       reader_clause,
+                                                       resolve_token_holder)
 from app.services.trigger_integration_access import trigger_integration_id
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 

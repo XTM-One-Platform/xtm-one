@@ -12,7 +12,6 @@ as a gate or key, moves now; a hostname and its short form stay, as URLs do.
 from __future__ import annotations
 
 import pytest
-
 from app.agents.builtin_fleet_docs import CTEM_GATE_KEYS
 from app.services import ctem_case_audit as audit
 

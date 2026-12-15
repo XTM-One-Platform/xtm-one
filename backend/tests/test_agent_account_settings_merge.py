@@ -7,7 +7,6 @@ keys is merged over what the account holds, as an integration's extra_config is.
 from __future__ import annotations
 
 import pytest
-
 from app.services.agent_accounts import triage
 from app.services.agent_accounts.management import merged_reaction_feedback
 from app.services.agent_accounts.rules import RuleError

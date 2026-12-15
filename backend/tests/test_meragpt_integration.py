@@ -14,9 +14,6 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from fastapi import HTTPException
-from fastapi.routing import APIRoute
-
 from app.api.deps import require_ai_enabled
 from app.api.v1 import integration_testing
 from app.api.v1 import meragpt as console
@@ -26,6 +23,8 @@ from app.llm.meragpt_provider import MeraGPTProvider
 from app.llm.router import PROVIDER_MAP
 from app.services.tool_classification import classify_tool_name
 from app.tools.base import CallableToolExecutor
+from fastapi import HTTPException
+from fastapi.routing import APIRoute
 
 _KEY = "mg-live-test"
 
@@ -84,7 +83,9 @@ class _Stream(httpx.AsyncByteStream):
 
 
 def _json(status: int, body) -> httpx.Response:
-    return httpx.Response(status, headers={"content-type": "application/json"}, stream=_Stream(json.dumps(body).encode()))
+    return httpx.Response(
+        status, headers={"content-type": "application/json"}, stream=_Stream(json.dumps(body).encode())
+    )
 
 
 def _error(status: int, code: str) -> httpx.Response:
@@ -151,7 +152,9 @@ def test_the_catalog_summary_fits_the_dashboard_shapes():
     assert summary["decision_models"] == 1 and summary["chat_models"] == 1
     assert summary["lowest_input_per_million"] == 0.04
     assert summary["largest_context_window"] == 32768
-    assert summary["context_windows"] == {"items": [{"label": "decider-1", "value": 32768}, {"label": "restyler-1", "value": 4096}]}
+    assert summary["context_windows"] == {
+        "items": [{"label": "decider-1", "value": 32768}, {"label": "restyler-1", "value": 4096}]
+    }
     assert {c["key"] for c in summary["columns"]} <= set(summary["rows"][0])
 
 
@@ -168,7 +171,11 @@ async def test_a_request_is_read_with_the_key_and_its_cost_typed(monkeypatch):
         "status": "succeeded",
         "latency_ms": 812,
         "usage": {"input_tokens": 188, "output_tokens": 40, "cost_usd": "$0.0000075"},
-        "detail": {"rewritten": 1, "total": 2, "blocks": [{"index": 0, "words": 12, "status": "rewritten", "reason": None}]},
+        "detail": {
+            "rewritten": 1,
+            "total": 2,
+            "blocks": [{"index": 0, "words": 12, "status": "rewritten", "reason": None}],
+        },
     }
     seen = _install(monkeypatch, lambda r: _json(200, body))
     detail = await client.get_request(_KEY, "req_abc")
@@ -303,7 +310,9 @@ async def test_a_bad_request_id_is_a_404_before_any_call(monkeypatch):
     assert raised.value.status_code == 404
 
 
-@pytest.mark.parametrize(("kind", "status"), [("auth", 424), ("not_found", 404), ("rate_limited", 429), ("unavailable", 424)])
+@pytest.mark.parametrize(
+    ("kind", "status"), [("auth", 424), ("not_found", 404), ("rate_limited", 429), ("unavailable", 424)]
+)
 def test_a_refusal_is_never_a_401_or_502(kind, status):
     assert console._upstream_failure(client._error(kind)).status_code == status
 

@@ -10,11 +10,8 @@ from __future__ import annotations
 
 import uuid
 
-import pytest
-from fastapi import HTTPException
-from sqlalchemy import select
-
 import app.models  # noqa: F401 - register model metadata
+import pytest
 from app.api.v1 import datasets as datasets_api
 from app.api.v1 import evaluations as evaluations_api
 from app.api.v1.schemas.evaluation import CreateEvaluationRequest
@@ -23,7 +20,10 @@ from app.models.dataset_trajectory import DatasetTrajectory
 from app.models.evaluation import Evaluation
 from app.models.user import User
 from app.services.evaluation.launch import LaunchRefusedError, check_launchable
-from app.services.evaluation.training.dataset_use import FOR_TRAINING_ONLY, refusal
+from app.services.evaluation.training.dataset_use import (FOR_TRAINING_ONLY,
+                                                          refusal)
+from fastapi import HTTPException
+from sqlalchemy import select
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 

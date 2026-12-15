@@ -10,7 +10,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_cases_store as store
 from app.services import ctem_gate_order as order
 from app.services import work_item as wi

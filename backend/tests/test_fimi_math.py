@@ -2,7 +2,6 @@ import json
 import uuid
 
 import pytest
-
 from app.services.builtin_tools import build_fimi_math_tool
 from app.tools.base import ToolCall
 
@@ -154,14 +153,19 @@ class TestWeightedScore:
     @pytest.mark.asyncio
     async def test_equal_weights(self):
         payload = await _run_metric(
-            "weighted_score", values=[10, 20], weights=[1, 1], labels=["a", "b"],
+            "weighted_score",
+            values=[10, 20],
+            weights=[1, 1],
+            labels=["a", "b"],
         )
         assert payload["score"] == 15.0
 
     @pytest.mark.asyncio
     async def test_unequal_weights(self):
         payload = await _run_metric(
-            "weighted_score", values=[10, 20], weights=[3, 1],
+            "weighted_score",
+            values=[10, 20],
+            weights=[3, 1],
         )
         # (10*3 + 20*1) / 4 = 12.5
         assert payload["score"] == 12.5
@@ -169,7 +173,9 @@ class TestWeightedScore:
     @pytest.mark.asyncio
     async def test_mismatched_lengths(self):
         payload = await _run_metric(
-            "weighted_score", values=[1, 2], weights=[1],
+            "weighted_score",
+            values=[1, 2],
+            weights=[1],
         )
         assert "error" in payload
 
@@ -220,7 +226,9 @@ class TestChiSquared:
     @pytest.mark.asyncio
     async def test_mismatched_lengths(self):
         payload = await _run_stat(
-            "chi_squared", observed=[10, 20], expected=[10],
+            "chi_squared",
+            observed=[10, 20],
+            expected=[10],
         )
         assert "error" in payload
 
@@ -229,7 +237,9 @@ class TestChiSquared:
         # Goodness-of-fit effect size must be Cohen's w = sqrt(chi2 / n),
         # not the previous (incorrect) Cramer's V approximation.
         payload = await _run_stat(
-            "chi_squared", observed=[90, 5, 3, 2], expected=[25, 25, 25, 25],
+            "chi_squared",
+            observed=[90, 5, 3, 2],
+            expected=[25, 25, 25, 25],
         )
         assert "Cohen's w" in payload["effect_size_measure"]
         n = sum([90, 5, 3, 2])
@@ -242,8 +252,10 @@ class TestProportionZ:
     async def test_equal_proportions(self):
         payload = await _run_stat(
             "proportion_z",
-            successes_a=50, n_a=100,
-            successes_b=50, n_b=100,
+            successes_a=50,
+            n_a=100,
+            successes_b=50,
+            n_b=100,
         )
         assert payload["statistic"] == 0.0
         assert payload["p_value"] == 1.0
@@ -252,8 +264,10 @@ class TestProportionZ:
     async def test_different_proportions(self):
         payload = await _run_stat(
             "proportion_z",
-            successes_a=80, n_a=100,
-            successes_b=20, n_b=100,
+            successes_a=80,
+            n_a=100,
+            successes_b=20,
+            n_b=100,
         )
         assert payload["p_value"] < 0.05
         assert "confidence_interval" in payload
@@ -264,8 +278,10 @@ class TestProportionZ:
         # Cohen's h (math.asin(sqrt(p)) with p > 1 raises a domain error).
         payload = await _run_stat(
             "proportion_z",
-            successes_a=150, n_a=100,
-            successes_b=50, n_b=100,
+            successes_a=150,
+            n_a=100,
+            successes_b=50,
+            n_b=100,
         )
         assert payload.get("error") is True
 
@@ -275,8 +291,10 @@ class TestProportionZ:
         # collapse the whole confidence interval to zero width.
         payload = await _run_stat(
             "proportion_z",
-            successes_a=100, n_a=100,
-            successes_b=50, n_b=100,
+            successes_a=100,
+            n_a=100,
+            successes_b=50,
+            n_b=100,
         )
         ci = payload["confidence_interval"]
         assert ci["upper"] > ci["lower"]
@@ -304,7 +322,9 @@ class TestMannWhitney:
     @pytest.mark.asyncio
     async def test_insufficient_data(self):
         payload = await _run_stat(
-            "mann_whitney", sample_a=[1], sample_b=[2],
+            "mann_whitney",
+            sample_a=[1],
+            sample_b=[2],
         )
         assert "error" in payload
 

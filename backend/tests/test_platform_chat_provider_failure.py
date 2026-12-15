@@ -24,12 +24,12 @@ import httpx
 import openai
 import pytest
 from anthropic._exceptions import OverloadedError
-from starlette.requests import Request
-
 from app.api.v1 import platform as platform_api
 from app.llm import router
 from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse
-from app.llm.router import AllProvidersFailedError, FailoverLLMProvider, invalidate_provider_cache
+from app.llm.router import (AllProvidersFailedError, FailoverLLMProvider,
+                            invalidate_provider_cache)
+from starlette.requests import Request
 
 _OPENAI_URL = "https://api.openai.com/v1/chat/completions"
 

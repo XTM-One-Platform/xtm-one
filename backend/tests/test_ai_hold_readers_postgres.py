@@ -26,16 +26,15 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import pytest
-from sqlalchemy import select, text
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.models.assignment import Assignment, AssignmentRun
 from app.models.evaluation import Evaluation, EvaluationRun
 from app.models.sub_agent_task import SubAgentTask
 from app.services import ai_hold
 from app.services import orchestration_engine as engine
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -209,9 +208,7 @@ async def test_the_fanout_skips_a_held_catch_up_but_keeps_mains_window_for_the_r
 
     triggered = {call.kwargs["triggered_by_user_id"] for call in trigger.await_args_list}
     expected = {owner.id, users["paused"].id, users["delayed"].id, users["fresh"].id}
-    assert triggered == expected, {
-        label: user.id in triggered for label, user in {**users, "owner": owner}.items()
-    }
+    assert triggered == expected, {label: user.id in triggered for label, user in {**users, "owner": owner}.items()}
     assert fanned == len(expected)
 
 
@@ -227,7 +224,8 @@ async def test_a_long_hold_never_crowds_the_stale_assignment_sweep_out_of_its_ba
     still an orphan, and still swept."""
     from app.models.orchestration import OrchestrationExecution
     from app.services.autonomous import _cleanup_stale_assignment_runs
-    from app.services.orchestration_adapters.assignment import execution_dedup_key
+    from app.services.orchestration_adapters.assignment import \
+        execution_dedup_key
 
     now = datetime.now(UTC)
     held_live_count = 510
@@ -333,9 +331,7 @@ async def test_a_linked_run_that_cannot_be_marked_never_costs_the_task_its_marke
             await blocker.execute(text("LOCK TABLE assignment_runs IN ACCESS EXCLUSIVE MODE"))
             async with sessions() as db:
                 await db.execute(text("SET LOCAL lock_timeout = '200ms'"))
-                row = (
-                    await db.execute(select(SubAgentTask).where(SubAgentTask.id == task.id))
-                ).scalar_one()
+                row = (await db.execute(select(SubAgentTask).where(SubAgentTask.id == task.id))).scalar_one()
                 row.metadata_json = ai_hold.with_hold_marker(row.metadata_json, REFUSAL)
                 await sub_agent._mark_run_held(db, str(run.id), REFUSAL)
                 await db.commit()

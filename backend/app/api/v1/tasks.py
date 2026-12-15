@@ -13,15 +13,14 @@
 
 """Task endpoints – execution history for assignment runs."""
 
-from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import get_current_user
 from app.core.database import get_db
 from app.models.task import Task
 from app.models.user import User
+from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 router = APIRouter()
 
@@ -48,11 +47,7 @@ async def list_tasks(
     offset: int = Query(0, ge=0),
 ):
     result = await db.execute(
-        select(Task)
-        .where(Task.user_id == user.id)
-        .order_by(Task.created_at.desc())
-        .limit(limit)
-        .offset(offset)
+        select(Task).where(Task.user_id == user.id).order_by(Task.created_at.desc()).limit(limit).offset(offset)
     )
     return [
         TaskResponse(

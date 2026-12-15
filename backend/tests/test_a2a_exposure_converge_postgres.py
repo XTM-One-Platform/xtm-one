@@ -13,12 +13,14 @@ from __future__ import annotations
 import uuid
 
 import pytest
-
 from app.a2a.hooks import converge_exposures
-from app.a2a.providers import change_direction, create_settings, provision_settings
-from app.models.a2a import DIRECTION_INBOUND, DIRECTION_OUTBOUND, A2AIntegrationSettings
+from app.a2a.providers import (change_direction, create_settings,
+                               provision_settings)
+from app.models.a2a import (DIRECTION_INBOUND, DIRECTION_OUTBOUND,
+                            A2AIntegrationSettings)
 from app.models.integration import Integration
-from tests.test_a2a_hooks_postgres import _agent, _live_exposures, _seed_user, _temp_database
+from tests.test_a2a_hooks_postgres import (_agent, _live_exposures, _seed_user,
+                                           _temp_database)
 
 pytestmark = pytest.mark.integration
 

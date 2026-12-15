@@ -21,7 +21,6 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-
 from app.core.config import settings
 from app.services.video_studio import jobs, preview_lane, preview_routing
 from app.services.video_studio.preview_lane import Lane, VideoAhead
@@ -161,7 +160,9 @@ def test_a_queued_preview_says_its_wait_as_it_is_queued():
         expected_wait_s=preview_lane.expected_wait(13, 1, 1, 90.0),
         draw=(90.0, 20),
     )
-    state = jobs.JobState(kind="render", id="r", status=jobs.STATE_QUEUED, percent=0, stage="Queued", last_progress_at=None, queue=place)
+    state = jobs.JobState(
+        kind="render", id="r", status=jobs.STATE_QUEUED, percent=0, stage="Queued", last_progress_at=None, queue=place
+    )
     said = jobs.describe(state)
     assert said.endswith(
         "(1 worker draws previews, 2 at a time (1 held back while a whole render draws on its CPUs)); about 20 min "
@@ -170,7 +171,9 @@ def test_a_queued_preview_says_its_wait_as_it_is_queued():
     assert place.as_dict()["expected_wait_seconds"] == 1215 and place.as_dict()["median_draw_seconds"] == 90.0
     # A slot free for it, or nothing drawn yet: nothing said.
     assert preview_lane.wait_words(0.0, (90.0, 20)) == "" and preview_lane.wait_words(None, None) == ""
-    assert preview_lane.wait_words(300.0, (120.0, 1)).endswith("(a scene preview drawn in about 2 min, the last one drawn)")
+    assert preview_lane.wait_words(300.0, (120.0, 1)).endswith(
+        "(a scene preview drawn in about 2 min, the last one drawn)"
+    )
 
 
 def test_a_queued_preview_says_the_lanes_p95_wait_and_when_it_is_expected_to_start():
@@ -191,7 +194,9 @@ def test_a_queued_preview_says_the_lanes_p95_wait_and_when_it_is_expected_to_sta
     assert place.expected_start_at(now) == now + timedelta(seconds=place.expected_wait_s)
     data = place.as_dict()
     assert data["p95_wait_seconds"] == 1500 and data["expected_start_at"] is not None
-    state = jobs.JobState(kind="render", id="r", status=jobs.STATE_QUEUED, percent=0, stage="Queued", last_progress_at=None, queue=place)
+    state = jobs.JobState(
+        kind="render", id="r", status=jobs.STATE_QUEUED, percent=0, stage="Queued", last_progress_at=None, queue=place
+    )
     assert jobs.describe(state).endswith(
         "the median of the last 20; the previews started in the last hour waited 25 min at the 95th percentile)"
     )

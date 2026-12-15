@@ -20,10 +20,10 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.agents import openaev_detection_desk as desk
 from app.services.builtin_tools import ctem_cases
-from tests.test_ctem_accepted_residual_4384 import _accept, _propose, filed, validated  # noqa: F401 (fixtures)
+from tests.test_ctem_accepted_residual_4384 import (  # noqa: F401 (fixtures)
+    _accept, _propose, filed, validated)
 from tests.test_ctem_case_tools import env  # noqa: F401 (fixture)
 
 

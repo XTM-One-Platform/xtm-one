@@ -22,7 +22,6 @@ from unittest.mock import patch
 
 import httpx
 import pytest
-
 from app.integrations.providers.opencti import build_tools
 from app.integrations.providers.opencti._common import _DRAFT_REQUIRED_TOOLS
 from app.services.tool_classification import infer_tool_type

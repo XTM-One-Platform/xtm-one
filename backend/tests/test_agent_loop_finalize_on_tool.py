@@ -2,16 +2,10 @@ import json
 import time
 
 import pytest
-
 from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse
 from app.tools import agent_loop as al
-from app.tools.base import (
-    CallableToolExecutor,
-    CompositeToolExecutor,
-    ToolCall,
-    ToolDefinition,
-    ToolResult,
-)
+from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                            ToolCall, ToolDefinition, ToolResult)
 
 
 class _ScriptedLLM(BaseLLMProvider):
@@ -91,9 +85,7 @@ def _executor_with_validator_payload(payload: dict) -> CompositeToolExecutor:
 @pytest.mark.asyncio
 async def test_valid_terminal_tool_result_skips_final_llm_call(_quiet_langfuse):
     bundle = {"type": "bundle", "objects": [{"type": "campaign", "name": "x"}]}
-    composite = _executor_with_validator_payload(
-        {"valid": True, "error_count": 0, "errors": [], "bundle": bundle}
-    )
+    composite = _executor_with_validator_payload({"valid": True, "error_count": 0, "errors": [], "bundle": bundle})
     llm = _ScriptedLLM([_tool_call_response()])
     messages: list[ChatMessage] = [ChatMessage(role="user", content="extract")]
     events: list[dict] = []
@@ -132,8 +124,7 @@ async def test_valid_terminal_tool_result_skips_final_llm_call(_quiet_langfuse):
     assert response.stop_reason == "finalize_tool"
     assert [m for m in messages if m.role == "tool"] == []
     assert any(
-        event.get("status") == "terminal_tool_decision"
-        and event.get("reason") == "final_llm_call_skipped"
+        event.get("status") == "terminal_tool_decision" and event.get("reason") == "final_llm_call_skipped"
         for event in events
     )
 
@@ -184,8 +175,7 @@ async def test_invalid_terminal_tool_result_continues_to_next_llm_call(
     assert len(tool_messages) == 1
     assert json.loads(tool_messages[0].content)["valid"] is False
     assert any(
-        event.get("status") == "terminal_tool_decision"
-        and event.get("reason") == "validation_not_successful"
+        event.get("status") == "terminal_tool_decision" and event.get("reason") == "validation_not_successful"
         for event in events
     )
 
@@ -239,8 +229,7 @@ async def test_terminal_tool_output_must_match_structured_output_schema(
     assert llm.call_count == 2
     assert len([m for m in messages if m.role == "tool"]) == 1
     assert any(
-        event.get("status") == "terminal_tool_decision"
-        and event.get("reason") == "structured_output_validation_failed"
+        event.get("status") == "terminal_tool_decision" and event.get("reason") == "structured_output_validation_failed"
         for event in events
     )
 
@@ -250,9 +239,7 @@ async def test_terminal_tool_skips_schema_validation_unless_explicitly_enabled(
     _quiet_langfuse,
 ):
     bundle = {"type": "bundle", "objects": []}
-    composite = _executor_with_validator_payload(
-        {"valid": True, "error_count": 0, "errors": [], "bundle": bundle}
-    )
+    composite = _executor_with_validator_payload({"valid": True, "error_count": 0, "errors": [], "bundle": bundle})
     llm = _ScriptedLLM([_tool_call_response()])
     messages: list[ChatMessage] = [ChatMessage(role="user", content="extract")]
 
@@ -288,9 +275,7 @@ async def test_terminal_tool_tolerates_mistyped_key_config(_quiet_langfuse):
     # raise ``TypeError: unhashable type`` and abort the loop — it should fall
     # back to the documented defaults so the fast path still finalizes.
     bundle = {"type": "bundle", "objects": []}
-    composite = _executor_with_validator_payload(
-        {"valid": True, "error_count": 0, "errors": [], "bundle": bundle}
-    )
+    composite = _executor_with_validator_payload({"valid": True, "error_count": 0, "errors": [], "bundle": bundle})
     llm = _ScriptedLLM([_tool_call_response()])
     messages: list[ChatMessage] = [ChatMessage(role="user", content="extract")]
 
@@ -322,9 +307,7 @@ async def test_terminal_tool_tolerates_union_type_output_schema(_quiet_langfuse)
     # The schema is still recognized as a raw JSON Schema and used to validate
     # the terminal output, so the fast path finalizes without a second LLM call.
     bundle = {"type": "bundle", "objects": []}
-    composite = _executor_with_validator_payload(
-        {"valid": True, "error_count": 0, "errors": [], "bundle": bundle}
-    )
+    composite = _executor_with_validator_payload({"valid": True, "error_count": 0, "errors": [], "bundle": bundle})
     llm = _ScriptedLLM([_tool_call_response()])
     messages: list[ChatMessage] = [ChatMessage(role="user", content="extract")]
 

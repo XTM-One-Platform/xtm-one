@@ -12,7 +12,8 @@ from __future__ import annotations
 from typing import Any
 
 from app.services.presentation_export import LAYOUT_AUDIT_JS
-from app.services.presentation_layout import LOGO_MIN_CONTRAST, LayoutFinding, findings_from_observations
+from app.services.presentation_layout import (LOGO_MIN_CONTRAST, LayoutFinding,
+                                              findings_from_observations)
 
 _SPEC = {"slides": [{"layout": "content", "title": "Architecture", "blocks": []}]}
 

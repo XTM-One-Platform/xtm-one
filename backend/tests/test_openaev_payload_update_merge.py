@@ -14,7 +14,6 @@ from typing import Any
 
 import httpx
 import pytest
-
 from app.integrations.providers.openaev import _common, build_tools
 from app.integrations.providers.openaev.testing import payload_update_body
 from app.tools.base import CallableToolExecutor, ToolCall
@@ -284,7 +283,8 @@ async def test_an_update_in_place_searches_no_contract(monkeypatch: pytest.Monke
 
 
 def test_the_outcome_never_says_the_old_contract_runs_the_new_payload() -> None:
-    from app.integrations.providers.openaev.testing import payload_update_outcome
+    from app.integrations.providers.openaev.testing import \
+        payload_update_outcome
 
     answered = {"payload_id": "p2"}
     text = payload_update_outcome("p1", {}, answered, contracts={"p1": "c1", "p2": "c2"})
@@ -302,7 +302,8 @@ async def test_an_applied_update_in_place_reports_the_same_payload(monkeypatch: 
 
 
 def test_a_threat_arsenal_update_names_the_new_payload_version() -> None:
-    from app.integrations.providers.openaev.threat_arsenal import _new_payload_version_line
+    from app.integrations.providers.openaev.threat_arsenal import \
+        _new_payload_version_line
 
     before = {"injector_contract_id": "a1", "action_payload": {"payload_id": "p1"}}
     after = {"injector_contract_id": "a2", "action_payload": {"payload_id": "p2"}}

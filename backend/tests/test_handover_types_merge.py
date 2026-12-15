@@ -10,17 +10,13 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from app.services.builtin_tools.handover import (
-    handover_peer_tag,
-    handover_tool_types,
-    peer_handover_type,
-    peer_tool_types,
-)
-from app.services.handover_types import (
-    handover_type_set,
-    merged_handover_types,
-    parse_handover_type_entry,
-)
+from app.services.builtin_tools.handover import (handover_peer_tag,
+                                                 handover_tool_types,
+                                                 peer_handover_type,
+                                                 peer_tool_types)
+from app.services.handover_types import (handover_type_set,
+                                         merged_handover_types,
+                                         parse_handover_type_entry)
 from app.services.scheduled_work_items import hands_work_to
 
 DESKS = [f"d{i}" for i in range(5)]

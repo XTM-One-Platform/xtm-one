@@ -28,6 +28,21 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from app.api.v1 import helpers as helpers_api
+from app.api.v1 import platform as platform_api
+from app.core.config import settings
+from app.core.registration_token import PUBLISHED_DEFAULT_REGISTRATION_TOKEN
+from app.core.security import decrypt_value, encrypt_value
+from app.enterprise import platform_license_validator as plv
+from app.enterprise.licensing import (LICENSE_OID_OPENAEV_IDS,
+                                      LICENSE_OID_OPENCRQ_IDS,
+                                      LICENSE_OID_OPENCTI_IDS,
+                                      LICENSE_OID_PRODUCT, LICENSE_OID_TYPE,
+                                      clear_license_cache, decode_license_pem,
+                                      decode_xtm_license_pem)
+from app.enterprise.xtm_ca import XTM_CA_PEM
+from app.models.platform_registration import PlatformRegistration
+from app.services import xtm_license
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -36,26 +51,6 @@ from cryptography.x509.oid import NameOID
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy.sql.elements import TextClause
-
-from app.api.v1 import helpers as helpers_api
-from app.api.v1 import platform as platform_api
-from app.core.config import settings
-from app.core.registration_token import PUBLISHED_DEFAULT_REGISTRATION_TOKEN
-from app.core.security import decrypt_value, encrypt_value
-from app.enterprise import platform_license_validator as plv
-from app.enterprise.licensing import (
-    LICENSE_OID_OPENAEV_IDS,
-    LICENSE_OID_OPENCRQ_IDS,
-    LICENSE_OID_OPENCTI_IDS,
-    LICENSE_OID_PRODUCT,
-    LICENSE_OID_TYPE,
-    clear_license_cache,
-    decode_license_pem,
-    decode_xtm_license_pem,
-)
-from app.enterprise.xtm_ca import XTM_CA_PEM
-from app.models.platform_registration import PlatformRegistration
-from app.services import xtm_license
 
 _TOKEN = "test-registration-token"
 # The URL the ``register`` fixture registers with.
@@ -69,18 +64,11 @@ _XTM_CACHE_KEY = "xtm"
 # dev-docs/platform-registration-entitlement.md: the certificate's, and the
 # SubjectPublicKeyInfo's for a product that pins the key itself.
 _DOCUMENTED_XTM_CA_SHA256 = (
-    "43:6E:0B:82:14:0F:43:CA:0E:15:3F:1B:27:AC:E3:B3:"
-    "88:F1:9F:24:BC:6C:36:6E:C1:24:91:87:45:BC:40:64"
+    "43:6E:0B:82:14:0F:43:CA:0E:15:3F:1B:27:AC:E3:B3:88:F1:9F:24:BC:6C:36:6E:C1:24:91:87:45:BC:40:64"
 )
-_DOCUMENTED_XTM_SPKI_SHA256_HEX = (
-    "9ef09cc6ab116344afd1a47ae5b777842b8c44fae78d223440d19bb7bc7d84ec"
-)
+_DOCUMENTED_XTM_SPKI_SHA256_HEX = "9ef09cc6ab116344afd1a47ae5b777842b8c44fae78d223440d19bb7bc7d84ec"
 _DOCUMENTED_XTM_SPKI_SHA256_B64 = "nvCcxqsRY0Sv0aR65bd3hCuMRPrnjSI0QNGbt7x9hOw="
-_ENTITLEMENT_DOC = (
-    Path(__file__).resolve().parents[2]
-    / "dev-docs"
-    / "platform-registration-entitlement.md"
-)
+_ENTITLEMENT_DOC = Path(__file__).resolve().parents[2] / "dev-docs" / "platform-registration-entitlement.md"
 
 
 @dataclass(frozen=True)
@@ -258,9 +246,7 @@ def register(monkeypatch, pki):
     monkeypatch.setattr(platform_api, "refund_rate_limit", _no_rate_limit)
     monkeypatch.setattr(settings, "platform_registration_token", _TOKEN)
     monkeypatch.setattr(xtm_license, "XTM_CA_PEM", pki.xtm.pem)
-    monkeypatch.setitem(
-        plv.PRODUCT_CA_CERTS, "opencrq", (pki.product.pem, ("opencrq",))
-    )
+    monkeypatch.setitem(plv.PRODUCT_CA_CERTS, "opencrq", (pki.product.pem, ("opencrq",)))
     monkeypatch.setattr(platform_api, "_sync_platform_intents", _no_intent_sync)
     monkeypatch.setattr(helpers_api, "resolve_company_managed_owner_id", _no_owner)
 
@@ -428,9 +414,7 @@ def test_the_proof_travels_exactly_when_the_xtm_sub_license_grants_ee(
         "intermediate-signer",
     ],
 )
-def test_no_proof_travels_for_a_license_xtm_one_does_not_accept(
-    register, pki, license_kwargs, created_ago, granted
-):
+def test_no_proof_travels_for_a_license_xtm_one_does_not_accept(register, pki, license_kwargs, created_ago, granted):
     kwargs = dict(license_kwargs)
     authority = getattr(pki, kwargs.pop("authority", "xtm"))
     now = datetime.now(UTC)
@@ -529,9 +513,7 @@ def test_nothing_is_withheld_where_no_proof_would_travel(register, pki, monkeypa
     assert body["xtm_license_withheld_reason"] is None
 
 
-def test_the_withheld_warning_is_logged_once_and_names_no_token(
-    register, pki, monkeypatch, caplog
-):
+def test_the_withheld_warning_is_logged_once_and_names_no_token(register, pki, monkeypatch, caplog):
     """One line per process, across heartbeats, and never a token value."""
     monkeypatch.setattr(settings, "platform_registration_token", PUBLISHED_DEFAULT_REGISTRATION_TOKEN)
     monkeypatch.setattr(platform_api, "_license_withheld_warned", False)
@@ -539,9 +521,7 @@ def test_the_withheld_warning_is_logged_once_and_names_no_token(
 
     with caplog.at_level(logging.WARNING, logger=platform_api.logger.name):
         for existing in (_known_registration(), _known_registration(), _known_registration()):
-            body = register(
-                db_pem=xtm_pem, existing=existing, token=PUBLISHED_DEFAULT_REGISTRATION_TOKEN
-            ).json()
+            body = register(db_pem=xtm_pem, existing=existing, token=PUBLISHED_DEFAULT_REGISTRATION_TOKEN).json()
             assert body["xtm_license_withheld_reason"] == _WITHHELD_REASON
         # A token of the operator's own afterwards: the proof travels, nothing is logged.
         monkeypatch.setattr(settings, "platform_registration_token", _TOKEN)
@@ -581,9 +561,7 @@ def test_the_published_default_token_withholds_the_proof(register, pki, monkeypa
 
     with caplog.at_level(logging.WARNING, logger=platform_api.logger.name):
         bodies = [
-            register(
-                db_pem=xtm_pem, existing=_known_registration(), token=PUBLISHED_DEFAULT_REGISTRATION_TOKEN
-            ).json()
+            register(db_pem=xtm_pem, existing=_known_registration(), token=PUBLISHED_DEFAULT_REGISTRATION_TOKEN).json()
             for _ in range(3)
         ]
 
@@ -642,9 +620,7 @@ def test_an_unset_registration_token_matches_nothing(register, pki, monkeypatch)
 # -- Which certificate, and nothing else ---------------------------------------
 
 
-def test_the_proof_is_one_certificate_verifying_against_the_xtm_trust_anchor(
-    register, pki
-):
+def test_the_proof_is_one_certificate_verifying_against_the_xtm_trust_anchor(register, pki):
     xtm_pem = _license(pki.xtm, opencrq_ids=["instance-1"], customer="Acme")
 
     proof = register(db_pem=xtm_pem).json()["xtm_license_pem"]
@@ -670,11 +646,7 @@ def test_only_the_certificate_travels_whatever_surrounds_it_in_storage(register,
         serialization.PrivateFormat.PKCS8,
         serialization.NoEncryption(),
     ).decode()
-    stored = (
-        "License pasted from the portal:\n"
-        f"{pasted_key}{xtm_pem}{pki.foreign.pem}"
-        "-- end of paste --\n"
-    )
+    stored = f"License pasted from the portal:\n{pasted_key}{xtm_pem}{pki.foreign.pem}-- end of paste --\n"
 
     proof = register(db_pem=stored).json()["xtm_license_pem"]
 
@@ -743,14 +715,10 @@ def test_the_documented_trust_anchor_fingerprint_is_the_embedded_one():
     doc = _ENTITLEMENT_DOC.read_text(encoding="utf-8")
     # SHA-256 over the DER bytes the PEM armours, as ``openssl x509
     # -fingerprint -sha256`` computes it.
-    der = base64.b64decode(
-        "".join(line for line in XTM_CA_PEM.splitlines() if not line.startswith("-----"))
-    )
+    der = base64.b64decode("".join(line for line in XTM_CA_PEM.splitlines() if not line.startswith("-----")))
     digest = hashlib.sha256(der).hexdigest().upper()
 
-    assert ":".join(digest[i : i + 2] for i in range(0, len(digest), 2)) == (
-        _DOCUMENTED_XTM_CA_SHA256
-    )
+    assert ":".join(digest[i : i + 2] for i in range(0, len(digest), 2)) == (_DOCUMENTED_XTM_CA_SHA256)
     assert _DOCUMENTED_XTM_CA_SHA256 in doc
 
     # The key a product may pin instead of the certificate, and its size. The
@@ -773,9 +741,7 @@ def test_the_documented_trust_anchor_fingerprint_is_the_embedded_one():
 
 
 # ``license_certificate_pem`` read as an attribute, or by name.
-_CERTIFICATE_READ = re.compile(
-    r"\.license_certificate_pem\b|[\"']license_certificate_pem[\"']"
-)
+_CERTIFICATE_READ = re.compile(r"\.license_certificate_pem\b|[\"']license_certificate_pem[\"']")
 _BACKEND = Path(__file__).resolve().parents[1]
 _APP = _BACKEND / "app"
 # Well below the real count, so a moved ``app/`` tree fails loudly instead of
@@ -817,9 +783,7 @@ def test_the_certificate_leaves_xtm_one_through_the_register_answer_only():
         platform_api.XTMLicense,
         platform_api.PlatformRegistrationOut,
     ):
-        assert not [
-            name for name in model.model_fields if "pem" in name or "certificate" in name
-        ], model.__name__
+        assert not [name for name in model.model_fields if "pem" in name or "certificate" in name], model.__name__
 
 
 def test_the_tripwire_recognises_every_spelling_of_a_certificate_read():
@@ -1039,9 +1003,7 @@ def test_a_published_default_heartbeat_takes_a_new_holders_license_once_the_stor
     [None, "not-a-fernet-token"],
     ids=["no-certificate", "unreadable-certificate"],
 )
-def test_a_published_default_heartbeat_keeps_no_license_it_cannot_read(
-    register, pki, monkeypatch, stored_pem_enc
-):
+def test_a_published_default_heartbeat_keeps_no_license_it_cannot_read(register, pki, monkeypatch, stored_pem_enc):
     """A validated flag with no certificate behind it (an older row) has nothing that could lapse."""
     monkeypatch.setattr(settings, "platform_registration_token", PUBLISHED_DEFAULT_REGISTRATION_TOKEN)
     existing = _licensed_registration(_product_license(pki))
@@ -1111,9 +1073,7 @@ def test_a_license_bound_to_another_instance_is_logged_once_with_its_reason(regi
 
     with caplog.at_level(logging.INFO, logger=platform_api.logger.name):
         for _ in range(3):
-            register(
-                existing=_known_registration(), platform_pem=sent, token=PUBLISHED_DEFAULT_REGISTRATION_TOKEN
-            )
+            register(existing=_known_registration(), platform_pem=sent, token=PUBLISHED_DEFAULT_REGISTRATION_TOKEN)
 
     (line,) = _unrecorded_lines(caplog)
     assert "opencrq" in line

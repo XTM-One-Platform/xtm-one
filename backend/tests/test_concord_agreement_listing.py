@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import httpx
 import pytest
-
 from app.integrations.providers import concord
 from app.services.integration_tools import _SafeIntegrationExecutor
 from tests.integration_file_fakes import call, fake_api

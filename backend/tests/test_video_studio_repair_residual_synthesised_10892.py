@@ -8,7 +8,8 @@ residual names that span, in the save check's words, as one to record again.
 from __future__ import annotations
 
 from app.services.video_studio import take_repair
-from app.services.video_studio.scroll_pacing import synthesised_transitions, synthesised_words
+from app.services.video_studio.scroll_pacing import (synthesised_transitions,
+                                                     synthesised_words)
 
 
 def _tooltip_take(painted: float) -> list[dict]:

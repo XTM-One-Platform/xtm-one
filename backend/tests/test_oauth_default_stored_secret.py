@@ -16,7 +16,6 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-
 from app.api.v1 import settings as settings_api
 from app.api.v1.integrations import EXTRA_CONFIG_MASK
 from app.api.v1.schemas.settings import OAuthDefaultRequest

@@ -229,21 +229,18 @@ def filter_reason(payload: Mapping[str, Any], filter_config: Mapping[str, Any]) 
 
 async def dispatch_records(integration_id: str, records: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """Start or queue a run per listening assignment for each record; the runs started."""
-    from fastapi import HTTPException
-
     from app.core.database import async_session
     from app.core.redis import redis_client
     from app.services.agentic_gate import refusal_code
     from app.services.assignment_engine import trigger_or_queue_assignment
     from app.services.assignment_pause import AssignmentOwnerDeactivatedError
     from app.services.docusign_connect import provider_assignments
-    from app.services.integration_event_filters import (
-        event_filter_reason,
-        record_filtered_events,
-        trigger_filter,
-        without_filter_signals,
-    )
+    from app.services.integration_event_filters import (event_filter_reason,
+                                                        record_filtered_events,
+                                                        trigger_filter,
+                                                        without_filter_signals)
     from app.services.slack_events import claim_seen, release_seen
+    from fastapi import HTTPException
 
     payloads = [p for p in (record_payload(r) for r in records) if p is not None]
     if not payloads:
@@ -395,8 +392,10 @@ def stream_settings(extra: Mapping[str, Any], client_id: str, client_secret: str
 
 def _consumer_client(settings: Mapping[str, str]) -> Any:
     """An ``EventHubConsumerClient`` (AMQP over WebSockets, 443) for *settings*."""
-    from azure.eventhub import TransportType  # type: ignore[import-not-found,unused-ignore]
-    from azure.eventhub.aio import EventHubConsumerClient  # type: ignore[import-not-found,unused-ignore]
+    from azure.eventhub import \
+        TransportType  # type: ignore[import-not-found,unused-ignore]
+    from azure.eventhub.aio import \
+        EventHubConsumerClient  # type: ignore[import-not-found,unused-ignore]
 
     if settings.get("connection_string"):
         kwargs: dict[str, Any] = {"consumer_group": settings["consumer_group"]}
@@ -405,7 +404,8 @@ def _consumer_client(settings: Mapping[str, str]) -> Any:
         return EventHubConsumerClient.from_connection_string(
             settings["connection_string"], transport_type=TransportType.AmqpOverWebsocket, **kwargs
         )
-    from azure.identity.aio import ClientSecretCredential  # type: ignore[import-not-found,unused-ignore]
+    from azure.identity.aio import \
+        ClientSecretCredential  # type: ignore[import-not-found,unused-ignore]
 
     credential = ClientSecretCredential(settings["tenant_id"], settings["client_id"], settings["client_secret"])
     return EventHubConsumerClient(
@@ -465,11 +465,10 @@ async def _settings_for(integration: Any) -> dict[str, str]:
 
 async def wanted_integrations() -> dict[str, Any]:
     """The Defender integrations an enabled assignment listens to (id -> integration)."""
-    from sqlalchemy import select
-
     from app.core.database import async_session
     from app.models.integration import Integration
     from app.services.docusign_connect import provider_assignments
+    from sqlalchemy import select
 
     found: dict[str, Any] = {}
     async with async_session() as db:

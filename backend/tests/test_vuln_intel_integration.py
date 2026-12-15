@@ -17,19 +17,15 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 import pytest
-
 from app.integrations.providers import vuln_intel as vi
-from app.integrations.providers.vuln_intel import (
-    EPSS_BASE,
-    KEV_FEED_URL,
-    NVD_CVE_BASE,
-    NVD_HISTORY_BASE,
-    VulnIntelIntegration,
-    build_tools,
-    build_vulnintel_headers,
-    resolve_nvd_key,
-    vulnintel_status_url,
-)
+from app.integrations.providers.vuln_intel import (EPSS_BASE, KEV_FEED_URL,
+                                                   NVD_CVE_BASE,
+                                                   NVD_HISTORY_BASE,
+                                                   VulnIntelIntegration,
+                                                   build_tools,
+                                                   build_vulnintel_headers,
+                                                   resolve_nvd_key,
+                                                   vulnintel_status_url)
 from app.tools.base import CallableToolExecutor, ToolCall
 
 _API_KEY = "nvd-test-api-key"
@@ -96,9 +92,7 @@ class _NoopLimiter:
 def _fresh_kev_cache(monkeypatch):
     """Reset the module-global KEV cache and neutralize the NVD limiter."""
     monkeypatch.setattr(vi, "_KEV_CACHE", {})
-    monkeypatch.setattr(
-        vi, "get_shared_rate_limiter", lambda *_a, **_k: _NoopLimiter()
-    )
+    monkeypatch.setattr(vi, "get_shared_rate_limiter", lambda *_a, **_k: _NoopLimiter())
 
 
 def _build(monkeypatch, router, token=_API_KEY) -> tuple[CallableToolExecutor, _Recorder]:
@@ -283,9 +277,7 @@ async def test_get_cve_returns_detail(monkeypatch):
 @pytest.mark.asyncio
 async def test_get_cve_rejects_invalid_id(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda u, c: {})
-    result = await executor.execute_tool(
-        ToolCall(id="c2", name="get_vulnintel_cve", arguments={"cve": "not-a-cve"})
-    )
+    result = await executor.execute_tool(ToolCall(id="c2", name="get_vulnintel_cve", arguments={"cve": "not-a-cve"}))
     assert "valid CVE id" in result.content
     assert recorder.calls == []
 
@@ -320,9 +312,7 @@ async def test_keyless_tier_sends_no_api_key_header(monkeypatch):
 @pytest.mark.asyncio
 async def test_search_requires_a_filter(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda u, c: {})
-    result = await executor.execute_tool(
-        ToolCall(id="s1", name="search_vulnintel_cves", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="s1", name="search_vulnintel_cves", arguments={}))
     assert "at least one filter" in result.content
     assert recorder.calls == []
 
@@ -428,9 +418,7 @@ async def test_recent_cves_empty_window(monkeypatch):
         return _nvd_envelope([], total=0)
 
     executor, _ = _build(monkeypatch, router)
-    result = await executor.execute_tool(
-        ToolCall(id="r2", name="list_vulnintel_recent_cves", arguments={"days": 2})
-    )
+    result = await executor.execute_tool(ToolCall(id="r2", name="list_vulnintel_recent_cves", arguments={"days": 2}))
     assert "No CVEs published in the last 2 days" in result.content
 
 
@@ -471,9 +459,7 @@ async def test_cve_history_newest_first(monkeypatch):
 
     executor, recorder = _build(monkeypatch, router)
     result = await executor.execute_tool(
-        ToolCall(
-            id="h1", name="get_vulnintel_cve_history", arguments={"cve": "CVE-2024-3400"}
-        )
+        ToolCall(id="h1", name="get_vulnintel_cve_history", arguments={"cve": "CVE-2024-3400"})
     )
     assert not result.is_error
     q = _query(recorder.calls[-1]["url"])
@@ -494,9 +480,7 @@ async def test_cve_history_newest_first(monkeypatch):
 @pytest.mark.asyncio
 async def test_check_kev_hit_and_miss(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda u, c: _KEV_PAYLOAD)
-    hit = await executor.execute_tool(
-        ToolCall(id="k1", name="check_vulnintel_kev", arguments={"cve": "CVE-2023-4966"})
-    )
+    hit = await executor.execute_tool(ToolCall(id="k1", name="check_vulnintel_kev", arguments={"cve": "CVE-2023-4966"}))
     assert "IS in the CISA KEV catalog" in hit.content
     assert "Citrix Bleed" in hit.content
     assert "due: 2023-11-08 (OVERDUE)" in hit.content
@@ -512,12 +496,8 @@ async def test_check_kev_hit_and_miss(monkeypatch):
 @pytest.mark.asyncio
 async def test_kev_catalog_is_cached_across_calls(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda u, c: _KEV_PAYLOAD)
-    await executor.execute_tool(
-        ToolCall(id="k3", name="check_vulnintel_kev", arguments={"cve": "CVE-2024-3400"})
-    )
-    await executor.execute_tool(
-        ToolCall(id="k4", name="search_vulnintel_kev", arguments={"vendor": "cisco"})
-    )
+    await executor.execute_tool(ToolCall(id="k3", name="check_vulnintel_kev", arguments={"cve": "CVE-2024-3400"}))
+    await executor.execute_tool(ToolCall(id="k4", name="search_vulnintel_kev", arguments={"vendor": "cisco"}))
     # One single feed download serves both tool calls.
     feed_calls = [c for c in recorder.calls if c["url"] == KEV_FEED_URL]
     assert len(feed_calls) == 1
@@ -526,15 +506,11 @@ async def test_kev_catalog_is_cached_across_calls(monkeypatch):
 @pytest.mark.asyncio
 async def test_search_kev_filters(monkeypatch):
     executor, _ = _build(monkeypatch, lambda u, c: _KEV_PAYLOAD)
-    vendor = await executor.execute_tool(
-        ToolCall(id="k5", name="search_vulnintel_kev", arguments={"vendor": "citrix"})
-    )
+    vendor = await executor.execute_tool(ToolCall(id="k5", name="search_vulnintel_kev", arguments={"vendor": "citrix"}))
     assert "CVE-2023-4966" in vendor.content
     assert "CVE-2024-3400" not in vendor.content
     ransomware = await executor.execute_tool(
-        ToolCall(
-            id="k6", name="search_vulnintel_kev", arguments={"ransomware_only": True}
-        )
+        ToolCall(id="k6", name="search_vulnintel_kev", arguments={"ransomware_only": True})
     )
     assert "CVE-2023-4966" in ransomware.content
     assert "CVE-2024-3400" not in ransomware.content
@@ -640,9 +616,7 @@ async def test_epss_single_and_batch(monkeypatch):
 @pytest.mark.asyncio
 async def test_epss_validates_input(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda u, c: {})
-    bad = await executor.execute_tool(
-        ToolCall(id="e2", name="get_vulnintel_epss", arguments={"cves": "CVE-1, nope"})
-    )
+    bad = await executor.execute_tool(ToolCall(id="e2", name="get_vulnintel_epss", arguments={"cves": "CVE-1, nope"}))
     assert "not a valid CVE id" in bad.content
     too_many = await executor.execute_tool(
         ToolCall(
@@ -668,9 +642,7 @@ async def test_epss_reports_missing_scores(monkeypatch):
     def router(url, call):
         return {
             "total": 1,
-            "data": [
-                {"cve": "CVE-2024-3400", "epss": "0.945320000", "percentile": "0.999", "date": "2026-07-09"}
-            ],
+            "data": [{"cve": "CVE-2024-3400", "epss": "0.945320000", "percentile": "0.999", "date": "2026-07-09"}],
         }
 
     executor, _ = _build(monkeypatch, router)
@@ -691,9 +663,7 @@ async def test_top_epss_params_and_output(monkeypatch):
         assert call["params"]["epss-gt"] == "0.9"
         return {
             "total": 1200,
-            "data": [
-                {"cve": "CVE-2023-4966", "epss": "0.973310000", "percentile": "0.999870000"}
-            ],
+            "data": [{"cve": "CVE-2023-4966", "epss": "0.973310000", "percentile": "0.999870000"}],
         }
 
     executor, _ = _build(monkeypatch, router)
@@ -712,9 +682,7 @@ async def test_top_epss_params_and_output(monkeypatch):
 @pytest.mark.asyncio
 async def test_top_epss_validates_thresholds(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda u, c: {})
-    result = await executor.execute_tool(
-        ToolCall(id="t2", name="list_vulnintel_top_epss", arguments={"min_epss": 3})
-    )
+    result = await executor.execute_tool(ToolCall(id="t2", name="list_vulnintel_top_epss", arguments={"min_epss": 3}))
     assert "between 0 and 1" in result.content
     assert recorder.calls == []
 
@@ -733,9 +701,7 @@ def _assessment_router(kev: bool, epss: str):
         if url == EPSS_BASE:
             return {
                 "total": 1,
-                "data": [
-                    {"cve": "CVE-2024-3400", "epss": epss, "percentile": "0.999", "date": "2026-07-09"}
-                ],
+                "data": [{"cve": "CVE-2024-3400", "epss": epss, "percentile": "0.999", "date": "2026-07-09"}],
             }
         raise AssertionError(f"unexpected url {url}")
 
@@ -841,9 +807,7 @@ async def test_status_reports_all_three_sources(monkeypatch):
         }
 
     executor, _ = _build(monkeypatch, router, token=_NO_AUTH)
-    result = await executor.execute_tool(
-        ToolCall(id="st1", name="get_vulnintel_status", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="st1", name="get_vulnintel_status", arguments={}))
     # A SUCCESS: all three sources report OK.  It stays unflagged even though
     # the tip mentions the NVD "rate limit" — ``looks_like_tool_error`` scans
     # only the head of the content for rate-limit phrasing, so a benign
@@ -873,8 +837,6 @@ async def test_connectivity_blank_key_fails_fast_instead_of_epss_probe():
     # keyless tier is represented by the explicit "__no_auth__" sentinel).
     from app.api.v1.integration_testing import test_provider_connectivity
 
-    result = await test_provider_connectivity(
-        "vuln_intel", "  ", {}, "Vulnerability Intelligence"
-    )
+    result = await test_provider_connectivity("vuln_intel", "  ", {}, "Vulnerability Intelligence")
     assert result["status"] == "error"
     assert "Missing API key" in result["message"]

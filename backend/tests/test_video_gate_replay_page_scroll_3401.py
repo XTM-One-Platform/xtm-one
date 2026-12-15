@@ -11,9 +11,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFilter
-
 from app.services.video_studio import capture_rate
+from PIL import Image, ImageDraw, ImageFilter
 
 FPS = 60
 COUNT = 240

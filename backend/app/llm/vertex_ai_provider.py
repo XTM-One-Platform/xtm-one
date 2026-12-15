@@ -29,13 +29,12 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from google import genai
-from google.genai import errors as genai_errors
-
 from app.core.utils import format_exception_message
 from app.llm.base import BaseLLMProvider
 from app.llm.gemini_provider import _VIDEO_TRANSPORT_ERRORS, GeminiProvider
 from app.llm.video import VideoGenerationError
+from google import genai
+from google.genai import errors as genai_errors
 
 #: The region a key names none for: the one Vertex AI serves Veo 3.1 from.
 DEFAULT_LOCATION = "us-central1"
@@ -90,12 +89,16 @@ def parse_vertex_credential(text: str) -> VertexCredential:
             "downloads (IAM > Service accounts > Keys > Add key > JSON)."
         ) from None
     if not isinstance(info, dict) or info.get("type") != "service_account":
-        raise VideoGenerationError('The Vertex AI credential is not a service account key (its "type" is not "service_account").')
+        raise VideoGenerationError(
+            'The Vertex AI credential is not a service account key (its "type" is not "service_account").'
+        )
     missing = [field for field in _REQUIRED_FIELDS if not str(info.get(field) or "").strip()]
     if missing:
         raise VideoGenerationError(f"The service account key has no {', '.join(missing)}.")
     if (info.get("universe_domain") or "googleapis.com") != "googleapis.com":
-        raise VideoGenerationError("The service account key is not for Google Cloud (its universe_domain is not googleapis.com).")
+        raise VideoGenerationError(
+            "The service account key is not for Google Cloud (its universe_domain is not googleapis.com)."
+        )
     location = str(info.pop("location", None) or DEFAULT_LOCATION).strip().lower()
     if not _LOCATION.fullmatch(location):
         raise VideoGenerationError(f'"{location[:40]}" is not a Vertex AI region (for example {DEFAULT_LOCATION}).')
@@ -108,9 +111,7 @@ def _reasons(exc: genai_errors.APIError) -> set[str]:
     body = exc.details if isinstance(exc.details, dict) else {}
     error = body.get("error") if isinstance(body.get("error"), dict) else {}
     return {
-        str(item.get("reason"))
-        for item in error.get("details") or []
-        if isinstance(item, dict) and item.get("reason")
+        str(item.get("reason")) for item in error.get("details") or [] if isinstance(item, dict) and item.get("reason")
     }
 
 
@@ -169,7 +170,9 @@ class VertexAIProvider(GeminiProvider):
             return VideoGenerationError(
                 f"Google refused the service account key of {self.service_account} (deleted or disabled?)."
             )
-        return VideoGenerationError(f"Vertex AI refused to {asked} (HTTP {exc.code}): {str(exc.message or exc.status)[:300]}")
+        return VideoGenerationError(
+            f"Vertex AI refused to {asked} (HTTP {exc.code}): {str(exc.message or exc.status)[:300]}"
+        )
 
     def _video_refusal(self, exc: genai_errors.ClientError, model: str) -> RuntimeError:
         if exc.code in (401, 403):
@@ -198,7 +201,9 @@ class VertexAIProvider(GeminiProvider):
         except genai_errors.ServerError as exc:
             raise VideoGenerationError(f"Vertex AI is unavailable (HTTP {exc.code}): try again.") from None
         except _VIDEO_TRANSPORT_ERRORS as exc:
-            raise VideoGenerationError(f"Vertex AI could not be reached: {format_exception_message(exc)[:300]}") from None
+            raise VideoGenerationError(
+                f"Vertex AI could not be reached: {format_exception_message(exc)[:300]}"
+            ) from None
         return sorted({model for model in ids if model.startswith("veo-")}, reverse=True)
 
     async def list_models(self) -> list[str]:

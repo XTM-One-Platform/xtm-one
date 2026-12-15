@@ -12,11 +12,10 @@ counter as the safety net for an agent binding integrations of two scopes.
 
 from __future__ import annotations
 
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.integration_tool_slug import tool_slug_error
 from app.models.integration import Integration
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 
 class ToolSlugError(ValueError):

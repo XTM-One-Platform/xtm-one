@@ -12,7 +12,8 @@ from app.services.sandbox_workspace.checkout import RECORD_NAME, build_record
 from app.services.sandbox_workspace.checks import CheckSpec
 from app.services.sandbox_workspace.manifest import Limits
 from app.services.sandbox_workspace.session import WorkspaceSession
-from app.services.sandbox_workspace.store import MemoryWorkspaceStore, WorkspaceScope
+from app.services.sandbox_workspace.store import (MemoryWorkspaceStore,
+                                                  WorkspaceScope)
 
 CHECKS = b"""
 [check.editions]

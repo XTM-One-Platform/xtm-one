@@ -5,7 +5,6 @@ from __future__ import annotations
 import re
 
 import pytest
-
 from app.core.markdown_links import markdown_link, markdown_link_label
 
 URL = "https://xtm.example/chat?c=0f0f"

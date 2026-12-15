@@ -18,7 +18,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-
 from app.core import security_options
 from app.models.audit_log import AuditLog
 from app.services import nova_engine

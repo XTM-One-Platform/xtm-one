@@ -13,7 +13,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services.video_studio import projects
 from app.services.video_studio.spec import authored_spec, validate_video_spec
 

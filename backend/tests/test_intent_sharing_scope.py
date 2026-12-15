@@ -196,9 +196,8 @@ class TestCatalogSharingScope:
 
     def _compiled_catalog_filter(self) -> str:
         """Compile the *real* ``get_intent_catalog`` sharing-scope predicate."""
-        from sqlalchemy.dialects import postgresql
-
         from app.api.v1.intents import _agent_shared_scope_filter
+        from sqlalchemy.dialects import postgresql
 
         return str(
             _agent_shared_scope_filter().compile(
@@ -220,8 +219,7 @@ class TestCatalogSharingScope:
             f"catalog sharing-scope filter must use json_array_length; got: {compiled}"
         )
         assert "IS NOT NULL" not in compiled.upper().replace("IS_COMPANY_MANAGED", ""), (
-            "catalog sharing-scope filter must not reintroduce IS NOT NULL on "
-            f"shared_group_ids; got: {compiled}"
+            f"catalog sharing-scope filter must not reintroduce IS NOT NULL on shared_group_ids; got: {compiled}"
         )
 
     def test_catalog_sql_predicate_guards_against_json_scalar(self):
@@ -241,12 +239,9 @@ class TestCatalogSharingScope:
         """
         compiled = self._compiled_catalog_filter()
         assert "json_typeof" in compiled, (
-            "catalog sharing-scope filter must guard json_array_length with "
-            f"json_typeof; got: {compiled}"
+            f"catalog sharing-scope filter must guard json_array_length with json_typeof; got: {compiled}"
         )
-        assert "JSONB" not in compiled.upper(), (
-            f"catalog sharing-scope filter must not cast to jsonb; got: {compiled}"
-        )
+        assert "JSONB" not in compiled.upper(), f"catalog sharing-scope filter must not cast to jsonb; got: {compiled}"
         assert "CASE" in compiled.upper(), (
             "catalog sharing-scope filter must use a CASE expression so the "
             "type guard short-circuits before json_array_length runs on a "
@@ -255,8 +250,7 @@ class TestCatalogSharingScope:
         # The type guard must come before the length call in the SQL text so
         # the length is only taken once the value is known to be an array.
         assert compiled.find("json_typeof") < compiled.find("json_array_length"), (
-            "json_typeof guard must precede json_array_length in the compiled "
-            f"predicate; got: {compiled}"
+            f"json_typeof guard must precede json_array_length in the compiled predicate; got: {compiled}"
         )
 
 
@@ -275,10 +269,9 @@ class TestPlatformChatAgentVisibility:
     """
 
     def test_platform_chat_filter_does_not_short_circuit_for_admins(self):
-        from sqlalchemy.dialects import postgresql
-
         from app.api.v1.helpers import user_visible_filter
         from app.models.agent import Agent
+        from sqlalchemy.dialects import postgresql
 
         user_id = uuid.uuid4()
         group_id = str(uuid.uuid4())
@@ -293,8 +286,7 @@ class TestPlatformChatAgentVisibility:
             "platform-chat visibility filter must not collapse to TRUE; got: " + compiled
         )
         assert "user_id" in compiled.lower(), (
-            "platform-chat visibility filter must restrict to the caller's own "
-            f"agents; got: {compiled}"
+            f"platform-chat visibility filter must restrict to the caller's own agents; got: {compiled}"
         )
 
     def test_admin_short_circuit_only_when_explicitly_requested(self):
@@ -305,10 +297,10 @@ class TestPlatformChatAgentVisibility:
         Pinning the existing behaviour of ``user_visible_filter`` so the
         platform-chat endpoint must remain on the default (False) variant.
         """
-        from sqlalchemy.dialects import postgresql
-
-        from app.api.v1.helpers import hidden_rows_excluded, user_visible_filter
+        from app.api.v1.helpers import (hidden_rows_excluded,
+                                        user_visible_filter)
         from app.models.agent import Agent
+        from sqlalchemy.dialects import postgresql
 
         def _sql(clause) -> str:
             return str(clause.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))

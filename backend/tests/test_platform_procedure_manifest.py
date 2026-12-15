@@ -16,11 +16,6 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-from sqlalchemy.dialects import postgresql
-from sqlalchemy.sql.elements import TextClause
-
 from app.api.deps import get_db
 from app.api.v1 import helpers as helpers_api
 from app.api.v1 import platform as platform_api
@@ -32,6 +27,10 @@ from app.models.integration import Integration
 from app.models.platform_procedure_manifest import PlatformProcedureManifest
 from app.models.platform_registration import PlatformRegistration
 from app.services import registered_platform_origins
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.sql.elements import TextClause
 
 TOKEN = "test-registration-token"
 URL = "https://crq.example.com"

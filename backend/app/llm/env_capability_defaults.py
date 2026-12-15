@@ -35,10 +35,9 @@ from app.core.config import settings
 from app.core.feature_flags import FeatureFlag, is_feature_enabled
 
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.models.llm_config import LLMProviderConfig
     from app.models.platform_settings import PlatformSettings
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -112,9 +111,7 @@ class CapabilityRole:
     def fields(self) -> frozenset[str]:
         """The ``PlatformSettings`` fields the role writes, saved together by Settings."""
         return frozenset(
-            attr
-            for attr in (self.provider_attr, self.provider_id_attr, self.model_attr, self.voice_attr)
-            if attr
+            attr for attr in (self.provider_attr, self.provider_id_attr, self.model_attr, self.voice_attr) if attr
         )
 
 
@@ -197,10 +194,7 @@ def _type_refusal(role: CapabilityRole, provider_type: str) -> str | None:
     if not role.serves(provider_type):
         return f"{role.provider_env}={provider_type} is not a provider type that serves {role.capability}"
     if not _pinned_model(role, provider_type):
-        return (
-            f"{role.provider_env}={provider_type} has no built-in model for {role.capability}: "
-            f"set {role.model_env}"
-        )
+        return f"{role.provider_env}={provider_type} has no built-in model for {role.capability}: set {role.model_env}"
     return None
 
 
@@ -292,9 +286,8 @@ async def seed_env_capability_defaults(
     if not roles:
         return
 
-    from sqlalchemy import select
-
     from app.models.llm_config import LLMProviderConfig
+    from sqlalchemy import select
 
     configs = list((await db.execute(select(LLMProviderConfig))).scalars().all())
     for role in roles:

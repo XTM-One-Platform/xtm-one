@@ -53,11 +53,10 @@ from collections.abc import Awaitable, Callable, Iterable, Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.config import settings
 from app.core.utils import format_exception_message
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -253,7 +252,8 @@ async def voice_cache(
 
 def take_work_files(capture: dict[str, Any] | None) -> list[str]:
     """The keyframes archive and pacing chunks a take's *capture* names (what only a repair reads)."""
-    from app.services.video_studio.pacing_checkpoint import CAPTURE_KEY as PACING
+    from app.services.video_studio.pacing_checkpoint import \
+        CAPTURE_KEY as PACING
     from app.services.video_studio.take_repair import keyframes_file
 
     if not isinstance(capture, dict):
@@ -275,7 +275,8 @@ async def take_keyframes(
     from app.models.video_studio import JOB_READY, VideoTake
     from app.services.storage_purge import _sizes
     from app.services.video_studio import assets, retention
-    from app.services.video_studio.pacing_checkpoint import CAPTURE_KEY as PACING
+    from app.services.video_studio.pacing_checkpoint import \
+        CAPTURE_KEY as PACING
     from app.services.video_studio.take_repair import CAPTURE_KEY as KEYFRAMES
 
     tally: dict[str, Any] = {"count": 0, "files": 0, "bytes": 0, "kept_in_use": 0, "more": False}

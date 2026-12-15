@@ -13,24 +13,18 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from fastapi import HTTPException
-
-from app.agents.builtin_agents import (
-    BUILTIN_ASSIGNMENT_SWITCH_FIELDS,
-    builtin_assignment_write_allowed,
-)
+from app.agents.builtin_agents import (BUILTIN_ASSIGNMENT_SWITCH_FIELDS,
+                                       builtin_assignment_write_allowed)
 from app.agents.seed import seed_builtin_assignments
 from app.api.v1.helpers import writable_assignment_error
 from app.api.v1.schemas.assignment import UpdateAssignmentRequest
 from app.services.assignment_pause import is_paused_by_person
+from fastapi import HTTPException
 from tests.test_builtin_assignments_never_disabled import _Result
-from tests.test_builtin_hitl_endpoint_wiring import (
-    _admin,
-    _assignment,
-    _assignment_agent,
-    _invoke_assignment_update,
-    _member,
-)
+from tests.test_builtin_hitl_endpoint_wiring import (_admin, _assignment,
+                                                     _assignment_agent,
+                                                     _invoke_assignment_update,
+                                                     _member)
 
 
 @pytest.fixture(autouse=True)

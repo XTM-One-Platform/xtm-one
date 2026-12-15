@@ -17,30 +17,22 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-
-from tests.test_background_edition_gate import COMMUNITY, ENTERPRISE, _pin, _Session
-from tests.test_edition_gate_followups import (
-    _EVENT_NODE,
-    _FakeRedis,
-    _flow,
-    _integration,
-    _patch_flow_triggers,
-)
+from tests.test_background_edition_gate import (COMMUNITY, ENTERPRISE, _pin,
+                                                _Session)
+from tests.test_edition_gate_followups import (_EVENT_NODE, _FakeRedis, _flow,
+                                               _integration,
+                                               _patch_flow_triggers)
 
 # ── The poll: one run at a time, every event exactly once ──────────────────
 
-_EVENTS = [
-    {"message_id": f"m-{i}", "created_at": f"2026-09-27T01:00:0{i}Z"} for i in (1, 2, 3)
-]
+_EVENTS = [{"message_id": f"m-{i}", "created_at": f"2026-09-27T01:00:0{i}Z"} for i in (1, 2, 3)]
 
 
 def _patch_provider(monkeypatch, redis: _FakeRedis) -> None:
     """A provider that returns what arrived after its cursor and advances it."""
     monkeypatch.setattr("app.core.redis.redis_client", AsyncMock(return_value=redis))
     monkeypatch.setattr("app.core.security.decrypt_value", lambda _value: "token")
-    monkeypatch.setattr(
-        "app.core.database.release_db_connection_before_loop", AsyncMock()
-    )
+    monkeypatch.setattr("app.core.database.release_db_connection_before_loop", AsyncMock())
 
     async def _poll(_provider, _event_type, _token, target, redis_, _seen, _http):
         key = f"event_cursor:{target.id}"
@@ -145,9 +137,7 @@ async def test_a_webhook_outcome_says_why_no_run_was_started(monkeypatch):
     created, _own = _patch_flow_triggers(monkeypatch, flow, _WEBHOOK_NODE)
 
     async def _outcome(db):
-        return await flow_triggers.trigger_flow_from_webhook_outcome(
-            db, flow, _WEBHOOK_NODE, payload={}, headers={}
-        )
+        return await flow_triggers.trigger_flow_from_webhook_outcome(db, flow, _WEBHOOK_NODE, payload={}, headers={})
 
     _pin(monkeypatch, **ENTERPRISE)
     monkeypatch.setattr(flow_triggers, "webhook_run_admitted", AsyncMock(return_value=False))
@@ -155,9 +145,7 @@ async def test_a_webhook_outcome_says_why_no_run_was_started(monkeypatch):
 
     monkeypatch.setattr(flow_triggers, "webhook_run_admitted", AsyncMock(return_value=True))
     _pin(monkeypatch, **COMMUNITY)
-    assert (await _outcome(_Session([None, None]))).skipped == (
-        flow_triggers.WEBHOOK_SKIP_AI_UNAVAILABLE
-    )
+    assert (await _outcome(_Session([None, None]))).skipped == (flow_triggers.WEBHOOK_SKIP_AI_UNAVAILABLE)
 
     ownerless = _flow(_WEBHOOK_NODE)
     ownerless.user_id = None
@@ -171,9 +159,10 @@ async def test_a_webhook_outcome_says_why_no_run_was_started(monkeypatch):
     assert outcome.skipped is None and outcome.run_id is not None
     created.assert_awaited_once()
     # The old entry point is unchanged: the run id, or None.
-    assert await flow_triggers.trigger_flow_from_webhook(
-        _Session(), flow, _WEBHOOK_NODE, payload={}, headers={}
-    ) is not None
+    assert (
+        await flow_triggers.trigger_flow_from_webhook(_Session(), flow, _WEBHOOK_NODE, payload={}, headers={})
+        is not None
+    )
 
 
 def test_the_429_wording_says_what_happened():

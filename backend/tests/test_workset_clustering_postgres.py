@@ -21,20 +21,17 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
-import pytest
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 import app.models  # noqa: F401 — registers every mapper
+import pytest
 from app.models.embedding import Embedding
 from app.models.user import User
 from app.models.workset import WorksetItem
 from app.services.workset import add_item, resolve_workset
-from app.services.workset_clustering import (
-    CORROBORATION_MAX,
-    CORROBORATION_PER_SOURCE,
-    recompute_clusters,
-)
+from app.services.workset_clustering import (CORROBORATION_MAX,
+                                             CORROBORATION_PER_SOURCE,
+                                             recompute_clusters)
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -72,8 +69,13 @@ def _direction(angle: float) -> list[float]:
 async def _seed_item(session, workset, user, *, title, angle, **kwargs):
     """One item whose single chunk sits at *angle* in the vector space."""
     outcome = await add_item(
-        session, workset, user, title=title, content=f"{title}. " + "word " * 60,
-        external_ref=title.lower().replace(" ", "-"), **kwargs,
+        session,
+        workset,
+        user,
+        title=title,
+        content=f"{title}. " + "word " * 60,
+        external_ref=title.lower().replace(" ", "-"),
+        **kwargs,
     )
     session.add(
         Embedding(
@@ -101,9 +103,7 @@ async def test_two_reports_of_one_incident_corroborate_each_other():
         ws = await resolve_workset(session, user, key="reports", scope="global")
         # Two vendors on one incident, and one unrelated advisory.
         first = await _seed_item(session, ws, user, title="Vendor A", angle=0.0)
-        second = await _seed_item(
-            session, ws, user, title="Vendor B", angle=0.05
-        )
+        second = await _seed_item(session, ws, user, title="Vendor B", angle=0.05)
         other = await _seed_item(session, ws, user, title="Patch notes", angle=1.2)
         for item, score in ((first, 60), (second, 55), (other, 60)):
             item.priority_score = score
@@ -130,9 +130,7 @@ async def test_two_reports_of_one_incident_corroborate_each_other():
         assert other.priority_score == 60
 
         # The parts stay separate rather than folded into one opaque number.
-        assert first.priority_components == {
-            "llm": 60, "corroboration": CORROBORATION_PER_SOURCE
-        }
+        assert first.priority_components == {"llm": 60, "corroboration": CORROBORATION_PER_SOURCE}
         assert first.priority_score == 60 + CORROBORATION_PER_SOURCE
         # …and a corroborated item now outranks an equally-scored solitary one.
         assert first.priority_score > other.priority_score
@@ -180,9 +178,7 @@ async def test_an_agents_own_score_is_recorded_but_never_overruled():
         await session.commit()
 
         assert judged.corroboration_count == 1
-        assert judged.priority_components["corroboration"] == (
-            CORROBORATION_PER_SOURCE
-        )
+        assert judged.priority_components["corroboration"] == (CORROBORATION_PER_SOURCE)
         assert judged.priority_score == 40, "an agent's number was overruled"
         assert machine.priority_score == 40 + CORROBORATION_PER_SOURCE
 
@@ -248,12 +244,7 @@ async def test_corroboration_ranks_within_a_band_rather_than_dominating_it():
     async with _temp_database() as session_factory, session_factory() as session:
         user = await _seed_user(session)
         ws = await resolve_workset(session, user, key="reports", scope="global")
-        crowd = [
-            await _seed_item(
-                session, ws, user, title=f"Copy {index}", angle=0.01 * index
-            )
-            for index in range(6)
-        ]
+        crowd = [await _seed_item(session, ws, user, title=f"Copy {index}", angle=0.01 * index) for index in range(6)]
         for item in crowd:
             item.priority_score, item.priority_source = 20, "auto"
             item.priority_components = {"llm": 20}
@@ -347,10 +338,7 @@ async def test_vectors_from_different_models_are_not_compared():
         # the whole point: nothing about the numbers says they are unrelated.
         row = (
             await session.execute(
-                text(
-                    "UPDATE embeddings SET embedding_model = 'other-embed' "
-                    "WHERE source_id = :sid RETURNING id"
-                ),
+                text("UPDATE embeddings SET embedding_model = 'other-embed' WHERE source_id = :sid RETURNING id"),
                 {"sid": str(second.knowledge_document_id)},
             )
         ).first()
@@ -418,11 +406,7 @@ async def test_the_job_entry_point_never_raises(monkeypatch):
 
         async with session_factory() as session:
             stored = (
-                await session.execute(
-                    WorksetItem.__table__.select().where(
-                        WorksetItem.workset_id == workset_id
-                    )
-                )
+                await session.execute(WorksetItem.__table__.select().where(WorksetItem.workset_id == workset_id))
             ).all()
             assert all(row.corroboration_count == 1 for row in stored)
 
@@ -444,9 +428,7 @@ async def test_another_collections_copy_of_a_document_is_not_read():
         # with one of ours and whose vectors would drag the centroid across the
         # threshold if they were read.
         stranger = await _seed_user(session)
-        other_kb = KnowledgeBase(
-            id=uuid.uuid4(), user_id=stranger.id, name="Someone else's"
-        )
+        other_kb = KnowledgeBase(id=uuid.uuid4(), user_id=stranger.id, name="Someone else's")
         session.add(other_kb)
         await session.flush()
         for _ in range(8):
@@ -507,8 +489,12 @@ async def test_a_borrowed_documents_own_collection_is_still_read():
         ws = await resolve_workset(session, user, key="reports", scope="global")
         owned = await _seed_item(session, ws, user, title="Owned", angle=0.0)
         borrowed = await add_item(
-            session, ws, user, title="Borrowed",
-            knowledge_document_id=foreign_doc.id, external_ref="wiki-1",
+            session,
+            ws,
+            user,
+            title="Borrowed",
+            knowledge_document_id=foreign_doc.id,
+            external_ref="wiki-1",
         )
         # The borrowed document's vectors live in ITS collection, not ours.
         session.add(
@@ -545,9 +531,7 @@ async def test_the_document_cap_bounds_the_similarity_matrix(monkeypatch):
         user = await _seed_user(session)
         ws = await resolve_workset(session, user, key="reports", scope="global")
         for index in range(6):
-            await _seed_item(
-                session, ws, user, title=f"Report {index}", angle=0.01 * index
-            )
+            await _seed_item(session, ws, user, title=f"Report {index}", angle=0.01 * index)
         await session.commit()
 
         monkeypatch.setattr(module, "_MAX_CLUSTER_DOCUMENTS", 4)
@@ -622,9 +606,7 @@ async def test_a_reset_item_does_not_keep_a_stale_corroboration_component():
         # keep the old dict.
         await recompute_clusters(session, ws)
         await session.commit()
-        assert kept.priority_components["corroboration"] == (
-            CORROBORATION_PER_SOURCE
-        )
+        assert kept.priority_components["corroboration"] == (CORROBORATION_PER_SOURCE)
 
         twin.status = "discarded"
         await session.commit()

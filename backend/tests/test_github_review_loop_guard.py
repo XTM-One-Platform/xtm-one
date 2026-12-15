@@ -14,9 +14,9 @@ from unittest.mock import MagicMock, patch
 
 import httpx
 import pytest
-
 from app.integrations.providers.github import build_tools
-from app.integrations.providers.github.review_loop import gate_declared, newest_verdict
+from app.integrations.providers.github.review_loop import (gate_declared,
+                                                           newest_verdict)
 
 _CHANGES = "UX-LOOP round=2 verdict=CHANGES_REQUESTED new=1 repeat=0\nUX Director, round 2: CHANGES REQUESTED"
 _APPROVE = "UX-LOOP round=3 verdict=APPROVE new=0 repeat=0\nUX Director, round 3: APPROVE"

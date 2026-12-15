@@ -16,12 +16,11 @@ from __future__ import annotations
 import logging
 import time
 
+from app.core.config import settings
+from app.models.platform_settings import PlatformSettings
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.core.config import settings
-from app.models.platform_settings import PlatformSettings
 
 logger = logging.getLogger(__name__)
 
@@ -212,9 +211,7 @@ async def is_ai_enabled(db: AsyncSession) -> bool:
         # programming error and reported it as "AI disabled" — a bug in this
         # query would have silently disabled AI platform-wide instead of
         # surfacing.
-        logger.warning(
-            "Could not resolve the AI state; gating as disabled", exc_info=True
-        )
+        logger.warning("Could not resolve the AI state; gating as disabled", exc_info=True)
         # Deliberately not cached: a blip must not keep AI off for a whole TTL
         # after the database recovers.
         _last_read_failed = True
@@ -279,8 +276,7 @@ async def ai_enabled_for_display(db: AsyncSession) -> bool:
         stored = await _read_override_isolated(db)
     except (SQLAlchemyError, OSError):
         logger.warning(
-            "Could not resolve the AI state for display; reporting the last "
-            "known value (%r)",
+            "Could not resolve the AI state for display; reporting the last known value (%r)",
             _last_known,
             exc_info=True,
         )

@@ -25,7 +25,9 @@ from __future__ import annotations
 
 from typing import Final
 
-from app.services.stix_extraction.ontology import LLM_KINDS, RELATED_TO, RELATION_TYPES, relation_schema_lines
+from app.services.stix_extraction.ontology import (LLM_KINDS, RELATED_TO,
+                                                   RELATION_TYPES,
+                                                   relation_schema_lines)
 
 _KIND_GUIDE: Final[str] = """\
 - intrusion-set: a named threat group or APT (APT41, Lazarus Group, APT-K-47, Sandworm).
@@ -97,8 +99,8 @@ DETECTION_USER: Final[str] = "# CHUNK\n{chunk}"
 _FAMILY_GUIDE: Final[dict[str, str]] = {
     "actor": (
         "Keep only a specifically named intrusion set, threat actor or campaign; drop generic "
-        "terms (\"the threat actor\", \"ransomware group\", \"hackers\"). The name is the core "
-        "name without generic words (\"group\", \"ransomware gang\") unless they are part of "
+        'terms ("the threat actor", "ransomware group", "hackers"). The name is the core '
+        'name without generic words ("group", "ransomware gang") unless they are part of '
         "the name (Lazarus Group, Equation Group). A ransomware brand (Rhysida, BianLian, Qilin) "
         "that names the people operating it is an intrusion set; it is malware only where the "
         "text speaks of the program itself."
@@ -108,34 +110,34 @@ _FAMILY_GUIDE: Final[dict[str, str]] = {
         "is malicious code built for attacks; a legitimate or dual-use program an attacker uses is "
         "a tool; the operating system or platform a threat runs on or attacks (Android, Windows, "
         "Kubernetes) is infrastructure; the product a vulnerability is in is a product. Drop "
-        "generic words (\"backdoor\", \"the malware\", \"ransomware\"), protocols, commands, "
+        'generic words ("backdoor", "the malware", "ransomware"), protocols, commands, '
         "API functions (GetComputerNameA), algorithms and encodings (AES, base64, SHA1), "
         "product categories (SIEM, EDR, XDR, WAF, antivirus), headings and generic "
-        "infrastructure terms (\"IP addresses\", \"C2 servers\"). Name it without the generic "
-        "word (\"Qilin\", not \"Qilin ransomware\")."
+        'infrastructure terms ("IP addresses", "C2 servers"). Name it without the generic '
+        'word ("Qilin", not "Qilin ransomware").'
     ),
     "location": (
-        "Keep only real named places; drop adjectival forms (\"Russian\", \"Chinese\") and an "
-        "\"US\" that is a pronoun. A country is a sovereign state; a region spans several "
+        'Keep only real named places; drop adjectival forms ("Russian", "Chinese") and an '
+        '"US" that is a pronoun. A country is a sovereign state; a region spans several '
         "countries or is a sub-national area (South Asia, Europe, the Middle East)."
     ),
     "identity": (
         "A sector is a generic domain (government, defense, healthcare, insurance, "
-        "technologies); an organization is a specific named one (\"U.S. state government\", "
-        "\"French government\"). Keep a whole organization name, never split it into a place "
-        "and a sector. Name a sector by its sector words only (\"defense\", not \"defense "
-        "sector\"). The word \"sector\" alone is not a sector, nor are \"systems\", \"security\" "
-        "used as a quality, or a population (\"users\", \"victims\", \"customers\"). An "
-        "individual is a named person, never \"he\", \"the victim\" or \"hackers\"."
+        'technologies); an organization is a specific named one ("U.S. state government", '
+        '"French government"). Keep a whole organization name, never split it into a place '
+        'and a sector. Name a sector by its sector words only ("defense", not "defense '
+        'sector"). The word "sector" alone is not a sector, nor are "systems", "security" '
+        'used as a quality, or a population ("users", "victims", "customers"). An '
+        'individual is a named person, never "he", "the victim" or "hackers".'
     ),
     "other": (
         "These candidates got no clear kind. Give each the right kind from the whole list, "
-        "or drop it. Check sectors first: a generic domain, industry or field (\"retail\" in "
-        "\"retail workers\", \"insurance\") is a sector named by its sector words."
+        'or drop it. Check sectors first: a generic domain, industry or field ("retail" in '
+        '"retail workers", "insurance") is a sector named by its sector words.'
     ),
     "technique": (
         "Keep a named attack technique or vulnerability only when it is specific (spearphishing "
-        "attachment, Log4Shell); drop vague behaviour (\"malicious activity\")."
+        'attachment, Log4Shell); drop vague behaviour ("malicious activity").'
     ),
 }
 
@@ -394,7 +396,9 @@ HUB_SCHEMA: Final[dict] = {
     "additionalProperties": False,
 }
 
-RELATION_DEFINITIONS: Final[str] = """- uses: an actor, campaign or malware employs a malware, tool, technique or infrastructure.
+RELATION_DEFINITIONS: Final[
+    str
+] = """- uses: an actor, campaign or malware employs a malware, tool, technique or infrastructure.
 - targets: an actor, campaign, malware, tool or technique aims at a victim (sector,
   organization, individual, location) or at a vulnerability as a target of choice; a
   malware built for a platform ("an Android banking trojan", "a macOS backdoor") targets
@@ -420,7 +424,8 @@ RELATION_DEFINITIONS: Final[str] = """- uses: an actor, campaign or malware empl
 def relation_system_prompt() -> str:
     """The relationship prompt with the matrix of the ontology."""
     return RELATION_SYSTEM.format(
-        types=", ".join(RELATION_TYPES), matrix="\n".join(relation_schema_lines()),
+        types=", ".join(RELATION_TYPES),
+        matrix="\n".join(relation_schema_lines()),
         definitions=RELATION_DEFINITIONS,
     )
 
@@ -521,7 +526,9 @@ _STATED_ALIASES: Final[str] = ', or a name the report says it also goes by ("X, 
 
 def resolution_system_prompt(family: str, stated_aliases: bool = False) -> str:
     """The resolution prompt with the guidance of *family*."""
-    return RESOLUTION_SYSTEM.format(guidance=_FAMILY_GUIDE[family], stated_aliases=_STATED_ALIASES if stated_aliases else "")
+    return RESOLUTION_SYSTEM.format(
+        guidance=_FAMILY_GUIDE[family], stated_aliases=_STATED_ALIASES if stated_aliases else ""
+    )
 
 
 def _strict(properties: dict, required: list[str] | None = None) -> dict:
@@ -651,7 +658,6 @@ CROSS_CHUNK_SCHEMA: Final[dict] = _strict(
         }
     }
 )
-
 
 
 BEHAVIOURS_SYSTEM: Final[str] = """\

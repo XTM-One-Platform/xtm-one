@@ -133,7 +133,8 @@ def build_meta_object(digest: str) -> str:
 
 async def read_build(digest: str) -> dict | None:
     """The build kept under *digest* - ``{duration, width, height, fps, frames}`` - or ``None`` when it is not drawn."""
-    from app.services.file_storage import FileNotFoundInStorageError, file_storage
+    from app.services.file_storage import (FileNotFoundInStorageError,
+                                           file_storage)
 
     try:
         meta = json.loads(await file_storage.download(build_meta_object(digest)))
@@ -142,7 +143,9 @@ async def read_build(digest: str) -> dict | None:
     except Exception as exc:  # storage unreachable: the stage maps the first frame meanwhile
         logger.debug("Insert build %s not read: %s", digest, format_exception_message(exc))
         return None
-    return meta if isinstance(meta, dict) and all(key in meta for key in ("duration", "width", "height", "fps")) else None
+    return (
+        meta if isinstance(meta, dict) and all(key in meta for key in ("duration", "width", "height", "fps")) else None
+    )
 
 
 def builds_of(document: dict, ids: dict[str, str], spec: Any) -> list[InsertBuild]:
@@ -199,7 +202,6 @@ def builds_of(document: dict, ids: dict[str, str], spec: Any) -> list[InsertBuil
 async def _picked_frames(path: str, size: tuple[int, int], wanted: list[int]) -> Any:
     """The frames *wanted* (non-decreasing indices) of *path* at *size*, in order, each ``H x W x 3`` uint8."""
     import numpy as np
-
     from app.services.video_studio import encoder
 
     if not wanted:
@@ -261,10 +263,11 @@ async def _draw(build: InsertBuild, digest: str) -> None:
     import dataclasses
 
     import numpy as np
-    from PIL import Image
-
     from app.services.file_storage import file_storage
-    from app.services.video_studio import compositor, encoder, insert_tracking, screen_insert, timeline
+    from app.services.video_studio import (compositor, encoder,
+                                           insert_tracking, screen_insert,
+                                           timeline)
+    from PIL import Image
 
     with tempfile.TemporaryDirectory(prefix="xtm-insert-build-") as work:
         folder = Path(work)
@@ -289,7 +292,11 @@ async def _draw(build: InsertBuild, digest: str) -> None:
         track = None
         if build.track:
             asked = insert_tracking.Asked(
-                build.quad, first, max(footage_frames), f"Scene {build.scene_id}: its screen insert", key=screen_insert.KeySpec.of(build.key_spec)
+                build.quad,
+                first,
+                max(footage_frames),
+                f"Scene {build.scene_id}: its screen insert",
+                key=screen_insert.KeySpec.of(build.key_spec),
             )
             [track] = await insert_tracking.track_all(footage_path, [asked])
         insert = screen_insert.InsertSource(
@@ -312,7 +319,11 @@ async def _draw(build: InsertBuild, digest: str) -> None:
             try:
                 subject = await compositor.read_subject(insert, max(footage_frames))
             except (OSError, RuntimeError, ValueError) as exc:
-                logger.info("Insert build %s: what stands in front not read over its clip: %s", build.key, format_exception_message(exc))
+                logger.info(
+                    "Insert build %s: what stands in front not read over its clip: %s",
+                    build.key,
+                    format_exception_message(exc),
+                )
                 subject = None
             insert = dataclasses.replace(insert, subject=subject)
         picture = None
@@ -323,8 +334,13 @@ async def _draw(build: InsertBuild, digest: str) -> None:
             source_fps = float(source_info.fps or 24.0)
             last_source = max(0, int(source_info.frame_count or 1) - 1)
             source_map = [tuple(p) for p in build.source_map]
-            source_frames = [min(last_source, max(0, round(timeline.map_forward(source_map, t) * source_fps))) for t in times]
-            source_size = (_even(min(source_info.width, 1920)), _even(min(source_info.width, 1920) * source_info.height / max(source_info.width, 1)))
+            source_frames = [
+                min(last_source, max(0, round(timeline.map_forward(source_map, t) * source_fps))) for t in times
+            ]
+            source_size = (
+                _even(min(source_info.width, 1920)),
+                _even(min(source_info.width, 1920) * source_info.height / max(source_info.width, 1)),
+            )
         else:
             picture = await asyncio.to_thread(screen_insert.read_picture, source_path)
         surface = fill = lock = None
@@ -407,9 +423,7 @@ async def prepare(builds: list[InsertBuild]) -> set[str]:
     drawing: set[str] = set()
     for build in builds:
         digest = build.digest()
-        await figures.start_background_draw(
-            digest, f"Screen insert build {build.key}", partial(_draw, build, digest)
-        )
+        await figures.start_background_draw(digest, f"Screen insert build {build.key}", partial(_draw, build, digest))
         drawing.add(digest)
     return drawing
 
@@ -436,7 +450,9 @@ async def attach(document: dict, spec: Any, played: Any, user: Any, *, draw: boo
         wanted = builds_of(document, played.ids, spec)
         missing: list[InsertBuild] = []
         payloads = {
-            str(payload.get("src")): payload for scene in document.get("scenes") or [] for payload in scene.get("inserts") or []
+            str(payload.get("src")): payload
+            for scene in document.get("scenes") or []
+            for payload in scene.get("inserts") or []
         }
         for build in wanted:
             digest = build.digest()
@@ -470,7 +486,8 @@ async def attach_stand_ins(document: dict[str, Any], ids: dict[str, str], spec: 
       kept in ``render_cache`` by ``render._keep_preview_track``), which the page draws it on frame by frame. None
       kept (never rendered, or its quad or timing changed since): it stays on its quad and is said approximate.
     """
-    from app.services.video_studio import insert_tracking, render_cache, timeline
+    from app.services.video_studio import (insert_tracking, render_cache,
+                                           timeline)
     from app.services.video_studio.screen_insert import KeySpec
 
     try:

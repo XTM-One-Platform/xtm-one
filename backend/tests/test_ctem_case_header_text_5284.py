@@ -10,15 +10,12 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_case_header_rewrite as header
-from app.services.ctem_case_header_text import (
-    clean_header_text,
-    header_text,
-    needs_rewrite,
-    rewrite_refusal,
-)
-from app.services.ctem_cases_view import case_position, open_detection_gap_count, threat_package_of
+from app.services.ctem_case_header_text import (clean_header_text, header_text,
+                                                needs_rewrite, rewrite_refusal)
+from app.services.ctem_cases_view import (case_position,
+                                          open_detection_gap_count,
+                                          threat_package_of)
 
 AT = datetime(2026, 12, 13, 12, 0, tzinfo=UTC)
 UUID = "d5180942-4edf-4ae6-b992-552c967342e8"

@@ -12,17 +12,11 @@ from __future__ import annotations
 from typing import Any
 
 from app.services import ctem_control_measurement, ctem_version_match
-from app.services.decision_ask import (
-    CUT_MARK,
-    FULL_CONTEXT_FIELD,
-    MAX_CONTEXT_CHARS,
-    MAX_FULL_CONTEXT_CHARS,
-    cut_warnings,
-    full_context,
-    lead_full_context,
-    normalize_ask,
-    with_full_context,
-)
+from app.services.decision_ask import (CUT_MARK, FULL_CONTEXT_FIELD,
+                                       MAX_CONTEXT_CHARS,
+                                       MAX_FULL_CONTEXT_CHARS, cut_warnings,
+                                       full_context, lead_full_context,
+                                       normalize_ask, with_full_context)
 
 _EVIDENCE = " ".join(f"Host {n} runs nginx 1.24 and is exposed on port 443." for n in range(30))
 

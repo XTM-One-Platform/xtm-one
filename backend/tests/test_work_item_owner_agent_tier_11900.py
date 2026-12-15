@@ -20,13 +20,12 @@ import uuid
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
-import pytest
-from sqlalchemy import select
-from sqlalchemy.dialects import postgresql
-
 import app.services.work_item as wi_service
+import pytest
 from app.models.work_item import WorkItem
 from app.services.company_managed_writes import agent_writer, person_writer
+from sqlalchemy import select
+from sqlalchemy.dialects import postgresql
 
 
 def _sql(clause) -> str:

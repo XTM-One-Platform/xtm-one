@@ -37,12 +37,12 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Final, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from app.models.health_pet import HealthPet
+from pydantic import (BaseModel, ConfigDict, Field, ValidationError,
+                      field_validator)
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.health_pet import HealthPet
 
 logger = logging.getLogger(__name__)
 
@@ -323,9 +323,7 @@ async def load_spritesheet(db: AsyncSession, slug: str) -> tuple[bytes, str] | N
         sheet = _builtin(slug)[1]
         return sheet, hashlib.sha256(sheet).hexdigest()
     row = (
-        await db.execute(
-            select(HealthPet.spritesheet, HealthPet.spritesheet_sha256).where(HealthPet.slug == slug)
-        )
+        await db.execute(select(HealthPet.spritesheet, HealthPet.spritesheet_sha256).where(HealthPet.slug == slug))
     ).first()
     return (row[0], row[1]) if row is not None else None
 

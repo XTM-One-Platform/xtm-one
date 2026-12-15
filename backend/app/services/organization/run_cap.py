@@ -163,9 +163,8 @@ async def due_digests(redis: Any, now: datetime | None = None) -> list[tuple[str
 
 async def caps_of(db: Any, organization_ids: list[str]) -> dict[str, int]:
     """``{id: daily_run_cap}`` of the tracked organizations named (unknown or archived ones dropped)."""
-    from sqlalchemy import select
-
     from app.models.organization import Organization
+    from sqlalchemy import select
 
     ids: list[uuid.UUID] = []
     for value in organization_ids:
@@ -238,7 +237,8 @@ def estimate_filters(entity_types: list[str], identity_id: str, since_iso: str) 
 
 def serves(spec: dict[str, Any], organization: Any) -> bool:
     """Whether a provision spec's ``organizations`` scope covers this tracked organization."""
-    from app.services.opencti_trigger_provisioning import PRIMARY_SCOPE, TRACKED_SCOPE
+    from app.services.opencti_trigger_provisioning import (PRIMARY_SCOPE,
+                                                           TRACKED_SCOPE)
 
     scope = spec.get("organizations", PRIMARY_SCOPE)
     if scope == PRIMARY_SCOPE:
@@ -264,10 +264,10 @@ async def estimate_runs(
     """
     from datetime import timedelta
 
-    from sqlalchemy import select
-
     from app.models.assignment import Assignment
-    from app.services.opencti_trigger_provisioning import ProvisionSpecError, read_provision_spec
+    from app.services.opencti_trigger_provisioning import (ProvisionSpecError,
+                                                           read_provision_spec)
+    from sqlalchemy import select
 
     since = ((now or datetime.now(UTC)) - timedelta(days=ESTIMATE_DAYS)).isoformat()
     cap = int(getattr(organization, "daily_run_cap", None) or DEFAULT_DAILY_RUN_CAP)

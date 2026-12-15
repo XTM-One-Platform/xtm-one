@@ -7,27 +7,15 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
-import pytest
-
 import app.services.shared_state as shared_state_service
+import pytest
 from app.services.builtin_tools import build_shared_state_tools
-from app.services.shared_state import (
-    ARCHIVE_STAMP,
-    compact_value,
-    is_shared_state_stale,
-    list_cap_refusal,
-    serialize_state,
-    value_size,
-)
+from app.services.shared_state import (ARCHIVE_STAMP, compact_value,
+                                       is_shared_state_stale, list_cap_refusal,
+                                       serialize_state, value_size)
 from app.services.work_item import HoldingRun
-from tests.test_shared_state_hold_7519 import (
-    HOLDER,
-    _holders,
-    _run,
-    _state,
-    _SweepSession,
-    _upsert,
-)
+from tests.test_shared_state_hold_7519 import (HOLDER, _holders, _run, _state,
+                                               _SweepSession, _upsert)
 from tests.test_shared_state_list_ops import COMPANY_AGENT, _call, _Session
 from tests.test_shared_state_list_ops import _state as _list_state
 

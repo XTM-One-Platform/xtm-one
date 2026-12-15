@@ -7,28 +7,23 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
-from pydantic import ValidationError
-
 from app.evaluation_metrics.core.errors import ConfigurationError
 from app.evaluation_metrics.quality.normalization.policies import (
-    ArraySemantics,
-    ComparisonPolicy,
-    FieldMode,
-)
-from app.evaluation_metrics.quality.normalization.prose import ProseNormalizationPolicy
+    ArraySemantics, ComparisonPolicy, FieldMode)
+from app.evaluation_metrics.quality.normalization.prose import \
+    ProseNormalizationPolicy
 from app.evaluation_metrics.quality.primitives.aggregate import macro_average
 from app.evaluation_metrics.quality.primitives.prf import precision_recall_f1
 from app.evaluation_metrics.quality.primitives.sets import (
-    DiagnosticSet,
-    multiset_diagnostics,
-    set_diagnostics,
-)
+    DiagnosticSet, multiset_diagnostics, set_diagnostics)
+from pydantic import ValidationError
 
 # ── precision/recall/F1 ──
 # Every case keeps precision and recall distinct, so swapping their denominators is
 # observable; a triple with `fp == fn` would hide that mutation. F1 is asserted on its own
 # because it is computed from the counts as `2 * tp / (2 * tp + fp + fn)`, not as the
 # harmonic mean of precision and recall.
+
 
 @pytest.mark.parametrize(
     ("tp", "fp", "fn", "precision", "recall", "f1"),
@@ -45,9 +40,7 @@ from app.evaluation_metrics.quality.primitives.sets import (
         (0, 0, 5, 0.0, 0.0, 0.0),  # precision denominator zero, recall denominator not
     ],
 )
-def test_exact_values(
-    tp: int, fp: int, fn: int, precision: float, recall: float, f1: float
-) -> None:
+def test_exact_values(tp: int, fp: int, fn: int, precision: float, recall: float, f1: float) -> None:
     assert precision_recall_f1(tp, fp, fn) == (
         pytest.approx(precision),
         pytest.approx(recall),
@@ -80,6 +73,7 @@ def test_negative_counts_are_rejected(tp: int, fp: int, fn: int) -> None:
 
 
 # ── set and multiset diagnostics ──
+
 
 def test_set_partial_overlap() -> None:
     d = set_diagnostics({"a", "b", "c"}, {"b", "c", "d"})
@@ -163,9 +157,7 @@ def test_as_detail_shape_and_lists() -> None:
             ((1, "a"), (1, "b"), (2, "a")),
             id="tuples-recursively",
         ),
-        pytest.param(
-            multiset_diagnostics, [2, 1, 1, "a"], (1, 1, 2, "a"), id="multiset-mixed-types"
-        ),
+        pytest.param(multiset_diagnostics, [2, 1, 1, "a"], (1, 1, 2, "a"), id="multiset-mixed-types"),
     ],
 )
 def test_diagnostics_are_sorted_deterministically(
@@ -197,6 +189,7 @@ def test_a_value_without_a_total_order_raises(items: set) -> None:
 
 # ── macro aggregation ──
 
+
 def test_macro_averages_over_the_mapping_labels() -> None:
     per_label: dict[str, DiagnosticSet[str]] = {
         "a": DiagnosticSet(tp=1, fp=0, fn=0),  # perfect
@@ -212,6 +205,7 @@ def test_macro_empty_universe_zero() -> None:
 
 
 # ── ComparisonPolicy: array-semantics opt-in and immutability ──
+
 
 def test_array_mode_opt_in() -> None:
     policy = ComparisonPolicy(array_semantics={"/tags": "set", "/log": "multiset"})
@@ -232,6 +226,7 @@ def test_frozen() -> None:
 # a badly performing agent. A pointer matching no schema field, and the free-text rule for
 # derived modes, need the schema, which `ComparisonPolicy` does not carry: mode derivation
 # enforces and tests them.
+
 
 @pytest.mark.parametrize(
     ("configuration", "match"),
@@ -306,9 +301,7 @@ def test_an_invalid_configuration_raises(configuration: dict, match: str) -> Non
         ),
     ],
 )
-def test_zero_is_accepted(
-    configuration: dict, read: Callable[[ComparisonPolicy], float]
-) -> None:
+def test_zero_is_accepted(configuration: dict, read: Callable[[ComparisonPolicy], float]) -> None:
     assert read(ComparisonPolicy(**configuration)) == 0.0
 
 

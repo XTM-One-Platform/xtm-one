@@ -12,19 +12,16 @@ from __future__ import annotations
 
 import uuid
 
-import pytest
-from sqlalchemy import select
-
 import app.models  # noqa: F401 - registers every mapper
+import pytest
 from app.agents import seed
 from app.core.config import settings
 from app.models.agent import Agent
 from app.models.agent_config_version import AgentConfigVersion
 from app.models.prompt_version import PromptVersion
-from app.services.agent_config_versioning import (
-    BASELINE_COMMIT_MESSAGE,
-    INITIAL_COMMIT_MESSAGE,
-)
+from app.services.agent_config_versioning import (BASELINE_COMMIT_MESSAGE,
+                                                  INITIAL_COMMIT_MESSAGE)
+from sqlalchemy import select
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -62,9 +59,7 @@ async def _seed(monkeypatch, sessions, **changes) -> None:
 async def _history(sessions) -> tuple[list[tuple], dict[str, list[tuple]]]:
     """The built-in's persona versions and config versions, oldest first."""
     async with sessions() as session:
-        agent_id = (
-            await session.execute(select(Agent.id).where(Agent.slug == _SLUG))
-        ).scalar_one()
+        agent_id = (await session.execute(select(Agent.id).where(Agent.slug == _SLUG))).scalar_one()
         personas = (
             await session.execute(
                 select(

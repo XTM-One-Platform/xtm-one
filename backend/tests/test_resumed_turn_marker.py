@@ -13,7 +13,6 @@ import json
 import uuid
 
 import pytest
-
 from app.api.v1.chat import _build_message_response
 from app.services.cut_turn_resume import CutTurn, resumed_from_meta
 

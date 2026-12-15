@@ -41,11 +41,10 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, get_args
 
-from sqlalchemy import delete, select
-
 from app.core.utils import slugify
 from app.models.annotation import AnnotationScore
 from app.models.feedback_criterion import FeedbackCriterion
+from sqlalchemy import delete, select
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -99,9 +98,7 @@ def validate_shape(
         if min_value is not None or max_value is not None:
             raise CriterionError("A categorical criterion has options, not a minimum or a maximum.")
         if not options or not (MIN_OPTIONS <= len(options) <= MAX_OPTIONS):
-            raise CriterionError(
-                f"A categorical criterion needs between {MIN_OPTIONS} and {MAX_OPTIONS} options."
-            )
+            raise CriterionError(f"A categorical criterion needs between {MIN_OPTIONS} and {MAX_OPTIONS} options.")
         cleaned: list[dict[str, Any]] = []
         seen: set[str] = set()
         for index, option in enumerate(options, start=1):
@@ -111,9 +108,7 @@ def validate_shape(
             if not value:
                 raise CriterionError(f"Option {index} has no value.")
             if len(value) > MAX_OPTION_VALUE_LENGTH or len(label) > MAX_OPTION_VALUE_LENGTH:
-                raise CriterionError(
-                    f"Option {index} is longer than {MAX_OPTION_VALUE_LENGTH} characters."
-                )
+                raise CriterionError(f"Option {index} is longer than {MAX_OPTION_VALUE_LENGTH} characters.")
             if value.casefold() in seen:
                 raise CriterionError(f"Option {value!r} appears twice.")
             if not _finite(score) or not (0 <= score <= 1):
@@ -181,9 +176,7 @@ def unique_key(base: str, taken: set[str]) -> str:
     raise AssertionError("unreachable: more suffixes than taken keys")  # pragma: no cover
 
 
-async def load_criteria(
-    db: AsyncSession, *, include_disabled: bool = False
-) -> list[FeedbackCriterion]:
+async def load_criteria(db: AsyncSession, *, include_disabled: bool = False) -> list[FeedbackCriterion]:
     """The criteria in display order (sort_order, then name)."""
     query = select(FeedbackCriterion).order_by(
         FeedbackCriterion.sort_order, FeedbackCriterion.name, FeedbackCriterion.id
@@ -244,9 +237,7 @@ def validate_scores(
     return validated
 
 
-def normalized_value(
-    criterion: FeedbackCriterion, value_numeric: float | None, value_text: str | None
-) -> float | None:
+def normalized_value(criterion: FeedbackCriterion, value_numeric: float | None, value_text: str | None) -> float | None:
     """A stored score on the common [0, 1] scale; ``None`` when it no longer maps.
 
     A categorical score is its option's score (``None`` if the option was
@@ -288,9 +279,7 @@ def rating_weighted_score(
         criterion = criteria_by_id.get(score.criterion_id)
         if criterion is None or not criterion.enabled:
             continue
-        scored.append(
-            (criterion.weight, normalized_value(criterion, score.value_numeric, score.value_text))
-        )
+        scored.append((criterion.weight, normalized_value(criterion, score.value_numeric, score.value_text)))
     return weighted_score(rating, scored)
 
 
@@ -335,9 +324,7 @@ async def load_scores(
     if annotation_ids:
         queries.append(select(AnnotationScore).where(AnnotationScore.annotation_id.in_(annotation_ids)))
     if message_feedback_ids:
-        queries.append(
-            select(AnnotationScore).where(AnnotationScore.message_feedback_id.in_(message_feedback_ids))
-        )
+        queries.append(select(AnnotationScore).where(AnnotationScore.message_feedback_id.in_(message_feedback_ids)))
     for query in queries:
         for score in (await db.execute(query)).scalars().all():
             parent = score.annotation_id or score.message_feedback_id
@@ -381,10 +368,7 @@ def _buckets(criterion: FeedbackCriterion) -> list[HistogramBucket]:
     if lo is None or hi is None or hi <= lo:
         return []
     if criterion.type == "scale":
-        return [
-            HistogramBucket(key=f"{step:g}", label=f"{step:g}")
-            for step in range(int(lo), int(hi) + 1)
-        ]
+        return [HistogramBucket(key=f"{step:g}", label=f"{step:g}") for step in range(int(lo), int(hi) + 1)]
     width = (hi - lo) / NUMERIC_BUCKETS
     return [
         HistogramBucket(
@@ -395,9 +379,7 @@ def _buckets(criterion: FeedbackCriterion) -> list[HistogramBucket]:
     ]
 
 
-def _bucket_index(
-    criterion: FeedbackCriterion, value_numeric: float | None, value_text: str | None
-) -> int | None:
+def _bucket_index(criterion: FeedbackCriterion, value_numeric: float | None, value_text: str | None) -> int | None:
     if criterion.type == "categorical":
         for index, option in enumerate(criterion.options or []):
             if str(option["value"]) == value_text:
@@ -434,9 +416,7 @@ def criterion_statistics(
     return stats
 
 
-def aggregate_weighted_score(
-    statistics: Iterable[CriterionStatistics], positive: int, negative: int
-) -> float | None:
+def aggregate_weighted_score(statistics: Iterable[CriterionStatistics], positive: int, negative: int) -> float | None:
     """An agent's weighted score: the weighted mean of its enabled criteria's means.
 
     Falls back to the share of thumbs up when no enabled criterion has a score,

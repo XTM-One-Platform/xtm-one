@@ -16,7 +16,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-
 from app.agents import builtin_agents as ba
 from app.services.builtin_tools import ctem_relevance as cr
 

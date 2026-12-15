@@ -14,13 +14,9 @@ from typing import Any
 
 import httpx
 import pytest
-
 from app.integrations.providers import microsoft as ms
 from app.integrations.providers.microsoft._recurrence import (
-    RecurrenceError,
-    _build_patterned_recurrence,
-    _describe_recurrence,
-)
+    RecurrenceError, _build_patterned_recurrence, _describe_recurrence)
 from app.tools.base import CallableToolExecutor, ToolCall, ToolResult
 
 JOIN_URL = (
@@ -29,7 +25,10 @@ JOIN_URL = (
 )
 # The onlineMeeting id built from JOIN_URL ({organizerOid}_{threadId}), read first.
 BUILT = "/v1.0/me/onlineMeetings/oid_19:meeting_NTg0@thread.v2"
-WEEKLY = {"pattern": {"type": "weekly", "daysOfWeek": ["wednesday"]}, "range": {"type": "endDate", "endDate": "2027-01-06"}}
+WEEKLY = {
+    "pattern": {"type": "weekly", "daysOfWeek": ["wednesday"]},
+    "range": {"type": "endDate", "endDate": "2027-01-06"},
+}
 
 
 class FakeGraph:
@@ -123,7 +122,9 @@ class FakeMeeting:
         graph.on(
             "GET",
             BUILT,
-            (lambda _r: httpx.Response(200, json=self.props)) if by_id else _json({"error": {"code": "NotFound"}}, status=404),
+            (lambda _r: httpx.Response(200, json=self.props))
+            if by_id
+            else _json({"error": {"code": "NotFound"}}, status=404),
         )
         graph.on("PATCH", "/v1.0/me/onlineMeetings/MTG1", self._patch)
         graph.on("GET", "/v1.0/me/onlineMeetings/MTG1", lambda _r: httpx.Response(200, json=self.props))
@@ -438,7 +439,10 @@ async def test_an_event_update_saved_with_its_options_refused_says_both(graph):
 
     assert result.is_error
     assert "OnlineMeetings.ReadWrite" in result.content
-    assert "Calendar event updated: 'Renamed'" in result.content and "Its Teams meeting options were NOT changed." in result.content
+    assert (
+        "Calendar event updated: 'Renamed'" in result.content
+        and "Its Teams meeting options were NOT changed." in result.content
+    )
 
 
 @pytest.mark.asyncio
@@ -455,7 +459,10 @@ async def test_an_option_that_is_not_a_boolean_is_refused(graph, value):
 
 def test_a_weekly_recurrence_is_normalised_and_starts_on_the_event():
     built = _build_patterned_recurrence(
-        {"pattern": {"type": "Weekly", "daysOfWeek": "Wednesday"}, "range": {"type": "enddate", "endDate": "2027-01-06"}},
+        {
+            "pattern": {"type": "Weekly", "daysOfWeek": "Wednesday"},
+            "range": {"type": "enddate", "endDate": "2027-01-06"},
+        },
         "2026-10-07T17:00:00",
     )
 
@@ -469,10 +476,15 @@ def test_a_weekly_recurrence_is_normalised_and_starts_on_the_event():
 
 def test_a_given_first_day_of_week_is_kept_and_other_patterns_get_none():
     weekly = _build_patterned_recurrence(
-        {"pattern": {"type": "weekly", "daysOfWeek": ["monday"], "firstDayOfWeek": "Monday"}, "range": {"type": "noEnd"}},
+        {
+            "pattern": {"type": "weekly", "daysOfWeek": ["monday"], "firstDayOfWeek": "Monday"},
+            "range": {"type": "noEnd"},
+        },
         "2026-10-05T09:00:00",
     )
-    daily = _build_patterned_recurrence({"pattern": {"type": "daily"}, "range": {"type": "noEnd"}}, "2026-10-05T09:00:00")
+    daily = _build_patterned_recurrence(
+        {"pattern": {"type": "daily"}, "range": {"type": "noEnd"}}, "2026-10-05T09:00:00"
+    )
 
     assert weekly and weekly["pattern"]["firstDayOfWeek"] == "monday"
     assert daily and "firstDayOfWeek" not in daily["pattern"]
@@ -489,17 +501,41 @@ def test_a_recurrence_given_as_json_text_is_read():
         ({"pattern": {"type": "fortnightly"}, "range": {"type": "noEnd"}}, "recurrence.pattern.type must be one of"),
         ({"pattern": {"type": "weekly"}, "range": {"type": "noEnd"}}, "needs daysOfWeek"),
         ({"pattern": {"type": "weekly", "daysOfWeek": ["funday"]}, "range": {"type": "noEnd"}}, "daysOfWeek entry"),
-        ({"pattern": {"type": "weekly", "daysOfWeek": ["monday"], "dayOfMonth": 3}, "range": {"type": "noEnd"}}, "does not take dayOfMonth"),
+        (
+            {"pattern": {"type": "weekly", "daysOfWeek": ["monday"], "dayOfMonth": 3}, "range": {"type": "noEnd"}},
+            "does not take dayOfMonth",
+        ),
         ({"pattern": {"type": "daily", "interval": 0}, "range": {"type": "noEnd"}}, "interval must be a whole number"),
-        ({"pattern": {"type": "daily", "interval": True}, "range": {"type": "noEnd"}}, "interval must be a whole number"),
-        ({"pattern": {"type": "absoluteMonthly", "dayOfMonth": 32}, "range": {"type": "noEnd"}}, "dayOfMonth must be a whole number between 1 and 31"),
-        ({"pattern": {"type": "absoluteYearly", "dayOfMonth": 30, "month": 2}, "range": {"type": "noEnd"}}, "between 1 and 29"),
-        ({"pattern": {"type": "relativeMonthly", "daysOfWeek": ["monday"], "index": "fifth"}, "range": {"type": "noEnd"}}, "index must be one of"),
+        (
+            {"pattern": {"type": "daily", "interval": True}, "range": {"type": "noEnd"}},
+            "interval must be a whole number",
+        ),
+        (
+            {"pattern": {"type": "absoluteMonthly", "dayOfMonth": 32}, "range": {"type": "noEnd"}},
+            "dayOfMonth must be a whole number between 1 and 31",
+        ),
+        (
+            {"pattern": {"type": "absoluteYearly", "dayOfMonth": 30, "month": 2}, "range": {"type": "noEnd"}},
+            "between 1 and 29",
+        ),
+        (
+            {
+                "pattern": {"type": "relativeMonthly", "daysOfWeek": ["monday"], "index": "fifth"},
+                "range": {"type": "noEnd"},
+            },
+            "index must be one of",
+        ),
         ({"pattern": {"type": "daily"}, "range": {"type": "endDate"}}, "needs endDate"),
-        ({"pattern": {"type": "daily"}, "range": {"type": "endDate", "endDate": "2026-10-01"}}, "is before its startDate"),
+        (
+            {"pattern": {"type": "daily"}, "range": {"type": "endDate", "endDate": "2026-10-01"}},
+            "is before its startDate",
+        ),
         ({"pattern": {"type": "daily"}, "range": {"type": "numbered"}}, "needs numberOfOccurrences"),
         ({"pattern": {"type": "daily"}, "range": {"type": "noEnd", "endDate": "2027-01-01"}}, "does not take endDate"),
-        ({"pattern": {"type": "daily"}, "range": {"type": "noEnd", "startDate": "2026-10-08"}}, "must be the date of start_datetime"),
+        (
+            {"pattern": {"type": "daily"}, "range": {"type": "noEnd", "startDate": "2026-10-08"}},
+            "must be the date of start_datetime",
+        ),
         ({"pattern": {"type": "daily"}, "range": {"type": "noEnd", "startDate": "next week"}}, "must be a date like"),
         ({"pattern": {"type": "daily"}}, "needs both a pattern and a range"),
         ({"pattern": {"type": "daily"}, "range": {"type": "noEnd"}, "every": "week"}, "does not take every"),
@@ -515,19 +551,31 @@ def test_an_invalid_recurrence_is_refused_with_its_reason(recurrence, reason):
     ("recurrence", "expected"),
     [
         (
-            {"pattern": {"type": "daily", "interval": None}, "range": {"type": "noEnd", "endDate": None, "recurrenceTimeZone": None}},
+            {
+                "pattern": {"type": "daily", "interval": None},
+                "range": {"type": "noEnd", "endDate": None, "recurrenceTimeZone": None},
+            },
             {"pattern": {"type": "daily", "interval": 1}, "range": {"type": "noEnd", "startDate": "2026-10-07"}},
         ),
         (
-            {"pattern": {"type": "weekly", "daysOfWeek": ["monday"], "firstDayOfWeek": None}, "range": {"type": "numbered", "numberOfOccurrences": 4, "startDate": None}},
+            {
+                "pattern": {"type": "weekly", "daysOfWeek": ["monday"], "firstDayOfWeek": None},
+                "range": {"type": "numbered", "numberOfOccurrences": 4, "startDate": None},
+            },
             {
                 "pattern": {"type": "weekly", "interval": 1, "daysOfWeek": ["monday"], "firstDayOfWeek": "sunday"},
                 "range": {"type": "numbered", "startDate": "2026-10-07", "numberOfOccurrences": 4},
             },
         ),
         (
-            {"pattern": {"type": "relativeMonthly", "daysOfWeek": ["friday"], "index": None, "dayOfMonth": None}, "range": {"type": "noEnd"}},
-            {"pattern": {"type": "relativeMonthly", "interval": 1, "daysOfWeek": ["friday"]}, "range": {"type": "noEnd", "startDate": "2026-10-07"}},
+            {
+                "pattern": {"type": "relativeMonthly", "daysOfWeek": ["friday"], "index": None, "dayOfMonth": None},
+                "range": {"type": "noEnd"},
+            },
+            {
+                "pattern": {"type": "relativeMonthly", "interval": 1, "daysOfWeek": ["friday"]},
+                "range": {"type": "noEnd", "startDate": "2026-10-07"},
+            },
         ),
     ],
     ids=["daily", "weekly", "relative-monthly"],
@@ -682,8 +730,14 @@ async def test_occurrence_paging_stops_past_the_cap(graph, monkeypatch):
     base = "/v1.0/me/events/SERIES1"
     graph.on("GET", base, _json(_series(cancelledOccurrences=[])))
     pages = {
-        None: {"value": [_occurrence("2026-10-07", "OCC1"), _occurrence("2026-10-14", "OCC2")], "@odata.nextLink": f"https://graph.microsoft.com{base}/instances?$skiptoken=p2"},
-        "p2": {"value": [_occurrence("2026-10-21", "OCC3")], "@odata.nextLink": f"https://graph.microsoft.com{base}/instances?$skiptoken=p3"},
+        None: {
+            "value": [_occurrence("2026-10-07", "OCC1"), _occurrence("2026-10-14", "OCC2")],
+            "@odata.nextLink": f"https://graph.microsoft.com{base}/instances?$skiptoken=p2",
+        },
+        "p2": {
+            "value": [_occurrence("2026-10-21", "OCC3")],
+            "@odata.nextLink": f"https://graph.microsoft.com{base}/instances?$skiptoken=p3",
+        },
         "p3": {"value": [_occurrence("2026-10-28", "OCC4")]},
     }
     graph.on("GET", f"{base}/instances", lambda r: httpx.Response(200, json=pages[r.url.params.get("$skiptoken")]))
@@ -696,7 +750,9 @@ async def test_occurrence_paging_stops_past_the_cap(graph, monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("zone", [None, 'Europe/Paris"; x="1', "tzone://Microsoft/Custom"], ids=["none", "unsafe", "custom"])
+@pytest.mark.parametrize(
+    "zone", [None, 'Europe/Paris"; x="1', "tzone://Microsoft/Custom"], ids=["none", "unsafe", "custom"]
+)
 async def test_a_series_without_a_usable_time_zone_is_listed_in_utc(graph, zone):
     graph.on("GET", "/v1.0/me/events/SERIES1", _json(_series(originalStartTimeZone=zone, cancelledOccurrences=[])))
     graph.on("GET", "/v1.0/me/events/SERIES1/instances", _json({"value": [_occurrence("2026-10-07", "OCC1")]}))
@@ -740,14 +796,21 @@ async def test_occurrences_follow_pages_on_a_shared_calendar(graph):
     graph.on("GET", base, _json(_series(cancelledOccurrences=[])))
     pages = iter(
         [
-            {"value": [_occurrence("2026-10-07", "OCC1")], "@odata.nextLink": f"https://graph.microsoft.com{base}/instances?$skiptoken=p2"},
+            {
+                "value": [_occurrence("2026-10-07", "OCC1")],
+                "@odata.nextLink": f"https://graph.microsoft.com{base}/instances?$skiptoken=p2",
+            },
             {"value": [_occurrence("2026-10-14", "OCC2")]},
         ]
     )
     graph.on("GET", f"{base}/instances", lambda _r: httpx.Response(200, json=next(pages)))
 
     result = await _call(
-        "list_microsoft_event_occurrences", series_id="SERIES1", start="2026-10-01", end="2026-10-31", calendar_id="CAL1"
+        "list_microsoft_event_occurrences",
+        series_id="SERIES1",
+        start="2026-10-01",
+        end="2026-10-31",
+        calendar_id="CAL1",
     )
 
     assert "(2):" in result.content and "OCC2" in result.content
@@ -776,7 +839,15 @@ async def test_cancelling_one_occurrence_notifies_the_attendees_with_the_comment
     graph.on(
         "GET",
         "/v1.0/me/events/OCC3",
-        _json({"id": "OCC3", "isOrganizer": True, "type": "occurrence", "seriesMasterId": "SERIES1", "attendees": [{"emailAddress": {"address": "a@filigran.io"}}]}),
+        _json(
+            {
+                "id": "OCC3",
+                "isOrganizer": True,
+                "type": "occurrence",
+                "seriesMasterId": "SERIES1",
+                "attendees": [{"emailAddress": {"address": "a@filigran.io"}}],
+            }
+        ),
     )
     graph.on("POST", "/v1.0/me/events/OCC3/cancel", httpx.Response(202))
 
@@ -784,7 +855,9 @@ async def test_cancelling_one_occurrence_notifies_the_attendees_with_the_comment
 
     assert not result.is_error, result.content
     # The action's parameter is named "Comment" in Graph's metadata (as the Graph SDKs send it).
-    assert json.loads(graph.sent("POST", "/v1.0/me/events/OCC3/cancel")[0].content) == {"Comment": "No sync during the all-hands"}
+    assert json.loads(graph.sent("POST", "/v1.0/me/events/OCC3/cancel")[0].content) == {
+        "Comment": "No sync during the all-hands"
+    }
     assert graph.sent("DELETE", "/v1.0/me/events/OCC3") == []
     assert "1 attendee(s) received a cancellation notice with your comment" in result.content
     assert "Only this occurrence was cancelled; the rest of the series is untouched." in result.content
@@ -795,7 +868,14 @@ async def test_cancelling_a_series_cancels_every_occurrence(graph):
     graph.on(
         "GET",
         "/v1.0/me/events/SERIES1",
-        _json({"id": "SERIES1", "isOrganizer": True, "type": "seriesMaster", "attendees": [{"emailAddress": {"address": "a@filigran.io"}}]}),
+        _json(
+            {
+                "id": "SERIES1",
+                "isOrganizer": True,
+                "type": "seriesMaster",
+                "attendees": [{"emailAddress": {"address": "a@filigran.io"}}],
+            }
+        ),
     )
     graph.on("POST", "/v1.0/me/events/SERIES1/cancel", httpx.Response(202))
 
@@ -820,9 +900,18 @@ async def test_a_refused_cancellation_is_reported_and_nothing_is_deleted(graph):
     graph.on(
         "GET",
         "/v1.0/me/calendars/CAL1/events/EV1",
-        _json({"id": "EV1", "isOrganizer": True, "type": "singleInstance", "attendees": [{"emailAddress": {"address": "a@x"}}]}),
+        _json(
+            {
+                "id": "EV1",
+                "isOrganizer": True,
+                "type": "singleInstance",
+                "attendees": [{"emailAddress": {"address": "a@x"}}],
+            }
+        ),
     )
-    graph.on("POST", "/v1.0/me/calendars/CAL1/events/EV1/cancel", _json({"error": {"code": "ErrorAccessDenied"}}, status=403))
+    graph.on(
+        "POST", "/v1.0/me/calendars/CAL1/events/EV1/cancel", _json({"error": {"code": "ErrorAccessDenied"}}, status=403)
+    )
 
     result = await _call("delete_microsoft_calendar_event", event_id="EV1", calendar_id="CAL1", comment="Sorry")
 
@@ -832,7 +921,11 @@ async def test_a_refused_cancellation_is_reported_and_nothing_is_deleted(graph):
 
 @pytest.mark.asyncio
 async def test_an_event_without_attendees_is_deleted(graph):
-    graph.on("GET", "/v1.0/me/events/EV1", _json({"id": "EV1", "isOrganizer": True, "type": "singleInstance", "attendees": []}))
+    graph.on(
+        "GET",
+        "/v1.0/me/events/EV1",
+        _json({"id": "EV1", "isOrganizer": True, "type": "singleInstance", "attendees": []}),
+    )
     graph.on("DELETE", "/v1.0/me/events/EV1", httpx.Response(204))
 
     result = await _call("delete_microsoft_calendar_event", event_id="EV1", comment="bye")
@@ -847,7 +940,14 @@ async def test_an_attendee_deleting_a_meeting_removes_only_their_copy(graph):
     graph.on(
         "GET",
         "/v1.0/me/events/EV1",
-        _json({"id": "EV1", "isOrganizer": False, "type": "singleInstance", "attendees": [{"emailAddress": {"address": "a@x"}}]}),
+        _json(
+            {
+                "id": "EV1",
+                "isOrganizer": False,
+                "type": "singleInstance",
+                "attendees": [{"emailAddress": {"address": "a@x"}}],
+            }
+        ),
     )
     graph.on("DELETE", "/v1.0/me/events/EV1", httpx.Response(204))
 
@@ -884,10 +984,24 @@ async def test_the_listing_links_an_occurrence_to_its_series(graph):
     graph.on(
         "GET",
         "/v1.0/me/calendarView",
-        _json({"value": [{"id": "OCC1", "subject": "Weekly sync", "seriesMasterId": "SERIES1", "start": {"dateTime": "2026-10-07T15:00:00"}, "end": {"dateTime": "2026-10-07T16:00:00"}}]}),
+        _json(
+            {
+                "value": [
+                    {
+                        "id": "OCC1",
+                        "subject": "Weekly sync",
+                        "seriesMasterId": "SERIES1",
+                        "start": {"dateTime": "2026-10-07T15:00:00"},
+                        "end": {"dateTime": "2026-10-07T16:00:00"},
+                    }
+                ]
+            }
+        ),
     )
 
-    result = await _call("list_microsoft_calendar_events", start_datetime="2026-10-07T00:00:00Z", end_datetime="2026-10-08T00:00:00Z")
+    result = await _call(
+        "list_microsoft_calendar_events", start_datetime="2026-10-07T00:00:00Z", end_datetime="2026-10-08T00:00:00Z"
+    )
 
     assert "| id: OCC1 | series_id: SERIES1" in result.content
 
@@ -895,7 +1009,8 @@ async def test_the_listing_links_an_occurrence_to_its_series(graph):
 @pytest.mark.asyncio
 async def test_no_online_meeting_is_an_empty_structured_list_a_gate_check_reads_as_empty(graph: FakeGraph) -> None:
     """A gate check tests the structured value: no meeting is ``[]``, never the non-empty text."""
-    from app.services.assignment_activation_check import condition_met, structured_result
+    from app.services.assignment_activation_check import (condition_met,
+                                                          structured_result)
 
     graph.on(
         "GET", "/v1.0/me/calendarView", _json({"value": [{"id": "E1", "subject": "Lunch", "isOnlineMeeting": False}]})

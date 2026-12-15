@@ -59,7 +59,9 @@ from datetime import UTC, datetime, timedelta
 
 from app.core.utils import format_exception_message
 from app.services.sandbox_workspace import audit, metrics
-from app.services.sandbox_workspace.store import OBJECT_PREFIX, WorkspaceStore, default_store
+from app.services.sandbox_workspace.store import (OBJECT_PREFIX,
+                                                  WorkspaceStore,
+                                                  default_store)
 
 logger = logging.getLogger(__name__)
 
@@ -137,10 +139,9 @@ def _not_handed_over():
     A workspace labelled with an open work item outlives its run so the next
     run of the item adopts it; the run idle TTL still bounds it.
     """
-    from sqlalchemy import exists, not_, select
-
     from app.models.sandbox_workspace import SandboxWorkspace as W
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
+    from sqlalchemy import exists, not_, select
 
     open_item = exists(
         select(WorkItem.id).where(
@@ -151,14 +152,11 @@ def _not_handed_over():
     return not_(open_item)
 
 
-async def _candidates(
-    session_factory, now: datetime, *, skip: frozenset[uuid.UUID] = frozenset()
-) -> list[Candidate]:
-    from sqlalchemy import and_, or_, select
-
+async def _candidates(session_factory, now: datetime, *, skip: frozenset[uuid.UUID] = frozenset()) -> list[Candidate]:
     from app.models.assignment import AssignmentRun
     from app.models.chat import Conversation
     from app.models.sandbox_workspace import SandboxWorkspace as W
+    from sqlalchemy import and_, or_, select
 
     def batch(query):
         if skip:
@@ -219,9 +217,7 @@ async def _candidates(
         ).all()
         found += [(wid, uid, "idle", size) for wid, uid, size in run_idle]
         idle = (
-            await db.execute(
-                batch(select(W.id, W.user_id, W.size_bytes).where(W.last_used_at < now - idle_ttl()))
-            )
+            await db.execute(batch(select(W.id, W.user_id, W.size_bytes).where(W.last_used_at < now - idle_ttl())))
         ).all()
         found += [(wid, uid, "idle", size) for wid, uid, size in idle]
     seen: set[uuid.UUID] = set()
@@ -335,11 +331,12 @@ async def freed_totals() -> dict | None:
     }
 
 
-async def sweep(*, store: WorkspaceStore | None = None, session_factory=None, now: datetime | None = None) -> SweepReport:
+async def sweep(
+    *, store: WorkspaceStore | None = None, session_factory=None, now: datetime | None = None
+) -> SweepReport:
     """One pass: delete what is due, then the objects of prefixes no row names."""
-    from sqlalchemy import select
-
     from app.models.sandbox_workspace import SandboxWorkspace as W
+    from sqlalchemy import select
 
     if session_factory is None:
         from app.core.database import async_session as session_factory
@@ -398,19 +395,16 @@ async def sweep(*, store: WorkspaceStore | None = None, session_factory=None, no
 
 async def collect_conversations(conversation_ids: list[uuid.UUID], *, reason: str) -> None:
     """Delete the workspaces of conversations just archived or deleted (after their commit)."""
-    from sqlalchemy import select
-
     from app.core.database import async_session
     from app.models.sandbox_workspace import SandboxWorkspace as W
+    from sqlalchemy import select
 
     if not conversation_ids:
         return
     try:
         async with async_session() as db:
             rows = (
-                await db.execute(
-                    select(W.id, W.user_id, W.size_bytes).where(W.conversation_id.in_(conversation_ids))
-                )
+                await db.execute(select(W.id, W.user_id, W.size_bytes).where(W.conversation_id.in_(conversation_ids)))
             ).all()
         store = default_store()
         report = SweepReport()
@@ -436,17 +430,18 @@ def collect_conversations_soon(conversation_ids: list[uuid.UUID], *, reason: str
         return
 
 
-async def collect_runs(run_ids: list[uuid.UUID], *, session_factory=None, store: WorkspaceStore | None = None) -> SweepReport:
+async def collect_runs(
+    run_ids: list[uuid.UUID], *, session_factory=None, store: WorkspaceStore | None = None
+) -> SweepReport:
     """Delete the workspaces of runs that just ended; a run not terminal keeps its workspace.
 
     The status is read again here, after the run's commit: only a terminal
     run, which is never left, has its workspace removed. A failure is logged
     and left to the hourly sweep.
     """
-    from sqlalchemy import select
-
     from app.models.assignment import AssignmentRun
     from app.models.sandbox_workspace import SandboxWorkspace as W
+    from sqlalchemy import select
 
     report = SweepReport()
     if not run_ids:

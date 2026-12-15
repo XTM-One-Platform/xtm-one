@@ -24,11 +24,8 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
-import pytest
-from fastapi import Request
-from sqlalchemy import select
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.models.agent import Agent
 from app.models.assignment import Assignment, AssignmentRun
 from app.models.channel_bot import ChannelBot
@@ -36,6 +33,8 @@ from app.models.group import Group, GroupMember
 from app.models.integration import Integration
 from app.models.mcp_server import MCPServer
 from app.models.user import User
+from fastapi import Request
+from sqlalchemy import select
 from tests.agentic_gate_stub import stub_agentic_gate
 from tests.scratch_database import ALL_TABLES, scratch_database
 
@@ -88,8 +87,7 @@ async def _seed(sessions) -> dict:
         await session.flush()
         session.add(GroupMember(group_id=analysts.id, user_id=users["member"].id))
         owner, admin = users["owner"].id, users["admin"].id
-        restricted = {"is_company_managed": True, "access_restricted": True,
-                      "shared_group_ids": [str(others.id)]}
+        restricted = {"is_company_managed": True, "access_restricted": True, "shared_group_ids": [str(others.id)]}
         servers = {
             "owner": MCPServer(name="owner-private", user_id=owner),
             "admin": MCPServer(name="admin-private", user_id=admin),
@@ -97,11 +95,15 @@ async def _seed(sessions) -> dict:
         }
         bots = {
             "owner": ChannelBot(
-                provider="telegram_bot", name="owner-private", user_id=owner,
+                provider="telegram_bot",
+                name="owner-private",
+                user_id=owner,
                 is_company_managed=False,
             ),
             "admin": ChannelBot(
-                provider="discord_bot", name="admin-private", user_id=admin,
+                provider="discord_bot",
+                name="admin-private",
+                user_id=admin,
                 is_company_managed=False,
             ),
             "restricted": ChannelBot(provider="teams_bot", name="restricted", **restricted),
@@ -182,21 +184,23 @@ def _stub_scheduling(monkeypatch) -> None:
     async def _schedule(db, assignment, agent, run, **_kwargs):
         await db.commit()
 
-    monkeypatch.setattr(
-        "app.services.assignment_engine._schedule_run_execution", _schedule
-    )
+    monkeypatch.setattr("app.services.assignment_engine._schedule_run_execution", _schedule)
 
 
 async def _run_of(sessions, assignment_id, user_id) -> uuid.UUID:
     async with sessions() as session:
         runs = (
-            await session.execute(
-                select(AssignmentRun.id).where(
-                    AssignmentRun.assignment_id == assignment_id,
-                    AssignmentRun.user_id == user_id,
+            (
+                await session.execute(
+                    select(AssignmentRun.id).where(
+                        AssignmentRun.assignment_id == assignment_id,
+                        AssignmentRun.user_id == user_id,
+                    )
                 )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
     assert len(runs) == 1, runs
     return runs[0]
 
@@ -292,7 +296,8 @@ async def _manual_trigger(sessions, assignment_id, user_id) -> None:
 
 async def _work_item_delegation(sessions, assignment_id, user_id) -> None:
     """``delegate_to_assignment``: the run acts for the delegating user."""
-    from app.services.builtin_tools.work_items import _run_delegate_to_assignment
+    from app.services.builtin_tools.work_items import \
+        _run_delegate_to_assignment
 
     reply = await _run_delegate_to_assignment(
         assignment_id=str(assignment_id),
@@ -311,9 +316,7 @@ async def _per_user_fanout(sessions, assignment_id, _user_id) -> None:
     async with sessions() as db:
         assignment = await db.get(Assignment, assignment_id)
         agent = await db.get(Agent, assignment.agent_id)
-        triggered = await _fanout_assignment_to_users(
-            db, assignment, agent, datetime.now(UTC), "0 9 * * *"
-        )
+        triggered = await _fanout_assignment_to_users(db, assignment, agent, datetime.now(UTC), "0 9 * * *")
     assert triggered == 3
 
 
@@ -324,9 +327,7 @@ async def _run_as_trigger(sessions, assignment_id, _user_id) -> None:
     async with sessions() as db:
         assignment = await db.get(Assignment, assignment_id)
         agent = await db.get(Agent, assignment.agent_id)
-        await trigger_assignment(
-            assignment, agent, db=db, trigger_context={"type": "schedule"}
-        )
+        await trigger_assignment(assignment, agent, db=db, trigger_context={"type": "schedule"})
 
 
 # --- Tests --------------------------------------------------------------------
@@ -345,9 +346,7 @@ async def test_a_group_members_run_uses_the_owners_private_bindings(monkeypatch,
     _stub_scheduling(monkeypatch)
     async with scratch_database("runbind", tables=ALL_TABLES, extensions=("vector",)) as db:
         w = await _seed(db.sessions)
-        users, servers, bots, integrations = (
-            w["users"], w["servers"], w["bots"], w["integrations"]
-        )
+        users, servers, bots, integrations = (w["users"], w["servers"], w["bots"], w["integrations"])
         _agent_id, assignment_id = await _agent(
             db.sessions,
             owner=users["owner"],
@@ -358,9 +357,7 @@ async def test_a_group_members_run_uses_the_owners_private_bindings(monkeypatch,
         )
 
         await trigger(db.sessions, assignment_id, users["member"])
-        seen = await _execute(
-            monkeypatch, db.sessions, await _run_of(db.sessions, assignment_id, users["member"])
-        )
+        seen = await _execute(monkeypatch, db.sessions, await _run_of(db.sessions, assignment_id, users["member"]))
 
         assert seen.servers == [servers["owner"]]
         assert seen.integrations == {"notion": integrations["owner"]}
@@ -377,22 +374,15 @@ async def test_a_group_members_run_uses_the_owners_private_bindings(monkeypatch,
     ],
     ids=["per-user-fan-out", "run-as-user"],
 )
-async def test_a_company_managed_automation_runs_as_configured_for_every_user(
-    monkeypatch, trigger, assignment_fields
-):
+async def test_a_company_managed_automation_runs_as_configured_for_every_user(monkeypatch, trigger, assignment_fields):
     """A company-managed agent bound to company-managed rows restricted to a
     group the member is not in: a run acting for the member - their fan-out
     run, or the run of an assignment that runs as them - uses them all."""
     _stub_scheduling(monkeypatch)
     async with scratch_database("runbind", tables=ALL_TABLES, extensions=("vector",)) as db:
         w = await _seed(db.sessions)
-        users, servers, bots, integrations = (
-            w["users"], w["servers"], w["bots"], w["integrations"]
-        )
-        fields = {
-            key: users[value] if key == "run_as_user_id" else value
-            for key, value in assignment_fields.items()
-        }
+        users, servers, bots, integrations = (w["users"], w["servers"], w["bots"], w["integrations"])
+        fields = {key: users[value] if key == "run_as_user_id" else value for key, value in assignment_fields.items()}
         _agent_id, assignment_id = await _agent(
             db.sessions,
             owner=None,
@@ -404,9 +394,7 @@ async def test_a_company_managed_automation_runs_as_configured_for_every_user(
         )
 
         await trigger(db.sessions, assignment_id, users["member"])
-        seen = await _execute(
-            monkeypatch, db.sessions, await _run_of(db.sessions, assignment_id, users["member"])
-        )
+        seen = await _execute(monkeypatch, db.sessions, await _run_of(db.sessions, assignment_id, users["member"]))
 
         assert seen.servers == [servers["restricted"]]
         assert seen.integrations == {"confluence": integrations["restricted"]}
@@ -423,9 +411,7 @@ async def test_an_assignment_override_uses_every_row_it_names(monkeypatch, runne
     _stub_scheduling(monkeypatch)
     async with scratch_database("runbind", tables=ALL_TABLES, extensions=("vector",)) as db:
         w = await _seed(db.sessions)
-        users, servers, bots, integrations = (
-            w["users"], w["servers"], w["bots"], w["integrations"]
-        )
+        users, servers, bots, integrations = (w["users"], w["servers"], w["bots"], w["integrations"])
         override_channels = {"discord": _channel(bots["admin"])}
         _agent_id, assignment_id = await _agent(
             db.sessions,
@@ -440,9 +426,7 @@ async def test_an_assignment_override_uses_every_row_it_names(monkeypatch, runne
         )
 
         await _manual_trigger(db.sessions, assignment_id, users[runner])
-        seen = await _execute(
-            monkeypatch, db.sessions, await _run_of(db.sessions, assignment_id, users[runner])
-        )
+        seen = await _execute(monkeypatch, db.sessions, await _run_of(db.sessions, assignment_id, users[runner]))
 
         assert seen.servers == [servers["admin"]]
         assert seen.integrations == {"github": integrations["admin"]}

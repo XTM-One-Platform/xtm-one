@@ -78,32 +78,23 @@ from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, NamedTuple
 
-from sqlalchemy import (
-    and_,
-    delete,
-    exists,
-    func,
-    literal,
-    not_,
-    or_,
-    select,
-    text,
-    tuple_,
-    update,
-)
-from sqlalchemy import event as sa_event
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
-
-from app.core.utils import format_exception_message, is_zero_norm_vector, safe_uuid
+from app.core.utils import (format_exception_message, is_zero_norm_vector,
+                            safe_uuid)
 from app.llm.base import ContextOverflowError
 from app.llm.cut_answers import answer_was_cut
 from app.llm.model_limits import retry_output_budget
-from app.llm.provider_access import ProviderNotUsableError, acting_for, excluded_user_ids
+from app.llm.provider_access import (ProviderNotUsableError, acting_for,
+                                     excluded_user_ids)
 from app.models.agent_memory_entry import AgentMemoryEntry
 from app.services.langfuse_tracing import traced_generation
 from app.services.leaked_reasoning import strip_leading_reasoning
 from app.services.memory_holds import held_by_consolidation
+from sqlalchemy import and_, delete
+from sqlalchemy import event as sa_event
+from sqlalchemy import (exists, func, literal, not_, or_, select, text, tuple_,
+                        update)
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 if TYPE_CHECKING:
     from collections.abc import Collection
@@ -242,10 +233,7 @@ SUBJECT_KEY_MAX_CHARS = 255
 # hour does not grow its subject without limit.
 _MAX_SUPERSEDED_PER_SUBJECT = 10
 # Carried by a prompt memory block holding a state entry, and only then.
-STATE_GUIDANCE = (
-    "State entries describe a past observation; re-read the system of record "
-    "before acting on them."
-)
+STATE_GUIDANCE = "State entries describe a past observation; re-read the system of record before acting on them."
 
 
 def normalize_memory_type(memory_type: str) -> str:
@@ -363,9 +351,7 @@ class _TradecraftRunContext:
         self.suspensions = 0
 
 
-_tradecraft_run_targets: ContextVar[_TradecraftRunContext | None] = ContextVar(
-    "tradecraft_run_targets", default=None
-)
+_tradecraft_run_targets: ContextVar[_TradecraftRunContext | None] = ContextVar("tradecraft_run_targets", default=None)
 
 
 def _normalized_targets(target_identifiers: object) -> set[str]:
@@ -395,9 +381,7 @@ def set_tradecraft_run_context(target_identifiers: object) -> object:
     skipped rather than raising - a malformed scope payload must not abort a
     cycle, and the lexical guard still applies.
     """
-    return _tradecraft_run_targets.set(
-        _TradecraftRunContext(_normalized_targets(target_identifiers))
-    )
+    return _tradecraft_run_targets.set(_TradecraftRunContext(_normalized_targets(target_identifiers)))
 
 
 def extend_tradecraft_run_context(target_identifiers: object) -> None:
@@ -483,9 +467,7 @@ def in_tradecraft_run_context() -> bool:
 # and independent of the perimeter. It is still only half the gate - the caller
 # pairs it with the designated-writer identity, so a specialist consulted mid-run
 # (which inherits this ContextVar) stays per-user.
-_autonomous_run_active: ContextVar[bool] = ContextVar(
-    "autonomous_run_active", default=False
-)
+_autonomous_run_active: ContextVar[bool] = ContextVar("autonomous_run_active", default=False)
 
 
 def set_autonomous_run_context() -> object:
@@ -528,10 +510,7 @@ def _run_target_leak(content: str) -> bool:
     lowered = content.lower()
     # Boundaries rather than a plain substring test: the latter would fire on any
     # lesson merely containing the token as a fragment of a longer word.
-    return any(
-        re.search(rf"(?<![0-9a-z]){re.escape(target)}(?![0-9a-z])", lowered)
-        for target in targets
-    )
+    return any(re.search(rf"(?<![0-9a-z]){re.escape(target)}(?![0-9a-z])", lowered) for target in targets)
 
 
 def tradecraft_leak_reason(content: str) -> str | None:
@@ -592,10 +571,7 @@ def tradecraft_skip_fork_reason(content: str) -> str | None:
     if (
         "cannot feed" in lowered
         and "chained" in lowered
-        and not any(
-            token in lowered
-            for token in ("fork it", "fork them", "duplicate", "add parsers", "add regex")
-        )
+        and not any(token in lowered for token in ("fork it", "fork them", "duplicate", "add parsers", "add regex"))
     ):
         return "a skip-fork lesson"
     return None
@@ -716,8 +692,7 @@ def _shadowed_by_newer_state(user_id):
             newer.memory_type == STATE_MEMORY_TYPE,
             newer.superseded_at.is_(None),
             _readable_by(newer, user_id),
-            tuple_(newer.created_at, newer.id)
-            > tuple_(AgentMemoryEntry.created_at, AgentMemoryEntry.id),
+            tuple_(newer.created_at, newer.id) > tuple_(AgentMemoryEntry.created_at, AgentMemoryEntry.id),
         ),
     )
 
@@ -741,9 +716,7 @@ def _active_for_reader(user_id: uuid.UUID | None):
     )
 
 
-async def _lock_subject(
-    db: AsyncSession, agent_id: str, user_id: uuid.UUID | None, subject_key: str
-) -> None:
+async def _lock_subject(db: AsyncSession, agent_id: str, user_id: uuid.UUID | None, subject_key: str) -> None:
     """Serialize state writes on one (agent, scope, subject) for this transaction.
 
     Two concurrent writes would otherwise each find no active predecessor and
@@ -953,14 +926,11 @@ async def persist_memory(
             # would be excluded by ``_matching_dimensions_filter`` and stay
             # invisible to every dimension-filtered search until the next
             # re-embed pass.
-            embedding, embedding_model = await embed_text_with_model(
-                db, content, _provider_model=_provider_model
-            )
+            embedding, embedding_model = await embed_text_with_model(db, content, _provider_model=_provider_model)
     embedding_dimensions = len(embedding) if embedding is not None else None
     if embedding is None and excluded:
         logger.info(
-            "Persisting memory without embedding for agent %s: the embedding "
-            "provider excludes the person it is for",
+            "Persisting memory without embedding for agent %s: the embedding provider excludes the person it is for",
             agent_id,
         )
     elif embedding is None:
@@ -1158,9 +1128,7 @@ def _schedule_hook_delivery(db: AsyncSession, payload: dict) -> None:
                 from app.services.event_bus import MEMORY_PERSISTED, event_bus
 
                 for item in pending:
-                    task = loop.create_task(
-                        event_bus.emit(MEMORY_PERSISTED, item)
-                    )
+                    task = loop.create_task(event_bus.emit(MEMORY_PERSISTED, item))
                     _hook_delivery_tasks.add(task)
                     task.add_done_callback(_hook_delivery_tasks.discard)
             except Exception:  # pragma: no cover — belt for the commit path
@@ -1239,9 +1207,7 @@ async def _lock_tradecraft_pool(db: AsyncSession, agent_id: str) -> None:
     try:
         await db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": key})
     except Exception:  # pragma: no cover - non-PostgreSQL / stub sessions
-        logger.debug(
-            "Advisory lock unavailable for tradecraft pool of agent %s", agent_id
-        )
+        logger.debug("Advisory lock unavailable for tradecraft pool of agent %s", agent_id)
 
 
 async def _enforce_tradecraft_cap(db: AsyncSession, agent_id: str) -> int:
@@ -1324,15 +1290,11 @@ async def _is_duplicate_fact(
         distance < (1 - _DEDUP_SIMILARITY_THRESHOLD),
     ]
     if user_id:
-        filters.append(
-            or_(AgentMemoryEntry.user_id.is_(None), AgentMemoryEntry.user_id == user_id)
-        )
+        filters.append(or_(AgentMemoryEntry.user_id.is_(None), AgentMemoryEntry.user_id == user_id))
     else:
         filters.append(AgentMemoryEntry.user_id.is_(None))
 
-    result = await db.execute(
-        select(AgentMemoryEntry.id).where(*filters).limit(1)
-    )
+    result = await db.execute(select(AgentMemoryEntry.id).where(*filters).limit(1))
     return result.scalar_one_or_none() is not None
 
 
@@ -1365,9 +1327,7 @@ async def search_agent_memories(
     """
     # A search the embedding provider refuses to its person is refused, not
     # answered "nothing found": ``ProviderNotUsableError`` propagates.
-    query_embedding = await embed_text(
-        db, query, _provider_model=_provider_model, refuse_excluded=True
-    )
+    query_embedding = await embed_text(db, query, _provider_model=_provider_model, refuse_excluded=True)
     if not query_embedding:
         return []
 
@@ -1528,9 +1488,7 @@ async def retire_memories(
     if parsed_uid is not None and not include_shared:
         left_shared = (
             await db.execute(
-                select(func.count())
-                .select_from(AgentMemoryEntry)
-                .where(*matching, AgentMemoryEntry.user_id.is_(None))
+                select(func.count()).select_from(AgentMemoryEntry).where(*matching, AgentMemoryEntry.user_id.is_(None))
             )
         ).scalar() or 0
     if retired:
@@ -1584,9 +1542,7 @@ def prepare_import_entry(index: int, item: MemoryImportEntry) -> tuple[str, str,
         raise MemoryImportError(index, "content is empty")
     memory_type = normalize_memory_type(item.memory_type or "fact")
     if not memory_type or len(memory_type) > _MEMORY_TYPE_MAX_CHARS:
-        raise MemoryImportError(
-            index, f"memory_type must be 1 to {_MEMORY_TYPE_MAX_CHARS} characters"
-        )
+        raise MemoryImportError(index, f"memory_type must be 1 to {_MEMORY_TYPE_MAX_CHARS} characters")
     if memory_type == TRADECRAFT_MEMORY_TYPE:
         raise MemoryImportError(index, "tradecraft entries cannot be imported")
     subject_key = normalize_subject_key(item.subject_key)
@@ -1669,9 +1625,7 @@ async def import_memories(
     return created
 
 
-async def export_memories(
-    db: AsyncSession, *, agent_id: uuid.UUID
-) -> list[dict[str, str | None]]:
+async def export_memories(db: AsyncSession, *, agent_id: uuid.UUID) -> list[dict[str, str | None]]:
     """The agent's active entries, oldest first, in the shape :func:`import_memories` takes.
 
     Superseded entries stay behind: re-imported, a retired one would come back
@@ -1679,16 +1633,20 @@ async def export_memories(
     checks the reader may see every scope.
     """
     rows = (
-        await db.execute(
-            select(AgentMemoryEntry)
-            .where(
-                AgentMemoryEntry.agent_id == agent_id,
-                AgentMemoryEntry.superseded_at.is_(None),
-                AgentMemoryEntry.memory_type != TRADECRAFT_MEMORY_TYPE,
+        (
+            await db.execute(
+                select(AgentMemoryEntry)
+                .where(
+                    AgentMemoryEntry.agent_id == agent_id,
+                    AgentMemoryEntry.superseded_at.is_(None),
+                    AgentMemoryEntry.memory_type != TRADECRAFT_MEMORY_TYPE,
+                )
+                .order_by(AgentMemoryEntry.created_at, AgentMemoryEntry.id)
             )
-            .order_by(AgentMemoryEntry.created_at, AgentMemoryEntry.id)
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     return [
         {
             "content": row.content,
@@ -1730,10 +1688,7 @@ class MemoryCopyRefusedError(PermissionError):
     """The caller may not read the content of the source's memory."""
 
 
-MEMORY_COPY_REFUSED = (
-    "The memory of a company-managed agent is an administrator's: "
-    "it is not copied for anyone else."
-)
+MEMORY_COPY_REFUSED = "The memory of a company-managed agent is an administrator's: it is not copied for anyone else."
 
 
 async def copy_agent_memories(
@@ -1758,9 +1713,7 @@ async def copy_agent_memories(
     query = select(AgentMemoryEntry).where(AgentMemoryEntry.agent_id == source.id)
     if not memory_full_visibility(source, user):
         query = query.where(_readable_by(AgentMemoryEntry, user.id))
-    rows = (
-        await db.execute(query.order_by(AgentMemoryEntry.created_at, AgentMemoryEntry.id))
-    ).scalars().all()
+    rows = (await db.execute(query.order_by(AgentMemoryEntry.created_at, AgentMemoryEntry.id))).scalars().all()
     id_map = {row.id: uuid.uuid4() for row in rows}
     copies = [
         AgentMemoryEntry(
@@ -1786,7 +1739,9 @@ async def copy_agent_memories(
         await db.flush()
         logger.info(
             "Copied %d memory entries of agent %s into agent %s",
-            len(copies), source.id, target_agent_id,
+            len(copies),
+            source.id,
+            target_agent_id,
         )
     return len(copies)
 
@@ -1880,8 +1835,7 @@ async def extract_and_persist_facts(
 
     except ContextOverflowError as e:
         logger.warning(
-            "Skipping fact extraction for agent %s: conversation exceeds "
-            "context window (%s tokens vs %s limit)",
+            "Skipping fact extraction for agent %s: conversation exceeds context window (%s tokens vs %s limit)",
             agent_id,
             e.estimated_tokens,
             e.context_window,
@@ -1981,9 +1935,7 @@ async def _extract_candidate_facts(
         "disable_thinking": True,
     }
     try:
-        async with traced_generation(
-            name="memory_fact_extract", messages=extraction_messages
-        ) as _gen:
+        async with traced_generation(name="memory_fact_extract", messages=extraction_messages) as _gen:
             _gen.response = await llm.chat(**chat_kwargs)
     except Exception as exc:
         logger.warning("Fact extraction LLM call failed: %s", exc)
@@ -1993,22 +1945,16 @@ async def _extract_candidate_facts(
     if answer_was_cut(response):
         retry_budget = retry_output_budget(llm, model, _EXTRACT_MAX_TOKENS)
         logger.warning(
-            "Fact extraction answer hit max_tokens=%d - retrying once with "
-            "max_tokens=%d",
+            "Fact extraction answer hit max_tokens=%d - retrying once with max_tokens=%d",
             _EXTRACT_MAX_TOKENS,
             retry_budget,
         )
         try:
-            async with traced_generation(
-                name="memory_fact_extract_retry", messages=extraction_messages
-            ) as _gen:
-                _gen.response = await llm.chat(
-                    **{**chat_kwargs, "max_tokens": retry_budget}
-                )
+            async with traced_generation(name="memory_fact_extract_retry", messages=extraction_messages) as _gen:
+                _gen.response = await llm.chat(**{**chat_kwargs, "max_tokens": retry_budget})
         except Exception as exc:
             logger.warning(
-                "Fact extraction retry failed - keeping the complete lines of "
-                "the first answer: %s",
+                "Fact extraction retry failed - keeping the complete lines of the first answer: %s",
                 format_exception_message(exc),
             )
         else:
@@ -2088,17 +2034,12 @@ async def _find_related_facts(
         distance <= (1 - min_similarity),
     ]
     if user_id:
-        filters.append(
-            or_(AgentMemoryEntry.user_id.is_(None), AgentMemoryEntry.user_id == user_id)
-        )
+        filters.append(or_(AgentMemoryEntry.user_id.is_(None), AgentMemoryEntry.user_id == user_id))
     else:
         filters.append(AgentMemoryEntry.user_id.is_(None))
 
     result = await db.execute(
-        select(AgentMemoryEntry.id, AgentMemoryEntry.content, score)
-        .where(*filters)
-        .order_by(distance)
-        .limit(limit)
+        select(AgentMemoryEntry.id, AgentMemoryEntry.content, score).where(*filters).order_by(distance).limit(limit)
     )
     return [
         {
@@ -2117,14 +2058,14 @@ def _reconcile_decision_prompt() -> str:
         "facts should be reconciled against existing facts in an agent's "
         "durable memory.\n\n"
         "For each NEW fact, choose ONE action:\n"
-        "- \"ADD\" — the fact is new information; persist it.\n"
-        "- \"SKIP\" — the fact is already represented by an existing fact; "
+        '- "ADD" — the fact is new information; persist it.\n'
+        '- "SKIP" — the fact is already represented by an existing fact; '
         "do not persist a duplicate.\n"
-        "- \"SUPERSEDE\" — the fact CONTRADICTS or REPLACES one or more "
+        '- "SUPERSEDE" — the fact CONTRADICTS or REPLACES one or more '
         "existing facts (e.g. the user changed a preference, corrected a "
         "filter, swapped a data source). Delete the listed existing facts "
         "and persist the new one in their place.\n"
-        "- \"MERGE\" — the fact refines an existing one without contradicting "
+        '- "MERGE" — the fact refines an existing one without contradicting '
         "it; emit a merged statement and delete the listed existing facts.\n\n"
         "Rules:\n"
         "- Be conservative: when in doubt between ADD and SUPERSEDE, prefer "
@@ -2220,7 +2161,8 @@ def _parse_reconcile_response(raw: str) -> list[dict]:
     logs a WARNING so the ADD-all fallback stays observable in
     production, matching the log contract.
     """
-    from app.services.structured_output import extract_json_text, repair_json_text
+    from app.services.structured_output import (extract_json_text,
+                                                repair_json_text)
 
     text_val = (raw or "").strip()
     if not text_val:
@@ -2241,16 +2183,13 @@ def _parse_reconcile_response(raw: str) -> list[dict]:
         try:
             obj = json.loads(repair_json_text(candidate))
         except Exception:
-            logger.warning(
-                "Reconciliation returned non-JSON output; defaulting to ADD-all"
-            )
+            logger.warning("Reconciliation returned non-JSON output; defaulting to ADD-all")
             return []
 
     decisions = obj.get("decisions") if isinstance(obj, dict) else obj
     if not isinstance(decisions, list):
         logger.warning(
-            "Reconciliation returned JSON with an unexpected shape (%s); "
-            "defaulting to ADD-all",
+            "Reconciliation returned JSON with an unexpected shape (%s); defaulting to ADD-all",
             type(obj).__name__,
         )
         return []
@@ -2346,8 +2285,7 @@ async def reconcile_and_persist_facts(
         _pm = await get_embedding_provider(db)
     except Exception as exc:
         logger.debug(
-            "Embedding provider lookup failed in reconcile_and_persist_facts "
-            "(falling back to default resolution): %s",
+            "Embedding provider lookup failed in reconcile_and_persist_facts (falling back to default resolution): %s",
             exc,
             exc_info=True,
         )
@@ -2378,9 +2316,7 @@ async def reconcile_and_persist_facts(
     import asyncio as _aio
 
     if _pm is not None:
-        embeddings = await _aio.gather(
-            *[embed_text(db, fact, _provider_model=_pm) for fact in facts]
-        )
+        embeddings = await _aio.gather(*[embed_text(db, fact, _provider_model=_pm) for fact in facts])
     else:
         embeddings = []
         for fact in facts:
@@ -2414,9 +2350,7 @@ async def reconcile_and_persist_facts(
     # increases the risk of the LLM hallucinating cross-references.  The
     # "related-free" candidates go straight to ``persist_memory`` (plain
     # ADD path) below.
-    curator_candidate_idxs = [
-        i for i, rel in enumerate(related_by_fact) if rel
-    ]
+    curator_candidate_idxs = [i for i, rel in enumerate(related_by_fact) if rel]
     decisions: list[dict] = []
     if curator_candidate_idxs:
         from app.llm.base import ChatMessage
@@ -2426,26 +2360,22 @@ async def reconcile_and_persist_facts(
             fact = facts[i]
             related = related_by_fact[i]
             related_blocks.append(
-                "Candidate: " + fact + "\nRelated existing facts:\n"
+                "Candidate: "
+                + fact
+                + "\nRelated existing facts:\n"
                 + "\n".join(
-                    f"  - id={r['id']} score={r['score']}: {strip_leading_reasoning(r['content'])}"
-                    for r in related
+                    f"  - id={r['id']} score={r['score']}: {strip_leading_reasoning(r['content'])}" for r in related
                 )
             )
 
-        user_content = (
-            "Reconcile the following candidate facts:\n\n"
-            + "\n\n".join(related_blocks)
-        )
+        user_content = "Reconcile the following candidate facts:\n\n" + "\n\n".join(related_blocks)
         # An attempt only counts as successful when at least one decision
         # references a real candidate: ``_parse_reconcile_response`` validates
         # JSON shape only, so a degenerate-but-parseable response (e.g.
         # ``{"decisions": [{}]}`` or hallucinated ``new_fact`` texts) would
         # otherwise stop the retry while every candidate silently falls
         # through to plain ADD with ``curator_degraded=False``.
-        candidate_texts = {
-            facts[i].strip().lower() for i in curator_candidate_idxs
-        }
+        candidate_texts = {facts[i].strip().lower() for i in curator_candidate_idxs}
         # First attempt uses the full curator prompt; the retry uses a terser,
         # stricter JSON-only reprompt (models that drifted into prose on the
         # first call usually comply when re-asked with a minimal contract).
@@ -2457,7 +2387,8 @@ async def reconcile_and_persist_facts(
         # output when the provider/model supports it (falls back to prompt-only
         # + the tolerant parser otherwise). Built once and reused across both
         # attempts.
-        from app.services.structured_output import build_native_structured_output
+        from app.services.structured_output import \
+            build_native_structured_output
 
         structured_cfg = build_native_structured_output(llm, _RECONCILE_SCHEMA)
         max_tokens = _RECONCILE_MAX_TOKENS
@@ -2467,9 +2398,7 @@ async def reconcile_and_persist_facts(
                 ChatMessage(role="user", content=user_content),
             ]
             try:
-                async with traced_generation(
-                    name=trace_name, messages=reconcile_messages
-                ) as _gen:
+                async with traced_generation(name=trace_name, messages=reconcile_messages) as _gen:
                     _chat_kw: dict = {
                         "messages": reconcile_messages,
                         "model": model,
@@ -2505,8 +2434,7 @@ async def reconcile_and_persist_facts(
                     # ``merged_content`` would delete the superseded facts
                     # for the bare candidate.
                     logger.warning(
-                        "Reconciliation LLM call (%s) for agent %s was cut at "
-                        "max_tokens=%d - ignoring its decisions",
+                        "Reconciliation LLM call (%s) for agent %s was cut at max_tokens=%d - ignoring its decisions",
                         trace_name,
                         agent_id,
                         max_tokens,
@@ -2527,11 +2455,7 @@ async def reconcile_and_persist_facts(
                     exc_info=True,
                 )
                 parsed = []
-            decisions = [
-                d
-                for d in parsed
-                if (d.get("new_fact") or "").strip().lower() in candidate_texts
-            ]
+            decisions = [d for d in parsed if (d.get("new_fact") or "").strip().lower() in candidate_texts]
             if parsed and not decisions:
                 logger.warning(
                     "Reconciliation LLM call (%s) for agent %s returned %d "
@@ -2576,9 +2500,7 @@ async def reconcile_and_persist_facts(
             if (d.get("action") or "").strip().upper() == "MERGE":
                 m_text = strip_leading_reasoning(d.get("merged_content") or "").strip()
                 if m_text and m_text not in merged_embeddings:
-                    merged_embeddings[m_text] = await embed_text(
-                        db, m_text, _provider_model=_pm
-                    )
+                    merged_embeddings[m_text] = await embed_text(db, m_text, _provider_model=_pm)
 
     # Track existing-fact ids already deleted by an earlier candidate.
     # Without this, the LLM occasionally maps the *same* existing id to
@@ -2608,8 +2530,7 @@ async def reconcile_and_persist_facts(
                 continue
             if sid in consumed_superseded_ids:
                 logger.debug(
-                    "Reconcile %s for agent %s: ignoring superseded_id %s "
-                    "(already consumed by an earlier candidate)",
+                    "Reconcile %s for agent %s: ignoring superseded_id %s (already consumed by an earlier candidate)",
                     action,
                     agent_id,
                     sid,
@@ -2646,11 +2567,7 @@ async def reconcile_and_persist_facts(
 
         deleted_now = 0
         if action in ("SUPERSEDE", "MERGE") and superseded_uuids:
-            result = await db.execute(
-                delete(AgentMemoryEntry).where(
-                    AgentMemoryEntry.id.in_(superseded_uuids)
-                )
-            )
+            result = await db.execute(delete(AgentMemoryEntry).where(AgentMemoryEntry.id.in_(superseded_uuids)))
             await db.flush()
             # Trust the DELETE's ACTUAL affected-row count, not the number of
             # validated ids: a concurrent prune / cap eviction can remove some
@@ -2663,11 +2580,7 @@ async def reconcile_and_persist_facts(
             # unavailable) only when the driver cannot report it (asyncpg
             # always can) - fall back to the validated-id count in that case.
             rowcount = getattr(result, "rowcount", None)
-            deleted_now = (
-                rowcount
-                if isinstance(rowcount, int) and rowcount >= 0
-                else len(superseded_uuids)
-            )
+            deleted_now = rowcount if isinstance(rowcount, int) and rowcount >= 0 else len(superseded_uuids)
             if deleted_now:
                 logger.info(
                     "Reconcile %s for agent %s: deleted %d old fact(s) — '%s'",
@@ -2677,9 +2590,7 @@ async def reconcile_and_persist_facts(
                     fact[:120],
                 )
 
-        content_to_persist = (
-            merged_content.strip() if action == "MERGE" and merged_content.strip() else fact
-        )
+        content_to_persist = merged_content.strip() if action == "MERGE" and merged_content.strip() else fact
 
         # Reuse the embeddings computed before the apply phase so
         # ``persist_memory`` performs no embedding HTTP call while this
@@ -2861,8 +2772,7 @@ async def load_persistent_entries(
         scope_conditions = (
             AgentMemoryEntry.agent_id == uuid.UUID(agent_id),
             AgentMemoryEntry.memory_type != "consolidated",
-            (AgentMemoryEntry.user_id == parsed_uid)
-            | (AgentMemoryEntry.user_id.is_(None)),
+            (AgentMemoryEntry.user_id == parsed_uid) | (AgentMemoryEntry.user_id.is_(None)),
             _active_for_reader(parsed_uid),
         )
     else:
@@ -2888,9 +2798,7 @@ async def load_persistent_entries(
     held = 0
     if query and query.strip():
         started = time.monotonic()
-        probe = await db.execute(
-            select(AgentMemoryEntry.id).where(*scope_conditions).limit(limit + 1)
-        )
+        probe = await db.execute(select(AgentMemoryEntry.id).where(*scope_conditions).limit(limit + 1))
         held = len(probe.scalars().all())
         _record("probe_ms", started)
         if not held:
@@ -2907,10 +2815,7 @@ async def load_persistent_entries(
     async def _load_recent() -> list[AgentMemoryEntry]:
         started = time.monotonic()
         result = await db.execute(
-            select(AgentMemoryEntry)
-            .where(*scope_conditions)
-            .order_by(AgentMemoryEntry.created_at.desc())
-            .limit(limit)
+            select(AgentMemoryEntry).where(*scope_conditions).order_by(AgentMemoryEntry.created_at.desc()).limit(limit)
         )
         rows = list(result.scalars().all())
         _record("recency_ms", started)
@@ -2937,9 +2842,7 @@ async def load_persistent_entries(
             # turn and previously rode the provider's SDK read timeout (up to
             # 600 s).  A slow/hung embedding endpoint must degrade to the
             # recency-based memory load below, not stall the whole turn.
-            embed_budget = (
-                _SETUP_EMBED_TIMEOUT_SECS if embed_timeout_secs is None else embed_timeout_secs
-            )
+            embed_budget = _SETUP_EMBED_TIMEOUT_SECS if embed_timeout_secs is None else embed_timeout_secs
 
             def _window() -> float:
                 if embed_deadline is None:
@@ -3076,9 +2979,7 @@ def _omitted_entries_notice(count: int) -> str:
     return f"[...{count} more persistent memory {noun} left out to fit the prompt budget...]"
 
 
-def format_persistent_context(
-    entries: list[AgentMemoryEntry], *, max_chars: int | None = None
-) -> str:
+def format_persistent_context(entries: list[AgentMemoryEntry], *, max_chars: int | None = None) -> str:
     """Render *entries* as the persistent knowledge block, oldest first.
 
     With *max_chars* the block, notice included, never exceeds it: it holds
@@ -3165,12 +3066,7 @@ def _fit_entry_lines(
     if len(_PERSISTENT_CONTEXT_HEADER) + sum(1 + len(line) for _, line in lines) <= max_chars:
         return lines, 0
     # The notice is reserved at its widest, every entry left out.
-    room = (
-        max_chars
-        - len(_PERSISTENT_CONTEXT_HEADER)
-        - 1
-        - len(_omitted_entries_notice(len(lines)))
-    )
+    room = max_chars - len(_PERSISTENT_CONTEXT_HEADER) - 1 - len(_omitted_entries_notice(len(lines)))
     kept: list[tuple[AgentMemoryEntry, str]] = []
     for entry, line in lines:
         if 1 + len(line) <= room:
@@ -3208,18 +3104,14 @@ async def clear_agent_memories(
     """
     conditions = [AgentMemoryEntry.agent_id == uuid.UUID(agent_id)]
     if preserve_memory_types:
-        conditions.append(
-            AgentMemoryEntry.memory_type.notin_(list(preserve_memory_types))
-        )
+        conditions.append(AgentMemoryEntry.memory_type.notin_(list(preserve_memory_types)))
     result = await db.execute(delete(AgentMemoryEntry).where(*conditions))
     count = int(getattr(result, "rowcount", 0) or 0)
     # The Memory Steward history of the agent's lanes names entries that are
     # gone (a preserved class is never consolidated): it goes with them.
-    from app.models.memory_consolidation import (
-        MemoryConsolidation,
-        MemoryConsolidationTombstone,
-        MemoryLaneCheckpoint,
-    )
+    from app.models.memory_consolidation import (MemoryConsolidation,
+                                                 MemoryConsolidationTombstone,
+                                                 MemoryLaneCheckpoint)
 
     for model in (MemoryConsolidation, MemoryLaneCheckpoint, MemoryConsolidationTombstone):
         await db.execute(delete(model).where(model.agent_id == uuid.UUID(agent_id)))
@@ -3369,8 +3261,7 @@ async def _resolve_embedding_target(
         provider, model, _provider_id = await get_embedding_provider(db)
     except Exception as exc:
         logger.debug(
-            "Embedding provider lookup failed while resolving embedding "
-            "target: %s",
+            "Embedding provider lookup failed while resolving embedding target: %s",
             exc,
             exc_info=True,
         )
@@ -3501,12 +3392,8 @@ async def reembed_stale_memories(
     while True:
         page_q = select(AgentMemoryEntry).where(*conditions)
         if last_key is not None:
-            page_q = page_q.where(
-                tuple_(AgentMemoryEntry.created_at, AgentMemoryEntry.id) > last_key
-            )
-        page_q = page_q.order_by(
-            AgentMemoryEntry.created_at.asc(), AgentMemoryEntry.id.asc()
-        ).limit(batch_size)
+            page_q = page_q.where(tuple_(AgentMemoryEntry.created_at, AgentMemoryEntry.id) > last_key)
+        page_q = page_q.order_by(AgentMemoryEntry.created_at.asc(), AgentMemoryEntry.id.asc()).limit(batch_size)
         rows = (await db.execute(page_q)).scalars().all()
         if not rows:
             break
@@ -3527,9 +3414,7 @@ async def reembed_stale_memories(
                 vec = await provider.embed(entry.content[:8000], model=model)
             except Exception as exc:
                 failed += 1
-                logger.warning(
-                    "Failed to re-embed memory entry %s: %s", entry.id, exc
-                )
+                logger.warning("Failed to re-embed memory entry %s: %s", entry.id, exc)
                 continue
             if not vec:
                 # Some providers return ``[]`` instead of raising on failure
@@ -3684,9 +3569,7 @@ async def get_memory_health(
         .group_by(AgentMemoryEntry.user_id)
         .having(func.count() > _MAX_FACTS_PER_AGENT)
     )
-    over_cap = sum(
-        max(0, row[1] - _MAX_FACTS_PER_AGENT) for row in scope_counts_q.all()
-    )
+    over_cap = sum(max(0, row[1] - _MAX_FACTS_PER_AGENT) for row in scope_counts_q.all())
 
     return {
         "total_entries": total,
@@ -3785,9 +3668,7 @@ async def enforce_memory_cap(
         .group_by(AgentMemoryEntry.user_id)
         .having(func.count() > max_facts)
     )
-    scope_counts: list[tuple[uuid.UUID | None, int]] = [
-        (row[0], row[1]) for row in counts_q.all()
-    ]
+    scope_counts: list[tuple[uuid.UUID | None, int]] = [(row[0], row[1]) for row in counts_q.all()]
 
     total_evicted = 0
     for scope_uid, current in scope_counts:
@@ -3796,9 +3677,7 @@ async def enforce_memory_cap(
             continue
 
         scope_filter = (
-            AgentMemoryEntry.user_id.is_(None)
-            if scope_uid is None
-            else AgentMemoryEntry.user_id == scope_uid
+            AgentMemoryEntry.user_id.is_(None) if scope_uid is None else AgentMemoryEntry.user_id == scope_uid
         )
 
         # Find the N entries to evict within this scope: the superseded ones
@@ -3821,9 +3700,7 @@ async def enforce_memory_cap(
         if not ids_to_delete:
             continue
 
-        await db.execute(
-            delete(AgentMemoryEntry).where(AgentMemoryEntry.id.in_(ids_to_delete))
-        )
+        await db.execute(delete(AgentMemoryEntry).where(AgentMemoryEntry.id.in_(ids_to_delete)))
         total_evicted += len(ids_to_delete)
         logger.info(
             "Evicted %d oldest fact entries for agent %s scope %s (cap=%d, was=%d)",
@@ -3895,9 +3772,7 @@ async def consolidate_agent_facts(
     )
 
     # Check if consolidation is warranted (total count across scopes)
-    count_q = await db.execute(
-        select(func.count()).select_from(AgentMemoryEntry).where(*mergeable)
-    )
+    count_q = await db.execute(select(func.count()).select_from(AgentMemoryEntry).where(*mergeable))
     fact_count = count_q.scalar() or 0
     if fact_count < min_facts:
         return 0
@@ -3950,9 +3825,7 @@ async def consolidate_agent_facts(
                 )
                 continue
         scope_filter = (
-            AgentMemoryEntry.user_id.is_(None)
-            if scope_uid is None
-            else AgentMemoryEntry.user_id == scope_uid
+            AgentMemoryEntry.user_id.is_(None) if scope_uid is None else AgentMemoryEntry.user_id == scope_uid
         )
 
         # Load the oldest batch of facts within this scope only
@@ -4008,12 +3881,9 @@ async def consolidate_agent_facts(
             }
             response = await llm.chat(**merge_kwargs)
             if answer_was_cut(response):
-                retry_budget = retry_output_budget(
-                    llm, consolidation_model, _CONSOLIDATION_MAX_TOKENS
-                )
+                retry_budget = retry_output_budget(llm, consolidation_model, _CONSOLIDATION_MAX_TOKENS)
                 logger.warning(
-                    "Fact consolidation for agent %s scope %s hit max_tokens=%d - "
-                    "retrying once with max_tokens=%d",
+                    "Fact consolidation for agent %s scope %s hit max_tokens=%d - retrying once with max_tokens=%d",
                     agent_id,
                     scope_uid or "agent-level",
                     _CONSOLIDATION_MAX_TOKENS,
@@ -4050,9 +3920,7 @@ async def consolidate_agent_facts(
             # about-to-be-deleted source facts.
             fact_ids = [f.id for f in facts]
             async with db.begin_nested():
-                await db.execute(
-                    delete(AgentMemoryEntry).where(AgentMemoryEntry.id.in_(fact_ids))
-                )
+                await db.execute(delete(AgentMemoryEntry).where(AgentMemoryEntry.id.in_(fact_ids)))
 
                 # Persist the merged result with the SAME scope as its batch.
                 # ``skip_dedup=True`` guarantees the curated merge lands even
@@ -4074,10 +3942,7 @@ async def consolidate_agent_facts(
                     # persistence failure.  Raising inside ``begin_nested``
                     # rolls the savepoint back (delete undone); the outer
                     # handler logs and moves on to the next scope.
-                    raise RuntimeError(
-                        "merged entry was not persisted (persistence "
-                        "failure) — originals retained"
-                    )
+                    raise RuntimeError("merged entry was not persisted (persistence failure) — originals retained")
 
             await db.flush()
             total_merged += len(facts)
@@ -4188,7 +4053,8 @@ async def auto_heal_agent_memory(agent_id: str, *, scope_id: str | None = None) 
             if compress:
                 try:
                     from app.llm.router import get_llm_for_user
-                    from app.services.agent_memory import compress_medium_term_memory
+                    from app.services.agent_memory import \
+                        compress_medium_term_memory
 
                     # For the scope's own person - no one for the agent-level
                     # scope - never for whichever run triggered the self-heal
@@ -4198,13 +4064,10 @@ async def auto_heal_agent_memory(agent_id: str, *, scope_id: str | None = None) 
                     # themselves the same way.
                     with acting_for(scope_id):
                         llm, model = await get_llm_for_user(db, None)
-                        compressed = await compress_medium_term_memory(
-                            agent_id, llm, scope_id=scope_id, model=model
-                        )
+                        compressed = await compress_medium_term_memory(agent_id, llm, scope_id=scope_id, model=model)
                 except Exception as e:
                     logger.warning(
-                        "Medium-term compression skipped during self-heal for "
-                        "agent %s: %s",
+                        "Medium-term compression skipped during self-heal for agent %s: %s",
                         agent_id,
                         format_exception_message(e),
                     )
@@ -4262,9 +4125,7 @@ async def run_memory_maintenance(db: AsyncSession) -> dict:
     }
 
     agent_ids_q = await db.execute(
-        select(AgentMemoryEntry.agent_id)
-        .where(AgentMemoryEntry.agent_id.isnot(None))
-        .distinct()
+        select(AgentMemoryEntry.agent_id).where(AgentMemoryEntry.agent_id.isnot(None)).distinct()
     )
     agent_ids = [str(row[0]) for row in agent_ids_q.all()]
 
@@ -4299,16 +4160,10 @@ async def run_memory_maintenance(db: AsyncSession) -> dict:
         summary["reembedded"] += reembedded
         summary["agents_processed"] += 1
 
-    total_actions = (
-        summary["pruned"]
-        + summary["evicted"]
-        + summary["consolidated"]
-        + summary["reembedded"]
-    )
+    total_actions = summary["pruned"] + summary["evicted"] + summary["consolidated"] + summary["reembedded"]
     if total_actions:
         logger.info(
-            "Memory maintenance complete: %d pruned, %d evicted, %d consolidated, "
-            "%d re-embedded across %d agents",
+            "Memory maintenance complete: %d pruned, %d evicted, %d consolidated, %d re-embedded across %d agents",
             summary["pruned"],
             summary["evicted"],
             summary["consolidated"],

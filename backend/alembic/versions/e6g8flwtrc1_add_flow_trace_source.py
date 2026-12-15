@@ -14,7 +14,6 @@ Create Date: 2026-08-14 12:00:00.000000
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-
 from alembic import op
 from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
 
@@ -27,22 +26,15 @@ depends_on: str | Sequence[str] | None = None
 _TABLE = "llm_traces"
 _CONSTRAINT = "ck_llm_traces_source_valid"
 
-_NEW_CHECK = (
-    "source IN ('agent-chat', 'general-chat', 'assignment', 'flow', "
-    "'memory', 'evaluation', 'proxy')"
-)
-_OLD_CHECK = (
-    "source IN ('agent-chat', 'general-chat', 'assignment', "
-    "'memory', 'evaluation', 'proxy')"
-)
+_NEW_CHECK = "source IN ('agent-chat', 'general-chat', 'assignment', 'flow', 'memory', 'evaluation', 'proxy')"
+_OLD_CHECK = "source IN ('agent-chat', 'general-chat', 'assignment', 'memory', 'evaluation', 'proxy')"
 
 
 def _table_exists(conn, table: str) -> bool:
     return bool(
         conn.execute(
             sa.text(
-                "SELECT 1 FROM information_schema.tables "
-                "WHERE table_schema = current_schema() AND table_name = :table"
+                "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = :table"
             ),
             {"table": table},
         ).scalar()
@@ -54,10 +46,7 @@ def _swap_check(conn, check_sql: str) -> None:
     set_lock_timeout(conn)
     # Literal DDL from module constants — never user input (ruff S608).
     op.execute(f"ALTER TABLE {_TABLE} DROP CONSTRAINT IF EXISTS {_CONSTRAINT}")
-    op.execute(
-        f"ALTER TABLE {_TABLE} ADD CONSTRAINT {_CONSTRAINT} "
-        f"CHECK ({check_sql}) NOT VALID"
-    )
+    op.execute(f"ALTER TABLE {_TABLE} ADD CONSTRAINT {_CONSTRAINT} CHECK ({check_sql}) NOT VALID")
 
 
 def upgrade() -> None:

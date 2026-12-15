@@ -11,10 +11,9 @@ new one is a decision, not an accident.
 
 from __future__ import annotations
 
-from fastapi.routing import APIRoute
-
 from app.api import deps
 from app.main import application as app
+from fastapi.routing import APIRoute
 
 GATES = {deps.require_ai_enabled, deps.require_agentic_ai, deps.require_chat_enabled}
 AUTHENTICATORS = {deps.get_current_user_ungated}

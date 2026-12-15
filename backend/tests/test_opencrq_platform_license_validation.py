@@ -14,22 +14,16 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
+from app.enterprise import platform_license_validator as plv
+from app.enterprise.licensing import (LICENSE_OID_PRODUCT, LICENSE_OID_TYPE,
+                                      decode_license_pem)
+from app.enterprise.platform_license_validator import (
+    PRODUCT_CA_CERTS, validate_platform_license)
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.serialization import Encoding
 from cryptography.x509.oid import NameOID
-
-from app.enterprise import platform_license_validator as plv
-from app.enterprise.licensing import (
-    LICENSE_OID_PRODUCT,
-    LICENSE_OID_TYPE,
-    decode_license_pem,
-)
-from app.enterprise.platform_license_validator import (
-    PRODUCT_CA_CERTS,
-    validate_platform_license,
-)
 
 _KEY_SIZE = 2048
 

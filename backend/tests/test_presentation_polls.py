@@ -7,27 +7,18 @@ in ``test_presentation_polls_integration.py`` against a real PostgreSQL.
 from __future__ import annotations
 
 import pytest
+from app.services.presentation_polls import (BLOCKED_WORDS, CODE_ALPHABET,
+                                             CODE_LENGTH, CODE_RE, PollError,
+                                             PollNoopError, _new_code,
+                                             _question_results, _vote_values,
+                                             cast_vote, clean_words,
+                                             control_poll,
+                                             opens_every_question, poll_qr_svg,
+                                             question_is_open,
+                                             spec_with_poll_mode)
+from app.services.presentation_spec import (BLOCK_TYPES, AtomicBlock,
+                                            PollBlock, poll_blocks)
 from pydantic import TypeAdapter, ValidationError
-
-from app.services.presentation_polls import (
-    BLOCKED_WORDS,
-    CODE_ALPHABET,
-    CODE_LENGTH,
-    CODE_RE,
-    PollError,
-    PollNoopError,
-    _new_code,
-    _question_results,
-    _vote_values,
-    cast_vote,
-    clean_words,
-    control_poll,
-    opens_every_question,
-    poll_qr_svg,
-    question_is_open,
-    spec_with_poll_mode,
-)
-from app.services.presentation_spec import BLOCK_TYPES, AtomicBlock, PollBlock, poll_blocks
 
 ATOMIC = TypeAdapter(AtomicBlock)
 
@@ -275,14 +266,19 @@ async def test_reveal_live_marks_the_quiz_answer_from_the_start(monkeypatch, rev
 
 
 def test_the_reveal_conditions_validate_against_their_mode():
-    block = ATOMIC.validate_python({**_poll(QUIZ), "controls": "none", "reveal": "after_votes", "reveal_after_votes": 3})
+    block = ATOMIC.validate_python(
+        {**_poll(QUIZ), "controls": "none", "reveal": "after_votes", "reveal_after_votes": 3}
+    )
     assert (block.reveal, block.reveal_after_votes) == ("after_votes", 3)
     timed = ATOMIC.validate_python({**_poll(QUIZ), "reveal": "after_seconds"})
     assert timed.reveal_after_seconds is None
     assert ATOMIC.validate_python({**_poll(QUIZ), "reveal": "never"}).reveal == "never"
     # after_votes without a count reads the default (UX round 1 B2: picking the mode saves).
     assert ATOMIC.validate_python({**_poll(QUIZ), "reveal": "after_votes"}).reveal_after_votes is None
-    for wrong in ({"reveal": "after_votes", "reveal_after_votes": 0}, {"reveal": "after_seconds", "reveal_after_seconds": 0}):
+    for wrong in (
+        {"reveal": "after_votes", "reveal_after_votes": 0},
+        {"reveal": "after_seconds", "reveal_after_seconds": 0},
+    ):
         with pytest.raises(ValidationError):
             ATOMIC.validate_python({**_poll(QUIZ), **wrong})
 
@@ -290,9 +286,18 @@ def test_the_reveal_conditions_validate_against_their_mode():
 @pytest.mark.parametrize(
     ("change", "kept"),
     [
-        ({"reveal": "after_seconds", "reveal_after_votes": 3}, {"reveal_after_votes": None, "reveal_after_seconds": None}),
-        ({"reveal": "after_votes", "reveal_after_votes": 3, "reveal_after_seconds": 10}, {"reveal_after_votes": 3, "reveal_after_seconds": None}),
-        ({"reveal": "live", "reveal_after_votes": 3, "reveal_after_seconds": 10}, {"reveal_after_votes": None, "reveal_after_seconds": None}),
+        (
+            {"reveal": "after_seconds", "reveal_after_votes": 3},
+            {"reveal_after_votes": None, "reveal_after_seconds": None},
+        ),
+        (
+            {"reveal": "after_votes", "reveal_after_votes": 3, "reveal_after_seconds": 10},
+            {"reveal_after_votes": 3, "reveal_after_seconds": None},
+        ),
+        (
+            {"reveal": "live", "reveal_after_votes": 3, "reveal_after_seconds": 10},
+            {"reveal_after_votes": None, "reveal_after_seconds": None},
+        ),
         ({"reveal_after_seconds": 20}, {"reveal_after_votes": None, "reveal_after_seconds": None}),
     ],
 )
@@ -345,7 +350,13 @@ async def test_after_votes_hides_the_answer_from_the_audience_until_the_threshol
             return SimpleNamespace(scalars=lambda: [f"v{i}" for i in range(votes)])
 
     monkeypatch.setattr(polls, "_counts", _counts)
-    block = {**_poll(QUIZ, CHOICE), "layout": "all", "controls": "none", "reveal": "after_votes", "reveal_after_votes": 3}
+    block = {
+        **_poll(QUIZ, CHOICE),
+        "layout": "all",
+        "controls": "none",
+        "reveal": "after_votes",
+        "reveal_after_votes": 3,
+    }
     row = SimpleNamespace(id="p", code="ABCDE", locked=False, revealed=False, active_question=None)
     audience = await polls.poll_state(_Voters(), row, block, audience=True)
     quiz = next(q for q in audience["questions"] if q["id"] == "q1")
@@ -358,7 +369,9 @@ async def test_after_votes_hides_the_answer_from_the_audience_until_the_threshol
     assert on_slide["revealed"] is shown and on_slide["correct"] == 1
     # The condition alone, so the controls drop Reveal / Hide once it holds (UX round 1 B1 of #10417).
     assert on_slide["condition_met"] is shown
-    flagged = await polls.poll_state(_Voters(), SimpleNamespace(**{**vars(row), "revealed": True}), block, audience=False)
+    flagged = await polls.poll_state(
+        _Voters(), SimpleNamespace(**{**vars(row), "revealed": True}), block, audience=False
+    )
     assert next(q for q in flagged["questions"] if q["id"] == "q1")["condition_met"] is shown
     assert "revealed" not in next(q for q in slide["questions"] if q["id"] == "q2")
 

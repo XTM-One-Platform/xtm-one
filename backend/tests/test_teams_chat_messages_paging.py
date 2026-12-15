@@ -12,10 +12,10 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-
 from app.integrations.providers import microsoft as ms
 from app.integrations.providers.microsoft import build_tools
-from app.integrations.providers.microsoft.teams_chats import _CHAT_MESSAGES_MAX, _CHAT_MESSAGES_PAGE
+from app.integrations.providers.microsoft.teams_chats import (
+    _CHAT_MESSAGES_MAX, _CHAT_MESSAGES_PAGE)
 from app.tools.base import CallableToolExecutor, ToolCall
 
 GRAPH = "https://graph.microsoft.com/v1.0"

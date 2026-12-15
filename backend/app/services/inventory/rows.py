@@ -36,16 +36,11 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.services.organization.profile import (HAND_SOURCES, AssetEntry,
+                                               AssetGroupEntry,
+                                               OrganizationProfile,
+                                               ShippedProduct, SoftwareEntry)
 from pydantic import BaseModel, ValidationError
-
-from app.services.organization.profile import (
-    HAND_SOURCES,
-    AssetEntry,
-    AssetGroupEntry,
-    OrganizationProfile,
-    ShippedProduct,
-    SoftwareEntry,
-)
 
 #: section -> (profile field, row model, most rows the field holds).
 ROW_SECTIONS: dict[str, tuple[str, type[BaseModel], int]] = {

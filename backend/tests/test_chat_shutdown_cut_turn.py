@@ -16,25 +16,19 @@ import asyncio
 import json
 from types import SimpleNamespace
 
-import pytest
-
 import app.services.agent_chat as agent_chat_module
+import pytest
 from app.api.v1 import chat as chat_module
 from app.core import worker_shutdown
 from app.core.shutdown_finalizers import drain_shutdown_finalizers
 from app.services import chat_turn_guard, cut_turn_resume, turn_checkpoint
-from app.services.interrupted_turn import (
-    INTERRUPTED_CAUSE_META_KEY,
-    INTERRUPTED_META_KEY,
-    cut_cause_text,
-)
-from tests.test_chat_turn_fanout import (  # noqa: F401
-    _patch_general_chat,
-    fake_rl,
-    fanout_redis,
-    ws_env,
-)
-from tests.test_chat_web_steering import _FakeConnection, _FakeSession, _run_connection
+from app.services.interrupted_turn import (INTERRUPTED_CAUSE_META_KEY,
+                                           INTERRUPTED_META_KEY,
+                                           cut_cause_text)
+from tests.test_chat_turn_fanout import (_patch_general_chat,  # noqa: F401
+                                         fake_rl, fanout_redis, ws_env)
+from tests.test_chat_web_steering import (_FakeConnection, _FakeSession,
+                                          _run_connection)
 from tests.test_mention_turn import B, mention_env  # noqa: F401
 
 UVICORN_DRAIN_CANCEL_MSG = "Task cancelled, timeout graceful shutdown exceeded"
@@ -156,7 +150,8 @@ def _rest_send(env, content: str, **fields):
 
 def _sse_turn(env, monkeypatch) -> asyncio.Task:
     """The web chat's SSE send of the same message, in its request task."""
-    from app.services.chat_web_transport import DetachedTurnStreamResponse, HeadlessTurnConnection
+    from app.services.chat_web_transport import (DetachedTurnStreamResponse,
+                                                 HeadlessTurnConnection)
 
     async def _session_holds(session):
         return session
@@ -198,9 +193,7 @@ async def test_an_sse_turn_cut_by_the_drain_stores_what_it_did(monkeypatch, ws_e
     assert await chat_turn_guard.interrupted_turn(conv_id) is not None
 
 
-@pytest.mark.parametrize(
-    "reason", [worker_shutdown.STOP, worker_shutdown.RECYCLE], ids=["stop", "recycle"]
-)
+@pytest.mark.parametrize("reason", [worker_shutdown.STOP, worker_shutdown.RECYCLE], ids=["stop", "recycle"])
 async def test_an_sse_turn_cut_says_what_stopped_its_worker(monkeypatch, ws_env, replies, reason):  # noqa: F811
     """A deploy and a recycle are told apart, never "a server restart"."""
     started = asyncio.Event()
@@ -228,10 +221,10 @@ def queued(monkeypatch) -> list[dict]:
     return calls
 
 
-@pytest.mark.parametrize(
-    "reason", [worker_shutdown.STOP, worker_shutdown.RECYCLE], ids=["stop", "recycle"]
-)
-async def test_an_sse_turn_cut_by_a_platform_stop_is_queued_for_its_resume(monkeypatch, ws_env, replies, queued, reason):  # noqa: F811
+@pytest.mark.parametrize("reason", [worker_shutdown.STOP, worker_shutdown.RECYCLE], ids=["stop", "recycle"])
+async def test_an_sse_turn_cut_by_a_platform_stop_is_queued_for_its_resume(
+    monkeypatch, ws_env, replies, queued, reason
+):  # noqa: F811
     """No click: the next process resumes the same user message."""
     started = asyncio.Event()
     _patch_general_chat(monkeypatch, _working_general_chat(started))

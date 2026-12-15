@@ -16,12 +16,12 @@ from datetime import timedelta
 from typing import Any, cast
 
 import pytest
-
 from app.models.ctem_case import CtemCaseEvent
 from app.services import ctem_ticketing as tk
 from app.services.organization.profile import TicketingSync
-from tests.test_ctem_ticketing import NOW, SYNC, FakeAdapter, _case
+from tests.test_ctem_ticketing import NOW, SYNC, FakeAdapter
 from tests.test_ctem_ticketing import FakeSession as _FakeSession
+from tests.test_ctem_ticketing import _case
 
 
 def FakeSession() -> Any:  # noqa: N802 - the shared fake, typed as the session the code takes

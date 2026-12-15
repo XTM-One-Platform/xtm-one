@@ -15,7 +15,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-
 from app.agents import opencrq_risk_budget_desk as crq
 from app.agents.builtin_agents import BUILTIN_ASSIGNMENTS
 from app.agents.gate_answered import GATE_ANSWERED

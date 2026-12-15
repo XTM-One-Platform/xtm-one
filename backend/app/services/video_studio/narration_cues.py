@@ -271,7 +271,6 @@ def retime(take_path: str, texts: Sequence[str], starts: Sequence[float], out_pa
     import shutil
 
     import numpy as np
-
     from app.services.video_studio import speech_timing
     from app.services.video_studio.stitch import _FloatWav
 
@@ -364,7 +363,8 @@ class CuePacer:
     """
 
     def __init__(self, cues: Sequence[Any], speed: float | None) -> None:
-        from app.services.video_studio.timeline import estimate_narration_seconds
+        from app.services.video_studio.timeline import \
+            estimate_narration_seconds
 
         rate = float(speed or 1.0)
         #: ``step -> seconds`` its cue is said for.

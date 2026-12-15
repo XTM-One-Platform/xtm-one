@@ -57,11 +57,8 @@ from typing import Any
 from urllib.parse import quote, urlencode, urlparse
 
 from app.core.egress import egress_client
-from app.integrations.http import (
-    format_entity_list,
-    parse_compound_token,
-    safe_request,
-)
+from app.integrations.http import (format_entity_list, parse_compound_token,
+                                   safe_request)
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 logger = logging.getLogger(__name__)
@@ -247,9 +244,7 @@ def _encode_query(params: list[tuple[str, Any]] | None) -> str:
     return urlencode(pairs, quote_via=quote)
 
 
-async def validate_connection(
-    base_url: str, access_id: str, secret_key: str
-) -> tuple[bool, str]:
+async def validate_connection(base_url: str, access_id: str, secret_key: str) -> tuple[bool, str]:
     """Verify ThreatConnect credentials with a signed owners lookup.
 
     Returns ``(ok, message)``. A successful ``GET /v3/security/owners`` proves
@@ -297,10 +292,7 @@ async def validate_connection(
                 "server (the API lives at {base_url}/api)."
             )
     if isinstance(payload, dict) and payload.get("status") == "Error":
-        return False, (
-            "ThreatConnect rejected the request: "
-            f"{_trunc(payload.get('message'), 300) or 'unknown error'}"
-        )
+        return False, (f"ThreatConnect rejected the request: {_trunc(payload.get('message'), 300) or 'unknown error'}")
     return True, "ThreatConnect is connected and authenticated."
 
 
@@ -364,9 +356,7 @@ def _fmt_group(g: dict) -> str:
 
 
 def _fmt_case(c: dict) -> str:
-    assignee = ((c.get("assignee") or {}).get("data") or {}) if isinstance(
-        c.get("assignee"), dict
-    ) else {}
+    assignee = ((c.get("assignee") or {}).get("data") or {}) if isinstance(c.get("assignee"), dict) else {}
     who = assignee.get("userName") or assignee.get("name") or "Unassigned"
     return (
         f"  #{c.get('id', '?')} [{c.get('severity', '?')}] {c.get('status', '?')} — "
@@ -379,13 +369,7 @@ def _fmt_case(c: dict) -> str:
 def _fmt_generic(item: dict) -> str:
     """Compact one-line summary for arbitrary v3 objects (TQL query tool)."""
     ident = item.get("id", "?")
-    label = (
-        item.get("name")
-        or item.get("summary")
-        or item.get("text")
-        or item.get("fileName")
-        or ""
-    )
+    label = item.get("name") or item.get("summary") or item.get("text") or item.get("fileName") or ""
     parts = [f"  id {ident}: {_trunc(label, 90)}" if label else f"  id {ident}"]
     detail_bits = []
     for key in ("type", "status", "severity", "ownerName", "owner"):
@@ -423,10 +407,7 @@ def _pagination_note(data: dict, count: int, start: int, limit: int) -> str:
     request, not the caller's raw arguments.
     """
     if data.get("next") or count >= _clamp_limit(limit):
-        return (
-            f"\n[More results may be available — pass "
-            f"start={_clamp_start(start) + count}]"
-        )
+        return f"\n[More results may be available — pass start={_clamp_start(start) + count}]"
     return ""
 
 
@@ -447,9 +428,7 @@ def build_tools(
     first two keeps catalog introspection working while a half-configured
     integration still surfaces a clear signing error at call time.
     """
-    base_url, access_id, secret_key = (
-        part.strip() for part in parse_compound_token(token, 3, greedy_last=True)
-    )
+    base_url, access_id, secret_key = (part.strip() for part in parse_compound_token(token, 3, greedy_last=True))
     if not base_url or not access_id:
         return []
 
@@ -521,9 +500,7 @@ def build_tools(
             return [data]
         return []
 
-    def _list_params(
-        limit: int, start: int, extra: list[tuple[str, Any]] | None = None
-    ) -> list[tuple[str, Any]]:
+    def _list_params(limit: int, start: int, extra: list[tuple[str, Any]] | None = None) -> list[tuple[str, Any]]:
         params: list[tuple[str, Any]] = [("resultLimit", _clamp_limit(limit))]
         normalized_start = _clamp_start(start)
         if normalized_start:
@@ -568,10 +545,7 @@ def build_tools(
         """Run a raw TQL query against any ThreatConnect v3 object type."""
         endpoint = _QUERY_ENDPOINTS.get(object_type.lower().strip())
         if not endpoint:
-            return (
-                f"Error: unknown object_type '{object_type}'. Use one of: "
-                f"{', '.join(sorted(_QUERY_ENDPOINTS))}."
-            )
+            return f"Error: unknown object_type '{object_type}'. Use one of: {', '.join(sorted(_QUERY_ENDPOINTS))}."
         extra: list[tuple[str, Any]] = []
         if tql:
             extra.append(("tql", tql))
@@ -676,19 +650,13 @@ def build_tools(
         if group_items:
             lines.append(f"Associated groups ({len(group_items)}):")
             for g in group_items[:15]:
-                lines.append(
-                    f"  - [{g.get('type', '?')}] {_trunc(g.get('name'), 80)} "
-                    f"(id: {g.get('id', '?')})"
-                )
+                lines.append(f"  - [{g.get('type', '?')}] {_trunc(g.get('name'), 80)} (id: {g.get('id', '?')})")
         attrs = i.get("attributes") or {}
         attr_items = attrs.get("data") or [] if isinstance(attrs, dict) else []
         if attr_items:
             lines.append("Attributes:")
             for a in attr_items[:15]:
-                lines.append(
-                    f"  - {a.get('type', '?')} (id: {a.get('id', '?')}): "
-                    f"{_trunc(a.get('value'), 150)}"
-                )
+                lines.append(f"  - {a.get('type', '?')} (id: {a.get('id', '?')}): {_trunc(a.get('value'), 150)}")
         if i.get("webLink"):
             lines.append(f"Link: {i.get('webLink')}")
         return "\n".join(lines)
@@ -709,10 +677,7 @@ def build_tools(
         """Create an Indicator (IOC) with optional rating, tags, and labels."""
         itype = indicator_type.strip()
         if itype not in _INDICATOR_TYPES:
-            return (
-                f"Error: invalid indicator_type '{indicator_type}'. Use one of: "
-                f"{', '.join(_INDICATOR_TYPES)}."
-            )
+            return f"Error: invalid indicator_type '{indicator_type}'. Use one of: {', '.join(_INDICATOR_TYPES)}."
         body: dict[str, Any] = {"type": itype, "active": active}
         value = value.strip()
         value_field = _INDICATOR_VALUE_FIELDS.get(itype.lower())
@@ -724,13 +689,8 @@ def build_tools(
             if not value:
                 return "Error: a file hash (MD5, SHA1, or SHA256) is required."
             hash_field = {32: "md5", 40: "sha1", 64: "sha256"}.get(len(value))
-            if not hash_field or not all(
-                c in "0123456789abcdefABCDEF" for c in value
-            ):
-                return (
-                    "Error: the File indicator value must be an MD5 (32), "
-                    "SHA1 (40), or SHA256 (64 hex chars) hash."
-                )
+            if not hash_field or not all(c in "0123456789abcdefABCDEF" for c in value):
+                return "Error: the File indicator value must be an MD5 (32), SHA1 (40), or SHA256 (64 hex chars) hash."
             body[hash_field] = value
         elif not extra_fields:
             # Registry Key is the one multi-field type — its value cannot be
@@ -753,20 +713,14 @@ def build_tools(
         if confidence is not None:
             body["confidence"] = confidence
         if description:
-            body["attributes"] = {
-                "data": [
-                    {"type": "Description", "value": description, "default": True}
-                ]
-            }
+            body["attributes"] = {"data": [{"type": "Description", "value": description, "default": True}]}
         tag_names = [t.strip() for t in tags.split(",") if t.strip()]
         if tag_names:
             body["tags"] = {"data": [{"name": t} for t in tag_names]}
         if security_label:
             body["securityLabels"] = {"data": [{"name": security_label}]}
         params = [("owner", owner)] if owner else None
-        payload, err = await _api(
-            "post", "/v3/indicators", "create indicator", params=params, json=body
-        )
+        payload, err = await _api("post", "/v3/indicators", "create indicator", params=params, json=body)
         if err:
             return err
         created = _items(payload)
@@ -838,9 +792,7 @@ def build_tools(
         applied = ", ".join(sorted(body))
         return f"Indicator {value} updated ({applied})."
 
-    async def delete_threatconnect_indicator(
-        indicator_id: str, owner: str = ""
-    ) -> str:
+    async def delete_threatconnect_indicator(indicator_id: str, owner: str = "") -> str:
         """Delete an Indicator by ID or summary. Permanent, cannot be undone."""
         value = str(indicator_id).strip()
         if not value:
@@ -906,9 +858,7 @@ def build_tools(
         ]
         if owner:
             extra.append(("owner", owner))
-        payload, err = await _api(
-            "get", f"/v3/groups/{gid}", f"get group {gid}", params=extra
-        )
+        payload, err = await _api("get", f"/v3/groups/{gid}", f"get group {gid}", params=extra)
         if err:
             return err
         items = _items(payload)
@@ -927,9 +877,7 @@ def build_tools(
             lines.append(f"Subject: {_trunc(g.get('subject'), 150)}")
         if g.get("body"):
             lines.append(f"Body: {_trunc(g.get('body'), 400)}")
-        lines.append(
-            f"Added: {_dt(g.get('dateAdded'))} | Modified: {_dt(g.get('lastModified'))}"
-        )
+        lines.append(f"Added: {_dt(g.get('dateAdded'))} | Modified: {_dt(g.get('lastModified'))}")
         tags = _names(g.get("tags"))
         if tags:
             lines.append(f"Tags: {tags}")
@@ -946,19 +894,13 @@ def build_tools(
                 lines.append(f"Associated {noun}s ({len(assoc)}):")
                 for a in assoc[:15]:
                     label = a.get("summary") or a.get("name") or "?"
-                    lines.append(
-                        f"  - [{a.get('type', '?')}] {_trunc(label, 80)} "
-                        f"(id: {a.get('id', '?')})"
-                    )
+                    lines.append(f"  - [{a.get('type', '?')}] {_trunc(label, 80)} (id: {a.get('id', '?')})")
         attrs = g.get("attributes") or {}
         attr_items = attrs.get("data") or [] if isinstance(attrs, dict) else []
         if attr_items:
             lines.append("Attributes:")
             for a in attr_items[:15]:
-                lines.append(
-                    f"  - {a.get('type', '?')} (id: {a.get('id', '?')}): "
-                    f"{_trunc(a.get('value'), 150)}"
-                )
+                lines.append(f"  - {a.get('type', '?')} (id: {a.get('id', '?')}): {_trunc(a.get('value'), 150)}")
         if g.get("webLink"):
             lines.append(f"Link: {g.get('webLink')}")
         return "\n".join(lines)
@@ -978,10 +920,7 @@ def build_tools(
         """Create an intel Group (Incident, Adversary, Campaign, Threat, ...)."""
         gtype = group_type.strip()
         if gtype not in _GROUP_TYPES:
-            return (
-                f"Error: invalid group_type '{group_type}'. Use one of: "
-                f"{', '.join(_GROUP_TYPES)}."
-            )
+            return f"Error: invalid group_type '{group_type}'. Use one of: {', '.join(_GROUP_TYPES)}."
         if not name.strip():
             return "Error: a group name is required."
         body: dict[str, Any] = {"type": gtype, "name": name.strip()}
@@ -998,20 +937,14 @@ def build_tools(
                 return "Error: extra_fields must be a JSON object."
             body.update(parsed)
         if description:
-            body["attributes"] = {
-                "data": [
-                    {"type": "Description", "value": description, "default": True}
-                ]
-            }
+            body["attributes"] = {"data": [{"type": "Description", "value": description, "default": True}]}
         tag_names = [t.strip() for t in tags.split(",") if t.strip()]
         if tag_names:
             body["tags"] = {"data": [{"name": t} for t in tag_names]}
         if security_label:
             body["securityLabels"] = {"data": [{"name": security_label}]}
         params = [("owner", owner)] if owner else None
-        payload, err = await _api(
-            "post", "/v3/groups", "create group", params=params, json=body
-        )
+        payload, err = await _api("post", "/v3/groups", "create group", params=params, json=body)
         if err:
             return err
         created = _items(payload)
@@ -1075,9 +1008,7 @@ def build_tools(
                 "add_tags, remove_tags, security_label, or extra_fields."
             )
         params = [("owner", owner)] if owner else None
-        _payload, err = await _api(
-            "put", f"/v3/groups/{gid}", f"update group {gid}", params=params, json=body
-        )
+        _payload, err = await _api("put", f"/v3/groups/{gid}", f"update group {gid}", params=params, json=body)
         if err:
             return err
         return f"Group {gid} updated ({', '.join(sorted(body))})."
@@ -1089,9 +1020,7 @@ def build_tools(
         except ValueError:
             return f"Error: group_id must be numeric, got '{group_id}'."
         params = [("owner", owner)] if owner else None
-        _payload, err = await _api(
-            "delete", f"/v3/groups/{gid}", f"delete group {gid}", params=params
-        )
+        _payload, err = await _api("delete", f"/v3/groups/{gid}", f"delete group {gid}", params=params)
         if err:
             return err
         return f"Group {gid} deleted."
@@ -1146,18 +1075,14 @@ def build_tools(
             ("fields", "associatedIndicators"),
             ("fields", "associatedGroups"),
         ]
-        payload, err = await _api(
-            "get", f"/v3/cases/{cid}", f"get case {cid}", params=extra
-        )
+        payload, err = await _api("get", f"/v3/cases/{cid}", f"get case {cid}", params=extra)
         if err:
             return err
         items = _items(payload)
         if not items:
             return f"Case {cid} not found."
         c = items[0]
-        assignee = ((c.get("assignee") or {}).get("data") or {}) if isinstance(
-            c.get("assignee"), dict
-        ) else {}
+        assignee = ((c.get("assignee") or {}).get("data") or {}) if isinstance(c.get("assignee"), dict) else {}
         lines = [
             f"Case #{c.get('id', '?')}: {c.get('name', '?')}",
             f"Status: {c.get('status', '?')} | Severity: {c.get('severity', '?')} | "
@@ -1181,12 +1106,8 @@ def build_tools(
             if entries:
                 lines.append(f"{noun.capitalize()}s ({len(entries)}):")
                 for e in entries[:15]:
-                    bits = [
-                        _trunc(e.get(k), 100) for k in label_keys if e.get(k)
-                    ]
-                    lines.append(
-                        f"  - id {e.get('id', '?')}: {' | '.join(bits) or '?'}"
-                    )
+                    bits = [_trunc(e.get(k), 100) for k in label_keys if e.get(k)]
+                    lines.append(f"  - id {e.get('id', '?')}: {' | '.join(bits) or '?'}")
         for field, noun in (
             ("associatedIndicators", "indicator"),
             ("associatedGroups", "group"),
@@ -1197,10 +1118,7 @@ def build_tools(
                 lines.append(f"Associated {noun}s ({len(assoc)}):")
                 for a in assoc[:10]:
                     label = a.get("summary") or a.get("name") or "?"
-                    lines.append(
-                        f"  - [{a.get('type', '?')}] {_trunc(label, 80)} "
-                        f"(id: {a.get('id', '?')})"
-                    )
+                    lines.append(f"  - [{a.get('type', '?')}] {_trunc(label, 80)} (id: {a.get('id', '?')})")
         return "\n".join(lines)
 
     async def create_threatconnect_case(
@@ -1215,10 +1133,7 @@ def build_tools(
             return "Error: a case name is required."
         sev = severity.strip().capitalize()
         if sev not in ("Low", "Medium", "High", "Critical"):
-            return (
-                f"Error: invalid severity '{severity}'. Use Low, Medium, High, "
-                "or Critical."
-            )
+            return f"Error: invalid severity '{severity}'. Use Low, Medium, High, or Critical."
         st = status.strip().capitalize()
         if st not in ("Open", "Closed"):
             return f"Error: invalid status '{status}'. Use Open or Closed."
@@ -1270,9 +1185,7 @@ def build_tools(
                 "Error: nothing to update — provide at least one of status, "
                 "severity, resolution, name, description, or assignee."
             )
-        _payload, err = await _api(
-            "put", f"/v3/cases/{cid}", f"update case {cid}", json=body
-        )
+        _payload, err = await _api("put", f"/v3/cases/{cid}", f"update case {cid}", json=body)
         if err:
             return err
         return f"Case {cid} updated ({', '.join(sorted(body))})."
@@ -1283,9 +1196,7 @@ def build_tools(
             cid = _tql_int(case_id)
         except ValueError:
             return f"Error: case_id must be numeric, got '{case_id}'."
-        _payload, err = await _api(
-            "delete", f"/v3/cases/{cid}", f"delete case {cid}"
-        )
+        _payload, err = await _api("delete", f"/v3/cases/{cid}", f"delete case {cid}")
         if err:
             return err
         return f"Case {cid} deleted."
@@ -1312,9 +1223,7 @@ def build_tools(
             extra.append(("tql", " and ".join(clauses)))
         if owner:
             extra.append(("owner", owner))
-        payload, err = await _api(
-            "get", "/v3/tags", "list tags", params=_list_params(limit, start, extra)
-        )
+        payload, err = await _api("get", "/v3/tags", "list tags", params=_list_params(limit, start, extra))
         if err:
             return err
         tags = _items(payload)
@@ -1322,17 +1231,12 @@ def build_tools(
         def _fmt(t: dict) -> str:
             technique = f" [ATT&CK {t.get('techniqueId')}]" if t.get("techniqueId") else ""
             desc = _trunc(t.get("description"), 100)
-            return (
-                f"  {t.get('name', '?')}{technique} — id: {t.get('id', '?')}"
-                + (f" | {desc}" if desc else "")
-            )
+            return f"  {t.get('name', '?')}{technique} — id: {t.get('id', '?')}" + (f" | {desc}" if desc else "")
 
         out = format_entity_list(tags, _fmt, noun="tag")
         return out + _pagination_note(payload or {}, len(tags), start, limit)
 
-    async def list_threatconnect_security_labels(
-        owner: str = "", limit: int = 50
-    ) -> str:
+    async def list_threatconnect_security_labels(owner: str = "", limit: int = 50) -> str:
         """List Security Labels (TLP and custom classification labels)."""
         extra: list[tuple[str, Any]] = []
         if owner:
@@ -1378,9 +1282,7 @@ def build_tools(
         victims = _items(payload)
 
         def _fmt(v: dict) -> str:
-            org_bits = " / ".join(
-                str(v[k]) for k in ("org", "suborg") if v.get(k)
-            )
+            org_bits = " / ".join(str(v[k]) for k in ("org", "suborg") if v.get(k))
             return (
                 f"  {v.get('name', '?')} — id: {v.get('id', '?')}"
                 + (f" | Org: {org_bits}" if org_bits else "")
@@ -1442,16 +1344,10 @@ def build_tools(
         """Link (append) or unlink (delete) associations between two objects."""
         src_endpoint = _ASSOCIATION_SOURCES.get(source_type.lower().strip())
         if not src_endpoint:
-            return (
-                f"Error: invalid source_type '{source_type}'. Use one of: "
-                f"{', '.join(sorted(_ASSOCIATION_SOURCES))}."
-            )
+            return f"Error: invalid source_type '{source_type}'. Use one of: {', '.join(sorted(_ASSOCIATION_SOURCES))}."
         assoc_field = _ASSOCIATION_FIELDS.get(target_type.lower().strip())
         if not assoc_field:
-            return (
-                f"Error: invalid target_type '{target_type}'. Use one of: "
-                f"{', '.join(sorted(_ASSOCIATION_FIELDS))}."
-            )
+            return f"Error: invalid target_type '{target_type}'. Use one of: {', '.join(sorted(_ASSOCIATION_FIELDS))}."
         mode = mode.lower().strip()
         if mode not in ("append", "delete"):
             return "Error: mode must be 'append' (link) or 'delete' (unlink)."
@@ -1467,18 +1363,14 @@ def build_tools(
         _payload, err = await _api(
             "put",
             f"{src_endpoint}/{quote(src, safe='')}",
-            f"{'associate' if mode == 'append' else 'dissociate'} {target_type}(s) "
-            f"on {source_type} {src}",
+            f"{'associate' if mode == 'append' else 'dissociate'} {target_type}(s) on {source_type} {src}",
             params=params,
             json=body,
         )
         if err:
             return err
         verb = "linked to" if mode == "append" else "unlinked from"
-        return (
-            f"{len(ids)} {target_type}(s) {verb} {source_type} {src} "
-            f"(ids: {', '.join(str(i) for i in ids)})."
-        )
+        return f"{len(ids)} {target_type}(s) {verb} {source_type} {src} (ids: {', '.join(str(i) for i in ids)})."
 
     # ══════════════════════════════════════════════════════════════════════
     # 6. CONSOLIDATED MANAGE TOOLS (long tail)
@@ -1515,10 +1407,7 @@ def build_tools(
 
         entry = _ATTRIBUTE_ENDPOINTS.get(object_type.lower().strip())
         if action in ("list", "add") and not entry:
-            return (
-                f"Error: invalid object_type '{object_type}'. Use one of: "
-                f"{', '.join(sorted(_ATTRIBUTE_ENDPOINTS))}."
-            )
+            return f"Error: invalid object_type '{object_type}'. Use one of: {', '.join(sorted(_ATTRIBUTE_ENDPOINTS))}."
 
         if action == "list":
             try:
@@ -1545,10 +1434,7 @@ def build_tools(
             attrs = container.get("data") or [] if isinstance(container, dict) else []
 
             def _fmt(a: dict) -> str:
-                return (
-                    f"  {a.get('type', '?')} (id: {a.get('id', '?')}): "
-                    f"{_trunc(a.get('value'), 200)}"
-                )
+                return f"  {a.get('type', '?')} (id: {a.get('id', '?')}): {_trunc(a.get('value'), 200)}"
 
             return format_entity_list(attrs, _fmt, noun="attribute")
 
@@ -1561,17 +1447,12 @@ def build_tools(
                 return "Error: attribute_type and value are required to add an attribute."
             endpoint, id_field = entry
             body = {id_field: oid, "type": attribute_type, "value": value}
-            payload, err = await _api(
-                "post", endpoint, f"add {object_type} attribute", json=body
-            )
+            payload, err = await _api("post", endpoint, f"add {object_type} attribute", json=body)
             if err:
                 return err
             created = _items(payload)
             new_id = created[0].get("id") if created else "?"
-            return (
-                f"Attribute '{attribute_type}' added to {object_type} {oid} "
-                f"(attribute id: {new_id})."
-            )
+            return f"Attribute '{attribute_type}' added to {object_type} {oid} (attribute id: {new_id})."
 
         if action in ("update", "delete"):
             if not entry:
@@ -1596,17 +1477,12 @@ def build_tools(
                 if err:
                     return err
                 return f"Attribute {aid} updated."
-            _payload, err = await _api(
-                "delete", f"{endpoint}/{aid}", f"delete attribute {aid}"
-            )
+            _payload, err = await _api("delete", f"{endpoint}/{aid}", f"delete attribute {aid}")
             if err:
                 return err
             return f"Attribute {aid} deleted."
 
-        return (
-            f"Error: invalid action '{action}'. Use one of: list, add, update, "
-            "delete, list_types."
-        )
+        return f"Error: invalid action '{action}'. Use one of: list, add, update, delete, list_types."
 
     async def manage_threatconnect_tags(
         action: str,
@@ -1624,9 +1500,7 @@ def build_tools(
             body: dict[str, Any] = {"name": name.strip()}
             if description:
                 body["description"] = description
-            payload, err = await _api(
-                "post", "/v3/tags", "create tag", params=params, json=body
-            )
+            payload, err = await _api("post", "/v3/tags", "create tag", params=params, json=body)
             if err:
                 return err
             created = _items(payload)
@@ -1645,15 +1519,11 @@ def build_tools(
                     body["description"] = description
                 if not body:
                     return "Error: provide a new name and/or description to update."
-                _payload, err = await _api(
-                    "put", f"/v3/tags/{tid}", f"update tag {tid}", params=params, json=body
-                )
+                _payload, err = await _api("put", f"/v3/tags/{tid}", f"update tag {tid}", params=params, json=body)
                 if err:
                     return err
                 return f"Tag {tid} updated."
-            _payload, err = await _api(
-                "delete", f"/v3/tags/{tid}", f"delete tag {tid}", params=params
-            )
+            _payload, err = await _api("delete", f"/v3/tags/{tid}", f"delete tag {tid}", params=params)
             if err:
                 return err
             return f"Tag {tid} deleted (removed from all objects)."
@@ -1693,9 +1563,7 @@ def build_tools(
             body = _profile_body()
             if not body.get("name"):
                 return "Error: a victim name is required."
-            payload, err = await _api(
-                "post", "/v3/victims", "create victim", params=params, json=body
-            )
+            payload, err = await _api("post", "/v3/victims", "create victim", params=params, json=body)
             if err:
                 return err
             created = _items(payload)
@@ -1713,9 +1581,7 @@ def build_tools(
                 ("fields", "tags"),
                 ("fields", "associatedGroups"),
             ]
-            payload, err = await _api(
-                "get", f"/v3/victims/{vid}", f"get victim {vid}", params=extra
-            )
+            payload, err = await _api("get", f"/v3/victims/{vid}", f"get victim {vid}", params=extra)
             if err:
                 return err
             items = _items(payload)
@@ -1733,16 +1599,8 @@ def build_tools(
             if asset_items:
                 lines.append(f"Assets ({len(asset_items)}):")
                 for a in asset_items[:20]:
-                    val = (
-                        a.get("address")
-                        or a.get("phone")
-                        or a.get("website")
-                        or a.get("accountName")
-                        or "?"
-                    )
-                    lines.append(
-                        f"  - [{a.get('type', '?')}] {val} (id: {a.get('id', '?')})"
-                    )
+                    val = a.get("address") or a.get("phone") or a.get("website") or a.get("accountName") or "?"
+                    lines.append(f"  - [{a.get('type', '?')}] {val} (id: {a.get('id', '?')})")
             tags = _names(v.get("tags"))
             if tags:
                 lines.append(f"Tags: {tags}")
@@ -1755,25 +1613,19 @@ def build_tools(
             body = _profile_body()
             if not body:
                 return "Error: provide at least one profile field to update."
-            _payload, err = await _api(
-                "put", f"/v3/victims/{vid}", f"update victim {vid}", params=params, json=body
-            )
+            _payload, err = await _api("put", f"/v3/victims/{vid}", f"update victim {vid}", params=params, json=body)
             if err:
                 return err
             return f"Victim {vid} updated ({', '.join(sorted(body))})."
 
         if action == "delete":
-            _payload, err = await _api(
-                "delete", f"/v3/victims/{vid}", f"delete victim {vid}", params=params
-            )
+            _payload, err = await _api("delete", f"/v3/victims/{vid}", f"delete victim {vid}", params=params)
             if err:
                 return err
             return f"Victim {vid} deleted."
 
         if action == "add_asset":
-            asset_key = _VICTIM_ASSET_FIELDS.get(
-                asset_type.lower().replace(" ", "").strip()
-            )
+            asset_key = _VICTIM_ASSET_FIELDS.get(asset_type.lower().replace(" ", "").strip())
             if not asset_key:
                 return (
                     f"Error: invalid asset_type '{asset_type}'. Use one of: "
@@ -1793,22 +1645,14 @@ def build_tools(
                 "type": canonical,
                 asset_key: asset_value.strip(),
             }
-            payload, err = await _api(
-                "post", "/v3/victimAssets", f"add asset to victim {vid}", json=body
-            )
+            payload, err = await _api("post", "/v3/victimAssets", f"add asset to victim {vid}", json=body)
             if err:
                 return err
             created = _items(payload)
             new_id = created[0].get("id") if created else "?"
-            return (
-                f"{canonical} asset '{asset_value.strip()}' added to victim {vid} "
-                f"(asset id: {new_id})."
-            )
+            return f"{canonical} asset '{asset_value.strip()}' added to victim {vid} (asset id: {new_id})."
 
-        return (
-            f"Error: invalid action '{action}'. Use one of: get, create, update, "
-            "delete, add_asset."
-        )
+        return f"Error: invalid action '{action}'. Use one of: get, create, update, delete, add_asset."
 
     async def manage_threatconnect_workflow(
         action: str,
@@ -1859,9 +1703,7 @@ def build_tools(
                 body["dueDate"] = due_date
             if not body:
                 return "Error: provide task_name, task_status, and/or due_date."
-            _payload, err = await _api(
-                "put", f"/v3/tasks/{tid}", f"update task {tid}", json=body
-            )
+            _payload, err = await _api("put", f"/v3/tasks/{tid}", f"update task {tid}", json=body)
             if err:
                 return err
             return f"Task {tid} updated ({', '.join(sorted(body))})."
@@ -1902,10 +1744,7 @@ def build_tools(
                 return err
             created = _items(payload)
             new_id = created[0].get("id") if created else "?"
-            return (
-                f"Artifact [{artifact_type}] '{summary}' added to case {cid} "
-                f"(artifact id: {new_id})."
-            )
+            return f"Artifact [{artifact_type}] '{summary}' added to case {cid} (artifact id: {new_id})."
 
         if action == "add_task":
             if not task_name.strip():
@@ -1915,9 +1754,7 @@ def build_tools(
                 body["description"] = text
             if due_date:
                 body["dueDate"] = due_date
-            payload, err = await _api(
-                "post", "/v3/tasks", f"add task to case {cid}", json=body
-            )
+            payload, err = await _api("post", "/v3/tasks", f"add task to case {cid}", json=body)
             if err:
                 return err
             created = _items(payload)
@@ -1941,15 +1778,9 @@ def build_tools(
             items = _items(payload)
 
             def _fmt(e: dict) -> str:
-                label = (
-                    e.get("text") or e.get("summary") or e.get("name") or "?"
-                )
+                label = e.get("text") or e.get("summary") or e.get("name") or "?"
                 bits = [f"  id {e.get('id', '?')}: {_trunc(label, 150)}"]
-                detail = [
-                    f"{k}: {e[k]}"
-                    for k in ("type", "status", "dueDate")
-                    if e.get(k)
-                ]
+                detail = [f"{k}: {e[k]}" for k in ("type", "status", "dueDate") if e.get(k)]
                 if detail:
                     bits.append(f"    {' | '.join(detail)}")
                 return "\n".join(bits)
@@ -2007,10 +1838,7 @@ def build_tools(
                 return err
             return f"Playbook {pid} {action}d."
 
-        return (
-            f"Error: invalid action '{action}'. Use one of: activate, deactivate, "
-            "executions."
-        )
+        return f"Error: invalid action '{action}'. Use one of: activate, deactivate, executions."
 
     # ══════════════════════════════════════════════════════════════════════
     # REGISTER ALL TOOLS
@@ -2034,17 +1862,11 @@ def build_tools(
     executor.register("update_threatconnect_case", update_threatconnect_case)
     executor.register("delete_threatconnect_case", delete_threatconnect_case)
     executor.register("list_threatconnect_tags", list_threatconnect_tags)
-    executor.register(
-        "list_threatconnect_security_labels", list_threatconnect_security_labels
-    )
+    executor.register("list_threatconnect_security_labels", list_threatconnect_security_labels)
     executor.register("list_threatconnect_victims", list_threatconnect_victims)
     executor.register("list_threatconnect_playbooks", list_threatconnect_playbooks)
-    executor.register(
-        "associate_threatconnect_objects", associate_threatconnect_objects
-    )
-    executor.register(
-        "manage_threatconnect_attributes", manage_threatconnect_attributes
-    )
+    executor.register("associate_threatconnect_objects", associate_threatconnect_objects)
+    executor.register("manage_threatconnect_attributes", manage_threatconnect_attributes)
     executor.register("manage_threatconnect_tags", manage_threatconnect_tags)
     executor.register("manage_threatconnect_victims", manage_threatconnect_victims)
     executor.register("manage_threatconnect_workflow", manage_threatconnect_workflow)
@@ -2118,10 +1940,7 @@ def build_tools(
                     },
                     "fields": {
                         "type": "string",
-                        "description": (
-                            "Comma-separated extra response fields, e.g. "
-                            "'tags,attributes,securityLabels'"
-                        ),
+                        "description": ("Comma-separated extra response fields, e.g. 'tags,attributes,securityLabels'"),
                     },
                     **_owner_prop,
                     **_pagination_props,
@@ -2239,8 +2058,7 @@ def build_tools(
                     "extra_fields": {
                         "type": "string",
                         "description": (
-                            "JSON object of additional type-specific fields for "
-                            "non-core types (e.g. Registry Key)"
+                            "JSON object of additional type-specific fields for non-core types (e.g. Registry Key)"
                         ),
                     },
                     **_owner_prop,
@@ -2293,10 +2111,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="delete_threatconnect_indicator",
-            description=(
-                "Delete a ThreatConnect Indicator by ID or summary value. "
-                "Permanent, cannot be undone."
-            ),
+            description=("Delete a ThreatConnect Indicator by ID or summary value. Permanent, cannot be undone."),
             input_schema={
                 "type": "object",
                 "properties": {
@@ -2428,9 +2243,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="delete_threatconnect_group",
-            description=(
-                "Delete a ThreatConnect Group by ID. Permanent, cannot be undone."
-            ),
+            description=("Delete a ThreatConnect Group by ID. Permanent, cannot be undone."),
             input_schema={
                 "type": "object",
                 "properties": {
@@ -2542,9 +2355,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="delete_threatconnect_case",
-            description=(
-                "Delete a Workflow Case by ID. Permanent, cannot be undone."
-            ),
+            description=("Delete a Workflow Case by ID. Permanent, cannot be undone."),
             input_schema={
                 "type": "object",
                 "properties": {"case_id": {"type": "string"}},

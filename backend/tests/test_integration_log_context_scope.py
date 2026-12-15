@@ -13,7 +13,6 @@ from typing import Any
 
 import pytest
 import structlog
-
 from app.services import integration_tools
 
 

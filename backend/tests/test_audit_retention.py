@@ -5,16 +5,13 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from pydantic import ValidationError
-
 from app.api.v1.settings import ObservabilityConfigUpdate
 from app.services import audit_retention
-from app.services.audit_retention import (
-    DEFAULT_AUDIT_LOG_RETENTION_DAYS,
-    audit_log_retention_days,
-    audit_purge_cutoff,
-    purge_expired_audit_logs,
-)
+from app.services.audit_retention import (DEFAULT_AUDIT_LOG_RETENTION_DAYS,
+                                          audit_log_retention_days,
+                                          audit_purge_cutoff,
+                                          purge_expired_audit_logs)
+from pydantic import ValidationError
 
 NOW = datetime(2026, 11, 7, 12, 0, tzinfo=UTC)
 

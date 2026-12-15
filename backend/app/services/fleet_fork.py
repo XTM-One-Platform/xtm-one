@@ -52,25 +52,19 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Literal
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.utils import fit_copy_name
 from app.models.agent import Agent
-from app.models.fleet import FLEET_DEFAULT_ICON, FLEET_ROLE_CONNECTED, FLEET_ROLE_MEMBER, Fleet, FleetMember
+from app.models.fleet import (FLEET_DEFAULT_ICON, FLEET_ROLE_CONNECTED,
+                              FLEET_ROLE_MEMBER, Fleet, FleetMember)
 from app.models.user import User
 from app.models.workspace import Workspace
 from app.services.fleet_autonomy import customer_gates_of
-from app.services.fleets import (
-    FleetActionRefusedError,
-    add_connected,
-    add_home_member,
-    create_fleet,
-    ensure_workspace_can_host,
-    fleet_members,
-    resolve_organization_scope,
-    set_orchestrator,
-)
+from app.services.fleets import (FleetActionRefusedError, add_connected,
+                                 add_home_member, create_fleet,
+                                 ensure_workspace_can_host, fleet_members,
+                                 resolve_organization_scope, set_orchestrator)
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 ForkMembers = Literal["copy", "keep"]
 #: The built-in tool group of the CTEM signal and case tools (``builtin_tool_groups``, #1748).
@@ -299,7 +293,8 @@ async def fork_fleet(
     from app.api.v1.helpers import lower_budget_to_ceiling, user_visible_filter
     from app.models.general_assistant_config import clamp_max_iterations
     from app.services.fleet_docs import copy_documentation
-    from app.services.health.read_only import HEALTH_READ_ONLY_REFUSAL, is_health_fleet
+    from app.services.health.read_only import (HEALTH_READ_ONLY_REFUSAL,
+                                               is_health_fleet)
     from app.services.llm_provider_deletion import lock_provider_configs
 
     if is_health_fleet(source):
@@ -497,7 +492,8 @@ async def _fork_workspace(
 ) -> Workspace:
     """The workspace named by id (managed by the caller), else a new personal one."""
     from app.api.v1.helpers import can_manage
-    from app.services.workspaces import create_workspace, lock_workspace_for_hosting
+    from app.services.workspaces import (create_workspace,
+                                         lock_workspace_for_hosting)
 
     if workspace_id is not None:
         workspace = await db.get(Workspace, workspace_id)
@@ -523,7 +519,8 @@ async def _carry_case_ownership(db: AsyncSession, source: Fleet, fork: Fleet, co
     at the fork, so they never hear the source's cases, and the copies get the
     ``ctem`` tool group (a built-in source holds the case tools by being built-in).
     """
-    from app.services.ctem_case_routing import parse_declaration, point_case_listeners
+    from app.services.ctem_case_routing import (parse_declaration,
+                                                point_case_listeners)
 
     declared = parse_declaration(source.case_ownership)
     if declared is None:

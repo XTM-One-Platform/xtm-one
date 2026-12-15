@@ -33,9 +33,8 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from typing import Any
 from urllib.parse import quote, urlsplit
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.services.inventory.outbound import OutboundPlan, outbound_row_matches
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -262,7 +261,9 @@ def plan_opencrq_assets_outbound(
         if body is None:
             plan.skipped.append(_first(rows, "name") or asset_id)
             continue
-        if not any(outbound_row_matches(_RowView(r), dict(filters or {})) for r in rows if r.get("source") != OPENCRQ_SOURCE):
+        if not any(
+            outbound_row_matches(_RowView(r), dict(filters or {})) for r in rows if r.get("source") != OPENCRQ_SOURCE
+        ):
             continue
         wanted.add(asset_id)
         criticality = str(body.get("criticality") or "unknown")
@@ -381,7 +382,8 @@ def _schema_names(schema: Any, name: str, depth: int) -> bool:
 
 async def _serves(base_url: str, headers: Any, procedure: str) -> bool:
     """Whether the connected OpenCRQ serves *procedure* (fail closed)."""
-    from app.integrations.providers.opencrq.procedure_manifest import read_manifest
+    from app.integrations.providers.opencrq.procedure_manifest import \
+        read_manifest
 
     manifest = await read_manifest(base_url, headers)
     return manifest is not None and manifest.serves(procedure)
@@ -400,12 +402,10 @@ async def served_features(base_url: str, headers: Any) -> tuple[bool, bool, froz
     the versions, opencrq#788): an older OpenCRQ refuses an input it does not know, and one refused item fails the
     whole batch, so only those are sent.
     """
-    from app.integrations.providers.opencrq.procedure_manifest import read_manifest
+    from app.integrations.providers.opencrq.procedure_manifest import \
+        read_manifest
     from app.services.exposure_distribution_opencrq import (
-        EVIDENCE_PROCEDURE,
-        EVIDENCE_WITHDRAW_PROCEDURE,
-        evidence_inputs,
-    )
+        EVIDENCE_PROCEDURE, EVIDENCE_WITHDRAW_PROCEDURE, evidence_inputs)
 
     manifest = await read_manifest(base_url, headers)
     if manifest is None:
@@ -557,9 +557,11 @@ async def run_opencrq_assets_outbound(
     The inventory push carries no finding (#5082): the findings go out with the module's findings push
     (:mod:`app.services.exposure_findings_push`), a sync of its own.
     """
-    from app.integrations.providers.opencrq._common import _resolve_tenant, _trpc
+    from app.integrations.providers.opencrq._common import (_resolve_tenant,
+                                                            _trpc)
     from app.services import exposure_distribution_opencrq as evidence
-    from app.services.inventory.opencrq_primary_assets import _opencrq_connection
+    from app.services.inventory.opencrq_primary_assets import \
+        _opencrq_connection
     from app.services.organization import profile as org_context
 
     connection = await _opencrq_connection(db, str(user_id))

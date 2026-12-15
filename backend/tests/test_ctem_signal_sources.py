@@ -8,7 +8,6 @@ import json
 from pathlib import Path
 
 import pytest
-
 from app.models.ctem_signal import TRIGGER_PATHS
 from app.services import ctem_signal_listeners as listeners
 from app.services import ctem_signal_sources as sources

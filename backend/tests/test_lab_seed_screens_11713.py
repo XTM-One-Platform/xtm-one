@@ -380,7 +380,8 @@ def test_pir_names_are_unique_unless_the_same_name_switch_is_on(monkeypatch):
 
 def test_the_pir_stub_answers_the_same_name_pair_when_asked(monkeypatch):
     from app.services import ctem_metrics_collector
-    from app.services.organization import opencti_pirs as organization_opencti_pirs
+    from app.services.organization import \
+        opencti_pirs as organization_opencti_pirs
     from app.services.organization import profile as organization_context
 
     module = _lab_asgi(monkeypatch)

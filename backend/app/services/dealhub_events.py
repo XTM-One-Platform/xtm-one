@@ -432,7 +432,8 @@ def poll_events(
 
 async def list_quotes(credential: str) -> tuple[list[dict[str, Any]], str | None]:
     """Every quote the account holds, up to ``MAX_POLL_PAGES`` pages, with its info and summary."""
-    from app.integrations.providers.dealhub._client import DealHubClient, parse_dealhub_token
+    from app.integrations.providers.dealhub._client import (
+        DealHubClient, parse_dealhub_token)
 
     client = DealHubClient(parse_dealhub_token(credential))
     quotes: list[dict[str, Any]] = []
@@ -472,21 +473,18 @@ def _answer(status: str, triggered: list[dict[str, Any]] | None = None, reason: 
 
 async def dispatch_delivery(integration_id: str, payload: Any) -> dict[str, Any]:
     """Start or queue a run per assignment of the delivery's event (the caller verified the token)."""
-    from fastapi import HTTPException
-
     from app.core.database import async_session
     from app.core.redis import redis_client
     from app.services.agentic_gate import refusal_code
     from app.services.assignment_engine import trigger_or_queue_assignment
     from app.services.assignment_pause import AssignmentOwnerDeactivatedError
     from app.services.docusign_connect import provider_assignments
-    from app.services.integration_event_filters import (
-        event_filter_reason,
-        record_filtered_events,
-        trigger_filter,
-        without_filter_signals,
-    )
+    from app.services.integration_event_filters import (event_filter_reason,
+                                                        record_filtered_events,
+                                                        trigger_filter,
+                                                        without_filter_signals)
     from app.services.slack_events import claim_seen, release_seen
+    from fastapi import HTTPException
 
     if not isinstance(payload, Mapping):
         return _answer("ignored", reason="not a DealHub quote webhook delivery (a JSON object)")

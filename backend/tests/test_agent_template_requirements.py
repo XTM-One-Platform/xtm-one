@@ -7,9 +7,9 @@ write time (see ``TemplateSetupRequirement``).
 """
 
 import pytest
+from app.api.v1.schemas.agent import (CreateTemplateRequest,
+                                      TemplateSetupRequirement)
 from pydantic import ValidationError
-
-from app.api.v1.schemas.agent import CreateTemplateRequest, TemplateSetupRequirement
 
 
 def _template(**must_be_defined_entry) -> dict:
@@ -21,13 +21,9 @@ def _template(**must_be_defined_entry) -> dict:
 
 
 def test_a_valid_requirement_round_trips():
-    req = CreateTemplateRequest(
-        **_template(kind="integration", target="email", instruction="Bind one.")
-    )
+    req = CreateTemplateRequest(**_template(kind="integration", target="email", instruction="Bind one."))
     assert req.must_be_defined == [
-        TemplateSetupRequirement(
-            kind="integration", target="email", instruction="Bind one."
-        )
+        TemplateSetupRequirement(kind="integration", target="email", instruction="Bind one.")
     ]
 
 

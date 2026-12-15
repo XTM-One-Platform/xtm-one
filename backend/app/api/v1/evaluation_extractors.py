@@ -25,17 +25,12 @@ from typing import Any
 
 from app.models.evaluation import EvaluationAgent
 from app.services.evaluation.extraction import (
-    validate_extractor_chain,
-    validate_output_kind_for_family,
-)
+    validate_extractor_chain, validate_output_kind_for_family)
+from app.services.evaluation.extractor_repository import apply_agent_extractors
+from app.services.evaluation.extractor_repository import \
+    as_extractor_dict as _as_dict
 from app.services.evaluation.extractor_repository import (
-    apply_agent_extractors,
-    load_agent_extractors,
-    load_evaluation_agents,
-)
-from app.services.evaluation.extractor_repository import (
-    as_extractor_dict as _as_dict,
-)
+    load_agent_extractors, load_evaluation_agents)
 
 
 def validate_agent_extractors(
@@ -67,9 +62,7 @@ def validate_agent_extractors(
     return None
 
 
-def validate_existing_extractors_against_family(
-    rows: list[EvaluationAgent], family: str | None
-) -> str | None:
+def validate_existing_extractors_against_family(rows: list[EvaluationAgent], family: str | None) -> str | None:
     """Re-check stored extractors when the evaluation's family changes.
 
     The family change is refused rather than left to orphan an extractor: the

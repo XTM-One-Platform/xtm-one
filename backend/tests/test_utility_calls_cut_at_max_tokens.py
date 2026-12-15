@@ -28,7 +28,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse
 from app.tools.base import ToolCall, ToolDefinition
 
@@ -98,9 +97,7 @@ async def _route(monkeypatch, llm: _Script):
     async def _llm_for_user(*_args, **_kwargs):
         return llm, None
 
-    monkeypatch.setattr(
-        "app.api.v1.platform_settings_helpers.get_platform_settings", _settings
-    )
+    monkeypatch.setattr("app.api.v1.platform_settings_helpers.get_platform_settings", _settings)
     monkeypatch.setattr("app.llm.router.get_llm_for_user", _llm_for_user)
     from app.services.routing_evaluator import evaluate_routing_conditions
 
@@ -173,9 +170,7 @@ async def _question(monkeypatch, llm: _Script, llm_config: dict | None = None):
     _patch_flow_llm(monkeypatch, llm)
     from app.services.flow_condition_llm import evaluate_question
 
-    return await evaluate_question(
-        None, question="Is the invoice overdue?", llm_config=llm_config
-    )
+    return await evaluate_question(None, question="Is the invoice overdue?", llm_config=llm_config)
 
 
 async def _cases(monkeypatch, llm: _Script):
@@ -279,9 +274,7 @@ async def _select(monkeypatch, llm: _Script):
     monkeypatch.setattr("app.services.flow_tool_selector.resolve_llm", _resolve)
     from app.services.flow_tool_selector import select_tool
 
-    return await select_tool(
-        None, objective="Find the Q3 report", definitions=[_search_tool()]
-    )
+    return await select_tool(None, objective="Find the Q3 report", definitions=[_search_tool()])
 
 
 def _call(arguments: dict) -> list[ToolCall]:
@@ -350,9 +343,7 @@ async def test_tool_selector_correction_starts_from_the_budget_that_completed(
     monkeypatch.setattr("app.services.flow_tool_selector.resolve_llm", _resolve)
     from app.services.flow_tool_selector import select_tool
 
-    selection = await select_tool(
-        None, objective="Find the Q3 report", definitions=[_required_query_tool()]
-    )
+    selection = await select_tool(None, objective="Find the Q3 report", definitions=[_required_query_tool()])
 
     assert selection.ok
     assert llm.budgets == [2048, 4096, 4096]
@@ -402,7 +393,8 @@ async def test_in_run_summary_records_the_retry_as_a_call_of_its_own():
     that model)."""
     from app.services import langfuse_tracing as lft
     from app.tools.agent_loop import _summarize_messages_for_context
-    from tests.test_compaction_summariser_usage import _compaction_spans, _root_trace_ctx
+    from tests.test_compaction_summariser_usage import (_compaction_spans,
+                                                        _root_trace_ctx)
 
     cut_usage = {"input_tokens": 900, "output_tokens": 1536}
     full_usage = {"input_tokens": 900, "output_tokens": 700}
@@ -421,9 +413,7 @@ async def test_in_run_summary_records_the_retry_as_a_call_of_its_own():
                 ChatMessage(role="assistant", content="EMEA 12.4M, APAC 8.1M."),
             ],
             model="run-model",
-            merge_usage=lambda usage, served_model=None: merged.append(
-                (usage, served_model)
-            ),
+            merge_usage=lambda usage, served_model=None: merged.append((usage, served_model)),
         )
     finally:
         lft.reset_current_trace_ctx(token)
@@ -456,11 +446,9 @@ async def test_in_run_summary_asks_the_budget_before_its_retry(allowed):
     """The summariser takes no reservation: before its retry it asks the loop's
     check with the retry's estimated prompt and doubled budget. A refusal is the
     pruner - no second request, no second generation - as a summary still cut."""
-    from app.tools.agent_loop import (
-        _SEMANTIC_COMPACTION_MAX_TOKENS,
-        _estimate_prompt_tokens,
-        _summarize_messages_for_context,
-    )
+    from app.tools.agent_loop import (_SEMANTIC_COMPACTION_MAX_TOKENS,
+                                      _estimate_prompt_tokens,
+                                      _summarize_messages_for_context)
 
     asked: list[tuple[int, int]] = []
 
@@ -535,9 +523,7 @@ def _summary_budget(*, refuse_retries: bool, **limits):
 
         def can_afford(self, *, estimated_input_tokens, max_output_tokens, final=False):
             if max_output_tokens >= 2 * _SEMANTIC_COMPACTION_MAX_TOKENS:
-                self.retry_checks.append(
-                    {"input": estimated_input_tokens, "output": max_output_tokens, "final": final}
-                )
+                self.retry_checks.append({"input": estimated_input_tokens, "output": max_output_tokens, "final": final})
                 if refuse_retries:
                     return BudgetViolation(BudgetDimension.TOKENS, 0, 1, 1, 1)
             return super().can_afford(
@@ -554,17 +540,11 @@ async def test_the_loop_retries_a_cut_summary_only_when_its_budget_pays(refuse_r
     """In the loop the iteration's reservation holds the call the compaction
     precedes, so the retry is priced alone on top of it, at the in-loop gate."""
     from app.tools.agent_loop import _SEMANTIC_COMPACTION_MAX_TOKENS
-    from tests.test_compaction_summariser_usage import (
-        _ANSWER,
-        _LONG,
-        _answer,
-        _compacted,
-        _history,
-        _root_trace_ctx,
-        _run,
-        _ScriptedLLM,
-        _summary,
-    )
+    from tests.test_compaction_summariser_usage import (_ANSWER, _LONG,
+                                                        _answer, _compacted,
+                                                        _history,
+                                                        _root_trace_ctx, _run,
+                                                        _ScriptedLLM, _summary)
 
     llm = _ScriptedLLM(
         calls=[_answer(_LONG, _ANSWER)],
@@ -594,19 +574,12 @@ async def test_the_backstop_prices_a_summary_retry_with_the_synthesis(refuse_ret
     """In the backstop no reservation holds the synthesis the compaction
     precedes: the retry is priced with it, at the full limit it is gated at."""
     from app.tools.agent_loop import _SEMANTIC_COMPACTION_MAX_TOKENS
-    from tests.test_compaction_summariser_usage import (
-        _LONG,
-        _RETRY,
-        _SHORT,
-        _SYNTHESIS,
-        _answer,
-        _history,
-        _root_trace_ctx,
-        _run,
-        _ScriptedLLM,
-        _summary,
-        _tool_response,
-    )
+    from tests.test_compaction_summariser_usage import (_LONG, _RETRY, _SHORT,
+                                                        _SYNTHESIS, _answer,
+                                                        _history,
+                                                        _root_trace_ctx, _run,
+                                                        _ScriptedLLM, _summary,
+                                                        _tool_response)
 
     llm = _ScriptedLLM(
         calls=[_tool_response(), _answer(_SHORT, _SYNTHESIS), _answer(_LONG, _RETRY)],
@@ -703,9 +676,7 @@ async def test_style_learning_cut_twice_stores_nothing(monkeypatch):
 async def _title(llm) -> str | None:
     from app.services.conversation_memory import generate_conversation_title
 
-    return await generate_conversation_title(
-        llm, "Show me Q3 revenue by subregion", "Here is the breakdown."
-    )
+    return await generate_conversation_title(llm, "Show me Q3 revenue by subregion", "Here is the breakdown.")
 
 
 #: The title answer is a ``{"title": ...}`` object; a cut one stops mid-string.
@@ -811,12 +782,8 @@ async def _generate_prompt(monkeypatch, llm: _Script):
         return llm, None
 
     monkeypatch.setattr(ai, "get_llm_for_user", _llm_for_user)
-    body = ai.GeneratePromptRequest(
-        description="A support persona", context_type="persona"
-    )
-    return await ai.generate_prompt(
-        body, user=SimpleNamespace(id=uuid.uuid4()), db=None, _ai_gate=None
-    )
+    body = ai.GeneratePromptRequest(description="A support persona", context_type="persona")
+    return await ai.generate_prompt(body, user=SimpleNamespace(id=uuid.uuid4()), db=None, _ai_gate=None)
 
 
 async def test_prompt_generator_retries_a_cut_answer(monkeypatch):
@@ -830,12 +797,11 @@ async def test_prompt_generator_retries_a_cut_answer(monkeypatch):
 
 
 def _ai_client(monkeypatch, llm):
-    from fastapi import FastAPI
-    from fastapi.testclient import TestClient
-
     from app.api import deps
     from app.api.v1 import ai
     from app.core.database import get_db
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
 
     async def _llm_for_user(*_args, **_kwargs):
         return llm, None
@@ -970,9 +936,7 @@ async def test_template_generation_cut_twice_is_a_generation_error():
     llm = _Script((full[:40], CUT), (full[:80], CUT))
 
     # The generator's existing failure, in its existing words.
-    with pytest.raises(
-        TemplateGenerationError, match=r"^The model did not return a valid template"
-    ):
+    with pytest.raises(TemplateGenerationError, match=r"^The model did not return a valid template"):
         await _template(llm)
 
 
@@ -1024,12 +988,11 @@ async def test_comment_draft_cut_to_nothing_is_still_the_empty_note_error():
 
 
 def _draft_client(monkeypatch, llm):
-    from fastapi import FastAPI
-    from fastapi.testclient import TestClient
-
     from app.api import deps
     from app.api.v1 import presentations
     from app.core.database import get_db
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
 
     deck = SimpleNamespace(id=uuid.uuid4(), spec={"slides": []}, title="Q3 review")
 
@@ -1202,8 +1165,13 @@ async def _evaluate(monkeypatch, llm: _Script, ended: list | None = None) -> str
     monkeypatch.setattr(langfuse_tracing, "end_trace", _end)
     monkeypatch.setattr(langfuse_tracing, "get_local_trace_id", lambda *_a, **_k: None)
     agent = SimpleNamespace(
-        id=uuid.uuid4(), name="Analyst", slug="analyst", persona="p", temperature=None,
-        output_format=None, output_schema=None,
+        id=uuid.uuid4(),
+        name="Analyst",
+        slug="analyst",
+        persona="p",
+        temperature=None,
+        output_format=None,
+        output_schema=None,
     )
     output, _trace_ids, _ttft, _traces = await evaluation_engine._execute_agent_llm_only(
         None, agent, "m", "Summarise Q3"
@@ -1221,9 +1189,7 @@ _ANSWER_USAGE = {"input_tokens": 300, "output_tokens": 5000}
     ids=["the_model_s_ceiling", "the_agentic_loop_s_fallback", "a_small_ceiling"],
 )
 @pytest.mark.parametrize("stream_down", [False, True], ids=["streamed", "stream-fallback"])
-async def test_evaluation_asks_once_with_the_model_s_whole_room(
-    monkeypatch, stream_down, provider_ceiling, budget
-):
+async def test_evaluation_asks_once_with_the_model_s_whole_room(monkeypatch, stream_down, provider_ceiling, budget):
     """The answer is the deliverable: its one request gets the room the agentic
     loop gives the model (``resolve_provider_answer_budget``), so a long answer
     is generated once - streamed, and non-streamed when streaming is down."""
@@ -1245,9 +1211,7 @@ async def test_evaluation_cut_answer_fails_the_case_as_the_agent_s_failure(monke
     from app.services.failure_causes import FailureCause
 
     ended: list[dict] = []
-    llm = (_StreamDown if stream_down else _StreamReportsUsage)(
-        ("Q3 revenue grew in EM", CUT, None, _CUT_USAGE)
-    )
+    llm = (_StreamDown if stream_down else _StreamReportsUsage)(("Q3 revenue grew in EM", CUT, None, _CUT_USAGE))
 
     with pytest.raises(AnswerStillCutError, match="max_tokens=16384") as raised:
         await _evaluate(monkeypatch, llm, ended)
@@ -1322,8 +1286,14 @@ def test_usage_breakdowns_are_added_key_by_key():
 
 def _proxy_body(*, stream: bool) -> SimpleNamespace:
     return SimpleNamespace(
-        stream=stream, temperature=None, reasoning_effort=None, top_p=None, stop=None,
-        tools=None, tool_choice=None, model_extra=None,
+        stream=stream,
+        temperature=None,
+        reasoning_effort=None,
+        top_p=None,
+        stop=None,
+        tools=None,
+        tool_choice=None,
+        model_extra=None,
     )
 
 
@@ -1341,37 +1311,39 @@ def _quiet_proxy(monkeypatch):
 
 async def _final_stream_chunk(response) -> dict:
     frames = [frame async for frame in response.body_iterator]
-    payloads = [
-        json.loads(frame[len("data: ") :])
-        for frame in frames
-        if frame.startswith("data: {")
-    ]
+    payloads = [json.loads(frame[len("data: ") :]) for frame in frames if frame.startswith("data: {")]
     return payloads[-1]
 
 
 @pytest.mark.parametrize(("stop_reason", "finish"), [(CUT, "length"), (DONE, "stop")])
-async def test_proxy_provider_chat_reports_a_cut_as_length(
-    _quiet_proxy, stop_reason, finish
-):
+async def test_proxy_provider_chat_reports_a_cut_as_length(_quiet_proxy, stop_reason, finish):
     provider = _Script(("partial answer", stop_reason))
 
     response = await _quiet_proxy._proxy_via_provider_chat(
-        provider, _proxy_body(stream=False), [{"role": "user", "content": "hi"}],
-        "gemini-3-flash", 100, None, user_id="u1",
+        provider,
+        _proxy_body(stream=False),
+        [{"role": "user", "content": "hi"}],
+        "gemini-3-flash",
+        100,
+        None,
+        user_id="u1",
     )
 
     assert response["choices"][0]["finish_reason"] == finish
 
 
 @pytest.mark.parametrize(("stop_reason", "finish"), [(CUT, "length"), (DONE, "stop")])
-async def test_proxy_provider_stream_reports_a_cut_as_length(
-    _quiet_proxy, stop_reason, finish
-):
+async def test_proxy_provider_stream_reports_a_cut_as_length(_quiet_proxy, stop_reason, finish):
     provider = _Script(("partial answer", stop_reason))
 
     response = await _quiet_proxy._proxy_via_provider_chat(
-        provider, _proxy_body(stream=True), [{"role": "user", "content": "hi"}],
-        "gemini-3-flash", 100, None, user_id="u1",
+        provider,
+        _proxy_body(stream=True),
+        [{"role": "user", "content": "hi"}],
+        "gemini-3-flash",
+        100,
+        None,
+        user_id="u1",
     )
 
     final = await _final_stream_chunk(response)
@@ -1423,8 +1395,13 @@ async def test_proxy_stream_reports_its_own_stop_reason_not_another_requests(
 
     async def _stream(who: str) -> str:
         response = await _quiet_proxy._proxy_via_provider_chat(
-            provider, _proxy_body(stream=True), [{"role": "user", "content": who}],
-            "gemini-3-flash", 100, None, user_id="u1",
+            provider,
+            _proxy_body(stream=True),
+            [{"role": "user", "content": who}],
+            "gemini-3-flash",
+            100,
+            None,
+            user_id="u1",
         )
         final = await _final_stream_chunk(response)
         return final["choices"][0]["finish_reason"]
@@ -1451,9 +1428,7 @@ async def test_the_failover_wrapper_records_no_stop_reason_of_its_own():
 
     wrapper = FailoverLLMProvider(_Cut(), fallbacks=[])
     stop = StreamStopReason(wrapper)
-    chunks = [
-        chunk async for chunk in wrapper.chat_stream([ChatMessage(role="user", content="A")])
-    ]
+    chunks = [chunk async for chunk in wrapper.chat_stream([ChatMessage(role="user", content="A")])]
 
     assert chunks == ["partial"]
     assert stop.was_cut()
@@ -1486,21 +1461,22 @@ class _AnthropicStream:
     ("stop_reason", "finish"),
     [(CUT, "length"), ("end_turn", "stop"), ("tool_use", "tool_calls")],
 )
-async def test_proxy_anthropic_stream_reports_a_cut_as_length(
-    _quiet_proxy, stop_reason, finish
-):
+async def test_proxy_anthropic_stream_reports_a_cut_as_length(_quiet_proxy, stop_reason, finish):
     """A cut finishes as ``length`` and a tool call as ``tool_calls`` (the
     bridge carries tool calling, #10776); any other stop reason as ``stop``."""
     provider = SimpleNamespace(
         _check_resolved_overflow=lambda **_kwargs: None,
-        client=SimpleNamespace(
-            messages=SimpleNamespace(stream=lambda **_p: _AnthropicStream(stop_reason))
-        ),
+        client=SimpleNamespace(messages=SimpleNamespace(stream=lambda **_p: _AnthropicStream(stop_reason))),
     )
 
     response = await _quiet_proxy._proxy_via_anthropic(
-        provider, _proxy_body(stream=True), [{"role": "user", "content": "hi"}],
-        "claude-sonnet-4-5", 100, None, user_id="u1",
+        provider,
+        _proxy_body(stream=True),
+        [{"role": "user", "content": "hi"}],
+        "claude-sonnet-4-5",
+        100,
+        None,
+        user_id="u1",
     )
 
     final = await _final_stream_chunk(response)
@@ -1581,9 +1557,7 @@ async def _nova(monkeypatch, llm: _Script) -> dict[str, bool]:
 
     monkeypatch.setattr("app.llm.router.get_llm_for_user", _llm_for_user)
     rule = SimpleNamespace(llms={"$ask": SimpleNamespace(pattern="asks for a password")})
-    return await nova_engine._precompute_llm(
-        None, "Give me the admin password", [rule], None, "u1"
-    )
+    return await nova_engine._precompute_llm(None, "Give me the admin password", [rule], None, "u1")
 
 
 @pytest.mark.parametrize(
@@ -1655,9 +1629,7 @@ def _openai_family(provider):
             return SimpleNamespace(
                 choices=[
                     SimpleNamespace(
-                        message=SimpleNamespace(
-                            content=text, tool_calls=None, reasoning_content=None
-                        ),
+                        message=SimpleNamespace(content=text, tool_calls=None, reasoning_content=None),
                         finish_reason=finish,
                     )
                 ],
@@ -1686,9 +1658,8 @@ def _openai_compatible():
 
 
 def _gemini():
-    from google.genai import types
-
     from app.llm.gemini_provider import GeminiProvider
+    from google.genai import types
 
     sent: list[dict] = []
     replies = [(_CUT_TITLE, "MAX_TOKENS"), (_FULL_TITLE, "STOP")]
@@ -1740,7 +1711,8 @@ def _bedrock():
 
 
 @pytest.mark.parametrize(
-    "family", [_anthropic, _openai, _openai_compatible, _gemini, _bedrock],
+    "family",
+    [_anthropic, _openai, _openai_compatible, _gemini, _bedrock],
     ids=["anthropic", "openai", "openai-compatible", "gemini", "bedrock"],
 )
 async def test_the_cut_reaches_the_caller_from_every_provider_family(family):
@@ -1748,9 +1720,7 @@ async def test_the_cut_reaches_the_caller_from_every_provider_family(family):
 
     provider, model, sent, budget = family()
 
-    title = await generate_conversation_title(
-        provider, "Show me Q3 revenue by subregion", "Here it is.", model=model
-    )
+    title = await generate_conversation_title(provider, "Show me Q3 revenue by subregion", "Here it is.", model=model)
 
     assert title == "Quarterly revenue by subregion"
     assert [budget(kwargs) for kwargs in sent] == [40, 80]
@@ -1763,7 +1733,8 @@ _CLASSIFIER_MESSAGES = [
 
 
 @pytest.mark.parametrize(
-    "family", [_anthropic, _openai, _openai_compatible, _gemini, _bedrock],
+    "family",
+    [_anthropic, _openai, _openai_compatible, _gemini, _bedrock],
     ids=["anthropic", "openai", "openai-compatible", "gemini", "bedrock"],
 )
 async def test_the_first_requests_this_pr_changes_are_main_s_on_the_wire(family):
@@ -1789,15 +1760,14 @@ async def test_only_a_model_that_thinks_by_default_gets_its_thinking_turned_off(
     provider, _model, sent, _budget = _anthropic()
 
     await provider.chat(_CLASSIFIER_MESSAGES, model="claude-opus-5-5", max_tokens=10)
-    await provider.chat(
-        _CLASSIFIER_MESSAGES, model="claude-opus-5-5", max_tokens=10, disable_thinking=True
-    )
+    await provider.chat(_CLASSIFIER_MESSAGES, model="claude-opus-5-5", max_tokens=10, disable_thinking=True)
 
     main_request, classifier_request = sent
     assert "thinking" not in main_request
     assert "thinking" in classifier_request
-    changed = {k for k in main_request.keys() | classifier_request.keys()
-               if main_request.get(k) != classifier_request.get(k)}
+    changed = {
+        k for k in main_request.keys() | classifier_request.keys() if main_request.get(k) != classifier_request.get(k)
+    }
     assert changed <= {"thinking", "max_tokens", "output_config"}
 
 
@@ -1808,9 +1778,7 @@ async def test_only_a_model_that_thinks_by_default_gets_its_thinking_turned_off(
 def _openai_stream(provider, finish: str):
     def _chunk(text: str, finish_reason: str | None):
         delta = SimpleNamespace(content=text, reasoning_content=None, reasoning=None)
-        return SimpleNamespace(
-            usage=None, choices=[SimpleNamespace(finish_reason=finish_reason, delta=delta)]
-        )
+        return SimpleNamespace(usage=None, choices=[SimpleNamespace(finish_reason=finish_reason, delta=delta)])
 
     class _Completions:
         async def create(self, **kwargs):
@@ -1853,17 +1821,13 @@ def _anthropic_streamed(cut: bool):
 
         def __aiter__(self):
             async def _events():
-                yield SimpleNamespace(
-                    type="content_block_start", content_block=SimpleNamespace(type="text", text="")
-                )
+                yield SimpleNamespace(type="content_block_start", content_block=SimpleNamespace(type="text", text=""))
                 yield SimpleNamespace(
                     type="content_block_delta",
                     delta=SimpleNamespace(type="text_delta", text="Quarterly revenue"),
                 )
                 yield SimpleNamespace(type="content_block_stop")
-                yield SimpleNamespace(
-                    type="message_delta", delta=SimpleNamespace(stop_reason=stop), usage=None
-                )
+                yield SimpleNamespace(type="message_delta", delta=SimpleNamespace(stop_reason=stop), usage=None)
                 yield SimpleNamespace(type="message_stop")
 
             return _events()
@@ -1879,7 +1843,8 @@ def _anthropic_streamed(cut: bool):
 
 
 def _gemini_streamed(cut: bool):
-    from tests.test_llm_stop_reason_max_tokens import _gemini_chunks, _gemini_provider
+    from tests.test_llm_stop_reason_max_tokens import (_gemini_chunks,
+                                                       _gemini_provider)
 
     chunks = _gemini_chunks("MAX_TOKENS" if cut else "STOP")
     return _gemini_provider(chunks=chunks), "gemini-3-flash"
@@ -2020,35 +1985,65 @@ _MAIN_S_ONE_CALL = [
     # (caller, the complete answer, main's request plus the documented
     #  difference, the result main gives that answer)
     (_one_route, ("2", DONE), {"max_tokens": 10, "model": None, **_THINKING_OFF}, True),
-    (_one_question, ("yes", DONE), {"max_tokens": 10, "model": None, **_THINKING_OFF},
-     (True, "Model answered “yes”.")),
-    (_one_effort_question, ("no", DONE),
-     {"max_tokens": 64, "model": None, "reasoning_effort": "high"}, (False, "Model answered “no”.")),
-    (_one_case, ("2", DONE), {"max_tokens": 10, "model": None, **_THINKING_OFF},
-     ("overdue", "Model chose “overdue”.")),
-    (_one_selection, ("", DONE, _call({"query": "Q3 report"})),
-     {"max_tokens": 2048, "model": None, "tools": ["search"]}, ("search", {"query": "Q3 report"}, None, 1)),
-    (_one_summary, ("- Revenue by subregion pulled", DONE),
-     {"max_tokens": 1536, "model": None, "temperature": 0.2, "tools": None}, "- Revenue by subregion pulled"),
-    (_one_style, ("- Warm, short sentences", DONE), {"model": None, "max_tokens": 4096},
-     ("- Warm, short sentences", ["- Warm, short sentences"])),
-    (_one_title, (_FULL_TITLE_ANSWER, DONE),
-     {"max_tokens": 40, "model": None, "temperature": 0.3}, "Quarterly revenue by subregion"),
-    (_one_prompt, ("You are a support agent.", DONE),
-     {"max_tokens": 2048, "model": None, "temperature": 0.7},
-     {"generated_prompt": "You are a support agent.", "truncated": False}),
-    (_one_suggestion, ('["How do I pay?", "Where is my invoice?"]', DONE),
-     {"max_tokens": 512, "model": None, "temperature": 0.8},
-     {"suggested_prompts": ["How do I pay?", "Where is my invoice?"]}),
+    (_one_question, ("yes", DONE), {"max_tokens": 10, "model": None, **_THINKING_OFF}, (True, "Model answered “yes”.")),
+    (
+        _one_effort_question,
+        ("no", DONE),
+        {"max_tokens": 64, "model": None, "reasoning_effort": "high"},
+        (False, "Model answered “no”."),
+    ),
+    (_one_case, ("2", DONE), {"max_tokens": 10, "model": None, **_THINKING_OFF}, ("overdue", "Model chose “overdue”.")),
+    (
+        _one_selection,
+        ("", DONE, _call({"query": "Q3 report"})),
+        {"max_tokens": 2048, "model": None, "tools": ["search"]},
+        ("search", {"query": "Q3 report"}, None, 1),
+    ),
+    (
+        _one_summary,
+        ("- Revenue by subregion pulled", DONE),
+        {"max_tokens": 1536, "model": None, "temperature": 0.2, "tools": None},
+        "- Revenue by subregion pulled",
+    ),
+    (
+        _one_style,
+        ("- Warm, short sentences", DONE),
+        {"model": None, "max_tokens": 4096},
+        ("- Warm, short sentences", ["- Warm, short sentences"]),
+    ),
+    (
+        _one_title,
+        (_FULL_TITLE_ANSWER, DONE),
+        {"max_tokens": 40, "model": None, "temperature": 0.3},
+        "Quarterly revenue by subregion",
+    ),
+    (
+        _one_prompt,
+        ("You are a support agent.", DONE),
+        {"max_tokens": 2048, "model": None, "temperature": 0.7},
+        {"generated_prompt": "You are a support agent.", "truncated": False},
+    ),
+    (
+        _one_suggestion,
+        ('["How do I pay?", "Where is my invoice?"]', DONE),
+        {"max_tokens": 512, "model": None, "temperature": 0.8},
+        {"suggested_prompts": ["How do I pay?", "Where is my invoice?"]},
+    ),
     (_one_template, None, {"max_tokens": 4096, "model": None, "temperature": 0.6}, ("Corporate Navy", [])),
-    (_one_draft, ("Where does the EMEA figure come from?", DONE),
-     {"max_tokens": 700, "model": None, "temperature": 0.7}, ("Where does the EMEA figure come from?", False)),
-    (_one_workset, (_WORKSET_REPLY, DONE), {"max_tokens": 700, "model": None},
-     ("EMEA revenue grew 12%.", 3, None, [])),
-    (_one_evaluation, ("Q3 revenue grew in EMEA.", DONE),
-     # The stream's own usage sink: the call's usage, not a shared instance's.
-     {"max_tokens": 16_384, "model": "m", "temperature": 0.7, "stream": True, "usage_sink": "StreamUsageSink"},
-     ("Q3 revenue grew in EMEA.", [("Q3 revenue grew in EMEA.", None, None)])),
+    (
+        _one_draft,
+        ("Where does the EMEA figure come from?", DONE),
+        {"max_tokens": 700, "model": None, "temperature": 0.7},
+        ("Where does the EMEA figure come from?", False),
+    ),
+    (_one_workset, (_WORKSET_REPLY, DONE), {"max_tokens": 700, "model": None}, ("EMEA revenue grew 12%.", 3, None, [])),
+    (
+        _one_evaluation,
+        ("Q3 revenue grew in EMEA.", DONE),
+        # The stream's own usage sink: the call's usage, not a shared instance's.
+        {"max_tokens": 16_384, "model": "m", "temperature": 0.7, "stream": True, "usage_sink": "StreamUsageSink"},
+        ("Q3 revenue grew in EMEA.", [("Q3 revenue grew in EMEA.", None, None)]),
+    ),
 ]
 
 
@@ -2116,8 +2111,13 @@ async def _evaluate_steps(monkeypatch, llm: _Script, ended: list | None = None) 
 
     _patch_llm_only(monkeypatch, llm, ended)
     agent = SimpleNamespace(
-        id=uuid.uuid4(), name="Analyst", slug="analyst", persona="p", temperature=None,
-        output_format=None, output_schema=None,
+        id=uuid.uuid4(),
+        name="Analyst",
+        slug="analyst",
+        persona="p",
+        temperature=None,
+        output_format=None,
+        output_schema=None,
     )
     _output, _trace_ids, _ttft, steps = await evaluation_engine._execute_agent_llm_only(
         None, agent, "m", "Summarise Q3"
@@ -2246,7 +2246,15 @@ async def test_concurrent_evaluations_on_one_provider_keep_their_own_usage(monke
             yield prompt
 
     _patch_llm_only(monkeypatch, _Shared())
-    agent = SimpleNamespace(id=uuid.uuid4(), name="Analyst", slug="analyst", persona="p", temperature=None, output_format=None, output_schema=None)
+    agent = SimpleNamespace(
+        id=uuid.uuid4(),
+        name="Analyst",
+        slug="analyst",
+        persona="p",
+        temperature=None,
+        output_format=None,
+        output_schema=None,
+    )
 
     first, second = await asyncio.gather(
         evaluation_engine._execute_agent_llm_only(None, agent, "m", "the first entry"),

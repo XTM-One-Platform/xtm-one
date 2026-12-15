@@ -44,14 +44,13 @@ from typing import Any, NoReturn
 
 import attrs
 import jsonschema
+from app.core.cpu_time import CpuStopwatch, thread_search_time
 from jsonschema import _legacy_keywords
 from jsonschema._utils import extras_msg
 from jsonschema.exceptions import ValidationError
 from referencing import Registry, Specification
 from referencing.exceptions import NoSuchResource
 from referencing.jsonschema import lookup_recursive_ref, specification_with
-
-from app.core.cpu_time import CpuStopwatch, thread_search_time
 
 try:  # arrives with tiktoken, a pinned dependency
     import regex as bounded_regex

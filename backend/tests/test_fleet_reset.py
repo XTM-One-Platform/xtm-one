@@ -15,7 +15,6 @@ from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
-
 from app.agents.fleet_seed import SEEDED_FLEET_AUTONOMY_LEVEL
 from app.models.fleet import FLEET_ROLE_CONNECTED, FLEET_ROLE_MEMBER
 from app.services import fleet_control, fleet_reset

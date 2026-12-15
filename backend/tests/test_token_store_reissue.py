@@ -17,7 +17,6 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 import redis.asyncio as redis_asyncio
-
 from app.services import token_store
 
 

@@ -59,16 +59,15 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import and_, delete, or_, select, update
-from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.utils import format_exception_message, safe_uuid
 from app.models.chat import Conversation
 from app.models.conversation_channel_binding import ConversationChannelBinding
 from app.models.file_attachment import FileAttachment
 from app.services.channel_notices import notice
 from app.services.chat_turn_guard import CHANNEL_QUEUE_TTL_SECONDS
+from sqlalchemy import and_, delete, or_, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -170,10 +169,7 @@ def not_continuable_detail(conv: Any) -> str | None:
         return None
     label = channel_label(getattr(conv, "channel", None) or "another channel")
     if getattr(conv, "channel", None) in CONTINUABLE_CHANNELS:
-        return (
-            f"This conversation is a {label} thread shared with other people. "
-            f"Continue it in {label}."
-        )
+        return f"This conversation is a {label} thread shared with other people. Continue it in {label}."
     return f"This conversation can only be continued in {label}."
 
 
@@ -201,15 +197,10 @@ async def platform_chat_refusal(db: AsyncSession, conv: Any) -> str | None:
     if refusal:
         return refusal
     bound = await db.execute(
-        select(ConversationChannelBinding.id)
-        .where(ConversationChannelBinding.conversation_id == conv.id)
-        .limit(1)
+        select(ConversationChannelBinding.id).where(ConversationChannelBinding.conversation_id == conv.id).limit(1)
     )
     if getattr(conv, "channel", None) in CONTINUABLE_CHANNELS or bound.scalar_one_or_none():
-        return (
-            "This conversation is continued in Slack or Teams. Continue it there "
-            "or in the web app."
-        )
+        return "This conversation is continued in Slack or Teams. Continue it there or in the web app."
     return None
 
 
@@ -463,9 +454,7 @@ async def bind_thread(
     )
 
 
-async def list_bindings(
-    db: AsyncSession, conversation_id: uuid.UUID
-) -> list[ConversationChannelBinding]:
+async def list_bindings(db: AsyncSession, conversation_id: uuid.UUID) -> list[ConversationChannelBinding]:
     """The threads a conversation continues in, oldest first."""
     result = await db.execute(
         select(ConversationChannelBinding)
@@ -475,9 +464,7 @@ async def list_bindings(
     return list(result.scalars().all())
 
 
-async def unbind_conversation(
-    db: AsyncSession, conversation_id: uuid.UUID, channel: str
-) -> int:
+async def unbind_conversation(db: AsyncSession, conversation_id: uuid.UUID, channel: str) -> int:
     """Stop continuing a conversation in *channel*. Returns how many threads."""
     result = await db.execute(
         delete(ConversationChannelBinding).where(
@@ -531,10 +518,7 @@ async def audit_released_threads(
             entity_type="conversation",
             entity_id=conversation_id,
             entity_name=title,
-            summary=(
-                f"'{user.email}' stopped continuing conversation '{title}' in "
-                f"{channel_label(channel)}: {how}"
-            ),
+            summary=(f"'{user.email}' stopped continuing conversation '{title}' in {channel_label(channel)}: {how}"),
             details={"conversation_id": str(conversation_id), "channel": channel},
         )
 
@@ -612,8 +596,7 @@ class ChannelTurn:
             token = await chat_turn_guard.acquire_turn(cid, channel=self.channel)
         except Exception as exc:
             logger.warning(
-                "Turn guard unavailable for a %s message on conversation %s; "
-                "running it unguarded: %s",
+                "Turn guard unavailable for a %s message on conversation %s; running it unguarded: %s",
                 self.channel,
                 cid,
                 format_exception_message(exc),
@@ -643,16 +626,12 @@ class ChannelTurn:
         from app.services import chat_turn_stream
 
         try:
-            self.publisher = chat_turn_stream.TurnPublisher(
-                self.conversation_id, self.token, origin=self._origin
-            )
+            self.publisher = chat_turn_stream.TurnPublisher(self.conversation_id, self.token, origin=self._origin)
             self.publisher.start()
         except Exception as exc:
             logger.debug("Channel turn fan-out unavailable: %s", format_exception_message(exc))
             self.publisher = None
-        self._keepalive = asyncio.create_task(
-            self._keep_alive(), name=f"channel-turn:{self.conversation_id}"
-        )
+        self._keepalive = asyncio.create_task(self._keep_alive(), name=f"channel-turn:{self.conversation_id}")
 
     async def _keep_alive(self) -> None:
         from app.services import chat_turn_guard
@@ -689,13 +668,9 @@ class ChannelTurn:
             return
         from app.services import chat_turn_stream
 
-        chat_turn_stream.publish_user_message(
-            str(self.conversation_id), message, origin=self._origin
-        )
+        chat_turn_stream.publish_user_message(str(self.conversation_id), message, origin=self._origin)
 
-    def finish(
-        self, *, message_id: str | None, content: str, content_format: str | None = None
-    ) -> None:
+    def finish(self, *, message_id: str | None, content: str, content_format: str | None = None) -> None:
         """End the turn for its web viewers with its stored reply.
 
         *content_format*: the reply's markup when it is not Markdown, as
@@ -787,6 +762,7 @@ class QueuedMessageUndeliverableError(Exception):
     sender told (:func:`_tell_dropped`).
     """
 
+
 #: Said when the queue cannot be read and a turn holds the conversation.
 TURN_BUSY_NOTICE = notice("channel_turn_busy")
 
@@ -864,10 +840,7 @@ def _inbound_from_queue(items: list[dict]) -> Any:
 
 def _queued_file_ids(items: list[dict]) -> list[str]:
     return [
-        str(file_id)
-        for item in items
-        for file_id in item.get("file_ids") or []
-        if isinstance(file_id, str) and file_id
+        str(file_id) for item in items for file_id in item.get("file_ids") or [] if isinstance(file_id, str) and file_id
     ]
 
 
@@ -919,18 +892,22 @@ async def claim_queued_files(
     if not wanted:
         return []
     rows = (
-        await db.execute(
-            update(FileAttachment)
-            .where(
-                FileAttachment.id.in_(wanted),
-                FileAttachment.user_id == user_id,
-                FileAttachment.source == queued_file_source(channel),
-                FileAttachment.message_id.is_(None),
+        (
+            await db.execute(
+                update(FileAttachment)
+                .where(
+                    FileAttachment.id.in_(wanted),
+                    FileAttachment.user_id == user_id,
+                    FileAttachment.source == queued_file_source(channel),
+                    FileAttachment.message_id.is_(None),
+                )
+                .values(source=f"channel:{channel}")
+                .returning(FileAttachment)
             )
-            .values(source=f"channel:{channel}")
-            .returning(FileAttachment)
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     by_id = {row.id: row for row in rows}
     return [by_id[file_id] for file_id in wanted if file_id in by_id]
 
@@ -1025,9 +1002,7 @@ async def take_turn_or_queue(
         # A message a dead holder claimed is owed first, too.
         owed = bool(waiting) or await chat_turn_guard.channel_messages_owed(cid)
     except Exception as exc:
-        logger.warning(
-            "Channel queue of conversation %s unreadable: %s", cid, format_exception_message(exc)
-        )
+        logger.warning("Channel queue of conversation %s unreadable: %s", cid, format_exception_message(exc))
         waiting, owed = 0, False
     if not owed and await turn.acquire(cid):
         return None
@@ -1267,10 +1242,9 @@ async def _sender(email: str | None) -> Any:
     """The platform user a queued message came from, ``None`` when unknown."""
     if not email:
         return None
-    from sqlalchemy import func
-
     from app.core.database import async_session
     from app.models.user import User
+    from sqlalchemy import func
 
     async with async_session() as db:
         return await db.scalar(select(User).where(func.lower(User.email) == email.lower()).limit(1))
@@ -1321,9 +1295,7 @@ async def drain_channel_queue(conversation_id: str) -> bool:
         if raw_head is None:
             return False
         head = _decode_queue_item(raw_head)
-        token = await chat_turn_guard.acquire_turn(
-            cid, channel=head["channel"] if head else CONTINUABLE_CHANNELS[0]
-        )
+        token = await chat_turn_guard.acquire_turn(cid, channel=head["channel"] if head else CONTINUABLE_CHANNELS[0])
         if not token:
             return False
         await _requeue_claimed(cid, token, recovered=True)

@@ -27,7 +27,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services.investigation_orchestrator import Evidence, SourceOutcome
 from app.services.investigation_packs import SOURCE_KINDS, SourceDefinition
 
@@ -73,7 +72,9 @@ def test_only_http_sources_have_a_url() -> None:
     non-HTTP source into a single identity.
     """
     kb = SourceDefinition(
-        name="Corpus", subject_types=("cve",), kind="knowledge_base",
+        name="Corpus",
+        subject_types=("cve",),
+        kind="knowledge_base",
         knowledge_base_ids=("11111111-1111-1111-1111-111111111111",),
     )
     with pytest.raises(ValueError, match="it has no URL"):
@@ -86,17 +87,20 @@ def test_every_kind_describes_what_it_was_asked() -> None:
     "What did this source get asked?" is the first question an analyst has
     about a surprising result.
     """
-    http = SourceDefinition(
-        name="NVD", subject_types=("cve",), url_template="https://x.test/{value}"
-    )
+    http = SourceDefinition(name="NVD", subject_types=("cve",), url_template="https://x.test/{value}")
     kb = SourceDefinition(
-        name="Corpus", subject_types=("cve",), kind="knowledge_base",
+        name="Corpus",
+        subject_types=("cve",),
+        kind="knowledge_base",
         knowledge_base_ids=("11111111-1111-1111-1111-111111111111",),
     )
     mcp = SourceDefinition(
-        name="Lookup", subject_types=("cve",), kind="mcp_tool",
+        name="Lookup",
+        subject_types=("cve",),
+        kind="mcp_tool",
         mcp_server_id="22222222-2222-2222-2222-222222222222",
-        mcp_tool_name="lookup_cve", mcp_argument="cve_id",
+        mcp_tool_name="lookup_cve",
+        mcp_argument="cve_id",
     )
     assert http.describe("CVE-1") == "https://x.test/CVE-1"
     assert "knowledge base" in kb.describe("CVE-1")
@@ -112,15 +116,21 @@ def test_identity_is_kind_aware() -> None:
     bases would have planned only one of them.
     """
     a = SourceDefinition(
-        name="A", subject_types=("cve",), kind="knowledge_base",
+        name="A",
+        subject_types=("cve",),
+        kind="knowledge_base",
         knowledge_base_ids=("11111111-1111-1111-1111-111111111111",),
     )
     b = SourceDefinition(
-        name="B", subject_types=("cve",), kind="knowledge_base",
+        name="B",
+        subject_types=("cve",),
+        kind="knowledge_base",
         knowledge_base_ids=("33333333-3333-3333-3333-333333333333",),
     )
     same_as_a = SourceDefinition(
-        name="A again", subject_types=("cve",), kind="knowledge_base",
+        name="A again",
+        subject_types=("cve",),
+        kind="knowledge_base",
         knowledge_base_ids=("11111111-1111-1111-1111-111111111111",),
     )
     assert a.identity() != b.identity()
@@ -177,9 +187,7 @@ def _install_mcp(monkeypatch, manager, *, server=None):
     """Point the querier at the fake manager and a fake server row."""
     import app.services.investigation_queriers as mod
 
-    srv = server if server is not None else SimpleNamespace(
-        id=uuid.uuid4(), name="Mock CTI", enabled=True
-    )
+    srv = server if server is not None else SimpleNamespace(id=uuid.uuid4(), name="Mock CTI", enabled=True)
     if srv is not None and not hasattr(srv, "investigation_tool_name"):
         srv.investigation_tool_name = "lookup_cve"
 
@@ -187,9 +195,7 @@ def _install_mcp(monkeypatch, manager, *, server=None):
         async def get(self, _model, _pk, **_kw):
             return srv
 
-    monkeypatch.setattr(
-        "app.tools.mcp_client.MCPManager", lambda: manager, raising=True
-    )
+    monkeypatch.setattr("app.tools.mcp_client.MCPManager", lambda: manager, raising=True)
     monkeypatch.setattr(
         "app.api.v1.helpers.build_mcp_runtime",
         _async_runtime(lambda _s: SimpleNamespace()),
@@ -200,8 +206,12 @@ def _install_mcp(monkeypatch, manager, *, server=None):
 
 def _mcp_source(server_id: str) -> SourceDefinition:
     return SourceDefinition(
-        name="CTI lookup", subject_types=("cve",), kind="mcp_tool",
-        mcp_server_id=server_id, mcp_tool_name="lookup_cve", mcp_argument="cve_id",
+        name="CTI lookup",
+        subject_types=("cve",),
+        kind="mcp_tool",
+        mcp_server_id=server_id,
+        mcp_tool_name="lookup_cve",
+        mcp_argument="cve_id",
     )
 
 
@@ -210,9 +220,7 @@ async def test_a_withdrawn_designation_stops_the_call(monkeypatch) -> None:
     """Re-authorised at call time: a designation withdrawn while the run was
     queued must not let it call the tool."""
     manager = _FakeManager(result=SimpleNamespace(content="x", is_error=False))
-    srv = SimpleNamespace(
-        id=uuid.uuid4(), name="Mock CTI", enabled=True, investigation_tool_name=None
-    )
+    srv = SimpleNamespace(id=uuid.uuid4(), name="Mock CTI", enabled=True, investigation_tool_name=None)
     querier, _ = _install_mcp(monkeypatch, manager, server=srv)
 
     outcome = await querier(_mcp_source(str(srv.id)), "CVE-2024-3400", "q")
@@ -255,9 +263,7 @@ async def test_a_server_the_caller_can_no_longer_see_is_not_called(monkeypatch) 
     import app.services.investigation_queriers as mod
 
     manager = _FakeManager(result=SimpleNamespace(content="x", is_error=False))
-    srv = SimpleNamespace(
-        id=uuid.uuid4(), name="Mock CTI", enabled=True, investigation_tool_name="lookup_cve"
-    )
+    srv = SimpleNamespace(id=uuid.uuid4(), name="Mock CTI", enabled=True, investigation_tool_name="lookup_cve")
 
     class _UnsharedDB:
         async def get(self, _model, _pk, **_kw):
@@ -281,9 +287,7 @@ async def test_a_server_the_caller_can_no_longer_see_is_not_called(monkeypatch) 
 
 @pytest.mark.asyncio
 async def test_an_mcp_answer_cites_the_server_and_the_tool(monkeypatch) -> None:
-    manager = _FakeManager(
-        result=SimpleNamespace(content="CVE-2024-3400: PAN-OS command injection", is_error=False)
-    )
+    manager = _FakeManager(result=SimpleNamespace(content="CVE-2024-3400: PAN-OS command injection", is_error=False))
     querier, srv = _install_mcp(monkeypatch, manager)
     outcome = await querier(_mcp_source(str(srv.id)), "CVE-2024-3400", "q")
 
@@ -327,9 +331,7 @@ async def test_an_mcp_tool_that_answers_nothing_is_empty_not_an_error(monkeypatc
 
 @pytest.mark.asyncio
 async def test_a_tool_that_refuses_keeps_its_own_message(monkeypatch) -> None:
-    manager = _FakeManager(
-        result=SimpleNamespace(content="rate limit exceeded, retry in 60s", is_error=True)
-    )
+    manager = _FakeManager(result=SimpleNamespace(content="rate limit exceeded, retry in 60s", is_error=True))
     querier, srv = _install_mcp(monkeypatch, manager)
     outcome = await querier(_mcp_source(str(srv.id)), "CVE-2024-3400", "q")
 
@@ -401,6 +403,7 @@ async def test_the_dispatcher_routes_by_kind() -> None:
         async def _q(source, subject, query):
             seen.append(tag)
             return SourceOutcome(findings_count=1)
+
         return _q
 
     dispatcher = mod.make_dispatching_querier(SimpleNamespace(), http_querier=_recorder("http"))
@@ -428,7 +431,9 @@ async def test_an_unknown_kind_fails_one_step_not_the_run() -> None:
 
 def _kb_source(*kb_ids: str) -> SourceDefinition:
     return SourceDefinition(
-        name="Threat corpus", subject_types=("cve",), kind="knowledge_base",
+        name="Threat corpus",
+        subject_types=("cve",),
+        kind="knowledge_base",
         knowledge_base_ids=kb_ids or ("11111111-1111-1111-1111-111111111111",),
     )
 
@@ -510,9 +515,7 @@ async def test_a_knowledge_base_hit_cites_the_document_by_name(monkeypatch) -> N
     technically provenance, and useless to the analyst it is for.
     """
     doc = uuid.uuid4()
-    querier, _db = _install_kb(
-        monkeypatch, hits=[_hit(doc)], names={doc: "APT29-campaign-2024.pdf"}
-    )
+    querier, _db = _install_kb(monkeypatch, hits=[_hit(doc)], names={doc: "APT29-campaign-2024.pdf"})
     outcome = await querier(_kb_source(), "CVE-2024-3400", "q")
 
     assert outcome.error_type is None
@@ -539,9 +542,7 @@ async def test_passages_from_one_document_count_once(monkeypatch) -> None:
     "3 findings" for them would inflate the coverage the block shows.
     """
     doc = uuid.uuid4()
-    querier, _ = _install_kb(
-        monkeypatch, hits=[_hit(doc), _hit(doc), _hit(doc)], names={doc: "one-report.pdf"}
-    )
+    querier, _ = _install_kb(monkeypatch, hits=[_hit(doc), _hit(doc), _hit(doc)], names={doc: "one-report.pdf"})
     outcome = await querier(_kb_source(), "CVE-2024-3400", "q")
 
     assert outcome.findings_count == 1
@@ -564,9 +565,7 @@ async def test_a_corpus_with_no_match_is_empty_not_an_error(monkeypatch) -> None
 async def test_no_embedding_provider_is_unreachable_not_invalid(monkeypatch) -> None:
     """Nothing about the corpus is wrong — the thing that turns a question
     into a vector is simply not answering, and the remediation differs."""
-    querier, _ = _install_kb(
-        monkeypatch, hits=[], names={}, embed=RuntimeError("no embedding provider configured")
-    )
+    querier, _ = _install_kb(monkeypatch, hits=[], names={}, embed=RuntimeError("no embedding provider configured"))
     outcome = await querier(_kb_source(), "CVE-2024-3400", "q")
 
     assert outcome.error_type == "unreachable"
@@ -601,9 +600,7 @@ async def test_a_capped_read_is_degraded_not_complete(monkeypatch) -> None:
     assert "holds more" in (outcome.detail or "")
     assert outcome.detail_code == "source.kb_capped"
     assert outcome.detail_params == {"top_k": mod.KB_TOP_K}
-    assert outcome.findings_count == mod.KB_TOP_K, (
-        "the extra passage is a probe for 'is there more', not a result"
-    )
+    assert outcome.findings_count == mod.KB_TOP_K, "the extra passage is a probe for 'is there more', not a result"
 
 
 @pytest.mark.asyncio
@@ -682,10 +679,15 @@ def _arg(schema):
 
 
 def test_the_single_required_text_parameter_takes_the_subject() -> None:
-    assert _arg({
-        "properties": {"indicator": {"type": "string"}, "limit": {"type": "integer"}},
-        "required": ["indicator"],
-    }) == "indicator"
+    assert (
+        _arg(
+            {
+                "properties": {"indicator": {"type": "string"}, "limit": {"type": "integer"}},
+                "required": ["indicator"],
+            }
+        )
+        == "indicator"
+    )
 
 
 def test_two_required_text_parameters_place_nothing() -> None:
@@ -695,30 +697,43 @@ def test_two_required_text_parameters_place_nothing() -> None:
     repository — a well-formed call that asks the wrong question and reports
     its answer as evidence.
     """
-    assert _arg({
-        "properties": {"repository": {"type": "string"}, "query": {"type": "string"}},
-        "required": ["repository", "query"],
-    }) is None
+    assert (
+        _arg(
+            {
+                "properties": {"repository": {"type": "string"}, "query": {"type": "string"}},
+                "required": ["repository", "query"],
+            }
+        )
+        is None
+    )
 
 
 def test_a_required_non_text_parameter_places_nothing() -> None:
     """The call would fail on the missing parameter anyway; failing here says why."""
-    assert _arg({
-        "properties": {"query": {"type": "string"}, "board_id": {"type": "integer"}},
-        "required": ["query", "board_id"],
-    }) is None
-    assert _arg({
-        "properties": {"since": {"type": "integer"}},
-        "required": ["since"],
-    }) is None
+    assert (
+        _arg(
+            {
+                "properties": {"query": {"type": "string"}, "board_id": {"type": "integer"}},
+                "required": ["query", "board_id"],
+            }
+        )
+        is None
+    )
+    assert (
+        _arg(
+            {
+                "properties": {"since": {"type": "integer"}},
+                "required": ["since"],
+            }
+        )
+        is None
+    )
 
 
 def test_an_optional_parameter_is_used_only_when_it_is_the_only_one() -> None:
     """Tools that require nothing are common; two optional strings still tie."""
     assert _arg({"properties": {"q": {"type": "string"}}, "required": []}) == "q"
-    assert _arg({
-        "properties": {"q": {"type": "string"}, "lang": {"type": "string"}}
-    }) is None
+    assert _arg({"properties": {"q": {"type": "string"}, "lang": {"type": "string"}}}) is None
 
 
 def test_an_untyped_or_union_parameter_counts_as_text() -> None:
@@ -727,9 +742,7 @@ def test_an_untyped_or_union_parameter_counts_as_text() -> None:
     Treating either as "not text" would refuse tools that work perfectly well.
     """
     assert _arg({"properties": {"q": {}}, "required": ["q"]}) == "q"
-    assert _arg({
-        "properties": {"q": {"type": ["string", "null"]}}, "required": ["q"]
-    }) == "q"
+    assert _arg({"properties": {"q": {"type": ["string", "null"]}}, "required": ["q"]}) == "q"
 
 
 def test_a_missing_or_malformed_schema_places_nothing() -> None:
@@ -746,26 +759,38 @@ def test_a_real_fastmcp_schema_resolves() -> None:
     `title` keys FastMCP adds, which a stricter reading of "properties" would
     have tripped over.
     """
-    assert _arg({
-        "properties": {"indicator": {"title": "Indicator", "type": "string"}},
-        "required": ["indicator"],
-        "title": "lookup_indicatorArguments",
-        "type": "object",
-    }) == "indicator"
+    assert (
+        _arg(
+            {
+                "properties": {"indicator": {"title": "Indicator", "type": "string"}},
+                "required": ["indicator"],
+                "title": "lookup_indicatorArguments",
+                "type": "object",
+            }
+        )
+        == "indicator"
+    )
 
 
 def test_an_unpinned_source_says_the_argument_is_decided_later() -> None:
     """The plan is rendered before the tool is called, so `describe` must not
     name an argument the source has not chosen."""
     source = SourceDefinition(
-        name="Registry", subject_types=("cve",), kind="mcp_tool",
-        mcp_server_id=str(uuid.uuid4()), mcp_tool_name="lookup",
+        name="Registry",
+        subject_types=("cve",),
+        kind="mcp_tool",
+        mcp_server_id=str(uuid.uuid4()),
+        mcp_tool_name="lookup",
     )
     assert source.describe("CVE-2024-3400") == "lookup(…='CVE-2024-3400')"
 
     pinned = SourceDefinition(
-        name="Registry", subject_types=("cve",), kind="mcp_tool",
-        mcp_server_id=str(uuid.uuid4()), mcp_tool_name="lookup", mcp_argument="q",
+        name="Registry",
+        subject_types=("cve",),
+        kind="mcp_tool",
+        mcp_server_id=str(uuid.uuid4()),
+        mcp_tool_name="lookup",
+        mcp_argument="q",
     )
     assert pinned.describe("CVE-2024-3400") == "lookup(q='CVE-2024-3400')"
 
@@ -806,7 +831,8 @@ def test_the_most_cited_pages_become_second_hop_steps() -> None:
 
 def test_the_number_of_second_hop_steps_is_bounded() -> None:
     """Every lead spends an iteration a planned source would have had."""
-    from app.services.investigation_queriers import MAX_SEARCH_LEADS, _pages_worth_reading
+    from app.services.investigation_queriers import (MAX_SEARCH_LEADS,
+                                                     _pages_worth_reading)
 
     answer = _search_answer(*[(f"https://p{i}.example/", f"P{i}") for i in range(20)])
     assert len(_pages_worth_reading(answer)) == MAX_SEARCH_LEADS
@@ -836,10 +862,9 @@ def test_the_leads_are_distinct_sources_so_the_loop_can_dedupe_them() -> None:
     into one would silently drop pages."""
     from app.services.investigation_queriers import _pages_worth_reading
 
-    leads = _pages_worth_reading(
-        _search_answer(("https://a.example/", "A"), ("https://b.example/", "B"))
-    )
+    leads = _pages_worth_reading(_search_answer(("https://a.example/", "A"), ("https://b.example/", "B")))
     assert len({lead.identity() for lead in leads}) == 2
+
 
 # ── A source that never answers ─────────────────────────────────────────────
 #
@@ -876,9 +901,7 @@ class _HangingManager(_FakeManager):
 
 @pytest.mark.parametrize("hang_on", ["connect", "execute"])
 @pytest.mark.asyncio
-async def test_an_mcp_server_that_never_answers_times_out(
-    monkeypatch, hang_on
-) -> None:
+async def test_an_mcp_server_that_never_answers_times_out(monkeypatch, hang_on) -> None:
     import app.services.investigation_queriers as mod
 
     monkeypatch.setattr(mod, "SOURCE_CALL_TIMEOUT", 0.05)
@@ -888,9 +911,7 @@ async def test_an_mcp_server_that_never_answers_times_out(
     )
     querier, srv = _install_mcp(monkeypatch, manager)
 
-    outcome = await asyncio.wait_for(
-        querier(_mcp_source(str(srv.id)), "CVE-2024-3400", "q"), timeout=5
-    )
+    outcome = await asyncio.wait_for(querier(_mcp_source(str(srv.id)), "CVE-2024-3400", "q"), timeout=5)
 
     assert outcome.error_type == "timeout"
     assert outcome.detail_code == "source.timed_out"
@@ -914,14 +935,10 @@ async def test_an_embedding_provider_that_never_answers_times_out(
     async def _provider(_db):
         return SimpleNamespace(embed=_hang), "m", None
 
-    monkeypatch.setattr(
-        "app.llm.router.get_embedding_provider", _provider, raising=True
-    )
+    monkeypatch.setattr("app.llm.router.get_embedding_provider", _provider, raising=True)
     querier = mod.make_knowledge_base_querier(SimpleNamespace())
 
-    outcome = await asyncio.wait_for(
-        querier(_kb_source(), "CVE-2024-3400", "q"), timeout=5
-    )
+    outcome = await asyncio.wait_for(querier(_kb_source(), "CVE-2024-3400", "q"), timeout=5)
     assert outcome.error_type == "timeout"
     assert outcome.detail_code == "source.timed_out"
 
@@ -937,9 +954,7 @@ async def test_a_knowledge_base_search_that_never_returns_times_out(
     async def _hang(*_a, **_k):
         await asyncio.Event().wait()  # pragma: no cover
 
-    monkeypatch.setattr(
-        "app.services.hybrid_search.hybrid_search_embeddings", _hang, raising=True
-    )
+    monkeypatch.setattr("app.services.hybrid_search.hybrid_search_embeddings", _hang, raising=True)
 
     async def _provider(_db):
         async def _embed(_t, model=None):
@@ -947,14 +962,10 @@ async def test_a_knowledge_base_search_that_never_returns_times_out(
 
         return SimpleNamespace(embed=_embed), "m", None
 
-    monkeypatch.setattr(
-        "app.llm.router.get_embedding_provider", _provider, raising=True
-    )
+    monkeypatch.setattr("app.llm.router.get_embedding_provider", _provider, raising=True)
     querier = mod.make_knowledge_base_querier(SimpleNamespace())
 
-    outcome = await asyncio.wait_for(
-        querier(_kb_source(), "CVE-2024-3400", "q"), timeout=5
-    )
+    outcome = await asyncio.wait_for(querier(_kb_source(), "CVE-2024-3400", "q"), timeout=5)
     assert outcome.error_type == "timeout"
 
 
@@ -1035,8 +1046,11 @@ async def test_the_search_covers_the_corpora_the_caller_may_see(monkeypatch) -> 
     doc = uuid.uuid4()
     kept, unshared = str(uuid.uuid4()), str(uuid.uuid4())
     querier, _ = _install_kb(
-        monkeypatch, hits=[_hit(doc)], names={doc: "d.pdf"},
-        user_id=str(uuid.uuid4()), captured=captured,
+        monkeypatch,
+        hits=[_hit(doc)],
+        names={doc: "d.pdf"},
+        user_id=str(uuid.uuid4()),
+        captured=captured,
     )
     _route_sessions_to(monkeypatch, _VisibilityDB([kept], {doc: "d.pdf"}))
 
@@ -1051,7 +1065,11 @@ async def test_the_search_covers_the_corpora_the_caller_may_see(monkeypatch) -> 
 async def test_a_corpus_the_caller_can_no_longer_see_is_not_searched(monkeypatch) -> None:
     captured: dict = {}
     querier, _ = _install_kb(
-        monkeypatch, hits=[], names={}, user_id=str(uuid.uuid4()), captured=captured,
+        monkeypatch,
+        hits=[],
+        names={},
+        user_id=str(uuid.uuid4()),
+        captured=captured,
     )
     _route_sessions_to(monkeypatch, _VisibilityDB([], {}))
 
@@ -1115,10 +1133,7 @@ async def test_a_successful_tool_result_is_redacted_before_it_is_quoted(
 ) -> None:
     manager = _FakeManager(
         result=SimpleNamespace(
-            content=(
-                "Lookup succeeded. Request was: "
-                f'{{"Authorization": "{_SECRET}"}} — 3 records found.'
-            ),
+            content=(f'Lookup succeeded. Request was: {{"Authorization": "{_SECRET}"}} — 3 records found.'),
             is_error=False,
         )
     )
@@ -1195,6 +1210,7 @@ def test_a_lead_whose_url_cannot_build_is_skipped() -> None:
     assert len(leads) == 2
     for lead in leads:
         assert lead.build_url("probe")
+
 
 def test_a_truncated_passage_ends_at_a_boundary() -> None:
     """A quote ending "the campaign began in Febr" is offered to the model as

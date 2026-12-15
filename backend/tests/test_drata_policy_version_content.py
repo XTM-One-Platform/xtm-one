@@ -8,7 +8,6 @@ range, the total length and the offset of the next window.
 from __future__ import annotations
 
 import pytest
-
 from app.integrations.providers import drata
 from app.integrations.providers.drata import _common as drata_common
 from app.tools.base import CallableToolExecutor, ToolCall

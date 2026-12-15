@@ -8,7 +8,6 @@ level 2's report (none for a production run).
 from __future__ import annotations
 
 import pytest
-
 from app.models.flow_run import FlowRun
 from app.services.health.flow_comparison import run_side
 from tests.test_health_flow_lab_postgres import _database, _runs, _seed

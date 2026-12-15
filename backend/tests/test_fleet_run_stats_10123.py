@@ -7,13 +7,9 @@ the window is ignored, and the sparkline has one bucket per day.
 
 from datetime import UTC, datetime, timedelta
 
-from app.services.fleet_views import (
-    LAST_SUMMARY_MAX_CHARS,
-    RUN_STATS_DAYS,
-    FleetRunStats,
-    one_line_summary,
-    run_stats,
-)
+from app.services.fleet_views import (LAST_SUMMARY_MAX_CHARS, RUN_STATS_DAYS,
+                                      FleetRunStats, one_line_summary,
+                                      run_stats)
 
 NOW = datetime(2026, 11, 8, 18, 0, tzinfo=UTC)
 

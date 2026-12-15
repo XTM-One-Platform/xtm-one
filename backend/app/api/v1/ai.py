@@ -20,12 +20,8 @@ import uuid
 from collections.abc import Awaitable
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
-from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.api.deps import get_current_user, require_agentic_ai, require_ai_enabled
+from app.api.deps import (get_current_user, require_agentic_ai,
+                          require_ai_enabled)
 from app.core.database import get_db
 from app.core.feature_flags import require_feature
 from app.core.utils import format_exception_message, is_valid_uuid
@@ -33,6 +29,10 @@ from app.llm.base import ChatMessage
 from app.llm.cut_answers import chat_retrying_a_cut
 from app.llm.router import get_llm_for_user
 from app.models.user import User
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -236,9 +236,7 @@ async def generate_prompt(
     async def _generate(max_tokens: int):
         return await llm.chat(messages, model=model, temperature=0.7, max_tokens=max_tokens)
 
-    response, cut = await chat_retrying_a_cut(
-        llm, model, _PROMPT_MAX_TOKENS, _generate, label="Prompt generator"
-    )
+    response, cut = await chat_retrying_a_cut(llm, model, _PROMPT_MAX_TOKENS, _generate, label="Prompt generator")
     if cut:
         # Nothing is stored: the text lands in the editor, where the person
         # finishes or trims it, so it is handed back flagged, never withheld.
@@ -264,7 +262,8 @@ async def _logo_palette(logo_file_id: str | None, user: User, db: AsyncSession, 
     from app.models.file_attachment import FileAttachment
     from app.services.file_access import can_read_file
     from app.services.file_storage import file_storage
-    from app.services.template_generation import MAX_LOGO_BYTES, extract_palette_async
+    from app.services.template_generation import (MAX_LOGO_BYTES,
+                                                  extract_palette_async)
 
     file_att = (
         await db.execute(select(FileAttachment).where(FileAttachment.id == uuid.UUID(logo_file_id)))
@@ -307,12 +306,10 @@ async def generate_template(
     pruned is listed in ``warnings``.
     """
     from app.services.template_containers import kind_problem, normalize_kind
-    from app.services.template_generation import (
-        TemplateGenerationError,
-        clean_palette_hints,
-        current_template_summary,
-        generate_template_candidate,
-    )
+    from app.services.template_generation import (TemplateGenerationError,
+                                                  clean_palette_hints,
+                                                  current_template_summary,
+                                                  generate_template_candidate)
 
     # The same closed choice as the create route: a candidate is drafted
     # for a kind a template can be created with, or the brief is refused.
@@ -491,11 +488,8 @@ async def assist_agent_wizard(
     `{code, message}` detail; the cause goes to the logs only)."""
     from app.llm.provider_access import ProviderNotUsableError
     from app.services.agent_wizard_assistant import (
-        WizardAssistantError,
-        WizardModelUnavailableError,
-        assist,
-        wizard_offer,
-    )
+        WizardAssistantError, WizardModelUnavailableError, assist,
+        wizard_offer)
 
     offer = await wizard_offer(db, user)
     try:

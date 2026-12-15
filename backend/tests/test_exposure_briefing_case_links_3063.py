@@ -11,8 +11,8 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
-from app.agents.builtin_agents import _EXPOSURE_BRIEFING_PROMPT, _EXPOSURE_BRIEFING_SCHEMA
+from app.agents.builtin_agents import (_EXPOSURE_BRIEFING_PROMPT,
+                                       _EXPOSURE_BRIEFING_SCHEMA)
 from app.core.config import settings
 from app.services.builtin_tools import ctem_cases
 
@@ -32,7 +32,8 @@ def test_no_frontend_url_serves_no_case_page(monkeypatch: pytest.MonkeyPatch) ->
 
 @pytest.mark.asyncio
 async def test_get_ctem_case_serves_the_case_page(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_case_routing, ctem_gate_order, ctem_validation_scopes
+    from app.services import (ctem_case_routing, ctem_gate_order,
+                              ctem_validation_scopes)
 
     async def _places(_db: Any, _ids: Any) -> dict[str, Any]:
         return {}

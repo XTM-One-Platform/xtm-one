@@ -8,25 +8,24 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
-from pydantic import ValidationError
-
 from app.api.v1 import platform_access_notices as route
-from app.api.v1.platform_access_notices import AccessNoticeRequest, send_access_notice
+from app.api.v1.platform_access_notices import (AccessNoticeRequest,
+                                                send_access_notice)
 from app.core import rate_limit
 from app.core.config import settings
 from app.core.platform_identity import RegisteredPlatform
 from app.services import email as email_service
 from app.services import platform_access_notices as service
 from app.services import token_store
-from app.services.email import access_granted_email, platform_invitation_email, unlinkable_text
-from app.services.platform_access_notices import (
-    NoticePlatform,
-    acting_platform,
-    invitation_destination,
-    may_invite,
-    registered_destination,
-)
+from app.services.email import (access_granted_email,
+                                platform_invitation_email, unlinkable_text)
+from app.services.platform_access_notices import (NoticePlatform,
+                                                  acting_platform,
+                                                  invitation_destination,
+                                                  may_invite,
+                                                  registered_destination)
+from fastapi import HTTPException
+from pydantic import ValidationError
 from tests.test_api_key_access import _FakeRedis
 
 RECIPIENT_ID = uuid.uuid4()

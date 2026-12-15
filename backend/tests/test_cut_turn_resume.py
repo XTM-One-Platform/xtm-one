@@ -12,28 +12,19 @@ import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from redis.exceptions import ResponseError
-
 from app.core import worker_shutdown
 from app.services import cut_turn_resume
-from app.services.cut_turn_resume import (
-    DEAD_LOCK_GRACE_SECONDS,
-    MAX_AUTO_RESUME_SPAN_SECONDS,
-    MAX_AUTO_RESUMES,
-    MAX_TOTAL_AUTO_RESUMES,
-    PENDING_KEY,
-    RESUMED_FROM_META_KEY,
-    RESUMING_FRAME_TYPE,
-    CutTurn,
-    enqueue_cut_turn,
-    is_queued,
-    record_key,
-    resumable_cause,
-    resumed_from_meta,
-    resuming_frame,
-    sweep_cut_turns,
-    take_cut_turn,
-)
+from app.services.cut_turn_resume import (DEAD_LOCK_GRACE_SECONDS,
+                                          MAX_AUTO_RESUME_SPAN_SECONDS,
+                                          MAX_AUTO_RESUMES,
+                                          MAX_TOTAL_AUTO_RESUMES, PENDING_KEY,
+                                          RESUMED_FROM_META_KEY,
+                                          RESUMING_FRAME_TYPE, CutTurn,
+                                          enqueue_cut_turn, is_queued,
+                                          record_key, resumable_cause,
+                                          resumed_from_meta, resuming_frame,
+                                          sweep_cut_turns, take_cut_turn)
+from redis.exceptions import ResponseError
 
 CONV = "11111111-1111-1111-1111-111111111111"
 USER = "22222222-2222-2222-2222-222222222222"
@@ -136,9 +127,7 @@ def redis(monkeypatch) -> _FakeRedis:
 
 
 async def _enqueue(cause: str | None = "stop", **kw) -> bool:
-    return await enqueue_cut_turn(
-        CONV, user_id=USER, user_message_id=MSG, turn_id="turn-1", cause=cause, **kw
-    )
+    return await enqueue_cut_turn(CONV, user_id=USER, user_message_id=MSG, turn_id="turn-1", cause=cause, **kw)
 
 
 @pytest.mark.parametrize("cause", ["stop", "recycle"])
@@ -261,9 +250,7 @@ def test_a_record_of_an_earlier_release_spans_from_its_cut():
 
 
 def test_a_record_of_an_earlier_release_counts_its_resumes_as_stalled():
-    old = CutTurn.from_raw(
-        json.dumps({"conversation_id": CONV, "user_id": USER, "resumes": 2, "cause": "stop"})
-    )
+    old = CutTurn.from_raw(json.dumps({"conversation_id": CONV, "user_id": USER, "resumes": 2, "cause": "stop"}))
 
     assert old is not None
     assert old.stalled is None

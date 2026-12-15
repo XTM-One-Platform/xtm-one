@@ -52,7 +52,8 @@ import zipfile
 from pathlib import Path
 
 import pytest
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+    Ed25519PrivateKey, Ed25519PublicKey)
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 DIST_DIR = Path(__file__).resolve().parents[2] / "apps" / "runner" / "dist"
@@ -826,7 +827,7 @@ def test_the_release_build_compiles_the_trust_file_into_the_runner_and_signs_wit
     assert compile_.count("""XTM_RUNNER_MINISIGN_PUBKEY="$(jq -r '.keys | join(",")' release-signing.json)\"""") == 1
     assert compile_.count("""XTM_RUNNER_SIGNATURE_FLOOR="$(jq -r '.timestamp_floor' release-signing.json)\"""") == 1
     # Exported before the flavor is picked: both builds carry the keys.
-    assert compile_.index("export XTM_RUNNER_MINISIGN_PUBKEY") < compile_.index("case \"$flavor\" in")
+    assert compile_.index("export XTM_RUNNER_MINISIGN_PUBKEY") < compile_.index('case "$flavor" in')
     for text in (compile_, stage):
         assert "plugins.updater.pubkey' tauri.conf.json" not in text
         assert "tauri signer sign -k" not in text

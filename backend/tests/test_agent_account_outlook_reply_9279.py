@@ -18,17 +18,14 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
-
 from app.integrations.file_delivery import FetchedFile
 from app.integrations.providers.microsoft import _signature_images as images
 from app.services import mail_send_guard
 from app.services.agent_accounts import pipeline
-from app.services.agent_accounts.providers import (
-    AccountSignature,
-    DuplicateReplyError,
-    ProviderError,
-    ProviderSession,
-)
+from app.services.agent_accounts.providers import (AccountSignature,
+                                                   DuplicateReplyError,
+                                                   ProviderError,
+                                                   ProviderSession)
 from app.services.agent_accounts.providers import microsoft_outlook as outlook
 from app.services.email_signatures import EmailSignature
 

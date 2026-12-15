@@ -23,19 +23,13 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
-from app.services.video_studio import (
-    capture,
-    insert_checks,
-    insert_legibility,
-    jobs,
-    preview_lane,
-    preview_routing,
-    render,
-    render_checks,
-)
+from app.services.video_studio import (capture, insert_checks,
+                                       insert_legibility, jobs, preview_lane,
+                                       preview_routing, render, render_checks)
 from app.services.video_studio.insert_legibility import TextSize
 from app.services.video_studio.preview_lane import Lane
-from app.services.video_studio.spec import painted_size, parse_video_spec, recorded_ratio, zoomed_window
+from app.services.video_studio.spec import (painted_size, parse_video_spec,
+                                            recorded_ratio, zoomed_window)
 
 CLIP = "00000000-0000-0000-0000-00000000c314"
 TAKE = "00000000-0000-0000-0000-00000000a314"
@@ -58,7 +52,9 @@ def _spec(**overlay) -> object:
                     "id": "s1",
                     "type": "clip",
                     "clip_id": CLIP,
-                    "overlays": [{"type": "screen_insert", "source": {"take_id": TAKE}, "quad": QUAD, "duration": 6, **overlay}],
+                    "overlays": [
+                        {"type": "screen_insert", "source": {"take_id": TAKE}, "quad": QUAD, "duration": 6, **overlay}
+                    ],
                 }
             ],
         }
@@ -92,7 +88,12 @@ def _soft_at(size: tuple[int, int], scale: float) -> list:
     """What the render gate says of the issue's insert pushed in *scale* times, at *size*."""
     spec = _spec(zoom={"start": 0, "end": 2, "scale": scale}) if scale > 1 else _spec()
     return insert_checks.soft_before(
-        spec, size, sources={("take", TAKE): PAINTED}, footage={"s1": (1920, 1080)}, pixel_ratios={TAKE: 2.0}, screens_replaced={}
+        spec,
+        size,
+        sources={("take", TAKE): PAINTED},
+        footage={"s1": (1920, 1080)},
+        pixel_ratios={TAKE: 2.0},
+        screens_replaced={},
     )
 
 
@@ -145,7 +146,10 @@ def test_a_browser_zoom_that_would_change_the_layout_is_said_never_advised():
     stacks = {"holds_down_to": 1000, "changes_at": 960, "why": "blocks it shows side by side stack (3 pairs)"}
     words = _judged("ultra", stacks).fix()
     assert "browser_zoom:" not in words
-    assert "a browser zoom of 250% would change its layout (blocks it shows side by side stack (3 pairs) at 960 px)" in words
+    assert (
+        "a browser zoom of 250% would change its layout (blocks it shows side by side stack (3 pairs) at 960 px)"
+        in words
+    )
     # Not probed: no browser zoom either, only what the recording carries as it is.
     unprobed = _judged("ultra", None).fix()
     assert "browser_zoom:" not in unprobed and _pushes(unprobed) == [1.3]
@@ -167,7 +171,11 @@ def _soft_qualities(scale: float) -> list:
     """The save's ``insert_resolution`` reading of the issue's insert pushed in *scale* times."""
     spec = _spec(zoom={"start": 0, "end": 2, "scale": scale}) if scale > 1 else _spec()
     return insert_checks.soft_by_quality(
-        spec, sources={("take", TAKE): PAINTED}, footage={"s1": (1920, 1080)}, pixel_ratios={TAKE: 2.0}, screens_replaced={}
+        spec,
+        sources={("take", TAKE): PAINTED},
+        footage={"s1": (1920, 1080)},
+        pixel_ratios={TAKE: 2.0},
+        screens_replaced={},
     )
 
 
@@ -279,7 +287,10 @@ def test_the_queue_lines_and_the_lane_advice_share_one_read_of_the_preview_worke
     reads = [asyncio.run(preview_routing.lane_workers()) for _ in range(5)]
     assert len(scans) == 1 and all(read is reads[0] for read in reads)
     # Past its time, read again.
-    preview_routing._lane_read[0] = (preview_routing._lane_read[0][0] - preview_routing.LANE_WORKERS_SECONDS - 0.1, reads[0])
+    preview_routing._lane_read[0] = (
+        preview_routing._lane_read[0][0] - preview_routing.LANE_WORKERS_SECONDS - 0.1,
+        reads[0],
+    )
     asyncio.run(preview_routing.lane_workers())
     assert len(scans) == 2
 
@@ -298,7 +309,12 @@ def test_the_queue_line_says_the_workers_the_lane_has():
 
 def _execution(seconds: int, *, state: str = "pending"):
     return SimpleNamespace(
-        id=uuid.uuid4(), state=state, adapter_state=None, payload={}, run_at=T0 + timedelta(seconds=seconds), created_at=T0 + timedelta(seconds=seconds)
+        id=uuid.uuid4(),
+        state=state,
+        adapter_state=None,
+        payload={},
+        run_at=T0 + timedelta(seconds=seconds),
+        created_at=T0 + timedelta(seconds=seconds),
     )
 
 
@@ -314,7 +330,9 @@ def test_a_preview_that_waited_behind_other_videos_on_one_worker_says_what_a_sec
     later = T0 + timedelta(minutes=25)
     advice = asyncio.run(preview_lane.lane_advice(None, mine, one, now=later))
     assert advice is not None and advice.kind == "preview_workers" and advice.key == "preview_workers:1:2"
-    assert advice.text.startswith("Scene previews of 2 videos share one worker's 2 preview slots: this one waited 25 min")
+    assert advice.text.startswith(
+        "Scene previews of 2 videos share one worker's 2 preview slots: this one waited 25 min"
+    )
     assert "VIDEO_STUDIO_RENDER_CONCURRENCY=0" in advice.text and "The video needs no change." in advice.text
     # Two workers, a short wait, its own video alone, or no worker said: nothing to say.
     assert asyncio.run(preview_lane.lane_advice(None, mine, preview_routing.LaneWorkers(2, 4), now=later)) is None
@@ -332,7 +350,10 @@ def test_a_preview_keeps_both_kinds_of_advice_each_said_once():
     workers = Infra("preview_workers", "preview_workers:1:2", "Run a second preview worker.")
     row = SimpleNamespace(id=uuid.uuid4(), preflight={"infra": [reserve.as_dict()]})
     # An earlier preview said the lane advice with these numbers, and the reserve advice with others.
-    earlier = [({"infra": [workers.as_dict()]},), ({"infra": [{**reserve.as_dict(), "key": "preview_reserve:8192:2:24576"}]},)]
+    earlier = [
+        ({"infra": [workers.as_dict()]},),
+        ({"infra": [{**reserve.as_dict(), "key": "preview_reserve:8192:2:24576"}]},),
+    ]
 
     class _Db:
         async def get(self, _model, _key):

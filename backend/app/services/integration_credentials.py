@@ -51,12 +51,11 @@ import uuid
 from collections.abc import Iterable
 from typing import Any
 
+from app.core.utils import safe_uuid
+from app.models.integration import Integration
 from fastapi import HTTPException
 from sqlalchemy import ColumnElement, and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.core.utils import safe_uuid
-from app.models.integration import Integration
 
 logger = logging.getLogger(__name__)
 
@@ -143,6 +142,7 @@ PER_USER_CREDENTIAL_MODE = "per_user"
 UNAVAILABLE_INTEGRATIONS_META_KEY = "unavailable_integrations"
 
 _LABEL_MAX_CHARS = 100
+
 
 def normalize_acting_user_id(acting_user_id: Any) -> uuid.UUID | None:
     """The acting user as a UUID; ``None`` when anonymous, missing or unparseable."""
@@ -251,9 +251,7 @@ async def shared_agent_personal_integrations(db: AsyncSession, agent: Any) -> li
     )
 
 
-async def lent_ids_for(
-    db: AsyncSession, agent: Any, user_id: Any, user_group_ids: list[str] | None = None
-) -> set[str]:
+async def lent_ids_for(db: AsyncSession, agent: Any, user_id: Any, user_group_ids: list[str] | None = None) -> set[str]:
     """:func:`lent_integration_ids` of *agent* for *user_id*: what it lends, and
     only to someone it is shared with (a grant, theirs or a group's). Sharing
     lends what the agent carries; reaching the agent any other way (an
@@ -359,7 +357,9 @@ async def checked_integration_withholding(
     :func:`withheld_integration_ids` reads only the bound ones.
     """
     wanted = canonical_integration_ids(integration_ids or [])
-    previous = canonical_integration_ids((current or {}).get("integration_ids") or []) if isinstance(current, dict) else set()
+    previous = (
+        canonical_integration_ids((current or {}).get("integration_ids") or []) if isinstance(current, dict) else set()
+    )
     bound = canonical_integration_ids(flatten_binding_ids(bindings))
     actor = normalize_acting_user_id(actor_id)
     is_owner = actor is not None and actor == normalize_acting_user_id(agent_owner_id)
@@ -407,9 +407,7 @@ def oauth_credentials_usable(integration: Any, acting_user_id: Any) -> bool:
     return acting is not None and owner == acting
 
 
-def require_oauth_credentials_usable(
-    integration: Any, acting_user_id: Any, *, is_admin: bool = False
-) -> None:
+def require_oauth_credentials_usable(integration: Any, acting_user_id: Any, *, is_admin: bool = False) -> None:
     """Refuse with a 403 when *acting_user_id* may not use the stored token.
 
     *is_admin* keeps the admin tooling (connectivity test, tool test,
@@ -547,9 +545,7 @@ def apply_oauth_share_consent(
         return
     opted_out = getattr(integration, "credential_mode", None) == PER_USER_CREDENTIAL_MODE
     if share_credentials or (
-        implicit_consent
-        and not opted_out
-        and (sharing_changed or getattr(integration, "access_token_enc", None))
+        implicit_consent and not opted_out and (sharing_changed or getattr(integration, "access_token_enc", None))
     ):
         integration.oauth_share_acknowledged = True
         integration.credential_mode = SHARED_CREDENTIAL_MODE
@@ -573,9 +569,7 @@ def drop_previous_owner_token(integration: Any) -> bool:
     return True
 
 
-def requested_share_choice(
-    choice: bool | None, integration: Any, *, sharing_changed: bool
-) -> bool | None:
+def requested_share_choice(choice: bool | None, integration: Any, *, sharing_changed: bool) -> bool | None:
     """What a REST request's ``keep_oauth_credentials_on_share`` means.
 
     An explicit value is the choice. Omitted (``None``), the baseline meaning
@@ -597,8 +591,7 @@ def requested_share_choice(
 
 def _holds_oauth_token(integration: Any) -> bool:
     return getattr(integration, "auth_type", None) == "oauth" and bool(
-        getattr(integration, "access_token_enc", None)
-        or getattr(integration, "refresh_token_enc", None)
+        getattr(integration, "access_token_enc", None) or getattr(integration, "refresh_token_enc", None)
     )
 
 
@@ -634,9 +627,7 @@ def oauth_token_owner_differs(integration: Any) -> bool:
     return token_owner != normalize_acting_user_id(getattr(integration, "user_id", None))
 
 
-def refused_binding(
-    integration: Any, *, binding_key: str | None = None
-) -> dict[str, str]:
+def refused_binding(integration: Any, *, binding_key: str | None = None) -> dict[str, str]:
     """The ``missing_integration_bindings`` entry for a binding the rule refused."""
     entry = {
         "binding_key": binding_key or integration.provider,
@@ -650,9 +641,7 @@ def refused_binding(
     return entry
 
 
-def own_account_not_connected_binding(
-    integration: Any, *, binding_key: str | None = None
-) -> dict[str, str]:
+def own_account_not_connected_binding(integration: Any, *, binding_key: str | None = None) -> dict[str, str]:
     """The ``missing_integration_bindings`` entry for a ``per_user`` integration
     on which the acting person has not connected their own account."""
     entry = refused_binding(integration, binding_key=binding_key)
@@ -749,9 +738,7 @@ def refused_binding_label(entry: dict) -> str:
     label is bounded before it reaches a notice or a prompt.
     """
     raw = str(entry.get("integration_name") or entry.get("provider") or "unknown")
-    cleaned = " ".join(
-        "".join(ch if ch.isprintable() else " " for ch in raw).split()
-    )
+    cleaned = " ".join("".join(ch if ch.isprintable() else " " for ch in raw).split())
     return cleaned[:_LABEL_MAX_CHARS] or "unknown"
 
 
@@ -775,11 +762,7 @@ def format_unshared_oauth_prompt_note(missing_bindings: Iterable[Any] | None) ->
         }
     )
     own = sorted(
-        {
-            refused_binding_label(entry)
-            for entry in entries
-            if entry.get("reason") == OWN_ACCOUNT_NOT_CONNECTED_REASON
-        }
+        {refused_binding_label(entry) for entry in entries if entry.get("reason") == OWN_ACCOUNT_NOT_CONNECTED_REASON}
     )
     note = ""
     if labels:
@@ -832,9 +815,7 @@ def format_orphaned_binding_prompt_note(missing_bindings: Iterable[Any] | None) 
     )
 
 
-def invisible_binding(
-    provider: Any, integration_id: Any, *, binding_key: str | None = None
-) -> dict[str, str]:
+def invisible_binding(provider: Any, integration_id: Any, *, binding_key: str | None = None) -> dict[str, str]:
     """The ``missing_integration_bindings`` entry for a binding whose
     integration its user cannot see: the provider, never the name."""
     return {
@@ -854,24 +835,16 @@ async def invisible_integration_bindings(
     user, and says so. An id naming no integration withholds
     nothing and is not reported."""
     acting = normalize_acting_user_id(user_id)
-    parsed = list(
-        dict.fromkeys(
-            p for p in (safe_uuid(str(i)) for i in integration_ids or [] if i) if p is not None
-        )
-    )
+    parsed = list(dict.fromkeys(p for p in (safe_uuid(str(i)) for i in integration_ids or [] if i) if p is not None))
     if acting is None or not parsed:
         return []
     visible = await visible_integration_ids(db, acting, parsed)
     hidden = [p for p in parsed if str(p) not in visible]
     if not hidden:
         return []
-    result = await db.execute(
-        select(Integration.id, Integration.provider).where(Integration.id.in_(hidden))
-    )
+    result = await db.execute(select(Integration.id, Integration.provider).where(Integration.id.in_(hidden)))
     provider_by_id = {str(row.id): row.provider for row in result.all()}
-    return [
-        invisible_binding(provider_by_id[str(p)], p) for p in hidden if str(p) in provider_by_id
-    ]
+    return [invisible_binding(provider_by_id[str(p)], p) for p in hidden if str(p) in provider_by_id]
 
 
 def unavailable_integrations_notice(
@@ -895,9 +868,10 @@ def unavailable_integrations_notice(
             "provider": refused_binding_label({"provider": entry.get("provider")}),
             "reason": str(entry["reason"]),
         }
-        if entry["reason"] in (OAUTH_NOT_SHARED_REASON, OWN_ACCOUNT_NOT_CONNECTED_REASON) and str(
-            entry.get("integration_name") or ""
-        ).strip():
+        if (
+            entry["reason"] in (OAUTH_NOT_SHARED_REASON, OWN_ACCOUNT_NOT_CONNECTED_REASON)
+            and str(entry.get("integration_name") or "").strip()
+        ):
             item["name"] = refused_binding_label(entry)
         # The page where the person connects their own account.
         if entry["reason"] == OWN_ACCOUNT_NOT_CONNECTED_REASON and entry.get("integration_id"):
@@ -1053,17 +1027,14 @@ async def visible_integration_ids(
 _VISIBILITY_BATCH = 200
 
 
-async def users_seeing_integration(
-    db: AsyncSession, integration_id: Any, user_ids: Iterable[Any]
-) -> set[uuid.UUID]:
+async def users_seeing_integration(db: AsyncSession, integration_id: Any, user_ids: Iterable[Any]) -> set[uuid.UUID]:
     """The people among *user_ids* who see the integration, by the rule of
     :func:`visible_integration_ids`: their groups in one read, the answer in one
     query (one ``user_visible_filter`` arm per person)."""
-    from sqlalchemy import cast, literal, union_all
-    from sqlalchemy.dialects.postgresql import UUID as PG_UUID
-
     from app.api.v1.helpers import user_visible_filter
     from app.models.group import GroupMember
+    from sqlalchemy import cast, literal, union_all
+    from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 
     iid = normalize_acting_user_id(integration_id)
     uids = list(dict.fromkeys(u for u in (normalize_acting_user_id(x) for x in user_ids) if u is not None))
@@ -1110,9 +1081,7 @@ async def orphaned_binding_ids(
     hidden = wanted - visible
     if not hidden:
         return set()
-    existing = await db.execute(
-        select(Integration.id).where(Integration.id.in_([uuid.UUID(i) for i in hidden]))
-    )
+    existing = await db.execute(select(Integration.id).where(Integration.id.in_([uuid.UUID(i) for i in hidden])))
     return {str(i) for i in existing.scalars().all()}
 
 
@@ -1226,11 +1195,7 @@ async def drop_withheld_bindings(
     own run: nothing is dropped. Returns the dropped binding keys, sorted.
     """
     acting = normalize_acting_user_id(acting_user_id)
-    if (
-        not effective_bindings
-        or acting is None
-        or acting == normalize_acting_user_id(getattr(agent, "user_id", None))
-    ):
+    if not effective_bindings or acting is None or acting == normalize_acting_user_id(getattr(agent, "user_id", None)):
         return []
     held_back = withheld_integration_ids(agent)
     if not held_back:
@@ -1373,23 +1338,25 @@ async def resolve_session_integration_bindings(
     lent_dropped = [u for u in dropped if str(u) in (lent_ids or set())]
     if lent_dropped and lent_owner is not None:
         lent_rows = (
-            await db.execute(
-                select(Integration).where(
-                    Integration.id.in_(lent_dropped),
-                    Integration.user_id == lent_owner,
-                    Integration.credential_mode != PER_USER_CREDENTIAL_MODE,
+            (
+                await db.execute(
+                    select(Integration).where(
+                        Integration.id.in_(lent_dropped),
+                        Integration.user_id == lent_owner,
+                        Integration.credential_mode != PER_USER_CREDENTIAL_MODE,
+                    )
                 )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         for integration in lent_rows:
             bindings.setdefault(integration.provider, []).append(str(integration.id))
             kept.add(str(integration.id))
         dropped = [u for u in dropped if str(u) not in kept]
     if not dropped:
         return bindings
-    withheld = (
-        await db.execute(select(Integration).where(Integration.id.in_(dropped), *visible))
-    ).scalars().all()
+    withheld = (await db.execute(select(Integration).where(Integration.id.in_(dropped), *visible))).scalars().all()
     # A ``per_user`` integration is the person's to use once they
     # connected their own account on it; the tool build then acts with it.
     from app.services.integration_user_credentials import connected_user_ids
@@ -1420,11 +1387,7 @@ async def session_integrations_withheld(
     ids it named that the user cannot see (:func:`invisible_integration_bindings`),
     which the resolver drops without a word."""
     kept = canonical_integration_ids(flatten_binding_ids(resolved))
-    lost = [
-        raw
-        for raw in _flatten_session_ids(session_integration_ids)
-        if not canonical_integration_ids([raw]) & kept
-    ]
+    lost = [raw for raw in _flatten_session_ids(session_integration_ids) if not canonical_integration_ids([raw]) & kept]
     return [*refused, *await invisible_integration_bindings(db, user_id, lost)]
 
 
@@ -1438,9 +1401,7 @@ def canonical_integration_ids(values: Iterable[Any]) -> set[str]:
     return {str(p) for p in (safe_uuid(str(v)) for v in values if v) if p is not None}
 
 
-def added_integration_bindings(
-    bindings: Any, stored_ids: Iterable[Any]
-) -> dict[str, list[str]] | None:
+def added_integration_bindings(bindings: Any, stored_ids: Iterable[Any]) -> dict[str, list[str]] | None:
     """The part of a provider -> ids bindings map an entity did not hold yet.
 
     Ids are kept as sent, so a malformed new one is still reported by the
@@ -1456,9 +1417,7 @@ def added_integration_bindings(
         new = [
             item
             for item in items
-            if isinstance(item, str)
-            and item
-            and not (canonical_integration_ids([item]) & stored)
+            if isinstance(item, str) and item and not (canonical_integration_ids([item]) & stored)
         ]
         if new:
             added[str(key)] = new
@@ -1479,9 +1438,7 @@ def flow_integration_refs(graph: Any) -> list[tuple[Any, str, str]]:
         for field in FLOW_INTEGRATION_FIELDS:
             value = config.get(field)
             items = value if isinstance(value, (list, tuple)) else [value]
-            refs.extend(
-                (node.get("id"), field, item) for item in items if isinstance(item, str) and item
-            )
+            refs.extend((node.get("id"), field, item) for item in items if isinstance(item, str) and item)
     return refs
 
 
@@ -1513,12 +1470,10 @@ async def integration_ids_writer_cannot_see(
     refused = new - await visible_integration_ids(db, user_id, new)
     if refused and ignore_missing:
         existing = (
-            await db.execute(
-                select(Integration).where(
-                    Integration.id.in_([uuid.UUID(i) for i in refused])
-                )
-            )
-        ).scalars().all()
+            (await db.execute(select(Integration).where(Integration.id.in_([uuid.UUID(i) for i in refused]))))
+            .scalars()
+            .all()
+        )
         refused = {str(row.id) for row in existing}
     return refused
 
@@ -1588,9 +1543,7 @@ async def _custom_tool_ids_writer_cannot_see(
     if not existing:
         return set()
     visible = (
-        await ids_matching(
-            db, CustomTool, existing, user_visible_filter(CustomTool, writer, group_ids)
-        )
+        await ids_matching(db, CustomTool, existing, user_visible_filter(CustomTool, writer, group_ids))
         if writer
         else set()
     )
@@ -1635,8 +1588,6 @@ async def require_pipeline_refs_visible(
     db: AsyncSession, user_id: Any, *, is_admin: bool, refs: Iterable[Any], stored: Iterable[Any]
 ) -> None:
     """:func:`pipeline_refs_refusal` as a 403 for a REST route."""
-    refusal = await pipeline_refs_refusal(
-        db, user_id, is_admin=is_admin, refs=refs, stored=stored
-    )
+    refusal = await pipeline_refs_refusal(db, user_id, is_admin=is_admin, refs=refs, stored=stored)
     if refusal:
         raise HTTPException(status_code=403, detail=refusal)

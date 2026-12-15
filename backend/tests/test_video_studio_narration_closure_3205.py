@@ -13,7 +13,6 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-
 from app.services.video_studio import narration_tail, render, stitch
 
 RATE = stitch.MIX_RATE

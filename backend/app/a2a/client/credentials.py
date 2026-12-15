@@ -47,22 +47,18 @@ from datetime import UTC, datetime
 from typing import Any, Final
 from urllib.parse import quote
 
-from app.a2a.client.destinations import DestinationRefusedError, assert_allowed_async
+from app.a2a.client.destinations import (DestinationRefusedError,
+                                         assert_allowed_async)
 from app.a2a.client.failures import CREDENTIAL_CANNOT_MINT, Classification
-from app.a2a.providers import (
-    ENTRA_A2A_PROVIDER,
-    GOOGLE_A2A_PROVIDER,
-    OAUTH_A2A_PROVIDER,
-)
+from app.a2a.providers import (ENTRA_A2A_PROVIDER, GOOGLE_A2A_PROVIDER,
+                               OAUTH_A2A_PROVIDER)
 from app.core.security import decrypt_json, decrypt_value
-from app.services.vault import (
-    SecretUnavailableError,
-    invalidate_entity_secrets,
-    reveal_field,
-    reveal_json_field,
-)
+from app.services.vault import (SecretUnavailableError,
+                                invalidate_entity_secrets, reveal_field,
+                                reveal_json_field)
 
 logger = logging.getLogger(__name__)
+
 
 class CredentialError(Exception):
     """Stored credentials could not produce a token.
@@ -117,9 +113,7 @@ def _stored_config(integration) -> dict[str, Any]:
     try:
         data = decrypt_json(integration.extra_config_enc)
     except Exception:
-        logger.warning(
-            "a2a.client: unreadable extra_config for integration %s", integration.id
-        )
+        logger.warning("a2a.client: unreadable extra_config for integration %s", integration.id)
         return {}
     return data if isinstance(data, dict) else {}
 
@@ -217,8 +211,7 @@ async def _guard_token_endpoint(url: str, *, what: str) -> None:
         await assert_allowed_async(url)
     except DestinationRefusedError as exc:
         raise CredentialError(
-            f"The {what} is not a destination this platform will send a "
-            f"credential to — {exc}"
+            f"The {what} is not a destination this platform will send a credential to — {exc}"
         ) from exc
 
 
@@ -330,10 +323,7 @@ async def _mint_entra_client_credentials(integration, http_client) -> MintedToke
 #: The impersonation exchange. A constant rather than anything derived from
 #: operator input: the only configurable part of this mode is WHICH service
 #: account to become.
-_IAM_CREDENTIALS_URL = (
-    "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/"
-    "{email}:generateAccessToken"
-)
+_IAM_CREDENTIALS_URL = "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/{email}:generateAccessToken"
 
 #: The two outbound Google credential modes, as the catalog's
 #: ``credential_mode`` dropdown spells them. A registration with none
@@ -375,9 +365,7 @@ async def _ambient_google_token() -> str:
         from google.auth.transport.requests import Request
 
         if _ambient_credentials is None:
-            _ambient_credentials, _project = google.auth.default(
-                scopes=[_CLOUD_PLATFORM_SCOPE]
-            )
+            _ambient_credentials, _project = google.auth.default(scopes=[_CLOUD_PLATFORM_SCOPE])
         if not _ambient_credentials.valid:
             _ambient_credentials.refresh(Request())
         return str(_ambient_credentials.token)
@@ -422,9 +410,7 @@ def _impersonation_target_problem(target: str) -> str | None:
     return None
 
 
-async def _mint_google_impersonated(
-    integration, http_client, target: str
-) -> MintedToken:
+async def _mint_google_impersonated(integration, http_client, target: str) -> MintedToken:
     """Borrow the platform's identity to become *target*, and take its token.
 
     Keyless by construction, which is the whole point: nothing is stored on
@@ -466,13 +452,8 @@ async def _mint_google_impersonated(
                 "iamcredentials API is not enabled on its project."
             )
         if response.status_code == 404:
-            raise CredentialError(
-                f"Google does not know the service account {target}{detail}."
-            )
-        raise CredentialError(
-            f"Google returned HTTP {response.status_code} for the "
-            f"impersonation exchange{detail}."
-        )
+            raise CredentialError(f"Google does not know the service account {target}{detail}.")
+        raise CredentialError(f"Google returned HTTP {response.status_code} for the impersonation exchange{detail}.")
     return _token_from_iam_response(response)
 
 
@@ -551,15 +532,13 @@ async def _mint_google(integration, http_client) -> MintedToken:
     if mode == MODE_IMPERSONATION:
         if not target:
             raise CredentialError(
-                "This registration is set to impersonate, but no service "
-                "account to impersonate is configured."
+                "This registration is set to impersonate, but no service account to impersonate is configured."
             )
         return await _mint_google_impersonated(integration, http_client, target)
     if mode == MODE_KEY:
         if not key:
             raise CredentialError(
-                "This registration is set to use a service account key, but "
-                "no key JSON is configured."
+                "This registration is set to use a service account key, but no key JSON is configured."
             )
         return await _mint_google_assertion(integration, http_client, key)
 
@@ -579,8 +558,7 @@ async def _mint_google(integration, http_client) -> MintedToken:
     if key:
         return await _mint_google_assertion(integration, http_client, key)
     raise CredentialError(
-        "Google outbound needs either a service account key JSON or a service "
-        "account to impersonate."
+        "Google outbound needs either a service account key JSON or a service account to impersonate."
     )
 
 
@@ -613,14 +591,10 @@ def _token_from_iam_response(response) -> MintedToken:
     try:
         data = response.json()
     except Exception as exc:
-        raise CredentialError(
-            "The impersonation exchange did not return JSON."
-        ) from exc
+        raise CredentialError("The impersonation exchange did not return JSON.") from exc
     token = data.get("accessToken")
     if not token:
-        raise CredentialError(
-            "The impersonation exchange returned no accessToken."
-        )
+        raise CredentialError("The impersonation exchange returned no accessToken.")
 
     # An hour is the API's own default lifetime, so a reply whose expiry cannot
     # be read is re-minted on that assumption rather than treated as broken.
@@ -628,11 +602,7 @@ def _token_from_iam_response(response) -> MintedToken:
     expiry = data.get("expireTime")
     if isinstance(expiry, str):
         try:
-            expires_at = (
-                datetime.strptime(expiry, "%Y-%m-%dT%H:%M:%SZ")
-                .replace(tzinfo=UTC)
-                .timestamp()
-            )
+            expires_at = datetime.strptime(expiry, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC).timestamp()
         except ValueError:
             logger.info("a2a.client: unreadable expireTime %r, assuming an hour", expiry)
     return MintedToken(value=str(token), expires_at=expires_at)
@@ -684,9 +654,7 @@ async def mint_token(integration, http_client) -> MintedToken:
     """
     flow = _FLOWS.get(integration.provider)
     if flow is None:
-        raise CredentialError(
-            f"{integration.provider} has no outbound credential flow."
-        )
+        raise CredentialError(f"{integration.provider} has no outbound credential flow.")
     return await flow(integration, http_client)
 
 

@@ -16,13 +16,12 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.models.integration import Integration
 from app.models.user import User
 from app.services import agent_chat
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -51,9 +50,7 @@ def _user(label: str) -> User:
     )
 
 
-def _integration(
-    owner: User, *, created_at: datetime, company: bool, integ_id: uuid.UUID | None = None
-) -> Integration:
+def _integration(owner: User, *, created_at: datetime, company: bool, integ_id: uuid.UUID | None = None) -> Integration:
     return Integration(
         id=integ_id or uuid.uuid4(),
         user_id=owner.id,
@@ -79,9 +76,7 @@ async def _pick(sessionmaker, acting: User) -> str:
     agent = SimpleNamespace(name="Pipeline", id=uuid.uuid4())
     with patch("app.services.integration_tools.build_integration_tools", build):
         async with sessionmaker() as session:
-            loaded = await agent_chat._load_pipeline_tool_standalone(
-                session, REF, str(acting.id), agent, None
-            )
+            loaded = await agent_chat._load_pipeline_tool_standalone(session, REF, str(acting.id), agent, None)
     assert loaded is not None
     return build.await_args.args[1]["opencti"][0]
 

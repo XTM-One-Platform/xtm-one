@@ -18,17 +18,13 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_case_rescope as rescope
 from tests.test_ctem_case_rescope_4181 import NOW, ORG, _Db, world
-from tests.test_ctem_case_rescope_blind_spot_4216 import (
-    _agent_record,
-    _agent_signal,
-    _gap_case,
-    _run,
-    _sensor_signal,
-    no_case_data,
-)
+from tests.test_ctem_case_rescope_blind_spot_4216 import (_agent_record,
+                                                          _agent_signal,
+                                                          _gap_case, _run,
+                                                          _sensor_signal,
+                                                          no_case_data)
 
 __all__ = ["no_case_data", "world"]  # fixtures this module requests
 
@@ -363,8 +359,9 @@ async def test_record_signal_refuses_an_agent_recorded_gap_with_the_reason(monke
 
 
 async def test_the_edr_pass_records_no_gap_on_a_device_silent_everywhere(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals
+    from app.services import ctem_case_loop, ctem_scope_gate_store
     from app.services import ctem_sensor_coverage as coverage
+    from app.services import ctem_signals
 
     asset = uuid.uuid4()
     record = SimpleNamespace(

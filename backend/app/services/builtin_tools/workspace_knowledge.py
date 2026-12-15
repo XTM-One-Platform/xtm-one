@@ -55,9 +55,7 @@ def build_workspace_conversation_search_tool(
         from app.services.content_safety import wrap_untrusted
         from app.services.hybrid_search import hybrid_search_embeddings
         from app.services.workspace_conversation_index import (
-            conversations_of,
-            unsearchable_document_ids,
-        )
+            conversations_of, unsearchable_document_ids)
 
         text = " ".join(str(query or "").split())[:_QUERY_MAX_CHARS]
         if not text:
@@ -95,8 +93,7 @@ def build_workspace_conversation_search_tool(
             conversation_id, title = match
             link = markdown_link(title, conversation_link(conversation_id), fallback="Untitled conversation")
             blocks.append(
-                f"[{number}] {link}\n"
-                + wrap_untrusted(hit.content or "", f"workspace conversation {conversation_id}")
+                f"[{number}] {link}\n" + wrap_untrusted(hit.content or "", f"workspace conversation {conversation_id}")
             )
         if not blocks:
             return "No conversation of this workspace matches."

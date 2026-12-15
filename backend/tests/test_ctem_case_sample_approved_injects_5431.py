@@ -17,7 +17,6 @@ import copy
 from typing import Any
 
 import pytest
-
 from app.integrations.providers.openaev import build_tools, simulations
 from app.services import ctem_copy_simulation, ctem_validation_scenario
 from app.tools.base import CallableToolExecutor, ToolCall

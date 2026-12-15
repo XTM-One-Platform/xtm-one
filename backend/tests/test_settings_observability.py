@@ -2,14 +2,10 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-
 from app.api.deps import require_admin
-from app.api.v1.settings import (
-    ObservabilityConfigUpdate,
-    get_observability_config,
-    router,
-    update_observability_config,
-)
+from app.api.v1.settings import (ObservabilityConfigUpdate,
+                                 get_observability_config, router,
+                                 update_observability_config)
 from app.services.trace_switches import TraceSwitches, trace_switches
 
 
@@ -199,9 +195,7 @@ async def test_update_observability_config_pushes_changed_retention_to_clickhous
         _fake_load_ps,
     )
     monkeypatch.setattr("app.api.v1.settings.log_audit", _fake_log_audit)
-    monkeypatch.setattr(
-        "app.services.trace_storage.sync_clickhouse_trace_retention", _fake_sync
-    )
+    monkeypatch.setattr("app.services.trace_storage.sync_clickhouse_trace_retention", _fake_sync)
 
     await update_observability_config(
         body=ObservabilityConfigUpdate(
@@ -293,8 +287,7 @@ def test_update_observability_route_requires_admin_dependency():
     put_route = next(
         route
         for route in router.routes
-        if getattr(route, "path", "") == "/observability"
-        and "PUT" in getattr(route, "methods", set())
+        if getattr(route, "path", "") == "/observability" and "PUT" in getattr(route, "methods", set())
     )
     dependency_calls = {dependency.call for dependency in put_route.dependant.dependencies}
     assert require_admin in dependency_calls
@@ -343,7 +336,8 @@ def test_storage_route_requires_admin_dependency():
 
 @pytest.mark.asyncio
 async def test_storage_returns_the_report(monkeypatch):
-    from app.api.v1.settings import TraceStoreSizeResponse, get_trace_store_size
+    from app.api.v1.settings import (TraceStoreSizeResponse,
+                                     get_trace_store_size)
     from app.services.tracing import store_size
 
     async def _fake_load_ps(_db):
@@ -369,9 +363,8 @@ async def test_storage_returns_the_report(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_storage_is_503_when_the_store_is_unreachable(monkeypatch):
-    from fastapi import HTTPException
-
     from app.api.v1.settings import get_trace_store_size
+    from fastapi import HTTPException
 
     async def _down(_provider):
         return "unhealthy", "ClickHouse runtime credentials are incomplete."

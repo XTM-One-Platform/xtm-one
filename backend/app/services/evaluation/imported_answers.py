@@ -34,19 +34,14 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select, tuple_
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.dataset import Dataset, DatasetEntry, EvaluationDataset
 from app.models.dataset_version import DatasetVersion, DatasetVersionEntry
-from app.models.evaluation import (
-    EXTERNAL_KIND_IMPORTED_ANSWERS,
-    Evaluation,
-    EvaluationExternalSubject,
-    EvaluationResult,
-    EvaluationRun,
-)
+from app.models.evaluation import (EXTERNAL_KIND_IMPORTED_ANSWERS, Evaluation,
+                                   EvaluationExternalSubject, EvaluationResult,
+                                   EvaluationRun)
 from app.services.evaluation.constants import IMPORTED_ANSWERS_EXECUTION_MODE
+from sqlalchemy import select, tuple_
+from sqlalchemy.ext.asyncio import AsyncSession
 
 
 class ImportRefusedError(Exception):
@@ -100,9 +95,7 @@ async def answer_sheet(db: AsyncSession, evaluation: Evaluation) -> list[dict[st
             "position": entry.position,
             "description": entry.description,
             "input_prompt": entry.input_prompt or "",
-            "files": [
-                {"id": str(fid), "filename": names.get(str(fid), "")} for fid in (entry.file_ids or [])
-            ],
+            "files": [{"id": str(fid), "filename": names.get(str(fid), "")} for fid in (entry.file_ids or [])],
         }
         for entry, dataset_name in rows
     ]
@@ -128,7 +121,8 @@ async def import_answers(
     committed.
     """
     from app.services.evaluation import dataset_versioning
-    from app.services.evaluation_engine import AVAILABLE_TOOLS_KEY, stage_rescore_execution
+    from app.services.evaluation_engine import (AVAILABLE_TOOLS_KEY,
+                                                stage_rescore_execution)
 
     if subject.kind != EXTERNAL_KIND_IMPORTED_ANSWERS:
         raise ImportRefusedError("Answers are imported for an imported-answers subject only.")

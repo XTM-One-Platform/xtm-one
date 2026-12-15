@@ -293,7 +293,10 @@ def speed_slip(scene: Any, planned: dict, take: Any, spoken: tuple[float, float]
     """The words of a ``demo_speed`` advisory: a recording *scene* playing *take* under
     ``timeline.SLOWEST_FILL`` to last as long as its narration - *spoken*, ``(start, end)`` in seconds of the video -,
     with the narration that keeps it at :data:`ADVISED_SPEED`; ``None`` for one at its own pace."""
-    from app.services.video_studio.timeline import NARRATION_TAIL, SLOWEST_FILL, WORDS_PER_SECOND, recording_seconds
+    from app.services.video_studio.timeline import (NARRATION_TAIL,
+                                                    SLOWEST_FILL,
+                                                    WORDS_PER_SECOND,
+                                                    recording_seconds)
 
     points = planned.get("time_map") or []
     if not scene.narration or len(points) < 2:

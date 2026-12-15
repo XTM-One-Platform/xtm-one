@@ -8,18 +8,13 @@ case before it is made, and a call the run can no longer pay for is refused.
 from __future__ import annotations
 
 import pytest
-
 from app.llm.base import ChatMessage, ChatResponse
 from app.tools import agent_loop as al
-from app.tools.base import (
-    CallableToolExecutor,
-    CompositeToolExecutor,
-    ToolCall,
-    ToolDefinition,
-    current_tool_model_spend,
-)
+from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                            ToolCall, ToolDefinition, current_tool_model_spend)
 from app.tools.run_budget import RunBudget
-from tests.test_agent_loop_run_budget import _PADDING, _quiet_langfuse, _ScriptedLLM  # noqa: F401
+from tests.test_agent_loop_run_budget import (_PADDING,  # noqa: F401
+                                              _quiet_langfuse, _ScriptedLLM)
 
 
 def _spending_tool(observed: list[bool]) -> CompositeToolExecutor:
@@ -175,8 +170,15 @@ async def test_a_tool_call_sees_the_timeout_the_loop_applies_to_it() -> None:
     executor = CallableToolExecutor()
     executor.register("extract", _handler)
     composite = CompositeToolExecutor()
-    composite.add_tools([ToolDefinition(name="extract", description="extract", source="custom:test", execution_timeout=1800)], executor)
-    await al.run_agent_loop(llm=_script(), messages=[ChatMessage(role="user", content="go")], tools=composite.all_tools,
-                            executor=composite, max_iterations=5)
+    composite.add_tools(
+        [ToolDefinition(name="extract", description="extract", source="custom:test", execution_timeout=1800)], executor
+    )
+    await al.run_agent_loop(
+        llm=_script(),
+        messages=[ChatMessage(role="user", content="go")],
+        tools=composite.all_tools,
+        executor=composite,
+        max_iterations=5,
+    )
     assert seen and seen[0] is not None and 0 < seen[0] <= 1800
     assert tool_call_timeout() is None, "bound for the call alone"

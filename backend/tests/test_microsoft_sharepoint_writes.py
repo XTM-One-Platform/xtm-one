@@ -13,11 +13,11 @@ from typing import Any
 
 import httpx
 import pytest
-
 from app.integrations import file_delivery
 from app.integrations.providers import microsoft as ms
 from app.integrations.providers.microsoft import drive_ops
-from app.integrations.providers.microsoft.sharepoint import parse_field_values, unwritten_fields
+from app.integrations.providers.microsoft.sharepoint import (
+    parse_field_values, unwritten_fields)
 from app.tools.base import CallableToolExecutor, ToolCall, ToolResult
 
 SITE = "/v1.0/sites/SITE1"

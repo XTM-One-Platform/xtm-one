@@ -37,31 +37,23 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
-from anthropic.types import (
-    Message,
-    MessageDeltaUsage,
-    RawContentBlockDeltaEvent,
-    RawContentBlockStartEvent,
-    RawContentBlockStopEvent,
-    RawMessageDeltaEvent,
-    RawMessageStartEvent,
-    RawMessageStopEvent,
-    TextBlock,
-    TextDelta,
-    Usage,
-)
+from anthropic.types import (Message, MessageDeltaUsage,
+                             RawContentBlockDeltaEvent,
+                             RawContentBlockStartEvent,
+                             RawContentBlockStopEvent, RawMessageDeltaEvent,
+                             RawMessageStartEvent, RawMessageStopEvent,
+                             TextBlock, TextDelta, Usage)
 from anthropic.types.raw_message_delta_event import Delta
-from google.genai import types as genai_types
-from openai.types.chat import ChatCompletion, ChatCompletionChunk
-from openai.types.chat.chat_completion_chunk import Choice, ChoiceDelta
-from openai.types.completion_usage import CompletionUsage
-
 from app.api.v1 import llm_proxy
 from app.llm.anthropic_provider import AnthropicProvider
 from app.llm.bedrock_provider import BedrockProvider, _usage_from_bedrock
 from app.llm.gemini_provider import GeminiProvider, _usage_from_gemini_metadata
 from app.llm.openai_provider import OpenAIProvider
 from app.services import langfuse_tracing as lft
+from google.genai import types as genai_types
+from openai.types.chat import ChatCompletion, ChatCompletionChunk
+from openai.types.chat.chat_completion_chunk import Choice, ChoiceDelta
+from openai.types.completion_usage import CompletionUsage
 
 ANTHROPIC_MODEL = "claude-sonnet-4-6"
 GEMINI_MODEL = "gemini-2.5-flash"
@@ -911,9 +903,7 @@ async def test_openai_passthrough_traces_a_refusal_answer_as_a_decline(traces):
     provider = _openai([])
     provider.client.chat.completions.create = AsyncMock(return_value=result)
     user = SimpleNamespace(id=uuid.UUID(_USER_ID), email="user@example.com")
-    body = llm_proxy.ChatCompletionRequest(
-        model="auto", messages=[{"role": "user", "content": "hi"}], stream=False
-    )
+    body = llm_proxy.ChatCompletionRequest(model="auto", messages=[{"role": "user", "content": "hi"}], stream=False)
     with (
         patch.object(llm_proxy, "_authenticate_api_key", AsyncMock(return_value=user)),
         patch.object(llm_proxy, "_refuse_unless_chat_enabled", AsyncMock()),

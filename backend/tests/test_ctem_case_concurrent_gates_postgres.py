@@ -23,11 +23,8 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
-import pytest
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.organization import Organization
 from app.services import ctem_cases as rules
@@ -35,6 +32,8 @@ from app.services import ctem_cases_view as view_of
 from app.services import ctem_gate_order
 from app.services.builtin_tools import build_ctem_case_tools
 from app.tools.base import ToolCall
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 pytestmark = pytest.mark.integration
 

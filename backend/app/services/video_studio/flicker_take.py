@@ -34,7 +34,8 @@ from typing import Any
 
 from app.services.video_studio import static_chrome
 from app.services.video_studio.double_take import map_time, read_take_frames
-from app.services.video_studio.render_checks import FAIL, STATIC_FLICKER, Finding, clock
+from app.services.video_studio.render_checks import (FAIL, STATIC_FLICKER,
+                                                     Finding, clock)
 
 
 def watch_step(render_fps: float) -> int:

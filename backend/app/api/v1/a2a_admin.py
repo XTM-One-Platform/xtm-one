@@ -43,18 +43,18 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.a2a.card import card_url, token_url
 from app.a2a.exposure import get_live_exposure, user_can_expose
-from app.api.deps import get_current_user, get_current_user_ungated, require_chat_enabled
+from app.api.deps import (get_current_user, get_current_user_ungated,
+                          require_chat_enabled)
 from app.core.database import get_db
 from app.core.utils import external_base
 from app.models.agent import Agent
 from app.models.user import User
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 # A2A is offered exactly while agentic chat is (AI on, Enterprise Edition). Declared once for the router: a router-level dependency runs before the
 # route's own, so a deployment without chat answers the same 403 to everyone.
@@ -93,17 +93,13 @@ class ExposureStatus(BaseModel):
 
 
 async def _load_agent(db: AsyncSession, agent_id: uuid.UUID) -> Agent:
-    agent = (
-        await db.execute(select(Agent).where(Agent.id == agent_id))
-    ).scalar_one_or_none()
+    agent = (await db.execute(select(Agent).where(Agent.id == agent_id))).scalar_one_or_none()
     if agent is None:
         raise HTTPException(status_code=404, detail="Agent not found")
     return agent
 
 
-async def _status_of(
-    request: Request, db: AsyncSession, exposure
-) -> ExposureStatus:
+async def _status_of(request: Request, db: AsyncSession, exposure) -> ExposureStatus:
     """Project a live exposure into its status.
 
     Kept as its own function even with one caller: it is the single definition

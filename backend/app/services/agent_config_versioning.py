@@ -21,28 +21,22 @@ from collections.abc import Iterable
 from copy import deepcopy
 from typing import Any
 
-from fastapi import HTTPException
-from sqlalchemy import delete, func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.config import settings
 from app.models.agent import Agent
-from app.models.agent_config_version import (
-    TRACKED_AGENT_CONFIG_FIELDS,
-    AgentConfigVersion,
-)
+from app.models.agent_config_version import (TRACKED_AGENT_CONFIG_FIELDS,
+                                             AgentConfigVersion)
 from app.models.evaluation import EvaluationRun
 from app.models.prompt_version import PromptVersion
 from app.models.user import User
-from app.services.prompt_versioning import (
-    _NON_TERMINAL_EVALUATION_STATUSES,
-    build_version_diff,
-    create_agent_persona_version,
-    lock_agent_for_versioning,
-)
-from app.services.prompt_versioning import (
-    _next_version_number as _next_persona_version_number,
-)
+from app.services.prompt_versioning import _NON_TERMINAL_EVALUATION_STATUSES
+from app.services.prompt_versioning import \
+    _next_version_number as _next_persona_version_number
+from app.services.prompt_versioning import (build_version_diff,
+                                            create_agent_persona_version,
+                                            lock_agent_for_versioning)
+from fastapi import HTTPException
+from sqlalchemy import delete, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 
 async def _config_versions_pinned_by_evaluation_runs(
@@ -166,9 +160,7 @@ async def _enforce_retention(
     # for the rationale.  Without this guard an aggressive cap would
     # spuriously fail queued evaluations that reference a freshly
     # superseded config field snapshot.
-    pinned_versions = await _config_versions_pinned_by_evaluation_runs(
-        db, agent_id=agent_id, field_name=field_name
-    )
+    pinned_versions = await _config_versions_pinned_by_evaluation_runs(db, agent_id=agent_id, field_name=field_name)
 
     candidate_result = await db.execute(
         select(AgentConfigVersion.id, AgentConfigVersion.version_number)
@@ -181,9 +173,7 @@ async def _enforce_retention(
         .offset(cap)
     )
     to_prune_ids = [
-        version_id
-        for version_id, version_number in candidate_result.all()
-        if version_number not in pinned_versions
+        version_id for version_id, version_number in candidate_result.all() if version_number not in pinned_versions
     ]
     if to_prune_ids:
         await db.execute(delete(AgentConfigVersion).where(AgentConfigVersion.id.in_(to_prune_ids)))
@@ -403,9 +393,7 @@ async def rollback_agent_config_to_version(
 
     rollback_commit_message = _normalize_commit_message(commit_message)
     if rollback_commit_message is None:
-        rollback_commit_message = (
-            f"Rollback from version V{target_version.version_number}"
-        )
+        rollback_commit_message = f"Rollback from version V{target_version.version_number}"
 
     setattr(agent, field_name, target_version.value_json)
     return await create_agent_config_version(
@@ -441,15 +429,15 @@ def versioned_agent_values(agent: Agent) -> dict[str, Any]:
     Taken before a write and handed back to :func:`record_agent_version_changes`.
     A copy, so a value the write changes in place still compares as changed.
     """
-    return deepcopy({
-        "persona": agent.persona,
-        **{name: get_agent_config_field_value(agent, name) for name in TRACKED_AGENT_CONFIG_FIELDS},
-    })
+    return deepcopy(
+        {
+            "persona": agent.persona,
+            **{name: get_agent_config_field_value(agent, name) for name in TRACKED_AGENT_CONFIG_FIELDS},
+        }
+    )
 
 
-async def seed_initial_agent_versions(
-    db: AsyncSession, *, agent: Agent, author_id: uuid.UUID | None
-) -> None:
+async def seed_initial_agent_versions(db: AsyncSession, *, agent: Agent, author_id: uuid.UUID | None) -> None:
     """The "Initial version" of a new agent's persona and set tracked fields."""
     if agent.persona is not None:
         await create_agent_persona_version(
@@ -511,8 +499,7 @@ async def record_agent_version_changes(
     changed_fields = [
         name
         for name in TRACKED_AGENT_CONFIG_FIELDS
-        if (written is None or name in written)
-        and get_agent_config_field_value(agent, name) != before.get(name)
+        if (written is None or name in written) and get_agent_config_field_value(agent, name) != before.get(name)
     ]
     if not persona_changed and not changed_fields:
         return None, {}
@@ -541,9 +528,7 @@ async def record_agent_version_changes(
 
     config_versions: dict[str, int] = {}
     for field_name in changed_fields:
-        if record_baseline and await _next_version_number(
-            db, agent_id=agent.id, field_name=field_name
-        ) == 1:
+        if record_baseline and await _next_version_number(db, agent_id=agent.id, field_name=field_name) == 1:
             await create_agent_config_version(
                 db,
                 agent_id=agent.id,

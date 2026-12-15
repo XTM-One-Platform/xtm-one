@@ -11,7 +11,6 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import work_item_case_decision_fold as fold
 from app.services.fleets import fleet_past_due_trigger
 from app.services.integration_event_filters import payload_filter_reason

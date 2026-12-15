@@ -38,7 +38,8 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 from app.core.config import settings
-from app.services.agentic_gate import AI_DISABLED_CODE, AgenticVerdict, refusal_message
+from app.services.agentic_gate import (AI_DISABLED_CODE, AgenticVerdict,
+                                       refusal_message)
 
 # The first re-check comes after this long, then the delay doubles up to the
 # cap: held work resumes at most ``HOLD_MAX_DELAY_SECONDS`` after agentic AI is
@@ -124,15 +125,9 @@ def expired_message(refusal: str, *, was_held: bool) -> str:
     if not was_held:
         return message
     if settings.ai_unavailable_hold_max_seconds <= 0:
-        return (
-            f"{message} It was held waiting for {waited_for} again until "
-            "holding was turned off on this platform."
-        )
+        return f"{message} It was held waiting for {waited_for} again until holding was turned off on this platform."
     hours = settings.ai_unavailable_hold_max_seconds / 3600
-    return (
-        f"{message} It was held for {hours:g} hour(s) waiting for {waited_for} "
-        "again, the maximum on this platform."
-    )
+    return f"{message} It was held for {hours:g} hour(s) waiting for {waited_for} again, the maximum on this platform."
 
 
 def failure_cause_of(refusal: str):
@@ -259,10 +254,9 @@ async def held_evaluations(db, evaluation_ids) -> dict:
     column to carry a marker, so its held state is read off the execution."""
     import uuid as _uuid
 
-    from sqlalchemy import select
-
     from app.models.orchestration import OrchestrationExecution
     from app.services.orchestration_engine import HOLD_PAYLOAD_KEY
+    from sqlalchemy import select
 
     ids = {str(e) for e in evaluation_ids if e}
     if not ids:

@@ -24,7 +24,6 @@ from unittest.mock import patch
 
 import httpx
 import pytest
-
 from app.integrations.providers.opencti import build_tools
 from app.services.tool_classification import infer_tool_type
 from app.tools.base import CallableToolExecutor, ToolCall
@@ -116,10 +115,7 @@ def test_live_writes_on_drops_the_gate_wording_from_the_descriptions():
     executor_off = CallableToolExecutor()
     off = {d.name: d.description for d in build_tools("https://octi.test||t", executor_off)}
     executor_on = CallableToolExecutor()
-    on = {
-        d.name: d.description
-        for d in build_tools("https://octi.test||t", executor_on, live_writes=True)
-    }
+    on = {d.name: d.description for d in build_tools("https://octi.test||t", executor_on, live_writes=True)}
     assert "draft" in off["delete_opencti_entity"].lower()
     assert len(on["delete_opencti_entity"]) < len(off["delete_opencti_entity"])
 
@@ -206,9 +202,7 @@ async def test_create_label_is_idempotent_on_the_normalised_value():
 @pytest.mark.asyncio
 async def test_create_label_refuses_a_color_that_is_not_hex():
     executor, _ = _build(live_writes=True)
-    sent, results = await _drive(
-        executor, [("create_opencti_label", {"value": "a", "color": "orange"})], _labels([])
-    )
+    sent, results = await _drive(executor, [("create_opencti_label", {"value": "a", "color": "orange"})], _labels([]))
     assert results[0].startswith("Error: color 'orange'")
     assert sent == []
 
@@ -222,9 +216,7 @@ async def test_create_label_runs_live_even_in_a_ui_draft():
         scope_headers={"opencti-draft-id": "draft-1"},
         live_writes=True,
     )
-    sent, results = await _drive(
-        executor, [("create_opencti_label", {"value": "cfg"})], _labels([])
-    )
+    sent, results = await _drive(executor, [("create_opencti_label", {"value": "cfg"})], _labels([]))
     assert results[0].startswith("✅ Label 'cfg' created"), results[0]
     assert all(not d for d, _q, _v in sent)
 
@@ -540,9 +532,7 @@ async def test_live_writes_delete_a_validated_draft_and_read_it_back_gone():
 @pytest.mark.asyncio
 async def test_delete_refuses_a_draft_this_run_did_not_create_without_live_writes():
     executor, _ = _build()
-    sent, results = await _drive(
-        executor, [("delete_opencti_draft", {"draft_id": "d-old"})], _drafts()
-    )
+    sent, results = await _drive(executor, [("delete_opencti_draft", {"draft_id": "d-old"})], _drafts())
     assert results[0].startswith("Error: draft `d-old` was not created in this run")
     assert "live" not in results[0].lower(), "the refusal never names the setting"
     assert sent == []
@@ -558,9 +548,7 @@ _LIVE_WRITE_TOOLS = {"apply_opencti_draft", "create_opencti_label", "manage_open
 @pytest.mark.parametrize("autonomous", [False, True])
 def test_setting_off_registers_no_live_write_tool_and_no_live_wording(autonomous):
     executor = CallableToolExecutor()
-    definitions = build_tools(
-        "https://octi.test||t", executor, autonomous=autonomous, live_writes=False
-    )
+    definitions = build_tools("https://octi.test||t", executor, autonomous=autonomous, live_writes=False)
     names = {d.name for d in definitions}
     assert not names & _LIVE_WRITE_TOOLS
     assert not set(executor._handlers) & _LIVE_WRITE_TOOLS, "no handler either"
@@ -589,9 +577,7 @@ def test_no_tool_takes_a_per_call_live_argument():
 @pytest.mark.asyncio
 async def test_setting_off_draft_gate_message_has_no_live_hint():
     executor, _ = _build(live_writes=False)
-    _sent, results = await _drive(
-        executor, [("delete_opencti_entity", {"entity_id": "x"})], _graph
-    )
+    _sent, results = await _drive(executor, [("delete_opencti_entity", {"entity_id": "x"})], _graph)
     assert "draft" in results[0].lower()
     assert "live" not in results[0].lower()
 

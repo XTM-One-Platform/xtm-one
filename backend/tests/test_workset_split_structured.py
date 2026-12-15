@@ -11,7 +11,6 @@ from unittest.mock import patch
 
 import httpx
 import pytest
-
 from app.integrations.providers.opencti import build_tools
 from app.services.workset_split import SplitSpec, split_result
 from app.tools.base import CallableToolExecutor, ToolCall

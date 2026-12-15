@@ -12,7 +12,6 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
-
 from app.services import roi, roi_report
 
 A1 = uuid.uuid4()

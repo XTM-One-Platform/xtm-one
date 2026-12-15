@@ -9,14 +9,16 @@ from __future__ import annotations
 from pathlib import Path
 
 from app.agents import openaev_detection_desk as m2
-from app.agents.builtin_agents import ADMIN_OPT_IN_BUILTIN_ASSIGNMENTS, BUILTIN_AGENTS, BUILTIN_ASSIGNMENTS
-from app.agents.builtin_fleet_docs import (
-    BUILTIN_FLEET_STRUCTURED,
-    OPENAEV_DETECTION_DESK_DOC,
-    OPENAEV_DETECTION_DESK_STRUCTURED,
-)
-from app.agents.builtin_fleets import BUILTIN_FLEETS, CTEM_LOOP_SLUG, RETIRED_FLEET_SUCCESSORS
-from app.agents.builtin_roi_units import BUILTIN_ROI_EXEMPT, BUILTIN_ROI_UNITS, EXEMPT_ORCHESTRATOR
+from app.agents.builtin_agents import (ADMIN_OPT_IN_BUILTIN_ASSIGNMENTS,
+                                       BUILTIN_AGENTS, BUILTIN_ASSIGNMENTS)
+from app.agents.builtin_fleet_docs import (BUILTIN_FLEET_STRUCTURED,
+                                           OPENAEV_DETECTION_DESK_DOC,
+                                           OPENAEV_DETECTION_DESK_STRUCTURED)
+from app.agents.builtin_fleets import (BUILTIN_FLEETS, CTEM_LOOP_SLUG,
+                                       RETIRED_FLEET_SUCCESSORS)
+from app.agents.builtin_roi_units import (BUILTIN_ROI_EXEMPT,
+                                          BUILTIN_ROI_UNITS,
+                                          EXEMPT_ORCHESTRATOR)
 from app.agents.fleet_opt_in import ENABLED_BY_DEFAULT_ALLOWLIST
 from app.services import openaev_trigger_provisioning as prov
 from app.services import roi

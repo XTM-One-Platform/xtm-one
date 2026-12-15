@@ -15,10 +15,10 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from PIL import Image, ImageDraw
-
 from app.services.video_studio import logos, render
-from app.services.video_studio.render import DUPLICATE_LOGO_STAGE, ReadbackWhere
+from app.services.video_studio.render import (DUPLICATE_LOGO_STAGE,
+                                              ReadbackWhere)
+from PIL import Image, ImageDraw
 
 FPS = 10
 

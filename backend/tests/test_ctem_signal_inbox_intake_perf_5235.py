@@ -23,12 +23,11 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from sqlalchemy.dialects import postgresql
-
 from app.services import ctem_primary_assets as primary_assets
 from app.services import ctem_signal_inbox as inbox
 from app.services import ctem_signal_inbox_metrics as metrics
 from app.services.inventory import asset_store as store
+from sqlalchemy.dialects import postgresql
 
 
 def _sql(statement: Any) -> str:

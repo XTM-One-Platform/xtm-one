@@ -15,13 +15,10 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
-
 from app.integrations.providers.notion import build_tools
-from app.integrations.providers.notion._common import (
-    _block_to_text,
-    _rich_text_to_markdown,
-    _rich_text_to_plain,
-)
+from app.integrations.providers.notion._common import (_block_to_text,
+                                                       _rich_text_to_markdown,
+                                                       _rich_text_to_plain)
 from app.integrations.providers.notion.blocks import _markdown_losses
 from app.integrations.providers.notion.formatting import _parse_inline_markdown
 from app.services.integration_tools import _SafeIntegrationExecutor
@@ -105,8 +102,7 @@ def test_formatting_reads_as_markdown_with_edge_spaces_outside_the_markers():
     ]
 
     assert _rich_text_to_markdown(rich_text) == (
-        f"Plain, **bold** *italic* ***both***, ~~gone~~, `x = 1` and a "
-        f"[**bold link**]({FBI})"
+        f"Plain, **bold** *italic* ***both***, ~~gone~~, `x = 1` and a [**bold link**]({FBI})"
     )
 
 
@@ -124,8 +120,7 @@ def test_a_workspace_link_reads_as_an_absolute_url_and_parentheses_are_encoded()
     ]
 
     assert _rich_text_to_markdown(rich_text) == (
-        "[our runbook](https://www.notion.so/0b1c2d3e) and "
-        "[the article](https://en.wikipedia.org/wiki/Foo_%28bar%29)"
+        "[our runbook](https://www.notion.so/0b1c2d3e) and [the article](https://en.wikipedia.org/wiki/Foo_%28bar%29)"
     )
 
 
@@ -136,9 +131,7 @@ def test_mentions_read_as_their_text_linked_to_what_they_point_at():
         _mention("page", {"id": "p-1"}, "Q3 plan", "https://www.notion.so/p1"),
     ]
 
-    assert _rich_text_to_markdown(rich_text) == (
-        "@[Byron Graham](user:u-1) wrote [Q3 plan](https://www.notion.so/p1)"
-    )
+    assert _rich_text_to_markdown(rich_text) == ("@[Byron Graham](user:u-1) wrote [Q3 plan](https://www.notion.so/p1)")
 
 
 def test_a_user_mention_reads_apart_from_the_literal_text_and_parses_back() -> None:
@@ -164,9 +157,7 @@ def test_every_text_block_reads_its_links():
     link = [_text("see "), _text("this", link=FBI)]
 
     assert _block_to_text(_paragraph(link, "heading_2")) == f"## see [this]({FBI})"
-    assert _block_to_text(_paragraph(link, "bulleted_list_item")) == (
-        f"• see [this]({FBI})"
-    )
+    assert _block_to_text(_paragraph(link, "bulleted_list_item")) == (f"• see [this]({FBI})")
     to_do = {"type": "to_do", "to_do": {"rich_text": link, "checked": True}}
     assert _block_to_text(to_do) == f"☑ see [this]({FBI})"
     row = {"type": "table_row", "table_row": {"cells": [link, [_text("b")]]}}
@@ -189,8 +180,7 @@ def test_a_code_block_keeps_its_raw_text():
 
 def test_plain_text_readers_are_unchanged():
     assert _rich_text_to_plain(LINKED_POST) == (
-        "Grateful to the teams at @Federal Bureau of Investigation (FBI) and "
-        "@FBI Cyber Division for the partnership."
+        "Grateful to the teams at @Federal Bureau of Investigation (FBI) and @FBI Cyber Division for the partnership."
     )
 
 
@@ -219,9 +209,13 @@ def test_markdown_the_reader_writes_parses_back_to_the_same_runs(rich_text):
     ("rich_text", "named"),
     [
         ([_mention("page", {"id": "p-1"}, "Q3 plan")], "a page mention"),
-        ([_text("x"), {"type": "equation", "equation": {"expression": "e=mc^2"},
-                       "plain_text": "e=mc^2", "annotations": {}}],
-         "an inline equation"),
+        (
+            [
+                _text("x"),
+                {"type": "equation", "equation": {"expression": "e=mc^2"}, "plain_text": "e=mc^2", "annotations": {}},
+            ],
+            "an inline equation",
+        ),
         ([_text("under", underline=True)], "underlined text"),
         ([_text("red", color="red")], "red text"),
         ([_text("call", link="tel:+33100000000")], "a link to tel:"),
@@ -262,9 +256,7 @@ async def test_a_markdown_edit_keeps_the_links_it_did_not_touch():
         f" and [@FBI Cyber Division]({FBI_CYBER}) for the partnership."
     )
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.side_effect = [(_ok(_paragraph(LINKED_POST)), None), (_ok(), None)]
         result = await _update(executor, content=edited)
 
@@ -287,13 +279,9 @@ async def test_a_markdown_edit_says_which_links_it_removed():
     executor = _SafeIntegrationExecutor()
     build_tools("dummy-token", executor)
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.side_effect = [(_ok(_paragraph(LINKED_POST)), None), (_ok(), None)]
-        result = await _update(
-            executor, content=f"Thanks to [@FBI Cyber Division]({FBI_CYBER})."
-        )
+        result = await _update(executor, content=f"Thanks to [@FBI Cyber Division]({FBI_CYBER}).")
 
     assert not result.is_error
     assert result.content == f"Block blk-1 updated. Links this update removed: {FBI}."
@@ -305,9 +293,7 @@ async def test_the_read_prefix_copied_back_is_not_written_into_the_heading():
     build_tools("dummy-token", executor)
     heading = _paragraph([_text("Old title")], "heading_2")
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.side_effect = [(_ok(heading), None), (_ok(), None)]
         await _update(executor, content="## New **title**")
 
@@ -344,9 +330,7 @@ async def test_a_block_holding_a_mention_is_refused_with_its_json_to_edit():
         _text("a link", link=FBI),
     ]
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.return_value = (_ok(_paragraph(live)), None)
         result = await _update(executor, content="Q3 plan and nothing else")
 
@@ -372,9 +356,7 @@ async def test_content_is_refused_for_a_code_block():
     build_tools("dummy-token", executor)
     code = {"id": "blk-1", "type": "code", "code": {"rich_text": [_text("x = 1")]}}
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.return_value = (_ok(code), None)
         result = await _update(executor, content="x = 2")
 
@@ -397,9 +379,7 @@ async def test_content_and_block_json_are_one_or_the_other(arguments, expected):
     executor = _SafeIntegrationExecutor()
     build_tools("dummy-token", executor)
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         result = await _update(executor, **arguments)
 
     assert result.is_error
@@ -413,16 +393,12 @@ async def test_a_json_rewrite_that_drops_links_says_so():
     build_tools("dummy-token", executor)
     rewrite = {"paragraph": {"rich_text": [{"type": "text", "text": {"content": "No links"}}]}}
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.side_effect = [(_ok(_paragraph(LINKED_POST)), None), (_ok(), None)]
         result = await _update(executor, block_json=json.dumps(rewrite))
 
     assert not result.is_error
-    assert result.content == (
-        f"Block blk-1 updated. Links this update removed: {FBI}, {FBI_CYBER}."
-    )
+    assert result.content == (f"Block blk-1 updated. Links this update removed: {FBI}, {FBI_CYBER}.")
 
 
 @pytest.mark.asyncio
@@ -433,9 +409,7 @@ async def test_a_blank_content_sent_with_block_json_applies_the_json():
     build_tools("dummy-token", executor)
     rewrite = {"paragraph": {"rich_text": [{"type": "text", "text": {"content": "Updated"}}]}}
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.side_effect = [(_ok(_paragraph([_text("Old")])), None), (_ok(), None)]
         result = await _update(executor, content="", block_json=json.dumps(rewrite))
 
@@ -461,9 +435,7 @@ async def test_a_json_rewrite_keeping_its_links_on_runs_without_a_type_removes_n
         }
     }
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.side_effect = [(_ok(_paragraph(LINKED_POST)), None), (_ok(), None)]
         result = await _update(executor, block_json=json.dumps(rewrite))
 

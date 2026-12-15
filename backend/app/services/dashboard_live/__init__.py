@@ -119,6 +119,7 @@ def is_range(value: object) -> bool:
     or a fixed period."""
     return value in RANGES or value == ALL_TIME or fixed_period(value) is not None
 
+
 MAX_POINTS = 60
 MAX_ITEMS = 50
 MAX_ROWS = 100
@@ -267,7 +268,15 @@ CELL_KINDS: tuple[str, ...] = ("text", "number", "date", "datetime", "entityType
 #: What a number's ``previous`` value is: a day before, or the interval before the widget's.
 PERIODS: tuple[str, ...] = ("day", "interval")
 #: What a number counts, when its module says it beside the change (a noun the reader's language writes).
-NUMBER_SUBJECTS: tuple[str, ...] = ("endpoint", "expectation-inject", "finding", "inject", "scenario", "simulation", "vulnerable-endpoint")
+NUMBER_SUBJECTS: tuple[str, ...] = (
+    "endpoint",
+    "expectation-inject",
+    "finding",
+    "inject",
+    "scenario",
+    "simulation",
+    "vulnerable-endpoint",
+)
 #: Over what span a number's change is measured: the last day, week, month, 3 or 6 months, year, all time, a range.
 NUMBER_SPANS: tuple[str, ...] = ("1d", "7d", "1m", "3m", "6m", "1y", "all", "custom")
 
@@ -316,7 +325,9 @@ def extras(raw: object) -> dict[str, Any]:
             "entityType": entity_type(raw.get("entityType")),
             "link": safe_link(raw.get("link")),
             "key": text(raw.get("key"), 100) or None if raw.get("key") is not None else None,
-            "secondary": text(raw.get("secondary"), MAX_SECONDARY) or None if raw.get("secondary") is not None else None,
+            "secondary": text(raw.get("secondary"), MAX_SECONDARY) or None
+            if raw.get("secondary") is not None
+            else None,
             "icon": icon(raw.get("icon")),
         }
     )
@@ -358,9 +369,7 @@ def number_data(
 _ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}")
 
 
-def series_data(
-    series: list[tuple], *, aggregate: Literal["sum", "mean"] = "sum"
-) -> dict:
+def series_data(series: list[tuple], *, aggregate: Literal["sum", "mean"] = "sum") -> dict:
     """At most :data:`MAX_POINTS` points per series over the WHOLE range, on one axis for all series.
 
     Past that many points, consecutive buckets of the shared axis are merged:
@@ -376,7 +385,11 @@ def series_data(
     no one key filters on all of them.
     """
     kept = [
-        (s[0], [(text(p[0], 40), number(p[1]), p[2] if len(p) > 2 else None) for p in s[1]], extras(s[2]) if len(s) > 2 else {})
+        (
+            s[0],
+            [(text(p[0], 40), number(p[1]), p[2] if len(p) > 2 else None) for p in s[1]],
+            extras(s[2]) if len(s) > 2 else {},
+        )
         for s in series[:MAX_SERIES]
     ]
     axis = list(dict.fromkeys(x for _, points, _ in kept for x, _, _ in points))
@@ -399,7 +412,11 @@ def series_data(
             if key is not None and size == 1:
                 keys[bucket] = text(key, 100)
         clean = [
-            {"x": labels[b], "y": totals[b] if aggregate == "sum" else totals[b] / counts[b], **({"key": keys[b]} if keys.get(b) else {})}
+            {
+                "x": labels[b],
+                "y": totals[b] if aggregate == "sum" else totals[b] / counts[b],
+                **({"key": keys[b]} if keys.get(b) else {}),
+            }
             for b in sorted(totals)
         ]
         color_of = {"color": extra["color"]} if "color" in extra else {}
@@ -415,7 +432,11 @@ def distribution_data(items: list[tuple]) -> dict:
             {
                 "label": text(item[0], 120) or "-",
                 "value": number(item[1]) or 0.0,
-                **{k: v for k, v in (extras(item[2]) if len(item) > 2 else {}).items() if k in ("color", "entityType", "link", "key", "icon")},
+                **{
+                    k: v
+                    for k, v in (extras(item[2]) if len(item) > 2 else {}).items()
+                    if k in ("color", "entityType", "link", "key", "icon")
+                },
             }
             for item in items[:MAX_ITEMS]
         ]
@@ -431,7 +452,13 @@ def _chip(value: object) -> dict | None:
     # ``rank``: where the chip stands in its ``group`` (a kill chain phase's order in its kill chain), for a step
     # that orders by it.
     rank = value.get("rank") if isinstance(value.get("rank"), int) and not isinstance(value.get("rank"), bool) else None
-    fields = {"label": label, "color": color(value.get("color")), "icon": icon(value.get("icon")), "rank": rank, "group": text(value.get("group"), 60) or None}
+    fields = {
+        "label": label,
+        "color": color(value.get("color")),
+        "icon": icon(value.get("icon")),
+        "rank": rank,
+        "group": text(value.get("group"), 60) or None,
+    }
     return _optional(fields) if label else None
 
 
@@ -465,12 +492,21 @@ def rows_data(columns: list[tuple[str, ...]], rows: list[dict], total: object = 
         if url is not None:
             item["_url"] = url
         item.update(
-            _optional({"_entityType": entity_type(row.get("_entityType")), "_icon": icon(row.get("_icon")), "_color": color(row.get("_color"))})
+            _optional(
+                {
+                    "_entityType": entity_type(row.get("_entityType")),
+                    "_icon": icon(row.get("_icon")),
+                    "_color": color(row.get("_color")),
+                }
+            )
         )
         clean_rows.append(item)
     parsed_total = number(total)
     return {
-        "columns": [{"key": key, "label": text(label, 60), **({"kind": kind} if kind != "text" else {})} for key, label, kind in cols],
+        "columns": [
+            {"key": key, "label": text(label, 60), **({"kind": kind} if kind != "text" else {})}
+            for key, label, kind in cols
+        ],
         "rows": clean_rows,
         "total": int(parsed_total) if parsed_total is not None else None,
     }
@@ -504,7 +540,13 @@ def geo_data(points: list[tuple[object, ...]], regions: list[tuple[object, ...]]
         if y is None or x is None or not -90 <= y <= 90 or not -180 <= x <= 180:
             continue
         clean_points.append(
-            {"label": text(label, 120), "lat": y, "lon": x, "value": _maybe_number(value), "group": text(group, 60) or None}
+            {
+                "label": text(label, 120),
+                "lat": y,
+                "lon": x,
+                "value": _maybe_number(value),
+                "group": text(group, 60) or None,
+            }
         )
     clean_regions: dict[str, dict] = {}
     for code, label, value, *rest in regions:
@@ -544,7 +586,9 @@ def graph_data(nodes: list[tuple[object, ...]], edges: list[tuple[object, ...]])
     """
     clean_nodes: dict[str, dict] = {}
 
-    def add(node_id: object, label: object = None, group: object = None, value: object = None, extra: object = None) -> str | None:
+    def add(
+        node_id: object, label: object = None, group: object = None, value: object = None, extra: object = None
+    ) -> str | None:
         key = text(node_id, 120)
         if not key:
             return None
@@ -569,7 +613,9 @@ def graph_data(nodes: list[tuple[object, ...]], edges: list[tuple[object, ...]])
         start, end = add(source), add(target)
         if start is None or end is None:
             continue
-        clean_edges.append({"source": start, "target": end, "label": text(label, 80) or None, "value": _maybe_number(value)})
+        clean_edges.append(
+            {"source": start, "target": end, "label": text(label, 80) or None, "value": _maybe_number(value)}
+        )
     return {"nodes": list(clean_nodes.values()), "edges": clean_edges}
 
 
@@ -734,7 +780,12 @@ def _chains(raw: object) -> list[dict]:
             if len(groups) >= MAX_OUTCOME_GROUPS:
                 break
         chains.append(
-            {"id": cid, "label": text(chain.get("label"), 120), **({"default": True} if chain.get("default") is True else {}), "groups": groups}
+            {
+                "id": cid,
+                "label": text(chain.get("label"), 120),
+                **({"default": True} if chain.get("default") is True else {}),
+                "groups": groups,
+            }
         )
         if len(chains) >= MAX_OUTCOME_CHAINS:
             break
@@ -757,7 +808,9 @@ def _reference(raw: object) -> list[dict]:
             for p in (entry.get("parts") if isinstance(entry.get("parts"), list) else [])[:MAX_OUTCOME_PARTS]
             if isinstance(p, dict)
         ]
-        entries.append({"id": rid, "label": text(entry.get("label"), 160) or "-", **extra, **({"parts": parts} if parts else {})})
+        entries.append(
+            {"id": rid, "label": text(entry.get("label"), 160) or "-", **extra, **({"parts": parts} if parts else {})}
+        )
         if len(entries) >= MAX_OUTCOME_REFERENCE:
             break
     return entries
@@ -783,7 +836,13 @@ def _actions(raw: object) -> list[dict]:
         actions.append(
             {
                 "label": text(action.get("label"), 80) or "-",
-                **_optional({"caption": text(action.get("caption"), 120) or None, "icon": icon(action.get("icon")), "color": color(action.get("color"))}),
+                **_optional(
+                    {
+                        "caption": text(action.get("caption"), 120) or None,
+                        "icon": icon(action.get("icon")),
+                        "color": color(action.get("color")),
+                    }
+                ),
                 "link": target,
             }
         )
@@ -801,7 +860,12 @@ def _orbit(raw: object) -> list[dict]:
         label = text(member.get("label"), 80)
         if not label:
             continue
-        orbit.append({"label": label, **_optional({"type": text(member.get("type"), 40) or None, "color": color(member.get("color"))})})
+        orbit.append(
+            {
+                "label": label,
+                **_optional({"type": text(member.get("type"), 40) or None, "color": color(member.get("color"))}),
+            }
+        )
         if len(orbit) >= MAX_OUTCOME_ORBIT:
             break
     return orbit
@@ -846,7 +910,14 @@ def outcomes_data(
         if key not in merged:
             if len(merged) >= MAX_OUTCOMES:
                 continue
-            merged[key] = {"label": name, "success": 0.0, "failed": 0.0, "pending": 0.0, "parts": [], **({"group": group} if group else {})}
+            merged[key] = {
+                "label": name,
+                "success": 0.0,
+                "failed": 0.0,
+                "pending": 0.0,
+                "parts": [],
+                **({"group": group} if group else {}),
+            }
             if outcome_id:
                 merged[key]["id"] = outcome_id
                 merged[key]["links"] = _ids(links, MAX_OUTCOME_LINKS)
@@ -936,7 +1007,10 @@ def closed_static_data(shape: str, data: dict, *, reclosing: bool = False) -> di
         )
     if shape == "geo":
         return geo_data(
-            [(p.get("label"), p.get("lat"), p.get("lon"), p.get("value"), p.get("group")) for p in _records(data, "points")],
+            [
+                (p.get("label"), p.get("lat"), p.get("lon"), p.get("value"), p.get("group"))
+                for p in _records(data, "points")
+            ],
             [(r.get("code"), r.get("label"), r.get("value"), r.get("level")) for r in _records(data, "regions")],
         )
     if shape == "graph":
@@ -949,7 +1023,10 @@ def closed_static_data(shape: str, data: dict, *, reclosing: bool = False) -> di
         )
     if shape == "events":
         return events_data(
-            [(e.get("label"), e.get("start"), e.get("end"), e.get("lane"), e.get("value"), internal(e)) for e in _records(data, "events")]
+            [
+                (e.get("label"), e.get("start"), e.get("end"), e.get("lane"), e.get("value"), internal(e))
+                for e in _records(data, "events")
+            ]
         )
     if shape == "tree":
         return tree_data([(i.get("path", i.get("label")), i.get("value")) for i in _records(data, "items")])
@@ -1012,9 +1089,8 @@ class _Slot:
 
 
 async def _enforce_rate(user_id: uuid.UUID) -> None:
-    from fastapi import HTTPException
-
     from app.core.rate_limit import enforce_rate_limit
+    from fastapi import HTTPException
 
     try:
         await enforce_rate_limit(
@@ -1097,7 +1173,6 @@ def request_for(widget: dict, range_key: str | None = None, marking_ceiling: tup
     )
 
 
-
 def presentation_of(source: str, native: dict) -> dict | None:
     """How the module draws this widget, as generic options: ``{"view", "options"}`` or ``None``.
 
@@ -1107,7 +1182,8 @@ def presentation_of(source: str, native: dict) -> dict | None:
     the visualization's own options when it is drawn with ``view``. A preset
     that does not validate is a bug of the adapter: logged, and left out.
     """
-    from app.services.dashboard_visualization_options import OPTIONS_BY_TYPE, validate_options
+    from app.services.dashboard_visualization_options import (OPTIONS_BY_TYPE,
+                                                              validate_options)
 
     preset = getattr(_module(source), "presentation", None)
     try:
@@ -1133,7 +1209,8 @@ async def read_widget_data(db: AsyncSession, user_id: uuid.UUID, request: LiveRe
     cached: it follows the code that draws the data.
     """
     from app.core.egress import egress_route
-    from app.services.platform_access import PlatformAccessError, resolve_platform_client
+    from app.services.platform_access import (PlatformAccessError,
+                                              resolve_platform_client)
 
     try:
         client = await resolve_platform_client(db, user_id, request.integration_id, request.source)

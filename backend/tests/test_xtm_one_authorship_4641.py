@@ -11,7 +11,6 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.services import ctem_evidence_health as health
 from app.services import ctem_signal_listeners as listeners
 from app.services import xtm_one_authorship as authorship

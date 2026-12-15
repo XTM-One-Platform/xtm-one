@@ -157,7 +157,6 @@ def detect(samples: Any, rate: int = SAMPLE_RATE) -> tuple[float, float, float] 
 async def analyse_file(path: str) -> dict | None:
     """The beat analysis of the sound at *path*: ``{bpm, first, seconds}``, or ``None`` when it has no clear beat."""
     import numpy as np
-
     from app.services.video_studio import encoder
 
     data = await encoder.decode_mono(path, rate=SAMPLE_RATE)
@@ -218,7 +217,9 @@ class SyncsNothing(str):
     track not made yet) stay notes."""
 
 
-async def video_grid(spec: Any, *, db: Any = None, music_path: str | None = None, file_id: object = None) -> tuple[BeatGrid | None, str | None]:
+async def video_grid(
+    spec: Any, *, db: Any = None, music_path: str | None = None, file_id: object = None
+) -> tuple[BeatGrid | None, str | None]:
     """The beats a video lands its cuts and builds on, and the note when it asks for beats it cannot have
     (:class:`SyncsNothing` when it can have none).
 

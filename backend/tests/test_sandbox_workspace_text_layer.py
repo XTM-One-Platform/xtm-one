@@ -13,9 +13,11 @@ import re
 import uuid
 
 from app.integrations.file_delivery import deliver_file
-from app.tools.base import WORKSPACE_PATH_ARGUMENT, CallableToolExecutor, ToolCall, ToolDefinition, ToolResult
+from app.tools.base import (WORKSPACE_PATH_ARGUMENT, CallableToolExecutor,
+                            ToolCall, ToolDefinition, ToolResult)
 from tests.kb_figure_pdfs import SCANNED_PAGE, build_pdf
-from tests.test_sandbox_workspace_tools import _composite, _workspace_bytes, store  # noqa: F401
+from tests.test_sandbox_workspace_tools import (_composite,  # noqa: F401
+                                                _workspace_bytes, store)
 
 PHRASE = "Ransomware incidents rose by forty percent in the second half."
 REPORT = build_pdf([[("text", "Survey of the year, page one.")], [("text", PHRASE)]])

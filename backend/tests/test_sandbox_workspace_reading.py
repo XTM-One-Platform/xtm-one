@@ -11,11 +11,12 @@ from __future__ import annotations
 import difflib
 
 import pytest
-
 from app.integrations import ci_logs
 from app.services.sandbox_workspace import editing, reading
 
-SOURCE = "import os\n\nCONST = 1\n\n\nclass Thing:\n    def run(self):\n        return 1\n\n\nasync def main():\n    pass\n"
+SOURCE = (
+    "import os\n\nCONST = 1\n\n\nclass Thing:\n    def run(self):\n        return 1\n\n\nasync def main():\n    pass\n"
+)
 
 
 # -- window --------------------------------------------------------------------
@@ -41,7 +42,11 @@ def test_window_arguments_are_clamped():
 
 def test_a_long_line_is_cut_with_the_rest_counted():
     out = reading.format_window("w/a", reading.window("x" * 1000, 1, 1), size=1000)
-    assert "x" * reading.DEFAULT_LINE_CHARS + " ... [+600 chars: raise max_line_chars (at most 20,000) to read the line whole]" in out
+    assert (
+        "x" * reading.DEFAULT_LINE_CHARS
+        + " ... [+600 chars: raise max_line_chars (at most 20,000) to read the line whole]"
+        in out
+    )
     assert "x" * (reading.DEFAULT_LINE_CHARS + 1) not in out
 
 
@@ -238,7 +243,9 @@ def test_group_by_counts_each_value_per_file_with_first_and_last_times():
 
 def test_format_groups_puts_both_logs_side_by_side():
     lines = reading.format_groups("published", QUEUE, _grouped(), prefix="w").splitlines()
-    assert lines[0].startswith("5 matched line(s) for 'published' under w/ grouped by 'attributes.queue' into 3 group(s)")
+    assert lines[0].startswith(
+        "5 matched line(s) for 'published' under w/ grouped by 'attributes.queue' into 3 group(s)"
+    )
     assert lines[1] == "Columns: [1] w/green.log; [2] w/red.log"
     assert "listen_x: [1] - | [2] 1 (L3 10:01)" in lines
     assert "playbook: [1] 1 (L2 09:02) | [2] -" in lines
@@ -249,7 +256,9 @@ def test_format_groups_puts_both_logs_side_by_side():
 def test_format_groups_bounds_the_rows_and_counts_the_cut():
     result = reading.GrepResult()
     text = "\n".join(_queue_line("t", f"q{i:04d}") for i in range(400))
-    reading.grep_text("w/a.log", text, reading.compile_pattern("published"), context=0, budget=1, out=result, grouping=QUEUE)
+    reading.grep_text(
+        "w/a.log", text, reading.compile_pattern("published"), context=0, budget=1, out=result, grouping=QUEUE
+    )
     out = reading.format_groups("published", QUEUE, result, prefix="", max_chars=1000)
     assert len(out) < 1800
     assert "group(s) not shown: the rows are capped at 1,000 characters" in out
@@ -262,7 +271,9 @@ def test_group_time_falls_back_to_the_runner_prefix_and_a_named_field():
     reading.grep_text("w/a.log", line, regex, context=0, budget=1, out=result, grouping=reading.Grouping("queue"))
     assert result.groups["a"]["w/a.log"].first_time == "2026-11-06T10:00:00.1Z"
     named = reading.GrepResult()
-    reading.grep_text("w/a.log", line, regex, context=0, budget=1, out=named, grouping=reading.clamp_grouping("queue", "at"))
+    reading.grep_text(
+        "w/a.log", line, regex, context=0, budget=1, out=named, grouping=reading.clamp_grouping("queue", "at")
+    )
     assert named.groups["a"]["w/a.log"].first_time == "T1"
 
 
@@ -270,7 +281,9 @@ def test_group_values_past_the_cap_are_counted_not_kept(monkeypatch):
     monkeypatch.setattr(reading, "MAX_GROUPS", 2)
     result = reading.GrepResult()
     text = "\n".join(_queue_line("t", q) for q in ("a", "b", "c", "c", "a"))
-    reading.grep_text("w/a.log", text, reading.compile_pattern("published"), context=0, budget=1, out=result, grouping=QUEUE)
+    reading.grep_text(
+        "w/a.log", text, reading.compile_pattern("published"), context=0, budget=1, out=result, grouping=QUEUE
+    )
     assert sorted(result.groups) == ["a", "b"] and result.groups_cut == 2
     out = reading.format_groups("p", QUEUE, result, prefix="")
     assert "2 matched line(s) of groups past the first 2 not counted" in out
@@ -320,7 +333,10 @@ def test_grep_output_is_cut_at_its_budget_with_the_count_and_how_to_lift_it():
     assert len(out) < reading.DEFAULT_GREP_CHARS + 1000
     assert "60 match(es)" in out and "w/a.log:1: hit 0" in out and "w/a.log:60:" not in out
     shown = out.count("w/a.log:")
-    assert f"[{60 - shown} match(es) not shown: the matches are capped at 12,000 characters; raise max_chars (at most 60,000)" in out
+    assert (
+        f"[{60 - shown} match(es) not shown: the matches are capped at 12,000 characters; raise max_chars (at most 60,000)"
+        in out
+    )
     whole = reading.format_grep("hit", result, prefix="", max_chars=reading.clamp_grep_chars(60_000))
     assert "w/a.log:60:" in whole and "not shown" not in whole
 
@@ -410,7 +426,9 @@ def test_a_nul_byte_or_an_invalid_byte_in_the_head_stays_binary():
 def test_a_python_outline_lists_classes_methods_functions_and_constants():
     out = reading.format_outline("w/m.py", reading.outline("w/m.py", SOURCE), total_lines=12)
     assert out.startswith("w/m.py (12 lines): 4 definition(s)")
-    assert " 3  const CONST" in out and " 6  class Thing" in out and " 7    def run" in out and "11  async def main" in out
+    assert (
+        " 3  const CONST" in out and " 6  class Thing" in out and " 7    def run" in out and "11  async def main" in out
+    )
 
 
 def test_a_python_file_with_a_syntax_error_still_gets_a_scan():
@@ -421,7 +439,9 @@ def test_a_python_file_with_a_syntax_error_still_gets_a_scan():
 def test_markdown_headings_and_typescript_declarations_are_outlined():
     md = reading.outline("w/g.md", "# Title\n\ntext\n## Part\n### Sub\n")
     assert [(d.depth, d.name) for d in md] == [(0, "Title"), (1, "Part"), (2, "Sub")]
-    ts = reading.outline("w/c.tsx", "export const Foo = (a: number) => {\nexport function bar() {}\nexport interface Props {\n")
+    ts = reading.outline(
+        "w/c.tsx", "export const Foo = (a: number) => {\nexport function bar() {}\nexport interface Props {\n"
+    )
     assert [(d.kind, d.name) for d in ts] == [("const", "Foo"), ("function", "bar"), ("interface", "Props")]
 
 
@@ -491,7 +511,9 @@ def test_edits_apply_in_order_and_the_diff_reads_back():
 def test_a_missing_or_ambiguous_find_refuses_the_whole_call():
     text = "x = 1\ny = 1\n"
     with pytest.raises(editing.EditError, match="edit 2: 'find' text not found"):
-        editing.apply_edits(text, editing.parse_edits([{"find": "x = 1", "replace": "x = 2"}, {"find": "zzz", "replace": ""}]))
+        editing.apply_edits(
+            text, editing.parse_edits([{"find": "x = 1", "replace": "x = 2"}, {"find": "zzz", "replace": ""}])
+        )
     with pytest.raises(editing.EditError, match=r"occurs 2 times \(first at line 1\)"):
         editing.apply_edits(text, editing.parse_edits([{"find": "= 1", "replace": "= 2"}]))
 
@@ -519,13 +541,23 @@ def test_a_mixed_or_lf_file_is_matched_as_it_is():
 
 
 def test_replace_all_counts_every_occurrence():
-    applied = editing.apply_edits("= 1\n= 1\n", editing.parse_edits([{"find": "= 1", "replace": "= 2", "replace_all": True}]))
+    applied = editing.apply_edits(
+        "= 1\n= 1\n", editing.parse_edits([{"find": "= 1", "replace": "= 2", "replace_all": True}])
+    )
     assert applied.text == "= 2\n= 2\n" and applied.replacements == [2]
 
 
 @pytest.mark.parametrize(
     "raw",
-    [None, [], "x", [{"find": "", "replace": "a"}], [{"find": "a", "replace": 3}], ["a"], [{"find": "a", "replace": ""}] * (editing.MAX_EDITS + 1)],
+    [
+        None,
+        [],
+        "x",
+        [{"find": "", "replace": "a"}],
+        [{"find": "a", "replace": 3}],
+        ["a"],
+        [{"find": "a", "replace": ""}] * (editing.MAX_EDITS + 1),
+    ],
     ids=["none", "empty", "string", "empty-find", "non-string-replace", "non-object", "too-many"],
 )
 def test_malformed_edits_are_refused_before_reading_the_file(raw):
@@ -539,16 +571,22 @@ def _ranged(raw: object) -> list[editing.Edit]:
 
 def test_a_line_range_edit_replaces_or_deletes_the_block_its_anchors_name():
     before = "a\nb\nc\nd\ne\n"
-    replaced = editing.apply_edits(before, _ranged([{"start_line": 2, "end_line": 4, "expect_first": "b", "expect_last": "d", "replace": "X\nY"}]))
+    replaced = editing.apply_edits(
+        before, _ranged([{"start_line": 2, "end_line": 4, "expect_first": "b", "expect_last": "d", "replace": "X\nY"}])
+    )
     assert replaced.text == "a\nX\nY\ne\n" and replaced.replacements == [1]
-    deleted = editing.apply_edits(before, _ranged([{"start_line": 5, "end_line": 5, "expect_first": "e", "replace": ""}]))
+    deleted = editing.apply_edits(
+        before, _ranged([{"start_line": 5, "end_line": 5, "expect_first": "e", "replace": ""}])
+    )
     assert deleted.text == "a\nb\nc\nd\n"
     one = editing.apply_edits("a\nb", _ranged([{"start_line": 2, "expect_first": "b", "replace": "z"}]))
     assert one.text == "a\nz"
 
 
 def test_a_line_range_counts_lines_after_the_previous_edits_of_the_call():
-    edits = _ranged([{"find": "a\n", "replace": ""}, {"start_line": 1, "end_line": 1, "expect_first": "b", "replace": "B"}])
+    edits = _ranged(
+        [{"find": "a\n", "replace": ""}, {"start_line": 1, "end_line": 1, "expect_first": "b", "replace": "B"}]
+    )
     assert editing.apply_edits("a\nb\nc\n", edits).text == "B\nc\n"
 
 
@@ -561,7 +599,9 @@ def test_a_stale_or_past_the_end_range_refuses_the_whole_call():
     with pytest.raises(editing.EditError, match=r"line 2 is 'b'.*stale"):
         editing.apply_edits("a\nb\n", _ranged([{"start_line": 2, "expect_first": "zz", "replace": ""}]))
     with pytest.raises(editing.EditError, match="run past the end"):
-        editing.apply_edits("a\n", _ranged([{"start_line": 1, "end_line": 3, "expect_first": "a", "expect_last": "q", "replace": ""}]))
+        editing.apply_edits(
+            "a\n", _ranged([{"start_line": 1, "end_line": 3, "expect_first": "a", "expect_last": "q", "replace": ""}])
+        )
 
 
 @pytest.mark.parametrize(
@@ -589,7 +629,9 @@ def test_line_ranges_are_refused_where_not_allowed():
 
 def test_a_range_anchors_on_a_blank_line_by_the_explicit_flag():
     before = "a\n\nb\nc\n\nd\n"
-    edits = _ranged([{"start_line": 2, "end_line": 5, "expect_first_blank": True, "expect_last_blank": True, "replace": "X"}])
+    edits = _ranged(
+        [{"start_line": 2, "end_line": 5, "expect_first_blank": True, "expect_last_blank": True, "replace": "X"}]
+    )
     assert editing.apply_edits(before, edits).text == "a\nX\nd\n"
     with pytest.raises(editing.EditError, match="not blank as expect_first_blank"):
         editing.apply_edits(before, _ranged([{"start_line": 1, "expect_first_blank": True, "replace": ""}]))
@@ -607,7 +649,9 @@ def test_an_insert_puts_lines_after_its_anchor_and_replaces_nothing():
     assert mid.text == "a\nx\ny\nb\n"
     end = editing.apply_edits("a\nb", _ranged([{"insert_after_line": 2, "expect_first": "b", "replace": "c"}]))
     assert end.text == "a\nb\nc\n"
-    blank = editing.apply_edits("a\n\nb\n", _ranged([{"insert_after_line": 2, "expect_first_blank": True, "replace": "z"}]))
+    blank = editing.apply_edits(
+        "a\n\nb\n", _ranged([{"insert_after_line": 2, "expect_first_blank": True, "replace": "z"}])
+    )
     assert blank.text == "a\n\nz\nb\n"
     crlf = editing.apply_edits("a\r\nb\r\n", _ranged([{"insert_after_line": 1, "expect_first": "a", "replace": "x"}]))
     assert crlf.text == "a\r\nx\r\nb\r\n"
@@ -815,7 +859,9 @@ ROW = "| " + " | ".join(f"cell {i:04d} text" for i in range(1000)) + " |"
 
 def test_a_one_word_edit_of_a_long_line_reads_back_only_what_changed():
     before = f"# Table\n\n{ROW}\n{ROW.replace('cell', 'item')}\ntail\n"
-    applied = editing.apply_edits(before, editing.parse_edits([{"find": "cell 0500 text", "replace": "cell 0500 TEXT"}]))
+    applied = editing.apply_edits(
+        before, editing.parse_edits([{"find": "cell 0500 text", "replace": "cell 0500 TEXT"}])
+    )
     diff = editing.unified_diff("t.md", before, applied.text)
     assert len(ROW) > 17_000 and len(diff) < 1_500
     removed = next(line for line in diff.splitlines() if line.startswith("-|") or line.startswith("-["))

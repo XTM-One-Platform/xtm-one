@@ -21,7 +21,6 @@ from __future__ import annotations
 import json
 
 import pytest
-
 from app.services import autonomous_pentest as ap
 from app.tools.base import ToolCall
 
@@ -75,12 +74,8 @@ def test_arsenal_call_is_never_attack_path_progress():
     # nor a read advances the attack path, so an arsenal-only cycle must feed the
     # no-progress guard (the "manufacturing arsenal, not orchestrating a path"
     # stall). Only authoring/executing a step counts.
-    created = _ToolResult(
-        "manage_openaev_threat_arsenal", "Created threat arsenal action abc."
-    )
-    read = _ToolResult(
-        "manage_openaev_threat_arsenal", "Found 3 threat arsenal actions matching."
-    )
+    created = _ToolResult("manage_openaev_threat_arsenal", "Created threat arsenal action abc.")
+    read = _ToolResult("manage_openaev_threat_arsenal", "Found 3 threat arsenal actions matching.")
     errored = _ToolResult("manage_openaev_threat_arsenal", _AUTH_401)
     assert ap._message_made_progress(created) is False
     assert ap._message_made_progress(read) is False
@@ -222,9 +217,7 @@ async def test_close_dangling_delegation_noop_when_already_paired(monkeypatch):
 
     payload = {"openaev_run_id": "r1", "callback_base_url": "https://x", "user_id": "u1"}
     # start THEN result -> nothing dangling.
-    await ap._close_dangling_delegation(
-        payload, [_delegation_call("start"), _delegation_call("result")]
-    )
+    await ap._close_dangling_delegation(payload, [_delegation_call("start"), _delegation_call("result")])
     # no delegation at all -> nothing to close.
     await ap._close_dangling_delegation(payload, [])
 

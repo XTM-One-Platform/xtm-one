@@ -19,15 +19,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-
 from app.llm import router
-from app.llm.provider_access import (
-    MODELS_PINNED_KEY,
-    models_pinned,
-    pinned_models,
-    queued_models_pinned,
-    with_models_pin,
-)
+from app.llm.provider_access import (MODELS_PINNED_KEY, models_pinned,
+                                     pinned_models, queued_models_pinned,
+                                     with_models_pin)
 from app.services.event_bus import EventBus
 
 # ── resolution ───────────────────────────────────────────────────────────────
@@ -355,7 +350,8 @@ async def test_an_assignment_started_inside_the_pin_carries_it(monkeypatch):
 @pytest.mark.parametrize("recorded", [True, False], ids=["pinned", "other"])
 async def test_the_assignment_worker_reopens_the_pin(monkeypatch, recorded):
     from app.services import assignment_engine
-    from app.services.orchestration_adapters.assignment import AssignmentAdapter
+    from app.services.orchestration_adapters.assignment import \
+        AssignmentAdapter
     from app.services.orchestration_adapters.base import AdapterContext
     from tests.agentic_gate_stub import stub_agentic_gate
 

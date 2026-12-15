@@ -13,12 +13,11 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-from pydantic import ValidationError
-
 from app.models.ctem_case import CtemCase
 from app.services import ctem_ticketing as tk
 from app.services.ctem_ticket_behaviors import TicketBehaviorFields
 from app.services.organization.profile import TicketingSync
+from pydantic import ValidationError
 
 NOW = datetime(2026, 12, 9, 12, 0, tzinfo=UTC)
 SEVERITY = "customfield_10049"

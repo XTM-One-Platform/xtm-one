@@ -19,7 +19,6 @@ import asyncio
 from typing import Any
 
 import pytest
-
 from app.integrations.providers.microsoft import build_tools
 from app.tools.base import CallableToolExecutor, ToolCall
 
@@ -72,14 +71,10 @@ async def test_list_teams_and_channels_cached_on_second_call(monkeypatch):
     executor = CallableToolExecutor()
     build_tools(token="dummy", executor=executor)
 
-    result1 = await executor.execute_tool(
-        ToolCall(id="c1", name="list_microsoft_teams_and_channels", arguments={})
-    )
+    result1 = await executor.execute_tool(ToolCall(id="c1", name="list_microsoft_teams_and_channels", arguments={}))
     calls_after_first = len(call_log)
 
-    result2 = await executor.execute_tool(
-        ToolCall(id="c2", name="list_microsoft_teams_and_channels", arguments={})
-    )
+    result2 = await executor.execute_tool(ToolCall(id="c2", name="list_microsoft_teams_and_channels", arguments={}))
     calls_after_second = len(call_log)
 
     assert not result1.is_error
@@ -120,15 +115,11 @@ async def test_list_teams_and_channels_fetches_all_teams(monkeypatch):
     executor = CallableToolExecutor()
     build_tools(token="dummy", executor=executor)
 
-    result = await executor.execute_tool(
-        ToolCall(id="c1", name="list_microsoft_teams_and_channels", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="c1", name="list_microsoft_teams_and_channels", arguments={}))
 
     assert not result.is_error
     for team in teams:
-        assert team["displayName"] in result.content, (
-            f"Expected team {team['displayName']} in output"
-        )
+        assert team["displayName"] in result.content, f"Expected team {team['displayName']} in output"
     # All three channel lines must be present
     for i in range(1, len(teams) + 1):
         assert f"General-{i}" in result.content
@@ -162,9 +153,7 @@ async def test_list_teams_and_channels_partial_channel_error(monkeypatch):
     executor = CallableToolExecutor()
     build_tools(token="dummy", executor=executor)
 
-    result = await executor.execute_tool(
-        ToolCall(id="c1", name="list_microsoft_teams_and_channels", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="c1", name="list_microsoft_teams_and_channels", arguments={}))
 
     assert not result.is_error
     # Alpha's channels failed — placeholder must appear
@@ -223,9 +212,7 @@ async def test_list_teams_and_channels_dispatches_concurrently(monkeypatch):
     executor = CallableToolExecutor()
     build_tools(token="dummy", executor=executor)
 
-    result = await executor.execute_tool(
-        ToolCall(id="c1", name="list_microsoft_teams_and_channels", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="c1", name="list_microsoft_teams_and_channels", arguments={}))
 
     assert not result.is_error
     assert max(in_flight) > 1, (
@@ -269,9 +256,7 @@ async def test_create_channel_invalidates_teams_channels_cache(monkeypatch):
     executor = CallableToolExecutor()
     build_tools(token="dummy", executor=executor)
 
-    first = await executor.execute_tool(
-        ToolCall(id="c1", name="list_microsoft_teams_and_channels", arguments={})
-    )
+    first = await executor.execute_tool(ToolCall(id="c1", name="list_microsoft_teams_and_channels", arguments={}))
     assert not first.is_error
     assert "Fresh" not in first.content
 
@@ -284,13 +269,9 @@ async def test_create_channel_invalidates_teams_channels_cache(monkeypatch):
     )
     assert not created.is_error
 
-    second = await executor.execute_tool(
-        ToolCall(id="c3", name="list_microsoft_teams_and_channels", arguments={})
-    )
+    second = await executor.execute_tool(ToolCall(id="c3", name="list_microsoft_teams_and_channels", arguments={}))
     assert not second.is_error
-    assert "Fresh" in second.content, (
-        "Cache must be invalidated after channel creation so the new channel appears"
-    )
+    assert "Fresh" in second.content, "Cache must be invalidated after channel creation so the new channel appears"
 
 
 # ---------------------------------------------------------------------------
@@ -316,21 +297,15 @@ async def test_list_teams_and_channels_caches_no_teams_result(monkeypatch):
     executor = CallableToolExecutor()
     build_tools(token="dummy", executor=executor)
 
-    first = await executor.execute_tool(
-        ToolCall(id="c1", name="list_microsoft_teams_and_channels", arguments={})
-    )
+    first = await executor.execute_tool(ToolCall(id="c1", name="list_microsoft_teams_and_channels", arguments={}))
     calls_after_first = len(call_log)
-    second = await executor.execute_tool(
-        ToolCall(id="c2", name="list_microsoft_teams_and_channels", arguments={})
-    )
+    second = await executor.execute_tool(ToolCall(id="c2", name="list_microsoft_teams_and_channels", arguments={}))
 
     assert not first.is_error
     assert not second.is_error
     assert "No Microsoft Teams teams found" in first.content
     assert second.content == first.content
-    assert len(call_log) == calls_after_first, (
-        "The 'no teams' result must be served from the cache on repeat calls"
-    )
+    assert len(call_log) == calls_after_first, "The 'no teams' result must be served from the cache on repeat calls"
 
 
 # ---------------------------------------------------------------------------
@@ -361,14 +336,10 @@ async def test_list_teams_and_channels_does_not_cache_error(monkeypatch):
     executor = CallableToolExecutor()
     build_tools(token="dummy", executor=executor)
 
-    first = await executor.execute_tool(
-        ToolCall(id="c1", name="list_microsoft_teams_and_channels", arguments={})
-    )
+    first = await executor.execute_tool(ToolCall(id="c1", name="list_microsoft_teams_and_channels", arguments={}))
     assert "rate limit" in first.content
 
-    second = await executor.execute_tool(
-        ToolCall(id="c2", name="list_microsoft_teams_and_channels", arguments={})
-    )
+    second = await executor.execute_tool(ToolCall(id="c2", name="list_microsoft_teams_and_channels", arguments={}))
     assert not second.is_error
     assert "Alpha" in second.content, "Retry after a transient error must succeed"
     assert len(attempts) == 2
@@ -400,9 +371,7 @@ async def test_list_teams_and_channels_propagates_cancellation(monkeypatch):
     build_tools(token="dummy", executor=executor)
 
     with pytest.raises(asyncio.CancelledError):
-        await executor.execute_tool(
-            ToolCall(id="c1", name="list_microsoft_teams_and_channels", arguments={})
-        )
+        await executor.execute_tool(ToolCall(id="c1", name="list_microsoft_teams_and_channels", arguments={}))
 
 
 # ---------------------------------------------------------------------------
@@ -438,14 +407,10 @@ async def test_list_teams_and_channels_single_flight_concurrent_calls(monkeypatc
     build_tools(token="dummy", executor=executor)
 
     task1 = asyncio.create_task(
-        executor.execute_tool(
-            ToolCall(id="c1", name="list_microsoft_teams_and_channels", arguments={})
-        )
+        executor.execute_tool(ToolCall(id="c1", name="list_microsoft_teams_and_channels", arguments={}))
     )
     task2 = asyncio.create_task(
-        executor.execute_tool(
-            ToolCall(id="c2", name="list_microsoft_teams_and_channels", arguments={})
-        )
+        executor.execute_tool(ToolCall(id="c2", name="list_microsoft_teams_and_channels", arguments={}))
     )
     # Deterministically wait until task1 is parked inside its joinedTeams
     # request (holding the single-flight lock), then yield so task2 reaches
@@ -459,9 +424,7 @@ async def test_list_teams_and_channels_single_flight_concurrent_calls(monkeypatc
     assert not result1.is_error
     assert not result2.is_error
     assert result1.content == result2.content
-    assert len(joined_calls) == 1, (
-        "Concurrent duplicate calls must be single-flighted through the lock"
-    )
+    assert len(joined_calls) == 1, "Concurrent duplicate calls must be single-flighted through the lock"
 
 
 # ---------------------------------------------------------------------------
@@ -511,9 +474,7 @@ async def test_create_channel_during_inflight_listing_prevents_stale_cache(
     build_tools(token="dummy", executor=executor)
 
     inflight = asyncio.create_task(
-        executor.execute_tool(
-            ToolCall(id="c1", name="list_microsoft_teams_and_channels", arguments={})
-        )
+        executor.execute_tool(ToolCall(id="c1", name="list_microsoft_teams_and_channels", arguments={}))
     )
     await asyncio.wait_for(listing_started.wait(), timeout=5.0)
 
@@ -532,10 +493,6 @@ async def test_create_channel_during_inflight_listing_prevents_stale_cache(
 
     # The stale in-flight listing must NOT have been cached: the next call
     # re-fetches and reflects the newly created channel.
-    fresh = await executor.execute_tool(
-        ToolCall(id="c3", name="list_microsoft_teams_and_channels", arguments={})
-    )
+    fresh = await executor.execute_tool(ToolCall(id="c3", name="list_microsoft_teams_and_channels", arguments={}))
     assert not fresh.is_error
-    assert "Fresh" in fresh.content, (
-        "In-flight listing must not overwrite the create-channel invalidation"
-    )
+    assert "Fresh" in fresh.content, "In-flight listing must not overwrite the create-channel invalidation"

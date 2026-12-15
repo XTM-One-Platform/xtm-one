@@ -12,16 +12,15 @@ from __future__ import annotations
 import uuid
 from types import SimpleNamespace
 
-import pytest
-from fastapi import HTTPException
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.api.v1 import public_chat
 from app.models.agent import Agent
 from app.models.chat import Conversation
 from app.models.chat_image import ChatImage
 from app.models.file_attachment import FileAttachment
 from app.models.user import User
+from fastapi import HTTPException
 from tests.test_conversation_history_postgres import _temp_database
 
 pytestmark = pytest.mark.integration
@@ -29,7 +28,9 @@ pytestmark = pytest.mark.integration
 _PNG = b"\x89PNG widget fox"
 
 
-def _image(conversation: Conversation | None, *, user: User | None = None, content_type: str = "image/png") -> ChatImage:
+def _image(
+    conversation: Conversation | None, *, user: User | None = None, content_type: str = "image/png"
+) -> ChatImage:
     return ChatImage(
         id=uuid.uuid4(),
         user_id=user.id if user else None,
@@ -42,12 +43,28 @@ def _image(conversation: Conversation | None, *, user: User | None = None, conte
 
 
 async def _seed(session) -> SimpleNamespace:
-    member = User(id=uuid.uuid4(), email=f"member-{uuid.uuid4().hex[:8]}@test.local", full_name="Member", hashed_password="x")
+    member = User(
+        id=uuid.uuid4(), email=f"member-{uuid.uuid4().hex[:8]}@test.local", full_name="Member", hashed_password="x"
+    )
     session.add(member)
     await session.flush()
 
-    agent_a = Agent(id=uuid.uuid4(), name="Widget A", user_id=member.id, web_enabled=True, enabled=True, web_token=f"tok-a-{uuid.uuid4().hex}")
-    agent_b = Agent(id=uuid.uuid4(), name="Widget B", user_id=member.id, web_enabled=True, enabled=True, web_token=f"tok-b-{uuid.uuid4().hex}")
+    agent_a = Agent(
+        id=uuid.uuid4(),
+        name="Widget A",
+        user_id=member.id,
+        web_enabled=True,
+        enabled=True,
+        web_token=f"tok-a-{uuid.uuid4().hex}",
+    )
+    agent_b = Agent(
+        id=uuid.uuid4(),
+        name="Widget B",
+        user_id=member.id,
+        web_enabled=True,
+        enabled=True,
+        web_token=f"tok-b-{uuid.uuid4().hex}",
+    )
     session.add_all([agent_a, agent_b])
     await session.flush()
 
@@ -55,7 +72,9 @@ async def _seed(session) -> SimpleNamespace:
         return Conversation(id=uuid.uuid4(), user_id=None, channel="web_embed", agent_id=agent.id, title="Web chat")
 
     visitor, other_visitor, other_agent_visitor = _widget_conv(agent_a), _widget_conv(agent_a), _widget_conv(agent_b)
-    member_chat = Conversation(id=uuid.uuid4(), user_id=member.id, channel="web", agent_id=agent_a.id, title="Member chat")
+    member_chat = Conversation(
+        id=uuid.uuid4(), user_id=member.id, channel="web", agent_id=agent_a.id, title="Member chat"
+    )
     session.add_all([visitor, other_visitor, other_agent_visitor, member_chat])
     await session.flush()
 
@@ -65,15 +84,29 @@ async def _seed(session) -> SimpleNamespace:
     orphan_image = _image(None)
     svg_image = _image(visitor, content_type="image/svg+xml")
     widget_file = FileAttachment(
-        id=uuid.uuid4(), user_id=None, conversation_id=visitor.id, filename="chart.png",
-        content_type="image/png", size=11, s3_object_name="widget/chart.png", source="mcp",
+        id=uuid.uuid4(),
+        user_id=None,
+        conversation_id=visitor.id,
+        filename="chart.png",
+        content_type="image/png",
+        size=11,
+        s3_object_name="widget/chart.png",
+        source="mcp",
     )
     session.add_all([widget_image, other_image, member_image, orphan_image, svg_image, widget_file])
     await session.commit()
     return SimpleNamespace(
-        agent_a=agent_a, agent_b=agent_b, visitor=visitor, other_visitor=other_visitor,
-        other_agent_visitor=other_agent_visitor, widget_image=widget_image, other_image=other_image,
-        member_image=member_image, orphan_image=orphan_image, svg_image=svg_image, widget_file=widget_file,
+        agent_a=agent_a,
+        agent_b=agent_b,
+        visitor=visitor,
+        other_visitor=other_visitor,
+        other_agent_visitor=other_agent_visitor,
+        widget_image=widget_image,
+        other_image=other_image,
+        member_image=member_image,
+        orphan_image=orphan_image,
+        svg_image=svg_image,
+        widget_file=widget_file,
     )
 
 

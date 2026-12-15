@@ -8,9 +8,9 @@ serve ``predates_headlines`` from it so the UI gives the true N/A reason.
 from types import SimpleNamespace
 
 import pytest
-
 from app.api.v1.evaluations import predates_headlines
-from app.api.v1.schemas.evaluation import EvaluationRunResponse, RunSearchResultItem
+from app.api.v1.schemas.evaluation import (EvaluationRunResponse,
+                                           RunSearchResultItem)
 
 
 @pytest.mark.parametrize(

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import pytest
-
 from app.services.decision_ask import normalize_ask, unreadable_reasons
 
 _HEX = "a hexadecimal id or SHA: name the thing in words, ids go in blocked_reason"

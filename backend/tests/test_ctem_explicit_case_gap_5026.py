@@ -27,12 +27,12 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.models.ctem_case import CtemCaseEvent
 from app.services import ctem_case_delete as case_delete
 from tests.test_ctem_case_tools import env  # noqa: F401 (fixture)
 from tests.test_ctem_cross_case_cancel_4802 import _matches, _sql
-from tests.test_ctem_detection_desk_on_case_2393 import SIMULATION, _propose, filed, validated  # noqa: F401
+from tests.test_ctem_detection_desk_on_case_2393 import (  # noqa: F401
+    SIMULATION, _propose, filed, validated)
 
 ASSET = "5d6c1e2a-0b3f-4c8d-9e7a-1f2b3c4d5e6f"
 SIM = "3f1c2a40-5b6d-4e7f-8a9b-0c1d2e3f4a5b"

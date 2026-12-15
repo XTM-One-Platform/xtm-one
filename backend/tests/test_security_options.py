@@ -27,19 +27,13 @@ import threading
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
-
 from app.core import config
 from app.core import security_options as so
-from app.core.security_options import (
-    SECURITY_OPTIONS,
-    SOURCE_DATABASE,
-    SOURCE_DEFAULT,
-    SOURCE_ENVIRONMENT,
-    SOURCE_PLATFORM_MODE,
-    security_option,
-    security_option_source,
-)
+from app.core.security_options import (SECURITY_OPTIONS, SOURCE_DATABASE,
+                                       SOURCE_DEFAULT, SOURCE_ENVIRONMENT,
+                                       SOURCE_PLATFORM_MODE, security_option,
+                                       security_option_source)
+from fastapi import HTTPException
 from tests import app_sources
 
 APP_DIR = pathlib.Path(__file__).resolve().parents[1] / "app"
@@ -873,7 +867,9 @@ def test_trust_proxy_headers_switched_on_in_the_ui_is_warned_about(env, monkeypa
         service.publish_security_options({"trust_proxy_headers": True})
     warnings = [r.getMessage() for r in caplog.records if r.name == "app.services.security_options"]
     assert len(warnings) == 1
-    assert warnings[0].startswith('"Trust proxy headers" is on (Settings > Access and security). TRUST_PROXY_HEADERS takes')
+    assert warnings[0].startswith(
+        '"Trust proxy headers" is on (Settings > Access and security). TRUST_PROXY_HEADERS takes'
+    )
     assert "deprecat" not in warnings[0].lower()
     caplog.clear()
     env("TRUST_PROXY_HEADERS", "false")  # the variable wins: the stored value applies nowhere
@@ -1074,10 +1070,7 @@ def test_every_trigger_matches_exactly_with_the_stored_switch(env):
 
 def test_notification_verification_follows_the_stored_switch(env):
     from app.services.integration_notification_auth import (
-        SlackSigningSecrets,
-        admin_app_scoping_required,
-        check_slack_delivery,
-    )
+        SlackSigningSecrets, admin_app_scoping_required, check_slack_delivery)
 
     unsigned = (SlackSigningSecrets(), b"{}", "", "")
     assert check_slack_delivery(*unsigned).compatible  # accepted, as before
@@ -1171,7 +1164,10 @@ def test_the_security_audit_reads_the_effective_proxy_trust(env, monkeypatch):
     security_audit._check_proxy_trust(findings)
     assert [f.id for f in findings] == ["network.forwarded_headers_trusted"]
     assert '"Trust proxy headers" (TRUST_PROXY_HEADERS) is on' in findings[0].description
-    assert 'turn off "Trust proxy headers" in Settings > Access and security > Security options' in findings[0].recommendation
+    assert (
+        'turn off "Trust proxy headers" in Settings > Access and security > Security options'
+        in findings[0].recommendation
+    )
 
 
 def test_fail_modes_switch(env):
@@ -1231,7 +1227,8 @@ async def test_oauth_token_dev_origins_switch(env, monkeypatch):
 
 
 def test_a2a_dev_origins_switch(env):
-    from app.a2a.client.destinations import DestinationRefusedError, assert_allowed
+    from app.a2a.client.destinations import (DestinationRefusedError,
+                                             assert_allowed)
 
     with pytest.raises(DestinationRefusedError):
         assert_allowed("http://localhost:8200/card.json", resolve=False)
@@ -1295,7 +1292,8 @@ def test_an_a2a_origins_relaxation_saved_in_the_ui_is_logged_at_warning(env, mon
 
 def test_sandbox_modules_and_node_permission_switch(env):
     from app.services.code_interpreter import _resolve_allowed_modules
-    from app.services.custom_tool_executor import _custom_tools_disabled, _resolve_custom_tool_allowed_modules
+    from app.services.custom_tool_executor import (
+        _custom_tools_disabled, _resolve_custom_tool_allowed_modules)
 
     assert _resolve_allowed_modules() == frozenset()
     assert _resolve_custom_tool_allowed_modules() == frozenset()

@@ -79,9 +79,8 @@ def _minter(credential_provider: str) -> tuple[Any | None, str | None]:
 
 async def _credential_token(db: Any, minter: Any, credential_integration_id: str) -> tuple[str | None, str | None]:
     """The app-only token of the minter's credential integration, or the error sentence."""
-    from sqlalchemy import select
-
     from app.models.integration import Integration
+    from sqlalchemy import select
 
     query = select(Integration).where(
         # access_restricted: bypass - administrator-only tool, checked before this call.
@@ -133,9 +132,8 @@ def _default_readback(default: Any) -> dict[str, Any]:
 
 
 async def _load_integration(db: Any, integration_id: str) -> tuple[Any | None, str | None]:
-    from sqlalchemy import select
-
     from app.models.integration import Integration
+    from sqlalchemy import select
 
     parsed = safe_uuid(integration_id) if integration_id else None
     if parsed is None:
@@ -149,11 +147,10 @@ async def _load_integration(db: Any, integration_id: str) -> tuple[Any | None, s
 
 async def _store_secret(db: Any, *, app_id: str, value: str, provider: str, integration: Any | None) -> dict[str, Any]:
     """Write *value* as the client secret of the target; the target's readback."""
-    from sqlalchemy import select
-
     from app.core.security import encrypt_value
     from app.models.oauth_default import OAuthDefault
     from app.services.integration_state import replace_oauth_client_id
+    from sqlalchemy import select
 
     if integration is not None:
         # The secret belongs to this app: a row on another app moves to it
@@ -164,11 +161,11 @@ async def _store_secret(db: Any, *, app_id: str, value: str, provider: str, inte
             integration.status = "configured"
         await db.flush()
         return {"integration": _row_readback(integration)}
-    default = (
-        await db.execute(select(OAuthDefault).where(OAuthDefault.provider == provider))
-    ).scalar_one_or_none()
+    default = (await db.execute(select(OAuthDefault).where(OAuthDefault.provider == provider))).scalar_one_or_none()
     if default is None:
-        default = OAuthDefault(provider=provider, client_id_enc=encrypt_value(app_id), client_secret_enc=encrypt_value(value))
+        default = OAuthDefault(
+            provider=provider, client_id_enc=encrypt_value(app_id), client_secret_enc=encrypt_value(value)
+        )
         db.add(default)
     else:
         default.client_id_enc = encrypt_value(app_id)
@@ -255,7 +252,11 @@ def build_platform_admin_credential_tools(user_id: str) -> tuple[list[Any], dict
                     "platform": platform_label(),
                     "identity_provider": minter.display_name,
                     "app": {"app_id": app.app_id, "object_id": app.object_id, "display_name": app.display_name},
-                    "secret": {"key_id": secret.key_id, "expires_at": secret.expires_at, "display_name": secret.display_name},
+                    "secret": {
+                        "key_id": secret.key_id,
+                        "expires_at": secret.expires_at,
+                        "display_name": secret.display_name,
+                    },
                     "stored_on": target,
                 }
                 if replace_key_id:
@@ -271,11 +272,9 @@ def build_platform_admin_credential_tools(user_id: str) -> tuple[list[Any], dict
     async def _apply_oauth_default(**args: Any) -> str:
         from app.core.security import decrypt_value
         from app.services.audit import log_audit
-        from app.services.integration_state import (
-            admin_oauth_app,
-            put_on_admin_oauth_app,
-            replace_oauth_client_id,
-        )
+        from app.services.integration_state import (admin_oauth_app,
+                                                    put_on_admin_oauth_app,
+                                                    replace_oauth_client_id)
 
         integration_id = str(args.get("integration_id") or "").strip()
         replace = bool(args.get("replace"))
@@ -358,7 +357,10 @@ def build_platform_admin_credential_tools(user_id: str) -> tuple[list[Any], dict
                 "type": "object",
                 "properties": {
                     "app_id": {"type": "string", "description": "Application (client) id of the app registration."},
-                    "object_id": {"type": "string", "description": "Object id of the app registration (instead of app_id)."},
+                    "object_id": {
+                        "type": "string",
+                        "description": "Object id of the app registration (instead of app_id).",
+                    },
                     "oauth_default_provider": {"type": "string"},
                     "integration_id": {"type": "string"},
                     "credential_provider": {

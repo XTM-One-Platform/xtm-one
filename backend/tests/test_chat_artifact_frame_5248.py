@@ -7,11 +7,10 @@ frames it, and the ``sandbox`` directive keeps the origin opaque even when the
 shell is opened on its own. The middleware never replaces a handler's policy.
 """
 
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
 from app.api.v1 import chat_artifacts
 from app.core.csp import ContentSecurityPolicyMiddleware
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 
 def _directives(policy: str) -> dict[str, list[str]]:

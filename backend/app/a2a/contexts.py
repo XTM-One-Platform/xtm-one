@@ -35,11 +35,10 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.a2a import A2AContext
 from app.models.agent import Agent
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 
 async def mint(
@@ -70,9 +69,7 @@ async def mint(
     return context
 
 
-async def resolve(
-    db: AsyncSession, context_id: str | None, client_id: str
-) -> A2AContext | None:
+async def resolve(db: AsyncSession, context_id: str | None, client_id: str) -> A2AContext | None:
     """The client's own context, or ``None``.
 
     ``None`` covers three cases the caller must not tell apart: a malformed
@@ -102,9 +99,7 @@ async def resolve(
     ).scalar_one_or_none()
 
 
-async def set_responsible(
-    db: AsyncSession, context: A2AContext, agent_id: uuid.UUID
-) -> None:
+async def set_responsible(db: AsyncSession, context: A2AContext, agent_id: uuid.UUID) -> None:
     """Record that *agent_id* answers this context from now on.
 
     Called for a transfer only. Consultation returns to the agent that asked,
@@ -138,21 +133,18 @@ def _open_tasks_query(context_id: uuid.UUID, before: Any = None) -> Any:
     it are selected, ordered by creation then id so two submissions in the same
     instant still have one order every replica agrees on.
     """
-    from sqlalchemy import String, and_, cast, or_
-
     from app.models.a2a import A2ATask
     from app.models.assignment import AssignmentRun
     from app.models.sub_agent_task import SubAgentTask
+    from sqlalchemy import String, and_, cast, or_
 
     live_child = (
         select(SubAgentTask.id)
         .where(
             SubAgentTask.status.in_(("pending", "running")),
             or_(
-                SubAgentTask.metadata_json["parent_run_id"].astext
-                == cast(A2ATask.run_id, String),
-                SubAgentTask.metadata_json["assignment_run_id"].astext
-                == cast(A2ATask.run_id, String),
+                SubAgentTask.metadata_json["parent_run_id"].astext == cast(A2ATask.run_id, String),
+                SubAgentTask.metadata_json["assignment_run_id"].astext == cast(A2ATask.run_id, String),
             ),
         )
         .exists()
@@ -189,11 +181,7 @@ async def open_task_count(db: AsyncSession, context: A2AContext) -> int:
     Capped one past the bound: the caller only asks whether the bound is
     reached, and an uncapped count is a full scan of a busy context.
     """
-    rows = (
-        await db.execute(
-            _open_tasks_query(context.id).limit(MAX_OPEN_TASKS_PER_CONTEXT + 1)
-        )
-    ).scalars().all()
+    rows = (await db.execute(_open_tasks_query(context.id).limit(MAX_OPEN_TASKS_PER_CONTEXT + 1))).scalars().all()
     return len(rows)
 
 
@@ -208,11 +196,7 @@ async def has_open_task_ahead(db: AsyncSession, task: Any) -> bool:
     """
     if task.context_id is None:
         return False
-    rows = (
-        await db.execute(
-            _open_tasks_query(task.context_id, before=task).limit(1)
-        )
-    ).scalars().all()
+    rows = (await db.execute(_open_tasks_query(task.context_id, before=task).limit(1))).scalars().all()
     return bool(rows)
 
 
@@ -229,24 +213,13 @@ async def reachable_agent_ids(db: AsyncSession, client_id: str) -> set[uuid.UUID
     integration_id = await providers.registration_integration_id(db, client_id)
     if integration_id is None:
         return set()
-    integration = (
-        await db.execute(
-            select(Integration).where(Integration.id == integration_id)
-        )
-    ).scalar_one_or_none()
+    integration = (await db.execute(select(Integration).where(Integration.id == integration_id))).scalar_one_or_none()
     if integration is None:
         return set()
-    return {
-        a.id
-        for a in await providers.agents_binding(
-            db, integration_id, integration.provider
-        )
-    }
+    return {a.id for a in await providers.agents_binding(db, integration_id, integration.provider)}
 
 
-async def responsible_agent_if_reachable(
-    db: AsyncSession, context: A2AContext, client_id: str
-) -> Agent | None:
+async def responsible_agent_if_reachable(db: AsyncSession, context: A2AContext, client_id: str) -> Agent | None:
     """The agent that answers this context, if this partner may still reach it.
 
     ``None`` when the operator has since unbound that agent from this partner's
@@ -254,11 +227,7 @@ async def responsible_agent_if_reachable(
     forever: a follow-up is refused rather than answered by an agent the
     partner's own binding no longer covers.
     """
-    agent = (
-        await db.execute(
-            select(Agent).where(Agent.id == context.responsible_agent_id)
-        )
-    ).scalar_one_or_none()
+    agent = (await db.execute(select(Agent).where(Agent.id == context.responsible_agent_id))).scalar_one_or_none()
     if agent is None:
         return None
     reachable = await reachable_agent_ids(db, client_id)

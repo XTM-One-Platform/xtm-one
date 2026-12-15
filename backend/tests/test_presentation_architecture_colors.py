@@ -16,22 +16,15 @@ import re
 from pathlib import Path
 
 import pytest
-
-from app.services.presentation_spec import (
-    PALETTE_COLORS,
-    PresentationSpecError,
-    spec_reference,
-    validate_spec,
-)
-from app.services.presentations import (
-    BRAND_COLOR_THEME_CONFIG_KEYS,
-    CHART_THEME_CONFIG_KEYS,
-    SCHEME_BOUND_THEME_KEYS,
-    THEME_CONFIG_KEYS,
-    sanitize_theme_config,
-    scheme_palette,
-    template_theme_variant,
-)
+from app.services.presentation_spec import (PALETTE_COLORS,
+                                            PresentationSpecError,
+                                            spec_reference, validate_spec)
+from app.services.presentations import (BRAND_COLOR_THEME_CONFIG_KEYS,
+                                        CHART_THEME_CONFIG_KEYS,
+                                        SCHEME_BOUND_THEME_KEYS,
+                                        THEME_CONFIG_KEYS,
+                                        sanitize_theme_config, scheme_palette,
+                                        template_theme_variant)
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 FRONTEND_SRC = BACKEND_ROOT.parent / "frontend" / "src"
@@ -182,7 +175,8 @@ _PRODUCT_COLOURS: dict[str, dict[str, tuple[str, ...]]] = {
 def test_the_brand_decks_give_every_product_box_its_colour(slug: str, scheme: str):
     """Resolved exactly as a deck read resolves them (``resolve_template_palette``):
     the base palette, the scheme's variant laid over it."""
-    from app.services.template_container_seed import BUILTIN_TEMPLATE_CONTAINERS
+    from app.services.template_container_seed import \
+        BUILTIN_TEMPLATE_CONTAINERS
 
     container = next(item for item in BUILTIN_TEMPLATE_CONTAINERS if item["slug"] == slug)
     assert scheme in container["extra_metadata"]["supported_schemes"]
@@ -263,7 +257,11 @@ def test_a_coloured_node_and_zone_wear_the_colour_on_the_border_over_a_tint():
     assert ".deck-root .deck-arch-node:not([data-tone]):not([data-color]) {" in css
     assert ".deck-root .deck-arch-zone:not([data-tone]):not([data-color]) {" in css
     # Chips, the icon tile and the glow read the node's --tone: the colour reaches them.
-    for selector in (".deck-root .deck-arch-chip rect", ".deck-root .deck-arch-node-tile", ".deck-root .deck-arch-node-glow"):
+    for selector in (
+        ".deck-root .deck-arch-chip rect",
+        ".deck-root .deck-arch-node-tile",
+        ".deck-root .deck-arch-node-glow",
+    ):
         assert "var(--tone)" in _rule(css, selector), selector
 
 

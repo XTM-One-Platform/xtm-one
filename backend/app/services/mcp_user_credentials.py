@@ -26,12 +26,11 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from sqlalchemy import delete, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.utils import safe_uuid
 from app.models.mcp_server import MCPServer
 from app.models.mcp_server_user_credential import MCPServerUserCredential
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 SHARED = "shared"
 PER_USER = "per_user"
@@ -83,9 +82,7 @@ async def load_mcp_holder(db: AsyncSession, key: object) -> MCPTokenHolder | Non
     return await db.get(MCPServer, server_id)
 
 
-async def user_credential(
-    db: AsyncSession, server_id: uuid.UUID, user_id: object
-) -> MCPServerUserCredential | None:
+async def user_credential(db: AsyncSession, server_id: uuid.UUID, user_id: object) -> MCPServerUserCredential | None:
     """*user_id*'s own credential on server *server_id*, or ``None``."""
     uid = user_id if isinstance(user_id, uuid.UUID) else safe_uuid(str(user_id or ""))
     if uid is None:
@@ -130,9 +127,7 @@ async def credential_for_runtime(
 
 async def delete_user_credentials(db: AsyncSession, server_id: uuid.UUID) -> int:
     """Delete every person's credential on *server_id* (the server left ``per_user``)."""
-    result = await db.execute(
-        delete(MCPServerUserCredential).where(MCPServerUserCredential.server_id == server_id)
-    )
+    result = await db.execute(delete(MCPServerUserCredential).where(MCPServerUserCredential.server_id == server_id))
     return int(result.rowcount or 0)
 
 

@@ -40,11 +40,10 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from fastapi import HTTPException
-
 from app.core.config import settings
 from app.core.security import timing_safe_str_eq
 from app.models.decision import Decision
+from fastapi import HTTPException
 
 #: Where an answer link is sent; recorded as the answer's ``surface``.
 LINK_SURFACES: frozenset[str] = frozenset({"teams_chat", "teams_channel", "google_chat", "email"})

@@ -41,7 +41,8 @@ from collections.abc import Iterable, Mapping
 from itertools import islice
 from typing import Any
 
-from app.services.tracing.cost_calculator import cache_write_tokens, cached_input_tokens
+from app.services.tracing.cost_calculator import (cache_write_tokens,
+                                                  cached_input_tokens)
 
 #: Bumped when a figure changes meaning, so a reader can tell old rollups apart.
 ROLLUP_VERSION = 2
@@ -255,16 +256,12 @@ def rollup_from_spans(
         "tool_result_chars": sum(item["result_chars"] for item in tools.values()),
         # Results whose size walk stopped at MAX_SIZE_NODES: their size is a lower bound.
         "tool_result_sizes_cut": sizes_cut,
-        "tools": {
-            name: {**entry, "ms": round(entry["ms"], 1)} for name, entry in ranked_tools[:MAX_TOOLS]
-        },
+        "tools": {name: {**entry, "ms": round(entry["ms"], 1)} for name, entry in ranked_tools[:MAX_TOOLS]},
         "tools_omitted": max(0, len(ranked_tools) - MAX_TOOLS),
         # Integration HTTP calls by provider: calls, ms, retries, 5xx, 429, network errors.
         "http_5xx": sum(entry["5xx"] for entry in providers.values()),
         "http_retries": sum(entry["retries"] for entry in providers.values()),
-        "providers": dict(
-            sorted(providers.items(), key=lambda kv: (-kv[1]["calls"], kv[0]))[:MAX_PROVIDERS]
-        ),
+        "providers": dict(sorted(providers.items(), key=lambda kv: (-kv[1]["calls"], kv[0]))[:MAX_PROVIDERS]),
         "largest_tool_results": results[:LARGEST_RESULTS],
     }
     if first_token_ms is not None:

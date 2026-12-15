@@ -15,9 +15,9 @@ import json
 from typing import Any
 
 import pytest
-
 from app.integrations.providers.openaev import build_tools
-from app.integrations.providers.openaev.testing import contract_mandatory_fields, readiness_line
+from app.integrations.providers.openaev.testing import (
+    contract_mandatory_fields, readiness_line)
 from app.tools.base import CallableToolExecutor, ToolCall
 
 TOKEN = "https://demo.openaev.io||test-token"

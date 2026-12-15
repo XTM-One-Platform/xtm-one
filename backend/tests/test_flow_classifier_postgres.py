@@ -16,8 +16,6 @@ import uuid
 import httpx
 import openai
 import pytest
-from sqlalchemy import select
-
 from app.core.security import encrypt_value
 from app.llm.custom_openai_provider import CustomOpenAIProvider
 from app.llm.decisions import ChoiceDecision, DecisionResponseError
@@ -29,20 +27,13 @@ from app.models.flow_run import FLOW_RUN_ACTIVE_STATUSES, FlowRun
 from app.models.group import Group, GroupMember
 from app.models.llm_config import LLMProviderConfig
 from app.models.platform_settings import PlatformSettings
-from app.services.flow_classifier import (
-    AMBIGUOUS_PROVIDER_MESSAGE,
-    NO_DECISION_PROVIDER_MESSAGE,
-    UNLISTED_MODEL_MESSAGE,
-)
+from app.services.flow_classifier import (AMBIGUOUS_PROVIDER_MESSAGE,
+                                          NO_DECISION_PROVIDER_MESSAGE,
+                                          UNLISTED_MODEL_MESSAGE)
+from sqlalchemy import select
 from tests.agentic_gate_stub import stub_agentic_gate
-from tests.test_flow_runner_postgres import (
-    _edge,
-    _node,
-    _run_to_outcome,
-    _seed,
-    _steps,
-    _temp_database,
-)
+from tests.test_flow_runner_postgres import (_edge, _node, _run_to_outcome,
+                                             _seed, _steps, _temp_database)
 
 pytestmark = pytest.mark.integration
 
@@ -138,9 +129,7 @@ def _classify_graph(**config):
 
 async def _walk(session, graph, payload=None):
     user, flow = await _seed(session, graph=graph)
-    run, outcome = await _run_to_outcome(
-        session, user, flow, payload=payload or {"title": "Mimikatz on DC01"}
-    )
+    run, outcome = await _run_to_outcome(session, user, flow, payload=payload or {"title": "Mimikatz on DC01"})
     steps = await _steps(session, run)
     return user, run, outcome, steps
 
@@ -151,9 +140,7 @@ async def _walk(session, graph, payload=None):
 @pytest.mark.asyncio
 async def test_a_confident_label_takes_its_branch_and_is_journaled(monkeypatch):
     decide = _Decide(monkeypatch)
-    decide.decision = ChoiceDecision(
-        choice="yes", confidence=0.9, probabilities={"yes": 0.9, "no": 0.1}
-    )
+    decide.decision = ChoiceDecision(choice="yes", confidence=0.9, probabilities={"yes": 0.9, "no": 0.1})
     async with _temp_database() as sessions, sessions() as session:
         config = _provider(models=["typesafe/jev-1.13"])
         session.add(config)
@@ -204,9 +191,7 @@ async def test_a_label_under_the_floor_takes_uncertain(monkeypatch):
         (
             openai.InternalServerError(
                 "upstream said: key sk-or-secret is over quota",
-                response=httpx.Response(
-                    503, request=httpx.Request("POST", "https://openrouter.ai/api/v1/systemone")
-                ),
+                response=httpx.Response(503, request=httpx.Request("POST", "https://openrouter.ai/api/v1/systemone")),
                 body=None,
             ),
             "The decision model call failed (HTTP 503).",
@@ -218,9 +203,7 @@ async def test_a_label_under_the_floor_takes_uncertain(monkeypatch):
     ],
     ids=["refusal", "http-error", "transport-error"],
 )
-async def test_no_decision_takes_the_error_path_with_a_generic_message(
-    monkeypatch, error, message
-):
+async def test_no_decision_takes_the_error_path_with_a_generic_message(monkeypatch, error, message):
     decide = _Decide(monkeypatch)
     decide.error = error
     async with _temp_database() as sessions, sessions() as session:
@@ -282,9 +265,7 @@ async def test_unpinned_skips_a_provider_restricted_to_others(monkeypatch):
         await session.commit()
         await _walk(session, _classify_graph())
 
-        assert [(c["provider"], c["config_id"]) for c in decide.calls] == [
-            ("OpenAIProvider", str(open_openai.id))
-        ]
+        assert [(c["provider"], c["config_id"]) for c in decide.calls] == [("OpenAIProvider", str(open_openai.id))]
 
 
 @pytest.mark.asyncio
@@ -422,9 +403,7 @@ async def test_a_pinned_provider_restricted_to_others_is_refused_not_swapped(mon
         reserved = _provider(access_restricted=True, shared_user_ids=[str(uuid.uuid4())])
         session.add_all([reserved, _provider()])
         await session.commit()
-        _, _, _, steps = await _walk(
-            session, _classify_graph(provider=str(reserved.id))
-        )
+        _, _, _, steps = await _walk(session, _classify_graph(provider=str(reserved.id)))
 
         c1 = next(s for s in steps if s.node_id == "c1")
         assert c1.error == "The LLM provider picked on this node is not available to you."
@@ -444,9 +423,7 @@ async def test_a_pinned_provider_granted_through_a_group_is_used(monkeypatch):
         session.add(granted)
         await session.commit()
         flow.graph["nodes"][1]["config"]["provider"] = str(granted.id)
-        _, outcome = await _run_to_outcome(
-            session, user, flow, payload={"title": "Mimikatz on DC01"}
-        )
+        _, outcome = await _run_to_outcome(session, user, flow, payload={"title": "Mimikatz on DC01"})
 
         assert outcome.kind == "completed"
         assert [c["config_id"] for c in decide.calls] == [str(granted.id)]
@@ -456,7 +433,10 @@ async def test_a_pinned_provider_granted_through_a_group_is_used(monkeypatch):
 @pytest.mark.parametrize(
     ("pin", "message"),
     [
-        ("anthropic", "The LLM provider picked on this node does not serve decision models. Pick an OpenRouter, OpenAI, Ollama, Filigran AI Gateway or custom OpenAI-compatible provider."),
+        (
+            "anthropic",
+            "The LLM provider picked on this node does not serve decision models. Pick an OpenRouter, OpenAI, Ollama, Filigran AI Gateway or custom OpenAI-compatible provider.",
+        ),
         ("missing", "The LLM provider picked on this node no longer exists."),
     ],
 )
@@ -536,16 +516,12 @@ def _event_payload(alert=_ALERT):
     ],
     ids=["investigate", "uncertain-noise"],
 )
-async def test_the_triage_sends_relevant_and_uncertain_alerts_to_the_agent(
-    monkeypatch, decision
-):
+async def test_the_triage_sends_relevant_and_uncertain_alerts_to_the_agent(monkeypatch, decision):
     decide = _Decide(monkeypatch)
     decide.decision = decision
     async with _temp_database() as sessions, sessions() as session:
         user, flow, prompts = await _triage_flow(session, monkeypatch)
-        run, outcome = await _run_to_outcome(
-            session, user, flow, payload=_event_payload()
-        )
+        run, outcome = await _run_to_outcome(session, user, flow, payload=_event_payload())
 
         assert outcome.kind == "completed"
         assert [s.node_id for s in await _steps(session, run)] == ["t1", "clm", "ag"]
@@ -563,9 +539,7 @@ async def test_the_triage_flags_an_unclassified_alert_to_a_person(monkeypatch):
     decide.error = DecisionResponseError("The model refused to classify this content.")
     async with _temp_database() as sessions, sessions() as session:
         user, flow, prompts = await _triage_flow(session, monkeypatch)
-        run, outcome = await _run_to_outcome(
-            session, user, flow, payload=_event_payload()
-        )
+        run, outcome = await _run_to_outcome(session, user, flow, payload=_event_payload())
 
         assert outcome.kind == "completed"
         assert [s.node_id for s in await _steps(session, run)] == ["t1", "clm", "failed"]
@@ -577,16 +551,12 @@ async def test_the_intake_starts_one_triage_run_per_alert_even_while_one_is_acti
     """The fan-out: webhook-triggered runs are one at a time per flow, event
     listener runs are not, so each alert gets its own concurrent triage run."""
     from app.models.flow import Flow
-    from app.services.flow_examples import (
-        example_clm_alert_intake_graph,
-        example_clm_alert_triage_graph,
-    )
+    from app.services.flow_examples import (example_clm_alert_intake_graph,
+                                            example_clm_alert_triage_graph)
 
     async with _temp_database() as sessions, sessions() as session:
         event_type_id = await _event_type(session)
-        user, intake = await _seed(
-            session, graph=example_clm_alert_intake_graph(event_type_id)
-        )
+        user, intake = await _seed(session, graph=example_clm_alert_intake_graph(event_type_id))
         triage = Flow(
             id=uuid.uuid4(),
             user_id=user.id,
@@ -609,13 +579,7 @@ async def test_the_intake_starts_one_triage_run_per_alert_even_while_one_is_acti
             assert emit.output["listeners_started"] == 1
 
         triage_runs = (
-            (
-                await session.execute(
-                    select(FlowRun)
-                    .where(FlowRun.flow_id == triage.id)
-                    .order_by(FlowRun.created_at)
-                )
-            )
+            (await session.execute(select(FlowRun).where(FlowRun.flow_id == triage.id).order_by(FlowRun.created_at)))
             .scalars()
             .all()
         )

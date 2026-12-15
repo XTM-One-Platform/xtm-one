@@ -24,8 +24,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
-from app.services.video_studio import compositor_page, figure_fit, figures, quality
+from app.services.video_studio import (compositor_page, figure_fit, figures,
+                                       quality)
 from app.services.video_studio.compositor_page import caption_reserve
 
 FRONTEND = Path(__file__).resolve().parents[2] / "frontend" / "src" / "components" / "presentation"
@@ -49,7 +49,20 @@ def _union(rects: list[dict]) -> dict:
 NODES = [_rect(70 + 150 * i, 420, 130, 110) for i in range(12)]
 LEGEND = [_rect(720, 640, 480, 22), _rect(720, 676, 480, 22)]
 ZONE = _rect(50, 380, 1820, 180)
-NAMES = ["OpenAEV", "OpenCTI", "XTM One", "SIEM", "EDR", "SOAR", "Ticketing", "Email", "Cloud", "Identity", "Vault", "Lake"]
+NAMES = [
+    "OpenAEV",
+    "OpenCTI",
+    "XTM One",
+    "SIEM",
+    "EDR",
+    "SOAR",
+    "Ticketing",
+    "Email",
+    "Cloud",
+    "Identity",
+    "Vault",
+    "Lake",
+]
 
 
 def _architecture() -> dict:
@@ -80,7 +93,14 @@ def _times(described: dict, length: float) -> list[float]:
 
 def _fitted(described: dict, scene: SimpleNamespace, length: float = 24.0, safe: dict = SAFE) -> figure_fit.FigureFit:
     fit = figures.plan_fit(
-        described, _times(described, length), scene=scene, kind="architecture", length=length, safe=safe, viewport=FRAME, ease=EASE
+        described,
+        _times(described, length),
+        scene=scene,
+        kind="architecture",
+        length=length,
+        safe=safe,
+        viewport=FRAME,
+        ease=EASE,
     )
     assert fit is not None
     return fit
@@ -94,7 +114,11 @@ def _poses(fit: figure_fit.FigureFit, start: float, length: float):
     """Every pose of the drift (and its last frame): ``(t, zoom, stand)``."""
     for k in range(97):
         t = start + (length - start) * k / 96
-        yield t, figure_fit.drift_zoom(t, start, length, fit.drift), figure_fit.stand_at(fit.perspective, EASE, t, length)
+        yield (
+            t,
+            figure_fit.drift_zoom(t, start, length, fit.drift),
+            figure_fit.stand_at(fit.perspective, EASE, t, length),
+        )
 
 
 def test_a_12_node_tilted_figure_keeps_every_node_and_its_legend_inside_the_frame():
@@ -104,7 +128,9 @@ def test_a_12_node_tilted_figure_keeps_every_node_and_its_legend_inside_the_fram
     assert fit.motion == "drift" and not fit.still and fit.margin >= figure_fit.FIT_MARGIN
     steps = [_rect_of(step["box"]) for step in described["steps"]]
     follows = figure_fit.camera_follows("follow", steps, 24.0, figures.WHOLE_HOLD)
-    start = figure_fit.drift_start(_times(described, 24.0), [0.6] * len(steps), 24.0, follows=follows, hold=figures.WHOLE_HOLD)
+    start = figure_fit.drift_start(
+        _times(described, 24.0), [0.6] * len(steps), 24.0, follows=follows, hold=figures.WHOLE_HOLD
+    )
     # The camera follows the steps, then drifts on the whole figure over the last seconds.
     assert follows and start == pytest.approx(22.0)
     figure = _rect_of(described["figure"])
@@ -126,7 +152,9 @@ def test_the_save_reports_the_drift_each_figure_plays(monkeypatch):
     [line] = asyncio.run(figures.fit_lines([still], {"arch": figures.FigureTiming(24.0)}))
     fit = _fitted(described, _scene())
     assert line == fit.line("arch")
-    assert line.startswith(f"Scene arch: its figure drifts in {fit.drift:.1%}, stood tilt, inside the frame at every pose")
+    assert line.startswith(
+        f"Scene arch: its figure drifts in {fit.drift:.1%}, stood tilt, inside the frame at every pose"
+    )
     assert f"{fit.margin:.1%} inside the frame" in line
 
 
@@ -170,7 +198,8 @@ def test_a_cap_too_small_to_see_holds_the_figure_still_and_says_so():
 
 def test_a_figure_whose_drawn_box_leaves_the_frame_is_a_quality_finding():
     from app.services.video_studio import timeline
-    from app.services.video_studio.spec import parse_video_spec, validate_video_spec
+    from app.services.video_studio.spec import (parse_video_spec,
+                                                validate_video_spec)
 
     authored = validate_video_spec(
         {
@@ -189,7 +218,11 @@ def test_a_figure_whose_drawn_box_leaves_the_frame_is_a_quality_finding():
     assert "runs 1.2% of the frame past its left edge at 23.5 s - set perspective: flat" in finding.message
     # Inside the frame, nothing is said.
     inside = figure_fit.FigureFit(0.06, 0.06, 0.041, "top", 24.0, perspective="orbit")
-    assert not [f for f in quality.content_findings(spec, document, quality.ContentFacts(figures={"arch": inside}), authored) if f.kind == "outside"]
+    assert not [
+        f
+        for f in quality.content_findings(spec, document, quality.ContentFacts(figures={"arch": inside}), authored)
+        if f.kind == "outside"
+    ]
 
 
 def test_an_unchanged_figure_is_fitted_once_and_what_its_fit_reads_changing_fits_it_again(monkeypatch):
@@ -290,7 +323,9 @@ def test_the_fit_projects_a_stood_figure_where_chromium_draws_it():
                             "`scale(${s}) rotateX(${x}deg) rotateY(${y}deg)`; }",
                             [stand["scale"], rx, ry],
                         )
-                        r = await page.evaluate("() => { const r = document.getElementById('part').getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; }")
+                        r = await page.evaluate(
+                            "() => { const r = document.getElementById('part').getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; }"
+                        )
                         drawn[(name, e)] = (r, (rx, ry, stand["scale"]))
                 return drawn
             finally:
@@ -298,5 +333,10 @@ def test_the_fit_projects_a_stood_figure_where_chromium_draws_it():
 
     for (_name, _e), (chromium, pose) in asyncio.run(run()).items():
         corners = [figure_fit.project((x, y), pose, FRAME) for x in (100, 1800) for y in (300, 700)]
-        mine = (min(c[0] for c in corners), min(c[1] for c in corners), max(c[0] for c in corners), max(c[1] for c in corners))
+        mine = (
+            min(c[0] for c in corners),
+            min(c[1] for c in corners),
+            max(c[0] for c in corners),
+            max(c[1] for c in corners),
+        )
         assert mine == pytest.approx(tuple(chromium), abs=0.6)

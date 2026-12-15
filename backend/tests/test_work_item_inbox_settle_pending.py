@@ -14,9 +14,8 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
-import pytest
-
 import app.services.work_item as wi_service
+import pytest
 from app.services.company_managed_writes import agent_writer
 
 AGENT = agent_writer(is_company_managed=False)

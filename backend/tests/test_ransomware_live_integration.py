@@ -13,17 +13,10 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.integrations.providers import ransomware_live as rl
 from app.integrations.providers.ransomware_live import (
-    RANSOMLIVE_FREE_BASE,
-    RANSOMLIVE_PRO_BASE,
-    RansomwareLiveIntegration,
-    build_ransomlive_headers,
-    build_tools,
-    ransomlive_status_url,
-    resolve_tier,
-)
+    RANSOMLIVE_FREE_BASE, RANSOMLIVE_PRO_BASE, RansomwareLiveIntegration,
+    build_ransomlive_headers, build_tools, ransomlive_status_url, resolve_tier)
 from app.tools.base import CallableToolExecutor, ToolCall
 
 _PRO_TOKEN = "rl-pro-test-key"
@@ -185,9 +178,7 @@ async def test_recent_victims_free_uses_v2_endpoint(monkeypatch):
         return [{"victim": "Gamma", "group": "akira", "country": "DE", "discovered": "2026-07-02"}]
 
     executor, recorder = _build(monkeypatch, router, token=_NO_AUTH)
-    result = await executor.execute_tool(
-        ToolCall(id="r2", name="list_ransomlive_recent_victims", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="r2", name="list_ransomlive_recent_victims", arguments={}))
     assert not result.is_error
     call = recorder.calls[-1]
     assert call["url"] == f"{RANSOMLIVE_FREE_BASE}/recentvictims"
@@ -216,9 +207,7 @@ async def test_recent_victims_clamps_limit(monkeypatch):
 @pytest.mark.asyncio
 async def test_search_requires_a_filter(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: [])
-    result = await executor.execute_tool(
-        ToolCall(id="s0", name="search_ransomlive_victims", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="s0", name="search_ransomlive_victims", arguments={}))
     assert "at least one filter" in result.content
     assert recorder.calls == []
 
@@ -434,9 +423,7 @@ async def test_get_victim_free_tier_is_gated(monkeypatch):
 @pytest.mark.asyncio
 async def test_get_victim_requires_id(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: {})
-    result = await executor.execute_tool(
-        ToolCall(id="v2", name="get_ransomlive_victim", arguments={"victim_id": " "})
-    )
+    result = await executor.execute_tool(ToolCall(id="v2", name="get_ransomlive_victim", arguments={"victim_id": " "}))
     assert "victim_id is required" in result.content
     assert recorder.calls == []
 
@@ -525,9 +512,7 @@ async def test_list_groups_both_tiers_use_groups_endpoint(monkeypatch):
         return [{"group": "lockbit3", "victims": 2000}, {"name": "clop", "victims": 500}]
 
     executor, recorder = _build(monkeypatch, router)
-    result = await executor.execute_tool(
-        ToolCall(id="g1", name="list_ransomlive_groups", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="g1", name="list_ransomlive_groups", arguments={}))
     assert not result.is_error
     assert recorder.calls[-1]["url"] == f"{RANSOMLIVE_PRO_BASE}/groups"
     assert "lockbit3" in result.content
@@ -576,9 +561,7 @@ async def test_get_group_pro_uses_plural_endpoint_and_renders_intel(monkeypatch)
 @pytest.mark.asyncio
 async def test_get_group_requires_name(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: {})
-    result = await executor.execute_tool(
-        ToolCall(id="g4", name="get_ransomlive_group", arguments={"group": ""})
-    )
+    result = await executor.execute_tool(ToolCall(id="g4", name="get_ransomlive_group", arguments={"group": ""}))
     assert "group is required" in result.content
     assert recorder.calls == []
 
@@ -595,15 +578,11 @@ async def test_press_pro_recent_and_all(monkeypatch):
 
     executor, recorder = _build(monkeypatch, router)
     # No year -> /press/recent
-    await executor.execute_tool(
-        ToolCall(id="p1", name="list_ransomlive_press", arguments={"country": "fr"})
-    )
+    await executor.execute_tool(ToolCall(id="p1", name="list_ransomlive_press", arguments={"country": "fr"}))
     assert recorder.calls[-1]["url"] == f"{RANSOMLIVE_PRO_BASE}/press/recent"
     assert recorder.calls[-1]["params"]["country"] == "FR"
     # With year -> /press/all
-    await executor.execute_tool(
-        ToolCall(id="p2", name="list_ransomlive_press", arguments={"year": "2024"})
-    )
+    await executor.execute_tool(ToolCall(id="p2", name="list_ransomlive_press", arguments={"year": "2024"}))
     assert recorder.calls[-1]["url"] == f"{RANSOMLIVE_PRO_BASE}/press/all"
     assert recorder.calls[-1]["params"]["year"] == "2024"
 
@@ -661,9 +640,7 @@ async def test_stats_pro_nested_shape(monkeypatch):
         return {"stats": {"victims": 29000, "groups": 356, "press": 5000}, "last_update": "2026-07-06"}
 
     executor, recorder = _build(monkeypatch, router)
-    result = await executor.execute_tool(
-        ToolCall(id="st1", name="get_ransomlive_stats", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="st1", name="get_ransomlive_stats", arguments={}))
     assert not result.is_error
     assert recorder.calls[-1]["url"] == f"{RANSOMLIVE_PRO_BASE}/stats"
     assert "29000" in result.content
@@ -676,9 +653,7 @@ async def test_stats_free_flat_shape(monkeypatch):
         return {"groups": 356, "victims": 29442}
 
     executor, recorder = _build(monkeypatch, router, token=_NO_AUTH)
-    result = await executor.execute_tool(
-        ToolCall(id="st2", name="get_ransomlive_stats", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="st2", name="get_ransomlive_stats", arguments={}))
     assert not result.is_error
     assert recorder.calls[-1]["url"] == f"{RANSOMLIVE_FREE_BASE}/info"
     assert "29442" in result.content
@@ -691,9 +666,7 @@ async def test_status_pro_validates_key(monkeypatch):
         return {"client": "acme-client"}
 
     executor, recorder = _build(monkeypatch, router)
-    result = await executor.execute_tool(
-        ToolCall(id="st3", name="get_ransomlive_status", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="st3", name="get_ransomlive_status", arguments={}))
     assert not result.is_error
     assert recorder.calls[-1]["url"] == f"{RANSOMLIVE_PRO_BASE}/validate"
     assert "PRO API" in result.content
@@ -706,9 +679,7 @@ async def test_status_free_reports_tier(monkeypatch):
         return {"groups": 356, "victims": 29442}
 
     executor, recorder = _build(monkeypatch, router, token=_NO_AUTH)
-    result = await executor.execute_tool(
-        ToolCall(id="st4", name="get_ransomlive_status", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="st4", name="get_ransomlive_status", arguments={}))
     assert not result.is_error
     assert recorder.calls[-1]["url"] == f"{RANSOMLIVE_FREE_BASE}/info"
     assert "free" in result.content.lower()
@@ -734,9 +705,7 @@ async def test_connectivity_blank_key_fails_fast_instead_of_free_probe():
     # (the free tier is represented by the explicit "__no_auth__" sentinel).
     from app.api.v1.integration_testing import test_provider_connectivity
 
-    result = await test_provider_connectivity(
-        "ransomware_live", "  ", {}, "Ransomware.live"
-    )
+    result = await test_provider_connectivity("ransomware_live", "  ", {}, "Ransomware.live")
     assert result["status"] == "error"
     assert "Missing API key" in result["message"]
 
@@ -758,9 +727,7 @@ async def test_pro_only_tools_are_gated_on_free_tier(monkeypatch):
         "get_ransomlive_csirt_contacts": {"country": "US"},
     }
     for name in _PRO_ONLY_TOOLS:
-        result = await executor.execute_tool(
-            ToolCall(id=f"g-{name}", name=name, arguments=minimal_args.get(name, {}))
-        )
+        result = await executor.execute_tool(ToolCall(id=f"g-{name}", name=name, arguments=minimal_args.get(name, {})))
         assert "only available on the Ransomware.live PRO API" in result.content, name
     assert recorder.calls == []
 
@@ -774,9 +741,7 @@ async def test_list_sectors_pro(monkeypatch):
         ]
 
     executor, recorder = _build(monkeypatch, router)
-    result = await executor.execute_tool(
-        ToolCall(id="sec1", name="list_ransomlive_sectors", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="sec1", name="list_ransomlive_sectors", arguments={}))
     assert not result.is_error
     assert recorder.calls[-1]["url"] == f"{RANSOMLIVE_PRO_BASE}/listsectors"
     assert "Healthcare" in result.content
@@ -792,9 +757,7 @@ async def test_get_iocs_inventory_and_per_group(monkeypatch):
 
     executor, recorder = _build(monkeypatch, router)
     # Inventory (no group).
-    inv = await executor.execute_tool(
-        ToolCall(id="ioc1", name="get_ransomlive_iocs", arguments={})
-    )
+    inv = await executor.execute_tool(ToolCall(id="ioc1", name="get_ransomlive_iocs", arguments={}))
     assert not inv.is_error
     assert recorder.calls[-1]["url"] == f"{RANSOMLIVE_PRO_BASE}/iocs"
     assert "lockbit3" in inv.content
@@ -816,14 +779,10 @@ async def test_get_yara_rules(monkeypatch):
         return [{"filename": "blackcat.yar", "content": "rule blackcat { condition: true }"}]
 
     executor, recorder = _build(monkeypatch, router)
-    lst = await executor.execute_tool(
-        ToolCall(id="y1", name="get_ransomlive_yara", arguments={})
-    )
+    lst = await executor.execute_tool(ToolCall(id="y1", name="get_ransomlive_yara", arguments={}))
     assert "blackcat" in lst.content
     assert recorder.calls[-1]["url"] == f"{RANSOMLIVE_PRO_BASE}/yara"
-    detail = await executor.execute_tool(
-        ToolCall(id="y2", name="get_ransomlive_yara", arguments={"group": "blackcat"})
-    )
+    detail = await executor.execute_tool(ToolCall(id="y2", name="get_ransomlive_yara", arguments={"group": "blackcat"}))
     assert "rule blackcat" in detail.content
     assert recorder.calls[-1]["url"] == f"{RANSOMLIVE_PRO_BASE}/yara/blackcat"
 
@@ -908,9 +867,7 @@ async def test_ransomnotes_list_and_get(monkeypatch):
 @pytest.mark.asyncio
 async def test_csirt_contacts(monkeypatch):
     def router(method, url):
-        return [
-            {"name": "CERT-FR", "email": "cert@ssi.gouv.fr", "website": "https://cert.ssi.gouv.fr"}
-        ]
+        return [{"name": "CERT-FR", "email": "cert@ssi.gouv.fr", "website": "https://cert.ssi.gouv.fr"}]
 
     executor, recorder = _build(monkeypatch, router)
     result = await executor.execute_tool(
@@ -924,9 +881,7 @@ async def test_csirt_contacts(monkeypatch):
 @pytest.mark.asyncio
 async def test_8k_filings_params_and_booleans(monkeypatch):
     def router(method, url):
-        return [
-            {"company": "Acme Inc", "ticker": "ACME", "date": "2025-06-01", "item": "1.05"}
-        ]
+        return [{"company": "Acme Inc", "ticker": "ACME", "date": "2025-06-01", "item": "1.05"}]
 
     executor, recorder = _build(monkeypatch, router)
     result = await executor.execute_tool(
@@ -980,14 +935,10 @@ async def test_inventory_payload_shapes_are_normalized(monkeypatch):
         return {"lockbit3": 15, "akira": 4}
 
     executor, _recorder = _build(monkeypatch, router)
-    yara = await executor.execute_tool(
-        ToolCall(id="s1", name="get_ransomlive_yara", arguments={})
-    )
+    yara = await executor.execute_tool(ToolCall(id="s1", name="get_ransomlive_yara", arguments={}))
     assert not yara.is_error
     assert "blackcat" in yara.content and "clop" in yara.content
-    iocs = await executor.execute_tool(
-        ToolCall(id="s2", name="get_ransomlive_iocs", arguments={})
-    )
+    iocs = await executor.execute_tool(ToolCall(id="s2", name="get_ransomlive_iocs", arguments={}))
     assert not iocs.is_error
     assert "lockbit3" in iocs.content and "akira" in iocs.content
 
@@ -1003,9 +954,7 @@ async def test_yara_and_ransomnote_content_preserves_newlines(monkeypatch):
         return {"extension": "txt", "content": note_text}
 
     executor, _recorder = _build(monkeypatch, router)
-    yara = await executor.execute_tool(
-        ToolCall(id="nl1", name="get_ransomlive_yara", arguments={"group": "demo"})
-    )
+    yara = await executor.execute_tool(ToolCall(id="nl1", name="get_ransomlive_yara", arguments={"group": "demo"}))
     # Flattening a YARA rule would swallow everything after the '//' comment.
     assert "// detects demo\n  condition:" in yara.content
     note = await executor.execute_tool(

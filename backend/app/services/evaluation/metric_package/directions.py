@@ -41,11 +41,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from app.services.evaluation.metric_package import registry as _registry_module
-from app.services.evaluation.metric_package.registry import (
-    HIGHER_IS_BETTER,
-    LOWER_IS_BETTER,
-    VALID_DIRECTIONS,
-)
+from app.services.evaluation.metric_package.registry import (HIGHER_IS_BETTER,
+                                                             LOWER_IS_BETTER,
+                                                             VALID_DIRECTIONS)
 
 
 def _quality_registry() -> Mapping[str, str]:

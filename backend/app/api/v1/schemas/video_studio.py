@@ -72,7 +72,9 @@ class ClipIngredient(_Body):
     role: Literal["logo", "product", "character"]
     label: str | None = Field(None, max_length=80)
     #: A logo's corners in the start frame, 0-1, where it is drawn back from; unset, it is found there.
-    quad: list[Annotated[list[float], Field(min_length=2, max_length=2)]] | None = Field(None, min_length=4, max_length=4)
+    quad: list[Annotated[list[float], Field(min_length=2, max_length=2)]] | None = Field(
+        None, min_length=4, max_length=4
+    )
     #: A logo on a subject the start frame does not show: drawn onto it wherever the take shows it.
     subject: ClipIngredientSubject | None = None
 

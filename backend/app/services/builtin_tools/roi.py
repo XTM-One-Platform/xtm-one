@@ -61,9 +61,8 @@ from . import agent_builder as _builder
 from ._shared import logger
 
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.models.user import User
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 ROI_SUITE_ID = "roi"
 
@@ -556,7 +555,8 @@ def build_roi_tools(user_id: str) -> tuple[list[ToolDefinition], CallableToolExe
     ) -> str:
         async def _action(db: AsyncSession, user: User) -> str:
             from app.api.v1.helpers import agent_tool_admin_bypass
-            from app.api.v1.platform_settings_helpers import get_platform_settings
+            from app.api.v1.platform_settings_helpers import \
+                get_platform_settings
             from app.services import roi_access, roi_report
 
             kind = str(scope or "mine").strip()

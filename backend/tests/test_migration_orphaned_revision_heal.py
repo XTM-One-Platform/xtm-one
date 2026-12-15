@@ -32,14 +32,11 @@ monkeypatched.
 from unittest.mock import patch
 
 import pytest
-
 from alembic import command as alembic_command
 from app.core import migrations as mig
-from app.core._pre_squash_revisions import (
-    BASELINE_REVISION,
-    PRE_SQUASH_FINAL_HEAD,
-    PRE_SQUASH_REVISIONS,
-)
+from app.core._pre_squash_revisions import (BASELINE_REVISION,
+                                            PRE_SQUASH_FINAL_HEAD,
+                                            PRE_SQUASH_REVISIONS)
 
 IMAGE_HEAD = "imagehead001"
 

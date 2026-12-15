@@ -24,12 +24,10 @@ from collections.abc import Mapping
 from typing import Any
 
 from app.core.utils import format_exception_message
-from app.services.inventory.connectors.microsoft import (
-    REASON_NO_TOKEN,
-    REASON_NOT_CONNECTED,
-    EndpointRead,
-    has_credential,
-)
+from app.services.inventory.connectors.microsoft import (REASON_NO_TOKEN,
+                                                         REASON_NOT_CONNECTED,
+                                                         EndpointRead,
+                                                         has_credential)
 
 logger = logging.getLogger(__name__)
 
@@ -294,7 +292,9 @@ async def read_assets(token: str, filters: dict[str, Any], *, limit: int, client
     so the stored software stays.
     """
     from app.integrations.http import TRANSIENT_RETRY_STATUSES, safe_request
-    from app.integrations.providers.snyk import REST_VERSION, build_snyk_headers, next_cursor, snyk_base_url
+    from app.integrations.providers.snyk import (REST_VERSION,
+                                                 build_snyk_headers,
+                                                 next_cursor, snyk_base_url)
 
     result = EndpointRead()
     base_url, api_token = _split_token(token)

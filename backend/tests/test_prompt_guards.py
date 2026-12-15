@@ -24,15 +24,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-
 from app.services import nova_engine, prompt_guards
 from app.services.nova_guard import NOVA_REFUSAL_MESSAGE
-from app.services.prompt_guards import (
-    NOT_FLAGGED,
-    SURFACE_CHAT_MESSAGE,
-    evaluate_text,
-    guard_chat_message,
-)
+from app.services.prompt_guards import (NOT_FLAGGED, SURFACE_CHAT_MESSAGE,
+                                        evaluate_text, guard_chat_message)
 
 pytestmark = pytest.mark.asyncio
 

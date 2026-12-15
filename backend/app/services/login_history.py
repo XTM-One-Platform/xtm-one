@@ -28,10 +28,9 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
+from app.models.audit_log import AuditLog
 from sqlalchemy import literal, select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.audit_log import AuditLog
 
 #: Default number shown, also the column's server default.
 DEFAULT_LOGIN_HISTORY_COUNT = 5

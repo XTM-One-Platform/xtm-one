@@ -109,18 +109,10 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from app.core.utils import format_exception_message
-from app.services.video_studio import (
-    encoder,
-    frame_owners,
-    insert_frames,
-    motion_design,
-    page_schedule,
-    render_pace,
-    render_preflight,
-    resources,
-    screen_insert,
-    timeline,
-)
+from app.services.video_studio import (encoder, frame_owners, insert_frames,
+                                       motion_design, page_schedule,
+                                       render_pace, render_preflight,
+                                       resources, screen_insert, timeline)
 from app.services.video_studio.compositor_page import ORIGIN, page_html
 from app.services.video_studio.screen_insert import InsertSource, host_size
 from app.services.video_studio.spec import RenderPreset
@@ -508,7 +500,9 @@ class FrameServer:
         """*insert*'s frames on this worker's disk, keyed by what its pixels are drawn from (:func:`insert_drawn_by`)."""
         frames = self._kept.get(key)
         if frames is None:
-            frames = self._kept[key] = insert_frames.Frames(insert_frames.folder_key(insert_drawn_by(insert, self.assets)))
+            frames = self._kept[key] = insert_frames.Frames(
+                insert_frames.folder_key(insert_drawn_by(insert, self.assets))
+            )
         return frames
 
     async def _draw_insert(
@@ -579,7 +573,9 @@ class FrameServer:
         await asyncio.to_thread(frames.put, name, drawn, bloom, audit, pictures, evidenced=evidence)
         return drawn, bloom, audit, pictures
 
-    async def _footage_behind(self, insert: InsertSource, frame: int, size: tuple[int, int], state: Any) -> list[tuple[int, Any]]:
+    async def _footage_behind(
+        self, insert: InsertSource, frame: int, size: tuple[int, int], state: Any
+    ) -> list[tuple[int, Any]]:
         """The footage frames before *frame* its matte's median window reaches, at *size*, that *state* has not read:
         never before the frame the insert comes in on, as a page drawing on from it would have none."""
         found = insert.footage
@@ -621,7 +617,9 @@ class FrameServer:
         del self._under[:-UNDER_FRAMES]
         return pixels
 
-    async def _footage_ahead(self, insert: InsertSource, frame: int | None, size: tuple[int, int]) -> list[tuple[int, Any]]:
+    async def _footage_ahead(
+        self, insert: InsertSource, frame: int | None, size: tuple[int, int]
+    ) -> list[tuple[int, Any]]:
         """The :data:`MATTE_LOOKAHEAD` footage frames after *frame* at *size*, ``(frame, pixels)`` each, as far as
         the footage goes: the matte's median window reaches past the frame shown."""
         found = insert.footage
@@ -635,7 +633,9 @@ class FrameServer:
                 break
         return ahead
 
-    async def _matte_of(self, key: str, insert: InsertSource, frame: int | None, size: tuple[int, int]) -> tuple[Any, Any, Any, Any]:
+    async def _matte_of(
+        self, key: str, insert: InsertSource, frame: int | None, size: tuple[int, int]
+    ) -> tuple[Any, Any, Any, Any]:
         """``(footage under the insert, its surface's reference, its fill, its lock)`` for a matted insert; ``None``
         each otherwise.
 
@@ -702,7 +702,9 @@ class FrameServer:
                 continue
             path = self.evidence_dir / f"{_slug_key(key)}-{kind}-{output:07d}.jpg"
             # The key past the quad is shown on the whole frame: what the box's proof never holds.
-            shown = pictures.get("spill_frame") if kind == "spill" and pictures.get("spill_frame") is not None else proof
+            shown = (
+                pictures.get("spill_frame") if kind == "spill" and pictures.get("spill_frame") is not None else proof
+            )
             await asyncio.to_thread(_save_evidence, shown, path)
             self.evidence[(key, kind)] = (badness, output, str(path))
             # The side where most of a residual key sits, the worst stretch of a halo, the insert drawn
@@ -735,7 +737,9 @@ class FrameServer:
     def unaudited(self, frame: int) -> bool:
         """Whether a matted insert was asked for output *frame* by a sub-frame of motion blur and not yet audited for it:
         the frame's centre sub-frame showed what it asked, or showed nothing of it (:meth:`centre_shown`)."""
-        return any(n == frame and frame not in self.audits.get(key, {}) for key, (n, _audit, _pictures) in self._asked.items())
+        return any(
+            n == frame and frame not in self.audits.get(key, {}) for key, (n, _audit, _pictures) in self._asked.items()
+        )
 
     async def centre_shown(self, frame: int, rects: dict[str, Any]) -> None:
         """Audit for output *frame* each matted insert its centre sub-frame shows (*rects*, the page's ``insertRects()``)
@@ -755,7 +759,10 @@ class FrameServer:
         if frame not in self.guard and frame not in self.presence:
             return
         for key, rect in rects.items():
-            self.placements.setdefault(key, {})[frame] = [*_box_of(rect, stage), round(float(rect[4]) if len(rect) > 4 else 1.0, 3)]
+            self.placements.setdefault(key, {})[frame] = [
+                *_box_of(rect, stage),
+                round(float(rect[4]) if len(rect) > 4 else 1.0, 3),
+            ]
             if frame in self.presence and len(rect) > 5 and rect[5]:
                 self.covers.setdefault(key, {})[frame] = [_box_of(box, stage) for box in rect[5]]
 
@@ -763,7 +770,8 @@ class FrameServer:
         """The scenes a presence frame shows an insert of blended: the page's ``insertRects()`` *rects* say at
         least ``insert_checks.PRESENCE_MIN_SHOWN`` of it shows, and less than all of it - a transition's frame, the
         presence gate reads it unblended (:meth:`keep_blend`)."""
-        from app.services.video_studio.insert_checks import BLEND_WHOLE, PRESENCE_MIN_SHOWN
+        from app.services.video_studio.insert_checks import (
+            BLEND_WHOLE, PRESENCE_MIN_SHOWN)
 
         if self.evidence_dir is None:
             return []
@@ -792,7 +800,9 @@ class FrameServer:
         """The scenes whose keyed inserts a guard's output *frame* reads, each drawn alone for it (:meth:`keep_alone`)."""
         return sorted({timeline.insert_scene(key) for key in self.guard.get(frame, ())})
 
-    async def keep_alone(self, frame: int, scene_id: str, shot: bytes, rects: dict[str, Any], stage: tuple[float, float]) -> None:
+    async def keep_alone(
+        self, frame: int, scene_id: str, shot: bytes, rects: dict[str, Any], stage: tuple[float, float]
+    ) -> None:
         """Keep the scene *scene_id* drawn alone on a guard's output *frame* (the page's ``alone()``): *shot* as
         captured, and where the page placed each of its keyed inserts on it (*rects*, ``insertRects()``) - an insert it
         placed nowhere kept with no box."""
@@ -871,7 +881,9 @@ class FrameServer:
                 for n in inside_kept:
                     by_frame.pop(n)
                 if inside_kept:
-                    taken.setdefault(key, {"frames": {}, "evidence": {}})[name] = {str(n): value for n, value in inside_kept.items()}
+                    taken.setdefault(key, {"frames": {}, "evidence": {}})[name] = {
+                        str(n): value for n, value in inside_kept.items()
+                    }
         return taken
 
     async def jumped(self) -> None:
@@ -949,7 +961,9 @@ def _save_scaled(shot: bytes, path: Path, width: int) -> None:
     with Image.open(io.BytesIO(shot)) as opened:
         picture = opened.convert("RGB")
     if picture.width > width:
-        picture = picture.resize((width, max(1, round(picture.height * width / picture.width))), Image.Resampling.LANCZOS)
+        picture = picture.resize(
+            (width, max(1, round(picture.height * width / picture.width))), Image.Resampling.LANCZOS
+        )
     picture.save(path, format="PNG")
 
 
@@ -1058,7 +1072,9 @@ async def read_subject(insert: InsertSource, last_frame: int) -> Any:
     first = max(insert.first_frame, 0)
     count = max(1, int(last_frame) - first + 1)
     step = max(1, math.ceil(count / screen_insert.SUBJECT_FRAMES))
-    decoder = encoder.FrameDecoder(footage.path, start=first / max(footage.fps, 1.0), max_width=screen_insert.SUBJECT_WIDTH)
+    decoder = encoder.FrameDecoder(
+        footage.path, start=first / max(footage.fps, 1.0), max_width=screen_insert.SUBJECT_WIDTH
+    )
     readings = []
     try:
         await decoder.open()
@@ -1079,7 +1095,12 @@ async def read_subject(insert: InsertSource, last_frame: int) -> Any:
         insert = await asyncio.to_thread(screen_insert.keyed_on, insert, readings[0][0])
     key = insert.key
     return await asyncio.to_thread(
-        screen_insert.subject_of, readings, key.key(), key.matte_tolerance(), feather=key.feather, still=insert.track is None
+        screen_insert.subject_of,
+        readings,
+        key.key(),
+        key.matte_tolerance(),
+        feather=key.feather,
+        still=insert.track is None,
     )
 
 
@@ -1133,6 +1154,8 @@ def segment_frames(total: int, fps: int) -> int:
     Never under a second of frames: a segment opens an encoder of its own.
     """
     return max(1, fps, min(fps * SEGMENT_SECONDS, math.ceil(total * CHECKPOINT_SHARE)))
+
+
 #: The directory, in a render's working directory, of its finished segments and of what they were drawn from.
 SEGMENTS_DIR = "segments"
 #: Beside a segment, the audits of the matted inserts it drew; the frames they show, under :data:`EVIDENCE_DIR`.
@@ -1250,14 +1273,21 @@ def segment_audits(directory: Path, segments: Iterable[tuple[int, int]]) -> dict
             into = merged.setdefault(key, {"evidence": {}, **{name: {} for name in _FRAME_KEYED}})
             into["frames"].update({int(n): audit for n, audit in (part.get("frames") or {}).items()})
             for kind, proof in (part.get("evidence") or {}).items():
-                into["evidence"].setdefault(kind, []).append({**proof, "path": str(directory / EVIDENCE_DIR / proof["file"])})
-            into["crops"].update({int(n): str(directory / EVIDENCE_DIR / name) for n, name in (part.get("crops") or {}).items()})
+                into["evidence"].setdefault(kind, []).append(
+                    {**proof, "path": str(directory / EVIDENCE_DIR / proof["file"])}
+                )
+            into["crops"].update(
+                {int(n): str(directory / EVIDENCE_DIR / name) for n, name in (part.get("crops") or {}).items()}
+            )
             into["crop_boxes"].update({int(n): box for n, box in (part.get("crop_boxes") or {}).items()})
             into["placed"].update({int(n): box for n, box in (part.get("placed") or {}).items()})
             into["over"].update({int(n): boxes for n, boxes in (part.get("over") or {}).items()})
             into["overrun"].update({int(n): found for n, found in (part.get("overrun") or {}).items()})
             into["alone"].update(
-                {int(n): {**shot, "path": str(directory / EVIDENCE_DIR / shot["file"])} for n, shot in (part.get("alone") or {}).items()}
+                {
+                    int(n): {**shot, "path": str(directory / EVIDENCE_DIR / shot["file"])}
+                    for n, shot in (part.get("alone") or {}).items()
+                }
             )
             into.setdefault("blend", {}).update(
                 {
@@ -1299,7 +1329,9 @@ def frames_kept(workdir: str | Path) -> int:
     encoded = _encoded(root)
     if encoded is not None:
         return int(encoded.get("frames") or 0)
-    return sum(_segment_frames(directory) for directory in (root / SEGMENTS_DIR, *root.glob(f"{_RANGE_DIRS}/{SEGMENTS_DIR}")))
+    return sum(
+        _segment_frames(directory) for directory in (root / SEGMENTS_DIR, *root.glob(f"{_RANGE_DIRS}/{SEGMENTS_DIR}"))
+    )
 
 
 def _encoded(root: Path) -> dict | None:
@@ -1321,12 +1353,20 @@ def keep_encoded(workdir: str | Path, digest: str, video_path: str, frames: int,
     root = Path(workdir)
     try:
         video = Path(video_path).resolve().relative_to(root.resolve())
-        record = {"digest": digest, "video": video.as_posix(), "size": Path(video_path).stat().st_size, "frames": int(frames), "audits": audits}
+        record = {
+            "digest": digest,
+            "video": video.as_posix(),
+            "size": Path(video_path).stat().st_size,
+            "frames": int(frames),
+            "audits": audits,
+        }
         partial = root / f"{ENCODED_FILE}.part"
         partial.write_text(json.dumps(record), encoding="utf-8")
         partial.replace(root / ENCODED_FILE)
     except (OSError, ValueError, TypeError) as exc:
-        logger.warning("Render frames: the encoded video %s not kept for a resume: %s", video_path, format_exception_message(exc))
+        logger.warning(
+            "Render frames: the encoded video %s not kept for a resume: %s", video_path, format_exception_message(exc)
+        )
 
 
 def encoded_video(workdir: str | Path, digest: str) -> tuple[str, dict] | None:
@@ -1339,7 +1379,14 @@ def encoded_video(workdir: str | Path, digest: str) -> tuple[str, dict] | None:
         (root / ENCODED_FILE).unlink(missing_ok=True)
         return None
     audits = {
-        key: {**part, **{name: {int(n): value for n, value in (part.get(name) or {}).items()} for name in _FRAME_KEYED if name in part}}
+        key: {
+            **part,
+            **{
+                name: {int(n): value for n, value in (part.get(name) or {}).items()}
+                for name in _FRAME_KEYED
+                if name in part
+            },
+        }
         for key, part in (kept.get("audits") or {}).items()
     }
     return str(root / kept["video"]), audits
@@ -1397,14 +1444,23 @@ def insert_drawn_by(insert: InsertSource, assets: CompositorAssets | None) -> di
         "track": (
             None
             if track is None
-            else {"first": track.first, "quads": [[list(p) for p in quad] for quad in track.quads], "box": list(track.box)}
+            else {
+                "first": track.first,
+                "quads": [[list(p) for p in quad] for quad in track.quads],
+                "box": list(track.box),
+            }
             if hasattr(track, "quads")
             else repr(track)
         ),
         "footage": (
             None
             if footage is None
-            else {"file": file_identity(assets, footage.path), "kind": footage.kind, "fps": footage.fps, "key": footage.key}
+            else {
+                "file": file_identity(assets, footage.path),
+                "kind": footage.kind,
+                "fps": footage.fps,
+                "key": footage.key,
+            }
         ),
         "first_frame": insert.first_frame,
         **({"plate": list(insert.plate)} if insert.plate else {}),
@@ -1506,7 +1562,9 @@ def kept_from(directory: Path, pieces: Iterable[tuple[int, int]]) -> list[dict]:
     runs: list[dict] = []
     for first, end in sorted(pieces):
         try:
-            read = json.loads((directory / (Path(segment_name(first, end)).stem + DRAWN_SUFFIX)).read_text(encoding="utf-8"))
+            read = json.loads(
+                (directory / (Path(segment_name(first, end)).stem + DRAWN_SUFFIX)).read_text(encoding="utf-8")
+            )
         except (OSError, ValueError):
             read = None
         record = {name: read.get(name) if isinstance(read, dict) else None for name in DRAWN_FIELDS}
@@ -1572,8 +1630,12 @@ class WindowDigests:
         self.fps = float(document.get("fps") or 0.0) or 1.0
         self.scenes = list(document.get("scenes") or [])
         self.common = {
-            "look": _short({key: document.get(key) for key in ("version", "width", "height", "fps", "theme", "watermark")}),
-            "captions": _short({key: (document.get("captions") or {}).get(key) for key in ("enabled", "style", "position")}),
+            "look": _short(
+                {key: document.get(key) for key in ("version", "width", "height", "fps", "theme", "watermark")}
+            ),
+            "captions": _short(
+                {key: (document.get("captions") or {}).get(key) for key in ("enabled", "style", "position")}
+            ),
             "preset": _short(repr(preset)),
             "size": _short(list(output_size)),
             # How this build draws a frame, never the build itself: a rollout that draws alike keeps the windows.
@@ -1834,7 +1896,9 @@ class DrawProgress:
     def drawing(self, document: dict) -> list[str]:
         return scenes_at(document, self.positions.values())
 
-    def timed(self, kind: str, seconds: float, page: int | None = None, *, scene: str | None = None, reused: bool = False) -> None:
+    def timed(
+        self, kind: str, seconds: float, page: int | None = None, *, scene: str | None = None, reused: bool = False
+    ) -> None:
         """A frame of *kind* (and *scene* type) drawn in *seconds* on *page*; *reused* when its screen inserts were all
         read back drawn (``insert_frames``)."""
         self.kind_frames[kind] = self.kind_frames.get(kind, 0) + self.samples
@@ -1885,7 +1949,9 @@ class DrawProgress:
         drawn = self.done - self.kept
         if self.seconds_left is None or to_draw <= 0 or drawn < max(1, math.ceil(render_pace.PACE_SHARE * to_draw)):
             return None
-        return render_pace.Pace(drawn=drawn, frames=self.total, per_second=self.rate.per_second(), seconds_left=self.seconds_left)
+        return render_pace.Pace(
+            drawn=drawn, frames=self.total, per_second=self.rate.per_second(), seconds_left=self.seconds_left
+        )
 
     def idle(self) -> dict[int, float]:
         """``{page: seconds}`` each page had nothing left worth taking while another still drew."""
@@ -1912,7 +1978,9 @@ class DrawProgress:
         return _drawn_only(self.scene_frames, self.scene_seconds, self.reused_scene_frames, self.reused_scene_seconds)
 
 
-def _drawn_only(frames: dict[str, int], seconds: dict[str, float], reused: dict[str, int], reused_seconds: dict[str, float]) -> dict[str, list[float]]:
+def _drawn_only(
+    frames: dict[str, int], seconds: dict[str, float], reused: dict[str, int], reused_seconds: dict[str, float]
+) -> dict[str, list[float]]:
     """``{name: [frames, page-seconds]}`` of *frames* and *seconds* less the *reused* ones; a name left with none goes."""
     drawn = {}
     for name in sorted(frames):
@@ -1949,9 +2017,8 @@ async def _on_browsers(capture: str, pages: int, chunk: Callable[[Any, int], Awa
     are begun - begin-frame control drives a browser's one display, and two pages begun in one browser stall together
     (measured on the render fixture) -, all in one browser where they are screenshot. What the memory model
     counts (``render_preflight.browsers_of``)."""
-    from playwright.async_api import async_playwright
-
     from app.services.headless_render import RENDER_CHROMIUM_ARGS
+    from playwright.async_api import async_playwright
 
     async with async_playwright() as pw:
         if capture == "begin_frame":
@@ -2142,7 +2209,9 @@ def demote_capture(reason: str) -> None:
     if known is None or known.mode != "begin_frame":
         return
     _CAPTURE[:] = [FrameCapture(known.asked, "screenshot", reason[:300], demoted=True)]
-    logger.warning("Render frame capture: screenshots on this worker from now on: begun frames failed (%s)", reason[:300])
+    logger.warning(
+        "Render frame capture: screenshots on this worker from now on: begun frames failed (%s)", reason[:300]
+    )
 
 
 async def render_capture() -> str:
@@ -2180,9 +2249,9 @@ async def probe_capture() -> FrameCapture:
 async def _probe_begun_frame(wait: float = CAPTURE_PROBE_SECONDS) -> float:
     """Seconds to the first begun frame with a picture on a page of the compositor's Chromium; :class:`TimeoutError`
     past *wait* seconds (the page made and its renderer started included)."""
+    from app.services.headless_render import (RENDER_CHROMIUM_ARGS,
+                                              RENDER_SERVICE_WORKERS)
     from playwright.async_api import async_playwright
-
-    from app.services.headless_render import RENDER_CHROMIUM_ARGS, RENDER_SERVICE_WORKERS
 
     async with async_playwright() as pw:
         browser = await pw.chromium.launch(headless=True, args=[*RENDER_CHROMIUM_ARGS, *BEGIN_FRAME_ARGS])
@@ -2234,7 +2303,8 @@ async def _frame_page(browser: Any, context: Any, *, timeout: float = _FRAME_TIM
         root = await browser.new_browser_cdp_session()
         async with context.expect_page(timeout=min(15.0, timeout) * 1000) as created:
             await root.send(
-                "Target.createTarget", {"url": "about:blank", "browserContextId": context_id, "enableBeginFrameControl": True}
+                "Target.createTarget",
+                {"url": "about:blank", "browserContextId": context_id, "enableBeginFrameControl": True},
             )
         page = await created.value
         check = await context.new_cdp_session(page)
@@ -2249,7 +2319,9 @@ async def _frame_page(browser: Any, context: Any, *, timeout: float = _FRAME_TIM
                 await check.detach()
         return page
     except Exception as exc:
-        logger.info("Render page: frames cannot be begun here (%s); screenshots are taken", format_exception_message(exc))
+        logger.info(
+            "Render page: frames cannot be begun here (%s); screenshots are taken", format_exception_message(exc)
+        )
         return None
     finally:
         if root is not None:
@@ -2408,7 +2480,9 @@ async def render_frames(
     if render_id is not None:
         # Its own segments stored under an earlier digest: a worker change made a file of the render again,
         # named by its bytes; each segment whose own frames are drawn from the same inputs is taken back, not drawn.
-        state.taken_back = await render_segments.take_back(render_id, digest, segments_dir, (first, end), windows, set(finished))
+        state.taken_back = await render_segments.take_back(
+            render_id, digest, segments_dir, (first, end), windows, set(finished)
+        )
         if state.taken_back:
             finished = await asyncio.to_thread(_finished, segments_dir)
     taken: set[tuple[int, int]] = set()
@@ -2472,7 +2546,10 @@ async def render_frames(
             total - state.done,
             work.pages,
             threads,
-            ", ".join(f"{kind} {work.costs.of(kind):.2f} s ({work.costs.sources.get(kind)})" for kind in render_preflight.FRAME_KINDS),
+            ", ".join(
+                f"{kind} {work.costs.of(kind):.2f} s ({work.costs.sources.get(kind)})"
+                for kind in render_preflight.FRAME_KINDS
+            ),
         )
     shot_params: dict = {"format": preset.frame_format, "optimizeForSpeed": True}
     if preset.frame_format == "jpeg":
@@ -2520,7 +2597,9 @@ async def render_frames(
                     at = min(max(frame + offset, 0.0), float(final_frame)) if offset else frame
                     at = frame_owners.shutter_at(frame, at, fps, cuts) if offset else frame
                     page.server.shutter = bool(offset)
-                    await asyncio.wait_for(page.page.evaluate("i => window.__xtm.render(i)", at), _FRAME_TIMEOUT_SECONDS)
+                    await asyncio.wait_for(
+                        page.page.evaluate("i => window.__xtm.render(i)", at), _FRAME_TIMEOUT_SECONDS
+                    )
                 if on_frame is not None:
                     on_frame()
         finally:
@@ -2553,7 +2632,9 @@ async def render_frames(
                 or any(frame in frames for frames in page.server.crops_wanted.values())
             )
             if read or (not offset and page.server.unaudited(frame)):
-                rects = await asyncio.wait_for(page.page.evaluate("() => window.__xtm.insertRects()"), _FRAME_TIMEOUT_SECONDS)
+                rects = await asyncio.wait_for(
+                    page.page.evaluate("() => window.__xtm.insertRects()"), _FRAME_TIMEOUT_SECONDS
+                )
                 # What the centre shows of a matted insert a sub-frame before it asked for, audited for this frame.
                 await page.server.centre_shown(frame, rects or {})
             if read:
@@ -2571,7 +2652,9 @@ async def render_frames(
             for scene_id in blended:
                 for tone in ("black", "white"):
                     toned = await asyncio.wait_for(
-                        page.page.evaluate("([i, id, w]) => window.__xtm.tone(i, id, w)", [frame, scene_id, tone == "white"]),
+                        page.page.evaluate(
+                            "([i, id, w]) => window.__xtm.tone(i, id, w)", [frame, scene_id, tone == "white"]
+                        ),
                         _FRAME_TIMEOUT_SECONDS,
                     )
                     if toned:
@@ -2585,7 +2668,8 @@ async def render_frames(
             encoded = page.last_shot
             for scene_id in page.server.guard_scenes(frame):
                 rects = await asyncio.wait_for(
-                    page.page.evaluate("([i, id]) => window.__xtm.alone(i, id)", [frame, scene_id]), _FRAME_TIMEOUT_SECONDS
+                    page.page.evaluate("([i, id]) => window.__xtm.alone(i, id)", [frame, scene_id]),
+                    _FRAME_TIMEOUT_SECONDS,
                 )
                 shot = await _capture(page, {"format": "png", "optimizeForSpeed": True})
                 await page.server.keep_alone(frame, scene_id, shot, rects or {}, (design_w, design_h))
@@ -2630,7 +2714,11 @@ async def render_frames(
                 for shot in await draw(page, frame):
                     await asyncio.wait_for(pipe.write(shot), _FRAME_TIMEOUT_SECONDS)
                 state.timed(
-                    kinds.kind(frame), time.monotonic() - began, page.index, scene=kinds.scene(frame), reused=page.server.frame_reused
+                    kinds.kind(frame),
+                    time.monotonic() - began,
+                    page.index,
+                    scene=kinds.scene(frame),
+                    reused=page.server.frame_reused,
                 )
                 if on_frame is not None:
                     on_frame()
@@ -2647,7 +2735,9 @@ async def render_frames(
             raise
         target = segments_dir / segment_name(piece.first, piece.end)
         # The frames the page painted a scene on past the painted end of an insert that runs to its end.
-        page.server.overran(await asyncio.wait_for(page.page.evaluate("() => window.__xtm.overruns()"), _FRAME_TIMEOUT_SECONDS) or [])
+        page.server.overran(
+            await asyncio.wait_for(page.page.evaluate("() => window.__xtm.overruns()"), _FRAME_TIMEOUT_SECONDS) or []
+        )
         audited = page.server.take_audits(piece.first, piece.end)
         if audited:
             await asyncio.to_thread(

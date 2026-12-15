@@ -33,15 +33,17 @@ from types import SimpleNamespace
 
 import pytest
 import sqlalchemy as sa
-from sqlalchemy.orm.evaluator import _EvaluatorCompiler
-
 from app.core.config import settings
 from app.llm.video import VideoJobState, VideoProviderBusyError, VideoResult
 from app.models.orchestration import OrchestrationExecution
-from app.models.video_studio import JOB_PENDING, JOB_READY, JOB_RUNNING, VideoClip, VideoMusic, VideoRender, VideoTake
+from app.models.video_studio import (JOB_PENDING, JOB_READY, JOB_RUNNING,
+                                     VideoClip, VideoMusic, VideoRender,
+                                     VideoTake)
 from app.services.builtin_tools import video_studio as tool
-from app.services.video_studio import assets, clips, content_drift, encoder, jobs, projects, runners
+from app.services.video_studio import (assets, clips, content_drift, encoder,
+                                       jobs, projects, runners)
 from app.tools.base import ToolCall
+from sqlalchemy.orm.evaluator import _EvaluatorCompiler
 
 USER_ID = uuid.uuid4()
 PROJECT_ID = uuid.uuid4()
@@ -281,7 +283,9 @@ def test_a_running_render_says_when_its_lease_was_last_renewed_before_it_expires
 
     async def scenario():
         render = await _enqueue_render(store)
-        await jobs.mark("render", render.id, status=JOB_RUNNING, progress=11, stage="Drawing figure 1/1 (285/588 frames)")
+        await jobs.mark(
+            "render", render.id, status=JOB_RUNNING, progress=11, stage="Drawing figure 1/1 (285/588 frames)"
+        )
         await renewed(render, seconds_ago=5, attempt=1)
         fresh = (await _call("get_video_jobs", render_ids=[str(render.id)])).content
         await renewed(render, seconds_ago=45, attempt=2)
@@ -298,7 +302,10 @@ def test_a_running_render_says_when_its_lease_was_last_renewed_before_it_expires
     lease = _head(late)["jobs"][0]["lease"]
     assert 45 <= lease["last_heartbeat_seconds_ago"] <= 46 and lease["attempt"] == 2
     said = late.split("\n\n", 1)[1]
-    assert "Drawing figure 1/1 (285/588 frames)" in said and ", attempt 2 of 3; its lease (worker worker-1) was renewed 4" in said
+    assert (
+        "Drawing figure 1/1 (285/588 frames)" in said
+        and ", attempt 2 of 3; its lease (worker worker-1) was renewed 4" in said
+    )
     assert "s ago and expires in 1" in said and "its worker may have stalled, and it runs again by itself" in said
 
 
@@ -387,7 +394,11 @@ def test_the_queue_place_of_a_render_is_the_order_its_lane_takes_it_in(store, cl
     lanes, queued, said, later, behind = asyncio.run(scenario())
     render_lane, preview_lane = jobs.RENDER_ADAPTER, jobs.PREVIEW_ADAPTER
     assert lanes == {
-        "whole": render_lane, "newest": render_lane, "early-1": preview_lane, "early-2": preview_lane, "late": preview_lane
+        "whole": render_lane,
+        "newest": render_lane,
+        "early-1": preview_lane,
+        "early-2": preview_lane,
+        "late": preview_lane,
     }
     # No preview is ever ahead of a whole render, whenever it was asked; previews keep the order they were asked in.
     assert queued == {
@@ -583,7 +594,9 @@ class _Provider:
     async def generate_video(self, request, *, progress=None, on_job=None, resume_job=None, on_state=None):
         if self.busy is not None:
             raise VideoProviderBusyError(
-                f"The video provider is unavailable (HTTP {self.busy})", status_code=self.busy, retry_after=self.retry_after
+                f"The video provider is unavailable (HTTP {self.busy})",
+                status_code=self.busy,
+                retry_after=self.retry_after,
             )
         await on_job("video_1")
         if self.finish:
@@ -799,7 +812,8 @@ def test_the_frames_a_made_shot_answers_with_are_files_of_the_conversation(shots
 
 
 def test_the_inline_budget_is_one_setting_capped_by_the_call_deadline(monkeypatch):
-    from app.tools.tool_events import bind_tool_event_sink, reset_tool_event_sink
+    from app.tools.tool_events import (bind_tool_event_sink,
+                                       reset_tool_event_sink)
 
     monkeypatch.setattr(settings, "video_studio_clip_inline_wait_seconds", 200)
     assert jobs.clip_inline_wait_budget() == (200.0, False)

@@ -20,7 +20,6 @@ import sys
 from pathlib import Path
 
 import pytest
-
 from tests import test_runner_install_scripts as _scripts
 
 DIST_DIR = _scripts.DIST_DIR

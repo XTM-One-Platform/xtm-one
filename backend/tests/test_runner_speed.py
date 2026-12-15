@@ -9,7 +9,6 @@ import sys
 from pathlib import Path
 
 import pytest
-
 from tests import runner_speed
 
 BACKEND = Path(__file__).resolve().parents[1]

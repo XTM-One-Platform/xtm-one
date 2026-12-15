@@ -12,15 +12,14 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime, timedelta
 
-import pytest
-from sqlalchemy import func, select
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.core.config import settings
 from app.models.agent import Agent
 from app.models.assignment import Assignment, AssignmentRun
 from app.models.user import User
 from app.services import assignment_engine as ae
+from sqlalchemy import func, select
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

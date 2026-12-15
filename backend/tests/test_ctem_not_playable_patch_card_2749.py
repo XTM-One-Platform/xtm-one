@@ -10,14 +10,9 @@ from typing import Any
 
 from app.services import ctem_control_measurement as measurement
 from app.services import ctem_validation_scenario as scenario_mod
-from app.services.decision_ask import (
-    CUT_MARK,
-    MAX_CONTEXT_CHARS,
-    MAX_EFFECT_CHARS,
-    MAX_OPTIONS,
-    fit_sentences,
-    normalize_ask,
-)
+from app.services.decision_ask import (CUT_MARK, MAX_CONTEXT_CHARS,
+                                       MAX_EFFECT_CHARS, MAX_OPTIONS,
+                                       fit_sentences, normalize_ask)
 
 _FOUND: dict[str, Any] = {
     "url": "https://aev.example.com/admin/scenarios/3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",

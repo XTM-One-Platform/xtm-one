@@ -14,12 +14,11 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
+from app.api.v1 import exposure_findings as api
+from app.services import exposure_findings as ef
 from fastapi import HTTPException
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.api.v1 import exposure_findings as api
-from app.services import exposure_findings as ef
 
 ORG = uuid.uuid4()
 AT = datetime(2026, 12, 12, 12, 0, tzinfo=UTC)

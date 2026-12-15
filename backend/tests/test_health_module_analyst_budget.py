@@ -15,11 +15,11 @@ from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import assignment_engine as assignment_engine_mod
 from app.services.health import module_analyst_budget as mab
 from app.services.health.fleet_seed import ASSIGNMENT_BY_KEY
-from app.services.health.settings import HealthModuleAnalystSettings, HealthSettings
+from app.services.health.settings import (HealthModuleAnalystSettings,
+                                          HealthSettings)
 
 AGENT_ID = uuid.uuid4()
 SEEDED_NAME = ASSIGNMENT_BY_KEY["opencti_checks"].name

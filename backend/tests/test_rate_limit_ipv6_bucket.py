@@ -17,14 +17,13 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
-from pydantic import ValidationError
-from starlette.requests import Request
-
 from app.api.v1 import webhooks
 from app.core import rate_limit
 from app.core.config import Settings, settings
 from app.services.audit import log_audit
+from fastapi import HTTPException
+from pydantic import ValidationError
+from starlette.requests import Request
 
 
 class _FakeRedis:
@@ -138,9 +137,7 @@ async def test_two_64s_do_not_share_a_bucket(redis, per_64):
 
 
 async def test_a_refund_lands_in_the_bucket_it_was_charged_to(redis, per_64):
-    await rate_limit.enforce_rate_limit(
-        _from("2001:db8:1:2::a"), "a2a:preauth", limit=5, window_seconds=60
-    )
+    await rate_limit.enforce_rate_limit(_from("2001:db8:1:2::a"), "a2a:preauth", limit=5, window_seconds=60)
     await rate_limit.refund_rate_limit(_from("2001:db8:1:2::b"), "a2a:preauth")
     assert redis.store == {"rl:a2a:preauth:2001:db8:1:2::/64": 0}
 
@@ -267,7 +264,10 @@ def test_the_startup_report_names_the_ipv6_key_once(monkeypatch, caplog, prefix)
     assert f'"IPv6 rate-limit prefix length" (RATE_LIMIT_IPV6_PREFIX) is {prefix}' in record.getMessage()
     if prefix == 128:
         # Where to set it: the Settings > Access and security field, or the variable that wins.
-        assert '"IPv6 rate-limit prefix length" in Settings > Access and security > Security options to 64' in record.getMessage()
+        assert (
+            '"IPv6 rate-limit prefix length" in Settings > Access and security > Security options to 64'
+            in record.getMessage()
+        )
         assert "RATE_LIMIT_IPV6_PREFIX=64" in record.getMessage()
 
 

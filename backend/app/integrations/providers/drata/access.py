@@ -9,12 +9,7 @@ from app.integrations.http import format_entity_list
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 from . import _common
-from ._common import (
-    _PROVIDER,
-    _empty,
-    _full_name,
-    _user_ref,
-)
+from ._common import _PROVIDER, _empty, _full_name, _user_ref
 
 
 def register(
@@ -52,10 +47,7 @@ def register(
                 # could inject ``/`` / ``?`` / ``#`` / reserved chars).
                 ref = _user_ref(email)
                 if not ref:
-                    return (
-                        f"Error: '{email}' is not a valid email address "
-                        "(expected e.g. user@example.com)."
-                    )
+                    return f"Error: '{email}' is not a valid email address (expected e.g. user@example.com)."
                 resp, err = await _common.safe_request(
                     client,
                     "get",

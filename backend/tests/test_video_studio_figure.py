@@ -24,18 +24,14 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
-from app.services.video_studio import figures, projects, render, speech_timing, timeline
+from app.services.video_studio import figures, projects, render
 from app.services.video_studio import spec as spec_module
-from app.services.video_studio.spec import (
-    VideoSpecError,
-    figure_block_problems,
-    figure_file_ids,
-    parse_video_spec,
-    referenced_ids,
-    spec_summary,
-    validate_video_spec,
-)
+from app.services.video_studio import speech_timing, timeline
+from app.services.video_studio.spec import (VideoSpecError,
+                                            figure_block_problems,
+                                            figure_file_ids, parse_video_spec,
+                                            referenced_ids, spec_summary,
+                                            validate_video_spec)
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 FRONTEND_ROOT = BACKEND_ROOT.parent / "frontend"

@@ -7,19 +7,11 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services.integration_live_writes import (
-    LiveWritesSettingError,
-    binding_override,
-    checked_integration_live_writes,
-    effective_live_writes,
-    live_writes_overrides,
-    merge_live_writes,
-    newly_live_keys,
-    parse_integration_live_writes,
-    pruned_live_writes,
-    stored_live_writes,
-)
+    LiveWritesSettingError, binding_override, checked_integration_live_writes,
+    effective_live_writes, live_writes_overrides, merge_live_writes,
+    newly_live_keys, parse_integration_live_writes, pruned_live_writes,
+    stored_live_writes)
 
 A = str(uuid.UUID(int=1))
 B = str(uuid.UUID(int=2))
@@ -224,7 +216,9 @@ def test_agent_prunes_overrides_with_bindings():
 
 
 def test_copy_carries_overrides():
-    from app.models.agent_copy import AGENT_BUNDLE_SKIP_FIELDS, AGENT_CATALOG_CLONE_SKIP_FIELDS, AGENT_COPY_FIELDS
+    from app.models.agent_copy import (AGENT_BUNDLE_SKIP_FIELDS,
+                                       AGENT_CATALOG_CLONE_SKIP_FIELDS,
+                                       AGENT_COPY_FIELDS)
 
     assert "integration_live_writes" in AGENT_COPY_FIELDS
     assert "integration_live_writes" in AGENT_BUNDLE_SKIP_FIELDS

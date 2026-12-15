@@ -184,12 +184,10 @@ def goal_plan_payload(investigation: Investigation, steps: Sequence[Investigatio
     HOLDS is not here: the block derives it from the steps of the action that
     sets it, so the state shown cannot run ahead of what the sources answered.
     """
-    from app.services.investigation_packs import (
-        declared_plan_path,
-        default_goal_plan,
-        run_goal_plan,
-        stored_plan_path,
-    )
+    from app.services.investigation_packs import (declared_plan_path,
+                                                  default_goal_plan,
+                                                  run_goal_plan,
+                                                  stored_plan_path)
 
     found = run_goal_plan(investigation)
     actions = [step_action(s) for s in steps]
@@ -269,7 +267,8 @@ EXECUTIVE_SUMMARY_TEMPLATE_SLUG = "xtm-one-brand"
 
 def executive_summary_template_name() -> str:
     """The display name of the built-in XTM One deck, read from its seed entry."""
-    from app.services.template_container_seed import BUILTIN_TEMPLATE_CONTAINERS
+    from app.services.template_container_seed import \
+        BUILTIN_TEMPLATE_CONTAINERS
 
     for entry in BUILTIN_TEMPLATE_CONTAINERS:
         if entry.get("slug") == EXECUTIVE_SUMMARY_TEMPLATE_SLUG:
@@ -289,11 +288,9 @@ def executive_summary_payload(
     """
     if not investigation.report:
         return None
-    from app.services.investigation_packs import (
-        default_goal_plan,
-        executive_summary_request,
-        run_goal_plan,
-    )
+    from app.services.investigation_packs import (default_goal_plan,
+                                                  executive_summary_request,
+                                                  run_goal_plan)
 
     plan_payload = goal_plan_payload(investigation, steps)
     found = run_goal_plan(investigation) if plan_payload["declared"] else None
@@ -370,11 +367,7 @@ def complete_frame(investigation: Investigation, summary: RunSummary) -> dict[st
         "run_status": investigation.status,
         "end_reason": investigation.end_reason,
         "end_reason_code": investigation.end_reason_code,
-        "end_reason_params": (
-            dict(investigation.end_reason_params or {})
-            if investigation.end_reason_params
-            else None
-        ),
+        "end_reason_params": (dict(investigation.end_reason_params or {}) if investigation.end_reason_params else None),
         "leads_dropped": investigation.leads_dropped or 0,
         "iterations_used": investigation.iterations_used,
         "max_iterations": investigation.max_iterations,

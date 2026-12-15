@@ -14,30 +14,23 @@ from __future__ import annotations
 import uuid
 from types import SimpleNamespace
 
-import pytest
-
 import app.api.v1.helpers as api_helpers
 import app.core.database as database
+import pytest
 from app.api.v1.schemas.agent import UpdateAgentRequest
 from app.api.v1.schemas.settings import GeneralAssistantConfigRequest
 from app.models.agent import Agent
 from app.services import agent_bindings
-from tests.test_agent_builder_crud_tools import (
-    _call,
-    _session_factory,
-    _stub_personal_bindings,
-    _stub_writable_agent,
-    build_agent_builder_tool,
-)
+from tests.test_agent_builder_crud_tools import (_call, _session_factory,
+                                                 _stub_personal_bindings,
+                                                 _stub_writable_agent,
+                                                 build_agent_builder_tool)
 from tests.test_agent_reference_cleanup import _FakeSession
 from tests.test_agent_update_partial_payload import _DummyAgent, _invoke_update
-from tests.test_general_assistant_tools import (
-    _agent,
-    _FlushReachedError,
-    _Result,
-    _save_general_assistant,
-    _Session,
-)
+from tests.test_general_assistant_tools import (_agent, _FlushReachedError,
+                                                _Result,
+                                                _save_general_assistant,
+                                                _Session)
 
 A = "aaaaaaaa-0000-4000-8000-000000000001"
 B = "bbbbbbbb-0000-4000-8000-000000000002"

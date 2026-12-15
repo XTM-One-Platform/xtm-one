@@ -31,11 +31,10 @@ from collections.abc import Mapping
 from types import SimpleNamespace
 from typing import Any
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.services import exposure_distribution as distribution
 from app.services.dashboard_platform import PLATFORM_NAMES
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 #: The sync filter key that switches each module's findings push on.
 SWITCH: dict[str, str] = {"opencrq": "findings", "opencti": "push_findings", "openaev": "findings"}
@@ -205,14 +204,14 @@ async def readiness(db: AsyncSession, module: str, user_id: uuid.UUID) -> tuple[
 
         return not isinstance(await opencti_gql(db, str(user_id)), str), True, ""
     if module == "opencrq":
-        from app.integrations.providers.opencrq.procedure_manifest import read_manifest_or_error
-        from app.services.exposure_distribution_opencrq import EVIDENCE_PROCEDURE, EVIDENCE_WITHDRAW_PROCEDURE
-        from app.services.inventory.opencrq_primary_assets import _opencrq_connection
+        from app.integrations.providers.opencrq.procedure_manifest import \
+            read_manifest_or_error
+        from app.services.exposure_distribution_opencrq import (
+            EVIDENCE_PROCEDURE, EVIDENCE_WITHDRAW_PROCEDURE)
+        from app.services.inventory.opencrq_primary_assets import \
+            _opencrq_connection
         from app.services.inventory.outbound_opencrq import (
-            PUSH_PROCEDURE,
-            WITHDRAW_PROCEDURE,
-            accepts_same_as,
-        )
+            PUSH_PROCEDURE, WITHDRAW_PROCEDURE, accepts_same_as)
 
         connection = await _opencrq_connection(db, str(user_id))
         if isinstance(connection, str):
@@ -346,7 +345,9 @@ async def opencti_markings(db: AsyncSession, user_id: uuid.UUID) -> list[dict[st
 
     Each is ``{id, label, type}``: ``id`` is the STIX id the push writes in ``object_marking_refs``.
     """
-    from app.integrations.providers.opencti.markings import fetch_markings, marking_label, marking_type
+    from app.integrations.providers.opencti.markings import (fetch_markings,
+                                                             marking_label,
+                                                             marking_type)
     from app.services.organization.opencti import opencti_gql
 
     gql = await opencti_gql(db, str(user_id))

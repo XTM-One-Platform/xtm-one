@@ -14,7 +14,6 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
-
 from app.services import sub_agent as sub_agent_mod
 from app.services.builtin_tools import handover
 

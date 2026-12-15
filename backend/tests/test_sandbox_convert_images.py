@@ -6,10 +6,11 @@ import io
 import uuid
 
 import pytest
-from PIL import Image
-
 from app.services.sandbox_workspace import images
-from tests.test_sandbox_workspace_tools import _call, _composite, _put, _workspace_bytes, store  # noqa: F401
+from PIL import Image
+from tests.test_sandbox_workspace_tools import (_call,  # noqa: F401
+                                                _composite, _put,
+                                                _workspace_bytes, store)
 
 
 def _png(width: int = 400, height: int = 200, mode: str = "RGBA") -> bytes:

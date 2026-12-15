@@ -13,7 +13,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services.flow_catalog import get_node_kind
 from app.services.flow_runner import FlowWalker
 from app.services.integration_tools import _SafeIntegrationExecutor

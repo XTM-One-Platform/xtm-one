@@ -33,20 +33,15 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
+from app.models.access_request import (ENTITY_ASSIGNMENT_RUN, KIND_ACTION,
+                                       STATUS_CLOSED, STATUS_OPEN,
+                                       AccessRequest)
+from app.models.assignment import Assignment, AssignmentRun
+from app.models.user import User
 from fastapi import HTTPException
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.access_request import (
-    ENTITY_ASSIGNMENT_RUN,
-    KIND_ACTION,
-    STATUS_CLOSED,
-    STATUS_OPEN,
-    AccessRequest,
-)
-from app.models.assignment import Assignment, AssignmentRun
-from app.models.user import User
 
 logger = logging.getLogger(__name__)
 
@@ -154,7 +149,9 @@ async def open_run_action_requests(db: AsyncSession, run_id: uuid.UUID) -> list[
         .order_by(AccessRequest.created_at)
     )
     return [
-        OpenRequest(id=request.id, requester_name=full_name or email, source=request.source, created_at=request.created_at)
+        OpenRequest(
+            id=request.id, requester_name=full_name or email, source=request.source, created_at=request.created_at
+        )
         for request, full_name, email in rows
     ]
 

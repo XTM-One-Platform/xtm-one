@@ -32,7 +32,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-
 from app.core.config import _OPENSANDBOX_DEFAULT_IMAGES as DEFAULT_IMAGES
 from app.core.config import settings
 from app.services import _sandbox_selector as ss
@@ -562,7 +561,9 @@ async def test_code_interpreter_uses_configured_python_image(monkeypatch):
 
     _set_opensandbox_probe(monkeypatch, True)
     monkeypatch.setattr(quota_module, "increment_sandbox_usage", AsyncMock(return_value=None))
-    monkeypatch.setattr(settings, "opensandbox_images", {"python": "my-custom-python:9.9", "nodejs": DEFAULT_IMAGES["nodejs"]})
+    monkeypatch.setattr(
+        settings, "opensandbox_images", {"python": "my-custom-python:9.9", "nodejs": DEFAULT_IMAGES["nodejs"]}
+    )
 
     sandbox = _make_ci_sandbox_mock(exit_code=0, stdout='{"stdout": "hi", "error": null}')
 
@@ -574,7 +575,9 @@ async def test_code_interpreter_uses_configured_python_image(monkeypatch):
 
 
 async def test_js_tool_uses_configured_nodejs_image(monkeypatch):
-    monkeypatch.setattr(settings, "opensandbox_images", {"python": DEFAULT_IMAGES["python"], "nodejs": "my-custom-js:9.9"})
+    monkeypatch.setattr(
+        settings, "opensandbox_images", {"python": DEFAULT_IMAGES["python"], "nodejs": "my-custom-js:9.9"}
+    )
     sandbox = _make_sandbox_mock(exit_code=0, stdout="hi")
 
     with patch("opensandbox.Sandbox") as mocksandbox:
@@ -599,9 +602,7 @@ async def test_js_tool_raises_without_calling_create_when_image_missing(monkeypa
 
 async def test_js_tool_routes_to_nodejs_pool_ref(monkeypatch):
     """execute_js_tool_opensandbox binds extensions.poolRef to the nodejs pool only."""
-    monkeypatch.setattr(
-        settings, "opensandbox_k8s_pool_names", {"python": "my-python-pool", "nodejs": "my-js-pool"}
-    )
+    monkeypatch.setattr(settings, "opensandbox_k8s_pool_names", {"python": "my-python-pool", "nodejs": "my-js-pool"})
     sandbox = _make_sandbox_mock(exit_code=0, stdout="hi")
 
     with patch("opensandbox.Sandbox") as mocksandbox:
@@ -613,9 +614,7 @@ async def test_js_tool_routes_to_nodejs_pool_ref(monkeypatch):
 
 async def test_python_tool_routes_to_python_pool_ref(monkeypatch):
     """execute_python_tool_opensandbox binds extensions.poolRef to the python pool only."""
-    monkeypatch.setattr(
-        settings, "opensandbox_k8s_pool_names", {"python": "my-python-pool", "nodejs": "my-js-pool"}
-    )
+    monkeypatch.setattr(settings, "opensandbox_k8s_pool_names", {"python": "my-python-pool", "nodejs": "my-js-pool"})
     sandbox = _make_sandbox_mock(exit_code=0, stdout="hi")
 
     with patch("opensandbox.Sandbox") as mocksandbox:
@@ -913,10 +912,9 @@ async def test_opensandbox_creates_the_mount_directory_before_writing_into_it(mo
     without creating it, and the run relied on a shell ``cd``. The directory
     is created through the SDK first, and the working directory is the SDK's
     run option - the command itself is unchanged."""
-    from opensandbox.models.execd import RunCommandOpts
-
     from app.services import code_interpreter as ci
     from app.services import quota as quota_module
+    from opensandbox.models.execd import RunCommandOpts
 
     _set_opensandbox_probe(monkeypatch, True)
     monkeypatch.setattr(quota_module, "increment_sandbox_usage", AsyncMock(return_value=None))
@@ -1157,9 +1155,7 @@ async def test_code_interpreter_routes_to_python_pool_ref(monkeypatch):
 
     _set_opensandbox_probe(monkeypatch, True)
     monkeypatch.setattr(quota_module, "increment_sandbox_usage", AsyncMock(return_value=None))
-    monkeypatch.setattr(
-        settings, "opensandbox_k8s_pool_names", {"python": "my-python-pool", "nodejs": "my-js-pool"}
-    )
+    monkeypatch.setattr(settings, "opensandbox_k8s_pool_names", {"python": "my-python-pool", "nodejs": "my-js-pool"})
 
     sandbox = _make_ci_sandbox_mock(exit_code=0, stdout='{"stdout": "hi", "error": null}')
 
@@ -1274,9 +1270,8 @@ async def test_execute_js_opensandbox_skips_usage_on_nonzero_exit(monkeypatch):
 
 async def test_execute_js_opensandbox_skips_usage_on_sandbox_creation_failure(monkeypatch):
     """SandboxException on create -> no usage increment."""
-    from opensandbox.exceptions.sandbox import SandboxException
-
     from app.services import quota as quota_module
+    from opensandbox.exceptions.sandbox import SandboxException
 
     increment_mock = AsyncMock(return_value=None)
     monkeypatch.setattr(quota_module, "increment_sandbox_usage", increment_mock)
@@ -1342,9 +1337,8 @@ async def test_execute_python_tool_opensandbox_skips_usage_on_nonzero_exit(monke
 
 async def test_execute_python_tool_opensandbox_skips_usage_on_sandbox_creation_failure(monkeypatch):
     """SandboxException on create -> no usage increment."""
-    from opensandbox.exceptions.sandbox import SandboxException
-
     from app.services import quota as quota_module
+    from opensandbox.exceptions.sandbox import SandboxException
 
     increment_mock = AsyncMock(return_value=None)
     monkeypatch.setattr(quota_module, "increment_sandbox_usage", increment_mock)
@@ -1534,9 +1528,8 @@ async def test_execute_python_tool_opensandbox_logs_success_record_without_user_
 async def test_execute_python_opensandbox_logs_ready_timeout_failure(monkeypatch, caplog):
     """SandboxReadyTimeoutException during create -> failure_reason=sandbox_ready_timeout, no resource/TTE fields."""
     caplog.set_level(logging.INFO, logger=_SANDBOX_CALL_LOGGER)
-    from opensandbox.exceptions.sandbox import SandboxReadyTimeoutException
-
     from app.services import code_interpreter as ci
+    from opensandbox.exceptions.sandbox import SandboxReadyTimeoutException
 
     _set_opensandbox_probe(monkeypatch, True)
 
@@ -1555,9 +1548,8 @@ async def test_execute_python_opensandbox_logs_ready_timeout_failure(monkeypatch
 async def test_execute_python_opensandbox_logs_sandbox_create_failed(monkeypatch, caplog):
     """Other SandboxException during create -> failure_reason=sandbox_create_failed."""
     caplog.set_level(logging.INFO, logger=_SANDBOX_CALL_LOGGER)
-    from opensandbox.exceptions.sandbox import SandboxException
-
     from app.services import code_interpreter as ci
+    from opensandbox.exceptions.sandbox import SandboxException
 
     _set_opensandbox_probe(monkeypatch, True)
 
@@ -2031,12 +2023,8 @@ async def test_execute_js_opensandbox_combined_check_uses_dedicated_session_not_
     with patch("opensandbox.Sandbox") as mocksandbox:
         mocksandbox.create = AsyncMock(return_value=sandbox)
         await asyncio.gather(
-            cte.execute_js_tool_opensandbox(
-                "console.log('hi');", {}, user_id=uuid.uuid4(), db=shared_db
-            ),
-            cte.execute_js_tool_opensandbox(
-                "console.log('hi');", {}, user_id=uuid.uuid4(), db=shared_db
-            ),
+            cte.execute_js_tool_opensandbox("console.log('hi');", {}, user_id=uuid.uuid4(), db=shared_db),
+            cte.execute_js_tool_opensandbox("console.log('hi');", {}, user_id=uuid.uuid4(), db=shared_db),
         )
 
     assert len(created_sessions) == 2
@@ -2063,9 +2051,7 @@ async def test_sandbox_dispatch_combined_check_reads_quota_fail_mode(monkeypatch
     monkeypatch.setattr(settings, "quota_fail_mode", "open")
     with patch("opensandbox.Sandbox") as mocksandbox:
         mocksandbox.create = AsyncMock(return_value=sandbox)
-        result = await cte.execute_js_tool_opensandbox(
-            "console.log('hi');", {}, user_id=uuid.uuid4()
-        )
+        result = await cte.execute_js_tool_opensandbox("console.log('hi');", {}, user_id=uuid.uuid4())
     assert result == "hello from js"
 
     # closed -> refuses
@@ -2073,9 +2059,7 @@ async def test_sandbox_dispatch_combined_check_reads_quota_fail_mode(monkeypatch
     with patch("opensandbox.Sandbox") as mocksandbox:
         mocksandbox.create = AsyncMock()
         with pytest.raises(RuntimeError, match=quota_module.QUOTA_UNAVAILABLE_MESSAGE):
-            await cte.execute_js_tool_opensandbox(
-                "console.log('hi');", {}, user_id=uuid.uuid4()
-            )
+            await cte.execute_js_tool_opensandbox("console.log('hi');", {}, user_id=uuid.uuid4())
     mocksandbox.create.assert_not_awaited()
 
     # XTM One mode, open -> refuses all the same
@@ -2084,9 +2068,7 @@ async def test_sandbox_dispatch_combined_check_reads_quota_fail_mode(monkeypatch
     with patch("opensandbox.Sandbox") as mocksandbox:
         mocksandbox.create = AsyncMock()
         with pytest.raises(RuntimeError, match=quota_module.QUOTA_UNAVAILABLE_MESSAGE):
-            await cte.execute_js_tool_opensandbox(
-                "console.log('hi');", {}, user_id=uuid.uuid4()
-            )
+            await cte.execute_js_tool_opensandbox("console.log('hi');", {}, user_id=uuid.uuid4())
     mocksandbox.create.assert_not_awaited()
 
 
@@ -2133,7 +2115,8 @@ def _no_retry_delay(monkeypatch):
 )
 async def test_create_opensandbox_retries_once_on_an_egress_sidecar_failure(_no_retry_delay, message, structured):
     """A lost sidecar startup race is retried, and a success is not a failure."""
-    from opensandbox.exceptions.sandbox import SandboxApiException, SandboxError
+    from opensandbox.exceptions.sandbox import (SandboxApiException,
+                                                SandboxError)
 
     error = SandboxError("CONTAINER_START_FAILED", structured) if structured else None
     sandbox = MagicMock()
@@ -2334,7 +2317,8 @@ async def test_create_opensandbox_timeout_carries_the_server_reason_and_each_att
     ],
 )
 def test_server_detail_reads_the_sdk_error_or_the_raw_body(error_message, body, expected):
-    from opensandbox.exceptions.sandbox import SandboxApiException, SandboxError
+    from opensandbox.exceptions.sandbox import (SandboxApiException,
+                                                SandboxError)
 
     error = SandboxError(SandboxError.UNEXPECTED_RESPONSE, error_message) if error_message else None
     exc = SandboxApiException("Create sandbox failed: HTTP 504", status_code=504, error=error)
@@ -2504,9 +2488,7 @@ async def test_opensandbox_mode_never_falls_back_when_the_sidecar_cannot_start(m
         fallback.assert_not_awaited()
 
 
-async def test_code_interpreter_never_runs_the_code_locally_when_the_sidecar_cannot_start(
-    monkeypatch, _no_retry_delay
-):
+async def test_code_interpreter_never_runs_the_code_locally_when_the_sidecar_cannot_start(monkeypatch, _no_retry_delay):
     """The code interpreter reports the platform failure and never runs the code in the local subprocess."""
     from app.services import code_interpreter as ci
 

@@ -53,23 +53,17 @@ from functools import partial
 from pathlib import Path
 
 import pytest
-
 from app.core.config import settings
 from app.services.builtin_tools.html_render import font_face_css
-from app.services.video_studio import (
-    compositor,
-    encoder,
-    figures,
-    frame_freeze,
-    render,
-    render_preflight,
-    resources,
-    themes,
-    timeline,
-)
+from app.services.video_studio import (compositor, encoder, figures,
+                                       frame_freeze)
 from app.services.video_studio import lease as frame_lease
+from app.services.video_studio import (render, render_preflight, resources,
+                                       themes, timeline)
 from app.services.video_studio.screen_insert import InsertSource
-from app.services.video_studio.spec import QUALITY_PRESETS, output_size, parse_video_spec, validate_video_spec
+from app.services.video_studio.spec import (QUALITY_PRESETS, output_size,
+                                            parse_video_spec,
+                                            validate_video_spec)
 
 pytestmark = [pytest.mark.chromium, pytest.mark.video_ultra]
 
@@ -179,7 +173,13 @@ def _spec():
                 "type": "recording",
                 "take_id": TAKE_ID,
                 "overlays": [
-                    {"type": "screen_insert", "source": {"file_id": INSERT_FILE}, "quad": QUAD, "start": 1.0, "duration": 9}
+                    {
+                        "type": "screen_insert",
+                        "source": {"file_id": INSERT_FILE},
+                        "quad": QUAD,
+                        "start": 1.0,
+                        "duration": 9,
+                    }
                 ],
             },
             {
@@ -206,7 +206,9 @@ class _Heard:
         self.what.append(what)
 
     def longest_silence(self) -> tuple[float, str]:
-        gaps = [(b - a, f"before {what}") for (a, b), what in zip(itertools.pairwise(self.at), self.what[1:], strict=True)]
+        gaps = [
+            (b - a, f"before {what}") for (a, b), what in zip(itertools.pairwise(self.at), self.what[1:], strict=True)
+        ]
         return max(gaps)
 
 
@@ -246,7 +248,9 @@ class _Memory(threading.Thread):
                     held[_command(pid)] = held.get(_command(pid), 0) + memory
             if held and sum(held.values()) > (self.peak or 0):
                 self.peak = sum(held.values())
-                parts = ", ".join(f"{name} {resources.format_bytes(n)}" for name, n in sorted(held.items(), key=lambda i: -i[1]))
+                parts = ", ".join(
+                    f"{name} {resources.format_bytes(n)}" for name, n in sorted(held.items(), key=lambda i: -i[1])
+                )
                 self.at_peak = f"{parts}; after {self.heard.what[-1]}"
 
 
@@ -287,7 +291,9 @@ async def test_a_30_second_mixed_video_renders_at_ultra_under_a_60_second_lease(
     assert 28.0 <= plan.duration <= 32.0, plan.duration
     frames = int(plan.document["frames"])
     # What the pre-flight says before the render starts, from the plan alone.
-    said = render_preflight.estimate(frames=frames, size=size, figure_seconds=10.0, pages=2, cpus=resources.cpu_budget())
+    said = render_preflight.estimate(
+        frames=frames, size=size, figure_seconds=10.0, pages=2, cpus=resources.cpu_budget()
+    )
 
     lease, heard = _Lease(), _Heard()
     memory = _Memory(heard)

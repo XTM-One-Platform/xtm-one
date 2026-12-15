@@ -15,10 +15,10 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import fleet_reset, fleet_views
 from app.services.builtin_tools import fleets as fleet_tools
-from app.services.fleet_reset import RESET_CONFIRM_MISMATCH, RESET_REFUSED_CUSTOM, FleetResetOutcome
+from app.services.fleet_reset import (RESET_CONFIRM_MISMATCH,
+                                      RESET_REFUSED_CUSTOM, FleetResetOutcome)
 from app.services.fleet_views import AutomationCounts, FleetAutomationState
 from app.services.fleets import FleetActionRefusedError
 

@@ -17,10 +17,8 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import pytest
-from sqlalchemy import func, select
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.models.chat import Conversation, Message
 from app.models.file_attachment import FileAttachment
 from app.models.knowledge_base import KnowledgeBase, KnowledgeDocument
@@ -28,6 +26,7 @@ from app.models.platform_settings import PlatformSettings
 from app.models.user import User
 from app.models.workspace import Workspace, WorkspaceConversationIndex
 from app.services import workspace_conversation_index as wci
+from sqlalchemy import func, select
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -134,7 +133,9 @@ async def _documents(session, workspace_id) -> list[KnowledgeDocument]:
 
 @pytest.mark.asyncio
 async def test_an_idle_filed_conversation_is_indexed_without_its_tool_results(monkeypatch, summary):
-    monkeypatch.setattr("app.services.file_storage.file_storage.download", AsyncMock(return_value=b"Budget: 4 million."))
+    monkeypatch.setattr(
+        "app.services.file_storage.file_storage.download", AsyncMock(return_value=b"Budget: 4 million.")
+    )
     async with scratch_database("wsconv", tables=ALL_TABLES, extensions=("vector",)) as db, db.sessions() as session:
         world = await _seed(session)
         updated_before = world.conversation.updated_at
@@ -261,7 +262,9 @@ async def _members_conversation(session, world, grant: str) -> User:
     *grant*: a per-person share, a group's, or the company-managed tier."""
     from app.models.group import Group, GroupMember
 
-    member = User(id=uuid.uuid4(), email=f"m-{uuid.uuid4().hex[:6]}@test.local", full_name="Member", hashed_password="x")
+    member = User(
+        id=uuid.uuid4(), email=f"m-{uuid.uuid4().hex[:6]}@test.local", full_name="Member", hashed_password="x"
+    )
     session.add(member)
     await session.flush()
     workspace = await session.get(Workspace, world.workspace_id)
@@ -346,7 +349,8 @@ async def test_the_current_conversation_is_never_returned_to_itself(summary):
 
 @pytest.mark.asyncio
 async def test_the_search_tool_filters_on_current_documents_and_escapes_titles(monkeypatch, summary):
-    from app.services.builtin_tools.workspace_knowledge import build_workspace_conversation_search_tool
+    from app.services.builtin_tools.workspace_knowledge import \
+        build_workspace_conversation_search_tool
 
     async with scratch_database("wsconv", tables=ALL_TABLES, extensions=("vector",)) as db, db.sessions() as session:
         world = await _seed(session)
@@ -357,11 +361,10 @@ async def test_the_search_tool_filters_on_current_documents_and_escapes_titles(m
         (doc,) = await _documents(session, world.workspace_id)
 
         provider = SimpleNamespace(embed=AsyncMock(return_value=[0.1, 0.2]))
-        monkeypatch.setattr(
-            "app.llm.router.get_embedding_provider", AsyncMock(return_value=(provider, "emb", None))
-        )
+        monkeypatch.setattr("app.llm.router.get_embedding_provider", AsyncMock(return_value=(provider, "emb", None)))
         hybrid = AsyncMock(return_value=[SimpleNamespace(source_id=str(doc.id), content="We chose the blue plan.")])
         monkeypatch.setattr("app.services.hybrid_search.hybrid_search_embeddings", hybrid)
+
         def _tool(current):
             _defs, executor = build_workspace_conversation_search_tool(
                 workspace_name="Launch",

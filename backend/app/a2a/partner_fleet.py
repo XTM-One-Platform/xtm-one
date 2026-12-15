@@ -37,9 +37,8 @@ from __future__ import annotations
 import uuid
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import select
-
 from app.a2a.partner_scope import PartnerPrincipal, current_partner
+from sqlalchemy import select
 
 if TYPE_CHECKING:
     from app.tools.base import CallableToolExecutor, ToolDefinition
@@ -122,7 +121,8 @@ def scope_fleet_tools_to_partner(
 
     async def _owner(tool: str, target: str = "") -> bool:
         """Whether the #2638 opt-in lends this call the owner's scope; audits it when it does."""
-        from app.a2a.partner_owner_reads import audit_partner_read, partner_owner_id
+        from app.a2a.partner_owner_reads import (audit_partner_read,
+                                                 partner_owner_id)
 
         partner = current_partner()
         if partner is None:

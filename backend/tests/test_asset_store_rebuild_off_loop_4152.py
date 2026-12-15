@@ -13,7 +13,6 @@ import uuid
 from typing import Any
 
 import pytest
-
 from app.services.inventory import asset_identity as identity
 from app.services.inventory import asset_records as records
 from app.services.inventory import asset_store as store
@@ -124,7 +123,9 @@ async def test_the_canonical_rows_are_written_as_chunked_core_inserts() -> None:
 
 
 def test_the_insert_rows_carry_every_column_and_keep_known_ids() -> None:
-    from app.models.organization_asset import OrganizationAsset, OrganizationAssetSoftware, OrganizationAssetSource
+    from app.models.organization_asset import (OrganizationAsset,
+                                               OrganizationAssetSoftware,
+                                               OrganizationAssetSource)
 
     org, kept = uuid.uuid4(), uuid.uuid4()
     assets, sources, software, held = store.canonical_insert_rows(

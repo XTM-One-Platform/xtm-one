@@ -30,7 +30,6 @@ import re
 from typing import Any
 
 import pytest
-
 from app import main
 
 _LOCK_KEY = "copilot:scheduler_tick_lock"
@@ -112,9 +111,7 @@ def _wire_loop(
             raise asyncio.CancelledError
 
     monkeypatch.setattr("app.core.redis.redis_client", _fake_redis_client)
-    monkeypatch.setattr(
-        "app.services.autonomous.run_autonomous_tick", _fake_tick
-    )
+    monkeypatch.setattr("app.services.autonomous.run_autonomous_tick", _fake_tick)
     monkeypatch.setattr(asyncio, "sleep", _fake_sleep)
     return counters
 
@@ -145,9 +142,7 @@ async def test_first_attempt_after_expiry_runs_tick(monkeypatch):
         if cycle == 2:
             fake.expire_now()
 
-    counters = _wire_loop(
-        monkeypatch, fake, max_cycles=3, on_cycle_end=_expire_after_second_cycle
-    )
+    counters = _wire_loop(monkeypatch, fake, max_cycles=3, on_cycle_end=_expire_after_second_cycle)
 
     with pytest.raises(asyncio.CancelledError):
         await main._autonomous_loop()
@@ -171,9 +166,7 @@ async def test_lock_is_never_released_after_tick(monkeypatch):
     assert fake.eval_calls == []
 
 
-async def test_tick_exception_keeps_window_marker_and_loop_survives(
-    monkeypatch, caplog
-):
+async def test_tick_exception_keeps_window_marker_and_loop_survives(monkeypatch, caplog):
     """WINDOW-4: a tick that raises keeps the window marker (the failed
     window is deliberately not retried by another worker), the error is
     logged, and the loop continues to the next cycle."""
@@ -200,9 +193,7 @@ async def test_tick_exception_keeps_window_marker_and_loop_survives(
         "retry (and multiply) the failure within the same window"
     )
     assert fake.delete_calls == []
-    assert any(
-        "Assignment scheduler error" in r.getMessage() for r in caplog.records
-    )
+    assert any("Assignment scheduler error" in r.getMessage() for r in caplog.records)
 
 
 def test_ttl_is_strictly_below_loop_sleep_interval():

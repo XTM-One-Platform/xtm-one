@@ -13,7 +13,6 @@ import json
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import organizations as orgs
 from app.services.builtin_tools import build_organization_context_write_tools
 from app.services.builtin_tools import organization_write as module

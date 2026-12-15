@@ -43,7 +43,6 @@ import json
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-
 from alembic import op
 
 revision: str = "o5188orgcats01"

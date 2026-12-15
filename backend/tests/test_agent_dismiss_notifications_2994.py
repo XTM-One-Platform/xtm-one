@@ -12,7 +12,6 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import notification_feed_tool as bell
 
 _REMINDER = {"id": str(uuid.uuid4()), "kind": "reminder", "title": "Scheduled work item done", "unread": True}

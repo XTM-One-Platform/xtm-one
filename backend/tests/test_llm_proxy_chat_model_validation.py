@@ -1,9 +1,7 @@
-from app.api.v1.llm_proxy import (
-    _chat_model_mismatch_error_detail,
-    _is_non_chat_model_error,
-    _non_chat_model_http_exception,
-    _supports_chat_completions,
-)
+from app.api.v1.llm_proxy import (_chat_model_mismatch_error_detail,
+                                  _is_non_chat_model_error,
+                                  _non_chat_model_http_exception,
+                                  _supports_chat_completions)
 
 
 # A throw-away exception class whose ``__class__.__name__`` matches the
@@ -30,9 +28,7 @@ def test_is_non_chat_model_error_ignores_other_errors():
     plain = Exception("Error code: 404 - {'error': {'message': 'Model not found'}}")
     assert not _is_non_chat_model_error(plain)
     # NotFoundError with an unrelated message must also be rejected.
-    unrelated = NotFoundError(
-        "Error code: 404 - {'error': {'message': 'Model not found'}}"
-    )
+    unrelated = NotFoundError("Error code: 404 - {'error': {'message': 'Model not found'}}")
     assert not _is_non_chat_model_error(unrelated)
 
 

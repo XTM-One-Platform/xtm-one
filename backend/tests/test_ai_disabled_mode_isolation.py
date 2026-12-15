@@ -13,7 +13,6 @@ from __future__ import annotations
 import pathlib
 
 import pytest
-
 from app.core.config import Settings
 
 BACKEND = pathlib.Path(__file__).resolve().parent.parent
@@ -35,9 +34,7 @@ def test_ai_disabled_gets_the_restrictive_defaults(flag):
     """These resolved from ``is_xtm_one``, so ai_disabled inherited the
     *permissive* branch: sandboxed code execution and custom tools defaulted on
     in the most locked-down mode."""
-    unset = dict.fromkeys(
-        ["disable_code_interpreter", "disable_custom_tools", "disable_custom_variables"]
-    )
+    unset = dict.fromkeys(["disable_code_interpreter", "disable_custom_tools", "disable_custom_variables"])
     assert getattr(Settings(platform_mode="ai_disabled", **unset), flag) is True
     assert getattr(Settings(platform_mode="xtm_one", **unset), flag) is True
     assert getattr(Settings(platform_mode="copilot", **unset), flag) is False
@@ -61,9 +58,7 @@ def test_platform_mode_partition_is_exhaustive():
     for mode in modes:
         s = Settings(platform_mode=mode)
         if s.is_xtm_one == s.is_copilot_like:
-            unclassified.append(
-                f"{mode}: is_xtm_one={s.is_xtm_one} is_copilot_like={s.is_copilot_like}"
-            )
+            unclassified.append(f"{mode}: is_xtm_one={s.is_xtm_one} is_copilot_like={s.is_copilot_like}")
     assert not unclassified, (
         "each mode must be exactly one of XTM One or Copilot-like; these are in "
         f"neither camp (or both), so every `else` branch misreads them: {unclassified}"
@@ -105,8 +100,7 @@ def test_product_identity_does_not_decide_seeding():
         if "is_xtm_one" in f.read_text(encoding="utf-8")
     ]
     assert not offenders, (
-        "seeders must gate on the platform_mode they are passed, not on product "
-        f"identity: {offenders}"
+        f"seeders must gate on the platform_mode they are passed, not on product identity: {offenders}"
     )
 
 
@@ -136,21 +130,16 @@ def test_no_code_reads_not_is_xtm_one():
             if "#" in before or "``" in before:
                 continue
             offenders.append(f"{f.relative_to(BACKEND)}: {line.strip()}")
-    assert not offenders, (
-        "these treat any non-xtm_one mode as Copilot, which now includes "
-        f"ai_disabled: {offenders}"
-    )
+    assert not offenders, f"these treat any non-xtm_one mode as Copilot, which now includes ai_disabled: {offenders}"
 
 
 def test_the_llm_proxy_is_not_mounted_for_ai_disabled():
     """The specific consequence worth naming: a direct LLM egress path on the
     deployment that must have none."""
     source = (BACKEND / "app" / "main.py").read_text(encoding="utf-8")
-    mount = source.index('include_router(llm_proxy.router')
+    mount = source.index("include_router(llm_proxy.router")
     guard = source.rindex("if ", 0, mount)
-    assert "is_copilot_like" in source[guard:mount], (
-        "the /v1 LLM proxy must mount only for copilot-like modes"
-    )
+    assert "is_copilot_like" in source[guard:mount], "the /v1 LLM proxy must mount only for copilot-like modes"
 
 
 def test_ai_disabled_needs_no_licence():
@@ -176,9 +165,7 @@ def test_ai_disabled_does_not_render_the_licence_wall():
     ``LicenseGateMiddleware`` carve-out could not help, the wall is
     client-side. The branch must keep reading the predicate, not ``==``.
     """
-    source = (BACKEND / "app" / "api" / "v1" / "platform.py").read_text(
-        encoding="utf-8"
-    )
+    source = (BACKEND / "app" / "api" / "v1" / "platform.py").read_text(encoding="utf-8")
     endpoint = source.index("async def get_platform_config")
     body = source[endpoint : source.index("\n@router", endpoint)]
 

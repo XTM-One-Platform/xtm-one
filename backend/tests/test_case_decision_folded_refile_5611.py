@@ -13,10 +13,8 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any
 
-import pytest
-from sqlalchemy import select
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.models import decision_hooks
 from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.models.organization import Organization
@@ -25,6 +23,7 @@ from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
 from app.services import work_item as wi
 from app.services import work_item_case_decision_fold as fold
 from app.services.company_managed_writes import person_writer
+from sqlalchemy import select
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.work_item_owner import add_owner, owner_of
 

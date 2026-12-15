@@ -12,11 +12,11 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-import pytest
-
 import app.services.work_item as wi_service
+import pytest
 from app.integrations.providers.github import reference_state as rs
-from tests.test_work_item_double_dispatch_12040 import _item, settle  # noqa: F401  (fixture)
+from tests.test_work_item_double_dispatch_12040 import (  # noqa: F401  (fixture)
+    _item, settle)
 from tests.test_work_item_merge_queue_wake_404 import REPO, _fake_github
 
 

@@ -44,7 +44,9 @@ from app.services.sandbox_workspace import metrics
 from app.services.sandbox_workspace.local import ScanResult
 from app.services.sandbox_workspace.manifest import ManifestEntry, plan_commit
 from app.services.sandbox_workspace.paths import WorkspacePathError, normalize
-from app.services.sandbox_workspace.session import PendingFile, WorkspaceSession, sha256_bytes
+from app.services.sandbox_workspace.session import (PendingFile,
+                                                    WorkspaceSession,
+                                                    sha256_bytes)
 
 logger = logging.getLogger(__name__)
 

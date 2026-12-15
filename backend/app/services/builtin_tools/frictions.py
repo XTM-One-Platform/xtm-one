@@ -32,7 +32,8 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 from app.core.utils import format_exception_message
-from app.models.agent_friction import FRICTION_CLASSES, FRICTION_DISPOSITIONS, FRICTION_KINDS
+from app.models.agent_friction import (FRICTION_CLASSES, FRICTION_DISPOSITIONS,
+                                       FRICTION_KINDS)
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 if TYPE_CHECKING:
@@ -77,11 +78,10 @@ async def _supervised_agents(
     if _health_refuses_other_agents():
         return []
     if allow_cross_agent and safe_uuid(user_id or "") is not None:
-        from sqlalchemy import select
-
         from app.api.v1.helpers import agent_tool_admin_bypass
         from app.core.database import async_session
         from app.models.user import User
+        from sqlalchemy import select
 
         async with async_session() as db:
             user = (await db.execute(select(User).where(User.id == safe_uuid(user_id)))).scalar_one_or_none()
@@ -94,9 +94,8 @@ async def _supervised_agents(
 
 def _orchestrated_members_query(own: uuid.UUID) -> Select[tuple[uuid.UUID | None]]:
     """The home members of the live fleets *own* orchestrates."""
-    from sqlalchemy import select
-
     from app.models.fleet import FLEET_ROLE_MEMBER, Fleet, FleetMember
+    from sqlalchemy import select
 
     return (
         select(FleetMember.agent_id)
@@ -250,7 +249,8 @@ def build_friction_tools(
         return "\n".join(lines)
 
     async def _dispose_friction(id: str, friction_class: str, disposition: str, ref: str = "") -> str:
-        from app.services.frictions import FrictionNotFoundError, dispose_friction
+        from app.services.frictions import (FrictionNotFoundError,
+                                            dispose_friction)
 
         try:
             friction = await dispose_friction(

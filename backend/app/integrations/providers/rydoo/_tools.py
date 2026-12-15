@@ -40,7 +40,8 @@ from pathlib import Path
 from typing import Any
 
 from app.integrations.file_delivery import deliver_file, read_pipe_file
-from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.base import (CallableToolExecutor, FileContext, ToolDefinition,
+                            ToolResult)
 
 from ._client import PROVIDER, SOURCE, RydooClient, Upload, seg
 

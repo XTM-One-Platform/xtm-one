@@ -125,9 +125,8 @@ def note_settled(totals: dict[str, int]) -> None:
 
 
 def _age_case(now: datetime) -> Any:
-    from sqlalchemy import case
-
     from app.models.ctem_signal_inbox import CtemSignalInbox
+    from sqlalchemy import case
 
     whens = [
         (CtemSignalInbox.created_at > now - timedelta(seconds=bound), name)
@@ -151,9 +150,8 @@ async def composition(
     largest first, at most *limit* (``truncated`` says more were left out). ``total`` counts every
     waiting row. Dead-lettered rows are left out, as ``ctem_signal_inbox.depth`` leaves them (#4499).
     """
-    from sqlalchemy import func, select
-
     from app.models.ctem_signal_inbox import CtemSignalInbox
+    from sqlalchemy import func, select
 
     dimensions = list(dict.fromkeys(group_by or ()))
     unknown = [d for d in dimensions if d not in DIMENSIONS]
@@ -216,9 +214,8 @@ async def head(db: Any, limit: int = 20, *, now: datetime | None = None) -> list
 
     Dead-lettered rows are left out: the drain never claims them (#4499).
     """
-    from sqlalchemy import select
-
     from app.models.ctem_signal_inbox import CtemSignalInbox
+    from sqlalchemy import select
 
     at = now or datetime.now(UTC)
     bound = min(max(int(limit or 20), 1), HEAD_MAX)
@@ -391,10 +388,9 @@ async def refresh_oldest_age(*, now: datetime | None = None) -> float | None:
     predicate of the depth gauge, so a dead letter never ages the gauge (#4499). Answers the age,
     ``None`` when the database cannot be read (the gauge is then left as it was); never raises.
     """
-    from sqlalchemy import func, select
-
     from app.core.database import intake_session
     from app.models.ctem_signal_inbox import CtemSignalInbox
+    from sqlalchemy import func, select
 
     try:
         async with intake_session() as db:
@@ -466,9 +462,8 @@ async def check_baseline(*, now: float | None = None) -> list[dict[str, Any]]:
 async def _integration_names(db: Any, ids: set[str]) -> dict[str, str]:
     import uuid
 
-    from sqlalchemy import select
-
     from app.models.integration import Integration
+    from sqlalchemy import select
 
     wanted = []
     for value in ids:

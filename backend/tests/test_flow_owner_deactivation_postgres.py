@@ -30,33 +30,29 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 
-import pytest
-from fastapi import HTTPException
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import async_sessionmaker
-from starlette.requests import Request
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.models.flow import FLOW_STATUS_ACTIVE, Flow
 from app.models.flow_event import FlowEventType
 from app.models.flow_run import FlowRun, FlowRunStep
 from app.models.group import Group, GroupMember
 from app.models.user import User
-
 # Imported at collection, not first inside a test: ``flow_events`` imports it
 # lazily, and a first import while a test patches ``flow_runner.create_flow_run``
 # binds the patch into it for the rest of the session (tests run in random order).
 from app.services import flow_triggers as _imported_at_collection  # noqa: F401
-from app.services.assignment_pause import (
-    FLOW_OWNER_DEACTIVATED_MESSAGE,
-    FLOW_OWNER_DEACTIVATED_RUN_ERROR,
-    OWNER_DEACTIVATED_CODE,
-    is_flow_paused_by_deactivated_owner,
-    is_paused_by_deactivated_owner,
-    owner_not_deactivated,
-    paused_entity_ids,
-)
+from app.services.assignment_pause import (FLOW_OWNER_DEACTIVATED_MESSAGE,
+                                           FLOW_OWNER_DEACTIVATED_RUN_ERROR,
+                                           OWNER_DEACTIVATED_CODE,
+                                           is_flow_paused_by_deactivated_owner,
+                                           is_paused_by_deactivated_owner,
+                                           owner_not_deactivated,
+                                           paused_entity_ids)
 from app.services.flow_runner import FlowWalker, create_flow_run
+from fastapi import HTTPException
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import async_sessionmaker
+from starlette.requests import Request
 from tests.agentic_gate_stub import stub_agentic_gate
 from tests.scratch_database import ALL_TABLES, scratch_database
 
@@ -135,9 +131,7 @@ async def _seed(sessionmaker: async_sessionmaker) -> World:
     return World(users=users, group_id=str(group.id))
 
 
-async def _add_flow(
-    sessionmaker: async_sessionmaker, world: World, kind: str, graph: dict, **overrides
-) -> Flow:
+async def _add_flow(sessionmaker: async_sessionmaker, world: World, kind: str, graph: dict, **overrides) -> Flow:
     """``private`` (owner, group-shared), ``company`` or ``other``."""
     owner = {"private": "owner", "company": "company_owner", "other": "other"}[kind]
     fields = {
@@ -172,17 +166,11 @@ async def _user(db, world: World, name: str) -> User:
 
 async def _runs_of(sessionmaker, flow: Flow) -> list[FlowRun]:
     async with sessionmaker() as db:
-        return list(
-            (await db.execute(select(FlowRun).where(FlowRun.flow_id == flow.id)))
-            .scalars()
-            .all()
-        )
+        return list((await db.execute(select(FlowRun).where(FlowRun.flow_id == flow.id))).scalars().all())
 
 
 def _request() -> Request:
-    return Request(
-        {"type": "http", "method": "POST", "path": "/x", "headers": [], "client": ("127.0.0.1", 1)}
-    )
+    return Request({"type": "http", "method": "POST", "path": "/x", "headers": [], "client": ("127.0.0.1", 1)})
 
 
 def _assert_refused(excinfo) -> None:
@@ -226,13 +214,9 @@ async def test_the_sql_batch_and_instance_forms_agree_for_flows():
         await _set_active(sessionmaker, world, False, "owner", "company_owner")
 
         async with sessionmaker() as db:
-            runnable = set(
-                (await db.execute(select(Flow.id).where(owner_not_deactivated(Flow)))).scalars().all()
-            )
+            runnable = set((await db.execute(select(Flow.id).where(owner_not_deactivated(Flow)))).scalars().all())
             rows = (
-                (await db.execute(select(Flow).where(Flow.id.in_([f.id for f, _ in cases.values()]))))
-                .scalars()
-                .all()
+                (await db.execute(select(Flow).where(Flow.id.in_([f.id for f, _ in cases.values()])))).scalars().all()
             )
             paused = await paused_entity_ids(db, rows)
             for row in rows:
@@ -249,9 +233,7 @@ async def test_the_sql_batch_and_instance_forms_agree_for_flows():
 # ===================================================================
 
 
-@pytest.mark.parametrize(
-    "trigger_kind", ["trigger.schedule", "trigger.integration_event", "trigger.work_item"]
-)
+@pytest.mark.parametrize("trigger_kind", ["trigger.schedule", "trigger.integration_event", "trigger.work_item"])
 async def test_the_trigger_sweeps_do_not_select_a_paused_flow(trigger_kind):
     """The schedule tick, the integration-event poller and the work-item
     trigger all pick their flows through ``_active_flows_with_trigger``."""
@@ -368,9 +350,7 @@ def _deactivating_create(sessionmaker, world: World):
     return _create
 
 
-async def test_the_schedule_tick_keeps_the_window_of_a_flow_paused_mid_tick(
-    monkeypatch, caplog
-):
+async def test_the_schedule_tick_keeps_the_window_of_a_flow_paused_mid_tick(monkeypatch, caplog):
     import logging
 
     from app.services import flow_triggers
@@ -404,9 +384,7 @@ async def test_the_work_item_trigger_hands_back_an_item_claimed_as_the_owner_is_
 
     async with _temp_database() as sessionmaker:
         world = await _seed(sessionmaker)
-        paused = await _add_flow(
-            sessionmaker, world, "private", _graph("trigger.work_item", owner_agent_id="agent-1")
-        )
+        paused = await _add_flow(sessionmaker, world, "private", _graph("trigger.work_item", owner_agent_id="agent-1"))
         monkeypatch.setattr(
             work_item,
             "list_dispatchable_work_items",
@@ -562,9 +540,7 @@ async def test_a_sub_flow_call_to_a_paused_flow_fails_its_node_with_the_reason()
 
         # The node resolves its callee without the caller's groups, so the one
         # who can call another user's private flow is an admin.
-        caller = await _add_flow(
-            sessionmaker, world, "other", _caller_graph(callee), user_id=world.users["admin"].id
-        )
+        caller = await _add_flow(sessionmaker, world, "other", _caller_graph(callee), user_id=world.users["admin"].id)
         company_caller = await _add_flow(
             sessionmaker, world, "other", _caller_graph(company_callee), user_id=world.users["admin"].id
         )
@@ -574,7 +550,11 @@ async def test_a_sub_flow_call_to_a_paused_flow_fails_its_node_with_the_reason()
             async with sessionmaker() as db:
                 admin = await _user(db, world, "admin")
                 run = await create_flow_run(
-                    db, flow, trigger_type="manual", trigger_payload={}, trigger_context={"type": "manual"},
+                    db,
+                    flow,
+                    trigger_type="manual",
+                    trigger_payload={},
+                    trigger_context={"type": "manual"},
                     user_id=admin.id,
                 )
                 await db.commit()
@@ -606,7 +586,11 @@ async def test_a_queued_run_ends_skipped_before_any_step_and_resumes_after_react
         async def _queue(flow: Flow, name: str) -> FlowRun:
             async with sessionmaker() as db:
                 run = await create_flow_run(
-                    db, flow, trigger_type="manual", trigger_payload={}, trigger_context={"type": "manual"},
+                    db,
+                    flow,
+                    trigger_type="manual",
+                    trigger_payload={},
+                    trigger_context={"type": "manual"},
                     user_id=world.users[name].id,
                 )
                 await db.commit()
@@ -671,7 +655,11 @@ async def test_a_waiting_parent_is_told_why_its_child_was_skipped():
         async with sessionmaker() as db:
             admin = await _user(db, world, "admin")
             parent = await create_flow_run(
-                db, caller, trigger_type="manual", trigger_payload={}, trigger_context={"type": "manual"},
+                db,
+                caller,
+                trigger_type="manual",
+                trigger_payload={},
+                trigger_context={"type": "manual"},
                 user_id=admin.id,
             )
             await db.commit()
@@ -715,8 +703,11 @@ async def test_an_ask_user_answer_waits_for_the_reactivation():
         async def _answer(name: str):
             async with sessionmaker() as db:
                 return await flow_runs.respond_flow_run(
-                    str(run.id), {"response": "yes"}, db=db,
-                    user=await _user(db, world, name), _agentic_gate=None,
+                    str(run.id),
+                    {"response": "yes"},
+                    db=db,
+                    user=await _user(db, world, name),
+                    _agentic_gate=None,
                 )
 
         with pytest.raises(HTTPException) as excinfo:
@@ -790,9 +781,7 @@ async def test_the_list_detail_and_chat_entries_report_the_pause_to_member_and_a
         async with sessionmaker() as db:
             library = {
                 f.id: f.paused_by_owner_deactivation
-                for f in await flows_api.list_flows(
-                    scope="visible", user=await _user(db, world, "admin"), db=db
-                )
+                for f in await flows_api.list_flows(scope="visible", user=await _user(db, world, "admin"), db=db)
             }
         assert str(paused.id) not in library
         assert library[str(company.id)] is False
@@ -823,19 +812,13 @@ async def test_activating_or_deactivating_a_paused_flow_answers_that_it_is_pause
         for name in ("member", "admin"):
             async with sessionmaker() as db:
                 user = await _user(db, world, name)
-                activated = await flow_runs_api.activate_flow(
-                    str(paused.id), _request(), db=db, user=user
-                )
-                deactivated = await flow_runs_api.deactivate_flow(
-                    str(paused.id), _request(), db=db, user=user
-                )
+                activated = await flow_runs_api.activate_flow(str(paused.id), _request(), db=db, user=user)
+                deactivated = await flow_runs_api.deactivate_flow(str(paused.id), _request(), db=db, user=user)
             assert activated.flow.paused_by_owner_deactivation is True, name
             assert deactivated.flow.paused_by_owner_deactivation is True, name
 
         await _set_active(sessionmaker, world, True, "owner")
         async with sessionmaker() as db:
             user = await _user(db, world, "member")
-            activated = await flow_runs_api.activate_flow(
-                str(paused.id), _request(), db=db, user=user
-            )
+            activated = await flow_runs_api.activate_flow(str(paused.id), _request(), db=db, user=user)
         assert activated.flow.paused_by_owner_deactivation is False

@@ -39,23 +39,17 @@ from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
-from app.services.sandbox_workspace.checkout import (
-    CHECKOUT_FILES,
-    RECORD_NAME,
-    CheckoutChanges,
-    CheckoutRecord,
-    CheckoutRecordError,
-    is_generated,
-)
-from app.services.sandbox_workspace.checks import (
-    CHECKS_FILE,
-    RUNS_DIR,
-    ChecksError,
-    CheckSpec,
-    command_argv,
-    load_checks,
-)
-from app.services.sandbox_workspace.paths import WorkspacePathError, is_under, normalize
+from app.services.sandbox_workspace.checkout import (CHECKOUT_FILES,
+                                                     RECORD_NAME,
+                                                     CheckoutChanges,
+                                                     CheckoutRecord,
+                                                     CheckoutRecordError,
+                                                     is_generated)
+from app.services.sandbox_workspace.checks import (CHECKS_FILE, RUNS_DIR,
+                                                   ChecksError, CheckSpec,
+                                                   command_argv, load_checks)
+from app.services.sandbox_workspace.paths import (WorkspacePathError, is_under,
+                                                  normalize)
 
 logger = logging.getLogger(__name__)
 

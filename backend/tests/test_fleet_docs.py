@@ -6,16 +6,11 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import fleet_docs
-from app.services.fleet_docs import (
-    DOC_SECTIONS,
-    clean_sections,
-    documentation_fingerprint,
-    documentation_view,
-    save_documentation,
-    seed_documentation,
-)
+from app.services.fleet_docs import (DOC_SECTIONS, clean_sections,
+                                     documentation_fingerprint,
+                                     documentation_view, save_documentation,
+                                     seed_documentation)
 from app.services.fleets import FleetActionRefusedError
 
 

@@ -7,21 +7,12 @@ import json
 import zipfile
 
 import pytest
-
-from app.services.skill_package_manager import (
-    BULK_IGNORE_REASONS,
-    parse_skill_bulk_package_zip,
-)
+from app.services.skill_package_manager import (BULK_IGNORE_REASONS,
+                                                parse_skill_bulk_package_zip)
 
 
 def _skill_md(name: str, description: str, body: str = "Do work") -> bytes:
-    return (
-        "---\n"
-        f"name: {name}\n"
-        f"description: {description}\n"
-        "---\n\n"
-        f"{body}\n"
-    ).encode()
+    return (f"---\nname: {name}\ndescription: {description}\n---\n\n{body}\n").encode()
 
 
 def _zip(entries: dict[str, bytes]) -> bytes:
@@ -207,10 +198,7 @@ def test_several_skills_in_one_folder_leave_resources_unattached():
     assert sorted(entry.name for entry in parsed.skills) == ["first-skill", "second-skill"]
     assert all(entry.resource_count == 0 for entry in parsed.skills)
     assert _ignored(parsed) == {"pack/scripts/run.py": "ambiguous_owner"}
-    assert all(
-        any("share this folder" in warning for warning in entry.warnings)
-        for entry in parsed.skills
-    )
+    assert all(any("share this folder" in warning for warning in entry.warnings) for entry in parsed.skills)
 
 
 def test_markdown_without_frontmatter_is_ignored_not_failed():
@@ -270,10 +258,7 @@ def test_unsafe_paths_are_still_rejected_at_archive_level():
 
 
 def test_too_many_skills_is_an_archive_level_error():
-    entries = {
-        f"skill-{index:03d}/SKILL.md": _skill_md(f"skill-{index:03d}", "Many")
-        for index in range(101)
-    }
+    entries = {f"skill-{index:03d}/SKILL.md": _skill_md(f"skill-{index:03d}", "Many") for index in range(101)}
     with pytest.raises(ValueError, match="too many skills"):
         parse_skill_bulk_package_zip(_zip(entries))
 

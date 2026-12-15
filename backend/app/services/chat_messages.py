@@ -35,9 +35,8 @@ import json
 from collections.abc import Iterable
 from datetime import datetime
 
-from sqlalchemy import and_, or_
-
 from app.models.chat import Message
+from sqlalchemy import and_, or_
 
 
 def message_order_desc() -> tuple:
@@ -108,13 +107,17 @@ async def read_visible_message_page(db, criteria: list, limit: int) -> tuple[lis
     from sqlalchemy import select
 
     rows = (
-        await db.execute(
-            select(Message)
-            .where(*criteria, message_shown_clause())
-            .order_by(*message_order_desc())
-            .limit(limit + 1)
+        (
+            await db.execute(
+                select(Message)
+                .where(*criteria, message_shown_clause())
+                .order_by(*message_order_desc())
+                .limit(limit + 1)
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     return slice_message_page(list(rows), limit)
 
 
@@ -171,10 +174,7 @@ def attachment_download_url(
     message_id: str | None = None,
 ) -> str:
     if conversation_id and message_id:
-        return (
-            f"/api/v1/chat/conversations/{conversation_id}/messages/"
-            f"{message_id}/files/{file_id}/download"
-        )
+        return f"/api/v1/chat/conversations/{conversation_id}/messages/{message_id}/files/{file_id}/download"
     return f"/api/v1/chat/files/{file_id}/download"
 
 
@@ -236,9 +236,7 @@ def attachment_meta_from_file_attachment(file_att: object) -> dict[str, object]:
     files with neither an extension nor an inferable content type.
     """
     filename = str(getattr(file_att, "filename", "file"))
-    raw_content_type = str(
-        getattr(file_att, "content_type", "") or "application/octet-stream"
-    )
+    raw_content_type = str(getattr(file_att, "content_type", "") or "application/octet-stream")
     if "." in filename:
         ext = filename.rsplit(".", 1)[-1].lower()
     else:

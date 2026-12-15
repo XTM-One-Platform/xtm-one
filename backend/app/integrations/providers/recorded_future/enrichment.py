@@ -21,21 +21,10 @@ from urllib.parse import quote
 from app.integrations.http import format_entity_list, safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._common import (
-    _PROVIDER,
-    _SOURCE,
-    DEFAULT_FIELDS,
-    TRIAGE_CONTEXTS,
-    band_from_score,
-    client,
-    csv_list,
-    format_related_entities,
-    format_risk_block,
-    format_timestamps,
-    intel_card_url,
-    risk_emoji,
-    trunc,
-)
+from ._common import (_PROVIDER, _SOURCE, DEFAULT_FIELDS, TRIAGE_CONTEXTS,
+                      band_from_score, client, csv_list,
+                      format_related_entities, format_risk_block,
+                      format_timestamps, intel_card_url, risk_emoji, trunc)
 
 # SOAR accepts at most 1,000 indicators per request, summed across all types.
 _SOAR_MAX = 1000
@@ -50,9 +39,7 @@ _SOAR_GROUPS: tuple[tuple[str, str], ...] = (
 )
 
 
-def register(
-    api: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     """Register enrichment + triage tools and return their definitions."""
 
     # ── single-entity Intelligence Card lookup ────────────────────────────
@@ -127,10 +114,7 @@ def register(
             )
             if err:
                 if resp is not None and resp.status_code == 404:
-                    return (
-                        f"No Recorded Future intelligence available for "
-                        f"{entity_type} '{value}'."
-                    )
+                    return f"No Recorded Future intelligence available for {entity_type} '{value}'."
                 return err
             body = resp.json() or {}
         return _format_lookup(body.get("data", body), entity_type)
@@ -218,10 +202,7 @@ def register(
             }
         )
         if not body:
-            return (
-                "Error: provide at least one indicator "
-                "(ips, domains, urls, hashes, vulnerabilities, or companies)."
-            )
+            return "Error: provide at least one indicator (ips, domains, urls, hashes, vulnerabilities, or companies)."
         if total > _SOAR_MAX:
             return f"Error: {total} indicators exceeds the SOAR limit of {_SOAR_MAX} per call."
         async with client(timeout=60) as c:
@@ -261,10 +242,7 @@ def register(
             mark = "\u26aa clean"
         else:
             mark = "\u2754 unknown"
-        return (
-            f"  {mark} - {entity.get('name', '?')} "
-            f"({entity.get('type', '?')}), score {score}"
-        )
+        return f"  {mark} - {entity.get('name', '?')} ({entity.get('type', '?')}), score {score}"
 
     async def triage_rf_indicators(
         context: str,
@@ -295,10 +273,7 @@ def register(
             }
         )
         if not body:
-            return (
-                "Error: provide at least one indicator "
-                "(ips, domains, urls, hashes, or vulnerabilities)."
-            )
+            return "Error: provide at least one indicator (ips, domains, urls, hashes, or vulnerabilities)."
         if total > _SOAR_MAX:
             return f"Error: {total} indicators exceeds the SOAR limit of {_SOAR_MAX} per call."
         async with client(timeout=60) as c:
@@ -314,9 +289,7 @@ def register(
             if err:
                 return err
             payload = resp.json() or {}
-        results = ((payload.get("data") or {}).get("results")) or payload.get(
-            "results", []
-        )
+        results = ((payload.get("data") or {}).get("results")) or payload.get("results", [])
         threshold = payload.get("threshold")
         header = (
             f"Triage verdicts for context '{context}'"
@@ -344,8 +317,7 @@ def register(
             "fields": {
                 "type": "string",
                 "description": (
-                    "Optional comma-separated Connect API fields to return "
-                    "(defaults to a compact high-signal set)."
+                    "Optional comma-separated Connect API fields to return (defaults to a compact high-signal set)."
                 ),
             },
         },

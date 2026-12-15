@@ -15,7 +15,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-
 from app.agents import builtin_agents as ba
 from app.integrations.providers.openaev import build_tools
 from app.integrations.providers.openaev.asset_coverage import usable_result

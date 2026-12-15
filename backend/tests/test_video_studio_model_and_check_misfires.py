@@ -19,12 +19,11 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from PIL import Image, ImageDraw
-
 from app.llm import router
 from app.llm.gemini_provider import GeminiProvider
 from app.llm.kling_provider import KlingProvider
 from app.services.video_studio import clips, frame_freeze, screen_insert
+from PIL import Image, ImageDraw
 
 # ── A model's own provider ────────────────────────────────────────────────
 
@@ -85,7 +84,9 @@ def providers(monkeypatch):
 
 def test_a_model_named_alone_is_asked_of_the_provider_listing_it_never_of_the_platforms(providers):
     gemini, kling = _config("gemini"), _config("kling")
-    providers.listed.update({gemini.id: _Listing(["veo-3.1-generate-preview"]), kling.id: _Listing(["kling-v3", "kling-v2-6"])})
+    providers.listed.update(
+        {gemini.id: _Listing(["veo-3.1-generate-preview"]), kling.id: _Listing(["kling-v3", "kling-v2-6"])}
+    )
     providers.settings.video_provider_id = gemini.id
     _provider, model, config = asyncio.run(router.get_video_provider(_Db([gemini, kling]), model="kling-v3"))
     # The regeneration that named kling-v3 alone went to Gemini (HTTP 404 "models/kling-v3 is not found").
@@ -100,9 +101,13 @@ def test_a_model_named_alone_is_asked_of_the_provider_listing_it_never_of_the_pl
 def test_a_model_several_providers_list_is_refused_until_one_is_named(providers):
     kling, gateway = _config("kling"), _config("litellm")
     providers.listed.update({kling.id: _Listing(["kling-v3"]), gateway.id: _Listing(["kling-v3", "veo-3.1"])})
-    with pytest.raises(ValueError, match=r"^The video model kling-v3 is offered by several providers \(kling, litellm\): name"):
+    with pytest.raises(
+        ValueError, match=r"^The video model kling-v3 is offered by several providers \(kling, litellm\): name"
+    ):
         asyncio.run(router.get_video_provider(_Db([kling, gateway]), model="kling-v3"))
-    _provider, model, config = asyncio.run(router.get_video_provider(_Db([kling, gateway]), model="kling-v3", provider_id=gateway.id))
+    _provider, model, config = asyncio.run(
+        router.get_video_provider(_Db([kling, gateway]), model="kling-v3", provider_id=gateway.id)
+    )
     assert (model, config) == ("kling-v3", gateway)
 
 
@@ -127,10 +132,15 @@ def test_f53_a_model_several_providers_list_is_asked_of_the_video_s_provider_the
     providers.settings.video_provider_id, providers.settings.video_model = vertex.id, model
     chose.clear()
     assert asyncio.run(router.get_video_provider(db, model=model, chose=chose))[2] is vertex
-    assert chose[0].endswith(f"asked of vertex_ai, {router.PLATFORM_VIDEO_CHOICE} - another one is named with provider_id.")
+    assert chose[0].endswith(
+        f"asked of vertex_ai, {router.PLATFORM_VIDEO_CHOICE} - another one is named with provider_id."
+    )
     # A preference no provider of the model is passes to the platform's; one naming ElevenLabs takes it.
     assert asyncio.run(router.get_video_provider(db, model=model, prefer=[(str(uuid.uuid4()), "gone")]))[2] is vertex
-    assert asyncio.run(router.get_video_provider(db, model=model, prefer=[(str(eleven.id), clips.OWN_SHOT_CHOICE)]))[2] is eleven
+    assert (
+        asyncio.run(router.get_video_provider(db, model=model, prefer=[(str(eleven.id), clips.OWN_SHOT_CHOICE)]))[2]
+        is eleven
+    )
     # The provider named is the one asked, whatever the preference.
     assert asyncio.run(router.get_video_provider(db, model=model, provider_id=eleven.id, prefer=prefer))[2] is eleven
 
@@ -141,10 +151,24 @@ def test_f53_the_video_s_provider_for_a_model_is_read_off_its_shots_of_that_mode
 
     vertex, eleven = str(uuid.uuid4()), str(uuid.uuid4())
     shots = [
-        VideoClip(id=uuid.uuid4(), provider="vertex_ai", model="veo-3.1-generate-001", prompt="p", params={"provider_id": vertex}),
-        VideoClip(id=uuid.uuid4(), provider="elevenlabs", model="veo-3.1-fast-generate-001", prompt="p", params={"provider_id": eleven}),
+        VideoClip(
+            id=uuid.uuid4(),
+            provider="vertex_ai",
+            model="veo-3.1-generate-001",
+            prompt="p",
+            params={"provider_id": vertex},
+        ),
+        VideoClip(
+            id=uuid.uuid4(),
+            provider="elevenlabs",
+            model="veo-3.1-fast-generate-001",
+            prompt="p",
+            params={"provider_id": eleven},
+        ),
     ]
-    video = SimpleNamespace(spec={"scenes": [{"id": f"s{n}", "type": "clip", "clip_id": str(shot.id)} for n, shot in enumerate(shots)]})
+    video = SimpleNamespace(
+        spec={"scenes": [{"id": f"s{n}", "type": "clip", "clip_id": str(shot.id)} for n, shot in enumerate(shots)]}
+    )
     asked: list[str] = []
 
     class _Shots:
@@ -167,7 +191,9 @@ def test_f53_the_video_s_provider_for_a_model_is_read_off_its_shots_of_that_mode
 
 def test_a_model_no_provider_lists_goes_to_one_serving_unlisted_models_or_is_refused(providers):
     gemini, gateway, kling = _config("gemini"), _config("litellm"), _config("kling")
-    providers.listed.update({gemini.id: _Listing(["veo-3.1-generate-preview"]), gateway.id: _Listing([]), kling.id: _Listing(None)})
+    providers.listed.update(
+        {gemini.id: _Listing(["veo-3.1-generate-preview"]), gateway.id: _Listing([]), kling.id: _Listing(None)}
+    )
     providers.settings.video_provider_id = gemini.id
     # Listed by no one, every listing read: refused, never sent to the platform's provider.
     with pytest.raises(ValueError, match="No video provider you can use offers the model kling-v9"):
@@ -187,7 +213,10 @@ def test_a_models_limits_are_read_on_the_provider_listing_it(providers):
         return asyncio.run(router.declared_video_reference_limits(_Db([gemini, kling]), **kwargs))
 
     # Never Gemini's limits for Kling's model: the early check of a shot asks the model's own provider.
-    assert declared(model="kling-v3") == ("kling-v3", {"reference_images": 3, "reference_images_with_start_frame": True})
+    assert declared(model="kling-v3") == (
+        "kling-v3",
+        {"reference_images": 3, "reference_images_with_start_frame": True},
+    )
     assert declared(model="veo-3.1-generate-preview")[1]["reference_images"] == 0
 
 
@@ -218,7 +247,9 @@ def cameras(monkeypatch):
 
     monkeypatch.setattr(router, "list_video_models_for", listed)
     monkeypatch.setattr(clips, "resolve", resolve)
-    return SimpleNamespace(veo=found[(str(veo.id), "veo-3.1-generate-preview")], kling=found[(str(kling.id), "kling-v3")])
+    return SimpleNamespace(
+        veo=found[(str(veo.id), "veo-3.1-generate-preview")], kling=found[(str(kling.id), "kling-v3")]
+    )
 
 
 def _locked(resolved, **kwargs):

@@ -18,10 +18,10 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_case_rescope as rescope
 from tests.test_ctem_case_rescope_4181 import NOW, ORG, _Db, world
-from tests.test_ctem_case_rescope_blind_spot_4216 import _gap_case, _run, no_case_data
+from tests.test_ctem_case_rescope_blind_spot_4216 import (_gap_case, _run,
+                                                          no_case_data)
 
 __all__ = ["no_case_data", "world"]  # fixtures this module requests
 

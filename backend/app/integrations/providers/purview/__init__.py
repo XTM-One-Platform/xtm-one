@@ -38,14 +38,16 @@ from typing import Any
 from app.integrations.base import BaseIntegration, OAuthDefaults
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._common import PURVIEW_SCOPE, PurviewClient, TokenAcquirer, get_app_graph_token
+from ._common import (PURVIEW_SCOPE, PurviewClient, TokenAcquirer,
+                      get_app_graph_token)
 from .audit import register as register_audit
 from .catalog import register as register_catalog
 from .ediscovery import register as register_ediscovery
 from .information_protection import register as register_information_protection
 from .privacy import register as register_privacy
 from .records_management import register as register_records_management
-from .tenant_allow_block_list import register as register_tenant_allow_block_list
+from .tenant_allow_block_list import \
+    register as register_tenant_allow_block_list
 
 __all__ = [
     "PURVIEW_SCOPE",
@@ -138,9 +140,7 @@ def build_tools(
     ``account_name`` (the Purview governance account) enables the Data Map
     (catalog) tools; without it those tools return an actionable error.
     """
-    client = PurviewClient(
-        token, token_acquirer=token_acquirer, account_name=account_name
-    )
+    client = PurviewClient(token, token_acquirer=token_acquirer, account_name=account_name)
 
     tools: list[ToolDefinition] = []
     tools += register_ediscovery(client, executor)

@@ -37,7 +37,6 @@ import re
 from collections import Counter
 
 import pytest
-
 from tests import app_sources
 
 APP = app_sources.APP_DIR

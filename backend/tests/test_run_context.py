@@ -16,12 +16,8 @@ from types import SimpleNamespace
 from app.services import assignment_engine, sub_agent
 from app.services.builtin_tools.handover import format_handover_context_prompt
 from app.services.builtin_tools.traces import _live_run_summary
-from app.services.run_context import (
-    RUN_CONTEXT_HEADER,
-    build_run_context,
-    format_run_context,
-    run_trigger_type,
-)
+from app.services.run_context import (RUN_CONTEXT_HEADER, build_run_context,
+                                      format_run_context, run_trigger_type)
 
 
 def _run(**fields):
@@ -44,10 +40,7 @@ def test_platform_event_run_names_its_run_assignment_and_trigger():
     )
     block = build_run_context(run)
     assert RUN_CONTEXT_HEADER in block
-    assert (
-        f"run_id: {run.id}, assignment_id: {run.assignment_id}, trigger: platform_event"
-        in block
-    )
+    assert f"run_id: {run.id}, assignment_id: {run.assignment_id}, trigger: platform_event" in block
     assert "parent_run_id" not in block
     assert "task_id" not in block
 
@@ -60,12 +53,9 @@ def test_chat_handover_parent_run_has_a_null_assignment():
 
 def test_delegation_names_its_parent_run_and_task():
     run_id, parent, task = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
-    block = format_run_context(
-        run_id=run_id, trigger_type="delegation", parent_run_id=parent, task_id=task
-    )
+    block = format_run_context(run_id=run_id, trigger_type="delegation", parent_run_id=parent, task_id=task)
     assert (
-        f"run_id: {run_id}, assignment_id: null, trigger: delegation, "
-        f"parent_run_id: {parent}, task_id: {task}"
+        f"run_id: {run_id}, assignment_id: null, trigger: delegation, parent_run_id: {parent}, task_id: {task}"
     ) in block
 
 

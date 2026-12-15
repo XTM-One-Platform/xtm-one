@@ -10,18 +10,12 @@ from __future__ import annotations
 
 import uuid
 
-import pytest
-
 import app.services.builtin_tools as builtin_tools_module
-from app.services.shared_state import (
-    _fold_shape,
-    apply_list_ops,
-    fold_list_items,
-    overflow_pointer_keys,
-    resolve_overflow_pointers,
-    spill_items,
-    split_overflow_pointer,
-)
+import pytest
+from app.services.shared_state import (_fold_shape, apply_list_ops,
+                                       fold_list_items, overflow_pointer_keys,
+                                       resolve_overflow_pointers, spill_items,
+                                       split_overflow_pointer)
 from app.tools.base import ToolCall
 
 # ── pointers ──────────────────────────────────────────────────────────────

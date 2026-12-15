@@ -9,16 +9,13 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.api.v1.integration_catalog import PROVIDER_CATALOG
 from app.integrations.providers import dealhub
 from app.integrations.providers.dealhub import _client, _tools
-from app.integrations.providers.dealhub._client import (
-    DEFAULT_HOST,
-    build_dealhub_token,
-    normalize_host,
-    parse_dealhub_token,
-)
+from app.integrations.providers.dealhub._client import (DEFAULT_HOST,
+                                                        build_dealhub_token,
+                                                        normalize_host,
+                                                        parse_dealhub_token)
 from app.integrations.providers.dealhub._operations import OPERATIONS
 from app.services.integration_tools import PROVIDER_TOOLS
 from app.services.tool_classification import definition_tool_type

@@ -25,15 +25,15 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import String, and_, cast, func, or_, select, text, update
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
-
-from app.models.ctem_case import CLOSED_STATES, OPEN_STATES, CtemCase, CtemCaseEvent, CtemCaseIssue
+from app.models.ctem_case import (CLOSED_STATES, OPEN_STATES, CtemCase,
+                                  CtemCaseEvent, CtemCaseIssue)
 from app.services import ctem_case_version_history as version_history
 from app.services import ctem_case_versions
 from app.services import ctem_cases as rules
 from app.services.ctem_fixed_version import fold_by_platform
+from sqlalchemy import String, and_, cast, func, or_, select, text, update
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 if TYPE_CHECKING:
     from app.services.ctem_case_loop import PendingEvents
@@ -309,7 +309,8 @@ async def apply_recompute(
                 if case.fixed_version and case.fixed_version != held:
                     # Its open decisions were filed for the old target: each says so and is marked stale (#3484).
                     from app.services.ctem_case_loop import queue_retargeted
-                    from app.services.ctem_decision_retarget import flag_open_decisions
+                    from app.services.ctem_decision_retarget import \
+                        flag_open_decisions
 
                     flagged = await flag_open_decisions(db, case, old=held, new=case.fixed_version, now=now)
                     # The flag asks for a refile; the event starts the case's run that does it (#3882).
@@ -514,7 +515,8 @@ async def _source_signal(
     inp = ctem_source_signals.signal_of(issue, fix)
     if inp is None:
         return None, False
-    from app.services.ctem_signal_sources import excluded_sources, reader_excluded, source_key
+    from app.services.ctem_signal_sources import (excluded_sources,
+                                                  reader_excluded, source_key)
 
     # #2583 note of 27 Nov 2026: the reader honours the source switches, read once per session.
     cache = db.info.setdefault("ctem_excluded_sources", {})
@@ -867,7 +869,8 @@ async def update_case(
         if closing:
             await cancel_on_close(db, case, state=state, actor=actor, actor_kind=actor_kind, now=now)
             if state == "resolved" and case.resolution_kind in (rules.NOT_RELEVANT, rules.DISMISSED):
-                from app.services.ctem_case_loop import settle_waiting_of_closed_cause
+                from app.services.ctem_case_loop import \
+                    settle_waiting_of_closed_cause
 
                 # #5600: a coverage roll-up closed with no action takes its cause's waiting blind spots
                 # with it, else the next case-opening pass opens the cause's case again.
@@ -1402,7 +1405,8 @@ async def _cancel_merged_work(
     No decision is counted: a merge is not a close.
     """
     from app.services.ctem_case_delete import cancel_case_work
-    from app.services.work_item_case_decision_fold import PLATFORM_CANCEL_KEY, UPGRADE_REPAIR_VERSION
+    from app.services.work_item_case_decision_fold import (
+        PLATFORM_CANCEL_KEY, UPGRADE_REPAIR_VERSION)
 
     names = {"case_id": source.id, "survivor_id": target.id}
     items, timers = await cancel_case_work(
@@ -1593,10 +1597,9 @@ async def position_events_of(db: AsyncSession, case_ids: list[uuid.UUID]) -> dic
     out: dict[uuid.UUID, list[Any]] = {cid: [] for cid in case_ids}
     if not case_ids:
         return out
+    from app.services.ctem_case_version_history import KIND as VERSIONS_KIND
     from sqlalchemy import case as sql_case
     from sqlalchemy import func
-
-    from app.services.ctem_case_version_history import KIND as VERSIONS_KIND
 
     event = CtemCaseEvent
     reason = sql_case(
@@ -1621,9 +1624,8 @@ async def latest_versions_of(db: AsyncSession, case_ids: list[uuid.UUID]) -> dic
     out: dict[uuid.UUID, list[Any]] = {cid: [] for cid in case_ids}
     if not case_ids:
         return out
-    from sqlalchemy import and_, func
-
     from app.services.ctem_case_version_history import KIND as VERSIONS_KIND
+    from sqlalchemy import and_, func
 
     event = CtemCaseEvent
     newest = (

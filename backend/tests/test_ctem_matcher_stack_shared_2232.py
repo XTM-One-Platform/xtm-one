@@ -10,7 +10,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import background_role
 from app.services import ctem_case_versions as cv
 from app.services import ctem_cases_source as source

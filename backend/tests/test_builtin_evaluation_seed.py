@@ -12,23 +12,13 @@ import logging
 import re
 
 import pytest
-
-from app.evaluations.documents import (
-    PDF_CONTENT_TYPE,
-    PNG_CONTENT_TYPE,
-    DocumentError,
-    document_fingerprint,
-    document_markdown,
-    render_document,
-    validate_document,
-)
-from app.evaluations.seed import (
-    SEED_DATA_DIR,
-    load_seed_files,
-    seed_entry_fields,
-    seed_object_name,
-    seeded_fingerprint,
-)
+from app.evaluations.documents import (PDF_CONTENT_TYPE, PNG_CONTENT_TYPE,
+                                       DocumentError, document_fingerprint,
+                                       document_markdown, render_document,
+                                       validate_document)
+from app.evaluations.seed import (SEED_DATA_DIR, load_seed_files,
+                                  seed_entry_fields, seed_object_name,
+                                  seeded_fingerprint)
 
 DATASETS = load_seed_files("datasets")
 EVALUATIONS = load_seed_files("evaluations")
@@ -332,7 +322,8 @@ async def test_a_failing_benchmark_seed_never_fails_the_boot(monkeypatch, caplog
     the steps after it (the model prices) still run."""
     from app.agents import seed as agent_seed
     from app.evaluations import seed as evaluation_seed
-    from app.services import provisioning, template_asset_seed, template_container_seed
+    from app.services import (provisioning, template_asset_seed,
+                              template_container_seed)
     from app.services.tracing import price_loader
 
     @contextlib.asynccontextmanager
@@ -433,7 +424,8 @@ def test_the_token_f1_of_a_table_matches_what_the_user_docs_show(position):
     """``docs/docs/administration/evaluations.md`` shows these: re-measure them there when this fails."""
     from types import SimpleNamespace
 
-    from app.services.evaluation.metric_package import build_quality_config, run_quality
+    from app.services.evaluation.metric_package import (build_quality_config,
+                                                        run_quality)
 
     (seed,) = load_seed_files("datasets")
     expected = seed_entry_fields(next(e for e in seed["entries"] if e["position"] == position))["expected_answer"]
@@ -449,4 +441,3 @@ def test_the_token_f1_of_a_table_matches_what_the_user_docs_show(position):
     assert 76 <= token_f1(variants["plain_lines"]) <= 77
     assert token_f1(variants["rows_swapped"]) == 100
     assert 94 <= token_f1(variants["last_row_missing"]) <= 96
-

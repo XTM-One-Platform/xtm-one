@@ -23,7 +23,6 @@ Revises: a2a5respond1
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-
 from alembic import op
 from app.core.migration_ddl import create_index_concurrently
 
@@ -43,8 +42,7 @@ def _has_table(conn, table: str) -> bool:
     return bool(
         conn.execute(
             sa.text(
-                "SELECT 1 FROM information_schema.tables "
-                "WHERE table_schema = current_schema() AND table_name = :t"
+                "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = :t"
             ),
             {"t": table},
         ).scalar()

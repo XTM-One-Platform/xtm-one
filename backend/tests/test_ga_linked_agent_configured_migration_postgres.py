@@ -15,12 +15,11 @@ from pathlib import Path
 import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine
-
 from app.models.agent import Agent
 from app.models.general_assistant_config import GeneralAssistantConfig
 from app.models.user import User
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.scratch_database import scratch_database
 
 pytestmark = pytest.mark.integration
@@ -57,9 +56,7 @@ async def _migrate(engine: AsyncEngine, step) -> None:
 async def _insert_agent(engine: AsyncEngine, slug: str) -> uuid.UUID:
     agent_id = uuid.uuid4()
     async with engine.begin() as conn:
-        await conn.execute(
-            Agent.__table__.insert().values(id=agent_id, name=slug, slug=slug, is_builtin=True)
-        )
+        await conn.execute(Agent.__table__.insert().values(id=agent_id, name=slug, slug=slug, is_builtin=True))
     return agent_id
 
 
@@ -82,10 +79,7 @@ async def _flags(engine: AsyncEngine, ids: dict[str, uuid.UUID]) -> dict[str, bo
         return {
             key: (
                 await conn.execute(
-                    text(
-                        "SELECT linked_agent_configured FROM general_assistant_config "
-                        "WHERE id = :id"
-                    ),
+                    text("SELECT linked_agent_configured FROM general_assistant_config WHERE id = :id"),
                     {"id": row_id},
                 )
             ).scalar_one()
@@ -113,9 +107,7 @@ async def test_only_a_link_to_another_agent_is_marked_as_the_admins():
         engine = db.engine
         # The table as an install created before the revision has it.
         async with engine.begin() as conn:
-            await conn.execute(
-                text("ALTER TABLE general_assistant_config DROP COLUMN linked_agent_configured")
-            )
+            await conn.execute(text("ALTER TABLE general_assistant_config DROP COLUMN linked_agent_configured"))
         ctem = await _insert_agent(engine, "ctem-assistant")
         other = await _insert_agent(engine, "my-own-agent")
         ids = {

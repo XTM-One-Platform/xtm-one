@@ -17,16 +17,12 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-
 from app.models.investigation import Investigation, InvestigationStep
-from app.services.investigation_events import (
-    INVESTIGATION_FRAME_STATUSES,
-    INVESTIGATION_MARKER_RE,
-    build_investigation_marker,
-    complete_frame,
-    planned_frame,
-    step_frame,
-)
+from app.services.investigation_events import (INVESTIGATION_FRAME_STATUSES,
+                                               INVESTIGATION_MARKER_RE,
+                                               build_investigation_marker,
+                                               complete_frame, planned_frame,
+                                               step_frame)
 from app.services.investigation_state import summarize
 
 FRONTEND_ROOT = Path(__file__).resolve().parents[2] / "frontend"
@@ -90,7 +86,9 @@ def test_the_marker_shape_matches_the_channel_and_frontend_regexes():
 
     # The web app reads markers with the chat panel's grammar, tested on the
     # same samples (frontend/src/pages/chat/answer-markers.contract.json).
-    contract = json.loads((FRONTEND_ROOT / "src" / "pages" / "chat" / "answer-markers.contract.json").read_text())["markers"]
+    contract = json.loads((FRONTEND_ROOT / "src" / "pages" / "chat" / "answer-markers.contract.json").read_text())[
+        "markers"
+    ]
     samples = [m for m in contract if m["kind"] == "INVESTIGATION"]
     assert samples
     for sample in samples:

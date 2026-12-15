@@ -18,8 +18,8 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
-from app.agents.builtin_fleet_docs import BUILTIN_FLEET_STRUCTURED, GATE_OFFERED_TOOLS
+from app.agents.builtin_fleet_docs import (BUILTIN_FLEET_STRUCTURED,
+                                           GATE_OFFERED_TOOLS)
 from app.services import ctem_gate_order as order
 from app.services import fleet_autonomy
 from app.services.ctem_case_status import after_gate

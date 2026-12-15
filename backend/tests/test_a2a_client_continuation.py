@@ -23,16 +23,10 @@ from typing import Any
 
 import httpx
 import pytest
-
 from app.a2a.client import delegation
 from app.models.a2a import OUTCOME_COMPLETED, OUTCOME_REFUSED_PREFLIGHT
-from tests.a2a_client_stubs import (
-    RecordingDb,
-    client_for,
-    integration_row,
-    rpc,
-    settings_row,
-)
+from tests.a2a_client_stubs import (RecordingDb, client_for, integration_row,
+                                    rpc, settings_row)
 
 
 @pytest.fixture(autouse=True)
@@ -50,9 +44,7 @@ def _env(monkeypatch):
 
 class TestControlReturnsToTheModel:
     @pytest.mark.asyncio
-    async def test_input_required_returns_the_question_and_the_task_id(
-        self, monkeypatch
-    ):
+    async def test_input_required_returns_the_question_and_the_task_id(self, monkeypatch):
         def handler(_request):
             return rpc(
                 {
@@ -65,9 +57,7 @@ class TestControlReturnsToTheModel:
             )
 
         monkeypatch.setattr(httpx, "AsyncClient", client_for(handler))
-        result = await delegation.delegate(
-            RecordingDb(), integration_row(), settings_row(), message="triage"
-        )
+        result = await delegation.delegate(RecordingDb(), integration_row(), settings_row(), message="triage")
         assert result.needs_input
         assert result.question == "Which tenant?"
         # The task id is what makes a continuation possible at all.
@@ -79,31 +69,23 @@ class TestControlReturnsToTheModel:
         # task sits open for hours and the run holds resources waiting for a
         # person who was never told they were needed.
         def handler(_request):
-            return rpc(
-                {"id": "t", "status": {"state": "input-required", "message": {"parts": [{"text": "?"}]}}}
-            )
+            return rpc({"id": "t", "status": {"state": "input-required", "message": {"parts": [{"text": "?"}]}}})
 
         monkeypatch.setattr(httpx, "AsyncClient", client_for(handler))
-        result = await delegation.delegate(
-            RecordingDb(), integration_row(), settings_row(), message="x"
-        )
+        result = await delegation.delegate(RecordingDb(), integration_row(), settings_row(), message="x")
         # It RETURNS — it does not block, and it does not raise.
         assert result.outcome == OUTCOME_COMPLETED
         assert result.needs_input
 
     @pytest.mark.asyncio
-    async def test_a_question_with_no_text_still_returns_something_answerable(
-        self, monkeypatch
-    ):
+    async def test_a_question_with_no_text_still_returns_something_answerable(self, monkeypatch):
         # A partner asking for input without saying what it wants is unhelpful
         # but not a failure; the agent gets a usable prompt rather than None.
         def handler(_request):
             return rpc({"id": "t", "status": {"state": "input-required"}})
 
         monkeypatch.setattr(httpx, "AsyncClient", client_for(handler))
-        result = await delegation.delegate(
-            RecordingDb(), integration_row(), settings_row(), message="x"
-        )
+        result = await delegation.delegate(RecordingDb(), integration_row(), settings_row(), message="x")
         assert result.needs_input and result.question
 
 
@@ -118,9 +100,7 @@ class TestContinuationOwnership:
     @pytest.mark.asyncio
     async def test_a_task_this_run_did_not_start_is_refused(self, monkeypatch):
         called = []
-        monkeypatch.setattr(
-            httpx, "AsyncClient", client_for(lambda r: called.append(r) or rpc({}))
-        )
+        monkeypatch.setattr(httpx, "AsyncClient", client_for(lambda r: called.append(r) or rpc({})))
         result = await delegation.delegate(
             RecordingDb(owns_continuation=False),
             integration_row(),
@@ -161,9 +141,7 @@ class TestContinuationOwnership:
 
         calling = delegation.CallingRun(agent_id=uuid.uuid4(), user_id=uuid.uuid4())
         target = settings_row(id=uuid.uuid4())
-        assert await delegation._may_continue(
-            _Db(), integration_row(), target, calling, "t-1"
-        )
+        assert await delegation._may_continue(_Db(), integration_row(), target, calling, "t-1")
         where = str(issued[0].compile())
         for column in ("integration_id", "partner_task_id", "user_id", "target_id"):
             assert f"a2a_delegations.{column}" in where, column
@@ -176,9 +154,8 @@ class TestContinuationOwnership:
         user, or a run still going stays refused (FR-046)."""
         import uuid
 
-        from sqlalchemy import select
-
         from app.models.a2a import A2ADelegation
+        from sqlalchemy import select
 
         calling = delegation.CallingRun(agent_id=uuid.uuid4(), user_id=uuid.uuid4(), run_ref=uuid.uuid4())
         stmt = delegation._scoped_to_caller(select(A2ADelegation.id), calling)
@@ -199,9 +176,8 @@ class TestContinuationOwnership:
         agent and user in the SAME conversation may continue it."""
         import uuid
 
-        from sqlalchemy import select
-
         from app.models.a2a import A2ADelegation
+        from sqlalchemy import select
 
         calling = delegation.CallingRun(
             agent_id=uuid.uuid4(),
@@ -224,9 +200,8 @@ class TestContinuationOwnership:
         # stay the only ways in.
         import uuid
 
-        from sqlalchemy import select
-
         from app.models.a2a import A2ADelegation
+        from sqlalchemy import select
 
         calling = delegation.CallingRun(agent_id=uuid.uuid4(), user_id=uuid.uuid4(), run_ref=uuid.uuid4())
         where = str(delegation._scoped_to_caller(select(A2ADelegation.id), calling).compile())
@@ -235,9 +210,8 @@ class TestContinuationOwnership:
     def test_a_caller_without_an_agent_keeps_the_strict_run_match(self) -> None:
         import uuid
 
-        from sqlalchemy import select
-
         from app.models.a2a import A2ADelegation
+        from sqlalchemy import select
 
         calling = SimpleNamespace(
             agent_id=None, user_id=uuid.uuid4(), run_ref=uuid.uuid4(), conversation_ref=uuid.uuid4()
@@ -255,9 +229,8 @@ class TestContinuationOwnership:
         the runs' dispatcher record, never a free payload."""
         import uuid
 
-        from sqlalchemy import select
-
         from app.models.a2a import A2ADelegation
+        from sqlalchemy import select
 
         item = uuid.uuid4()
         calling = delegation.CallingRun(
@@ -275,9 +248,8 @@ class TestContinuationOwnership:
     def test_no_work_item_means_no_work_item_branch(self) -> None:
         import uuid
 
-        from sqlalchemy import select
-
         from app.models.a2a import A2ADelegation
+        from sqlalchemy import select
 
         calling = delegation.CallingRun(agent_id=uuid.uuid4(), user_id=uuid.uuid4(), run_ref=uuid.uuid4())
         where = str(delegation._scoped_to_caller(select(A2ADelegation.id), calling).compile())
@@ -368,9 +340,7 @@ class TestContinuation:
 
 class TestAuthorisationRequired:
     @pytest.mark.asyncio
-    async def test_an_unsupplyable_authorisation_fails_without_retry(
-        self, monkeypatch
-    ):
+    async def test_an_unsupplyable_authorisation_fails_without_retry(self, monkeypatch):
         # FR-049. Distinct from input-required: the partner wants something
         # the PLATFORM cannot supply, so asking the agent to try again would
         # loop until a budget ran out for no reason.
@@ -378,14 +348,10 @@ class TestAuthorisationRequired:
 
         def handler(_request):
             calls.append(1)
-            return rpc(
-                {"id": "t", "status": {"state": "failed", "reason": "auth-required"}}
-            )
+            return rpc({"id": "t", "status": {"state": "failed", "reason": "auth-required"}})
 
         monkeypatch.setattr(httpx, "AsyncClient", client_for(handler))
-        result = await delegation.delegate(
-            RecordingDb(), integration_row(), settings_row(), message="x"
-        )
+        result = await delegation.delegate(RecordingDb(), integration_row(), settings_row(), message="x")
         assert result.outcome == "partner_failed"
         assert result.partner_reason == "auth-required"
         # One submission, no retry loop.
@@ -394,18 +360,14 @@ class TestAuthorisationRequired:
 
 class TestTurnFarmingIsBounded:
     @pytest.mark.asyncio
-    async def test_a_partner_asking_forever_is_bounded_by_the_run_not_by_us(
-        self, monkeypatch
-    ):
+    async def test_a_partner_asking_forever_is_bounded_by_the_run_not_by_us(self, monkeypatch):
         # FR-048: no new per-delegation turn limit. Each round is a separate
         # tool call, so the run's existing iteration, token, spend and
         # wall-clock budgets are what stop it — and each round returns
         # promptly rather than blocking, which is what makes those budgets
         # able to act at all.
         def handler(_request):
-            return rpc(
-                {"id": "t", "status": {"state": "input-required", "message": {"parts": [{"text": "again?"}]}}}
-            )
+            return rpc({"id": "t", "status": {"state": "input-required", "message": {"parts": [{"text": "again?"}]}}})
 
         monkeypatch.setattr(httpx, "AsyncClient", client_for(handler))
         for _ in range(3):

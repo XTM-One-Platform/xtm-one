@@ -7,7 +7,6 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-
 from app.api.v1 import security_audit
 from app.core.config import settings
 from app.services import relays

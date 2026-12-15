@@ -4,14 +4,11 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import flow_classifier
-from app.services.flow_classifier import (
-    AMBIGUOUS_PROVIDER_MESSAGE,
-    UNLISTED_MODEL_MESSAGE,
-    ClassifierError,
-    _only_provider_listing,
-)
+from app.services.flow_classifier import (AMBIGUOUS_PROVIDER_MESSAGE,
+                                          UNLISTED_MODEL_MESSAGE,
+                                          ClassifierError,
+                                          _only_provider_listing)
 
 UNANSWERED = "did not answer in full when asked for their decision models"
 

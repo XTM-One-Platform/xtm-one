@@ -26,7 +26,6 @@ import time
 from types import SimpleNamespace
 
 import pytest
-
 from app.services.video_studio import capture
 from app.services.video_studio.spec import TakeScript
 
@@ -138,7 +137,9 @@ async def test_an_optional_step_gives_up_on_its_own_wait_not_three_times_the_lis
     async def run(page, recorder):
         started = time.monotonic()
         with pytest.raises(capture.TakeError, match="no option named 'Initech'"):
-            await recorder.run_step(0, _step(role="combobox", name="Tenant", value="Initech", optional=True, timeout=1.0))
+            await recorder.run_step(
+                0, _step(role="combobox", name="Tenant", value="Initech", optional=True, timeout=1.0)
+            )
         assert time.monotonic() - started < 2.5
 
     await _on_page(run)

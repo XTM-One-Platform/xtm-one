@@ -18,17 +18,11 @@ Depends on neither suite, so the graph stays acyclic: ``quality -> core`` and
 here; result types, metadata types and scorer protocols stay in each suite.
 """
 
-from app.evaluation_metrics.core.contracts import (
-    JSONValue,
-    MetricDirection,
-    MetricError,
-    MetricStatus,
-)
-from app.evaluation_metrics.core.errors import (
-    ConfigurationError,
-    EvaluationMetricsError,
-    InternalContractError,
-)
+from app.evaluation_metrics.core.contracts import (JSONValue, MetricDirection,
+                                                   MetricError, MetricStatus)
+from app.evaluation_metrics.core.errors import (ConfigurationError,
+                                                EvaluationMetricsError,
+                                                InternalContractError)
 
 __all__ = [
     "ConfigurationError",

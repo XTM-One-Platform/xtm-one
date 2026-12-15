@@ -18,11 +18,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from fastapi import HTTPException
-
 from app.services import decision_cards
 from app.services import google_chat_decision_cards as cards
 from app.services.channel_notices import notice
+from fastapi import HTTPException
 
 ROW_ID = uuid.UUID("5f0c2a1e-3b4d-4e5f-8a9b-0c1d2e3f4a5b")
 SOURCE_ID = uuid.UUID("0b8e6f8c-2d5c-4c55-9a51-8a3c1d2e3f40")
@@ -317,9 +316,8 @@ def test_the_answered_time_is_a_labelled_row_with_no_fixed_colour():
 
 @pytest.mark.asyncio
 async def test_the_webhook_refuses_a_click_it_cannot_verify(monkeypatch):
-    from starlette.requests import Request
-
     from app.channels import google_chat
+    from starlette.requests import Request
 
     monkeypatch.setattr(google_chat, "_get_googlechat_creds", AsyncMock(return_value={"credentials_json": "{}"}))
     clicked = AsyncMock()
@@ -337,9 +335,8 @@ async def test_the_webhook_refuses_a_click_it_cannot_verify(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_the_webhook_answers_a_verified_click(monkeypatch):
-    from starlette.requests import Request
-
     from app.channels import google_chat
+    from starlette.requests import Request
 
     creds = {"credentials_json": "{}", "project_number": "42"}
     monkeypatch.setattr(google_chat, "_get_googlechat_creds", AsyncMock(return_value=creds))

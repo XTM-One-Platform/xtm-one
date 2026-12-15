@@ -23,11 +23,11 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint, text
+from app.core.database import Base
+from sqlalchemy import (CheckConstraint, DateTime, ForeignKey, Index, Integer,
+                        String, UniqueConstraint, text)
 from sqlalchemy.dialects.postgresql import JSON, UUID
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
 
 #: The 12 trigger paths, in the order of the CTEM trigger model (path 1 first).
 TRIGGER_PATHS: tuple[str, ...] = (

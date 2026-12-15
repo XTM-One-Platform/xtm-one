@@ -26,14 +26,13 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import delete, func, select
-from sqlalchemy.dialects.postgresql import insert as pg_insert
-
 from app.core.database import async_session
 from app.core.utils import format_exception_message
 from app.models.integration import Integration
 from app.models.whatsapp_inbound_message import WhatsAppInboundMessage
 from app.services.vault import reveal_json_field
+from sqlalchemy import delete, func, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 logger = logging.getLogger(__name__)
 
@@ -215,7 +214,9 @@ async def _cloud_api_hearing(integration_id: uuid.UUID) -> tuple[str, uuid.UUID 
 async def _hear_one(token: str, owner_id: uuid.UUID | None, media_id: str) -> str:
     """The turn line of one Cloud API voice note: its transcript, or why there is none. Never raises."""
     from app.integrations.providers.whatsapp import download_media_bytes
-    from app.llm.transcription import MAX_AUDIO_BYTES, TranscriptionUnavailableError, resolve_transcriber
+    from app.llm.transcription import (MAX_AUDIO_BYTES,
+                                       TranscriptionUnavailableError,
+                                       resolve_transcriber)
     from app.services.agent_accounts import voice_notes
 
     if owner_id is None:
@@ -334,7 +335,8 @@ async def record_rows(target: InboundIntegration, rows: list[dict[str, Any]]) ->
     # The agent accounts on the integration hear what was newly stored:
     # a redelivered message is not inserted again, so never answered twice.
     if inserted:
-        from app.services.agent_accounts.providers.whatsapp import dispatch_stored
+        from app.services.agent_accounts.providers.whatsapp import \
+            dispatch_stored
 
         await dispatch_stored(target.integration_id, inserted)
     return written

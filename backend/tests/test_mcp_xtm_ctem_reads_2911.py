@@ -25,12 +25,12 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.api.v1 import mcp_xtm
 from app.core.config import settings
 from app.services import ctem_access
 from app.services.builtin_tools import ctem as ctem_group
-from app.services.builtin_tools.ctem import CTEM_MCP_READ_TOOLS, ctem_mcp_read_tools
+from app.services.builtin_tools.ctem import (CTEM_MCP_READ_TOOLS,
+                                             ctem_mcp_read_tools)
 from app.services.tool_classification import infer_tool_type
 
 

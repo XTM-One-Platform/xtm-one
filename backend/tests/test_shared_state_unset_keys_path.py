@@ -10,9 +10,8 @@ unset; the top-level unset without a path is unchanged.
 import uuid
 from types import SimpleNamespace
 
-import pytest
-
 import app.services.shared_state as shared_state_service
+import pytest
 from app.services.builtin_tools import build_shared_state_tools
 from app.services.builtin_tools.shared_state import UNSET_KEYS_GUARD_CHARS
 from app.services.company_managed_writes import agent_writer

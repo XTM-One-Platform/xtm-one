@@ -13,12 +13,9 @@ against-Postgres behaviour is covered by the migration/API integration tests.
 """
 
 import pytest
-
 from app.services import hitl_whitelist
-from app.services.hitl_whitelist import (
-    WhitelistUnavailableError,
-    resolve_whitelist,
-)
+from app.services.hitl_whitelist import (WhitelistUnavailableError,
+                                         resolve_whitelist)
 
 
 class _FakeResult:
@@ -102,9 +99,7 @@ async def test_removal_survives_a_release_that_re_adds_the_tool(monkeypatch):
     """
     db = _FakeSession([("get_agent", "remove")])
 
-    monkeypatch.setattr(
-        hitl_whitelist, "SHIPPED_DEFAULT_WHITELIST", frozenset({"list_agents"})
-    )
+    monkeypatch.setattr(hitl_whitelist, "SHIPPED_DEFAULT_WHITELIST", frozenset({"list_agents"}))
     before = await resolve_whitelist(db)
     assert "get_agent" not in before
 
@@ -123,9 +118,7 @@ async def test_new_default_entry_applies_without_admin_action(monkeypatch):
     """FR-001f — a shipped read-only tool must not gate until someone notices."""
     db = _FakeSession([("delete_entity", "add")])
 
-    monkeypatch.setattr(
-        hitl_whitelist, "SHIPPED_DEFAULT_WHITELIST", frozenset({"get_agent"})
-    )
+    monkeypatch.setattr(hitl_whitelist, "SHIPPED_DEFAULT_WHITELIST", frozenset({"get_agent"}))
     assert "list_runs" not in await resolve_whitelist(db)
 
     monkeypatch.setattr(
@@ -174,14 +167,10 @@ async def test_a_sanitised_alias_is_not_vouched_for(shipped, monkeypatch):
             if "custom_tools" in text:
                 return _FakeResult([("Address search",)])
             if "assignment_runs" in text:
-                return _FakeResult(
-                    [([{"tool": "Address_search"}],), ([{"tool": "search_knowledge"}, "junk"],)]
-                )
+                return _FakeResult([([{"tool": "Address_search"}],), ([{"tool": "search_knowledge"}, "junk"],)])
             return _FakeResult([])
 
-    monkeypatch.setattr(
-        hitl_whitelist, "read_tools_for", lambda providers: frozenset()
-    )
+    monkeypatch.setattr(hitl_whitelist, "read_tools_for", lambda providers: frozenset())
     known = await hitl_whitelist.known_tool_names(_AliasSession())
 
     assert "Address search" in known, "the registered name must stay vouched for"
@@ -205,7 +194,7 @@ def test_a_snake_case_tool_keeps_its_entry():
 
 
 def test_a_real_name_colliding_with_an_alias_is_kept():
-    """"address_search" can be a registered tool in its own right while
+    """ "address_search" can be a registered tool in its own right while
     "address search" also exists. Subtracting every sanitised form would delete
     the real one, and the administrator would be told their correct whitelist
     entry has no effect — advisory, but wrong in the direction that erodes
@@ -213,9 +202,7 @@ def test_a_real_name_colliding_with_an_alias_is_kept():
     from app.tools.base import sanitize_tool_name
 
     registered = {"address search", "address_search"}
-    aliases = {
-        s for n in registered if (s := sanitize_tool_name(n)) != n
-    } - registered
+    aliases = {s for n in registered if (s := sanitize_tool_name(n)) != n} - registered
 
     assert aliases == set()
     assert registered - aliases == registered
@@ -287,9 +274,7 @@ async def test_removing_a_platform_read_survives_an_upgrade(shipped, platform_re
     this wrong silently re-exempts a tool somebody deliberately gated, and the
     operator has no way to tell.
     """
-    db = _FakeSession(
-        rows=[("search_opencti", "remove")], registrations=[_OPENCTI_REGISTERED]
-    )
+    db = _FakeSession(rows=[("search_opencti", "remove")], registrations=[_OPENCTI_REGISTERED])
     result = await resolve_whitelist(db)
     assert "search_opencti" not in result
     assert "list_opencti_entities" in result
@@ -306,9 +291,7 @@ def registrations_unreadable(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_unreadable_registrations_gate_the_platform_reads(
-    shipped, platform_reads, registrations_unreadable
-):
+async def test_unreadable_registrations_gate_the_platform_reads(shipped, platform_reads, registrations_unreadable):
     """The gate fails closed: not knowing which platforms are connected exempts none.
 
     Distinct from the overlay failing, which raises out of `resolve_whitelist`.
@@ -338,9 +321,7 @@ async def test_unreadable_registrations_raise_for_membership_questions(
 
 
 @pytest.mark.asyncio
-async def test_known_names_degrade_rather_than_raise(
-    shipped, platform_reads, registrations_unreadable
-):
+async def test_known_names_degrade_rather_than_raise(shipped, platform_reads, registrations_unreadable):
     """Name suggestions are advisory, so they lose entries instead of the screen."""
     db = _FakeSession(registrations=[_OPENCTI_REGISTERED])
     names = await hitl_whitelist.known_tool_names(db)
@@ -384,8 +365,7 @@ async def test_an_unreadable_toggle_leaves_the_session_usable():
 
     assert await resolve_exempt_sources(db) == frozenset()
     assert db.rolled_back, (
-        "the transaction was already dead; without a rollback the caller "
-        "cannot run its own queries either"
+        "the transaction was already dead; without a rollback the caller cannot run its own queries either"
     )
 
 

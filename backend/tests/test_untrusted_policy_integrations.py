@@ -18,19 +18,14 @@ from __future__ import annotations
 import uuid
 
 import pytest
-
 from app.api.v1.public_chat import _build_public_system_prompt
 from app.models.agent import Agent
 from app.models.assignment import Assignment
 from app.services.assignment_helpers import (
-    _build_system_message,
-    assignment_untrusted_policy_needed,
-)
-from app.services.content_safety import (
-    QUARANTINING_BUILTIN_TOOL_IDS,
-    UNTRUSTED_CONTENT_POLICY,
-    untrusted_policy_needed,
-)
+    _build_system_message, assignment_untrusted_policy_needed)
+from app.services.content_safety import (QUARANTINING_BUILTIN_TOOL_IDS,
+                                         UNTRUSTED_CONTENT_POLICY,
+                                         untrusted_policy_needed)
 from app.services.prompt_guard import SAFETY_SYSTEM_PROMPT
 
 _BUNDLE = str(uuid.UUID("00000000-0000-4000-8000-0000000b0d1e"))
@@ -159,7 +154,8 @@ def test_the_public_widget_prompt_has_the_policy_with_integration_tools(integrat
 async def test_a_widget_turn_with_its_bundle_tools_gets_the_policy(monkeypatch, allow_tools):
     """The widget turn passes the gate its integration tools are built on."""
     from app.api.v1.public_chat import _run_public_agent_chat
-    from tests.test_public_chat_hardening import _FakeDB, _make_public_agent, _patch_chat_pipeline
+    from tests.test_public_chat_hardening import (_FakeDB, _make_public_agent,
+                                                  _patch_chat_pipeline)
 
     recorder = _patch_chat_pipeline(monkeypatch, integration_tools=["acme_lookup"])
     agent = _make_public_agent(

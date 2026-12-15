@@ -21,7 +21,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.api.v1 import webhooks
 
 _EVENTS = [
@@ -100,9 +99,7 @@ def _patch_trigger(monkeypatch) -> list[str]:
     """Record the object_type of every triggered run; return the call log."""
     triggered_object_types: list[str] = []
 
-    async def _fake_trigger(
-        *, assignment, agent, payload, db, trigger_context, skip_if_active=False
-    ):
+    async def _fake_trigger(*, assignment, agent, payload, db, trigger_context, skip_if_active=False):
         triggered_object_types.append(payload["_hubspot_event"]["object_type"])
         return f"run-{len(triggered_object_types)}"
 

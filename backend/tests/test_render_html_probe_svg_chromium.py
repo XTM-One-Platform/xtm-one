@@ -16,8 +16,9 @@ from __future__ import annotations
 import os
 
 import pytest
-
-from app.services.builtin_tools.html_render import format_probe, format_svg_stats, render_html
+from app.services.builtin_tools.html_render import (format_probe,
+                                                    format_svg_stats,
+                                                    render_html)
 
 pytestmark = pytest.mark.chromium
 

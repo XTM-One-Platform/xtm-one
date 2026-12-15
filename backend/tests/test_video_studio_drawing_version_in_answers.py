@@ -17,7 +17,8 @@ from types import SimpleNamespace
 from app.core.config import settings
 from app.models.video_studio import JOB_READY, VideoRender
 from app.services.builtin_tools import video_studio as tool
-from app.services.video_studio import jobs, quality, render_answer, render_checks, screen_insert
+from app.services.video_studio import (jobs, quality, render_answer,
+                                       render_checks, screen_insert)
 
 LIVE = screen_insert.DRAWING_VERSION
 

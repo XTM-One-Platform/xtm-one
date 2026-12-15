@@ -11,13 +11,9 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
-from app.services.fleet_studio import (
-    STUDIO_TOOL_IDS,
-    FleetStudioContext,
-    format_fleet_studio_prompt,
-    load_fleet_studio_context,
-)
+from app.services.fleet_studio import (STUDIO_TOOL_IDS, FleetStudioContext,
+                                       format_fleet_studio_prompt,
+                                       load_fleet_studio_context)
 
 
 def _ctx(*, can_edit: bool = True, builtin: bool = False, members: int = 2) -> FleetStudioContext:

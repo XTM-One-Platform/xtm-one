@@ -22,19 +22,12 @@ heavy service imports the adapters depend on.
 
 from __future__ import annotations
 
-from app.services.orchestration_adapters.base import (
-    AdapterContext,
-    AdapterResult,
-    OrchestrationAdapter,
-)
+from app.services.orchestration_adapters.base import (AdapterContext,
+                                                      AdapterResult,
+                                                      OrchestrationAdapter)
 from app.services.orchestration_adapters.registry import (
-    AdapterAlreadyRegisteredError,
-    AdapterNotFoundError,
-    get_adapter,
-    list_adapters,
-    register_adapter,
-    registered_adapters,
-)
+    AdapterAlreadyRegisteredError, AdapterNotFoundError, get_adapter,
+    list_adapters, register_adapter, registered_adapters)
 
 __all__ = [
     "AdapterAlreadyRegisteredError",
@@ -60,35 +53,31 @@ def register_builtin_adapters() -> None:
     instances, so the membership check is what keeps it truly idempotent.
     """
     from app.services.orchestration_adapters.assignment import (
-        AssignmentAdapter,
-        AssignmentRunWakeSweepAdapter,
-    )
-    from app.services.orchestration_adapters.autonomous import (
-        AutonomousPentestAdapter,
-    )
-    from app.services.orchestration_adapters.browser_profiles import (
-        BrowserProfileSessionsAdapter,
-    )
-    from app.services.orchestration_adapters.evaluation import EvaluationAdapter
+        AssignmentAdapter, AssignmentRunWakeSweepAdapter)
+    from app.services.orchestration_adapters.autonomous import \
+        AutonomousPentestAdapter
+    from app.services.orchestration_adapters.browser_profiles import \
+        BrowserProfileSessionsAdapter
+    from app.services.orchestration_adapters.evaluation import \
+        EvaluationAdapter
     from app.services.orchestration_adapters.flow import FlowAdapter
-    from app.services.orchestration_adapters.flow_platform_callback import FlowPlatformCallbackAdapter
-    from app.services.orchestration_adapters.sandbox_pool_reaper import SandboxPoolReaperAdapter
-    from app.services.orchestration_adapters.sandbox_workspace import SandboxWorkspaceSweepAdapter
-    from app.services.orchestration_adapters.scheduled_work_item import (
-        ScheduledWorkItemAdapter,
-    )
-    from app.services.orchestration_adapters.storage_purge import StoragePurgeAdapter
-    from app.services.orchestration_adapters.storage_report import StorageReportAdapter
+    from app.services.orchestration_adapters.flow_platform_callback import \
+        FlowPlatformCallbackAdapter
+    from app.services.orchestration_adapters.sandbox_pool_reaper import \
+        SandboxPoolReaperAdapter
+    from app.services.orchestration_adapters.sandbox_workspace import \
+        SandboxWorkspaceSweepAdapter
+    from app.services.orchestration_adapters.scheduled_work_item import \
+        ScheduledWorkItemAdapter
+    from app.services.orchestration_adapters.storage_purge import \
+        StoragePurgeAdapter
+    from app.services.orchestration_adapters.storage_report import \
+        StorageReportAdapter
     from app.services.orchestration_adapters.sub_agent import SubAgentAdapter
     from app.services.orchestration_adapters.video_studio import (
-        VideoClipAdapter,
-        VideoFigureStillsAdapter,
-        VideoMusicAdapter,
-        VideoPreviewAdapter,
-        VideoRenderAdapter,
-        VideoStudioWakeSweepAdapter,
-        VideoTakeAdapter,
-    )
+        VideoClipAdapter, VideoFigureStillsAdapter, VideoMusicAdapter,
+        VideoPreviewAdapter, VideoRenderAdapter, VideoStudioWakeSweepAdapter,
+        VideoTakeAdapter)
 
     existing = set(list_adapters())
     for adapter in (

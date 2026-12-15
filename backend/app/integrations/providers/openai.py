@@ -23,7 +23,6 @@ import asyncio
 from typing import Any
 
 import httpx
-
 from app.core.egress import egress_client
 from app.integrations.http import format_entity_list, safe_request
 from app.llm.model_capabilities import build_openai_generation_params
@@ -222,9 +221,7 @@ def _format_responses_web_search(data: dict) -> str:
 # ---------------------------------------------------------------------------
 
 
-def build_tools(
-    token: str, executor: CallableToolExecutor, **_kwargs: Any
-) -> list[ToolDefinition]:
+def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> list[ToolDefinition]:
     """Build OpenAI direct-query tools. ``token`` is the OpenAI API key."""
     api_key = (token or "").strip()
 
@@ -254,9 +251,7 @@ def build_tools(
             temperature=_clamp_temperature(temperature),
             max_tokens=_clamp_int(max_tokens, _DEFAULT_MAX_TOKENS, 1, _MAX_OUTPUT_TOKENS_CAP),
         )
-        data, err = await _request(
-            api_key, "post", "/chat/completions", "query the model", json=payload
-        )
+        data, err = await _request(api_key, "post", "/chat/completions", "query the model", json=payload)
         if err:
             return err
         return _format_chat_response(data)
@@ -265,9 +260,7 @@ def build_tools(
         data, err = await _request(api_key, "get", "/models", "list models")
         if err:
             return err
-        models = sorted(
-            data.get("data") or [], key=lambda m: m.get("id", ""), reverse=True
-        )
+        models = sorted(data.get("data") or [], key=lambda m: m.get("id", ""), reverse=True)
         return format_entity_list(
             models,
             lambda m: f"- {m.get('id', '?')}",
@@ -296,12 +289,8 @@ def build_tools(
             {"role": "system", "content": _JUDGE_SYSTEM.format(scale=scale)},
             {"role": "user", "content": user},
         ]
-        payload = _build_chat_payload(
-            model, messages, temperature=0.0, max_tokens=_DEFAULT_MAX_TOKENS
-        )
-        data, err = await _request(
-            api_key, "post", "/chat/completions", "evaluate content", json=payload
-        )
+        payload = _build_chat_payload(model, messages, temperature=0.0, max_tokens=_DEFAULT_MAX_TOKENS)
+        data, err = await _request(api_key, "post", "/chat/completions", "evaluate content", json=payload)
         if err:
             return err
         return _format_chat_response(data)
@@ -324,9 +313,7 @@ def build_tools(
             if (system_prompt or "").strip():
                 messages.append({"role": "system", "content": system_prompt})
             messages.append({"role": "user", "content": prompt})
-            payload = _build_chat_payload(
-                model_id, messages, temperature=None, max_tokens=capped
-            )
+            payload = _build_chat_payload(model_id, messages, temperature=None, max_tokens=capped)
             # Constant action: model_id is user-supplied, so keep it out of the
             # request log safe_request emits; it is surfaced per-model below.
             data, err = await _request(
@@ -345,9 +332,7 @@ def build_tools(
         async with egress_client(timeout=_TIMEOUT) as client:
             results = await asyncio.gather(*[_one(client, m) for m in model_list])
         blocks = [f"### {model_id}\n{answer}" for model_id, answer in results]
-        return f"Compared {len(results)} OpenAI models on the same prompt:\n\n" + "\n\n".join(
-            blocks
-        )
+        return f"Compared {len(results)} OpenAI models on the same prompt:\n\n" + "\n\n".join(blocks)
 
     async def query_openai_web_search(
         query: str = "",
@@ -360,13 +345,9 @@ def build_tools(
             "model": (model or "").strip() or _DEFAULT_MODEL,
             "input": query,
             "tools": [{"type": "web_search"}],
-            "max_output_tokens": _clamp_int(
-                max_tokens, _DEFAULT_MAX_TOKENS, 16, _MAX_OUTPUT_TOKENS_CAP
-            ),
+            "max_output_tokens": _clamp_int(max_tokens, _DEFAULT_MAX_TOKENS, 16, _MAX_OUTPUT_TOKENS_CAP),
         }
-        data, err = await _request(
-            api_key, "post", "/responses", "run a web-grounded query", json=payload
-        )
+        data, err = await _request(api_key, "post", "/responses", "run a web-grounded query", json=payload)
         if err:
             return err
         return _format_responses_web_search(data)

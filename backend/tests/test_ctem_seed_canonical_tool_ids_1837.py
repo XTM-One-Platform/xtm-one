@@ -5,11 +5,11 @@ A definition composes its selection with ``builtin_tool_wiring.seed_selection``
 """
 
 import pytest
-
 from app.agents.builtin_agents import BUILTIN_AGENTS
 from app.agents.seed import _sync_agent_fields
 from app.models.agent import Agent
-from app.services.builtin_allowed_tools import BuiltinToolIdsError, builtin_group_ids
+from app.services.builtin_allowed_tools import (BuiltinToolIdsError,
+                                                builtin_group_ids)
 from app.services.builtin_tool_wiring import seed_selection
 
 

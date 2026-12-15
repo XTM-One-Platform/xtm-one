@@ -6,9 +6,8 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from PIL import Image
-
 from app.services.video_studio import perceptual, quality
+from PIL import Image
 
 RATE = 24000
 

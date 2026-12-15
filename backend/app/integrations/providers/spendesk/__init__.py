@@ -24,17 +24,13 @@ from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._client import (
-    DEFAULT_ENVIRONMENT,
-    ENVIRONMENTS,
-    PROVIDER,
-    SpendeskClient,
-    build_spendesk_token,
-    parse_spendesk_token,
-    token_from_config,
-)
-from ._tools import BANK_DETAILS_GROUP, bank_details_tools, build_operation_tools, operations
-from .webhooks import EVENT_TYPES, SIGNATURE_HEADER, TRIGGER_EVENTS, verify_signature
+from ._client import (DEFAULT_ENVIRONMENT, ENVIRONMENTS, PROVIDER,
+                      SpendeskClient, build_spendesk_token,
+                      parse_spendesk_token, token_from_config)
+from ._tools import (BANK_DETAILS_GROUP, bank_details_tools,
+                     build_operation_tools, operations)
+from .webhooks import (EVENT_TYPES, SIGNATURE_HEADER, TRIGGER_EVENTS,
+                       verify_signature)
 
 __all__ = [
     "BANK_DETAILS_GROUP",

@@ -11,18 +11,10 @@ import json
 
 import httpx
 import pytest
-
 from app.core.config import Settings, settings
 from app.services.sandbox_workspace import labs, licences
-from tests.test_agentic_labs import (  # noqa: F401
-    _Kube,
-    _no_sleep,
-    _resolved,
-    _workspace,
-    lab_settings,
-    no_quota,
-    redis,
-)
+from tests.test_agentic_labs import (_Kube, _no_sleep, _resolved,  # noqa: F401
+                                     _workspace, lab_settings, no_quota, redis)
 
 PEM = "-----BEGIN CERTIFICATE-----\nMIIBfake\n-----END CERTIFICATE-----"
 TOKEN = "api-user-token-123"
@@ -51,7 +43,9 @@ def test_the_mapping_is_parsed_from_the_environment_on_the_first_colon():
     assert parsed == {"OPENCTI_LICENSE": "OpenCTI", "XTM_LICENSE": "Filigran XTM"}
 
 
-@pytest.mark.parametrize("missing", ["agentic_labs_licensing_url", "agentic_labs_licensing_token", "agentic_labs_licences"])
+@pytest.mark.parametrize(
+    "missing", ["agentic_labs_licensing_url", "agentic_labs_licensing_token", "agentic_labs_licences"]
+)
 async def test_nothing_is_asked_until_the_url_the_token_and_the_mapping_are_set(licensing, monkeypatch, missing):
     monkeypatch.setattr(settings, missing, {} if missing == "agentic_labs_licences" else "")
 
@@ -114,7 +108,10 @@ async def test_an_unreachable_server_or_an_answer_that_is_no_certificate_never_r
 async def test_every_container_gets_the_licences_and_a_declaration_can_override_one():
     resolved = await _resolved(_workspace())
     manifest = labs.pod_manifest(
-        resolved, name="lab-1", image="i", workspace_id="w",
+        resolved,
+        name="lab-1",
+        image="i",
+        workspace_id="w",
         licence_env={"PRODUCT_A_LICENSE": PEM, "ENABLED_FEATURES": "from-licences"},
     )
     for container in manifest["spec"]["containers"]:

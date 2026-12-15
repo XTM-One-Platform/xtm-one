@@ -20,19 +20,10 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import get_current_user
-from app.api.v1.helpers import (
-    can_manage,
-    get_user_group_ids,
-    get_user_integration,
-    parse_path_id,
-    user_visible_filter,
-)
+from app.api.v1.helpers import (can_manage, get_user_group_ids,
+                                get_user_integration, parse_path_id,
+                                user_visible_filter)
 from app.core.database import get_db
 from app.core.utils import safe_uuid
 from app.models.agent import Agent
@@ -43,17 +34,17 @@ from app.models.general_assistant_config import GeneralAssistantConfig
 from app.models.integration import Integration
 from app.models.knowledge_base import KnowledgeBase
 from app.models.user import User
-from app.services.integration_exposure import (
-    exposure_summaries,
-    integration_exposure,
-    preview_exposure,
-)
+from app.services.integration_exposure import (exposure_summaries,
+                                               integration_exposure,
+                                               preview_exposure)
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 exposure_router = APIRouter()
 
-EXPOSURE_FORBIDDEN_DETAIL = (
-    "Only people who can manage this integration can see who can use its credentials."
-)
+EXPOSURE_FORBIDDEN_DETAIL = "Only people who can manage this integration can see who can use its credentials."
 
 _ENTITY_MODELS: dict[str, Any] = {
     "integration": Integration,
@@ -98,9 +89,7 @@ def _change(body: ExposurePreviewRequest) -> dict[str, Any]:
     return change
 
 
-async def _load_manageable(
-    db: AsyncSession, user: User, entity_type: str, entity_id: str | None
-) -> tuple[Any, Any]:
+async def _load_manageable(db: AsyncSession, user: User, entity_type: str, entity_id: str | None) -> tuple[Any, Any]:
     """The entity (and an assignment's agent) the caller may manage, else 404 / 403."""
     if entity_type == "general_assistant":
         if not user.is_admin:
@@ -115,14 +104,17 @@ async def _load_manageable(
     if entity_type == "assignment":
         assignment = await db.get(Assignment, parsed)
         parent = await db.get(Agent, assignment.agent_id) if assignment is not None else None
-        visible = parent is not None and (
-            await db.execute(
-                select(Agent.id).where(
-                    Agent.id == parent.id,
-                    user_visible_filter(Agent, user.id, groups, is_admin=user.is_admin),
+        visible = (
+            parent is not None
+            and (
+                await db.execute(
+                    select(Agent.id).where(
+                        Agent.id == parent.id,
+                        user_visible_filter(Agent, user.id, groups, is_admin=user.is_admin),
+                    )
                 )
-            )
-        ).scalar_one_or_none()
+            ).scalar_one_or_none()
+        )
         if not visible:
             raise HTTPException(status_code=404, detail="Not found")
         if not can_manage(user, parent, groups):
@@ -152,10 +144,8 @@ async def get_exposure_summary(
     """How many ways each integration the caller manages is shared (list cards)."""
     groups = await get_user_group_ids(db, user.id)
     rows = (
-        await db.execute(
-            select(Integration).where(user_visible_filter(Integration, user.id, groups))
-        )
-    ).scalars().all()
+        (await db.execute(select(Integration).where(user_visible_filter(Integration, user.id, groups)))).scalars().all()
+    )
     manageable = [row for row in rows if can_manage(user, row, groups)]
     summaries, truncated = await exposure_summaries(db, manageable)
     return {"summaries": summaries, "truncated": truncated}
@@ -191,11 +181,7 @@ async def get_integration_exposure(
     """Every way this integration's credential reaches people, and why."""
     parsed = parse_path_id(integration_id, not_found_detail="Integration not found")
     groups = await get_user_group_ids(db, user.id)
-    integration = await get_user_integration(
-        db, user.id, str(parsed), groups, is_admin=user.is_admin
-    )
+    integration = await get_user_integration(db, user.id, str(parsed), groups, is_admin=user.is_admin)
     if not can_manage(user, integration, groups):
         raise HTTPException(status_code=403, detail=EXPOSURE_FORBIDDEN_DETAIL)
-    return await integration_exposure(
-        db, integration, viewer_id=user.id, viewer_is_admin=user.is_admin
-    )
+    return await integration_exposure(db, integration, viewer_id=user.id, viewer_is_admin=user.is_admin)

@@ -16,16 +16,14 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
-
 from app.models.ctem_case import CtemCase
 from app.services import ctem_case_loop as loop
 from app.services import ctem_case_opening as case_opening
 from app.services import ctem_signal_listeners as listeners
 
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.models.ctem_signal import CtemSignal
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 NOW = datetime(2026, 12, 11, 12, 0, tzinfo=UTC)
 ORG = uuid.uuid4()

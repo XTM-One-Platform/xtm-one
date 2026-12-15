@@ -17,10 +17,9 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.services.organization import injection as inj
 from app.services.organization import profile as oc
+from sqlalchemy.ext.asyncio import AsyncSession
 
 APP_DIR = Path(__file__).resolve().parents[1] / "app"
 MODES = ("inherit", "always", "off")
@@ -247,7 +246,8 @@ async def test_a_stored_category_selection_is_ignored_no_row_reaches_the_prompt(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """#2443: the selection is kept for one release and ignored; the prompt names sizes and functions."""
-    from app.services.builtin_tools.inventory_query import INVENTORY_QUERY_TOOLS
+    from app.services.builtin_tools.inventory_query import \
+        INVENTORY_QUERY_TOOLS
 
     sizes = {"assets": 10_000, "software": 2_000, "asset_groups": 12, "primary_assets": 7}
     await _with(monkeypatch, platform=True, profile=BIG_STACK, categories=["software"], sizes=sizes)

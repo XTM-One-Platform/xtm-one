@@ -293,10 +293,9 @@ async def _keys_user_may_not_edit(db: Any, user_id: Any, keys: Iterable[str]) ->
     """The keys among *keys* naming an integration a non-admin may not edit (a provider key always)."""
     import uuid
 
-    from sqlalchemy import select
-
     from app.api.v1.helpers import can_manage_as, get_user_group_ids
     from app.models.integration import Integration
+    from sqlalchemy import select
 
     keys = list(keys)
     ids = [k for k in keys if safe_uuid(k) is not None]

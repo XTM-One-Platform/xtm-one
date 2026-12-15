@@ -60,7 +60,6 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
-
 from app.services.video_studio import narration_tail
 
 #: The rate of the mix, and so of the stem (``encoder`` mixes at 48 kHz).
@@ -336,7 +335,12 @@ def max_sample_jump(samples: np.ndarray) -> float:
 
 
 def repeated_span(
-    samples: np.ndarray, rate: int, *, around: float | None = None, reach: float = 0.6, lags: Sequence[float] = DUPLICATE_LAGS
+    samples: np.ndarray,
+    rate: int,
+    *,
+    around: float | None = None,
+    reach: float = 0.6,
+    lags: Sequence[float] = DUPLICATE_LAGS,
 ) -> tuple[float, float]:
     """How much a span of *samples* repeats the span just before it: ``(correlation, lag in seconds)``, the highest.
 

@@ -141,7 +141,9 @@ async def keep_alive(turn_id: str) -> None:
             record["alive_until"] = time.time() + ALIVE_GRACE_SECONDS
             await _write(record)
         except Exception as exc:
-            logger.warning("Detached platform chat turn %s: heartbeat failed: %s", turn_id, format_exception_message(exc))
+            logger.warning(
+                "Detached platform chat turn %s: heartbeat failed: %s", turn_id, format_exception_message(exc)
+            )
 
 
 async def finish(turn_id: str, *, status_code: int, content: Any, headers: dict[str, str] | None = None) -> None:

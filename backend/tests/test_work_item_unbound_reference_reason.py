@@ -8,9 +8,9 @@ merge. The write is refused with the fields that would release it.
 from __future__ import annotations
 
 import pytest
-
 from app.services import work_item_pull_requests as wipr
-from app.services.work_item_blocked_refs import reason_names_reference, refuse_unbound_reference_reason
+from app.services.work_item_blocked_refs import (
+    reason_names_reference, refuse_unbound_reference_reason)
 
 
 @pytest.mark.parametrize(

@@ -13,9 +13,8 @@ from __future__ import annotations
 import datetime as dt
 import uuid
 
-import pytest
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
+import pytest
 from app.models.agent import Agent
 from app.models.orchestration import OrchestrationExecution
 from app.models.sub_agent_task import SubAgentTask

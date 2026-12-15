@@ -10,11 +10,11 @@ metric type. The development providers were removed in #11380.
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import Date, DateTime, ForeignKey, String, Text, UniqueConstraint
+from app.core.database import Base
+from sqlalchemy import (Date, DateTime, ForeignKey, String, Text,
+                        UniqueConstraint)
 from sqlalchemy.dialects.postgresql import JSON, UUID
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
 
 
 class AiAdoptionMetric(Base):
@@ -29,9 +29,7 @@ class AiAdoptionMetric(Base):
         ),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
 
     # The day this metric covers
     date: Mapped[datetime] = mapped_column(Date, nullable=False, index=True)
@@ -60,6 +58,4 @@ class AiAdoptionMetric(Base):
     # Optional sync error for this specific metric entry
     sync_note: Mapped[str | None] = mapped_column(Text, nullable=True)
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))

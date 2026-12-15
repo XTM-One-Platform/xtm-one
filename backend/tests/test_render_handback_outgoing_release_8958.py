@@ -14,13 +14,12 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy.dialects import postgresql
-
 from app.core.config import settings
 from app.services import orchestration_engine as engine
 from app.services import orchestration_reconciler as reconciler
 from app.services.orchestration_adapters import video_studio as adapters
 from app.services.video_studio import render_process
+from sqlalchemy.dialects import postgresql
 
 
 class _Db:

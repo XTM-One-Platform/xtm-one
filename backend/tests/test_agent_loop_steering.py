@@ -8,7 +8,6 @@ from __future__ import annotations
 import asyncio
 
 import pytest
-
 from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse
 from app.tools.agent_loop import drain_steering_queue, run_agent_loop
 from app.tools.base import ToolCall, ToolDefinition, ToolResult
@@ -113,17 +112,11 @@ async def test_steering_message_injected_at_iteration_boundary():
     assert response.content == "final answer"
     assert len(llm.calls) == 2
     # The steering text must be visible to the second LLM call as a user turn.
-    second_call_user_contents = [
-        m.content for m in llm.calls[1] if m.role == "user"
-    ]
+    second_call_user_contents = [m.content for m in llm.calls[1] if m.role == "user"]
     assert "actually, use the EMEA subregion filter" in second_call_user_contents
     # ...but not to the first call (it was queued mid-iteration).
-    first_call_user_contents = [
-        m.content for m in llm.calls[0] if m.role == "user"
-    ]
-    assert (
-        "actually, use the EMEA subregion filter" not in first_call_user_contents
-    )
+    first_call_user_contents = [m.content for m in llm.calls[0] if m.role == "user"]
+    assert "actually, use the EMEA subregion filter" not in first_call_user_contents
     # A steering event was emitted for the UI.
     steering_events = [e for e in events if e.get("status") == "steering"]
     assert len(steering_events) == 1
@@ -154,11 +147,7 @@ async def test_a_steering_queue_admits_what_it_held_as_the_loop_takes_it():
 
     async def _on_event(event: dict) -> None:
         events.append(event)
-        if (
-            event.get("status") == "tool_start"
-            and not queue.admitted_from
-            and queue.empty()
-        ):
+        if event.get("status") == "tool_start" and not queue.admitted_from and queue.empty():
             queue.put_nowait("stale partner answer")
             queue.put_nowait("actually, use the EMEA subregion filter")
 
@@ -181,9 +170,7 @@ async def test_a_steering_queue_admits_what_it_held_as_the_loop_takes_it():
     second_call_user_contents = [m.content for m in llm.calls[1] if m.role == "user"]
     assert "actually, use the EMEA subregion filter" in second_call_user_contents
     assert "stale partner answer" not in second_call_user_contents
-    assert queue.admitted_from == [
-        ["stale partner answer", "actually, use the EMEA subregion filter"]
-    ]
+    assert queue.admitted_from == [["stale partner answer", "actually, use the EMEA subregion filter"]]
     steering_events = [e for e in events if e.get("status") == "steering"]
     assert [e.get("count") for e in steering_events] == [1]
 
@@ -240,19 +227,12 @@ async def test_steering_files_registered_in_file_context_and_announced():
     # The steered file is resolvable by tools for the rest of the run.
     assert file_context.get(steer_ref.file_id) is steer_ref
     # The steering user message carries the attachment.
-    steered_user = [
-        m
-        for m in llm.calls[1]
-        if m.role == "user" and m.content.startswith("use this file")
-    ]
+    steered_user = [m for m in llm.calls[1] if m.role == "user" and m.content.startswith("use this file")]
     assert len(steered_user) == 1
     assert steered_user[0].files == [steer_ref]
     # The availability update supersedes the stale "Available Files" list.
     availability_notes = [
-        m.content
-        for m in llm.calls[1]
-        if m.role == "system"
-        and "[File availability update]" in (m.content or "")
+        m.content for m in llm.calls[1] if m.role == "system" and "[File availability update]" in (m.content or "")
     ]
     assert len(availability_notes) == 1
     assert steer_ref.file_id in availability_notes[0]
@@ -281,9 +261,7 @@ async def test_steering_file_already_known_is_not_reannounced():
 
     async def _on_event(event: dict) -> None:
         if event.get("status") == "tool_start" and queue.empty():
-            queue.put_nowait(
-                SteeringMessage(text="use the known file", files=[known_ref])
-            )
+            queue.put_nowait(SteeringMessage(text="use the known file", files=[known_ref]))
 
     tool = ToolDefinition(
         name="noop_tool",
@@ -303,10 +281,7 @@ async def test_steering_file_already_known_is_not_reannounced():
 
     assert len(file_context.list_files()) == 1
     availability_notes = [
-        m
-        for m in llm.calls[1]
-        if m.role == "system"
-        and "[File availability update]" in (m.content or "")
+        m for m in llm.calls[1] if m.role == "system" and "[File availability update]" in (m.content or "")
     ]
     assert availability_notes == []
 
@@ -410,11 +385,7 @@ def _steering_harness(script: list[ChatResponse]):
 def _nudge_messages(call_messages) -> list:
     from app.tools.agent_loop import _RESUME_PROMISE_NUDGE
 
-    return [
-        m
-        for m in call_messages
-        if m.role == "system" and m.content == _RESUME_PROMISE_NUDGE
-    ]
+    return [m for m in call_messages if m.role == "system" and m.content == _RESUME_PROMISE_NUDGE]
 
 
 @pytest.mark.asyncio
@@ -446,16 +417,9 @@ async def test_steered_resume_promise_nudges_once_then_model_finishes():
     assert len(_nudge_messages(llm.calls[3])) == 1
     assert _nudge_messages(llm.calls[1]) == []
     # The promise stays in the working transcript as an assistant turn.
-    assert any(
-        m.role == "assistant" and m.content == _PROMISE_TEXT
-        for m in llm.calls[2]
-    )
+    assert any(m.role == "assistant" and m.content == _PROMISE_TEXT for m in llm.calls[2])
     # The continuation is announced as composing (not a turn-limit event).
-    assert any(
-        e.get("status") == "composing"
-        and e.get("reason") == "resume_promise_continuation"
-        for e in events
-    )
+    assert any(e.get("status") == "composing" and e.get("reason") == "resume_promise_continuation" for e in events)
 
 
 @pytest.mark.asyncio
@@ -594,11 +558,7 @@ async def test_truncated_rescue_trace_reflects_continuation():
 
     assert response.content == "Part one and part two."
     assert len(llm.calls) == 4
-    rescue_steps = [
-        e
-        for e in events
-        if e.get("status") == "llm_step" and e.get("empty_response_retry")
-    ]
+    rescue_steps = [e for e in events if e.get("status") == "llm_step" and e.get("empty_response_retry")]
     # Exactly one flagged step, reflecting the POST-continuation state.
     assert len(rescue_steps) == 1
     step = rescue_steps[0]
@@ -642,31 +602,19 @@ async def test_steered_empty_then_promise_rescue_is_nudged():
     assert response.content == "ComCyberMI draft complete."
     assert len(llm.calls) == 5
     # The rescue call saw the empty-response recovery instruction.
-    assert any(
-        m.role == "system" and m.content == _EMPTY_RESPONSE_RETRY
-        for m in llm.calls[2]
-    )
+    assert any(m.role == "system" and m.content == _EMPTY_RESPONSE_RETRY for m in llm.calls[2])
     # The nudge fired exactly once, after the rescued promise.
     assert len(_nudge_messages(llm.calls[3])) == 1
     assert _nudge_messages(llm.calls[2]) == []
     # The rescued promise stays in the working transcript.
-    assert any(
-        m.role == "assistant" and m.content == _PROMISE_TEXT
-        for m in llm.calls[3]
-    )
+    assert any(m.role == "assistant" and m.content == _PROMISE_TEXT for m in llm.calls[3])
     # The continuation is announced as composing (not a turn-limit event).
-    assert any(
-        e.get("status") == "composing"
-        and e.get("reason") == "resume_promise_continuation"
-        for e in events
-    )
+    assert any(e.get("status") == "composing" and e.get("reason") == "resume_promise_continuation" for e in events)
     # The non-streamed rescue also reports its own payload via the flagged
     # ``llm_step`` (it supersedes the stashed primary payload in the
     # labeller instead of patching an already-closed span).
     assert any(
-        e.get("status") == "llm_step"
-        and e.get("empty_response_retry")
-        and e.get("llm_raw_response") == _PROMISE_TEXT
+        e.get("status") == "llm_step" and e.get("empty_response_retry") and e.get("llm_raw_response") == _PROMISE_TEXT
         for e in events
     )
 
@@ -710,11 +658,7 @@ _STALLY_TEXT = "I'll submit these now."
 def _stall_nudge_messages(call_messages) -> list:
     from app.tools.agent_loop import _STALL_CONTINUATION_NUDGE
 
-    return [
-        m
-        for m in call_messages
-        if m.role == "system" and m.content == _STALL_CONTINUATION_NUDGE
-    ]
+    return [m for m in call_messages if m.role == "system" and m.content == _STALL_CONTINUATION_NUDGE]
 
 
 @pytest.mark.asyncio
@@ -857,11 +801,7 @@ async def test_promise_rescue_resets_consecutive_empty_counter():
     # iteration 5 would have been the third consecutive empty round and the
     # run would have broken to the forced-answer backstop instead of
     # escalating and letting iteration 6 answer.
-    escalations = [
-        m
-        for m in llm.calls[-1]
-        if m.role == "system" and m.content == _EMPTY_RESPONSE_RETRY_ESCALATION
-    ]
+    escalations = [m for m in llm.calls[-1] if m.role == "system" and m.content == _EMPTY_RESPONSE_RETRY_ESCALATION]
     assert len(escalations) == 3
 
 
@@ -882,9 +822,7 @@ class _ScriptedStreamStubLLM(BaseLLMProvider):
     def _next(self) -> ChatResponse:
         return self.script[len(self.calls) - 1]
 
-    async def chat_stream_with_tools(
-        self, messages, tools=None, *, on_token=None, model=None, **kwargs
-    ):
+    async def chat_stream_with_tools(self, messages, tools=None, *, on_token=None, model=None, **kwargs):
         self.calls.append(list(messages))
         resp = self._next()
         if resp.content and on_token is not None:
@@ -977,23 +915,16 @@ async def test_steered_streamed_promise_rescue_is_retracted_then_nudged():
     # The rescued promise streamed live, then was retracted.
     streamed = "".join(tokens)
     assert _PROMISE_TEXT in streamed
-    retract_idx = next(
-        i for i, e in enumerate(events) if e.get("status") == "stream_retract"
-    )
+    retract_idx = next(i for i, e in enumerate(events) if e.get("status") == "stream_retract")
     # The retracted text re-surfaces in the reasoning pane.
-    thinking = "".join(
-        str(e.get("content") or "")
-        for e in events
-        if e.get("status") == "thinking_text"
-    )
+    thinking = "".join(str(e.get("content") or "") for e in events if e.get("status") == "thinking_text")
     assert _PROMISE_TEXT in thinking
     # Retract precedes the continuation announcement, which precedes the
     # final answer reaching the stream.
     composing_idx = next(
         i
         for i, e in enumerate(events)
-        if e.get("status") == "composing"
-        and e.get("reason") == "resume_promise_continuation"
+        if e.get("status") == "composing" and e.get("reason") == "resume_promise_continuation"
     )
     assert retract_idx < composing_idx
     # The user's answer stream ends with the real final answer (replayed at
@@ -1007,9 +938,7 @@ async def test_steered_streamed_promise_rescue_is_retracted_then_nudged():
     # ``llm_step`` — after that ``streaming``, before the continuation
     # announcement — carrying the rescued text the primary step lacked.
     rescue_step_idx = next(
-        i
-        for i, e in enumerate(events)
-        if e.get("status") == "llm_step" and e.get("empty_response_retry")
+        i for i, e in enumerate(events) if e.get("status") == "llm_step" and e.get("empty_response_retry")
     )
     rescue_step = events[rescue_step_idx]
     assert rescue_step.get("llm_raw_response") == _PROMISE_TEXT
@@ -1019,9 +948,7 @@ async def test_steered_streamed_promise_rescue_is_retracted_then_nudged():
         "input_tokens": 220,
         "output_tokens": 40,
     }
-    assert any(
-        e.get("status") == "streaming" for e in events[:rescue_step_idx]
-    )
+    assert any(e.get("status") == "streaming" for e in events[:rescue_step_idx])
     assert rescue_step_idx < composing_idx
     # The primary call's own llm_step (same iteration, unflagged) carried an
     # empty raw response — the flagged step is what makes the span truthful.
@@ -1032,9 +959,7 @@ async def test_steered_streamed_promise_rescue_is_retracted_then_nudged():
         and not e.get("empty_response_retry")
         and e.get("iteration") == rescue_step.get("iteration")
     ]
-    assert primary_steps and all(
-        not (s.get("llm_raw_response") or "") for s in primary_steps
-    )
+    assert primary_steps and all(not (s.get("llm_raw_response") or "") for s in primary_steps)
 
 
 @pytest.mark.asyncio
@@ -1089,22 +1014,15 @@ async def test_steered_streamed_promise_is_kept_as_a_segment_with_deliver_segmen
     assert response.content == final_text
     statuses = [e.get("status") for e in events]
     assert "stream_retract" not in statuses
-    segments = [
-        e.get("content") for e in events if e.get("status") == "segment_complete"
-    ]
+    segments = [e.get("content") for e in events if e.get("status") == "segment_complete"]
     assert segments == [_PROMISE_TEXT]
-    thinking = "".join(
-        str(e.get("content") or "")
-        for e in events
-        if e.get("status") == "thinking_text"
-    )
+    thinking = "".join(str(e.get("content") or "") for e in events if e.get("status") == "thinking_text")
     assert _PROMISE_TEXT not in thinking
     # Segment first, then the continuation announcement.
     assert statuses.index("segment_complete") < next(
         i
         for i, e in enumerate(events)
-        if e.get("status") == "composing"
-        and e.get("reason") == "resume_promise_continuation"
+        if e.get("status") == "composing" and e.get("reason") == "resume_promise_continuation"
     )
     assert "".join(tokens).endswith(final_text)
     assert len(_nudge_messages(llm.calls[3])) == 1
@@ -1174,11 +1092,7 @@ async def test_truncated_streamed_rescue_step_follows_every_streaming_event():
 
     assert response.content == "Part one and part two."
     assert len(llm.calls) == 4
-    flagged_idx = [
-        i
-        for i, e in enumerate(events)
-        if e.get("status") == "llm_step" and e.get("empty_response_retry")
-    ]
+    flagged_idx = [i for i, e in enumerate(events) if e.get("status") == "llm_step" and e.get("empty_response_retry")]
     assert len(flagged_idx) == 1
     step = events[flagged_idx[0]]
     assert step.get("llm_raw_response") == "Part one and part two."
@@ -1189,9 +1103,7 @@ async def test_truncated_streamed_rescue_step_follows_every_streaming_event():
     }
     # One ``streaming`` before the rescue, one before the continuation —
     # and the flagged step after ALL of them (the labeller hazard).
-    streaming_idx = [
-        i for i, e in enumerate(events) if e.get("status") == "streaming"
-    ]
+    streaming_idx = [i for i, e in enumerate(events) if e.get("status") == "streaming"]
     assert len(streaming_idx) >= 2
     assert flagged_idx[0] > streaming_idx[-1]
 
@@ -1400,7 +1312,7 @@ class TestEndsWithResumePromise:
             # Quoted closing questions: the question veto must see through
             # trailing quote/markdown delimiters.
             "\u201cI'll resume the draft?\u201d",
-            "\"I'll resume the draft?\"",
+            '"I\'ll resume the draft?"',
             # Blocked/modal-state closings: a copula or modal after the
             # promise-shaped phrase reasons about the action instead of
             # committing to it — shared veto across ALL alternatives, not
@@ -1524,9 +1436,7 @@ def test_retracted_streamed_rescue_relabels_eval_trace_span():
     assert final[0]["description"].endswith("final answer")
 
     # No LLM span at all: nothing to relabel, no crash.
-    assert not _relabel_retracted_llm_span(
-        [{"type": "tool", "description": "Tool call: x"}], 1, "stall_continuation"
-    )
+    assert not _relabel_retracted_llm_span([{"type": "tool", "description": "Tool call: x"}], 1, "stall_continuation")
 
 
 def test_patch_rescued_llm_span_folds_rescue_payload_into_closed_span():
@@ -1576,6 +1486,4 @@ def test_patch_rescued_llm_span_folds_rescue_payload_into_closed_span():
     assert traces[0]["description"] == "Tool call: noop_tool"
 
     # No LLM span at all: nothing to patch, no crash.
-    assert not _patch_rescued_llm_span(
-        [{"type": "tool", "description": "Tool call: x"}], payload
-    )
+    assert not _patch_rescued_llm_span([{"type": "tool", "description": "Tool call: x"}], payload)

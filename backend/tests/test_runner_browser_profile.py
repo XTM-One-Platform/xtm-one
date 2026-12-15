@@ -15,9 +15,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-
 from app.services import runner_transport
-from app.services.runners import BROWSER_PROFILE_KEY, delivery_payload, with_browser_profile
+from app.services.runners import (BROWSER_PROFILE_KEY, delivery_payload,
+                                  with_browser_profile)
 
 
 def _key(runner_id, user_id) -> str:

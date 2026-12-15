@@ -9,18 +9,12 @@ from unittest.mock import AsyncMock
 
 import jwt as pyjwt
 import pytest
-
 from app.core import xtm_auth, xtm_hub_key
 from app.core.config import settings
 from app.core.security import PUBLISHED_SECRET_KEYS
-from app.core.xtm_hub_key import (
-    ASSERTION_AUDIENCE,
-    PLATFORM_IDENTIFIER,
-    XtmHubKeyUnavailableError,
-    derive_key,
-    instance_key,
-    key_version,
-)
+from app.core.xtm_hub_key import (ASSERTION_AUDIENCE, PLATFORM_IDENTIFIER,
+                                  XtmHubKeyUnavailableError, derive_key,
+                                  instance_key, key_version)
 from app.models.platform_settings import PlatformSettings
 
 _SECRET = "x" * 24 + "-a-strong-test-secret-key"

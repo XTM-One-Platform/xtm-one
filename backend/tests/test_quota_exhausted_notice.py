@@ -14,7 +14,6 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-
 from app.core import database
 from app.core import redis as redis_module
 from app.services import notify
@@ -85,7 +84,9 @@ async def test_the_first_refusal_of_the_day_notifies_the_owner_and_the_admins(wo
     admin = str(uuid.uuid4())
     world["admins"] = [admin, str(owner)]
 
-    sent = await notice.notify_quota_exhausted_once(assignment, agent, "Agentic quota exceeded", where="delivery", now=NOW)
+    sent = await notice.notify_quota_exhausted_once(
+        assignment, agent, "Agentic quota exceeded", where="delivery", now=NOW
+    )
 
     assert sent is True
     # The owner first, the administrators after, each once (the owner is also an admin here).
@@ -107,7 +108,9 @@ async def test_later_refusals_the_same_day_send_nothing(world):
 
     assert await notice.notify_quota_exhausted_once(assignment, agent, "spent", where="delivery", now=NOW) is True
     assert await notice.notify_quota_exhausted_once(assignment, agent, "spent", where="dequeue", now=NOW) is False
-    assert await notice.notify_quota_exhausted_once(other_assignment, agent, "spent", where="delivery", now=NOW) is False
+    assert (
+        await notice.notify_quota_exhausted_once(other_assignment, agent, "spent", where="delivery", now=NOW) is False
+    )
 
     assert len(world["sent"]) == 1
 

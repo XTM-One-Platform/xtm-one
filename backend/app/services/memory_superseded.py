@@ -37,11 +37,10 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import or_, select
-from sqlalchemy.orm import aliased
-
 from app.core.utils import format_exception_message, safe_uuid
 from app.models.agent_memory_entry import AgentMemoryEntry
+from sqlalchemy import or_, select
+from sqlalchemy.orm import aliased
 
 logger = logging.getLogger(__name__)
 

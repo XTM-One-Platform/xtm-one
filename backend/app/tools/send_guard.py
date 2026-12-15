@@ -194,13 +194,15 @@ def _redis_key(sender: str, fp: SendFingerprint) -> str:
 
 def format_refusal(earlier: EarlierSend, *, now: float | None = None) -> str:
     """The tool result of a refused duplicate: one paragraph, naming the earlier call."""
-    when = "earlier in this run" if earlier.same_run else (
-        f"{max(0, int((now or time.time()) - earlier.at))} s ago by this agent in another run"
+    when = (
+        "earlier in this run"
+        if earlier.same_run
+        else (f"{max(0, int((now or time.time()) - earlier.at))} s ago by this agent in another run")
     )
     return (
         f"[Duplicate send] Not sent: the same message to the same recipients was already sent {when} "
         f"(call {earlier.call_id}). Do not send it again. If a second identical send is really "
-        f"intended, repeat the call with \"{ALLOW_DUPLICATE}\": true."
+        f'intended, repeat the call with "{ALLOW_DUPLICATE}": true.'
     )
 
 

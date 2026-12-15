@@ -25,28 +25,21 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import func, select
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import get_current_user, require_admin
 from app.api.v1.helpers import parse_path_id
 from app.core.database import get_db
 from app.models.feedback_criterion import FeedbackCriterion
 from app.models.user import User
 from app.services.audit import log_audit
-from app.services.feedback_criteria import (
-    CriterionError,
-    CriterionType,
-    assert_weights_usable,
-    base_key,
-    load_criteria,
-    unique_key,
-    validate_shape,
-    validate_weight,
-)
+from app.services.feedback_criteria import (CriterionError, CriterionType,
+                                            assert_weights_usable, base_key,
+                                            load_criteria, unique_key,
+                                            validate_shape, validate_weight)
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 router = APIRouter()
 
@@ -135,8 +128,8 @@ def _unprocessable(exc: CriterionError) -> HTTPException:
 
 
 async def _assert_name_free(db: AsyncSession, name: str, *, exclude_id: uuid.UUID | None = None) -> None:
-    query = select(func.count()).select_from(FeedbackCriterion).where(
-        func.lower(FeedbackCriterion.name) == name.lower()
+    query = (
+        select(func.count()).select_from(FeedbackCriterion).where(func.lower(FeedbackCriterion.name) == name.lower())
     )
     if exclude_id is not None:
         query = query.where(FeedbackCriterion.id != exclude_id)
@@ -181,9 +174,7 @@ async def create_feedback_criterion(
         )
         weight = validate_weight(body.weight)
         existing = await load_criteria(db, include_disabled=True)
-        assert_weights_usable(
-            [row.weight for row in existing if row.enabled] + ([weight] if body.enabled else [])
-        )
+        assert_weights_usable([row.weight for row in existing if row.enabled] + ([weight] if body.enabled else []))
     except CriterionError as exc:
         raise _unprocessable(exc) from exc
     await _assert_name_free(db, name)
@@ -247,12 +238,8 @@ async def update_feedback_criterion(
         )
         weight = validate_weight(body.weight) if "weight" in sent else row.weight
         enabled = body.enabled if "enabled" in sent else row.enabled
-        others = [
-            other for other in await load_criteria(db, include_disabled=True) if other.id != row.id
-        ]
-        assert_weights_usable(
-            [other.weight for other in others if other.enabled] + ([weight] if enabled else [])
-        )
+        others = [other for other in await load_criteria(db, include_disabled=True) if other.id != row.id]
+        assert_weights_usable([other.weight for other in others if other.enabled] + ([weight] if enabled else []))
     except CriterionError as exc:
         raise _unprocessable(exc) from exc
     if name.lower() != row.name.lower():

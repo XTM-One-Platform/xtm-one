@@ -47,25 +47,23 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlparse
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core import totp
 from app.core.secret_refs import is_secret_reference
 from app.core.security import decrypt_json, encrypt_value
-from app.models.browser_profile import (
-    KEEPALIVE_MINUTES_DEFAULT,
-    MFA_TIMEOUT_DEFAULT,
-    SESSION_ACTIVE,
-    SESSION_AWAITING_MFA,
-    SESSION_EXPIRED,
-    SESSION_NONE,
-    SESSION_SAVE_TIMEOUT_DEFAULT,
-    SESSION_UNVERIFIED,
-    SIGN_IN_TIMEOUT_DEFAULT,
-    BrowserProfile,
-)
-from app.services.browser_profiles.browser import TargetPolicy, browser_options, normalise_hosts, target_policy
+from app.models.browser_profile import (KEEPALIVE_MINUTES_DEFAULT,
+                                        MFA_TIMEOUT_DEFAULT, SESSION_ACTIVE,
+                                        SESSION_AWAITING_MFA, SESSION_EXPIRED,
+                                        SESSION_NONE,
+                                        SESSION_SAVE_TIMEOUT_DEFAULT,
+                                        SESSION_UNVERIFIED,
+                                        SIGN_IN_TIMEOUT_DEFAULT,
+                                        BrowserProfile)
+from app.services.browser_profiles.browser import (TargetPolicy,
+                                                   browser_options,
+                                                   normalise_hosts,
+                                                   target_policy)
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 #: Selectors a profile may give the sign-in, tried before its own heuristics.
 LOGIN_CONFIG_KEYS: tuple[str, ...] = (
@@ -691,7 +689,8 @@ async def resolved_snapshot(profile: BrowserProfile) -> ProfileSnapshot:
     ``credential_failures`` (recorded on the profile, shown on its page); a
     TOTP secret that is not a base32 key or an otpauth:// URI likewise.
     """
-    from app.services.vault import SecretUnavailableError, owner_of, resolve_secret_text
+    from app.services.vault import (SecretUnavailableError, owner_of,
+                                    resolve_secret_text)
 
     snap = snapshot(profile)
     if not snap.referenced:
@@ -741,7 +740,8 @@ async def resolve_profile_id_prefix(db: AsyncSession, profile_id: str, user_id: 
     the candidates when it starts several (``builtin_tools/id_prefix.py``).
     The tools call it; the REST routes keep the full id."""
     from app.api.v1.helpers import get_user_group_ids, user_visible_filter
-    from app.services.builtin_tools.id_prefix import id_prefix, resolve_id_prefix
+    from app.services.builtin_tools.id_prefix import (id_prefix,
+                                                      resolve_id_prefix)
 
     if id_prefix(profile_id) is None:
         return profile_id, None

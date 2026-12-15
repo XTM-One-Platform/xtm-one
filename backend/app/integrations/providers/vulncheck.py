@@ -42,15 +42,10 @@ import re
 from typing import Any
 
 import httpx
-
 from app.core.egress import egress_client
 from app.integrations.base import BaseIntegration, OAuthDefaults
-from app.integrations.http import (
-    bearer_auth_headers,
-    format_entity_list,
-    format_pagination_hint,
-    safe_request,
-)
+from app.integrations.http import (bearer_auth_headers, format_entity_list,
+                                   format_pagination_hint, safe_request)
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 logger = logging.getLogger(__name__)
@@ -223,14 +218,7 @@ def _summarize_doc(doc: dict) -> str:
     """
     if not isinstance(doc, dict):
         return f"  {_trunc(doc, 160)}"
-    ident = (
-        doc.get("id")
-        or doc.get("cve")
-        or doc.get("cveId")
-        or doc.get("name")
-        or doc.get("_id")
-        or "?"
-    )
+    ident = doc.get("id") or doc.get("cve") or doc.get("cveId") or doc.get("name") or doc.get("_id") or "?"
     if isinstance(ident, list):
         ident = ", ".join(str(i) for i in ident[:3]) or "?"
     label = (
@@ -378,8 +366,7 @@ def build_tools(
             indexes = [
                 i
                 for i in indexes
-                if needle in str(i.get("name", "")).lower()
-                or needle in str(i.get("description", "")).lower()
+                if needle in str(i.get("name", "")).lower() or needle in str(i.get("description", "")).lower()
             ]
         # The tool contract promises alphabetical order - do not rely on the
         # API's (undocumented) ordering.
@@ -393,9 +380,7 @@ def build_tools(
             _fmt,
             noun="licensed index",
             total=len(indexes),
-            empty_msg=(
-                "No indexes matched." if needle else "No indexes licensed for this key."
-            ),
+            empty_msg=("No indexes matched." if needle else "No indexes licensed for this key."),
         )
 
     async def query_vulncheck_index(
@@ -482,9 +467,7 @@ def build_tools(
         last_err: str | None = None
         any_success = False
         for index in order:
-            payload, err = await _get_index(
-                index, f"lookup {cve}", {"cve": cve, "limit": 1}
-            )
+            payload, err = await _get_index(index, f"lookup {cve}", {"cve": cve, "limit": 1})
             if err:
                 last_err = err
                 continue
@@ -527,18 +510,14 @@ def build_tools(
             )
 
         header = f"{cve} IS in the VulnCheck KEV:\n" if cve and docs else ""
-        return header + format_entity_list(
-            docs, _fmt, noun="KEV entry", total=_meta_total(payload)
-        )
+        return header + format_entity_list(docs, _fmt, noun="KEV entry", total=_meta_total(payload))
 
     async def get_vulncheck_exploits(cve: str, limit: int = 25) -> str:
         """Exploit intelligence for a CVE (maturity, PoC URLs, TA/ransomware/botnet)."""
         cve = str(cve or "").strip().upper()
         if not _is_valid_cve_id(cve):
             return "Error: a valid CVE id is required, e.g. CVE-2024-3400."
-        payload, err = await _get_index(
-            "exploits", f"exploits for {cve}", {"cve": cve, "limit": _clamp_limit(limit)}
-        )
+        payload, err = await _get_index("exploits", f"exploits for {cve}", {"cve": cve, "limit": _clamp_limit(limit)})
         if err:
             return err
         docs = payload.get("data") or []
@@ -560,10 +539,7 @@ def build_tools(
             f"  In CISA KEV: {record.get('inKEV')} | In VulnCheck KEV: {record.get('inVCKEV')}",
         ]
         if epss:
-            lines.append(
-                f"  EPSS: {epss.get('epss_score', 'N/A')} "
-                f"(percentile {epss.get('epss_percentile', 'N/A')})"
-            )
+            lines.append(f"  EPSS: {epss.get('epss_score', 'N/A')} (percentile {epss.get('epss_percentile', 'N/A')})")
         if counts:
             lines.append(
                 f"  Counts - exploits: {counts.get('exploits', 0)} | "
@@ -681,15 +657,10 @@ def build_tools(
                 head += f" - {_trunc(title, 90)}"
             return head + (f"\n    {desc}" if desc else "")
 
-        out = format_entity_list(
-            docs, _fmt, noun="advisory", total=meta.get("total")
-        )
+        out = format_entity_list(docs, _fmt, noun="advisory", total=meta.get("total"))
         pages = meta.get("pages")
         if isinstance(pages, int) and params["page"] < pages:
-            out += (
-                f"\n[Page {params['page']} of {pages} - pass page={params['page'] + 1} "
-                "for more.]"
-            )
+            out += f"\n[Page {params['page']} of {pages} - pass page={params['page'] + 1} for more.]"
         return out
 
     # ======================================================================
@@ -725,9 +696,7 @@ def build_tools(
             params["cursor"] = cursor
         else:
             params["start_cursor"] = "true"
-        payload, err = await _get_index(
-            "threat-actors", "list threat actors", params, timeout=45
-        )
+        payload, err = await _get_index("threat-actors", "list threat actors", params, timeout=45)
         if err:
             return err
         docs = payload.get("data") or []
@@ -747,9 +716,7 @@ def build_tools(
                 + (f"\n    Targets CVEs: {_trunc(cve_str, 200)}" if cve_str else "")
             )
 
-        out = format_entity_list(
-            docs, _fmt, noun="threat actor", total=_meta_total(payload)
-        )
+        out = format_entity_list(docs, _fmt, noun="threat actor", total=_meta_total(payload))
         nxt = _next_cursor(payload)
         if nxt:
             out += format_pagination_hint(nxt, param_name="cursor")
@@ -776,9 +743,7 @@ def build_tools(
             params["cursor"] = cursor
         else:
             params["start_cursor"] = "true"
-        payload, err = await _get_index(
-            "ransomware", "list ransomware", params, timeout=45
-        )
+        payload, err = await _get_index("ransomware", "list ransomware", params, timeout=45)
         if err:
             return err
         docs = payload.get("data") or []
@@ -786,15 +751,11 @@ def build_tools(
         def _fmt(d: dict) -> str:
             cves = d.get("cve") or []
             cve_str = ", ".join(cves) if isinstance(cves, list) else str(cves)
-            return (
-                f"  {d.get('ransomware_family', '?')} | "
-                f"added: {d.get('date_added') or '?'}"
-                + (f"\n    Exploits CVEs: {_trunc(cve_str, 200)}" if cve_str else "")
+            return f"  {d.get('ransomware_family', '?')} | added: {d.get('date_added') or '?'}" + (
+                f"\n    Exploits CVEs: {_trunc(cve_str, 200)}" if cve_str else ""
             )
 
-        out = format_entity_list(
-            docs, _fmt, noun="ransomware family", total=_meta_total(payload)
-        )
+        out = format_entity_list(docs, _fmt, noun="ransomware family", total=_meta_total(payload))
         nxt = _next_cursor(payload)
         if nxt:
             out += format_pagination_hint(nxt, param_name="cursor")
@@ -829,15 +790,11 @@ def build_tools(
         def _fmt(d: dict) -> str:
             cves = d.get("cve") or []
             cve_str = ", ".join(cves) if isinstance(cves, list) else str(cves)
-            return (
-                f"  {d.get('botnet_name') or d.get('botnet') or '?'} | "
-                f"added: {d.get('date_added') or '?'}"
-                + (f"\n    Exploits CVEs: {_trunc(cve_str, 200)}" if cve_str else "")
+            return f"  {d.get('botnet_name') or d.get('botnet') or '?'} | added: {d.get('date_added') or '?'}" + (
+                f"\n    Exploits CVEs: {_trunc(cve_str, 200)}" if cve_str else ""
             )
 
-        out = format_entity_list(
-            docs, _fmt, noun="botnet", total=_meta_total(payload)
-        )
+        out = format_entity_list(docs, _fmt, noun="botnet", total=_meta_total(payload))
         nxt = _next_cursor(payload)
         if nxt:
             out += format_pagination_hint(nxt, param_name="cursor")
@@ -860,9 +817,7 @@ def build_tools(
             params["cursor"] = cursor
         else:
             params["start_cursor"] = "true"
-        payload, err = await _get_index(
-            "initial-access", "initial access intelligence", params, timeout=45
-        )
+        payload, err = await _get_index("initial-access", "initial access intelligence", params, timeout=45)
         if err:
             return err
         docs = payload.get("data") or []
@@ -870,14 +825,11 @@ def build_tools(
         def _fmt(d: dict) -> str:
             cpes = d.get("vulnerable_cpes") or []
             cpe_str = ", ".join(cpes[:3]) + (f" (+{len(cpes) - 3})" if len(cpes) > 3 else "")
-            return (
-                f"  {d.get('cve', '?')} | in CISA KEV: {d.get('in_kev')}"
-                + (f"\n    Vulnerable CPEs: {cpe_str}" if cpes else "")
+            return f"  {d.get('cve', '?')} | in CISA KEV: {d.get('in_kev')}" + (
+                f"\n    Vulnerable CPEs: {cpe_str}" if cpes else ""
             )
 
-        out = format_entity_list(
-            docs, _fmt, noun="initial-access entry", total=_meta_total(payload)
-        )
+        out = format_entity_list(docs, _fmt, noun="initial-access entry", total=_meta_total(payload))
         nxt = _next_cursor(payload)
         if nxt:
             out += format_pagination_hint(nxt, param_name="cursor")
@@ -924,9 +876,7 @@ def build_tools(
             params["cursor"] = cursor
         else:
             params["start_cursor"] = "true"
-        payload, err = await _get_index(
-            f"ipintel-{window}", "IP intelligence", params, timeout=45
-        )
+        payload, err = await _get_index(f"ipintel-{window}", "IP intelligence", params, timeout=45)
         if err:
             return err
         docs = payload.get("data") or []
@@ -958,10 +908,7 @@ def build_tools(
         """Get the attacker IP denylist for a VulnCheck IP tag (e.g. vulncheck-c2)."""
         tag = (tag or "").strip().lower()
         if not _is_valid_tag_filter(tag):
-            return (
-                "Error: a valid IP tag name is required (e.g. 'vulncheck-c2'). "
-                "Tag names are lowercase slugs."
-            )
+            return "Error: a valid IP tag name is required (e.g. 'vulncheck-c2'). Tag names are lowercase slugs."
         # No ``format`` param on purpose: the documented default response is
         # newline-separated (built for firewall EDL/DBL consumption), which is
         # exactly what the line parser below expects. ``format=json`` is an
@@ -993,10 +940,7 @@ def build_tools(
         """Get the Protective DNS hostname denylist for a VulnCheck tag."""
         tag = (tag or "").strip().lower()
         if not _is_valid_tag_filter(tag):
-            return (
-                "Error: a valid list name is required (e.g. 'vulncheck-c2'). "
-                "List names are lowercase slugs."
-            )
+            return "Error: a valid list name is required (e.g. 'vulncheck-c2'). List names are lowercase slugs."
         # No ``format`` param on purpose: the documented default response is
         # newline-separated (built for Protective DNS denylist consumption),
         # which is exactly what the line parser below expects.
@@ -1017,10 +961,7 @@ def build_tools(
             return f"The Protective DNS list '{tag}' currently lists no hostnames."
         cap = _clamp_limit(limit, default=100, max_value=_TAG_MAX_LIMIT)
         shown = hosts[:cap]
-        out = (
-            f"Protective DNS list '{tag}' - {len(hosts)} hostname(s) "
-            "(for DNS-layer blocking):\n"
-        )
+        out = f"Protective DNS list '{tag}' - {len(hosts)} hostname(s) (for DNS-layer blocking):\n"
         out += "\n".join(f"  {h}" for h in shown)
         if len(hosts) > len(shown):
             out += f"\n[Showing {len(shown)} of {len(hosts)} - raise limit for more.]"
@@ -1137,10 +1078,7 @@ def build_tools(
             purls = [purls]
         cleaned = [str(p).strip() for p in (purls or []) if str(p or "").strip()]
         if not cleaned:
-            return (
-                "Error: provide at least one PURL, e.g. pkg:npm/lodash@4.17.20 or "
-                "pkg:pypi/django@3.2.0."
-            )
+            return "Error: provide at least one PURL, e.g. pkg:npm/lodash@4.17.20 or pkg:pypi/django@3.2.0."
         if len(cleaned) > 100:
             return f"Error: too many PURLs ({len(cleaned)}). Submit at most 100 per call."
         async with _client(timeout=45) as client:
@@ -1181,9 +1119,7 @@ def build_tools(
             empty_msg="None of the submitted PURLs matched a known vulnerability.",
         )
 
-    async def identify_vulncheck_product(
-        vendor: str = "", product: str = "", version: str = ""
-    ) -> str:
+    async def identify_vulncheck_product(vendor: str = "", product: str = "", version: str = "") -> str:
         """Resolve a (vendor, product, version) query to best-match CPE + PURL identifiers."""
         params: dict[str, Any] = {}
         # Strip BEFORE the truthiness check (same rationale as search_vulncheck_cpe).
@@ -1224,9 +1160,7 @@ def build_tools(
             identifiers = (entry or {}).get("identifiers") or {}
             cpes = [_identifier(c) for c in (identifiers.get("cpe") or []) if c]
             purls = [_identifier(p) for p in (identifiers.get("purl") or []) if p]
-            label = " ".join(
-                str(ident.get(k)) for k in ("vendor", "product", "version") if ident.get(k)
-            )
+            label = " ".join(str(ident.get(k)) for k in ("vendor", "product", "version") if ident.get(k))
             lines.append(f"  {label or '?'}")
             if cpes:
                 lines.append(f"    CPE: {', '.join(cpes[:5])}")
@@ -1255,19 +1189,12 @@ def build_tools(
             if err:
                 return err
             body = resp.text or ""
-        rules = [
-            line.strip()
-            for line in body.splitlines()
-            if line.strip() and not line.strip().startswith("#")
-        ]
+        rules = [line.strip() for line in body.splitlines() if line.strip() and not line.strip().startswith("#")]
         if not rules:
             return f"No {rule_type} Initial Access Intelligence rules are available for this key."
         cap = _clamp_limit(limit, default=50, max_value=500)
         shown = rules[:cap]
-        out = (
-            f"VulnCheck Initial Access Intelligence {rule_type} rules "
-            f"({len(rules)} total):\n"
-        )
+        out = f"VulnCheck Initial Access Intelligence {rule_type} rules ({len(rules)} total):\n"
         # Rules must stay deployable: Suricata/Snort signatures routinely exceed
         # 300 chars, so cap generously instead of using the default _trunc limit.
         out += "\n".join(f"  {_trunc(r, 2000)}" for r in shown)
@@ -1297,9 +1224,7 @@ def build_tools(
     executor.register("search_vulncheck_cpe", search_vulncheck_cpe)
     executor.register("lookup_vulncheck_purls", lookup_vulncheck_purls)
     executor.register("identify_vulncheck_product", identify_vulncheck_product)
-    executor.register(
-        "get_vulncheck_initial_access_rules", get_vulncheck_initial_access_rules
-    )
+    executor.register("get_vulncheck_initial_access_rules", get_vulncheck_initial_access_rules)
 
     return [
         ToolDefinition(

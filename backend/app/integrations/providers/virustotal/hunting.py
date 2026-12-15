@@ -17,19 +17,8 @@ from urllib.parse import quote
 from app.integrations.http import format_pagination_hint, safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._common import (
-    _PROVIDER,
-    _SOURCE,
-    as_int,
-    attributes_of,
-    clamp,
-    client,
-    csv_list,
-    cursor_of,
-    data_of,
-    trunc,
-    ts,
-)
+from ._common import (_PROVIDER, _SOURCE, as_int, attributes_of, clamp, client,
+                      csv_list, cursor_of, data_of, trunc, ts)
 
 _RULESETS = "intelligence/hunting_rulesets"
 _NOTIFICATIONS = "intelligence/hunting_notifications"
@@ -82,9 +71,7 @@ def _format_job(obj: dict[str, Any]) -> str:
     )
 
 
-def register(
-    api: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     """Register Livehunt + Retrohunt tools and return their definitions."""
 
     # -- Livehunt rulesets ----------------------------------------------------
@@ -304,11 +291,7 @@ def register(
                 continue
             attrs = attributes_of(obj)
             tags = attrs.get("tags")
-            tag_str = (
-                f" [{trunc(', '.join(str(t) for t in tags[:6]), 200)}]"
-                if isinstance(tags, list) and tags
-                else ""
-            )
+            tag_str = f" [{trunc(', '.join(str(t) for t in tags[:6]), 200)}]" if isinstance(tags, list) and tags else ""
             lines.append(
                 f"  rule '{trunc(attrs.get('rule_name'), 100) or '?'}'{tag_str} matched at "
                 f"{ts(attrs.get('date')) or '?'} (notification id: {trunc(obj.get('id'), 80) or '?'})"
@@ -401,8 +384,7 @@ def register(
             f"Retrohunt job {trunc(obj.get('id'), 80) or trunc(job_id, 80)}:",
             f"Status: {trunc(attrs.get('status'), 40) or '?'}"
             + (f" ({progress:.0f}%)" if isinstance(progress, (int, float)) else ""),
-            f"Matches: {trunc(attrs.get('num_matches'), 20) or 0} | "
-            f"Corpus: {trunc(attrs.get('corpus'), 20) or 'main'}",
+            f"Matches: {trunc(attrs.get('num_matches'), 20) or 0} | Corpus: {trunc(attrs.get('corpus'), 20) or 'main'}",
             f"Created: {ts(attrs.get('creation_date')) or '?'} UTC",
         ]
         scanned = attrs.get("scanned_bytes")
@@ -437,10 +419,7 @@ def register(
                 continue
             epoch = _to_epoch(raw)
             if epoch is None:
-                return (
-                    f"Error: {field}_time must be an ISO date/datetime "
-                    "(e.g. 2025-01-01) or a UNIX epoch timestamp."
-                )
+                return f"Error: {field}_time must be an ISO date/datetime (e.g. 2025-01-01) or a UNIX epoch timestamp."
             time_range[field] = epoch
         if time_range:
             attributes["time_range"] = time_range

@@ -40,7 +40,6 @@ from collections.abc import Awaitable, Callable, Iterable
 import anyio
 import httpcore
 import httpx
-
 from app.core.destination_policy import IPAddress
 
 logger = logging.getLogger(__name__)

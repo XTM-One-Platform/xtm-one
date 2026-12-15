@@ -11,14 +11,11 @@ import base64
 from types import SimpleNamespace
 from typing import Any
 
-import pytest
-
 import app.integrations.providers.microsoft as ms
+import pytest
 from app.integrations.providers.microsoft import mail
 from app.integrations.providers.microsoft._thread_reply import (
-    THREAD_IN_REPLY_TO_HEADER,
-    THREAD_REFERENCES_HEADER,
-)
+    THREAD_IN_REPLY_TO_HEADER, THREAD_REFERENCES_HEADER)
 from app.tools.base import CallableToolExecutor, ToolCall
 
 ORIGINAL = "AAMkAGI2NGVhZTVlLTI1OGMtNDI4My1iZmVmLTI1ZmM5OWM5MTIwNgBGAAAAAADUuTJK1K9aTpCdqXop_4NaBwCdORIGINAL"

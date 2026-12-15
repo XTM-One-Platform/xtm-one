@@ -15,9 +15,9 @@ from redis.asyncio.connection import Connection
 from redis.asyncio.retry import Retry
 from redis.asyncio.sentinel import MasterNotFoundError, Sentinel
 from redis.backoff import NoBackoff
-
 from tests import redis_unreachable
-from tests.redis_unreachable import REFUSAL, UNREACHABLE_HOST, RefusedConnection
+from tests.redis_unreachable import (REFUSAL, UNREACHABLE_HOST,
+                                     RefusedConnection)
 
 
 @pytest.fixture

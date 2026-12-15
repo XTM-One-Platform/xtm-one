@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 
 import pytest
-
 from app.services.agent_accounts import triage
 from app.services.agent_accounts.providers import MessageMark
 from app.services.agent_accounts.rules import RuleError
@@ -44,7 +43,13 @@ def test_no_reply_where_a_reply_was_required_goes_to_the_owner():
 
 @pytest.mark.parametrize(
     "text",
-    ["Sure, I will send it.", "[]", "", _answer(decision="ignore", reply="", note=""), _answer(decision="reply", reply="  ", note="")],
+    [
+        "Sure, I will send it.",
+        "[]",
+        "",
+        _answer(decision="ignore", reply="", note=""),
+        _answer(decision="reply", reply="  ", note=""),
+    ],
     ids=["prose", "list", "empty", "unknown", "empty-reply"],
 )
 def test_anything_else_is_no_decision(text):
@@ -59,9 +64,22 @@ def test_a_fenced_answer_and_a_long_note_are_read():
 
 def test_the_mailbox_actions_are_stored_whole_and_checked():
     assert triage.normalize_mailbox_actions(None) is None
-    stored = triage.normalize_mailbox_actions({"mark_read_no_reply": True, "category_replied": "  ", "category_no_reply": None})
-    assert stored == {**triage.DEFAULT_MAILBOX_ACTIONS, "mark_read_no_reply": True, "category_replied": "", "category_no_reply": ""}
-    for bad in ({"flag": True}, {"flag_needs_owner": "yes"}, {"category_replied": 3}, {"category_replied": "x" * 256}, []):
+    stored = triage.normalize_mailbox_actions(
+        {"mark_read_no_reply": True, "category_replied": "  ", "category_no_reply": None}
+    )
+    assert stored == {
+        **triage.DEFAULT_MAILBOX_ACTIONS,
+        "mark_read_no_reply": True,
+        "category_replied": "",
+        "category_no_reply": "",
+    }
+    for bad in (
+        {"flag": True},
+        {"flag_needs_owner": "yes"},
+        {"category_replied": 3},
+        {"category_replied": "x" * 256},
+        [],
+    ):
         with pytest.raises(RuleError):
             triage.normalize_mailbox_actions(bad)
 

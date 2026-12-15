@@ -23,16 +23,8 @@ import re
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._common import (
-    OFFSET_PROP,
-    TENANT_PROP,
-    _as_int,
-    _grc_link,
-    _page,
-    _resolve_tenant,
-    _text,
-    _trpc,
-)
+from ._common import (OFFSET_PROP, TENANT_PROP, _as_int, _grc_link, _page,
+                      _resolve_tenant, _text, _trpc)
 
 logger = logging.getLogger(__name__)
 
@@ -149,15 +141,16 @@ def _fmt_run(r: dict) -> str:
     return line + f" (run id: {r.get('id')})"
 
 
-def register(
-    base_url: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(base_url: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     async def list_opencrq_connectors(tenant_id: str = "") -> str:
         tenant, err = await _resolve_tenant(base_url, headers, _text(tenant_id))
         if err:
             return err
         connectors, err = await _trpc(
-            base_url, headers, "connectors.listConnectors", "list connectors",
+            base_url,
+            headers,
+            "connectors.listConnectors",
+            "list connectors",
             tenant_id=tenant,
         )
         if err:
@@ -183,10 +176,7 @@ def register(
         lines = [f"OpenCRQ connectors ({len(connectors)}):"]
         for c in connectors:
             source = c.get("source", "?")
-            line = (
-                f"- {source} ({c.get('domain', '?')}, {c.get('mechanism', '?')}): "
-                f"{c.get('state', '?')}"
-            )
+            line = f"- {source} ({c.get('domain', '?')}, {c.get('mechanism', '?')}): {c.get('state', '?')}"
             reason = _state_reason(c)
             if source == _STREAM_SOURCE and stream_missing:
                 reason = f"{reason}; {stream_missing}" if reason else stream_missing
@@ -213,9 +203,7 @@ def register(
                 lines.append(link)
         return "\n".join(lines)
 
-    async def list_opencrq_connector_syncs(
-        source: str = "", offset: int = 0, tenant_id: str = ""
-    ) -> str:
+    async def list_opencrq_connector_syncs(source: str = "", offset: int = 0, tenant_id: str = "") -> str:
         source = _text(source).lower()
         if source not in CONNECTOR_SOURCES:
             return "source must be one of: " + ", ".join(CONNECTOR_SOURCES) + "."
@@ -227,8 +215,11 @@ def register(
             return err
         if source == _STREAM_SOURCE:
             stream, err = await _trpc(
-                base_url, headers, "connectors.getStreamState",
-                "get connector stream state", input={"source": source},
+                base_url,
+                headers,
+                "connectors.getStreamState",
+                "get connector stream state",
+                input={"source": source},
                 tenant_id=tenant,
             )
             if err:
@@ -245,14 +236,15 @@ def register(
             if stream.get("backfillPercent") is not None:
                 lines.append(f"  Backfill: {stream['backfillPercent']}%")
             if stream.get("objectsRead") is not None:
-                lines.append(
-                    f"  Objects read: {stream['objectsRead']}, held: "
-                    f"{stream.get('objectsHeld', '?')}"
-                )
+                lines.append(f"  Objects read: {stream['objectsRead']}, held: {stream.get('objectsHeld', '?')}")
             return "\n".join(lines)
         runs, err = await _trpc(
-            base_url, headers, "connectors.listRuns", "list connector syncs",
-            input={"source": source}, tenant_id=tenant,
+            base_url,
+            headers,
+            "connectors.listRuns",
+            "list connector syncs",
+            input={"source": source},
+            tenant_id=tenant,
         )
         if err:
             return err
@@ -284,9 +276,7 @@ def register(
         if completed:
             # OpenCRQ answers the latest 50 completed syncs and counts them all.
             shown, more = _page(completed, offset, _COMPLETED_PAGE)
-            lines.append(
-                f"Completed ({runs.get('completedCount', len(completed))}, latest first):"
-            )
+            lines.append(f"Completed ({runs.get('completedCount', len(completed))}, latest first):")
             lines += [_fmt_run(r) for r in shown]
             if more:
                 lines.append(more)

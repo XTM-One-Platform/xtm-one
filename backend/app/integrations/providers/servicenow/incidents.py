@@ -13,19 +13,9 @@ from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._common import (
-    _MAX_BODY_CHARS,
-    _SOURCE,
-    build_encoded_query,
-    create_record,
-    disp,
-    field_lines,
-    get_record,
-    list_table,
-    record_url,
-    truncate,
-    update_record,
-)
+from ._common import (_MAX_BODY_CHARS, _SOURCE, build_encoded_query,
+                      create_record, disp, field_lines, get_record, list_table,
+                      record_url, truncate, update_record)
 
 _TABLE = "incident"
 
@@ -33,8 +23,7 @@ _TABLE = "incident"
 _STATES = "1=New, 2=In Progress, 3=On Hold, 6=Resolved, 7=Closed, 8=Canceled"
 # Compact column set for list views (keeps the payload + LLM context small).
 _LIST_FIELDS = (
-    "number,short_description,state,priority,assigned_to,assignment_group,"
-    "caller_id,opened_at,sys_updated_on,sys_id"
+    "number,short_description,state,priority,assigned_to,assignment_group,caller_id,opened_at,sys_updated_on,sys_id"
 )
 
 
@@ -87,9 +76,7 @@ def _detail_formatter(base: str) -> Any:
     return _format
 
 
-def register(
-    base: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(base: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     detail = _detail_formatter(base)
 
     async def list_servicenow_incidents(
@@ -121,9 +108,7 @@ def register(
                 "assignment_group": assignment_group,
                 "assigned_to": assigned_to,
                 "caller_id": caller,
-                "active": (
-                    None if active is None else ("true" if active else "false")
-                ),
+                "active": (None if active is None else ("true" if active else "false")),
             },
             raw_query=query,
             text=text,
@@ -144,9 +129,7 @@ def register(
 
     async def get_servicenow_incident(incident: str) -> str:
         """Get full detail of an incident by number (INC0010001) or sys_id."""
-        return await get_record(
-            base, headers, _TABLE, incident, f"get incident {incident}", detail
-        )
+        return await get_record(base, headers, _TABLE, incident, f"get incident {incident}", detail)
 
     async def create_servicenow_incident(
         short_description: str,
@@ -183,9 +166,7 @@ def register(
                 body[key] = value
         if extra_fields:
             body.update(extra_fields)
-        return await create_record(
-            base, headers, _TABLE, "create incident", body, detail
-        )
+        return await create_record(base, headers, _TABLE, "create incident", body, detail)
 
     async def update_servicenow_incident(
         incident: str,
@@ -222,13 +203,9 @@ def register(
                 body[key] = value
         if extra_fields:
             body.update(extra_fields)
-        return await update_record(
-            base, headers, _TABLE, incident, f"update incident {incident}", body, detail
-        )
+        return await update_record(base, headers, _TABLE, incident, f"update incident {incident}", body, detail)
 
-    async def add_servicenow_incident_work_note(
-        incident: str, note: str, public: bool = False
-    ) -> str:
+    async def add_servicenow_incident_work_note(incident: str, note: str, public: bool = False) -> str:
         """Add a work note (internal) or customer-visible comment to an incident.
 
         ``public=false`` (default) posts an internal work note; ``public=true``
@@ -246,10 +223,7 @@ def register(
             incident,
             f"add {'comment' if public else 'work note'} to incident {incident}",
             body,
-            lambda rec: (
-                f"Added {'comment' if public else 'work note'} to "
-                f"{disp(rec.get('number')) or incident}."
-            ),
+            lambda rec: f"Added {'comment' if public else 'work note'} to {disp(rec.get('number')) or incident}.",
         )
         return result
 
@@ -308,9 +282,7 @@ def register(
     executor.register("get_servicenow_incident", get_servicenow_incident)
     executor.register("create_servicenow_incident", create_servicenow_incident)
     executor.register("update_servicenow_incident", update_servicenow_incident)
-    executor.register(
-        "add_servicenow_incident_work_note", add_servicenow_incident_work_note
-    )
+    executor.register("add_servicenow_incident_work_note", add_servicenow_incident_work_note)
     executor.register("resolve_servicenow_incident", resolve_servicenow_incident)
     executor.register("close_servicenow_incident", close_servicenow_incident)
 

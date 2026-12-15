@@ -10,11 +10,10 @@ Replaces the narrower ``sub_agent_tasks`` model with a single source of truth.
 import uuid
 from datetime import UTC, datetime
 
+from app.core.database import Base
 from sqlalchemy import DateTime, ForeignKey, String, Text
 from sqlalchemy.dialects.postgresql import JSON, UUID
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
 
 
 class AgentDelegation(Base):
@@ -88,9 +87,7 @@ class AgentDelegation(Base):
     duration_ms: Mapped[int | None] = mapped_column(nullable=True)
 
     # Metadata (e.g. handover reason, source context)
-    metadata_json: Mapped[dict | None] = mapped_column(
-        JSON, nullable=True, default=dict
-    )
+    metadata_json: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=dict)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

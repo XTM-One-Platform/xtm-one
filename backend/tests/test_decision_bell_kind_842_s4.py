@@ -12,7 +12,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import notification_feed as feed
 from app.services.mobile_push import device_wants, push_payload
 
@@ -119,9 +118,8 @@ def test_a_phone_mutes_decisions_by_their_kind(muted: list[str], wanted: bool) -
 
 def test_a_phone_cannot_mute_a_former_kind() -> None:
     """#5257: the PATCH refuses a former decision kind (the migration moved stored ones to ``decision``)."""
-    from pydantic import ValidationError
-
     from app.api.v1.mobile_devices import UpdatePhoneRequest
+    from pydantic import ValidationError
 
     for former in ("hitl", "flow_hitl", "work_item_waiting"):
         with pytest.raises(ValidationError):

@@ -31,11 +31,10 @@ import uuid
 from datetime import UTC, datetime
 
 import sqlalchemy as sa
+from app.core.database import Base
 from sqlalchemy import DateTime, ForeignKey, Integer, String
 from sqlalchemy.dialects.postgresql import JSON, UUID
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
 
 
 class Report(Base):
@@ -43,9 +42,7 @@ class Report(Base):
 
     __tablename__ = "reports"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
 
     # Owner of the report. NULL only if the user is later deleted (SET NULL),
     # which matches ``Presentation`` / ``FileAttachment``: the artifact survives
@@ -89,15 +86,11 @@ class Report(Base):
     # report chip never requires parsing the whole spec.
     title: Mapped[str] = mapped_column(String(300), nullable=False)
     theme: Mapped[str] = mapped_column(String(50), nullable=False, default="light")
-    block_count: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=0, server_default=sa.text("0")
-    )
+    block_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=sa.text("0"))
 
     # Bumped on every in-place edit. Surfaced to the frontend so the report
     # component can tell "same report, new blocks" from "a different report".
-    revision: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=1, server_default=sa.text("1")
-    )
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default=sa.text("1"))
 
     # The validated ``ReportSpec`` (JSON-mode dump). Never raw agent input:
     # ``app.services.report_spec.validate_spec`` normalizes it first and rejects
@@ -105,9 +98,7 @@ class Report(Base):
     # and rich-text fragments carrying scripts / event handlers.
     spec: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),

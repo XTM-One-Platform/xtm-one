@@ -5,7 +5,6 @@ from __future__ import annotations
 import uuid
 
 import pytest
-
 from app.api.v1.schemas.agent_account import AgentAccountResponse
 from app.services.agent_accounts import state
 from app.services.agent_accounts.providers import AccountProvider

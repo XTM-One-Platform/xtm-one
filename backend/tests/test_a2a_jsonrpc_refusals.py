@@ -17,13 +17,12 @@ an auditor) would notice:
 import uuid
 
 import pytest
-from fastapi import FastAPI, HTTPException
-
 from app.a2a.providers import OAUTH_A2A_PROVIDER
 from app.api.v1 import a2a_server
 from app.core.database import get_db
 from app.core.utils import is_secure_transport
 from app.services import ai_state as _ai_state
+from fastapi import FastAPI, HTTPException
 from tests.a2a_chat_gate import stub_chat_gate
 from tests.a2a_server_stubs import partner_client
 
@@ -138,9 +137,7 @@ class TestOversizedBodyIsRefusedBeforeItIsParsed:
         c = _client(monkeypatch, exposure=_Exposure())
         assert _rpc(c).status_code != 413
 
-    def test_the_declared_size_is_checked_before_the_limiter_charge(
-        self, monkeypatch
-    ):
+    def test_the_declared_size_is_checked_before_the_limiter_charge(self, monkeypatch):
         """An oversized body must not need the limiter to have been consulted —
         it is refused on the header alone."""
         from app.core.config import settings as app_settings
@@ -221,9 +218,7 @@ class TestLoopbackIsNotAnHttpsExemptionInProduction:
 
         monkeypatch.setattr(app_settings, "trust_proxy_headers", False)
         monkeypatch.setattr(app_settings, "debug", False)
-        assert (
-            is_secure_transport(self._request("10.0.0.5", scheme="https")) is True
-        )
+        assert is_secure_transport(self._request("10.0.0.5", scheme="https")) is True
 
 
 class TestThrottlingWearsTheEnvelope:
@@ -371,9 +366,7 @@ class TestPlatformKeyRefusalIsAccountable:
         refusals: list[str] = []
         from app.a2a import metrics as a2a_metrics
 
-        monkeypatch.setattr(
-            a2a_metrics, "record_refusal", lambda reason: refusals.append(reason)
-        )
+        monkeypatch.setattr(a2a_metrics, "record_refusal", lambda reason: refusals.append(reason))
 
         r = c.post(
             "/a2a/tok/jsonrpc",

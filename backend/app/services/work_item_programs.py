@@ -46,7 +46,8 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.core.utils import normalize_correlation_key, safe_uuid
-from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WORK_ITEM_TERMINAL_STATUSES
+from app.models.work_item import (WORK_ITEM_OPEN_STATUSES,
+                                  WORK_ITEM_TERMINAL_STATUSES)
 
 #: The correlation key prefix of a program root.
 PROGRAM_KEY_PREFIX = "program:"
@@ -244,7 +245,8 @@ async def read_pull_requests(entries: list[dict[str, Any]], user_id: Any) -> lis
     an open one its head, draft flag and CI verdict; one no reader answers
     for is ``unread``, never guessed.
     """
-    from app.services.work_item_pull_requests import read_live_ci, read_pull_request_closings
+    from app.services.work_item_pull_requests import (
+        read_live_ci, read_pull_request_closings)
 
     entries = entries[:MAX_PULL_REQUESTS]
     closings = {(e.repo, n): e for e in await read_pull_request_closings(entries, user_id) for n in e.pr_numbers}

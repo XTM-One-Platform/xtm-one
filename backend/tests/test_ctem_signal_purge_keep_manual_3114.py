@@ -10,13 +10,14 @@ from datetime import timedelta
 from typing import Any
 
 import pytest
-from sqlalchemy import func, select
-
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.user import User
 from app.services import ctem_signal_purge as purge
-from tests.test_ctem_signal_purge_postgres import NOW, _database, _quiet, _signal, _world  # noqa: F401
+from sqlalchemy import func, select
+from tests.test_ctem_signal_purge_postgres import (NOW,  # noqa: F401
+                                                   _database, _quiet, _signal,
+                                                   _world)
 
 pytestmark = pytest.mark.integration
 

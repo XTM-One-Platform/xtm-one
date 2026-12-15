@@ -29,40 +29,24 @@ import asyncio
 import json
 
 import pytest
-
 from app.api.v1 import chat as chat_module
 from app.core.utils import chat_processing_key
 from app.services import chat_turn_guard, chat_turn_stream
-from app.services.chat_turn_stream import (
-    RESYNC,
-    TERMINAL_REASON_INTERRUPTED,
-    TERMINAL_REASON_LOST,
-    TURN_INTERRUPTED_MESSAGE,
-    TURN_LOST_MESSAGE,
-    TurnPublisher,
-    interrupted_frame,
-    journal_keys,
-    lost_turn_frame,
-    public_turn_id,
-    relay_turn_frames,
-    turn_channel,
-)
-
+from app.services.chat_turn_stream import (RESYNC, TERMINAL_REASON_INTERRUPTED,
+                                           TERMINAL_REASON_LOST,
+                                           TURN_INTERRUPTED_MESSAGE,
+                                           TURN_LOST_MESSAGE, TurnPublisher,
+                                           interrupted_frame, journal_keys,
+                                           lost_turn_frame, public_turn_id,
+                                           relay_turn_frames, turn_channel)
 # The fan-out suite's harness, reused (same precedent as
 # test_segment_delivery.py): the fixtures must be imported under their own
 # names for pytest to resolve them; the F811 noqas on the test signatures
 # cover the fixture-as-parameter shadowing.
-from tests.test_chat_turn_fanout import (  # noqa: F401
-    CONV,
-    _attached_viewer,
-    _FakeStreamRedis,
-    _patch_general_chat,
-    _start,
-    _wait_until,
-    fake_rl,
-    fanout_redis,
-    ws_env,
-)
+from tests.test_chat_turn_fanout import (CONV, _attached_viewer,  # noqa: F401
+                                         _FakeStreamRedis, _patch_general_chat,
+                                         _start, _wait_until, fake_rl,
+                                         fanout_redis, ws_env)
 from tests.test_chat_web_steering import _send, _wait_for_frame
 
 # ── Helpers ───────────────────────────────────────────────────────────────
@@ -187,9 +171,7 @@ async def test_a_resumed_stream_is_told_which_turn_it_was_resumed_into(fanout_re
             "relayed": True,
         }
         # A user message is not a turn frame: no turn id.
-        chat_turn_stream.publish_live(
-            CONV, {"type": "user_message", "message": {"id": "m"}}, origin="owner"
-        )
+        chat_turn_stream.publish_live(CONV, {"type": "user_message", "message": {"id": "m"}}, origin="owner")
         await _wait_until(lambda: sent[-1]["type"] == "user_message")
         assert "turn_id" not in sent[-1]
     finally:
@@ -198,7 +180,8 @@ async def test_a_resumed_stream_is_told_which_turn_it_was_resumed_into(fanout_re
 
 
 async def test_a_frame_of_a_producer_that_predates_turn_ids_is_given_one(
-    fanout_redis, monkeypatch  # noqa: F811
+    fanout_redis,
+    monkeypatch,  # noqa: F811
 ):
     """A replica of the previous build (rolling deploy) publishes frames with
     no ``turn_id``: the relay derives it from the transport stamp."""
@@ -230,7 +213,9 @@ async def _show_turn(redis: _FakeStreamRedis, queue, sent, token: str) -> TurnPu
 
 @pytest.mark.parametrize("why", ["hub reconnect", "listener overflow"])
 async def test_a_resync_onto_a_turn_that_ended_delivers_its_own_terminal(
-    fanout_redis, monkeypatch, why  # noqa: F811
+    fanout_redis,
+    monkeypatch,
+    why,  # noqa: F811
 ):
     """The viewer is shown turn T; T's ``done`` is published while the hub is
     reconnecting (or dropped with an overflowing listener's backlog). The
@@ -273,7 +258,8 @@ async def test_a_resync_onto_a_turn_that_ended_delivers_its_own_terminal(
 
 
 async def test_a_resync_onto_a_turn_closed_without_a_kept_terminal_ends_it_at_once(
-    fanout_redis, monkeypatch  # noqa: F811
+    fanout_redis,
+    monkeypatch,  # noqa: F811
 ):
     """A tombstone with no ``terminal`` - written by a replica of the
     previous build during a rolling deploy, or for an end too large to keep -
@@ -296,7 +282,8 @@ async def test_a_resync_onto_a_turn_closed_without_a_kept_terminal_ends_it_at_on
 
 
 async def test_a_resync_onto_a_newer_turn_ends_the_shown_one_before_resuming_into_it(
-    fanout_redis, monkeypatch  # noqa: F811
+    fanout_redis,
+    monkeypatch,  # noqa: F811
 ):
     """T1 is on screen, its ``done`` is lost with a hub reconnect, and T2 is
     already running when the resync reads the snapshot. T1 ends first - with
@@ -317,7 +304,9 @@ async def test_a_resync_onto_a_newer_turn_ends_the_shown_one_before_resuming_int
         await running.on_event({"status": "tool_start", "tools": ["x"]})
         await _wait_until(lambda: fanout_redis.hashes.get(journal_keys(CONV, second)[0]))
         queue.put_nowait(RESYNC)
-        await _wait_until(lambda: sent[-1].get("status") == "tool_start" and sent[-1].get("turn_id") == public_turn_id(second))
+        await _wait_until(
+            lambda: sent[-1].get("status") == "tool_start" and sent[-1].get("turn_id") == public_turn_id(second)
+        )
         closing = next(i for i, f in enumerate(sent) if f["type"] == "done")
         resumed = next(i for i, f in enumerate(sent) if f.get("resumed"))
         assert closing < resumed
@@ -330,7 +319,8 @@ async def test_a_resync_onto_a_newer_turn_ends_the_shown_one_before_resuming_int
 
 
 async def test_a_terminal_the_resync_snapshot_already_counted_is_still_delivered(
-    fanout_redis, monkeypatch  # noqa: F811
+    fanout_redis,
+    monkeypatch,  # noqa: F811
 ):
     """The batch that publishes a terminal also journals its sequence number,
     so a resync that reads the snapshot right after it (a hub reconnect whose
@@ -422,7 +412,8 @@ async def test_a_hub_reconnect_delivers_the_terminal_of_a_turn_that_ended_during
 
 
 async def test_a_terminal_dropped_by_a_quiet_period_is_delivered_once_redis_answers(
-    fanout_redis, monkeypatch  # noqa: F811
+    fanout_redis,
+    monkeypatch,  # noqa: F811
 ):
     """A publish failure trips a process-wide quiet period during which every
     frame is dropped - the terminal of every turn ending in those 30 s
@@ -438,9 +429,7 @@ async def test_a_terminal_dropped_by_a_quiet_period_is_delivered_once_redis_answ
     await pub.aclose()
     assert not any(f["type"] == "done" for f in fanout_redis.frames())
     fanout_redis.fail_pipelines = False
-    await _wait_until(
-        lambda: any(f["type"] == "done" for f in fanout_redis.frames()), timeout=3.0
-    )
+    await _wait_until(lambda: any(f["type"] == "done" for f in fanout_redis.frames()), timeout=3.0)
     (done,) = [f for f in fanout_redis.frames() if f["type"] == "done"]
     assert done["turn"] == "tok" and done["content"] == "final"
     assert done["turn_id"] == public_turn_id("tok")
@@ -450,7 +439,8 @@ async def test_a_terminal_dropped_by_a_quiet_period_is_delivered_once_redis_answ
 
 
 async def test_a_terminal_that_was_published_is_not_published_again_by_the_recovery(
-    fanout_redis, monkeypatch  # noqa: F811
+    fanout_redis,
+    monkeypatch,  # noqa: F811
 ):
     """Only what failed is retried: the terminal went out, the tombstone
     write failed - the recovery writes the tombstone and publishes nothing."""
@@ -470,7 +460,8 @@ async def test_a_terminal_that_was_published_is_not_published_again_by_the_recov
 
 
 async def test_a_relayed_turn_whose_terminal_was_lost_is_closed_after_the_grace(
-    fanout_redis, monkeypatch  # noqa: F811
+    fanout_redis,
+    monkeypatch,  # noqa: F811
 ):
     """The turn is over (its lock released) but neither its terminal nor its
     tombstone ever reached Redis, and no recovery could deliver them: once the
@@ -507,7 +498,8 @@ async def test_a_relayed_turn_whose_terminal_was_lost_is_closed_after_the_grace(
 
 
 async def test_a_relayed_turn_whose_producer_died_is_closed_with_an_interrupted_terminal(
-    fanout_redis, monkeypatch  # noqa: F811
+    fanout_redis,
+    monkeypatch,  # noqa: F811
 ):
     """The process running the turn dies: no terminal, no tombstone, and its
     lock lapses (``TURN_MARKER_TTL_SECONDS``). Nothing ever ended the turn on
@@ -546,7 +538,8 @@ async def test_a_relayed_turn_whose_producer_died_is_closed_with_an_interrupted_
 
 
 async def test_a_turn_superseded_by_another_is_closed_before_the_next_turns_frames(
-    fanout_redis, monkeypatch  # noqa: F811
+    fanout_redis,
+    monkeypatch,  # noqa: F811
 ):
     """Shown turn T1 never delivered its end; T2 starts. T1 is closed - with
     its own terminal when its tombstone kept one - before T2's first frame,
@@ -561,9 +554,7 @@ async def test_a_turn_superseded_by_another_is_closed_before_the_next_turns_fram
         await pub.aclose()  # published, but never reaches this listener
         assert await chat_turn_guard.release_turn(CONV, first)
         second = await chat_turn_guard.acquire_turn(CONV)
-        queue.put_nowait(
-            json.dumps([{"type": "thinking", "origin": "b", "turn": second, "seq": 1}])
-        )
+        queue.put_nowait(json.dumps([{"type": "thinking", "origin": "b", "turn": second, "seq": 1}]))
         await _wait_until(lambda: sent[-1].get("turn_id") == public_turn_id(second))
         closing, opening = sent[-2], sent[-1]
         assert closing["type"] == "done" and closing["content"] == "first answer"
@@ -574,7 +565,8 @@ async def test_a_turn_superseded_by_another_is_closed_before_the_next_turns_fram
 
 
 async def test_a_late_frame_of_a_turn_already_closed_reopens_nothing(
-    fanout_redis, monkeypatch  # noqa: F811
+    fanout_redis,
+    monkeypatch,  # noqa: F811
 ):
     """T1 was closed on this stream (its producer closed it without a kept
     terminal) and T2 is on screen when a late frame of T1 arrives - a
@@ -592,9 +584,7 @@ async def test_a_late_frame_of_a_turn_already_closed_reopens_nothing(
         queue.put_nowait(RESYNC)
         await _wait_until(lambda: sent[-1]["type"] == "error")
         second = await chat_turn_guard.acquire_turn(CONV)
-        queue.put_nowait(
-            json.dumps([{"type": "thinking", "origin": "b", "turn": second, "seq": 1}])
-        )
+        queue.put_nowait(json.dumps([{"type": "thinking", "origin": "b", "turn": second, "seq": 1}]))
         await _wait_until(lambda: sent[-1].get("turn_id") == public_turn_id(second))
         shown = len(sent)
         late = {"type": "stream", "content": "late", "origin": "owner", "turn": first, "seq": 99}
@@ -610,7 +600,8 @@ async def test_a_late_frame_of_a_turn_already_closed_reopens_nothing(
 
 
 async def test_a_stop_on_the_owner_stream_reaches_viewers_with_its_stored_end(
-    fanout_redis, monkeypatch  # noqa: F811
+    fanout_redis,
+    monkeypatch,  # noqa: F811
 ):
     """Stop pressed on the stream running the turn sends two ``cancelled``
     frames (P2.5): the acknowledgement at once, then the stored end carrying
@@ -656,7 +647,8 @@ async def test_a_stop_on_the_owner_stream_reaches_viewers_with_its_stored_end(
 
 
 async def test_a_resync_before_the_journal_drop_does_not_reopen_a_turn_that_ended(
-    fanout_redis, monkeypatch  # noqa: F811
+    fanout_redis,
+    monkeypatch,  # noqa: F811
 ):
     """A turn's journal is dropped just after its terminal is published, so a
     resync in between reads a snapshot that still names the turn. The stream
@@ -689,7 +681,8 @@ async def test_a_resync_before_the_journal_drop_does_not_reopen_a_turn_that_ende
 
 
 async def test_a_producer_error_its_stored_end_follows_still_lets_that_end_through(
-    fanout_redis, monkeypatch  # noqa: F811
+    fanout_redis,
+    monkeypatch,  # noqa: F811
 ):
     """A web chat turn whose agent loop raised sends ``error`` at once, then
     stores the reply and ends with that stored ``done`` (``message_id``), the
@@ -753,7 +746,8 @@ async def test_a_producer_error_its_stored_end_follows_still_lets_that_end_throu
 
 
 async def test_a_resync_never_resumes_a_turn_a_provisional_end_released(
-    fanout_redis, monkeypatch  # noqa: F811
+    fanout_redis,
+    monkeypatch,  # noqa: F811
 ):
     """Between a Stop acknowledgement and the stored end the turn is still
     journaled (it is persisting): a resync then must not resume the viewer
@@ -783,7 +777,8 @@ async def test_a_resync_never_resumes_a_turn_a_provisional_end_released(
 
 
 async def test_a_turn_that_cannot_store_after_a_provisional_end_ends_interrupted(
-    fanout_redis, monkeypatch  # noqa: F811
+    fanout_redis,
+    monkeypatch,  # noqa: F811
 ):
     """The stored end a provisional end announces never comes when storing the
     reply fails: closing the publisher then offers the ``interrupted`` end,
@@ -815,7 +810,8 @@ async def test_a_turn_that_cannot_store_after_a_provisional_end_ends_interrupted
 
 
 async def test_a_turn_whose_loop_failed_reaches_viewers_with_its_stored_end(
-    monkeypatch, ws_env  # noqa: F811
+    monkeypatch,
+    ws_env,  # noqa: F811
 ):
     """End to end: the owner's agent loop raises, so the sender's stream gets
     ``error``, the ``persisting`` step and the stored ``done`` - and every
@@ -860,7 +856,8 @@ def _break_the_next_resync(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 async def test_a_late_terminal_of_another_turn_never_closes_the_turn_still_running(
-    fanout_redis, monkeypatch  # noqa: F811
+    fanout_redis,
+    monkeypatch,  # noqa: F811
 ):
     """U is on screen and still holds the lock. A resync whose snapshot read
     failed leaves the relay following nothing, and a terminal of an older
@@ -875,7 +872,14 @@ async def test_a_late_terminal_of_another_turn_never_closes_the_turn_still_runni
     try:
         _break_the_next_resync(monkeypatch)
         queue.put_nowait(RESYNC)
-        late = {"type": "done", "content": "older answer", "message_id": "m-0", "origin": "old", "turn": "older", "seq": 9}
+        late = {
+            "type": "done",
+            "content": "older answer",
+            "message_id": "m-0",
+            "origin": "old",
+            "turn": "older",
+            "seq": 9,
+        }
         queue.put_nowait(json.dumps([late]))
         await _wait_until(queue.empty)
         await asyncio.sleep(0.05)
@@ -899,7 +903,8 @@ async def test_a_late_terminal_of_another_turn_never_closes_the_turn_still_runni
 
 
 async def test_a_frame_of_a_producer_that_lost_its_lock_never_closes_the_shown_turn(
-    fanout_redis, monkeypatch  # noqa: F811
+    fanout_redis,
+    monkeypatch,  # noqa: F811
 ):
     """A producer that outlived its lock (its marker lapsed while it ran) is
     not the conversation's turn any more: while the turn on screen holds the
@@ -928,7 +933,8 @@ async def test_a_frame_of_a_producer_that_lost_its_lock_never_closes_the_shown_t
 
 
 async def test_an_unreadable_probe_never_closes_the_shown_turn(
-    fanout_redis, monkeypatch  # noqa: F811
+    fanout_redis,
+    monkeypatch,  # noqa: F811
 ):
     """Another turn's frame costs a probe of the turn on screen. When Redis
     cannot answer it, that turn may still be the conversation's: it stays on
@@ -980,7 +986,8 @@ def test_a_relay_remembers_a_bounded_number_of_ended_turns():
 
 
 async def test_the_lone_terminal_of_the_turn_holding_the_lock_is_delivered(
-    fanout_redis, monkeypatch  # noqa: F811
+    fanout_redis,
+    monkeypatch,  # noqa: F811
 ):
     """U's end and every opening frame of the next turn T were lost (Redis
     failures), and T's terminal arrives while T still holds the lock - it is
@@ -998,7 +1005,14 @@ async def test_the_lone_terminal_of_the_turn_holding_the_lock_is_delivered(
         await pub.aclose()  # published, but never reaches this listener
         assert await chat_turn_guard.release_turn(CONV, first)
         second = await chat_turn_guard.acquire_turn(CONV)
-        lone = {"type": "done", "content": "second answer", "message_id": "m-2", "origin": "b", "turn": second, "seq": 6}
+        lone = {
+            "type": "done",
+            "content": "second answer",
+            "message_id": "m-2",
+            "origin": "b",
+            "turn": second,
+            "seq": 6,
+        }
         queue.put_nowait(json.dumps([lone]))
         await _wait_until(lambda: any(f.get("message_id") == "m-2" for f in sent), timeout=1.0)
         closing, answer = sent[-2], sent[-1]
@@ -1080,7 +1094,8 @@ async def test_folded_send_is_told_which_turn_answers_it(monkeypatch, ws_env):  
 
 
 async def test_a_folded_send_hears_its_answering_turn_named_before_that_turns_frames(
-    monkeypatch, ws_env  # noqa: F811
+    monkeypatch,
+    ws_env,  # noqa: F811
 ):
     """The send is folded into the running turn, and that turn ends right
     after - before the fold frame is written. The relay and the send handler
@@ -1138,7 +1153,8 @@ async def test_a_folded_send_hears_its_answering_turn_named_before_that_turns_fr
 
 
 async def test_a_folded_send_hears_the_end_of_a_turn_over_before_its_relay_attached_at_once(
-    monkeypatch, ws_env  # noqa: F811
+    monkeypatch,
+    ws_env,  # noqa: F811
 ):
     """The turn the send folded into ends before the relay attaches, so its
     ``done`` never reaches the relay live. It is read from the tombstone right
@@ -1173,7 +1189,8 @@ async def test_a_folded_send_hears_the_end_of_a_turn_over_before_its_relay_attac
 
 
 async def test_a_folded_send_redis_cannot_vouch_for_is_closed_as_lost_after_the_marker_ttl(
-    monkeypatch, ws_env  # noqa: F811
+    monkeypatch,
+    ws_env,  # noqa: F811
 ):
     """The relay of a folded send asks Redis whether the turn still runs. A
     turn it confirms keeps the stream open however long it runs; once Redis

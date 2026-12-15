@@ -11,8 +11,8 @@ from __future__ import annotations
 import uuid
 
 import pytest
-
-from app.services import chat_reply_guard, chat_turn_coalescing, slack_conversations
+from app.services import (chat_reply_guard, chat_turn_coalescing,
+                          slack_conversations)
 from app.services.assignment_dispatch import CONVERSATION_KEY_FIELD
 
 ASSIGNMENT = str(uuid.uuid4())

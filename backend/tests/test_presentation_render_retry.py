@@ -22,15 +22,12 @@ import uuid
 from contextlib import asynccontextmanager
 
 import pytest
-
 from app.services import presentation_export
-from app.services.presentation_export import (
-    RENDER_ATTEMPTS,
-    HeadlessBrowserUnavailableError,
-    PresentationRenderError,
-    RenderedDeck,
-    classify_browser_failure,
-)
+from app.services.presentation_export import (RENDER_ATTEMPTS,
+                                              HeadlessBrowserUnavailableError,
+                                              PresentationRenderError,
+                                              RenderedDeck,
+                                              classify_browser_failure)
 
 ORIGIN = "http://127.0.0.1:4000"
 

@@ -12,23 +12,22 @@ import inspect
 import uuid
 from types import SimpleNamespace
 
-import pytest
-
 import app.core.database as database
 import app.services.builtin_tools as builtin_tools_module
-from app.api.v1.schemas.assignment import CreateAssignmentRequest, UpdateAssignmentRequest
+import pytest
+from app.api.v1.schemas.assignment import (CreateAssignmentRequest,
+                                           UpdateAssignmentRequest)
 from app.services import assignment_engine
-from app.services.assignment_activation_check import (
-    condition_met,
-    describe_check,
-    parse_activation_check,
-    resolved_arguments,
-    run_activation_check,
-    skip_summary,
-    stored_activation_check,
-    structured_result,
-)
-from app.tools.base import CallableToolExecutor, CompositeToolExecutor, ToolCall, ToolDefinition, ToolResult
+from app.services.assignment_activation_check import (condition_met,
+                                                      describe_check,
+                                                      parse_activation_check,
+                                                      resolved_arguments,
+                                                      run_activation_check,
+                                                      skip_summary,
+                                                      stored_activation_check,
+                                                      structured_result)
+from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                            ToolCall, ToolDefinition, ToolResult)
 
 ITEM = {"id": "wi-1", "title": "Prepare board pack", "status": "open", "priority": "high", "is_stale": False}
 
@@ -97,7 +96,17 @@ def test_a_stored_check_that_no_longer_parses_reads_as_none():
 
 @pytest.mark.parametrize(
     ("data", "non_empty"),
-    [([], False), ({}, False), (None, False), ("", False), (0, False), (False, False), ([ITEM], True), ({"a": 1}, True), (3, True)],
+    [
+        ([], False),
+        ({}, False),
+        (None, False),
+        ("", False),
+        (0, False),
+        (False, False),
+        ([ITEM], True),
+        ({"a": 1}, True),
+        (3, True),
+    ],
 )
 def test_non_empty_and_empty_read_the_shape_of_the_result(data, non_empty):
     assert condition_met(data, "non_empty") is non_empty
@@ -157,7 +166,11 @@ def _executor(handler) -> CompositeToolExecutor:
     return composite
 
 
-CHECK = {"tool": "list_work_items", "arguments": {"owner_agent_id": "{{agent.id}}", "open_only": True}, "condition": "non_empty"}
+CHECK = {
+    "tool": "list_work_items",
+    "arguments": {"owner_agent_id": "{{agent.id}}", "open_only": True},
+    "condition": "non_empty",
+}
 
 
 async def test_an_empty_queue_fails_the_check():
@@ -212,7 +225,6 @@ async def test_a_missing_tool_of_an_integration_the_run_left_out_says_why() -> N
     assert not outcome.passed and outcome.misconfigured
     assert '"github", because the acting user cannot see it' in (outcome.error or "")
     assert "the acting user cannot see it" in outcome.summary
-
 
 
 def test_a_missing_tool_names_only_the_left_out_integrations_that_could_hold_it(monkeypatch) -> None:
@@ -282,6 +294,7 @@ async def test_the_check_names_skipped_integrations_only_when_its_tool_is_missin
         assert executor.withheld_integrations == {} and catalogs == []
     else:
         assert list(executor.withheld_integrations) == ["github"]
+
 
 async def test_a_target_the_tool_reports_missing_skips_the_run_as_misconfigured() -> None:
     async def _list(**_kwargs: object) -> ToolResult:
@@ -583,10 +596,8 @@ class _CreateSession:
 
 async def test_the_builder_creates_and_clears_a_check(monkeypatch):
     from tests.test_agent_builder_tool import (
-        _DedicatedAssignmentSession,
-        _SharedSession,
-        _writable_assignment_from_session,
-    )
+        _DedicatedAssignmentSession, _SharedSession,
+        _writable_assignment_from_session)
 
     user_id = str(uuid.uuid4())
     uid = uuid.UUID(user_id)
@@ -607,7 +618,12 @@ async def test_the_builder_creates_and_clears_a_check(monkeypatch):
         ToolCall(
             id="1",
             name="create_assignment",
-            arguments={"agent_id": str(agent_id), "name": "x", "prompt": "p", "activation_check": '{"tool": "delete_agent"}'},
+            arguments={
+                "agent_id": str(agent_id),
+                "name": "x",
+                "prompt": "p",
+                "activation_check": '{"tool": "delete_agent"}',
+            },
         )
     )
     assert "read-only" in refused.content and not added
@@ -654,9 +670,15 @@ async def test_the_builder_creates_and_clears_a_check(monkeypatch):
     }
     sessions: list = []
     monkeypatch.setattr(database, "async_session", lambda: _DedicatedAssignmentSession(sessions, stored))
-    monkeypatch.setattr(builtin_tools_module, "_load_writable_assignment_for_builder", _writable_assignment_from_session)
+    monkeypatch.setattr(
+        builtin_tools_module, "_load_writable_assignment_for_builder", _writable_assignment_from_session
+    )
     cleared = await executor.execute_tool(
-        ToolCall(id="3", name="update_assignment", arguments={"assignment_id": str(assignment_id), "activation_check": "none"})
+        ToolCall(
+            id="3",
+            name="update_assignment",
+            arguments={"assignment_id": str(assignment_id), "activation_check": "none"},
+        )
     )
     assert "activation_check (tool gate)" in cleared.content
     assert stored[assignment_id].activation_check is None
@@ -664,7 +686,8 @@ async def test_the_builder_creates_and_clears_a_check(monkeypatch):
 
 async def test_get_assignment_lists_the_gate_stages_and_the_delivery(monkeypatch):
     from app.core import redis as core_redis
-    from tests.test_agent_builder_tool import _DedicatedAssignmentSession, _SharedSession
+    from tests.test_agent_builder_tool import (_DedicatedAssignmentSession,
+                                               _SharedSession)
 
     user_id = str(uuid.uuid4())
     assignment_id, agent_id = uuid.uuid4(), uuid.uuid4()
@@ -701,13 +724,17 @@ async def test_get_assignment_lists_the_gate_stages_and_the_delivery(monkeypatch
     monkeypatch.setattr(
         database,
         "async_session",
-        lambda: _DedicatedAssignmentSession([], {assignment_id: assignment}, {agent_id: SimpleNamespace(id=agent_id, name="Desk")}),
+        lambda: _DedicatedAssignmentSession(
+            [], {assignment_id: assignment}, {agent_id: SimpleNamespace(id=agent_id, name="Desk")}
+        ),
     )
     import app.api.v1.helpers as api_helpers
 
     monkeypatch.setattr(api_helpers, "get_user_group_ids", _no_groups)
     _, executor = builtin_tools_module.build_agent_builder_tool(_SharedSession(), user_id)
-    result = await executor.execute_tool(ToolCall(id="1", name="get_assignment", arguments={"assignment_id": str(assignment_id)}))
+    result = await executor.execute_tool(
+        ToolCall(id="1", name="get_assignment", arguments={"assignment_id": str(assignment_id)})
+    )
 
     text = result.content
     assert "Gate stages" in text

@@ -37,12 +37,11 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
+from app.api.v1.helpers import apply_owner_transfer, keep_former_owner_access
+from app.models.user import User
 from fastapi import HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.api.v1.helpers import apply_owner_transfer, keep_former_owner_access
-from app.models.user import User
 
 #: Why a person who is not an active administrator cannot own an entity of the module.
 NEW_OWNER_NOT_ADMIN = (

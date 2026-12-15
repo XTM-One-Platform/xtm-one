@@ -162,6 +162,7 @@ def test_prompt_section_empty_current_turn_set_keeps_flat_listing():
 # refactor that accidentally treats an inline FileRef like an
 # S3-backed one (e.g. calling ``presigned_url("")``) gets caught.
 
+
 def test_inline_file_ref_round_trips_through_file_context():
     """``FileRef.from_bytes`` must yield a FileRef with ``has_inline_data``."""
     ref = FileRef.from_bytes(
@@ -236,7 +237,7 @@ def test_to_sandbox_files_inline_binary_uses_base64_not_url():
     """
     import base64
 
-    binary = bytes([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])  # PNG magic
+    binary = bytes([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])  # PNG magic
     ref = FileRef.from_bytes(
         binary,
         filename="pixel.png",
@@ -294,12 +295,15 @@ def test_to_sandbox_files_s3_download_returning_none_skips_entry():
     fc = FileContext()
     fc.add(ref)
 
-    with patch(
-        "app.services.file_storage.file_storage.download",
-        new=AsyncMock(return_value=None),
-    ), patch(
-        "app.services.file_storage.file_storage.presigned_url",
-        new=AsyncMock(return_value="https://example.invalid/presigned"),
+    with (
+        patch(
+            "app.services.file_storage.file_storage.download",
+            new=AsyncMock(return_value=None),
+        ),
+        patch(
+            "app.services.file_storage.file_storage.presigned_url",
+            new=AsyncMock(return_value="https://example.invalid/presigned"),
+        ),
     ):
         entries = asyncio.run(fc.to_sandbox_files())
 

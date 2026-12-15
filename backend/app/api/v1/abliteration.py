@@ -34,32 +34,20 @@ import asyncio
 import logging
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import get_current_user, require_admin, require_ai_enabled
 from app.api.v1 import integration_llm_feed as feed_routes
-from app.api.v1.helpers import can_manage, get_user_group_ids, get_user_integration
-from app.api.v1.schemas.abliteration import (
-    ApiKey,
-    ConsoleError,
-    CostGroup,
-    CostsResponse,
-    CreatedKeyResponse,
-    CreateKeyRequest,
-    KeysResponse,
-    Model,
-    ModelsResponse,
-    OverviewResponse,
-    PoliciesResponse,
-    Policy,
-    Project,
-    ProjectsResponse,
-    SpendLimit,
-    SpendLimitRequest,
-    UsageResponse,
-)
-from app.api.v1.schemas.integration_llm_feed import LinkProviderRequest, ProviderModelsRequest
+from app.api.v1.helpers import (can_manage, get_user_group_ids,
+                                get_user_integration)
+from app.api.v1.schemas.abliteration import (ApiKey, ConsoleError, CostGroup,
+                                             CostsResponse, CreatedKeyResponse,
+                                             CreateKeyRequest, KeysResponse,
+                                             Model, ModelsResponse,
+                                             OverviewResponse,
+                                             PoliciesResponse, Policy, Project,
+                                             ProjectsResponse, SpendLimit,
+                                             SpendLimitRequest, UsageResponse)
+from app.api.v1.schemas.integration_llm_feed import (LinkProviderRequest,
+                                                     ProviderModelsRequest)
 from app.api.v1.schemas.settings import LLMProviderResponse
 from app.core.database import get_db
 from app.core.egress import EgressRoute, egress_route
@@ -69,6 +57,9 @@ from app.models.user import User
 from app.services.abliteration_llm_provider import FEED
 from app.services.audit import log_audit
 from app.services.vault import reveal_field, reveal_json_field
+from fastapi import (APIRouter, Depends, HTTPException, Query, Request,
+                     Response, status)
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -219,7 +210,9 @@ async def get_overview(
             return_exceptions=True,
         )
     parts: dict[str, Any] = {}
-    for result, field in zip(results, ("organization", "balance", "spend_limit", "month_to_date_usd", "credits"), strict=True):
+    for result, field in zip(
+        results, ("organization", "balance", "spend_limit", "month_to_date_usd", "credits"), strict=True
+    ):
         error_field = f"{field.removesuffix('_usd')}_error"
         if isinstance(result, client.AbliterationError):
             parts[error_field] = _console_error(result)
@@ -424,7 +417,9 @@ async def set_project_spend_limit(
     return await _set_limit(integration_id, _project_id(project_id), body, request, user, db)
 
 
-@router.delete("/{integration_id}/abliteration/projects/{project_id}/spend-limit", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/{integration_id}/abliteration/projects/{project_id}/spend-limit", status_code=status.HTTP_204_NO_CONTENT
+)
 async def delete_project_spend_limit(
     integration_id: str,
     project_id: str,

@@ -19,29 +19,22 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-
 from app.api.v1 import knowledge_bases as kb_mod
 from app.models.activity import Activity
 from app.services import kb_sync_scheduler
-from app.services.kb_document_errors import (
-    EMBEDDING_FAILED_EVENT,
-    INTERNAL_ERROR_MESSAGE,
-    embedding_failed_details,
-    public_activity_details,
-)
+from app.services.kb_document_errors import (EMBEDDING_FAILED_EVENT,
+                                             INTERNAL_ERROR_MESSAGE,
+                                             embedding_failed_details,
+                                             public_activity_details)
 from app.services.kb_sync import KBSyncConfigError
-from app.services.kb_sync_errors import (
-    ACTIVITY_READER_RULES,
-    CONFIG_ERROR_PREFIX,
-    LAST_SYNC_ERROR,
-    LAST_SYNC_ERROR_RULE,
-    PERM_FAIL_ERROR_PREFIX,
-    QUARANTINE_ERROR_PREFIX,
-    READER_SENTENCES,
-    READER_VISIBLE_SYNC_EVENTS,
-    SyncErrorCode,
-    served_sync_text,
-)
+from app.services.kb_sync_errors import (ACTIVITY_READER_RULES,
+                                         CONFIG_ERROR_PREFIX, LAST_SYNC_ERROR,
+                                         LAST_SYNC_ERROR_RULE,
+                                         PERM_FAIL_ERROR_PREFIX,
+                                         QUARANTINE_ERROR_PREFIX,
+                                         READER_SENTENCES,
+                                         READER_VISIBLE_SYNC_EVENTS,
+                                         SyncErrorCode, served_sync_text)
 from tests import app_sources
 
 # What a failed sync stores: the HTTP client's message, with the request URL.
@@ -422,8 +415,7 @@ _SYNC_MODULES = {
         "lists which knowledge bases bind an integration (ids and names), never a sync error"
     ),
     "services/trigger_integration_access.py": (
-        "lists which sync sources' users cannot see their bound integration (ids and names), "
-        "never a sync error"
+        "lists which sync sources' users cannot see their bound integration (ids and names), never a sync error"
     ),
 }
 _SERVED_FIELDS = {"SyncSourceResponse": "last_sync_error", "KBActivityLogResponse": "details"}

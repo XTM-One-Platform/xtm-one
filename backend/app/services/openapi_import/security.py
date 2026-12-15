@@ -143,9 +143,7 @@ class AuthOption:
         """
         scopes = self.default_scopes if self.default_scopes is not None else list(self.scopes)
         return {
-            "authorize_url": (
-                self.device_authorization_url if self.kind == KIND_OAUTH2_DEVICE else self.authorize_url
-            ),
+            "authorize_url": (self.device_authorization_url if self.kind == KIND_OAUTH2_DEVICE else self.authorize_url),
             "token_url": self.token_url,
             "scopes": " ".join(scopes) or None,
         }
@@ -324,7 +322,11 @@ def _options_for_scheme(
             return [AuthOption(id=name, kind=KIND_BEARER, label=label, scheme_name=name, description=description)]
         if http_scheme == "basic":
             return [AuthOption(id=name, kind=KIND_BASIC, label="HTTP Basic", scheme_name=name, description=description)]
-        return [_unsupported(name, f"{name} (HTTP {http_scheme or '?'})", f"HTTP '{http_scheme}' authentication is not supported")]
+        return [
+            _unsupported(
+                name, f"{name} (HTTP {http_scheme or '?'})", f"HTTP '{http_scheme}' authentication is not supported"
+            )
+        ]
 
     if scheme_type == "oauth2":
         metadata = None
@@ -369,8 +371,10 @@ def _options_for_scheme(
 
 def _metadata(found: Any) -> dict[str, Any] | None:
     """A usable discovery document, or None (not fetched, or an error)."""
-    if isinstance(found, dict) and not found.get("error") and (
-        found.get("authorization_endpoint") or found.get("token_endpoint")
+    if (
+        isinstance(found, dict)
+        and not found.get("error")
+        and (found.get("authorization_endpoint") or found.get("token_endpoint"))
     ):
         return found
     return None
@@ -393,11 +397,7 @@ def _discovered_options(
     device_url = _endpoint(metadata, "device_authorization_endpoint")
     raw_grants = metadata.get("grant_types_supported")
     # RFC 8414: an omitted list means authorization code and implicit.
-    grants = (
-        {str(g) for g in raw_grants}
-        if isinstance(raw_grants, list)
-        else {"authorization_code", "implicit"}
-    )
+    grants = {str(g) for g in raw_grants} if isinstance(raw_grants, list) else {"authorization_code", "implicit"}
     supported = metadata.get("scopes_supported")
     scopes = {str(s): "" for s in supported if isinstance(s, str)} if isinstance(supported, list) else {}
     default_scopes = None
@@ -492,7 +492,13 @@ def _oauth2_options(
                 known, "authorization_endpoint"
             )
             if not authorize_url or not token_url:
-                options.append(_unsupported(f"{name}:authorization_code", f"{name} (OAuth2 authorization code)", "the flow's authorization or token URL is missing"))
+                options.append(
+                    _unsupported(
+                        f"{name}:authorization_code",
+                        f"{name} (OAuth2 authorization code)",
+                        "the flow's authorization or token URL is missing",
+                    )
+                )
                 continue
             options.append(
                 AuthOption(
@@ -508,7 +514,13 @@ def _oauth2_options(
             )
         elif flow_name == "clientCredentials":
             if not token_url:
-                options.append(_unsupported(f"{name}:client_credentials", f"{name} (OAuth2 client credentials)", "the flow's token URL is missing"))
+                options.append(
+                    _unsupported(
+                        f"{name}:client_credentials",
+                        f"{name} (OAuth2 client credentials)",
+                        "the flow's token URL is missing",
+                    )
+                )
                 continue
             options.append(
                 AuthOption(
@@ -526,7 +538,11 @@ def _oauth2_options(
                 known, "authorization_endpoint"
             )
             if not authorize_url:
-                options.append(_unsupported(f"{name}:implicit", f"{name} (OAuth2 implicit)", "the flow's authorization URL is missing"))
+                options.append(
+                    _unsupported(
+                        f"{name}:implicit", f"{name} (OAuth2 implicit)", "the flow's authorization URL is missing"
+                    )
+                )
                 continue
             options.append(
                 AuthOption(
@@ -541,7 +557,9 @@ def _oauth2_options(
             )
         elif flow_name == "password":
             if not token_url:
-                options.append(_unsupported(f"{name}:password", f"{name} (OAuth2 password)", "the flow's token URL is missing"))
+                options.append(
+                    _unsupported(f"{name}:password", f"{name} (OAuth2 password)", "the flow's token URL is missing")
+                )
                 continue
             options.append(
                 AuthOption(
@@ -644,15 +662,11 @@ def extract_auth_options(
             _with_id(o, f"scheme:{o.id}") if o.id in _SYNTHETIC_IDS else o
             for o in map(
                 _require_secure_endpoints,
-                _options_for_scheme(
-                    str(name), scheme, family=family, url_base=url_base, discovery=discovery or {}
-                ),
+                _options_for_scheme(str(name), scheme, family=family, url_base=url_base, discovery=discovery or {}),
             )
         ]
         if scheme.get("deprecated") is True:
-            scheme_options = [
-                replace(o, deprecated=True, label=f"{o.label} (deprecated)") for o in scheme_options
-            ]
+            scheme_options = [replace(o, deprecated=True, label=f"{o.label} (deprecated)") for o in scheme_options]
         by_scheme[str(name)] = scheme_options
         options.extend(scheme_options)
 

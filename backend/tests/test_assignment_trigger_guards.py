@@ -16,7 +16,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.models.agent import Agent
 from app.models.assignment import Assignment, AssignmentRun
 from app.services import assignment_engine as ae

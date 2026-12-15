@@ -45,17 +45,12 @@ from typing import Any
 from urllib.parse import quote, urlparse
 
 import httpx
-
 from app.core.egress import egress_client
 from app.core.utils import format_exception_message
-from app.integrations.http import (
-    TRANSIENT_RETRY_STATUSES,
-    app_token_cache_key,
-    get_cached_app_token,
-    parse_compound_token,
-    safe_request,
-    set_cached_app_token,
-)
+from app.integrations.http import (TRANSIENT_RETRY_STATUSES,
+                                   app_token_cache_key, get_cached_app_token,
+                                   parse_compound_token, safe_request,
+                                   set_cached_app_token)
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 logger = logging.getLogger(__name__)
@@ -158,13 +153,14 @@ async def validate_connection(api_url: str, access_key_id: str, secret_key: str)
         return False, f"Authentication failed: {err}. Check the access key and the API URL of the stack."
     try:
         async with egress_client(timeout=20) as client:
-            resp = await client.get(
-                f"{prisma_api_url(api_url)}/cloud/name", headers=build_prisma_headers(token)
-            )
+            resp = await client.get(f"{prisma_api_url(api_url)}/cloud/name", headers=build_prisma_headers(token))
     except httpx.HTTPError as exc:
         return False, f"Authenticated, but the API is unreachable ({format_exception_message(exc)})."
     if resp.status_code == 403:
-        return False, "Authenticated, but the key's role cannot read cloud accounts (Account Group Read Only or higher)."
+        return (
+            False,
+            "Authenticated, but the key's role cannot read cloud accounts (Account Group Read Only or higher).",
+        )
     if not resp.is_success:
         return False, f"Authenticated, but listing cloud accounts returned HTTP {resp.status_code}."
     try:
@@ -239,7 +235,9 @@ def _alert_line(alert: dict[str, Any]) -> str:
         lines.append(f"  resource: {resource.get('name') or '?'} ({resource.get('id') or '?'})")
     if where:
         lines.append(f"  {where}")
-    seen = " | ".join(p for p in (f"first {_ts(alert.get('firstSeen'))}", f"last {_ts(alert.get('lastSeen'))}") if p[-1] != " ")
+    seen = " | ".join(
+        p for p in (f"first {_ts(alert.get('firstSeen'))}", f"last {_ts(alert.get('lastSeen'))}") if p[-1] != " "
+    )
     if seen:
         lines.append(f"  {seen}")
     if alert.get("dismissalNote"):
@@ -738,9 +736,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         """Run Prisma Cloud's remediation of one alert in the cloud account."""
         if not alert_id.strip():
             return "Error: alert_id is required."
-        _data, err = await _call(
-            "patch", f"/alert/remediation/{_seg(alert_id)}", "remediate alert", read=False
-        )
+        _data, err = await _call("patch", f"/alert/remediation/{_seg(alert_id)}", "remediate alert", read=False)
         if err:
             return err
         return (
@@ -753,9 +749,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         if not policy_id.strip():
             return "Error: policy_id is required."
         state = "true" if enabled else "false"
-        _data, err = await _call(
-            "patch", f"/policy/{_seg(policy_id)}/status/{state}", "set policy status", read=False
-        )
+        _data, err = await _call("patch", f"/policy/{_seg(policy_id)}/status/{state}", "set policy status", read=False)
         if err:
             return err
         return f"Prisma Cloud policy {policy_id.strip()} {'enabled' if enabled else 'disabled'}."
@@ -814,14 +808,20 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             "list_prisma_cloud_alerts",
             "List Prisma Cloud alerts (policy violations on cloud resources) with their policy, severity and resource.",
             {
-                "status": {"type": "string", "description": f"Alert status: {', '.join(ALERT_STATUSES)} (default open)."},
+                "status": {
+                    "type": "string",
+                    "description": f"Alert status: {', '.join(ALERT_STATUSES)} (default open).",
+                },
                 "severity": {"type": "string", "description": f"Policy severity: {', '.join(SEVERITIES)}."},
                 "policy_type": {"type": "string", "description": f"Policy type: {', '.join(POLICY_TYPES)}."},
                 **cloud,
                 "policy_id": {"type": "string", "description": "Only alerts of this policy."},
                 "resource_id": {"type": "string", "description": "Only alerts on this resource id."},
                 **window,
-                "count": {"type": "integer", "description": f"Page size, 1 to {_MAX_LIMIT} (default {_DEFAULT_LIMIT})."},
+                "count": {
+                    "type": "integer",
+                    "description": f"Page size, 1 to {_MAX_LIMIT} (default {_DEFAULT_LIMIT}).",
+                },
                 "page_token": {"type": "string", "description": "Token of the next page, from the previous answer."},
             },
             [],
@@ -842,7 +842,10 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "enabled": {"type": "string", "description": "true or false."},
                 "remediable": {"type": "string", "description": "true or false."},
                 "name": {"type": "string", "description": "Exact policy name."},
-                "compliance_standard": {"type": "string", "description": "Compliance standard name, e.g. CIS v1.4.0 (AWS)."},
+                "compliance_standard": {
+                    "type": "string",
+                    "description": "Compliance standard name, e.g. CIS v1.4.0 (AWS).",
+                },
                 "count": {"type": "integer", "description": "Policies shown, 1 to 100 (default 50)."},
             },
             [],
@@ -903,7 +906,10 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             "search_prisma_cloud_vulnerabilities",
             "Search vulnerabilities with RQL (vulnerability where ...), by CVE or by impacted asset.",
             {
-                "query": {"type": "string", "description": "RQL, e.g. vulnerability where severity IN ('critical', 'high')."},
+                "query": {
+                    "type": "string",
+                    "description": "RQL, e.g. vulnerability where severity IN ('critical', 'high').",
+                },
                 "view": {"type": "string", "description": "cve (default) or asset."},
                 "page_token": {"type": "string", "description": "Token of the next page, from the previous answer."},
             },

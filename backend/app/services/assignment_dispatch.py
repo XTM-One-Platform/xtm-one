@@ -742,11 +742,11 @@ async def read_dispatch_stats(db) -> dict[str, Any]:
     """
     from datetime import UTC, timedelta
 
-    from sqlalchemy import func, or_, select
-
     from app.models.assignment import Assignment, AssignmentRun
-    from app.services.assignment_engine import QUEUED_RUN_STATUS, _queue_blocking_statuses
+    from app.services.assignment_engine import (QUEUED_RUN_STATUS,
+                                                _queue_blocking_statuses)
     from app.services.decision_waits import holds_assignment
+    from sqlalchemy import func, or_, select
 
     now = datetime.now(UTC)
     hold_on_approval = bool(settings.assignment_queue_hold_on_awaiting_human)

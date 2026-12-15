@@ -13,14 +13,11 @@ from __future__ import annotations
 import uuid
 
 import pytest
-
 from app.services import builtin_tools
 from app.services import file_storage as fs_module
 from app.services.builtin_tools import _shared
-from app.services.builtin_tools._shared import (
-    TOOL_FILE_DEDUP_SOURCE_PREFIX,
-    file_sha256,
-)
+from app.services.builtin_tools._shared import (TOOL_FILE_DEDUP_SOURCE_PREFIX,
+                                                file_sha256)
 
 _PNG = b"\x89PNG\r\n\x1a\n" + b"pixels" * 40
 
@@ -294,9 +291,7 @@ async def test_lookup_failure_fails_open(monkeypatch):
         return f"{prefix}/{filename}"
 
     monkeypatch.setattr(fs_module.file_storage, "upload", _fake_upload, raising=False)
-    monkeypatch.setattr(
-        _shared, "_own_session", lambda: _FakeDedupSession(store, fail_lookup=True)
-    )
+    monkeypatch.setattr(_shared, "_own_session", lambda: _FakeDedupSession(store, fail_lookup=True))
 
     row = await _persist(str(uuid.uuid4()))
 

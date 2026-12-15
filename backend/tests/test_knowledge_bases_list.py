@@ -16,7 +16,6 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-
 from app.api.v1 import knowledge_bases as kb_mod
 from app.services.kb_document_errors import INTERNAL_ERROR_MESSAGE
 
@@ -176,12 +175,8 @@ async def test_load_kb_next_auto_retries_maps_one_query():
     kb1, kb2 = _fake_kb(), _fake_kb()
     next_retry = datetime.now(UTC)
     rows = [
-        SimpleNamespace(
-            knowledge_base_id=kb1.id, next_retry=next_retry, retryable_count=3
-        ),
-        SimpleNamespace(
-            knowledge_base_id=kb2.id, next_retry=None, retryable_count=0
-        ),
+        SimpleNamespace(knowledge_base_id=kb1.id, next_retry=next_retry, retryable_count=3),
+        SimpleNamespace(knowledge_base_id=kb2.id, next_retry=None, retryable_count=0),
     ]
     db = _RowsDB(rows)
 

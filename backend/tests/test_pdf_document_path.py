@@ -28,18 +28,15 @@ import os
 import uuid
 from types import SimpleNamespace
 
-import pytest
-from fastapi import HTTPException
-
 import app.services.builtin_tools.traces as traces_module
+import pytest
 from app.llm.base import FileRef
 from app.services.builtin_tools import _shared as shared
-from app.services.builtin_tools import (
-    build_code_interpreter_tool,
-    build_generate_file_tool,
-    media,
-)
-from app.tools.base import CallableToolExecutor, FileContext, ToolCall, ToolDefinition, ToolResult
+from app.services.builtin_tools import (build_code_interpreter_tool,
+                                        build_generate_file_tool, media)
+from app.tools.base import (CallableToolExecutor, FileContext, ToolCall,
+                            ToolDefinition, ToolResult)
+from fastapi import HTTPException
 
 REPORT_MD = (
     "# Incident Response Report\n\n"
@@ -114,9 +111,8 @@ def _chromium_or_skip(exc: Exception) -> None:
 async def test_generate_file_source_file_id_pdf(monkeypatch):
     """The real renderer: headings and table cells come out as a document,
     never as the literal ``#`` and ``|`` of the Markdown source."""
-    from pypdf import PdfReader
-
     from app.services import pdf_render
+    from pypdf import PdfReader
 
     persisted: list[dict] = []
     _defs, executor = _build(monkeypatch, persisted)
@@ -346,7 +342,9 @@ def _sandbox_returning(monkeypatch, filename: str, content_type: str, data: byte
 @pytest.mark.asyncio
 async def test_code_interpreter_sandbox_pdf_warning(monkeypatch):
     _sandbox_returning(monkeypatch, "report.pdf", "application/pdf", b"%PDF-1.4\n%%EOF")
-    _defs, executor = build_code_interpreter_tool(db=object(), user_id=str(uuid.uuid4()), conversation_id=str(uuid.uuid4()))
+    _defs, executor = build_code_interpreter_tool(
+        db=object(), user_id=str(uuid.uuid4()), conversation_id=str(uuid.uuid4())
+    )
     executor.file_context = FileContext()
 
     result = await _call(executor, "code_interpreter", code=_PDFPAGES_CODE)
@@ -501,11 +499,16 @@ async def test_the_scoped_lookup_reads_nothing_outside_this_conversation_or_run(
 
     # No scope at all, or a filename: nothing is looked up.
     assert await shared.load_scoped_file_ref(str(uuid.uuid4()), conversation_id=None, assignment_run_id=None) is None
-    assert await shared.load_scoped_file_ref("report.pdf", conversation_id=str(uuid.uuid4()), assignment_run_id=None) is None
+    assert (
+        await shared.load_scoped_file_ref("report.pdf", conversation_id=str(uuid.uuid4()), assignment_run_id=None)
+        is None
+    )
     assert statements == []
 
     conversation_id = str(uuid.uuid4())
-    missing = await shared.load_scoped_file_ref(str(uuid.uuid4()), conversation_id=conversation_id, assignment_run_id=None)
+    missing = await shared.load_scoped_file_ref(
+        str(uuid.uuid4()), conversation_id=conversation_id, assignment_run_id=None
+    )
     assert missing is None
     where = str(statements[0].whereclause)
     assert "file_attachments.conversation_id = " in where
@@ -584,7 +587,9 @@ async def test_read_file_content_survives_later_steps(monkeypatch):
     other.register("download_previous_report", _download_previous_report)
     other.register("capture_console", _capture_console)
     other_defs = [
-        ToolDefinition(name="download_previous_report", description="d", input_schema={"type": "object", "properties": {}}),
+        ToolDefinition(
+            name="download_previous_report", description="d", input_schema={"type": "object", "properties": {}}
+        ),
         ToolDefinition(
             name="capture_console",
             description="c",
@@ -740,7 +745,9 @@ class _VisibilityStore:
     async def get_trace_span(self, _db, *, user, user_group_ids, trace_id, span_id):
         if not user.is_admin and trace_id not in self._visible:
             raise HTTPException(status_code=404, detail="Trace not found")
-        return SimpleNamespace(id=span_id, output={"text": "span output"}, input=None, metadata_json=None, tool_arguments=None)
+        return SimpleNamespace(
+            id=span_id, output={"text": "span output"}, input=None, metadata_json=None, tool_arguments=None
+        )
 
 
 def _install_trace_store(monkeypatch, store) -> list[str]:
@@ -789,10 +796,16 @@ async def test_trace_payload_visible_to_same_agent(monkeypatch):
 
     own = await _call(executor, traces_module.TRACE_PAYLOAD_TOOL_NAME, trace_id=str(mine.id), field="output")
     own_span = await _call(
-        executor, traces_module.TRACE_PAYLOAD_TOOL_NAME, trace_id=str(mine.id), span_id=str(uuid.uuid4()), field="output"
+        executor,
+        traces_module.TRACE_PAYLOAD_TOOL_NAME,
+        trace_id=str(mine.id),
+        span_id=str(uuid.uuid4()),
+        field="output",
     )
     hidden = await _call(executor, traces_module.TRACE_PAYLOAD_TOOL_NAME, trace_id=str(hidden_other.id), field="output")
-    visible = await _call(executor, traces_module.TRACE_PAYLOAD_TOOL_NAME, trace_id=str(visible_other.id), field="output")
+    visible = await _call(
+        executor, traces_module.TRACE_PAYLOAD_TOOL_NAME, trace_id=str(visible_other.id), field="output"
+    )
 
     assert own.is_error is False, own.content
     assert json.loads(own.content)["content"] == "previous IR report markdown"
@@ -862,7 +875,6 @@ async def test_render_text_to_pdf_hands_chromium_a_converted_markdown_table(monk
     """The renderer is not what broke: a Markdown table reaches Chromium as a
     real ``<table>``, headings as ``<h1>`` / ``<h2>``, never as ``#`` / ``|``."""
     import playwright.async_api as pw_api
-
     from app.services import pdf_render
 
     seen: dict = {}

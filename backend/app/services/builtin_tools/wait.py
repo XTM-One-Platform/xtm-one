@@ -72,9 +72,6 @@ async def watched_run_statuses(run_ids: list[str], user_id: str) -> dict[str, di
     under its flow's (``flow_access.get_visible_run``). Any other id is left
     out, so it stays pending like an unknown task id.
     """
-    from fastapi import HTTPException
-    from sqlalchemy import or_, select
-
     from app.api.v1.helpers import agent_tool_admin_bypass, run_visible_filter
     from app.core.database import async_session
     from app.models.assignment import Assignment, AssignmentRun
@@ -82,6 +79,8 @@ async def watched_run_statuses(run_ids: list[str], user_id: str) -> dict[str, di
     from app.models.flow_run import FlowRun
     from app.models.user import User
     from app.services.flow_access import get_visible_run
+    from fastapi import HTTPException
+    from sqlalchemy import or_, select
 
     uid = safe_uuid(user_id)
     given = {parsed: rid for rid in run_ids if (parsed := safe_uuid(rid)) is not None}
@@ -116,26 +115,20 @@ async def watched_run_statuses(run_ids: list[str], user_id: str) -> dict[str, di
             .where(AssignmentRun.id.in_(list(given)))
         )
         if not admin:
-            query = query.where(
-                or_(run_visible_filter(uid), AssignmentRun.triggered_by_user_id == uid)
-            )
+            query = query.where(or_(run_visible_filter(uid), AssignmentRun.triggered_by_user_id == uid))
         for run_id, status, summary, error, name, started_at in (await db.execute(query)).all():
             out[given[run_id]] = _entry(status, name, summary, error, started_at)
 
         rest = [parsed for parsed, rid in given.items() if rid not in out]
         if rest:
             rows = await db.execute(
-                select(
-                    FlowRun.id, FlowRun.status, FlowRun.result_summary, FlowRun.error, Flow.name, FlowRun.started_at
-                )
+                select(FlowRun.id, FlowRun.status, FlowRun.result_summary, FlowRun.error, Flow.name, FlowRun.started_at)
                 .outerjoin(Flow, Flow.id == FlowRun.flow_id)
                 .where(FlowRun.id.in_(rest))
             )
             for run_id, status, summary, error, name, started_at in rows.all():
                 try:
-                    await get_visible_run(
-                        db, user, str(run_id), is_admin=agent_tool_admin_bypass(user)
-                    )
+                    await get_visible_run(db, user, str(run_id), is_admin=agent_tool_admin_bypass(user))
                 except HTTPException:
                     continue
                 out[given[run_id]] = _entry(status, name, summary, error, started_at)
@@ -149,15 +142,11 @@ async def _runs_or_none(run_ids: list[str], user_id: str) -> dict[str, dict]:
     try:
         return await watched_run_statuses(run_ids, user_id)
     except Exception as exc:
-        logger.warning(
-            "wait: could not read run statuses: %s", format_exception_message(exc)
-        )
+        logger.warning("wait: could not read run statuses: %s", format_exception_message(exc))
         return {}
 
 
-async def watched_job_statuses(
-    job_ids: list[str], user_id: str, *, told_to: str | None = None
-) -> dict[str, dict]:
+async def watched_job_statuses(job_ids: list[str], user_id: str, *, told_to: str | None = None) -> dict[str, dict]:
     """The Video Studio jobs among *job_ids* that *user_id* may read.
 
     ``{id: {"kind", "status", "name", "noun", "reason", "started_at"}}``,
@@ -206,9 +195,7 @@ async def _jobs_or_none(job_ids: list[str], user_id: str, *, told_to: str | None
         return {}
 
 
-async def watched_delegation_statuses(
-    task_ids: list[str], user_id: str, agent_id: str | None
-) -> dict[str, dict]:
+async def watched_delegation_statuses(task_ids: list[str], user_id: str, agent_id: str | None) -> dict[str, dict]:
     """The outbound A2A delegations among *task_ids* that *agent_id* sent for *user_id*.
 
     ``{id: {"status", "name", "started_at"}}``, keyed by the partner task id
@@ -219,12 +206,11 @@ async def watched_delegation_statuses(
     delegation is left out, so it stays pending like an unknown task id. Where
     one task id has several rows, an outstanding one wins, then the newest.
     """
-    from sqlalchemy import select
-
     from app.a2a.client.tool import _card_text
     from app.core.database import async_session
     from app.models.a2a import A2AClientTarget, A2ADelegation
     from app.models.integration import Integration
+    from sqlalchemy import select
 
     uid, aid = safe_uuid(user_id), safe_uuid(agent_id) if agent_id else None
     ids = [tid for tid in dict.fromkeys(task_ids) if tid]
@@ -339,11 +325,7 @@ def make_task_condition(
             )
             return False, {}
 
-        seen = {
-            tid: str(status.get("status"))
-            for tid, status in statuses.items()
-            if status is not None
-        }
+        seen = {tid: str(status.get("status")) for tid, status in statuses.items() if status is not None}
         # An id that is no task may be a run the agent started.
         runs = await _runs_or_none([tid for tid in task_ids if tid not in seen], user_id)
         seen.update({tid: run["status"] for tid, run in runs.items()})
@@ -353,17 +335,13 @@ def make_task_condition(
 
             await mark_told(ended_runs, conversation_id)
         # Nor a run: a Video Studio job the agent queued.
-        video_jobs = await _jobs_or_none(
-            [tid for tid in task_ids if tid not in seen], user_id, told_to=conversation_id
-        )
+        video_jobs = await _jobs_or_none([tid for tid in task_ids if tid not in seen], user_id, told_to=conversation_id)
         seen.update({tid: job["status"] for tid, job in video_jobs.items()})
         # Nor a job: a partner task the agent delegated over A2A.
         delegations = await _delegations_or_none([tid for tid in task_ids if tid not in seen], user_id, agent_id)
         seen.update({tid: d["status"] for tid, d in delegations.items()})
         unknown = [tid for tid in task_ids if tid not in seen]
-        pending = [
-            tid for tid, state in seen.items() if state not in _STATUS_TERMINAL
-        ]
+        pending = [tid for tid, state in seen.items() if state not in _STATUS_TERMINAL]
         pending.extend(unknown)
         reported = {**seen, **{tid: "unknown" for tid in unknown}}
         return not pending, reported
@@ -401,11 +379,7 @@ def make_task_condition(
             # task AND the partial output of a failed one; the hint
             # below is only true for those (mirrors
             # ``handover._FILE_HANDOVER_STATUSES``).
-            file_ids = (
-                payload.get("result_file_ids")
-                if payload.get("status") in ("completed", "failed")
-                else None
-            )
+            file_ids = payload.get("result_file_ids") if payload.get("status") in ("completed", "failed") else None
             file_count = len(file_ids) if isinstance(file_ids, list) else 0
             if not body and not file_count:
                 continue
@@ -508,12 +482,24 @@ def make_task_condition(
             elif tid in runs:
                 run = runs[tid]
                 items.append(
-                    {"id": tid, "kind": "run", "label": run["name"], "status": run["status"], "started_at": run["started_at"]}
+                    {
+                        "id": tid,
+                        "kind": "run",
+                        "label": run["name"],
+                        "status": run["status"],
+                        "started_at": run["started_at"],
+                    }
                 )
             elif tid in video_jobs:
                 job = video_jobs[tid]
                 items.append(
-                    {"id": tid, "kind": "job", "label": job["name"], "status": job["status"], "started_at": job["started_at"]}
+                    {
+                        "id": tid,
+                        "kind": "job",
+                        "label": job["name"],
+                        "status": job["status"],
+                        "started_at": job["started_at"],
+                    }
                 )
             elif tid in delegations:
                 delegation = delegations[tid]

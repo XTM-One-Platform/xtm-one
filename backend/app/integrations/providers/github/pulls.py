@@ -9,46 +9,25 @@ from typing import Any
 from urllib.parse import quote
 
 import httpx
-
 from app.core.egress import egress_client
 from app.integrations.http import TRANSIENT_RETRY_STATUSES
-from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult, workspace_ingest_requested
+from app.tools.base import (CallableToolExecutor, FileContext, ToolDefinition,
+                            ToolResult, workspace_ingest_requested)
 
-from . import (
-    _common,
-    attachments,
-    body_edits,
-    closing_refs,
-    full_ci_gate,
-    issue_close,
-    merge_refusals,
-    pr_files,
-    pr_inherit,
-    pr_overlap,
-    pr_title,
-    review_loop,
-)
-from ._common import (
-    _BASE_URL,
-    _ITEM_PREVIEW_CHARS,
-    _MAX_DIFF_CHARS,
-    _PROVIDER,
-    _body_preview,
-    _coerce_int,
-    _coerce_str,
-    _json_headers,
-    _label_str,
-    _login,
-    body_section,
-    one_line,
-    parse_repo,
-    window_args_error,
-)
-from .checks import _CI_MAX_PAGES, _CI_PAGE_SIZE, ci_verdict, classify_ci, is_conflict, running_note, running_workflows
+from . import (_common, attachments, body_edits, closing_refs, full_ci_gate,
+               issue_close, merge_refusals, pr_files, pr_inherit, pr_overlap,
+               pr_title, review_loop)
+from ._common import (_BASE_URL, _ITEM_PREVIEW_CHARS, _MAX_DIFF_CHARS,
+                      _PROVIDER, _body_preview, _coerce_int, _coerce_str,
+                      _json_headers, _label_str, _login, body_section,
+                      one_line, parse_repo, window_args_error)
+from .checks import (_CI_MAX_PAGES, _CI_PAGE_SIZE, ci_verdict, classify_ci,
+                     is_conflict, running_note, running_workflows)
 from .contents import _json_object
 from .landed import pull_key, pull_probe
 from .merge import conflict_answer, outcome_line
-from .merge_resolution import _already_merged, _branch_tip, drop_stopped_alignment, ref_moved_and_undone
+from .merge_resolution import (_already_merged, _branch_tip,
+                               drop_stopped_alignment, ref_moved_and_undone)
 from .write_redaction import redact_fields, with_note
 
 _SOURCE = "integration:github"
@@ -186,6 +165,7 @@ def _merge_error_brief(resp: Any, err: str) -> str:
     if resp is None:
         return "no HTTP response (" + (err or "transport error")[:120] + ")"
     return f"HTTP {getattr(resp, 'status_code', '?')}"
+
 
 #: The review thread counts a PR read shows: totalCount and each
 #: thread's resolution, by pages of 100, nothing else.
@@ -461,8 +441,12 @@ def register(
                 total = 0
                 for page in range(1, _CI_MAX_PAGES + 1):
                     resp, err = await _common.safe_request(
-                        client, "get", f"{_BASE_URL}/repos/{owner}/{name}/commits/{head_sha}/check-runs", _PROVIDER,
-                        f"get check runs for PR #{number}", headers=headers,
+                        client,
+                        "get",
+                        f"{_BASE_URL}/repos/{owner}/{name}/commits/{head_sha}/check-runs",
+                        _PROVIDER,
+                        f"get check runs for PR #{number}",
+                        headers=headers,
                         params={"per_page": _CI_PAGE_SIZE, "page": page},
                     )
                     if err or resp is None:
@@ -481,8 +465,12 @@ def register(
                 statuses: list[dict[str, Any]] = []
                 for page in range(1, _CI_MAX_PAGES + 1):
                     resp, err = await _common.safe_request(
-                        client, "get", f"{_BASE_URL}/repos/{owner}/{name}/commits/{head_sha}/status", _PROVIDER,
-                        f"get commit status for PR #{number}", headers=headers,
+                        client,
+                        "get",
+                        f"{_BASE_URL}/repos/{owner}/{name}/commits/{head_sha}/status",
+                        _PROVIDER,
+                        f"get commit status for PR #{number}",
+                        headers=headers,
                         params={"per_page": _CI_PAGE_SIZE, "page": page},
                     )
                     if err or resp is None:
@@ -522,7 +510,9 @@ def register(
                 line += "; " + running_note(running)
             cap = _CI_MAX_PAGES * _CI_PAGE_SIZE
             if truncated:
-                line += f" (first {len(runs)} of {total} check runs; get_github_ci_status uses the same {cap:,}-run cap)"
+                line += (
+                    f" (first {len(runs)} of {total} check runs; get_github_ci_status uses the same {cap:,}-run cap)"
+                )
             if statuses_truncated:
                 line += f" (first {len(statuses)} commit statuses only)"
             return line
@@ -534,7 +524,9 @@ def register(
             after: str | None = None
             for _ in range(_THREADS_MAX_PAGES):
                 data, err = await _common.gh_graphql(
-                    client, headers, _THREADS_COUNT_QUERY,
+                    client,
+                    headers,
+                    _THREADS_COUNT_QUERY,
                     {"owner": owner, "name": name, "number": number, "after": after},
                     action=f"count review threads of PR #{number}",
                 )
@@ -568,7 +560,12 @@ def register(
         prefix = f"{_BASE_URL}/repos/{owner}/{name}/pulls/{number}"
         async with egress_client(timeout=30) as client:
             resp, err = await _common.safe_request(
-                client, "get", prefix, _PROVIDER, f"read PR #{number} in {repo}", headers=headers,
+                client,
+                "get",
+                prefix,
+                _PROVIDER,
+                f"read PR #{number} in {repo}",
+                headers=headers,
                 expected_statuses={404},
             )
             if err:
@@ -584,10 +581,22 @@ def register(
                 return err
             pr = resp.json()
             reviews_coro = _common.safe_request(
-                client, "get", f"{prefix}/reviews", _PROVIDER, f"fetch reviews for PR #{number}", headers=headers, params={"per_page": 50}
+                client,
+                "get",
+                f"{prefix}/reviews",
+                _PROVIDER,
+                f"fetch reviews for PR #{number}",
+                headers=headers,
+                params={"per_page": 50},
             )
             files_coro = _common.safe_request(
-                client, "get", f"{prefix}/files", _PROVIDER, f"fetch files for PR #{number}", headers=headers, params={"per_page": 100}
+                client,
+                "get",
+                f"{prefix}/files",
+                _PROVIDER,
+                f"fetch files for PR #{number}",
+                headers=headers,
+                params={"per_page": 100},
             )
             head_sha = str((pr.get("head") or {}).get("sha") or "")
             open_pr = pr.get("state") == "open"
@@ -640,7 +649,9 @@ def register(
             if files:
                 lines.append(f"\nChanged files ({len(files)}):")
                 for f in files[:50]:
-                    status_icon = {"added": "+", "removed": "−", "modified": "~", "renamed": "→"}.get(f.get("status", ""), "?")
+                    status_icon = {"added": "+", "removed": "−", "modified": "~", "renamed": "→"}.get(
+                        f.get("status", ""), "?"
+                    )
                     lines.append(f"  {status_icon} {f['filename']} (+{f.get('additions', 0)} −{f.get('deletions', 0)})")
             if reviews:
                 lines.append(f"\nReviews ({len(reviews)}):")
@@ -795,9 +806,7 @@ def register(
                 msg = ((c.get("commit") or {}).get("message") or "").splitlines()[0] or "(no message)"
                 return f"{(c.get('sha') or '')[:8]} {msg}"
 
-            return _common.format_entity_list(
-                commits, _fmt, noun="commit", empty_msg=f"PR #{number} has no commits."
-            )
+            return _common.format_entity_list(commits, _fmt, noun="commit", empty_msg=f"PR #{number} has no commits.")
 
     async def list_github_pr_review_comments(repo: str, number: int, count: int = 50) -> str:
         """List inline review comments (diff comments) on a pull request."""
@@ -1924,10 +1933,7 @@ def register(
         verb = action.replace("_", " ")
         want_draft = action == "convert_to_draft"
         mut_name = "markPullRequestReadyForReview" if action == "ready_for_review" else "convertPullRequestToDraft"
-        query = (
-            f"mutation($id:ID!){{{mut_name}(input:{{pullRequestId:$id}})"
-            "{pullRequest{number isDraft}}}"
-        )
+        query = f"mutation($id:ID!){{{mut_name}(input:{{pullRequestId:$id}}){{pullRequest{{number isDraft}}}}}}"
         attempts = 0
         while True:
             attempts += 1
@@ -2013,12 +2019,11 @@ def register(
                 if gerr:
                     return gerr
                 await mark_self_action(repo, number)
-                return f"Auto-merge ({method.lower()}) enabled on PR #{number}. It will merge once all requirements pass."
-            if action == "disable_automerge":
-                query = (
-                    "mutation($id:ID!){disablePullRequestAutoMerge(input:{pullRequestId:$id})"
-                    "{pullRequest{number}}}"
+                return (
+                    f"Auto-merge ({method.lower()}) enabled on PR #{number}. It will merge once all requirements pass."
                 )
+            if action == "disable_automerge":
+                query = "mutation($id:ID!){disablePullRequestAutoMerge(input:{pullRequestId:$id}){pullRequest{number}}}"
                 _data, gerr = await _common.gh_graphql(
                     client, headers, query, {"id": node_id}, action=f"disable auto-merge on PR #{number}"
                 )
@@ -2088,7 +2093,11 @@ def register(
                 "properties": {
                     "repo": _repo,
                     "state": {"type": "string", "enum": ["open", "closed", "all"], "default": "open"},
-                    "sort": {"type": "string", "enum": ["created", "updated", "popularity", "long-running"], "default": "updated"},
+                    "sort": {
+                        "type": "string",
+                        "enum": ["created", "updated", "popularity", "long-running"],
+                        "default": "updated",
+                    },
                     "base": {"type": "string", "description": "Filter by base branch (optional)", "default": ""},
                     "count": {"type": "integer", "description": "Number of PRs (max 30)", "default": 20},
                     "author": {
@@ -2133,7 +2142,11 @@ def register(
                         "description": "Read the body by window and the reviews whole (default false: the body's head)",
                         "default": False,
                     },
-                    "offset": {"type": "integer", "description": "With include_body: body character to start at (default 0)", "default": 0},
+                    "offset": {
+                        "type": "integer",
+                        "description": "With include_body: body character to start at (default 0)",
+                        "default": 0,
+                    },
                     "max_chars": {
                         "type": "integer",
                         "description": "With include_body: body characters to return (default 20,000, at most 60,000)",
@@ -2250,7 +2263,10 @@ def register(
                 "type": "object",
                 "properties": {
                     "repo": _repo,
-                    "title": {"type": "string", "description": "PR title, in the repository's title rule when it declares one"},
+                    "title": {
+                        "type": "string",
+                        "description": "PR title, in the repository's title rule when it declares one",
+                    },
                     "head": {"type": "string", "description": "Source branch name (e.g. 'feature/my-feature')"},
                     "base": {"type": "string", "description": "Target branch name (e.g. 'main')"},
                     "body": {"type": "string", "description": "PR description in Markdown (optional)", "default": ""},
@@ -2329,8 +2345,16 @@ def register(
                 "properties": {
                     "repo": _repo,
                     "pr_number": {"type": "integer", "description": "Pull request number"},
-                    "event": {"type": "string", "enum": ["APPROVE", "REQUEST_CHANGES", "COMMENT"], "description": "Review action"},
-                    "body": {"type": "string", "description": "Review comment (required for REQUEST_CHANGES)", "default": ""},
+                    "event": {
+                        "type": "string",
+                        "enum": ["APPROVE", "REQUEST_CHANGES", "COMMENT"],
+                        "description": "Review action",
+                    },
+                    "body": {
+                        "type": "string",
+                        "description": "Review comment (required for REQUEST_CHANGES)",
+                        "default": "",
+                    },
                     "comments": {
                         "type": "array",
                         "description": "Line comments of the review, each on a line shown in the PR diff",
@@ -2341,7 +2365,10 @@ def register(
                                 "line": {"type": "integer", "description": "Line number in the file"},
                                 "body": {"type": "string", "description": "Comment text (Markdown)"},
                                 "side": {"type": "string", "enum": ["LEFT", "RIGHT"], "default": "RIGHT"},
-                                "start_line": {"type": "integer", "description": "Start line for a multi-line comment (optional)"},
+                                "start_line": {
+                                    "type": "integer",
+                                    "description": "Start line for a multi-line comment (optional)",
+                                },
                             },
                             "required": ["path", "line", "body"],
                         },
@@ -2369,8 +2396,16 @@ def register(
                     "path": {"type": "string", "description": "File path the comment applies to"},
                     "line": {"type": "integer", "description": "Line number in the file"},
                     "side": {"type": "string", "enum": ["LEFT", "RIGHT"], "default": "RIGHT"},
-                    "commit_id": {"type": "string", "description": "Commit SHA (defaults to the PR head)", "default": ""},
-                    "start_line": {"type": "integer", "description": "Start line for a multi-line comment (optional)", "default": 0},
+                    "commit_id": {
+                        "type": "string",
+                        "description": "Commit SHA (defaults to the PR head)",
+                        "default": "",
+                    },
+                    "start_line": {
+                        "type": "integer",
+                        "description": "Start line for a multi-line comment (optional)",
+                        "default": 0,
+                    },
                 },
                 "required": ["repo", "pr_number", "body", "path", "line"],
             },
@@ -2390,9 +2425,22 @@ def register(
                 "properties": {
                     "repo": _repo,
                     "number": {"type": "integer", "description": "Pull request number"},
-                    "merge_method": {"type": "string", "enum": ["merge", "squash", "rebase"], "description": "Merge strategy", "default": "merge"},
-                    "commit_title": {"type": "string", "description": "Custom merge commit title (optional)", "default": ""},
-                    "commit_message": {"type": "string", "description": "Custom merge commit message (optional)", "default": ""},
+                    "merge_method": {
+                        "type": "string",
+                        "enum": ["merge", "squash", "rebase"],
+                        "description": "Merge strategy",
+                        "default": "merge",
+                    },
+                    "commit_title": {
+                        "type": "string",
+                        "description": "Custom merge commit title (optional)",
+                        "default": "",
+                    },
+                    "commit_message": {
+                        "type": "string",
+                        "description": "Custom merge commit message (optional)",
+                        "default": "",
+                    },
                 },
                 "required": ["repo", "number"],
             },

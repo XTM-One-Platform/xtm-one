@@ -16,10 +16,8 @@ import asyncio
 import uuid
 from datetime import UTC, datetime, timedelta
 
-import pytest
-from sqlalchemy import func, select, update
-
 import app.models  # noqa: F401 - registers every mapper
+import pytest
 from app.models.activity import Activity
 from app.models.agent import Agent
 from app.models.assignment import AssignmentRun
@@ -34,6 +32,7 @@ from app.services.agentic_gate import AgenticVerdict
 from app.services.company_managed_writes import agent_writer
 from app.services.fleets import refresh_deprecated_handovers
 from app.tools.base import CompositeToolExecutor, ToolDefinition, ToolResult
+from sqlalchemy import func, select, update
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -146,9 +145,7 @@ async def _seed(sessions, *, builtin_tool_ids=None):
 
 
 async def _schedule(user, agent, conversation, *, minutes_ago: int = 1, mode: str = "exact") -> str:
-    due = swi.parse_due_at(
-        (datetime.now(UTC) + timedelta(hours=2)).isoformat(), tz_name=PARIS
-    )
+    due = swi.parse_due_at((datetime.now(UTC) + timedelta(hours=2)).isoformat(), tz_name=PARIS)
     action = (
         swi.build_action(
             "exact",
@@ -231,9 +228,7 @@ async def test_a_due_item_is_dispatched_to_one_assignment_less_run(allowed):
         async with scratch.sessions() as db:
             execution = (
                 await db.execute(
-                    select(OrchestrationExecution).where(
-                        OrchestrationExecution.dedup_key == f"assignment_run:{run.id}"
-                    )
+                    select(OrchestrationExecution).where(OrchestrationExecution.dedup_key == f"assignment_run:{run.id}")
                 )
             ).scalar_one()
             assert execution.adapter == "scheduled_work_item"
@@ -242,9 +237,7 @@ async def test_a_due_item_is_dispatched_to_one_assignment_less_run(allowed):
             assert (await db.get(WorkItem, ordinary.id)).status == "open"
             created = (
                 await db.execute(
-                    select(AuditLog).where(
-                        AuditLog.entity_id == uuid.UUID(item_id), AuditLog.action == "create"
-                    )
+                    select(AuditLog).where(AuditLog.entity_id == uuid.UUID(item_id), AuditLog.action == "create")
                 )
             ).scalar_one()
             assert created.details["action"]["arguments"]["message"] == BODY
@@ -294,17 +287,14 @@ async def test_a_cancelled_item_creates_no_run_and_leaves_the_upcoming_view(allo
         async with scratch.sessions() as db:
             assert (await db.execute(select(func.count()).select_from(AssignmentRun))).scalar_one() == 0
             audited = (
-                await db.execute(
-                    select(AuditLog.action).where(AuditLog.entity_id == uuid.UUID(item["id"]))
-                )
-            ).scalars().all()
+                (await db.execute(select(AuditLog.action).where(AuditLog.entity_id == uuid.UUID(item["id"]))))
+                .scalars()
+                .all()
+            )
             assert sorted(audited) == ["cancel", "create"]
         # Another agent cannot cancel it: the tools only reach their own agent's items.
         assert (
-            await swi.cancel_scheduled_work_item(
-                item["id"], user_id=str(user.id), agent_id=str(uuid.uuid4())
-            )
-            is None
+            await swi.cancel_scheduled_work_item(item["id"], user_id=str(user.id), agent_id=str(uuid.uuid4())) is None
         )
 
 
@@ -444,10 +434,7 @@ async def test_the_orchestrator_cancels_its_desks_action_and_a_stranger_does_not
         )
         # Waiting to run: a consulted peer may not, the orchestrator may.
         assert (
-            await swi.cancel_scheduled_work_item(
-                item["id"], user_id=str(user.id), agent_id=str(consultant.id)
-            )
-            is None
+            await swi.cancel_scheduled_work_item(item["id"], user_id=str(user.id), agent_id=str(consultant.id)) is None
         )
         cancelled = await swi.cancel_scheduled_work_item(
             item["id"], user_id=str(user.id), agent_id=str(orchestrator.id)
@@ -457,9 +444,7 @@ async def test_the_orchestrator_cancels_its_desks_action_and_a_stranger_does_not
         async with scratch.sessions() as db:
             audit = (
                 await db.execute(
-                    select(AuditLog).where(
-                        AuditLog.entity_id == uuid.UUID(item["id"]), AuditLog.action == "cancel"
-                    )
+                    select(AuditLog).where(AuditLog.entity_id == uuid.UUID(item["id"]), AuditLog.action == "cancel")
                 )
             ).scalar_one()
             assert audit.details["acting_agent_id"] == str(orchestrator.id)
@@ -492,9 +477,7 @@ async def test_the_orchestrator_cancels_its_desks_action_and_a_stranger_does_not
         )
         await _block_as_interrupted(scratch.sessions, other["id"])
         assert (
-            await swi.cancel_scheduled_work_item(
-                other["id"], user_id=str(stranger.id), agent_id=str(stranger_agent.id)
-            )
+            await swi.cancel_scheduled_work_item(other["id"], user_id=str(stranger.id), agent_id=str(stranger_agent.id))
             is None
         )
 
@@ -696,13 +679,9 @@ async def test_an_item_nobody_dispatched_in_time_is_missed_and_notified(allowed,
         assert swi.schedule_state(item) == "missed"
         assert item.run_id is None
         async with scratch.sessions() as db:
-            note = (
-                await db.execute(select(Activity).where(Activity.user_id == user.id))
-            ).scalar_one()
+            note = (await db.execute(select(Activity).where(Activity.user_id == user.id))).scalar_one()
             assert note.extra_data["schedule_state"] == "missed"
-            posted = (
-                await db.execute(select(Message).where(Message.conversation_id == conversation.id))
-            ).scalar_one()
+            posted = (await db.execute(select(Message).where(Message.conversation_id == conversation.id))).scalar_one()
             # The outcome is one readable sentence: the scheduling turn's card
             # already shows the item, so no second card marker (#10309).
             assert posted.content.startswith("**Missed**: ")
@@ -735,9 +714,7 @@ async def test_an_exact_action_sends_the_stored_body_byte_for_byte(allowed, monk
         run = await _run(scratch.sessions, run_id)
         assert run.status == "completed" and run.actions_taken[0]["tool"] == tool.name
         async with scratch.sessions() as db:
-            posted = (
-                await db.execute(select(Message).where(Message.conversation_id == conversation.id))
-            ).scalar_one()
+            posted = (await db.execute(select(Message).where(Message.conversation_id == conversation.id))).scalar_one()
             # The raw tool result stays on the item, never in the posted line,
             # which links the run instead of repeating the card (#10309).
             assert posted.role == "assistant" and posted.content.startswith("**Done**: ")

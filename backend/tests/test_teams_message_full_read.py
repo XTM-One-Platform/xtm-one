@@ -16,24 +16,17 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-from pydantic import ValidationError
-
 from app.core.config import Settings, settings
 from app.integrations.providers import microsoft as ms
 from app.integrations.providers.microsoft import build_tools
 from app.integrations.providers.microsoft._teams import (
-    _TEAMS_LISTING_TEXT_BUDGET,
-    TeamsMessageLink,
-    _clip_listing_texts,
-    _clip_message_text,
-    _parse_teams_message_link,
-)
+    _TEAMS_LISTING_TEXT_BUDGET, TeamsMessageLink, _clip_listing_texts,
+    _clip_message_text, _parse_teams_message_link)
 from app.integrations.providers.microsoft.teams_scope import (
-    TEAMS_CHANNEL_SCOPE_KEY,
-    teams_channel_scope_from_bindings,
-)
+    TEAMS_CHANNEL_SCOPE_KEY, teams_channel_scope_from_bindings)
 from app.services.integration_tools import _SafeIntegrationExecutor
 from app.tools.base import CallableToolExecutor, ToolCall
+from pydantic import ValidationError
 
 GRAPH = "https://graph.microsoft.com/v1.0"
 TENANT = "00000000-0000-4000-8000-000000000000"
@@ -55,8 +48,7 @@ OTHER_CHANNEL_LINK = (
     f"&parentMessageId={ROOT_ID}"
 )
 CHAT_LINK = (
-    f"https://teams.microsoft.com/l/message/{CHAT}/{CHAT_MESSAGE_ID}"
-    "?context=%7B%22contextType%22%3A%22chat%22%7D"
+    f"https://teams.microsoft.com/l/message/{CHAT}/{CHAT_MESSAGE_ID}?context=%7B%22contextType%22%3A%22chat%22%7D"
 )
 
 #: The read call a truncation marker names, as ``(tool, "k=v, k=v")``.
@@ -496,7 +488,9 @@ async def test_a_read_that_names_no_single_message_sends_nothing(graph, tool, ar
 @pytest.mark.asyncio
 async def test_under_a_channel_scope_a_link_is_checked_like_the_ids(graph):
     routes, sent = graph
-    routes[f"{CHANNEL_MESSAGES}/{ROOT_ID}/replies/{REPLY_ID}"] = _message(REPLY_ID, "Bob", "In scope", replyToId=ROOT_ID)
+    routes[f"{CHANNEL_MESSAGES}/{ROOT_ID}/replies/{REPLY_ID}"] = _message(
+        REPLY_ID, "Bob", "In scope", replyToId=ROOT_ID
+    )
     scope = teams_channel_scope_from_bindings(
         {TEAMS_CHANNEL_SCOPE_KEY: [{"id": f"{TEAM}:{CHANNEL}", "name": "General", "group": "Security"}]}
     )

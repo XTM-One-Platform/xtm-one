@@ -24,17 +24,12 @@ from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._client import (
-    DEFAULT_ENVIRONMENT,
-    ENVIRONMENTS,
-    PROVIDER,
-    AirwallexClient,
-    build_airwallex_token,
-    parse_airwallex_token,
-    token_from_config,
-)
+from ._client import (DEFAULT_ENVIRONMENT, ENVIRONMENTS, PROVIDER,
+                      AirwallexClient, build_airwallex_token,
+                      parse_airwallex_token, token_from_config)
 from ._tools import build_operation_tools, operations
-from .webhooks import EVENT_TYPES, SIGNATURE_HEADER, TIMESTAMP_HEADER, verify_signature
+from .webhooks import (EVENT_TYPES, SIGNATURE_HEADER, TIMESTAMP_HEADER,
+                       verify_signature)
 
 __all__ = [
     "DEFAULT_ENVIRONMENT",

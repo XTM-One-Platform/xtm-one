@@ -32,25 +32,11 @@ from app.core.egress import egress_client
 from app.integrations.base import BaseIntegration, OAuthDefaults
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from . import (
-    catalog,
-    changes,
-    cmdb,
-    incidents,
-    knowledge,
-    problems,
-    records,
-    tasks,
-    users,
-)
-from ._common import (
-    _SOURCE,
-    build_servicenow_headers,
-    parse_servicenow_token,
-    servicenow_api_base,
-    sn_request,
-    table_url,
-)
+from . import (catalog, changes, cmdb, incidents, knowledge, problems, records,
+               tasks, users)
+from ._common import (_SOURCE, build_servicenow_headers,
+                      parse_servicenow_token, servicenow_api_base, sn_request,
+                      table_url)
 
 logger = logging.getLogger(__name__)
 
@@ -123,9 +109,7 @@ class ServiceNowIntegration(BaseIntegration):
         }
 
 
-def build_tools(
-    token: str, executor: CallableToolExecutor, **kwargs: Any
-) -> list[ToolDefinition]:
+def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> list[ToolDefinition]:
     """Build the full ServiceNow tool surface from ``base_url||username||password``.
 
     Returns no tools when the instance base URL is missing (the integration must
@@ -177,7 +161,5 @@ def build_tools(
     tools += users.register(base, headers, executor)
     tools += knowledge.register(base, headers, executor)
     tools += catalog.register(base, headers, executor)
-    tools += records.register(
-        base, headers, executor, persist_file_fn=persist_file_fn
-    )
+    tools += records.register(base, headers, executor, persist_file_fn=persist_file_fn)
     return tools

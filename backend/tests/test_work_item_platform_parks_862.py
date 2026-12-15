@@ -24,21 +24,18 @@ import uuid
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
-import pytest
-
 import app.services.work_item as wi_service
+import pytest
 from app.integrations import reference_state
 from app.integrations.pull_request_events import PullRequestEvent
 from app.services import work_item_blocked_refs as refs_mod
 from app.services.fleet_health_signals import blocked_without_blocker
-from app.services.work_item_ask import person_ask_missing, refuse_incomplete_person_ask
+from app.services.work_item_ask import (person_ask_missing,
+                                        refuse_incomplete_person_ask)
 from app.services.work_item_ask_backfill import card_unreadable
 from app.services.work_item_blocked_refs import (
-    ASK_REQUIRED_MESSAGE,
-    blocked_defects,
-    names_reference_state,
-    refuse_needs_human_without_ask,
-)
+    ASK_REQUIRED_MESSAGE, blocked_defects, names_reference_state,
+    refuse_needs_human_without_ask)
 
 REPO = "xtm-one-platform/xtm-one"
 

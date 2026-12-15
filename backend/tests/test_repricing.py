@@ -8,10 +8,9 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
-from fastapi import HTTPException
-
 from app.services.tracing import repricing
 from app.services.tracing.cost_calculator import ModelPrice
+from fastapi import HTTPException
 
 _HAIKU_PRICE = ModelPrice(
     provider="anthropic",
@@ -524,9 +523,7 @@ async def test_a_batch_loads_only_the_columns_it_prices(monkeypatch):
     assert "llm_traces.input_tokens" in trace_select
     assert not re.search(r"llm_traces\.(input|output)\b", trace_select)
     assert "llm_spans.usage_details" in span_select
-    assert not re.search(
-        r"llm_spans\.(input|output|metadata|model_parameters|tool_arguments)\b", span_select
-    )
+    assert not re.search(r"llm_spans\.(input|output|metadata|model_parameters|tool_arguments)\b", span_select)
 
 
 @pytest.fixture
@@ -557,7 +554,8 @@ def own_sessions(monkeypatch):
 
 
 async def _call_reprice_route(db, **body):
-    from app.api.v1.settings import ModelPricingRepriceRequest, reprice_null_cost_traces
+    from app.api.v1.settings import (ModelPricingRepriceRequest,
+                                     reprice_null_cost_traces)
 
     return await reprice_null_cost_traces(
         body=ModelPricingRepriceRequest(**body),
@@ -583,9 +581,7 @@ async def test_the_route_commits_its_audit_before_answering(monkeypatch, audits)
 
 
 @pytest.mark.asyncio
-async def test_a_failed_reprice_audits_what_it_applied_before_the_500(
-    monkeypatch, audits, own_sessions
-):
+async def test_a_failed_reprice_audits_what_it_applied_before_the_500(monkeypatch, audits, own_sessions):
     """With per-batch commits a failed request is not
     atomic any more. What the committed batches applied is audited - and
     committed, on a session of its own - before the error is answered."""
@@ -612,9 +608,7 @@ async def test_a_failed_reprice_audits_what_it_applied_before_the_500(
 
 
 @pytest.mark.asyncio
-async def test_a_failed_inline_rebuild_still_answers_and_audits_the_run(
-    monkeypatch, audits, own_sessions
-):
+async def test_a_failed_inline_rebuild_still_answers_and_audits_the_run(monkeypatch, audits, own_sessions):
     """The inline rebuild runs once every batch is
     committed. Its failure - a lost connection the rebuild's own rollback
     cannot recover from - must not turn a run that applied its costs into an
@@ -639,9 +633,7 @@ async def test_a_failed_inline_rebuild_still_answers_and_audits_the_run(
 
 
 @pytest.mark.asyncio
-async def test_a_reprice_that_failed_before_any_commit_writes_no_audit(
-    monkeypatch, audits, own_sessions
-):
+async def test_a_reprice_that_failed_before_any_commit_writes_no_audit(monkeypatch, audits, own_sessions):
     _patch_prices(monkeypatch, _HAIKU_PRICE)
     _patch_rebuild(monkeypatch)
 

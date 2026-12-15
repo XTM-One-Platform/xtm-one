@@ -167,7 +167,9 @@ async def rejudge(render_id: uuid.UUID, user_id: uuid.UUID, *, budget: float = R
     from app.core.database import async_session
     from app.models.user import User
     from app.models.video_studio import JOB_READY, VideoProject, VideoRender
-    from app.services.video_studio import assets, cut_blend, frame_freeze, projects, quality, render_checks, revisions
+    from app.services.video_studio import (assets, cut_blend, frame_freeze,
+                                           projects, quality, render_checks,
+                                           revisions)
 
     started = time.monotonic()
     notes: list[str] = []
@@ -178,7 +180,10 @@ async def rejudge(render_id: uuid.UUID, user_id: uuid.UUID, *, budget: float = R
         if render is None or user is None or project is None:
             return {"render_id": str(render_id), "error": "render not found"}
         if render.status != JOB_READY or render.file_id is None:
-            return {"render_id": str(render_id), "error": f"only a ready render is re-judged (this one is {render.status})"}
+            return {
+                "render_id": str(render_id),
+                "error": f"only a ready render is re-judged (this one is {render.status})",
+            }
         judged_before = render_checks._int_or_none((render.checks or {}).get("quality_report_version"))
         may_store = await projects.can_manage_project(db, project, user)
         try:
@@ -208,7 +213,10 @@ async def rejudge(render_id: uuid.UUID, user_id: uuid.UUID, *, budget: float = R
         placed = await projects.measured_plan(db, applied.spec, user)
         document = placed.plan.document
         fps = float(render.fps or document.get("fps") or 30)
-        size = (int(render.width or document.get("width") or 1920), int(render.height or document.get("height") or 1080))
+        size = (
+            int(render.width or document.get("width") or 1920),
+            int(render.height or document.get("height") or 1080),
+        )
         seconds = (render.duration_ms or 0) / 1000.0 or float(placed.plan.duration)
         scene_id = render.scene_id
         file_id = render.file_id
@@ -284,7 +292,10 @@ async def rejudge(render_id: uuid.UUID, user_id: uuid.UUID, *, budget: float = R
                     if unjudged := checks.frames.get("unjudged"):
                         sampled.append(f"{len(unjudged)} stretch(es) of the picture watch not judged in time")
                 except TimeoutError:
-                    checks.frames = {"status": render_checks.SKIPPED, "reason": f"not watched within {left * 0.75:.0f} s"}
+                    checks.frames = {
+                        "status": render_checks.SKIPPED,
+                        "reason": f"not watched within {left * 0.75:.0f} s",
+                    }
                     sampled.append(f"the picture watch did not finish within {left * 0.75:.0f} s")
                 except Exception as exc:  # said, never a failed re-judge
                     checks.frames = {"status": render_checks.SKIPPED, "reason": format_exception_message(exc)[:200]}
@@ -356,7 +367,8 @@ async def same_drawing_spec(db: Any, project: Any, user: Any, render: Any) -> tu
     *render* recorded (``VideoRender.drawing``: every scene's drawn digest and what it plays beside its frames), the
     current revision first, then the oldest held (the nearest to the render's); ``None`` when the render recorded
     neither or none of :data:`SAME_DRAWING_TRIES` matches."""
-    from app.services.video_studio import lexicon_store, projects, render_checks, revisions
+    from app.services.video_studio import (lexicon_store, projects,
+                                           render_checks, revisions)
     from app.services.video_studio.spec import parse_video_spec
 
     drawing = render.drawing if isinstance(getattr(render, "drawing", None), dict) else {}

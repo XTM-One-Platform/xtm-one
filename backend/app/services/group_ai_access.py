@@ -36,10 +36,9 @@ import logging
 import time
 import uuid
 
+from app.models.group import Group, GroupMember
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.group import Group, GroupMember
 
 logger = logging.getLogger(__name__)
 
@@ -54,9 +53,7 @@ CACHE_TTL_SECONDS = 5.0
 
 #: What a member is told. No group name: a 403 body is read by whatever client
 #: made the call, and the member's own profile says which group it is.
-AI_DISABLED_BY_GROUP_MESSAGE = (
-    "AI is disabled for one of your groups. Ask an administrator if you need it."
-)
+AI_DISABLED_BY_GROUP_MESSAGE = "AI is disabled for one of your groups. Ask an administrator if you need it."
 
 # (ids of the groups that disable AI, monotonic expiry). Process-local.
 _cache: tuple[frozenset[str], float] | None = None

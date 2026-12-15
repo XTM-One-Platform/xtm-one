@@ -16,9 +16,11 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-
-from app.services import assignment_engine, assignment_run_resume, autonomous, background_checkpoint, schedule_overlap
-from app.services.background_checkpoint import COMPLETED_CALLS_KEY, MAX_GRACEFUL_STREAK, RESUME_CAP_REACHED
+from app.services import (assignment_engine, assignment_run_resume, autonomous,
+                          background_checkpoint, schedule_overlap)
+from app.services.background_checkpoint import (COMPLETED_CALLS_KEY,
+                                                MAX_GRACEFUL_STREAK,
+                                                RESUME_CAP_REACHED)
 
 NOW = datetime(2026, 11, 2, 9, 50, tzinfo=UTC)
 
@@ -274,9 +276,7 @@ def test_a_resume_within_the_timeout_or_without_one_goes_on():
 def test_the_engine_keeps_the_first_start_and_reads_the_wall_time_before_resuming():
     source = inspect.getsource(assignment_engine.execute_assignment_run)
     # A HITL resume keeps it too (#1645).
-    assert (
-        "run.started_at = (run.started_at if (_resuming or _hitl_resume) else None) or datetime.now(UTC)" in source
-    )
+    assert "run.started_at = (run.started_at if (_resuming or _hitl_resume) else None) or datetime.now(UTC)" in source
     wall = source.index("schedule_overlap.wall_time_refusal(run, effective_timeout=_wall_timeout)")
     assert wall < source.index("assignment_run_resume.resume_refused(")
     assert wall < source.index("await record_agentic_execution(SOURCE_ASSIGNMENT)")

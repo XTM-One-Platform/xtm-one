@@ -30,16 +30,10 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from app.services.report_spec import (MAX_BLOCKS, REPORT_BLOCKS, REPORT_THEMES,
+                                      ReportSpecError, block_catalog,
+                                      validate_spec)
 from sqlalchemy.dialects import postgresql
-
-from app.services.report_spec import (
-    MAX_BLOCKS,
-    REPORT_BLOCKS,
-    REPORT_THEMES,
-    ReportSpecError,
-    block_catalog,
-    validate_spec,
-)
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 FRONTEND_ROOT = BACKEND_ROOT.parent / "frontend"
@@ -110,10 +104,7 @@ def _header(title: str = "Brief") -> dict:
 
 
 def _blocks(count: int = 2) -> list[dict]:
-    return [
-        {"block": "prose", "title": f"Section {i}", "lead": f"<p>Body {i}</p>"}
-        for i in range(count)
-    ]
+    return [{"block": "prose", "title": f"Section {i}", "lead": f"<p>Body {i}</p>"} for i in range(count)]
 
 
 #: One minimal-but-valid instance of every block in the catalog. Parametrized
@@ -151,9 +142,7 @@ BLOCK_SAMPLES: dict[str, dict] = {
     },
     "scenarios": {
         "block": "scenarios",
-        "items": [
-            {"title": "Defence control", "text": "Rules changed.", "impact": "Detection"}
-        ],
+        "items": [{"title": "Defence control", "text": "Rules changed.", "impact": "Detection"}],
     },
     "risk_table": {
         "block": "risk_table",
@@ -257,9 +246,7 @@ def _build_tools(user_id: str | None = None, conversation_id: str | None = None)
 def _run_tool(executor, name: str, arguments: dict):
     from app.tools.base import ToolCall
 
-    return asyncio.run(
-        executor.execute_tool(ToolCall(id="call-1", name=name, arguments=arguments))
-    )
+    return asyncio.run(executor.execute_tool(ToolCall(id="call-1", name=name, arguments=arguments)))
 
 
 def _compiled(query) -> str:
@@ -275,9 +262,7 @@ def _compiled(query) -> str:
 
 
 def test_valid_spec_normalizes_and_fills_defaults():
-    spec = validate_spec(
-        {"title": "Brief", "header": _header(), "blocks": _blocks(2)}
-    )
+    spec = validate_spec({"title": "Brief", "header": _header(), "blocks": _blocks(2)})
     # ``light`` by default: a report's primary output is a printed document.
     assert spec["theme"] == "light"
     assert spec["title"] == "Brief"
@@ -295,9 +280,7 @@ def test_block_samples_cover_the_whole_catalog():
 
 @pytest.mark.parametrize("block_id", REPORT_BLOCKS)
 def test_every_catalog_block_validates(block_id):
-    spec = validate_spec(
-        {"title": "B", "header": _header(), "blocks": [BLOCK_SAMPLES[block_id]]}
-    )
+    spec = validate_spec({"title": "B", "header": _header(), "blocks": [BLOCK_SAMPLES[block_id]]})
     assert spec["blocks"][0]["block"] == block_id
 
 
@@ -525,12 +508,7 @@ def test_rich_text_is_the_only_html_field_in_the_spec():
     }
     assert suspicious == set()
 
-    url_fields = {
-        f"{model.__name__}.{name}"
-        for model in models
-        for name in model.model_fields
-        if "url" in name
-    }
+    url_fields = {f"{model.__name__}.{name}" for model in models for name in model.model_fields if "url" in name}
     assert url_fields == {"SourceItem.url"}
 
 
@@ -550,9 +528,7 @@ def test_source_url_must_be_http(url):
             {
                 "title": "B",
                 "header": _header(),
-                "blocks": [
-                    {"block": "sources", "items": [{"label": "l", "url": url}]}
-                ],
+                "blocks": [{"block": "sources", "items": [{"label": "l", "url": url}]}],
             }
         )
     assert "url" in str(exc.value)
@@ -1039,16 +1015,15 @@ def test_both_palettes_extend_the_shared_brand_base():
     does not. Each EXTENDS the shared brand base — the six keys a brand template
     sets once and both artifacts honour — and never replaces it, so one
     company-managed brand container styles decks AND reports."""
-    from app.services.presentations import BRAND_THEME_CONFIG_KEYS, THEME_CONFIG_KEYS
+    from app.services.presentations import (BRAND_THEME_CONFIG_KEYS,
+                                            THEME_CONFIG_KEYS)
     from app.services.reports import REPORT_THEME_CONFIG_KEYS
 
     brand = set(BRAND_THEME_CONFIG_KEYS)
     assert brand == {"background", "foreground", "accent", "muted", "heading_font", "body_font"}
     assert brand < set(REPORT_THEME_CONFIG_KEYS)
     assert brand < set(THEME_CONFIG_KEYS)
-    assert {"paper", "card", "line", "critical", "elevated", "moderate", "controlled"} <= set(
-        REPORT_THEME_CONFIG_KEYS
-    )
+    assert {"paper", "card", "line", "critical", "elevated", "moderate", "controlled"} <= set(REPORT_THEME_CONFIG_KEYS)
     # Report-only keys never leak into the deck whitelist and vice versa: the
     # renderer maps each list to its own CSS variables, an unmapped key is stored
     # and silently ignored — exactly the failure the whitelists exist to prevent.
@@ -1123,7 +1098,8 @@ def _resolver_session(found: dict[str, uuid.UUID]):
 def test_a_report_with_no_template_wears_the_platform_brand(seeded, expected):
     """Copilot mode seeds both brand reports and picks Filigran; an XTM One
     platform seeds only its own; a platform before the seed keeps the built-in."""
-    from app.services.reports import DEFAULT_REPORT_TEMPLATE_SLUGS, effective_report_template
+    from app.services.reports import (DEFAULT_REPORT_TEMPLATE_SLUGS,
+                                      effective_report_template)
 
     assert DEFAULT_REPORT_TEMPLATE_SLUGS == ("filigran-report", "xtm-one-report")
     ids = {slug: uuid.uuid4() for slug in seeded}
@@ -1204,14 +1180,13 @@ def test_the_accent_ink_on_the_masthead_and_callout_is_readable():
     dark masthead at 1.56:1)."""
     import re
 
-    from app.services.presentations import (
-        css_color_luminance,
-        sanitize_theme_config,
-        scheme_palette,
-        template_theme_variant,
-    )
+    from app.services.presentations import (css_color_luminance,
+                                            sanitize_theme_config,
+                                            scheme_palette,
+                                            template_theme_variant)
     from app.services.reports import REPORT_THEME_CONFIG_KEYS
-    from app.services.template_container_seed import BUILTIN_TEMPLATE_CONTAINERS
+    from app.services.template_container_seed import \
+        BUILTIN_TEMPLATE_CONTAINERS
 
     css = (FRONTEND_ROOT / "src" / "components" / "report" / "report.css").read_text(encoding="utf-8")
     match = re.search(r"--report-accent-on-bg:\s*color-mix\(in srgb, var\(--report-accent\) (\d+)%, white\);", css)
@@ -1249,14 +1224,14 @@ def test_a_dark_report_reads_the_brand_s_dark_palette():
 def test_the_seeded_brand_reports_are_complete_and_readable():
     """Each brand report carries every report key in both schemes, survives the
     sanitizer whole, and draws every ink at 4.5:1 or more on its page and card."""
-    from app.services.presentations import (
-        css_color_luminance,
-        sanitize_theme_config,
-        scheme_palette,
-        template_theme_variant,
-    )
-    from app.services.reports import DEFAULT_REPORT_TEMPLATE_SLUGS, REPORT_THEME_CONFIG_KEYS
-    from app.services.template_container_seed import BUILTIN_TEMPLATE_CONTAINERS
+    from app.services.presentations import (css_color_luminance,
+                                            sanitize_theme_config,
+                                            scheme_palette,
+                                            template_theme_variant)
+    from app.services.reports import (DEFAULT_REPORT_TEMPLATE_SLUGS,
+                                      REPORT_THEME_CONFIG_KEYS)
+    from app.services.template_container_seed import \
+        BUILTIN_TEMPLATE_CONTAINERS
 
     def ratio(a: str, b: str) -> float:
         la, lb = css_color_luminance(a), css_color_luminance(b)
@@ -1312,9 +1287,7 @@ def test_template_container_validates_report_block_ids():
     nothing for it, so authoring refuses the id up front."""
     from app.services.template_containers import validate_layouts
 
-    good, problems = validate_layouts(
-        [{"id": "risk_table", "name": "Risk matrix"}], kind="report"
-    )
+    good, problems = validate_layouts([{"id": "risk_table", "name": "Risk matrix"}], kind="report")
     assert not problems
     # ``fields`` is derived from the Pydantic model, never taken from the caller.
     assert good[0]["fields"] == block_catalog()["risk_table"]
@@ -1330,16 +1303,12 @@ def test_report_template_theme_keys_are_accepted_by_authoring():
     renderer honours it perfectly well."""
     from app.services.template_containers import validate_theme_config
 
-    accepted, problems = validate_theme_config(
-        {"accent": "#ff4700", "critical": "#c62828"}, kind="report"
-    )
+    accepted, problems = validate_theme_config({"accent": "#ff4700", "critical": "#c62828"}, kind="report")
     assert accepted == {"accent": "#ff4700", "critical": "#c62828"}
     assert problems == []
 
     # Same payload on a deck: the report-only key is refused, loudly.
-    _accepted, deck_problems = validate_theme_config(
-        {"accent": "#ff4700", "critical": "#c62828"}, kind="presentation"
-    )
+    _accepted, deck_problems = validate_theme_config({"accent": "#ff4700", "critical": "#c62828"}, kind="presentation")
     assert any("critical" in p for p in deck_problems)
 
 
@@ -1347,7 +1316,8 @@ def test_report_template_theme_keys_are_accepted_by_authoring():
 
 
 def test_generate_report_is_a_recognized_builtin_tool_id():
-    from app.services.builtin_tools.agent_builder import _VALID_BUILTIN_TOOL_IDS
+    from app.services.builtin_tools.agent_builder import \
+        _VALID_BUILTIN_TOOL_IDS
 
     assert "generate_report" in _VALID_BUILTIN_TOOL_IDS
 
@@ -1363,9 +1333,7 @@ def test_builtin_catalog_advertises_every_sub_tool():
 def test_tool_schema_documents_the_block_catalog():
     definitions, _executor = _build_tools()
     generate = next(d for d in definitions if d.name == "generate_report")
-    block_enum = generate.input_schema["properties"]["blocks"]["items"]["properties"][
-        "block"
-    ]["enum"]
+    block_enum = generate.input_schema["properties"]["blocks"]["items"]["properties"]["block"]["enum"]
     assert set(block_enum) == set(REPORT_BLOCKS)
     # Every block is named in the prose description too, so the model learns the
     # nested shapes and not just the ids.
@@ -1378,9 +1346,7 @@ def test_tool_description_steers_away_from_the_neighbouring_tools():
     """Three tools produce "a document"; without this the model reaches for the
     wrong one and the user gets a static file instead of a rendered report."""
     definitions, _executor = _build_tools()
-    description = next(
-        d for d in definitions if d.name == "generate_report"
-    ).description
+    description = next(d for d in definitions if d.name == "generate_report").description
     assert "generate_file" in description
     assert "generate_presentation" in description
     # The editing contract and the marker are the two things a caller must know.
@@ -1394,9 +1360,7 @@ def test_tool_description_states_the_authoring_boundary():
     """The model must be told it authors values, not markup — otherwise it tries
     to emit a styled page and every call fails validation."""
     definitions, _executor = _build_tools()
-    description = next(
-        d for d in definitions if d.name == "generate_report"
-    ).description
+    description = next(d for d in definitions if d.name == "generate_report").description
     assert "NOT HTML" in description
     assert "rich_text" in description
 
@@ -1417,11 +1381,7 @@ def test_every_agentic_entry_point_wires_the_tool(module_path, function_name):
     import inspect
 
     module = importlib.import_module(module_path)
-    source = (
-        inspect.getsource(getattr(module, function_name))
-        if function_name
-        else inspect.getsource(module)
-    )
+    source = inspect.getsource(getattr(module, function_name)) if function_name else inspect.getsource(module)
     assert '"generate_report" in' in source
     assert "build_report_tools(" in source
 
@@ -1435,18 +1395,12 @@ def test_assignment_runs_stamp_the_report_with_their_run():
 
     from app.services import assignment_engine
 
-    tree = ast.parse(
-        textwrap.dedent(inspect.getsource(assignment_engine.execute_assignment_run))
-    )
+    tree = ast.parse(textwrap.dedent(inspect.getsource(assignment_engine.execute_assignment_run)))
     wired = False
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
             continue
-        name = (
-            node.func.id
-            if isinstance(node.func, ast.Name)
-            else getattr(node.func, "attr", None)
-        )
+        name = node.func.id if isinstance(node.func, ast.Name) else getattr(node.func, "attr", None)
         if name != "build_report_tools":
             continue
         wired = any(kw.arg == "assignment_run_id" for kw in node.keywords)
@@ -1483,9 +1437,8 @@ def test_settings_catalog_exposes_the_tool():
 
 
 def test_read_endpoint_is_owner_or_admin():
-    from fastapi import HTTPException
-
     from app.api.v1.reports import _assert_readable
+    from fastapi import HTTPException
 
     owner = uuid.uuid4()
     report = SimpleNamespace(user_id=owner)
@@ -1497,9 +1450,7 @@ def test_read_endpoint_is_owner_or_admin():
     assert exc.value.status_code == 403
     # Orphaned report (author deleted) stays readable for auditing, admins only.
     with pytest.raises(HTTPException):
-        _assert_readable(
-            SimpleNamespace(user_id=None), SimpleNamespace(id=owner, role="user")
-        )
+        _assert_readable(SimpleNamespace(user_id=None), SimpleNamespace(id=owner, role="user"))
 
 
 def test_report_api_exposes_no_write_route():
@@ -1627,9 +1578,7 @@ def test_frontend_renders_every_block_in_the_catalog():
     the report equivalent of a deck layout rendering a blank slide. Same
     tripwire, one layer up: the switch in ``blocks.tsx`` must name every block
     id."""
-    source = (
-        FRONTEND_ROOT / "src" / "components" / "report" / "blocks.tsx"
-    ).read_text(encoding="utf-8")
+    source = (FRONTEND_ROOT / "src" / "components" / "report" / "blocks.tsx").read_text(encoding="utf-8")
     missing = [b for b in REPORT_BLOCKS if f'case "{b}":' not in source]
     assert missing == [], f"blocks.tsx has no case for: {', '.join(missing)}"
 
@@ -1639,9 +1588,7 @@ def test_frontend_maps_every_whitelisted_theme_key():
     ignored — the palette half-applies and nobody can tell why."""
     from app.services.reports import REPORT_THEME_CONFIG_KEYS
 
-    source = (
-        FRONTEND_ROOT / "src" / "components" / "report" / "ReportView.tsx"
-    ).read_text(encoding="utf-8")
+    source = (FRONTEND_ROOT / "src" / "components" / "report" / "ReportView.tsx").read_text(encoding="utf-8")
     missing = [k for k in REPORT_THEME_CONFIG_KEYS if f"{k}:" not in source]
     assert missing == [], f"ReportView.tsx maps no CSS variable for: {missing}"
 
@@ -1650,9 +1597,7 @@ def test_frontend_sanitizes_rich_text_before_rendering_it():
     """``dangerouslySetInnerHTML`` is only ever reached through the shared
     DOMPurify strict profile — the enforcing layer, since the backend check could
     be bypassed by an older row."""
-    source = (
-        FRONTEND_ROOT / "src" / "components" / "report" / "blocks.tsx"
-    ).read_text(encoding="utf-8")
+    source = (FRONTEND_ROOT / "src" / "components" / "report" / "blocks.tsx").read_text(encoding="utf-8")
     assert "sanitizeRichText" in source
     # One call site, one guard: every dangerouslySetInnerHTML in the file must be
     # the sanitized one.
@@ -1668,9 +1613,7 @@ def test_print_stylesheet_exists_and_forces_annexes_open():
     assert "@media print" in css
     assert "@page" in css
 
-    view = (
-        FRONTEND_ROOT / "src" / "components" / "report" / "ReportView.tsx"
-    ).read_text(encoding="utf-8")
+    view = (FRONTEND_ROOT / "src" / "components" / "report" / "ReportView.tsx").read_text(encoding="utf-8")
     assert "beforeprint" in view
     assert "afterprint" in view
     assert "forceOpen" in view
@@ -1694,10 +1637,7 @@ def test_matrix_grades_every_intersection_not_one_per_row():
                     "rows": [
                         {
                             "label": f"context {r}",
-                            "cells": [
-                                {"label": f"{r}{c}", "level": "moderate"}
-                                for c in range(4)
-                            ],
+                            "cells": [{"label": f"{r}{c}", "level": "moderate"} for c in range(4)],
                         }
                         for r in range(4)
                     ],
@@ -1766,9 +1706,7 @@ def test_section_number_is_a_string_not_an_integer():
 
 def test_number_is_never_invented_by_the_validator():
     """A report that does not number its sections must not acquire numbering."""
-    spec = validate_spec(
-        {"title": "B", "header": _header(), "blocks": [BLOCK_SAMPLES["prose"]]}
-    )
+    spec = validate_spec({"title": "B", "header": _header(), "blocks": [BLOCK_SAMPLES["prose"]]})
     assert "number" not in spec["blocks"][0]
 
 
@@ -1777,9 +1715,7 @@ def test_every_block_accepts_a_number_and_a_title():
     either would be invisible to navigation."""
     for block_id in REPORT_BLOCKS:
         payload = {**BLOCK_SAMPLES[block_id], "title": "T", "number": "07"}
-        spec = validate_spec(
-            {"title": "B", "header": _header(), "blocks": [payload]}
-        )
+        spec = validate_spec({"title": "B", "header": _header(), "blocks": [payload]})
         assert spec["blocks"][0]["number"] == "07", block_id
 
 
@@ -1873,9 +1809,7 @@ def test_table_of_contents_is_derived_never_authored():
     }
     assert toc_fields == set()
 
-    view = (
-        FRONTEND_ROOT / "src" / "components" / "report" / "ReportView.tsx"
-    ).read_text(encoding="utf-8")
+    view = (FRONTEND_ROOT / "src" / "components" / "report" / "ReportView.tsx").read_text(encoding="utf-8")
     assert "TableOfContents" in view
     assert "anchorFor" in view
 

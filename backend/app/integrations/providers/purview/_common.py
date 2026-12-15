@@ -38,20 +38,13 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 import httpx
-
 from app.core.egress import egress_client
 from app.core.utils import format_exception_message
-from app.integrations.http import (
-    DEFAULT_TIMEOUT,
-    app_token_cache_key,
-    bearer_auth_headers,
-    format_entity_list,
-    format_pagination_hint,
-    get_cached_app_token,
-    parse_compound_token,
-    safe_request,
-    set_cached_app_token,
-)
+from app.integrations.http import (DEFAULT_TIMEOUT, app_token_cache_key,
+                                   bearer_auth_headers, format_entity_list,
+                                   format_pagination_hint,
+                                   get_cached_app_token, parse_compound_token,
+                                   safe_request, set_cached_app_token)
 
 logger = logging.getLogger(__name__)
 
@@ -120,9 +113,7 @@ DELEGATED_ONLY_HINT = (
 )
 
 
-async def mint_app_token(
-    tenant_id: str, client_id: str, client_secret: str, scope: str
-) -> str | None:
+async def mint_app_token(tenant_id: str, client_id: str, client_secret: str, scope: str) -> str | None:
     """Mint (and cache) an app-only Azure AD token for *scope*.
 
     App-only tokens are cached in-process (keyed by a hash of the credentials +
@@ -135,9 +126,7 @@ async def mint_app_token(
     if not (tenant_id and client_id and client_secret):
         return None
 
-    cache_key = app_token_cache_key(
-        "purview", tenant_id, client_id, client_secret, scope
-    )
+    cache_key = app_token_cache_key("purview", tenant_id, client_id, client_secret, scope)
     cached = get_cached_app_token(cache_key)
     if cached:
         return cached
@@ -172,9 +161,7 @@ async def mint_app_token(
     return None
 
 
-async def get_app_graph_token(
-    tenant_id: str, client_id: str, client_secret: str
-) -> str | None:
+async def get_app_graph_token(tenant_id: str, client_id: str, client_secret: str) -> str | None:
     """Mint an app-only Microsoft Graph token (used by the connectivity test)."""
     return await mint_app_token(tenant_id, client_id, client_secret, GRAPH_SCOPE)
 
@@ -258,18 +245,14 @@ class PurviewClient:
             return self.graph_access_token or None
         if self.mode == "delegated_acquirer":
             return await self._acquirer(GRAPH_SCOPE)  # type: ignore[misc]
-        return await mint_app_token(
-            self.tenant_id, self.client_id, self.client_secret, GRAPH_SCOPE
-        )
+        return await mint_app_token(self.tenant_id, self.client_id, self.client_secret, GRAPH_SCOPE)
 
     async def _map_token(self) -> str | None:
         if self.mode == "graph_direct":
             return None  # Data Map needs its own audience, unavailable here.
         if self.mode == "delegated_acquirer":
             return await self._acquirer(PURVIEW_SCOPE)  # type: ignore[misc]
-        return await mint_app_token(
-            self.tenant_id, self.client_id, self.client_secret, PURVIEW_SCOPE
-        )
+        return await mint_app_token(self.tenant_id, self.client_id, self.client_secret, PURVIEW_SCOPE)
 
     # -- Microsoft Graph (compliance) -------------------------------------
 
@@ -309,9 +292,7 @@ class PurviewClient:
         self, path: str, action: str, *, version: str = "v1.0", **kwargs: Any
     ) -> tuple[dict[str, Any] | None, str | None]:
         """GET a Graph resource and decode JSON. ``({}, None)`` on empty body."""
-        resp, err = await self.graph_request(
-            "get", path, action, version=version, **kwargs
-        )
+        resp, err = await self.graph_request("get", path, action, version=version, **kwargs)
         if err:
             return None, err
         return _decode_json(resp), None
@@ -336,9 +317,7 @@ class PurviewClient:
         ``@odata.nextLink`` (empty when there are no more pages).
         """
         merged = {**({"$top": top} if top is not None else {}), **(params or {})}
-        data, err = await self.graph_get_json(
-            path, action, version=version, params=merged, extra_headers=extra_headers
-        )
+        data, err = await self.graph_get_json(path, action, version=version, params=merged, extra_headers=extra_headers)
         if err:
             return [], err, ""
         items = (data or {}).get("value", []) or []
@@ -356,9 +335,7 @@ class PurviewClient:
         """
         if not self.app_only:
             return [], _EXCHANGE_APP_ONLY
-        access = await mint_app_token(
-            self.tenant_id, self.client_id, self.client_secret, EXCHANGE_SCOPE
-        )
+        access = await mint_app_token(self.tenant_id, self.client_id, self.client_secret, EXCHANGE_SCOPE)
         if not access:
             return [], _AUTH_ERROR
         url = f"{EXCHANGE_HOST}/adminapi/beta/{self.tenant_id}/InvokeCommand"
@@ -371,9 +348,7 @@ class PurviewClient:
         )
         body = {"CmdletInput": {"CmdletName": cmdlet, "Parameters": parameters}}
         async with egress_client(timeout=DEFAULT_TIMEOUT) as client:
-            resp, err = await safe_request(
-                client, "post", url, PROVIDER, action, headers=headers, json=body
-            )
+            resp, err = await safe_request(client, "post", url, PROVIDER, action, headers=headers, json=body)
         if err:
             return [], err
         rows = _decode_json(resp).get("value") or []
@@ -415,9 +390,7 @@ class PurviewClient:
                 **kwargs,
             )
 
-    async def map_get_json(
-        self, path: str, action: str, **kwargs: Any
-    ) -> tuple[dict[str, Any] | None, str | None]:
+    async def map_get_json(self, path: str, action: str, **kwargs: Any) -> tuple[dict[str, Any] | None, str | None]:
         resp, err = await self.map_request("get", path, action, **kwargs)
         if err:
             return None, err
@@ -493,7 +466,5 @@ def fmt_list(
     empty_msg: str | None = None,
 ) -> str:
     """Format a collection with a header, body, and optional pagination hint."""
-    body = format_entity_list(
-        items, formatter, noun=noun, total=total, empty_msg=empty_msg
-    )
+    body = format_entity_list(items, formatter, noun=noun, total=total, empty_msg=empty_msg)
     return body + page_hint(skiptoken)

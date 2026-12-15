@@ -36,11 +36,11 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
+from app.core.database import async_session
+from app.models.agent_account import (AgentAccount, AgentAccountDecision,
+                                      AgentAccountReply)
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-
-from app.core.database import async_session
-from app.models.agent_account import AgentAccount, AgentAccountDecision, AgentAccountReply
 
 logger = logging.getLogger(__name__)
 
@@ -59,8 +59,9 @@ def origin_of(context: dict[str, Any] | None) -> dict[str, str]:
     origin: dict[str, str] = {}
     for key, value in (context or {}).items():
         if key == "assignment" and value is not None:
-            key, value = "assignment_id", getattr(value, "id", None) or (
-                value.get("id") if isinstance(value, dict) else None
+            key, value = (
+                "assignment_id",
+                getattr(value, "id", None) or (value.get("id") if isinstance(value, dict) else None),
             )
         if key in _ORIGIN_KEYS and value not in (None, ""):
             origin[key] = str(value)[:_ORIGIN_CHARS]
@@ -160,12 +161,10 @@ async def follow_sent_thread(account: AgentAccount, route: dict[str, str]) -> bo
     Returns whether the thread is read for its follow-ups.
     """
     from app.services.agent_accounts import state
-    from app.services.agent_accounts.rules import (
-        AccountSettings,
-        follows_channel_threads,
-        hears_channel_in_full,
-        listening_plan,
-    )
+    from app.services.agent_accounts.rules import (AccountSettings,
+                                                   follows_channel_threads,
+                                                   hears_channel_in_full,
+                                                   listening_plan)
 
     channel_id, root_id = route.get("channel_id"), route.get("root_id")
     if route.get("kind") != "channel" or not channel_id or not root_id or not route.get("team_id"):

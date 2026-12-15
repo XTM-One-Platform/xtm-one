@@ -29,11 +29,13 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
-from app.services.video_studio import projects, render_checks, render_preflight, surface_refine, templates, timeline
+from app.services.video_studio import (projects, render_checks,
+                                       render_preflight, surface_refine,
+                                       templates, timeline)
 from app.services.video_studio.preview_lane import dealt
 from app.services.video_studio.render_checks import FAIL, WARN, Checks, Finding
-from app.services.video_studio.spec import VideoSpecError, parse_video_spec, validate_video_spec
+from app.services.video_studio.spec import (VideoSpecError, parse_video_spec,
+                                            validate_video_spec)
 
 CLIP = "00000000-0000-0000-0000-000000006214"
 
@@ -125,9 +127,8 @@ def test_a_1080p_preview_has_the_memory_ceiling_of_its_frames(monkeypatch):
 
 
 def test_the_scene_render_body_takes_a_preview_quality_only():
-    from pydantic import ValidationError
-
     from app.api.v1.schemas.video_studio import SceneRenderRequest
+    from pydantic import ValidationError
 
     assert SceneRenderRequest(scene="s03", quality="standard").quality == "standard"
     assert SceneRenderRequest(scene=3).quality is None
@@ -216,7 +217,15 @@ def test_no_flat_screen_on_the_first_frame_is_no_bezel():
 
 
 def _insert_finding(scene_id: str, kind: str = render_checks.INSERT_ALIGNMENT) -> Finding:
-    return Finding(kind, 0.2, 1.0, scene_id, f"Scene {scene_id}: its screen insert 0 is off its bezel", FAIL, {"insert": f"insert/{scene_id}.0"})
+    return Finding(
+        kind,
+        0.2,
+        1.0,
+        scene_id,
+        f"Scene {scene_id}: its screen insert 0 is off its bezel",
+        FAIL,
+        {"insert": f"insert/{scene_id}.0"},
+    )
 
 
 def test_a_neighbours_insert_never_fails_a_preview():
@@ -244,7 +253,9 @@ def test_a_neighbours_insert_never_fails_a_preview():
 def test_what_each_scene_reported_is_read_off_its_drawing_as_it_is_now():
     failed = {"findings": [_insert_finding("s03").as_dict()]}
     seen = render_checks.record_seen(None, {"s03": "d3", "s04": "d4"}, "r1", checks=failed)
-    assert render_checks.reported_pictures(seen, {"s03": "d3", "s04": "d4"}) == {"s03": {render_checks.INSERT_ALIGNMENT}}
+    assert render_checks.reported_pictures(seen, {"s03": "d3", "s04": "d4"}) == {
+        "s03": {render_checks.INSERT_ALIGNMENT}
+    }
     # Drawn otherwise since: what it reported then is no report of it now.
     assert render_checks.reported_pictures(seen, {"s03": "other"}) == {}
 
@@ -286,7 +297,9 @@ def test_a_theme_or_music_edit_keeps_every_passing_preview_and_a_scene_edit_does
     before = _marks(_video())
     seen: dict = {}
     for scene, digest in before.whole.items():
-        seen = render_checks.record_seen(seen, {scene: digest}, uuid.uuid4(), checks={"findings": []}, content=before.content)
+        seen = render_checks.record_seen(
+            seen, {scene: digest}, uuid.uuid4(), checks={"findings": []}, content=before.content
+        )
     moved = _marks(_video(watermark="top_left"))
     assert all(moved.whole[s] != before.whole[s] for s in before.whole)
     assert moved.content == before.content

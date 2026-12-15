@@ -15,10 +15,10 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-
 from app.models.video_studio import JOB_RUNNING
 from app.services import orchestration_engine as engine
-from app.services.video_studio import jobs, render_process, render_ranges, runners
+from app.services.video_studio import (jobs, render_process, render_ranges,
+                                       runners)
 
 
 def _execution(now: datetime, *, hours: float = 1.0, **fields) -> SimpleNamespace:

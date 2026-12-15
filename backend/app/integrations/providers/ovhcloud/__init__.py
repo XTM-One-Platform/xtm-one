@@ -27,17 +27,9 @@ from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._common import (
-    ENDPOINTS,
-    MODE_APPLICATION_KEY,
-    MODE_OAUTH2,
-    PROVIDER,
-    OvhClient,
-    build_ovhcloud_token,
-    compute_signature,
-    parse_ovhcloud_token,
-    token_from_config,
-)
+from ._common import (ENDPOINTS, MODE_APPLICATION_KEY, MODE_OAUTH2, PROVIDER,
+                      OvhClient, build_ovhcloud_token, compute_signature,
+                      parse_ovhcloud_token, token_from_config)
 from .dedicated import register as register_dedicated
 from .inventory import register as register_inventory
 from .network import register as register_network

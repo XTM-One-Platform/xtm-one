@@ -18,9 +18,9 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.agents.builtin_agents import CTEM_F1_ASSIGNMENTS, CTEM_F2_ASSIGNMENTS
-from app.agents.builtin_fleet_docs import BUILTIN_FLEET_STRUCTURED, CTEM_VALIDATION_GATE
+from app.agents.builtin_fleet_docs import (BUILTIN_FLEET_STRUCTURED,
+                                           CTEM_VALIDATION_GATE)
 from app.agents.seed import SEED_DATA_DIR
 from app.services.fleet_autonomy import waiting_gate_keys
 

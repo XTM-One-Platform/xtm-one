@@ -74,12 +74,10 @@ def test_designated_writer_scopes_agent_level_before_perimeter_resolves():
     # therefore establishes a SEPARATE, unconditional autonomous-run marker, and
     # the scope reads THAT. Exercise the real context helpers so this pins the
     # actual runtime seam, not a re-implementation.
-    from app.services.persistent_memory import (
-        in_autonomous_run_context,
-        in_tradecraft_run_context,
-        reset_autonomous_run_context,
-        set_autonomous_run_context,
-    )
+    from app.services.persistent_memory import (in_autonomous_run_context,
+                                                in_tradecraft_run_context,
+                                                reset_autonomous_run_context,
+                                                set_autonomous_run_context)
 
     token = set_autonomous_run_context()
     try:

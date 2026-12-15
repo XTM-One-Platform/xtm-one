@@ -13,9 +13,8 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
-import pytest
-
 import app.services.work_item as wi_service
+import pytest
 from app.agents import builtin_agents as ba
 from app.services.company_managed_writes import agent_writer
 

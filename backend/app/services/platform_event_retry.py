@@ -92,7 +92,8 @@ async def record_abandoned(assignment_id: object, error: str) -> None:
     """Count one delivery of *assignment_id* given up on, with its reason (best effort, never raises)."""
     if assignment_id is None:
         return
-    from app.services.integration_event_filters import record_filter_reasons, record_filtered_events
+    from app.services.integration_event_filters import (record_filter_reasons,
+                                                        record_filtered_events)
 
     try:
         await record_filtered_events(assignment_id, 1)

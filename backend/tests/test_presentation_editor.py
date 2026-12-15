@@ -28,17 +28,12 @@ from types import NoneType, UnionType
 from typing import Annotated, Literal, Union, get_args, get_origin
 
 import pytest
-from pydantic import BaseModel
-
 from app.models.template_container import ASSET_ROLES
-from app.services.presentation_spec import (
-    _BLOCK_MODELS,
-    BLOCK_TYPES,
-    SLIDE_LAYOUTS,
-    PresentationSpecError,
-    slide_model,
-    validate_spec,
-)
+from app.services.presentation_spec import (_BLOCK_MODELS, BLOCK_TYPES,
+                                            SLIDE_LAYOUTS,
+                                            PresentationSpecError, slide_model,
+                                            validate_spec)
+from pydantic import BaseModel
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 FRONTEND_ROOT = BACKEND_ROOT.parent / "frontend"
@@ -203,9 +198,13 @@ def _check_fields(model: type[BaseModel], body: str, constants: dict[str, list[s
             default_on = "defaultOn: true" in call
             model_default = model.model_fields[key].default
             if _unwrap(annotation) is bool and model_default is True:
-                assert default_on, f"{where}: {model.__name__}.{key} defaults to True but flag({key!r}) has no defaultOn"
+                assert default_on, (
+                    f"{where}: {model.__name__}.{key} defaults to True but flag({key!r}) has no defaultOn"
+                )
             else:
-                assert not default_on, f"{where}: flag({key!r}) says defaultOn but {model.__name__}.{key} does not default to True"
+                assert not default_on, (
+                    f"{where}: flag({key!r}) says defaultOn but {model.__name__}.{key} does not default to True"
+                )
         elif kind == "num":
             assert _unwrap(annotation) in (int, float), (
                 f"{where}: num({key!r}) but {model.__name__}.{key} is not a number"

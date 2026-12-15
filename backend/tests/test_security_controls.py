@@ -20,23 +20,16 @@ import sys
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
-import pytest
-
 import app.core.config as config_module
+import pytest
 from app.api.v1 import security_audit
 from app.core import security_controls
 from app.core.config import Settings
-from app.core.security_controls import (
-    NOT_CONTROLS,
-    SECURITY_CATEGORIES,
-    SECURITY_CONTROLS,
-    STORED_DEFAULTS,
-    UNREADABLE_ROW,
-    control_statuses,
-    controls_summary,
-    format_value,
-    get_control,
-)
+from app.core.security_controls import (NOT_CONTROLS, SECURITY_CATEGORIES,
+                                        SECURITY_CONTROLS, STORED_DEFAULTS,
+                                        UNREADABLE_ROW, control_statuses,
+                                        controls_summary, format_value,
+                                        get_control)
 from app.models.agent import Agent
 from app.models.platform_settings import PlatformSettings
 from app.models.sso_config import SSOConfig
@@ -478,8 +471,7 @@ def test_every_security_option_is_grouped_under_its_control_s_category():
     # the audit reports its controls under.
     options = _security_options_or_skip()
     wrong = [
-        f'SECURITY_OPTIONS["{key}"]: group {option.group!r} - write "{control.category}", '
-        f"the category of {control.id}"
+        f'SECURITY_OPTIONS["{key}"]: group {option.group!r} - write "{control.category}", the category of {control.id}'
         for key, option in options.SECURITY_OPTIONS.items()
         for control in security_controls.controls_reading([key])
         if control.stored_in == "config" and option.group != control.category
@@ -619,7 +611,9 @@ def test_the_state_follows_the_setting(monkeypatch, setting, value, control_id, 
         ("dev", "open", "off", "open", True, False),
     ],
 )
-def test_the_quota_fail_mode_control_follows_the_platform_mode(monkeypatch, mode, value, state, default, opt_in, pinned):
+def test_the_quota_fail_mode_control_follows_the_platform_mode(
+    monkeypatch, mode, value, state, default, opt_in, pinned
+):
     monkeypatch.setattr(config_module.settings, "platform_mode", mode)
     monkeypatch.setattr(config_module.settings, "quota_fail_mode", value)
     status = _statuses()["infrastructure.quota_fail_mode"]
@@ -781,7 +775,12 @@ def test_the_trace_payloads_control_is_enforced_exactly_when_the_pipeline_keeps_
     from app.services.tracing.base import TraceData
 
     trace = TraceData(
-        id=uuid4(), source="agent-chat", name="chat", started_at=datetime.now(UTC), input="the prompt", output="the answer"
+        id=uuid4(),
+        source="agent-chat",
+        name="chat",
+        started_at=datetime.now(UTC),
+        input="the prompt",
+        output="the answer",
     )
     kept = apply_trace_switches(trace, [], TraceSwitches(storage_enabled=storage, store_payloads=payloads))
     keeps_payload = kept is not None and (kept[0].input, kept[0].output) != (None, None)
@@ -809,7 +808,9 @@ def test_the_tool_approval_controls_read_the_platform_switches():
     )
     for status in (switch, default):
         assert status.where.startswith("Settings > Access and security > Tool approvals"), status.id
-    opted_in = _statuses(platform_settings=SimpleNamespace(tool_approvals_enabled=True, approve_tool_calls_default=True))
+    opted_in = _statuses(
+        platform_settings=SimpleNamespace(tool_approvals_enabled=True, approve_tool_calls_default=True)
+    )
     assert (
         opted_in["agents.tool_approvals_default"].state,
         opted_in["agents.tool_approvals_default"].value,
@@ -835,7 +836,8 @@ class _ApprovalSwitchDb:
 
 @pytest.mark.parametrize("stored", [True, False, None])
 async def test_the_tool_approval_controls_are_enforced_exactly_when_the_gate_asks(stored):
-    from app.services.hitl_whitelist import resolve_approve_tool_calls, resolve_gate_suppression
+    from app.services.hitl_whitelist import (resolve_approve_tool_calls,
+                                             resolve_gate_suppression)
 
     row = SimpleNamespace(tool_approvals_enabled=stored, approve_tool_calls_default=stored)
     statuses = _statuses(platform_settings=row)

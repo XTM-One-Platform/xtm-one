@@ -122,10 +122,9 @@ def cutoff(older_than_days: float, *, now: datetime | None = None) -> datetime:
 
 async def _sizes(db: AsyncSession, file_ids: Iterable[object]) -> tuple[int, int]:
     """``(files, bytes)`` of the stored rows among *file_ids* (a file already gone counts for nothing)."""
-    from sqlalchemy import func
-
     from app.core.utils import safe_uuid
     from app.models.file_attachment import FileAttachment
+    from sqlalchemy import func
 
     ids = list({fid for fid in (safe_uuid(str(f)) for f in file_ids if f) if fid is not None})
     files = size = 0
@@ -153,7 +152,8 @@ async def _agent_check(
     """
     from app.llm.base import AGENT_CHECK_FILE_SOURCE
     from app.models.file_attachment import FileAttachment
-    from app.services.file_cleanup import delete_file_attachment_rows, purge_storage_objects
+    from app.services.file_cleanup import (delete_file_attachment_rows,
+                                           purge_storage_objects)
     from app.services.file_retention import referenced
 
     tally = {"count": 0, "bytes": 0, "kept_in_use": 0, "objects_left": 0, "more": False}
@@ -165,7 +165,9 @@ async def _agent_check(
         if after is not None:
             query = query.where(tuple_(FileAttachment.created_at, FileAttachment.id) > after)
         rows = (
-            await db.execute(query.order_by(FileAttachment.created_at, FileAttachment.id).limit(min(BATCH, limit - tally["count"])))
+            await db.execute(
+                query.order_by(FileAttachment.created_at, FileAttachment.id).limit(min(BATCH, limit - tally["count"]))
+            )
         ).all()
         if not rows:
             break
@@ -221,10 +223,9 @@ async def _unused_media(
 
     *on_batch* is awaited with the tally once the expiry is committed, before the files go.
     """
-    from sqlalchemy import or_
-
     from app.models.video_studio import JOB_READY, VideoClip, VideoTake
     from app.services.video_studio import assets, retention
+    from sqlalchemy import or_
 
     model: type[VideoTake] | type[VideoClip] = VideoTake if kind == "take" else VideoClip
     tally = {"count": 0, "files": 0, "bytes": 0, "kept_in_use": 0, "more": False}
@@ -502,7 +503,8 @@ async def start(
     """Queue a purge as an orchestration execution; answers its run id, or the run already going (``busy``)."""
     from app.core.database import async_session
     from app.core.redis import redis_client
-    from app.services.orchestration_engine import create_execution, notify_orchestration_wake
+    from app.services.orchestration_engine import (create_execution,
+                                                   notify_orchestration_wake)
 
     run_id = uuid.uuid4().hex
     client = await redis_client()

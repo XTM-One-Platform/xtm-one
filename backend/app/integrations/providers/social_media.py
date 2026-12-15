@@ -26,17 +26,12 @@ from typing import Any
 from urllib.parse import urlparse, urlsplit
 
 import httpx
-
 from app.core.egress import egress_client
 from app.integrations.file_content import file_id_list
-from app.integrations.file_delivery import (
-    FetchedFile,
-    FetchError,
-    fetch_file,
-    file_content_type,
-    read_pipe_file,
-    uploaded_file_answer,
-)
+from app.integrations.file_delivery import (FetchedFile, FetchError,
+                                            fetch_file, file_content_type,
+                                            read_pipe_file,
+                                            uploaded_file_answer)
 from app.integrations.http import PLATFORM_USER_AGENT
 from app.tools.base import FileContext
 
@@ -90,9 +85,7 @@ class MediaRule:
     max_seconds: float | None = None
 
     def accepts(self, content_type: str) -> bool:
-        return content_type in self.types or (
-            "video/*" in self.types and content_type.startswith("video/")
-        )
+        return content_type in self.types or ("video/*" in self.types and content_type.startswith("video/"))
 
 
 @dataclass(frozen=True)
@@ -310,7 +303,8 @@ async def _describe(media: PostMedia) -> None:
     if not media.content_type.startswith("image/"):
         return
     from app.core.parse_offload import run_parse
-    from app.services.image_summary import looks_like_raster_image, summarize_image
+    from app.services.image_summary import (looks_like_raster_image,
+                                            summarize_image)
 
     media.raster = looks_like_raster_image(media.data, media.content_type)
     if not media.raster:
@@ -345,10 +339,7 @@ def _check(media: PostMedia, rule: MediaRule, limits: MediaLimits, noun: str) ->
     if not rule.accepts(media.content_type):
         problem = f"is of a type {platform} does not accept for one {noun} (it accepts {rule.types_label})"
     elif rule.max_bytes is not None and size > rule.max_bytes:
-        problem = (
-            f"is {_mb(size)} ({size:,} bytes), over the {rule.size_label} {platform} accepts "
-            f"for one {noun}"
-        )
+        problem = f"is {_mb(size)} ({size:,} bytes), over the {rule.size_label} {platform} accepts for one {noun}"
     elif size < rule.min_bytes:
         problem = f"is {size:,} bytes; {platform} accepts at least {rule.min_bytes // 1024} KB for one {noun}"
     elif rule.max_pixels and pixels >= rule.max_pixels:
@@ -409,9 +400,7 @@ async def read_post_media(
         )
     files: list[PostMedia] = []
     for file_id, text in zip(ids, alt_texts(alt_text, len(ids)), strict=True):
-        piped = await read_pipe_file(
-            file_context, file_id, max_bytes=limits.upload_ceiling, target=limits.platform
-        )
+        piped = await read_pipe_file(file_context, file_id, max_bytes=limits.upload_ceiling, target=limits.platform)
         if isinstance(piped, str):
             return piped
         data, filename, declared = piped

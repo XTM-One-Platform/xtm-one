@@ -19,25 +19,16 @@ import uuid
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import (
-    BaseModel,
-    Field,
-    SerializerFunctionWrapHandler,
-    ValidationInfo,
-    field_serializer,
-    field_validator,
-    model_validator,
-)
-
 from app.api.v1.schemas.column_limits import lone_surrogate_validator
-from app.core.utils import validate_cron_expression, validate_schedule_trigger_config
-from app.models.assignment import (
-    ASSIGNMENT_BOUNDED_TEXT_FIELDS,
-    Assignment,
-    assignment_text_length_error,
-)
+from app.core.utils import (validate_cron_expression,
+                            validate_schedule_trigger_config)
+from app.models.assignment import (ASSIGNMENT_BOUNDED_TEXT_FIELDS, Assignment,
+                                   assignment_text_length_error)
 from app.services.element_scope import parse_scope_enforcement
 from app.services.run_outcome import run_outcome
+from pydantic import (BaseModel, Field, SerializerFunctionWrapHandler,
+                      ValidationInfo, field_serializer, field_validator,
+                      model_validator)
 
 
 def _refuse_former_event_key(trigger_type: str | None, trigger_config: dict | None) -> None:
@@ -219,9 +210,7 @@ class AssignmentResponse(BaseModel):
     #: Integration events the trigger's filter dropped before a run was created.
     events_filtered_count: int = 0
     last_triggered_at: str | None = None
-    webhook_url: str | None = (
-        None  # computed: per-assignment webhook URL (for webhook + integration_event triggers)
-    )
+    webhook_url: str | None = None  # computed: per-assignment webhook URL (for webhook + integration_event triggers)
     integration_webhook_url: str | None = (
         None  # computed: generic integration-level webhook URL (fans out to all matching assignments)
     )
@@ -339,7 +328,8 @@ class CreateAssignmentRequest(BaseModel):
     @model_validator(mode="after")
     def _validate_work_item_concurrency(self) -> CreateAssignmentRequest:
         # A work_item inbox runs 1 to 10 items in parallel.
-        from app.services.assignment_dispatch import work_item_concurrency_error
+        from app.services.assignment_dispatch import \
+            work_item_concurrency_error
 
         if self.trigger_type == "work_item":
             error = work_item_concurrency_error(self.trigger_config)
@@ -477,8 +467,7 @@ class UpdateAssignmentRequest(BaseModel):
         if self.trigger_type == "schedule":
             if self.trigger_config is None:
                 raise ValueError(
-                    "trigger_config with a valid 'cron' is required when "
-                    "setting trigger_type to 'schedule'."
+                    "trigger_config with a valid 'cron' is required when setting trigger_type to 'schedule'."
                 )
             validate_schedule_trigger_config(self.trigger_type, self.trigger_config)
         elif self.trigger_config is not None:
@@ -493,7 +482,8 @@ class UpdateAssignmentRequest(BaseModel):
         if self.trigger_config is not None:
             # A filter expression the payload filter can evaluate; a
             # partial update keeps the stored type, so its filter is checked too.
-            from app.services.integration_event_filters import trigger_filter_error
+            from app.services.integration_event_filters import \
+                trigger_filter_error
 
             error = trigger_filter_error(self.trigger_type, self.trigger_config)
             if error is not None:

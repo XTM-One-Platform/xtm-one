@@ -26,8 +26,8 @@ import pathlib
 
 import pytest
 import sqlalchemy as sa
-
-from tests.migration_replay import DEFAULT_REPLAY_DEPTH, release_heads, seed_every_table
+from tests.migration_replay import (DEFAULT_REPLAY_DEPTH, release_heads,
+                                    seed_every_table)
 
 pytestmark = [
     pytest.mark.integration,

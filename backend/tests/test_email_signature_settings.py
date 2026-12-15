@@ -14,18 +14,13 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import email_signature_settings as settings
 from app.services import email_signatures
 from app.services.email_signature_settings import (
-    compact_signatures,
-    merge_signatures,
-    override_label,
-    parse_integration_signatures,
-    plan_signatures,
-    pruned_signatures,
-)
-from app.services.email_signatures import OFF_BY_BINDING, OFF_BY_INTEGRATION, SignaturePlan
+    compact_signatures, merge_signatures, override_label,
+    parse_integration_signatures, plan_signatures, pruned_signatures)
+from app.services.email_signatures import (OFF_BY_BINDING, OFF_BY_INTEGRATION,
+                                           SignaturePlan)
 
 SENDER = "fake_mail"
 SOURCE = "fake_signatures"
@@ -90,9 +85,7 @@ def _rows(*rows) -> dict[str, SimpleNamespace]:
 async def test_an_existing_deployment_signs_with_the_signature_integration_bound_alongside(visible):
     mailbox, letsign = _mailbox(), _row(SOURCE, "Signatures")
     plans = await plan_signatures(_Db(letsign), _rows(mailbox, letsign))
-    assert plans == {
-        str(mailbox.id): SignaturePlan(integration_id=str(letsign.id), integration_name="Signatures")
-    }
+    assert plans == {str(mailbox.id): SignaturePlan(integration_id=str(letsign.id), integration_name="Signatures")}
     assert plans[str(mailbox.id)].signs and plans[str(mailbox.id)].signature_fn() is not None
 
 
@@ -137,9 +130,7 @@ async def test_the_signature_integration_comes_from_the_binding_then_the_integra
 async def test_two_bound_mailboxes_may_resolve_differently():
     letsign = _row(SOURCE, "Signatures")
     first, second = _mailbox("First"), _mailbox("Second")
-    plans = await plan_signatures(
-        _Db(letsign), _rows(first, second, letsign), overrides={str(second.id): "off"}
-    )
+    plans = await plan_signatures(_Db(letsign), _rows(first, second, letsign), overrides={str(second.id): "off"})
     assert plans[str(first.id)].signs and not plans[str(second.id)].enabled
 
 
@@ -248,5 +239,8 @@ def test_every_agent_run_hands_its_signature_overrides_to_the_tool_builder(modul
 def test_get_agent_shows_an_override_only_when_there_is_one():
     sid = str(uuid.uuid4())
     assert override_label({"signature_mode": "off"}) == "signature: off"
-    assert override_label({"signature_mode": "inherit", "signature_integration_id": sid}) == f"signature: inherit via {sid}"
+    assert (
+        override_label({"signature_mode": "inherit", "signature_integration_id": sid})
+        == f"signature: inherit via {sid}"
+    )
     assert override_label({"signature_mode": "inherit"}) == override_label(None) == ""

@@ -3,12 +3,11 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-from starlette.requests import Request
-
 from app.api.v1 import agents as agents_api
 from app.api.v1.schemas.agent import UpdateAgentRequest
 from app.models.agent import Agent
 from app.models.general_assistant_config import MAX_ITERATIONS_CEILING
+from starlette.requests import Request
 
 
 class _ScalarResult:
@@ -545,10 +544,10 @@ async def test_update_agent_owner_transfer_cascades_to_assignments(monkeypatch):
     """An admin owner transfer reassigns the agent AND cascades the new owner
     onto every assignment of that agent, preserving the "assignment owner
     mirrors agent owner" invariant."""
-    from sqlalchemy.sql.dml import Update
-
     import app.services.audit as audit_mod
-    from app.models.assignment import Assignment  # noqa: F401 — table name assert
+    from app.models.assignment import \
+        Assignment  # noqa: F401 — table name assert
+    from sqlalchemy.sql.dml import Update
 
     target = SimpleNamespace(
         id=uuid.uuid4(),
@@ -613,9 +612,7 @@ async def test_update_agent_owner_transfer_cascades_to_assignments(monkeypatch):
 
     admin = SimpleNamespace(id=uuid.uuid4(), is_admin=True, role="admin")
     db = _CascadeDB()
-    request = Request(
-        {"type": "http", "method": "PUT", "path": "/api/v1/agents/x", "headers": []}
-    )
+    request = Request({"type": "http", "method": "PUT", "path": "/api/v1/agents/x", "headers": []})
 
     await agents_api.update_agent(
         str(agent.id),
@@ -629,11 +626,7 @@ async def test_update_agent_owner_transfer_cascades_to_assignments(monkeypatch):
     assert agent.user_id == target.id
     # ... and exactly one UPDATE against the assignments table cascaded the new
     # owner, scoped to this agent.
-    assignment_updates = [
-        s
-        for s in db.executed
-        if isinstance(s, Update) and s.table.name == "assignments"
-    ]
+    assignment_updates = [s for s in db.executed if isinstance(s, Update) and s.table.name == "assignments"]
     assert len(assignment_updates) == 1
     params = set(assignment_updates[0].compile().params.values())
     assert target.id in params  # new owner stamped onto assignments
@@ -645,9 +638,7 @@ async def test_update_agent_clamps_explicit_over_ceiling_max_iterations(monkeypa
     """An explicit max_iterations above the ceiling is clamped to it on save."""
     agent = _DummyAgent()
     agent.max_iterations = 8
-    _, _ = await _invoke_update(
-        monkeypatch, UpdateAgentRequest(max_iterations=5000), agent=agent
-    )
+    _, _ = await _invoke_update(monkeypatch, UpdateAgentRequest(max_iterations=5000), agent=agent)
     assert agent.max_iterations == MAX_ITERATIONS_CEILING
 
 
@@ -658,9 +649,7 @@ async def test_update_agent_clamps_legacy_out_of_range_on_unrelated_update(monke
     max_iterations — so editing any other field enforces the ceiling."""
     agent = _DummyAgent()
     agent.max_iterations = 2000  # legacy value, never clamped server-side
-    _, _ = await _invoke_update(
-        monkeypatch, UpdateAgentRequest(name="Renamed"), agent=agent
-    )
+    _, _ = await _invoke_update(monkeypatch, UpdateAgentRequest(name="Renamed"), agent=agent)
     assert agent.max_iterations == MAX_ITERATIONS_CEILING
 
 
@@ -670,15 +659,11 @@ async def test_update_agent_leaves_in_range_max_iterations_untouched(monkeypatch
     update (no spurious change), and an unset value stays unset (platform default)."""
     in_range = _DummyAgent()
     in_range.max_iterations = 50
-    _, _ = await _invoke_update(
-        monkeypatch, UpdateAgentRequest(name="Renamed"), agent=in_range
-    )
+    _, _ = await _invoke_update(monkeypatch, UpdateAgentRequest(name="Renamed"), agent=in_range)
     assert in_range.max_iterations == 50
 
     unset = _DummyAgent()  # max_iterations is None (platform default)
-    _, _ = await _invoke_update(
-        monkeypatch, UpdateAgentRequest(name="Renamed"), agent=unset
-    )
+    _, _ = await _invoke_update(monkeypatch, UpdateAgentRequest(name="Renamed"), agent=unset)
     assert unset.max_iterations is None
 
 
@@ -694,9 +679,7 @@ async def test_update_agent_onto_the_routing_model_drops_its_own_model(monkeypat
     agent = _DummyAgent()
     agent.llm_provider, agent.llm_provider_id, agent.llm_model = "openai", uuid.uuid4(), "gpt-5"
 
-    updated_agent, _ = await _invoke_update(
-        monkeypatch, UpdateAgentRequest(llm_model_source="routing"), agent=agent
-    )
+    updated_agent, _ = await _invoke_update(monkeypatch, UpdateAgentRequest(llm_model_source="routing"), agent=agent)
 
     assert updated_agent.llm_model_source == "routing"
     assert (updated_agent.llm_provider, updated_agent.llm_provider_id, updated_agent.llm_model) == (
@@ -720,9 +703,7 @@ async def test_update_agent_picking_a_model_leaves_the_routing_model(monkeypatch
     agent = _DummyAgent()
     agent.llm_model_source = "routing"
 
-    updated_agent, _ = await _invoke_update(
-        monkeypatch, UpdateAgentRequest(llm_model="gpt-5"), agent=agent
-    )
+    updated_agent, _ = await _invoke_update(monkeypatch, UpdateAgentRequest(llm_model="gpt-5"), agent=agent)
 
     assert updated_agent.llm_model_source is None
     assert updated_agent.llm_model == "gpt-5"
@@ -733,9 +714,7 @@ async def test_update_agent_without_model_fields_keeps_the_routing_model(monkeyp
     agent = _DummyAgent()
     agent.llm_model_source = "routing"
 
-    updated_agent, _ = await _invoke_update(
-        monkeypatch, UpdateAgentRequest(name="Renamed"), agent=agent
-    )
+    updated_agent, _ = await _invoke_update(monkeypatch, UpdateAgentRequest(name="Renamed"), agent=agent)
 
     assert updated_agent.llm_model_source == "routing"
 
@@ -745,9 +724,7 @@ async def test_update_agent_explicit_null_source_returns_to_the_agent_model(monk
     agent = _DummyAgent()
     agent.llm_model_source = "routing"
 
-    updated_agent, _ = await _invoke_update(
-        monkeypatch, UpdateAgentRequest(llm_model_source=None), agent=agent
-    )
+    updated_agent, _ = await _invoke_update(monkeypatch, UpdateAgentRequest(llm_model_source=None), agent=agent)
 
     assert updated_agent.llm_model_source is None
     assert updated_agent.llm_model is None

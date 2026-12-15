@@ -20,9 +20,7 @@ logger = logging.getLogger(__name__)
 _SOURCE = "integration:openaev"
 
 
-def register(
-    base_url: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(base_url: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     async def manage_openaev_team(
         action: str = "",
         team_id: str = "",
@@ -53,7 +51,11 @@ def register(
 
         if action == "list":
             resp, err = await _api(
-                base_url, headers, "post", "/api/teams/search", "search teams",
+                base_url,
+                headers,
+                "post",
+                "/api/teams/search",
+                "search teams",
                 json=_search_body(size=min(limit, 50), text_search=search or None),
             )
             if err:
@@ -70,9 +72,7 @@ def register(
         if action == "get":
             if not team_id:
                 return "team_id is required for action 'get'."
-            resp, err = await _api(
-                base_url, headers, "get", f"/api/teams/{team_id}", "get team"
-            )
+            resp, err = await _api(base_url, headers, "get", f"/api/teams/{team_id}", "get team")
             if err:
                 return err
             return json_answer(resp.json(), 2000)
@@ -81,9 +81,7 @@ def register(
             if not name:
                 return "name is required for 'create'/'upsert'."
             path = "/api/teams/upsert" if action == "upsert" else "/api/teams"
-            resp, err = await _api(
-                base_url, headers, "post", path, f"{action} team", json=_team_body()
-            )
+            resp, err = await _api(base_url, headers, "post", path, f"{action} team", json=_team_body())
             if err:
                 return err
             t = resp.json()
@@ -97,7 +95,11 @@ def register(
             if not body:
                 return "Provide at least one field to update."
             resp, err = await _api(
-                base_url, headers, "put", f"/api/teams/{team_id}", "update team",
+                base_url,
+                headers,
+                "put",
+                f"/api/teams/{team_id}",
+                "update team",
                 json=body,
             )
             if err:
@@ -108,8 +110,12 @@ def register(
             if not team_id or player_ids is None:
                 return "team_id and player_ids are required for 'set_players'."
             _, err = await _api(
-                base_url, headers, "put", f"/api/teams/{team_id}/players",
-                "set team players", json={"team_users": player_ids},
+                base_url,
+                headers,
+                "put",
+                f"/api/teams/{team_id}/players",
+                "set team players",
+                json={"team_users": player_ids},
             )
             if err:
                 return err
@@ -118,17 +124,12 @@ def register(
         if action == "delete":
             if not team_id:
                 return "team_id is required for action 'delete'."
-            _, err = await _api(
-                base_url, headers, "delete", f"/api/teams/{team_id}", "delete team"
-            )
+            _, err = await _api(base_url, headers, "delete", f"/api/teams/{team_id}", "delete team")
             if err:
                 return err
             return f"Deleted team {team_id}."
 
-        return (
-            f"Unknown action '{action}'. Valid actions: list, get, create, update, "
-            "upsert, set_players, delete."
-        )
+        return f"Unknown action '{action}'. Valid actions: list, get, create, update, upsert, set_players, delete."
 
     async def manage_openaev_player(
         action: str = "",
@@ -156,8 +157,7 @@ def register(
         # Chat / other agents keep the full CRUD contract.
         from app.services.builtin_tools.filtering import (
             is_orchestrator_forbidden_player_action,
-            is_orchestrator_player_team_binding_forbidden,
-        )
+            is_orchestrator_player_team_binding_forbidden)
 
         if is_orchestrator_forbidden_player_action(action):
             return (
@@ -212,7 +212,11 @@ def register(
 
         if action == "list":
             resp, err = await _api(
-                base_url, headers, "post", "/api/players/search", "search players",
+                base_url,
+                headers,
+                "post",
+                "/api/players/search",
+                "search players",
                 json=_search_body(size=min(limit, 50), text_search=search or None),
             )
             if err:
@@ -223,9 +227,7 @@ def register(
                 return "No players found."
             lines = [f"Players ({len(items)}):"]
             for p in items:
-                lines.append(
-                    f"- {p.get('user_email', '?')} (id: {p.get('user_id')})"
-                )
+                lines.append(f"- {p.get('user_email', '?')} (id: {p.get('user_id')})")
             return "\n".join(lines)
 
         if action in ("create", "upsert"):
@@ -233,7 +235,11 @@ def register(
                 return "email is required for 'create'/'upsert'."
             path = "/api/players/upsert" if action == "upsert" else "/api/players"
             resp, err = await _api(
-                base_url, headers, "post", path, f"{action} player",
+                base_url,
+                headers,
+                "post",
+                path,
+                f"{action} player",
                 json=_player_body(),
             )
             if err:
@@ -249,8 +255,12 @@ def register(
             if not body:
                 return "Provide at least one field to update."
             _, err = await _api(
-                base_url, headers, "put", f"/api/players/{player_id}",
-                "update player", json=body,
+                base_url,
+                headers,
+                "put",
+                f"/api/players/{player_id}",
+                "update player",
+                json=body,
             )
             if err:
                 return err
@@ -260,7 +270,10 @@ def register(
             if not player_id:
                 return "player_id is required for action 'delete'."
             _, err = await _api(
-                base_url, headers, "delete", f"/api/players/{player_id}",
+                base_url,
+                headers,
+                "delete",
+                f"/api/players/{player_id}",
                 "delete player",
             )
             if err:
@@ -298,8 +311,15 @@ def register(
                     "description": {"type": "string"},
                     "organization_id": {"type": "string"},
                     "tags": {"type": "array", "items": {"type": "string"}},
-                    "contextual": {"type": "boolean", "description": "Whether the team is contextual (simulation-scoped). Omit on update to leave unchanged."},
-                    "player_ids": {"type": "array", "items": {"type": "string"}, "description": "Player IDs (set_players)."},
+                    "contextual": {
+                        "type": "boolean",
+                        "description": "Whether the team is contextual (simulation-scoped). Omit on update to leave unchanged.",
+                    },
+                    "player_ids": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Player IDs (set_players).",
+                    },
                     "search": {"type": "string"},
                     "limit": {"type": "integer", "default": 20},
                 },

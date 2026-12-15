@@ -53,10 +53,9 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import String, Text, cast, or_, select
-
 from app.core.utils import format_exception_message
 from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
+from sqlalchemy import String, Text, cast, or_, select
 
 logger = logging.getLogger(__name__)
 

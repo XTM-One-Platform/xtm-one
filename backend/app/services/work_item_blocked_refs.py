@@ -134,11 +134,10 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urlsplit
 
-from sqlalchemy import Text, cast, select
-
 from app.core.utils import format_exception_message
 from app.integrations.pull_request_events import PullRequestEvent
 from app.models.work_item import WorkItem
+from sqlalchemy import Text, cast, select
 
 logger = logging.getLogger(__name__)
 
@@ -261,9 +260,7 @@ def _normalize_ref(entry: object) -> dict:
     default = "merged_or_closed" if kind == "pull_request" else "closed"
     release_on = entry.get("release_on") or default
     if release_on not in RELEASE_ON:
-        raise BlockedRefError(
-            f"blocked_on_refs: release_on must be one of {', '.join(RELEASE_ON)}, got {release_on!r}"
-        )
+        raise BlockedRefError(f"blocked_on_refs: release_on must be one of {', '.join(RELEASE_ON)}, got {release_on!r}")
     if release_on == "deployed":
         raise BlockedRefError('blocked_on_refs: release_on deployed needs kind "deployment"')
     if release_on == "succeeded":
@@ -686,8 +683,8 @@ def has_why(
     needs_human: object = None,
 ) -> bool:
     """Whether a blocked item with these fields says what it waits for."""
-    return bool(blocked_on) or bool(blocked_on_refs) or bool(normalize_blocked_reason(blocked_reason)) or bool(
-        needs_human
+    return (
+        bool(blocked_on) or bool(blocked_on_refs) or bool(normalize_blocked_reason(blocked_reason)) or bool(needs_human)
     )
 
 
@@ -1047,7 +1044,8 @@ def bound_pull_request_wait(item: Any) -> str | None:
     back (``work_item_pull_requests.parked_without_release``). Said in words,
     so a reader never takes it for a free-text block (#1617). Pure.
     """
-    from app.services.work_item_pull_requests import is_draft, pull_request_bindings
+    from app.services.work_item_pull_requests import (is_draft,
+                                                      pull_request_bindings)
 
     get = item.get if isinstance(item, dict) else (lambda key, default=None: getattr(item, key, default))
     if get("status") != "blocked" or get("blocked_on") or get("needs_human"):
@@ -1340,9 +1338,7 @@ async def _apply_to_item(item_id: uuid.UUID, event: PullRequestEvent, now: datet
     from app.core.database import async_session
 
     async with async_session() as db:
-        item = (
-            await db.execute(select(WorkItem).where(WorkItem.id == item_id).with_for_update())
-        ).scalar_one_or_none()
+        item = (await db.execute(select(WorkItem).where(WorkItem.id == item_id).with_for_update())).scalar_one_or_none()
         if item is None or item.status != "blocked" or not item.blocked_on_refs:
             return None
         refs, released, refused = apply_reference_event(list(item.blocked_on_refs), event, now)
@@ -1895,9 +1891,7 @@ async def _apply_deployment(item_id: uuid.UUID, release: dict, now: datetime) ->
     if not verdicts:
         return None
     async with async_session() as db:
-        item = (
-            await db.execute(select(WorkItem).where(WorkItem.id == item_id).with_for_update())
-        ).scalar_one_or_none()
+        item = (await db.execute(select(WorkItem).where(WorkItem.id == item_id).with_for_update())).scalar_one_or_none()
         if item is None or item.status != "blocked" or not item.blocked_on_refs:
             return None
         refs: list[dict] = []
@@ -2110,9 +2104,9 @@ async def read_instance_version(instance: str) -> str:
     import json
 
     import httpx
-
     from app.core.egress import egress_client
-    from app.services.web_fetch import guarded_client_options, validate_outbound_url_async
+    from app.services.web_fetch import (guarded_client_options,
+                                        validate_outbound_url_async)
 
     url = await validate_outbound_url_async(f"{instance}{OPENAPI_PATH}")
     timeout = httpx.Timeout(INSTANCE_READ_TIMEOUT_SECONDS, connect=5.0)
@@ -2335,9 +2329,7 @@ async def _apply_workflow_run(item_id: uuid.UUID, key: tuple, run: dict, now: da
     from app.core.database import async_session
 
     async with async_session() as db:
-        item = (
-            await db.execute(select(WorkItem).where(WorkItem.id == item_id).with_for_update())
-        ).scalar_one_or_none()
+        item = (await db.execute(select(WorkItem).where(WorkItem.id == item_id).with_for_update())).scalar_one_or_none()
         if item is None or item.status != "blocked" or not item.blocked_on_refs:
             return None
         refs: list[dict] = []
@@ -3074,11 +3066,7 @@ async def reference_token(db, provider: str, user_id: Any) -> str | None:
     poller's rule); ``None`` when there is none."""
     from app.models.integration import Integration
     from app.services.integration_user_credentials import (
-        _visible_to,
-        connected_for_clause,
-        reader_clause,
-        resolve_token_holder,
-    )
+        _visible_to, connected_for_clause, reader_clause, resolve_token_holder)
     from app.services.vault import reveal_field
 
     integrations = (
@@ -3177,12 +3165,10 @@ async def poll_blocked_on_refs(now: datetime | None = None) -> dict:
     ``{"read": r, "released": n, "noted": m}``. Never raises.
     """
     from app.core.database import async_session
-    from app.integrations.reference_state import (
-        branch_closings_readers,
-        reference_state_readers,
-        tag_readers,
-        workflow_run_readers,
-    )
+    from app.integrations.reference_state import (branch_closings_readers,
+                                                  reference_state_readers,
+                                                  tag_readers,
+                                                  workflow_run_readers)
 
     counts: dict[str, Any] = {"read": 0, "released": 0, "noted": 0}
     readers = reference_state_readers()

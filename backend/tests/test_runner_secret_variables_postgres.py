@@ -12,18 +12,19 @@ import json
 import uuid
 from unittest.mock import AsyncMock
 
-import pytest
-from sqlalchemy import delete, select
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
-from app.core.redaction import SECRET_MARKER_RE, current_known_secrets, known_secrets_scope, remember_secret_value
+import pytest
+from app.core.redaction import (SECRET_MARKER_RE, current_known_secrets,
+                                known_secrets_scope, remember_secret_value)
 from app.core.security import encrypt_value
 from app.models.audit_log import AuditLog
-from app.models.runner import PERMISSION_MODE_FULL_CONTROL, Runner, RunnerCommand
+from app.models.runner import (PERMISSION_MODE_FULL_CONTROL, Runner,
+                               RunnerCommand)
 from app.models.user import User
 from app.models.variable import Variable
 from app.services import runner_transport
 from app.services.runners import serialize_command
+from sqlalchemy import delete, select
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

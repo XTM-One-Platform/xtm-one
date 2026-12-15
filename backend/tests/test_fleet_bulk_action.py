@@ -13,12 +13,11 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from fastapi import HTTPException
-
 from app.api.v1 import fleets as fleets_api
 from app.api.v1.schemas.fleet import FleetBulkAction
 from app.services.fleet_control import FleetControlOutcome
 from app.services.fleets import FleetActionRefusedError
+from fastapi import HTTPException
 
 
 def _user(*, admin: bool):
@@ -123,9 +122,7 @@ async def test_every_fleet_switch_is_admin_only_and_pause_only():
 async def test_every_fleet_switch_pauses_every_live_fleet():
     a, b = _fleet("A"), _fleet("B", builtin=True)
     db = _db()
-    db.execute = AsyncMock(
-        return_value=SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: [a.id, b.id]))
-    )
+    db.execute = AsyncMock(return_value=SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: [a.id, b.id])))
     pause = AsyncMock(return_value=FleetControlOutcome(1, ("x",)))
     with patch.object(fleets_api, "pause_fleet", pause):
         response, audit, _ = await _run(

@@ -17,21 +17,16 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
-from starlette.requests import Request
-
 from app.core.utils import if_none_match_hits
 from app.models.template_container import TEMPLATE_ASSET_SOURCE
 from app.services import file_responses
-from app.services.file_responses import (
-    IMMUTABLE_FILE_MAX_AGE,
-    file_cache_control,
-    file_etag,
-    file_not_modified,
-    file_response_headers,
-    file_version,
-    token_max_age,
-)
+from app.services.file_responses import (IMMUTABLE_FILE_MAX_AGE,
+                                         file_cache_control, file_etag,
+                                         file_not_modified,
+                                         file_response_headers, file_version,
+                                         token_max_age)
+from fastapi import HTTPException
+from starlette.requests import Request
 from tests import app_sources
 
 BACKEND_ROOT = Path(__file__).resolve().parent.parent
@@ -320,9 +315,7 @@ async def test_a_template_asset_replaced_in_place_is_served_fresh_on_the_next_re
 
     row.s3_object_name = f"template-asset/c/{uuid.uuid4().hex}.png"
     storage.blobs[row.s3_object_name] = b"new-logo"
-    after = await chat_api.download_file(
-        file_id=str(row.id), if_none_match=held, user=user, db=_QueueDB([row])
-    )
+    after = await chat_api.download_file(file_id=str(row.id), if_none_match=held, user=user, db=_QueueDB([row]))
 
     assert after.status_code == 200
     assert after.body == b"new-logo"
@@ -377,9 +370,7 @@ async def test_a_signed_file_link_is_private_and_never_outlives_its_token(storag
 
     row = _file()
     expires = int(time.time()) + 120
-    response = await chat_api.get_file_public(
-        file_id=str(row.id), token="tok", expires=expires, db=_QueueDB([row])
-    )
+    response = await chat_api.get_file_public(file_id=str(row.id), token="tok", expires=expires, db=_QueueDB([row]))
 
     cache_control = response.headers["cache-control"]
     assert "public" not in cache_control
@@ -389,9 +380,7 @@ async def test_a_signed_file_link_is_private_and_never_outlives_its_token(storag
 
 
 @pytest.mark.asyncio
-async def test_a_slow_storage_read_never_keeps_a_signed_link_past_its_token(
-    monkeypatch, signed
-):
+async def test_a_slow_storage_read_never_keeps_a_signed_link_past_its_token(monkeypatch, signed):
     """Freshness starts when the answer is sent: a lifetime read before a slow
     download would keep the bytes in the browser after the token expired."""
     from app.api.v1 import chat as chat_api
@@ -419,9 +408,7 @@ async def test_a_signed_link_to_a_template_asset_is_revalidated(storage, signed)
 
     row = _template_asset()
     expires = int(time.time()) + 3600
-    response = await chat_api.get_file_public(
-        file_id=str(row.id), token="tok", expires=expires, db=_QueueDB([row])
-    )
+    response = await chat_api.get_file_public(file_id=str(row.id), token="tok", expires=expires, db=_QueueDB([row]))
     assert response.headers["cache-control"] == "private, no-cache"
 
     not_modified = await chat_api.get_file_public(
@@ -509,7 +496,8 @@ def branding(monkeypatch):
 
 def _versions(current, kind: str) -> tuple[str, str]:
     from app.core.config import settings
-    from app.services.branding import _branding_head_version, _data_url_hash, resolved_branding_payload
+    from app.services.branding import (_branding_head_version, _data_url_hash,
+                                       resolved_branding_payload)
 
     field = "og_image" if kind == "og-image" else kind
     payload = resolved_branding_payload(current, is_xtm=settings.is_xtm_one)
@@ -694,10 +682,9 @@ def test_the_benchmark_document_key_is_derived_from_its_bytes():
 def test_the_revalidating_routes_read_if_none_match_from_the_request_headers():
     """FastAPI binds the parameter to the ``If-None-Match`` header, not to a query
     string no browser sends (the route tests above call the functions directly)."""
-    from fastapi.dependencies.utils import get_dependant
-
     from app.api.v1 import chat as chat_api
     from app.api.v1 import template_containers as template_api
+    from fastapi.dependencies.utils import get_dependant
 
     for call in (
         chat_api.get_file_public,

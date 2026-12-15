@@ -14,7 +14,6 @@ from __future__ import annotations
 import uuid
 
 import pytest
-
 from app.api.v1 import chat as chat_module
 
 
@@ -93,9 +92,7 @@ def published(monkeypatch) -> list[tuple[str, dict, str]]:
     return frames
 
 
-async def test_the_title_replaces_the_provisional_one_and_every_socket_is_told(
-    monkeypatch, sent, published
-):
+async def test_the_title_replaces_the_provisional_one_and_every_socket_is_told(monkeypatch, sent, published):
     log = _install(monkeypatch, rowcount=1, title="Greeting")
     conversation_id = uuid.uuid4()
 

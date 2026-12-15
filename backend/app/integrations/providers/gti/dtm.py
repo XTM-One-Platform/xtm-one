@@ -30,15 +30,8 @@ from urllib.parse import quote
 from app.integrations.http import format_pagination_hint, safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._common import (
-    _PROVIDER,
-    _SOURCE,
-    clamp,
-    client,
-    csv_list,
-    next_page_token,
-    trunc,
-)
+from ._common import (_PROVIDER, _SOURCE, clamp, client, csv_list,
+                      next_page_token, trunc)
 
 _ALERT_STATUSES = (
     "new",
@@ -77,9 +70,7 @@ def _format_alert(alert: dict[str, Any]) -> str:
     return f"  {title}{suffix} (id: {trunc(alert.get('id'), 60) or '?'})"
 
 
-def register(
-    api: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     """Register DTM tools and return their definitions.
 
     ``api`` is the DTM base (``.../api/v3/dtm``).
@@ -295,10 +286,7 @@ def register(
 
     def _format_monitor(monitor: dict[str, Any]) -> str:
         enabled = "enabled" if monitor.get("enabled") else "disabled"
-        return (
-            f"  {trunc(monitor.get('name'), 100) or '?'} [{enabled}] "
-            f"(id: {trunc(monitor.get('id'), 60) or '?'})"
-        )
+        return f"  {trunc(monitor.get('name'), 100) or '?'} [{enabled}] (id: {trunc(monitor.get('id'), 60) or '?'})"
 
     async def list_gti_dtm_monitors(size: int = 10, page: str = "") -> str:
         """List the DTM monitors of your organisation."""
@@ -322,10 +310,7 @@ def register(
         monitors = payload.get("monitors") if isinstance(payload, dict) else None
         monitors = monitors if isinstance(monitors, list) else []
         if not monitors:
-            return (
-                "No DTM monitors configured. Create one with "
-                "manage_gti_dtm_monitor(action='create')."
-            )
+            return "No DTM monitors configured. Create one with manage_gti_dtm_monitor(action='create')."
         lines = [f"DTM monitors ({len(monitors)} shown):"]
         lines.extend(_format_monitor(m) for m in monitors if isinstance(m, dict))
         return "\n".join(lines) + format_pagination_hint(token, "page")
@@ -437,10 +422,7 @@ def register(
                 )
                 if err:
                     return err
-                return (
-                    f"DTM monitor '{trunc(monitor_id, 80)}' permanently "
-                    "deleted (its alerts remain)."
-                )
+                return f"DTM monitor '{trunc(monitor_id, 80)}' permanently deleted (its alerts remain)."
             body = {}
             if action in {"enable", "disable"}:
                 body["enabled"] = action == "enable"
@@ -452,10 +434,7 @@ def register(
                 if condition is not None:
                     body["doc_condition"] = condition
                 if not body:
-                    return (
-                        "Error: update requires name, description, and/or "
-                        "doc_condition."
-                    )
+                    return "Error: update requires name, description, and/or doc_condition."
             _resp, err = await safe_request(
                 c,
                 "patch",
@@ -495,10 +474,7 @@ def register(
                 "properties": {
                     "status": {
                         "type": "string",
-                        "description": (
-                            "Comma-separated statuses: "
-                            + ", ".join(_ALERT_STATUSES)
-                        ),
+                        "description": ("Comma-separated statuses: " + ", ".join(_ALERT_STATUSES)),
                     },
                     "severity": {
                         "type": "string",

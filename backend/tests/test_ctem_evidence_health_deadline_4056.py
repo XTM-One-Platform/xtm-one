@@ -20,7 +20,6 @@ import uuid
 from typing import Any
 
 import pytest
-
 from app.services import ctem_background_passes as passes
 from app.services import ctem_evidence_health as health
 from app.services.organization import profile as oc
@@ -121,7 +120,8 @@ class _Reader:
 def world(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """The pass with a fake Redis, a patched recorder, and a clock that reads the gaps recorded."""
     from app.core import redis as redis_module
-    from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals, organizations
+    from app.services import (ctem_case_loop, ctem_scope_gate_store,
+                              ctem_signals, organizations)
 
     redis = FakeRedis()
     recorded: list[str] = []

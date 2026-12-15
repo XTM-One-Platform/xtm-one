@@ -11,9 +11,8 @@ releases it, and the ended-run sweep releases it if the run ends first.
 import uuid
 from types import SimpleNamespace
 
-import pytest
-
 import app.services.work_item as wi_service
+import pytest
 from app.services import work_item_dispatch_wake as wake
 from app.services.builtin_tools import build_work_item_tools
 from app.services.builtin_tools.work_items import _hold_create_refusal

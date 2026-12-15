@@ -56,12 +56,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseIssue
+from app.models.ctem_signal import CtemSignal
 from sqlalchemy import String, and_, cast, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
-
-from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseIssue
-from app.models.ctem_signal import CtemSignal
 
 logger = logging.getLogger(__name__)
 
@@ -443,7 +442,8 @@ def declared_asset(
     (``(source, external_id)``, the record that raised the drift) is never the declared asset, nor an
     asset merging it whose other records were written at *before* or later (#5144).
     """
-    from app.services.ctem_attack_surface import _ip_keys, _owned_domain, declared_match, host_key
+    from app.services.ctem_attack_surface import (_ip_keys, _owned_domain,
+                                                  declared_match, host_key)
 
     profile = getattr(declared, "profile", declared)
     inventory = getattr(declared, "inventory", None)

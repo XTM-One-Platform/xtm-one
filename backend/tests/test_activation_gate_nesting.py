@@ -13,7 +13,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-
 from app.services import assignment_engine
 
 
@@ -152,9 +151,7 @@ async def test_gate_prompt_advertises_yes_no_skip(monkeypatch, stub_llm):
         "app.services.langfuse_tracing.start_activation_gate_generation",
         fake_start,
     )
-    monkeypatch.setattr(
-        "app.services.langfuse_tracing.end_generation", MagicMock()
-    )
+    monkeypatch.setattr("app.services.langfuse_tracing.end_generation", MagicMock())
 
     await assignment_engine._run_activation_gate(
         MagicMock(),

@@ -7,7 +7,6 @@ from __future__ import annotations
 import uuid
 
 import pytest
-
 from app.services.health.consent import ConsentScope
 
 # ── The consent snapshot ──────────────────────────────────────────────────
@@ -91,7 +90,6 @@ def test_scope_all_reads_enrolled_targets_only(monkeypatch) -> None:
     assert scope.allows_metrics(agent_id=A) is True
     assert scope.allows_metrics(agent_id=B) is False, "a non-enrolled agent is never supervised"
     assert scope.allows_metrics(flow_id=uuid.uuid4()) is False
-
 
 
 def test_every_registered_handler_runs_once_in_order_and_a_failure_propagates(monkeypatch) -> None:

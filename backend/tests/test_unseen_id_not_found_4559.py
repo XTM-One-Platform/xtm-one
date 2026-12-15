@@ -13,13 +13,14 @@ import asyncio
 import uuid
 
 import pytest
-
 from app.llm.base import ChatMessage
 from app.services import frictions
 from app.tools import agent_loop
 from app.tools.base import ToolCall, ToolResult
-from app.tools.id_provenance import ID_NOT_SEEN_MARKER, unseen_id_hint, with_unseen_id_hint
-from tests.test_frictions import AGENT, RUN, USER, published, store  # noqa: F401 - fixtures
+from app.tools.id_provenance import (ID_NOT_SEEN_MARKER, unseen_id_hint,
+                                     with_unseen_id_hint)
+from tests.test_frictions import (AGENT, RUN, USER,  # noqa: F401 - fixtures
+                                  published, store)
 
 REAL = "3f1c9a2e-7b44-4c1d-9e2f-0a6b5c4d3e21"
 FABRICATED = "3f1c9a2e-0000-4abc-8def-123456789abc"

@@ -16,12 +16,12 @@ from typing import Any
 
 import httpx
 import pytest
-
 from app.api.v1 import ctem_cases as api_module
 from app.models.ctem_case import CtemCaseIssue
 from app.services import ctem_cases_store as store
 from app.services import ctem_cases_view as view_of
-from tests.test_ctem_cases_api import _case, api  # noqa: F401  (the shared fixture)
+from tests.test_ctem_cases_api import (  # noqa: F401  (the shared fixture)
+    _case, api)
 
 
 @pytest.fixture

@@ -40,9 +40,9 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.services.organization.profile import (OrganizationProfile,
+                                               is_platform_source)
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.services.organization.profile import OrganizationProfile, is_platform_source
 
 INBOUND = "inbound"
 OUTBOUND = "outbound"
@@ -314,7 +314,8 @@ def plan_outbound(
     created whose row is gone, or no longer kept, is deleted. ``bodies`` holds the OpenCRQ
     fields of each created or updated row, keyed on its name.
     """
-    from app.services.inventory.opencrq_primary_assets import TO_OPENCRQ, _asset_name
+    from app.services.inventory.opencrq_primary_assets import (TO_OPENCRQ,
+                                                               _asset_name)
     from app.services.inventory.platform_import import OPENCRQ_SECURITY_NEEDS
 
     by_id = {str(a.get("id")): a for a in primary_assets if a.get("id")}
@@ -712,12 +713,14 @@ async def run_outbound(
     if sync.source == "openaev" and sync.section in ASSET_GROUP_SECTIONS:
         return await _run_asset_group_outbound(db, sync, ids, user_id=user_id, apply=apply)
     if sync.source == "opencti" and sync.section == "assets":
-        from app.services.inventory.outbound_opencti import run_opencti_outbound
+        from app.services.inventory.outbound_opencti import \
+            run_opencti_outbound
 
         return await run_opencti_outbound(db, sync, ids, user_id=user_id, apply=apply)
     if sync.source == "opencrq" and sync.section == "assets":
         # #4230: the identity-matched push, which never duplicates OpenCRQ's supporting assets.
-        from app.services.inventory.outbound_opencrq import run_opencrq_assets_outbound
+        from app.services.inventory.outbound_opencrq import \
+            run_opencrq_assets_outbound
 
         return await run_opencrq_assets_outbound(db, sync, ids, user_id=user_id, apply=apply)
     return await _run_primary_asset_outbound(db, sync, ids, user_id=user_id, apply=apply)
@@ -753,7 +756,8 @@ async def _run_primary_asset_outbound(
     Writes through ``primaryAssets.createPrimaryAsset`` / ``updatePrimaryAsset`` /
     ``deletePrimaryAssets``, only on the rows this sync created (``outbound_ids``).
     """
-    from app.integrations.providers.opencrq._common import _resolve_tenant, _trpc
+    from app.integrations.providers.opencrq._common import (_resolve_tenant,
+                                                            _trpc)
     from app.services.inventory import opencrq_primary_assets as ocrq
     from app.services.organization import profile as org_context
 

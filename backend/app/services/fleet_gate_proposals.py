@@ -84,9 +84,7 @@ DESTRUCTIVE_TOKENS: frozenset[str] = frozenset(
 #: (an email or a signature request goes out in a person's name and cannot be
 #: taken back); a chat, channel or thread message is ``high``.
 SEND_TOKENS: frozenset[str] = frozenset({"forward", "reply", "respond", "send"})
-PERSON_SEND_OBJECTS: frozenset[str] = frozenset(
-    {"draft", "email", "emails", "envelope", "gmail", "mail", "signature"}
-)
+PERSON_SEND_OBJECTS: frozenset[str] = frozenset({"draft", "email", "emails", "envelope", "gmail", "mail", "signature"})
 
 #: The plain action of a proposal per impact class, ``{provider}`` the
 #: integration's name. The page shows the same sentences from its catalogs.
@@ -279,13 +277,13 @@ class FleetConfiguration:
 
 async def fleet_configuration(db: Any, fleet_id: Any) -> FleetConfiguration:
     """Read the home members of *fleet_id*, their automations and the tools of their integrations; no model call."""
-    from sqlalchemy import select
-
-    from app.api.v1.integration_catalog import PROVIDER_CATALOG, build_tools_for_provider
+    from app.api.v1.integration_catalog import (PROVIDER_CATALOG,
+                                                build_tools_for_provider)
     from app.models.agent import Agent
     from app.models.assignment import Assignment
     from app.models.fleet import FLEET_ROLE_MEMBER
     from app.services.fleets import fleet_members
+    from sqlalchemy import select
 
     rows = await fleet_members(db, fleet_id)
     ids = [r.agent_id for r in rows if r.agent_id is not None and r.role == FLEET_ROLE_MEMBER]
@@ -300,7 +298,9 @@ async def fleet_configuration(db: Any, fleet_id: Any) -> FleetConfiguration:
         providers |= {str(p) for p in (agent.integration_template_bindings or []) if p}
     tools_by_provider = {p: [t.name for t in (build_tools_for_provider(p) or []) if t.name] for p in sorted(providers)}
     labels = {
-        str(k): str(v.get("name") or k) for k, v in PROVIDER_CATALOG.items() if str(k) in providers and isinstance(v, dict)
+        str(k): str(v.get("name") or k)
+        for k, v in PROVIDER_CATALOG.items()
+        if str(k) in providers and isinstance(v, dict)
     }
     return FleetConfiguration(agents, assignments, tools_by_provider, labels)
 
@@ -318,10 +318,9 @@ async def fleet_effective_gates(db: Any, fleet_id: Any) -> tuple[str, list[dict[
     catalog alone (its configuration ships with the platform), plus the gates
     a person added to it (``Fleet.customer_gates``, #916).
     """
-    from sqlalchemy import select
-
     from app.models.fleet import Fleet
     from app.services.fleet_autonomy import effective_gates, effective_level
+    from sqlalchemy import select
 
     row = (
         await db.execute(
@@ -351,12 +350,12 @@ async def fleets_gated_action_counts(db: Any, fleets: Iterable[Any]) -> dict[Any
     never reads per fleet. A fleet whose computed catalog is off (built-in, or
     custom with ``approval_pins`` ``NULL``) counts its declared gates alone.
     """
-    from sqlalchemy import select
-
-    from app.api.v1.integration_catalog import PROVIDER_CATALOG, build_tools_for_provider
+    from app.api.v1.integration_catalog import (PROVIDER_CATALOG,
+                                                build_tools_for_provider)
     from app.models.agent import Agent
     from app.models.fleet import FLEET_ROLE_MEMBER, FleetMember
     from app.services.fleet_autonomy import effective_gates
+    from sqlalchemy import select
 
     fleets = list(fleets)
     computed_on = [

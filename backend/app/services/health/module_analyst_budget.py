@@ -40,12 +40,11 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any, Final
 
+from app.models.health_analysis import HealthModuleAnalystSpend
+from app.services.health.settings import HealthModuleAnalystSettings
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.health_analysis import HealthModuleAnalystSpend
-from app.services.health.settings import HealthModuleAnalystSettings
 
 #: The role the seed gave the S14 Module Analyst (``identity.HealthRole``), kept as an
 #: alias of the module checkers' roles on rows written before S15 (section 13.1).

@@ -23,13 +23,9 @@ from app.tools.base import CallableToolExecutor, ToolDefinition
 from ._common import _PROVIDER, _SOURCE, clamp, client, csv_list, dt, trunc
 
 # Classic alert workflow statuses (Alert API v3 statusInPortal vocabulary).
-_ALERT_STATUSES: frozenset[str] = frozenset(
-    {"New", "Resolved", "Pending", "Dismissed", "Flag for Tuning"}
-)
+_ALERT_STATUSES: frozenset[str] = frozenset({"New", "Resolved", "Pending", "Dismissed", "Flag for Tuning"})
 # Playbook Alert generic status / priority vocabularies.
-_PA_STATUSES: frozenset[str] = frozenset(
-    {"New", "InProgress", "Dismissed", "Resolved"}
-)
+_PA_STATUSES: frozenset[str] = frozenset({"New", "InProgress", "Dismissed", "Resolved"})
 _PA_PRIORITIES: frozenset[str] = frozenset({"High", "Moderate", "Informational"})
 # Playbook Alert categories with a category-specific detail endpoint
 # (``POST /playbook-alert/{category}/{id}``) - the Playbook Alert API's
@@ -47,9 +43,7 @@ _PA_CATEGORIES: frozenset[str] = frozenset(
 )
 
 
-def register(
-    api: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     """Register classic + playbook alert tools and return their definitions."""
 
     # ══ classic alerts ════════════════════════════════════════════════════
@@ -117,9 +111,7 @@ def register(
             payload = resp.json() or {}
         results = ((payload.get("data") or {}).get("results")) or []
         total = (payload.get("counts") or {}).get("total", len(results))
-        return format_entity_list(
-            results, _fmt_alert, noun="alert", total=total, empty_msg="No alerts found."
-        )
+        return format_entity_list(results, _fmt_alert, noun="alert", total=total, empty_msg="No alerts found.")
 
     async def get_rf_alert(alert_id: str) -> str:
         """Get a single classic alert by id: rule, status, and the triggering intelligence hits."""
@@ -157,17 +149,13 @@ def register(
                 if not isinstance(hit, dict):
                     continue
                 entities = hit.get("entities") or []
-                names = ", ".join(
-                    e.get("name", "?") for e in entities[:4] if isinstance(e, dict)
-                )
+                names = ", ".join(e.get("name", "?") for e in entities[:4] if isinstance(e, dict))
                 doc = hit.get("document") or {}
                 title = doc.get("title") or (doc.get("source") or {}).get("name") or ""
                 lines.append(f"  - {trunc(title, 120)}" + (f" [{names}]" if names else ""))
         return "\n".join(lines)
 
-    async def update_rf_alerts(
-        alert_ids: str, status: str = "", assignee: str = "", note: str = ""
-    ) -> str:
+    async def update_rf_alerts(alert_ids: str, status: str = "", assignee: str = "", note: str = "") -> str:
         """Batch-update classic alerts: set status, assignee, and/or add a note.
 
         ``alert_ids`` is a comma-separated list of alert ids. ``status`` is one
@@ -207,9 +195,7 @@ def register(
         errors = payload.get("error") or []
         out = f"Updated {len(ok)} alert(s)."
         if errors:
-            details = "; ".join(
-                f"{e.get('id', '?')}: {e.get('reason', 'failed')}" for e in errors[:5]
-            )
+            details = "; ".join(f"{e.get('id', '?')}: {e.get('reason', 'failed')}" for e in errors[:5])
             out += f" {len(errors)} failed: {details}"
         return out
 
@@ -239,9 +225,7 @@ def register(
             prio = " priority" if r.get("priority") else ""
             return f"  {trunc(r.get('title'), 100)} - id: {r.get('id', '?')} ({state}{prio})"
 
-        return format_entity_list(
-            results, _fmt, noun="alert rule", total=total, empty_msg="No alert rules found."
-        )
+        return format_entity_list(results, _fmt, noun="alert rule", total=total, empty_msg="No alert rules found.")
 
     # ══ playbook alerts ════════════════════════════════════════════════════
     def _fmt_pa(a: dict[str, Any]) -> str:
@@ -381,9 +365,7 @@ def register(
             lines.extend(_flatten(val, 1))
         return lines
 
-    async def get_rf_playbook_alert_details(
-        playbook_alert_id: str, category: str, panels: str = ""
-    ) -> str:
+    async def get_rf_playbook_alert_details(playbook_alert_id: str, category: str, panels: str = "") -> str:
         """Get the category-specific evidence panels for a Playbook Alert.
 
         ``category`` must match the alert's category from

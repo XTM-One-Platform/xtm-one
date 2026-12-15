@@ -78,16 +78,13 @@ import math
 from collections.abc import Sequence
 from typing import Any
 
-from app.services.video_studio.scroll_pacing import (
-    NOTHING_CHANGED,
-    PAINTED_ENOUGH,
-    FrameWriter,
-    Keyframes,
-    canvas_limited,
-    page_frame_times,
-    page_limited_fps,
-    span_frames,
-)
+from app.services.video_studio.scroll_pacing import (NOTHING_CHANGED,
+                                                     PAINTED_ENOUGH,
+                                                     FrameWriter, Keyframes,
+                                                     canvas_limited,
+                                                     page_frame_times,
+                                                     page_limited_fps,
+                                                     span_frames)
 
 logger = logging.getLogger(__name__)
 

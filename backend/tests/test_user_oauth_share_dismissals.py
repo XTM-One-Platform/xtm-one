@@ -27,13 +27,12 @@ import inspect
 import uuid
 from types import SimpleNamespace
 
-import pytest
-from fastapi import HTTPException
-
 import app.api.v1.integrations as integrations_api
 import app.api.v1.settings as settings_api
+import pytest
 from app.api.v1.schemas.settings import UserPreferencesRequest
 from app.models.integration import Integration
+from fastapi import HTTPException
 
 OWNER_ID = uuid.UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
 ADMIN_ID = uuid.UUID("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb")
@@ -93,9 +92,7 @@ class _FakeDB:
         asked = []
         for param in compiled.params.values():
             values = param if isinstance(param, (list, tuple)) else [param]
-            asked.extend(
-                v for v in values if isinstance(v, uuid.UUID) and v != OWNER_ID
-            )
+            asked.extend(v for v in values if isinstance(v, uuid.UUID) and v != OWNER_ID)
         self.asked = asked
         if self._shared is None:
             return _IdResult(asked)
@@ -137,9 +134,7 @@ async def test_dismissals_are_stored_deduplicated_in_order(monkeypatch):
     await _update(
         monkeypatch,
         user,
-        UserPreferencesRequest(
-            oauth_share_dismissed_integration_ids=[INTEG_A, INTEG_B, INTEG_A]
-        ),
+        UserPreferencesRequest(oauth_share_dismissed_integration_ids=[INTEG_A, INTEG_B, INTEG_A]),
     )
     assert user.oauth_share_dismissed_integration_ids == [INTEG_A, INTEG_B]
 
@@ -155,9 +150,7 @@ async def test_only_own_acknowledged_shared_oauth_integrations_are_kept(monkeypa
     await _update(
         monkeypatch,
         user,
-        UserPreferencesRequest(
-            oauth_share_dismissed_integration_ids=[str(foreign), str(alive)]
-        ),
+        UserPreferencesRequest(oauth_share_dismissed_integration_ids=[str(foreign), str(alive)]),
         db=db,
     )
     assert user.oauth_share_dismissed_integration_ids == [str(alive)]
@@ -188,9 +181,7 @@ async def test_clearing_the_last_dismissal_persists_the_empty_list(monkeypatch):
 async def test_selection_above_the_cap_is_rejected(monkeypatch):
     """Unbounded growth would bloat the users row and every /auth/me payload."""
     user = _user()
-    too_many = [
-        str(uuid.uuid4()) for _ in range(settings_api.MAX_OAUTH_SHARE_DISMISSALS + 1)
-    ]
+    too_many = [str(uuid.uuid4()) for _ in range(settings_api.MAX_OAUTH_SHARE_DISMISSALS + 1)]
     with pytest.raises(HTTPException) as excinfo:
         await _update(
             monkeypatch,
@@ -255,14 +246,10 @@ def _integration(owner_id=OWNER_ID):
 @pytest.mark.asyncio
 async def test_unsharing_forgets_the_owners_dismissal():
     """The common case: the owner turns sharing off themselves."""
-    owner = SimpleNamespace(
-        id=OWNER_ID, oauth_share_dismissed_integration_ids=[INTEG_A, INTEG_B]
-    )
+    owner = SimpleNamespace(id=OWNER_ID, oauth_share_dismissed_integration_ids=[INTEG_A, INTEG_B])
     db = _FakeSession()
 
-    await integrations_api._forget_oauth_share_dismissal(
-        db, _integration(), actor=owner
-    )
+    await integrations_api._forget_oauth_share_dismissal(db, _integration(), actor=owner)
 
     assert owner.oauth_share_dismissed_integration_ids == [INTEG_B]
     assert db.get_calls == []  # the actor IS the owner: no lookup
@@ -274,17 +261,11 @@ async def test_an_admin_unsharing_loads_the_owner():
     not their own."""
     from app.models.user import User
 
-    owner = SimpleNamespace(
-        id=OWNER_ID, oauth_share_dismissed_integration_ids=[INTEG_A]
-    )
-    admin = SimpleNamespace(
-        id=ADMIN_ID, oauth_share_dismissed_integration_ids=[INTEG_A]
-    )
+    owner = SimpleNamespace(id=OWNER_ID, oauth_share_dismissed_integration_ids=[INTEG_A])
+    admin = SimpleNamespace(id=ADMIN_ID, oauth_share_dismissed_integration_ids=[INTEG_A])
     db = _FakeSession(users={OWNER_ID: owner})
 
-    await integrations_api._forget_oauth_share_dismissal(
-        db, _integration(), actor=admin
-    )
+    await integrations_api._forget_oauth_share_dismissal(db, _integration(), actor=admin)
 
     assert owner.oauth_share_dismissed_integration_ids == []
     assert admin.oauth_share_dismissed_integration_ids == [INTEG_A]
@@ -298,17 +279,13 @@ async def test_forget_is_a_no_op_when_nothing_was_dismissed():
     kept = [INTEG_B]
     owner = SimpleNamespace(id=OWNER_ID, oauth_share_dismissed_integration_ids=kept)
 
-    await integrations_api._forget_oauth_share_dismissal(
-        _FakeSession(), _integration(), actor=owner
-    )
+    await integrations_api._forget_oauth_share_dismissal(_FakeSession(), _integration(), actor=owner)
 
     assert owner.oauth_share_dismissed_integration_ids is kept
 
     # NULL column (nothing ever dismissed) is left NULL, not turned into [].
     fresh = SimpleNamespace(id=OWNER_ID, oauth_share_dismissed_integration_ids=None)
-    await integrations_api._forget_oauth_share_dismissal(
-        _FakeSession(), _integration(), actor=fresh
-    )
+    await integrations_api._forget_oauth_share_dismissal(_FakeSession(), _integration(), actor=fresh)
     assert fresh.oauth_share_dismissed_integration_ids is None
 
 
@@ -318,9 +295,7 @@ async def test_forget_skips_an_ownerless_integration():
     db = _FakeSession()
     actor = SimpleNamespace(id=ADMIN_ID, oauth_share_dismissed_integration_ids=[INTEG_A])
 
-    await integrations_api._forget_oauth_share_dismissal(
-        db, _integration(owner_id=None), actor=actor
-    )
+    await integrations_api._forget_oauth_share_dismissal(db, _integration(owner_id=None), actor=actor)
 
     assert db.get_calls == []
     assert actor.oauth_share_dismissed_integration_ids == [INTEG_A]
@@ -348,9 +323,7 @@ def test_delete_integration_forgets_the_dismissal_before_the_row_goes():
     linger in the owner's list, where it would count against the cap of every
     later dismissal until a write happened to filter it out."""
     source = inspect.getsource(integrations_api.delete_integration)
-    assert source.index("_forget_oauth_share_dismissal(") < source.index(
-        "db.delete(integration)"
-    )
+    assert source.index("_forget_oauth_share_dismissal(") < source.index("db.delete(integration)")
 
 
 if __name__ == "__main__":

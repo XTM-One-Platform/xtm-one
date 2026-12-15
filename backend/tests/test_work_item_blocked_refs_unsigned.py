@@ -14,9 +14,9 @@ import uuid
 from datetime import UTC, datetime
 
 import pytest
-
 from app.integrations import reference_state
-from app.integrations.providers.github.pr_events import parse_github_pull_request_event
+from app.integrations.providers.github.pr_events import \
+    parse_github_pull_request_event
 from app.integrations.providers.github.reference_state import closing_event
 from app.integrations.pull_request_events import PullRequestEvent
 from app.services import work_item_blocked_refs as refs_mod

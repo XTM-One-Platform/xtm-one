@@ -62,20 +62,17 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.config import settings
 from app.core.constants import TRUNCATE_LABEL
 from app.core.redaction import redact_known_secrets
-from app.core.utils import (
-    coerce_tool_arguments_object,
-    format_exception_message,
-    strip_null_bytes,
-)
-from app.llm.base import USAGE_PARTS_KEY, usage_parts
+from app.core.utils import (coerce_tool_arguments_object,
+                            format_exception_message, strip_null_bytes)
+from app.llm.base import USAGE_PARTS_KEY
 from app.llm.base import is_usage_count as _is_usage_count
+from app.llm.base import usage_parts
 from app.services.branding import get_cached_branding
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 if TYPE_CHECKING:
     from langfuse import Langfuse
@@ -142,9 +139,7 @@ def _seed_otel_exporter_limits_from_env() -> None:
         _OTEL_EXPORTER_OTLP_TRACES_COMPRESSION_ENV not in os.environ
         and _OTEL_EXPORTER_OTLP_COMPRESSION_ENV not in os.environ
     ):
-        os.environ[_OTEL_EXPORTER_OTLP_TRACES_COMPRESSION_ENV] = (
-            _DEFAULT_OTEL_EXPORTER_OTLP_TRACES_COMPRESSION
-        )
+        os.environ[_OTEL_EXPORTER_OTLP_TRACES_COMPRESSION_ENV] = _DEFAULT_OTEL_EXPORTER_OTLP_TRACES_COMPRESSION
 
 
 # ---------------------------------------------------------------------------
@@ -158,9 +153,7 @@ def _seed_otel_exporter_limits_from_env() -> None:
 # through every call site.  The explicit kwarg on ``trace_llm_call`` and
 # ``run_agent_chat`` remains for tests and opt-in overrides.
 
-_current_trace_ctx: ContextVar[dict | None] = ContextVar(
-    "langfuse_current_trace_ctx", default=None
-)
+_current_trace_ctx: ContextVar[dict | None] = ContextVar("langfuse_current_trace_ctx", default=None)
 
 
 def get_current_trace_ctx() -> dict | None:
@@ -290,16 +283,14 @@ def _without_usage_details(usage: dict) -> dict:
     parts of a run's usage (``USAGE_PARTS_KEY``) lose theirs too.
     """
     stripped = {
-        key: value
-        for key, value in usage.items()
-        if not (isinstance(key, str) and key.endswith("_tokens_details"))
+        key: value for key, value in usage.items() if not (isinstance(key, str) and key.endswith("_tokens_details"))
     }
     parts = usage_parts(usage)
     if parts is not None:
-        stripped[USAGE_PARTS_KEY] = [
-            {"model": model, "usage": _without_usage_details(part)} for model, part in parts
-        ]
+        stripped[USAGE_PARTS_KEY] = [{"model": model, "usage": _without_usage_details(part)} for model, part in parts]
     return stripped
+
+
 def usage_detail_buckets(usage: dict | None) -> dict[str, int]:
     """Return the ``usage_details`` shape a span persists for ``usage``.
 
@@ -372,9 +363,7 @@ def capture_trace_context(ctx: dict | None = None) -> dict | None:
 # ``get_current_retry_observer`` when its explicit ``on_attempt`` kwarg is
 # not provided.
 
-_current_retry_observer: ContextVar[Any] = ContextVar(
-    "langfuse_current_retry_observer", default=None
-)
+_current_retry_observer: ContextVar[Any] = ContextVar("langfuse_current_retry_observer", default=None)
 
 
 def get_current_retry_observer() -> Any:
@@ -579,16 +568,8 @@ def _serialize_trace_tools(tools: list) -> list[dict]:
     """
     tool_list: list[dict] = []
     for t in tools:
-        nested: dict = (
-            t.get("function", {})
-            if isinstance(t, dict) and isinstance(t.get("function"), dict)
-            else {}
-        )
-        name = (
-            getattr(t, "name", None)
-            or (t.get("name") if isinstance(t, dict) else None)
-            or nested.get("name")
-        )
+        nested: dict = t.get("function", {}) if isinstance(t, dict) and isinstance(t.get("function"), dict) else {}
+        name = getattr(t, "name", None) or (t.get("name") if isinstance(t, dict) else None) or nested.get("name")
         description = (
             getattr(t, "description", None)
             or (t.get("description") if isinstance(t, dict) else None)
@@ -618,7 +599,7 @@ def serialize_file_refs(files: list | None, limit: int | None = None) -> list[di
     """
     out: list[dict] = []
     candidates = files or []
-    for f in (candidates[:limit] if limit is not None else candidates):
+    for f in candidates[:limit] if limit is not None else candidates:
         try:
             file_id = str(getattr(f, "file_id", "") or "")
             filename = str(getattr(f, "filename", "") or "")
@@ -628,9 +609,7 @@ def serialize_file_refs(files: list | None, limit: int | None = None) -> list[di
                 {
                     "file_id": file_id,
                     "filename": _truncate(filename, max_len=500),
-                    "content_type": _truncate(
-                        str(getattr(f, "content_type", "") or ""), max_len=255
-                    ),
+                    "content_type": _truncate(str(getattr(f, "content_type", "") or ""), max_len=255),
                     "size": int(getattr(f, "size", 0) or 0),
                 }
             )
@@ -804,11 +783,7 @@ def build_trace_input(
             from app.services.builtin_tools import serialize_messages
 
             first = messages[0] if messages else None
-            raw = (
-                list(messages)
-                if first is not None and isinstance(first, dict)
-                else serialize_messages(messages)
-            )
+            raw = list(messages) if first is not None and isinstance(first, dict) else serialize_messages(messages)
         except ImportError:
             logger.debug("build_trace_input: serialize_messages unavailable", exc_info=True)
             raw = []
@@ -1202,9 +1177,7 @@ def _blocking_init_and_auth(public_key: str, secret_key: str, host: str) -> Lang
         host=host,
         timeout=LANGFUSE_EXPORT_TIMEOUT,
     )
-    projects = client.api.projects.get(
-        request_options={"timeout_in_seconds": _LANGFUSE_AUTH_TIMEOUT}
-    )
+    projects = client.api.projects.get(request_options={"timeout_in_seconds": _LANGFUSE_AUTH_TIMEOUT})
     if not projects.data:
         raise _LangfuseAuthError("no project found for the configured keys")
     return client
@@ -1312,17 +1285,14 @@ async def get_langfuse_client(db: AsyncSession) -> Langfuse | None:
             public_key = await reveal_field(config, "public_key_enc") or ""
             secret_key = await reveal_field(config, "secret_key_enc") or ""
             client = await asyncio.wait_for(
-                run_langfuse_blocking(
-                    _blocking_init_and_auth, public_key, secret_key, host
-                ),
+                run_langfuse_blocking(_blocking_init_and_auth, public_key, secret_key, host),
                 timeout=_LANGFUSE_AUTH_TIMEOUT + 2,
             )
         except Exception as auth_exc:
             is_timeout = isinstance(auth_exc, TimeoutError)
             reason = "timed out" if is_timeout else str(auth_exc)
             logger.error(
-                "Langfuse client init/auth FAILED (host=%s, public_key=%s…) – %s. "
-                "Will retry in %ds.",
+                "Langfuse client init/auth FAILED (host=%s, public_key=%s…) – %s. Will retry in %ds.",
                 host,
                 public_key[:8] if public_key else "?",
                 reason,
@@ -1363,9 +1333,7 @@ def flush_langfuse() -> None:
         client.flush()
         logger.info("Langfuse events flushed")
     except Exception as exc:
-        logger.warning(
-            "Langfuse flush failed (non-critical): %s", format_exception_message(exc), exc_info=True
-        )
+        logger.warning("Langfuse flush failed (non-critical): %s", format_exception_message(exc), exc_info=True)
 
 
 def reset_langfuse_client() -> None:
@@ -1413,9 +1381,7 @@ async def areset_langfuse_client() -> None:
         _langfuse_enabled = None
         _langfuse_retry_after = 0
         _user_groups_cache.clear()
-        logger.info(
-            "Langfuse client cache cleared – next call will re-initialize from DB"
-        )
+        logger.info("Langfuse client cache cleared – next call will re-initialize from DB")
     if old is None:
         return
 
@@ -1462,9 +1428,7 @@ async def _resolve_user_group_ids(db: AsyncSession, user_id: str) -> list[str]:
         _user_groups_cache[user_id] = (group_ids, _time.monotonic())
         return group_ids
     except ValueError:
-        logger.debug(
-            "Invalid user_id for Langfuse trace group lookup: %s", user_id
-        )
+        logger.debug("Invalid user_id for Langfuse trace group lookup: %s", user_id)
     except Exception:
         logger.debug(
             "Failed to resolve Langfuse trace groups for user_id %s",
@@ -1581,11 +1545,7 @@ async def trace_llm_call(
 
         # Resolve effective parent context first so both Langfuse-backed and
         # local-only traces preserve parent/child linkage semantics.
-        effective_parent = (
-            parent_trace_ctx
-            if parent_trace_ctx is not None
-            else get_current_trace_ctx()
-        ) or None
+        effective_parent = (parent_trace_ctx if parent_trace_ctx is not None else get_current_trace_ctx()) or None
 
         # Resolve the user's group memberships so multi-tenant traces
         # can be filtered per group in the Langfuse UI without leaking
@@ -1673,37 +1633,37 @@ async def trace_llm_call(
             local_trace_id = uuid.uuid4()
             if _link is not None:
                 _link.trace_id = local_trace_id
-            _bind_background_run_checkpoint(
-                local_trace_id, name=name, parent_ctx=effective_parent, model=model
+            _bind_background_run_checkpoint(local_trace_id, name=name, parent_ctx=effective_parent, model=model)
+            return _register_open_trace(
+                {
+                    "trace": None,
+                    "generation": None,
+                    "client": None,
+                    "parent_ctx": effective_parent,
+                    "metadata": meta,
+                    # Unstripped, for the reason given on the success path below.
+                    "input_data": input_data,
+                    "local_trace_id": local_trace_id,
+                    "local_source": _resolve_local_trace_source(name, source),
+                    "local_name": _truncate(name, max_len=TRUNCATE_LABEL),
+                    "local_input": _to_jsonable(input_data),
+                    "local_metadata": _to_jsonable(meta),
+                    "local_tags": list(tags),
+                    "local_started_at": datetime.now(UTC),
+                    "local_status": "ok",
+                    "local_output": None,
+                    "local_error_message": None,
+                    "local_usage": None,
+                    "local_model": _truncate(model, max_len=TRUNCATE_LABEL) if model else None,
+                    "local_spans": [],
+                    "local_span_counter": 0,
+                    "local_user_id": _coerce_uuid(user_id),
+                    "local_conversation_id": _coerce_uuid(session_id),
+                    "local_agent_id": _coerce_uuid(agent_id),
+                    "local_assignment_id": _coerce_uuid(assignment_id),
+                    "local_assignment_run_id": _coerce_uuid(run_id),
+                }
             )
-            return _register_open_trace({
-                "trace": None,
-                "generation": None,
-                "client": None,
-                "parent_ctx": effective_parent,
-                "metadata": meta,
-                # Unstripped, for the reason given on the success path below.
-                "input_data": input_data,
-                "local_trace_id": local_trace_id,
-                "local_source": _resolve_local_trace_source(name, source),
-                "local_name": _truncate(name, max_len=TRUNCATE_LABEL),
-                "local_input": _to_jsonable(input_data),
-                "local_metadata": _to_jsonable(meta),
-                "local_tags": list(tags),
-                "local_started_at": datetime.now(UTC),
-                "local_status": "ok",
-                "local_output": None,
-                "local_error_message": None,
-                "local_usage": None,
-                "local_model": _truncate(model, max_len=TRUNCATE_LABEL) if model else None,
-                "local_spans": [],
-                "local_span_counter": 0,
-                "local_user_id": _coerce_uuid(user_id),
-                "local_conversation_id": _coerce_uuid(session_id),
-                "local_agent_id": _coerce_uuid(agent_id),
-                "local_assignment_id": _coerce_uuid(assignment_id),
-                "local_assignment_run_id": _coerce_uuid(run_id),
-            })
 
         # v4: ``propagate_attributes`` is the supported way to attach
         # trace-level attributes to spans (the v3 ``span.update_trace`` helper
@@ -1824,9 +1784,7 @@ async def trace_llm_call(
         # a trace-wide score (Langfuse ``observation_id`` is finer-
         # grained than ``trace_id`` and is what the score consumer in
         # ``api/v1/chat.py`` prefers).
-        root_span_id = getattr(root_span, "id", None) or getattr(
-            root_span, "span_id", None
-        )
+        root_span_id = getattr(root_span, "id", None) or getattr(root_span, "span_id", None)
         await cache_chat_trace_ids(
             session_id,
             str(trace_id) if trace_id else None,
@@ -1841,50 +1799,48 @@ async def trace_llm_call(
             model or "N/A",
             agent_name or "N/A",
             trace_id,
-            "yes"
-            if parent_span is not None
-            else ("remote" if remote_trace_id else "no"),
+            "yes" if parent_span is not None else ("remote" if remote_trace_id else "no"),
         )
 
-        _bind_background_run_checkpoint(
-            local_trace_id, name=name, parent_ctx=effective_parent, model=model
+        _bind_background_run_checkpoint(local_trace_id, name=name, parent_ctx=effective_parent, model=model)
+        return _register_open_trace(
+            {
+                "trace": root_span,
+                "generation": generation,
+                "client": client,
+                "parent_ctx": effective_parent,
+                # Stashed so ``end_trace`` can merge the usage rollup into it
+                # — ``span.update(metadata=...)`` in Langfuse v4 *replaces*.
+                "metadata": meta,
+                # Stashed so ``update_trace_input_tools`` can swap just the tool
+                # catalogue (progressive disclosure reveals groups mid-loop)
+                # without clobbering messages / system_prompt / extra fields.
+                # Kept unstripped: the stash is what the durable input is rebuilt
+                # from on a tools swap, so stashing the media-stripped copy would
+                # lose the images on the next update.
+                "input_data": input_data,
+                # Local trace sink payload (Story 1.4).
+                "local_trace_id": local_trace_id,
+                "local_source": _resolve_local_trace_source(name, source),
+                "local_name": _truncate(name, max_len=TRUNCATE_LABEL),
+                "local_input": _to_jsonable(input_data),
+                "local_metadata": _to_jsonable(meta),
+                "local_tags": list(tags),
+                "local_started_at": datetime.now(UTC),
+                "local_status": "ok",
+                "local_output": None,
+                "local_error_message": None,
+                "local_usage": None,
+                "local_model": _truncate(model, max_len=TRUNCATE_LABEL) if model else None,
+                "local_spans": [],
+                "local_span_counter": 0,
+                "local_user_id": _coerce_uuid(user_id),
+                "local_conversation_id": _coerce_uuid(session_id),
+                "local_agent_id": _coerce_uuid(agent_id),
+                "local_assignment_id": _coerce_uuid(assignment_id),
+                "local_assignment_run_id": _coerce_uuid(run_id),
+            }
         )
-        return _register_open_trace({
-            "trace": root_span,
-            "generation": generation,
-            "client": client,
-            "parent_ctx": effective_parent,
-            # Stashed so ``end_trace`` can merge the usage rollup into it
-            # — ``span.update(metadata=...)`` in Langfuse v4 *replaces*.
-            "metadata": meta,
-            # Stashed so ``update_trace_input_tools`` can swap just the tool
-            # catalogue (progressive disclosure reveals groups mid-loop)
-            # without clobbering messages / system_prompt / extra fields.
-            # Kept unstripped: the stash is what the durable input is rebuilt
-            # from on a tools swap, so stashing the media-stripped copy would
-            # lose the images on the next update.
-            "input_data": input_data,
-            # Local trace sink payload (Story 1.4).
-            "local_trace_id": local_trace_id,
-            "local_source": _resolve_local_trace_source(name, source),
-            "local_name": _truncate(name, max_len=TRUNCATE_LABEL),
-            "local_input": _to_jsonable(input_data),
-            "local_metadata": _to_jsonable(meta),
-            "local_tags": list(tags),
-            "local_started_at": datetime.now(UTC),
-            "local_status": "ok",
-            "local_output": None,
-            "local_error_message": None,
-            "local_usage": None,
-            "local_model": _truncate(model, max_len=TRUNCATE_LABEL) if model else None,
-            "local_spans": [],
-            "local_span_counter": 0,
-            "local_user_id": _coerce_uuid(user_id),
-            "local_conversation_id": _coerce_uuid(session_id),
-            "local_agent_id": _coerce_uuid(agent_id),
-            "local_assignment_id": _coerce_uuid(assignment_id),
-            "local_assignment_run_id": _coerce_uuid(run_id),
-        })
     except Exception as exc:
         logger.warning(
             "Langfuse trace_llm_call failed for '%s' (source=%s): %s",
@@ -2053,14 +2009,8 @@ def _normalize_usage(usage: dict) -> dict:
     parts = usage_parts(usage)
     if parts is not None:
         return _sum_normalized_usage(_normalize_usage(part) for _model, part in parts)
-    inp = _usage_int(
-        usage.get("input_tokens") or usage.get("prompt_tokens") or usage.get("input")
-    )
-    out = _usage_int(
-        usage.get("output_tokens")
-        or usage.get("completion_tokens")
-        or usage.get("output")
-    )
+    inp = _usage_int(usage.get("input_tokens") or usage.get("prompt_tokens") or usage.get("input"))
+    out = _usage_int(usage.get("output_tokens") or usage.get("completion_tokens") or usage.get("output"))
     total_hint = _usage_int(usage.get("total_tokens") or usage.get("total"))
     cache_creation = _usage_int(usage.get("cache_creation_input_tokens"))
     cache_read = _usage_int(usage.get("cache_read_input_tokens"))
@@ -2089,12 +2039,7 @@ def _normalize_usage(usage: dict) -> dict:
     if total_hint > 0:
         result["total"] = total_hint
     else:
-        result["total"] = (
-            result["input"]
-            + result["output"]
-            + input_detail_total
-            + output_detail_total
-        )
+        result["total"] = result["input"] + result["output"] + input_detail_total + output_detail_total
 
     if cache_creation:
         result["cache_creation_input_tokens"] = cache_creation
@@ -2188,7 +2133,11 @@ def _checkpoint_background_run_span(root_ctx: dict, span_record: dict[str, Any])
         from app.services.tracing.background_run import current_span_recorder
 
         recorder = current_span_recorder()
-        if recorder is not None and recorder.trace_id is not None and recorder.trace_id == root_ctx.get("local_trace_id"):
+        if (
+            recorder is not None
+            and recorder.trace_id is not None
+            and recorder.trace_id == root_ctx.get("local_trace_id")
+        ):
             recorder.record_span(span_record)
     except Exception as exc:
         logger.debug("Background run span not checkpointed: %s", format_exception_message(exc))
@@ -2204,7 +2153,11 @@ def _checkpoint_prompt_registry(root_ctx: dict) -> None:
         from app.services.tracing.background_run import current_span_recorder
 
         recorder = current_span_recorder()
-        if recorder is not None and recorder.trace_id is not None and recorder.trace_id == root_ctx.get("local_trace_id"):
+        if (
+            recorder is not None
+            and recorder.trace_id is not None
+            and recorder.trace_id == root_ctx.get("local_trace_id")
+        ):
             recorder.record_prompt_registry(root_ctx.get(_LOCAL_PROMPT_REGISTRY) or {})
     except Exception as exc:
         logger.debug("Background run prompt registry not checkpointed: %s", format_exception_message(exc))
@@ -2380,11 +2333,9 @@ async def close_open_traces_on_shutdown(reason: str = "worker_stopped") -> int:
     """
     closed = 0
     try:
-        from app.services.failure_causes import (
-            FailureCause,
-            FailureClassification,
-            FailureDetermination,
-        )
+        from app.services.failure_causes import (FailureCause,
+                                                 FailureClassification,
+                                                 FailureDetermination)
 
         failure = FailureClassification(FailureCause.ENGINE_ABANDONED, FailureDetermination.STRUCTURAL, reason)
     except Exception:
@@ -2416,7 +2367,8 @@ async def close_open_traces_on_shutdown(reason: str = "worker_stopped") -> int:
     if closed:
         logger.info("Stop: closed %d open trace(s) as interrupted", closed)
         with contextlib.suppress(Exception):
-            from app.services.tracing.dispatcher import wait_for_submitted_traces
+            from app.services.tracing.dispatcher import \
+                wait_for_submitted_traces
 
             await wait_for_submitted_traces()
     return closed
@@ -2464,20 +2416,14 @@ def _build_local_span_context(
     local_metadata = _to_jsonable(metadata or {})
     ctx: dict[str, Any] = {
         "local_span_id": local_span_id or uuid.uuid4(),
-        "local_parent_span_id": (
-            parent_ctx.get("local_span_id")
-            if isinstance(parent_ctx, dict)
-            else None
-        ),
+        "local_parent_span_id": (parent_ctx.get("local_span_id") if isinstance(parent_ctx, dict) else None),
         "local_root_trace_id": root_ctx.get("local_trace_id") if root_ctx else None,
         "local_span_type": span_type,
         "local_name": _truncate(name, max_len=TRUNCATE_LABEL),
         "local_input": local_input,
         "local_metadata": local_metadata,
         "local_started_at": local_started_at,
-        "local_position": _next_local_span_position(root_ctx)
-        if root_ctx
-        else 1,
+        "local_position": _next_local_span_position(root_ctx) if root_ctx else 1,
         "local_status": "ok",
     }
     if model:
@@ -2547,11 +2493,7 @@ def end_trace(
 
         gen = ctx.get("generation")
         root_span = ctx.get("trace")
-        trace_id = (
-            getattr(root_span, "trace_id", None) or getattr(root_span, "id", "?")
-            if root_span
-            else "?"
-        )
+        trace_id = getattr(root_span, "trace_id", None) or getattr(root_span, "id", "?") if root_span else "?"
 
         if error:
             # A request cut short still spent what its provider reported
@@ -2644,9 +2586,7 @@ def end_trace(
             usage_str = ""
             if usage:
                 normalized = _normalize_usage(usage)
-                usage_str = (
-                    f", tokens={{in={normalized['input']}, out={normalized['output']}}}"
-                )
+                usage_str = f", tokens={{in={normalized['input']}, out={normalized['output']}}}"
             logger.info(
                 "Langfuse trace ended OK (trace_id=%s, model=%s%s)",
                 trace_id,
@@ -2688,18 +2628,12 @@ def end_trace(
                 # having stayed in lock-step for the whole run.
                 local_meta = ctx.get("local_metadata")
                 ctx["local_metadata"] = (
-                    {**local_meta, **failure_meta}
-                    if isinstance(local_meta, dict)
-                    else dict(failure_meta)
+                    {**local_meta, **failure_meta} if isinstance(local_meta, dict) else dict(failure_meta)
                 )
         ctx["local_failure_cause"] = local_failure_cause
         ctx["local_output"] = local_output
         ctx["local_usage"] = normalized_usage
-        ctx["local_model"] = (
-            _truncate(model, max_len=TRUNCATE_LABEL)
-            if model
-            else ctx.get("local_model")
-        )
+        ctx["local_model"] = _truncate(model, max_len=TRUNCATE_LABEL) if model else ctx.get("local_model")
         local_started_at = ctx.get("local_started_at")
         if not isinstance(local_started_at, datetime):
             local_started_at = datetime.now(UTC)
@@ -2711,9 +2645,7 @@ def end_trace(
         from app.services.tracing.run_rollup import rollup_from_spans
 
         parent_local_trace_id = _parent_local_trace_id(ctx.get("parent_ctx"))
-        trace_metadata: dict = (
-            dict(ctx["local_metadata"]) if isinstance(ctx.get("local_metadata"), dict) else {}
-        )
+        trace_metadata: dict = dict(ctx["local_metadata"]) if isinstance(ctx.get("local_metadata"), dict) else {}
         # The run's figures from the spans already in memory: sizes and
         # timings only, so every list read carries them without a span read.
         with contextlib.suppress(Exception):
@@ -2740,9 +2672,7 @@ def end_trace(
             conversation_id=ctx.get("local_conversation_id"),
             assignment_run_id=ctx.get("local_assignment_run_id"),
             parent_trace_id=parent_local_trace_id,
-            model=_truncate(ctx.get("local_model"), max_len=255)
-            if ctx.get("local_model")
-            else None,
+            model=_truncate(ctx.get("local_model"), max_len=255) if ctx.get("local_model") else None,
             environment=settings.platform_mode,
             metadata=trace_metadata,
             input=_input_with_tool_schemas(ctx),
@@ -2753,20 +2683,17 @@ def end_trace(
             failure_cause=ctx.get("local_failure_cause"),
             input_tokens=(
                 int(token_usage.get("input"))
-                if isinstance(token_usage, dict)
-                and token_usage.get("input") is not None
+                if isinstance(token_usage, dict) and token_usage.get("input") is not None
                 else None
             ),
             output_tokens=(
                 int(token_usage.get("output"))
-                if isinstance(token_usage, dict)
-                and token_usage.get("output") is not None
+                if isinstance(token_usage, dict) and token_usage.get("output") is not None
                 else None
             ),
             total_tokens=(
                 int(token_usage.get("total"))
-                if isinstance(token_usage, dict)
-                and token_usage.get("total") is not None
+                if isinstance(token_usage, dict) and token_usage.get("total") is not None
                 else None
             ),
             # The parts ride inside ``usage_details`` rather than as a field of
@@ -3009,9 +2936,7 @@ def update_iteration_span_tools(ctx: dict | None, available_tools: list[str] | N
             with contextlib.suppress(Exception):
                 span.update(input=updated)
     except Exception as exc:
-        logger.debug(
-            "update_iteration_span_tools failed: %s", format_exception_message(exc), exc_info=True
-        )
+        logger.debug("update_iteration_span_tools failed: %s", format_exception_message(exc), exc_info=True)
 
 
 def start_memory_span(
@@ -3813,9 +3738,7 @@ def _close_observation(
             # vector applies to status messages too, and a
             # failing tool's output (``end_tool_span``) is the error itself.
             error_str = _sanitize_for_storage(
-                f"{type(error).__name__}: {error}"
-                if isinstance(error, BaseException)
-                else str(error)
+                f"{type(error).__name__}: {error}" if isinstance(error, BaseException) else str(error)
             )
             local_level = level or "ERROR"
             # ``llm_spans.status_message`` is Text — store the failure whole.
@@ -3871,9 +3794,7 @@ def _close_observation(
             started_at = ctx.get("local_started_at")
             if not isinstance(started_at, datetime):
                 started_at = ended_at
-            duration_ms = max(
-                0.0, (ended_at - started_at).total_seconds() * 1000.0
-            )
+            duration_ms = max(0.0, (ended_at - started_at).total_seconds() * 1000.0)
             local_metadata = ctx.get("local_metadata") if isinstance(ctx.get("local_metadata"), dict) else {}
             if ttft_ms is not None:
                 local_metadata = {**local_metadata, "ttft_ms": ttft_ms}
@@ -3894,14 +3815,12 @@ def _close_observation(
                 "status_message": local_error_message,
                 "input_tokens": (
                     int(normalized_usage.get("input"))
-                    if isinstance(normalized_usage, dict)
-                    and normalized_usage.get("input") is not None
+                    if isinstance(normalized_usage, dict) and normalized_usage.get("input") is not None
                     else None
                 ),
                 "output_tokens": (
                     int(normalized_usage.get("output"))
-                    if isinstance(normalized_usage, dict)
-                    and normalized_usage.get("output") is not None
+                    if isinstance(normalized_usage, dict) and normalized_usage.get("output") is not None
                     else None
                 ),
                 "usage_details": normalized_usage,
@@ -3909,11 +3828,7 @@ def _close_observation(
                 "time_to_first_token": ttft_ms,
                 "tool_call_id": ctx.get("local_tool_call_id"),
                 "tool_arguments": ctx.get("local_tool_arguments"),
-                "stop_reason": (
-                    merged_metadata.get("stop_reason")
-                    if isinstance(merged_metadata, dict)
-                    else None
-                ),
+                "stop_reason": (merged_metadata.get("stop_reason") if isinstance(merged_metadata, dict) else None),
                 "position": int(ctx.get("local_position") or 0),
             }
             root_ctx["local_spans"].append(span_record)
@@ -4081,21 +3996,9 @@ async def traced_generation(
     finally:
         if ctx is not None:
             response = handle.response
-            output = (
-                handle.content
-                if handle.content is not None
-                else getattr(response, "content", None)
-            )
-            usage = (
-                handle.usage
-                if handle.usage is not None
-                else getattr(response, "usage", None)
-            )
-            resolved_model = (
-                handle.model
-                or getattr(response, "model", None)
-                or model
-            )
+            output = handle.content if handle.content is not None else getattr(response, "content", None)
+            usage = handle.usage if handle.usage is not None else getattr(response, "usage", None)
+            resolved_model = handle.model or getattr(response, "model", None) or model
             end_span(
                 ctx,
                 output=output,

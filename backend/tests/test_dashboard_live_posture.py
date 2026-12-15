@@ -17,37 +17,21 @@ from urllib.parse import unquote
 
 import httpx
 import pytest
-
 from app.services import dashboard_live
-from app.services.dashboard_live import (
-    MAX_OUTCOME_ACTIONS,
-    MAX_OUTCOME_CHAINS,
-    MAX_OUTCOME_GROUPS,
-    MAX_OUTCOME_ORBIT,
-    MAX_OUTCOME_PHASES,
-    MAX_OUTCOME_REFERENCE,
-    MAX_OUTCOME_ROWS,
-    MAX_OUTCOME_SUB_IDS,
-    LiveError,
-    LiveRequest,
-    closed_static_data,
-    outcomes_data,
-    presentation_of,
-)
+from app.services.dashboard_live import (MAX_OUTCOME_ACTIONS,
+                                         MAX_OUTCOME_CHAINS,
+                                         MAX_OUTCOME_GROUPS, MAX_OUTCOME_ORBIT,
+                                         MAX_OUTCOME_PHASES,
+                                         MAX_OUTCOME_REFERENCE,
+                                         MAX_OUTCOME_ROWS, MAX_OUTCOME_SUB_IDS,
+                                         LiveError, LiveRequest,
+                                         closed_static_data)
 from app.services.dashboard_live import openaev as live_openaev
-from tests.test_dashboard_live import (
-    INJECTS,
-    INTEGRATION,
-    PATTERNS,
-    PHASES,
-    _attack_path,
-    _client,
-    _posture,
-    _recording,
-    _reference_of,
-    _technique_series,
-    _use_transport,
-)
+from app.services.dashboard_live import outcomes_data, presentation_of
+from tests.test_dashboard_live import (INJECTS, INTEGRATION, PATTERNS, PHASES,
+                                       _attack_path, _client, _posture,
+                                       _recording, _reference_of,
+                                       _technique_series, _use_transport)
 
 BASE = "https://cti.example"
 
@@ -70,6 +54,7 @@ def no_cache_no_limit(monkeypatch):
     monkeypatch.setattr(dashboard_live, "_cache_set", put)
     monkeypatch.setattr(dashboard_live, "_enforce_rate", no_limit)
     return store
+
 
 # ── Recorded answers ─────────────────────────────────────────────────────────
 
@@ -119,7 +104,12 @@ AVERAGE = {
 }  # fmt: skip
 
 #: ``/exercises/{id}``.
-EXERCISE = {"exercise_id": "sim-1", "exercise_name": "Q4 run", "exercise_start_date": "2026-10-20T09:00:00Z", "exercise_end_date": "2026-10-20T11:15:30Z"}
+EXERCISE = {
+    "exercise_id": "sim-1",
+    "exercise_name": "Q4 run",
+    "exercise_start_date": "2026-10-20T09:00:00Z",
+    "exercise_end_date": "2026-10-20T11:15:30Z",
+}
 
 
 def _openaev(handlers: dict[str, object]):
@@ -139,7 +129,13 @@ def _request(native: dict) -> LiveRequest:
 
 
 def _gauge(kind: str) -> dict:
-    series = {"name": "", "filter": {"mode": "and", "filters": [{"key": "inject_expectation_type", "operator": "eq", "values": [kind], "mode": "or"}]}}
+    series = {
+        "name": "",
+        "filter": {
+            "mode": "and",
+            "filters": [{"key": "inject_expectation_type", "operator": "eq", "values": [kind], "mode": "or"}],
+        },
+    }
     return _posture("resilience-gauge", series, field="inject_expectation_status")
 
 
@@ -185,7 +181,9 @@ async def test_the_command_center_is_one_gate_per_expectation_type_in_attack_ord
 
 
 @pytest.mark.parametrize("platforms", [[], 500])
-async def test_without_its_platforms_the_command_center_orbits_the_sample_set(monkeypatch, no_cache_no_limit, platforms):
+async def test_without_its_platforms_the_command_center_orbits_the_sample_set(
+    monkeypatch, no_cache_no_limit, platforms
+):
     _, record = _openaev({"/adhoc/series": CENTER_SERIES, "/security_platforms": platforms})
     _use_transport(monkeypatch, record)
     data = await live_openaev.fetch(_client(provider="openaev"), _request(_posture("command-center")))
@@ -195,7 +193,14 @@ async def test_without_its_platforms_the_command_center_orbits_the_sample_set(mo
 
 
 async def test_the_lists_the_posture_widgets_read_are_kept_an_hour_per_credential(monkeypatch, no_cache_no_limit):
-    seen, record = _openaev({"/adhoc/series": CENTER_SERIES, "/security_platforms": PLATFORMS, "/adhoc/average": AVERAGE, "/domains": DOMAINS})
+    seen, record = _openaev(
+        {
+            "/adhoc/series": CENTER_SERIES,
+            "/security_platforms": PLATFORMS,
+            "/adhoc/average": AVERAGE,
+            "/domains": DOMAINS,
+        }
+    )
     _use_transport(monkeypatch, record)
     client = _client(provider="openaev")
     for _ in range(2):
@@ -204,12 +209,20 @@ async def test_the_lists_the_posture_widgets_read_are_kept_an_hour_per_credentia
     assert [r.url.path for r in seen if r.method == "GET"] == ["/api/security_platforms", "/api/domains"]
     # Kept under keys of the credential, cut to the fields the widgets read; another credential reads its own.
     kept = {key.split(":")[0]: value for key, value in no_cache_no_limit.items()}
-    assert kept["dashboard-aev-platforms"]["rows"][0] == {"asset_id": "sp-0", "asset_name": "CrowdStrike Falcon", "security_platform_type": "EDR"}
+    assert kept["dashboard-aev-platforms"]["rows"][0] == {
+        "asset_id": "sp-0",
+        "asset_name": "CrowdStrike Falcon",
+        "security_platform_type": "EDR",
+    }
     assert kept["dashboard-aev-domains"]["rows"][1] == {"domain_id": "d-tbc", "domain_name": "To classify"}
     other = _client(provider="openaev")
     other.headers["Authorization"] = "Bearer another"
     await live_openaev.fetch(other, _request(_posture("command-center")))
-    assert [r.url.path for r in seen if r.method == "GET"] == ["/api/security_platforms", "/api/domains", "/api/security_platforms"]
+    assert [r.url.path for r in seen if r.method == "GET"] == [
+        "/api/security_platforms",
+        "/api/domains",
+        "/api/security_platforms",
+    ]
 
 
 # ── Exposure score and resilience gauge ──────────────────────────────────────
@@ -224,8 +237,13 @@ def test_the_exposure_score_is_one_outcome_per_bucket_as_it_comes():
         ("Vulnerability", "VULNERABILITY", 23.0, 17.0, False),
     ]
     # Series named otherwise are read by their place: success, failed.
-    unnamed = [{"label": "", "data": [{"key": "P", "label": "PREVENTION", "value": 5}]}, {"label": "", "data": [{"key": "P", "label": "PREVENTION", "value": 1}]}]
-    assert [(i["success"], i["failed"]) for i in live_openaev.normalize(_posture("exposure-score"), unnamed)["items"]] == [(5.0, 1.0)]
+    unnamed = [
+        {"label": "", "data": [{"key": "P", "label": "PREVENTION", "value": 5}]},
+        {"label": "", "data": [{"key": "P", "label": "PREVENTION", "value": 1}]},
+    ]
+    assert [
+        (i["success"], i["failed"]) for i in live_openaev.normalize(_posture("exposure-score"), unnamed)["items"]
+    ] == [(5.0, 1.0)]
 
 
 @pytest.mark.parametrize(
@@ -234,7 +252,15 @@ def test_the_exposure_score_is_one_outcome_per_bucket_as_it_comes():
      ("MANUAL", "Manual", "headset"), ("CHALLENGE", "Challenge", "headset"), ("FIREWALL_RULE", "Firewall rule", "crosshair")],
 )  # fmt: skip
 def test_a_resilience_gauge_counts_its_type_s_statuses_with_the_type_s_glyph(kind, label, glyph):
-    statuses = [{"label": "", "data": [{"key": k, "label": k, "value": v} for k, v in {"SUCCESS": 64, "FAILED": 27, "PENDING": 9, "PARTIAL": 4}.items()]}]
+    statuses = [
+        {
+            "label": "",
+            "data": [
+                {"key": k, "label": k, "value": v}
+                for k, v in {"SUCCESS": 64, "FAILED": 27, "PENDING": 9, "PARTIAL": 4}.items()
+            ],
+        }
+    ]
     assert live_openaev.normalize(_gauge(kind), statuses) == {
         "items": [{"label": label, "success": 64.0, "failed": 27.0, "pending": 9.0, "parts": [], "icon": glyph}]
     }
@@ -243,7 +269,9 @@ def test_a_resilience_gauge_counts_its_type_s_statuses_with_the_type_s_glyph(kin
 # ── Security domains ─────────────────────────────────────────────────────────
 
 
-async def test_the_security_domains_are_every_domain_in_order_with_the_measured_ones_types_and_status_rows(monkeypatch, no_cache_no_limit):
+async def test_the_security_domains_are_every_domain_in_order_with_the_measured_ones_types_and_status_rows(
+    monkeypatch, no_cache_no_limit
+):
     seen, record = _openaev({"/adhoc/average": AVERAGE, "/domains": DOMAINS})
     _use_transport(monkeypatch, record)
     data = await live_openaev.fetch(_client(provider="openaev"), _request(_posture("average", config_type="average")))
@@ -262,7 +290,11 @@ async def test_the_security_domains_are_every_domain_in_order_with_the_measured_
             ],
         }
     ]  # fmt: skip
-    placeholders = [{"label": "Prevention", "icon": "shield-check"}, {"label": "Detection", "icon": "radio"}, {"label": "Vulnerability", "icon": "bug"}]
+    placeholders = [
+        {"label": "Prevention", "icon": "shield-check"},
+        {"label": "Detection", "icon": "radio"},
+        {"label": "Vulnerability", "icon": "bug"},
+    ]
     # OpenAEV's order (Endpoint, Network, Web App, ..., Cloud, ...), an unknown domain last, the unclassified one left out.
     assert data["reference"] == [
         {"id": "d-endpoint", "label": "Endpoint", "icon": "monitor-smartphone", "parts": placeholders},
@@ -284,7 +316,15 @@ async def test_without_the_domain_list_the_cards_are_the_measured_domains(monkey
 
 def test_a_security_coverage_lists_every_kill_chain_and_top_level_technique_and_the_tested_ones_rolled_up():
     native = _posture("security-coverage", field="base_attack_patterns_side")
-    phases = [*PHASES, {"phase_id": "atlas-recon", "phase_name": "Reconnaissance", "phase_order": 1, "phase_kill_chain_name": "mitre-atlas"}]
+    phases = [
+        *PHASES,
+        {
+            "phase_id": "atlas-recon",
+            "phase_name": "Reconnaissance",
+            "phase_order": 1,
+            "phase_kill_chain_name": "mitre-atlas",
+        },
+    ]
     answer = _technique_series({"ap-phish-link": 2, "ap-cmd": 1, "ap-gone": 9}, {"ap-phish": 1, "ap-valid": 3})
     data = live_openaev.technique_matrix(native, answer, _reference_of(phases=phases))
     # Chains by name; ATT&CK opens (the first whose name holds "attack"); phases by order; known chains by their product name.
@@ -312,7 +352,9 @@ def test_a_security_coverage_lists_every_kill_chain_and_top_level_technique_and_
 async def test_a_security_coverage_without_its_reference_lists_the_techniques_tested(monkeypatch, no_cache_no_limit):
     _, record = _openaev({"/adhoc/series": _technique_series({"ap-cmd": 1}, {}), "/kill_chain_phases": 403})
     _use_transport(monkeypatch, record)
-    data = await live_openaev.fetch(_client(provider="openaev"), _request(_posture("security-coverage", field="base_attack_patterns_side")))
+    data = await live_openaev.fetch(
+        _client(provider="openaev"), _request(_posture("security-coverage", field="base_attack_patterns_side"))
+    )
     assert data == {"items": [{"label": "ap-cmd", "success": 1.0, "failed": 0.0, "pending": 0.0, "parts": []}]}
 
 
@@ -344,15 +386,28 @@ def test_an_attack_path_is_its_simulation_s_techniques_under_each_of_their_phase
     native = _attack_path()
     path, body = live_openaev.injects_request(native, tenant_id="t/1")
     assert path == "/api/tenants/t%2F1/dashboards/adhoc/entities"
-    assert body["widget_config"]["perspective"]["filter"]["filters"][1] == {"key": "base_simulation_side", "operator": "eq", "mode": "or", "values": ["sim-1"]}
+    assert body["widget_config"]["perspective"]["filter"]["filters"][1] == {
+        "key": "base_simulation_side",
+        "operator": "eq",
+        "mode": "or",
+        "values": ["sim-1"],
+    }
     assert (body["widget_config"]["time_range"], body["widget_config"]["limit"]) == ("ALL_TIME", 1000)
     answer = _technique_series({"ap-phish": 2, "ap-cmd": 1}, {"ap-valid": 1, "ap-phish": 1})
     data = live_openaev.attack_path(native, answer, _reference_of(), INJECTS, base_url=BASE, exercise=EXERCISE)
     # The phases its techniques sit under, by order.
-    assert data["chains"] == [{"id": "path", "label": "", "groups": [{"id": "ta-init", "label": "Initial Access"}, {"id": "ta-exec", "label": "Execution"}]}]
+    assert data["chains"] == [
+        {
+            "id": "path",
+            "label": "",
+            "groups": [{"id": "ta-init", "label": "Initial Access"}, {"id": "ta-exec", "label": "Execution"}],
+        }
+    ]
     # Only the techniques its injects carry (an unknown one left out), each once with every phase it sits under;
     # a link to itself or to a technique no inject carries is left out.
-    assert [(i["id"], i["code"], i["label"], i["success"], i["failed"], i["phases"], i["links"]) for i in data["items"]] == [
+    assert [
+        (i["id"], i["code"], i["label"], i["success"], i["failed"], i["phases"], i["links"]) for i in data["items"]
+    ] == [
         ("ap-phish", "T1566", "Phishing", 2.0, 1.0, ["ta-init"], ["ap-cmd", "ap-valid"]),
         ("ap-valid", "T1078", "Valid Accounts", 0.0, 1.0, ["ta-init", "ta-exec"], ["ap-cmd"]),
         ("ap-cmd", "T1059", "Command and Scripting Interpreter", 1.0, 0.0, ["ta-exec"], []),
@@ -364,7 +419,10 @@ def test_an_attack_path_is_its_simulation_s_techniques_under_each_of_their_phase
 async def test_an_attack_path_without_a_simulation_asks_for_one_and_reads_nothing(monkeypatch, no_cache_no_limit):
     seen, record = _openaev({})
     _use_transport(monkeypatch, record)
-    assert await live_openaev.fetch(_client(provider="openaev"), _request(_attack_path(None))) == {"items": [], "needsScope": True}
+    assert await live_openaev.fetch(_client(provider="openaev"), _request(_attack_path(None))) == {
+        "items": [],
+        "needsScope": True,
+    }
     assert seen == []
 
 
@@ -377,13 +435,22 @@ async def test_an_attack_path_reads_its_series_reference_injects_and_simulation(
     _use_transport(monkeypatch, record)
     request = _request(_attack_path())
     data = await live_openaev.fetch(_client(provider="openaev"), request)
-    assert sorted(r.url.path.rsplit("/", 1)[-1] for r in seen) == ["entities", "kill_chain_phases", "search", "series", "sim-1"]
+    assert sorted(r.url.path.rsplit("/", 1)[-1] for r in seen) == [
+        "entities",
+        "kill_chain_phases",
+        "search",
+        "series",
+        "sim-1",
+    ]
     assert (data["items"][0]["links"], data["timeline"]["end"]) == (["ap-cmd", "ap-valid"], "2026-10-20T11:15:30Z")
     # Without the simulation's dates, the path is drawn without them.
     handlers["/exercises/sim-1"] = 500
     assert "timeline" not in await live_openaev.fetch(_client(provider="openaev"), request)
     # Without its injects or its reference it is a failure, never a coverage drawn in its place.
-    for path, status, code in (("/adhoc/entities", 500, "upstream_error"), ("/kill_chain_phases", 403, "access_denied")):
+    for path, status, code in (
+        ("/adhoc/entities", 500, "upstream_error"),
+        ("/kill_chain_phases", 403, "access_denied"),
+    ):
         handlers[path] = status
         no_cache_no_limit.clear()
         with pytest.raises(LiveError) as failed:
@@ -409,7 +476,10 @@ async def test_an_attack_path_reads_its_series_reference_injects_and_simulation(
 def test_each_posture_widget_is_presented_with_its_view_and_validated_options(widget_type, view, options):
     native = _posture(widget_type, config_type="average" if widget_type == "average" else "structural-histogram")
     # Every OpenAEV widget's title in its letter-spaced capitals (WidgetTitle).
-    assert presentation_of("openaev", native) == {"view": view, "options": {**options, "titleStyle": "caps", "emptyMessage": "display", "accentColor": "brand"}}
+    assert presentation_of("openaev", native) == {
+        "view": view,
+        "options": {**options, "titleStyle": "caps", "emptyMessage": "display", "accentColor": "brand"},
+    }
 
 
 def test_another_openaev_widget_has_no_posture_preset():
@@ -431,13 +501,26 @@ def test_an_outcome_keeps_its_valid_extras_only_and_bounded():
         "phases": [f"p{i}" for i in range(MAX_OUTCOME_PHASES)], "subIds": [f"s{i}" for i in range(MAX_OUTCOME_SUB_IDS)],
     }  # fmt: skip
     # An item merges by id within its group.
-    twice = outcomes_data([("Same", 1, 0, 0, [], "", "a", []), ("Same", 1, 0, 0, [], "", "b", []), ("Again", 2, 0, 0, [], "", "a", [])])
+    twice = outcomes_data(
+        [("Same", 1, 0, 0, [], "", "a", []), ("Same", 1, 0, 0, [], "", "b", []), ("Again", 2, 0, 0, [], "", "a", [])]
+    )
     assert [(i["id"], i["label"], i["success"]) for i in twice["items"]] == [("a", "Same", 3.0), ("b", "Same", 1.0)]
 
 
 def test_a_part_keeps_its_status_rows_bounded_and_known_statuses_only():
     rows = [{"label": f"r{i}", "value": i, "status": "success", "key": "SUCCESS"} for i in range(MAX_OUTCOME_ROWS + 4)]
-    part = ("Prevention", 1, 2, 3, {"icon": "bug", "key": "PREVENTION", "total": "42", "rows": [{"label": "x", "value": 1, "status": "partial"}, *rows]})
+    part = (
+        "Prevention",
+        1,
+        2,
+        3,
+        {
+            "icon": "bug",
+            "key": "PREVENTION",
+            "total": "42",
+            "rows": [{"label": "x", "value": 1, "status": "partial"}, *rows],
+        },
+    )
     kept = outcomes_data([("d", 0, 0, 0, [part, ("bad", 1)])])["items"][0]["parts"]
     assert len(kept) == 1
     assert (kept[0]["icon"], kept[0]["key"], kept[0]["total"], len(kept[0]["rows"]), kept[0]["rows"][0]) == (
@@ -458,20 +541,34 @@ def test_chains_reference_timeline_actions_and_orbit_are_bounded_and_validated()
         orbit=[{"label": f"P{i}", "type": "EDR", "color": "#0fbcff"} for i in range(12)] + [{"type": "EDR"}],
     )  # fmt: skip
     assert len(data["chains"]) == MAX_OUTCOME_CHAINS
-    assert (data["chains"][0]["id"], data["chains"][0]["label"], "default" in data["chains"][0], len(data["chains"][0]["groups"])) == ("c0", "", False, MAX_OUTCOME_GROUPS)
+    assert (
+        data["chains"][0]["id"],
+        data["chains"][0]["label"],
+        "default" in data["chains"][0],
+        len(data["chains"][0]["groups"]),
+    ) == ("c0", "", False, MAX_OUTCOME_GROUPS)
     assert len(data["reference"]) == MAX_OUTCOME_REFERENCE
     assert data["reference"][0] == {"id": "r0", "label": "R0", "code": "X", "parts": [{"label": "P", "icon": "bug"}]}
     # An end before its start is dropped; a moment is kept in UTC.
     assert data["timeline"] == {"start": "2026-10-20T09:00:00Z", "end": None}
     assert data["actions"] == [{"label": "Go", "link": "/dashboards"}] * 4
     assert len(data["orbit"]) == MAX_OUTCOME_ORBIT
-    assert outcomes_data([], actions=[{"label": "Go", "link": "/x"}] * 10)["actions"] == [{"label": "Go", "link": "/x"}] * MAX_OUTCOME_ACTIONS
+    assert (
+        outcomes_data([], actions=[{"label": "Go", "link": "/x"}] * 10)["actions"]
+        == [{"label": "Go", "link": "/x"}] * MAX_OUTCOME_ACTIONS
+    )
     assert outcomes_data([], timeline={"start": "soon"}, chains="junk", reference=None, orbit=[{}]) == {"items": []}
 
 
 def test_the_counts_stay_finite_and_positive():
     data = outcomes_data([("T", "3", -1, math.nan, [("p", math.inf, "x", 2)])])
-    assert data["items"][0] == {"label": "T", "success": 3.0, "failed": 0.0, "pending": 0.0, "parts": [{"label": "p", "success": 0.0, "failed": 0.0, "pending": 2.0}]}
+    assert data["items"][0] == {
+        "label": "T",
+        "success": 3.0,
+        "failed": 0.0,
+        "pending": 0.0,
+        "parts": [{"label": "p", "success": 0.0, "failed": 0.0, "pending": 2.0}],
+    }
 
 
 def test_static_outcomes_keep_every_extra_and_link_only_inside_the_platform():
@@ -491,10 +588,15 @@ def test_static_outcomes_keep_every_extra_and_link_only_inside_the_platform():
         "chains": raw["chains"], "reference": raw["reference"], "timeline": {"start": "2026-10-20", "end": None},
         "actions": raw["actions"], "orbit": raw["orbit"], "needsScope": True,
     }  # fmt: skip
-    for outside in ({"items": [{"label": "x", "link": "https://evil.example"}]}, {"items": [], "actions": [{"label": "x", "link": "https://evil.example"}]}):
+    for outside in (
+        {"items": [{"label": "x", "link": "https://evil.example"}]},
+        {"items": [], "actions": [{"label": "x", "link": "https://evil.example"}]},
+    ):
         with pytest.raises(ValueError, match="href must be a path of this platform"):
             closed_static_data("outcomes", outside)
     # An adapter's links survive a derived source re-closing them.
-    closed = outcomes_data([("x", 1, 0, 0, [], "", "id", [], {"link": f"{BASE}/admin/simulations/s"})], actions=[{"label": "a", "link": f"{BASE}/admin"}])
+    closed = outcomes_data(
+        [("x", 1, 0, 0, [], "", "id", [], {"link": f"{BASE}/admin/simulations/s"})],
+        actions=[{"label": "a", "link": f"{BASE}/admin"}],
+    )
     assert closed_static_data("outcomes", json.loads(json.dumps(closed)), reclosing=True) == closed
-

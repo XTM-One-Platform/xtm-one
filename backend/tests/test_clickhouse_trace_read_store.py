@@ -6,7 +6,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services.tracing.read_store import ClickHouseTraceReadStore
 
 
@@ -116,9 +115,7 @@ async def test_clickhouse_analytics_summary_uses_clickhouse_path():
             [{"unknown_cost_trace_count": 3}],
         ]
     )
-    db = _FakeDb(
-        execute_results=[_FakeResult([SimpleNamespace(last_aggregation_at=now - timedelta(hours=72))])]
-    )
+    db = _FakeDb(execute_results=[_FakeResult([SimpleNamespace(last_aggregation_at=now - timedelta(hours=72))])])
     store = ClickHouseTraceReadStore(
         _postgres=_FailingPostgresStore(),
         _client_factory=lambda: client,
@@ -301,9 +298,7 @@ async def test_clickhouse_cost_by_agent_resolves_agent_metadata():
             ]
         ]
     )
-    db = _FakeDb(
-        execute_results=[_FakeResult([SimpleNamespace(id=agent_id, name="Support Bot", icon="headset")])]
-    )
+    db = _FakeDb(execute_results=[_FakeResult([SimpleNamespace(id=agent_id, name="Support Bot", icon="headset")])])
     store = ClickHouseTraceReadStore(
         _postgres=_FailingPostgresStore(),
         _client_factory=lambda: client,
@@ -433,7 +428,9 @@ async def test_clickhouse_serves_long_windows_from_the_postgres_rollup():
         "use_daily": True,
     }
 
-    await store.analytics_summary(_FakeDb(), prev_start=now - timedelta(days=180), prev_end=now - timedelta(days=90), **window)
+    await store.analytics_summary(
+        _FakeDb(), prev_start=now - timedelta(days=180), prev_end=now - timedelta(days=90), **window
+    )
     await store.analytics_cost_by_model(_FakeDb(), **window)
     await store.analytics_cost_over_time(_FakeDb(), **window)
     await store.analytics_volume_over_time(_FakeDb(), **window)

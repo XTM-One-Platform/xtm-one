@@ -8,9 +8,8 @@ silently ignore every later change to `PLATFORM_MODE`.
 from __future__ import annotations
 
 import pytest
-from sqlalchemy.exc import OperationalError
-
 from app.services import ai_state
+from sqlalchemy.exc import OperationalError
 
 
 class _Result:
@@ -174,8 +173,7 @@ def test_only_this_module_decides_ai_from_the_mode():
         if f.name != "ai_state.py" and pattern.search(f.read_text(encoding="utf-8"))
     ]
     assert not offenders, (
-        "these decide AI state from platform_mode directly — resolve through "
-        f"services/ai_state.py instead: {offenders}"
+        f"these decide AI state from platform_mode directly — resolve through services/ai_state.py instead: {offenders}"
     )
 
 

@@ -17,11 +17,10 @@ build only while ``fingerprint`` is the one the registration last reported
 import uuid
 from datetime import UTC, datetime
 
+from app.core.database import Base
 from sqlalchemy import DateTime, ForeignKey, String
 from sqlalchemy.dialects.postgresql import JSON, UUID
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
 
 
 class PlatformProcedureManifest(Base):

@@ -15,7 +15,6 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
 import pytest
-
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.services import ctem_case_loop as loop
 from app.services import ctem_cases as rules
@@ -739,7 +738,9 @@ def test_no_breach_before_the_due_date_or_on_a_closed_case():
 
 
 def test_every_case_event_is_registered_and_checked_against_the_viewer():
-    from app.services.platform_events import PLATFORM_EVENTS, PLATFORM_WIDE_EVENTS, VIEWER_CHECKED_EVENTS
+    from app.services.platform_events import (PLATFORM_EVENTS,
+                                              PLATFORM_WIDE_EVENTS,
+                                              VIEWER_CHECKED_EVENTS)
 
     for name in loop.CASE_EVENTS:
         assert name in PLATFORM_EVENTS and name in VIEWER_CHECKED_EVENTS and name not in PLATFORM_WIDE_EVENTS

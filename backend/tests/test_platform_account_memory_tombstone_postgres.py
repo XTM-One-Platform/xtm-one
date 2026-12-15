@@ -17,14 +17,13 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 
-import pytest
-from sqlalchemy import func, select
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
+import pytest
 from app.api import deps
 from app.core import xtm_auth
 from app.models.user import User
 from app.services.memory_tombstones import account_tombstone, bury
+from sqlalchemy import func, select
 from tests.memory_redis_double import MemoryRedis, use_memory_redis
 from tests.scratch_database import ALL_TABLES, scratch_database
 

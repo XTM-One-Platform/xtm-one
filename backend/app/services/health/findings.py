@@ -37,18 +37,12 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
+from app.models.health_finding import (FINDING_STATUSES, PATTERN_KINDS,
+                                       STATUS_DISMISSED, STATUS_OPEN,
+                                       STATUS_RESOLVED, TARGET_TYPES,
+                                       HealthFinding)
 from sqlalchemy import and_, func, select
 from sqlalchemy.dialects.postgresql import insert
-
-from app.models.health_finding import (
-    FINDING_STATUSES,
-    PATTERN_KINDS,
-    STATUS_DISMISSED,
-    STATUS_OPEN,
-    STATUS_RESOLVED,
-    TARGET_TYPES,
-    HealthFinding,
-)
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession

@@ -20,11 +20,11 @@ the audit.
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, String, Text, text
+from app.core.database import Base
+from sqlalchemy import (CheckConstraint, DateTime, ForeignKey, Index, String,
+                        Text, text)
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
 
 #: What a delegation covers: the decisions of one fleet, or of one workspace.
 DELEGATION_SCOPES: tuple[str, ...] = ("fleet", "workspace")

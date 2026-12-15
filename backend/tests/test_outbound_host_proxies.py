@@ -15,10 +15,10 @@ import socket
 import httpcore
 import httpx
 import pytest
-
 from app.core import egress
 from app.core.config import parse_host_proxies, settings
-from app.services.web_fetch import guarded_client_options, validate_outbound_url
+from app.services.web_fetch import (guarded_client_options,
+                                    validate_outbound_url)
 
 HOST = "api.internal.example"
 PROXY = "http://proxy.internal.example:3128"
@@ -85,9 +85,7 @@ async def test_egress_client_sends_only_the_listed_host_through_its_proxy(listed
         assert not _is_proxy(client._transport_for_url(httpx.URL("https://other.example/")))
 
 
-async def test_the_listed_host_wins_over_the_environment_proxy(
-    listed: None, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_the_listed_host_wins_over_the_environment_proxy(listed: None, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("HTTPS_PROXY", "http://corporate-proxy.example:8080")
     async with egress.egress_client() as client:
         transport = client._transport_for_url(httpx.URL(f"https://{HOST}/"))

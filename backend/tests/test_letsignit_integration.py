@@ -9,18 +9,17 @@ none for the address, a 401 / 403 that the key is refused or lacks the
 from __future__ import annotations
 
 import pytest
-
 from app.integrations.connectivity import ProbeContext
 from app.integrations.providers import letsignit
-from app.integrations.providers.letsignit import (
-    LETSIGNIT_API,
-    LetsignitIntegration,
-    build_letsignit_headers,
-    build_tools,
-    check_connectivity,
-    read_letsignit_signature,
-)
-from app.services.email_signatures import EmailSignature, SignatureUnavailableError, signature_providers
+from app.integrations.providers.letsignit import (LETSIGNIT_API,
+                                                  LetsignitIntegration,
+                                                  build_letsignit_headers,
+                                                  build_tools,
+                                                  check_connectivity,
+                                                  read_letsignit_signature)
+from app.services.email_signatures import (EmailSignature,
+                                           SignatureUnavailableError,
+                                           signature_providers)
 from app.services.integration_tools import _SafeIntegrationExecutor
 
 SIGNATURE = {
@@ -132,7 +131,11 @@ async def test_the_user_tools_read_create_update_and_delete(monkeypatch):
     calls = _answer(
         monkeypatch,
         payload={
-            "id": "u-1", "email": "sam@example.com", "type": "user", "picture_url": "", "roles": ["admin"],
+            "id": "u-1",
+            "email": "sam@example.com",
+            "type": "user",
+            "picture_url": "",
+            "roles": ["admin"],
             "variables": {"full_name": "Sam Example", "job_title": "CEO", "custom": {"pronouns": "he/him"}},
         },
     )
@@ -152,7 +155,10 @@ async def test_the_user_tools_read_create_update_and_delete(monkeypatch):
     assert created == "Created the Letsignit user new@example.com (id u-1)."
     assert calls[-1]["json"] == {"email": "new@example.com", "variables": {"full_name": "New"}}
 
-    assert await handlers["delete_letsignit_user"](email="sam@example.com") == "Deleted the Letsignit user sam@example.com."
+    assert (
+        await handlers["delete_letsignit_user"](email="sam@example.com")
+        == "Deleted the Letsignit user sam@example.com."
+    )
     assert calls[-1]["method"] == "delete"
 
 

@@ -24,12 +24,11 @@ a cron that polls every object.
 import uuid
 from datetime import UTC, datetime
 
+from app.core.database import Base
+from app.core.utils import CORRELATION_KEY_MAX_LENGTH
 from sqlalchemy import DateTime, ForeignKey, Index, String, Text, text
 from sqlalchemy.dialects.postgresql import JSON, UUID
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
-from app.core.utils import CORRELATION_KEY_MAX_LENGTH
 
 TIMER_ARMED = "armed"
 TIMER_FIRED = "fired"

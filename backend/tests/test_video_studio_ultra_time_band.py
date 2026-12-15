@@ -9,9 +9,11 @@ the runner drew its composed frames at, so a runner faster than the default rate
 from __future__ import annotations
 
 import pytest
-
 from app.services.video_studio import render_preflight
-from tests.test_video_studio_ultra_render_chromium import FASTEST_SHARE, RUNNER_VARIATION, runner_speed, time_band
+from tests.test_video_studio_ultra_render_chromium import (FASTEST_SHARE,
+                                                           RUNNER_VARIATION,
+                                                           runner_speed,
+                                                           time_band)
 
 SAID = 1135.09  # what the pre-flight said for the fixture on 31 Oct 2026, from DEFAULT_PAGE_RATE
 

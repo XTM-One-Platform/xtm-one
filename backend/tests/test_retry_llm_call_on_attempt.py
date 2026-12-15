@@ -3,12 +3,9 @@
 from __future__ import annotations
 
 import pytest
-
 from app.llm.base import retry_llm_call
-from app.services.langfuse_tracing import (
-    reset_current_retry_observer,
-    set_current_retry_observer,
-)
+from app.services.langfuse_tracing import (reset_current_retry_observer,
+                                           set_current_retry_observer)
 
 
 class _RetryableError(Exception):

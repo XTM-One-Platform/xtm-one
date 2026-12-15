@@ -15,9 +15,8 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
-
 from app.models.template_container import MAX_ASSET_DESCRIPTION_CHARS
+from pydantic import BaseModel, Field
 
 
 class TemplateAssetResponse(BaseModel):

@@ -24,11 +24,11 @@ from unittest.mock import patch
 
 import httpx
 import pytest
-
 from app.integrations.providers.openaev import _common
 from app.integrations.providers.openaev._common import _headers
 from app.integrations.providers.openaev.core import register_core
-from app.services.integration_auth_guard import AuthGuardedExecutor, IntegrationAuthGuard
+from app.services.integration_auth_guard import (AuthGuardedExecutor,
+                                                 IntegrationAuthGuard)
 from app.tools.base import CallableToolExecutor, ToolCall, ToolDefinition
 
 BASE = "https://demo.openaev.io"

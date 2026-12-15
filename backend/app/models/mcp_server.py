@@ -5,11 +5,11 @@
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, text
+from app.core.database import Base
+from sqlalchemy import (Boolean, DateTime, ForeignKey, Index, Integer, String,
+                        Text, text)
 from sqlalchemy.dialects.postgresql import JSON, UUID
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
 
 
 class MCPServer(Base):
@@ -44,9 +44,7 @@ class MCPServer(Base):
         ),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="CASCADE"),
@@ -85,25 +83,19 @@ class MCPServer(Base):
 
     # --- Authentication mode for remote transports ---
     # "headers" (default, existing) or "oauth"
-    auth_mode: Mapped[str] = mapped_column(
-        String(20), nullable=False, default="headers"
-    )
+    auth_mode: Mapped[str] = mapped_column(String(20), nullable=False, default="headers")
 
     # --- OAuth fields (used when auth_mode == "oauth") ---
     client_id_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
     client_secret_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
     access_token_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
     refresh_token_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
-    token_expires_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    token_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # When the current access token was received: with
     # ``token_expires_at`` it gives the token's lifetime, which sets when the
     # refresh sweep renews it (``token_refresh.mcp_refresh_due_at``). NULL on a
     # token stored before the column existed: refreshed 15 minutes ahead.
-    token_issued_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    token_issued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     scopes: Mapped[str | None] = mapped_column(Text, nullable=True)
     authorize_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     token_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
@@ -119,26 +111,18 @@ class MCPServer(Base):
     # Bearer resource_metadata="…"`` challenge. RFC 9728 lets it point at a
     # host or path no well-known probe derived from ``url`` would reach, so
     # the challenge value is authoritative and outranks any guess.
-    oauth_metadata_url: Mapped[str | None] = mapped_column(
-        String(2000), nullable=True
-    )
+    oauth_metadata_url: Mapped[str | None] = mapped_column(String(2000), nullable=True)
     # Set when ``client_id_enc`` was obtained by dynamic registration rather
     # than typed in. Such a client is disposable: if the authorization server
     # later forgets it (``invalid_client``), it is simply re-registered.
-    dcr_registered_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
-    oauth_status: Mapped[str] = mapped_column(
-        String(20), nullable=False, default="disconnected"
-    )
+    dcr_registered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    oauth_status: Mapped[str] = mapped_column(String(20), nullable=False, default="disconnected")
     # Whose OAuth account a call carries (``auth_mode == "oauth"`` only):
     # ``shared`` (default) - the one token stored on this row, for everyone who
     # can use the server; ``per_user`` - each acting person's own token
     # (``MCPServerUserCredential``), the row's token never used at run time.
     # Contract: ``dev-docs/mcp-server-user-credentials.md``.
-    credential_mode: Mapped[str] = mapped_column(
-        String(16), nullable=False, default="shared", server_default="shared"
-    )
+    credential_mode: Mapped[str] = mapped_column(String(16), nullable=False, default="shared", server_default="shared")
 
     # ``agent_ids`` (a list of agents this server was meant for) is no longer
     # mapped: nothing ever read it, an agent's servers are its own
@@ -150,9 +134,7 @@ class MCPServer(Base):
     # JSON list of {name, description} dicts from the MCP server's tool catalog.
     discovered_tools: Mapped[list | None] = mapped_column(JSON, nullable=True)
     # When the tools were last refreshed from the server.
-    tools_discovered_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    tools_discovered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     # --- Deep Investigation source designation ---
     # NULL = this server is NOT an investigation source, and that is the
@@ -162,16 +144,12 @@ class MCPServer(Base):
     # nothing that distinguishes a lookup from a write. Inferring the tool from
     # either would let an investigation mutate the world while reporting that
     # it read it, so a human names the tool that may be called.
-    investigation_tool_name: Mapped[str | None] = mapped_column(
-        String(200), nullable=True
-    )
+    investigation_tool_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
     # The argument the subject is passed as. NULL means "derive it from the
     # tool's input schema when the tool is called"; a tool whose schema makes
     # that ambiguous fails the step with a message saying so, rather than
     # guessing an argument name and sending the subject somewhere unintended.
-    investigation_argument: Mapped[str | None] = mapped_column(
-        String(200), nullable=True
-    )
+    investigation_argument: Mapped[str | None] = mapped_column(String(200), nullable=True)
 
     # Tags – free-form labels for filtering and organisation
     tags: Mapped[list | None] = mapped_column(JSON, nullable=True, default=list)
@@ -182,25 +160,15 @@ class MCPServer(Base):
 
     # Group sharing: list of Group UUIDs this entity is shared with.
     # Members of these groups can see (but not edit) the entity.
-    shared_group_ids: Mapped[list | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
-    shared_group_permissions: Mapped[dict | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
+    shared_group_ids: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
+    shared_group_permissions: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
 
     # Per-user sharing + company-managed narrowing. Same shape as the
     # group columns above, keyed by User UUID; see ``app.models.agent`` for the
     # rationale and ``app.api.v1.helpers.user_visible_filter`` for enforcement.
-    shared_user_ids: Mapped[list | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
-    shared_user_permissions: Mapped[dict | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
-    access_restricted: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, server_default="false", default=False
-    )
+    shared_user_ids: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
+    shared_user_permissions: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
+    access_restricted: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false", default=False)
 
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
 
@@ -213,13 +181,9 @@ class MCPServer(Base):
 
     # Usage tracking – incremented on every tool call by an agent
     call_count: Mapped[int] = mapped_column(Integer, default=0)
-    last_called_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    last_called_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),

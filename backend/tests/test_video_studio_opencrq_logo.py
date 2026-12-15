@@ -22,11 +22,14 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.models.file_attachment import FileAttachment
-from app.services.template_asset_seed import _seed_geometry, load_brand_manifests, merge_manifests
+from app.services.template_asset_seed import (_seed_geometry,
+                                              load_brand_manifests,
+                                              merge_manifests)
 from app.services.video_studio import quality, timeline
-from app.services.video_studio.spec import QUALITY_PRESETS, output_size, parse_video_spec, validate_video_spec
+from app.services.video_studio.spec import (QUALITY_PRESETS, output_size,
+                                            parse_video_spec,
+                                            validate_video_spec)
 
 _MERGED = merge_manifests(load_brand_manifests())
 _FILL = re.compile(r'fill="([^"]+)"')

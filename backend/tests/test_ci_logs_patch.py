@@ -9,7 +9,6 @@ from unittest.mock import MagicMock, patch
 
 import httpx
 import pytest
-
 from app.integrations import ci_logs
 from app.integrations.providers.github import build_tools
 

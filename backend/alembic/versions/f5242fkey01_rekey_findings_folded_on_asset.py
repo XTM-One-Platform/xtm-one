@@ -43,9 +43,9 @@ import logging
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-
 from alembic import op
-from app.core.migration_ddl import DEFAULT_LOCK_TIMEOUT, column_exists, set_lock_timeout, terminate_lock_holders
+from app.core.migration_ddl import (DEFAULT_LOCK_TIMEOUT, column_exists,
+                                    set_lock_timeout, terminate_lock_holders)
 
 revision: str = "f5242fkey01"
 # NOT a constant: must always be main's CURRENT head, re-pointed whenever main

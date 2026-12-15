@@ -13,14 +13,13 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
-import httpx
-import pytest
-from fastapi import HTTPException
-
 import app.api.v1.agent_skills as agent_skills_mod
 import app.services.skill_source as skill_source_mod
+import httpx
+import pytest
 from app.api.v1.schemas.agent_skill import AgentSkillCreate, AgentSkillUpdate
 from app.services.skill_source import SkillCredential
+from fastapi import HTTPException
 
 TOKEN = "ghp_APIVALIDATIONTOKEN123456"
 INTEGRATION_ID = uuid4()
@@ -43,9 +42,7 @@ def _user(is_admin: bool = False):
     )
 
 
-def _integration(
-    *, provider: str = "github", status: str = "connected", name: str = "Sopra GitHub"
-):
+def _integration(*, provider: str = "github", status: str = "connected", name: str = "Sopra GitHub"):
     return SimpleNamespace(
         id=INTEGRATION_ID,
         provider=provider,
@@ -57,9 +54,7 @@ def _integration(
 
 
 def _credential(name: str = "Sopra GitHub") -> SkillCredential:
-    return SkillCredential(
-        token=TOKEN, integration_id=INTEGRATION_ID, integration_name=name
-    )
+    return SkillCredential(token=TOKEN, integration_id=INTEGRATION_ID, integration_name=name)
 
 
 def _skill(**overrides):
@@ -160,17 +155,13 @@ class _FakeAsyncClient:
 def _stub_http(monkeypatch, response) -> _RecordedGet:
     """Patch the httpx client used by ``fetch_skill_content`` and capture calls."""
     get = _RecordedGet(response)
-    monkeypatch.setattr(
-        skill_source_mod.httpx, "AsyncClient", lambda **_kw: _FakeAsyncClient(get)
-    )
+    monkeypatch.setattr(skill_source_mod.httpx, "AsyncClient", lambda **_kw: _FakeAsyncClient(get))
     return get
 
 
 def _stub_common(monkeypatch, *, integration=None, credential=None):
     """Neutralise the collaborators every skill-write route touches."""
-    monkeypatch.setattr(
-        skill_source_mod, "_validate_skill_url", AsyncMock(side_effect=lambda url: url)
-    )
+    monkeypatch.setattr(skill_source_mod, "_validate_skill_url", AsyncMock(side_effect=lambda url: url))
     monkeypatch.setattr(
         agent_skills_mod,
         "get_user_integration",
@@ -229,18 +220,14 @@ async def test_create_with_credential_fetches_through_authenticated_contents_api
     db = _db()
 
     result = await agent_skills_mod.create_skill(
-        body=AgentSkillCreate(
-            url=BLOB_URL, source_integration_id=str(INTEGRATION_ID)
-        ),
+        body=AgentSkillCreate(url=BLOB_URL, source_integration_id=str(INTEGRATION_ID)),
         request=MagicMock(),
         user=_user(),
         db=db,
         _agentic_gate=None,
     )
 
-    assert get.url == (
-        "https://api.github.com/repos/sopra/agent-skills/contents/SKILL.md?ref=main"
-    )
+    assert get.url == ("https://api.github.com/repos/sopra/agent-skills/contents/SKILL.md?ref=main")
     assert get.headers["Authorization"] == f"Bearer {TOKEN}"
     # The binding is persisted as a reference; the token never touches the row.
     assert result.source_integration_id == str(INTEGRATION_ID)
@@ -324,9 +311,7 @@ async def test_create_rejects_credential_without_a_url(monkeypatch):
 
     with pytest.raises(HTTPException) as exc:
         await agent_skills_mod.create_skill(
-            body=AgentSkillCreate(
-                content="# pasted", source_integration_id=str(INTEGRATION_ID)
-            ),
+            body=AgentSkillCreate(content="# pasted", source_integration_id=str(INTEGRATION_ID)),
             request=MagicMock(),
             user=_user(),
             db=_db(),
@@ -344,9 +329,7 @@ async def test_create_rejects_a_non_github_integration(monkeypatch):
 
     with pytest.raises(HTTPException) as exc:
         await agent_skills_mod.create_skill(
-            body=AgentSkillCreate(
-                url=BLOB_URL, source_integration_id=str(INTEGRATION_ID)
-            ),
+            body=AgentSkillCreate(url=BLOB_URL, source_integration_id=str(INTEGRATION_ID)),
             request=MagicMock(),
             user=_user(),
             db=_db(),
@@ -364,9 +347,7 @@ async def test_create_rejects_a_disconnected_integration(monkeypatch):
 
     with pytest.raises(HTTPException) as exc:
         await agent_skills_mod.create_skill(
-            body=AgentSkillCreate(
-                url=BLOB_URL, source_integration_id=str(INTEGRATION_ID)
-            ),
+            body=AgentSkillCreate(url=BLOB_URL, source_integration_id=str(INTEGRATION_ID)),
             request=MagicMock(),
             user=_user(),
             db=_db(),
@@ -385,9 +366,7 @@ async def test_create_surfaces_a_rejected_credential_distinctly(monkeypatch):
 
     with pytest.raises(HTTPException) as exc:
         await agent_skills_mod.create_skill(
-            body=AgentSkillCreate(
-                url=BLOB_URL, source_integration_id=str(INTEGRATION_ID)
-            ),
+            body=AgentSkillCreate(url=BLOB_URL, source_integration_id=str(INTEGRATION_ID)),
             request=MagicMock(),
             user=_user(),
             db=_db(),
@@ -408,9 +387,7 @@ async def test_create_explains_the_ambiguous_404(monkeypatch):
 
     with pytest.raises(HTTPException) as exc:
         await agent_skills_mod.create_skill(
-            body=AgentSkillCreate(
-                url=BLOB_URL, source_integration_id=str(INTEGRATION_ID)
-            ),
+            body=AgentSkillCreate(url=BLOB_URL, source_integration_id=str(INTEGRATION_ID)),
             request=MagicMock(),
             user=_user(),
             db=_db(),
@@ -425,15 +402,11 @@ async def test_create_explains_the_ambiguous_404(monkeypatch):
 async def test_create_maps_a_rate_limit_to_502(monkeypatch):
     """A throttle is the provider's fault, not the request's — 502, retryable."""
     _stub_common(monkeypatch)
-    _stub_http(
-        monkeypatch, _http_response(403, headers={"x-ratelimit-remaining": "0"})
-    )
+    _stub_http(monkeypatch, _http_response(403, headers={"x-ratelimit-remaining": "0"}))
 
     with pytest.raises(HTTPException) as exc:
         await agent_skills_mod.create_skill(
-            body=AgentSkillCreate(
-                url=BLOB_URL, source_integration_id=str(INTEGRATION_ID)
-            ),
+            body=AgentSkillCreate(url=BLOB_URL, source_integration_id=str(INTEGRATION_ID)),
             request=MagicMock(),
             user=_user(),
             db=_db(),
@@ -454,9 +427,7 @@ async def test_update_attaching_a_credential_refetches_immediately(monkeypatch):
     """Binding a credential re-validates now, without changing the URL."""
     skill = _skill(source_integration_id=None, content="stale")
     _stub_common(monkeypatch)
-    monkeypatch.setattr(
-        agent_skills_mod, "get_manageable_entity", AsyncMock(return_value=skill)
-    )
+    monkeypatch.setattr(agent_skills_mod, "get_manageable_entity", AsyncMock(return_value=skill))
     get = _stub_http(monkeypatch, _http_response(200, text=SKILL_BODY))
 
     await agent_skills_mod.update_skill(
@@ -476,9 +447,7 @@ async def test_update_attaching_a_credential_refetches_immediately(monkeypatch):
 async def test_update_changing_the_ref_refetches_that_branch(monkeypatch):
     skill = _skill(content="stale")
     _stub_common(monkeypatch)
-    monkeypatch.setattr(
-        agent_skills_mod, "get_manageable_entity", AsyncMock(return_value=skill)
-    )
+    monkeypatch.setattr(agent_skills_mod, "get_manageable_entity", AsyncMock(return_value=skill))
     get = _stub_http(monkeypatch, _http_response(200, text=SKILL_BODY))
 
     await agent_skills_mod.update_skill(
@@ -503,9 +472,7 @@ async def test_update_unrelated_field_works_with_a_broken_credential(monkeypatch
     """
     skill = _skill(auth_failure_count=3)
     _stub_common(monkeypatch)
-    monkeypatch.setattr(
-        agent_skills_mod, "get_manageable_entity", AsyncMock(return_value=skill)
-    )
+    monkeypatch.setattr(agent_skills_mod, "get_manageable_entity", AsyncMock(return_value=skill))
     monkeypatch.setattr(
         agent_skills_mod,
         "get_user_integration",
@@ -534,9 +501,7 @@ async def test_update_rejects_a_credential_on_a_content_only_skill(monkeypatch):
     """There is nothing to authenticate when the skill has no URL."""
     skill = _skill(url=None, source_integration_id=None)
     _stub_common(monkeypatch)
-    monkeypatch.setattr(
-        agent_skills_mod, "get_manageable_entity", AsyncMock(return_value=skill)
-    )
+    monkeypatch.setattr(agent_skills_mod, "get_manageable_entity", AsyncMock(return_value=skill))
     _stub_http(monkeypatch, _http_response(200, text=SKILL_BODY))
 
     with pytest.raises(HTTPException) as exc:
@@ -562,9 +527,7 @@ async def test_update_detaching_the_credential_clears_the_auth_state(monkeypatch
     """
     skill = _skill(auth_failure_count=3, source_ref="develop")
     _stub_common(monkeypatch)
-    monkeypatch.setattr(
-        agent_skills_mod, "get_manageable_entity", AsyncMock(return_value=skill)
-    )
+    monkeypatch.setattr(agent_skills_mod, "get_manageable_entity", AsyncMock(return_value=skill))
     get = _stub_http(monkeypatch, _http_response(200, text=SKILL_BODY))
 
     await agent_skills_mod.update_skill(
@@ -593,9 +556,7 @@ async def test_update_can_detach_a_credential_from_an_unreadable_private_url(
     """
     skill = _skill(auth_failure_count=2)
     _stub_common(monkeypatch)
-    monkeypatch.setattr(
-        agent_skills_mod, "get_manageable_entity", AsyncMock(return_value=skill)
-    )
+    monkeypatch.setattr(agent_skills_mod, "get_manageable_entity", AsyncMock(return_value=skill))
     # What GitHub really answers an anonymous read of a private file.
     get = _stub_http(monkeypatch, _http_response(404))
 
@@ -622,16 +583,12 @@ async def test_update_detaching_while_changing_the_url_refetches_anonymously(
     """A detach combined with a new URL still has to read that new URL."""
     skill = _skill(auth_failure_count=1)
     _stub_common(monkeypatch)
-    monkeypatch.setattr(
-        agent_skills_mod, "get_manageable_entity", AsyncMock(return_value=skill)
-    )
+    monkeypatch.setattr(agent_skills_mod, "get_manageable_entity", AsyncMock(return_value=skill))
     get = _stub_http(monkeypatch, _http_response(200, text=SKILL_BODY))
 
     await agent_skills_mod.update_skill(
         skill_id=str(skill.id),
-        body=AgentSkillUpdate(
-            url="https://example.com/public/SKILL.md", source_integration_id=None
-        ),
+        body=AgentSkillUpdate(url="https://example.com/public/SKILL.md", source_integration_id=None),
         request=MagicMock(),
         user=_user(is_admin=True),
         db=_db(),
@@ -648,9 +605,7 @@ async def test_update_unrelated_field_does_not_refetch(monkeypatch):
     """Renaming a skill must not trigger a network round-trip."""
     skill = _skill()
     _stub_common(monkeypatch)
-    monkeypatch.setattr(
-        agent_skills_mod, "get_manageable_entity", AsyncMock(return_value=skill)
-    )
+    monkeypatch.setattr(agent_skills_mod, "get_manageable_entity", AsyncMock(return_value=skill))
     get = _stub_http(monkeypatch, _http_response(200, text=SKILL_BODY))
 
     await agent_skills_mod.update_skill(
@@ -671,9 +626,7 @@ async def test_update_replacing_content_drops_the_source_binding(monkeypatch):
     """A pasted body has no remote source, so the credential goes with the URL."""
     skill = _skill(auth_failure_count=2)
     _stub_common(monkeypatch)
-    monkeypatch.setattr(
-        agent_skills_mod, "get_manageable_entity", AsyncMock(return_value=skill)
-    )
+    monkeypatch.setattr(agent_skills_mod, "get_manageable_entity", AsyncMock(return_value=skill))
     _stub_http(monkeypatch, _http_response(200, text=SKILL_BODY))
 
     await agent_skills_mod.update_skill(
@@ -701,14 +654,10 @@ async def test_manual_refresh_uses_the_bound_credential(monkeypatch):
     """The Refresh button must work for a private repo, not only the scheduler."""
     skill = _skill(content="stale", refresh_failure_count=1, auth_failure_count=2)
     _stub_common(monkeypatch)
-    monkeypatch.setattr(
-        agent_skills_mod, "get_manageable_entity", AsyncMock(return_value=skill)
-    )
+    monkeypatch.setattr(agent_skills_mod, "get_manageable_entity", AsyncMock(return_value=skill))
     get = _stub_http(monkeypatch, _http_response(200, text=SKILL_BODY))
 
-    await agent_skills_mod.refresh_skill(
-        skill_id=str(skill.id), user=_user(is_admin=True), db=_db()
-    )
+    await agent_skills_mod.refresh_skill(skill_id=str(skill.id), user=_user(is_admin=True), db=_db())
 
     assert get.headers["Authorization"] == f"Bearer {TOKEN}"
     assert skill.content == SKILL_BODY

@@ -22,18 +22,13 @@ checks through the :class:`StixValidator` protocol.
 """
 
 from app.evaluation_metrics.quality.families.stix_bundle.envelope import (
-    BundleStructureError,
-    extract_bundle_objects,
-)
-from app.evaluation_metrics.quality.primitives.pass_fail import pass_fail_counts
-from app.evaluation_metrics.quality.results import (
-    JSONValue,
-    MetricDirection,
-    MetricMetadata,
-    MetricRollup,
-    MetricStatus,
-    ScoreResult,
-)
+    BundleStructureError, extract_bundle_objects)
+from app.evaluation_metrics.quality.primitives.pass_fail import \
+    pass_fail_counts
+from app.evaluation_metrics.quality.results import (JSONValue, MetricDirection,
+                                                    MetricMetadata,
+                                                    MetricRollup, MetricStatus,
+                                                    ScoreResult)
 
 _META = MetricMetadata(
     key="stix.envelope_validity",
@@ -72,13 +67,9 @@ def stix_envelope_validity(prediction: object) -> ScoreResult:
             "locations": list(exc.locations),
             **pass_fail_counts(False),
         }
-        return ScoreResult(
-            status=MetricStatus.scored, value=0.0, detail=detail, metadata=_META
-        )
+        return ScoreResult(status=MetricStatus.scored, value=0.0, detail=detail, metadata=_META)
     detail = {"object_count": len(objects), **pass_fail_counts(True)}
-    return ScoreResult(
-        status=MetricStatus.scored, value=100.0, detail=detail, metadata=_META
-    )
+    return ScoreResult(status=MetricStatus.scored, value=100.0, detail=detail, metadata=_META)
 
 
 __all__ = ["stix_envelope_validity"]

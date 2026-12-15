@@ -12,16 +12,15 @@ import uuid
 from typing import Any
 
 import pytest
+from app.services.fleets import (configured_handover_reach,
+                                 deprecated_handover_targets,
+                                 handover_peer_clause,
+                                 refresh_deprecated_handovers)
 from sqlalchemy import select
-
-from app.services.fleets import (
-    configured_handover_reach,
-    deprecated_handover_targets,
-    handover_peer_clause,
-    refresh_deprecated_handovers,
-)
-from tests.test_work_item_handed_to_owner_postgres import _fleet, _private_agent
-from tests.test_work_item_workspace_scope_postgres import _make_user, _temp_database
+from tests.test_work_item_handed_to_owner_postgres import (_fleet,
+                                                           _private_agent)
+from tests.test_work_item_workspace_scope_postgres import (_make_user,
+                                                           _temp_database)
 
 pytestmark = pytest.mark.integration
 

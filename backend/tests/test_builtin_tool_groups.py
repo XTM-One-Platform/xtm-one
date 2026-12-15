@@ -6,28 +6,20 @@ import json
 from pathlib import Path
 
 from app.models.general_assistant_config import (
-    ADMIN_ONLY_GA_BUILTIN_TOOL_IDS,
-    DEFAULT_GA_BUILTIN_TOOL_IDS,
-)
-from app.services.builtin_tool_budget import (
-    DEFAULT_BASELINE,
-    TOTAL_SCHEMA_CHARS_CEILING,
-    breakdown_definitions,
-    compute_budget,
-    format_breakdown,
-    format_budget,
-    load_baseline,
-    measure_schema_sizes,
-    repeated_arguments,
-    save_baseline,
-)
+    ADMIN_ONLY_GA_BUILTIN_TOOL_IDS, DEFAULT_GA_BUILTIN_TOOL_IDS)
+from app.services.builtin_tool_budget import (DEFAULT_BASELINE,
+                                              TOTAL_SCHEMA_CHARS_CEILING,
+                                              breakdown_definitions,
+                                              compute_budget, format_breakdown,
+                                              format_budget, load_baseline,
+                                              measure_schema_sizes,
+                                              repeated_arguments,
+                                              save_baseline)
 from app.services.builtin_tool_catalog import build_builtin_tool_catalog
-from app.services.builtin_tool_groups import (
-    BUILTIN_TOOL_GROUPS,
-    builtin_source,
-    builtin_tool_groups_payload,
-    schema_chars,
-)
+from app.services.builtin_tool_groups import (BUILTIN_TOOL_GROUPS,
+                                              builtin_source,
+                                              builtin_tool_groups_payload,
+                                              schema_chars)
 from app.services.builtin_tools.filtering import AGENT_KEYED_BUILTIN_TOOL_IDS
 
 _IDS = [group.id for group in BUILTIN_TOOL_GROUPS]
@@ -155,7 +147,8 @@ def test_no_card_copy_carries_an_em_dash():
 
 def test_sub_suite_keys_are_never_group_ids():
     """A sub-suite key is an internal wiring key (#5257), never an id a caller may name."""
-    from app.services.builtin_tool_wiring import GROUP_SUB_SUITES, SUB_SUITE_GROUP
+    from app.services.builtin_tool_wiring import (GROUP_SUB_SUITES,
+                                                  SUB_SUITE_GROUP)
 
     assert not hasattr(BUILTIN_TOOL_GROUPS[0], "aliases")
     assert set(SUB_SUITE_GROUP).isdisjoint(_IDS)
@@ -170,7 +163,8 @@ def test_every_function_is_stamped_with_its_group_source():
     group that lists it, the narrowest grant.
     """
     from app.services import builtin_tools as bt
-    from app.services.builtin_tools.health_modules import build_health_module_tools
+    from app.services.builtin_tools.health_modules import \
+        build_health_module_tools
     from app.services.builtin_tools.roi import build_roi_tools
 
     owner: dict[str, str] = {}

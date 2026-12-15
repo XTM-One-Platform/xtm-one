@@ -28,38 +28,35 @@ from __future__ import annotations
 import logging
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import get_current_user, require_chat_enabled
 from app.api.v1.helpers import owned_conversation
-from app.channels.base import CHANNEL_TO_BOT_PROVIDER, ChannelType, get_channel_bot
+from app.channels.base import (CHANNEL_TO_BOT_PROVIDER, ChannelType,
+                               get_channel_bot)
 from app.core.database import get_db
 from app.core.rate_limit import enforce_rate_limit
 from app.models.chat import Conversation
 from app.models.user import User
 from app.services.audit import log_audit
 from app.services.branding import get_cached_branding
-from app.services.channel_continuation import (
-    CONTINUABLE_CHANNELS,
-    REASON_AGENT_UNAVAILABLE,
-    REASON_DIRECT_MESSAGES_OFF,
-    REASON_NOT_CONFIGURED,
-    REASON_NOT_CONTINUABLE,
-    REASON_STARTED_THERE,
-    REASON_TEAMS_CHAT_UNKNOWN,
-    ChannelContinuationError,
-    audit_released_threads,
-    bind_thread,
-    channel_label,
-    continuable_on_web,
-    conversation_link,
-    list_bindings,
-    not_continuable_detail,
-    unbind_conversation,
-)
+from app.services.channel_continuation import (CONTINUABLE_CHANNELS,
+                                               REASON_AGENT_UNAVAILABLE,
+                                               REASON_DIRECT_MESSAGES_OFF,
+                                               REASON_NOT_CONFIGURED,
+                                               REASON_NOT_CONTINUABLE,
+                                               REASON_STARTED_THERE,
+                                               REASON_TEAMS_CHAT_UNKNOWN,
+                                               ChannelContinuationError,
+                                               audit_released_threads,
+                                               bind_thread, channel_label,
+                                               continuable_on_web,
+                                               conversation_link,
+                                               list_bindings,
+                                               not_continuable_detail,
+                                               unbind_conversation)
 from app.services.channel_notices import notice, notice_language
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -106,9 +103,7 @@ def _binding_response(binding) -> ChannelBindingResponse:
     )
 
 
-async def _channel_availability(
-    db: AsyncSession, conv: Conversation, user: User, channel: str
-) -> ContinuationChannel:
+async def _channel_availability(db: AsyncSession, conv: Conversation, user: User, channel: str) -> ContinuationChannel:
     """Whether *conv* can be continued in *channel* right now, and why not."""
     label = channel_label(channel)
     if not continuable_on_web(conv):
@@ -129,9 +124,7 @@ async def _channel_availability(
     # meets, so the option is offered exactly where its replies are answered.
     from app.channels.router import direct_message_refusal
 
-    refusal = await direct_message_refusal(
-        db, ChannelType(channel), agent_id=conv.agent_id, user=user
-    )
+    refusal = await direct_message_refusal(db, ChannelType(channel), agent_id=conv.agent_id, user=user)
     if refusal == "bot":
         return ContinuationChannel(
             channel=channel,
@@ -199,9 +192,7 @@ async def get_channel_bindings(
     """Where the conversation is continued, and where it can be."""
     conv = await owned_conversation(db, user, conversation_id, include_archived=False)
     bindings = await list_bindings(db, conv.id)
-    channels = [
-        await _channel_availability(db, conv, user, channel) for channel in CONTINUABLE_CHANNELS
-    ]
+    channels = [await _channel_availability(db, conv, user, channel) for channel in CONTINUABLE_CHANNELS]
     return ChannelBindingsResponse(
         bindings=[_binding_response(b) for b in bindings],
         channels=channels,
@@ -238,9 +229,7 @@ async def create_channel_binding(
         if body.channel == "slack":
             from app.channels.slack import open_slack_dm_thread
 
-            thread_id = await open_slack_dm_thread(
-                user.email, _opening_text(conv, "slack", notice_language(user))
-            )
+            thread_id = await open_slack_dm_thread(user.email, _opening_text(conv, "slack", notice_language(user)))
         else:
             from app.channels.teams import post_to_teams_personal_chat
 
@@ -276,10 +265,7 @@ async def create_channel_binding(
         entity_type="conversation",
         entity_id=conv_id,
         entity_name=conv_title,
-        summary=(
-            f"'{user.email}' continued conversation '{conv_title}' in "
-            f"{channel_label(body.channel)}"
-        ),
+        summary=(f"'{user.email}' continued conversation '{conv_title}' in {channel_label(body.channel)}"),
         details={"conversation_id": str(conv_id), "channel": body.channel},
     )
     response = _binding_response(bound.binding)
@@ -309,10 +295,7 @@ async def delete_channel_binding(
             entity_type="conversation",
             entity_id=conv.id,
             entity_name=conv.title,
-            summary=(
-                f"'{user.email}' stopped continuing conversation '{conv.title}' in "
-                f"{channel_label(channel)}"
-            ),
+            summary=(f"'{user.email}' stopped continuing conversation '{conv.title}' in {channel_label(channel)}"),
             details={"conversation_id": str(conv.id), "channel": channel},
         )
     await db.commit()

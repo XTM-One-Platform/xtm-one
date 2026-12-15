@@ -10,7 +10,6 @@ import asyncio
 from typing import Any
 
 import pytest
-
 from app.core.config import settings
 from app.services.video_studio import projects, render_preflight, spec
 

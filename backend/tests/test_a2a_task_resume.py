@@ -14,7 +14,6 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
-
 from app.a2a import tasks as task_svc
 from app.services import background_checkpoint
 from tests import a2a_server_stubs as stubs

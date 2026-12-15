@@ -33,10 +33,9 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from app.core.utils import format_exception_message
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.core.utils import format_exception_message
 
 logger = logging.getLogger(__name__)
 
@@ -88,7 +87,8 @@ def describe_wait(*, run_at: datetime | None, now: datetime, ahead: int) -> str:
 async def queue_wait_line(db: AsyncSession, run_id: uuid.UUID | str, *, now: datetime | None = None) -> str | None:
     """Why the run *run_id* waits and its place in the assignment queue; ``None`` when it does not wait or on error."""
     from app.models.orchestration import OrchestrationExecution
-    from app.services.orchestration_adapters.assignment import execution_dedup_key
+    from app.services.orchestration_adapters.assignment import \
+        execution_dedup_key
 
     now = now or datetime.now(UTC)
     try:
@@ -128,7 +128,8 @@ async def _starvation(db: AsyncSession, now: datetime) -> tuple[int, float, int]
     """(due runs waiting, oldest wait in seconds, runs expired before start in the lookback window)."""
     from app.models.assignment import AssignmentRun
     from app.models.orchestration import OrchestrationExecution
-    from app.services.orchestration_adapters.assignment import EXPIRED_NOT_STARTED_STOP_REASON
+    from app.services.orchestration_adapters.assignment import \
+        EXPIRED_NOT_STARTED_STOP_REASON
 
     waiting, oldest = (
         await db.execute(

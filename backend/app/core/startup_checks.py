@@ -11,11 +11,10 @@ pods are still starting (common in Kubernetes).
 import asyncio
 import logging
 
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import create_async_engine
-
 from app.core.config import settings
 from app.core.utils import format_exception_message
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import create_async_engine
 
 logger = logging.getLogger(__name__)
 
@@ -59,9 +58,8 @@ async def _check_object_storage() -> None:
     Any S3 answer, an error response included, means the store is up: only a
     transport failure or a timeout retries.
     """
-    from minio.error import S3Error
-
     from app.services.file_storage import file_storage
+    from minio.error import S3Error
 
     global _storage_probe
     if _storage_probe is None:
@@ -100,8 +98,7 @@ async def _wait_for(name: str, check_fn) -> None:
             )
             if attempt == MAX_RETRIES:
                 raise RuntimeError(
-                    f"{name} not reachable after {MAX_RETRIES} attempts — "
-                    f"refusing to start. Last error: {exc}"
+                    f"{name} not reachable after {MAX_RETRIES} attempts — refusing to start. Last error: {exc}"
                 ) from exc
             await asyncio.sleep(RETRY_DELAY)
 

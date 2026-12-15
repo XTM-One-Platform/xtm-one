@@ -10,21 +10,16 @@ from __future__ import annotations
 import threading
 
 import pytest
-
 from app.core import parse_offload
 from app.core.config import settings
-from app.core.parse_offload import (
-    IMAGE_THREAD_NAME_PREFIX,
-    THREAD_NAME_PREFIX,
-    WEBHOOK_THREAD_NAME_PREFIX,
-    get_image_prep_executor,
-    get_parse_executor,
-    get_webhook_executor,
-    run_image_prep,
-    run_parse,
-    run_webhook_parse,
-    shutdown_offload_executors,
-)
+from app.core.parse_offload import (IMAGE_THREAD_NAME_PREFIX,
+                                    THREAD_NAME_PREFIX,
+                                    WEBHOOK_THREAD_NAME_PREFIX,
+                                    get_image_prep_executor,
+                                    get_parse_executor, get_webhook_executor,
+                                    run_image_prep, run_parse,
+                                    run_webhook_parse,
+                                    shutdown_offload_executors)
 from app.services.chunking import extract_text_from_file_async
 
 

@@ -13,22 +13,15 @@ import json
 from typing import Any
 
 import pytest
-
 from app.integrations.providers.opencti import _common as opencti_common
 from app.integrations.providers.opencti import build_tools
 from app.integrations.providers.opencti.capabilities import (
-    TOOL_CAPABILITIES,
-    has_any_capability,
-    missing_capabilities,
-    required_capabilities,
-)
+    TOOL_CAPABILITIES, has_any_capability, missing_capabilities,
+    required_capabilities)
 from app.services.integration_tools import _suffix_instance_tools
-from app.tools.base import (
-    CallableToolExecutor,
-    ToolCall,
-    is_auth_or_permission_error,
-    is_error_shaped_result,
-)
+from app.tools.base import (CallableToolExecutor, ToolCall,
+                            is_auth_or_permission_error,
+                            is_error_shaped_result)
 
 TOKEN = "https://octi.test||token"
 CURRENT = "7.260917.0"
@@ -125,7 +118,13 @@ _MAPPING = [
         ["KNOWLEDGE"],
     ),
     # playbookAdd / playbookDelete / playbookFieldPatch / playbookDuplicate: AUTOMATION_AUTMANAGE
-    ("manage_opencti_playbook", {"action": "create", "name": "pb"}, "PlaybookAdd", ["AUTOMATION_AUTMANAGE"], ["AUTOMATION"]),
+    (
+        "manage_opencti_playbook",
+        {"action": "create", "name": "pb"},
+        "PlaybookAdd",
+        ["AUTOMATION_AUTMANAGE"],
+        ["AUTOMATION"],
+    ),
     (
         "manage_opencti_playbook",
         {"action": "delete", "playbook_id": "pb"},
@@ -173,7 +172,13 @@ _MAPPING = [
     ("manage_opencti_pir", {"action": "list"}, "Pirs", ["PIRAPI"], ["KNOWLEDGE"]),
     ("manage_opencti_pir", {"action": "get", "pir_id": "p"}, "Pir", ["PIRAPI_PIRUPDATE"], ["KNOWLEDGE"]),
     # pirFieldPatch / pirDelete: PIRAPI_PIRUPDATE
-    ("manage_opencti_pir", {"action": "update", "pir_id": "p", "name": "n"}, "PirPatch", ["PIRAPI_PIRUPDATE"], ["PIRAPI"]),
+    (
+        "manage_opencti_pir",
+        {"action": "update", "pir_id": "p", "name": "n"},
+        "PirPatch",
+        ["PIRAPI_PIRUPDATE"],
+        ["PIRAPI"],
+    ),
     ("manage_opencti_pir", {"action": "delete", "pir_id": "p"}, "PirDelete", ["PIRAPI_PIRUPDATE"], ["PIRAPI"]),
     # pirFlagElement / pirUnflagElement: @auth(for: [BYPASS])
     (
@@ -192,7 +197,13 @@ _MAPPING = [
     ),
     # stixDomainObjects: KNOWLEDGE, AND its pirInformation: PIRAPI
     ("query_opencti_pir_entities", {"pir_id": "p"}, "PirEntities", ["KNOWLEDGE", "PIRAPI"], ["PIRAPI"]),
-    ("query_opencti_pir_entities", {"pir_id": "p"}, "PirEntities", ["KNOWLEDGE_KNUPDATE", "PIRAPI_PIRUPDATE"], ["KNOWLEDGE"]),
+    (
+        "query_opencti_pir_entities",
+        {"pir_id": "p"},
+        "PirEntities",
+        ["KNOWLEDGE_KNUPDATE", "PIRAPI_PIRUPDATE"],
+        ["KNOWLEDGE"],
+    ),
     # pirRelationships: the resolver answers no user without PIRAPI
     ("query_opencti_pir_relationships", {"pir_id": "p"}, "PirRels", ["PIRAPI"], ["KNOWLEDGE"]),
     # audits: one of the three settings capabilities, plus the stream's own check
@@ -327,8 +338,9 @@ async def test_the_audit_root_directive_holds_in_every_release(monkeypatch, vers
 
 def test_an_unknown_stream_only_needs_the_root_directive():
     """OpenCTI's per-stream check only knows History and Activity."""
-    assert required_capabilities("query_opencti_activity", {"stream": "Other"}, (7, 260917, 0)) == (
-        TOOL_CAPABILITIES["query_opencti_activity"]
+    assert (
+        required_capabilities("query_opencti_activity", {"stream": "Other"}, (7, 260917, 0))
+        == (TOOL_CAPABILITIES["query_opencti_activity"])
     )
     # Missing stream: the tool reads History.
     assert required_capabilities("query_opencti_activity", {}, (7, 260917, 0))[-1] == ("KNOWLEDGE",)
@@ -532,11 +544,8 @@ def test_only_the_persons_own_credential_counts_as_their_account():
     from types import SimpleNamespace
 
     from app.services.integration_tools import (
-        DIRECT_BINDING_ORIGIN,
-        TEMPLATE_ORIGIN_COMPANY_FALLBACK,
-        TEMPLATE_ORIGIN_OWN,
-        _acts_as_own_account,
-    )
+        DIRECT_BINDING_ORIGIN, TEMPLATE_ORIGIN_COMPANY_FALLBACK,
+        TEMPLATE_ORIGIN_OWN, _acts_as_own_account)
 
     shared = SimpleNamespace(credential_mode="shared")
     per_user = SimpleNamespace(credential_mode="per_user")
@@ -644,7 +653,11 @@ def test_has_any_capability_mirrors_opencti(held, required, expected):
         (["PIRAPI"], (("KNOWLEDGE",), ("PIRAPI",)), (("KNOWLEDGE",),)),
         (["KNOWLEDGE_KNUPDATE"], (("KNOWLEDGE",), ("PIRAPI",)), (("PIRAPI",),)),
         (["BYPASS"], (("KNOWLEDGE",), ("PIRAPI",)), ()),
-        ([], (("SETTINGS_SETACCESSES", "SETTINGS_SECURITYACTIVITY"),), (("SETTINGS_SETACCESSES", "SETTINGS_SECURITYACTIVITY"),)),
+        (
+            [],
+            (("SETTINGS_SETACCESSES", "SETTINGS_SECURITYACTIVITY"),),
+            (("SETTINGS_SETACCESSES", "SETTINGS_SECURITYACTIVITY"),),
+        ),
     ],
 )
 def test_missing_capabilities(held, requirement, missing):

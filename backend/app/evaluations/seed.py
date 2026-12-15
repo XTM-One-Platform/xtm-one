@@ -56,27 +56,18 @@ import pathlib
 import re
 import uuid
 
-from sqlalchemy import delete, or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.config import AI_MODES
 from app.core.utils import safe_uuid
-from app.evaluations.documents import (
-    RenderedDocument,
-    document_fingerprint,
-    document_markdown,
-    render_document,
-    validate_document,
-)
+from app.evaluations.documents import (RenderedDocument, document_fingerprint,
+                                       document_markdown, render_document,
+                                       validate_document)
 from app.models.dataset import Dataset, DatasetEntry, EvaluationDataset
-from app.models.evaluation import (
-    Evaluation,
-    EvaluationAgent,
-    EvaluationResult,
-    EvaluationRun,
-)
+from app.models.evaluation import (Evaluation, EvaluationAgent,
+                                   EvaluationResult, EvaluationRun)
 from app.models.file_attachment import FileAttachment
 from app.services.evaluation import dataset_versioning
+from sqlalchemy import delete, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -344,9 +335,7 @@ async def _sync_dataset(db: AsyncSession, seed: dict, owner_id: uuid.UUID | None
         # results are deleted explicitly, for this built-in dataset only.
         await db.execute(
             delete(EvaluationResult).where(
-                EvaluationResult.entry_id.in_(
-                    select(DatasetEntry.id).where(DatasetEntry.dataset_id == dataset.id)
-                )
+                EvaluationResult.entry_id.in_(select(DatasetEntry.id).where(DatasetEntry.dataset_id == dataset.id))
             )
         )
         await db.execute(delete(DatasetEntry).where(DatasetEntry.dataset_id == dataset.id))
@@ -368,9 +357,7 @@ async def _sync_dataset_documents(db: AsyncSession, dataset: Dataset, seed: dict
     """
     from app.services.file_storage import file_storage
 
-    declared = {
-        entry["position"]: entry["document"] for entry in seed.get("entries", []) if entry.get("document")
-    }
+    declared = {entry["position"]: entry["document"] for entry in seed.get("entries", []) if entry.get("document")}
     rendered = {position: await asyncio.to_thread(render_document, document) for position, document in declared.items()}
     entries = (await db.execute(select(DatasetEntry).where(DatasetEntry.dataset_id == dataset.id))).scalars().all()
     if rewritten:

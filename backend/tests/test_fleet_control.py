@@ -12,11 +12,12 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
-
 from app.agents.builtin_agents import FLEET_OPT_IN_ASSIGNMENTS
 from app.services import fleet_control
-from app.services.assignment_pause import FLEET_PAUSE_REASON, PANIC_STOP_REASON, PAUSE_REASONS
-from app.services.fleet_views import AutomationCounts, automation_counts, is_fleet_automation
+from app.services.assignment_pause import (FLEET_PAUSE_REASON,
+                                           PANIC_STOP_REASON, PAUSE_REASONS)
+from app.services.fleet_views import (AutomationCounts, automation_counts,
+                                      is_fleet_automation)
 from app.services.fleets import FleetActionRefusedError
 
 _FLEET = sorted(FLEET_OPT_IN_ASSIGNMENTS)

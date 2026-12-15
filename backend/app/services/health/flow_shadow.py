@@ -37,32 +37,28 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import exists, func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.utils import format_exception_message
 from app.models.assignment import Assignment, AssignmentRun
 from app.models.flow import Flow
 from app.models.flow_run import FlowRun
-from app.models.flow_shadow import (
-    PAIR_STATUS_COMPARED,
-    PAIR_STATUS_INCOMPLETE,
-    PAIR_STATUS_PENDING,
-    PAIR_STATUS_SKIPPED,
-    SHADOW_OPEN_STATUSES,
-    SHADOW_PURPOSE_SWITCH_OVER,
-    SHADOW_STATUS_CANCELLED,
-    SHADOW_STATUS_HELD,
-    SHADOW_STATUS_INCOMPLETE,
-    SHADOW_STATUS_KEPT,
-    SHADOW_STATUS_NOT_HELD,
-    SHADOW_STATUS_RUNNING,
-    SHADOW_STATUS_WATCHING,
-    FlowShadow,
-    FlowShadowPair,
-)
-from app.services.health.flow_comparison import RunComparison, compare_sides, run_side
-from app.services.health.flow_lab import flow_trigger_for_assignment_run, trigger_takeover_refusal
+from app.models.flow_shadow import (PAIR_STATUS_COMPARED,
+                                    PAIR_STATUS_INCOMPLETE,
+                                    PAIR_STATUS_PENDING, PAIR_STATUS_SKIPPED,
+                                    SHADOW_OPEN_STATUSES,
+                                    SHADOW_PURPOSE_SWITCH_OVER,
+                                    SHADOW_STATUS_CANCELLED,
+                                    SHADOW_STATUS_HELD,
+                                    SHADOW_STATUS_INCOMPLETE,
+                                    SHADOW_STATUS_KEPT, SHADOW_STATUS_NOT_HELD,
+                                    SHADOW_STATUS_RUNNING,
+                                    SHADOW_STATUS_WATCHING, FlowShadow,
+                                    FlowShadowPair)
+from app.services.health.flow_comparison import (RunComparison, compare_sides,
+                                                 run_side)
+from app.services.health.flow_lab import (flow_trigger_for_assignment_run,
+                                          trigger_takeover_refusal)
+from sqlalchemy import exists, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -195,8 +191,7 @@ def settle_decision(comparisons: list[dict], *, incomplete: int, min_pairs: int)
         reasons.append(f"the flow completed {_pct(flow_rate)} of the runs, the assignment {_pct(assignment_rate)}")
     if agreement is None or agreement < MIN_AGREEMENT_SHARE:
         reasons.append(
-            f"the outputs agreed on {_pct(agreement)} of the runs both completed, "
-            f"{_pct(MIN_AGREEMENT_SHARE)} needed"
+            f"the outputs agreed on {_pct(agreement)} of the runs both completed, {_pct(MIN_AGREEMENT_SHARE)} needed"
         )
     status = SHADOW_STATUS_NOT_HELD if reasons else SHADOW_STATUS_HELD
     note = (
@@ -209,7 +204,9 @@ def settle_decision(comparisons: list[dict], *, incomplete: int, min_pairs: int)
     )
     if simulated:
         note += f" {simulated} writes were simulated, not executed."
-    return ShadowVerdict(status, compared + incomplete, compared, incomplete, agreement, assignment_rate, flow_rate, simulated, note)
+    return ShadowVerdict(
+        status, compared + incomplete, compared, incomplete, agreement, assignment_rate, flow_rate, simulated, note
+    )
 
 
 # ── Lifecycle ──────────────────────────────────────────────────────────────
@@ -238,7 +235,9 @@ async def start_shadow(
     shadow, has no live trigger, or, for a switch-over, triggers the flow
     cannot take over (``trigger_takeover_refusal``).
     """
-    from app.services.health.sandbox.copies import is_sandbox_copy, retain_sandbox_copy, sandbox_copy_of
+    from app.services.health.sandbox.copies import (is_sandbox_copy,
+                                                    retain_sandbox_copy,
+                                                    sandbox_copy_of)
 
     if not is_sandbox_copy(flow):
         raise ShadowError("Only a sandbox copy can run in shadow.")
@@ -369,7 +368,8 @@ async def pair_new_runs(
     pair settles; past *max_pairs* paired runs, later ones are passed over.
     """
     from app.services.health.availability import health_enabled
-    from app.services.health.budget import BudgetRefusedError, budget_refusal, release
+    from app.services.health.budget import (BudgetRefusedError, budget_refusal,
+                                            release)
     from app.services.health.consent import content_readable
     from app.services.health.sandbox.copies import sandbox_copy_of
     from app.services.health.sandbox.runs import start_sandbox_flow_run
@@ -382,7 +382,8 @@ async def pair_new_runs(
         logger.debug("Shadow %s: pairing deferred (%s)", shadow.id, "flag off" if not health_enabled() else refusal)
         return 0
     from app.models.agent import Agent
-    from app.services.trigger_integration_access import assignment_acting_user_id
+    from app.services.trigger_integration_access import \
+        assignment_acting_user_id
 
     copy = await sandbox_copy_of(db, flow_id=flow.id)
     # A shadow run acts as the assignment's own runs do, never as anyone a
@@ -481,7 +482,9 @@ async def settle_shadow_budget(db: AsyncSession, shadow: FlowShadow) -> None:
     held = list(
         (
             await db.execute(
-                select(FlowShadowPair).where(FlowShadowPair.shadow_id == shadow.id, FlowShadowPair.reservation.is_not(None))
+                select(FlowShadowPair).where(
+                    FlowShadowPair.shadow_id == shadow.id, FlowShadowPair.reservation.is_not(None)
+                )
             )
         ).scalars()
     )
@@ -525,9 +528,7 @@ async def compare_pending_pairs(db: AsyncSession, shadow: FlowShadow, *, final: 
 
 
 async def shadow_verdict(db: AsyncSession, shadow: FlowShadow, *, min_pairs: int) -> ShadowVerdict:
-    pairs = list(
-        (await db.execute(select(FlowShadowPair).where(FlowShadowPair.shadow_id == shadow.id))).scalars()
-    )
+    pairs = list((await db.execute(select(FlowShadowPair).where(FlowShadowPair.shadow_id == shadow.id))).scalars())
     compared = [p.comparison for p in pairs if p.status == PAIR_STATUS_COMPARED and p.comparison]
     incomplete = sum(1 for p in pairs if p.status in (PAIR_STATUS_PENDING, PAIR_STATUS_INCOMPLETE))
     return settle_decision(compared, incomplete=incomplete, min_pairs=min_pairs)
@@ -544,7 +545,9 @@ async def _set_proposal_status(db: AsyncSession, shadow: FlowShadow, status: str
         await set_proposal_status(db, proposal, status, note, **stamps)
 
 
-async def _close(db: AsyncSession, shadow: FlowShadow, status: str, note: str, proposal_status: str, *, now: datetime) -> str:
+async def _close(
+    db: AsyncSession, shadow: FlowShadow, status: str, note: str, proposal_status: str, *, now: datetime
+) -> str:
     shadow.status = status
     shadow.settled_at = now
     shadow.note = note[:1000]
@@ -577,7 +580,12 @@ async def _advance(db: AsyncSession, shadow: FlowShadow, *, now: datetime) -> st
         if shadow.production_flow_id is not None:
             # The switch-over went through: the flow stays and does the work.
             return await _close(
-                db, shadow, SHADOW_STATUS_KEPT, "The assignment was deleted after the switch-over; the flow stays.", "kept", now=now
+                db,
+                shadow,
+                SHADOW_STATUS_KEPT,
+                "The assignment was deleted after the switch-over; the flow stays.",
+                "kept",
+                now=now,
             )
         return await _close(db, shadow, SHADOW_STATUS_CANCELLED, "The assignment was deleted.", "failed", now=now)
     if copy is None and shadow.status == SHADOW_STATUS_RUNNING:

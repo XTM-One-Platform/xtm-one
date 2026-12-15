@@ -7,11 +7,10 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import select
-
 from app.models.ctem_signal import CtemSignal
 from app.services import ctem_signals as signals
 from app.services.ctem_scope_gate_store import RE_DECIDED_ON_SIGHTING
+from sqlalchemy import select
 from tests.test_ctem_signals_postgres import _database, _org
 
 pytestmark = pytest.mark.integration

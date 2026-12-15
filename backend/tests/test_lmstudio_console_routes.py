@@ -12,15 +12,15 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
+from app.api.deps import require_admin, require_ai_enabled
+from app.api.v1 import lmstudio as console
+from app.api.v1.schemas.lmstudio import (DownloadRequest, LinkProviderRequest,
+                                         LoadRequest, UnloadRequest)
+from app.core.egress import current_route
+from app.integrations.providers import lmstudio as client
 from fastapi import HTTPException
 from fastapi.routing import APIRoute
 from pydantic import ValidationError
-
-from app.api.deps import require_admin, require_ai_enabled
-from app.api.v1 import lmstudio as console
-from app.api.v1.schemas.lmstudio import DownloadRequest, LinkProviderRequest, LoadRequest, UnloadRequest
-from app.core.egress import current_route
-from app.integrations.providers import lmstudio as client
 
 _ADMIN = SimpleNamespace(id=uuid.uuid4(), role="admin", is_admin=True)
 _MEMBER = SimpleNamespace(id=uuid.uuid4(), role="user", is_admin=False)
@@ -163,15 +163,26 @@ async def test_every_server_call_runs_on_the_integration_s_relay_route(monkeypat
         routes.append(("status", current_route()))
         return {"job_id": job_id, "status": "completed"}
 
-    for name, fake in (("list_models", _list), ("load_model", _load_model), ("unload_model", _unload),
-                       ("download_model", _download), ("download_status", _status)):
+    for name, fake in (
+        ("list_models", _list),
+        ("load_model", _load_model),
+        ("unload_model", _unload),
+        ("download_model", _download),
+        ("download_status", _status),
+    ):
         monkeypatch.setattr(client, name, fake)
 
     db = _Db()
     await console.get_models("x", user=_ADMIN, db=db, _ai_gate=None)
-    await console.load_model("x", LoadRequest(model="openai/gpt-oss-20b", context_length=8192), None, user=_ADMIN, db=db, _ai_gate=None)
-    await console.unload_model("x", UnloadRequest(instance_id="openai/gpt-oss-20b"), None, user=_ADMIN, db=db, _ai_gate=None)
-    await console.start_download("x", DownloadRequest(model="openai/gpt-oss-20b"), None, user=_ADMIN, db=db, _ai_gate=None)
+    await console.load_model(
+        "x", LoadRequest(model="openai/gpt-oss-20b", context_length=8192), None, user=_ADMIN, db=db, _ai_gate=None
+    )
+    await console.unload_model(
+        "x", UnloadRequest(instance_id="openai/gpt-oss-20b"), None, user=_ADMIN, db=db, _ai_gate=None
+    )
+    await console.start_download(
+        "x", DownloadRequest(model="openai/gpt-oss-20b"), None, user=_ADMIN, db=db, _ai_gate=None
+    )
     await console.get_download("x", "job_1", user=_ADMIN, db=db, _ai_gate=None)
 
     assert [entry[0] for entry in routes] == ["list", "load", "unload", "download", "status"]

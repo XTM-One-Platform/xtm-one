@@ -17,7 +17,6 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
-
 from app.agents import builtin_agents as ba
 from app.services import ctem_case_assets as case_assets
 

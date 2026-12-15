@@ -10,11 +10,12 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
-from app.integrations.providers.opencrq import build_tools as build_opencrq_tools
+from app.integrations.providers.opencrq import \
+    build_tools as build_opencrq_tools
 from app.integrations.providers.opencrq import frameworks as opencrq_frameworks
 from app.integrations.providers.opencti import access as opencti_access
-from app.integrations.providers.opencti import build_tools as build_opencti_tools
+from app.integrations.providers.opencti import \
+    build_tools as build_opencti_tools
 from app.tools.base import CallableToolExecutor, ToolCall
 
 

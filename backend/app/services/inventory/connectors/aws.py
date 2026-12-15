@@ -28,17 +28,13 @@ from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlencode
 
 import defusedxml.ElementTree as DefusedET  # type: ignore[import-untyped]
-
 from app.core.utils import format_exception_message
-from app.services.inventory.connectors.microsoft import (
-    REASON_NO_TOKEN,
-    REASON_NOT_CONNECTED,
-    EndpointRead,
-    _hostname_and_fqdn,
-    _text,
-    has_credential,
-    os_family,
-)
+from app.services.inventory.connectors.microsoft import (REASON_NO_TOKEN,
+                                                         REASON_NOT_CONNECTED,
+                                                         EndpointRead,
+                                                         _hostname_and_fqdn,
+                                                         _text, has_credential,
+                                                         os_family)
 
 if TYPE_CHECKING:
     from xml.etree.ElementTree import Element

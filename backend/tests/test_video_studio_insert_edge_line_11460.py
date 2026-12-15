@@ -20,9 +20,9 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from app.services.video_studio import (insert_checks, render_checks,
+                                       screen_insert)
 from PIL import Image, ImageDraw, ImageFilter
-
-from app.services.video_studio import insert_checks, render_checks, screen_insert
 
 W, H = 640, 360
 FPS = 24.0

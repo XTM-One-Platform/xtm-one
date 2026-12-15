@@ -11,7 +11,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.models.agent import Agent
 from app.models.assignment import Assignment
 from app.services import assignment_engine as ae
@@ -33,7 +32,6 @@ def _ai_enabled(monkeypatch):
         return False
 
     monkeypatch.setattr(_engine, "_refuse_if_ai_disabled", _never_refuse)
-
 
 
 class _FakeResult:
@@ -93,9 +91,7 @@ def test_schedule_spread_delay_only_applies_to_schedule(monkeypatch):
     assignment_id = uuid.UUID("00000000-0000-0000-0000-00000000000f")
     monkeypatch.setattr(ae.settings, "scheduled_assignment_spread_seconds", 30)
 
-    schedule_delay = ae._schedule_spread_delay_seconds(
-        assignment_id, {"type": "schedule"}
-    )
+    schedule_delay = ae._schedule_spread_delay_seconds(assignment_id, {"type": "schedule"})
     webhook_delay = ae._schedule_spread_delay_seconds(assignment_id, {"type": "webhook"})
     none_delay = ae._schedule_spread_delay_seconds(assignment_id, None)
 
@@ -111,12 +107,8 @@ def test_schedule_spread_skipped_for_first_run(monkeypatch):
     assignment_id = uuid.UUID("00000000-0000-0000-0000-00000000000f")
     monkeypatch.setattr(ae.settings, "scheduled_assignment_spread_seconds", 900)
 
-    first = ae._schedule_spread_delay_seconds(
-        assignment_id, {"type": "schedule", "_first_run": True}
-    )
-    recurring = ae._schedule_spread_delay_seconds(
-        assignment_id, {"type": "schedule", "_first_run": False}
-    )
+    first = ae._schedule_spread_delay_seconds(assignment_id, {"type": "schedule", "_first_run": True})
+    recurring = ae._schedule_spread_delay_seconds(assignment_id, {"type": "schedule", "_first_run": False})
     # A missing flag (legacy runs) behaves like a recurring run — spread kept.
     legacy = ae._schedule_spread_delay_seconds(assignment_id, {"type": "schedule"})
 
@@ -319,9 +311,7 @@ async def test_trigger_assignment_deadline_applies_iteration_floor(monkeypatch):
     exec_args = created[0]
     # The budget counts from the run's start: carried on the payload, applied at the claim.
     budget = exec_args["payload"]["start_budget_seconds"]
-    expected = (
-        50 * ae._MIN_SECS_PER_ITERATION + ae.settings.orchestration_grace_seconds
-    )
+    expected = 50 * ae._MIN_SECS_PER_ITERATION + ae.settings.orchestration_grace_seconds
     assert budget == pytest.approx(expected)
 
 
@@ -349,9 +339,7 @@ async def test_trigger_assignment_deadline_applies_static_minimum_floor(monkeypa
 
     exec_args = created[0]
     budget = exec_args["payload"]["start_budget_seconds"]
-    expected = (
-        ae._MIN_ASSIGNMENT_TIMEOUT_SECONDS + ae.settings.orchestration_grace_seconds
-    )
+    expected = ae._MIN_ASSIGNMENT_TIMEOUT_SECONDS + ae.settings.orchestration_grace_seconds
     assert budget == pytest.approx(expected)
 
 

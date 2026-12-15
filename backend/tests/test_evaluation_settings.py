@@ -10,33 +10,26 @@ import io
 import uuid
 import zipfile
 
-import pytest
-from fastapi import UploadFile
-from sqlalchemy import select
-
 import app.models  # noqa: F401 - register model metadata
+import pytest
 from app.api.v1 import evaluations as evaluations_api
-from app.api.v1.schemas.evaluation import (
-    CreateEvaluationRequest,
-    UpdateEvaluationRequest,
-)
+from app.api.v1.schemas.evaluation import (CreateEvaluationRequest,
+                                           UpdateEvaluationRequest)
 from app.models.agent import Agent
 from app.models.dataset import Dataset
 from app.models.evaluation import Evaluation, EvaluationAgent
 from app.services.evaluation.resume_secret import without_resume_secret
-from app.services.evaluation.settings import (
-    EVALUATION_AGENT_NOT_SETTINGS,
-    EVALUATION_AGENT_SETTINGS,
-    EVALUATION_NOT_SETTINGS,
-    EVALUATION_SETTINGS,
-    evaluation_agent_settings,
-    evaluation_settings,
-)
-from tests.evaluation_database import (
-    _admin,
-    _make_db_full,
-    _stub_audit_and_groups,  # noqa: F401 - fixture
-)
+from app.services.evaluation.settings import (EVALUATION_AGENT_NOT_SETTINGS,
+                                              EVALUATION_AGENT_SETTINGS,
+                                              EVALUATION_NOT_SETTINGS,
+                                              EVALUATION_SETTINGS,
+                                              evaluation_agent_settings,
+                                              evaluation_settings)
+from fastapi import UploadFile
+from sqlalchemy import select
+from tests.evaluation_database import \
+    _stub_audit_and_groups  # noqa: F401 - fixture
+from tests.evaluation_database import _admin, _make_db_full
 from tests.evaluation_helpers import seed_provider
 from tests.test_evaluation_export_import import _asgi_request
 
@@ -322,9 +315,7 @@ async def test_null_on_a_setting_that_cannot_be_null_changes_nothing():
 async def _counts(s) -> tuple[int, int, int]:
     from sqlalchemy import func
 
-    return tuple(
-        [await s.scalar(select(func.count()).select_from(model)) for model in (Evaluation, Agent, Dataset)]
-    )
+    return tuple([await s.scalar(select(func.count()).select_from(model)) for model in (Evaluation, Agent, Dataset)])
 
 
 def _with_evaluation(package: bytes, agent: dict | None = None, **changes) -> UploadFile:
@@ -364,7 +355,9 @@ def _with_evaluation(package: bytes, agent: dict | None = None, **changes) -> Up
         pytest.param({"scorer_selection": ["oracle"]}, "oracle", id="unknown_scorer"),
         pytest.param({"family": "NOPE"}, "NOPE", id="unknown_family"),
         pytest.param({"agent": {"tags": "red"}}, "agents[0]: tags", id="agent_tags_not_an_object"),
-        pytest.param({"agent": {"output_extractor": "find_json"}}, "agents[0]: output_extractor", id="extractor_not_an_object"),
+        pytest.param(
+            {"agent": {"output_extractor": "find_json"}}, "agents[0]: output_extractor", id="extractor_not_an_object"
+        ),
         pytest.param({"agent": {"is_baseline": "yes"}}, "agents[0]: is_baseline", id="baseline_not_a_boolean"),
     ],
 )
@@ -591,10 +584,9 @@ async def test_create_and_update_take_the_retired_quality_weight_and_ignore_it()
     """Main's pages send ``quality_weight`` on every save: a page opened before the upgrade
     still saves, and the weight it sends is never stored nor served."""
     import httpx
-    from fastapi import FastAPI
-
     from app.api import deps
     from app.core.database import get_db
+    from fastapi import FastAPI
 
     sm, cleanup = await _make_db_full()
     try:
@@ -682,7 +674,12 @@ async def test_quality_weight_is_served_by_nothing_and_an_older_package_naming_i
 _OTHER_SETTINGS = {
     "description": "Changed",
     "family": "PROSE",
-    "trigger_config": {"schedule": "0 1 * * *", "on_agent_change": False, "await_callback": False, "callback_timeout_seconds": 60},
+    "trigger_config": {
+        "schedule": "0 1 * * *",
+        "on_agent_change": False,
+        "await_callback": False,
+        "callback_timeout_seconds": 60,
+    },
     "use_agent_default_model": True,
     "model_ids": ["model-c"],
     "disabled_model_ids": [],
@@ -778,9 +775,8 @@ async def test_null_keeps_the_family_and_the_judge_choice():
 
 
 def test_the_activity_columns_keep_each_key_once_and_refuse_a_blank_or_too_many():
-    from pydantic import ValidationError
-
     from app.api.v1.schemas.evaluation import MAX_ACTIVITY_COLUMNS
+    from pydantic import ValidationError
 
     body = UpdateEvaluationRequest(activity_columns=["judge", "stix.entity_prf", "judge"])
     assert body.activity_columns == ["judge", "stix.entity_prf"]

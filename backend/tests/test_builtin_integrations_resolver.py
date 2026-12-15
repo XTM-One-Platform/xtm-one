@@ -43,18 +43,10 @@ def reload_builtin_agents(monkeypatch):
     ):
         from app.core import config as config_module
 
-        monkeypatch.setattr(
-            config_module.settings, "builtin_google_search_api_key", google_key
-        )
-        monkeypatch.setattr(
-            config_module.settings, "builtin_brave_search_api_key", brave_key
-        )
-        monkeypatch.setattr(
-            config_module.settings, "filigran_ai_base_url_stix", filigran_ai_stix_url
-        )
-        monkeypatch.setattr(
-            config_module.settings, "filigran_ai_base_url_ttp", filigran_ai_ttp_url
-        )
+        monkeypatch.setattr(config_module.settings, "builtin_google_search_api_key", google_key)
+        monkeypatch.setattr(config_module.settings, "builtin_brave_search_api_key", brave_key)
+        monkeypatch.setattr(config_module.settings, "filigran_ai_base_url_stix", filigran_ai_stix_url)
+        monkeypatch.setattr(config_module.settings, "filigran_ai_base_url_ttp", filigran_ai_ttp_url)
 
         builtin_agents = importlib.import_module("app.agents.builtin_agents")
         return importlib.reload(builtin_agents)
@@ -155,9 +147,7 @@ def test_resolver_falls_back_to_google_without_brave(reload_builtin_agents: Any)
     assert "brave_search" not in credentials
 
 
-def test_log_status_warns_on_whitespace_brave_key(
-    reload_builtin_agents: Any, caplog: pytest.LogCaptureFixture
-) -> None:
+def test_log_status_warns_on_whitespace_brave_key(reload_builtin_agents: Any, caplog: pytest.LogCaptureFixture) -> None:
     mod = reload_builtin_agents(brave_key="  ")
 
     caplog.set_level(logging.WARNING, logger="app.agents.builtin_agents")
@@ -187,9 +177,7 @@ def test_get_builtin_integration_credentials_returns_empty_for_unknown(
     assert mod.get_builtin_integration_credentials("nonexistent") == {}
 
 
-def test_log_status_uses_static_display_names_not_credential_dicts(
-    reload_builtin_agents, caplog
-):
+def test_log_status_uses_static_display_names_not_credential_dicts(reload_builtin_agents, caplog):
     """The startup status log must only emit hardcoded display names from
     the static map, never values reachable from the credentials map.
     Guards the CodeQL clear-text-logging finding from regressing."""
@@ -208,9 +196,7 @@ def test_log_status_uses_static_display_names_not_credential_dicts(
     assert "SECRET-API-KEY-DO-NOT-LOG" not in log_text
 
 
-def test_log_status_emits_whitespace_google_key_warning(
-    reload_builtin_agents, caplog
-):
+def test_log_status_emits_whitespace_google_key_warning(reload_builtin_agents, caplog):
     mod = reload_builtin_agents(google_key="   \t   ")
 
     caplog.set_level(logging.WARNING, logger="app.agents.builtin_agents")
@@ -220,17 +206,13 @@ def test_log_status_emits_whitespace_google_key_warning(
     assert any("BUILTIN_GOOGLE_SEARCH_API_KEY" in w for w in warning_records)
 
 
-def test_log_status_is_not_emitted_at_module_import(
-    reload_builtin_agents, caplog
-):
+def test_log_status_is_not_emitted_at_module_import(reload_builtin_agents, caplog):
     """``log_builtin_integration_status`` must not be auto-invoked at
     import time; only the seed pathway calls it. Reloading the module
     must not produce any log records from this module."""
     caplog.set_level(logging.DEBUG, logger="app.agents.builtin_agents")
     reload_builtin_agents()
-    module_logs = [
-        rec for rec in caplog.records if rec.name == "app.agents.builtin_agents"
-    ]
+    module_logs = [rec for rec in caplog.records if rec.name == "app.agents.builtin_agents"]
     assert module_logs == []
 
 
@@ -256,4 +238,3 @@ def test_filigran_ai_partial_env_var_override(reload_builtin_agents):
     _, credentials = mod._resolve_builtin_integrations()
     assert credentials["filigran_ai"]["extra_config"]["base_url_stix"] == custom_stix
     assert credentials["filigran_ai"]["extra_config"]["base_url_ttp"] == mod.FILIGRAN_AI_DEFAULT_TTP_URL
-

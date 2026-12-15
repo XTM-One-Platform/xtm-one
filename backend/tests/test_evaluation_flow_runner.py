@@ -14,19 +14,16 @@ import uuid
 from datetime import UTC, datetime
 
 import pytest
-from sqlalchemy import func, select
-
 from app.llm.provider_access import MODELS_PINNED_KEY
 from app.models.flow_run import FlowRun, FlowRunStep
 from app.services.evaluation import flow_subject
-from app.services.evaluation.flow_subject import (
-    EVALUATION_TRIGGER_SOURCE,
-    FlowSubjectUnavailableError,
-    entry_parameters,
-    run_flow_for_entry,
-)
+from app.services.evaluation.flow_subject import (EVALUATION_TRIGGER_SOURCE,
+                                                  FlowSubjectUnavailableError,
+                                                  entry_parameters,
+                                                  run_flow_for_entry)
 from app.services.flow_runner import TriggerParametersError, manual_run_trigger
 from app.services.run_ledger import calls_from_spans, ledger_from_trace
+from sqlalchemy import func, select
 
 MANUAL = {"id": "start", "kind": "trigger.manual", "config": {}}
 TYPED = {
@@ -93,7 +90,13 @@ def test_stored_spans_give_the_ledger_live_spans_give():
             "level": "DEFAULT",
             "usage_details": {"input": 3, "output": 4},
         },
-        {"type": "TOOL", "name": "tool:search", "duration_ms": 5.0, "level": "ERROR", "status_message": "TimeoutError: x"},
+        {
+            "type": "TOOL",
+            "name": "tool:search",
+            "duration_ms": 5.0,
+            "level": "ERROR",
+            "status_message": "TimeoutError: x",
+        },
         {"type": "SPAN", "name": "iteration"},
     ]
 

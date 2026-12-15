@@ -43,9 +43,7 @@ CANCEL_TOOL = "cancel_scheduled_work_item"
 RESCHEDULE_TOOL = "reschedule_scheduled_work_item"
 
 #: The names no agent's deny list may name.
-SCHEDULING_TOOL_NAMES: frozenset[str] = frozenset(
-    {SCHEDULE_TOOL, LIST_TOOL, CANCEL_TOOL, RESCHEDULE_TOOL}
-)
+SCHEDULING_TOOL_NAMES: frozenset[str] = frozenset({SCHEDULE_TOOL, LIST_TOOL, CANCEL_TOOL, RESCHEDULE_TOOL})
 _SOURCE = "builtin:scheduling"
 
 
@@ -81,30 +79,23 @@ def normalize_tool_deny_list(deny_list: Iterable[str] | None) -> list[str] | Non
         return None
     names = list(dict.fromkeys(str(name).strip() for name in deny_list if str(name).strip()))
     if len(names) > MAX_TOOL_DENY_LIST_ENTRIES:
-        raise ValueError(
-            f"A tool deny list holds at most {MAX_TOOL_DENY_LIST_ENTRIES} tool names."
-        )
+        raise ValueError(f"A tool deny list holds at most {MAX_TOOL_DENY_LIST_ENTRIES} tool names.")
     if any(len(name) > MAX_TOOL_DENY_LIST_NAME_LENGTH for name in names):
-        raise ValueError(
-            f"A tool name in a deny list is at most {MAX_TOOL_DENY_LIST_NAME_LENGTH} characters."
-        )
+        raise ValueError(f"A tool name in a deny list is at most {MAX_TOOL_DENY_LIST_NAME_LENGTH} characters.")
     return refuse_core_tool_denials(names)
 
 
 async def _timezone(user_id: str) -> str | None:
-    from sqlalchemy import select
-
     from app.core.database import async_session
     from app.core.utils import safe_uuid
     from app.models.user import User
+    from sqlalchemy import select
 
     uid = safe_uuid(user_id)
     if uid is None:
         return None
     async with async_session() as db:
-        return (
-            await db.execute(select(User.timezone).where(User.id == uid))
-        ).scalar_one_or_none()
+        return (await db.execute(select(User.timezone).where(User.id == uid))).scalar_one_or_none()
 
 
 async def _full_item_id(work_item_id: str, user_id: str) -> tuple[str, str | None]:
@@ -153,17 +144,10 @@ def _describe_item(item: dict, tz_name: str | None) -> str:
     scheduled = item.get("scheduled") or {}
     due = item.get("due_at")
     when = describe_time(datetime.fromisoformat(due), tz_name) if due else "no time"
-    what = (
-        f"exact {scheduled.get('tool')}"
-        if scheduled.get("mode") == "exact"
-        else "instruction"
-    )
+    what = f"exact {scheduled.get('tool')}" if scheduled.get("mode") == "exact" else "instruction"
     target = f" -> {scheduled['target']}" if scheduled.get("target") else ""
     preview = f' "{scheduled["preview"]}"' if scheduled.get("preview") else ""
-    line = (
-        f"- `{item['id']}` **{item['title']}** - {scheduled.get('state')} - {when} - "
-        f"{what}{target}{preview}"
-    )
+    line = f"- `{item['id']}` **{item['title']}** - {scheduled.get('state')} - {when} - {what}{target}{preview}"
     if scheduled.get("state") in ("done", "blocked", "missed") and item.get("result"):
         line += f"\n  outcome: {str(item['result'])[:300]}"
     return line
@@ -230,20 +214,19 @@ def build_scheduling_tools(
             if pinned_integrations:
                 action["pinned_integrations"] = dict(pinned_integrations)
             if action["mode"] == "exact":
-                from sqlalchemy import select
-
                 from app.core.database import async_session
                 from app.models.agent import Agent
-                from app.services.scheduled_work_item_runner import check_exact_action
+                from app.services.scheduled_work_item_runner import \
+                    check_exact_action
+                from sqlalchemy import select
 
                 async with async_session() as db:
-                    agent = (
-                        await db.execute(select(Agent).where(Agent.id == agent_id))
-                    ).scalar_one()
+                    agent = (await db.execute(select(Agent).where(Agent.id == agent_id))).scalar_one()
                     action, refusal = await check_exact_action(db, agent, user_id, action)
                 if refusal:
                     return f"Error: {refusal}"
-            from app.services.sandbox_workspace.store import inherited_conversation_id
+            from app.services.sandbox_workspace.store import \
+                inherited_conversation_id
 
             # The run of a one-off scheduled from a chat works in that chat's
             # workspace: a copy it schedules keeps the same source (#3126).
@@ -266,8 +249,7 @@ def build_scheduling_tools(
             return "Error: the work item could not be scheduled. Nothing was scheduled; try again."
         _sink(item)
         lines = [
-            f"Scheduled **{item['title']}** (id `{item['id']}`) for "
-            f"{swi.describe_time(due.at, tz_name)}.",
+            f"Scheduled **{item['title']}** (id `{item['id']}`) for {swi.describe_time(due.at, tz_name)}.",
             _describe_item(item, tz_name),
             "It runs as the person who asked, on this agent, with no assignment. Its "
             "card in the conversation shows the time and can cancel or reschedule it.",
@@ -283,9 +265,7 @@ def build_scheduling_tools(
     async def _list(state: str = "upcoming") -> str:
         tz_name = await _timezone(user_id)
         try:
-            items = await swi.list_scheduled_work_items(
-                user_id=user_id, agent_id=agent_id, state=state or "upcoming"
-            )
+            items = await swi.list_scheduled_work_items(user_id=user_id, agent_id=agent_id, state=state or "upcoming")
         except swi.ScheduledWorkItemError as exc:
             return f"Error: {exc}"
         head = (
@@ -305,9 +285,7 @@ def build_scheduling_tools(
         if refused:
             return refused
         try:
-            item = await swi.cancel_scheduled_work_item(
-                full_id, user_id=user_id, agent_id=agent_id
-            )
+            item = await swi.cancel_scheduled_work_item(full_id, user_id=user_id, agent_id=agent_id)
         except swi.ScheduledWorkItemError as exc:
             return f"Error: {exc}"
         if item is None:
@@ -395,10 +373,19 @@ def build_scheduling_tools(
                     "tool": {"type": "string", "description": "exact: the name of the tool to run"},
                     "arguments": {"type": "object", "description": "exact: the tool's arguments, final"},
                     "prompt": {"type": "string", "description": "instruction: what to do at that time"},
-                    "target": {"type": "string", "description": "Where it goes, as the person would say it (e.g. 'EMT channel'), shown on the card"},
+                    "target": {
+                        "type": "string",
+                        "description": "Where it goes, as the person would say it (e.g. 'EMT channel'), shown on the card",
+                    },
                     "description": {"type": "string", "description": "Optional notes"},
-                    "notify": {"type": "boolean", "description": "Outcome to the person's bell too (default: true in a person's chat, false in an agent run)"},
-                    "escalate_to_user": {"type": "boolean", "description": "The outcome needs the person: notify whatever notify says (default false)"},
+                    "notify": {
+                        "type": "boolean",
+                        "description": "Outcome to the person's bell too (default: true in a person's chat, false in an agent run)",
+                    },
+                    "escalate_to_user": {
+                        "type": "boolean",
+                        "description": "The outcome needs the person: notify whatever notify says (default false)",
+                    },
                 },
                 "required": ["title", "due_at", "mode"],
             },
@@ -409,8 +396,7 @@ def build_scheduling_tools(
         ToolDefinition(
             name=LIST_TOOL,
             description=(
-                "List the one-off actions this agent scheduled for the person asking, "
-                "with their state and time."
+                "List the one-off actions this agent scheduled for the person asking, with their state and time."
             ),
             input_schema={
                 "type": "object",

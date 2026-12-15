@@ -360,11 +360,10 @@ async def explain_zero(db: Any, organization_id: Any, filters: Mapping[str, Any]
     """
     from dataclasses import replace
 
-    from sqlalchemy import func, select
-
     from app.models.exposure_finding import ExposureFinding as F
     from app.services.exposure_distribution_opencrq import finding_filter
     from app.services.exposure_findings import FindingFilter, filter_clauses
+    from sqlalchemy import func, select
 
     if organization_id is None:
         return {}
@@ -396,7 +395,8 @@ async def explain_zero(db: Any, organization_id: Any, filters: Mapping[str, Any]
                 out["removed_by"][step] = left - now
             left = now
         if out["removed_by"].get("provider"):
-            from app.services.exposure_findings import open_by_provider, provider_keys
+            from app.services.exposure_findings import (open_by_provider,
+                                                        provider_keys)
 
             chosen = set(provider_keys(full.providers))
             async with db.begin_nested():

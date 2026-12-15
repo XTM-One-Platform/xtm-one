@@ -17,13 +17,9 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.integrations.providers import sekoia as sk
-from app.integrations.providers.sekoia import (
-    build_sekoia_headers,
-    build_tools,
-    sekoia_api_base,
-)
+from app.integrations.providers.sekoia import (build_sekoia_headers,
+                                               build_tools, sekoia_api_base)
 from app.tools.base import CallableToolExecutor, ToolCall
 
 _TOKEN = "https://api.sekoia.io||sk-api-key-123"
@@ -75,9 +71,7 @@ def test_catalog_dummy_token_yields_all_tools():
     """
     from app.api.v1.integration_catalog import build_dummy_token
 
-    tools = build_tools(
-        token=build_dummy_token("sekoia"), executor=CallableToolExecutor()
-    )
+    tools = build_tools(token=build_dummy_token("sekoia"), executor=CallableToolExecutor())
     assert len(tools) == 18
 
 
@@ -123,9 +117,7 @@ def test_headers_and_base_url_helpers():
 
 
 def test_build_tools_strips_whitespace():
-    tools = build_tools(
-        token="  https://api.sekoia.io  ||  sk-key  ", executor=CallableToolExecutor()
-    )
+    tools = build_tools(token="  https://api.sekoia.io  ||  sk-key  ", executor=CallableToolExecutor())
     assert len(tools) == 18
 
 
@@ -198,9 +190,7 @@ async def test_get_alert_detail(monkeypatch):
         }
 
     executor, _ = _build(monkeypatch, router)
-    result = await executor.execute_tool(
-        ToolCall(id="c2", name="get_sekoia_alert", arguments={"alert_id": "ALBBB"})
-    )
+    result = await executor.execute_tool(ToolCall(id="c2", name="get_sekoia_alert", arguments={"alert_id": "ALBBB"}))
     assert not result.is_error
     assert "Beaconing detected" in result.content
     assert "C2 beacon" in result.content
@@ -308,9 +298,7 @@ async def test_path_segments_are_percent_encoded(monkeypatch):
             arguments={"object_id": "malware--1/context?x=1"},
         )
     )
-    assert recorder.calls[0]["url"].endswith(
-        "/v2/inthreat/objects/malware--1%2Fcontext%3Fx%3D1"
-    )
+    assert recorder.calls[0]["url"].endswith("/v2/inthreat/objects/malware--1%2Fcontext%3Fx%3D1")
 
     recorder.calls.clear()
     await executor.execute_tool(
@@ -324,9 +312,7 @@ async def test_path_segments_are_percent_encoded(monkeypatch):
             },
         )
     )
-    assert recorder.calls[0]["url"].endswith(
-        "/v2/inthreat/ioc-collections/col%2F1/indicators/ind%2F2"
-    )
+    assert recorder.calls[0]["url"].endswith("/v2/inthreat/ioc-collections/col%2F1/indicators/ind%2F2")
 
 
 # ---------------------------------------------------------------------------
@@ -594,9 +580,7 @@ async def test_search_events_reports_failed_job(monkeypatch):
         return {"status": 4}
 
     executor, _ = _build(monkeypatch, router)
-    result = await executor.execute_tool(
-        ToolCall(id="c13", name="search_sekoia_events", arguments={"query": "x"})
-    )
+    result = await executor.execute_tool(ToolCall(id="c13", name="search_sekoia_events", arguments={"query": "x"}))
     assert "failed" in result.content.lower()
 
 
@@ -610,15 +594,19 @@ async def test_list_rules_forwards_name_match(monkeypatch):
     def router(method, url):
         return {
             "items": [
-                {"uuid": "r-1", "name": "Suspicious Defender Exclusion", "enabled": True, "severity": 40, "type": "sigma"}
+                {
+                    "uuid": "r-1",
+                    "name": "Suspicious Defender Exclusion",
+                    "enabled": True,
+                    "severity": 40,
+                    "type": "sigma",
+                }
             ],
             "total": 1,
         }
 
     executor, recorder = _build(monkeypatch, router)
-    result = await executor.execute_tool(
-        ToolCall(id="c14", name="list_sekoia_rules", arguments={"name": "Defender"})
-    )
+    result = await executor.execute_tool(ToolCall(id="c14", name="list_sekoia_rules", arguments={"name": "Defender"}))
     assert not result.is_error
     assert "Suspicious Defender Exclusion" in result.content
     assert recorder.calls[0]["params"]["match[name]"] == "Defender"
@@ -628,14 +616,10 @@ async def test_list_rules_forwards_name_match(monkeypatch):
 @pytest.mark.asyncio
 async def test_list_rules_handles_bare_list_response(monkeypatch):
     def router(method, url):
-        return [
-            {"uuid": "r-2", "name": "Bare List Rule", "enabled": False, "severity": 20, "type": "sigma"}
-        ]
+        return [{"uuid": "r-2", "name": "Bare List Rule", "enabled": False, "severity": 20, "type": "sigma"}]
 
     executor, _ = _build(monkeypatch, router)
-    result = await executor.execute_tool(
-        ToolCall(id="c16", name="list_sekoia_rules", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="c16", name="list_sekoia_rules", arguments={}))
     assert not result.is_error
     assert "Bare List Rule" in result.content
 
@@ -653,9 +637,7 @@ async def test_get_asset_detail(monkeypatch):
         }
 
     executor, recorder = _build(monkeypatch, router)
-    result = await executor.execute_tool(
-        ToolCall(id="c15", name="get_sekoia_asset", arguments={"asset_uuid": "a-1"})
-    )
+    result = await executor.execute_tool(ToolCall(id="c15", name="get_sekoia_asset", arguments={"asset_uuid": "a-1"}))
     assert not result.is_error
     assert "web-server-01" in result.content
     assert "10.0.0.5" in result.content

@@ -27,7 +27,8 @@ from typing import Any, Final, Literal
 
 from app.core.secret_refs import SecretReference
 from app.services.vault.errors import SecretUnavailableError
-from app.services.vault.failures import SecretOwner, clear_failure, record_failure
+from app.services.vault.failures import (SecretOwner, clear_failure,
+                                         record_failure)
 
 #: The secret columns whose text may hold a ``{{var_id.<uuid>}}`` placeholder, by table.
 VARIABLE_REFERENCE_COLUMNS: dict[str, tuple[str, ...]] = {
@@ -93,11 +94,11 @@ def stored_variable_references(entity: Any) -> dict[str, list[str]]:
 
 async def _visible_variables(variable_ids: list[str], owner_id: object) -> dict[str, Any]:
     """``{id: Variable}`` for the referenced variables *owner_id* may see, read on a session of its own."""
-    from sqlalchemy import select
-
-    from app.api.v1.helpers import company_wide_visible_filter, get_user_group_ids, user_visible_filter
+    from app.api.v1.helpers import (company_wide_visible_filter,
+                                    get_user_group_ids, user_visible_filter)
     from app.core.database import async_session
     from app.models.variable import Variable
+    from sqlalchemy import select
 
     uuids = [uuid.UUID(vid) for vid in variable_ids]
     owner_uuid: uuid.UUID | None
@@ -154,10 +155,10 @@ async def resolve_variable_references(text: str, entity: Any, owner: SecretOwner
 
 async def visible_secret_flags(db: Any, variable_ids: list[str], viewer: object | None) -> dict[str, bool]:
     """``{id: is_secret}`` for the variables among *variable_ids* that *viewer* may see (``None``: company-wide)."""
-    from sqlalchemy import select
-
-    from app.api.v1.helpers import company_wide_visible_filter, get_user_group_ids, user_visible_filter
+    from app.api.v1.helpers import (company_wide_visible_filter,
+                                    get_user_group_ids, user_visible_filter)
     from app.models.variable import Variable
+    from sqlalchemy import select
 
     try:
         viewer_uuid = viewer if isinstance(viewer, uuid.UUID) else (uuid.UUID(str(viewer)) if viewer else None)

@@ -59,8 +59,19 @@ def test_the_thread_carries_every_markdown_element_tools_reasoning_and_attachmen
     messages = module.thread_messages(datetime.now(UTC))
     assert len(messages) == 2 * module.THREAD_TURNS >= 60
     answers = "\n".join(m["content"] for m in messages if m["role"] == "assistant")
-    for part in ("# Finding", "## Summary", "### Detail", "|---|", "```python", "`CreateRemoteThread`",
-                 "  - Phishing", "> The actor", "](https://", "![Lab image](data:image/png", "**Sources**"):
+    for part in (
+        "# Finding",
+        "## Summary",
+        "### Detail",
+        "|---|",
+        "```python",
+        "`CreateRemoteThread`",
+        "  - Phishing",
+        "> The actor",
+        "](https://",
+        "![Lab image](data:image/png",
+        "**Sources**",
+    ):
         assert part in answers, part
     code = module.code_block()
     assert code.count("\n") - 1 == 200
@@ -74,8 +85,14 @@ def test_the_lab_starts_the_seed_under_the_switch_and_reads_the_thread_back():
     tree = ast.parse(LAB.read_text(encoding="utf-8"))
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
     helper = ast.unparse(functions["seed_chat_layout"])
-    for part in ("'seed_chat_layout.py'", "sys.executable", "env=seed_script_env()", "/messages?limit=20",
-                 "seeded chat layout: ", "stderr_summary(process.stderr)"):
+    for part in (
+        "'seed_chat_layout.py'",
+        "sys.executable",
+        "env=seed_script_env()",
+        "/messages?limit=20",
+        "seeded chat layout: ",
+        "stderr_summary(process.stderr)",
+    ):
         assert part in helper, part
     seeded = ast.unparse(functions["seed_entities"])
     call = "seed_chat_layout(token, base, peer_id)"

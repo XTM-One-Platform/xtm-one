@@ -28,10 +28,9 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
+from app.models.evaluation import EvaluationAgent
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.evaluation import EvaluationAgent
 
 
 def as_extractor_dict(value: Any) -> dict[str, Any] | None:
@@ -44,9 +43,7 @@ def as_extractor_dict(value: Any) -> dict[str, Any] | None:
     return dict(dumped) if isinstance(dumped, dict) else None
 
 
-async def load_evaluation_agents(
-    db: AsyncSession, evaluation_id: uuid.UUID
-) -> list[EvaluationAgent]:
+async def load_evaluation_agents(db: AsyncSession, evaluation_id: uuid.UUID) -> list[EvaluationAgent]:
     """The evaluation's agent links; a flow subject's (#8257) takes no extractor."""
     result = await db.execute(
         select(EvaluationAgent).where(
@@ -56,16 +53,10 @@ async def load_evaluation_agents(
     return list(result.scalars().all())
 
 
-async def load_agent_extractors(
-    db: AsyncSession, evaluation_id: uuid.UUID
-) -> dict[str, Any]:
+async def load_agent_extractors(db: AsyncSession, evaluation_id: uuid.UUID) -> dict[str, Any]:
     """The stored map, for the response body. Absent entries mean raw output."""
     rows = await load_evaluation_agents(db, evaluation_id)
-    return {
-        str(row.agent_id): row.output_extractor
-        for row in rows
-        if isinstance(row.output_extractor, dict)
-    }
+    return {str(row.agent_id): row.output_extractor for row in rows if isinstance(row.output_extractor, dict)}
 
 
 async def load_extractor_for_agent(
@@ -98,9 +89,7 @@ async def apply_agent_extractors(
             # validate_agent_extractors refuses unknown ids, so this means the two
             # drifted or the link changed meanwhile. Failing beats a 200 that
             # persisted nothing.
-            raise ValueError(
-                f"agent {agent_id!r} is not linked to evaluation {evaluation_id}"
-            )
+            raise ValueError(f"agent {agent_id!r} is not linked to evaluation {evaluation_id}")
         row.output_extractor = as_extractor_dict(extractor)
 
 

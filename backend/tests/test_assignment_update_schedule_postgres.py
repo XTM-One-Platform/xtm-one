@@ -15,12 +15,12 @@ import asyncio
 import uuid
 
 import pytest
-from pydantic import ValidationError
-from sqlalchemy import select
-
 from app.models.assignment import Assignment
 from app.services import autonomous
-from tests.test_assignment_update_explicit_null_postgres import _put, _seed, _stored
+from pydantic import ValidationError
+from sqlalchemy import select
+from tests.test_assignment_update_explicit_null_postgres import (_put, _seed,
+                                                                 _stored)
 from tests.test_provisioning_postgres import _temp_database
 
 pytestmark = pytest.mark.integration
@@ -143,20 +143,25 @@ async def test_switching_to_schedule_without_a_cron_keeps_the_answer_of_main(pay
         # type is the one saved, an empty or unknown one included, as the
         # create route saves it.
         (_SCHEDULE, {"trigger_type": "manual", "trigger_config": {}}, "manual", {}),
-        (_SCHEDULE, {"trigger_type": "", "trigger_config": {"timezone": "UTC"}},
-         "", {"timezone": "UTC"}),
-        (_SCHEDULE, {"trigger_type": "custom", "trigger_config": {"timezone": "UTC"}},
-         "custom", {"timezone": "UTC"}),
+        (_SCHEDULE, {"trigger_type": "", "trigger_config": {"timezone": "UTC"}}, "", {"timezone": "UTC"}),
+        (_SCHEDULE, {"trigger_type": "custom", "trigger_config": {"timezone": "UTC"}}, "custom", {"timezone": "UTC"}),
         # A stored null cron is no cron: nothing to carry.
-        ({"trigger_type": "schedule", "trigger_config": {"cron": None}},
-         {"trigger_config": {"timezone": "UTC"}}, "schedule", {"timezone": "UTC"}),
+        (
+            {"trigger_type": "schedule", "trigger_config": {"cron": None}},
+            {"trigger_config": {"timezone": "UTC"}},
+            "schedule",
+            {"timezone": "UTC"},
+        ),
         # A non-schedule assignment's config is saved as sent.
-        ({"trigger_type": "manual", "trigger_config": {}}, {"trigger_config": {"note": "x"}},
-         "manual", {"note": "x"}),
+        ({"trigger_type": "manual", "trigger_config": {}}, {"trigger_config": {"note": "x"}}, "manual", {"note": "x"}),
         # A legacy schedule whose cron is broken keeps it (the scheduler pauses
         # it visibly) instead of dropping it into a silent skip.
-        ({"trigger_type": "schedule", "trigger_config": {"cron": "*/15 * * 1"}},
-         {"trigger_config": {"timezone": "UTC"}}, "schedule", {"timezone": "UTC", "cron": "*/15 * * 1"}),
+        (
+            {"trigger_type": "schedule", "trigger_config": {"cron": "*/15 * * 1"}},
+            {"trigger_config": {"timezone": "UTC"}},
+            "schedule",
+            {"timezone": "UTC", "cron": "*/15 * * 1"},
+        ),
     ],
 )
 async def test_other_edits_are_saved_as_before(stored, payload, saved_type, saved_config):
@@ -179,16 +184,12 @@ async def test_a_concurrent_switch_to_schedule_is_seen_before_the_carry_forward(
 
         async with sessionmaker() as other:
             row = (
-                await other.execute(
-                    select(Assignment).where(Assignment.id == assignment_id).with_for_update()
-                )
+                await other.execute(select(Assignment).where(Assignment.id == assignment_id).with_for_update())
             ).scalar_one()
             row.trigger_type = "schedule"
             row.trigger_config = {"cron": _CRON}
             await other.flush()
-            put = asyncio.create_task(
-                _put(sessionmaker, user, assignment_id, {"trigger_config": {"timezone": "UTC"}})
-            )
+            put = asyncio.create_task(_put(sessionmaker, user, assignment_id, {"trigger_config": {"timezone": "UTC"}}))
             await asyncio.sleep(1)
             assert not put.done()
             await other.commit()
@@ -205,9 +206,7 @@ async def test_a_concurrent_switch_to_schedule_is_seen_before_the_carry_forward(
 @pytest.mark.asyncio
 async def test_a_webhook_config_edit_still_mints_its_secret():
     async with _temp_database("asg_sched") as sessionmaker:
-        user, assignment_id = await _seed(
-            sessionmaker, trigger_type="webhook", trigger_config={"path": "hook"}
-        )
+        user, assignment_id = await _seed(sessionmaker, trigger_type="webhook", trigger_config={"path": "hook"})
 
         await _put(sessionmaker, user, assignment_id, {"trigger_config": {"path": "other"}})
 

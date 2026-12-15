@@ -29,12 +29,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.security import decrypt_value, encrypt_value, timing_safe_str_eq
 from app.models.ctem_signal import SUBJECT_KINDS, TRIGGER_PATHS
 from app.models.ctem_webhook_source import CtemWebhookSource
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 #: The source provider and kind a webhook source records under.
 PROVIDER = "webhook"

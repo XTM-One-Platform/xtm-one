@@ -18,27 +18,18 @@ nothing offered came close.
 from __future__ import annotations
 
 import pytest
-
 from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse
 from app.services.builtin_tool_catalog import build_builtin_tool_catalog
 from app.tools import agent_loop as al
 from app.tools import builtin_suites
-from app.tools.base import (
-    TOOL_NOT_AVAILABLE_SENTINEL,
-    CallableToolExecutor,
-    CompositeToolExecutor,
-    ScopedToolExecutor,
-    ToolCall,
-    ToolDefinition,
-    describe_unavailable_builtin,
-)
-from app.tools.builtin_suites import (
-    BuiltinTool,
-    builtin_suite_tools,
-    builtin_tool_witnesses,
-    ensure_suite_index_loaded,
-    resolve_builtin_tool,
-)
+from app.tools.base import (TOOL_NOT_AVAILABLE_SENTINEL, CallableToolExecutor,
+                            CompositeToolExecutor, ScopedToolExecutor,
+                            ToolCall, ToolDefinition,
+                            describe_unavailable_builtin)
+from app.tools.builtin_suites import (BuiltinTool, builtin_suite_tools,
+                                      builtin_tool_witnesses,
+                                      ensure_suite_index_loaded,
+                                      resolve_builtin_tool)
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -135,7 +126,8 @@ def test_the_registry_lists_every_selectable_builtin_id():
     (skill-package validation reads its keys): every id the agent builder
     accepts must be a key, disabled suites included, so a call to any real
     built-in is classified as such."""
-    from app.services.builtin_tools.agent_builder import _VALID_BUILTIN_TOOL_IDS
+    from app.services.builtin_tools.agent_builder import \
+        _VALID_BUILTIN_TOOL_IDS
 
     catalog = build_builtin_tool_catalog(include_disabled=True)
     assert set(_VALID_BUILTIN_TOOL_IDS) <= set(catalog), set(_VALID_BUILTIN_TOOL_IDS) - set(catalog)
@@ -195,7 +187,11 @@ def test_agent_builder_listing_is_the_runtime_builders_own():
     )
     assert {"create_fleet", "create_flow"} <= set(listed[len(runtime_names) :])
     for name in runtime_names:
-        owner = "observability" if name in {"inspect_my_traces", "inspect_agent_traces", "get_trace_payload"} else "platform"
+        owner = (
+            "observability"
+            if name in {"inspect_my_traces", "inspect_agent_traces", "get_trace_payload"}
+            else "platform"
+        )
         assert resolve_builtin_tool(name) == BuiltinTool(name, owner)
 
 

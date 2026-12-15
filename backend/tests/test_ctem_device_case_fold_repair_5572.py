@@ -14,11 +14,11 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-
 from app.models.ctem_case import OPEN_STATES, CtemCase
 from app.services import ctem_case_loop as loop
 from app.services import ctem_device_case_fold_repair as repair
-from app.services.work_item_case_decision_fold import PLATFORM_CANCEL_KEY, is_platform_cancel
+from app.services.work_item_case_decision_fold import (PLATFORM_CANCEL_KEY,
+                                                       is_platform_cancel)
 
 NOW = datetime.now(UTC).replace(microsecond=0)
 ORG = uuid.uuid4()

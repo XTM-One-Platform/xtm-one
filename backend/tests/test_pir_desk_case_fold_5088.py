@@ -17,10 +17,8 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 
-import pytest
-from sqlalchemy import select
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.models import decision_hooks
 from app.models.ctem_case import CtemCase
 from app.models.ctem_signal import CtemSignal
@@ -28,6 +26,7 @@ from app.models.organization import Organization
 from app.models.user import User
 from app.models.work_item import WorkItem
 from app.services import pir_desk_case_fold as pir
+from sqlalchemy import select
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.work_item_owner import add_owner
 
@@ -325,4 +324,3 @@ async def test_the_fold_writes_a_bare_threat_key_with_its_source() -> None:
         (case,) = await _cases(sessions)
         assert case.keys == [f"manual:threat/opencti:{oid}"]
         assert (await _repair(sessions))["threat_keys_normalized"] == 0
-

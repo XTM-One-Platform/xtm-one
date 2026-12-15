@@ -16,16 +16,9 @@ from pathlib import Path
 
 from app.core.config import settings
 from app.services.video_studio import figure_cache, figures
-from tests.test_video_studio_figure_cache import (  # noqa: F401
-    FPS,
-    LENGTH,
-    PICTURE_ID,
-    SCENE,
-    VIDEO_ID,
-    _document,
-    _source,
-    world,
-)
+from tests.test_video_studio_figure_cache import (FPS, LENGTH,  # noqa: F401
+                                                  PICTURE_ID, SCENE, VIDEO_ID,
+                                                  _document, _source, world)
 
 RENDER_ID = "00000000-0000-0000-0000-000000003452"
 

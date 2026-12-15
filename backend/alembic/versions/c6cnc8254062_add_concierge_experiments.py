@@ -15,10 +15,9 @@ Revises: c6cnc8254061
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-from sqlalchemy.dialects import postgresql
-
 from alembic import op
 from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
+from sqlalchemy.dialects import postgresql
 
 revision: str = "c6cnc8254062"
 down_revision: str | Sequence[str] | None = "c6cnc8254061"
@@ -115,9 +114,7 @@ def _create_experiments(conn) -> None:
         sa.CheckConstraint(_in("change_type", _CHANGE_TYPES), name="ck_concierge_experiments_change_type_valid"),
         if_not_exists=True,
     )
-    op.create_index(
-        "ix_concierge_experiments_finding", _EXPERIMENTS, ["finding_id", "created_at"], if_not_exists=True
-    )
+    op.create_index("ix_concierge_experiments_finding", _EXPERIMENTS, ["finding_id", "created_at"], if_not_exists=True)
     op.create_index("ix_concierge_experiments_status", _EXPERIMENTS, ["status"], if_not_exists=True)
 
 

@@ -470,9 +470,8 @@ def _start_cut(
 
 async def _preview_in_flight(db: Any, project_id: object, scene_id: str) -> bool:
     """Whether a preview of *scene_id* is already pending or running for the video, asked from any worker."""
-    from sqlalchemy import select
-
     from app.models.video_studio import JOB_PENDING, JOB_RUNNING, VideoRender
+    from sqlalchemy import select
 
     found = await db.execute(
         select(VideoRender.id)

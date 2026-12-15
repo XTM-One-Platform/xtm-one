@@ -33,14 +33,13 @@ from urllib.parse import parse_qs, urlsplit
 
 import jwt as pyjwt
 import pytest
-from fastapi import FastAPI, HTTPException
-from fastapi.testclient import TestClient
-
 from app.api import deps
 from app.core import security_options as so
 from app.core import sessions
 from app.core.config import settings
 from app.core.security import create_access_token, decode_access_token
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -125,7 +124,9 @@ class _NotACompanion:
 
 
 def _account(user_id: str | uuid.UUID | None = None):
-    return SimpleNamespace(id=uuid.UUID(str(user_id)) if user_id else uuid.uuid4(), is_active=True, password_changed_at=None)
+    return SimpleNamespace(
+        id=uuid.UUID(str(user_id)) if user_id else uuid.uuid4(), is_active=True, password_changed_at=None
+    )
 
 
 async def _rest(token: str, account) -> object:
@@ -335,7 +336,9 @@ def test_only_an_expired_session_token_of_this_platform_ended_a_session():
     assert is_expired_session_token(expired)
     assert not is_expired_session_token(_expired_confined_token("scope"))
     assert not is_expired_session_token(_expired_confined_token("type"))
-    forged = pyjwt.encode({"sub": str(uuid.uuid4()), "exp": _now() - 3600}, "another-platform-key-of-hs256-length", algorithm="HS256")
+    forged = pyjwt.encode(
+        {"sub": str(uuid.uuid4()), "exp": _now() - 3600}, "another-platform-key-of-hs256-length", algorithm="HS256"
+    )
     assert not is_expired_session_token(forged)
     assert not is_expired_session_token("not-a-token")
 
@@ -536,8 +539,14 @@ def _web_chat_refusals(client: TestClient, token: str) -> list:
     headers = {"Authorization": f"Bearer {token}"}
     conversation_id = str(uuid.uuid4())
     answers = [
-        client.post("/api/v1/web/chat/messages", json={"content": "hello", "conversation_id": conversation_id}, headers=headers),
-        client.post("/api/v1/web/chat/messages/steer", json={"content": "also", "conversation_id": conversation_id}, headers=headers),
+        client.post(
+            "/api/v1/web/chat/messages", json={"content": "hello", "conversation_id": conversation_id}, headers=headers
+        ),
+        client.post(
+            "/api/v1/web/chat/messages/steer",
+            json={"content": "also", "conversation_id": conversation_id},
+            headers=headers,
+        ),
         client.get(f"/api/v1/web/chat/conversations/{conversation_id}/events", headers=headers),
     ]
     assert {a.status_code for a in answers} == {401}

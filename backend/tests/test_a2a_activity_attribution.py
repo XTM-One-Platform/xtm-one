@@ -17,15 +17,10 @@ never disagree about what a partner has done.
 import uuid
 
 import pytest
-
-from app.a2a.providers import (
-    ENTRA_A2A_PROVIDER,
-    OAUTH_A2A_PROVIDER,
-    partner_client_id,
-    partner_client_ids,
-    partner_integration_id,
-    resolve_submitter_providers,
-)
+from app.a2a.providers import (ENTRA_A2A_PROVIDER, OAUTH_A2A_PROVIDER,
+                               partner_client_id, partner_client_ids,
+                               partner_integration_id,
+                               resolve_submitter_providers)
 
 
 class TestAFederatedIdCarriesItsIntegration:
@@ -38,10 +33,7 @@ class TestAFederatedIdCarriesItsIntegration:
 
     def test_a_federated_id_round_trips_to_its_integration(self):
         integ = uuid.uuid4()
-        assert (
-            partner_integration_id(partner_client_id(integ, ENTRA_A2A_PROVIDER))
-            == integ
-        )
+        assert partner_integration_id(partner_client_id(integ, ENTRA_A2A_PROVIDER)) == integ
 
     def test_a_minted_id_carries_no_integration(self):
         """An OAuth registration is random; its owner lives in a column."""
@@ -159,11 +151,7 @@ def _where_of(**kwargs) -> str:
         id = uuid.uuid4()
         is_admin = False
 
-    sql = str(
-        _filtered_runs_query(_User, **kwargs).compile(
-            compile_kwargs={"literal_binds": True}
-        )
-    )
+    sql = str(_filtered_runs_query(_User, **kwargs).compile(compile_kwargs={"literal_binds": True}))
     return sql[sql.index("WHERE") :]
 
 
@@ -202,9 +190,7 @@ class TestTheStampedCredentialFormSeparatesLegacyTraffic:
     """
 
     def test_the_provider_filter_is_applied(self):
-        where = _where_of(
-            a2a_client_ids=["a2a-shared"], a2a_provider=ENTRA_A2A_PROVIDER
-        )
+        where = _where_of(a2a_client_ids=["a2a-shared"], a2a_provider=ENTRA_A2A_PROVIDER)
         assert "->> 'a2a_provider'" in where
         assert ENTRA_A2A_PROVIDER in where
 
@@ -213,17 +199,13 @@ class TestTheStampedCredentialFormSeparatesLegacyTraffic:
         stay: a partner's history vanishing from a page that showed it
         yesterday is worse than the ambiguity, which is irreducible anyway —
         nothing recorded which form was presented."""
-        where = _where_of(
-            a2a_client_ids=["a2a-shared"], a2a_provider=ENTRA_A2A_PROVIDER
-        )
+        where = _where_of(a2a_client_ids=["a2a-shared"], a2a_provider=ENTRA_A2A_PROVIDER)
         assert "IS NULL" in where
 
     def test_the_two_filters_compose(self):
         """Registration AND form, never either alone: the registration bounds it
         to this partner's budget, the form splits a shared legacy id."""
-        where = _where_of(
-            a2a_client_ids=["a2a-shared"], a2a_provider=ENTRA_A2A_PROVIDER
-        )
+        where = _where_of(a2a_client_ids=["a2a-shared"], a2a_provider=ENTRA_A2A_PROVIDER)
         assert "->> 'client_id'" in where and "->> 'a2a_provider'" in where
 
 
@@ -267,8 +249,7 @@ class TestOneAnswerPerRun:
 
         got = await resolve_submitter_providers(
             db,
-            {run: {"source": "a2a", "client_id": "a2a-legacy",
-                   "a2a_provider": ENTRA_A2A_PROVIDER}},
+            {run: {"source": "a2a", "client_id": "a2a-legacy", "a2a_provider": ENTRA_A2A_PROVIDER}},
         )
 
         assert got[run] == ENTRA_A2A_PROVIDER
@@ -294,13 +275,9 @@ class TestOneAnswerPerRun:
     async def test_an_owned_registration_resolves_to_its_integrations_provider(self):
         """Exact, not a guess: ``a2a_integration_id`` IS the ownership."""
         run, integ = uuid.uuid4(), uuid.uuid4()
-        db = _LookupDB(
-            owners=[("a2a-minted", integ)], providers=[(integ, OAUTH_A2A_PROVIDER)]
-        )
+        db = _LookupDB(owners=[("a2a-minted", integ)], providers=[(integ, OAUTH_A2A_PROVIDER)])
 
-        got = await resolve_submitter_providers(
-            db, {run: {"source": "a2a", "client_id": "a2a-minted"}}
-        )
+        got = await resolve_submitter_providers(db, {run: {"source": "a2a", "client_id": "a2a-minted"}})
 
         assert got[run] == OAUTH_A2A_PROVIDER
 
@@ -310,9 +287,7 @@ class TestOneAnswerPerRun:
         one anyway is what put "OAuth A2A" on a Foundry page."""
         run = uuid.uuid4()
 
-        got = await resolve_submitter_providers(
-            _LookupDB(), {run: {"source": "a2a", "client_id": "a2a-legacy"}}
-        )
+        got = await resolve_submitter_providers(_LookupDB(), {run: {"source": "a2a", "client_id": "a2a-legacy"}})
 
         assert run not in got
 
@@ -321,9 +296,7 @@ class TestOneAnswerPerRun:
         outlive every row that said whose it was."""
         run = uuid.uuid4()
 
-        got = await resolve_submitter_providers(
-            _LookupDB(), {run: {"source": "a2a", "client_id": "a2a-long-gone"}}
-        )
+        got = await resolve_submitter_providers(_LookupDB(), {run: {"source": "a2a", "client_id": "a2a-long-gone"}})
 
         assert run not in got
 
@@ -355,13 +328,10 @@ class TestOneAnswerPerRun:
         got = await resolve_submitter_providers(
             db,
             {
-                stamped: {"source": "a2a", "client_id": "a2a-x",
-                          "a2a_provider": ENTRA_A2A_PROVIDER},
+                stamped: {"source": "a2a", "client_id": "a2a-x", "a2a_provider": ENTRA_A2A_PROVIDER},
                 derived: {
                     "source": "a2a",
-                    "client_id": partner_client_id(
-                        uuid.uuid4(), ENTRA_A2A_PROVIDER
-                    ),
+                    "client_id": partner_client_id(uuid.uuid4(), ENTRA_A2A_PROVIDER),
                 },
                 owned_a: {"source": "a2a", "client_id": "a2a-one"},
                 owned_b: {"source": "a2a", "client_id": "a2a-two"},

@@ -19,22 +19,22 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
-
 from app.channels.base import resolve_channel_file_markers
-from app.channels.teams import (
-    _FILE_ONLY_PLACEHOLDER,
-    _apply_graph_attachment_auth_headers,
-    _extract_graph_message_attachments,
-    _extract_teams_file_attachments,
-    _fetch_graph_inbound_message,
-    _graph_share_download_url,
-)
+from app.channels.teams import (_FILE_ONLY_PLACEHOLDER,
+                                _apply_graph_attachment_auth_headers,
+                                _extract_graph_message_attachments,
+                                _extract_teams_file_attachments,
+                                _fetch_graph_inbound_message,
+                                _graph_share_download_url)
 from app.integrations.providers import teams_bot
-from app.integrations.providers.microsoft._teams import _format_message_attachments
+from app.integrations.providers.microsoft._teams import \
+    _format_message_attachments
 from app.integrations.providers.teams_bot import GRAPH_API
 from app.llm.base import FileRef
 from app.tools.base import CallableToolExecutor, FileContext, ToolResult
-from tests.integration_file_fakes import HOSTILE_FILE_NAMES, assert_name_only_inside, fenced_and_open
+from tests.integration_file_fakes import (HOSTILE_FILE_NAMES,
+                                          assert_name_only_inside,
+                                          fenced_and_open)
 
 # ---------------------------------------------------------------------------
 # Inbound webhook attachment extraction
@@ -72,11 +72,7 @@ def test_extract_group_chat_reference_attachment():
     """Group-chat/channel files arrive as ``reference`` attachments pointing
     at SharePoint — rewritten to the Graph /shares content endpoint."""
     sp_url = "https://contoso.sharepoint.com/sites/x/Shared Documents/roadmap.pptx"
-    data = {
-        "attachments": [
-            {"contentType": "reference", "contentUrl": sp_url, "name": "roadmap.pptx"}
-        ]
-    }
+    data = {"attachments": [{"contentType": "reference", "contentUrl": sp_url, "name": "roadmap.pptx"}]}
     atts = _extract_teams_file_attachments(data)
     assert len(atts) == 1
     att = atts[0]
@@ -118,7 +114,7 @@ def test_graph_share_download_url_encoding():
     prefix = f"{GRAPH_API}/shares/u!"
     assert result.startswith(prefix)
     assert result.endswith("/driveItem/content")
-    token = result[len(prefix):].removesuffix("/driveItem/content")
+    token = result[len(prefix) :].removesuffix("/driveItem/content")
     assert "=" not in token and "+" not in token and "/" not in token
     # Round-trip: base64url-decode back to the original URL.
     padded = token.replace("_", "/").replace("-", "+")
@@ -132,9 +128,7 @@ def test_graph_auth_headers_only_on_share_urls():
     graph_att = InboundFileAttachment(url=f"{GRAPH_API}/shares/u!abc/driveItem/content")
     external_att = InboundFileAttachment(url="https://attacker.example.com/shares/x")
     preauthed_att = InboundFileAttachment(url="https://download.example/pre-authed")
-    applied = _apply_graph_attachment_auth_headers(
-        [graph_att, external_att, preauthed_att], "graph-token"
-    )
+    applied = _apply_graph_attachment_auth_headers([graph_att, external_att, preauthed_att], "graph-token")
     assert applied == 1
     assert graph_att.auth_headers == {"Authorization": "Bearer graph-token"}
     assert external_att.auth_headers == {}
@@ -262,10 +256,7 @@ async def test_fetch_graph_inbound_message_channel_tries_replies_first():
         msg = await _fetch_graph_inbound_message(inbound, "tok")
 
     assert msg == {"id": "222"}
-    assert urls[0] == (
-        f"{GRAPH_API}/teams/team-guid/channels/19:chan@thread.tacv2"
-        "/messages/111/replies/222"
-    )
+    assert urls[0] == (f"{GRAPH_API}/teams/team-guid/channels/19:chan@thread.tacv2/messages/111/replies/222")
 
 
 @pytest.mark.asyncio
@@ -321,9 +312,7 @@ async def test_file_markers_become_signed_links():
     file_id = uuid.uuid4()
     db = _FakeDb([SimpleNamespace(id=file_id, filename="report.pdf")])
     text = f"Here is your report. [[FILE:{file_id}]]"
-    out = await resolve_channel_file_markers(
-        db, text, "https://copilot.example", **_SCOPE
-    )
+    out = await resolve_channel_file_markers(db, text, "https://copilot.example", **_SCOPE)
     assert "[[FILE" not in out
     assert "[report.pdf](https://copilot.example/api/v1/chat/files/" in out
     assert "token=" in out and "expires=" in out
@@ -354,9 +343,7 @@ async def test_no_scope_strips_all_markers_without_db_lookup():
     """With no conversation/user scope nothing may be signed — fail closed."""
     file_id = uuid.uuid4()
     db = _FakeDb([SimpleNamespace(id=file_id, filename="report.pdf")])
-    out = await resolve_channel_file_markers(
-        db, f"Take it: [[FILE:{file_id}]]", "https://copilot.example"
-    )
+    out = await resolve_channel_file_markers(db, f"Take it: [[FILE:{file_id}]]", "https://copilot.example")
     assert "[[FILE" not in out
     assert "token=" not in out
     assert db.queries == []
@@ -366,9 +353,7 @@ async def test_no_scope_strips_all_markers_without_db_lookup():
 async def test_unknown_file_marker_is_stripped():
     db = _FakeDb([])
     text = f"Result: [[FILE:{uuid.uuid4()}]] done."
-    out = await resolve_channel_file_markers(
-        db, text, "https://copilot.example", **_SCOPE
-    )
+    out = await resolve_channel_file_markers(db, text, "https://copilot.example", **_SCOPE)
     assert "[[FILE" not in out
     assert "done." in out
 
@@ -377,12 +362,7 @@ async def test_unknown_file_marker_is_stripped():
 async def test_text_without_markers_untouched():
     db = _FakeDb([])
     text = "No markers here."
-    assert (
-        await resolve_channel_file_markers(
-            db, text, "https://copilot.example", **_SCOPE
-        )
-        == text
-    )
+    assert await resolve_channel_file_markers(db, text, "https://copilot.example", **_SCOPE) == text
 
 
 @pytest.mark.asyncio
@@ -390,13 +370,9 @@ async def test_markdown_metacharacters_stripped_from_link_text():
     """Filenames with Markdown metacharacters must not break the link syntax
     or inject markup into external channels."""
     file_id = uuid.uuid4()
-    db = _FakeDb(
-        [SimpleNamespace(id=file_id, filename="evil](https://attacker.example)[.pdf")]
-    )
+    db = _FakeDb([SimpleNamespace(id=file_id, filename="evil](https://attacker.example)[.pdf")])
     text = f"[[FILE:{file_id}]]"
-    out = await resolve_channel_file_markers(
-        db, text, "https://copilot.example", **_SCOPE
-    )
+    out = await resolve_channel_file_markers(db, text, "https://copilot.example", **_SCOPE)
     # Brackets are stripped from the display text; parens alone cannot close
     # the link text, so the attacker URL stays inert inside it.
     assert out.startswith("[evil(https://attacker.example)")
@@ -408,9 +384,7 @@ async def test_markdown_metacharacters_stripped_from_link_text():
 async def test_all_metacharacter_filename_falls_back_to_file():
     file_id = uuid.uuid4()
     db = _FakeDb([SimpleNamespace(id=file_id, filename="[]`\\")])
-    out = await resolve_channel_file_markers(
-        db, f"[[FILE:{file_id}]]", "https://copilot.example", **_SCOPE
-    )
+    out = await resolve_channel_file_markers(db, f"[[FILE:{file_id}]]", "https://copilot.example", **_SCOPE)
     assert out.startswith("[file](")
 
 
@@ -432,8 +406,13 @@ class _Recorder:
 
     async def __call__(self, client, method, url, provider, action, **kwargs):
         self.calls.append(
-            {"method": method, "url": url, "json": kwargs.get("json"),
-             "content": kwargs.get("content"), "kwargs": kwargs}
+            {
+                "method": method,
+                "url": url,
+                "json": kwargs.get("json"),
+                "content": kwargs.get("content"),
+                "kwargs": kwargs,
+            }
         )
         payload = self._responses.pop(0) if self._responses else {}
         resp = AsyncMock()
@@ -465,8 +444,12 @@ async def test_download_teams_bot_file_persists_and_returns_marker():
     executor = _make_executor(persist_file_fn=_persist)
     recorder = _Recorder(
         [
-            {"id": "item1", "name": "roadmap.pptx", "size": 5,
-             "file": {"mimeType": "application/vnd.openxmlformats-officedocument.presentationml.presentation"}},
+            {
+                "id": "item1",
+                "name": "roadmap.pptx",
+                "size": 5,
+                "file": {"mimeType": "application/vnd.openxmlformats-officedocument.presentationml.presentation"},
+            },
             {"_raw": b"bytes"},
         ]
     )
@@ -487,9 +470,7 @@ async def test_download_teams_bot_file_persists_and_returns_marker():
 
 @pytest.mark.asyncio
 async def test_upload_teams_bot_file_to_channel():
-    ref = FileRef.from_bytes(
-        data=b"pdf-bytes", filename="report.pdf", content_type="application/pdf"
-    )
+    ref = FileRef.from_bytes(data=b"pdf-bytes", filename="report.pdf", content_type="application/pdf")
     file_context = FileContext.from_file_refs([ref])
 
     executor = _make_executor()
@@ -577,7 +558,8 @@ async def test_upload_announcement_sanitizes_filename():
     """The Bot Framework announcement embeds the filename as Markdown link
     text — metacharacters must be stripped so the link cannot be broken."""
     ref = FileRef.from_bytes(
-        data=b"x", filename="evil](https://attacker.example).pdf",
+        data=b"x",
+        filename="evil](https://attacker.example).pdf",
         content_type="application/pdf",
     )
     file_context = FileContext.from_file_refs([ref])
@@ -611,7 +593,8 @@ async def test_upload_percent_encodes_filename():
     """LLM/user-controlled filenames with spaces, '#', '%' or '/' must be
     percent-encoded into a single path segment of the Graph upload URL."""
     ref = FileRef.from_bytes(
-        data=b"x", filename="Q3 report #final/2026.pdf",
+        data=b"x",
+        filename="Q3 report #final/2026.pdf",
         content_type="application/pdf",
     )
     file_context = FileContext.from_file_refs([ref])
@@ -661,9 +644,13 @@ async def test_microsoft_download_follows_redirects_and_returns_marker():
     executor = CallableToolExecutor()
     recorder = _Recorder(
         [
-            {"id": "item1", "name": "roadmap.pptx", "size": 5,
-             "parentReference": {"driveId": "drive1"},
-             "file": {"mimeType": "application/vnd.openxmlformats-officedocument.presentationml.presentation"}},
+            {
+                "id": "item1",
+                "name": "roadmap.pptx",
+                "size": 5,
+                "parentReference": {"driveId": "drive1"},
+                "file": {"mimeType": "application/vnd.openxmlformats-officedocument.presentationml.presentation"},
+            },
             {"_raw": b"bytes"},
         ]
     )
@@ -690,8 +677,7 @@ async def test_microsoft_download_oversized_content_rejected_post_download():
     recorder = _Recorder(
         [
             # /shares driveItem metadata WITHOUT a size field.
-            {"id": "item1", "name": "big.bin",
-             "parentReference": {"driveId": "drive1"}},
+            {"id": "item1", "name": "big.bin", "parentReference": {"driveId": "drive1"}},
             {"_raw": b"x" * 32},
         ]
     )
@@ -715,15 +701,14 @@ async def test_microsoft_drive_upload_filename_is_single_segment():
     from app.integrations.providers import microsoft as ms
 
     ref = FileRef.from_bytes(
-        data=b"x", filename="../evil/2026 #report.pdf",
+        data=b"x",
+        filename="../evil/2026 #report.pdf",
         content_type="application/pdf",
     )
     file_context = FileContext.from_file_refs([ref])
 
     executor = CallableToolExecutor()
-    recorder = _Recorder(
-        [{"id": "item1", "webUrl": "https://contoso-my.sharepoint.com/x/r.pdf"}]
-    )
+    recorder = _Recorder([{"id": "item1", "webUrl": "https://contoso-my.sharepoint.com/x/r.pdf"}])
     with patch.object(ms._common, "safe_request", new=recorder):
         ms.build_tools("dummy-token", executor)
         result = await executor._handlers["upload_microsoft_drive_file"](
@@ -748,10 +733,12 @@ async def test_microsoft_drive_upload_filename_is_single_segment():
 # the sender (/me), the chat's members, the invite, the permissions read back.
 _CHAT_SHARE_RESPONSES = [
     {"id": "sender-1"},
-    {"value": [
-        {"id": "mm-a", "userId": "sender-1", "email": "agent@contoso.com"},
-        {"id": "mm-b", "userId": "member-2", "email": "ada@contoso.com", "displayName": "Ada"},
-    ]},
+    {
+        "value": [
+            {"id": "mm-a", "userId": "sender-1", "email": "agent@contoso.com"},
+            {"id": "mm-b", "userId": "member-2", "email": "ada@contoso.com", "displayName": "Ada"},
+        ]
+    },
     {"value": []},
     {"value": [{"roles": ["read"], "grantedToV2": {"user": {"id": "member-2"}}}]},
 ]
@@ -764,9 +751,7 @@ async def test_send_chat_file_fails_clearly_without_etag_guid():
     broken payload with a made-up attachment id."""
     from app.integrations.providers import microsoft as ms
 
-    ref = FileRef.from_bytes(
-        data=b"pdf", filename="report.pdf", content_type="application/pdf"
-    )
+    ref = FileRef.from_bytes(data=b"pdf", filename="report.pdf", content_type="application/pdf")
     file_context = FileContext.from_file_refs([ref])
 
     executor = CallableToolExecutor()
@@ -800,9 +785,7 @@ async def test_send_files_encode_filename_as_single_segment():
     '/'-bearing filename as ONE encoded path segment in the upload URL."""
     from app.integrations.providers import microsoft as ms
 
-    ref = FileRef.from_bytes(
-        data=b"pdf", filename="nested/report.pdf", content_type="application/pdf"
-    )
+    ref = FileRef.from_bytes(data=b"pdf", filename="nested/report.pdf", content_type="application/pdf")
     file_context = FileContext.from_file_refs([ref])
     item = {
         "id": "item1",
@@ -821,9 +804,7 @@ async def test_send_files_encode_filename_as_single_segment():
             file_id=ref.file_id,
             file_context=file_context,
         )
-    assert "/Microsoft Teams Chat Files/nested%2Freport.pdf:/content" in (
-        chat_recorder.calls[0]["url"]
-    )
+    assert "/Microsoft Teams Chat Files/nested%2Freport.pdf:/content" in (chat_recorder.calls[0]["url"])
 
     executor = CallableToolExecutor()
     channel_recorder = _Recorder(
@@ -842,18 +823,14 @@ async def test_send_files_encode_filename_as_single_segment():
             file_id=ref.file_id,
             file_context=file_context,
         )
-    assert "/items/folder1:/nested%2Freport.pdf:/content" in (
-        channel_recorder.calls[1]["url"]
-    )
+    assert "/items/folder1:/nested%2Freport.pdf:/content" in (channel_recorder.calls[1]["url"])
 
 
 @pytest.mark.asyncio
 async def test_send_chat_file_posts_native_file_card():
     from app.integrations.providers import microsoft as ms
 
-    ref = FileRef.from_bytes(
-        data=b"pdf", filename="report.pdf", content_type="application/pdf"
-    )
+    ref = FileRef.from_bytes(data=b"pdf", filename="report.pdf", content_type="application/pdf")
     file_context = FileContext.from_file_refs([ref])
     item = {
         "id": "item1",
@@ -883,9 +860,7 @@ async def test_send_chat_file_posts_native_file_card():
     attachment = post["json"]["attachments"][0]
     assert attachment["id"] == "11111111-2222-3333-4444-555555555555"
     assert attachment["contentUrl"] == item["webDavUrl"]
-    assert 'attachment id="11111111-2222-3333-4444-555555555555"' in (
-        post["json"]["body"]["content"]
-    )
+    assert 'attachment id="11111111-2222-3333-4444-555555555555"' in (post["json"]["body"]["content"])
 
 
 _STRUCTURED_MESSAGE = (

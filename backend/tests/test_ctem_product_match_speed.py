@@ -17,10 +17,10 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_primary_assets as pa
 from app.services.ctem_funnel import funnel_scope
-from app.services.ctem_scope_gate import _product_matches as gate_product_matches
+from app.services.ctem_scope_gate import \
+    _product_matches as gate_product_matches
 from app.services.ctem_scope_gate import one_word_names_reference
 
 

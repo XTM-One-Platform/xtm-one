@@ -10,13 +10,10 @@ from __future__ import annotations
 import re
 
 import pytest
-
 from app.integrations.providers.microsoft import mail
-from app.services.email_html import (
-    EMAIL_BLOCK_SPACING_STYLE,
-    close_before_signature,
-    markdown_to_email_html,
-)
+from app.services.email_html import (EMAIL_BLOCK_SPACING_STYLE,
+                                     close_before_signature,
+                                     markdown_to_email_html)
 
 SIG = '<div id="Signature"><table><tr><td height="15"></td></tr><tr><td>Sam</td></tr></table></div>'
 SPACED = f'style="{EMAIL_BLOCK_SPACING_STYLE}"'

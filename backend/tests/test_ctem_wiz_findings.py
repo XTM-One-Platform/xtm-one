@@ -12,7 +12,6 @@ from typing import Any
 
 import httpx
 import pytest
-
 from app.agents import builtin_agents as ba
 from app.services import ctem_signal_sources as sources
 from app.services import ctem_wiz_findings as findings
@@ -116,7 +115,8 @@ class _Redis:
 @pytest.fixture
 def recorder(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """Fake signal store, case loop and Redis; what the pass recorded, closed and kept."""
-    from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals
+    from app.services import (ctem_case_loop, ctem_scope_gate_store,
+                              ctem_signals)
 
     seen: dict[str, Any] = {"recorded": [], "closed": [], "published": 0, "redis": _Redis(), "fail": set()}
 
@@ -205,7 +205,8 @@ async def test_a_graphql_refusal_names_the_scope_and_keeps_what_was_read() -> No
 
 
 async def test_record_findings_records_with_the_source_key_and_closes_resolved(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals, exposure_findings
+    from app.services import (ctem_case_loop, ctem_scope_gate_store,
+                              ctem_signals, exposure_findings)
 
     recorded: list[Any] = []
     closed: list[tuple[str, str]] = []

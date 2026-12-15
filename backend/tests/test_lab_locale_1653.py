@@ -10,7 +10,6 @@ import importlib.util
 from pathlib import Path
 
 import pytest
-
 from app.core.utils import SUPPORTED_LANGUAGES
 
 LAB_DIR = Path(__file__).resolve().parents[2] / ".xtm-one" / "lab"

@@ -8,7 +8,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import fleet_health_signals as signals
 from app.services import work_item_ask_backfill as backfill
 
@@ -134,7 +133,8 @@ def test_the_item_prompt_is_bounded() -> None:
 @pytest.mark.asyncio
 async def test_a_backfilled_card_passes_the_needs_human_refusal() -> None:
     """#762 x #776: a card the pass stores keeps the item's needs_human writable."""
-    from app.services.work_item_blocked_refs import refuse_needs_human_without_ask
+    from app.services.work_item_blocked_refs import \
+        refuse_needs_human_without_ask
 
     rewrite = await backfill.rewrite_item(_item(), _rewriter(GOOD))
     assert rewrite is not None

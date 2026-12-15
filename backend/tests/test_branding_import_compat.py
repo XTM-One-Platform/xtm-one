@@ -29,7 +29,6 @@ import importlib
 from pathlib import Path
 
 import pytest
-
 from tests import app_sources
 
 

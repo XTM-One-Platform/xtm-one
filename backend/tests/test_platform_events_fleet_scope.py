@@ -12,7 +12,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import platform_events as pe
 
 ORCHESTRATOR = uuid.uuid4()

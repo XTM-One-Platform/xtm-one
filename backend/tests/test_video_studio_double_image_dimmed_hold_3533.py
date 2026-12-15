@@ -20,17 +20,9 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-
 from app.services.video_studio import double_frames
 from tests.test_video_studio_double_image_doubled_take_3204 import (
-    BIG_H,
-    BIG_W,
-    _big,
-    _confirmed,
-    _encoded,
-    _small,
-    _two_captions,
-)
+    BIG_H, BIG_W, _big, _confirmed, _encoded, _small, _two_captions)
 
 RING = (slice(60, 100), slice(40, 400))
 

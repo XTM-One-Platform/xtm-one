@@ -11,7 +11,8 @@ from __future__ import annotations
 
 from app.services.presentation_export import LAYOUT_AUDIT_JS
 from app.services.presentation_layout import findings_from_observations
-from tests.test_presentation_architecture_zone_chips import _block, _deck, _slide
+from tests.test_presentation_architecture_zone_chips import (_block, _deck,
+                                                             _slide)
 
 
 def test_an_unsettled_figure_is_a_dense_finding_naming_the_figure_and_the_remedies():

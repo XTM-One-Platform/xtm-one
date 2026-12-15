@@ -21,7 +21,6 @@ from collections.abc import Mapping
 
 import httpx
 import pytest
-
 from app.integrations.providers import google
 from app.tools.base import CallableToolExecutor, ToolCall
 from tests.live.live_llm_support import register_secret
@@ -103,14 +102,24 @@ async def test_review_a_scratch_doc_end_to_end():
             assert sentence in read and "[a]" not in read.split("Comments")[0]
 
             added = await _tool(
-                executor, "add_google_doc_comment", file_id=_DOC_ID, content="Live check: is this right?", quoted_text=sentence
+                executor,
+                "add_google_doc_comment",
+                file_id=_DOC_ID,
+                content="Live check: is this right?",
+                quoted_text=sentence,
             )
             comment_id = re.search(r"Comment ID: ([A-Za-z0-9_-]+)\.", added).group(1)
 
             await _tool(
-                executor, "reply_google_doc_comment", file_id=_DOC_ID, comment_id=comment_id, content="quote for your approval pls"
+                executor,
+                "reply_google_doc_comment",
+                file_id=_DOC_ID,
+                comment_id=comment_id,
+                content="quote for your approval pls",
             )
-            await _tool(executor, "resolve_google_doc_comment", file_id=_DOC_ID, comment_id=comment_id, reply="Approved.")
+            await _tool(
+                executor, "resolve_google_doc_comment", file_id=_DOC_ID, comment_id=comment_id, reply="Approved."
+            )
 
             listed = await _tool(executor, "list_google_doc_comments", file_id=_DOC_ID, include_resolved=True)
             thread = listed[listed.index(f"Comment {comment_id} [resolved]") :]

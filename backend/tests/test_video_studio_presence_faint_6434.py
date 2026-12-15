@@ -26,11 +26,13 @@ import io
 import math
 
 import numpy as np
+from app.services.video_studio import (insert_checks, render, render_checks,
+                                       screen_insert, timeline)
+from app.services.video_studio.render_checks import (FAIL, INSERT_MISSING,
+                                                     Checks, Finding)
+from app.services.video_studio.screen_insert import (Footage, InsertSource,
+                                                     KeySpec)
 from PIL import Image, ImageDraw, ImageFilter
-
-from app.services.video_studio import insert_checks, render, render_checks, screen_insert, timeline
-from app.services.video_studio.render_checks import FAIL, INSERT_MISSING, Checks, Finding
-from app.services.video_studio.screen_insert import Footage, InsertSource, KeySpec
 from tests.test_video_studio_insert_tail import _Render
 from tests.video_studio_insert_fixture import BEZEL, FPS, GREEN, H, W, dim_ui
 
@@ -102,10 +104,31 @@ def _document() -> dict:
         )
     timeline.hold_surfaces(payloads, round(CLIP_END - start, 4))
     scenes = [
-        {"id": "title", "type": "title", "start": 0.0, "end": TITLE_END, "transition_in": {"type": "cut", "duration": 0.0}, "inserts": []},
-        {"id": "clip", "type": "clip", "start": start, "end": CLIP_END, "transition_in": {"type": "crossfade", "duration": CROSSFADE}, "inserts": payloads},
+        {
+            "id": "title",
+            "type": "title",
+            "start": 0.0,
+            "end": TITLE_END,
+            "transition_in": {"type": "cut", "duration": 0.0},
+            "inserts": [],
+        },
+        {
+            "id": "clip",
+            "type": "clip",
+            "start": start,
+            "end": CLIP_END,
+            "transition_in": {"type": "crossfade", "duration": CROSSFADE},
+            "inserts": payloads,
+        },
     ]
-    return {"fps": FPS, "frames": math.ceil(CLIP_END * FPS), "duration": CLIP_END, "fade_in": 0.0, "fade_out": 0.0, "scenes": scenes}
+    return {
+        "fps": FPS,
+        "frames": math.ceil(CLIP_END * FPS),
+        "duration": CLIP_END,
+        "fade_in": 0.0,
+        "fade_out": 0.0,
+        "scenes": scenes,
+    }
 
 
 class _Join(_Render):
@@ -200,10 +223,17 @@ def test_the_report_says_the_faint_frames_as_a_fact():
     result = _preview(1)
     render_ = _render()
     placed = insert_checks.placed_inserts(render_.document, render_.inserts)
-    report = next(r for r in insert_checks.reports(render_.audits, placed, fps=FPS, presence=result.by_key) if r["key"] == "insert/clip.0")
+    report = next(
+        r
+        for r in insert_checks.reports(render_.audits, placed, fps=FPS, presence=result.by_key)
+        if r["key"] == "insert/clip.0"
+    )
     said = next(m for m in insert_checks.classify(report) if m.text.startswith("its source present on all"))
     assert said.cls == insert_checks.FACT
-    assert f"{result.by_key['insert/clip.0']['faint']} frame(s) of a transition show under 65% of it, not judged" in said.text
+    assert (
+        f"{result.by_key['insert/clip.0']['faint']} frame(s) of a transition show under 65% of it, not judged"
+        in said.text
+    )
 
 
 def test_the_inserts_really_black_on_the_join_still_fail():
@@ -212,7 +242,11 @@ def test_the_inserts_really_black_on_the_join_still_fail():
         hit = {finding.data["insert"]: finding for finding, _proof in result.findings}
         assert set(hit) == set(SCREENS), f"preview {n}"
         for finding in hit.values():
-            assert finding.kind == INSERT_MISSING and finding.severity == FAIL and finding.data["why"] in ("flat", "absent")
+            assert (
+                finding.kind == INSERT_MISSING
+                and finding.severity == FAIL
+                and finding.data["why"] in ("flat", "absent")
+            )
             assert finding.data.get("alpha", 1.0) >= insert_checks.PRESENCE_MIN_SHOWN
         assert all(summary["missing"] > 0 for summary in result.by_key.values())
 
@@ -233,7 +267,9 @@ def _presence(*, missing: list[list[float]], present: list[list[float]]) -> inse
         "join_spans": {"present": present, "missing": missing},
     }
     if missing:
-        fix = "nothing in the spec causes it and rendering again draws the same frame: report the render with this frame"
+        fix = (
+            "nothing in the spec causes it and rendering again draws the same frame: report the render with this frame"
+        )
         found.findings.append(
             (
                 Finding(
@@ -243,8 +279,13 @@ def _presence(*, missing: list[list[float]], present: list[list[float]]) -> inse
                     "clip",
                     f"insert missing at t=0:01.29: Scene clip: its screen insert 0 - ... - {fix}",
                     FAIL,
-                    {"insert": "insert/clip.0", "gate": "presence", "transition": True, "span": list(missing[0]),
-                     "action": insert_checks.action(insert_checks.NOTHING, fix)},
+                    {
+                        "insert": "insert/clip.0",
+                        "gate": "presence",
+                        "transition": True,
+                        "span": list(missing[0]),
+                        "action": insert_checks.action(insert_checks.NOTHING, fix),
+                    },
                     fix=fix,
                 ),
                 None,
@@ -259,7 +300,11 @@ def _placed() -> dict[str, insert_checks.Placed]:
 
 
 def test_a_later_drawing_that_reads_missing_where_the_other_side_s_preview_read_present_says_so_and_never_warns():
-    earlier = {"insert/clip.0": [{"stage": "preview", "id": "render-s02", "revision": 113, "present": [[1.333, 1.583]], "missing": []}]}
+    earlier = {
+        "insert/clip.0": [
+            {"stage": "preview", "id": "render-s02", "revision": 113, "present": [[1.333, 1.583]], "missing": []}
+        ]
+    }
     found = _presence(missing=[[1.333, 1.333]], present=[[1.375, 1.583]])
     notes = insert_checks.agree_on_joins(found, earlier, _placed(), offset=0.0)
     assert found.findings == []
@@ -267,19 +312,41 @@ def test_a_later_drawing_that_reads_missing_where_the_other_side_s_preview_read_
         "Scene clip: its screen insert 0: read missing on its scene's join at t=0:01.33, where preview render-s02 of the "
         "same join read it present, not a finding - the two drawings disagree on a measure at its threshold there."
     ]
-    assert found.by_key["insert/clip.0"]["disagrees"] == {"stage": "preview", "id": "render-s02", "at": 1.333, "here": "missing"}
+    assert found.by_key["insert/clip.0"]["disagrees"] == {
+        "stage": "preview",
+        "id": "render-s02",
+        "at": 1.333,
+        "here": "missing",
+    }
 
 
 def test_a_drawing_that_reads_present_where_the_other_side_s_preview_warned_says_so():
-    earlier = {"insert/clip.0": [{"stage": "preview", "id": "render-s01", "revision": 113, "present": [[1.375, 1.583]], "missing": [[1.333, 1.333]]}]}
+    earlier = {
+        "insert/clip.0": [
+            {
+                "stage": "preview",
+                "id": "render-s01",
+                "revision": 113,
+                "present": [[1.375, 1.583]],
+                "missing": [[1.333, 1.333]],
+            }
+        ]
+    }
     found = _presence(missing=[], present=[[1.333, 1.583]])
     notes = insert_checks.agree_on_joins(found, earlier, _placed())
-    assert len(notes) == 1 and "read present on its scene's join at t=0:01.33, where preview render-s01 of the same join read it missing" in notes[0]
+    assert (
+        len(notes) == 1
+        and "read present on its scene's join at t=0:01.33, where preview render-s01 of the same join read it missing"
+        in notes[0]
+    )
     summary = found.by_key["insert/clip.0"]
     assert summary["disagrees"]["here"] == "present"
     report = {"joins": {"frames": 12, "residual_key": 0.0, "missing": 0}, "presence": summary}
     said = next(m for m in insert_checks.classify(report) if m.text.startswith("its source present on all"))
-    assert said.cls == insert_checks.FACT and "preview render-s01 of the same join read it missing at t=0:01.33" in said.text
+    assert (
+        said.cls == insert_checks.FACT
+        and "preview render-s01 of the same join read it missing at t=0:01.33" in said.text
+    )
 
 
 def test_a_missing_frame_off_the_join_or_not_read_present_there_stays_a_finding():
@@ -290,7 +357,11 @@ def test_a_missing_frame_off_the_join_or_not_read_present_there_stays_a_finding(
         "; its other missing frames stay a finding - the two drawings disagree on a measure at its threshold there."
     )
     # Agreeing drawings say nothing.
-    agreeing = {"insert/clip.0": [{"stage": "preview", "id": "render-s02", "present": [[1.583, 1.583]], "missing": [[1.333, 1.5]]}]}
+    agreeing = {
+        "insert/clip.0": [
+            {"stage": "preview", "id": "render-s02", "present": [[1.583, 1.583]], "missing": [[1.333, 1.5]]}
+        ]
+    }
     found = _presence(missing=[[1.333, 1.5]], present=[])
     assert insert_checks.agree_on_joins(found, agreeing, _placed()) == [] and len(found.findings) == 1
 
@@ -298,21 +369,39 @@ def test_a_missing_frame_off_the_join_or_not_read_present_there_stays_a_finding(
 def test_a_scene_preview_keeps_what_it_read_of_its_neighbour_s_inserts_on_the_join_with_their_scene_s_digest():
     checks = Checks()
     checks.inserts = [
-        {"key": "insert/clip.0", "scene_id": "clip", "presence": {"frames": 9, "missing": 0, "join_spans": {"present": [[1.333, 1.583]], "missing": []}}},
+        {
+            "key": "insert/clip.0",
+            "scene_id": "clip",
+            "presence": {"frames": 9, "missing": 0, "join_spans": {"present": [[1.333, 1.583]], "missing": []}},
+        },
         {"key": "insert/clip.1", "scene_id": "clip", "presence": {"frames": 9, "missing": 0}},
     ]
     joined = {"title": "digest-title", "clip": "digest-clip"}
     # The title card's preview: the clip's insert read through its transition out, kept on its own drawing.
-    previews = render_checks.record_seen({}, {"title": "digest-title"}, "render-s01", checks=checks.as_dict(), stage="preview", revision=113, joined=joined)
+    previews = render_checks.record_seen(
+        {},
+        {"title": "digest-title"},
+        "render-s01",
+        checks=checks.as_dict(),
+        stage="preview",
+        revision=113,
+        joined=joined,
+    )
     kept = previews["title"]["drawings"][0]["joins"]
     assert kept == {"insert/clip.0": {"digest": "digest-clip", "present": [[1.333, 1.583]], "missing": []}}
     readings = render_checks.join_readings(previews, joined)
-    assert readings == {"insert/clip.0": [{"stage": "preview", "id": "render-s01", "revision": 113, "present": [[1.333, 1.583]], "missing": []}]}
+    assert readings == {
+        "insert/clip.0": [
+            {"stage": "preview", "id": "render-s01", "revision": 113, "present": [[1.333, 1.583]], "missing": []}
+        ]
+    }
     # The clip edited since: its join is drawn anew, nothing to hold it to.
     assert render_checks.join_readings(previews, {"title": "digest-title", "clip": "digest-clip-2"}) == {}
     # A whole render keeps each insert's reading on its own scene's drawing only.
     whole = render_checks.record_seen({}, joined, "render-1", checks=checks.as_dict(), stage="render", joined=joined)
-    assert "joins" not in whole["title"]["drawings"][0] and set(whole["clip"]["drawings"][0]["joins"]) == {"insert/clip.0"}
+    assert "joins" not in whole["title"]["drawings"][0] and set(whole["clip"]["drawings"][0]["joins"]) == {
+        "insert/clip.0"
+    }
 
 
 def test_the_black_screen_s_finding_blocks_every_render_of_the_same_spec():
@@ -323,7 +412,11 @@ def test_the_black_screen_s_finding_blocks_every_render_of_the_same_spec():
     assert len(findings) == 2 and all(finding.data["frames"] > render_checks.HARNESS_MAX_FRAMES for finding in findings)
     kept, first = render_checks.harness_defects(findings, {})
     assert kept == findings and first == [] and Checks(findings=kept).failed
-    previews = render_checks.record_seen({}, {"clip": "digest-clip"}, "render-1", checks=Checks(findings=kept).as_dict())
+    previews = render_checks.record_seen(
+        {}, {"clip": "digest-clip"}, "render-1", checks=Checks(findings=kept).as_dict()
+    )
     again = [finding for finding, _proof in _preview(1, black=True).findings]
-    kept, second = render_checks.harness_defects(again, render_checks.unexplained_before(previews, {"clip": "digest-clip"}))
+    kept, second = render_checks.harness_defects(
+        again, render_checks.unexplained_before(previews, {"clip": "digest-clip"})
+    )
     assert kept == again and second == [] and Checks(findings=kept).failed

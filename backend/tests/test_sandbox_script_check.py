@@ -5,9 +5,9 @@ from __future__ import annotations
 import shutil
 
 import pytest
-
 from app.services.sandbox_workspace import checks, commands
-from tests.test_sandbox_run_command import _resolve, _workspace, api  # noqa: F401 - the fake container fixture
+from tests.test_sandbox_run_command import (  # noqa: F401 - the fake container fixture
+    _resolve, _workspace, api)
 
 DECLARED = b"""
 [check.backend-install]

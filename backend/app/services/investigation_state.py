@@ -62,21 +62,15 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
+from app.models.investigation import (DETAIL_CODES, MAX_END_REASON_LENGTH,
+                                      MAX_STATUS_DETAIL_LENGTH,
+                                      MAX_SUBJECT_LENGTH, STEP_ERROR_TYPES,
+                                      SUCCESS_STEP_STATUSES,
+                                      TERMINAL_INVESTIGATION_STATUSES,
+                                      TERMINAL_STEP_STATUSES, Investigation,
+                                      InvestigationStep)
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.investigation import (
-    DETAIL_CODES,
-    MAX_END_REASON_LENGTH,
-    MAX_STATUS_DETAIL_LENGTH,
-    MAX_SUBJECT_LENGTH,
-    STEP_ERROR_TYPES,
-    SUCCESS_STEP_STATUSES,
-    TERMINAL_INVESTIGATION_STATUSES,
-    TERMINAL_STEP_STATUSES,
-    Investigation,
-    InvestigationStep,
-)
 
 
 def _clamp(value: str | None, limit: int) -> str | None:
@@ -88,6 +82,7 @@ def _clamp(value: str | None, limit: int) -> str | None:
     column, is what keeps a ``DataError`` at flush time off the error path.
     """
     return value if value is None else value[:limit]
+
 
 logger = logging.getLogger(__name__)
 
@@ -420,7 +415,7 @@ async def record_step_result(
     # Kept on every status, `error` included: a search that was rate-limited
     # halfway still wrote something worth reading, and dropping it would make
     # a degraded step indistinguishable from one that produced nothing.
-    step.answer = (answer or None)
+    step.answer = answer or None
     step.error_type = error_type
     step.status_detail = _clamp(detail, MAX_STATUS_DETAIL_LENGTH)
     step.detail_code = detail_code

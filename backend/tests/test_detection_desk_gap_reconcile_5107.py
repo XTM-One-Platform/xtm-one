@@ -14,7 +14,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.agents import openaev_detection_desk as desk
 from app.services import ctem_background_passes as passes
 from app.services import detection_desk_gap_reconcile as rec

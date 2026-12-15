@@ -26,7 +26,9 @@ def _agent(name: str, **extra):
 
 def test_an_unknown_agent_gets_the_plain_refusal():
     peer = _agent("Reviewer")
-    assert consult_refusal("ghost", {str(peer.id): "consult"}, [peer]) == "Agent ghost is not available for consultation."
+    assert (
+        consult_refusal("ghost", {str(peer.id): "consult"}, [peer]) == "Agent ghost is not available for consultation."
+    )
 
 
 def test_a_peer_of_another_type_is_named_with_its_tool():
@@ -55,7 +57,9 @@ async def test_an_owned_agent_is_a_consult_target_of_a_builder():
         return owned.get(ref)
 
     async def _target(ref):
-        return await owned_consult_target(ref, configured_peers=[peer], resolve_owned_target=_resolve, self_id=str(me.id))
+        return await owned_consult_target(
+            ref, configured_peers=[peer], resolve_owned_target=_resolve, self_id=str(me.id)
+        )
 
     assert await _target("mail-desk") is desk
     assert await _target(str(me.id)) is None, "never itself"

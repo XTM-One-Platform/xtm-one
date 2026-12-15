@@ -19,7 +19,6 @@ import uuid
 
 import pytest
 import redis.asyncio as redis_asyncio
-
 from app.services.agent_accounts import state
 
 pytestmark = pytest.mark.integration

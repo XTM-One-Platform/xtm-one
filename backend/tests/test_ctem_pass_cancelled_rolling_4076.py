@@ -15,7 +15,6 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
-
 from app.services import ctem_background_passes as passes
 from app.services import fleet_health_signals as signals
 

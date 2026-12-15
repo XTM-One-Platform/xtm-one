@@ -30,14 +30,12 @@ from dataclasses import dataclass, field
 from app.core.utils import format_exception_message
 from app.services.sandbox_workspace import metrics
 from app.services.sandbox_workspace.local import ScanResult, Snapshot
-from app.services.sandbox_workspace.manifest import (
-    ManifestDiff,
-    ManifestEntry,
-    QuotaExceededError,
-    format_diff,
-    format_size,
-)
-from app.services.sandbox_workspace.session import WorkspaceSession, WorkspaceUnavailableError
+from app.services.sandbox_workspace.manifest import (ManifestDiff,
+                                                     ManifestEntry,
+                                                     QuotaExceededError,
+                                                     format_diff, format_size)
+from app.services.sandbox_workspace.session import (WorkspaceSession,
+                                                    WorkspaceUnavailableError)
 
 logger = logging.getLogger(__name__)
 
@@ -50,9 +48,7 @@ _WORKSPACE_REFERENCE_RE = re.compile(r"(?<![A-Za-z0-9_])workspace(?![A-Za-z0-9_]
 #: before ``workspace/``, the closing quote right after the path, and nothing
 #: after it that builds a longer path (``+``, ``%``, ``.format``, an adjacent
 #: string). ``f"workspace/{name}"`` or ``"workspace/" + name`` do not match.
-_WORKSPACE_LITERAL_RE = re.compile(
-    r"""(?<=["'])workspace/([A-Za-z0-9_\-./*?\[\]]+)(["'])(?!\s*[+%.\["'])"""
-)
+_WORKSPACE_LITERAL_RE = re.compile(r"""(?<=["'])workspace/([A-Za-z0-9_\-./*?\[\]]+)(["'])(?!\s*[+%.\["'])""")
 _GLOB_CHARS = frozenset("*?[]")
 #: Where the workspace's packages live: mounted whenever the workspace is, since an import may need them.
 _PACKAGES_PREFIX = ".venv"
@@ -322,7 +318,9 @@ async def commit_scan(
         call.quota_bytes = session.limits.quota_bytes
         return
     try:
-        plan = await session.commit(scanned.upserts, scanned.removals, bytes_read=bytes_read, operation="code_interpreter")
+        plan = await session.commit(
+            scanned.upserts, scanned.removals, bytes_read=bytes_read, operation="code_interpreter"
+        )
     except QuotaExceededError as exc:
         call.refused = str(exc)
         await session.note_usage(bytes_read=bytes_read)
@@ -413,7 +411,9 @@ async def mount_local(
         mount.call.unavailable = str(exc)
         return mount
     except Exception as exc:
-        logger.warning("Could not mount the sandbox workspace of %s: %s", session.scope.label, format_exception_message(exc))
+        logger.warning(
+            "Could not mount the sandbox workspace of %s: %s", session.scope.label, format_exception_message(exc)
+        )
         mount.call.unavailable = f"its files could not be read just now ({format_exception_message(exc)})"
         mount.snapshot = None
         return mount
@@ -435,7 +435,8 @@ class RemoteMount:
     async def push(self, sandbox: object) -> None:
         if self.entries is None:
             return
-        from app.services.sandbox_workspace.remote import install_tool, reconcile
+        from app.services.sandbox_workspace.remote import (install_tool,
+                                                           reconcile)
 
         try:
             await install_tool(sandbox)
@@ -465,7 +466,9 @@ class RemoteMount:
             return
         except Exception as exc:
             logger.warning(
-                "Could not read the sandbox workspace of %s back: %s", self.session.scope.label, format_exception_message(exc)
+                "Could not read the sandbox workspace of %s back: %s",
+                self.session.scope.label,
+                format_exception_message(exc),
             )
             self.call.refused = f"Nothing it wrote under workspace/ was saved: {format_exception_message(exc)}."
             return
@@ -474,7 +477,9 @@ class RemoteMount:
         )
 
     def finish(self) -> WorkspaceCall:
-        metrics.call(self.call.mode, "unavailable" if self.call.unavailable else "mounted" if self.call.mounted else "unmounted")
+        metrics.call(
+            self.call.mode, "unavailable" if self.call.unavailable else "mounted" if self.call.mounted else "unmounted"
+        )
         return self.call
 
 
@@ -507,14 +512,20 @@ async def finish_local(mount: LocalMount) -> WorkspaceCall:
     """Save what the run changed under its mounted workspace; the call's report."""
     if mount.snapshot is not None:
         try:
-            scanned = await scan_in_thread(mount.workspace_dir, mount.snapshot, max_files=mount.session.limits.max_files)
+            scanned = await scan_in_thread(
+                mount.workspace_dir, mount.snapshot, max_files=mount.session.limits.max_files
+            )
             await commit_scan(
                 mount.session, scanned, mount.call, bytes_read=mount.snapshot.bytes_read, count_source_writes=True
             )
         except Exception as exc:
             logger.warning(
-                "Could not save the sandbox workspace of %s: %s", mount.session.scope.label, format_exception_message(exc)
+                "Could not save the sandbox workspace of %s: %s",
+                mount.session.scope.label,
+                format_exception_message(exc),
             )
             mount.call.refused = f"Nothing it wrote under workspace/ was saved: {format_exception_message(exc)}."
-    metrics.call(mount.call.mode, "unavailable" if mount.call.unavailable else "mounted" if mount.call.mounted else "unmounted")
+    metrics.call(
+        mount.call.mode, "unavailable" if mount.call.unavailable else "mounted" if mount.call.mounted else "unmounted"
+    )
     return mount.call

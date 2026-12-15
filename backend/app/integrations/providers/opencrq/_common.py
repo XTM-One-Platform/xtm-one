@@ -37,15 +37,9 @@ from contextlib import AsyncExitStack, suppress
 from typing import Any, Literal
 
 import httpx
-
 from app.core.egress import egress_client
-from app.integrations.http import (
-    AutoRefreshClient,
-    RefreshableHeaders,
-    RefreshFn,
-    ensure_fresh_token,
-    safe_request,
-)
+from app.integrations.http import (AutoRefreshClient, RefreshableHeaders,
+                                   RefreshFn, ensure_fresh_token, safe_request)
 from app.services.content_safety import prompt_label, wrap_untrusted
 
 from .input_contract import InputContract
@@ -56,9 +50,7 @@ logger = logging.getLogger(__name__)
 _PROVIDER = "OpenCRQ"
 
 #: An OpenCRQ entity id, as opposed to an ATT&CK external id such as ``T1059``.
-_UUID = re.compile(
-    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE
-)
+_UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE)
 
 # Map (entity_type → UI path builder) for OpenCRQ entities that have a
 # known canonical UI route.  Routes mirror the TanStack Router file tree
@@ -130,15 +122,10 @@ def _grc_link(
     segments = [tenant_id, organization_id] if organization_id else [tenant_id]
     if not _plain_segments(*segments, str(entity_id)):
         return ""
-    return (
-        f"  Link: [Open in OpenCRQ]"
-        f"({base_url}/{'/'.join(segments)}{path.format(id=entity_id)})"
-    )
+    return f"  Link: [Open in OpenCRQ]({base_url}/{'/'.join(segments)}{path.format(id=entity_id)})"
 
 
-def _grc_scenario_link(
-    base_url: str, tenant_id: str, organization_id: str | None, scenario_id: str | None
-) -> str:
+def _grc_scenario_link(base_url: str, tenant_id: str, organization_id: str | None, scenario_id: str | None) -> str:
     """Risk scenarios live under their organization in the OpenCRQ UI.
 
     Same "no link is better than a wrong link" contract as
@@ -147,15 +134,10 @@ def _grc_scenario_link(
     """
     if not base_url or not _plain_segments(tenant_id, organization_id, scenario_id):
         return ""
-    return (
-        f"  Link: [Open in OpenCRQ]({base_url}/{tenant_id}/"
-        f"{organization_id}/risk-scenarios/{scenario_id}/overview)"
-    )
+    return f"  Link: [Open in OpenCRQ]({base_url}/{tenant_id}/{organization_id}/risk-scenarios/{scenario_id}/overview)"
 
 
-def _grc_primary_asset_link(
-    base_url: str, tenant_id: str, organization_id: str | None, asset_id: str | None
-) -> str:
+def _grc_primary_asset_link(base_url: str, tenant_id: str, organization_id: str | None, asset_id: str | None) -> str:
     """Primary assets live under their organization in the OpenCRQ UI.
 
     Same "no link is better than a wrong link" contract as
@@ -163,10 +145,7 @@ def _grc_primary_asset_link(
     """
     if not base_url or not _plain_segments(tenant_id, organization_id, asset_id):
         return ""
-    return (
-        f"  Link: [Open in OpenCRQ]({base_url}/{tenant_id}/"
-        f"{organization_id}/primary-assets/{asset_id})"
-    )
+    return f"  Link: [Open in OpenCRQ]({base_url}/{tenant_id}/{organization_id}/primary-assets/{asset_id})"
 
 
 # ---------------------------------------------------------------------------
@@ -200,36 +179,80 @@ ASSET_CATEGORIES = [
 #: supporting-assets/constants.ts, inverted); OpenCRQ refuses any other pair.
 ASSET_SUBCATEGORIES: dict[str, tuple[str, ...]] = {
     "host": (
-        "server", "workstation", "laptop", "virtual_machine", "hypervisor",
-        "mainframe", "thin_client",
+        "server",
+        "workstation",
+        "laptop",
+        "virtual_machine",
+        "hypervisor",
+        "mainframe",
+        "thin_client",
     ),
     "container_workload": (
-        "container", "container_image", "kubernetes_pod", "kubernetes_cluster",
-        "kubernetes_node", "serverless_function",
+        "container",
+        "container_image",
+        "kubernetes_pod",
+        "kubernetes_cluster",
+        "kubernetes_node",
+        "serverless_function",
     ),
     "cloud_resource": (
-        "compute", "storage", "database", "networking", "serverless",
-        "container_registry", "kubernetes", "iam_principal", "secrets_key_mgmt",
-        "messaging_queue", "analytics_data", "ai_ml_service", "iac_template",
+        "compute",
+        "storage",
+        "database",
+        "networking",
+        "serverless",
+        "container_registry",
+        "kubernetes",
+        "iam_principal",
+        "secrets_key_mgmt",
+        "messaging_queue",
+        "analytics_data",
+        "ai_ml_service",
+        "iac_template",
         "cloud_other",
     ),
     "web_application": (
-        "website", "web_api", "single_page_app", "graphql_api", "web_service",
+        "website",
+        "web_api",
+        "single_page_app",
+        "graphql_api",
+        "web_service",
         "microservice",
     ),
     "network_device": (
-        "router", "switch", "firewall", "load_balancer", "vpn_gateway",
-        "wireless_ap", "proxy", "dns_server", "dhcp_server", "san_nas",
+        "router",
+        "switch",
+        "firewall",
+        "load_balancer",
+        "vpn_gateway",
+        "wireless_ap",
+        "proxy",
+        "dns_server",
+        "dhcp_server",
+        "san_nas",
         "network_other",
     ),
     "mobile_device": ("smartphone", "tablet"),
     "iot_ot_device": (
-        "iot_sensor", "ip_camera", "gateway", "point_of_sale", "media_device",
-        "plc", "rtu", "hmi", "scada_historian", "medical_device",
-        "printer_peripheral", "building_mgmt",
+        "iot_sensor",
+        "ip_camera",
+        "gateway",
+        "point_of_sale",
+        "media_device",
+        "plc",
+        "rtu",
+        "hmi",
+        "scada_historian",
+        "medical_device",
+        "printer_peripheral",
+        "building_mgmt",
     ),
     "identity": (
-        "user_account", "service_account", "group", "role", "shared_mailbox",
+        "user_account",
+        "service_account",
+        "group",
+        "role",
+        "shared_mailbox",
         "non_human_identity",
     ),
     "saas_application": ("saas_app", "saas_tenant"),
@@ -270,8 +293,7 @@ TENANT_PROP = {
     "tenant_id": {
         "type": "string",
         "description": (
-            "OpenCRQ tenant ID. Optional when the account has a single "
-            "tenant (use list_opencrq_tenants to discover)."
+            "OpenCRQ tenant ID. Optional when the account has a single tenant (use list_opencrq_tenants to discover)."
         ),
     }
 }
@@ -338,9 +360,7 @@ def _clean_ids(ids: list[str] | None) -> list[str]:
     the literal ``"None"`` to OpenCRQ as an ID and cause confusing
     downstream validation errors.
     """
-    return [
-        str(i).strip() for i in (ids or []) if i is not None and str(i).strip()
-    ]
+    return [str(i).strip() for i in (ids or []) if i is not None and str(i).strip()]
 
 
 # ---------------------------------------------------------------------------
@@ -435,9 +455,7 @@ class TrpcError(str):
     reason: str | None
     status: int | None
 
-    def __new__(
-        cls, text: str, reason: str | None = None, status: int | None = None
-    ) -> TrpcError:
+    def __new__(cls, text: str, reason: str | None = None, status: int | None = None) -> TrpcError:
         error = super().__new__(cls, text)
         error.reason = reason
         error.status = status
@@ -589,9 +607,7 @@ async def _resolve_tenant(
     tenant_id = (tenant_id or "").strip()
     if tenant_id:
         return tenant_id, None
-    tenants, err = await _trpc(
-        base_url, headers, "tenants.getTenants", "list tenants", client=client
-    )
+    tenants, err = await _trpc(base_url, headers, "tenants.getTenants", "list tenants", client=client)
     if err:
         return None, err
     tenants = tenants or []
@@ -607,13 +623,8 @@ async def _resolve_tenant(
                 "call. Check the OpenCRQ tenants configuration."
             )
         return sole_id, None
-    listing = ", ".join(
-        f"{_one_line(t.get('name'), 120, '?')} (id: {t.get('id')})" for t in tenants[:20]
-    )
-    return None, (
-        "Error: Multiple OpenCRQ tenants are accessible - specify tenant_id. "
-        f"Available tenants: {listing}"
-    )
+    listing = ", ".join(f"{_one_line(t.get('name'), 120, '?')} (id: {t.get('id')})" for t in tenants[:20])
+    return None, (f"Error: Multiple OpenCRQ tenants are accessible - specify tenant_id. Available tenants: {listing}")
 
 
 async def _organization_scope(
@@ -638,8 +649,13 @@ async def _organization_scope(
     except ValueError:
         return None, f"organization_id must be an organization UUID, got {organization_id!r}."
     org, err = await _trpc(
-        base_url, headers, "organizations.getOrganization", "get organization",
-        input={"id": organization_id}, tenant_id=tenant_id, client=client,
+        base_url,
+        headers,
+        "organizations.getOrganization",
+        "get organization",
+        input={"id": organization_id},
+        tenant_id=tenant_id,
+        client=client,
     )
     if err:
         return None, err
@@ -755,7 +771,9 @@ def _fmt_framework(
     if link:
         lines.append(link)
     if f.get("slug"):
-        lines.append(f"  Slug: {_one_line(f['slug'], 120)}" + (f" (tag {_one_line(f['tag'], 60)})" if f.get("tag") else ""))
+        lines.append(
+            f"  Slug: {_one_line(f['slug'], 120)}" + (f" (tag {_one_line(f['tag'], 60)})" if f.get("tag") else "")
+        )
     if f.get("isReady") is not None:
         lines.append(f"  Ready: {'yes' if f['isReady'] else 'no'}")
     if f.get("numInScopeRequirements") is not None:
@@ -782,9 +800,7 @@ def _fmt_framework(
 
 def _fmt_technique_overrides(edges: list[dict]) -> str | None:
     """What the tenant changed on a capability's catalogue techniques, or ``None`` when nothing."""
-    overrides = [
-        e for e in edges if e.get("source") == "tenant" or e.get("state") in ("added", "removed")
-    ]
+    overrides = [e for e in edges if e.get("source") == "tenant" or e.get("state") in ("added", "removed")]
     if not overrides:
         return None
     shown = ", ".join(
@@ -808,13 +824,7 @@ def _fmt_control(c: dict, base_url: str = "", tenant_id: str = "") -> str:
     if link:
         lines.append(link)
     if c.get("edges") is not None:
-        functions = sorted(
-            {
-                e["function"]
-                for e in c["edges"]
-                if e.get("function") and e.get("state") != "removed"
-            }
-        )
+        functions = sorted({e["function"] for e in c["edges"] if e.get("function") and e.get("state") != "removed"})
         if functions:
             lines.append(f"  Functions: {', '.join(functions)}")
         overrides = _fmt_technique_overrides(c["edges"])
@@ -825,9 +835,7 @@ def _fmt_control(c: dict, base_url: str = "", tenant_id: str = "") -> str:
         lines.append("  Assessment: not assessed")
         return "\n".join(lines)
     coverage_how = ", ".join(
-        part
-        for part in (a.get("coverageMode"), a.get("coverageBasis"))
-        if part and part != "declared"
+        part for part in (a.get("coverageMode"), a.get("coverageBasis")) if part and part != "declared"
     )
     lines.append(
         f"  Strength: {a.get('strengthRung', '?')} ({a.get('strengthMode', '?')}); "
@@ -841,10 +849,7 @@ def _fmt_control(c: dict, base_url: str = "", tenant_id: str = "") -> str:
             if assessor
             else _one_line(c.get("lastAssessedConnector"), 60)
         )
-        lines.append(
-            f"  Last assessed: {str(c['lastAssessedAt'])[:10]}"
-            + (f" by {by}" if by else "")
-        )
+        lines.append(f"  Last assessed: {str(c['lastAssessedAt'])[:10]}" + (f" by {by}" if by else ""))
     if a.get("comment"):
         lines.append(f"  Comment: {_one_line(a['comment'], 300)}")
     return "\n".join(lines)
@@ -933,16 +938,11 @@ def _fmt_risk_scenario(s: dict, base_url: str = "", tenant_id: str = "") -> str:
             lines.append(
                 f"  Latest run: ALE mean {_fmt_amount(run.get('aleMean'))}"
                 + (
-                    f" (P10 {_fmt_amount(run.get('aleP10'))} / "
-                    f"P90 {_fmt_amount(run.get('aleP90'))})"
+                    f" (P10 {_fmt_amount(run.get('aleP10'))} / P90 {_fmt_amount(run.get('aleP90'))})"
                     if run.get("aleMean") is not None
                     else ""
                 )
-                + (
-                    f", LEF mean {_fmt_rate(run['lefMean'])}"
-                    if run.get("lefMean") is not None
-                    else ""
-                )
+                + (f", LEF mean {_fmt_rate(run['lefMean'])}" if run.get("lefMean") is not None else "")
                 + f", {run.get('coveredTechniqueCount', 0)} of "
                 f"{run.get('techniqueCount', 0)} techniques covered"
             )
@@ -957,10 +957,7 @@ def _fmt_risk_scenario(s: dict, base_url: str = "", tenant_id: str = "") -> str:
             for key, label in (("missing", "missing"), ("outdated", "outdated"))
             if readiness.get(key)
         )
-        lines.append(
-            f"  Readiness: {readiness.get('status', 'unknown')}"
-            + (f" ({detail})" if detail else "")
-        )
+        lines.append(f"  Readiness: {readiness.get('status', 'unknown')}" + (f" ({detail})" if detail else ""))
     return "\n".join(lines)
 
 
@@ -1009,9 +1006,7 @@ def _fmt_assessment(a: dict) -> str:
     if a.get("status"):
         lines.append(f"  Status: {a['status']}")
     if a.get("frameworkTitle"):
-        lines.append(
-            f"  Framework: {_one_line(a['frameworkTitle'], 200)} (id: {a.get('frameworkId')})"
-        )
+        lines.append(f"  Framework: {_one_line(a['frameworkTitle'], 200)} (id: {a.get('frameworkId')})")
     summary = _answer_summary(a)
     if summary:
         lines.append(
@@ -1024,23 +1019,13 @@ def _fmt_assessment(a: dict) -> str:
             lines.append(f"  Mean level (0-5): {mean:.2f}")
         distribution = summary.get("distribution")
         if distribution:
-            lines.append(
-                "  Requirements per level 0 to 5: "
-                + ", ".join(str(n) for n in distribution)
-            )
+            lines.append("  Requirements per level 0 to 5: " + ", ".join(str(n) for n in distribution))
     if a.get("createdAt"):
         author = _fmt_actor(a.get("createdBy"), a.get("createdByServiceAccount"))
-        lines.append(
-            f"  Created: {str(a['createdAt'])[:10]}" + (f" by {author}" if author else "")
-        )
+        lines.append(f"  Created: {str(a['createdAt'])[:10]}" + (f" by {author}" if author else ""))
     if a.get("publishedAt"):
-        publisher = _fmt_actor(
-            a.get("publishedBy"), a.get("publishedByServiceAccount")
-        )
-        lines.append(
-            f"  Published: {str(a['publishedAt'])[:10]}"
-            + (f" by {publisher}" if publisher else "")
-        )
+        publisher = _fmt_actor(a.get("publishedBy"), a.get("publishedByServiceAccount"))
+        lines.append(f"  Published: {str(a['publishedAt'])[:10]}" + (f" by {publisher}" if publisher else ""))
     if a.get("updatedAt"):
         lines.append(f"  Updated: {str(a['updatedAt'])[:10]}")
     return "\n".join(lines)
@@ -1090,16 +1075,10 @@ def _fmt_supporting_asset(a: dict, base_url: str = "", tenant_id: str = "") -> s
     details = [
         f"{_one_line(key, 60)} {_one_line(value, 160)}"
         for key, value in properties.items()
-        if key != "family"
-        and value is not None
-        and value != ""
-        and not isinstance(value, (list, dict))
+        if key != "family" and value is not None and value != "" and not isinstance(value, (list, dict))
     ]
     if details:
-        lines.append(
-            f"  Properties ({_one_line(properties.get('family'), 40, 'unknown')}): "
-            + ", ".join(details[:12])
-        )
+        lines.append(f"  Properties ({_one_line(properties.get('family'), 40, 'unknown')}): " + ", ".join(details[:12]))
     return "\n".join(lines)
 
 

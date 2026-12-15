@@ -30,25 +30,18 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
-from app.services.presentation_patch import (
-    PresentationPatchError,
-    PresentationPatchNoChangeError,
-    apply_operations,
-    canonical,
-    resolve_block_slot,
-    summarize_patch,
-    verify_untouched,
-)
-from app.services.presentation_pictures import (
-    PictureFacts,
-    canonical_file_reference,
-    describe_location,
-    is_file_reference_key,
-    normalize_file_reference,
-    picture_placements,
-    slide_file_references,
-)
+from app.services.presentation_patch import (PresentationPatchError,
+                                             PresentationPatchNoChangeError,
+                                             apply_operations, canonical,
+                                             resolve_block_slot,
+                                             summarize_patch, verify_untouched)
+from app.services.presentation_pictures import (PictureFacts,
+                                                canonical_file_reference,
+                                                describe_location,
+                                                is_file_reference_key,
+                                                normalize_file_reference,
+                                                picture_placements,
+                                                slide_file_references)
 from app.services.presentation_spec import validate_spec
 
 # ── Fixtures ─────────────────────────────────────────────────────────────────
@@ -813,7 +806,10 @@ def _edit_recording_lookups(monkeypatch, operations: list[dict]):
     monkeypatch.setattr(presentations_module, "verify_file_references", _verify)
     monkeypatch.setattr(presentation_pictures, "load_picture_facts", _load)
     executor = _tools(monkeypatch, user_id, _FakeSession(_deck_lookup(existing)))
-    ops = [{key: (ids.get(value, value) if isinstance(value, str) else value) for key, value in op.items()} for op in operations]
+    ops = [
+        {key: (ids.get(value, value) if isinstance(value, str) else value) for key, value in op.items()}
+        for op in operations
+    ]
     result = _run(executor, "edit_presentation", {"presentation_id": str(existing.id), "operations": ops})
     return result, asked, ids
 
@@ -960,7 +956,10 @@ def test_the_gone_line_names_every_place_of_the_gone_files():
 
     ids = _ids()
     spec = _picture_deck(ids)
-    gone = [("slides.1.blocks.1.file_id", "content", ids["shot"]), ("slides.2.blocks.0.items.0.file_id", "content", ids["acme"])]
+    gone = [
+        ("slides.1.blocks.1.file_id", "content", ids["shot"]),
+        ("slides.2.blocks.0.items.0.file_id", "content", ids["acme"]),
+    ]
     line = gone_pictures_line(spec, gone)
     assert line.startswith("2 pictures are no longer on the platform")
     assert "slide 2 block 2 (image)" in line and "slide 3 block 1 (logo_grid) item 1" in line
@@ -974,9 +973,8 @@ def test_a_swap_to_a_file_the_writer_cannot_vouch_for_is_refused_and_saves_nothi
     to an invented id or to a file the writer cannot read would otherwise hand
     that file to every reader. Refused by the real verifier, nothing saved, and
     no "swap the picture already there" hint - the refused id is the swap's own."""
-    from fastapi import HTTPException
-
     import app.services.file_access as file_access
+    from fastapi import HTTPException
 
     ids = _ids()
     user_id = uuid.uuid4()
@@ -1035,7 +1033,8 @@ def test_a_swap_of_a_file_not_shown_is_a_no_op_result_not_a_failure(monkeypatch)
 def test_capture_lists_the_pictures_of_the_captured_slides(monkeypatch):
     from contextlib import asynccontextmanager
 
-    from app.services import presentation_export, presentation_pictures, presentations
+    from app.services import (presentation_export, presentation_pictures,
+                              presentations)
     from app.services.builtin_tools import _shared, build_presentation_tools
 
     ids = _ids()
@@ -1086,7 +1085,8 @@ def _capture_with_a_save_in_between(monkeypatch, *, loads: list, rendered_revisi
     *rendered_revision*. Returns the result and the file ids looked up."""
     from contextlib import asynccontextmanager
 
-    from app.services import presentation_export, presentation_pictures, presentations
+    from app.services import (presentation_export, presentation_pictures,
+                              presentations)
     from app.services.builtin_tools import _shared, build_presentation_tools
 
     user_id = uuid.uuid4()
@@ -1192,7 +1192,10 @@ def test_a_list_over_several_slides_names_the_slides_whose_pictures_it_left_out(
     spec, ids = _logo_wall_deck([10, 10, 10])
     listed = format_picture_list(picture_placements(spec), {}, spec=spec, scope="this deck")
     assert listed.count("\n- `") == 16, "the first sixteen files are described"
-    assert '- and 14 more file(s), on slides 2, 3: get_presentation(slides="2") lists every picture of one slide.' in listed
+    assert (
+        '- and 14 more file(s), on slides 2, 3: get_presentation(slides="2") lists every picture of one slide.'
+        in listed
+    )
     assert ids[2][9] not in listed
 
 
@@ -1233,7 +1236,8 @@ def test_a_withheld_file_is_told_by_what_it_is_never_by_its_name(monkeypatch):
     reader's is "a file generated by another user", an asset of a template they
     cannot open keeps its role - and neither line invents a name or notes."""
     from app.services import presentation_pictures
-    from app.services.builtin_tools.presentation import picture_facts_line, picture_name
+    from app.services.builtin_tools.presentation import (picture_facts_line,
+                                                         picture_name)
 
     ids = _ids()
     theirs = _facts(ids["shot"], None, origin="generated", role=None)
@@ -1266,9 +1270,8 @@ def _spec_model_fields() -> set[str]:
     """Every field name of every model reachable from the spec models."""
     import typing
 
-    from pydantic import BaseModel
-
     from app.services import presentation_spec
+    from pydantic import BaseModel
 
     seen: set[type] = set()
     names: set[str] = set()
@@ -1483,10 +1486,9 @@ def test_an_admin_is_told_the_pictures_of_a_colleague_s_private_template():
     """On the REST surface an admin reads a colleague's deck dressed in its
     template - palette and name - so the alt text of its pictures follows the
     same bypass instead of falling back to their role."""
-    from sqlalchemy.dialects import postgresql
-
     from app.models.template_container import TEMPLATE_ASSET_SOURCE
     from app.services.presentation_pictures import load_picture_facts
+    from sqlalchemy.dialects import postgresql
 
     private_tpl = uuid.uuid4()
     asset = SimpleNamespace(
@@ -1533,7 +1535,8 @@ def test_the_rest_deck_response_takes_the_admin_bypass_for_its_pictures_and_the_
         node
         for node in ast.walk(tools)
         if isinstance(node, ast.Call)
-        and getattr(node.func, "id", getattr(node.func, "attr", None)) in {"load_picture_facts", "load_quote_picture_labels"}
+        and getattr(node.func, "id", getattr(node.func, "attr", None))
+        in {"load_picture_facts", "load_quote_picture_labels"}
     ]
     assert calls
     assert all(keyword.arg != "is_admin" for call in calls for keyword in call.keywords)

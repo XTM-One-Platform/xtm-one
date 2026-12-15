@@ -13,26 +13,21 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-import pytest
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.models.agent import Agent
 from app.models.assignment import Assignment
 from app.models.fleet import Fleet, FleetMember
 from app.models.user import User
-from app.services.fleets import (
-    FLEET_HEALTH_ANSWERED_NAME,
-    FLEET_HEALTH_CHECK_NAME,
-    FLEET_PAST_DUE_NAME,
-    backfill_fleet_health_advisory,
-    fleet_health_answered_prompt,
-    fleet_health_check_prompt,
-    fleet_past_due_prompt,
-    fleet_past_due_trigger,
-)
+from app.services.fleets import (FLEET_HEALTH_ANSWERED_NAME,
+                                 FLEET_HEALTH_CHECK_NAME, FLEET_PAST_DUE_NAME,
+                                 backfill_fleet_health_advisory,
+                                 fleet_health_answered_prompt,
+                                 fleet_health_check_prompt,
+                                 fleet_past_due_prompt, fleet_past_due_trigger)
 from app.services.workspaces import create_workspace
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

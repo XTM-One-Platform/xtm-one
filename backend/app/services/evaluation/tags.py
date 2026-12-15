@@ -26,10 +26,9 @@ from __future__ import annotations
 
 import uuid
 
+from app.models.evaluation import EvaluationAgent
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.evaluation import EvaluationAgent
 
 # Keys never accepted as free-form tags. Baseline is set only through the agent.
 RESERVED_TAG_KEYS: frozenset[str] = frozenset({"baseline"})
@@ -52,11 +51,7 @@ def strip_reserved_keys(tags: dict | None) -> dict[str, str] | None:
     """
     if not tags:
         return None
-    cleaned = {
-        str(k): _coerce_value(v)
-        for k, v in tags.items()
-        if str(k) not in RESERVED_TAG_KEYS
-    }
+    cleaned = {str(k): _coerce_value(v) for k, v in tags.items() if str(k) not in RESERVED_TAG_KEYS}
     return cleaned or None
 
 
@@ -94,9 +89,7 @@ async def load_evaluation_tags(
     ids = list(evaluation_ids)
     if not ids:
         return {}
-    rows = await db.execute(
-        select(Evaluation.id, Evaluation.tags).where(Evaluation.id.in_(ids))
-    )
+    rows = await db.execute(select(Evaluation.id, Evaluation.tags).where(Evaluation.id.in_(ids)))
     return {rid: (tags or {}) for rid, tags in rows.all()}
 
 

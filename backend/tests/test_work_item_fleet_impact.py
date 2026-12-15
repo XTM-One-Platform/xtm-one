@@ -7,7 +7,6 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import platform_events
 from app.services import work_item as wi
 from app.services import work_item_fleet_impact as fi

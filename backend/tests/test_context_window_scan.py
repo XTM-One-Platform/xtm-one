@@ -17,29 +17,27 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-from openai.types import Model
-from pydantic import ValidationError
-
 from app.api import deps
 from app.api.v1 import settings as settings_api
-from app.api.v1.schemas.settings import LLMProviderRequest, LLMProviderUpdateRequest
+from app.api.v1.schemas.settings import (LLMProviderRequest,
+                                         LLMProviderUpdateRequest)
 from app.core.database import get_db
 from app.llm import context_window_scan
 from app.llm.anthropic_provider import AnthropicProvider
 from app.llm.base import BaseLLMProvider
-from app.llm.context_window_scan import ScannedContextWindow, scan_context_windows
+from app.llm.context_window_scan import (ScannedContextWindow,
+                                         scan_context_windows)
 from app.llm.custom_openai_provider import CustomOpenAIProvider
 from app.llm.gemini_provider import GeminiProvider
-from app.llm.model_limits import (
-    MAX_CONTEXT_WINDOW_TOKENS,
-    parse_token_count,
-    reported_context_window,
-    resolve_snapshot_context_window,
-)
+from app.llm.model_limits import (MAX_CONTEXT_WINDOW_TOKENS, parse_token_count,
+                                  reported_context_window,
+                                  resolve_snapshot_context_window)
 from app.llm.openai_provider import OpenAIProvider
 from app.llm.openrouter_provider import OpenRouterProvider
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from openai.types import Model
+from pydantic import ValidationError
 
 # ---------------------------------------------------------------------------
 # What an administrator types
@@ -119,8 +117,17 @@ def test_anything_else_is_not_a_token_count(typed):
 
 @pytest.mark.parametrize(
     "listed,tokens",
-    [(128_000, 128_000), (128_000.0, 128_000), ("128000", None), ("128K", None), (True, None),
-     (0, None), (MAX_CONTEXT_WINDOW_TOKENS + 1, None), (None, None), ({"tokens": 1}, None)],
+    [
+        (128_000, 128_000),
+        (128_000.0, 128_000),
+        ("128000", None),
+        ("128K", None),
+        (True, None),
+        (0, None),
+        (MAX_CONTEXT_WINDOW_TOKENS + 1, None),
+        (None, None),
+        ({"tokens": 1}, None),
+    ],
 )
 def test_a_listed_window_is_only_a_whole_number_in_bounds(listed, tokens):
     assert reported_context_window(listed) == tokens
@@ -195,11 +202,13 @@ async def test_a_custom_endpoint_reports_the_windows_of_its_raw_listing(monkeypa
 
 async def test_anthropic_reports_max_input_tokens(monkeypatch):
     provider = AnthropicProvider(api_key="sk-ant-test")
-    page = SimpleNamespace(data=[
-        SimpleNamespace(id="claude-a", max_input_tokens=1_000_000),
-        SimpleNamespace(id="claude-b", max_input_tokens=None),
-        SimpleNamespace(id="claude-c"),
-    ])
+    page = SimpleNamespace(
+        data=[
+            SimpleNamespace(id="claude-a", max_input_tokens=1_000_000),
+            SimpleNamespace(id="claude-b", max_input_tokens=None),
+            SimpleNamespace(id="claude-c"),
+        ]
+    )
     listing = AsyncMock(return_value=page)
     monkeypatch.setattr(provider.client.models, "list", listing)
 
@@ -390,9 +399,7 @@ def test_a_failed_listing_is_said_without_the_provider_s_answer(stored_provider)
     config, _reveal = stored_provider
     _RouteProvider.error = RuntimeError("upstream said: key sk-or-stored is revoked")
 
-    resp = _client(_user(admin=True), config).post(
-        _SCAN.format(id=config.id), json={"models": ["gpt-4o"]}
-    )
+    resp = _client(_user(admin=True), config).post(_SCAN.format(id=config.id), json={"models": ["gpt-4o"]})
 
     assert resp.status_code == 200
     assert resp.json()["live_lookup"] == "failed"
@@ -403,9 +410,7 @@ def test_a_failed_listing_is_said_without_the_provider_s_answer(stored_provider)
 def test_a_non_admin_cannot_scan(stored_provider):
     config, reveal = stored_provider
 
-    resp = _client(_user(admin=False), config).post(
-        _SCAN.format(id=config.id), json={"models": ["gpt-4o"]}
-    )
+    resp = _client(_user(admin=False), config).post(_SCAN.format(id=config.id), json={"models": ["gpt-4o"]})
 
     assert resp.status_code == 403
     assert reveal.await_count == 0
@@ -414,9 +419,7 @@ def test_a_non_admin_cannot_scan(stored_provider):
 
 @pytest.mark.parametrize("provider_id", ["00000000-0000-0000-0000-000000000000", "not-a-uuid"])
 def test_an_unknown_provider_is_not_found(stored_provider, provider_id):
-    resp = _client(_user(admin=True), None).post(
-        _SCAN.format(id=provider_id), json={"models": ["gpt-4o"]}
-    )
+    resp = _client(_user(admin=True), None).post(_SCAN.format(id=provider_id), json={"models": ["gpt-4o"]})
 
     assert resp.status_code == 404
     assert resp.json() == {"detail": "Provider config not found"}
@@ -424,8 +427,16 @@ def test_an_unknown_provider_is_not_found(stored_provider, provider_id):
 
 @pytest.mark.parametrize(
     "body",
-    [{}, {"models": []}, {"models": [""]}, {"models": ["   "]}, {"models": ["m" * 256]},
-     {"models": ["m"] * 1001}, {"models": "gpt-4o"}, {"models": [None]}],
+    [
+        {},
+        {"models": []},
+        {"models": [""]},
+        {"models": ["   "]},
+        {"models": ["m" * 256]},
+        {"models": ["m"] * 1001},
+        {"models": "gpt-4o"},
+        {"models": [None]},
+    ],
 )
 def test_a_malformed_scan_is_refused_with_a_422(stored_provider, body):
     config, reveal = stored_provider
@@ -438,7 +449,8 @@ def test_a_malformed_scan_is_refused_with_a_422(stored_provider, body):
 
 def test_the_scan_route_is_behind_the_ai_switch():
     route = next(
-        r for r in settings_api.router.routes
+        r
+        for r in settings_api.router.routes
         if getattr(r, "path", "") == "/llm-providers/{provider_id}/context-windows/scan"
     )
     calls = {d.call for d in route.dependant.dependencies}

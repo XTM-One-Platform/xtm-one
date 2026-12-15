@@ -93,16 +93,16 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from sqlalchemy import Text, and_, cast, func, select, update
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.sql.elements import ColumnElement
-
 from app.models.file_attachment import FileAttachment
 from app.models.presentation import Presentation
 from app.models.report import Report
-from app.models.template_container import TEMPLATE_ASSET_SOURCE, TemplateContainer
+from app.models.template_container import (TEMPLATE_ASSET_SOURCE,
+                                           TemplateContainer)
 from app.services.presentation_spec import layout_catalog
 from app.services.template_containers import PRESENTATION_KIND
+from sqlalchemy import Text, and_, cast, func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.elements import ColumnElement
 
 logger = logging.getLogger(__name__)
 
@@ -185,9 +185,7 @@ def _build_layouts() -> list[dict[str, Any]]:
     layouts: list[dict[str, Any]] = []
     for layout_id, fields in layout_catalog().items():
         name, use_for = _LAYOUT_LABELS.get(layout_id, (layout_id, ""))
-        layouts.append(
-            {"id": layout_id, "name": name, "fields": fields, "use_for": use_for}
-        )
+        layouts.append({"id": layout_id, "name": name, "fields": fields, "use_for": use_for})
     return layouts
 
 
@@ -284,8 +282,8 @@ _FILIGRAN_ASSETS_GUIDANCE = (
     f"{_PICK_BY_DESCRIPTION} The partner, integration "
     "and customer logos are assets of this template too (roles `partner_logo`, "
     "`integration_logo`, `customer_logo`, transparent backgrounds): list one "
-    "family with `get_template(role=\"integration_logo\")` or search the "
-    "captions with `get_template(query=\"crowdstrike\")`, then place the file "
+    'family with `get_template(role="integration_logo")` or search the '
+    'captions with `get_template(query="crowdstrike")`, then place the file '
     "ids in a `logo_grid` block."
 )
 
@@ -929,7 +927,9 @@ def _shot_style(palette: str) -> str:
     )
 
 
-_FILIGRAN_SHOT_STYLE = _shot_style("Deep navy shadows with restrained cyan and turquoise highlights, never saturated neon.")
+_FILIGRAN_SHOT_STYLE = _shot_style(
+    "Deep navy shadows with restrained cyan and turquoise highlights, never saturated neon."
+)
 _THREAD_SHOT_STYLE = _shot_style(
     "Near-black shadows with stage-light accents in cyan, purple and lime, bold but never saturated neon."
 )
@@ -938,6 +938,7 @@ _XTM_ONE_SHOT_STYLE = _shot_style("Deep navy shadows with restrained purple and 
 
 def _shots(style: str) -> dict[str, Any]:
     return {"style": style, "avoid": list(_AI_CLICHES)}
+
 
 _FILIGRAN_VIDEO_GUIDANCE = (
     "A demo narrated by a product manager: value and mechanism, never the action on screen; camera static unless "
@@ -997,8 +998,18 @@ _FILIGRAN_FILM_MOTION: dict[str, Any] = {
     "beat_sync": "cuts",
     "motion_blur": "on",
 }
-_EVENT_LOOP_MOTION: dict[str, Any] = {"personality": "energetic", "logo": "mask", "beat_sync": "all", "motion_blur": "on"}
-_XTM_ONE_FILM_MOTION: dict[str, Any] = {"personality": "cinematic", "accent": "sweep", "beat_sync": "cuts", "motion_blur": "on"}
+_EVENT_LOOP_MOTION: dict[str, Any] = {
+    "personality": "energetic",
+    "logo": "mask",
+    "beat_sync": "all",
+    "motion_blur": "on",
+}
+_XTM_ONE_FILM_MOTION: dict[str, Any] = {
+    "personality": "cinematic",
+    "accent": "sweep",
+    "beat_sync": "cuts",
+    "motion_blur": "on",
+}
 _BRIEFING_MOTION: dict[str, Any] = {"personality": "calm"}
 _SOCIAL_MOTION: dict[str, Any] = {
     "personality": "energetic",
@@ -1043,7 +1054,12 @@ BUILTIN_TEMPLATE_CONTAINERS.extend(
                         # A demo told as a product manager tells it live: calm moves and calm crossfades, the
                         # footage at its own speed.
                         "pace": "calm",
-                        "theme": {"mode": "dark", "background": "aurora", "watermark": "bottom_right", "motion": _FILIGRAN_MOTION},
+                        "theme": {
+                            "mode": "dark",
+                            "background": "aurora",
+                            "watermark": "bottom_right",
+                            "motion": _FILIGRAN_MOTION,
+                        },
                         "default_transition": {"type": "crossfade", "pace": "calm"},
                         "captions": {"enabled": True, "burn_in": True, "style": "pill", "position": "bottom"},
                         "voiceover": {
@@ -1125,7 +1141,12 @@ BUILTIN_TEMPLATE_CONTAINERS.extend(
                     "aspect_ratios": ["16:9", "9:16", "1:1"],
                     "purposes": ["event", "launch"],
                     "defaults": {
-                        "theme": {"mode": "dark", "background": "mosaic", "watermark": "top_right", "motion": _THREAD_MOTION},
+                        "theme": {
+                            "mode": "dark",
+                            "background": "mosaic",
+                            "watermark": "top_right",
+                            "motion": _THREAD_MOTION,
+                        },
                         "default_transition": {"type": "auto", "pace": "dynamic"},
                         "captions": {"enabled": True, "burn_in": True, "style": "bar", "position": "bottom"},
                         "voiceover": {
@@ -1200,7 +1221,12 @@ BUILTIN_TEMPLATE_CONTAINERS.extend(
                     "aspect_ratios": ["16:9", "9:16", "1:1", "4:5"],
                     "purposes": ["product_demo"],
                     "defaults": {
-                        "theme": {"mode": "dark", "background": "mesh", "watermark": "bottom_right", "motion": _XTM_ONE_MOTION},
+                        "theme": {
+                            "mode": "dark",
+                            "background": "mesh",
+                            "watermark": "bottom_right",
+                            "motion": _XTM_ONE_MOTION,
+                        },
                         "default_transition": {"type": "auto", "pace": "calm"},
                         "captions": {"enabled": True, "burn_in": True, "style": "pill", "position": "bottom"},
                         "voiceover": {
@@ -1312,7 +1338,12 @@ BUILTIN_TEMPLATE_CONTAINERS.extend(
                     "aspect_ratios": ["16:9", "9:16", "1:1"],
                     "purposes": ["brand_film", "launch"],
                     "defaults": {
-                        "theme": {"mode": "dark", "background": "aurora", "watermark": "bottom_right", "motion": _FILIGRAN_FILM_MOTION},
+                        "theme": {
+                            "mode": "dark",
+                            "background": "aurora",
+                            "watermark": "bottom_right",
+                            "motion": _FILIGRAN_FILM_MOTION,
+                        },
                         "default_transition": {"type": "auto", "pace": "classic"},
                         "captions": {"enabled": True, "burn_in": True, "style": "pill", "position": "bottom"},
                         "voiceover": {
@@ -1369,7 +1400,12 @@ BUILTIN_TEMPLATE_CONTAINERS.extend(
                     "aspect_ratios": ["16:9", "9:16"],
                     "purposes": ["event"],
                     "defaults": {
-                        "theme": {"mode": "dark", "background": "aurora", "watermark": "none", "motion": _EVENT_LOOP_MOTION},
+                        "theme": {
+                            "mode": "dark",
+                            "background": "aurora",
+                            "watermark": "none",
+                            "motion": _EVENT_LOOP_MOTION,
+                        },
                         "default_transition": {"type": "auto", "pace": "dynamic"},
                         "voiceover": {"enabled": False},
                         "captions": {"enabled": False},
@@ -1417,7 +1453,12 @@ BUILTIN_TEMPLATE_CONTAINERS.extend(
                     "aspect_ratios": ["16:9", "9:16", "1:1", "4:5"],
                     "purposes": ["brand_film", "launch", "event"],
                     "defaults": {
-                        "theme": {"mode": "dark", "background": "mesh", "watermark": "bottom_right", "motion": _XTM_ONE_FILM_MOTION},
+                        "theme": {
+                            "mode": "dark",
+                            "background": "mesh",
+                            "watermark": "bottom_right",
+                            "motion": _XTM_ONE_FILM_MOTION,
+                        },
                         "default_transition": {"type": "auto", "pace": "classic"},
                         "captions": {"enabled": True, "burn_in": True, "style": "pill", "position": "bottom"},
                         "voiceover": {
@@ -1469,7 +1510,12 @@ BUILTIN_TEMPLATE_CONTAINERS.extend(
                     "aspect_ratios": ["16:9", "9:16", "1:1"],
                     "purposes": ["explainer"],
                     "defaults": {
-                        "theme": {"mode": "dark", "background": "grid", "watermark": "bottom_right", "motion": _BRIEFING_MOTION},
+                        "theme": {
+                            "mode": "dark",
+                            "background": "grid",
+                            "watermark": "bottom_right",
+                            "motion": _BRIEFING_MOTION,
+                        },
                         "default_transition": {"type": "auto", "pace": "calm"},
                         "captions": {"enabled": True, "burn_in": True, "style": "bar", "position": "bottom"},
                         "voiceover": {
@@ -1516,7 +1562,12 @@ BUILTIN_TEMPLATE_CONTAINERS.extend(
                     "aspect_ratios": ["9:16", "1:1", "4:5", "16:9"],
                     "purposes": ["social", "launch"],
                     "defaults": {
-                        "theme": {"mode": "dark", "background": "gradient", "watermark": "top_right", "motion": _SOCIAL_MOTION},
+                        "theme": {
+                            "mode": "dark",
+                            "background": "gradient",
+                            "watermark": "top_right",
+                            "motion": _SOCIAL_MOTION,
+                        },
                         "default_transition": {"type": "auto", "pace": "dynamic"},
                         "captions": {"enabled": True, "burn_in": True, "style": "outline", "position": "bottom"},
                         "voiceover": {"style": "Upbeat and punchy, a quick confident pace.", "speed": 1.08},
@@ -1733,9 +1784,7 @@ async def remove_unshipped_builtin_containers(db: AsyncSession, *, platform_mode
 
 
 async def _load_company_managed(db: AsyncSession) -> list[TemplateContainer]:
-    result = await db.execute(
-        select(TemplateContainer).where(TemplateContainer.is_company_managed.is_(True))
-    )
+    result = await db.execute(select(TemplateContainer).where(TemplateContainer.is_company_managed.is_(True)))
     return list(result.scalars().all())
 
 
@@ -1787,9 +1836,7 @@ async def _drop_unshipped(
     return removed, retired
 
 
-async def seed_builtin_template_containers(
-    db: AsyncSession, *, platform_mode: str = "copilot"
-) -> int:
+async def seed_builtin_template_containers(db: AsyncSession, *, platform_mode: str = "copilot") -> int:
     """Synchronize the built-in template containers. Returns rows inserted.
 
     Which containers exist is decided per container by ``platform_targets``
@@ -1813,11 +1860,7 @@ async def seed_builtin_template_containers(
     # ── Phase 1: drop built-in containers that are no longer declared ────────
     removed, retired = await _drop_unshipped(db, managed, current_slugs, platform_mode, purge_keys)
 
-    by_slug = {
-        slug: container
-        for container in managed
-        if (slug := _extract_slug(container)) is not None
-    }
+    by_slug = {slug: container for container in managed if (slug := _extract_slug(container)) is not None}
 
     # ── Phase 2: upsert ──────────────────────────────────────────────────────
     inserted = 0
@@ -1900,9 +1943,7 @@ async def seed_builtin_template_containers(
 async def _count_rows_bound_to(db: AsyncSession, model: type, container: TemplateContainer) -> int:
     """How many rows of *model* still point their ``template_container_id`` at *container*."""
     result = await db.execute(
-        select(func.count())
-        .select_from(model)
-        .where(model.template_container_id == container.id)
+        select(func.count()).select_from(model).where(model.template_container_id == container.id)
     )
     return int(result.scalar_one() or 0)
 
@@ -1935,11 +1976,7 @@ async def _lock_container_row(db: AsyncSession, container: TemplateContainer) ->
     the move and released by the single commit, the lock also covers the gap
     between the count and the ``DELETE``, which the ORM only flushes at commit.
     """
-    await db.execute(
-        select(TemplateContainer.id)
-        .where(TemplateContainer.id == container.id)
-        .with_for_update()
-    )
+    await db.execute(select(TemplateContainer.id).where(TemplateContainer.id == container.id).with_for_update())
 
 
 async def _retire_emptied_container(db: AsyncSession, container: TemplateContainer) -> bool:
@@ -2014,9 +2051,7 @@ async def _retire_emptied_container(db: AsyncSession, container: TemplateContain
     return True
 
 
-async def _rehome_container_assets(
-    db: AsyncSession, retired: TemplateContainer, heir: TemplateContainer
-) -> int:
+async def _rehome_container_assets(db: AsyncSession, retired: TemplateContainer, heir: TemplateContainer) -> int:
     """Re-bind every asset row of *retired* to *heir*. Returns rows moved.
 
     The rows keep their ids and their object keys: a deck that placed one of

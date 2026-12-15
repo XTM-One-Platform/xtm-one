@@ -28,10 +28,10 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import assignment_run_resume as resume
 from app.services import platform_events as pe
-from app.services.background_checkpoint import COMPLETED_CALLS_KEY, HANDED_BACK_KEY, RESUMES_KEY
+from app.services.background_checkpoint import (COMPLETED_CALLS_KEY,
+                                                HANDED_BACK_KEY, RESUMES_KEY)
 
 
 def _resumed_once(calls: int = 12) -> dict:
@@ -259,7 +259,6 @@ async def test_a_delegated_run_ending_publishes_its_task_resumes(monkeypatch, st
     import asyncio
 
     import sqlalchemy.event
-
     from app.services import sub_agent
 
     hooks: list = []

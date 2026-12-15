@@ -13,11 +13,10 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from fastapi import Response
-
 from app.api.v1 import ctem_metrics
 from app.services import ctem_case_routing as routing
 from app.services import ctem_cases_view as view_of
+from fastapi import Response
 
 
 def _backlog(monkeypatch: pytest.MonkeyPatch, cases: list[str]) -> list[int]:

@@ -14,7 +14,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_evidence_health as health
 from app.services import ctem_signal_sources as sources
 from app.services.organization import profile as oc

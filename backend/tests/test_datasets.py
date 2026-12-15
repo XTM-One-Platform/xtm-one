@@ -14,18 +14,13 @@ import json
 import uuid
 import zipfile
 
-import pytest
-from fastapi import HTTPException, UploadFile
-from sqlalchemy import select
-
 import app.models  # noqa: F401 - register model metadata
+import pytest
 from app.api.v1 import datasets as datasets_api
 from app.api.v1 import evaluations as evaluations_api
-from app.api.v1.schemas.dataset import (
-    CreateDatasetRequest,
-    DatasetEntryRequest,
-    UpdateDatasetRequest,
-)
+from app.api.v1.schemas.dataset import (CreateDatasetRequest,
+                                        DatasetEntryRequest,
+                                        UpdateDatasetRequest)
 from app.api.v1.schemas.evaluation import CreateEvaluationRequest
 from app.models.agent import Agent
 from app.models.dataset import Dataset, DatasetEntry, EvaluationDataset
@@ -35,6 +30,8 @@ from app.models.evaluation import Evaluation, EvaluationAgent, EvaluationRun
 from app.models.flow import Flow
 from app.models.group import Group
 from app.models.user import User
+from fastapi import HTTPException, UploadFile
+from sqlalchemy import select
 from tests.scratch_database import scratch_database
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
@@ -100,9 +97,7 @@ async def _admin(session) -> User:
 
 async def _create_dataset(session, admin, **kwargs) -> dict:
     body = CreateDatasetRequest(name=kwargs.pop("name", "ds"), **kwargs)
-    return await datasets_api.create_dataset(
-        body=body, user=admin, db=session, _agentic_gate=None
-    )
+    return await datasets_api.create_dataset(body=body, user=admin, db=session, _agentic_gate=None)
 
 
 async def _create_evaluation(session, *, family=None) -> Evaluation:
@@ -148,9 +143,7 @@ async def test_link_rejects_conflicting_families():
     ],
     ids=["same-family", "dataset-family-less", "evaluation-family-less", "both-family-less"],
 )
-async def test_link_succeeds_when_families_match_or_either_side_has_none(
-    dataset_family, evaluation_family
-):
+async def test_link_succeeds_when_families_match_or_either_side_has_none(dataset_family, evaluation_family):
     sm, cleanup = await _make_db()
     try:
         async with sm() as s:
@@ -175,12 +168,8 @@ async def test_link_succeeds_when_families_match_or_either_side_has_none(
 
 
 async def _create_evaluation_linking(session, admin, *, family, dataset_ids) -> dict:
-    body = CreateEvaluationRequest(
-        name="Eval", family=family, scorer_selection=[], dataset_ids=dataset_ids
-    )
-    return await evaluations_api.create_evaluation(
-        body=body, user=admin, db=session, _agentic_gate=None
-    )
+    body = CreateEvaluationRequest(name="Eval", family=family, scorer_selection=[], dataset_ids=dataset_ids)
+    return await evaluations_api.create_evaluation(body=body, user=admin, db=session, _agentic_gate=None)
 
 
 async def test_create_evaluation_refuses_a_dataset_of_another_family():
@@ -209,16 +198,18 @@ async def test_create_evaluation_links_a_dataset_of_its_family_or_none(dataset_f
         async with sm() as s:
             admin = await _admin(s)
             created = await _create_dataset(s, admin, family=dataset_family)
-            resp = await _create_evaluation_linking(
-                s, admin, family="STIX_BUNDLE", dataset_ids=[created["id"]]
-            )
+            resp = await _create_evaluation_linking(s, admin, family="STIX_BUNDLE", dataset_ids=[created["id"]])
             linked = (
-                await s.execute(
-                    select(EvaluationDataset.dataset_id).where(
-                        EvaluationDataset.evaluation_id == uuid.UUID(resp["id"])
+                (
+                    await s.execute(
+                        select(EvaluationDataset.dataset_id).where(
+                            EvaluationDataset.evaluation_id == uuid.UUID(resp["id"])
+                        )
                     )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             assert [str(dataset_id) for dataset_id in linked] == [created["id"]]
     finally:
         await cleanup()
@@ -397,9 +388,7 @@ async def test_an_append_waits_for_the_one_in_progress_under_the_same_parent(app
                 appending = datasets_api.link_dataset_to_evaluation(
                     dataset_id=second, evaluation_id=str(evaluation.id), user=admin, db=s, _ai_gate=None
                 )
-                positions = select(EvaluationDataset.position).where(
-                    EvaluationDataset.evaluation_id == evaluation.id
-                )
+                positions = select(EvaluationDataset.position).where(EvaluationDataset.evaluation_id == evaluation.id)
             await in_progress.flush()
 
             task = asyncio.create_task(appending)
@@ -422,24 +411,17 @@ async def test_needs_family_flag_on_list_and_detail():
         async with sm() as s:
             admin = await _admin(s)
             no_family = await _create_dataset(s, admin, name="no-family", family=None)
-            with_family = await _create_dataset(
-                s, admin, name="with-family", family="PROSE"
-            )
+            with_family = await _create_dataset(s, admin, name="with-family", family="PROSE")
 
-            listing = await datasets_api.list_datasets(
-                search=None, family=None, user=admin, db=s
-            )
+            listing = await datasets_api.list_datasets(search=None, family=None, user=admin, db=s)
             by_id = {d["id"]: d for d in listing}
             assert by_id[no_family["id"]]["needs_family"] is True
             assert by_id[with_family["id"]]["needs_family"] is False
 
-            detail = await datasets_api.get_dataset(
-                dataset_id=no_family["id"], user=admin, db=s
-            )
+            detail = await datasets_api.get_dataset(dataset_id=no_family["id"], user=admin, db=s)
             assert detail["needs_family"] is True
     finally:
         await cleanup()
-
 
 
 async def test_linked_datasets_say_which_blocks_a_launch_and_which_conflicts():
@@ -469,21 +451,17 @@ async def test_linked_datasets_say_which_blocks_a_launch_and_which_conflicts():
                 _ai_gate=None,
             )
 
-            linked = await datasets_api.list_evaluation_datasets(
-                evaluation_id=str(evaluation.id), user=admin, db=s
-            )
+            linked = await datasets_api.list_evaluation_datasets(evaluation_id=str(evaluation.id), user=admin, db=s)
             by_name = {row["dataset_name"]: row for row in linked}
             assert {
-                name: (row["family"], row["needs_family"], row["family_conflict"])
-                for name, row in by_name.items()
+                name: (row["family"], row["needs_family"], row["family_conflict"]) for name, row in by_name.items()
             } == {
                 "same": ("STIX_BUNDLE", False, None),
                 "missing": (None, True, None),
                 "changed": (
                     "CLASSIFICATION",
                     False,
-                    "Dataset family 'CLASSIFICATION' conflicts with evaluation "
-                    "family 'STIX_BUNDLE'.",
+                    "Dataset family 'CLASSIFICATION' conflicts with evaluation family 'STIX_BUNDLE'.",
                 ),
             }
     finally:
@@ -545,9 +523,7 @@ async def test_create_dataset_reports_vocabulary_family_error_before_entry_label
                     admin,
                     family="PROSE",
                     label_vocabulary=["spam", "ham"],
-                    entries=[
-                        DatasetEntryRequest(expected_answer="something else entirely")
-                    ],
+                    entries=[DatasetEntryRequest(expected_answer="something else entirely")],
                 )
             assert exc.value.status_code == 422
             assert "CLASSIFICATION dataset" in exc.value.detail
@@ -556,8 +532,7 @@ async def test_create_dataset_reports_vocabulary_family_error_before_entry_label
 
 
 async def test_patch_family_omitted_leaves_it_unchanged():
-    """Omitting ``family`` from the PATCH body leaves the dataset's family untouched.
-    """
+    """Omitting ``family`` from the PATCH body leaves the dataset's family untouched."""
     sm, cleanup = await _make_db()
     try:
         async with sm() as s:
@@ -883,9 +858,7 @@ async def test_create_dataset_rejects_output_schema_on_non_structured_json():
                 output_schema={"type": "json_schema", "definition": {"type": "object"}},
             )
             with pytest.raises(HTTPException) as exc:
-                await datasets_api.create_dataset(
-                    body=body, user=admin, db=s, _agentic_gate=None
-                )
+                await datasets_api.create_dataset(body=body, user=admin, db=s, _agentic_gate=None)
             assert exc.value.status_code == 422
     finally:
         await cleanup()
@@ -940,9 +913,7 @@ async def test_patch_output_schema_accepted_for_structured_json_family():
             created = await _create_dataset(s, admin, family="STRUCTURED_JSON")
             resp = await datasets_api.update_dataset(
                 dataset_id=created["id"],
-                body=UpdateDatasetRequest(
-                    output_schema={"type": "json_schema", "definition": {"type": "object"}}
-                ),
+                body=UpdateDatasetRequest(output_schema={"type": "json_schema", "definition": {"type": "object"}}),
                 user=admin,
                 db=s,
                 _ai_gate=None,
@@ -1043,9 +1014,7 @@ async def test_validate_output_schema_rejects_retired_regex_type():
             with pytest.raises(HTTPException) as exc:
                 await datasets_api.update_dataset(
                     dataset_id=created["id"],
-                    body=UpdateDatasetRequest(
-                        output_schema={"type": "regex", "definition": "^ok$"}
-                    ),
+                    body=UpdateDatasetRequest(output_schema={"type": "regex", "definition": "^ok$"}),
                     user=admin,
                     db=s,
                     _ai_gate=None,
@@ -1158,9 +1127,7 @@ async def test_list_datasets_family_filter_includes_family_less():
             other = await _create_dataset(s, admin, name="other", family="PROSE")
             family_less = await _create_dataset(s, admin, name="family-less", family=None)
 
-            listing = await datasets_api.list_datasets(
-                search=None, family="STIX_BUNDLE", user=admin, db=s
-            )
+            listing = await datasets_api.list_datasets(search=None, family="STIX_BUNDLE", user=admin, db=s)
             ids = {d["id"] for d in listing}
             assert matching["id"] in ids
             assert family_less["id"] in ids
@@ -1179,9 +1146,7 @@ async def test_list_datasets_rejects_an_invalid_family_filter(family):
             admin = await _admin(s)
             await _create_dataset(s, admin, name="ds", family="STIX_BUNDLE")
             with pytest.raises(HTTPException) as exc:
-                await datasets_api.list_datasets(
-                    search=None, family=family, user=admin, db=s
-                )
+                await datasets_api.list_datasets(search=None, family=family, user=admin, db=s)
             assert exc.value.status_code == 422
     finally:
         await cleanup()
@@ -1197,9 +1162,7 @@ async def test_unlocking_read_only_dataset_applies_bundled_field_changes():
             created = await _create_dataset(s, admin, name="ds", is_read_only=True)
             resp = await datasets_api.update_dataset(
                 dataset_id=created["id"],
-                body=UpdateDatasetRequest(
-                    name="renamed", description="new desc", is_read_only=False
-                ),
+                body=UpdateDatasetRequest(name="renamed", description="new desc", is_read_only=False),
                 user=admin,
                 db=s,
                 _ai_gate=None,
@@ -1477,15 +1440,11 @@ async def test_add_entry_rejects_label_outside_vocabulary():
     try:
         async with sm() as s:
             admin = await _admin(s)
-            created = await _create_dataset(
-                s, admin, family="CLASSIFICATION", label_vocabulary=["spam", "ham"]
-            )
+            created = await _create_dataset(s, admin, family="CLASSIFICATION", label_vocabulary=["spam", "ham"])
             with pytest.raises(HTTPException) as exc:
                 await datasets_api.add_entry(
                     dataset_id=created["id"],
-                    body=DatasetEntryRequest(
-                        input_prompt="q", expected_answer="phishing"
-                    ),
+                    body=DatasetEntryRequest(input_prompt="q", expected_answer="phishing"),
                     user=admin,
                     db=s,
                     _ai_gate=None,
@@ -1501,9 +1460,7 @@ async def test_add_entry_accepts_label_within_vocabulary():
     try:
         async with sm() as s:
             admin = await _admin(s)
-            created = await _create_dataset(
-                s, admin, family="CLASSIFICATION", label_vocabulary=["spam", "ham"]
-            )
+            created = await _create_dataset(s, admin, family="CLASSIFICATION", label_vocabulary=["spam", "ham"])
             entry = await datasets_api.add_entry(
                 dataset_id=created["id"],
                 body=DatasetEntryRequest(input_prompt="q", expected_answer="spam"),
@@ -1524,9 +1481,7 @@ _BUNDLE = '{"type": "bundle", "id": "bundle--1", "objects": []}'
     [("STIX_BUNDLE", _BUNDLE, _BUNDLE), ("PROSE", "anything goes here", "still anything")],
     ids=["STIX_BUNDLE", "PROSE"],
 )
-async def test_entries_unaffected_by_vocabulary_on_non_classification_family(
-    family, answer, updated_answer
-):
+async def test_entries_unaffected_by_vocabulary_on_non_classification_family(family, answer, updated_answer):
     """Entries on a family with no declared vocabulary are not label-checked."""
     sm, cleanup = await _make_db()
     try:
@@ -1663,9 +1618,7 @@ ENTRY_SCHEMA = {
 
 
 async def _export(session, admin, dataset_id: str) -> bytes:
-    response = await datasets_api.export_dataset(
-        dataset_id=dataset_id, user=admin, db=session
-    )
+    response = await datasets_api.export_dataset(dataset_id=dataset_id, user=admin, db=session)
     chunks = [chunk async for chunk in response.body_iterator]
     return b"".join(c if isinstance(c, bytes) else c.encode() for c in chunks)
 
@@ -1745,9 +1698,7 @@ async def test_structured_json_round_trip_keeps_both_schema_levels():
                 family="STRUCTURED_JSON",
                 output_schema=SCHEMA,
                 entries=[
-                    DatasetEntryRequest(
-                        input_prompt="p1", expected_answer='{"verdict": "yes"}'
-                    ),
+                    DatasetEntryRequest(input_prompt="p1", expected_answer='{"verdict": "yes"}'),
                     DatasetEntryRequest(
                         input_prompt="p2",
                         # Held to its own schema, not the dataset's.
@@ -1766,12 +1717,16 @@ async def test_structured_json_round_trip_keeps_both_schema_levels():
         async with sm() as s:
             imported = await _import(s, admin, zip_bytes)
             rows = (
-                await s.execute(
-                    select(DatasetEntry)
-                    .where(DatasetEntry.dataset_id == uuid.UUID(imported["id"]))
-                    .order_by(DatasetEntry.position)
+                (
+                    await s.execute(
+                        select(DatasetEntry)
+                        .where(DatasetEntry.dataset_id == uuid.UUID(imported["id"]))
+                        .order_by(DatasetEntry.position)
+                    )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
 
         assert imported["family"] == "STRUCTURED_JSON"
         assert imported["output_schema"] == SCHEMA
@@ -1880,7 +1835,10 @@ _V2_MANIFEST = {
             "manifest entries[0]: expected_answer: Input should be a valid string",
         ),
         ({"entries": [{"position": 0, "files": "f0"}]}, "manifest entries[0]: files: Input should be a valid list"),
-        ({"entries": [{"position": 0, "files": [["f0"]]}]}, "manifest entries[0]: files.0: Input should be a valid string"),
+        (
+            {"entries": [{"position": 0, "files": [["f0"]]}]},
+            "manifest entries[0]: files.0: Input should be a valid string",
+        ),
         ({"files": [{"path": "files/f0_a.txt"}]}, "manifest files[0]: id: Field required"),
         ({"files": [{"id": 0, "path": "files/f0_a.txt"}]}, "manifest files[0]: id: Input should be a valid string"),
         # The former MD5 checksum is refused, never checked (#5257).
@@ -1900,9 +1858,7 @@ _V2_MANIFEST = {
                     "family": "CLASSIFICATION",
                     "label_vocabulary": ["spam"],
                 },
-                "entries": [
-                    {"position": 0, "input_prompt": "p", "expected_answer": '["phish"]'}
-                ],
+                "entries": [{"position": 0, "input_prompt": "p", "expected_answer": '["phish"]'}],
             },
             "phish",
         ),
@@ -1941,9 +1897,7 @@ _V2_MANIFEST = {
         "non-integer-position",
     ],
 )
-async def test_a_manifest_the_create_path_would_refuse_is_refused(
-    manifest_over: dict, expected: str
-):
+async def test_a_manifest_the_create_path_would_refuse_is_refused(manifest_over: dict, expected: str):
     """Import must not be a back door creating rows no other endpoint could."""
     sm, cleanup = await _make_db()
     try:
@@ -2298,9 +2252,7 @@ async def test_a_dataset_schema_change_does_not_check_entries_with_their_own():
                 admin,
                 family="STRUCTURED_JSON",
                 entries=[
-                    DatasetEntryRequest(
-                        input_prompt="q", expected_answer='{"verdict": 2}', output_schema=ENTRY_SCHEMA
-                    )
+                    DatasetEntryRequest(input_prompt="q", expected_answer='{"verdict": 2}', output_schema=ENTRY_SCHEMA)
                 ],
             )
             updated = await datasets_api.update_dataset(
@@ -2323,11 +2275,7 @@ async def test_a_save_that_keeps_the_stix_family_never_fails_on_an_entry_written
         async with sm() as s:
             admin = await _admin(s)
             created = await _create_dataset(s, admin, family="STIX_BUNDLE", is_read_only=True)
-            s.add(
-                DatasetEntry(
-                    dataset_id=uuid.UUID(created["id"]), position=0, expected_answer="not a bundle"
-                )
-            )
+            s.add(DatasetEntry(dataset_id=uuid.UUID(created["id"]), position=0, expected_answer="not a bundle"))
             await s.commit()
 
             updated = await datasets_api.update_dataset(

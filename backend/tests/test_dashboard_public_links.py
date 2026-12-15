@@ -10,8 +10,8 @@ inputs, and a visualization's options lose their link.
 from __future__ import annotations
 
 import pytest
-
-from app.services.dashboard_public_links import _without_links, asks_an_agent, public_definition
+from app.services.dashboard_public_links import (_without_links, asks_an_agent,
+                                                 public_definition)
 from app.services.dashboard_tokens import default_tokens
 
 
@@ -20,7 +20,10 @@ def test_a_result_loses_every_link_into_a_platform() -> None:
         "status": "ok",
         "shape": "rows",
         "open_url": "https://opencti.internal/dashboard/x",
-        "data": {"columns": [{"key": "name"}], "rows": [{"name": "APT29", "_url": "https://opencti.internal/x"}, "odd"]},
+        "data": {
+            "columns": [{"key": "name"}],
+            "rows": [{"name": "APT29", "_url": "https://opencti.internal/x"}, "odd"],
+        },
     }
     assert _without_links(result) == {
         "status": "ok",
@@ -35,21 +38,45 @@ def test_a_result_loses_every_link_into_a_platform() -> None:
     [
         (
             "distribution",
-            {"items": [{"label": "APT29", "value": 3.0, "entityType": "Intrusion-Set", "link": "https://opencti.internal/dashboard/id/1"}]},
+            {
+                "items": [
+                    {
+                        "label": "APT29",
+                        "value": 3.0,
+                        "entityType": "Intrusion-Set",
+                        "link": "https://opencti.internal/dashboard/id/1",
+                    }
+                ]
+            },
             {"items": [{"label": "APT29", "value": 3.0, "entityType": "Intrusion-Set"}]},
         ),
         (
             "events",
-            {"events": [{"label": "Report", "start": "2026-10-01", "link": "https://opencti.internal/r/1", "secondary": "x"}]},
+            {
+                "events": [
+                    {"label": "Report", "start": "2026-10-01", "link": "https://opencti.internal/r/1", "secondary": "x"}
+                ]
+            },
             {"events": [{"label": "Report", "start": "2026-10-01", "secondary": "x"}]},
         ),
         (
             "outcomes",
             {
-                "items": [{"label": "T1059", "success": 1.0, "id": "t1", "links": ["t2"], "link": "https://aev.internal/admin/simulations/s"}],
+                "items": [
+                    {
+                        "label": "T1059",
+                        "success": 1.0,
+                        "id": "t1",
+                        "links": ["t2"],
+                        "link": "https://aev.internal/admin/simulations/s",
+                    }
+                ],
                 "actions": [{"label": "Open", "link": "https://aev.internal/admin/findings"}],
             },
-            {"items": [{"label": "T1059", "success": 1.0, "id": "t1", "links": ["t2"]}], "actions": [{"label": "Open"}]},
+            {
+                "items": [{"label": "T1059", "success": 1.0, "id": "t1", "links": ["t2"]}],
+                "actions": [{"label": "Open"}],
+            },
         ),
     ],
     ids=["distribution", "events", "outcomes"],
@@ -81,7 +108,13 @@ def test_a_question_is_recognised_through_a_chain() -> None:
         "loop": {"type": "derived", "options": {"extends": "loop"}},
     }
     definition = {"dataSources": sources}
-    assert [asks_an_agent(definition, sid) for sid in ("q", "top", "top2", "plain", "missing")] == [True, True, True, False, False]
+    assert [asks_an_agent(definition, sid) for sid in ("q", "top", "top2", "plain", "missing")] == [
+        True,
+        True,
+        True,
+        False,
+        False,
+    ]
     # A chain longer than any the definition allows is treated as reading an agent: refused, never followed forever.
     assert asks_an_agent(definition, "loop") is True
 
@@ -92,12 +125,22 @@ def test_a_visitor_receives_what_draws_and_nothing_else() -> None:
         "title": "Ops",
         "dataSources": {"p": {"type": "platform", "name": "Reports", "options": {"integration_id": "secret-id"}}},
         "visualizations": {
-            "v": {"type": "xtm.singlevalue", "dataSources": {"primary": "p"}, "options": {"link": {"url": "/x"}, "unit": "%"}, "eventHandlers": [{}]},
+            "v": {
+                "type": "xtm.singlevalue",
+                "dataSources": {"primary": "p"},
+                "options": {"link": {"url": "/x"}, "unit": "%"},
+                "eventHandlers": [{}],
+            },
         },
         "inputs": {"i": {"type": "input.text", "token": "t"}},
         "layout": {
             "globalInputs": ["i"],
-            "layoutDefinitions": {"l": {"type": "absolute", "structure": [{"item": "v"}, {"item": "i", "type": "input"}, {"item": "line", "type": "line"}]}},
+            "layoutDefinitions": {
+                "l": {
+                    "type": "absolute",
+                    "structure": [{"item": "v"}, {"item": "i", "type": "input"}, {"item": "line", "type": "line"}],
+                }
+            },
         },
         "expressions": {"tokens": {"x": "$t$"}, "conditions": {"c": {"value": "isSet($t$)"}}},
     }
@@ -108,6 +151,11 @@ def test_a_visitor_receives_what_draws_and_nothing_else() -> None:
         "dataSources": {"p": {"type": "static", "name": "Reports", "options": {"shape": "number", "data": {}}}},
         "visualizations": {"v": {"type": "xtm.singlevalue", "dataSources": {"primary": "p"}, "options": {"unit": "%"}}},
         "inputs": {},
-        "layout": {"globalInputs": [], "layoutDefinitions": {"l": {"type": "absolute", "structure": [{"item": "v"}, {"item": "line", "type": "line"}]}}},
+        "layout": {
+            "globalInputs": [],
+            "layoutDefinitions": {
+                "l": {"type": "absolute", "structure": [{"item": "v"}, {"item": "line", "type": "line"}]}
+            },
+        },
         "expressions": {"conditions": {"c": {"value": "isSet($t$)"}}},
     }

@@ -17,10 +17,12 @@ from itertools import pairwise
 
 import numpy as np
 import pytest
-
 from app.services.video_studio import scroll_pacing
 from app.services.video_studio.scroll_pacing import Scroll
-from tests.test_video_studio_scroll_pacing_6408 import FRAME, HEADER_CSS, PAGE_CSS, RATIO, _decoded, _jpeg, _page, _view
+from tests.test_video_studio_scroll_pacing_6408 import (FRAME, HEADER_CSS,
+                                                        PAGE_CSS, RATIO,
+                                                        _decoded, _jpeg, _page,
+                                                        _view)
 
 
 def _take(tmp_path, page, offset, *, paint_fps: float, start: float, end: float, lag: float = 0.0, until: float = 4.0):
@@ -37,7 +39,14 @@ def _take(tmp_path, page, offset, *, paint_fps: float, start: float, end: float,
     while s <= end + 0.2 + 1e-9:
         samples.append([round(s, 4), offset(s + lag), 0, []])
         s += 1 / scroll_pacing.SCROLL_SAMPLE_HZ
-    event = {"step": 0, "action": "scroll", "ok": True, "t0": start, "t1": end, "scrolls": [{"t": [start - 0.1, end + 0.2], "samples": samples}]}
+    event = {
+        "step": 0,
+        "action": "scroll",
+        "ok": True,
+        "t0": start,
+        "t1": end,
+        "scrolls": [{"t": [start - 0.1, end + 0.2], "samples": samples}],
+    }
     return frames, [event]
 
 
@@ -67,7 +76,8 @@ def test_an_upward_scroll_is_paced_as_a_downward_one(tmp_path):
     for t, name in during[::7]:
         shown = _decoded(tmp_path, name)
         error = min(
-            float(np.abs(shown[header:] - _view(page, up(t) + nudge / RATIO).astype(np.int16)[header:]).mean()) for nudge in (-1, 0, 1)
+            float(np.abs(shown[header:] - _view(page, up(t) + nudge / RATIO).astype(np.int16)[header:]).mean())
+            for nudge in (-1, 0, 1)
         )
         assert error < 4.0, f"the frame at {t:.3f} s"
     # Registered off the pixels, the rows moved up the page: a negative shift between two keyframes.
@@ -105,7 +115,9 @@ def test_register_says_nothing_on_a_flat_page_or_on_keyframes_sharing_too_few_ro
 
 def test_a_flat_page_is_still_paced_from_its_log(tmp_path):
     flat = np.full((PAGE_CSS * RATIO, FRAME[0], 3), 200, dtype=np.uint8)
-    frames, events = _take(tmp_path, flat, lambda t: min(max(t - 1.0, 0.0), 2.0) * 1000.0, paint_fps=2.1, start=1.0, end=3.0)
+    frames, events = _take(
+        tmp_path, flat, lambda t: min(max(t - 1.0, 0.0), 2.0) * 1000.0, paint_fps=2.1, start=1.0, end=3.0
+    )
     paced = scroll_pacing.pace(frames, events, workdir=str(tmp_path), fps=30, pixel_ratio=RATIO)
     [scroll] = events[0]["scrolls"]
     # Its keyframes are all alike: nothing moved on them, it keeps them, and the record says so.
@@ -165,7 +177,12 @@ def test_clock_lag_finds_a_log_ahead_of_the_paint_or_far_behind_it(frames_off):
 
 
 def test_a_mostly_idle_take_recorded_before_its_scrolls_were_logged_plays_at_what_it_painted():
-    events = [{"step": 0, "action": "goto"}, {"step": 1, "action": "wait"}, {"step": 2, "action": "scroll"}, {"step": 3, "action": "wait"}]
+    events = [
+        {"step": 0, "action": "goto"},
+        {"step": 1, "action": "wait"},
+        {"step": 2, "action": "scroll"},
+        {"step": 3, "action": "wait"},
+    ]
     rate = scroll_pacing.take_rate(events, captured_frames=90, duration=45.0)
     assert (rate.fps, rate.scrolls, rate.steps, rate.step) == (2.0, True, True, 2)
     assert scroll_pacing.PACED_RATES == (30, 60) and scroll_pacing.DEFAULT_TAKE_FPS in scroll_pacing.PACED_RATES

@@ -38,14 +38,11 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 
 import numpy as np
-
-from app.services.evaluation.metric_package import (
-    HIGHER_IS_BETTER,
-    MACRO_COUNT_KEYS,
-    is_macro_key,
-    is_pooled_key,
-    metric_direction,
-)
+from app.services.evaluation.metric_package import (HIGHER_IS_BETTER,
+                                                    MACRO_COUNT_KEYS,
+                                                    is_macro_key,
+                                                    is_pooled_key,
+                                                    metric_direction)
 
 #: Bootstrap resamples (FR-24).
 RESAMPLES = 10_000
@@ -253,9 +250,7 @@ def _metric(arm: Arm, entries: Sequence[str], key: str) -> _Metric | None:
     return _Metric(kind, high, count, total, classes=classes)
 
 
-def _quality_keys(
-    first: Arm, second: Arm, selection: Sequence[str] | None, default_keys: frozenset[str]
-) -> list[str]:
+def _quality_keys(first: Arm, second: Arm, selection: Sequence[str] | None, default_keys: frozenset[str]) -> list[str]:
     """The Overall Quality keys both arms measured: the selection, or the defaults when none is set."""
     present = set()
     for arm in (first, second):

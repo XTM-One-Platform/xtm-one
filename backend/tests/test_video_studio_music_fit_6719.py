@@ -26,13 +26,16 @@ from types import SimpleNamespace
 import httpx
 import numpy as np
 import pytest
-
 from app.llm.elevenlabs_provider import ElevenLabsProvider
-from app.models.video_studio import JOB_PENDING, JOB_READY, JOB_RUNNING, VideoMusic
-from app.services.video_studio import beats, encoder, jobs, preview, projects, quality, render_queue, timeline
+from app.models.video_studio import (JOB_PENDING, JOB_READY, JOB_RUNNING,
+                                     VideoMusic)
+from app.services.video_studio import beats, encoder, jobs
 from app.services.video_studio import music as music_tracks
+from app.services.video_studio import (preview, projects, quality,
+                                       render_queue, timeline)
 from app.services.video_studio.beats import BeatGrid
-from app.services.video_studio.spec import Music, parse_video_spec, validate_video_spec
+from app.services.video_studio.spec import (Music, parse_video_spec,
+                                            validate_video_spec)
 
 needs_ffmpeg = pytest.mark.skipif(not encoder.encoder_available(), reason="ffmpeg is not installed here")
 USER = SimpleNamespace(id=uuid.UUID(int=6719), role="user")

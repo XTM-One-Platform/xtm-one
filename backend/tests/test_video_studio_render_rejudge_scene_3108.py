@@ -11,7 +11,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.services.video_studio import frame_freeze, render_checks, render_rejudge
+from app.services.video_studio import (frame_freeze, render_checks,
+                                       render_rejudge)
 
 SPANS = {"s01": (0.0, 4.0), "s02": (4.0, 8.0), "s03": (8.0, 12.0)}
 DOCUMENT: dict[str, Any] = {

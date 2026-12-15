@@ -51,10 +51,9 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
+from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from sqlalchemy import or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 
 logger = logging.getLogger(__name__)
 
@@ -340,11 +339,10 @@ async def _open_items(db: AsyncSession, case: Any, *, lock: bool = False) -> lis
 
 async def _waiting_on(db: AsyncSession, blocker_ids: list[str], *, lock: bool = False) -> list[Any]:
     """The open work items whose ``blocked_on`` names one of *blocker_ids* (#4202)."""
-    from sqlalchemy import cast
-    from sqlalchemy.dialects.postgresql import JSONB
-
     from app.core.json_sql import when_json_parseable
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
+    from sqlalchemy import cast
+    from sqlalchemy.dialects.postgresql import JSONB
 
     found: list[Any] = []
     for start in range(0, len(blocker_ids), WAITING_BATCH):
@@ -458,7 +456,8 @@ async def _armed_timers(db: AsyncSession, case: Any) -> list[Any]:
 
 async def _record_decisions(db: AsyncSession, items: list[Any]) -> None:
     """The ROI record of each case loop item a close cancelled (#3251), best effort."""
-    from app.services.roi_records import ctem_case_id_of, record_work_item_units
+    from app.services.roi_records import (ctem_case_id_of,
+                                          record_work_item_units)
 
     for item in items:
         owner = getattr(item, "owner_agent_id", None)
@@ -485,7 +484,8 @@ async def _cancel_past_due_cards(db: AsyncSession, items: list[Any], result: str
     """
     if not items:
         return []
-    from app.services.fleet_health_cards import cancel_past_due_cards_about, publish_after_commit
+    from app.services.fleet_health_cards import (cancel_past_due_cards_about,
+                                                 publish_after_commit)
 
     previous = await cancel_past_due_cards_about(db, [i.id for i in items], result, now=now, skip=[i.id for i in items])
     publish_after_commit(db, previous)
@@ -676,7 +676,8 @@ async def cancel_case_work(
     item it cancels has its ``blocked_reason`` cleared, so the page never shows a stale wait.
     """
     from app.models.platform_timer import TIMER_CANCELLED
-    from app.services.ctem_decision_groups import GROUPED_REASON_LEAD, prune_groups
+    from app.services.ctem_decision_groups import (GROUPED_REASON_LEAD,
+                                                   prune_groups)
 
     # The cleanup of an earlier close (bounded) reads the rows locked and fresh: a requeue it races is seen.
     open_items = await (_open_items(db, case, lock=True) if filed_before is not None else _open_items(db, case))
@@ -786,10 +787,9 @@ async def deleted_with_prefix(db: AsyncSession, prefix: str, *, limit: int = 5) 
     A case read by an 8+ character prefix of a deleted case answers its tombstone, as a full id
     does (#2328), never a bare miss. *prefix* follows ``organization_asset_store.id_prefix``.
     """
-    from sqlalchemy import String, cast
-
     from app.models.audit_log import AuditLog
     from app.services.inventory.asset_store import id_prefix
+    from sqlalchemy import String, cast
 
     text = id_prefix(prefix)
     if text is None:
@@ -949,9 +949,11 @@ def _package_draft(url: Any) -> str:
 async def _patch_coverage(base_url: str, headers: dict[str, str], coverage_id: str, draft_id: str) -> str | None:
     """Set ``auto_enrichment_disable`` true on *coverage_id* in *draft_id* (live when empty); the error or ``None``."""
     from app.core.egress import egress_client
-    from app.integrations.providers.opencti._common import _DRAFT_HEADER, _graphql
+    from app.integrations.providers.opencti._common import (_DRAFT_HEADER,
+                                                            _graphql)
     from app.integrations.providers.opencti.capabilities import attach_probe
-    from app.integrations.providers.opencti.security_coverage import _PATCH_MUTATION
+    from app.integrations.providers.opencti.security_coverage import \
+        _PATCH_MUTATION
 
     sent = {k: v for k, v in headers.items() if k != _DRAFT_HEADER}
     if draft_id:

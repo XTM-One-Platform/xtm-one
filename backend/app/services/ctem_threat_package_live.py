@@ -28,15 +28,14 @@ from datetime import UTC, datetime
 from typing import Any
 
 import httpx
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.utils import format_exception_message
 from app.integrations.providers.opencti._common import _DRAFT_HEADER, _graphql
 from app.integrations.providers.opencti.capabilities import attach_probe
 from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.services import ctem_cases as rules
 from app.services.ctem_metrics_collector import _user_creds
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 

@@ -9,9 +9,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from fastapi import HTTPException, UploadFile
-
 from app.api.v1 import knowledge_bases as kb_mod
+from fastapi import HTTPException, UploadFile
 from tests.archive_helpers import corrupt_member, declare_size, peak_mib_of
 
 
@@ -392,9 +391,7 @@ async def test_import_knowledge_base_rejects_aggregate_uncompressed_overflow(mon
 
     def _uncompressed(raw: bytes) -> int:
         with zipfile.ZipFile(io.BytesIO(raw)) as zf:
-            return sum(
-                i.file_size for i in zf.infolist() if not i.filename.endswith("/")
-            )
+            return sum(i.file_size for i in zf.infolist() if not i.filename.endswith("/"))
 
     # Cap = the larger single part, so each part clears the per-ZIP check but the
     # two together exceed the aggregate bound.
@@ -428,10 +425,7 @@ async def test_import_knowledge_base_rejects_too_many_parts():
     attacker can't drive CPU/DB work before the aggregate guard trips."""
     user = SimpleNamespace(id=uuid.uuid4(), is_admin=False)
     raw = _make_export_zip(export_id=str(uuid.uuid4()), part=1, total_parts=1)
-    files = [
-        UploadFile(file=io.BytesIO(raw), filename=f"part{i}.zip")
-        for i in range(kb_mod._KB_IMPORT_MAX_PARTS + 1)
-    ]
+    files = [UploadFile(file=io.BytesIO(raw), filename=f"part{i}.zip") for i in range(kb_mod._KB_IMPORT_MAX_PARTS + 1)]
 
     with pytest.raises(HTTPException) as err:
         await kb_mod.import_knowledge_base(
@@ -557,9 +551,7 @@ async def test_download_kb_export_package_no_audit_when_object_missing(monkeypat
         "get_user_knowledge_base",
         AsyncMock(return_value=SimpleNamespace(id=package.knowledge_base_id)),
     )
-    storage = SimpleNamespace(
-        download=AsyncMock(side_effect=FileNotFoundInStorageError("gone"))
-    )
+    storage = SimpleNamespace(download=AsyncMock(side_effect=FileNotFoundInStorageError("gone")))
     monkeypatch.setattr(kb_mod, "file_storage", storage)
     audit = AsyncMock()
     monkeypatch.setattr(kb_mod, "log_audit", audit)

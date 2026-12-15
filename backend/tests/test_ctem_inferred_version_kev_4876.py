@@ -16,7 +16,6 @@ from datetime import date
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import ctem_primary_assets as pa
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_backfill as backfill

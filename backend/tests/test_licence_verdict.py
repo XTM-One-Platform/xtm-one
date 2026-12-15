@@ -25,7 +25,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
 from app.api.v1 import platform as platform_api
 from app.core.config import settings
 from app.services import agentic_gate, ai_state, licence_verdict

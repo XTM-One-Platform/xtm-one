@@ -61,13 +61,13 @@ import uuid
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.agent import Agent
 from app.models.fleet import FLEET_ROLE_MEMBER, Fleet
 from app.services.fleet_doc_findings import finding_id
-from app.services.fleets import granting_handover_ids, refresh_deprecated_handovers
+from app.services.fleets import (granting_handover_ids,
+                                 refresh_deprecated_handovers)
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 #: The kinds computed here, in the order the page lists them.
 PRACTICE_KINDS: tuple[str, ...] = (
@@ -321,7 +321,9 @@ async def practice_suggestions(db: AsyncSession, fleet: Fleet) -> list[dict[str,
         if agent is None or agent_id == orchestrator_id:
             continue
         if orchestrator is not None and not can_consult(
-            target, granting_handover_ids(agent.handover_agent_ids, agent.deprecated_handover_agent_ids), agent.handover_types
+            target,
+            granting_handover_ids(agent.handover_agent_ids, agent.deprecated_handover_agent_ids),
+            agent.handover_types,
         ):
             out.append(
                 _suggestion(

@@ -33,7 +33,6 @@ import logging
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-
 from alembic import op
 
 # revision identifiers, used by Alembic.
@@ -84,9 +83,7 @@ def stamp_quota_config(cfg: object, *, override: bool) -> object:
         return cfg
     return {
         quota_type: (
-            stamp_type_config(type_cfg, override=override)
-            if isinstance(type_cfg, dict) and type_cfg
-            else type_cfg
+            stamp_type_config(type_cfg, override=override) if isinstance(type_cfg, dict) and type_cfg else type_cfg
         )
         for quota_type, type_cfg in cfg.items()
     }

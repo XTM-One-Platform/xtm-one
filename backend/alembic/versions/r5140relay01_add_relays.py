@@ -32,14 +32,10 @@ Create Date: 2026-10-02 12:00:00.000000
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-from sqlalchemy.dialects import postgresql
-
 from alembic import op
-from app.core.migration_ddl import (
-    create_index_concurrently,
-    set_lock_timeout,
-    terminate_lock_holders,
-)
+from app.core.migration_ddl import (create_index_concurrently,
+                                    set_lock_timeout, terminate_lock_holders)
+from sqlalchemy.dialects import postgresql
 
 revision: str = "r5140relay01"
 # NOT a constant: must always be main's CURRENT head, re-pointed whenever main
@@ -67,8 +63,7 @@ def _has_table(conn, name: str) -> bool:
     return bool(
         conn.execute(
             sa.text(
-                "SELECT 1 FROM information_schema.tables "
-                "WHERE table_schema = current_schema() AND table_name = :n"
+                "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = :n"
             ),
             {"n": name},
         ).scalar()
@@ -147,9 +142,7 @@ def _create_tables(conn) -> None:
             _timestamp("updated_at"),
             if_not_exists=True,
         )
-        op.create_index(
-            "ix_relay_groups_user_id", "relay_groups", ["user_id"], if_not_exists=True
-        )
+        op.create_index("ix_relay_groups_user_id", "relay_groups", ["user_id"], if_not_exists=True)
         op.create_index(
             "ix_relay_groups_is_company_managed",
             "relay_groups",
@@ -251,9 +244,7 @@ def _create_tables(conn) -> None:
             sa.Column("key_prefix", sa.String(20), nullable=False),
             sa.Column("key_hash", sa.Text(), nullable=False),
             sa.Column("max_uses", sa.Integer(), nullable=True),
-            sa.Column(
-                "use_count", sa.Integer(), nullable=False, server_default=sa.text("0")
-            ),
+            sa.Column("use_count", sa.Integer(), nullable=False, server_default=sa.text("0")),
             sa.Column("is_active", sa.Boolean(), nullable=False),
             _timestamp("expires_at"),
             _timestamp("last_used_at"),
@@ -327,9 +318,7 @@ def _add_routing_column(conn, table: str, fk_name: str) -> bool:
         # ADD COLUMN with no default: metadata-only on PG 11+.
         terminate_lock_holders(conn, table)
         set_lock_timeout(conn)
-        op.execute(
-            sa.text(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS relay_group_id UUID")
-        )
+        op.execute(sa.text(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS relay_group_id UUID"))
 
     state = _constraint_state(conn, fk_name)
     if state is None:
@@ -358,11 +347,7 @@ def upgrade() -> None:
 
     _create_tables(conn)
 
-    added = [
-        (table, index)
-        for table, fk_name, index in _ROUTED_TABLES
-        if _add_routing_column(conn, table, fk_name)
-    ]
+    added = [(table, index) for table, fk_name, index in _ROUTED_TABLES if _add_routing_column(conn, table, fk_name)]
 
     # CONCURRENTLY must run outside a transaction and must not inherit the
     # lock_timeout belt above.

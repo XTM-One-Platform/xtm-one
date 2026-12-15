@@ -16,12 +16,12 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from fastapi import HTTPException
-
 from app.agents import seed
-from app.agents.builtin_roi_units import BUILTIN_ROI_UNITS, with_builtin_roi_unit
+from app.agents.builtin_roi_units import (BUILTIN_ROI_UNITS,
+                                          with_builtin_roi_unit)
 from app.api.v1 import roi as roi_api
 from app.services import roi, roi_records
+from fastapi import HTTPException
 
 ADMIN_ID = uuid.uuid4()
 WHEN = datetime(2026, 11, 8, 0, 10, tzinfo=UTC)

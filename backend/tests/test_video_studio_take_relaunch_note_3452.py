@@ -14,10 +14,10 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.models.video_studio import JOB_PENDING, VideoTake
 from app.services.orchestration_adapters import video_studio as adapters
-from app.services.video_studio import jobs, recording_lane, runners, spec, take_repair, take_state
+from app.services.video_studio import (jobs, recording_lane, runners, spec,
+                                       take_repair, take_state)
 from app.services.video_studio.spec import validate_take_script
 
 AFTER_DEPLOY = "after a deploy (1.0.1 -> 1.0.2)"

@@ -30,17 +30,9 @@ from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._client import (
-    PROVIDER,
-    REGION_HOSTS,
-    WorkRampClient,
-    build_workramp_token,
-    parse_workramp_token,
-    resolve_base_url,
-    rows_of,
-    seg,
-    token_from_config,
-)
+from ._client import (PROVIDER, REGION_HOSTS, WorkRampClient,
+                      build_workramp_token, parse_workramp_token,
+                      resolve_base_url, rows_of, seg, token_from_config)
 from ._tools import build_operation_tools, operations
 from .webhooks import EVENT_TYPES, TRIGGER_EVENTS, is_delivery, trigger_event
 

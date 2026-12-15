@@ -1,10 +1,9 @@
 """The identifier index reads the owner alone out of an asset's ``fields`` (#4152)."""
 
-from sqlalchemy import select
-from sqlalchemy.dialects import postgresql
-
 from app.models.organization_asset import OrganizationAsset
 from app.services.inventory import asset_store
+from sqlalchemy import select
+from sqlalchemy.dialects import postgresql
 
 
 def _sql(statement) -> str:

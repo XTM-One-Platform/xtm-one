@@ -5,10 +5,10 @@ to a run that is offered it; a run without the files group gets a path it holds
 from __future__ import annotations
 
 import pytest
-
 from app.llm.base import ChatMessage
 from app.services import turn_checkpoint
-from app.services.turn_checkpoint import ResumedWork, file_reader_callable, resume_note
+from app.services.turn_checkpoint import (ResumedWork, file_reader_callable,
+                                          resume_note)
 from app.tools.base import ToolCall, ToolDefinition, offering_tools
 
 

@@ -11,7 +11,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_cve_software
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
@@ -173,7 +172,8 @@ async def test_read_opencrq_scores_keeps_the_highest_and_answers_without_a_conne
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from app.integrations.providers.opencrq import _common
-    from app.services.inventory import opencrq_primary_assets as organization_context_opencrq
+    from app.services.inventory import \
+        opencrq_primary_assets as organization_context_opencrq
 
     rows: dict[str, dict[str, Any]] = {"CVE-1": {"cvss": 7.5, "epss": "0.2"}, "CVE-2": {"cvss": None, "epss": 0.6}}
 

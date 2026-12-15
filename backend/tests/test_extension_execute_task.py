@@ -18,13 +18,12 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
 from app.api import deps
 from app.api.v1 import extension as extension_mod
 from app.core.database import get_db
 from app.services.quota import QuotaExceededError
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -43,9 +42,7 @@ class _ScalarOneResult:
 
 class _FakeDb:
     async def execute(self, _stmt):
-        return _ScalarOneResult(
-            SimpleNamespace(id=uuid.uuid4(), slug="browser-scan-all", enabled=True)
-        )
+        return _ScalarOneResult(SimpleNamespace(id=uuid.uuid4(), slug="browser-scan-all", enabled=True))
 
     async def commit(self):
         return None

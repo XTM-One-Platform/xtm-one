@@ -35,13 +35,9 @@ from typing import Any
 from urllib.parse import quote
 
 import httpx
-
 from app.core.egress import egress_client
-from app.integrations.http import (
-    format_entity_list,
-    parse_compound_token,
-    safe_request,
-)
+from app.integrations.http import (format_entity_list, parse_compound_token,
+                                   safe_request)
 
 _PROVIDER = "ServiceNow"
 _SOURCE = "integration:servicenow"
@@ -69,9 +65,7 @@ def parse_servicenow_token(token: str) -> tuple[str, str, str]:
     never carry stray whitespace/control characters (which httpx rejects).
     """
     base_url, username, password = parse_compound_token(token, 3, greedy_last=True)
-    return (base_url or "").strip().rstrip("/"), (username or "").strip(), (
-        password or ""
-    ).strip()
+    return (base_url or "").strip().rstrip("/"), (username or "").strip(), (password or "").strip()
 
 
 def servicenow_api_base(base_url: str) -> str:
@@ -157,9 +151,7 @@ async def sn_request(
     can branch on a benign 404). ``follow_redirects`` is needed by the attachment
     download endpoint, which can 302 to a streamed file URL.
     """
-    async with egress_client(
-        timeout=timeout, follow_redirects=follow_redirects
-    ) as client:
+    async with egress_client(timeout=timeout, follow_redirects=follow_redirects) as client:
         return await safe_request(
             client,
             method,
@@ -263,13 +255,7 @@ def disp(value: Any) -> str:
     if value is None:
         return ""
     if isinstance(value, dict):
-        return str(
-            value.get("display_value")
-            or value.get("value")
-            or value.get("name")
-            or value.get("link")
-            or ""
-        )
+        return str(value.get("display_value") or value.get("value") or value.get("name") or value.get("link") or "")
     if isinstance(value, bool):
         return "true" if value else "false"
     return str(value)
@@ -288,9 +274,7 @@ def cell(value: Any, max_len: int = 160) -> str:
     return text[:max_len]
 
 
-def field_lines(
-    record: dict[str, Any], fields: list[tuple[str, str]]
-) -> list[str]:
+def field_lines(record: dict[str, Any], fields: list[tuple[str, str]]) -> list[str]:
     """Render ``(label, field_key)`` pairs as ``  Label: value`` lines.
 
     Skips empty values so the summary stays compact.
@@ -362,9 +346,7 @@ async def list_table(
     }
     if fields:
         params["sysparm_fields"] = fields
-    resp, err = await sn_request(
-        "get", table_url(base, table), action, headers=headers, params=params
-    )
+    resp, err = await sn_request("get", table_url(base, table), action, headers=headers, params=params)
     if err:
         return err
     rows = result_of(resp)
@@ -447,9 +429,7 @@ async def get_record(
     else:
         params["sysparm_query"] = f"{number_field}={identifier}"
         params["sysparm_limit"] = 1
-        resp, err = await sn_request(
-            "get", table_url(base, table), action, headers=headers, params=params
-        )
+        resp, err = await sn_request("get", table_url(base, table), action, headers=headers, params=params)
         if err:
             return err
         rows = result_of(resp)
@@ -500,9 +480,7 @@ async def update_record(
     """Resolve *identifier* to a sys_id, PATCH the record, and format the result."""
     if not body:
         return "Error: no fields to update were provided."
-    sys_id, err = await resolve_sys_id(
-        base, headers, table, identifier, number_field=number_field
-    )
+    sys_id, err = await resolve_sys_id(base, headers, table, identifier, number_field=number_field)
     if err:
         return err
     resp, err = await sn_request(

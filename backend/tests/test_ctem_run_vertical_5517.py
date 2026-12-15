@@ -17,13 +17,13 @@ from typing import Any, cast
 from unittest.mock import MagicMock, PropertyMock, patch
 
 import pytest
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.agent import Agent
 from app.models.assignment import Assignment
-from app.services.assignment_helpers import _build_system_message, run_ctem_vertical
+from app.services.assignment_helpers import (_build_system_message,
+                                             run_ctem_vertical)
 from app.services.builtin_tools.prompting import build_identity_context
 from app.services.ctem_verticals import CTEM_STAGE_AGENT_SLUGS
+from sqlalchemy.ext.asyncio import AsyncSession
 
 _FIMI_USER = SimpleNamespace(
     full_name="Ada Lovelace",

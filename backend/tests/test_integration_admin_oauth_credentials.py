@@ -18,12 +18,9 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
-import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
 import app.core.database as database
 import app.services.builtin_tools as builtin_tools_module
+import pytest
 from app.api import deps
 from app.api.v1 import integrations as integrations_api
 from app.api.v1 import platform_settings_helpers
@@ -34,6 +31,8 @@ from app.models.integration import Integration
 from app.models.oauth_default import OAuthDefault
 from app.services.integration_state import replace_oauth_client_id
 from app.tools.base import ToolCall
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 ADMIN_CLIENT_ID = "admin-app-client-id-4234"
 ADMIN_CLIENT_SECRET = "admin-app-client-secret-4234"
@@ -91,9 +90,7 @@ class _FakeDb:
         if entity is Integration:
             params = stmt.compile().params
             ids = [v for k, v in params.items() if k.split("_")[0] == "id"]
-            return _Result(
-                rows=[self.integrations[str(v)] for v in ids if str(v) in self.integrations]
-            )
+            return _Result(rows=[self.integrations[str(v)] for v in ids if str(v) in self.integrations])
         return _Result(rows=[])
 
 
@@ -337,9 +334,7 @@ def test_switching_an_oauth_only_integration_to_platform_managed_is_refused(monk
     integration = _existing(fake_db, member, provider="microsoft")
     before = (integration.auth_type, integration.status)
     with _client(monkeypatch, fake_db, member) as client:
-        resp = client.put(
-            f"/api/v1/integrations/{integration.id}", json={"auth_type": "platform_managed"}
-        )
+        resp = client.put(f"/api/v1/integrations/{integration.id}", json={"auth_type": "platform_managed"})
 
     assert resp.status_code == 400, resp.text
     assert "Supported: oauth" in resp.json()["detail"]
@@ -380,8 +375,7 @@ def test_every_provider_offering_an_api_key_field_declares_it_as_an_auth_type():
     missing = [
         key
         for key, entry in PROVIDER_CATALOG.items()
-        if {"client_id", "api_key"} <= set(entry.get("fields") or [])
-        and "api_key" not in supported_auth_types(entry)
+        if {"client_id", "api_key"} <= set(entry.get("fields") or []) and "api_key" not in supported_auth_types(entry)
     ]
     assert missing == []
 
@@ -389,9 +383,7 @@ def test_every_provider_offering_an_api_key_field_declares_it_as_an_auth_type():
 def test_creating_with_own_credentials_records_false_even_with_admin_defaults(monkeypatch, member):
     fake_db = _FakeDb(oauth_default=_admin_default())
     with _client(monkeypatch, fake_db, member) as client:
-        payload = _create(
-            client, auth_type="oauth", client_id="my-own-app", client_secret="my-own-secret"
-        )
+        payload = _create(client, auth_type="oauth", client_id="my-own-app", client_secret="my-own-secret")
 
     assert payload["uses_admin_oauth_credentials"] is False
     stored = _stored(fake_db, payload)
@@ -411,9 +403,7 @@ def test_creating_oauth_without_admin_defaults_records_false(monkeypatch, member
 def test_creating_a_non_oauth_integration_records_false(monkeypatch, member):
     fake_db = _FakeDb(oauth_default=_admin_default(MIXED_AUTH_PROVIDER))
     with _client(monkeypatch, fake_db, member) as client:
-        payload = _create(
-            client, provider=MIXED_AUTH_PROVIDER, auth_type="api_key", api_key="key-4234"
-        )
+        payload = _create(client, provider=MIXED_AUTH_PROVIDER, auth_type="api_key", api_key="key-4234")
 
     assert payload["uses_admin_oauth_credentials"] is False
     assert _stored(fake_db, payload).client_id_enc is None
@@ -442,9 +432,7 @@ def test_an_unrelated_edit_leaves_an_unrecorded_integration_unrecorded(monkeypat
     ],
     ids=["on-the-admin-app", "on-its-own-app", "no-admin-default", "no-client-id"],
 )
-def test_an_unrecorded_integration_is_read_off_its_credentials(
-    monkeypatch, member, client_id, oauth_default, expected
-):
+def test_an_unrecorded_integration_is_read_off_its_credentials(monkeypatch, member, client_id, oauth_default, expected):
     """A row the migration left NULL is judged by its stored client id against
     the provider's current OAuth default, so the
     webhooks and configuration cards match where its events actually go, and
@@ -468,9 +456,7 @@ def test_an_unrecorded_integration_is_read_off_its_credentials(
 
 def test_an_unreadable_unrecorded_client_id_keeps_the_provider_wide_answer(monkeypatch, member):
     fake_db = _FakeDb(oauth_default=_admin_default())
-    legacy = _existing(
-        fake_db, member, uses_admin_oauth_credentials=None, client_id_enc="not-a-fernet-token"
-    )
+    legacy = _existing(fake_db, member, uses_admin_oauth_credentials=None, client_id_enc="not-a-fernet-token")
     with _client(monkeypatch, fake_db, member) as client:
         resp = client.get(f"/api/v1/integrations/{legacy.id}")
 
@@ -595,13 +581,9 @@ def test_a_new_client_id_leaves_a_non_oauth_connection_alone(monkeypatch, member
 
 def test_leaving_oauth_clears_the_admin_record(monkeypatch, member):
     fake_db = _FakeDb(oauth_default=_admin_default(MIXED_AUTH_PROVIDER))
-    integration = _existing(
-        fake_db, member, provider=MIXED_AUTH_PROVIDER, uses_admin_oauth_credentials=True
-    )
+    integration = _existing(fake_db, member, provider=MIXED_AUTH_PROVIDER, uses_admin_oauth_credentials=True)
     with _client(monkeypatch, fake_db, member) as client:
-        resp = client.put(
-            f"/api/v1/integrations/{integration.id}", json={"auth_type": "api_key"}
-        )
+        resp = client.put(f"/api/v1/integrations/{integration.id}", json={"auth_type": "api_key"})
 
     assert resp.status_code == 200, resp.text
     assert resp.json()["uses_admin_oauth_credentials"] is False
@@ -677,14 +659,10 @@ async def _builder_update(monkeypatch, integration: Integration, **arguments):
         return owner
 
     session = _BuilderSession()
-    monkeypatch.setattr(
-        builtin_tools_module, "_load_manageable_entity_for_builder", _manageable
-    )
+    monkeypatch.setattr(builtin_tools_module, "_load_manageable_entity_for_builder", _manageable)
     monkeypatch.setattr(builtin_tools_module, "_load_caller_user_for_builder", _caller)
     monkeypatch.setattr(database, "async_session", lambda: session)
-    _, executor = builtin_tools_module.build_agent_builder_tool(
-        SimpleNamespace(), str(owner.id)
-    )
+    _, executor = builtin_tools_module.build_agent_builder_tool(SimpleNamespace(), str(owner.id))
     result = await executor.execute_tool(
         ToolCall(
             id=str(uuid.uuid4()),
@@ -698,9 +676,7 @@ async def _builder_update(monkeypatch, integration: Integration, **arguments):
 
 
 @pytest.mark.asyncio
-async def test_the_agent_builder_asks_for_an_authorization_on_a_new_client_id(
-    monkeypatch, member
-):
+async def test_the_agent_builder_asks_for_an_authorization_on_a_new_client_id(monkeypatch, member):
     integration = _connected(_FakeDb(), member, uses_admin_oauth_credentials=True)
 
     content = await _builder_update(monkeypatch, integration, client_id="my-own-app")
@@ -715,9 +691,7 @@ async def test_the_agent_builder_asks_for_an_authorization_on_a_new_client_id(
 
 
 @pytest.mark.asyncio
-async def test_the_agent_builder_drops_the_personal_token_when_leaving_oauth(
-    monkeypatch, member
-):
+async def test_the_agent_builder_drops_the_personal_token_when_leaving_oauth(monkeypatch, member):
     integration = _connected(
         _FakeDb(),
         member,
@@ -737,9 +711,7 @@ async def test_the_agent_builder_drops_the_personal_token_when_leaving_oauth(
 
 
 @pytest.mark.asyncio
-async def test_the_agent_builder_keeps_the_connection_for_the_same_client_id(
-    monkeypatch, member
-):
+async def test_the_agent_builder_keeps_the_connection_for_the_same_client_id(monkeypatch, member):
     integration = _connected(_FakeDb(), member, uses_admin_oauth_credentials=True)
 
     content = await _builder_update(monkeypatch, integration, client_id=ADMIN_CLIENT_ID)

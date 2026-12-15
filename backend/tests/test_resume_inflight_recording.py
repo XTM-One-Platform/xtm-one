@@ -16,7 +16,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 from app.llm.base import ChatMessage
-from app.services.turn_checkpoint import ResumedWork, in_flight_calls, in_flight_writes, resume_note
+from app.services.turn_checkpoint import (ResumedWork, in_flight_calls,
+                                          in_flight_writes, resume_note)
 from app.services.video_studio import resume_landed
 from app.tools.base import ToolCall
 
@@ -134,7 +135,8 @@ async def test_same_take_answers_a_running_take_asked_again_under_another_name()
 
 
 def test_record_browser_demo_is_replay_safe_so_its_repeat_is_not_refused():
-    from app.services.builtin_tools.video_studio import build_video_studio_tools
+    from app.services.builtin_tools.video_studio import \
+        build_video_studio_tools
 
     definitions, _ = build_video_studio_tools(user_id="")
     record = next(d for d in definitions if d.name == "record_browser_demo")

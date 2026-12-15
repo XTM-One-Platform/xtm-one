@@ -16,13 +16,10 @@ import json
 from typing import Any
 
 import pytest
-
 from app.integrations.providers import google_secops as gs
-from app.integrations.providers.google_secops import (
-    build_tools,
-    resolve_base_url,
-    validate_connection,
-)
+from app.integrations.providers.google_secops import (build_tools,
+                                                      resolve_base_url,
+                                                      validate_connection)
 from app.tools.base import CallableToolExecutor, ToolCall
 
 _SA = '{"client_email": "svc@proj.iam.gserviceaccount.com", "private_key": "KEY"}'
@@ -111,8 +108,7 @@ def test_resolve_base_url():
     assert resolve_base_url("us") == "https://us-chronicle.googleapis.com/v1alpha"
     assert resolve_base_url("EUROPE") == "https://europe-chronicle.googleapis.com/v1alpha"
     assert (
-        resolve_base_url("https://us-chronicle.googleapis.com/v1alpha")
-        == "https://us-chronicle.googleapis.com/v1alpha"
+        resolve_base_url("https://us-chronicle.googleapis.com/v1alpha") == "https://us-chronicle.googleapis.com/v1alpha"
     )
     assert resolve_base_url("") == "https://us-chronicle.googleapis.com/v1alpha"
 
@@ -135,10 +131,7 @@ def test_resolve_location_normalizes_region():
     assert gs.resolve_location("europe-west2") == "europe-west2"
     assert gs.resolve_location("") == "us"
     # A full base URL → location derived from the {location}-chronicle host label.
-    assert (
-        gs.resolve_location("https://europe-chronicle.googleapis.com/v1alpha")
-        == "europe"
-    )
+    assert gs.resolve_location("https://europe-chronicle.googleapis.com/v1alpha") == "europe"
 
 
 @pytest.mark.asyncio
@@ -150,9 +143,7 @@ async def test_instance_path_uses_normalized_lowercase_location(monkeypatch):
     monkeypatch.setattr(gs, "_request_access_token", _fake_token)
     executor = CallableToolExecutor()
     build_tools(token=f"EUROPE||my-project||cust-123||{_SA}", executor=executor)
-    result = await executor.execute_tool(
-        ToolCall(id="loc", name="run_secops_udm_search", arguments={"query": "x"})
-    )
+    result = await executor.execute_tool(ToolCall(id="loc", name="run_secops_udm_search", arguments={"query": "x"}))
     assert not result.is_error
     assert "/locations/europe/instances/" in recorder.calls[0]["url"]
     assert "EUROPE" not in recorder.calls[0]["url"]
@@ -193,9 +184,7 @@ async def test_udm_search_builds_params_and_formats(monkeypatch):
     assert "PROCESS_LAUNCH" in result.content
     assert "WIN-01" in result.content
     call = recorder.calls[0]
-    assert call["url"].endswith(
-        "/projects/my-project/locations/us/instances/cust-123:udmSearch"
-    )
+    assert call["url"].endswith("/projects/my-project/locations/us/instances/cust-123:udmSearch")
     assert call["params"]["query"] == 'metadata.event_type = "PROCESS_LAUNCH"'
     assert "timeRange.startTime" in call["params"]
     assert "timeRange.endTime" in call["params"]
@@ -204,9 +193,7 @@ async def test_udm_search_builds_params_and_formats(monkeypatch):
 @pytest.mark.asyncio
 async def test_udm_search_requires_query(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: {})
-    result = await executor.execute_tool(
-        ToolCall(id="c2", name="run_secops_udm_search", arguments={"query": " "})
-    )
+    result = await executor.execute_tool(ToolCall(id="c2", name="run_secops_udm_search", arguments={"query": " "}))
     assert "query string is required" in result.content.lower()
     assert recorder.calls == []
 
@@ -221,6 +208,7 @@ async def test_list_iocs_uses_timestamp_range_and_mandiant_attributes(monkeypatc
     """legacySearchEnterpriseWideIoCs binds the window to timestampRange and
     requires maxMatchesToReturn + addMandiantAttributes — never pageSize or a
     nested timeRange (both are rejected as unknown query parameters)."""
+
     def router(method, url):
         return {
             "matches": [
@@ -236,9 +224,7 @@ async def test_list_iocs_uses_timestamp_range_and_mandiant_attributes(monkeypatc
         }
 
     executor, recorder = _build(monkeypatch, router)
-    result = await executor.execute_tool(
-        ToolCall(id="ioc", name="list_secops_iocs", arguments={"count": 10})
-    )
+    result = await executor.execute_tool(ToolCall(id="ioc", name="list_secops_iocs", arguments={"count": 10}))
     assert not result.is_error
     assert "evil.example.com" in result.content
     assert "Mandiant" in result.content
@@ -330,6 +316,7 @@ async def test_list_rule_alerts_parses_rule_metadata_and_flags_truncation(monkey
     list of detections; the formatter must read the rule name/id from there
     (not non-existent top-level keys), use maxNumAlertsToReturn (not pageSize),
     and surface the tooManyAlerts truncation flag."""
+
     def router(method, url):
         return {
             "ruleAlerts": [
@@ -351,9 +338,7 @@ async def test_list_rule_alerts_parses_rule_metadata_and_flags_truncation(monkey
         }
 
     executor, recorder = _build(monkeypatch, router)
-    result = await executor.execute_tool(
-        ToolCall(id="ra", name="list_secops_rule_alerts", arguments={"count": 5})
-    )
+    result = await executor.execute_tool(ToolCall(id="ra", name="list_secops_rule_alerts", arguments={"count": 5}))
     assert not result.is_error
     assert "Suspicious PowerShell" in result.content
     assert "ru_1" in result.content
@@ -373,16 +358,10 @@ async def test_list_rule_alerts_allows_more_than_100_up_to_1000(monkeypatch):
     maxNumAlertsToReturn at 1000 to keep the agent context bounded."""
     executor, recorder = _build(monkeypatch, lambda m, u: {"ruleAlerts": []})
     # A count above the old 100 cap is now honored verbatim...
-    await executor.execute_tool(
-        ToolCall(id="ra500", name="list_secops_rule_alerts", arguments={"count": 500})
-    )
+    await executor.execute_tool(ToolCall(id="ra500", name="list_secops_rule_alerts", arguments={"count": 500}))
     assert recorder.calls[-1]["params"]["maxNumAlertsToReturn"] == 500
     # ...and the 1000 ceiling still bounds an unreasonably large request.
-    await executor.execute_tool(
-        ToolCall(
-            id="ra5000", name="list_secops_rule_alerts", arguments={"count": 5000}
-        )
-    )
+    await executor.execute_tool(ToolCall(id="ra5000", name="list_secops_rule_alerts", arguments={"count": 5000}))
     assert recorder.calls[-1]["params"]["maxNumAlertsToReturn"] == 1000
 
 
@@ -390,6 +369,7 @@ async def test_list_rule_alerts_allows_more_than_100_up_to_1000(monkeypatch):
 async def test_get_alert_unwraps_collection(monkeypatch):
     """legacyGetAlert returns {"alert": Collection}; the rule details live in
     the Collection's detection[] (SecurityResult) list, not at the top level."""
+
     def router(method, url):
         return {
             "alert": {
@@ -413,9 +393,7 @@ async def test_get_alert_unwraps_collection(monkeypatch):
         }
 
     executor, recorder = _build(monkeypatch, router)
-    result = await executor.execute_tool(
-        ToolCall(id="ga", name="get_secops_alert", arguments={"alert_id": "det_123"})
-    )
+    result = await executor.execute_tool(ToolCall(id="ga", name="get_secops_alert", arguments={"alert_id": "det_123"}))
     assert not result.is_error
     assert "Suspicious PowerShell" in result.content
     assert "HIGH" in result.content
@@ -475,6 +453,7 @@ async def test_list_rules_reads_top_level_author_and_severity(monkeypatch):
     """rules.list BASIC view exposes displayName/author/severity at the top
     level; the formatter must not look for author under the FULL-only
     metadata map."""
+
     def router(method, url):
         return {
             "rules": [
@@ -489,9 +468,7 @@ async def test_list_rules_reads_top_level_author_and_severity(monkeypatch):
         }
 
     executor, _ = _build(monkeypatch, router)
-    result = await executor.execute_tool(
-        ToolCall(id="lr", name="list_secops_rules", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="lr", name="list_secops_rules", arguments={}))
     assert not result.is_error
     assert "Suspicious PowerShell" in result.content
     assert "soc-team" in result.content
@@ -502,6 +479,7 @@ async def test_list_rules_reads_top_level_author_and_severity(monkeypatch):
 async def test_list_rule_detections_uses_top_level_start_end(monkeypatch):
     """legacySearchDetections takes top-level startTime/endTime query params
     (not a nested timeRange); pageSize is valid for this endpoint."""
+
     def router(method, url):
         return {"detections": []}
 
@@ -664,10 +642,7 @@ def test_resolve_base_url_is_version_aware():
         resolve_base_url("https://us-chronicle.googleapis.com/v1alpha", "v1beta")
         == "https://us-chronicle.googleapis.com/v1beta"
     )
-    assert (
-        resolve_base_url("https://custom.example.com", "v1beta")
-        == "https://custom.example.com/v1beta"
-    )
+    assert resolve_base_url("https://custom.example.com", "v1beta") == "https://custom.example.com/v1beta"
 
 
 def test_resolve_base_url_preserves_the_case_of_a_full_url():
@@ -680,10 +655,7 @@ def test_resolve_base_url_preserves_the_case_of_a_full_url():
         resolve_base_url("https://Proxy.Example.com/Chronicle-API/v1alpha", "v1beta")
         == "https://Proxy.Example.com/Chronicle-API/v1beta"
     )
-    assert (
-        resolve_base_url("HTTPS://Proxy.Example.com/Path", "v1alpha")
-        == "HTTPS://Proxy.Example.com/Path/v1alpha"
-    )
+    assert resolve_base_url("HTTPS://Proxy.Example.com/Path", "v1alpha") == "HTTPS://Proxy.Example.com/Path/v1alpha"
 
 
 def test_case_priority_and_alert_priority_are_different_enums():
@@ -731,9 +703,7 @@ def test_every_tool_definition_is_registered():
 def test_resource_id_accepts_bare_id_uuid_or_resource_name():
     """Agents copy whichever identifier shape they last saw."""
     assert gs._resource_id("12345") == "12345"
-    assert (
-        gs._resource_id("projects/p/locations/us/instances/c/cases/12345") == "12345"
-    )
+    assert gs._resource_id("projects/p/locations/us/instances/c/cases/12345") == "12345"
     uuid = "3f1a2b4c-5d6e-7f80-9a1b-2c3d4e5f6071"
     assert gs._resource_id(f"projects/p/locations/us/instances/c/cases/{uuid}") == uuid
     assert gs._resource_id("") == ""
@@ -879,9 +849,7 @@ async def test_update_case_rejects_unknown_priority_without_calling_the_api(monk
 @pytest.mark.asyncio
 async def test_update_case_requires_at_least_one_field(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: {})
-    result = await executor.execute_tool(
-        ToolCall(id="uce", name="update_secops_case", arguments={"case_id": "9001"})
-    )
+    result = await executor.execute_tool(ToolCall(id="uce", name="update_secops_case", arguments={"case_id": "9001"}))
     assert "nothing to update" in result.content
     assert recorder.calls == []
 
@@ -983,11 +951,7 @@ async def test_update_alert_posts_feedback_and_normalizes_enums(monkeypatch):
 
 def _post_call(recorder) -> dict[str, Any]:
     """The legacyUpdateAlert POST, whichever calls follow it."""
-    posts = [
-        c
-        for c in recorder.calls
-        if c["method"] == "post" and c["url"].endswith("/legacy:legacyUpdateAlert")
-    ]
+    posts = [c for c in recorder.calls if c["method"] == "post" and c["url"].endswith("/legacy:legacyUpdateAlert")]
     assert posts, f"no update call recorded: {[c['url'] for c in recorder.calls]}"
     return posts[-1]
 
@@ -1028,10 +992,7 @@ async def test_update_alert_confirms_the_write_against_the_platform(monkeypatch)
     assert "confirmed on the platform" in result.content
     assert "priority=PRIORITY_LOW" in result.content
     # The confirmation is an independent GET, not a read of the write's own echo.
-    assert any(
-        c["method"] == "get" and c["url"].endswith("/legacy:legacyGetAlert")
-        for c in recorder.calls
-    )
+    assert any(c["method"] == "get" and c["url"].endswith("/legacy:legacyGetAlert") for c in recorder.calls)
 
 
 @pytest.mark.asyncio
@@ -1041,9 +1002,7 @@ async def test_update_alert_reports_a_write_the_platform_did_not_take(monkeypatc
     This must not read as a success — an agent that believes it writes an audit
     note claiming a change the analyst will never find.
     """
-    executor, _ = _build(
-        monkeypatch, _readback_router({"priority": "PRIORITY_HIGH"})
-    )
+    executor, _ = _build(monkeypatch, _readback_router({"priority": "PRIORITY_HIGH"}))
     result = await executor.execute_tool(
         ToolCall(
             id="un",
@@ -1104,9 +1063,7 @@ async def test_update_alert_does_not_call_a_normalized_comment_a_refusal(monkeyp
     """
     executor, _ = _build(
         monkeypatch,
-        _readback_router(
-            {"comment": "[auto] Sandbox detonation ", "riskScore": 6}
-        ),
+        _readback_router({"comment": "[auto] Sandbox detonation ", "riskScore": 6}),
     )
     result = await executor.execute_tool(
         ToolCall(
@@ -1130,9 +1087,7 @@ async def test_update_alert_separates_a_refusal_from_a_confirmed_field(monkeypat
     """One field refused, one confirmed: the error leads, the confirmation stays."""
     executor, _ = _build(
         monkeypatch,
-        _readback_router(
-            {"priority": "PRIORITY_HIGH", "verdict": "VERDICT_TRUE_POSITIVE"}
-        ),
+        _readback_router({"priority": "PRIORITY_HIGH", "verdict": "VERDICT_TRUE_POSITIVE"}),
     )
     result = await executor.execute_tool(
         ToolCall(
@@ -1255,9 +1210,7 @@ async def test_update_case_accepted_but_unchanged_is_an_error(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_update_case_contradicted_stage_is_an_error(monkeypatch):
-    result, _ = await _update_case(
-        monkeypatch, {"priority": "HIGH", "stage": "Triage"}, stage="Investigation"
-    )
+    result, _ = await _update_case(monkeypatch, {"priority": "HIGH", "stage": "Triage"}, stage="Investigation")
     assert result.is_error
     assert "stage: sent 'Investigation', platform now reports 'Triage'" in result.content
 
@@ -1279,9 +1232,7 @@ async def test_update_case_checks_assignee_and_display_name(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_update_case_names_fields_the_read_back_does_not_report(monkeypatch):
-    result, _ = await _update_case(
-        monkeypatch, {"priority": "HIGH"}, priority="high", assignee="tier1"
-    )
+    result, _ = await _update_case(monkeypatch, {"priority": "HIGH"}, priority="high", assignee="tier1")
     assert not result.is_error
     assert "Not verifiable: assignee=tier1" in result.content
 
@@ -1328,9 +1279,7 @@ async def test_update_alert_separates_the_severity_score_from_its_label(monkeypa
     Comparing the two would manufacture a contradiction, so the score is
     reported as unverifiable and the observed label is printed next to it.
     """
-    executor, _ = _build(
-        monkeypatch, _readback_router({"severityDisplay": "HIGH"})
-    )
+    executor, _ = _build(monkeypatch, _readback_router({"severityDisplay": "HIGH"}))
     result = await executor.execute_tool(
         ToolCall(
             id="us",
@@ -1469,9 +1418,7 @@ _ALERT_WITH_EVENTS = {
                                 "ip": ["203.0.113.10"],
                                 "file": {"sha256": "a" * 64},
                             },
-                            "securityResult": [
-                                {"summary": "Encoded command", "severity": "HIGH", "action": ["BLOCK"]}
-                            ],
+                            "securityResult": [{"summary": "Encoded command", "severity": "HIGH", "action": ["BLOCK"]}],
                         }
                     }
                 ]
@@ -1485,9 +1432,7 @@ _ALERT_WITH_EVENTS = {
 async def test_get_alert_surfaces_udm_events_and_observables(monkeypatch):
     """The events carry the IP / hostname / OS an analyst pivots on."""
     executor, _ = _build(monkeypatch, lambda m, u: _ALERT_WITH_EVENTS)
-    result = await executor.execute_tool(
-        ToolCall(id="gae", name="get_secops_alert", arguments={"alert_id": "det_123"})
-    )
+    result = await executor.execute_tool(ToolCall(id="gae", name="get_secops_alert", arguments={"alert_id": "det_123"}))
     assert not result.is_error
     assert "PROCESS_LAUNCH" in result.content
     assert "WIN-01" in result.content
@@ -1507,9 +1452,7 @@ async def test_get_alert_says_so_when_no_events_are_attached(monkeypatch):
         monkeypatch,
         lambda m, u: {"alert": {"id": "det_9", "detection": [{"ruleName": "R"}]}},
     )
-    result = await executor.execute_tool(
-        ToolCall(id="gan", name="get_secops_alert", arguments={"alert_id": "det_9"})
-    )
+    result = await executor.execute_tool(ToolCall(id="gan", name="get_secops_alert", arguments={"alert_id": "det_9"}))
     assert "No UDM events are attached" in result.content
 
 
@@ -1689,9 +1632,7 @@ async def test_list_case_events_walks_case_to_siem_alert_to_events(monkeypatch):
 
     executor, recorder = _build(monkeypatch, router)
     result = await executor.execute_tool(
-        ToolCall(
-            id="lce", name="list_secops_case_events", arguments={"case_id": "9001"}
-        )
+        ToolCall(id="lce", name="list_secops_case_events", arguments={"case_id": "9001"})
     )
     assert not result.is_error
     # Only the SIEM-backed alert is fetched; the SOAR-only one is skipped.
@@ -1755,9 +1696,7 @@ async def test_alerts_view_surfaces_an_invalid_snapshot_query(monkeypatch):
     )
     executor, _ = _build(monkeypatch, lambda m, u: body)
     result = await executor.execute_tool(
-        ToolCall(
-            id="bad", name="list_secops_alerts", arguments={"snapshot_query": "bogus = 1"}
-        )
+        ToolCall(id="bad", name="list_secops_alerts", arguments={"snapshot_query": "bogus = 1"})
     )
     assert "rejected by Google SecOps" in result.content
     assert "unknown field 'bogus'" in result.content
@@ -1773,24 +1712,15 @@ async def test_alerts_view_polls_until_complete_and_flags_a_partial_answer(monke
         monkeypatch,
         lambda m, u: _alerts_view_body({"id": "a1"}, complete=False),
     )
-    result = await executor.execute_tool(
-        ToolCall(id="lav", name="list_secops_alerts", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="lav", name="list_secops_alerts", arguments={}))
     assert len(recorder.calls) == 3
     assert "[Partial" in result.content
 
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: _alerts_view_body({"id": "a1"}, complete=True)
-    )
-    done = await executor.execute_tool(
-        ToolCall(id="lav2", name="list_secops_alerts", arguments={})
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: _alerts_view_body({"id": "a1"}, complete=True))
+    done = await executor.execute_tool(ToolCall(id="lav2", name="list_secops_alerts", arguments={}))
     assert len(recorder.calls) == 1
     assert "[Partial" not in done.content
-    assert (
-        recorder.calls[0]["params"]["snapshotQuery"]
-        == 'feedback_summary.status != "CLOSED"'
-    )
+    assert recorder.calls[0]["params"]["snapshotQuery"] == 'feedback_summary.status != "CLOSED"'
 
 
 # ---------------------------------------------------------------------------
@@ -1854,11 +1784,7 @@ async def test_lookup_entity_resolves_a_bare_hostname(monkeypatch):
         }
 
     executor, recorder = _build(monkeypatch, router)
-    result = await executor.execute_tool(
-        ToolCall(
-            id="le", name="lookup_secops_entity", arguments={"value": "WIN-01"}
-        )
-    )
+    result = await executor.execute_tool(ToolCall(id="le", name="lookup_secops_entity", arguments={"value": "WIN-01"}))
     assert not result.is_error
     assert recorder.calls[0]["params"]["query"] == 'hostname = "WIN-01"'
     assert recorder.calls[1]["params"]["entityId"] == "ent_1"
@@ -1872,8 +1798,6 @@ async def test_lookup_entity_resolves_a_bare_hostname(monkeypatch):
 @pytest.mark.asyncio
 async def test_lookup_entity_reports_a_miss_with_the_query_it_used(monkeypatch):
     executor, _ = _build(monkeypatch, lambda m, u: {"entitySummaries": []})
-    result = await executor.execute_tool(
-        ToolCall(id="lem", name="lookup_secops_entity", arguments={"value": "WIN-99"})
-    )
+    result = await executor.execute_tool(ToolCall(id="lem", name="lookup_secops_entity", arguments={"value": "WIN-99"}))
     assert "No entity found for 'WIN-99'" in result.content
     assert 'hostname = "WIN-99"' in result.content

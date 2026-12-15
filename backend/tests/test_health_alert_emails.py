@@ -22,10 +22,10 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from pydantic import ValidationError
-
 from app.services.health import alerts
-from app.services.health.settings import HealthAlertEmailSettings, HealthSettings, _read
+from app.services.health.settings import (HealthAlertEmailSettings,
+                                          HealthSettings, _read)
+from pydantic import ValidationError
 
 NOW = datetime(2026, 11, 21, 8, 0, tzinfo=UTC)
 

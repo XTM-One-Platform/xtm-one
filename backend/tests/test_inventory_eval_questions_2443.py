@@ -14,17 +14,14 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-
 from app.models.organization_asset import OrganizationAssetSource
 from app.models.organization_asset_record import OrganizationAssetChange
 from app.services.inventory import query as q
-from tests.test_organization_inventory_query_postgres import (
-    ASSETS,
-    MAX_STATEMENTS,
-    _database,
-    _inventory,
-    _statements,
-)
+from tests.test_organization_inventory_query_postgres import (ASSETS,
+                                                              MAX_STATEMENTS,
+                                                              _database,
+                                                              _inventory,
+                                                              _statements)
 
 # Spelled here, not imported: the integration job collects only the files that spell their marker
 # (tests/marked_files.py, checked by tests/test_marked_files.py).

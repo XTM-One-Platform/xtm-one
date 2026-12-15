@@ -16,7 +16,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.services import ctem_case_loop as loop
 from app.services import ctem_case_versions as versions
@@ -75,7 +74,9 @@ def test_opencti_remediating_software_is_read_per_cve_and_product() -> None:
 
 def test_acceptance_1_the_case_takes_every_product_opencti_fixes_and_reads_b_below_its_fix() -> None:
     case = _case()
-    change = loop.repaired_product_fixes(case, [_signal(case.id, [{"product": EDGE, "fixed_version": EDGE_FIX}])], OPENCTI)
+    change = loop.repaired_product_fixes(
+        case, [_signal(case.id, [{"product": EDGE, "fixed_version": EDGE_FIX}])], OPENCTI
+    )
     assert change is not None
     assert case.fixed_versions == {EDGE: EDGE_FIX, CHROME: CHROME_FIX}
     assert case.fixed_version is None
@@ -85,7 +86,15 @@ def test_acceptance_1_the_case_takes_every_product_opencti_fixes_and_reads_b_bel
     assert versions.patch_products(case) == [(CHROME, CHROME_FIX), (EDGE, EDGE_FIX)]
     # Each product is read against its own fix: a Chrome device below 157.0.8103.50 is below_fixed.
     chrome = versions.running_versions(
-        [{"vendor": "Google", "product": "Chrome", "version": "156.0.7000.1", "asset_ids": ["mac-1"], "sources": ["intune"]}],
+        [
+            {
+                "vendor": "Google",
+                "product": "Chrome",
+                "version": "156.0.7000.1",
+                "asset_ids": ["mac-1"],
+                "sources": ["intune"],
+            }
+        ],
         product_label=CHROME,
         fixed_version=CHROME_FIX,
         with_devices=True,
@@ -163,8 +172,18 @@ def test_acceptance_3_a_row_shows_the_source_and_date_of_a_15_day_old_reading() 
     old = NOW - timedelta(days=15)
     newer = NOW - timedelta(days=1)
     rows = [
-        {"name": "mac-1", "display": "MAC-1", "asset_id": "a1", "vendor": "Google", "product": "Chrome",
-         "version": "156.0.7000.1", "sources": ["intune"], "last_seen": old, "platform": None, "raw_product": None},
+        {
+            "name": "mac-1",
+            "display": "MAC-1",
+            "asset_id": "a1",
+            "vendor": "Google",
+            "product": "Chrome",
+            "version": "156.0.7000.1",
+            "sources": ["intune"],
+            "last_seen": old,
+            "platform": None,
+            "raw_product": None,
+        },
     ]
     states = versions.patch_product_states(CHROME, CHROME_FIX, rows)
     assert states["mac-1"]["reading"] == {"sources": ["intune"], "synced_at": old.isoformat()}
@@ -173,7 +192,9 @@ def test_acceptance_3_a_row_shows_the_source_and_date_of_a_15_day_old_reading() 
     states = versions.patch_product_states(CHROME, CHROME_FIX, rows)
     assert states["mac-1"]["reading"]["sources"] == ["defender"]
     assert states["mac-1"]["seen"]["status"] == "fixed"
-    assert states["mac-1"]["older"] == [{"sources": ["intune"], "synced_at": old.isoformat(), "versions": ["156.0.7000.1"]}]
+    assert states["mac-1"]["older"] == [
+        {"sources": ["intune"], "synced_at": old.isoformat(), "versions": ["156.0.7000.1"]}
+    ]
 
 
 @pytest.mark.asyncio
@@ -195,7 +216,10 @@ async def test_a_row_with_no_product_reading_shows_when_each_source_last_saw_the
         async def execute(self, _statement: object) -> Any:
             return SimpleNamespace(all=lambda: [(asset_id, "intune", seen), (asset_id, "defender", NOW)])
 
-    rows = [{"name": "mac-1", "asset_id": str(asset_id)}, {"name": "read", "asset_id": str(asset_id), "version_reading": {}}]
+    rows = [
+        {"name": "mac-1", "asset_id": str(asset_id)},
+        {"name": "read", "asset_id": str(asset_id), "version_reading": {}},
+    ]
     rows[1]["version_reading"] = {"sources": ["intune"], "synced_at": NOW.isoformat()}
     await versions.with_asset_last_seen(_Db(), rows)  # type: ignore[arg-type]
     assert rows[0]["asset_seen"] == [

@@ -13,7 +13,6 @@ import re
 from typing import Any
 
 import pytest
-
 from app.integrations.providers import supabase
 from app.integrations.providers import supabase_postgres as pg
 from app.services.content_safety import UNTRUSTED_HEADER

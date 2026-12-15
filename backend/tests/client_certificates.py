@@ -34,9 +34,7 @@ def make_client_certificate(
         .sign(key, hashes.SHA256())
     )
     encryption = (
-        serialization.BestAvailableEncryption(passphrase.encode())
-        if passphrase
-        else serialization.NoEncryption()
+        serialization.BestAvailableEncryption(passphrase.encode()) if passphrase else serialization.NoEncryption()
     )
     key_pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, encryption)
     return certificate.public_bytes(serialization.Encoding.PEM).decode(), key_pem.decode()

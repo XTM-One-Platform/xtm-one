@@ -13,15 +13,12 @@ from types import SimpleNamespace
 
 import pytest
 import sqlalchemy as sa
-
 from app.core.config import settings
 from app.services.evaluation import availability
-from app.services.evaluation.availability import (
-    DISABLED_DETAIL,
-    engine_accepts,
-    engine_accepts_runs,
-    evaluation_enabled,
-)
+from app.services.evaluation.availability import (DISABLED_DETAIL,
+                                                  engine_accepts,
+                                                  engine_accepts_runs,
+                                                  evaluation_enabled)
 
 
 @pytest.fixture
@@ -123,7 +120,8 @@ async def test_a_malformed_id_is_refused_without_a_read(monkeypatch, concierge):
 
 
 def test_no_copy_export_or_import_carries_the_mark():
-    from app.services.evaluation.settings import EVALUATION_NOT_SETTINGS, EVALUATION_SETTINGS
+    from app.services.evaluation.settings import (EVALUATION_NOT_SETTINGS,
+                                                  EVALUATION_SETTINGS)
 
     assert "concierge_built" in EVALUATION_NOT_SETTINGS
     assert "concierge_built" not in EVALUATION_SETTINGS
@@ -131,7 +129,8 @@ def test_no_copy_export_or_import_carries_the_mark():
 
 async def _execute(db, payload: dict, execution_id: uuid.UUID):
     from app.services.orchestration_adapters import AdapterContext
-    from app.services.orchestration_adapters.evaluation import EvaluationAdapter
+    from app.services.orchestration_adapters.evaluation import \
+        EvaluationAdapter
 
     queued = SimpleNamespace(id=execution_id, payload=payload, adapter_state=None)
     async with db.sessions() as session:

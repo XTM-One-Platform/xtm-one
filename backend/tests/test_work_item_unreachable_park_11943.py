@@ -17,11 +17,10 @@ No database: SQL is compiled and read, sessions are queued fakes.
 import uuid
 from types import SimpleNamespace
 
-import pytest
-from sqlalchemy.dialects import postgresql
-
 import app.services.work_item as wi_service
+import pytest
 from app.services.company_managed_writes import agent_writer
+from sqlalchemy.dialects import postgresql
 
 AGENT = uuid.uuid4()
 OWNER = uuid.uuid4()

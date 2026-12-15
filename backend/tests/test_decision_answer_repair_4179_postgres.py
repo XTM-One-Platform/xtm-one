@@ -12,17 +12,16 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import app.models  # noqa: F401 - registers every table
 import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
-from sqlalchemy import Connection, select
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
-import app.models  # noqa: F401 - registers every table
 from app.models import decision_hooks
 from app.models.decision import Decision, DecisionEvent
 from app.models.user import User
 from app.models.work_item import WorkItem
+from sqlalchemy import Connection, select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

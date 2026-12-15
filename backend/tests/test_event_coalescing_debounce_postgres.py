@@ -18,17 +18,16 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-import pytest
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.models.agent import Agent
 from app.models.assignment import Assignment, AssignmentRun
 from app.models.orchestration import OrchestrationExecution
 from app.models.user import User
 from app.services import assignment_engine as ae
 from app.services import event_coalescing, opencrq_job_events
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

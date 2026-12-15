@@ -9,7 +9,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services.inventory import outbound
 from app.services.inventory import platform_import as imp
 from app.services.inventory import sync as osync

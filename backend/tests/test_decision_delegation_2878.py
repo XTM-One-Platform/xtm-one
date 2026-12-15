@@ -12,13 +12,12 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from fastapi import HTTPException
-
 from app.models.decision_delegation import DecisionDelegation
 from app.services import decision_delegation as delegation
 from app.services.builtin_tools import decision_delegate
 from app.services.decision_router import SURFACES
 from app.tools.base import ToolCall
+from fastapi import HTTPException
 
 
 def _row(scope_type: str, scope_id: uuid.UUID, *, revoked: bool = False) -> DecisionDelegation:

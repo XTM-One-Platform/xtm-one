@@ -18,13 +18,15 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.core import database
 from app.services import ctem_background_passes as passes
-from app.services import ctem_case_loop, ctem_pass_runs, ctem_signal_inbox, ctem_signal_inbox_metrics, organizations
+from app.services import (ctem_case_loop, ctem_pass_runs, ctem_signal_inbox,
+                          ctem_signal_inbox_metrics)
 from app.services import fleet_health_signals as signals
+from app.services import organizations
 from app.services.builtin_tools import ctem_admin
-from app.services.builtin_tools.ctem_admin import PASS_OUTCOMES_TOOL, build_ctem_admin_tools
+from app.services.builtin_tools.ctem_admin import (PASS_OUTCOMES_TOOL,
+                                                   build_ctem_admin_tools)
 
 ORG = uuid.uuid4()
 
@@ -114,13 +116,9 @@ class _Session:
 @pytest.fixture
 def sweep(monkeypatch: pytest.MonkeyPatch, redis: _Redis) -> dict[str, Any]:
     """``_case_sweep`` with its collaborators stubbed; ``world['sweep']`` is the counts the sweep answers."""
-    from app.services import (
-        ctem_case_routing,
-        ctem_cases_store,
-        ctem_decision_groups,
-        ctem_retest_launches,
-        ctem_scope_gate_store,
-    )
+    from app.services import (ctem_case_routing, ctem_cases_store,
+                              ctem_decision_groups, ctem_retest_launches,
+                              ctem_scope_gate_store)
 
     world: dict[str, Any] = {"sweep": {"steps_done": 11}, "sleep": 0.0}
 

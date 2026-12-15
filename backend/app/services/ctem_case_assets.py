@@ -457,9 +457,7 @@ async def inventory_names(
     return out
 
 
-def fold_names(
-    names: Iterable[str], resolved: Mapping[str, tuple[str, str]]
-) -> tuple[list[str], dict[str, list[str]]]:
+def fold_names(names: Iterable[str], resolved: Mapping[str, tuple[str, str]]) -> tuple[list[str], dict[str, list[str]]]:
     """*names* with one entry per inventory asset, and the other names of each (#4295, pure).
 
     A name *resolved* maps to an inventory asset is replaced by that asset's name, the first time
@@ -531,9 +529,7 @@ async def fold_issues(
     Answers how many issues changed. Never fails a view build: an unreadable inventory folds nothing.
     """
     names = {
-        a
-        for issue in issues.values()
-        for a in (*issue.assets, *(getattr(issue, "assets_not_in_inventory", ()) or ()))
+        a for issue in issues.values() for a in (*issue.assets, *(getattr(issue, "assets_not_in_inventory", ()) or ()))
     }
     extra = {} if index is None else {"index": index}
     resolved = await inventory_names(db, organization_id, names, **extra) if names else {}
@@ -563,12 +559,11 @@ async def _signal_names_by_case(
     db: AsyncSession, organization_id: uuid.UUID
 ) -> tuple[dict[str, list[str]], dict[str, str]]:
     """Per open case, the asset names its open signal members give, and its vertical (read only)."""
-    from sqlalchemy import String, cast
-
     from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseIssue
     from app.models.ctem_signal import CtemSignal
     from app.services.ctem_primary_assets import decision_assets
     from app.services.ctem_signals import finding_ref_id
+    from sqlalchemy import String, cast
 
     rows = (
         await db.execute(

@@ -15,10 +15,8 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 
-import pytest
-from sqlalchemy import select
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.models import decision_hooks
 from app.models.ctem_case import CtemCase
 from app.models.organization import Organization
@@ -28,6 +26,7 @@ from app.services import work_item as wi
 from app.services import work_item_case_decision_fold as fold
 from app.services.company_managed_writes import person_writer
 from app.services.ctem_detection_gap_merge import gap_card_title
+from sqlalchemy import select
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.work_item_owner import add_owner, owner_of
 

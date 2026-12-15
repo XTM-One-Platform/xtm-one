@@ -8,11 +8,11 @@ import json
 from typing import Any
 
 import pytest
-
 from app.integrations.providers.opencti import background_tasks, build_tools
 from app.integrations.providers.opencti._common import _DRAFT_REQUIRED_TOOLS
 from app.integrations.providers.opencti.capabilities import TOOL_CAPABILITIES
-from app.tools.base import HITL_APPROVAL_KEYWORD, CallableToolExecutor, ToolCall
+from app.tools.base import (HITL_APPROVAL_KEYWORD, CallableToolExecutor,
+                            ToolCall)
 
 TOKEN = "https://demo.opencti.io||test-token"
 TOOL = background_tasks.TOOL_NAME

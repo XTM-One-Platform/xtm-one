@@ -94,7 +94,8 @@ from typing import Any
 
 from app.core.utils import format_exception_message
 from app.services.video_studio import figure_fit
-from app.services.video_studio.spec import DEFAULT_FIGURE_DWELL, figure_file_ids
+from app.services.video_studio.spec import (DEFAULT_FIGURE_DWELL,
+                                            figure_file_ids)
 from app.services.video_studio.speech_timing import SpokenWord, tokens
 
 logger = logging.getLogger(__name__)
@@ -216,7 +217,8 @@ def figure_document(source: FigureSource, *, scheme: str, palette: dict, asset_m
     The slide goes through the deck's own validator, so the page renders the
     same normalised block a deck would; the chrome is off.
     """
-    from app.services.presentation_spec import PresentationSpecError, validate_spec
+    from app.services.presentation_spec import (PresentationSpecError,
+                                                validate_spec)
 
     try:
         spec = validate_spec(
@@ -1000,7 +1002,8 @@ async def draw(
     """
     from app.services.orchestration_engine import LeaseLostError
     from app.services.presentation_export import open_render_page
-    from app.services.video_studio import compositor, encoder, figure_cache, timeline
+    from app.services.video_studio import (compositor, encoder, figure_cache,
+                                           timeline)
 
     safe = safe or dict(NO_SAFE_AREA)
     key = render_key(
@@ -1327,13 +1330,12 @@ async def figure_previews(db: Any, user: Any, spec: Any, palette: dict) -> dict[
     they cannot open, or whose address names no block, is left out (the
     save names that problem already, the preview words the scene).
     """
-    from sqlalchemy import select
-
     from app.api.v1.helpers import get_user_group_ids, user_visible_filter
     from app.models.presentation import Presentation
     from app.services.presentations import load_logo_asset_meta
     from app.services.video_studio import figure_twins
     from app.services.video_studio.spec import design_size
+    from sqlalchemy import select
 
     found: dict[str, FigurePreview] = {}
     figures = [scene for scene in spec.scenes if scene.type == "figure" and scene.id]

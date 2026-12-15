@@ -7,7 +7,8 @@ The tiles by domain are ``signals`` (signals, sources, passes), ``inventory``
 
 from __future__ import annotations
 
-from app.agents.builtin_agents import BUILTIN_AGENTS, CTEM_FLEET_TILES, bind_ctem_fleet_tiles
+from app.agents.builtin_agents import (BUILTIN_AGENTS, CTEM_FLEET_TILES,
+                                       bind_ctem_fleet_tiles)
 
 
 def _members() -> list[dict]:

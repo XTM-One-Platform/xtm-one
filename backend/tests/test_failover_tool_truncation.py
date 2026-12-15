@@ -40,7 +40,9 @@ class _StubProvider(BaseLLMProvider):
             raise RuntimeError(f"{self.provider_name} failed")
         yield "ok"
 
-    async def chat_stream_with_tools(self, messages, tools=None, *, on_token=None, model=None, temperature=0.7, max_tokens=4096, **kwargs):
+    async def chat_stream_with_tools(
+        self, messages, tools=None, *, on_token=None, model=None, temperature=0.7, max_tokens=4096, **kwargs
+    ):
         self.received_tools = tools
         if self._fail:
             raise RuntimeError(f"{self.provider_name} failed")
@@ -129,9 +131,7 @@ def test_failover_truncates_tools_for_fallback():
     # 134 tools — exceeds OpenAI's limit of 128 but within Anthropic's 1024
     tools = _make_tools(134)
 
-    result = asyncio.run(
-        fp.chat(messages=[{"role": "user", "content": "hi"}], tools=tools)
-    )
+    result = asyncio.run(fp.chat(messages=[{"role": "user", "content": "hi"}], tools=tools))
     assert result.content == "ok"
     # Fallback must have received a truncated list
     assert fallback.received_tools is not None
@@ -167,9 +167,7 @@ def test_failover_no_truncation_when_within_limit():
 
     tools = _make_tools(50)  # well within 128
 
-    asyncio.run(
-        fp.chat(messages=[{"role": "user", "content": "hi"}], tools=tools)
-    )
+    asyncio.run(fp.chat(messages=[{"role": "user", "content": "hi"}], tools=tools))
     # All tools should be forwarded unchanged
     assert fallback.received_tools is not None
     assert len(fallback.received_tools) == 50
@@ -183,9 +181,7 @@ def test_failover_preserves_tools_for_primary():
 
     tools = _make_tools(134)
 
-    asyncio.run(
-        fp.chat(messages=[{"role": "user", "content": "hi"}], tools=tools)
-    )
+    asyncio.run(fp.chat(messages=[{"role": "user", "content": "hi"}], tools=tools))
     # Primary should receive all tools unchanged
     assert primary.received_tools is not None
     assert len(primary.received_tools) == 134
@@ -228,7 +224,8 @@ def test_unknown_source_priority_is_derived_from_map():
     without re-evaluating the unknown fallback would silently break the
     failover truncation tiebreaker; this invariant guards against that
     drift."""
-    from app.tools.base import TOOL_SOURCE_PRIORITY, TOOL_UNKNOWN_SOURCE_PRIORITY
+    from app.tools.base import (TOOL_SOURCE_PRIORITY,
+                                TOOL_UNKNOWN_SOURCE_PRIORITY)
 
     assert max(TOOL_SOURCE_PRIORITY.values()) == TOOL_UNKNOWN_SOURCE_PRIORITY
 

@@ -18,7 +18,6 @@ from datetime import UTC, date, datetime
 from typing import Any
 
 import pytest
-
 from app.models.ctem_case import CtemCase
 from app.services import ctem_case_loop as loop
 from app.services import ctem_cases as rules

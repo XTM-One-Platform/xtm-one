@@ -15,15 +15,13 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from app.services.kb_sync_scheduler import (
-    _NOTION_CFG_NOT_FOUND_COUNTS,
-    _NOTION_CFG_PAGE_RECHECK_COUNTER,
-    _NOTION_CFG_SKIPPED_PAGE_IDS,
-    _NOTION_PAGE_RECHECK_EVERY,
-    _handle_notion_stale_pages,
-    _is_notion_page_recheck_run,
-    _reset_notion_stale_page_config,
-)
+from app.services.kb_sync_scheduler import (_NOTION_CFG_NOT_FOUND_COUNTS,
+                                            _NOTION_CFG_PAGE_RECHECK_COUNTER,
+                                            _NOTION_CFG_SKIPPED_PAGE_IDS,
+                                            _NOTION_PAGE_RECHECK_EVERY,
+                                            _handle_notion_stale_pages,
+                                            _is_notion_page_recheck_run,
+                                            _reset_notion_stale_page_config)
 
 _PAGE_A = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
 _PAGE_B = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
@@ -95,8 +93,7 @@ def test_recheck_cadence_over_successive_runs():
         )
         config = source.config
     assert len(recheck_runs) == 2, (
-        f"Expected exactly 2 recheck runs in {2 * _NOTION_PAGE_RECHECK_EVERY} "
-        f"runs, got {recheck_runs}"
+        f"Expected exactly 2 recheck runs in {2 * _NOTION_PAGE_RECHECK_EVERY} runs, got {recheck_runs}"
     )
 
 
@@ -180,9 +177,7 @@ def test_counter_advances_on_quarantined_runs():
     }
     source = _make_source(dict(config))
 
-    _handle_notion_stale_pages(
-        source, [], base_config=config, kb_id="kb", source_id="src"
-    )
+    _handle_notion_stale_pages(source, [], base_config=config, kb_id="kb", source_id="src")
 
     assert source.config[_NOTION_CFG_PAGE_RECHECK_COUNTER] == 3
 
@@ -197,9 +192,7 @@ def test_counter_not_created_when_quarantine_starts_this_run():
     }
     source = _make_source(dict(config))
 
-    newly = _handle_notion_stale_pages(
-        source, [_PAGE_A], base_config=config, kb_id="kb", source_id="src"
-    )
+    newly = _handle_notion_stale_pages(source, [_PAGE_A], base_config=config, kb_id="kb", source_id="src")
 
     assert newly == [_PAGE_A]
     assert _PAGE_A in source.config[_NOTION_CFG_SKIPPED_PAGE_IDS]

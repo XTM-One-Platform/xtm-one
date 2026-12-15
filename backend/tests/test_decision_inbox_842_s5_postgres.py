@@ -16,10 +16,8 @@ from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
-import pytest
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-
 import app.models  # noqa: F401 - registers every table
+import pytest
 from app.core.config import settings
 from app.models import decision_hooks
 from app.models.agent import Agent
@@ -30,6 +28,7 @@ from app.models.flow_run import FlowRun
 from app.models.user import User
 from app.models.work_item import WorkItem
 from app.services import decision_inbox
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

@@ -16,7 +16,6 @@ Revises: a1paus3198
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-
 from alembic import op
 from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
 
@@ -58,10 +57,7 @@ def upgrade() -> None:
     set_lock_timeout(conn)
     # 4. Guarded, constant-default (metadata-only) DDL.
     for column in missing:
-        op.execute(
-            f"ALTER TABLE {_TABLE} ADD COLUMN IF NOT EXISTS {column} "
-            "BOOLEAN NOT NULL DEFAULT true"
-        )
+        op.execute(f"ALTER TABLE {_TABLE} ADD COLUMN IF NOT EXISTS {column} BOOLEAN NOT NULL DEFAULT true")
 
 
 def downgrade() -> None:

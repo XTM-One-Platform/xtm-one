@@ -42,9 +42,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from sqlalchemy import select
-
 from app.core.utils import format_exception_message, safe_uuid
+from sqlalchemy import select
 
 if TYPE_CHECKING:
     from app.llm.base import FileRef
@@ -83,16 +82,20 @@ async def conversation_file_refs(
     try:
         async with async_session() as db:
             rows = (
-                await db.execute(
-                    select(FileAttachment)
-                    .where(
-                        FileAttachment.conversation_id == conv_uuid,
-                        FileAttachment.template_container_id.is_(None),
+                (
+                    await db.execute(
+                        select(FileAttachment)
+                        .where(
+                            FileAttachment.conversation_id == conv_uuid,
+                            FileAttachment.template_container_id.is_(None),
+                        )
+                        .order_by(FileAttachment.created_at.desc())
+                        .limit(max(1, limit))
                     )
-                    .order_by(FileAttachment.created_at.desc())
-                    .limit(max(1, limit))
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             refs = [
                 StoredConversationFile(
                     ref=FileRef.from_attachment(row),

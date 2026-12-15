@@ -44,14 +44,14 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
+from app.services.custom_dashboard_spec import DashboardSpecError
+from app.services.dashboard_definition import REFERENCE_SOURCE_TYPES, upgrade
+from app.services.dashboard_live import (LiveError, closed_static_data,
+                                         text_data)
+from app.services.dashboard_pipeline import PipelineError, Step, run_pipeline
 from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.services.custom_dashboard_spec import DashboardSpecError
-from app.services.dashboard_definition import REFERENCE_SOURCE_TYPES, upgrade
-from app.services.dashboard_live import LiveError, closed_static_data, text_data
-from app.services.dashboard_pipeline import PipelineError, Step, run_pipeline
 
 logger = logging.getLogger(__name__)
 
@@ -123,7 +123,10 @@ def _as_shape_input(shape: str, value: Any) -> dict:
             return {"series": value}
         if shape == "rows":
             keys = list(dict.fromkeys(k for row in value if isinstance(row, dict) for k in row if k != "_url"))
-            return {"columns": [{"key": k, **({"kind": "number"} if _numeric(value, k) else {})} for k in keys], "rows": value}
+            return {
+                "columns": [{"key": k, **({"kind": "number"} if _numeric(value, k) else {})} for k in keys],
+                "rows": value,
+            }
     raise SourceError("invalid_result")
 
 
@@ -145,7 +148,10 @@ def _items_of(rows: list) -> list:
     label_key = next((k for k in keys if k != value_key and not _numeric(records, k)), None)
     if value_key is None or label_key is None:
         raise SourceError("invalid_result")
-    return [{**({"link": row["link"]} if "link" in row else {}), "label": row.get(label_key), "value": row.get(value_key)} for row in records]
+    return [
+        {**({"link": row["link"]} if "link" in row else {}), "label": row.get(label_key), "value": row.get(value_key)}
+        for row in records
+    ]
 
 
 def _json_in(raw: str) -> Any:
@@ -199,23 +205,29 @@ async def _assignment(db: AsyncSession, user_id: uuid.UUID, options: dict) -> di
     from app.models.assignment import AssignmentRun
 
     # The viewer's own reach, no admin bypass: an admin never reads a colleague's private runs through a dashboard.
-    assignment = await find_user_assignment(db, user_id, str(options.get("assignment_id")), await _group_ids(db, user_id))
+    assignment = await find_user_assignment(
+        db, user_id, str(options.get("assignment_id")), await _group_ids(db, user_id)
+    )
     if assignment is None:
         return _error("access_denied")
     history = options.get("history")
     runs = (
-        await db.execute(
-            select(AssignmentRun)
-            .where(
-                AssignmentRun.assignment_id == assignment.id,
-                AssignmentRun.status == "completed",
-                AssignmentRun.parent_run_id.is_(None),
-                run_visible_filter(user_id),
+        (
+            await db.execute(
+                select(AssignmentRun)
+                .where(
+                    AssignmentRun.assignment_id == assignment.id,
+                    AssignmentRun.status == "completed",
+                    AssignmentRun.parent_run_id.is_(None),
+                    run_visible_filter(user_id),
+                )
+                .order_by(AssignmentRun.created_at.desc())
+                .limit(int(history) if history else 1)
             )
-            .order_by(AssignmentRun.created_at.desc())
-            .limit(int(history) if history else 1)
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     if history:
         return _trend(assignment, list(reversed(runs)), options)
     run = runs[0] if runs else None
@@ -223,7 +235,9 @@ async def _assignment(db: AsyncSession, user_id: uuid.UUID, options: dict) -> di
         return _error("no_result")
     shape = options.get("shape") or "text"
     try:
-        return _ok(shape, answer_data(run.result_summary, shape, options.get("path")), run.completed_at or run.created_at)
+        return _ok(
+            shape, answer_data(run.result_summary, shape, options.get("path")), run.completed_at or run.created_at
+        )
     except LiveError:
         logger.info("Assignment %s: its last answer does not fit the %s shape", assignment.id, shape)
         return _error("invalid_result")
@@ -239,7 +253,9 @@ async def _visible_variable(db: AsyncSession, user_id: uuid.UUID, variable_id: o
         return None
     return (
         await db.execute(
-            select(Variable).where(Variable.id == vid, user_visible_filter(Variable, user_id, await _group_ids(db, user_id)))
+            select(Variable).where(
+                Variable.id == vid, user_visible_filter(Variable, user_id, await _group_ids(db, user_id))
+            )
         )
     ).scalar_one_or_none()
 
@@ -265,7 +281,11 @@ def _trend(assignment, runs: list, options: dict) -> dict:
     if not points:
         return _error("no_result")
     name = options.get("path") or getattr(assignment, "name", "") or "value"
-    return _ok("series", closed_static_data("series", {"series": [{"name": str(name)[:80], "points": points}]}), runs[-1].completed_at)
+    return _ok(
+        "series",
+        closed_static_data("series", {"series": [{"name": str(name)[:80], "points": points}]}),
+        runs[-1].completed_at,
+    )
 
 
 async def _variable(db: AsyncSession, user_id: uuid.UUID, options: dict) -> dict:
@@ -369,7 +389,8 @@ async def _read_source(
     marking_ceiling: tuple[str, ...] = (),
     use_snapshots: bool = False,
 ) -> dict:
-    from app.services.dashboard_definition import MAX_CHAIN_DEPTH, optional_tokens
+    from app.services.dashboard_definition import (MAX_CHAIN_DEPTH,
+                                                   optional_tokens)
     from app.services.dashboard_live import read_widget_data, request_for
     from app.services.dashboard_tokens import put_in_filters, range_of
 
@@ -444,11 +465,12 @@ _USABLE_STATUSES = ("connected", "configured")
 async def _integration_tools(db: AsyncSession, user_id: uuid.UUID, integration_id: object):
     """The tools of the integration *user_id* may use with their own credential: ``(definitions, executor)``;
     :class:`LiveError` (a fixed code) otherwise."""
-    from fastapi import HTTPException
-
     from app.api.v1.helpers import get_user_integration
-    from app.services.integration_tools import BindingBasis, ToolBindings, build_integration_tools
-    from app.services.integration_user_credentials import usable_credential_holder
+    from app.services.integration_tools import (BindingBasis, ToolBindings,
+                                                build_integration_tools)
+    from app.services.integration_user_credentials import \
+        usable_credential_holder
+    from fastapi import HTTPException
 
     try:
         integration = await get_user_integration(db, user_id, str(integration_id), await _group_ids(db, user_id))
@@ -459,7 +481,11 @@ async def _integration_tools(db: AsyncSession, user_id: uuid.UUID, integration_i
         raise SourceError("integration_unavailable")
     return await build_integration_tools(
         db,
-        ToolBindings({integration.provider: str(integration.id)}, basis=BindingBasis.CALLER_CHECKED, reason="the dashboard reader's own integration access"),
+        ToolBindings(
+            {integration.provider: str(integration.id)},
+            basis=BindingBasis.CALLER_CHECKED,
+            reason="the dashboard reader's own integration access",
+        ),
         context={"source": "dashboard", "integration": integration.name, "credential_user_id": str(user_id)},
     )
 
@@ -474,14 +500,16 @@ async def read_tools(db: AsyncSession, user_id: uuid.UUID, integration_id: objec
 
 async def readable_integrations(db: AsyncSession, user_id: uuid.UUID) -> list:
     """The integrations *user_id* sees that a source can read through (connected or configured), by name."""
-    from sqlalchemy import select
-
     from app.api.v1.helpers import user_visible_filter
     from app.models.integration import Integration
+    from sqlalchemy import select
 
     rows = await db.execute(
         select(Integration)
-        .where(Integration.status.in_(_USABLE_STATUSES), user_visible_filter(Integration, user_id, await _group_ids(db, user_id)))
+        .where(
+            Integration.status.in_(_USABLE_STATUSES),
+            user_visible_filter(Integration, user_id, await _group_ids(db, user_id)),
+        )
         .order_by(Integration.name)
     )
     return list(rows.scalars())
@@ -490,10 +518,9 @@ async def readable_integrations(db: AsyncSession, user_id: uuid.UUID) -> list:
 async def readable_documents(db: AsyncSession, user_id: uuid.UUID, knowledge_base_id: object = None) -> list[tuple]:
     """``(knowledge base, document)`` pairs *user_id* reads - in one base when *knowledge_base_id* is given -,
     the same visibility a ``knowledge`` source reads with (:func:`_readable_document`)."""
-    from sqlalchemy import select
-
     from app.api.v1.helpers import user_visible_filter
     from app.models.knowledge_base import KnowledgeBase, KnowledgeDocument
+    from sqlalchemy import select
 
     query = (
         select(KnowledgeBase, KnowledgeDocument)
@@ -524,15 +551,30 @@ async def _read_tool(db: AsyncSession, user_id: uuid.UUID, integration_id: objec
 async def _integration(db: AsyncSession, user_id: uuid.UUID, options: dict, *, fresh: bool = False) -> dict:
     import asyncio
 
-    from app.services.dashboard_live import _cache_get, _cache_set, _enforce_rate, _Slot
+    from app.services.dashboard_live import (_cache_get, _cache_set,
+                                             _enforce_rate, _Slot)
     from app.tools.agent_loop import validate_tool_arguments
     from app.tools.base import ToolCall
 
     tool = str(options.get("tool") or "")
     arguments = options.get("arguments") if isinstance(options.get("arguments"), dict) else {}
-    key = "dash:integration:" + hashlib.sha256(
-        json.dumps([str(user_id), str(options.get("integration_id")), tool, arguments, options.get("shape"), options.get("path")], sort_keys=True, default=str).encode()
-    ).hexdigest()
+    key = (
+        "dash:integration:"
+        + hashlib.sha256(
+            json.dumps(
+                [
+                    str(user_id),
+                    str(options.get("integration_id")),
+                    tool,
+                    arguments,
+                    options.get("shape"),
+                    options.get("path"),
+                ],
+                sort_keys=True,
+                default=str,
+            ).encode()
+        ).hexdigest()
+    )
     if not fresh:
         cached = await _cache_get(key)
         if cached is not None:
@@ -544,7 +586,8 @@ async def _integration(db: AsyncSession, user_id: uuid.UUID, options: dict, *, f
         await _enforce_rate(user_id)
         async with _Slot(str(user_id)):
             result = await asyncio.wait_for(
-                executor.execute_tool(ToolCall(id="dashboard", name=tool, arguments=arguments)), timeout=INTEGRATION_TIMEOUT_SECONDS
+                executor.execute_tool(ToolCall(id="dashboard", name=tool, arguments=arguments)),
+                timeout=INTEGRATION_TIMEOUT_SECONDS,
             )
     except LiveError as exc:
         return _error(exc.code)
@@ -559,7 +602,10 @@ async def _integration(db: AsyncSession, user_id: uuid.UUID, options: dict, *, f
         logger.info("Integration source %s answered an error: %s", tool, said[:200])
         return {**_error("upstream_error"), **({"detail": said} if said else {})}
     try:
-        answer = _ok(str(options.get("shape") or "rows"), answer_data(result.content, str(options.get("shape") or "rows"), options.get("path")))
+        answer = _ok(
+            str(options.get("shape") or "rows"),
+            answer_data(result.content, str(options.get("shape") or "rows"), options.get("path")),
+        )
     except LiveError as exc:
         return _error(exc.code)
     await _cache_set(key, answer)
@@ -623,20 +669,22 @@ def table_value(text: str, table_format: str = "auto") -> Any:
 
 async def _readable_document(db: AsyncSession, user_id: uuid.UUID, options: dict):
     """The knowledge base document *user_id* reads, or :class:`LiveError`."""
+    from app.api.v1.helpers import get_user_knowledge_base
+    from app.models.knowledge_base import KnowledgeDocument
     from fastapi import HTTPException
     from sqlalchemy import select
 
-    from app.api.v1.helpers import get_user_knowledge_base
-    from app.models.knowledge_base import KnowledgeDocument
-
     try:
-        kb = await get_user_knowledge_base(db, user_id, str(options.get("knowledge_base_id")), await _group_ids(db, user_id))
+        kb = await get_user_knowledge_base(
+            db, user_id, str(options.get("knowledge_base_id")), await _group_ids(db, user_id)
+        )
     except HTTPException:
         raise SourceError("access_denied") from None
     document = (
         await db.execute(
             select(KnowledgeDocument).where(
-                KnowledgeDocument.id == uuid.UUID(str(options.get("document_id"))), KnowledgeDocument.knowledge_base_id == kb.id
+                KnowledgeDocument.id == uuid.UUID(str(options.get("document_id"))),
+                KnowledgeDocument.knowledge_base_id == kb.id,
             )
         )
     ).scalar_one_or_none()
@@ -661,7 +709,11 @@ async def _knowledge(db: AsyncSession, user_id: uuid.UUID, options: dict) -> dic
             text = text.split("\n", 1)[1] if "\n" in text else ""
         shape = str(options.get("shape") or "rows")
         value = _at_path(table_value(text, str(options.get("format") or "auto")), options.get("path"))
-        return _ok(shape, closed_static_data(shape, _as_shape_input(shape, value)), document.updated_at if getattr(document, "updated_at", None) else None)
+        return _ok(
+            shape,
+            closed_static_data(shape, _as_shape_input(shape, value)),
+            document.updated_at if getattr(document, "updated_at", None) else None,
+        )
     except LiveError as exc:
         return _error(exc.code)
     except (TypeError, ValueError, KeyError, AttributeError):
@@ -688,7 +740,9 @@ async def _visible_agent(db: AsyncSession, user_id: uuid.UUID, agent_id: object)
     except ValueError:
         return None
     return (
-        await db.execute(select(Agent).where(Agent.id == aid, user_visible_filter(Agent, user_id, await _group_ids(db, user_id))))
+        await db.execute(
+            select(Agent).where(Agent.id == aid, user_visible_filter(Agent, user_id, await _group_ids(db, user_id)))
+        )
     ).scalar_one_or_none()
 
 
@@ -713,7 +767,9 @@ async def _count_ask(user_id: uuid.UUID) -> bool:
     return count <= ASKS_PER_MINUTE
 
 
-async def ask_agent(db: AsyncSession, user_id: uuid.UUID, dashboard_id: object, source_id: str, definition: dict) -> None:
+async def ask_agent(
+    db: AsyncSession, user_id: uuid.UUID, dashboard_id: object, source_id: str, definition: dict
+) -> None:
     """Ask the question of an ``ask`` source as *user_id*, to an agent they may chat with; the answer comes as its run ends."""
     from app.core.redis import redis_client
     from app.services.sub_agent import create_sub_agent_task
@@ -778,7 +834,9 @@ async def check_source_references(db: AsyncSession, user_id: uuid.UUID | None, p
     from app.core.feature_flags import is_feature_enabled
 
     before = {sid: key for sid, (_t, _o, key) in _reference_sources(previous).items()}
-    changed = [(sid, kind, options) for sid, (kind, options, key) in _reference_sources(spec).items() if before.get(sid) != key]
+    changed = [
+        (sid, kind, options) for sid, (kind, options, key) in _reference_sources(spec).items() if before.get(sid) != key
+    ]
     if not changed:
         return
     if not is_feature_enabled("DASHBOARD_STUDIO"):
@@ -810,10 +868,14 @@ async def check_source_references(db: AsyncSession, user_id: uuid.UUID | None, p
             try:
                 await _readable_document(db, user_id, options)
             except LiveError:
-                raise DashboardSpecError(f"Data source '{sid}': document_id is not a document of a knowledge base you read.") from None
+                raise DashboardSpecError(
+                    f"Data source '{sid}': document_id is not a document of a knowledge base you read."
+                ) from None
         elif kind == "variable":
             if _variables_disabled():
                 raise DashboardSpecError(f"Data source '{sid}': custom variables are disabled on this platform.")
             variable = await _visible_variable(db, user_id, options.get("variable_id"))
             if variable is None or variable.is_secret:
-                raise DashboardSpecError(f"Data source '{sid}': variable_id is not a variable you can read (a secret one never is).")
+                raise DashboardSpecError(
+                    f"Data source '{sid}': variable_id is not a variable you can read (a secret one never is)."
+                )

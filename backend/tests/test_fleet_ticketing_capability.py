@@ -15,11 +15,11 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_ticket_behaviors as tb
 from app.services import ctem_ticketing_targets as tt
 from app.services import fleet_capability_slots as slots
-from app.services.fleet_capability_slots import IntegrationRef, SlotBindingRefusedError
+from app.services.fleet_capability_slots import (IntegrationRef,
+                                                 SlotBindingRefusedError)
 
 _CATALOG = {
     "jira": {"integration_types": ["ticketing"]},
@@ -47,7 +47,12 @@ def _team(*, id: str, integration: str, project: str = "", repository_mode: str 
 
 def _ticketing(*targets: tb.Behavior, legacy: str = "") -> tb.TicketBehaviors:
     default = tb.Behavior(
-        id=tb.DEFAULT_ID, row_id=uuid.uuid4(), name="Default", is_default=True, integration=legacy, project="OPS" if legacy else ""
+        id=tb.DEFAULT_ID,
+        row_id=uuid.uuid4(),
+        name="Default",
+        is_default=True,
+        integration=legacy,
+        project="OPS" if legacy else "",
     )
     return tb.TicketBehaviors(default_behavior=default, teams=tuple(targets))
 
@@ -63,7 +68,9 @@ def test_the_default_alone_manages_the_slot() -> None:
     slots.check_not_managed("ticketing", {})
 
 
-@pytest.mark.parametrize("ticketing", [None, tb.TicketBehaviors(), _ticketing()], ids=["no profile", "none", "empty default"])
+@pytest.mark.parametrize(
+    "ticketing", [None, tb.TicketBehaviors(), _ticketing()], ids=["no profile", "none", "empty default"]
+)
 def test_no_target_no_rule_managed_by_ticketing_targets_bound_empty(ticketing: Any) -> None:
     managed = slots.ticketing_managed(ticketing)
     assert managed["ticketing"].by == slots.MANAGED_BY_TICKETING_TARGETS
@@ -105,9 +112,7 @@ def test_a_hand_write_on_a_managed_slot_is_refused_and_others_are_not() -> None:
 
 
 def test_the_managed_slot_shows_the_targets_bound_read_only_with_no_candidate() -> None:
-    managed = slots.ticketing_managed(
-        _ticketing(_team(id="code", integration=GH), _team(id="ops", integration=J1))
-    )
+    managed = slots.ticketing_managed(_ticketing(_team(id="code", integration=GH), _team(id="ops", integration=J1)))
     bindings = {"github": [GH], "jira": [J1]}
     connected = [_ref(GH, "github"), _ref(J1, "jira"), _ref(J2, "jira")]
     states = {

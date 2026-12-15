@@ -18,19 +18,18 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-import pytest
-from fastapi import Request
-from sqlalchemy import text
-from sqlalchemy.exc import DBAPIError
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.api.v1 import assignments as assignments_api
 from app.api.v1.schemas.assignment import CreateAssignmentRequest
 from app.core.lone_surrogates import find_lone_surrogate
 from app.models.agent import Agent
 from app.models.assignment import Assignment
 from app.models.user import User
+from fastapi import Request
+from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

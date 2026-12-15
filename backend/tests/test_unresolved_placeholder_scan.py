@@ -15,14 +15,11 @@ import uuid
 from unittest.mock import AsyncMock
 
 import pytest
-
 from app.models.agent import Agent
 from app.models.assignment import Assignment
 from app.services import prompt_budget, variable_resolver
-from app.services.assignment_helpers import (
-    _build_system_message,
-    _warn_unresolved_placeholders,
-)
+from app.services.assignment_helpers import (_build_system_message,
+                                             _warn_unresolved_placeholders)
 
 _LOGGER = "app.services.assignment_helpers"
 _RENDERED_ROOTS = ("trigger", "agent", "elements")
@@ -39,9 +36,7 @@ def _warnings(caplog) -> list[str]:
     return [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
 
 
-async def _warn(
-    text: str, *, where: str = "assignment prompt", assignment_id=None, resolved_as=None, **kwargs
-):
+async def _warn(text: str, *, where: str = "assignment prompt", assignment_id=None, resolved_as=None, **kwargs):
     await _warn_unresolved_placeholders(
         object(),
         text,
@@ -166,9 +161,7 @@ async def test_the_same_finding_is_logged_once_per_assignment_and_section(monkey
     assert ": {{BAR}} - " in warnings[2]
 
 
-async def test_another_identity_is_told_about_variables_again_but_not_about_typos(
-    monkeypatch, caplog
-):
+async def test_another_identity_is_told_about_variables_again_but_not_about_typos(monkeypatch, caplog):
     hidden = str(uuid.uuid4())
     monkeypatch.setattr(variable_resolver, "missing_variable_ids", AsyncMock(return_value=set()))
     text = f"{{{{FOO}}}} on {{{{var_id.{hidden}}}}}"
@@ -212,9 +205,7 @@ def _run_objects(assignment_id: uuid.UUID | None = None):
     return run, assignment, agent
 
 
-async def test_a_scheduled_run_names_each_section_and_not_its_memory_or_trigger_data(
-    monkeypatch, caplog
-):
+async def test_a_scheduled_run_names_each_section_and_not_its_memory_or_trigger_data(monkeypatch, caplog):
     from tests.agentic_gate_stub import stub_agentic_gate
     from tests.test_assignment_stale_reference import _drive_run
 

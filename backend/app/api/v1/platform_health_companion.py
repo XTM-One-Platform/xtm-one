@@ -32,16 +32,17 @@ import logging
 from datetime import datetime
 from typing import Literal
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile, status
-from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import get_current_user, require_admin
 from app.core.database import get_db
 from app.models.user import User
 from app.services.audit import log_audit
 from app.services.health import pets
-from app.services.health.companion import CompanionPreference, companion_activity, read_preference
+from app.services.health.companion import (CompanionPreference,
+                                           companion_activity, read_preference)
+from fastapi import (APIRouter, Depends, File, HTTPException, Request,
+                     Response, UploadFile, status)
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 

@@ -13,7 +13,6 @@ from datetime import timedelta
 from typing import Any
 
 import pytest
-
 from app.services import ctem_platform_sources as sources
 from app.services import ctem_signal_inbox as inbox
 from app.services import ctem_signal_sources as catalog

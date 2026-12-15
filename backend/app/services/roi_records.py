@@ -63,13 +63,13 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 
+from app.core.utils import format_exception_message
+from app.models.roi import (RoiBaselineOverride, RoiDeclaration, RoiRate,
+                            RoiRunRecord, RoiUnit, RoiUnitVersion)
+from app.services import roi
 from sqlalchemy import func, or_, select, tuple_
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.core.utils import format_exception_message
-from app.models.roi import RoiBaselineOverride, RoiDeclaration, RoiRate, RoiRunRecord, RoiUnit, RoiUnitVersion
-from app.services import roi
 
 logger = logging.getLogger(__name__)
 

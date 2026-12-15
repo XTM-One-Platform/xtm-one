@@ -9,7 +9,6 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-
 from app.api.v1.integration_catalog import PROVIDER_CATALOG
 from app.services import trigger_provisioning
 from app.services import wordsmith_webhooks as ws

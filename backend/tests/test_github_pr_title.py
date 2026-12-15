@@ -17,17 +17,14 @@ from unittest.mock import MagicMock, patch
 
 import httpx
 import pytest
-
 from app.integrations.providers.github import build_tools
-from app.integrations.providers.github.pr_title import (
-    ISSUE,
-    ISSUE_TEMPLATES_DIR,
-    RULES_FILE,
-    issue_form_of,
-    parse_title_rule,
-    template_title_prefix,
-    title_error,
-)
+from app.integrations.providers.github.pr_title import (ISSUE,
+                                                        ISSUE_TEMPLATES_DIR,
+                                                        RULES_FILE,
+                                                        issue_form_of,
+                                                        parse_title_rule,
+                                                        template_title_prefix,
+                                                        title_error)
 
 _SAFE_REQUEST = "app.integrations.providers.github._common.safe_request"
 
@@ -130,7 +127,7 @@ async def test_a_matching_title_is_created_as_before():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("rules", [None, "[check.unit]\nargv = [\"pytest\"]\n", "[pull_request]\nlabels = 1\n"])
+@pytest.mark.parametrize("rules", [None, '[check.unit]\nargv = ["pytest"]\n', "[pull_request]\nlabels = 1\n"])
 async def test_a_repository_without_a_rule_is_written_unchecked(rules):
     fake = _GitHub(rules)
     with patch(_SAFE_REQUEST, new=fake):

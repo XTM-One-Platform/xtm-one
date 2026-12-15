@@ -50,197 +50,151 @@ import json
 import logging
 import uuid
 
-from fastapi import (
-    APIRouter,
-    Depends,
-    File,
-    Form,
-    HTTPException,
-    Query,
-    Request,
-    Response,
-    UploadFile,
-    status,
-)
+from app.api.deps import get_current_user, require_ai_enabled
+from app.api.v1.helpers import (get_user_group_ids, parse_path_id, parse_uuid,
+                                user_visible_filter)
+from app.api.v1.schemas.presentation import (PresentationClickerCommandRequest,
+                                             PresentationClickerHand,
+                                             PresentationClickerHolder,
+                                             PresentationClickerResponse,
+                                             PresentationCommentCreate,
+                                             PresentationCommentDraftRequest,
+                                             PresentationCommentDraftResponse,
+                                             PresentationCommentResponse,
+                                             PresentationCommentUpdate,
+                                             PresentationDuplicateRequest,
+                                             PresentationExportRequest,
+                                             PresentationImportReport,
+                                             PresentationImportResponse,
+                                             PresentationLayoutCheckResponse,
+                                             PresentationLibraryPage,
+                                             PresentationPresenceEntry,
+                                             PresentationPresenceHeartbeat,
+                                             PresentationPresenceResponse,
+                                             PresentationPublicLinkRequest,
+                                             PresentationPublicLinkResponse,
+                                             PresentationPublicLinkUpdate,
+                                             PresentationResponse,
+                                             PresentationSlideLayoutRequest,
+                                             PresentationSlideLayoutResponse,
+                                             PresentationSummaryResponse,
+                                             PresentationUpdate,
+                                             PresentationVersionResponse)
+from app.core.database import get_db, release_db_connection_before_loop
+from app.core.rate_limit import enforce_rate_limit
+from app.core.utils import (build_content_disposition,
+                            format_exception_message, safe_uuid)
+from app.llm.router import get_llm_for_user
+from app.models.presentation import (VERSION_SOURCE_MANUAL, Presentation,
+                                     PresentationComment, PresentationVersion)
+from app.models.user import User
+from app.services.audit import log_audit
+from app.services.branding import get_cached_branding
+from app.services.library_filters import LibraryVisibility, library_filters
+from app.services.presentation_clicker import (CLICKER_COMMANDS_PER_MINUTE,
+                                               CLICKER_EVENT_STATE,
+                                               CLICKER_TTL_SECONDS,
+                                               ClickerUnavailableError,
+                                               clicker_frame, hand_clicker,
+                                               keep_clicker, publish_to_user,
+                                               read_clicker, release_clicker)
+from app.services.presentation_comment_drafts import (CommentDraftError,
+                                                      draft_comment)
+from app.services.presentation_comments import (CommentError,
+                                                can_manage_comment,
+                                                count_open_comments,
+                                                create_comment, delete_comment,
+                                                get_comment, list_comments,
+                                                serialize_comment,
+                                                set_comment_resolved,
+                                                slide_ids_of,
+                                                unknown_slide_error,
+                                                update_comment_body)
+from app.services.presentation_export import (EXPORT_FORMATS,
+                                              PresentationRenderError,
+                                              RenderClaims, RenderTokenError,
+                                              decode_render_token,
+                                              enforce_export_rate_limit,
+                                              export_presentation,
+                                              referenced_file_ids)
+from app.services.presentation_layout import (check_presentation_layout,
+                                              layout_check_enabled)
+from app.services.presentation_layout_switch import (LayoutSwitchError,
+                                                     switch_slide_layout)
+from app.services.presentation_package import (MAX_PACKAGE_BYTES,
+                                               PresentationPackageError,
+                                               build_presentation_package,
+                                               import_presentation_package,
+                                               package_filename,
+                                               parse_presentation_package)
+from app.services.presentation_pictures import (load_quote_picture_labels,
+                                                quote_picture_ids)
+from app.services.presentation_presence import (PRESENCE_BEATS_PER_MINUTE,
+                                                PRESENCE_HEARTBEAT_SECONDS,
+                                                PRESENCE_TTL_SECONDS,
+                                                heartbeat_presence,
+                                                leave_presence, list_presence)
+from app.services.presentation_public_links import (OUTCOME_DISABLED,
+                                                    OUTCOME_PDF_OFF,
+                                                    OUTCOME_PDF_ON,
+                                                    PUBLIC_LINKS_OFF_DETAIL,
+                                                    audit_details,
+                                                    audit_summary,
+                                                    disable_public_link,
+                                                    enable_public_link,
+                                                    link_token,
+                                                    load_public_link,
+                                                    public_deck_ids,
+                                                    public_link_path,
+                                                    public_link_url,
+                                                    public_links_enabled,
+                                                    set_pdf_download)
+from app.services.presentation_sharing import SHARING_FIELDS, apply_sharing
+from app.services.presentation_spec import (DEFAULT_SLIDE_CAP,
+                                            DOCUMENT_ASPECT_RATIOS,
+                                            PRESENTATION_KINDS, SHARED_HEROES,
+                                            PresentationSpecError,
+                                            normalize_theme,
+                                            slide_theme_overrides,
+                                            validate_spec)
+from app.services.presentation_studio import studio_turn_active
+from app.services.presentation_versions import (changed_spec_fields,
+                                                get_presentation_version,
+                                                list_presentation_versions,
+                                                resolve_user_names,
+                                                restore_presentation_version,
+                                                serialize_presentation_version,
+                                                summarize_manual_edit)
+from app.services.presentations import (deck_heroes, deck_permission,
+                                        duplicate_presentation,
+                                        effective_slide_cap, fit_slide_heroes,
+                                        fit_slide_themes_to_schemes,
+                                        fit_theme_to_schemes,
+                                        introduced_slide_heroes,
+                                        introduced_slide_themes,
+                                        load_logo_asset_meta,
+                                        load_visible_template_facts,
+                                        remove_presentation,
+                                        resolve_template_names,
+                                        resolve_template_palette,
+                                        resolve_template_theme,
+                                        save_presentation,
+                                        serialize_presentation,
+                                        theme_fits_schemes,
+                                        unsupported_slide_hero_message,
+                                        unsupported_slide_heroes,
+                                        unsupported_slide_theme_message,
+                                        unsupported_slide_themes,
+                                        unsupported_theme_message)
+from app.services.visibility import (SegmentCounts, Visibility,
+                                     resolve_visibility, segment_counts)
+from fastapi import (APIRouter, Depends, File, Form, HTTPException, Query,
+                     Request, Response, UploadFile, status)
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
-
-from app.api.deps import get_current_user, require_ai_enabled
-from app.api.v1.helpers import (
-    get_user_group_ids,
-    parse_path_id,
-    parse_uuid,
-    user_visible_filter,
-)
-from app.api.v1.schemas.presentation import (
-    PresentationClickerCommandRequest,
-    PresentationClickerHand,
-    PresentationClickerHolder,
-    PresentationClickerResponse,
-    PresentationCommentCreate,
-    PresentationCommentDraftRequest,
-    PresentationCommentDraftResponse,
-    PresentationCommentResponse,
-    PresentationCommentUpdate,
-    PresentationDuplicateRequest,
-    PresentationExportRequest,
-    PresentationImportReport,
-    PresentationImportResponse,
-    PresentationLayoutCheckResponse,
-    PresentationLibraryPage,
-    PresentationPresenceEntry,
-    PresentationPresenceHeartbeat,
-    PresentationPresenceResponse,
-    PresentationPublicLinkRequest,
-    PresentationPublicLinkResponse,
-    PresentationPublicLinkUpdate,
-    PresentationResponse,
-    PresentationSlideLayoutRequest,
-    PresentationSlideLayoutResponse,
-    PresentationSummaryResponse,
-    PresentationUpdate,
-    PresentationVersionResponse,
-)
-from app.core.database import get_db, release_db_connection_before_loop
-from app.core.rate_limit import enforce_rate_limit
-from app.core.utils import build_content_disposition, format_exception_message, safe_uuid
-from app.llm.router import get_llm_for_user
-from app.models.presentation import (
-    VERSION_SOURCE_MANUAL,
-    Presentation,
-    PresentationComment,
-    PresentationVersion,
-)
-from app.models.user import User
-from app.services.audit import log_audit
-from app.services.branding import get_cached_branding
-from app.services.library_filters import LibraryVisibility, library_filters
-from app.services.presentation_clicker import (
-    CLICKER_COMMANDS_PER_MINUTE,
-    CLICKER_EVENT_STATE,
-    CLICKER_TTL_SECONDS,
-    ClickerUnavailableError,
-    clicker_frame,
-    hand_clicker,
-    keep_clicker,
-    publish_to_user,
-    read_clicker,
-    release_clicker,
-)
-from app.services.presentation_comment_drafts import CommentDraftError, draft_comment
-from app.services.presentation_comments import (
-    CommentError,
-    can_manage_comment,
-    count_open_comments,
-    create_comment,
-    delete_comment,
-    get_comment,
-    list_comments,
-    serialize_comment,
-    set_comment_resolved,
-    slide_ids_of,
-    unknown_slide_error,
-    update_comment_body,
-)
-from app.services.presentation_export import (
-    EXPORT_FORMATS,
-    PresentationRenderError,
-    RenderClaims,
-    RenderTokenError,
-    decode_render_token,
-    enforce_export_rate_limit,
-    export_presentation,
-    referenced_file_ids,
-)
-from app.services.presentation_layout import (
-    check_presentation_layout,
-    layout_check_enabled,
-)
-from app.services.presentation_layout_switch import LayoutSwitchError, switch_slide_layout
-from app.services.presentation_package import (
-    MAX_PACKAGE_BYTES,
-    PresentationPackageError,
-    build_presentation_package,
-    import_presentation_package,
-    package_filename,
-    parse_presentation_package,
-)
-from app.services.presentation_pictures import load_quote_picture_labels, quote_picture_ids
-from app.services.presentation_presence import (
-    PRESENCE_BEATS_PER_MINUTE,
-    PRESENCE_HEARTBEAT_SECONDS,
-    PRESENCE_TTL_SECONDS,
-    heartbeat_presence,
-    leave_presence,
-    list_presence,
-)
-from app.services.presentation_public_links import (
-    OUTCOME_DISABLED,
-    OUTCOME_PDF_OFF,
-    OUTCOME_PDF_ON,
-    PUBLIC_LINKS_OFF_DETAIL,
-    audit_details,
-    audit_summary,
-    disable_public_link,
-    enable_public_link,
-    link_token,
-    load_public_link,
-    public_deck_ids,
-    public_link_path,
-    public_link_url,
-    public_links_enabled,
-    set_pdf_download,
-)
-from app.services.presentation_sharing import SHARING_FIELDS, apply_sharing
-from app.services.presentation_spec import (
-    DEFAULT_SLIDE_CAP,
-    DOCUMENT_ASPECT_RATIOS,
-    PRESENTATION_KINDS,
-    SHARED_HEROES,
-    PresentationSpecError,
-    normalize_theme,
-    slide_theme_overrides,
-    validate_spec,
-)
-from app.services.presentation_studio import studio_turn_active
-from app.services.presentation_versions import (
-    changed_spec_fields,
-    get_presentation_version,
-    list_presentation_versions,
-    resolve_user_names,
-    restore_presentation_version,
-    serialize_presentation_version,
-    summarize_manual_edit,
-)
-from app.services.presentations import (
-    deck_heroes,
-    deck_permission,
-    duplicate_presentation,
-    effective_slide_cap,
-    fit_slide_heroes,
-    fit_slide_themes_to_schemes,
-    fit_theme_to_schemes,
-    introduced_slide_heroes,
-    introduced_slide_themes,
-    load_logo_asset_meta,
-    load_visible_template_facts,
-    remove_presentation,
-    resolve_template_names,
-    resolve_template_palette,
-    resolve_template_theme,
-    save_presentation,
-    serialize_presentation,
-    theme_fits_schemes,
-    unsupported_slide_hero_message,
-    unsupported_slide_heroes,
-    unsupported_slide_theme_message,
-    unsupported_slide_themes,
-    unsupported_theme_message,
-)
-from app.services.visibility import SegmentCounts, Visibility, resolve_visibility, segment_counts
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -491,13 +445,7 @@ async def list_presentations(
         conversation_id=conversation_id,
     )
     total = (await db.execute(select(func.count()).select_from(Presentation).where(*where))).scalar_one()
-    result = await db.execute(
-        select(Presentation)
-        .where(*where)
-        .order_by(*order_by)
-        .offset(offset)
-        .limit(limit)
-    )
+    result = await db.execute(select(Presentation).where(*where).order_by(*order_by).offset(offset).limit(limit))
     decks = list(result.scalars().all())
     # One batch for owners AND last editors, one for open review threads, one
     # for the templates the decks wear — the card shows all of it
@@ -819,9 +767,7 @@ async def update_presentation(
         grows_deck = len(merged.get("slides") or []) > len(stored_slides)
         slide_cap = DEFAULT_SLIDE_CAP
         if effective_template is not None and (needs_facts or grows_deck):
-            loaded = await load_visible_template_facts(
-                db, effective_template, user_id=user.id, is_admin=user.is_admin
-            )
+            loaded = await load_visible_template_facts(db, effective_template, user_id=user.id, is_admin=user.is_admin)
             if loaded is not None:
                 slide_cap = loaded.slide_cap
             if needs_facts:
@@ -888,7 +834,9 @@ async def update_presentation(
                         ),
                     )
             if offending and relink_template:
-                merged["slides"] = [dict(slide) if isinstance(slide, dict) else slide for slide in merged.get("slides") or []]
+                merged["slides"] = [
+                    dict(slide) if isinstance(slide, dict) else slide for slide in merged.get("slides") or []
+                ]
                 fit_slide_themes_to_schemes(merged, facts.supported_schemes)
         if relink_template or slides_carry_template_heroes:
             # The covers' heroes, by the slide-theme rule above: a
@@ -1138,9 +1086,7 @@ async def enable_presentation_public_link(
     presentation, _group_ids = await _load_manageable(db, user, presentation_id, action="share")
     if not public_links_enabled():
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=PUBLIC_LINKS_OFF_DETAIL)
-    change = await enable_public_link(
-        db, presentation.id, actor_id=user.id, regenerate=bool(body and body.regenerate)
-    )
+    change = await enable_public_link(db, presentation.id, actor_id=user.id, regenerate=bool(body and body.regenerate))
     if change.changed:
         await log_audit(
             db,
@@ -1475,7 +1421,9 @@ async def _load_comment_for_write(
     presentation, _group_ids, tier = await _load_visible(db, user, presentation_id)
     # Row-locked until this request's commit: two resolves racing on one
     # thread stamp it once (the second reads it resolved and changes nothing).
-    comment = await get_comment(db, presentation.id, parse_path_id(comment_id, not_found_detail="Comment not found"), for_update=True)
+    comment = await get_comment(
+        db, presentation.id, parse_path_id(comment_id, not_found_detail="Comment not found"), for_update=True
+    )
     if comment is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Comment not found")
     if not can_manage_comment(comment, user_id=user.id, permission=tier):
@@ -2083,7 +2031,8 @@ async def render_asset(
     """
     from app.services.file_access import file_not_found, load_readable_file
     from app.services.file_responses import file_response_headers
-    from app.services.file_storage import FileNotFoundInStorageError, file_storage
+    from app.services.file_storage import (FileNotFoundInStorageError,
+                                           file_storage)
 
     claims = _render_claims(request, presentation_id)
     user = await _render_user(db, claims)

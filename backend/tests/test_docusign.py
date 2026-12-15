@@ -17,16 +17,16 @@ from urllib.parse import parse_qs
 import httpx
 import jwt
 import pytest
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
-
 from app.integrations import oauth, token_endpoint
 from app.integrations.http import _APP_TOKEN_CACHE
 from app.integrations.oauth import build_token_request
 from app.integrations.providers import docusign
 from app.services import token_refresh
 from app.services.integration_tools import _SafeIntegrationExecutor
-from tests.integration_file_fakes import RecordingPersist, call, fake_api, file_context_with
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from tests.integration_file_fakes import (RecordingPersist, call, fake_api,
+                                          file_context_with)
 
 _PDF = b"%PDF-1.4 agreement to sign"
 # PEM armour assembled in parts: a literal header reads as a leaked key to the
@@ -73,7 +73,7 @@ def _api(request: httpx.Request) -> httpx.Response:
                         "is_default": True,
                         "base_uri": "https://demo.docusign.net",
                     },
-                ]
+                ],
             },
         )
     if url == "https://account-d.docusign.com/oauth/token":
@@ -110,9 +110,7 @@ def _api(request: httpx.Request) -> httpx.Response:
             },
         )
     if url == f"{_BASE}/envelopes/env-1" and request.method == "PUT":
-        return httpx.Response(
-            200, json={"envelopeId": "env-1", "status": json.loads(request.content)["status"]}
-        )
+        return httpx.Response(200, json={"envelopeId": "env-1", "status": json.loads(request.content)["status"]})
     if url == f"{_BASE}/envelopes/env-1/recipients" and request.method == "GET":
         return httpx.Response(
             200,
@@ -166,9 +164,7 @@ def _api(request: httpx.Request) -> httpx.Response:
                 ]
             },
         )
-    return httpx.Response(
-        404, json={"errorCode": "NOT_FOUND", "message": f"no route for {request.method} {url}"}
-    )
+    return httpx.Response(404, json={"errorCode": "NOT_FOUND", "message": f"no route for {request.method} {url}"})
 
 
 # ---------------------------------------------------------------------------
@@ -210,9 +206,12 @@ def test_the_compound_credential_is_assembled_the_same_way_for_runs_and_the_test
     assert docusign.compound_credential("", {**jwt_extra, "integration_key": "ik"}, jwt_grant=True) == ""
     assert docusign.compound_credential(key, jwt_extra, jwt_grant=True) == ""
     assert docusign.compound_credential(key, {"integration_key": "ik"}, jwt_grant=True) == ""
-    assert docusign.parse_token(docusign.compound_credential(key, jwt_extra, jwt_grant=True, integration_key="cid"))[
-        "private_key"
-    ] == key
+    assert (
+        docusign.parse_token(docusign.compound_credential(key, jwt_extra, jwt_grant=True, integration_key="cid"))[
+            "private_key"
+        ]
+        == key
+    )
 
 
 def test_a_one_line_pem_key_gets_its_newlines_back():
@@ -225,9 +224,7 @@ def test_a_one_line_pem_key_gets_its_newlines_back():
 
 
 def test_the_oauth_token_request_sends_basic_auth_with_a_form_body():
-    kwargs = build_token_request(
-        "docusign", "ik", "secret", {"grant_type": "authorization_code", "code": "c"}
-    )
+    kwargs = build_token_request("docusign", "ik", "secret", {"grant_type": "authorization_code", "code": "c"})
     assert kwargs["data"] == {"grant_type": "authorization_code", "code": "c"}
     assert "json" not in kwargs
     assert kwargs["headers"]["Authorization"] == "Basic " + base64.b64encode(b"ik:secret").decode()
@@ -241,9 +238,7 @@ async def test_the_jwt_grant_signs_an_assertion_and_caches_the_token():
         serialization.PrivateFormat.TraditionalOpenSSL,
         serialization.NoEncryption(),
     ).decode()
-    public = key.public_key().public_bytes(
-        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
-    )
+    public = key.public_key().public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
     with fake_api(_api) as sent:
         token, err = await docusign.jwt_grant_token("demo", "ik", "uid", pem)
         again, _ = await docusign.jwt_grant_token("demo", "ik", "uid", pem)
@@ -251,9 +246,7 @@ async def test_the_jwt_grant_signs_an_assertion_and_caches_the_token():
     (grant,) = sent  # the second call came from the cache
     form = parse_qs(grant.content.decode())
     assert form["grant_type"] == ["urn:ietf:params:oauth:grant-type:jwt-bearer"]
-    claims = jwt.decode(
-        form["assertion"][0], public, algorithms=["RS256"], audience="account-d.docusign.com"
-    )
+    claims = jwt.decode(form["assertion"][0], public, algorithms=["RS256"], audience="account-d.docusign.com")
     assert (claims["iss"], claims["sub"], claims["scope"]) == ("ik", "uid", "signature impersonation")
     assert claims["exp"] - claims["iat"] == 3600
 

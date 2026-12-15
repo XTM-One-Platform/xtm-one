@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from app.core.config import settings
 from app.services.video_studio import capture_rate, jobs
-from app.services.video_studio.capture_rate import NO_COPY, CanvasRun, LowSpan, canvas_words, low_words, screencast_why
+from app.services.video_studio.capture_rate import (NO_COPY, CanvasRun,
+                                                    LowSpan, canvas_words,
+                                                    low_words, screencast_why)
 
 
 def _run(alone: bool = False) -> CanvasRun:

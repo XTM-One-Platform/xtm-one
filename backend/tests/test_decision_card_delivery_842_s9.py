@@ -8,7 +8,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import decision_card_delivery as delivery
 from app.services import work_item_notify
 

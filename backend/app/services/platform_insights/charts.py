@@ -30,7 +30,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.services.chat_charts import CHAT_CHART_KINDS, ChartBlockError, validate_chart
+from app.services.chat_charts import (CHAT_CHART_KINDS, ChartBlockError,
+                                      validate_chart)
 from app.services.platform_insights.scope import InsightRefusedError
 
 #: The presentation chart's bounds (``presentation_spec``), said in refusals.
@@ -143,7 +144,9 @@ def build_chart(args: dict[str, Any]) -> dict[str, Any]:
                     )
                 value = 0.0
             values.append(value)
-        series.append({"name": _label(series_name if key is None else key, SERIES_CHARS, series_taken), "values": values})
+        series.append(
+            {"name": _label(series_name if key is None else key, SERIES_CHARS, series_taken), "values": values}
+        )
 
     raw: dict[str, Any] = {"kind": kind, "categories": category_labels, "series": series}
     for field in ("title", "caption", "unit"):

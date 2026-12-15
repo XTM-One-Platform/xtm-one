@@ -13,11 +13,10 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
-import pytest
-from fastapi import HTTPException
-
 import app.services.builtin_tools.traces as traces_module
+import pytest
 from app.tools.base import ToolCall
+from fastapi import HTTPException
 
 
 @pytest.fixture(autouse=True)

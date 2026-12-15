@@ -12,13 +12,10 @@ import json
 from types import SimpleNamespace
 
 import pytest
-
 from app.api.v1 import integrations as integrations_api
-from app.api.v1.integrations import (
-    EXTRA_CONFIG_MASK,
-    merge_extra_config_values,
-    merged_extra_config,
-)
+from app.api.v1.integrations import (EXTRA_CONFIG_MASK,
+                                     merge_extra_config_values,
+                                     merged_extra_config)
 from app.core.security import encrypt_value
 
 

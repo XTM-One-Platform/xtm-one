@@ -11,17 +11,13 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
-
 from app.agents import seed as seed_module
 from app.api.v1.schemas.agent import UpdateAgentRequest
 from app.services import builtin_customer_layer as layer
-from tests.test_builtin_hitl_endpoint_wiring import (
-    _admin,
-    _builtin_agent,
-    _invoke_agent_update,
-    _member,
-)
+from fastapi import HTTPException
+from tests.test_builtin_hitl_endpoint_wiring import (_admin, _builtin_agent,
+                                                     _invoke_agent_update,
+                                                     _member)
 
 
 @pytest.fixture(autouse=True)
@@ -35,15 +31,31 @@ def _xtm_one_mode(monkeypatch):
 
 
 def test_mechanics_fields_are_outside_the_customer_layer():
-    for field in ("persona", "name", "handover_agent_ids", "handover_types", "builtin_tool_ids",
-                  "tool_deny_list", "human_in_the_loop_prompt", "config", "is_company_managed"):
+    for field in (
+        "persona",
+        "name",
+        "handover_agent_ids",
+        "handover_types",
+        "builtin_tool_ids",
+        "tool_deny_list",
+        "human_in_the_loop_prompt",
+        "config",
+        "is_company_managed",
+    ):
         assert field not in layer.CUSTOMER_LAYER_FIELDS, field
 
 
 def test_the_customer_layer_names_what_a_customer_brings():
-    for field in ("integration_bindings", "mcp_server_ids", "knowledge_base_ids",
-                  "knowledge_base_permissions", "skill_ids", "custom_tool_ids",
-                  "customer_notes", "llm_model"):
+    for field in (
+        "integration_bindings",
+        "mcp_server_ids",
+        "knowledge_base_ids",
+        "knowledge_base_permissions",
+        "skill_ids",
+        "custom_tool_ids",
+        "customer_notes",
+        "llm_model",
+    ):
         assert field in layer.CUSTOMER_LAYER_FIELDS, field
 
 
@@ -77,8 +89,9 @@ def test_notes_are_bounded():
 
 
 def test_clearing_the_model_hands_it_back_to_the_release():
-    agent = SimpleNamespace(customer_fields=None, llm_model="gpt-x", llm_provider=None,
-                            llm_provider_id=None, llm_model_source=None)
+    agent = SimpleNamespace(
+        customer_fields=None, llm_model="gpt-x", llm_provider=None, llm_provider_id=None, llm_model_source=None
+    )
     layer.record_customer_fields(agent, {"llm_model", "mcp_server_ids"})
     assert layer.seed_keeps_model(agent)
     agent.llm_model = None
@@ -123,9 +136,7 @@ async def test_an_admin_sets_template_bindings_the_seed_then_keeps(monkeypatch):
 @pytest.mark.asyncio
 async def test_an_admin_sets_organization_notes_on_a_builtin(monkeypatch):
     agent = _builtin_agent()
-    await _invoke_agent_update(
-        monkeypatch, UpdateAgentRequest(customer_notes="  EDR is Defender.  "), agent, _admin()
-    )
+    await _invoke_agent_update(monkeypatch, UpdateAgentRequest(customer_notes="  EDR is Defender.  "), agent, _admin())
     assert agent.customer_notes == "EDR is Defender."
     assert agent.persona == "persona", "the seeded persona is never touched"
 
@@ -158,9 +169,7 @@ async def test_a_persona_rewrite_beside_a_customer_field_is_refused_by_name(monk
 async def test_a_member_cannot_edit_the_customer_layer_of_a_company_managed_builtin(monkeypatch):
     agent = _builtin_agent()
     with pytest.raises(HTTPException) as exc:
-        await _invoke_agent_update(
-            monkeypatch, UpdateAgentRequest(skill_ids=[str(uuid.uuid4())]), agent, _member()
-        )
+        await _invoke_agent_update(monkeypatch, UpdateAgentRequest(skill_ids=[str(uuid.uuid4())]), agent, _member())
     assert exc.value.status_code == 403
     assert exc.value.detail == "Only admins can edit company-managed agents"
 
@@ -170,17 +179,44 @@ async def test_a_member_cannot_edit_the_customer_layer_of_a_company_managed_buil
 
 def _seeded_builtin(**customer) -> SimpleNamespace:
     agent = SimpleNamespace(
-        name="Triage", description=None, icon="Bot", persona="old", output_format="markdown",
-        output_schema=None, disable_chat=False, hide_runs=False, max_iterations=None,
-        llm_model=None, llm_model_source=None, llm_provider=None, llm_provider_id=None,
-        tool_deny_list=[], builtin_tool_ids=[], integration_template_bindings=[],
-        integration_template_read_only=None, available_channel_types=["web"], tags=["builtin"],
-        supported_intents={}, temperature=None, reasoning_effort=None,
-        organization_context_categories=None, finalize_tool_ref=None, prepare_tool_ref=None,
-        skip_llm=False, config=None, memory_short_term_enabled=True,
-        memory_medium_term_enabled=True, memory_persistent_enabled=True, memory_user_enabled=True,
-        mcp_server_ids=None, knowledge_base_ids=None, skill_ids=None, custom_tool_ids=None,
-        integration_bindings=None, customer_notes=None, customer_fields=None,
+        name="Triage",
+        description=None,
+        icon="Bot",
+        persona="old",
+        output_format="markdown",
+        output_schema=None,
+        disable_chat=False,
+        hide_runs=False,
+        max_iterations=None,
+        llm_model=None,
+        llm_model_source=None,
+        llm_provider=None,
+        llm_provider_id=None,
+        tool_deny_list=[],
+        builtin_tool_ids=[],
+        integration_template_bindings=[],
+        integration_template_read_only=None,
+        available_channel_types=["web"],
+        tags=["builtin"],
+        supported_intents={},
+        temperature=None,
+        reasoning_effort=None,
+        organization_context_categories=None,
+        finalize_tool_ref=None,
+        prepare_tool_ref=None,
+        skip_llm=False,
+        config=None,
+        memory_short_term_enabled=True,
+        memory_medium_term_enabled=True,
+        memory_persistent_enabled=True,
+        memory_user_enabled=True,
+        mcp_server_ids=None,
+        knowledge_base_ids=None,
+        skill_ids=None,
+        custom_tool_ids=None,
+        integration_bindings=None,
+        customer_notes=None,
+        customer_fields=None,
     )
     for key, value in customer.items():
         setattr(agent, key, value)
@@ -198,12 +234,20 @@ def test_a_seed_run_keeps_every_customer_field_and_restores_the_mechanics(monkey
     bindings = {"jira": [str(uuid.uuid4())], "microsoft_defender": [str(uuid.uuid4())]}
     agent = _seeded_builtin(
         persona="hand edited",
-        mcp_server_ids=[mcp], knowledge_base_ids=[kb], skill_ids=[skill], custom_tool_ids=[tool],
-        integration_bindings=bindings, customer_notes="EDR is Defender.",
-        llm_model="customer-model", customer_fields=["llm_model", "mcp_server_ids"],
+        mcp_server_ids=[mcp],
+        knowledge_base_ids=[kb],
+        skill_ids=[skill],
+        custom_tool_ids=[tool],
+        integration_bindings=bindings,
+        customer_notes="EDR is Defender.",
+        llm_model="customer-model",
+        customer_fields=["llm_model", "mcp_server_ids"],
     )
-    _sync(agent, {"slug": "triage", "name": "Triage", "persona": "Seeded core persona.",
-                  "llm_model": "seed-model"}, monkeypatch)
+    _sync(
+        agent,
+        {"slug": "triage", "name": "Triage", "persona": "Seeded core persona.", "llm_model": "seed-model"},
+        monkeypatch,
+    )
     assert agent.persona == "Seeded core persona."
     assert agent.mcp_server_ids == [mcp]
     assert agent.knowledge_base_ids == [kb]
@@ -254,6 +298,5 @@ def test_a_seed_run_writes_the_seeded_template_bindings_when_none_were_set(monke
 
 def test_a_seed_run_writes_the_release_model_when_none_was_pinned(monkeypatch):
     agent = _seeded_builtin(llm_model="stale")
-    _sync(agent, {"slug": "triage", "name": "Triage", "persona": "Seeded.", "llm_model": "seed-model"},
-          monkeypatch)
+    _sync(agent, {"slug": "triage", "name": "Triage", "persona": "Seeded.", "llm_model": "seed-model"}, monkeypatch)
     assert agent.llm_model == "seed-model"

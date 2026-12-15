@@ -28,37 +28,31 @@ from __future__ import annotations
 import uuid
 from typing import Annotated, Any, Literal
 
+from app.api.deps import get_current_user, require_admin, require_ai_enabled
+from app.api.v1.helpers import (get_user_agent, get_user_group_ids,
+                                parse_path_id, user_visible_query,
+                                writable_agent_error)
+from app.core.database import get_db
+from app.core.parse_offload import run_parse
+from app.models.agent import Agent
+from app.models.evaluation import Evaluation
+from app.models.improvement_proposal import (STATUS_PENDING_APPROVAL,
+                                             TARGET_AGENT, ImprovementProposal)
+from app.models.user import User
+from app.services import improvement_proposals as proposals
+from app.services import persona_improvement as persona_loop
+from app.services.evaluation.availability import \
+    DISABLED_DETAIL as EVALUATION_DISABLED_DETAIL
+from app.services.evaluation.availability import (evaluation_enabled,
+                                                  require_evaluation)
+from app.services.evaluation_comparison import NOISE_MARGIN_POINTS
+from app.services.improvement_proposals.persona import PERSONA
+from app.services.prompt_versioning import build_version_diff
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.api.deps import get_current_user, require_admin, require_ai_enabled
-from app.api.v1.helpers import (
-    get_user_agent,
-    get_user_group_ids,
-    parse_path_id,
-    user_visible_query,
-    writable_agent_error,
-)
-from app.core.database import get_db
-from app.core.parse_offload import run_parse
-from app.models.agent import Agent
-from app.models.evaluation import Evaluation
-from app.models.improvement_proposal import (
-    STATUS_PENDING_APPROVAL,
-    TARGET_AGENT,
-    ImprovementProposal,
-)
-from app.models.user import User
-from app.services import improvement_proposals as proposals
-from app.services import persona_improvement as persona_loop
-from app.services.evaluation.availability import DISABLED_DETAIL as EVALUATION_DISABLED_DETAIL
-from app.services.evaluation.availability import evaluation_enabled, require_evaluation
-from app.services.evaluation_comparison import NOISE_MARGIN_POINTS
-from app.services.improvement_proposals.persona import PERSONA
-from app.services.prompt_versioning import build_version_diff
 
 
 def require_surface() -> None:
@@ -198,7 +192,11 @@ async def _names(db: AsyncSession, model, columns, ids: set[uuid.UUID]) -> dict[
 
 
 async def _responses(
-    db: AsyncSession, user: User, target: Any, target_handler: proposals.ProposalHandler, rows: list[ImprovementProposal]
+    db: AsyncSession,
+    user: User,
+    target: Any,
+    target_handler: proposals.ProposalHandler,
+    rows: list[ImprovementProposal],
 ) -> list[ImprovementProposalResponse]:
     """The proposals of one target, as its managers read them."""
     users = await _names(
@@ -207,7 +205,9 @@ async def _responses(
         (User.full_name, User.email),
         {uid for row in rows for uid in (row.requested_by_user_id, row.decided_by_user_id) if uid},
     )
-    evaluations = await _names(db, Evaluation, (Evaluation.name,), {row.evaluation_id for row in rows if row.evaluation_id})
+    evaluations = await _names(
+        db, Evaluation, (Evaluation.name,), {row.evaluation_id for row in rows if row.evaluation_id}
+    )
     authors = await _names(db, Agent, (Agent.name,), {row.author_agent_id for row in rows if row.author_agent_id})
     user_group_ids = await get_user_group_ids(db, user.id)
     deciders: dict[str, bool] = {}
@@ -407,9 +407,7 @@ async def request_persona_rewrite(
         raise _refusal(exc) from exc
     except IntegrityError as exc:
         await db.rollback()
-        raise HTTPException(
-            status_code=409, detail="This agent already has a persona rewrite in progress."
-        ) from exc
+        raise HTTPException(status_code=409, detail="This agent already has a persona rewrite in progress.") from exc
     [response] = await _responses(db, user, agent, PERSONA, [proposal])
     return response
 

@@ -5,9 +5,10 @@ from __future__ import annotations
 import uuid
 
 import pytest
-
 from app.services.sandbox_workspace import patching
-from tests.test_sandbox_workspace_tools import _call, _composite, _put, _workspace_bytes, store  # noqa: F401
+from tests.test_sandbox_workspace_tools import (_call,  # noqa: F401
+                                                _composite, _put,
+                                                _workspace_bytes, store)
 
 BEFORE = "one\ntwo\nthree\nfour\nfive\nsix\nseven\n"
 

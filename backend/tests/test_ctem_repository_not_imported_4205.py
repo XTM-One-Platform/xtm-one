@@ -16,14 +16,14 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.services import ctem_repository_scope_repair as repair
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
 from app.services import ctem_signal_listeners as listeners
-from app.services.inventory.connectors.code import keep_repository, left_out_kinds
+from app.services.inventory.connectors.code import (keep_repository,
+                                                    left_out_kinds)
 from app.services.organization import profile as oc
+from sqlalchemy.ext.asyncio import AsyncSession
 
 FORK = "acme/left-pad-fork"
 TODAY = date(2026, 12, 8)

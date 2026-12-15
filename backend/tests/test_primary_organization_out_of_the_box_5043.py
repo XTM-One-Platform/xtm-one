@@ -11,12 +11,11 @@ import uuid
 from types import ModuleType, SimpleNamespace
 from typing import Any
 
-import pytest
-from sqlalchemy import select, text
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.models.organization import Organization
 from app.services import organizations as orgs
+from sqlalchemy import select, text
 
 _MIGRATION = next((pathlib.Path(__file__).resolve().parents[1] / "alembic/versions").glob("s5043primaryorg1_*.py"))
 
@@ -98,10 +97,9 @@ def test_the_migration_chains_on_the_inbox_lane_head() -> None:
 def _tables() -> list[Any]:
     from typing import cast
 
-    from sqlalchemy import Table
-
     from app.models.ctem_signal import CtemSignal
     from app.models.ticket_behaviors import TicketBehavior
+    from sqlalchemy import Table
     from tests.scratch_database import with_referenced_tables
 
     # #5258: ensure_primary seeds the organization's Default ticket behaviour.

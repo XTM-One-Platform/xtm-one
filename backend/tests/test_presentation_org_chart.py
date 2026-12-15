@@ -19,31 +19,24 @@ import re
 from pathlib import Path
 
 import pytest
-from pptx import Presentation as PptxPresentation
-from pptx.enum.shapes import MSO_SHAPE, MSO_SHAPE_TYPE
-
 from app.services import pptx_writer
 from app.services.presentation_guidance import (
-    BLOCK_EXAMPLES,
-    ORG_CHART_HEADCOUNT_EXAMPLE,
-    ORG_CHART_LEADERSHIP_EXAMPLE,
-    build_generate_presentation_description,
-)
-from app.services.presentation_layout import LayoutReport, findings_from_observations, format_layout_report
-from app.services.presentation_spec import (
-    BLOCK_TYPES,
-    MAX_ORG_CHART_NODES,
-    ORG_CHART_HINT,
-    ORG_CHART_READABLE_NODES,
-    PANEL_BLOCK_TYPES,
-    PresentationSpecError,
-    architecture_reads_as_org_chart,
-    block_catalog,
-    org_chart_hint_note,
-    org_chart_hints,
-    spec_reference,
-    validate_spec,
-)
+    BLOCK_EXAMPLES, ORG_CHART_HEADCOUNT_EXAMPLE, ORG_CHART_LEADERSHIP_EXAMPLE,
+    build_generate_presentation_description)
+from app.services.presentation_layout import (LayoutReport,
+                                              findings_from_observations,
+                                              format_layout_report)
+from app.services.presentation_spec import (BLOCK_TYPES, MAX_ORG_CHART_NODES,
+                                            ORG_CHART_HINT,
+                                            ORG_CHART_READABLE_NODES,
+                                            PANEL_BLOCK_TYPES,
+                                            PresentationSpecError,
+                                            architecture_reads_as_org_chart,
+                                            block_catalog, org_chart_hint_note,
+                                            org_chart_hints, spec_reference,
+                                            validate_spec)
+from pptx import Presentation as PptxPresentation
+from pptx.enum.shapes import MSO_SHAPE, MSO_SHAPE_TYPE
 
 FIXTURE = Path(__file__).parent / "data" / "org_chart" / "figure.html"
 FRONTEND = Path(__file__).resolve().parents[2] / "frontend" / "src" / "components" / "presentation"
@@ -77,8 +70,25 @@ def test_org_chart_is_a_leaf_block_of_the_catalog_and_a_dashboard_panel():
     assert "org_chart" in BLOCK_TYPES
     assert "org_chart" in PANEL_BLOCK_TYPES
     fields = block_catalog()["org_chart"]
-    for field in ("nodes", "orientation", "style", "depth_limit", "collapse_below", "expand", "show_counts", "count_mode",
-                  "group_by_branch", "legend", "roots", "size", "fill", "label_size", "photo_size", "show_dotted", "spine"):
+    for field in (
+        "nodes",
+        "orientation",
+        "style",
+        "depth_limit",
+        "collapse_below",
+        "expand",
+        "show_counts",
+        "count_mode",
+        "group_by_branch",
+        "legend",
+        "roots",
+        "size",
+        "fill",
+        "label_size",
+        "photo_size",
+        "show_dotted",
+        "spine",
+    ):
         assert field in fields, field
     reference = spec_reference()
     assert "- org_chart: nodes: OrgChartNode[]" in reference
@@ -89,7 +99,11 @@ def test_org_chart_is_a_leaf_block_of_the_catalog_and_a_dashboard_panel():
         {
             "title": "Org",
             "slides": [
-                {"layout": "content", "title": "Team", "columns": [[{"type": "text", "content": "Why"}], [ORG_CHART_LEADERSHIP_EXAMPLE]]},
+                {
+                    "layout": "content",
+                    "title": "Team",
+                    "columns": [[{"type": "text", "content": "Why"}], [ORG_CHART_LEADERSHIP_EXAMPLE]],
+                },
                 {
                     "layout": "dashboard",
                     "title": "Headcount",
@@ -115,44 +129,118 @@ def test_the_guidance_examples_validate_and_the_root_takes_the_core_emphasis_by_
     ("block", "words"),
     [
         (
-            _chart(_person("alice", "Alice", manager="bob"), _person("bob", "Bob", manager="carol"), _person("carol", "Carol", manager="alice")),
+            _chart(
+                _person("alice", "Alice", manager="bob"),
+                _person("bob", "Bob", manager="carol"),
+                _person("carol", "Carol", manager="alice"),
+            ),
             ["alice -> bob -> carol -> alice", "cycle"],
         ),
-        (_chart(_person("alice", "Alice"), _person("bob", "Bob", manager="zed")), ["node 'bob'", "manager 'zed' names no node"]),
+        (
+            _chart(_person("alice", "Alice"), _person("bob", "Bob", manager="zed")),
+            ["node 'bob'", "manager 'zed' names no node"],
+        ),
         (
             _chart(_person("alice", "Alice"), {"id": "team", "kind": "bubble", "role": "Platform", "manager": "alice"}),
             ["node 'team' (bubble) needs a count"],
         ),
         (_chart(_person("alice", "Alice"), _person("bob", "Bob")), ["nodes 'alice', 'bob' have no manager", "roots"]),
-        (_chart(_person("alice", "Alice"), _person("bob", "Bob", manager="alice", dotted_to=["bob"])), ["node 'bob'", "itself"]),
-        (_chart(_person("alice", "Alice"), _person("bob", "Bob", manager="alice", dotted_to=["alice"])), ["node 'bob'", "SECOND manager"]),
-        (_chart(_person("alice", "Alice"), _person("bob", "Bob", manager="alice", dotted_to=["zed"])), ["node 'bob'", "dotted_to 'zed'"]),
-        (_chart(_person("alice", "Alice"), _person("bob", "Bob", manager="alice"), _person("bob", "Bob again", manager="alice")), ["unique: bob"]),
-        (_chart({"id": "alice", "kind": "person", "role": "CEO"}, _person("bob", "Bob", manager="alice")), ["node 'alice' (person) needs a name"]),
-        (_chart(_person("alice", "Alice", count=3), _person("bob", "Bob", manager="alice")), ["node 'alice' (person)", "group or a bubble"]),
         (
-            _chart(_person("alice", "Alice"), {"id": "open", "kind": "vacant", "name": "Bob", "role": "CTO", "manager": "alice"}),
+            _chart(_person("alice", "Alice"), _person("bob", "Bob", manager="alice", dotted_to=["bob"])),
+            ["node 'bob'", "itself"],
+        ),
+        (
+            _chart(_person("alice", "Alice"), _person("bob", "Bob", manager="alice", dotted_to=["alice"])),
+            ["node 'bob'", "SECOND manager"],
+        ),
+        (
+            _chart(_person("alice", "Alice"), _person("bob", "Bob", manager="alice", dotted_to=["zed"])),
+            ["node 'bob'", "dotted_to 'zed'"],
+        ),
+        (
+            _chart(
+                _person("alice", "Alice"),
+                _person("bob", "Bob", manager="alice"),
+                _person("bob", "Bob again", manager="alice"),
+            ),
+            ["unique: bob"],
+        ),
+        (
+            _chart({"id": "alice", "kind": "person", "role": "CEO"}, _person("bob", "Bob", manager="alice")),
+            ["node 'alice' (person) needs a name"],
+        ),
+        (
+            _chart(_person("alice", "Alice", count=3), _person("bob", "Bob", manager="alice")),
+            ["node 'alice' (person)", "group or a bubble"],
+        ),
+        (
+            _chart(
+                _person("alice", "Alice"),
+                {"id": "open", "kind": "vacant", "name": "Bob", "role": "CTO", "manager": "alice"},
+            ),
             ["node 'open' (vacant)", "drop the name"],
         ),
-        (_chart(_person("alice", "Alice"), {"id": "hire", "kind": "planned", "manager": "alice"}), ["node 'hire' (planned) needs a role"]),
-        (_chart(_person("alice", "Alice", period="Q3"), _person("bob", "Bob", manager="alice")), ["node 'alice' (person): period"]),
-        (_chart(_person("alice", "Alice", collapsed=True), _person("bob", "Bob", manager="alice", collapsed=True)), ["node 'bob' is collapsed and has no reports"]),
-        (_chart(_person("alice", "Alice"), _person("bob", "Bob", manager="alice"), expand=["zed"]), ["expand names no node: 'zed'"]),
-        (_chart(_person("alice", "Alice"), _person("bob", "Bob", manager="alice"), legend="custom"), ['legend "custom" needs legend_items']),
         (
-            _chart(_person("alice", "Alice"), _person("bob", "Bob", manager="alice"), legend_items=[{"label": "Open", "kind": "vacant"}]),
+            _chart(_person("alice", "Alice"), {"id": "hire", "kind": "planned", "manager": "alice"}),
+            ["node 'hire' (planned) needs a role"],
+        ),
+        (
+            _chart(_person("alice", "Alice", period="Q3"), _person("bob", "Bob", manager="alice")),
+            ["node 'alice' (person): period"],
+        ),
+        (
+            _chart(_person("alice", "Alice", collapsed=True), _person("bob", "Bob", manager="alice", collapsed=True)),
+            ["node 'bob' is collapsed and has no reports"],
+        ),
+        (
+            _chart(_person("alice", "Alice"), _person("bob", "Bob", manager="alice"), expand=["zed"]),
+            ["expand names no node: 'zed'"],
+        ),
+        (
+            _chart(_person("alice", "Alice"), _person("bob", "Bob", manager="alice"), legend="custom"),
+            ['legend "custom" needs legend_items'],
+        ),
+        (
+            _chart(
+                _person("alice", "Alice"),
+                _person("bob", "Bob", manager="alice"),
+                legend_items=[{"label": "Open", "kind": "vacant"}],
+            ),
             ['drawn by legend "custom" only'],
         ),
         (
-            _chart(_person("alice", "Alice"), {"id": "team", "kind": "group", "role": "Data", "photo_file_id": "00000000-0000-0000-0000-000000000001", "manager": "alice"}),
+            _chart(
+                _person("alice", "Alice"),
+                {
+                    "id": "team",
+                    "kind": "group",
+                    "role": "Data",
+                    "photo_file_id": "00000000-0000-0000-0000-000000000001",
+                    "manager": "alice",
+                },
+            ),
             ["node 'team' (group) is a team"],
         ),
     ],
     ids=[
-        "cycle", "unknown-manager", "bubble-without-count", "two-roots", "dotted-to-self", "dotted-to-manager",
-        "dotted-to-unknown", "duplicate-id", "person-without-name", "person-with-count", "vacant-with-name",
-        "planned-without-role", "period-on-a-person", "collapsed-leaf", "unknown-expand", "custom-legend-empty",
-        "legend-items-not-custom", "photo-on-a-team",
+        "cycle",
+        "unknown-manager",
+        "bubble-without-count",
+        "two-roots",
+        "dotted-to-self",
+        "dotted-to-manager",
+        "dotted-to-unknown",
+        "duplicate-id",
+        "person-without-name",
+        "person-with-count",
+        "vacant-with-name",
+        "planned-without-role",
+        "period-on-a-person",
+        "collapsed-leaf",
+        "unknown-expand",
+        "custom-legend-empty",
+        "legend-items-not-custom",
+        "photo-on-a-team",
     ],
 )
 def test_an_org_chart_that_is_not_one_tree_is_refused_naming_the_seat(block, words):
@@ -165,7 +253,12 @@ def test_several_roots_are_drawn_only_when_listed():
     two = _chart(_person("alice", "Alice"), _person("bob", "Bob"), roots=["alice", "bob"])
     assert validate_spec(_deck(two))["slides"][0]["blocks"][0]["roots"] == ["alice", "bob"]
     assert "node 'bob' has no manager and is not in roots" in _refused(
-        _chart(_person("alice", "Alice"), _person("bob", "Bob"), _person("carol", "Carol", manager="alice"), roots=["alice"])
+        _chart(
+            _person("alice", "Alice"),
+            _person("bob", "Bob"),
+            _person("carol", "Carol", manager="alice"),
+            roots=["alice"],
+        )
     )
     assert "node 'carol' is listed in roots and reports to 'alice'" in _refused(
         _chart(_person("alice", "Alice"), _person("carol", "Carol", manager="alice"), roots=["alice", "carol"])
@@ -173,7 +266,9 @@ def test_several_roots_are_drawn_only_when_listed():
 
 
 def test_more_seats_than_the_hard_cap_are_refused_naming_the_first_one_past_it():
-    nodes = [_person("root", "Alice")] + [_person(f"s{i}", f"Seat {i}", manager="root") for i in range(MAX_ORG_CHART_NODES)]
+    nodes = [_person("root", "Alice")] + [
+        _person(f"s{i}", f"Seat {i}", manager="root") for i in range(MAX_ORG_CHART_NODES)
+    ]
     message = _refused(_chart(*nodes))
     assert f"more than the {MAX_ORG_CHART_NODES}" in message
     assert f"the first past it is 's{MAX_ORG_CHART_NODES - 1}'" in message
@@ -195,16 +290,28 @@ def test_both_deck_tools_teach_the_block_with_the_rule_and_two_minimal_examples(
 
 
 def test_the_design_skill_teaches_the_rule_and_the_validated_compositions():
-    skill = (Path(__file__).resolve().parents[1] / "app" / "agents" / "seed_data" / "skill_content" / "presentation-design.md").read_text(
-        encoding="utf-8"
-    )
+    skill = (
+        Path(__file__).resolve().parents[1]
+        / "app"
+        / "agents"
+        / "seed_data"
+        / "skill_content"
+        / "presentation-design.md"
+    ).read_text(encoding="utf-8")
     assert "never an architecture block, stacked pills or a drawn picture" in skill
-    for composition in ("### 3.23 Leadership team", "### 3.24 Headcount plan", "### 3.25 Hiring plan", "### 3.26 Territory"):
+    for composition in (
+        "### 3.23 Leadership team",
+        "### 3.24 Headcount plan",
+        "### 3.25 Hiring plan",
+        "### 3.26 Territory",
+    ):
         assert composition in skill, composition
     # Every org chart slide the skill shows validates, and none is drawn as anything else.
     import json
 
-    slides = [json.loads(raw) for raw in re.findall(r"```json\n(.*?)\n```", skill, flags=re.S) if '"type":"org_chart"' in raw]
+    slides = [
+        json.loads(raw) for raw in re.findall(r"```json\n(.*?)\n```", skill, flags=re.S) if '"type":"org_chart"' in raw
+    ]
     assert len(slides) == 4
     kinds: set[str] = set()
     for slide in slides:
@@ -239,7 +346,15 @@ def test_a_reporting_tree_drawn_as_an_architecture_is_pointed_at_the_org_chart()
     deeper["nodes"][3]["row"] = 3
     assert not architecture_reads_as_org_chart(deeper)
     # The deck still validates; the hint names the slide.
-    spec = validate_spec({"title": "Org", "slides": [{"layout": "content", "title": "Intro", "blocks": [{"type": "text", "content": "Hi"}]}, _deck(LEGACY)["slides"][0]]})
+    spec = validate_spec(
+        {
+            "title": "Org",
+            "slides": [
+                {"layout": "content", "title": "Intro", "blocks": [{"type": "text", "content": "Hi"}]},
+                _deck(LEGACY)["slides"][0],
+            ],
+        }
+    )
     assert org_chart_hints(spec) == [(1, org_chart_hints(spec)[0][1])]
     note = org_chart_hint_note(spec)
     assert note.startswith("Hint (slide 2):") and ORG_CHART_HINT in note
@@ -247,7 +362,9 @@ def test_a_reporting_tree_drawn_as_an_architecture_is_pointed_at_the_org_chart()
     assert org_chart_hint_note(spec, slide_ids={spec["slides"][0]["id"]}) == ""
     assert org_chart_hint_note(spec, slide_ids={spec["slides"][1]["id"]}) == note
     # And the layout check names the slide.
-    findings = findings_from_observations([{"index": 1, "slide_id": spec["slides"][1]["id"], "layout": "content", "findings": []}], spec)
+    findings = findings_from_observations(
+        [{"index": 1, "slide_id": spec["slides"][1]["id"], "layout": "content", "findings": []}], spec
+    )
     assert [(f.kind, f.severity, f.slide_index) for f in findings] == [("org_hint", "advisory", 1)]
     report = format_layout_report(LayoutReport(slide_count=2, findings=tuple(findings)))
     assert 'slide 2 [content] "Team" (advisory)' in report
@@ -257,15 +374,34 @@ def test_a_reporting_tree_drawn_as_an_architecture_is_pointed_at_the_org_chart()
 
 _SPEC = validate_spec(_deck(ORG_CHART_LEADERSHIP_EXAMPLE))
 _CLEAN_FACTS = {
-    "seats": 4, "drawn": 4, "folded": False, "spine": False, "broken": [], "unequal": [], "crossings": [], "overlaps": [],
-    "counts": [], "undated": [], "scale": 1, "minType": 18, "minAllowed": 12, "refused": False, "wide": None,
+    "seats": 4,
+    "drawn": 4,
+    "folded": False,
+    "spine": False,
+    "broken": [],
+    "unequal": [],
+    "crossings": [],
+    "overlaps": [],
+    "counts": [],
+    "undated": [],
+    "scale": 1,
+    "minType": 18,
+    "minAllowed": 12,
+    "refused": False,
+    "wide": None,
 }
 _CLEAN_PAINTED = {"crossings": [], "unequal": [], "overflow": [], "overlaps": []}
 
 
 def _org_findings(facts: dict | None = None, painted: dict | None = None, *extra: dict):
-    observation = {"kind": "org_chart", "chart": 1, "block": "org-chart", "text": "", "facts": {**_CLEAN_FACTS, **(facts or {})},
-                   "painted": {**_CLEAN_PAINTED, **(painted or {})}}
+    observation = {
+        "kind": "org_chart",
+        "chart": 1,
+        "block": "org-chart",
+        "text": "",
+        "facts": {**_CLEAN_FACTS, **(facts or {})},
+        "painted": {**_CLEAN_PAINTED, **(painted or {})},
+    }
     slide = {"index": 0, "slide_id": _SPEC["slides"][0]["id"], "layout": "content", "findings": [observation, *extra]}
     return findings_from_observations([slide], _SPEC)
 
@@ -277,8 +413,20 @@ def test_a_clean_org_chart_is_no_finding():
 @pytest.mark.parametrize(
     ("facts", "painted", "kind", "severity", "words"),
     [
-        ({"refused": True, "minType": 9.4, "drawn": 48, "scale": 0.52}, {}, "org_scale", "overloaded", ["48 seats", "9.4px", "12px minimum", "collapse_below"]),
-        ({"wide": {"level": 3, "width": 2400, "room": 1720}, "scale": 0.72}, {}, "org_width", "dense", ["level 3 is 2400px wide", "72%", "spine always"]),
+        (
+            {"refused": True, "minType": 9.4, "drawn": 48, "scale": 0.52},
+            {},
+            "org_scale",
+            "overloaded",
+            ["48 seats", "9.4px", "12px minimum", "collapse_below"],
+        ),
+        (
+            {"wide": {"level": 3, "width": 2400, "room": 1720}, "scale": 0.72},
+            {},
+            "org_width",
+            "dense",
+            ["level 3 is 2400px wide", "72%", "spine always"],
+        ),
         ({"broken": ["bob"]}, {}, "org_label", "dense", ["'bob'", "cut inside a word"]),
         ({}, {"overflow": ["carol|Chief Technology Officer"]}, "org_label", "dense", ["'carol'"]),
         ({"unequal": ["ceo"]}, {}, "org_siblings", "dense", ["under 'ceo'", "different heights"]),
@@ -286,12 +434,36 @@ def test_a_clean_org_chart_is_no_finding():
         ({}, {"crossings": ["ceo|cfo"]}, "org_crossing", "dense", ["runs through 'cfo'"]),
         ({"crossings": ["dotted:cfo>cro|cto"]}, {}, "org_crossing", "dense", ["runs through 'cto'"]),
         ({"overlaps": ["eng|hire"]}, {}, "org_bubble", "dense", ["label of 'eng' meets 'hire'"]),
-        ({"counts": [{"id": "team", "declared": 12, "computed": 9}]}, {}, "org_counts", "dense", ["'team' declares 12", "add up to 9"]),
-        ({"drawn": ORG_CHART_READABLE_NODES + 5}, {}, "org_crowded", "advisory", [f"{ORG_CHART_READABLE_NODES + 5} seats", "folds none"]),
+        (
+            {"counts": [{"id": "team", "declared": 12, "computed": 9}]},
+            {},
+            "org_counts",
+            "dense",
+            ["'team' declares 12", "add up to 9"],
+        ),
+        (
+            {"drawn": ORG_CHART_READABLE_NODES + 5},
+            {},
+            "org_crowded",
+            "advisory",
+            [f"{ORG_CHART_READABLE_NODES + 5} seats", "folds none"],
+        ),
         ({"undated": [3]}, {}, "org_undated", "advisory", ["level 3", "period"]),
     ],
-    ids=["refused", "wide", "broken", "painted-overflow", "unequal", "painted-unequal", "painted-crossing", "dotted-crossing",
-         "bubble-overlap", "counts", "crowded", "undated"],
+    ids=[
+        "refused",
+        "wide",
+        "broken",
+        "painted-overflow",
+        "unequal",
+        "painted-unequal",
+        "painted-crossing",
+        "dotted-crossing",
+        "bubble-overlap",
+        "counts",
+        "crowded",
+        "undated",
+    ],
 )
 def test_each_org_chart_finding(facts, painted, kind, severity, words):
     findings = _org_findings(facts, painted)
@@ -303,7 +475,12 @@ def test_each_org_chart_finding(facts, painted, kind, severity, words):
 def test_a_folded_chart_is_never_crowded_and_a_refused_one_is_not_also_too_wide_or_sparse():
     assert _org_findings({"drawn": ORG_CHART_READABLE_NODES + 5, "folded": True}) == []
     sparse = {"kind": "sparse", "unused": 0.6, "empty": 400, "slide": 1080}
-    kinds = [f.kind for f in _org_findings({"refused": True, "minType": 9, "wide": {"level": 2, "width": 3000, "room": 1700}}, {}, sparse)]
+    kinds = [
+        f.kind
+        for f in _org_findings(
+            {"refused": True, "minType": 9, "wide": {"level": 2, "width": 3000, "room": 1700}}, {}, sparse
+        )
+    ]
     assert kinds == ["org_scale"]
 
 
@@ -321,19 +498,84 @@ def test_the_writer_makes_the_chart_one_group_each_seat_a_group_circles_ovals_an
     line = {"r": 120, "g": 130, "b": 150, "a": 1, "width": 2.5}
     fill = {"r": 20, "g": 30, "b": 50, "a": 1}
     text = lambda value, x, y, sub: {  # noqa: E731 - a fixture builder
-        "kind": "text", "x": x, "y": y, "w": 200, "h": 30, "group": "o0-0", "subgroup": sub, "align": "left", "lineHeight": 28,
-        "padding": {}, "valign": "middle", "runs": [{"text": value, "font": "IBM Plex Sans", "size": 23, "weight": 600, "color": {"r": 255, "g": 255, "b": 255, "a": 1}}],
+        "kind": "text",
+        "x": x,
+        "y": y,
+        "w": 200,
+        "h": 30,
+        "group": "o0-0",
+        "subgroup": sub,
+        "align": "left",
+        "lineHeight": 28,
+        "padding": {},
+        "valign": "middle",
+        "runs": [
+            {
+                "text": value,
+                "font": "IBM Plex Sans",
+                "size": 23,
+                "weight": 600,
+                "color": {"r": 255, "g": 255, "b": 255, "a": 1},
+            }
+        ],
     }
     items = [
-        {"kind": "connector", "group": "o0-0", "points": [{"x": 500, "y": 200}, {"x": 500, "y": 240}, {"x": 300, "y": 240}, {"x": 300, "y": 280}], "line": line, "dash": None},
-        {"kind": "rect", "group": "o0-0", "subgroup": "o0-0:alice", "x": 400, "y": 100, "w": 300, "h": 100, "fill": fill, "line": line, "radius": 16},
+        {
+            "kind": "connector",
+            "group": "o0-0",
+            "points": [{"x": 500, "y": 200}, {"x": 500, "y": 240}, {"x": 300, "y": 240}, {"x": 300, "y": 280}],
+            "line": line,
+            "dash": None,
+        },
+        {
+            "kind": "rect",
+            "group": "o0-0",
+            "subgroup": "o0-0:alice",
+            "x": 400,
+            "y": 100,
+            "w": 300,
+            "h": 100,
+            "fill": fill,
+            "line": line,
+            "radius": 16,
+        },
         text("Alice Martin", 470, 120, "o0-0:alice"),
-        {"kind": "oval", "group": "o0-0", "subgroup": "o0-0:eng", "x": 200, "y": 280, "w": 200, "h": 200, "fill": fill, "line": line},
+        {
+            "kind": "oval",
+            "group": "o0-0",
+            "subgroup": "o0-0:eng",
+            "x": 200,
+            "y": 280,
+            "w": 200,
+            "h": 200,
+            "fill": fill,
+            "line": line,
+        },
         text("24", 260, 360, "o0-0:eng"),
-        {"kind": "rect", "group": "o0-0", "subgroup": "o0-0:open", "x": 700, "y": 280, "w": 300, "h": 90, "fill": fill, "line": line, "radius": 16, "dash": "dash"},
-        {"kind": "connector", "group": "o0-0", "points": [{"x": 700, "y": 150}, {"x": 900, "y": 150}, {"x": 900, "y": 280}], "line": line, "dash": "dot"},
+        {
+            "kind": "rect",
+            "group": "o0-0",
+            "subgroup": "o0-0:open",
+            "x": 700,
+            "y": 280,
+            "w": 300,
+            "h": 90,
+            "fill": fill,
+            "line": line,
+            "radius": 16,
+            "dash": "dash",
+        },
+        {
+            "kind": "connector",
+            "group": "o0-0",
+            "points": [{"x": 700, "y": 150}, {"x": 900, "y": 150}, {"x": 900, "y": 280}],
+            "line": line,
+            "dash": "dot",
+        },
     ]
-    data = pptx_writer.build_native_pptx([{"background": {"r": 7, "g": 13, "b": 25, "a": 1}, "items": items}], captures={}, aspect_ratio="16:9")
+    data = pptx_writer.build_native_pptx(
+        [{"background": {"r": 7, "g": 13, "b": 25, "a": 1}, "items": items}], captures={}, aspect_ratio="16:9"
+    )
     slide = PptxPresentation(io.BytesIO(data)).slides[0]
     (chart,) = list(slide.shapes)
     assert chart.shape_type == MSO_SHAPE_TYPE.GROUP
@@ -397,7 +639,10 @@ def test_the_renderers_drawing_reaches_the_editable_pptx_as_native_shapes_in_a_r
     chart = [item for item in items if str(item.get("group", "")).startswith("o")]
     assert chart, items
     assert {item["group"] for item in chart} == {chart[0]["group"]}
-    assert len({item["subgroup"] for item in chart if item.get("subgroup") and ":legend:" not in item["subgroup"]}) == seats
+    assert (
+        len({item["subgroup"] for item in chart if item.get("subgroup") and ":legend:" not in item["subgroup"]})
+        == seats
+    )
     assert sum(1 for item in chart if item["kind"] == "connector" and not item.get("subgroup")) == lines
     ovals = [item for item in chart if item["kind"] == "oval"]
     assert len([item for item in ovals if abs(item["w"] - item["h"]) < 1.5]) == len(ovals) >= circles
@@ -415,7 +660,9 @@ def test_the_renderers_drawing_reaches_the_editable_pptx_as_native_shapes_in_a_r
     shapes = list(_walk(groups[0].shapes))
     inner_groups = [s for s in shapes if s.shape_type == MSO_SHAPE_TYPE.GROUP]
     assert len(inner_groups) >= seats
-    assert len([s for s in shapes if s.shape_type == MSO_SHAPE_TYPE.AUTO_SHAPE and s.auto_shape_type == MSO_SHAPE.OVAL]) == len(ovals)
+    assert len(
+        [s for s in shapes if s.shape_type == MSO_SHAPE_TYPE.AUTO_SHAPE and s.auto_shape_type == MSO_SHAPE.OVAL]
+    ) == len(ovals)
     assert len([s for s in shapes if s._element.tag.endswith("cxnSp")]) >= lines
     assert {"Alice Martin", "Open role"} <= {s.text_frame.text for s in shapes if s.has_text_frame}
 
@@ -468,9 +715,16 @@ def test_the_layout_audit_measures_what_the_page_painted_in_a_real_browser():
     assert "carol" in painted["unequal"], painted
     assert any(entry.startswith("bob|") for entry in painted["overflow"]), painted
     assert any(entry.startswith("eng|") for entry in painted["overlaps"]), painted
-    spec = validate_spec(_deck({"type": "org_chart", "nodes": [_person("alice", "Alice"), _person("bob", "Bob", manager="alice")]}))
+    spec = validate_spec(
+        _deck({"type": "org_chart", "nodes": [_person("alice", "Alice"), _person("bob", "Bob", manager="alice")]})
+    )
     slide = {"index": 0, "slide_id": spec["slides"][0]["id"], "layout": "content", "findings": [observation]}
-    assert {f.kind for f in findings_from_observations([slide], spec)} >= {"org_crossing", "org_siblings", "org_label", "org_bubble"}
+    assert {f.kind for f in findings_from_observations([slide], spec)} >= {
+        "org_crossing",
+        "org_siblings",
+        "org_label",
+        "org_bubble",
+    }
 
 
 # ── The renderer and the video figure ─────────────────────────────────────────
@@ -492,10 +746,16 @@ def test_the_org_chart_is_drawn_through_react_only_by_one_pure_engine():
 
 
 def test_an_org_chart_is_a_video_figure_scene():
-    from app.services.video_studio.spec import FigureScene, figure_block_problems
+    from app.services.video_studio.spec import (FigureScene,
+                                                figure_block_problems)
 
     assert figure_block_problems(ORG_CHART_HEADCOUNT_EXAMPLE) == []
-    scene = FigureScene.model_validate({"type": "figure", "block_spec": ORG_CHART_HEADCOUNT_EXAMPLE, "reveal": "narration"})
+    scene = FigureScene.model_validate(
+        {"type": "figure", "block_spec": ORG_CHART_HEADCOUNT_EXAMPLE, "reveal": "narration"}
+    )
     assert scene.block_spec["type"] == "org_chart"
-    bad = {**ORG_CHART_HEADCOUNT_EXAMPLE, "nodes": [{"id": "a", "kind": "bubble", "role": "Team"}, *ORG_CHART_HEADCOUNT_EXAMPLE["nodes"]]}
+    bad = {
+        **ORG_CHART_HEADCOUNT_EXAMPLE,
+        "nodes": [{"id": "a", "kind": "bubble", "role": "Team"}, *ORG_CHART_HEADCOUNT_EXAMPLE["nodes"]],
+    }
     assert any("node 'a' (bubble) needs a count" in problem for problem in figure_block_problems(bad))

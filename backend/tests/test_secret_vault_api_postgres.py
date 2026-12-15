@@ -11,11 +11,8 @@ from __future__ import annotations
 import socket
 import uuid
 
-import pytest
-from fastapi import HTTPException
-from sqlalchemy import select
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
+import pytest
 from app.api.v1 import secret_vaults as routes
 from app.core.security import encrypt_value
 from app.models.audit_log import AuditLog
@@ -24,7 +21,10 @@ from app.models.integration import Integration
 from app.models.secret_vault_provider import SecretVaultProvider
 from app.models.user import User
 from app.services.vault import store
-from app.services.vault.resolver import SecretResolver, get_resolver, set_resolver
+from app.services.vault.resolver import (SecretResolver, get_resolver,
+                                         set_resolver)
+from fastapi import HTTPException
+from sqlalchemy import select
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.test_secret_vault_providers import MemoryVault
 
@@ -68,7 +68,13 @@ async def _memory_test(config, provider=None):
 
 
 def _admin() -> User:
-    return User(id=uuid.uuid4(), email=f"admin-{uuid.uuid4().hex[:8]}@example.com", hashed_password="x", full_name="Admin", role="admin")
+    return User(
+        id=uuid.uuid4(),
+        email=f"admin-{uuid.uuid4().hex[:8]}@example.com",
+        hashed_password="x",
+        full_name="Admin",
+        role="admin",
+    )
 
 
 async def test_an_administrator_connects_edits_tests_disables_and_deletes_a_provider(memory_providers, monkeypatch):
@@ -106,8 +112,10 @@ async def test_an_administrator_connects_edits_tests_disables_and_deletes_a_prov
         assert TOKEN not in created.model_dump_json()
         assert created.grants[0].label == "SOC"
         assert "corp" in get_resolver().providers
-        assert get_resolver().policy("corp").admits(
-            store.VaultPrincipal(is_admin=False, group_ids=frozenset({str(group.id)})), "secret/xtm/github"
+        assert (
+            get_resolver()
+            .policy("corp")
+            .admits(store.VaultPrincipal(is_admin=False, group_ids=frozenset({str(group.id)})), "secret/xtm/github")
         )
 
         async with db.sessions() as session:
@@ -146,7 +154,11 @@ async def test_an_administrator_connects_edits_tests_disables_and_deletes_a_prov
         async with db.sessions() as session:
             with pytest.raises(HTTPException) as renamed:
                 await routes.update_secret_vault(
-                    str(created.id), routes.SecretVaultProviderUpdate(name="corporate"), request=None, user=admin, db=session
+                    str(created.id),
+                    routes.SecretVaultProviderUpdate(name="corporate"),
+                    request=None,
+                    user=admin,
+                    db=session,
                 )
         assert renamed.value.status_code == 409 and renamed.value.detail["uses"][0]["kind"] == "integration"
         async with db.sessions() as session:
@@ -161,7 +173,9 @@ async def test_an_administrator_connects_edits_tests_disables_and_deletes_a_prov
         async with db.sessions() as session:
             edited = await routes.update_secret_vault(
                 str(created.id),
-                routes.SecretVaultProviderUpdate(display_name="Vault", settings={"address": "https://vault-2.example.com"}),
+                routes.SecretVaultProviderUpdate(
+                    display_name="Vault", settings={"address": "https://vault-2.example.com"}
+                ),
                 request=None,
                 user=admin,
                 db=session,
@@ -185,7 +199,10 @@ async def test_an_administrator_connects_edits_tests_disables_and_deletes_a_prov
 
         async with db.sessions() as session:
             remaining = (await session.execute(select(SecretVaultProvider))).scalars().all()
-            actions = [entry.action for entry in (await session.execute(select(AuditLog).order_by(AuditLog.created_at))).scalars()]
+            actions = [
+                entry.action
+                for entry in (await session.execute(select(AuditLog).order_by(AuditLog.created_at))).scalars()
+            ]
         assert remaining == []
         assert actions == ["create", "test", "update", "disable", "delete"]
 
@@ -232,7 +249,10 @@ async def test_an_edit_answers_its_use_count_without_scanning_every_secret_again
             )
             session.add(
                 Integration(
-                    name="GitHub", provider="github", user_id=admin.id, api_key_enc=encrypt_value("vault://corp/secret/xtm/github#token")
+                    name="GitHub",
+                    provider="github",
+                    user_id=admin.id,
+                    api_key_enc=encrypt_value("vault://corp/secret/xtm/github#token"),
                 )
             )
             await session.commit()
@@ -245,7 +265,11 @@ async def test_an_edit_answers_its_use_count_without_scanning_every_secret_again
 
         async with db.sessions() as session:
             edited = await routes.update_secret_vault(
-                str(created.id), routes.SecretVaultProviderUpdate(display_name="Corporate"), request=None, user=admin, db=session
+                str(created.id),
+                routes.SecretVaultProviderUpdate(display_name="Corporate"),
+                request=None,
+                user=admin,
+                db=session,
             )
         assert edited.usage_count == 1
         assert scans == 1
@@ -286,7 +310,9 @@ async def test_a_database_provider_cannot_take_the_name_of_an_environment_one(me
         assert "declared in the environment" in refused.value.detail
 
 
-async def test_a_provider_connected_in_the_ui_may_not_point_at_an_internal_or_metadata_address(memory_providers, vault_dns, monkeypatch):
+async def test_a_provider_connected_in_the_ui_may_not_point_at_an_internal_or_metadata_address(
+    memory_providers, vault_dns, monkeypatch
+):
     """Create, update, the draft test and the stored test refuse it (422), a private address is accepted."""
     from app.services.vault.destinations import REFUSED_DETAIL
 
@@ -323,7 +349,9 @@ async def test_a_provider_connected_in_the_ui_may_not_point_at_an_internal_or_me
         for kind, values in refused_drafts:
             async with db.sessions() as session:
                 with pytest.raises(HTTPException) as created:
-                    await routes.create_secret_vault(_create("refused", kind, values), request=None, user=admin, db=session)
+                    await routes.create_secret_vault(
+                        _create("refused", kind, values), request=None, user=admin, db=session
+                    )
             assert (created.value.status_code, created.value.detail) == (422, REFUSED_DETAIL)
             async with db.sessions() as session:
                 with pytest.raises(HTTPException) as tested:
@@ -342,7 +370,10 @@ async def test_a_provider_connected_in_the_ui_may_not_point_at_an_internal_or_me
             )
         async with db.sessions() as session:
             named = await routes.create_secret_vault(
-                _create("named", "hashicorp", {"address": "https://vault.corp.internal:8200"}), request=None, user=admin, db=session
+                _create("named", "hashicorp", {"address": "https://vault.corp.internal:8200"}),
+                request=None,
+                user=admin,
+                db=session,
             )
 
         async with db.sessions() as session:
@@ -371,7 +402,10 @@ async def test_a_provider_connected_in_the_ui_may_not_point_at_an_internal_or_me
 
         async with db.sessions() as session:
             rows = {row.name: row for row in (await session.execute(select(SecretVaultProvider))).scalars()}
-            actions = [entry.action for entry in (await session.execute(select(AuditLog).order_by(AuditLog.created_at))).scalars()]
+            actions = [
+                entry.action
+                for entry in (await session.execute(select(AuditLog).order_by(AuditLog.created_at))).scalars()
+            ]
         assert sorted(rows) == ["corp", "named"]
         assert rows["corp"].settings == {"address": "https://10.0.0.5:8200"}
         assert rows["named"].last_check_at is None

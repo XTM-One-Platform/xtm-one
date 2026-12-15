@@ -23,10 +23,9 @@ from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
+from app.models.ctem_case import CLOSED_STATES, OPEN_STATES
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.ctem_case import CLOSED_STATES, OPEN_STATES
 
 #: History kinds that bring new evidence to a case: a reopen after a person's close needs one.
 NEW_EVIDENCE_KINDS: frozenset[str] = frozenset({"signal", "validation", "issue_added", "issue_reopened"})

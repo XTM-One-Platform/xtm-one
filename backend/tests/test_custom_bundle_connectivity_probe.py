@@ -18,12 +18,12 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-
 from app.api.v1 import integrations as integrations_module
 from app.core.egress import egress_client as real_egress_client
 from app.core.security import encrypt_value
 from app.integrations.http import PLATFORM_USER_AGENT
-from app.models.custom_integration_definition import CustomIntegrationDefinition
+from app.models.custom_integration_definition import \
+    CustomIntegrationDefinition
 from app.models.integration import Integration
 
 PROVIDER = "custom:acme-probe"

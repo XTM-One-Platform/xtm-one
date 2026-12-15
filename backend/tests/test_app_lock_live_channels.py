@@ -19,15 +19,10 @@ from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from fastapi import HTTPException, status
-
 from app.core.security import create_access_token
+from fastapi import HTTPException, status
 from tests.test_session_timeout import (  # noqa: F401 - ``redis`` is a fixture
-    _account,
-    _PubSubClient,
-    _UserLookup,
-    redis,
-)
+    _account, _PubSubClient, _UserLookup, redis)
 
 # The in-memory Redis of the session checks, for every test here.
 pytestmark = pytest.mark.usefixtures("redis")
@@ -69,7 +64,9 @@ async def _no_db():
     yield None
 
 
-@pytest.mark.parametrize(("state", "told"), [("open", "open"), ("locked", "locked"), ("ended", "locked"), ("broken", "unreadable")])
+@pytest.mark.parametrize(
+    ("state", "told"), [("open", "open"), ("locked", "locked"), ("ended", "locked"), ("broken", "unreadable")]
+)
 async def test_a_chat_stream_tells_a_lock_from_one_it_cannot_read(monkeypatch, lock, state, told):
     from app.services.chat_web_transport import session_lock_state
 

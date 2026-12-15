@@ -28,18 +28,14 @@ import json
 import math
 from typing import Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
-
-from app.evaluation_metrics.core.contracts import (
-    JSONValue,
-    MetricDirection,
-    MetricError,
-    MetricRollup,
-    MetricStatus,
-    check_rollup_counts,
-)
-from app.evaluation_metrics.core.serialization import FrozenMapping, _empty_mapping
+from app.evaluation_metrics.core.contracts import (JSONValue, MetricDirection,
+                                                   MetricError, MetricRollup,
+                                                   MetricStatus,
+                                                   check_rollup_counts)
+from app.evaluation_metrics.core.serialization import (FrozenMapping,
+                                                       _empty_mapping)
 from app.evaluation_metrics.performance.units import MetricUnit
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 # The kinds a performance metric may declare.
 _KINDS = frozenset({"duration", "tokens", "cost", "count", "rate"})
@@ -64,13 +60,9 @@ class PerformanceMetadata(BaseModel):
         if not self.key:
             raise ValueError("PerformanceMetadata.key must be non-empty")
         if not self.key.startswith("performance."):
-            raise ValueError(
-                f"performance metric keys must be namespaced 'performance.', got {self.key!r}"
-            )
+            raise ValueError(f"performance metric keys must be namespaced 'performance.', got {self.key!r}")
         if self.kind not in _KINDS:
-            raise ValueError(
-                f"unknown metric kind {self.kind!r}; expected one of {sorted(_KINDS)}"
-            )
+            raise ValueError(f"unknown metric kind {self.kind!r}; expected one of {sorted(_KINDS)}")
         return self
 
 
@@ -103,14 +95,9 @@ class PerformanceResult(BaseModel):
                     raise ValueError("invalid result requires a structured error")
             else:
                 if error is not None:
-                    raise ValueError(
-                        f"{status.value} result must not carry an error; "
-                        "only 'invalid' carries one"
-                    )
+                    raise ValueError(f"{status.value} result must not carry an error; only 'invalid' carries one")
                 if status is MetricStatus.unavailable and "reason" not in self.detail:
-                    raise ValueError(
-                        "unavailable result requires a structured detail['reason']"
-                    )
+                    raise ValueError("unavailable result requires a structured detail['reason']")
         check_rollup_counts(self.metadata.rollup, status is MetricStatus.scored, value, self.detail)
         return self
 

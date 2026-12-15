@@ -15,7 +15,6 @@ import textwrap
 from pathlib import Path
 
 import pytest
-
 from tests import app_sources
 
 BACKEND = Path(__file__).resolve().parent.parent
@@ -86,22 +85,14 @@ def _get_routes_behind(gates: set[str]) -> list[str]:
             if "get" not in methods:
                 continue
             for name in router_deps.get(_router_of(node) or "", set()) & gates:
-                offenders.append(
-                    f"{path.relative_to(BACKEND)}:{node.lineno} {node.name} <- {name}"
-                )
+                offenders.append(f"{path.relative_to(BACKEND)}:{node.lineno} {node.name} <- {name}")
             for default in node.args.defaults + list(node.args.kw_defaults):
-                if not (
-                    isinstance(default, ast.Call)
-                    and getattr(default.func, "id", "") == "Depends"
-                ):
+                if not (isinstance(default, ast.Call) and getattr(default.func, "id", "") == "Depends"):
                     continue
                 for arg in default.args:
                     name = getattr(arg, "id", None) or getattr(arg, "attr", None)
                     if name in gates:
-                        offenders.append(
-                            f"{path.relative_to(BACKEND)}:{node.lineno} "
-                            f"{node.name} <- {name}"
-                        )
+                        offenders.append(f"{path.relative_to(BACKEND)}:{node.lineno} {node.name} <- {name}")
     return offenders
 
 
@@ -124,8 +115,7 @@ def test_no_read_sits_behind_a_gate_that_consults_the_ai_state():
     AI data. Its two routers carry ``require_chat_enabled`` at router level.
     """
     offenders = [
-        o for o in _get_routes_behind(AI_STATE_GATES)
-        if not any(f" {name} <- " in o for name in _A2A_READS_FOLLOW_CHAT)
+        o for o in _get_routes_behind(AI_STATE_GATES) if not any(f" {name} <- " in o for name in _A2A_READS_FOLLOW_CHAT)
     ]
     assert not offenders, (
         "these GET routes refuse as soon as AI is switched off, which FR-008 "
@@ -185,9 +175,7 @@ def test_no_route_spells_the_refusal_out_by_hand():
             stripped = line.strip()
             if '"code": "ai_disabled"' in stripped or "'code': 'ai_disabled'" in stripped:
                 offenders.append(f"{path.relative_to(BACKEND)}: {stripped}")
-    assert not offenders, (
-        f"build the refusal with refuse_ai_disabled() instead: {offenders}"
-    )
+    assert not offenders, f"build the refusal with refuse_ai_disabled() instead: {offenders}"
 
 
 def test_nothing_in_the_disable_path_deletes_anything():
@@ -219,9 +207,7 @@ def test_nothing_in_the_disable_path_deletes_anything():
                 found.append(f"{getattr(node.func.value, 'id', '?')}.delete(...)")
         return found
 
-    toggle = _delete_calls(
-        inspect.getsource(settings_api.update_platform_settings_endpoint)
-    )
+    toggle = _delete_calls(inspect.getsource(settings_api.update_platform_settings_endpoint))
     state = _delete_calls(inspect.getsource(ai_state))
     assert not toggle, f"the toggle deletes something: {toggle}"
     assert not state, f"the AI-state module deletes something: {state}"
@@ -255,7 +241,7 @@ def test_every_mcp_entrypoint_refuses_with_the_contract_payload():
 
 
 def test_the_mcp_routes_still_exist_when_ai_is_off():
-    """"Refuses" and "is not there" are different answers, and FR-029 asks for
+    """ "Refuses" and "is not there" are different answers, and FR-029 asks for
     the first: a client that worked previously is told rather than left
     guessing. Routes are registered at import time, so their presence is the
     thing to assert — a future "just don't mount it" shortcut fails here."""
@@ -373,10 +359,7 @@ def test_no_ai_execution_endpoint_relies_on_the_ui_alone():
             if not isinstance(node, ast.AsyncFunctionDef | ast.FunctionDef):
                 continue
             for default in node.args.defaults + list(node.args.kw_defaults):
-                if not (
-                    isinstance(default, ast.Call)
-                    and getattr(default.func, "id", "") == "Depends"
-                ):
+                if not (isinstance(default, ast.Call) and getattr(default.func, "id", "") == "Depends"):
                     continue
                 for arg in default.args:
                     name = getattr(arg, "id", None) or getattr(arg, "attr", None)
@@ -385,10 +368,7 @@ def test_no_ai_execution_endpoint_relies_on_the_ui_alone():
                     if name in {"require_ai_enabled", "require_agentic_ai"}:
                         gated.add(node.name)
         missing = funcs - gated
-        assert not missing, (
-            f"{rel}: these run models or embeddings with no server-side AI "
-            f"gate: {sorted(missing)}"
-        )
+        assert not missing, f"{rel}: these run models or embeddings with no server-side AI gate: {sorted(missing)}"
 
 
 def test_require_ai_enabled_asks_only_the_ai_question():
@@ -735,8 +715,7 @@ def _provider_routes_without_a_gate() -> set[str]:
                 for d in node.decorator_list
                 if isinstance(d, ast.Call)
                 and isinstance(d.func, ast.Attribute)
-                and d.func.attr
-                in {"post", "put", "patch", "delete", "get", "websocket"}
+                and d.func.attr in {"post", "put", "patch", "delete", "get", "websocket"}
             ]:
                 continue
             source = ast.unparse(node)
@@ -744,10 +723,7 @@ def _provider_routes_without_a_gate() -> set[str]:
                 continue
             deps = set()
             for default in node.args.defaults + list(node.args.kw_defaults):
-                if (
-                    isinstance(default, ast.Call)
-                    and getattr(default.func, "id", "") == "Depends"
-                ):
+                if isinstance(default, ast.Call) and getattr(default.func, "id", "") == "Depends":
                     for arg in default.args:
                         deps.add(getattr(arg, "id", None) or getattr(arg, "attr", None))
             gates = {
@@ -757,11 +733,7 @@ def _provider_routes_without_a_gate() -> set[str]:
                 "require_agentic_ai_licensed",
             }
             inline = ("is_ai_enabled", "refuse_ai_disabled", "is_chat_enabled")
-            if (
-                (deps & gates)
-                or any(k in source for k in inline)
-                or any(h in source for h in _GATED_HELPERS)
-            ):
+            if (deps & gates) or any(k in source for k in inline) or any(h in source for h in _GATED_HELPERS):
                 continue
             found.add(node.name)
     return found
@@ -822,8 +794,7 @@ def test_no_channel_entrypoint_runs_an_agent_with_ai_disabled():
     # The background gate: AI switched on AND a licensed edition - in
     # its verdict form, which also says when the licence could not be read.
     assert "agentic_refusal(" in source or "agentic_verdict(" in source, (
-        "channels.router.handle_message must refuse when AI is disabled — every "
-        "external channel arrives here"
+        "channels.router.handle_message must refuse when AI is disabled — every external channel arrives here"
     )
 
 
@@ -1712,28 +1683,15 @@ def _ungated_mutating_ai_routes() -> set[str]:
                 for d in node.decorator_list
                 if isinstance(d, ast.Call) and isinstance(d.func, ast.Attribute)
             ]
-            if not [
-                m
-                for m in methods
-                if m in {"post", "put", "patch", "delete", "websocket"}
-            ]:
+            if not [m for m in methods if m in {"post", "put", "patch", "delete", "websocket"}]:
                 continue
             deps = set(router_deps.get(_router_of(node) or "", set()))
             for default in node.args.defaults + list(node.args.kw_defaults):
-                if (
-                    isinstance(default, ast.Call)
-                    and getattr(default.func, "id", "") == "Depends"
-                ):
+                if isinstance(default, ast.Call) and getattr(default.func, "id", "") == "Depends":
                     for arg in default.args:
-                        deps.add(
-                            getattr(arg, "id", None) or getattr(arg, "attr", None)
-                        )
+                        deps.add(getattr(arg, "id", None) or getattr(arg, "attr", None))
             source = ast.unparse(node)
-            if (
-                (deps & gates)
-                or any(k in source for k in inline)
-                or any(h in source for h in _GATED_HELPERS)
-            ):
+            if (deps & gates) or any(k in source for k in inline) or any(h in source for h in _GATED_HELPERS):
                 continue
             found.add(node.name)
     return found
@@ -1764,8 +1722,7 @@ def test_every_mutating_ai_route_is_gated_or_exempt_on_the_record():
     )
     unaccounted = _ungated_mutating_ai_routes() - exempt
     assert not unaccounted, (
-        "these mutate AI resources with no server-side AI gate and no recorded "
-        f"exemption: {sorted(unaccounted)}"
+        f"these mutate AI resources with no server-side AI gate and no recorded exemption: {sorted(unaccounted)}"
     )
 
 
@@ -1865,18 +1822,12 @@ def test_a_refused_job_leaves_its_subject_retryable():
 
     from app import worker
 
-    tree = ast.parse(
-        textwrap.dedent(inspect.getsource(worker._skip_because_ai_is_disabled))
-    )
+    tree = ast.parse(textwrap.dedent(inspect.getsource(worker._skip_because_ai_is_disabled)))
     fn = tree.body[0]
     raises = [n for n in ast.walk(fn) if isinstance(n, ast.Raise)]
     assert not raises, "a refusal here must not raise — the job would be retried"
 
-    returns = {
-        ast.unparse(n.value)
-        for n in ast.walk(fn)
-        if isinstance(n, ast.Return) and n.value is not None
-    }
+    returns = {ast.unparse(n.value) for n in ast.walk(fn) if isinstance(n, ast.Return) and n.value is not None}
     assert returns == {"False", "True"}, returns
 
 
@@ -1933,11 +1884,7 @@ def test_the_sweep_covers_every_module_with_mutating_routes():
                 for d in node.decorator_list
                 if isinstance(d, ast.Call) and isinstance(d.func, ast.Attribute)
             ]
-            if [
-                m
-                for m in methods
-                if m in {"post", "put", "patch", "delete", "websocket"}
-            ]:
+            if [m for m in methods if m in {"post", "put", "patch", "delete", "websocket"}]:
                 with_mutating_routes.add(path.name)
                 break
 

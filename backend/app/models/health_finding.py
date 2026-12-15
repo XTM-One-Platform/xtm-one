@@ -19,11 +19,11 @@ import uuid
 from datetime import UTC, datetime
 
 import sqlalchemy as sa
-from sqlalchemy import Boolean, CheckConstraint, DateTime, Index, Integer, String, Text
+from app.core.database import Base
+from sqlalchemy import (Boolean, CheckConstraint, DateTime, Index, Integer,
+                        String, Text)
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
 
 TARGET_TYPES = ("agent", "assignment", "flow")
 

@@ -5,10 +5,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
+import app.api.v1.agent_skills as agent_skills_mod
 import pytest
 from fastapi import Response
-
-import app.api.v1.agent_skills as agent_skills_mod
 
 
 def _response_stub() -> Response:
@@ -133,9 +132,7 @@ async def test_import_package_handles_duplicate_name_matches_without_multiple_re
         AsyncMock(return_value=existing_a),
     )
     cleanup_mock = AsyncMock(return_value={})
-    monkeypatch.setattr(
-        agent_skills_mod, "_cleanup_package_origin_entities", cleanup_mock
-    )
+    monkeypatch.setattr(agent_skills_mod, "_cleanup_package_origin_entities", cleanup_mock)
     monkeypatch.setattr(
         agent_skills_mod,
         "_normalize_resource_mappings",
@@ -237,9 +234,7 @@ async def test_as_new_with_blank_new_name_falls_back_to_auto_suffix(monkeypatch)
 
     db.execute.side_effect = _execute
 
-    monkeypatch.setattr(
-        agent_skills_mod, "parse_skill_import_upload", lambda *_a, **_kw: parsed
-    )
+    monkeypatch.setattr(agent_skills_mod, "parse_skill_import_upload", lambda *_a, **_kw: parsed)
     monkeypatch.setattr(agent_skills_mod, "get_user_group_ids", AsyncMock(return_value=[]))
     resolve_name = AsyncMock(return_value="pptx-imported")
     monkeypatch.setattr(agent_skills_mod, "_resolve_import_name", resolve_name)
@@ -266,9 +261,7 @@ async def test_as_new_with_blank_new_name_falls_back_to_auto_suffix(monkeypatch)
         "_auto_link_mapped_resources_to_agents",
         AsyncMock(return_value=[]),
     )
-    monkeypatch.setattr(
-        agent_skills_mod, "_merge_manifest_resource", lambda resources, *, manifest: resources
-    )
+    monkeypatch.setattr(agent_skills_mod, "_merge_manifest_resource", lambda resources, *, manifest: resources)
     monkeypatch.setattr(agent_skills_mod, "_replace_skill_resources", AsyncMock())
     monkeypatch.setattr(agent_skills_mod, "_replace_skill_package_origins", AsyncMock())
     monkeypatch.setattr(agent_skills_mod, "_insert_package_versions", MagicMock())
@@ -368,13 +361,9 @@ async def test_as_new_rename_rewrites_frontmatter_in_content_and_head_version(mo
 
     db.execute.side_effect = _execute
 
-    monkeypatch.setattr(
-        agent_skills_mod, "parse_skill_import_upload", lambda *_a, **_kw: parsed
-    )
+    monkeypatch.setattr(agent_skills_mod, "parse_skill_import_upload", lambda *_a, **_kw: parsed)
     monkeypatch.setattr(agent_skills_mod, "get_user_group_ids", AsyncMock(return_value=[]))
-    monkeypatch.setattr(
-        agent_skills_mod, "_resolve_import_name", AsyncMock(return_value="pptx-imported")
-    )
+    monkeypatch.setattr(agent_skills_mod, "_resolve_import_name", AsyncMock(return_value="pptx-imported"))
     monkeypatch.setattr(
         agent_skills_mod,
         "_normalize_resource_mappings",
@@ -398,9 +387,7 @@ async def test_as_new_rename_rewrites_frontmatter_in_content_and_head_version(mo
         "_auto_link_mapped_resources_to_agents",
         AsyncMock(return_value=[]),
     )
-    monkeypatch.setattr(
-        agent_skills_mod, "_merge_manifest_resource", lambda resources, *, manifest: resources
-    )
+    monkeypatch.setattr(agent_skills_mod, "_merge_manifest_resource", lambda resources, *, manifest: resources)
     monkeypatch.setattr(agent_skills_mod, "_replace_skill_resources", AsyncMock())
     monkeypatch.setattr(agent_skills_mod, "_replace_skill_package_origins", AsyncMock())
     monkeypatch.setattr(agent_skills_mod, "_insert_package_versions", MagicMock())
@@ -485,17 +472,11 @@ async def test_replace_import_refuses_builtin_skills(monkeypatch):
     db = AsyncMock()
     db.execute.return_value = _ScalarAllResult([builtin])
 
-    monkeypatch.setattr(
-        agent_skills_mod, "parse_skill_import_upload", lambda *_a, **_kw: parsed
-    )
+    monkeypatch.setattr(agent_skills_mod, "parse_skill_import_upload", lambda *_a, **_kw: parsed)
     monkeypatch.setattr(agent_skills_mod, "get_user_group_ids", AsyncMock(return_value=[]))
-    monkeypatch.setattr(
-        agent_skills_mod, "get_manageable_entity", AsyncMock(return_value=builtin)
-    )
+    monkeypatch.setattr(agent_skills_mod, "get_manageable_entity", AsyncMock(return_value=builtin))
     cleanup_mock = AsyncMock(return_value={})
-    monkeypatch.setattr(
-        agent_skills_mod, "_cleanup_package_origin_entities", cleanup_mock
-    )
+    monkeypatch.setattr(agent_skills_mod, "_cleanup_package_origin_entities", cleanup_mock)
 
     with pytest.raises(HTTPException) as exc:
         await agent_skills_mod.import_skill_package(
@@ -568,13 +549,9 @@ async def test_replace_import_validation_failure_skips_cleanup(monkeypatch):
     db = AsyncMock()
     db.execute.return_value = _ScalarAllResult([existing])
 
-    monkeypatch.setattr(
-        agent_skills_mod, "parse_skill_import_upload", lambda *_a, **_kw: parsed
-    )
+    monkeypatch.setattr(agent_skills_mod, "parse_skill_import_upload", lambda *_a, **_kw: parsed)
     monkeypatch.setattr(agent_skills_mod, "get_user_group_ids", AsyncMock(return_value=[]))
-    monkeypatch.setattr(
-        agent_skills_mod, "get_manageable_entity", AsyncMock(return_value=existing)
-    )
+    monkeypatch.setattr(agent_skills_mod, "get_manageable_entity", AsyncMock(return_value=existing))
     monkeypatch.setattr(
         agent_skills_mod,
         "_normalize_resource_mappings",
@@ -590,9 +567,7 @@ async def test_replace_import_validation_failure_skips_cleanup(monkeypatch):
     )
     monkeypatch.setattr(agent_skills_mod, "_build_builtin_id_set", lambda: {"web_fetch"})
     cleanup_mock = AsyncMock(return_value={})
-    monkeypatch.setattr(
-        agent_skills_mod, "_cleanup_package_origin_entities", cleanup_mock
-    )
+    monkeypatch.setattr(agent_skills_mod, "_cleanup_package_origin_entities", cleanup_mock)
 
     with pytest.raises(HTTPException) as exc:
         await agent_skills_mod.import_skill_package(

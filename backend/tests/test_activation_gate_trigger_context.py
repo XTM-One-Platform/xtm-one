@@ -43,9 +43,7 @@ def test_build_trigger_information_includes_payload():
 
 
 def test_build_trigger_information_includes_context():
-    run = _make_run(
-        trigger_context={"trigger_type": "integration_event", "provider": "github"}
-    )
+    run = _make_run(trigger_context={"trigger_type": "integration_event", "provider": "github"})
     block = _build_trigger_information(run)
     assert "Trigger Context:" in block
     assert "github" in block
@@ -77,16 +75,8 @@ def test_build_trigger_information_strips_internal_keys():
 def test_build_trigger_information_empty_without_trigger_data():
     assert _build_trigger_information(_make_run()) == ""
     # Context/payload that contain only stripped keys yield no block.
-    assert (
-        _build_trigger_information(
-            _make_run(trigger_context={"headers": {}, "body": {}})
-        )
-        == ""
-    )
-    assert (
-        _build_trigger_information(_make_run(trigger_payload={"_webhook_meta": {}}))
-        == ""
-    )
+    assert _build_trigger_information(_make_run(trigger_context={"headers": {}, "body": {}})) == ""
+    assert _build_trigger_information(_make_run(trigger_payload={"_webhook_meta": {}})) == ""
 
 
 def test_gate_receives_trigger_information_before_running():
@@ -103,8 +93,7 @@ def test_gate_receives_trigger_information_before_running():
 
     # The shared block is built once from the run.
     assert "trigger_information = _build_trigger_information(run)" in source, (
-        "execute_assignment_run must build the shared trigger-information "
-        "block from the run."
+        "execute_assignment_run must build the shared trigger-information block from the run."
     )
 
     gate_idx = source.index("rendered_activation = _render_prompt(")

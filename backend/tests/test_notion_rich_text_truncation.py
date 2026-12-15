@@ -12,13 +12,10 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
-
-from app.integrations.providers.notion import (
-    _NOTION_RICH_TEXT_LIMIT,
-    _sanitize_rich_text,
-    _truncate_properties_rich_text,
-    build_tools,
-)
+from app.integrations.providers.notion import (_NOTION_RICH_TEXT_LIMIT,
+                                               _sanitize_rich_text,
+                                               _truncate_properties_rich_text,
+                                               build_tools)
 from app.integrations.providers.notion.formatting import _sanitize_blocks
 from app.services.integration_tools import _SafeIntegrationExecutor
 from app.tools.base import ToolCall
@@ -41,27 +38,19 @@ def test_sanitize_rich_text_truncates_overlong_content(caplog):
 
     long_text = "x" * (_NOTION_RICH_TEXT_LIMIT + 709)  # reproduces the 2709-char case
     rt = [{"type": "text", "text": {"content": long_text}}]
-    with caplog.at_level(
-        logging.WARNING, logger="app.integrations.providers.notion"
-    ):
+    with caplog.at_level(logging.WARNING, logger="app.integrations.providers.notion"):
         result = _sanitize_rich_text(rt)
     result_content = result[0]["text"]["content"]
     assert len(result_content) == _NOTION_RICH_TEXT_LIMIT
     assert result_content.endswith("…")
-    truncation_warnings = [
-        r
-        for r in caplog.records
-        if r.levelname == "WARNING" and "truncated" in r.getMessage()
-    ]
+    truncation_warnings = [r for r in caplog.records if r.levelname == "WARNING" and "truncated" in r.getMessage()]
     assert truncation_warnings, (
         "_sanitize_rich_text must emit a WARNING when it truncates "
         "content so operators see the loss-of-information event "
         "in logs.  Observed records: "
         f"{[r.getMessage() for r in caplog.records]}"
     )
-    assert any(
-        str(_NOTION_RICH_TEXT_LIMIT) in r.getMessage() for r in truncation_warnings
-    ), (
+    assert any(str(_NOTION_RICH_TEXT_LIMIT) in r.getMessage() for r in truncation_warnings), (
         "the truncation WARNING should include the limit so operators "
         "can correlate it with the Notion 2 000-char constraint"
     )
@@ -178,9 +167,7 @@ def test_sanitize_blocks_non_dict_entries_skipped():
         42,  # malformed
         {
             "type": "paragraph",
-            "paragraph": {
-                "rich_text": [{"type": "text", "text": {"content": long_text}}]
-            },
+            "paragraph": {"rich_text": [{"type": "text", "text": {"content": long_text}}]},
         },  # valid -> rich_text truncated
     ]
     result = _sanitize_blocks(blocks)
@@ -232,23 +219,13 @@ def test_truncate_properties_rich_text_truncates_overlong(caplog):
     import logging
 
     long_text = "a" * 2709
-    props = {
-        "Handoff Summary": {
-            "rich_text": [{"type": "text", "text": {"content": long_text}}]
-        }
-    }
-    with caplog.at_level(
-        logging.WARNING, logger="app.integrations.providers.notion"
-    ):
+    props = {"Handoff Summary": {"rich_text": [{"type": "text", "text": {"content": long_text}}]}}
+    with caplog.at_level(logging.WARNING, logger="app.integrations.providers.notion"):
         _truncate_properties_rich_text(props)
     result_content = props["Handoff Summary"]["rich_text"][0]["text"]["content"]
     assert len(result_content) == _NOTION_RICH_TEXT_LIMIT
     assert result_content.endswith("…")
-    truncation_warnings = [
-        r
-        for r in caplog.records
-        if r.levelname == "WARNING" and "truncated" in r.getMessage()
-    ]
+    truncation_warnings = [r for r in caplog.records if r.levelname == "WARNING" and "truncated" in r.getMessage()]
     assert len(truncation_warnings) == 1, (
         "Exactly one WARNING is expected for a single oversized "
         "rich_text item; observed: "
@@ -258,11 +235,7 @@ def test_truncate_properties_rich_text_truncates_overlong(caplog):
 
 def test_truncate_properties_rich_text_short_content_unchanged():
     """Short property values must not be altered."""
-    props = {
-        "Status Note": {
-            "rich_text": [{"type": "text", "text": {"content": "short text"}}]
-        }
-    }
+    props = {"Status Note": {"rich_text": [{"type": "text", "text": {"content": "short text"}}]}}
     _truncate_properties_rich_text(props)
     assert props["Status Note"]["rich_text"][0]["text"]["content"] == "short text"
 
@@ -282,12 +255,8 @@ def test_truncate_properties_rich_text_multiple_properties():
     """All rich_text properties in the dict should be truncated independently."""
     long_text = "m" * (_NOTION_RICH_TEXT_LIMIT + 500)
     props = {
-        "Summary": {
-            "rich_text": [{"type": "text", "text": {"content": long_text}}]
-        },
-        "Notes": {
-            "rich_text": [{"type": "text", "text": {"content": long_text}}]
-        },
+        "Summary": {"rich_text": [{"type": "text", "text": {"content": long_text}}]},
+        "Notes": {"rich_text": [{"type": "text", "text": {"content": long_text}}]},
     }
     _truncate_properties_rich_text(props)
     for key in ("Summary", "Notes"):
@@ -303,11 +272,7 @@ def test_truncate_properties_rich_text_truncates_title_property():
     silently produce an HTTP 400 from Notion.
     """
     long_title = "t" * (_NOTION_RICH_TEXT_LIMIT + 100)
-    props = {
-        "Name": {
-            "title": [{"type": "text", "text": {"content": long_title}}]
-        }
-    }
+    props = {"Name": {"title": [{"type": "text", "text": {"content": long_title}}]}}
     _truncate_properties_rich_text(props)
     result_content = props["Name"]["title"][0]["text"]["content"]
     assert len(result_content) == _NOTION_RICH_TEXT_LIMIT
@@ -321,9 +286,7 @@ def test_truncate_properties_rich_text_handles_title_and_rich_text_together():
     long_text = "x" * (_NOTION_RICH_TEXT_LIMIT + 300)
     props = {
         "Name": {"title": [{"type": "text", "text": {"content": long_text}}]},
-        "Handoff Summary": {
-            "rich_text": [{"type": "text", "text": {"content": long_text}}]
-        },
+        "Handoff Summary": {"rich_text": [{"type": "text", "text": {"content": long_text}}]},
     }
     _truncate_properties_rich_text(props)
     title_content = props["Name"]["title"][0]["text"]["content"]
@@ -336,9 +299,7 @@ def test_truncate_properties_rich_text_handles_title_and_rich_text_together():
 
 def test_truncate_properties_rich_text_short_title_unchanged():
     """A short title must round-trip unchanged through the truncator."""
-    props = {
-        "Name": {"title": [{"type": "text", "text": {"content": "Sprint Review"}}]}
-    }
+    props = {"Name": {"title": [{"type": "text", "text": {"content": "Sprint Review"}}]}}
     _truncate_properties_rich_text(props)
     assert props["Name"]["title"][0]["text"]["content"] == "Sprint Review"
 
@@ -361,22 +322,12 @@ async def test_update_notion_page_truncates_rich_text_before_api_call(caplog):
     build_tools("fake-token", executor)
 
     long_text = "x" * 2709  # value from the real-world error report
-    properties_json = json.dumps(
-        {
-            "Handoff Summary": {
-                "rich_text": [{"type": "text", "text": {"content": long_text}}]
-            }
-        }
-    )
+    properties_json = json.dumps({"Handoff Summary": {"rich_text": [{"type": "text", "text": {"content": long_text}}]}})
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (httpx.Response(200, json={"id": "page-123"}), None)
 
-        with caplog.at_level(
-            logging.WARNING, logger="app.integrations.providers.notion"
-        ):
+        with caplog.at_level(logging.WARNING, logger="app.integrations.providers.notion"):
             result = await executor.execute_tool(
                 ToolCall(
                     id="call-1",
@@ -389,17 +340,12 @@ async def test_update_notion_page_truncates_rich_text_before_api_call(caplog):
     # Verify the payload sent to the API had truncated content with ellipsis
     call_kwargs = mock_req.call_args
     sent_body = call_kwargs.kwargs["json"]
-    sent_content = sent_body["properties"]["Handoff Summary"]["rich_text"][0]["text"][
-        "content"
-    ]
+    sent_content = sent_body["properties"]["Handoff Summary"]["rich_text"][0]["text"]["content"]
     assert len(sent_content) == _NOTION_RICH_TEXT_LIMIT
     assert sent_content.endswith("…")
     # The WARNING is part of the behavioural contract: regressions
     # that silently drop the log would otherwise pass undetected.
-    assert any(
-        r.levelname == "WARNING" and "truncated" in r.getMessage()
-        for r in caplog.records
-    ), (
+    assert any(r.levelname == "WARNING" and "truncated" in r.getMessage() for r in caplog.records), (
         "update_notion_page must surface a WARNING when truncating "
         "oversized rich_text content; observed records: "
         f"{[r.getMessage() for r in caplog.records]}"
@@ -426,9 +372,7 @@ async def test_update_notion_page_rejects_non_dict_properties_json():
     invalid_payloads = ["[]", '"x"', "123", "true", "null"]
 
     for raw in invalid_payloads:
-        with patch(
-            "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-        ) as mock_req:
+        with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_req:
             result = await executor.execute_tool(
                 ToolCall(
                     id=f"call-non-dict-{raw}",
@@ -438,14 +382,10 @@ async def test_update_notion_page_rejects_non_dict_properties_json():
             )
             # Returned (not raised) as an error string - and flagged as the
             # failure it is.
-            assert result.is_error, (
-                "the returned error string must be recorded as a failure; "
-                f"raw payload: {raw!r}"
-            )
+            assert result.is_error, f"the returned error string must be recorded as a failure; raw payload: {raw!r}"
             body = result.content if isinstance(result.content, str) else str(result.content)
             assert "properties_json must be a JSON object" in body, (
-                f"expected the structured error string for non-dict "
-                f"payload {raw!r}; got {body!r}"
+                f"expected the structured error string for non-dict payload {raw!r}; got {body!r}"
             )
             # CRITICAL: the API must NOT have been called when validation rejects.
             mock_req.assert_not_called()
@@ -458,17 +398,9 @@ async def test_update_notion_page_short_rich_text_passes_through():
     build_tools("fake-token", executor)
 
     short_text = "This is a concise summary."
-    properties_json = json.dumps(
-        {
-            "Summary": {
-                "rich_text": [{"type": "text", "text": {"content": short_text}}]
-            }
-        }
-    )
+    properties_json = json.dumps({"Summary": {"rich_text": [{"type": "text", "text": {"content": short_text}}]}})
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (httpx.Response(200, json={"id": "page-456"}), None)
 
         result = await executor.execute_tool(
@@ -510,9 +442,7 @@ async def test_add_notion_comment_truncates_overlong_text(caplog):
     ) as mock_req:
         mock_req.return_value = httpx.Response(200, json={})
 
-        with caplog.at_level(
-            logging.WARNING, logger="app.integrations.providers.notion"
-        ):
+        with caplog.at_level(logging.WARNING, logger="app.integrations.providers.notion"):
             result = await executor.execute_tool(
                 ToolCall(
                     id="call-3",
@@ -527,10 +457,7 @@ async def test_add_notion_comment_truncates_overlong_text(caplog):
     sent_content = sent_body["rich_text"][0]["text"]["content"]
     assert len(sent_content) == _NOTION_RICH_TEXT_LIMIT
     assert sent_content.endswith("…")
-    assert any(
-        r.levelname == "WARNING" and "truncated" in r.getMessage()
-        for r in caplog.records
-    ), (
+    assert any(r.levelname == "WARNING" and "truncated" in r.getMessage() for r in caplog.records), (
         "add_notion_comment must surface a WARNING when truncating "
         f"oversized comment text; observed records: "
         f"{[r.getMessage() for r in caplog.records]}"
@@ -555,18 +482,14 @@ async def test_create_notion_page_truncates_overlong_title_when_no_properties_js
 
     long_title = "t" * (_NOTION_RICH_TEXT_LIMIT + 250)
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.side_effect = [
             (httpx.Response(404), None),  # parent is not a database
             (httpx.Response(404), None),  # parent is not a data_source either → treat as page
             (httpx.Response(200, json={"id": "page-new"}), None),  # POST /pages
         ]
 
-        with caplog.at_level(
-            logging.WARNING, logger="app.integrations.providers.notion"
-        ):
+        with caplog.at_level(logging.WARNING, logger="app.integrations.providers.notion"):
             result = await executor.execute_tool(
                 ToolCall(
                     id="call-title",
@@ -581,10 +504,7 @@ async def test_create_notion_page_truncates_overlong_title_when_no_properties_js
     sent_title = sent_body["properties"]["title"]["title"][0]["text"]["content"]
     assert len(sent_title) == _NOTION_RICH_TEXT_LIMIT
     assert sent_title.endswith("…")
-    assert any(
-        r.levelname == "WARNING" and "truncated" in r.getMessage()
-        for r in caplog.records
-    ), (
+    assert any(r.levelname == "WARNING" and "truncated" in r.getMessage() for r in caplog.records), (
         "create_notion_page must surface a WARNING when truncating "
         f"an oversized title; observed records: "
         f"{[r.getMessage() for r in caplog.records]}"

@@ -14,7 +14,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.integrations.providers.github import event_enrichment as gh_enrichment
 from app.services import assignment_activation_check as gate
 from app.services import event_enrichment_retry as retry

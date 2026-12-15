@@ -17,7 +17,8 @@ from types import SimpleNamespace
 from app.models.video_studio import JOB_FAILED, JOB_READY, VideoRender
 from app.services.builtin_tools import _shared
 from app.services.builtin_tools import video_studio as tool
-from app.services.video_studio import jobs, projects, render_answer, render_checks
+from app.services.video_studio import (jobs, projects, render_answer,
+                                       render_checks)
 from app.tools.base import ToolCall
 
 READER = uuid.UUID("00000000-0000-0000-0000-00000000a719")
@@ -29,7 +30,13 @@ REPORT = uuid.UUID("00000000-0000-0000-0000-00000000e719")
 def _checks() -> dict:
     """What 9 inserts over 150 s leave: hundreds of by-design holds and notes, one finding."""
     holds = [
-        {"scene": f"s{n % 9}", "seconds": 2.5, "at": n * 0.5, "end": n * 0.5 + 2.5, "because": "a statement holds its picture"}
+        {
+            "scene": f"s{n % 9}",
+            "seconds": 2.5,
+            "at": n * 0.5,
+            "end": n * 0.5 + 2.5,
+            "because": "a statement holds its picture",
+        }
         for n in range(300)
     ]
     halo = render_checks.Finding(
@@ -47,7 +54,9 @@ def _checks() -> dict:
         findings=[halo],
     ).as_dict()
     checks["frames"]["by_design"] = holds
-    checks["notes"] = [f"insert {n % 9} measured sharpness 0.{n:03d} and colours at its light, per frame" for n in range(300)]
+    checks["notes"] = [
+        f"insert {n % 9} measured sharpness 0.{n:03d} and colours at its light, per frame" for n in range(300)
+    ]
     return checks
 
 
@@ -128,7 +137,10 @@ def test_a_finished_render_answers_compact_with_every_finding_and_its_report_fil
     assert head["status"] == render_answer.BLOCKED and [item["kind"] for item in head["findings"]] == [
         render_checks.INSERT_HALO
     ]
-    assert head["findings"][0]["fix"] == "widen the key's feather" and head["findings"][0]["what"] == "insert halo at t=0:12.00: halo"
+    assert (
+        head["findings"][0]["fix"] == "widen the key's feather"
+        and head["findings"][0]["what"] == "insert halo at t=0:12.00: halo"
+    )
     assert head["by_design_count"] == 300 and head["facts_count"] >= 300
     assert "by_design" not in head and "facts" not in head
     assert head["mp4_file_id"] == str(MP4) and head["report_file_id"] == str(REPORT)

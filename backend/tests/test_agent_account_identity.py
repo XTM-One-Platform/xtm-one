@@ -15,20 +15,13 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-
 from app.services.agent_accounts import listening, state
 from app.services.agent_accounts.conversation import message_context
 from app.services.agent_accounts.events import AccountEvent
-from app.services.agent_accounts.rules import (
-    REASONS,
-    AccountSettings,
-    Decision,
-    EventState,
-    RuleError,
-    evaluate,
-    normalize_rules,
-    preset,
-)
+from app.services.agent_accounts.rules import (REASONS, AccountSettings,
+                                               Decision, EventState, RuleError,
+                                               evaluate, normalize_rules,
+                                               preset)
 from app.services.builtin_tools import prompting
 
 FRONTEND_LABELS = (
@@ -139,14 +132,23 @@ async def test_the_lease_of_a_sync_is_given_back_when_it_ends(monkeypatch):
 def test_who_may_ask_is_the_people_named_or_a_member_of_a_group_named():
     board = str(uuid.uuid4())
     rules = normalize_rules(
-        [{"id": "board", "conversation_types": ["direct"], "trigger": "any", "groups": [{"id": board, "name": "Board"}],
-          "senders": [{"id": "x", "email": "assistant-of-the-ceo@example.com"}]}]
+        [
+            {
+                "id": "board",
+                "conversation_types": ["direct"],
+                "trigger": "any",
+                "groups": [{"id": board, "name": "Board"}],
+                "senders": [{"id": "x", "email": "assistant-of-the-ceo@example.com"}],
+            }
+        ]
     )
     settings = AccountSettings(rules=rules, response_mode="auto")
     assert evaluate(settings, _event()).reason == "no_matching_rule"
     assert evaluate(settings, _event(), EventState(sender_group_ids=frozenset({board.upper()}))).respond
     assert evaluate(settings, _event(sender_email="Assistant-of-the-CEO@example.com")).respond
-    assert evaluate(settings, _event(), EventState(sender_group_ids=frozenset({"another"}))).reason == "no_matching_rule"
+    assert (
+        evaluate(settings, _event(), EventState(sender_group_ids=frozenset({"another"}))).reason == "no_matching_rule"
+    )
 
 
 def test_a_rules_access_is_normalized_and_travels_with_its_decision():
@@ -161,16 +163,25 @@ def test_a_rules_access_is_normalized_and_travels_with_its_decision():
     assert full["access"] is None and full["groups"] == []
 
     (public,) = normalize_rules(
-        [{"id": "general", "conversation_types": ["channel"], "trigger": "mention",
-          "access": {"integrations": ["opencti", "opencti"], "knowledge_base_ids": [], "memory": "off"}}]
+        [
+            {
+                "id": "general",
+                "conversation_types": ["channel"],
+                "trigger": "mention",
+                "access": {"integrations": ["opencti", "opencti"], "knowledge_base_ids": [], "memory": "off"},
+            }
+        ]
     )
     assert public["access"] == {
-        "integrations": ["opencti"], "knowledge_base_ids": [], "mcp_server_ids": None,
-        "builtin_tool_ids": None, "custom_tool_ids": None, "skill_ids": None, "memory": "off",
+        "integrations": ["opencti"],
+        "knowledge_base_ids": [],
+        "mcp_server_ids": None,
+        "builtin_tool_ids": None,
+        "custom_tool_ids": None,
+        "skill_ids": None,
+        "memory": "off",
     }
-    decision = evaluate(
-        AccountSettings(rules=[public]), _event(conversation_type="channel", mentions_account=True)
-    )
+    decision = evaluate(AccountSettings(rules=[public]), _event(conversation_type="channel", mentions_account=True))
     assert decision.respond and decision.access == public["access"]
     assert decision.as_dict()["access"]["memory"] == "off"
 

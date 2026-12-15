@@ -12,14 +12,13 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.services.vault import REASON_DESCRIPTIONS
 from app.services.vault.base import plain_http_off_loopback
 from app.services.vault.config import SOURCE_DATABASE
 from app.services.vault.failures import failure_matches, recent_failures
 from app.services.vault.resolver import get_resolver
 from app.services.vault.usage import KIND_LABELS, scan_reference_uses
+from sqlalchemy.ext.asyncio import AsyncSession
 
 __all__ = ["KIND_LABELS", "VaultAuditFacts", "gather_vault_facts"]
 
@@ -61,9 +60,8 @@ class VaultAuditFacts:
 
 
 async def _database_rows(db: AsyncSession) -> list[Any]:
-    from sqlalchemy import select
-
     from app.models.secret_vault_provider import SecretVaultProvider
+    from sqlalchemy import select
 
     return list((await db.execute(select(SecretVaultProvider).order_by(SecretVaultProvider.name))).scalars().all())
 

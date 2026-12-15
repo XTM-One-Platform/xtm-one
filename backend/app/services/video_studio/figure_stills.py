@@ -106,7 +106,8 @@ async def enqueue(previews: list[figures.FigurePreview], user: Any) -> set[str]:
     that could not be queued is asked for again by the next preview.
     """
     from app.core.database import async_session
-    from app.services.orchestration_engine import create_execution, notify_orchestration_wake
+    from app.services.orchestration_engine import (create_execution,
+                                                   notify_orchestration_wake)
 
     asked: dict[str, figures.FigurePreview] = {}
     for preview in previews:
@@ -182,7 +183,8 @@ def _command(execution_id: object) -> tuple[list[str], str]:
 def _ceiling() -> int:
     """What a stills process is held to: the render's memory ceiling - a scene preview's on a worker no bigger than
     its preview reserve, which holds no render, never unbounded."""
-    from app.services.video_studio.render_process import memory_ceiling, preview_memory_ceiling
+    from app.services.video_studio.render_process import (
+        memory_ceiling, preview_memory_ceiling)
 
     return memory_ceiling() or preview_memory_ceiling()
 
@@ -249,7 +251,8 @@ async def _child(execution_id: str, channel: TextIO) -> None:
 def main(argv: list[str] | None = None) -> int:
     from app.core.config import settings
     from app.core.logging import setup_logging
-    from app.services.video_studio.render_process import die_with_the_worker, status_channel, stopped_before_the_worker
+    from app.services.video_studio.render_process import (
+        die_with_the_worker, status_channel, stopped_before_the_worker)
 
     args = list(sys.argv[1:] if argv is None else argv)
     if len(args) != 1:
@@ -303,7 +306,9 @@ async def keep(digest: str, stat: dict, *, now: datetime | None = None) -> bool:
         steps = await figures.read_steps(digest)
         # The steps first, as a still is stored: a still that is kept has its steps beside it.
         if steps is not None:
-            await file_storage.upload_to(json.dumps(steps).encode("utf-8"), figures.steps_object(digest), "application/json")
+            await file_storage.upload_to(
+                json.dumps(steps).encode("utf-8"), figures.steps_object(digest), "application/json"
+            )
         await file_storage.upload_to(data, name, "image/jpeg")
     except Exception as exc:  # the sweep may take it: the next preview has it drawn again
         logger.info("Figure still %s not kept: %s", digest, format_exception_message(exc))

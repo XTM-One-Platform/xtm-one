@@ -19,13 +19,12 @@ from __future__ import annotations
 import re
 from urllib.parse import urlsplit
 
-from fastapi import HTTPException, status
-from sqlalchemy import delete, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.oauth_client import OAuthClient
 from app.models.platform_registration import PlatformRegistration
 from app.services.mcp_oauth_clients import redirect_uri_allowed
+from fastapi import HTTPException, status
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 #: Every platform sign-in client id starts with it; dynamic registration only
 #: ever mints ``mcp-...`` ids, so the two never collide.

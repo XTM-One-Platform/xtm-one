@@ -12,18 +12,15 @@ from __future__ import annotations
 import uuid
 
 import pytest
-
 from app.a2a.partner_scope import partner_task_scope
 from app.api.v1.mcp_xtm import XTM_MCP_READ_TOOLS
 from app.services.agent_accounts.conversation import account_brief
-from app.services.agent_chat import _add_own_account_tools, _add_platform_builder_tools
+from app.services.agent_chat import (_add_own_account_tools,
+                                     _add_platform_builder_tools)
 from app.services.builtin_tools import build_agent_builder_tool
 from app.services.builtin_tools.agent_accounts import (
-    AGENT_ACCOUNT_TOOL_NAMES,
-    OWN_ACCOUNT_TOOL_NAMES,
-    build_agent_account_tools,
-    edited_rules,
-)
+    AGENT_ACCOUNT_TOOL_NAMES, OWN_ACCOUNT_TOOL_NAMES,
+    build_agent_account_tools, edited_rules)
 from app.services.tool_classification import infer_tool_type
 from app.tools.base import CompositeToolExecutor
 
@@ -77,7 +74,9 @@ class _Agent:
     ],
     ids=["operates-one", "operates-none", "carries-the-builder"],
 )
-async def test_the_own_account_tools_follow_the_accounts_the_agent_operates(monkeypatch, operates, builtin_ids, expected):
+async def test_the_own_account_tools_follow_the_accounts_the_agent_operates(
+    monkeypatch, operates, builtin_ids, expected
+):
     asked: list[tuple] = []
 
     async def _operated_by(db, agent_id, user_id):

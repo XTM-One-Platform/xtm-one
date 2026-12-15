@@ -5,7 +5,6 @@ from unittest.mock import patch
 
 import httpx
 import pytest
-
 from app.integrations.providers.notion import build_tools
 from app.services.integration_tools import _SafeIntegrationExecutor
 

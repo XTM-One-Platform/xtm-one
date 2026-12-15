@@ -21,20 +21,11 @@ from urllib.parse import quote
 from app.integrations.http import safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._common import (
-    _PROVIDER,
-    _SOURCE,
-    as_int,
-    attributes_of,
-    clamp,
-    client,
-    trunc,
-)
+from ._common import (_PROVIDER, _SOURCE, as_int, attributes_of, clamp, client,
+                      trunc)
 
 
-def register(
-    api: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     """Register Threat List tools and return their definitions."""
 
     async def list_gti_threat_lists() -> str:
@@ -65,10 +56,7 @@ def register(
                 continue
             attrs = attributes_of(item)
             desc = trunc(attrs.get("description"), 120)
-            lines.append(
-                f"  {trunc(item.get('id'), 60) or '?'}"
-                + (f" - {desc}" if desc else "")
-            )
+            lines.append(f"  {trunc(item.get('id'), 60) or '?'}" + (f" - {desc}" if desc else ""))
         lines.append("Fetch IoCs with get_gti_threat_list(threat_list_id=...).")
         return "\n".join(lines)
 
@@ -118,10 +106,7 @@ def register(
             params["type"] = ioc_types
         if query.strip():
             params["query"] = query.strip()
-        url = (
-            f"{api}/threat_lists/{quote(threat_list_id, safe='')}/"
-            f"{quote(slot, safe='')}"
-        )
+        url = f"{api}/threat_lists/{quote(threat_list_id, safe='')}/{quote(slot, safe='')}"
         async with client(timeout=90) as c:
             resp, err = await safe_request(
                 c,
@@ -139,8 +124,7 @@ def register(
         iocs = iocs if isinstance(iocs, list) else []
         if not iocs:
             return (
-                f"Threat list '{trunc(threat_list_id, 60)}' ({trunc(slot, 20)}) "
-                "contains no IoCs matching the filters."
+                f"Threat list '{trunc(threat_list_id, 60)}' ({trunc(slot, 20)}) contains no IoCs matching the filters."
             )
         shown = clamp(limit, default=20, hi=100)
         lines = [
@@ -152,10 +136,7 @@ def register(
             if rendered:
                 lines.append(rendered)
         if len(iocs) > shown:
-            lines.append(
-                f"  (+{len(iocs) - shown} more in this package - narrow with "
-                "query/ioc_types or raise limit)"
-            )
+            lines.append(f"  (+{len(iocs) - shown} more in this package - narrow with query/ioc_types or raise limit)")
         return "\n".join(lines)
 
     executor.register("list_gti_threat_lists", list_gti_threat_lists)
@@ -194,8 +175,7 @@ def register(
                     "threat_list_id": {
                         "type": "string",
                         "description": (
-                            "Threat list id from list_gti_threat_lists, e.g. "
-                            "ransomware, phishing, trending"
+                            "Threat list id from list_gti_threat_lists, e.g. ransomware, phishing, trending"
                         ),
                     },
                     "time": {
@@ -208,10 +188,7 @@ def register(
                     },
                     "query": {
                         "type": "string",
-                        "description": (
-                            "Filter modifiers, e.g. 'gti_score:60+ positives:5+ "
-                            "has:malware_families'"
-                        ),
+                        "description": ("Filter modifiers, e.g. 'gti_score:60+ positives:5+ has:malware_families'"),
                     },
                     "limit": {
                         "type": "integer",

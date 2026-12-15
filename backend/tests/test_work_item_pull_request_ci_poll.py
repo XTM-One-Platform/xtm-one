@@ -14,7 +14,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.integrations.providers.github.reference_state import head_ci_verdict
 from app.services import work_item_pull_requests as wipr
 

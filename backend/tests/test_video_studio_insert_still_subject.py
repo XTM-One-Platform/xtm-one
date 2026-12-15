@@ -8,9 +8,8 @@ a dark screen, a bright blob touching its bottom edge on every frame (its top sw
 from __future__ import annotations
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter
-
 from app.services.video_studio import screen_insert
+from PIL import Image, ImageDraw, ImageFilter
 
 W, H = 640, 360
 QUAD = np.array([(120, 40), (520, 40), (520, 260), (120, 260)], dtype=float)

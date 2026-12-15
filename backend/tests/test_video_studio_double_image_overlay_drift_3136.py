@@ -28,9 +28,9 @@ import asyncio
 
 import numpy as np
 import pytest
+from app.services.video_studio import (double_frames, encoder, frame_freeze,
+                                       quality, render_answer)
 from scipy.ndimage import gaussian_filter, map_coordinates
-
-from app.services.video_studio import double_frames, encoder, frame_freeze, quality, render_answer
 
 RATE = 30.0
 H, W = 108, 192

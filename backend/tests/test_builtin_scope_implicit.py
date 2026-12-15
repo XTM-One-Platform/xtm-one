@@ -12,15 +12,12 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import builtin_tool_release_notice as notice_mod
-from app.services.builtin_allowed_tools import (
-    IMPLICIT_SCOPE_CONFIG_KEY,
-    groups_a_person_changed,
-    implicit_scope_groups,
-    record_person_scope,
-    with_implicit_scope,
-)
+from app.services.builtin_allowed_tools import (IMPLICIT_SCOPE_CONFIG_KEY,
+                                                groups_a_person_changed,
+                                                implicit_scope_groups,
+                                                record_person_scope,
+                                                with_implicit_scope)
 from app.services.builtin_tool_wiring import seed_selection
 from app.services.fleets import grant_group_functions
 

@@ -24,13 +24,12 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from fastapi import HTTPException
-from openai.types.chat import ChatCompletion, ChatCompletionChunk
-
 from app.api.v1 import llm_proxy
 from app.llm.anthropic_provider import AnthropicProvider
 from app.llm.mistral_provider import MistralProvider
 from app.services import langfuse_tracing as lft
+from fastapi import HTTPException
+from openai.types.chat import ChatCompletion, ChatCompletionChunk
 
 MISTRAL_MODEL = "mistral-small-2603"
 _USER_ID = str(uuid.uuid4())

@@ -30,15 +30,11 @@ import uuid
 from pathlib import Path
 
 import pytest
-
-from app.services.presentation_studio import (
-    STUDIO_TOOL_IDS,
-    StudioContext,
-    ensure_studio_tools,
-    format_studio_prompt,
-    load_studio_context,
-    parse_focused_index,
-)
+from app.services.presentation_studio import (STUDIO_TOOL_IDS, StudioContext,
+                                              ensure_studio_tools,
+                                              format_studio_prompt,
+                                              load_studio_context,
+                                              parse_focused_index)
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 FRONTEND_ROOT = BACKEND_ROOT.parent / "frontend"
@@ -417,7 +413,9 @@ def _read(rel: str) -> str:
 
 def _read_rail() -> str:
     """The Presentation Studio rail: the shared studio rail and the deck's side of it."""
-    return _read("src/components/presentation/PresentationStudioRail.tsx") + _read("src/components/studio/StudioRail.tsx")
+    return _read("src/components/presentation/PresentationStudioRail.tsx") + _read(
+        "src/components/studio/StudioRail.tsx"
+    )
 
 
 def test_frontend_sends_the_slide_in_view_and_binds_conversations():
@@ -450,7 +448,7 @@ def test_frontend_studio_rail_exists_and_the_viewer_mounts_it():
     # tool_done invalidation stays as the fallback (`refreshAfterToolDone`,
     # shared by the rail and the chat page), and the comment tools' tool_done frames refresh too, so a
     # note the agent posts or closes shows up in the Comments panel at once
-    #, and so does share_presentation, so the Share dialog shows the
+    # , and so does share_presentation, so the Share dialog shows the
     # new audience, and set_presentation_public_link, so it shows the
     # public link the agent turned on or off. A deck delete_presentation
     # removed leaves the library at once.
@@ -623,7 +621,9 @@ def test_frontend_studio_picker_offers_only_agents_that_carry_the_deck_tool():
     from app.api.v1 import chat_web_stream
 
     assert chat_web_stream.STUDIO_PICKER_TOOL["presentation"] == "generate_presentation"
-    assert "agents: `${CHAT_PANEL_ENDPOINTS.agents}?studio=${studio}`" in _read("src/components/chat-panel/endpoints.ts")
+    assert "agents: `${CHAT_PANEL_ENDPOINTS.agents}?studio=${studio}`" in _read(
+        "src/components/chat-panel/endpoints.ts"
+    )
     # Both surfaces read the hook; neither re-derives the list.
     rail = _read_rail()
     dialog = _read("src/components/presentation/NewPresentationDialog.tsx")
@@ -705,7 +705,7 @@ def test_frontend_studio_rail_is_resizable_up_to_half_the_screen():
         'case "ArrowDown":',
         'case "ArrowUp":',
         'axis === "y" ? "row-resize" : "col-resize"',
-        "axis === \"y\" ? event.clientY : event.clientX",
+        'axis === "y" ? event.clientY : event.clientX',
     ):
         assert token in hook, token
     # The drag is captured on the handle (it keeps following the pointer over
@@ -767,7 +767,12 @@ def test_frontend_side_panel_is_one_resizable_slot_up_to_a_third_of_the_screen()
     assert "{panel.canResize && (" in panel
 
     viewer = _read("src/pages/PresentationViewer.tsx")
-    panels = ("PresentationCommentsPanel", "PresentationEditorPanel", "PresentationHistoryPanel", "PresentationLayoutPanel")
+    panels = (
+        "PresentationCommentsPanel",
+        "PresentationEditorPanel",
+        "PresentationHistoryPanel",
+        "PresentationLayoutPanel",
+    )
     # Every panel the viewer mounts sits INSIDE the slot: nothing between the
     # slot's opening tag and its closing tag is a panel rendered elsewhere.
     slot = viewer[viewer.index("<PresentationSidePanel>") : viewer.index("</PresentationSidePanel>")]

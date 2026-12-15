@@ -19,7 +19,9 @@ from typing import Any
 from app.models.ctem_case import CtemCase, CtemCaseIssue
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_view as view_of
-from app.services.ctem_primary_assets import decision_assets, decision_primary_assets, decision_scope_kinds
+from app.services.ctem_primary_assets import (decision_assets,
+                                              decision_primary_assets,
+                                              decision_scope_kinds)
 
 NOW = datetime.now(UTC)
 

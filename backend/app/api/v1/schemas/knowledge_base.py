@@ -15,21 +15,14 @@
 
 from typing import Annotated, Literal
 
-from pydantic import (
-    BaseModel,
-    BeforeValidator,
-    Field,
-    StrictBool,
-    ValidationInfo,
-    field_validator,
-    model_validator,
-)
-
 from app.api.v1.schemas.column_limits import column_length_validator
 from app.core.utils import normalize_github_repo
 from app.models.knowledge_base import KnowledgeBase, KnowledgeDocument
-from app.services.chunking import chunk_param_type_problem, chunk_params_problem
+from app.services.chunking import (chunk_param_type_problem,
+                                   chunk_params_problem)
 from app.services.kb_figures import MAX_DESCRIBED_PAGES, MAX_DESCRIPTION_CHARS
+from pydantic import (BaseModel, BeforeValidator, Field, StrictBool,
+                      ValidationInfo, field_validator, model_validator)
 
 
 def _refuse_non_integer_chunk_param(value: object, info: ValidationInfo) -> object:

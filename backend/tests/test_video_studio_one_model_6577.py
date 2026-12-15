@@ -28,23 +28,17 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from PIL import Image
-
 from app.llm import video
 from app.llm.elevenlabs_provider import ElevenLabsProvider
 from app.llm.vertex_ai_provider import VertexAIProvider
-from app.llm.video import VideoAPIError, VideoCredits, VideoProviderBusyError, VideoRequest, VideoResult
-from app.models.video_studio import JOB_FAILED, JOB_PENDING, JOB_READY, VideoClip
-from app.services.video_studio import (
-    assets,
-    clips,
-    content_drift,
-    encoder,
-    jobs,
-    provider_cooling,
-    provider_waits,
-    runners,
-)
+from app.llm.video import (VideoAPIError, VideoCredits, VideoProviderBusyError,
+                           VideoRequest, VideoResult)
+from app.models.video_studio import (JOB_FAILED, JOB_PENDING, JOB_READY,
+                                     VideoClip)
+from app.services.video_studio import (assets, clips, content_drift, encoder,
+                                       jobs, provider_cooling, provider_waits,
+                                       runners)
+from PIL import Image
 
 pytestmark = pytest.mark.usefixtures("no_default_video_template")
 
@@ -104,7 +98,9 @@ class _Veo:
     async def get(self, operation):
         if self.load:
             self.load -= 1
-            return SimpleNamespace(done=True, name=operation.name, error={"code": 8, "message": HIGH_LOAD}, response=None)
+            return SimpleNamespace(
+                done=True, name=operation.name, error={"code": 8, "message": HIGH_LOAD}, response=None
+            )
         made = SimpleNamespace(generated_videos=[SimpleNamespace(video=SimpleNamespace(video_bytes=b"VEO-MP4"))])
         return SimpleNamespace(done=True, name=operation.name, error=None, response=made)
 
@@ -114,7 +110,9 @@ def _vertex(veo: _Veo) -> VertexAIProvider:
     provider.project, provider.location, provider.service_account = "p", "us-central1", "sa@p.iam.gserviceaccount.com"
     provider._api_key = ""
     provider.client = SimpleNamespace(
-        aio=SimpleNamespace(models=SimpleNamespace(generate_videos=veo.generate_videos), operations=SimpleNamespace(get=veo.get))
+        aio=SimpleNamespace(
+            models=SimpleNamespace(generate_videos=veo.generate_videos), operations=SimpleNamespace(get=veo.get)
+        )
     )
     return provider
 
@@ -170,7 +168,15 @@ def world(monkeypatch):
         enqueued=[],
         redis=redis,
     )
-    row = VideoClip(id=uuid.uuid4(), user_id=USER.id, provider="vertex_ai", model=VERTEX_MODEL, prompt=PROMPT, params={}, status=JOB_PENDING)
+    row = VideoClip(
+        id=uuid.uuid4(),
+        user_id=USER.id,
+        provider="vertex_ai",
+        model=VERTEX_MODEL,
+        prompt=PROMPT,
+        params={},
+        status=JOB_PENDING,
+    )
     state.row = row
 
     class _Db:
@@ -238,7 +244,9 @@ def world(monkeypatch):
 
     async def content_check(*_args, **_kwargs):
         if row.model in state.drifting:
-            return content_drift.ContentCheck(True, [content_drift.Finding("analysts", "middle_frame", "the analysts turned into mannequins")])
+            return content_drift.ContentCheck(
+                True, [content_drift.Finding("analysts", "middle_frame", "the analysts turned into mannequins")]
+            )
         return content_drift.ContentCheck(True)
 
     async def client():
@@ -270,7 +278,12 @@ def _queue(world, **asked) -> clips.ClipPlan:
     """A new shot as ``generate_video_clip`` plans it (no model named: the platform's), queued on the world's row."""
     plan = asyncio.run(clips.plan_clip(None, USER, prompt=PROMPT, freestyle=True, **asked))
     row = world.row
-    row.params, row.model, row.provider, row.status = dict(plan.params), plan.request.model, plan.config.provider, JOB_PENDING
+    row.params, row.model, row.provider, row.status = (
+        dict(plan.params),
+        plan.request.model,
+        plan.config.provider,
+        JOB_PENDING,
+    )
     return plan
 
 
@@ -339,11 +352,15 @@ def test_f48_a_shot_whose_model_is_gone_is_refused_never_handed_to_the_platforms
 
     async def gone(_db, _user_id, *, model=None, provider_id=None, **_kwargs):
         if model == VERTEX_MODEL:
-            raise clips.ClipError(f"{VERTEX_MODEL} was retired by its provider on 2026-10-20: pick another video model.", about_model=True)
+            raise clips.ClipError(
+                f"{VERTEX_MODEL} was retired by its provider on 2026-10-20: pick another video model.", about_model=True
+            )
         return world.other, model or FAST_MODEL, CONFIGS[ELEVEN_ID]
 
     monkeypatch.setattr(clips, "resolve", gone)
-    with pytest.raises(clips.ClipError, match=rf"^The shot's model {VERTEX_MODEL} can no longer make it .*: name the model") as refused:
+    with pytest.raises(
+        clips.ClipError, match=rf"^The shot's model {VERTEX_MODEL} can no longer make it .*: name the model"
+    ) as refused:
         _regenerate(world)
     assert refused.value.about_model and world.row.model == VERTEX_MODEL and world.enqueued == []
 
@@ -381,7 +398,9 @@ def test_f53_a_shot_for_a_video_is_asked_of_the_provider_its_shots_of_that_model
     summary = plan.summary()
     assert summary["provider"] == "Vertex AI" and summary["provider_id"] == VERTEX_ID and said in summary["notes"]
     # A provider named is asked as named: no preference read.
-    asyncio.run(clips.plan_clip(None, USER, prompt=PROMPT, model=VERTEX_MODEL, provider_id=ELEVEN_ID, video_id=video_id))
+    asyncio.run(
+        clips.plan_clip(None, USER, prompt=PROMPT, model=VERTEX_MODEL, provider_id=ELEVEN_ID, video_id=video_id)
+    )
     assert asked[-1]["prefer"] == [] and asked[-1]["provider_id"] == ELEVEN_ID
     # A regeneration naming another model alone prefers the shot's own provider, then its video's.
     world.row.status, world.row.params = JOB_FAILED, {"provider_id": VERTEX_ID}
@@ -408,7 +427,11 @@ def test_f50_vertex_ending_five_operations_for_its_load_then_making_the_shot(wor
         assert row.status == JOB_PENDING and row.error is None and row.provider_state == provider_waits.WAITING
         # The operation the service ended is never resumed: the next try asks anew.
         assert row.provider_job_id is None
-        assert before + timedelta(seconds=outcome.wait - 1) <= row.provider_eta_at <= datetime.now(UTC) + timedelta(seconds=outcome.wait + 1)
+        assert (
+            before + timedelta(seconds=outcome.wait - 1)
+            <= row.provider_eta_at
+            <= datetime.now(UTC) + timedelta(seconds=outcome.wait + 1)
+        )
         line = jobs.describe(jobs.job_state("clip", row))
         assert line.startswith(f"provider busy, next try at {row.provider_eta_at:%H:%M} UTC (in ")
         assert f", {attempt} {'try' if attempt == 1 else 'tries'}: Vertex AI ({VERTEX_MODEL}) - " in line
@@ -448,7 +471,9 @@ def test_a_busy_hold_waits_its_exact_time_for_up_to_a_day_then_ends_saying_so(wo
     assert result.kind == "defer" and result.backoff_seconds == 612.5
     # Past a day it ends, saying it waited a day for its provider - the only way a busy provider ends a shot.
     since = (datetime.now(UTC) - provider_cooling.MAX_HOLD).isoformat()
-    execution = SimpleNamespace(payload={"clip_id": str(world.row.id), HOLD_PAYLOAD_KEY: {"since": since, "count": 140}})
+    execution = SimpleNamespace(
+        payload={"clip_id": str(world.row.id), HOLD_PAYLOAD_KEY: {"since": since, "count": 140}}
+    )
     result = asyncio.run(adapter.execute(ctx, execution))
     assert result.kind == "failed" and not result.retryable
     assert "Busy for 1440 min" in outcomes[-1] and "past the 24 h a job waits for its provider" in outcomes[-1]
@@ -477,7 +502,9 @@ def test_f47_an_account_whose_credits_cannot_pay_for_the_shot_is_refused_at_vali
     from app.tools.base import ToolCall
 
     world.other.credits = VideoCredits(remaining=1000, needed=7272)
-    with pytest.raises(clips.ClipError, match=r"^quota: 1000 remaining, 7272 needed - the ElevenLabs account cannot pay") as refused:
+    with pytest.raises(
+        clips.ClipError, match=r"^quota: 1000 remaining, 7272 needed - the ElevenLabs account cannot pay"
+    ) as refused:
         asyncio.run(clips.plan_clip(None, USER, prompt=PROMPT, model=FAST_MODEL, freestyle=True))
     assert not refused.value.about_model
 
@@ -489,7 +516,11 @@ def test_f47_an_account_whose_credits_cannot_pay_for_the_shot_is_refused_at_vali
     _definitions, executor = tool.build_video_studio_tools(None, str(USER.id))
     answer = asyncio.run(
         executor.execute_tool(
-            ToolCall(id="c1", name="generate_video_clip", arguments={"prompt": PROMPT, "model": FAST_MODEL, "validate_only": True})
+            ToolCall(
+                id="c1",
+                name="generate_video_clip",
+                arguments={"prompt": PROMPT, "model": FAST_MODEL, "validate_only": True},
+            )
         )
     )
     head = json.loads(answer.content.splitlines()[0])
@@ -500,9 +531,15 @@ def test_f47_an_account_whose_credits_cannot_pay_for_the_shot_is_refused_at_vali
     assert world.other.calls == 0 and world.enqueued == []
     # With the credits there, it plans; one the provider does not say is asked as before.
     world.other.credits = VideoCredits(remaining=9000, needed=7272)
-    assert asyncio.run(clips.plan_clip(None, USER, prompt=PROMPT, model=FAST_MODEL, freestyle=True)).request.model == FAST_MODEL
+    assert (
+        asyncio.run(clips.plan_clip(None, USER, prompt=PROMPT, model=FAST_MODEL, freestyle=True)).request.model
+        == FAST_MODEL
+    )
     world.other.credits = VideoCredits(remaining=None, needed=7272)
-    assert asyncio.run(clips.plan_clip(None, USER, prompt=PROMPT, model=FAST_MODEL, freestyle=True)).request.model == FAST_MODEL
+    assert (
+        asyncio.run(clips.plan_clip(None, USER, prompt=PROMPT, model=FAST_MODEL, freestyle=True)).request.model
+        == FAST_MODEL
+    )
 
 
 def test_f49_a_401_quota_refusal_has_the_shot_wait_its_model_cooling_and_no_other_provider_asked(world):
@@ -530,9 +567,25 @@ def test_f49_a_401_quota_refusal_has_the_shot_wait_its_model_cooling_and_no_othe
     # Cooling for that model for the hour a quota naming no wait cools.
     assert 3590 <= cooling.seconds_left() <= provider_cooling.QUOTA_COOLING_SECONDS
     said = jobs.describe(jobs.job_state("clip", row))
-    assert said.startswith(f"waiting in the queue: ElevenLabs ({FAST_MODEL}): quota exceeded (quota: 3448 remaining, 7272 needed)")
+    assert said.startswith(
+        f"waiting in the queue: ElevenLabs ({FAST_MODEL}): quota exceeded (quota: 3448 remaining, 7272 needed)"
+    )
     # validate_only says it now, with the numbers - and the next shot asked of it is refused before it is paid.
-    plan = asyncio.run(clips.plan_restart(None, USER, VideoClip(id=uuid.uuid4(), user_id=USER.id, provider="elevenlabs", model=FAST_MODEL, prompt=PROMPT, params=dict(row.params), status=JOB_FAILED)))
+    plan = asyncio.run(
+        clips.plan_restart(
+            None,
+            USER,
+            VideoClip(
+                id=uuid.uuid4(),
+                user_id=USER.id,
+                provider="elevenlabs",
+                model=FAST_MODEL,
+                prompt=PROMPT,
+                params=dict(row.params),
+                status=JOB_FAILED,
+            ),
+        )
+    )
     state = plan.summary(cooling=cooling)["provider_state"]
     assert (state["state"], state["remaining"], state["needed"]) == ("cooling", 3448, 7272)
     world.other.credits = VideoCredits(remaining=3448)
@@ -558,14 +611,25 @@ def test_elevenlabs_reads_its_credits_and_its_quota_refusal_off_its_own_answers(
 
     provider = ElevenLabsProvider("key-elevenlabs-test")
     transport = httpx.MockTransport(answer)
-    provider._client = lambda timeout: httpx.AsyncClient(base_url=provider.base_url, transport=transport, timeout=timeout)
-    assert asyncio.run(provider.video_credits(VideoRequest(model=FAST_MODEL, prompt=PROMPT))) == VideoCredits(remaining=3448)
     provider._client = lambda timeout: httpx.AsyncClient(
-        base_url=provider.base_url, transport=httpx.MockTransport(lambda _r: httpx.Response(401, json={"detail": "no"})), timeout=timeout
+        base_url=provider.base_url, transport=transport, timeout=timeout
+    )
+    assert asyncio.run(provider.video_credits(VideoRequest(model=FAST_MODEL, prompt=PROMPT))) == VideoCredits(
+        remaining=3448
+    )
+    provider._client = lambda timeout: httpx.AsyncClient(
+        base_url=provider.base_url,
+        transport=httpx.MockTransport(lambda _r: httpx.Response(401, json={"detail": "no"})),
+        timeout=timeout,
     )
     assert asyncio.run(provider.video_credits(VideoRequest(model=FAST_MODEL, prompt=PROMPT))) is None
     from app.llm.elevenlabs_provider import _quota_refusal
 
     # Any other refusal is the request's own: final, never a quota.
-    assert _quota_refusal(VideoAPIError(401, "Invalid API key", payload={"detail": {"status": "invalid_api_key"}}), FAST_MODEL) is None
+    assert (
+        _quota_refusal(
+            VideoAPIError(401, "Invalid API key", payload={"detail": {"status": "invalid_api_key"}}), FAST_MODEL
+        )
+        is None
+    )
     assert _quota_refusal(VideoAPIError(None, "unreachable"), FAST_MODEL) is None

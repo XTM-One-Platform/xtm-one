@@ -42,9 +42,11 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.services.sandbox_workspace import structured
-from app.services.sandbox_workspace.jsonmerge import merge_json_objects, removed_keys
+from app.services.sandbox_workspace.jsonmerge import (merge_json_objects,
+                                                      removed_keys)
 from app.services.sandbox_workspace.reading import is_text
-from app.services.sandbox_workspace.rebase import ConflictRegion, _added, merge_text
+from app.services.sandbox_workspace.rebase import (ConflictRegion, _added,
+                                                   merge_text)
 
 from .contents import _MAX_COMMIT_CONTENT_BYTES, _MODE_EXECUTABLE, _MODE_FILE
 from .merge_resolution import _MAX_READ_BYTES, _read_blob, _read_side, _Side

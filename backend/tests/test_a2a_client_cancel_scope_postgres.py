@@ -30,13 +30,12 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
-import pytest
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 import app.models  # noqa: F401 — registers every mapper on Base.metadata
+import pytest
 from app.a2a.client.delegation import cancel_outstanding_for
 from app.models.a2a import OUTCOME_CANCELLED, A2ADelegation
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -84,9 +83,7 @@ async def _conversation(session, user):
     """``conversation_ref`` carries a foreign key, so the row has to exist."""
     from app.models.chat import Conversation
 
-    conversation = Conversation(
-        id=uuid.uuid4(), user_id=user.id, title="Cancel scope"
-    )
+    conversation = Conversation(id=uuid.uuid4(), user_id=user.id, title="Cancel scope")
     session.add(conversation)
     await session.flush()
     return conversation.id
@@ -137,14 +134,10 @@ class TestAPerPartnerCancelStopsOnlyThatPartner:
             )
             await session.commit()
 
-            assert stopped.total == 1, (
-                "the count reported to the user included work at a partner "
-                "they did not name"
-            )
+            assert stopped.total == 1, "the count reported to the user included work at a partner they did not name"
             assert (await _read(session, mine.id)).outcome == OUTCOME_CANCELLED
             assert (await _read(session, theirs.id)).outcome is None, (
-                "a user saying 'stop the Acme task' did not say that about "
-                "Globex, and that work is real"
+                "a user saying 'stop the Acme task' did not say that about Globex, and that work is real"
             )
 
     async def test_the_id_path_is_narrowed_too(self):
@@ -206,9 +199,7 @@ class TestTheBoundariesThatEndEverythingStillDo:
             ]
             await session.commit()
 
-            stopped = await cancel_outstanding_for(
-                session, conversation_ref=conversation
-            )
+            stopped = await cancel_outstanding_for(session, conversation_ref=conversation)
             await session.commit()
 
             assert stopped.total == 2
@@ -225,9 +216,7 @@ async def _read(session, row_id):
     """
     return (
         await session.execute(
-            select(A2ADelegation)
-            .where(A2ADelegation.id == row_id)
-            .execution_options(populate_existing=True)
+            select(A2ADelegation).where(A2ADelegation.id == row_id).execution_options(populate_existing=True)
         )
     ).scalar_one()
 
@@ -267,9 +256,7 @@ class TestOutstandingPartnerWorkIsListable:
             )
             await session.commit()
 
-            rows = await outstanding_for_listing(
-                session, conversation_ref=conversation
-            )
+            rows = await outstanding_for_listing(session, conversation_ref=conversation)
             assert len(rows) == 2, "both partners' work is this conversation's"
             entry = next(r for r in rows if r["delegation_id"] == str(mine.id))
             assert entry["partner"] == acme.name
@@ -293,9 +280,7 @@ class TestOutstandingPartnerWorkIsListable:
             done.terminal_at = datetime.now(UTC)
             await session.commit()
 
-            assert await outstanding_for_listing(
-                session, conversation_ref=conversation
-            ) == []
+            assert await outstanding_for_listing(session, conversation_ref=conversation) == []
 
     async def test_another_conversation_s_work_is_not_listed(self):
         from app.a2a.client.delegation import outstanding_for_listing
@@ -313,9 +298,7 @@ class TestOutstandingPartnerWorkIsListable:
             )
             await session.commit()
 
-            assert await outstanding_for_listing(
-                session, conversation_ref=mine
-            ) == []
+            assert await outstanding_for_listing(session, conversation_ref=mine) == []
 
     async def test_no_scope_lists_nothing(self):
         """The same rule the cancel keeps: without a run or a conversation

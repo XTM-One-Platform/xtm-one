@@ -10,7 +10,6 @@ import inspect
 from typing import Any
 
 import pytest
-
 from app.integrations.providers.openaev import _common as aev
 from app.services import ctem_exposure_rescan as rescan
 from app.services import ctem_openaev_events as events

@@ -39,7 +39,9 @@ from datetime import UTC, datetime
 from typing import Any, Protocol
 
 from app.core.utils import format_exception_message
-from app.services.sandbox_workspace.manifest import CommitPlan, Limits, ManifestEntry, plan_commit
+from app.services.sandbox_workspace.manifest import (CommitPlan, Limits,
+                                                     ManifestEntry,
+                                                     plan_commit)
 
 logger = logging.getLogger(__name__)
 
@@ -291,7 +293,9 @@ class _BaseStore:
     async def read_blob_to_path(self, workspace_id: uuid.UUID, sha256: str, path: str) -> None:
         await self.blobs.get_to_path(blob_key(workspace_id, sha256), path)
 
-    async def upload_blob(self, workspace_id: uuid.UUID, sha256: str, data: bytes | None = None, *, path: str = "") -> None:
+    async def upload_blob(
+        self, workspace_id: uuid.UUID, sha256: str, data: bytes | None = None, *, path: str = ""
+    ) -> None:
         key = blob_key(workspace_id, sha256)
         if data is not None:
             await self.blobs.put(key, data)
@@ -481,11 +485,10 @@ class WorkspaceStore(_BaseStore):
     @staticmethod
     async def _run_work_item(db: Any, run_id: uuid.UUID) -> tuple[uuid.UUID | None, Any]:
         """The work item the inbox dispatched *run_id* for, and the run's agent; ``(None, None)`` otherwise."""
-        from sqlalchemy import select
-
         from app.core.utils import safe_uuid
         from app.models.assignment import AssignmentRun
         from app.services.assignment_engine import dispatched_work_item_id
+        from sqlalchemy import select
 
         found = (
             await db.execute(
@@ -507,11 +510,10 @@ class WorkspaceStore(_BaseStore):
         person; the newest one used. One conditional UPDATE: two runs racing
         for it, one wins and the other starts empty.
         """
-        from sqlalchemy import select, update
-
         from app.models.assignment import AssignmentRun
         from app.models.sandbox_workspace import SandboxWorkspace as W
         from app.services.assignment_engine import TERMINAL_RUN_STATUSES
+        from sqlalchemy import select, update
 
         left = (
             await db.execute(
@@ -546,10 +548,9 @@ class WorkspaceStore(_BaseStore):
         return bool(moved.rowcount)
 
     async def open(self, scope: WorkspaceScope, *, create: bool) -> WorkspaceRecord | None:
+        from app.models.sandbox_workspace import SandboxWorkspace
         from sqlalchemy import select
         from sqlalchemy.dialects.postgresql import insert as pg_insert
-
-        from app.models.sandbox_workspace import SandboxWorkspace
 
         async with self._sessions() as db:
             row = (await db.execute(select(SandboxWorkspace).where(self._scope_clause(scope)))).scalar_one_or_none()
@@ -582,9 +583,7 @@ class WorkspaceStore(_BaseStore):
                     .on_conflict_do_nothing(index_elements=index)
                 )
                 await db.commit()
-                row = (
-                    await db.execute(select(SandboxWorkspace).where(self._scope_clause(scope)))
-                ).scalar_one_or_none()
+                row = (await db.execute(select(SandboxWorkspace).where(self._scope_clause(scope)))).scalar_one_or_none()
             if row is None:
                 return None
             record = self._record(row)
@@ -599,15 +598,12 @@ class WorkspaceStore(_BaseStore):
             return self._record(row) if row is not None else None
 
     async def entries(self, workspace_id: uuid.UUID) -> dict[str, ManifestEntry]:
-        from sqlalchemy import select
-
         from app.models.sandbox_workspace import SandboxWorkspaceFile as F
+        from sqlalchemy import select
 
         async with self._sessions() as db:
             rows = (
-                await db.execute(
-                    select(F.path, F.size, F.sha256, F.mtime).where(F.workspace_id == workspace_id)
-                )
+                await db.execute(select(F.path, F.size, F.sha256, F.mtime).where(F.workspace_id == workspace_id))
             ).all()
         return {
             path: ManifestEntry(path=path, size=int(size), sha256=sha, mtime=float(mtime))
@@ -635,11 +631,10 @@ class WorkspaceStore(_BaseStore):
         workspace held them when it looked: one no path holds under the lock
         any more raises :class:`BlobReleasedError`, nothing written.
         """
-        from sqlalchemy import delete, select, update
-        from sqlalchemy.dialects.postgresql import insert as pg_insert
-
         from app.models.sandbox_workspace import SandboxWorkspace as W
         from app.models.sandbox_workspace import SandboxWorkspaceFile as F
+        from sqlalchemy import delete, select, update
+        from sqlalchemy.dialects.postgresql import insert as pg_insert
 
         upserts = list(upserts)
         removals = list(removals)
@@ -653,9 +648,7 @@ class WorkspaceStore(_BaseStore):
                 from sqlalchemy import text
 
                 await db.execute(text("SELECT set_config('statement_timeout', :ms, true)"), {"ms": str(timeout_ms)})
-            locked = (
-                await db.execute(select(W.id).where(W.id == workspace_id).with_for_update())
-            ).scalar_one_or_none()
+            locked = (await db.execute(select(W.id).where(W.id == workspace_id).with_for_update())).scalar_one_or_none()
             if locked is None:
                 raise WorkspaceAccessError("The sandbox workspace is gone (deleted meanwhile).")
             rows = (
@@ -718,9 +711,8 @@ class WorkspaceStore(_BaseStore):
 
     async def note_usage(self, workspace_id: uuid.UUID, *, bytes_read: int = 0, bytes_written: int = 0) -> None:
         """Count a call that changed nothing; keeps the workspace from aging out while it is used."""
-        from sqlalchemy import update
-
         from app.models.sandbox_workspace import SandboxWorkspace as W
+        from sqlalchemy import update
 
         with contextlib.suppress(Exception):
             async with self._sessions() as db:
@@ -753,9 +745,8 @@ class WorkspaceStore(_BaseStore):
             yield
 
     async def record_kernel(self, workspace_id: uuid.UUID, state: dict | None, *, restarted: bool) -> None:
-        from sqlalchemy import update
-
         from app.models.sandbox_workspace import SandboxWorkspace as W
+        from sqlalchemy import update
 
         try:
             async with self._sessions() as db:
@@ -776,10 +767,9 @@ class WorkspaceStore(_BaseStore):
         Only the same person's workspaces are read (a company-managed run, no
         person, reads none): the answer names where a file went, never its content.
         """
-        from sqlalchemy import func, select
-
         from app.models.sandbox_workspace import SandboxWorkspace as W
         from app.models.sandbox_workspace import SandboxWorkspaceFile as F
+        from sqlalchemy import func, select
 
         if user_id is None:
             return 0, None
@@ -801,10 +791,9 @@ class WorkspaceStore(_BaseStore):
         a refused or interrupted commit uploaded and no row names. The rows go
         first, so an object is never removed from under a path still listed.
         """
-        from sqlalchemy import delete, select
-
         from app.models.sandbox_workspace import SandboxWorkspace as W
         from app.models.sandbox_workspace import SandboxWorkspaceFile as F
+        from sqlalchemy import delete, select
 
         async with self._sessions() as db:
             shas = set(

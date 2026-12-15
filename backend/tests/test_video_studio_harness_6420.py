@@ -30,29 +30,17 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
-from app.services.video_studio import (
-    capture,
-    clips,
-    encoder,
-    kept_previews,
-    preview_lane,
-    recording_fit,
-    render_checks,
-    take_frames,
-    take_preflight,
-    timeline,
-)
-from app.services.video_studio.projects import apply_operations, unknown_file_words
+from app.services.video_studio import (capture, clips, encoder, kept_previews,
+                                       preview_lane, recording_fit,
+                                       render_checks, take_frames,
+                                       take_preflight, timeline)
+from app.services.video_studio.projects import (apply_operations,
+                                                unknown_file_words)
 from app.services.video_studio.quality import HELD_FRAME_SECONDS, held_seconds
-from app.services.video_studio.spec import (
-    TakeScript,
-    VideoSpecError,
-    authored_spec,
-    parse_take_script,
-    parse_video_spec,
-    validate_take_script,
-)
+from app.services.video_studio.spec import (TakeScript, VideoSpecError,
+                                            authored_spec, parse_take_script,
+                                            parse_video_spec,
+                                            validate_take_script)
 from tests.virtual_time import VirtualTimeLoop
 
 TAKE = "00000000-0000-0000-0000-000000006420"
@@ -151,7 +139,9 @@ class _Cdp:
         while True:
             shade = (shade + 37) % 256
             stamp = _VIRTUAL_EPOCH + asyncio.get_running_loop().time()
-            self.handler({"sessionId": 1, "metadata": {"timestamp": stamp}, "data": base64.b64encode(_jpeg(shade)).decode()})
+            self.handler(
+                {"sessionId": 1, "metadata": {"timestamp": stamp}, "data": base64.b64encode(_jpeg(shade)).decode()}
+            )
             await asyncio.sleep(0.05)
 
 
@@ -210,7 +200,9 @@ def test_a_take_the_cap_stops_is_kept_truncated_with_its_contact_sheet(slow_page
     assert result.truncated_at_step == 2
     assert [event["step"] for event in result.events] == [0, 1]
     assert result.frames and result.duration <= 2.5
-    assert any("reached its 2 s limit at step 2" in note and "steps 2 to 5 not recorded" in note for note in result.notes)
+    assert any(
+        "reached its 2 s limit at step 2" in note and "steps 2 to 5 not recorded" in note for note in result.notes
+    )
     sheet = tmp_path / "sheet.png"
     capture.contact_sheet(str(tmp_path), capture.pick_sheet_frames(result), out_path=str(sheet))
     assert sheet.exists() and sheet.stat().st_size > 0
@@ -223,7 +215,10 @@ def test_a_ready_take_whose_action_log_stops_short_is_truncated_at_that_step():
     steps = {"steps": [{"action": "wait", "seconds": 1}] * 5}
     take = SimpleNamespace(status=JOB_READY, events=[{"step": 0}, {"step": 1}], script=steps)
     assert jobs.truncated_at_step(take) == 2
-    assert jobs.truncated_at_step(SimpleNamespace(status=JOB_READY, events=[{"step": n} for n in range(5)], script=steps)) is None
+    assert (
+        jobs.truncated_at_step(SimpleNamespace(status=JOB_READY, events=[{"step": n} for n in range(5)], script=steps))
+        is None
+    )
     assert jobs.truncated_at_step(SimpleNamespace(status=JOB_FAILED, events=[], script=steps)) is None
 
 
@@ -272,7 +267,9 @@ def test_a_backdrop_and_an_image_scene_take_a_frame_of_a_recording():
             {
                 "title": "x",
                 "freestyle": True,
-                "scenes": [{"id": "s", "type": "statement", "lines": ["x"], "backdrop": {"clip_id": TAKE, "take_id": TAKE}}],
+                "scenes": [
+                    {"id": "s", "type": "statement", "lines": ["x"], "backdrop": {"clip_id": TAKE, "take_id": TAKE}}
+                ],
             }
         )
     # The save keeps the frame beside the recording: both validate.
@@ -318,7 +315,11 @@ def frames(monkeypatch):
 
 
 def _statement(backdrop: dict) -> dict:
-    return {"title": "x", "freestyle": True, "scenes": [{"id": "s1", "type": "statement", "lines": ["x"], "backdrop": backdrop}]}
+    return {
+        "title": "x",
+        "freestyle": True,
+        "scenes": [{"id": "s1", "type": "statement", "lines": ["x"], "backdrop": backdrop}],
+    }
 
 
 def test_the_save_keeps_a_recordings_frame_once_and_takes_it_again_only_for_another_moment(frames):
@@ -330,7 +331,9 @@ def test_the_save_keeps_a_recordings_frame_once_and_takes_it_again_only_for_anot
     assert len(frames) == 1 and "kept as the picture" in notes[0]
     # Saved again, as it is or with the frame asked again by an edit: the picture it kept.
     again, _ = asyncio.run(take_frames.resolve(None, user, spec, previous=spec))
-    asked_again, _ = asyncio.run(take_frames.resolve(None, user, _statement({"take_id": TAKE, "at_step": 14}), previous=spec))
+    asked_again, _ = asyncio.run(
+        take_frames.resolve(None, user, _statement({"take_id": TAKE, "at_step": 14}), previous=spec)
+    )
     assert again == spec and asked_again["scenes"][0]["backdrop"]["file_id"] == backdrop["file_id"] and len(frames) == 1
     # Another step: another frame.
     moved, _ = apply_operations(spec, [{"op": "update_scene", "scene": "s1", "fields": {"backdrop": {"at_step": 15}}}])
@@ -340,7 +343,9 @@ def test_the_save_keeps_a_recordings_frame_once_and_takes_it_again_only_for_anot
 
 def test_a_frame_that_cannot_be_taken_says_the_forms_a_picture_takes(frames):
     with pytest.raises(VideoSpecError) as refused:
-        asyncio.run(take_frames.resolve(None, SimpleNamespace(id=uuid.uuid4()), _statement({"take_id": TAKE, "at_step": 99})))
+        asyncio.run(
+            take_frames.resolve(None, SimpleNamespace(id=uuid.uuid4()), _statement({"take_id": TAKE, "at_step": 99}))
+        )
     text = str(refused.value)
     assert "has no step 99" in text and "file_id (a picture), or take_id with at_step or at_seconds" in text
     # A recording's id given as a file: what to write instead.
@@ -348,9 +353,13 @@ def test_a_frame_that_cannot_be_taken_says_the_forms_a_picture_takes(frames):
 
 
 def test_switching_a_backdrop_to_a_file_drops_the_recordings_moment():
-    spec = authored_spec(_statement({"take_id": TAKE, "at_step": 14, "file_id": FILE, "frame_of": f"take:{TAKE}:step:14"}))
+    spec = authored_spec(
+        _statement({"take_id": TAKE, "at_step": 14, "file_id": FILE, "frame_of": f"take:{TAKE}:step:14"})
+    )
     other = "00000000-0000-0000-0000-00000000f421"
-    edited, _ = apply_operations(spec, [{"op": "update_scene", "scene": "s1", "fields": {"backdrop": {"file_id": other}}}])
+    edited, _ = apply_operations(
+        spec, [{"op": "update_scene", "scene": "s1", "fields": {"backdrop": {"file_id": other}}}]
+    )
 
     assert authored_spec(edited)["scenes"][0]["backdrop"] == {"file_id": other}
 
@@ -364,14 +373,18 @@ def _fitted(length: float, narration: float) -> tuple[list[recording_fit.Fit], f
             "title": "Fit",
             "freestyle": True,
             "voiceover": {"enabled": True},
-            "scenes": [{"id": "demo", "type": "recording", "take_id": TAKE, "narration": "The graph, laid out by category."}],
+            "scenes": [
+                {"id": "demo", "type": "recording", "take_id": TAKE, "narration": "The graph, laid out by category."}
+            ],
         }
     )
     take = timeline.TakeMedia(TAKE, length, 1600, 900, 2.0, 60, int(length * 60))
     voices = {"demo": narration}
     plan = timeline.estimate_plan(parse_video_spec(authored), {TAKE: take}, voices=voices)
     found = recording_fit.fits(parse_video_spec(authored), plan.document, {TAKE: take})
-    replanned = timeline.estimate_plan(parse_video_spec(recording_fit.apply(authored, found)), {TAKE: take}, voices=voices)
+    replanned = timeline.estimate_plan(
+        parse_video_spec(recording_fit.apply(authored, found)), {TAKE: take}, voices=voices
+    )
     return found, held_seconds(replanned.document["scenes"][0])
 
 
@@ -420,7 +433,16 @@ _SPEC = {
             "id": "graph",
             "type": "title",
             "title": "The graph",
-            "overlays": [{"type": "callout", "text": "Layered layout", "subtext": "by category", "position": "top", "start": 1.0, "duration": 3.0}],
+            "overlays": [
+                {
+                    "type": "callout",
+                    "text": "Layered layout",
+                    "subtext": "by category",
+                    "position": "top",
+                    "start": 1.0,
+                    "duration": 3.0,
+                }
+            ],
         },
         {"id": "s3", "type": "title", "title": "Close"},
     ],
@@ -435,7 +457,9 @@ def preview_inputs(monkeypatch):
         return render_checks.SceneDigests({"s1": "w1", "graph": "wg", "s3": "w3"}, {"graph": "cg"})
 
     async def estimate(_db, effective, **_kwargs):
-        return SimpleNamespace(document={"scenes": [{"id": s["id"], "start": 4.0 * i} for i, s in enumerate(effective["scenes"])]})
+        return SimpleNamespace(
+            document={"scenes": [{"id": s["id"], "start": 4.0 * i} for i, s in enumerate(effective["scenes"])]}
+        )
 
     async def nothing(*_args, **_kwargs):
         return None
@@ -448,14 +472,22 @@ def preview_inputs(monkeypatch):
     user = SimpleNamespace(id=uuid.uuid4(), role="user")
 
     def digest(spec: dict) -> str:
-        return asyncio.run(kept_previews.inputs(None, spec, None, scene_id="graph", quality="standard", user=user)).digest
+        return asyncio.run(
+            kept_previews.inputs(None, spec, None, scene_id="graph", quality="standard", user=user)
+        ).digest
 
     return digest
 
 
 @pytest.mark.parametrize(
     "field, value",
-    [("position", "bottom"), ("text", "Layered layout (by entity category)"), ("subtext", "by type"), ("start", 1.5), ("duration", 2.0)],
+    [
+        ("position", "bottom"),
+        ("text", "Layered layout (by entity category)"),
+        ("subtext", "by type"),
+        ("start", 1.5),
+        ("duration", 2.0),
+    ],
 )
 def test_an_overlay_changed_is_never_served_from_the_frames_drawn_before(preview_inputs, field, value):
     import copy
@@ -586,10 +618,7 @@ def test_an_idle_sweep_never_closes_a_session_an_action_holds(monkeypatch):
 
 def _timings(waits: list[float], draw: float) -> list[tuple[datetime, datetime, datetime]]:
     start = datetime(2026, 10, 23, 14, 0, tzinfo=UTC)
-    return [
-        (start, start + timedelta(seconds=wait), start + timedelta(seconds=wait + draw))
-        for wait in waits
-    ]
+    return [(start, start + timedelta(seconds=wait), start + timedelta(seconds=wait + draw)) for wait in waits]
 
 
 def test_the_lane_is_measured_and_sized_by_its_p95_wait():

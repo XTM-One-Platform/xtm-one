@@ -17,7 +17,6 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any
 
 import httpx
-
 from app.core.egress import egress_client
 from app.tools.base import ToolDefinition
 

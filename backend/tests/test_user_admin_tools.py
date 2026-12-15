@@ -8,13 +8,10 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
-from app.services.builtin_tools import (
-    USER_ADMIN_GROUP,
-    build_user_admin_tools,
-    offers_user_admin,
-    refused_admin_bound_ids,
-)
+from app.services.builtin_tools import (USER_ADMIN_GROUP,
+                                        build_user_admin_tools,
+                                        offers_user_admin,
+                                        refused_admin_bound_ids)
 from app.services.builtin_tools import user_admin as module
 from app.services.builtin_tools.filtering import AGENT_KEYED_BUILTIN_TOOL_IDS
 

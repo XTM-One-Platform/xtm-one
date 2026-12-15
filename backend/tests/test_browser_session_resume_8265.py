@@ -13,7 +13,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-
 from app.services import browser_tool
 
 LAB = "http://10.42.3.17:3000"
@@ -133,7 +132,9 @@ def launch(monkeypatch):
 
 async def _kept_by_another_process() -> None:
     signed_in = browser_tool.BrowserSession(
-        pw=None, browser=None, context=SimpleNamespace(storage_state=AsyncMock(return_value=STATE)),
+        pw=None,
+        browser=None,
+        context=SimpleNamespace(storage_state=AsyncMock(return_value=STATE)),
         page=SimpleNamespace(url=f"{LAB}/agents"),
     )
     await browser_tool._remember_state(KEY, signed_in)
@@ -209,7 +210,9 @@ async def test_a_browser_that_stopped_in_this_process_is_not_sent_back_to_its_pa
     redis, fresh_process, launch, allow_all
 ):
     signed_in = browser_tool.BrowserSession(
-        pw=None, browser=None, context=SimpleNamespace(storage_state=AsyncMock(return_value=STATE)),
+        pw=None,
+        browser=None,
+        context=SimpleNamespace(storage_state=AsyncMock(return_value=STATE)),
         page=SimpleNamespace(url=f"{LAB}/agents"),
     )
     await browser_tool._remember_state(KEY, signed_in)  # this process's copy is the newest

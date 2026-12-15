@@ -29,12 +29,14 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import pytest
-
 from app.core.config import settings
 from app.services.orchestration_adapters import video_studio as adapters
-from app.services.video_studio import compositor, render_preflight, render_process, resources, screen_insert
+from app.services.video_studio import (compositor, render_preflight,
+                                       render_process, resources,
+                                       screen_insert)
 from app.services.video_studio.render_preflight import InsertLoad
-from app.services.video_studio.spec import parse_video_spec, validate_video_spec
+from app.services.video_studio.spec import (parse_video_spec,
+                                            validate_video_spec)
 
 _MIB, _GIB = 1 << 20, 1 << 30
 DRAFT = (1280, 720)
@@ -123,7 +125,10 @@ def test_the_preview_ceiling_sized_to_its_inserts_holds_the_run_the_old_one_did_
     """8 pages of a 1280x720 draft, three keyed video inserts and a picture: 8.5 to 8.7 GiB used, 8.3 GiB ceiling."""
     used, load = int(8.7 * _GIB), InsertLoad(videos=3, pictures=1)
     without = render_preflight.memory_needed(DRAFT, pages=8, x264_preset="veryfast") * render_process.PREVIEW_HEADROOM
-    with_inserts = render_preflight.memory_needed(DRAFT, pages=8, x264_preset="veryfast", inserts=load) * render_process.PREVIEW_HEADROOM
+    with_inserts = (
+        render_preflight.memory_needed(DRAFT, pages=8, x264_preset="veryfast", inserts=load)
+        * render_process.PREVIEW_HEADROOM
+    )
     assert without < used <= with_inserts
 
 
@@ -140,10 +145,17 @@ def test_a_previews_ceiling_and_its_pages_are_sized_to_its_scene(monkeypatch):
     monkeypatch.setattr(resources, "memory_limit", lambda: 64 * _GIB)
     _needed, budget = render_process._preview_drawing(heavy, None, None)
     assert render_process.preview_memory_ceiling(heavy) == max(budget, render_process.preview_reserve())
-    ceiling = math.ceil(render_preflight.memory_needed(DRAFT, pages=4, x264_preset="veryfast") / render_preflight.MEMORY_HEADROOM)
+    ceiling = math.ceil(
+        render_preflight.memory_needed(DRAFT, pages=4, x264_preset="veryfast") / render_preflight.MEMORY_HEADROOM
+    )
     drawn = render_preflight.layout(DRAFT, x264_preset="veryfast", ceiling=ceiling + _MIB, pages=4, cpus=8)
     assert drawn.pages == 4
-    assert render_preflight.layout(DRAFT, x264_preset="veryfast", ceiling=ceiling + _MIB, pages=4, cpus=8, inserts=load).pages < 4
+    assert (
+        render_preflight.layout(
+            DRAFT, x264_preset="veryfast", ceiling=ceiling + _MIB, pages=4, cpus=8, inserts=load
+        ).pages
+        < 4
+    )
 
 
 def test_the_preflight_counts_the_inserts():
@@ -216,7 +228,9 @@ def test_the_footage_frame_under_a_pages_matted_inserts_is_decoded_once_a_frame(
 
     monkeypatch.setattr(compositor.FrameServer, "_decoder", decoder)
     footage = screen_insert.Footage("shot.mp4", "video", 30.0, "clip/cat-soc")
-    inserts = [screen_insert.InsertSource(f"s{n}.mp4", "video", tuple(map(tuple, QUAD)), footage=footage) for n in range(3)]
+    inserts = [
+        screen_insert.InsertSource(f"s{n}.mp4", "video", tuple(map(tuple, QUAD)), footage=footage) for n in range(3)
+    ]
     server = compositor.FrameServer(compositor.CompositorAssets(), "")
 
     async def draw() -> list:
@@ -226,4 +240,3 @@ def test_the_footage_frame_under_a_pages_matted_inserts_is_decoded_once_a_frame(
 
     under = asyncio.run(draw())
     assert reads == [7, 8] and under[0] is under[1] is under[2] and under[3] is not under[0]
-

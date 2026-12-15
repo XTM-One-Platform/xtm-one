@@ -18,14 +18,11 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
-
 from app.integrations.providers.microsoft import build_tools
-from app.integrations.providers.microsoft._drive import (
-    _encode_share_id,
-    _next_page_token,
-    _page_params,
-    _sharing_link_splits,
-)
+from app.integrations.providers.microsoft._drive import (_encode_share_id,
+                                                         _next_page_token,
+                                                         _page_params,
+                                                         _sharing_link_splits)
 from app.tools.base import CallableToolExecutor, ToolCall
 from tests.integration_file_fakes import fenced_and_open
 
@@ -367,8 +364,7 @@ async def test_unresolvable_link_keeps_the_first_error(monkeypatch):
 
 async def test_pages_follow_the_next_link(monkeypatch):
     next_link = (
-        f"{GRAPH}/drives/DRIVE1/items/FOLDER1/children"
-        "?$top=1&$select=id,name&$skiptoken=UGFnZWQ9VFJVRSZwX0lEPTI%3D"
+        f"{GRAPH}/drives/DRIVE1/items/FOLDER1/children?$top=1&$select=id,name&$skiptoken=UGFnZWQ9VFJVRSZwX0lEPTI%3D"
     )
     first = {"value": [CHILDREN["value"][0]], "@odata.nextLink": next_link}
     _, result = await _run(
@@ -434,7 +430,10 @@ async def test_empty_folder(monkeypatch):
     _, result = await _run(
         monkeypatch,
         "list_microsoft_folder_by_url",
-        [(_share(LINK, "/children"), _Resp({"value": []})), (_share(LINK), _Resp({**FOLDER, "folder": {"childCount": 0}}))],
+        [
+            (_share(LINK, "/children"), _Resp({"value": []})),
+            (_share(LINK), _Resp({**FOLDER, "folder": {"childCount": 0}})),
+        ],
         url=LINK,
     )
 
@@ -484,7 +483,10 @@ async def test_file_by_url_lists_a_folder_and_downloads_nothing(monkeypatch):
 
 
 async def test_file_by_url_points_at_the_next_page(monkeypatch):
-    first = {"value": CHILDREN["value"], "@odata.nextLink": f"{GRAPH}/drives/DRIVE1/items/FOLDER1/children?$skiptoken=P2"}
+    first = {
+        "value": CHILDREN["value"],
+        "@odata.nextLink": f"{GRAPH}/drives/DRIVE1/items/FOLDER1/children?$skiptoken=P2",
+    }
     _, result = await _run(
         monkeypatch,
         "get_microsoft_file_by_url",

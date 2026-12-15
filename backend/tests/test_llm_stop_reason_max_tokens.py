@@ -22,24 +22,16 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
-from google.genai import types
-
-from app.llm import (
-    azure_openai_provider,
-    custom_openai_provider,
-    gateway_provider,
-    litellm_provider,
-    mistral_provider,
-    ollama_provider,
-    openrouter_provider,
-    xai_provider,
-)
+from app.llm import (azure_openai_provider, custom_openai_provider,
+                     gateway_provider, litellm_provider, mistral_provider,
+                     ollama_provider, openrouter_provider, xai_provider)
 from app.llm.anthropic_provider import AnthropicProvider
 from app.llm.base import ChatMessage
 from app.llm.bedrock_provider import BedrockProvider
 from app.llm.gemini_provider import GeminiProvider
 from app.llm.openai_compat import OpenAICompatibleProvider
 from app.llm.openai_provider import OpenAIProvider
+from google.genai import types
 
 _MESSAGES = [ChatMessage(role="user", content="compact this")]
 _CUT_JSON = '{"directives": ["use the subregion filter", "curr'
@@ -51,18 +43,14 @@ _CUT_JSON = '{"directives": ["use the subregion filter", "curr'
 
 
 def _gemini_payload(finish_reason: str | None, text: str = _CUT_JSON) -> dict:
-    candidate: dict[str, Any] = {
-        "content": {"role": "model", "parts": [{"text": text}]}
-    }
+    candidate: dict[str, Any] = {"content": {"role": "model", "parts": [{"text": text}]}}
     if finish_reason is not None:
         candidate["finish_reason"] = finish_reason
     return {"candidates": [candidate]}
 
 
 def _gemini_response(finish_reason: str | None, text: str = _CUT_JSON):
-    return types.GenerateContentResponse.model_validate(
-        _gemini_payload(finish_reason, text)
-    )
+    return types.GenerateContentResponse.model_validate(_gemini_payload(finish_reason, text))
 
 
 class _GeminiStream:
@@ -132,9 +120,7 @@ def test_finish_reason_is_max_tokens(finish_reason: object, expected: bool):
     assert _finish_reason_is_max_tokens(finish_reason) is expected
 
 
-@pytest.mark.parametrize(
-    ("finish_reason", "expected"), [("MAX_TOKENS", "max_tokens"), ("STOP", "end_turn")]
-)
+@pytest.mark.parametrize(("finish_reason", "expected"), [("MAX_TOKENS", "max_tokens"), ("STOP", "end_turn")])
 def test_gemini_chat_maps_the_sdk_finish_reason(finish_reason: str, expected: str):
     provider = _gemini_provider(response=_gemini_response(finish_reason))
 
@@ -143,9 +129,7 @@ def test_gemini_chat_maps_the_sdk_finish_reason(finish_reason: str, expected: st
     assert response.stop_reason == expected
 
 
-@pytest.mark.parametrize(
-    ("finish_reason", "expected"), [("MAX_TOKENS", "max_tokens"), ("STOP", "end_turn")]
-)
+@pytest.mark.parametrize(("finish_reason", "expected"), [("MAX_TOKENS", "max_tokens"), ("STOP", "end_turn")])
 def test_gemini_chat_stream_maps_the_sdk_finish_reason(finish_reason: str, expected: str):
     provider = _gemini_provider(chunks=_gemini_chunks(finish_reason))
 
@@ -158,12 +142,8 @@ def test_gemini_chat_stream_maps_the_sdk_finish_reason(finish_reason: str, expec
     assert provider.last_stop_reason == expected
 
 
-@pytest.mark.parametrize(
-    ("finish_reason", "expected"), [("MAX_TOKENS", "max_tokens"), ("STOP", "end_turn")]
-)
-def test_gemini_chat_stream_with_tools_maps_the_sdk_finish_reason(
-    finish_reason: str, expected: str
-):
+@pytest.mark.parametrize(("finish_reason", "expected"), [("MAX_TOKENS", "max_tokens"), ("STOP", "end_turn")])
+def test_gemini_chat_stream_with_tools_maps_the_sdk_finish_reason(finish_reason: str, expected: str):
     provider = _gemini_provider(chunks=_gemini_chunks(finish_reason))
 
     response = asyncio.run(provider.chat_stream_with_tools(_MESSAGES))
@@ -182,9 +162,7 @@ def _openai_completion(finish_reason: str) -> SimpleNamespace:
     return SimpleNamespace(
         choices=[
             SimpleNamespace(
-                message=SimpleNamespace(
-                    content=_CUT_JSON, tool_calls=None, reasoning_content=None
-                ),
+                message=SimpleNamespace(content=_CUT_JSON, tool_calls=None, reasoning_content=None),
                 finish_reason=finish_reason,
             )
         ],
@@ -202,9 +180,7 @@ def _with_openai_client(provider, finish_reason: str):
     return provider
 
 
-@pytest.mark.parametrize(
-    ("finish_reason", "expected"), [("length", "max_tokens"), ("stop", "end_turn")]
-)
+@pytest.mark.parametrize(("finish_reason", "expected"), [("length", "max_tokens"), ("stop", "end_turn")])
 def test_openai_chat_maps_length(finish_reason: str, expected: str):
     provider = _with_openai_client(OpenAIProvider(api_key="dummy"), finish_reason)
 
@@ -213,13 +189,9 @@ def test_openai_chat_maps_length(finish_reason: str, expected: str):
     assert response.stop_reason == expected
 
 
-@pytest.mark.parametrize(
-    ("finish_reason", "expected"), [("length", "max_tokens"), ("stop", "end_turn")]
-)
+@pytest.mark.parametrize(("finish_reason", "expected"), [("length", "max_tokens"), ("stop", "end_turn")])
 def test_openai_compatible_chat_maps_length(finish_reason: str, expected: str):
-    provider = _with_openai_client(
-        OpenAICompatibleProvider(api_key="dummy"), finish_reason
-    )
+    provider = _with_openai_client(OpenAICompatibleProvider(api_key="dummy"), finish_reason)
 
     response = asyncio.run(provider.chat(_MESSAGES, model="some-model"))
 
@@ -270,9 +242,7 @@ def test_anthropic_chat_maps_max_tokens(stop_reason: str, expected: str):
     assert response.stop_reason == expected
 
 
-@pytest.mark.parametrize(
-    ("stop_reason", "expected"), [("max_tokens", "max_tokens"), ("end_turn", "end_turn")]
-)
+@pytest.mark.parametrize(("stop_reason", "expected"), [("max_tokens", "max_tokens"), ("end_turn", "end_turn")])
 def test_bedrock_chat_maps_max_tokens(stop_reason: str, expected: str):
     provider = BedrockProvider("us-east-1")
 
@@ -286,8 +256,6 @@ def test_bedrock_chat_maps_max_tokens(stop_reason: str, expected: str):
 
     provider._client = _Client()
 
-    response = asyncio.run(
-        provider.chat(_MESSAGES, model="anthropic.claude-sonnet-4-5")
-    )
+    response = asyncio.run(provider.chat(_MESSAGES, model="anthropic.claude-sonnet-4-5"))
 
     assert response.stop_reason == expected

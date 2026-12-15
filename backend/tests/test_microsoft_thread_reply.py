@@ -8,27 +8,15 @@ quotes, the sending mailbox left out.
 from __future__ import annotations
 
 import pytest
-
 from app.integrations.providers.microsoft._thread_reply import (
-    THREAD_IN_REPLY_TO_HEADER,
-    THREAD_REFERENCES_HEADER,
-    drop_forward_header,
-    forward_thread_headers,
-    forwarded_header,
-    graph_recipients,
-    held_thread,
-    is_forward,
-    parse_addresses,
-    quote_boundaries,
-    reply_subject,
-    thread_recipients,
-    with_extra_headers,
-    with_recipient_headers,
-    with_thread_headers,
-)
+    THREAD_IN_REPLY_TO_HEADER, THREAD_REFERENCES_HEADER, drop_forward_header,
+    forward_thread_headers, forwarded_header, graph_recipients, held_thread,
+    is_forward, parse_addresses, quote_boundaries, reply_subject,
+    thread_recipients, with_extra_headers, with_recipient_headers,
+    with_thread_headers)
 
 OUTLOOK_FORWARD = (
-    '<html><body><div>Can you answer them for me?</div>'
+    "<html><body><div>Can you answer them for me?</div>"
     '<div id="divRplyFwdMsg"><hr style="display:inline-block">'
     '<font face="Calibri"><b>From:</b> Alice Martin &lt;alice@example.org&gt;<br>'
     "<b>Sent:</b> Sunday, November 1, 2026 2:30 PM<br>"
@@ -92,7 +80,12 @@ def test_is_forward(subject, forward):
 
 @pytest.mark.parametrize(
     ("subject", "expected"),
-    [("FW: Intro", "RE: Intro"), ("RE: FW: Intro", "RE: Intro"), ("TR: RE: Intro", "RE: Intro"), ("Intro", "RE: Intro")],
+    [
+        ("FW: Intro", "RE: Intro"),
+        ("RE: FW: Intro", "RE: Intro"),
+        ("TR: RE: Intro", "RE: Intro"),
+        ("Intro", "RE: Intro"),
+    ],
 )
 def test_reply_subject(subject, expected):
     assert reply_subject(subject) == expected
@@ -168,7 +161,7 @@ def test_a_reply_on_a_forward_of_a_text_original_drops_the_note_on_the_underscor
     "opening",
     [
         '<div id="x_divRplyFwdMsg" dir="ltr"><b>From:</b> Alice<br><b>Sent:</b> Sunday</div>',
-        '<hr><div><b>De :</b> Alice<br><b>Envoyé :</b> dimanche</div>',
+        "<hr><div><b>De :</b> Alice<br><b>Envoyé :</b> dimanche</div>",
         "<div>________________________________<br>Von: Alice<br>Betreff: Test</div>",
     ],
     ids=["x-prefixed-id", "hr-french", "underscores-german"],

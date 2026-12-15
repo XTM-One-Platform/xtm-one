@@ -20,13 +20,14 @@ from datetime import timedelta
 from typing import Any
 
 import pytest
-
 from app.services import ctem_gate_order
 from app.services import ctem_ticket_behaviors as tb
 from app.services import ctem_ticketing as tk
 from app.services import ctem_ticketing_targets as tt
 from app.services.organization.profile import TicketingSync
-from tests.test_ctem_ticketing_routed import NOW, FakeAdapter, FakeSession, _case, _profile, wired  # noqa: F401
+from tests.test_ctem_ticketing_routed import (NOW, FakeAdapter,  # noqa: F401
+                                              FakeSession, _case, _profile,
+                                              wired)
 
 GROUP_INFRA = "g-i"
 GROUP_APPS = "g-a"
@@ -254,7 +255,9 @@ def test_the_routed_assets_sit_under_evidence() -> None:
 
 
 def test_every_seeded_ctem_agent_carries_the_one_ticket_path_rule() -> None:
-    from app.agents.builtin_agents import BUILTIN_AGENTS, CTEM_SEED_GUARDRAILS, CTEM_TICKET_PATH_RULE
+    from app.agents.builtin_agents import (BUILTIN_AGENTS,
+                                           CTEM_SEED_GUARDRAILS,
+                                           CTEM_TICKET_PATH_RULE)
 
     assert CTEM_TICKET_PATH_RULE in CTEM_SEED_GUARDRAILS
     for agent in BUILTIN_AGENTS:

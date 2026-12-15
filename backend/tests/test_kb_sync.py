@@ -5,7 +5,6 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-
 from app.core.utils import format_exception_message
 from app.services import kb_sync
 
@@ -73,9 +72,7 @@ async def test_delete_embeddings_for_source_ids_retries_deadlock(monkeypatch):
     monkeypatch.setattr(kb_sync.asyncio, "sleep", sleep)
 
     db = SimpleNamespace(
-        execute=AsyncMock(
-            side_effect=[_Result(), Exception("deadlock detected"), _Result(2)]
-        ),
+        execute=AsyncMock(side_effect=[_Result(), Exception("deadlock detected"), _Result(2)]),
         begin_nested=_AsyncNullContext,
     )
 
@@ -112,16 +109,12 @@ async def test_delete_embeddings_for_source_ids_does_not_retry_non_retryable(
     monkeypatch.setattr(kb_sync.asyncio, "sleep", sleep)
 
     db = SimpleNamespace(
-        execute=AsyncMock(
-            side_effect=[_Result(), ValueError("bad parameter binding")]
-        ),
+        execute=AsyncMock(side_effect=[_Result(), ValueError("bad parameter binding")]),
         begin_nested=_AsyncNullContext,
     )
 
     with pytest.raises(ValueError, match="bad parameter binding"):
-        await kb_sync._delete_embeddings_for_source_ids(
-            db, uuid.uuid4(), ["doc-1"]
-        )
+        await kb_sync._delete_embeddings_for_source_ids(db, uuid.uuid4(), ["doc-1"])
 
     # Only the lock + the single failing DELETE attempt should run.
     assert db.execute.await_count == 2
@@ -151,9 +144,7 @@ async def test_delete_embeddings_for_source_ids_raises_after_retries_exhausted(
     )
 
     with pytest.raises(Exception) as excinfo:
-        await kb_sync._delete_embeddings_for_source_ids(
-            db, uuid.uuid4(), ["doc-1"]
-        )
+        await kb_sync._delete_embeddings_for_source_ids(db, uuid.uuid4(), ["doc-1"])
 
     assert excinfo.value is last_error
     # Sleeps only happen between attempts 1→2 and 2→3 (not after the final one).
@@ -230,9 +221,7 @@ async def test_fetch_with_retry_429_is_transient_and_retried():
 
 @pytest.mark.asyncio
 async def test_fetch_with_retry_recovers_after_transient_5xx():
-    client = _QueueClient(
-        [_resp(503), _resp(200, headers={"content-type": "text/html"})]
-    )
+    client = _QueueClient([_resp(503), _resp(200, headers={"content-type": "text/html"})])
     resp, is_permanent, throttled = await kb_sync._fetch_with_retry(
         client, "https://docs.xtmone.io/p", max_attempts=3, base_delay=0
     )
@@ -257,9 +246,7 @@ async def test_fetch_with_retry_clean_success_is_not_throttled():
 
 @pytest.mark.asyncio
 async def test_fetch_with_retry_network_error_is_transient():
-    client = _QueueClient(
-        [httpx.ConnectError("reset"), httpx.ConnectError("reset"), httpx.ConnectError("reset")]
-    )
+    client = _QueueClient([httpx.ConnectError("reset"), httpx.ConnectError("reset"), httpx.ConnectError("reset")])
     resp, is_permanent, throttled = await kb_sync._fetch_with_retry(
         client, "https://docs.xtmone.io/p", max_attempts=3, base_delay=0
     )
@@ -348,9 +335,7 @@ async def _run_website_crawl(monkeypatch, *, child_count: int, is_permanent: boo
 
     # First fetch = seed (clean success); the rest fail with the given
     # classification (a transient failure also reports observed_transient=True).
-    results = [(seed, False, False)] + [
-        (None, is_permanent, not is_permanent)
-    ] * child_count
+    results = [(seed, False, False)] + [(None, is_permanent, not is_permanent)] * child_count
     fetch_calls: list[str] = []
 
     async def _fake_fetch(_client, current_url, **_kwargs):
@@ -368,12 +353,8 @@ async def _run_website_crawl(monkeypatch, *, child_count: int, is_permanent: boo
     monkeypatch.setattr(kb_sync.httpx, "AsyncClient", lambda **_k: _DummyClientContext())
     monkeypatch.setattr(kb_sync, "_fetch_with_retry", _fake_fetch)
     monkeypatch.setattr(kb_sync, "enqueue_documents", AsyncMock())
-    monkeypatch.setattr(
-        "app.services.web_fetch.extract_from_html", lambda _html, url: ("", {})
-    )
-    monkeypatch.setattr(
-        "app.core.database.async_session", lambda: _AsyncSessionContext(cleanup_db)
-    )
+    monkeypatch.setattr("app.services.web_fetch.extract_from_html", lambda _html, url: ("", {}))
+    monkeypatch.setattr("app.core.database.async_session", lambda: _AsyncSessionContext(cleanup_db))
 
     raised: Exception | None = None
     try:
@@ -395,9 +376,7 @@ async def test_sync_website_does_not_abort_early_on_transient_and_throttles(monk
     """Transient failures (rate-limit) must not abort at the old 5-failure
     limit; the crawl keeps going, adaptively slowing, until the much higher
     consecutive-transient safety valve."""
-    _docs, fetch_calls, sleeps, exc = await _run_website_crawl(
-        monkeypatch, child_count=20, is_permanent=False
-    )
+    _docs, fetch_calls, sleeps, exc = await _run_website_crawl(monkeypatch, child_count=20, is_permanent=False)
 
     # Transient-only failures must not raise the perm-fail exception.
     assert exc is None
@@ -423,9 +402,7 @@ async def test_sync_website_parses_links_on_the_parse_executor(monkeypatch):
         return fn(*args)
 
     monkeypatch.setattr("app.core.parse_offload.run_parse", _recording_run_parse)
-    _docs, fetch_calls, _sleeps, exc = await _run_website_crawl(
-        monkeypatch, child_count=2, is_permanent=False
-    )
+    _docs, fetch_calls, _sleeps, exc = await _run_website_crawl(monkeypatch, child_count=2, is_permanent=False)
 
     assert exc is None
     assert kb_sync._page_hrefs in offloaded
@@ -445,9 +422,7 @@ async def test_sync_website_aborts_on_consecutive_permanent_failures(monkeypatch
     shouldn't crawl forever.  Because no documents were synced and all failures
     were permanent, sync_website must also raise a ValueError so the scheduler's
     perm-fail quarantine can track the source."""
-    _docs, fetch_calls, sleeps, exc = await _run_website_crawl(
-        monkeypatch, child_count=20, is_permanent=True
-    )
+    _docs, fetch_calls, sleeps, exc = await _run_website_crawl(monkeypatch, child_count=20, is_permanent=True)
 
     # seed + exactly _WEBSITE_CONSECUTIVE_PERMANENT_ABORT children before abort
     assert len(fetch_calls) == 1 + kb_sync._WEBSITE_CONSECUTIVE_PERMANENT_ABORT
@@ -493,12 +468,8 @@ async def test_sync_website_holds_delay_after_throttled_recovery(monkeypatch):
     monkeypatch.setattr(kb_sync.httpx, "AsyncClient", lambda **_k: _DummyClientContext())
     monkeypatch.setattr(kb_sync, "_fetch_with_retry", _fake_fetch)
     monkeypatch.setattr(kb_sync, "enqueue_documents", AsyncMock())
-    monkeypatch.setattr(
-        "app.services.web_fetch.extract_from_html", lambda _html, url: ("", {})
-    )
-    monkeypatch.setattr(
-        "app.core.database.async_session", lambda: _AsyncSessionContext(cleanup_db)
-    )
+    monkeypatch.setattr("app.services.web_fetch.extract_from_html", lambda _html, url: ("", {}))
+    monkeypatch.setattr("app.core.database.async_session", lambda: _AsyncSessionContext(cleanup_db))
 
     await kb_sync.sync_website(
         db=SimpleNamespace(),
@@ -509,9 +480,7 @@ async def test_sync_website_holds_delay_after_throttled_recovery(monkeypatch):
     )
 
     base = kb_sync._WEBSITE_REQUEST_DELAY
-    grown = min(
-        kb_sync._WEBSITE_MAX_REQUEST_DELAY, base * kb_sync._WEBSITE_THROTTLE_BACKOFF
-    )
+    grown = min(kb_sync._WEBSITE_MAX_REQUEST_DELAY, base * kb_sync._WEBSITE_THROTTLE_BACKOFF)
     # seed clean → base; child a transient → grow to `grown`; child b throttled
     # success → HOLD at `grown` (no decay).
     assert sleeps == [base, grown, grown]
@@ -547,8 +516,7 @@ def _statement_timeout_calls(session: _RecordingSession) -> list:
     return [
         call
         for call in session._conn.execute.await_args_list
-        if "statement_timeout" in str(call.args[0])
-        and "set_config" in str(call.args[0])
+        if "statement_timeout" in str(call.args[0]) and "set_config" in str(call.args[0])
     ]
 
 
@@ -603,9 +571,7 @@ async def test_sync_website_applies_statement_timeout_to_isolated_sessions(monke
     must raise ``statement_timeout`` to the configured sync timeout themselves —
     otherwise large INSERT/DELETE on ``knowledge_documents`` are cancelled at the
     30s pool default (SQLSTATE 57014)."""
-    sessions = await _run_website_timeout_crawl(
-        monkeypatch, statement_timeout_secs=1800
-    )
+    sessions = await _run_website_timeout_crawl(monkeypatch, statement_timeout_secs=1800)
 
     # One per crawled page (1) + one for the stale-cleanup pass.
     assert len(sessions) == 2
@@ -620,9 +586,7 @@ async def test_sync_website_applies_statement_timeout_to_isolated_sessions(monke
 async def test_sync_website_without_timeout_keeps_pool_default(monkeypatch):
     """A ``None`` timeout is a no-op: direct callers / tests keep the pool
     default and no ``set_config`` is issued."""
-    sessions = await _run_website_timeout_crawl(
-        monkeypatch, statement_timeout_secs=None
-    )
+    sessions = await _run_website_timeout_crawl(monkeypatch, statement_timeout_secs=None)
 
     assert len(sessions) == 2
     for session in sessions:
@@ -731,11 +695,13 @@ async def test_sync_github_repo_retries_with_resolved_branch_on_404(monkeypatch)
     # First call: tree fetch for "master" → 404
     # Second call: repo metadata → 200 with default_branch=main
     # Third call: tree fetch for "main" → 200 (empty tree)
-    client = _FakeAsyncClient([
-        _make_httpx_response(404, {"message": "Not Found"}),
-        repo_meta,
-        tree_response,
-    ])
+    client = _FakeAsyncClient(
+        [
+            _make_httpx_response(404, {"message": "Not Found"}),
+            repo_meta,
+            tree_response,
+        ]
+    )
 
     monkeypatch.setattr(kb_sync.httpx, "AsyncClient", lambda **_kw: client)
     monkeypatch.setattr(kb_sync, "_get_integration_token", AsyncMock(return_value="tok"))
@@ -764,9 +730,11 @@ async def test_sync_github_repo_does_not_retry_on_non_404_errors(monkeypatch):
     """Non-404 errors (e.g. 403 rate-limit) are not retried via default_branch
     resolution — they should surface as-is for the caller to handle."""
 
-    client = _FakeAsyncClient([
-        _make_httpx_response(403, {"message": "rate limit exceeded"}),
-    ])
+    client = _FakeAsyncClient(
+        [
+            _make_httpx_response(403, {"message": "rate limit exceeded"}),
+        ]
+    )
 
     monkeypatch.setattr(kb_sync.httpx, "AsyncClient", lambda **_kw: client)
     monkeypatch.setattr(
@@ -795,9 +763,11 @@ async def test_sync_github_repo_no_retry_for_non_default_branch(monkeypatch):
     must NOT trigger default_branch resolution — silently substituting the
     default branch would sync unintended content and hide the misconfig."""
 
-    client = _FakeAsyncClient([
-        _make_httpx_response(404, {"message": "Not Found"}),
-    ])
+    client = _FakeAsyncClient(
+        [
+            _make_httpx_response(404, {"message": "Not Found"}),
+        ]
+    )
 
     monkeypatch.setattr(kb_sync.httpx, "AsyncClient", lambda **_kw: client)
     monkeypatch.setattr(
@@ -828,10 +798,12 @@ async def test_sync_github_repo_no_retry_when_resolved_branch_same(monkeypatch):
 
     # 404 for "main" tree → repo meta says default_branch is also "main"
     # So a second tree fetch would also 404; without the guard it would loop.
-    client = _FakeAsyncClient([
-        _make_httpx_response(404, {"message": "Not Found"}),
-        _make_httpx_response(200, {"default_branch": "main"}),
-    ])
+    client = _FakeAsyncClient(
+        [
+            _make_httpx_response(404, {"message": "Not Found"}),
+            _make_httpx_response(200, {"default_branch": "main"}),
+        ]
+    )
 
     monkeypatch.setattr(kb_sync.httpx, "AsyncClient", lambda **_kw: client)
     monkeypatch.setattr(
@@ -860,10 +832,12 @@ async def test_sync_github_repo_no_retry_when_resolution_fails(monkeypatch):
     metadata call), no blind retry is issued — the original 404 for the
     branch the user actually configured propagates unchanged."""
 
-    client = _FakeAsyncClient([
-        _make_httpx_response(404, {"message": "Not Found"}),
-        _make_httpx_response(403, {"message": "Forbidden"}),
-    ])
+    client = _FakeAsyncClient(
+        [
+            _make_httpx_response(404, {"message": "Not Found"}),
+            _make_httpx_response(403, {"message": "Forbidden"}),
+        ]
+    )
 
     monkeypatch.setattr(kb_sync.httpx, "AsyncClient", lambda **_kw: client)
     monkeypatch.setattr(
@@ -893,11 +867,13 @@ async def test_sync_github_repo_retry_hitting_empty_repo_returns_empty(monkeypat
     """A 409 (empty repo) on the retried tree fetch is treated like a 409 on
     the initial fetch: the sync is skipped cleanly instead of raising."""
 
-    client = _FakeAsyncClient([
-        _make_httpx_response(404, {"message": "Not Found"}),
-        _make_httpx_response(200, {"default_branch": "main"}),
-        _make_httpx_response(409, {"message": "Git Repository is empty."}),
-    ])
+    client = _FakeAsyncClient(
+        [
+            _make_httpx_response(404, {"message": "Not Found"}),
+            _make_httpx_response(200, {"default_branch": "main"}),
+            _make_httpx_response(409, {"message": "Git Repository is empty."}),
+        ]
+    )
 
     monkeypatch.setattr(kb_sync.httpx, "AsyncClient", lambda **_kw: client)
     monkeypatch.setattr(
@@ -926,11 +902,13 @@ async def test_sync_github_repo_strips_padded_branch(monkeypatch):
     place and the main/master recovery gate still matches when it does."""
 
     tree_response = _make_httpx_response(200, {"tree": []})
-    client = _FakeAsyncClient([
-        _make_httpx_response(404, {"message": "Not Found"}),
-        _make_httpx_response(200, {"default_branch": "main"}),
-        tree_response,
-    ])
+    client = _FakeAsyncClient(
+        [
+            _make_httpx_response(404, {"message": "Not Found"}),
+            _make_httpx_response(200, {"default_branch": "main"}),
+            tree_response,
+        ]
+    )
 
     monkeypatch.setattr(kb_sync.httpx, "AsyncClient", lambda **_kw: client)
     monkeypatch.setattr(kb_sync, "_get_integration_token", AsyncMock(return_value="tok"))
@@ -985,9 +963,7 @@ async def test_sync_github_repo_blank_branch_falls_back_to_main(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("bad_branch", [None, 0, 1, True, ["main"], {"name": "main"}])
-async def test_sync_github_repo_non_string_branch_falls_back_to_main(
-    monkeypatch, bad_branch
-):
+async def test_sync_github_repo_non_string_branch_falls_back_to_main(monkeypatch, bad_branch):
     """A non-string configured branch (the sync-source config is free-form
     user-entered JSON) is treated as blank and falls back to 'main' instead
     of crashing with AttributeError before any GitHub call is made."""
@@ -1020,9 +996,7 @@ async def test_sync_github_repo_non_string_branch_falls_back_to_main(
 # ---------------------------------------------------------------------------
 
 
-async def _run_url_normalization_crawl(
-    monkeypatch, *, raw_url: str | None | int
-) -> list[str]:
+async def _run_url_normalization_crawl(monkeypatch, *, raw_url: str | None | int) -> list[str]:
     """Run ``sync_website`` with *raw_url* and return the list of URLs that
     ``_fetch_with_retry`` was actually called with (i.e. after normalization).
 
@@ -1043,12 +1017,8 @@ async def _run_url_normalization_crawl(
     monkeypatch.setattr(kb_sync.httpx, "AsyncClient", lambda **_k: _DummyClientContext())
     monkeypatch.setattr(kb_sync, "_fetch_with_retry", _fake_fetch)
     monkeypatch.setattr(kb_sync, "enqueue_documents", AsyncMock())
-    monkeypatch.setattr(
-        "app.services.web_fetch.extract_from_html", lambda _html, url: ("", {})
-    )
-    monkeypatch.setattr(
-        "app.core.database.async_session", lambda: _AsyncSessionContext(cleanup_db)
-    )
+    monkeypatch.setattr("app.services.web_fetch.extract_from_html", lambda _html, url: ("", {}))
+    monkeypatch.setattr("app.core.database.async_session", lambda: _AsyncSessionContext(cleanup_db))
 
     await kb_sync.sync_website(
         db=SimpleNamespace(),
@@ -1065,9 +1035,7 @@ async def test_sync_website_prepends_https_when_scheme_missing(monkeypatch):
     """A URL without any scheme (e.g. ``docs.xtmone.io``) must be normalised to
     ``https://docs.xtmone.io`` before fetching — otherwise httpx raises
     UnsupportedProtocol / InvalidURL and the source is permanently failed."""
-    fetch_calls = await _run_url_normalization_crawl(
-        monkeypatch, raw_url="docs.xtmone.io"
-    )
+    fetch_calls = await _run_url_normalization_crawl(monkeypatch, raw_url="docs.xtmone.io")
 
     assert len(fetch_calls) == 1
     assert fetch_calls[0] == "https://docs.xtmone.io"
@@ -1078,9 +1046,7 @@ async def test_sync_website_strips_leading_whitespace_from_url(monkeypatch):
     """A URL with leading/trailing whitespace (e.g. pasted with an accidental
     space) must be stripped before fetching — the whitespace alone causes httpx
     to raise InvalidURL and silently marks the source as permanently failed."""
-    fetch_calls = await _run_url_normalization_crawl(
-        monkeypatch, raw_url="  https://docs.xtmone.io  "
-    )
+    fetch_calls = await _run_url_normalization_crawl(monkeypatch, raw_url="  https://docs.xtmone.io  ")
 
     assert len(fetch_calls) == 1
     assert fetch_calls[0] == "https://docs.xtmone.io"
@@ -1090,9 +1056,7 @@ async def test_sync_website_strips_leading_whitespace_from_url(monkeypatch):
 async def test_sync_website_strips_whitespace_and_prepends_https(monkeypatch):
     """A schemeless URL with surrounding whitespace (both problems at once) is
     normalised: strip first, then prepend ``https://``."""
-    fetch_calls = await _run_url_normalization_crawl(
-        monkeypatch, raw_url="  docs.xtmone.io  "
-    )
+    fetch_calls = await _run_url_normalization_crawl(monkeypatch, raw_url="  docs.xtmone.io  ")
 
     assert len(fetch_calls) == 1
     assert fetch_calls[0] == "https://docs.xtmone.io"
@@ -1110,9 +1074,7 @@ async def test_sync_website_strips_whitespace_and_prepends_https(monkeypatch):
         "docs.xtmone.io/page#src=http://example.com",
     ],
 )
-async def test_sync_website_prepends_https_when_query_embeds_scheme(
-    monkeypatch, raw_url
-):
+async def test_sync_website_prepends_https_when_query_embeds_scheme(monkeypatch, raw_url):
     """Scheme detection must anchor on the START of the URL: a schemeless URL
     whose query string or fragment embeds another URL contains ``://`` as a
     substring but still needs the prefix."""
@@ -1130,9 +1092,7 @@ async def test_sync_website_rejects_explicit_non_http_scheme(monkeypatch):
     is only logged: the run would finish as a SUCCESS with zero synced ids
     and stale-cleanup would delete every previously synced page."""
     with pytest.raises(ValueError, match="http or https"):
-        await _run_url_normalization_crawl(
-            monkeypatch, raw_url="ftp://files.xtmone.io/docs"
-        )
+        await _run_url_normalization_crawl(monkeypatch, raw_url="ftp://files.xtmone.io/docs")
 
 
 @pytest.mark.asyncio
@@ -1215,17 +1175,13 @@ def test_format_exception_message_logs_nonempty_reason_in_warning(caplog):
 
 
 def _make_raw_response(status_code: int, text: str = "") -> httpx.Response:
-    resp = httpx.Response(
-        status_code, content=text.encode(), headers={"content-type": "text/plain"}
-    )
+    resp = httpx.Response(status_code, content=text.encode(), headers={"content-type": "text/plain"})
     resp.request = httpx.Request("GET", "https://api.github.com/test")
     return resp
 
 
 def _github_sync_db():
-    return SimpleNamespace(
-        commit=AsyncMock(), flush=AsyncMock(), begin_nested=_AsyncNullContext
-    )
+    return SimpleNamespace(commit=AsyncMock(), flush=AsyncMock(), begin_nested=_AsyncNullContext)
 
 
 def _patch_github_sync_plumbing(monkeypatch, client):
@@ -1247,9 +1203,7 @@ async def test_sync_github_repo_retries_file_fetch_on_transient_5xx(monkeypatch)
     """A transient '502 Bad Gateway' on a per-file content fetch is retried
     with backoff instead of failing the file outright (production bug: every
     5xx blip left a permanent gap in the KB until the next full sync)."""
-    tree = _make_httpx_response(
-        200, {"tree": [{"type": "blob", "path": "README.md", "size": 100}]}
-    )
+    tree = _make_httpx_response(200, {"tree": [{"type": "blob", "path": "README.md", "size": 100}]})
     client = _FakeAsyncClient(
         [
             tree,
@@ -1275,12 +1229,11 @@ async def test_sync_github_repo_retries_file_fetch_on_transient_5xx(monkeypatch)
 
 
 @pytest.mark.asyncio
-async def test_sync_github_repo_skips_file_after_retries_exhausted(
-    monkeypatch, caplog
-):
+async def test_sync_github_repo_skips_file_after_retries_exhausted(monkeypatch, caplog):
     """When a file keeps failing transiently, the file is skipped after the
     bounded retries — the rest of the sync continues instead of aborting."""
     import logging
+
     tree = _make_httpx_response(
         200,
         {
@@ -1310,10 +1263,7 @@ async def test_sync_github_repo_skips_file_after_retries_exhausted(
     assert len(doc_ids) == 1
     assert len(client.calls) == 1 + kb_sync._GITHUB_FILE_RETRY_ATTEMPTS + 1
     # A transient failure that survived the retries is labelled as such.
-    assert any(
-        "broken.md: fetch failed after retries" in r.getMessage()
-        for r in caplog.records
-    )
+    assert any("broken.md: fetch failed after retries" in r.getMessage() for r in caplog.records)
 
 
 @pytest.mark.asyncio
@@ -1321,6 +1271,7 @@ async def test_sync_github_repo_permanent_404_file_not_retried(monkeypatch, capl
     """A permanent 404 on a file fetch is skipped immediately (no retry burn),
     and the skip log says "permanent fetch failure" — not "after retries"."""
     import logging
+
     tree = _make_httpx_response(
         200,
         {
@@ -1353,14 +1304,8 @@ async def test_sync_github_repo_permanent_404_file_not_retried(monkeypatch, capl
     # tree + one 404 attempt (not retried) + one healthy fetch
     assert len(client.calls) == 3
     # The skip log must not claim retries happened for a permanent failure.
-    assert any(
-        "gone.md: permanent fetch failure" in r.getMessage()
-        for r in caplog.records
-    )
-    assert not any(
-        "gone.md: fetch failed after retries" in r.getMessage()
-        for r in caplog.records
-    )
+    assert any("gone.md: permanent fetch failure" in r.getMessage() for r in caplog.records)
+    assert not any("gone.md: fetch failed after retries" in r.getMessage() for r in caplog.records)
 
 
 # ---------------------------------------------------------------------------
@@ -1383,9 +1328,7 @@ async def test_persist_resolved_default_branch_updates_config():
 @pytest.mark.asyncio
 async def test_persist_resolved_default_branch_is_best_effort():
     """A DB failure while persisting must not break the sync itself."""
-    db = SimpleNamespace(
-        get=AsyncMock(side_effect=RuntimeError("db down")), flush=AsyncMock()
-    )
+    db = SimpleNamespace(get=AsyncMock(side_effect=RuntimeError("db down")), flush=AsyncMock())
     # Must not raise.
     await kb_sync._persist_resolved_default_branch(db, str(uuid.uuid4()), "main")
 
@@ -1493,9 +1436,7 @@ async def test_sync_github_repo_without_source_id_does_not_touch_db_config(
 
 
 @pytest.mark.asyncio
-async def test_sync_github_repo_db_error_recovers_session_for_subsequent_files(
-    monkeypatch, caplog
-):
+async def test_sync_github_repo_db_error_recovers_session_for_subsequent_files(monkeypatch, caplog):
     """When a per-file DB write fails AND the savepoint rollback leaves the
     session in a deactivated state (PendingRollbackError cascade), the code
     calls rollback() to restore the session so remaining files can still be
@@ -1648,9 +1589,7 @@ async def test_sync_github_repo_clean_savepoint_rollback_no_full_rollback(
             ]
         },
     )
-    client = _FakeAsyncClient(
-        [tree, _make_raw_response(200, "content"), _make_raw_response(200, "content")]
-    )
+    client = _FakeAsyncClient([tree, _make_raw_response(200, "content"), _make_raw_response(200, "content")])
     _patch_github_sync_plumbing(monkeypatch, client)
 
     good_doc_id = uuid.uuid4()
@@ -1721,12 +1660,8 @@ async def _run_href_extraction_crawl(
     monkeypatch.setattr(kb_sync.httpx, "AsyncClient", lambda **_k: _DummyClientContext())
     monkeypatch.setattr(kb_sync, "_fetch_with_retry", _fake_fetch)
     monkeypatch.setattr(kb_sync, "enqueue_documents", AsyncMock())
-    monkeypatch.setattr(
-        "app.services.web_fetch.extract_from_html", lambda _html, url: ("", {})
-    )
-    monkeypatch.setattr(
-        "app.core.database.async_session", lambda: _AsyncSessionContext(cleanup_db)
-    )
+    monkeypatch.setattr("app.services.web_fetch.extract_from_html", lambda _html, url: ("", {}))
+    monkeypatch.setattr("app.core.database.async_session", lambda: _AsyncSessionContext(cleanup_db))
 
     await kb_sync.sync_website(
         db=SimpleNamespace(),
@@ -1753,9 +1688,7 @@ async def test_sync_website_skips_href_with_mangled_scheme(monkeypatch):
         ],
     )
 
-    assert crawled == [
-        "https://producttalk.org/vibe-coding-best-practices/good-page"
-    ]
+    assert crawled == ["https://producttalk.org/vibe-coding-best-practices/good-page"]
     assert not any("https;" in u or "https," in u for u in crawled)
 
 
@@ -1801,9 +1734,7 @@ async def test_sync_website_still_crawls_wellformed_absolute_same_domain(monkeyp
         hrefs=["https://producttalk.org/vibe-coding-best-practices/deep"],
     )
 
-    assert crawled == [
-        "https://producttalk.org/vibe-coding-best-practices/deep"
-    ]
+    assert crawled == ["https://producttalk.org/vibe-coding-best-practices/deep"]
 
 
 @pytest.mark.asyncio
@@ -1846,23 +1777,15 @@ def test_has_doubled_path_segment():
     assert not kb_sync._has_doubled_path_segment("/a/")
     assert not kb_sync._has_doubled_path_segment("")
     # Allowed pairs (doubled segments in the source's own base URL) are exempt
-    assert not kb_sync._has_doubled_path_segment(
-        "/grafana/grafana/blob/main/README.md", allowed={"grafana": 1}
-    )
+    assert not kb_sync._has_doubled_path_segment("/grafana/grafana/blob/main/README.md", allowed={"grafana": 1})
     # ... but only for that exact segment — other doubles still trip the guard
-    assert kb_sync._has_doubled_path_segment(
-        "/grafana/grafana/docs/docs/intro", allowed={"grafana": 1}
-    )
+    assert kb_sync._has_doubled_path_segment("/grafana/grafana/docs/docs/intro", allowed={"grafana": 1})
     # The exemption is a per-segment BUDGET, not a blanket name pass: a
     # resolved link that re-doubles the same segment beyond the base URL's
     # own count still trips the guard
-    assert kb_sync._has_doubled_path_segment(
-        "/grafana/grafana/tree/main/grafana/grafana/x", allowed={"grafana": 1}
-    )
+    assert kb_sync._has_doubled_path_segment("/grafana/grafana/tree/main/grafana/grafana/x", allowed={"grafana": 1})
     # A triple (two consecutive pairs) also exceeds a budget of one
-    assert kb_sync._has_doubled_path_segment(
-        "/grafana/grafana/grafana/x", allowed={"grafana": 1}
-    )
+    assert kb_sync._has_doubled_path_segment("/grafana/grafana/grafana/x", allowed={"grafana": 1})
 
 
 def test_doubled_path_segments():
@@ -1944,12 +1867,8 @@ def _setup_website_crawl_mocks(monkeypatch, *, results, cleanup_db=None):
     monkeypatch.setattr(kb_sync.httpx, "AsyncClient", lambda **_k: _DummyClientContext())
     monkeypatch.setattr(kb_sync, "_fetch_with_retry", _fake_fetch)
     monkeypatch.setattr(kb_sync, "enqueue_documents", AsyncMock())
-    monkeypatch.setattr(
-        "app.services.web_fetch.extract_from_html", lambda _html, url: ("", {})
-    )
-    monkeypatch.setattr(
-        "app.core.database.async_session", lambda: _AsyncSessionContext(cleanup_db)
-    )
+    monkeypatch.setattr("app.services.web_fetch.extract_from_html", lambda _html, url: ("", {}))
+    monkeypatch.setattr("app.core.database.async_session", lambda: _AsyncSessionContext(cleanup_db))
     return fetch_calls
 
 
@@ -1963,9 +1882,7 @@ async def test_sync_website_raises_permanent_error_when_start_url_404s(monkeypat
 
     _setup_website_crawl_mocks(monkeypatch, results=results)
 
-    with pytest.raises(
-        ValueError, match=kb_sync.WEBSITE_ALL_PERMANENT_FAILURES_MARKER
-    ):
+    with pytest.raises(ValueError, match=kb_sync.WEBSITE_ALL_PERMANENT_FAILURES_MARKER):
         await kb_sync.sync_website(
             db=SimpleNamespace(),
             kb=SimpleNamespace(id=uuid.uuid4(), name="cia-kb"),
@@ -1993,9 +1910,7 @@ async def test_sync_website_raises_permanent_error_when_all_discovered_urls_404(
 
     _setup_website_crawl_mocks(monkeypatch, results=results)
 
-    with pytest.raises(
-        ValueError, match=kb_sync.WEBSITE_ALL_PERMANENT_FAILURES_MARKER
-    ):
+    with pytest.raises(ValueError, match=kb_sync.WEBSITE_ALL_PERMANENT_FAILURES_MARKER):
         await kb_sync.sync_website(
             db=SimpleNamespace(),
             kb=SimpleNamespace(id=uuid.uuid4(), name="cs-kb"),

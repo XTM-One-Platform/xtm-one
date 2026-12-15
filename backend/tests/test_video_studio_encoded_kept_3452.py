@@ -17,7 +17,6 @@ import json
 from pathlib import Path
 
 import pytest
-
 from app.services.file_storage import FileNotFoundInStorageError
 from app.services.video_studio import compositor, render_segments
 

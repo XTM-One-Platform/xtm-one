@@ -10,7 +10,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.integrations.providers.openaev import _common as aev
 from app.services import ctem_openaev_events as events
 from app.services import ctem_openaev_finding_relabel as relabel

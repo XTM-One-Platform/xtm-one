@@ -14,24 +14,10 @@ from urllib.parse import quote
 from app.integrations.http import format_entity_list
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._common import (
-    DEFAULT_SEARCH_EARLIEST,
-    DEFAULT_SEARCH_LATEST,
-    MAX_PAGE,
-    MAX_RESULTS,
-    SEARCH_TIMEOUT,
-    SOURCE,
-    ApiFn,
-    content,
-    dt,
-    entries,
-    execute_search,
-    fetch_job_results,
-    format_results_table,
-    safe_int,
-    trunc,
-    wait_for_job,
-)
+from ._common import (DEFAULT_SEARCH_EARLIEST, DEFAULT_SEARCH_LATEST, MAX_PAGE,
+                      MAX_RESULTS, SEARCH_TIMEOUT, SOURCE, ApiFn, content, dt,
+                      entries, execute_search, fetch_job_results,
+                      format_results_table, safe_int, trunc, wait_for_job)
 
 _SAVED_SEARCH_ACTIONS = ("create", "update", "enable", "disable", "delete")
 
@@ -64,10 +50,7 @@ def register(base_url: str, api: ApiFn, executor: CallableToolExecutor) -> list[
         if not aerr and entries(apps):
             ec = content(entries(apps)[0])
             es_line = f"Enterprise Security: installed (v{ec.get('version', '?')})"
-        return (
-            f"Connected to Splunk at {base_url}.\n"
-            f"  Version: {version} | Server: {server}\n  {es_line}"
-        )
+        return f"Connected to Splunk at {base_url}.\n  Version: {version} | Server: {server}\n  {es_line}"
 
     # ══════════════════════════════════════════════════════════════════════
     # 1. SEARCH (threat hunting)
@@ -150,9 +133,7 @@ def register(base_url: str, api: ApiFn, executor: CallableToolExecutor) -> list[
             params["search"] = "action.correlationsearch.enabled=1"
         elif name_filter:
             params["search"] = f"name=*{name_filter}*"
-        data, err = await api(
-            "get", "/services/saved/searches", "list saved searches", params=params
-        )
+        data, err = await api("get", "/services/saved/searches", "list saved searches", params=params)
         if err:
             return err
         return format_entity_list(entries(data), _fmt_saved_search, noun="saved search")
@@ -177,8 +158,7 @@ def register(base_url: str, api: ApiFn, executor: CallableToolExecutor) -> list[
             f"SPL: {trunc(c.get('search'), 400) or 'N/A'}",
             f"Disabled: {c.get('disabled', '?')} | Scheduled: {c.get('is_scheduled', '?')} | "
             f"Cron: {c.get('cron_schedule') or 'N/A'}",
-            f"Time range: {c.get('dispatch.earliest_time') or '?'} -> "
-            f"{c.get('dispatch.latest_time') or '?'}",
+            f"Time range: {c.get('dispatch.earliest_time') or '?'} -> {c.get('dispatch.latest_time') or '?'}",
         ]
         if _is_true(c.get("action.correlationsearch.enabled")):
             lines.append(
@@ -190,9 +170,7 @@ def register(base_url: str, api: ApiFn, executor: CallableToolExecutor) -> list[
             lines.append(f"Alert actions: {trunc(c.get('actions'), 200)}")
         return "\n".join(lines)
 
-    async def run_splunk_saved_search(
-        name: str, trigger_actions: bool = False, limit: int = 50
-    ) -> str:
+    async def run_splunk_saved_search(name: str, trigger_actions: bool = False, limit: int = 50) -> str:
         """Dispatch (run) a saved or correlation search and return the results.
 
         Set trigger_actions=true to also fire the search's alert actions (e.g.
@@ -267,9 +245,7 @@ def register(base_url: str, api: ApiFn, executor: CallableToolExecutor) -> list[
             if not search:
                 return "Error: creating a saved search requires the search (SPL)."
             body["name"] = name
-            _, err = await api(
-                "post", "/services/saved/searches", f"create saved search {name}", data=body
-            )
+            _, err = await api("post", "/services/saved/searches", f"create saved search {name}", data=body)
             return err or f"Saved search '{name}' created."
 
         # update
@@ -323,9 +299,8 @@ def register(base_url: str, api: ApiFn, executor: CallableToolExecutor) -> list[
 
         def _fmt(e: dict) -> str:
             c = content(e)
-            return (
-                f"  {e.get('name', '?')} — triggered: {c.get('triggered_alert_count', 0)}"
-                + (f" | severity: {c.get('severity')}" if c.get("severity") else "")
+            return f"  {e.get('name', '?')} — triggered: {c.get('triggered_alert_count', 0)}" + (
+                f" | severity: {c.get('severity')}" if c.get("severity") else ""
             )
 
         return format_entity_list(groups, _fmt, noun="fired alert")

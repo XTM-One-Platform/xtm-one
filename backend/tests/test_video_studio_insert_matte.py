@@ -23,23 +23,14 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from PIL import Image, ImageDraw
-from pydantic import ValidationError
-
-from app.services.video_studio import (
-    compositor,
-    encoder,
-    insert_builds,
-    insert_checks,
-    logos,
-    media,
-    render_checks,
-    render_retention,
-    screen_insert,
-    timeline,
-)
+from app.services.video_studio import (compositor, encoder, insert_builds,
+                                       insert_checks, logos, media,
+                                       render_checks, render_retention,
+                                       screen_insert, timeline)
 from app.services.video_studio.render_checks import FAIL, Finding
 from app.services.video_studio.spec import InsertKey, Overlay, parse_video_spec
+from PIL import Image, ImageDraw
+from pydantic import ValidationError
 
 FFMPEG = pytest.mark.skipif(not encoder.encoder_available(), reason="ffmpeg is not installed")
 CLIP = "00000000-0000-0000-0000-0000000061c1"
@@ -52,7 +43,9 @@ GREEN = (0, 177, 64)
 INSERT = (30, 120, 220)
 
 
-def _room(surface: tuple[int, int, int], *, cat: bool = False, seed: int = 1, inside: tuple[int, int, int] | None = None) -> np.ndarray:
+def _room(
+    surface: tuple[int, int, int], *, cat: bool = False, seed: int = 1, inside: tuple[int, int, int] | None = None
+) -> np.ndarray:
     """A textured room with a flat surface on its wall; a dark cat in front of its lower edge; something on the screen."""
     rng = np.random.default_rng(seed)
     picture = Image.fromarray((rng.random((H, W, 3)) * 40 + 90).astype(np.uint8))
@@ -80,7 +73,9 @@ def _at(layer: screen_insert.Layer, x: int, y: int) -> tuple[int, ...]:
 
 
 def test_a_keyed_insert_is_drawn_on_the_key_alone_and_what_stands_in_front_stays_in_front_despilled():
-    insert = screen_insert.InsertSource("p.png", "image", QUAD, key=screen_insert.KeySpec("green"), footage=screen_insert.Footage("f"))
+    insert = screen_insert.InsertSource(
+        "p.png", "image", QUAD, key=screen_insert.KeySpec("green"), footage=screen_insert.Footage("f")
+    )
     footage = _room(GREEN, cat=True).copy()
     # The camera's blur bleeds the key into the cat's edge: green spill on its fur.
     footage[230:236, 300:380] = (70, 120, 60)
@@ -198,10 +193,14 @@ def test_a_picture_with_a_card_baked_in_is_padded_and_a_transparent_one_or_a_hea
 
 
 def test_a_brand_mark_is_a_source_by_its_role_each_its_own_file():
-    insert = Overlay.model_validate({"type": "screen_insert", "source": {"asset": "logo_mark"}, "quad": [list(p) for p in QUAD]})
+    insert = Overlay.model_validate(
+        {"type": "screen_insert", "source": {"asset": "logo_mark"}, "quad": [list(p) for p in QUAD]}
+    )
     assert insert.source.asset == "logo_mark" and insert.source.file_id is None
     with pytest.raises(ValidationError, match="exactly one of file_id, take_id, clip_id or asset"):
-        Overlay.model_validate({"type": "screen_insert", "source": {"asset": "logo", "file_id": PICTURE}, "quad": [list(p) for p in QUAD]})
+        Overlay.model_validate(
+            {"type": "screen_insert", "source": {"asset": "logo", "file_id": PICTURE}, "quad": [list(p) for p in QUAD]}
+        )
     spec = parse_video_spec(
         {
             "title": "T",
@@ -262,7 +261,12 @@ def test_the_frame_server_mattes_on_the_footage_under_the_insert_and_audits_each
     Image.new("RGB", (400, 300), INSERT).save(picture)
     key = "insert/cat-soc.0"
     insert = screen_insert.InsertSource(
-        str(picture), "image", QUAD, key=screen_insert.KeySpec("green"), footage=screen_insert.Footage(str(still), "image"), label="Scene cat-soc: its screen insert 0"
+        str(picture),
+        "image",
+        QUAD,
+        key=screen_insert.KeySpec("green"),
+        footage=screen_insert.Footage(str(still), "image"),
+        label="Scene cat-soc: its screen insert 0",
     )
     assets = compositor.CompositorAssets(inserts={key: insert})
     server = compositor.FrameServer(assets, "<html></html>", evidence_dir=tmp_path / "evidence")
@@ -287,19 +291,35 @@ def test_the_audits_of_a_segment_are_kept_beside_it_and_read_back_merged(tmp_pat
     directory = tmp_path / compositor.SEGMENTS_DIR
     (directory / compositor.EVIDENCE_DIR).mkdir(parents=True)
     (directory / compositor.EVIDENCE_DIR / "proof.jpg").write_bytes(b"jpeg")
-    first = {"insert/a.0": {"frames": {"3": {"covered": 0.2, "logo_visible": None}}, "evidence": {"covered": {"badness": 0.2, "frame": 3, "file": "proof.jpg"}}}}
+    first = {
+        "insert/a.0": {
+            "frames": {"3": {"covered": 0.2, "logo_visible": None}},
+            "evidence": {"covered": {"badness": 0.2, "frame": 3, "file": "proof.jpg"}},
+        }
+    }
     second = {"insert/a.0": {"frames": {"12": {"covered": 0.0, "logo_visible": None}}, "evidence": {}}}
     for (a, b), part in (((0, 10), first), ((10, 20), second)):
-        (directory / (Path(compositor.segment_name(a, b)).stem + compositor.AUDIT_SUFFIX)).write_text(json.dumps(part), encoding="utf-8")
+        (directory / (Path(compositor.segment_name(a, b)).stem + compositor.AUDIT_SUFFIX)).write_text(
+            json.dumps(part), encoding="utf-8"
+        )
     merged = compositor.segment_audits(directory, [(0, 10), (10, 20), (20, 30)])
-    assert merged["insert/a.0"]["frames"] == {3: {"covered": 0.2, "logo_visible": None}, 12: {"covered": 0.0, "logo_visible": None}}
+    assert merged["insert/a.0"]["frames"] == {
+        3: {"covered": 0.2, "logo_visible": None},
+        12: {"covered": 0.0, "logo_visible": None},
+    }
     assert merged["insert/a.0"]["evidence"]["covered"][0]["path"].endswith("proof.jpg")
 
 
 def _placed(**extra) -> dict:
     return {
         "insert/cat-soc.0": insert_checks.Placed(
-            "insert/cat-soc.0", "cat-soc", "Scene cat-soc: its screen insert 0", 2.0, 5.0, extra.get("padded"), extra.get("logo")
+            "insert/cat-soc.0",
+            "cat-soc",
+            "Scene cat-soc: its screen insert 0",
+            2.0,
+            5.0,
+            extra.get("padded"),
+            extra.get("logo"),
         )
     }
 
@@ -312,7 +332,9 @@ def test_frames_drawn_over_the_foreground_fail_the_scene_with_the_time_and_the_f
         }
     }
     [(finding, proof)] = insert_checks.findings(audits, _placed(), fps=24)
-    assert finding.kind == render_checks.INSERT_FOREGROUND and finding.severity == FAIL and finding.scene_id == "cat-soc"
+    assert (
+        finding.kind == render_checks.INSERT_FOREGROUND and finding.severity == FAIL and finding.scene_id == "cat-soc"
+    )
     assert finding.at == pytest.approx(2.5) and proof == "/w/e.jpg"
     assert finding.message.startswith("insert over foreground at t=0:02.54: Scene cat-soc: its screen insert 0")
     # A scene preview's MP4 starts later: its times are its own.
@@ -321,31 +343,60 @@ def test_frames_drawn_over_the_foreground_fail_the_scene_with_the_time_and_the_f
 
 
 def test_a_brand_mark_that_stops_showing_is_lost_and_a_padded_picture_fails():
-    audits = {"insert/cat-soc.0": {"frames": {50: {"covered": None, "logo_visible": 0.97}, 51: {"covered": None, "logo_visible": 0.6}}, "evidence": {}}}
+    audits = {
+        "insert/cat-soc.0": {
+            "frames": {50: {"covered": None, "logo_visible": 0.97}, 51: {"covered": None, "logo_visible": 0.6}},
+            "evidence": {},
+        }
+    }
     found = insert_checks.findings(audits, _placed(logo="logo", padded="top and bottom"), fps=25)
     kinds = {f.kind: f for f, _p in found}
-    assert kinds[render_checks.LOGO_LOST].message.startswith("logo lost at t=0:02.04: Scene cat-soc: its screen insert 0 shows only 60%")
-    assert kinds[render_checks.INSERT_PADDED].message.startswith("insert padded: Scene cat-soc: its screen insert 0's picture holds flat bands top and bottom")
+    assert kinds[render_checks.LOGO_LOST].message.startswith(
+        "logo lost at t=0:02.04: Scene cat-soc: its screen insert 0 shows only 60%"
+    )
+    assert kinds[render_checks.INSERT_PADDED].message.startswith(
+        "insert padded: Scene cat-soc: its screen insert 0's picture holds flat bands top and bottom"
+    )
     # A preview of another part of the video says nothing of a padded insert it does not show.
     assert not insert_checks.findings({}, _placed(padded="left and right"), fps=25, offset=10.0, span=(10.0, 3.0))
 
 
 def test_a_picture_finding_refuses_the_next_render_and_its_frame_goes_with_the_render():
-    finding = Finding(render_checks.INSERT_FOREGROUND, 2.5, 2.6, "cat-soc", "insert over foreground at t=0:02.50", FAIL, {"frame_file_id": str(uuid.uuid4())})
+    finding = Finding(
+        render_checks.INSERT_FOREGROUND,
+        2.5,
+        2.6,
+        "cat-soc",
+        "insert over foreground at t=0:02.50",
+        FAIL,
+        {"frame_file_id": str(uuid.uuid4())},
+    )
     checks = render_checks.Checks(findings=[finding]).as_dict()
     assert render_checks.open_findings(checks, same_quality=False) == checks["findings"]
     assert "(frame: file `" in render_checks.finding_line(checks["findings"][0])
-    assert render_checks.failure_summary(render_checks.Checks(findings=[finding])).startswith("The render failed its picture check")
+    assert render_checks.failure_summary(render_checks.Checks(findings=[finding])).startswith(
+        "The render failed its picture check"
+    )
     seen = render_checks.record_seen({}, {"cat-soc": "d1"}, uuid.uuid4(), checks=checks)
-    assert seen["cat-soc"]["passed"] is False and seen["cat-soc"]["picture"][0]["kind"] == render_checks.INSERT_FOREGROUND
-    row = SimpleNamespace(file_id=uuid.uuid4(), poster_file_id=None, captions_file_id=None, frame_file_ids=None, checks=checks)
+    assert (
+        seen["cat-soc"]["passed"] is False and seen["cat-soc"]["picture"][0]["kind"] == render_checks.INSERT_FOREGROUND
+    )
+    row = SimpleNamespace(
+        file_id=uuid.uuid4(), poster_file_id=None, captions_file_id=None, frame_file_ids=None, checks=checks
+    )
     assert uuid.UUID(finding.data["frame_file_id"]) in render_retention.render_files(row)
 
 
 def test_a_surface_lost_is_a_finding_at_its_scene_s_time():
     from app.services.video_studio.insert_tracking import InsertTrackLostError
 
-    error = InsertTrackLostError("Scene demo: its screen insert 0: surface lost at t=0.42 s", frame=16, seconds=0.67, scene_id="demo", scene_seconds=0.42)
+    error = InsertTrackLostError(
+        "Scene demo: its screen insert 0: surface lost at t=0.42 s",
+        frame=16,
+        seconds=0.67,
+        scene_id="demo",
+        scene_seconds=0.42,
+    )
     finding = insert_checks.surface_lost(error, {"scenes": [{"id": "demo", "start": 3.0}]})
     assert (finding.kind, finding.scene_id, finding.severity) == (render_checks.SURFACE_LOST, "demo", FAIL)
     assert finding.at == pytest.approx(3.42) and finding.data["footage_frame"] == 16
@@ -359,7 +410,10 @@ def test_the_page_names_the_footage_frame_and_the_output_frame_of_a_matted_inser
     assert "mt && mt.fps ? clamp(Math.round((at || 0) * mt.fps)" in PAGE_JS
     # The editor's preview plays the build, and never paints a black card behind a contain fit.
     assert "previewBuild(host, ins) || previewInsert(host, ins, w, h)" in PAGE_JS
-    assert ".insprev { position: absolute; left: 0; top: 0; overflow: hidden; transform-origin: 0 0; background: transparent; }" in PAGE_CSS
+    assert (
+        ".insprev { position: absolute; left: 0; top: 0; overflow: hidden; transform-origin: 0 0; background: transparent; }"
+        in PAGE_CSS
+    )
 
 
 @pytest.mark.chromium
@@ -381,7 +435,11 @@ def test_a_render_keeps_the_cat_in_front_of_an_insert_and_hands_back_its_audits(
         room.save(folder / f"f{index:02d}.png")
         names.append((index / 30, f"f{index:02d}.png"))
     footage = str(tmp_path / "shot.mp4")
-    asyncio.run(encoder.frames_to_mezzanine(names, end_time=1.0, out_path=footage, fps=30, crf=12, preset="ultrafast", workdir=str(folder)))
+    asyncio.run(
+        encoder.frames_to_mezzanine(
+            names, end_time=1.0, out_path=footage, fps=30, crf=12, preset="ultrafast", workdir=str(folder)
+        )
+    )
     picture = tmp_path / "insert.png"
     Image.new("RGB", (400, 300), INSERT).save(picture)
     key = "insert/shot.0"
@@ -397,8 +455,18 @@ def test_a_render_keeps_the_cat_in_front_of_an_insert_and_hands_back_its_audits(
         label="Scene shot: its screen insert 0",
         box=tuple(box),
     )
-    assets = compositor.CompositorAssets(sources={"clip/shot": compositor.FrameSource(footage, 30.0)}, inserts={key: insert})
-    payload = {"src": key, "kind": "image", "quad": [list(p) for p in QUAD], "fit": "cover", "glow": 0.0, "t0": 0.0, "t1": 1.0}
+    assets = compositor.CompositorAssets(
+        sources={"clip/shot": compositor.FrameSource(footage, 30.0)}, inserts={key: insert}
+    )
+    payload = {
+        "src": key,
+        "kind": "image",
+        "quad": [list(p) for p in QUAD],
+        "fit": "cover",
+        "glow": 0.0,
+        "t0": 0.0,
+        "t1": 1.0,
+    }
     payload["matte"] = {"fps": 30.0, "frames": 30}
     payload["box"] = [list(p) for p in box]
     document = {
@@ -457,7 +525,10 @@ def test_a_render_keeps_the_cat_in_front_of_an_insert_and_hands_back_its_audits(
         pytest.skip("Playwright's Chromium is not installed (python -m playwright install chromium)")
 
     async def read() -> list[np.ndarray]:
-        return [np.frombuffer(raw, dtype=np.uint8).reshape(H, W, 3) async for raw in encoder.iter_rgb_frames(video, width=W, height=H)]
+        return [
+            np.frombuffer(raw, dtype=np.uint8).reshape(H, W, 3)
+            async for raw in encoder.iter_rgb_frames(video, width=W, height=H)
+        ]
 
     frames = asyncio.run(read())
     assert len(frames) == 30
@@ -520,14 +591,21 @@ def test_a_take_whose_pixels_at_the_logo_are_not_the_asset_fails_with_the_frame(
         Image.fromarray(_room((200, 190, 180), seed=index % 2)).save(folder / f"f{index}.png")
         names.append((index / 24, f"f{index}.png"))
     video = str(tmp_path / "take.mp4")
-    asyncio.run(encoder.frames_to_mezzanine(names, end_time=6 / 24, out_path=video, fps=24, crf=12, preset="ultrafast", workdir=str(folder)))
+    asyncio.run(
+        encoder.frames_to_mezzanine(
+            names, end_time=6 / 24, out_path=video, fps=24, crf=12, preset="ultrafast", workdir=str(folder)
+        )
+    )
     box = (240, 80, 400, 200)
     # What was drawn there, as the composite keeps it: stripes the take does not show.
     shape, _ = logos._thumbnail(np.zeros((H, W, 3), dtype=np.uint8), box)
     other = np.full(shape.shape, 255.0)
     other[:, ::4] = 0.0
     expected = [[(box, other, np.ones_like(other))] * 6]
-    with pytest.raises(logos.LogoLostError, match=r"^logo lost: the brand logo at t=0\.00 s \(frame 0\) of the shot: what the take shows") as lost:
+    with pytest.raises(
+        logos.LogoLostError,
+        match=r"^logo lost: the brand logo at t=0\.00 s \(frame 0\) of the shot: what the take shows",
+    ) as lost:
         asyncio.run(logos._verify(video, expected, [logos.Logo(_mark(), "the brand logo")], width=W, height=H, fps=24))
     assert lost.value.frame_jpeg.startswith(b"\xff\xd8")
 
@@ -544,7 +622,14 @@ def _preview_spec(**overlay) -> object:
                     "id": "demo",
                     "type": "clip",
                     "clip_id": CLIP,
-                    "overlays": [{"type": "screen_insert", "source": {"take_id": TAKE}, "quad": [list(p) for p in QUAD], **overlay}],
+                    "overlays": [
+                        {
+                            "type": "screen_insert",
+                            "source": {"take_id": TAKE},
+                            "quad": [list(p) for p in QUAD],
+                            **overlay,
+                        }
+                    ],
                 }
             ],
         }
@@ -552,15 +637,40 @@ def _preview_spec(**overlay) -> object:
 
 
 def _preview_document() -> dict:
-    payload = {"src": "insert/demo.0", "kind": "video", "quad": [list(p) for p in QUAD], "fit": "cover", "glow": 0.2, "t0": 0.5, "t1": 1.5, "time_map": [[0.5, 0.0], [1.5, 1.0]]}
-    return {"scenes": [{"id": "demo", "type": "clip", "src": "clip/demo", "kind": "video", "time_map": [[0.0, 0.0], [3.0, 3.0]], "inserts": [payload]}]}
+    payload = {
+        "src": "insert/demo.0",
+        "kind": "video",
+        "quad": [list(p) for p in QUAD],
+        "fit": "cover",
+        "glow": 0.2,
+        "t0": 0.5,
+        "t1": 1.5,
+        "time_map": [[0.5, 0.0], [1.5, 1.0]],
+    }
+    return {
+        "scenes": [
+            {
+                "id": "demo",
+                "type": "clip",
+                "src": "clip/demo",
+                "kind": "video",
+                "time_map": [[0.0, 0.0], [3.0, 3.0]],
+                "inserts": [payload],
+            }
+        ]
+    }
 
 
 def test_a_preview_builds_each_insert_over_footage_and_its_digest_follows_what_it_draws():
     spec = _preview_spec(key={"color": "green"}, track=True)
     ids = {"clip/demo": "footage-file", "insert/demo.0": "take-file"}
     [build] = insert_builds.builds_of(_preview_document(), ids, spec)
-    assert (build.footage_file, build.source_file, build.source_kind, build.track) == ("footage-file", "take-file", "video", True)
+    assert (build.footage_file, build.source_file, build.source_kind, build.track) == (
+        "footage-file",
+        "take-file",
+        "video",
+        True,
+    )
     assert build.key_spec == {"color": "green", "tolerance": 0.3, "feather": 1.5}
     assert build.digest() == insert_builds.InsertBuild(**{**build.__dict__}).digest()
     assert build.digest() != insert_builds.InsertBuild(**{**build.__dict__, "t1": 1.6}).digest()
@@ -671,7 +781,11 @@ def test_the_preview_build_is_the_render_s_compositor_keyed_moving_on_transparen
         source_frames.append((index / 24, f"s{index:02d}.png"))
     footage, source = str(tmp_path / "footage.mp4"), str(tmp_path / "source.mp4")
     for frames, out in ((footage_frames, footage), (source_frames, source)):
-        asyncio.run(encoder.frames_to_mezzanine(frames, end_time=1.0, out_path=out, fps=24, crf=12, preset="ultrafast", workdir=str(folder)))
+        asyncio.run(
+            encoder.frames_to_mezzanine(
+                frames, end_time=1.0, out_path=out, fps=24, crf=12, preset="ultrafast", workdir=str(folder)
+            )
+        )
 
     async def download(file_id, base):
         target = str(base) + ".mp4"
@@ -715,7 +829,10 @@ def test_the_preview_build_is_the_render_s_compositor_keyed_moving_on_transparen
     # Read back with its alpha: transparent off the surface, the source moving on it, the cat kept in front.
     width, height = meta["width"], meta["height"]
     raw = asyncio.run(
-        encoder.run(encoder.ffmpeg_path(), ["-v", "error", "-c:v", "libvpx-vp9", "-i", str(webm), "-f", "rawvideo", "-pix_fmt", "rgba", "-"])
+        encoder.run(
+            encoder.ffmpeg_path(),
+            ["-v", "error", "-c:v", "libvpx-vp9", "-i", str(webm), "-f", "rawvideo", "-pix_fmt", "rgba", "-"],
+        )
     )[0]
     frames = np.frombuffer(raw, dtype=np.uint8).reshape(-1, height, width, 4)
     assert len(frames) == 15
@@ -723,7 +840,9 @@ def test_the_preview_build_is_the_render_s_compositor_keyed_moving_on_transparen
     off, surface, cat = (int(40 * sx), int(40 * sy)), (int(340 * sx), int(110 * sy)), (int(340 * sx), int(245 * sy))
     assert frames[0][off[1], off[0], 3] < 10
     assert frames[0][surface[1], surface[0], 3] > 240 and abs(int(frames[0][surface[1], surface[0], 2]) - 220) < 25
-    assert int(frames[12][surface[1], surface[0], 0]) - int(frames[0][surface[1], surface[0], 0]) > 80, "the source plays"
+    assert int(frames[12][surface[1], surface[0], 0]) - int(frames[0][surface[1], surface[0], 0]) > 80, (
+        "the source plays"
+    )
     late = frames[14][cat[1], cat[0]]
     assert late[3] > 240 and late[0] < 110 and late[2] < 90, f"the cat stays in front: {late}"
 

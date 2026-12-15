@@ -43,7 +43,6 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 import httpx
-
 from app.core.egress import egress_client
 from app.integrations.http import PLATFORM_USER_AGENT
 from app.tools.base import CallableToolExecutor, ToolDefinition
@@ -207,7 +206,9 @@ async def request(
 
     async def _send(c: httpx.AsyncClient) -> Any:
         try:
-            async with c.stream(method, f"{BASE_URL}{path}", headers=headers, params=params, json=json_body) as response:
+            async with c.stream(
+                method, f"{BASE_URL}{path}", headers=headers, params=params, json=json_body
+            ) as response:
                 body = await _read_capped(response)
                 status = response.status_code
                 content_type = (response.headers.get("content-type") or "").lower()
@@ -319,7 +320,11 @@ def _price_per_million(value: Any) -> float | None:
 def normalize_organization(data: Any) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise _error("invalid_response", "organization: not an object")
-    return {"id": _str(data.get("id")), "name": _str(data.get("name"), 200), "created_at": _timestamp(data.get("created_at"))}
+    return {
+        "id": _str(data.get("id")),
+        "name": _str(data.get("name"), 200),
+        "created_at": _timestamp(data.get("created_at")),
+    }
 
 
 async def get_organization(admin_key: str) -> dict[str, Any]:
@@ -355,7 +360,9 @@ def normalize_spend_limit(data: Any) -> dict[str, Any]:
         "amount_usd": _usd(data.get("amount_usd")),
         "period": _str(data.get("period"), 20) or "monthly",
         "status": _str(data.get("status"), 20),
-        "alert_threshold_percent": basis_points / 100 if basis_points is not None and 0 <= basis_points <= 10_000 else None,
+        "alert_threshold_percent": basis_points / 100
+        if basis_points is not None and 0 <= basis_points <= 10_000
+        else None,
         "updated_at": _timestamp(data.get("updated_at")),
     }
 
@@ -402,7 +409,11 @@ async def set_spend_limit(
 
 async def delete_spend_limit(admin_key: str, project_id: str | None = None) -> None:
     await request(
-        "DELETE", _spend_limit_path(project_id), key=admin_key, action="delete spend limit", permission="spend_limits:write"
+        "DELETE",
+        _spend_limit_path(project_id),
+        key=admin_key,
+        action="delete spend limit",
+        permission="spend_limits:write",
     )
 
 
@@ -734,7 +745,11 @@ def usage_series(days: list[str], usage_days: list[dict], metric: str) -> dict:
     fields = (
         [("Requests", "num_model_requests")]
         if metric == "requests"
-        else [("Input tokens", "input_tokens"), ("Cached input tokens", "input_cached_tokens"), ("Output tokens", "output_tokens")]
+        else [
+            ("Input tokens", "input_tokens"),
+            ("Cached input tokens", "input_cached_tokens"),
+            ("Output tokens", "output_tokens"),
+        ]
     )
     totals: dict[str, dict[str, int]] = {label: {} for label, _ in fields}
     for bucket in usage_days:
@@ -743,7 +758,8 @@ def usage_series(days: list[str], usage_days: list[dict], metric: str) -> dict:
                 totals[label][bucket["day"]] = totals[label].get(bucket["day"], 0) + result[field]
     return {
         "series": [
-            {"name": label, "points": [{"x": day, "y": totals[label].get(day, 0)} for day in days]} for label, _ in fields
+            {"name": label, "points": [{"x": day, "y": totals[label].get(day, 0)} for day in days]}
+            for label, _ in fields
         ]
     }
 
@@ -857,7 +873,9 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                     names = {}  # Without projects:read, a project is named by its id.
         except AbliterationError as exc:
             return _tool_error(exc)
-        return _answer({**cost_series(day_list, cost_days, group_by, names), "days": len(day_list), "truncated": truncated})
+        return _answer(
+            {**cost_series(day_list, cost_days, group_by, names), "days": len(day_list), "truncated": truncated}
+        )
 
     async def abliteration_get_usage_by_model(days: int = 30) -> str:
         start, day_list = window(_days(days))

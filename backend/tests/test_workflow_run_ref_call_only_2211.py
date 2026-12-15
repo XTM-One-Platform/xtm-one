@@ -14,7 +14,6 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 import pytest
-
 from app.integrations.providers.github import reference_state as rs
 
 CALL_ONLY = "name: Docker build\non:\n  workflow_call:\n    inputs:\n      tag: {type: string}\njobs: {}\n"

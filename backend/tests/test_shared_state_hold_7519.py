@@ -11,9 +11,8 @@ import uuid
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
-import pytest
-
 import app.services.shared_state as shared_state_service
+import pytest
 from app.services.builtin_tools import build_shared_state_tools
 from app.services.company_managed_writes import agent_writer
 from app.services.shared_state import SharedStateHeldError
@@ -106,9 +105,7 @@ def _run(status: str) -> HoldingRun:
 
 async def _upsert(monkeypatch, state, **kw):
     monkeypatch.setattr("app.core.database.async_session", lambda: _Session(state))
-    return await shared_state_service.upsert_state(
-        user_id=str(uuid.uuid4()), key=state.key, writer=COMPANY_AGENT, **kw
-    )
+    return await shared_state_service.upsert_state(user_id=str(uuid.uuid4()), key=state.key, writer=COMPANY_AGENT, **kw)
 
 
 # ── upsert_state(hold=...) ─────────────────────────────────────────────────
@@ -290,7 +287,11 @@ def _held_executor(monkeypatch, seen: dict, pending_fix=None):
 
     monkeypatch.setattr(shared_state_service, "upsert_state", fake_upsert_state)
     _, executor = build_shared_state_tools(
-        None, str(uuid.uuid4()), str(uuid.uuid4()), company_managed_agent=True, run_id=HOLDER  # type: ignore[arg-type]
+        None,
+        str(uuid.uuid4()),
+        str(uuid.uuid4()),
+        company_managed_agent=True,
+        run_id=HOLDER,  # type: ignore[arg-type]
     )
     return executor
 
@@ -361,7 +362,10 @@ async def test_get_shared_state_shows_a_holder_that_ended(monkeypatch):
     monkeypatch.setattr("app.core.database.async_session", lambda: _Ctx())
     _holders(monkeypatch, **{str(HOLDER): _run("failed")})
     _, executor = build_shared_state_tools(
-        None, str(uuid.uuid4()), str(uuid.uuid4()), company_managed_agent=True  # type: ignore[arg-type]
+        None,
+        str(uuid.uuid4()),
+        str(uuid.uuid4()),
+        company_managed_agent=True,  # type: ignore[arg-type]
     )
     result = await _call(executor, "get_shared_state", key="k")
     text = str(getattr(result, "content", result))

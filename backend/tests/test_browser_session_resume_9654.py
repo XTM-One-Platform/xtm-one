@@ -12,7 +12,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-
 from app.services import assignment_run_resume, browser_tool
 
 LAB = "http://10.42.3.17:3000"
@@ -155,9 +154,7 @@ async def test_the_hand_back_keeps_the_open_sessions_first(monkeypatch):
 
     class NoRun:
         async def __aenter__(self):
-            return SimpleNamespace(
-                execute=AsyncMock(return_value=SimpleNamespace(scalar_one_or_none=lambda: None))
-            )
+            return SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(scalar_one_or_none=lambda: None)))
 
         async def __aexit__(self, *exc):
             return False
@@ -165,8 +162,9 @@ async def test_the_hand_back_keeps_the_open_sessions_first(monkeypatch):
     monkeypatch.setattr("app.core.database.async_session", lambda: NoRun())
     monkeypatch.setattr("app.services.orchestration_reconciler.stop_signal", lambda: "SIGTERM")
 
-    await assignment_run_resume.hand_back("00000000-0000-0000-0000-000000000001", checkpoint=checkpoint, attempt=1,
-                                          place=None)
+    await assignment_run_resume.hand_back(
+        "00000000-0000-0000-0000-000000000001", checkpoint=checkpoint, attempt=1, place=None
+    )
 
     assert order == ["keep", "checkpoint"]
 

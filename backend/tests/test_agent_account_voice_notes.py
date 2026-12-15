@@ -6,7 +6,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.llm import transcription
 from app.llm.transcription import Transcript, TranscriptionUnavailableError
 from app.services.agent_accounts import pipeline, voice_notes

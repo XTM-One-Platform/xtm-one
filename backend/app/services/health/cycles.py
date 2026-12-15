@@ -43,13 +43,12 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Final, Literal, get_args
 
-from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.health import HealthCycle
 from app.models.health_cycle import HealthCycleRun, HealthScheduleMark
 from app.services.health.fleet_seed import AssignmentKey, fleet_assignment
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -200,7 +199,8 @@ async def start_cycle(
     """
     from app.services.assignment_engine import trigger_assignment
     from app.services.health.availability import health_active
-    from app.services.health.budget import BudgetRefusedError, close_cycle, open_cycle
+    from app.services.health.budget import (BudgetRefusedError, close_cycle,
+                                            open_cycle)
 
     if (target_type is None) != (target_id is None):
         raise ValueError("a target needs both its type and its id")
@@ -400,10 +400,9 @@ async def _book_runs(
             if run.id not in done:
                 await charge(db, cycle_id, tokens=0, cost_usd=Decimal(0), ref=("run", run.id))
         return True
-    from sqlalchemy import func
-
     from app.models.llm_trace import LLMTrace
     from app.services.health.budget import charge, charged_refs
+    from sqlalchemy import func
 
     done = await charged_refs(db, "run", [run.id for run in runs])
     runs = [run for run in runs if run.id not in done]
@@ -444,13 +443,13 @@ async def _book_runs(
 
 async def _stop_runs(db: AsyncSession, run_ids: list[uuid.UUID], reason: str) -> None:
     """Cancel *run_ids* and what they delegated, as the emergency stop does; commits."""
-    from sqlalchemy import update
-
     from app.a2a.client.delegation import spawn_run_cancel
     from app.a2a.tasks import cascade_cancel
     from app.models.assignment import AssignmentRun
-    from app.services.assignment_engine import ACTIVE_RUN_STATUSES, QUEUED_RUN_STATUS
+    from app.services.assignment_engine import (ACTIVE_RUN_STATUSES,
+                                                QUEUED_RUN_STATUS)
     from app.services.orchestration_engine import cancel_executions_for_runs
+    from sqlalchemy import update
 
     stoppable = (*ACTIVE_RUN_STATUSES, QUEUED_RUN_STATUS)
     await db.execute(
@@ -470,7 +469,8 @@ _CAPS: Final = ("cycle_budget_reached", "month_budget_reached")
 async def _settle_cycle(db: AsyncSession, cycle_id: uuid.UUID, root_id: uuid.UUID, *, now: datetime) -> int:
     """Book one open cycle's ended runs; stop the rest past a cap, or close it (1) once all ended. Commits."""
     from app.services.assignment_engine import TERMINAL_RUN_STATUSES
-    from app.services.health.budget import REFUSAL_MESSAGES, budget_refusal, close_cycle, remaining
+    from app.services.health.budget import (REFUSAL_MESSAGES, budget_refusal,
+                                            close_cycle, remaining)
 
     tree = await _run_tree(db, root_id)
     from app.services.health.identity import MODULE_CHECKER_ROLES

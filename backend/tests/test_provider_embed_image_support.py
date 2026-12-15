@@ -13,7 +13,6 @@ from unittest.mock import patch
 import httpx
 import openai
 import pytest
-
 from app.llm import router
 from app.llm.azure_openai_provider import AzureOpenAIProvider
 from app.llm.base import BaseLLMProvider

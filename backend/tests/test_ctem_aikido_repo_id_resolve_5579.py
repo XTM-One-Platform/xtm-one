@@ -15,7 +15,6 @@ from datetime import UTC, date, datetime
 from typing import Any
 
 import pytest
-
 from app.services import ctem_aikido_repo_names as names
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_signal_listeners as listeners

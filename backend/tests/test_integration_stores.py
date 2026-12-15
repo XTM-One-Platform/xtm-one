@@ -16,7 +16,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-
 from app.services.sandbox_workspace import checks
 
 ROOT = Path(__file__).resolve().parents[2]

@@ -53,37 +53,30 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
+from app.core.config import settings
+from app.core.scopes import COORDINATION_SCOPE_WORKSPACE
+from app.core.utils import (CORRELATION_KEY_MAX_LENGTH, fit_copy_name,
+                            format_exception_message)
+from app.models.workset import (WORKSET_ACTIVE_STATUS,
+                                WORKSET_DEFAULT_MAX_AUTO_CALLS,
+                                WORKSET_DEFAULT_MAX_CONTENT_CHARS,
+                                WORKSET_DEFAULT_MAX_ITEMS,
+                                WORKSET_DEFAULT_PROCESSING,
+                                WORKSET_DEFAULT_SCOPE,
+                                WORKSET_ITEM_EVICTED_STATUS,
+                                WORKSET_ITEM_PENDING_STATUS,
+                                WORKSET_ITEM_READY_STATUS,
+                                WORKSET_PRIORITY_MAX, WORKSET_PRIORITY_MIN,
+                                WORKSET_PROCESSING_MODES,
+                                WORKSET_RESOLVED_STATUS, WORKSET_SCOPES,
+                                WORKSET_VALUE_SOURCES, Workset, WorksetItem)
 from sqlalchemy import delete, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import load_only
 
-from app.core.config import settings
-from app.core.scopes import COORDINATION_SCOPE_WORKSPACE
-from app.core.utils import CORRELATION_KEY_MAX_LENGTH, fit_copy_name, format_exception_message
-from app.models.workset import (
-    WORKSET_ACTIVE_STATUS,
-    WORKSET_DEFAULT_MAX_AUTO_CALLS,
-    WORKSET_DEFAULT_MAX_CONTENT_CHARS,
-    WORKSET_DEFAULT_MAX_ITEMS,
-    WORKSET_DEFAULT_PROCESSING,
-    WORKSET_DEFAULT_SCOPE,
-    WORKSET_ITEM_EVICTED_STATUS,
-    WORKSET_ITEM_PENDING_STATUS,
-    WORKSET_ITEM_READY_STATUS,
-    WORKSET_PRIORITY_MAX,
-    WORKSET_PRIORITY_MIN,
-    WORKSET_PROCESSING_MODES,
-    WORKSET_RESOLVED_STATUS,
-    WORKSET_SCOPES,
-    WORKSET_VALUE_SOURCES,
-    Workset,
-    WorksetItem,
-)
-
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.models.user import User
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -131,9 +124,7 @@ async def bound_lock_wait(db: AsyncSession) -> None:
     """Cap how long *db*'s transaction waits for a lock (WORKSET_LOCK_TIMEOUT)."""
     bind = getattr(db, "bind", None)
     if getattr(getattr(bind, "dialect", None), "name", None) == "postgresql":
-        await db.execute(
-            text("SELECT set_config('lock_timeout', :timeout, true)"), {"timeout": WORKSET_LOCK_TIMEOUT}
-        )
+        await db.execute(text("SELECT set_config('lock_timeout', :timeout, true)"), {"timeout": WORKSET_LOCK_TIMEOUT})
 
 
 def is_lock_wait_timeout(exc: BaseException) -> bool:
@@ -148,8 +139,10 @@ def is_lock_wait_timeout(exc: BaseException) -> bool:
         if type(current).__name__ == "LockNotAvailableError" or getattr(current, "sqlstate", None) == "55P03":
             return True
         orig = getattr(current, "orig", None)
-        current = orig if isinstance(orig, BaseException) and id(orig) not in seen else (
-            current.__cause__ or current.__context__
+        current = (
+            orig
+            if isinstance(orig, BaseException) and id(orig) not in seen
+            else (current.__cause__ or current.__context__)
         )
     return False
 
@@ -389,8 +382,7 @@ def _scope_key(scope: str, scope_ref: str | None, key: str) -> str:
         return bounded_key(key)
     if not scope_ref:
         raise WorksetSourceError(
-            f"A '{scope}'-scoped workset needs the id it is scoped to; "
-            "without it every run would share one corpus."
+            f"A '{scope}'-scoped workset needs the id it is scoped to; without it every run would share one corpus."
         )
     return bounded_key(f"{scope}:{scope_ref}:{key}")
 
@@ -475,23 +467,16 @@ async def resolve_workset(
         from app.services.workspaces import workspace_scope_ids
 
         if workspace_id not in await workspace_scope_ids(db, user, writable=write):
-            raise WorksetSourceError(
-                "You do not have permission to use a workset in that "
-                "workspace."
-            )
+            raise WorksetSourceError("You do not have permission to use a workset in that workspace.")
         scope_ref = None
         key_ref = str(workspace_id)
     else:
         if workspace_id is not None:
-            raise WorksetSourceError(
-                f"A '{scope}'-scoped workset cannot belong to a workspace."
-            )
+            raise WorksetSourceError(f"A '{scope}'-scoped workset cannot belong to a workspace.")
         key_ref = scope_ref
     stored_key = _scope_key(scope, key_ref, (key or "").strip() or "default")
 
-    existing = await _load_workset(
-        db, user.id, stored_key, workspace_id=workspace_id
-    )
+    existing = await _load_workset(db, user.id, stored_key, workspace_id=workspace_id)
     if existing is not None:
         if existing.is_company_managed != is_company_managed:
             # A company-managed corpus is readable by everyone who can use the
@@ -546,18 +531,12 @@ async def resolve_workset(
         "workers": max(1, min(int(workers or 1), 16)),
         "llm_config": llm_config or None,
         "max_items": max(1, int(max_items or WORKSET_DEFAULT_MAX_ITEMS)),
-        "max_content_chars": max(
-            1, int(max_content_chars or WORKSET_DEFAULT_MAX_CONTENT_CHARS)
-        ),
+        "max_content_chars": max(1, int(max_content_chars or WORKSET_DEFAULT_MAX_CONTENT_CHARS)),
         # 0 is meaningful here and is NOT replaced by the default: it turns the
         # automatic pass off by budget, which is a legitimate thing to ask for.
         "max_auto_calls": max(
             0,
-            int(
-                max_auto_calls
-                if max_auto_calls is not None
-                else WORKSET_DEFAULT_MAX_AUTO_CALLS
-            ),
+            int(max_auto_calls if max_auto_calls is not None else WORKSET_DEFAULT_MAX_AUTO_CALLS),
         ),
         "auto_calls_used": 0,
         "implicit": implicit,
@@ -584,14 +563,10 @@ async def resolve_workset(
             "index_elements": ["user_id", "key"],
             "index_where": Workset.workspace_id.is_(None),
         }
-    await db.execute(
-        pg_insert(Workset).values(**values).on_conflict_do_nothing(**conflict)
-    )
+    await db.execute(pg_insert(Workset).values(**values).on_conflict_do_nothing(**conflict))
     # Reload rather than trusting the insert: on conflict the row is the one
     # the other worker wrote, not ours.
-    workset = await _load_workset(
-        db, user.id, stored_key, workspace_id=workspace_id
-    )
+    workset = await _load_workset(db, user.id, stored_key, workspace_id=workspace_id)
     if workset is None:  # pragma: no cover — the insert or the conflict wins
         raise RuntimeError("The workset could not be resolved after insert.")
     return workset
@@ -646,11 +621,7 @@ async def _load_workset(
         if workspace_id is not None
         else (Workset.user_id == user_id, Workset.workspace_id.is_(None))
     )
-    return (
-        await db.execute(
-            select(Workset).where(Workset.key == stored_key, *where)
-        )
-    ).scalar_one_or_none()
+    return (await db.execute(select(Workset).where(Workset.key == stored_key, *where))).scalar_one_or_none()
 
 
 async def _lock_for_write(db: AsyncSession, workset: Workset) -> None:
@@ -673,9 +644,7 @@ async def _lock_for_write(db: AsyncSession, workset: Workset) -> None:
     )
 
 
-async def retier_agent_worksets(
-    db: AsyncSession, agent_id: uuid.UUID, is_company_managed: bool
-) -> int:
+async def retier_agent_worksets(db: AsyncSession, agent_id: uuid.UUID, is_company_managed: bool) -> int:
     """Move the worksets *agent_id* owns, and their internal corpus, to its new tier.
 
     The agent's company-managed toggle calls this in its own transaction, next
@@ -702,11 +671,7 @@ async def retier_agent_worksets(
     await db.execute(
         kb.update()
         .where(
-            kb.c.id.in_(
-                select(Workset.knowledge_base_id).where(
-                    *moving, Workset.knowledge_base_id.is_not(None)
-                )
-            ),
+            kb.c.id.in_(select(Workset.knowledge_base_id).where(*moving, Workset.knowledge_base_id.is_not(None))),
             kb.c.is_system_managed.is_(True),
         )
         .values(is_company_managed=is_company_managed)
@@ -719,9 +684,7 @@ async def retier_agent_worksets(
     return moved.rowcount or 0
 
 
-async def ensure_corpus(
-    db: AsyncSession, workset: Workset, user: User
-) -> uuid.UUID:
+async def ensure_corpus(db: AsyncSession, workset: Workset, user: User) -> uuid.UUID:
     """The workset's internal KnowledgeBase, created on first use.
 
     Marked ``is_internal`` so it never appears in a list, a picker or an agent
@@ -737,11 +700,7 @@ async def ensure_corpus(
     if workset.knowledge_base_id is not None:
         return workset.knowledge_base_id
 
-    locked = (
-        await db.execute(
-            select(Workset).where(Workset.id == workset.id).with_for_update()
-        )
-    ).scalar_one()
+    locked = (await db.execute(select(Workset).where(Workset.id == workset.id).with_for_update())).scalar_one()
     if locked.knowledge_base_id is not None:
         # Another worker won the race while we waited for the lock.
         workset.knowledge_base_id = locked.knowledge_base_id
@@ -799,9 +758,7 @@ async def _eviction_plan(
     a worse one and call it success.
     """
     projected_items = workset.item_count + added_items
-    projected_chars = (
-        workset.content_chars + incoming_chars - freed_chars_upfront
-    )
+    projected_chars = workset.content_chars + incoming_chars - freed_chars_upfront
     over_items = projected_items > workset.max_items
     over_chars = projected_chars > workset.max_content_chars
     if not over_items and not over_chars:
@@ -859,26 +816,15 @@ async def _eviction_plan(
     offset = 0
     exhausted = False
     while not exhausted:
-        page = (
-            (await db.execute(base.limit(_EVICTION_PAGE).offset(offset)))
-            .scalars()
-            .all()
-        )
+        page = (await db.execute(base.limit(_EVICTION_PAGE).offset(offset))).scalars().all()
         if len(page) < _EVICTION_PAGE:
             exhausted = True
         offset += len(page)
         if not page:
             break
         for candidate in page:
-            if (
-                not (
-                    over_items
-                    and projected_items - freed_items > workset.max_items
-                )
-                and not (
-                    over_chars
-                    and projected_chars - freed_chars > workset.max_content_chars
-                )
+            if not (over_items and projected_items - freed_items > workset.max_items) and not (
+                over_chars and projected_chars - freed_chars > workset.max_content_chars
             ):
                 exhausted = True
                 break
@@ -894,12 +840,8 @@ async def _eviction_plan(
             freed_items += 1
             plan.append(candidate)
 
-    still_over_items = (
-        over_items and projected_items - freed_items > workset.max_items
-    )
-    still_over_chars = (
-        over_chars and projected_chars - freed_chars > workset.max_content_chars
-    )
+    still_over_items = over_items and projected_items - freed_items > workset.max_items
+    still_over_chars = over_chars and projected_chars - freed_chars > workset.max_content_chars
     if still_over_items or still_over_chars:
         bound = (
             f"item budget ({workset.max_items} items)"
@@ -915,9 +857,7 @@ async def _eviction_plan(
     return plan, None
 
 
-async def _evict_item(
-    db: AsyncSession, workset: Workset, item: WorksetItem
-) -> None:
+async def _evict_item(db: AsyncSession, workset: Workset, item: WorksetItem) -> None:
     """Reclaim one item's CONTENT, keeping everything derived from it.
 
     The summary and priority are the expensive part and stay readable; what
@@ -942,9 +882,7 @@ async def _evict_item(
 # ── Documents ────────────────────────────────────────────────────────────────
 
 
-async def _delete_document(
-    db: AsyncSession, workset: Workset, document_id: uuid.UUID
-) -> None:
+async def _delete_document(db: AsyncSession, workset: Workset, document_id: uuid.UUID) -> None:
     """Remove a workset-OWNED document, its chunks, and the KB's count.
 
     Never called for a borrowed document — that check belongs to the callers,
@@ -964,9 +902,7 @@ async def _delete_document(
                 Embedding.source_id == str(document_id),
             )
         )
-    result = await db.execute(
-        delete(KnowledgeDocument).where(KnowledgeDocument.id == document_id)
-    )
+    result = await db.execute(delete(KnowledgeDocument).where(KnowledgeDocument.id == document_id))
     if result.rowcount and workset.knowledge_base_id is not None:
         kb = await db.get(KnowledgeBase, workset.knowledge_base_id)
         if kb is not None:
@@ -992,7 +928,8 @@ async def _write_document(
     rewriting someone else's collection.
     """
     from app.models.knowledge_base import KnowledgeBase, KnowledgeDocument
-    from app.services.kb_helpers import bump_kb_revision, reset_changed_document
+    from app.services.kb_helpers import (bump_kb_revision,
+                                         reset_changed_document)
 
     kb_id = await ensure_corpus(db, workset, user)
 
@@ -1076,9 +1013,7 @@ async def readable_document_ids(
     return set(rows)
 
 
-async def _authorize_reference(
-    db: AsyncSession, user: User, document_id: uuid.UUID
-) -> None:
+async def _authorize_reference(db: AsyncSession, user: User, document_id: uuid.UUID) -> None:
     """Refuse a document reference the caller cannot already read.
 
     Workset reads are authorized by the WORKSET, not by the document's own
@@ -1158,8 +1093,7 @@ def _resolve_source(
         # create an item with no content that stays pending forever while the
         # contract promises background extraction — refusing says so now.
         raise WorksetSourceError(
-            "Ingesting a stored file is not implemented yet. Extract the text "
-            "and pass it as content."
+            "Ingesting a stored file is not implemented yet. Extract the text and pass it as content."
         )
     return supplied[0]
 
@@ -1244,9 +1178,7 @@ async def add_item(
     try:
         # `file_attachment_id` is validated, not stored: `_resolve_source`
         # refuses it while the extraction path does not exist.
-        source = _resolve_source(
-            content, knowledge_document_id, file_attachment_id
-        )
+        source = _resolve_source(content, knowledge_document_id, file_attachment_id)
         if source == "knowledge_document" and knowledge_document_id is not None:
             await _authorize_reference(db, user, knowledge_document_id)
     except WorksetSourceError as exc:
@@ -1330,9 +1262,7 @@ async def add_item(
         # Stored whatever its length: short content is content, and dropping
         # it because it is too small to embed would lose it outright — the
         # item row has nowhere to keep text.
-        document_id = await _write_document(
-            db, workset, user, title=title, content=content
-        )
+        document_id = await _write_document(db, workset, user, title=title, content=content)
         pending.append(document_id)
 
     item = WorksetItem(
@@ -1386,9 +1316,7 @@ _NO_CONTENT_ERROR = (
 )
 
 
-async def _settle_without_content(
-    db: AsyncSession, workset: Workset, item: WorksetItem
-) -> None:
+async def _settle_without_content(db: AsyncSession, workset: Workset, item: WorksetItem) -> None:
     """Decide, at ingest, an ``auto`` item that has no document at all.
 
     The automatic pass rides the job that embeds an item's document, so an
@@ -1400,9 +1328,7 @@ async def _settle_without_content(
     """
     _mark_ready(item)
     if item.status == WORKSET_ITEM_PENDING_STATUS:
-        await fail_item(
-            db, workset, item.id, error=_NO_CONTENT_ERROR, max_attempts=1
-        )
+        await fail_item(db, workset, item.id, error=_NO_CONTENT_ERROR, max_attempts=1)
 
 
 async def _update_existing(
@@ -1430,18 +1356,12 @@ async def _update_existing(
         # The metadata given is still the source's latest word: a caller that
         # dedupes on `occurred_at` would otherwise see the item age out of its
         # window although it was just handled again.
-        _refresh_metadata(
-            existing, occurred_at=occurred_at, source_url=source_url, tags=tags
-        )
+        _refresh_metadata(existing, occurred_at=occurred_at, source_url=source_url, tags=tags)
         existing.updated_at = datetime.now(UTC)
         return AddOutcome(
             item=existing,
             action="unchanged",
-            auto_pass_items=(
-                await _owed_after_re_add(db, workset, existing)
-                if _fully_derived(existing)
-                else []
-            ),
+            auto_pass_items=(await _owed_after_re_add(db, workset, existing) if _fully_derived(existing) else []),
         )
 
     if content_hash is not None:
@@ -1460,11 +1380,7 @@ async def _update_existing(
             incoming_chars=delta,
             # What the revised item will be worth: the score given with the
             # new text describes it, the stored one described the old text.
-            incoming_priority=(
-                priority_score
-                if priority_score is not None
-                else existing.priority_score
-            ),
+            incoming_priority=(priority_score if priority_score is not None else existing.priority_score),
             # The item already counts against the budget (unless it was
             # evicted); only its GROWTH is new, and it must never be
             # considered for its own eviction.
@@ -1483,11 +1399,7 @@ async def _update_existing(
         # workset-owned document and the item stops being a reference. Passing
         # the foreign id to the writer would delete a document belonging to
         # another collection.
-        replace_id = (
-            existing.knowledge_document_id
-            if not existing.document_is_foreign
-            else None
-        )
+        replace_id = existing.knowledge_document_id if not existing.document_is_foreign else None
         document_id = await _write_document(
             db,
             workset,
@@ -1496,9 +1408,7 @@ async def _update_existing(
             content=content or "",
             replace_document_id=replace_id,
         )
-        workset.content_chars = max(
-            0, workset.content_chars - existing.content_chars
-        ) + len(content or "")
+        workset.content_chars = max(0, workset.content_chars - existing.content_chars) + len(content or "")
         if revived:
             workset.item_count += 1
             workset.evicted_count = max(0, workset.evicted_count - 1)
@@ -1533,9 +1443,7 @@ async def _update_existing(
         if priority_score is not None:
             existing.priority_score = priority_score
             existing.priority_source = "agent"
-        _refresh_metadata(
-            existing, occurred_at=occurred_at, source_url=source_url, tags=tags
-        )
+        _refresh_metadata(existing, occurred_at=occurred_at, source_url=source_url, tags=tags)
         existing.updated_at = datetime.now(UTC)
         await db.flush()
         pending = [document_id] if content else []
@@ -1547,9 +1455,7 @@ async def _update_existing(
         )
 
     # Metadata-only re-add: refresh what was given, leave derived state alone.
-    _refresh_metadata(
-        existing, occurred_at=occurred_at, source_url=source_url, tags=tags
-    )
+    _refresh_metadata(existing, occurred_at=occurred_at, source_url=source_url, tags=tags)
     if existing.summary is not None and not _has_summary(existing):
         # Stored before ingest trimmed summaries: a blank one is none, so the
         # summary given now replaces it and nothing is promoted on it.
@@ -1599,9 +1505,7 @@ def _refresh_metadata(
         item.tags = tags
 
 
-async def _owed_after_re_add(
-    db: AsyncSession, workset: Workset, item: WorksetItem
-) -> list[uuid.UUID]:
+async def _owed_after_re_add(db: AsyncSession, workset: Workset, item: WorksetItem) -> list[uuid.UUID]:
     """The ``auto`` item a metadata re-add leaves owed its pass, if any.
 
     Such a re-add queues no embedding job, and the pass - with the promotion
@@ -1653,9 +1557,7 @@ def _fully_derived(item: WorksetItem) -> bool:
 #   being written through.
 
 
-async def _load_item(
-    db: AsyncSession, workset: Workset, item_id: uuid.UUID
-) -> WorksetItem | None:
+async def _load_item(db: AsyncSession, workset: Workset, item_id: uuid.UUID) -> WorksetItem | None:
     return (
         await db.execute(
             select(WorksetItem).where(
@@ -1824,9 +1726,7 @@ async def claim_next_pending(
                 claimed_at=now,
                 # The FIRST attempt's start is what an ETA measures from, so a
                 # re-claim must not reset it.
-                processing_started_at=func.coalesce(
-                    WorksetItem.processing_started_at, now
-                ),
+                processing_started_at=func.coalesce(WorksetItem.processing_started_at, now),
                 attempt_count=WorksetItem.attempt_count + 1,
                 updated_at=now,
             )
@@ -1872,9 +1772,7 @@ async def fail_item(
     return item
 
 
-async def declare_total(
-    db: AsyncSession, workset: Workset, total: Any, *, source: str | None = None
-) -> Workset:
+async def declare_total(db: AsyncSession, workset: Workset, total: Any, *, source: str | None = None) -> Workset:
     """Record how many items the caller expects to add.
 
     A CLAIM, kept distinct from `item_count` and never reconciled with it: the
@@ -1967,22 +1865,16 @@ async def purge_workset(db: AsyncSession, workset: Workset) -> None:
     )
     kb_id = workset.knowledge_base_id
     if kb_id is not None:
-        await db.execute(
-            delete(Embedding).where(Embedding.knowledge_base_id == kb_id)
-        )
+        await db.execute(delete(Embedding).where(Embedding.knowledge_base_id == kb_id))
     if owned:
-        await db.execute(
-            delete(KnowledgeDocument).where(KnowledgeDocument.id.in_(owned))
-        )
+        await db.execute(delete(KnowledgeDocument).where(KnowledgeDocument.id.in_(owned)))
     # `workset_items` cascades with the workset row.
     await db.execute(delete(Workset).where(Workset.id == workset.id))
     if kb_id is not None:
         await db.execute(delete(KnowledgeBase).where(KnowledgeBase.id == kb_id))
 
 
-async def sweep_worksets(
-    *, resolved_after: timedelta | None, limit: int = 200
-) -> dict:
+async def sweep_worksets(*, resolved_after: timedelta | None, limit: int = 200) -> dict:
     """Purge worksets past their retention. Returns what it removed.
 
     Two independent reasons a workspace is due, and both are needed:
@@ -2034,21 +1926,12 @@ async def sweep_worksets(
     purged = {"resolved": 0, "expired": 0}
     async with async_session() as db:
         rows = (
-            (
-                await db.execute(
-                    select(Workset)
-                    .where(or_(*due))
-                    .order_by(Workset.updated_at.asc())
-                    .limit(page)
-                )
-            )
+            (await db.execute(select(Workset).where(or_(*due)).order_by(Workset.updated_at.asc()).limit(page)))
             .scalars()
             .all()
         )
         for workset in rows:
-            expired = (
-                workset.expires_at is not None and workset.expires_at < now
-            )
+            expired = workset.expires_at is not None and workset.expires_at < now
             await purge_workset(db, workset)
             purged["expired" if expired else "resolved"] += 1
         if rows:
@@ -2056,9 +1939,7 @@ async def sweep_worksets(
     return purged
 
 
-async def resolve(
-    db: AsyncSession, workset: Workset, *, note: str | None = None
-) -> Workset:
+async def resolve(db: AsyncSession, workset: Workset, *, note: str | None = None) -> Workset:
     """Conclude the workset, handing it to the retention sweep."""
     del db
     if workset.status != WORKSET_RESOLVED_STATUS:

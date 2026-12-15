@@ -10,11 +10,12 @@ from typing import Any
 
 import httpx
 import pytest
-
 from app.services import ctem_signal_purge as purge
 from app.services import ctem_signal_resync as resync
-from app.services.builtin_tools.ctem_admin import RESUME_RESYNC_TOOL, build_ctem_admin_tools
-from tests.test_ctem_purge_module_artifacts_2857 import ADMIN, _sessions, job  # noqa: F401 (fixture)
+from app.services.builtin_tools.ctem_admin import (RESUME_RESYNC_TOOL,
+                                                   build_ctem_admin_tools)
+from tests.test_ctem_purge_module_artifacts_2857 import (  # noqa: F401 (fixture)
+    ADMIN, _sessions, job)
 from tests.test_ctem_signal_purge import client, redis  # noqa: F401 (fixtures)
 
 WORLD = [w.key for w in resync.WINDOWS if w.entity_type]

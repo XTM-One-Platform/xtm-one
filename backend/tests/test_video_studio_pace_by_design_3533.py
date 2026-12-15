@@ -20,7 +20,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services.video_studio import pace, timeline
 from app.services.video_studio.quality import ContentFacts, content_findings
 from app.services.video_studio.spec import authored_spec, parse_video_spec

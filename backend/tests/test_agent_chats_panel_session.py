@@ -14,10 +14,9 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
-
 from app.api.v1 import agent_chats
 from app.api.v1 import platform as platform_api
+from fastapi import HTTPException
 
 
 class _Db:

@@ -13,7 +13,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-
 from app.services import wall_clock_schedule as wcs
 
 T0 = datetime(2026, 11, 20, 21, 0, tzinfo=UTC)

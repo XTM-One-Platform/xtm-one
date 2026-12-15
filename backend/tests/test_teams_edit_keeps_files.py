@@ -12,10 +12,10 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.integrations.providers import microsoft as ms
 from app.integrations.providers.microsoft import build_tools
-from app.integrations.providers.microsoft._kept_files import file_attachments, keep_file_attachments
+from app.integrations.providers.microsoft._kept_files import (
+    file_attachments, keep_file_attachments)
 from app.tools.base import CallableToolExecutor, ToolCall
 
 GRAPH = "https://graph.microsoft.com/v1.0"

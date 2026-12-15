@@ -30,10 +30,10 @@ Create Date: 2026-12-12 13:30:00.000000
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-from sqlalchemy.dialects import postgresql
-
 from alembic import op
-from app.core.migration_ddl import DEFAULT_LOCK_TIMEOUT, column_exists, set_lock_timeout, terminate_lock_holders
+from app.core.migration_ddl import (DEFAULT_LOCK_TIMEOUT, column_exists,
+                                    set_lock_timeout, terminate_lock_holders)
+from sqlalchemy.dialects import postgresql
 
 revision: str = "p5187orgprof01"
 # NOT a constant: must always be main's CURRENT head, re-pointed whenever main
@@ -179,9 +179,7 @@ def downgrade() -> None:
             sa.Column("profile", postgresql.JSONB(), nullable=False, server_default=sa.text("'{}'::jsonb")),
             sa.Column("source", sa.String(16), nullable=False, server_default=sa.text("'form'")),
             sa.Column("sources", postgresql.JSONB(), nullable=True),
-            sa.Column(
-                "author_user_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("users.id", ondelete="SET NULL")
-            ),
+            sa.Column("author_user_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("users.id", ondelete="SET NULL")),
             sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("now()")),
             sa.CheckConstraint(
                 "source IN ('form', 'draft', 'api', 'ai_draft')", name="ck_organization_context_versions_source_valid"
@@ -207,16 +205,16 @@ def downgrade() -> None:
             sa.Column("proposals", postgresql.JSONB(), nullable=False, server_default=sa.text("'[]'::jsonb")),
             sa.Column("based_on_version", sa.Integer(), nullable=True),
             sa.Column("status", sa.String(16), nullable=False, server_default=sa.text("'pending'")),
-            sa.Column(
-                "author_user_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("users.id", ondelete="SET NULL")
-            ),
+            sa.Column("author_user_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("users.id", ondelete="SET NULL")),
             sa.Column("conversation_id", postgresql.UUID(as_uuid=True), nullable=True),
             sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("now()")),
             sa.Column("decided_at", sa.DateTime(timezone=True), nullable=True),
             sa.Column(
                 "decided_by_user_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("users.id", ondelete="SET NULL")
             ),
-            sa.CheckConstraint("kind IN ('fields', 'new_tracked')", name="ck_organization_context_proposals_kind_valid"),
+            sa.CheckConstraint(
+                "kind IN ('fields', 'new_tracked')", name="ck_organization_context_proposals_kind_valid"
+            ),
             sa.CheckConstraint(
                 "status IN ('pending', 'accepted', 'rejected')", name="ck_organization_context_proposals_status_valid"
             ),

@@ -27,23 +27,16 @@ value is a 422). Operations > Shared State opens on ``mine``.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
-
 from app.api.deps import get_current_user
-from app.api.v1.helpers import (
-    combine_scopes,
-    parse_uuid,
-    resolve_list_ownership,
-    workspace_filter,
-)
+from app.api.v1.helpers import (combine_scopes, parse_uuid,
+                                resolve_list_ownership, workspace_filter)
 from app.models.user import User
 from app.services import shared_state as shared_state_service
 from app.services.company_managed_writes import (
-    CompanyManagedWriteRefusedError,
-    person_writer,
-)
+    CompanyManagedWriteRefusedError, person_writer)
 from app.services.visibility import SegmentCounts, Visibility, segment_counts
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel
 
 router = APIRouter()
 
@@ -239,9 +232,7 @@ def _workspace_scope(
     )
     in_fleet = fleet_shared_states_clause(parse_uuid(fleet, label="fleet")) if fleet else None
     of_owner = (
-        SharedState.owner_agent_id == parse_uuid(owner_agent_id, label="owner_agent_id")
-        if owner_agent_id
-        else None
+        SharedState.owner_agent_id == parse_uuid(owner_agent_id, label="owner_agent_id") if owner_agent_id else None
     )
     return combine_scopes(in_workspace, in_fleet, of_owner)
 
@@ -282,9 +273,7 @@ async def get_shared_state(
     state_id: str,
     user: User = Depends(get_current_user),
 ) -> dict:
-    state = await shared_state_service.get_state_by_id(
-        user_id=str(user.id), state_id=state_id
-    )
+    state = await shared_state_service.get_state_by_id(user_id=str(user.id), state_id=state_id)
     if state is None:
         raise HTTPException(status_code=404, detail="Shared state not found")
     return state

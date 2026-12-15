@@ -71,50 +71,36 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.egress import egress_client, egress_route
 from app.core.redaction import restore_known_secrets
-from app.core.scopes import (
-    COORDINATION_SCOPE_DEFAULT,
-    COORDINATION_SCOPE_FLOW,
-    COORDINATION_SCOPE_GLOBAL,
-    COORDINATION_SCOPE_RUN,
-    COORDINATION_SCOPE_WORKSPACE,
-    COORDINATION_SCOPES,
-)
+from app.core.scopes import (COORDINATION_SCOPE_DEFAULT,
+                             COORDINATION_SCOPE_FLOW,
+                             COORDINATION_SCOPE_GLOBAL, COORDINATION_SCOPE_RUN,
+                             COORDINATION_SCOPE_WORKSPACE, COORDINATION_SCOPES)
 from app.core.utils import format_exception_message, parse_delay, safe_uuid
 from app.integrations.base import RUN_CONTEXT_LOST
 from app.models.flow import Flow
-from app.models.flow_run import (
-    FLOW_CALL_MAX_DEPTH,
-    FLOW_RUN_ACTIVE_STATUSES,
-    FLOW_RUN_STATUS_AWAITING,
-    FLOW_RUN_STATUS_CANCELLED,
-    FLOW_RUN_STATUS_COMPLETED,
-    FLOW_RUN_STATUS_FAILED,
-    FLOW_RUN_STATUS_PENDING,
-    FLOW_RUN_STATUS_RUNNING,
-    FLOW_RUN_STATUS_SKIPPED,
-    FlowRun,
-    FlowRunStep,
-)
+from app.models.flow_run import (FLOW_CALL_MAX_DEPTH, FLOW_RUN_ACTIVE_STATUSES,
+                                 FLOW_RUN_STATUS_AWAITING,
+                                 FLOW_RUN_STATUS_CANCELLED,
+                                 FLOW_RUN_STATUS_COMPLETED,
+                                 FLOW_RUN_STATUS_FAILED,
+                                 FLOW_RUN_STATUS_PENDING,
+                                 FLOW_RUN_STATUS_RUNNING,
+                                 FLOW_RUN_STATUS_SKIPPED, FlowRun, FlowRunStep)
 from app.models.user import User
-from app.services.budget_policy import (
-    merge_overrides as merge_budget_overrides,
-)
-from app.services.budget_policy import (
-    parse_overrides as parse_budget_overrides,
-)
+from app.services.budget_policy import \
+    merge_overrides as merge_budget_overrides
+from app.services.budget_policy import \
+    parse_overrides as parse_budget_overrides
 from app.services.flow_catalog import get_node_kind
 from app.services.flow_graph import PLACEHOLDER_RE, pending_import_review
 from app.services.flow_run_stream import publish_flow_run_update
-from app.services.workspaces import (
-    WorkspaceScopeError,
-    resolve_workspace_scope,
-    workspace_namespace,
-)
+from app.services.workspaces import (WorkspaceScopeError,
+                                     resolve_workspace_scope,
+                                     workspace_namespace)
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -143,7 +129,6 @@ UNTRUSTED_TRIGGER_TYPES = frozenset({"webhook", "integration_event", "platform_e
 
 _ANNOTATION_KINDS = frozenset({"util.note", "util.group"})
 _TRIGGER_PREFIX = "trigger."
-
 
 
 def _coerce_uuid(value) -> uuid.UUID | None:
@@ -274,9 +259,7 @@ def matches_event_filter(payload: Any, predicate: Any) -> bool:
             # predicate short-circuit at the top means a bare ``None`` option
             # would otherwise match every value.
             if not any(
-                matches_event_filter(actual, option)
-                if isinstance(option, dict)
-                else actual == option
+                matches_event_filter(actual, option) if isinstance(option, dict) else actual == option
                 for option in expected
             ):
                 return False
@@ -383,8 +366,7 @@ def lost_context_error(before: str | None, run_scope: dict[str, str], failed: bo
     if not lost or (lost == before and not failed):
         return None
     return (
-        f"The context this run writes into ({lost}) is no longer available, and "
-        f"nothing is written outside it. {answer}"
+        f"The context this run writes into ({lost}) is no longer available, and nothing is written outside it. {answer}"
     )
 
 
@@ -514,34 +496,22 @@ def _memory_chain_handoff() -> dict | None:
 
 
 def _nodes_by_id(graph: dict) -> dict[str, dict]:
-    return {
-        n["id"]: n
-        for n in graph.get("nodes") or []
-        if isinstance(n, dict) and n.get("id")
-    }
+    return {n["id"]: n for n in graph.get("nodes") or [] if isinstance(n, dict) and n.get("id")}
 
 
 def _edges_from(graph: dict, node_id: str, handle: str) -> list[dict]:
     return [
         e
         for e in graph.get("edges") or []
-        if isinstance(e, dict)
-        and e.get("source") == node_id
-        and (e.get("source_handle") or "out") == handle
+        if isinstance(e, dict) and e.get("source") == node_id and (e.get("source_handle") or "out") == handle
     ]
 
 
 def _edges_into(graph: dict, node_id: str) -> list[dict]:
-    return [
-        e
-        for e in graph.get("edges") or []
-        if isinstance(e, dict) and e.get("target") == node_id
-    ]
+    return [e for e in graph.get("edges") or [] if isinstance(e, dict) and e.get("target") == node_id]
 
 
-def wired_capabilities(
-    graph: dict, node_id: str, nodes: dict[str, dict] | None = None
-) -> dict[str, Any]:
+def wired_capabilities(graph: dict, node_id: str, nodes: dict[str, dict] | None = None) -> dict[str, Any]:
     """Capability nodes wired into an agent node's bottom-edge sockets.
 
     What a run gives the agent and what a save checks (``flow_references``)
@@ -602,8 +572,7 @@ def wired_capabilities(
         if handle == "memory" and source_kind == "capability.memory":
             if wired["memory"] is None:
                 wired["memory"] = {
-                    flag: bool(source_config.get(flag))
-                    for flag in ("short_term", "medium_term", "persistent", "user")
+                    flag: bool(source_config.get(flag)) for flag in ("short_term", "medium_term", "persistent", "user")
                 }
             continue
         if handle == "guardrails" and source_kind == "capability.guardrails":
@@ -699,17 +668,11 @@ def primitive_value(
     if (config.get("value_type") or "text") == "object":
         from app.services.flow_events import coerce_event_fields
 
-        fields = (object_types or {}).get(
-            str(config.get("object_type_id") or "").strip()
-        )
+        fields = (object_types or {}).get(str(config.get("object_type_id") or "").strip())
         if fields is None:
             return {}
         raw_fields = config.get("object_fields") or {}
-        rendered = {
-            k: v
-            for k, v in raw_fields.items()
-            if isinstance(v, str) and v != ""
-        }
+        rendered = {k: v for k, v in raw_fields.items() if isinstance(v, str) and v != ""}
         payload, _errors = coerce_event_fields(fields, rendered)
         return payload
     raw = config.get("value")
@@ -752,9 +715,7 @@ _RUNNER_RESULT_MAX_CUTS = 64
 
 
 def _json_bytes(value: Any) -> int:
-    return len(
-        json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str).encode()
-    )
+    return len(json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str).encode())
 
 
 def _longest_prefix_within(text: str, max_bytes: int) -> int:
@@ -773,9 +734,7 @@ def _longest_prefix_within(text: str, max_bytes: int) -> int:
     return low
 
 
-def _largest_cuttable(
-    value: Any, done: set[tuple[int, Any]]
-) -> tuple[Any, Any, Any, int] | None:
+def _largest_cuttable(value: Any, done: set[tuple[int, Any]]) -> tuple[Any, Any, Any, int] | None:
     """The ``(container, key, value)`` of the largest text or list in ``value``,
     and the size of the next largest."""
     best: tuple[int, Any, Any, Any] | None = None
@@ -784,9 +743,7 @@ def _largest_cuttable(
     while stack:
         container = stack.pop()
         if isinstance(container, dict):
-            items = [
-                (k, v) for k, v in container.items() if k != FLOW_RUNNER_RESULT_TRUNCATED_KEY
-            ]
+            items = [(k, v) for k, v in container.items() if k != FLOW_RUNNER_RESULT_TRUNCATED_KEY]
         elif isinstance(container, list):
             items = list(enumerate(container))
         else:
@@ -816,10 +773,7 @@ def bound_runner_result(result: dict, limit: int = FLOW_RUNNER_RESULT_MAX_BYTES)
     if size <= limit:
         return result
     note = {"original_bytes": size, "limit_bytes": limit}
-    marker = (
-        f"\n\n... [TRUNCATED — runner result was {size:,} bytes, limit is "
-        f"{limit:,} for a flow.] ..."
-    )
+    marker = f"\n\n... [TRUNCATED — runner result was {size:,} bytes, limit is {limit:,} for a flow.] ..."
     marker_bytes = len(marker.encode())
     bounded = copy.deepcopy(result)
     bounded[FLOW_RUNNER_RESULT_TRUNCATED_KEY] = note
@@ -864,9 +818,7 @@ def coerce_tool_arguments(schema: dict, arguments: dict) -> dict:
     anything ambiguous stays untouched (the provider's own validation is
     the final word).
     """
-    properties = (
-        schema.get("properties") if isinstance(schema, dict) else None
-    ) or {}
+    properties = (schema.get("properties") if isinstance(schema, dict) else None) or {}
     out: dict = {}
     for key, value in (arguments or {}).items():
         spec = properties.get(key)
@@ -881,7 +833,12 @@ def coerce_tool_arguments(schema: dict, arguments: dict) -> dict:
                     out[key] = float(text) if "." in text else int(text)
                     continue
                 if expected == "boolean" and text.lower() in (
-                    "true", "false", "1", "0", "yes", "no",
+                    "true",
+                    "false",
+                    "1",
+                    "0",
+                    "yes",
+                    "no",
                 ):
                     out[key] = text.lower() in ("true", "1", "yes")
                     continue
@@ -894,9 +851,7 @@ def coerce_tool_arguments(schema: dict, arguments: dict) -> dict:
     return out
 
 
-def coerce_parameters(
-    declared: list[dict], provided: dict
-) -> tuple[dict, list[str]]:
+def coerce_parameters(declared: list[dict], provided: dict) -> tuple[dict, list[str]]:
     """Type-coerce run parameters against the declaration.
 
     Defaults fill the gaps first, then the caller's values win.  Values not
@@ -999,7 +954,11 @@ def manual_run_trigger(graph: dict, provided: dict) -> tuple[dict, str, dict]:
             raise TriggerParametersError(errors)
     else:
         payload = provided
-    return entry, trigger_type, {"payload": payload, "prompt": str(provided.get("prompt") or config.get("prompt") or "")}
+    return (
+        entry,
+        trigger_type,
+        {"payload": payload, "prompt": str(provided.get("prompt") or config.get("prompt") or "")},
+    )
 
 
 # ─── Node execution result ──────────────────────────────────────────────────
@@ -1121,9 +1080,8 @@ class FlowWalker:
         # before any trace, step or charge. One already under way goes
         # on, like an assignment run in progress.
         if run.status == FLOW_RUN_STATUS_PENDING and not self.state.get("started"):
-            from app.services.assignment_pause import (
-                is_flow_paused_by_deactivated_owner,
-            )
+            from app.services.assignment_pause import \
+                is_flow_paused_by_deactivated_owner
 
             if await is_flow_paused_by_deactivated_owner(self.db, run.flow_id):
                 return await self._skip_paused_by_owner()
@@ -1135,19 +1093,15 @@ class FlowWalker:
         # Opened BEFORE any run mutation: a tracing failure (missing config
         # tables, transient DB error) aborts the transaction, so recovery is
         # a clean rollback with nothing of ours to lose.
-        from app.services.langfuse_tracing import (
-            end_trace,
-            reset_current_trace_ctx,
-            set_current_trace_ctx,
-            trace_llm_call,
-        )
+        from app.services.langfuse_tracing import (end_trace,
+                                                   reset_current_trace_ctx,
+                                                   set_current_trace_ctx,
+                                                   trace_llm_call)
 
         # The flow's display name — used by the trace label and the Notify
         # node's source line. A plain read, safe outside the savepoint.
         flow_name = (
-            await self.db.execute(
-                select(Flow.name).where(Flow.id == run.flow_id)
-            )
+            await self.db.execute(select(Flow.name).where(Flow.id == run.flow_id))
         ).scalar_one_or_none() or str(run.flow_id)
         self._flow_name = flow_name
 
@@ -1176,9 +1130,7 @@ class FlowWalker:
                     trigger_type=run.trigger_type,
                 )
         except Exception:  # tracing must never block a run
-            logger.debug(
-                "Flow run %s: tracing unavailable, running untraced", run.id
-            )
+            logger.debug("Flow run %s: tracing unavailable, running untraced", run.id)
             self._trace_ctx = None
         _ctx_token = set_current_trace_ctx(self._trace_ctx)
 
@@ -1189,9 +1141,7 @@ class FlowWalker:
         # and what makes an A → B → A cycle converge on EVENT_CHAIN_MAX_DEPTH
         # instead of running forever.
         from app.services.memory_flow_events import (
-            reset_memory_chain_context,
-            set_memory_chain_context,
-        )
+            reset_memory_chain_context, set_memory_chain_context)
 
         _memory_token = set_memory_chain_context(
             run.flow_id,
@@ -1221,10 +1171,7 @@ class FlowWalker:
                 orphan = await self._load_parked_step(in_flight)
                 if orphan is not None and orphan.status == "running":
                     orphan.status = "failed"
-                    orphan.error = (
-                        "Interrupted by a worker restart — the node was"
-                        " queued to run again."
-                    )
+                    orphan.error = "Interrupted by a worker restart — the node was queued to run again."
                     orphan.completed_at = datetime.now(UTC)
                 node_id = in_flight.get("node")
                 if node_id in self.nodes and node_id not in self.state["queue"]:
@@ -1278,9 +1225,7 @@ class FlowWalker:
                     end_trace(
                         self._trace_ctx,
                         output={
-                            "outcome": outcome_for_trace.kind
-                            if outcome_for_trace
-                            else "unknown",
+                            "outcome": outcome_for_trace.kind if outcome_for_trace else "unknown",
                             "result_summary": run.result_summary,
                         },
                     )
@@ -1322,11 +1267,7 @@ class FlowWalker:
             rows = (
                 (
                     await self.db.execute(
-                        select(FlowEventType).where(
-                            FlowEventType.id.in_(
-                                [u for u in map(_coerce_uuid, type_ids) if u]
-                            )
-                        )
+                        select(FlowEventType).where(FlowEventType.id.in_([u for u in map(_coerce_uuid, type_ids) if u]))
                     )
                 )
                 .scalars()
@@ -1336,11 +1277,7 @@ class FlowWalker:
         for node in primitives:
             node_id = str(node.get("id") or "")
             if node_id and node_id not in outputs:
-                outputs[node_id] = {
-                    "value": primitive_value(
-                        node.get("config") or {}, variables, object_types
-                    )
-                }
+                outputs[node_id] = {"value": primitive_value(node.get("config") or {}, variables, object_types)}
         trigger_untrusted = self.run.trigger_type in UNTRUSTED_TRIGGER_TYPES or bool(
             (self.run.trigger_context or {}).get("untrusted")
         )
@@ -1376,14 +1313,8 @@ class FlowWalker:
         trigger_node_id = (self.run.trigger_context or {}).get("trigger_node_id")
         node = self.nodes.get(trigger_node_id) if trigger_node_id else None
         if node is None:
-            wanted = (
-                "trigger.manual"
-                if self.run.trigger_type == "manual"
-                else _TRIGGER_PREFIX + self.run.trigger_type
-            )
-            candidates = find_trigger_nodes(self.graph, wanted) or find_trigger_nodes(
-                self.graph
-            )
+            wanted = "trigger.manual" if self.run.trigger_type == "manual" else _TRIGGER_PREFIX + self.run.trigger_type
+            candidates = find_trigger_nodes(self.graph, wanted) or find_trigger_nodes(self.graph)
             node = candidates[0] if candidates else None
         if node is None:
             return "The flow has no trigger node to start from."
@@ -1391,9 +1322,7 @@ class FlowWalker:
         if refusal is not None:
             # A trigger never goes through _dispatch: an imported schedule
             # awaiting review would otherwise fire as converted.
-            await self._record_step(
-                node, status="failed", outputs={}, tainted=False, error=refusal
-            )
+            await self._record_step(node, status="failed", outputs={}, tainted=False, error=refusal)
             return refusal
 
         # The trigger step's outputs must be the kind's DECLARED variables —
@@ -1404,24 +1333,16 @@ class FlowWalker:
         payload = dict(self.run.trigger_payload or {})
         kind_def = get_node_kind(node.get("kind") or "")
         declared = {v.name for v in kind_def.output_variables} if kind_def else set()
-        outputs = (
-            payload
-            if payload and set(payload.keys()) <= declared
-            else {"payload": payload}
-        )
+        outputs = payload if payload and set(payload.keys()) <= declared else {"payload": payload}
         tainted = self.run.trigger_type in UNTRUSTED_TRIGGER_TYPES or bool(
             (self.run.trigger_context or {}).get("untrusted")
         )
-        await self._record_step(
-            node, status="completed", outputs=outputs, tainted=tainted
-        )
+        await self._record_step(node, status="completed", outputs=outputs, tainted=tainted)
         self._enqueue_targets(node["id"], ["out"], None)
         self.state["started"] = True
         self._persist_state()
         await self.db.commit()
-        await publish_flow_run_update(
-            self.run, node_id=node["id"], node_status="completed"
-        )
+        await publish_flow_run_update(self.run, node_id=node["id"], node_status="completed")
         return None
 
     def _import_review_refusal(self, node: dict) -> str | None:
@@ -1438,10 +1359,7 @@ class FlowWalker:
                         break
         if not pending:
             return None
-        return (
-            "This imported node has not been reviewed yet: "
-            f"{pending[0]} Clear its review notes once it is fixed."
-        )
+        return f"This imported node has not been reviewed yet: {pending[0]} Clear its review notes once it is fixed."
 
     async def _complete(self) -> BurstOutcome:
         run = self.run
@@ -1463,7 +1381,8 @@ class FlowWalker:
 
     async def _skip_paused_by_owner(self) -> BurstOutcome:
         """End a queued run of a flow whose owner is deactivated."""
-        from app.services.assignment_pause import FLOW_OWNER_DEACTIVATED_RUN_ERROR
+        from app.services.assignment_pause import \
+            FLOW_OWNER_DEACTIVATED_RUN_ERROR
 
         run = self.run
         run.status = FLOW_RUN_STATUS_SKIPPED
@@ -1524,9 +1443,7 @@ class FlowWalker:
         await publish_flow_run_update(run)
         return BurstOutcome(kind="failed", error=error)
 
-    async def _settle_trigger_work_item(
-        self, *, failed: bool, skipped: bool = False
-    ) -> None:
+    async def _settle_trigger_work_item(self, *, failed: bool, skipped: bool = False) -> None:
         """Close the loop on a `trigger.work_item` run.
 
         The poller claimed the item before starting this run; the run's end
@@ -1570,16 +1487,12 @@ class FlowWalker:
                 await complete_work_item(
                     str(item_id),
                     user_id=str(self.user.id),
-                    result=(self.run.result_summary or "Completed by flow run.")[
-                        :4000
-                    ],
+                    result=(self.run.result_summary or "Completed by flow run.")[:4000],
                     status="done",
                     writer=writer,
                 )
         except Exception:
-            logger.exception(
-                "Flow run %s could not settle work item %s", self.run.id, item_id
-            )
+            logger.exception("Flow run %s could not settle work item %s", self.run.id, item_id)
 
     async def _final_summary(self) -> str:
         return (await final_step_output(self.db, self.run.id))[:2000]
@@ -1594,8 +1507,7 @@ class FlowWalker:
         parent_execution = (
             await self.db.execute(
                 select(OrchestrationExecution).where(
-                    OrchestrationExecution.dedup_key
-                    == f"flow_run:{self.run.parent_run_id}"
+                    OrchestrationExecution.dedup_key == f"flow_run:{self.run.parent_run_id}"
                 )
             )
         ).scalar_one_or_none()
@@ -1630,9 +1542,7 @@ class FlowWalker:
         # and the run burns MAX_STEPS_PER_RUN doing nothing. When the queue
         # holds nothing but waiting merges, the loop IS the remaining work —
         # advance it first.
-        if queue and all(
-            (self.nodes.get(q, {}).get("kind") or "") == "util.merge" for q in queue
-        ):
+        if queue and all((self.nodes.get(q, {}).get("kind") or "") == "util.merge" for q in queue):
             loop_id = self._innermost_unfinished_loop()
             if loop_id is not None:
                 return loop_id
@@ -1682,9 +1592,7 @@ class FlowWalker:
         """
         unfinished = [
             (int(loop_state.get("armed") or 0), position, loop_id)
-            for position, (loop_id, loop_state) in enumerate(
-                self.state["loops"].items()
-            )
+            for position, (loop_id, loop_state) in enumerate(self.state["loops"].items())
             if not loop_state.get("done")
         ]
         return max(unfinished)[2] if unfinished else None
@@ -1699,11 +1607,7 @@ class FlowWalker:
         queue: list[str] = self.state["queue"]
         for handle in handles:
             for edge in _edges_from(self.graph, node_id, handle):
-                if (
-                    handle == "case"
-                    and switch_case is not None
-                    and (edge.get("label") or "") != switch_case
-                ):
+                if handle == "case" and switch_case is not None and (edge.get("label") or "") != switch_case:
                     continue
                 if handle == "handover" and handover_types is not None:
                     label = (edge.get("label") or "").strip().lower()
@@ -1770,10 +1674,7 @@ class FlowWalker:
         # wait for the debug endpoint to release (continue or step). The
         # release re-enters exactly here with the one-shot skip flag set.
         skip_bp = self.state.pop("skip_breakpoint_once", None)
-        if skip_bp != node_id and (
-            (node.get("config") or {}).get("breakpoint")
-            or self.state.get("step_mode")
-        ):
+        if skip_bp != node_id and ((node.get("config") or {}).get("breakpoint") or self.state.get("step_mode")):
             self.state["queue"] = [node_id, *self.state["queue"]]
             self.state["waiting"] = {
                 "kind": "breakpoint",
@@ -1793,11 +1694,7 @@ class FlowWalker:
         # doing their own rendering with their own semantics.
         step_input: dict | None = None
         try:
-            raw_config = {
-                k: v
-                for k, v in (node.get("config") or {}).items()
-                if k != "shape"
-            }
+            raw_config = {k: v for k, v in (node.get("config") or {}).items() if k != "shape"}
             if self._renderer is not None and raw_config:
                 rendered, _tainted = self._renderer.render_value(raw_config)
                 step_input = _truncate_for_journal(rendered)
@@ -1807,7 +1704,8 @@ class FlowWalker:
             step_input = None
         self._step_input = step_input
 
-        from app.services.langfuse_tracing import end_span, start_flow_node_span
+        from app.services.langfuse_tracing import (end_span,
+                                                   start_flow_node_span)
 
         node_span = start_flow_node_span(
             self._trace_ctx,
@@ -1857,9 +1755,7 @@ class FlowWalker:
             self.run.status = FLOW_RUN_STATUS_AWAITING
             self._persist_state()
             await self.db.commit()
-            await publish_flow_run_update(
-                self.run, node_id=node_id, node_status="running"
-            )
+            await publish_flow_run_update(self.run, node_id=node_id, node_status="running")
             wake_at = result.park.get("wake_at")
             return BurstOutcome(
                 kind="park",
@@ -1867,9 +1763,7 @@ class FlowWalker:
             )
 
         if result.error is not None:
-            return await self._route_error(
-                node, result.error, step, fatal=result.fatal
-            )
+            return await self._route_error(node, result.error, step, fatal=result.fatal)
 
         await self._finish_node(node, result, step)
         if result.halt:
@@ -1880,9 +1774,7 @@ class FlowWalker:
             return await self._complete()
         return None
 
-    async def _finish_node(
-        self, node: dict, result: _NodeResult, step: FlowRunStep
-    ) -> None:
+    async def _finish_node(self, node: dict, result: _NodeResult, step: FlowRunStep) -> None:
         tainted = bool(result.outputs.pop("_tainted", False))
         self._finalize_step(
             step,
@@ -1892,18 +1784,14 @@ class FlowWalker:
             warning=result.warning,
             warning_kind=result.warning_kind,
         )
-        self._enqueue_targets(
-            node["id"], result.next_handles, result.switch_case, result.handover_types
-        )
+        self._enqueue_targets(node["id"], result.next_handles, result.switch_case, result.handover_types)
         self._persist_state()
         await self.db.commit()
         # AFTER the commit: the documents an Add-to-workset node wrote are now
         # durable, so a worker that picks the job up will find its row. Queuing
         # before this point is the race the tool path was fixed for.
         await self._flush_workset_queue()
-        await publish_flow_run_update(
-            self.run, node_id=node["id"], node_status="completed"
-        )
+        await publish_flow_run_update(self.run, node_id=node["id"], node_status="completed")
 
     async def _flush_workset_queue(self) -> None:
         """Hand this burst's freshly written workset documents to the embedder.
@@ -1929,9 +1817,7 @@ class FlowWalker:
         self.pending_workset_auto_items.clear()
         from app.services.workset import AddOutcome, queue_pending
 
-        await queue_pending(
-            AddOutcome(pending_documents=pending, auto_pass_items=auto_items)
-        )
+        await queue_pending(AddOutcome(pending_documents=pending, auto_pass_items=auto_items))
 
     async def _route_error(
         self, node: dict, error: str, step: FlowRunStep, *, fatal: bool = False
@@ -1948,9 +1834,7 @@ class FlowWalker:
         )
         if not error_edges:
             # _fail commits — the step's terminal state rides that commit.
-            return await self._fail(
-                f"Step `{node.get('label') or node_id}` failed: {error}"
-            )
+            return await self._fail(f"Step `{node.get('label') or node_id}` failed: {error}")
         self._enqueue_targets(node_id, ["error"], None)
         self._persist_state()
         await self.db.commit()
@@ -2069,7 +1953,9 @@ class FlowWalker:
 
     async def _dispatch_or_intercept(self, node: dict, kind: str, step_input: dict | None) -> _NodeResult:
         """Run the node, unless the run's sandbox session answers it (#8255)."""
-        from app.services.health.sandbox.flows import STATE_KEY, flow_burst_session, intercept_flow_node
+        from app.services.health.sandbox.flows import (STATE_KEY,
+                                                       flow_burst_session,
+                                                       intercept_flow_node)
         from app.services.health.sandbox.session import sandbox_session
 
         if not self._sandbox_read:
@@ -2108,7 +1994,8 @@ class FlowWalker:
         """Carry the burst's sandbox counts onto the run and its report row."""
         if self._sandbox is None:
             return
-        from app.services.health.sandbox.flows import STATE_KEY, burst_report, record_flow_report
+        from app.services.health.sandbox.flows import (STATE_KEY, burst_report,
+                                                       record_flow_report)
 
         self.state[STATE_KEY] = burst_report(self._sandbox_base, self._sandbox)
         self._persist_state()
@@ -2218,9 +2105,7 @@ class FlowWalker:
         if kind.startswith("capability."):
             # Defensive: capabilities are wiring, not steps — nothing should
             # ever enqueue one (their only edges leave their `provides` port).
-            return _NodeResult(
-                error="Capability nodes attach to agents; they never execute."
-            )
+            return _NodeResult(error="Capability nodes attach to agents; they never execute.")
         return _NodeResult(
             error=f"Node kind `{kind}` cannot be executed."
             + (" Re-map this imported node first." if kind == "unresolved" else "")
@@ -2242,9 +2127,7 @@ class FlowWalker:
         from app.services.agent_chat import run_agent_chat
 
         agent_id = config.get("agent_id")
-        agent = (
-            await self.db.execute(select(Agent).where(Agent.id == agent_id))
-        ).scalar_one_or_none()
+        agent = (await self.db.execute(select(Agent).where(Agent.id == agent_id))).scalar_one_or_none()
         if agent is None:
             return _NodeResult(error="The configured agent no longer exists.")
 
@@ -2273,14 +2156,8 @@ class FlowWalker:
         # A Tool node offers built-ins AND custom tools in one select; the
         # `builtin:` prefix (set by the catalog source) is what tells them
         # apart, since built-in ids are names, not UUIDs.
-        wired_builtin_tools = [
-            v.removeprefix("builtin:")
-            for v in wired["tools"]
-            if v.startswith("builtin:")
-        ]
-        wired_custom_tools = [
-            v for v in wired["tools"] if not v.startswith("builtin:")
-        ]
+        wired_builtin_tools = [v.removeprefix("builtin:") for v in wired["tools"] if v.startswith("builtin:")]
+        wired_custom_tools = [v for v in wired["tools"] if not v.startswith("builtin:")]
         # Coordination nodes (shared state / work items) grant their tools and
         # carry the sharing contract: a common key namespace, teammate peers.
         (
@@ -2295,19 +2172,13 @@ class FlowWalker:
         # runs without what it was wired for.
         session_workspace_id = None
         if (knowledge_ref := self._wired_workspace_ref(node["id"])) is not None:
-            session_workspace_id = (
-                await resolve_workspace_scope(self.db, self.user, knowledge_ref)
-            ).id
+            session_workspace_id = (await resolve_workspace_scope(self.db, self.user, knowledge_ref)).id
         work_item_workspace_id = None
         if work_item_workspace_ref is not None:
             # Resolved and failing closed exactly like the shared-state scope:
             # the fallback would be an unscoped queue, and quietly merging one
             # workspace's backlog into the global one is a leak.
-            work_item_workspace_id = (
-                await resolve_workspace_scope(
-                    self.db, self.user, work_item_workspace_ref
-                )
-            ).id
+            work_item_workspace_id = (await resolve_workspace_scope(self.db, self.user, work_item_workspace_ref)).id
         if workspace_ref is not None:
             # The workspace scope is the only one that needs the database, and
             # the only one that can FAIL. Resolution raises on missing,
@@ -2316,9 +2187,7 @@ class FlowWalker:
             # fallback would reach for is the un-namespaced global namespace,
             # and collapsing an isolated namespace into the shared one is a
             # data-leak shape rather than a degradation.
-            workspace = await resolve_workspace_scope(
-                self.db, self.user, workspace_ref
-            )
+            workspace = await resolve_workspace_scope(self.db, self.user, workspace_ref)
             shared_state_namespace = workspace_namespace(workspace.id)
         # The run budget for THIS agent, nearest layer first: a Budget
         # node wired to this agent node, then the budget the calling flow
@@ -2333,14 +2202,10 @@ class FlowWalker:
         session_workset = await self._resolved_workset(node["id"])
         if session_workset is not None and "workset" not in coord_tools:
             coord_tools = [*coord_tools, "workset"]
-        session_builtin_tool_ids = _union(
-            agent.builtin_tool_ids, wired_builtin_tools + coord_tools
-        )
+        session_builtin_tool_ids = _union(agent.builtin_tool_ids, wired_builtin_tools + coord_tools)
         session_custom_tool_ids = _union(agent.custom_tool_ids, wired_custom_tools)
         session_skill_ids = _union(agent.skill_ids, wired["skills"])
-        session_knowledge_base_ids = _union(
-            agent.knowledge_base_ids, wired["knowledge_bases"]
-        )
+        session_knowledge_base_ids = _union(agent.knowledge_base_ids, wired["knowledge_bases"])
         # The agent's integrations live as {provider: [ids]} bindings; the
         # session override takes a flat id list, so flatten before the union.
         own_integration_ids = [
@@ -2349,9 +2214,7 @@ class FlowWalker:
             for item in (values if isinstance(values, (list, tuple)) else [values])
             if item
         ]
-        session_integration_ids = _union(
-            own_integration_ids, wired["integrations"]
-        )
+        session_integration_ids = _union(own_integration_ids, wired["integrations"])
 
         prompt = self._render(config.get("prompt") or "", wrap=True)
         persona_override = (config.get("persona_override") or "").strip() or None
@@ -2382,13 +2245,10 @@ class FlowWalker:
         # peers to transfer-typed ones. Unlabelled edges leave chat behaviour
         # untouched (no constraint).
         _handover_labels = {
-            (e.get("label") or "").strip().lower()
-            for e in _edges_from(self.graph, node["id"], "handover")
+            (e.get("label") or "").strip().lower() for e in _edges_from(self.graph, node["id"], "handover")
         }
         _handover_labels.discard("")
-        allowed_handover_types = (
-            frozenset(_handover_labels) if _handover_labels else None
-        )
+        allowed_handover_types = frozenset(_handover_labels) if _handover_labels else None
 
         # "On delegate" attachments: capability nodes wired into the
         # agent's on_delegate socket. Each delegation the agent makes emits
@@ -2398,10 +2258,7 @@ class FlowWalker:
             if (cap_edge.get("target_handle") or "") != "on_delegate":
                 continue
             cap_source = self.nodes.get(cap_edge.get("source") or "")
-            if (
-                isinstance(cap_source, dict)
-                and (cap_source.get("kind") or "") == "capability.on_delegate"
-            ):
+            if isinstance(cap_source, dict) and (cap_source.get("kind") or "") == "capability.on_delegate":
                 on_delegate_configs.append(cap_source.get("config") or {})
 
         delegations: list[dict] = []
@@ -2471,27 +2328,17 @@ class FlowWalker:
             if fields is not None:
                 outputs["fields"] = fields
         if delegations:
-            outputs["delegations"] = [
-                {**d, "task": (d.get("task") or "")[:500]} for d in delegations
-            ]
+            outputs["delegations"] = [{**d, "task": (d.get("task") or "")[:500]} for d in delegations]
             # An attachment emits at spawn (task info, now), at completion
             # (the RESULT, later — registered on the task and fired by the
             # sub-agent completion path), or both.
-            spawn_cfgs = [
-                c for c in on_delegate_configs
-                if (c.get("emit_on") or "spawn") in ("spawn", "both")
-            ]
+            spawn_cfgs = [c for c in on_delegate_configs if (c.get("emit_on") or "spawn") in ("spawn", "both")]
             completion_cfgs = [
-                c for c in on_delegate_configs
-                if (c.get("emit_on") or "spawn") in ("completion", "both")
+                c for c in on_delegate_configs if (c.get("emit_on") or "spawn") in ("completion", "both")
             ]
-            outputs["delegation_events"] = await self._emit_delegation_events(
-                spawn_cfgs, delegations
-            )
+            outputs["delegation_events"] = await self._emit_delegation_events(spawn_cfgs, delegations)
             if completion_cfgs:
-                await self._register_completion_emissions(
-                    completion_cfgs, delegations
-                )
+                await self._register_completion_emissions(completion_cfgs, delegations)
 
         # ── The unified handover contract ────────────────────────
         # EVERY handover the agent performed — consult, delegate, transfer —
@@ -2503,9 +2350,7 @@ class FlowWalker:
         # The chat layer's delegation tee already mirrors spawns into
         # `handovers` chronologically; this fallback only covers layers (or
         # test fakes) that fill delegations_out alone. Dedup by task_id.
-        seen_tasks = {
-            o.get("task_id") for o in occurrences if o.get("task_id")
-        }
+        seen_tasks = {o.get("task_id") for o in occurrences if o.get("task_id")}
         for d in delegations:
             if d.get("task_id") and d.get("task_id") in seen_tasks:
                 continue
@@ -2520,9 +2365,7 @@ class FlowWalker:
             )
         # Compatibility: an agent-chat layer (or a test fake) that only
         # returns handover_agent_id still yields a transfer occurrence.
-        if handover_agent_id and not any(
-            o.get("type") == "transfer" for o in occurrences
-        ):
+        if handover_agent_id and not any(o.get("type") == "transfer" for o in occurrences):
             occurrences.append(
                 {
                     "type": "transfer",
@@ -2531,9 +2374,7 @@ class FlowWalker:
                     "reason": "",
                 }
             )
-        handover_types = frozenset(
-            str(o.get("type") or "") for o in occurrences
-        ) | frozenset(
+        handover_types = frozenset(str(o.get("type") or "") for o in occurrences) | frozenset(
             "mandatory_transfer" for o in occurrences if o.get("mandatory")
         )
         if occurrences:
@@ -2568,26 +2409,14 @@ class FlowWalker:
         if self._trigger_files_cache is not None:
             return self._trigger_files_cache
         metas = (self.run.trigger_payload or {}).get("files") or []
-        ids = [
-            _coerce_uuid(m.get("file_id"))
-            for m in metas
-            if isinstance(m, dict) and m.get("file_id")
-        ]
+        ids = [_coerce_uuid(m.get("file_id")) for m in metas if isinstance(m, dict) and m.get("file_id")]
         ids = [i for i in ids if i is not None]
         refs: list = []
         if ids:
             from app.llm.base import FileRef
             from app.models.file_attachment import FileAttachment
 
-            rows = (
-                (
-                    await self.db.execute(
-                        select(FileAttachment).where(FileAttachment.id.in_(ids))
-                    )
-                )
-                .scalars()
-                .all()
-            )
+            rows = (await self.db.execute(select(FileAttachment).where(FileAttachment.id.in_(ids)))).scalars().all()
             refs = [FileRef.from_attachment(fa) for fa in rows]
         self._trigger_files_cache = refs
         return refs
@@ -2646,18 +2475,14 @@ class FlowWalker:
                 # First wired node wins the scope, `global` included.
                 if not scope_resolved:
                     scope_resolved = True
-                    scope = (
-                        config.get("scope") or COORDINATION_SCOPE_DEFAULT
-                    ).strip()
+                    scope = (config.get("scope") or COORDINATION_SCOPE_DEFAULT).strip()
                     if scope == COORDINATION_SCOPE_RUN:
                         namespace = f"flow-run:{self.run.id}"
                     elif scope == COORDINATION_SCOPE_FLOW:
                         namespace = f"flow:{self.run.flow_id}"
                     elif scope == COORDINATION_SCOPE_WORKSPACE:
                         # Resolved by the caller — see the docstring.
-                        workspace_ref = str(
-                            config.get("workspace_id") or ""
-                        ).strip()
+                        workspace_ref = str(config.get("workspace_id") or "").strip()
                     elif scope != COORDINATION_SCOPE_GLOBAL:
                         # FAIL CLOSED on a scope this code does not know.
                         #
@@ -2671,8 +2496,7 @@ class FlowWalker:
                         # the scopes exists specifically to isolate.
                         raise WorkspaceScopeError(
                             "unknown_scope",
-                            f"Unknown shared-state scope '{scope}'. Valid "
-                            f"scopes: {', '.join(COORDINATION_SCOPES)}.",
+                            f"Unknown shared-state scope '{scope}'. Valid scopes: {', '.join(COORDINATION_SCOPES)}.",
                         )
             elif handle == "work_items" and kind == "capability.work_items":
                 if "work_items" not in extra_tools:
@@ -2680,9 +2504,7 @@ class FlowWalker:
                 # First wired node wins, as for the peers below; the validator
                 # warns when a second is attached.
                 if work_item_workspace_ref is None:
-                    work_item_workspace_ref = (
-                        str(config.get("workspace_id") or "").strip() or None
-                    )
+                    work_item_workspace_ref = str(config.get("workspace_id") or "").strip() or None
                 declared = config.get("peer_agent_ids")
                 if isinstance(declared, list):
                     peers.extend(str(p) for p in declared if p)
@@ -2745,9 +2567,7 @@ class FlowWalker:
         workspace_ref = binding.pop("workspace_ref", None)
         if workspace_ref is None:
             return binding
-        workspace = await resolve_workspace_scope(
-            self.db, self.user, workspace_ref
-        )
+        workspace = await resolve_workspace_scope(self.db, self.user, workspace_ref)
         # The typed column, not `scope_ref`: `ck_worksets_workspace_scope`
         # requires exactly this pairing.
         binding["workspace_id"] = workspace.id
@@ -2776,10 +2596,7 @@ class FlowWalker:
             if source.get("kind") != "capability.workset":
                 continue
             config = source.get("config") or {}
-            scope = (
-                str(config.get("scope") or COORDINATION_SCOPE_DEFAULT).strip()
-                or COORDINATION_SCOPE_DEFAULT
-            )
+            scope = str(config.get("scope") or COORDINATION_SCOPE_DEFAULT).strip() or COORDINATION_SCOPE_DEFAULT
             # `run` and `flow` need the id they are scoped to; the service
             # refuses a non-global scope without one rather than letting every
             # run share a corpus.
@@ -2801,8 +2618,7 @@ class FlowWalker:
             elif scope != COORDINATION_SCOPE_GLOBAL:
                 raise WorkspaceScopeError(
                     "unknown_scope",
-                    f"Unknown workset scope '{scope}'. Valid scopes: "
-                    f"{', '.join(COORDINATION_SCOPES)}.",
+                    f"Unknown workset scope '{scope}'. Valid scopes: {', '.join(COORDINATION_SCOPES)}.",
                 )
             expires_at = None
             retention = _as_int(config.get("retention_hours"))
@@ -2918,9 +2734,7 @@ class FlowWalker:
 
         left = self._render(config.get("left") or "")
         right = self._render(config.get("right") or "")
-        verdict = evaluate_operator(
-            left.text, config.get("operator") or "equals", right.text
-        )
+        verdict = evaluate_operator(left.text, config.get("operator") or "equals", right.text)
         return _NodeResult(
             outputs={"result": verdict, "_tainted": left.tainted or right.tainted},
             next_handles=["true" if verdict else "false"],
@@ -2938,10 +2752,7 @@ class FlowWalker:
             # outputs too.
             raw = config.get("cases") or {}
             cases = (
-                {
-                    str(name): self._render(_to_text(description)).text
-                    for name, description in raw.items()
-                }
+                {str(name): self._render(_to_text(description)).text for name, description in raw.items()}
                 if isinstance(raw, dict)
                 else {}
             )
@@ -2997,14 +2808,11 @@ class FlowWalker:
         dropped because the provider was down.
         """
         from app.llm.decisions import MAX_CHOICES
-        from app.services.flow_classifier import (
-            MAX_INSTRUCTIONS_CHARS,
-            MAX_LABEL_DESCRIPTION_CHARS,
-            MAX_STATE_CHARS,
-            ClassifierError,
-            classify,
-            parse_provider_id,
-        )
+        from app.services.flow_classifier import (MAX_INSTRUCTIONS_CHARS,
+                                                  MAX_LABEL_DESCRIPTION_CHARS,
+                                                  MAX_STATE_CHARS,
+                                                  ClassifierError, classify,
+                                                  parse_provider_id)
 
         model = str(config.get("model") or "").strip()
         if not model:
@@ -3023,28 +2831,19 @@ class FlowWalker:
         if not labels:
             return _NodeResult(error="Declare at least one label to classify into.")
         if len(labels) > MAX_CHOICES:
-            return _NodeResult(
-                error=f"A decision model takes at most {MAX_CHOICES} labels."
-            )
+            return _NodeResult(error=f"A decision model takes at most {MAX_CHOICES} labels.")
         content = self._render(config.get("input") or "")
         question = self._render(config.get("question") or "")
         if not content.text.strip():
             return _NodeResult(error="The content to classify is empty.")
         if not question.text.strip():
             return _NodeResult(error="The question to ask about the content is empty.")
-        tainted = (
-            content.tainted
-            or question.tainted
-            or any(r.tainted for r in labels.values())
-        )
+        tainted = content.tainted or question.tainted or any(r.tainted for r in labels.values())
         state = content.text
         warning = None
         if len(state) > MAX_STATE_CHARS:
             state = state[:MAX_STATE_CHARS]
-            warning = (
-                f"The content was cut to its first {MAX_STATE_CHARS} characters "
-                "before it was classified."
-            )
+            warning = f"The content was cut to its first {MAX_STATE_CHARS} characters before it was classified."
         try:
             decision = await classify(
                 self.db,
@@ -3052,10 +2851,7 @@ class FlowWalker:
                 model=model,
                 state=state,
                 instructions=question.text[:MAX_INSTRUCTIONS_CHARS],
-                choices={
-                    name: r.text[:MAX_LABEL_DESCRIPTION_CHARS]
-                    for name, r in labels.items()
-                },
+                choices={name: r.text[:MAX_LABEL_DESCRIPTION_CHARS] for name, r in labels.items()},
                 user_id=str(self.user.id),
             )
         except ClassifierError as exc:
@@ -3068,9 +2864,7 @@ class FlowWalker:
             "_tainted": tainted,
         }
         if decision.confidence < _confidence_floor(config.get("min_confidence")):
-            return _NodeResult(
-                outputs=outputs, next_handles=["default"], warning=warning
-            )
+            return _NodeResult(outputs=outputs, next_handles=["default"], warning=warning)
         return _NodeResult(
             outputs=outputs,
             # Per-label socket first (the Switch's Blueprint shape), plus the
@@ -3119,15 +2913,14 @@ class FlowWalker:
 
     async def _exec_create_work_item(self, config: dict) -> _NodeResult:
         from app.services.company_managed_writes import flow_writer
-        from app.services.work_item import WorkItemOrigin, create_work_item, list_work_items
+        from app.services.work_item import (WorkItemOrigin, create_work_item,
+                                            list_work_items)
 
         title = self._render(config.get("title") or "")
         body = self._render(config.get("body") or "")
         correlation = self._render(config.get("correlation_key") or "")
         # Catalog vocabulary → model vocabulary.
-        priority = {"normal": "medium"}.get(
-            config.get("priority") or "normal", config.get("priority") or "medium"
-        )
+        priority = {"normal": "medium"}.get(config.get("priority") or "normal", config.get("priority") or "medium")
 
         # The correlation key IS the dedup contract the field promises: an
         # open item already carrying it is reused instead of minted again
@@ -3271,9 +3064,7 @@ class FlowWalker:
             }
         )
 
-    async def _emit_delegation_events(
-        self, configs: list[dict], delegations: list[dict]
-    ) -> int:
+    async def _emit_delegation_events(self, configs: list[dict], delegations: list[dict]) -> int:
         """Emit each "On delegate" attachment's event once per delegation.
 
         Mapping templates render with a pseudo-node ``delegation`` exposing
@@ -3282,18 +3073,13 @@ class FlowWalker:
         logged and skipped — the agent's own work already succeeded, the
         signal must not fail the node.
         """
-        from app.services.flow_events import (
-            coerce_event_fields,
-            emit_flow_event,
-            get_event_type,
-        )
+        from app.services.flow_events import (coerce_event_fields,
+                                              emit_flow_event, get_event_type)
 
         if not configs or not delegations:
             return 0
         emitted = 0
-        chain_depth = (
-            int((self.run.trigger_context or {}).get("chain_depth") or 0) + 1
-        )
+        chain_depth = int((self.run.trigger_context or {}).get("chain_depth") or 0) + 1
         for cfg in configs:
             event_type = await get_event_type(self.db, cfg.get("event_type_id"))
             if event_type is None:
@@ -3313,9 +3099,7 @@ class FlowWalker:
                         if not name or mappings.get(name) is None:
                             continue
                         rendered[name] = self._render(mappings.get(name)).text
-                    payload, errors = coerce_event_fields(
-                        event_type.fields or [], rendered
-                    )
+                    payload, errors = coerce_event_fields(event_type.fields or [], rendered)
                     if errors:
                         logger.warning(
                             "On-delegate event payload mismatch: %s",
@@ -3343,9 +3127,7 @@ class FlowWalker:
                         self._renderer._outputs.pop("delegation", None)
         return emitted
 
-    async def _register_completion_emissions(
-        self, configs: list[dict], delegations: list[dict]
-    ) -> None:
+    async def _register_completion_emissions(self, configs: list[dict], delegations: list[dict]) -> None:
         """Stamp completion-emission specs onto each delegated task.
 
         A completion attachment fires when the BACKGROUND run ends — long
@@ -3356,9 +3138,8 @@ class FlowWalker:
         (with ``result`` and ``status`` finally known); the flow's other
         references are gone by then, by design.
         """
-        from sqlalchemy.orm import attributes
-
         from app.models.sub_agent_task import SubAgentTask
+        from sqlalchemy.orm import attributes
 
         task_ids = []
         for d in delegations:
@@ -3368,9 +3149,7 @@ class FlowWalker:
                 continue
         if not task_ids:
             return
-        chain_depth = (
-            int((self.run.trigger_context or {}).get("chain_depth") or 0) + 1
-        )
+        chain_depth = int((self.run.trigger_context or {}).get("chain_depth") or 0) + 1
         specs = [
             {
                 "event_type_id": str(cfg.get("event_type_id") or ""),
@@ -3386,15 +3165,7 @@ class FlowWalker:
         ]
         if not specs:
             return
-        rows = (
-            (
-                await self.db.execute(
-                    select(SubAgentTask).where(SubAgentTask.id.in_(task_ids))
-                )
-            )
-            .scalars()
-            .all()
-        )
+        rows = (await self.db.execute(select(SubAgentTask).where(SubAgentTask.id.in_(task_ids)))).scalars().all()
         for task in rows:
             meta = dict(task.metadata_json or {})
             existing = list(meta.get("flow_completion_emissions") or [])
@@ -3411,19 +3182,13 @@ class FlowWalker:
         start inside this transaction — the emitting step's commit publishes
         both the emission and the runs atomically.
         """
-        from app.services.flow_events import (
-            coerce_event_fields,
-            emit_flow_event,
-            get_event_type,
-        )
+        from app.services.flow_events import (coerce_event_fields,
+                                              emit_flow_event, get_event_type)
 
         event_type = await get_event_type(self.db, config.get("event_type_id"))
         if event_type is None:
             return _NodeResult(
-                error=(
-                    "The event type no longer exists — pick another one in "
-                    "the node's configuration."
-                )
+                error=("The event type no longer exists — pick another one in the node's configuration.")
             )
         mappings = config.get("mappings") or {}
         rendered: dict[str, str] = {}
@@ -3437,15 +3202,11 @@ class FlowWalker:
             tainted = tainted or r.tainted
         payload, errors = coerce_event_fields(event_type.fields or [], rendered)
         if errors:
-            return _NodeResult(
-                error="Event payload mismatch: " + " ".join(errors)
-            )
+            return _NodeResult(error="Event payload mismatch: " + " ".join(errors))
 
         # Emit chains inherit depth: a run this event starts carries
         # chain_depth, and its own emits go one deeper.
-        chain_depth = (
-            int((self.run.trigger_context or {}).get("chain_depth") or 0) + 1
-        )
+        chain_depth = int((self.run.trigger_context or {}).get("chain_depth") or 0) + 1
         result = await emit_flow_event(
             self.db,
             event_type=event_type,
@@ -3461,11 +3222,7 @@ class FlowWalker:
         if tainted:
             for started_id in result.started_run_ids:
                 child = (
-                    await self.db.execute(
-                        select(FlowRun).where(
-                            FlowRun.id == _coerce_uuid(started_id)
-                        )
-                    )
+                    await self.db.execute(select(FlowRun).where(FlowRun.id == _coerce_uuid(started_id)))
                 ).scalar_one_or_none()
                 if child is not None:
                     context = dict(child.trigger_context or {})
@@ -3492,10 +3249,7 @@ class FlowWalker:
         event_type = await get_event_type(self.db, config.get("event_type_id"))
         if event_type is None:
             return _NodeResult(
-                error=(
-                    "The event type no longer exists — pick another one in "
-                    "the node's configuration."
-                )
+                error=("The event type no longer exists — pick another one in the node's configuration.")
             )
         now = datetime.now(UTC)
         wake = now + timedelta(seconds=ASSIGNMENT_POLL_SECONDS)
@@ -3524,11 +3278,9 @@ class FlowWalker:
         """
         from app.core.config import settings as app_settings
         from app.models.runner import Runner
-        from app.services.runners import (
-            authorize_command,
-            command_requires_approval,
-            is_runner_online,
-        )
+        from app.services.runners import (authorize_command,
+                                          command_requires_approval,
+                                          is_runner_online)
 
         def _fail(reason: str, status: str = "failed") -> _NodeResult:
             return _NodeResult(
@@ -3565,10 +3317,7 @@ class FlowWalker:
             )
         ).scalar_one_or_none()
         if runner is None:
-            return _fail(
-                "The configured runner no longer exists (or is not visible "
-                "to the person who ran the flow)."
-            )
+            return _fail("The configured runner no longer exists (or is not visible to the person who ran the flow).")
 
         kind = str(config.get("command_kind") or "run_shell")
         payload, _tainted = (
@@ -3592,9 +3341,7 @@ class FlowWalker:
         # cancel or a dead-letter (both lock the row) either ended the run
         # first and nothing is dispatched, or waits and then gives up the
         # command it finds by run.
-        run_status = await self.db.scalar(
-            select(FlowRun.status).where(FlowRun.id == self.run.id).with_for_update()
-        )
+        run_status = await self.db.scalar(select(FlowRun.status).where(FlowRun.id == self.run.id).with_for_update())
         if run_status not in FLOW_RUN_ACTIVE_STATUSES:
             return _fail(
                 "The flow run ended before the command was dispatched.",
@@ -3611,10 +3358,7 @@ class FlowWalker:
         if status == "revoked":
             return _fail(f"Runner '{runner.name}' was revoked.")
         if status == "busy":
-            return _fail(
-                f"Runner '{runner.name}' is at its concurrent-command "
-                "capacity — try again later."
-            )
+            return _fail(f"Runner '{runner.name}' is at its concurrent-command capacity — try again later.")
 
         if str(config.get("mode") or "wait") == "dispatch":
             return _NodeResult(
@@ -3649,11 +3393,10 @@ class FlowWalker:
         Through the work-item service and its writer gate, as the flow's
         owner: an item they may not write reads as not found.
         """
-        from app.models.work_item import WORK_ITEM_STATUSES, WORK_ITEM_TERMINAL_STATUSES
+        from app.models.work_item import (WORK_ITEM_STATUSES,
+                                          WORK_ITEM_TERMINAL_STATUSES)
         from app.services.company_managed_writes import (
-            CompanyManagedWriteRefusedError,
-            flow_writer,
-        )
+            CompanyManagedWriteRefusedError, flow_writer)
         from app.services.work_item import complete_work_item, update_work_item
 
         item_ref = self._render(config.get("work_item_id") or "")
@@ -3664,22 +3407,16 @@ class FlowWalker:
             return _NodeResult(error="The work item id is not a work item id.")
         operation = (config.get("operation") or "note").strip()
         status = (config.get("status") or "").strip()
-        writer = flow_writer(
-            is_company_managed=bool(self.run.is_company_managed), flow_id=self.run.flow_id
-        )
+        writer = flow_writer(is_company_managed=bool(self.run.is_company_managed), flow_id=self.run.flow_id)
         user_id = str(self.user.id)
         try:
             if operation == "note":
                 if not text.text.strip():
                     return _NodeResult(error="The note is empty.")
-                item = await update_work_item(
-                    work_item_id, user_id=user_id, note=text.text, writer=writer
-                )
+                item = await update_work_item(work_item_id, user_id=user_id, note=text.text, writer=writer)
             elif operation == "status":
                 if status not in WORK_ITEM_STATUSES:
-                    return _NodeResult(
-                        error=f"The status must be one of: {', '.join(WORK_ITEM_STATUSES)}."
-                    )
+                    return _NodeResult(error=f"The status must be one of: {', '.join(WORK_ITEM_STATUSES)}.")
                 if status == "blocked":
                     # Blocked is black or white (#762): a text cannot be the blocker.
                     return _NodeResult(
@@ -3691,9 +3428,7 @@ class FlowWalker:
                 # Ending an item is completing it: its holder is released and
                 # its end is reported like any other completion.
                 item = (
-                    await complete_work_item(
-                        work_item_id, user_id=user_id, status=status, writer=writer
-                    )
+                    await complete_work_item(work_item_id, user_id=user_id, status=status, writer=writer)
                     if status in WORK_ITEM_TERMINAL_STATUSES
                     else await update_work_item(
                         work_item_id,
@@ -3717,9 +3452,7 @@ class FlowWalker:
         except ValueError as exc:
             return _NodeResult(error=format_exception_message(exc))
         if item is None:
-            return _NodeResult(
-                error="No work item the flow's owner may change has this id."
-            )
+            return _NodeResult(error="No work item the flow's owner may change has this id.")
         return _NodeResult(
             outputs={
                 "work_item_id": str(item.get("id") or work_item_id),
@@ -3740,9 +3473,7 @@ class FlowWalker:
         from app.api.v1.helpers import get_user_group_ids, user_visible_filter
         from app.models.fleet import Fleet
         from app.services.company_managed_writes import (
-            CompanyManagedWriteRefusedError,
-            flow_writer,
-        )
+            CompanyManagedWriteRefusedError, flow_writer)
         from app.services.shared_state import WorkspaceWriteRefusedError
         from app.services.work_item import WorkItemOrigin, create_work_item
 
@@ -3753,9 +3484,7 @@ class FlowWalker:
                 await self.db.execute(
                     select(Fleet).where(
                         Fleet.id == fleet_id,
-                        user_visible_filter(
-                            Fleet, self.user.id, group_ids, is_admin=self.user.is_admin
-                        ),
+                        user_visible_filter(Fleet, self.user.id, group_ids, is_admin=self.user.is_admin),
                     )
                 )
             ).scalar_one_or_none()
@@ -3765,18 +3494,13 @@ class FlowWalker:
         if fleet is None or fleet.is_archived:
             return _NodeResult(
                 error=(
-                    "The fleet behind this node no longer exists, is archived "
-                    "or is not visible to the flow's owner."
+                    "The fleet behind this node no longer exists, is archived or is not visible to the flow's owner."
                 )
             )
         from app.models.agent import Agent
 
         orchestrator = (
-            (
-                await self.db.execute(
-                    select(Agent).where(Agent.id == fleet.orchestrator_agent_id)
-                )
-            ).scalar_one_or_none()
+            (await self.db.execute(select(Agent).where(Agent.id == fleet.orchestrator_agent_id))).scalar_one_or_none()
             if fleet.orchestrator_agent_id is not None
             else None
         )
@@ -3784,10 +3508,7 @@ class FlowWalker:
         # never be dispatched, and a waiting run would wait for ever.
         if orchestrator is None or not orchestrator.enabled:
             return _NodeResult(
-                error=(
-                    f"The fleet '{fleet.name}' has no enabled orchestrator to "
-                    "hand work to: set one on the fleet."
-                )
+                error=(f"The fleet '{fleet.name}' has no enabled orchestrator to hand work to: set one on the fleet.")
             )
         title = self._render(config.get("title") or "")
         body = self._render(config.get("body") or "")
@@ -3795,9 +3516,7 @@ class FlowWalker:
         tainted = title.tainted or body.tainted or correlation.tainted
         if not title.text.strip():
             return _NodeResult(error="The work item needs a title.")
-        priority = {"normal": "medium"}.get(
-            config.get("priority") or "normal", config.get("priority") or "medium"
-        )
+        priority = {"normal": "medium"}.get(config.get("priority") or "normal", config.get("priority") or "medium")
         try:
             item = await create_work_item(
                 user_id=str(self.user.id),
@@ -3810,9 +3529,7 @@ class FlowWalker:
                 source="flow",
                 origin=WorkItemOrigin(flow_run_id=self.run.id),
                 dedupe=bool(correlation.text.strip()),
-                writer=flow_writer(
-                    is_company_managed=bool(self.run.is_company_managed), flow_id=self.run.flow_id
-                ),
+                writer=flow_writer(is_company_managed=bool(self.run.is_company_managed), flow_id=self.run.flow_id),
             )
         except (CompanyManagedWriteRefusedError, WorkspaceWriteRefusedError) as exc:
             return _NodeResult(error=str(exc))
@@ -3828,9 +3545,7 @@ class FlowWalker:
                     "tainted": tainted,
                 }
             )
-        return _NodeResult(
-            outputs={"work_item_id": str(item.get("id")), "_tainted": tainted}
-        )
+        return _NodeResult(outputs={"work_item_id": str(item.get("id")), "_tainted": tainted})
 
     async def _exec_workspace_add_source(self, config: dict) -> _NodeResult:
         """`action.workspace_add_source` — a text or a web page as a source.
@@ -3847,11 +3562,8 @@ class FlowWalker:
         from app.services import kb_documents
         from app.services.audit import log_audit
         from app.services.kb_helpers import enqueue_document_processing
-        from app.services.workspaces import (
-            WORKSPACE_KB_SOURCES,
-            ensure_workspace_kb,
-            workspace_kb,
-        )
+        from app.services.workspaces import (WORKSPACE_KB_SOURCES,
+                                             ensure_workspace_kb, workspace_kb)
 
         source_kind = (config.get("source_kind") or "text").strip()
         content = self._render(config.get("content") or "")
@@ -3873,12 +3585,7 @@ class FlowWalker:
             except WorkspaceScopeError as exc:
                 return _NodeResult(error=str(exc))
             if not can_manage(self.user, workspace, group_ids):
-                return _NodeResult(
-                    error=(
-                        "The flow's owner can read this workspace but not edit "
-                        "its sources."
-                    )
-                )
+                return _NodeResult(error=("The flow's owner can read this workspace but not edit its sources."))
             existed = await workspace_kb(db, workspace.id, WORKSPACE_KB_SOURCES) is not None
             kb = await ensure_workspace_kb(db, workspace, WORKSPACE_KB_SOURCES)
             if not existed:
@@ -3927,9 +3634,7 @@ class FlowWalker:
             doc_id, kb_id = str(doc.id), str(kb.id)
             await db.commit()
         await enqueue_document_processing(doc_id)
-        return _NodeResult(
-            outputs={"document_id": doc_id, "knowledge_base_id": kb_id, "_tainted": tainted}
-        )
+        return _NodeResult(outputs={"document_id": doc_id, "knowledge_base_id": kb_id, "_tainted": tainted})
 
     async def _run_document_tool(self, suite: str, tool: str, arguments: dict) -> Any:
         """Run one tool of the report or presentation suite as the flow's owner.
@@ -3946,7 +3651,8 @@ class FlowWalker:
 
             _defs, executor = build_report_tools(None, str(self.user.id))  # type: ignore[arg-type]
         else:
-            from app.services.builtin_tools.presentation import build_presentation_tools
+            from app.services.builtin_tools.presentation import \
+                build_presentation_tools
 
             _defs, executor = build_presentation_tools(None, str(self.user.id))  # type: ignore[arg-type]
         return await executor.execute_tool(ToolCall(id="flow", name=tool, arguments=arguments))
@@ -3960,9 +3666,7 @@ class FlowWalker:
         report_ref = self._render(config.get("report_id") or "")
         header, header_tainted = self._render_json(config.get("header"))
         blocks, blocks_tainted = self._render_json(config.get("blocks"))
-        tainted = (
-            title.tainted or footer.tainted or report_ref.tainted or header_tainted or blocks_tainted
-        )
+        tainted = title.tainted or footer.tainted or report_ref.tainted or header_tainted or blocks_tainted
         if not title.text.strip():
             return _NodeResult(error="The report needs a title.")
         arguments: dict[str, Any] = {
@@ -4207,7 +3911,8 @@ class FlowWalker:
 
     async def _run_evaluation_tool(self, tool: str, arguments: dict) -> tuple[Any, str | None]:
         """Run one evaluation tool as the flow's owner: ``(parsed JSON, None)`` or ``(None, error)``."""
-        from app.services.builtin_tools.evaluations import build_evaluation_tools
+        from app.services.builtin_tools.evaluations import \
+            build_evaluation_tools
         from app.tools.base import ToolCall
 
         _defs, executor = build_evaluation_tools(None, str(self.user.id))  # type: ignore[arg-type]
@@ -4336,8 +4041,10 @@ class FlowWalker:
         """
         from app.core.database import async_session
         from app.core.feature_flags import is_feature_enabled
-        from app.services.deep_investigation_chat import run_deep_investigation_turn
-        from app.services.investigation_events import build_investigation_marker
+        from app.services.deep_investigation_chat import \
+            run_deep_investigation_turn
+        from app.services.investigation_events import \
+            build_investigation_marker
 
         if not is_feature_enabled("DEEP_INVESTIGATION"):
             return _NodeResult(error="Deep Investigation is turned off on this platform.")
@@ -4368,9 +4075,7 @@ class FlowWalker:
             return _NodeResult(error=_to_text(text)[:2000] or "The investigation did not start.")
         investigation = results[0].investigation
         if investigation.status != "completed":
-            return _NodeResult(
-                error=f"The investigation ended `{investigation.status}`: {_to_text(text)[:1500]}"
-            )
+            return _NodeResult(error=f"The investigation ended `{investigation.status}`: {_to_text(text)[:1500]}")
         report = _to_text(text).replace(build_investigation_marker(str(investigation.id)), "").strip()
         return _NodeResult(
             outputs={
@@ -4380,25 +4085,17 @@ class FlowWalker:
             }
         )
 
-    async def _exec_trigger_assignment(
-        self, node: dict, config: dict
-    ) -> _NodeResult:
+    async def _exec_trigger_assignment(self, node: dict, config: dict) -> _NodeResult:
         from app.models.agent import Agent
         from app.models.assignment import Assignment
         from app.services.assignment_engine import trigger_assignment
 
         assignment = (
-            await self.db.execute(
-                select(Assignment).where(Assignment.id == config.get("assignment_id"))
-            )
+            await self.db.execute(select(Assignment).where(Assignment.id == config.get("assignment_id")))
         ).scalar_one_or_none()
         if assignment is None:
             return _NodeResult(error="The configured assignment no longer exists.")
-        agent = (
-            await self.db.execute(
-                select(Agent).where(Agent.id == assignment.agent_id)
-            )
-        ).scalar_one_or_none()
+        agent = (await self.db.execute(select(Agent).where(Agent.id == assignment.agent_id))).scalar_one_or_none()
         if agent is None:
             return _NodeResult(error="The assignment's agent no longer exists.")
 
@@ -4412,14 +4109,10 @@ class FlowWalker:
         # 403 (/code-review, 2026-08-28). Catching adds no read to the path and
         # nothing flushes the run's pending rows. The run itself still finishes
         # (FR-013) — what stops is starting *new* AI work from inside it.
+        from app.services.agentic_gate import (AI_DISABLED_CODE, refusal_code,
+                                               refusal_is_personal,
+                                               refusal_message)
         from fastapi import HTTPException
-
-        from app.services.agentic_gate import (
-            AI_DISABLED_CODE,
-            refusal_code,
-            refusal_is_personal,
-            refusal_message,
-        )
 
         try:
             run_id = await trigger_assignment(
@@ -4447,17 +4140,10 @@ class FlowWalker:
             )
         except HTTPException as exc:
             from app.services.assignment_pause import (
-                OWNER_DEACTIVATED_MESSAGE,
-                AssignmentOwnerDeactivatedError,
-            )
+                OWNER_DEACTIVATED_MESSAGE, AssignmentOwnerDeactivatedError)
 
             if isinstance(exc, AssignmentOwnerDeactivatedError):
-                return _NodeResult(
-                    error=(
-                        "This node cannot start the assignment. "
-                        f"{OWNER_DEACTIVATED_MESSAGE}"
-                    )
-                )
+                return _NodeResult(error=(f"This node cannot start the assignment. {OWNER_DEACTIVATED_MESSAGE}"))
             refusal = refusal_code(exc)
             if refusal == AI_DISABLED_CODE and refusal_is_personal(exc):
                 return _NodeResult(
@@ -4513,11 +4199,7 @@ class FlowWalker:
         tool_id = str(config.get("custom_tool_id") or "").strip()
         if not tool_id:
             return _NodeResult(error="Pick the Custom tool this node runs.")
-        tool = (
-            await self.db.execute(
-                select(CustomTool).where(CustomTool.id == tool_id)
-            )
-        ).scalar_one_or_none()
+        tool = (await self.db.execute(select(CustomTool).where(CustomTool.id == tool_id))).scalar_one_or_none()
         if tool is None or not tool.enabled:
             return _NodeResult(
                 error=(
@@ -4546,9 +4228,7 @@ class FlowWalker:
         from app.api.v1.helpers import get_user_group_ids
         from app.services.variable_resolver import load_variables
 
-        variables = await load_variables(
-            self.db, self.user.id, await get_user_group_ids(self.db, self.user.id)
-        )
+        variables = await load_variables(self.db, self.user.id, await get_user_group_ids(self.db, self.user.id))
         await load_custom_tools(
             self.db,
             [str(tool.id)],
@@ -4558,15 +4238,10 @@ class FlowWalker:
             variables=variables,
         )
         try:
-            result = await composite.execute_tool(
-                ToolCall(id="flow", name=tool.name, arguments=arguments)
-            )
+            result = await composite.execute_tool(ToolCall(id="flow", name=tool.name, arguments=arguments))
         except KeyError:
             return _NodeResult(
-                error=(
-                    "The Custom tool refused to load — check it is enabled "
-                    "and its platform variables resolve."
-                )
+                error=("The Custom tool refused to load — check it is enabled and its platform variables resolve.")
             )
         text = _to_text(result.content)
         if getattr(result, "is_error", False):
@@ -4580,9 +4255,7 @@ class FlowWalker:
     async def _flow_tool_scope(self) -> CustomToolScope:
         """Where this flow's tool names resolve (``flow_custom_tool_scope``)."""
         if self._tool_scope is None:
-            self._tool_scope = await flow_custom_tool_scope(
-                self.db, self.run.flow_id, self.user
-            )
+            self._tool_scope = await flow_custom_tool_scope(self.db, self.run.flow_id, self.user)
         return self._tool_scope
 
     async def _exec_call_tool(self, node: dict, config: dict) -> _NodeResult:
@@ -4605,7 +4278,10 @@ class FlowWalker:
         run_scope = dict(self.state.get("run_scope") or {})
         try:
             result_text = await _call_tool_by_name(
-                self.db, self.user, tool_name, arguments,
+                self.db,
+                self.user,
+                tool_name,
+                arguments,
                 scope=await self._flow_tool_scope(),
                 pin=tool_pin(config).get(tool_name),
                 run_scope=run_scope,
@@ -4630,9 +4306,7 @@ class FlowWalker:
             }
         )
 
-    async def _exec_call_tool_llm(
-        self, config: dict, llm_config: dict
-    ) -> _NodeResult:
+    async def _exec_call_tool_llm(self, config: dict, llm_config: dict) -> _NodeResult:
         """LLM mode: the model picks the tool AND its arguments.
 
         The model only ever sees the candidates the author declared, each the
@@ -4662,8 +4336,7 @@ class FlowWalker:
             missing = ", ".join(f"`{n}`" for n in unresolved) or "none configured"
             return _NodeResult(
                 error=(
-                    "None of this node's candidate tools are available to you "
-                    f"({missing}). Pick tools you can call."
+                    f"None of this node's candidate tools are available to you ({missing}). Pick tools you can call."
                 )
             )
 
@@ -4676,18 +4349,13 @@ class FlowWalker:
             # Explicit None check: `or 2` would turn a stored 0 into 2, and
             # "I set 0 and it retried twice" is a confusing bug report. The
             # selector clamps the range; this only supplies the default.
-            max_attempts=(
-                2 if _as_int(config.get("max_attempts")) is None
-                else _as_int(config.get("max_attempts"))
-            ),
+            max_attempts=(2 if _as_int(config.get("max_attempts")) is None else _as_int(config.get("max_attempts"))),
             user_id=str(self.user.id),
         )
         if not selection.ok or selection.tool_name is None:
             return _NodeResult(error=selection.error or "No tool was chosen.")
 
-        chosen = next(
-            (d for d in definitions if d.name == selection.tool_name), None
-        )
+        chosen = next((d for d in definitions if d.name == selection.tool_name), None)
         arguments = selection.arguments
         if chosen is not None and isinstance(chosen.input_schema, dict):
             arguments = coerce_tool_arguments(chosen.input_schema, arguments)
@@ -4695,9 +4363,7 @@ class FlowWalker:
         run_scope = dict(self.state.get("run_scope") or {})
         try:
             result_text = (
-                await run_offered_tool(
-                    self.db, self.user, chosen, arguments, scope=scope, run_scope=run_scope
-                )
+                await run_offered_tool(self.db, self.user, chosen, arguments, scope=scope, run_scope=run_scope)
                 if chosen is not None
                 else None
             )
@@ -4708,20 +4374,12 @@ class FlowWalker:
         if result_text is None:
             # The model chose from a list we resolved a moment ago, so this is
             # a genuine disappearance (a tool deleted mid-run), not a bad pick.
-            return _NodeResult(
-                error=(
-                    f"`{selection.tool_name}` was chosen but is no longer "
-                    "callable."
-                )
-            )
+            return _NodeResult(error=(f"`{selection.tool_name}` was chosen but is no longer callable."))
 
         reason = selection.reason
         if unresolved:
             # Never let a silently shrunken candidate list read as a clean run.
-            reason = (
-                f"{reason} (unavailable candidates skipped: "
-                f"{', '.join(unresolved)})"
-            ).strip()
+            reason = (f"{reason} (unavailable candidates skipped: {', '.join(unresolved)})").strip()
         return _NodeResult(
             outputs={
                 "result": result_text,
@@ -4764,16 +4422,8 @@ class FlowWalker:
                 llm_config=binding["llm_config"],
                 expires_at=binding["expires_at"],
                 **({"max_items": binding["max_items"]} if binding["max_items"] else {}),
-                **(
-                    {"max_content_chars": binding["max_content_chars"]}
-                    if binding["max_content_chars"]
-                    else {}
-                ),
-                **(
-                    {"max_auto_calls": binding["max_auto_calls"]}
-                    if binding.get("max_auto_calls") is not None
-                    else {}
-                ),
+                **({"max_content_chars": binding["max_content_chars"]} if binding["max_content_chars"] else {}),
+                **({"max_auto_calls": binding["max_auto_calls"]} if binding.get("max_auto_calls") is not None else {}),
             )
         except WorksetSourceError as exc:
             return None, _NodeResult(error=str(exc))
@@ -4816,10 +4466,7 @@ class FlowWalker:
                 "item_id": str(outcome.item.id),
                 "result": outcome.action,
                 "evicted": len(outcome.evicted),
-                "_tainted": (
-                    title.tainted or content.tainted or ref.tainted
-                    or occurred.tainted or url.tainted
-                ),
+                "_tainted": (title.tainted or content.tainted or ref.tainted or occurred.tainted or url.tainted),
             }
         )
 
@@ -4856,9 +4503,7 @@ class FlowWalker:
                 ],
                 "count": len(result.hits),
                 "coverage": (
-                    f"{result.note} {result.coverage.describe()}"
-                    if result.note
-                    else result.coverage.describe()
+                    f"{result.note} {result.coverage.describe()}" if result.note else result.coverage.describe()
                 ),
                 # Hits are text this platform did not author.
                 "_tainted": True,
@@ -4920,6 +4565,7 @@ class FlowWalker:
                 "complete": coverage.complete,
             }
         )
+
     async def _exec_http_request(self, config: dict) -> _NodeResult:
         from app.services.web_fetch import validate_outbound_url_async
 
@@ -4936,14 +4582,10 @@ class FlowWalker:
         if group_id:
             from app.services.relays import egress_route_for
 
-            route = await egress_route_for(
-                self.db, "flow", getattr(self.run, "flow_id", None), group_id
-            )
+            route = await egress_route_for(self.db, "flow", getattr(self.run, "flow_id", None), group_id)
             if route is None:
                 # Never sent directly in place of a route it cannot read.
-                return _NodeResult(
-                    error="The relay group this request is routed through is not valid."
-                )
+                return _NodeResult(error="The relay group this request is routed through is not valid.")
         with egress_route(route):
             try:
                 safe_url = await validate_outbound_url_async(url.text)
@@ -4955,32 +4597,26 @@ class FlowWalker:
         self, method: str, safe_url: str, headers_cfg: Any, body: Any, route: Any
     ) -> _NodeResult:
         import httpx
-
-        from app.services.web_fetch import guarded_client_options, validate_outbound_url_async
+        from app.services.web_fetch import (guarded_client_options,
+                                            validate_outbound_url_async)
 
         # A direct request connects to an address checked when the connection
         # opens (DNS rebinding); a routed one leaves from the relay instead.
         pinned = guarded_client_options(allow_private=False) if route is None else {}
         try:
-            async with egress_client(
-                timeout=30.0, follow_redirects=False, route=route, **pinned
-            ) as client:
+            async with egress_client(timeout=30.0, follow_redirects=False, route=route, **pinned) as client:
                 response = await client.request(
                     method,
                     safe_url,
                     headers=(
-                        {str(k): str(v) for k, v in headers_cfg.items()}
-                        if isinstance(headers_cfg, dict)
-                        else None
+                        {str(k): str(v) for k, v in headers_cfg.items()} if isinstance(headers_cfg, dict) else None
                     ),
                     content=body.text.encode() if body.text else None,
                 )
                 # One manual redirect hop, re-validated — never follow blind.
                 if response.is_redirect:
                     location = response.headers.get("location", "")
-                    safe_next = await validate_outbound_url_async(
-                        str(httpx.URL(safe_url).join(location))
-                    )
+                    safe_next = await validate_outbound_url_async(str(httpx.URL(safe_url).join(location)))
                     response = await client.request(method, safe_next)
         except httpx.HTTPError as exc:
             return _NodeResult(error=f"Request failed: {exc}")
@@ -5003,7 +4639,8 @@ class FlowWalker:
         return outcome
 
     async def _exec_integration(self, config: dict) -> _NodeResult:
-        from app.services.integration_tools import BindingBasis, ToolBindings, build_integration_tools
+        from app.services.integration_tools import (BindingBasis, ToolBindings,
+                                                    build_integration_tools)
         from app.tools.base import ToolCall
 
         integration_id = config.get("integration_id")
@@ -5016,9 +4653,7 @@ class FlowWalker:
         from app.models.integration import Integration
 
         integration = (
-            await self.db.execute(
-                select(Integration).where(Integration.id == integration_id)
-            )
+            await self.db.execute(select(Integration).where(Integration.id == integration_id))
         ).scalar_one_or_none()
         if integration is None:
             return _NodeResult(error="The configured integration no longer exists.")
@@ -5045,15 +4680,9 @@ class FlowWalker:
         arguments = parameters if isinstance(parameters, dict) else {}
         # The drawer's form leaves untouched optional fields as "" — sending
         # them would override provider defaults with empty strings.
-        arguments = {
-            k: v
-            for k, v in arguments.items()
-            if not (isinstance(v, str) and not v.strip())
-        }
+        arguments = {k: v for k, v in arguments.items() if not (isinstance(v, str) and not v.strip())}
         definition = next(d for d in definitions if d.name == operation)
-        arguments = coerce_tool_arguments(
-            definition.input_schema or {}, arguments
-        )
+        arguments = coerce_tool_arguments(definition.input_schema or {}, arguments)
         result = await executor.execute_tool(
             ToolCall(
                 id=f"flow-{uuid.uuid4().hex[:8]}",
@@ -5065,10 +4694,7 @@ class FlowWalker:
         text = _to_text(result.content)
         if lost := lost_context_error(lost_before, run_scope, result.is_error, text):
             return _NodeResult(error=lost)
-        if result.is_error and (
-            not result.error_returned
-            or config.get("fail_on_error_result") in (True, "true")
-        ):
+        if result.is_error and (not result.error_returned or config.get("fail_on_error_result") in (True, "true")):
             return _NodeResult(error=text)
         outputs = {"result": text, "_tainted": tainted}
         if result.is_error:
@@ -5084,7 +4710,7 @@ class FlowWalker:
             source = self.nodes.get(edge.get("source") or "")
             if not isinstance(source, dict):
                 continue
-            mode = ((source.get("config") or {}).get("handover_mode") or "detached")
+            mode = (source.get("config") or {}).get("handover_mode") or "detached"
             return "wait" if str(mode).strip() == "wait" else "detached"
         return "wait"
 
@@ -5102,26 +4728,17 @@ class FlowWalker:
             await self.db.execute(
                 select(Flow).where(
                     Flow.id == config.get("flow_id"),
-                    user_visible_filter(
-                        Flow, self.user.id, None, is_admin=self.user.is_admin
-                    ),
+                    user_visible_filter(Flow, self.user.id, None, is_admin=self.user.is_admin),
                 )
             )
         ).scalar_one_or_none()
         if flow is None:
-            return _NodeResult(
-                error="The called flow no longer exists, or you cannot access it."
-            )
+            return _NodeResult(error="The called flow no longer exists, or you cannot access it.")
         from app.services.assignment_pause import (
-            FLOW_OWNER_DEACTIVATED_MESSAGE,
-            is_paused_by_deactivated_owner,
-        )
+            FLOW_OWNER_DEACTIVATED_MESSAGE, is_paused_by_deactivated_owner)
 
         if await is_paused_by_deactivated_owner(self.db, flow):
-            return _NodeResult(
-                error="This node cannot start the flow. "
-                + FLOW_OWNER_DEACTIVATED_MESSAGE
-            )
+            return _NodeResult(error="This node cannot start the flow. " + FLOW_OWNER_DEACTIVATED_MESSAGE)
         rendered_input = self._render(config.get("input") or "", wrap=False)
         # A child whose manual trigger declares typed parameters is called
         # like a UE function: one argument per declared parameter, rendered
@@ -5130,11 +4747,7 @@ class FlowWalker:
         child_payload: dict[str, Any] = {"input": rendered_input.text}
         args_tainted = False
         child_manual = find_trigger_nodes(flow.graph or {}, "trigger.manual")
-        declared = (
-            declared_parameters(child_manual[0].get("config") or {})
-            if child_manual
-            else []
-        )
+        declared = declared_parameters(child_manual[0].get("config") or {}) if child_manual else []
         if declared:
             arguments = config.get("arguments") or {}
             rendered_args: dict[str, str] = {}
@@ -5147,9 +4760,7 @@ class FlowWalker:
                 args_tainted = args_tainted or rendered_arg.tainted
             payload, errors = coerce_parameters(declared, rendered_args)
             if errors:
-                return _NodeResult(
-                    error="Sub-flow arguments mismatch: " + " ".join(errors)
-                )
+                return _NodeResult(error="Sub-flow arguments mismatch: " + " ".join(errors))
             # Shaped as the manual trigger's DECLARED outputs so the child's
             # trigger step passes it through verbatim ({{t.payload.<name>}}).
             child_payload = {"payload": payload, "prompt": rendered_input.text}
@@ -5184,10 +4795,7 @@ class FlowWalker:
             )
         except FlowOwnerDeactivatedError:
             # Deactivated since the check above.
-            return _NodeResult(
-                error="This node cannot start the flow. "
-                + FLOW_OWNER_DEACTIVATED_MESSAGE
-            )
+            return _NodeResult(error="This node cannot start the flow. " + FLOW_OWNER_DEACTIVATED_MESSAGE)
         # Detached: the relay lives its own life — the child run is
         # created (the reconciler picks it up like any pending run) and THIS
         # run continues immediately. No park, no `output`: join later with
@@ -5218,12 +4826,7 @@ class FlowWalker:
     def _exec_delay(self, node: dict, config: dict) -> _NodeResult:
         seconds = parse_delay(_to_text(config.get("duration")))
         if seconds <= 0:
-            return _NodeResult(
-                error=(
-                    f"`{config.get('duration')}` is not a valid duration "
-                    "(use 30s, 15m, 2h, 1d)."
-                )
-            )
+            return _NodeResult(error=(f"`{config.get('duration')}` is not a valid duration (use 30s, 15m, 2h, 1d)."))
         # Passthrough output: the first inbound node's primary output.
         passthrough = ""
         source_id = ""
@@ -5233,9 +4836,7 @@ class FlowWalker:
             source_outputs = self._renderer._outputs.get(source_id)
             if source_outputs is not None:
                 source_node = self.nodes.get(source_id) or {}
-                passthrough = _primary_output(
-                    source_node.get("kind") or "", source_outputs
-                )
+                passthrough = _primary_output(source_node.get("kind") or "", source_outputs)
         wake = datetime.now(UTC) + timedelta(seconds=seconds)
         return _NodeResult(
             park={
@@ -5310,9 +4911,7 @@ class FlowWalker:
         cap = int(config.get("max_iterations") or 25)
         left = self._render(config.get("left") or "")
         right = self._render(config.get("right") or "")
-        holds = evaluate_operator(
-            left.text, config.get("operator") or "equals", right.text
-        )
+        holds = evaluate_operator(left.text, config.get("operator") or "equals", right.text)
         if holds and passes < cap:
             return _NodeResult(
                 outputs={"passes": passes, "_tainted": left.tainted or right.tainted},
@@ -5348,10 +4947,7 @@ class FlowWalker:
         # Refs inside the code body render too (documented), AFTER the
         # preamble is built from the clean inputs dict.
         rendered_code = self._render(code)
-        preamble = (
-            "import json as _json\n"
-            f"inputs = _json.loads({json.dumps(json.dumps(rendered_inputs))})\n"
-        )
+        preamble = f"import json as _json\ninputs = _json.loads({json.dumps(json.dumps(rendered_inputs))})\n"
         timeout = min(300, max(1, int(config.get("timeout") or 60)))
         try:
             result = await execute_python(
@@ -5383,7 +4979,8 @@ class FlowWalker:
         or failing expression takes the error path with the evaluator's own
         message — no LLM anywhere near this.
         """
-        from app.services.flow_expression import ExpressionError, evaluate_expression
+        from app.services.flow_expression import (ExpressionError,
+                                                  evaluate_expression)
 
         # wrap=False: untrusted markers would corrupt the expression source;
         # taint still propagates through the flag and the sandbox has no IO.
@@ -5407,12 +5004,14 @@ class FlowWalker:
         if mode == "append":
             value = f"{variables.get(name, '')}{rendered.text}"
         elif mode == "increment":
+
             def _num(text: str) -> float | int:
                 text = str(text).strip() or "0"
                 try:
                     return float(text) if "." in text else int(text)
                 except ValueError:
                     return 0
+
             total = _num(variables.get(name, 0)) + _num(rendered.text or "1")
             value = int(total) if float(total).is_integer() else total
         else:
@@ -5424,9 +5023,7 @@ class FlowWalker:
         else:
             tainted.discard(name)
         self.state["vars_tainted"] = sorted(tainted)
-        return _NodeResult(
-            outputs={"value": value, "_tainted": rendered.tainted}
-        )
+        return _NodeResult(outputs={"value": value, "_tainted": rendered.tainted})
 
     # Hard ceiling on collection reads: run state (and every downstream
     # template) carries the list, so an unbounded fleet/library must not
@@ -5447,9 +5044,7 @@ class FlowWalker:
             rendered = self._render(config.get("default") or "")
             value, tainted = rendered.text, rendered.tainted
         count = len(value) if isinstance(value, list) else 0
-        return _NodeResult(
-            outputs={"value": value, "count": count, "_tainted": tainted}
-        )
+        return _NodeResult(outputs={"value": value, "count": count, "_tainted": tainted})
 
     async def _exec_get_collection(self, config: dict) -> _NodeResult:
         """Platform collections as iterable lists.
@@ -5484,9 +5079,7 @@ class FlowWalker:
             from app.core.config import settings as app_settings
 
             if not app_settings.runners_enabled:
-                return _NodeResult(
-                    error="Runners are disabled on this platform."
-                )
+                return _NodeResult(error="Runners are disabled on this platform.")
             from app.models.runner import Runner
             from app.services.runners import is_runner_online
 
@@ -5503,40 +5096,23 @@ class FlowWalker:
         elif collection == "agents":
             from app.models.agent import Agent
 
-            items = [
-                {"id": str(a.id), "name": a.name}
-                for a in await _rows(Agent)
-            ]
+            items = [{"id": str(a.id), "name": a.name} for a in await _rows(Agent)]
         elif collection == "flows":
-            items = [
-                {"id": str(f.id), "name": f.name, "status": f.status}
-                for f in await _rows(Flow)
-            ]
+            items = [{"id": str(f.id), "name": f.name, "status": f.status} for f in await _rows(Flow)]
         elif collection == "custom_tools":
             from app.models.custom_tool import CustomTool
 
-            items = [
-                {"id": str(t.id), "name": t.name, "enabled": bool(t.enabled)}
-                for t in await _rows(CustomTool)
-            ]
+            items = [{"id": str(t.id), "name": t.name, "enabled": bool(t.enabled)} for t in await _rows(CustomTool)]
         elif collection == "knowledge_bases":
             from app.models.knowledge_base import KnowledgeBase
 
-            items = [
-                {"id": str(kb.id), "name": kb.name}
-                for kb in await _rows(KnowledgeBase)
-            ]
+            items = [{"id": str(kb.id), "name": kb.name} for kb in await _rows(KnowledgeBase)]
         elif collection == "event_types":
             from app.models.flow_event import FlowEventType
 
-            items = [
-                {"id": str(et.id), "name": et.name}
-                for et in await _rows(FlowEventType)
-            ]
+            items = [{"id": str(et.id), "name": et.name} for et in await _rows(FlowEventType)]
         else:
-            return _NodeResult(
-                error=f"Unknown collection '{collection}'."
-            )
+            return _NodeResult(error=f"Unknown collection '{collection}'.")
         return _NodeResult(outputs={"value": items, "count": len(items)})
 
     def _exec_do_once(self, node: dict) -> _NodeResult:
@@ -5589,12 +5165,8 @@ class FlowWalker:
             source_outputs = self._renderer._outputs.get(source_id)
             if source_outputs is not None:
                 source_node = self.nodes.get(source_id) or {}
-                value = _primary_output(
-                    source_node.get("kind") or "", source_outputs
-                )
-        return _NodeResult(
-            outputs={"value": value, "_tainted": self._source_taint(source_id)}
-        )
+                value = _primary_output(source_node.get("kind") or "", source_outputs)
+        return _NodeResult(outputs={"value": value, "_tainted": self._source_taint(source_id)})
 
     def _exec_gate(self, config: dict) -> _NodeResult:
         name = str(config.get("variable") or "").strip()
@@ -5627,15 +5199,11 @@ class FlowWalker:
             value = arrivals[0][1] if arrivals else ""
             # Only the arrival that actually won carries its taint through.
             winner = arrivals[0][0] if arrivals else ""
-            return _NodeResult(
-                outputs={"merged": value, "_tainted": self._source_taint(winner)}
-            )
+            return _NodeResult(outputs={"merged": value, "_tainted": self._source_taint(winner)})
 
         # wait_all / concat: hold while any non-merge work can still arrive.
         queue: list[str] = self.state["queue"]
-        producers_left = any(
-            (self.nodes.get(q, {}).get("kind") or "") != "util.merge" for q in queue
-        ) or any(
+        producers_left = any((self.nodes.get(q, {}).get("kind") or "") != "util.merge" for q in queue) or any(
             not ls.get("done") for ls in self.state["loops"].values()
         )
         if producers_left:
@@ -5649,9 +5217,7 @@ class FlowWalker:
         return _NodeResult(
             outputs={
                 "merged": merged,
-                "_tainted": self._source_taint(
-                    *(source for source, value in arrivals if value)
-                ),
+                "_tainted": self._source_taint(*(source for source, value in arrivals if value)),
             }
         )
 
@@ -5666,17 +5232,13 @@ class FlowWalker:
         try:
             parsed = json.loads(raw)
         except ValueError:
-            return _NodeResult(
-                error="The value is not valid JSON, so it has no fields to break out."
-            )
+            return _NodeResult(error="The value is not valid JSON, so it has no fields to break out.")
         if not isinstance(parsed, dict):
             return _NodeResult(
                 error="Break needs a JSON object — this value is a "
                 + ("list." if isinstance(parsed, list) else "plain value.")
             )
-        return _NodeResult(
-            outputs={"fields": parsed, "text": value.text, "_tainted": value.tainted}
-        )
+        return _NodeResult(outputs={"fields": parsed, "text": value.text, "_tainted": value.tainted})
 
     def _exec_cast(self, config: dict) -> _NodeResult:
         """`util.cast` — typed conversion where failure is a pin, not a crash."""
@@ -5727,13 +5289,9 @@ class FlowWalker:
         tainted = key.tainted
         if isinstance(options, dict) and key.text in options:
             chosen = self._render(_to_text(options[key.text]))
-            return _NodeResult(
-                outputs={"value": chosen.text, "_tainted": tainted or chosen.tainted}
-            )
+            return _NodeResult(outputs={"value": chosen.text, "_tainted": tainted or chosen.tainted})
         default = self._render(config.get("default") or "")
-        return _NodeResult(
-            outputs={"value": default.text, "_tainted": tainted or default.tainted}
-        )
+        return _NodeResult(outputs={"value": default.text, "_tainted": tainted or default.tainted})
 
     def _exec_stop(self, config: dict) -> _NodeResult:
         """`util.stop` — Return: complete the run at this node."""
@@ -5764,9 +5322,7 @@ class FlowWalker:
             if wake_at and datetime.fromisoformat(wake_at) > datetime.now(UTC):
                 # Woken early (deploy, reclaim): park again for the remainder.
                 self.run.status = FLOW_RUN_STATUS_AWAITING
-                return BurstOutcome(
-                    kind="park", wake_at=datetime.fromisoformat(wake_at)
-                )
+                return BurstOutcome(kind="park", wake_at=datetime.fromisoformat(wake_at))
             await self._finish_parked_node(
                 node,
                 waiting,
@@ -5784,20 +5340,14 @@ class FlowWalker:
 
             run_row = (
                 await self.db.execute(
-                    select(AssignmentRun).where(
-                        AssignmentRun.id == _coerce_uuid(waiting.get("assignment_run_id"))
-                    )
+                    select(AssignmentRun).where(AssignmentRun.id == _coerce_uuid(waiting.get("assignment_run_id")))
                 )
             ).scalar_one_or_none()
             if run_row is None:
-                return await self._fail_parked_node(
-                    node, waiting, "The assignment run vanished."
-                )
+                return await self._fail_parked_node(node, waiting, "The assignment run vanished.")
             if run_row.status in ("completed", "failed", "cancelled", "dismissed"):
                 if run_row.status != "completed":
-                    return await self._fail_parked_node(
-                        node, waiting, f"Assignment run ended `{run_row.status}`."
-                    )
+                    return await self._fail_parked_node(node, waiting, f"Assignment run ended `{run_row.status}`.")
                 await self._finish_parked_node(
                     node,
                     waiting,
@@ -5825,9 +5375,7 @@ class FlowWalker:
                 user_id=str(self.user.id),
             )
             if item is None:
-                return await self._fail_parked_node(
-                    node, waiting, "The work item vanished."
-                )
+                return await self._fail_parked_node(node, waiting, "The work item vanished.")
             status = item.get("status") or ""
             if status == "done":
                 await self._finish_parked_node(
@@ -5843,9 +5391,7 @@ class FlowWalker:
                 )
                 return None
             if status in ("cancelled", "blocked"):
-                return await self._fail_parked_node(
-                    node, waiting, f"The work item ended `{status}`."
-                )
+                return await self._fail_parked_node(node, waiting, f"The work item ended `{status}`.")
             # Still open / claimed / in progress: poll again.
             self.run.status = FLOW_RUN_STATUS_AWAITING
             wake = datetime.now(UTC) + timedelta(seconds=ASSIGNMENT_POLL_SECONDS)
@@ -5927,13 +5473,12 @@ class FlowWalker:
             return BurstOutcome(kind="park", wake_at=wake)
 
         if kind == "runner_command":
-            from app.models.runner import COMMAND_TERMINAL_STATUSES, RunnerCommand
+            from app.models.runner import (COMMAND_TERMINAL_STATUSES,
+                                           RunnerCommand)
 
             cmd = (
                 await self.db.execute(
-                    select(RunnerCommand).where(
-                        RunnerCommand.id == _coerce_uuid(waiting.get("command_id"))
-                    )
+                    select(RunnerCommand).where(RunnerCommand.id == _coerce_uuid(waiting.get("command_id")))
                 )
             ).scalar_one_or_none()
             if cmd is None:
@@ -5968,19 +5513,11 @@ class FlowWalker:
                             "command_id": str(cmd.id),
                             "status": cmd.status,
                             # Measured and cut off the loop: up to 16 MiB of JSON.
-                            "result": await asyncio.to_thread(
-                                bound_runner_result, cmd.result or {}
-                            ),
-                            "file_id": (
-                                str(cmd.result_file_id)
-                                if cmd.result_file_id
-                                else ""
-                            ),
+                            "result": await asyncio.to_thread(bound_runner_result, cmd.result or {}),
+                            "file_id": (str(cmd.result_file_id) if cmd.result_file_id else ""),
                             "error": cmd.error or "",
                         },
-                        next_handles=[
-                            "ok" if cmd.status == "completed" else "fail"
-                        ],
+                        next_handles=["ok" if cmd.status == "completed" else "fail"],
                     ),
                 )
                 return None
@@ -5996,9 +5533,7 @@ class FlowWalker:
             from app.models.evaluation import EvaluationRun
 
             ids = [rid for rid in (_coerce_uuid(r) for r in waiting.get("run_ids") or []) if rid is not None]
-            runs = list(
-                (await self.db.execute(select(EvaluationRun).where(EvaluationRun.id.in_(ids)))).scalars().all()
-            )
+            runs = list((await self.db.execute(select(EvaluationRun).where(EvaluationRun.id.in_(ids)))).scalars().all())
             if all(run.status in ("completed", "failed", "cancelled") for run in runs):
                 # Every run left ended (a deleted one is gone: it never ends, and none left fails the node).
                 await self._finish_parked_node(node, waiting, self._evaluation_runs_result(runs, waiting))
@@ -6011,7 +5546,8 @@ class FlowWalker:
             return BurstOutcome(kind="park", wake_at=wake)
 
         if kind == "video_render":
-            from app.models.video_studio import JOB_TERMINAL_STATUSES, VideoRender
+            from app.models.video_studio import (JOB_TERMINAL_STATUSES,
+                                                 VideoRender)
 
             render = (
                 await self.db.execute(
@@ -6037,9 +5573,7 @@ class FlowWalker:
                 )
                 return None
             if render.status in JOB_TERMINAL_STATUSES:
-                await self._finish_parked_node(
-                    node, waiting, self._video_render_result(render, waiting)
-                )
+                await self._finish_parked_node(node, waiting, self._video_render_result(render, waiting))
                 return None
             # Still queued or rendering: renders take minutes, polled.
             self.run.status = FLOW_RUN_STATUS_AWAITING
@@ -6050,38 +5584,25 @@ class FlowWalker:
 
         if kind == "flow_call":
             child = (
-                await self.db.execute(
-                    select(FlowRun).where(FlowRun.id == _coerce_uuid(waiting.get("child_run_id")))
-                )
+                await self.db.execute(select(FlowRun).where(FlowRun.id == _coerce_uuid(waiting.get("child_run_id"))))
             ).scalar_one_or_none()
             if child is None:
-                return await self._fail_parked_node(
-                    node, waiting, "The sub-flow run vanished."
-                )
+                return await self._fail_parked_node(node, waiting, "The sub-flow run vanished.")
             if child.status in FLOW_RUN_ACTIVE_STATUSES:
                 self.run.status = FLOW_RUN_STATUS_AWAITING
-                wake = datetime.now(UTC) + timedelta(
-                    seconds=FLOW_CALL_RECHECK_SECONDS
-                )
+                wake = datetime.now(UTC) + timedelta(seconds=FLOW_CALL_RECHECK_SECONDS)
                 waiting["wake_at"] = wake.isoformat()
                 self._persist_state()
                 return BurstOutcome(kind="park", wake_at=wake)
             if child.status != FLOW_RUN_STATUS_COMPLETED:
                 # A skipped child says why in its summary, never in `error`.
-                detail = child.error or (
-                    child.result_summary
-                    if child.status == FLOW_RUN_STATUS_SKIPPED
-                    else None
-                )
+                detail = child.error or (child.result_summary if child.status == FLOW_RUN_STATUS_SKIPPED else None)
                 return await self._fail_parked_node(
                     node,
                     waiting,
-                    f"Sub-flow ended `{child.status}`"
-                    + (f": {detail}" if detail else "."),
+                    f"Sub-flow ended `{child.status}`" + (f": {detail}" if detail else "."),
                 )
-            child_tainted = bool(waiting.get("tainted")) or bool(
-                (child.trigger_context or {}).get("untrusted")
-            )
+            child_tainted = bool(waiting.get("tainted")) or bool((child.trigger_context or {}).get("untrusted"))
             await self._finish_parked_node(
                 node,
                 waiting,
@@ -6097,23 +5618,17 @@ class FlowWalker:
             return None
 
         # Unknown park kind — fail loudly rather than spin.
-        return await self._fail_parked_node(
-            node, waiting, f"Unknown wait state `{kind}`."
-        )
+        return await self._fail_parked_node(node, waiting, f"Unknown wait state `{kind}`.")
 
     async def _load_parked_step(self, waiting: dict) -> FlowRunStep | None:
         step_id = waiting.get("step_id")
         if not step_id:
             return None
         return (
-            await self.db.execute(
-                select(FlowRunStep).where(FlowRunStep.id == _coerce_uuid(step_id))
-            )
+            await self.db.execute(select(FlowRunStep).where(FlowRunStep.id == _coerce_uuid(step_id)))
         ).scalar_one_or_none()
 
-    async def _finish_parked_node(
-        self, node: dict, waiting: dict, result: _NodeResult
-    ) -> None:
+    async def _finish_parked_node(self, node: dict, waiting: dict, result: _NodeResult) -> None:
         """Complete the step that parked — ONE journal row per node execution.
 
         Closing the parked row empty and recording a second completed row
@@ -6136,18 +5651,12 @@ class FlowWalker:
                 untrusted.add(node_id)
                 self.state["untrusted"] = sorted(untrusted)
         self.state["waiting"] = None
-        self._enqueue_targets(
-            node_id, result.next_handles, result.switch_case, result.handover_types
-        )
+        self._enqueue_targets(node_id, result.next_handles, result.switch_case, result.handover_types)
         self._persist_state()
         await self.db.commit()
-        await publish_flow_run_update(
-            self.run, node_id=node_id, node_status="completed"
-        )
+        await publish_flow_run_update(self.run, node_id=node_id, node_status="completed")
 
-    async def _fail_parked_node(
-        self, node: dict, waiting: dict, error: str
-    ) -> BurstOutcome | None:
+    async def _fail_parked_node(self, node: dict, waiting: dict, error: str) -> BurstOutcome | None:
         """Fail the parked step in place, then follow its error port if wired."""
         step = await self._load_parked_step(waiting)
         if step is not None:
@@ -6158,9 +5667,7 @@ class FlowWalker:
         self.state["waiting"] = None
         node_id = node["id"]
         if not _edges_from(self.graph, node_id, "error"):
-            return await self._fail(
-                f"Step `{node.get('label') or node_id}` failed: {error}"
-            )
+            return await self._fail(f"Step `{node.get('label') or node_id}` failed: {error}")
         self._enqueue_targets(node_id, ["error"], None)
         self._persist_state()
         await self.db.commit()
@@ -6208,10 +5715,10 @@ def flow_builtin_tools() -> list[tuple[Any, Any]]:
     """
     from app.services.builtin_tools.fimi_math import build_fimi_math_tool
     from app.services.builtin_tools.fimi_metrics import build_fimi_metrics_tool
-    from app.services.builtin_tools.stix import (
-        build_stix_bundle_validator_tool,
-    )
-    from app.services.builtin_tools.timeline_diff import build_timeline_diff_tool
+    from app.services.builtin_tools.stix import \
+        build_stix_bundle_validator_tool
+    from app.services.builtin_tools.timeline_diff import \
+        build_timeline_diff_tool
     from app.tools.base import CallableToolExecutor, ToolDefinition
 
     pairs: list[tuple[Any, Any]] = []
@@ -6230,9 +5737,7 @@ def flow_builtin_tools() -> list[tuple[Any, Any]]:
     async def _web_fetch(url: str, max_chars: int = 20000) -> str:
         from app.services.web_fetch import fetch_and_extract
 
-        result = await fetch_and_extract(
-            str(url), max_chars=min(max(int(max_chars), 1000), 80000)
-        )
+        result = await fetch_and_extract(str(url), max_chars=min(max(int(max_chars), 1000), 80000))
         return _to_text(getattr(result, "content", None) or result)
 
     web_executor.register("web_fetch", _web_fetch)
@@ -6240,9 +5745,7 @@ def flow_builtin_tools() -> list[tuple[Any, Any]]:
         (
             ToolDefinition(
                 name="web_fetch",
-                description=(
-                    "Fetch a URL and extract its readable text content."
-                ),
+                description=("Fetch a URL and extract its readable text content."),
                 input_schema={
                     "type": "object",
                     "properties": {
@@ -6283,14 +5786,10 @@ async def custom_tool_scope_of(db: AsyncSession, user: User) -> CustomToolScope:
     for an admin, the rule of the builder's pickers)."""
     from app.api.v1.helpers import get_user_group_ids
 
-    return CustomToolScope(
-        user.id, tuple(await get_user_group_ids(db, user.id)), user.is_admin
-    )
+    return CustomToolScope(user.id, tuple(await get_user_group_ids(db, user.id)), user.is_admin)
 
 
-async def flow_custom_tool_scope(
-    db: AsyncSession, flow_id: uuid.UUID, runner: User
-) -> CustomToolScope:
+async def flow_custom_tool_scope(db: AsyncSession, flow_id: uuid.UUID, runner: User) -> CustomToolScope:
     """Where the tool names a flow stores resolve, whoever runs it.
 
     A name is picked in the builder among its writer's tools, and what a flow
@@ -6300,11 +5799,7 @@ async def flow_custom_tool_scope(
     does, so their tools do not come first), and its owner's reach for any
     other flow.
     """
-    row = (
-        await db.execute(
-            select(Flow.user_id, Flow.is_company_managed).where(Flow.id == flow_id)
-        )
-    ).one_or_none()
+    row = (await db.execute(select(Flow.user_id, Flow.is_company_managed).where(Flow.id == flow_id))).one_or_none()
     return await custom_tool_scope_for_flow(
         db,
         owner_id=row.user_id if row is not None else None,
@@ -6327,9 +5822,7 @@ async def custom_tool_scope_for_flow(
         return CustomToolScope(None, (), True)
     owner = None
     if owner_id is not None and owner_id != fallback.id:
-        owner = (
-            await db.execute(select(User).where(User.id == owner_id))
-        ).scalar_one_or_none()
+        owner = (await db.execute(select(User).where(User.id == owner_id))).scalar_one_or_none()
     return await custom_tool_scope_of(db, owner or fallback)
 
 
@@ -6355,17 +5848,13 @@ class CustomToolLoadError(ToolResolutionError):
     loader failure), so neither it nor a same-named integration tool runs."""
 
     def __init__(self, name: str) -> None:
-        super().__init__(
-            f"The custom tool `{name}` could not be loaded; check that it has "
-            "code to run."
-        )
+        super().__init__(f"The custom tool `{name}` could not be loaded; check that it has code to run.")
         self.name = name
 
 
 def ambiguous_tool_message(name: str) -> str:
     return (
-        f"More than one custom tool this flow can use is named `{name}`; "
-        "give them distinct names so it designates one."
+        f"More than one custom tool this flow can use is named `{name}`; give them distinct names so it designates one."
     )
 
 
@@ -6373,9 +5862,7 @@ def unavailable_tool_message(name: str) -> str:
     return f"No tool named `{name}` is available to this flow."
 
 
-def _name_tier(
-    tool: Any, scope: CustomToolScope, admin_owner_ids: set[uuid.UUID]
-) -> int:
+def _name_tier(tool: Any, scope: CustomToolScope, admin_owner_ids: set[uuid.UUID]) -> int:
     """The tier a tool sits in: *scope*'s own, company-managed, an admin's,
     anyone else's.
 
@@ -6397,9 +5884,7 @@ def _reach_filter(scope: CustomToolScope):
     from app.api.v1.helpers import user_visible_filter
     from app.models.custom_tool import CustomTool
 
-    return user_visible_filter(
-        CustomTool, scope.user_id, list(scope.group_ids), is_admin=scope.is_admin
-    )
+    return user_visible_filter(CustomTool, scope.user_id, list(scope.group_ids), is_admin=scope.is_admin)
 
 
 async def resolve_custom_tools_by_name(
@@ -6433,20 +5918,12 @@ async def resolve_custom_tools_by_name(
     other_owner_ids = {
         tool.user_id
         for tool in rows
-        if tool.user_id is not None
-        and tool.user_id != scope.user_id
-        and not tool.is_company_managed
+        if tool.user_id is not None and tool.user_id != scope.user_id and not tool.is_company_managed
     }
     admin_owner_ids: set[uuid.UUID] = set()
     if other_owner_ids:
         admin_owner_ids = set(
-            (
-                await db.execute(
-                    select(User.id).where(
-                        User.id.in_(other_owner_ids), User.role == "admin"
-                    )
-                )
-            )
+            (await db.execute(select(User.id).where(User.id.in_(other_owner_ids), User.role == "admin")))
             .scalars()
             .all()
         )
@@ -6530,8 +6007,7 @@ async def resolve_callable_definitions(
                 # Custom tools carry their JSON Schema directly; it is the same
                 # schema `GET /flows/callable-tools` shows the drawer, so the
                 # form an author sees and what the model is offered agree.
-                input_schema=tool.input_schema
-                or {"type": "object", "properties": {}},
+                input_schema=tool.input_schema or {"type": "object", "properties": {}},
                 source="custom",
                 entity_id=str(tool.id),
             )
@@ -6621,9 +6097,7 @@ def unpinned_tool_message(name: str) -> str:
     )
 
 
-async def _run_custom_tool(
-    db: AsyncSession, user: User, tool: Any, arguments: dict
-) -> str:
+async def _run_custom_tool(db: AsyncSession, user: User, tool: Any, arguments: dict) -> str:
     """Run *tool* as *user*, with *user*'s variables; raises
     ``CustomToolLoadError`` when it does not load."""
     from app.api.v1.helpers import get_user_group_ids
@@ -6637,16 +6111,17 @@ async def _run_custom_tool(
     composite = CompositeToolExecutor()
     variables = await load_variables(db, user.id, await get_user_group_ids(db, user.id))
     await load_custom_tools(
-        db, [str(tool.id)], composite, user_id=str(user.id),
+        db,
+        [str(tool.id)],
+        composite,
+        user_id=str(user.id),
         variables=variables,
     )
     # The composite answers an unregistered name with a "not found" result
     # rather than raising, which would read as this tool's output.
     if tool.name not in composite.tool_names:
         raise CustomToolLoadError(tool.name)
-    result = await composite.execute_tool(
-        ToolCall(id="flow", name=tool.name, arguments=arguments)
-    )
+    result = await composite.execute_tool(ToolCall(id="flow", name=tool.name, arguments=arguments))
     return _to_text(result.content)
 
 
@@ -6667,9 +6142,7 @@ async def run_offered_tool(
     *user* both reach, else None, like a tool deleted since the offer.
     """
     if definition.source != "custom":
-        return await _call_tool_by_name(
-            db, user, definition.name, arguments, scope=scope, run_scope=run_scope
-        )
+        return await _call_tool_by_name(db, user, definition.name, arguments, scope=scope, run_scope=run_scope)
     from app.models.custom_tool import CustomTool
 
     tool_id = safe_uuid(definition.entity_id)
@@ -6718,9 +6191,7 @@ async def _call_tool_by_name(
     for definition, executor in flow_builtin_tools():
         if definition.name != tool_name:
             continue
-        result = await executor.execute_tool(
-            ToolCall(id="flow", name=tool_name, arguments=arguments)
-        )
+        result = await executor.execute_tool(ToolCall(id="flow", name=tool_name, arguments=arguments))
         return _to_text(result.content)
 
     # 1. The custom tool the node pinned, else the one the name designates,
@@ -6738,17 +6209,10 @@ async def _call_tool_by_name(
     # 2. Integration tools across the caller's connected integrations.
     from app.models.integration import Integration
 
-    integrations = (
-        (
-            await db.execute(
-                select(Integration).where(Integration.user_id == user.id)
-            )
-        )
-        .scalars()
-        .all()
-    )
+    integrations = (await db.execute(select(Integration).where(Integration.user_id == user.id))).scalars().all()
     if integrations:
-        from app.services.integration_tools import BindingBasis, ToolBindings, build_integration_tools
+        from app.services.integration_tools import (BindingBasis, ToolBindings,
+                                                    build_integration_tools)
 
         bindings = {i.provider: str(i.id) for i in integrations}
         definitions, executor = await build_integration_tools(
@@ -6758,9 +6222,7 @@ async def _call_tool_by_name(
         )
         if any(d.name == tool_name for d in definitions):
             lost_before = (run_scope or {}).get(RUN_CONTEXT_LOST)
-            result = await executor.execute_tool(
-                ToolCall(id="flow", name=tool_name, arguments=arguments)
-            )
+            result = await executor.execute_tool(ToolCall(id="flow", name=tool_name, arguments=arguments))
             text = _to_text(result.content)
             if run_scope is not None and (lost := lost_context_error(lost_before, run_scope, result.is_error, text)):
                 raise RunContextLostError(lost)
@@ -6771,9 +6233,7 @@ async def _call_tool_by_name(
 # ─── Run creation ────────────────────────────────────────────────────────────
 
 
-async def close_running_steps(
-    db: AsyncSession, run_id: uuid.UUID, *, error: str
-) -> None:
+async def close_running_steps(db: AsyncSession, run_id: uuid.UUID, *, error: str) -> None:
     """Close every still-`running` journal row of a run that won't burst again.
 
     The two-phase journal opens a row BEFORE its node executes, so an
@@ -6916,9 +6376,7 @@ async def create_flow_run(
     db.add(run)
     await db.flush()
 
-    deadline = datetime.now(UTC) + timedelta(
-        seconds=settings.flow_run_timeout_seconds
-    )
+    deadline = datetime.now(UTC) + timedelta(seconds=settings.flow_run_timeout_seconds)
     await engine.create_execution(
         db,
         adapter="flow",

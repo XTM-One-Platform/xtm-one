@@ -8,7 +8,6 @@ slide's ``align``.
 from __future__ import annotations
 
 import pytest
-
 from app.services.presentation_spec import validate_spec
 
 
@@ -18,7 +17,7 @@ def _closing(**extra: object) -> dict:
         "slides": [
             {"layout": "title", "title": "Cover"},
             {"layout": "closing", "title": "Thank you", **extra},
-        ]
+        ],
     }
 
 

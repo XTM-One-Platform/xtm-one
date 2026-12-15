@@ -25,26 +25,20 @@ from types import SimpleNamespace
 
 import jwt
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
 from app.core.config import settings
 from app.core.security import create_access_token, is_confined_token
 from app.services import report_export
-from app.services.presentation_export import (
-    PDF_CONTENT_TYPE,
-    RENDER_PAGE_SIGNALS,
-    ExportedFile,
-    RenderTokenError,
-    mint_render_token,
-)
-from app.services.report_export import (
-    REPORT_RENDER_TOKEN_SCOPE,
-    ReportRenderError,
-    decode_report_render_token,
-    mint_report_render_token,
-    static_report_url,
-)
+from app.services.presentation_export import (PDF_CONTENT_TYPE,
+                                              RENDER_PAGE_SIGNALS,
+                                              ExportedFile, RenderTokenError,
+                                              mint_render_token)
+from app.services.report_export import (REPORT_RENDER_TOKEN_SCOPE,
+                                        ReportRenderError,
+                                        decode_report_render_token,
+                                        mint_report_render_token,
+                                        static_report_url)
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 FRONTEND_SRC = Path(__file__).resolve().parents[2] / "frontend" / "src"
 
@@ -178,7 +172,10 @@ def test_report_render_token_variants_are_refused(mutate):
 def test_static_report_url_carries_the_token_in_the_query(monkeypatch):
     monkeypatch.setattr(report_export, "render_base_url", lambda: "http://127.0.0.1:4000/xtm")
     report_id = uuid.uuid4()
-    assert static_report_url(report_id, "tok en") == f"http://127.0.0.1:4000/xtm/reports/{report_id}/static?render_token=tok+en"
+    assert (
+        static_report_url(report_id, "tok en")
+        == f"http://127.0.0.1:4000/xtm/reports/{report_id}/static?render_token=tok+en"
+    )
 
 
 # ── The export itself ─────────────────────────────────────────────────────────
@@ -271,7 +268,9 @@ def test_export_endpoint_applies_the_read_rule(monkeypatch):
     monkeypatch.setattr(routes, "export_report", _never)
     report = _report(uuid.uuid4())
     stranger = _user(uuid.uuid4())
-    assert _app(_FakeSession([_Result(report)]), stranger).post(f"/api/v1/reports/{report.id}/export").status_code == 403
+    assert (
+        _app(_FakeSession([_Result(report)]), stranger).post(f"/api/v1/reports/{report.id}/export").status_code == 403
+    )
     assert _app(_FakeSession([_Result(None)]), stranger).post(f"/api/v1/reports/{report.id}/export").status_code == 404
     assert _app(_FakeSession(), stranger).post("/api/v1/reports/nope/export").status_code == 404
 
@@ -325,12 +324,11 @@ def test_both_export_routes_spend_the_budget_and_hold_no_connection_while_render
     """Past the budget nothing is loaded or rendered (the limiter's 429 stands);
     within it, the session's transaction is closed before the render starts, so
     a render waiting for its slot holds no pooled connection."""
-    from fastapi import HTTPException
-
     from app.api.deps import get_current_user
     from app.api.v1 import presentations as deck_routes
     from app.api.v1 import reports as report_routes
     from app.core.database import get_db
+    from fastapi import HTTPException
 
     routes = report_routes if subject == "report" else deck_routes
     user_id = uuid.uuid4()
@@ -364,7 +362,11 @@ def test_both_export_routes_spend_the_budget_and_hold_no_connection_while_render
         access_restricted=False,
     )
     report = _report(user_id)
-    results = [_Result(report)] if subject == "report" else [SimpleNamespace(scalars=lambda: SimpleNamespace(all=list)), _Result(deck)]
+    results = (
+        [_Result(report)]
+        if subject == "report"
+        else [SimpleNamespace(scalars=lambda: SimpleNamespace(all=list)), _Result(deck)]
+    )
     session = _Session(results)
     app = FastAPI()
     app.include_router(routes.router, prefix="/x")

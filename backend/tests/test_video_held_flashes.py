@@ -4,9 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PIL import Image, ImageDraw
-
 from app.services.video_studio import capture_rate
+from PIL import Image, ImageDraw
 
 
 def _page(path: Path, *, shifted: bool) -> None:

@@ -8,11 +8,10 @@ import uuid
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
-from sqlalchemy import text
-
 from app.services import file_storage as fs_module
 from app.services.tracing import trace_archive as ta
 from app.services.tracing.trace_archive import ArchiveConfig, ArchivedTrace
+from sqlalchemy import text
 
 CONFIG = ArchiveConfig(prefix="trace-archive/", retention_days=30)
 
@@ -37,7 +36,9 @@ class _Store:
         names = sorted(n for n in self.objects if n.startswith(prefix))
         if recursive:
             return names
-        return sorted({prefix + n[len(prefix) :].split("/", 1)[0] + ("/" if "/" in n[len(prefix) :] else "") for n in names})
+        return sorted(
+            {prefix + n[len(prefix) :].split("/", 1)[0] + ("/" if "/" in n[len(prefix) :] else "") for n in names}
+        )
 
     async def delete_many(self, names):
         for name in names:
@@ -114,7 +115,8 @@ async def test_the_sweep_deletes_day_folders_past_the_archive_retention(store):
 async def test_the_purge_archives_before_deleting_and_keeps_rows_when_it_fails(store, monkeypatch):
     from app.core.config import settings
     from app.services import trace_storage
-    from tests.test_trace_daily_stats_postgres import _insert_trace, _temp_database
+    from tests.test_trace_daily_stats_postgres import (_insert_trace,
+                                                       _temp_database)
 
     monkeypatch.setattr(settings, "tracing_store_provider", "postgres")
     expired = datetime.now(UTC) - timedelta(days=12)

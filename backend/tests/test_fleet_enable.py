@@ -13,12 +13,11 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from fastapi import HTTPException
-
 from app.api.v1 import fleets as fleets_api
 from app.services import fleet_control
 from app.services.assignment_pause import FLEET_PAUSE_REASON, PANIC_STOP_REASON
 from app.services.fleets import FleetActionRefusedError
+from fastapi import HTTPException
 
 
 def _assignment(name: str, *, enabled: bool, reason: str | None = None):

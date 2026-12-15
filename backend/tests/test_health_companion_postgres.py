@@ -23,12 +23,9 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 
+import app.models  # noqa: F401 - registers every table on Base.metadata
 import httpx
 import pytest
-from fastapi import FastAPI
-from PIL import Image
-
-import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.api import deps
 from app.api.v1 import platform_health_companion as routes
 from app.core.config import settings
@@ -40,6 +37,8 @@ from app.models.improvement_proposal import ImprovementProposal
 from app.models.user import User
 from app.services.health import companion as companion_service
 from app.services.health.engine import CheckResult, record_results
+from fastapi import FastAPI
+from PIL import Image
 from tests.health_support import World, health_database, make_user
 
 pytestmark = pytest.mark.integration

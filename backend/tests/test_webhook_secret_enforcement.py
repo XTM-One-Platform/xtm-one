@@ -47,16 +47,15 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-from fastapi import FastAPI, HTTPException
-from fastapi.testclient import TestClient
-from starlette.datastructures import Headers
-
 from app.api import deps
 from app.api.deps import require_agentic_ai
 from app.api.v1 import assignments as assignments_api
 from app.api.v1 import security_audit, webhooks
 from app.core.database import get_db
 from app.core.utils import ensure_webhook_secret, strip_webhook_secret
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
+from starlette.datastructures import Headers
 
 
 def _make_request(headers: dict | None = None) -> SimpleNamespace:
@@ -91,9 +90,7 @@ def test_ensure_webhook_secret_handles_none_config():
 
 
 def test_ensure_webhook_secret_preserves_existing_secret():
-    config = ensure_webhook_secret(
-        "webhook", {"webhook_secret": "user-chosen", "events": ["x"]}
-    )
+    config = ensure_webhook_secret("webhook", {"webhook_secret": "user-chosen", "events": ["x"]})
     assert config["webhook_secret"] == "user-chosen"
     assert config["events"] == ["x"]
 
@@ -138,9 +135,7 @@ def test_strip_then_ensure_yields_fresh_secret():
 
 
 def test_redact_trigger_config_masks_secret_for_audit():
-    redacted = assignments_api._redact_trigger_config(
-        {"webhook_secret": "s3cr3t", "events": ["a"]}
-    )
+    redacted = assignments_api._redact_trigger_config({"webhook_secret": "s3cr3t", "events": ["a"]})
     assert redacted == {"webhook_secret": "***", "events": ["a"]}
     # Configs without a secret are returned untouched.
     assert assignments_api._redact_trigger_config({"cron": "x"}) == {"cron": "x"}
@@ -201,9 +196,7 @@ def assignments_client(monkeypatch):
 
     monkeypatch.setattr(assignments_api, "get_user_group_ids", _groups)
     monkeypatch.setattr(assignments_api, "get_user_agent", _get_agent)
-    monkeypatch.setattr(
-        assignments_api, "assert_writable_agent", lambda *_a, **_k: None
-    )
+    monkeypatch.setattr(assignments_api, "assert_writable_agent", lambda *_a, **_k: None)
     monkeypatch.setattr(assignments_api, "_resolve_run_as_user_id", _run_as)
     monkeypatch.setattr(assignments_api, "log_audit", _audit)
 
@@ -241,9 +234,7 @@ def test_create_webhook_assignment_auto_generates_secret(assignments_client):
     assert len(stored["webhook_secret"]) >= 40
     # ...and visible to the owner in the API response (not redacted) so the
     # external sender can be configured with it.
-    assert resp.json()["trigger_config"]["webhook_secret"] == stored[
-        "webhook_secret"
-    ]
+    assert resp.json()["trigger_config"]["webhook_secret"] == stored["webhook_secret"]
 
 
 def test_create_webhook_assignment_keeps_caller_secret(assignments_client):
@@ -292,15 +283,9 @@ def test_secretless_allowed_and_warns_in_default_mode(monkeypatch, caplog):
     assignment_id = str(uuid.uuid4())
 
     with caplog.at_level(logging.WARNING, logger="app.api.v1.webhooks"):
-        webhooks._verify_assignment_webhook_secret(
-            b'{"x":1}', _make_request(), None, assignment_id=assignment_id
-        )
+        webhooks._verify_assignment_webhook_secret(b'{"x":1}', _make_request(), None, assignment_id=assignment_id)
 
-    warnings = [
-        r
-        for r in caplog.records
-        if r.levelno == logging.WARNING and assignment_id in r.getMessage()
-    ]
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING and assignment_id in r.getMessage()]
     assert len(warnings) == 1
     assert "no webhook_secret" in warnings[0].getMessage()
 
@@ -311,29 +296,19 @@ def test_secretless_warning_rate_limited_per_assignment(monkeypatch, caplog):
 
     with caplog.at_level(logging.WARNING, logger="app.api.v1.webhooks"):
         for _ in range(3):
-            webhooks._verify_assignment_webhook_secret(
-                b"{}", _make_request(), "", assignment_id=assignment_id
-            )
+            webhooks._verify_assignment_webhook_secret(b"{}", _make_request(), "", assignment_id=assignment_id)
 
-    warnings = [
-        r
-        for r in caplog.records
-        if r.levelno == logging.WARNING and assignment_id in r.getMessage()
-    ]
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING and assignment_id in r.getMessage()]
     assert len(warnings) == 1
 
     # A different assignment still gets its own (single) warning.
     other_id = str(uuid.uuid4())
     with caplog.at_level(logging.WARNING, logger="app.api.v1.webhooks"):
-        webhooks._verify_assignment_webhook_secret(
-            b"{}", _make_request(), None, assignment_id=other_id
-        )
+        webhooks._verify_assignment_webhook_secret(b"{}", _make_request(), None, assignment_id=other_id)
     assert any(other_id in r.getMessage() for r in caplog.records)
 
 
-def test_secretless_warning_without_id_never_poisons_the_cache(
-    monkeypatch, caplog
-):
+def test_secretless_warning_without_id_never_poisons_the_cache(monkeypatch, caplog):
     """An id-less call must not suppress warnings for real assignments."""
     monkeypatch.setattr(webhooks.settings, "webhook_require_secret", False)
 
@@ -348,9 +323,7 @@ def test_secretless_warning_without_id_never_poisons_the_cache(
     # ...so a real assignment afterwards still gets its warning.
     real_id = str(uuid.uuid4())
     with caplog.at_level(logging.WARNING, logger="app.api.v1.webhooks"):
-        webhooks._verify_assignment_webhook_secret(
-            b"{}", _make_request(), None, assignment_id=real_id
-        )
+        webhooks._verify_assignment_webhook_secret(b"{}", _make_request(), None, assignment_id=real_id)
     assert any(real_id in r.getMessage() for r in caplog.records)
 
 
@@ -375,9 +348,7 @@ def test_require_secret_does_not_affect_signed_requests(monkeypatch):
     secret = "abc"
     sig = hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
     request = _make_request({"X-Signature": sig})
-    webhooks._verify_assignment_webhook_secret(
-        body, request, secret, assignment_id=str(uuid.uuid4())
-    )
+    webhooks._verify_assignment_webhook_secret(body, request, secret, assignment_id=str(uuid.uuid4()))
 
 
 # ---------------------------------------------------------------------------
@@ -405,9 +376,7 @@ def test_invalid_github_signature_still_raises_401(monkeypatch):
 def test_unsigned_delivery_with_secret_still_raises_401(monkeypatch):
     monkeypatch.setattr(webhooks.settings, "webhook_require_secret", False)
     with pytest.raises(HTTPException) as ei:
-        webhooks._verify_assignment_webhook_secret(
-            b"{}", _make_request({}), "s3cr3t"
-        )
+        webhooks._verify_assignment_webhook_secret(b"{}", _make_request({}), "s3cr3t")
     assert ei.value.status_code == 401
 
 
@@ -420,9 +389,7 @@ def test_unsigned_rejection_names_the_static_token_scheme(monkeypatch):
     """
     monkeypatch.setattr(webhooks.settings, "webhook_require_secret", False)
     with pytest.raises(HTTPException) as ei:
-        webhooks._verify_assignment_webhook_secret(
-            b"{}", _make_request({}), "s3cr3t"
-        )
+        webhooks._verify_assignment_webhook_secret(b"{}", _make_request({}), "s3cr3t")
     assert "X-Webhook-Token" in ei.value.detail
     assert "X-Webhook-Secret" in ei.value.detail
     assert "Authorization: Bearer" in ei.value.detail
@@ -445,9 +412,7 @@ def test_webhook_token_header_accepts_the_raw_secret(monkeypatch):
 def test_webhook_token_header_rejects_a_wrong_secret(monkeypatch):
     monkeypatch.setattr(webhooks.settings, "webhook_require_secret", False)
     with pytest.raises(HTTPException) as ei:
-        webhooks._verify_assignment_webhook_secret(
-            b"{}", _make_request({"X-Webhook-Token": "nope"}), "s3cr3t"
-        )
+        webhooks._verify_assignment_webhook_secret(b"{}", _make_request({"X-Webhook-Token": "nope"}), "s3cr3t")
     assert ei.value.status_code == 401
 
 
@@ -469,9 +434,7 @@ def test_webhook_secret_header_accepts_the_raw_secret(monkeypatch):
 def test_webhook_secret_header_rejects_a_wrong_secret(monkeypatch):
     monkeypatch.setattr(webhooks.settings, "webhook_require_secret", False)
     with pytest.raises(HTTPException) as ei:
-        webhooks._verify_assignment_webhook_secret(
-            b"{}", _make_request({"X-Webhook-Secret": "nope"}), "s3cr3t"
-        )
+        webhooks._verify_assignment_webhook_secret(b"{}", _make_request({"X-Webhook-Secret": "nope"}), "s3cr3t")
     assert ei.value.status_code == 401
 
 
@@ -484,11 +447,7 @@ def test_canonical_token_header_wins_over_the_alias(monkeypatch):
     ``X-Webhook-Token``.
     """
     monkeypatch.setattr(webhooks.settings, "webhook_require_secret", False)
-    request = SimpleNamespace(
-        headers=Headers(
-            {"X-Webhook-Token": "s3cr3t", "X-Webhook-Secret": "stale-value"}
-        )
-    )
+    request = SimpleNamespace(headers=Headers({"X-Webhook-Token": "s3cr3t", "X-Webhook-Secret": "stale-value"}))
     webhooks._verify_assignment_webhook_secret(b"{}", request, "s3cr3t")
 
 
@@ -502,9 +461,7 @@ def test_empty_canonical_header_does_not_shadow_the_alias(monkeypatch):
     remove.
     """
     monkeypatch.setattr(webhooks.settings, "webhook_require_secret", False)
-    request = SimpleNamespace(
-        headers=Headers({"X-Webhook-Token": "", "X-Webhook-Secret": "s3cr3t"})
-    )
+    request = SimpleNamespace(headers=Headers({"X-Webhook-Token": "", "X-Webhook-Secret": "s3cr3t"}))
     webhooks._verify_assignment_webhook_secret(b"{}", request, "s3cr3t")
 
 
@@ -512,9 +469,7 @@ def test_the_former_opencti_token_header_is_refused(monkeypatch):
     """No legacy: ``X-OpenCTI-Token`` is not read, the delivery is unsigned."""
     monkeypatch.setattr(webhooks.settings, "webhook_require_secret", False)
     with pytest.raises(HTTPException) as ei:
-        webhooks._verify_assignment_webhook_secret(
-            b"{}", _make_request({"X-OpenCTI-Token": "s3cr3t"}), "s3cr3t"
-        )
+        webhooks._verify_assignment_webhook_secret(b"{}", _make_request({"X-OpenCTI-Token": "s3cr3t"}), "s3cr3t")
     assert ei.value.status_code == 401
 
 
@@ -530,9 +485,7 @@ def test_bearer_authorization_accepts_the_raw_secret(monkeypatch):
 def test_bearer_authorization_rejects_a_wrong_secret(monkeypatch):
     monkeypatch.setattr(webhooks.settings, "webhook_require_secret", False)
     with pytest.raises(HTTPException) as ei:
-        webhooks._verify_assignment_webhook_secret(
-            b"{}", _make_request({"Authorization": "Bearer nope"}), "s3cr3t"
-        )
+        webhooks._verify_assignment_webhook_secret(b"{}", _make_request({"Authorization": "Bearer nope"}), "s3cr3t")
     assert ei.value.status_code == 401
 
 
@@ -563,9 +516,7 @@ def test_signature_wins_over_an_unrelated_bearer_token(monkeypatch):
     body = b'{"alert":"new"}'
     secret = "s3cr3t"
     sig = hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
-    request = _make_request(
-        {"X-Signature": sig, "Authorization": "Bearer gateway-credential"}
-    )
+    request = _make_request({"X-Signature": sig, "Authorization": "Bearer gateway-credential"})
     webhooks._verify_assignment_webhook_secret(body, request, secret)
 
 
@@ -573,9 +524,7 @@ def test_signature_wins_over_an_unrelated_bearer_token(monkeypatch):
 def test_bearer_scheme_name_is_case_insensitive(monkeypatch, scheme):
     """RFC 7235 §2.1 — senders spell the scheme however they like."""
     monkeypatch.setattr(webhooks.settings, "webhook_require_secret", False)
-    webhooks._verify_assignment_webhook_secret(
-        b"{}", _make_request({"Authorization": f"{scheme} s3cr3t"}), "s3cr3t"
-    )
+    webhooks._verify_assignment_webhook_secret(b"{}", _make_request({"Authorization": f"{scheme} s3cr3t"}), "s3cr3t")
 
 
 @pytest.mark.parametrize(
@@ -588,9 +537,7 @@ def test_bearer_scheme_name_is_case_insensitive(monkeypatch, scheme):
         ("authorization", "Bearer s3cr3t"),
     ],
 )
-def test_static_token_header_names_are_case_insensitive(
-    monkeypatch, header, value
-):
+def test_static_token_header_names_are_case_insensitive(monkeypatch, header, value):
     """Uses a real ``Headers`` mapping, not the plain-dict stub.
 
     HTTP header names are case-insensitive and senders vary; the plain dict
@@ -652,9 +599,7 @@ def test_non_ascii_header_value_is_a_clean_401(monkeypatch, header, value):
         ("x-slack-signature", b"v0=caf\xc3\xa9"),
     ],
 )
-def test_non_ascii_signature_after_a_valid_prefix_is_a_clean_401(
-    monkeypatch, header, value
-):
+def test_non_ascii_signature_after_a_valid_prefix_is_a_clean_401(monkeypatch, header, value):
     """The two signature branches reach ``core/security.py``'s verifiers.
 
     Their ``startswith`` prefix guard lets a non-ASCII tail through to the
@@ -729,11 +674,7 @@ async def test_audit_warns_on_secretless_webhook_assignments():
     findings: list[security_audit.AuditFinding] = []
     await security_audit._check_assignments(_AuditDb(3, 2), findings)
 
-    warning = next(
-        f
-        for f in findings
-        if f.severity == "warning" and "without a webhook secret" in f.title
-    )
+    warning = next(f for f in findings if f.severity == "warning" and "without a webhook secret" in f.title)
     assert warning.title.startswith("2 ")
     assert "WEBHOOK_REQUIRE_SECRET" in (warning.recommendation or "")
     # The generic exposure info finding is still present alongside it.
@@ -746,10 +687,7 @@ async def test_audit_passes_when_all_webhook_assignments_have_secrets():
     await security_audit._check_assignments(_AuditDb(2, 0), findings)
 
     assert not [f for f in findings if f.severity == "warning"]
-    assert any(
-        f.severity == "pass" and "webhook secret" in f.title.lower()
-        for f in findings
-    )
+    assert any(f.severity == "pass" and "webhook secret" in f.title.lower() for f in findings)
 
 
 @pytest.mark.asyncio
@@ -820,16 +758,12 @@ def test_visible_trigger_config_redacts_for_non_admin_on_company_managed():
 
 def test_visible_trigger_config_keeps_secret_for_admin_and_owner():
     config = {"webhook_secret": "s3cr3t"}
-    company = SimpleNamespace(
-        is_company_managed=True, user_id=uuid.uuid4(), trigger_config=config
-    )
+    company = SimpleNamespace(is_company_managed=True, user_id=uuid.uuid4(), trigger_config=config)
     admin = _make_viewer(is_admin=True)
     assert assignments_api._visible_trigger_config(company, admin) is config
 
     owner = _make_viewer()
-    personal = SimpleNamespace(
-        is_company_managed=False, user_id=owner.id, trigger_config=config
-    )
+    personal = SimpleNamespace(is_company_managed=False, user_id=owner.id, trigger_config=config)
     assert assignments_api._visible_trigger_config(personal, owner) is config
 
 
@@ -838,14 +772,10 @@ def test_visible_trigger_config_redacts_for_read_only_group_viewer():
     receive its webhook credential (mirrors ``can_manage``)."""
     owner_id = uuid.uuid4()
     config = {"webhook_secret": "s3cr3t", "events": ["push"]}
-    assignment = SimpleNamespace(
-        is_company_managed=False, user_id=owner_id, trigger_config=config
-    )
+    assignment = SimpleNamespace(is_company_managed=False, user_id=owner_id, trigger_config=config)
     viewer = _make_viewer()
     agent = _make_shared_agent(owner_id, "g1", "read_only")
-    visible = assignments_api._visible_trigger_config(
-        assignment, viewer, agent, ["g1"]
-    )
+    visible = assignments_api._visible_trigger_config(assignment, viewer, agent, ["g1"])
     assert visible == {"events": ["push"]}
 
 
@@ -854,28 +784,19 @@ def test_visible_trigger_config_keeps_secret_for_config_tier_group_member():
     full config (they configure the sending system)."""
     owner_id = uuid.uuid4()
     config = {"webhook_secret": "s3cr3t"}
-    assignment = SimpleNamespace(
-        is_company_managed=False, user_id=owner_id, trigger_config=config
-    )
+    assignment = SimpleNamespace(is_company_managed=False, user_id=owner_id, trigger_config=config)
     member = _make_viewer()
     agent = _make_shared_agent(owner_id, "g1", "config")
-    assert (
-        assignments_api._visible_trigger_config(assignment, member, agent, ["g1"])
-        is config
-    )
+    assert assignments_api._visible_trigger_config(assignment, member, agent, ["g1"]) is config
 
 
 def test_visible_trigger_config_fails_closed_without_agent_row():
     """When the parent agent row is unavailable the group tier cannot be
     evaluated — non-owners must not get the secret."""
     config = {"webhook_secret": "s3cr3t"}
-    assignment = SimpleNamespace(
-        is_company_managed=False, user_id=uuid.uuid4(), trigger_config=config
-    )
+    assignment = SimpleNamespace(is_company_managed=False, user_id=uuid.uuid4(), trigger_config=config)
     viewer = _make_viewer()
-    visible = assignments_api._visible_trigger_config(
-        assignment, viewer, None, ["g1"]
-    )
+    visible = assignments_api._visible_trigger_config(assignment, viewer, None, ["g1"])
     assert "webhook_secret" not in (visible or {})
 
 
@@ -1043,9 +964,7 @@ def _builder_env(monkeypatch):
 
         monkeypatch.setattr(helpers_mod, "get_user_group_ids", _groups)
         monkeypatch.setattr(database_mod, "async_session", lambda: db)
-        monkeypatch.setattr(
-            builtin_tools, "_load_caller_user_for_builder", _load_user
-        )
+        monkeypatch.setattr(builtin_tools, "_load_caller_user_for_builder", _load_user)
         return builtin_tools
 
     return _setup
@@ -1059,9 +978,7 @@ async def test_builder_get_assignment_redacts_secret_for_non_manager(
     secret through the builder read tool (REST `_visible_trigger_config`
     parity)."""
     caller_id = uuid.uuid4()
-    assignment = _make_builder_assignment(
-        user_id=uuid.uuid4(), is_company_managed=True
-    )
+    assignment = _make_builder_assignment(user_id=uuid.uuid4(), is_company_managed=True)
     agent = _make_builder_agent(assignment)
     db = _BuilderSeqDb([assignment, agent, None])
     _builder_env(db, _make_viewer(user_id=caller_id))
@@ -1087,9 +1004,7 @@ async def test_builder_get_assignment_keeps_secret_for_owner_and_admin(
     handler = _builder_handler("get_assignment", str(caller_id))
     assert "s3cr3t" in await handler(str(owned.id))
 
-    company = _make_builder_assignment(
-        user_id=uuid.uuid4(), is_company_managed=True
-    )
+    company = _make_builder_assignment(user_id=uuid.uuid4(), is_company_managed=True)
     agent2 = _make_builder_agent(company)
     _builder_env(_BuilderSeqDb([company, agent2, None]), _make_viewer(is_admin=True))
     handler = _builder_handler("get_assignment", str(uuid.uuid4()))
@@ -1145,16 +1060,15 @@ async def test_builder_get_assignment_keeps_secret_for_config_group_member(
 
 @pytest.mark.asyncio
 async def test_builder_update_assignment_ensures_secret_on_trigger_edit(
-    monkeypatch, _builder_env,
+    monkeypatch,
+    _builder_env,
 ):
     """A builder trigger edit that leaves a webhook assignment secretless
     gets a server-generated secret (REST `update_assignment` parity)."""
     from app.services import builtin_tools
 
     caller_id = uuid.uuid4()
-    assignment = _make_builder_assignment(
-        user_id=caller_id, trigger_type="manual", trigger_config={}
-    )
+    assignment = _make_builder_assignment(user_id=caller_id, trigger_type="manual", trigger_config={})
     agent = _make_builder_agent(assignment)
     db = _BuilderSeqDb([])
     _builder_env(db, _make_viewer(user_id=caller_id))
@@ -1179,7 +1093,8 @@ async def test_builder_update_assignment_ensures_secret_on_trigger_edit(
 
 @pytest.mark.asyncio
 async def test_builder_update_without_trigger_edit_never_flips_legacy(
-    monkeypatch, _builder_env,
+    monkeypatch,
+    _builder_env,
 ):
     """An unrelated builder update (rename) must not silently add a secret
     to a legacy secretless webhook assignment."""

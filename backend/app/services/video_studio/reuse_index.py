@@ -130,10 +130,9 @@ def figure_entries(inputs: Mapping[str, str], drawings: Mapping[str, Any]) -> li
 
 async def _indexed(db: Any, video_id: str) -> dict[str, str]:
     """``inputs -> figure content`` the last whole renders of *video_id* recorded, the newest first."""
-    from sqlalchemy import select
-
     from app.models.video_studio import VideoRender
     from app.services.video_studio.figures import parse_key
+    from sqlalchemy import select
 
     rows = (
         (
@@ -192,7 +191,8 @@ async def served(
     nothing more; a store that cannot be listed serves nothing (every figure is counted).
     """
     from app.services.file_storage import file_storage
-    from app.services.video_studio import figure_cache, figures, lexicon_store, render_checks
+    from app.services.video_studio import (figure_cache, figures,
+                                           lexicon_store, render_checks)
     from app.services.video_studio.spec import design_size, parse_video_spec
 
     counted = Served(figures=len(lengths))
@@ -206,7 +206,11 @@ async def served(
     digests = await render_checks.scene_digests(db, effective, lexicon)
     voices = voice_digests(await voice_target(db, user, spec), spec, lexicon)
     inputs = figure_inputs(spec, digests, voices)
-    wanted = {scene_id: indexed[drawn_from] for scene_id, drawn_from in inputs.items() if scene_id in lengths and drawn_from in indexed}
+    wanted = {
+        scene_id: indexed[drawn_from]
+        for scene_id, drawn_from in inputs.items()
+        if scene_id in lengths and drawn_from in indexed
+    }
     if not wanted:
         return counted
     try:

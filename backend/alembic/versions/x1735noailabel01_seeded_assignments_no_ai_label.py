@@ -27,7 +27,6 @@ Create Date: 2026-11-24 07:10:00.000000
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-
 from alembic import op
 
 revision: str = "x1735noailabel01"

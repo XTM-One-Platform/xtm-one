@@ -13,15 +13,14 @@ from __future__ import annotations
 import asyncio
 
 import pytest
-
 from app.core import shutdown_finalizers
-from app.core.shutdown_finalizers import (
-    BACKGROUND_TURN_CANCEL_MESSAGE,
-    before_cancel,
-    drain_shutdown_finalizers,
-    track_background_turn,
-)
-from app.services.langfuse_tracing import _take_root_trace_link, arm_root_trace_link, next_root_trace
+from app.core.shutdown_finalizers import (BACKGROUND_TURN_CANCEL_MESSAGE,
+                                          before_cancel,
+                                          drain_shutdown_finalizers,
+                                          track_background_turn)
+from app.services.langfuse_tracing import (_take_root_trace_link,
+                                           arm_root_trace_link,
+                                           next_root_trace)
 
 
 @pytest.fixture(autouse=True)

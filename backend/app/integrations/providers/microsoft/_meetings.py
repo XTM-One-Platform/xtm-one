@@ -10,7 +10,6 @@ from urllib.parse import quote as _url_encode
 from urllib.parse import unquote as _url_decode
 
 import httpx
-
 from app.integrations.http import AutoRefreshClient
 
 from ._common import _BASE_URL, _PROVIDER, MicrosoftContext
@@ -80,9 +79,7 @@ def _meeting_id_from_join_url(join_url: str) -> str | None:
         # could break out of the path segment (see
         # ``_UNSAFE_MEETING_ID_PART_RE``) so a crafted join URL can't inject
         # path/query/fragment into the request.
-        if _UNSAFE_MEETING_ID_PART_RE.search(oid) or _UNSAFE_MEETING_ID_PART_RE.search(
-            thread
-        ):
+        if _UNSAFE_MEETING_ID_PART_RE.search(oid) or _UNSAFE_MEETING_ID_PART_RE.search(thread):
             return None
         return f"{oid}_{thread}"
     except Exception:

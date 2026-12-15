@@ -15,7 +15,6 @@ from typing import Any
 
 import httpx
 import pytest
-
 from app.api.v1.integration_catalog import build_dummy_token
 from app.core.egress import egress_client
 from app.integrations.providers import xtm_hub as hub

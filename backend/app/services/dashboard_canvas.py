@@ -46,7 +46,8 @@ import re
 import uuid
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import (BaseModel, ConfigDict, Field, ValidationError,
+                      field_validator)
 
 #: The largest absolute canvas, in pixels (``dashboard_definition.MAX_CANVAS``).
 MAX_CANVAS = 10_000
@@ -190,7 +191,8 @@ class IconOptions(_Model):
     def _known(cls, value: str | None) -> str | None:
         if value is None:
             return None
-        from app.services.presentation_icons import normalize_icon_name, suggest_icon_names
+        from app.services.presentation_icons import (normalize_icon_name,
+                                                     suggest_icon_names)
 
         name = normalize_icon_name(value)
         if name is None:
@@ -270,7 +272,9 @@ def port_point(position: dict, port: str) -> dict:
 
 def detach_lines(layout: dict, item: str) -> None:
     """Turn every line end held to *item* into the point it was at: *item* is leaving *layout*."""
-    blocks = {e.get("item"): e.get("position") for e in layout.get("structure") or [] if e.get("type", "block") == "block"}
+    blocks = {
+        e.get("item"): e.get("position") for e in layout.get("structure") or [] if e.get("type", "block") == "block"
+    }
     position = blocks.get(item)
     for entry in layout.get("structure") or []:
         if entry.get("type") != "line":
@@ -279,7 +283,9 @@ def detach_lines(layout: dict, item: str) -> None:
         for key in ("from", "to"):
             end = ends.get(key)
             if isinstance(end, dict) and end.get("item") == item:
-                ends[key] = port_point(position, end.get("port", "e")) if isinstance(position, dict) else {"x": 0, "y": 0}
+                ends[key] = (
+                    port_point(position, end.get("port", "e")) if isinstance(position, dict) else {"x": 0, "y": 0}
+                )
 
 
 def file_ids(definition: dict) -> set[str]:

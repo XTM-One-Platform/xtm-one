@@ -9,9 +9,9 @@ over the page keeps its blend (``test_video_studio_recorder_motion_6432``).
 from __future__ import annotations
 
 import numpy as np
+from app.services.video_studio import (double_frames, scroll_pacing,
+                                       transition_pacing)
 from PIL import Image
-
-from app.services.video_studio import double_frames, scroll_pacing, transition_pacing
 
 VIEW = (1280, 720)
 BAR = (640, 700)

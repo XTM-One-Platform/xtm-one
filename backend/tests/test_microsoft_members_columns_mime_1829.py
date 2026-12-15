@@ -11,19 +11,18 @@ from typing import Any
 
 import httpx
 import pytest
-
 from app.integrations.http import format_http_error
 from app.integrations.providers import microsoft as ms
-from app.integrations.providers.microsoft import MicrosoftIntegration, build_tools
-from app.integrations.providers.microsoft._chat_file_markers import split_file_markers
+from app.integrations.providers.microsoft import (MicrosoftIntegration,
+                                                  build_tools)
+from app.integrations.providers.microsoft._chat_file_markers import \
+    split_file_markers
 from app.integrations.providers.microsoft._internet_headers import (
-    FULL_HEADERS_HINT,
-    MAX_HEADER_VALUE_CHARS,
-    format_internet_headers,
-    header_section,
-)
+    FULL_HEADERS_HINT, MAX_HEADER_VALUE_CHARS, format_internet_headers,
+    header_section)
 from app.integrations.providers.microsoft.sharepoint import column_type
-from app.integrations.providers.microsoft.teams_scope import CHANNEL_ID_TOOLS, DROPPED_WHEN_SCOPED
+from app.integrations.providers.microsoft.teams_scope import (
+    CHANNEL_ID_TOOLS, DROPPED_WHEN_SCOPED)
 from app.services.tool_classification import infer_tool_type
 from app.tools.base import CallableToolExecutor, ToolCall, ToolResult
 
@@ -257,7 +256,8 @@ async def test_a_chat_message_with_markers_sends_the_text_then_each_file():
 
     executor.register("send_microsoft_chat_message", fake_send)
     executor.register("send_microsoft_chat_file", fake_file)
-    from app.integrations.providers.microsoft._chat_file_markers import wrap_chat_send_file_markers
+    from app.integrations.providers.microsoft._chat_file_markers import \
+        wrap_chat_send_file_markers
 
     wrap_chat_send_file_markers(executor)
     result = await executor.execute_tool(
@@ -288,7 +288,8 @@ async def test_a_file_that_fails_makes_the_send_an_error():
 
     executor.register("send_microsoft_chat_message", fake_send)
     executor.register("send_microsoft_chat_file", fake_file)
-    from app.integrations.providers.microsoft._chat_file_markers import wrap_chat_send_file_markers
+    from app.integrations.providers.microsoft._chat_file_markers import \
+        wrap_chat_send_file_markers
 
     wrap_chat_send_file_markers(executor)
     result = await executor.execute_tool(
@@ -308,7 +309,8 @@ async def test_file_markers_survive_the_outbound_rewrite_of_an_agent_run(monkeyp
     through it and sends them as files; any other marker is still linked."""
     from contextlib import asynccontextmanager
 
-    from app.integrations.providers.microsoft._chat_file_markers import wrap_chat_send_file_markers
+    from app.integrations.providers.microsoft._chat_file_markers import \
+        wrap_chat_send_file_markers
     from app.services.outbound_markers import send_markers_as_links
 
     deck = "2d3e4f50-6172-4839-a4b5-c6d7e8f9a0b1"

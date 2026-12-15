@@ -24,19 +24,17 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import app.integrations.providers.microsoft as ms
 import httpx
 import pytest
-
-import app.integrations.providers.microsoft as ms
 from app.integrations.providers.microsoft import build_tools, mail
-from app.integrations.providers.microsoft._platform_sent import platform_sent_properties
-from app.services.email_html import (
-    DEFAULT_COMPOSE_STYLE,
-    build_graph_email_body,
-    close_before_signature,
-    markdown_to_email_html,
-    starts_as_html_markup,
-)
+from app.integrations.providers.microsoft._platform_sent import \
+    platform_sent_properties
+from app.services.email_html import (DEFAULT_COMPOSE_STYLE,
+                                     build_graph_email_body,
+                                     close_before_signature,
+                                     markdown_to_email_html,
+                                     starts_as_html_markup)
 from app.tools.base import CallableToolExecutor, ToolCall, ToolResult
 
 MESSAGE_ID = "AAMkAGI2NGVhZTVlLTI1OGMtNDI4My1iZmVmLTI1ZmM5OWM5MTIwNgBGAAAAAADUuTJK1K9aTpCdqXop_4NaBwCd9nJ-tVys"

@@ -10,7 +10,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_signal_resync as resync
 
 IID = "33333333-3333-3333-3333-333333333333"

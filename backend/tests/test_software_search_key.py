@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import pytest
-
 from app.services.inventory.software_store import search_key, search_terms
 
 

@@ -14,29 +14,24 @@ import sys
 import uuid
 
 import pytest
-
 from app.services import code_interpreter
 from app.services.sandbox_workspace import local
 from app.services.sandbox_workspace.local import BlobCache
-from app.services.sandbox_workspace.manifest import (
-    Limits,
-    ManifestEntry,
-    QuotaExceededError,
-    format_diff,
-    format_manifest,
-    plan_commit,
-)
+from app.services.sandbox_workspace.manifest import (Limits, ManifestEntry,
+                                                     QuotaExceededError,
+                                                     format_diff,
+                                                     format_manifest,
+                                                     plan_commit)
 from app.services.sandbox_workspace.paths import WorkspacePathError, normalize
-from app.services.sandbox_workspace.run import (
-    WorkspaceCall,
-    code_names_workspace,
-    format_call,
-    mount_entries,
-    named_workspace_paths,
-    plan_mount,
-)
-from app.services.sandbox_workspace.session import WorkspaceSession, WorkspaceUnavailableError
-from app.services.sandbox_workspace.store import MemoryWorkspaceStore, WorkspaceScope
+from app.services.sandbox_workspace.run import (WorkspaceCall,
+                                                code_names_workspace,
+                                                format_call, mount_entries,
+                                                named_workspace_paths,
+                                                plan_mount)
+from app.services.sandbox_workspace.session import (WorkspaceSession,
+                                                    WorkspaceUnavailableError)
+from app.services.sandbox_workspace.store import (MemoryWorkspaceStore,
+                                                  WorkspaceScope)
 
 MB = 1024 * 1024
 
@@ -51,7 +46,9 @@ def _local_sandbox(monkeypatch, tmp_path):
     monkeypatch.setattr(local, "_cache", BlobCache(root=str(tmp_path / "cache"), max_bytes=64 * MB))
 
 
-def _session(store: MemoryWorkspaceStore, *, user=None, conversation=None, quota=8 * MB, max_files=100) -> WorkspaceSession:
+def _session(
+    store: MemoryWorkspaceStore, *, user=None, conversation=None, quota=8 * MB, max_files=100
+) -> WorkspaceSession:
     scope = WorkspaceScope(user_id=user or uuid.uuid4(), conversation_id=conversation or uuid.uuid4())
     return WorkspaceSession(scope, store=store, limits=Limits(quota_bytes=quota, max_files=max_files), manifest_limit=5)
 
@@ -159,7 +156,8 @@ def test_the_manifest_filter_reads_depth_and_glob_relative_to_the_prefix():
 
 
 def test_the_manifest_filter_expands_brace_alternatives_in_the_glob():
-    from app.services.sandbox_workspace.manifest import MAX_BRACE_EXPANSIONS, expand_braces, matches_listing_filter
+    from app.services.sandbox_workspace.manifest import (
+        MAX_BRACE_EXPANSIONS, expand_braces, matches_listing_filter)
 
     glob = "{architecture,overview}.md"
     assert matches_listing_filter("docs/architecture.md", "docs", None, glob)

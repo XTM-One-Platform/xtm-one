@@ -183,12 +183,14 @@ class FrameLease:
     async def _extend(self) -> None:
         """Extend the lease once, on the thread's own connection (a pool belongs to one event loop)."""
         if self._sessions is None:
-            from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+            from app.core.database import ENGINE_CONNECT_ARGS
+            from sqlalchemy.ext.asyncio import (async_sessionmaker,
+                                                create_async_engine)
             from sqlalchemy.pool import NullPool
 
-            from app.core.database import ENGINE_CONNECT_ARGS
-
-            self._db_engine = create_async_engine(settings.database_url, poolclass=NullPool, connect_args=ENGINE_CONNECT_ARGS)
+            self._db_engine = create_async_engine(
+                settings.database_url, poolclass=NullPool, connect_args=ENGINE_CONNECT_ARGS
+            )
             self._sessions = async_sessionmaker(self._db_engine, expire_on_commit=False)
         async with self._sessions() as db:
             await engine.extend_lease(

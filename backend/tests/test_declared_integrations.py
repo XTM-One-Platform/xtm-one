@@ -13,7 +13,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.core.security import decrypt_stored_value
 from app.services import declared_integrations as di
 

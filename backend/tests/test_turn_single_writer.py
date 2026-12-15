@@ -9,14 +9,17 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.core import turn_writer
-from app.core.turn_writer import TurnSuperseded, ensure_single_writer, single_writer
+from app.core.turn_writer import (TurnSuperseded, ensure_single_writer,
+                                  single_writer)
 from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse
-from app.services import assignment_engine, orchestration_reconciler, sub_agent
+from app.services import assignment_engine
 from app.services import orchestration_engine as engine
+from app.services import orchestration_reconciler, sub_agent
 from app.services.orchestration_adapters.assignment import AssignmentAdapter
-from app.services.orchestration_adapters.base import AdapterContext, AdapterResult, OrchestrationAdapter
+from app.services.orchestration_adapters.base import (AdapterContext,
+                                                      AdapterResult,
+                                                      OrchestrationAdapter)
 from app.services.orchestration_adapters.sub_agent import SubAgentAdapter
 from app.tools.agent_loop import run_agent_loop
 from app.tools.base import ToolCall, ToolDefinition, ToolResult
@@ -54,7 +57,9 @@ def test_superseded_by(state, owner, count, expected):
 
 
 def test_an_unknown_attempt_is_judged_on_the_owner_alone():
-    assert engine.superseded_by(state="running", lease_owner="w1", attempt_count=9, worker_id="w1", attempt=None) is None
+    assert (
+        engine.superseded_by(state="running", lease_owner="w1", attempt_count=9, worker_id="w1", attempt=None) is None
+    )
     assert engine.superseded_by(state="running", lease_owner="w2", attempt_count=9, worker_id="w1", attempt=None)
 
 
@@ -291,7 +296,9 @@ async def test_a_superseded_turn_is_absorbed_with_nothing_written(monkeypatch, c
 
     writes = _harness(monkeypatch, _Superseded())
     with caplog.at_level(logging.WARNING):
-        await orchestration_reconciler._do_execute(uuid.uuid4(), "stub", "w1", asyncio.Event(), stop_on_lease_loss=False)
+        await orchestration_reconciler._do_execute(
+            uuid.uuid4(), "stub", "w1", asyncio.Event(), stop_on_lease_loss=False
+        )
     assert writes == []
     assert any("another attempt took the execution over" in r.getMessage() for r in caplog.records)
 
@@ -311,7 +318,9 @@ async def test_the_check_is_bound_only_for_an_adapter_that_asks(monkeypatch):
 
     for adapter in (_Probe(), _Asks()):
         writes = _harness(monkeypatch, adapter)
-        await orchestration_reconciler._do_execute(uuid.uuid4(), "stub", "w1", asyncio.Event(), stop_on_lease_loss=False)
+        await orchestration_reconciler._do_execute(
+            uuid.uuid4(), "stub", "w1", asyncio.Event(), stop_on_lease_loss=False
+        )
         assert writes == ["completed"]
     assert seen == {"_Probe": False, "_Asks": True}
     assert not turn_writer.bound()

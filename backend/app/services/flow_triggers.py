@@ -45,29 +45,20 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import Text, cast, select, text
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.database import async_session
 from app.core.egress import egress_client, egress_route
 from app.models.flow import FLOW_STATUS_ACTIVE, Flow
 from app.models.flow_run import FLOW_RUN_STATUS_SKIPPED, FlowRun
-from app.services.assignment_pause import (
-    FlowOwnerDeactivatedError,
-    owner_not_deactivated,
-)
-from app.services.flow_catalog import (
-    MAX_WEBHOOK_CONCURRENT_RUNS,
-    concurrent_runs_setting,
-)
-from app.services.flow_runner import (
-    active_run_count,
-    create_flow_run,
-    find_trigger_nodes,
-    has_active_run,
-    matches_event_filter,
-)
+from app.services.assignment_pause import (FlowOwnerDeactivatedError,
+                                           owner_not_deactivated)
+from app.services.flow_catalog import (MAX_WEBHOOK_CONCURRENT_RUNS,
+                                       concurrent_runs_setting)
+from app.services.flow_runner import (active_run_count, create_flow_run,
+                                      find_trigger_nodes, has_active_run,
+                                      matches_event_filter)
 from app.services.relays import integration_egress_route
+from sqlalchemy import Text, cast, select, text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 if TYPE_CHECKING:
     from app.services.work_item import WorkItemInbox
@@ -147,8 +138,7 @@ async def flow_requires_ai(db: AsyncSession, flow: Flow) -> bool:
         parsed = _parse(raw)
         if parsed is None:
             logger.warning(
-                "Flow %s calls an unparseable flow id %r — treating the flow "
-                "as requiring AI",
+                "Flow %s calls an unparseable flow id %r — treating the flow as requiring AI",
                 flow.id,
                 raw,
             )
@@ -170,15 +160,12 @@ async def flow_requires_ai(db: AsyncSession, flow: Flow) -> bool:
         ids = sorted(frontier, key=str)
         seen |= frontier
 
-        rows = (
-            await db.execute(select(Flow.id, Flow.graph).where(Flow.id.in_(ids)))
-        ).all()
+        rows = (await db.execute(select(Flow.id, Flow.graph).where(Flow.id.in_(ids)))).all()
         if len(rows) != len(ids):
             # A missing callee will fail the run anyway; refusing to clear it
             # keeps this from being the thing that lets AI through.
             logger.warning(
-                "Flow %s calls %d flow(s) that do not exist — treating the "
-                "flow as requiring AI",
+                "Flow %s calls %d flow(s) that do not exist — treating the flow as requiring AI",
                 flow.id,
                 len(ids) - len(rows),
             )
@@ -193,8 +180,7 @@ async def flow_requires_ai(db: AsyncSession, flow: Flow) -> bool:
                 parsed = _parse(raw)
                 if parsed is None:
                     logger.warning(
-                        "Flow %s reaches an unparseable flow id %r — treating "
-                        "the flow as requiring AI",
+                        "Flow %s reaches an unparseable flow id %r — treating the flow as requiring AI",
                         flow.id,
                         raw,
                     )
@@ -252,8 +238,7 @@ async def hold_back_if_ai_required(
         return False
     if verdict.transient:
         logger.info(
-            "Flow %s not triggered (%s): whether agentic AI may run could not "
-            "be read, so no skip is recorded",
+            "Flow %s not triggered (%s): whether agentic AI may run could not be read, so no skip is recorded",
             flow.id,
             trigger_type,
         )
@@ -326,8 +311,7 @@ async def hold_back_if_ai_required(
         and real_run_since is None
     ):
         logger.debug(
-            "Flow %s still held back (needs AI, agentic AI unavailable: %s) — "
-            "already recorded for trigger %s",
+            "Flow %s still held back (needs AI, agentic AI unavailable: %s) — already recorded for trigger %s",
             flow.id,
             refusal,
             trigger_type,
@@ -365,8 +349,7 @@ async def hold_back_if_ai_required(
         own.add(run)
         await own.commit()
     logger.info(
-        "Flow %s ('%s') held back: needs AI and agentic AI is unavailable "
-        "(%s, run %s)",
+        "Flow %s ('%s') held back: needs AI and agentic AI is unavailable (%s, run %s)",
         flow.id,
         flow.name,
         refusal,
@@ -375,9 +358,7 @@ async def hold_back_if_ai_required(
     return True
 
 
-async def _active_flows_with_trigger(
-    db: AsyncSession, trigger_kind: str
-) -> list[tuple[Flow, list[dict]]]:
+async def _active_flows_with_trigger(db: AsyncSession, trigger_kind: str) -> list[tuple[Flow, list[dict]]]:
     """Active flows carrying at least one trigger node of *trigger_kind*.
 
     The graph is JSON, so the trigger scan happens in Python; active flows
@@ -433,9 +414,7 @@ def _skip_ownerless(flow: Flow, kind: str) -> bool:
 # ─── Schedule ────────────────────────────────────────────────────────────────
 
 
-def _cron_due(
-    cron_expr: str, timezone: str | None, last: datetime | None, now: datetime
-) -> bool:
+def _cron_due(cron_expr: str, timezone: str | None, last: datetime | None, now: datetime) -> bool:
     """Is the cron due, evaluated in the node's timezone?
 
     First-ever run fires when the previous occurrence is already in the past
@@ -455,9 +434,7 @@ def _cron_due(
 
     now_local = now.astimezone(tz)
     if last is not None:
-        next_run = croniter(cron_expr.strip(), last.astimezone(tz)).get_next(
-            datetime
-        )
+        next_run = croniter(cron_expr.strip(), last.astimezone(tz)).get_next(datetime)
         return now_local >= next_run
     prev_run = croniter(cron_expr.strip(), now_local).get_prev(datetime)
     return now_local >= prev_run
@@ -465,9 +442,8 @@ def _cron_due(
 
 async def process_scheduled_flows(db: AsyncSession) -> int:
     """Fire due `trigger.schedule` nodes on active flows.  Returns count."""
-    from croniter import CroniterBadCronError
-
     from app.services import orchestration_engine as engine
+    from croniter import CroniterBadCronError
 
     now = datetime.now(UTC)
     count = 0
@@ -544,8 +520,7 @@ async def process_scheduled_flows(db: AsyncSession) -> int:
             if key not in _warned_cron:
                 _warned_cron.add(key)
                 logger.error(
-                    "Flow %s ('%s') has an invalid schedule (%s) — skipping "
-                    "every tick until it is fixed",
+                    "Flow %s ('%s') has an invalid schedule (%s) — skipping every tick until it is fixed",
                     flow.id,
                     flow.name,
                     cron_err,
@@ -644,9 +619,7 @@ async def trigger_flow_from_webhook(
     Returns the run id, or ``None`` when skipped; see
     :func:`trigger_flow_from_webhook_outcome` for why.
     """
-    outcome = await trigger_flow_from_webhook_outcome(
-        db, flow, node, payload=payload, headers=headers
-    )
+    outcome = await trigger_flow_from_webhook_outcome(db, flow, node, payload=payload, headers=headers)
     return outcome.run_id
 
 
@@ -738,20 +711,12 @@ async def poll_flow_integration_events(db: AsyncSession) -> int:
     from app.core.security import decrypt_value
     from app.models.integration import Integration
     from app.services import orchestration_engine as engine
-    from app.services.event_poller import (
-        POLL_INTERVALS,
-        _poll_provider,
-        give_back_polled_event,
-    )
+    from app.services.event_poller import (POLL_INTERVALS, _poll_provider,
+                                           give_back_polled_event)
     from app.services.integration_user_credentials import (
-        connected_for_clause,
-        reader_clause,
-        resolve_token_holder,
-    )
+        connected_for_clause, reader_clause, resolve_token_holder)
     from app.services.trigger_integration_access import (
-        TriggerIntegrationVisibility,
-        log_unseen_trigger_integration,
-    )
+        TriggerIntegrationVisibility, log_unseen_trigger_integration)
 
     targets = await _active_flows_with_trigger(db, "trigger.integration_event")
     if not targets:
@@ -776,9 +741,7 @@ async def poll_flow_integration_events(db: AsyncSession) -> int:
                     last_poll = await redis.get(poll_key)
                     interval = POLL_INTERVALS.get(event_type, 300)
                     if last_poll:
-                        elapsed = (
-                            datetime.now(UTC).timestamp() - float(last_poll)
-                        )
+                        elapsed = datetime.now(UTC).timestamp() - float(last_poll)
                         if elapsed < interval:
                             continue
 
@@ -795,9 +758,7 @@ async def poll_flow_integration_events(db: AsyncSession) -> int:
                     ).scalar_one_or_none()
                     # The owner's own account on a per_user integration.
                     holder = (
-                        await resolve_token_holder(db, integration, flow.user_id)
-                        if integration is not None
-                        else None
+                        await resolve_token_holder(db, integration, flow.user_id) if integration is not None else None
                     )
                     if holder is None or not holder.access_token_enc:
                         continue
@@ -815,7 +776,8 @@ async def poll_flow_integration_events(db: AsyncSession) -> int:
                     # The poll follows the integration's relay route.
                     route = await integration_egress_route(db, integration)
 
-                    from app.core.database import release_db_connection_before_loop
+                    from app.core.database import \
+                        release_db_connection_before_loop
 
                     await release_db_connection_before_loop(db)
 
@@ -838,9 +800,7 @@ async def poll_flow_integration_events(db: AsyncSession) -> int:
                             seen_set_key,
                             http,
                         )
-                    await redis.set(
-                        poll_key, str(datetime.now(UTC).timestamp()), ex=86400
-                    )
+                    await redis.set(poll_key, str(datetime.now(UTC).timestamp()), ex=86400)
 
                     predicate = config.get("filter") or {}
                     owner_paused = False
@@ -994,7 +954,8 @@ async def process_work_item_flows(db: AsyncSession) -> int:
     (``FlowWalker._settle_trigger_work_item``).
     """
     from app.services import orchestration_engine as engine
-    from app.services.work_item import claim_work_item, list_dispatchable_work_items
+    from app.services.work_item import (claim_work_item,
+                                        list_dispatchable_work_items)
 
     count = 0
     for flow, nodes in await _active_flows_with_trigger(db, "trigger.work_item"):
@@ -1108,7 +1069,9 @@ def platform_event_in_flow_scope(
     of theirs taking part; any other object reaches a flow one of whose agents
     takes part in it. ``scope_all`` is the administrator's every-object scope.
     """
-    from app.services.platform_events import is_platform_wide, is_viewer_checked, personal_owners
+    from app.services.platform_events import (is_platform_wide,
+                                              is_viewer_checked,
+                                              personal_owners)
 
     # A viewer-checked event (a CTEM case) is then decided by the object's own view (#933).
     if scope_all or is_platform_wide(payload) or is_viewer_checked(payload):
@@ -1124,9 +1087,7 @@ def _graph_config_ids(graph: dict, kind: str, field: str) -> set[str]:
     return {
         str((node.get("config") or {}).get(field))
         for node in graph.get("nodes") or []
-        if isinstance(node, dict)
-        and node.get("kind") == kind
-        and (node.get("config") or {}).get(field)
+        if isinstance(node, dict) and node.get("kind") == kind and (node.get("config") or {}).get(field)
     }
 
 
@@ -1137,9 +1098,7 @@ async def _owner_role(db: AsyncSession, owner_id: uuid.UUID) -> str:
     return (await db.execute(select(User.role).where(User.id == owner_id))).scalar_one_or_none() or ""
 
 
-async def _manageable_agent_ids(
-    db: AsyncSession, owner_id: uuid.UUID, is_admin: bool, agent_ids: set[str]
-) -> set[str]:
+async def _manageable_agent_ids(db: AsyncSession, owner_id: uuid.UUID, is_admin: bool, agent_ids: set[str]) -> set[str]:
     """The agents of *agent_ids* the flow's owner may manage, read from their rows.
 
     An agent node takes part in a flow's platform-event scope only for an
@@ -1161,9 +1120,7 @@ async def _manageable_agent_ids(
     return {str(a.id) for a in agents if can_manage_as(owner_id, is_admin, a, groups)}
 
 
-async def _platform_event_seen(
-    db: AsyncSession, flow_id: uuid.UUID, node_id: str, event_id: str
-) -> bool:
+async def _platform_event_seen(db: AsyncSession, flow_id: uuid.UUID, node_id: str, event_id: str) -> bool:
     """Whether this trigger node already started a run for this event."""
     from datetime import timedelta
 
@@ -1211,7 +1168,10 @@ async def _flow_node_takes(
     """
     from app.services.flow_catalog import PLATFORM_EVENT_SCOPE_ALL
     from app.services.integration_event_filters import payload_filter_reason
-    from app.services.platform_events import is_viewer_checked, personal_owners, touched_workspaces, user_reads_object
+    from app.services.platform_events import (is_viewer_checked,
+                                              personal_owners,
+                                              touched_workspaces,
+                                              user_reads_object)
     from app.services.workspaces import workspace_scope_tiers
 
     config = node.get("config") or {}

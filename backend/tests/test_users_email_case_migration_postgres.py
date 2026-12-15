@@ -19,14 +19,10 @@ from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
+import app.models  # noqa: F401 - registers every table, so every FK onto users exists
 import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
-from sqlalchemy import select, text
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
-
-import app.models  # noqa: F401 - registers every table, so every FK onto users exists
 from app.models.chat import Conversation
 from app.models.group import Group, GroupMember
 from app.models.llm_trace import LLMDailyStats
@@ -34,6 +30,9 @@ from app.models.nova_rule import NovaRule
 from app.models.platform_settings import PlatformSettings
 from app.models.quota import QuotaUsage
 from app.models.user import User
+from sqlalchemy import select, text
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -242,9 +241,7 @@ async def test_the_index_refuses_a_case_variant_and_the_revision_reruns_clean():
 
         await _downgrade(engine)
         async with engine.connect() as conn:
-            assert (
-                await conn.execute(text("SELECT to_regclass('ix_users_email_lower')"))
-            ).scalar() is None
+            assert (await conn.execute(text("SELECT to_regclass('ix_users_email_lower')"))).scalar() is None
 
 
 async def test_a_three_way_group_folds_into_one_account_and_each_child_follows():
@@ -468,9 +465,7 @@ async def test_quota_counters_add_up_on_the_survivor():
             second = await _user(db, "JANE@EXAMPLE.COM", age=10)
 
             def usage(user, period, count):
-                return QuotaUsage(
-                    user_id=user.id, usage_type="agentic", model=None, period=period, count=count
-                )
+                return QuotaUsage(user_id=user.id, usage_type="agentic", model=None, period=period, count=count)
 
             db.add_all(
                 [
@@ -540,8 +535,12 @@ async def test_a_merged_day_with_a_row_that_has_no_histogram_has_none():
             for user, histogram in ((survivor, None), (duplicate, {"v": 1, "b": {"5": 2}})):
                 db.add(
                     LLMDailyStats(
-                        date=day, user_id=user.id, model="m", source="chat",
-                        trace_count=2, duration_histogram=histogram,
+                        date=day,
+                        user_id=user.id,
+                        model="m",
+                        source="chat",
+                        trace_count=2,
+                        duration_histogram=histogram,
                     )
                 )
             await db.commit()

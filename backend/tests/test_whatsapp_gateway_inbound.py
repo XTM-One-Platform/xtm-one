@@ -7,22 +7,18 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
 from app.channels import whatsapp as whatsapp_channel
 from app.integrations.providers import whatsapp, whatsapp_gateway
 from app.integrations.providers.whatsapp_gateway import gateway_token
 from app.services import whatsapp_gateway_inbound, whatsapp_inbound
 from app.services.agent_accounts.providers import whatsapp as wa_accounts
 from app.services.integration_tools import _SafeIntegrationExecutor
-from app.services.whatsapp_gateway_inbound import (
-    GatewayIntegration,
-    PollUpdate,
-    apply_poll_update,
-    parse_whapi,
-    tally_of,
-)
+from app.services.whatsapp_gateway_inbound import (GatewayIntegration,
+                                                   PollUpdate,
+                                                   apply_poll_update,
+                                                   parse_whapi, tally_of)
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 _GROUP = "120363025555555555@g.us"
 _POLL = {

@@ -13,11 +13,11 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.core.config import settings
 from app.services import orchestration_engine
 from app.services import orchestration_reconciler as reconciler
-from app.services.orchestration_adapters import assignment as assignment_adapter
+from app.services.orchestration_adapters import \
+    assignment as assignment_adapter
 from app.services.orchestration_adapters import sub_agent as sub_agent_adapter
 
 _BASE = datetime(2026, 11, 23, 10, 0, tzinfo=UTC)

@@ -25,15 +25,14 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-import pytest
-from sqlalchemy import select, text
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.core.json_sql import json_unparseable
 from app.models.flow import Flow
 from app.services.builtin_tools.flow_builder import build_flow_builder_tool
 from app.services.flow_examples import EXAMPLE_FLOW_NAME, seed_example_flow
 from app.tools.base import ToolCall
+from sqlalchemy import select, text
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -100,9 +99,7 @@ async def test_get_flow_examples_lists_and_fetches_the_seeded_examples_on_postgr
         # examples, in the database's name order.
         examples = {*pack, _EXTRA_TAGGED, _UNREADABLE}
         ordered = [
-            n
-            for n in (await session.execute(select(Flow.name).order_by(Flow.name))).scalars().all()
-            if n in examples
+            n for n in (await session.execute(select(Flow.name).order_by(Flow.name))).scalars().all() if n in examples
         ]
         assert len(ordered) == len(pack) + 2
         listing = await _examples(session)
@@ -114,9 +111,7 @@ async def test_get_flow_examples_lists_and_fetches_the_seeded_examples_on_postgr
         fetched = json.loads(await _examples(session, name="EXTRA-tagged"))
         assert fetched == {"name": _EXTRA_TAGGED, "graph": _EXTRA_GRAPH}
 
-        stored_graph = (
-            await session.execute(select(Flow.graph).where(Flow.name == EXAMPLE_FLOW_NAME))
-        ).scalar_one()
+        stored_graph = (await session.execute(select(Flow.graph).where(Flow.name == EXAMPLE_FLOW_NAME))).scalar_one()
         fetched = json.loads(await _examples(session, name=EXAMPLE_FLOW_NAME))
         assert fetched == {"name": EXAMPLE_FLOW_NAME, "graph": stored_graph}
 

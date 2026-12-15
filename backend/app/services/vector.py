@@ -22,14 +22,13 @@ import uuid
 from collections.abc import AsyncIterator, Callable, Coroutine
 from typing import Any
 
-from pgvector.sqlalchemy import HALFVEC, Vector
-from sqlalchemy import cast, or_, select, text, update
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.config import settings as app_settings
 from app.core.utils import format_exception_message
 from app.models.embedding import Embedding
 from app.models.knowledge_base import KnowledgeBase
+from pgvector.sqlalchemy import HALFVEC, Vector
+from sqlalchemy import cast, or_, select, text, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -77,9 +76,7 @@ async def get_pgvector_capabilities(db: AsyncSession) -> tuple[bool, bool]:
     if _pgvector_capabilities is not None:
         return _pgvector_capabilities
     try:
-        result = await db.execute(
-            text("SELECT extversion FROM pg_extension WHERE extname = 'vector'")
-        )
+        result = await db.execute(text("SELECT extversion FROM pg_extension WHERE extname = 'vector'"))
         raw = result.scalar_one_or_none()
         if not isinstance(raw, str):
             return (False, False)
@@ -87,8 +84,7 @@ async def get_pgvector_capabilities(db: AsyncSession) -> tuple[bool, bool]:
         version = (int(parts[0]), int(parts[1]) if len(parts) > 1 else 0)
     except Exception:
         logger.debug(
-            "Could not probe pgvector extension version; "
-            "ANN search casts disabled for this call",
+            "Could not probe pgvector extension version; ANN search casts disabled for this call",
             exc_info=True,
         )
         return (False, False)
@@ -115,13 +111,9 @@ def ann_cosine_distance(
     ANN index or when ``halfvec`` is unavailable for the 3072-dim path.
     """
     if dimensions in ANN_VECTOR_DIMENSIONS:
-        return cast(Embedding.embedding, Vector(dimensions)).cosine_distance(
-            query_embedding
-        )
+        return cast(Embedding.embedding, Vector(dimensions)).cosine_distance(query_embedding)
     if halfvec_ok and dimensions in ANN_HALFVEC_DIMENSIONS:
-        return cast(Embedding.embedding, HALFVEC(dimensions)).cosine_distance(
-            query_embedding
-        )
+        return cast(Embedding.embedding, HALFVEC(dimensions)).cosine_distance(query_embedding)
     return Embedding.embedding.cosine_distance(query_embedding)
 
 
@@ -220,8 +212,7 @@ async def _scoped_statement_timeout(db: AsyncSession) -> AsyncIterator[None]:
         # restore via DEFAULT in the finally below.  We still attempt
         # the SET LOCAL so a partial setup is harmless on retry.
         logger.debug(
-            "Could not capture prior statement_timeout for KB search; "
-            "will restore via DEFAULT after the scoped block",
+            "Could not capture prior statement_timeout for KB search; will restore via DEFAULT after the scoped block",
             exc_info=True,
         )
 
@@ -243,9 +234,7 @@ async def _scoped_statement_timeout(db: AsyncSession) -> AsyncIterator[None]:
         try:
             if prior_value is not None:
                 # Inline the captured value (already whitelisted above).
-                await db.execute(
-                    text(f"SET LOCAL statement_timeout = '{prior_value}'")
-                )
+                await db.execute(text(f"SET LOCAL statement_timeout = '{prior_value}'"))
             else:
                 # No safe prior captured — fall back to the session
                 # default rather than leaving our cap in place for the
@@ -320,25 +309,21 @@ async def search_knowledge_bases(
     # predicate cannot prove the partial predicate, so it stays on the exact
     # path — which is fine, it is the rare compatibility branch.
     halfvec_ok, iterative_ok = await get_pgvector_capabilities(db)
-    distance = ann_cosine_distance(
-        query_embedding, target_dimensions, halfvec_ok=halfvec_ok
-    )
+    distance = ann_cosine_distance(query_embedding, target_dimensions, halfvec_ok=halfvec_ok)
 
     def _build_query(*, include_legacy_nulls: bool):
         query = select(Embedding).where(Embedding.knowledge_base_id.in_(kb_uuids))
         if target_dimensions > 0:
             if include_legacy_nulls:
                 query = query.where(
-                    (Embedding.embedding_dimensions == target_dimensions)
-                    | (Embedding.embedding_dimensions.is_(None))
+                    (Embedding.embedding_dimensions == target_dimensions) | (Embedding.embedding_dimensions.is_(None))
                 )
             else:
                 query = query.where(Embedding.embedding_dimensions == target_dimensions)
         if expected_model:
             if include_legacy_nulls:
                 query = query.where(
-                    (Embedding.embedding_model == expected_model)
-                    | (Embedding.embedding_model.is_(None))
+                    (Embedding.embedding_model == expected_model) | (Embedding.embedding_model.is_(None))
                 )
             else:
                 query = query.where(Embedding.embedding_model == expected_model)
@@ -387,20 +372,16 @@ async def search_knowledge_bases(
         # strict-only candidates — its only purpose is to short-circuit
         # when there are no legacy NULL rows at all (avoiding the cost
         # of the full OR-expanded retrieval query).
-        legacy_probe = select(Embedding.id).where(
-            Embedding.knowledge_base_id.in_(kb_uuids)
-        )
+        legacy_probe = select(Embedding.id).where(Embedding.knowledge_base_id.in_(kb_uuids))
         if target_dimensions > 0:
             legacy_null_conditions.append(Embedding.embedding_dimensions.is_(None))
             legacy_probe = legacy_probe.where(
-                (Embedding.embedding_dimensions == target_dimensions)
-                | (Embedding.embedding_dimensions.is_(None))
+                (Embedding.embedding_dimensions == target_dimensions) | (Embedding.embedding_dimensions.is_(None))
             )
         if expected_model:
             legacy_null_conditions.append(Embedding.embedding_model.is_(None))
             legacy_probe = legacy_probe.where(
-                (Embedding.embedding_model == expected_model)
-                | (Embedding.embedding_model.is_(None))
+                (Embedding.embedding_model == expected_model) | (Embedding.embedding_model.is_(None))
             )
         if not legacy_null_conditions:
             # Defensive: ``should_retry_legacy`` was true but no NULL
@@ -416,16 +397,11 @@ async def search_knowledge_bases(
         # model/dim metadata existed.  Run this only when strict
         # retrieval returned nothing to avoid expensive OR clauses on
         # the hot path.
-        logger.debug(
-            "Vector search strict filter returned no rows; "
-            "retrying with legacy null metadata fallback"
-        )
+        logger.debug("Vector search strict filter returned no rows; retrying with legacy null metadata fallback")
         try:
             result = await db.execute(_build_query(include_legacy_nulls=True))
         except Exception:
-            logger.warning(
-                "Vector search legacy metadata fallback failed", exc_info=True
-            )
+            logger.warning("Vector search legacy metadata fallback failed", exc_info=True)
             return rows
 
         return list(result.scalars().all())
@@ -474,9 +450,7 @@ async def _increment_kb_query_count(
 _CHUNK_RENDER_LIMIT = 2500
 
 
-async def _load_document_titles(
-    db: AsyncSession, source_ids: set[str]
-) -> dict[str, str]:
+async def _load_document_titles(db: AsyncSession, source_ids: set[str]) -> dict[str, str]:
     """Return ``{document_id: filename}`` for KB-document embedding source ids.
 
     Unparseable or unknown ids are simply absent from the result, so a caller
@@ -496,9 +470,7 @@ async def _load_document_titles(
         return {}
     try:
         result = await db.execute(
-            select(KnowledgeDocument.id, KnowledgeDocument.filename).where(
-                KnowledgeDocument.id.in_(parsed)
-            )
+            select(KnowledgeDocument.id, KnowledgeDocument.filename).where(KnowledgeDocument.id.in_(parsed))
         )
         return {str(row[0]): row[1] for row in result.all()}
     except Exception:
@@ -510,17 +482,13 @@ async def _load_document_titles(
         return {}
 
 
-async def _load_knowledge_base_names(
-    db: AsyncSession, kb_ids: set[str]
-) -> dict[str, str]:
+async def _load_knowledge_base_names(db: AsyncSession, kb_ids: set[str]) -> dict[str, str]:
     """Return ``{knowledge_base_id: name}``; an unknown id is simply absent."""
     parsed = [u for kb_id in kb_ids if (u := _safe_uuid(kb_id)) is not None]
     if not parsed:
         return {}
     try:
-        result = await db.execute(
-            select(KnowledgeBase.id, KnowledgeBase.name).where(KnowledgeBase.id.in_(parsed))
-        )
+        result = await db.execute(select(KnowledgeBase.id, KnowledgeBase.name).where(KnowledgeBase.id.in_(parsed)))
         return {str(row[0]): row[1] for row in result.all()}
     except Exception:
         logger.warning("Could not resolve knowledge base names for search results", exc_info=True)
@@ -551,8 +519,7 @@ async def _render_search_results(db: AsyncSession, results: list) -> str:
     doc_ids = {
         str(r.source_id)
         for r in results
-        if getattr(r, "source_type", None) == "document"
-        and getattr(r, "source_id", None)
+        if getattr(r, "source_type", None) == "document" and getattr(r, "source_id", None)
     }
     titles = await _load_document_titles(db, doc_ids)
     kb_names = await _load_knowledge_base_names(
@@ -611,9 +578,7 @@ def diversify_across_knowledge_bases(
         return ranked
     # Only hits the vector ranking found carry a similarity; a full-text-only
     # hit reports 0.0, which would let every candidate through.
-    similarities = [
-        hit.vector_score for hit in ranked if getattr(hit, "vector_rank", None) is not None
-    ]
+    similarities = [hit.vector_score for hit in ranked if getattr(hit, "vector_rank", None) is not None]
     floor = min(similarities) if similarities else float("inf")
     eligible = sorted(
         (
@@ -658,9 +623,7 @@ async def _diversified_hybrid_search(
         "expected_embedding_dimensions": expected_dimensions,
         "expected_embedding_model": embedding_model,
     }
-    ranked = await hybrid_search_embeddings(
-        db, knowledge_base_ids=kb_ids, top_k=limit, **options
-    )
+    ranked = await hybrid_search_embeddings(db, knowledge_base_ids=kb_ids, top_k=limit, **options)
     if len(kb_ids) < 2 or not ranked or limit < 2:
         return ranked
     represented = {hit.knowledge_base_id for hit in ranked}
@@ -714,9 +677,7 @@ def make_search_knowledge_fn(
 
     _cached_pm = _embedding_provider_model
 
-    async def _search_knowledge(
-        query: str, limit: int = 5, *, scope_kb_ids: list[str] | None = None
-    ) -> str:
+    async def _search_knowledge(query: str, limit: int = 5, *, scope_kb_ids: list[str] | None = None) -> str:
         """Search knowledge bases for relevant content.
 
         Uses hybrid search (vector similarity + BM25 full-text), diversified
@@ -727,9 +688,7 @@ def make_search_knowledge_fn(
         """
         from app.core.database import async_session as _session_factory
 
-        search_kb_ids = (
-            [k for k in kb_ids if k in set(scope_kb_ids)] if scope_kb_ids is not None else kb_ids
-        )
+        search_kb_ids = [k for k in kb_ids if k in set(scope_kb_ids)] if scope_kb_ids is not None else kb_ids
         if not search_kb_ids:
             return "No relevant results found in knowledge bases."
         try:
@@ -747,12 +706,8 @@ def make_search_knowledge_fn(
                 from app.llm.router import get_embedding_provider
 
                 async with _session_factory() as _prov_db:
-                    embedding_provider, embedding_model, _provider_id = (
-                        await get_embedding_provider(_prov_db)
-                    )
-            query_embedding = await embedding_provider.embed(
-                query, model=embedding_model
-            )
+                    embedding_provider, embedding_model, _provider_id = await get_embedding_provider(_prov_db)
+            query_embedding = await embedding_provider.embed(query, model=embedding_model)
             expected_dimensions = len(query_embedding)
 
             async with _session_factory() as search_db:
@@ -780,9 +735,7 @@ def make_search_knowledge_fn(
                         for r in hybrid_results:
                             if r.knowledge_base_id:
                                 hit_kb_ids.add(r.knowledge_base_id)
-                        rendered = await _render_search_results(
-                            search_db, hybrid_results
-                        )
+                        rendered = await _render_search_results(search_db, hybrid_results)
                         await _increment_kb_query_count(hit_kb_ids)
                         return rendered
                 except Exception:

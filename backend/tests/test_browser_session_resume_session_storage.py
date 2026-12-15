@@ -13,7 +13,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-
 from app.services import browser_tool
 
 KEY = "agent:assignment:run"
@@ -109,9 +108,7 @@ async def test_the_session_storage_of_the_page_is_kept_and_shared_with_the_page(
 
     assert browser_tool._kept_pages[KEY]["session_storage"] == {LAB: DRAFT}
     shared = await browser_tool._shared_entry(KEY)
-    assert shared is not None and browser_tool._session_storage_of(shared[1]) == {
-        LAB: [tuple(pair) for pair in DRAFT]
-    }
+    assert shared is not None and browser_tool._session_storage_of(shared[1]) == {LAB: [tuple(pair) for pair in DRAFT]}
     # Shared encrypted only: no value in clear in the store.
     assert all("hello" not in token for token in redis.data.values())
 

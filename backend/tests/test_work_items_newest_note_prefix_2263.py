@@ -11,12 +11,12 @@ from __future__ import annotations
 import uuid
 from types import SimpleNamespace
 
-import pytest
-
 import app.services.work_item as wi_service
+import pytest
 from app.services.builtin_tools import build_work_item_tools
 from app.services.work_item import stamped_note
-from app.services.work_item_note_runs import NEWEST_NOTE_MAX_CHARS, newest_note_with_prefix
+from app.services.work_item_note_runs import (NEWEST_NOTE_MAX_CHARS,
+                                              newest_note_with_prefix)
 from app.tools.base import ToolCall
 
 RUN_A = "11111111-1111-4111-8111-111111111111"

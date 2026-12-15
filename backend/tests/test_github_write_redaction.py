@@ -11,9 +11,9 @@ from unittest.mock import MagicMock, patch
 
 import httpx
 import pytest
-
 from app.integrations.providers.github import build_tools
-from app.integrations.providers.github.write_redaction import SECRET_TYPES, redact_fields
+from app.integrations.providers.github.write_redaction import (SECRET_TYPES,
+                                                               redact_fields)
 
 _SAFE_REQUEST = "app.integrations.providers.github._common.safe_request"
 

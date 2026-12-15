@@ -9,8 +9,8 @@ visualization shows under conditions the definition names.
 from __future__ import annotations
 
 import pytest
-
-from app.services.dashboard_definition import DefinitionError, validate_definition
+from app.services.dashboard_definition import (DefinitionError,
+                                               validate_definition)
 
 DASHBOARD = "22222222-2222-4222-8222-222222222222"
 
@@ -24,12 +24,17 @@ def _with(handlers: list | None = None, visibility: dict | None = None, conditio
     return {
         "version": 2,
         "title": "T",
-        "dataSources": {"s": {"type": "static", "options": {"shape": "rows", "data": {"columns": [{"key": "name"}], "rows": []}}}},
+        "dataSources": {
+            "s": {"type": "static", "options": {"shape": "rows", "data": {"columns": [{"key": "name"}], "rows": []}}}
+        },
         "visualizations": {"v": viz},
         "expressions": {"conditions": conditions} if conditions is not None else {},
         "layout": {
             "tabs": {"items": [{"layoutId": "l", "label": "L"}, {"layoutId": "m", "label": "M"}]},
-            "layoutDefinitions": {"l": {"structure": [{"item": "v", "position": {"x": 0, "y": 0, "w": 6, "h": 6}}]}, "m": {}},
+            "layoutDefinitions": {
+                "l": {"structure": [{"item": "v", "position": {"x": 0, "y": 0, "w": 6, "h": 6}}]},
+                "m": {},
+            },
         },
     }
 
@@ -44,18 +49,38 @@ def test_every_handler_type_validates_in_order():
         {"type": "drilldown.switchTab", "options": {"layoutId": "m"}},
         {"type": "drilldown.setTimeRange", "options": {"token": "zoom"}},
     ]  # fmt: skip
-    definition = validate_definition(_with(handlers, {"showConditions": ["picked"], "hideWhenNoData": True}, {"picked": {"name": "Host picked", "value": "isSet($host$)"}}))
+    definition = validate_definition(
+        _with(
+            handlers,
+            {"showConditions": ["picked"], "hideWhenNoData": True},
+            {"picked": {"name": "Host picked", "value": "isSet($host$)"}},
+        )
+    )
     viz = definition["visualizations"]["v"]
     assert [h["type"] for h in viz["eventHandlers"]] == [h["type"] for h in handlers]
-    assert viz["eventHandlers"][3]["options"] == {"dashboardId": DASHBOARD, "tokens": [{"token": "host", "value": "$click.value$"}], "newTab": False}
-    assert viz["containerOptions"] == {"visibility": {"showConditions": ["picked"], "hideConditions": [], "hideWhenNoData": True}}
+    assert viz["eventHandlers"][3]["options"] == {
+        "dashboardId": DASHBOARD,
+        "tokens": [{"token": "host", "value": "$click.value$"}],
+        "newTab": False,
+    }
+    assert viz["containerOptions"] == {
+        "visibility": {"showConditions": ["picked"], "hideConditions": [], "hideWhenNoData": True}
+    }
 
 
 @pytest.mark.parametrize(
     ("handlers", "fragment"),
     [
         ([{"type": "drilldown.runScript", "options": {}}], "type"),
-        ([{"type": "drilldown.setToken", "options": {"tokens": [{"token": "a", "key": "row.x.value", "value": "y"}]}}], "one of the two"),
+        (
+            [
+                {
+                    "type": "drilldown.setToken",
+                    "options": {"tokens": [{"token": "a", "key": "row.x.value", "value": "y"}]},
+                }
+            ],
+            "one of the two",
+        ),
         ([{"type": "drilldown.setToken", "options": {"tokens": [{"token": "a", "key": "row.x"}]}}], "key is name"),
         ([{"type": "drilldown.setToken", "options": {"tokens": [{"token": "1a", "value": "x"}]}}], "a token is"),
         ([{"type": "drilldown.linkToUrl", "options": {"url": "javascript:alert(1)"}}], "url is"),

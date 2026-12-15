@@ -13,7 +13,6 @@ import inspect
 import uuid
 
 import pytest
-
 from app.services import integration_tools
 
 
@@ -25,19 +24,12 @@ class TestResolvedBeforeTheTokenStep:
         # Matched on the STATEMENT, not the substring: the branch's own
         # comment quotes the check it must precede, and a naive search finds
         # the comment first.
-        lines = inspect.getsource(
-            integration_tools._build_integration_tools_inner
-        ).splitlines()
+        lines = inspect.getsource(integration_tools._build_integration_tools_inner).splitlines()
         a2a_at = next(
-            i for i, ln in enumerate(lines)
-            if "_build_a2a_delegation_tool(" in ln and not ln.strip().startswith("#")
+            i for i, ln in enumerate(lines) if "_build_a2a_delegation_tool(" in ln and not ln.strip().startswith("#")
         )
-        token_at = next(
-            i for i, ln in enumerate(lines) if ln.strip() == "if not token:"
-        )
-        assert a2a_at < token_at, (
-            "A2A must resolve before the token check — it has no stored token"
-        )
+        token_at = next(i for i, ln in enumerate(lines) if ln.strip() == "if not token:")
+        assert a2a_at < token_at, "A2A must resolve before the token check — it has no stored token"
 
     def test_every_loop_that_confers_tools_wires_the_branch(self):
         """A second loop over the bindings must not confer tools without it.
@@ -84,9 +76,7 @@ class TestResolvedBeforeTheTokenStep:
 class TestDirectionGatesTheTool:
     @pytest.mark.asyncio
     async def test_a_non_a2a_provider_is_not_mine(self):
-        assert await integration_tools._build_a2a_delegation_tool(
-            None, "github", str(uuid.uuid4())
-        ) is None
+        assert await integration_tools._build_a2a_delegation_tool(None, "github", str(uuid.uuid4())) is None
 
     @pytest.mark.asyncio
     async def test_an_inbound_registration_confers_no_tool(self, monkeypatch):
@@ -103,9 +93,7 @@ class TestDirectionGatesTheTool:
             return SimpleNamespace(direction="inbound")
 
         monkeypatch.setattr(providers, "get_settings", _settings)
-        assert await integration_tools._build_a2a_delegation_tool(
-            None, "oauth_a2a", str(uuid.uuid4())
-        ) is None
+        assert await integration_tools._build_a2a_delegation_tool(None, "oauth_a2a", str(uuid.uuid4())) is None
 
     @pytest.mark.asyncio
     async def test_a_missing_settings_row_confers_no_tool(self, monkeypatch):
@@ -120,14 +108,10 @@ class TestDirectionGatesTheTool:
             return None
 
         monkeypatch.setattr(providers, "get_settings", _none)
-        assert await integration_tools._build_a2a_delegation_tool(
-            None, "oauth_a2a", str(uuid.uuid4())
-        ) is None
+        assert await integration_tools._build_a2a_delegation_tool(None, "oauth_a2a", str(uuid.uuid4())) is None
 
     @pytest.mark.asyncio
-    async def test_the_chat_gate_keeps_the_tool_out_of_the_model_s_context(
-        self, monkeypatch
-    ):
+    async def test_the_chat_gate_keeps_the_tool_out_of_the_model_s_context(self, monkeypatch):
         # Better than a tool that always refuses: an offered-then-refusing
         # tool teaches a model to retry, and costs context on every run. An
         # OUTBOUND row, so the direction check passes and the chat gate is the
@@ -143,18 +127,14 @@ class TestDirectionGatesTheTool:
             return SimpleNamespace(direction="outbound")
 
         monkeypatch.setattr(providers, "get_settings", _outbound)
-        assert await integration_tools._build_a2a_delegation_tool(
-            None, "oauth_a2a", str(uuid.uuid4())
-        ) is None
+        assert await integration_tools._build_a2a_delegation_tool(None, "oauth_a2a", str(uuid.uuid4())) is None
 
     @pytest.mark.asyncio
     async def test_a_malformed_binding_id_is_skipped_not_raised(self, monkeypatch):
         from tests.a2a_chat_gate import stub_chat_gate
 
         stub_chat_gate(monkeypatch)
-        assert await integration_tools._build_a2a_delegation_tool(
-            None, "oauth_a2a", "not-a-uuid"
-        ) is None
+        assert await integration_tools._build_a2a_delegation_tool(None, "oauth_a2a", "not-a-uuid") is None
 
 
 class TestTheToolIsDispatchableNotMerelyPresent:
@@ -206,9 +186,7 @@ class TestTheToolIsDispatchableNotMerelyPresent:
 
         monkeypatch.setattr(providers, "outbound_targets", _targets)
 
-        integration = SimpleNamespace(
-            id=uuid.uuid4(), name="XTM One B to A", provider="oauth_a2a"
-        )
+        integration = SimpleNamespace(id=uuid.uuid4(), name="XTM One B to A", provider="oauth_a2a")
 
         class _Db:
             async def execute(self, _stmt):
@@ -251,9 +229,7 @@ class TestTheToolIsDispatchableNotMerelyPresent:
             executor,
             {"agent_id": str(uuid.uuid4()), "user_id": str(uuid.uuid4())},
         )
-        return await executor.execute_tool(
-            ToolCall(id="c9", name=defs[0].name, arguments=arguments)
-        )
+        return await executor.execute_tool(ToolCall(id="c9", name=defs[0].name, arguments=arguments))
 
     async def test_a_collect_carries_no_message(self, outbound):
         """What ``render_result`` tells the model to do when a partner is
@@ -411,11 +387,7 @@ class TestTheRegistrationIsNotAToolArgument:
         src = inspect.getsource(integration_tools)
         match = re.search(r"async def _handler\(\s*(.*?)\s*\):", src, re.S)
         assert match, "the delegation handler was renamed"
-        params = [
-            p.strip().split(":")[0].split("=")[0].strip()
-            for p in match.group(1).split(",")
-            if p.strip()
-        ]
+        params = [p.strip().split(":")[0].split("=")[0].strip() for p in match.group(1).split(",") if p.strip()]
         assert params == ["message", "continue_task_id"], params
         assert "**" not in match.group(1)
 
@@ -463,9 +435,7 @@ class TestRunTeardownCancelsOutstandingTasks:
 
         monkeypatch.setattr(providers, "outbound_targets", _targets)
 
-        integration = SimpleNamespace(
-            id=uuid.uuid4(), name="XTM One B to A", provider="oauth_a2a"
-        )
+        integration = SimpleNamespace(id=uuid.uuid4(), name="XTM One B to A", provider="oauth_a2a")
 
         class _Db:
             async def execute(self, _stmt):
@@ -522,9 +492,7 @@ class TestRunTeardownCancelsOutstandingTasks:
     async def _call(self, executor, name, **arguments):
         from app.tools.base import ToolCall
 
-        return await executor.execute_tool(
-            ToolCall(id="c1", name=name, arguments={"message": "go", **arguments})
-        )
+        return await executor.execute_tool(ToolCall(id="c1", name=name, arguments={"message": "go", **arguments}))
 
     async def test_a_task_left_awaiting_input_is_cancelled_at_run_end(self, rig):
         executor, name = await self._tool(rig)
@@ -581,9 +549,7 @@ class TestRunTeardownCancelsOutstandingTasks:
         await integration_tools.cancel_outstanding_delegations(executor)
         assert executor.a2a_outstanding == {}
 
-    async def test_the_hand_back_names_the_registration_s_own_cancel_tool(
-        self, rig
-    ):
+    async def test_the_hand_back_names_the_registration_s_own_cancel_tool(self, rig):
         """The name is only settled after every delegation name is taken, so
         the hand-back reads it from the closure at call time. Read at
         definition time instead it is ``None`` for the life of the process,
@@ -610,9 +576,7 @@ class TestRunTeardownCancelsOutstandingTasks:
             )
         )
         handed_back = await self._call(executor, name)
-        cancel_name = next(
-            n for n in executor._handlers if n.startswith("cancel_task_at_")
-        )
+        cancel_name = next(n for n in executor._handlers if n.startswith("cancel_task_at_"))
         assert cancel_name in handed_back.content
 
     def test_run_teardown_wires_the_drain(self):
@@ -700,9 +664,7 @@ class TestTwoRegistrationsCannotShareAToolName:
         for a, b in zip(first_tools, second_tools, strict=True):
             assert a.name != b.name
         # All dispatchable, under the names the model was given.
-        assert {t.name for t in first_tools + second_tools} <= set(
-            executor.tool_names
-        )
+        assert {t.name for t in first_tools + second_tools} <= set(executor.tool_names)
 
     def test_the_binding_loop_shares_one_set_across_bindings(self):
         src = inspect.getsource(integration_tools._build_integration_tools_inner)

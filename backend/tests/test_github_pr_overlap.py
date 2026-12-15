@@ -12,7 +12,6 @@ from unittest.mock import MagicMock, patch
 
 import httpx
 import pytest
-
 from app.integrations.providers.github import build_tools
 from app.integrations.providers.github.pr_overlap import issue_refs
 

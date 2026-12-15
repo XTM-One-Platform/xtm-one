@@ -26,7 +26,6 @@ from unittest.mock import MagicMock
 
 import httpx
 import pytest
-
 from app.integrations.http import RateLimiter, get_shared_rate_limiter
 
 # ---------------------------------------------------------------------------
@@ -71,9 +70,7 @@ def _ok_response(payload: dict) -> httpx.Response:
 async def test_token_bucket_paces_sequential_acquisitions():
     """capacity=1, rate=4/s -> first slot is free, each later slot waits 0.25s."""
     clock = _FakeClock()
-    limiter = RateLimiter(
-        rate=4.0, capacity=1.0, time_fn=clock.time, sleep_fn=clock.sleep
-    )
+    limiter = RateLimiter(rate=4.0, capacity=1.0, time_fn=clock.time, sleep_fn=clock.sleep)
     for _ in range(5):
         async with limiter.slot():
             pass
@@ -85,9 +82,7 @@ async def test_token_bucket_paces_sequential_acquisitions():
 async def test_token_bucket_allows_initial_burst_up_to_capacity():
     """capacity=3 -> the first three slots are free before pacing kicks in."""
     clock = _FakeClock()
-    limiter = RateLimiter(
-        rate=2.0, capacity=3.0, time_fn=clock.time, sleep_fn=clock.sleep
-    )
+    limiter = RateLimiter(rate=2.0, capacity=3.0, time_fn=clock.time, sleep_fn=clock.sleep)
     for _ in range(3):
         async with limiter.slot():
             pass
@@ -103,9 +98,7 @@ async def test_token_bucket_allows_initial_burst_up_to_capacity():
 async def test_token_bucket_caps_burst_at_capacity_not_elapsed_idle():
     """Idle time never lets the bucket accrue beyond ``capacity`` tokens."""
     clock = _FakeClock()
-    limiter = RateLimiter(
-        rate=5.0, capacity=2.0, time_fn=clock.time, sleep_fn=clock.sleep
-    )
+    limiter = RateLimiter(rate=5.0, capacity=2.0, time_fn=clock.time, sleep_fn=clock.sleep)
     # Simulate a long idle period before any request.
     clock.now = 100.0
     # Only ``capacity`` (=2) slots may fire for free despite 100 s of idle.
@@ -212,9 +205,7 @@ async def test_admit_runs_once_the_slot_is_held_and_before_a_token_is_spent():
     it queued - its target started refusing it - leaves the moment it holds a
     slot, without waiting for the bucket. The refusal releases the slot."""
     clock = _FakeClock()
-    limiter = RateLimiter(
-        rate=1.0, capacity=1.0, max_concurrency=1, time_fn=clock.time, sleep_fn=clock.sleep
-    )
+    limiter = RateLimiter(rate=1.0, capacity=1.0, max_concurrency=1, time_fn=clock.time, sleep_fn=clock.sleep)
     admitted: list[str] = []
     hold = asyncio.Event()
     holding = asyncio.Event()

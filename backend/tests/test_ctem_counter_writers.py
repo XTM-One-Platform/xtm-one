@@ -13,17 +13,13 @@ import pathlib
 from typing import Any
 
 import pytest
-
-from app.agents.builtin_agents import (
-    CTEM_CASE_ASSIGNMENT_NAME,
-    CTEM_CASE_NEVER_WRITES_COUNTERS,
-    CTEM_F1_ASSIGNMENTS,
-    CTEM_F1_COUNTER_WRITERS,
-    CTEM_F1_STATE_KEY,
-    CTEM_F2_ASSIGNMENTS,
-    CTEM_F2_COUNTER_WRITERS,
-    CTEM_F2_STATE_KEY,
-)
+from app.agents.builtin_agents import (CTEM_CASE_ASSIGNMENT_NAME,
+                                       CTEM_CASE_NEVER_WRITES_COUNTERS,
+                                       CTEM_F1_ASSIGNMENTS,
+                                       CTEM_F1_COUNTER_WRITERS,
+                                       CTEM_F1_STATE_KEY, CTEM_F2_ASSIGNMENTS,
+                                       CTEM_F2_COUNTER_WRITERS,
+                                       CTEM_F2_STATE_KEY)
 
 _PERSONAS = pathlib.Path(__file__).resolve().parents[1] / "app" / "agents" / "seed_data" / "agent_persona"
 _FLEETS = [

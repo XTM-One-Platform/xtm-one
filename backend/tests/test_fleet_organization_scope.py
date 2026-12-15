@@ -9,14 +9,11 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.models.fleet import FLEET_ROLE_CONNECTED, FLEET_ROLE_MEMBER
-from app.services.fleets import (
-    FleetActionRefusedError,
-    effective_member_settings,
-    normalize_organization_scope,
-    resolve_organization_scope,
-)
+from app.services.fleets import (FleetActionRefusedError,
+                                 effective_member_settings,
+                                 normalize_organization_scope,
+                                 resolve_organization_scope)
 
 ORG_A = str(uuid.uuid4())
 ORG_B = str(uuid.uuid4())

@@ -14,7 +14,6 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import ctem_remediation_decision as rd
 from app.services import ctem_version_match as matching
 from app.services import work_item

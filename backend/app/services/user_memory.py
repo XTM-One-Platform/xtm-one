@@ -49,24 +49,18 @@ from app.core.redaction import redact_known_secrets
 from app.core.redis import redis_client
 from app.core.utils import format_exception_message
 from app.llm.cut_answers import chat_retrying_a_cut
-from app.services.agent_memory import _truncate_at_boundary, entries_starting_with
+from app.services.agent_memory import (_truncate_at_boundary,
+                                       entries_starting_with)
 from app.services.langfuse_tracing import traced_generation
-from app.services.memory_tombstones import account_tombstone, bury, undo_if_buried
-from app.services.user_memory_entries import (
-    OWN_NOTES_HEADER,
-    PROFILE_HEADER,
-    MemoryEntry,
-    agent_scope,
-    bullet_lines,
-    entries_from_raw,
-    keep_history,
-    new_entry,
-    render_line,
-    render_profile,
-    split_visible,
-    visible_to,
-)
+from app.services.memory_tombstones import (account_tombstone, bury,
+                                            undo_if_buried)
+from app.services.user_memory_entries import (OWN_NOTES_HEADER, PROFILE_HEADER,
+                                              MemoryEntry, agent_scope,
+                                              bullet_lines, entries_from_raw,
+                                              keep_history, new_entry,
+                                              render_line, render_profile)
 from app.services.user_memory_entries import restated as stated_again
+from app.services.user_memory_entries import split_visible, visible_to
 
 if TYPE_CHECKING:
     from app.llm.base import BaseLLMProvider
@@ -120,8 +114,8 @@ _CONSOLIDATION_PROMPT = (
     "duplicate this information in their own memory, so capture it here when "
     "the user expresses it:\n"
     "- The user's name, role, team, and projects\n"
-    "- Preferred language / locale for replies (e.g. \"replies in French\", "
-    "\"writes in English but tolerates code in any language\"). When the user "
+    '- Preferred language / locale for replies (e.g. "replies in French", '
+    '"writes in English but tolerates code in any language"). When the user '
     "switches language in the new activity, update it accordingly - never "
     "list two contradicting language preferences.\n"
     "- Communication and drafting preferences (tone, formality, brevity, "
@@ -140,16 +134,16 @@ _CONSOLIDATION_PROMPT = (
     "drop what no listed agent produced.\n"
     "Rules:\n"
     "- PROFILE: max 300 words - it is injected into every prompt. Short "
-    "third-person statements (\"The user prefers...\").\n"
+    'third-person statements ("The user prefers...").\n'
     "- NOTES: at most 8 per agent, one short statement "
-    "each. Set \"perishable\" to true when a note states something that can "
+    'each. Set "perishable" to true when a note states something that can '
     "change without anyone saying so (a state, a status, a deadline), and "
-    "\"restated\" to true when the new interactions state it again.\n"
+    '"restated" to true when the new interactions state it again.\n'
     "- Remove outdated or contradicted entries.\n"
     "- Do NOT include timestamps.\n"
-    "Answer with JSON only, \"agent\" being the agent's number in the log: "
-    "{\"profile\": [\"...\"], \"notes\": [{\"agent\": 1, \"text\": \"...\", "
-    "\"perishable\": false, \"restated\": false}]}"
+    'Answer with JSON only, "agent" being the agent\'s number in the log: '
+    '{"profile": ["..."], "notes": [{"agent": 1, "text": "...", '
+    '"perishable": false, "restated": false}]}'
 )
 
 
@@ -208,9 +202,7 @@ async def memory_generation(redis, identity: str) -> str:
 
 
 async def _undo_if_account_deleted(redis, identity: str) -> bool:
-    return await undo_if_buried(
-        redis, (account_tombstone(identity),), profile_keys(identity)
-    )
+    return await undo_if_buried(redis, (account_tombstone(identity),), profile_keys(identity))
 
 
 # ── Entries ──────────────────────────────────────────────────────────────────
@@ -605,7 +597,11 @@ def _parse_consolidation(answer: str) -> tuple[list[str], list[tuple[int | None,
         data = json.loads(extract_json_text(text))
     except (TypeError, ValueError):
         data = None
-    if not isinstance(data, dict) or not isinstance(data.get("profile"), list) or not isinstance(data.get("notes"), list):
+    if (
+        not isinstance(data, dict)
+        or not isinstance(data.get("profile"), list)
+        or not isinstance(data.get("notes"), list)
+    ):
         logger.warning("User memory consolidation did not answer a profile list and a notes list: memory kept")
         return None
     profile = [item.strip() for item in data["profile"] if isinstance(item, str) and item.strip()]
@@ -761,7 +757,11 @@ def _consolidation_messages(
         ts = entry.get("timestamp", "")[:16]
         name = entry.get("agent", "?")
         index = next(
-            (i for i, (aid, agent) in enumerate(window, start=1) if agent == name and aid == _entry_agent_id(entry, window)),
+            (
+                i
+                for i, (aid, agent) in enumerate(window, start=1)
+                if agent == name and aid == _entry_agent_id(entry, window)
+            ),
             "?",
         )
         transcript.append(f"[{ts}] (agent {index}, {name}): {entry.get('summary', '')}")
@@ -843,15 +843,13 @@ async def _consolidate(redis, identity: str, llm: BaseLLMProvider, *, force: boo
                 # Too long for a rewrite to carry with the new activity: kept
                 # as it is, every later rewrite would be cut as well.
                 logger.warning(
-                    "User profile rewrite for %s still cut at max_tokens - "
-                    "condensing the existing profile",
+                    "User profile rewrite for %s still cut at max_tokens - condensing the existing profile",
                     identity,
                 )
                 proposal = [entry for entry in existing if entry.is_global]
             else:
                 logger.warning(
-                    "User profile rewrite for %s still cut at max_tokens - "
-                    "keeping the existing profile",
+                    "User profile rewrite for %s still cut at max_tokens - keeping the existing profile",
                     identity,
                 )
         else:
@@ -865,9 +863,7 @@ async def _consolidate(redis, identity: str, llm: BaseLLMProvider, *, force: boo
             written = await update_entries(
                 redis,
                 identity,
-                lambda stored: _consolidated(
-                    existing if stored is None else stored, existing, proposal, shown
-                ),
+                lambda stored: _consolidated(existing if stored is None else stored, existing, proposal, shown),
                 generation=generation,
                 free_text_read=memory.get("legacy_profile") or "",
             )
@@ -927,7 +923,9 @@ async def migrate_legacy_profile(
     if parsed is None:
         return False
     now = datetime.now(UTC)
-    proposal = await _condensed(_proposed_entries([], *parsed, window, now), llm, model=model, identity=identity, now=now)
+    proposal = await _condensed(
+        _proposed_entries([], *parsed, window, now), llm, model=model, identity=identity, now=now
+    )
     migrated = _bounded(_dedupe(proposal))
     written = await update_entries(
         redis,
@@ -1077,9 +1075,7 @@ def format_user_memory_for_prompt(
 
     if own_notes:
         parts.append(f"\n{OWN_NOTES_HEADER}")
-        parts.append(
-            _truncate_at_boundary("\n".join(map(render_line, own_notes)), _MAX_NOTES_PROMPT_CHARS, "")
-        )
+        parts.append(_truncate_at_boundary("\n".join(map(render_line, own_notes)), _MAX_NOTES_PROMPT_CHARS, ""))
 
     short = _own_interactions(memory.get("short_term") or [], agent_id=agent)
     if short:

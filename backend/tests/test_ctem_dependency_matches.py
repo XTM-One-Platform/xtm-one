@@ -11,11 +11,11 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.config import settings
-from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals
+from app.services import ctem_case_loop
 from app.services import ctem_dependency_matches as dm
+from app.services import ctem_scope_gate_store, ctem_signals
+from sqlalchemy.ext.asyncio import AsyncSession
 
 ORG = uuid.uuid4()
 REPOS = {"77": {"name": "acme/web", "identity_key": "github.com:repository:77"}}

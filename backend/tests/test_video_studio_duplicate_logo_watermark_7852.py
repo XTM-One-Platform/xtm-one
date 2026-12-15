@@ -9,9 +9,8 @@ most of the frame, with that watermark drawn bottom-right, must give ``duplicate
 from __future__ import annotations
 
 import numpy as np
-from PIL import Image, ImageDraw
-
 from app.services.video_studio import logos, render_checks
+from PIL import Image, ImageDraw
 
 #: A 720p draft of a 1080p design, as a scene preview draws it.
 FRAME_W, FRAME_H, DESIGN_H = 1280, 720, 1080
@@ -33,7 +32,9 @@ def _wordmark() -> Image.Image:
     pen = ImageDraw.Draw(logo)
     for index in range(7):
         x = 150 + index * 64
-        pen.rectangle((x, 20 + (index % 3) * 8, x + 40, 100), fill=(20, 60, 200, 255) if index % 2 else (40, 40, 40, 255))
+        pen.rectangle(
+            (x, 20 + (index % 3) * 8, x + 40, 100), fill=(20, 60, 200, 255) if index % 2 else (40, 40, 40, 255)
+        )
     return logo
 
 
@@ -96,7 +97,8 @@ def test_the_logo_in_the_picture_under_the_watermark_is_a_duplicate_logo_naming_
     assert logos.scene_watermarked(document, scene)
     frame = _frame(watermark=True)
     places = logos.with_watermark(
-        logos.brand_marks_on(frame, _marks()), logos.watermark_on(frame, _mark(), "bottom-right", design_height=DESIGN_H)
+        logos.brand_marks_on(frame, _marks()),
+        logos.watermark_on(frame, _mark(), "bottom-right", design_height=DESIGN_H),
     )
     finding = logos.duplicate_logo_finding(scene, places, at=2.0, watermarked=True)
     assert finding is not None and finding.kind == render_checks.DUPLICATE_LOGO

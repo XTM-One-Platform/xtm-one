@@ -20,8 +20,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy.dialects import postgresql
-
 from app.api.v1 import security_audit
 from app.api.v1.integration_catalog import PROVIDER_CATALOG
 from app.core import log_once
@@ -29,11 +27,9 @@ from app.core.config import settings
 from app.core.security import decrypt_value, encrypt_value
 from app.services import integration_notification_auth as auth
 from app.services.integration_notification_auth import (
-    GRAPH_NOTIFICATION_PATH,
-    SLACK_NOTIFICATION_PATH,
-    SlackAppSecret,
-    SlackSigningSecrets,
-)
+    GRAPH_NOTIFICATION_PATH, SLACK_NOTIFICATION_PATH, SlackAppSecret,
+    SlackSigningSecrets)
+from sqlalchemy.dialects import postgresql
 from tests.notice_store import new_process, share_notices
 
 LOGGER = "app.services.integration_notification_auth"
@@ -526,7 +522,9 @@ async def test_by_default_a_legacy_record_keeps_serving_its_assignment(compat, c
     [
         pytest.param(json.dumps({"assignment_id": str(uuid.uuid4())}), id="no-client-state"),
         pytest.param("not-a-uuid", id="not-an-assignment-id"),
-        pytest.param(json.dumps({"assignment_id": str(uuid.uuid4()), "client_state": "not-a-fernet-token"}), id="undecryptable"),
+        pytest.param(
+            json.dumps({"assignment_id": str(uuid.uuid4()), "client_state": "not-a-fernet-token"}), id="undecryptable"
+        ),
     ],
 )
 async def test_by_default_only_the_legacy_shape_is_accepted_without_a_client_state(compat, raw):
@@ -576,9 +574,7 @@ class _AuditDb:
     async def execute(self, statement, *_args, **_kwargs):
         self.statements.append(statement)
         # The rows holding a surrogate escape SQL cannot parse: none here.
-        return SimpleNamespace(
-            scalar=lambda: self.slack_assignments, scalar_one_or_none=lambda: None, all=lambda: []
-        )
+        return SimpleNamespace(scalar=lambda: self.slack_assignments, scalar_one_or_none=lambda: None, all=lambda: [])
 
 
 def _audit_state(monkeypatch, state: SlackSigningSecrets) -> None:
@@ -709,7 +705,8 @@ def test_one_rule_says_whether_an_integration_runs_on_the_admin_app(recorded, cl
 
 
 def test_the_rule_cannot_tell_when_a_legacy_client_id_is_unreadable():
-    from app.services.integration_state import UNREADABLE_ADMIN_CLIENT_ID, uses_admin_oauth_app
+    from app.services.integration_state import (UNREADABLE_ADMIN_CLIENT_ID,
+                                                uses_admin_oauth_app)
 
     assert uses_admin_oauth_app(None, "not-a-fernet-token", "admin-client-id") is None
     assert uses_admin_oauth_app(None, encrypt_value("admin-client-id"), UNREADABLE_ADMIN_CLIENT_ID) is None
@@ -717,7 +714,8 @@ def test_the_rule_cannot_tell_when_a_legacy_client_id_is_unreadable():
 
 
 def test_the_integration_api_answers_with_the_same_rule():
-    from app.api.v1.integrations import _UNREADABLE, _effective_uses_admin_oauth_credentials
+    from app.api.v1.integrations import (
+        _UNREADABLE, _effective_uses_admin_oauth_credentials)
 
     def _row(recorded, client_id):
         return SimpleNamespace(

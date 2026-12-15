@@ -15,18 +15,12 @@ import uuid
 from typing import Any
 
 import pytest
-
 from app.channels import base as channel_base
-from app.channels.base import (
-    EXTERNAL_IMAGE_SOURCE,
-    MAX_EXTERNAL_CHANNEL_IMAGES,
-    external_image_id,
-    fetch_embedded_image,
-    image_upload_filename,
-    is_trusted_media_url,
-    resolve_channel_images,
-    trusted_media_hosts,
-)
+from app.channels.base import (EXTERNAL_IMAGE_SOURCE,
+                               MAX_EXTERNAL_CHANNEL_IMAGES, external_image_id,
+                               fetch_embedded_image, image_upload_filename,
+                               is_trusted_media_url, resolve_channel_images,
+                               trusted_media_hosts)
 from app.integrations.file_delivery import FetchedFile, FetchError
 
 _BASE = "https://xtm.example"
@@ -199,7 +193,6 @@ async def test_telegram_sends_a_gif_as_an_animation(
 ) -> None:
     """``sendPhoto`` draws a GIF still; ``sendAnimation`` keeps it moving."""
     import httpx
-
     from app.channels.telegram import TelegramChannel
 
     async def fake_fetch(img_info: dict[str, Any]) -> tuple[bytes, str]:

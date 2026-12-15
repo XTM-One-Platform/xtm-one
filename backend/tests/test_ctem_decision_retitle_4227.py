@@ -16,11 +16,8 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any
 
-import pytest
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.models.ctem_case import OPEN_STATES, CtemCase
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
@@ -28,6 +25,8 @@ from app.models.work_item import WorkItem
 from app.services import ctem_case_loop as loop
 from app.services import ctem_decision_groups as groups
 from app.services import ctem_decision_retitle as retitle
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 NOW = datetime(2026, 12, 8, 12, 0, tzinfo=UTC)

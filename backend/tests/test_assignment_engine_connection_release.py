@@ -1,5 +1,4 @@
 import pytest
-
 from app.core.database import async_session, release_db_connection_before_loop
 
 

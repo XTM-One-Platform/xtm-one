@@ -21,7 +21,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.main import ConcurrencyLimitMiddleware
 from app.services import assignment_engine as ae
 from app.services import ctem_cases_view as view_of
@@ -81,7 +80,8 @@ async def test_record_hands_a_delivery_to_its_recorders(monkeypatch: pytest.Monk
     async def stamp(event_key, payload, *, integration_id, verified):
         calls.append("stamp")
 
-    from app.services import ctem_analyst_mark, ctem_openaev_events, ctem_signal_listeners
+    from app.services import (ctem_analyst_mark, ctem_openaev_events,
+                              ctem_signal_listeners)
 
     monkeypatch.setattr(ctem_signal_listeners, "note_event", listeners)
     monkeypatch.setattr(ctem_analyst_mark, "note_event", mark)

@@ -19,10 +19,10 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-from pydantic import ValidationError
-
 from app.services.health import module_analyst
-from app.services.health.settings import HealthModuleAnalystSettings, HealthSettings
+from app.services.health.settings import (HealthModuleAnalystSettings,
+                                          HealthSettings)
+from pydantic import ValidationError
 
 NOW = datetime(2026, 11, 21, 12, 0, tzinfo=UTC)
 TWO_HOURS = timedelta(hours=2)

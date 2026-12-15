@@ -6,12 +6,11 @@ import uuid
 from datetime import UTC, datetime
 
 import pytest
-from fastapi import HTTPException
-
 from app.api.v1 import ctem_cases as api
 from app.models.ctem_case import CtemCase, CtemCaseIssue
 from app.models.ctem_signal import TRIGGER_PATHS
 from app.services import ctem_cases_view as view_of
+from fastapi import HTTPException
 
 NOW = datetime.now(UTC)
 

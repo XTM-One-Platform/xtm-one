@@ -13,9 +13,9 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-
 from app.services.dashboard_definition import validate_definition
-from app.services.dashboard_refresh import evaluate_alerts, figure_of, with_changes
+from app.services.dashboard_refresh import (evaluate_alerts, figure_of,
+                                            with_changes)
 
 KB = "11111111-1111-4111-8111-111111111111"
 
@@ -26,7 +26,9 @@ def _ok(shape: str, data: dict) -> dict:
 
 def test_a_read_stands_for_one_figure():
     assert figure_of(_ok("number", {"value": 4, "change": None})) == 4
-    assert figure_of(_ok("series", {"series": [{"name": "a", "points": [{"x": "1", "y": 2}, {"x": "2", "y": 9}]}]})) == 9
+    assert (
+        figure_of(_ok("series", {"series": [{"name": "a", "points": [{"x": "1", "y": 2}, {"x": "2", "y": 9}]}]})) == 9
+    )
     assert figure_of(_ok("distribution", {"items": [{"label": "a", "value": 2}, {"label": "b", "value": 3}]})) == 5
     assert figure_of(_ok("rows", {"columns": [], "rows": [{}, {}, {}], "total": None})) == 3
     assert figure_of(_ok("text", {"text": "hi"})) is None
@@ -36,12 +38,22 @@ def test_a_read_stands_for_one_figure():
 
 def test_what_changed_is_computed_from_the_two_reads():
     since = datetime(2026, 11, 24, 6, 0, tzinfo=UTC)
-    number = with_changes(_ok("number", {"value": 4, "change": None}), since, _ok("number", {"value": 7, "change": None}))
+    number = with_changes(
+        _ok("number", {"value": 4, "change": None}), since, _ok("number", {"value": 7, "change": None})
+    )
     assert number["changes"]["figure"] == {"before": 4, "after": 7} and number["data"]["change"] == 3
     # A number that says its own change keeps it.
-    assert with_changes(_ok("number", {"value": 4, "change": None}), since, _ok("number", {"value": 7, "change": 1}))["data"]["change"] == 1
+    assert (
+        with_changes(_ok("number", {"value": 4, "change": None}), since, _ok("number", {"value": 7, "change": 1}))[
+            "data"
+        ]["change"]
+        == 1
+    )
     before = _ok("distribution", {"items": [{"label": "high", "value": 2}, {"label": "low", "value": 9}]})
-    after = _ok("distribution", {"items": [{"label": "high", "value": 6}, {"label": "low", "value": 8}, {"label": "new", "value": 1}]})
+    after = _ok(
+        "distribution",
+        {"items": [{"label": "high", "value": 6}, {"label": "low", "value": 8}, {"label": "new", "value": 1}]},
+    )
     changes = with_changes(before, since, after)["changes"]
     assert changes["since"] == since.isoformat() and changes["figure"] == {"before": 11, "after": 15}
     assert changes["items"] == [
@@ -72,7 +84,9 @@ def _source(options: dict) -> dict:
 
 def test_alerts_are_checked_on_sources_read_on_the_server():
     alert = {"id": "a", "op": "gt", "value": 5, "severity": "critical"}
-    stored = validate_definition(_source({"refreshMode": "manual", "alerts": [alert]}))["dataSources"]["s"]["options"]["alerts"]
+    stored = validate_definition(_source({"refreshMode": "manual", "alerts": [alert]}))["dataSources"]["s"]["options"][
+        "alerts"
+    ]
     assert stored == [{"id": "a", "op": "gt", "value": 5.0, "severity": "critical"}]
     with pytest.raises(Exception, match="checked when the server reads the source"):
         validate_definition(_source({"alerts": [alert]}))
@@ -83,7 +97,8 @@ def test_alerts_are_checked_on_sources_read_on_the_server():
 
 
 def test_the_bell_shows_an_alert_and_opens_its_dashboard():
-    from app.services.notification_feed import NOTIFICATION_KINDS, present_activity
+    from app.services.notification_feed import (NOTIFICATION_KINDS,
+                                                present_activity)
 
     activity = SimpleNamespace(
         id="act-1", activity_type="notification", title="SOC: Critical findings", summary="8 > 5", agent_name=None,

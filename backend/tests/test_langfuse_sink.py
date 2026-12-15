@@ -6,7 +6,6 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
-
 from app.services.tracing.base import SpanData, TraceData
 from app.services.tracing.langfuse_sink import LangfuseSink
 

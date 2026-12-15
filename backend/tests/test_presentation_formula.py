@@ -9,22 +9,16 @@ import copy
 import io
 
 import pytest
+from app.services import pptx_writer
+from app.services.presentation_guidance import BLOCK_EXAMPLES
+from app.services.presentation_spec import (BLOCK_TYPES, MAX_CONFIG_CARD_ROWS,
+                                            MAX_CONFIG_CARDS,
+                                            MAX_FORMULA_TERMS,
+                                            ConfigCardsBlock, FormulaBlock,
+                                            LeafBlock, logo_file_ids)
 from pptx import Presentation
 from pptx.enum.dml import MSO_FILL
 from pydantic import TypeAdapter, ValidationError
-
-from app.services import pptx_writer
-from app.services.presentation_guidance import BLOCK_EXAMPLES
-from app.services.presentation_spec import (
-    BLOCK_TYPES,
-    MAX_CONFIG_CARD_ROWS,
-    MAX_CONFIG_CARDS,
-    MAX_FORMULA_TERMS,
-    ConfigCardsBlock,
-    FormulaBlock,
-    LeafBlock,
-    logo_file_ids,
-)
 
 _FILE_A = "11111111-1111-4111-8111-111111111111"
 _FILE_B = "22222222-2222-4222-8222-222222222222"

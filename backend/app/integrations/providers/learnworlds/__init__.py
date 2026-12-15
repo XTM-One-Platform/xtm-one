@@ -21,17 +21,10 @@ from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._client import (
-    CREDENTIAL_TYPES,
-    PROVIDER,
-    LearnWorldsClient,
-    build_learnworlds_token,
-    is_forbidden,
-    is_not_found,
-    normalize_school_url,
-    parse_learnworlds_token,
-    token_from_config,
-)
+from ._client import (CREDENTIAL_TYPES, PROVIDER, LearnWorldsClient,
+                      build_learnworlds_token, is_forbidden, is_not_found,
+                      normalize_school_url, parse_learnworlds_token,
+                      token_from_config)
 from ._tools import build_tools as _build_tools
 
 __all__ = [

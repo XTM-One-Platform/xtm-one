@@ -28,7 +28,9 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.services.organization.profile import ASSET_CATEGORIES, ASSET_CRITICALITIES, ASSET_SUBCATEGORIES
+from app.services.organization.profile import (ASSET_CATEGORIES,
+                                               ASSET_CRITICALITIES,
+                                               ASSET_SUBCATEGORIES)
 
 logger = logging.getLogger(__name__)
 

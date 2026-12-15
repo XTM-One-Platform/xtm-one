@@ -24,7 +24,6 @@ import re
 from typing import Any
 
 import httpx
-
 from app.core.egress import egress_client
 from app.integrations.http import format_entity_list, safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
@@ -184,9 +183,7 @@ def _build_payload(
     max_tokens: int | None = None,
     tools: list[dict] | None = None,
 ) -> dict[str, Any]:
-    payload: dict[str, Any] = {
-        "contents": [{"role": "user", "parts": [{"text": prompt}]}]
-    }
+    payload: dict[str, Any] = {"contents": [{"role": "user", "parts": [{"text": prompt}]}]}
     if (system or "").strip():
         payload["systemInstruction"] = {"parts": [{"text": system}]}
     gen: dict[str, Any] = {}
@@ -206,9 +203,7 @@ def _extract_text(data: dict) -> str:
     if not candidates:
         return ""
     parts = ((candidates[0] or {}).get("content") or {}).get("parts") or []
-    return "".join(
-        p.get("text", "") for p in parts if isinstance(p, dict)
-    ).strip()
+    return "".join(p.get("text", "") for p in parts if isinstance(p, dict)).strip()
 
 
 def _no_text_reason(data: dict) -> str:
@@ -273,9 +268,7 @@ def _format_grounded_response(data: dict, model: str) -> str:
 # ---------------------------------------------------------------------------
 
 
-def build_tools(
-    token: str, executor: CallableToolExecutor, **_kwargs: Any
-) -> list[ToolDefinition]:
+def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> list[ToolDefinition]:
     """Build Google Gemini direct-query tools. ``token`` is the Gemini API key."""
     api_key = (token or "").strip()
 
@@ -313,15 +306,11 @@ def build_tools(
         return _format_response(data, model_id)
 
     async def list_gemini_models() -> str:
-        data, err = await _request(
-            api_key, "get", "/models", "list models", params={"pageSize": 1000}
-        )
+        data, err = await _request(api_key, "get", "/models", "list models", params={"pageSize": 1000})
         if err:
             return err
         models = [
-            m
-            for m in (data.get("models") or [])
-            if "generateContent" in (m.get("supportedGenerationMethods") or [])
+            m for m in (data.get("models") or []) if "generateContent" in (m.get("supportedGenerationMethods") or [])
         ]
 
         def _fmt(m: dict) -> str:
@@ -330,7 +319,9 @@ def build_tools(
             return f"- {name}" + (f" ({label})" if label and label != name else "")
 
         return format_entity_list(
-            models, _fmt, noun="Gemini model",
+            models,
+            _fmt,
+            noun="Gemini model",
             empty_msg="No Gemini models available for this API key.",
         )
 
@@ -379,15 +370,11 @@ def build_tools(
         model_list = _coerce_str_list(models)[:_COMPARE_MODELS_CAP]
         if not model_list:
             return "Error: provide at least one model id in 'models'."
-        capped = _clamp_int(
-            max_tokens, _COMPARE_DEFAULT_MAX_TOKENS, 1, _MAX_OUTPUT_TOKENS_CAP
-        )
+        capped = _clamp_int(max_tokens, _COMPARE_DEFAULT_MAX_TOKENS, 1, _MAX_OUTPUT_TOKENS_CAP)
 
         async def _one(client: httpx.AsyncClient, model_id: str) -> tuple[str, str]:
             bare = _normalize_model(model_id)
-            payload = _build_payload(
-                prompt, system=system_prompt, max_tokens=capped
-            )
+            payload = _build_payload(prompt, system=system_prompt, max_tokens=capped)
             # Constant action: the model id is user-supplied, so keep it out of
             # the request log safe_request emits; it is surfaced per-model below.
             data, err = await _request(
@@ -406,9 +393,7 @@ def build_tools(
         async with egress_client(timeout=_TIMEOUT) as client:
             results = await asyncio.gather(*[_one(client, m) for m in model_list])
         blocks = [f"### {model_id}\n{answer}" for model_id, answer in results]
-        return f"Compared {len(results)} Gemini models on the same prompt:\n\n" + "\n\n".join(
-            blocks
-        )
+        return f"Compared {len(results)} Gemini models on the same prompt:\n\n" + "\n\n".join(blocks)
 
     async def query_gemini_grounded(
         query: str = "",

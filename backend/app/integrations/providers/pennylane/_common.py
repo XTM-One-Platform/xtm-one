@@ -26,15 +26,10 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import httpx
-
 from app.core.egress import egress_client
-from app.integrations.http import (
-    TRANSIENT_RETRY_STATUSES,
-    app_token_cache_key,
-    format_pagination_hint,
-    get_shared_rate_limiter,
-    safe_request,
-)
+from app.integrations.http import (TRANSIENT_RETRY_STATUSES,
+                                   app_token_cache_key, format_pagination_hint,
+                                   get_shared_rate_limiter, safe_request)
 from app.tools.base import ToolDefinition
 
 BASE_URL = "https://app.pennylane.com/api/external/v2"

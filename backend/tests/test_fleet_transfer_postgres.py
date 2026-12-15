@@ -25,11 +25,8 @@ import re
 import uuid
 from contextlib import asynccontextmanager
 
-import pytest
-from fastapi import HTTPException
-from sqlalchemy import select, text
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
+import pytest
 from app.api.v1 import agents as agents_api
 from app.api.v1.agents import transfer_agent_owner
 from app.models.agent import Agent
@@ -39,6 +36,8 @@ from app.models.user import User
 from app.services.builtin_tools.fleets import build_fleet_tools
 from app.services.fleet_transfer import transfer_fleet
 from app.services.fleets import _fleet_slug_lock_key, unique_fleet_slug
+from fastapi import HTTPException
+from sqlalchemy import select, text
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -47,7 +46,9 @@ pytestmark = pytest.mark.integration
 @asynccontextmanager
 async def _database():
     async with (
-        scratch_database("fleettransfer", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True) as db,
+        scratch_database(
+            "fleettransfer", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True
+        ) as db,
         db.sessions() as session,
     ):
         yield session
@@ -153,8 +154,10 @@ async def test_the_owner_gives_a_fleet_away_with_the_agents_they_own() -> None:
         await session.refresh(guest)
         assert guest.user_id == carol.id
         owners = (
-            await session.execute(select(Assignment.user_id).where(Assignment.agent_id.in_([lead.id, dev.id])))
-        ).scalars().all()
+            (await session.execute(select(Assignment.user_id).where(Assignment.agent_id.in_([lead.id, dev.id]))))
+            .scalars()
+            .all()
+        )
         assert set(owners) == {bob.id}
         # The fleet's workspace was created for Alice: Bob is told, nothing is shared.
         assert len(result.warnings) == 1
@@ -258,9 +261,7 @@ async def test_an_agent_transfer_moves_its_assignments() -> None:
         assert assignment.user_id == bob.id
         assert not agent.shared_user_ids
         # Giving it to its current owner is a no-op.
-        again = await transfer_agent_owner(
-            session, actor=bob, agent=agent, new_owner_id=str(bob.id), keep_access=False
-        )
+        again = await transfer_agent_owner(session, actor=bob, agent=agent, new_owner_id=str(bob.id), keep_access=False)
         assert again is False
 
 
@@ -311,9 +312,11 @@ async def test_the_agent_page_serves_can_transfer_to_its_owner_and_an_admin_only
 
 
 async def test_picking_a_fleet_slug_holds_the_owners_slug_lock_until_commit() -> None:
-    async with scratch_database(
-        "fleetslug", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True
-    ) as db, db.sessions() as first, db.sessions() as second:
+    async with (
+        scratch_database("fleetslug", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True) as db,
+        db.sessions() as first,
+        db.sessions() as second,
+    ):
         bob = await _user(first, "bob")
         await first.commit()
         key = _fleet_slug_lock_key(bob.id)

@@ -12,15 +12,14 @@ import asyncio
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
+import app.models  # noqa: F401 - registers every table on Base.metadata
 import pytest
 import sqlalchemy as sa
-from sqlalchemy import select
-
-import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.models.health import HealthBudgetMonth, HealthCycle
 from app.services import agentic_gate
 from app.services.health import budget
 from app.services.health.settings import load_health_settings
+from sqlalchemy import select
 from tests.health_support import World, configure, health_database
 
 pytestmark = pytest.mark.integration

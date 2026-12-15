@@ -19,33 +19,21 @@ import inspect
 import logging
 from pathlib import Path
 
+import app.main as main_module
 import pytest
+from app.core.base_path import (BASE_PATH_META_NAME, BASE_PATH_MODES,
+                                RESERVED_FIRST_SEGMENTS, SPA_FIRST_SEGMENTS,
+                                BasePathMiddleware, forwarded_prefix,
+                                normalize_base_path, normalize_base_path_mode,
+                                reserved_segment_problem, route_path,
+                                spa_route_problem, with_base_path)
+from app.services.branding import (Branding, build_web_manifest,
+                                   rebase_document_urls,
+                                   render_branded_index_html)
 from fastapi import FastAPI, Request, WebSocket
 from starlette.responses import PlainTextResponse, StreamingResponse
 from starlette.staticfiles import StaticFiles
 from starlette.testclient import TestClient
-
-import app.main as main_module
-from app.core.base_path import (
-    BASE_PATH_META_NAME,
-    BASE_PATH_MODES,
-    RESERVED_FIRST_SEGMENTS,
-    SPA_FIRST_SEGMENTS,
-    BasePathMiddleware,
-    forwarded_prefix,
-    normalize_base_path,
-    normalize_base_path_mode,
-    reserved_segment_problem,
-    route_path,
-    spa_route_problem,
-    with_base_path,
-)
-from app.services.branding import (
-    Branding,
-    build_web_manifest,
-    rebase_document_urls,
-    render_branded_index_html,
-)
 
 # ── normalisation ─────────────────────────────────────────────────────────────
 
@@ -477,7 +465,9 @@ def test_the_header_marks_a_stripped_request_under_any_prefix(prefixed):
     header the public URL was ``/xtm-one/xtm-one/api/v1/whoami``, a page of the
     SPA, so it must not be read as the API call."""
     with_header = {"X-Forwarded-Prefix": "/xtm-one"}
-    assert prefixed.get("/api/v1/whoami", headers=with_header).json()["url"] == "http://testserver/xtm-one/api/v1/whoami"
+    assert (
+        prefixed.get("/api/v1/whoami", headers=with_header).json()["url"] == "http://testserver/xtm-one/api/v1/whoami"
+    )
     resp = prefixed.get("/xtm-one/api/v1/whoami", headers=with_header)
     assert resp.status_code == 200
     assert resp.headers["content-type"].startswith("text/html")

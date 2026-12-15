@@ -32,14 +32,11 @@ import logging
 import sys
 
 import structlog
-
 # ``app.core.redaction`` and ``app.core.utils`` are stdlib-only (no app imports
 # at import time), so this cannot cycle.
 from app.core.redaction import redact_log_event
-from app.core.utils import (
-    GRACEFUL_SHUTDOWN_CANCEL_HINT,
-    is_graceful_shutdown_cancellation,
-)
+from app.core.utils import (GRACEFUL_SHUTDOWN_CANCEL_HINT,
+                            is_graceful_shutdown_cancellation)
 
 _VALID_LOG_LEVELS = {"debug", "info", "warning", "error", "critical"}
 

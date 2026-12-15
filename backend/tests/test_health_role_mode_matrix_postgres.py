@@ -29,20 +29,14 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 
+import app.models  # noqa: F401 - registers every table on Base.metadata
 import httpx
 import pytest
-from fastapi import FastAPI
-
-import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.api import deps
 from app.api.v1 import platform as platform_api
-from app.api.v1 import (
-    platform_health,
-    platform_health_analysis,
-    platform_health_companion,
-    platform_health_cycles,
-    platform_health_findings,
-)
+from app.api.v1 import (platform_health, platform_health_analysis,
+                        platform_health_companion, platform_health_cycles,
+                        platform_health_findings)
 from app.core.config import settings
 from app.core.database import get_db
 from app.models.group import Group, GroupManager, GroupMember
@@ -50,6 +44,7 @@ from app.models.health import HealthCycle
 from app.models.platform_registration import PlatformRegistration
 from app.services import agentic_gate, ai_state
 from app.services.health.engine import CheckResult, record_results
+from fastapi import FastAPI
 from tests.health_support import health_database, make_agent, make_user
 
 pytestmark = pytest.mark.integration

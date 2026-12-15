@@ -5,16 +5,11 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.services import work_item_ask
-from app.services.decision_ask import (
-    RECOMMENDED_EFFECT_MESSAGE,
-    normalize_ask,
-    normalize_run_ask,
-    run_answer_text,
-    run_question_text,
-    unreadable_reasons,
-)
+from app.services.decision_ask import (RECOMMENDED_EFFECT_MESSAGE,
+                                       normalize_ask, normalize_run_ask,
+                                       run_answer_text, run_question_text,
+                                       unreadable_reasons)
 
 
 def test_work_item_ask_re_exports_the_shared_model() -> None:

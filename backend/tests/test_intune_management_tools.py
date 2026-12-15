@@ -15,7 +15,6 @@ from typing import Any
 
 import httpx
 import pytest
-
 from app.integrations.providers import intune
 from app.integrations.providers.intune_management import SCOPE_SCRIPTS
 from app.services.tool_classification import infer_tool_type

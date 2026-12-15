@@ -46,15 +46,11 @@ from typing import Any
 from urllib.parse import urlparse
 
 import httpx
-
 from app.core.egress import egress_client
 from app.core.utils import is_valid_uuid
 from app.integrations.base import BaseIntegration, OAuthDefaults
-from app.integrations.http import (
-    format_entity_list,
-    format_pagination_hint,
-    safe_request,
-)
+from app.integrations.http import (format_entity_list, format_pagination_hint,
+                                   safe_request)
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 _PROVIDER = "urlscan.io"
@@ -136,8 +132,7 @@ def _format_search_hit(hit: dict) -> str:
     stats = hit.get("stats") or {}
     tags = task.get("tags") or []
     parts = [
-        f"  {hit.get('_id', '?')} - {str(task.get('time', ''))[:16]} "
-        f"[{task.get('visibility', '?')}]",
+        f"  {hit.get('_id', '?')} - {str(task.get('time', ''))[:16]} [{task.get('visibility', '?')}]",
         f"    URL: {_trunc(page.get('url') or task.get('url'), 140)}",
         f"    Domain: {page.get('domain') or '?'} | IP: {page.get('ip') or '?'} "
         f"({page.get('asn') or '?'}, {page.get('country') or '?'}) | "
@@ -160,19 +155,13 @@ def _format_verdicts(verdicts: dict) -> list[str]:
     lines: list[str] = []
     overall = verdicts.get("overall") or {}
     icon = _verdict_icon(overall.get("score"), overall.get("malicious"))
-    line = (
-        f"Verdict: {icon} score {overall.get('score', 0)}/100 | "
-        f"malicious: {overall.get('malicious', False)}"
-    )
+    line = f"Verdict: {icon} score {overall.get('score', 0)}/100 | malicious: {overall.get('malicious', False)}"
     categories = overall.get("categories") or []
     if categories:
         line += f" | categories: {', '.join(str(c) for c in categories[:6])}"
     brands = overall.get("brands") or []
     if brands:
-        names = [
-            str(b.get("name") or b) if isinstance(b, dict) else str(b)
-            for b in brands[:6]
-        ]
+        names = [str(b.get("name") or b) if isinstance(b, dict) else str(b) for b in brands[:6]]
         line += f" | targeted brands: {', '.join(names)}"
     lines.append(line)
     community = verdicts.get("community") or {}
@@ -185,8 +174,7 @@ def _format_verdicts(verdicts: dict) -> list[str]:
     engines = verdicts.get("engines") or {}
     if engines.get("enginesTotal"):
         lines.append(
-            f"Engines: {engines.get('maliciousTotal', 0)} of "
-            f"{engines.get('enginesTotal', 0)} flagged malicious"
+            f"Engines: {engines.get('maliciousTotal', 0)} of {engines.get('enginesTotal', 0)} flagged malicious"
         )
     return lines
 
@@ -348,18 +336,13 @@ def build_tools(
             total=total,
             empty_msg=f"No scans found for query: {query}",
         )
-        has_more = bool(data.get("has_more")) or (
-            bool(results) and total > len(results)
-        )
+        has_more = bool(data.get("has_more")) or (bool(results) and total > len(results))
         if results and has_more:
             last_sort = (results[-1].get("sort") or []) if results else []
             cursor = ",".join(str(s) for s in last_sort)
             out += format_pagination_hint(cursor, param_name="search_after")
         if results:
-            out += (
-                "\n[Use get_urlscan_result with a scan UUID for full verdicts "
-                "and page details]"
-            )
+            out += "\n[Use get_urlscan_result with a scan UUID for full verdicts and page details]"
         return out
 
     # ══════════════════════════════════════════════════════════════════════
@@ -386,10 +369,7 @@ def build_tools(
             url = f"https://{url}"
         scheme = urlparse(url).scheme.lower()
         if scheme not in ("http", "https"):
-            return (
-                f"Error: unsupported URL scheme '{scheme}' - urlscan.io only "
-                "scans http/https URLs."
-            )
+            return f"Error: unsupported URL scheme '{scheme}' - urlscan.io only scans http/https URLs."
         visibility = str(visibility or "unlisted").strip().lower()
         if visibility not in _VISIBILITIES:
             return "Error: visibility must be one of public, unlisted, private."
@@ -402,10 +382,7 @@ def build_tools(
         country = str(country or "").strip().lower()
         if country:
             if len(country) != 2 or not country.isalpha():
-                return (
-                    "Error: country must be a 2-letter ISO-3166-1 alpha-2 code "
-                    "(e.g. 'de', 'us')."
-                )
+                return "Error: country must be a 2-letter ISO-3166-1 alpha-2 code (e.g. 'de', 'us')."
             body["country"] = country
         if str(custom_user_agent or "").strip():
             body["customagent"] = str(custom_user_agent).strip()
@@ -446,10 +423,7 @@ def build_tools(
             return err
         scan_id = str(scan_id or "").strip()
         if not is_valid_uuid(scan_id):
-            return (
-                "Error: scan_id must be the scan UUID returned by "
-                "submit_urlscan_scan or search_urlscan_scans."
-            )
+            return "Error: scan_id must be the scan UUID returned by submit_urlscan_scan or search_urlscan_scans."
         async with _client(timeout=60) as client:
             resp, err = await safe_request(
                 client,
@@ -479,8 +453,7 @@ def build_tools(
         requests = (data.get("data") or {}).get("requests") or []
 
         lines = [
-            f"Scan {task.get('uuid', scan_id)} - {str(task.get('time', ''))[:16]} "
-            f"[{task.get('visibility', '?')}]",
+            f"Scan {task.get('uuid', scan_id)} - {str(task.get('time', ''))[:16]} [{task.get('visibility', '?')}]",
             f"Submitted URL: {_trunc(task.get('url'), 140)}",
             f"Final page URL: {_trunc(page.get('url'), 140)}",
             f"Page: domain {page.get('domain') or '?'} | IP {page.get('ip') or '?'} "
@@ -510,22 +483,16 @@ def build_tools(
         hashes = lists.get("hashes") or []
         if hashes:
             lines.append(
-                f"Resource hashes (SHA-256): {len(hashes)} - pivot with "
-                f"search_urlscan_scans query 'hash:{hashes[0]}'"
+                f"Resource hashes (SHA-256): {len(hashes)} - pivot with search_urlscan_scans query 'hash:{hashes[0]}'"
             )
         tags = task.get("tags") or []
         if tags:
             lines.append(f"Tags: {', '.join(str(t) for t in tags[:10])}")
+        lines.append(f"Screenshot: {task.get('screenshotURL') or f'{URLSCAN_BASE}/screenshots/{scan_id}.png'}")
         lines.append(
-            f"Screenshot: {task.get('screenshotURL') or f'{URLSCAN_BASE}/screenshots/{scan_id}.png'}"
+            f"DOM snapshot: {task.get('domURL') or f'{URLSCAN_BASE}/dom/{scan_id}/'} (fetch text with get_urlscan_dom)"
         )
-        lines.append(
-            f"DOM snapshot: {task.get('domURL') or f'{URLSCAN_BASE}/dom/{scan_id}/'} "
-            "(fetch text with get_urlscan_dom)"
-        )
-        lines.append(
-            f"Report: {task.get('reportURL') or f'{URLSCAN_BASE}/result/{scan_id}/'}"
-        )
+        lines.append(f"Report: {task.get('reportURL') or f'{URLSCAN_BASE}/result/{scan_id}/'}")
         return "\n".join(lines)
 
     async def get_urlscan_dom(scan_id: str, max_chars: int = 5000) -> str:
@@ -534,10 +501,7 @@ def build_tools(
             return err
         scan_id = str(scan_id or "").strip()
         if not is_valid_uuid(scan_id):
-            return (
-                "Error: scan_id must be the scan UUID returned by "
-                "submit_urlscan_scan or search_urlscan_scans."
-            )
+            return "Error: scan_id must be the scan UUID returned by submit_urlscan_scan or search_urlscan_scans."
         max_chars = _clamp(max_chars, 200, _DOM_MAX_CHARS, 5000)
         async with _client(timeout=60) as client:
             resp, err = await safe_request(
@@ -582,10 +546,7 @@ def build_tools(
             return err
         scan_id = str(scan_id or "").strip()
         if not is_valid_uuid(scan_id):
-            return (
-                "Error: scan_id must be the UUID of the reference scan to "
-                "compare against."
-            )
+            return "Error: scan_id must be the UUID of the reference scan to compare against."
         params: dict[str, Any] = {"size": _clamp(size, 1, _SEARCH_MAX_SIZE, 20)}
         query = str(query or "").strip()
         if query:
@@ -686,7 +647,7 @@ def build_tools(
                 "scanned it. Searchable fields include domain:example.com "
                 "(any contacted domain), page.domain:example.com (primary "
                 'page domain), page.ip:"1.2.3.4", page.asn:AS24940, '
-                "page.url:\"login\", hash:SHA256 (any resource hash), "
+                'page.url:"login", hash:SHA256 (any resource hash), '
                 "server:nginx, filename:app.js, task.tags:phishing, and "
                 "date ranges like date:>now-7d. Combine with AND/OR/NOT and "
                 "parentheses, e.g. 'page.domain:paypal.com AND date:>now-30d'. "
@@ -742,10 +703,7 @@ def build_tools(
                 "properties": {
                     "scan_id": {
                         "type": "string",
-                        "description": (
-                            "Scan UUID from submit_urlscan_scan or "
-                            "search_urlscan_scans."
-                        ),
+                        "description": ("Scan UUID from submit_urlscan_scan or search_urlscan_scans."),
                     },
                 },
                 "required": ["scan_id"],
@@ -803,8 +761,7 @@ def build_tools(
                     "query": {
                         "type": "string",
                         "description": (
-                            "Optional additional filter (Elasticsearch query "
-                            "string), e.g. 'date:>now-30d'."
+                            "Optional additional filter (Elasticsearch query string), e.g. 'date:>now-30d'."
                         ),
                     },
                     "size": {
@@ -861,10 +818,7 @@ def build_tools(
                     "tags": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": (
-                            "Up to 10 annotation tags, e.g. ['phishing', "
-                            "'case-1234']."
-                        ),
+                        "description": ("Up to 10 annotation tags, e.g. ['phishing', 'case-1234']."),
                     },
                     "country": {
                         "type": "string",

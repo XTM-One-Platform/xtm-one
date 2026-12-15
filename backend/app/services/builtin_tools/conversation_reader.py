@@ -40,15 +40,13 @@ from __future__ import annotations
 import uuid
 from typing import TYPE_CHECKING
 
-from sqlalchemy import func, select
-
 from app.core.utils import safe_uuid
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from sqlalchemy import func, select
 
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.services.conversation_references import StoredReference
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 READ_CONVERSATION_TOOL = "read_conversation"
 
@@ -83,11 +81,9 @@ async def build_conversation_reader_tool(
     was revoked must tell the model nothing. Never raises: a
     lookup that fails costs the turn the tool, never the turn.
     """
-    from app.services.conversation_references import (
-        MAX_LISTED_REFERENCES,
-        readable_references,
-        stored_references,
-    )
+    from app.services.conversation_references import (MAX_LISTED_REFERENCES,
+                                                      readable_references,
+                                                      stored_references)
 
     acting_user_id = safe_uuid(str(user_id)) if user_id else None
     current_id = safe_uuid(str(conversation_id)) if conversation_id else None
@@ -139,9 +135,7 @@ async def build_conversation_reader_tool(
         from app.models.user import User
         from app.services.content_safety import wrap_untrusted
         from app.services.conversation_references import (
-            message_speaker,
-            visible_message_filter,
-        )
+            message_speaker, visible_message_filter)
 
         target_id = _resolve_target(str(conversation_id or ""))
         if target_id is None:
@@ -176,16 +170,13 @@ async def build_conversation_reader_tool(
         except (TypeError, ValueError):
             size = DEFAULT_READ_LIMIT
         total = (
-            await session.execute(
-                select(func.count()).select_from(Message).where(visible_message_filter(conv.id))
-            )
+            await session.execute(select(func.count()).select_from(Message).where(visible_message_filter(conv.id)))
         ).scalar_one()
         if total == 0:
             return "That conversation holds no message yet."
         if start >= total:
             return (
-                f"Offset {start} is past the end: the conversation holds {total} "
-                f"messages (offsets 0 to {total - 1})."
+                f"Offset {start} is past the end: the conversation holds {total} messages (offsets 0 to {total - 1})."
             )
         rows = (
             await session.execute(

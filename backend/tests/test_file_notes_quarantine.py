@@ -15,7 +15,6 @@ from __future__ import annotations
 import inspect
 
 import pytest
-
 from app.llm.base import FileRef
 from app.services.content_safety import UNTRUSTED_HEADER, untrusted_block_spans
 from app.tools.base import FileContext

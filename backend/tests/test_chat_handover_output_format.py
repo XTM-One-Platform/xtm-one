@@ -11,12 +11,9 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-
-from app.services.output_format import (
-    answers_live_chat,
-    build_output_format_prompt,
-    chat_handover_output_format,
-)
+from app.services.output_format import (answers_live_chat,
+                                        build_output_format_prompt,
+                                        chat_handover_output_format)
 
 PERSONA = (
     Path(__file__).resolve().parents[1]

@@ -138,7 +138,12 @@ def match_origin(url: str) -> OriginTarget | None:
         host = ipaddress.ip_address((parsed.hostname or "").strip("[]"))
     except ValueError:
         return None
-    if (parsed.scheme or "").lower() != "http" or port is None or parsed.username is not None or parsed.password is not None:
+    if (
+        (parsed.scheme or "").lower() != "http"
+        or port is None
+        or parsed.username is not None
+        or parsed.password is not None
+    ):
         return None
     if not host.is_private or host.is_loopback or host.is_link_local or host.is_multicast or host.is_unspecified:
         return None
@@ -284,9 +289,9 @@ async def fetch(url: str, *, max_chars: int, timeout: float = 30.0, max_bytes: i
     :func:`app.services.web_fetch.fetch_and_extract` does.
     """
     import httpx
-
     from app.core.parse_offload import run_parse
-    from app.services.web_fetch import USER_AGENT, FetchResult, extract_from_html, is_html_media_type
+    from app.services.web_fetch import (USER_AGENT, FetchResult,
+                                        extract_from_html, is_html_media_type)
 
     async with httpx.AsyncClient(
         follow_redirects=False, trust_env=False, timeout=timeout, headers={"User-Agent": USER_AGENT}

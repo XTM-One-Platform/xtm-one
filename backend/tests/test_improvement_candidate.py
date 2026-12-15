@@ -18,7 +18,6 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import pytest
-
 from app.models.evaluation import EvaluationRun
 from app.models.improvement_proposal import STATUS_FAILED, STATUS_WATCHING
 from app.services import improvement_proposals as proposals

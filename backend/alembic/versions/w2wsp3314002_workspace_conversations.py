@@ -40,14 +40,10 @@ Create Date: 2026-09-04 12:00:00.000000
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-from sqlalchemy.dialects import postgresql
-
 from alembic import op
-from app.core.migration_ddl import (
-    create_index_in_place,
-    set_lock_timeout,
-    terminate_lock_holders,
-)
+from app.core.migration_ddl import (create_index_in_place, set_lock_timeout,
+                                    terminate_lock_holders)
+from sqlalchemy.dialects import postgresql
 
 revision: str = "w2wsp3314002"
 down_revision: str | Sequence[str] | None = "w1wsp3314001"
@@ -64,8 +60,7 @@ def _has_table(conn, name: str) -> bool:
     return bool(
         conn.execute(
             sa.text(
-                "SELECT 1 FROM information_schema.tables "
-                "WHERE table_schema = current_schema() AND table_name = :n"
+                "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = :n"
             ),
             {"n": name},
         ).scalar()
@@ -110,9 +105,7 @@ def upgrade() -> None:
     if not _has_column(conn, _TABLE, "workspace_id"):
         terminate_lock_holders(conn, _TABLE)
         set_lock_timeout(conn)
-        op.execute(
-            sa.text(f"ALTER TABLE {_TABLE} ADD COLUMN IF NOT EXISTS workspace_id UUID")
-        )
+        op.execute(sa.text(f"ALTER TABLE {_TABLE} ADD COLUMN IF NOT EXISTS workspace_id UUID"))
 
     state = _constraint_state(conn, _FK_NAME)
     if state is None:

@@ -11,10 +11,11 @@ import importlib.util
 from pathlib import Path
 
 import pytest
-
 from app.models.ctem_case import CLOSED_STATES, OPEN_STATES
 from app.services.health import audit_actions
-from app.services.health.fleet_seed import FLEET_AGENT_TAG, FLEET_AGENTS, FLEET_ASSIGNMENTS, ORCHESTRATOR_SLUG
+from app.services.health.fleet_seed import (FLEET_AGENT_TAG, FLEET_AGENTS,
+                                            FLEET_ASSIGNMENTS,
+                                            ORCHESTRATOR_SLUG)
 from app.services.health.naming import DEFAULT_NAME
 from app.services.health.pets import BUILTIN_SLUGS
 

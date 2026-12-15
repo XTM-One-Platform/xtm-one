@@ -11,7 +11,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.api.v1 import settings as settings_api
 from app.llm import router
 from app.llm.base import BaseLLMProvider

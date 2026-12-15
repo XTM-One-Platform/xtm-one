@@ -50,13 +50,15 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 from typing import Any
 
+from app.core.docs_links import docs_url
+from app.services.health.engine import (RESTART_GRACE, Check, CheckResult,
+                                        apply_grace, close_out, register_check)
+from app.services.health.platform_checks import (PLATFORM_CHECK_INTERVAL,
+                                                 _platform_check)
+from app.services.health.settings import (HealthOpenCTIThresholds,
+                                          load_health_settings)
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.core.docs_links import docs_url
-from app.services.health.engine import RESTART_GRACE, Check, CheckResult, apply_grace, close_out, register_check
-from app.services.health.platform_checks import PLATFORM_CHECK_INTERVAL, _platform_check
-from app.services.health.settings import HealthOpenCTIThresholds, load_health_settings
 
 MODULE = "opencti"
 PLATFORM_IDENTIFIER = "opencti"

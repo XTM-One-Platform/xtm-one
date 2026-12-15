@@ -3,7 +3,6 @@
 """A pipe table split across channel messages keeps its header on every part (#3836)."""
 
 import pytest
-
 from app.channels.base import chunk_message
 from app.services.teams_format import markdown_to_teams_text
 

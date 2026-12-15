@@ -729,7 +729,9 @@ def pronunciation_warnings(text: str | None, lexicon: Lexicon, brand: Lexicon | 
         if named(word) and word not in unknown and not any(s <= match.start() < e for s, e in covered):
             unknown.append(word)
     if unknown:
-        listed = ", ".join(f'"{w}"' for w in unknown[:6]) + (f" and {len(unknown) - 6} more" if len(unknown) > 6 else "")
+        listed = ", ".join(f'"{w}"' for w in unknown[:6]) + (
+            f" and {len(unknown) - 6} more" if len(unknown) > 6 else ""
+        )
         out.append(
             f"its narration says {listed}, which no pronunciation lexicon entry (the platform's or the video's) covers: "
             "the voice guesses how to say it - add a reading to voiceover.pronunciations (preview_voiceover tells how a "
@@ -745,7 +747,7 @@ def _brand_unsaid(text: str, brand: Lexicon | None, covered: list[tuple[int, int
 
     out: list[str] = []
     said: set[str] = set()
-    for occurrence in (brand.voice().find(text) if brand else []):
+    for occurrence in brand.voice().find(text) if brand else []:
         if any(s < occurrence.end and occurrence.start < e for s, e in covered):
             continue
         covered.append((occurrence.start, occurrence.end))
@@ -755,7 +757,7 @@ def _brand_unsaid(text: str, brand: Lexicon | None, covered: list[tuple[int, int
         said.add(entry.key)
         guess = "the voice may spell it" if spelled_syllables(entry) is not None else "the voice guesses how to say it"
         out.append(
-            f"{occurrence.written} has no pronunciation; {guess} - the brand reads it \"{entry.say}\": add "
+            f'{occurrence.written} has no pronunciation; {guess} - the brand reads it "{entry.say}": add '
             f"{json.dumps({key: value for key, value in entry.as_dict().items() if key in ('text', 'say', 'ipa')}, ensure_ascii=False)} "
             "to voiceover.pronunciations, or ask an administrator to put it back in the platform lexicon"
         )

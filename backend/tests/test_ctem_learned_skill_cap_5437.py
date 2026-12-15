@@ -10,12 +10,9 @@ D: still over the cap after a consolidation that frees too little, the retry is 
 from __future__ import annotations
 
 import pytest
-
-from app.agents.builtin_agents import (
-    BUILTIN_AGENTS,
-    CTEM_LEARNED_SKILL_CONSOLIDATION_RULE,
-    CTEM_SEED_GUARDRAILS,
-)
+from app.agents.builtin_agents import (BUILTIN_AGENTS,
+                                       CTEM_LEARNED_SKILL_CONSOLIDATION_RULE,
+                                       CTEM_SEED_GUARDRAILS)
 from app.services import builtin_learned_skill as learned
 
 

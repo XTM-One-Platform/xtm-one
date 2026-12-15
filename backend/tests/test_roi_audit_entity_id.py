@@ -16,7 +16,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.api.v1 import roi as roi_api
 from app.services import audit
 

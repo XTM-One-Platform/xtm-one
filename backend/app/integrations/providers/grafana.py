@@ -31,16 +31,12 @@ from typing import Any
 from urllib.parse import quote, urlencode
 
 import httpx
-
 from app.core.egress import egress_client
 from app.core.redaction import redact_secrets
 from app.integrations.file_delivery import deliver_file, fetch_file, link_lines
-from app.integrations.http import (
-    TRANSIENT_RETRY_STATUSES,
-    format_entity_list,
-    parse_compound_token,
-    safe_request,
-)
+from app.integrations.http import (TRANSIENT_RETRY_STATUSES,
+                                   format_entity_list, parse_compound_token,
+                                   safe_request)
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
 
 logger = logging.getLogger(__name__)
@@ -226,9 +222,7 @@ def _alertmanager_config_path(datasource: str) -> str:
     return f"/api/alertmanager/{datasource}/config/api/v1/alerts"
 
 
-def _alertmanager_config_error(
-    err: str, resp: httpx.Response | None, path: str, datasource: str
-) -> str:
+def _alertmanager_config_error(err: str, resp: httpx.Response | None, path: str, datasource: str) -> str:
     """Name the HTTP status and path so a 404 reads apart from a 403."""
     if resp is None:
         return err
@@ -262,13 +256,9 @@ def _format_alertmanager_config(body: dict[str, Any], datasource: str) -> str:
         if not isinstance(sub, dict):
             continue
         matchers = sub.get("object_matchers") or sub.get("matchers") or []
-        rendered = ", ".join(
-            " ".join(str(p) for p in m) if isinstance(m, list) else str(m)
-            for m in matchers
-        )
+        rendered = ", ".join(" ".join(str(p) for p in m) if isinstance(m, list) else str(m) for m in matchers)
         lines.append(
-            f"  - receiver={sub.get('receiver', '(inherited)')}"
-            + (f" matchers=[{rendered}]" if rendered else "")
+            f"  - receiver={sub.get('receiver', '(inherited)')}" + (f" matchers=[{rendered}]" if rendered else "")
         )
     if len(routes) > 50:
         lines.append(f"  ... {len(routes) - 50} more")
@@ -320,8 +310,7 @@ def _normalise_alert_state(state: str) -> str:
     key = _ALERT_STATE_ALIASES.get(key, key)
     if key not in _ALERT_STATE_FILTERS:
         raise ValueError(
-            f"Unknown alert state '{state}'. Use one of: firing, pending, normal "
-            "(or leave it empty for every rule)."
+            f"Unknown alert state '{state}'. Use one of: firing, pending, normal (or leave it empty for every rule)."
         )
     return key
 
@@ -336,10 +325,7 @@ def _firing_instances(rule: dict[str, Any]) -> int:
                 return value
     alerts = rule.get("alerts") or []
     return sum(
-        1
-        for a in alerts
-        if isinstance(a, dict)
-        and str(a.get("state", "")).lower().startswith(("alerting", "firing"))
+        1 for a in alerts if isinstance(a, dict) and str(a.get("state", "")).lower().startswith(("alerting", "firing"))
     )
 
 
@@ -415,9 +401,7 @@ def _format_alert_rules(rules: list[dict[str, Any]], limit: int, wanted: str) ->
         ),
         noun=f"{wanted} alert rule" if wanted else "alert rule",
         total=len(rules),
-        empty_msg=(
-            f"No {wanted} alert rules found." if wanted else "No alert rules found."
-        ),
+        empty_msg=(f"No {wanted} alert rules found." if wanted else "No alert rules found."),
     )
     if not rules:
         return listing
@@ -646,9 +630,7 @@ def _format_loki_logs(
             # Convert nanoseconds (seconds for a metric sample) → UTC timestamp
             try:
                 ts_sec = float(ts_ns) if is_metric else int(ts_ns) / 1_000_000_000
-                ts_fmt = datetime.fromtimestamp(ts_sec, tz=UTC).strftime(
-                    "%Y-%m-%d %H:%M:%S UTC"
-                )
+                ts_fmt = datetime.fromtimestamp(ts_sec, tz=UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
             except (ValueError, TypeError):
                 ts_fmt = str(ts_ns)
             text = str(log_line)
@@ -689,15 +671,10 @@ def _format_bytes(num_bytes: int) -> str:
 # ---------------------------------------------------------------------------
 
 
-def build_tools(
-    token: str, executor: CallableToolExecutor, **_kwargs: Any
-) -> list[ToolDefinition]:
+def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> list[ToolDefinition]:
     base_url, api_key = _parse_token(token)
     if not base_url or not api_key:
-        logger.warning(
-            "Grafana token missing base URL or API key "
-            "(expected 'base_url||api_key'). Cannot build tools."
-        )
+        logger.warning("Grafana token missing base URL or API key (expected 'base_url||api_key'). Cannot build tools.")
         return []
     base_url = base_url.rstrip("/")
     headers = _headers(api_key)
@@ -797,7 +774,7 @@ def build_tools(
             if err:
                 return err
             org = resp.json()
-            return f"Organization: {org.get('name', '?')} " f"(ID: {org.get('id', '')})"
+            return f"Organization: {org.get('name', '?')} (ID: {org.get('id', '')})"
 
     async def get_grafana_user() -> str:
         """Get the current authenticated user info."""
@@ -829,11 +806,7 @@ def build_tools(
         """List dashboards. Optionally filter by folder IDs (comma-separated)."""
         params: dict[str, Any] = {"limit": limit}
         if folder_ids:
-            ids = ",".join(
-                str(int(x.strip()))
-                for x in folder_ids.split(",")
-                if x.strip().isdigit()
-            )
+            ids = ",".join(str(int(x.strip())) for x in folder_ids.split(",") if x.strip().isdigit())
             if ids:
                 params["folderIds"] = ids
 
@@ -929,9 +902,7 @@ def build_tools(
             return f"Dashboard '{title}' has no panels."
 
         total_queries = sum(len(p.get("targets", [])) for p in all_panels)
-        lines = [
-            f"Dashboard: {title} ({len(all_panels)} panels, {total_queries} queries)"
-        ]
+        lines = [f"Dashboard: {title} ({len(all_panels)} panels, {total_queries} queries)"]
 
         for panel in all_panels:
             ptype = panel.get("type", "?")
@@ -1016,10 +987,7 @@ def build_tools(
             folders = resp.json()
             return format_entity_list(
                 folders[:limit],
-                lambda f: (
-                    f"{f.get('title', '?')} | UID: {f.get('uid', 'N/A')} "
-                    f"| ID: {f.get('id', 'N/A')}"
-                ),
+                lambda f: f"{f.get('title', '?')} | UID: {f.get('uid', 'N/A')} | ID: {f.get('id', 'N/A')}",
                 noun="folder",
                 total=len(folders),
                 empty_msg="No folders found.",
@@ -1193,9 +1161,7 @@ def build_tools(
         get_loki_labels, get_loki_label_values and get_loki_series take.
         """
         async with egress_client(timeout=_TIMEOUT_READ) as client:
-            loki_sources = await _find_datasources_by_type(
-                client, base_url, headers, "loki"
-            )
+            loki_sources = await _find_datasources_by_type(client, base_url, headers, "loki")
         if not loki_sources:
             return (
                 "No Loki datasources found in Grafana. "
@@ -1468,18 +1434,12 @@ def build_tools(
         take the UID (preferred) or the ID.  Always call this first.
         """
         async with egress_client(timeout=_TIMEOUT_READ) as client:
-            datasources = await _find_datasources_by_type(
-                client, base_url, headers, "prometheus"
-            )
+            datasources = await _find_datasources_by_type(client, base_url, headers, "prometheus")
         if not datasources:
             return "No Prometheus datasources found in this Grafana instance."
         lines = [f"Found {len(datasources)} Prometheus datasource(s):"]
         for ds in datasources:
-            lines.append(
-                f"\n  ID={ds['id']}  UID={ds['uid']}\n"
-                f"  Name: {ds['name']}\n"
-                f"  URL:  {ds['url']}"
-            )
+            lines.append(f"\n  ID={ds['id']}  UID={ds['uid']}\n  Name: {ds['name']}\n  URL:  {ds['url']}")
         lines.append(
             "\nPass the UID (datasource_uid, preferred) or the numeric ID "
             "(datasource_id) to: get_prometheus_metric_names, get_prometheus_label_values."
@@ -1766,9 +1726,7 @@ def build_tools(
         }
         if filter_labels:
             # Alertmanager expects repeated ?filter= params for each matcher
-            params["filter"] = [
-                m.strip() for m in filter_labels.split(",") if m.strip()
-            ]
+            params["filter"] = [m.strip() for m in filter_labels.split(",") if m.strip()]
 
         async with egress_client(timeout=_TIMEOUT_READ) as client:
             resp, err = await _grafana_request(
@@ -1813,9 +1771,7 @@ def build_tools(
                 )
 
             alert_name = labels.get("alertname", "?")
-            label_str = ", ".join(
-                f"{k}={v}" for k, v in labels.items() if k != "alertname"
-            )
+            label_str = ", ".join(f"{k}={v}" for k, v in labels.items() if k != "alertname")
             summary = annotations.get("summary") or annotations.get("message") or ""
             silenced_by = status.get("silencedBy", [])
 
@@ -1865,9 +1821,7 @@ def build_tools(
 
         # Filter by state
         if state != "all":
-            silences = [
-                s for s in silences if s.get("status", {}).get("state", "") == state
-            ]
+            silences = [s for s in silences if s.get("status", {}).get("state", "") == state]
 
         # Filter by label matchers
         if filter_labels:
@@ -1887,10 +1841,7 @@ def build_tools(
             sid = s.get("id", "?")
             s_state = s.get("status", {}).get("state", "?")
             matchers = s.get("matchers", [])
-            matcher_str = ", ".join(
-                f'{m["name"]}{"=~" if m.get("isRegex") else "="}{m["value"]}'
-                for m in matchers
-            )
+            matcher_str = ", ".join(f"{m['name']}{'=~' if m.get('isRegex') else '='}{m['value']}" for m in matchers)
             ends_at = s.get("endsAt", "N/A")
             created_by = s.get("createdBy", "N/A")
             comment = s.get("comment", "")
@@ -1944,12 +1895,8 @@ def build_tools(
         duration_secs = amount * {"s": 1, "m": 60, "h": 3600, "d": 86400}[unit]
 
         now_ts = time.time()
-        starts_at = datetime.fromtimestamp(now_ts, tz=UTC).strftime(
-            "%Y-%m-%dT%H:%M:%S.000Z"
-        )
-        ends_at = datetime.fromtimestamp(now_ts + duration_secs, tz=UTC).strftime(
-            "%Y-%m-%dT%H:%M:%S.000Z"
-        )
+        starts_at = datetime.fromtimestamp(now_ts, tz=UTC).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        ends_at = datetime.fromtimestamp(now_ts + duration_secs, tz=UTC).strftime("%Y-%m-%dT%H:%M:%S.000Z")
 
         # Build matchers list
         matcher_list = []
@@ -2057,13 +2004,7 @@ def build_tools(
                 annotations = data.get("result")
                 if annotations is None:
                     # Heuristic: a single annotation object vs. unexpected shape
-                    annotations = (
-                        [data]
-                        if any(
-                            k in data for k in ("id", "time", "text", "tags", "type")
-                        )
-                        else []
-                    )
+                    annotations = [data] if any(k in data for k in ("id", "time", "text", "tags", "type")) else []
             else:
                 annotations = []
             return format_entity_list(
@@ -2204,10 +2145,7 @@ def build_tools(
             render_params.append(("theme", theme.strip().lower()))
         dashboard_path = f"{quote(uid, safe='')}/{quote(slug, safe='')}"
         render_url = f"{base_url}/render/d-solo/{dashboard_path}?{urlencode(render_params)}"
-        view_url = (
-            f"{base_url}/d/{dashboard_path}?"
-            f"{urlencode([('viewPanel', str(panel_id)), *window, *extra])}"
-        )
+        view_url = f"{base_url}/d/{dashboard_path}?{urlencode([('viewPanel', str(panel_id)), *window, *extra])}"
         links = [("Web URL", view_url), ("Render URL", render_url)]
         async with egress_client(timeout=_TIMEOUT_RENDER) as client:
             fetched = await fetch_file(
@@ -2239,8 +2177,7 @@ def build_tools(
             persist_file_fn=persist_file_fn,
             links=links,
             details=[
-                f"Panel '{title}' of dashboard '{dashboard.get('title') or uid}', "
-                f"{window[0][1]} to {window[1][1]}."
+                f"Panel '{title}' of dashboard '{dashboard.get('title') or uid}', {window[0][1]} to {window[1][1]}."
             ],
         )
 
@@ -2271,9 +2208,7 @@ def build_tools(
     executor.register("create_grafana_alert_rule", create_grafana_alert_rule)
     executor.register("update_grafana_alert_rule", update_grafana_alert_rule)
     executor.register("delete_grafana_alert_rule", delete_grafana_alert_rule)
-    executor.register(
-        "get_grafana_alertmanager_config", get_grafana_alertmanager_config
-    )
+    executor.register("get_grafana_alertmanager_config", get_grafana_alertmanager_config)
     executor.register("list_firing_alerts", list_firing_alerts)
     executor.register("list_alert_silences", list_alert_silences)
     executor.register("create_alert_silence", create_alert_silence)
@@ -2301,10 +2236,22 @@ def build_tools(
                     "panel_id": {"type": "integer", "description": "Panel ID (from read_grafana_dashboard)."},
                     "width": {"type": "integer", "default": 1000, "description": "Image width in pixels (100-4000)."},
                     "height": {"type": "integer", "default": 500, "description": "Image height in pixels (100-4000)."},
-                    "from_time": {"type": "string", "default": "now-6h", "description": "Start of the time range (e.g. 'now-24h', epoch ms)."},
+                    "from_time": {
+                        "type": "string",
+                        "default": "now-6h",
+                        "description": "Start of the time range (e.g. 'now-24h', epoch ms).",
+                    },
                     "to_time": {"type": "string", "default": "now", "description": "End of the time range."},
-                    "timezone": {"type": "string", "default": "", "description": "IANA timezone of the axes (e.g. 'Europe/Paris'); default the renderer's."},
-                    "theme": {"type": "string", "default": "", "description": "light or dark (default: the Grafana default)."},
+                    "timezone": {
+                        "type": "string",
+                        "default": "",
+                        "description": "IANA timezone of the axes (e.g. 'Europe/Paris'); default the renderer's.",
+                    },
+                    "theme": {
+                        "type": "string",
+                        "default": "",
+                        "description": "light or dark (default: the Grafana default).",
+                    },
                     "variables": {
                         "type": "string",
                         "default": "",
@@ -2844,9 +2791,7 @@ def build_tools(
             input_schema={
                 "type": "object",
                 "required": ["alert_uid"],
-                "properties": {
-                    "alert_uid": {"type": "string", "description": "Alert rule UID."}
-                },
+                "properties": {"alert_uid": {"type": "string", "description": "Alert rule UID."}},
             },
             source="integration:grafana",
         ),

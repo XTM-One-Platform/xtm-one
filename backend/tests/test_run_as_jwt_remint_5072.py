@@ -15,10 +15,9 @@ from typing import Any
 
 import httpx
 import pytest
-from sqlalchemy import true
-
 from app.integrations import http as http_mod
 from app.services import integration_tools
+from sqlalchemy import true
 
 _AUTH_REQUIRED = {"errors": [{"message": "You must be logged in to do this.", "extensions": {"code": "AUTH_REQUIRED"}}]}
 _REAUTHORIZE = "re-authorize this integration"
@@ -144,7 +143,8 @@ async def test_opencti_gql_headers_carry_the_reminter(monkeypatch: pytest.Monkey
 
 @pytest.mark.asyncio
 async def test_opencrq_connection_headers_carry_the_reminter(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services.inventory.opencrq_primary_assets import _opencrq_connection
+    from app.services.inventory.opencrq_primary_assets import \
+        _opencrq_connection
 
     minted: list[str] = []
     _platform(monkeypatch, "opencrq", "first-token", minted, "fresh-token")
@@ -174,7 +174,8 @@ async def test_ctem_user_creds_headers_carry_the_reminter(monkeypatch: pytest.Mo
 @pytest.mark.asyncio
 async def test_a_static_key_integration_keeps_plain_headers(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.services.ctem_metrics_collector import _user_creds
-    from app.services.inventory.opencrq_primary_assets import _opencrq_connection
+    from app.services.inventory.opencrq_primary_assets import \
+        _opencrq_connection
 
     minted: list[str] = []
     _platform(monkeypatch, "openaev", "static-key", minted, "never")

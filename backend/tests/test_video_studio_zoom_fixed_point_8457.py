@@ -15,7 +15,6 @@ from __future__ import annotations
 import math
 
 import numpy as np
-
 from app.services.video_studio import scroll_pacing
 
 SHAPE = (240, 320)
@@ -50,7 +49,9 @@ def test_a_pair_is_registered_about_the_fixed_point_the_others_share():
     levels = [[(1, picture)] for picture in (first, second, third)]
     still = [np.zeros(SHAPE, dtype=bool)]
     # The log stood still across the second pair (an easing the wheel's delta does not tell): it cannot scale it.
-    scroll = scroll_pacing.Scroll(span=(0.0, 2.0), log=[(0.0, 0.0), (1.0, 100.0), (2.0, 100.0)], scroller="canvas", progress="wheel")
+    scroll = scroll_pacing.Scroll(
+        span=(0.0, 2.0), log=[(0.0, 0.0), (1.0, 100.0), (2.0, 100.0)], scroller="canvas", progress="wheel"
+    )
     why: dict[int, str] = {}
     filled, count = scroll_pacing.implied_zooms([one, None], scroll, [0.0, 1.0, 2.0], levels, still, why)
     assert count == 1 and why == {}
@@ -65,11 +66,15 @@ def test_a_pair_left_unregistered_is_given_its_reason():
     second = _zoomed(first, one)
     levels = [[(1, picture)] for picture in (first, second, _noise(13))]
     still = [np.zeros(SHAPE, dtype=bool)]
-    moving = scroll_pacing.Scroll(span=(0.0, 2.0), log=[(0.0, 0.0), (1.0, 100.0), (2.0, 200.0)], scroller="canvas", progress="wheel")
+    moving = scroll_pacing.Scroll(
+        span=(0.0, 2.0), log=[(0.0, 0.0), (1.0, 100.0), (2.0, 200.0)], scroller="canvas", progress="wheel"
+    )
     why: dict[int, str] = {}
     assert scroll_pacing.implied_zooms([one, None], moving, [0.0, 1.0, 2.0], levels, still, why) == ([one, None], 0)
     assert why == {1: "unexplained"}
-    standing = scroll_pacing.Scroll(span=(0.0, 2.0), log=[(0.0, 0.0), (1.0, 100.0), (2.0, 100.0)], scroller="canvas", progress="wheel")
+    standing = scroll_pacing.Scroll(
+        span=(0.0, 2.0), log=[(0.0, 0.0), (1.0, 100.0), (2.0, 100.0)], scroller="canvas", progress="wheel"
+    )
     why = {}
     scroll_pacing.implied_zooms([one, None], standing, [0.0, 1.0, 2.0], levels, still, why)
     assert why == {1: "log_still"}
@@ -81,9 +86,19 @@ def test_a_pair_left_unregistered_is_given_its_reason():
 
 
 def test_the_step_says_why_its_frames_are_held():
-    entry = {"paced": True, "fps": 30.0, "scroller": "canvas", "held": 6, "held_not_blended": True, "held_why": {"unexplained": 1, "uncovered": 2}}
+    entry = {
+        "paced": True,
+        "fps": 30.0,
+        "scroller": "canvas",
+        "held": 6,
+        "held_not_blended": True,
+        "held_why": {"unexplained": 1, "uncovered": 2},
+    }
     said = scroll_pacing._how(entry, 10.8)
-    assert "6 frame(s) held, not blended (keyframes not registered: 2 frame(s) neither keyframe painted enough of, 1 pair(s) no zoom explains)" in said
+    assert (
+        "6 frame(s) held, not blended (keyframes not registered: 2 frame(s) neither keyframe painted enough of, 1 pair(s) no zoom explains)"
+        in said
+    )
     # A take recorded before the reasons were kept reads as it did.
     del entry["held_why"]
     assert "6 frame(s) held, not blended (keyframes not registered)" in scroll_pacing._how(entry, 10.8)
@@ -96,16 +111,23 @@ def test_a_pair_left_unexplained_says_how_near_the_bar_the_best_zoom_came():
     # Two pictures no zoom relates: the best zoom tried explains next to nothing of what tells them apart.
     levels = [[(1, picture)] for picture in (first, second, _noise(15))]
     still = [np.zeros(SHAPE, dtype=bool)]
-    moving = scroll_pacing.Scroll(span=(0.0, 2.0), log=[(0.0, 0.0), (1.0, 100.0), (2.0, 200.0)], scroller="canvas", progress="wheel")
+    moving = scroll_pacing.Scroll(
+        span=(0.0, 2.0), log=[(0.0, 0.0), (1.0, 100.0), (2.0, 200.0)], scroller="canvas", progress="wheel"
+    )
     why: dict[int, str] = {}
     explained: dict[int, float] = {}
-    assert scroll_pacing.implied_zooms([one, None], moving, [0.0, 1.0, 2.0], levels, still, why, explained) == ([one, None], 0)
+    assert scroll_pacing.implied_zooms([one, None], moving, [0.0, 1.0, 2.0], levels, still, why, explained) == (
+        [one, None],
+        0,
+    )
     assert why == {1: "unexplained"} and set(explained) == {1}
     assert 0.0 <= explained[1] < scroll_pacing.ZOOM_EXPLAINS
     # A pair the fixed point registers is given no share.
     third = _zoomed(second, _about(1.15))
     levels = [[(1, picture)] for picture in (first, second, third)]
-    standing = scroll_pacing.Scroll(span=(0.0, 2.0), log=[(0.0, 0.0), (1.0, 100.0), (2.0, 100.0)], scroller="canvas", progress="wheel")
+    standing = scroll_pacing.Scroll(
+        span=(0.0, 2.0), log=[(0.0, 0.0), (1.0, 100.0), (2.0, 100.0)], scroller="canvas", progress="wheel"
+    )
     explained = {}
     _filled, count = scroll_pacing.implied_zooms([one, None], standing, [0.0, 1.0, 2.0], levels, still, None, explained)
     assert count == 1 and explained == {}

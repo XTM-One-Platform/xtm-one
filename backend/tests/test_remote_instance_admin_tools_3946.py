@@ -11,12 +11,9 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services.builtin_tools import ctem as ctem_tools
 from app.services.builtin_tools.integration_connection_test import (
-    TEST_INTEGRATION_TOOL,
-    build_integration_connection_test_tool,
-)
+    TEST_INTEGRATION_TOOL, build_integration_connection_test_tool)
 
 
 class _Db:

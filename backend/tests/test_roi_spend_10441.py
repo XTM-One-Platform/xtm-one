@@ -8,10 +8,9 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.services import roi, roi_report, roi_spend
 from app.services.roi_report import RecordRow
+from sqlalchemy.ext.asyncio import AsyncSession
 
 
 def _row(agent_id, fleet_id=None, *, unit="cve_assessed", units=1, cost=0.0, work_item=False) -> RecordRow:

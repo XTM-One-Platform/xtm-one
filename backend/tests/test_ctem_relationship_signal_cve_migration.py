@@ -8,12 +8,11 @@ import uuid
 from types import ModuleType
 from typing import Any, cast
 
-import pytest
-from sqlalchemy import Table, select
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
+from sqlalchemy import Table, select
 from tests.scratch_database import scratch_database, with_referenced_tables
 
 _MIGRATION = next((pathlib.Path(__file__).resolve().parents[1] / "alembic/versions").glob("r2524relcve01_*.py"))

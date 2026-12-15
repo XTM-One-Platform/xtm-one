@@ -28,40 +28,22 @@ import uuid as _uuid_mod
 from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import JSONResponse
-from pydantic import BaseModel
-from sqlalchemy import cast, func, or_, select
-from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import get_current_user, require_ai_enabled
 from app.api.v1.agent_import import _seed_initial_versions
-from app.api.v1.helpers import (
-    generate_unique_agent_slug,
-    get_user_group_ids,
-    lower_budget_to_ceiling,
-    parse_path_id,
-)
+from app.api.v1.helpers import (generate_unique_agent_slug, get_user_group_ids,
+                                lower_budget_to_ceiling, parse_path_id)
 from app.api.v1.schemas.agent import VariableNeedingValueResponse
 from app.core.database import get_db
 from app.core.json_sql import when_json_parseable
-from app.core.utils import (
-    build_content_disposition,
-    ensure_webhook_secret,
-    is_valid_uuid,
-    redact_secret_args,
-    redact_secret_text,
-)
+from app.core.utils import (build_content_disposition, ensure_webhook_secret,
+                            is_valid_uuid, redact_secret_args,
+                            redact_secret_text)
 from app.models.agent import Agent
-from app.models.agent_copy import (
-    REDACTED_MCP_SERVER_ID,
-    build_agent_catalog_clone_kwargs,
-    build_assignment_catalog_clone_kwargs,
-    rekey_id_list,
-    rekey_id_map,
-    strip_trigger_config_internal_ids,
-)
+from app.models.agent_copy import (REDACTED_MCP_SERVER_ID,
+                                   build_agent_catalog_clone_kwargs,
+                                   build_assignment_catalog_clone_kwargs,
+                                   rekey_id_list, rekey_id_map,
+                                   strip_trigger_config_internal_ids)
 from app.models.agent_skill import AgentSkill
 from app.models.agent_skill_resource import copy_skill_resources
 from app.models.assignment import Assignment
@@ -75,24 +57,24 @@ from app.models.prompt import Prompt
 from app.models.user import User
 from app.services import agent_bundle_projection as projection
 from app.services.agent_bundle_projection import safe_uuids as _safe_uuids
-from app.services.assignment_pause import (
-    actor_display_name,
-    pause_assignment,
-)
+from app.services.assignment_pause import actor_display_name, pause_assignment
 from app.services.audit import log_audit
 from app.services.company_managed_writes import portable_coordination_access
 from app.services.custom_tool_versioning import record_custom_tool_version
 from app.services.integration_read_only import carried_read_only
-from app.services.skill_package_bindings import (
-    reconcile_agent_skill_package_bindings,
-)
+from app.services.skill_package_bindings import \
+    reconcile_agent_skill_package_bindings
 from app.services.skill_versioning import version_skill_if_changed
 from app.services.variable_resolver import (
-    extract_variable_ids,
-    load_owner_visible_variable_records,
-    variable_has_value,
-)
+    extract_variable_ids, load_owner_visible_variable_records,
+    variable_has_value)
 from app.tools.mcp_client import stdio_server_refusal
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel
+from sqlalchemy import cast, func, or_, select
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.ext.asyncio import AsyncSession
 
 router = APIRouter()
 
@@ -130,9 +112,7 @@ def _apply_catalog_filters(
                 stmt = stmt.where(
                     when_json_parseable(
                         model.tags,
-                        cast(model.tags, JSONB).op("@>")(
-                            cast(func.jsonb_build_array(tag), JSONB)
-                        ),
+                        cast(model.tags, JSONB).op("@>")(cast(func.jsonb_build_array(tag), JSONB)),
                     )
                 )
     return stmt
@@ -166,8 +146,7 @@ async def _resolve_shared_by(
         select(AuditLog.entity_id, User.full_name)
         .join(
             latest_sub,
-            (AuditLog.entity_id == latest_sub.c.entity_id)
-            & (AuditLog.created_at == latest_sub.c.latest),
+            (AuditLog.entity_id == latest_sub.c.entity_id) & (AuditLog.created_at == latest_sub.c.latest),
         )
         .join(User, AuditLog.user_id == User.id)
         .where(AuditLog.entity_type == entity_type)
@@ -185,11 +164,7 @@ async def _resolve_shared_by_single(
 
 
 async def _get_all_tags(db: AsyncSession, model: Any) -> list[str]:
-    result = await db.execute(
-        select(model.tags).where(
-            model.is_public_catalog.is_(True), model.tags.isnot(None)
-        )
-    )
+    result = await db.execute(select(model.tags).where(model.is_public_catalog.is_(True), model.tags.isnot(None)))
     tag_set: set[str] = set()
     for (tags_list,) in result.all():
         if tags_list:
@@ -241,11 +216,7 @@ def _rekey_assignment_integration_bindings(
     out: dict = {}
     for provider, ids in value.items():
         available = final_bindings.get(provider) or []
-        wanted = [
-            canonical
-            for raw in (ids if isinstance(ids, list) else [ids])
-            if (canonical := _canonical_uuid(raw))
-        ]
+        wanted = [canonical for raw in (ids if isinstance(ids, list) else [ids]) if (canonical := _canonical_uuid(raw))]
         kept = [i for i in wanted if i in available]
         if not kept and wanted and provider in chosen_bindings:
             kept = list(available)
@@ -286,9 +257,7 @@ def _unmapped_tool_sources(value: list | None, mcp_id_map: dict[str, str]) -> in
         {
             str(entry)
             for entry in value or []
-            if str(entry) not in mcp_id_map
-            and is_valid_uuid(str(entry))
-            and str(entry) != REDACTED_MCP_SERVER_ID
+            if str(entry) not in mcp_id_map and is_valid_uuid(str(entry)) and str(entry) != REDACTED_MCP_SERVER_ID
         }
     )
 
@@ -338,9 +307,7 @@ def _setup_integration_bindings(value: dict | None) -> dict[str, list[str]]:
     return out
 
 
-def _clone_trigger_config(
-    trigger_type: str, value: Any, final_bindings: dict[str, list[str]]
-) -> dict:
+def _clone_trigger_config(trigger_type: str, value: Any, final_bindings: dict[str, list[str]]) -> dict:
     """The trigger configuration a catalog clone's assignment starts with.
 
     Never the publisher's webhook signing secret (a fresh one is generated,
@@ -352,12 +319,7 @@ def _clone_trigger_config(
     source = value if isinstance(value, dict) else {}
     config = strip_trigger_config_internal_ids(source)
     polled = _canonical_uuid(source.get("integration_id"))
-    bound = {
-        canonical
-        for ids in final_bindings.values()
-        for raw in ids
-        if (canonical := _canonical_uuid(raw))
-    }
+    bound = {canonical for ids in final_bindings.values() for raw in ids if (canonical := _canonical_uuid(raw))}
     if polled and polled in bound:
         config["integration_id"] = polled
     return ensure_webhook_secret(trigger_type, config)
@@ -380,9 +342,7 @@ def _listed_for_reader(row: Any, bindable: set[str]) -> bool:
     return str(row.id) in bindable or not row.is_company_managed
 
 
-async def _resolve_integrations(
-    db: AsyncSession, bindings: dict | None, bindable: set[str]
-) -> list[dict]:
+async def _resolve_integrations(db: AsyncSession, bindings: dict | None, bindable: set[str]) -> list[dict]:
     """Resolve integration bindings, marking the ones bound automatically.
 
     An integration id is only handed to a reader who could bind it.
@@ -396,9 +356,7 @@ async def _resolve_integrations(
         for int_id in int_ids:
             try:
                 int_uuid = _uuid_mod.UUID(int_id) if isinstance(int_id, str) else int_id
-                ir = await db.execute(
-                    select(Integration).where(Integration.id == int_uuid)
-                )
+                ir = await db.execute(select(Integration).where(Integration.id == int_uuid))
                 integ = ir.scalar_one_or_none()
                 if integ:
                     entry = {
@@ -416,9 +374,7 @@ async def _resolve_integrations(
     return result
 
 
-async def _resolve_knowledge_bases(
-    db: AsyncSession, kb_ids: list | None, bindable: set[str]
-) -> list[dict]:
+async def _resolve_knowledge_bases(db: AsyncSession, kb_ids: list | None, bindable: set[str]) -> list[dict]:
     """Resolve KBs, marking the ones bound automatically."""
     uuids = _safe_uuids(kb_ids)
     if not uuids:
@@ -435,9 +391,7 @@ async def _resolve_knowledge_bases(
     ]
 
 
-async def _resolve_mcp_servers(
-    db: AsyncSession, server_ids: list | None, bindable: set[str]
-) -> list[dict]:
+async def _resolve_mcp_servers(db: AsyncSession, server_ids: list | None, bindable: set[str]) -> list[dict]:
     """Resolve MCP servers, marking the ones bound automatically."""
     uuids = _safe_uuids(server_ids)
     if not uuids:
@@ -454,9 +408,7 @@ async def _resolve_mcp_servers(
     ]
 
 
-async def _resolve_custom_tools(
-    db: AsyncSession, tool_ids: list | None, bindable: set[str]
-) -> list[dict]:
+async def _resolve_custom_tools(db: AsyncSession, tool_ids: list | None, bindable: set[str]) -> list[dict]:
     """Resolve custom tools, marking the ones bound automatically."""
     uuids = _safe_uuids(tool_ids)
     if not uuids:
@@ -473,9 +425,7 @@ async def _resolve_custom_tools(
     ]
 
 
-async def _resolve_skills(
-    db: AsyncSession, skill_ids: list | None, bindable: set[str]
-) -> list[dict]:
+async def _resolve_skills(db: AsyncSession, skill_ids: list | None, bindable: set[str]) -> list[dict]:
     """Resolve skills, marking the ones bound automatically."""
     uuids = _safe_uuids(skill_ids)
     if not uuids:
@@ -493,9 +443,7 @@ async def _resolve_skills(
     ]
 
 
-async def _resolve_prompts(
-    db: AsyncSession, prompt_ids: list | None, bindable: set[str]
-) -> list[dict]:
+async def _resolve_prompts(db: AsyncSession, prompt_ids: list | None, bindable: set[str]) -> list[dict]:
     """Resolve prompts, marking the ones bound automatically."""
     uuids = _safe_uuids(prompt_ids)
     if not uuids:
@@ -514,12 +462,7 @@ async def _resolve_prompts(
 
 
 def _integration_ids(bindings: dict | None) -> list[str]:
-    return [
-        str(raw)
-        for ids in (bindings or {}).values()
-        for raw in (ids if isinstance(ids, list) else [ids])
-        if raw
-    ]
+    return [str(raw) for ids in (bindings or {}).values() for raw in (ids if isinstance(ids, list) else [ids]) if raw]
 
 
 # ---------------------------------------------------------------------------
@@ -541,9 +484,7 @@ async def catalog_summary(
         (MCPServer, "mcp_servers"),
         (CustomTool, "custom_tools"),
     ]:
-        result = await db.execute(
-            select(func.count(model.id)).where(model.is_public_catalog.is_(True))
-        )
+        result = await db.execute(select(func.count(model.id)).where(model.is_public_catalog.is_(True)))
         counts[key] = result.scalar() or 0
 
     return JSONResponse(content={"counts": counts, "total": sum(counts.values())})
@@ -588,9 +529,7 @@ async def list_public_agents(
     base = select(Agent).where(Agent.is_public_catalog.is_(True))
     base = _apply_catalog_filters(base, Agent, search=search, tags=tags)
 
-    total = (
-        await db.execute(select(func.count()).select_from(base.subquery()))
-    ).scalar() or 0
+    total = (await db.execute(select(func.count()).select_from(base.subquery()))).scalar() or 0
 
     result = await db.execute(base.order_by(Agent.name).offset(offset).limit(limit))
     agents = result.scalars().all()
@@ -639,16 +578,12 @@ async def get_public_agent(
 ):
     """Get a single catalog agent with enriched binding info."""
     uid = parse_path_id(agent_id, not_found_detail="Agent not found in catalog")
-    result = await db.execute(
-        select(Agent).where(Agent.id == uid, Agent.is_public_catalog.is_(True))
-    )
+    result = await db.execute(select(Agent).where(Agent.id == uid, Agent.is_public_catalog.is_(True)))
     agent = result.scalar_one_or_none()
     if not agent:
         raise HTTPException(status_code=404, detail="Agent not found in catalog")
 
-    wf_result = await db.execute(
-        select(Assignment).where(Assignment.agent_id == agent.id)
-    )
+    wf_result = await db.execute(select(Assignment).where(Assignment.agent_id == agent.id))
     assignments = wf_result.scalars().all()
     shared_by = await _resolve_shared_by_single(db, "agent", agent.id)
 
@@ -665,18 +600,12 @@ async def get_public_agent(
     knowledge_bases = await _resolve_knowledge_bases(
         db, agent.knowledge_base_ids, await _bindable(KnowledgeBase, agent.knowledge_base_ids)
     )
-    mcp_servers = await _resolve_mcp_servers(
-        db, agent.mcp_server_ids, await _bindable(MCPServer, agent.mcp_server_ids)
-    )
+    mcp_servers = await _resolve_mcp_servers(db, agent.mcp_server_ids, await _bindable(MCPServer, agent.mcp_server_ids))
     custom_tools = await _resolve_custom_tools(
         db, agent.custom_tool_ids, await _bindable(CustomTool, agent.custom_tool_ids)
     )
-    skills = await _resolve_skills(
-        db, agent.skill_ids, await _bindable(AgentSkill, agent.skill_ids)
-    )
-    prompts = await _resolve_prompts(
-        db, agent.prompt_ids, await _bindable(Prompt, agent.prompt_ids)
-    )
+    skills = await _resolve_skills(db, agent.skill_ids, await _bindable(AgentSkill, agent.skill_ids))
+    prompts = await _resolve_prompts(db, agent.prompt_ids, await _bindable(Prompt, agent.prompt_ids))
 
     all_text = [agent.persona or "", agent.guardrails or ""]
     for w in assignments:
@@ -685,9 +614,7 @@ async def get_public_agent(
 
     variables_data: list[dict] = []
     if ref_ids:
-        var_records = await load_owner_visible_variable_records(
-            db, ref_ids, agent.user_id
-        )
+        var_records = await load_owner_visible_variable_records(db, ref_ids, agent.user_id)
         for v in var_records:
             entry: dict = {
                 "id": str(v.id),
@@ -758,9 +685,7 @@ async def list_public_prompts(
     base = select(Prompt).where(Prompt.is_public_catalog.is_(True))
     base = _apply_catalog_filters(base, Prompt, search=search, tags=tags)
 
-    total = (
-        await db.execute(select(func.count()).select_from(base.subquery()))
-    ).scalar() or 0
+    total = (await db.execute(select(func.count()).select_from(base.subquery()))).scalar() or 0
 
     result = await db.execute(base.order_by(Prompt.name).offset(offset).limit(limit))
     prompts = result.scalars().all()
@@ -792,9 +717,7 @@ async def get_public_prompt(
     db: AsyncSession = Depends(get_db),
 ):
     uid = parse_path_id(prompt_id, not_found_detail="Prompt not found in catalog")
-    result = await db.execute(
-        select(Prompt).where(Prompt.id == uid, Prompt.is_public_catalog.is_(True))
-    )
+    result = await db.execute(select(Prompt).where(Prompt.id == uid, Prompt.is_public_catalog.is_(True)))
     prompt = result.scalar_one_or_none()
     if not prompt:
         raise HTTPException(status_code=404, detail="Prompt not found in catalog")
@@ -832,13 +755,9 @@ async def list_public_skills(
     base = select(AgentSkill).where(AgentSkill.is_public_catalog.is_(True))
     base = _apply_catalog_filters(base, AgentSkill, search=search, tags=tags)
 
-    total = (
-        await db.execute(select(func.count()).select_from(base.subquery()))
-    ).scalar() or 0
+    total = (await db.execute(select(func.count()).select_from(base.subquery()))).scalar() or 0
 
-    result = await db.execute(
-        base.order_by(AgentSkill.name).offset(offset).limit(limit)
-    )
+    result = await db.execute(base.order_by(AgentSkill.name).offset(offset).limit(limit))
     skills = result.scalars().all()
 
     shared_by_map = await _resolve_shared_by(db, "agent_skill", [s.id for s in skills])
@@ -871,11 +790,7 @@ async def get_public_skill(
     db: AsyncSession = Depends(get_db),
 ):
     uid = parse_path_id(skill_id, not_found_detail="Skill not found in catalog")
-    result = await db.execute(
-        select(AgentSkill).where(
-            AgentSkill.id == uid, AgentSkill.is_public_catalog.is_(True)
-        )
-    )
+    result = await db.execute(select(AgentSkill).where(AgentSkill.id == uid, AgentSkill.is_public_catalog.is_(True)))
     skill = result.scalar_one_or_none()
     if not skill:
         raise HTTPException(status_code=404, detail="Skill not found in catalog")
@@ -916,9 +831,7 @@ async def list_public_mcp_servers(
     base = select(MCPServer).where(MCPServer.is_public_catalog.is_(True))
     base = _apply_catalog_filters(base, MCPServer, search=search, tags=tags)
 
-    total = (
-        await db.execute(select(func.count()).select_from(base.subquery()))
-    ).scalar() or 0
+    total = (await db.execute(select(func.count()).select_from(base.subquery()))).scalar() or 0
 
     result = await db.execute(base.order_by(MCPServer.name).offset(offset).limit(limit))
     servers = result.scalars().all()
@@ -934,9 +847,7 @@ async def list_public_mcp_servers(
                     "transport": s.transport,
                     "url": redact_secret_text(s.url),
                     "tags": s.tags or [],
-                    "tool_count": (
-                        len(s.discovered_tools) if s.discovered_tools else 0
-                    ),
+                    "tool_count": (len(s.discovered_tools) if s.discovered_tools else 0),
                     "shared_by": shared_by_map.get(str(s.id)),
                     "created_at": s.created_at.isoformat(),
                 }
@@ -954,21 +865,14 @@ async def get_public_mcp_server(
     db: AsyncSession = Depends(get_db),
 ):
     uid = parse_path_id(server_id, not_found_detail="MCP server not found in catalog")
-    result = await db.execute(
-        select(MCPServer).where(
-            MCPServer.id == uid, MCPServer.is_public_catalog.is_(True)
-        )
-    )
+    result = await db.execute(select(MCPServer).where(MCPServer.id == uid, MCPServer.is_public_catalog.is_(True)))
     srv = result.scalar_one_or_none()
     if not srv:
         raise HTTPException(status_code=404, detail="MCP server not found in catalog")
 
     tools = []
     if srv.discovered_tools:
-        tools = [
-            {"name": t["name"], "description": t.get("description", "")}
-            for t in srv.discovered_tools
-        ]
+        tools = [{"name": t["name"], "description": t.get("description", "")} for t in srv.discovered_tools]
 
     shared_by = await _resolve_shared_by_single(db, "mcp_server", srv.id)
 
@@ -1008,13 +912,9 @@ async def list_public_custom_tools(
     base = select(CustomTool).where(CustomTool.is_public_catalog.is_(True))
     base = _apply_catalog_filters(base, CustomTool, search=search, tags=tags)
 
-    total = (
-        await db.execute(select(func.count()).select_from(base.subquery()))
-    ).scalar() or 0
+    total = (await db.execute(select(func.count()).select_from(base.subquery()))).scalar() or 0
 
-    result = await db.execute(
-        base.order_by(CustomTool.name).offset(offset).limit(limit)
-    )
+    result = await db.execute(base.order_by(CustomTool.name).offset(offset).limit(limit))
     tools = result.scalars().all()
 
     shared_by_map = await _resolve_shared_by(db, "custom_tool", [t.id for t in tools])
@@ -1045,11 +945,7 @@ async def get_public_custom_tool(
     db: AsyncSession = Depends(get_db),
 ):
     uid = parse_path_id(tool_id, not_found_detail="Custom tool not found in catalog")
-    result = await db.execute(
-        select(CustomTool).where(
-            CustomTool.id == uid, CustomTool.is_public_catalog.is_(True)
-        )
-    )
+    result = await db.execute(select(CustomTool).where(CustomTool.id == uid, CustomTool.is_public_catalog.is_(True)))
     tool = result.scalar_one_or_none()
     if not tool:
         raise HTTPException(status_code=404, detail="Custom tool not found in catalog")
@@ -1091,9 +987,7 @@ async def download_catalog_item(
     now = datetime.now(UTC).isoformat()
 
     if entity_type == "agents":
-        result = await db.execute(
-            select(Agent).where(Agent.id == uid, Agent.is_public_catalog.is_(True))
-        )
+        result = await db.execute(select(Agent).where(Agent.id == uid, Agent.is_public_catalog.is_(True)))
         agent = result.scalar_one_or_none()
         if not agent:
             raise HTTPException(status_code=404, detail="Not found")
@@ -1114,17 +1008,11 @@ async def download_catalog_item(
         safe_name = agent.name.lower().replace(" ", "-")
         return JSONResponse(
             content=bundle,
-            headers={
-                "Content-Disposition": build_content_disposition(
-                    f"agent-{safe_name}.json"
-                )
-            },
+            headers={"Content-Disposition": build_content_disposition(f"agent-{safe_name}.json")},
         )
 
     elif entity_type == "prompts":
-        result = await db.execute(
-            select(Prompt).where(Prompt.id == uid, Prompt.is_public_catalog.is_(True))
-        )
+        result = await db.execute(select(Prompt).where(Prompt.id == uid, Prompt.is_public_catalog.is_(True)))
         prompt = result.scalar_one_or_none()
         if not prompt:
             raise HTTPException(status_code=404, detail="Not found")
@@ -1143,18 +1031,12 @@ async def download_catalog_item(
         safe_name = prompt.name.lower().replace(" ", "-")
         return JSONResponse(
             content=bundle,
-            headers={
-                "Content-Disposition": build_content_disposition(
-                    f"prompt-{safe_name}.json"
-                )
-            },
+            headers={"Content-Disposition": build_content_disposition(f"prompt-{safe_name}.json")},
         )
 
     elif entity_type == "skills":
         result = await db.execute(
-            select(AgentSkill).where(
-                AgentSkill.id == uid, AgentSkill.is_public_catalog.is_(True)
-            )
+            select(AgentSkill).where(AgentSkill.id == uid, AgentSkill.is_public_catalog.is_(True))
         )
         skill = result.scalar_one_or_none()
         if not skill:
@@ -1177,19 +1059,11 @@ async def download_catalog_item(
         safe_name = skill.name.lower().replace(" ", "-")
         return JSONResponse(
             content=bundle,
-            headers={
-                "Content-Disposition": build_content_disposition(
-                    f"skill-{safe_name}.json"
-                )
-            },
+            headers={"Content-Disposition": build_content_disposition(f"skill-{safe_name}.json")},
         )
 
     elif entity_type == "mcp-servers":
-        result = await db.execute(
-            select(MCPServer).where(
-                MCPServer.id == uid, MCPServer.is_public_catalog.is_(True)
-            )
-        )
+        result = await db.execute(select(MCPServer).where(MCPServer.id == uid, MCPServer.is_public_catalog.is_(True)))
         srv = result.scalar_one_or_none()
         if not srv:
             raise HTTPException(status_code=404, detail="Not found")
@@ -1210,18 +1084,12 @@ async def download_catalog_item(
         safe_name = srv.name.lower().replace(" ", "-")
         return JSONResponse(
             content=bundle,
-            headers={
-                "Content-Disposition": build_content_disposition(
-                    f"mcp-server-{safe_name}.json"
-                )
-            },
+            headers={"Content-Disposition": build_content_disposition(f"mcp-server-{safe_name}.json")},
         )
 
     elif entity_type == "custom-tools":
         result = await db.execute(
-            select(CustomTool).where(
-                CustomTool.id == uid, CustomTool.is_public_catalog.is_(True)
-            )
+            select(CustomTool).where(CustomTool.id == uid, CustomTool.is_public_catalog.is_(True))
         )
         tool = result.scalar_one_or_none()
         if not tool:
@@ -1247,17 +1115,11 @@ async def download_catalog_item(
         safe_name = tool.name.lower().replace(" ", "-")
         return JSONResponse(
             content=bundle,
-            headers={
-                "Content-Disposition": build_content_disposition(
-                    f"custom-tool-{safe_name}.json"
-                )
-            },
+            headers={"Content-Disposition": build_content_disposition(f"custom-tool-{safe_name}.json")},
         )
 
     else:
-        raise HTTPException(
-            status_code=400, detail=f"Unknown entity type: {entity_type}"
-        )
+        raise HTTPException(status_code=400, detail=f"Unknown entity type: {entity_type}")
 
 
 # ---------------------------------------------------------------------------
@@ -1361,9 +1223,7 @@ def _install_warnings(left_out: dict[str, int]) -> list[str]:
     ]
 
 
-@router.post(
-    "/catalog/{entity_type}/{entity_id}/add", response_model=AddToAccountResponse
-)
+@router.post("/catalog/{entity_type}/{entity_id}/add", response_model=AddToAccountResponse)
 async def add_catalog_item_to_account(
     entity_type: str,
     entity_id: str,
@@ -1416,19 +1276,16 @@ async def add_catalog_item_to_account(
 
     if entity_type == "agents":
         from app.models.variable import Variable as VariableModel
-        from app.services.agent_bindings import validate_personal_agent_bindings
+        from app.services.agent_bindings import \
+            validate_personal_agent_bindings
         from app.services.llm_provider_deletion import (
-            lock_provider_configs,
-            provider_reference_problem,
-        )
+            lock_provider_configs, provider_reference_problem)
         from app.services.variable_resolver import rewrite_variable_ids
 
         # The copy carries the source's model choice, ``llm_provider_id``
         # included: read it under the provider config lock, like a duplicate.
         await lock_provider_configs(db, shared=True)
-        result = await db.execute(
-            select(Agent).where(Agent.id == uid, Agent.is_public_catalog.is_(True))
-        )
+        result = await db.execute(select(Agent).where(Agent.id == uid, Agent.is_public_catalog.is_(True)))
         source = result.scalar_one_or_none()
         if not source:
             raise HTTPException(status_code=404, detail="Agent not found in catalog")
@@ -1503,9 +1360,7 @@ async def add_catalog_item_to_account(
         # resolve: a persona may name any id, and the catalog is not a way to
         # copy someone else's variable.
         src_texts = [source.persona or "", source.guardrails or "", *copied_texts]
-        wf_result_0 = await db.execute(
-            select(Assignment).where(Assignment.agent_id == source.id)
-        )
+        wf_result_0 = await db.execute(select(Assignment).where(Assignment.agent_id == source.id))
         src_assignments = list(wf_result_0.scalars().all())
         for w in src_assignments:
             src_texts.extend([w.prompt or "", w.activation_prompt or ""])
@@ -1514,9 +1369,7 @@ async def add_catalog_item_to_account(
         _var_id_map: dict[str, str] = {}
         needing_value: list[VariableModel] = []
         if ref_ids:
-            src_vars = await load_owner_visible_variable_records(
-                db, ref_ids, source.user_id
-            )
+            src_vars = await load_owner_visible_variable_records(db, ref_ids, source.user_id)
             for sv in src_vars:
                 nv = VariableModel(
                     user_id=user.id,
@@ -1542,15 +1395,11 @@ async def add_catalog_item_to_account(
         # and visible to them), then the installer's own validated choice wins.
         final_bindings: dict[str, list[str]] = {}
         if source.integration_bindings:
-            bindable_integrations = await _bindable(
-                Integration, _integration_ids(source.integration_bindings)
-            )
+            bindable_integrations = await _bindable(Integration, _integration_ids(source.integration_bindings))
             for prov_key, int_ids in source.integration_bindings.items():
                 raw_ids = int_ids if isinstance(int_ids, list) else [int_ids]
                 kept = [
-                    canonical
-                    for raw_id in raw_ids
-                    if (canonical := _canonical_uuid(raw_id)) in bindable_integrations
+                    canonical for raw_id in raw_ids if (canonical := _canonical_uuid(raw_id)) in bindable_integrations
                 ]
                 if kept:
                     final_bindings[prov_key] = kept
@@ -1572,9 +1421,7 @@ async def add_catalog_item_to_account(
             for kid in source.knowledge_base_ids:
                 uuids = _safe_uuids([kid])
                 if uuids:
-                    kr = await db.execute(
-                        select(KnowledgeBase).where(KnowledgeBase.id == uuids[0])
-                    )
+                    kr = await db.execute(select(KnowledgeBase).where(KnowledgeBase.id == uuids[0]))
                     kb = kr.scalar_one_or_none()
                     if kb:
                         if str(kb.id) in bindable_kbs:
@@ -1605,9 +1452,7 @@ async def add_catalog_item_to_account(
             for mid in source.mcp_server_ids:
                 uuids = _safe_uuids([mid])
                 if uuids:
-                    mr = await db.execute(
-                        select(MCPServer).where(MCPServer.id == uuids[0])
-                    )
+                    mr = await db.execute(select(MCPServer).where(MCPServer.id == uuids[0]))
                     srv = mr.scalar_one_or_none()
                     if srv:
                         if str(srv.id) in bindable_servers:
@@ -1644,9 +1489,7 @@ async def add_catalog_item_to_account(
             for tid in source.custom_tool_ids:
                 uuids = _safe_uuids([tid])
                 if uuids:
-                    tr = await db.execute(
-                        select(CustomTool).where(CustomTool.id == uuids[0])
-                    )
+                    tr = await db.execute(select(CustomTool).where(CustomTool.id == uuids[0]))
                     ct = tr.scalar_one_or_none()
                     if ct and str(ct.id) in bindable_tools:
                         final_tool_ids.append(str(ct.id))
@@ -1661,9 +1504,7 @@ async def add_catalog_item_to_account(
             for sid in source.skill_ids:
                 uuids = _safe_uuids([sid])
                 if uuids:
-                    sr = await db.execute(
-                        select(AgentSkill).where(AgentSkill.id == uuids[0])
-                    )
+                    sr = await db.execute(select(AgentSkill).where(AgentSkill.id == uuids[0]))
                     sk = sr.scalar_one_or_none()
                     if sk:
                         if str(sk.id) in bindable_skills:
@@ -1760,9 +1601,7 @@ async def add_catalog_item_to_account(
                 persona=_rw(source.persona),
                 guardrails=_rw(source.guardrails),
                 max_iterations=(
-                    clamp_max_iterations(source.max_iterations)
-                    if source.max_iterations is not None
-                    else None
+                    clamp_max_iterations(source.max_iterations) if source.max_iterations is not None else None
                 ),
                 # The publisher typed this budget, not the installer: carried
                 # at the installer's ceiling, like a duplicate or an import.
@@ -1784,9 +1623,7 @@ async def add_catalog_item_to_account(
                 skill_load_modes=rekey_id_map(source.skill_load_modes, skill_id_map),
                 prompt_ids=final_prompt_ids or None,
                 # The scopes, never the publisher's agents they list.
-                coordination_access=portable_coordination_access(
-                    source.coordination_access
-                ),
+                coordination_access=portable_coordination_access(source.coordination_access),
             )
         )
         db.add(clone)
@@ -1811,9 +1648,7 @@ async def add_catalog_item_to_account(
             )
             _count(
                 "assignment_integration_bindings",
-                _dropped_assignment_integrations(
-                    wf.integration_bindings, clone_integration_bindings, chosen_bindings
-                ),
+                _dropped_assignment_integrations(wf.integration_bindings, clone_integration_bindings, chosen_bindings),
             )
             clone_wf = Assignment(
                 **build_assignment_catalog_clone_kwargs(
@@ -1823,27 +1658,17 @@ async def add_catalog_item_to_account(
                     # Never the publisher's live webhook signing secret (SEC-5)
                     # nor an id of their rows: the polled integration and the
                     # drained work-item queue follow the clone.
-                    trigger_config=_clone_trigger_config(
-                        wf.trigger_type, wf.trigger_config, final_bindings
-                    ),
+                    trigger_config=_clone_trigger_config(wf.trigger_type, wf.trigger_config, final_bindings),
                     prompt=_rw(wf.prompt),
                     activation_prompt=_rw(wf.activation_prompt),
-                    max_iterations=(
-                        clamp_max_iterations(wf.max_iterations)
-                        if wf.max_iterations is not None
-                        else None
-                    ),
+                    max_iterations=(clamp_max_iterations(wf.max_iterations) if wf.max_iterations is not None else None),
                     tool_sources=clone_tool_sources,
                     integration_bindings=clone_integration_bindings,
                     # Read has no "none" state: an empty selection is NULL.
-                    read_knowledge_base_ids=(
-                        rekey_id_list(wf.read_knowledge_base_ids, kb_id_map) or None
-                    ),
+                    read_knowledge_base_ids=(rekey_id_list(wf.read_knowledge_base_ids, kb_id_map) or None),
                     # Write is tri-state (NULL inherit / [] none / subset):
                     # a subset that maps to nothing stays "none" (fail-closed).
-                    write_knowledge_base_ids=rekey_id_list(
-                        wf.write_knowledge_base_ids, kb_id_map
-                    ),
+                    write_knowledge_base_ids=rekey_id_list(wf.write_knowledge_base_ids, kb_id_map),
                     enabled=False,
                 )
             )
@@ -1893,9 +1718,7 @@ async def add_catalog_item_to_account(
         )
 
     elif entity_type == "prompts":
-        result = await db.execute(
-            select(Prompt).where(Prompt.id == uid, Prompt.is_public_catalog.is_(True))
-        )
+        result = await db.execute(select(Prompt).where(Prompt.id == uid, Prompt.is_public_catalog.is_(True)))
         source = result.scalar_one_or_none()
         if not source:
             raise HTTPException(status_code=404, detail="Prompt not found in catalog")
@@ -1920,15 +1743,11 @@ async def add_catalog_item_to_account(
             summary=f"Installed prompt '{source.name}' from catalog",
         )
         await db.commit()
-        return AddToAccountResponse(
-            id=str(clone.id), name=clone.name, entity_type="prompts"
-        )
+        return AddToAccountResponse(id=str(clone.id), name=clone.name, entity_type="prompts")
 
     elif entity_type == "skills":
         result = await db.execute(
-            select(AgentSkill).where(
-                AgentSkill.id == uid, AgentSkill.is_public_catalog.is_(True)
-            )
+            select(AgentSkill).where(AgentSkill.id == uid, AgentSkill.is_public_catalog.is_(True))
         )
         source = result.scalar_one_or_none()
         if not source:
@@ -1948,9 +1767,7 @@ async def add_catalog_item_to_account(
         )
         db.add(clone)
         await db.flush()
-        await version_skill_if_changed(
-            db, clone, author_id=user.id, commit_message="Initial version"
-        )
+        await version_skill_if_changed(db, clone, author_id=user.id, commit_message="Initial version")
         await copy_skill_resources(db, source.id, clone.id)
         await log_audit(
             db,
@@ -1962,21 +1779,13 @@ async def add_catalog_item_to_account(
             summary=f"Installed skill '{source.name}' from catalog",
         )
         await db.commit()
-        return AddToAccountResponse(
-            id=str(clone.id), name=clone.name, entity_type="skills"
-        )
+        return AddToAccountResponse(id=str(clone.id), name=clone.name, entity_type="skills")
 
     elif entity_type == "mcp-servers":
-        result = await db.execute(
-            select(MCPServer).where(
-                MCPServer.id == uid, MCPServer.is_public_catalog.is_(True)
-            )
-        )
+        result = await db.execute(select(MCPServer).where(MCPServer.id == uid, MCPServer.is_public_catalog.is_(True)))
         source = result.scalar_one_or_none()
         if not source:
-            raise HTTPException(
-                status_code=404, detail="MCP server not found in catalog"
-            )
+            raise HTTPException(status_code=404, detail="MCP server not found in catalog")
         if refusal := stdio_server_refusal(source.transport):
             raise HTTPException(status_code=422, detail=refusal)
 
@@ -2004,21 +1813,15 @@ async def add_catalog_item_to_account(
             summary=f"Installed MCP server '{source.name}' from catalog",
         )
         await db.commit()
-        return AddToAccountResponse(
-            id=str(clone.id), name=clone.name, entity_type="mcp-servers"
-        )
+        return AddToAccountResponse(id=str(clone.id), name=clone.name, entity_type="mcp-servers")
 
     elif entity_type == "custom-tools":
         result = await db.execute(
-            select(CustomTool).where(
-                CustomTool.id == uid, CustomTool.is_public_catalog.is_(True)
-            )
+            select(CustomTool).where(CustomTool.id == uid, CustomTool.is_public_catalog.is_(True))
         )
         source = result.scalar_one_or_none()
         if not source:
-            raise HTTPException(
-                status_code=404, detail="Custom tool not found in catalog"
-            )
+            raise HTTPException(status_code=404, detail="Custom tool not found in catalog")
 
         clone = CustomTool(
             user_id=user.id,
@@ -2046,11 +1849,7 @@ async def add_catalog_item_to_account(
             summary=f"Installed custom tool '{source.name}' from catalog",
         )
         await db.commit()
-        return AddToAccountResponse(
-            id=str(clone.id), name=clone.name, entity_type="custom-tools"
-        )
+        return AddToAccountResponse(id=str(clone.id), name=clone.name, entity_type="custom-tools")
 
     else:
-        raise HTTPException(
-            status_code=400, detail=f"Unknown entity type: {entity_type}"
-        )
+        raise HTTPException(status_code=400, detail=f"Unknown entity type: {entity_type}")

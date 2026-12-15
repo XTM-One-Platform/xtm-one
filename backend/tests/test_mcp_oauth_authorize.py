@@ -44,14 +44,13 @@ from urllib.parse import parse_qs, urlsplit
 
 import pyotp
 import pytest
-from fastapi import HTTPException
-from fastapi.responses import HTMLResponse, RedirectResponse
-
 from app.api.v1 import auth as auth_api
 from app.api.v1 import mcp_oauth as mcp_oauth_module
 from app.api.v1.mcp_oauth import authorize_post
 from app.core import security
 from app.services import mfa
+from fastapi import HTTPException
+from fastapi.responses import HTMLResponse, RedirectResponse
 from tests import app_sources
 
 REDIRECT_URI = "https://app.example.com/callback"
@@ -76,9 +75,7 @@ class _StubDB:
     async def execute(self, stmt):
         self.execute_calls += 1
         try:
-            self.where_texts.append(
-                str(stmt.whereclause) if stmt.whereclause is not None else ""
-            )
+            self.where_texts.append(str(stmt.whereclause) if stmt.whereclause is not None else "")
         except Exception:  # pragma: no cover - defensive only
             self.where_texts.append("")
         value = self._results.pop(0) if self._results else None
@@ -250,8 +247,7 @@ async def test_authorize_post_authenticates_via_hashed_password(monkeypatch):
         sso_provider=None,
     )
     assert not hasattr(user, "password_hash"), (
-        "the regression guard requires the stub user to lack the "
-        "non-existent password_hash attribute"
+        "the regression guard requires the stub user to lack the non-existent password_hash attribute"
     )
 
     db = _StubDB([_make_client(), user])
@@ -318,7 +314,6 @@ async def test_authorize_post_sends_the_browser_on_by_a_page_not_a_redirect(monk
     assert "Claude &lt;beta&gt;" in body
 
 
-
 @pytest.mark.parametrize(
     "url",
     [
@@ -353,9 +348,7 @@ def test_no_grant_of_the_authorize_endpoint_answers_with_a_redirect():
         or (isinstance(node, ast.Attribute) and node.attr == "RedirectResponse")
         or (isinstance(node, ast.alias) and node.name == "RedirectResponse")
     ]
-    assert uses == [], (
-        f"mcp_oauth.py uses RedirectResponse at lines {uses}: answer a grant with _grant_response()"
-    )
+    assert uses == [], f"mcp_oauth.py uses RedirectResponse at lines {uses}: answer a grant with _grant_response()"
 
 
 async def test_authorize_post_sso_only_user_rejected_without_crash(monkeypatch):
@@ -448,8 +441,7 @@ async def test_authorize_post_uses_case_insensitive_email_lookup(monkeypatch):
     assert isinstance(resp, HTMLResponse)
     assert resp.status_code == 200
     assert any("lower(" in w.lower() for w in db.where_texts), (
-        "authorize_post must use func.lower(User.email); captured WHERE "
-        "clauses: " + repr(db.where_texts)
+        "authorize_post must use func.lower(User.email); captured WHERE clauses: " + repr(db.where_texts)
     )
 
 
@@ -473,8 +465,7 @@ async def test_authorize_post_refuses_when_local_auth_disabled(monkeypatch):
     assert resp.status_code == 200
     assert "Local authentication is disabled" in resp.body.decode()
     assert db.execute_calls == 1, (
-        "with local auth disabled the route must stop after the client "
-        "lookup — no user query, no password probe"
+        "with local auth disabled the route must stop after the client lookup — no user query, no password probe"
     )
 
 
@@ -556,9 +547,7 @@ def _mfa_user(password: str, *, mfa_enabled: bool = True):
 
 
 def _code_for(secret: str, step: int) -> str:
-    return pyotp.TOTP(
-        secret, digits=mfa.TOTP_DIGITS, interval=mfa.TOTP_PERIOD_SECONDS
-    ).generate_otp(step)
+    return pyotp.TOTP(secret, digits=mfa.TOTP_DIGITS, interval=mfa.TOTP_PERIOD_SECONDS).generate_otp(step)
 
 
 def _a_wrong_code(secret: str) -> str:
@@ -611,9 +600,7 @@ async def test_mfa_user_gets_no_code_for_the_right_password_alone(monkeypatch):
     assert mfa.decode_challenge_token(challenge).user_id == user.id
     assert security.is_confined_token(security.decode_access_token(challenge))
     # The pending factor is on record, as on ``/auth/login``.
-    assert [c["details"] for c in audit_calls] == [
-        {"login_method": "mcp_oauth", "stage": "password"}
-    ]
+    assert [c["details"] for c in audit_calls] == [{"login_method": "mcp_oauth", "stage": "password"}]
 
 
 async def test_mfa_user_gets_a_code_with_a_valid_totp(monkeypatch):
@@ -692,20 +679,14 @@ async def test_mfa_user_gets_a_code_with_a_recovery_code_spent_once(monkeypatch)
     plaintext, user.mfa_recovery_codes = mfa.generate_recovery_codes()
 
     _html, challenge = await _password_step(user, password)
-    resp = await _call(
-        _StubDB([_make_client()], user=user), mfa_token=challenge, code=plaintext[0]
-    )
+    resp = await _call(_StubDB([_make_client()], user=user), mfa_token=challenge, code=plaintext[0])
     location, _ = _return_page(resp)
     assert len(stored) == 1
     assert f"code={stored[0]['code']}" in location
-    assert mfa.count_unused_recovery_codes(user.mfa_recovery_codes) == (
-        mfa.RECOVERY_CODE_COUNT - 1
-    )
+    assert mfa.count_unused_recovery_codes(user.mfa_recovery_codes) == (mfa.RECOVERY_CODE_COUNT - 1)
 
     _html, challenge = await _password_step(user, password)
-    replayed = await _call(
-        _StubDB([_make_client()], user=user), mfa_token=challenge, code=plaintext[0]
-    )
+    replayed = await _call(_StubDB([_make_client()], user=user), mfa_token=challenge, code=plaintext[0])
     assert isinstance(replayed, HTMLResponse)
     assert "Invalid verification code" in replayed.body.decode()
     assert len(stored) == 1
@@ -830,10 +811,9 @@ async def test_user_without_mfa_still_gets_a_code_for_the_password(monkeypatch):
 def test_the_two_steps_over_http_bind_the_real_form_fields(monkeypatch):
     """The steps above call the route function; this posts the two forms the
     page really submits, so a renamed field cannot pass unnoticed."""
+    from app.core.database import get_db
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
-
-    from app.core.database import get_db
 
     _patch_common(monkeypatch)
     stored = _capture_stored_codes(monkeypatch)
@@ -850,9 +830,7 @@ def test_the_two_steps_over_http_bind_the_real_form_fields(monkeypatch):
     }
     app = FastAPI()
     app.include_router(mcp_oauth_module.router, prefix="/mcp/oauth")
-    dbs = iter(
-        [_StubDB([_make_client(), user], user=user), _StubDB([_make_client()], user=user)]
-    )
+    dbs = iter([_StubDB([_make_client(), user], user=user), _StubDB([_make_client()], user=user)])
 
     async def _get_db():
         yield next(dbs)
@@ -860,9 +838,7 @@ def test_the_two_steps_over_http_bind_the_real_form_fields(monkeypatch):
     app.dependency_overrides[get_db] = _get_db
     client = TestClient(app, follow_redirects=False)
 
-    first = client.post(
-        "/mcp/oauth/authorize", data={**oauth, "email": user.email, "password": password}
-    )
+    first = client.post("/mcp/oauth/authorize", data={**oauth, "email": user.email, "password": password})
     assert first.status_code == 200
     assert stored == []
     second = client.post(

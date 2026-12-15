@@ -43,12 +43,12 @@ items: a work-item assignment or flow never receives an item with an
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, String, Text, event, text
-from sqlalchemy.dialects.postgresql import JSON, UUID
-from sqlalchemy.orm import Mapped, mapped_column
-
 from app.core.database import Base
 from app.core.utils import CORRELATION_KEY_MAX_LENGTH
+from sqlalchemy import (Boolean, DateTime, ForeignKey, Index, String, Text,
+                        event, text)
+from sqlalchemy.dialects.postgresql import JSON, UUID
+from sqlalchemy.orm import Mapped, mapped_column
 
 # Canonical status lifecycle. ``stale`` is intentionally NOT a stored status -
 # it is derived from ``due_at`` / ``last_activity_at`` at read time.
@@ -86,9 +86,7 @@ class WorkItem(Base):
         ),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
 
     # Acting / owning user, retained for provenance even on company-managed
     # items: a company-managed item created by a user keeps that ``user_id`` and
@@ -153,21 +151,15 @@ class WorkItem(Base):
 
     # Exact-match correlation key (e.g. ``order-12345``, ``ticket-42``). NOT
     # semantic - callers query it with an equality filter.
-    correlation_key: Mapped[str | None] = mapped_column(
-        String(CORRELATION_KEY_MAX_LENGTH), nullable=True
-    )
+    correlation_key: Mapped[str | None] = mapped_column(String(CORRELATION_KEY_MAX_LENGTH), nullable=True)
 
     # The deadline: when the work should be done. It defers nothing (#8753):
     # an overdue item is a late item, never a pickup trick.
-    due_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # The earliest time an inbox may pick the item up ("act from then");
     # NULL = now. What ``list_dispatchable_work_items`` reads, apart from the
     # deadline above.
-    not_before: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    not_before: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     # Atomic claim bookkeeping (lost-update / double-pickup protection).
     claimed_by_agent_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -175,9 +167,7 @@ class WorkItem(Base):
         ForeignKey("agents.id", ondelete="SET NULL"),
         nullable=True,
     )
-    claimed_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # The run that holds the claim: an ``AssignmentRun`` id - an
     # assignment run, or the child run of a background task - written by the
     # platform from the context the claiming tool runs in, never by an agent.
@@ -186,9 +176,7 @@ class WorkItem(Base):
     # claim is released (``release_ended_run_claims``) and another run may
     # take the item over. No key, like ``run_id``: the run is read by id and a
     # purged run reads as ended.
-    claimed_by_run_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), nullable=True
-    )
+    claimed_by_run_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     # Dated system notes the platform writes about the claim:
     # ``[{"at": iso, "text": str}]``, oldest first - a release after the
     # holding run ended, a take-over. Never the agent's own progress, which
@@ -202,24 +190,18 @@ class WorkItem(Base):
     # waits for nothing (``none_as_null``), never an empty list, so "has a
     # dependency" is ``blocked_on IS NOT NULL``. No key: a blocker purged by
     # the retention sweep reads as gone.
-    blocked_on: Mapped[list | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True
-    )
+    blocked_on: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     # The agents its completion concerns: ``{"targets": [agent ids],
     # "kind", "instructions"}``, normalized by
     # ``services.work_item_fleet_impact``. Its ``work_item.completed`` event is
     # routed to each target too. SQL NULL when it impacts no one.
-    fleet_impact: Mapped[dict | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True
-    )
+    fleet_impact: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     # The pull requests and issues it waits for:
     # ``[{repo, kind, number, release_on, state?, at?}]``. A code-host delivery
     # closing one marks it satisfied; once every one is, and it waits for no
     # work item, the item goes back to open
     # (``services/work_item_blocked_refs.py``). SQL NULL when none.
-    blocked_on_refs: Mapped[list | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True
-    )
+    blocked_on_refs: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     # What a blocked item waits for in words: who releases it, since
     # when. A ``blocked`` status needs this, ``blocked_on``, ``blocked_on_refs``
     # or ``needs_human``.
@@ -264,20 +246,14 @@ class WorkItem(Base):
     run_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     # The conversation it was created in; a scheduled item posts its
     # outcome there. No key, for the same reason on ``conversations``.
-    conversation_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), nullable=True
-    )
+    conversation_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
 
     # ── Origin (``services/work_item_context.py``) ────────────────
     # The assignment run and the flow run the creating tool ran in, written
     # by the platform at creation and never by an agent (``payload`` is the
     # agent's). No key, like ``run_id``.
-    origin_run_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), nullable=True
-    )
-    origin_flow_run_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), nullable=True
-    )
+    origin_run_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    origin_flow_run_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     # Why a scheduled item is ``blocked`` (``missed``, ``permission``, ...),
     # what the views read to show "missed" rather than a bare "blocked".
     outcome_code: Mapped[str | None] = mapped_column(String(40), nullable=True)
@@ -287,18 +263,12 @@ class WorkItem(Base):
     # below on every ORM status change, and by the bulk UPDATEs that move
     # items to a terminal status themselves (the retention sweep). NULL on
     # an item that finished before the column existed.
-    completed_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     # Refreshed on every meaningful update; drives the derived ``stale`` flag.
-    last_activity_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    last_activity_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),

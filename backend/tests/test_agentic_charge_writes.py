@@ -16,7 +16,6 @@ from datetime import datetime
 from unittest.mock import AsyncMock
 
 import pytest
-
 from app.services import agent_chat, agentic_executions, quota
 from tests.quota_redis_scripts import run_quota_script
 
@@ -104,9 +103,7 @@ def _charge_writes(*tail: tuple) -> list[tuple]:
 
 async def test_a_charged_chat_turn_writes_what_it_always_wrote(redis):
     out: dict = {}
-    refusal = await agent_chat.enforce_agentic_quota_ex(
-        None, str(USER), agent_id=str(AGENT), quota_out=out
-    )
+    refusal = await agent_chat.enforce_agentic_quota_ex(None, str(USER), agent_id=str(AGENT), quota_out=out)
     assert refusal == (None, True)
     assert out["actions_consumed"] == 1 and out["reason"] == "charged"
     assert redis.calls == _charge_writes()
@@ -114,9 +111,7 @@ async def test_a_charged_chat_turn_writes_what_it_always_wrote(redis):
 
 async def test_a_charged_background_task_writes_its_receipt_as_before(redis):
     token = "sub_agent_task:33333333-3333-3333-3333-333333333333:1"
-    await agent_chat.enforce_agentic_quota_ex(
-        None, str(USER), agent_id=str(AGENT), receipt_token=token
-    )
+    await agent_chat.enforce_agentic_quota_ex(None, str(USER), agent_id=str(AGENT), receipt_token=token)
     receipt = json.dumps({"user_id": str(USER), "agent_id": str(AGENT), "period": "monthly"})
     # Written unless its attempt was already replaced.
     assert redis.calls == _charge_writes(

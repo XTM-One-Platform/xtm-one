@@ -10,8 +10,8 @@ caller passes ``lease`` explicitly.
 from typing import Any
 
 import pytest
-
-from tests.test_shared_state_hold_7519 import HOLDER, OTHER, _holders, _run, _state, _upsert
+from tests.test_shared_state_hold_7519 import (HOLDER, OTHER, _holders, _run,
+                                               _state, _upsert)
 
 
 def _record() -> Any:

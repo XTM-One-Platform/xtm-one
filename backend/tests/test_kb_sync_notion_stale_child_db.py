@@ -28,12 +28,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
-
-from app.services.kb_sync import (
-    _NOTION_CHILD_DB_STALE_THRESHOLD,
-    _load_stale_child_dbs,
-    _persist_stale_child_dbs,
-)
+from app.services.kb_sync import (_NOTION_CHILD_DB_STALE_THRESHOLD,
+                                  _load_stale_child_dbs,
+                                  _persist_stale_child_dbs)
 
 # ---------------------------------------------------------------------------
 # Shared fixtures / helpers
@@ -153,9 +150,7 @@ async def test_persist_removes_key_when_dict_empty():
 
 @pytest.mark.asyncio
 async def test_persist_drops_superseded_legacy_key():
-    source = _make_mock_source(
-        config={"skipped_child_db_ids": [_CHILD_DB_ID_A], "page_id": "p1"}
-    )
+    source = _make_mock_source(config={"skipped_child_db_ids": [_CHILD_DB_ID_A], "page_id": "p1"})
     db = _make_mock_db(source)
     stale = {_CHILD_DB_ID_A: _entry(count=_NOTION_CHILD_DB_STALE_THRESHOLD)}
 
@@ -249,9 +244,7 @@ async def _run_sync(
     from app.services.kb_sync import sync_notion_pages
 
     db = AsyncMock()
-    db.begin_nested = MagicMock(
-        return_value=AsyncMock(__aenter__=AsyncMock(), __aexit__=AsyncMock())
-    )
+    db.begin_nested = MagicMock(return_value=AsyncMock(__aenter__=AsyncMock(), __aexit__=AsyncMock()))
     db.commit = AsyncMock()
     db.flush = AsyncMock()
     kb = MagicMock()
@@ -345,9 +338,7 @@ async def test_404_child_db_queried_once_per_run_on_reencounter():
     assert query_calls == [_CHILD_DB_ID_A], (
         f"a child DB that 404'd must be queried exactly once per run, got {query_calls}"
     )
-    assert stale[_CHILD_DB_ID_A]["count"] == 1, (
-        "re-encounters within one run must not double-count the 404"
-    )
+    assert stale[_CHILD_DB_ID_A]["count"] == 1, "re-encounters within one run must not double-count the 404"
 
 
 @pytest.mark.asyncio
@@ -387,9 +378,7 @@ async def test_non_404_http_error_not_recorded():
     stale: dict = {}
     child_db_url = f"https://api.notion.com/v1/data_sources/{_CHILD_DB_ID_A}/query"
     req = httpx.Request("POST", child_db_url)
-    err_403 = httpx.HTTPStatusError(
-        "403 Forbidden", request=req, response=httpx.Response(403, request=req)
-    )
+    err_403 = httpx.HTTPStatusError("403 Forbidden", request=req, response=httpx.Response(403, request=req))
 
     await _run_sync(
         stale_child_dbs=stale,

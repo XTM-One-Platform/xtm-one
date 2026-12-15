@@ -16,10 +16,10 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.models.ctem_case import CtemCase
-from app.services import ctem_case_loop, ctem_ticketing
+from app.services import ctem_case_loop
 from app.services import ctem_case_versions as versions
+from app.services import ctem_ticketing
 
 NOW = datetime(2026, 12, 11, 8, 0, tzinfo=UTC)
 PRODUCT, FIX = "Google Chrome", "157.0.8103.50"

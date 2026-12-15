@@ -14,8 +14,6 @@ from __future__ import annotations
 import uuid
 from types import SimpleNamespace
 
-from sqlalchemy.dialects import postgresql
-
 import app.api.v1.helpers as api_helpers
 import app.core.database as database
 from app.a2a import tasks as task_svc
@@ -24,6 +22,7 @@ from app.api.v1 import assignments as assignments_api
 from app.api.v1 import users as users_module
 from app.api.v1.schemas.assignment import BulkDeleteRunsRequest
 from app.services import agent_deletion
+from sqlalchemy.dialects import postgresql
 
 _TASK_LOCK = "lock a2a_tasks"
 
@@ -318,7 +317,9 @@ class TestEachDeletionRoute:
         _assert_tasks_locked_first(db.log)
         _assert_locked_again_right_before(db.log, "delete assignment_runs")
         locks = [
-            i for i, sql in enumerate(statements) if sql.startswith("SELECT a2a_tasks.id") and "FOR NO KEY UPDATE" in sql
+            i
+            for i, sql in enumerate(statements)
+            if sql.startswith("SELECT a2a_tasks.id") and "FOR NO KEY UPDATE" in sql
         ]
         assert all("agent_id" not in statements[i] and "a2a_exposures" not in statements[i] for i in locks), statements
         agent_row = next(i for i, sql in enumerate(statements) if "FROM agents" in sql and "FOR UPDATE" in sql)

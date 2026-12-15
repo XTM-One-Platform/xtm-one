@@ -31,13 +31,9 @@ import logging
 from typing import Any
 
 import httpx
-
 from app.core.egress import egress_client
-from app.integrations.http import (
-    format_entity_list,
-    parse_compound_token,
-    safe_request,
-)
+from app.integrations.http import (format_entity_list, parse_compound_token,
+                                   safe_request)
 from app.services.branding import get_cached_branding
 from app.tools.base import CallableToolExecutor, ToolDefinition
 

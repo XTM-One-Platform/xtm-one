@@ -16,7 +16,6 @@ What is proven here:
 from __future__ import annotations
 
 import numpy as np
-
 from app.services.video_studio import scroll_pacing
 
 SHAPE = (240, 320)

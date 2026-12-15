@@ -19,11 +19,11 @@ import uuid
 from datetime import UTC, datetime
 
 import sqlalchemy as sa
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, String, Text
+from app.core.database import Base
+from sqlalchemy import (CheckConstraint, DateTime, ForeignKey, Index, Integer,
+                        String, Text)
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
 
 #: Every proposal type an experiment measures: level 6's text changes, then
 #: level 7's flow changes (each type's kind registers in ``experiments``).

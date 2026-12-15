@@ -5,8 +5,8 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-
-from app.llm.env_listing import apply_listing, declared_default, list_models_for_seed, replaced_alias
+from app.llm.env_listing import (apply_listing, declared_default,
+                                 list_models_for_seed, replaced_alias)
 
 LISTED = ["claude-sonnet-5", "default", "gpt-6"]
 

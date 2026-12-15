@@ -34,14 +34,13 @@ the authenticated channel we already hold.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Request
-from fastapi.responses import JSONResponse
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.a2a.client import callbacks as callback_svc
 from app.api.deps import require_secure_transport
 from app.api.v1.a2a_server import _enforce_preauth_rate_limit
 from app.core.database import async_session
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import JSONResponse
+from sqlalchemy.ext.asyncio import AsyncSession
 
 router = APIRouter(
     prefix="/a2a/callbacks",

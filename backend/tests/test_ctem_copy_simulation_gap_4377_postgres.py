@@ -10,11 +10,8 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-import pytest
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.models.organization import Organization
 from app.models.user import User
@@ -22,6 +19,8 @@ from app.models.work_item import WorkItem
 from app.services import ctem_case_delete as case_delete
 from app.services import ctem_copy_simulation as copy_sim
 from app.services.ctem_validation_scenario import SCENARIO_KIND
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

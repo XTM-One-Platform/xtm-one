@@ -16,11 +16,11 @@ import uuid
 from datetime import UTC, datetime
 
 import sqlalchemy as sa
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, String
+from app.core.database import Base
+from sqlalchemy import (CheckConstraint, DateTime, ForeignKey, Index, Integer,
+                        String)
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
 
 SOURCE_AGENT = "agent"
 SOURCE_FLOW = "flow"

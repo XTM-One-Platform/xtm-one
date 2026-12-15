@@ -15,7 +15,6 @@ import shutil
 import subprocess
 
 import pytest
-
 from app.services.video_studio import compositor_page
 
 

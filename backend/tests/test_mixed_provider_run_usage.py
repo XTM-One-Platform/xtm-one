@@ -27,9 +27,8 @@ from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
 import pytest
-from google.genai import types as genai_types
-
-from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse, StreamUsageSink, usage_sink_of
+from app.llm.base import (BaseLLMProvider, ChatMessage, ChatResponse,
+                          StreamUsageSink, usage_sink_of)
 from app.llm.gemini_provider import _usage_from_gemini_metadata
 from app.llm.openai_compat import extract_openai_response_usage
 from app.llm.router import FailoverLLMProvider
@@ -39,8 +38,10 @@ from app.services.tracing.clickhouse_sink import ClickHouseSink
 from app.services.tracing.cost_calculator import ModelPrice, calculate_costs
 from app.services.tracing.local_sink import LocalPGSink
 from app.tools import agent_loop as al
-from app.tools.base import CallableToolExecutor, CompositeToolExecutor, ToolCall, ToolDefinition
+from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                            ToolCall, ToolDefinition)
 from app.tools.run_budget import RunBudget
+from google.genai import types as genai_types
 
 # An Anthropic call: 1k uncached input, 20k read from the cache, 500 out.
 _ANTHROPIC_CALL = {"input_tokens": 1_000, "output_tokens": 500, "cache_read_input_tokens": 20_000}
@@ -713,7 +714,9 @@ async def test_a_continuation_a_fallback_answered_is_priced_at_the_fallback(stre
         fallback = _Served("openai", "gpt-test", streams=[([" and part two."], _OPENAI_CALL, "end_turn")])
     else:
         primary = _Served(
-            "anthropic", "claude-test", chats=[_reply("claude-test", _ANTHROPIC_CALL, "Part one", "max_tokens"), _overloaded()]
+            "anthropic",
+            "claude-test",
+            chats=[_reply("claude-test", _ANTHROPIC_CALL, "Part one", "max_tokens"), _overloaded()],
         )
         fallback = _Served("openai", "gpt-test", chats=[_reply("gpt-test", _OPENAI_CALL, " and part two.")])
     root = _recording_root()
@@ -750,7 +753,10 @@ async def test_a_forced_answer_a_fallback_answered_is_priced_at_the_fallback(_pr
     fallback = _Served(
         "openai",
         "gpt-test",
-        chats=[_reply("gpt-test", _OPENAI_CALL, _LONG_ANSWER, "max_tokens"), _reply("gpt-test", continuation, " The end.")],
+        chats=[
+            _reply("gpt-test", _OPENAI_CALL, _LONG_ANSWER, "max_tokens"),
+            _reply("gpt-test", continuation, " The end."),
+        ],
     )
     root = _recording_root()
 
@@ -788,7 +794,9 @@ async def test_a_stream_cut_while_a_fallback_answered_goes_to_the_fallback(_quie
     primary = _Served(
         "anthropic", "claude-test", streams=[(["Part one"], _ANTHROPIC_CALL, "max_tokens"), _overloaded()]
     )
-    fallback = _Served("openai", "gpt-test", streams=[(["The fallback starts", " and goes on."], _OPENAI_CALL, "end_turn")])
+    fallback = _Served(
+        "openai", "gpt-test", streams=[(["The fallback starts", " and goes on."], _OPENAI_CALL, "end_turn")]
+    )
 
     response = await al.run_agent_loop(
         llm=_chain(primary, fallback),

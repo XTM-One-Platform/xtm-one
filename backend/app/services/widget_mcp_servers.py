@@ -36,12 +36,12 @@ import uuid
 from collections.abc import Iterable
 from typing import Any, Literal
 
+from app.core.utils import redact_secret_text
+from app.tools.mcp_destinations import (REMOTE_TRANSPORTS, public_host_problem,
+                                        public_url_problem)
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.core.utils import redact_secret_text
-from app.tools.mcp_destinations import REMOTE_TRANSPORTS, public_host_problem, public_url_problem
 
 #: Why a server cannot be allowed on a public widget; ``None`` when it can.
 #: ``transport``: a stdio server runs a process on the platform;

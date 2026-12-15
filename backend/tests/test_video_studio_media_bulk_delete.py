@@ -18,16 +18,15 @@ from datetime import UTC, datetime
 
 import httpx
 import pytest
-from fastapi import FastAPI
-from sqlalchemy import select
-from sqlalchemy.dialects import postgresql
-
 from app.api import deps
 from app.api.v1 import video_studio
 from app.core.database import get_db
 from app.models.user import User
 from app.models.video_studio import VideoClip, VideoTake
 from app.services.video_studio import library, retention
+from fastapi import FastAPI
+from sqlalchemy import select
+from sqlalchemy.dialects import postgresql
 
 pytestmark = pytest.mark.usefixtures("video_studio_enabled")
 
@@ -97,7 +96,9 @@ async def client() -> AsyncIterator[httpx.AsyncClient]:
         pytest.param({}, 400, id="nothing-named"),
         pytest.param({"items": []}, 400, id="no-items"),
         pytest.param({"items": [{"kind": "clip", "id": "not-a-uuid"}]}, 422, id="malformed-id"),
-        pytest.param({"items": [{"kind": "music", "id": "00000000-0000-0000-0000-000000000001"}]}, 422, id="not-a-medium"),
+        pytest.param(
+            {"items": [{"kind": "music", "id": "00000000-0000-0000-0000-000000000001"}]}, 422, id="not-a-medium"
+        ),
         pytest.param({"all_matching_filters": True, "usage": "unsed"}, 422, id="usage-typo"),
         pytest.param({"all_matching_filters": True, "everything": True}, 422, id="unknown-field"),
     ],

@@ -12,10 +12,11 @@ from unittest.mock import patch
 
 import httpx
 import pytest
-
 from app.agents.builtin_agents import BUILTIN_AGENTS, BUILTIN_ASSIGNMENTS
 from app.integrations.providers.opencti import build_tools
-from app.services.assignment_activation_check import condition_met, parse_activation_check, structured_result
+from app.services.assignment_activation_check import (condition_met,
+                                                      parse_activation_check,
+                                                      structured_result)
 from app.tools.base import CallableToolExecutor, ToolCall
 
 _NAME = "Hourly indicator decay re-check"
@@ -26,7 +27,9 @@ def _seeded() -> dict:
 
 
 def _listing(*nodes: dict) -> dict:
-    return {"data": {"stixDomainObjects": {"edges": [{"node": n} for n in nodes], "pageInfo": {"globalCount": len(nodes)}}}}
+    return {
+        "data": {"stixDomainObjects": {"edges": [{"node": n} for n in nodes], "pageInfo": {"globalCount": len(nodes)}}}
+    }
 
 
 async def _run_check_tool(answer: dict):

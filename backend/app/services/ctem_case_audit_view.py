@@ -19,13 +19,12 @@ import uuid
 from collections import Counter
 from typing import Any
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.agent import Agent
 from app.models.group import Group
 from app.models.user import User
 from app.services import ctem_case_audit as audit
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 #: The prefix of a team owner in an ``owner`` event value (``ctem_case_owner.owner_value``, #5271).
 TEAM_PREFIX = "group:"
@@ -102,7 +101,8 @@ async def audit_trail(db: AsyncSession, history: list[dict[str, Any]], *, viewer
     people = {str(i) for i in actor_ids} & set(names)
     agents: dict[str, str] = {}
     if actor_ids:
-        from app.api.v1.helpers import caller_visible_filter, get_user_group_ids
+        from app.api.v1.helpers import (caller_visible_filter,
+                                        get_user_group_ids)
 
         groups = await get_user_group_ids(db, viewer_id)
         rows = await db.execute(

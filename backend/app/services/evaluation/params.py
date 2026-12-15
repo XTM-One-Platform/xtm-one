@@ -33,11 +33,10 @@ from __future__ import annotations
 import json
 import uuid
 
+from app.models.evaluation_param import EvaluationRunParam
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.evaluation_param import EvaluationRunParam
 
 # Higher wins: manual overrides evaluation overrides auto.
 SOURCE_PRECEDENCE: dict[str, int] = {"auto": 0, "evaluation": 1, "manual": 2}
@@ -68,9 +67,7 @@ def should_overwrite(existing_source: str, new_source: str) -> bool:
     to* the existing one — equality lets a re-capture from the same source
     refresh the value idempotently.
     """
-    return SOURCE_PRECEDENCE.get(new_source, -1) >= SOURCE_PRECEDENCE.get(
-        existing_source, -1
-    )
+    return SOURCE_PRECEDENCE.get(new_source, -1) >= SOURCE_PRECEDENCE.get(existing_source, -1)
 
 
 async def upsert_param(
@@ -94,11 +91,7 @@ async def upsert_param(
     existing = result.scalar_one_or_none()
     stored = serialize_value(value)
     if existing is None:
-        db.add(
-            EvaluationRunParam(
-                run_id=run_id, key=key, value=stored, source=source
-            )
-        )
+        db.add(EvaluationRunParam(run_id=run_id, key=key, value=stored, source=source))
         return
     if should_overwrite(existing.source, source):
         existing.value = stored
@@ -144,16 +137,11 @@ async def capture_params_for_runs(
     # that existed before the statement, never a sibling VALUES row.
     run_ids = list(dict.fromkeys(run_ids))
 
-    allowed_existing_sources = [
-        s for s, p in SOURCE_PRECEDENCE.items() if p <= SOURCE_PRECEDENCE[source]
-    ]
+    allowed_existing_sources = [s for s, p in SOURCE_PRECEDENCE.items() if p <= SOURCE_PRECEDENCE[source]]
     for key, value in (params or {}).items():
         stored = serialize_value(value)
         stmt = pg_insert(EvaluationRunParam).values(
-            [
-                {"run_id": run_id, "key": str(key), "value": stored, "source": source}
-                for run_id in run_ids
-            ]
+            [{"run_id": run_id, "key": str(key), "value": stored, "source": source} for run_id in run_ids]
         )
         stmt = stmt.on_conflict_do_update(
             constraint="uq_eval_run_param_key",
@@ -189,9 +177,7 @@ def build_auto_params(run, agent, evaluation, *, execution_mode: str) -> dict[st
     if agent is not None:
         kb_count = len(agent.knowledge_base_ids or [])
         tool_count = (
-            len(agent.mcp_server_ids or [])
-            + len(agent.custom_tool_ids or [])
-            + len(agent.active_integration_providers)
+            len(agent.mcp_server_ids or []) + len(agent.custom_tool_ids or []) + len(agent.active_integration_providers)
         )
         params["kb_count"] = kb_count
         params["tool_count"] = tool_count
@@ -222,9 +208,7 @@ async def capture_run_params(
     Order does not affect the result: ``upsert_param`` resolves precedence so
     manual wins over evaluation wins over auto. No commit — caller owns it.
     """
-    await capture_params(
-        db, run.id, build_auto_params(run, agent, evaluation, execution_mode=execution_mode), "auto"
-    )
+    await capture_params(db, run.id, build_auto_params(run, agent, evaluation, execution_mode=execution_mode), "auto")
     await capture_params(db, run.id, evaluation.custom_params or {}, "evaluation")
     if manual_params:
         await capture_params(db, run.id, manual_params, "manual")
@@ -233,19 +217,12 @@ async def capture_run_params(
 async def get_run_params(db: AsyncSession, run_id: uuid.UUID) -> list[dict]:
     """Return a run's params as ``[{key, value, source}]`` ordered by key."""
     result = await db.execute(
-        select(EvaluationRunParam)
-        .where(EvaluationRunParam.run_id == run_id)
-        .order_by(EvaluationRunParam.key)
+        select(EvaluationRunParam).where(EvaluationRunParam.run_id == run_id).order_by(EvaluationRunParam.key)
     )
-    return [
-        {"key": p.key, "value": p.value, "source": p.source}
-        for p in result.scalars().all()
-    ]
+    return [{"key": p.key, "value": p.value, "source": p.source} for p in result.scalars().all()]
 
 
-def compute_param_diff(
-    params_a: list[dict], params_b: list[dict]
-) -> dict[str, list[dict]]:
+def compute_param_diff(params_a: list[dict], params_b: list[dict]) -> dict[str, list[dict]]:
     """Diff two runs' params into ``changed`` and ``identical``.
 
     A key present in both runs with the same value is ``identical``; any key

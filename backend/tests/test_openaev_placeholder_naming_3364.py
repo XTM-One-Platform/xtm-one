@@ -16,7 +16,6 @@ import json
 from typing import Any
 
 import pytest
-
 from app.integrations.providers.openaev import build_tools
 from app.tools.base import CallableToolExecutor, ToolCall
 
@@ -123,9 +122,7 @@ async def test_update_to_another_version_names_the_placeholder_too(monkeypatch):
 @pytest.mark.asyncio
 async def test_replace_with_enabled_true_enables_the_new_inject(monkeypatch):
     api = _Api(PLACEHOLDER)
-    content = await _run(
-        monkeypatch, api, action="replace", inject_id="i1", injector_contract_id="c-new", enabled=True
-    )
+    content = await _run(monkeypatch, api, action="replace", inject_id="i1", injector_contract_id="c-new", enabled=True)
 
     [create] = api.of("post", "/api/scenarios/s1/injects")
     assert create["json"]["inject_enabled"] is True

@@ -14,20 +14,16 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from fastapi import HTTPException
-
 from app.agents.builtin_agents import builtin_assignment_write_allowed
 from app.api.v1.helpers import writable_assignment_error
 from app.api.v1.schemas.assignment import UpdateAssignmentRequest
 from app.services import builtin_overrides as bo
+from fastapi import HTTPException
 from tests.test_builtin_assignments_never_disabled import _Result
-from tests.test_builtin_hitl_endpoint_wiring import (
-    _admin,
-    _assignment,
-    _assignment_agent,
-    _invoke_assignment_update,
-    _member,
-)
+from tests.test_builtin_hitl_endpoint_wiring import (_admin, _assignment,
+                                                     _assignment_agent,
+                                                     _invoke_assignment_update,
+                                                     _member)
 
 SLUG = "ctem-discovery-analyst"
 NAME = "Weekly discovery assessment"

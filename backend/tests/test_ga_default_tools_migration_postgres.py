@@ -17,19 +17,16 @@ from pathlib import Path
 import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
+from app.models.general_assistant_config import GeneralAssistantConfig
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-
-from app.models.general_assistant_config import GeneralAssistantConfig
-from tests.scratch_database import LOCK_WAITERS_IN_THIS_DATABASE, scratch_database
+from tests.scratch_database import (LOCK_WAITERS_IN_THIS_DATABASE,
+                                    scratch_database)
 
 pytestmark = pytest.mark.integration
 
 _REVISION = (
-    Path(__file__).resolve().parents[1]
-    / "alembic"
-    / "versions"
-    / "g5209gadefault_add_ga_default_platform_builder.py"
+    Path(__file__).resolve().parents[1] / "alembic" / "versions" / "g5209gadefault_add_ga_default_platform_builder.py"
 )
 
 

@@ -64,39 +64,29 @@ from typing import Any
 from urllib.parse import quote as url_quote
 
 import httpx
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.redaction import redact_secrets
 from app.core.utils import format_exception_message, safe_uuid
 from app.services.investigation_opencti import SEED_IP_SEPARATOR, known_label
-from app.services.investigation_orchestrator import (
-    Evidence,
-    SourceOutcome,
-    SourceQuerier,
-)
-from app.services.investigation_packs import (
-    ACTION_MAP_INFRASTRUCTURE,
-    ACTION_PIVOT_NEIGHBOURS,
-    FINGERPRINT_SETS,
-    HOSTNAME_KEYWORD_SETS,
-    ONE_SUBJECT_TYPES,
-    OPENCTI_PROVIDER,
-    PASSIVE_DNS_MAX_PAGES,
-    SHARED_IP_MIN_SEEDS,
-    VIRUSTOTAL_PROVIDER,
-    FingerprintSignal,
-    SourceDefinition,
-    ascii_host,
-    classify_subject,
-    display_host,
-    host_spellings,
-    neighbour_leads,
-    pivot_cap,
-    pivot_leads,
-    seed_ip_leads,
-    site_of,
-)
-from app.services.web_fetch import extract_from_html, fetch_and_extract, is_html_media_type
+from app.services.investigation_orchestrator import (Evidence, SourceOutcome,
+                                                     SourceQuerier)
+from app.services.investigation_packs import (ACTION_MAP_INFRASTRUCTURE,
+                                              ACTION_PIVOT_NEIGHBOURS,
+                                              FINGERPRINT_SETS,
+                                              HOSTNAME_KEYWORD_SETS,
+                                              ONE_SUBJECT_TYPES,
+                                              OPENCTI_PROVIDER,
+                                              PASSIVE_DNS_MAX_PAGES,
+                                              SHARED_IP_MIN_SEEDS,
+                                              VIRUSTOTAL_PROVIDER,
+                                              FingerprintSignal,
+                                              SourceDefinition, ascii_host,
+                                              classify_subject, display_host,
+                                              host_spellings, neighbour_leads,
+                                              pivot_cap, pivot_leads,
+                                              seed_ip_leads, site_of)
+from app.services.web_fetch import (extract_from_html, fetch_and_extract,
+                                    is_html_media_type)
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -259,23 +249,29 @@ async def _guarded_fetch(
     apart by this, not by a detail code.
     """
     try:
-        result = await fetch_and_extract(
-            url, max_chars=max_chars, timeout=timeout, **fetch_options
-        )
+        result = await fetch_and_extract(url, max_chars=max_chars, timeout=timeout, **fetch_options)
     except httpx.HTTPStatusError as exc:
-        return None, SourceOutcome(
-            error_type=_status_error_type(exc.response.status_code),
-            detail=f"HTTP {exc.response.status_code}",
-            detail_code="source.http_status",
-            detail_params={"status": exc.response.status_code},
-        ), True
+        return (
+            None,
+            SourceOutcome(
+                error_type=_status_error_type(exc.response.status_code),
+                detail=f"HTTP {exc.response.status_code}",
+                detail_code="source.http_status",
+                detail_params={"status": exc.response.status_code},
+            ),
+            True,
+        )
     except (httpx.TimeoutException, TimeoutError):
-        return None, SourceOutcome(
-            error_type="timeout",
-            detail=f"no response in {timeout}s",
-            detail_code="source.timed_out",
-            detail_params={"seconds": timeout},
-        ), False
+        return (
+            None,
+            SourceOutcome(
+                error_type="timeout",
+                detail=f"no response in {timeout}s",
+                detail_code="source.timed_out",
+                detail_params={"seconds": timeout},
+            ),
+            False,
+        )
     except httpx.ConnectError as exc:
         return None, SourceOutcome(error_type="unreachable", detail=str(exc)), False
     except httpx.HTTPError as exc:
@@ -448,23 +444,18 @@ def make_knowledge_base_querier(db: AsyncSession, *, user_id=None) -> SourceQuer
     """
     del db
 
-    async def _query(
-        source: SourceDefinition, subject_value: str, query: str
-    ) -> SourceOutcome:
+    async def _query(source: SourceDefinition, subject_value: str, query: str) -> SourceOutcome:
         from app.core.database import async_session
 
         async with async_session() as session:
             return await _query_on(session, source, subject_value)
 
-    async def _query_on(
-        db: AsyncSession, source: SourceDefinition, subject_value: str
-    ) -> SourceOutcome:
-        from sqlalchemy import select
-
+    async def _query_on(db: AsyncSession, source: SourceDefinition, subject_value: str) -> SourceOutcome:
         from app.api.v1.helpers import get_user_group_ids, user_visible_filter
         from app.llm.router import get_embedding_provider
         from app.models.knowledge_base import KnowledgeBase
         from app.services.hybrid_search import hybrid_search_embeddings
+        from sqlalchemy import select
 
         knowledge_base_ids = list(source.knowledge_base_ids)
         # What the corpus is asked: the subject, or the pack's question about it.
@@ -504,10 +495,7 @@ def make_knowledge_base_querier(db: AsyncSession, *, user_id=None) -> SourceQuer
         except TimeoutError:
             return SourceOutcome(
                 error_type="timeout",
-                detail=(
-                    f"the embedding provider did not answer within "
-                    f"{SOURCE_CALL_TIMEOUT}s"
-                ),
+                detail=(f"the embedding provider did not answer within {SOURCE_CALL_TIMEOUT}s"),
                 detail_code="source.timed_out",
                 detail_params={"seconds": SOURCE_CALL_TIMEOUT},
             )
@@ -518,8 +506,7 @@ def make_knowledge_base_querier(db: AsyncSession, *, user_id=None) -> SourceQuer
             return SourceOutcome(
                 error_type="unreachable",
                 detail=_third_party_detail(
-                    f"the embedding provider could not be reached: "
-                    f"{format_exception_message(exc)}"
+                    f"the embedding provider could not be reached: {format_exception_message(exc)}"
                 ),
                 detail_code="source.kb_provider_unreachable",
                 detail_params={},
@@ -547,20 +534,14 @@ def make_knowledge_base_querier(db: AsyncSession, *, user_id=None) -> SourceQuer
         except TimeoutError:
             return SourceOutcome(
                 error_type="timeout",
-                detail=(
-                    f"the knowledge-base search did not finish within "
-                    f"{SOURCE_CALL_TIMEOUT}s"
-                ),
+                detail=(f"the knowledge-base search did not finish within {SOURCE_CALL_TIMEOUT}s"),
                 detail_code="source.timed_out",
                 detail_params={"seconds": SOURCE_CALL_TIMEOUT},
             )
         except Exception as exc:
             return SourceOutcome(
                 error_type="invalid_response",
-                detail=_third_party_detail(
-                    f"the knowledge-base search failed: "
-                    f"{format_exception_message(exc)}"
-                ),
+                detail=_third_party_detail(f"the knowledge-base search failed: {format_exception_message(exc)}"),
                 detail_code="source.kb_search_failed",
                 detail_params={},
             )
@@ -576,17 +557,12 @@ def make_knowledge_base_querier(db: AsyncSession, *, user_id=None) -> SourceQuer
             words_decide = bool(source.query_template)
             more_ranked = len(results) > KB_FLOOR_POOL
             examined = results[:KB_FLOOR_POOL]
-            relevant = [
-                r
-                for r in examined
-                if r.vector_score >= floor or (words_decide and r.text_rank is not None)
-            ]
+            relevant = [r for r in examined if r.vector_score >= floor or (words_decide and r.text_rank is not None)]
             if examined and not relevant:
                 return SourceOutcome(
                     findings_count=0,
                     detail=(
-                        f"none of the {len(examined)} best-ranked passages reached "
-                        f"the relevance floor ({floor:g})"
+                        f"none of the {len(examined)} best-ranked passages reached the relevance floor ({floor:g})"
                     ),
                     detail_code="source.kb_below_floor",
                     detail_params={"floor": floor, "examined": len(examined)},
@@ -613,11 +589,7 @@ def make_knowledge_base_querier(db: AsyncSession, *, user_id=None) -> SourceQuer
             # Truncated at the fetch cap: the corpus holds more — observed,
             # because one extra passage was asked for and came back.
             partial=capped,
-            detail=(
-                f"showing the top {KB_TOP_K} passages; the corpus holds more"
-                if capped
-                else None
-            ),
+            detail=(f"showing the top {KB_TOP_K} passages; the corpus holds more" if capped else None),
             detail_code="source.kb_capped" if capped else None,
             detail_params={"top_k": KB_TOP_K} if capped else None,
         )
@@ -625,9 +597,7 @@ def make_knowledge_base_querier(db: AsyncSession, *, user_id=None) -> SourceQuer
     return _query
 
 
-async def _document_evidence(
-    db: AsyncSession, results: Sequence[Any]
-) -> list[Evidence]:
+async def _document_evidence(db: AsyncSession, results: Sequence[Any]) -> list[Evidence]:
     """One citation per distinct document, in the order first seen.
 
     Ordering is by relevance because that is the order the search returned;
@@ -641,9 +611,8 @@ async def _document_evidence(
     """
     import uuid as _uuid
 
-    from sqlalchemy import select
-
     from app.models.knowledge_base import KnowledgeDocument
+    from sqlalchemy import select
 
     ordered_ids: list[str] = []
     passages: dict[str, str] = {}
@@ -780,15 +749,14 @@ def make_mcp_querier(db: AsyncSession, *, user_id: str | None = None) -> SourceQ
     run's duration.
     """
 
-    async def _query(
-        source: SourceDefinition, subject_value: str, query: str
-    ) -> SourceOutcome:
+    async def _query(source: SourceDefinition, subject_value: str, query: str) -> SourceOutcome:
         import uuid as _uuid
 
         from app.api.v1.helpers import build_mcp_runtime
         from app.models.mcp_server import MCPServer
         from app.tools.base import ToolCall
-        from app.tools.mcp_client import MCPAuthorizationRequiredError, MCPManager
+        from app.tools.mcp_client import (MCPAuthorizationRequiredError,
+                                          MCPManager)
 
         try:
             server_uuid = _uuid.UUID(str(source.mcp_server_id))
@@ -806,9 +774,9 @@ def make_mcp_querier(db: AsyncSession, *, user_id: str | None = None) -> SourceQ
         server = await db.get(MCPServer, server_uuid, populate_existing=True)
         uid = safe_uuid(str(user_id)) if user_id else None
         if server is not None and uid is not None:
+            from app.api.v1.helpers import (get_user_group_ids,
+                                            user_visible_filter)
             from sqlalchemy import select
-
-            from app.api.v1.helpers import get_user_group_ids, user_visible_filter
 
             group_ids = await get_user_group_ids(db, uid)
             visible = (
@@ -843,10 +811,7 @@ def make_mcp_querier(db: AsyncSession, *, user_id: str | None = None) -> SourceQ
             # is no longer offered for investigations, whatever the server has.
             return SourceOutcome(
                 error_type="not_found",
-                detail=(
-                    f"MCP server {server.name!r} no longer designates "
-                    f"{source.mcp_tool_name!r} for investigations"
-                ),
+                detail=(f"MCP server {server.name!r} no longer designates {source.mcp_tool_name!r} for investigations"),
                 detail_code="source.mcp_tool_missing",
                 detail_params={"server": server.name, "tool": str(source.mcp_tool_name)},
             )
@@ -873,10 +838,7 @@ def make_mcp_querier(db: AsyncSession, *, user_id: str | None = None) -> SourceQ
                 # pack to update, the other a server to bring back.
                 return SourceOutcome(
                     error_type="not_found",
-                    detail=(
-                        f"{server.name!r} does not offer a tool named "
-                        f"{source.mcp_tool_name!r}"
-                    ),
+                    detail=(f"{server.name!r} does not offer a tool named {source.mcp_tool_name!r}"),
                     detail_code="source.mcp_tool_missing",
                     detail_params={
                         "server": server.name,
@@ -1035,9 +997,7 @@ def _observed_on() -> str:
     return datetime.now(UTC).date().isoformat()
 
 
-def fingerprint_quote(
-    url: str, status: int, observed_on: str, signal: FingerprintSignal, excerpt: str
-) -> str:
+def fingerprint_quote(url: str, status: int, observed_on: str, signal: FingerprintSignal, excerpt: str) -> str:
     """The citable record of one matched signal.
 
     Written by the platform, not lifted from the page, because what a report
@@ -1047,11 +1007,7 @@ def fingerprint_quote(
     response, and the matched source is quoted verbatim, so the sentence stays
     checkable against the page.
     """
-    where = (
-        "the page source"
-        if signal.location == "body"
-        else f"the {signal.header} response header"
-    )
+    where = "the page source" if signal.location == "body" else f"the {signal.header} response header"
     return _passage(
         f"The home page {url} answered HTTP {status} on {observed_on} and shows "
         f"the signal {signal.label}: {where} contains “{excerpt}”."
@@ -1098,9 +1054,7 @@ def make_site_fingerprint_querier(
             failure = http_failure
         return result, failure
 
-    async def _query(
-        source: SourceDefinition, subject_value: str, _asked: str
-    ) -> SourceOutcome:
+    async def _query(source: SourceDefinition, subject_value: str, _asked: str) -> SourceOutcome:
         signals = FINGERPRINT_SETS.get(str(source.fingerprint_set))
         if signals is None:
             # Unreachable through the constructor; a hand-built source naming a
@@ -1158,9 +1112,7 @@ def make_site_fingerprint_querier(
                     kind="url",
                     label=f"{signal.label} — {page}",
                     href=final_url,
-                    quote=fingerprint_quote(
-                        final_url, result.status_code, observed_on, signal, excerpt
-                    ),
+                    quote=fingerprint_quote(final_url, result.status_code, observed_on, signal, excerpt),
                 )
             )
 
@@ -1176,8 +1128,7 @@ def make_site_fingerprint_querier(
         return SourceOutcome(
             findings_count=len(evidence),
             # A page with none of the signals still names what was read.
-            evidence=tuple(evidence)
-            or (Evidence(kind="url", label=page, href=final_url),),
+            evidence=tuple(evidence) or (Evidence(kind="url", label=page, href=final_url),),
             partial=capped,
             detail=detail,
             detail_code=detail_code,
@@ -1260,6 +1211,7 @@ def _retry_after(response: httpx.Response) -> float | None:
     except ValueError:
         return None
 
+
 #: ``(integration_id, user_id) -> api key or None``.
 ApiKeyLoader = Callable[[str | None, Any], Awaitable[str | None]]
 
@@ -1291,12 +1243,11 @@ async def load_virustotal_api_key(integration_id: str | None, user_id) -> str | 
     On its own short session, so a failed read fails this step and never the
     transaction the run records its next step on.
     """
-    from sqlalchemy import select
-
     from app.api.v1.helpers import get_user_group_ids, user_visible_filter
     from app.core.database import async_session
     from app.models.integration import Integration
     from app.services.vault import SecretUnavailableError, reveal_field
+    from sqlalchemy import select
 
     integration_uuid = safe_uuid(str(integration_id or ""))
     uid = safe_uuid(str(user_id)) if user_id else None
@@ -1406,7 +1357,8 @@ def make_passive_dns_querier(
         only to non-public addresses is set aside and counted. The first 429
         stops the read (one short `Retry-After` is waited out): the seeds not
         read yet are counted, not sent."""
-        from app.integrations.providers.virustotal import VT_API, build_vt_headers
+        from app.integrations.providers.virustotal import (VT_API,
+                                                           build_vt_headers)
         from app.integrations.providers.virustotal._common import gui_link
 
         gate = asyncio.Semaphore(SEED_CONCURRENCY)
@@ -1530,10 +1482,9 @@ def make_passive_dns_querier(
             leads=seed_ip_leads(source, pivots),
         )
 
-    async def _query(
-        source: SourceDefinition, subject_value: str, _asked: str
-    ) -> SourceOutcome:
-        from app.integrations.providers.virustotal import VT_API, build_vt_headers
+    async def _query(source: SourceDefinition, subject_value: str, _asked: str) -> SourceOutcome:
+        from app.integrations.providers.virustotal import (VT_API,
+                                                           build_vt_headers)
         from app.integrations.providers.virustotal._common import gui_link
 
         api_key = await load_key(source.integration_id, user_id)
@@ -1667,11 +1618,7 @@ def make_passive_dns_querier(
             resolver = _MARKUP.sub("", str(attributes.get("resolver") or "")).strip()[:80]
             resolutions.append((host, ip, _resolution_date(attributes.get("date")), resolver or None))
 
-        keywords = (
-            HOSTNAME_KEYWORD_SETS.get(source.hostname_keywords)
-            if source.hostname_keywords
-            else None
-        )
+        keywords = HOSTNAME_KEYWORD_SETS.get(source.hostname_keywords) if source.hostname_keywords else None
         kept = [r for r in resolutions if keywords is None or keywords.matches(r[0])]
         # The most recent ones (VirusTotal lists newest first) are cited; the
         # count of matches stays the finding count.
@@ -1784,8 +1731,10 @@ async def load_opencti_access(user_id) -> OpenCTIAccess | None:
     from app.api.v1.helpers import get_user_group_ids, user_visible_query
     from app.core.database import async_session
     from app.models.integration import Integration
-    from app.services.integration_tools import _get_token, get_integration_public_url
-    from app.services.investigation_pack_resolver import only_registered_opencti
+    from app.services.integration_tools import (_get_token,
+                                                get_integration_public_url)
+    from app.services.investigation_pack_resolver import \
+        only_registered_opencti
 
     uid = safe_uuid(str(user_id)) if user_id else None
     if uid is None:
@@ -1883,7 +1832,9 @@ def opencti_observable_quote(node: dict, reports: Sequence[dict], threats: Seque
     facts = []
     if isinstance(node.get("x_opencti_score"), int):
         facts.append(f"score {node['x_opencti_score']}")
-    labels = [str(lab.get("value")) for lab in node.get("objectLabel") or [] if isinstance(lab, dict) and lab.get("value")]
+    labels = [
+        str(lab.get("value")) for lab in node.get("objectLabel") or [] if isinstance(lab, dict) and lab.get("value")
+    ]
     if labels:
         facts.append("labels " + ", ".join(labels))
     if facts:
@@ -1996,7 +1947,11 @@ def make_opencti_querier(
             )
         for report in seen_reports.values():
             evidence.append(
-                Evidence(kind="url", label=f"OpenCTI {report.get('entity_type', 'container')}: {report['name']}", href=_opencti_link(access, report["id"]))
+                Evidence(
+                    kind="url",
+                    label=f"OpenCTI {report.get('entity_type', 'container')}: {report['name']}",
+                    href=_opencti_link(access, report["id"]),
+                )
             )
         unknown = [v for v in values if ascii_host(v).lower() not in known_sites]
         if unknown:
@@ -2038,7 +1993,12 @@ def make_opencti_querier(
             if named:
                 sentence += ", described in " + ", ".join(named)
             evidence.append(
-                Evidence(kind="url", label=f"{node['name']} - {node.get('entity_type')} in OpenCTI", href=_opencti_link(access, node["id"]), quote=_passage(sentence + "."))
+                Evidence(
+                    kind="url",
+                    label=f"{node['name']} - {node.get('entity_type')} in OpenCTI",
+                    href=_opencti_link(access, node["id"]),
+                    quote=_passage(sentence + "."),
+                )
             )
         if not evidence:
             return SourceOutcome(
@@ -2098,9 +2058,7 @@ def make_dispatching_querier(
         "opencti": make_opencti_querier(user_id=user_id),
     }
 
-    async def _query(
-        source: SourceDefinition, subject_value: str, query: str
-    ) -> SourceOutcome:
+    async def _query(source: SourceDefinition, subject_value: str, query: str) -> SourceOutcome:
         querier = by_kind.get(source.kind)
         if querier is None:
             return SourceOutcome(
@@ -2133,9 +2091,7 @@ MAX_ANSWER_CHARS = 20_000
 MAX_SEARCH_LEADS = 3
 
 
-async def resolve_search_credentials(
-    db: AsyncSession, *, user_id: object = None
-) -> tuple[str, str, str | None] | None:
+async def resolve_search_credentials(db: AsyncSession, *, user_id: object = None) -> tuple[str, str, str | None] | None:
     """``(provider, api_key, model)`` for a search-capable provider *user_id* may use.
 
     Read from the platform's own LLM configuration rather than from the
@@ -2194,9 +2150,7 @@ def make_web_search_querier(db: AsyncSession, *, user_id=None) -> SourceQuerier:
     """
     del db
 
-    async def _query(
-        source: SourceDefinition, subject_value: str, query: str
-    ) -> SourceOutcome:
+    async def _query(source: SourceDefinition, subject_value: str, query: str) -> SourceOutcome:
         from app.core.database import async_session
         from app.services.web_search import SearchError, fit_answer, search
 

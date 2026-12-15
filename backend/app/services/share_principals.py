@@ -44,13 +44,12 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from pydantic import BaseModel
-from sqlalchemy import func, or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.utils import safe_uuid
 from app.models.group import Group
 from app.models.user import User
+from pydantic import BaseModel
+from sqlalchemy import func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 #: People and groups one call may name - an audience, not a directory import.
 MAX_PRINCIPALS_PER_CALL = 100

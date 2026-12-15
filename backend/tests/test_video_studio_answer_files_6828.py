@@ -15,7 +15,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.llm.base import FileRef
 from app.services.builtin_tools import video_studio as tool
 from app.tools.base import FileContext
@@ -124,11 +123,15 @@ def test_get_video_says_its_selectors():
 
 
 def _ref(name: str) -> FileRef:
-    return FileRef(file_id=str(uuid.uuid4()), filename=name, content_type="image/png", size=10, s3_object_name=f"s3/{name}")
+    return FileRef(
+        file_id=str(uuid.uuid4()), filename=name, content_type="image/png", size=10, s3_object_name=f"s3/{name}"
+    )
 
 
 def test_in_an_assignment_run_every_file_named_joins_the_runs_context():
-    named = tool._Pictures(every=[_ref("poster.jpg"), _ref("crop-0-first.png"), _ref("crop-0-mid.png"), _ref("captions.vtt")])
+    named = tool._Pictures(
+        every=[_ref("poster.jpg"), _ref("crop-0-first.png"), _ref("crop-0-mid.png"), _ref("captions.vtt")]
+    )
     context = FileContext()
     tool.register_named_files(context, named)
     ids = [r.file_id for r in named.every]
@@ -170,7 +173,9 @@ def test_the_kept_frames_join_the_runs_context_with_or_without_a_conversation(mo
         return {"kind": "file", "id": "f", "file_id": "f", "name": "launch.mp4", "at_seconds": None}
 
     async def sweep(_source, _work, **_asked):
-        return clips.FrameSweep(frames=[clips.SweepFrame(1.0, b"PNG"), clips.SweepFrame(2.0, b"PNG")], duration=8.0, frame_size=(1920, 1080))
+        return clips.FrameSweep(
+            frames=[clips.SweepFrame(1.0, b"PNG"), clips.SweepFrame(2.0, b"PNG")], duration=8.0, frame_size=(1920, 1080)
+        )
 
     async def persist(**saved):
         return SimpleNamespace(
@@ -187,7 +192,11 @@ def test_the_kept_frames_join_the_runs_context_with_or_without_a_conversation(mo
     context = FileContext()
     executor.file_context = context
     result = asyncio.run(
-        executor.execute_tool(ToolCall(id="f1", name="save_video_frames", arguments={"file_id": "f", "at_seconds": [1, 2], "keep_frames": True}))
+        executor.execute_tool(
+            ToolCall(
+                id="f1", name="save_video_frames", arguments={"file_id": "f", "at_seconds": [1, 2], "keep_frames": True}
+            )
+        )
     )
     assert not result.is_error, result.content
     frames = [f["file_id"] for f in json.loads(result.content.split("\n", 1)[0])["frames"]]

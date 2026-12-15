@@ -11,18 +11,14 @@ from __future__ import annotations
 import re
 
 import pytest
+from app.services.email_html import (DEFAULT_COMPOSE_STYLE,
+                                     EMAIL_BLOCK_SPACING_STYLE,
+                                     EMAIL_TABLE_STYLE, _plaintext_fallback,
+                                     build_graph_email_body,
+                                     compose_declarations,
+                                     looks_like_html_email,
+                                     markdown_to_email_html)
 from bs4 import BeautifulSoup
-
-from app.services.email_html import (
-    DEFAULT_COMPOSE_STYLE,
-    EMAIL_BLOCK_SPACING_STYLE,
-    EMAIL_TABLE_STYLE,
-    _plaintext_fallback,
-    build_graph_email_body,
-    compose_declarations,
-    looks_like_html_email,
-    markdown_to_email_html,
-)
 
 SPACED = EMAIL_BLOCK_SPACING_STYLE
 COMPOSE = DEFAULT_COMPOSE_STYLE

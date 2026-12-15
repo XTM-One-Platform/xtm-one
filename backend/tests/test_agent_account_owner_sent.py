@@ -7,7 +7,6 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import platform_events
 from app.services.agent_accounts import pipeline
 from app.services.agent_accounts.events import AccountEvent

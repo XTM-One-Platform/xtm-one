@@ -27,7 +27,6 @@ Create Date: 2026-07-30 12:00:00.000000
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-
 from alembic import op
 from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
 
@@ -71,18 +70,14 @@ _INDEXES: tuple[tuple[str, str], ...] = (
     # would let the same (conversation, user) pair be inserted without limit.
     (
         "uq_conversation_shares_user",
-        f"{_SHARES_TABLE} (conversation_id, shared_with_user_id) "
-        "WHERE shared_with_user_id IS NOT NULL",
+        f"{_SHARES_TABLE} (conversation_id, shared_with_user_id) WHERE shared_with_user_id IS NOT NULL",
     ),
     (
         "uq_conversation_shares_group",
-        f"{_SHARES_TABLE} (conversation_id, shared_with_group_id) "
-        "WHERE shared_with_group_id IS NOT NULL",
+        f"{_SHARES_TABLE} (conversation_id, shared_with_group_id) WHERE shared_with_group_id IS NOT NULL",
     ),
 )
-_UNIQUE_INDEX_NAMES = frozenset(
-    {"uq_conversation_shares_user", "uq_conversation_shares_group"}
-)
+_UNIQUE_INDEX_NAMES = frozenset({"uq_conversation_shares_user", "uq_conversation_shares_group"})
 
 
 def _column_exists(conn, table: str, column: str) -> bool:
@@ -157,9 +152,9 @@ def upgrade() -> None:
             "VARCHAR(20) NOT NULL DEFAULT 'private'"
         )
 
-    if _column_exists(
-        conn, _CONVERSATIONS_TABLE, _LINK_ACCESS_COLUMN
-    ) and not _constraint_exists(conn, "ck_conversations_link_access_valid"):
+    if _column_exists(conn, _CONVERSATIONS_TABLE, _LINK_ACCESS_COLUMN) and not _constraint_exists(
+        conn, "ck_conversations_link_access_valid"
+    ):
         terminate_lock_holders(conn, _CONVERSATIONS_TABLE)
         set_lock_timeout(conn)
         # ``NOT VALID`` skips the full-table validation scan, so the ALTER
@@ -191,10 +186,7 @@ def upgrade() -> None:
         op.execute("SET statement_timeout = 0")
         for name, definition in _INDEXES:
             unique = "UNIQUE " if name in _UNIQUE_INDEX_NAMES else ""
-            op.execute(
-                f"CREATE {unique}INDEX CONCURRENTLY IF NOT EXISTS {name} "
-                f"ON {definition}"
-            )
+            op.execute(f"CREATE {unique}INDEX CONCURRENTLY IF NOT EXISTS {name} ON {definition}")
 
 
 def downgrade() -> None:
@@ -210,15 +202,9 @@ def downgrade() -> None:
     if _constraint_exists(conn, "ck_conversations_link_access_valid"):
         terminate_lock_holders(conn, _CONVERSATIONS_TABLE)
         set_lock_timeout(conn)
-        op.execute(
-            f"ALTER TABLE {_CONVERSATIONS_TABLE} "
-            "DROP CONSTRAINT IF EXISTS ck_conversations_link_access_valid"
-        )
+        op.execute(f"ALTER TABLE {_CONVERSATIONS_TABLE} DROP CONSTRAINT IF EXISTS ck_conversations_link_access_valid")
 
     if _column_exists(conn, _CONVERSATIONS_TABLE, _LINK_ACCESS_COLUMN):
         terminate_lock_holders(conn, _CONVERSATIONS_TABLE)
         set_lock_timeout(conn)
-        op.execute(
-            f"ALTER TABLE {_CONVERSATIONS_TABLE} "
-            f"DROP COLUMN IF EXISTS {_LINK_ACCESS_COLUMN}"
-        )
+        op.execute(f"ALTER TABLE {_CONVERSATIONS_TABLE} DROP COLUMN IF EXISTS {_LINK_ACCESS_COLUMN}")

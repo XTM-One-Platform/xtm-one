@@ -38,12 +38,13 @@ import json
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from fastapi import HTTPException
-
 from app.core import database
 from app.core.utils import format_exception_message
-from app.services.tracing.read_store import ANALYTICS_PERIODS, TRACE_SESSION_SORT_FIELDS, TRACE_SORT_FIELDS
+from app.services.tracing.read_store import (ANALYTICS_PERIODS,
+                                             TRACE_SESSION_SORT_FIELDS,
+                                             TRACE_SORT_FIELDS)
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from fastapi import HTTPException
 
 from ._shared import logger
 
@@ -66,6 +67,8 @@ _PERIOD_SCHEMA = {
     "default": "30d",
     "description": "The window back from now (24h to 1y); custom takes date_from and date_to.",
 }
+
+
 def _list_of(description: str) -> dict[str, Any]:
     # A list of strings; a comma-separated string is read too (``scope.as_list``).
     return {"type": "array", "items": {"type": "string"}, "description": description}
@@ -96,7 +99,8 @@ def _listing_schema(sort_fields: tuple[str, ...]) -> dict[str, Any]:
 
 
 async def _run(user_id: str, fn: Callable[..., Awaitable[dict[str, Any]]], args: dict[str, Any]) -> str:
-    from app.services.platform_insights.scope import InsightRefusedError, load_scope
+    from app.services.platform_insights.scope import (InsightRefusedError,
+                                                      load_scope)
 
     try:
         # The factory read at call time, not bound at import: whatever the
@@ -134,32 +138,40 @@ def build_platform_insights_tools(
     """
     from app.services.platform_insights.adoption import VIEWS as ADOPTION_VIEWS
     from app.services.platform_insights.adoption import query_ai_adoption
-    from app.services.platform_insights.analytics import DIMENSIONS as ANALYTICS_DIMENSIONS
-    from app.services.platform_insights.analytics import GROUP_BYS as ANALYTICS_GROUP_BYS
-    from app.services.platform_insights.analytics import METRICS as ANALYTICS_METRICS
-    from app.services.platform_insights.analytics import query_platform_analytics
+    from app.services.platform_insights.analytics import \
+        DIMENSIONS as ANALYTICS_DIMENSIONS
+    from app.services.platform_insights.analytics import \
+        GROUP_BYS as ANALYTICS_GROUP_BYS
+    from app.services.platform_insights.analytics import \
+        METRICS as ANALYTICS_METRICS
+    from app.services.platform_insights.analytics import \
+        query_platform_analytics
     from app.services.platform_insights.audit import query_audit_log
-    from app.services.platform_insights.default_agents import get_user_default_agents
-    from app.services.platform_insights.frictions import BUCKETS as FRICTION_BUCKETS
-    from app.services.platform_insights.frictions import GROUP_BYS as FRICTION_GROUP_BYS
-    from app.services.platform_insights.frictions import MEASURES as FRICTION_MEASURES
-    from app.services.platform_insights.frictions import query_platform_frictions
+    from app.services.platform_insights.default_agents import \
+        get_user_default_agents
+    from app.services.platform_insights.frictions import \
+        BUCKETS as FRICTION_BUCKETS
+    from app.services.platform_insights.frictions import \
+        GROUP_BYS as FRICTION_GROUP_BYS
+    from app.services.platform_insights.frictions import \
+        MEASURES as FRICTION_MEASURES
+    from app.services.platform_insights.frictions import \
+        query_platform_frictions
     from app.services.platform_insights.metrics import query_platform_metrics
     from app.services.platform_insights.objects import query_platform_objects
     from app.services.platform_insights.overview import get_platform_overview
-    from app.services.platform_insights.traces import list_platform_sessions, list_platform_traces
+    from app.services.platform_insights.traces import (list_platform_sessions,
+                                                       list_platform_traces)
 
     async def _release_history(db, scope, args):
-        from app.services.platform_builds import (
-            answering_build,
-            history_note,
-            is_build,
-            read_rollout,
-            release_window_slice,
-            release_windows,
-            running_build,
-        )
-        from app.services.platform_insights.scope import InsightRefusedError, parse_instant
+        from app.services.platform_builds import (answering_build,
+                                                  history_note, is_build,
+                                                  read_rollout,
+                                                  release_window_slice,
+                                                  release_windows,
+                                                  running_build)
+        from app.services.platform_insights.scope import (InsightRefusedError,
+                                                          parse_instant)
 
         last_n = args.get("last_n")
         if last_n is not None and (isinstance(last_n, bool) or not isinstance(last_n, int) or last_n < 1):
@@ -220,7 +232,8 @@ def build_platform_insights_tools(
     async def _query_analytics(file_context: Any = None, **args: Any) -> str:
         # ``file_context`` is the loop's, injected by ``CallableToolExecutor``.
         async def _export_sink(filename: str, payload: bytes) -> str:
-            from app.services.builtin_tools._shared import persist_tool_artifact
+            from app.services.builtin_tools._shared import \
+                persist_tool_artifact
 
             ref = await persist_tool_artifact(
                 user_id=user_id,
@@ -344,10 +357,17 @@ def build_platform_insights_tools(
                         "default": False,
                         "description": "Read everyone NOT in the named user_ids / group_ids / department_ids.",
                     },
-                    "group_kinds": _list_of("group_by / split_by group: only these kinds (org_unit, access, distribution, auto)."),
+                    "group_kinds": _list_of(
+                        "group_by / split_by group: only these kinds (org_unit, access, distribution, auto)."
+                    ),
                     "attribution": {"type": "string", "enum": ["attributed", "raw"], "default": "attributed"},
-                    "limit": {"type": "integer", "minimum": 1, "maximum": 200, "default": 50,
-                              "description": "A dimension grouping: the rows listed; the rest are summed in 'other'."},
+                    "limit": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 200,
+                        "default": 50,
+                        "description": "A dimension grouping: the rows listed; the rest are summed in 'other'.",
+                    },
                     "projection": {
                         "type": "object",
                         "properties": {
@@ -550,7 +570,7 @@ def build_platform_insights_tools(
                     "labels": {
                         "type": "object",
                         "additionalProperties": {"type": "string"},
-                        "description": "Exact label values the rows must carry, e.g. {\"version\": \"f474aac6\"}.",
+                        "description": 'Exact label values the rows must carry, e.g. {"version": "f474aac6"}.',
                     },
                 },
                 "additionalProperties": False,
@@ -621,7 +641,11 @@ def build_platform_insights_tools(
                         "items": {"type": "object"},
                         "description": "The 'rows' of a query result, as returned.",
                     },
-                    "kind": {"type": "string", "enum": ["bar", "stacked_bar", "line", "area", "pie", "donut"], "default": "bar"},
+                    "kind": {
+                        "type": "string",
+                        "enum": ["bar", "stacked_bar", "line", "area", "pie", "donut"],
+                        "default": "bar",
+                    },
                     "title": {"type": "string"},
                     "caption": {"type": "string", "description": "The note under the chart: the caveats, the window."},
                     "unit": {"type": "string", "description": "USD for a cost, or a short unit (ms, traces)."},
@@ -640,7 +664,8 @@ def build_platform_insights_tools(
     # The platform AI settings an administrator's agent reads and changes,
     # admin-gated at every call.
     from .platform_admin import build_platform_admin_tools
-    from .platform_admin_credentials import build_platform_admin_credential_tools
+    from .platform_admin_credentials import \
+        build_platform_admin_credential_tools
 
     admin_definitions, admin_handlers = build_platform_admin_tools(
         user_id, assignment_run_id=assignment_run_id, conversation_id=conversation_id

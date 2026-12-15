@@ -51,17 +51,15 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import and_, func, or_, select
-
 from app.core.utils import safe_uuid
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from sqlalchemy import and_, func, or_, select
 
 from ._shared import logger
 
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.models.chat import Conversation, Message
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 READ_TOOL = "read_conversation_history"
 LIST_TOOL = "list_conversations"
@@ -160,7 +158,9 @@ def _speaker(
     """Who wrote *msg*. *legacy_author* stands for a reply stored before
     authors were recorded: ``(True, the conversation's agent)`` when nothing
     else ever held the conversation, ``(False, None)`` when nobody can say."""
-    from app.services.conversation_continuity import AGENT_SWITCH_KEY, label_name, message_author
+    from app.services.conversation_continuity import (AGENT_SWITCH_KEY,
+                                                      label_name,
+                                                      message_author)
 
     if msg.role == "user":
         return "user"
@@ -262,8 +262,7 @@ def build_conversation_history_tools(
         if not ref:
             if current is None:
                 return (
-                    "Error: this call runs outside a conversation: name the conversation_id "
-                    "(from list_conversations)."
+                    "Error: this call runs outside a conversation: name the conversation_id (from list_conversations)."
                 )
             wanted, own_thread = current, None
         else:
@@ -281,15 +280,14 @@ def build_conversation_history_tools(
         from app.api.v1.users import escape_like
         from app.models.chat import Message
         from app.models.user import User
-        from app.services.chat_messages import message_order_asc, parse_message_metadata
+        from app.services.chat_messages import (message_order_asc,
+                                                parse_message_metadata)
         from app.services.content_safety import single_line, wrap_untrusted
-        from app.services.conversation_continuity import (
-            AUTHOR_AGENT_KEY,
-            agent_labels,
-            authors_from_traces,
-            message_author,
-            with_traced_names,
-        )
+        from app.services.conversation_continuity import (AUTHOR_AGENT_KEY,
+                                                          agent_labels,
+                                                          authors_from_traces,
+                                                          message_author,
+                                                          with_traced_names)
 
         conv = await _target(session, ref)
         if isinstance(conv, str):
@@ -317,9 +315,7 @@ def build_conversation_history_tools(
         # A reply stored before authors were recorded: its run's trace says who
         # wrote it while it is kept, else its conversation's agent when nothing
         # else ever held the conversation.
-        traced = await authors_from_traces(
-            session, [m for m in assistant if not message_author(metas[m.id])[0]]
-        )
+        traced = await authors_from_traces(session, [m for m in assistant if not message_author(metas[m.id])[0]])
         authors = {message_author(metas[m.id])[1] for m in assistant} | {t.agent_id for t in traced.values()}
         names = with_traced_names(
             await agent_labels(session, {*authors, conv.agent_id, conv.deleted_agent_id}), traced.values()

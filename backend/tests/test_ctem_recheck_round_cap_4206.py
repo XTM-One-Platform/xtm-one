@@ -8,10 +8,9 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from sqlalchemy.dialects import postgresql
-
 from app.services import ctem_scope_gate_store as store
 from app.services.inventory import sync as osync
+from sqlalchemy.dialects import postgresql
 
 
 class _Savepoint:

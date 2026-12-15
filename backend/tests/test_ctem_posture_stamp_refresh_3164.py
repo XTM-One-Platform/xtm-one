@@ -11,10 +11,9 @@ import asyncio
 from typing import Any, cast
 
 import pytest
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.v1 import ctem_metrics
 from app.services import ctem_posture_inputs
+from sqlalchemy.ext.asyncio import AsyncSession
 
 #: The request's session, as the posture route passes it (a marker: the stamp read is faked).
 REQUEST_DB = cast(AsyncSession, "request-db")

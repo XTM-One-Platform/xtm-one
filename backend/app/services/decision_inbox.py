@@ -38,14 +38,13 @@ import uuid
 from dataclasses import dataclass
 from typing import Any
 
+from app.core.json_sql import when_json_parseable
+from app.models.decision import Decision, public_id
 from sqlalchemy import and_, not_, or_, select
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import ColumnElement, cast
 from sqlalchemy.types import Text
-
-from app.core.json_sql import when_json_parseable
-from app.models.decision import Decision, public_id
 
 #: Seconds a read switch verdict is reused by this process.
 SWITCH_TTL_SECONDS = 60.0
@@ -140,11 +139,10 @@ def fleet_decisions_clause(fleet_id: uuid.UUID):
     the agents in the fleet now, the population of the fleet's other lists
     (:func:`app.services.fleet_views.fleet_scope_clause`).
     """
-    from sqlalchemy import and_, or_
-
     from app.models.assignment import AssignmentRun
     from app.models.work_item import WorkItem
     from app.services.fleet_views import fleet_scope_clause
+    from sqlalchemy import and_, or_
 
     runs = select(AssignmentRun.id).where(fleet_scope_clause(AssignmentRun.agent_id, fleet_id))
     items = select(WorkItem.id).where(
@@ -169,7 +167,8 @@ def answered_keeps_waiting_clause() -> ColumnElement[bool]:
     so the view and the chip read one source of truth.
     """
     from app.models.work_item import WorkItem
-    from app.services.work_item import answered_keeps_waiting_clause as item_clause
+    from app.services.work_item import \
+        answered_keeps_waiting_clause as item_clause
 
     answered = select(WorkItem.id).where(item_clause())
     return and_(Decision.source_type == "work_item", Decision.source_id.in_(answered))

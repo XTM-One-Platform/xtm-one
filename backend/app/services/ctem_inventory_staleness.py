@@ -135,8 +135,10 @@ async def live_devices(
     keys = sorted({k for k in (device_key(r) for r in records) if k})
     if not keys:
         return {}
-    from app.models.organization_asset_record import OrganizationAssetIdentifier as Ident
-    from app.models.organization_asset_record import OrganizationAssetRecord as Rec
+    from app.models.organization_asset_record import \
+        OrganizationAssetIdentifier as Ident
+    from app.models.organization_asset_record import \
+        OrganizationAssetRecord as Rec
 
     out: dict[str, LiveRecord] = {}
     for start in range(0, len(keys), 500):
@@ -323,7 +325,8 @@ async def evaluate(
     False; *resume*, the cursor a cut run kept, makes the next run go on from there with the same ``at``
     and counts. Without a deadline the whole inventory is evaluated.
     """
-    from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals
+    from app.services import (ctem_case_loop, ctem_scope_gate_store,
+                              ctem_signals)
     from app.services.ctem_signal_sources import excluded_for, is_excluded
 
     surface = getattr(profile, "attack_surface", None)

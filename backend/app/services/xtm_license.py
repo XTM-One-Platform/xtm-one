@@ -14,14 +14,13 @@ here, so the two can never report different editions.
 
 from __future__ import annotations
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.config import settings
 from app.enterprise.licensing import XTMLicenseInfo, get_xtm_license_info
 from app.enterprise.xtm_ca import XTM_CA_PEM
 from app.models.platform_registration import PlatformRegistration
 from app.models.platform_settings import PlatformSettings
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 
 def resolve_xtm_license(ps: PlatformSettings | None) -> XTMLicenseInfo:
@@ -93,9 +92,7 @@ async def ee_platform_status(
 _MODULE_PLATFORM_TYPES = frozenset({"opencti", "openaev", "opencrq"})
 
 
-def xtm_sublicensed_ids(
-    xtm_info: XTMLicenseInfo, platform_identifier: str
-) -> list[str]:
+def xtm_sublicensed_ids(xtm_info: XTMLicenseInfo, platform_identifier: str) -> list[str]:
     """Sub-licensed platform ids of the Filigran license for a platform type.
 
     Single source of truth for the platform-type → ids mapping shared by the platform API's

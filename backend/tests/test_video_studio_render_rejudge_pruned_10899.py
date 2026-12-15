@@ -9,13 +9,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from app.services.video_studio import (
-    lexicon_store,
-    projects,
-    render_checks,
-    render_rejudge,
-    revisions,
-)
+from app.services.video_studio import (lexicon_store, projects, render_checks,
+                                       render_rejudge, revisions)
 from app.services.video_studio import spec as spec_module
 
 DRAWN = {"s01": "d1", "s02": "d2"}

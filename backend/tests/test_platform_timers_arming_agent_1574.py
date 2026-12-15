@@ -7,12 +7,12 @@ import uuid
 from datetime import timedelta
 
 import pytest
-
 from app.models.platform_timer import TIMER_FIRED
 from app.services import platform_timers
 from app.services.builtin_tools.timers import build_timer_tools
 from app.services.platform_timers import TIMER_DUE_EVENT, timer_due_data
-from tests.test_platform_timers import _NOW, _live, _others, _patch, _Session, _sub, _timer
+from tests.test_platform_timers import (_NOW, _live, _others, _patch, _Session,
+                                        _sub, _timer)
 
 
 def _foreign_only(monkeypatch, timer, *, own_in_scope=False):
@@ -103,11 +103,9 @@ async def test_the_arm_tool_promises_a_run_only_from_the_agents_own_listeners(mo
 
 
 def test_the_ctem_loop_seeds_its_own_reminder_listener():
-    from app.agents.builtin_agents import (
-        CTEM_F1_ASSIGNMENTS,
-        CTEM_LOOP_REMINDER,
-        CTEM_LOOP_REMINDER_PREFIX,
-    )
+    from app.agents.builtin_agents import (CTEM_F1_ASSIGNMENTS,
+                                           CTEM_LOOP_REMINDER,
+                                           CTEM_LOOP_REMINDER_PREFIX)
     from app.agents.gate_answered import INHERIT_SWITCH_FROM_KEY
 
     listener = next(a for a in CTEM_F1_ASSIGNMENTS if a["name"] == CTEM_LOOP_REMINDER)
@@ -126,7 +124,8 @@ def test_the_ctem_loop_seeds_its_own_reminder_listener():
 
 @pytest.mark.asyncio
 async def test_a_ctem_loop_reminder_is_taken_by_the_seeded_listener(monkeypatch):
-    from app.agents.builtin_agents import CTEM_F1_ASSIGNMENTS, CTEM_LOOP_REMINDER
+    from app.agents.builtin_agents import (CTEM_F1_ASSIGNMENTS,
+                                           CTEM_LOOP_REMINDER)
 
     listener = next(a for a in CTEM_F1_ASSIGNMENTS if a["name"] == CTEM_LOOP_REMINDER)
     timer = _timer(correlation_key="ctem-loop-reminder:case-1")

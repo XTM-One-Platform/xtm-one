@@ -12,7 +12,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services.video_studio import insert_floor, render_checks
 from app.services.video_studio.perceptual import MIN_INSERT_PAINTED_FPS
 

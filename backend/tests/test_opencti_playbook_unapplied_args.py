@@ -8,10 +8,10 @@ runs with the rest.
 
 from typing import Any
 
-import pytest
-
 import app.integrations.providers.opencti.playbooks as playbooks_mod
-from app.integrations.providers.opencti.access import install_ignored_arguments_note
+import pytest
+from app.integrations.providers.opencti.access import \
+    install_ignored_arguments_note
 from app.tools.base import CallableToolExecutor, ToolCall
 
 TOOL = "manage_opencti_playbook"

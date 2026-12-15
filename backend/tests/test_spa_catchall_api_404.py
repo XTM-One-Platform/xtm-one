@@ -23,11 +23,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import app.main as main_module
 import pytest
 from fastapi import FastAPI
 from starlette.testclient import TestClient
-
-import app.main as main_module
 
 
 @pytest.fixture()

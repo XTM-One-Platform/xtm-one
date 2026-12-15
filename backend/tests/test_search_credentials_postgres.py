@@ -20,16 +20,15 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-import pytest
-from sqlalchemy import text
-from sqlalchemy.exc import DBAPIError, OperationalError, ProgrammingError
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-
 import app.models  # noqa: F401 — registers every mapper
+import pytest
 from app.core.database import Base
 from app.models.llm_config import LLMProviderConfig
 from app.models.user import User
 from app.services.investigation_queriers import resolve_search_credentials
+from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError, OperationalError, ProgrammingError
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 pytestmark = pytest.mark.integration
 

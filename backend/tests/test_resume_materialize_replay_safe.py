@@ -12,7 +12,8 @@ import uuid
 
 from app.core.config import settings
 from app.llm.base import ChatMessage
-from app.services.turn_checkpoint import ResumedWork, in_flight_calls, in_flight_writes, resume_note
+from app.services.turn_checkpoint import (ResumedWork, in_flight_calls,
+                                          in_flight_writes, resume_note)
 from app.tools.base import ToolCall
 
 ARGS = {"provider": "github", "repository": "owner/name", "path": "x10264", "sub_paths": ["backend"]}

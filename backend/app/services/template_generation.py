@@ -49,35 +49,26 @@ from app.core.utils import format_exception_message
 from app.llm.base import ChatMessage
 from app.llm.cut_answers import chat_retrying_a_cut
 from app.services.presentation_chrome import CHROME_KEY
-from app.services.presentation_spec import (
-    PRESENTATION_ASPECT_RATIOS,
-    PRESENTATION_THEMES,
-    PRESENTATION_TRANSITIONS,
-)
-from app.services.presentations import (
-    BRAND_THEME_CONFIG_KEYS,
-    DECK_DEFAULT_KEYS,
-    DECK_SLIDE_DEFAULT_KEYS,
-    DECK_SLIDE_DEFAULT_LAYOUTS,
-    DECK_SLIDE_DEFAULT_VALUES,
-    SUPPORTED_SCHEMES_KEY,
-    THEME_FILE_ID_KEYS,
-    THEME_SCHEMES,
-    derived_supported_schemes,
-    template_deck_defaults,
-)
-from app.services.template_containers import (
-    PRESENTATION_KIND,
-    REPORT_KIND,
-    VIDEO_KIND,
-    normalize_kind,
-    normalize_tags,
-    theme_config_keys_for_kind,
-    validate_chrome,
-    validate_layouts,
-    validate_theme_config,
-    validate_theme_variants,
-)
+from app.services.presentation_spec import (PRESENTATION_ASPECT_RATIOS,
+                                            PRESENTATION_THEMES,
+                                            PRESENTATION_TRANSITIONS)
+from app.services.presentations import (BRAND_THEME_CONFIG_KEYS,
+                                        DECK_DEFAULT_KEYS,
+                                        DECK_SLIDE_DEFAULT_KEYS,
+                                        DECK_SLIDE_DEFAULT_LAYOUTS,
+                                        DECK_SLIDE_DEFAULT_VALUES,
+                                        SUPPORTED_SCHEMES_KEY,
+                                        THEME_FILE_ID_KEYS, THEME_SCHEMES,
+                                        derived_supported_schemes,
+                                        template_deck_defaults)
+from app.services.template_containers import (PRESENTATION_KIND, REPORT_KIND,
+                                              VIDEO_KIND, normalize_kind,
+                                              normalize_tags,
+                                              theme_config_keys_for_kind,
+                                              validate_chrome,
+                                              validate_layouts,
+                                              validate_theme_config,
+                                              validate_theme_variants)
 
 logger = logging.getLogger(__name__)
 
@@ -402,9 +393,7 @@ def _normalize_deck_defaults(raw: object, *, aspect_ratio: str | None, warnings:
         for key, value in raw.items():
             if key in DECK_SLIDE_DEFAULT_KEYS:
                 if key not in slide_level:
-                    warnings.append(
-                        f"deck_defaults.{key} carried no usable title / closing value and was dropped."
-                    )
+                    warnings.append(f"deck_defaults.{key} carried no usable title / closing value and was dropped.")
                     continue
                 # A kept object may still have lost an entry - a body layout,
                 # a value outside the catalog - and the agent must be told
@@ -528,9 +517,7 @@ def normalize_template_candidate(
         if brand:
             extra["brand"] = brand
         if kind == PRESENTATION_KIND and extra_raw.get("theme_variants") not in (None, {}):
-            accepted, problems = validate_theme_variants(
-                {"theme_variants": extra_raw.get("theme_variants")}, kind=kind
-            )
+            accepted, problems = validate_theme_variants({"theme_variants": extra_raw.get("theme_variants")}, kind=kind)
             warnings.extend(problems)
             variants = accepted.get("theme_variants") if isinstance(accepted, dict) else None
             if isinstance(variants, dict) and any(variants.values()):
@@ -645,9 +632,7 @@ async def generate_template_candidate(
     for attempt in range(2):
 
         async def _generate(max_tokens: int, _messages=messages):
-            return await llm.chat(
-                _messages, model=model, temperature=0.6, max_tokens=max_tokens
-            )
+            return await llm.chat(_messages, model=model, temperature=0.6, max_tokens=max_tokens)
 
         response, cut = await chat_retrying_a_cut(
             llm, model, _TEMPLATE_MAX_TOKENS, _generate, label="Template generation"
@@ -655,8 +640,7 @@ async def generate_template_candidate(
         if cut:
             # Never repaired into a template: the failed-generation path.
             raise TemplateGenerationError(
-                "The model did not return a valid template. Its reply was cut "
-                "at the output limit (max_tokens)."
+                "The model did not return a valid template. Its reply was cut at the output limit (max_tokens)."
             )
         try:
             raw = extract_json_object(response.content or "")

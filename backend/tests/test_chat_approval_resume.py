@@ -11,7 +11,6 @@ import json
 import types
 
 import pytest
-
 from app.services import chat_approval_resume as resume
 
 
@@ -41,9 +40,7 @@ def test_the_gated_assistant_message_is_rebuilt_from_the_proposals():
     providers reject.
     """
     messages: list = []
-    resume.seed_gated_assistant_message(
-        messages, [_proposal("call_1"), _proposal("call_2", "create_template")]
-    )
+    resume.seed_gated_assistant_message(messages, [_proposal("call_1"), _proposal("call_2", "create_template")])
 
     assert len(messages) == 1
     seeded = messages[0]
@@ -52,8 +49,7 @@ def test_the_gated_assistant_message_is_rebuilt_from_the_proposals():
     assert [c.name for c in seeded.tool_calls] == ["create_agent", "create_template"]
     assert seeded.tool_calls[0].arguments == {"name": "triage"}
     assert seeded.content == "", (
-        "replaying the prose the user saw would tell the model, in its own "
-        "voice, that it had already given up"
+        "replaying the prose the user saw would tell the model, in its own voice, that it had already given up"
     )
 
 
@@ -108,9 +104,7 @@ def test_a_partial_decision_set_is_refused_and_names_what_is_missing():
 
 def test_a_complete_decision_set_passes():
     proposals = [_proposal("a"), _proposal("b")]
-    resume.require_complete(
-        proposals, {"a": {"decision": "approve"}, "b": {"decision": "reject"}}
-    )
+    resume.require_complete(proposals, {"a": {"decision": "approve"}, "b": {"decision": "reject"}})
 
 
 def test_decisions_are_indexed_by_call_id_and_junk_is_dropped():
@@ -174,9 +168,7 @@ def test_nothing_in_the_resume_path_expires_a_proposal_on_a_clock():
     source = inspect.getsource(resume)
     # Word boundaries, and code lines only: "settled" in a docstring contains
     # "ttl", which is how the first version of this test failed.
-    code = "\n".join(
-        line.split("#", 1)[0] for line in source.splitlines() if line.strip()
-    )
+    code = "\n".join(line.split("#", 1)[0] for line in source.splitlines() if line.strip())
     for forbidden in (r"timedelta", r"expires_at", r"time\.time", r"\bttl\b", r"asyncio\.sleep"):
         assert not re.search(forbidden, code, re.IGNORECASE), (
             f"{forbidden} suggests a clock, and a proposal is bounded by the "
@@ -194,8 +186,7 @@ def test_retiring_keeps_the_proposals_so_the_surface_can_show_them_expired():
     source = inspect.getsource(resume.retire_pending)
     assert "RETIRED_KEY" in source
     assert "pop(" not in source and "del " not in source, (
-        "retirement adds a marker; deleting the proposals would leave the "
-        "expired state with nothing to show"
+        "retirement adds a marker; deleting the proposals would leave the expired state with nothing to show"
     )
 
 
@@ -219,12 +210,10 @@ def test_both_chat_services_accept_and_apply_a_resume(service: str):
 
     source = inspect.getsource(entry)
     assert "seed_gated_assistant_message(" in source, (
-        "without the rebuilt assistant message the applied tool results have "
-        "no tool_use blocks to pair with"
+        "without the rebuilt assistant message the applied tool results have no tool_use blocks to pair with"
     )
     assert "_apply_approval_decisions(" in source, (
-        "the decision applier is shared with the run path on purpose; a second "
-        "copy here is what Principle VIII forbids"
+        "the decision applier is shared with the run path on purpose; a second copy here is what Principle VIII forbids"
     )
 
 
@@ -257,26 +246,18 @@ def test_the_rest_endpoint_resumes_refuses_and_retires():
     assert "load_pending(" in source
     assert "require_complete(" in source
     assert "retire_for_new_turn(" in source, (
-        "retirement goes through the shared helper, which carries the "
-        "best-effort guard so no caller can omit it"
+        "retirement goes through the shared helper, which carries the best-effort guard so no caller can omit it"
     )
-    assert "status_code=409" in source, (
-        "a decision for a settled proposal must be refused, not applied"
-    )
-    assert "status_code=422" in source, (
-        "a partial decision set is a client bug worth naming precisely"
-    )
+    assert "status_code=409" in source, "a decision for a settled proposal must be refused, not applied"
+    assert "status_code=422" in source, "a partial decision set is a client bug worth naming precisely"
     assert "mark_answered_by_id(" in source, (
-        "without this the same decision set can be submitted twice and the "
-        "approved call runs twice"
+        "without this the same decision set can be submitted twice and the approved call runs twice"
     )
 
 
 def test_the_rest_request_carries_decisions():
     """The field is what makes a resume expressible at all on this surface."""
-    assert "decisions" in __import__(
-        "app.api.v1.chat", fromlist=["SendMessageRequest"]
-    ).SendMessageRequest.model_fields
+    assert "decisions" in __import__("app.api.v1.chat", fromlist=["SendMessageRequest"]).SendMessageRequest.model_fields
 
 
 def test_an_approved_call_does_not_gate_again_on_the_resumed_turn():
@@ -322,9 +303,7 @@ def test_retirement_survives_a_redis_outage():
     import inspect
 
     source = inspect.getsource(resume.retire_pending)
-    assert source.count("except Exception") >= 2, (
-        "both the read and the clear have to be non-fatal"
-    )
+    assert source.count("except Exception") >= 2, "both the read and the clear have to be non-fatal"
 
 
 def test_every_send_path_retires_through_the_shared_helper():
@@ -338,9 +317,7 @@ def test_every_send_path_retires_through_the_shared_helper():
     from app.api.v1 import chat, platform
 
     chat_source = inspect.getsource(chat)
-    assert chat_source.count("retire_for_new_turn(") == 2, (
-        "REST and the web chat's streamed send must both retire"
-    )
+    assert chat_source.count("retire_for_new_turn(") == 2, "REST and the web chat's streamed send must both retire"
     assert 'surface="rest"' in chat_source and 'surface="web_stream"' in chat_source
 
     platform_source = inspect.getsource(platform.send_platform_chat_message)
@@ -362,8 +339,7 @@ def test_the_shared_helpers_are_the_only_place_the_rules_live():
         "message they just sent, and that guard belongs here, not at each call"
     )
     assert "except Exception" in inspect.getsource(resume.record_refused_decision), (
-        "an audit write that failed must not turn the 404/409/422 it describes "
-        "into a 500"
+        "an audit write that failed must not turn the 404/409/422 it describes into a 500"
     )
 
 
@@ -379,8 +355,7 @@ def test_every_refused_decision_is_recorded():
 
     chat_source = inspect.getsource(chat.send_message)
     assert chat_source.count("record_refused_decision(") == 3, (
-        "three refusal paths on this surface: another user's conversation, a "
-        "settled proposal set, and a partial one"
+        "three refusal paths on this surface: another user's conversation, a settled proposal set, and a partial one"
     )
     assert "not_the_paused_user" in chat_source
     assert "no_pending_proposal" in chat_source
@@ -436,8 +411,7 @@ def test_every_surface_forwards_the_impersonating_administrator():
 
     rest = inspect.getsource(chat.send_message)
     assert rest.count("impersonated_by=") == 2, (
-        "both REST branches grant standing approvals now — the agent and the "
-        "general assistant"
+        "both REST branches grant standing approvals now — the agent and the general assistant"
     )
 
     socket = inspect.getsource(chat.run_chat_connection)
@@ -469,18 +443,15 @@ def test_the_documented_resume_shape_validates():
     """
     from app.api.v1.chat import SendMessageRequest
 
-    request = SendMessageRequest(
-        decisions=[{"tool_call_id": "a", "decision": "approve"}]
-    )
+    request = SendMessageRequest(decisions=[{"tool_call_id": "a", "decision": "approve"}])
     assert request.content is None
 
 
 def test_a_plain_send_still_requires_content():
     """Making content optional must not let an empty message through."""
     import pytest as _pytest
-    from pydantic import ValidationError
-
     from app.api.v1.chat import SendMessageRequest
+    from pydantic import ValidationError
 
     with _pytest.raises(ValidationError):
         SendMessageRequest()
@@ -493,9 +464,8 @@ def test_text_and_decisions_together_are_refused():
     with the response echoing the *previous* user message.
     """
     import pytest as _pytest
-    from pydantic import ValidationError
-
     from app.api.v1.chat import SendMessageRequest
+    from pydantic import ValidationError
 
     with _pytest.raises(ValidationError):
         SendMessageRequest(
@@ -531,16 +501,13 @@ def test_a_resume_refuses_to_fold_and_refuses_files():
     from app.api.v1 import chat
 
     source = inspect.getsource(chat.send_message)
-    assert "_rest_turn_token is None and _resume_proposals" in source, (
-        "a resume must refuse rather than fold"
-    )
+    assert "_rest_turn_token is None and _resume_proposals" in source, "a resume must refuse rather than fold"
 
     # The file guard lives on the schema, so a malformed resume is refused
     # before any handler logic runs.
     import pytest as _pytest
-    from pydantic import ValidationError
-
     from app.api.v1.chat import SendMessageRequest
+    from pydantic import ValidationError
 
     with _pytest.raises(ValidationError):
         SendMessageRequest(
@@ -563,9 +530,7 @@ def test_retirement_happens_only_once_the_turn_is_ours():
     # including its arguments and broke the moment ruff reflowed it onto three
     # lines — a test that fails on formatting is measuring the wrong thing.
     retire_at = source.index("retire_for_new_turn(")
-    assert retire_at > fold_at, (
-        "retirement must come after the fold check, not before it"
-    )
+    assert retire_at > fold_at, "retirement must come after the fold check, not before it"
 
 
 def test_the_platform_stream_does_not_retire_a_turn_still_in_flight():
@@ -597,9 +562,7 @@ def test_the_answered_mark_survives_a_rollback_inside_the_turn():
 
     source = inspect.getsource(chat.send_message)
     assert "_resume_message_id" in source
-    assert "mark_answered_by_id(" in source, (
-        "the message must be re-fetched after the turn, not carried through it"
-    )
+    assert "mark_answered_by_id(" in source, "the message must be re-fetched after the turn, not carried through it"
 
 
 def test_an_orphaned_redis_set_does_not_relabel_a_settled_message():
@@ -630,9 +593,7 @@ def test_one_filter_decides_what_counts_as_a_proposal():
     matching ``tool_use``, the orphaning the completeness rule prevents. Only
     visible with one bad entry among good ones, so the filter has to be shared.
     """
-    assert resume.usable(
-        [{"tool_call_id": "a"}, {"tool_name": "x"}, "junk", None]
-    ) == [{"tool_call_id": "a"}]
+    assert resume.usable([{"tool_call_id": "a"}, {"tool_name": "x"}, "junk", None]) == [{"tool_call_id": "a"}]
 
     import inspect
 
@@ -650,9 +611,7 @@ def test_the_platform_ownership_refusal_needs_a_real_conversation():
 
     source = inspect.getsource(platform.approval_conversation)
     owner_branch = source.split("scalar_one_or_none() is None:")[1]
-    assert "_exists" in owner_branch, (
-        "a trail full of invented refusals is worse than one missing an entry"
-    )
+    assert "_exists" in owner_branch, "a trail full of invented refusals is worse than one missing an entry"
 
 
 # --- A documented resume a client cannot reach is not a resume -------------

@@ -5,8 +5,8 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-
-from app.services.video_studio import insert_checks, quality, render_checks, screen_insert
+from app.services.video_studio import (insert_checks, quality, render_checks,
+                                       screen_insert)
 
 SIZE = 200
 FRAME_PIXELS = 1920 * 1080

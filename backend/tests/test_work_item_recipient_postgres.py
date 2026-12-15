@@ -11,18 +11,15 @@ from __future__ import annotations
 
 from typing import Any
 
-import pytest
-from sqlalchemy import func, select
-
 import app.services.work_item as wi_service
+import pytest
 from app.models.work_item import WorkItem
 from app.services.company_managed_writes import agent_writer
-from tests.test_work_item_workspace_scope_postgres import (
-    _make_agent,
-    _make_user,
-    _pointed_at_db,
-    _temp_database,
-)
+from sqlalchemy import func, select
+from tests.test_work_item_workspace_scope_postgres import (_make_agent,
+                                                           _make_user,
+                                                           _pointed_at_db,
+                                                           _temp_database)
 
 pytestmark = pytest.mark.integration
 

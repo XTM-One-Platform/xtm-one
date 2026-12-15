@@ -11,7 +11,6 @@ import asyncio
 from collections.abc import Callable
 
 import pytest
-
 from app.services.video_studio import render
 
 #: The wall time a test step may wait for its beats: never reached on a sane runner, a loaded xdist shard included.

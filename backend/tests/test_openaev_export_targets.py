@@ -12,17 +12,10 @@ import json
 import zipfile
 
 import pytest
-
 from app.integrations.providers.openaev.export_targets import (
-    EXAMPLE_HOST,
-    EXAMPLE_IPV4,
-    EXAMPLE_IPV6,
-    EXAMPLE_SENDER,
-    ExportNeutraliseError,
-    host_is_allowed,
-    neutralise_export,
-    neutralise_scenario,
-)
+    EXAMPLE_HOST, EXAMPLE_IPV4, EXAMPLE_IPV6, EXAMPLE_SENDER,
+    ExportNeutraliseError, host_is_allowed, neutralise_export,
+    neutralise_scenario)
 
 
 def _nuclei(targets: str, **extra) -> dict:

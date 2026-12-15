@@ -51,7 +51,8 @@ import uuid
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from app.agents.builtin_agents import CTEM_F1_GATE_PREFIXES, CTEM_F2_GATE_PREFIXES
+from app.agents.builtin_agents import (CTEM_F1_GATE_PREFIXES,
+                                       CTEM_F2_GATE_PREFIXES)
 
 logger = logging.getLogger(__name__)
 
@@ -203,12 +204,11 @@ CaseReader = Callable[[uuid.UUID, Any], Awaitable[dict[str, Any] | None]]
 
 async def _visible(case_id: uuid.UUID, user: Any) -> dict[str, Any] | None:
     """The case as the case page renders it for *user*, ``None`` when they see none of it."""
-    from fastapi import HTTPException
-
     from app.api.v1.ctem_cases import demo_hidden_from, visible_case
     from app.core.database import async_session
     from app.services import ctem_cases_view as view_of
     from app.services.ctem_verticals import normalize_vertical
+    from fastapi import HTTPException
 
     vertical = normalize_vertical(getattr(user, "ctem_vertical", None))
     try:
@@ -357,13 +357,12 @@ async def opencti_public_url(user_id: str) -> str | None:
     Read through ``get_integration_public_url`` (secret-free, scheme-checked),
     on the platform's registered URL when XTM One reaches it internally. Never raises.
     """
-    from sqlalchemy import select
-
     from app.api.v1.helpers import integration_visible_filter
     from app.core.database import async_session
     from app.core.platform_identity import platforms_reached_internally
     from app.models.integration import Integration
     from app.services.integration_tools import get_integration_public_url
+    from sqlalchemy import select
 
     try:
         owner = uuid.UUID(str(user_id))

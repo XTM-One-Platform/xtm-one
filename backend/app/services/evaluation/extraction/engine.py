@@ -33,26 +33,11 @@ from typing import Any
 from app.services.structured_output import extract_json_text
 
 from .canonical import canonicalise, normalise_label_set
-from .failures import (
-    LIMIT_EXCEEDED,
-    PAYLOAD_UNPARSEABLE,
-    SELECTION_EMPTY,
-    TYPE_MISMATCH,
-    ExtractionFailure,
-)
+from .failures import (LIMIT_EXCEEDED, PAYLOAD_UNPARSEABLE, SELECTION_EMPTY,
+                       TYPE_MISMATCH, ExtractionFailure)
 from .limits import ExtractionLimits, current_limits
-from .spec import (
-    ARRAY,
-    COLLECT_KEYS,
-    DEDUPE_SORT,
-    FIND_JSON,
-    FLATTEN,
-    OBJECT,
-    OBJECT_KEYS,
-    OBJECT_VALUES,
-    PARSE_JSON,
-    SELECT_PATH,
-)
+from .spec import (ARRAY, COLLECT_KEYS, DEDUPE_SORT, FIND_JSON, FLATTEN,
+                   OBJECT, OBJECT_KEYS, OBJECT_VALUES, PARSE_JSON, SELECT_PATH)
 
 
 @dataclass(frozen=True)
@@ -101,9 +86,7 @@ def _depth_problem(value: Any, limits: ExtractionLimits) -> bool:
     return False
 
 
-def _too_many(
-    count: int, limits: ExtractionLimits, op: str, index: int
-) -> ExtractionFailure | None:
+def _too_many(count: int, limits: ExtractionLimits, op: str, index: int) -> ExtractionFailure | None:
     """Refuse a projected size before the value that large is built."""
     if count > limits.max_values:
         return ExtractionFailure(
@@ -124,9 +107,7 @@ def _at(failure: ExtractionFailure, index: int, op: str) -> ExtractionFailure:
     return replace(failure, operation_index=index + 1, operation=op)
 
 
-def _walk_path(
-    value: Any, path: list[str], op: str, index: int
-) -> tuple[Any, ExtractionFailure | None]:
+def _walk_path(value: Any, path: list[str], op: str, index: int) -> tuple[Any, ExtractionFailure | None]:
     """Follow literal key segments. No wildcards, no indices, no filters."""
     current = value
     for segment in path:
@@ -213,9 +194,7 @@ def _apply_one(
         if _depth_problem(parsed, limits):
             return None, ExtractionFailure(
                 reason=LIMIT_EXCEEDED,
-                message=(
-                    f"the payload nests deeper than {limits.max_parse_depth} levels"
-                ),
+                message=(f"the payload nests deeper than {limits.max_parse_depth} levels"),
                 operation_index=index + 1,
                 operation=op,
             )
@@ -279,10 +258,7 @@ def _apply_one(
             if not isinstance(selected, dict):
                 return None, ExtractionFailure(
                     reason=TYPE_MISMATCH,
-                    message=(
-                        "'collect_keys' selected a value that is not an object, so "
-                        "it has no keys to collect"
-                    ),
+                    message=("'collect_keys' selected a value that is not an object, so it has no keys to collect"),
                     operation_index=index + 1,
                     operation=op,
                     path="/".join(path),
@@ -359,8 +335,7 @@ def apply_extractor(
             failure=ExtractionFailure(
                 reason=LIMIT_EXCEEDED,
                 message=(
-                    f"the source exceeds the maximum of {active.max_source_bytes} "
-                    "bytes and was refused before parsing"
+                    f"the source exceeds the maximum of {active.max_source_bytes} bytes and was refused before parsing"
                 ),
             )
         )
@@ -368,15 +343,11 @@ def apply_extractor(
     value: Any = source_text
     for index, raw_operation in enumerate(extractor.get("operations", [])):
         operation = dict(raw_operation)
-        value, failure = _apply_one(
-            str(operation["op"]), operation, value, index, active
-        )
+        value, failure = _apply_one(str(operation["op"]), operation, value, index, active)
         if failure is not None:
             return ExtractionOutcome(failure=failure)
 
-    prediction, canonical_failure = canonicalise(
-        value, str(extractor.get("output_kind")), active
-    )
+    prediction, canonical_failure = canonicalise(value, str(extractor.get("output_kind")), active)
     if canonical_failure is not None:
         return ExtractionOutcome(failure=canonical_failure)
     return ExtractionOutcome(prediction=prediction)

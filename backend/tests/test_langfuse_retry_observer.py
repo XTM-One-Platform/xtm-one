@@ -5,13 +5,10 @@ from __future__ import annotations
 from unittest.mock import MagicMock
 
 import pytest
-
 from app.llm.base import retry_llm_call
-from app.services.langfuse_tracing import (
-    make_retry_attempt_observer,
-    reset_current_retry_observer,
-    set_current_retry_observer,
-)
+from app.services.langfuse_tracing import (make_retry_attempt_observer,
+                                           reset_current_retry_observer,
+                                           set_current_retry_observer)
 
 
 class _RetryableError(Exception):
@@ -75,9 +72,7 @@ def test_make_retry_attempt_observer_uses_1_based_naming():
     observer(1, _RetryableError("b"), 0.2)
     observer(2, _RetryableError("c"), 0.3)
 
-    names = [
-        call.kwargs["name"] for call in parent_span.create_event.call_args_list
-    ]
+    names = [call.kwargs["name"] for call in parent_span.create_event.call_args_list]
     assert names == ["attempt:retry:1", "attempt:retry:2", "attempt:retry:3"]
 
 

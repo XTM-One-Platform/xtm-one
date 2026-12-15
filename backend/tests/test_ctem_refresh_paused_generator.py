@@ -14,9 +14,8 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-from fastapi import HTTPException
-
 from app.api.v1 import ctem_metrics
+from fastapi import HTTPException
 
 
 def _assignment(*, enabled: bool = True, paused_reason: str | None = None) -> Any:

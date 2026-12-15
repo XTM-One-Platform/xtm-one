@@ -17,17 +17,16 @@ from __future__ import annotations
 import uuid
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import pytest
-
 import app.services.builtin_tools.handover as handover_mod
+import pytest
 from app.core.config import settings
-from app.services.builtin_tools import build_sub_agent_tools, delegated_parent_id
-from app.services.builtin_tools.handover import (
-    DELEGATING_AGENT_KEY,
-    PARENT_CONSULT_MAX_ITERATIONS,
-    ParentConsultBudget,
-)
-from tests.test_handover_consult_chain import _desk, _handover_tools, _run_chain, _wire
+from app.services.builtin_tools import (build_sub_agent_tools,
+                                        delegated_parent_id)
+from app.services.builtin_tools.handover import (DELEGATING_AGENT_KEY,
+                                                 PARENT_CONSULT_MAX_ITERATIONS,
+                                                 ParentConsultBudget)
+from tests.test_handover_consult_chain import (_desk, _handover_tools,
+                                               _run_chain, _wire)
 
 _CHAIN_REFUSAL = "Handover rejected: agent Orchestrator is already in this delegation chain ("
 

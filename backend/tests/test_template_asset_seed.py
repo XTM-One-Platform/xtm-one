@@ -22,12 +22,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
-from app.services.svg_sanitizer import (
-    SvgSanitizeError,
-    is_svg_content_type,
-    sanitize_svg,
-)
+from app.services.svg_sanitizer import (SvgSanitizeError, is_svg_content_type,
+                                        sanitize_svg)
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 
@@ -218,7 +214,7 @@ def test_css_escapes_cannot_spell_a_reaching_keyword():
     r"""``\75rl(`` is ``url(`` once the browser decodes the CSS escape; the
     style check reads the decoded text. A harmless escape elsewhere stays."""
     body = (
-        '<style>.a{background:\\75rl(https://evil.example/x.png)}</style>'
+        "<style>.a{background:\\75rl(https://evil.example/x.png)}</style>"
         '<style>.b{content:"\\201C"}</style>'
         '<rect class="a" style="fill:\\75rl(#p)"/>'
         '<rect class="b" style="fill:#fff"/>'
@@ -286,10 +282,8 @@ def test_sanitize_template_asset_cleans_svgs_and_passes_everything_else_through(
 
 def test_store_template_asset_bytes_sanitizes_before_upload(monkeypatch):
     from app.services.file_storage import file_storage
-    from app.services.template_containers import (
-        store_template_asset_bytes,
-        template_asset_prefix,
-    )
+    from app.services.template_containers import (store_template_asset_bytes,
+                                                  template_asset_prefix)
 
     uploads: list[dict] = []
 
@@ -377,20 +371,21 @@ PRIVATE_LIBRARIES = (
 
 
 def _merged_shipped_assets():
-    from app.services.template_asset_seed import load_brand_manifests, merge_manifests
+    from app.services.template_asset_seed import (load_brand_manifests,
+                                                  merge_manifests)
 
     return merge_manifests(load_brand_manifests())
 
 
 def test_shipped_manifests_bind_declared_containers_and_known_roles():
-    from app.models.template_container import ASSET_ROLES, MAX_ASSETS_PER_CONTAINER
-    from app.services.template_container_seed import BUILTIN_TEMPLATE_CONTAINERS
+    from app.models.template_container import (ASSET_ROLES,
+                                               MAX_ASSETS_PER_CONTAINER)
+    from app.services.template_container_seed import \
+        BUILTIN_TEMPLATE_CONTAINERS
 
     declared = {c["slug"] for c in BUILTIN_TEMPLATE_CONTAINERS}
     merged = _merged_shipped_assets()
-    assert set(merged) == declared, (
-        "every built-in container is fed by a manifest, and every manifest names one"
-    )
+    assert set(merged) == declared, "every built-in container is fed by a manifest, and every manifest names one"
     for slug, assets in merged.items():
         assert assets, f"{slug} has no assets"
         assert len(assets) <= MAX_ASSETS_PER_CONTAINER, f"{slug} ships more assets than a container may hold"
@@ -437,7 +432,8 @@ def test_the_private_libraries_never_ship_and_feed_copilot_templates_only():
     """The packs without release permission stay out of the repository for
     good: no folder of theirs under ``brand_assets/``. Only templates that
     ship on Copilot alone include them, and each of them is included."""
-    from app.services.template_container_seed import BUILTIN_TEMPLATE_CONTAINERS
+    from app.services.template_container_seed import \
+        BUILTIN_TEMPLATE_CONTAINERS
 
     folders = {path.name for path in _brand_dir().iterdir() if path.is_dir()}
     assert not (folders & set(PRIVATE_LIBRARIES)), "a private library is back in the public repository"
@@ -480,10 +476,9 @@ def test_the_logo_packs_are_predefined_assets_of_the_brand_deck():
     that does not holds the brand deck's retirements instead of dropping its
     logos."""
     from app.services.template_container_seed import (
-        BUILTIN_TEMPLATE_CONTAINERS,
-        RETIRED_ASSET_HOMES,
-    )
-    from app.services.template_containers import ASSET_LIBRARY_KIND, TEMPLATE_KINDS
+        BUILTIN_TEMPLATE_CONTAINERS, RETIRED_ASSET_HOMES)
+    from app.services.template_containers import (ASSET_LIBRARY_KIND,
+                                                  TEMPLATE_KINDS)
 
     assert all(c["kind"] in TEMPLATE_KINDS for c in BUILTIN_TEMPLATE_CONTAINERS)
     assert not any(c["kind"] == ASSET_LIBRARY_KIND for c in BUILTIN_TEMPLATE_CONTAINERS)
@@ -538,7 +533,8 @@ def test_merge_manifests_folds_packs_per_container_and_keeps_one_of_a_duplicate(
 
 
 def test_seeded_key_tail_reads_the_container_independent_half():
-    from app.services.template_asset_seed import seed_object_name, seeded_key_tail
+    from app.services.template_asset_seed import (seed_object_name,
+                                                  seeded_key_tail)
 
     key = seed_object_name(uuid.uuid4(), "c" * 64, "logo.svg")
     assert seeded_key_tail(key) == f"{'c' * 16}-logo.svg"
@@ -553,12 +549,9 @@ def test_seeded_digest_prefix_is_the_head_of_the_digest_a_seeded_key_carries():
     ``SEED_DIGEST_PREFIX_CHARS`` hex characters of their SHA-256 - a prefix to
     compare with ``startswith``, never the digest. An uploaded asset's
     key carries none."""
-    from app.services.template_asset_seed import (
-        SEED_DIGEST_PREFIX_CHARS,
-        seed_object_name,
-        seed_tail,
-        seeded_digest_prefix,
-    )
+    from app.services.template_asset_seed import (SEED_DIGEST_PREFIX_CHARS,
+                                                  seed_object_name, seed_tail,
+                                                  seeded_digest_prefix)
 
     digest = "0123456789abcdef" * 4
     key = seed_object_name(uuid.uuid4(), digest, "brand-logo-dark.svg")
@@ -858,7 +851,8 @@ def test_every_deck_naming_the_product_figures_ships_them():
     OpenAEV, XTM One agents and CTEM figures: a deck whose guidance
     carries it ships a diagram captioned for each, and product logos and
     screenshots, or the brief sends the agent to a figure that is not there."""
-    from app.services.template_container_seed import _PRODUCT_ASSETS_GUIDANCE, BUILTIN_TEMPLATE_CONTAINERS
+    from app.services.template_container_seed import (
+        _PRODUCT_ASSETS_GUIDANCE, BUILTIN_TEMPLATE_CONTAINERS)
 
     merged = _merged_shipped_assets()
     decks = [
@@ -998,7 +992,8 @@ def test_a_container_fed_by_a_pack_that_did_not_load_whole_is_incomplete(tmp_pat
 
 
 def test_seed_object_name_is_deterministic_and_marked_as_seeded():
-    from app.services.template_asset_seed import SEED_KEY_SEGMENT, seed_object_name
+    from app.services.template_asset_seed import (SEED_KEY_SEGMENT,
+                                                  seed_object_name)
 
     cid = uuid.uuid4()
     a = seed_object_name(cid, "a" * 64, "logo.svg")

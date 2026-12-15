@@ -19,7 +19,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.agents import builtin_agents
 from app.models.ctem_case import CtemCase
 from app.services import ctem_case_loop as loop

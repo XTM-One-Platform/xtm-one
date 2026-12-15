@@ -12,7 +12,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services.inventory import platform_import as imp
 
 GROUPS = [

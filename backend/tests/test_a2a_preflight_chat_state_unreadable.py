@@ -14,10 +14,9 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy.exc import OperationalError
-
 from app.a2a.client import delegation
 from app.services import ai_state
+from sqlalchemy.exc import OperationalError
 
 
 @pytest.fixture

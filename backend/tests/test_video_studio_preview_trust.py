@@ -25,21 +25,14 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-
-from app.models.video_studio import JOB_READY, JOB_RUNNING, VideoClip, VideoRender
-from app.services.video_studio import (
-    clips,
-    frame_qc,
-    jobs,
-    lexicon_store,
-    projects,
-    quality,
-    render_checks,
-    timeline,
-    voice,
-)
+from app.models.video_studio import (JOB_READY, JOB_RUNNING, VideoClip,
+                                     VideoRender)
+from app.services.video_studio import (clips, frame_qc, jobs, lexicon_store,
+                                       projects, quality, render_checks,
+                                       timeline, voice)
 from app.services.video_studio import voice_check as voice_checks
-from app.services.video_studio.spec import parse_video_spec, validate_video_spec
+from app.services.video_studio.spec import (parse_video_spec,
+                                            validate_video_spec)
 
 CLIP = "00000000-0000-0000-0000-0000000061c1"
 USER = SimpleNamespace(id=uuid.UUID("00000000-0000-0000-0000-0000000061a1"), role="user", email="maker@example.com")
@@ -110,7 +103,15 @@ class _Db:
 
 def _camera_moved() -> quality.QualityFinding:
     return quality.QualityFinding(
-        1, "shot", "clip", "", "camera_moved", "dense", "camera moved on a locked-off shot", group="content", clip_id=CLIP
+        1,
+        "shot",
+        "clip",
+        "",
+        "camera_moved",
+        "dense",
+        "camera moved on a locked-off shot",
+        group="content",
+        clip_id=CLIP,
     )
 
 
@@ -195,7 +196,9 @@ def test_a_preview_that_failed_or_drew_another_trim_clears_nothing(world):
 def test_a_scene_finding_is_never_cleared_by_a_preview(world):
     db = _Db()
     world.findings = [quality.QualityFinding(2, "claim", "statement", "", "reading", "dense", "3 words in 0.4 s")]
-    assert [r.code for r in _gate(db, _previewed(db, ["open", "shot", "claim", "proof", "close", "end"]))] == ["quality"]
+    assert [r.code for r in _gate(db, _previewed(db, ["open", "shot", "claim", "proof", "close", "end"]))] == [
+        "quality"
+    ]
 
 
 def test_a_finding_a_render_left_is_cleared_by_a_newer_passing_preview_of_its_scene(world):
@@ -244,7 +247,9 @@ def test_the_take_that_plays_is_judged_by_the_tolerance_it_passed_under(monkeypa
     checked = _facts({frame_qc.MAX_CAMERA_MOTION: 0.2, frame_qc.QC_KEY: {**moved, frame_qc.CHECKED_WITH: {}}})
     assert checked.max_camera_motion is None and not quality.camera_moved(checked)
     # It passed under 0.5: judged by 0.5, which its 0.4 of motion is under.
-    passed = _facts({frame_qc.MAX_CAMERA_MOTION: 0.2, frame_qc.QC_KEY: {**moved, frame_qc.CHECKED_WITH: {"max_camera_motion": 0.5}}})
+    passed = _facts(
+        {frame_qc.MAX_CAMERA_MOTION: 0.2, frame_qc.QC_KEY: {**moved, frame_qc.CHECKED_WITH: {"max_camera_motion": 0.5}}}
+    )
     assert passed.max_camera_motion == 0.5 and not quality.camera_moved(passed)
     # A take made before the record: the shot's own tolerance, as before.
     legacy = _facts({frame_qc.MAX_CAMERA_MOTION: 0.2, frame_qc.QC_KEY: dict(moved)})
@@ -303,10 +308,14 @@ def test_a_narration_edit_changes_its_own_digest_and_a_neighbours_only_through_t
     reworded = _digests(db, _effective(claim={"narration": "One platform for each alert, and every analyst."}))
     assert _changed(said, reworded) == ["claim"]
     # Its pause before the narration, or its own transition in, are not drawn by a neighbour's preview either.
-    assert _changed(said, _digests(db, _effective(claim={"narration": "One platform for every alert.", "narration_delay": 1.0}))) == ["claim"]
+    assert _changed(
+        said, _digests(db, _effective(claim={"narration": "One platform for every alert.", "narration_delay": 1.0}))
+    ) == ["claim"]
     # A scene too short to dissolve from is cut from; narrated, it lasts long enough: the cut into `proof` dissolves.
     short = _digests(db, _effective(claim={"duration": 1.2}))
-    narrated = _digests(db, _effective(claim={"duration": 1.2, "narration": "One platform for every alert, every analyst."}))
+    narrated = _digests(
+        db, _effective(claim={"duration": 1.2, "narration": "One platform for every alert, every analyst."})
+    )
     assert _changed(short, narrated) == ["claim", "proof"]
     transitions = asyncio.run(projects.preview_transitions(db, _effective(claim={"duration": 1.2})))
     assert transitions["claim"][1]["type"] == "cut" and transitions["proof"][0]["type"] == "cut"
@@ -350,7 +359,9 @@ def test_an_edit_previewed_then_reverted_passes_the_gate_without_force(world):
     seen = _previewed(db, ["open", "shot", "claim", "proof", "close", "end"], effective=original)
     edited = _effective(trim_end=3.2)
     assert render_checks.changed_scenes(seen, _digests(db, edited)) == ["open", "shot", "claim"]
-    seen = render_checks.record_seen(seen, {"shot": _digests(db, edited)["shot"]}, uuid.uuid4(), checks={"findings": []})
+    seen = render_checks.record_seen(
+        seen, {"shot": _digests(db, edited)["shot"]}, uuid.uuid4(), checks={"findings": []}
+    )
     # The revert finds the drawing of what the scene shows again: nothing changed, the shot's finding cleared.
     digests = _digests(db, original)
     assert render_checks.changed_scenes(seen, digests) == []
@@ -396,9 +407,15 @@ def test_a_scene_keeps_its_last_drawings_by_digest():
     # A digest drawn again replaces its older drawing and comes first; one that failed no longer passes.
     failed = {"findings": [{"kind": "stutter", "severity": "fail", "at": 1.0, "scene_id": "s"}]}
     seen = render_checks.record_seen(seen, {"s": "d5"}, "again", checks=failed)
-    assert [d["digest"] for d in seen["s"]["drawings"]].count("d5") == 1 and seen["s"]["drawings"][0]["render_id"] == "again"
-    assert render_checks.passed_scenes(seen, {"s": "d5"}) == set() and render_checks.passed_scenes(seen, {"s": "d6"}) == {"s"}
-    assert render_checks.drawing_of(seen, "s", "d0") is None and render_checks.changed_scenes(seen, {"s": "d0"}) == ["s"]
+    assert [d["digest"] for d in seen["s"]["drawings"]].count("d5") == 1 and seen["s"]["drawings"][0][
+        "render_id"
+    ] == "again"
+    assert render_checks.passed_scenes(seen, {"s": "d5"}) == set() and render_checks.passed_scenes(
+        seen, {"s": "d6"}
+    ) == {"s"}
+    assert render_checks.drawing_of(seen, "s", "d0") is None and render_checks.changed_scenes(seen, {"s": "d0"}) == [
+        "s"
+    ]
 
 
 # ── An edit that changes nothing ──────────────────────────────────────────
@@ -427,7 +444,9 @@ def test_a_save_byte_identical_to_the_stored_spec_writes_nothing(monkeypatch):
     monkeypatch.setattr(projects, "start_animations", nothing_started)
     monkeypatch.setattr(music_tracks, "start_for_spec", nothing_started)
     stored = authored_spec(_effective(trim_end=3.6))
-    project = SimpleNamespace(id=uuid.uuid4(), spec=stored, template_container_id=None, revision=7, scene_previews={"shot": {}})
+    project = SimpleNamespace(
+        id=uuid.uuid4(), spec=stored, template_container_id=None, revision=7, scene_previews={"shot": {}}
+    )
 
     class _Unwritten:
         """A session nothing may be written to."""
@@ -454,7 +473,9 @@ def test_a_save_byte_identical_to_the_stored_spec_writes_nothing(monkeypatch):
     project.template_container_id = uuid.uuid4()
     with pytest.raises(AssertionError, match="flushes nothing"):
         asyncio.run(projects.save_spec(_Unwritten(), user=USER, raw=raw, project=project))
-    assert projects.same_spec(stored, authored_spec(raw)) and not projects.same_spec(stored, authored_spec(_effective()))
+    assert projects.same_spec(stored, authored_spec(raw)) and not projects.same_spec(
+        stored, authored_spec(_effective())
+    )
 
 
 def test_a_drawing_records_whether_its_scene_passed():

@@ -21,13 +21,12 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.utils import safe_uuid
 from app.models.integration import Integration
 from app.models.user import User
 from app.services import resource_exposure as engine
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 #: The engine's name of an opt-out -> this route's.
 _OPT_OUTS = {engine.OPT_OUT_COMPANY_RESOURCE: "company_integration"}

@@ -37,25 +37,16 @@ from typing import Any
 from urllib.parse import quote
 
 import jwt
-
 from app.core.egress import egress_client
 from app.core.utils import format_exception_message
-from app.integrations.file_delivery import (
-    deliver_file,
-    fetch_file,
-    file_content_type,
-    read_pipe_file,
-)
-from app.integrations.http import (
-    TRANSIENT_RETRY_STATUSES,
-    app_token_cache_key,
-    bearer_auth_headers,
-    get_cached_app_token,
-    parse_compound_token,
-    safe_request,
-    set_cached_app_token,
-)
-from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.integrations.file_delivery import (deliver_file, fetch_file,
+                                            file_content_type, read_pipe_file)
+from app.integrations.http import (TRANSIENT_RETRY_STATUSES,
+                                   app_token_cache_key, bearer_auth_headers,
+                                   get_cached_app_token, parse_compound_token,
+                                   safe_request, set_cached_app_token)
+from app.tools.base import (CallableToolExecutor, FileContext, ToolDefinition,
+                            ToolResult)
 
 logger = logging.getLogger(__name__)
 
@@ -80,9 +71,7 @@ _TAB_KEYS = {
     "title": "titleTabs",
     "text": "textTabs",
 }
-_ENVELOPE_STATUSES = frozenset(
-    {"created", "sent", "delivered", "completed", "declined", "voided", "signed", "deleted"}
-)
+_ENVELOPE_STATUSES = frozenset({"created", "sent", "delivered", "completed", "declined", "voided", "signed", "deleted"})
 
 
 # ---------------------------------------------------------------------------
@@ -92,11 +81,7 @@ _ENVELOPE_STATUSES = frozenset(
 
 def auth_host(environment: str) -> str:
     """The OAuth host of *environment*: ``demo`` or anything else (production)."""
-    return (
-        "account-d.docusign.com"
-        if (environment or "").strip().lower() == "demo"
-        else "account.docusign.com"
-    )
+    return "account-d.docusign.com" if (environment or "").strip().lower() == "demo" else "account.docusign.com"
 
 
 def normalize_private_key(key: str) -> str:
@@ -113,9 +98,7 @@ def normalize_private_key(key: str) -> str:
     return "\n".join([head, *lines, tail])
 
 
-def compound_credential(
-    secret: str, extra: dict, *, jwt_grant: bool, integration_key: str = ""
-) -> str:
+def compound_credential(secret: str, extra: dict, *, jwt_grant: bool, integration_key: str = "") -> str:
     """The compound credential the tools and the connection test run on.
 
     *secret* is the OAuth access token, or the RSA private key of the JWT Grant;
@@ -139,9 +122,7 @@ def compound_credential(
 
 def parse_token(token: str) -> dict[str, str]:
     """The fields of the compound credential (see the module docstring)."""
-    environment, account_id, mode, rest = parse_compound_token(
-        token or "", 4, greedy_last=True
-    )
+    environment, account_id, mode, rest = parse_compound_token(token or "", 4, greedy_last=True)
     mode = mode.strip().lower()
     if mode not in ("oauth", "jwt"):
         # A bare token (the catalog's dummy, a legacy row): an OAuth access
@@ -175,8 +156,7 @@ async def jwt_grant_token(
     """An access token minted with the JWT Grant, cached until shortly before it expires."""
     if not (integration_key and user_id and private_key):
         return None, (
-            "Error: DocuSign JWT Grant needs the integration key, the user ID to "
-            "impersonate and the RSA private key."
+            "Error: DocuSign JWT Grant needs the integration key, the user ID to impersonate and the RSA private key."
         )
     cache_key = app_token_cache_key("docusign", environment, integration_key, user_id, private_key)
     cached = get_cached_app_token(cache_key)
@@ -200,8 +180,7 @@ async def jwt_grant_token(
     except Exception as exc:
         logger.warning("DocuSign: cannot sign the JWT assertion: %s", format_exception_message(exc))
         return None, (
-            "Error: DocuSign JWT Grant failed - the RSA private key could not sign the "
-            "assertion (check the key)."
+            "Error: DocuSign JWT Grant failed - the RSA private key could not sign the assertion (check the key)."
         )
     async with egress_client(timeout=20) as client:
         resp, err = await safe_request(
@@ -272,9 +251,7 @@ async def resolve_account(
     else:
         chosen = next((a for a in accounts if a.get("is_default")), accounts[0] if accounts else None)
     if chosen is None or not chosen.get("base_uri"):
-        return None, (
-            "Error: DocuSign returned no account for this token - check the user and the account ID."
-        )
+        return None, ("Error: DocuSign returned no account for this token - check the user and the account ID.")
     base_uri = str(chosen["base_uri"]).rstrip("/")
     account = {
         "account_id": str(chosen.get("account_id", "")),
@@ -625,9 +602,7 @@ def _fmt_recipient(r: dict) -> str:
     return " | ".join(parts)
 
 
-def format_envelope(
-    envelope: dict, recipients: dict | None = None, documents: list | None = None
-) -> str:
+def format_envelope(envelope: dict, recipients: dict | None = None, documents: list | None = None) -> str:
     """A readable envelope: status, dates, sender, recipients, documents."""
     lines = [
         f"Envelope {envelope.get('envelopeId', '?')} - {envelope.get('emailSubject', '')} - "
@@ -774,9 +749,7 @@ def envelope_event_payload(
     }
 
 
-def envelope_events(
-    envelope: dict, event: str, *, since: str = "", environment: str = "production"
-) -> list[dict]:
+def envelope_events(envelope: dict, event: str, *, since: str = "", environment: str = "production") -> list[dict]:
     """The payloads of *event* that *envelope* carries.
 
     An envelope event when the envelope has its status; ``recipient_completed``
@@ -800,9 +773,7 @@ def envelope_events(
     return payloads
 
 
-async def list_envelope_changes(
-    token: str, from_date: str, count: int
-) -> tuple[list[dict], str, str | None]:
+async def list_envelope_changes(token: str, from_date: str, count: int) -> tuple[list[dict], str, str | None]:
     """``(envelopes, environment, error)``: the envelopes changed since *from_date*,
     oldest first, with their recipients (``GET /envelopes``, listStatusChanges)."""
     fields = parse_token(token)
@@ -845,9 +816,7 @@ async def list_envelope_changes(
 # ---------------------------------------------------------------------------
 
 
-def build_tools(
-    token: str, executor: CallableToolExecutor, **_kwargs: Any
-) -> list[ToolDefinition]:
+def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> list[ToolDefinition]:
     """Build the DocuSign tools from the compound credential (module docstring)."""
     fields = parse_token(token)
     if not (fields.get("access_token") or fields.get("private_key")):
@@ -866,9 +835,7 @@ def build_tools(
         return access, account["base_url"], None
 
     def _headers(access: str) -> dict[str, str]:
-        return bearer_auth_headers(
-            access, extra={"Accept": "application/json", "Content-Type": "application/json"}
-        )
+        return bearer_auth_headers(access, extra={"Accept": "application/json", "Content-Type": "application/json"})
 
     async def _call(
         method: str,
@@ -923,9 +890,7 @@ def build_tools(
             return None, {}, f"Error: at most {_MAX_DOCUMENTS} documents per envelope."
         documents: list[dict] = []
         for index, file_id in enumerate(ids, start=1):
-            piped = await read_pipe_file(
-                file_context, file_id, max_bytes=_MAX_FILE_BYTES, target="DocuSign"
-            )
+            piped = await read_pipe_file(file_context, file_id, max_bytes=_MAX_FILE_BYTES, target="DocuSign")
             if isinstance(piped, str):
                 return None, {}, piped
             data, filename, content_type = piped
@@ -1073,9 +1038,7 @@ def build_tools(
                 else "anchor_occurrence applied before sending."
             )
         if not anchor_tabs:
-            lines.append(
-                "No anchor tabs given: the signers place their signature themselves (free-form signing)."
-            )
+            lines.append("No anchor tabs given: the signers place their signature themselves (free-form signing).")
         if embedded and envelope_id:
             lines.append("Embedded signing URLs (valid 5 minutes):")
             lines.extend(await _signing_urls(envelope_id, payload["recipients"], return_url.strip()))
@@ -1186,8 +1149,7 @@ def build_tools(
             persist_file_fn=persist_file_fn,
             links=[("Envelope", _web_link(environment, eid))],
             details=[
-                f"Document {doc} of envelope {eid}"
-                + (" with the certificate of completion." if certificate else ".")
+                f"Document {doc} of envelope {eid}" + (" with the certificate of completion." if certificate else ".")
             ],
         )
 
@@ -1315,9 +1277,7 @@ def build_tools(
             body["emailSubject"] = email_subject.strip()[:100]
         if (email_message or "").strip():
             body["emailBlurb"] = email_message.strip()[:10000]
-        data, err = await _call(
-            "post", "envelopes", f"create an envelope from template {template_id}", body=body
-        )
+        data, err = await _call("post", "envelopes", f"create an envelope from template {template_id}", body=body)
         if err:
             return err
         envelope_id = str(data.get("envelopeId", ""))
@@ -1442,8 +1402,7 @@ def build_tools(
         ToolDefinition(
             name="send_docusign_envelope",
             description=(
-                "Send a DocuSign envelope created as a draft (status 'created'): the signers receive "
-                "the signing email."
+                "Send a DocuSign envelope created as a draft (status 'created'): the signers receive the signing email."
             ),
             input_schema={
                 "type": "object",
@@ -1520,8 +1479,7 @@ def build_tools(
         ToolDefinition(
             name="resend_docusign_envelope",
             description=(
-                "Resend the DocuSign signing notification to the signers of an envelope who have not "
-                "completed it."
+                "Resend the DocuSign signing notification to the signers of an envelope who have not completed it."
             ),
             input_schema={
                 "type": "object",

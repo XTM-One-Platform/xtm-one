@@ -50,7 +50,8 @@ from pathlib import Path
 from typing import Any
 
 from app.core.utils import format_exception_message
-from app.llm.music import MusicGenerationError, MusicProviderBusyError, MusicRequest, MusicResult, clamp_seconds
+from app.llm.music import (MusicGenerationError, MusicProviderBusyError,
+                           MusicRequest, MusicResult, clamp_seconds)
 
 logger = logging.getLogger(__name__)
 
@@ -427,9 +428,13 @@ async def restart_music(
     if extend and not refit:
         raise MusicError("extend keeps a video's take and composes its tail again: it goes with refit: true.")
     if pad and not refit:
-        raise MusicError("pad keeps a video's take and holds its last chord to the video's length: it goes with refit: true.")
+        raise MusicError(
+            "pad keeps a video's take and holds its last chord to the video's length: it goes with refit: true."
+        )
     if pad and extend:
-        raise MusicError("pad holds the take's last chord with no model, extend composes its ending again with one: pick one.")
+        raise MusicError(
+            "pad holds the take's last chord with no model, extend composes its ending again with one: pick one."
+        )
     await db.refresh(row, with_for_update=True)
     allowed = (JOB_FAILED, JOB_CANCELLED, JOB_READY) if refit else (JOB_FAILED, JOB_CANCELLED)
     if row.status not in allowed:
@@ -443,7 +448,11 @@ async def restart_music(
         params[EXTENDED_FROM] = padding(row, asked_seconds)
         attempt = int(params.get("attempt") or 0) + 1
         params.update(
-            {"duration_seconds": clamp_seconds(asked_seconds), "attempt": attempt, "pads": int(params.get("pads") or 0) + 1}
+            {
+                "duration_seconds": clamp_seconds(asked_seconds),
+                "attempt": attempt,
+                "pads": int(params.get("pads") or 0) + 1,
+            }
         )
         params.pop("notes", None)
         _queue_again(row, params)
@@ -494,7 +503,9 @@ async def restart_music(
                 f"The take's own {row.model} does not continue a clip, and the model that does, {refused}: add "
                 f"credits there, or refit without extend (the whole track composed again with {row.model}){padded}."
             )
-        raise MusicError(f"Nothing was composed again: {refused} - add credits there, or name another music model{padded}.")
+        raise MusicError(
+            f"Nothing was composed again: {refused} - add credits there, or name another music model{padded}."
+        )
     instrumental = changes.get("instrumental")
     request = build_request(
         model=chosen_model,
@@ -571,7 +582,8 @@ async def generate_with_fallback(
     from dataclasses import replace
 
     from app.core.database import async_session
-    from app.llm.media_fallback import MUSIC, is_fallback_failure, resolve_fallback, served_note
+    from app.llm.media_fallback import (MUSIC, is_fallback_failure,
+                                        resolve_fallback, served_note)
 
     try:
         return await generate(provider, request), None
@@ -637,7 +649,6 @@ def kept_take(params: dict, reason: str) -> dict | None:
 async def _decoded(path: str, workdir: Path, name: str, *, rate: int, channels: int) -> Any:
     """*path*'s audio as ``float32`` samples ``[frames, channels]`` at *rate* and *channels*."""
     import numpy as np
-
     from app.services.video_studio import encoder
 
     raw = workdir / f"{name}.f32"
@@ -653,7 +664,6 @@ async def _decoded(path: str, workdir: Path, name: str, *, rate: int, channels: 
 async def _written(samples: Any, out_path: str, workdir: Path, *, rate: int, codec: str) -> None:
     """*samples* ``[frames, channels]`` written as a WAV at *rate*, its samples as *codec*."""
     import numpy as np
-
     from app.services.video_studio import encoder
 
     raw = workdir / f"{Path(out_path).stem}.f32"
@@ -679,7 +689,6 @@ async def extend_take(
     kept sample for sample, at its own rate and channels: a 32-bit float WAV.
     """
     import numpy as np
-
     from app.llm.music import MusicReference
     from app.services.video_studio import encoder
 
@@ -752,7 +761,9 @@ def _frozen(source: Any, length: int) -> Any:
     hop = size // 4
     window = np.hanning(size)
     starts = range(0, max(1, len(source) - size + 1), hop)
-    frames = np.stack([source[start : start + size] for start in starts]) if len(source) >= size else source[None, :size]
+    frames = (
+        np.stack([source[start : start + size] for start in starts]) if len(source) >= size else source[None, :size]
+    )
     magnitude = np.abs(np.fft.rfft(frames * window[None, :, None], axis=1)).mean(axis=0)
     count = math.ceil(length / hop) + 4
     phases = np.random.default_rng(6764).uniform(0.0, 2 * np.pi, (count, magnitude.shape[0]))
@@ -852,7 +863,8 @@ def serialize_music(row: Any) -> dict:
 
 async def ready_file(db: Any, music_id: str) -> object:
     """The file of an AI track a video plays, or the reason it cannot play yet (``RuntimeError``)."""
-    from app.models.video_studio import JOB_CANCELLED, JOB_FAILED, JOB_READY, VideoMusic
+    from app.models.video_studio import (JOB_CANCELLED, JOB_FAILED, JOB_READY,
+                                         VideoMusic)
 
     row = await db.get(VideoMusic, uuid.UUID(str(music_id)))
     label = (row.name if row is not None else None) or music_id
@@ -1114,7 +1126,9 @@ def bed_length_note(bed: Bed, source_seconds: float) -> str | None:
         head += f" ({playable:.0f} s from its {bed.start:g} s start)"
     head += f" under the {bed.duration:.0f} s video"
     if playable >= bed.duration - 0.05:
-        ending = "its own end lands on the video's end" if bed.ending == "natural" else "it fades out at the video's end"
+        ending = (
+            "its own end lands on the video's end" if bed.ending == "natural" else "it fades out at the video's end"
+        )
         return f"{head}: {ending}."
     if bed.loop:
         return f"{head}: it loops at {playable:.0f} s."
@@ -1158,7 +1172,8 @@ async def render_music_note(db: Any, render: Any, music: Any, *, music_changed: 
     until the video is rendered again. An AI track composed again since the
     render (a refit keeps its id) is told apart by the file it played.
     """
-    from app.models.video_studio import JOB_PENDING, JOB_READY, JOB_RUNNING, VideoMusic
+    from app.models.video_studio import (JOB_PENDING, JOB_READY, JOB_RUNNING,
+                                         VideoMusic)
 
     if music is not None and getattr(music, "scored", False):
         return await _score_render_note(db, render, music, music_changed=music_changed)
@@ -1212,7 +1227,8 @@ async def render_music_note(db: Any, render: Any, music: Any, *, music_changed: 
 async def _score_render_note(db: Any, render: Any, music: Any, *, music_changed: bool) -> str | None:
     """:func:`render_music_note` for a video that plays a score of cues: the render's record names the same cues,
     and each AI cue the file it played is still that track's take."""
-    from app.models.video_studio import JOB_PENDING, JOB_READY, JOB_RUNNING, VideoMusic
+    from app.models.video_studio import (JOB_PENDING, JOB_READY, JOB_RUNNING,
+                                         VideoMusic)
 
     record = getattr(render, "music", None)
     if not isinstance(record, dict):
@@ -1300,7 +1316,8 @@ async def playable_seconds(db: Any, music: Any) -> tuple[float, bool] | None:
     built-in score (composed for the video's length), when nothing plays yet,
     and when the length cannot be read.
     """
-    from app.models.video_studio import JOB_PENDING, JOB_READY, JOB_RUNNING, VideoMusic
+    from app.models.video_studio import (JOB_PENDING, JOB_READY, JOB_RUNNING,
+                                         VideoMusic)
 
     source = music.source if music is not None else None
     if source is None or source[0] == "track":

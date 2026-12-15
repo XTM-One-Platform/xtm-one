@@ -12,7 +12,6 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.llm.gemini_provider import _clean_schema_for_gemini
 
 genai_types = pytest.importorskip("google.genai.types")

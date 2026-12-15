@@ -42,11 +42,10 @@ def build_integration_connection_test_tool(*, user_id: str) -> tuple[list[ToolDe
         scope = None
 
     async def _test(integration_id: str = "") -> str:
-        from fastapi import HTTPException
-
         from app.api.v1.integrations import test_integration
         from app.core.database import async_session
         from app.models.user import User
+        from fastapi import HTTPException
 
         if not str(integration_id).strip():
             return "integration_id is required (list_integrations names it). Nothing was tested."

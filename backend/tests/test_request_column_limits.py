@@ -22,10 +22,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
-from fastapi import APIRouter, HTTPException
-from fastapi.routing import APIRoute
-from pydantic import BaseModel, ValidationError
-
 from app.api.v1 import chat as chat_api
 from app.api.v1.api_keys import CreateApiKeyRequest, UpdateApiKeyRequest
 from app.api.v1.custom_tools import LintRequest
@@ -34,12 +30,11 @@ from app.api.v1.intents import VerticalCreate, VerticalUpdate
 from app.api.v1.schemas.agent import CreateAgentRequest, UpdateAgentRequest
 from app.api.v1.schemas.channel_bot import CreateChannelBotRequest
 from app.api.v1.schemas.flow import FlowUpdate
-from app.api.v1.schemas.knowledge_base import CreateSyncSourceRequest, UpdateSyncSourceRequest
-from app.api.v1.schemas.mcp_server import (
-    MCPConfigPreviewRequest,
-    MCPOAuthDiscoveryRequest,
-    MCPServerUpdate,
-)
+from app.api.v1.schemas.knowledge_base import (CreateSyncSourceRequest,
+                                               UpdateSyncSourceRequest)
+from app.api.v1.schemas.mcp_server import (MCPConfigPreviewRequest,
+                                           MCPOAuthDiscoveryRequest,
+                                           MCPServerUpdate)
 from app.api.v1.schemas.nova_rule import NovaRuleCreate, NovaRuleUpdate
 from app.api.v1.schemas.presentation import PresentationUpdate
 from app.api.v1.schemas.settings import UserPreferencesRequest
@@ -61,7 +56,8 @@ from app.models.flow_event import FlowEventType
 from app.models.group import Group
 from app.models.integration import Integration
 from app.models.intent import Intent, IntentBinding, Vertical
-from app.models.knowledge_base import KBSyncSource, KnowledgeBase, KnowledgeDocument
+from app.models.knowledge_base import (KBSyncSource, KnowledgeBase,
+                                       KnowledgeDocument)
 from app.models.mcp_server import MCPServer
 from app.models.nova_rule import NovaRule
 from app.models.presentation import Presentation, PresentationComment
@@ -69,6 +65,9 @@ from app.models.prompt import Prompt
 from app.models.template_container import TemplateContainer
 from app.models.user import User
 from app.models.variable import Variable
+from fastapi import APIRouter, HTTPException
+from fastapi.routing import APIRoute
+from pydantic import BaseModel, ValidationError
 
 #: The routers walked, and the models their bodies are written to.
 ROUTER_MODELS: dict[str, tuple[type, ...]] = {
@@ -214,8 +213,7 @@ def _length_errors(schema: type[BaseModel], field: str, value: str) -> list[dict
         return [
             error
             for error in exc.errors()
-            if error["loc"] == (field,)
-            and (error["type"] == "string_too_long" or "characters (got" in error["msg"])
+            if error["loc"] == (field,) and (error["type"] == "string_too_long" or "characters (got" in error["msg"])
         ]
     return []
 
@@ -241,9 +239,7 @@ def test_a_value_longer_than_its_column_is_refused(entry):
         # A limit typed in the schema: it is the column's own.
         assert error["ctx"]["max_length"] == limit
     else:
-        assert error["msg"] == (
-            f"Value error, {field} must be at most {limit} characters (got {limit + 1})."
-        )
+        assert error["msg"] == (f"Value error, {field} must be at most {limit} characters (got {limit + 1}).")
 
 
 @pytest.mark.parametrize("entry", CHECKED, ids=_id)
@@ -315,9 +311,7 @@ def _package(*paths: str, manifest: str | None = None):
 
     resources = [SkillPackageResource(path=path, content=b"print(1)\n") for path in paths]
     if manifest is not None:
-        resources.append(
-            SkillPackageResource(path="assets/xtm-resource-map.json", content=manifest.encode())
-        )
+        resources.append(SkillPackageResource(path="assets/xtm-resource-map.json", content=manifest.encode()))
     return resources
 
 
@@ -443,8 +437,7 @@ def test_a_frontmatter_name_longer_than_the_column_is_refused():
 
     assert exc_info.value.status_code == 400
     assert exc_info.value.detail == (
-        f"The SKILL.md frontmatter name must be at most {SKILL_LIMIT} characters "
-        f"(got {SKILL_LIMIT + 1})."
+        f"The SKILL.md frontmatter name must be at most {SKILL_LIMIT} characters (got {SKILL_LIMIT + 1})."
     )
     assert _frontmatter_name({"name": "n" * SKILL_LIMIT}) == "n" * SKILL_LIMIT
     assert _frontmatter_name({}) is None

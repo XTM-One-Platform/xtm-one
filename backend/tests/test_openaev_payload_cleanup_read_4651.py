@@ -9,11 +9,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.integrations.providers.openaev._common import (
-    _fmt_arsenal_action,
-    _fmt_injector_contract,
-    _fmt_payload,
-)
+from app.integrations.providers.openaev._common import (_fmt_arsenal_action,
+                                                        _fmt_injector_contract,
+                                                        _fmt_payload)
 
 CLEANUP = r'reg.exe delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v Demo /f'
 

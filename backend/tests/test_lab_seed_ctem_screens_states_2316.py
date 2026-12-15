@@ -73,7 +73,8 @@ def test_version_events_read_back_as_a_history():
 
 def test_the_skipped_run_is_what_the_stage_card_reads():
     from app.api.v1.ctem_metrics import _no_module_account_modules
-    from app.services.ctem_module_preflight import NO_MODULE_ACCOUNT, STAGE_NEEDS
+    from app.services.ctem_module_preflight import (NO_MODULE_ACCOUNT,
+                                                    STAGE_NEEDS)
 
     module = _load(SEED, "lab_seed_ctem_screens_states_run")
     assert module.SKIPPED_STAGE_SLUG in STAGE_NEEDS

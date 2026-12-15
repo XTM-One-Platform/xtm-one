@@ -19,21 +19,17 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from sqlalchemy.dialects import postgresql
-from starlette.datastructures import Headers
-
 from app.api.v1 import helpers, mcp_transport
-from app.api.v1.helpers import (
-    assignment_visible_filter,
-    caller_visible_filter,
-    company_managed_run_scoped,
-    company_wide_visible_filter,
-    in_company_managed_run,
-    mark_company_managed_run,
-    user_visible_filter,
-)
+from app.api.v1.helpers import (assignment_visible_filter,
+                                caller_visible_filter,
+                                company_managed_run_scoped,
+                                company_wide_visible_filter,
+                                in_company_managed_run,
+                                mark_company_managed_run, user_visible_filter)
 from app.models.knowledge_base import KnowledgeBase
 from app.models.runner import Runner
+from sqlalchemy.dialects import postgresql
+from starlette.datastructures import Headers
 from tests import app_sources
 from tests.agentic_gate_stub import stub_agentic_gate
 
@@ -71,9 +67,7 @@ async def _in_run(assignment, run, read):
 
 @pytest.mark.asyncio
 async def test_an_ownerless_company_managed_run_keeps_every_company_managed_row():
-    marked, sql = await _in_run(
-        *OWNERLESS_COMPANY_RUN, lambda: _sql(caller_visible_filter(Runner, None))
-    )
+    marked, sql = await _in_run(*OWNERLESS_COMPANY_RUN, lambda: _sql(caller_visible_filter(Runner, None)))
 
     assert marked is True
     assert sql == "runners.is_company_managed is true"
@@ -107,9 +101,7 @@ async def test_a_signed_in_caller_keeps_its_own_tiers_inside_the_run():
 async def test_the_assignment_lookup_stays_company_wide_inside_the_run():
     """``delegate_to_assignment`` read ``assignment_visible_filter(None)`` on
     main already: the run keeps that answer too."""
-    _, rendered = await _in_run(
-        *OWNERLESS_COMPANY_RUN, lambda: _render(assignment_visible_filter(None))
-    )
+    _, rendered = await _in_run(*OWNERLESS_COMPANY_RUN, lambda: _render(assignment_visible_filter(None)))
 
     assert rendered == _render(assignment_visible_filter(None))
     assert "agents.access_restricted is not true" in rendered[0].lower()
@@ -128,9 +120,7 @@ async def test_the_assignment_lookup_stays_company_wide_inside_the_run():
     ids=["run-as-user", "personal", "unset-flag", "no-flag", "no-user-column"],
 )
 async def test_any_other_run_reads_like_a_caller_with_no_account(assignment, run):
-    marked, rendered = await _in_run(
-        assignment, run, lambda: _render(caller_visible_filter(Runner, None))
-    )
+    marked, rendered = await _in_run(assignment, run, lambda: _render(caller_visible_filter(Runner, None)))
 
     assert marked is False
     assert rendered == _render(company_wide_visible_filter(Runner))
@@ -141,9 +131,7 @@ def test_outside_a_run_the_mark_is_refused_and_nothing_widens():
     the engine's run scope, so there is nothing for them to mark."""
     assert mark_company_managed_run(*OWNERLESS_COMPANY_RUN) is False
     assert in_company_managed_run() is False
-    assert _render(caller_visible_filter(Runner, "anonymous")) == _render(
-        company_wide_visible_filter(Runner)
-    )
+    assert _render(caller_visible_filter(Runner, "anonymous")) == _render(company_wide_visible_filter(Runner))
 
 
 @pytest.mark.asyncio
@@ -164,21 +152,15 @@ async def test_the_mark_ends_with_the_run_even_when_it_raises():
 def test_the_platform_key_and_an_ownerless_evaluation_keep_mains_tier(reason):
     with helpers.keeping_company_managed_tier(reason):
         assert helpers.no_account_provenance() == reason
-        assert _render(caller_visible_filter(Runner, "mcp-global")) == _render(
-            Runner.is_company_managed.is_(True)
-        )
-        assert _render(caller_visible_filter(Runner, "anonymous")) == _render(
-            Runner.is_company_managed.is_(True)
-        )
+        assert _render(caller_visible_filter(Runner, "mcp-global")) == _render(Runner.is_company_managed.is_(True))
+        assert _render(caller_visible_filter(Runner, "anonymous")) == _render(Runner.is_company_managed.is_(True))
         user_id = uuid.uuid4()
         assert _render(caller_visible_filter(Runner, str(user_id), [])) == _render(
             user_visible_filter(Runner, user_id, [])
         )
         assert "agents.access_restricted is not true" in _sql(assignment_visible_filter(None))
     assert helpers._NO_ACCOUNT_PROVENANCE.get() is None
-    assert _render(caller_visible_filter(Runner, "mcp-global")) == _render(
-        company_wide_visible_filter(Runner)
-    )
+    assert _render(caller_visible_filter(Runner, "mcp-global")) == _render(company_wide_visible_filter(Runner))
 
 
 @pytest.mark.parametrize("reason", ["", helpers.COMPANY_MANAGED_RUN, "anything"])
@@ -198,21 +180,14 @@ def test_the_scope_ends_with_the_call_even_when_it_raises():
 def test_the_engine_opens_the_scope_and_marks_the_run_it_loaded():
     from app.services import assignment_engine
 
-    assert inspect.unwrap(assignment_engine.execute_assignment_run) is not (
-        assignment_engine.execute_assignment_run
-    )
+    assert inspect.unwrap(assignment_engine.execute_assignment_run) is not (assignment_engine.execute_assignment_run)
     tree = ast.parse(inspect.getsource(assignment_engine.execute_assignment_run))
     fn = tree.body[0]
-    assert any(
-        isinstance(d, ast.Name) and d.id == "company_managed_run_scoped"
-        for d in fn.decorator_list
-    )
+    assert any(isinstance(d, ast.Name) and d.id == "company_managed_run_scoped" for d in fn.decorator_list)
     marks = [
         node
         for node in ast.walk(fn)
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Name)
-        and node.func.id == "mark_company_managed_run"
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "mark_company_managed_run"
     ]
     assert len(marks) == 1
     assert [a.id for a in marks[0].args] == ["assignment", "run"]
@@ -259,13 +234,10 @@ async def test_the_engine_marks_an_ownerless_scheduled_company_managed_run(monke
 @pytest.mark.asyncio
 @pytest.mark.parametrize("shape", ["run-as-user", "personal"])
 async def test_the_engine_leaves_any_other_run_unmarked(monkeypatch, shape):
-    from tests.test_assignment_stale_reference import _drive_run, _engine_objects
+    from tests.test_assignment_stale_reference import (_drive_run,
+                                                       _engine_objects)
 
-    objects = (
-        _company_run_objects(run_as_user=uuid.uuid4())
-        if shape == "run-as-user"
-        else _engine_objects()
-    )
+    objects = _company_run_objects(run_as_user=uuid.uuid4()) if shape == "run-as-user" else _engine_objects()
     seen: dict = {}
     await _drive_run(
         monkeypatch,
@@ -332,9 +304,7 @@ async def _no_agents(*_args, **_kwargs):
     ("caller", "expected"),
     [("key", helpers.MCP_GLOBAL_KEY), ("oauth", None)],
 )
-async def test_only_the_platform_key_opens_the_scope_on_the_global_endpoint(
-    monkeypatch, caller, expected
-):
+async def test_only_the_platform_key_opens_the_scope_on_the_global_endpoint(monkeypatch, caller, expected):
     seen: list = []
     mcp_endpoint = _mcp_gates(monkeypatch, seen)
     identity = mcp_endpoint.GLOBAL_KEY_CALLER if caller == "key" else str(uuid.uuid4())
@@ -420,16 +390,8 @@ def test_only_the_code_that_established_the_provenance_writes_it():
         if rel == "api/v1/helpers.py":
             continue
         for node in app_sources.walk(app_sources.tree(path)):
-            name = (
-                node.id
-                if isinstance(node, ast.Name)
-                else node.attr
-                if isinstance(node, ast.Attribute)
-                else None
-            )
+            name = node.id if isinstance(node, ast.Name) else node.attr if isinstance(node, ast.Attribute) else None
             if name in found:
                 found[name].add(rel)
 
     assert found == _PROVENANCE_WRITERS
-
-

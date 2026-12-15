@@ -3,22 +3,17 @@
 from __future__ import annotations
 
 import pytest
-
 from app.agents.builtin_fleet_docs import BUILTIN_FLEET_STRUCTURED
 from app.models.fleet import Fleet
-from app.services.fleet_autonomy import (
-    AUTONOMY_LEVELS,
-    DEFAULT_AUTONOMY_LEVEL,
-    GATE_IMPACTS,
-    effective_level,
-    ensure_level_change_allowed,
-    gate_catalog,
-    is_gated,
-    is_raise,
-    normalize_level,
-)
+from app.services.fleet_autonomy import (AUTONOMY_LEVELS,
+                                         DEFAULT_AUTONOMY_LEVEL, GATE_IMPACTS,
+                                         effective_level,
+                                         ensure_level_change_allowed,
+                                         gate_catalog, is_gated, is_raise,
+                                         normalize_level)
 from app.services.fleet_docs import clean_structured
-from app.services.fleets import BUILTIN_FLEET_WRITABLE_FIELDS, FleetActionRefusedError
+from app.services.fleets import (BUILTIN_FLEET_WRITABLE_FIELDS,
+                                 FleetActionRefusedError)
 
 _CTEM = sorted(BUILTIN_FLEET_STRUCTURED)
 

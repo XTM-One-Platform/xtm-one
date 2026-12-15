@@ -8,7 +8,8 @@ invalidate the whole cached prefix.
 
 from __future__ import annotations
 
-from app.services.assignment_dispatch import PRELOAD_TOOL_GROUPS_KEY, preload_tool_groups
+from app.services.assignment_dispatch import (PRELOAD_TOOL_GROUPS_KEY,
+                                              preload_tool_groups)
 from app.tools.base import ToolDefinition
 from app.tools.tool_gating import build_tool_gate
 

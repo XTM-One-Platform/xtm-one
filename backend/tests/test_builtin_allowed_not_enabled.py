@@ -12,12 +12,9 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-
-from app.services.builtin_allowed_tools import (
-    allowlisted_groups_not_enabled,
-    not_enabled_written_or_pruned,
-    without_groups_not_enabled,
-)
+from app.services.builtin_allowed_tools import (allowlisted_groups_not_enabled,
+                                                not_enabled_written_or_pruned,
+                                                without_groups_not_enabled)
 
 # A desk lead's selection without the platform group, in current group ids (#5257).
 IDS_WITHOUT_PLATFORM = ["coordination", "files"]
@@ -70,9 +67,8 @@ def test_an_enabled_group_passes_untouched() -> None:
 
 
 def test_the_rest_create_path_refuses_it() -> None:
-    from fastapi import HTTPException
-
     from app.api.v1.agents import _builtin_allowed_enabled_or_422
+    from fastapi import HTTPException
 
     agent = SimpleNamespace(builtin_tool_ids=["web"], builtin_allowed_tools={"platform": ["get_fleet_health"]})
     with pytest.raises(HTTPException) as exc:
@@ -84,7 +80,8 @@ def test_the_rest_create_path_refuses_it() -> None:
 
 
 def test_a_desk_lead_without_the_platform_group_gets_it_scoped_to_the_health_tools() -> None:
-    from app.services.fleets import FLEET_HEALTH_FUNCTIONS, grant_health_check_tools
+    from app.services.fleets import (FLEET_HEALTH_FUNCTIONS,
+                                     grant_health_check_tools)
 
     agent = SimpleNamespace(
         builtin_tool_ids=list(IDS_WITHOUT_PLATFORM),

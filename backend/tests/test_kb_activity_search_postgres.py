@@ -12,19 +12,16 @@ from __future__ import annotations
 
 import uuid
 
-import pytest
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
+import pytest
 from app.api.v1 import knowledge_bases as kb_mod
 from app.models.knowledge_base import KBActivityLog, KnowledgeBase
 from app.models.user import User
-from app.services.kb_document_errors import (
-    EMBEDDING_FAILED_EVENT,
-    TIMEOUT_MESSAGE,
-    dimension_mismatch_message,
-    embedding_failed_details,
-    public_activity_details,
-)
+from app.services.kb_document_errors import (EMBEDDING_FAILED_EVENT,
+                                             TIMEOUT_MESSAGE,
+                                             dimension_mismatch_message,
+                                             embedding_failed_details,
+                                             public_activity_details)
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -56,8 +53,7 @@ _ENTRIES = [
     # Older wording, value written with a leading zero: served rebuilt as 600s.
     (
         EMBEDDING_FAILED_EVENT,
-        "Failed to embed 'w.txt': Worker did not finish embedding within 0600s \u2014 "
-        f"re-enqueued. {_LEGACY_RAW}",
+        f"Failed to embed 'w.txt': Worker did not finish embedding within 0600s \u2014 re-enqueued. {_LEGACY_RAW}",
     ),
     # A valued opening the reader does not parse: served as the generic sentence.
     (EMBEDDING_FAILED_EVENT, f"Failed to embed 'bad.txt': Embedding model 'm' produced lots {_LEGACY_RAW}"),
@@ -95,16 +91,13 @@ def _expected(rows: list[KBActivityLog], term: str) -> set[str]:
     return {
         str(row.id)
         for row in rows
-        if needle in row.event.lower()
-        or needle in (public_activity_details(row.event, row.details) or "").lower()
+        if needle in row.event.lower() or needle in (public_activity_details(row.event, row.details) or "").lower()
     }
 
 
 async def test_the_activity_search_and_its_count_match_only_the_served_text():
     async with (
-        scratch_database(
-            "kbactsearch", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True
-        ) as db,
+        scratch_database("kbactsearch", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True) as db,
         db.sessions() as session,
     ):
         # A plain owner, not an admin: the admin predicate short-circuits the
@@ -119,19 +112,14 @@ async def test_the_activity_search_and_its_count_match_only_the_served_text():
         kb = KnowledgeBase(name="Docs", user_id=owner.id)
         session.add(kb)
         await session.flush()
-        rows = [
-            KBActivityLog(knowledge_base_id=kb.id, event=event, details=details)
-            for event, details in _ENTRIES
-        ]
+        rows = [KBActivityLog(knowledge_base_id=kb.id, event=event, details=details) for event, details in _ENTRIES]
         session.add_all(rows)
         await session.commit()
         assert not owner.is_admin
 
         kb_id = str(kb.id)
         for term in _TERMS:
-            listed = await kb_mod.list_activity_logs(
-                kb_id, limit=200, offset=0, search=term, user=owner, db=session
-            )
+            listed = await kb_mod.list_activity_logs(kb_id, limit=200, offset=0, search=term, user=owner, db=session)
             counted = await kb_mod.count_activity_logs(kb_id, search=term, user=owner, db=session)
             expected = _expected(rows, term)
             assert {entry.id for entry in listed} == expected, term

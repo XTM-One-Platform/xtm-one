@@ -56,10 +56,9 @@ import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.utils import format_exception_message, safe_uuid
 from app.models.runner import Runner
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -129,9 +128,7 @@ async def load_desktop_context(
     if runner_uuid is None:
         return None
     try:
-        found = await _isolated_read(
-            db, lambda: _read_desktop_runner(db, user_id, runner_uuid, user_group_ids)
-        )
+        found = await _isolated_read(db, lambda: _read_desktop_runner(db, user_id, runner_uuid, user_group_ids))
     except Exception as exc:
         logger.debug(
             "desktop context skipped for runner %s: %s",
@@ -152,14 +149,11 @@ async def _read_desktop_runner(
     user_group_ids: list[str] | None,
 ) -> tuple[Runner, bool] | None:
     """The visible, active runner and whether the caller is an administrator."""
-    from sqlalchemy import select
-
     from app.api.v1.helpers import get_user_group_ids, user_visible_filter
     from app.models.user import User
+    from sqlalchemy import select
 
-    group_ids = (
-        user_group_ids if user_group_ids is not None else await get_user_group_ids(db, user_id)
-    )
+    group_ids = user_group_ids if user_group_ids is not None else await get_user_group_ids(db, user_id)
     result = await db.execute(
         select(Runner).where(
             Runner.id == runner_uuid,

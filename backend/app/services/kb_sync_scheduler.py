@@ -35,28 +35,23 @@ import random
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import Select, func, select, update
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.config import settings
 from app.core.egress import egress_route
 from app.core.utils import format_exception_message
 from app.llm.provider_access import acting_for
 from app.models.knowledge_base import KBSyncSource, KnowledgeBase
-from app.services.kb_helpers import (
-    WEBSITE_ALL_PERMANENT_FAILURES_MARKER,
-    kb_sync_log_context,
-)
-from app.services.kb_sync_errors import (
-    CONFIG_ERROR_PREFIX,
-    PARTIAL_FAILURES_PREFIX,
-    PERM_FAIL_ERROR_PREFIX,
-    QUARANTINE_ERROR_PREFIX,
-    REPEATED_FAILURES_PREFIX,
-    STALE_PAGES_PREFIX,
-    SYNC_STALLED_PREFIX,
-    SYNC_TIMEOUT_PREFIX,
-)
+from app.services.kb_helpers import (WEBSITE_ALL_PERMANENT_FAILURES_MARKER,
+                                     kb_sync_log_context)
+from app.services.kb_sync_errors import (CONFIG_ERROR_PREFIX,
+                                         PARTIAL_FAILURES_PREFIX,
+                                         PERM_FAIL_ERROR_PREFIX,
+                                         QUARANTINE_ERROR_PREFIX,
+                                         REPEATED_FAILURES_PREFIX,
+                                         STALE_PAGES_PREFIX,
+                                         SYNC_STALLED_PREFIX,
+                                         SYNC_TIMEOUT_PREFIX)
+from sqlalchemy import Select, func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -115,11 +110,7 @@ def _stale_sync_window() -> timedelta:
     ``[60, 86_400]`` as defence in depth (tests monkeypatch the setting
     directly, bypassing the model validator).
     """
-    return timedelta(
-        seconds=max(
-            60, min(int(settings.kb_sync_stale_after_secs), _MAX_SYNC_TIMEOUT_SECS)
-        )
-    )
+    return timedelta(seconds=max(60, min(int(settings.kb_sync_stale_after_secs), _MAX_SYNC_TIMEOUT_SECS)))
 
 
 def _heartbeat_interval_secs() -> int:
@@ -129,9 +120,7 @@ def _heartbeat_interval_secs() -> int:
     return max(5, int(settings.kb_sync_heartbeat_interval_secs))
 
 
-def _sync_retry_delay_seconds(
-    failure_count: int, *, max_delay_override: int | None = None
-) -> float:
+def _sync_retry_delay_seconds(failure_count: int, *, max_delay_override: int | None = None) -> float:
     """Backoff (seconds) before the next automatic KB-sync retry.
 
     Exponential — ``base * 2^(failure_count - 1)`` capped at
@@ -151,11 +140,7 @@ def _sync_retry_delay_seconds(
     """
     base = max(1, settings.kb_sync_retry_base_delay_seconds)
     hard_cap = max(base, settings.kb_sync_retry_max_delay_seconds)
-    max_delay = (
-        max(base, min(int(max_delay_override), hard_cap))
-        if max_delay_override is not None
-        else hard_cap
-    )
+    max_delay = max(base, min(int(max_delay_override), hard_cap)) if max_delay_override is not None else hard_cap
     exponent = min(max(failure_count - 1, 0), 32)
     delay = min(float(base) * float(2**exponent), float(max_delay))
     jitter = max(0, settings.kb_sync_retry_jitter_seconds)
@@ -203,9 +188,7 @@ def _record_sync_failure(
     # judges a freshly-reset source by a now-meaningless heartbeat.
     source.sync_heartbeat_at = None
     source.sync_next_retry_at = now + timedelta(
-        seconds=_sync_retry_delay_seconds(
-            new_count, max_delay_override=max_delay_override
-        )
+        seconds=_sync_retry_delay_seconds(new_count, max_delay_override=max_delay_override)
     )
 
     threshold = settings.kb_sync_retry_alert_threshold
@@ -315,9 +298,7 @@ async def _emit_sync_notification(
                 details=detail,
             )
     except Exception:
-        logger.debug(
-            "KB activity log (%s) failed for KB %s", activity_type, kb_id, exc_info=True
-        )
+        logger.debug("KB activity log (%s) failed for KB %s", activity_type, kb_id, exc_info=True)
 
     # Resolve the personal recipient: KB owner first, then the sync source's
     # configuring user (company-managed KBs have ``user_id`` NULL, but the
@@ -326,9 +307,7 @@ async def _emit_sync_notification(
     # Best-effort: a failed lookup degrades to the fallback / company-only.
     recipient_id: str | None = None
     try:
-        owner_row = await db.execute(
-            select(KnowledgeBase.user_id).where(KnowledgeBase.id == kb_id)
-        )
+        owner_row = await db.execute(select(KnowledgeBase.user_id).where(KnowledgeBase.id == kb_id))
         owner_uuid = owner_row.scalar_one_or_none()
         if owner_uuid is not None:
             recipient_id = str(owner_uuid)
@@ -369,10 +348,7 @@ async def _emit_sync_notification(
                         user_id=uuid.UUID(person_id),
                         activity_type="notification",
                         agent_name="Knowledge Base Sync",
-                        title=(
-                            "Knowledge Base sync "
-                            f"{activity_type.removeprefix('sync_').replace('_', ' ')}"
-                        ),
+                        title=(f"Knowledge Base sync {activity_type.removeprefix('sync_').replace('_', ' ')}"),
                         summary=personal_summary,
                         extra_data={
                             "kb_id": str(kb_id),
@@ -406,9 +382,7 @@ async def _emit_sync_notification(
             # recipient's activity feed even if they are the only affected user.
             await redis.publish(f"activity:{person_id}", personal_payload)
     except Exception:
-        logger.debug(
-            "SSE broadcast (%s) failed for KB %s", activity_type, kb_id, exc_info=True
-        )
+        logger.debug("SSE broadcast (%s) failed for KB %s", activity_type, kb_id, exc_info=True)
 
 
 async def _emit_persistent_failure_alert(
@@ -436,8 +410,7 @@ async def _emit_persistent_failure_alert(
             f"({source_type or 'unknown'}). Last error: {error_message[:200]}"
         ),
         summary=(
-            f"A {source_type or 'knowledge-base'} sync has failed "
-            f"{failure_count} times in a row and needs attention."
+            f"A {source_type or 'knowledge-base'} sync has failed {failure_count} times in a row and needs attention."
         ),
         source_user_id=source_user_id,
     )
@@ -632,8 +605,7 @@ async def _handle_sync_failure(
         await db.flush()
     except Exception:
         logger.warning(
-            "Failed to persist sync failure status for source %s — "
-            "session unusable",
+            "Failed to persist sync failure status for source %s — session unusable",
             source_id,
             exc_info=True,
         )
@@ -706,9 +678,7 @@ async def _run_sync_heartbeat(source_id: str) -> None:
         try:
             async with _async_session() as hb_db:
                 await hb_db.execute(
-                    update(KBSyncSource)
-                    .where(KBSyncSource.id == src_uuid)
-                    .values(sync_heartbeat_at=datetime.now(UTC))
+                    update(KBSyncSource).where(KBSyncSource.id == src_uuid).values(sync_heartbeat_at=datetime.now(UTC))
                 )
                 await hb_db.commit()
         except asyncio.CancelledError:
@@ -716,9 +686,7 @@ async def _run_sync_heartbeat(source_id: str) -> None:
         except Exception:
             # A dropped beat is harmless — the next one (or the stale
             # sweeper) recovers. Never let it bubble into the sync.
-            logger.debug(
-                "KB sync heartbeat update failed for %s", source_id, exc_info=True
-            )
+            logger.debug("KB sync heartbeat update failed for %s", source_id, exc_info=True)
 
 
 async def execute_sync_source(
@@ -750,9 +718,7 @@ async def execute_sync_source(
         sync_source_id=source.id,
         source_type=source.source_type,
     ):
-        return await _execute_sync_source_inner(
-            db, source, kb, user_id, timeout_secs=timeout_secs
-        )
+        return await _execute_sync_source_inner(db, source, kb, user_id, timeout_secs=timeout_secs)
 
 
 async def _report_unseen_bound_integration(
@@ -765,9 +731,7 @@ async def _report_unseen_bound_integration(
     a failed read costs the warning, never the sync.
     """
     from app.services.trigger_integration_access import (
-        TriggerIntegrationVisibility,
-        log_unseen_sync_source_integration,
-    )
+        TriggerIntegrationVisibility, log_unseen_sync_source_integration)
 
     if acting_user_id is None:
         return
@@ -783,9 +747,7 @@ async def _report_unseen_bound_integration(
         )
         return
     if hidden:
-        log_unseen_sync_source_integration(
-            source_id, integration_id=integration_id, acting_user_id=acting_user_id
-        )
+        log_unseen_sync_source_integration(source_id, integration_id=integration_id, acting_user_id=acting_user_id)
 
 
 async def _execute_sync_source_inner(
@@ -831,13 +793,12 @@ async def _execute_sync_source_inner(
         if timeout_secs is not None
         else _source_timeout_secs(source, default_timeout_secs=_kb_sync_timeout_secs())
     )
-    bound_integration_id = (
-        str(source.integration_id) if getattr(source, "integration_id", None) else None
-    )
+    bound_integration_id = str(source.integration_id) if getattr(source, "integration_id", None) else None
 
     from app.services.kb_helpers import log_kb_activity
     from app.services.kb_sync import KBSyncConfigError
-    from app.services.trigger_integration_access import sync_source_acting_user_id
+    from app.services.trigger_integration_access import \
+        sync_source_acting_user_id
 
     if bound_integration_id:
         # The source's own identity, whoever started this sync: a scheduled
@@ -967,9 +928,7 @@ async def _execute_sync_source_inner(
             # Plain attribute access is safe here (no rollback has occurred
             # on this path and sessions use expire_on_commit=False); getattr
             # keeps legacy test fixtures without the field working.
-            prior_partial_fail_count = (
-                getattr(source, "sync_partial_fail_count", 0) or 0
-            )
+            prior_partial_fail_count = getattr(source, "sync_partial_fail_count", 0) or 0
             new_partial_fail_count = prior_partial_fail_count
             partial_alert_emitted = False
             if page_error_count > 0:
@@ -978,11 +937,7 @@ async def _execute_sync_source_inner(
                 partial_threshold = settings.kb_sync_partial_fail_alert_threshold
                 # Fire the alert only on the below→at/above crossing to keep
                 # it a one-shot signal rather than repeating every sync tick.
-                if (
-                    partial_threshold > 0
-                    and prior_partial_fail_count < partial_threshold
-                    <= new_partial_fail_count
-                ):
+                if partial_threshold > 0 and prior_partial_fail_count < partial_threshold <= new_partial_fail_count:
                     partial_alert_emitted = True
                     # Warning (not error): the sync as a whole succeeded and
                     # the emitted notification is informational — error-level
@@ -1132,11 +1087,7 @@ async def _execute_sync_source_inner(
                     newly_quarantined_on_fail = _handle_notion_stale_pages(
                         source,
                         _notion_not_found,
-                        base_config=(
-                            config
-                            if refreshed_fail_config is None
-                            else refreshed_fail_config
-                        ),
+                        base_config=(config if refreshed_fail_config is None else refreshed_fail_config),
                         kb_id=kb_id,
                         source_id=source_id,
                     )
@@ -1234,18 +1185,13 @@ async def _run_sync_in_isolated_session(
 
     from app.core.database import async_session as _async_session
     from app.models.knowledge_base import KnowledgeBase
-    from app.services.kb_sync import (
-        _apply_sync_statement_timeout,
-        _load_stale_child_dbs,
-        _persist_stale_child_dbs,
-        sync_drata_policies,
-        sync_egress_route,
-        sync_github_repo,
-        sync_google_drive,
-        sync_microsoft_drive,
-        sync_notion_pages,
-        sync_website,
-    )
+    from app.services.kb_sync import (_apply_sync_statement_timeout,
+                                      _load_stale_child_dbs,
+                                      _persist_stale_child_dbs,
+                                      sync_drata_policies, sync_egress_route,
+                                      sync_github_repo, sync_google_drive,
+                                      sync_microsoft_drive, sync_notion_pages,
+                                      sync_website)
 
     async with _async_session() as sync_db:
         # Raise statement_timeout for sync sessions — large-content INSERTs and
@@ -1255,8 +1201,7 @@ async def _run_sync_in_isolated_session(
 
         kb_result = await sync_db.execute(
             select(KnowledgeBase).where(
-                KnowledgeBase.id
-                == (kb_id if isinstance(kb_id, _uuid.UUID) else _uuid.UUID(str(kb_id)))
+                KnowledgeBase.id == (kb_id if isinstance(kb_id, _uuid.UUID) else _uuid.UUID(str(kb_id)))
             )
         )
         sync_kb = kb_result.scalar_one_or_none()
@@ -1269,9 +1214,7 @@ async def _run_sync_in_isolated_session(
         # integration is routed through one.
         sync_provider = _SYNC_SOURCE_PROVIDERS.get(source_type)
         route = (
-            await sync_egress_route(
-                sync_db, user_id, sync_provider, integration_id=bound_integration_id
-            )
+            await sync_egress_route(sync_db, user_id, sync_provider, integration_id=bound_integration_id)
             if sync_provider
             else None
         )
@@ -1311,11 +1254,7 @@ async def _run_sync_in_isolated_session(
                 # (or silently mis-skip) every subsequent sync cycle: tolerate a
                 # non-list value AND non-string (potentially unhashable) items.
                 _skip_raw = config.get(_NOTION_CFG_SKIPPED_PAGE_IDS)
-                skip_raw = (
-                    [p for p in _skip_raw if isinstance(p, str)]
-                    if isinstance(_skip_raw, list)
-                    else []
-                )
+                skip_raw = [p for p in _skip_raw if isinstance(p, str)] if isinstance(_skip_raw, list) else []
                 skip_page_ids = frozenset(skip_raw) if skip_raw else None
                 # Periodic recovery probe: every Nth run with a non-empty
                 # skip list, bypass the quarantine so previously-stale pages are
@@ -1340,9 +1279,7 @@ async def _run_sync_in_isolated_session(
                 # config itself.
                 stale_child_dbs = _load_stale_child_dbs(config) if recursive else None
                 stale_child_dbs_before = (
-                    {k: dict(v) for k, v in stale_child_dbs.items()}
-                    if isinstance(stale_child_dbs, dict)
-                    else None
+                    {k: dict(v) for k, v in stale_child_dbs.items()} if isinstance(stale_child_dbs, dict) else None
                 )
                 # Load the NON-404 failure counters (persisted across sync cycles
                 # to quarantine repeatedly-failing child databases).  Guard
@@ -1385,7 +1322,8 @@ async def _run_sync_in_isolated_session(
                     await _persist_stale_child_dbs(sync_db, source_id, stale_child_dbs)
                     needs_source_commit = True
                 if notion_stale_child_dbs != _orig_stale and source_id:
-                    from app.models.knowledge_base import KBSyncSource as _KBSyncSource
+                    from app.models.knowledge_base import \
+                        KBSyncSource as _KBSyncSource
 
                     src_row = await sync_db.get(_KBSyncSource, _uuid.UUID(source_id))
                     if src_row is not None:
@@ -1472,8 +1410,7 @@ async def _emit_config_error_alert(
         source_type=source_type,
         activity_type="sync_config_error",
         detail=(
-            f"Sync source disabled due to a configuration error "
-            f"({source_type or 'unknown'}): {error_message[:300]}"
+            f"Sync source disabled due to a configuration error ({source_type or 'unknown'}): {error_message[:300]}"
         ),
         summary=(
             f"A {source_type or 'knowledge-base'} sync source has been "
@@ -1519,9 +1456,7 @@ def _is_notion_page_recheck_run(config: dict) -> bool:
     decision is deterministic within one run.
     """
     _skip_raw = config.get(_NOTION_CFG_SKIPPED_PAGE_IDS)
-    has_skips = isinstance(_skip_raw, list) and any(
-        isinstance(p, str) for p in _skip_raw
-    )
+    has_skips = isinstance(_skip_raw, list) and any(isinstance(p, str) for p in _skip_raw)
     if not has_skips:
         return False
     raw_counter = config.get(_NOTION_CFG_PAGE_RECHECK_COUNTER)
@@ -1531,9 +1466,7 @@ def _is_notion_page_recheck_run(config: dict) -> bool:
     return (counter + 1) % _NOTION_PAGE_RECHECK_EVERY == 0
 
 
-def _is_permanent_sync_error(
-    error_message: str, *, source_type: str | None = None
-) -> bool:
+def _is_permanent_sync_error(error_message: str, *, source_type: str | None = None) -> bool:
     """Return True if *error_message* indicates a permanently-unresolvable
     configuration error.
 
@@ -1631,11 +1564,7 @@ def _handle_notion_stale_pages(
         else {}
     )
     _raw_skipped = config.get(_NOTION_CFG_SKIPPED_PAGE_IDS)
-    skipped: set[str] = (
-        {p for p in _raw_skipped if isinstance(p, str)}
-        if isinstance(_raw_skipped, list)
-        else set()
-    )
+    skipped: set[str] = {p for p in _raw_skipped if isinstance(p, str)} if isinstance(_raw_skipped, list) else set()
 
     not_found_set = set(not_found_page_ids)
     newly_quarantined: list[str] = []
@@ -1710,9 +1639,7 @@ def _handle_notion_stale_pages(
         if had_skips:
             raw_counter = config.get(_NOTION_CFG_PAGE_RECHECK_COUNTER)
             prior_counter = raw_counter if type(raw_counter) is int else 0
-            config[_NOTION_CFG_PAGE_RECHECK_COUNTER] = (
-                prior_counter + 1
-            ) % _NOTION_PAGE_RECHECK_EVERY
+            config[_NOTION_CFG_PAGE_RECHECK_COUNTER] = (prior_counter + 1) % _NOTION_PAGE_RECHECK_EVERY
     else:
         config.pop(_NOTION_CFG_PAGE_RECHECK_COUNTER, None)
 
@@ -1977,9 +1904,7 @@ async def reset_stale_syncs(db: AsyncSession) -> int:
     # Prefer the dedicated heartbeat; fall back to ``last_synced_at`` so
     # rows written before the heartbeat column existed (or a sync that
     # died before its first beat) are still recoverable.
-    liveness = func.coalesce(
-        KBSyncSource.sync_heartbeat_at, KBSyncSource.last_synced_at
-    )
+    liveness = func.coalesce(KBSyncSource.sync_heartbeat_at, KBSyncSource.last_synced_at)
     result = await db.execute(
         select(KBSyncSource)
         .where(
@@ -1996,8 +1921,7 @@ async def reset_stale_syncs(db: AsyncSession) -> int:
     # human-readable message.
     stale_minutes = max(1, math.ceil(stale_window.total_seconds() / 60))
     stale_error_message = (
-        f"{SYNC_STALLED_PREFIX}{stale_minutes} min) — "
-        "reset automatically. Use Force Re-sync to try again."
+        f"{SYNC_STALLED_PREFIX}{stale_minutes} min) — reset automatically. Use Force Re-sync to try again."
     )
     stale_cap = settings.kb_sync_stale_retry_max_delay_seconds
     quarantine_threshold = settings.kb_sync_stale_quarantine_threshold
@@ -2044,8 +1968,7 @@ async def reset_stale_syncs(db: AsyncSession) -> int:
                 max_delay_override=stale_cap,
             )
             logger.warning(
-                "Reset stale sync source %s (type=%s, kb_id=%s) — was stuck "
-                "in 'syncing' (stale_count=%d)",
+                "Reset stale sync source %s (type=%s, kb_id=%s) — was stuck in 'syncing' (stale_count=%d)",
                 source.id,
                 source.source_type,
                 source.knowledge_base_id,
@@ -2258,9 +2181,7 @@ async def process_scheduled_kb_syncs(db: AsyncSession) -> int:
                 )
                 continue
 
-            kb_result = await db.execute(
-                select(KnowledgeBase).where(KnowledgeBase.id == kb_id)
-            )
+            kb_result = await db.execute(select(KnowledgeBase).where(KnowledgeBase.id == kb_id))
             kb = kb_result.scalar_one_or_none()
             if not kb:
                 continue
@@ -2297,11 +2218,7 @@ async def process_scheduled_kb_syncs(db: AsyncSession) -> int:
             )
 
             try:
-                user_id_str = (
-                    str(src_user_id)
-                    if src_user_id
-                    else str(kb.user_id) if kb.user_id else None
-                )
+                user_id_str = str(src_user_id) if src_user_id else str(kb.user_id) if kb.user_id else None
                 if not user_id_str:
                     if src_source_type in auth_free_source_types:
                         user_id_str = "system"
@@ -2311,9 +2228,7 @@ async def process_scheduled_kb_syncs(db: AsyncSession) -> int:
                             source_id_str,
                         )
                         continue
-                source_timeout_secs = _source_timeout_secs(
-                    source, default_timeout_secs=timeout_secs
-                )
+                source_timeout_secs = _source_timeout_secs(source, default_timeout_secs=timeout_secs)
 
                 try:
                     await asyncio.wait_for(
@@ -2328,8 +2243,7 @@ async def process_scheduled_kb_syncs(db: AsyncSession) -> int:
                     )
                 except TimeoutError:
                     logger.error(
-                        "KB sync for source %s (%s) on KB '%s' (%s) timed out "
-                        "after %ss",
+                        "KB sync for source %s (%s) on KB '%s' (%s) timed out after %ss",
                         source_id_str,
                         src_source_type,
                         kb_name,
@@ -2343,9 +2257,7 @@ async def process_scheduled_kb_syncs(db: AsyncSession) -> int:
                     # cancellation can leave the prior ORM object / session in
                     # a bad state, so load a fresh instance to record against.
                     try:
-                        src_result = await db.execute(
-                            select(KBSyncSource).where(KBSyncSource.id == src_id)
-                        )
+                        src_result = await db.execute(select(KBSyncSource).where(KBSyncSource.id == src_id))
                         timed_out_src = src_result.scalar_one_or_none()
                     except Exception:
                         timed_out_src = None
@@ -2370,19 +2282,13 @@ async def process_scheduled_kb_syncs(db: AsyncSession) -> int:
                             db,
                             timed_out_src,
                             kb_id=kb_id,
-                            prior_failure_count=timed_out_src.sync_failure_count
-                            or 0,
-                            prior_perm_fail_count=getattr(
-                                timed_out_src, "sync_perm_fail_count", 0
-                            )
-                            or 0,
+                            prior_failure_count=timed_out_src.sync_failure_count or 0,
+                            prior_perm_fail_count=getattr(timed_out_src, "sync_perm_fail_count", 0) or 0,
                             error_message=timeout_error,
                             activity_detail=timeout_error,
                             source_id=source_id_str,
                             source_type=src_source_type,
-                            source_user_id=(
-                                str(_timeout_src_user) if _timeout_src_user else None
-                            ),
+                            source_user_id=(str(_timeout_src_user) if _timeout_src_user else None),
                         )
                 await db.commit()
                 count += 1

@@ -12,7 +12,6 @@ from __future__ import annotations
 import uuid
 
 import pytest
-
 from app.api.v1.mcp_endpoint import GLOBAL_KEY_CALLER
 from app.services import integration_tools
 
@@ -57,7 +56,10 @@ async def test_a_user_caller_still_gets_one(monkeypatch):
     monkeypatch.setattr("app.core.xtm_auth.issue_xtm_jwt", _issue)
     user_id = uuid.uuid4()
 
-    assert await integration_tools._generate_platform_jwt(_OneEmailDB(), str(user_id), "https://opencti.example") == "token"
+    assert (
+        await integration_tools._generate_platform_jwt(_OneEmailDB(), str(user_id), "https://opencti.example")
+        == "token"
+    )
     assert signed == [
         {"user_id": user_id, "user_email": "analyst@example.com", "audience_url": "https://opencti.example"}
     ]

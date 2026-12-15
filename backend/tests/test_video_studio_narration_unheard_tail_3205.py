@@ -21,8 +21,8 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-
-from app.services.video_studio import narration_tail, render, stitch, voice, voice_check, voice_recheck
+from app.services.video_studio import (narration_tail, render, stitch, voice,
+                                       voice_check, voice_recheck)
 
 RATE = stitch.MIX_RATE
 TEXT = "Each finding is proof, not a guess."

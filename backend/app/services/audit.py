@@ -24,14 +24,13 @@ import logging
 import uuid
 from typing import Any
 
-from fastapi import Request
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.undeclared_proxy import report_undeclared_proxy
 from app.core.utils import request_client_ip
 from app.models.audit_log import AuditLog
 from app.models.user import User
+from fastapi import Request
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -271,9 +270,7 @@ async def _log_security_event_of_deleted_user(
     owner_id = None
     if agent_uuid is not None:
         owner_id = (
-            await db.execute(
-                select(User.id).join(Agent, Agent.user_id == User.id).where(Agent.id == agent_uuid)
-            )
+            await db.execute(select(User.id).join(Agent, Agent.user_id == User.id).where(Agent.id == agent_uuid))
         ).scalar_one_or_none()
     if owner_id is None:
         logger.warning(

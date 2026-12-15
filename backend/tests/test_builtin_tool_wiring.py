@@ -11,9 +11,10 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.services.builtin_tool_catalog import build_builtin_tool_member_catalog
-from app.services.builtin_tool_wiring import GROUP_SUB_SUITES, SUB_SUITE_GROUP, group_sub_suite_functions
+from app.services.builtin_tool_wiring import (GROUP_SUB_SUITES,
+                                              SUB_SUITE_GROUP,
+                                              group_sub_suite_functions)
 
 _Members = dict[str, list[dict[str, Any]]]
 

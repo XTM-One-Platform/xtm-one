@@ -24,24 +24,10 @@ import logging
 from app.core.module_versions import RegisteredVersionFn, version_answer
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._common import (
-    _UUID,
-    COVERAGE_BUCKETS,
-    OFFSET_PROP,
-    STRENGTH_RUNGS,
-    TENANT_PROP,
-    _client,
-    _client_only_hint,
-    _fmt_control,
-    _fmt_framework,
-    _grc_link,
-    _one_line,
-    _page,
-    _quarantined,
-    _resolve_tenant,
-    _trpc,
-    _untrusted,
-)
+from ._common import (_UUID, COVERAGE_BUCKETS, OFFSET_PROP, STRENGTH_RUNGS,
+                      TENANT_PROP, _client, _client_only_hint, _fmt_control,
+                      _fmt_framework, _grc_link, _one_line, _page,
+                      _quarantined, _resolve_tenant, _trpc, _untrusted)
 
 logger = logging.getLogger(__name__)
 
@@ -146,11 +132,7 @@ def _fmt_edges(edges: list[dict]) -> list[str]:
 
     lines = []
     for function in sorted({e["function"] for e in edges if e.get("function")}):
-        live = [
-            e
-            for e in edges
-            if e.get("function") == function and e.get("state") != "removed"
-        ]
+        live = [e for e in edges if e.get("function") == function and e.get("state") != "removed"]
         if live:
             lines.append(
                 f"  MITRE techniques, {function} ({len(live)}): "
@@ -160,9 +142,7 @@ def _fmt_edges(edges: list[dict]) -> list[str]:
     return lines
 
 
-def _technique_refusal(
-    action: str, function: str, label: str, edge: dict | None
-) -> str | None:
+def _technique_refusal(action: str, function: str, label: str, edge: dict | None) -> str | None:
     """Why OpenCRQ would refuse (with an unmapped 500) the change of a technique, or ``None``."""
     state = edge.get("state") if edge else None
     if action == "add" and edge:
@@ -175,15 +155,11 @@ def _technique_refusal(
         return f"{label} is already covered for {function} ({origin}): nothing to add."
     if action == "remove" and (not edge or state == "removed"):
         if edge:
-            return (
-                f"{label} is already removed from {function} for this tenant: "
-                "action=restore brings it back."
-            )
+            return f"{label} is already removed from {function} for this tenant: action=restore brings it back."
         return f"{label} is not covered by this capability for {function}: nothing to remove."
     if action == "restore" and state != "removed":
         return (
-            f"{label} is not removed from {function}: only a catalogue technique "
-            "this tenant removed can be restored."
+            f"{label} is not removed from {function}: only a catalogue technique this tenant removed can be restored."
         )
     return None
 
@@ -196,10 +172,7 @@ def _fmt_capability_event(e: dict) -> str:
     ):
         old, new, mode = e.get(old_key), e.get(new_key), e.get(mode_key)
         if old != new:
-            changes.append(
-                f"{axis} {old or 'unset'} -> {new or 'unset'}"
-                + (f" ({mode})" if mode else "")
-            )
+            changes.append(f"{axis} {old or 'unset'} -> {new or 'unset'}" + (f" ({mode})" if mode else ""))
         elif mode:
             changes.append(f"{axis} now {mode}")
     sources = list(
@@ -229,9 +202,7 @@ def register(
     registered_version_fn: RegisteredVersionFn | None = None,
 ) -> list[ToolDefinition]:
     async def list_opencrq_tenants() -> str:
-        tenants, err = await _trpc(
-            base_url, headers, "tenants.getTenants", "list tenants"
-        )
+        tenants, err = await _trpc(base_url, headers, "tenants.getTenants", "list tenants")
         if err:
             return err
         tenants = tenants or []
@@ -248,8 +219,11 @@ def register(
         if err:
             return err
         orgs, err = await _trpc(
-            base_url, headers, "organizations.getOrganizations",
-            "list organizations", tenant_id=tenant,
+            base_url,
+            headers,
+            "organizations.getOrganizations",
+            "list organizations",
+            tenant_id=tenant,
         )
         if err:
             return err
@@ -261,9 +235,7 @@ def register(
             entry = f"- {_one_line(o.get('name'), 200, '?')} (id: {o.get('id')})"
             link = _grc_link(base_url, tenant, "organization", o.get("id"))
             lines.append(entry + (f"\n{link}" if link else ""))
-        return _quarantined(
-            f"Organizations ({len(orgs)}) in tenant {tenant}:", "\n".join(lines), "organizations"
-        )
+        return _quarantined(f"Organizations ({len(orgs)}) in tenant {tenant}:", "\n".join(lines), "organizations")
 
     async def get_opencrq_organization(organization_id: str = "", tenant_id: str = "") -> str:
         organization_id = (organization_id or "").strip()
@@ -294,19 +266,24 @@ def register(
 
     async def list_opencrq_frameworks(tenant_id: str = "") -> str:
         async with _client(headers, timeout=30) as client:
-            tenant, err = await _resolve_tenant(
-                base_url, headers, tenant_id, client=client
-            )
+            tenant, err = await _resolve_tenant(base_url, headers, tenant_id, client=client)
             if err:
                 return err
             catalog, catalog_err = await _trpc(
-                base_url, headers, "complianceAssessments.getFrameworks",
+                base_url,
+                headers,
+                "complianceAssessments.getFrameworks",
                 "list assessment catalog frameworks",
-                tenant_id=tenant, client=client,
+                tenant_id=tenant,
+                client=client,
             )
             drata, drata_err = await _trpc(
-                base_url, headers, "drata.getFrameworks",
-                "list Drata frameworks", tenant_id=tenant, client=client,
+                base_url,
+                headers,
+                "drata.getFrameworks",
+                "list Drata frameworks",
+                tenant_id=tenant,
+                client=client,
             )
         if catalog_err and drata_err:
             return f"{catalog_err}\n{drata_err}"
@@ -342,10 +319,7 @@ def register(
                 sections.append(
                     _quarantined(
                         f"{title} ({len(rows)}) - {hint}:",
-                        "\n\n".join(
-                            _fmt_framework(f, base_url, tenant, source=source)
-                            for f in rows[:30]
-                        ),
+                        "\n\n".join(_fmt_framework(f, base_url, tenant, source=source) for f in rows[:30]),
                         f"frameworks ({title.lower()})",
                     )
                 )
@@ -355,14 +329,17 @@ def register(
         if not framework_id:
             return "framework_id is required."
         async with _client(headers, timeout=30) as client:
-            tenant, err = await _resolve_tenant(
-                base_url, headers, tenant_id, client=client
-            )
+            tenant, err = await _resolve_tenant(base_url, headers, tenant_id, client=client)
             if err:
                 return err
             framework, err = await _trpc(
-                base_url, headers, "drata.getFramework", "get Drata framework",
-                input={"id": framework_id}, tenant_id=tenant, client=client,
+                base_url,
+                headers,
+                "drata.getFramework",
+                "get Drata framework",
+                input={"id": framework_id},
+                tenant_id=tenant,
+                client=client,
             )
             if err:
                 return err
@@ -372,13 +349,14 @@ def register(
                     "framework (Drata mirror)",
                 )
             catalog, catalog_err = await _trpc(
-                base_url, headers, "complianceAssessments.getFrameworks",
+                base_url,
+                headers,
+                "complianceAssessments.getFrameworks",
                 "list assessment catalog frameworks",
-                tenant_id=tenant, client=client,
+                tenant_id=tenant,
+                client=client,
             )
-        if not catalog_err and any(
-            f.get("id") == framework_id for f in catalog or []
-        ):
+        if not catalog_err and any(f.get("id") == framework_id for f in catalog or []):
             return (
                 f"Framework {framework_id} belongs to the assessment catalog, "
                 "not the Drata mirror. Its compliance assessments: "
@@ -386,9 +364,7 @@ def register(
             )
         return f"Framework {framework_id} not found in the Drata mirror."
 
-    async def list_opencrq_framework_requirements(
-        framework_id: str = "", offset: int = 0, tenant_id: str = ""
-    ) -> str:
+    async def list_opencrq_framework_requirements(framework_id: str = "", offset: int = 0, tenant_id: str = "") -> str:
         if not framework_id:
             return "framework_id is required."
         if offset < 0:
@@ -397,9 +373,12 @@ def register(
         if err:
             return err
         requirements, err = await _trpc(
-            base_url, headers, "drata.getRequirements",
+            base_url,
+            headers,
+            "drata.getRequirements",
             "list Drata framework requirements",
-            input={"frameworkId": framework_id}, tenant_id=tenant,
+            input={"frameworkId": framework_id},
+            tenant_id=tenant,
         )
         if err:
             return err
@@ -425,17 +404,18 @@ def register(
             more,
         )
 
-    async def list_opencrq_control_capabilities(
-        tenant_id: str = "", search: str = "", offset: int = 0
-    ) -> str:
+    async def list_opencrq_control_capabilities(tenant_id: str = "", search: str = "", offset: int = 0) -> str:
         if offset < 0:
             return "offset must be >= 0."
         tenant, err = await _resolve_tenant(base_url, headers, tenant_id)
         if err:
             return err
         capabilities, err = await _trpc(
-            base_url, headers, "controlCapabilities.getControlCapabilities",
-            "list control capabilities", tenant_id=tenant,
+            base_url,
+            headers,
+            "controlCapabilities.getControlCapabilities",
+            "list control capabilities",
+            tenant_id=tenant,
         )
         if err:
             return err
@@ -475,34 +455,41 @@ def register(
         if not capability_id:
             return "capability_id is required."
         async with _client(headers, timeout=30) as client:
-            tenant, err = await _resolve_tenant(
-                base_url, headers, tenant_id, client=client
-            )
+            tenant, err = await _resolve_tenant(base_url, headers, tenant_id, client=client)
             if err:
                 return err
             capability, err = await _trpc(
-                base_url, headers, "controlCapabilities.getControlCapability",
+                base_url,
+                headers,
+                "controlCapabilities.getControlCapability",
                 "get control capability",
-                input={"id": capability_id}, tenant_id=tenant, client=client,
+                input={"id": capability_id},
+                tenant_id=tenant,
+                client=client,
             )
             if err:
                 return err
             if not capability:
                 return f"Control capability {capability_id} not found."
             scenarios, scenarios_err = await _trpc(
-                base_url, headers,
+                base_url,
+                headers,
                 "controlCapabilities.getControlCapabilityRiskScenarios",
                 "list capability risk scenarios",
-                input={"id": capability_id}, tenant_id=tenant, client=client,
+                input={"id": capability_id},
+                tenant_id=tenant,
+                client=client,
             )
             postures, posture_err = [], None
             if organization_id:
                 postures, posture_err = await _trpc(
-                    base_url, headers,
+                    base_url,
+                    headers,
                     "controlCapabilities.getResolvedControlPosture",
                     "get scope control posture",
                     input={"organizationId": organization_id},
-                    tenant_id=tenant, client=client,
+                    tenant_id=tenant,
+                    client=client,
                 )
         out = _fmt_control(capability, base_url, tenant)
         notes: list[str] = []
@@ -580,7 +567,9 @@ def register(
         if err:
             return err
         _, err = await _trpc(
-            base_url, headers, "controlCapabilities.upsertAssessment",
+            base_url,
+            headers,
+            "controlCapabilities.upsertAssessment",
             "update control capability assessment",
             input={
                 "capabilityId": capability_id,
@@ -596,15 +585,9 @@ def register(
             return _client_only_hint(err)
         changes = []
         if any(declared.values()):
-            changes.append(
-                f"declared {', '.join(f'{k} {v}' for k, v in declared.items() if v)}, "
-                "now manual"
-            )
+            changes.append(f"declared {', '.join(f'{k} {v}' for k, v in declared.items() if v)}, now manual")
         if reattach:
-            changes.append(
-                f"re-attached {', '.join(reattach)} to "
-                f"{'its' if len(reattach) == 1 else 'their'} sources"
-            )
+            changes.append(f"re-attached {', '.join(reattach)} to {'its' if len(reattach) == 1 else 'their'} sources")
         return f"Control capability {capability_id}: {'; '.join(changes)}."
 
     async def manage_opencrq_scope_control_posture(
@@ -680,7 +663,8 @@ def register(
             # The write replaces the whole overlay: an axis left out would
             # follow the tenant again, so the scope's own levels ride along.
             postures, err = await _trpc(
-                base_url, headers,
+                base_url,
+                headers,
                 "controlCapabilities.getResolvedControlPosture",
                 "get scope control posture",
                 input={"organizationId": organization_id},
@@ -729,8 +713,13 @@ def register(
         if err:
             return None, err
         return await _trpc(
-            base_url, headers, procedure, action,
-            input=payload, mutation=True, tenant_id=tenant,
+            base_url,
+            headers,
+            procedure,
+            action,
+            input=payload,
+            mutation=True,
+            tenant_id=tenant,
         )
 
     async def manage_opencrq_capability_techniques(
@@ -754,17 +743,19 @@ def register(
         if action != "reset" and not technique_id:
             return "technique_id is required (an ATT&CK ID like T1059, or the technique UUID)."
         async with _client(headers, timeout=30) as client:
-            tenant, err = await _resolve_tenant(
-                base_url, headers, tenant_id, client=client
-            )
+            tenant, err = await _resolve_tenant(base_url, headers, tenant_id, client=client)
             if err:
                 return err
             if action == "reset":
                 _, err = await _trpc(
-                    base_url, headers, "controlCapabilities.resetTechniqueOverrides",
+                    base_url,
+                    headers,
+                    "controlCapabilities.resetTechniqueOverrides",
                     "reset capability technique overrides",
                     input={"capabilityId": capability_id, "function": function},
-                    mutation=True, tenant_id=tenant, client=client,
+                    mutation=True,
+                    tenant_id=tenant,
+                    client=client,
                 )
                 if err:
                     return _client_only_hint(err)
@@ -778,10 +769,13 @@ def register(
                 technique_uuid = technique_id.lower()
             else:
                 found, err = await _trpc(
-                    base_url, headers, "mitreAttack.getTechniqueByExternalId",
+                    base_url,
+                    headers,
+                    "mitreAttack.getTechniqueByExternalId",
                     "get MITRE technique",
                     input={"externalId": technique_id.upper()},
-                    tenant_id=tenant, client=client,
+                    tenant_id=tenant,
+                    client=client,
                 )
                 if err:
                     return err
@@ -790,9 +784,13 @@ def register(
                 technique = found
                 technique_uuid = str(found["id"]).lower()
             capability, err = await _trpc(
-                base_url, headers, "controlCapabilities.getControlCapability",
+                base_url,
+                headers,
+                "controlCapabilities.getControlCapability",
                 "get control capability",
-                input={"id": capability_id}, tenant_id=tenant, client=client,
+                input={"id": capability_id},
+                tenant_id=tenant,
+                client=client,
             )
             if err:
                 return err
@@ -802,16 +800,19 @@ def register(
                 (
                     e
                     for e in capability.get("edges") or []
-                    if str(e.get("techniqueId", "")).lower() == technique_uuid
-                    and e.get("function") == function
+                    if str(e.get("techniqueId", "")).lower() == technique_uuid and e.get("function") == function
                 ),
                 None,
             )
             if action == "add" and not technique and not edge:
                 # A UUID the catalogue does not hold comes back from the mutation as an opaque 500.
                 rows, err = await _trpc(
-                    base_url, headers, "mitreAttack.getTechniques",
-                    "list MITRE techniques", tenant_id=tenant, client=client,
+                    base_url,
+                    headers,
+                    "mitreAttack.getTechniques",
+                    "list MITRE techniques",
+                    tenant_id=tenant,
+                    client=client,
                 )
                 if err:
                     return err
@@ -830,7 +831,8 @@ def register(
             if refusal:
                 return refusal
             _, err = await _trpc(
-                base_url, headers,
+                base_url,
+                headers,
                 _TECHNIQUE_PROCEDURES[action],
                 f"{action} capability technique",
                 input={
@@ -838,7 +840,9 @@ def register(
                     "techniqueId": technique_uuid,
                     "function": function,
                 },
-                mutation=True, tenant_id=tenant, client=client,
+                mutation=True,
+                tenant_id=tenant,
+                client=client,
             )
             if err:
                 return _client_only_hint(err)
@@ -848,10 +852,7 @@ def register(
         if action == "restore":
             return f"{prefix}{label} is back on {function}, as the catalogue recommends."
         if edge and edge.get("state") == "added":
-            return (
-                f"{prefix}{label}, which this tenant had added, is erased from {function}: "
-                "it cannot be restored."
-            )
+            return f"{prefix}{label}, which this tenant had added, is erased from {function}: it cannot be restored."
         return (
             f"{prefix}{label} is removed from {function} for this tenant; the catalogue "
             "still recommends it, and action=restore brings it back."
@@ -873,16 +874,16 @@ def register(
         if err:
             return err
         if framework_id:
-            procedure, params = "drata.getControlsForFramework", {
-                "frameworkId": framework_id
-            }
+            procedure, params = "drata.getControlsForFramework", {"frameworkId": framework_id}
         else:
-            procedure, params = "drata.getControlsForRequirement", {
-                "requirementId": requirement_id
-            }
+            procedure, params = "drata.getControlsForRequirement", {"requirementId": requirement_id}
         controls, err = await _trpc(
-            base_url, headers, procedure, "list Drata controls",
-            input=params, tenant_id=tenant,
+            base_url,
+            headers,
+            procedure,
+            "list Drata controls",
+            input=params,
+            tenant_id=tenant,
         )
         if err:
             return err
@@ -908,18 +909,19 @@ def register(
             )
         return _quarantined(f"Drata controls ({len(controls)}):", "\n".join(lines), "Drata controls", more)
 
-    async def get_opencrq_control_capability_history(
-        capability_id: str = "", tenant_id: str = ""
-    ) -> str:
+    async def get_opencrq_control_capability_history(capability_id: str = "", tenant_id: str = "") -> str:
         if not capability_id:
             return "capability_id is required."
         tenant, err = await _resolve_tenant(base_url, headers, tenant_id)
         if err:
             return err
         events, err = await _trpc(
-            base_url, headers, "controlCapabilities.getCapabilityEvents",
+            base_url,
+            headers,
+            "controlCapabilities.getCapabilityEvents",
             "get control capability history",
-            input={"capabilityId": capability_id}, tenant_id=tenant,
+            input={"capabilityId": capability_id},
+            tenant_id=tenant,
         )
         if err:
             return err
@@ -954,16 +956,10 @@ def register(
     executor.register("get_opencrq_organization", get_opencrq_organization)
     executor.register("list_opencrq_frameworks", list_opencrq_frameworks)
     executor.register("get_opencrq_framework", get_opencrq_framework)
-    executor.register(
-        "list_opencrq_framework_requirements", list_opencrq_framework_requirements
-    )
+    executor.register("list_opencrq_framework_requirements", list_opencrq_framework_requirements)
     executor.register("list_opencrq_drata_controls", list_opencrq_drata_controls)
-    executor.register(
-        "list_opencrq_control_capabilities", list_opencrq_control_capabilities
-    )
-    executor.register(
-        "get_opencrq_control_capability", get_opencrq_control_capability
-    )
+    executor.register("list_opencrq_control_capabilities", list_opencrq_control_capabilities)
+    executor.register("get_opencrq_control_capability", get_opencrq_control_capability)
     executor.register(
         "update_opencrq_control_capability_assessment",
         update_opencrq_control_capability_assessment,
@@ -1101,10 +1097,7 @@ def register(
                     },
                     "requirement_id": {
                         "type": "string",
-                        "description": (
-                            "Drata requirement UUID "
-                            "(list_opencrq_framework_requirements)."
-                        ),
+                        "description": ("Drata requirement UUID (list_opencrq_framework_requirements)."),
                     },
                     **OFFSET_PROP,
                     **_tenant_prop,
@@ -1151,10 +1144,7 @@ def register(
                 "properties": {
                     "capability_id": {
                         "type": "string",
-                        "description": (
-                            "Control capability UUID "
-                            "(list_opencrq_control_capabilities)."
-                        ),
+                        "description": ("Control capability UUID (list_opencrq_control_capabilities)."),
                     },
                     "organization_id": {
                         "type": "string",
@@ -1188,17 +1178,13 @@ def register(
                 "properties": {
                     "capability_id": {
                         "type": "string",
-                        "description": (
-                            "Control capability UUID "
-                            "(list_opencrq_control_capabilities)."
-                        ),
+                        "description": ("Control capability UUID (list_opencrq_control_capabilities)."),
                     },
                     "strength": {
                         "type": "string",
                         "enum": STRENGTH_RUNGS,
                         "description": (
-                            "Strength rung; get_opencrq_control_capability "
-                            "gives the meaning of each rung."
+                            "Strength rung; get_opencrq_control_capability gives the meaning of each rung."
                         ),
                     },
                     "coverage": {
@@ -1252,17 +1238,11 @@ def register(
                     "action": {"type": "string", "enum": _POSTURE_ACTIONS},
                     "organization_id": {
                         "type": "string",
-                        "description": (
-                            "Organization (scope) UUID "
-                            "(list_opencrq_organizations)."
-                        ),
+                        "description": ("Organization (scope) UUID (list_opencrq_organizations)."),
                     },
                     "capability_id": {
                         "type": "string",
-                        "description": (
-                            "Control capability UUID "
-                            "(list_opencrq_control_capabilities)."
-                        ),
+                        "description": ("Control capability UUID (list_opencrq_control_capabilities)."),
                     },
                     "strength": {
                         "type": "string",
@@ -1323,10 +1303,7 @@ def register(
                     "action": {"type": "string", "enum": _TECHNIQUE_ACTIONS},
                     "capability_id": {
                         "type": "string",
-                        "description": (
-                            "Control capability UUID "
-                            "(list_opencrq_control_capabilities)."
-                        ),
+                        "description": ("Control capability UUID (list_opencrq_control_capabilities)."),
                     },
                     "function": {
                         "type": "string",
@@ -1361,10 +1338,7 @@ def register(
                 "properties": {
                     "capability_id": {
                         "type": "string",
-                        "description": (
-                            "Control capability UUID "
-                            "(list_opencrq_control_capabilities)."
-                        ),
+                        "description": ("Control capability UUID (list_opencrq_control_capabilities)."),
                     },
                     **_tenant_prop,
                 },

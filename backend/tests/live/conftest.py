@@ -11,7 +11,6 @@ from __future__ import annotations
 import logging
 
 import pytest
-
 from tests.live.live_llm_support import scrub_report, scrubbing_record_factory
 
 

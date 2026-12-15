@@ -53,11 +53,10 @@ import uuid
 from datetime import UTC, date, datetime
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import insert as pg_insert
-
 from app.core.redis import decr_if_positive, redis_client
 from app.core.utils import format_exception_message
 from app.models.agentic_execution import SOURCE_MAX_LENGTH
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 logger = logging.getLogger(__name__)
 
@@ -213,11 +212,7 @@ async def flush_agentic_executions() -> int:
     # Collapse by Redis key first: SCAN may return the same key more than once
     # (it guarantees no misses, not no duplicates), and counting a key twice
     # would inflate the bucket.
-    snapshot: dict[str, str] = {
-        key: val
-        for key, val in zip(keys, values, strict=True)
-        if val is not None
-    }
+    snapshot: dict[str, str] = {key: val for key, val in zip(keys, values, strict=True) if val is not None}
 
     # Then aggregate into storage buckets, normalizing ``source`` to the DB
     # column width BEFORE it becomes part of the bucket key. Two sources that
@@ -262,9 +257,7 @@ async def flush_agentic_executions() -> int:
         stmt = stmt.on_conflict_do_update(
             index_elements=["day", "source"],
             set_={
-                "count": sa.func.greatest(
-                    AgenticExecutionDaily.__table__.c.count, stmt.excluded.count
-                ),
+                "count": sa.func.greatest(AgenticExecutionDaily.__table__.c.count, stmt.excluded.count),
                 "updated_at": stmt.excluded.updated_at,
             },
         )

@@ -14,7 +14,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_signal_purge as purge
 
 ADMIN = uuid.UUID("00000000-0000-4000-8000-000000000001")

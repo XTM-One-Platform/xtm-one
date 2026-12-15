@@ -8,13 +8,9 @@ returned as it is, a larger one is cut to fit, its fields kept.
 import json
 
 import pytest
-
-from app.services.flow_runner import (
-    FLOW_RUNNER_RESULT_MAX_BYTES,
-    FLOW_RUNNER_RESULT_TRUNCATED_KEY,
-    _json_bytes,
-    bound_runner_result,
-)
+from app.services.flow_runner import (FLOW_RUNNER_RESULT_MAX_BYTES,
+                                      FLOW_RUNNER_RESULT_TRUNCATED_KEY,
+                                      _json_bytes, bound_runner_result)
 
 LIMIT = FLOW_RUNNER_RESULT_MAX_BYTES
 
@@ -94,7 +90,5 @@ def test_a_result_nothing_can_be_cut_from_is_reduced_to_its_note():
 
     bounded = bound_runner_result(result)
 
-    assert bounded == {
-        FLOW_RUNNER_RESULT_TRUNCATED_KEY: {"original_bytes": _json_bytes(result), "limit_bytes": LIMIT}
-    }
+    assert bounded == {FLOW_RUNNER_RESULT_TRUNCATED_KEY: {"original_bytes": _json_bytes(result), "limit_bytes": LIMIT}}
     json.dumps(bounded)

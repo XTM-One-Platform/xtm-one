@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from croniter import croniter
-
-from app.agents.builtin_agents import BUILTIN_AGENTS, BUILTIN_ASSIGNMENTS, CTEM_F2_ASSIGNMENTS
-from app.agents.builtin_fleets import BUILTIN_FLEETS, CTEM_VULN_PRIORITIZATION_FLEET
+from app.agents.builtin_agents import (BUILTIN_AGENTS, BUILTIN_ASSIGNMENTS,
+                                       CTEM_F2_ASSIGNMENTS)
+from app.agents.builtin_fleets import (BUILTIN_FLEETS,
+                                       CTEM_VULN_PRIORITIZATION_FLEET)
 from app.agents.builtin_roi_units import BUILTIN_ROI_UNITS
 from app.agents.seed import _resolve_seed_content, _resolve_seed_schema
 from app.services import opencti_trigger_provisioning as prov
+from croniter import croniter
 
 _ORCH = "ctem-vuln-prioritization-orchestrator"
 _TRIAGE = "ctem-vuln-triage-analyst"

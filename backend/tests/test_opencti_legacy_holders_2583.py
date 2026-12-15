@@ -6,7 +6,6 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import opencti_trigger_provisioning as prov
 from tests.test_opencti_trigger_provisioning import FakeOpenCTI
 
@@ -77,8 +76,10 @@ async def test_a_retired_holder_removes_its_objects_and_keeps_a_tombstone(monkey
 
 
 def test_the_retired_holders_are_the_two_threat_response_intakes() -> None:
-    from app.agents.builtin_agents import CTEM_F1_PIR_INTAKE, CTEM_F1_THREAT_INTAKE
-    from app.services.ctem_platform_sources import HOLDER_ASSIGNMENTS, RETIRED_HOLDERS
+    from app.agents.builtin_agents import (CTEM_F1_PIR_INTAKE,
+                                           CTEM_F1_THREAT_INTAKE)
+    from app.services.ctem_platform_sources import (HOLDER_ASSIGNMENTS,
+                                                    RETIRED_HOLDERS)
 
     assert set(RETIRED_HOLDERS) == {
         ("ctem-threat-response-orchestrator", CTEM_F1_THREAT_INTAKE),

@@ -26,9 +26,8 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-from fastapi import HTTPException
-
 from app.api.v1 import integration_github_webhooks as webhooks
+from fastapi import HTTPException
 
 
 class _GitHub:

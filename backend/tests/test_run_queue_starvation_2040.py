@@ -7,7 +7,6 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-
 from app.services import run_queue_starvation as starvation
 
 NOW = datetime(2026, 11, 25, 6, 0, tzinfo=UTC)

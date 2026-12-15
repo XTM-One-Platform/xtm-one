@@ -29,9 +29,7 @@ def corrupt_member(raw: bytes, name: str, how: str) -> bytes:
     info = zipfile.ZipFile(io.BytesIO(raw)).getinfo(name)
     local = info.header_offset
     central = out.find(b"PK\x01\x02")
-    while bytes(
-        out[central + 46 : central + 46 + struct.unpack_from("<H", out, central + 28)[0]]
-    ).decode() != name:
+    while bytes(out[central + 46 : central + 46 + struct.unpack_from("<H", out, central + 28)[0]]).decode() != name:
         central = out.find(b"PK\x01\x02", central + 4)
     if how == "damaged stream":
         start = local + 30 + struct.unpack_from("<H", out, local + 26)[0] + struct.unpack_from("<H", out, local + 28)[0]

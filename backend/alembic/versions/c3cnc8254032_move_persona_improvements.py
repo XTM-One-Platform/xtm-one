@@ -36,10 +36,9 @@ import uuid
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-from sqlalchemy.dialects import postgresql
-
 from alembic import op
 from app.core.migration_ddl import set_lock_timeout
+from sqlalchemy.dialects import postgresql
 
 revision: str = "c3cnc8254032"
 down_revision: str | Sequence[str] | None = "c3cnc8254031"
@@ -60,8 +59,7 @@ def _has_table(conn, name: str) -> bool:
     return bool(
         conn.execute(
             sa.text(
-                "SELECT 1 FROM information_schema.tables "
-                "WHERE table_schema = current_schema() AND table_name = :n"
+                "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = :n"
             ),
             {"n": name},
         ).scalar()
@@ -118,9 +116,7 @@ _MOVABLE = f"""
 """
 
 _OPEN = "status IN ('pending_approval', 'watching')"
-_SETTLED_IDS = (
-    f"SELECT id FROM {_TABLE} WHERE {_MOVABLE} AND NOT ({_OPEN}) AND id > :after ORDER BY id LIMIT {_BATCH}"  # noqa: S608
-)
+_SETTLED_IDS = f"SELECT id FROM {_TABLE} WHERE {_MOVABLE} AND NOT ({_OPEN}) AND id > :after ORDER BY id LIMIT {_BATCH}"  # noqa: S608
 _OPEN_IDS = f"SELECT id FROM {_TABLE} WHERE {_MOVABLE} AND {_OPEN} AND id > :after ORDER BY id LIMIT {_BATCH}"  # noqa: S608
 
 _COPY_BACK = f"""
@@ -219,9 +215,7 @@ def _create_legacy_table() -> None:
         sa.CheckConstraint(_in("status", _LEGACY_STATUSES), name="ck_persona_improvements_status_valid"),
         if_not_exists=True,
     )
-    op.create_index(
-        "ix_persona_improvements_agent_created", _LEGACY, ["agent_id", "created_at"], if_not_exists=True
-    )
+    op.create_index("ix_persona_improvements_agent_created", _LEGACY, ["agent_id", "created_at"], if_not_exists=True)
     op.create_index(
         "uq_persona_improvements_open",
         _LEGACY,

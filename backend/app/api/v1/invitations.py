@@ -9,16 +9,15 @@ registers with the email baked into the invite — it cannot be changed.
 Consumption happens via ``POST /api/v1/auth/register-with-invitation``.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
-from pydantic import BaseModel, EmailStr
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import require_admin
 from app.core.database import get_db
 from app.models.user import User
 from app.services import token_store
 from app.services.audit import log_audit
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from pydantic import BaseModel, EmailStr
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 router = APIRouter()
 
@@ -88,15 +87,9 @@ async def create_invitation(
     # Security, or INVITATION_EXPIRE_HOURS, which wins).
     from app.core.security_options import security_option
 
-    hours = (
-        body.expires_in_hours
-        if body.expires_in_hours is not None
-        else security_option("invitation_expire_hours")
-    )
+    hours = body.expires_in_hours if body.expires_in_hours is not None else security_option("invitation_expire_hours")
     if hours < 1 or hours > 720:
-        raise HTTPException(
-            status_code=400, detail="expires_in_hours must be between 1 and 720"
-        )
+        raise HTTPException(status_code=400, detail="expires_in_hours must be between 1 and 720")
 
     # Normalise the email for both the existing-user lookup and the
     # invitation-dedup lookup so the two checks agree on identity. Without
@@ -108,24 +101,20 @@ async def create_invitation(
     # case-different existing user. Stripping aligns with how
     # ``find_invitation_by_email`` already normalises (``.strip().lower()``).
     target_email = str(body.email).strip().lower()
-    exists = await db.execute(
-        select(User).where(func.lower(User.email) == target_email)
-    )
+    exists = await db.execute(select(User).where(func.lower(User.email) == target_email))
     if exists.scalar_one_or_none():
-        raise HTTPException(
-            status_code=409, detail="A user with this email already exists"
-        )
+        raise HTTPException(status_code=409, detail="A user with this email already exists")
 
     # Don't stack duplicate invitations: a valid pending invite already covers
     # this email. The admin can revoke it first if they want to resend.
     if await token_store.find_invitation_by_email(target_email):
         raise HTTPException(
             status_code=409,
-            detail="A pending invitation already exists for this email. "
-            "Revoke it before sending a new one.",
+            detail="A pending invitation already exists for this email. Revoke it before sending a new one.",
         )
 
-    from app.services.email import invitation_email, is_email_configured, send_email
+    from app.services.email import (invitation_email, is_email_configured,
+                                    send_email)
 
     # Refuse to create an invitation we can't deliver.  When the admin opts
     # into ``send_email=True`` (the UI default) but SMTP isn't configured,

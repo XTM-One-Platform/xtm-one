@@ -24,12 +24,11 @@ These tests pin:
 import uuid
 from types import SimpleNamespace
 
-import pytest
-from fastapi import BackgroundTasks
-
 import app.api.v1.settings as settings_module
+import pytest
 from app.api.v1.schemas.settings import GeneralAssistantConfigRequest
 from app.core.config import settings as app_settings
+from fastapi import BackgroundTasks
 
 
 class _Result:
@@ -50,9 +49,7 @@ class _MockSession:
 
     async def execute(self, statement):
         # The provider config lock returns nothing the endpoint reads.
-        if getattr(statement, "_for_update_arg", None) is not None or "pg_advisory" in str(
-            statement
-        ):
+        if getattr(statement, "_for_update_arg", None) is not None or "pg_advisory" in str(statement):
             return _Result(None)
         return self._results.pop(0)
 

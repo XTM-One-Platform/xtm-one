@@ -140,15 +140,14 @@ def records_busy_message() -> str:
 def _run_sync_failure(exc: BaseException) -> str:
     """The answer of a run_inventory_sync call that raised (#4190): busy, transient, or the class named."""
     from app.services.inventory import sync as osync
-    from app.services.inventory.asset_records import OrganizationAssetsBusyError
+    from app.services.inventory.asset_records import \
+        OrganizationAssetsBusyError
 
     if isinstance(exc, OrganizationAssetsBusyError):
         return f"Not queued: busy, {exc}. Nothing was changed."
     if osync.is_transient(exc):
         logger.warning("Organization sync queue failed transiently: %s", type(exc).__name__)
-        return (
-            f"Not queued: a transient error ({type(exc).__name__}); retry in a few minutes. Nothing was changed."
-        )
+        return f"Not queued: a transient error ({type(exc).__name__}); retry in a few minutes. Nothing was changed."
     logger.warning("Organization sync queue failed", exc_info=True)
     return f"Error: the sync could not be queued ({type(exc).__name__}). Say so; nothing was changed."
 
@@ -890,8 +889,9 @@ def build_organization_context_write_tools(
                     entity_type="organization_context_sync",
                     entity_id=sync.id,
                     entity_name=f"{sync.section} from {sync.source or 'every source'}",
-                    summary=f"Organization sync of {sync.section} queued to run now by agent "
-                    f"{agent_name or 'unknown'}"[:500],
+                    summary=f"Organization sync of {sync.section} queued to run now by agent {agent_name or 'unknown'}"[
+                        :500
+                    ],
                     details={"agent": agent_name, "queued_at": queued_at.isoformat()},
                 )
                 await db.commit()
@@ -924,7 +924,8 @@ def build_organization_context_write_tools(
 
     _import_sources = sorted({s for sources in SECTION_SOURCES.values() for s in sources})
     _section = {"type": "string", "enum": list(ROW_SECTIONS)}
-    from app.services.inventory.sync import ALL_SECTIONS, FREQUENCIES, SYNCABLE_SECTIONS
+    from app.services.inventory.sync import (ALL_SECTIONS, FREQUENCIES,
+                                             SYNCABLE_SECTIONS)
 
     definitions = [
         ToolDefinition(
@@ -932,8 +933,7 @@ def build_organization_context_write_tools(
             description=(
                 "Change the profile of your own or a tracked organization now, for the admin you act for (audited). "
                 "Read get_organization first; send each field's whole new value (a list replaces "
-                "the list) with its basis, validated as Settings > Organization does."
-                + SHARED_CONTEXT_CLAUSE
+                "the list) with its basis, validated as Settings > Organization does." + SHARED_CONTEXT_CLAUSE
             ),
             input_schema={
                 "type": "object",
@@ -1070,9 +1070,7 @@ def build_organization_context_write_tools(
         ),
         ToolDefinition(
             name=ORGANIZATION_UPDATE_SYNC_TOOL,
-            description=(
-                "Change a sync: only the fields passed change." + SHARED_CONTEXT_CLAUSE
-            ),
+            description=("Change a sync: only the fields passed change." + SHARED_CONTEXT_CLAUSE),
             input_schema={
                 "type": "object",
                 "properties": {
@@ -1112,7 +1110,8 @@ def build_organization_context_write_tools(
         ),
     ]
     # The tools a platform service of the profile declares (#1676): named and run there, wired here generically.
-    from app.services.organization.agent_tools import declared_organization_tools
+    from app.services.organization.agent_tools import \
+        declared_organization_tools
 
     for definition, handler in declared_organization_tools(
         admin=_admin, refusal=REFUSAL, shared_context_clause=SHARED_CONTEXT_CLAUSE

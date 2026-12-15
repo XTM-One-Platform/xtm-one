@@ -41,10 +41,24 @@ _ABBREVIATION = re.compile(
 )
 
 _EQUIVALENT = {
-    "‘": "'", "’": "'", "‚": "'", "‛": "'", "ʼ": "'", "`": "'",
-    "“": '"', "”": '"', "„": '"',
-    "‐": "-", "‑": "-", "‒": "-", "–": "-", "—": "-", "−": "-",
-    " ": " ", "​": "", "­": "",
+    "‘": "'",
+    "’": "'",
+    "‚": "'",
+    "‛": "'",
+    "ʼ": "'",
+    "`": "'",
+    "“": '"',
+    "”": '"',
+    "„": '"',
+    "‐": "-",
+    "‑": "-",
+    "‒": "-",
+    "–": "-",
+    "—": "-",
+    "−": "-",
+    " ": " ",
+    "​": "",
+    "­": "",
 }
 
 
@@ -155,8 +169,7 @@ def _pattern(quote: str, case_sensitive: bool = False) -> re.Pattern[str] | None
         for char in token:
             variants = {char, *(k for k, v in _EQUIVALENT.items() if v == char and v)}
             chars.append(
-                re.escape(char) if len(variants) == 1
-                else "[" + "".join(re.escape(v) for v in sorted(variants)) + "]"
+                re.escape(char) if len(variants) == 1 else "[" + "".join(re.escape(v) for v in sorted(variants)) + "]"
             )
         parts.append(r"(?:-?\r?\n|­)?".join(chars))
     left = r"(?<![0-9A-Za-z])" if cleaned[0].isalnum() else ""
@@ -234,10 +247,35 @@ def ground(text: str, quote: str, window: tuple[int, int] | None) -> tuple[int, 
 # entity of one family.
 _QUALIFIERS = frozenset(
     {
-        "the", "a", "an", "group", "groups", "gang", "team", "actor", "actors", "threat",
-        "ransomware", "malware", "backdoor", "trojan", "implant", "family", "tool", "toolkit",
-        "framework", "sector", "sectors", "industry", "industries", "campaign", "operation",
-        "botnet", "variant", "advanced", "persistent",
+        "the",
+        "a",
+        "an",
+        "group",
+        "groups",
+        "gang",
+        "team",
+        "actor",
+        "actors",
+        "threat",
+        "ransomware",
+        "malware",
+        "backdoor",
+        "trojan",
+        "implant",
+        "family",
+        "tool",
+        "toolkit",
+        "framework",
+        "sector",
+        "sectors",
+        "industry",
+        "industries",
+        "campaign",
+        "operation",
+        "botnet",
+        "variant",
+        "advanced",
+        "persistent",
     }
 )
 

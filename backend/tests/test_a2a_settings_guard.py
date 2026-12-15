@@ -88,7 +88,8 @@ def test_the_seeded_integrations_are_never_a2a():
 
 
 def test_a_bundle_provider_is_never_an_a2a_key():
-    from app.services.integration_bundle_manager import normalize_custom_provider_slug
+    from app.services.integration_bundle_manager import \
+        normalize_custom_provider_slug
 
     for key in ALL_A2A_PROVIDERS:
         assert normalize_custom_provider_slug(key) not in ALL_A2A_PROVIDERS
@@ -96,8 +97,8 @@ def test_a_bundle_provider_is_never_an_a2a_key():
 
 def test_a_declared_entry_is_never_an_a2a_provider():
     import pytest
-
-    from app.services.declared_integrations import DeclaredIntegrationError, validate_entry
+    from app.services.declared_integrations import (DeclaredIntegrationError,
+                                                    validate_entry)
 
     for key in ALL_A2A_PROVIDERS:
         with pytest.raises(DeclaredIntegrationError, match="A2A"):

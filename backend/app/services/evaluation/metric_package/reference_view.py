@@ -35,13 +35,11 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
 
-from app.services.evaluation.metric_package.availability import guard_package_call
+from app.services.evaluation.metric_package.availability import \
+    guard_package_call
 from app.services.evaluation.metric_package.families import STIX_BUNDLE
 from app.services.evaluation.metric_package.quality_adapter import (
-    QualityConfigError,
-    _parse_stix_prediction,
-    _parse_stix_reference,
-)
+    QualityConfigError, _parse_stix_prediction, _parse_stix_reference)
 
 
 @dataclass(frozen=True)
@@ -61,14 +59,12 @@ def _stix_backend() -> tuple[Any, Any] | None:
     backend cannot load (an image without ``libmagic``): the pages then say so."""
 
     def build() -> tuple[Any, Any] | None:
-        from app.evaluation_metrics.quality.families.stix_bundle.canonical import (
-            StixObjectTypeSelection,
-        )
+        from app.evaluation_metrics.quality.families.stix_bundle.canonical import \
+            StixObjectTypeSelection
 
         try:
-            from app.evaluation_metrics.quality.backends.stix_opencti import (
-                OpenCtiCanonicalizer,
-            )
+            from app.evaluation_metrics.quality.backends.stix_opencti import \
+                OpenCtiCanonicalizer
 
             return OpenCtiCanonicalizer(), StixObjectTypeSelection()
         except Exception:

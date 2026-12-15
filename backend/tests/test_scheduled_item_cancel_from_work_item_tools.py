@@ -12,10 +12,9 @@ from __future__ import annotations
 import uuid
 from types import SimpleNamespace
 
-import pytest
-
 import app.services.scheduled_work_items as swi
 import app.services.work_item as wi_service
+import pytest
 from app.services.builtin_tools import build_work_item_tools
 from app.tools.base import ToolCall
 

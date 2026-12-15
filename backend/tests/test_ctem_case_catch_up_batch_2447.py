@@ -13,10 +13,10 @@ from datetime import timedelta
 from typing import Any
 
 import pytest
-
 from app.services import ctem_case_routing as routing
 from app.services import event_batching
-from tests.test_ctem_case_routing import _NOW, _OLD, LOOP, _case, _Db, _fleets, _loop
+from tests.test_ctem_case_routing import (_NOW, _OLD, LOOP, _case, _Db,
+                                          _fleets, _loop)
 
 
 def _opened(case: Any, event_id: str) -> dict[str, Any]:

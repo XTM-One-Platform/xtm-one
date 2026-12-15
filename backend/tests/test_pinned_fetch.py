@@ -18,11 +18,11 @@ import socket
 
 import httpx
 import pytest
-
 from app.core import pinned_request
 from app.core.pinned_request import send_pinned
 from app.services.investigation_packs import _fetched_host
-from app.services.pinned_fetch import MAX_REDIRECTS, PinnedFetchRefusedError, accepted_type, fetch_pinned
+from app.services.pinned_fetch import (MAX_REDIRECTS, PinnedFetchRefusedError,
+                                       accepted_type, fetch_pinned)
 
 
 def _resolver(monkeypatch, table: dict[str, list[str]]) -> list[str]:

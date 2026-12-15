@@ -13,9 +13,11 @@ import hashlib
 from dataclasses import dataclass
 
 import pytest
-
 from app.services.sandbox_workspace import detect
-from app.services.sandbox_workspace.checkout import CheckoutRecord, build_record, changes_since, format_status
+from app.services.sandbox_workspace.checkout import (CheckoutRecord,
+                                                     build_record,
+                                                     changes_since,
+                                                     format_status)
 from app.services.sandbox_workspace.gitignore import GitIgnore, gitignore_paths
 
 _ROOT_RULES = b"node_modules/\nfrontend/dist/\nfrontend/tsconfig.tsbuildinfo\n*.log\n!keep.log\n"
@@ -32,7 +34,13 @@ def _sha(data: bytes) -> str:
 
 def _record(files: dict[str, bytes]) -> CheckoutRecord:
     return build_record(
-        provider="github", repository="acme/widgets", ref="main", commit="0123abcd", path="co", sub_paths=(), files=files.items()
+        provider="github",
+        repository="acme/widgets",
+        ref="main",
+        commit="0123abcd",
+        path="co",
+        sub_paths=(),
+        files=files.items(),
     )
 
 

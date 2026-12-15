@@ -55,7 +55,8 @@ def _remember(finding_id: str, url: str | None) -> str | None:
 async def opencrq_finding_url(db: AsyncSession, finding: dict[str, Any]) -> str | None:
     """The page of *finding* (a :func:`exposure_findings.get_finding` row) in OpenCRQ, or ``None``."""
     from app.models.organization_profile import OrganizationContextSync
-    from app.services.exposure_distribution_opencrq import evidence_key, source_name
+    from app.services.exposure_distribution_opencrq import (evidence_key,
+                                                            source_name)
     from app.services.inventory.outbound import FINDINGS_SECTION
 
     finding_id = str(finding.get("id") or "")
@@ -93,8 +94,10 @@ async def opencrq_finding_url(db: AsyncSession, finding: dict[str, Any]) -> str 
 
 
 async def _lookup(db: AsyncSession, sync: Any, key: str) -> str | None:
-    from app.integrations.providers.opencrq._common import _resolve_tenant, _trpc
-    from app.services.inventory.opencrq_primary_assets import _opencrq_connection
+    from app.integrations.providers.opencrq._common import (_resolve_tenant,
+                                                            _trpc)
+    from app.services.inventory.opencrq_primary_assets import \
+        _opencrq_connection
 
     connection = await _opencrq_connection(db, str(sync.owner_user_id))
     if isinstance(connection, str):

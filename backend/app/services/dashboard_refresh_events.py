@@ -30,9 +30,8 @@ import logging
 import time
 import uuid
 
-from sqlalchemy import select
-
 from app.core.utils import format_exception_message
+from sqlalchemy import select
 
 logger = logging.getLogger(__name__)
 
@@ -79,7 +78,9 @@ async def publish_source_updated(dashboard_id: str, source_id: str) -> None:
     except Exception as exc:
         _down_until = time.monotonic() + _FAILURE_COOLDOWN_SECONDS
         logger.warning(
-            "dashboard source SSE publish failed (quiet for %.0fs): %s", _FAILURE_COOLDOWN_SECONDS, format_exception_message(exc)
+            "dashboard source SSE publish failed (quiet for %.0fs): %s",
+            _FAILURE_COOLDOWN_SECONDS,
+            format_exception_message(exc),
         )
 
 

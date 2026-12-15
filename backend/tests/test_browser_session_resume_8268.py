@@ -13,7 +13,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-
 from app.services import browser_tool
 
 LAB = "http://10.42.3.17:3000"
@@ -190,7 +189,8 @@ async def test_the_resume_logs_what_it_starts_from(redis, fresh_process, monkeyp
         url="about:blank", on=MagicMock(), set_default_timeout=MagicMock(), set_default_navigation_timeout=MagicMock()
     )
     context = SimpleNamespace(
-        route=AsyncMock(), new_page=AsyncMock(return_value=fake_page),
+        route=AsyncMock(),
+        new_page=AsyncMock(return_value=fake_page),
         new_cdp_session=AsyncMock(side_effect=RuntimeError("no devtools")),
     )
     browser = SimpleNamespace(new_context=AsyncMock(return_value=context))

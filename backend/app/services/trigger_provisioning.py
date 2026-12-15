@@ -134,11 +134,11 @@ async def template_integration_id(
     """
     import uuid
 
-    from sqlalchemy import select
-
     from app.models.integration import Integration
-    from app.services.integration_tools import pick_template_integration, template_candidate_filter
+    from app.services.integration_tools import (pick_template_integration,
+                                                template_candidate_filter)
     from app.services.integration_user_credentials import connected_for_clause
+    from sqlalchemy import select
 
     unresolved = f"template binding {provider}: no {label} integration resolvable for the run-as user"
     try:
@@ -192,7 +192,8 @@ async def receiver_secret(integration: Any) -> str | None:
     import json
     import secrets
 
-    from app.core.security import configured_secret, decrypt_json, encrypt_value
+    from app.core.security import (configured_secret, decrypt_json,
+                                   encrypt_value)
     from app.services.vault import reveal_json_field
 
     extra = await reveal_json_field(integration, "extra_config_enc") if integration.extra_config_enc else None

@@ -11,14 +11,11 @@ import uuid
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
-import pytest
-
 import app.services.autonomous as autonomous_mod
 import app.services.work_item as wi_service
+import pytest
 from app.services.company_managed_writes import (
-    CompanyManagedWriteRefusedError,
-    agent_writer,
-)
+    CompanyManagedWriteRefusedError, agent_writer)
 
 PERSONAL_AGENT = agent_writer(is_company_managed=False)
 COMPANY_AGENT = agent_writer(is_company_managed=True)
@@ -110,9 +107,9 @@ async def test_reap_cancels_abandoned_and_purges_terminal(monkeypatch):
     monkeypatch.setattr(wi_service.settings, "work_item_resolved_retention_days", 30)
     results = [
         _ScalarsResult(rows=[uuid.uuid4(), uuid.uuid4()]),  # cancel: select ids
-        _ScalarsResult(rowcount=2),                          # cancel: update batch
-        _ScalarsResult(rows=[uuid.uuid4()]),                 # purge: select ids
-        _ScalarsResult(rowcount=1),                          # purge: delete batch
+        _ScalarsResult(rowcount=2),  # cancel: update batch
+        _ScalarsResult(rows=[uuid.uuid4()]),  # purge: select ids
+        _ScalarsResult(rowcount=1),  # purge: delete batch
     ]
     session = _QueueSession(results)
     monkeypatch.setattr("app.core.database.async_session", lambda: session)
@@ -145,16 +142,16 @@ async def test_reap_cancel_update_reapplies_open_guard(monkeypatch):
 
     monkeypatch.setattr(wi_service.settings, "work_item_abandoned_after_days", 14)
     monkeypatch.setattr(wi_service.settings, "work_item_resolved_retention_days", 0)
-    session = _QueueSession([
-        _ScalarsResult(rows=[uuid.uuid4()]),
-        _ScalarsResult(rowcount=1),
-    ])
+    session = _QueueSession(
+        [
+            _ScalarsResult(rows=[uuid.uuid4()]),
+            _ScalarsResult(rowcount=1),
+        ]
+    )
     monkeypatch.setattr("app.core.database.async_session", lambda: session)
 
     await wi_service.reap_work_items()
-    update_sql = str(
-        session.statements[1].compile(dialect=postgresql.dialect())
-    ).lower()
+    update_sql = str(session.statements[1].compile(dialect=postgresql.dialect())).lower()
     assert update_sql.startswith("update")
     assert "status" in update_sql  # re-applied open guard + the cancelled set
 
@@ -169,19 +166,17 @@ async def test_reap_cancel_excludes_future_due_items(monkeypatch):
 
     monkeypatch.setattr(wi_service.settings, "work_item_abandoned_after_days", 14)
     monkeypatch.setattr(wi_service.settings, "work_item_resolved_retention_days", 0)
-    session = _QueueSession([
-        _ScalarsResult(rows=[uuid.uuid4()]),
-        _ScalarsResult(rowcount=1),
-    ])
+    session = _QueueSession(
+        [
+            _ScalarsResult(rows=[uuid.uuid4()]),
+            _ScalarsResult(rowcount=1),
+        ]
+    )
     monkeypatch.setattr("app.core.database.async_session", lambda: session)
 
     await wi_service.reap_work_items()
-    select_sql = str(
-        session.statements[0].compile(dialect=postgresql.dialect())
-    ).lower()
-    update_sql = str(
-        session.statements[1].compile(dialect=postgresql.dialect())
-    ).lower()
+    select_sql = str(session.statements[0].compile(dialect=postgresql.dialect())).lower()
+    update_sql = str(session.statements[1].compile(dialect=postgresql.dialect())).lower()
     # Both the id SELECT and the TOCTOU-guarded UPDATE exclude future-due items.
     assert "due_at is null" in select_sql and "due_at <=" in select_sql
     assert "due_at is null" in update_sql and "due_at <=" in update_sql
@@ -204,9 +199,7 @@ async def test_release_failed_increments_then_blocks(monkeypatch):
 
     # Each call opens its own session that returns the same (mutated) item, and
     # get_work_item is stubbed to a passthrough so we can assert on `item`.
-    monkeypatch.setattr(
-        "app.core.database.async_session", lambda: _release_session_for(item)
-    )
+    monkeypatch.setattr("app.core.database.async_session", lambda: _release_session_for(item))
 
     async def _passthrough(work_item_id, *, user_id):
         return wi_service.serialize_work_item(item)
@@ -241,9 +234,7 @@ async def test_release_skip_returns_to_open_without_counting(monkeypatch):
     """A skipped dispatch (not a failure) just hands the item back to ``open``
     and never touches the failure attempt counter."""
     item = _item(status="claimed", payload={})
-    monkeypatch.setattr(
-        "app.core.database.async_session", lambda: _release_session_for(item)
-    )
+    monkeypatch.setattr("app.core.database.async_session", lambda: _release_session_for(item))
 
     async def _passthrough(work_item_id, *, user_id):
         return wi_service.serialize_work_item(item)
@@ -265,12 +256,8 @@ async def test_release_noop_on_terminal_item(monkeypatch, terminal_status):
     a terminal (done/cancelled) item is never flipped back to open/blocked and
     its attempt counter is never touched, so best-effort cleanup can't resurrect
     finished work."""
-    item = _item(
-        status=terminal_status, payload={}, claimed_by_agent_id=None, claimed_at=None
-    )
-    monkeypatch.setattr(
-        "app.core.database.async_session", lambda: _release_session_for(item)
-    )
+    item = _item(status=terminal_status, payload={}, claimed_by_agent_id=None, claimed_at=None)
+    monkeypatch.setattr("app.core.database.async_session", lambda: _release_session_for(item))
 
     out = await wi_service.release_work_item_claim(
         work_item_id=str(item.id),
@@ -349,11 +336,11 @@ async def test_list_dispatchable_filters_in_sql(monkeypatch):
     )
     sql = str(session.statements[0].compile(dialect=postgresql.dialect())).lower()
     assert "owner_agent_id =" in sql
-    assert "status =" in sql                      # open backlog only
-    assert "not_before is null" in sql            # pickup-time gate (#8753)
-    assert "due_at <=" not in sql                 # the deadline defers nothing
+    assert "status =" in sql  # open backlog only
+    assert "not_before is null" in sql  # pickup-time gate (#8753)
+    assert "due_at <=" not in sql  # the deadline defers nothing
     assert "correlation_key" in sql and "like" in sql  # prefix filter (ilike)
-    assert "priority in" in sql                   # priority_min -> at-or-above set
+    assert "priority in" in sql  # priority_min -> at-or-above set
     assert "order by" in sql and "limit" in sql
     # A company-managed claimer keeps the whole visible backlog.
     assert "is_company_managed is not true" not in sql
@@ -383,6 +370,7 @@ async def test_list_dispatchable_leaves_company_managed_items_out_for_a_personal
 @pytest.mark.asyncio
 async def test_list_dispatchable_invalid_owner_returns_empty(monkeypatch):
     """A non-UUID owner short-circuits to an empty list without touching the DB."""
+
     def _boom():
         raise AssertionError("must not open a session for an invalid owner")
 
@@ -412,9 +400,7 @@ async def test_list_dispatchable_escapes_like_metacharacters_in_prefix(monkeypat
     compiled = session.statements[0].compile(dialect=postgresql.dialect())
     assert "escape" in str(compiled).lower()  # ESCAPE clause is emitted
     # The bound prefix parameter has its LIKE metacharacters backslash-escaped.
-    assert any(
-        isinstance(v, str) and "order\\_\\%" in v for v in compiled.params.values()
-    )
+    assert any(isinstance(v, str) and "order\\_\\%" in v for v in compiled.params.values())
 
 
 # ── _process_work_item_assignments: the autonomous consumer sweep ───────────────
@@ -436,15 +422,15 @@ async def test_consumer_sweep_claims_and_dispatches(monkeypatch):
         trigger_type="work_item",
         trigger_config={},
     )
-    agent = SimpleNamespace(
-        id=agent_id, name="Compliance Agent", enabled=True, is_company_managed=False
-    )
+    agent = SimpleNamespace(id=agent_id, name="Compliance Agent", enabled=True, is_company_managed=False)
 
     # db.execute is called twice: (1) load assignments, (2) batch-load agents.
-    db = _QueueSession([
-        _ScalarsResult(rows=[assignment]),
-        _ScalarsResult(rows=[agent]),
-    ])
+    db = _QueueSession(
+        [
+            _ScalarsResult(rows=[assignment]),
+            _ScalarsResult(rows=[agent]),
+        ]
+    )
 
     async def _no_active(_db, _assignment_id):
         return False
@@ -477,24 +463,27 @@ async def test_consumer_sweep_claims_and_dispatches(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("company_managed", [True, False])
-async def test_consumer_sweep_lists_and_claims_as_the_assignment_agent(
-    monkeypatch, company_managed
-):
+async def test_consumer_sweep_lists_and_claims_as_the_assignment_agent(monkeypatch, company_managed):
     """The inbox takes items over as the assignment's agent: a company-managed
     agent may claim company-managed items, a personal one lists and claims
     without them."""
     agent_id = uuid.uuid4()
     assignment = SimpleNamespace(
-        id=uuid.uuid4(), agent_id=agent_id, user_id=uuid.uuid4(),
-        enabled=True, name="Inbox", trigger_type="work_item", trigger_config={},
+        id=uuid.uuid4(),
+        agent_id=agent_id,
+        user_id=uuid.uuid4(),
+        enabled=True,
+        name="Inbox",
+        trigger_type="work_item",
+        trigger_config={},
     )
-    agent = SimpleNamespace(
-        id=agent_id, name="Agent", enabled=True, is_company_managed=company_managed
+    agent = SimpleNamespace(id=agent_id, name="Agent", enabled=True, is_company_managed=company_managed)
+    db = _QueueSession(
+        [
+            _ScalarsResult(rows=[assignment]),
+            _ScalarsResult(rows=[agent]),
+        ]
     )
-    db = _QueueSession([
-        _ScalarsResult(rows=[assignment]),
-        _ScalarsResult(rows=[agent]),
-    ])
     writers = []
 
     async def _no_active(_db, _aid):
@@ -529,16 +518,21 @@ async def test_consumer_sweep_releases_claim_when_dispatch_skipped(monkeypatch):
     released so the item is retried, never stranded ``claimed``."""
     agent_id = uuid.uuid4()
     assignment = SimpleNamespace(
-        id=uuid.uuid4(), agent_id=agent_id, user_id=uuid.uuid4(),
-        enabled=True, name="Inbox", trigger_type="work_item", trigger_config={},
+        id=uuid.uuid4(),
+        agent_id=agent_id,
+        user_id=uuid.uuid4(),
+        enabled=True,
+        name="Inbox",
+        trigger_type="work_item",
+        trigger_config={},
     )
-    agent = SimpleNamespace(
-        id=agent_id, name="Agent", enabled=True, is_company_managed=False
+    agent = SimpleNamespace(id=agent_id, name="Agent", enabled=True, is_company_managed=False)
+    db = _QueueSession(
+        [
+            _ScalarsResult(rows=[assignment]),
+            _ScalarsResult(rows=[agent]),
+        ]
     )
-    db = _QueueSession([
-        _ScalarsResult(rows=[assignment]),
-        _ScalarsResult(rows=[agent]),
-    ])
     released = {}
 
     async def _no_active(_db, _aid):
@@ -636,16 +630,21 @@ async def test_consumer_sweep_releases_claim_when_trigger_raises(monkeypatch):
     release the claim so the item is retried, never stranded ``claimed``."""
     agent_id = uuid.uuid4()
     assignment = SimpleNamespace(
-        id=uuid.uuid4(), agent_id=agent_id, user_id=uuid.uuid4(),
-        enabled=True, name="Inbox", trigger_type="work_item", trigger_config={},
+        id=uuid.uuid4(),
+        agent_id=agent_id,
+        user_id=uuid.uuid4(),
+        enabled=True,
+        name="Inbox",
+        trigger_type="work_item",
+        trigger_config={},
     )
-    agent = SimpleNamespace(
-        id=agent_id, name="Agent", enabled=True, is_company_managed=False
+    agent = SimpleNamespace(id=agent_id, name="Agent", enabled=True, is_company_managed=False)
+    db = _QueueSession(
+        [
+            _ScalarsResult(rows=[assignment]),
+            _ScalarsResult(rows=[agent]),
+        ]
     )
-    db = _QueueSession([
-        _ScalarsResult(rows=[assignment]),
-        _ScalarsResult(rows=[agent]),
-    ])
     released = {}
 
     async def _no_active(_db, _aid):
@@ -683,16 +682,21 @@ async def test_consumer_sweep_tries_next_candidate_on_claim_race(monkeypatch):
     single contended item never wastes the whole tick."""
     agent_id = uuid.uuid4()
     assignment = SimpleNamespace(
-        id=uuid.uuid4(), agent_id=agent_id, user_id=uuid.uuid4(),
-        enabled=True, name="Inbox", trigger_type="work_item", trigger_config={},
+        id=uuid.uuid4(),
+        agent_id=agent_id,
+        user_id=uuid.uuid4(),
+        enabled=True,
+        name="Inbox",
+        trigger_type="work_item",
+        trigger_config={},
     )
-    agent = SimpleNamespace(
-        id=agent_id, name="Agent", enabled=True, is_company_managed=False
+    agent = SimpleNamespace(id=agent_id, name="Agent", enabled=True, is_company_managed=False)
+    db = _QueueSession(
+        [
+            _ScalarsResult(rows=[assignment]),
+            _ScalarsResult(rows=[agent]),
+        ]
     )
-    db = _QueueSession([
-        _ScalarsResult(rows=[assignment]),
-        _ScalarsResult(rows=[agent]),
-    ])
     claim_attempts = []
     captured = {}
 

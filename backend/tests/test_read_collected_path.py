@@ -9,13 +9,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.services.builtin_tools.handover import (
-    _collected_shape,
-    _normalize_collected_path,
-    build_sub_agent_tools,
-)
+from app.services.builtin_tools.handover import (_collected_shape,
+                                                 _normalize_collected_path,
+                                                 build_sub_agent_tools)
 from app.tools.agent_loop import session_path_arguments
-from app.tools.base import CallableToolExecutor, CompositeToolExecutor, ToolDefinition
+from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                            ToolDefinition)
 
 _COLLECTED = {"rules": [{"pattern": "abc", "main_observable_type": "Domain-Name"}]}
 

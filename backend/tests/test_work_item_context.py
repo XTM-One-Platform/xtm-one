@@ -10,9 +10,8 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
-import pytest
-
 import app.services.work_item as wi_service
+import pytest
 from app.services import work_item_context as ctx
 from app.services.builtin_tools import build_work_item_tools
 from app.services.company_managed_writes import agent_writer
@@ -166,9 +165,7 @@ def test_an_owner_agent_the_reader_cannot_open_keeps_its_name_never_its_id():
     lookup = _lookup(viewer)
     lookup.agents = {mine: ("Mine", "bot"), theirs: ("Theirs", "bot"), hidden: ("Hidden", "bot")}
     lookup.visible_agents = {mine}
-    context = lookup.context(
-        _item(owner_agent_id=str(theirs), created_by_agent_id=str(mine), user_id=str(viewer)), NOW
-    )
+    context = lookup.context(_item(owner_agent_id=str(theirs), created_by_agent_id=str(mine), user_id=str(viewer)), NOW)
     assert context["owner_agent"] == {"id": None, "name": "Theirs", "icon": "bot", "accessible": False}
     assert lookup.agent(hidden) == {"id": None, "name": None, "icon": None, "accessible": False}
     assert context["created_by_agent"] == {

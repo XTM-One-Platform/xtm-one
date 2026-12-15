@@ -13,7 +13,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.agents import builtin_agents as ba
 from app.services import ctem_openaev_events as aev
 from app.services import ctem_platform_sources as sources

@@ -453,10 +453,9 @@ async def consolidate(db: AsyncSession, *, now: datetime | None = None, limit: i
     is closed, no notification) and waits on the group, blocked; a re-run finds
     no such item left and changes nothing. The caller commits.
     """
-    from sqlalchemy import String, cast, literal, or_
-
     from app.models.ctem_case import CtemCase
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
+    from sqlalchemy import String, cast, literal, or_
 
     now = now or datetime.now(UTC)
     case_key = cast(CtemCase.id, String)
@@ -725,7 +724,8 @@ async def release_stale_members(db: AsyncSession, items: Sequence[Any], *, now: 
 async def _release_from_groups(db: AsyncSession, by_group: dict[uuid.UUID, list[Any]], *, now: datetime) -> int:
     """The writes of :func:`release_stale_members`, inside its savepoint."""
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
-    from app.services.ctem_decision_retarget import FILED_FOR_KEY, RETARGETED_TO_KEY
+    from app.services.ctem_decision_retarget import (FILED_FOR_KEY,
+                                                     RETARGETED_TO_KEY)
 
     released = 0
     for group_id in sorted(by_group, key=str):
@@ -846,7 +846,8 @@ async def fan_out(
         .all()
     )
     await _restore_asks(db, rows)
-    from app.services.ctem_decision_retarget import stale_evidence_close, stale_retarget
+    from app.services.ctem_decision_retarget import (stale_evidence_close,
+                                                     stale_retarget)
 
     now = datetime.now(UTC)
     answered: list[uuid.UUID] = []

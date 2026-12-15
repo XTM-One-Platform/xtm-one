@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import pytest
-
-from tests.test_lab_seed_declarations import LAB, _lab_namespace, _lab_source, _services
+from tests.test_lab_seed_declarations import (LAB, _lab_namespace, _lab_source,
+                                              _services)
 
 pytestmark = pytest.mark.skipif(not LAB.is_file(), reason="no .xtm-one next to the backend")
 

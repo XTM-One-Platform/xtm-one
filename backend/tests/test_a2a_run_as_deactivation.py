@@ -35,9 +35,8 @@ simply created and does not answer, which is exactly what these tests pin.
 
 import uuid
 
-from sqlalchemy.dialects import postgresql
-
 from app.a2a import exposure as expo
+from sqlalchemy.dialects import postgresql
 
 
 class _CapturingResult:
@@ -62,9 +61,7 @@ class _CapturingDB:
         return _CapturingResult()
 
     def compiled(self, index=0):
-        return str(
-            self.statements[index].compile(dialect=postgresql.dialect())
-        ).replace("\n", " ")
+        return str(self.statements[index].compile(dialect=postgresql.dialect())).replace("\n", " ")
 
 
 class TestExternalResolutionRequiresAnActiveUser:
@@ -137,9 +134,7 @@ class TestDeactivationIsFilteredNotRevoked:
 
         assert not hasattr(a2a_models, "REVOKED_OWNER_DEACTIVATED")
 
-    async def test_token_minting_refuses_when_the_exposure_stops_resolving(
-        self, monkeypatch
-    ):
+    async def test_token_minting_refuses_when_the_exposure_stops_resolving(self, monkeypatch):
         """The grant's rejection is the same uniform ``invalid_client`` it
         returns for every other failure - a distinguishable answer here would
         tell a caller that the agent exists and who stopped being active."""
@@ -164,17 +159,11 @@ class TestDeactivationIsFilteredNotRevoked:
         async def _no_refusal_log(*_a, **_k):
             return None
 
-        monkeypatch.setattr(
-            "app.api.v1.mcp_oauth.authenticate_client", _authenticate_client
-        )
-        monkeypatch.setattr(
-            "app.a2a.exposure.resolvable_exposures_for_integration", _unresolvable
-        )
+        monkeypatch.setattr("app.api.v1.mcp_oauth.authenticate_client", _authenticate_client)
+        monkeypatch.setattr("app.a2a.exposure.resolvable_exposures_for_integration", _unresolvable)
         monkeypatch.setattr("app.a2a.refusals.note_refusal", _no_refusal_log)
 
-        response = await grants.handle_client_credentials(
-            {"client_id": "a2a-abc", "client_secret": "s"}, db=None
-        )
+        response = await grants.handle_client_credentials({"client_id": "a2a-abc", "client_secret": "s"}, db=None)
 
         assert response.status_code == 401
         assert json.loads(response.body) == {"error": "invalid_client"}

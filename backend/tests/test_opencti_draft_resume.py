@@ -22,13 +22,8 @@ from unittest.mock import patch
 
 import httpx
 import pytest
-
-from app.integrations.base import (
-    RUN_CONTEXT_LOST,
-    RUN_CONTEXT_RESTORED,
-    persisted_run_scope,
-    restore_run_scope,
-)
+from app.integrations.base import (RUN_CONTEXT_LOST, RUN_CONTEXT_RESTORED,
+                                   persisted_run_scope, restore_run_scope)
 from app.integrations.providers.opencti import build_tools
 from app.integrations.providers.opencti.draft_scope import DRAFT_HEADER
 from app.llm.base import ChatMessage

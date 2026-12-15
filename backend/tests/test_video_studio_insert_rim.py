@@ -27,10 +27,11 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from app.services.video_studio import (compositor, insert_checks,
+                                       insert_frames, render_checks,
+                                       screen_insert, screens)
 from PIL import Image, ImageDraw, ImageFilter
 from scipy import ndimage
-
-from app.services.video_studio import compositor, insert_checks, insert_frames, render_checks, screen_insert, screens
 
 W, H = 1920, 1080
 GREEN = (32, 255, 30)
@@ -101,7 +102,13 @@ class Drawn:
     composed: list
 
 
-def _drawn(colour: tuple[int, int, int], *, static: bool = True, insert: screen_insert.InsertSource | None = None, tmp: Path | None = None) -> tuple[Drawn, list[np.ndarray]]:
+def _drawn(
+    colour: tuple[int, int, int],
+    *,
+    static: bool = True,
+    insert: screen_insert.InsertSource | None = None,
+    tmp: Path | None = None,
+) -> tuple[Drawn, list[np.ndarray]]:
     """The 8 frames of the head crossing the panel, *colour* the insert drawn, composed as the frame server composes
     them: *static*, on the fill and the plate read on the frame the insert comes in on; else keyed frame by frame on
     its matte's window. With *tmp*, the evidence a failing frame keeps is written there as the compositor keeps it."""
@@ -121,7 +128,16 @@ def _drawn(colour: tuple[int, int, int], *, static: bool = True, insert: screen_
     for n, frame in enumerate(frames):
         ahead = [(n + k, frames[n + k]) for k in (1, 2) if n + k < len(frames)]
         layer = screen_insert.compose(
-            insert, picture, (W, H), n, footage=frame, surface=surface, fill=fill, state=matting, footage_ahead=ahead, evidence=True
+            insert,
+            picture,
+            (W, H),
+            n,
+            footage=frame,
+            surface=surface,
+            fill=fill,
+            state=matting,
+            footage_ahead=ahead,
+            evidence=True,
         )
         assert layer is not None
         layers.append(layer)
@@ -135,7 +151,9 @@ def _drawn(colour: tuple[int, int, int], *, static: bool = True, insert: screen_
                 assert picture_kept is not None, kind
                 path = tmp / f"{kind}-{n}.png"
                 picture_kept.save(path)
-                audits["evidence"].setdefault(kind, []).append({"frame": n, "badness": layer.audit.rim, "path": str(path)})
+                audits["evidence"].setdefault(kind, []).append(
+                    {"frame": n, "badness": layer.audit.rim, "path": str(path)}
+                )
     return Drawn(insert, audits, layers, composed), [mask for _pixels, mask in footage]
 
 
@@ -198,7 +216,10 @@ def test_f57_before_the_fix_the_head_carries_a_grey_rim_that_fails_insert_rim_an
     assert rim.severity == render_checks.FAIL and rim.scene_id == "demo-openaev"
     assert rim.data["frames"] >= insert_checks.MIN_FAILING_FRAMES
     assert rim.message.startswith(f"insert rim at t={insert_checks.clock(rim.data['worst_at'])}: {LABEL}: grey on ")
-    assert "of the band 2-12 px past what stands in front" in rim.message and "its worst stretch kept at 100%" in rim.message
+    assert (
+        "of the band 2-12 px past what stands in front" in rim.message
+        and "its worst stretch kept at 100%" in rim.message
+    )
     # Its gate, its value against its threshold, and its one action: the footage's own edge, the shot made again.
     assert rim.data["gate"] == "rim" and rim.data["threshold"] == screen_insert.MAX_RIM_SHARE == 0.15
     assert rim.data["value"] == rim.data["worst"] == report["rim"]
@@ -215,7 +236,9 @@ def test_f57_after_the_fix_the_band_reads_as_the_insert_behind_a_soft_edge():
     assert _band_de(drawn, heads, BLUE) < 10.0
     report, found = _read(drawn)
     assert report["rim"] is not None and report["rim"] < 0.05, report["rim"]
-    assert not {render_checks.INSERT_RIM, render_checks.INSERT_HALO} & {finding.kind for finding in found}, [f.message for f in found]
+    assert not {render_checks.INSERT_RIM, render_checks.INSERT_HALO} & {finding.kind for finding in found}, [
+        f.message for f in found
+    ]
     assert report["verdicts"]["rim"] is True
     # Nothing of the head is drawn over: its skin keeps its colour, its dark rim stays dark.
     middle, layer = drawn.composed[FRAMES // 2], drawn.layers[FRAMES // 2]
@@ -260,7 +283,9 @@ def test_f59_the_key_s_hue_left_on_the_head_s_edge_fails_insert_halo_not_insert_
     """A matte read hard and no clamp, the edge despill off (``test_a_hard_edged_matte_fails_the_render``'s): the key's
     green stays on the head's edge strands - hue outliers, never grey."""
     soft = screens.key_matte
-    monkeypatch.setattr(screens, "key_matte", lambda rgb, key, tolerance=None: (soft(rgb, key, tolerance) > 0.5).astype(np.float32))
+    monkeypatch.setattr(
+        screens, "key_matte", lambda rgb, key, tolerance=None: (soft(rgb, key, tolerance) > 0.5).astype(np.float32)
+    )
     monkeypatch.setattr(screens, "despill_clamp", lambda rgb, key, where=None: rgb)
     insert = _insert(despill=screen_insert.Despill(edge=False), key=screen_insert.KeySpec("green", feather=0.0))
     drawn, _heads = _drawn(BLUE, static=False, insert=insert)
@@ -274,7 +299,12 @@ def test_f59_the_key_s_hue_left_on_the_head_s_edge_fails_insert_halo_not_insert_
 
 
 def _audits(rims: list[float | None], *, light: float = 0.0) -> dict:
-    return {"frames": {str(n): {"rim": rim, "rim_edge": 640, "rim_light": light if rim else None} for n, rim in enumerate(rims)}, "evidence": {}}
+    return {
+        "frames": {
+            str(n): {"rim": rim, "rim_edge": 640, "rim_light": light if rim else None} for n, rim in enumerate(rims)
+        },
+        "evidence": {},
+    }
 
 
 def _rim_finding(audits: dict, **changes) -> render_checks.Finding | None:
@@ -288,7 +318,11 @@ def test_the_rim_fails_on_min_failing_frames_frames_past_15_percent():
     assert _rim_finding(_audits([0.4] * 4 + [0.1] * 6)) is None
     assert _rim_finding(_audits([0.15] * 10)) is None
     finding = _rim_finding(_audits([0.4] * insert_checks.MIN_FAILING_FRAMES + [0.0] * 5))
-    assert finding is not None and finding.data["frames"] == insert_checks.MIN_FAILING_FRAMES and finding.data["edge_px"] == 640
+    assert (
+        finding is not None
+        and finding.data["frames"] == insert_checks.MIN_FAILING_FRAMES
+        and finding.data["edge_px"] == 640
+    )
     # An insert drawn on fewer frames fails on all of them.
     assert _rim_finding(_audits([0.3, 0.3, 0.3])) is not None
     assert insert_checks.verdicts({n: {"rim": 0.4} for n in range(5)}) == {"rim": False, "flicker": True}
@@ -305,8 +339,14 @@ def test_the_rim_s_one_action_is_the_light_where_the_light_made_it_else_the_shot
     earlier = [{"render_id": "r1", "measures": {"rim": 0.4}, "key_settings": None, "light": 0.2}]
     frames = {n: audit for n, audit in enumerate(_audits([0.4] * 6, light=0.8)["frames"].values())}
     where = _placed(_insert(), light=0.6)[KEY]
-    [again] = [f for f, _p in insert_checks._compositing_findings(KEY, where, frames, {}, lambda n: n / FPS, earlier) if f.kind == render_checks.INSERT_RIM]
-    assert again.data["action"]["kind"] == insert_checks.REGENERATE_SHOT and again.fix.startswith("not a setting: foreground - ")
+    [again] = [
+        f
+        for f, _p in insert_checks._compositing_findings(KEY, where, frames, {}, lambda n: n / FPS, earlier)
+        if f.kind == render_checks.INSERT_RIM
+    ]
+    assert again.data["action"]["kind"] == insert_checks.REGENERATE_SHOT and again.fix.startswith(
+        "not a setting: foreground - "
+    )
     assert again.data["unchanged"]["render_id"] == "r1"
 
 
@@ -321,7 +361,9 @@ def test_the_report_and_the_facts_say_the_rim():
     report["rim_crop"]["file_id"] = "file-rim"
     said = "grey rim 31.0% of the band 2-12 px past what stands in front (640 px of its edge), where the insert is not; 25% of it where the insert's light took its colour; its worst stretch at 100%: file `file-rim`"
     assert f"fact: {said}" in [m.line() for m in insert_checks.classify(report)]
-    assert f"finding (insert_rim): {said}" in [m.line() for m in insert_checks.classify(report, {render_checks.INSERT_RIM})]
+    assert f"finding (insert_rim): {said}" in [
+        m.line() for m in insert_checks.classify(report, {render_checks.INSERT_RIM})
+    ]
     # The crop is one of the render's files, stored and cleaned up with the others.
     assert "rim_crop" in render_checks.INSERT_STRIPS
     assert render_checks.insert_crop_ids({"inserts": [report]}) == ["file-rim"]
@@ -348,4 +390,7 @@ async def test_the_compositor_keeps_a_rimmed_frame_s_proof_and_its_crop(tmp_path
 
 def test_the_drawing_version_moved_so_no_segment_drawn_before_is_joined():
     assert screen_insert.DRAWING_VERSION >= 10
-    assert compositor._insert_inputs(_insert(), compositor.CompositorAssets(), [])["drawing"] == screen_insert.DRAWING_VERSION
+    assert (
+        compositor._insert_inputs(_insert(), compositor.CompositorAssets(), [])["drawing"]
+        == screen_insert.DRAWING_VERSION
+    )

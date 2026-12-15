@@ -23,7 +23,6 @@ Create Date: 2026-09-24 12:00:00.000000
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-
 from alembic import op
 from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
 
@@ -55,8 +54,7 @@ def _table_exists(conn, table: str) -> bool:
     return bool(
         conn.execute(
             sa.text(
-                "SELECT 1 FROM information_schema.tables "
-                "WHERE table_schema = current_schema() AND table_name = :table"
+                "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = :table"
             ),
             {"table": table},
         ).scalar()
@@ -69,9 +67,7 @@ def upgrade() -> None:
         return
     terminate_lock_holders(conn, _TABLE)
     set_lock_timeout(conn)
-    op.execute(
-        "ALTER TABLE integration_openapi_specs ADD COLUMN IF NOT EXISTS tags JSON"
-    )
+    op.execute("ALTER TABLE integration_openapi_specs ADD COLUMN IF NOT EXISTS tags JSON")
 
 
 def downgrade() -> None:

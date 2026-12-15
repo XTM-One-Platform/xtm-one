@@ -25,22 +25,14 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from PIL import Image, ImageDraw
-
-from app.services.video_studio import (
-    compositor,
-    encoder,
-    insert_bezels,
-    insert_checks,
-    insert_tracking,
-    render,
-    screen_insert,
-    timeline,
-    tracking,
-)
+from app.services.video_studio import (compositor, encoder, insert_bezels,
+                                       insert_checks, insert_tracking, render,
+                                       screen_insert, timeline, tracking)
 from app.services.video_studio.render_checks import INSERT_ALIGNMENT
-from app.services.video_studio.spec import parse_video_spec, validate_video_spec
+from app.services.video_studio.spec import (parse_video_spec,
+                                            validate_video_spec)
 from app.services.video_studio.surface_refine import ALIGNMENT_MAX_SHARE
+from PIL import Image, ImageDraw
 
 #: One worker encodes the footage once for every test of the module.
 pytestmark = [
@@ -88,14 +80,25 @@ def _wall(rng: np.random.Generator, *, monitor: bool, green: bool) -> Image.Imag
     return room
 
 
-def _shot(tmp: Path, name: str, *, green: bool, jitter: float = 0.0, shimmer: float = 0.0, gone: int | None = None) -> str:
+def _shot(
+    tmp: Path, name: str, *, green: bool, jitter: float = 0.0, shimmer: float = 0.0, gone: int | None = None
+) -> str:
     """An 8 s wall shot drifting :data:`DRIFT`: a light screen whose panels *jitter* on their own, or a flat *green*
     one; the wall's fine texture drawn again on every frame by *shimmer* grey levels; bare wall from frame *gone*."""
     rng = np.random.default_rng(6666)
     room, bare = _wall(rng, monitor=True, green=green), _wall(rng, monitor=False, green=green)
-    (x0, y0), (x1, y1) = (SCREEN[0][0] + MARGIN[0], SCREEN[0][1] + MARGIN[1]), (SCREEN[2][0] + MARGIN[0], SCREEN[2][1] + MARGIN[1])
+    (x0, y0), (x1, y1) = (
+        (SCREEN[0][0] + MARGIN[0], SCREEN[0][1] + MARGIN[1]),
+        (SCREEN[2][0] + MARGIN[0], SCREEN[2][1] + MARGIN[1]),
+    )
     panels = [
-        (rng.uniform(x0 + 45, x1 - 80), rng.uniform(y0 + 42, y1 - 56), rng.uniform(8, 38), rng.uniform(3, 15), tuple(int(v) for v in rng.integers(20, 160, 3)))
+        (
+            rng.uniform(x0 + 45, x1 - 80),
+            rng.uniform(y0 + 42, y1 - 56),
+            rng.uniform(8, 38),
+            rng.uniform(3, 15),
+            tuple(int(v) for v in rng.integers(20, 160, 3)),
+        )
         for _ in range(60 if jitter else 0)
     ]
     outside = Image.new("L", room.size, 255)
@@ -113,16 +116,26 @@ def _shot(tmp: Path, name: str, *, green: bool, jitter: float = 0.0, shimmer: fl
         pixels = np.asarray(frame, np.float32)
         if shimmer:
             fine = rng.normal(0, shimmer, (frame.size[1] // 3, frame.size[0] // 3)).astype(np.float32)
-            pixels = pixels + np.asarray(Image.fromarray(fine).resize(frame.size, Image.Resampling.BICUBIC))[..., None] * wall_only
+            pixels = (
+                pixels
+                + np.asarray(Image.fromarray(fine).resize(frame.size, Image.Resampling.BICUBIC))[..., None] * wall_only
+            )
         left = MARGIN[0] + _shift(index)
         shot = Image.fromarray(np.clip(pixels, 0, 255).astype(np.uint8)).transform(
-            (W, H), Image.Transform.EXTENT, (left, MARGIN[1], left + W, MARGIN[1] + H), resample=Image.Resampling.BICUBIC
+            (W, H),
+            Image.Transform.EXTENT,
+            (left, MARGIN[1], left + W, MARGIN[1] + H),
+            resample=Image.Resampling.BICUBIC,
         )
         grained = np.asarray(shot, np.float32) + rng.normal(0, 2.5, (H, W, 1))
         Image.fromarray(np.clip(grained, 0, 255).astype(np.uint8)).save(folder / f"f{index:03d}.png")
         names.append((index / FPS, f"f{index:03d}.png"))
     out = str(tmp / f"{name}.mp4")
-    asyncio.run(encoder.frames_to_mezzanine(names, end_time=SECONDS, out_path=out, fps=FPS, crf=12, preset="ultrafast", workdir=str(folder)))
+    asyncio.run(
+        encoder.frames_to_mezzanine(
+            names, end_time=SECONDS, out_path=out, fps=FPS, crf=12, preset="ultrafast", workdir=str(folder)
+        )
+    )
     return out
 
 
@@ -140,7 +153,10 @@ def footage(tmp_path_factory) -> dict[str, str]:
 
 def _decoded(path: str) -> list[np.ndarray]:
     async def read() -> list[np.ndarray]:
-        return [np.frombuffer(raw, dtype=np.uint8).reshape(H, W, 3) async for raw in encoder.iter_rgb_frames(path, width=W, height=H)]
+        return [
+            np.frombuffer(raw, dtype=np.uint8).reshape(H, W, 3)
+            async for raw in encoder.iter_rgb_frames(path, width=W, height=H)
+        ]
 
     return asyncio.run(read())[:COUNT]
 
@@ -182,7 +198,11 @@ def test_the_tracker_s_confidence_is_the_share_of_the_points_followed_into_the_f
     frames = _decoded(footage["drawn"])
     given = np.asarray(SCREEN)
     tracker = tracking.PlanarTracker(
-        tracking.luma(frames[0]), tracking.Region(outer=tracking.grown(given, insert_tracking.BEZEL_OUTSIDE)), max_points=240, min_distance=5, min_inliers=10
+        tracking.luma(frames[0]),
+        tracking.Region(outer=tracking.grown(given, insert_tracking.BEZEL_OUTSIDE)),
+        max_points=240,
+        min_distance=5,
+        min_inliers=10,
     )
     step = tracker.step(tracking.luma(frames[1]))
     assert step.found and step.followed >= step.inliers
@@ -195,7 +215,10 @@ def test_a_wall_shot_whose_screen_draws_on_its_own_is_followed_from_its_first_fr
     # On the screen the camera carries, every frame: well inside the alignment gate (the preview's own reading of the
     # bezel, under 0.1%, is the render test's below).
     assert _worst(track, seed) < ALIGNMENT_MAX_SHARE / 2, _worst(track, seed)
-    assert track.said() == f"{COUNT - len(track.bezel_read)} frames by the tracker, {len(track.bezel_read)} by the bezel read"
+    assert (
+        track.said()
+        == f"{COUNT - len(track.bezel_read)} frames by the tracker, {len(track.bezel_read)} by the bezel read"
+    )
 
 
 def test_the_frames_the_tracker_is_not_sure_of_keep_the_bezel_they_show(footage):
@@ -218,14 +241,20 @@ def test_a_monitor_that_leaves_the_frame_at_3_s_is_lost_there(footage):
         _followed(footage["gone"], key=screen_insert.KeySpec("green"))
     assert lost.value.frame == GONE and lost.value.seconds == pytest.approx(3.0)
     message = str(lost.value)
-    assert message.startswith(f"Scene s1: its screen insert 0: surface lost at t=3.00 s of its scene (footage frame {GONE}, 3.00 s): ")
+    assert message.startswith(
+        f"Scene s1: its screen insert 0: surface lost at t=3.00 s of its scene (footage frame {GONE}, 3.00 s): "
+    )
     # Why both let it go: the tracker, and the bezel read near where it read the bezel last.
     assert ", and the bezel read finds " in message
     assert lost.value.frame_png
 
 
 def test_a_bezel_read_too_far_from_where_it_read_the_bezel_before_is_no_bezel():
-    room = np.asarray(_wall(np.random.default_rng(1), monitor=True, green=True).crop((MARGIN[0], MARGIN[1], MARGIN[0] + W, MARGIN[1] + H)))
+    room = np.asarray(
+        _wall(np.random.default_rng(1), monitor=True, green=True).crop(
+            (MARGIN[0], MARGIN[1], MARGIN[0] + W, MARGIN[1] + H)
+        )
+    )
     here = np.asarray(SCREEN)
     read, why = insert_tracking._bezel_read(room, here, None)
     assert read is not None and why == ""
@@ -254,7 +283,17 @@ def test_the_render_follows_it_and_draws_it_on_the_bezel_on_every_frame(footage,
     quad = [[round(float(x), 5), round(float(y), 5)] for x, y in _seed(footage[shot], key)]
     spec = parse_video_spec(_spec(quad, key=keyed))
     payload = {"src": KEY, "quad": quad, "t0": 0.0, "t1": SECONDS}
-    document = {"scenes": [{"id": "s1", "type": "clip", "src": "clip/s1", "time_map": [[0.0, 0.0], [SECONDS, SECONDS]], "inserts": [payload]}]}
+    document = {
+        "scenes": [
+            {
+                "id": "s1",
+                "type": "clip",
+                "src": "clip/s1",
+                "time_map": [[0.0, 0.0], [SECONDS, SECONDS]],
+                "inserts": [payload],
+            }
+        ]
+    }
     assert timeline.insert_key("s1", 0) == KEY
     media = render._Media()
     media.assets.sources["clip/s1"] = compositor.FrameSource(footage[shot], float(FPS))
@@ -271,7 +310,13 @@ def test_the_render_follows_it_and_draws_it_on_the_bezel_on_every_frame(footage,
 
     frames = _decoded(footage[shot])
     insert = screen_insert.InsertSource(
-        str(picture_path), "image", tuple(map(tuple, quad)), fit="stretch", track=track, key=key, label="Scene s1: its screen insert 0"
+        str(picture_path),
+        "image",
+        tuple(map(tuple, quad)),
+        fit="stretch",
+        track=track,
+        key=key,
+        label="Scene s1: its screen insert 0",
     )
     insert = dataclasses.replace(insert, box=tuple(screen_insert.grown_box(track.box_quad(), W / H)))
     if keyed:
@@ -296,7 +341,10 @@ def test_the_render_follows_it_and_draws_it_on_the_bezel_on_every_frame(footage,
             key_settings=insert_checks.key_settings(insert.key) if keyed else None,
         )
     }
-    found = [finding for finding, _proof in insert_checks.findings({KEY: {"frames": audits, "evidence": {}}}, placed, fps=float(FPS))]
+    found = [
+        finding
+        for finding, _proof in insert_checks.findings({KEY: {"frames": audits, "evidence": {}}}, placed, fps=float(FPS))
+    ]
     assert INSERT_ALIGNMENT not in {finding.kind for finding in found}
     assert [finding.kind for finding in found if finding.severity == insert_checks.FAIL] == []
 
@@ -326,7 +374,9 @@ def test_a_track_kept_by_a_render_keeps_the_frames_its_bezel_read_placed(monkeyp
 # ── The save ──────────────────────────────────────────────────────────────
 
 
-def _saved(monkeypatch, path: str, quad, kept: dict | None = None) -> tuple[list[insert_bezels.Measured], insert_bezels.Resolution]:
+def _saved(
+    monkeypatch, path: str, quad, kept: dict | None = None
+) -> tuple[list[insert_bezels.Measured], insert_bezels.Resolution]:
     """What the save measures of a tracked keyed insert on the footage at *path*, given *quad*, and what it makes of it;
     *kept* is what the render cache holds."""
     from app.services.video_studio import assets, render_cache
@@ -389,7 +439,9 @@ async def _never(*_args, **_kwargs):
 
 
 def test_the_save_says_where_a_preview_would_lose_the_surface(footage, monkeypatch):
-    [item], resolution = _saved(monkeypatch, footage["gone"], [[round(float(x), 5), round(float(y), 5)] for x, y in _truth(0)])
+    [item], resolution = _saved(
+        monkeypatch, footage["gone"], [[round(float(x), 5), round(float(y), 5)] for x, y in _truth(0)]
+    )
     assert item.track["frame"] == GONE and item.track["seconds"] == pytest.approx(3.0)
     [note] = [note for note in resolution.notes if "surface lost" in note]
     assert note.startswith("Scene s1: its screen insert 0: surface lost at t=3.00 s of its scene")
@@ -399,5 +451,7 @@ def test_the_save_says_where_a_preview_would_lose_the_surface(footage, monkeypat
 
 def test_a_tracked_insert_is_measured_only_by_the_save():
     """The render's and the quality check's measures read the static gates' inserts alone: a tracked one is the save's."""
-    spec = parse_video_spec(validate_video_spec(_spec([[0.33, 0.28], [0.67, 0.28], [0.67, 0.63], [0.33, 0.63]], key=True)))
+    spec = parse_video_spec(
+        validate_video_spec(_spec([[0.33, 0.28], [0.67, 0.28], [0.67, 0.63], [0.33, 0.63]], key=True))
+    )
     assert asyncio.run(insert_bezels.measure(None, spec)) == []

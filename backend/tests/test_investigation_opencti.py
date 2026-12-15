@@ -13,20 +13,18 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
-from app.services.investigation_opencti import build_knowledge, format_knowledge, opencti_record_request
-from app.services.investigation_packs import (
-    ACTION_CHECK_OPENCTI,
-    ACTION_PIVOT_NEIGHBOURS,
-    ACTION_QUALIFY_NEIGHBOURS,
-    SourceDefinition,
-    disinfo_infrastructure_pack,
-    neighbour_leads,
-    opencti_source,
-    pivot_leads,
-    plan_for,
-)
-from app.services.investigation_queriers import OpenCTIAccess, make_opencti_querier
+from app.services.investigation_opencti import (build_knowledge,
+                                                format_knowledge,
+                                                opencti_record_request)
+from app.services.investigation_packs import (ACTION_CHECK_OPENCTI,
+                                              ACTION_PIVOT_NEIGHBOURS,
+                                              ACTION_QUALIFY_NEIGHBOURS,
+                                              SourceDefinition,
+                                              disinfo_infrastructure_pack,
+                                              neighbour_leads, opencti_source,
+                                              pivot_leads, plan_for)
+from app.services.investigation_queriers import (OpenCTIAccess,
+                                                 make_opencti_querier)
 from app.services.investigation_report import is_quotable
 
 VT = ("11111111-1111-1111-1111-111111111111", "Team VirusTotal")
@@ -371,7 +369,8 @@ class _ReadDb:
 
 @pytest.mark.asyncio
 async def test_the_report_tool_appends_what_to_record():
-    from app.services.builtin_tools.investigation import build_deep_investigation_tool
+    from app.services.builtin_tools.investigation import \
+        build_deep_investigation_tool
     from app.tools.base import ToolCall
 
     owner = "44444444-4444-4444-4444-444444444444"
@@ -415,7 +414,12 @@ def test_an_ipv6_address_is_recorded_as_an_ipv6_observable():
     v6, v4 = "2606:4700:3033::6815:3e2", "91.239.146.131"
     seed_resolutions = [
         _step(1, "passive_dns", [{"label": v6, "quote": "q6"}, {"label": v4, "quote": "q4"}]),
-        _step(2, "passive_dns", [{"label": "news.am", "href": "https://www.virustotal.com/gui/domain/news.am"}], subject=v6),
+        _step(
+            2,
+            "passive_dns",
+            [{"label": "news.am", "href": "https://www.virustotal.com/gui/domain/news.am"}],
+            subject=v6,
+        ),
     ]
     knowledge = build_knowledge("yerevantimes.am", seed_resolutions)
     assert [(o.type, o.value) for o in knowledge.observables] == [

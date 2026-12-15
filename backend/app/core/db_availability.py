@@ -38,13 +38,12 @@ from typing import Any
 
 import asyncpg
 import structlog
+from app.core.config import settings
+from app.core.utils import format_exception_message
 from sqlalchemy import exc as sa_exc
 from starlette.requests import HTTPConnection
 from starlette.responses import JSONResponse, Response
 from starlette.websockets import WebSocket
-
-from app.core.config import settings
-from app.core.utils import format_exception_message
 
 logger = logging.getLogger(__name__)
 

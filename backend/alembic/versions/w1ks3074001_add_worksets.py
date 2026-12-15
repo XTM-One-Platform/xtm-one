@@ -27,10 +27,9 @@ Create Date: 2026-08-25 01:00:00.000000
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-from sqlalchemy.dialects import postgresql
-
 from alembic import op
 from app.core.migration_ddl import set_lock_timeout
+from sqlalchemy.dialects import postgresql
 
 revision: str = "w1ks3074001"
 down_revision: str | Sequence[str] | None = "a2a1srv0001"
@@ -42,8 +41,7 @@ def _has_table(conn, name: str) -> bool:
     return bool(
         conn.execute(
             sa.text(
-                "SELECT 1 FROM information_schema.tables "
-                "WHERE table_schema = current_schema() AND table_name = :n"
+                "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = :n"
             ),
             {"n": name},
         ).scalar()
@@ -88,9 +86,7 @@ def upgrade() -> None:
             ),
             sa.Column("key", sa.String(200), nullable=False),
             sa.Column("label", sa.Text(), nullable=True),
-            sa.Column(
-                "scope", sa.String(10), nullable=False, server_default="run"
-            ),
+            sa.Column("scope", sa.String(10), nullable=False, server_default="run"),
             sa.Column("scope_ref", sa.String(64), nullable=True),
             sa.Column(
                 "owner_agent_id",
@@ -106,67 +102,45 @@ def upgrade() -> None:
                 sa.ForeignKey("knowledge_bases.id", ondelete="SET NULL"),
                 nullable=True,
             ),
-            sa.Column(
-                "status", sa.String(20), nullable=False, server_default="active"
-            ),
+            sa.Column("status", sa.String(20), nullable=False, server_default="active"),
             # Progress accounting. `declared_total` is a CLAIM (what the caller
             # announced), never reconciled with `item_count` behind anyone's
             # back; `sealed_at` is what makes "complete" meaningful.
             sa.Column("declared_total", sa.Integer(), nullable=True),
             sa.Column("declared_total_source", sa.Text(), nullable=True),
             sa.Column("sealed_at", sa.DateTime(timezone=True), nullable=True),
-            sa.Column(
-                "last_progress_at", sa.DateTime(timezone=True), nullable=True
-            ),
+            sa.Column("last_progress_at", sa.DateTime(timezone=True), nullable=True),
             # Sliding-window ingestion high-water mark; advances only on a
             # sealed workset so a failed run never skips a window.
             sa.Column("watermark_at", sa.DateTime(timezone=True), nullable=True),
-            sa.Column(
-                "processing", sa.String(10), nullable=False, server_default="auto"
-            ),
+            sa.Column("processing", sa.String(10), nullable=False, server_default="auto"),
             sa.Column(
                 "processor_agent_id",
                 postgresql.UUID(as_uuid=True),
                 sa.ForeignKey("agents.id", ondelete="SET NULL"),
                 nullable=True,
             ),
-            sa.Column(
-                "workers", sa.Integer(), nullable=False, server_default="1"
-            ),
+            sa.Column("workers", sa.Integer(), nullable=False, server_default="1"),
             sa.Column("llm_config", postgresql.JSON(), nullable=True),
-            sa.Column(
-                "max_items", sa.Integer(), nullable=False, server_default="500"
-            ),
+            sa.Column("max_items", sa.Integer(), nullable=False, server_default="500"),
             sa.Column(
                 "max_content_chars",
                 sa.Integer(),
                 nullable=False,
                 server_default="20000000",
             ),
-            sa.Column(
-                "item_count", sa.Integer(), nullable=False, server_default="0"
-            ),
-            sa.Column(
-                "evicted_count", sa.Integer(), nullable=False, server_default="0"
-            ),
-            sa.Column(
-                "content_chars", sa.Integer(), nullable=False, server_default="0"
-            ),
+            sa.Column("item_count", sa.Integer(), nullable=False, server_default="0"),
+            sa.Column("evicted_count", sa.Integer(), nullable=False, server_default="0"),
+            sa.Column("content_chars", sa.Integer(), nullable=False, server_default="0"),
             sa.Column("expires_at", sa.DateTime(timezone=True), nullable=True),
             sa.Column("resolved_at", sa.DateTime(timezone=True), nullable=True),
             sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
             sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
             sa.UniqueConstraint("user_id", "key", name="uq_worksets_user_key"),
         )
-        op.create_index(
-            "ix_worksets_user_status", "worksets", ["user_id", "status"]
-        )
-        op.create_index(
-            "ix_worksets_scope_ref", "worksets", ["scope", "scope_ref"]
-        )
-        op.create_index(
-            "ix_worksets_company_managed", "worksets", ["is_company_managed"]
-        )
+        op.create_index("ix_worksets_user_status", "worksets", ["user_id", "status"])
+        op.create_index("ix_worksets_scope_ref", "worksets", ["scope", "scope_ref"])
+        op.create_index("ix_worksets_company_managed", "worksets", ["is_company_managed"])
         op.create_index("ix_worksets_expires_at", "worksets", ["expires_at"])
 
     if not _has_table(conn, "workset_items"):
@@ -213,27 +187,17 @@ def upgrade() -> None:
                 server_default=sa.false(),
             ),
             sa.Column("content_hash", sa.String(64), nullable=True),
-            sa.Column(
-                "content_chars", sa.Integer(), nullable=False, server_default="0"
-            ),
-            sa.Column(
-                "chunk_count", sa.Integer(), nullable=False, server_default="0"
-            ),
-            sa.Column(
-                "revision", sa.Integer(), nullable=False, server_default="1"
-            ),
+            sa.Column("content_chars", sa.Integer(), nullable=False, server_default="0"),
+            sa.Column("chunk_count", sa.Integer(), nullable=False, server_default="0"),
+            sa.Column("revision", sa.Integer(), nullable=False, server_default="1"),
             sa.Column("summary", sa.Text(), nullable=True),
             sa.Column("summary_source", sa.String(10), nullable=True),
             sa.Column("priority_score", sa.Integer(), nullable=True),
             sa.Column("priority_reason", sa.Text(), nullable=True),
             sa.Column("priority_source", sa.String(10), nullable=True),
             sa.Column("priority_components", postgresql.JSON(), nullable=True),
-            sa.Column(
-                "status", sa.String(20), nullable=False, server_default="pending"
-            ),
-            sa.Column(
-                "pinned", sa.Boolean(), nullable=False, server_default=sa.false()
-            ),
+            sa.Column("status", sa.String(20), nullable=False, server_default="pending"),
+            sa.Column("pinned", sa.Boolean(), nullable=False, server_default=sa.false()),
             sa.Column("cluster_id", postgresql.UUID(as_uuid=True), nullable=True),
             sa.Column(
                 "duplicate_of",
@@ -266,17 +230,13 @@ def upgrade() -> None:
                 sa.DateTime(timezone=True),
                 nullable=True,
             ),
-            sa.Column(
-                "attempt_count", sa.Integer(), nullable=False, server_default="0"
-            ),
+            sa.Column("attempt_count", sa.Integer(), nullable=False, server_default="0"),
             sa.Column("error_message", sa.Text(), nullable=True),
             sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
             sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
             # Idempotent ingestion. NULLs are distinct in Postgres, so items
             # from sources with no stable id never collide with each other.
-            sa.UniqueConstraint(
-                "workset_id", "external_ref", name="uq_workset_items_ref"
-            ),
+            sa.UniqueConstraint("workset_id", "external_ref", name="uq_workset_items_ref"),
         )
         op.create_index(
             "ix_workset_items_workset_status",

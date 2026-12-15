@@ -19,14 +19,11 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.llm.base import ChatResponse
 from app.services.health.diagnosis import summarize_window
-from app.tools.agent_loop import (
-    DEADLINE_STOP_REASON,
-    FORCED_ANSWER_TIMEOUT_MESSAGE,
-    deadline_stop_without_output,
-)
+from app.tools.agent_loop import (DEADLINE_STOP_REASON,
+                                  FORCED_ANSWER_TIMEOUT_MESSAGE,
+                                  deadline_stop_without_output)
 from tests.agentic_gate_stub import stub_agentic_gate
 from tests.test_execution_deadline_bound import _run_task
 

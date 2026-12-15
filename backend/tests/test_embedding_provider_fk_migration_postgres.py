@@ -15,23 +15,17 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+import app.models  # noqa: F401 - registers every table
 import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-
-import app.models  # noqa: F401 - registers every table
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
 
-_REVISION = (
-    Path(__file__).resolve().parents[1]
-    / "alembic"
-    / "versions"
-    / "e4059embfk01_drop_embeddings_provider_fk.py"
-)
+_REVISION = Path(__file__).resolve().parents[1] / "alembic" / "versions" / "e4059embfk01_drop_embeddings_provider_fk.py"
 
 
 def _load_revision():
@@ -54,9 +48,7 @@ _PROVIDER_FKS = text(
 
 @asynccontextmanager
 async def _temp_database() -> AsyncIterator[AsyncEngine]:
-    async with scratch_database(
-        "embfk", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True
-    ) as db:
+    async with scratch_database("embfk", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True) as db:
         async with db.engine.begin() as conn:
             # As the baseline created it: unnamed, so PostgreSQL named it.
             await conn.execute(

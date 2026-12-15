@@ -40,7 +40,8 @@ import functools
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from app.services.health.identity import health_run_scope, in_sandbox_turn, mark_health_run
+from app.services.health.identity import (health_run_scope, in_sandbox_turn,
+                                          mark_health_run)
 
 
 def health_turn_scoped[**P, R](fn: Callable[P, Awaitable[R]]) -> Callable[P, Awaitable[R]]:

@@ -27,20 +27,13 @@ import re
 from pathlib import Path
 
 import pytest
-
 from tests import app_sources
-from tests.opencrq_trpc_resolution import (
-    PROVIDER,
-    LiteralInput,
-    _procedure_argument,
-    _resolve,
-    _sent_as,
-    _trpc_calls,
-    called_procedures,
-    literal_input_keys,
-    missing_procedures,
-    resolved_calls,
-)
+from tests.opencrq_trpc_resolution import (PROVIDER, LiteralInput,
+                                           _procedure_argument, _resolve,
+                                           _sent_as, _trpc_calls,
+                                           called_procedures,
+                                           literal_input_keys,
+                                           missing_procedures, resolved_calls)
 
 _PINNED = Path(__file__).with_name("data") / "opencrq_trpc_procedures.json"
 # The layout of the pinned file this suite reads; OpenCRQ bumps it on a change of shape.

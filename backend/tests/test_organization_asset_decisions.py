@@ -6,7 +6,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services.inventory import asset_identity as identity
 from app.services.inventory import asset_store as store
 from app.services.inventory import rows

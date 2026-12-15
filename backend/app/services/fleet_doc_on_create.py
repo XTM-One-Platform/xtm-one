@@ -224,7 +224,8 @@ async def _fill_pending(fleet_id: uuid.UUID, user_id: uuid.UUID, sections: list[
     """Regenerate each pending section until it lands or :data:`PENDING_RETRY_DELAYS` is spent."""
     from app.core.database import async_session
     from app.models.fleet import Fleet
-    from app.services.fleet_doc_generation import regenerate_fleet_documentation
+    from app.services.fleet_doc_generation import \
+        regenerate_fleet_documentation
 
     left = list(sections)
     for delay in PENDING_RETRY_DELAYS:
@@ -267,7 +268,8 @@ async def _generate(fleet_id: uuid.UUID, user_id: uuid.UUID) -> None:
     """Generate and save the first version on a session of its own; a failure is logged, the fleet stays undocumented."""
     from app.core.database import async_session
     from app.models.fleet import Fleet
-    from app.services.fleet_doc_generation import regenerate_fleet_documentation
+    from app.services.fleet_doc_generation import \
+        regenerate_fleet_documentation
 
     failure: str | None = None
     pending: list[str] = []

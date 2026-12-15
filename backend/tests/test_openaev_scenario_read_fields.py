@@ -1,9 +1,9 @@
 """Scenario read and search answers name recurrence, origin, inject count and dates (#252, #487)."""
 
 import pytest
-
 from app.integrations.providers.openaev import _common, build_tools
-from app.integrations.providers.openaev._common import _fmt_scenario, count_scenario_injects
+from app.integrations.providers.openaev._common import (_fmt_scenario,
+                                                        count_scenario_injects)
 from app.tools.base import CallableToolExecutor, ToolCall
 
 BASE = "https://demo.openaev.io"

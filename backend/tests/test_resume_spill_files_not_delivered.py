@@ -14,14 +14,9 @@ from __future__ import annotations
 import uuid
 from types import SimpleNamespace
 
-from app.llm.base import (
-    CHECKPOINT_FILE_SOURCE,
-    INTERNAL_FILE_SOURCES,
-    WORKING_FILE_SOURCES,
-    FileRef,
-    is_internal_file_source,
-    is_working_file_source,
-)
+from app.llm.base import (CHECKPOINT_FILE_SOURCE, INTERNAL_FILE_SOURCES,
+                          WORKING_FILE_SOURCES, FileRef,
+                          is_internal_file_source, is_working_file_source)
 from app.services import turn_checkpoint
 from app.services.chat_messages import attachment_meta_from_file_attachment
 from app.tools.base import FileContext, files_for_reply

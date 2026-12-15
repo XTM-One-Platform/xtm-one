@@ -11,7 +11,6 @@ import uuid
 from typing import Any
 
 import pytest
-
 from app.models.ctem_case import CtemCase, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.services import ctem_case_asset_retire as retire

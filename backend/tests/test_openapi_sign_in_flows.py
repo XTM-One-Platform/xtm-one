@@ -14,16 +14,16 @@ from urllib.parse import parse_qs, urlparse
 
 import httpx
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
 from app.api import oauth_callbacks
 from app.core.config import settings
 from app.core.security import decrypt_json, decrypt_value, encrypt_value
 from app.integrations import client_certificate, oauth, oauth_device
 from app.integrations.client_certificate import client_ssl_context
-from app.services.integration_tools import BindingBasis, ToolBindings, build_integration_tools
+from app.services.integration_tools import (BindingBasis, ToolBindings,
+                                            build_integration_tools)
 from app.tools.base import ToolCall
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 from tests import test_openapi_integration_api as _harness
 from tests.client_certificates import make_client_certificate
 
@@ -113,7 +113,9 @@ async def test_password_grant_integration(api, monkeypatch):
         return httpx.Response(200, json={"name": "Alice"})
 
     seen = _mock_api(monkeypatch, handler)
-    _defs, executor = await build_integration_tools(api.db, ToolBindings({"openapi": created["id"]}, basis=BindingBasis.CALLER_CHECKED, reason="test"))
+    _defs, executor = await build_integration_tools(
+        api.db, ToolBindings({"openapi": created["id"]}, basis=BindingBasis.CALLER_CHECKED, reason="test")
+    )
     result = await executor.execute_tool(ToolCall(id="1", name="acme_accounts_get_me", arguments={}))
     assert not result.is_error, result.content
     token_request, api_request = seen
@@ -208,7 +210,9 @@ async def test_device_code_sign_in(api, monkeypatch, redis):
     assert decrypt_value(integration.refresh_token_enc) == "tv-refresh"
     assert redis.store == {}
 
-    _defs, executor = await build_integration_tools(api.db, ToolBindings({"openapi": created["id"]}, basis=BindingBasis.CALLER_CHECKED, reason="test"))
+    _defs, executor = await build_integration_tools(
+        api.db, ToolBindings({"openapi": created["id"]}, basis=BindingBasis.CALLER_CHECKED, reason="test")
+    )
     result = await executor.execute_tool(ToolCall(id="1", name="acme_accounts_get_me", arguments={}))
     assert not result.is_error, result.content
     assert seen[-1].headers["Authorization"] == "Bearer tv-token"
@@ -268,7 +272,9 @@ def test_a_device_flow_belongs_to_whoever_started_it(api, monkeypatch, redis):
 
 def test_device_sign_in_refusals_are_reported(api, monkeypatch, redis):
     created = _created(api, "oauth:device", client_id="tv-app")
-    _mock_api(monkeypatch, lambda r: httpx.Response(400, json={"error": "invalid_client", "error_description": "unknown app"}))
+    _mock_api(
+        monkeypatch, lambda r: httpx.Response(400, json={"error": "invalid_client", "error_description": "unknown app"})
+    )
     resp = api.client.get(f"/api/v1/integrations/{created['id']}/authorize")
     assert resp.status_code == 502
     assert "invalid_client: unknown app" in resp.json()["detail"]
@@ -374,7 +380,9 @@ def test_the_code_flow_keeps_pkce(api, redis):
         client_id="cid",
         openapi={"content": (FIXTURES / "inventory_v31.yaml").read_text(), "auth_option": "oauth:authorization_code"},
     )
-    query = parse_qs(urlparse(api.client.get(f"/api/v1/integrations/{created['id']}/authorize").json()["authorize_url"]).query)
+    query = parse_qs(
+        urlparse(api.client.get(f"/api/v1/integrations/{created['id']}/authorize").json()["authorize_url"]).query
+    )
     assert query["response_type"] == ["code"] and "code_challenge" in query
 
 
@@ -472,7 +480,9 @@ async def test_mutual_tls_integration(api, monkeypatch):
 
     monkeypatch.setattr(httpx, "AsyncClient", factory)
     monkeypatch.setattr("app.services.web_fetch._environment_proxies", lambda: False)
-    _defs, executor = await build_integration_tools(api.db, ToolBindings({"openapi": created["id"]}, basis=BindingBasis.CALLER_CHECKED, reason="test"))
+    _defs, executor = await build_integration_tools(
+        api.db, ToolBindings({"openapi": created["id"]}, basis=BindingBasis.CALLER_CHECKED, reason="test")
+    )
     result = await executor.execute_tool(ToolCall(id="1", name="acme_accounts_get_me", arguments={}))
     assert not result.is_error, result.content
     extra = decrypt_json(api.db.integrations[created["id"]].extra_config_enc)
@@ -484,9 +494,7 @@ async def test_mutual_tls_integration(api, monkeypatch):
 
 
 def test_any_option_can_add_a_client_certificate(api):
-    created = _created(
-        api, "legacy", api_key="k", extra_config={"base_url": "https://api.acme.test/v1"}
-    )
+    created = _created(api, "legacy", api_key="k", extra_config={"base_url": "https://api.acme.test/v1"})
     url = f"/api/v1/integrations/{created['id']}/openapi/client-certificate"
     certificate, key = make_client_certificate("robot.acme.test")
     bad = api.client.put(url, json={"certificate": "not a cert", "private_key": key})
@@ -501,7 +509,10 @@ def test_any_option_can_add_a_client_certificate(api):
     extra = decrypt_json(api.db.integrations[created["id"]].extra_config_enc)
     assert extra["client_private_key"] == key.strip()
     assert extra["base_url"] == "https://api.acme.test/v1"
-    assert api.client.get(f"/api/v1/integrations/{created['id']}/openapi").json()["client_certificate"]["subject"] == "CN=robot.acme.test"
+    assert (
+        api.client.get(f"/api/v1/integrations/{created['id']}/openapi").json()["client_certificate"]["subject"]
+        == "CN=robot.acme.test"
+    )
 
     assert api.client.delete(url).status_code == 204
     extra = decrypt_json(api.db.integrations[created["id"]].extra_config_enc)
@@ -515,10 +526,19 @@ async def test_an_unusable_stored_certificate_refuses_every_call(api, monkeypatc
     extra = decrypt_json(integration.extra_config_enc)
     certificate, key = make_client_certificate(passphrase="right")
     integration.extra_config_enc = encrypt_value(
-        json.dumps({**extra, "client_certificate": certificate, "client_private_key": key, "client_private_key_password": "wrong"})
+        json.dumps(
+            {
+                **extra,
+                "client_certificate": certificate,
+                "client_private_key": key,
+                "client_private_key_password": "wrong",
+            }
+        )
     )
     seen = _mock_api(monkeypatch, lambda r: httpx.Response(200, json={}))
-    _defs, executor = await build_integration_tools(api.db, ToolBindings({"openapi": created["id"]}, basis=BindingBasis.CALLER_CHECKED, reason="test"))
+    _defs, executor = await build_integration_tools(
+        api.db, ToolBindings({"openapi": created["id"]}, basis=BindingBasis.CALLER_CHECKED, reason="test")
+    )
     result = await executor.execute_tool(ToolCall(id="1", name="acme_accounts_get_me", arguments={}))
     assert result.is_error
     assert "client certificate cannot be used" in result.content
@@ -537,7 +557,9 @@ async def test_an_expired_certificate_says_so_instead_of_calling(api, monkeypatc
     created = _created(api, "legacy", api_key="k")
     _store_certificate(api, created["id"], *make_client_certificate(days=-3))
     seen = _mock_api(monkeypatch, lambda r: httpx.Response(200, json={}))
-    _defs, executor = await build_integration_tools(api.db, ToolBindings({"openapi": created["id"]}, basis=BindingBasis.CALLER_CHECKED, reason="test"))
+    _defs, executor = await build_integration_tools(
+        api.db, ToolBindings({"openapi": created["id"]}, basis=BindingBasis.CALLER_CHECKED, reason="test")
+    )
     result = await executor.execute_tool(ToolCall(id="1", name="acme_accounts_get_me", arguments={}))
     assert result.is_error
     assert "The certificate expired on" in result.content and "Replace the certificate" in result.content
@@ -553,7 +575,9 @@ async def test_a_certificate_near_its_end_is_logged_once_a_day(api, monkeypatch,
     _mock_api(monkeypatch, lambda r: httpx.Response(200, json={}))
     with caplog.at_level("WARNING", logger=provider.__name__):
         for _turn in range(3):
-            await build_integration_tools(api.db, ToolBindings({"openapi": created["id"]}, basis=BindingBasis.CALLER_CHECKED, reason="test"))
+            await build_integration_tools(
+                api.db, ToolBindings({"openapi": created["id"]}, basis=BindingBasis.CALLER_CHECKED, reason="test")
+            )
     warnings = [r for r in caplog.records if "expires on" in r.getMessage()]
     assert len(warnings) == 1
     assert created["id"] in warnings[0].getMessage()

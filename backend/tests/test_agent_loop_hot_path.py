@@ -23,11 +23,10 @@ from itertools import islice
 from typing import Any
 
 import pytest
-from google.genai import types
-
 from app.core.utils import strip_null_bytes
 from app.llm.base import ChatMessage, message_payload_chars
 from app.llm.gemini_provider import GEMINI_PARTS_KEY, measure_gemini_parts
+from google.genai import types
 
 # ---------------------------------------------------------------------------
 # strip_null_bytes: the same answer, object for object
@@ -41,11 +40,7 @@ def _reference_strip_null_bytes(data: Any) -> Any:
     if isinstance(data, dict):
         out: dict | None = None
         for idx, (key, value) in enumerate(data.items()):
-            new_key = (
-                key.replace("\u0000", "")
-                if isinstance(key, str) and "\u0000" in key
-                else key
-            )
+            new_key = key.replace("\u0000", "") if isinstance(key, str) and "\u0000" in key else key
             new_value = _reference_strip_null_bytes(value)
             if out is None:
                 if new_key is key and new_value is value:
@@ -156,10 +151,7 @@ def _random_payload(rng: random.Random, depth: int = 0) -> Any:
         return [_random_payload(rng, depth + 1) for _ in range(size)]
     if kind == 1:
         return tuple(_random_payload(rng, depth + 1) for _ in range(size))
-    return {
-        (f"k{i}\u0000" if rng.random() < 0.1 else f"k{i}"): _random_payload(rng, depth + 1)
-        for i in range(size)
-    }
+    return {(f"k{i}\u0000" if rng.random() < 0.1 else f"k{i}"): _random_payload(rng, depth + 1) for i in range(size)}
 
 
 def test_strip_null_bytes_matches_the_reference_on_a_random_corpus():

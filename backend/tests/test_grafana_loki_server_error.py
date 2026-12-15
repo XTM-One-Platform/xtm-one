@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import httpx
 import pytest
-
 from app.api.v1.integration_catalog import build_dummy_token
 from app.integrations.providers.grafana import _loki_server_error, build_tools
 from app.tools.base import CallableToolExecutor

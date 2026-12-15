@@ -12,7 +12,6 @@ import uuid
 from typing import Any
 
 import pytest
-
 from app.services import fleet_health_signals as signals
 from app.services import fleets as fleets_mod
 from app.services.fleets import BoundaryViolation, HomeFleet

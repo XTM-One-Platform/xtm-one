@@ -17,16 +17,13 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, field_validator
-
 from app.api.v1.schemas.column_limits import column_length_validator
-from app.api.v1.schemas.vault_references import (
-    VaultSecretStatus,
-    no_vault_reference_validator,
-    vault_reference_validator,
-)
+from app.api.v1.schemas.vault_references import (VaultSecretStatus,
+                                                 no_vault_reference_validator,
+                                                 vault_reference_validator)
 from app.models.mcp_server import MCPServer
 from app.tools.mcp_destinations import url_problem
+from pydantic import BaseModel, field_validator
 
 _MCP_SERVER_COLUMN_FIELDS = (
     "name",

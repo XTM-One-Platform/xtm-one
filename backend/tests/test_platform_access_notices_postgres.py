@@ -24,14 +24,10 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
+import app.models  # noqa: F401 - registers every table on Base.metadata
 import httpx
 import jwt as pyjwt
 import pytest
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-from fastapi import FastAPI
-from sqlalchemy import select
-
-import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.api.v1 import api_keys, auth
 from app.api.v1 import platform_access_notices as route
 from app.core import rate_limit
@@ -46,6 +42,9 @@ from app.models.group import Group, GroupMember
 from app.models.platform_registration import PlatformRegistration
 from app.models.user import User
 from app.services import api_key_access, email, token_store
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from fastapi import FastAPI
+from sqlalchemy import select
 from tests.scratch_database import scratch_database
 from tests.test_api_key_access import _FakeRedis
 

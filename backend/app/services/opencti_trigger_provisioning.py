@@ -269,8 +269,7 @@ def read_provision_spec(trigger_config: Any) -> dict[str, Any] | None:
     organizations = _organizations_scope(raw.get("organizations"))
     if organizations != PRIMARY_SCOPE and context_fields:
         raise ProvisionSpecError(
-            "provision.organization_context reads the primary profile: "
-            "it is not combined with tracked organizations"
+            "provision.organization_context reads the primary profile: it is not combined with tracked organizations"
         )
     if (
         organizations == PRIMARY_SCOPE
@@ -624,8 +623,7 @@ async def _resolve_label_ids(gql: Gql, labels: list[str]) -> tuple[list[str], li
     missing: list[str] = []
     for label in labels:
         data, err = await gql(
-            "query XtmLabels($search: String) { labels(first: 50, search: $search) "
-            "{ edges { node { id value } } } }",
+            "query XtmLabels($search: String) { labels(first: 50, search: $search) { edges { node { id value } } } }",
             {"search": label},
         )
         if err:
@@ -689,8 +687,7 @@ async def _resolve_sector_ids(gql: Gql, sectors: list[str]) -> tuple[list[str], 
             (
                 n
                 for n in nodes
-                if wanted
-                in {str(v).strip().lower() for v in [n.get("name"), *(n.get("x_opencti_aliases") or [])] if v}
+                if wanted in {str(v).strip().lower() for v in [n.get("name"), *(n.get("x_opencti_aliases") or [])] if v}
             ),
             None,
         )
@@ -760,9 +757,7 @@ async def _standard_ids(gql: Gql, internal_ids: list[str]) -> dict[str, str]:
     return found
 
 
-async def _organization_scope(
-    gql: Gql, spec: dict[str, Any]
-) -> tuple[list[str], list[dict[str, Any]], list[str]]:
+async def _organization_scope(gql: Gql, spec: dict[str, Any]) -> tuple[list[str], list[dict[str, Any]], list[str]]:
     """``(filter ids, organizations for the receiver, unresolved sectors)`` of a tracked scope.
 
     Each organization of ``spec["organization_refs"]`` keeps its identity and
@@ -1457,9 +1452,8 @@ async def legacy_cleanup(db: Any, *, dry_run: bool = True) -> list[dict[str, Any
     Reads each integration as the run-as of its enabled source; one entry per integration:
     ``{integration_id, objects, removed, errors}`` (``error`` instead when it cannot be read).
     """
-    from sqlalchemy import select
-
     from app.models.ctem_signal_source import CtemSignalSource
+    from sqlalchemy import select
 
     rows = (
         (
@@ -1506,11 +1500,10 @@ async def legacy_cleanup(db: Any, *, dry_run: bool = True) -> list[dict[str, Any
 
 async def _legacy_holder_states(db: Any) -> list[tuple[Any, str, dict[str, Any]]]:
     """``(assignment, kind, state)`` of every legacy Threat response holder that has a provisioning state."""
-    from sqlalchemy import select
-
     from app.models.agent import Agent
     from app.models.assignment import Assignment
     from app.services.ctem_platform_sources import RETIRED_HOLDERS
+    from sqlalchemy import select
 
     slugs = {slug for slug, _ in RETIRED_HOLDERS}
     rows = (
@@ -1541,9 +1534,8 @@ async def legacy_pending(db: Any) -> dict[str, int]:
     An object created outside a holder (an assignment since deleted) is not known here; the dry run of
     :func:`legacy_cleanup` reads OpenCTI itself.
     """
-    from sqlalchemy import select
-
     from app.models.ctem_signal_source import CtemSignalSource
+    from sqlalchemy import select
 
     on = {
         str(r.integration_id)
@@ -1609,8 +1601,10 @@ async def opencti_integration_id(db: Any, assignment: Any, agent: Any) -> tuple[
     resolved for the provisioning run-as user as a run would resolve it
     (never the seed owner, #9188).
     """
-    from app.services.fleet_run_as import NO_RUN_AS_REASON, provisioning_user_id
-    from app.services.trigger_provisioning import template_integration_id, uses_template
+    from app.services.fleet_run_as import (NO_RUN_AS_REASON,
+                                           provisioning_user_id)
+    from app.services.trigger_provisioning import (template_integration_id,
+                                                   uses_template)
 
     integration_id = bound_opencti_integration_id(assignment, agent)
     if integration_id:
@@ -1642,7 +1636,8 @@ async def _connection(db: Any, assignment: Any, agent: Any) -> tuple[Gql, str, s
         return f"the OpenCTI integration's webhook_secret cannot be read: {type(exc).__name__}"
     if not secret:
         return "the OpenCTI integration has no webhook_secret: set one so the receiver authenticates OpenCTI"
-    from app.services.fleet_run_as import NO_RUN_AS_REASON, provisioning_user_id
+    from app.services.fleet_run_as import (NO_RUN_AS_REASON,
+                                           provisioning_user_id)
 
     # A fleet automation never provisions as the seed owner (#9188).
     user_id = provisioning_user_id(assignment, agent)
@@ -1677,8 +1672,10 @@ async def integration_gql(db: Any, integration: Any, user_id: Any, *, timeout: i
     headers: Any = {"Authorization": f"Bearer {api_token.strip()}", "Content-Type": "application/json"}
     if getattr(integration, "auth_type", None) == "platform_managed":
         from app.integrations.http import RefreshableHeaders
-        from app.integrations.providers.opencti.capabilities import attach_probe
-        from app.services.integration_tools import _make_platform_jwt_refresh_fn
+        from app.integrations.providers.opencti.capabilities import \
+            attach_probe
+        from app.services.integration_tools import \
+            _make_platform_jwt_refresh_fn
 
         # The run-as user's JWT lives 10 minutes; a resync or a reconcile reads for
         # longer, so the headers carry the re-minter _graphql refreshes before expiry
@@ -1784,7 +1781,9 @@ async def provision_one(
             assignment.trigger_config = _with_state(config, new_state)
             return new_state
         error = await remove(conn[0], state)
-        new_state = None if error is None else {**state, "status": "error", "error": error, "checked_at": now.isoformat()}
+        new_state = (
+            None if error is None else {**state, "status": "error", "error": error, "checked_at": now.isoformat()}
+        )
         if retired and error is None:
             # A tombstone, so the next pass never provisions the holder again while its source delivers.
             new_state = {
@@ -1859,13 +1858,14 @@ async def deprovision(db: Any, assignment: Any) -> None:
 
 async def maintain(db: Any, *, now: datetime | None = None) -> int:
     """Scheduler pass: reconcile every due OpenCTI assignment; returns how many changed."""
-    from sqlalchemy import select
-
     from app.models.agent import Agent
     from app.models.assignment import Assignment
+    from sqlalchemy import select
 
     now = now or datetime.now(UTC)
-    from app.services.ctem_platform_sources import RETIRED_HOLDERS, replaced_by_source, source_connected
+    from app.services.ctem_platform_sources import (RETIRED_HOLDERS,
+                                                    replaced_by_source,
+                                                    source_connected)
 
     rows = (
         await db.execute(
@@ -1906,9 +1906,9 @@ async def maintain(db: Any, *, now: datetime | None = None) -> int:
             continue
         before = config.get(STATE_KEY)
         after = await provision_one(db, assignment, agent, now=now, retired=retired)
-        if (before or {}).get("fingerprint") != (after or {}).get("fingerprint") or (before or {}).get(
-            "status"
-        ) != (after or {}).get("status"):
+        if (before or {}).get("fingerprint") != (after or {}).get("fingerprint") or (before or {}).get("status") != (
+            after or {}
+        ).get("status"):
             changed += 1
     await db.commit()
     return changed

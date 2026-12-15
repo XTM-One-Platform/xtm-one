@@ -18,7 +18,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import exposure_destinations as dest
 from app.services import exposure_distribution as dist
 from app.services import exposure_distribution_opencrq as ev
@@ -198,7 +197,9 @@ async def test_a_50k_run_holds_one_page_at_a_time_and_its_totals_equal_the_unpag
     assert store.fetches == 25 and store.largest == 2_000  # never more than one page read at once
     assert max(held) <= ev.PUSH_BATCH  # pushed in batches as each page is planned
     assert len(plan.push) <= 20  # a sample, never the findings
-    unpaged = ev.plan_evidence(store.rows, ev.asset_key_index(ASSETS), {"a-repo": "sa-1"}, {"ev:dependabot:gone": "a-repo"})
+    unpaged = ev.plan_evidence(
+        store.rows, ev.asset_key_index(ASSETS), {"a-repo": "sa-1"}, {"ev:dependabot:gone": "a-repo"}
+    )
     assert plan.summary()["push"] == len(unpaged.push) == plan.in_scope
     assert plan.complete and plan.withdraw == unpaged.withdraw == ["ev:dependabot:gone"]
     assert plan.summary()["cursor"] == ""

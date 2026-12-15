@@ -20,7 +20,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-
 from app.services.assignment_engine import _inbox_dispatched_work_item
 from tests.agentic_gate_stub import stub_agentic_gate
 

@@ -21,11 +21,11 @@ only when a person routed it there.
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, String, UniqueConstraint
+from app.core.database import Base
+from sqlalchemy import (CheckConstraint, DateTime, ForeignKey, Index, String,
+                        UniqueConstraint)
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
 
 #: Who wrote a route.
 ROUTE_ORIGINS: tuple[str, ...] = ("person", "migration")

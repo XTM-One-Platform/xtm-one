@@ -4,9 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
-import pytest
-
 import app.integrations.providers.microsoft as ms
+import pytest
 from app.tools.base import CallableToolExecutor, ToolCall
 
 DRAFT = "AAMkAGI2NGVhZTVlLTI1OGMtNDI4My1iZmVmLTI1ZmM5OWM5MTIwNgBGAAAAAADUuTJK1K9aTpCdqXop_4NaBwCdDRAFT"

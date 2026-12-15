@@ -15,14 +15,13 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 import app.models  # noqa: F401 — registers every mapper
+import pytest
 from app.api.v1.platform_settings_helpers import get_platform_settings
 from app.api.v1.settings import _cleanup_orphaned_model_references
 from app.models.agent import Agent
 from app.models.llm_config import LLMProviderConfig
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 SHARED = "claude-sonnet-4-6"
 
@@ -39,9 +38,7 @@ async def _temp_database() -> AsyncIterator[async_sessionmaker]:
 
 async def _two_overlapping_configs(db):
     """Configs A (own key) and B (gateway), both advertising ``SHARED``."""
-    a = LLMProviderConfig(
-        provider="anthropic", api_key_enc="x", available_models=[SHARED]
-    )
+    a = LLMProviderConfig(provider="anthropic", api_key_enc="x", available_models=[SHARED])
     b = LLMProviderConfig(
         provider="anthropic",
         display_name="Gateway",
@@ -160,20 +157,22 @@ async def test_catalog_shrink_only_touches_choices_pinned_to_that_config():
         ps.fallback_model = SHARED
         ps.fallback_provider_id = a.id
         pinned = Agent(
-            name="pinned", llm_provider="anthropic",
-            llm_provider_id=a.id, llm_model=SHARED,
+            name="pinned",
+            llm_provider="anthropic",
+            llm_provider_id=a.id,
+            llm_model=SHARED,
         )
         dropped = Agent(
-            name="dropped", llm_provider="anthropic",
-            llm_provider_id=b.id, llm_model=SHARED,
+            name="dropped",
+            llm_provider="anthropic",
+            llm_provider_id=b.id,
+            llm_model=SHARED,
         )
         db.add_all([pinned, dropped])
         await db.flush()
 
         # B stops advertising the shared model; A still does.
-        await _cleanup_orphaned_model_references(
-            db, b.provider, {SHARED}, provider_id=b.id
-        )
+        await _cleanup_orphaned_model_references(db, b.provider, {SHARED}, provider_id=b.id)
 
         assert ps.fallback_model == SHARED
         assert ps.fallback_provider_id == a.id

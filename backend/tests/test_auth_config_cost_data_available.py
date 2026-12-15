@@ -3,12 +3,11 @@
 from dataclasses import replace
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
 from app.api.v1 import auth as auth_api
 from app.core.database import get_db
 from app.core.sso_helpers import ResolvedSSOConfig
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 
 def _make_client(monkeypatch, cost_data_available: bool) -> TestClient:
@@ -36,9 +35,7 @@ def _make_client(monkeypatch, cost_data_available: bool) -> TestClient:
 
 
 @pytest.mark.parametrize("cost_data_available", [True, False])
-def test_auth_config_cost_data_available_reflects_setting(
-    monkeypatch, cost_data_available: bool
-):
+def test_auth_config_cost_data_available_reflects_setting(monkeypatch, cost_data_available: bool):
     client = _make_client(monkeypatch, cost_data_available)
     resp = client.get("/api/v1/auth/config")
     assert resp.status_code == 200

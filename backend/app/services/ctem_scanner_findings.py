@@ -35,9 +35,8 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.services.ctem_code_findings import FindingSpec
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -243,7 +242,8 @@ async def read_tenable(
     """The open findings of a Tenable vulnerability export (``base_url||access_key||secret_key``); never raises."""
     from app.core.egress import egress_client
     from app.integrations.http import parse_compound_token, safe_request
-    from app.integrations.providers.tenable import build_tenable_headers, tenable_api_base
+    from app.integrations.providers.tenable import (build_tenable_headers,
+                                                    tenable_api_base)
 
     result = ScannerRead()
     base_url, access_key, secret_key = (p.strip() for p in parse_compound_token(token, 3, greedy_last=True))
@@ -491,7 +491,8 @@ async def read_qualys(token: str, *, client: Any = None) -> ScannerRead:
     """The open findings of every Qualys host detection page (``base_url||username||password``); never raises."""
     from app.core.egress import egress_client
     from app.integrations.http import parse_compound_token, safe_request
-    from app.integrations.providers.qualys import build_qualys_headers, qualys_api_base
+    from app.integrations.providers.qualys import (build_qualys_headers,
+                                                   qualys_api_base)
     from app.services.branding import get_cached_branding
 
     result = ScannerRead()
@@ -634,7 +635,8 @@ async def read_rapid7(token: str, *, client: Any = None) -> ScannerRead:
     """The open findings of every InsightVM asset page (``base_url||api_key``); never raises."""
     from app.core.egress import egress_client
     from app.integrations.http import parse_compound_token, safe_request
-    from app.integrations.providers.rapid7 import build_rapid7_headers, rapid7_api_base
+    from app.integrations.providers.rapid7 import (build_rapid7_headers,
+                                                   rapid7_api_base)
 
     result = ScannerRead()
     base_url, api_key = (p.strip() for p in parse_compound_token(token, 2))
@@ -800,7 +802,8 @@ async def read_crowdstrike(token: str, *, client: Any = None) -> ScannerRead:
     """The open Spotlight vulnerabilities of every Falcon host (``base_url||client_id||secret``); never raises."""
     from app.core.egress import egress_client
     from app.integrations.http import parse_compound_token, safe_request
-    from app.integrations.providers.crowdstrike import request_falcon_token, resolve_base_url
+    from app.integrations.providers.crowdstrike import (request_falcon_token,
+                                                        resolve_base_url)
 
     result = ScannerRead()
     base_url, client_id, client_secret = (p.strip() for p in parse_compound_token(token, 3, greedy_last=True))
@@ -1211,8 +1214,11 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
     from datetime import UTC, datetime
 
     from app.models.integration import Integration
-    from app.services import ctem_code_findings, exposure_finding_inventory, exposure_findings
-    from app.services.ctem_signal_sources import excluded_integrations, integration_excluded, platform_connected_ids
+    from app.services import (ctem_code_findings, exposure_finding_inventory,
+                              exposure_findings)
+    from app.services.ctem_signal_sources import (excluded_integrations,
+                                                  integration_excluded,
+                                                  platform_connected_ids)
     from app.services.integration_tools import _get_token
 
     counts = {"recorded": 0, "closed": 0, "failed": 0}
@@ -1391,7 +1397,10 @@ async def source_off(provider: str) -> bool:
     The exclusion map is the one the recorders trust (30 s cache, else the primary organization's profile).
     """
     from app.core.database import async_session
-    from app.services.ctem_signal_sources import cached_exclusions, excluded_sources, is_excluded, remember_exclusions
+    from app.services.ctem_signal_sources import (cached_exclusions,
+                                                  excluded_sources,
+                                                  is_excluded,
+                                                  remember_exclusions)
     from app.services.organizations import get_primary
 
     cached = cached_exclusions()

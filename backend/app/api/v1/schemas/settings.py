@@ -6,32 +6,24 @@ import uuid
 from collections.abc import Sequence
 from typing import Annotated, Any, ClassVar, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-
 from app.api.v1.schemas.column_limits import column_length_validator
-from app.api.v1.schemas.vault_references import (
-    VaultSecretStatus,
-    no_vault_reference_validator,
-    vault_reference_validator,
-)
-from app.llm.model_limits import (
-    MAX_CONTEXT_WINDOW_TOKENS,
-    MAX_MODEL_ID_LENGTH,
-    is_model_id,
-    parse_token_count,
-)
+from app.api.v1.schemas.vault_references import (VaultSecretStatus,
+                                                 no_vault_reference_validator,
+                                                 vault_reference_validator)
+from app.llm.model_limits import (MAX_CONTEXT_WINDOW_TOKENS,
+                                  MAX_MODEL_ID_LENGTH, is_model_id,
+                                  parse_token_count)
 from app.models.user import User
 from app.services.ctem_verticals import CTEM_VERTICALS
-from app.services.dashboard_layouts import (
-    COPILOT_DASHBOARD_WIDGETS,
-    CTEM_DASHBOARD_WIDGETS,
-    GRID_COLUMNS,
-    MAX_WIDGET_HEIGHT,
-    check_widget_ids,
-    max_grid_row,
-    max_widget_id_length,
-)
-from app.services.model_catalog_announcements import MAX_ANNOUNCED_MODELS as _MAX_ANNOUNCED_MODELS
+from app.services.dashboard_layouts import (COPILOT_DASHBOARD_WIDGETS,
+                                            CTEM_DASHBOARD_WIDGETS,
+                                            GRID_COLUMNS, MAX_WIDGET_HEIGHT,
+                                            check_widget_ids, max_grid_row,
+                                            max_widget_id_length)
+from app.services.model_catalog_announcements import \
+    MAX_ANNOUNCED_MODELS as _MAX_ANNOUNCED_MODELS
+from pydantic import (BaseModel, ConfigDict, Field, field_validator,
+                      model_validator)
 
 
 def _parse_context_windows(value: Any) -> Any:
@@ -314,9 +306,7 @@ class ScanContextWindowsRequest(BaseModel):
         for model in value:
             model = model.strip()
             if not model or len(model) > MAX_MODEL_ID_LENGTH:
-                raise ValueError(
-                    f"Each model id must be 1 to {MAX_MODEL_ID_LENGTH} characters."
-                )
+                raise ValueError(f"Each model id must be 1 to {MAX_MODEL_ID_LENGTH} characters.")
             if model not in cleaned:
                 cleaned.append(model)
         return cleaned
@@ -355,8 +345,7 @@ class ValidateProviderRequest(BaseModel):
         normalized = value.strip().lower()
         if normalized not in PROVIDER_VALIDATION_CAPABILITIES:
             raise ValueError(
-                f"Unsupported capability '{value}'. "
-                f"Use one of: {', '.join(PROVIDER_VALIDATION_CAPABILITIES)}."
+                f"Unsupported capability '{value}'. Use one of: {', '.join(PROVIDER_VALIDATION_CAPABILITIES)}."
             )
         return normalized
 
@@ -559,13 +548,9 @@ class UserPreferencesRequest(BaseModel):
     )
     # The fleets the command center shows (#11464), in order; null restores the
     # built-in CTEM fleets.
-    ctem_dashboard_fleet_ids: list[_DashboardFleetId] | None = Field(
-        default=None, max_length=MAX_DASHBOARD_FLEETS
-    )
+    ctem_dashboard_fleet_ids: list[_DashboardFleetId] | None = Field(default=None, max_length=MAX_DASHBOARD_FLEETS)
     # The fleets the Copilot home shows (#12063), in order; null restores every fleet.
-    copilot_dashboard_fleet_ids: list[_DashboardFleetId] | None = Field(
-        default=None, max_length=MAX_DASHBOARD_FLEETS
-    )
+    copilot_dashboard_fleet_ids: list[_DashboardFleetId] | None = Field(default=None, max_length=MAX_DASHBOARD_FLEETS)
     # The Copilot dashboard this person built (one layout: the Copilot mode has
     # no verticals); an explicit null resets the default layout.
     copilot_dashboard_layout: CopilotDashboardLayout | None = None

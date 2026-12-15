@@ -19,9 +19,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
-
 from app.integrations.providers.github import build_tools, merge_hunks
-from app.integrations.providers.github.merge_hunks import describe_conflicts, line_merge, merge_path
+from app.integrations.providers.github.merge_hunks import (describe_conflicts,
+                                                           line_merge,
+                                                           merge_path)
 from app.services.sandbox_workspace.rebase import merge_text
 
 _SAFE_REQUEST = "app.integrations.providers.github._common.safe_request"
@@ -79,7 +80,9 @@ def test_a_binary_changed_on_both_sides_is_resolved_whole():
     assert "logo.png: a binary file changed on both sides" in describe_conflicts([merge], "feat/x", "main")
 
 
-@pytest.mark.parametrize(("ours", "theirs", "gone"), [(None, b"changed\n", "the branch"), (b"changed\n", None, "the ref")])
+@pytest.mark.parametrize(
+    ("ours", "theirs", "gone"), [(None, b"changed\n", "the branch"), (b"changed\n", None, "the ref")]
+)
 def test_a_delete_against_a_change_is_resolved_whole(ours, theirs, gone):
     merge = merge_path("a.py", b"base\n", ours, theirs)
     assert not merge.clean and f"removed on {gone}" in merge.reason
@@ -155,7 +158,13 @@ class FakeGitHub:
         for path in sorted(set(base) | set(mine)):
             if base.get(path) != mine.get(path):
                 removed = path not in mine
-                files.append({"filename": path, "status": "removed" if removed else "modified", "sha": None if removed else _sha(mine[path])})
+                files.append(
+                    {
+                        "filename": path,
+                        "status": "removed" if removed else "modified",
+                        "sha": None if removed else _sha(mine[path]),
+                    }
+                )
         return files
 
     def _conflict(self) -> bool:
@@ -202,9 +211,18 @@ class FakeGitHub:
                 return httpx.Response(409, json={"message": "Merge conflict"}), "Error: GitHub API error (409)"
             parent, self.tip, self.merged = self.tip, MERGE, True
             for path, text in self.sides["theirs"].items():
-                if self.sides["base"].get(path) != text and self.sides["ours"].get(path) == self.sides["base"].get(path):
+                if self.sides["base"].get(path) != text and self.sides["ours"].get(path) == self.sides["base"].get(
+                    path
+                ):
                     self.sides["ours"][path] = text
-            return ok({"sha": MERGE, "parents": [{"sha": parent}, {"sha": THEIRS}], "commit": {"verification": {"verified": True}}}, 201)
+            return ok(
+                {
+                    "sha": MERGE,
+                    "parents": [{"sha": parent}, {"sha": THEIRS}],
+                    "commit": {"verification": {"verified": True}},
+                },
+                201,
+            )
         if method == "get" and url == f"{API}/compare/feat/x...main":
             return ok({"merge_base_commit": {"sha": BASE}, "files": self._changed("theirs")})
         if method == "get" and url == f"{API}/compare/{BASE}...feat/x":
@@ -242,7 +260,15 @@ class FakeGitHub:
                 self.blobs[_sha(text)] = text
             self.tip = format(len(self.commits) + 0xC0FFEE, "040x")
             self.commits.append(changes)
-            return ok({"data": {"createCommitOnBranch": {"commit": {"oid": self.tip, "signature": {"isValid": True, "state": "VALID"}}}}})
+            return ok(
+                {
+                    "data": {
+                        "createCommitOnBranch": {
+                            "commit": {"oid": self.tip, "signature": {"isValid": True, "state": "VALID"}}
+                        }
+                    }
+                }
+            )
         raise AssertionError(f"unexpected {method.upper()} {url}")
 
 
@@ -376,7 +402,9 @@ async def test_an_overlap_answers_the_hunks_without_writing_then_a_resolution_la
     assert fake.commits == [] and fake.posts() == [f"{API}/merges"]
 
     with patch(_SAFE_REQUEST, new=fake):
-        landed = await merge(repo="acme/app", branch="feat/x", resolutions=[{"path": "src/frictions.py", "keep": "both"}])
+        landed = await merge(
+            repo="acme/app", branch="feat/x", resolutions=[{"path": "src/frictions.py", "keep": "both"}]
+        )
 
     assert landed.startswith("Merged 'main' into 'feat/x'"), landed
     assert fake.merged and fake.sides["ours"]["src/frictions.py"] == _edit(BASE_FILE, 3, "branch 3\nmain 3\n")
@@ -471,7 +499,8 @@ _MOVED = (
 
 
 def test_a_ref_that_moved_with_nothing_left_on_the_branch_is_retryable() -> None:
-    from app.integrations.providers.github.merge_resolution import ref_moved_and_undone
+    from app.integrations.providers.github.merge_resolution import \
+        ref_moved_and_undone
 
     back = (
         "'feat/x' was moved back to 111111111111, its head before this call, so the alignment commits left its history."
@@ -547,7 +576,10 @@ async def test_a_path_over_its_budget_is_a_conflict_while_the_others_merge(monke
         refused = await _tool("merge_github_branch")(repo="acme/app", branch="feat/x")
 
     assert "1 hold overlapping hunks" in refused, refused
-    assert "- big.txt: its three versions add up to" in refused and "over the 3000 the line merge reads for one path" in refused
+    assert (
+        "- big.txt: its three versions add up to" in refused
+        and "over the 3000 the line merge reads for one path" in refused
+    )
     assert "Merged without an overlap (1):\n- a.py" in refused
     assert not fake.merged and fake.commits == []
     blob_reads = [url for verb, url, _ in fake.calls if verb == "get" and "/git/blobs/" in url]

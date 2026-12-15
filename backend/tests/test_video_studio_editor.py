@@ -16,18 +16,21 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-from sqlalchemy.dialects import postgresql
-
 from app.api import deps
 from app.api.v1 import video_studio as video_studio_api
 from app.core import csp
 from app.core.config import settings
 from app.core.database import get_db
-from app.models.video_studio import JOB_PENDING, JOB_READY, VideoClip, VideoProject, VideoTake
-from app.services.video_studio import compositor_page, jobs, preview, projects, retention, templates
-from app.services.video_studio.studio import VideoStudioContext, format_video_studio_prompt, load_video_studio_context
+from app.models.video_studio import (JOB_PENDING, JOB_READY, VideoClip,
+                                     VideoProject, VideoTake)
+from app.services.video_studio import (compositor_page, jobs, preview,
+                                       projects, retention, templates)
+from app.services.video_studio.studio import (VideoStudioContext,
+                                              format_video_studio_prompt,
+                                              load_video_studio_context)
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from sqlalchemy.dialects import postgresql
 
 TAKE_ID = "00000000-0000-0000-0000-0000000000a1"
 CLIP_ID = "00000000-0000-0000-0000-0000000000b2"
@@ -436,7 +439,9 @@ def test_the_studio_tells_the_agent_which_video_and_which_scene():
     assert ctx.tool_ids == ("video_studio", "template_search")
     assert "READ-ONLY" in _video_context(can_edit=False).prompt()
     # The format is the spec's own, not a guess.
-    portrait = _project({"title": "Teaser", "format": {"aspect_ratio": "9:16"}, "scenes": [{"type": "title", "title": "x"}]})
+    portrait = _project(
+        {"title": "Teaser", "format": {"aspect_ratio": "9:16"}, "scenes": [{"type": "title", "title": "x"}]}
+    )
     assert "9:16" in format_video_studio_prompt(VideoStudioContext(project=portrait, can_edit=True))
 
 

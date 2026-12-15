@@ -10,10 +10,9 @@ is gone, no alias (Sam, 13 Dec 2026: no deprecated path in this release).
 from __future__ import annotations
 
 import pytest
-from fastapi.routing import APIRoute
-
 from app.api.v1 import organization_profile as api
 from app.main import application
+from fastapi.routing import APIRoute
 
 _FORMER_PREFIX = "/api/v1/organization-context"
 
@@ -69,6 +68,8 @@ def test_the_domain_prefixes_are_published():
 
 
 def test_a_domain_route_never_shadows_another_route():
-    domain_paths = [(frozenset(route.methods), route.path) for route in application.routes if isinstance(route, APIRoute)]
+    domain_paths = [
+        (frozenset(route.methods), route.path) for route in application.routes if isinstance(route, APIRoute)
+    ]
 
     assert len(domain_paths) == len(set(domain_paths))

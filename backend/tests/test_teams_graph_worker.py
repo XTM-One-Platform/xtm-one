@@ -22,7 +22,6 @@ import time
 from pathlib import Path
 
 import pytest
-
 from app.channels import teams_graph_worker
 from app.channels.teams_graph_worker import run_decision
 from tests import teams_graph_worker_helpers as helpers

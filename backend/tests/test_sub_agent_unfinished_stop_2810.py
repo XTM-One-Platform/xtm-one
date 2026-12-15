@@ -14,20 +14,17 @@ from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
-
 from app.llm.base import ChatMessage
 from app.services import sub_agent
 from app.services.builtin_tools import build_sub_agent_tools
-from app.services.parent_wake import format_parent_wake_prompt, should_wake_parent
-from app.services.run_ledger import LEDGER_KEY, NO_CONTINUATION_KEY, STOPPED_UNFINISHED_OUTCOME
+from app.services.parent_wake import (format_parent_wake_prompt,
+                                      should_wake_parent)
+from app.services.run_ledger import (LEDGER_KEY, NO_CONTINUATION_KEY,
+                                     STOPPED_UNFINISHED_OUTCOME)
 from app.services.sub_agent import unfinished_task_stop
 from app.tools.base import ToolCall
 from tests.test_run_ledger import (  # noqa: F401 - the fixture is used by name
-    _LEDGER,
-    _agentic_ai_available,
-    _execute,
-    _task_and_agent,
-)
+    _LEDGER, _agentic_ai_available, _execute, _task_and_agent)
 
 # --- Reading the loop's ending -------------------------------------------
 

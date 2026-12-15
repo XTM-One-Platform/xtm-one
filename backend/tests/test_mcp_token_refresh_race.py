@@ -24,16 +24,12 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-
 from app.models.mcp_server import MCPServer
 from app.services import token_refresh
-from tests.test_token_refresh_rotation_race import (
-    REFUSALS_INSIDE_A_200,
-    _FakeRedis,
-    _StoredRow,
-    _TrackedSession,
-    canned_answer,
-)
+from tests.test_token_refresh_rotation_race import (REFUSALS_INSIDE_A_200,
+                                                    _FakeRedis, _StoredRow,
+                                                    _TrackedSession,
+                                                    canned_answer)
 
 SERVER_ID = "0c9b8a7d-6e5f-4a3b-9c2d-1e0f9a8b7c6d"
 

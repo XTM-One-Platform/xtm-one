@@ -19,7 +19,6 @@ import json
 from typing import Any
 
 import pytest
-
 from app.services.sandbox_workspace import commands, edit_hooks, hooks
 
 ROOT = "/tmp/workspace"  # noqa: S108 - the container path the hooks see, never a host file

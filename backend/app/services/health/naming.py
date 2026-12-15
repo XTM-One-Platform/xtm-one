@@ -34,9 +34,8 @@ from __future__ import annotations
 
 from typing import Final
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.services.health.settings import HealthSettings, load_health_settings
+from sqlalchemy.ext.asyncio import AsyncSession
 
 #: The name in every platform mode.
 DEFAULT_NAME: Final = "Platform Health"

@@ -17,14 +17,13 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from fastapi import HTTPException
-from fastapi.routing import APIRoute
-
 from app.api.deps import require_ai_enabled
 from app.api.v1 import abliteration as console
 from app.api.v1.integrations import _is_sensitive_setting_name
 from app.integrations.providers import abliteration as client
 from app.tools.base import CallableToolExecutor
+from fastapi import HTTPException
+from fastapi.routing import APIRoute
 
 _ADMIN_KEY = "admin-key-test"
 _PROJECT_KEY = "ak_project_test"
@@ -57,7 +56,9 @@ class _Stream(httpx.AsyncByteStream):
 
 
 def _json(status: int, body) -> httpx.Response:
-    return httpx.Response(status, headers={"content-type": "application/json"}, stream=_Stream(json.dumps(body).encode()))
+    return httpx.Response(
+        status, headers={"content-type": "application/json"}, stream=_Stream(json.dumps(body).encode())
+    )
 
 
 def _error(status: int, code: str) -> httpx.Response:
@@ -89,7 +90,14 @@ async def test_a_403_names_the_missing_permission_from_its_own_table(monkeypatch
 
 @pytest.mark.parametrize(
     ("status", "kind"),
-    [(401, "auth"), (404, "not_found"), (409, "conflict"), (422, "invalid_request"), (429, "rate_limited"), (503, "unavailable")],
+    [
+        (401, "auth"),
+        (404, "not_found"),
+        (409, "conflict"),
+        (422, "invalid_request"),
+        (429, "rate_limited"),
+        (503, "unavailable"),
+    ],
 )
 async def test_every_refusal_is_a_fixed_kind(monkeypatch, status, kind):
     _install(monkeypatch, lambda r: _error(status, "x"))
@@ -158,7 +166,10 @@ async def test_costs_follow_their_pages_and_split_by_project(monkeypatch):
     assert seen[0].url.params.get_list("group_by") == ["project_id"]
     summary = client.cost_series(["2026-01-01", "2026-01-02"], days, "project", {"proj_1": "Production"})
     assert summary["total_usd"] == 3.75
-    assert summary["series"][0] == {"name": "Production", "points": [{"x": "2026-01-01", "y": 1.5}, {"x": "2026-01-02", "y": 2.0}]}
+    assert summary["series"][0] == {
+        "name": "Production",
+        "points": [{"x": "2026-01-01", "y": 1.5}, {"x": "2026-01-02", "y": 2.0}],
+    }
 
 
 def test_usage_is_summed_per_model_and_per_day():
@@ -173,7 +184,12 @@ def test_usage_is_summed_per_model_and_per_day():
     assert summary["total_requests"] == 6
     assert summary["items"] == [{"label": "large-v2", "value": 450}, {"label": "flash", "value": 15}]
     series = client.usage_series(["2026-01-01", "2026-01-02", "2026-01-03"], usage, "requests")
-    assert series["series"] == [{"name": "Requests", "points": [{"x": "2026-01-01", "y": 3}, {"x": "2026-01-02", "y": 3}, {"x": "2026-01-03", "y": 0}]}]
+    assert series["series"] == [
+        {
+            "name": "Requests",
+            "points": [{"x": "2026-01-01", "y": 3}, {"x": "2026-01-02", "y": 3}, {"x": "2026-01-03", "y": 0}],
+        }
+    ]
 
 
 def test_the_window_ends_today_and_is_bounded():
@@ -276,7 +292,9 @@ def test_the_account_holder_is_the_admin_or_the_owner(company_managed, is_admin,
 
 
 async def test_a_config_grantee_cannot_revoke_a_key(monkeypatch):
-    integration = SimpleNamespace(id=uuid.uuid4(), provider="abliteration", name="A", is_company_managed=True, user_id=None)
+    integration = SimpleNamespace(
+        id=uuid.uuid4(), provider="abliteration", name="A", is_company_managed=True, user_id=None
+    )
 
     async def _load(*_a):
         return integration
@@ -288,7 +306,9 @@ async def test_a_config_grantee_cannot_revoke_a_key(monkeypatch):
     assert caught.value.status_code == 403
 
 
-@pytest.mark.parametrize(("kind", "status"), [("forbidden", 424), ("not_found", 404), ("rate_limited", 429), ("auth", 424)])
+@pytest.mark.parametrize(
+    ("kind", "status"), [("forbidden", 424), ("not_found", 404), ("rate_limited", 429), ("auth", 424)]
+)
 def test_a_refusal_is_never_a_401_or_502(kind, status):
     exc = client._forbidden("billing:read", "x") if kind == "forbidden" else client._error(kind, "x")
     answer = console._upstream_failure(exc)

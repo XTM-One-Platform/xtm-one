@@ -20,10 +20,9 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
-
 from app.services import chat_turn_guard as guard
 from app.services import chat_turn_stream
+from fastapi import HTTPException
 
 CONV = "5d0c2f43-6a3e-4f43-9a10-7a1f3f6f2b11"
 
@@ -420,7 +419,8 @@ async def test_the_sweep_resumes_a_conversation_a_lost_wake_left_owed(sweep):
 
 @pytest.mark.asyncio
 async def test_the_worker_sweeps_at_most_once_per_interval(monkeypatch):
-    from app.services.orchestration_adapters.video_studio import VideoStudioWakeSweepAdapter
+    from app.services.orchestration_adapters.video_studio import \
+        VideoStudioWakeSweepAdapter
     from app.services.video_studio import wake
 
     calls = []

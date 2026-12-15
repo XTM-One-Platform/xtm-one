@@ -9,7 +9,8 @@ async def test_an_agent_its_run_executes_inline_reads_as_its_runner(monkeypatch)
     """Only the principal's own agent is Platform Health; a sandbox copy's turn or a consulted agent is not."""
     from app.services.health import identity
     from app.services.health.flow_lab_access import resolve_caller
-    from app.services.health.identity import HealthPrincipal, acting_as_health_principal
+    from app.services.health.identity import (HealthPrincipal,
+                                              acting_as_health_principal)
 
     monkeypatch.setattr(identity, "health_enabled", lambda: True)
     principal = HealthPrincipal(agent_id=uuid.uuid4(), role="flow_lab", on_behalf_of_admin_id=None)
@@ -36,7 +37,8 @@ def test_a_graph_names_the_ids_of_its_node_configs_only():
 
 
 def test_a_prototype_remembers_the_agent_whose_reach_it_keeps():
-    from app.services.health.flow_lab_access import BASIS_AGENT_PREFIX, basis_agent_of
+    from app.services.health.flow_lab_access import (BASIS_AGENT_PREFIX,
+                                                     basis_agent_of)
 
     agent_id = uuid.uuid4()
     assert basis_agent_of(f"{BASIS_AGENT_PREFIX}{agent_id}") == agent_id

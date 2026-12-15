@@ -10,7 +10,6 @@ route, the BG_CHECK filtering, the ``user_id`` scoping and the explicit empty an
 from __future__ import annotations
 
 import pytest
-
 from app.integrations.providers import drata
 from app.integrations.providers.drata import _common as drata_common
 from app.tools.base import CallableToolExecutor, ToolCall

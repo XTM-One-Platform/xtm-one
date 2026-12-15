@@ -23,11 +23,11 @@ from datetime import UTC, date, datetime
 from typing import Any
 
 import sqlalchemy as sa
-from sqlalchemy import CheckConstraint, Date, DateTime, Index, Integer, String, Text
+from app.core.database import Base
+from sqlalchemy import (CheckConstraint, Date, DateTime, Index, Integer,
+                        String, Text)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
 
 #: The modules a check reports on (section 3, "Finding").
 MODULES = ("agents", "fleets", "xtm_one", "opencti", "openaev", "opencrq")

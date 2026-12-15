@@ -15,37 +15,30 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-
 from app.models.investigation import DETAIL_CODE_PARAMS
 from app.services import investigation_queriers as queriers
-from app.services.deep_investigation_chat import (
-    MAX_SUBJECT_LENGTH,
-    TooManyDomainsError,
-    validate_turn_request,
-)
+from app.services.deep_investigation_chat import (MAX_SUBJECT_LENGTH,
+                                                  TooManyDomainsError,
+                                                  validate_turn_request)
 from app.services.investigation_events import goal_plan_payload
 from app.services.investigation_opencti import build_knowledge
-from app.services.investigation_orchestrator import DeepInvestigationOrchestrator, SourceOutcome
-from app.services.investigation_packs import (
-    ACTION_CHECK_OPENCTI,
-    ACTION_MAP_INFRASTRUCTURE,
-    ACTION_PIVOT_NEIGHBOURS,
-    DISINFO_GOAL,
-    DISINFO_INFRASTRUCTURE_SLUG,
-    DISINFO_LIST_GOAL,
-    MAX_LIST_SEEDS,
-    MAX_SHARED_IP_PIVOTS,
-    SHARED_IP_MAX_PAGES,
-    SourceDefinition,
-    classify_subject,
-    disinfo_infrastructure_pack,
-    domain_list,
-    goal_plan_for,
-    list_summary,
-    plan_for,
-    too_many_domains,
-    with_seeds,
-)
+from app.services.investigation_orchestrator import (
+    DeepInvestigationOrchestrator, SourceOutcome)
+from app.services.investigation_packs import (ACTION_CHECK_OPENCTI,
+                                              ACTION_MAP_INFRASTRUCTURE,
+                                              ACTION_PIVOT_NEIGHBOURS,
+                                              DISINFO_GOAL,
+                                              DISINFO_INFRASTRUCTURE_SLUG,
+                                              DISINFO_LIST_GOAL,
+                                              MAX_LIST_SEEDS,
+                                              MAX_SHARED_IP_PIVOTS,
+                                              SHARED_IP_MAX_PAGES,
+                                              SourceDefinition,
+                                              classify_subject,
+                                              disinfo_infrastructure_pack,
+                                              domain_list, goal_plan_for,
+                                              list_summary, plan_for,
+                                              too_many_domains, with_seeds)
 
 from .test_investigation_orchestrator import _StubSession
 
@@ -401,14 +394,11 @@ def test_a_catch_all_pack_does_not_query_a_list_s_summary():
     more` would answer for that sentence: only the sources that read the seeds
     apply to a list."""
     from app.services.investigation_pack_resolver import _kb_pack, _mcp_pack
-    from app.services.investigation_packs import (
-        BUILTIN_PACKS,
-        ONE_SUBJECT_TYPES,
-        SUBJECT_TYPES,
-        WEB_RESEARCH,
-        KnowledgeBaseSelector,
-        recommend_packs,
-    )
+    from app.services.investigation_packs import (BUILTIN_PACKS,
+                                                  ONE_SUBJECT_TYPES,
+                                                  SUBJECT_TYPES, WEB_RESEARCH,
+                                                  KnowledgeBaseSelector,
+                                                  recommend_packs)
 
     assert set(SUBJECT_TYPES) - set(ONE_SUBJECT_TYPES) == {"domain_list"}
     assert WEB_RESEARCH.sources_for("domain_list") == ()
@@ -524,7 +514,10 @@ async def test_the_continuation_route_hands_the_turn_its_parent_s_type(monkeypat
     monkeypatch.setattr(api, "resolve_selected", _resolve)
     monkeypatch.setattr(api, "run_deep_investigation_turn", _turn)
     response = await api.start_continuation(
-        str(parent.id), ContinuationRequest(step_ids=[str(uuid.uuid4())]), user=SimpleNamespace(id=uuid.uuid4()), db=None
+        str(parent.id),
+        ContinuationRequest(step_ids=[str(uuid.uuid4())]),
+        user=SimpleNamespace(id=uuid.uuid4()),
+        db=None,
     )
     assert len(turns) == 1
     assert (turns[0]["subject"], turns[0]["subject_type"]) == (list_summary(seeds), "domain_list")
@@ -540,7 +533,9 @@ def test_a_list_without_a_picker_selection_plans_no_web_search_and_no_catch_all(
     web search answers for that sentence. Without a selection a list plans
     nothing, rather than three of its domains searched as text."""
     from app.services.investigation_pack_resolver import _kb_pack, _mcp_pack
-    from app.services.investigation_packs import ONE_SUBJECT_TYPES, WEB_GENERAL, WEB_RESEARCH, recommend_packs
+    from app.services.investigation_packs import (ONE_SUBJECT_TYPES,
+                                                  WEB_GENERAL, WEB_RESEARCH,
+                                                  recommend_packs)
 
     assert "domain_list" not in ONE_SUBJECT_TYPES
     assert "domain_list" not in WEB_GENERAL.subject_types
@@ -571,9 +566,7 @@ async def test_a_seed_resolving_only_to_a_non_public_address_is_set_aside_and_co
         # Not an address at all: no resolution, not a non-public one.
         assert set(outcome.detail_params) == required
     else:
-        assert outcome.detail_params == {
-            "resolved": 2, "seeds": 4, "ips": 1, "shared": 1, "pivoted": 1, "set_aside": 2
-        }
+        assert outcome.detail_params == {"resolved": 2, "seeds": 4, "ips": 1, "shared": 1, "pivoted": 1, "set_aside": 2}
     assert outcome.partial is False
 
 
@@ -672,7 +665,13 @@ async def test_a_step_that_set_seeds_aside_and_hit_the_rate_limit_says_both():
     outcome = await querier(source, list_summary(seeds), source.describe(list_summary(seeds)))
     assert outcome.detail_code == "source.passive_dns_seeds"
     assert outcome.detail_params == {
-        "resolved": 2, "seeds": 5, "ips": 1, "shared": 1, "pivoted": 1, "set_aside": 2, "not_read": 1
+        "resolved": 2,
+        "seeds": 5,
+        "ips": 1,
+        "shared": 1,
+        "pivoted": 1,
+        "set_aside": 2,
+        "not_read": 1,
     }
     declared = DETAIL_CODE_PARAMS[outcome.detail_code] | DETAIL_CODE_OPTIONAL_PARAMS[outcome.detail_code]
     assert set(outcome.detail_params) <= declared

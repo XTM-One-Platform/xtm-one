@@ -11,15 +11,14 @@ from __future__ import annotations
 import uuid
 from contextlib import asynccontextmanager
 
-import pytest
-from sqlalchemy import select
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
+import pytest
 from app.models.audit_log import AuditLog
 from app.models.fleet import Fleet
 from app.models.user import User
 from app.models.workspace import Workspace
 from app.services.builtin_tools.fleets import build_fleet_tools
+from sqlalchemy import select
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

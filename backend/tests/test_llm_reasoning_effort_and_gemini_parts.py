@@ -24,14 +24,11 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.llm.base import ChatMessage
 from app.llm.gemini_provider import GeminiProvider
-from app.llm.openai_compat import (
-    _log_effort_replaced_by_none,
-    consume_openai_stream_with_tools,
-    normalize_openai_reasoning_effort,
-)
+from app.llm.openai_compat import (_log_effort_replaced_by_none,
+                                   consume_openai_stream_with_tools,
+                                   normalize_openai_reasoning_effort)
 from app.llm.openai_provider import OpenAIProvider
 from app.tools.base import ToolDefinition
 
@@ -216,9 +213,7 @@ def test_openai_provider_chat_remaps_max_to_xhigh():
             captured.update(kwargs)
             return _make_openai_chat_response()
 
-    provider.client = SimpleNamespace(
-        chat=SimpleNamespace(completions=_FakeCompletions())
-    )
+    provider.client = SimpleNamespace(chat=SimpleNamespace(completions=_FakeCompletions()))
 
     asyncio.run(
         provider.chat(
@@ -261,9 +256,7 @@ def test_openai_provider_chat_stream_remaps_max_to_xhigh():
             captured.update(kwargs)
             return _FakeStream()
 
-    provider.client = SimpleNamespace(
-        chat=SimpleNamespace(completions=_FakeCompletions())
-    )
+    provider.client = SimpleNamespace(chat=SimpleNamespace(completions=_FakeCompletions()))
 
     async def _collect():
         chunks = []
@@ -330,9 +323,7 @@ def test_normalize_openai_reasoning_effort_sends_no_default_effort_with_tools(mo
 
 
 def _tool() -> ToolDefinition:
-    return ToolDefinition(
-        name="lookup", description="Look up", input_schema={"type": "object", "properties": {}}
-    )
+    return ToolDefinition(name="lookup", description="Look up", input_schema={"type": "object", "properties": {}})
 
 
 @pytest.mark.parametrize("effort", ["high", None])
@@ -396,6 +387,7 @@ def test_streamed_tool_call_sends_effort_none_to_gpt6(effort):
 # Part 3 — GeminiProvider handles None content.parts without crashing
 # ---------------------------------------------------------------------------
 
+
 def _make_gemini_finish_chunk() -> Any:
     """A Gemini streaming chunk that has a candidate but ``content.parts = None``.
 
@@ -456,9 +448,7 @@ def test_gemini_chat_stream_handles_none_parts():
 
     async def _collect():
         result = []
-        async for token in provider.chat_stream(
-            [ChatMessage(role="user", content="hi")]
-        ):
+        async for token in provider.chat_stream([ChatMessage(role="user", content="hi")]):
             result.append(token)
         return result
 
@@ -480,11 +470,7 @@ def test_gemini_chat_stream_with_tools_handles_none_parts():
 
     provider.client = SimpleNamespace(aio=SimpleNamespace(models=_FakeModels()))
 
-    response = asyncio.run(
-        provider.chat_stream_with_tools(
-            [ChatMessage(role="user", content="hi")]
-        )
-    )
+    response = asyncio.run(provider.chat_stream_with_tools([ChatMessage(role="user", content="hi")]))
 
     assert response.content == "world"
     assert response.stop_reason == "end_turn"
@@ -500,13 +486,9 @@ def test_gemini_tool_call_ids_are_deterministic_per_response():
     part = SimpleNamespace(
         text=None,
         thought=False,
-        function_call=SimpleNamespace(
-            name="spawn_background_task", args={"task": "x"}
-        ),
+        function_call=SimpleNamespace(name="spawn_background_task", args={"task": "x"}),
     )
-    candidate = SimpleNamespace(
-        finish_reason=None, content=SimpleNamespace(parts=[part])
-    )
+    candidate = SimpleNamespace(finish_reason=None, content=SimpleNamespace(parts=[part]))
     response = SimpleNamespace(candidates=[candidate], usage_metadata=None)
 
     class _FakeModels:

@@ -32,18 +32,11 @@ from unittest.mock import patch
 
 import httpx
 import pytest
-
-from app.integrations.http import (
-    JWT_PROACTIVE_REFRESH_SKEW_SECONDS,
-    AutoRefreshClient,
-)
+from app.integrations.http import (JWT_PROACTIVE_REFRESH_SKEW_SECONDS,
+                                   AutoRefreshClient)
 from app.integrations.providers.opencrq import build_tools
-from app.integrations.providers.opencrq._common import (
-    _client,
-    _headers,
-    _resolve_tenant,
-    _trpc,
-)
+from app.integrations.providers.opencrq._common import (_client, _headers,
+                                                        _resolve_tenant, _trpc)
 from app.tools.base import CallableToolExecutor
 
 BASE_URL = "https://demo.opencrq.io"
@@ -68,9 +61,7 @@ def _jwt(seconds_from_now: float) -> str:
 
 def _trpc_ok(url: str, data: Any) -> httpx.Response:
     """The tRPC success envelope: ``{"result": {"data": ...}}``."""
-    return httpx.Response(
-        200, json={"result": {"data": data}}, request=httpx.Request("GET", url)
-    )
+    return httpx.Response(200, json={"result": {"data": data}}, request=httpx.Request("GET", url))
 
 
 def _unauthorized(url: str) -> httpx.Response:
@@ -161,9 +152,7 @@ async def test_run_recovers_when_a_later_call_is_unauthorized() -> None:
     headers = _headers(stale, _remint)
     seen_auth: list[str | None] = []
 
-    async def _fake_request(
-        self: httpx.AsyncClient, method: str, url: str, **kwargs: Any
-    ) -> httpx.Response:
+    async def _fake_request(self: httpx.AsyncClient, method: str, url: str, **kwargs: Any) -> httpx.Response:
         auth = (kwargs.get("headers") or {}).get("Authorization")
         seen_auth.append(auth)
         if auth == f"Bearer {stale}" and len(seen_auth) > 1:
@@ -173,16 +162,24 @@ async def test_run_recovers_when_a_later_call_is_unauthorized() -> None:
     with patch.object(httpx.AsyncClient, "request", _fake_request):
         async with _client(headers) as c:
             data, err = await _trpc(
-                BASE_URL, headers, "controls.list", "list controls",
-                tenant_id=TENANT, client=c,
+                BASE_URL,
+                headers,
+                "controls.list",
+                "list controls",
+                tenant_id=TENANT,
+                client=c,
             )
         assert err is None and data == [{"id": "c1", "name": "AC-1"}]
         assert remints["n"] == 0, "a healthy first call must not re-mint"
 
         async with _client(headers) as c:
             data, err = await _trpc(
-                BASE_URL, headers, "controls.list", "list controls",
-                tenant_id=TENANT, client=c,
+                BASE_URL,
+                headers,
+                "controls.list",
+                "list controls",
+                tenant_id=TENANT,
+                client=c,
             )
 
     assert err is None, f"the retry should have succeeded, got: {err}"
@@ -211,9 +208,7 @@ async def test_the_retry_keeps_the_tenant_scope_header() -> None:
     headers = _headers(_jwt(600), remint)
     seen: list[dict[str, str]] = []
 
-    async def _401_then_ok(
-        self: httpx.AsyncClient, method: str, url: str, **kwargs: Any
-    ) -> httpx.Response:
+    async def _401_then_ok(self: httpx.AsyncClient, method: str, url: str, **kwargs: Any) -> httpx.Response:
         sent = dict(kwargs.get("headers") or {})
         seen.append(sent)
         return _unauthorized(url) if len(seen) == 1 else _trpc_ok(url, [])
@@ -221,8 +216,12 @@ async def test_the_retry_keeps_the_tenant_scope_header() -> None:
     with patch.object(httpx.AsyncClient, "request", _401_then_ok):
         async with _client(headers) as c:
             _, err = await _trpc(
-                BASE_URL, headers, "controls.list", "list controls",
-                tenant_id=TENANT, client=c,
+                BASE_URL,
+                headers,
+                "controls.list",
+                "list controls",
+                tenant_id=TENANT,
+                client=c,
             )
 
     assert err is None
@@ -236,17 +235,13 @@ async def test_unauthorized_is_surfaced_for_a_static_api_key() -> None:
     headers = _headers("static-api-key")
     calls = {"n": 0}
 
-    async def _always_401(
-        self: httpx.AsyncClient, method: str, url: str, **kwargs: Any
-    ) -> httpx.Response:
+    async def _always_401(self: httpx.AsyncClient, method: str, url: str, **kwargs: Any) -> httpx.Response:
         calls["n"] += 1
         return _unauthorized(url)
 
     with patch.object(httpx.AsyncClient, "request", _always_401):
         async with _client(headers) as c:
-            data, err = await _trpc(
-                BASE_URL, headers, "controls.list", "list controls", client=c
-            )
+            data, err = await _trpc(BASE_URL, headers, "controls.list", "list controls", client=c)
 
     assert data is None
     assert err is not None
@@ -260,17 +255,13 @@ async def test_unauthorized_retries_exactly_once() -> None:
     headers = _headers(_jwt(600), remint)
     calls = {"n": 0}
 
-    async def _always_401(
-        self: httpx.AsyncClient, method: str, url: str, **kwargs: Any
-    ) -> httpx.Response:
+    async def _always_401(self: httpx.AsyncClient, method: str, url: str, **kwargs: Any) -> httpx.Response:
         calls["n"] += 1
         return _unauthorized(url)
 
     with patch.object(httpx.AsyncClient, "request", _always_401):
         async with _client(headers) as c:
-            _, err = await _trpc(
-                BASE_URL, headers, "controls.list", "list controls", client=c
-            )
+            _, err = await _trpc(BASE_URL, headers, "controls.list", "list controls", client=c)
 
     assert err is not None
     assert remint.calls == 1, "one re-mint, not a re-mint per attempt"
@@ -289,9 +280,7 @@ async def test_trpc_error_envelope_on_200_is_not_mistaken_for_success() -> None:
     """
     headers = _headers(_jwt(600), _Remint())
 
-    async def _200_with_error(
-        self: httpx.AsyncClient, method: str, url: str, **kwargs: Any
-    ) -> httpx.Response:
+    async def _200_with_error(self: httpx.AsyncClient, method: str, url: str, **kwargs: Any) -> httpx.Response:
         return httpx.Response(
             200,
             json={"error": {"message": "UNAUTHORIZED", "data": {"code": "UNAUTHORIZED"}}},
@@ -300,9 +289,7 @@ async def test_trpc_error_envelope_on_200_is_not_mistaken_for_success() -> None:
 
     with patch.object(httpx.AsyncClient, "request", _200_with_error):
         async with _client(headers) as c:
-            data, err = await _trpc(
-                BASE_URL, headers, "controls.list", "list controls", client=c
-            )
+            data, err = await _trpc(BASE_URL, headers, "controls.list", "list controls", client=c)
 
     assert data is None
     assert err is not None and "UNAUTHORIZED" in err
@@ -325,17 +312,13 @@ async def test_near_expiry_token_is_reminted_before_sending() -> None:
     headers = _headers(_jwt(JWT_PROACTIVE_REFRESH_SKEW_SECONDS - 10), remint)
     seen_auth: list[str | None] = []
 
-    async def _ok(
-        self: httpx.AsyncClient, method: str, url: str, **kwargs: Any
-    ) -> httpx.Response:
+    async def _ok(self: httpx.AsyncClient, method: str, url: str, **kwargs: Any) -> httpx.Response:
         seen_auth.append((kwargs.get("headers") or {}).get("Authorization"))
         return _trpc_ok(url, [])
 
     with patch.object(httpx.AsyncClient, "request", _ok):
         async with _client(headers) as c:
-            _, err = await _trpc(
-                BASE_URL, headers, "controls.list", "list controls", client=c
-            )
+            _, err = await _trpc(BASE_URL, headers, "controls.list", "list controls", client=c)
 
     assert err is None
     assert remint.calls == 1, "one proactive re-mint before sending"
@@ -350,16 +333,12 @@ async def test_healthy_token_is_not_reminted() -> None:
     remint = _Remint()
     headers = _headers(_jwt(JWT_PROACTIVE_REFRESH_SKEW_SECONDS + 300), remint)
 
-    async def _ok(
-        self: httpx.AsyncClient, method: str, url: str, **kwargs: Any
-    ) -> httpx.Response:
+    async def _ok(self: httpx.AsyncClient, method: str, url: str, **kwargs: Any) -> httpx.Response:
         return _trpc_ok(url, [])
 
     with patch.object(httpx.AsyncClient, "request", _ok):
         async with _client(headers) as c:
-            _, err = await _trpc(
-                BASE_URL, headers, "controls.list", "list controls", client=c
-            )
+            _, err = await _trpc(BASE_URL, headers, "controls.list", "list controls", client=c)
 
     assert err is None
     assert remint.calls == 0
@@ -377,18 +356,14 @@ async def test_a_multi_call_handler_refreshes_once_for_the_whole_burst() -> None
     headers = _headers(_jwt(JWT_PROACTIVE_REFRESH_SKEW_SECONDS - 10), remint)
     calls = {"n": 0}
 
-    async def _ok(
-        self: httpx.AsyncClient, method: str, url: str, **kwargs: Any
-    ) -> httpx.Response:
+    async def _ok(self: httpx.AsyncClient, method: str, url: str, **kwargs: Any) -> httpx.Response:
         calls["n"] += 1
         return _trpc_ok(url, [])
 
     with patch.object(httpx.AsyncClient, "request", _ok):
         async with _client(headers) as c:
             for _ in range(4):
-                _, err = await _trpc(
-                    BASE_URL, headers, "controls.list", "list controls", client=c
-                )
+                _, err = await _trpc(BASE_URL, headers, "controls.list", "list controls", client=c)
                 assert err is None
 
     assert calls["n"] == 4
@@ -402,9 +377,7 @@ async def test_trpc_opens_a_refreshing_client_when_none_is_injected() -> None:
     headers = _headers(_jwt(600), remint)
     calls = {"n": 0}
 
-    async def _401_then_ok(
-        self: httpx.AsyncClient, method: str, url: str, **kwargs: Any
-    ) -> httpx.Response:
+    async def _401_then_ok(self: httpx.AsyncClient, method: str, url: str, **kwargs: Any) -> httpx.Response:
         calls["n"] += 1
         return _unauthorized(url) if calls["n"] == 1 else _trpc_ok(url, [])
 
@@ -428,9 +401,7 @@ async def test_resolve_tenant_recovers_too() -> None:
     headers = _headers(_jwt(600), remint)
     calls = {"n": 0}
 
-    async def _401_then_tenants(
-        self: httpx.AsyncClient, method: str, url: str, **kwargs: Any
-    ) -> httpx.Response:
+    async def _401_then_tenants(self: httpx.AsyncClient, method: str, url: str, **kwargs: Any) -> httpx.Response:
         calls["n"] += 1
         if calls["n"] == 1:
             return _unauthorized(url)
@@ -469,9 +440,7 @@ async def test_build_tools_binds_refresh_fn_so_a_real_tool_recovers() -> None:
 
     seen_auth: list[str | None] = []
 
-    async def _unauthorized_then_ok(
-        self: httpx.AsyncClient, method: str, url: str, **kwargs: Any
-    ) -> httpx.Response:
+    async def _unauthorized_then_ok(self: httpx.AsyncClient, method: str, url: str, **kwargs: Any) -> httpx.Response:
         auth = (kwargs.get("headers") or {}).get("Authorization")
         seen_auth.append(auth)
         if auth == f"Bearer {stale}":
@@ -522,6 +491,4 @@ async def test_build_tools_binds_refresh_fn_so_a_real_tool_recovers() -> None:
     )
     assert remints["n"] == 1
     assert seen_auth[0] == f"Bearer {stale}"
-    assert all(a == f"Bearer {fresh}" for a in seen_auth[1:]), (
-        "every call after the re-mint must use the new token"
-    )
+    assert all(a == f"Bearer {fresh}" for a in seen_auth[1:]), "every call after the re-mint must use the new token"

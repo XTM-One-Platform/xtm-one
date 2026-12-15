@@ -32,15 +32,13 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from fastapi import Request
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.api.deps import AfterCommit
     from app.models.integration import Integration
     from app.models.user import User
+    from fastapi import Request
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
-
 
 
 @dataclass(frozen=True)
@@ -84,9 +82,7 @@ async def dispatch_on_connect(db: AsyncSession, integration: Integration) -> Non
     try:
         await hook(db, integration)
     except Exception:
-        logger.exception(
-            "on_connect hook failed for provider %s", integration.provider
-        )
+        logger.exception("on_connect hook failed for provider %s", integration.provider)
 
 
 async def dispatch_on_disconnect(db: AsyncSession, integration: Integration) -> None:
@@ -97,14 +93,10 @@ async def dispatch_on_disconnect(db: AsyncSession, integration: Integration) -> 
     try:
         await hook(db, integration)
     except Exception:
-        logger.exception(
-            "on_disconnect hook failed for provider %s", integration.provider
-        )
+        logger.exception("on_disconnect hook failed for provider %s", integration.provider)
 
 
-async def dispatch_on_update(
-    db: AsyncSession, integration: Integration, update: IntegrationUpdate
-) -> None:
+async def dispatch_on_update(db: AsyncSession, integration: Integration, update: IntegrationUpdate) -> None:
     """Run the provider's ``on_update`` hook, if any.
 
     A failure fails the edit: the hook keeps what the provider set up in step
@@ -120,15 +112,12 @@ async def dispatch_on_update(
     try:
         await hook(db, integration, update)
     except Exception as exc:
-        logger.exception(
-            "on_update hook failed for provider %s", integration.provider
-        )
+        logger.exception("on_update hook failed for provider %s", integration.provider)
         from fastapi import HTTPException
 
         raise HTTPException(
             status_code=409,
             detail=(
-                "The edit could not be carried over to what this integration "
-                "feeds, so nothing was saved. Try again."
+                "The edit could not be carried over to what this integration feeds, so nothing was saved. Try again."
             ),
         ) from exc

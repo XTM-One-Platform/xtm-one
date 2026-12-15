@@ -13,15 +13,13 @@ import uuid
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
-import pytest
-
 import app.core.database as database
-from app.integrations.providers.github.pr_events import parse_github_pull_request_event
+import pytest
+from app.integrations.providers.github.pr_events import \
+    parse_github_pull_request_event
 from app.integrations.pull_request_events import (
-    PullRequestEvent,
-    parse_pull_request_event,
-    register_pull_request_event_parser,
-)
+    PullRequestEvent, parse_pull_request_event,
+    register_pull_request_event_parser)
 from app.services import work_item_context as ctx
 from app.services import work_item_pull_requests as wipr
 
@@ -101,7 +99,13 @@ def test_github_workflow_run_carries_its_attempt():
 
 
 def test_github_pull_request_closed_and_synchronize():
-    pull = {"number": 7, "merged": True, "merge_commit_sha": "m" * 40, "html_url": "https://x", "head": {"ref": "feat/x", "sha": SHA}}
+    pull = {
+        "number": 7,
+        "merged": True,
+        "merge_commit_sha": "m" * 40,
+        "html_url": "https://x",
+        "head": {"ref": "feat/x", "sha": SHA},
+    }
     closed = parse_github_pull_request_event("pull_request.closed", {**_repo_payload(), "pull_request": pull})
     assert closed is not None
     assert (closed.kind, closed.merged, closed.merge_sha) == ("closed", True, "m" * 40)
@@ -281,7 +285,9 @@ def test_an_older_run_and_a_late_delivery_for_an_old_head_are_ignored():
     payload, _ = wipr.apply_pull_request_event(_bound(), _ci("lint", "in_progress", run_id=10), NOW)
     payload, out = wipr.apply_pull_request_event(payload, _ci("lint", "completed", "failure", run_id=9), NOW)
     assert out == []
-    payload, out = wipr.apply_pull_request_event(payload, _ci("lint", "completed", "failure", run_id=11, sha="b" * 40), NOW)
+    payload, out = wipr.apply_pull_request_event(
+        payload, _ci("lint", "completed", "failure", run_id=11, sha="b" * 40), NOW
+    )
     assert out == []
 
 
@@ -293,7 +299,9 @@ def test_a_new_head_forgets_the_ci_of_the_old_one():
     binding = wipr.pull_request_bindings(payload)[0]
     assert binding["head_sha"] == "c" * 40
     assert binding["ci"] == {"head_sha": "c" * 40}
-    payload, out = wipr.apply_pull_request_event(payload, _ci("lint", "completed", "success", run_id=5, sha="c" * 40), NOW)
+    payload, out = wipr.apply_pull_request_event(
+        payload, _ci("lint", "completed", "success", run_id=5, sha="c" * 40), NOW
+    )
     assert [o.conclusion for o in out] == ["success"]
 
 
@@ -574,7 +582,13 @@ async def test_handle_never_raises(monkeypatch):
 
 
 def _item(status: str, payload: dict) -> dict:
-    return {"id": str(uuid.uuid4()), "status": status, "owner_agent_id": str(uuid.uuid4()), "payload": payload, "scheduled": None}
+    return {
+        "id": str(uuid.uuid4()),
+        "status": status,
+        "owner_agent_id": str(uuid.uuid4()),
+        "payload": payload,
+        "scheduled": None,
+    }
 
 
 def test_an_item_whose_pull_request_ci_runs_waits_for_ci_not_for_a_pickup():

@@ -16,7 +16,6 @@ import asyncio
 import os
 
 import pytest
-
 from app.services.video_studio.themes import build_theme
 
 pytestmark = pytest.mark.chromium
@@ -119,11 +118,10 @@ _READ = """
 
 
 async def _frames(document: dict) -> list[dict]:
-    from playwright.async_api import async_playwright
-
     from app.services.builtin_tools.html_render import font_face_css
     from app.services.headless_render import RENDER_CHROMIUM_ARGS
     from app.services.video_studio.compositor_page import ORIGIN, page_html
+    from playwright.async_api import async_playwright
 
     html = page_html(font_face_css()).encode("utf-8")
     index_url = f"{ORIGIN}/index.html"

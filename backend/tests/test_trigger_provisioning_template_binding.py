@@ -13,12 +13,11 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from sqlalchemy import true
-
 from app.services import openaev_trigger_provisioning as aev
 from app.services import opencti_trigger_provisioning as prov
 from app.services import trigger_provisioning as tp
 from app.services.fleet_run_as import NO_RUN_AS_REASON
+from sqlalchemy import true
 
 RUN_AS = uuid.uuid4()
 OTHER = uuid.uuid4()
@@ -165,7 +164,8 @@ async def test_a_fleet_automation_without_run_as_never_resolves_as_the_seed_owne
 
 @pytest.mark.asyncio
 async def test_provisioning_reaches_provisioned_through_the_template(monkeypatch: pytest.MonkeyPatch) -> None:
-    from tests.test_opencti_trigger_provisioning import SPEC_CONFIG, FakeOpenCTI
+    from tests.test_opencti_trigger_provisioning import (SPEC_CONFIG,
+                                                         FakeOpenCTI)
 
     own = _integration(RUN_AS)
     db = FakeDb([own])

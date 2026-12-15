@@ -37,21 +37,17 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.agent import Agent
 from app.models.assignment import Assignment
-from app.models.flow import FLOW_STATUS_ACTIVE, FLOW_STATUS_ARCHIVED, FLOW_STATUS_DRAFT, Flow
+from app.models.flow import (FLOW_STATUS_ACTIVE, FLOW_STATUS_ARCHIVED,
+                             FLOW_STATUS_DRAFT, Flow)
 from app.services.health.flow_lab_access import PROPOSAL_COPY_PREFIX
-from app.services.improvement_proposals import (
-    Applied,
-    LiveVerdict,
-    ProposalError,
-    TargetInfo,
-    register_live_watcher,
-    register_proposal_type,
-)
+from app.services.improvement_proposals import (Applied, LiveVerdict,
+                                                ProposalError, TargetInfo,
+                                                register_live_watcher,
+                                                register_proposal_type)
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -75,7 +71,8 @@ def _sandbox_id(spec_or_proposal: Any) -> uuid.UUID | None:
 
 def _valid_graph(graph: dict) -> dict:
     """*graph* laid out and normalized, or ``ProposalError(422)`` with the reason in the logs."""
-    from app.services.flow_graph import auto_layout, normalize_graph, validate_graph
+    from app.services.flow_graph import (auto_layout, normalize_graph,
+                                         validate_graph)
 
     laid_out = auto_layout(graph)
     result = validate_graph(laid_out)
@@ -103,15 +100,13 @@ async def check_writer_references(
     rules of ``api/v1/flows`` for a person editing the canvas. A graph the
     Platform Health drafted gets no more reach than the person approving it.
     """
+    from app.api.v1.helpers import (assert_budget_within_ceiling,
+                                    get_user_group_ids)
+    from app.services.flow_references import (check_integration_references,
+                                              check_source_references,
+                                              check_three_tier_references,
+                                              check_tool_references)
     from fastapi import HTTPException
-
-    from app.api.v1.helpers import assert_budget_within_ceiling, get_user_group_ids
-    from app.services.flow_references import (
-        check_integration_references,
-        check_source_references,
-        check_three_tier_references,
-        check_tool_references,
-    )
 
     group_ids = await get_user_group_ids(db, approver.id)
     issues = await check_tool_references(
@@ -311,7 +306,8 @@ class FlowGraphHandler:
 
 async def flow_graph_watch(db: AsyncSession, proposal: Any) -> LiveVerdict:
     """Live watch of a repaired or optimized flow against its own runs before the change."""
-    from app.services.health.flow_switch_over import flow_live_metrics, watch_decision
+    from app.services.health.flow_switch_over import (flow_live_metrics,
+                                                      watch_decision)
 
     since = proposal.applied_at or datetime.now(UTC)
     current = await flow_live_metrics(db, proposal.target_id, since=since)
@@ -427,7 +423,8 @@ class NewFlowHandler:
 
 async def new_flow_watch(db: AsyncSession, proposal: Any) -> LiveVerdict:
     """Live watch of a new flow: no verdict while its manager has not activated it."""
-    from app.services.health.flow_switch_over import flow_live_metrics, watch_decision
+    from app.services.health.flow_switch_over import (flow_live_metrics,
+                                                      watch_decision)
 
     flow_id = (proposal.apply_state or {}).get("flow_id")
     flow = await db.get(Flow, uuid.UUID(flow_id)) if flow_id else None
@@ -512,8 +509,10 @@ class AgentToFlowHandler:
     async def apply(self, db: AsyncSession, proposal: Any, target: AssignmentTarget, approver: Any) -> Applied:
         from app.models.flow_shadow import SHADOW_PURPOSE_SWITCH_OVER
         from app.services.health.flow_shadow import ShadowError, start_shadow
-        from app.services.health.sandbox.copies import SandboxOverrides, create_sandbox_copy
-        from app.services.trigger_integration_access import assignment_acting_user_id
+        from app.services.health.sandbox.copies import (SandboxOverrides,
+                                                        create_sandbox_copy)
+        from app.services.trigger_integration_access import \
+            assignment_acting_user_id
 
         graph = _valid_graph(_graph_of(proposal))
         # Checked now, the approver as the writer: the switch-over creates the
@@ -569,7 +568,9 @@ class AgentToFlowHandler:
         return human_change(shadow, target.assignment, flow, (shadow.verdict or {}).get("applied_version")) is None
 
     async def rollback(self, db: AsyncSession, proposal: Any, target: AssignmentTarget, reason: str) -> int | None:
-        from app.models.flow_shadow import SHADOW_STATUS_CANCELLED, SHADOW_STATUS_RUNNING, SHADOW_STATUS_WATCHING
+        from app.models.flow_shadow import (SHADOW_STATUS_CANCELLED,
+                                            SHADOW_STATUS_RUNNING,
+                                            SHADOW_STATUS_WATCHING)
         from app.services.health.flow_switch_over import rollback_switch_over
 
         shadow = await self._shadow(db, proposal)

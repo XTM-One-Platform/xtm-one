@@ -12,9 +12,8 @@ import inspect
 import uuid
 from types import SimpleNamespace
 
-import pytest
-
 import app.api.v1.platform as platform_mod
+import pytest
 from app.api import deps
 from tests.a2a_chat_gate import stub_chat_gate
 
@@ -29,9 +28,7 @@ class TestEveryRouteAsksIt:
             # Behind the per-IP limiter, which is this surface's only control
             # on unauthenticated load: a flood must be throttled before it
             # pays the tier lookup.
-            assert src.index("_enforce_preauth_rate_limit") < src.index(
-                "await require_chat_enabled(db)"
-            ), name
+            assert src.index("_enforce_preauth_rate_limit") < src.index("await require_chat_enabled(db)"), name
 
     def test_the_task_surface_states_ai_off_first(self):
         # The gate would refuse too, but the explicit refusal comes first so
@@ -39,17 +36,13 @@ class TestEveryRouteAsksIt:
         from app.api.v1 import a2a_server
 
         src = inspect.getsource(a2a_server.a2a_jsonrpc)
-        assert src.index("refuse_ai_disabled()") < src.index(
-            "await require_chat_enabled(db)"
-        )
+        assert src.index("refuse_ai_disabled()") < src.index("await require_chat_enabled(db)")
 
     def test_the_internal_routers_declare_it_once(self):
         from app.api.v1 import a2a_admin, a2a_client
 
         for router in (a2a_admin.router, a2a_client.router):
-            assert any(
-                d.dependency is deps.require_chat_enabled for d in router.dependencies
-            ), router.prefix
+            assert any(d.dependency is deps.require_chat_enabled for d in router.dependencies), router.prefix
 
     def test_the_integration_routes(self):
         # The shared integrations router cannot carry the gate for everyone,
@@ -62,14 +55,10 @@ class TestEveryRouteAsksIt:
             "regenerate_a2a_credential",
             "get_a2a_federation_activity",
         ):
-            assert "await require_chat_enabled(db)" in inspect.getsource(
-                getattr(integrations, name)
-            ), name
+            assert "await require_chat_enabled(db)" in inspect.getsource(getattr(integrations, name)), name
         # The catalog is deliberately NOT one of them: it lists A2A like any
         # other provider and gates nothing. The routes above are what refuse.
-        assert "is_chat_enabled" not in inspect.getsource(
-            integrations.list_provider_catalog
-        )
+        assert "is_chat_enabled" not in inspect.getsource(integrations.list_provider_catalog)
 
     def test_the_chat_licence_is_the_one_licence(self):
         """A2A follows chat, and chat follows THE licence: ``is_chat_licensed``
@@ -108,17 +97,10 @@ class TestTheUnwatchedOutboundPathsStop:
             return SimpleNamespace(direction="outbound")
 
         monkeypatch.setattr(providers, "get_settings", _outbound)
-        assert (
-            await integration_tools._build_a2a_delegation_tool(
-                None, "oauth_a2a", str(uuid.uuid4())
-            )
-            is None
-        )
+        assert await integration_tools._build_a2a_delegation_tool(None, "oauth_a2a", str(uuid.uuid4())) is None
 
     @pytest.mark.asyncio
-    async def test_the_preflight_refuses_before_reading_the_registration(
-        self, monkeypatch
-    ):
+    async def test_the_preflight_refuses_before_reading_the_registration(self, monkeypatch):
         from app.a2a.client import delegation
 
         stub_chat_gate(monkeypatch, enabled=False)

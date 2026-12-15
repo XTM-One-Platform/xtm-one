@@ -8,14 +8,12 @@ import zipfile
 
 import httpx
 import pytest
-
 from app.services.openapi_import import bundle as bundle_module
-from app.services.openapi_import.bundle import (
-    BUNDLE_KEY,
-    bundle_external_refs,
-    read_spec_archive,
-)
-from app.services.openapi_import.document import OpenAPIImportError, parse_spec_document
+from app.services.openapi_import.bundle import (BUNDLE_KEY,
+                                                bundle_external_refs,
+                                                read_spec_archive)
+from app.services.openapi_import.document import (OpenAPIImportError,
+                                                  parse_spec_document)
 from app.services.openapi_import.service import analyze_source
 from app.services.web_fetch import FetchedBytes
 
@@ -302,7 +300,7 @@ def test_an_archive_that_understates_its_sizes_is_bounded_by_what_it_inflates_to
     raw = bytearray(buffer.getvalue())
     # Claim one byte per member in the central directory (what infolist() reads).
     for entry in zipfile.ZipFile(io.BytesIO(bytes(raw))).infolist():
-        offset = raw.find(b"PK\x01\x02" , 0)
+        offset = raw.find(b"PK\x01\x02", 0)
         while offset != -1:
             name_length = int.from_bytes(raw[offset + 28 : offset + 30], "little")
             if raw[offset + 46 : offset + 46 + name_length] == entry.filename.encode():
@@ -341,4 +339,3 @@ def test_an_unreadable_member_cannot_be_read(how):
         archive.writestr("openapi.yaml", "openapi: 3.0.0\n" + "x: " + "y" * 4000)
     with pytest.raises(OpenAPIImportError, match=r"^'openapi\.yaml' cannot be read from the archive\.$"):
         read_spec_archive(corrupt_member(buffer.getvalue(), "openapi.yaml", how))
-

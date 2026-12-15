@@ -16,16 +16,12 @@
 Only agent-scoped usage counts, so evaluation overhead never inflates the agent's figure.
 """
 
-from app.evaluation_metrics.core.contracts import MetricDirection, MetricRollup, MetricStatus
-from app.evaluation_metrics.performance.results import (
-    PerformanceMetadata,
-    PerformanceResult,
-)
+from app.evaluation_metrics.core.contracts import (MetricDirection,
+                                                   MetricRollup, MetricStatus)
+from app.evaluation_metrics.performance.results import (PerformanceMetadata,
+                                                        PerformanceResult)
 from app.evaluation_metrics.performance.telemetry import (
-    ExecutionTelemetry,
-    normalize_token_usage,
-    sum_normalized_usage,
-)
+    ExecutionTelemetry, normalize_token_usage, sum_normalized_usage)
 from app.evaluation_metrics.performance.units import MetricUnit
 
 TOTAL_TOKENS_META = PerformanceMetadata(

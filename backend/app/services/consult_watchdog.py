@@ -477,10 +477,9 @@ async def open_twin_ask(*, user_id: str | None, caller_agent_id: str, target_id:
     try:
         import uuid
 
-        from sqlalchemy import select
-
         from app.core.database import async_session
         from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
+        from sqlalchemy import select
 
         since = datetime.now(UTC) - TWIN_ASK_WINDOW
         query = (
@@ -709,19 +708,16 @@ def report_consult_retry(
     if prior < CONSULT_RETRY_WARN_AFTER:
         return prior
     logger.warning(
-        "consult_agent: re-asking %s (%s) after %d consecutive failed consult(s) "
-        "in the same turn (parent run %s)",
+        "consult_agent: re-asking %s (%s) after %d consecutive failed consult(s) in the same turn (parent run %s)",
         target_name,
         target_id,
         prior,
         parent_run_id,
     )
     try:
-        from app.services.langfuse_tracing import (
-            enrich_trace_metadata,
-            get_current_trace_ctx,
-            trace_root_ctx,
-        )
+        from app.services.langfuse_tracing import (enrich_trace_metadata,
+                                                   get_current_trace_ctx,
+                                                   trace_root_ctx)
 
         enrich_trace_metadata(
             trace_root_ctx(get_current_trace_ctx()),

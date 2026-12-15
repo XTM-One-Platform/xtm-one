@@ -12,9 +12,8 @@ import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import pytest
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
+import pytest
 from app.llm.base import ChatResponse
 from app.models.chat import Conversation
 from app.models.llm_config import LLMProviderConfig
@@ -43,9 +42,10 @@ async def test_act_on_page_offered_only_when_declared_and_configured(monkeypatch
     }.items():
         monkeypatch.setattr(target, value)
 
-    async with scratch_database(
-        "actonpage", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True
-    ) as db, db.sessions() as session:
+    async with (
+        scratch_database("actonpage", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True) as db,
+        db.sessions() as session,
+    ):
         user = User(id=uuid.uuid4(), email=f"a-{uuid.uuid4().hex[:6]}@example.com", full_name="A", hashed_password="x")
         session.add(user)
         await session.flush()
@@ -57,8 +57,14 @@ async def test_act_on_page_offered_only_when_declared_and_configured(monkeypatch
 
         async def offered(**kw) -> bool:
             await run_agent_chat(
-                session, str(user.id), agent, [], "open the reports",
-                conversation_id=str(conv.id), prebuilt_llm=llm, **kw,
+                session,
+                str(user.id),
+                agent,
+                [],
+                "open the reports",
+                conversation_id=str(conv.id),
+                prebuilt_llm=llm,
+                **kw,
             )
             return ACT_ON_PAGE_TOOL in {t.name for t in loop.await_args.kwargs["tools"] or []}
 

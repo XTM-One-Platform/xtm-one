@@ -11,9 +11,8 @@ import inspect
 import uuid
 from typing import Any
 
-from sqlalchemy.dialects import postgresql
-
 from app.services import exposure_findings as ef
+from sqlalchemy.dialects import postgresql
 
 
 class _Nested:

@@ -7,18 +7,12 @@ import importlib
 import inspect
 
 import pytest
+from app.services import visibility as visibility_module
+from app.services.visibility import (VISIBILITY_PARAM, VISIBILITY_VALUES,
+                                     SegmentCounts, resolve_visibility,
+                                     segment_counts, to_visibility)
 from fastapi import HTTPException
 from fastapi.routing import APIRoute
-
-from app.services import visibility as visibility_module
-from app.services.visibility import (
-    VISIBILITY_PARAM,
-    VISIBILITY_VALUES,
-    SegmentCounts,
-    resolve_visibility,
-    segment_counts,
-    to_visibility,
-)
 
 
 def test_segments_are_in_display_order():

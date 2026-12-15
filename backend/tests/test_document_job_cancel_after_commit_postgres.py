@@ -20,23 +20,24 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from unittest.mock import AsyncMock
 
-import pytest
-from sqlalchemy import select, text
-from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
+import pytest
 from app.api.v1 import agent_skills as skills_api
 from app.api.v1 import agents as agents_api
 from app.api.v1 import knowledge_bases as kb_api
 from app.models.agent import Agent
 from app.models.agent_skill import AgentSkill
 from app.models.agent_skill_package_origin import AgentSkillPackageOrigin
-from app.models.knowledge_base import KBSyncSource, KnowledgeBase, KnowledgeDocument
+from app.models.knowledge_base import (KBSyncSource, KnowledgeBase,
+                                       KnowledgeDocument)
 from app.models.user import User
 from app.services import agent_memory, kb_helpers, kb_sync
 from app.services.builtin_tools import build_agent_builder_tool
 from app.tools.base import ToolCall
-from tests.scratch_database import ALL_TABLES, ScratchDatabase, scratch_database
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
+from tests.scratch_database import (ALL_TABLES, ScratchDatabase,
+                                    scratch_database)
 
 pytestmark = pytest.mark.integration
 
@@ -77,9 +78,7 @@ async def _seed(
         db.add_all([kb, other])
         await db.flush()
         doomed = [_document(kb, source_type) for _ in range(deleted)]
-        survivors = [
-            _document(kb if kept_in_same_kb else other, kept_source_type or source_type) for _ in range(kept)
-        ]
+        survivors = [_document(kb if kept_in_same_kb else other, kept_source_type or source_type) for _ in range(kept)]
         db.add_all([*doomed, *survivors])
         await db.commit()
     world = World(user=user, kb=kb, deleted={str(d.id) for d in doomed}, kept={str(d.id) for d in survivors})
@@ -113,9 +112,7 @@ async def _seed_one_document(sessions):
 
 async def _rest_delete_document(scratch: ScratchDatabase, world: World) -> None:
     async with scratch.sessions() as db:
-        await kb_api.delete_document(
-            kb_id=str(world.kb.id), doc_id=world.target, user=world.user, db=db, _ai_gate=None
-        )
+        await kb_api.delete_document(kb_id=str(world.kb.id), doc_id=world.target, user=world.user, db=db, _ai_gate=None)
 
 
 async def _seed_force_resync(sessions):

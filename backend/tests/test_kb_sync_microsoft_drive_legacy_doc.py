@@ -15,9 +15,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from sqlalchemy import Delete
-
 from app.services import kb_sync
+from sqlalchemy import Delete
 
 _DOC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\x00Board minutes: renew the SOC contract\x00" * 40
 _BASELINE_TEXT = _DOC.decode("utf-8", errors="replace").replace("\x00", "")

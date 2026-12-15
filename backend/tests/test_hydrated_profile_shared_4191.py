@@ -13,7 +13,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services.inventory import asset_records as records
 from app.services.organization import pirs as organization_pirs
 from app.services.organization import profile as oc

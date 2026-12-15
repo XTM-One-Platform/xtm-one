@@ -71,32 +71,19 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.utils import format_exception_message
-from app.models.investigation import (
-    EVIDENCE_KINDS,
-    TERMINAL_INVESTIGATION_STATUSES,
-    Investigation,
-    InvestigationStep,
-)
+from app.models.investigation import (EVIDENCE_KINDS,
+                                      TERMINAL_INVESTIGATION_STATUSES,
+                                      Investigation, InvestigationStep)
 from app.services import investigation_state as state
-from app.services.investigation_events import (
-    complete_frame,
-    planned_frame,
-    step_frame,
-)
-from app.services.investigation_packs import (
-    SourceDefinition,
-    SourcePack,
-    classify_subject,
-    domain_list,
-    goal_plan_to_json,
-    list_summary,
-    plan_for,
-    recommend_packs,
-    with_seeds,
-)
+from app.services.investigation_events import (complete_frame, planned_frame,
+                                               step_frame)
+from app.services.investigation_packs import (SourceDefinition, SourcePack,
+                                              classify_subject, domain_list,
+                                              goal_plan_to_json, list_summary,
+                                              plan_for, recommend_packs,
+                                              with_seeds)
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -349,8 +336,7 @@ class DeepInvestigationOrchestrator:
         except BaseException as exc:
             await self._finalize_shielded(
                 "aborted",
-                f"the run stopped on an unrecoverable error: "
-                f"{format_exception_message(exc)}",
+                f"the run stopped on an unrecoverable error: {format_exception_message(exc)}",
             )
             raise
 
@@ -506,11 +492,7 @@ class DeepInvestigationOrchestrator:
         # anyone having asked for a smaller run. Summing keeps a lone pack
         # exactly as it was, including one that deliberately declares fewer
         # iterations than it has sources.
-        budget = (
-            max_iterations
-            if max_iterations is not None
-            else sum(p.max_iterations for p in packs)
-        )
+        budget = max_iterations if max_iterations is not None else sum(p.max_iterations for p in packs)
 
         # A built pack's version and plan, recorded: the pack lives in the
         # database and may change or go after the run (`run_goal_plan`).
@@ -771,9 +753,7 @@ class DeepInvestigationOrchestrator:
             summary=summary,
         )
 
-    async def _resolve_packs(
-        self, subject_type: str, slugs: Sequence[str] | None, user_id
-    ) -> list[SourcePack]:
+    async def _resolve_packs(self, subject_type: str, slugs: Sequence[str] | None, user_id) -> list[SourcePack]:
         """The packs this run will use.
 
         Async because the offer is no longer code alone: a knowledge base and
@@ -795,9 +775,8 @@ class DeepInvestigationOrchestrator:
             # A recommended pack that declares corpora is resolved for the
             # caller like a picked one: which corpora answer depends on who
             # asks.
-            from app.services.investigation_pack_resolver import (
-                expand_declared_knowledge_bases,
-            )
+            from app.services.investigation_pack_resolver import \
+                expand_declared_knowledge_bases
 
             user = await self._load_user(user_id)
             return await expand_declared_knowledge_bases(self.db, user, recommended)
@@ -836,7 +815,8 @@ class DeepInvestigationOrchestrator:
         so gating it here would refuse the continuations this entry point
         exists to serve (see `_is_followable_lead`).
         """
-        from app.services.investigation_continuation import _addressable_identities
+        from app.services.investigation_continuation import \
+            _addressable_identities
 
         user = await self._load_user(user_id)
         if user is None:
@@ -853,9 +833,7 @@ class DeepInvestigationOrchestrator:
             }
         )
         if refused:
-            raise ValueError(
-                "sources not permitted for this caller: " + ", ".join(refused)
-            )
+            raise ValueError("sources not permitted for this caller: " + ", ".join(refused))
 
     async def _load_user(self, user_id):
         """The caller, for visibility. None when the run has no user.

@@ -15,10 +15,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
-from sqlalchemy import select
-from sqlalchemy.dialects import postgresql
-
 from app.api.v1 import assignments as assignments_api
 from app.api.v1 import chat as chat_api
 from app.api.v1 import shared_state as shared_state_api
@@ -29,12 +25,13 @@ from app.models.shared_state import SharedState
 from app.models.work_item import WorkItem
 from app.models.workset import Workset
 from app.services.sub_agent import _background_tasks_query
+from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.dialects import postgresql
 
 
 def _sql(clause) -> str:
-    return str(
-        clause.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})
-    ).lower()
+    return str(clause.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})).lower()
 
 
 def _where(statement) -> str:
@@ -67,9 +64,7 @@ def test_fleet_operations_filter_narrows_to_home_members():
 
 
 def test_fleet_operations_filter_ors_several_columns():
-    sql = _sql(
-        fleet_operations_filter(str(FLEET), WorkItem.owner_agent_id, WorkItem.created_by_agent_id)
-    )
+    sql = _sql(fleet_operations_filter(str(FLEET), WorkItem.owner_agent_id, WorkItem.created_by_agent_id))
     assert "work_items.owner_agent_id in" in sql
     assert "work_items.created_by_agent_id in" in sql
     assert " or " in sql
@@ -108,9 +103,7 @@ def test_runs_query_takes_the_fleet():
 
 def test_runs_query_fleet_composes_with_agent():
     agent = uuid.uuid4()
-    where = _where(
-        assignments_api._filtered_runs_query(_user(), agent_id=str(agent), fleet=str(FLEET))
-    )
+    where = _where(assignments_api._filtered_runs_query(_user(), agent_id=str(agent), fleet=str(FLEET)))
     _fleet_sql(where)
     assert agent.hex in where.replace("-", "")
 
@@ -135,9 +128,7 @@ def test_runs_of_a_fleet_include_the_runs_its_roi_records_carry():
 def test_unreviewed_runs_of_a_fleet_narrow_the_same_population():
     """#9837: Unreviewed is the All population of the fleet narrowed to the
     unreviewed records of that fleet, so it is always a subset of All."""
-    where = _where(
-        assignments_api._filtered_runs_query(_user(), fleet=str(FLEET), review="unreviewed")
-    )
+    where = _where(assignments_api._filtered_runs_query(_user(), fleet=str(FLEET), review="unreviewed"))
     _fleet_sql(where)
     assert "roi_run_records.outcome is null" in where
     assert where.count("roi_run_records.fleet_id =") == 2

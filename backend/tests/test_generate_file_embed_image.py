@@ -17,7 +17,6 @@ from base64 import b64encode
 from types import SimpleNamespace
 
 import pytest
-
 from app.llm.base import FileRef
 from app.services.builtin_tools import media
 from app.tools.base import FileContext, ToolCall
@@ -28,11 +27,7 @@ def _make_png_1x1() -> bytes:
 
     def _chunk(typ: bytes, data: bytes) -> bytes:
         body = typ + data
-        return (
-            struct.pack(">I", len(data))
-            + body
-            + struct.pack(">I", zlib.crc32(body) & 0xFFFFFFFF)
-        )
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body) & 0xFFFFFFFF)
 
     sig = b"\x89PNG\r\n\x1a\n"
     ihdr = struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)  # 1x1, 8-bit RGB
@@ -95,7 +90,7 @@ def _fc_with_image(file_id: str, *, content_type: str = "image/png") -> FileCont
 async def test_inline_resolves_file_uuid_and_marker_to_data_uri():
     fid = str(uuid.uuid4())
     fc = _fc_with_image(fid)
-    content = f"# Recap\n\n![diagram](file:{fid})\n\nand <img src=\"[[FILE:{fid}]]\">"
+    content = f'# Recap\n\n![diagram](file:{fid})\n\nand <img src="[[FILE:{fid}]]">'
     out = await media._inline_embedded_file_refs(content, fc)
     assert f"file:{fid}" not in out
     assert f"[[FILE:{fid}]]" not in out
@@ -175,9 +170,8 @@ async def test_generate_docx_inlines_image_handle(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_docx_renderer_embeds_data_uri_image():
-    from docx import Document
-
     from app.services.docx_render import render_text_to_docx
+    from docx import Document
 
     md = f"# Diagram\n\n![arch](data:image/png;base64,{_PNG_1X1_B64})\n"
     raw = await render_text_to_docx(md, title="t")
@@ -187,9 +181,8 @@ async def test_docx_renderer_embeds_data_uri_image():
 
 @pytest.mark.asyncio
 async def test_docx_renderer_falls_back_to_alt_for_unembeddable():
-    from docx import Document
-
     from app.services.docx_render import render_text_to_docx
+    from docx import Document
 
     # Not valid base64 image data -> embedding fails -> alt text survives.
     md = "![the schema](data:image/png;base64,not-real-bytes)"

@@ -8,10 +8,11 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services.agent_accounts.conversation import build_turn
 from app.services.agent_accounts.events import AccountEvent, ContextMessage
-from app.services.agent_accounts.providers import ProviderError, ProviderSession, get_provider, providers
+from app.services.agent_accounts.providers import (ProviderError,
+                                                   ProviderSession,
+                                                   get_provider, providers)
 from app.services.agent_accounts.providers import whatsapp as wa
 
 INTEGRATION = str(uuid.uuid4())

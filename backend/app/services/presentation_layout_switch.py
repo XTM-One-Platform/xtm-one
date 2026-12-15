@@ -54,39 +54,28 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from pydantic import ValidationError
-
 from app.services.presentation_markup import fit_markup, fit_text
-from app.services.presentation_spec import (
-    AGENDA_GRID_COLUMNS,
-    AGENDA_GRID_MAX_ITEMS,
-    AGENDA_GRID_MIN_ITEMS,
-    FILL_BLOCK_TYPES,
-    MAX_AGENDA_ITEMS,
-    MAX_BLOCKS_PER_SLIDE,
-    MAX_CARD_ITEMS,
-    MAX_COVER_SPEAKERS,
-    MAX_DASHBOARD_PANELS,
-    MAX_DASHBOARD_TILES,
-    MAX_GRID_ITEMS,
-    MAX_KEY_VALUE_ITEMS,
-    MAX_LABEL_CHARS,
-    MAX_LIST_ITEMS,
-    MAX_MARKUP_CHARS,
-    MAX_ROADMAP_PHASES,
-    MAX_TAKEAWAYS,
-    MAX_TEXT_CHARS,
-    MAX_TITLE_CHARS,
-    MIN_DASHBOARD_TILES,
-    PANEL_BLOCK_TYPES,
-    SLIDE_LAYOUTS,
-    MetricItem,
-    auto_agenda_columns,
-    auto_agenda_style,
-    fold_title_speaker,
-    quote_credit,
-    slide_model,
-)
+from app.services.presentation_spec import (AGENDA_GRID_COLUMNS,
+                                            AGENDA_GRID_MAX_ITEMS,
+                                            AGENDA_GRID_MIN_ITEMS,
+                                            FILL_BLOCK_TYPES, MAX_AGENDA_ITEMS,
+                                            MAX_BLOCKS_PER_SLIDE,
+                                            MAX_CARD_ITEMS, MAX_COVER_SPEAKERS,
+                                            MAX_DASHBOARD_PANELS,
+                                            MAX_DASHBOARD_TILES,
+                                            MAX_GRID_ITEMS,
+                                            MAX_KEY_VALUE_ITEMS,
+                                            MAX_LABEL_CHARS, MAX_LIST_ITEMS,
+                                            MAX_MARKUP_CHARS,
+                                            MAX_ROADMAP_PHASES, MAX_TAKEAWAYS,
+                                            MAX_TEXT_CHARS, MAX_TITLE_CHARS,
+                                            MIN_DASHBOARD_TILES,
+                                            PANEL_BLOCK_TYPES, SLIDE_LAYOUTS,
+                                            MetricItem, auto_agenda_columns,
+                                            auto_agenda_style,
+                                            fold_title_speaker, quote_credit,
+                                            slide_model)
+from pydantic import ValidationError
 
 __all__ = [
     "LayoutSwitch",
@@ -506,7 +495,9 @@ def _points_from_blocks(blocks: Sequence[Mapping[str, Any]], source: _Source) ->
             # its portrait and logo are files it cannot - counted on
             # the source so the account names them as dropped.
             points.extend(p for p in (_metric_point(item) for item in _dicts(block.get("figures"))) if p is not None)
-            roles = [role for role, key in (("portrait", "photo_file_id"), ("logo", "logo_file_id")) if _str(block.get(key))]
+            roles = [
+                role for role, key in (("portrait", "photo_file_id"), ("logo", "logo_file_id")) if _str(block.get(key))
+            ]
             source.quote_pictures.extend(roles)
             source.pictured_quotes += bool(roles)
         elif kind in ("list", "badges"):

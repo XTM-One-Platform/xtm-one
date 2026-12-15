@@ -2,12 +2,11 @@ import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
+import app.api.v1.agent_skills as agent_skills_mod
 import pytest
 from fastapi import HTTPException
 from sqlalchemy.sql.dml import Delete
 from sqlalchemy.sql.selectable import Select
-
-import app.api.v1.agent_skills as agent_skills_mod
 
 
 class _ScalarResult:
@@ -101,11 +100,7 @@ async def test_delete_skill_cascades_package_resources_and_unbinds_agents(monkey
     db.delete.assert_awaited_once_with(skill)
     db.commit.assert_awaited_once()
 
-    deleted_tables = {
-        statement.table.name
-        for statement in executed_statements
-        if isinstance(statement, Delete)
-    }
+    deleted_tables = {statement.table.name for statement in executed_statements if isinstance(statement, Delete)}
     assert deleted_tables == {
         "agent_skill_package_origins",
         "knowledge_documents",
@@ -119,8 +114,7 @@ async def test_delete_skill_cascades_package_resources_and_unbinds_agents(monkey
     agent_scan_count = sum(
         1
         for statement in executed_statements
-        if isinstance(statement, Select)
-        and "agents" in {table.name for table in statement.get_final_froms()}
+        if isinstance(statement, Select) and "agents" in {table.name for table in statement.get_final_froms()}
     )
     assert agent_scan_count == 1
 
@@ -154,9 +148,7 @@ async def test_delete_skill_purges_agent_skill_ids(monkeypatch):
     # A corrupted binding list holding the same skill twice must still be fully
     # purged AND have both occurrences counted (regression guard for the audit
     # count counting agents instead of removed entries).
-    duplicated_agent = SimpleNamespace(
-        skill_ids=[str(skill_id), str(skill_id), str(kept_skill_id)]
-    )
+    duplicated_agent = SimpleNamespace(skill_ids=[str(skill_id), str(skill_id), str(kept_skill_id)])
     untouched_agent = SimpleNamespace(skill_ids=[str(kept_skill_id)])
     none_agent = SimpleNamespace(skill_ids=None)
 
@@ -168,9 +160,7 @@ async def test_delete_skill_purges_agent_skill_ids(monkeypatch):
             if "agent_skill_package_origins" in table_names:
                 return _ScalarResult([])  # no package origins for this skill
             if "agents" in table_names:
-                return _ScalarResult(
-                    [affected_agent, duplicated_agent, untouched_agent, none_agent]
-                )
+                return _ScalarResult([affected_agent, duplicated_agent, untouched_agent, none_agent])
         return MagicMock()
 
     db.execute.side_effect = _execute

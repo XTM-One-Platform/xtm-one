@@ -18,18 +18,11 @@ from typing import Any, cast
 from unittest.mock import AsyncMock
 
 import pytest
-
 from app.services import parent_wake
-from app.services.parent_wake import (
-    PARENT_WAKE_SOURCE,
-    PARTNER_WAKE_LABEL,
-    WAKE_KIND_JOB,
-    WAKE_KIND_PARTNER,
-    WAKE_KIND_TASK,
-    WAKE_META_KEY,
-    wake_note,
-    wake_start_frame,
-)
+from app.services.parent_wake import (PARENT_WAKE_SOURCE, PARTNER_WAKE_LABEL,
+                                      WAKE_KIND_JOB, WAKE_KIND_PARTNER,
+                                      WAKE_KIND_TASK, WAKE_META_KEY, wake_note,
+                                      wake_start_frame)
 
 
 def test_the_wake_note_names_the_source_the_task_and_its_agent() -> None:

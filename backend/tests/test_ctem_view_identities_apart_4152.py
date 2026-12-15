@@ -18,10 +18,10 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-
-from app.services import ctem_case_assets, ctem_cases_store
+from app.services import ctem_case_assets
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_source as source
+from app.services import ctem_cases_store
 from app.services.inventory import asset_store
 
 ORG = uuid.uuid4()

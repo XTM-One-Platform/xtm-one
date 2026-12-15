@@ -16,27 +16,25 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
-import pytest
-from sqlalchemy import select
-
 import app.models  # noqa: F401 - register model metadata
+import pytest
 from app.models.dataset import Dataset, DatasetEntry
-from app.models.evaluation import EvaluationEpisode, EvaluationResult, EvaluationRun
+from app.models.evaluation import (EvaluationEpisode, EvaluationResult,
+                                   EvaluationRun)
 from app.services.evaluation_engine import HANDED_BACK_PAYLOAD_KEY, NO_LEASE
 from app.services.orchestration_adapters import AdapterContext
 from app.services.orchestration_adapters.evaluation import EvaluationAdapter
 from app.services.orchestration_adapters.sub_agent import HANDED_BACK_STATE
-from tests.evaluation_database import (
-    _active_runs_fixture,
-    _make_db_full,
-    _stub_audit_and_groups,  # noqa: F401 - autouse fixture
-)
+from sqlalchemy import select
+from tests.evaluation_database import \
+    _stub_audit_and_groups  # noqa: F401 - autouse fixture
+from tests.evaluation_database import _active_runs_fixture, _make_db_full
 from tests.evaluation_helpers import run_on_postgres
-from tests.test_orchestration_adapters import (
-    _agentic_gate_available,  # noqa: F401 - autouse fixture
-    _FakeDb,
-    _isolate_registry,  # noqa: F401 - autouse fixture
-)
+from tests.test_orchestration_adapters import \
+    _agentic_gate_available  # noqa: F401 - autouse fixture
+from tests.test_orchestration_adapters import \
+    _isolate_registry  # noqa: F401 - autouse fixture
+from tests.test_orchestration_adapters import _FakeDb
 
 
 async def _noop(*_args, **_kwargs):
@@ -74,7 +72,8 @@ def test_the_adapter_resumes_when_its_worker_goes():
 @pytest.mark.usefixtures("evaluation_enabled")
 async def test_a_hand_back_defers_first_in_the_queue_without_an_attempt(monkeypatch):
     from app.services import evaluation_engine
-    from app.services.orchestration_adapters import evaluation as adapter_module
+    from app.services.orchestration_adapters import \
+        evaluation as adapter_module
 
     seen: dict = {}
 
@@ -137,7 +136,8 @@ async def test_a_hand_back_defers_first_in_the_queue_without_an_attempt(monkeypa
 async def test_the_runs_resume_only_after_a_stop_outside_the_work(monkeypatch, adapter_state, payload, resumes):
     """A crash or an out-of-memory kill may be the work's own: its runs still fail."""
     from app.services import evaluation_engine
-    from app.services.orchestration_adapters import evaluation as adapter_module
+    from app.services.orchestration_adapters import \
+        evaluation as adapter_module
 
     seen: dict = {}
 
@@ -649,7 +649,9 @@ async def test_a_resumed_flow_run_runs_only_the_flow_version_it_started_on(
     monkeypatch.setattr(ee, "run_flow_for_entry", _flow_answers)
 
     async def _paused_flow_run(session, run_id):
-        flow = Flow(name="Flow", graph={"nodes": [{"id": "start", "kind": "trigger.manual", "config": {}}]}, version_number=4)
+        flow = Flow(
+            name="Flow", graph={"nodes": [{"id": "start", "kind": "trigger.manual", "config": {}}]}, version_number=4
+        )
         session.add(flow)
         await session.flush()
         run = await session.get(EvaluationRun, run_id)
@@ -728,7 +730,8 @@ async def _resume_after_a_stop(sm, eval_id, execution, run_id, stop_resumes, *, 
     Returns the run, the execution's payload and the cut entry's episode (``None`` once deleted for a redo).
     """
     from app.models.orchestration import OrchestrationExecution
-    from app.services.evaluation_engine import STOP_RESUMES_PAYLOAD_KEY, execute_evaluation
+    from app.services.evaluation_engine import (STOP_RESUMES_PAYLOAD_KEY,
+                                                execute_evaluation)
 
     (entry,) = await _entries(sm, 1)
     said = datetime.fromisoformat(_AT) - timedelta(seconds=taken_back_after)
@@ -773,11 +776,8 @@ async def test_resumes_of_a_run_with_no_entry_finished_in_between_are_bounded(mo
     """
     from app.models.orchestration import OrchestrationExecution
     from app.services.evaluation_engine import (
-        MAX_STOP_RESUMES_WITHOUT_PROGRESS,
-        STALLED_RUN_ERROR,
-        STOP_RESUME_MIN_WORK_SECONDS,
-        STOP_RESUMES_PAYLOAD_KEY,
-    )
+        MAX_STOP_RESUMES_WITHOUT_PROGRESS, STALLED_RUN_ERROR,
+        STOP_RESUME_MIN_WORK_SECONDS, STOP_RESUMES_PAYLOAD_KEY)
 
     async def _fake_execute_run(db, run_id, **_kw):
         return None
@@ -802,7 +802,12 @@ async def test_resumes_of_a_run_with_no_entry_finished_in_between_are_bounded(mo
 
         # A hop within one rolling restart, its entry seconds old when the stop cut it: not a stall.
         run, payload, episode = await _resume_after_a_stop(
-            sm, eval_id, execution, cut, {"runs": {str(cut): {"results": 0, "stalled": last_allowed}}}, worked_seconds=10
+            sm,
+            eval_id,
+            execution,
+            cut,
+            {"runs": {str(cut): {"results": 0, "stalled": last_allowed}}},
+            worked_seconds=10,
         )
         assert run.status == "pending"
         assert episode is None, "the cut entry is redone"
@@ -849,10 +854,8 @@ async def test_resumes_of_a_run_with_no_entry_finished_in_between_are_bounded(mo
 def test_a_run_is_refused_on_the_cut_its_error_names_with_or_without_results(results):
     """Progress is counted between two resumes: the first is the baseline, whatever the run had finished."""
     from app.services.evaluation_engine import (
-        MAX_STOP_RESUMES_WITHOUT_PROGRESS,
-        STOP_RESUME_MIN_WORK_SECONDS,
-        _stalled_resumes,
-    )
+        MAX_STOP_RESUMES_WITHOUT_PROGRESS, STOP_RESUME_MIN_WORK_SECONDS,
+        _stalled_resumes)
 
     run_id = uuid.uuid4()
     record: dict = {}
@@ -917,11 +920,10 @@ async def test_a_resume_with_no_run_left_pending_still_writes_the_batch_end(monk
     ],
 )
 async def test_a_run_writes_its_entries_only_while_the_lease_is_its_workers(monkeypatch, holder, moved_mid_run, status):
-    from sqlalchemy import update
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.models.orchestration import OrchestrationExecution
     from app.services import evaluation_engine as ee
+    from sqlalchemy import update
+    from sqlalchemy.ext.asyncio import AsyncSession
 
     bind = {}
 

@@ -22,7 +22,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
 

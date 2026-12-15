@@ -15,7 +15,6 @@ import copy
 from typing import Any
 
 import pytest
-
 from app.integrations.providers.openaev import build_tools, simulations
 from app.integrations.providers.openaev.simulations import platform_mismatches
 from app.tools.base import CallableToolExecutor, ToolCall

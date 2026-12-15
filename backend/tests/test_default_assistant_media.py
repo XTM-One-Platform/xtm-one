@@ -16,13 +16,9 @@ import re
 from pathlib import Path
 
 import pytest
-
-from app.agents.builtin_agents import (
-    BUILTIN_AGENTS,
-    BUILTIN_SKILLS,
-    DEFAULT_ASSISTANT_MEDIA_GROUPS,
-    DEFAULT_ASSISTANT_SLUGS,
-)
+from app.agents.builtin_agents import (BUILTIN_AGENTS, BUILTIN_SKILLS,
+                                       DEFAULT_ASSISTANT_MEDIA_GROUPS,
+                                       DEFAULT_ASSISTANT_SLUGS)
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 REPORT_SKILL_PATH = BACKEND_ROOT / "app" / "agents" / "seed_data" / "skill_content" / "report-design.md"
@@ -49,7 +45,8 @@ def test_every_default_assistant_carries_the_media_tools(slug):
 
 
 def test_the_media_tools_are_the_ones_the_general_assistant_may_carry():
-    from app.models.general_assistant_config import GENERAL_ASSISTANT_BUILTIN_GROUP_IDS
+    from app.models.general_assistant_config import \
+        GENERAL_ASSISTANT_BUILTIN_GROUP_IDS
 
     assert set(DEFAULT_ASSISTANT_MEDIA_GROUPS) <= set(GENERAL_ASSISTANT_BUILTIN_GROUP_IDS)
 
@@ -69,7 +66,8 @@ def test_every_assistant_a_vertical_routes_to_is_a_default_assistant():
 def test_every_default_assistant_and_the_general_assistant_carry_the_media_skills(skill_slug):
     from app.agents.seed import _resolve_seed_content, seed_matches_platform
     from app.services.builtin_tools.skills import MAX_CATALOG_DESCRIPTION_CHARS
-    from app.services.general_assistant_skills import GENERAL_ASSISTANT_SKILL_SLUGS
+    from app.services.general_assistant_skills import \
+        GENERAL_ASSISTANT_SKILL_SLUGS
 
     skill = _skill(skill_slug)
     assert set(DEFAULT_ASSISTANT_SLUGS) <= set(skill["bind_to_agent_slugs"])
@@ -82,9 +80,12 @@ def test_every_default_assistant_and_the_general_assistant_carry_the_media_skill
 
 def test_the_ctem_assistant_carries_every_skill_of_the_general_assistant():
     """In XTM One mode the General Assistant is linked to the CTEM Assistant and answers with its skills."""
-    from app.services.general_assistant_skills import GENERAL_ASSISTANT_SKILL_SLUGS
+    from app.services.general_assistant_skills import \
+        GENERAL_ASSISTANT_SKILL_SLUGS
 
-    missing = [slug for slug in GENERAL_ASSISTANT_SKILL_SLUGS if "ctem-assistant" not in _skill(slug)["bind_to_agent_slugs"]]
+    missing = [
+        slug for slug in GENERAL_ASSISTANT_SKILL_SLUGS if "ctem-assistant" not in _skill(slug)["bind_to_agent_slugs"]
+    ]
     assert not missing, f"the CTEM Assistant lacks the General Assistant's skills {missing!r}"
 
 

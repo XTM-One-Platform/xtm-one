@@ -9,7 +9,6 @@ one-page datasheet keeps the first sentence of the body as plain text.
 from __future__ import annotations
 
 import pytest
-
 from app.services import fleet_datasheet as sheet
 from app.services.fleet_doc_generation import STRUCTURED_GUIDE
 from app.services.fleet_docs import STEP_DETAIL_MAX, DocStep, clean_structured

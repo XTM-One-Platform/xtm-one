@@ -31,13 +31,9 @@ async def test_routing_model_returns_the_configured_reference(monkeypatch):
     reference = uuid.uuid4()
 
     async def _ps(_db):
-        return SimpleNamespace(
-            routing_model="gpt-4.1-mini", routing_provider_id=reference
-        )
+        return SimpleNamespace(routing_model="gpt-4.1-mini", routing_provider_id=reference)
 
-    monkeypatch.setattr(
-        "app.api.v1.platform_settings_helpers.get_platform_settings", _ps
-    )
+    monkeypatch.setattr("app.api.v1.platform_settings_helpers.get_platform_settings", _ps)
     assert await flow_llm.routing_model(None) == ("gpt-4.1-mini", reference)
 
 
@@ -53,14 +49,10 @@ async def test_routing_model_without_a_model_carries_no_reference(monkeypatch):
     async def _legacy(_db):
         return SimpleNamespace(routing_model="gpt-4.1-mini")
 
-    monkeypatch.setattr(
-        "app.api.v1.platform_settings_helpers.get_platform_settings", _unset
-    )
+    monkeypatch.setattr("app.api.v1.platform_settings_helpers.get_platform_settings", _unset)
     assert await flow_llm.routing_model(None) == (None, None)
 
-    monkeypatch.setattr(
-        "app.api.v1.platform_settings_helpers.get_platform_settings", _legacy
-    )
+    monkeypatch.setattr("app.api.v1.platform_settings_helpers.get_platform_settings", _legacy)
     assert await flow_llm.routing_model(None) == ("gpt-4.1-mini", None)
 
 
@@ -73,9 +65,7 @@ async def test_decision_model_returns_the_configured_reference(monkeypatch):
     async def _ps(_db):
         return SimpleNamespace(decision_model="clef-flash", decision_provider_id=reference)
 
-    monkeypatch.setattr(
-        "app.api.v1.platform_settings_helpers.get_platform_settings", _ps
-    )
+    monkeypatch.setattr("app.api.v1.platform_settings_helpers.get_platform_settings", _ps)
     assert await flow_llm.decision_model(None) == ("clef-flash", reference)
 
 
@@ -86,9 +76,7 @@ async def test_decision_model_without_a_model_carries_no_reference(monkeypatch):
     async def _unset(_db):
         return SimpleNamespace(decision_model=None, decision_provider_id=uuid.uuid4())
 
-    monkeypatch.setattr(
-        "app.api.v1.platform_settings_helpers.get_platform_settings", _unset
-    )
+    monkeypatch.setattr("app.api.v1.platform_settings_helpers.get_platform_settings", _unset)
     assert await flow_llm.decision_model(None) == (None, None)
 
 
@@ -148,17 +136,13 @@ async def test_routing_evaluator_forwards_the_routing_reference(monkeypatch):
     seen: list[dict] = []
 
     async def _ps(_db):
-        return SimpleNamespace(
-            routing_model="gpt-4.1-mini", routing_provider_id=reference
-        )
+        return SimpleNamespace(routing_model="gpt-4.1-mini", routing_provider_id=reference)
 
     async def _get_llm(_db, _user, *, model_override=None, provider_id_override=None):
         seen.append({"model": model_override, "provider_id": provider_id_override})
         raise RuntimeError("stop after resolution")
 
-    monkeypatch.setattr(
-        "app.api.v1.platform_settings_helpers.get_platform_settings", _ps
-    )
+    monkeypatch.setattr("app.api.v1.platform_settings_helpers.get_platform_settings", _ps)
     monkeypatch.setattr("app.llm.router.get_llm_for_user", _get_llm)
 
     # Two targets, or the evaluator short-circuits without consulting an LLM.
@@ -190,9 +174,7 @@ async def test_routing_evaluator_sends_no_reference_when_no_routing_model(monkey
         seen.append({"model": model_override, "provider_id": provider_id_override})
         raise RuntimeError("stop after resolution")
 
-    monkeypatch.setattr(
-        "app.api.v1.platform_settings_helpers.get_platform_settings", _ps
-    )
+    monkeypatch.setattr("app.api.v1.platform_settings_helpers.get_platform_settings", _ps)
     monkeypatch.setattr("app.llm.router.get_llm_for_user", _get_llm)
 
     # Two targets, or the evaluator short-circuits without consulting an LLM.
@@ -327,9 +309,7 @@ async def test_deleting_a_provider_clears_the_new_references(monkeypatch):
     async def _get_ps(_db):
         return ps
 
-    monkeypatch.setattr(
-        "app.api.v1.platform_settings_helpers.get_platform_settings", _get_ps
-    )
+    monkeypatch.setattr("app.api.v1.platform_settings_helpers.get_platform_settings", _get_ps)
 
     await settings_api._cleanup_orphaned_model_references(
         _Db(),
@@ -472,9 +452,8 @@ def _owning_config(*models):
 
 async def _put_ga_config(monkeypatch, body, ga, ps, provider_configs=()):
     """Drive the GA config PUT with a fake session."""
-    from fastapi import BackgroundTasks
-
     from app.api.v1 import settings as settings_api
+    from fastapi import BackgroundTasks
 
     async def _get_ps(_db):
         return ps
@@ -485,12 +464,8 @@ async def _put_ga_config(monkeypatch, body, ga, ps, provider_configs=()):
     async def _no_audit(*_args, **_kwargs):
         return None
 
-    monkeypatch.setattr(
-        "app.api.v1.platform_settings_helpers.get_platform_settings", _get_ps
-    )
-    monkeypatch.setattr(
-        "app.llm.router.validate_selectable_chat_model", _no_model_error
-    )
+    monkeypatch.setattr("app.api.v1.platform_settings_helpers.get_platform_settings", _get_ps)
+    monkeypatch.setattr("app.llm.router.validate_selectable_chat_model", _no_model_error)
     monkeypatch.setattr(settings_api, "log_audit", _no_audit)
 
     db = _GAWriteDb(ga, provider_configs)
@@ -522,9 +497,7 @@ async def test_put_persists_the_three_new_references(monkeypatch):
         fallback_model="gpt-4o",
         fallback_provider_id=str(fallback_ref),
     )
-    out = await _put_ga_config(
-        monkeypatch, body, ga, ps, provider_configs=[_owning_config("gpt-4o")]
-    )
+    out = await _put_ga_config(monkeypatch, body, ga, ps, provider_configs=[_owning_config("gpt-4o")])
 
     assert ga.llm_provider_id == ga_ref
     assert ps.routing_provider_id == routing_ref
@@ -545,9 +518,7 @@ async def test_put_omitting_a_reference_leaves_the_stored_value(monkeypatch):
     ps.routing_provider_id = kept_routing
 
     # Mentions only max_iterations.
-    await _put_ga_config(
-        monkeypatch, GeneralAssistantConfigRequest(max_iterations=30), ga, ps
-    )
+    await _put_ga_config(monkeypatch, GeneralAssistantConfigRequest(max_iterations=30), ga, ps)
 
     assert ga.llm_provider_id == kept_ga
     assert ps.routing_provider_id == kept_routing
@@ -588,12 +559,9 @@ async def _put_decision(monkeypatch, ps, provider_configs, **fields):
     async def _no_problem(*_a, **_k):
         return None
 
-    monkeypatch.setattr(
-        "app.api.v1.settings.provider_reference_problem", _no_problem
-    )
-    from fastapi import BackgroundTasks
-
+    monkeypatch.setattr("app.api.v1.settings.provider_reference_problem", _no_problem)
     from app.api.v1 import settings as settings_api
+    from fastapi import BackgroundTasks
 
     async def _get_ps(_db):
         return ps
@@ -642,8 +610,11 @@ async def test_put_refuses_a_provider_that_serves_no_decision_model(monkeypatch)
     anthropic = _provider_config("anthropic")
     with pytest.raises(HTTPException) as exc:
         await _put_decision(
-            monkeypatch, _ps_row(), [anthropic],
-            decision_model="clef-flash", decision_provider_id=str(anthropic.id),
+            monkeypatch,
+            _ps_row(),
+            [anthropic],
+            decision_model="clef-flash",
+            decision_provider_id=str(anthropic.id),
         )
     assert exc.value.status_code == 422
 
@@ -755,9 +726,7 @@ async def test_listing_providers_reports_overlap_both_ways():
 
     class _Db:
         async def execute(self, _statement):
-            return SimpleNamespace(
-                scalars=lambda: SimpleNamespace(all=lambda: [a, b])
-            )
+            return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: [a, b]))
 
     out = await list_llm_providers(user=SimpleNamespace(is_admin=True), db=_Db())
     assert [o.model_overlaps[0].model for o in out] == [
@@ -791,9 +760,7 @@ def test_cleanup_keeps_a_choice_pinned_to_a_surviving_config():
     deleted, survivor = uuid.uuid4(), uuid.uuid4()
 
     # Pinned to the survivor: same provider name, different config.
-    assert not reference_points_at_deleted(
-        "anthropic", survivor, "anthropic", deleted
-    )
+    assert not reference_points_at_deleted("anthropic", survivor, "anthropic", deleted)
     # Pinned to the config being deleted.
     assert reference_points_at_deleted("anthropic", deleted, "anthropic", deleted)
     # No reference stored (an older choice): the name is all there is.

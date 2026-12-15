@@ -6,18 +6,15 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
-
 from app.services.builtin_tool_groups import BUILTIN_TOOL_GROUPS
-from app.services.builtin_tools import (
-    ADMIN_BOUND_BUILTIN_TOOL_IDS,
-    ORGANIZATION_CONTEXT_WRITE_GROUP,
-    ORGANIZATION_UPDATE_TOOL,
-    build_organization_context_write_tools,
-    offers_organization_context_write,
-    refused_admin_bound_ids,
-)
+from app.services.builtin_tools import (ADMIN_BOUND_BUILTIN_TOOL_IDS,
+                                        ORGANIZATION_CONTEXT_WRITE_GROUP,
+                                        ORGANIZATION_UPDATE_TOOL,
+                                        build_organization_context_write_tools,
+                                        offers_organization_context_write)
 from app.services.builtin_tools import organization_write as module
+from app.services.builtin_tools import refused_admin_bound_ids
+from fastapi import HTTPException
 
 # A fixed id: it is a parametrize value, and pytest-xdist workers must collect the same ids.
 _ADMIN_ID = "00000000-0000-4000-8000-000000011594"
@@ -632,7 +629,8 @@ async def test_run_sync_refuses_a_paused_sync_with_its_reason(monkeypatch):  # #
     ],
 )
 def test_run_sync_failures_name_their_cause(exc, expected):  # #4190
-    from app.services.inventory.asset_records import OrganizationAssetsBusyError
+    from app.services.inventory.asset_records import \
+        OrganizationAssetsBusyError
 
     raised = OrganizationAssetsBusyError(uuid.uuid4()) if exc == "busy" else exc
     assert module._run_sync_failure(raised).startswith(expected)
@@ -698,4 +696,3 @@ def test_the_agents_api_refuses_a_non_admin_binding():
     _admin_bound_or_403(SimpleNamespace(is_admin=True), ["user_admin"])
     _admin_bound_or_403(SimpleNamespace(is_admin=False), ["web_search", "inventory"])
     _admin_bound_or_403(SimpleNamespace(is_admin=False), ["user_admin"], before=["user_admin"])
-

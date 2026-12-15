@@ -47,12 +47,11 @@ from . import agent_builder as _builder
 from ._shared import logger
 
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.models.agent import Agent
     from app.models.intent import Intent, IntentBinding
     from app.models.user import User
     from app.services.intent_binding_writes import IntentWinner
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 LIST_TOOL = "list_agent_intent_bindings"
 BIND_TOOL = "bind_agent_to_intent"
@@ -97,9 +96,8 @@ async def agent_binding_lines(db: AsyncSession, agent: Agent, viewer_id: uuid.UU
     """The binding lines of *agent* every caller who can see it may read:
     global bindings and the viewer's own overrides (another person's
     override is theirs)."""
-    from sqlalchemy import ColumnElement, or_, select
-
     from app.models.intent import Intent, IntentBinding
+    from sqlalchemy import ColumnElement, or_, select
 
     owner: ColumnElement[bool] = IntentBinding.user_id.is_(None)
     if viewer_id is not None:
@@ -138,15 +136,17 @@ async def agent_winner_lines(
     filter; the candidates are the catalog's for *user*
     (``intent_binding_writes.intent_winners``).
     """
-    from sqlalchemy import select
-
     from app.models.intent import Intent, IntentBinding
-    from app.services.intent_binding_writes import intent_verticals, intent_winners
+    from app.services.intent_binding_writes import (intent_verticals,
+                                                    intent_winners)
+    from sqlalchemy import select
 
     if intent_id is None:
         ids = (
-            await db.execute(select(IntentBinding.intent_id).where(IntentBinding.agent_id == agent.id).distinct())
-        ).scalars().all()
+            (await db.execute(select(IntentBinding.intent_id).where(IntentBinding.agent_id == agent.id).distinct()))
+            .scalars()
+            .all()
+        )
     else:
         ids = [intent_id]
     lines: list[str] = []
@@ -162,9 +162,8 @@ async def source_intent_bindings(db: AsyncSession, agent_id: uuid.UUID) -> list[
     """The global bindings of an agent a clone does not carry:
     (intent name, vertical, built-in), personal overrides left out (they are
     their owner's)."""
-    from sqlalchemy import select
-
     from app.models.intent import Intent, IntentBinding
+    from sqlalchemy import select
 
     rows = (
         await db.execute(
@@ -191,10 +190,11 @@ def build_intent_binding_tools(
 
     async def _agent(db: AsyncSession, user: User, ref: str) -> tuple[Agent | None, str | None]:
         """The agent *ref* names (an id or a slug) among those the caller sees."""
-        from sqlalchemy import select
-
-        from app.api.v1.helpers import agent_tool_admin_bypass, get_user_group_ids, user_visible_filter
+        from app.api.v1.helpers import (agent_tool_admin_bypass,
+                                        get_user_group_ids,
+                                        user_visible_filter)
         from app.models.agent import Agent
+        from sqlalchemy import select
 
         ref = (ref or "").strip()
         if not ref:
@@ -216,9 +216,8 @@ def build_intent_binding_tools(
 
     async def _intent(db: AsyncSession, ref: str) -> tuple[Intent | None, str | None]:
         """The intent *ref* names (its name, e.g. ``cti.stix_transformer``, or its id)."""
-        from sqlalchemy import select
-
         from app.models.intent import Intent
+        from sqlalchemy import select
 
         ref = (ref or "").strip()
         if not ref:
@@ -254,10 +253,9 @@ def build_intent_binding_tools(
         """The agent *ref* names for a run with no account (an A2A task, a
         company-managed run): the agents ``get_agent`` shows it, through
         ``caller_visible_filter``."""
-        from sqlalchemy import select
-
         from app.api.v1.helpers import caller_visible_filter
         from app.models.agent import Agent
+        from sqlalchemy import select
 
         ref = (ref or "").strip()
         if not ref:
@@ -312,7 +310,8 @@ def build_intent_binding_tools(
         is_locked: bool = False,
     ) -> str:
         from app.core.database import async_session
-        from app.services.intent_binding_writes import IntentBindingRefusedError, upsert_intent_binding
+        from app.services.intent_binding_writes import (
+            IntentBindingRefusedError, upsert_intent_binding)
 
         try:
             priority_value = int(priority)
@@ -388,11 +387,11 @@ def build_intent_binding_tools(
     # -- unbind ----------------------------------------------------------------
 
     async def _unbind_agent_from_intent(agent_id: str, intent: str, vertical: str = "", binding_id: str = "") -> str:
-        from sqlalchemy import select
-
         from app.core.database import async_session
         from app.models.intent import IntentBinding
-        from app.services.intent_binding_writes import IntentBindingRefusedError, check_intent_binding_delete
+        from app.services.intent_binding_writes import (
+            IntentBindingRefusedError, check_intent_binding_delete)
+        from sqlalchemy import select
 
         async with async_session() as db:
             user = await _caller(db)

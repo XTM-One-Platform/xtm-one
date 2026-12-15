@@ -16,19 +16,16 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import select, text
-
 from app.api.v1 import chat
 from app.models.chat import Conversation, Message
 from app.models.llm_trace import LLMDailyStats, LLMScore, LLMTrace
 from app.models.user import User
 from app.services.trace_storage import refresh_daily_feedback
 from app.services.tracing.feedback_scores import (
-    FEEDBACK_PER_TRACE_SQL_POSTGRES,
-    LEGACY_RETRACTION_COMMENT,
-    feedback_per_trace_subquery,
-)
+    FEEDBACK_PER_TRACE_SQL_POSTGRES, LEGACY_RETRACTION_COMMENT,
+    feedback_per_trace_subquery)
 from app.services.tracing.local_sink import LocalPGSink
+from sqlalchemy import select, text
 from tests.test_provisioning_postgres import _temp_database
 
 pytestmark = pytest.mark.integration
@@ -106,8 +103,7 @@ async def test_each_rater_counts_once_with_the_latest_rating():
             sub = feedback_per_trace_subquery()
             orm_rows = {row.trace_id: row.feedback_value for row in await db.execute(select(sub))}
             sql_rows = {
-                row.trace_id: row.feedback_value
-                for row in await db.execute(text(FEEDBACK_PER_TRACE_SQL_POSTGRES))
+                row.trace_id: row.feedback_value for row in await db.execute(text(FEEDBACK_PER_TRACE_SQL_POSTGRES))
             }
         assert orm_rows == pytest.approx(expected)
         assert sql_rows == pytest.approx(expected)
@@ -177,12 +173,22 @@ async def test_a_rollup_built_before_the_fix_is_corrected():
             db.add_all([_score(trace, alice, 1.0, 1), _score(trace, alice, 0.0, 2)])
             # The rollup of that day, averaged over every row: 0.5.
             stats = LLMDailyStats(
-                date=START.date(), agent_id=None, user_id=None, model="", source="agent-chat", trace_count=1,
+                date=START.date(),
+                agent_id=None,
+                user_id=None,
+                model="",
+                source="agent-chat",
+                trace_count=1,
                 avg_feedback_score=0.5,
             )
             # A group whose traces were purged keeps its value.
             orphan = LLMDailyStats(
-                date=START.date(), agent_id=uuid.uuid4(), user_id=None, model="", source="agent-chat", trace_count=3,
+                date=START.date(),
+                agent_id=uuid.uuid4(),
+                user_id=None,
+                model="",
+                source="agent-chat",
+                trace_count=3,
                 avg_feedback_score=0.75,
             )
             db.add_all([stats, orphan])
@@ -191,10 +197,7 @@ async def test_a_rollup_built_before_the_fix_is_corrected():
         async with sessionmaker() as db:
             assert await refresh_daily_feedback(db, START.date()) == 1
             assert await refresh_daily_feedback(db, START.date()) == 0
-            values = {
-                row.id: row.avg_feedback_score
-                for row in (await db.execute(select(LLMDailyStats))).scalars()
-            }
+            values = {row.id: row.avg_feedback_score for row in (await db.execute(select(LLMDailyStats))).scalars()}
         assert values == {stats.id: 0.0, orphan.id: 0.75}
 
 
@@ -203,9 +206,8 @@ async def test_the_feedback_refresh_rides_the_source_index():
     """``llm_traces`` has no index on ``started_at`` alone: without a ``source``
     predicate the refresh's day scan reads the whole of another composite index,
     once per refreshed day - the scan fixed in the rollup build."""
-    from sqlalchemy import event
-
     from app.models.llm_trace import LLM_TRACE_SOURCES
+    from sqlalchemy import event
 
     day = (datetime.now(UTC) - timedelta(days=5)).date()
     sources = "ARRAY[" + ", ".join(f"'{s}'" for s in LLM_TRACE_SOURCES) + "]"
@@ -244,9 +246,7 @@ async def test_the_feedback_refresh_rides_the_source_index():
         ((statement, parameters),) = captured
         conn = await db.connection()
         await conn.exec_driver_sql("SET LOCAL enable_seqscan = off")
-        plan = "\n".join(
-            row[0] for row in (await conn.exec_driver_sql("EXPLAIN " + statement, parameters)).all()
-        )
+        plan = "\n".join(row[0] for row in (await conn.exec_driver_sql("EXPLAIN " + statement, parameters)).all())
         index_conds = [line for line in plan.splitlines() if "Index Cond" in line]
         assert any("source" in cond and "started_at" in cond for cond in index_conds), plan
 
@@ -256,7 +256,8 @@ async def test_a_stale_day_rebuilt_in_place_and_the_refresh_agree_on_its_feedbac
     """A stale day is rebuilt in place from its traces: the rebuild
     and the refresh must count feedback the same way, or each would undo the
     other, and nothing but the feedback may move."""
-    from app.services.trace_storage import mark_daily_stats_stale, rebuild_daily_stats
+    from app.services.trace_storage import (mark_daily_stats_stale,
+                                            rebuild_daily_stats)
 
     day = (datetime.now(UTC) - timedelta(days=5)).date()
     started = datetime.combine(day, datetime.min.time(), tzinfo=UTC) + timedelta(hours=12)
@@ -268,8 +269,18 @@ async def test_a_stale_day_rebuilt_in_place_and_the_refresh_agree_on_its_feedbac
             await db.flush()
             # Up, then switched to down by the append-only writer: 0.0, not 0.5.
             db.add_all([_score(trace, alice, 1.0, 1), _score(trace, alice, 0.0, 2)])
-            db.add(LLMDailyStats(date=day, agent_id=None, user_id=None, model="", source="agent-chat",
-                                 trace_count=1, total_cost=2, avg_feedback_score=0.5))
+            db.add(
+                LLMDailyStats(
+                    date=day,
+                    agent_id=None,
+                    user_id=None,
+                    model="",
+                    source="agent-chat",
+                    trace_count=1,
+                    total_cost=2,
+                    avg_feedback_score=0.5,
+                )
+            )
             await db.commit()
 
         async def _figures():
@@ -307,8 +318,13 @@ async def _chat(sessionmaker, *, messages: int = 1):
         await db.flush()
         # The segments of one turn all carry the turn's trace.
         turn = [
-            Message(conversation_id=conversation.id, role="assistant", content=f"part {n}", sequence=n,
-                    llm_trace_id=trace.id)
+            Message(
+                conversation_id=conversation.id,
+                role="assistant",
+                content=f"part {n}",
+                sequence=n,
+                llm_trace_id=trace.id,
+            )
             for n in range(messages)
         ]
         db.add_all(turn)
@@ -423,7 +439,8 @@ async def test_back_to_back_actions_on_one_score_land_in_their_own_millisecond()
     the same millisecond by their random ids. The next action on a rater's score
     reads its time only once this one released the lock, so this one holds it
     until the database clock has left its millisecond."""
-    from app.services.tracing.feedback_scores import begin_score_action, end_score_action
+    from app.services.tracing.feedback_scores import (begin_score_action,
+                                                      end_score_action)
 
     def _millisecond(at: datetime) -> int:
         return int(at.timestamp() * 1000)
@@ -445,8 +462,9 @@ async def test_an_admin_score_is_not_overwritten_by_an_older_chat_rating_flushed
     from app.services.tracing.read_store import PostgresTraceReadStore
 
     async with _temp_database("feedback_admin") as sessionmaker:
-        admin = User(email=f"admin-{uuid.uuid4().hex[:8]}@example.com", hashed_password="x",
-                     full_name="Admin", role="admin")
+        admin = User(
+            email=f"admin-{uuid.uuid4().hex[:8]}@example.com", hashed_password="x", full_name="Admin", role="admin"
+        )
         trace = _trace()
         async with sessionmaker() as db:
             db.add_all([admin, trace])
@@ -467,8 +485,16 @@ async def test_an_admin_score_is_not_overwritten_by_an_older_chat_rating_flushed
 
         async with sessionmaker() as db:
             await PostgresTraceReadStore().create_trace_score(
-                db, user=admin, user_group_ids=[], trace_id=trace.id, name="user_feedback",
-                data_type="NUMERIC", value=0.25, string_value=None, comment="reviewed", metadata={},
+                db,
+                user=admin,
+                user_group_ids=[],
+                trace_id=trace.id,
+                name="user_feedback",
+                data_type="NUMERIC",
+                value=0.25,
+                string_value=None,
+                comment="reviewed",
+                metadata={},
             )
         await sink.flush_score(late)
 
@@ -489,7 +515,8 @@ def _one_day(day) -> dict:
 async def _feedback_by_trace(sessionmaker) -> dict:
     """Both PostgreSQL spellings of the rule, which must agree: the subquery the
     readers join, and the raw SQL over one day the rollup is built with."""
-    from app.services.tracing.feedback_scores import FEEDBACK_PER_TRACE_SQL_POSTGRES_ONE_DAY
+    from app.services.tracing.feedback_scores import \
+        FEEDBACK_PER_TRACE_SQL_POSTGRES_ONE_DAY
 
     async with sessionmaker() as db:
         readers = {row.trace_id: row.feedback_value for row in await db.execute(select(feedback_per_trace_subquery()))}
@@ -517,13 +544,22 @@ async def _old_chat_scores(sessionmaker):
         await db.flush()
         turns = {
             name: [
-                Message(conversation_id=conversation.id, role="assistant", content=f"part {n}", sequence=n,
-                        llm_trace_id=traces[name].id)
+                Message(
+                    conversation_id=conversation.id,
+                    role="assistant",
+                    content=f"part {n}",
+                    sequence=n,
+                    llm_trace_id=traces[name].id,
+                )
                 for n in range(count)
             ]
             for name, count in (
-                ("two_rated", 2), ("one_retracted", 2), ("re_rated", 1), ("admin_after", 2),
-                ("all_retracted", 1), ("rated_once", 1),
+                ("two_rated", 2),
+                ("one_retracted", 2),
+                ("re_rated", 1),
+                ("admin_after", 2),
+                ("all_retracted", 1),
+                ("rated_once", 1),
             )
         }
         db.add_all([message for turn in turns.values() for message in turn])
@@ -618,7 +654,9 @@ async def test_the_old_chat_scores_the_rule_misreads_are_rewritten_from_the_rati
         (one_retracted,) = await _rows(sessionmaker, ids["one_retracted"])
         assert (one_retracted.value, one_retracted.metadata_json) == (1.0, {"rating": "positive"})
         # The others are untouched, row for row.
-        held = {name: len(await _rows(sessionmaker, ids[name])) for name in ("admin_after", "all_retracted", "no_messages")}
+        held = {
+            name: len(await _rows(sessionmaker, ids[name])) for name in ("admin_after", "all_retracted", "no_messages")
+        }
         assert held == {"admin_after": 3, "all_retracted": 2, "no_messages": 2}
 
         # Done: a second run finds nothing to rewrite.
@@ -666,7 +704,8 @@ async def test_a_day_scan_ranks_only_the_scores_of_that_days_traces():
     import json
 
     from app.models.llm_trace import LLM_TRACE_SOURCES
-    from app.services.tracing.feedback_scores import FEEDBACK_PER_TRACE_SQL_POSTGRES_ONE_DAY
+    from app.services.tracing.feedback_scores import \
+        FEEDBACK_PER_TRACE_SQL_POSTGRES_ONE_DAY
 
     day = (datetime.now(UTC) - timedelta(days=5)).date()
     window = _one_day(day)
@@ -710,8 +749,15 @@ async def test_a_day_scan_ranks_only_the_scores_of_that_days_traces():
         # The day's rollup, built before the fix: every row averaged, 0.5.
         db.add_all(
             [
-                LLMDailyStats(date=day, agent_id=None, user_id=None, model=model, source=source, trace_count=1,
-                              avg_feedback_score=0.5)
+                LLMDailyStats(
+                    date=day,
+                    agent_id=None,
+                    user_id=None,
+                    model=model,
+                    source=source,
+                    trace_count=1,
+                    avg_feedback_score=0.5,
+                )
                 for model, source in groups
             ]
         )
@@ -756,7 +802,8 @@ async def test_a_late_rating_on_an_older_day_is_rebuilt_by_the_next_run(monkeypa
     the next run rebuilds that day - its feedback, with count and cost unchanged.
     A recent day records nothing: the recent refresh reads it every run."""
     from app.services import trace_storage
-    from app.services.trace_storage import latest_complete_day, run_daily_stats_backfill
+    from app.services.trace_storage import (latest_complete_day,
+                                            run_daily_stats_backfill)
 
     async def _no_recent_refresh(*_args, **_kwargs):
         return 0  # so only the recorded day's rebuild can move a figure
@@ -779,8 +826,18 @@ async def test_a_late_rating_on_an_older_day_is_rebuilt_by_the_next_run(monkeypa
             await db.flush()
             for trace, day in ((old, old_day), (recent, recent_day)):
                 db.add(_score(trace, alice, 1.0, 5, metadata={"rating": "positive"}))
-                db.add(LLMDailyStats(date=day, agent_id=None, user_id=None, model="", source="agent-chat",
-                                     trace_count=1, total_cost=2, avg_feedback_score=1.0))
+                db.add(
+                    LLMDailyStats(
+                        date=day,
+                        agent_id=None,
+                        user_id=None,
+                        model="",
+                        source="agent-chat",
+                        trace_count=1,
+                        total_cost=2,
+                        avg_feedback_score=1.0,
+                    )
+                )
             await db.commit()
 
         async def _recorded() -> list:
@@ -803,8 +860,13 @@ async def test_a_late_rating_on_an_older_day_is_rebuilt_by_the_next_run(monkeypa
         acted_at = datetime.now(UTC)
         for trace in (old, recent):
             await sink.flush_score(
-                {**rater, "trace_id": str(trace.id), "value": 0.0, "metadata": {"rating": "negative"},
-                 "created_at": acted_at}
+                {
+                    **rater,
+                    "trace_id": str(trace.id),
+                    "value": 0.0,
+                    "metadata": {"rating": "negative"},
+                    "created_at": acted_at,
+                }
             )
         assert await _recorded() == [old_day]
         await _next_run()
@@ -813,8 +875,13 @@ async def test_a_late_rating_on_an_older_day_is_rebuilt_by_the_next_run(monkeypa
 
         # A retraction likewise: that rater has no rating of the day any more.
         await sink.flush_score(
-            {**rater, "trace_id": str(old.id), "value": None, "retract": True,
-             "created_at": acted_at + timedelta(seconds=1)}
+            {
+                **rater,
+                "trace_id": str(old.id),
+                "value": None,
+                "retract": True,
+                "created_at": acted_at + timedelta(seconds=1),
+            }
         )
         assert await _recorded() == [old_day]
         await _next_run()
@@ -828,24 +895,28 @@ async def test_a_mark_landing_while_its_day_is_rebuilt_is_kept_for_the_next_run(
     while that day is being rebuilt, after the rebuild read the day's scores:
     the rebuild clears only the mark it read, and the next one clears this."""
     from app.services import trace_storage
-    from app.services.trace_storage import (
-        latest_complete_day,
-        mark_daily_stats_stale,
-        rebuild_daily_stats,
-        record_feedback_day_stale,
-    )
+    from app.services.trace_storage import (latest_complete_day,
+                                            mark_daily_stats_stale,
+                                            rebuild_daily_stats,
+                                            record_feedback_day_stale)
 
     day = latest_complete_day() - timedelta(days=10)
     trace = LLMTrace(
-        id=uuid.uuid4(), source="agent-chat", name="chat", total_cost=2,
+        id=uuid.uuid4(),
+        source="agent-chat",
+        name="chat",
+        total_cost=2,
         started_at=datetime.combine(day, datetime.min.time(), tzinfo=UTC) + timedelta(hours=12),
     )
     async with _temp_database("feedback_mark_race") as sessionmaker:
         async with sessionmaker() as db:
             db.add(trace)
             await db.flush()
-            db.add(LLMDailyStats(date=day, agent_id=None, user_id=None, model="", source="agent-chat",
-                                 trace_count=1, total_cost=2))
+            db.add(
+                LLMDailyStats(
+                    date=day, agent_id=None, user_id=None, model="", source="agent-chat", trace_count=1, total_cost=2
+                )
+            )
             await db.commit()
             await mark_daily_stats_stale(db, [day])
             await db.commit()
@@ -893,11 +964,16 @@ async def test_a_mark_a_rebuild_did_not_read_survives_it_whatever_the_clock_read
     that clear or while the clear waited on it; and a first mark, on a day the
     rebuild found no record for, is kept too. The next rebuild clears it."""
     from app.services import trace_storage
-    from app.services.trace_storage import latest_complete_day, rebuild_daily_stats, record_feedback_day_stale
+    from app.services.trace_storage import (latest_complete_day,
+                                            rebuild_daily_stats,
+                                            record_feedback_day_stale)
 
     day = latest_complete_day() - timedelta(days=10)
     trace = LLMTrace(
-        id=uuid.uuid4(), source="agent-chat", name="chat", total_cost=2,
+        id=uuid.uuid4(),
+        source="agent-chat",
+        name="chat",
+        total_cost=2,
         started_at=datetime.combine(day, datetime.min.time(), tzinfo=UTC) + timedelta(hours=12),
     )
     first_mark = interleaving == "first_mark"
@@ -913,8 +989,17 @@ async def test_a_mark_a_rebuild_did_not_read_survives_it_whatever_the_clock_read
             db.add(trace)
             await db.flush()
             if not first_mark:
-                db.add(LLMDailyStats(date=day, agent_id=None, user_id=None, model="", source="agent-chat",
-                                     trace_count=1, total_cost=2))
+                db.add(
+                    LLMDailyStats(
+                        date=day,
+                        agent_id=None,
+                        user_id=None,
+                        model="",
+                        source="agent-chat",
+                        trace_count=1,
+                        total_cost=2,
+                    )
+                )
                 # The mark the rebuild reads, at the reading the clock gives again.
                 await db.execute(
                     text("INSERT INTO llm_daily_stats_stale_days (date, marked_at) VALUES (:day, :at)"),
@@ -983,7 +1068,10 @@ async def test_a_retention_shorter_than_the_window_records_the_day_the_refresh_s
 
     latest = latest_complete_day()
     trace = LLMTrace(
-        id=uuid.uuid4(), source="agent-chat", name="chat", total_cost=2,
+        id=uuid.uuid4(),
+        source="agent-chat",
+        name="chat",
+        total_cost=2,
         started_at=datetime.combine(latest, datetime.min.time(), tzinfo=UTC) + timedelta(hours=12),
     )
     alice = uuid.uuid4()
@@ -993,13 +1081,31 @@ async def test_a_retention_shorter_than_the_window_records_the_day_the_refresh_s
             db.add(trace)
             await db.flush()
             db.add(_score(trace, alice, 1.0, 5, metadata={"rating": "positive"}))
-            db.add(LLMDailyStats(date=latest, agent_id=None, user_id=None, model="", source="agent-chat",
-                                 trace_count=1, total_cost=2, avg_feedback_score=1.0))
+            db.add(
+                LLMDailyStats(
+                    date=latest,
+                    agent_id=None,
+                    user_id=None,
+                    model="",
+                    source="agent-chat",
+                    trace_count=1,
+                    total_cost=2,
+                    avg_feedback_score=1.0,
+                )
+            )
             await db.commit()
 
         await LocalPGSink(session_factory=sessionmaker).flush_score(
-            {"trace_id": str(trace.id), "user_id": str(alice), "name": "user_feedback", "source": "USER",
-             "data_type": "BOOLEAN", "value": 0.0, "metadata": {"rating": "negative"}, "created_at": datetime.now(UTC)}
+            {
+                "trace_id": str(trace.id),
+                "user_id": str(alice),
+                "name": "user_feedback",
+                "source": "USER",
+                "data_type": "BOOLEAN",
+                "value": 0.0,
+                "metadata": {"rating": "negative"},
+                "created_at": datetime.now(UTC),
+            }
         )
         async with sessionmaker() as db:
             days = [row[0] for row in await db.execute(text("SELECT date FROM llm_daily_stats_stale_days"))]

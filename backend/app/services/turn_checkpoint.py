@@ -86,14 +86,13 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import delete, select
-from sqlalchemy.dialects.postgresql import insert as pg_insert
-
 from app.core.utils import format_exception_message
 from app.llm.base import CHECKPOINT_FILE_SOURCE, ChatMessage
 from app.models.chat import ChatTurnCheckpoint
 from app.services.run_clock import clock_sentence
 from app.tools.base import ToolCall
+from sqlalchemy import delete, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -578,7 +577,8 @@ def _cut_note(
     it is never told to call it (#4858): the code interpreter's mount when it
     is offered, else the call to make again with a narrower page.
     """
-    from app.services.code_interpreter import code_interpreter_offered, mount_path_hint
+    from app.services.code_interpreter import (code_interpreter_offered,
+                                               mount_path_hint)
     from app.tools.base import offered_tools
 
     named = (
@@ -1085,11 +1085,7 @@ def _messages(entries: object) -> list[ChatMessage]:
                     ToolCall(
                         id=str(call["id"]),
                         name=str(call["name"]),
-                        arguments=(
-                            call["arguments"]
-                            if isinstance(call.get("arguments"), dict)
-                            else {}
-                        ),
+                        arguments=(call["arguments"] if isinstance(call.get("arguments"), dict) else {}),
                     )
                     for call in raw_calls
                 ]
@@ -1199,8 +1195,7 @@ async def load_resumable(
             return ResumedWork(found=True)
         if not _young_enough(updated_at, now):
             logger.info(
-                "Conversation %s has a turn checkpoint from %s, too old to "
-                "resume",
+                "Conversation %s has a turn checkpoint from %s, too old to resume",
                 conversation_id,
                 updated_at.isoformat(),
             )
@@ -1209,8 +1204,7 @@ async def load_resumable(
         in_flight = _in_flight_of(stored)
     except Exception as exc:
         logger.warning(
-            "Could not read the turn checkpoint of conversation %s; the turn "
-            "starts without it: %s",
+            "Could not read the turn checkpoint of conversation %s; the turn starts without it: %s",
             conversation_id,
             format_exception_message(exc),
         )
@@ -1293,15 +1287,10 @@ async def discard(db: AsyncSession, conversation_id: uuid.UUID) -> None:
     """
     try:
         async with db.begin_nested():
-            await db.execute(
-                delete(ChatTurnCheckpoint).where(
-                    ChatTurnCheckpoint.conversation_id == conversation_id
-                )
-            )
+            await db.execute(delete(ChatTurnCheckpoint).where(ChatTurnCheckpoint.conversation_id == conversation_id))
     except Exception as exc:
         logger.warning(
-            "Could not delete the turn checkpoint of conversation %s; the next "
-            "turn resumes it: %s",
+            "Could not delete the turn checkpoint of conversation %s; the next turn resumes it: %s",
             conversation_id,
             format_exception_message(exc),
         )
@@ -1414,9 +1403,7 @@ class TurnCheckpoint:
 
     def _start_writer(self) -> None:
         if self._task is None or self._task.done():
-            self._task = asyncio.create_task(
-                self._drain(), name=f"turn-checkpoint:{self.conversation_id}"
-            )
+            self._task = asyncio.create_task(self._drain(), name=f"turn-checkpoint:{self.conversation_id}")
 
     async def _drain(self) -> None:
         while self._pending is not None:
@@ -1509,8 +1496,7 @@ class TurnCheckpoint:
             with contextlib.suppress(asyncio.CancelledError):
                 await task
             logger.warning(
-                "The turn checkpoint of conversation %s was still being "
-                "written after %.0fs; the write was cancelled",
+                "The turn checkpoint of conversation %s was still being written after %.0fs; the write was cancelled",
                 self.conversation_id,
                 CLOSE_TIMEOUT_SECONDS,
             )

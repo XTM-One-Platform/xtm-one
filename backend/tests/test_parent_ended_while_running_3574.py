@@ -14,8 +14,8 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-
-from app.services import assignment_run_resume, background_checkpoint, platform_events, sub_agent
+from app.services import (assignment_run_resume, background_checkpoint,
+                          platform_events, sub_agent)
 
 
 class _Db:

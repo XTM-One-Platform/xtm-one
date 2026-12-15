@@ -8,7 +8,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from app.services.video_studio import canvas_alone, capture, capture_rate, scroll_pacing, transition_pacing
+from app.services.video_studio import (canvas_alone, capture, capture_rate,
+                                       scroll_pacing, transition_pacing)
 
 GPU = {"gl": {"gpu": True}, "fps": 30}
 

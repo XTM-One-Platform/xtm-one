@@ -16,16 +16,15 @@ import asyncio
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
-import pytest
-from sqlalchemy import select
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.api.v1 import helpers as helpers_api
 from app.api.v1 import platform as platform_api
 from app.core.config import settings
 from app.core.registration_token import PUBLISHED_DEFAULT_REGISTRATION_TOKEN
 from app.core.security import decrypt_value, encrypt_value
 from app.models.platform_registration import PlatformRegistration
+from sqlalchemy import select
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -67,9 +66,7 @@ def published_default(monkeypatch):
     monkeypatch.setattr(helpers_api, "resolve_company_managed_owner_id", _nothing)
 
 
-async def test_a_heartbeat_never_writes_back_a_registration_it_read_before_a_renewal(
-    published_default, monkeypatch
-):
+async def test_a_heartbeat_never_writes_back_a_registration_it_read_before_a_renewal(published_default, monkeypatch):
     renewal_read = asyncio.Event()
     stale_read = asyncio.Event()
     release_renewal = asyncio.Event()

@@ -8,15 +8,13 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
-
 from app.integrations import http as integration_http
 from app.integrations.http import TRANSIENT_RETRY_STATUSES, safe_request
-from app.services.langfuse_tracing import (
-    record_tool_http_call,
-    reset_current_trace_ctx,
-    set_current_trace_ctx,
-)
-from app.services.tracing.run_rollup import MAX_PROVIDERS, rollup_from_spans, rollup_percentiles
+from app.services.langfuse_tracing import (record_tool_http_call,
+                                           reset_current_trace_ctx,
+                                           set_current_trace_ctx)
+from app.services.tracing.run_rollup import (MAX_PROVIDERS, rollup_from_spans,
+                                             rollup_percentiles)
 
 
 def _tool_ctx() -> dict:

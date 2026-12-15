@@ -15,13 +15,12 @@ import importlib.util
 import uuid
 from pathlib import Path
 
+import app.models  # noqa: F401 - registers every table
 import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-
-import app.models  # noqa: F401 - registers every table
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

@@ -17,17 +17,15 @@ Covers:
 from __future__ import annotations
 
 from app.llm.base import ChatMessage
-from app.tools.agent_loop import (
-    _CHARS_PER_TOKEN,
-    _EMERGENCY_ASSISTANT_TRUNCATE_KEEP,
-    _EMERGENCY_KEEP_MESSAGES,
-    _EMERGENCY_SYSTEM_MIN_KEEP,
-    _EMERGENCY_SYSTEM_TRUNCATE_MIN,
-    _RECENT_TOOL_RESULTS_KEEP,
-    _build_evictable_message_groups,
-    _emergency_prune_session_context,
-    _emergency_truncate_text,
-)
+from app.tools.agent_loop import (_CHARS_PER_TOKEN,
+                                  _EMERGENCY_ASSISTANT_TRUNCATE_KEEP,
+                                  _EMERGENCY_KEEP_MESSAGES,
+                                  _EMERGENCY_SYSTEM_MIN_KEEP,
+                                  _EMERGENCY_SYSTEM_TRUNCATE_MIN,
+                                  _RECENT_TOOL_RESULTS_KEEP,
+                                  _build_evictable_message_groups,
+                                  _emergency_prune_session_context,
+                                  _emergency_truncate_text)
 from app.tools.base import ToolCall
 
 # ---------------------------------------------------------------------------
@@ -119,9 +117,7 @@ class TestPhase2AssistantTruncation:
         long_msg = assistant_msgs[0]
         assert len(long_msg.content or "") < 10_000
         # It should retain the tail of the original content
-        assert long_assistant_content[-_EMERGENCY_ASSISTANT_TRUNCATE_KEEP:] in (
-            long_msg.content or ""
-        )
+        assert long_assistant_content[-_EMERGENCY_ASSISTANT_TRUNCATE_KEEP:] in (long_msg.content or "")
         # And signal that truncation occurred
         assert "Truncated" in (long_msg.content or "")
 
@@ -181,9 +177,7 @@ class TestPhase3MessageEviction:
         # Add 20 user/assistant pairs, each ~50 chars
         for i in range(20):
             messages.append(ChatMessage(role="user", content=f"question {i:02d} " + "u" * 40))
-            messages.append(
-                ChatMessage(role="assistant", content=f"answer {i:02d} " + "a" * 40)
-            )
+            messages.append(ChatMessage(role="assistant", content=f"answer {i:02d} " + "a" * 40))
 
         initial_count = len(messages)
         assert _total_chars(messages) > budget
@@ -298,9 +292,7 @@ def _assistant_with_tool_calls(tool_call_ids: list[str]) -> ChatMessage:
     return ChatMessage(
         role="assistant",
         content="thinking…",
-        tool_calls=[
-            ToolCall(id=tc_id, name="dummy", arguments={}) for tc_id in tool_call_ids
-        ],
+        tool_calls=[ToolCall(id=tc_id, name="dummy", arguments={}) for tc_id in tool_call_ids],
     )
 
 
@@ -426,9 +418,7 @@ class TestToolCallCoupling:
 
         self._assert_coupling_intact(messages)
         # The recent assistant + its tool result must still be in the list.
-        assistants_with_calls = [
-            m for m in messages if m.role == "assistant" and m.tool_calls
-        ]
+        assistants_with_calls = [m for m in messages if m.role == "assistant" and m.tool_calls]
         assert len(assistants_with_calls) == 1
         tool_msgs = [m for m in messages if m.role == "tool"]
         assert any(m.tool_call_id == "recent-call" for m in tool_msgs)
@@ -602,9 +592,7 @@ class TestLastMessagesOverBudgetRegression:
         policy_tail = "s" * 2_000 + " SECURITY_POLICY_TAIL_MARKER"
         memory_blob = "m" * 34_000  # the dominant contributor
         system_content = persona_head + memory_blob + policy_tail
-        messages: list[ChatMessage] = [
-            ChatMessage(role="system", content=system_content)
-        ]
+        messages: list[ChatMessage] = [ChatMessage(role="system", content=system_content)]
         # The rendered task prompt the agent must answer (kept small).
         messages.append(_msg("user", 300))
         # Several tool-call turns whose recent results alone blow the budget.

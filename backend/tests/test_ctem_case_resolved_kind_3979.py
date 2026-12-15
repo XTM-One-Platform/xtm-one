@@ -17,13 +17,13 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.models.ctem_case import RESOLUTION_KINDS, CtemCase, CtemCaseIssue
-from app.services import ctem_case_delete, roi_records
+from app.services import ctem_case_delete
 from app.services import ctem_case_loop as loop
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_store as store
 from app.services import platform_events as pe
+from app.services import roi_records
 from tests.test_ctem_loop_close_cancels_work_3337 import NOW, _case
 from tests.test_ctem_recompute_close_cancels_work_3560 import _Db, _scope
 

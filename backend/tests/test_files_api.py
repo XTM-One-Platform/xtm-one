@@ -17,22 +17,14 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
+from app.api.v1 import files as files_api
+from app.api.v1.files import (can_delete_file, context_sql_predicate,
+                              delete_file, download_url_for, file_context,
+                              list_files, mine_files_filter,
+                              readable_files_filter, readable_run_ids)
+from app.models.template_container import TEMPLATE_ASSET_SOURCE
 from fastapi import HTTPException
 from sqlalchemy.dialects import postgresql
-
-from app.api.v1 import files as files_api
-from app.api.v1.files import (
-    can_delete_file,
-    context_sql_predicate,
-    delete_file,
-    download_url_for,
-    file_context,
-    list_files,
-    mine_files_filter,
-    readable_files_filter,
-    readable_run_ids,
-)
-from app.models.template_container import TEMPLATE_ASSET_SOURCE
 
 # ---------------------------------------------------------------------------
 # Fakes

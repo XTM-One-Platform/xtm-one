@@ -68,7 +68,8 @@ def _marker_regexes() -> dict:
     """The backend's regex of each marker kind the contract samples beyond the
     deck, the report and the investigation (``test_presentations.py``,
     ``test_reports.py``, ``test_investigation_events.py``)."""
-    from app.channels.base import _FILE_MARKER_RE, _VIDEO_MARKER_RE, _WORKITEM_MARKER_RE
+    from app.channels.base import (_FILE_MARKER_RE, _VIDEO_MARKER_RE,
+                                   _WORKITEM_MARKER_RE)
     from app.services.chat_charts import CHART_MARKER_RE
 
     return {
@@ -114,7 +115,9 @@ def test_the_web_apps_upload_limit_is_the_stored_file_limit():
     the attached files; the route checks each file)."""
     from app.services.file_storage import MAX_UPLOAD_SIZE_BYTES
 
-    match = re.search(r"^export const MAX_CHAT_UPLOAD_SIZE_MB = (\d+);", _frontend("src/lib/constants.ts"), re.MULTILINE)
+    match = re.search(
+        r"^export const MAX_CHAT_UPLOAD_SIZE_MB = (\d+);", _frontend("src/lib/constants.ts"), re.MULTILINE
+    )
     assert match
     assert int(match.group(1)) * 1024 * 1024 == MAX_UPLOAD_SIZE_BYTES
 
@@ -140,7 +143,8 @@ def _stream_only_types() -> set[str]:
 
 
 def test_the_sampled_frames_are_the_backends_and_every_relayed_one_is_sampled():
-    from app.services.chat_turn_stream import LIVE_ONLY_FRAME_TYPES, RELAYED_FRAME_TYPES
+    from app.services.chat_turn_stream import (LIVE_ONLY_FRAME_TYPES,
+                                               RELAYED_FRAME_TYPES)
 
     relayed = RELAYED_FRAME_TYPES | LIVE_ONLY_FRAME_TYPES
     stream_only = _stream_only_types()
@@ -155,7 +159,8 @@ def test_each_sampled_end_follows_the_backends_end_rule():
     """``provisional``: the turn's stored end follows (``is_provisional_end``);
     ``stored``: the end names the stored reply; ``null``: the frame ends no turn
     the panel reads a stored reply on."""
-    from app.services.chat_turn_stream import is_provisional_end, is_terminal_frame
+    from app.services.chat_turn_stream import (is_provisional_end,
+                                               is_terminal_frame)
 
     ends = {"provisional": 0, "stored": 0}
     for sample in _frame_samples():
@@ -189,14 +194,10 @@ def _unnamed_samples_of(frame_type: str) -> list[dict]:
 
 
 def test_the_frames_the_backend_builds_are_sampled_as_built():
-    from app.services.chat_turn_stream import (
-        AGENTIC_ACTION_STATUS,
-        TurnSnapshot,
-        event_frame,
-        interrupted_frame,
-        lost_turn_frame,
-        resume_frames,
-    )
+    from app.services.chat_turn_stream import (AGENTIC_ACTION_STATUS,
+                                               TurnSnapshot, event_frame,
+                                               interrupted_frame,
+                                               lost_turn_frame, resume_frames)
 
     errors = _unnamed_samples_of("error")
     assert interrupted_frame() in errors
@@ -207,7 +208,8 @@ def test_the_frames_the_backend_builds_are_sampled_as_built():
     replay_ack = resume_frames(TurnSnapshot(token="t", started_at=100.0), now=112.5)[0]
     assert replay_ack in _unnamed_samples_of("thinking")
 
-    from app.services.cut_turn_resume import MAX_TOTAL_AUTO_RESUMES, CutTurn, resuming_frame
+    from app.services.cut_turn_resume import (MAX_TOTAL_AUTO_RESUMES, CutTurn,
+                                              resuming_frame)
 
     cut = CutTurn(
         conversation_id="c",
@@ -230,8 +232,11 @@ def test_the_frames_the_backend_builds_are_sampled_as_built():
 def test_the_sampled_fields_are_the_backends():
     from app.api.v1.chat import MessageResponse
     from app.core.sessions import REASON_IDLE, REASON_LIFETIME
-    from app.services.builtin_tools.page_actions import PAGE_ACTION_REQUIRED_EVENT
-    from app.services.mention_dispatch import ANSWERED_BY_KEY, MENTION_FAILED_KEY, MentionTarget
+    from app.services.builtin_tools.page_actions import \
+        PAGE_ACTION_REQUIRED_EVENT
+    from app.services.mention_dispatch import (ANSWERED_BY_KEY,
+                                               MENTION_FAILED_KEY,
+                                               MentionTarget)
     from app.tools.approval import build_action_proposal
     from app.tools.artifact_stream import ARTIFACT_PROGRESS_EVENT
     from app.tools.tool_events import TOOL_PROGRESS_STATUS

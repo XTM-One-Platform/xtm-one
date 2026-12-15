@@ -44,9 +44,7 @@ class LLMCallerIdentity:
     source: str = "xtm-one"
 
 
-_llm_caller: ContextVar[LLMCallerIdentity | None] = ContextVar(
-    "llm_caller", default=None
-)
+_llm_caller: ContextVar[LLMCallerIdentity | None] = ContextVar("llm_caller", default=None)
 _service_identity: LLMCallerIdentity | None = None
 
 # The worker looks the service identity up again this often: a re-created
@@ -117,10 +115,9 @@ async def service_account_id(db) -> uuid.UUID | None:
 
     ``None`` until the platform's bootstrap has created it.
     """
-    from sqlalchemy import func, select
-
     from app.core.config import settings
     from app.models.user import User
+    from sqlalchemy import func, select
 
     return (
         await db.execute(select(User.id).where(func.lower(User.email) == settings.admin_email))

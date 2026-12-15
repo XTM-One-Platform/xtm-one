@@ -13,14 +13,15 @@ from __future__ import annotations
 
 import uuid
 
-import pytest
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
+import pytest
 from app.api.v1 import knowledge_bases as kb_mod
 from app.models.group import Group, GroupMember
-from app.models.knowledge_base import KBActivityLog, KBSyncSource, KnowledgeBase
+from app.models.knowledge_base import (KBActivityLog, KBSyncSource,
+                                       KnowledgeBase)
 from app.models.user import User
-from app.services.kb_document_errors import EMBEDDING_FAILED_EVENT, public_activity_details
+from app.services.kb_document_errors import (EMBEDDING_FAILED_EVENT,
+                                             public_activity_details)
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

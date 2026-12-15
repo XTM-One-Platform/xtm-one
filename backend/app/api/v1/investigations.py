@@ -33,39 +33,30 @@ from __future__ import annotations
 
 import logging
 
+from app.api.deps import get_current_user, require_agentic_ai
+from app.api.v1.helpers import parse_path_id, parse_uuid
+from app.api.v1.schemas.investigation import (ContinuationCoverage,
+                                              ContinuationOfferResponse,
+                                              ContinuationRequest,
+                                              ContinuationStartedResponse,
+                                              ContinuationStepOption,
+                                              InvestigationResponse,
+                                              PackChoiceModel, PackOptionModel,
+                                              SourcePackOption,
+                                              SubjectPlanResponse)
+from app.core.database import get_db
+from app.models.investigation import (SUCCESS_STEP_STATUSES, Investigation,
+                                      InvestigationStep)
+from app.models.user import User
+from app.services.deep_investigation_chat import run_deep_investigation_turn
+from app.services.investigation_continuation import (CHAIN_MAX_ITERATIONS,
+                                                     build_offer,
+                                                     resolve_selected)
+from app.services.investigation_state import RunSummary
+from app.services.investigations import serialize_investigation
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.api.deps import get_current_user, require_agentic_ai
-from app.api.v1.helpers import parse_path_id, parse_uuid
-from app.api.v1.schemas.investigation import (
-    ContinuationCoverage,
-    ContinuationOfferResponse,
-    ContinuationRequest,
-    ContinuationStartedResponse,
-    ContinuationStepOption,
-    InvestigationResponse,
-    PackChoiceModel,
-    PackOptionModel,
-    SourcePackOption,
-    SubjectPlanResponse,
-)
-from app.core.database import get_db
-from app.models.investigation import (
-    SUCCESS_STEP_STATUSES,
-    Investigation,
-    InvestigationStep,
-)
-from app.models.user import User
-from app.services.deep_investigation_chat import run_deep_investigation_turn
-from app.services.investigation_continuation import (
-    CHAIN_MAX_ITERATIONS,
-    build_offer,
-    resolve_selected,
-)
-from app.services.investigation_state import RunSummary
-from app.services.investigations import serialize_investigation
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -131,8 +122,7 @@ async def _run_summaries(db: AsyncSession, run_ids: list) -> dict:
         summaries[run_id] = RunSummary(
             total=sum(counts.values()),
             by_status=counts,
-            all_succeeded=bool(counts)
-            and set(counts) <= set(SUCCESS_STEP_STATUSES),
+            all_succeeded=bool(counts) and set(counts) <= set(SUCCESS_STEP_STATUSES),
             confidence=(conf_sum / conf_n) if conf_n else None,
             confidence_samples=conf_n,
         )
@@ -165,13 +155,13 @@ async def plan_source_packs(
     visibility, so the offer is resolved against this caller. Two people
     asking about the same subject can legitimately be offered different packs.
     """
-    from app.services.deep_investigation_chat import (
-        EmptySubjectError,
-        TooManyDomainsError,
-        validate_turn_request,
-    )
+    from app.services.deep_investigation_chat import (EmptySubjectError,
+                                                      TooManyDomainsError,
+                                                      validate_turn_request)
     from app.services.investigation_pack_resolver import resolve_packs
-    from app.services.investigation_packs import classify_subject, domain_list, list_summary, recommend_packs
+    from app.services.investigation_packs import (classify_subject,
+                                                  domain_list, list_summary,
+                                                  recommend_packs)
 
     # `min_length=1` counts characters, not content, so "%20" arrives as a
     # non-empty query and strips to nothing. Without this the picker offers a
@@ -223,7 +213,9 @@ async def plan_source_packs(
                         label=o.label,
                         description=o.description,
                         default=o.default,
-                        choices=[PackChoiceModel(value=c.value, label=c.label, description=c.description) for c in o.choices],
+                        choices=[
+                            PackChoiceModel(value=c.value, label=c.label, description=c.description) for c in o.choices
+                        ],
                     )
                     for o in pack.options_for(subject_type)
                 ],
@@ -276,8 +268,10 @@ async def get_investigation(
     # the cap — the one aggregate this feature is built to keep honest.
     summary = (await _run_summaries(db, [run_id]))[run_id]
     from app.services.investigation_opencti import opencti_record_request
-    from app.services.investigation_pack_resolver import visible_opencti_integration
-    from app.services.investigation_report_status import report_status, reports_being_written
+    from app.services.investigation_pack_resolver import \
+        visible_opencti_integration
+    from app.services.investigation_report_status import (
+        report_status, reports_being_written)
 
     opencti = await visible_opencti_integration(db, user)
     writing = await reports_being_written([investigation.id])
@@ -299,8 +293,6 @@ async def get_investigation(
         opencti_record=record,
         report_status=report_status(investigation, writing),
     )
-
-
 
 
 @router.get("", response_model=list[InvestigationResponse])
@@ -363,7 +355,8 @@ async def list_investigations(
     # One GROUP BY for the page: every count reflects the run, not the slice
     # of it that came back under `MAX_STEPS`.
     summaries = await _run_summaries(db, [r.id for r in runs])
-    from app.services.investigation_report_status import report_status, reports_being_written
+    from app.services.investigation_report_status import (
+        report_status, reports_being_written)
 
     # One MGET for the page, and only for the runs a report may still reach.
     writing = await reports_being_written([r.id for r in runs if not r.report])
@@ -386,9 +379,7 @@ async def _load_readable(db: AsyncSession, investigation_id: str, user: User) ->
     # Same rule as `get_investigation`: this answers an unknown id with a 404,
     # so a malformed one gets the same answer rather than a 422.
     run_id = parse_path_id(investigation_id, not_found_detail="Investigation not found")
-    investigation = (
-        await db.execute(select(Investigation).where(Investigation.id == run_id))
-    ).scalar_one_or_none()
+    investigation = (await db.execute(select(Investigation).where(Investigation.id == run_id))).scalar_one_or_none()
     if investigation is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Investigation not found")
     _assert_readable(investigation, user)
@@ -492,9 +483,7 @@ async def start_continuation(
         # Every one of these is a refusal with a machine-readable reason, not
         # an internal error: the chain is out of allowance, too deep, or the
         # selection matched nothing offerable.
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
-        ) from None
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from None
 
     message = await run_deep_investigation_turn(
         db,

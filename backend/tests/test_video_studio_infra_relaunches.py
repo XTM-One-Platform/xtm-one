@@ -17,22 +17,18 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-
 from app.core.config import settings
-from app.services import orchestration_engine, orchestration_reconciler, worker_presence
-from app.services.orchestration_adapters.video_studio import VideoPreviewAdapter, VideoRenderAdapter
-from app.services.orchestration_engine import (
-    INFRA_RELAUNCHES_KEY,
-    LOSS_ROLLOUT_KILL,
-    LOSS_SILENT,
-    MAX_ROLLOUT_KILLS_GIVEN_BACK,
-    MAX_SILENT_LOSSES_GIVEN_BACK,
-    ROLLOUT_KILLS_KEY,
-    SILENT_LOSSES_KEY,
-    _take_back,
-    infra_relaunches,
-    rollout_kills,
-)
+from app.services import (orchestration_engine, orchestration_reconciler,
+                          worker_presence)
+from app.services.orchestration_adapters.video_studio import (
+    VideoPreviewAdapter, VideoRenderAdapter)
+from app.services.orchestration_engine import (INFRA_RELAUNCHES_KEY,
+                                               LOSS_ROLLOUT_KILL, LOSS_SILENT,
+                                               MAX_ROLLOUT_KILLS_GIVEN_BACK,
+                                               MAX_SILENT_LOSSES_GIVEN_BACK,
+                                               ROLLOUT_KILLS_KEY,
+                                               SILENT_LOSSES_KEY, _take_back,
+                                               infra_relaunches, rollout_kills)
 
 _RENDER = VideoRenderAdapter.name
 
@@ -82,7 +78,8 @@ def _given_back() -> object:
 def test_only_the_whole_render_adapter_gives_back_silent_losses():
     assert VideoRenderAdapter.gives_back_silent_losses is True
     assert VideoPreviewAdapter.gives_back_silent_losses is True  # inherits: a preview resumes from its frames too
-    from app.services.orchestration_adapters.video_studio import VideoTakeAdapter
+    from app.services.orchestration_adapters.video_studio import \
+        VideoTakeAdapter
 
     # A take resumes from its stored keyframes or records again from its script (#9812).
     assert VideoTakeAdapter.gives_back_silent_losses is True

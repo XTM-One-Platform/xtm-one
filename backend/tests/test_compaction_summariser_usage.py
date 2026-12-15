@@ -34,20 +34,17 @@ from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-
-from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse, retry_llm_call
+from app.llm.base import (BaseLLMProvider, ChatMessage, ChatResponse,
+                          retry_llm_call)
 from app.services import langfuse_tracing as lft
 from app.services.tracing.cost_calculator import ModelPrice, calculate_costs
 from app.services.tracing.local_sink import LocalPGSink
 from app.services.tracing.prompt_chain import rebuild_input
 from app.tools import agent_loop as al
-from app.tools.base import (
-    CallableToolExecutor,
-    CompositeToolExecutor,
-    ToolCall,
-    ToolDefinition,
-)
-from app.tools.run_budget import MIN_OUTPUT_TOKENS, BudgetFallbackModel, RunBudget, count_usage_tokens
+from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                            ToolCall, ToolDefinition)
+from app.tools.run_budget import (MIN_OUTPUT_TOKENS, BudgetFallbackModel,
+                                  RunBudget, count_usage_tokens)
 
 # The generation the summariser call is recorded as.
 _COMPACTION = "context_compaction"

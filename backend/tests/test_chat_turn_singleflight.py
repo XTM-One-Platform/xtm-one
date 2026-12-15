@@ -38,24 +38,15 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.api.v1 import chat as chat_module
 from app.core import config, rate_limit
 from app.services import chat_turn_guard, chat_turn_stream
-from app.tools.agent_loop import (
-    SteeringMessage,
-    drain_steering_queue,
-    steering_text,
-)
-from tests.test_chat_web_steering import (
-    _FakeConnection,
-    _FakeRedisKV,
-    _FakeRedisRL,
-    _FakeSession,
-    _run_connection,
-    _send,
-    _wait_for_frame,
-)
+from app.tools.agent_loop import (SteeringMessage, drain_steering_queue,
+                                  steering_text)
+from tests.test_chat_web_steering import (_FakeConnection, _FakeRedisKV,
+                                          _FakeRedisRL, _FakeSession,
+                                          _run_connection, _send,
+                                          _wait_for_frame)
 
 CONV = "11111111-2222-3333-4444-555555555555"
 
@@ -116,9 +107,7 @@ async def test_acquire_or_fold_acquires_free_lock(fake_redis):
 
 async def test_acquire_or_fold_folds_into_running_turn(fake_redis):
     assert await chat_turn_guard.acquire_turn(CONV) is not None
-    token, folded = await chat_turn_guard.acquire_or_fold(
-        CONV, "steer", file_ids=["f-1"]
-    )
+    token, folded = await chat_turn_guard.acquire_or_fold(CONV, "steer", file_ids=["f-1"])
     assert token is None
     assert folded is True
     payloads = await chat_turn_guard.drain_steering_inbox(CONV)
@@ -160,9 +149,7 @@ async def test_a_partner_answer_carries_when_its_work_was_sent(fake_redis):
 
     sent = datetime(2026, 9, 28, 8, 30, 12, 345678, tzinfo=UTC)
     assert await chat_turn_guard.acquire_turn(CONV) is not None
-    await chat_turn_guard.acquire_or_fold(
-        CONV, "partner answer", partner_wake=True, delegated_at=sent
-    )
+    await chat_turn_guard.acquire_or_fold(CONV, "partner answer", partner_wake=True, delegated_at=sent)
     await chat_turn_guard.acquire_or_fold(CONV, "user message")
     payloads = await chat_turn_guard.drain_steering_inbox(CONV)
     assert [(p.text, p.delegated_at) for p in payloads] == [
@@ -174,19 +161,13 @@ async def test_a_partner_answer_carries_when_its_work_was_sent(fake_redis):
     requeued = await chat_turn_guard.drain_steering_inbox(CONV)
     assert [p.delegated_at for p in requeued] == [sent, None]
 
-    entry = json.loads(
-        chat_turn_guard._encode_entry("t", partner_wake=True, delegated_at=sent)
-    )
+    entry = json.loads(chat_turn_guard._encode_entry("t", partner_wake=True, delegated_at=sent))
     assert entry["delegated_at"] == int(sent.timestamp() * 1_000_000)
     # An entry a replica wrote before the field existed has no submission time
     # and reads as before; so does a value nothing here writes.
-    assert "delegated_at" not in json.loads(
-        chat_turn_guard._encode_entry("t", partner_wake=True)
-    )
+    assert "delegated_at" not in json.loads(chat_turn_guard._encode_entry("t", partner_wake=True))
     for junk in (None, "soon", True, 1.5, {"at": 1}, 10**30):
-        raw = json.dumps(
-            {"id": "x", "text": "old", "partner_wake": True, "delegated_at": junk}
-        )
+        raw = json.dumps({"id": "x", "text": "old", "partner_wake": True, "delegated_at": junk})
         (decoded,) = chat_turn_guard._decode_entries([raw])
         assert (decoded.text, decoded.delegated_at) == ("old", None)
 
@@ -203,9 +184,7 @@ async def test_a_recorded_stop_refuses_the_fold_of_work_sent_before_it(fake_redi
 
     for sent in (stopped, stopped - timedelta(seconds=1)):
         with pytest.raises(chat_turn_guard.FoldRefusedError):
-            await chat_turn_guard.fold_into_inflight_turn(
-                CONV, "stopped work", partner_wake=True, delegated_at=sent
-            )
+            await chat_turn_guard.fold_into_inflight_turn(CONV, "stopped work", partner_wake=True, delegated_at=sent)
     assert await chat_turn_guard.drain_steering_inbox(CONV) == []
 
     assert await chat_turn_guard.fold_into_inflight_turn(
@@ -217,9 +196,7 @@ async def test_a_recorded_stop_refuses_the_fold_of_work_sent_before_it(fake_redi
     # Neither a message the user sent nor an answer with no submission time is
     # arbitrated: the Stop never silences them.
     assert await chat_turn_guard.fold_into_inflight_turn(CONV, "user message")
-    assert await chat_turn_guard.fold_into_inflight_turn(
-        CONV, "older replica's answer", partner_wake=True
-    )
+    assert await chat_turn_guard.fold_into_inflight_turn(CONV, "older replica's answer", partner_wake=True)
     assert [p.text for p in await chat_turn_guard.drain_steering_inbox(CONV)] == [
         "work sent after the stop",
         "user message",
@@ -269,9 +246,7 @@ async def test_a_withdrawn_stop_refuses_nothing_and_leaves_a_later_one(fake_redi
     assert await chat_turn_guard.recorded_stop(CONV) == later
 
 
-async def test_acquire_or_fold_retries_acquire_after_handoff_race(
-    fake_redis, monkeypatch
-):
+async def test_acquire_or_fold_retries_acquire_after_handoff_race(fake_redis, monkeypatch):
     """A failed fold means the in-flight turn finished mid-hand-off — the
     next round must retry the acquire and run its own turn (no requeue,
     nothing left in the inbox)."""
@@ -294,9 +269,7 @@ async def test_acquire_or_fold_retries_acquire_after_handoff_race(
     assert await chat_turn_guard.drain_steering_inbox(CONV) == []
 
 
-async def test_acquire_or_fold_requeues_after_pathological_alternation(
-    fake_redis, monkeypatch
-):
+async def test_acquire_or_fold_requeues_after_pathological_alternation(fake_redis, monkeypatch):
     """When every round loses both races (a turn starts AND finishes
     inside each hand-off window), the message is requeued for the next
     turn's bridge instead of spawning a concurrent loop - with the agents
@@ -317,9 +290,7 @@ async def test_acquire_or_fold_requeues_after_pathological_alternation(
         return False
 
     monkeypatch.setattr(chat_turn_guard, "acquire_turn", _never_acquire)
-    monkeypatch.setattr(
-        chat_turn_guard, "fold_into_inflight_turn", _never_fold
-    )
+    monkeypatch.setattr(chat_turn_guard, "fold_into_inflight_turn", _never_fold)
     token, folded = await chat_turn_guard.acquire_or_fold(
         CONV,
         "stranded",
@@ -330,10 +301,9 @@ async def test_acquire_or_fold_requeues_after_pathological_alternation(
     assert token is None
     assert folded is False
     payloads = await chat_turn_guard.drain_steering_inbox(CONV)
-    assert [
-        (p.text, p.file_ids, p.context_file_ids, p.mentioned_agent_ids, p.mentions_only)
-        for p in payloads
-    ] == [("stranded", ["f-2"], ["c-2"], ["agent-b"], False)]
+    assert [(p.text, p.file_ids, p.context_file_ids, p.mentioned_agent_ids, p.mentions_only) for p in payloads] == [
+        ("stranded", ["f-2"], ["c-2"], ["agent-b"], False)
+    ]
 
 
 async def test_fold_carries_context_file_ids_apart_from_file_ids(fake_redis):
@@ -342,15 +312,11 @@ async def test_fold_carries_context_file_ids_apart_from_file_ids(fake_redis):
     in the running loop's FileContext. A wake folding a task's nine CSVs
     must not become 720k characters of steering text."""
     assert await chat_turn_guard.acquire_turn(CONV) is not None
-    token, folded = await chat_turn_guard.acquire_or_fold(
-        CONV, "specialist finished", context_file_ids=["c-1", "c-2"]
-    )
+    token, folded = await chat_turn_guard.acquire_or_fold(CONV, "specialist finished", context_file_ids=["c-1", "c-2"])
     assert token is None
     assert folded is True
     payloads = await chat_turn_guard.drain_steering_inbox(CONV)
-    assert [(p.text, p.file_ids, p.context_file_ids) for p in payloads] == [
-        ("specialist finished", [], ["c-1", "c-2"])
-    ]
+    assert [(p.text, p.file_ids, p.context_file_ids) for p in payloads] == [("specialist finished", [], ["c-1", "c-2"])]
 
 
 def test_decode_tolerates_an_older_entry_and_a_malformed_channel():
@@ -361,12 +327,8 @@ def test_decode_tolerates_an_older_entry_and_a_malformed_channel():
     import json
 
     old_entry = json.dumps({"id": "x", "text": "old", "file_ids": ["f-1"]})
-    bad_entry = json.dumps(
-        {"id": "y", "text": "bad", "file_ids": "f-1", "context_file_ids": {"c": 1}}
-    )
-    mixed_entry = json.dumps(
-        {"id": "z", "text": "mixed", "context_file_ids": ["c-1", 7, None, "c-2"]}
-    )
+    bad_entry = json.dumps({"id": "y", "text": "bad", "file_ids": "f-1", "context_file_ids": {"c": 1}})
+    mixed_entry = json.dumps({"id": "z", "text": "mixed", "context_file_ids": ["c-1", 7, None, "c-2"]})
     payloads = chat_turn_guard._decode_entries([old_entry, bad_entry, mixed_entry])
     assert [(p.text, p.file_ids, p.context_file_ids) for p in payloads] == [
         ("old", ["f-1"], []),
@@ -376,9 +338,7 @@ def test_decode_tolerates_an_older_entry_and_a_malformed_channel():
     # The encoder omits the key when there is nothing to carry, so a replica
     # still on the old shape reads exactly what it always read.
     assert "context_file_ids" not in json.loads(chat_turn_guard._encode_entry("t"))
-    assert json.loads(
-        chat_turn_guard._encode_entry("t", None, ["c-1"])
-    )["context_file_ids"] == ["c-1"]
+    assert json.loads(chat_turn_guard._encode_entry("t", None, ["c-1"]))["context_file_ids"] == ["c-1"]
 
 
 async def test_acquisition_purges_stale_inbox_entry_from_crashed_turn(
@@ -433,9 +393,7 @@ async def test_fold_after_acquisition_survives_the_purge(fake_redis):
     assert [p.text for p in payloads] == ["steer it"]
 
 
-async def test_purge_failure_never_strands_the_acquired_lock(
-    fake_redis, monkeypatch
-):
+async def test_purge_failure_never_strands_the_acquired_lock(fake_redis, monkeypatch):
     """The purge is best-effort: the lock is already held when it runs,
     so an inbox read failure must not raise past ``acquire_or_fold`` —
     the caller would never receive the token and the lock would strand
@@ -451,9 +409,7 @@ async def test_purge_failure_never_strands_the_acquired_lock(
     assert await chat_turn_guard.is_turn_active(CONV)
 
 
-async def test_cancellation_during_purge_releases_the_acquired_lock(
-    fake_redis, monkeypatch
-):
+async def test_cancellation_during_purge_releases_the_acquired_lock(fake_redis, monkeypatch):
     """A cancellation delivered while the acquisition purge awaits Redis
     (client disconnect, worker shutdown) is a ``BaseException``: it
     escapes the purge's best-effort ``except Exception`` and the caller
@@ -465,9 +421,7 @@ async def test_cancellation_during_purge_releases_the_acquired_lock(
     async def _cancelled(_cid):
         raise asyncio.CancelledError
 
-    monkeypatch.setattr(
-        chat_turn_guard, "drain_steering_inbox", _cancelled
-    )
+    monkeypatch.setattr(chat_turn_guard, "drain_steering_inbox", _cancelled)
     with pytest.raises(asyncio.CancelledError):
         await chat_turn_guard.acquire_or_fold(CONV, "hello")
     assert not await chat_turn_guard.is_turn_active(CONV)
@@ -503,9 +457,7 @@ async def test_fold_recovers_when_turn_ended(fake_redis):
     assert await chat_turn_guard.drain_steering_inbox(CONV) == []
 
 
-async def test_fold_trusts_consumer_when_entry_was_drained(
-    fake_redis, monkeypatch
-):
+async def test_fold_trusts_consumer_when_entry_was_drained(fake_redis, monkeypatch):
     """Marker gone AND the entry already consumed (the exiting turn's
     release-drain won the race) → the fold reports True (the exiting turn
     answers it in a follow-up pass) and never double-runs. That turn is gone,
@@ -526,9 +478,7 @@ async def test_fold_trusts_consumer_when_entry_was_drained(
 
 async def test_release_and_drain_returns_stranded_payloads(fake_redis):
     token = await chat_turn_guard.acquire_turn(CONV)
-    await chat_turn_guard.fold_into_inflight_turn(
-        CONV, "with a screenshot", file_ids=["f-1", "f-2"]
-    )
+    await chat_turn_guard.fold_into_inflight_turn(CONV, "with a screenshot", file_ids=["f-1", "f-2"])
     stranded = await chat_turn_guard.release_turn_and_drain(CONV, token)
     assert len(stranded) == 1
     assert stranded[0].text == "with a screenshot"
@@ -546,18 +496,12 @@ async def test_acquisition_hands_a_purged_wakes_files_to_the_new_turn(fake_redis
     await chat_turn_guard.requeue_stranded(
         CONV,
         [
-            chat_turn_guard.SteeringPayload(
-                text="wake one", context_file_ids=["c-1", "c-2"]
-            ),
-            chat_turn_guard.SteeringPayload(
-                text="wake two", context_file_ids=["c-2", "c-3"], file_ids=["f-1"]
-            ),
+            chat_turn_guard.SteeringPayload(text="wake one", context_file_ids=["c-1", "c-2"]),
+            chat_turn_guard.SteeringPayload(text="wake two", context_file_ids=["c-2", "c-3"], file_ids=["f-1"]),
         ],
     )
     purged: list[str] = []
-    token, folded = await chat_turn_guard.acquire_or_fold(
-        CONV, "next turn", purged_context_file_ids=purged
-    )
+    token, folded = await chat_turn_guard.acquire_or_fold(CONV, "next turn", purged_context_file_ids=purged)
     assert token is not None and folded is False
     assert purged == ["c-1", "c-2", "c-3"]  # deduplicated, order kept
     assert await chat_turn_guard.drain_steering_inbox(CONV) == []
@@ -576,9 +520,7 @@ async def test_a_fold_carries_the_agents_its_message_mentions(fake_redis):
     answering; the other agents it mentions ride the entry, for the
     turn that drains it to answer."""
     assert await chat_turn_guard.acquire_turn(CONV) is not None
-    token, folded = await chat_turn_guard.acquire_or_fold(
-        CONV, "@beta your view?", mentioned_agent_ids=["b-1", "c-1"]
-    )
+    token, folded = await chat_turn_guard.acquire_or_fold(CONV, "@beta your view?", mentioned_agent_ids=["b-1", "c-1"])
     assert token is None and folded is True
     [payload] = await chat_turn_guard.drain_steering_inbox(CONV)
     assert (payload.text, payload.mentioned_agent_ids, payload.mentions_only) == (
@@ -595,12 +537,8 @@ def test_decode_reads_an_entry_either_side_of_a_rolling_deploy():
     import json
 
     old_entry = json.dumps({"id": "x", "text": "old", "file_ids": []})
-    bad_entry = json.dumps(
-        {"id": "y", "text": "bad", "mentioned_agent_ids": "b-1", "mentions_only": True}
-    )
-    new_entry = chat_turn_guard._encode_entry(
-        "new", mentioned_agent_ids=["b-1"], mentions_only=True
-    )
+    bad_entry = json.dumps({"id": "y", "text": "bad", "mentioned_agent_ids": "b-1", "mentions_only": True})
+    new_entry = chat_turn_guard._encode_entry("new", mentioned_agent_ids=["b-1"], mentions_only=True)
     payloads = chat_turn_guard._decode_entries([old_entry, bad_entry, new_entry])
     assert [(p.text, p.mentioned_agent_ids, p.mentions_only) for p in payloads] == [
         ("old", [], False),
@@ -641,19 +579,13 @@ async def test_acquisition_hands_the_agents_a_purged_fold_mentions_to_the_new_tu
         CONV,
         [
             chat_turn_guard.SteeringPayload(text="no mention"),
-            chat_turn_guard.SteeringPayload(
-                text="@beta your view?", mentioned_agent_ids=["b-1"]
-            ),
+            chat_turn_guard.SteeringPayload(text="@beta your view?", mentioned_agent_ids=["b-1"]),
         ],
     )
     purged: list = []
-    token, folded = await chat_turn_guard.acquire_or_fold(
-        CONV, "next turn", purged_mentions=purged
-    )
+    token, folded = await chat_turn_guard.acquire_or_fold(CONV, "next turn", purged_mentions=purged)
     assert token is not None and folded is False
-    assert [(p.text, p.mentioned_agent_ids) for p in purged] == [
-        ("@beta your view?", ["b-1"])
-    ]
+    assert [(p.text, p.mentioned_agent_ids) for p in purged] == [("@beta your view?", ["b-1"])]
     assert await chat_turn_guard.drain_steering_inbox(CONV) == []
 
 
@@ -665,9 +597,7 @@ async def test_owed_mentions_are_handed_back_as_mentions_only(fake_redis):
         CONV,
         [
             chat_turn_guard.SteeringPayload(text="plain steering"),
-            chat_turn_guard.SteeringPayload(
-                text="@beta your view?", file_ids=["f-1"], mentioned_agent_ids=["b-1"]
-            ),
+            chat_turn_guard.SteeringPayload(text="@beta your view?", file_ids=["f-1"], mentioned_agent_ids=["b-1"]),
         ],
     )
     assert handed == 1
@@ -687,16 +617,10 @@ async def test_requeue_stranded_round_trips_context_file_ids(fake_redis):
     text saying the files are attached while holding none."""
     await chat_turn_guard.requeue_stranded(
         CONV,
-        [
-            chat_turn_guard.SteeringPayload(
-                text="stranded wake", context_file_ids=["c-1"]
-            )
-        ],
+        [chat_turn_guard.SteeringPayload(text="stranded wake", context_file_ids=["c-1"])],
     )
     payloads = await chat_turn_guard.drain_steering_inbox(CONV)
-    assert [(p.text, p.file_ids, p.context_file_ids) for p in payloads] == [
-        ("stranded wake", [], ["c-1"])
-    ]
+    assert [(p.text, p.file_ids, p.context_file_ids) for p in payloads] == [("stranded wake", [], ["c-1"])]
 
 
 async def test_release_and_drain_gated_on_ownership(fake_redis):
@@ -717,9 +641,7 @@ async def test_release_and_drain_gated_on_ownership(fake_redis):
     assert [p.text for p in payloads] == ["for the new turn"]
 
 
-async def test_release_turn_completes_when_caller_cancelled(
-    fake_redis, monkeypatch
-):
+async def test_release_turn_completes_when_caller_cancelled(fake_redis, monkeypatch):
     """Release runs from teardown paths that may themselves be cancelled
     (client disconnect during the ``finally``).  An interrupted release
     would strand the lock for a full TTL — every send in that window
@@ -748,9 +670,7 @@ async def test_release_turn_completes_when_caller_cancelled(
     assert not await chat_turn_guard.is_turn_active(CONV)
 
 
-async def test_release_and_drain_completes_when_caller_cancelled(
-    fake_redis, monkeypatch
-):
+async def test_release_and_drain_completes_when_caller_cancelled(fake_redis, monkeypatch):
     """Same cancellation contract for the turn-exit handshake: the
     release AND the racing-fold drain both complete even when the
     teardown task is cancelled, so no fold is left with a freed lock."""
@@ -767,9 +687,7 @@ async def test_release_and_drain_completes_when_caller_cancelled(
 
     monkeypatch.setattr(fake_redis, "eval", _slow_eval)
 
-    task = asyncio.create_task(
-        chat_turn_guard.release_turn_and_drain(CONV, token)
-    )
+    task = asyncio.create_task(chat_turn_guard.release_turn_and_drain(CONV, token))
     await started.wait()
     task.cancel()
     await asyncio.sleep(0)
@@ -869,9 +787,7 @@ def ws_env(monkeypatch, fake_rl):
         return session
 
     monkeypatch.setattr(chat_module, "recheck_session", _session_holds)
-    monkeypatch.setattr(
-        database_module, "async_session", lambda: _FakeSession(conv, timeline)
-    )
+    monkeypatch.setattr(database_module, "async_session", lambda: _FakeSession(conv, timeline))
 
     async def _redis_client():
         return fake_kv
@@ -927,9 +843,7 @@ def _relay_the_other_turn(monkeypatch, *, ended: bool = False) -> asyncio.Event:
     return other_turn_ended
 
 
-async def test_send_during_inflight_turn_folds_instead_of_second_loop(
-    monkeypatch, ws_env
-):
+async def test_send_during_inflight_turn_folds_instead_of_second_loop(monkeypatch, ws_env):
     """The production bug: a message arriving while ANOTHER turn
     holds the conversation's lock (reload mid-turn, second tab, other
     replica) must be folded into the running turn — no second agent loop,
@@ -1032,9 +946,7 @@ async def test_a_folded_send_is_never_announced_as_a_turn_of_its_own(monkeypatch
     assert [f["type"] for f in _own_frames(conn)] == ["thinking", "folded_into_active_turn"]
 
 
-async def test_remote_fold_reaches_running_loop_via_bridge(
-    monkeypatch, ws_env
-):
+async def test_remote_fold_reaches_running_loop_via_bridge(monkeypatch, ws_env):
     """A fold pushed into the Redis inbox while the turn runs (another
     connection or the steer route) is bridged into the in-process steering
     queue."""
@@ -1043,9 +955,7 @@ async def test_remote_fold_reaches_running_loop_via_bridge(
 
     async def _run(_db, _uid, _history, _content, **kwargs):
         # Simulate a fold from another connection while this loop runs.
-        assert await chat_turn_guard.fold_into_inflight_turn(
-            conv_id, "steer from another tab"
-        )
+        assert await chat_turn_guard.fold_into_inflight_turn(conv_id, "steer from another tab")
         queue = kwargs["steering_queue"]
         item = await asyncio.wait_for(queue.get(), timeout=2)
         received.append(steering_text(item))
@@ -1057,9 +967,7 @@ async def test_remote_fold_reaches_running_loop_via_bridge(
     assert received == ["steer from another tab"]
 
 
-async def test_stale_inbox_entry_never_reaches_the_next_turn(
-    monkeypatch, ws_env
-):
+async def test_stale_inbox_entry_never_reaches_the_next_turn(monkeypatch, ws_env):
     """The production incident: a previous turn crashed after a fold
     was persisted + pushed; its marker (TTL 300s) expired but the inbox
     entry (TTL 600s) survived.  The next turn on the conversation must
@@ -1068,9 +976,7 @@ async def test_stale_inbox_entry_never_reaches_the_next_turn(
     conv_id = str(ws_env.conv.id)
     # The unconsumed leftovers of the crashed turn: inbox entry present,
     # no marker.
-    await chat_turn_guard.requeue_stranded(
-        conv_id, [chat_turn_guard.SteeringPayload(text="old message")]
-    )
+    await chat_turn_guard.requeue_stranded(conv_id, [chat_turn_guard.SteeringPayload(text="old message")])
 
     leaked: list[str] = []
 
@@ -1093,9 +999,7 @@ async def test_stale_inbox_entry_never_reaches_the_next_turn(
     assert not await chat_turn_guard.is_turn_active(conv_id)
 
 
-async def test_remote_fold_during_final_stream_triggers_followup_pass(
-    monkeypatch, ws_env
-):
+async def test_remote_fold_during_final_stream_triggers_followup_pass(monkeypatch, ws_env):
     """A fold that lands too late for mid-run injection (during the final
     answer stream) is drained by the leftover check and answered in an
     immediate follow-up pass — never silently dropped."""
@@ -1109,9 +1013,7 @@ async def test_remote_fold_during_final_stream_triggers_followup_pass(
             # right as the loop returns.
             import app.api.v1.chat as _chat
 
-            await chat_turn_guard.fold_into_inflight_turn(
-                conv_id, "late correction"
-            )
+            await chat_turn_guard.fold_into_inflight_turn(conv_id, "late correction")
             assert _chat is chat_module
             return ("segment one", None)
         return ("follow-up answer", None)
@@ -1137,9 +1039,7 @@ def _stopped_work_sent_at():
     return datetime.now(UTC) - timedelta(minutes=1)
 
 
-async def test_a_stopped_partner_answer_left_in_the_inbox_gets_no_follow_up(
-    monkeypatch, ws_env
-):
+async def test_a_stopped_partner_answer_left_in_the_inbox_gets_no_follow_up(monkeypatch, ws_env):
     """#4577: a partner's answer folded before a Stop sent from another replica,
     which this turn reads only at its bridge's next poll. The leftover drain
     finds it in the inbox and starts no follow-up pass for it."""
@@ -1171,9 +1071,7 @@ async def test_a_stopped_partner_answer_left_in_the_inbox_gets_no_follow_up(
     assert not await chat_turn_guard.is_turn_active(conv_id)
 
 
-async def test_a_message_folded_with_a_stopped_partner_answer_is_still_answered(
-    monkeypatch, ws_env
-):
+async def test_a_message_folded_with_a_stopped_partner_answer_is_still_answered(monkeypatch, ws_env):
     """The Stop holds back the partner's answer and nothing else: the user's own
     message left in the same inbox gets its follow-up pass, whose history does
     not carry the answer of the work the user stopped."""
@@ -1207,9 +1105,7 @@ async def test_a_message_folded_with_a_stopped_partner_answer_is_still_answered(
     assert "[Platform] partner answer" not in run_calls[1][1]
 
 
-async def test_a_partner_answer_queued_before_a_stop_gets_no_follow_up(
-    monkeypatch, ws_env
-):
+async def test_a_partner_answer_queued_before_a_stop_gets_no_follow_up(monkeypatch, ws_env):
     """#4577: the bridge had already queued the partner's answer when a Stop sent
     from another replica was recorded, and the loop returned without injecting
     it. The leftover pass re-checks it rather than answering it before the
@@ -1243,9 +1139,7 @@ async def test_a_partner_answer_queued_before_a_stop_gets_no_follow_up(
     assert not await chat_turn_guard.is_turn_active(conv_id)
 
 
-async def test_the_bridge_does_not_inject_a_stopped_partner_answer(
-    monkeypatch, ws_env
-):
+async def test_the_bridge_does_not_inject_a_stopped_partner_answer(monkeypatch, ws_env):
     """Folded before the Stop and drained after it, the partner's answer
     is not injected into the running loop; the user's message folded behind it
     in the same inbox is."""
@@ -1275,9 +1169,7 @@ async def test_the_bridge_does_not_inject_a_stopped_partner_answer(
     assert received == ["user message"]
 
 
-async def test_the_turns_queue_holds_back_a_stopped_answer_as_the_loop_takes_it(
-    monkeypatch, ws_env
-):
+async def test_the_turns_queue_holds_back_a_stopped_answer_as_the_loop_takes_it(monkeypatch, ws_env):
     """#4577: the bridge queued the partner's answer before a Stop sent from
     another replica was recorded; the loop takes it at its next iteration
     boundary through the queue's admission, which holds it back."""
@@ -1332,9 +1224,7 @@ async def test_the_leftover_check_keeps_the_replay_arithmetic(monkeypatch):
     monkeypatch.setattr("app.core.database.async_session", _Session)
 
     def _partner(text, delegated_at):
-        return chat_turn_guard.SteeringPayload(
-            text=text, partner_wake=True, delegated_at=delegated_at
-        )
+        return chat_turn_guard.SteeringPayload(text=text, partner_wake=True, delegated_at=delegated_at)
 
     queue = PartnerAnswerQueue(CONV)
     injected = "injected earlier"
@@ -1352,9 +1242,7 @@ async def test_the_leftover_check_keeps_the_replay_arithmetic(monkeypatch):
     assert await queue.admit(drain_steering_queue(queue)) == [injected]
 
     # What is still queued when the loop returns.
-    queue.put_fold(
-        stopped_answer, _partner(stopped_answer, stopped - timedelta(seconds=1))
-    )
+    queue.put_fold(stopped_answer, _partner(stopped_answer, stopped - timedelta(seconds=1)))
     queue.put_nowait(user_twin)
     queue.put_fold(fresh_answer, _partner(fresh_answer, stopped + timedelta(seconds=1)))
     leftover = drain_steering_queue(queue)
@@ -1404,9 +1292,7 @@ async def test_stale_cancel_request_never_kills_a_future_turn(fake_redis):
     assert chat_turn_guard.cancel_request_key(CONV) not in fake_redis.kv
 
 
-async def test_remote_cancel_reaches_running_loop_via_bridge(
-    monkeypatch, ws_env
-):
+async def test_remote_cancel_reaches_running_loop_via_bridge(monkeypatch, ws_env):
     """The #3259 bug: a Stop that reaches a replica other than the one running
     the turn must cancel the detached in-flight turn.  The request travels
     through Redis and the turn's steering bridge sets the loop's
@@ -1432,9 +1318,7 @@ async def test_remote_cancel_reaches_running_loop_via_bridge(
     assert not await chat_turn_guard.is_turn_active(conv_id)
 
 
-async def test_stop_without_local_turn_requests_remote_cancel(
-    monkeypatch, ws_env
-):
+async def test_stop_without_local_turn_requests_remote_cancel(monkeypatch, ws_env):
     """A Stop on a replica with NO local turn (the post-reload Stop click)
     must bind a cross-process cancel request to the holder's token — before
     #3259 it only acked ``cancelled`` and the detached turn kept running."""
@@ -1446,9 +1330,7 @@ async def test_stop_without_local_turn_requests_remote_cancel(
     assert other_token is not None
 
     # The cascade spawns DB work irrelevant here — neutralize it.
-    monkeypatch.setattr(
-        chat_module, "_spawn_cancel_cascade", lambda _cid, *_a: None
-    )
+    monkeypatch.setattr(chat_module, "_spawn_cancel_cascade", lambda _cid, *_a: None)
 
     answer = await chat_web_stream.cancel_web_chat_turn(
         chat_web_stream.WebChatCancelRequest(conversation_id=conv_id),
@@ -1459,9 +1341,7 @@ async def test_stop_without_local_turn_requests_remote_cancel(
 
     assert answer == {"status": "cancelled", "turn": "remote"}
     # The request exists and is addressed to the detached turn's token.
-    assert await chat_turn_guard.consume_turn_cancel(
-        conv_id, other_token
-    ) is True
+    assert await chat_turn_guard.consume_turn_cancel(conv_id, other_token) is True
 
 
 # ── Cross-process wait skip ("Continue now") ────────────────────────

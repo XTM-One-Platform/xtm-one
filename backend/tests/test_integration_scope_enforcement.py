@@ -21,36 +21,33 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from pydantic import ValidationError
-
 from app.api.v1 import security_audit
 from app.api.v1.auth import AuthConfigResponse
 from app.api.v1.schemas.agent import CreateAgentRequest, UpdateAgentRequest
-from app.api.v1.schemas.assignment import CreateAssignmentRequest, UpdateAssignmentRequest
+from app.api.v1.schemas.assignment import (CreateAssignmentRequest,
+                                           UpdateAssignmentRequest)
 from app.core.config import Settings
-from app.integrations.providers.github.scope import GITHUB_REPOSITORY_SCOPE_KEY as REPO
-from app.integrations.providers.hubspot_scope import HUBSPOT_OBJECT_TYPE_SCOPE_KEY as HUBSPOT
-from app.integrations.providers.microsoft.teams_scope import TEAMS_CHANNEL_SCOPE_KEY as TEAMS
-from app.integrations.providers.slack_scope import SLACK_CHANNEL_SCOPE_KEY as SLACK
+from app.integrations.providers.github.scope import \
+    GITHUB_REPOSITORY_SCOPE_KEY as REPO
+from app.integrations.providers.hubspot_scope import \
+    HUBSPOT_OBJECT_TYPE_SCOPE_KEY as HUBSPOT
+from app.integrations.providers.microsoft.teams_scope import \
+    TEAMS_CHANNEL_SCOPE_KEY as TEAMS
+from app.integrations.providers.slack_scope import \
+    SLACK_CHANNEL_SCOPE_KEY as SLACK
 from app.models.agent import Agent
-from app.models.agent_copy import (
-    AGENT_BUNDLE_PORTABLE_FIELDS,
-    AGENT_COPY_FIELDS,
-    ASSIGNMENT_COPY_FIELDS,
-)
+from app.models.agent_copy import (AGENT_BUNDLE_PORTABLE_FIELDS,
+                                   AGENT_COPY_FIELDS, ASSIGNMENT_COPY_FIELDS)
 from app.models.assignment import Assignment
-from app.services.element_scope import (
-    RunScope,
-    ScopeEnforcementError,
-    agent_run_scope,
-    assignment_run_scope,
-    enforceable_scope_keys,
-    guidance_only_scope_keys,
-    normalize_scope_enforcement,
-    parse_scope_enforcement,
-    queued_task_scope,
-)
+from app.services.element_scope import (RunScope, ScopeEnforcementError,
+                                        agent_run_scope, assignment_run_scope,
+                                        enforceable_scope_keys,
+                                        guidance_only_scope_keys,
+                                        normalize_scope_enforcement,
+                                        parse_scope_enforcement,
+                                        queued_task_scope)
 from app.services.integration_tools import BindingBasis, ToolBindings
+from pydantic import ValidationError
 
 _BACKEND = Path(__file__).resolve().parents[1]
 _ROOT = _BACKEND.parent
@@ -189,9 +186,7 @@ def test_a_delegated_run_is_narrowed_only_by_an_enforced_scope_it_inherited():
     assert guided.prompt == {**slack, REPO: [API]}
     assert agent_run_scope(slack, [SLACK], handed).enforced == {REPO: [API], **slack}
     # A delegating run that enforces nothing narrows nothing.
-    assert agent_run_scope({REPO: [WEB]}, None, {"element_scope": {}}) == RunScope(
-        prompt={REPO: [WEB]}, enforced={}
-    )
+    assert agent_run_scope({REPO: [WEB]}, None, {"element_scope": {}}) == RunScope(prompt={REPO: [WEB]}, enforced={})
     # A type no provider enforces never narrows a delegated run, whoever wrote it.
     written_before = {"element_scope": {ORG: [{"id": "acme"}]}}
     assert agent_run_scope(None, None, written_before) == RunScope(prompt={}, enforced={})
@@ -364,7 +359,8 @@ def test_an_assignment_run_reads_both_choices_and_hands_over_what_it_enforces():
 async def test_the_public_widget_bounds_only_the_enforced_types(monkeypatch):
     from app.api.v1.public_chat import _run_public_agent_chat
     from tests.test_element_scope import _recording_builder
-    from tests.test_public_chat_hardening import _FakeDB, _make_public_agent, _patch_chat_pipeline
+    from tests.test_public_chat_hardening import (_FakeDB, _make_public_agent,
+                                                  _patch_chat_pipeline)
 
     _patch_chat_pipeline(monkeypatch, integration_tools=[])
     seen: list[dict] = []
@@ -434,7 +430,8 @@ def test_removing_an_integration_drops_the_choice_with_the_selection():
 
 
 def test_a_builtin_agent_admin_may_change_the_choice_with_its_integrations():
-    from app.api.v1.agents import _BUILTIN_INTEGRATION_FIELDS, _is_integration_binding_change
+    from app.api.v1.agents import (_BUILTIN_INTEGRATION_FIELDS,
+                                   _is_integration_binding_change)
 
     assert "integration_element_enforcement" in _BUILTIN_INTEGRATION_FIELDS
     agent = SimpleNamespace(integration_element_enforcement=None, integration_element_bindings={REPO: [API]})
@@ -453,9 +450,8 @@ async def test_a_builtin_agent_admin_may_clear_its_last_scope_selection(monkeypa
     the selection was guidance, the default - and resetting a tool scope sends
     one too: the carve-out admits each clear, and a null over nothing stored
     still gets the ordinary refusal."""
-    from fastapi import HTTPException
-
     from app.api.v1 import agents as agents_api
+    from fastapi import HTTPException
     from tests.test_agent_update_partial_payload import _invoke_update
 
     monkeypatch.setattr(agents_api.settings, "platform_mode", "xtm_one")
@@ -548,12 +544,8 @@ def test_every_copy_manifest_carries_the_choice_with_the_selection():
 async def test_a_duplicated_agent_and_its_assignments_keep_their_boundaries(monkeypatch):
     from app.api.v1 import agents as agents_api
     from tests.test_agent_duplicate_keeps_integrations import (
-        _assignment,
-        _AssignmentDB,
-        _opencti_agent,
-        _stub_duplicate_dependencies,
-        _user,
-    )
+        _assignment, _AssignmentDB, _opencti_agent,
+        _stub_duplicate_dependencies, _user)
 
     source = _opencti_agent(
         integration_element_bindings={REPO: [API]},
@@ -582,7 +574,9 @@ async def test_a_duplicated_agent_and_its_assignments_keep_their_boundaries(monk
 async def test_an_export_import_round_trip_keeps_the_choice(monkeypatch):
     from app.api.v1 import agent_import as agent_import_api
     from app.services import agent_bundle_projection
-    from tests.test_agent_duplicate_keeps_integrations import _FakeDB, _opencti_agent, _user
+    from tests.test_agent_duplicate_keeps_integrations import (_FakeDB,
+                                                               _opencti_agent,
+                                                               _user)
 
     source = _opencti_agent(
         integration_element_bindings={REPO: [API], SLACK: [SUPPORT]},
@@ -611,7 +605,8 @@ async def test_an_export_import_round_trip_keeps_the_choice(monkeypatch):
 
 
 def test_an_agentschema_round_trip_keeps_the_choice():
-    from app.services.agentschema import build_agentschema_export, prepare_agent_import
+    from app.services.agentschema import (build_agentschema_export,
+                                          prepare_agent_import)
     from tests.test_agentschema_mapping import _bundle
 
     bundle = _bundle(integration_element_bindings={REPO: [API]}, integration_element_enforcement=[REPO])
@@ -623,7 +618,8 @@ def test_an_agentschema_round_trip_keeps_the_choice():
 async def test_the_agent_builder_sets_and_clears_the_choice(monkeypatch):
     import app.core.database as database
     from app.services.builtin_tools import build_agent_builder_tool
-    from tests.test_agent_builder_crud_tools import _call, _session_factory, _stub_writable_agent
+    from tests.test_agent_builder_crud_tools import (_call, _session_factory,
+                                                     _stub_writable_agent)
 
     agent = Agent(id=uuid.uuid4(), name="Bound")
     _stub_writable_agent(monkeypatch, agent=agent)
@@ -664,13 +660,11 @@ def test_the_agent_builder_advertises_the_choice():
 
 
 def test_the_catalog_clone_and_the_public_download_carry_the_choice_with_the_selection():
-    from app.models.agent_copy import (
-        AGENT_CATALOG_CLONE_FIELDS,
-        ASSIGNMENT_CATALOG_CLONE_FIELDS,
-        PUBLIC_DOWNLOAD_AGENT_FIELDS,
-        PUBLIC_DOWNLOAD_ASSIGNMENT_FIELDS,
-        build_agent_catalog_clone_kwargs,
-    )
+    from app.models.agent_copy import (AGENT_CATALOG_CLONE_FIELDS,
+                                       ASSIGNMENT_CATALOG_CLONE_FIELDS,
+                                       PUBLIC_DOWNLOAD_AGENT_FIELDS,
+                                       PUBLIC_DOWNLOAD_ASSIGNMENT_FIELDS,
+                                       build_agent_catalog_clone_kwargs)
 
     for fields in (
         AGENT_CATALOG_CLONE_FIELDS,
@@ -706,7 +700,9 @@ class _AuditDb:
 
 
 def _agent_row(name, bindings, enforcement=None):
-    return SimpleNamespace(name=name, integration_element_bindings=bindings, integration_element_enforcement=enforcement)
+    return SimpleNamespace(
+        name=name, integration_element_bindings=bindings, integration_element_enforcement=enforcement
+    )
 
 
 def _assignment_row(name, bindings, enforcement, agent_name, agent_bindings, agent_enforcement):

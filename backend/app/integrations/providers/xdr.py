@@ -47,20 +47,14 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.core.egress import egress_client
-from app.integrations.file_delivery import (
-    PersistFileFn,
-    deliver_file,
-    fetch_file,
-    live_artefact_links,
-    read_pipe_file,
-    uploaded_file_answer,
-)
-from app.integrations.http import (
-    format_entity_list,
-    parse_compound_token,
-    safe_request,
-)
-from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.integrations.file_delivery import (PersistFileFn, deliver_file,
+                                            fetch_file, live_artefact_links,
+                                            read_pipe_file,
+                                            uploaded_file_answer)
+from app.integrations.http import (format_entity_list, parse_compound_token,
+                                   safe_request)
+from app.tools.base import (CallableToolExecutor, FileContext, ToolDefinition,
+                            ToolResult)
 
 logger = logging.getLogger(__name__)
 
@@ -124,9 +118,7 @@ def _ts(value: Any) -> str:
     if value in (None, "", 0):
         return ""
     try:
-        return datetime.fromtimestamp(int(value) / 1000, UTC).strftime(
-            "%Y-%m-%dT%H:%M:%SZ"
-        )
+        return datetime.fromtimestamp(int(value) / 1000, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     except (TypeError, ValueError, OSError):
         return str(value)
 
@@ -159,9 +151,7 @@ def xdr_api_base(base_url: str) -> str:
     return f"{base_url.rstrip('/')}{XDR_API_PREFIX}"
 
 
-def build_xdr_headers(
-    api_key: str, api_key_id: str, auth_mode: str = "standard"
-) -> dict[str, str]:
+def build_xdr_headers(api_key: str, api_key_id: str, auth_mode: str = "standard") -> dict[str, str]:
     """Build Cortex XDR request headers for Standard or Advanced API keys.
 
     * Standard: ``Authorization`` (key as-is) + ``x-xdr-auth-id``.
@@ -176,13 +166,9 @@ def build_xdr_headers(
         "x-xdr-auth-id": api_key_id,
     }
     if (auth_mode or "standard").lower() == "advanced":
-        nonce = "".join(
-            secrets.choice(string.ascii_letters + string.digits) for _ in range(64)
-        )
+        nonce = "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(64))
         timestamp = str(int(datetime.now(UTC).timestamp()) * 1000)
-        api_key_hash = hashlib.sha256(
-            f"{api_key}{nonce}{timestamp}".encode()
-        ).hexdigest()
+        api_key_hash = hashlib.sha256(f"{api_key}{nonce}{timestamp}".encode()).hexdigest()
         headers["x-xdr-nonce"] = nonce
         headers["x-xdr-timestamp"] = timestamp
         headers["Authorization"] = api_key_hash
@@ -268,10 +254,7 @@ def build_tools(
         if err:
             return err
         total = reply.get("total_count", "?") if isinstance(reply, dict) else "?"
-        return (
-            f"Connected to Cortex XDR at {base_url}.\n"
-            f"  Accessible incidents: {total}"
-        )
+        return f"Connected to Cortex XDR at {base_url}.\n  Accessible incidents: {total}"
 
     # ══════════════════════════════════════════════════════════════════════
     # 1. INCIDENTS (gathering incidents)
@@ -289,9 +272,7 @@ def build_tools(
             filters.append({"field": "status", "operator": "eq", "value": status})
         if since_hours > 0:
             since_ms = int(datetime.now(UTC).timestamp() * 1000) - since_hours * 3600000
-            filters.append(
-                {"field": "creation_time", "operator": "gte", "value": since_ms}
-            )
+            filters.append({"field": "creation_time", "operator": "gte", "value": since_ms})
         request_data: dict[str, Any] = {
             "search_from": 0,
             "search_to": min(max(limit, 1), 100),
@@ -300,18 +281,14 @@ def build_tools(
         if filters:
             request_data["filters"] = filters
 
-        reply, err = await _post(
-            "incidents/get_incidents/", "list incidents", request_data
-        )
+        reply, err = await _post("incidents/get_incidents/", "list incidents", request_data)
         if err:
             return err
         incidents = reply.get("incidents", []) if isinstance(reply, dict) else []
         # Severity is not a server-side incident filter, so apply it client-side.
         if severity:
             want = severity.lower()
-            incidents = [
-                i for i in incidents if want in str(i.get("severity", "")).lower()
-            ]
+            incidents = [i for i in incidents if want in str(i.get("severity", "")).lower()]
         total = reply.get("total_count") if isinstance(reply, dict) else None
 
         def _fmt(inc: dict) -> str:
@@ -346,10 +323,8 @@ def build_tools(
             f"Severity: {_sev_icon(inc.get('severity'))} {_sev_label(inc.get('severity'))} | "
             f"Status: {inc.get('status', '?')}",
             f"Assignee: {inc.get('assigned_user_pretty_name') or inc.get('assigned_user_mail') or 'Unassigned'}",
-            f"Alerts: {inc.get('alert_count', 0)} | "
-            f"Hosts: {', '.join(inc.get('hosts', []) or []) or 'N/A'}",
-            f"Created: {_ts(inc.get('creation_time'))} | "
-            f"Modified: {_ts(inc.get('modification_time'))}",
+            f"Alerts: {inc.get('alert_count', 0)} | Hosts: {', '.join(inc.get('hosts', []) or []) or 'N/A'}",
+            f"Created: {_ts(inc.get('creation_time'))} | Modified: {_ts(inc.get('modification_time'))}",
         ]
         if alerts:
             lines.append(f"\nAlerts ({len(alerts)}):")
@@ -362,16 +337,10 @@ def build_tools(
                     f"    MITRE: {tactic}"
                 )
         if net:
-            arts = ", ".join(
-                f"{n.get('network_domain') or n.get('network_remote_ip', '?')}"
-                for n in net[:15]
-            )
+            arts = ", ".join(f"{n.get('network_domain') or n.get('network_remote_ip', '?')}" for n in net[:15])
             lines.append(f"\nNetwork artifacts: {arts}")
         if files:
-            arts = ", ".join(
-                f"{f.get('file_name', '?')} ({f.get('file_sha256', '')[:12]})"
-                for f in files[:15]
-            )
+            arts = ", ".join(f"{f.get('file_name', '?')} ({f.get('file_sha256', '')[:12]})" for f in files[:15])
             lines.append(f"File artifacts: {arts}")
         return "\n".join(lines)
 
@@ -409,20 +378,14 @@ def build_tools(
     # 2. ALERTS
     # ══════════════════════════════════════════════════════════════════════
 
-    async def list_xdr_alerts(
-        severity: str = "", since_hours: int = 0, limit: int = 25
-    ) -> str:
+    async def list_xdr_alerts(severity: str = "", since_hours: int = 0, limit: int = 25) -> str:
         """List Cortex XDR alerts with MITRE mapping, filtered by severity/recency."""
         filters: list[dict[str, Any]] = []
         if severity:
-            filters.append(
-                {"field": "severity", "operator": "in", "value": [severity.lower()]}
-            )
+            filters.append({"field": "severity", "operator": "in", "value": [severity.lower()]})
         if since_hours > 0:
             since_ms = int(datetime.now(UTC).timestamp() * 1000) - since_hours * 3600000
-            filters.append(
-                {"field": "creation_time", "operator": "gte", "value": since_ms}
-            )
+            filters.append({"field": "creation_time", "operator": "gte", "value": since_ms})
         request_data: dict[str, Any] = {
             "search_from": 0,
             "search_to": min(max(limit, 1), 100),
@@ -431,9 +394,7 @@ def build_tools(
         if filters:
             request_data["filters"] = filters
 
-        reply, err = await _post(
-            "alerts/get_alerts_multi_events/", "list alerts", request_data
-        )
+        reply, err = await _post("alerts/get_alerts_multi_events/", "list alerts", request_data)
         if err:
             return err
         alerts = reply.get("alerts", []) if isinstance(reply, dict) else []
@@ -477,9 +438,7 @@ def build_tools(
         if hostname:
             filters.append({"field": "hostname", "operator": "in", "value": [hostname]})
         if platform:
-            filters.append(
-                {"field": "platform", "operator": "in", "value": [platform.lower()]}
-            )
+            filters.append({"field": "platform", "operator": "in", "value": [platform.lower()]})
         if endpoint_status:
             filters.append(
                 {
@@ -489,17 +448,13 @@ def build_tools(
                 }
             )
         if isolate:
-            filters.append(
-                {"field": "isolate", "operator": "in", "value": [isolate.lower()]}
-            )
+            filters.append({"field": "isolate", "operator": "in", "value": [isolate.lower()]})
         request_data: dict[str, Any] = {
             "search_from": 0,
             "search_to": min(max(limit, 1), 100),
             "filters": filters,
         }
-        reply, err = await _post(
-            "endpoints/get_endpoint/", "list endpoints", request_data
-        )
+        reply, err = await _post("endpoints/get_endpoint/", "list endpoints", request_data)
         if err:
             return err
         endpoints = reply.get("endpoints", []) if isinstance(reply, dict) else []
@@ -522,10 +477,8 @@ def build_tools(
         lines = [
             _fmt_endpoint(e),
             f"    Alias: {e.get('alias', 'N/A')} | Domain: {e.get('domain', 'N/A')}",
-            f"    Agent version: {e.get('endpoint_version', '?')} | "
-            f"Operational: {e.get('operational_status', '?')}",
-            f"    First seen: {_ts(e.get('first_seen'))} | "
-            f"Public IP: {e.get('public_ip', 'N/A')}",
+            f"    Agent version: {e.get('endpoint_version', '?')} | Operational: {e.get('operational_status', '?')}",
+            f"    First seen: {_ts(e.get('first_seen'))} | Public IP: {e.get('public_ip', 'N/A')}",
             f"    Users: {', '.join(e.get('users', []) or []) or 'N/A'}",
         ]
         return "\n".join(lines)
@@ -548,9 +501,7 @@ def build_tools(
         request_data: dict[str, Any] = {"endpoint_id": endpoint_id}
         if incident_id:
             request_data["incident_id"] = incident_id
-        reply, err = await _post(
-            "endpoints/isolate/", f"isolate endpoint {endpoint_id}", request_data, timeout=60
-        )
+        reply, err = await _post("endpoints/isolate/", f"isolate endpoint {endpoint_id}", request_data, timeout=60)
         if err:
             return err
         return await _action_reply(reply, "Isolation")
@@ -570,9 +521,7 @@ def build_tools(
             return err
         return await _action_reply(reply, "Release from isolation")
 
-    async def scan_xdr_endpoints(
-        endpoint_ids: list[str] | None = None, incident_id: str = ""
-    ) -> str:
+    async def scan_xdr_endpoints(endpoint_ids: list[str] | None = None, incident_id: str = "") -> str:
         """Run a malware scan on specific endpoints, or all endpoints if none given."""
         request_data: dict[str, Any] = {}
         if endpoint_ids:
@@ -581,16 +530,12 @@ def build_tools(
             request_data["filters"] = "all"
         if incident_id:
             request_data["incident_id"] = incident_id
-        reply, err = await _post(
-            "endpoints/scan/", "scan endpoints", request_data, timeout=60
-        )
+        reply, err = await _post("endpoints/scan/", "scan endpoints", request_data, timeout=60)
         if err:
             return err
         return await _action_reply(reply, "Scan")
 
-    async def quarantine_xdr_file(
-        endpoint_id: str, file_hash: str, file_path: str, incident_id: str = ""
-    ) -> str:
+    async def quarantine_xdr_file(endpoint_id: str, file_hash: str, file_path: str, incident_id: str = "") -> str:
         """Quarantine a malicious file (by SHA256 + path) on a Cortex XDR endpoint."""
         request_data: dict[str, Any] = {
             "filters": _endpoint_filters([endpoint_id]),
@@ -609,9 +554,7 @@ def build_tools(
             return err
         return await _action_reply(reply, "Quarantine")
 
-    async def retrieve_xdr_file(
-        endpoint_id: str, platform: str, file_path: str
-    ) -> str:
+    async def retrieve_xdr_file(endpoint_id: str, platform: str, file_path: str) -> str:
         """Retrieve a file from a Cortex XDR endpoint for forensic analysis."""
         platform_key = platform.lower()
         if platform_key not in ("windows", "linux", "macos"):
@@ -721,13 +664,9 @@ def build_tools(
             details=_script_yaml_preview(fetched.data),
         )
 
-    async def upload_xdr_script(
-        file_id: str, file_context: FileContext | None = None
-    ) -> str | ToolResult:
+    async def upload_xdr_script(file_id: str, file_context: FileContext | None = None) -> str | ToolResult:
         """Insert or update a script from a file of the run (its YAML in a ZIP)."""
-        piped = await read_pipe_file(
-            file_context, file_id, max_bytes=_MAX_SCRIPT_BYTES, target=_PROVIDER
-        )
+        piped = await read_pipe_file(file_context, file_id, max_bytes=_MAX_SCRIPT_BYTES, target=_PROVIDER)
         if isinstance(piped, str):
             return ToolResult(tool_call_id="", content=piped, is_error=True)
         data, filename, _ = piped
@@ -736,8 +675,7 @@ def build_tools(
             return ToolResult(
                 tool_call_id="",
                 content=(
-                    f"Error: file {file_id} is not a ZIP - Cortex XDR takes "
-                    "a script as its YAML in a zipped file."
+                    f"Error: file {file_id} is not a ZIP - Cortex XDR takes a script as its YAML in a zipped file."
                 ),
                 is_error=True,
             )
@@ -786,9 +724,7 @@ def build_tools(
         }
         if parameters:
             request_data["parameters_values"] = parameters
-        reply, err = await _post(
-            "scripts/run_script/", f"run script {script_uid}", request_data, timeout=60
-        )
+        reply, err = await _post("scripts/run_script/", f"run script {script_uid}", request_data, timeout=60)
         if err:
             return err
         return await _action_reply(reply, "Script execution")
@@ -822,7 +758,9 @@ def build_tools(
             )
             link = files_reply.get("data") if isinstance(files_reply, dict) else None
             if files_err or not link:
-                lines.append(f"  Retrieved files: {r['retrieved_files']} (link unavailable: {files_err or 'none returned'})")
+                lines.append(
+                    f"  Retrieved files: {r['retrieved_files']} (link unavailable: {files_err or 'none returned'})"
+                )
             else:
                 retrieved = True
                 lines.append(
@@ -868,9 +806,7 @@ def build_tools(
         if err:
             return err
         # The start endpoint returns the execution id directly as `reply`.
-        query_id = reply if isinstance(reply, str) else (
-            reply.get("execution_id") if isinstance(reply, dict) else None
-        )
+        query_id = reply if isinstance(reply, str) else (reply.get("execution_id") if isinstance(reply, dict) else None)
         if not query_id:
             return "Error: Cortex XDR did not return an XQL execution id."
 
@@ -906,34 +842,26 @@ def build_tools(
     # 6. THREAT INTELLIGENCE — file hash block / allow (creating intelligence)
     # ══════════════════════════════════════════════════════════════════════
 
-    async def blocklist_xdr_files(
-        hashes: list[str], comment: str = "", incident_id: str = ""
-    ) -> str:
+    async def blocklist_xdr_files(hashes: list[str], comment: str = "", incident_id: str = "") -> str:
         """Add file SHA256 hashes to the Cortex XDR block list (blocks execution)."""
         request_data: dict[str, Any] = {"hash_list": hashes}
         if comment:
             request_data["comment"] = comment
         if incident_id:
             request_data["incident_id"] = incident_id
-        _, err = await _post(
-            "hash_exceptions/blocklist/", "blocklist file hashes", request_data
-        )
+        _, err = await _post("hash_exceptions/blocklist/", "blocklist file hashes", request_data)
         if err:
             return err
         return f"Added {len(hashes)} hash(es) to the Cortex XDR block list."
 
-    async def allowlist_xdr_files(
-        hashes: list[str], comment: str = "", incident_id: str = ""
-    ) -> str:
+    async def allowlist_xdr_files(hashes: list[str], comment: str = "", incident_id: str = "") -> str:
         """Add file SHA256 hashes to the Cortex XDR allow list (permits execution)."""
         request_data: dict[str, Any] = {"hash_list": hashes}
         if comment:
             request_data["comment"] = comment
         if incident_id:
             request_data["incident_id"] = incident_id
-        _, err = await _post(
-            "hash_exceptions/allowlist/", "allowlist file hashes", request_data
-        )
+        _, err = await _post("hash_exceptions/allowlist/", "allowlist file hashes", request_data)
         if err:
             return err
         return f"Added {len(hashes)} hash(es) to the Cortex XDR allow list."
@@ -942,15 +870,9 @@ def build_tools(
     # 7. ENDPOINT TAGS + AUDIT
     # ══════════════════════════════════════════════════════════════════════
 
-    async def manage_xdr_endpoint_tag(
-        endpoint_ids: list[str], tag: str, action: str = "assign"
-    ) -> str:
+    async def manage_xdr_endpoint_tag(endpoint_ids: list[str], tag: str, action: str = "assign") -> str:
         """Assign or remove a tag on Cortex XDR endpoints (for grouping/policy)."""
-        path = (
-            "tags/agents/assign/"
-            if action.lower() == "assign"
-            else "tags/agents/remove/"
-        )
+        path = "tags/agents/assign/" if action.lower() == "assign" else "tags/agents/remove/"
         _, err = await _post(
             path,
             f"{action} tag '{tag}'",
@@ -1361,7 +1283,7 @@ def build_tools(
             description=(
                 "Run an XQL (XDR Query Language) query for threat hunting across "
                 "XDR data and wait for results. Example: 'dataset = xdr_data | "
-                "filter action_process_image_name = \"powershell.exe\" | fields "
+                'filter action_process_image_name = "powershell.exe" | fields '
                 "agent_hostname, action_process_image_command_line | limit 50'. "
                 "since_hours sets the lookback window."
             ),

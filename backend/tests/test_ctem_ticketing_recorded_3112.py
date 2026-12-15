@@ -12,19 +12,10 @@ import uuid
 from typing import Any
 
 import pytest
-
 from app.services import ctem_case_loop as case_loop
 from app.services import ctem_ticketing as tk
 from tests.test_ctem_ticketing import (  # noqa: F401  (_behaviors: the autouse fixture reading _row's Default)
-    NOW,
-    SYNC,
-    FakeAdapter,
-    FakeSession,
-    _behaviors,
-    _case,
-    _row,
-    _SyncSession,
-)
+    NOW, SYNC, FakeAdapter, FakeSession, _behaviors, _case, _row, _SyncSession)
 
 
 def _db() -> Any:

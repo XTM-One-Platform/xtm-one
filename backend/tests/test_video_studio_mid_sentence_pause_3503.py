@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import time
 
-from app.services.video_studio import audio_qc, narration_cues, pause_check, quality, render_checks
+from app.services.video_studio import (audio_qc, narration_cues, pause_check,
+                                       quality, render_checks)
 from app.services.video_studio.narration_cues import PlacedCue
 from app.services.video_studio.render_checks import BLOCKING_SEVERITIES, FAIL
 from app.services.video_studio.spec import NarrationCue

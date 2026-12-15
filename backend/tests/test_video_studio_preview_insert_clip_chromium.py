@@ -103,10 +103,9 @@ def _red(shot: np.ndarray) -> np.ndarray:
 
 
 async def _frames(documents: list[dict], frames: list[int]) -> list[list[np.ndarray]]:
-    from playwright.async_api import async_playwright
-
     from app.services.builtin_tools.html_render import font_face_css
     from app.services.video_studio.compositor_page import ORIGIN, page_html
+    from playwright.async_api import async_playwright
 
     html = page_html(font_face_css()).encode("utf-8")
     index = f"{ORIGIN}/index.html"

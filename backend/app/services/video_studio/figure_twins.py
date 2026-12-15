@@ -175,10 +175,9 @@ def successor(picture: Asset, mine: Tone, candidates: list[tuple[Asset, Tone]]) 
 
 async def _template_assets(db: Any, ids: list[uuid.UUID]) -> list[Asset]:
     """The rows of *ids* that are template assets, read as :class:`Asset`."""
-    from sqlalchemy import select
-
     from app.models.file_attachment import FileAttachment
     from app.models.template_container import TEMPLATE_ASSET_SOURCE
+    from sqlalchemy import select
 
     rows = await db.execute(
         select(*_columns(FileAttachment)).where(
@@ -192,10 +191,9 @@ async def _template_assets(db: Any, ids: list[uuid.UUID]) -> list[Asset]:
 
 async def _siblings(db: Any, containers: set[str]) -> list[Asset]:
     """Every picture of the templates *containers*: where a twin is looked for."""
-    from sqlalchemy import select
-
     from app.models.file_attachment import FileAttachment
     from app.models.template_container import TEMPLATE_ASSET_SOURCE
+    from sqlalchemy import select
 
     rows = await db.execute(
         select(*_columns(FileAttachment)).where(
@@ -236,7 +234,8 @@ def _asset(row: Any) -> Asset:
 async def _tone_of(asset: Asset) -> Tone | None:
     """How light *asset* draws, kept by its stored object (``render_cache``); ``None`` for a picture not read."""
     from app.services.file_storage import file_storage
-    from app.services.image_geometry import IMAGE_TONE_VERSION, MAX_ANALYSIS_BYTES, image_tone
+    from app.services.image_geometry import (IMAGE_TONE_VERSION,
+                                             MAX_ANALYSIS_BYTES, image_tone)
     from app.services.video_studio import render_cache
 
     digest = hashlib.sha256(
@@ -286,7 +285,11 @@ async def _drawn_as(
 
     def scored(asset: Asset, *without: Asset) -> list[tuple[Asset, Tone]]:
         skipped = {asset.id, *(other.id for other in without)}
-        return [(other, tones[other.id]) for other in names.get(asset.id, []) if other.id in tones and other.id not in skipped]
+        return [
+            (other, tones[other.id])
+            for other in names.get(asset.id, [])
+            if other.id in tones and other.id not in skipped
+        ]
 
     mine = tones.get(picture.id)
     if mine is None:
@@ -393,4 +396,6 @@ async def themed(db: Any, source: Any, *, scheme: str, user: Any) -> Any:
     if not twins:
         return source
     slide = _swapped(source.slide, {raw: twin.twin for raw, twin in twins.items()})
-    return dataclasses.replace(source, slide=slide, files=frozenset(figure_file_ids(slide)), twins=tuple(twins.values()))
+    return dataclasses.replace(
+        source, slide=slide, files=frozenset(figure_file_ids(slide)), twins=tuple(twins.values())
+    )

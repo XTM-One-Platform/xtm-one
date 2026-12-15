@@ -90,7 +90,9 @@ _hard_limit: ContextVar[float | None] = ContextVar("ctem_pass_hard_limit", defau
 #: The slack under the hard limit within which a cancellation is read as the budget's own.
 HARD_LIMIT_SLACK_SECONDS = 0.5
 CANCELLED_PAST_BUDGET = "cancelled past its budget; what it did not reach waits for its next due run"
-CANCELLED_EARLY = "cancelled before its budget (process shutdown or caller); what it did not reach waits for its next due run"
+CANCELLED_EARLY = (
+    "cancelled before its budget (process shutdown or caller); what it did not reach waits for its next due run"
+)
 
 
 @contextlib.contextmanager
@@ -373,7 +375,8 @@ def evidence_health_settings(settings: Any) -> dict[str, Any]:
 
 
 def inventory_staleness_settings(profile: Any) -> dict[str, Any]:
-    from app.services.ctem_inventory_staleness import DEFAULT_STALE_DAYS, MAX_RECORDS
+    from app.services.ctem_inventory_staleness import (DEFAULT_STALE_DAYS,
+                                                       MAX_RECORDS)
 
     surface = getattr(profile, "attack_surface", None)
     return {

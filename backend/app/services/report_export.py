@@ -40,15 +40,12 @@ import uuid
 from dataclasses import dataclass
 from urllib.parse import urlencode
 
-from app.services.presentation_export import (
-    PDF_CONTENT_TYPE,
-    ExportedFile,
-    decode_confined_render_token,
-    export_filename,
-    mint_confined_render_token,
-    open_render_page,
-    render_base_url,
-)
+from app.services.presentation_export import (PDF_CONTENT_TYPE, ExportedFile,
+                                              decode_confined_render_token,
+                                              export_filename,
+                                              mint_confined_render_token,
+                                              open_render_page,
+                                              render_base_url)
 
 #: ``scope`` claim of a report's render token: a deck's token is not one.
 REPORT_RENDER_TOKEN_SCOPE = "report_render"  # noqa: S105 - a claim value, not a secret

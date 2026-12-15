@@ -21,15 +21,11 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-from pydantic import ValidationError
-
 from app.services.health import openaev_checks, opencti_checks
-from app.services.health.settings import (
-    HealthOpenAEVThresholds,
-    HealthOpenCTIThresholds,
-    HealthSettings,
-    _read,
-)
+from app.services.health.settings import (HealthOpenAEVThresholds,
+                                          HealthOpenCTIThresholds,
+                                          HealthSettings, _read)
+from pydantic import ValidationError
 
 NOW = datetime(2026, 11, 20, 18, 0, tzinfo=UTC)
 REG = SimpleNamespace(id="reg-1")

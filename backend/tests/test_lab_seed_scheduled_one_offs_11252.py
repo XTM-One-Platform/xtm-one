@@ -39,7 +39,8 @@ def _item(fields: dict):
 
 
 def test_the_planned_rows_read_upcoming_and_missed():
-    from app.services.scheduled_work_items import action_of, schedule_state, scheduled_view
+    from app.services.scheduled_work_items import (action_of, schedule_state,
+                                                   scheduled_view)
 
     module = _module()
     now = datetime.now(UTC)

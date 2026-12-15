@@ -5,16 +5,11 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 import pytest
-
 from app.services import work_item_programs as programs
-from app.services.work_item_programs import (
-    compute_program_status,
-    is_program_root,
-    linked_pull_requests,
-    program_key,
-    program_meta,
-    with_program_key,
-)
+from app.services.work_item_programs import (compute_program_status,
+                                             is_program_root,
+                                             linked_pull_requests, program_key,
+                                             program_meta, with_program_key)
 
 NOW = datetime(2026, 11, 10, 14, 0, tzinfo=UTC)
 

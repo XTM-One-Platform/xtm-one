@@ -17,9 +17,8 @@ import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import pytest
-
 import app.services.agent_chat as agent_chat_mod
+import pytest
 from app.llm.base import ChatResponse
 from app.models.agent import Agent
 from app.models.agent_delegation import AgentDelegation
@@ -28,7 +27,8 @@ from app.services.builtin_tools import consulted_peer_handover
 from app.services.builtin_tools.handover import CONSULTED_PEER_HANDOVER_TYPES
 from app.services.sub_agent import _MAX_DELEGATION_DEPTH
 from app.tools.base import ToolCall
-from tests.test_agent_chat_evaluation import _caller_trace, _EmptyDB, _EmptyResult, _loop_agent
+from tests.test_agent_chat_evaluation import (_caller_trace, _EmptyDB,
+                                              _EmptyResult, _loop_agent)
 from tests.test_agent_chat_smoke import _FakeRedis
 
 #: A known user, so a background task would be offered to a turn that may run one.
@@ -99,7 +99,9 @@ class _ChainDB(_EmptyDB):
             self._rows.append(row)
 
 
-async def _run_chain(top, agents: list, plan: dict[str, list[tuple[str, str]]], answers: dict[str, str], **run_kwargs) -> dict:
+async def _run_chain(
+    top, agents: list, plan: dict[str, list[tuple[str, str]]], answers: dict[str, str], **run_kwargs
+) -> dict:
     """Run *top*'s turn; each agent consults as *plan* says, then answers ``answers[name]``.
 
     Returns, per agent, the system prompt and tools its loop was given, the
@@ -144,9 +146,14 @@ async def _run_chain(top, agents: list, plan: dict[str, list[tuple[str, str]]], 
         patch("app.services.quota.check_agentic_quota", new=AsyncMock()),
         patch("app.services.quota.increment_agentic_usage", new=AsyncMock()),
         patch("app.core.redis.redis_client", new=AsyncMock(return_value=_FakeRedis())),
-        patch("app.services.langfuse_tracing.trace_llm_call", new=AsyncMock(side_effect=lambda *a, **k: _caller_trace())),
+        patch(
+            "app.services.langfuse_tracing.trace_llm_call", new=AsyncMock(side_effect=lambda *a, **k: _caller_trace())
+        ),
         patch("app.services.langfuse_tracing.end_trace", new=MagicMock()),
-        patch("app.llm.router.get_llm_for_user", new=AsyncMock(return_value=(SimpleNamespace(provider_name="fake"), "fake-model"))),
+        patch(
+            "app.llm.router.get_llm_for_user",
+            new=AsyncMock(return_value=(SimpleNamespace(provider_name="fake"), "fake-model")),
+        ),
         patch("app.core.database.async_session", new=lambda: _ChainDB(agents, rows)),
         patch("app.services.prompt_guards.guard_chat_message", new=AsyncMock(return_value=None)),
         patch("app.services.prompt_guards.guard_model_output", new=AsyncMock(side_effect=lambda text, **_k: text)),
@@ -236,7 +243,8 @@ async def test_a_consulted_peer_neither_transfers_nor_starts_a_background_task()
 
 
 def test_the_consulted_reader_toolset_is_the_three_readers_alone():
-    from app.services.builtin_tools import build_sub_agent_tools, build_task_result_reader_tools
+    from app.services.builtin_tools import (build_sub_agent_tools,
+                                            build_task_result_reader_tools)
 
     definitions, executor = build_task_result_reader_tools(MagicMock(), _USER, str(uuid.uuid4()))
     assert [d.name for d in definitions] == ["check_task_status", "get_task_result", "get_full_task_result"]

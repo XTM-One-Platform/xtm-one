@@ -22,16 +22,10 @@ These tests drive the real ``CompositeToolExecutor`` and the real gate.
 from __future__ import annotations
 
 import pytest
-
 from app.tools.approval import evaluate_gate, fingerprint
-from app.tools.base import (
-    CallableToolExecutor,
-    CompositeToolExecutor,
-    HumanInputRequestedError,
-    ScopedToolExecutor,
-    ToolCall,
-    ToolDefinition,
-)
+from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                            HumanInputRequestedError, ScopedToolExecutor,
+                            ToolCall, ToolDefinition)
 
 SCHEMA = {"type": "object", "properties": {"target": {"type": "string"}}}
 
@@ -83,22 +77,16 @@ def _calls(*pairs: tuple[str, str]) -> list[ToolCall]:
 
 
 def test_screening_a_clear_batch_returns_no_proposals():
-    composite, _executed, _ = _build(
-        "search_a", "search_b", whitelist=frozenset({"search_a", "search_b"})
-    )
+    composite, _executed, _ = _build("search_a", "search_b", whitelist=frozenset({"search_a", "search_b"}))
 
-    proposals = composite.screen_for_approval(
-        _calls(("c1", "search_a"), ("c2", "search_b"))
-    )
+    proposals = composite.screen_for_approval(_calls(("c1", "search_a"), ("c2", "search_b")))
 
     assert proposals == []
 
 
 def test_screening_never_executes_anything():
     """Screening must be side-effect free — it runs before approval, by design."""
-    composite, executed, _ = _build(
-        "search_a", "delete_b", whitelist=frozenset({"search_a"})
-    )
+    composite, executed, _ = _build("search_a", "delete_b", whitelist=frozenset({"search_a"}))
 
     composite.screen_for_approval(_calls(("c1", "search_a"), ("c2", "delete_b")))
 
@@ -106,13 +94,9 @@ def test_screening_never_executes_anything():
 
 
 def test_one_gated_call_surfaces_only_that_proposal():
-    composite, _executed, _ = _build(
-        "search_a", "delete_b", whitelist=frozenset({"search_a"})
-    )
+    composite, _executed, _ = _build("search_a", "delete_b", whitelist=frozenset({"search_a"}))
 
-    proposals = composite.screen_for_approval(
-        _calls(("c1", "search_a"), ("c2", "delete_b"))
-    )
+    proposals = composite.screen_for_approval(_calls(("c1", "search_a"), ("c2", "delete_b")))
 
     assert [p["tool_name"] for p in proposals] == ["delete_b"]
     assert proposals[0]["tool_call_id"] == "c2"
@@ -120,13 +104,9 @@ def test_one_gated_call_surfaces_only_that_proposal():
 
 def test_all_gated_calls_are_surfaced_together():
     """A reviewer sees the whole turn at once, not one prompt per call."""
-    composite, _executed, _ = _build(
-        "delete_a", "delete_b", "delete_c", whitelist=frozenset()
-    )
+    composite, _executed, _ = _build("delete_a", "delete_b", "delete_c", whitelist=frozenset())
 
-    proposals = composite.screen_for_approval(
-        _calls(("c1", "delete_a"), ("c2", "delete_b"), ("c3", "delete_c"))
-    )
+    proposals = composite.screen_for_approval(_calls(("c1", "delete_a"), ("c2", "delete_b"), ("c3", "delete_c")))
 
     assert [p["tool_call_id"] for p in proposals] == ["c1", "c2", "c3"]
 
@@ -139,9 +119,7 @@ def test_repeated_calls_to_one_tool_stay_distinct():
     """
     composite, _executed, _ = _build("delete_a", whitelist=frozenset())
 
-    proposals = composite.screen_for_approval(
-        _calls(("c1", "delete_a"), ("c2", "delete_a"))
-    )
+    proposals = composite.screen_for_approval(_calls(("c1", "delete_a"), ("c2", "delete_a")))
 
     assert [p["tool_call_id"] for p in proposals] == ["c1", "c2"]
 
@@ -149,9 +127,7 @@ def test_repeated_calls_to_one_tool_stay_distinct():
 def test_proposal_carries_what_the_reviewer_needs():
     composite, _executed, _ = _build("delete_a", whitelist=frozenset())
 
-    proposal = composite.screen_for_approval(
-        [ToolCall(id="c1", name="delete_a", arguments={"target": "prod-db"})]
-    )[0]
+    proposal = composite.screen_for_approval([ToolCall(id="c1", name="delete_a", arguments={"target": "prod-db"})])[0]
 
     assert proposal["tool_description"] == "does delete_a"
     assert proposal["arguments"] == {"target": "prod-db"}
@@ -195,31 +171,21 @@ def test_no_gate_installed_screens_nothing():
 
 def test_scoped_executor_delegates_screening():
     """The scoped wrapper is what the real paths use — it must not drop gating."""
-    composite, _executed, definitions = _build(
-        "search_a", "delete_b", whitelist=frozenset({"search_a"})
-    )
+    composite, _executed, definitions = _build("search_a", "delete_b", whitelist=frozenset({"search_a"}))
     scoped = ScopedToolExecutor(composite, definitions)
 
-    proposals = scoped.screen_for_approval(
-        _calls(("c1", "search_a"), ("c2", "delete_b"))
-    )
+    proposals = scoped.screen_for_approval(_calls(("c1", "search_a"), ("c2", "delete_b")))
 
     assert [p["tool_name"] for p in proposals] == ["delete_b"]
 
 
 def test_scoped_executor_does_not_screen_refused_calls():
     """A call the scope would refuse never runs, so approving it is meaningless."""
-    composite, _executed, definitions = _build(
-        "search_a", "delete_b", whitelist=frozenset({"search_a"})
-    )
+    composite, _executed, definitions = _build("search_a", "delete_b", whitelist=frozenset({"search_a"}))
     # Only search_a is in scope; delete_b is registered but not allowed.
-    scoped = ScopedToolExecutor(
-        composite, [d for d in definitions if d.name == "search_a"]
-    )
+    scoped = ScopedToolExecutor(composite, [d for d in definitions if d.name == "search_a"])
 
-    proposals = scoped.screen_for_approval(
-        _calls(("c1", "search_a"), ("c2", "delete_b"))
-    )
+    proposals = scoped.screen_for_approval(_calls(("c1", "search_a"), ("c2", "delete_b")))
 
     assert proposals == []
 
@@ -234,9 +200,7 @@ def test_gated_call_anywhere_in_the_batch_is_caught(gated_position):
     """
     names = ["search_a", "search_b", "search_c"]
     names[gated_position] = "delete_x"
-    composite, executed, _ = _build(
-        *names, whitelist=frozenset({"search_a", "search_b", "search_c"})
-    )
+    composite, executed, _ = _build(*names, whitelist=frozenset({"search_a", "search_b", "search_c"}))
 
     calls = _calls(*[(f"c{i}", n) for i, n in enumerate(names)])
     proposals = composite.screen_for_approval(calls)
@@ -257,13 +221,9 @@ def test_gated_call_anywhere_in_the_batch_is_caught(gated_position):
 
 
 def test_screening_a_mixed_batch_proposes_only_the_gated_call():
-    composite, _executed, _ = _build(
-        "delete_entity", "search_a", whitelist=frozenset({"search_a"})
-    )
+    composite, _executed, _ = _build("delete_entity", "search_a", whitelist=frozenset({"search_a"}))
 
-    proposals = composite.screen_for_approval(
-        _calls(("c1", "delete_entity"), ("c2", "search_a"))
-    )
+    proposals = composite.screen_for_approval(_calls(("c1", "delete_entity"), ("c2", "search_a")))
 
     assert [p["tool_name"] for p in proposals] == ["delete_entity"]
 
@@ -272,9 +232,7 @@ def test_the_cleared_call_of_a_mixed_batch_still_needs_dispatching():
     """The invariant the orphaned ``tool_use`` violated: every call in the batch
     ends the turn with a result, whether it was decided by a human or waved
     through by the gate."""
-    composite, _executed, _ = _build(
-        "delete_entity", "search_a", whitelist=frozenset({"search_a"})
-    )
+    composite, _executed, _ = _build("delete_entity", "search_a", whitelist=frozenset({"search_a"}))
     calls = _calls(("c1", "delete_entity"), ("c2", "search_a"))
 
     proposals = composite.screen_for_approval(calls)
@@ -297,6 +255,4 @@ def test_the_loop_does_not_discard_the_calls_it_never_proposed():
     from app.tools import agent_loop
 
     source = inspect.getsource(agent_loop.run_agent_loop)
-    assert "c.id not in _proposed_ids" in source, (
-        "calls that passed the gate must survive the pause and be dispatched"
-    )
+    assert "c.id not in _proposed_ids" in source, "calls that passed the gate must survive the pause and be dispatched"

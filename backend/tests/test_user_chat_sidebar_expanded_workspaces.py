@@ -13,17 +13,14 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-import pytest
-from pydantic import ValidationError
-
 import app.api.v1.settings as settings_api
+import pytest
 from app.api.v1.auth import UserResponse
-from app.api.v1.schemas.settings import (
-    MAX_SIDEBAR_EXPANDED_GROUPS,
-    MAX_SIDEBAR_GROUP_KEY_LENGTH,
-    UserPreferencesRequest,
-)
+from app.api.v1.schemas.settings import (MAX_SIDEBAR_EXPANDED_GROUPS,
+                                         MAX_SIDEBAR_GROUP_KEY_LENGTH,
+                                         UserPreferencesRequest)
 from app.models.user import User
+from pydantic import ValidationError
 
 WS_A = "11111111-1111-1111-1111-111111111111"
 WS_B = "22222222-2222-2222-2222-222222222222"

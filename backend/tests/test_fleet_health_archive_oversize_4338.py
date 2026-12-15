@@ -14,12 +14,12 @@ from __future__ import annotations
 import uuid
 from pathlib import Path
 
-import pytest
-
 import app.services.shared_state as shared_state_service
+import pytest
 from app.agents import openaev_detection_desk as desk
 from app.services import fleet_health_signals as signals
-from app.services.shared_state import ARCHIVE_STAMP, archive_size_bound, fit_archive, value_size
+from app.services.shared_state import (ARCHIVE_STAMP, archive_size_bound,
+                                       fit_archive, value_size)
 from tests.test_shared_state_list_ops import COMPANY_AGENT, _Session, _state
 
 SOFT = 32_768
@@ -123,9 +123,9 @@ def test_the_detection_desk_archive_bound_is_under_the_soft_limit():
 
 
 def test_the_detection_desk_persona_names_its_archive_and_its_bound():
-    text = (
-        Path(desk.__file__).parent / "seed_data" / "agent_persona" / f"{desk.ORCHESTRATOR}.md"
-    ).read_text(encoding="utf-8")
+    text = (Path(desk.__file__).parent / "seed_data" / "agent_persona" / f"{desk.ORCHESTRATOR}.md").read_text(
+        encoding="utf-8"
+    )
     assert f"`{desk.STATE_ARCHIVE_KEY}`" in text
     assert f"max_chars {desk.STATE_ARCHIVE_RETENTION['max_chars']}" in text
     assert f'"{desk.STATE_ARCHIVE_TERMINAL}"' in text

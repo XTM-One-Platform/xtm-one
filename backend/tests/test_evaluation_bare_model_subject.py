@@ -18,31 +18,24 @@ import json
 import uuid
 from types import SimpleNamespace
 
+import app.models  # noqa: F401 - register model metadata
 import httpx
 import pytest
 import sqlalchemy as sa
-from fastapi import FastAPI
-from sqlalchemy import select
-
-import app.models  # noqa: F401 - register model metadata
-from app.models.evaluation import (
-    EXTERNAL_KIND_BARE_MODEL,
-    EXTERNAL_KIND_IMPORTED_ANSWERS,
-    SUBJECT_EXTERNAL,
-    EvaluationAgent,
-    EvaluationExternalSubject,
-    EvaluationRun,
-)
-from app.services.evaluation.constants import (
-    BARE_MODEL_DEFAULT_TEMPERATURE,
-    BARE_MODEL_EXECUTION_MODE,
-    BARE_MODEL_OUTPUT_FORMAT_JSON,
-    IMPORTED_ANSWERS_EXECUTION_MODE,
-    IMPORTED_ANSWERS_NOT_RUN,
-)
+from app.models.evaluation import (EXTERNAL_KIND_BARE_MODEL,
+                                   EXTERNAL_KIND_IMPORTED_ANSWERS,
+                                   SUBJECT_EXTERNAL, EvaluationAgent,
+                                   EvaluationExternalSubject, EvaluationRun)
+from app.services.evaluation.constants import (BARE_MODEL_DEFAULT_TEMPERATURE,
+                                               BARE_MODEL_EXECUTION_MODE,
+                                               BARE_MODEL_OUTPUT_FORMAT_JSON,
+                                               IMPORTED_ANSWERS_EXECUTION_MODE,
+                                               IMPORTED_ANSWERS_NOT_RUN)
 from app.services.evaluation.fingerprint import compute_input_fingerprint
 from app.services.evaluation.framing import classify_execution_anomaly
 from app.services.evaluation.launch import check_runs_served
+from fastapi import FastAPI
+from sqlalchemy import select
 
 SUBJECT_ID = "33333333-3333-4333-8333-333333333333"
 
@@ -102,9 +95,8 @@ def test_a_bare_model_declared_json_is_another_fingerprint():
 
 
 def test_a_bare_model_may_declare_json_output_and_imported_answers_may_not():
-    from pydantic import ValidationError
-
     from app.api.v1.schemas.evaluation import CreateExternalSubjectRequest
+    from pydantic import ValidationError
 
     assert CreateExternalSubjectRequest(name="m", output_format="json").output_format == "json"
     assert CreateExternalSubjectRequest(name="m").output_format is None
@@ -146,8 +138,14 @@ def test_the_json_mode_is_read_off_the_provider_the_request_goes_to():
     # A failover wrapper: its primary's mode, under the wrapper's own streaming flag.
     wrapper = SimpleNamespace(primary=plain, supports_streaming_structured_output=True)
     assert build_native_json_mode(wrapper) == mode
-    assert build_native_json_mode(SimpleNamespace(native_json_mode=mode, supports_streaming_structured_output=False)) is None
-    assert build_native_json_mode(SimpleNamespace(native_json_mode=None, supports_streaming_structured_output=True)) is None
+    assert (
+        build_native_json_mode(SimpleNamespace(native_json_mode=mode, supports_streaming_structured_output=False))
+        is None
+    )
+    assert (
+        build_native_json_mode(SimpleNamespace(native_json_mode=None, supports_streaming_structured_output=True))
+        is None
+    )
     assert build_native_json_mode(object()) is None
 
 
@@ -531,7 +529,9 @@ async def _routes():
             s.add(EvaluationAgent(evaluation_id=evaluation.id, agent_id=agent.id))
             s.add(EvaluationDataset(evaluation_id=evaluation.id, dataset_id=dataset.id))
             s.add_all(
-                DatasetEntry(dataset_id=dataset.id, position=i, input_prompt=f"Summarise report {i}", expected_answer="a")
+                DatasetEntry(
+                    dataset_id=dataset.id, position=i, input_prompt=f"Summarise report {i}", expected_answer="a"
+                )
                 for i in range(2)
             )
             await s.commit()
@@ -608,12 +608,16 @@ async def test_a_bare_model_can_be_the_baseline_and_is_copied():
         exported = await client.get(f"{base}/export")
         async with sessions() as s:
             copied = (
-                await s.execute(
-                    select(EvaluationExternalSubject).where(
-                        EvaluationExternalSubject.evaluation_id == uuid.UUID(copy.json()["id"])
+                (
+                    await s.execute(
+                        select(EvaluationExternalSubject).where(
+                            EvaluationExternalSubject.evaluation_id == uuid.UUID(copy.json()["id"])
+                        )
                     )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
 
     assert both.status_code == 422
     assert baseline.json() == {
@@ -713,7 +717,9 @@ async def test_an_import_stores_one_run_and_stages_its_scoring():
         )
         async with sessions() as s:
             run = await s.get(EvaluationRun, uuid.UUID(imported.json()["id"]))
-            results = (await s.execute(select(EvaluationResult).where(EvaluationResult.run_id == run.id))).scalars().all()
+            results = (
+                (await s.execute(select(EvaluationResult).where(EvaluationResult.run_id == run.id))).scalars().all()
+            )
             execution = await s.get(OrchestrationExecution, run.owner_execution_id)
 
     assert [(e["position"], e["input_prompt"], e["files"]) for e in sheet] == [
@@ -721,7 +727,11 @@ async def test_an_import_stores_one_run_and_stages_its_scoring():
         (1, "Summarise report 1", []),
     ]
     assert imported.status_code == 200
-    assert (run.status, run.model_id, run.execution_mode) == ("running", "ChatGPT app, GPT-5", IMPORTED_ANSWERS_EXECUTION_MODE)
+    assert (run.status, run.model_id, run.execution_mode) == (
+        "running",
+        "ChatGPT app, GPT-5",
+        IMPORTED_ANSWERS_EXECUTION_MODE,
+    )
     # An import is a launch of its own.
     assert run.launch_id is not None
     # A partial import says what it left out.
@@ -789,15 +799,15 @@ async def test_imported_answers_are_scored_and_never_run_again(monkeypatch):
         ).json()["id"]
         async with sessions() as s:
             run = await s.get(EvaluationRun, uuid.UUID(run_id))
-            scored = await ee.rescore_run(
-                s, run_id, previous_status="completed", execution_id=run.owner_execution_id
-            )
+            scored = await ee.rescore_run(s, run_id, previous_status="completed", execution_id=run.owner_execution_id)
         replay = await client.post(f"/api/v1/evaluations/runs/{run_id}/replay", json={})
         async with sessions() as s:
             stored = await s.get(EvaluationRun, uuid.UUID(run_id))
             scores = (
-                await s.execute(select(EvaluationResult.score).where(EvaluationResult.run_id == stored.id))
-            ).scalars().all()
+                (await s.execute(select(EvaluationResult.score).where(EvaluationResult.run_id == stored.id)))
+                .scalars()
+                .all()
+            )
             # Its run never calls a model, whoever starts it.
             again = EvaluationRun(
                 evaluation_id=evaluation.id,

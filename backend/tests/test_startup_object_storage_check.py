@@ -12,10 +12,9 @@ import threading
 import time
 
 import pytest
-from minio.error import S3Error
-
 from app.core import startup_checks
 from app.services import file_storage as fs
+from minio.error import S3Error
 
 
 class _Store:

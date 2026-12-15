@@ -6,12 +6,11 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import select
-
 from app.models.audit_log import AuditLog
 from app.models.user import User
 from app.services.audit_retention import purge_expired_audit_logs
 from app.services.login_history import recent_sign_ins
+from sqlalchemy import select
 from tests.test_provisioning_postgres import _temp_database
 
 pytestmark = pytest.mark.integration

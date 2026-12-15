@@ -47,9 +47,8 @@ import re
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -120,8 +119,7 @@ def _fit(body: str) -> str:
         # The key alone does not fit. Pathological, and there is no version of
         # this that keeps the contract — say so rather than pretend.
         logger.warning(
-            "investigation report key exceeds the %d-char tool cap; the "
-            "citations handed back will be incomplete",
+            "investigation report key exceeds the %d-char tool cap; the citations handed back will be incomplete",
             MAX_RESULT_CHARS,
         )
     return body[:MAX_RESULT_CHARS]
@@ -165,10 +163,9 @@ def build_deep_investigation_tool(
         """Investigations this TURN has started, nested consults included."""
         return len(slots)
 
-    async def _deep_investigation(
-        subject: str = "", source_packs: list[str] | None = None
-    ) -> str:
-        from app.services.deep_investigation_chat import run_deep_investigation_turn
+    async def _deep_investigation(subject: str = "", source_packs: list[str] | None = None) -> str:
+        from app.services.deep_investigation_chat import \
+            run_deep_investigation_turn
 
         cleaned = (subject or "").strip()
         if not cleaned:
@@ -194,9 +191,7 @@ def build_deep_investigation_tool(
             )
 
         from app.services.investigation_events import (
-            INVESTIGATION_MARKER_RE,
-            build_investigation_marker,
-        )
+            INVESTIGATION_MARKER_RE, build_investigation_marker)
 
         slot = object()
         slots.append(slot)
@@ -247,10 +242,10 @@ def build_deep_investigation_tool(
         """The stored report of one of the caller's runs, cited, by id."""
         import uuid as _uuid
 
-        from sqlalchemy import select
-
         from app.models.investigation import Investigation, InvestigationStep
-        from app.services.investigation_report import render_markdown, stored_report_draft
+        from app.services.investigation_report import (render_markdown,
+                                                       stored_report_draft)
+        from sqlalchemy import select
 
         try:
             run_id = _uuid.UUID(str(investigation_id).strip())
@@ -278,7 +273,8 @@ def build_deep_investigation_tool(
             .scalars()
             .all()
         )
-        from app.services.investigation_opencti import build_knowledge, format_knowledge
+        from app.services.investigation_opencti import (build_knowledge,
+                                                        format_knowledge)
 
         body = render_markdown(draft, steps=steps, leads_dropped=investigation.leads_dropped or 0)
         header = f"Deep Investigation of {investigation.subject_value!r} ({investigation.subject_type}), report:\n\n"

@@ -28,9 +28,6 @@ from dataclasses import dataclass, field
 from types import SimpleNamespace
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
 from app.api.v1 import integration_notifications as notifications
 from app.api.v1 import webhooks
 from app.core.security import encrypt_value
@@ -39,6 +36,8 @@ from app.models.assignment import Assignment
 from app.models.group import GroupMember
 from app.models.integration import Integration
 from app.models.oauth_default import OAuthDefault
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 URL = "/api/v1/integrations/notifications/linkedin"
 SECRET = "linkedin-admin-app-secret-4385"

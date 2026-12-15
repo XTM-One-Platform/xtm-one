@@ -11,17 +11,15 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 import pytest
-
-from app.integrations.providers.github.reference_state import branch_closings, closing_event
+from app.integrations.providers.github.reference_state import (branch_closings,
+                                                               closing_event)
 from app.integrations.pull_request_events import PullRequestEvent
-from app.services.work_item_blocked_refs import (
-    BlockedRefError,
-    all_satisfied,
-    apply_reference_event,
-    followed_number,
-    normalize_blocked_on_refs,
-    ref_label,
-)
+from app.services.work_item_blocked_refs import (BlockedRefError,
+                                                 all_satisfied,
+                                                 apply_reference_event,
+                                                 followed_number,
+                                                 normalize_blocked_on_refs,
+                                                 ref_label)
 
 NOW = datetime(2026, 11, 11, 17, 30, tzinfo=UTC)
 REPO = "xtm-foundation/filigran-design-system"

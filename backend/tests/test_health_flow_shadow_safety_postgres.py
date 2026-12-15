@@ -18,25 +18,20 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import func, select
-from sqlalchemy.exc import DBAPIError
-
 from app.models.assignment import Assignment, AssignmentRun
 from app.models.flow import Flow
 from app.models.flow_run import FlowRun
-from app.models.flow_shadow import PAIR_STATUS_SKIPPED, SHADOW_STATUS_RUNNING, FlowShadow, FlowShadowPair
+from app.models.flow_shadow import (PAIR_STATUS_SKIPPED, SHADOW_STATUS_RUNNING,
+                                    FlowShadow, FlowShadowPair)
 from app.models.health import HealthBudgetMonth, HealthCycle
 from app.models.llm_trace import LLMTrace
 from app.services.health import flow_shadow
-from tests.test_health_flow_shadow_postgres import (
-    FakeSandbox,
-    _advance,
-    _assignment_run,
-    _database,
-    _seed,
-    _shadow,
-    install_fake_sandbox,
-)
+from sqlalchemy import func, select
+from sqlalchemy.exc import DBAPIError
+from tests.test_health_flow_shadow_postgres import (FakeSandbox, _advance,
+                                                    _assignment_run, _database,
+                                                    _seed, _shadow,
+                                                    install_fake_sandbox)
 from tests.test_health_flow_switch_over_postgres import _watching
 
 pytestmark = pytest.mark.integration

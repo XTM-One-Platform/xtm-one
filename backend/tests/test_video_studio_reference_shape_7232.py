@@ -15,17 +15,19 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from PIL import Image
-
-from app.llm.video import ReferenceImageLimits, VideoRequestRefusedError, ratio_label, status_error
+from app.llm.video import (ReferenceImageLimits, VideoRequestRefusedError,
+                           ratio_label, status_error)
 from app.models.file_attachment import FileAttachment
 from app.services.video_studio import assets, clips
+from PIL import Image
 
 USER = SimpleNamespace(id=uuid.UUID("00000000-0000-0000-0000-00000000c232"), role="user")
 WIDE = "00000000-0000-0000-0000-00000000c201"
 SQUARE = "00000000-0000-0000-0000-00000000c202"
 VECTOR = "00000000-0000-0000-0000-00000000c203"
-LIMITS = ReferenceImageLimits(min_ratio=1 / 2.5, max_ratio=2.5, min_side=300, formats=("image/png", "image/jpeg"), max_count=3)
+LIMITS = ReferenceImageLimits(
+    min_ratio=1 / 2.5, max_ratio=2.5, min_side=300, formats=("image/png", "image/jpeg"), max_count=3
+)
 
 
 def _png(size: tuple[int, int], *, mode: str = "RGBA") -> bytes:
@@ -40,7 +42,11 @@ def _png(size: tuple[int, int], *, mode: str = "RGBA") -> bytes:
 
 
 SVG = b'<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="200"><rect x="100" y="60" width="1000" height="80" fill="#fff"/></svg>'
-STORED = {WIDE: (_png((1200, 200)), "image/png"), SQUARE: (_png((600, 600)), "image/png"), VECTOR: (SVG, "image/svg+xml")}
+STORED = {
+    WIDE: (_png((1200, 200)), "image/png"),
+    SQUARE: (_png((600, 600)), "image/png"),
+    VECTOR: (SVG, "image/svg+xml"),
+}
 
 
 class _Omni:
@@ -138,7 +144,11 @@ def test_a_model_declaring_no_limit_refuses_nothing_and_is_listed_unverified(sto
     assert _resolve([WIDE], _Undocumented()) == [WIDE]
     assert video_reference_listing(_Undocumented(), "m")["reference_constraints"] == "unverified"
     listed = video_reference_listing(_Omni(), "kling-3.0-omni")["reference_constraints"]
-    assert listed["aspect_ratio"]["range"] == "1:2.5 to 2.5:1" and listed["min_side_px"] == 300 and listed["max_count"] == 3
+    assert (
+        listed["aspect_ratio"]["range"] == "1:2.5 to 2.5:1"
+        and listed["min_side_px"] == 300
+        and listed["max_count"] == 3
+    )
 
 
 def test_kling_omni_declares_its_reference_limits():

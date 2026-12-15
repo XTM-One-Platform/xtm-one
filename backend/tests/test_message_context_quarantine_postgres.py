@@ -9,8 +9,9 @@ PostgreSQL with the model side stubbed (see the memory chat test's helper).
 from __future__ import annotations
 
 import pytest
-
-from app.services.content_safety import UNTRUSTED_CONTENT_POLICY, UNTRUSTED_HEADER, untrusted_block_spans
+from app.services.content_safety import (UNTRUSTED_CONTENT_POLICY,
+                                         UNTRUSTED_HEADER,
+                                         untrusted_block_spans)
 from app.services.prompt_guard import build_security_policy
 from tests.test_memory_quarantine_chat_postgres import _system_prompt
 

@@ -14,12 +14,11 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from fastapi import FastAPI
-
 from app.a2a import ticket_push
 from app.a2a.client import callbacks as callback_svc
 from app.api.v1 import a2a_callbacks
 from app.services import platform_events
+from fastapi import FastAPI
 from tests.a2a_server_stubs import partner_client
 
 _WORK_ITEM = str(uuid.uuid4())

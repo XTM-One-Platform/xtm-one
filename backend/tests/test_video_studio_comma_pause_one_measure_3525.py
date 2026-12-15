@@ -13,8 +13,8 @@ import struct
 from pathlib import Path
 
 import numpy as np
-
-from app.services.video_studio import audio_qc, comma_pause, pause_check, speech_timing
+from app.services.video_studio import (audio_qc, comma_pause, pause_check,
+                                       speech_timing)
 from app.services.video_studio.speech_timing import voiced_runs
 
 RATE = 16_000

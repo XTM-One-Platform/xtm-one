@@ -11,12 +11,11 @@ import uuid
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
-import pytest
-from sqlalchemy.dialects import postgresql
-
 import app.services.work_item as wi_service
+import pytest
 from app.services.builtin_tools import build_work_item_tools
 from app.tools.base import ToolCall
+from sqlalchemy.dialects import postgresql
 
 BLOCKER = "1205bf16-1c2d-4e5f-8a9b-0c1d2e3f4a5b"
 OTHER = "1205bf16-ffff-4e5f-8a9b-0c1d2e3f4a5b"

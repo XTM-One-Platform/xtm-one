@@ -11,9 +11,8 @@ page, or a load the quota starved, are still said.
 from __future__ import annotations
 
 import numpy as np
-from PIL import Image
-
 from app.services.video_studio import scroll_pacing, transition_pacing
+from PIL import Image
 
 VIEW = (640, 360)
 

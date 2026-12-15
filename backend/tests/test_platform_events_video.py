@@ -15,7 +15,6 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-
 from app.models.orchestration import OrchestrationExecution
 from app.services import platform_events as pe
 from app.services.orchestration_adapters import video_studio as adapters

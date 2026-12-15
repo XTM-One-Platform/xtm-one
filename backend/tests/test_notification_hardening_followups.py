@@ -16,10 +16,9 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
+from app.api.v1 import integration_notifications, webhooks
 from fastapi import HTTPException
 from starlette.requests import Request
-
-from app.api.v1 import integration_notifications, webhooks
 
 
 class _Session:
@@ -138,8 +137,14 @@ async def test_the_direct_assignment_route_takes_a_body_that_is_not_an_object(ho
     agent = SimpleNamespace(id=uuid.uuid4(), enabled=True, name="A")
     # Ownerless, so the owner-deactivation rule exempts it without a query.
     assignment = SimpleNamespace(
-        id=uuid.uuid4(), trigger_type="webhook", enabled=True, trigger_config={}, agent_id=agent.id, name="WF",
-        is_company_managed=False, user_id=None,
+        id=uuid.uuid4(),
+        trigger_type="webhook",
+        enabled=True,
+        trigger_config={},
+        agent_id=agent.id,
+        name="WF",
+        is_company_managed=False,
+        user_id=None,
     )
     hooks(assignment, assignment, agent)
     with pytest.raises(_TriggerReachedError) as reached:
@@ -151,12 +156,17 @@ async def test_the_direct_assignment_route_takes_a_body_that_is_not_an_object(ho
 async def test_an_object_body_is_unchanged_on_the_direct_route(hooks):
     agent = SimpleNamespace(id=uuid.uuid4(), enabled=True, name="A")
     assignment = SimpleNamespace(
-        id=uuid.uuid4(), trigger_type="webhook", enabled=True, trigger_config={}, agent_id=agent.id, name="WF",
-        is_company_managed=False, user_id=None,
+        id=uuid.uuid4(),
+        trigger_type="webhook",
+        enabled=True,
+        trigger_config={},
+        agent_id=agent.id,
+        name="WF",
+        is_company_managed=False,
+        user_id=None,
     )
     hooks(assignment, assignment, agent)
     with pytest.raises(_TriggerReachedError) as reached:
         await webhooks.receive_direct_assignment_webhook(str(assignment.id), _request(b'{"alert": 1}'))
     assert reached.value.payload["alert"] == 1
     assert "raw_body" not in reached.value.payload
-

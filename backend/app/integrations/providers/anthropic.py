@@ -23,7 +23,6 @@ import asyncio
 from typing import Any
 
 import httpx
-
 from app.core.egress import egress_client
 from app.integrations.http import format_entity_list, safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
@@ -150,11 +149,7 @@ async def _request(
 
 
 def _extract_text(data: dict) -> str:
-    parts = [
-        b.get("text", "")
-        for b in (data.get("content") or [])
-        if isinstance(b, dict) and b.get("type") == "text"
-    ]
+    parts = [b.get("text", "") for b in (data.get("content") or []) if isinstance(b, dict) and b.get("type") == "text"]
     return "".join(parts).strip()
 
 
@@ -192,9 +187,7 @@ def _format_web_search_response(data: dict) -> str:
         elif btype == "web_search_tool_result":
             for result in block.get("content") or []:
                 if isinstance(result, dict) and result.get("url"):
-                    sources.setdefault(
-                        result["url"], result.get("title") or result["url"]
-                    )
+                    sources.setdefault(result["url"], result.get("title") or result["url"])
     answer = "".join(text_parts).strip() or "(no answer returned)"
     if sources:
         listed = list(sources.items())[:_MAX_SOURCES]
@@ -207,9 +200,7 @@ def _format_web_search_response(data: dict) -> str:
 # ---------------------------------------------------------------------------
 
 
-def build_tools(
-    token: str, executor: CallableToolExecutor, **_kwargs: Any
-) -> list[ToolDefinition]:
+def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> list[ToolDefinition]:
     """Build Anthropic direct-query tools. ``token`` is the Anthropic API key."""
     api_key = (token or "").strip()
 
@@ -243,9 +234,7 @@ def build_tools(
         return _format_query_response(data)
 
     async def list_anthropic_models() -> str:
-        data, err = await _request(
-            api_key, "get", "/models", "list models", params={"limit": 100}
-        )
+        data, err = await _request(api_key, "get", "/models", "list models", params={"limit": 100})
         if err:
             return err
 
@@ -254,7 +243,9 @@ def build_tools(
             return f"- {m.get('id', '?')}" + (f" ({label})" if label else "")
 
         return format_entity_list(
-            data.get("data") or [], _fmt, noun="Claude model",
+            data.get("data") or [],
+            _fmt,
+            noun="Claude model",
             empty_msg="No Claude models available for this API key.",
         )
 
@@ -281,9 +272,7 @@ def build_tools(
             "system": _JUDGE_SYSTEM.format(scale=scale),
             "messages": [{"role": "user", "content": user}],
         }
-        data, err = await _request(
-            api_key, "post", "/messages", "evaluate content with Claude", json=payload
-        )
+        data, err = await _request(api_key, "post", "/messages", "evaluate content with Claude", json=payload)
         if err:
             return err
         return _format_query_response(data)
@@ -325,9 +314,7 @@ def build_tools(
         async with egress_client(timeout=_TIMEOUT) as client:
             results = await asyncio.gather(*[_one(client, m) for m in model_list])
         blocks = [f"### {model_id}\n{answer}" for model_id, answer in results]
-        return f"Compared {len(results)} Claude models on the same prompt:\n\n" + "\n\n".join(
-            blocks
-        )
+        return f"Compared {len(results)} Claude models on the same prompt:\n\n" + "\n\n".join(blocks)
 
     async def query_anthropic_web_search(
         query: str = "",
@@ -349,9 +336,7 @@ def build_tools(
                 }
             ],
         }
-        data, err = await _request(
-            api_key, "post", "/messages", "run a web-grounded Claude query", json=payload
-        )
+        data, err = await _request(api_key, "post", "/messages", "run a web-grounded Claude query", json=payload)
         if err:
             return err
         return _format_web_search_response(data)

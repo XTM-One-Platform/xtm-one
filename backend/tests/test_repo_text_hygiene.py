@@ -16,7 +16,6 @@ import subprocess
 from dataclasses import dataclass
 
 import pytest
-
 from tests import app_sources
 
 REPO_ROOT = app_sources.REPO_ROOT

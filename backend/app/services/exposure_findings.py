@@ -36,10 +36,9 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from app.services.software_names import display_software
 from sqlalchemy import and_, delete, false, func, or_, select, true, update
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.services.software_names import display_software
 
 logger = logging.getLogger(__name__)
 
@@ -699,9 +698,7 @@ async def intake_counts(db: AsyncSession, organization_id: uuid.UUID, *, days: i
     }
 
 
-async def findings_by_day(
-    db: AsyncSession, organization_id: uuid.UUID, *, since: datetime
-) -> list[dict[str, Any]]:
+async def findings_by_day(db: AsyncSession, organization_id: uuid.UUID, *, since: datetime) -> list[dict[str, Any]]:
     """The findings first seen each UTC day since *since*, by kind and provider (#5598, the Overview's findings chart).
 
     One aggregate, no finding row: rows ``{day, kind, provider, count}``, ``day`` the ISO UTC midnight. Every state
@@ -800,9 +797,8 @@ async def record(
     result = RecordResult()
     if not complete or not rows:
         return result
-    from sqlalchemy.dialects.postgresql import insert as pg_insert
-
     from app.models.exposure_finding import ExposureFinding
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
 
     at = now or _now()
     # #5173: one provider key at write, the key every filter, destination and Loop check reads.
@@ -1032,9 +1028,8 @@ async def case_backed(db: AsyncSession, organization_id: uuid.UUID, findings: It
     no signal, so it is never case-backed. *findings* are :func:`to_dict` rows (``id``, ``source_provider``,
     ``external_id``).
     """
-    from sqlalchemy import tuple_
-
     from app.models.ctem_signal import CtemSignal as S
+    from sqlalchemy import tuple_
 
     by_pair: dict[tuple[str, str], list[str]] = {}
     for finding in findings:
@@ -1272,9 +1267,8 @@ def software_sort_column() -> Any:
     the vendor then the product, the product alone when no vendor is named (a package), and a finding with no
     product (a vendor alone names no software) last.
     """
-    from sqlalchemy import case as sql_case
-
     from app.models.exposure_finding import ExposureFinding as F
+    from sqlalchemy import case as sql_case
 
     product = func.nullif(func.trim(F.software_product), "")
     vendor = func.nullif(func.trim(F.software_vendor), "")
@@ -1287,9 +1281,8 @@ def software_sort_column() -> Any:
 
 def _source_order(sort: str, direction: str) -> list[Any]:
     """The ORDER BY of one sort key of :data:`SOURCE_SORT_KEYS`, ``id`` last so a page is stable."""
-    from sqlalchemy import case as sql_case
-
     from app.models.exposure_finding import ExposureFinding as F
+    from sqlalchemy import case as sql_case
 
     severity_rank = sql_case(
         *[(F.severity == name, rank) for name, rank in _SEVERITY_RANK.items()],
@@ -1335,10 +1328,9 @@ async def all_cases_of_findings(
     The match of :func:`cases_of_findings` (same provider, the finding's ``external_id`` is the signal's
     ``source_external_id``), read at query time: a case opened before this read counts at once, no backfill.
     """
-    from sqlalchemy import tuple_
-
     from app.models.ctem_case import CtemCase as C
     from app.models.ctem_signal import CtemSignal as S
+    from sqlalchemy import tuple_
 
     by_pair: dict[tuple[str, str], list[str]] = {}
     for finding in findings:
@@ -1418,10 +1410,9 @@ async def findings_of_case(
 ) -> dict[str, Any]:
     """#5596: the findings of one case: those whose signal joined it (the :func:`all_cases_of_findings` match read
     from the case side), open first, newest sighting first; ``{findings, total}``, each row :func:`with_asset`."""
-    from sqlalchemy import tuple_
-
     from app.models.ctem_signal import CtemSignal as S
     from app.models.exposure_finding import ExposureFinding as F
+    from sqlalchemy import tuple_
 
     pairs = (
         await db.execute(

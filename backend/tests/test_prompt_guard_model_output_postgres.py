@@ -14,17 +14,18 @@ import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import pytest
-from sqlalchemy import select
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.core import security_options
 from app.llm.base import ChatResponse
 from app.models.audit_log import AuditLog
 from app.services import prompt_guards
 from app.services.prompt_guards import MODEL_OUTPUT_WITHHELD_MESSAGE
+from sqlalchemy import select
 from tests.scratch_database import ALL_TABLES, scratch_database
-from tests.test_prompt_guard_chat_surfaces_postgres import _FakeRedis, _nova, _user, _widget_agent
+from tests.test_prompt_guard_chat_surfaces_postgres import (_FakeRedis, _nova,
+                                                            _user,
+                                                            _widget_agent)
 from tests.test_prompt_guard_session_postgres import _agent, _rule, _stub_turn
 
 pytestmark = pytest.mark.integration

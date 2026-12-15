@@ -12,12 +12,12 @@ import uuid
 from types import SimpleNamespace
 from typing import Any
 
+import app.models  # noqa: F401 - registers every table on Base.metadata
 import pytest
 from sqlalchemy import select
-
-import app.models  # noqa: F401 - registers every table on Base.metadata
 from tests.scratch_database import ALL_TABLES, scratch_database
-from tests.test_secret_variable_redaction_postgres import _stub_the_run_surroundings
+from tests.test_secret_variable_redaction_postgres import \
+    _stub_the_run_surroundings
 
 pytestmark = pytest.mark.integration
 

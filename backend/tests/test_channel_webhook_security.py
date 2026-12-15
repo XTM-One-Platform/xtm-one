@@ -14,11 +14,8 @@ import hmac
 import logging
 import time
 
-from app.channels.base import (
-    DECRYPT_FAILED_CREDENTIAL,
-    timing_safe_str_eq,
-    warn_unauthenticated_once,
-)
+from app.channels.base import (DECRYPT_FAILED_CREDENTIAL, timing_safe_str_eq,
+                               warn_unauthenticated_once)
 from app.channels.discord import _verify_discord_signature
 from app.channels.teams import _is_botframework_service_url
 from app.channels.whatsapp import _verify_meta_signature
@@ -84,13 +81,9 @@ def test_botframework_service_url_rejects_bypass_attempts():
     # http scheme
     assert not _is_botframework_service_url("http://smba.trafficmanager.net/apis/")
     # userinfo trick: everything before @ is credentials, host is evil.com
-    assert not _is_botframework_service_url(
-        "https://smba.trafficmanager.net@evil.com/apis/"
-    )
+    assert not _is_botframework_service_url("https://smba.trafficmanager.net@evil.com/apis/")
     # suffix-extension trick
-    assert not _is_botframework_service_url(
-        "https://smba.trafficmanager.net.evil.com/apis/"
-    )
+    assert not _is_botframework_service_url("https://smba.trafficmanager.net.evil.com/apis/")
     # sibling-subdomain trick
     assert not _is_botframework_service_url("https://attacker.trafficmanager.net/x")
     # empty / garbage
@@ -128,16 +121,13 @@ def test_meta_signature_non_ascii_header_is_mismatch_not_500():
 
 
 def test_discord_signature_roundtrip():
-    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-    from cryptography.hazmat.primitives.serialization import (
-        Encoding,
-        PublicFormat,
-    )
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import \
+        Ed25519PrivateKey
+    from cryptography.hazmat.primitives.serialization import (Encoding,
+                                                              PublicFormat)
 
     private_key = Ed25519PrivateKey.generate()
-    public_hex = private_key.public_key().public_bytes(
-        Encoding.Raw, PublicFormat.Raw
-    ).hex()
+    public_hex = private_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw).hex()
     ts = "1719900000"
     body = b'{"type":1}'
     signature_hex = private_key.sign(ts.encode() + body).hex()
@@ -150,10 +140,7 @@ def test_discord_signature_roundtrip():
 def test_discord_signature_bad_hex_is_false_not_500():
     assert _verify_discord_signature("not-hex", "also-not-hex", "0", b"") is False
     # The decrypt-failure sentinel is not valid hex → always rejects.
-    assert (
-        _verify_discord_signature(DECRYPT_FAILED_CREDENTIAL, "00" * 64, "0", b"")
-        is False
-    )
+    assert _verify_discord_signature(DECRYPT_FAILED_CREDENTIAL, "00" * 64, "0", b"") is False
 
 
 # ── Shared primitives ────────────────────────────────────────────────────────

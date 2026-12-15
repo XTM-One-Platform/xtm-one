@@ -10,7 +10,6 @@ seed starts to tell the two products apart again.
 from __future__ import annotations
 
 import pytest
-
 from app.core.config import AI_MODES, settings
 from app.core.feature_flags import FLAG_CONDITIONS
 

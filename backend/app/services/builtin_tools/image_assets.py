@@ -67,9 +67,8 @@ if TYPE_CHECKING:
     from contextlib import AbstractAsyncContextManager
 
     import httpx
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.tools.base import FileContext
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 #: Ceiling on one fetched image. A logo, a portrait or a diagram fits many
 #: times over; a file above this is not an asset for a slide.
@@ -421,8 +420,8 @@ async def download_public_image(
     waits for another.
     """
     import httpx
-
-    from app.services.web_fetch import USER_AGENT, guarded_client_options, validate_outbound_url_async
+    from app.services.web_fetch import (USER_AGENT, guarded_client_options,
+                                        validate_outbound_url_async)
 
     if not isinstance(url, str) or not url.strip().lower().startswith(("http://", "https://")):
         raise ImageAssetError("url must start with http:// or https://")
@@ -536,15 +535,16 @@ def build_fetch_image_asset_tool(
         file_context: FileContext | None = None,
     ) -> ToolResult:
         from app.services.image_geometry import image_geometry
-        from app.services.image_summary import format_visual_summary, summarize_image
-        from app.services.svg_sanitizer import SvgSanitizeError, sanitize_template_asset
+        from app.services.image_summary import (format_visual_summary,
+                                                summarize_image)
+        from app.services.svg_sanitizer import (SvgSanitizeError,
+                                                sanitize_template_asset)
 
         if db is None or not (user_id or conversation_id or assignment_run_id):
             return ToolResult(
                 tool_call_id="",
                 content=(
-                    "Error: fetch_image_asset needs a conversation or run to store the "
-                    "file in, and this run has none."
+                    "Error: fetch_image_asset needs a conversation or run to store the file in, and this run has none."
                 ),
                 is_error=True,
             )

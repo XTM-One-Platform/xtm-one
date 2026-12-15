@@ -14,7 +14,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-
 from app.agents import opencti_pir_desk as pir
 from app.integrations.providers.opencti import knowledge
 from app.tools.base import CallableToolExecutor

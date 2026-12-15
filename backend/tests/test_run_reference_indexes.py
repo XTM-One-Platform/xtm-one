@@ -11,10 +11,9 @@ thousand runs could no longer be deleted, its run delete cancelled by the 30 s
 
 from __future__ import annotations
 
-from sqlalchemy import Column, PrimaryKeyConstraint, Table, UniqueConstraint
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.core.database import Base
+from sqlalchemy import Column, PrimaryKeyConstraint, Table, UniqueConstraint
 
 _RUNS = "assignment_runs"
 

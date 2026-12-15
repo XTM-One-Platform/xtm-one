@@ -16,7 +16,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-
 from app.core.utils import next_cron_run, previous_cron_run
 from app.services import assignment_engine, autonomous, schedule_overlap
 

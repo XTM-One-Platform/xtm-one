@@ -24,7 +24,6 @@ from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-
 from app.channels import discord as discord_channel
 from app.services import branding
 from tests.ast_helpers import call_lines, function_node

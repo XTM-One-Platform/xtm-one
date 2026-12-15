@@ -15,8 +15,8 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-
-from app.services.video_studio import canvas_alone, canvas_ocr, capture, capture_rate, node_locate, pointer
+from app.services.video_studio import (canvas_alone, canvas_ocr, capture,
+                                       capture_rate, node_locate, pointer)
 
 NAMES = ("Storm-1567", "Intrusion Set Storm-1567")
 CARD = (1016.0, 543.0, 300.0, 180.0)

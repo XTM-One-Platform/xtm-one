@@ -21,20 +21,18 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.agents import opencti_pir_desk as pir
 from app.agents.builtin_agents import BUILTIN_ASSIGNMENTS
-from app.agents.builtin_fleet_docs import (
-    BUILTIN_FLEET_STRUCTURED,
-    GATE_OFFERED_TOOLS,
-    OPENCTI_PIR_DESK_STRUCTURED,
-    PIR_DRAFT_GATE_KEYS,
-    PIR_DRAFT_VALIDATION_GATE,
-    PIR_DRAFT_VALIDATION_HIGH_GATE,
-)
+from app.agents.builtin_fleet_docs import (BUILTIN_FLEET_STRUCTURED,
+                                           GATE_OFFERED_TOOLS,
+                                           OPENCTI_PIR_DESK_STRUCTURED,
+                                           PIR_DRAFT_GATE_KEYS,
+                                           PIR_DRAFT_VALIDATION_GATE,
+                                           PIR_DRAFT_VALIDATION_HIGH_GATE)
 from app.agents.builtin_fleets import CTEM_LOOP_SLUG
 from app.agents.fleet_seed import _seed_approval_gates
-from app.services.fleet_autonomy import effective_gates, gate_catalog, gate_tool_names
+from app.services.fleet_autonomy import (effective_gates, gate_catalog,
+                                         gate_tool_names)
 
 _STAGING_RUNS = ("PIR match created", pir.REPORT_CONTAINED, pir.FOLLOWUP_DUE)
 _DESK_RUNS = (*_STAGING_RUNS, "Weekly PIR answer", "Half-year threat landscape", "Stale indicator clean-up")

@@ -17,8 +17,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
 import pytest
-
-from app.models.ctem_case import CASE_STATES, CLOSED_STATES, OPEN_STATES, CtemCase, CtemCaseEvent
+from app.models.ctem_case import (CASE_STATES, CLOSED_STATES, OPEN_STATES,
+                                  CtemCase, CtemCaseEvent)
 from app.services import ctem_case_loop as loop
 from app.services import ctem_case_status as status
 from app.services import ctem_cases as rules

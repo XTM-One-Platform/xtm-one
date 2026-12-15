@@ -18,11 +18,10 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy.dialects import postgresql
-
 from app.models.video_studio import JOB_READY, VideoProject, VideoTake
 from app.services.builtin_tools import video_studio as tool
 from app.tools.base import ToolCall
+from sqlalchemy.dialects import postgresql
 
 OWNER = uuid.UUID("11111111-1111-4111-8111-111111111111")
 OTHER = uuid.UUID("22222222-2222-4222-8222-222222222222")

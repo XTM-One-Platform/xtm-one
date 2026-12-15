@@ -15,7 +15,8 @@
 
 from __future__ import annotations
 
-from app.services.sandbox_workspace.rebase import duplicated_block, merge_file, merge_text
+from app.services.sandbox_workspace.rebase import (duplicated_block,
+                                                   merge_file, merge_text)
 
 BASE = """PROVIDERS = {
     "github": "GitHub",

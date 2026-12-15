@@ -42,7 +42,8 @@ def pytest_configure(config):
     from tests import repeat
     from tests.marked_files import MARKED_FILES, parse_marker
     from tests.selection import read_selected_files
-    from tests.sharding import dealt_files, durations_path, load_durations, parse_shard, parse_split, shard_files
+    from tests.sharding import (dealt_files, durations_path, load_durations,
+                                parse_shard, parse_split, shard_files)
 
     repeat.register(config)
 

@@ -15,14 +15,11 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import fleet_health_signals as signals
 from app.services import platform_events, work_item_decision_reach
-from app.services.work_item_decision_reach import (
-    group_inactive_reason,
-    person_inactive_reason,
-    warning_line,
-)
+from app.services.work_item_decision_reach import (group_inactive_reason,
+                                                   person_inactive_reason,
+                                                   warning_line)
 
 _NOW = datetime(2026, 11, 25, 12, 0, tzinfo=UTC)
 _SEED = "admin@filigran.io"

@@ -49,13 +49,9 @@ Create Date: 2026-10-08 10:00:00.000000
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-
 from alembic import op
-from app.core.migration_ddl import (
-    create_index_in_place,
-    set_lock_timeout,
-    terminate_lock_holders,
-)
+from app.core.migration_ddl import (create_index_in_place, set_lock_timeout,
+                                    terminate_lock_holders)
 
 revision: str = "r1rxn5511001"
 # NOT a constant: must always be main's CURRENT head, re-pointed whenever main
@@ -99,10 +95,7 @@ def _columns(conn, table: str) -> dict[str, bool]:
 def _constraint_state(conn) -> str | None:
     """``valid``, ``not_valid`` or ``None`` (absent) for the rater check."""
     row = conn.execute(
-        sa.text(
-            "SELECT convalidated FROM pg_constraint "
-            "WHERE conname = :name AND conrelid = to_regclass(:table)"
-        ),
+        sa.text("SELECT convalidated FROM pg_constraint WHERE conname = :name AND conrelid = to_regclass(:table)"),
         {"name": _CHECK, "table": _ANNOTATIONS},
     ).first()
     if row is None:
@@ -189,8 +182,7 @@ def downgrade() -> None:
     while True:
         deleted = conn.execute(
             sa.text(
-                "DELETE FROM annotations WHERE id IN ("
-                "SELECT id FROM annotations WHERE user_id IS NULL LIMIT :batch)"
+                "DELETE FROM annotations WHERE id IN (SELECT id FROM annotations WHERE user_id IS NULL LIMIT :batch)"
             ),
             {"batch": _DELETE_BATCH},
         ).rowcount

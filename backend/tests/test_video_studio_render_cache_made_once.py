@@ -19,7 +19,6 @@ import asyncio
 from collections.abc import Iterator
 
 import pytest
-
 from app.services.video_studio import render_cache
 
 

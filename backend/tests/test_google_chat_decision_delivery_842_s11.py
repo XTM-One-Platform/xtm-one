@@ -15,7 +15,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-
 from app.services import google_chat_decision_cards as cards
 from app.services import work_item_notify as notify
 

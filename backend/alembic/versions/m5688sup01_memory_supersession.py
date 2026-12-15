@@ -32,13 +32,9 @@ Create Date: 2026-10-11 21:30:00.000000
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-
 from alembic import op
-from app.core.migration_ddl import (
-    create_index_in_place,
-    set_lock_timeout,
-    terminate_lock_holders,
-)
+from app.core.migration_ddl import (create_index_in_place, set_lock_timeout,
+                                    terminate_lock_holders)
 
 revision: str = "m5688sup01"
 # NOT a constant: must always be main's CURRENT head, re-pointed whenever main
@@ -60,8 +56,7 @@ def _has_table(conn) -> bool:
     return bool(
         conn.execute(
             sa.text(
-                "SELECT 1 FROM information_schema.tables "
-                "WHERE table_schema = current_schema() AND table_name = :t"
+                "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = :t"
             ),
             {"t": _TABLE},
         ).scalar()
@@ -90,9 +85,7 @@ def upgrade() -> None:
     if missing:
         terminate_lock_holders(conn, _TABLE)
         set_lock_timeout(conn)
-        additions = ", ".join(
-            f"ADD COLUMN IF NOT EXISTS {name} {_COLUMNS[name]}" for name in missing
-        )
+        additions = ", ".join(f"ADD COLUMN IF NOT EXISTS {name} {_COLUMNS[name]}" for name in missing)
         conn.execute(sa.text(f"ALTER TABLE {_TABLE} {additions}"))
     with op.get_context().autocommit_block():
         create_index_in_place(

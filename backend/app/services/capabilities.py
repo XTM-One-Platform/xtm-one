@@ -58,12 +58,11 @@ import uuid
 from collections.abc import Awaitable, Callable, Iterable
 from typing import Any
 
+from app.models.group import Group, GroupMember
+from app.models.role import GroupRole, Role
 from fastapi import Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.group import Group, GroupMember
-from app.models.role import GroupRole, Role
 
 logger = logging.getLogger(__name__)
 

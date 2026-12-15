@@ -24,36 +24,33 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import app.models  # noqa: F401 - registers every table on Base.metadata
 import httpx
 import pytest
-from fastapi import UploadFile
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
-import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.agents import seed
 from app.api.v1 import chat as chat_api
 from app.api.v1 import knowledge_bases as kb_api
-from app.api.v1.schemas.knowledge_base import (
-    AddTextDocumentRequest,
-    CrawlURLRequest,
-    UpdateKnowledgeDocumentRequest,
-)
+from app.api.v1.schemas.knowledge_base import (AddTextDocumentRequest,
+                                               CrawlURLRequest,
+                                               UpdateKnowledgeDocumentRequest)
 from app.llm.base import FileRef
 from app.models.agent import Agent
 from app.models.chat import Conversation
-from app.models.knowledge_base import KBSyncSource, KnowledgeBase, KnowledgeDocument
+from app.models.knowledge_base import (KBSyncSource, KnowledgeBase,
+                                       KnowledgeDocument)
 from app.models.user import User
 from app.services import kb_helpers, kb_sync
-from app.services.builtin_tools import (
-    build_agent_builder_tool,
-    build_kb_document_update_tool,
-    build_kb_store_tool,
-)
+from app.services.builtin_tools import (build_agent_builder_tool,
+                                        build_kb_document_update_tool,
+                                        build_kb_store_tool)
 from app.services.file_storage import file_storage
 from app.services.workset import add_item, resolve_workset
 from app.tools.base import FileContext, ToolCall
-from tests.scratch_database import ALL_TABLES, ScratchDatabase, scratch_database
+from fastapi import UploadFile
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker
+from tests.scratch_database import (ALL_TABLES, ScratchDatabase,
+                                    scratch_database)
 
 pytestmark = pytest.mark.integration
 
@@ -283,9 +280,7 @@ async def _builder_add(scratch: ScratchDatabase, world: World, monkeypatch) -> N
 
 async def _builder_delete(scratch: ScratchDatabase, world: World, monkeypatch) -> None:
     _, executor = build_agent_builder_tool(None, str(world.user.id))
-    await _tool(
-        executor, "delete_kb_document", knowledge_base_id=str(world.kb.id), document_id=str(world.document.id)
-    )
+    await _tool(executor, "delete_kb_document", knowledge_base_id=str(world.kb.id), document_id=str(world.document.id))
 
 
 async def _chat_attachment(scratch: ScratchDatabase, world: World, monkeypatch) -> None:
@@ -492,4 +487,3 @@ async def test_a_workset_corpus_write_moves_its_knowledge_base_revision(change):
         await session.commit()
 
         assert await _revision(scratch.sessions, ws.knowledge_base_id) > before
-

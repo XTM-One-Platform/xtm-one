@@ -13,10 +13,9 @@ provider-level route (``ctem_signal_sources.OAUTH_DEFAULT_INTEGRATION``).
 
 from datetime import datetime
 
+from app.core.database import Base
 from sqlalchemy import DateTime, String
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
 
 
 class CtemIntegrationDelivery(Base):

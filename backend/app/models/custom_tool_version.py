@@ -13,20 +13,11 @@ import json
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import (
-    Boolean,
-    CheckConstraint,
-    DateTime,
-    ForeignKey,
-    Integer,
-    String,
-    Text,
-    UniqueConstraint,
-)
+from app.core.database import Base
+from sqlalchemy import (Boolean, CheckConstraint, DateTime, ForeignKey,
+                        Integer, String, Text, UniqueConstraint)
 from sqlalchemy.dialects.postgresql import JSON, UUID
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
 
 
 class CustomToolVersion(Base):

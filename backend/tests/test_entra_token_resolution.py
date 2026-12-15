@@ -16,9 +16,8 @@ import uuid
 from types import SimpleNamespace
 from typing import Any
 
-import pytest
-
 import app.services.integration_tools as integration_tools
+import pytest
 
 
 class _FakeIntegration:
@@ -75,22 +74,16 @@ def _resolve(monkeypatch):
 
     monkeypatch.setattr(integration_tools, "_try_inline_refresh", _no_refresh)
 
-    async def _runner(
-        *, client_id: str, client_secret: str, extra: dict[str, Any]
-    ) -> str | None:
+    async def _runner(*, client_id: str, client_secret: str, extra: dict[str, Any]) -> str | None:
         creds = {b"cid-blob": client_id, b"csec-blob": client_secret}
-        monkeypatch.setattr(
-            integration_tools, "decrypt_value", lambda blob: creds[blob]
-        )
+        monkeypatch.setattr(integration_tools, "decrypt_value", lambda blob: creds[blob])
 
         async def _reveal(entity, column):
             blob = getattr(entity, column)
             return creds[blob] if blob else None
 
         monkeypatch.setattr(integration_tools, "reveal_field", _reveal)
-        monkeypatch.setattr(
-            integration_tools, "decrypt_json", lambda _blob, _e=extra: dict(_e)
-        )
+        monkeypatch.setattr(integration_tools, "decrypt_json", lambda _blob, _e=extra: dict(_e))
 
         async def _reveal_extra(_integ, _e=extra):
             return dict(_e)

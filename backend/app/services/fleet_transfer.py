@@ -41,24 +41,20 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from fastapi import HTTPException, Request
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.api.v1.helpers import (
-    apply_owner_transfer,
-    get_user_group_ids,
-    keep_former_owner_access,
-    may_transfer_owner,
-    user_visible_filter,
-)
+from app.api.v1.helpers import (apply_owner_transfer, get_user_group_ids,
+                                keep_former_owner_access, may_transfer_owner,
+                                user_visible_filter)
 from app.core.utils import safe_uuid
 from app.models.agent import Agent
 from app.models.fleet import FLEET_ROLE_MEMBER, Fleet, FleetMember
 from app.models.user import User
 from app.models.workspace import Workspace
 from app.services.fleets import refresh_handovers_of_agents, unique_fleet_slug
-from app.services.health.read_only import HEALTH_READ_ONLY_REFUSAL, is_health_fleet
+from app.services.health.read_only import (HEALTH_READ_ONLY_REFUSAL,
+                                           is_health_fleet)
+from fastapi import HTTPException, Request
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 
 @dataclass
@@ -90,11 +86,7 @@ async def transfer_fleet(
 
     former_owner_id = fleet.user_id
     target_id = safe_uuid(new_owner_id)
-    if (
-        target_id is not None
-        and target_id != former_owner_id
-        and may_transfer_owner(actor, fleet, allow_owner=True)
-    ):
+    if target_id is not None and target_id != former_owner_id and may_transfer_owner(actor, fleet, allow_owner=True):
         # Before the owner moves: the slug is unique among the new owner's fleets.
         fleet.slug = await unique_fleet_slug(db, target_id, fleet.slug)
     moved = await apply_owner_transfer(
@@ -113,14 +105,18 @@ async def transfer_fleet(
     result = FleetTransferResult(transferred=True)
 
     members = (
-        await db.execute(
-            select(Agent)
-            .join(FleetMember, FleetMember.agent_id == Agent.id)
-            .where(FleetMember.fleet_id == fleet.id, FleetMember.role == FLEET_ROLE_MEMBER)
-            .order_by(Agent.name, Agent.id)
-            .with_for_update(of=Agent)
+        (
+            await db.execute(
+                select(Agent)
+                .join(FleetMember, FleetMember.agent_id == Agent.id)
+                .where(FleetMember.fleet_id == fleet.id, FleetMember.role == FLEET_ROLE_MEMBER)
+                .order_by(Agent.name, Agent.id)
+                .with_for_update(of=Agent)
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     moved: list[Agent] = []
     for agent in members:
         movable = (

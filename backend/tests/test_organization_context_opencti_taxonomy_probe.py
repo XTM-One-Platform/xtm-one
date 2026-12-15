@@ -13,7 +13,6 @@ from unittest.mock import patch
 
 import httpx
 import pytest
-
 from app.integrations.providers.opencti._common import _client
 from app.services.inventory import platform_import as imp
 

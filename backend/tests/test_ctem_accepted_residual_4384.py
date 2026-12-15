@@ -22,7 +22,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.agents import openaev_detection_desk as desk
 from app.models.ctem_case import CtemCaseEvent
 from app.services import ctem_case_audit as audit

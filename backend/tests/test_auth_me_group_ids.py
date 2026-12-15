@@ -14,12 +14,11 @@ suite has no real-DB harness.
 import uuid
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
 from app.api import deps
 from app.api.v1 import auth as auth_api
 from app.core.database import get_db
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 
 def _make_client(monkeypatch, group_ids):

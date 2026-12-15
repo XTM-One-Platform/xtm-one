@@ -8,8 +8,8 @@ import io
 import zipfile
 
 import pytest
-
-from app.core.archive_reading import ArchiveBudget, ArchiveTooLargeError, read_bounded
+from app.core.archive_reading import (ArchiveBudget, ArchiveTooLargeError,
+                                      read_bounded)
 from tests.archive_helpers import corrupt_member, declare_size, peak_mib
 
 _MIB = 2**20

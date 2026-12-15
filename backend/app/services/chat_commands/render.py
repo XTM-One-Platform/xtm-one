@@ -27,7 +27,8 @@ import re
 import unicodedata
 
 from app.services.chat_commands import ChatCommand, usage
-from app.services.chat_commands.context_report import ContextCategory, ContextReport
+from app.services.chat_commands.context_report import (ContextCategory,
+                                                       ContextReport)
 
 #: A cell's text is cut to this many characters (the ellipsis included).
 _MAX_CELL_CHARS = 80
@@ -87,9 +88,7 @@ def markdown_text(value: str, *, limit: int = _MAX_CELL_CHARS) -> str:
     backslash-escaped: no delimiter of a table, a link, an image, an emphasis,
     a code span, an HTML tag or an entity survives.
     """
-    cleaned = "".join(
-        " " if unicodedata.category(ch)[0] in "CZ" else ch for ch in value
-    )
+    cleaned = "".join(" " if unicodedata.category(ch)[0] in "CZ" else ch for ch in value)
     cleaned = " ".join(cleaned.split())
     if len(cleaned) > limit:
         cleaned = cleaned[: limit - 1].rstrip() + "…"

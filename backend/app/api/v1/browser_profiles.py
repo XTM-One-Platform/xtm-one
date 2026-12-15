@@ -35,42 +35,38 @@ import asyncio
 import time
 from types import SimpleNamespace
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import get_current_user
-from app.api.v1.helpers import (
-    can_manage,
-    get_user_group_ids,
-    handle_company_managed_toggle,
-    parse_path_id,
-    user_visible_filter,
-)
-from app.api.v1.schemas.browser_profiles import BrowserProfileList, BrowserProfileWrite, MfaCodeRequest, SignInState
-from app.api.v1.schemas.vault_references import attach_vault_failures, require_vault_writer, vault_status
+from app.api.v1.helpers import (can_manage, get_user_group_ids,
+                                handle_company_managed_toggle, parse_path_id,
+                                user_visible_filter)
+from app.api.v1.schemas.browser_profiles import (BrowserProfileList,
+                                                 BrowserProfileWrite,
+                                                 MfaCodeRequest, SignInState)
+from app.api.v1.schemas.vault_references import (attach_vault_failures,
+                                                 require_vault_writer,
+                                                 vault_status)
 from app.core.database import async_session, get_db
 from app.core.utils import format_exception_message
-from app.models.browser_profile import KEEPALIVE_MINUTES_DEFAULT, BrowserProfile
+from app.models.browser_profile import (KEEPALIVE_MINUTES_DEFAULT,
+                                        BrowserProfile)
 from app.models.file_attachment import FileAttachment
 from app.models.user import User
 from app.services.audit import log_audit
-from app.services.browser_profiles.profiles import (
-    ProfileError,
-    apply_fields,
-    clean_fields,
-    covers_url,
-    destination,
-    load_usable_profile,
-    referenced_credentials,
-    repoint_problem,
-    resolved_snapshot,
-    save_storage_state,
-    serialize_profile,
-    write_credentials,
-)
+from app.services.browser_profiles.profiles import (ProfileError, apply_fields,
+                                                    clean_fields, covers_url,
+                                                    destination,
+                                                    load_usable_profile,
+                                                    referenced_credentials,
+                                                    repoint_problem,
+                                                    resolved_snapshot,
+                                                    save_storage_state,
+                                                    serialize_profile,
+                                                    write_credentials)
 from app.services.vault import stored_reference_providers
 from app.services.vault.store import vault_principal
+from fastapi import APIRouter, Depends, HTTPException, Response, status
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 router = APIRouter()
 
@@ -224,7 +220,11 @@ async def create_profile(
         entity_id=str(profile.id),
         entity_name=profile.name,
         summary=f"Created browser profile {profile.name}",
-        details={"hosts": profile.allowed_hosts, "credentials_changed": changed, "vault_providers": _vault_providers(profile)},
+        details={
+            "hosts": profile.allowed_hosts,
+            "credentials_changed": changed,
+            "vault_providers": _vault_providers(profile),
+        },
     )
     await db.commit()
     return await _served_one(db, user, profile, manage=True)
@@ -263,7 +263,11 @@ async def update_profile(
         entity_id=str(profile.id),
         entity_name=profile.name,
         summary=f"Updated browser profile {profile.name}",
-        details={"hosts": profile.allowed_hosts, "credentials_changed": changed, "vault_providers": _vault_providers(profile)},
+        details={
+            "hosts": profile.allowed_hosts,
+            "credentials_changed": changed,
+            "vault_providers": _vault_providers(profile),
+        },
     )
     await db.commit()
     return await _served_one(db, user, profile, manage=True)
@@ -402,7 +406,8 @@ async def mfa_screenshot(
 ) -> Response:
     """The screenshot of the profile's open MFA prompt, for whoever may use the profile."""
     from app.services.file_responses import file_response_headers
-    from app.services.file_storage import FileNotFoundInStorageError, file_storage
+    from app.services.file_storage import (FileNotFoundInStorageError,
+                                           file_storage)
 
     profile = await _usable_profile(db, profile_id, user)
     file_att = await db.get(FileAttachment, profile.mfa_screenshot_file_id) if profile.mfa_screenshot_file_id else None
@@ -412,7 +417,9 @@ async def mfa_screenshot(
         data = await file_storage.download(file_att.s3_object_name)
     except FileNotFoundInStorageError:
         raise _not_found() from None
-    return Response(content=data, media_type=file_att.content_type, headers=file_response_headers(file_att, store=False))
+    return Response(
+        content=data, media_type=file_att.content_type, headers=file_response_headers(file_att, store=False)
+    )
 
 
 @router.post("/mfa/{challenge_id}")

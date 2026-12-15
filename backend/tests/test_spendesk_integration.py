@@ -10,23 +10,18 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-
 from app.api.v1.integration_catalog import PROVIDER_CATALOG, build_dummy_token
 from app.integrations.providers import spendesk
 from app.integrations.providers.spendesk import _client, _tools
-from app.integrations.providers.spendesk._client import (
-    ENVIRONMENTS,
-    build_spendesk_token,
-    parse_spendesk_token,
-    token_from_config,
-)
-from app.integrations.providers.spendesk.webhooks import (
-    EVENT_TYPES,
-    SIGNATURE_HEADER,
-    TRIGGER_EVENTS,
-    event_key,
-    verify_signature,
-)
+from app.integrations.providers.spendesk._client import (ENVIRONMENTS,
+                                                         build_spendesk_token,
+                                                         parse_spendesk_token,
+                                                         token_from_config)
+from app.integrations.providers.spendesk.webhooks import (EVENT_TYPES,
+                                                          SIGNATURE_HEADER,
+                                                          TRIGGER_EVENTS,
+                                                          event_key,
+                                                          verify_signature)
 from app.services.integration_tools import PROVIDER_TOOLS
 from app.services.tool_classification import definition_tool_type
 from app.tools.base import CallableToolExecutor

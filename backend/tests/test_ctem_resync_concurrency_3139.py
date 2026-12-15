@@ -8,7 +8,6 @@ import asyncio
 from typing import Any
 
 import pytest
-
 from app.core.config import settings
 from app.services import ctem_signal_resync as resync
 from tests.test_ctem_signal_resync import NOW, _one_source, _Session

@@ -35,12 +35,13 @@ from typing import Any
 from urllib.parse import unquote
 
 import httpx
-
 from app.core.egress import egress_client
 from app.core.utils import format_exception_message
-from app.integrations.http import AutoRefreshClient, format_http_error, format_network_error
+from app.integrations.http import (AutoRefreshClient, format_http_error,
+                                   format_network_error)
 from app.services.content_safety import single_line, wrap_untrusted
-from app.services.web_fetch import guarded_client_options, validate_outbound_url_async
+from app.services.web_fetch import (guarded_client_options,
+                                    validate_outbound_url_async)
 from app.tools.base import FileContext, ToolResult
 
 logger = logging.getLogger(__name__)
@@ -271,11 +272,7 @@ async def _error_answer(resp: httpx.Response, provider: str, action: str) -> Fet
     await resp.aclose()
     bounded = httpx.Response(
         resp.status_code,
-        headers=[
-            (key, value)
-            for key, value in resp.headers.multi_items()
-            if key.lower() not in _WIRE_BODY_HEADERS
-        ],
+        headers=[(key, value) for key, value in resp.headers.multi_items() if key.lower() not in _WIRE_BODY_HEADERS],
         content=body,
         request=resp.request,
     )
@@ -290,9 +287,7 @@ def _origin(url: httpx.URL) -> tuple[str, str, int | None]:
     return url.scheme, url.host, url.port if url.port is not None else _DEFAULT_PORTS.get(url.scheme)
 
 
-async def _redirect_refusal(
-    start: httpx.URL, current: httpx.URL, target: httpx.URL, *, left_start: bool
-) -> str | None:
+async def _redirect_refusal(start: httpx.URL, current: httpx.URL, target: httpx.URL, *, left_start: bool) -> str | None:
     """Why the redirect from *current* to *target* is not followed, or ``None``.
 
     The start origin is the caller's choice (a self-hosted instance may sit on
@@ -345,9 +340,7 @@ async def fetch_file(
     """
     if follow_redirects is None:
         follow_redirects = bool(getattr(client, "follow_redirects", False))
-    too_large = (
-        f"Error: the {provider} file is over the {max_bytes // 1024 // 1024} MB download limit."
-    )
+    too_large = f"Error: the {provider} file is over the {max_bytes // 1024 // 1024} MB download limit."
     # Headers are passed only when the caller gave some: an AutoRefreshClient
     # adds its token to a request that names none.
     request_headers = {"headers": dict(headers)} if headers is not None else {}
@@ -364,9 +357,7 @@ async def fetch_file(
                 if follow_redirects and resp.has_redirect_location:
                     target = current.join(resp.headers["location"])
                     # ``clean`` exists once the chain has left the start origin.
-                    refusal = await _redirect_refusal(
-                        start, current, target, left_start=clean is not None
-                    )
+                    refusal = await _redirect_refusal(start, current, target, left_start=clean is not None)
                     if refusal:
                         return FetchError(
                             f"Error: the {provider} download redirected to "
@@ -485,9 +476,7 @@ async def deliver_file(
     facts = untrusted_file_facts(
         source=source, filename=filename, content_type=content_type, details=details, links=links
     )
-    return ToolResult(
-        tool_call_id="", content="\n".join([header, *notes, forward, facts]), files=[file_ref]
-    )
+    return ToolResult(tool_call_id="", content="\n".join([header, *notes, forward, facts]), files=[file_ref])
 
 
 #: The password the vendors seal a live malware archive with - a public
@@ -520,9 +509,7 @@ def _aes_sealed(data: bytes, entry: zipfile.ZipInfo, password: bytes) -> bool:
     salt_at = entry.header_offset + _LOCAL_HEADER.size + fields[-2] + fields[-1]
     verifier_at = salt_at + key_bytes // 2
     verifier = data[verifier_at : verifier_at + 2]
-    derived = hashlib.pbkdf2_hmac(
-        "sha1", password, data[salt_at:verifier_at], 1000, 2 * key_bytes + 2
-    )
+    derived = hashlib.pbkdf2_hmac("sha1", password, data[salt_at:verifier_at], 1000, 2 * key_bytes + 2)
     return len(verifier) == 2 and derived[-2:] == verifier
 
 
@@ -560,9 +547,7 @@ def is_sealed_archive(data: bytes) -> bool:
     return bool(entries)
 
 
-def live_artefact_links(
-    *, filename: str, source: str, links: Iterable[Link] = (), reason: str
-) -> str:
+def live_artefact_links(*, filename: str, source: str, links: Iterable[Link] = (), reason: str) -> str:
     """The answer for a live-malicious file the platform does not store.
 
     *reason* is the platform's own text; the name and links follow in an
@@ -596,9 +581,7 @@ async def deliver_live_artefact(
     links = list(links)
 
     def _linked(reason: str, *, is_error: bool = False) -> ToolResult:
-        content = live_artefact_links(
-            filename=filename, source=source, links=links, reason=reason
-        )
+        content = live_artefact_links(filename=filename, source=source, links=links, reason=reason)
         return ToolResult(tool_call_id="", content=content, is_error=is_error)
 
     if persist_file_fn is None:
@@ -652,8 +635,7 @@ async def read_pipe_file(
         return "Error: file_id is required (a file attached, generated or downloaded in this conversation)."
     if file_context is None:
         return (
-            "Error: no file context available - files can only be forwarded "
-            "from a conversation or an assignment run."
+            "Error: no file context available - files can only be forwarded from a conversation or an assignment run."
         )
     try:
         resolved = await file_context.resolve_upload(file_id)

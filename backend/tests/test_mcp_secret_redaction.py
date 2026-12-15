@@ -15,15 +15,9 @@ published server keeps working once the installer supplies their own secret.
 from __future__ import annotations
 
 import pytest
-
-from app.core.utils import (
-    MaskedArgumentError,
-    mask_secret_arg,
-    redact_secret_args,
-    redact_secret_text,
-    restore_masked_args,
-    restore_masked_text,
-)
+from app.core.utils import (MaskedArgumentError, mask_secret_arg,
+                            redact_secret_args, redact_secret_text,
+                            restore_masked_args, restore_masked_text)
 
 TOKEN = "ghp_" + "a" * 36
 
@@ -172,16 +166,22 @@ def test_every_masked_form_sent_back_as_shown_keeps_the_stored_value(stored):
             [TOKEN, mask_secret_arg(TOKEN)],
             [TOKEN, mask_secret_arg(TOKEN)],
         ),
-        (["--token", "***", "--token", "***"], ["--token", "t0ken", "--token", "***"],
-         ["--token", "t0ken", "--token", "***"]),
+        (
+            ["--token", "***", "--token", "***"],
+            ["--token", "t0ken", "--token", "***"],
+            ["--token", "t0ken", "--token", "***"],
+        ),
         (["--token", "***"], ["--token", "same", "--token", "same"], ["--token", "same"]),
         # A genuinely changed value is saved as typed.
         (["-y", "srv", NEW], ["-y", "srv", TOKEN], ["-y", "srv", NEW]),
         (["--token", "n3w"], ["--token", "t0ken"], ["--token", "n3w"]),
         (["--token=n3w"], [f"--token={TOKEN}"], ["--token=n3w"]),
         # A ``***`` the server stores as is, beside a masked one, is kept.
-        (["--glob", "***", "--token", "***"], ["--glob", "***", "--token", "t0ken"],
-         ["--glob", "***", "--token", "t0ken"]),
+        (
+            ["--glob", "***", "--token", "***"],
+            ["--glob", "***", "--token", "t0ken"],
+            ["--glob", "***", "--token", "t0ken"],
+        ),
         # Every value shown alike replaced: no mask left to put back.
         ([NEW], [TOKEN, mask_secret_arg(TOKEN)], [NEW]),
         ([NEW, "-e", NEW], [TOKEN, "-e", OTHER], [NEW, "-e", NEW]),
@@ -246,13 +246,22 @@ def test_a_mask_that_cannot_be_put_back_to_one_stored_value_is_refused(incoming,
     ("incoming", "stored", "expected"),
     [
         # Sent back as shown: the stored URL.
-        ("https://user:***@mcp.example.com/sse", "https://user:pw@mcp.example.com/sse",
-         "https://user:pw@mcp.example.com/sse"),
-        ("https://mcp.example.com/sse?token=***", "https://mcp.example.com/sse?token=abc",
-         "https://mcp.example.com/sse?token=abc"),
+        (
+            "https://user:***@mcp.example.com/sse",
+            "https://user:pw@mcp.example.com/sse",
+            "https://user:pw@mcp.example.com/sse",
+        ),
+        (
+            "https://mcp.example.com/sse?token=***",
+            "https://mcp.example.com/sse?token=abc",
+            "https://mcp.example.com/sse?token=abc",
+        ),
         # Retyped, cleared, or nothing stored masked: as sent.
-        ("https://user:n3w@mcp.example.com/sse", "https://user:pw@mcp.example.com/sse",
-         "https://user:n3w@mcp.example.com/sse"),
+        (
+            "https://user:n3w@mcp.example.com/sse",
+            "https://user:pw@mcp.example.com/sse",
+            "https://user:n3w@mcp.example.com/sse",
+        ),
         ("", "https://user:pw@mcp.example.com/sse", ""),
         ("https://other.example.com/***", "https://mcp.example.com/sse", "https://other.example.com/***"),
         ("https://mcp.example.com/sse", None, "https://mcp.example.com/sse"),
@@ -265,6 +274,4 @@ def test_a_masked_url_sent_back_keeps_the_stored_url(incoming, stored, expected)
 
 def test_a_url_edited_around_its_mask_is_refused():
     with pytest.raises(MaskedArgumentError):
-        restore_masked_text(
-            "https://user:***@other.example.com/sse", "https://user:pw@mcp.example.com/sse"
-        )
+        restore_masked_text("https://user:***@other.example.com/sse", "https://user:pw@mcp.example.com/sse")

@@ -32,24 +32,13 @@ from dataclasses import dataclass
 from urllib.parse import quote
 
 import httpx
-
 from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse
 from app.llm.images import ImageGenerationError, accepted_image
-from app.llm.video import (
-    JobState,
-    ReferenceImageLimits,
-    VideoAPIError,
-    VideoGenerationError,
-    VideoRequest,
-    VideoRequestRefusedError,
-    VideoResult,
-    await_job,
-    download_video,
-    names_a_field,
-    normalised,
-    snap_duration,
-    status_error,
-)
+from app.llm.video import (JobState, ReferenceImageLimits, VideoAPIError,
+                           VideoGenerationError, VideoRequest,
+                           VideoRequestRefusedError, VideoResult, await_job,
+                           download_video, names_a_field, normalised,
+                           snap_duration, status_error)
 from app.tools.base import ToolDefinition
 
 _DEFAULT_BASE_URL = "https://api-singapore.klingai.com"
@@ -182,7 +171,9 @@ class KlingProvider(BaseLLMProvider):
         except VideoAPIError as exc:
             if exc.code == 401:
                 raise VideoGenerationError("Kling AI refused the API key.") from None
-            raise VideoGenerationError(f"Kling AI refused the request (HTTP {exc.code or 'error'}): {exc.message}") from None
+            raise VideoGenerationError(
+                f"Kling AI refused the request (HTTP {exc.code or 'error'}): {exc.message}"
+            ) from None
         return list(_MODELS)
 
     def _task(self, endpoint: str, task_id: str) -> Callable[[], Awaitable[JobState]]:
@@ -211,7 +202,11 @@ class KlingProvider(BaseLLMProvider):
             if status == "succeeded":
                 outputs = task.get("outputs") or []
                 url = next(
-                    (o.get("url") for o in outputs if isinstance(o, dict) and o.get("type") == "video" and o.get("url")),
+                    (
+                        o.get("url")
+                        for o in outputs
+                        if isinstance(o, dict) and o.get("type") == "video" and o.get("url")
+                    ),
                     None,
                 )
                 return JobState(True, url=url, error="Kling AI returned no video")
@@ -302,7 +297,9 @@ class KlingProvider(BaseLLMProvider):
             prompt += f"\nAvoid: {request.negative_prompt[:500]}"
         contents: list[dict] = [{"type": "prompt", "text": prompt}]
         if request.reference_image:
-            contents.append({"type": "first_frame", "url": self._image(request.reference_image, request.reference_mime)})
+            contents.append(
+                {"type": "first_frame", "url": self._image(request.reference_image, request.reference_mime)}
+            )
         for index, (data, mime) in enumerate(request.reference_images, start=1):
             contents.append({"type": "refer_image", "url": self._image(data, mime), "id": f"reference_{index}"})
         settings: dict = {

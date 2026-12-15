@@ -4,12 +4,9 @@ Regression coverage for the scheduler crashing on a malformed cron expression.
 """
 
 import pytest
+from app.api.v1.schemas.assignment import (CreateAssignmentRequest,
+                                           UpdateAssignmentRequest)
 from pydantic import ValidationError
-
-from app.api.v1.schemas.assignment import (
-    CreateAssignmentRequest,
-    UpdateAssignmentRequest,
-)
 
 
 def _payload(**overrides) -> dict:
@@ -32,9 +29,7 @@ def test_create_assignment_accepts_valid_cron():
 def test_create_assignment_accepts_seconds_field_cron():
     # croniter supports 5, 6, and 7-column cron expressions; the 6-column
     # form starts with a `seconds` field.
-    req = CreateAssignmentRequest(
-        **_payload(trigger_config={"cron": "30 0 9 * * 1"})
-    )
+    req = CreateAssignmentRequest(**_payload(trigger_config={"cron": "30 0 9 * * 1"}))
     assert req.trigger_config["cron"] == "30 0 9 * * 1"
 
 
@@ -58,9 +53,7 @@ def test_create_assignment_rejects_empty_cron_string():
 
 
 def test_create_assignment_skips_validation_for_non_schedule_trigger():
-    req = CreateAssignmentRequest(
-        **_payload(trigger_type="webhook", trigger_config={"path": "github"})
-    )
+    req = CreateAssignmentRequest(**_payload(trigger_type="webhook", trigger_config={"path": "github"}))
     assert req.trigger_type == "webhook"
 
 
@@ -199,12 +192,8 @@ def test_rest_schemas_and_builder_tools_share_one_schedule_rule(config):
             return str(exc)
         return None
 
-    create_error = _schema_error(
-        lambda: CreateAssignmentRequest(**_payload(trigger_config=config))
-    )
-    update_error = _schema_error(
-        lambda: UpdateAssignmentRequest(trigger_type="schedule", trigger_config=config)
-    )
+    create_error = _schema_error(lambda: CreateAssignmentRequest(**_payload(trigger_config=config)))
+    update_error = _schema_error(lambda: UpdateAssignmentRequest(trigger_type="schedule", trigger_config=config))
     tool_error = utils.schedule_trigger_error("schedule", config)
 
     if expected is None:

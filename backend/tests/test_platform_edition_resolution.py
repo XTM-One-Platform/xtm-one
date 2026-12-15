@@ -17,12 +17,8 @@ tests pin its behaviour so the two surfaces can never diverge again.
 from __future__ import annotations
 
 import pytest
-
-from app.api.v1.platform import (
-    _EE_LICENSE_TYPES,
-    _resolve_edition,
-    _xtm_sublicense_grants_ee,
-)
+from app.api.v1.platform import (_EE_LICENSE_TYPES, _resolve_edition,
+                                 _xtm_sublicense_grants_ee)
 from app.enterprise.licensing import XTMLicenseInfo
 
 
@@ -60,12 +56,7 @@ def test_xtm_sublicense_without_pem_or_license_type_is_ee():
     registered with ``ee_enabled=True`` but ``contract`` (home-page card)
     and the integration tag stayed "CE".
     """
-    assert (
-        _resolve_edition(
-            license_validated=False, license_type=None, xtm_sublicensed=True
-        )
-        == "EE"
-    )
+    assert _resolve_edition(license_validated=False, license_type=None, xtm_sublicensed=True) == "EE"
 
 
 def _xtm(validated: bool = True, **ids) -> XTMLicenseInfo:

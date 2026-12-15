@@ -23,10 +23,11 @@ from contextvars import ContextVar
 from typing import Annotated, Any
 from urllib.parse import urlsplit
 
-from pydantic import PrivateAttr, ValidationInfo, field_validator, model_validator
-from pydantic_settings import BaseSettings, NoDecode, PydanticBaseSettingsSource
-
 from app.core.feature_flags import FEATURE_FLAG_ALL, KNOWN_FEATURE_FLAGS
+from pydantic import (PrivateAttr, ValidationInfo, field_validator,
+                      model_validator)
+from pydantic_settings import (BaseSettings, NoDecode,
+                               PydanticBaseSettingsSource)
 
 _PROMETHEUS_TOKEN_MIN_LENGTH = 16
 
@@ -168,10 +169,7 @@ def parse_trusted_origins(v: object, env_var_name: str, example: str) -> list[st
             continue
         parts = urlsplit(entry)
         if not parts.scheme or not parts.hostname:
-            raise ValueError(
-                f"{env_var_name} entry {entry!r} is not an origin with a scheme "
-                f"and host, e.g. {example}"
-            )
+            raise ValueError(f"{env_var_name} entry {entry!r} is not an origin with a scheme and host, e.g. {example}")
         port = f":{parts.port}" if parts.port else ""
         parsed.append(f"{parts.scheme.lower()}://{parts.hostname.lower()}{port}")
     # dict.fromkeys: de-duplicate, order preserved, so the startup warning
@@ -320,6 +318,7 @@ def parse_scanned_tools(v: object, env_var_name: str = "PROMPT_GUARD_SCANNED_TOO
     parse validates the Settings > Access and security field.
     """
     import uuid
+
     if v is None or v == "":
         return []
     if isinstance(v, str):
@@ -336,7 +335,9 @@ def parse_scanned_tools(v: object, env_var_name: str = "PROMPT_GUARD_SCANNED_TOO
         if not entry:
             continue
         if len(entry) > MAX_SCANNED_TOOL_CHARS:
-            raise ValueError(f"{env_var_name} entry {entry[:40]!r}... is longer than {MAX_SCANNED_TOOL_CHARS} characters")
+            raise ValueError(
+                f"{env_var_name} entry {entry[:40]!r}... is longer than {MAX_SCANNED_TOOL_CHARS} characters"
+            )
         if "," in entry or any(ord(char) < 32 or ord(char) == 127 for char in entry):
             raise ValueError(f"{env_var_name} entry {entry!r} is not a tool name")
         if entry.lower().startswith(CUSTOM_TOOL_SCAN_PREFIX):
@@ -3831,9 +3832,7 @@ class Settings(BaseSettings):
         # ``0`` disables the pause; a negative value is a typo, not a setting,
         # and would otherwise read as "disabled" without anyone asking for it.
         if v < 0:
-            raise ValueError(
-                f"ASSIGNMENT_STALE_REFERENCE_PAUSE_AFTER must be >= 0 (0 disables the pause), got {v!r}"
-            )
+            raise ValueError(f"ASSIGNMENT_STALE_REFERENCE_PAUSE_AFTER must be >= 0 (0 disables the pause), got {v!r}")
         return v
 
     @field_validator("agent_loop_step_budget_nudge_fraction")
@@ -3955,8 +3954,7 @@ class Settings(BaseSettings):
             or parts.fragment
         ):
             raise ValueError(
-                "XTM_HUB_DEFAULT_URL must be an absolute http(s) URL without "
-                f"credentials, query or fragment, got {v!r}"
+                f"XTM_HUB_DEFAULT_URL must be an absolute http(s) URL without credentials, query or fragment, got {v!r}"
             )
         return normalized.rstrip("/")
 
@@ -4055,7 +4053,8 @@ class Settings(BaseSettings):
         # (``/api``, ``/mcp``, ...): under such a prefix a proxy that strips
         # it and one that forwards it would produce the same request path for
         # two different resources.
-        from app.core.base_path import normalize_base_path, reserved_segment_problem
+        from app.core.base_path import (normalize_base_path,
+                                        reserved_segment_problem)
 
         normalized = normalize_base_path(v)
         problem = reserved_segment_problem(normalized)
@@ -4122,8 +4121,7 @@ class Settings(BaseSettings):
         allowed = {"reject", "drop_oldest", "drop_newest"}
         if normalized not in allowed:
             raise ValueError(
-                "ASSIGNMENT_QUEUE_OVERFLOW_POLICY must be one of "
-                f"reject|drop_oldest|drop_newest, got {v!r}"
+                f"ASSIGNMENT_QUEUE_OVERFLOW_POLICY must be one of reject|drop_oldest|drop_newest, got {v!r}"
             )
         return normalized
 
@@ -4342,10 +4340,7 @@ class Settings(BaseSettings):
         # ``${MCP_SERVER_URL_POLICY:-}``), as it is for the field's lock.
         normalized = (v or "").strip().lower() or "permissive"
         if normalized not in {"permissive", "private_networks", "public_only"}:
-            raise ValueError(
-                "MCP_SERVER_URL_POLICY must be one of permissive|private_networks|public_only, "
-                f"got {v!r}"
-            )
+            raise ValueError(f"MCP_SERVER_URL_POLICY must be one of permissive|private_networks|public_only, got {v!r}")
         return normalized
 
     @field_validator("prompt_guard_scanned_tools", mode="before")
@@ -4555,9 +4550,7 @@ class Settings(BaseSettings):
             )
         self.tracing_store_provider = tracing_store_provider
         self.clickhouse_port = max(1, min(int(self.clickhouse_port), 65_535))
-        self.clickhouse_connect_timeout_seconds = max(
-            1, min(int(self.clickhouse_connect_timeout_seconds), 120)
-        )
+        self.clickhouse_connect_timeout_seconds = max(1, min(int(self.clickhouse_connect_timeout_seconds), 120))
         # 0 disables offloading (always inline); otherwise keep the threshold
         # off the pathological ends — a few KB would offload almost every span,
         # and beyond 256 MiB the payload would not survive a JSONB round-trip

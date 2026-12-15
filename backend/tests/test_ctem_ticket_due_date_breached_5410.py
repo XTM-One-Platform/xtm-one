@@ -12,11 +12,10 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import pytest
-from pydantic import ValidationError
-
 from app.models.ctem_case import CtemCase
 from app.services import ctem_ticketing as tk
 from app.services.organization.profile import TicketingSync
+from pydantic import ValidationError
 
 # A Monday at noon, read relative to itself: two business days on is the Wednesday.
 NOW = datetime.now(UTC).replace(hour=12, minute=0, second=0, microsecond=0)

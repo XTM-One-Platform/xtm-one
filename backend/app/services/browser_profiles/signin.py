@@ -66,25 +66,20 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from sqlalchemy import select
-
 from app.core import totp
 from app.core.database import async_session
 from app.core.utils import format_exception_message, safe_uuid
-from app.models.browser_profile import (
-    SESSION_AWAITING_MFA,
-    SESSION_FAILED,
-    SESSION_SIGNING_IN,
-    BrowserProfile,
-)
-from app.services.browser_profiles.browser import (
-    ProfileBrowser,
-    TargetRefusedError,
-    origin_of,
-    persistence_note,
-    profile_browser,
-)
-from app.services.browser_profiles.profiles import ProfileSnapshot, record_probe, resolved_snapshot, save_storage_state
+from app.models.browser_profile import (SESSION_AWAITING_MFA, SESSION_FAILED,
+                                        SESSION_SIGNING_IN, BrowserProfile)
+from app.services.browser_profiles.browser import (ProfileBrowser,
+                                                   TargetRefusedError,
+                                                   origin_of, persistence_note,
+                                                   profile_browser)
+from app.services.browser_profiles.profiles import (ProfileSnapshot,
+                                                    record_probe,
+                                                    resolved_snapshot,
+                                                    save_storage_state)
+from sqlalchemy import select
 
 logger = logging.getLogger(__name__)
 
@@ -1973,7 +1968,9 @@ async def _store_screenshot(data: bytes, user_id: object) -> str:
 
     owner = safe_uuid(str(user_id)) if user_id else None
     filename = "sign-in-prompt.jpg"
-    object_name = await file_storage.upload(data, filename, "image/jpeg", prefix=f"browser-profiles/{owner or 'shared'}")
+    object_name = await file_storage.upload(
+        data, filename, "image/jpeg", prefix=f"browser-profiles/{owner or 'shared'}"
+    )
     row = FileAttachment(
         user_id=owner,
         filename=filename,
@@ -2350,7 +2347,9 @@ async def _run_sign_in(cid: str, snap: ProfileSnapshot, user_id: object) -> None
     except SignInTimeoutError as exc:
         await failed(str(exc), stage=exc.stage, last_url=exc.last_url, trace=exc.trace)
     except SignInRequiredError as exc:
-        await failed(str(exc), stage=getattr(exc, "stage", None), last_url=getattr(exc, "last_url", None), trace=exc.trace)
+        await failed(
+            str(exc), stage=getattr(exc, "stage", None), last_url=getattr(exc, "last_url", None), trace=exc.trace
+        )
     except TargetRefusedError as exc:
         await failed(str(exc))
     except Exception as exc:

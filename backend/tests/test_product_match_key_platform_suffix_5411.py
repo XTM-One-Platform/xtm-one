@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import pytest
-
 from app.services.ctem_case_versions import keys_match, product_match_key
 
 

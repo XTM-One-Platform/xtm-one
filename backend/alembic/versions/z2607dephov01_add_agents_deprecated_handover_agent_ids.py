@@ -25,7 +25,8 @@ Revises: f5257prodids01
 from collections.abc import Sequence
 
 from alembic import op
-from app.core.migration_ddl import column_exists, set_lock_timeout, terminate_lock_holders
+from app.core.migration_ddl import (column_exists, set_lock_timeout,
+                                    terminate_lock_holders)
 
 # revision identifiers, used by Alembic.
 revision: str = "z2607dephov01"

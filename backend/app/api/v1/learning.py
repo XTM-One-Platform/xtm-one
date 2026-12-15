@@ -13,14 +13,13 @@
 
 """Learning API endpoints – trigger data ingestion for knowledge bases."""
 
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import get_current_user, require_ai_enabled
 from app.core.database import get_db
 from app.llm.router import get_embedding_provider, get_llm_for_user
 from app.models.user import User
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+from sqlalchemy.ext.asyncio import AsyncSession
 
 router = APIRouter()
 

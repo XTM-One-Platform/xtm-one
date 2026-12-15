@@ -14,14 +14,15 @@ from typing import Any
 
 import httpx
 import pytest
-
 from app.integrations.providers import microsoft as ms
 from app.integrations.providers.microsoft import build_tools
 from app.services import chat_reply_guard
-from app.services.agent_accounts.providers import ProviderError, ProviderSession
+from app.services.agent_accounts.providers import (ProviderError,
+                                                   ProviderSession)
 from app.services.agent_accounts.providers import microsoft_teams as teams
 from app.services.teams_chat_posts import chat_conversation_key
-from app.services.teams_late_reply import message_to_quote, quote_attachment, with_quote
+from app.services.teams_late_reply import (message_to_quote, quote_attachment,
+                                           with_quote)
 from app.tools.base import CallableToolExecutor, ToolCall
 
 GRAPH = "https://graph.microsoft.com/v1.0"

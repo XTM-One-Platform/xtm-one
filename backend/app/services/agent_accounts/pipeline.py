@@ -39,9 +39,6 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.config import settings
 from app.core.database import async_session
 from app.core.security import decrypt_value
@@ -49,43 +46,30 @@ from app.models.agent import Agent
 from app.models.agent_account import AgentAccount, AgentAccountReply
 from app.models.integration import Integration
 from app.services import email_signatures, event_run_dedup, inbound_claims
-from app.services.agent_accounts import (
-    activity,
-    cut_turn_checkpoint,
-    instructions,
-    sender_turns,
-    state,
-    triage,
-    turns,
-    voice_notes,
-)
-from app.services.agent_accounts.conversation import account_brief, build_turn, message_context
+from app.services.agent_accounts import (activity, cut_turn_checkpoint,
+                                         instructions, sender_turns, state,
+                                         triage, turns, voice_notes)
+from app.services.agent_accounts.conversation import (account_brief,
+                                                      build_turn,
+                                                      message_context)
 from app.services.agent_accounts.events import AccountEvent
-from app.services.agent_accounts.providers import (
-    AccountProvider,
-    AccountSignature,
-    DuplicateReplyError,
-    MessageMark,
-    ProviderError,
-    ProviderSession,
-    ReplyFile,
-    get_provider,
-    split_file_markers,
-)
-from app.services.agent_accounts.rules import (
-    AccountSettings,
-    Decision,
-    EventState,
-    apply_ai_label,
-    evaluate,
-    follows_channel_threads,
-    hears_channel_in_full,
-    label_text,
-    listening_plan,
-    may_instruct,
-    reply_color,
-    rule_group_names,
-)
+from app.services.agent_accounts.providers import (AccountProvider,
+                                                   AccountSignature,
+                                                   DuplicateReplyError,
+                                                   MessageMark, ProviderError,
+                                                   ProviderSession, ReplyFile,
+                                                   get_provider,
+                                                   split_file_markers)
+from app.services.agent_accounts.rules import (AccountSettings, Decision,
+                                               EventState, apply_ai_label,
+                                               evaluate,
+                                               follows_channel_threads,
+                                               hears_channel_in_full,
+                                               label_text, listening_plan,
+                                               may_instruct, reply_color,
+                                               rule_group_names)
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -124,11 +108,7 @@ async def open_integration_session(
     """
     from app.services.integration_tools import oauth_refresh_fn
     from app.services.integration_user_credentials import (
-        holder_connected,
-        holder_ref,
-        reader_clause,
-        resolve_token_holder,
-    )
+        holder_connected, holder_ref, reader_clause, resolve_token_holder)
     from app.services.relays import integration_egress_route
 
     if integration_id is None:
@@ -534,7 +514,9 @@ async def _process_event(account_id: str, event: AccountEvent, *, after_grace: b
         holder = await claim.take()
         if holder is not None:
             taken_by = inbound_claims.describe_holder(holder)
-            logger.info("Agent account %s leaves message %s: %s already took it", account_id, event.message_id, taken_by)
+            logger.info(
+                "Agent account %s leaves message %s: %s already took it", account_id, event.message_id, taken_by
+            )
             # The holder as data, worded by the activity page in the viewer's
             # language; the note stays the agent's own line.
             await activity.record_decision(account_id, event, decision, ALREADY_HANDLED, holder=holder)
@@ -872,7 +854,9 @@ async def _answer_turn(
         conversation_name=event.conversation_name if event.conversation_type != "direct" else None,
         instructions=decision.instructions,
         rule_name=decision.rule_name,
-        label=label_text(account.mode, account.ai_label_text, account.account_display_name) if decision.ai_label else None,
+        label=label_text(account.mode, account.ai_label_text, account.account_display_name)
+        if decision.ai_label
+        else None,
         merged=merged,
         mention_hint=getattr(provider, "reply_mention_hint", ""),
         owner_instruction=(decision.destination or "agent") if decision.owner_instruction else None,
@@ -948,9 +932,7 @@ async def _answer_turn(
     if decision.owner_instruction:
         result = instructions.read(text, decision.destination)
         if result is None:
-            await _record_failure(
-                db, account, event, decision, "The agent gave no result for the owner's instruction."
-            )
+            await _record_failure(db, account, event, decision, "The agent gave no result for the owner's instruction.")
             return
         text = result.text
         to_owner, note = await _instruction_destination(account, event, result)
@@ -1189,9 +1171,7 @@ async def _park_cut_turn(account_id: str, event: AccountEvent, exc: BaseExceptio
             return False
         member = await state.park(account_id, event, time.time())
     except Exception as park_exc:
-        logger.warning(
-            "Agent account %s: could not hand on the turn a platform stop cut: %s", account_id, park_exc
-        )
+        logger.warning("Agent account %s: could not hand on the turn a platform stop cut: %s", account_id, park_exc)
         return False
     if member is None:
         return False
@@ -1243,7 +1223,8 @@ async def _message_files(
         return []
     import hashlib
 
-    from app.integrations.file_delivery import file_content_type, with_extension
+    from app.integrations.file_delivery import (file_content_type,
+                                                with_extension)
     from app.llm.base import FileRef
     from app.models.file_attachment import FileAttachment
     from app.services.file_cleanup import purge_storage_objects
@@ -1460,7 +1441,9 @@ async def _owner_email(db: AsyncSession, account: AgentAccount) -> str | None:
     return address or None
 
 
-async def _sign(db: AsyncSession, provider: AccountProvider, account: AgentAccount, session: ProviderSession) -> str | None:
+async def _sign(
+    db: AsyncSession, provider: AccountProvider, account: AgentAccount, session: ProviderSession
+) -> str | None:
     """Put the signature the owner chose on *session*; why it fell back on the account's own, if it did."""
     if not provider.capabilities.signature:
         return None
@@ -1504,10 +1487,14 @@ async def _reply_files(db: AsyncSession, account: AgentAccount, file_ids: list[s
 
     ids = [uuid.UUID(file_id) for file_id in file_ids]
     rows = (
-        await db.execute(
-            select(FileAttachment).where(FileAttachment.id.in_(ids), FileAttachment.user_id == account.user_id)
+        (
+            await db.execute(
+                select(FileAttachment).where(FileAttachment.id.in_(ids), FileAttachment.user_id == account.user_id)
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     by_id = {row.id: row for row in rows}
     files: list[ReplyFile] = []
     total = 0
@@ -1536,7 +1523,8 @@ async def _markers_as_links(db: AsyncSession, account: AgentAccount, text: str) 
     never left raw. The ``[[FILE:id]]`` markers are split before, so their
     files still go out as attachments.
     """
-    from app.services.outbound_markers import has_artifact_marker, markers_as_outbound_links
+    from app.services.outbound_markers import (has_artifact_marker,
+                                               markers_as_outbound_links)
 
     if not has_artifact_marker(text):
         return text
@@ -1635,7 +1623,9 @@ async def _record_failure(
     await activity.record_decision(str(account.id), event, decision, "failed", reply_id=reply.id)
 
 
-async def _notify_pending(db: AsyncSession, account: AgentAccount, agent: Agent | None, reply: AgentAccountReply) -> None:
+async def _notify_pending(
+    db: AsyncSession, account: AgentAccount, agent: Agent | None, reply: AgentAccountReply
+) -> None:
     """Tell the owner a reply waits for them: the notification bell and a live toast, theirs alone."""
     from app.services.notify import notify_web_user
 

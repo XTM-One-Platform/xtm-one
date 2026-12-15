@@ -26,16 +26,8 @@ from app.core.egress import egress_client
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 from . import _common
-from ._common import (
-    _BASE_URL,
-    _PROVIDER,
-    RULESET_PERMISSION_HINT,
-    _coerce_int,
-    _coerce_str,
-    _enc,
-    login_error,
-    parse_repo,
-)
+from ._common import (_BASE_URL, _PROVIDER, RULESET_PERMISSION_HINT,
+                      _coerce_int, _coerce_str, _enc, login_error, parse_repo)
 
 _SOURCE = "integration:github"
 
@@ -275,7 +267,11 @@ def register(
             input_schema={
                 "type": "object",
                 "properties": {
-                    "repo": {"type": "string", "description": "Repository owner/name (omit if using org)", "default": ""},
+                    "repo": {
+                        "type": "string",
+                        "description": "Repository owner/name (omit if using org)",
+                        "default": "",
+                    },
                     "org": {"type": "string", "description": "Organization login (omit if using repo)", "default": ""},
                     "count": {"type": "integer", "description": "Max rulesets (max 100)", "default": 30},
                     "includes_parents": {
@@ -301,7 +297,11 @@ def register(
                 "type": "object",
                 "properties": {
                     "ruleset_id": {"type": "integer", "description": "Ruleset id from list_github_rulesets"},
-                    "repo": {"type": "string", "description": "Repository owner/name (for a repo ruleset)", "default": ""},
+                    "repo": {
+                        "type": "string",
+                        "description": "Repository owner/name (for a repo ruleset)",
+                        "default": "",
+                    },
                     "org": {"type": "string", "description": "Organization login (for an org ruleset)", "default": ""},
                 },
                 "required": ["ruleset_id"],

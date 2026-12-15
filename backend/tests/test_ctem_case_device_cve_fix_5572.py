@@ -16,14 +16,12 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
-
 from app.models.ctem_case import CtemCase
 from app.services import ctem_case_loop as loop
 
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.models.ctem_signal import CtemSignal
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 NOW = datetime.now(UTC).replace(microsecond=0)
 ORG = uuid.uuid4()
@@ -118,7 +116,9 @@ class _Cases:
 
 
 @pytest.mark.asyncio
-async def test_the_second_cve_of_one_fix_on_one_device_joins_the_first_cve_case(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_the_second_cve_of_one_fix_on_one_device_joins_the_first_cve_case(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     # The first CVE's case holds the fix key it was given (extra_keys); the second CVE's signal meets it by alias.
     first = _case([f"patch:vulnerability/{CVE_A.lower()}", _fix_key()], NOW - timedelta(days=1), title=f"Patch {CVE_A}")
     second = loop.fix_of(
@@ -180,7 +180,10 @@ def test_join_keys_drop_device_keys_only_beside_a_cve_or_fix_key() -> None:
     assert loop.join_keys(SimpleNamespace(keys=["patch:vulnerability/cve-1", "patch:asset/x"])) == [
         "patch:vulnerability/cve-1"
     ]
-    assert loop.join_keys(SimpleNamespace(keys=["patch:asset/x", "patch:asset/y"])) == ["patch:asset/x", "patch:asset/y"]
+    assert loop.join_keys(SimpleNamespace(keys=["patch:asset/x", "patch:asset/y"])) == [
+        "patch:asset/x",
+        "patch:asset/y",
+    ]
 
 
 # --- The sweep reads the CVE a side finding wrote in prose ----------------------------

@@ -8,18 +8,14 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.integration import Integration
 from app.services import integration_status
 from app.services.assignment_activation_check import ActivationCheckOutcome
-from app.services.integration_status import (
-    check_integration_ids,
-    current_reason,
-    describe_unusable,
-    gate_check_integration_warning,
-    record_status_reason,
-)
+from app.services.integration_status import (check_integration_ids,
+                                             current_reason, describe_unusable,
+                                             gate_check_integration_warning,
+                                             record_status_reason)
+from sqlalchemy.ext.asyncio import AsyncSession
 
 
 class _Rows:

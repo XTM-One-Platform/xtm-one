@@ -5,9 +5,8 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
-
 from app.services.tracing.read_store import ClickHouseTraceReadStore
+from fastapi import HTTPException
 
 
 class _AllResult:
@@ -593,9 +592,7 @@ def test_clickhouse_span_from_row_coerces_tool_arguments() -> None:
     opaque strings survive as {"raw": ...} instead of being dropped."""
     store = ClickHouseTraceReadStore()
 
-    parsed = store._span_from_row(
-        _span_row(tool_arguments='{"bundle": {"type": "bundle"}}')
-    )
+    parsed = store._span_from_row(_span_row(tool_arguments='{"bundle": {"type": "bundle"}}'))
     assert parsed.tool_arguments == {"bundle": {"type": "bundle"}}
 
     opaque = store._span_from_row(_span_row(tool_arguments="plain text arguments"))
@@ -774,7 +771,9 @@ async def test_clickhouse_generation_inputs_reads_two_columns():
     )
     store = ClickHouseTraceReadStore(_client_factory=lambda: client)
 
-    inputs = await store.get_generation_inputs(_FakeDb(execute_results=[]), user=user, user_group_ids=[], trace_id=trace_id)
+    inputs = await store.get_generation_inputs(
+        _FakeDb(execute_results=[]), user=user, user_group_ids=[], trace_id=trace_id
+    )
 
     assert inputs == {span_id: {"format": 2, "messages": []}}
     assert client.queries[-1].startswith("SELECT toString(id) AS id, input FROM llm_spans")

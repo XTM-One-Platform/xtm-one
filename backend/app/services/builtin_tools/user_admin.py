@@ -115,10 +115,9 @@ def user_filter_clauses(
     created_to: Any = None,
 ) -> list[Any]:
     """The WHERE clauses of ``list_platform_users``; an unknown value raises ``ValueError``."""
-    from sqlalchemy import or_, select
-
     from app.models.group import GroupMember
     from app.models.user import User
+    from sqlalchemy import or_, select
 
     clauses: list[Any] = []
     if status:
@@ -156,9 +155,8 @@ def user_filter_clauses(
 
 async def _last_logins(db: Any, user_ids: list[uuid.UUID]) -> dict[uuid.UUID, datetime]:
     """The last sign-in of each account: its newest ``login`` audit row."""
-    from sqlalchemy import func, select
-
     from app.models.audit_log import AuditLog
+    from sqlalchemy import func, select
 
     if not user_ids:
         return {}
@@ -171,11 +169,10 @@ async def _last_logins(db: Any, user_ids: list[uuid.UUID]) -> dict[uuid.UUID, da
 
 
 async def _owned_counts(db: Any, user_ids: list[uuid.UUID]) -> dict[uuid.UUID, dict[str, int]]:
-    from sqlalchemy import func, select
-
     from app.models.agent import Agent
     from app.models.assignment import Assignment
     from app.models.integration import Integration
+    from sqlalchemy import func, select
 
     counts: dict[uuid.UUID, dict[str, int]] = {
         uid: {"agents": 0, "assignments": 0, "integrations": 0} for uid in user_ids
@@ -200,9 +197,8 @@ async def _owned_counts(db: Any, user_ids: list[uuid.UUID]) -> dict[uuid.UUID, d
 
 
 async def _groups_of(db: Any, user_ids: list[uuid.UUID]) -> dict[uuid.UUID, list[dict[str, str]]]:
-    from sqlalchemy import select
-
     from app.models.group import Group, GroupMember
+    from sqlalchemy import select
 
     groups: dict[uuid.UUID, list[dict[str, str]]] = {uid: [] for uid in user_ids}
     if not user_ids:
@@ -238,9 +234,8 @@ def _user_row(
 
 async def _resolve_users(db: Any, refs: list[str]) -> tuple[list[Any], list[dict[str, str]]]:
     """Accounts by id or email, in the order given; the unknown ones named."""
-    from sqlalchemy import func, select
-
     from app.models.user import User
+    from sqlalchemy import func, select
 
     found: list[Any] = []
     missing: list[dict[str, str]] = []
@@ -260,9 +255,8 @@ async def _resolve_users(db: Any, refs: list[str]) -> tuple[list[Any], list[dict
 
 async def deactivation_refusal(db: Any, user: Any, actor: Any) -> str | None:
     """Why the tools refuse to deactivate *user*, else ``None`` (the cascade adds its own)."""
-    from sqlalchemy import func, select
-
     from app.models.user import User, is_platform_admin
+    from sqlalchemy import func, select
 
     if user.id == actor.id:
         return "Cannot deactivate yourself"
@@ -319,10 +313,9 @@ def build_user_admin_tools(
         )
 
     async def _list_users(**args: Any) -> str:
-        from sqlalchemy import func, select
-
         from app.core.database import async_session
         from app.models.user import User
+        from sqlalchemy import func, select
 
         async with async_session() as db:
             if await _admin(db) is None:
@@ -370,12 +363,11 @@ def build_user_admin_tools(
             return _json({"total": total, "offset": offset, "next_offset": next_offset, "users": rows})
 
     async def _get_user(**args: Any) -> str:
-        from sqlalchemy import select
-
         from app.core.database import async_session
         from app.models.agent import Agent
         from app.models.assignment import Assignment
         from app.models.integration import Integration
+        from sqlalchemy import select
 
         async with async_session() as db:
             if await _admin(db) is None:
@@ -568,10 +560,9 @@ def build_user_admin_tools(
             return None
 
     async def _list_groups(**args: Any) -> str:
-        from sqlalchemy import func, or_, select
-
         from app.core.database import async_session
         from app.models.group import Group, GroupMember
+        from sqlalchemy import func, or_, select
 
         async with async_session() as db:
             if await _admin(db) is None:
@@ -611,11 +602,10 @@ def build_user_admin_tools(
             return _json({"total": total, "offset": offset, "next_offset": next_offset, "groups": groups})
 
     async def _get_group(**args: Any) -> str:
-        from sqlalchemy import func, select
-
         from app.core.database import async_session
         from app.models.group import GroupMember
         from app.models.user import User
+        from sqlalchemy import func, select
 
         async with async_session() as db:
             if await _admin(db) is None:
@@ -660,11 +650,10 @@ def build_user_admin_tools(
             )
 
     async def _change_members(args: dict[str, Any], *, add: bool) -> str:
-        from sqlalchemy import select
-
         from app.core.database import async_session
         from app.models.group import GroupMember
         from app.services.quota import invalidate_membership_quota_cache
+        from sqlalchemy import select
 
         refs = list(args.get("users") or [])
         if not refs or len(refs) > MAX_BATCH:
@@ -733,11 +722,10 @@ def build_user_admin_tools(
         return await _change_members(args, add=False)
 
     async def _list_review(**args: Any) -> str:
-        from sqlalchemy import select
-
         from app.core.database import async_session
         from app.models.user import User
         from app.models.user_deactivation import UserDeactivation
+        from sqlalchemy import select
 
         async with async_session() as db:
             if await _admin(db) is None:

@@ -678,7 +678,9 @@ def pinned_language(target: Any, language: str | None) -> str | None:
     return language if takes is True else None
 
 
-def _line_request(target, line: Line, voiceover: Any, lexicon: Any, level: str, reframe: Collection[str] = ()) -> _Request:
+def _line_request(
+    target, line: Line, voiceover: Any, lexicon: Any, level: str, reframe: Collection[str] = ()
+) -> _Request:
     from app.services.video_studio import lexicon as lexicons
 
     return _request(
@@ -813,7 +815,8 @@ def _remember(name: str, path: str) -> None:
 
 async def spoken_seconds(digest: str) -> float | None:
     """How long a narration already spoken under *digest* lasts (the take it plays); ``None`` when it was never spoken."""
-    from app.services.file_storage import FileNotFoundInStorageError, file_storage
+    from app.services.file_storage import (FileNotFoundInStorageError,
+                                           file_storage)
 
     name = await placed(digest)
     if name in _SECONDS:
@@ -881,7 +884,8 @@ async def spoken_cue_lengths(digest: str, texts: Sequence[str]) -> tuple[float, 
 
 async def fetch(name: str, out_path: str) -> bool:
     """Whether the take kept under *name* is in the cache: written to *out_path* when it is."""
-    from app.services.file_storage import FileNotFoundInStorageError, file_storage
+    from app.services.file_storage import (FileNotFoundInStorageError,
+                                           file_storage)
 
     try:
         await file_storage.download_to_path(name, out_path, missing_ok=True)
@@ -920,7 +924,8 @@ async def provider_lexicon(target, rules: Sequence[Any]) -> str:
     """
     import json
 
-    from app.services.file_storage import FileNotFoundInStorageError, file_storage
+    from app.services.file_storage import (FileNotFoundInStorageError,
+                                           file_storage)
 
     key, name = _lexicon_key(target, rules)
     if key in _LEXICON_IDS:
@@ -937,7 +942,9 @@ async def provider_lexicon(target, rules: Sequence[Any]) -> str:
             logger.debug("Provider lexicon id not read: %s", format_exception_message(exc))
             lexicon_id = ""
         if not lexicon_id:
-            lexicon_id = await target.provider.register_pronunciation_lexicon(f"xtm-one-{key.rsplit(':', 1)[-1]}", rules)
+            lexicon_id = await target.provider.register_pronunciation_lexicon(
+                f"xtm-one-{key.rsplit(':', 1)[-1]}", rules
+            )
             body = json.dumps({"id": lexicon_id, "rules": len(rules)}).encode("utf-8")
             try:
                 await file_storage.upload_to(body, name, "application/json")
@@ -1178,7 +1185,8 @@ async def prepare(
 async def preview_audio(digest: str) -> Path | None:
     """A spoken narration as a browser plays it (AAC), the take a render places (:func:`placed`), prepared once per take
     on local disk; ``None`` if never spoken."""
-    from app.services.file_storage import FileNotFoundInStorageError, file_storage
+    from app.services.file_storage import (FileNotFoundInStorageError,
+                                           file_storage)
     from app.services.video_studio import encoder
 
     name = await placed(digest)
@@ -1209,7 +1217,9 @@ async def preview_audio(digest: str) -> Path | None:
 
 def _trim_previews() -> None:
     try:
-        entries = sorted(((p.stat().st_mtime, p.stat().st_size, p) for p in _PREVIEW_DIR.glob("*.m4a")), key=lambda e: e[0])
+        entries = sorted(
+            ((p.stat().st_mtime, p.stat().st_size, p) for p in _PREVIEW_DIR.glob("*.m4a")), key=lambda e: e[0]
+        )
     except OSError:
         return
     total = sum(size for _mtime, size, _path in entries)

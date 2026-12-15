@@ -2,7 +2,6 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
-
 from app.api.v1.integration_catalog import PROVIDER_CATALOG
 from app.integrations.providers.notion import build_tools
 from app.services.integration_tools import _SafeIntegrationExecutor

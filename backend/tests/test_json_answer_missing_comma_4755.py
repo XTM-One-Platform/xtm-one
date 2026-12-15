@@ -16,16 +16,14 @@ import json
 from typing import Any
 
 from app.services.builtin_tools.handover import _schema_violation_line
-from app.services.structured_output import (
-    CORRECTIVE_CLEAN,
-    OUTPUT_INVALID_STOP_REASON,
-    deliver_json_answer_checked,
-    deliver_json_answer_with_contract,
-    insert_missing_commas,
-    json_syntax_corrective_message,
-    json_syntax_error,
-    lossless_json_payload,
-)
+from app.services.structured_output import (CORRECTIVE_CLEAN,
+                                            OUTPUT_INVALID_STOP_REASON,
+                                            deliver_json_answer_checked,
+                                            deliver_json_answer_with_contract,
+                                            insert_missing_commas,
+                                            json_syntax_corrective_message,
+                                            json_syntax_error,
+                                            lossless_json_payload)
 
 _SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -124,7 +122,8 @@ def test_the_comma_pass_keeps_strings_and_valid_json_as_written() -> None:
 def test_an_unfixable_syntax_error_is_reasked_with_the_decoder_position() -> None:
     """The #3811 answer: an unescaped quote no lossless fix can place."""
     from app.agents.builtin_agents import _EXPOSURE_BRIEFING_SCHEMA
-    from tests.test_assignment_run_json_contract_3811 import _BROKEN_ESCAPE, _VALID
+    from tests.test_assignment_run_json_contract_3811 import (_BROKEN_ESCAPE,
+                                                              _VALID)
 
     fixed = _VALID
     reprompt = _Reprompt(fixed)

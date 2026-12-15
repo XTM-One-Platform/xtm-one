@@ -14,18 +14,17 @@ import importlib.util
 import uuid
 from pathlib import Path
 
+import app.models  # noqa: F401 - registers every table on Base.metadata
 import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
-from sqlalchemy import select
-
-import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.models.group import Group, GroupMember
 from app.models.role import GroupRole, Role
 from app.models.user import User
 from app.services import capabilities as caps
 from app.services import ctem_access, ctem_groups
 from app.services.group_auto_join import join_auto_join_groups
+from sqlalchemy import select
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

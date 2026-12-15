@@ -17,7 +17,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-
 from app.services import orchestration_engine
 from app.services.orchestration_adapters import video_studio as adapters
 from app.services.video_studio import jobs, runners

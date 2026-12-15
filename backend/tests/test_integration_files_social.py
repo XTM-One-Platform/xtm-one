@@ -18,21 +18,17 @@ from email.policy import default as _default_policy
 
 import httpx
 import pytest
-from PIL import Image
-
 from app.integrations import file_delivery
-from app.integrations.providers import bluesky, facebook, linkedin, social_media, x
+from app.integrations.providers import (bluesky, facebook, linkedin,
+                                        social_media, x)
 from app.integrations.providers.social_media import mp4_geometry
 from app.llm.base import FileRef
 from app.services.integration_tools import _SafeIntegrationExecutor
 from app.tools.base import FileContext
-from tests.integration_file_fakes import (
-    HOSTILE_FILE_NAMES,
-    RecordingPersist,
-    assert_name_only_inside,
-    call,
-    fake_api,
-)
+from PIL import Image
+from tests.integration_file_fakes import (HOSTILE_FILE_NAMES, RecordingPersist,
+                                          assert_name_only_inside, call,
+                                          fake_api)
 
 
 def _png(width: int = 4, height: int = 3, color: tuple[int, int, int] = (15, 188, 255)) -> bytes:
@@ -176,7 +172,9 @@ def test_mp4_geometry_reads_the_track_size_and_the_duration():
 
 @pytest.mark.asyncio
 async def test_a_media_download_stops_at_its_cap_and_keeps_the_link():
-    with fake_api(lambda r: httpx.Response(200, content=b"x" * (2 * 1024 * 1024), headers={"content-type": "video/mp4"})):
+    with fake_api(
+        lambda r: httpx.Response(200, content=b"x" * (2 * 1024 * 1024), headers={"content-type": "video/mp4"})
+    ):
         answer = await social_media.fetch_public_media(
             "https://cdn.example.com/v.mp4", source="X", max_bytes=1024 * 1024
         )
@@ -261,9 +259,7 @@ def _linkedin(request: httpx.Request) -> httpx.Response:
     if path == "/rest/images" and "action=initializeUpload" in url:
         n = len(_linkedin.images)  # type: ignore[attr-defined]
         _linkedin.images.append(n)  # type: ignore[attr-defined]
-        return httpx.Response(
-            200, json={"value": {"uploadUrl": f"{_LI_UPLOAD}/img{n}", "image": f"urn:li:image:I{n}"}}
-        )
+        return httpx.Response(200, json={"value": {"uploadUrl": f"{_LI_UPLOAD}/img{n}", "image": f"urn:li:image:I{n}"}})
     if path == "/rest/documents" and "action=initializeUpload" in url:
         return httpx.Response(200, json={"value": {"uploadUrl": f"{_LI_UPLOAD}/doc", "document": "urn:li:document:D1"}})
     if path == "/rest/videos" and "action=initializeUpload" in url:
@@ -411,9 +407,7 @@ _LI_POST = {
     "visibility": "PUBLIC",
     "lifecycleState": "PUBLISHED",
     "publishedAt": 1759000000000,
-    "content": {
-        "multiImage": {"images": [{"id": "urn:li:image:A", "altText": "Front"}, {"id": "urn:li:image:B"}]}
-    },
+    "content": {"multiImage": {"images": [{"id": "urn:li:image:A", "altText": "Front"}, {"id": "urn:li:image:B"}]}},
 }
 _LI_CDN = "https://media.licdn.com/dms/image/A/image-shrink_1280/0/1?e=1&t=sig"
 
@@ -787,9 +781,7 @@ async def test_facebook_publishes_a_video_on_graph_video(facebook_api):
     ctx, ids = _context((_mp4(), "clip.mp4", "video/mp4"))
     executor = _executor(facebook.build_tools, _FB_TOKEN, ctx=ctx)
     with fake_api(facebook_api) as sent:
-        result = await call(
-            executor, "create_facebook_post", message="Watch", media_file_ids=ids, media_title="Demo"
-        )
+        result = await call(executor, "create_facebook_post", message="Watch", media_file_ids=ids, media_title="Demo")
     assert not result.is_error, result.content
     fields = _form(next(r for r in sent if r.url.host == "graph-video.facebook.com"))
     assert fields["description"] == b"Watch"
@@ -830,10 +822,17 @@ _FB_POST = {
                 "type": "album",
                 "subattachments": {
                     "data": [
-                        {"type": "photo", "media": {"image": {"src": _FB_PHOTO}}, "url": "https://www.facebook.com/photo/1"},
+                        {
+                            "type": "photo",
+                            "media": {"image": {"src": _FB_PHOTO}},
+                            "url": "https://www.facebook.com/photo/1",
+                        },
                         {
                             "type": "video_inline",
-                            "media": {"image": {"src": "https://scontent.xx.fbcdn.net/poster.jpg"}, "source": _FB_VIDEO},
+                            "media": {
+                                "image": {"src": "https://scontent.xx.fbcdn.net/poster.jpg"},
+                                "source": _FB_VIDEO,
+                            },
                             "url": "https://www.facebook.com/video/2",
                         },
                     ]
@@ -946,7 +945,11 @@ def _bluesky(request: httpx.Request) -> httpx.Response:
             json={
                 "id": "did:plc:other",
                 "service": [
-                    {"id": "#atproto_pds", "type": "AtprotoPersonalDataServer", "serviceEndpoint": "https://pds.example.com"}
+                    {
+                        "id": "#atproto_pds",
+                        "type": "AtprotoPersonalDataServer",
+                        "serviceEndpoint": "https://pds.example.com",
+                    }
                 ],
             },
         )
@@ -1130,7 +1133,9 @@ async def test_bluesky_refuses_a_did_document_naming_an_internal_pds(real_outbou
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("did", ["did:web:intranet.example", "did:web:metadata.example", "did:web:intranet.example%3A8443"])
+@pytest.mark.parametrize(
+    "did", ["did:web:intranet.example", "did:web:metadata.example", "did:web:intranet.example%3A8443"]
+)
 async def test_bluesky_never_requests_the_did_document_of_an_internal_did_web_host(real_outbound_policy, did):
     responder = _bluesky_author(did, _pds_document(did, "https://pds.example.com"))
     result, hosts, persist = await _download_bluesky(responder, did)
@@ -1250,11 +1255,15 @@ async def test_linkedin_refuses_an_upload_url_off_the_public_internet(real_outbo
     assert all(r.url.host != "169.254.169.254" for r in sent)
     assert not any(r.url.path == "/rest/posts" for r in sent)
 
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("hops", "checked"),
     [
-        (["https://cdn.example.com/a", "https://pds.internal.corp/b"], ["https://cdn.example.com/a", "https://pds.internal.corp/b"]),
+        (
+            ["https://cdn.example.com/a", "https://pds.internal.corp/b"],
+            ["https://cdn.example.com/a", "https://pds.internal.corp/b"],
+        ),
         (
             ["https://pds.internal.corp/a", "https://cdn.example.com/b", "https://pds.internal.corp/c"],
             ["https://cdn.example.com/b", "https://pds.internal.corp/c"],
@@ -1271,7 +1280,9 @@ async def test_a_redirect_back_to_the_trusted_origin_is_checked(_no_waits_and_pu
         return httpx.Response(200, content=b"blob")
 
     with fake_api(responder) as sent:
-        answer = await social_media.fetch_public_media(hops[0], source="Bluesky", trusted_origin="https://pds.internal.corp")
+        answer = await social_media.fetch_public_media(
+            hops[0], source="Bluesky", trusted_origin="https://pds.internal.corp"
+        )
     assert isinstance(answer, str) and _refused(answer)
     # fetch_file checks a redirect target and the hop check then sees the same request.
     assert list(dict.fromkeys(_no_waits_and_public_urls)) == checked
@@ -1312,10 +1323,22 @@ async def test_bluesky_never_trusts_the_configured_pds_for_another_author(real_o
 #: Each provider's post tool: builder, token, tool, its arguments, and the
 #: request (URL fragment, status, body) that fails for the error case.
 _POSTS = {
-    "linkedin": (linkedin.build_tools, "tok||personal||", "create_linkedin_post", {"text": "x"}, ("action=initializeUpload", 500, None)),
+    "linkedin": (
+        linkedin.build_tools,
+        "tok||personal||",
+        "create_linkedin_post",
+        {"text": "x"},
+        ("action=initializeUpload", 500, None),
+    ),
     "x": (x.build_tools, "xtok", "create_x_tweet", {"text": "x"}, ("/initialize", 500, None)),
     "facebook": (facebook.build_tools, _FB_TOKEN, "create_facebook_post", {"message": "x"}, ("/photos", 500, None)),
-    "bluesky": (bluesky.build_tools, "me.bsky.social||pw", "create_bluesky_post", {"text": "x"}, ("uploadBlob", 200, {})),
+    "bluesky": (
+        bluesky.build_tools,
+        "me.bsky.social||pw",
+        "create_bluesky_post",
+        {"text": "x"},
+        ("uploadBlob", 200, {}),
+    ),
 }
 _POST_APIS = {"linkedin": _linkedin, "x": _x, "facebook": _facebook, "bluesky": _bluesky}
 

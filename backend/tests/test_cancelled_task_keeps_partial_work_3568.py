@@ -21,11 +21,11 @@ from typing import Any, cast
 from unittest.mock import AsyncMock, patch
 
 import pytest
-
 from app.llm.base import ChatMessage
 from app.services import assignment_engine as engine
-from app.services import background_checkpoint, sub_agent
+from app.services import background_checkpoint
 from app.services import platform_events as pe
+from app.services import sub_agent
 from app.tools.base import ToolCall
 
 ANSWER = "Converted rules 1 and 2; rule 3 still to do."

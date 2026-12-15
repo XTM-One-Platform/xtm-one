@@ -6,34 +6,20 @@ makes the experiment stale; what level 4 cannot run yet is stated."""
 from __future__ import annotations
 
 import pytest
-from sqlalchemy import select
-
 from app.models.agent import Agent
 from app.models.agent_skill import AgentSkill
 from app.models.assignment import Assignment
-from app.models.health_experiment import (
-    STATUS_COMPLETED,
-    STATUS_RUNNING,
-    STATUS_SKIPPED,
-    STATUS_STALE,
-    HealthExperiment,
-)
-from app.services.health import (
-    experiments,
-    quality_deps,
-    text_kinds,  # noqa: F401 - registers the kinds under test
-)
+from app.models.health_experiment import (STATUS_COMPLETED, STATUS_RUNNING,
+                                          STATUS_SKIPPED, STATUS_STALE,
+                                          HealthExperiment)
+from app.services.health import \
+    text_kinds  # noqa: F401 - registers the kinds under test
+from app.services.health import experiments, quality_deps
 from app.services.health.variants import VariantError
-from tests.health_experiment_helpers import (
-    PERSONA,
-    PROMPT,
-    SKILL,
-    VARIANT,
-    Deps,
-    draft_variant,
-    run_experiment,
-    seed,
-)
+from sqlalchemy import select
+from tests.health_experiment_helpers import (PERSONA, PROMPT, SKILL, VARIANT,
+                                             Deps, draft_variant,
+                                             run_experiment, seed)
 from tests.test_provisioning_postgres import _temp_database
 
 pytestmark = pytest.mark.integration
@@ -108,7 +94,9 @@ async def test_an_assignment_prompt_variant_is_not_measured_yet(monkeypatch):
     async with _temp_database("ce_prompt") as sessions, sessions() as db:
         agent, _skill, assignment, _experimenter, finding = await seed(db)
         with pytest.raises(VariantError):
-            await draft_variant(db, agent, finding, change_type="assignment_prompt", target_id=assignment.id, text="No placeholder.")
+            await draft_variant(
+                db, agent, finding, change_type="assignment_prompt", target_id=assignment.id, text="No placeholder."
+            )
         experiment, _ = await draft_variant(
             db, agent, finding, change_type="assignment_prompt", target_id=assignment.id, text=PROMPT + " Be brief."
         )
@@ -140,7 +128,9 @@ async def test_a_skill_variant_needs_managers_who_read_the_agent_s_chats(monkeyp
     Deps(monkeypatch)
     async with _temp_database(f"ce_skill_managers_{case}") as sessions, sessions() as db:
         agent, skill, _assignment, _experimenter, finding = await seed(db)
-        other = User(id=uuid.uuid4(), email=f"ce-other-{uuid.uuid4().hex[:8]}@example.com", full_name="CE", hashed_password="x")
+        other = User(
+            id=uuid.uuid4(), email=f"ce-other-{uuid.uuid4().hex[:8]}@example.com", full_name="CE", hashed_password="x"
+        )
         db.add(other)
         await db.flush()
         if case == "company_managed":
@@ -162,4 +152,6 @@ async def test_a_skill_variant_needs_managers_who_read_the_agent_s_chats(monkeyp
             assert experiment.target_id == skill.id
         else:
             with pytest.raises(ExperimentError, match="only the agent's conversation readers manage"):
-                await draft_variant(db, agent, finding, change_type="skill", target_id=skill.id, text=SKILL + " Quote it.")
+                await draft_variant(
+                    db, agent, finding, change_type="skill", target_id=skill.id, text=SKILL + " Quote it."
+                )

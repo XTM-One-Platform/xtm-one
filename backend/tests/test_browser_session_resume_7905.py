@@ -12,7 +12,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-
 from app.services import browser_tool
 
 LAB = "http://10.42.3.17:3000"

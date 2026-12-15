@@ -26,18 +26,14 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from sqlalchemy import func, or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.utils import safe_uuid
 from app.models.audit_log import AuditLog
-from app.services.platform_insights.scope import (
-    InsightRefusedError,
-    InsightScope,
-    as_list,
-    parse_instant,
-    resolve_period,
-)
+from app.services.platform_insights.scope import (InsightRefusedError,
+                                                  InsightScope, as_list,
+                                                  parse_instant,
+                                                  resolve_period)
+from sqlalchemy import func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 MAX_LIMIT = 200
 DEFAULT_LIMIT = 50
@@ -141,14 +137,18 @@ async def query_audit_log(db: AsyncSession, scope: InsightScope, args: dict[str,
 
     total = int(await db.scalar(select(func.count(AuditLog.id)).where(*clauses)) or 0)
     rows = (
-        await db.execute(
-            select(AuditLog)
-            .where(*clauses)
-            .order_by(AuditLog.created_at.desc(), AuditLog.id)
-            .offset(offset)
-            .limit(limit)
+        (
+            await db.execute(
+                select(AuditLog)
+                .where(*clauses)
+                .order_by(AuditLog.created_at.desc(), AuditLog.id)
+                .offset(offset)
+                .limit(limit)
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     entries = []
     for row in rows:
         details, cut = _details(row.details)

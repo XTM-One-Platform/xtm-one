@@ -29,7 +29,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from app.services.video_studio.render_checks import BRIGHTNESS_DIP, WARN, Finding, clock
+from app.services.video_studio.render_checks import (BRIGHTNESS_DIP, WARN,
+                                                     Finding, clock)
 
 #: A frame whose mean luma falls under this share of the reference (the frame LOOKBACK_SECONDS before) is dimmed:
 #: the eye reads 30 % darker over half a second as the picture going dark, not as the content changing.

@@ -13,18 +13,19 @@ import uuid
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
-import pytest
-from fastapi import HTTPException
-from sqlalchemy.dialects import postgresql
-
 import app.services.builtin_tools.traces as traces_module
+import pytest
 from app.api.v1.chat import _agent_switch_payload
 from app.channels.base import artifact_markers
 from app.services import conversation_continuity as continuity
-from app.services.builtin_tools.conversation_history import build_conversation_history_tools
+from app.services.builtin_tools.conversation_history import \
+    build_conversation_history_tools
 from app.services.mention_dispatch import ANSWERED_BY_KEY, MENTION_FAILED_KEY
-from app.services.tracing.read_store import daily_stats_visible_filter, trace_visible_query
+from app.services.tracing.read_store import (daily_stats_visible_filter,
+                                             trace_visible_query)
 from app.tools.base import ToolCall
+from fastapi import HTTPException
+from sqlalchemy.dialects import postgresql
 
 A, B = uuid.uuid4(), uuid.uuid4()
 

@@ -31,9 +31,7 @@ from typing import Any
 # These are used when the agent is chatting via web or when no channel
 # context is present.
 OUTPUT_FORMAT_PROMPTS: dict[str, str] = {
-    "markdown": (
-        "Format your responses using standard Markdown (headings, bold, italic, lists, code blocks, links)."
-    ),
+    "markdown": ("Format your responses using standard Markdown (headings, bold, italic, lists, code blocks, links)."),
     "html": (
         "Format your responses using HTML markup. "
         "Use semantic elements (h1–h6, p, ul/ol, code, a, strong, em) "
@@ -218,7 +216,8 @@ def output_schema_problem(value: object) -> tuple[dict[str, Any] | None, str | N
         if problem is None and size > CALL_OUTPUT_SCHEMA_MAX_BYTES:
             problem = f"it is {size:,} bytes, over the {CALL_OUTPUT_SCHEMA_MAX_BYTES:,}-byte limit"
     if problem is None:
-        from jsonschema import Draft7Validator, SchemaError  # type: ignore[import-untyped]
+        from jsonschema import (  # type: ignore[import-untyped]
+            Draft7Validator, SchemaError)
 
         try:
             Draft7Validator.check_schema(value)
@@ -353,12 +352,7 @@ def build_output_format_prompt(
     if platform and platform in CHANNEL_FORMAT_OVERRIDES:
         if schema_section:
             # Schema instructions take priority; append channel formatting hints
-            return (
-                "\n── Output Format ──\n"
-                + schema_section
-                + "\n\n"
-                + CHANNEL_FORMAT_OVERRIDES[platform]
-            )
+            return "\n── Output Format ──\n" + schema_section + "\n\n" + CHANNEL_FORMAT_OVERRIDES[platform]
         return "\n── Output Format ──\n" + CHANNEL_FORMAT_OVERRIDES[platform]
 
     # JSON with schema (no channel override)

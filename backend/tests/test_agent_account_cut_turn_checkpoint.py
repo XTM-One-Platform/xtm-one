@@ -14,7 +14,6 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
-
 from app.core import worker_shutdown
 from app.core.shutdown_finalizers import BACKGROUND_TURN_CANCEL_MESSAGE
 from app.llm.base import ChatMessage
@@ -330,9 +329,10 @@ async def test_a_turn_cut_after_a_tool_send_before_its_answer_is_resumed_once_an
     replay = await cut_turn_checkpoint.load("acc-1", _event())
     assert replay.replayed_calls == 1
     cut = await cut_turn_checkpoint.cut_trace("acc-1", _event())
-    assert cut_turn_checkpoint.trace_meta("acc-1", _event(), replay, cut_trace_id=cut)["resumed_from"][
-        "trace_id"
-    ] == "cut-trace-1"
+    assert (
+        cut_turn_checkpoint.trace_meta("acc-1", _event(), replay, cut_trace_id=cut)["resumed_from"]["trace_id"]
+        == "cut-trace-1"
+    )
 
 
 async def test_a_turn_cut_after_it_acted_says_why_it_is_not_resumed(trace_env, monkeypatch):

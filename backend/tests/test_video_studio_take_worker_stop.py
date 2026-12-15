@@ -17,8 +17,8 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-
-from app.models.video_studio import JOB_CANCELLED, JOB_FAILED, JOB_PENDING, JOB_RUNNING, VideoTake
+from app.models.video_studio import (JOB_CANCELLED, JOB_FAILED, JOB_PENDING,
+                                     JOB_RUNNING, VideoTake)
 from app.services import orchestration_engine, orchestration_reconciler
 from app.services.orchestration_adapters import video_studio as adapters
 from app.services.orchestration_engine import LeaseExpiry

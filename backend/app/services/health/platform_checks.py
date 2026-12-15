@@ -86,18 +86,12 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
+from app.core.docs_links import docs_url
+from app.services.health.engine import (Check, CheckResult, apply_grace,
+                                        close_out, in_startup_grace,
+                                        register_check)
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.core.docs_links import docs_url
-from app.services.health.engine import (
-    Check,
-    CheckResult,
-    apply_grace,
-    close_out,
-    in_startup_grace,
-    register_check,
-)
 
 MODULE = "xtm_one"
 #: How often the platform checks run (section 3, "Scheduling": aligned on the registration heartbeat).
@@ -275,7 +269,8 @@ async def smtp(db: AsyncSession, now: datetime) -> list[CheckResult]:
 
 async def hub_registration(db: AsyncSession, now: datetime) -> list[CheckResult]:
     """XTM Hub is not registered, or its registration lost connectivity or needs registering again."""
-    from app.models.xtm_hub_registration import STATUS_REGISTERED, XtmHubRegistration
+    from app.models.xtm_hub_registration import (STATUS_REGISTERED,
+                                                 XtmHubRegistration)
 
     status = (await db.execute(select(XtmHubRegistration.status).limit(1))).scalar_one_or_none()
     return [
@@ -875,9 +870,8 @@ async def ctem_source_unresolved(db: AsyncSession, now: datetime) -> list[CheckR
     of at least :data:`UNRESOLVED_SOURCE_MIN_SIGNALS` signals fails. One result per source read; a
     source with no signal in the window closes out.
     """
-    from sqlalchemy import and_, case
-
     from app.models.ctem_signal import CtemSignal
+    from sqlalchemy import and_, case
 
     check_id = "xtm_one.ctem_source_unresolved"
     unresolved = and_(

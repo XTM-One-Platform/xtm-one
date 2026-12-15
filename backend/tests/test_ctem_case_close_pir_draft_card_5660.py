@@ -18,7 +18,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.agents.builtin_agents import BUILTIN_ASSIGNMENTS
 from app.agents.gate_answered import GATE_ANSWERED
 from app.agents.opencti_pir_desk import DRAFT_APPROVAL_PREFIX, ORCHESTRATOR

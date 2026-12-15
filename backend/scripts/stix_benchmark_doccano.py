@@ -22,7 +22,9 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from datetime import UTC, datetime
 
-from app.services.stix_extraction.bundle import ExtractedObject, ExtractedRelation, build_bundle
+from app.services.stix_extraction.bundle import (ExtractedObject,
+                                                 ExtractedRelation,
+                                                 build_bundle)
 from app.services.stix_extraction.grounding import surface_key
 from app.services.stix_extraction.iocs import refang
 from app.services.stix_extraction.ontology import resolve_relation
@@ -82,8 +84,20 @@ _LABEL_KINDS: dict[str, str] = {
 }
 
 _VALUE_KINDS = frozenset(
-    {"md5", "sha1", "sha256", "sha512", "domain-name", "ipv4-addr", "ipv6-addr", "url",
-     "email-addr", "windows-registry-key", "cve", "attack-pattern-id"}
+    {
+        "md5",
+        "sha1",
+        "sha256",
+        "sha512",
+        "domain-name",
+        "ipv4-addr",
+        "ipv6-addr",
+        "url",
+        "email-addr",
+        "windows-registry-key",
+        "cve",
+        "attack-pattern-id",
+    }
 )
 
 

@@ -11,15 +11,16 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.config import settings
-from app.models.health_check import STATUS_OPEN, STATUS_RESOLVED, HealthCheckFinding
+from app.models.health_check import (STATUS_OPEN, STATUS_RESOLVED,
+                                     HealthCheckFinding)
 from app.models.platform_health_snapshot import PlatformHealthSnapshot
 from app.models.platform_registration import PlatformRegistration
-from app.services.health import engine, openaev_checks, opencti_checks, platform_checks
+from app.services.health import (engine, openaev_checks, opencti_checks,
+                                 platform_checks)
 from app.services.health.snapshots import read_snapshot
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 from tests.test_provisioning_postgres import _temp_database
 
 pytestmark = pytest.mark.integration

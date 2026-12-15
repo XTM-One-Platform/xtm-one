@@ -41,22 +41,17 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
-from sqlalchemy import func, or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import get_current_user, get_db, require_ai_enabled
-from app.api.v1.helpers import (
-    fleet_operations_filter,
-    parse_path_id,
-    resolve_list_ownership,
-    workspace_filter,
-)
+from app.api.v1.helpers import (fleet_operations_filter, parse_path_id,
+                                resolve_list_ownership, workspace_filter)
 from app.models.user import User
 from app.models.workset import Workset
 from app.services.ownership_scope import ownership_clause
 from app.services.visibility import SegmentCounts, Visibility, segment_counts
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel
+from sqlalchemy import func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 router = APIRouter()
 
@@ -114,11 +109,7 @@ def _assert_writable(workset: Workset, user: User, action: str) -> None:
 
 async def _load(db: AsyncSession, user: User, workset_id: str) -> Workset:
     parsed = parse_path_id(workset_id, not_found_detail="Workset not found")
-    row = (
-        await db.execute(
-            select(Workset).where(Workset.id == parsed, _visible(user))
-        )
-    ).scalar_one_or_none()
+    row = (await db.execute(select(Workset).where(Workset.id == parsed, _visible(user)))).scalar_one_or_none()
     if row is None:
         raise HTTPException(status_code=404, detail="Workset not found")
     return row
@@ -148,27 +139,13 @@ def _serialize(workset: Workset) -> dict:
         "auto_calls_used": workset.auto_calls_used,
         "declared_total": workset.declared_total,
         "declared_total_source": workset.declared_total_source,
-        "sealed_at": (
-            workset.sealed_at.isoformat() if workset.sealed_at else None
-        ),
-        "watermark_at": (
-            workset.watermark_at.isoformat() if workset.watermark_at else None
-        ),
-        "last_progress_at": (
-            workset.last_progress_at.isoformat()
-            if workset.last_progress_at
-            else None
-        ),
-        "expires_at": (
-            workset.expires_at.isoformat() if workset.expires_at else None
-        ),
-        "resolved_at": (
-            workset.resolved_at.isoformat() if workset.resolved_at else None
-        ),
+        "sealed_at": (workset.sealed_at.isoformat() if workset.sealed_at else None),
+        "watermark_at": (workset.watermark_at.isoformat() if workset.watermark_at else None),
+        "last_progress_at": (workset.last_progress_at.isoformat() if workset.last_progress_at else None),
+        "expires_at": (workset.expires_at.isoformat() if workset.expires_at else None),
+        "resolved_at": (workset.resolved_at.isoformat() if workset.resolved_at else None),
         "is_company_managed": workset.is_company_managed,
-        "owner_agent_id": (
-            str(workset.owner_agent_id) if workset.owner_agent_id else None
-        ),
+        "owner_agent_id": (str(workset.owner_agent_id) if workset.owner_agent_id else None),
         "created_at": workset.created_at.isoformat(),
         "updated_at": workset.updated_at.isoformat(),
     }

@@ -18,7 +18,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services.assignment_engine import _apply_approval_decisions
 
 

@@ -44,9 +44,6 @@ from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from fastapi import HTTPException
-from sqlalchemy import select
-
 from app.core.database import async_session
 from app.core.redis import redis_client
 from app.core.security import timing_safe_str_eq
@@ -56,22 +53,21 @@ from app.models.assignment import Assignment
 from app.models.integration import Integration
 from app.services.agentic_gate import refusal_code
 from app.services.assignment_engine import trigger_or_queue_assignment
-from app.services.assignment_pause import AssignmentOwnerDeactivatedError, owner_not_deactivated
+from app.services.assignment_pause import (AssignmentOwnerDeactivatedError,
+                                           owner_not_deactivated)
 from app.services.integration_credentials import agent_acting_user_id
-from app.services.integration_event_filters import (
-    event_filter_reason,
-    record_filtered_events,
-    trigger_filter,
-    without_filter_signals,
-)
+from app.services.integration_event_filters import (event_filter_reason,
+                                                    record_filtered_events,
+                                                    trigger_filter,
+                                                    without_filter_signals)
 from app.services.integration_user_credentials import reader_clause
-from app.services.slack_events import SEEN_SET_TTL_SECONDS, claim_seen, release_seen
+from app.services.slack_events import (SEEN_SET_TTL_SECONDS, claim_seen,
+                                       release_seen)
 from app.services.trigger_integration_access import (
-    TriggerIntegrationVisibility,
-    assignment_acting_user_id,
-    log_unseen_trigger_integration,
-    trigger_integration_id,
-)
+    TriggerIntegrationVisibility, assignment_acting_user_id,
+    log_unseen_trigger_integration, trigger_integration_id)
+from fastapi import HTTPException
+from sqlalchemy import select
 
 logger = logging.getLogger(__name__)
 
@@ -101,7 +97,11 @@ def _signatures(headers: Mapping[str, str]) -> list[str]:
     found: list[str] = []
     for name, value in headers.items():
         lowered = name.lower()
-        if lowered.startswith(_SIGNATURE_HEADER_PREFIX) and lowered[len(_SIGNATURE_HEADER_PREFIX) :].isdigit() and value:
+        if (
+            lowered.startswith(_SIGNATURE_HEADER_PREFIX)
+            and lowered[len(_SIGNATURE_HEADER_PREFIX) :].isdigit()
+            and value
+        ):
             found.append(value.strip())
     return found[:_MAX_SIGNATURES]
 
@@ -236,7 +236,9 @@ async def provider_assignments(db, integration_id: str, provider: str, events: A
             continue
         acting = agent_acting_user_id(agent)
         if acting not in readable:
-            row = await db.execute(select(Integration.id).where(Integration.id == integration_id, reader_clause(acting)))
+            row = await db.execute(
+                select(Integration.id).where(Integration.id == integration_id, reader_clause(acting))
+            )
             readable[acting] = row.scalar_one_or_none() is not None
         if not readable[acting]:
             continue
@@ -259,7 +261,9 @@ async def dispatch_connect_delivery(integration_id: str, extra: Mapping[str, Any
             reason="not a DocuSign Connect envelope delivery (JSON, REST v2.1, with the envelope data and recipients)",
         )
     if delivery_too_old(payload):
-        logger.info("DocuSign Connect delivery for integration %s older than the replay window: ignored", integration_id)
+        logger.info(
+            "DocuSign Connect delivery for integration %s older than the replay window: ignored", integration_id
+        )
         return _answer("ignored", reason="delivery older than the replay window")
     environment = str(extra.get("environment") or "production").strip().lower() or "production"
     redis = await redis_client()
@@ -314,6 +318,9 @@ async def dispatch_connect_delivery(integration_id: str, extra: Mapping[str, Any
     for assignment_id, count in filtered.items():
         await record_filtered_events(assignment_id, count)
     logger.info(
-        "DocuSign Connect delivery for integration %s (%s): %d run(s)", integration_id, payload.get("event"), len(triggered)
+        "DocuSign Connect delivery for integration %s (%s): %d run(s)",
+        integration_id,
+        payload.get("event"),
+        len(triggered),
     )
     return _answer("ok", triggered)

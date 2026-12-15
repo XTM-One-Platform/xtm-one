@@ -14,10 +14,8 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
-from app.models.platform_registration import (
-    HEARTBEAT_HEALTHY_WINDOW,
-    PlatformRegistration,
-)
+from app.models.platform_registration import (HEARTBEAT_HEALTHY_WINDOW,
+                                              PlatformRegistration)
 
 
 def _reg(**overrides) -> PlatformRegistration:

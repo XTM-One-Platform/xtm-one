@@ -20,14 +20,9 @@ import uuid
 from contextlib import nullcontext
 
 import pytest
-
-from app.a2a.providers import (
-    ENTRA_A2A_PROVIDER,
-    OAUTH_A2A_PROVIDER,
-    binds_a2a,
-    bound_integration_ids,
-    inbound_integration_ids,
-)
+from app.a2a.providers import (ENTRA_A2A_PROVIDER, OAUTH_A2A_PROVIDER,
+                               binds_a2a, bound_integration_ids,
+                               inbound_integration_ids)
 from app.models.a2a import DIRECTION_INBOUND, DIRECTION_OUTBOUND
 from app.models.agent import Agent
 
@@ -104,9 +99,7 @@ class TestDirectionGatesExposure:
         # call another. Exposure must follow only the inbound half.
         inbound, outbound = uuid.uuid4(), uuid.uuid4()
         agent = _agent_binding(oauth_a2a=inbound, entra_a2a=outbound)
-        session = _FakeSession(
-            {inbound: DIRECTION_INBOUND, outbound: DIRECTION_OUTBOUND}
-        )
+        session = _FakeSession({inbound: DIRECTION_INBOUND, outbound: DIRECTION_OUTBOUND})
         assert binds_a2a(session, agent) is True
         assert inbound_integration_ids(session, agent) == [inbound]
 
@@ -156,6 +149,4 @@ class TestHookCallSitesResolveDirection:
 
         for fn in (hooks._sync_new_agent_exposure, hooks._sync_implicit_exposure):
             src = inspect.getsource(fn)
-            assert "binds_a2a(session, agent)" in src, (
-                f"{fn.__name__} must resolve direction, not provider membership"
-            )
+            assert "binds_a2a(session, agent)" in src, f"{fn.__name__} must resolve direction, not provider membership"

@@ -36,13 +36,10 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.core.utils import format_exception_message
-from app.services.inventory.connectors.microsoft import (
-    REASON_NO_TOKEN,
-    REASON_NOT_CONNECTED,
-    EndpointRead,
-    _text,
-    has_credential,
-)
+from app.services.inventory.connectors.microsoft import (REASON_NO_TOKEN,
+                                                         REASON_NOT_CONNECTED,
+                                                         EndpointRead, _text,
+                                                         has_credential)
 
 logger = logging.getLogger(__name__)
 

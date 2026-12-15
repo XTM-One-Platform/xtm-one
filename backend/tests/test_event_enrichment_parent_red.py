@@ -10,7 +10,6 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.integrations.providers.github import _common as gh_common
 from app.integrations.providers.github import event_enrichment as gh_enrichment
 from app.services.integration_event_filters import payload_filter_reason

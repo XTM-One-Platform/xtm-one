@@ -38,10 +38,9 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
+from app.models.sandbox_copy import SOURCE_AGENT, SOURCE_FLOW, SandboxCopy
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.sandbox_copy import SOURCE_AGENT, SOURCE_FLOW, SandboxCopy
 
 logger = logging.getLogger(__name__)
 
@@ -106,7 +105,8 @@ async def _copy_agent(db: AsyncSession, source_id: uuid.UUID, overrides: Sandbox
     from app.core.utils import fit_copy_name
     from app.models.agent import Agent
     from app.models.agent_copy import build_agent_copy_kwargs
-    from app.services.agent_config_versioning import seed_initial_agent_versions
+    from app.services.agent_config_versioning import \
+        seed_initial_agent_versions
 
     source = await db.get(Agent, source_id)
     if source is None or source.is_sandbox:

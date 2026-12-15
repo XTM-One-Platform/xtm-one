@@ -16,7 +16,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.llm.base import FileRef
 from app.models.video_studio import JOB_READY, VideoRender
 from app.services.builtin_tools import video_studio as tool

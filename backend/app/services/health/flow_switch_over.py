@@ -32,31 +32,22 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.assignment import Assignment, AssignmentRun
 from app.models.flow import FLOW_STATUS_ACTIVE, FLOW_STATUS_DRAFT, Flow
 from app.models.flow_run import FlowRun
-from app.models.flow_shadow import (
-    SHADOW_STATUS_CANCELLED,
-    SHADOW_STATUS_KEPT,
-    SHADOW_STATUS_REGRESSION_KEPT,
-    SHADOW_STATUS_ROLLED_BACK,
-    SHADOW_STATUS_WATCHING,
-    FlowShadow,
-)
+from app.models.flow_shadow import (SHADOW_STATUS_CANCELLED,
+                                    SHADOW_STATUS_KEPT,
+                                    SHADOW_STATUS_REGRESSION_KEPT,
+                                    SHADOW_STATUS_ROLLED_BACK,
+                                    SHADOW_STATUS_WATCHING, FlowShadow)
 from app.services.health.flow_comparison import TRACE_WINDOW_SLACK
 from app.services.health.flow_lab import trigger_takeover_refusal
-from app.services.health.flow_shadow import (
-    SUCCESS_MARGIN,
-    ShadowVerdict,
-    _close,
-    _locked,
-    _pct,
-    _set_proposal_status,
-    shadow_durations,
-)
+from app.services.health.flow_shadow import (SUCCESS_MARGIN, ShadowVerdict,
+                                             _close, _locked, _pct,
+                                             _set_proposal_status,
+                                             shadow_durations)
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -71,6 +62,7 @@ WATCH_LAST_RUNS = 20
 WATCH_MIN_RUNS = 5
 FAILURE_SPIKE_RATE = 0.05
 COST_DRIFT = 0.20
+
 
 @dataclass(frozen=True, slots=True)
 class LiveMetrics:
@@ -193,7 +185,16 @@ async def _anchor_user_id(db: AsyncSession, *candidates: uuid.UUID | None) -> uu
     return next((c for c in wanted if c in found), None)
 
 
-async def _audit(db: AsyncSession, *, anchor: uuid.UUID | None, action: str, entity: Any, entity_type: str, summary: str, details: dict) -> None:
+async def _audit(
+    db: AsyncSession,
+    *,
+    anchor: uuid.UUID | None,
+    action: str,
+    entity: Any,
+    entity_type: str,
+    summary: str,
+    details: dict,
+) -> None:
     from app.services.audit import log_system_audit
 
     if anchor is None:
@@ -221,7 +222,8 @@ async def materialize_flow(db: AsyncSession, shadow: FlowShadow, assignment: Ass
     """
     from app.models.agent import Agent
     from app.services.flow_versioning import create_flow_version
-    from app.services.trigger_integration_access import assignment_acting_user_id
+    from app.services.trigger_integration_access import \
+        assignment_acting_user_id
 
     agent = await db.get(Agent, assignment.agent_id)
     flow = Flow(
@@ -249,9 +251,12 @@ async def materialize_flow(db: AsyncSession, shadow: FlowShadow, assignment: Ass
     return flow
 
 
-async def switch_over(db: AsyncSession, shadow: FlowShadow, assignment: Assignment, copy: Flow, *, now: datetime) -> Flow:
+async def switch_over(
+    db: AsyncSession, shadow: FlowShadow, assignment: Assignment, copy: Flow, *, now: datetime
+) -> Flow:
     """Hand the assignment's trigger to a production flow: flow active, assignment paused, audited."""
-    from app.services.assignment_pause import pause_assignment, record_system_pause_audit
+    from app.services.assignment_pause import (pause_assignment,
+                                               record_system_pause_audit)
 
     durations = await shadow_durations(db)
     shadow.baseline = (
@@ -318,7 +323,8 @@ async def rollback_switch_over(
     An assignment held by an emergency stop stays paused (the stop decides,
     ``assignment_pause.is_emergency_stopped``); the flow is deactivated anyway.
     """
-    from app.services.assignment_pause import clear_pause_provenance, is_emergency_stopped
+    from app.services.assignment_pause import (clear_pause_provenance,
+                                               is_emergency_stopped)
 
     flow.status = FLOW_STATUS_DRAFT
     resumed = not is_emergency_stopped(assignment)
@@ -380,7 +386,8 @@ async def take_over(
     """The end of a held switch-over shadow: the switch-over, unless the assignment changed meanwhile."""
     from app.models.agent import Agent
     from app.services.assignment_pause import is_paused_by_deactivated_owner
-    from app.services.trigger_integration_access import assignment_acting_user_id
+    from app.services.trigger_integration_access import \
+        assignment_acting_user_id
 
     # Re-checked at the last moment: a person may have changed the trigger,
     # or the owner been deactivated, during the shadow.
@@ -392,9 +399,7 @@ async def take_over(
         refusal = "the assignment has no identity its runs act as, so the flow's triggers could not fire"
     if refusal or not assignment.enabled or await is_paused_by_deactivated_owner(db, assignment):
         why = refusal or "the assignment is no longer running"
-        return await _close(
-            db, shadow, SHADOW_STATUS_CANCELLED, f"Not switched over: {why}.", "failed", now=now
-        )
+        return await _close(db, shadow, SHADOW_STATUS_CANCELLED, f"Not switched over: {why}.", "failed", now=now)
     shadow.note = verdict.note[:1000]
     await switch_over(db, shadow, assignment, copy, now=now)
     return shadow.status
@@ -405,7 +410,12 @@ async def advance_watch(db: AsyncSession, shadow: FlowShadow, assignment: Assign
     flow = await _locked(db, Flow, shadow.production_flow_id)
     if flow is None:
         return await _close(
-            db, shadow, SHADOW_STATUS_REGRESSION_KEPT, "The flow was deleted during the watch.", "regression_kept", now=now
+            db,
+            shadow,
+            SHADOW_STATUS_REGRESSION_KEPT,
+            "The flow was deleted during the watch.",
+            "regression_kept",
+            now=now,
         )
     change = human_change(shadow, assignment, flow, (shadow.verdict or {}).get("applied_version"))
     current = await flow_live_metrics(db, flow.id, since=shadow.switched_at or shadow.ends_at)

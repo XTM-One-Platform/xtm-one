@@ -21,13 +21,14 @@ from pathlib import Path
 
 import httpx
 import pytest
-
 from app.agents import seed as seed_module
-from app.agents.builtin_agents import BUILTIN_SKILLS, FEATURE_GATED_BUILTIN_SKILLS
+from app.agents.builtin_agents import (BUILTIN_SKILLS,
+                                       FEATURE_GATED_BUILTIN_SKILLS)
 from app.core import feature_flags
 from app.core.feature_flags import KNOWN_FEATURE_FLAGS, is_feature_enabled
 from app.services.builtin_tools import agent_builder
-from app.services.template_container_seed import BUILTIN_TEMPLATE_CONTAINERS, builtin_containers_for
+from app.services.template_container_seed import (BUILTIN_TEMPLATE_CONTAINERS,
+                                                  builtin_containers_for)
 
 BACKEND = Path(__file__).resolve().parent.parent
 FRONTEND = BACKEND.parent / "frontend"
@@ -91,9 +92,7 @@ async def test_the_video_studio_api_answers_403_and_is_unpublished():
             assert FLAG in response.json()["detail"], path
 
     leaked = [
-        p
-        for p in application.openapi()["paths"]
-        if p.startswith(("/api/v1/video-studio", "/api/v1/public/videos"))
+        p for p in application.openapi()["paths"] if p.startswith(("/api/v1/video-studio", "/api/v1/public/videos"))
     ]
     assert not leaked, f"video endpoints still published: {leaked}"
 
@@ -134,7 +133,10 @@ async def test_the_catalog_withholds_the_tool_but_the_registry_keeps_it():
 
 def test_the_tool_is_only_built_with_the_flag_on():
     for module, gate in (
-        ("agent_chat.py", 'if "video_studio" in agent_builtin_tool_ids and user_id and is_feature_enabled("VIDEO_STUDIO"):'),
+        (
+            "agent_chat.py",
+            'if "video_studio" in agent_builtin_tool_ids and user_id and is_feature_enabled("VIDEO_STUDIO"):',
+        ),
         (
             "assignment_engine.py",
             'if "video_studio" in agent_builtin_tool_ids and _run_file_owner_id and is_feature_enabled("VIDEO_STUDIO"):',
@@ -173,7 +175,9 @@ def test_the_seed_withholds_the_video_production_skill(platform_mode):
     # Every other skill of the mode is kept, but for another flag's own skills.
     declared = {s["slug"] for s in BUILTIN_SKILLS if seed_module.seed_matches_platform(s, platform_mode)}
     other_flags_off = {
-        slug for slug, flag in FEATURE_GATED_BUILTIN_SKILLS.items() if slug != SKILL_SLUG and not is_feature_enabled(flag)
+        slug
+        for slug, flag in FEATURE_GATED_BUILTIN_SKILLS.items()
+        if slug != SKILL_SLUG and not is_feature_enabled(flag)
     }
     assert seeded == declared - {SKILL_SLUG} - other_flags_off
     # The declaration itself is untouched: the flag decides what is seeded.

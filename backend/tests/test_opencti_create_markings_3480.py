@@ -14,9 +14,8 @@ import contextlib
 from collections.abc import AsyncIterator
 from typing import Any
 
-import pytest
-
 import app.integrations.providers.opencti.knowledge as knowledge_mod
+import pytest
 from app.integrations.providers.opencti import build_tools
 from app.integrations.providers.opencti import markings as markings_mod
 from app.tools.base import CallableToolExecutor, ToolCall

@@ -14,13 +14,10 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.integrations.providers import infoblox as ib
-from app.integrations.providers.infoblox import (
-    build_infoblox_headers,
-    build_tools,
-    infoblox_api_base,
-)
+from app.integrations.providers.infoblox import (build_infoblox_headers,
+                                                 build_tools,
+                                                 infoblox_api_base)
 from app.tools.base import CallableToolExecutor, ToolCall
 
 _TOKEN = "https://csp.infoblox.com||key-123"

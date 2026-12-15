@@ -35,12 +35,8 @@ from typing import Any
 from urllib.parse import urlencode
 
 from app.core.egress import egress_client
-from app.integrations.http import (
-    format_entity_list,
-    format_pagination_hint,
-    parse_compound_token,
-    safe_request,
-)
+from app.integrations.http import (format_entity_list, format_pagination_hint,
+                                   parse_compound_token, safe_request)
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 _PROVIDER = "AttackIQ"
@@ -49,9 +45,7 @@ _DEFAULT_PAGE_SIZE = 20
 _MAX_PAGE_SIZE = 100
 
 # Long-tail action enums for the consolidated manage_* tools.
-_ASSESSMENT_ACTIONS: frozenset[str] = frozenset(
-    {"activate", "create_from_template", "update_defaults", "delete"}
-)
+_ASSESSMENT_ACTIONS: frozenset[str] = frozenset({"activate", "create_from_template", "update_defaults", "delete"})
 _TAG_ACTIONS: frozenset[str] = frozenset({"create", "delete", "apply", "remove"})
 
 
@@ -169,8 +163,7 @@ def build_tools(
             )
         if not api_token:
             return None, (
-                "Error: AttackIQ API token is not configured. Edit the "
-                "integration and set the account API token."
+                "Error: AttackIQ API token is not configured. Edit the integration and set the account API token."
             )
         url = f"{base_url}/{path.lstrip('/')}"
         if params:
@@ -216,9 +209,7 @@ def build_tools(
             params["search"] = search
         if ordering:
             params["ordering"] = ordering
-        resp, err = await _api(
-            "get", "/v1/assessments", "list assessments", params=params
-        )
+        resp, err = await _api("get", "/v1/assessments", "list assessments", params=params)
         if err:
             return err
 
@@ -233,9 +224,7 @@ def build_tools(
                 f"Modified: {_dt(a.get('modified'))}"
             )
 
-        body = format_entity_list(
-            _results(resp), _fmt, noun="assessment", total=_count(resp)
-        )
+        body = format_entity_list(_results(resp), _fmt, noun="assessment", total=_count(resp))
         return body + _next_page_hint(resp, params["page"])
 
     async def get_attackiq_assessment(assessment_id: str) -> str:
@@ -253,11 +242,9 @@ def build_tools(
         lines = [
             f"Assessment: {resp.get('name', 'Unnamed')}",
             f"ID: {resp.get('id', '?')}",
-            f"State: {resp.get('project_state', 'N/A')} | "
-            f"Version: {resp.get('version', 'N/A')}",
+            f"State: {resp.get('project_state', 'N/A')} | Version: {resp.get('version', 'N/A')}",
             f"Description: {_trunc(resp.get('description'), 400) or 'None'}",
-            f"Template: {template.get('template_name', 'N/A')} "
-            f"({template.get('id', 'N/A')})",
+            f"Template: {template.get('template_name', 'N/A')} ({template.get('id', 'N/A')})",
             f"Tests (master jobs): {resp.get('master_job_count', 'N/A')} | "
             f"Default assets: {resp.get('default_asset_count', 'N/A')} | "
             f"Default asset groups: {resp.get('default_asset_group_count', 'N/A')}",
@@ -265,10 +252,8 @@ def build_tools(
             f"Owner: {resp.get('owner', 'N/A')} | "
             f"Creator: {resp.get('creator', 'N/A')} | "
             f"User: {resp.get('user', 'N/A')}",
-            f"Start: {_dt(resp.get('start_date'))} | "
-            f"End: {_dt(resp.get('end_date'))}",
-            f"Created: {_dt(resp.get('created'))} | "
-            f"Modified: {_dt(resp.get('modified'))}",
+            f"Start: {_dt(resp.get('start_date'))} | End: {_dt(resp.get('end_date'))}",
+            f"Created: {_dt(resp.get('created'))} | Modified: {_dt(resp.get('modified'))}",
         ]
         return "\n".join(lines)
 
@@ -290,14 +275,8 @@ def build_tools(
             state = "running" if message else "not running"
             return f"Assessment {assessment_id} is currently {state} on-demand."
         if isinstance(message, str) and message.strip():
-            return (
-                f"Assessment {assessment_id} on-demand execution status: "
-                f"{message.strip()}"
-            )
-        return (
-            f"Assessment {assessment_id} on-demand execution status is "
-            f"unknown (unexpected API response)."
-        )
+            return f"Assessment {assessment_id} on-demand execution status: {message.strip()}"
+        return f"Assessment {assessment_id} on-demand execution status is unknown (unexpected API response)."
 
     async def list_attackiq_assessment_runs(
         assessment_id: str,
@@ -326,9 +305,7 @@ def build_tools(
                 f"Ended: {_dt(r.get('modified') or r.get('ended_at'))}"
             )
 
-        body = format_entity_list(
-            _results(resp), _fmt, noun="run", total=_count(resp)
-        )
+        body = format_entity_list(_results(resp), _fmt, noun="run", total=_count(resp))
         return body + _next_page_hint(resp, params["page"])
 
     async def run_attackiq_assessment(assessment_id: str) -> str:
@@ -356,10 +333,7 @@ def build_tools(
                 f"list_attackiq_assessment_runs to track progress."
             )
         msg = _detail(resp)
-        return (
-            f"Run requested for assessment {assessment_id}."
-            + (f" {msg}" if msg else "")
-        )
+        return f"Run requested for assessment {assessment_id}." + (f" {msg}" if msg else "")
 
     async def manage_attackiq_assessment(
         action: str,
@@ -386,10 +360,7 @@ def build_tools(
         """
         action = (action or "").strip().lower()
         if action not in _ASSESSMENT_ACTIONS:
-            return (
-                f"Error: invalid action '{action}'. Use one of: "
-                f"{', '.join(sorted(_ASSESSMENT_ACTIONS))}."
-            )
+            return f"Error: invalid action '{action}'. Use one of: {', '.join(sorted(_ASSESSMENT_ACTIONS))}."
 
         def _split(csv: str) -> list[str]:
             return [x.strip() for x in (csv or "").split(",") if x.strip()]
@@ -409,10 +380,7 @@ def build_tools(
 
         if action == "create_from_template":
             if not name or not template_id:
-                return (
-                    "Error: both 'name' and 'template_id' are required for "
-                    "action 'create_from_template'."
-                )
+                return "Error: both 'name' and 'template_id' are required for action 'create_from_template'."
             resp, err = await _api(
                 "post",
                 "/v1/assessments/project_from_template",
@@ -422,17 +390,11 @@ def build_tools(
             if err:
                 return err
             new_id = resp.get("project_id") if isinstance(resp, dict) else None
-            return (
-                f"Assessment '{name}' created"
-                + (f" (id: {new_id})." if new_id else ".")
-            )
+            return f"Assessment '{name}' created" + (f" (id: {new_id})." if new_id else ".")
 
         if action == "update_defaults":
             if not assessment_id:
-                return (
-                    "Error: 'assessment_id' is required for action "
-                    "'update_defaults'."
-                )
+                return "Error: 'assessment_id' is required for action 'update_defaults'."
             body: dict[str, Any] = {}
             if assets:
                 body["assets"] = _split(assets)
@@ -442,8 +404,7 @@ def build_tools(
                 body["tags"] = _split(tags)
             if not body:
                 return (
-                    "Error: provide at least one of 'assets', 'asset_groups', "
-                    "or 'tags' for action 'update_defaults'."
+                    "Error: provide at least one of 'assets', 'asset_groups', or 'tags' for action 'update_defaults'."
                 )
             resp, err = await _api(
                 "post",
@@ -453,10 +414,7 @@ def build_tools(
             )
             if err:
                 return err
-            return (
-                _detail(resp)
-                or f"Default assets/tags updated for assessment {assessment_id}."
-            )
+            return _detail(resp) or f"Default assets/tags updated for assessment {assessment_id}."
 
         # delete
         if not assessment_id:
@@ -504,16 +462,12 @@ def build_tools(
                 f"Modified: {_dt(t.get('modified'))}"
             )
 
-        body = format_entity_list(
-            _results(resp), _fmt, noun="test", total=_count(resp)
-        )
+        body = format_entity_list(_results(resp), _fmt, noun="test", total=_count(resp))
         return body + _next_page_hint(resp, params["page"])
 
     async def get_attackiq_test(test_id: str) -> str:
         """Get full detail of an AttackIQ test (master job) by ID."""
-        resp, err = await _api(
-            "get", f"/v1/tests/{test_id}", f"get test {test_id}"
-        )
+        resp, err = await _api("get", f"/v1/tests/{test_id}", f"get test {test_id}")
         if err:
             return err
         if not resp:
@@ -525,12 +479,9 @@ def build_tools(
             f"ID: {resp.get('id', '?')}",
             f"Assessment: {resp.get('project', 'N/A')}",
             f"Description: {_trunc(resp.get('description'), 300) or 'None'}",
-            f"Runnable: {resp.get('runnable', 'N/A')} | "
-            f"Cron: {resp.get('cron_expression', 'N/A')}",
-            f"Total assets: {resp.get('total_asset_count', 'N/A')} | "
-            f"Scenarios: {len(scenarios)}",
-            f"Last result: {resp.get('last_result', 'N/A')} | "
-            f"Modified: {_dt(resp.get('modified'))}",
+            f"Runnable: {resp.get('runnable', 'N/A')} | Cron: {resp.get('cron_expression', 'N/A')}",
+            f"Total assets: {resp.get('total_asset_count', 'N/A')} | Scenarios: {len(scenarios)}",
+            f"Last result: {resp.get('last_result', 'N/A')} | Modified: {_dt(resp.get('modified'))}",
         ]
         if scenarios:
             lines.append("Scenarios:")
@@ -578,9 +529,7 @@ def build_tools(
         }
         if search:
             params["search"] = search
-        resp, err = await _api(
-            "get", "/v1/scenarios", "list scenarios", params=params
-        )
+        resp, err = await _api("get", "/v1/scenarios", "list scenarios", params=params)
         if err:
             return err
 
@@ -592,9 +541,7 @@ def build_tools(
                 f"Modified: {_dt(s.get('modified'))}"
             )
 
-        body = format_entity_list(
-            _results(resp), _fmt, noun="scenario", total=_count(resp)
-        )
+        body = format_entity_list(_results(resp), _fmt, noun="scenario", total=_count(resp))
         return body + _next_page_hint(resp, params["page"])
 
     async def get_attackiq_scenario(scenario_id: str) -> str:
@@ -609,16 +556,13 @@ def build_tools(
         if not resp:
             return f"Scenario {scenario_id} not found."
         platforms = resp.get("supported_platforms") or {}
-        platform_list = (
-            list(platforms.keys()) if isinstance(platforms, dict) else platforms
-        )
+        platform_list = list(platforms.keys()) if isinstance(platforms, dict) else platforms
         lines = [
             f"Scenario: {resp.get('name', 'Unnamed')}",
             f"ID: {resp.get('id', '?')}",
             f"Description: {_trunc(resp.get('description'), 400) or 'None'}",
             f"Supported platforms: {', '.join(platform_list) or 'N/A'}",
-            f"Multi-asset: {resp.get('is_multi_asset', 'N/A')} | "
-            f"Runnable: {resp.get('runnable', 'N/A')}",
+            f"Multi-asset: {resp.get('is_multi_asset', 'N/A')} | Runnable: {resp.get('runnable', 'N/A')}",
             f"Modified: {_dt(resp.get('modified'))}",
         ]
         return "\n".join(lines)
@@ -654,21 +598,17 @@ def build_tools(
             params["assessment_results"] = "true"
         if search:
             params["search"] = search
-        resp, err = await _api(
-            "get", "/v1/results", "list results", params=params
-        )
+        resp, err = await _api("get", "/v1/results", "list results", params=params)
         if err:
             return err
 
         def _fmt(r: dict) -> str:
             asset = r.get("asset")
-            hostname = (
-                asset.get("hostname") if isinstance(asset, dict) else None
-            ) or r.get("asset_hostname", "N/A")
+            hostname = (asset.get("hostname") if isinstance(asset, dict) else None) or r.get("asset_hostname", "N/A")
             scenario = r.get("scenario")
-            scenario_name = (
-                scenario.get("name") if isinstance(scenario, dict) else None
-            ) or r.get("scenario_name", "N/A")
+            scenario_name = (scenario.get("name") if isinstance(scenario, dict) else None) or r.get(
+                "scenario_name", "N/A"
+            )
             return (
                 f"  {scenario_name} on {hostname}\n"
                 f"    id: {r.get('id', '?')} | "
@@ -677,16 +617,12 @@ def build_tools(
                 f"Modified: {_dt(r.get('modified'))}"
             )
 
-        body = format_entity_list(
-            _results(resp), _fmt, noun="result", total=_count(resp)
-        )
+        body = format_entity_list(_results(resp), _fmt, noun="result", total=_count(resp))
         return body + _next_page_hint(resp, params["page"])
 
     async def get_attackiq_result(result_id: str) -> str:
         """Get full detail of a single AttackIQ result by ID."""
-        resp, err = await _api(
-            "get", f"/v1/results/{result_id}", f"get result {result_id}"
-        )
+        resp, err = await _api("get", f"/v1/results/{result_id}", f"get result {result_id}")
         if err:
             return err
         if not resp:
@@ -694,13 +630,9 @@ def build_tools(
         # Result payloads are large and free-form; surface a compact,
         # readable subset of the fields agents act on.
         asset = resp.get("asset")
-        hostname = (
-            asset.get("hostname") if isinstance(asset, dict) else asset
-        ) or "N/A"
+        hostname = (asset.get("hostname") if isinstance(asset, dict) else asset) or "N/A"
         scenario = resp.get("scenario")
-        scenario_name = (
-            scenario.get("name") if isinstance(scenario, dict) else scenario
-        ) or "N/A"
+        scenario_name = (scenario.get("name") if isinstance(scenario, dict) else scenario) or "N/A"
         lines = [
             f"Result: {result_id}",
             f"Scenario: {scenario_name}",
@@ -743,9 +675,7 @@ def build_tools(
                 f"Modified: {_dt(p.get('modified'))}"
             )
 
-        body = format_entity_list(
-            _results(resp), _fmt, noun="phase result", total=_count(resp)
-        )
+        body = format_entity_list(_results(resp), _fmt, noun="phase result", total=_count(resp))
         return body + _next_page_hint(resp, params["page"])
 
     # ══════════════════════════════════════════════════════════════════════
@@ -813,21 +743,15 @@ def build_tools(
             # tests may carry more assets.
             return body + _next_page_hint(resp, params["page"])
 
-        resp, err = await _api(
-            "get", "/v2/assets", "list assets", params=params
-        )
+        resp, err = await _api("get", "/v2/assets", "list assets", params=params)
         if err:
             return err
-        body = format_entity_list(
-            _results(resp), _fmt, noun="asset", total=_count(resp)
-        )
+        body = format_entity_list(_results(resp), _fmt, noun="asset", total=_count(resp))
         return body + _next_page_hint(resp, params["page"])
 
     async def get_attackiq_asset(asset_id: str) -> str:
         """Get full detail of an AttackIQ asset (test point) by ID."""
-        resp, err = await _api(
-            "get", f"/v2/assets/{asset_id}", f"get asset {asset_id}"
-        )
+        resp, err = await _api("get", f"/v2/assets/{asset_id}", f"get asset {asset_id}")
         if err:
             return err
         if not resp:
@@ -840,10 +764,8 @@ def build_tools(
             f"IPv4: {resp.get('ipv4_address', 'N/A')} | "
             f"IPv6: {resp.get('ipv6_address', 'N/A')} | "
             f"MAC: {resp.get('mac_address', 'N/A')}",
-            f"OS: {resp.get('product_name', 'N/A')} "
-            f"({resp.get('processor_arch', 'N/A')})",
-            f"Domain: {resp.get('domain_name', 'N/A')} | "
-            f"User: {resp.get('user', 'N/A')}",
+            f"OS: {resp.get('product_name', 'N/A')} ({resp.get('processor_arch', 'N/A')})",
+            f"Domain: {resp.get('domain_name', 'N/A')} | User: {resp.get('user', 'N/A')}",
             f"Groups: {', '.join(g.get('name', '?') for g in groups) or 'None'}",
             f"Modified: {_dt(resp.get('modified'))}",
         ]
@@ -871,17 +793,13 @@ def build_tools(
 
         def _fmt(t: dict) -> str:
             tag_set = t.get("tag_set")
-            tag_set_name = (
-                tag_set.get("name") if isinstance(tag_set, dict) else tag_set
-            )
+            tag_set_name = tag_set.get("name") if isinstance(tag_set, dict) else tag_set
             return (
                 f"  {t.get('display_name') or t.get('name', 'Unnamed')} "
                 f"(id: {t.get('id', '?')}) | Set: {tag_set_name or 'N/A'}"
             )
 
-        body = format_entity_list(
-            _results(resp), _fmt, noun="tag", total=_count(resp)
-        )
+        body = format_entity_list(_results(resp), _fmt, noun="tag", total=_count(resp))
         return body + _next_page_hint(resp, params["page"])
 
     async def manage_attackiq_tag(
@@ -909,17 +827,11 @@ def build_tools(
         """
         action = (action or "").strip().lower()
         if action not in _TAG_ACTIONS:
-            return (
-                f"Error: invalid action '{action}'. Use one of: "
-                f"{', '.join(sorted(_TAG_ACTIONS))}."
-            )
+            return f"Error: invalid action '{action}'. Use one of: {', '.join(sorted(_TAG_ACTIONS))}."
 
         if action == "create":
             if not name or not tag_set:
-                return (
-                    "Error: both 'name' and 'tag_set' (the tag set UUID) are "
-                    "required for action 'create'."
-                )
+                return "Error: both 'name' and 'tag_set' (the tag set UUID) are required for action 'create'."
             resp, err = await _api(
                 "post",
                 "/v1/tags",
@@ -938,19 +850,14 @@ def build_tools(
         if action == "delete":
             if not tag_id:
                 return "Error: 'tag_id' is required for action 'delete'."
-            _resp, err = await _api(
-                "delete", f"/v1/tags/{tag_id}", f"delete tag {tag_id}"
-            )
+            _resp, err = await _api("delete", f"/v1/tags/{tag_id}", f"delete tag {tag_id}")
             if err:
                 return err
             return f"Tag {tag_id} deleted."
 
         if action == "apply":
             if not tag_id or not content_type or not object_id:
-                return (
-                    "Error: 'tag_id', 'content_type', and 'object_id' are all "
-                    "required for action 'apply'."
-                )
+                return "Error: 'tag_id', 'content_type', and 'object_id' are all required for action 'apply'."
             resp, err = await _api(
                 "post",
                 "/v1/tagged_items",
@@ -964,9 +871,8 @@ def build_tools(
             if err:
                 return err
             item_id = resp.get("id") if isinstance(resp, dict) else None
-            return (
-                f"Tag {tag_id} applied to {content_type} {object_id}"
-                + (f" (tagged item: {item_id})." if item_id else ".")
+            return f"Tag {tag_id} applied to {content_type} {object_id}" + (
+                f" (tagged item: {item_id})." if item_id else "."
             )
 
         # remove
@@ -1020,9 +926,7 @@ def build_tools(
                 f"Modified: {_dt(m.get('modified'))}"
             )
 
-        body = format_entity_list(
-            _results(resp), _fmt, noun="detection rule", total=_count(resp)
-        )
+        body = format_entity_list(_results(resp), _fmt, noun="detection rule", total=_count(resp))
         return body + _next_page_hint(resp, params["page"])
 
     async def get_attackiq_detection_rule(rule_id: str) -> str:
@@ -1061,9 +965,7 @@ def build_tools(
             "page": _clamp_page(page),
             "page_size": _clamp_page_size(page_size),
         }
-        resp, err = await _api(
-            "get", "/v1/company_connectors", "list connectors", params=params
-        )
+        resp, err = await _api("get", "/v1/company_connectors", "list connectors", params=params)
         if err:
             return err
 
@@ -1076,9 +978,7 @@ def build_tools(
                 f"Modified: {_dt(c.get('modified'))}"
             )
 
-        body = format_entity_list(
-            _results(resp), _fmt, noun="connector", total=_count(resp)
-        )
+        body = format_entity_list(_results(resp), _fmt, noun="connector", total=_count(resp))
         return body + _next_page_hint(resp, params["page"])
 
     async def get_attackiq_connector(connector_id: str) -> str:
@@ -1108,12 +1008,8 @@ def build_tools(
 
     executor.register("list_attackiq_assessments", list_attackiq_assessments)
     executor.register("get_attackiq_assessment", get_attackiq_assessment)
-    executor.register(
-        "get_attackiq_assessment_status", get_attackiq_assessment_status
-    )
-    executor.register(
-        "list_attackiq_assessment_runs", list_attackiq_assessment_runs
-    )
+    executor.register("get_attackiq_assessment_status", get_attackiq_assessment_status)
+    executor.register("list_attackiq_assessment_runs", list_attackiq_assessment_runs)
     executor.register("run_attackiq_assessment", run_attackiq_assessment)
     executor.register("manage_attackiq_assessment", manage_attackiq_assessment)
     executor.register("list_attackiq_tests", list_attackiq_tests)
@@ -1128,12 +1024,8 @@ def build_tools(
     executor.register("get_attackiq_asset", get_attackiq_asset)
     executor.register("list_attackiq_tags", list_attackiq_tags)
     executor.register("manage_attackiq_tag", manage_attackiq_tag)
-    executor.register(
-        "list_attackiq_detection_rules", list_attackiq_detection_rules
-    )
-    executor.register(
-        "get_attackiq_detection_rule", get_attackiq_detection_rule
-    )
+    executor.register("list_attackiq_detection_rules", list_attackiq_detection_rules)
+    executor.register("get_attackiq_detection_rule", get_attackiq_detection_rule)
     executor.register("list_attackiq_connectors", list_attackiq_connectors)
     executor.register("get_attackiq_connector", get_attackiq_connector)
 
@@ -1561,9 +1453,7 @@ def build_tools(
                     },
                     "tagged_item_id": {
                         "type": "string",
-                        "description": (
-                            "Tagged-item ID returned by action 'apply' (remove)"
-                        ),
+                        "description": ("Tagged-item ID returned by action 'apply' (remove)"),
                     },
                 },
                 "required": ["action"],
@@ -1634,8 +1524,7 @@ def build_tools(
         ToolDefinition(
             name="get_attackiq_connector",
             description=(
-                "Get full detail of one AttackIQ platform connector by ID: "
-                "type, enabled state, and description."
+                "Get full detail of one AttackIQ platform connector by ID: type, enabled state, and description."
             ),
             input_schema={
                 "type": "object",

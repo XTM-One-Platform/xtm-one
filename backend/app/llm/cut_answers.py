@@ -29,11 +29,9 @@ from __future__ import annotations
 import logging
 from collections.abc import Awaitable, Callable
 
-from app.llm.base import (
-    STREAM_STOP_REASON_UNRECORDED,
-    forget_task_stream_stop_reason,
-    task_stream_stop_reason,
-)
+from app.llm.base import (STREAM_STOP_REASON_UNRECORDED,
+                          forget_task_stream_stop_reason,
+                          task_stream_stop_reason)
 from app.llm.model_limits import retry_output_budget
 
 logger = logging.getLogger(__name__)

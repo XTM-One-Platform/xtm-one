@@ -20,14 +20,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import app.models  # noqa: F401 - registers every table on Base.metadata
 import httpx
 import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
-from fastapi import Response
-from sqlalchemy import select
-
-import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.agents.seed import seed_builtin_skills
 from app.api.v1.agent_import import create_agent_from_bundle
 from app.api.v1.agent_skills import export_skill, import_skill_package
@@ -38,9 +35,12 @@ from app.models.skill_version import SkillVersion
 from app.models.user import User
 from app.services.autonomous import _refresh_stale_skills
 from app.services.builtin_tools import build_agent_builder_tool
-from app.services.skill_package_manager import SkillPackageVersion, build_skill_package_zip
+from app.services.skill_package_manager import (SkillPackageVersion,
+                                                build_skill_package_zip)
 from app.services.skill_versioning import version_skill_if_changed
 from app.tools.base import ToolCall
+from fastapi import Response
+from sqlalchemy import select
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

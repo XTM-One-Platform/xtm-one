@@ -18,9 +18,9 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
-
 from app.core.config import settings
-from app.services.video_studio import compositor, render_preflight, render_retry, resources
+from app.services.video_studio import (compositor, render_preflight,
+                                       render_retry, resources)
 
 # ── The capture probe ─────────────────────────────────────────────────────
 
@@ -59,7 +59,11 @@ async def test_a_worker_on_screenshots_is_probed_again_in_the_background_once_st
     assert (await compositor.worker_capture()) is settled and compositor._CAPTURE_PROBE == []
     # Stale: the render asking draws with what is known, the probe runs beside it and settles the next one.
     stale = compositor.FrameCapture(
-        "begin_frame", "screenshot", "demoted", demoted=True, settled_at=time.monotonic() - compositor.CAPTURE_REPROBE_SECONDS - 1
+        "begin_frame",
+        "screenshot",
+        "demoted",
+        demoted=True,
+        settled_at=time.monotonic() - compositor.CAPTURE_REPROBE_SECONDS - 1,
     )
     compositor._CAPTURE[:] = [stale]
     assert (await compositor.worker_capture()) is stale
@@ -102,7 +106,9 @@ def test_the_run_again_lays_out_those_pages_on_the_worker_s_own_cpus(monkeypatch
     monkeypatch.setattr(resources, "cpu_budget", lambda: 8)
     monkeypatch.setattr(settings, "video_studio_render_pages", 0)
     pages = render_preflight.retry_pages()
-    drawn = render_preflight.layout((3840, 2160), x264_preset="medium", ceiling=None, pages=pages, cpus=resources.cpu_budget())
+    drawn = render_preflight.layout(
+        (3840, 2160), x264_preset="medium", ceiling=None, pages=pages, cpus=resources.cpu_budget()
+    )
     assert (drawn.pages, drawn.wanted, drawn.cpus) == (4, 4, 8)
     assert render_preflight.retry_pages_note() == (
         "Drawn on 4 pages at most: its first run passed its memory ceiling, so it ran again on a lighter layout."
@@ -116,21 +122,24 @@ def test_the_run_again_lays_out_those_pages_on_the_worker_s_own_cpus(monkeypatch
 
 async def _dead_letter(scratch):
     """A user's video at revision 1, its whole render running, the render's execution dead-lettered."""
-    from sqlalchemy import update
-
     from app.models.orchestration import OrchestrationExecution
     from app.models.user import User
     from app.models.video_studio import JOB_RUNNING, VideoProject, VideoRender
     from app.services.video_studio import jobs
+    from sqlalchemy import update
 
     async with scratch.sessions() as db:
         owner = User(email="maker@example.com", hashed_password="x", full_name="Video Maker", role="user")
         db.add(owner)
         await db.flush()
-        project = VideoProject(user_id=owner.id, title="Launch film", spec={"title": "Launch film"}, scene_count=1, revision=1)
+        project = VideoProject(
+            user_id=owner.id, title="Launch film", spec={"title": "Launch film"}, scene_count=1, revision=1
+        )
         db.add(project)
         await db.flush()
-        render = VideoRender(project_id=project.id, user_id=owner.id, revision=1, quality="ultra", status=JOB_RUNNING, progress=61)
+        render = VideoRender(
+            project_id=project.id, user_id=owner.id, revision=1, quality="ultra", status=JOB_RUNNING, progress=61
+        )
         db.add(render)
         await db.flush()
         await jobs.enqueue(db, "render", render)
@@ -161,7 +170,9 @@ async def test_requeue_runs_a_dead_lettered_render_again_once_with_its_payload_m
         return None
 
     monkeypatch.setattr(jobs, "wake", nothing)
-    async with scratch_database("video_requeue", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True) as scratch:
+    async with scratch_database(
+        "video_requeue", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True
+    ) as scratch:
         render_id, execution = await _dead_letter(scratch)
         assert await render_retry.requeue(execution, render_retry.MEMORY, "it passed its 24 GiB memory ceiling")
         async with scratch.sessions() as db:
@@ -172,26 +183,29 @@ async def test_requeue_runs_a_dead_lettered_render_again_once_with_its_payload_m
         assert requeued.payload["render_id"] == str(render_id) and requeued.payload["kept"] == "from its enqueue"
         assert (record["cause"], record["revision"]) == (render_retry.MEMORY, 1)
         assert requeued.last_error.startswith("Running again once on revision 1: it ran out of memory")
-        assert (row.status, row.progress) == (JOB_PENDING, 0) and row.stage.startswith("Running again once on revision 1")
+        assert (row.status, row.progress) == (JOB_PENDING, 0) and row.stage.startswith(
+            "Running again once on revision 1"
+        )
         # Never a second time.
         assert not await render_retry.requeue(requeued, render_retry.MEMORY, "again")
 
 
 @pytest.mark.integration
 async def test_a_render_cancelled_while_its_execution_is_requeued_keeps_its_cancel(monkeypatch):
-    from sqlalchemy import update
-
     from app.models.orchestration import OrchestrationExecution
     from app.models.video_studio import JOB_CANCELLED, VideoRender
     from app.services import orchestration_engine as engine
     from app.services.video_studio import jobs
+    from sqlalchemy import update
     from tests.scratch_database import ALL_TABLES, scratch_database
 
     async def nothing(*_args, **_kwargs):
         return None
 
     monkeypatch.setattr(jobs, "wake", nothing)
-    async with scratch_database("video_requeue_race", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True) as scratch:
+    async with scratch_database(
+        "video_requeue_race", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True
+    ) as scratch:
         render_id, execution = await _dead_letter(scratch)
         requeue_execution = engine.requeue_execution
 
@@ -199,7 +213,11 @@ async def test_a_render_cancelled_while_its_execution_is_requeued_keeps_its_canc
             found = await requeue_execution(db, **kwargs)
             # The person cancels the render in the same instant, on another session.
             async with scratch.sessions() as other:
-                await other.execute(update(VideoRender).where(VideoRender.id == render_id).values(status=JOB_CANCELLED, error="Cancelled."))
+                await other.execute(
+                    update(VideoRender)
+                    .where(VideoRender.id == render_id)
+                    .values(status=JOB_CANCELLED, error="Cancelled.")
+                )
                 await other.commit()
             return found
 

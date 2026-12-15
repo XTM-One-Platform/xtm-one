@@ -10,9 +10,9 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
+from app.services.video_studio import (canvas_alone, capture, capture_rate,
+                                       scroll_pacing)
 from PIL import Image
-
-from app.services.video_studio import canvas_alone, capture, capture_rate, scroll_pacing
 
 SURFACE = "100,50,500,300"
 CANVAS = (100.0, 50.0, 500.0, 300.0)

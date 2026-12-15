@@ -18,10 +18,10 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_version_match as matching
 from app.services import work_item
-from app.services.ctem_card_quality import internal_name_check, refuse_low_quality
+from app.services.ctem_card_quality import (internal_name_check,
+                                            refuse_low_quality)
 from app.services.decision_ask import keep_composed_ask_readable, normalize_ask
 
 _BELOW = {

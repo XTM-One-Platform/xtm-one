@@ -12,7 +12,6 @@ from __future__ import annotations
 import inspect
 
 import pytest
-
 from app.models.ctem_signal import CtemSignal
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store

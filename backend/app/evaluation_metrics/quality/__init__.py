@@ -14,48 +14,28 @@
 """Deterministic quality metrics. Shared contracts live in :mod:`evaluation_metrics.core`."""
 
 from app.evaluation_metrics.quality.families.classification import (
-    classification_dataset,
-    label_vocabulary_validity,
-)
+    classification_dataset, label_vocabulary_validity)
 from app.evaluation_metrics.quality.families.prose import (
-    ProseConfig,
-    prose_exact_match,
-    prose_forbidden_phrase_absence,
-    prose_required_phrase_coverage,
-    prose_rouge_l,
-    prose_token_prf,
-)
-from app.evaluation_metrics.quality.families.routing import Family, FamilyConfig, run_for_family
+    ProseConfig, prose_exact_match, prose_forbidden_phrase_absence,
+    prose_required_phrase_coverage, prose_rouge_l, prose_token_prf)
+from app.evaluation_metrics.quality.families.routing import (Family,
+                                                             FamilyConfig,
+                                                             run_for_family)
 from app.evaluation_metrics.quality.families.stix_bundle import (
-    Canonicalizer,
-    StixObjectTypeSelection,
-    StixValidationReport,
-    StixValidator,
-    stix_entity_scores,
-    stix_envelope_validity,
-    stix_relationship_scores,
-    stix_semantic_validity,
-)
+    Canonicalizer, StixObjectTypeSelection, StixValidationReport,
+    StixValidator, stix_entity_scores, stix_envelope_validity,
+    stix_relationship_scores, stix_semantic_validity)
 from app.evaluation_metrics.quality.families.structured_json import (
-    json_field_accuracy,
-    json_schema_validity,
-)
-from app.evaluation_metrics.quality.normalization.policies import ArraySemantics, ComparisonPolicy
+    json_field_accuracy, json_schema_validity)
+from app.evaluation_metrics.quality.normalization.policies import (
+    ArraySemantics, ComparisonPolicy)
 from app.evaluation_metrics.quality.normalization.prose import (
-    CaseMode,
-    ProseNormalizationPolicy,
-    PunctuationMode,
-    UnicodeForm,
-    WhitespaceMode,
-    trim_edge_marks,
-)
+    CaseMode, ProseNormalizationPolicy, PunctuationMode, UnicodeForm,
+    WhitespaceMode, trim_edge_marks)
 from app.evaluation_metrics.quality.primitives.aggregate import macro_average
 from app.evaluation_metrics.quality.primitives.prf import precision_recall_f1
 from app.evaluation_metrics.quality.primitives.sets import (
-    DiagnosticSet,
-    multiset_diagnostics,
-    set_diagnostics,
-)
+    DiagnosticSet, multiset_diagnostics, set_diagnostics)
 from app.evaluation_metrics.quality.results import MetricMetadata, ScoreResult
 from app.evaluation_metrics.quality.unreadable import unreadable_answer
 

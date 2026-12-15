@@ -16,22 +16,15 @@ import uuid
 from types import SimpleNamespace
 from typing import Any
 
-import pytest
-
 import app.services.work_item as wi_service
+import pytest
 from app.services.assignment_engine import _resolve_run_file_owner_id
 from app.services.company_managed_writes import agent_writer
 from tests.test_work_item_company_recipient_2367_postgres import (
-    _ASK,
-    _company_agent,
-    _decide_group,
-    _home_fleet,
-)
-from tests.test_work_item_workspace_scope_postgres import (
-    _make_user,
-    _pointed_at_db,
-    _temp_database,
-)
+    _ASK, _company_agent, _decide_group, _home_fleet)
+from tests.test_work_item_workspace_scope_postgres import (_make_user,
+                                                           _pointed_at_db,
+                                                           _temp_database)
 
 pytestmark = pytest.mark.integration
 

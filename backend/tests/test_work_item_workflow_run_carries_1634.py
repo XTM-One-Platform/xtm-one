@@ -14,16 +14,12 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.integrations import reference_state
 from app.services import work_item_blocked_refs as refs_mod
-from app.services.work_item_blocked_refs import (
-    BlockedRefError,
-    normalize_blocked_on_refs,
-    ref_label,
-    run_commit,
-    unobserved_deployment_message,
-)
+from app.services.work_item_blocked_refs import (BlockedRefError,
+                                                 normalize_blocked_on_refs,
+                                                 ref_label, run_commit,
+                                                 unobserved_deployment_message)
 
 REPO = "opencrq-platform/release"
 SOURCE = "opencrq-platform/opencrq"

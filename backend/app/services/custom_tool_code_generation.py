@@ -48,7 +48,8 @@ from dataclasses import dataclass
 from app.core.utils import format_exception_message
 from app.llm.base import ChatMessage
 from app.llm.cut_answers import chat_retrying_a_cut
-from app.services._sandbox_utils import BLOCKED_MODULES, effective_blocked_modules
+from app.services._sandbox_utils import (BLOCKED_MODULES,
+                                         effective_blocked_modules)
 
 logger = logging.getLogger(__name__)
 
@@ -108,7 +109,8 @@ class GeneratedCode:
 
 def input_bindings(language: str, names: Sequence[str]) -> list[InputBinding]:
     """The identifier of each input, *names* in the order the runtime binds them."""
-    from app.services.custom_tool_executor import _safe_js_identifier, _safe_python_identifier
+    from app.services.custom_tool_executor import (_safe_js_identifier,
+                                                   _safe_python_identifier)
 
     if language == "python":
         bind, used, prefix = _safe_python_identifier, set(_PYTHON_RESERVED), ""
@@ -197,7 +199,7 @@ def _runtime_rules(language: str, network: str, blocked: frozenset[str]) -> str:
             "allowed, nor is a `from __future__` import, and nothing is called for you (call any function "
             "you define).\n"
             "- Each input the caller passes is a variable named as listed below. An input the caller omits "
-            "is NOT defined: read an optional one with `__xtm_tool_inputs__.get(\"PARAMETER_NAME\")`, "
+            'is NOT defined: read an optional one with `__xtm_tool_inputs__.get("PARAMETER_NAME")`, '
             "PARAMETER_NAME being the parameter's own name (that dict holds every input passed).\n"
             "- The tool's result is what the code prints: `print(...)` it, as `json.dumps(value, indent=2)` "
             "for structured data.\n"
@@ -210,11 +212,11 @@ def _runtime_rules(language: str, network: str, blocked: frozenset[str]) -> str:
         "- The code is the BODY of an async function: top-level `await` and `return` are allowed. Write "
         "statements, not a function nobody calls, and no `import` / `export`.\n"
         "- Each input the caller passes is a constant named as listed below. An input the caller omits is "
-        "NOT declared: check an optional one with `typeof $name === \"undefined\"` before reading it.\n"
+        'NOT declared: check an optional one with `typeof $name === "undefined"` before reading it.\n'
         "- The tool's result is what the code writes to standard output: `console.log(...)` it, as "
         "`JSON.stringify(value, null, 2)` for structured data. A returned value is NOT output.\n"
-        "- To fail, `throw new Error(\"clear message\")`: the message is reported to the agent.\n"
-        "- Node.js built-in modules only (`require(\"crypto\")`, ...): no npm package is installed, and "
+        '- To fail, `throw new Error("clear message")`: the message is reported to the agent.\n'
+        '- Node.js built-in modules only (`require("crypto")`, ...): no npm package is installed, and '
         "the file system and child processes are unavailable.\n"
         f"- {network}"
     )
@@ -266,10 +268,7 @@ def build_messages(
         parts.append(f"Tool name: {tool_name.strip()}")
     if tool_description.strip():
         parts.append(f"Tool description: {tool_description.strip()}")
-    parts.append(
-        "Inputs:\n"
-        + "\n".join(_parameter_line(declared.get(b.name), b, language) for b in bindings)
-    )
+    parts.append("Inputs:\n" + "\n".join(_parameter_line(declared.get(b.name), b, language) for b in bindings))
     parts.append(f"Request:\n{brief.strip()}")
     if current_code and current_code.strip():
         parts.append(f"Current code (rework it to fulfil the request):\n{current_code}")
@@ -302,7 +301,8 @@ async def generate_tool_code(
     nothing; a cut or non-parsing answer is returned, flagged.
     """
     from app.core.config import settings
-    from app.services.custom_tool_executor import _resolve_custom_tool_allowed_modules, get_effective_sandbox
+    from app.services.custom_tool_executor import (
+        _resolve_custom_tool_allowed_modules, get_effective_sandbox)
 
     blocked = effective_blocked_modules(_resolve_custom_tool_allowed_modules())
     messages = build_messages(

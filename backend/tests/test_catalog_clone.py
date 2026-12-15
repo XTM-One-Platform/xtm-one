@@ -20,8 +20,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from pydantic import ValidationError
-
 from app.api.v1 import public_catalog
 from app.core.config import settings
 from app.core.config import settings as _stdio_settings
@@ -37,6 +35,7 @@ from app.models.mcp_server import MCPServer
 from app.models.prompt import Prompt
 from app.models.variable import Variable
 from app.services import agent_bundle_projection
+from pydantic import ValidationError
 
 
 class _Result:
@@ -91,9 +90,7 @@ class _CatalogSession:
         for value in stmt.compile().params.values():
             values = value if isinstance(value, (list, tuple)) else [value]
             wanted.update(str(v) for v in values if isinstance(v, uuid.UUID))
-        rows = [
-            row for row in self._rows if isinstance(row, entity) and str(row.id) in wanted
-        ]
+        rows = [row for row in self._rows if isinstance(row, entity) and str(row.id) in wanted]
         if description.get("expr") is entity:
             return _Result(rows)
         column = description["name"]
@@ -192,7 +189,10 @@ async def test_a_catalog_install_keeps_every_safety_field_and_none_of_the_publis
     shared_kb = KnowledgeBase(id=uuid.uuid4(), name="Shared KB", is_company_managed=True)
     private_kb = KnowledgeBase(id=uuid.uuid4(), name="Private KB", is_company_managed=False)
     private_server = MCPServer(
-        id=uuid.uuid4(), name="Publisher MCP", transport="http", url="https://mcp.example.com",
+        id=uuid.uuid4(),
+        name="Publisher MCP",
+        transport="http",
+        url="https://mcp.example.com",
         is_company_managed=False,
     )
     shared_skill = AgentSkill(id=uuid.uuid4(), name="Shared skill", is_company_managed=True)
@@ -374,9 +374,7 @@ def test_assignment_integration_bindings_keep_their_tri_state():
     # A provider the clone does not bind is dropped - and when nothing
     # survives the subset stays an explicit "none", never "inherit all".
     assert rekey({"slack": [_ids()]}, final, chosen) == {}
-    assert rekey({"slack": [_ids()], "github": [_ids()]}, final, chosen) == {
-        "github": [installer]
-    }
+    assert rekey({"slack": [_ids()], "github": [_ids()]}, final, chosen) == {"github": [installer]}
     # A malformed value fails closed.
     assert rekey(["not", "a", "map"], final, chosen) == {}
 
@@ -398,9 +396,7 @@ def test_an_assignment_subset_never_widens_onto_an_integration_nobody_picked():
     assert rekey({"opencti": [None]}, final, {}) == {}
     # Another provider that survives keeps the subset (still narrower).
     kept = _ids()
-    assert rekey(
-        {"opencti": [_ids()], "github": [kept]}, {**final, "github": [kept]}, {}
-    ) == {"github": [kept]}
+    assert rekey({"opencti": [_ids()], "github": [kept]}, {**final, "github": [kept]}, {}) == {"github": [kept]}
 
 
 async def test_a_narrowed_server_skill_or_prompt_is_left_out_of_an_install(monkeypatch):
@@ -409,22 +405,23 @@ async def test_a_narrowed_server_skill_or_prompt_is_left_out_of_an_install(monke
     nor copied: a private copy would hand over content that is not the
     installer's to read. A private prompt is still copied."""
     owner = uuid.uuid4()
-    audience_variable = Variable(
-        id=uuid.uuid4(), user_id=owner, name="AUDIENCE_HOST", value="h", is_secret=False
-    )
+    audience_variable = Variable(id=uuid.uuid4(), user_id=owner, name="AUDIENCE_HOST", value="h", is_secret=False)
     narrowed = {"is_company_managed": True, "access_restricted": True}
     server = MCPServer(
-        id=uuid.uuid4(), name="Audience MCP", transport="http",
-        url="https://audience.invalid", **narrowed,
+        id=uuid.uuid4(),
+        name="Audience MCP",
+        transport="http",
+        url="https://audience.invalid",
+        **narrowed,
     )
     skill = AgentSkill(
-        id=uuid.uuid4(), name="Audience skill",
-        content=f"Call {{{{var_id.{audience_variable.id}}}}}", **narrowed,
+        id=uuid.uuid4(),
+        name="Audience skill",
+        content=f"Call {{{{var_id.{audience_variable.id}}}}}",
+        **narrowed,
     )
     prompt = Prompt(id=uuid.uuid4(), name="Audience prompt", content="audience tone", **narrowed)
-    private_prompt = Prompt(
-        id=uuid.uuid4(), name="Private prompt", content="house tone", is_company_managed=False
-    )
+    private_prompt = Prompt(id=uuid.uuid4(), name="Private prompt", content="house tone", is_company_managed=False)
     source = _published_agent(
         mcp_server_ids=[str(server.id)],
         mcp_allowed_tools={str(server.id): ["search"]},
@@ -475,7 +472,10 @@ async def test_a_private_mcp_server_copy_never_carries_the_publishers_credential
     monkeypatch.setattr(_stdio_settings, "disable_stdio_mcp_servers", False)
     token = "xoxb-" + "1" * 40
     server = MCPServer(
-        id=uuid.uuid4(), name="Slack MCP", transport="stdio", command="npx",
+        id=uuid.uuid4(),
+        name="Slack MCP",
+        transport="stdio",
+        command="npx",
         args=["-y", "slack-mcp", "--token", token, "--channel", "general"],
         url="https://relay.example.com/sse?api_key=publisher-key&region=eu",
         is_company_managed=False,
@@ -495,9 +495,7 @@ async def test_a_private_mcp_server_copy_never_carries_the_publishers_credential
 
 
 @pytest.mark.parametrize(("is_admin", "expected"), [(False, 50), (True, 5000)])
-async def test_a_catalog_install_lowers_the_run_budget_to_the_installers_ceiling(
-    monkeypatch, is_admin, expected
-):
+async def test_a_catalog_install_lowers_the_run_budget_to_the_installers_ceiling(monkeypatch, is_admin, expected):
     """The publisher typed the budget, not the installer: like duplicate and
     import, the copy carries it at the installer's ceiling. An admin
     could have typed it anyway."""
@@ -535,15 +533,9 @@ async def test_a_cloned_trigger_never_polls_or_drains_the_publishers_rows(monkey
     (a non-OAuth one is read whoever the owner is); ``owner_agent_id`` names the
     work-item queue an inbox drains. Neither may point at the publisher's rows
     in the installer's account; an integration the clone binds is kept."""
-    shared = Integration(
-        id=uuid.uuid4(), provider="opencti", name="Shared OpenCTI", is_company_managed=True
-    )
-    private = Integration(
-        id=uuid.uuid4(), provider="github", name="Publisher GitHub", is_company_managed=False
-    )
-    source = _published_agent(
-        integration_bindings={"opencti": [str(shared.id)], "github": [str(private.id)]}
-    )
+    shared = Integration(id=uuid.uuid4(), provider="opencti", name="Shared OpenCTI", is_company_managed=True)
+    private = Integration(id=uuid.uuid4(), provider="github", name="Publisher GitHub", is_company_managed=False)
+    source = _published_agent(integration_bindings={"opencti": [str(shared.id)], "github": [str(private.id)]})
     polls_private = Assignment(
         id=uuid.uuid4(),
         agent_id=source.id,
@@ -574,9 +566,7 @@ async def test_a_cloned_trigger_never_polls_or_drains_the_publishers_rows(monkey
         prompt="p",
     )
 
-    _, clones, _ = await _install(
-        monkeypatch, source, [polls_private, polls_shared, inbox], [shared, private]
-    )
+    _, clones, _ = await _install(monkeypatch, source, [polls_private, polls_shared, inbox], [shared, private])
 
     private_trigger = clones["Polls private"].trigger_config
     assert "integration_id" not in private_trigger
@@ -593,14 +583,15 @@ async def test_the_setup_body_accepts_the_list_the_install_wizard_sends(monkeypa
     422. A bare id keeps working."""
     installer = _installer()
     own = Integration(
-        id=uuid.uuid4(), user_id=installer.id, provider="github", name="Mine",
+        id=uuid.uuid4(),
+        user_id=installer.id,
+        provider="github",
+        name="Mine",
         is_company_managed=False,
     )
     for bindings in ({"github": [str(own.id)]}, {"github": str(own.id)}):
         body = public_catalog.AgentSetupConfig(integration_bindings=bindings)
-        clone, _, _ = await _install(
-            monkeypatch, _published_agent(), rows=[own], user=installer, body=body
-        )
+        clone, _, _ = await _install(monkeypatch, _published_agent(), rows=[own], user=installer, body=body)
         assert clone.integration_bindings == {"github": [str(own.id)]}
 
 
@@ -743,9 +734,7 @@ async def test_a_catalog_install_reads_its_source_under_the_provider_lock(monkey
     from app.models.llm_config import LLMProviderConfig
 
     config = LLMProviderConfig(id=uuid.uuid4(), provider="openai")
-    source = _published_agent(
-        llm_provider="openai", llm_provider_id=config.id, llm_model="gpt-4o"
-    )
+    source = _published_agent(llm_provider="openai", llm_provider_id=config.id, llm_model="gpt-4o")
 
     clone, _, session = await _install(monkeypatch, source, rows=[config])
 
@@ -762,9 +751,7 @@ async def test_a_catalog_install_reads_its_source_under_the_provider_lock(monkey
 async def test_a_catalog_install_drops_a_pin_to_a_config_that_is_gone(monkeypatch):
     """A pin to a config that no longer exists is not copied; the copy
     keeps the provider name and model, which the router resolves by owner."""
-    source = _published_agent(
-        llm_provider="openai", llm_provider_id=uuid.uuid4(), llm_model="gpt-4o"
-    )
+    source = _published_agent(llm_provider="openai", llm_provider_id=uuid.uuid4(), llm_model="gpt-4o")
 
     clone, _, _ = await _install(monkeypatch, source)
 

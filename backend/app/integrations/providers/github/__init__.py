@@ -45,56 +45,26 @@ from app.core.utils import format_exception_message
 from app.integrations.base import BaseIntegration, OAuthDefaults
 from app.integrations.event_enrichment import register_event_enricher
 from app.integrations.full_ci_redispatch import register_full_ci_redispatcher
-from app.integrations.pull_request_events import register_pull_request_event_parser
+from app.integrations.pull_request_events import \
+    register_pull_request_event_parser
 from app.integrations.reference_state import (
-    register_branch_closings_reader,
-    register_commit_containment_reader,
-    register_pull_request_ci_reader,
-    register_reference_state_reader,
-    register_tag_reader,
-    register_workflow_run_reader,
-)
+    register_branch_closings_reader, register_commit_containment_reader,
+    register_pull_request_ci_reader, register_reference_state_reader,
+    register_tag_reader, register_workflow_run_reader)
 from app.integrations.run_payload_shapers import register_run_payload_shaper
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from . import (
-    actions,
-    branches,
-    checks,
-    commits,
-    contents,
-    enterprise,
-    graphql,
-    issues,
-    merge,
-    orgs,
-    people,
-    pr_states,
-    projects,
-    pulls,
-    rebase,
-    releases,
-    repos,
-    revert,
-    review_threads,
-    rulesets,
-    search,
-    security,
-    stale_prs,
-    users,
-)
+from . import (actions, branches, checks, commits, contents, enterprise,
+               graphql, issues, merge, orgs, people, pr_states, projects,
+               pulls, rebase, releases, repos, revert, review_threads,
+               rulesets, search, security, stale_prs, users)
 from ._common import _BASE_URL, GITHUB_API, _headers, gh_graphql
 from .event_enrichment import GITHUB_EVENT_ENRICHER
 from .full_ci_gate import redispatch as redispatch_full_ci
 from .pr_events import parse_github_pull_request_event
-from .reference_state import (
-    read_branch_closings,
-    read_commit_containment,
-    read_pull_request_ci,
-    read_reference_state,
-    read_successful_workflow_run,
-    read_tag_carrying,
-)
+from .reference_state import (read_branch_closings, read_commit_containment,
+                              read_pull_request_ci, read_reference_state,
+                              read_successful_workflow_run, read_tag_carrying)
 from .run_payload import shape_github_run_payload
 
 logger = logging.getLogger(__name__)

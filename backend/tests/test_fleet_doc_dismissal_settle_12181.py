@@ -22,17 +22,11 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import fleet_docs
-from app.services.fleet_doc_findings import (
-    DISMISSAL_DAYS,
-    clean_findings,
-    dismissal_record,
-    lapse_reason,
-    settled_dismissals,
-    with_lapsed,
-    without_unraised_lapsed,
-)
+from app.services.fleet_doc_findings import (DISMISSAL_DAYS, clean_findings,
+                                             dismissal_record, lapse_reason,
+                                             settled_dismissals, with_lapsed,
+                                             without_unraised_lapsed)
 
 DESC = {
     "kind": "description_mismatch",

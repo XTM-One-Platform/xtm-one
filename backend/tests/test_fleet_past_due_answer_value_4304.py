@@ -16,7 +16,8 @@ from typing import cast
 
 from app.models.fleet import Fleet
 from app.services import fleet_health_cards as cards
-from app.services.fleets import fleet_health_answered_prompt, fleet_past_due_prompt
+from app.services.fleets import (fleet_health_answered_prompt,
+                                 fleet_past_due_prompt)
 
 _NOW = datetime(2026, 12, 8, 14, 0, tzinfo=UTC)
 _KEY = f"fleet-health:{uuid.uuid4()}:past_due:{uuid.uuid4()}"
@@ -80,9 +81,7 @@ def test_the_text_is_read_for_a_date_only_under_the_new_due_date_option() -> Non
     assert cards.past_due_answer_fields(_KEY, "New owner: Desk", "Desk, 2 days", answered_at=_NOW) == {}
     fields = cards.past_due_answer_fields(_KEY, None, "2 days", answered_at=_NOW)
     assert fields == {"due_at": (_NOW + timedelta(days=2)).isoformat()}
-    assert cards.past_due_answer_fields(_KEY, None, "the deadline passed", answered_at=_NOW) == {
-        "missing": "due date"
-    }
+    assert cards.past_due_answer_fields(_KEY, None, "the deadline passed", answered_at=_NOW) == {"missing": "due date"}
 
 
 # -- The seeded prompts ---------------------------------------------------------------

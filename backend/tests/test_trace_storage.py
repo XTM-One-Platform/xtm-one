@@ -5,16 +5,12 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 import pytest
-
 from app.services import trace_storage
-from app.services.trace_storage import (
-    _PURGE_BATCH_SIZE,
-    _PURGE_RESCUE_MAX_DAYS_PER_RUN,
-    aggregate_daily_stats,
-    purge_cutoff,
-    purge_expired_traces,
-    run_daily_stats_backfill,
-)
+from app.services.trace_storage import (_PURGE_BATCH_SIZE,
+                                        _PURGE_RESCUE_MAX_DAYS_PER_RUN,
+                                        aggregate_daily_stats, purge_cutoff,
+                                        purge_expired_traces,
+                                        run_daily_stats_backfill)
 
 
 class _RowcountResult:
@@ -674,9 +670,7 @@ def test_the_trace_probe_rides_the_source_index():
 
     src = inspect.getsource(trace_storage._day_has_traces)
     assert "LLMTrace.source.in_(LLM_TRACE_SOURCES)" in src
-    check = next(
-        c for c in LLMTrace.__table__.constraints if c.name == "ck_llm_traces_source_valid"
-    )
+    check = next(c for c in LLMTrace.__table__.constraints if c.name == "ck_llm_traces_source_valid")
     assert str(check.sqltext) == (
         "source IN ('agent-chat', 'general-chat', 'assignment', 'flow', 'memory', 'evaluation', 'proxy', "
         "'platform_health')"
@@ -749,5 +743,10 @@ async def test_the_archive_ends_the_read_transaction_before_each_upload(monkeypa
     await trace_storage._archive_batch_ids(_DB(), ids, ArchiveConfig("trace-archive/", 30))
 
     assert events == [
-        f"read {trace_storage._ARCHIVE_PAGE_SIZE}", "rollback", "upload", "read 1", "rollback", "upload",
+        f"read {trace_storage._ARCHIVE_PAGE_SIZE}",
+        "rollback",
+        "upload",
+        "read 1",
+        "rollback",
+        "upload",
     ]

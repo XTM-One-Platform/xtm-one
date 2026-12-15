@@ -17,7 +17,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-
 from app.services import agent_posts, event_poller
 from app.tools.base import CallableToolExecutor
 
@@ -150,7 +149,9 @@ async def test_an_upload_whose_share_slack_has_not_named_yet_records_nothing(sto
     ("tool", "args"),
     [
         pytest.param("send_slack_bot_message", {"channel": CHANNEL, "text": "hi"}, id="post"),
-        pytest.param("reply_slack_bot_thread", {"channel": CHANNEL, "thread_ts": "1.0", "text": "hi"}, id="thread-reply"),
+        pytest.param(
+            "reply_slack_bot_thread", {"channel": CHANNEL, "thread_ts": "1.0", "text": "hi"}, id="thread-reply"
+        ),
     ],
 )
 async def test_a_channel_bot_post_is_recorded(store, monkeypatch, tool, args):
@@ -276,8 +277,18 @@ async def test_the_teams_poller_skips_its_own_post_only(store):
     await agent_posts.record_agent_post("teams", TEAM, TEAMS_CHANNEL, "m-agent")
     listing = {
         "value": [
-            {"id": "m-agent", "messageType": "message", "createdDateTime": "2026-09-27T10:00:00Z", "body": {"content": "a"}},
-            {"id": "m-typed", "messageType": "message", "createdDateTime": "2026-09-27T10:01:00Z", "body": {"content": "b"}},
+            {
+                "id": "m-agent",
+                "messageType": "message",
+                "createdDateTime": "2026-09-27T10:00:00Z",
+                "body": {"content": "a"},
+            },
+            {
+                "id": "m-typed",
+                "messageType": "message",
+                "createdDateTime": "2026-09-27T10:01:00Z",
+                "body": {"content": "b"},
+            },
         ]
     }
     channels = [f"{TEAM}:{TEAMS_CHANNEL}"]

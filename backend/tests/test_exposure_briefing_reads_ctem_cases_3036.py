@@ -10,17 +10,14 @@ report the conflict as a finding, and the schema takes ``source: ctem_case``.
 from typing import Any
 
 import pytest
-from jsonschema import ValidationError, validate
-
-from app.agents.builtin_agents import (
-    _EXPOSURE_BRIEFING_PERSONA,
-    _EXPOSURE_BRIEFING_PROMPT,
-    _EXPOSURE_BRIEFING_SCHEMA,
-    BUILTIN_AGENTS,
-    BUILTIN_ASSIGNMENTS,
-)
+from app.agents.builtin_agents import (_EXPOSURE_BRIEFING_PERSONA,
+                                       _EXPOSURE_BRIEFING_PROMPT,
+                                       _EXPOSURE_BRIEFING_SCHEMA,
+                                       BUILTIN_AGENTS, BUILTIN_ASSIGNMENTS)
 from app.agents.seed import _resolve_seed_schema
-from app.services.builtin_tools.ctem_cases import CTEM_CASE_AGENT_SLUGS, CTEM_CASE_TOOL_NAMES
+from app.services.builtin_tools.ctem_cases import (CTEM_CASE_AGENT_SLUGS,
+                                                   CTEM_CASE_TOOL_NAMES)
+from jsonschema import ValidationError, validate
 
 _READS = ["list_ctem_cases", "get_ctem_case"]
 

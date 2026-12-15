@@ -6,7 +6,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.api.v1.schemas.versioning import VersionDetailResponse, VersionListItemResponse
+from app.api.v1.schemas.versioning import (VersionDetailResponse,
+                                           VersionListItemResponse)
 
 
 def to_version_item(

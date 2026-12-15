@@ -10,7 +10,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.agents import builtin_agents as ba
 from app.services import ctem_control_measurement as measurement
 from app.services import work_item

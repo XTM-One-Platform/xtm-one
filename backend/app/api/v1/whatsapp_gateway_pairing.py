@@ -23,26 +23,24 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import get_current_user
-from app.api.v1.helpers import can_manage, get_user_group_ids, get_user_integration
+from app.api.v1.helpers import (can_manage, get_user_group_ids,
+                                get_user_integration)
 from app.core.database import get_db
 from app.core.egress import egress_route
 from app.core.utils import format_exception_message
-from app.integrations.providers.whatsapp_gateway import (
-    BACKEND_GATEWAY,
-    DEFAULT_VENDOR,
-    GATEWAY_CLIENTS,
-    WHAPI_BASE_URL,
-    GatewayClient,
-)
+from app.integrations.providers.whatsapp_gateway import (BACKEND_GATEWAY,
+                                                         DEFAULT_VENDOR,
+                                                         GATEWAY_CLIENTS,
+                                                         WHAPI_BASE_URL,
+                                                         GatewayClient)
 from app.models.integration import Integration
 from app.models.user import User
 from app.services.relays import integration_egress_route
 from app.services.vault import reveal_field, reveal_json_field
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+from sqlalchemy.ext.asyncio import AsyncSession
 
 router = APIRouter()
 

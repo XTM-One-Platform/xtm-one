@@ -7,7 +7,6 @@ from __future__ import annotations
 import uuid
 
 import pytest
-
 from app.services import exposure_distribution_opencrq as crq
 from app.services import exposure_findings as ef
 

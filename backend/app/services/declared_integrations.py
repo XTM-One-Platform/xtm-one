@@ -157,12 +157,10 @@ def _resolve_secret(provider: str, key: str, value: Any) -> str:
 
 def validate_entry(raw: Any, catalog: dict[str, dict[str, Any]]) -> DeclaredEntry:
     """One entry checked against its provider's catalog entry."""
-    from app.api.v1.integration_catalog import (
-        invalid_extra_fields,
-        is_registration_only_provider,
-        missing_required_extra_fields,
-        supported_auth_types,
-    )
+    from app.api.v1.integration_catalog import (invalid_extra_fields,
+                                                is_registration_only_provider,
+                                                missing_required_extra_fields,
+                                                supported_auth_types)
 
     if not isinstance(raw, dict):
         raise DeclaredIntegrationError("an entry is a JSON object")
@@ -333,7 +331,9 @@ async def apply_declared_integrations(
     integration and what it feeds never drift apart.
     """
     from app.api.deps import AfterCommit
-    from app.integrations.lifecycle import IntegrationUpdate, dispatch_on_connect, dispatch_on_update
+    from app.integrations.lifecycle import (IntegrationUpdate,
+                                            dispatch_on_connect,
+                                            dispatch_on_update)
     from app.models.integration import Integration
 
     if catalog is None:

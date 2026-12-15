@@ -85,12 +85,8 @@ from app.llm.cut_answers import answer_was_cut
 from app.llm.model_limits import retry_output_budget
 from app.services.langfuse_tracing import traced_generation
 from app.services.leaked_reasoning import strip_leading_reasoning
-from app.services.memory_tombstones import (
-    account_tombstone,
-    agent_tombstone,
-    bury,
-    undo_if_buried,
-)
+from app.services.memory_tombstones import (account_tombstone, agent_tombstone,
+                                            bury, undo_if_buried)
 
 if TYPE_CHECKING:
     from app.llm.base import BaseLLMProvider
@@ -131,16 +127,11 @@ _SUMMARY_MAX_TOKENS = 1_200
 # budget.  It is stored WITH the summary so the durable persisted
 # copy and every later prompt injection carry the signal that trailing
 # content is missing, instead of ending silently mid-sentence.
-_CLIPPED_GENERATION_NOTICE = (
-    "\n[Note: this summary was cut at the model output limit; "
-    "trailing items may be missing.]"
-)
+_CLIPPED_GENERATION_NOTICE = "\n[Note: this summary was cut at the model output limit; trailing items may be missing.]"
 
 # Notice appended when a stored summary is cut to fit a character budget
 # (prompt injection cap, compression hard-truncate fallback).
-_BUDGET_TRUNCATION_NOTICE = (
-    "\n[...memory summary truncated to fit the prompt budget...]"
-)
+_BUDGET_TRUNCATION_NOTICE = "\n[...memory summary truncated to fit the prompt budget...]"
 
 
 def _strip_stale_notices(text: str) -> str:
@@ -275,9 +266,7 @@ def _lane_tombstones(agent_id: str, scope_id: str | None) -> tuple[str, ...]:
 
 
 async def _undo_if_lane_deleted(redis, agent_id: str, scope_id: str | None) -> bool:
-    return await undo_if_buried(
-        redis, _lane_tombstones(agent_id, scope_id), lane_keys(agent_id, scope_id)
-    )
+    return await undo_if_buried(redis, _lane_tombstones(agent_id, scope_id), lane_keys(agent_id, scope_id))
 
 
 # ── Public API ───────────────────────────────────────────────────────────────
@@ -563,9 +552,7 @@ async def consolidate_memory(
         ),
     ]
     try:
-        async with traced_generation(
-            name="agent_memory_consolidate", messages=consolidation_messages
-        ) as _gen:
+        async with traced_generation(name="agent_memory_consolidate", messages=consolidation_messages) as _gen:
             _gen.response = await llm.chat(
                 messages=consolidation_messages,
                 model=model,
@@ -613,8 +600,7 @@ async def consolidate_memory(
                 retry_response = _retry.response
             except Exception as retry_err:
                 logger.warning(
-                    "Memory consolidation retry for agent %s failed: %s - "
-                    "keeping the clipped first response",
+                    "Memory consolidation retry for agent %s failed: %s - keeping the clipped first response",
                     agent_id,
                     format_exception_message(retry_err),
                 )
@@ -656,12 +642,8 @@ async def consolidate_memory(
             # hard-truncate as a last resort.  This also self-heals
             # PREVIOUSLY oversized summaries on their next consolidation.
             if len(updated) > _MAX_MEDIUM_TERM_PROMPT_CHARS:
-                updated = await _compress_summary(
-                    updated, llm, model=model, agent_id=agent_id
-                )
-            await redis.set(
-                _medium_term_key(agent_id, scope_id), updated, ex=MEDIUM_TERM_TTL
-            )
+                updated = await _compress_summary(updated, llm, model=model, agent_id=agent_id)
+            await redis.set(_medium_term_key(agent_id, scope_id), updated, ex=MEDIUM_TERM_TTL)
             # Detached from the turn: the agent or account may have been
             # deleted during the LLM call (see ``memory_tombstones``).
             if await _undo_if_lane_deleted(redis, agent_id, scope_id):
@@ -759,9 +741,7 @@ async def _compress_summary(
                 ),
             ),
         ]
-        async with traced_generation(
-            name="agent_memory_compress", messages=messages
-        ) as _gen:
+        async with traced_generation(name="agent_memory_compress", messages=messages) as _gen:
             _gen.response = await llm.chat(
                 messages=messages,
                 model=model,
@@ -786,9 +766,7 @@ async def _compress_summary(
     if len(result) > _MAX_MEDIUM_TERM_PROMPT_CHARS:
         # Hard-truncate fallback: cut at a clean boundary and mark the cut
         # instead of slicing mid-word.
-        result = _truncate_at_boundary(
-            result, _MAX_MEDIUM_TERM_PROMPT_CHARS, _BUDGET_TRUNCATION_NOTICE
-        )
+        result = _truncate_at_boundary(result, _MAX_MEDIUM_TERM_PROMPT_CHARS, _BUDGET_TRUNCATION_NOTICE)
     logger.info(
         "Compressed medium-term memory for agent %s: %d -> %d chars",
         agent_id,
@@ -934,9 +912,7 @@ def format_memory_for_prompt(memory: dict, *, agent_label: str | None = None) ->
             # constant is a strict upper bound for prompt-size budgeting.
             # Boundary-aware so the injected block never ends mid-word
             # right before the notice.
-            medium = _truncate_at_boundary(
-                medium, _MAX_MEDIUM_TERM_PROMPT_CHARS, _BUDGET_TRUNCATION_NOTICE
-            )
+            medium = _truncate_at_boundary(medium, _MAX_MEDIUM_TERM_PROMPT_CHARS, _BUDGET_TRUNCATION_NOTICE)
         parts.append(medium)
 
     if short:

@@ -9,8 +9,8 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
-from app.models.organization_asset import OrganizationAsset, OrganizationAssetSoftware
+from app.models.organization_asset import (OrganizationAsset,
+                                           OrganizationAssetSoftware)
 from app.services import ctem_case_versions as versions
 from app.services import ctem_metrics_collector as collector
 from app.services import ctem_product_identity as identity

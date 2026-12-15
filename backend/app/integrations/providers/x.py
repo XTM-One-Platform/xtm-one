@@ -29,25 +29,19 @@ from typing import Any
 
 from app.core.egress import egress_client
 from app.integrations.base import BaseIntegration, OAuthDefaults
-from app.integrations.file_delivery import FetchError, deliver_file, with_extension
-from app.integrations.http import (
-    AutoRefreshClient,
-    format_entity_list,
-    safe_request,
-)
+from app.integrations.file_delivery import (FetchError, deliver_file,
+                                            with_extension)
+from app.integrations.http import (AutoRefreshClient, format_entity_list,
+                                   safe_request)
 from app.integrations.providers import social_media
-from app.integrations.providers.social_media import (
-    MIB,
-    MediaLimits,
-    MediaRule,
-    PostMedia,
-    fetch_public_media,
-    media_kinds,
-    media_type,
-    read_post_media,
-    with_summaries,
-)
-from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.integrations.providers.social_media import (MIB, MediaLimits,
+                                                     MediaRule, PostMedia,
+                                                     fetch_public_media,
+                                                     media_kinds, media_type,
+                                                     read_post_media,
+                                                     with_summaries)
+from app.tools.base import (CallableToolExecutor, FileContext, ToolDefinition,
+                            ToolResult)
 
 _PROVIDER = "X"
 _BASE_URL = "https://api.x.com/2"
@@ -163,9 +157,7 @@ class XIntegration(BaseIntegration):
                 _PROVIDER,
                 "get user info",
                 headers={"Authorization": f"Bearer {token}"},
-                params={
-                    "user.fields": "id,name,username,description,profile_image_url,public_metrics"
-                },
+                params={"user.fields": "id,name,username,description,profile_image_url,public_metrics"},
             )
             if resp is None:
                 return {"error": err}
@@ -187,9 +179,7 @@ def _headers(token: str) -> dict[str, str]:
 def _tweet_media(tweet: dict, includes: dict | None) -> list[dict]:
     """The media objects of *tweet*, in its ``attachments.media_keys`` order."""
     keys = (tweet.get("attachments") or {}).get("media_keys") or []
-    by_key = {
-        m.get("media_key"): m for m in (includes or {}).get("media") or [] if isinstance(m, dict)
-    }
+    by_key = {m.get("media_key"): m for m in (includes or {}).get("media") or [] if isinstance(m, dict)}
     return [by_key[k] for k in keys if k in by_key]
 
 
@@ -271,9 +261,7 @@ def _format_user(u: dict) -> str:
 # ---------------------------------------------------------------------------
 
 
-def build_tools(
-    token: str, executor: CallableToolExecutor, **_kwargs: Any
-) -> list[ToolDefinition]:
+def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> list[ToolDefinition]:
     """Build X (Twitter) integration tools.
 
     ``token`` is the OAuth 2.0 access token.
@@ -310,6 +298,7 @@ def build_tools(
         media_id = str((resp.json().get("data") or {}).get("id") or "")
         if not media_id:
             return "", f"Error: X returned no media_id for {label}."
+
         def multipart_headers() -> dict[str, str]:
             # The client's JSON Content-Type must not ride along with a
             # multipart body, and the bearer is read per request: a refresh
@@ -371,9 +360,7 @@ def build_tools(
                 f"{_BASE_URL}/media/metadata",
                 _PROVIDER,
                 f"set the alt text of {label}",
-                content=_json.dumps(
-                    {"id": media_id, "metadata": {"alt_text": {"text": media.alt_text[:1000]}}}
-                ),
+                content=_json.dumps({"id": media_id, "metadata": {"alt_text": {"text": media.alt_text[:1000]}}}),
             )
             if err:
                 return "", err
@@ -654,16 +641,12 @@ def build_tools(
             meta = body.get("meta", {})
             total = meta.get("result_count", len(tweets))
             return (
-                f"Found {total} recent tweets for '{query}':\n\n"
-                + "\n\n".join(results)
-                + _media_tip(tweets, includes)
+                f"Found {total} recent tweets for '{query}':\n\n" + "\n\n".join(results) + _media_tip(tweets, includes)
             )
 
     # ── Get user tweets (timeline) ────────────────────────────────────────
 
-    async def list_x_user_tweets(
-        username: str = "", user_id: str = "", max_results: int = 15
-    ) -> str:
+    async def list_x_user_tweets(username: str = "", user_id: str = "", max_results: int = 15) -> str:
         """Get recent tweets from a user's timeline by username or user ID."""
         target_id = user_id
         if not target_id and username:
@@ -705,11 +688,7 @@ def build_tools(
             if not tweets:
                 return "No tweets found."
             results = [_format_tweet(t, includes) for t in tweets]
-            return (
-                f"Recent tweets ({len(tweets)}):\n\n"
-                + "\n\n".join(results)
-                + _media_tip(tweets, includes)
-            )
+            return f"Recent tweets ({len(tweets)}):\n\n" + "\n\n".join(results) + _media_tip(tweets, includes)
 
     # ── Get mentions ──────────────────────────────────────────────────────
 
@@ -741,11 +720,7 @@ def build_tools(
             if not tweets:
                 return "No recent mentions."
             results = [_format_tweet(t, includes) for t in tweets]
-            return (
-                f"Recent mentions ({len(tweets)}):\n\n"
-                + "\n\n".join(results)
-                + _media_tip(tweets, includes)
-            )
+            return f"Recent mentions ({len(tweets)}):\n\n" + "\n\n".join(results) + _media_tip(tweets, includes)
 
     # ── Like / Unlike tweet ───────────────────────────────────────────────
 
@@ -888,11 +863,7 @@ def build_tools(
             if not tweets:
                 return "No bookmarks found."
             results = [_format_tweet(t, includes) for t in tweets]
-            return (
-                f"Bookmarks ({len(tweets)}):\n\n"
-                + "\n\n".join(results)
-                + _media_tip(tweets, includes)
-            )
+            return f"Bookmarks ({len(tweets)}):\n\n" + "\n\n".join(results) + _media_tip(tweets, includes)
 
     async def add_x_bookmark(tweet_id: str) -> str:
         """Bookmark a tweet."""
@@ -943,9 +914,7 @@ def build_tools(
         if isinstance(media, ToolResult):
             return media
         if not (text or "").strip() and not media:
-            return ToolResult(
-                tool_call_id="", content="Error: a DM needs text or a media_file_id.", is_error=True
-            )
+            return ToolResult(tool_call_id="", content="Error: a DM needs text or a media_file_id.", is_error=True)
         body: dict[str, Any] = {"text": text} if (text or "").strip() else {}
         async with _client(social_media.UPLOAD_TIMEOUT_SECONDS if media else 30) as client:
             if media:
@@ -1273,9 +1242,7 @@ def build_tools(
             description="Like a tweet.",
             input_schema={
                 "type": "object",
-                "properties": {
-                    "tweet_id": {"type": "string", "description": "Tweet ID to like"}
-                },
+                "properties": {"tweet_id": {"type": "string", "description": "Tweet ID to like"}},
                 "required": ["tweet_id"],
             },
             source=source,
@@ -1286,9 +1253,7 @@ def build_tools(
             description="Unlike a previously liked tweet.",
             input_schema={
                 "type": "object",
-                "properties": {
-                    "tweet_id": {"type": "string", "description": "Tweet ID to unlike"}
-                },
+                "properties": {"tweet_id": {"type": "string", "description": "Tweet ID to unlike"}},
                 "required": ["tweet_id"],
             },
             source=source,
@@ -1299,9 +1264,7 @@ def build_tools(
             description="Retweet a tweet.",
             input_schema={
                 "type": "object",
-                "properties": {
-                    "tweet_id": {"type": "string", "description": "Tweet ID to retweet"}
-                },
+                "properties": {"tweet_id": {"type": "string", "description": "Tweet ID to retweet"}},
                 "required": ["tweet_id"],
             },
             source=source,

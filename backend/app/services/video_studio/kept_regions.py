@@ -112,9 +112,8 @@ def frame_rects(picture_size: tuple[int, int], frame_size: tuple[int, int], boxe
 
 def framed_still(picture: Any, frame_size: tuple[int, int]) -> Any:
     """*picture* (Pillow) cut to the frame's shape around its centre and scaled to it, RGB."""
-    from PIL import Image
-
     from app.services.video_studio.frame_qc import cut_box
+    from PIL import Image
 
     box = cut_box(picture.size, frame_size[0] / frame_size[1])
     return picture.convert("RGB").crop(box).resize(frame_size, Image.Resampling.LANCZOS)
@@ -184,9 +183,21 @@ def draw(frame: Any, still: Any, mask: Any, ring: Any, rects: list[tuple], motio
         return frame
     local = motion.then(Similarity(1.0, 0.0, -x0, -y0)).coefficients()
     size = (x1 - x0, y1 - y0)
-    warped = np.asarray(still.transform(size, Image.Transform.AFFINE, local, resample=Image.Resampling.BICUBIC), dtype=np.float32)
-    alpha = np.asarray(mask.transform(size, Image.Transform.AFFINE, local, resample=Image.Resampling.BILINEAR), dtype=np.float32) / 255.0
-    band = np.asarray(ring.transform(size, Image.Transform.AFFINE, local, resample=Image.Resampling.BILINEAR), dtype=np.float32) / 255.0
+    warped = np.asarray(
+        still.transform(size, Image.Transform.AFFINE, local, resample=Image.Resampling.BICUBIC), dtype=np.float32
+    )
+    alpha = (
+        np.asarray(
+            mask.transform(size, Image.Transform.AFFINE, local, resample=Image.Resampling.BILINEAR), dtype=np.float32
+        )
+        / 255.0
+    )
+    band = (
+        np.asarray(
+            ring.transform(size, Image.Transform.AFFINE, local, resample=Image.Resampling.BILINEAR), dtype=np.float32
+        )
+        / 255.0
+    )
     region = frame[y0:y1, x0:x1].astype(np.float32)
     gain, offset = _exposure(warped, region, band)
     matched = np.clip(warped * gain + offset, 0.0, 255.0)
@@ -217,9 +228,8 @@ async def keep(video_path: str, out_path: str, picture: Any, boxes: list[list[fl
     Raises :class:`RegionLostError` when the camera cannot be followed from the still.
     """
     import numpy as np
-    from PIL import Image
-
     from app.services.video_studio import encoder, motion
+    from PIL import Image
 
     info = await encoder.probe(video_path)
     width, height = info.width, info.height

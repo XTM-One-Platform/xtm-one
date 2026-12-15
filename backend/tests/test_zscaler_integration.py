@@ -13,8 +13,9 @@ from typing import Any
 
 import httpx
 import pytest
-
-from app.api.v1.integration_catalog import PROVIDER_CATALOG, build_dummy_token, build_provider_tools
+from app.api.v1.integration_catalog import (PROVIDER_CATALOG,
+                                            build_dummy_token,
+                                            build_provider_tools)
 from app.integrations import http as integration_http
 from app.integrations.providers import zscaler
 from app.services.integration_tools import PROVIDER_TOOLS

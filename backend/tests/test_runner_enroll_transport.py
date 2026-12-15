@@ -14,13 +14,12 @@ import asyncio
 import json
 
 import pytest
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, status
-from fastapi.testclient import TestClient
-
 from app.api import deps
 from app.api.v1 import runners
 from app.core.config import settings
 from app.core.database import get_db
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, status
+from fastapi.testclient import TestClient
 
 _ENROLL = "/api/v1/runners/enroll"
 _REFUSAL = {"detail": deps.INSECURE_TRANSPORT_DETAIL}

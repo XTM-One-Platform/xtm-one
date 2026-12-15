@@ -21,13 +21,12 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
-import pytest
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 import app.models  # noqa: F401 — registers every mapper on Base.metadata
+import pytest
 from app.models.assignment import AssignmentRun
 from app.services.orchestration_engine import cancel_child_runs
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -77,9 +76,7 @@ async def _run(session, user, *, parent=None, status="running"):
 async def _status(session, row_id):
     return (
         await session.execute(
-            select(AssignmentRun.status)
-            .where(AssignmentRun.id == row_id)
-            .execution_options(populate_existing=True)
+            select(AssignmentRun.status).where(AssignmentRun.id == row_id).execution_options(populate_existing=True)
         )
     ).scalar_one()
 
@@ -100,9 +97,7 @@ class TestTheChainIsReached:
             await session.commit()
 
             assert await _status(session, child.id) == "cancelled"
-            assert await _status(session, grandchild.id) == "cancelled", (
-                "one level is not the chain"
-            )
+            assert await _status(session, grandchild.id) == "cancelled", "one level is not the chain"
 
     async def test_a_finished_child_is_left_as_it_ended(self):
         """Cancelling must not rewrite how work that already finished ended."""

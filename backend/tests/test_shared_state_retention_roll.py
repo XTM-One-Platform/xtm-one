@@ -10,18 +10,13 @@ import json
 import uuid
 from types import SimpleNamespace
 
-import pytest
-
 import app.services.shared_state as shared_state_service
+import pytest
 from app.services.builtin_tools import build_shared_state_tools
-from app.services.shared_state import (
-    ARCHIVE_STAMP,
-    fit_archive,
-    retention_shape,
-    roll_lists,
-    value_size,
-)
-from tests.test_shared_state_list_ops import COMPANY_AGENT, _call, _Session, _state
+from app.services.shared_state import (ARCHIVE_STAMP, fit_archive,
+                                       retention_shape, roll_lists, value_size)
+from tests.test_shared_state_list_ops import (COMPANY_AGENT, _call, _Session,
+                                              _state)
 
 
 @pytest.fixture
@@ -50,7 +45,13 @@ def _runs(start: int, count: int, width: int = 40) -> list[dict]:
 def test_a_policy_needs_a_bound_and_takes_known_fields_only():
     assert retention_shape({"keep_last": 3, "archive_key": " a "}) == {"keep_last": 3, "archive_key": "a"}
     assert retention_shape({}) == {}
-    for bad in ({"archive_key": "a"}, {"keep_last": 0}, {"max_chars": True}, {"keep": 3}, {"keep_last": 2, "lists": []}):
+    for bad in (
+        {"archive_key": "a"},
+        {"keep_last": 0},
+        {"max_chars": True},
+        {"keep": 3},
+        {"keep_last": 2, "lists": []},
+    ):
         with pytest.raises(ValueError):
             retention_shape(bad)
 

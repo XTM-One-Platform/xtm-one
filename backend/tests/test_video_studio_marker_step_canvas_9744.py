@@ -12,20 +12,12 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
-
 from app.services.video_studio import canvas_alone, capture_rate
-from tests.test_video_studio_canvas_alone_6761 import (
-    CANVAS,
-    COPIED,
-    LEGEND,
-    PAINTED,
-    RATIO,
-    SURFACE,
-    _copies,
-    _events,
-    _frames,
-)
+from PIL import Image
+from tests.test_video_studio_canvas_alone_6761 import (CANVAS, COPIED, LEGEND,
+                                                       PAINTED, RATIO, SURFACE,
+                                                       _copies, _events,
+                                                       _frames)
 
 
 def _marked() -> list[dict]:

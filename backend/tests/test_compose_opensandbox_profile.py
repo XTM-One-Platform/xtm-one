@@ -22,7 +22,6 @@ from typing import Any
 
 import pytest
 import yaml
-
 from app.core.config import Settings
 
 REPO_ROOT = Path(__file__).resolve().parents[2]

@@ -35,7 +35,8 @@ from __future__ import annotations
 import logging
 
 from app.core.security_options import security_option, where_to_set
-from app.core.undeclared_proxy import forwarded_allow_ips, parse_forwarded_allow_ips
+from app.core.undeclared_proxy import (forwarded_allow_ips,
+                                       parse_forwarded_allow_ips)
 
 logger = logging.getLogger(__name__)
 
@@ -126,9 +127,7 @@ def trust_proxy_headers_advice(forwarded_allow_ips: str) -> str:
         return (
             "FORWARDED_ALLOW_IPS is set here, but no peer ever matches the entries named in the "
             "next warning: correct them and restart, check that the access log's client_ip shows "
-            "real client addresses rather than the proxy's, then "
-            + where_to_set("trust_proxy_headers", "false")
-            + "."
+            "real client addresses rather than the proxy's, then " + where_to_set("trust_proxy_headers", "false") + "."
         )
     return (
         "FORWARDED_ALLOW_IPS is set here, and the flag takes precedence over it: check that the "

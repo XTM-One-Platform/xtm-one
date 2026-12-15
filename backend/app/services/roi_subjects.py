@@ -34,9 +34,8 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.services import roi_records
+from sqlalchemy.ext.asyncio import AsyncSession
 
 
 class RoiSubjectError(Exception):
@@ -58,12 +57,11 @@ def parse_subject_id(subject_id: str) -> uuid.UUID:
 
 async def manageable_subject(db: AsyncSession, user: Any, subject_type: str, subject_id: str) -> uuid.UUID:
     """The subject's id once *user* may manage it: 404 when absent, 403 when not theirs."""
-    from sqlalchemy import select
-
     from app.api.v1.helpers import can_manage, get_user_group_ids
     from app.models.agent import Agent
     from app.models.assignment import Assignment
     from app.models.fleet import Fleet
+    from sqlalchemy import select
 
     sid = parse_subject_id(subject_id)
     entity: Any
@@ -83,12 +81,11 @@ async def manageable_subject(db: AsyncSession, user: Any, subject_type: str, sub
 
 async def readable_subject(db: AsyncSession, user: Any, subject_type: str, subject_id: str) -> uuid.UUID:
     """The subject's id once *user* may READ it: 404 when absent or not visible."""
-    from sqlalchemy import select
-
     from app.api.v1.helpers import get_user_group_ids, user_visible_filter
     from app.models.agent import Agent
     from app.models.assignment import Assignment
     from app.models.fleet import Fleet
+    from sqlalchemy import select
 
     sid = parse_subject_id(subject_id)
     if subject_type == roi_records.SUBJECT_ASSIGNMENT:

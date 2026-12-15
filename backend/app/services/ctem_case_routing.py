@@ -45,11 +45,11 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
+from app.agents.builtin_agents import (CTEM_CASE_ASSIGNMENT_NAME,
+                                       CTEM_LOOP_CASE_FLEET)
+from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.agents.builtin_agents import CTEM_CASE_ASSIGNMENT_NAME, CTEM_LOOP_CASE_FLEET
-from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
 
 logger = logging.getLogger(__name__)
 
@@ -244,12 +244,14 @@ async def _answered_case_ids(db: AsyncSession, asks: dict[str, datetime | None])
     """
     if not asks:
         return set()
-    from sqlalchemy import ColumnElement, or_
-
     from app.models.assignment import Assignment, AssignmentRun
     from app.services import event_batching
-    from app.services.assignment_engine import ACTIVE_RUN_STATUSES, QUEUE_DROP_ERROR_PREFIX, QUEUED_RUN_STATUS
-    from app.services.orchestration_adapters.assignment import EXPIRED_NOT_STARTED_STOP_REASON
+    from app.services.assignment_engine import (ACTIVE_RUN_STATUSES,
+                                                QUEUE_DROP_ERROR_PREFIX,
+                                                QUEUED_RUN_STATUS)
+    from app.services.orchestration_adapters.assignment import \
+        EXPIRED_NOT_STARTED_STOP_REASON
+    from sqlalchemy import ColumnElement, or_
 
     waiting = (*ACTIVE_RUN_STATUSES, QUEUED_RUN_STATUS)
     object_id = AssignmentRun.trigger_context["object_id"].as_string()
@@ -324,9 +326,8 @@ def _ask_history_query(case_ids: list[Any]) -> Any:
 
     Rows: ``(case id, to_value, at, kind)``; ``to_value`` is the owner asked on an ask.
     """
-    from sqlalchemy import and_, or_
-
     from app.models.ctem_case import CLOSED_STATES
+    from sqlalchemy import and_, or_
 
     return select(CtemCaseEvent.case_id, CtemCaseEvent.to_value, CtemCaseEvent.at, CtemCaseEvent.kind).where(
         CtemCaseEvent.case_id.in_(case_ids),
@@ -684,13 +685,12 @@ async def queue_headroom(db: AsyncSession) -> dict[str, int]:
     left out is not asked (no ``owner_requested`` recorded, no ask spent): the next
     pass asks it. An owner absent from the answer is not bounded.
     """
-    from sqlalchemy import func
-
     from app.core.config import settings
     from app.models.assignment import Assignment, AssignmentRun
     from app.models.fleet import FLEET_ROLE_MEMBER, Fleet, FleetMember
     from app.services import event_batching
     from app.services.assignment_engine import QUEUED_RUN_STATUS
+    from sqlalchemy import func
 
     rows = (
         await db.execute(

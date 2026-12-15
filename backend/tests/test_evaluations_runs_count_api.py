@@ -14,12 +14,11 @@ filter tests below assert the count query actually carries those WHERE clauses.
 import uuid
 from types import SimpleNamespace
 
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
 from app.api import deps
 from app.api.v1 import evaluations as evaluations_api
 from app.core.database import get_db
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 
 class _ScalarOneResult:

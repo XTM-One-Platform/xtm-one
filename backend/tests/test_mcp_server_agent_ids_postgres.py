@@ -15,18 +15,17 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import app.models  # noqa: F401 - registers every table on Base.metadata
 import httpx
 import pytest
-from fastapi import Depends, FastAPI
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-
-import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.api import deps
 from app.api.v1 import mcp_servers as mcp_servers_api
 from app.core.database import get_db
 from app.models.mcp_server import MCPServer
 from app.models.user import User
+from fastapi import Depends, FastAPI
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -40,6 +39,7 @@ def _allow_stdio_servers(monkeypatch):
     from app.core.config import settings
 
     monkeypatch.setattr(settings, "disable_stdio_mcp_servers", False)
+
 
 PREFIX = "/api/v1/mcp-servers"
 LEGACY_AGENT_ID = str(uuid.uuid4())
@@ -104,9 +104,7 @@ async def _client(sessions: async_sessionmaker, user: User) -> AsyncIterator[htt
 async def _stored_agent_ids(sessions: async_sessionmaker, server_id: str):
     async with sessions() as db:
         return (
-            await db.execute(
-                text("SELECT agent_ids FROM mcp_servers WHERE id = :id"), {"id": uuid.UUID(server_id)}
-            )
+            await db.execute(text("SELECT agent_ids FROM mcp_servers WHERE id = :id"), {"id": uuid.UUID(server_id)})
         ).scalar_one()
 
 

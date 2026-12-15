@@ -8,7 +8,6 @@ import uuid
 from typing import Any
 
 import pytest
-
 from app.services import ctem_gate_order as order
 
 _CASE = "3f0b8c52-8a7e-4c3e-9d0f-0c1d2e3f4a5b"

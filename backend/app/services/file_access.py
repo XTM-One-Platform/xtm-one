@@ -25,13 +25,12 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import HTTPException
-from sqlalchemy import Text, cast, or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.utils import safe_uuid
 from app.models.chat import Conversation
 from app.models.user import User
+from fastapi import HTTPException
+from sqlalchemy import Text, cast, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 #: What a route serving or acting on ONE stored file answers for a file id the
 #: caller may not read - word for word its answer for an id nobody issued.
@@ -44,6 +43,7 @@ IMAGE_NOT_FOUND_DETAIL = "Image not found"
 def file_not_found(detail: str = FILE_NOT_FOUND_DETAIL) -> HTTPException:
     """The unknown-file 404, which is also the answer for a file the caller may not read."""
     return HTTPException(status_code=404, detail=detail)
+
 
 # Rows the deck-reference scan fetches per round-trip. A PAGE, not a cap: the
 # scan walks every candidate the SQL pre-filter admits, a page at a time, and
@@ -89,9 +89,7 @@ async def load_readable_file(
     file_uuid = file_id if isinstance(file_id, uuid.UUID) else safe_uuid(file_id)
     row = None
     if file_uuid is not None:
-        row = (
-            await db.execute(select(FileAttachment).where(FileAttachment.id == file_uuid))
-        ).scalar_one_or_none()
+        row = (await db.execute(select(FileAttachment).where(FileAttachment.id == file_uuid))).scalar_one_or_none()
     if row is None or not await can_read_file(row, user, db, presentation_id=presentation_id):
         raise file_not_found()
     return row
@@ -126,9 +124,7 @@ async def load_readable_chat_image(db: AsyncSession, image_id: str | None, user:
     image_uuid = safe_uuid(image_id)
     image = None
     if image_uuid is not None:
-        image = (
-            await db.execute(select(ChatImage).where(ChatImage.id == image_uuid))
-        ).scalar_one_or_none()
+        image = (await db.execute(select(ChatImage).where(ChatImage.id == image_uuid))).scalar_one_or_none()
     if image is None or not await can_read_chat_image(image, user, db):
         raise file_not_found(IMAGE_NOT_FOUND_DETAIL)
     return image
@@ -207,9 +203,7 @@ async def can_read_file(
         # is. Without the share branch a read-only viewer would see the file
         # chip in the transcript and be refused on click: the chat panel
         # downloads every attachment through this id-scoped route.
-        _conv_result = await db.execute(
-            select(Conversation).where(Conversation.id == file_att.conversation_id)
-        )
+        _conv_result = await db.execute(select(Conversation).where(Conversation.id == file_att.conversation_id))
         _conv = _conv_result.scalar_one_or_none()
         return _conv is not None and bool(await conversation_access(db, user, _conv))
 
@@ -217,11 +211,7 @@ async def can_read_file(
         if file_att.conversation_id is not None and await _conversation_reader():
             return True
         if file_att.assignment_run_id is not None:
-            _run_result = await db.execute(
-                select(AssignmentRun).where(
-                    AssignmentRun.id == file_att.assignment_run_id
-                )
-            )
+            _run_result = await db.execute(select(AssignmentRun).where(AssignmentRun.id == file_att.assignment_run_id))
             _run = _run_result.scalar_one_or_none()
             if _run is not None:
                 # ``require_run_access`` raises 403/404 if the user can't
@@ -246,10 +236,8 @@ async def can_read_file(
     # ``search_templates`` already returns to the same user.
     if getattr(file_att, "template_container_id", None) is not None:
         from app.api.v1.helpers import user_visible_filter
-        from app.models.template_container import (
-            TEMPLATE_ASSET_SOURCE,
-            TemplateContainer,
-        )
+        from app.models.template_container import (TEMPLATE_ASSET_SOURCE,
+                                                   TemplateContainer)
 
         # ``source`` is re-checked so only a row that really is a template asset
         # can take this path — a stray FK on some other attachment must not
@@ -466,9 +454,7 @@ async def _readable_presentation_names_file(
 
     visible = user_visible_filter(Presentation, user.id, group_ids)
     if presentation_id is not None:
-        hinted = await db.execute(
-            select(Presentation.spec).where(Presentation.id == presentation_id, visible)
-        )
+        hinted = await db.execute(select(Presentation.spec).where(Presentation.id == presentation_id, visible))
         spec = hinted.scalar_one_or_none()
         if spec is not None and spec_references_file(spec, file_id):
             return True
@@ -480,9 +466,7 @@ async def _readable_presentation_names_file(
         page = select(Presentation.id, Presentation.spec).where(visible, mentions)
         if after is not None:
             page = page.where(Presentation.id > after)
-        rows = (
-            await db.execute(page.order_by(Presentation.id).limit(PRESENTATION_SCAN_PAGE_SIZE))
-        ).all()
+        rows = (await db.execute(page.order_by(Presentation.id).limit(PRESENTATION_SCAN_PAGE_SIZE))).all()
         for deck_id, spec in rows:
             if spec_references_file(spec, file_id):
                 return True

@@ -7,11 +7,8 @@ because only the exact whole-value match (``$collected``) was resolved.
 """
 
 import pytest
-
-from app.tools.agent_loop import (
-    _navigate_session_path,
-    _resolve_session_reference,
-)
+from app.tools.agent_loop import (_navigate_session_path,
+                                  _resolve_session_reference)
 
 _COLLECTED = {
     "rules": [

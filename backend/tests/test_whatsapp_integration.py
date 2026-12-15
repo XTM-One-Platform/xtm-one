@@ -9,17 +9,14 @@ read-only binding relies on, and the connection probe.
 from __future__ import annotations
 
 import pytest
-
 from app.api.v1.integration_catalog import PROVIDER_CATALOG, build_dummy_token
 from app.integrations.providers import whatsapp
-from app.integrations.providers.whatsapp import (
-    GRAPH_API,
-    WhatsAppIntegration,
-    build_tools,
-    recipient_fields,
-)
+from app.integrations.providers.whatsapp import (GRAPH_API,
+                                                 WhatsAppIntegration,
+                                                 build_tools, recipient_fields)
 from app.services.integration_read_only import integration_tool_access
-from app.services.integration_tools import PROVIDER_TOOLS, _SafeIntegrationExecutor
+from app.services.integration_tools import (PROVIDER_TOOLS,
+                                            _SafeIntegrationExecutor)
 
 _TOKEN = "1234567890||EAAGtoken"
 _GROUP_ID = "Y2FwaV9ncm91cDoxOTUwNTU1MDA3OToxMjAzNjMzOTQzMjA"

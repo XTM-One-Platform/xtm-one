@@ -64,15 +64,9 @@ from app.integrations.http import parse_compound_token
 from app.services.integration_read_only import withhold_tools
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
 
-from ._common import (
-    _fmt_assessment,
-    _fmt_control,
-    _fmt_framework,
-    _fmt_risk_scenario,
-    _grc_link,
-    _headers,
-    _refresh_if_stale,
-)
+from ._common import (_fmt_assessment, _fmt_control, _fmt_framework,
+                      _fmt_risk_scenario, _grc_link, _headers,
+                      _refresh_if_stale)
 from .admin import register as register_admin
 from .assessments import register as register_assessments
 from .assets import register as register_assets
@@ -85,7 +79,8 @@ from .frameworks import register as register_frameworks
 from .health_reads import register as register_health_reads
 from .mitre import register as register_mitre
 from .ops import register as register_ops
-from .procedure_manifest import INSTANCE_LABEL, ManifestProbe, ProbeLater, hidden_refusal
+from .procedure_manifest import (INSTANCE_LABEL, ManifestProbe, ProbeLater,
+                                 hidden_refusal)
 from .risk import register as register_risk
 from .threats import register as register_threats
 from .treatment import register as register_treatment
@@ -152,7 +147,9 @@ def _withhold_unserved_tools(
         executor,
         {name: hidden_refusal(name, INSTANCE_LABEL, gap.missing) for name, gap in assessment.hidden.items()},
     )
-    logger.info("OpenCRQ manifest: %d tool(s) withheld: %s", len(tools) - len(kept), ", ".join(sorted(assessment.hidden)))
+    logger.info(
+        "OpenCRQ manifest: %d tool(s) withheld: %s", len(tools) - len(kept), ", ".join(sorted(assessment.hidden))
+    )
     return kept
 
 
@@ -187,15 +184,12 @@ def build_tools(
 
     if not base_url:
         logger.debug(
-            "OpenCRQ base_url is empty - returning no tools. Edit the "
-            "integration and ensure the base URL is set."
+            "OpenCRQ base_url is empty - returning no tools. Edit the integration and ensure the base URL is set."
         )
         return []
 
     tools: list[ToolDefinition] = []
-    tools += register_frameworks(
-        base_url, headers, executor, registered_version_fn=registered_version_fn
-    )
+    tools += register_frameworks(base_url, headers, executor, registered_version_fn=registered_version_fn)
     tools += register_assessments(base_url, headers, executor)
     tools += register_risk(base_url, headers, executor)
     tools += register_crq(base_url, headers, executor)

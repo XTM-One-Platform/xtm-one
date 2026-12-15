@@ -28,13 +28,9 @@ from __future__ import annotations
 import uuid
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from pydantic import BaseModel, Field
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import get_current_user, require_agentic_ai_licensed
-from app.api.v1.helpers import get_user_integration, parse_path_id, resolve_owner_names
+from app.api.v1.helpers import (get_user_integration, parse_path_id,
+                                resolve_owner_names)
 from app.api.v1.schemas.column_limits import column_length_validator
 from app.core.database import get_db
 from app.core.security_options import security_option
@@ -45,15 +41,16 @@ from app.models.user import User
 from app.services.audit import log_audit
 from app.services.capabilities import require_capability
 from app.services.custom_tool_executor import CUSTOM_TOOLS_DISABLED_MSG
-from app.services.custom_tool_sources import (
-    SourceSyncBusyError,
-    delete_source_tools,
-    detach_source_tools,
-    normalize_repository,
-    normalize_subpath,
-    run_sync,
-    source_web_url,
-)
+from app.services.custom_tool_sources import (SourceSyncBusyError,
+                                              delete_source_tools,
+                                              detach_source_tools,
+                                              normalize_repository,
+                                              normalize_subpath, run_sync,
+                                              source_web_url)
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 router = APIRouter()
 
@@ -165,16 +162,15 @@ async def _load(db: AsyncSession, user: User, source_id: str, *, manage: bool) -
     return source
 
 
-async def _bind_integration(
-    db: AsyncSession, user: User, provider: str, integration_id: str
-) -> uuid.UUID:
+async def _bind_integration(db: AsyncSession, user: User, provider: str, integration_id: str) -> uuid.UUID:
     """Validate the integration a source reads its repository with.
 
     The contract of skill and KB sync sources: one the caller can see, of the
     source's provider, connected, sharing its account (the sync runs
     unattended), and whose token the caller may use.
     """
-    from app.services.integration_credentials import require_oauth_credentials_usable
+    from app.services.integration_credentials import \
+        require_oauth_credentials_usable
     from app.services.integration_user_credentials import is_per_user
 
     integration = await get_user_integration(db, user.id, integration_id, is_admin=user.is_admin)
@@ -207,9 +203,7 @@ def _normalized(provider: str, repository: str, path: str | None) -> tuple[str, 
         raise HTTPException(status_code=422, detail=str(exc)) from None
 
 
-async def _responses(
-    db: AsyncSession, user: User, sources: list[CustomToolSource]
-) -> list[CustomToolSourceResponse]:
+async def _responses(db: AsyncSession, user: User, sources: list[CustomToolSource]) -> list[CustomToolSourceResponse]:
     ids = [s.id for s in sources]
     counts: dict[uuid.UUID, int] = {}
     if ids:
@@ -222,9 +216,7 @@ async def _responses(
     integration_ids = {s.integration_id for s in sources if s.integration_id}
     integration_names: dict[uuid.UUID, str] = {}
     if integration_ids:
-        rows = await db.execute(
-            select(Integration.id, Integration.name).where(Integration.id.in_(integration_ids))
-        )
+        rows = await db.execute(select(Integration.id, Integration.name).where(Integration.id.in_(integration_ids)))
         integration_names = {iid: name for iid, name in rows.all()}
     owners = await resolve_owner_names(db, sources)
     return [
@@ -269,9 +261,7 @@ async def list_sources(
     db: AsyncSession = Depends(get_db),
 ):
     """The sources the caller sees: their own (admins: all)."""
-    rows = await db.execute(
-        select(CustomToolSource).where(_visible(user)).order_by(CustomToolSource.name)
-    )
+    rows = await db.execute(select(CustomToolSource).where(_visible(user)).order_by(CustomToolSource.name))
     return await _responses(db, user, list(rows.scalars()))
 
 

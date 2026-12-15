@@ -8,20 +8,13 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
+import app.api.v1.agent_skills as agent_skills_mod
 import pytest
 from fastapi import HTTPException
 
-import app.api.v1.agent_skills as agent_skills_mod
-
 
 def _skill_md(name: str, description: str, body: str = "Do work") -> bytes:
-    return (
-        "---\n"
-        f"name: {name}\n"
-        f"description: {description}\n"
-        "---\n\n"
-        f"{body}\n"
-    ).encode()
+    return (f"---\nname: {name}\ndescription: {description}\n---\n\n{body}\n").encode()
 
 
 def _zip(entries: dict[str, bytes]) -> bytes:
@@ -71,9 +64,7 @@ def _patch_mapping(monkeypatch):
 @pytest.mark.asyncio
 async def test_validate_bulk_package_reports_found_and_ignored(monkeypatch):
     _patch_mapping(monkeypatch)
-    monkeypatch.setattr(
-        agent_skills_mod, "_visible_skill_names", AsyncMock(return_value={"alpha-skill"})
-    )
+    monkeypatch.setattr(agent_skills_mod, "_visible_skill_names", AsyncMock(return_value={"alpha-skill"}))
 
     result = await agent_skills_mod.validate_skill_bulk_package(
         file=_UploadStub("skills.zip", _archive()),

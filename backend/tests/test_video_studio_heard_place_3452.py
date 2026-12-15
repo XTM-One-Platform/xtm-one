@@ -12,7 +12,6 @@ import asyncio
 import json
 
 import numpy as np
-
 from app.services.video_studio import audio_qc
 from tests.test_video_studio_audio_qc import SAID, _heard, _takes, _Transcriber
 

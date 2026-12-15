@@ -90,12 +90,12 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-
 from app.core.utils import format_exception_message
 from app.services.video_studio.double_frames import DoubleWatch
 from app.services.video_studio.frame_owners import FrameOwners
 from app.services.video_studio.near_empty import NearEmptyWatch
-from app.services.video_studio.render_checks import FINDINGS, FROZEN, PASSED, WARN, Finding, clock
+from app.services.video_studio.render_checks import (FINDINGS, FROZEN, PASSED,
+                                                     WARN, Finding, clock)
 
 logger = logging.getLogger(__name__)
 
@@ -842,10 +842,9 @@ def full_size_frames(video_path: str, *, fps: float) -> Callable[[list[int]], Aw
     async def read(numbers: list[int]) -> dict[int, Any]:
         import tempfile
 
-        from PIL import Image
-
         from app.services.video_studio import encoder
         from app.services.video_studio.double_frames import CONFIRM_WIDTH
+        from PIL import Image
 
         out: dict[int, Any] = {}
         with tempfile.TemporaryDirectory(prefix="double-confirm-") as folder:

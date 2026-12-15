@@ -12,18 +12,11 @@ import json
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import roi_records
-from app.services.roi_records import (
-    COUNT_PER_OUTPUT_ITEM,
-    COUNT_PER_RUN,
-    COUNT_PER_WORK_ITEM,
-    ResolvedDeclaration,
-    pick_declaration,
-    units_of_run,
-    units_of_work_item,
-    validate_declaration,
-)
+from app.services.roi_records import (COUNT_PER_OUTPUT_ITEM, COUNT_PER_RUN,
+                                      COUNT_PER_WORK_ITEM, ResolvedDeclaration,
+                                      pick_declaration, units_of_run,
+                                      units_of_work_item, validate_declaration)
 
 _LEGACY = {"type": "object", "x-xtm-roi": {"unit": "cve_assessed", "count": "cves"}}
 

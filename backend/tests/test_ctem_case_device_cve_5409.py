@@ -15,15 +15,13 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
-
 from app.models.ctem_case import CtemCase
 from app.services import ctem_case_loop as loop
 from app.services import ctem_cases as rules
 
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.models.ctem_signal import CtemSignal
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 NOW = datetime.now(UTC).replace(microsecond=0)
 ORG = uuid.uuid4()
@@ -188,7 +186,10 @@ async def test_the_sweep_folds_a_pre_existing_per_device_case_keeping_the_earlie
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     cve_case = _case(
-        ["patch:vulnerability/cve-2026-96951"], NOW - timedelta(days=2), severity="P2", sla_due_at=NOW + timedelta(days=3)
+        ["patch:vulnerability/cve-2026-96951"],
+        NOW - timedelta(days=2),
+        severity="P2",
+        sla_due_at=NOW + timedelta(days=3),
     )
     # A per-device case opened before the fix: its row records no CVE, only its signal's evidence does.
     device = _case(

@@ -9,8 +9,8 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 import pytest
-
-from app.models.ctem_case import CASE_STATES, CtemCase, CtemCaseEvent, CtemCaseIssue
+from app.models.ctem_case import (CASE_STATES, CtemCase, CtemCaseEvent,
+                                  CtemCaseIssue)
 from app.services import ctem_cases as cc
 
 NOW = datetime(2026, 11, 13, 12, 0, tzinfo=UTC)

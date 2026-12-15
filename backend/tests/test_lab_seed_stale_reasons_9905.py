@@ -39,8 +39,10 @@ def _item(fields: dict, now: datetime):
 
 
 def test_every_planned_row_reads_its_own_stale_reason():
-    from app.services.work_item import _stale_after, _stale_ref_wait, work_item_stale_reason
-    from app.services.work_item_blocked_refs import observed_deployment_repositories
+    from app.services.work_item import (_stale_after, _stale_ref_wait,
+                                        work_item_stale_reason)
+    from app.services.work_item_blocked_refs import \
+        observed_deployment_repositories
 
     module = _module()
     now = datetime.now(UTC)

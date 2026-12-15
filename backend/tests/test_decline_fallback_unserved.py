@@ -14,10 +14,11 @@ import logging
 
 import httpx
 import pytest
-
-from app.llm.gateway_provider import FiligranGatewayProvider, StaticTokenAuth, _gateway_http_client
+from app.llm.gateway_provider import (FiligranGatewayProvider, StaticTokenAuth,
+                                      _gateway_http_client)
 from app.llm.router import FailoverLLMProvider
-from tests.test_decline_fallback_models import _PATHS, _SONNET, _messages, _Provider
+from tests.test_decline_fallback_models import (_PATHS, _SONNET, _messages,
+                                                _Provider)
 
 _OPUS = "claude-opus-5-5"
 _OPUS_4_8 = "claude-opus-4-8"
@@ -72,9 +73,13 @@ async def test_a_provider_serves_every_model_by_default():
 
 
 def _listing(models: list[str]) -> httpx.Response:
-    return httpx.Response(200, json={"object": "list", "data": [
-        {"id": m, "object": "model", "created": 1, "owned_by": "anthropic"} for m in models
-    ]})
+    return httpx.Response(
+        200,
+        json={
+            "object": "list",
+            "data": [{"id": m, "object": "model", "created": 1, "owned_by": "anthropic"} for m in models],
+        },
+    )
 
 
 def _provider(handler, catalog: tuple[str, ...] = ()) -> FiligranGatewayProvider:

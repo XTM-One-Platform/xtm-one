@@ -20,11 +20,11 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, String, Text, text
+from app.core.database import Base
+from sqlalchemy import (Boolean, CheckConstraint, DateTime, ForeignKey, Index,
+                        Integer, String, Text, text)
 from sqlalchemy.dialects.postgresql import JSON, UUID
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
 
 #: The XTM Hub key version every instance starts at (``xtm_hub_key_version``).
 XTM_HUB_DEFAULT_KEY_VERSION = 1
@@ -40,14 +40,10 @@ class PlatformSettings(Base):
     # autogenerate drift probe stays at zero operations.
     __table_args__ = (
         Index("ix_platform_settings_singleton", text("(true)"), unique=True),
-        CheckConstraint(
-            "xtm_hub_key_version >= 1", name="ck_platform_settings_xtm_hub_key_version_positive"
-        ),
+        CheckConstraint("xtm_hub_key_version >= 1", name="ck_platform_settings_xtm_hub_key_version_positive"),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
 
     # --- Platform-wide LLM defaults ───────────────────────────────────────
     # Runtime AI override. NULL = follow PLATFORM_MODE, and that state
@@ -57,52 +53,36 @@ class PlatformSettings(Base):
     # ``ai_enabled`` both ways, inverted once in ``services/ai_state.py``.
     ai_disabled: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
 
-    agent_default_provider: Mapped[str | None] = mapped_column(
-        String(50), nullable=True
-    )
-    agent_default_provider_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), nullable=True
-    )
+    agent_default_provider: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    agent_default_provider_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     agent_default_model: Mapped[str | None] = mapped_column(String(100), nullable=True)
-    default_reasoning_effort: Mapped[str | None] = mapped_column(
-        String(20), nullable=True
-    )
+    default_reasoning_effort: Mapped[str | None] = mapped_column(String(20), nullable=True)
     embedding_provider: Mapped[str | None] = mapped_column(String(50), nullable=True)
-    embedding_provider_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), nullable=True
-    )
+    embedding_provider_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     embedding_model: Mapped[str | None] = mapped_column(String(100), nullable=True)
     embedding_dimensions: Mapped[int | None] = mapped_column(Integer, nullable=True)
     image_provider: Mapped[str | None] = mapped_column(String(50), nullable=True)
-    image_provider_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), nullable=True
-    )
+    image_provider_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     image_model: Mapped[str | None] = mapped_column(String(100), nullable=True)
     # Video generation: the provider and model AI clips are made with
     # (``router.get_video_provider``); unset, the first provider with a
     # built-in video model.
     video_provider: Mapped[str | None] = mapped_column(String(50), nullable=True)
-    video_provider_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), nullable=True
-    )
+    video_provider_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     video_model: Mapped[str | None] = mapped_column(String(100), nullable=True)
     # Speech generation: the provider, model and voice the chat's
     # read-aloud and the Video Studio voice-over speak with
     # (``router.get_speech_provider``); unset, the first provider with a
     # built-in speech model. The voice is an id or name of that provider's.
     speech_provider: Mapped[str | None] = mapped_column(String(50), nullable=True)
-    speech_provider_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), nullable=True
-    )
+    speech_provider_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     speech_model: Mapped[str | None] = mapped_column(String(100), nullable=True)
     speech_voice: Mapped[str | None] = mapped_column(String(200), nullable=True)
     # Music generation: the provider and model the Video Studio's AI
     # tracks are composed with (``router.get_music_provider``); unset, the
     # first provider with a built-in music model.
     music_provider: Mapped[str | None] = mapped_column(String(50), nullable=True)
-    music_provider_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), nullable=True
-    )
+    music_provider_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     music_model: Mapped[str | None] = mapped_column(String(100), nullable=True)
     # Video fallback: the models an AI shot is made on, in order, when the
     # default video model (``video_model``) fails - a provider failure or a
@@ -124,9 +104,7 @@ class PlatformSettings(Base):
     # Routing model – lightweight LLM for evaluating mandatory transfer
     # routing conditions.  When NULL, falls back to the platform default model.
     routing_model: Mapped[str | None] = mapped_column(String(100), nullable=True)
-    routing_provider_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), nullable=True
-    )
+    routing_provider_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
 
     # Fallback model – explicit model tried first when the primary model fails
     # (rate limit / overloaded / transient provider errors) after retries are
@@ -139,52 +117,32 @@ class PlatformSettings(Base):
     # No FK on either, like the ``*_provider_id`` columns above: a
     # dangling id is logged and falls back to the model-owner lookup, and
     # ON DELETE SET NULL would erase that evidence.
-    fallback_provider_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), nullable=True
-    )
+    fallback_provider_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
 
     # Decision model – the model ``act_on_page`` asks for each step on a host
     # page. NULL = no decision model: act_on_page is not offered. Its provider reference
     # carries no FK for the reason given on ``fallback_provider_id``.
     decision_model: Mapped[str | None] = mapped_column(String(100), nullable=True)
-    decision_provider_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), nullable=True
-    )
+    decision_provider_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
 
     # --- Disabled integration providers ───────────────────────────────────
-    disabled_integration_providers: Mapped[list | None] = mapped_column(
-        JSON, nullable=True, default=list
-    )
+    disabled_integration_providers: Mapped[list | None] = mapped_column(JSON, nullable=True, default=list)
 
     # --- MCP Agent Endpoint configuration ─────────────────────────────────
-    mcp_exposed_agent_ids: Mapped[list | None] = mapped_column(
-        JSON, nullable=True, default=list
-    )
-    mcp_global_api_key_hash: Mapped[str | None] = mapped_column(
-        String(200), nullable=True
-    )
-    mcp_global_api_key_prefix: Mapped[str | None] = mapped_column(
-        String(20), nullable=True
-    )
+    mcp_exposed_agent_ids: Mapped[list | None] = mapped_column(JSON, nullable=True, default=list)
+    mcp_global_api_key_hash: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    mcp_global_api_key_prefix: Mapped[str | None] = mapped_column(String(20), nullable=True)
     # --- Emergency stop API token (services/panic.py) ─────────────────────
     # One platform-wide credential that does exactly one thing: press the
     # emergency stop from outside a session (runbook, monitoring hook).
     # Stored like the user API keys — bcrypt hash + display prefix, never
     # recoverable — which is why the procedure is printed at generation.
-    emergency_stop_token_hash: Mapped[str | None] = mapped_column(
-        String(200), nullable=True
-    )
-    emergency_stop_token_prefix: Mapped[str | None] = mapped_column(
-        String(20), nullable=True
-    )
-    emergency_stop_token_created_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    emergency_stop_token_hash: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    emergency_stop_token_prefix: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    emergency_stop_token_created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # Denormalized email label (survives the user's deletion, like
     # ``AuditLog.user_email``) plus the id the token acts as when pressed.
-    emergency_stop_token_created_by: Mapped[str | None] = mapped_column(
-        String(320), nullable=True
-    )
+    emergency_stop_token_created_by: Mapped[str | None] = mapped_column(String(320), nullable=True)
     emergency_stop_token_created_by_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         # Named so ``create_all`` and the migration produce the same constraint.
@@ -195,9 +153,7 @@ class PlatformSettings(Base):
         ),
         nullable=True,
     )
-    emergency_stop_token_last_used_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    emergency_stop_token_last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # --- Open platform-wide emergency stop (services/panic.py) ─────
     # The state of a platform stop that is in effect, kept here rather than
     # derived from the ``panic_stop`` / ``panic_resume`` audit rows: those
@@ -209,27 +165,19 @@ class PlatformSettings(Base):
     # i.e. the ``paused_at`` stamps the resume re-enables; and
     # ``platform_stop_ai_override`` the AI override (wire tri-state) the first
     # stop found, which the resume puts back.
-    platform_stop_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    platform_stop_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     platform_stop_times: Mapped[list | None] = mapped_column(JSON, nullable=True)
-    platform_stop_ai_override: Mapped[bool | None] = mapped_column(
-        Boolean, nullable=True
-    )
+    platform_stop_ai_override: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
 
     # Platform MCP servers (/mcp/opencti, /mcp/openaev) — global admin toggle.
     # Default ON: the servers activate as soon as a platform is registered.
-    platform_mcp_enabled: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=True, server_default="true"
-    )
+    platform_mcp_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
     # XTM One's own MCP server (/mcp/xtm) — global admin toggle.
     # Default OFF, unlike the platform servers: this one exposes the
     # instance's own configuration surface (agents, prompts, skills,
     # knowledge bases, traces) to an external MCP client, so an upgrade must
     # not silently open it on a deployment that never asked for it.
-    xtm_mcp_enabled: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False, server_default="false"
-    )
+    xtm_mcp_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
 
     # Reply suggestions: once a chat turn is done, the routing model proposes
     # the user's next message as ghost text in the composer
@@ -269,9 +217,7 @@ class PlatformSettings(Base):
     # with an explicit ``auto_run_approvals_disabled`` outcome. Deliberately
     # distinct from the agent-level ``human_in_the_loop`` switch and from the
     # ``request_human_input`` tool, which stay available either way.
-    tool_approvals_enabled: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=True, server_default="true"
-    )
+    tool_approvals_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
 
     # What an agent with no ``approve_tool_calls`` of its own does.
     # Opt-in: FALSE on every install, fresh or upgraded, until an administrator
@@ -315,15 +261,11 @@ class PlatformSettings(Base):
     # No foreign key: a deleted integration reads as a source that cannot
     # authenticate, which the sync reports, as a skill source does.
     brand_assets_source_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
-    brand_assets_source_integration_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), nullable=True
-    )
+    brand_assets_source_integration_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
 
     # --- Platform branding ────────────────────────────────────────────────
     # All fields are admin-configurable and fully decoupled from PLATFORM_MODE.
-    platform_name: Mapped[str | None] = mapped_column(
-        String(255), nullable=True, default=None
-    )
+    platform_name: Mapped[str | None] = mapped_column(String(255), nullable=True, default=None)
     # The platform logo: a base64 ``data:image/...`` URL, or an absolute
     # http(s) URL.
     platform_logo: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -337,14 +279,10 @@ class PlatformSettings(Base):
     platform_theme_color: Mapped[str | None] = mapped_column(String(20), nullable=True)
     # In-app accent/brand color (hex, e.g. "#00c8d4").
     # Overrides the --cyan / --accent / --ring CSS custom properties.
-    platform_accent_color: Mapped[str | None] = mapped_column(
-        String(20), nullable=True
-    )
+    platform_accent_color: Mapped[str | None] = mapped_column(String(20), nullable=True)
     # App surface/background color (hex, e.g. "#070d19").
     # Overrides the --background and related surface CSS custom properties.
-    platform_background_color: Mapped[str | None] = mapped_column(
-        String(20), nullable=True
-    )
+    platform_background_color: Mapped[str | None] = mapped_column(String(20), nullable=True)
     # Base64 ``data:image/...`` URL for the favicon.
     platform_favicon: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Base64 ``data:image/...`` URL or absolute URL for the OpenGraph image.
@@ -352,14 +290,10 @@ class PlatformSettings(Base):
     # Platform-wide UI language. "auto" (default) = detect from the user's
     # browser. Concrete values are locale codes like "en-us", "fr-fr".
     # Users can override it via ``User.language`` (same "auto" semantics).
-    platform_language: Mapped[str] = mapped_column(
-        String(10), nullable=False, default="auto", server_default="auto"
-    )
+    platform_language: Mapped[str] = mapped_column(String(10), nullable=False, default="auto", server_default="auto")
 
     # --- Enterprise license (Copilot mode) ────────────────────────────────
-    enterprise_license: Mapped[str | None] = mapped_column(
-        Text, nullable=True, default=None
-    )
+    enterprise_license: Mapped[str | None] = mapped_column(Text, nullable=True, default=None)
 
     # --- CTEM per-stage agent overrides (EE fork) ─────────────────────────
     # Vertical-aware map of CTEM stage -> custom agent UUID (string) replacing the
@@ -371,17 +305,13 @@ class PlatformSettings(Base):
     # The legacy flat shape {stage: "<uuid>"} is still read as a per-vertical
     # fallback (it applied to every vertical) and is migrated to the nested shape
     # on the next save. NULL/missing = use the seeded default.
-    ctem_stage_agent_ids: Mapped[dict | None] = mapped_column(
-        JSON, nullable=True, default=None
-    )
+    ctem_stage_agent_ids: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=None)
 
     # Vertical-aware map of CTEM vertical -> custom agent UUID (string) replacing
     # the seeded exposure-briefing-analyst for that vertical. Lets an admin assign
     # a dedicated Exposure Briefing Analyst per vertical. Shape: {vertical: "<uuid>"},
     # e.g. {"fimi": "<uuid>"}. NULL/missing = use the seeded default.
-    ctem_briefing_agent_ids: Mapped[dict | None] = mapped_column(
-        JSON, nullable=True, default=None
-    )
+    ctem_briefing_agent_ids: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=None)
     # CTEM case opening per vertical (#1951): ``{vertical: false}`` pauses it
     # (services/ctem_case_opening.py). NULL or a missing vertical = on.
     ctem_case_opening: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=None)
@@ -425,25 +355,15 @@ class PlatformSettings(Base):
     # UUID (not an FK) so deleting the accepting admin never clears the
     # platform's acceptance.
     tou_accepted_version: Mapped[str | None] = mapped_column(String(50), nullable=True)
-    tou_accepted_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
-    tou_accepted_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), nullable=True
-    )
+    tou_accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    tou_accepted_by_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
 
     # --- Native observability settings ────────────────────────────────────
-    trace_storage_enabled: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=True, server_default="true"
-    )
-    trace_retention_days: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=90, server_default="90"
-    )
+    trace_storage_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
+    trace_retention_days: Mapped[int] = mapped_column(Integer, nullable=False, default=90, server_default="90")
     # Opt-in archive of expired traces to object storage before the purge
     # deletes them (#1535, services/tracing/trace_archive.py).
-    trace_archive_enabled: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False, server_default="false"
-    )
+    trace_archive_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     trace_archive_prefix: Mapped[str] = mapped_column(
         String(255), nullable=False, default="trace-archive/", server_default="trace-archive/"
     )
@@ -456,14 +376,10 @@ class PlatformSettings(Base):
     )
     # Days an audit log entry is kept before the hourly purge deletes it
     # (services/audit_retention.py).
-    audit_log_retention_days: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=90, server_default="90"
-    )
+    audit_log_retention_days: Mapped[int] = mapped_column(Integer, nullable=False, default=90, server_default="90")
     # Successful sign-ins a person sees in their own login history; 0 hides it
     # (services/login_history.py).
-    login_history_count: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=5, server_default="5"
-    )
+    login_history_count: Mapped[int] = mapped_column(Integer, nullable=False, default=5, server_default="5")
     # Coordination retention (#2070): days each closed work item, resolved
     # shared-state entry, archived item and resolved workset is kept after its
     # last update, keyed as services/coordination_retention.RETENTION_KEYS. NULL
@@ -479,12 +395,8 @@ class PlatformSettings(Base):
     workspace_conversation_idle_minutes: Mapped[int] = mapped_column(
         Integer, nullable=False, default=30, server_default="30"
     )
-    trace_store_payloads: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=True, server_default="true"
-    )
-    last_aggregation_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True, default=None
-    )
+    trace_store_payloads: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
+    last_aggregation_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=None)
     # How a person's department is resolved: ``{sources, directory_attribute}``,
     # NULL or a missing key = its default. Read and written only by
     # ``services/departments.py``.
@@ -510,9 +422,7 @@ class PlatformSettings(Base):
     setup_prompt_progress: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True, default=None)
 
     # --- Timestamps ───────────────────────────────────────────────────────
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),

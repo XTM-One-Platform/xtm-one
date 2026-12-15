@@ -20,9 +20,9 @@ from __future__ import annotations
 import uuid
 
 import pytest
-
 from app.services.template_container_seed import BUILTIN_TEMPLATE_CONTAINERS
-from app.services.video_studio import compositor_page, motion_design, templates, themes
+from app.services.video_studio import (compositor_page, motion_design,
+                                       templates, themes)
 from app.services.video_studio.spec import parse_video_spec
 
 _BRAND_TEMPLATES = ("filigran-video", "filigran-brand-film", "xtm-one-video")
@@ -161,9 +161,7 @@ async def test_the_products_row_lines_up_the_four_products_in_order():
 async def test_a_light_video_takes_the_light_variant_where_the_template_has_one():
     found = await templates.card_product_logos(_Db(_PACK), uuid.uuid4(), light=True)
     # OpenCTI and OpenAEV have their light twin; XTM One and OpenCRQ fall back to their only logo.
-    assert found == _ids(
-        ["xtm-one-logo.svg", "opencti-logo-light.svg", "openaev-logo-light.svg", "opencrq-logo.svg"]
-    )
+    assert found == _ids(["xtm-one-logo.svg", "opencti-logo-light.svg", "openaev-logo-light.svg", "opencrq-logo.svg"])
 
 
 async def test_the_cards_own_logo_is_never_drawn_twice():
@@ -214,7 +212,9 @@ def _motion(composition: str, **extra) -> object:
 def test_a_kinetic_title_with_the_logo_opens_at_the_brand_s_level(size):
     tokens = motion_design.resolve_motion({"personality": "calm"})
     frame = motion_design.Frame(*size)
-    drawn = motion_design.compose(_motion("kinetic_title", show_logo=True), tokens, frame=frame, theme={"logo": True}, length=5)
+    drawn = motion_design.compose(
+        _motion("kinetic_title", show_logo=True), tokens, frame=frame, theme={"logo": True}, length=5
+    )
     by_id = {element["id"]: element for element in drawn["elements"]}
     # The logo at a fifth of a landscape frame's width, more in portrait.
     assert by_id["logo"]["w"] >= (0.36 if frame.portrait else 0.18)
@@ -234,8 +234,11 @@ def test_a_kinetic_title_without_the_logo_stays_plain():
 
 def test_a_logo_reveal_draws_no_tiles():
     drawn = motion_design.compose(
-        _motion("logo_reveal"), motion_design.resolve_motion(None), frame=motion_design.Frame(1920, 1080),
-        theme={"logo": True}, length=4,
+        _motion("logo_reveal"),
+        motion_design.resolve_motion(None),
+        frame=motion_design.Frame(1920, 1080),
+        theme={"logo": True},
+        length=4,
     )
     assert not any(element["id"].startswith("tile-") for element in drawn["elements"])
     assert any(element["id"] == "logo" for element in drawn["elements"])
@@ -262,8 +265,11 @@ def test_the_card_starts_its_kicker_and_headline_once_the_logo_is_in():
 def test_a_kinetic_title_writes_nothing_before_its_logo_is_in(size, align, personality):
     tokens = motion_design.resolve_motion({"personality": personality, "logo": "mask"})
     drawn = motion_design.compose(
-        _motion("kinetic_title", show_logo=True, kicker="Filigran", align=align), tokens,
-        frame=motion_design.Frame(*size), theme={"logo": True}, length=5,
+        _motion("kinetic_title", show_logo=True, kicker="Filigran", align=align),
+        tokens,
+        frame=motion_design.Frame(*size),
+        theme={"logo": True},
+        length=5,
     )
     by_id = {element["id"]: element for element in drawn["elements"]}
     logo_in = by_id["logo"]["enter"]["at"] + by_id["logo"]["enter"]["duration"]
@@ -282,8 +288,11 @@ def test_a_kinetic_title_without_the_logo_keeps_its_timing():
 
 def test_a_logo_reveal_sweeps_its_tagline_accent():
     drawn = motion_design.compose(
-        _motion("logo_reveal"), motion_design.resolve_motion({"personality": "calm"}),
-        frame=motion_design.Frame(1920, 1080), theme={"logo": True}, length=4,
+        _motion("logo_reveal"),
+        motion_design.resolve_motion({"personality": "calm"}),
+        frame=motion_design.Frame(1920, 1080),
+        theme={"logo": True},
+        length=4,
     )
     tagline = next(element for element in drawn["elements"] if element["id"] == "tagline")
     assert tagline["loop"]["preset"] == "shimmer"

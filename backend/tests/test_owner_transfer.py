@@ -10,9 +10,9 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
+from app.api.v1.helpers import (apply_owner_transfer, can_transfer_ownership,
+                                may_transfer_owner)
 from fastapi import HTTPException
-
-from app.api.v1.helpers import apply_owner_transfer, can_transfer_ownership, may_transfer_owner
 
 
 class _FakeDB:

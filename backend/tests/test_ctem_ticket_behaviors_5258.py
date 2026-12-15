@@ -9,7 +9,6 @@ import uuid
 from pathlib import Path
 
 import pytest
-
 from app.services import ctem_ticket_behaviors as tb
 from app.services import ctem_ticketing_targets as tt
 from app.services.organization.profile import TicketingSync
@@ -31,14 +30,25 @@ def _migration():
 
 def _behaviors(*, default_integration: str = JIRA, teams: tuple[tb.Behavior, ...] = ()) -> tb.TicketBehaviors:
     default = tb.Behavior(
-        id=tb.DEFAULT_ID, row_id=uuid.uuid4(), name="Default", is_default=True, integration=default_integration, project="ITS"
+        id=tb.DEFAULT_ID,
+        row_id=uuid.uuid4(),
+        name="Default",
+        is_default=True,
+        integration=default_integration,
+        project="ITS",
     )
     return tb.TicketBehaviors(default_behavior=default, teams=teams)
 
 
 def _team(group: str, slug: str, integration: str = SNOW) -> tb.Behavior:
     return tb.Behavior(
-        id=slug, row_id=uuid.uuid4(), name=slug, is_default=False, owner_group=group, integration=integration, project="G"
+        id=slug,
+        row_id=uuid.uuid4(),
+        name=slug,
+        is_default=False,
+        owner_group=group,
+        integration=integration,
+        project="G",
     )
 
 
@@ -116,7 +126,13 @@ def test_a_single_target_platform_keeps_its_ticket_behaviour_in_the_default() ->
     m = _migration()
     sync = {"record_type": "Bug", "labels": ["ctem"], "priority_map": {"P1": "Highest"}, "require_steps": True}
     default, teams, counts = m.behaviors_of({"integration": JIRA, "project": "ITS", "sync": sync}, set())
-    assert default == {"integration": JIRA, "project": "ITS", "repository_mode": "fixed", "repository": "", "sync": sync}
+    assert default == {
+        "integration": JIRA,
+        "project": "ITS",
+        "repository_mode": "fixed",
+        "repository": "",
+        "sync": sync,
+    }
     assert teams == [] and counts == {"rules": 0, "untargeted": 0, "dropped_teams": 0, "duplicate_teams": 0}
     assert TicketingSync.model_validate(default["sync"]).require_steps is True
 

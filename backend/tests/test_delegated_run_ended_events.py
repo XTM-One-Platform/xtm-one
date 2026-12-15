@@ -14,7 +14,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import assignment_engine as engine
 from app.services import sub_agent
 

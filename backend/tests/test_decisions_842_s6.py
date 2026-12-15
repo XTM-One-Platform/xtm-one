@@ -10,7 +10,6 @@ answer chose (``flow_option``), the decision a park opens and answers
 """
 
 import pytest
-
 from app.models import decision_hooks as hooks
 from app.services import decision_router as router
 from app.services.decision_ask import flow_ask, flow_option

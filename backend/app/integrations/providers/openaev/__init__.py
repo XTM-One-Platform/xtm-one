@@ -55,18 +55,9 @@ from app.integrations.http import RefreshFn, parse_compound_token
 from app.integrations.short_id import install_short_id_guard
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._common import (
-    PersistFileFn,
-    PlatformCapabilities,
-    _aev_link,
-    _fmt_asset,
-    _fmt_finding,
-    _fmt_payload,
-    _fmt_player,
-    _fmt_scenario,
-    _fmt_team,
-    _headers,
-)
+from ._common import (PersistFileFn, PlatformCapabilities, _aev_link,
+                      _fmt_asset, _fmt_finding, _fmt_payload, _fmt_player,
+                      _fmt_scenario, _fmt_team, _headers)
 from .access import register as register_access
 from .asset_coverage import register as register_asset_coverage
 from .assets import register as register_assets
@@ -147,8 +138,7 @@ def build_tools(
 
     if not base_url:
         logger.debug(
-            "OpenAEV base_url is empty - returning no tools. Edit the "
-            "integration and ensure the base URL is set."
+            "OpenAEV base_url is empty - returning no tools. Edit the integration and ensure the base URL is set."
         )
         return []
 
@@ -165,9 +155,7 @@ def build_tools(
 
     tools: list[ToolDefinition] = []
     tools += register_core(base_url, headers, executor)
-    tools += register_simulations(
-        base_url, headers, executor, persist_file_fn=persist_file_fn
-    )
+    tools += register_simulations(base_url, headers, executor, persist_file_fn=persist_file_fn)
     tools += register_injects(base_url, headers, executor)
     tools += register_expectations(base_url, headers, executor)
     tools += register_testing(base_url, headers, executor)
@@ -177,14 +165,10 @@ def build_tools(
     tools += register_access(base_url, headers, executor)
     tools += register_content(base_url, headers, executor, persist_file_fn=persist_file_fn)
     tools += register_phishing(base_url, headers, executor)
-    tools += register_lessons_reports(
-        base_url, headers, executor, persist_file_fn=persist_file_fn
-    )
+    tools += register_lessons_reports(base_url, headers, executor, persist_file_fn=persist_file_fn)
     tools += register_taxonomy(base_url, headers, executor)
     tools += register_findings(base_url, headers, executor)
-    tools += register_threat_arsenal(
-        base_url, headers, executor, capabilities=capabilities
-    )
+    tools += register_threat_arsenal(base_url, headers, executor, capabilities=capabilities)
     tools += register_dashboards(base_url, headers, executor)
     tools += register_notifications(base_url, headers, executor)
     tools += register_preview(base_url, headers, executor, capabilities=capabilities)

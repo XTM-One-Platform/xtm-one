@@ -68,20 +68,16 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
+from app.core.config import settings
+from app.core.metrics import get_or_create_counter, get_or_create_histogram
+from app.core.redis import (close_pubsub, open_pubsub, redis_client,
+                            redis_pubsub_client)
+from app.core.security import _fernet
+from app.models.relay import (RELAY_CAPABILITIES, RELAY_PROTOCOL_VERSION,
+                              RELAY_RESERVED_CAPABILITIES, Relay)
 from cryptography.fernet import InvalidToken
 from redis.exceptions import ResponseError
 from sqlalchemy import update
-
-from app.core.config import settings
-from app.core.metrics import get_or_create_counter, get_or_create_histogram
-from app.core.redis import close_pubsub, open_pubsub, redis_client, redis_pubsub_client
-from app.core.security import _fernet
-from app.models.relay import (
-    RELAY_CAPABILITIES,
-    RELAY_PROTOCOL_VERSION,
-    RELAY_RESERVED_CAPABILITIES,
-    Relay,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -128,9 +124,7 @@ _HOP_BY_HOP = frozenset(
 _REQUEST_HEADERS_SET_BY_RELAY = frozenset({"host", "content-length"})
 
 RELAY_TO_PLATFORM_TYPES = frozenset({"hello", "heartbeat", "response_head", "data", "end", "error"})
-PLATFORM_TO_RELAY_TYPES = frozenset(
-    {"hello_ack", "open", "data", "end", "window", "cancel", "update_required"}
-)
+PLATFORM_TO_RELAY_TYPES = frozenset({"hello_ack", "open", "data", "end", "window", "cancel", "update_required"})
 
 RELAY_ERROR_MESSAGES: dict[str, str] = {
     "destination_denied": "The relay does not allow this destination",
@@ -426,9 +420,7 @@ class _Waker:
                 pubsub = await open_pubsub(client, patterns=(f"{WAKE_PREFIX}*",))
                 backoff = 1.0
                 while self._events:
-                    message = await pubsub.get_message(
-                        ignore_subscribe_messages=True, timeout=1.0
-                    )
+                    message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
                     if not message or message.get("type") != "pmessage":
                         continue
                     for event in tuple(self._events.get(message.get("channel"), ())):
@@ -501,9 +493,7 @@ async def touch_presence(group_id: Any, member: str) -> None:
     now = _now()
     async with r.pipeline(transaction=False) as pipe:
         pipe.zadd(presence_key(group_id), {member: now})
-        pipe.zremrangebyscore(
-            presence_key(group_id), "-inf", now - 2 * settings.relay_offline_after_seconds
-        )
+        pipe.zremrangebyscore(presence_key(group_id), "-inf", now - 2 * settings.relay_offline_after_seconds)
         await pipe.execute()
 
 
@@ -784,9 +774,7 @@ async def fail_requests(sids: Iterable[str], code: str, message: str = "") -> No
             for sid in sid_list:
                 pipe.xadd(
                     up_key(sid),
-                    _sealed_frame(
-                        {"type": "error", "sid": sid, "code": code, "message": message}
-                    ),
+                    _sealed_frame({"type": "error", "sid": sid, "code": code, "message": message}),
                     maxlen=STREAM_MAXLEN,
                     approximate=True,
                 )
@@ -803,12 +791,8 @@ def _clean_hello(header: dict[str, Any]) -> dict[str, Any]:
     from app.services.relays import allows_all
 
     known = set(RELAY_CAPABILITIES) | set(RELAY_RESERVED_CAPABILITIES)
-    capabilities = [
-        c for c in header.get("capabilities") or [] if isinstance(c, str) and c in known
-    ][:10]
-    destinations = [
-        d[:300] for d in header.get("destinations") or [] if isinstance(d, str) and d.strip()
-    ][:200]
+    capabilities = [c for c in header.get("capabilities") or [] if isinstance(c, str) and c in known][:10]
+    destinations = [d[:300] for d in header.get("destinations") or [] if isinstance(d, str) and d.strip()][:200]
     max_concurrent = header.get("max_concurrent")
     if not isinstance(max_concurrent, int) or isinstance(max_concurrent, bool):
         max_concurrent = 32
@@ -847,10 +831,7 @@ async def touch_relay(relay_id: Any, *, transport: str, hello: dict[str, Any] | 
         values.update(_clean_hello(hello))
     async with async_session() as db:
         result = await db.execute(
-            update(Relay)
-            .where(Relay.id == relay_id, Relay.is_active.is_(True))
-            .values(**values)
-            .returning(Relay.id)
+            update(Relay).where(Relay.id == relay_id, Relay.is_active.is_(True)).values(**values).returning(Relay.id)
         )
         touched = result.scalar_one_or_none() is not None
         await db.commit()
@@ -909,9 +890,7 @@ async def serve_relay_websocket(websocket, relay: Relay) -> None:
     refusal = check_hello(hello.header)
     if refusal:
         with contextlib.suppress(Exception):
-            await websocket.send_bytes(
-                encode_frame({"type": "error", "code": "protocol_error", "message": refusal})
-            )
+            await websocket.send_bytes(encode_frame({"type": "error", "code": "protocol_error", "message": refusal}))
             await websocket.close(code=4400)
         return
     if not await touch_relay(relay_id, transport="ws", hello=hello.header):
@@ -933,9 +912,7 @@ async def serve_relay_websocket(websocket, relay: Relay) -> None:
 
     async def reader() -> None:
         while True:
-            message = await asyncio.wait_for(
-                websocket.receive(), timeout=settings.relay_offline_after_seconds
-            )
+            message = await asyncio.wait_for(websocket.receive(), timeout=settings.relay_offline_after_seconds)
             if message.get("type") == "websocket.disconnect":
                 return
             data = message.get("bytes")
@@ -1256,7 +1233,8 @@ class _RequestRecord:
         if transport.group_name:
             fields["egress.relay_group_name"] = transport.group_name
         with contextlib.suppress(Exception):
-            from app.services.langfuse_tracing import annotate_current_tool_span
+            from app.services.langfuse_tracing import \
+                annotate_current_tool_span
 
             annotate_current_tool_span(fields)
 
@@ -1312,7 +1290,9 @@ class _RelayResponseStream(httpx.AsyncByteStream):
                     received += len(frame.payload)
                     self._record.entry["bytes_received"] = received
                     if received > limit:
-                        raise relay_error("too_large", f"the response passed {limit} bytes", group_name=self._group_name)
+                        raise relay_error(
+                            "too_large", f"the response passed {limit} bytes", group_name=self._group_name
+                        )
                     if frame.payload:
                         yield frame.payload
                     await self._stream.consumed(len(frame.payload))
@@ -1322,9 +1302,7 @@ class _RelayResponseStream(httpx.AsyncByteStream):
                     return
                 elif frame.type == "error":
                     code = str(frame.header.get("code") or "protocol_error")
-                    raise relay_error(
-                        code, str(frame.header.get("message") or "") or None, group_name=self._group_name
-                    )
+                    raise relay_error(code, str(frame.header.get("message") or "") or None, group_name=self._group_name)
         except RelayError as exc:
             await self._stream.cancel()
             self._record.finish(status=self._status, error=exc.code, relay_id=self._stream.relay_id)
@@ -1393,7 +1371,12 @@ class RelayTransport(httpx.AsyncBaseTransport):
                     request=request,
                 )
             if url.scheme not in ("http", "https") or not url.host:
-                raise relay_error("destination_denied", "only http and https URLs are relayed", group_name=self.group_name, request=request)
+                raise relay_error(
+                    "destination_denied",
+                    "only http and https URLs are relayed",
+                    group_name=self.group_name,
+                    request=request,
+                )
             port = url.port or (443 if url.scheme == "https" else 80)
             if not destination_allowed(self.allowed_destinations, url.host, port):
                 raise relay_error(
@@ -1445,7 +1428,9 @@ class RelayTransport(httpx.AsyncBaseTransport):
                 frame = await stream.next_frame(timeout_s + (connect_s or 0) + 5)
                 if frame is None:
                     await stream.cancel()
-                    raise relay_error("timeout", "no response from the destination", group_name=self.group_name, request=request)
+                    raise relay_error(
+                        "timeout", "no response from the destination", group_name=self.group_name, request=request
+                    )
             if frame.type == "error":
                 stream.finished = True
                 raise relay_error(
@@ -1456,7 +1441,9 @@ class RelayTransport(httpx.AsyncBaseTransport):
                 )
             if frame.type != "response_head":
                 await stream.cancel()
-                raise relay_error("protocol_error", f"unexpected '{frame.type}' frame", group_name=self.group_name, request=request)
+                raise relay_error(
+                    "protocol_error", f"unexpected '{frame.type}' frame", group_name=self.group_name, request=request
+                )
         except RelayError as exc:
             record.finish(error=exc.code, relay_id=stream.relay_id)
             raise

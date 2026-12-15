@@ -17,13 +17,9 @@ from __future__ import annotations
 import inspect
 
 import app.services.assignment_engine as engine
-from app.tools.approval import (
-    OUTCOME_HITL_OFF,
-    OUTCOME_STANDING_EXCEPTION,
-    OUTCOME_WHITELISTED,
-    evaluate_gate,
-    fingerprint,
-)
+from app.tools.approval import (OUTCOME_HITL_OFF, OUTCOME_STANDING_EXCEPTION,
+                                OUTCOME_WHITELISTED, evaluate_gate,
+                                fingerprint)
 
 FP = fingerprint({"type": "object", "properties": {}})
 
@@ -54,10 +50,8 @@ def test_switched_off_is_distinguishable_from_whitelisted():
 
 
 def test_standing_approval_is_distinguishable_from_whitelisted():
-    """"This user trusts it" is not "the platform exempts it"."""
-    assert (
-        _outcome(active_exceptions={"some_tool": FP}) == OUTCOME_STANDING_EXCEPTION
-    )
+    """ "This user trusts it" is not "the platform exempts it"."""
+    assert _outcome(active_exceptions={"some_tool": FP}) == OUTCOME_STANDING_EXCEPTION
     assert OUTCOME_STANDING_EXCEPTION != OUTCOME_WHITELISTED
 
 
@@ -80,8 +74,7 @@ def test_every_recorded_action_carries_a_gate_outcome():
     source = _engine_source()
 
     assert '"gate_outcome"' in source, (
-        "actions_taken entries carry no gate outcome — the run cannot answer "
-        "why a tool ran without asking"
+        "actions_taken entries carry no gate outcome — the run cannot answer why a tool ran without asking"
     )
 
 
@@ -104,10 +97,7 @@ def test_outcome_falls_back_when_no_gate_was_installed():
         "the run path no longer uses the shared resolver — it has either grown "
         "its own copy of the fallback logic or dropped it"
     )
-    assert (
-        resolve_log_outcome("any_tool", "c1", outcomes={}, hitl_enabled=False)
-        == OUTCOME_HITL_OFF
-    )
+    assert resolve_log_outcome("any_tool", "c1", outcomes={}, hitl_enabled=False) == OUTCOME_HITL_OFF
 
 
 def test_outcomes_are_keyed_by_tool_call_id():

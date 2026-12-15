@@ -54,11 +54,8 @@ from typing import Any
 from urllib.parse import quote
 
 from app.core.egress import egress_client
-from app.integrations.http import (
-    format_entity_list,
-    parse_compound_token,
-    safe_request,
-)
+from app.integrations.http import (format_entity_list, parse_compound_token,
+                                   safe_request)
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 logger = logging.getLogger(__name__)
@@ -234,9 +231,7 @@ def build_cyware_auth_params(
     }
 
 
-async def validate_connection(
-    base_url: str, access_id: str, secret_key: str
-) -> tuple[bool, str]:
+async def validate_connection(base_url: str, access_id: str, secret_key: str) -> tuple[bool, str]:
     """Verify CTIX Open API credentials with the vendor's ping probe.
 
     Returns ``(ok, message)``. A successful ``GET /ping/`` proves the
@@ -396,22 +391,15 @@ def _fmt_source(s: dict) -> str:
 
 def _fmt_collection(c: dict) -> str:
     active = "active" if c.get("is_active", True) else "inactive"
-    return (
-        f"  {_trunc(c.get('name'), 80)} [{active}] — id: {c.get('id', '?')}"
-        + (f" | {_trunc(c.get('description'), 100)}" if c.get("description") else "")
+    return f"  {_trunc(c.get('name'), 80)} [{active}] — id: {c.get('id', '?')}" + (
+        f" | {_trunc(c.get('description'), 100)}" if c.get("description") else ""
     )
 
 
 def _fmt_subscriber(s: dict) -> str:
     active = "active" if s.get("active", s.get("is_active", True)) else "inactive"
-    return (
-        f"  {_trunc(s.get('name') or s.get('username'), 80)} [{active}] — "
-        f"id: {s.get('id', '?')}"
-        + (
-            f" | Org: {_trunc(s.get('organization_name'), 60)}"
-            if s.get("organization_name")
-            else ""
-        )
+    return f"  {_trunc(s.get('name') or s.get('username'), 80)} [{active}] — id: {s.get('id', '?')}" + (
+        f" | Org: {_trunc(s.get('organization_name'), 60)}" if s.get("organization_name") else ""
     )
 
 
@@ -430,12 +418,7 @@ def _fmt_relation(r: dict) -> str:
     rel_obj = r.get("object") or r.get("related_object") or {}
     if not isinstance(rel_obj, dict):
         rel_obj = {}
-    label = (
-        rel_obj.get("name")
-        or rel_obj.get("primary_attribute")
-        or r.get("name")
-        or "?"
-    )
+    label = rel_obj.get("name") or rel_obj.get("primary_attribute") or r.get("name") or "?"
     rtype = r.get("relationship_type") or r.get("relation_type") or "related-to"
     otype = rel_obj.get("type") or r.get("object_type") or "?"
     ident = rel_obj.get("id") or r.get("object_id") or r.get("id") or "?"
@@ -445,16 +428,13 @@ def _fmt_relation(r: dict) -> str:
 def _who(created_by: Any) -> str:
     if not isinstance(created_by, dict):
         return ""
-    return (
-        f"{created_by.get('first_name', '')} {created_by.get('last_name', '')}".strip()
-        or created_by.get("email", "")
+    return f"{created_by.get('first_name', '')} {created_by.get('last_name', '')}".strip() or created_by.get(
+        "email", ""
     )
 
 
 def _fmt_bulletin(b: dict) -> str:
-    title = (b.get("metadata") or {}).get("title") if isinstance(
-        b.get("metadata"), dict
-    ) else None
+    title = (b.get("metadata") or {}).get("title") if isinstance(b.get("metadata"), dict) else None
     title = title or b.get("title") or b.get("name") or "?"
     state = "published" if b.get("published") else "draft"
     return (
@@ -466,11 +446,7 @@ def _fmt_bulletin(b: dict) -> str:
 
 def _fmt_note(n: dict) -> str:
     text = n.get("title") or n.get("text") or ""
-    target = (
-        f" | On: {n.get('component')}/{n.get('object_id')}"
-        if n.get("object_id")
-        else ""
-    )
+    target = f" | On: {n.get('component')}/{n.get('object_id')}" if n.get("object_id") else ""
     return (
         f"  {_trunc(text, 120)} — id: {n.get('id', '?')}{target}\n"
         f"    By: {_who(n.get('created_by')) or '?'} | Created: {_epoch(n.get('created'))}"
@@ -489,35 +465,30 @@ def _fmt_task(t: dict) -> str:
 
 def _fmt_rule(r: dict) -> str:
     active = "active" if r.get("is_active", True) else "inactive"
-    return (
-        f"  {_trunc(r.get('name'), 90)} [{active}] — id: {r.get('id', '?')}"
-        + (f" | {_trunc(r.get('description'), 100)}" if r.get("description") else "")
+    return f"  {_trunc(r.get('name'), 90)} [{active}] — id: {r.get('id', '?')}" + (
+        f" | {_trunc(r.get('description'), 100)}" if r.get("description") else ""
     )
 
 
 def _fmt_allowed(a: dict) -> str:
     label = a.get("value") or a.get("name") or a.get("primary_attribute") or "?"
-    return (
-        f"  {_trunc(label, 100)} [{a.get('type', '?')}] — id: {a.get('id', '?')}"
-        + (f" | Created: {_epoch(a.get('created'))}" if a.get("created") else "")
+    return f"  {_trunc(label, 100)} [{a.get('type', '?')}] — id: {a.get('id', '?')}" + (
+        f" | Created: {_epoch(a.get('created'))}" if a.get("created") else ""
     )
 
 
 def _fmt_watchlist(w: dict) -> str:
     active = "active" if w.get("is_active", True) else "inactive"
     label = w.get("keyword") or w.get("name") or w.get("value") or "?"
-    return (
-        f"  {_trunc(label, 100)} [{active}] — id: {w.get('id', '?')}"
-        + (f" | Created: {_epoch(w.get('created'))}" if w.get("created") else "")
+    return f"  {_trunc(label, 100)} [{active}] — id: {w.get('id', '?')}" + (
+        f" | Created: {_epoch(w.get('created'))}" if w.get("created") else ""
     )
 
 
 def _fmt_technique(t: dict) -> str:
     tactics = t.get("tactics")
     if isinstance(tactics, list):
-        tactics = ", ".join(
-            str(x.get("name") if isinstance(x, dict) else x) for x in tactics[:6]
-        )
+        tactics = ", ".join(str(x.get("name") if isinstance(x, dict) else x) for x in tactics[:6])
     return (
         f"  {t.get('id', '?')}: {_trunc(t.get('name'), 90)}"
         + (f" | Tactics: {tactics}" if tactics else "")
@@ -529,12 +500,7 @@ def _fmt_generic(item: dict) -> str:
     """Compact one-line summary for arbitrary CTIX objects (admin areas)."""
     ident = item.get("id", "")
     label = (
-        item.get("name")
-        or item.get("title")
-        or item.get("email")
-        or item.get("subject")
-        or item.get("api_name")
-        or ""
+        item.get("name") or item.get("title") or item.get("email") or item.get("subject") or item.get("api_name") or ""
     )
     parts = [f"  {_trunc(label, 90)}" if label else "  (unnamed)"]
     if ident:
@@ -596,9 +562,7 @@ def build_tools(
     first two keeps catalog introspection working while a half-configured
     integration still surfaces a clear signing error at call time.
     """
-    base_url, access_id, secret_key = (
-        part.strip() for part in parse_compound_token(token, 3, greedy_last=True)
-    )
+    base_url, access_id, secret_key = (part.strip() for part in parse_compound_token(token, 3, greedy_last=True))
     if not base_url or not access_id:
         return []
 
@@ -622,12 +586,9 @@ def build_tools(
         """
         if not secret_key:
             return None, (
-                "Error: the Cyware Secret Key is not configured. Set the "
-                "Secret Key in the integration's API Key field."
+                "Error: the Cyware Secret Key is not configured. Set the Secret Key in the integration's API Key field."
             )
-        query: dict[str, Any] = {
-            k: v for k, v in (params or {}).items() if v is not None and v != ""
-        }
+        query: dict[str, Any] = {k: v for k, v in (params or {}).items() if v is not None and v != ""}
         query.update(build_cyware_auth_params(access_id, secret_key))
         async with egress_client(timeout=timeout) as client:
             resp, err = await safe_request(
@@ -660,9 +621,7 @@ def build_tools(
             return {"results": payload}, None
         return {"result": payload}, None
 
-    def _page_params(
-        page: int, page_size: int, extra: dict[str, Any] | None = None
-    ) -> dict[str, Any]:
+    def _page_params(page: int, page_size: int, extra: dict[str, Any] | None = None) -> dict[str, Any]:
         params: dict[str, Any] = {
             "page": _clamp_page(page),
             "page_size": _clamp_page_size(page_size),
@@ -729,41 +688,23 @@ def build_tools(
         label = obj.get("name") or obj.get("primary_attribute") or "?"
         lines = [
             f"{otype}: {_trunc(label, 150)}{_flags(obj)}",
-            f"ID: {obj.get('id', oid)}"
-            + (f" | IOC type: {obj.get('ioc_type')}" if obj.get("ioc_type") else ""),
+            f"ID: {obj.get('id', oid)}" + (f" | IOC type: {obj.get('ioc_type')}" if obj.get("ioc_type") else ""),
             f"Risk score: {obj.get('confidence_score', 'N/A')}"
-            + (
-                f" | Analyst score: {obj.get('analyst_score')}"
-                if obj.get("analyst_score") is not None
-                else ""
-            )
+            + (f" | Analyst score: {obj.get('analyst_score')}" if obj.get("analyst_score") is not None else "")
             + f" | TLP: {obj.get('tlp') or obj.get('analyst_tlp') or 'NONE'}"
             + (f" | Severity: {obj.get('severity')}" if obj.get("severity") else ""),
             f"Created: {_epoch(obj.get('ctix_created') or obj.get('created'))} | "
             f"Modified: {_epoch(obj.get('ctix_modified') or obj.get('modified'))}"
-            + (
-                f" | First seen: {_epoch(obj.get('first_seen'))}"
-                if obj.get("first_seen")
-                else ""
-            )
-            + (
-                f" | Last seen: {_epoch(obj.get('last_seen'))}"
-                if obj.get("last_seen")
-                else ""
-            ),
+            + (f" | First seen: {_epoch(obj.get('first_seen'))}" if obj.get("first_seen") else "")
+            + (f" | Last seen: {_epoch(obj.get('last_seen'))}" if obj.get("last_seen") else ""),
         ]
         if obj.get("analyst_description") or obj.get("description"):
-            lines.append(
-                "Description: "
-                f"{_trunc(obj.get('analyst_description') or obj.get('description'), 500)}"
-            )
+            lines.append(f"Description: {_trunc(obj.get('analyst_description') or obj.get('description'), 500)}")
         if obj.get("country"):
             lines.append(f"Country: {obj.get('country')}")
         sources = obj.get("sources") or []
         if isinstance(sources, list) and sources:
-            names = ", ".join(
-                _trunc(s.get("name"), 40) for s in sources[:10] if isinstance(s, dict)
-            )
+            names = ", ".join(_trunc(s.get("name"), 40) for s in sources[:10] if isinstance(s, dict))
             lines.append(f"Sources ({len(sources)}): {names}")
         for key, title in (
             ("source_collections", "Source collections"),
@@ -771,16 +712,11 @@ def build_tools(
         ):
             values = obj.get(key) or []
             if isinstance(values, list) and values:
-                names = ", ".join(
-                    _trunc(v.get("name"), 40) for v in values[:10] if isinstance(v, dict)
-                )
+                names = ", ".join(_trunc(v.get("name"), 40) for v in values[:10] if isinstance(v, dict))
                 lines.append(f"{title} ({len(values)}): {names}")
         tags = obj.get("tags") or []
         if isinstance(tags, list) and tags:
-            names = ", ".join(
-                _trunc(t.get("name") if isinstance(t, dict) else t, 40)
-                for t in tags[:15]
-            )
+            names = ", ".join(_trunc(t.get("name") if isinstance(t, dict) else t, 40) for t in tags[:15])
             lines.append(f"Tags: {names}")
         return "\n".join(lines)
 
@@ -961,16 +897,10 @@ def build_tools(
             )
         bad_iocs = [k for k in ioc_map if k not in _INDICATOR_KEYS]
         if bad_iocs:
-            return (
-                f"Error: unknown indicator key(s) {', '.join(bad_iocs)}. Use: "
-                f"{', '.join(_INDICATOR_KEYS)}."
-            )
+            return f"Error: unknown indicator key(s) {', '.join(bad_iocs)}. Use: {', '.join(_INDICATOR_KEYS)}."
         bad_sdos = [k for k in sdo_map if k not in _SDO_KEYS]
         if bad_sdos:
-            return (
-                f"Error: unknown SDO key(s) {', '.join(bad_sdos)}. Use: "
-                f"{', '.join(_SDO_KEYS)}."
-            )
+            return f"Error: unknown SDO key(s) {', '.join(bad_sdos)}. Use: {', '.join(_SDO_KEYS)}."
         tlp_value = tlp.strip().upper()
         if tlp_value and tlp_value not in ("RED", "AMBER", "GREEN", "WHITE", "NONE"):
             return "Error: tlp must be one of RED, AMBER, GREEN, WHITE, NONE."
@@ -1182,10 +1112,7 @@ def build_tools(
         """Run a curation bulk action on up to 100 threat data objects."""
         action_type = action.strip().lower()
         if action_type not in _BULK_ACTIONS:
-            return (
-                f"Error: invalid action '{action}'. Use one of: "
-                f"{', '.join(sorted(_BULK_ACTIONS))}."
-            )
+            return f"Error: invalid action '{action}'. Use one of: {', '.join(sorted(_BULK_ACTIONS))}."
         ids = _csv_list(object_ids)
         if not ids:
             return "Error: object_ids is required (comma-separated object UUIDs)."
@@ -1214,9 +1141,7 @@ def build_tools(
             elif data_key == "analyst_tlp":
                 tlp_value = raw.upper()
                 if tlp_value not in ("RED", "AMBER", "GREEN", "WHITE", "NONE"):
-                    return (
-                        "Error: value must be one of RED, AMBER, GREEN, WHITE, NONE."
-                    )
+                    return "Error: value must be one of RED, AMBER, GREEN, WHITE, NONE."
                 body["data"] = {data_key: tlp_value}
             elif action_type in ("watchlist", "un_watchlist"):
                 body["data"] = {data_key: _csv_list(raw)}
@@ -1286,11 +1211,7 @@ def build_tools(
             f"By: {_who(b.get('created_by')) or '?'} | "
             f"Created: {_epoch(b.get('created'))} | "
             f"Modified: {_epoch(b.get('modified'))}"
-            + (
-                f" | Published: {_epoch(b.get('published_on'))}"
-                if b.get("published_on")
-                else ""
-            ),
+            + (f" | Published: {_epoch(b.get('published_on'))}" if b.get("published_on") else ""),
         ]
         if b.get("description"):
             lines.append(f"Content: {_trunc(b.get('description'), 1500)}")
@@ -1362,17 +1283,14 @@ def build_tools(
                 return f"Rule {rule_id} not found."
             lines = [
                 f"Rule: {_trunc(r.get('name'), 120)}",
-                f"ID: {r.get('id', rule_id)} | "
-                f"Active: {r.get('is_active', '?')}",
+                f"ID: {r.get('id', rule_id)} | Active: {r.get('is_active', '?')}",
             ]
             if r.get("description"):
                 lines.append(f"Description: {_trunc(r.get('description'), 400)}")
             actions = r.get("actions") or []
             if isinstance(actions, list) and actions:
                 names = ", ".join(
-                    _trunc(a.get("name") or a.get("operation"), 50)
-                    for a in actions[:10]
-                    if isinstance(a, dict)
+                    _trunc(a.get("name") or a.get("operation"), 50) for a in actions[:10] if isinstance(a, dict)
                 )
                 lines.append(f"Actions ({len(actions)}): {names}")
             return "\n".join(lines)
@@ -1469,10 +1387,7 @@ def build_tools(
         body = payload or {}
         if not body:
             return f"No enrichment data returned for {otype} {oid} from {slug}."
-        return (
-            f"Enrichment from {slug} for {otype} {oid}:\n"
-            f"{_trunc(_json.dumps(body, default=str, indent=None), 2500)}"
-        )
+        return f"Enrichment from {slug} for {otype} {oid}:\n{_trunc(_json.dumps(body, default=str, indent=None), 2500)}"
 
     async def list_cyware_attack_techniques(
         q: str = "",
@@ -1487,11 +1402,7 @@ def build_tools(
             extra["q"] = q.strip()
         if domain.strip():
             extra["domain"] = domain.strip()
-        path = (
-            "/ingestion/attack-navigator/tactics/"
-            if tactics
-            else "/ingestion/attack-navigator/techniques/"
-        )
+        path = "/ingestion/attack-navigator/tactics/" if tactics else "/ingestion/attack-navigator/techniques/"
         payload, err = await _api(
             "get",
             path,
@@ -1518,10 +1429,7 @@ def build_tools(
         """Read platform administration context (consolidated long tail)."""
         key = area.strip().lower()
         if key not in _ADMIN_AREAS:
-            return (
-                f"Error: invalid area '{area}'. Use one of: "
-                f"{', '.join(sorted(_ADMIN_AREAS))}."
-            )
+            return f"Error: invalid area '{area}'. Use one of: {', '.join(sorted(_ADMIN_AREAS))}."
         path, paginated = _ADMIN_AREAS[key]
         params: dict[str, Any] = {}
         if paginated:
@@ -1533,9 +1441,7 @@ def build_tools(
             return err
         if paginated:
             items = _results(payload)
-            out = format_entity_list(
-                items, _fmt_generic, noun=key.replace("_", " ").rstrip("s")
-            )
+            out = format_entity_list(items, _fmt_generic, noun=key.replace("_", " ").rstrip("s"))
             return out + _pagination_note(payload, len(items), page, page_size)
         body = payload or {}
         if isinstance(body.get("data"), dict):
@@ -1548,10 +1454,7 @@ def build_tools(
         """Delete a platform object by kind + ID. Permanent, cannot be undone."""
         key = kind.strip().lower()
         if key not in _DELETE_KINDS:
-            return (
-                f"Error: invalid kind '{kind}'. Use one of: "
-                f"{', '.join(sorted(_DELETE_KINDS))}."
-            )
+            return f"Error: invalid kind '{kind}'. Use one of: {', '.join(sorted(_DELETE_KINDS))}."
         ident = object_id.strip()
         if not ident:
             return "Error: object_id is required."
@@ -1563,9 +1466,7 @@ def build_tools(
         if err:
             return err
         message = (payload or {}).get("message") or (payload or {}).get("details") or ""
-        return f"Deleted {key} {ident}." + (
-            f" {_trunc(message, 200)}" if isinstance(message, str) and message else ""
-        )
+        return f"Deleted {key} {ident}." + (f" {_trunc(message, 200)}" if isinstance(message, str) and message else "")
 
     # ── registration ────────────────────────────────────────────────────
 
@@ -1587,9 +1488,7 @@ def build_tools(
     executor.register("list_cyware_notes", list_cyware_notes)
     executor.register("list_cyware_tasks", list_cyware_tasks)
     executor.register("list_cyware_rules", list_cyware_rules)
-    executor.register(
-        "list_cyware_allowed_indicators", list_cyware_allowed_indicators
-    )
+    executor.register("list_cyware_allowed_indicators", list_cyware_allowed_indicators)
     executor.register("list_cyware_watchlist", list_cyware_watchlist)
     executor.register("get_cyware_enrichment", get_cyware_enrichment)
     executor.register("list_cyware_attack_techniques", list_cyware_attack_techniques)
@@ -1635,8 +1534,7 @@ def build_tools(
                     "query": {
                         "type": "string",
                         "description": (
-                            "CQL query, e.g. 'type = indicator AND "
-                            "confidence_score >= 80' (empty = most recent)"
+                            "CQL query, e.g. 'type = indicator AND confidence_score >= 80' (empty = most recent)"
                         ),
                         "default": "",
                     },
@@ -1667,8 +1565,7 @@ def build_tools(
                     "object_type": {
                         "type": "string",
                         "description": (
-                            "STIX object type as returned by search: "
-                            f"{', '.join(_OBJECT_TYPES)}, or a custom x-* type"
+                            f"STIX object type as returned by search: {', '.join(_OBJECT_TYPES)}, or a custom x-* type"
                         ),
                     },
                     "object_id": {
@@ -1695,8 +1592,7 @@ def build_tools(
                     "object_type": {
                         "type": "string",
                         "description": (
-                            "STIX object type as returned by search: "
-                            f"{', '.join(_OBJECT_TYPES)}, or a custom x-* type"
+                            f"STIX object type as returned by search: {', '.join(_OBJECT_TYPES)}, or a custom x-* type"
                         ),
                     },
                     "object_id": {
@@ -1751,9 +1647,7 @@ def build_tools(
                     "source_type": {
                         "type": "string",
                         "default": "",
-                        "description": (
-                            "Feed source category, e.g. API_FEEDS (empty = all)"
-                        ),
+                        "description": ("Feed source category, e.g. API_FEEDS (empty = all)"),
                     },
                     **_pagination_props,
                 },
@@ -1830,12 +1724,12 @@ def build_tools(
                 "Create intel in Intel Exchange (quick add): pass IOCs and/or "
                 "STIX Domain Objects and they are ingested as threat data "
                 "(default source: Import). indicators is a JSON object of "
-                "IOC key -> comma-separated values, e.g. '{\"ipv4-addr\": "
-                "\"1.2.3.4,5.6.7.8\", \"domain\": \"evil.com\"}' (keys: "
+                'IOC key -> comma-separated values, e.g. \'{"ipv4-addr": '
+                '"1.2.3.4,5.6.7.8", "domain": "evil.com"}\' (keys: '
                 "ipv4-addr, ipv6-addr, domain, url, email, md5, sha1, "
                 "sha224, sha256, sha384, sha512, ssdeep). sdos maps SDO key "
-                "-> comma-separated names, e.g. '{\"malware\": \"Emotet\", "
-                "\"threat-actor\": \"TA505\"}'. Processing is asynchronous — "
+                '-> comma-separated names, e.g. \'{"malware": "Emotet", '
+                '"threat-actor": "TA505"}\'. Processing is asynchronous — '
                 "verify afterwards with search_cyware_threat_data. Set "
                 "publish=false to create a draft instead."
             ),
@@ -1854,23 +1748,18 @@ def build_tools(
                     },
                     "indicators": {
                         "type": "string",
-                        "description": (
-                            "JSON object: IOC key -> comma-separated values"
-                        ),
+                        "description": ("JSON object: IOC key -> comma-separated values"),
                         "default": "",
                     },
                     "sdos": {
                         "type": "string",
-                        "description": (
-                            "JSON object: SDO key -> comma-separated names"
-                        ),
+                        "description": ("JSON object: SDO key -> comma-separated names"),
                         "default": "",
                     },
                     "observables": {
                         "type": "string",
                         "description": (
-                            "JSON object: SCO key -> comma-separated values "
-                            "(e.g. mutex, software, user-account)"
+                            "JSON object: SCO key -> comma-separated values (e.g. mutex, software, user-account)"
                         ),
                         "default": "",
                     },
@@ -1885,10 +1774,7 @@ def build_tools(
                     },
                     "tag_ids": {
                         "type": "string",
-                        "description": (
-                            "Comma-separated tag IDs to label the intel "
-                            "(from list_cyware_tags)"
-                        ),
+                        "description": ("Comma-separated tag IDs to label the intel (from list_cyware_tags)"),
                         "default": "",
                     },
                     "publish": {
@@ -1923,9 +1809,7 @@ def build_tools(
                     "is_url": {
                         "type": "boolean",
                         "default": False,
-                        "description": (
-                            "true = treat text as a web page URL and scrape it"
-                        ),
+                        "description": ("true = treat text as a web page URL and scrape it"),
                     },
                     "wait_seconds": {
                         "type": "integer",
@@ -1980,8 +1864,7 @@ def build_tools(
                     "object_type": {
                         "type": "string",
                         "description": (
-                            "STIX object type shared by all objects: "
-                            f"{', '.join(_OBJECT_TYPES)}, or a custom x-* type"
+                            f"STIX object type shared by all objects: {', '.join(_OBJECT_TYPES)}, or a custom x-* type"
                         ),
                     },
                     "object_ids": {
@@ -2021,8 +1904,7 @@ def build_tools(
                     "object_type": {
                         "type": "string",
                         "description": (
-                            "STIX object type shared by all objects: "
-                            f"{', '.join(_OBJECT_TYPES)}, or a custom x-* type"
+                            f"STIX object type shared by all objects: {', '.join(_OBJECT_TYPES)}, or a custom x-* type"
                         ),
                     },
                     "object_ids": {
@@ -2098,9 +1980,7 @@ def build_tools(
                     "object_id": {
                         "type": "string",
                         "default": "",
-                        "description": (
-                            "Scope to one threat data object UUID (optional)"
-                        ),
+                        "description": ("Scope to one threat data object UUID (optional)"),
                     },
                     "q": {
                         "type": "string",
@@ -2116,10 +1996,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_cyware_tasks",
-            description=(
-                "List analyst tasks tracked in Intel Exchange with status, "
-                "due date, and assignee."
-            ),
+            description=("List analyst tasks tracked in Intel Exchange with status, due date, and assignee."),
             input_schema={
                 "type": "object",
                 "properties": {**_pagination_props},
@@ -2170,10 +2047,7 @@ def build_tools(
                     "ioc_type": {
                         "type": "string",
                         "default": "",
-                        "description": (
-                            "Filter by IOC type, e.g. ipv4-addr, domain-name, "
-                            "url (optional)"
-                        ),
+                        "description": ("Filter by IOC type, e.g. ipv4-addr, domain-name, url (optional)"),
                     },
                     **_pagination_props,
                 },
@@ -2215,8 +2089,7 @@ def build_tools(
                     "object_type": {
                         "type": "string",
                         "description": (
-                            "STIX object type as returned by search: "
-                            f"{', '.join(_OBJECT_TYPES)}, or a custom x-* type"
+                            f"STIX object type as returned by search: {', '.join(_OBJECT_TYPES)}, or a custom x-* type"
                         ),
                     },
                     "object_id": {
@@ -2225,10 +2098,7 @@ def build_tools(
                     },
                     "app_slug": {
                         "type": "string",
-                        "description": (
-                            "Enrichment tool slug (from manage_cyware_admin "
-                            "area=enrichment_tools)"
-                        ),
+                        "description": ("Enrichment tool slug (from manage_cyware_admin area=enrichment_tools)"),
                     },
                     "action_slug": {
                         "type": "string",
@@ -2265,9 +2135,7 @@ def build_tools(
                     "domain": {
                         "type": "string",
                         "default": "",
-                        "description": (
-                            "ATT&CK domain, e.g. enterprise-attack (optional)"
-                        ),
+                        "description": ("ATT&CK domain, e.g. enterprise-attack (optional)"),
                     },
                     "tactics": {
                         "type": "boolean",

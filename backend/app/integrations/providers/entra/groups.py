@@ -7,13 +7,8 @@ from urllib.parse import quote
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._common import (
-    GRAPH_BASE,
-    EntraClient,
-    build_search_params,
-    fmt_list,
-    safe_json,
-)
+from ._common import (GRAPH_BASE, EntraClient, build_search_params, fmt_list,
+                      safe_json)
 
 _GROUP_SELECT = (
     "id,displayName,description,mail,mailNickname,securityEnabled,mailEnabled,"
@@ -35,11 +30,7 @@ def _group_kind(g: dict[str, Any]) -> str:
 
 
 def _fmt_group(g: dict[str, Any]) -> str:
-    dynamic = (
-        "dynamic"
-        if "DynamicMembership" in (g.get("groupTypes") or [])
-        else "assigned"
-    )
+    dynamic = "dynamic" if "DynamicMembership" in (g.get("groupTypes") or []) else "assigned"
     return (
         f"- {g.get('displayName', 'Unnamed')} ({_group_kind(g)}, {dynamic})\n"
         f"  id: {g.get('id', '?')} | mail: {g.get('mail') or '-'}"
@@ -53,9 +44,7 @@ def _fmt_member(m: dict[str, Any]) -> str:
     return f"- {label}{f' <{upn}>' if upn else ''} ({kind}) | id: {m.get('id', '?')}"
 
 
-def register(
-    client: EntraClient, executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDefinition]:
     src = "integration:entra"
 
     async def list_entra_groups(
@@ -97,10 +86,7 @@ def register(
         if g.get("visibility"):
             lines.append(f"  visibility: {g['visibility']}")
         if g.get("membershipRule"):
-            lines.append(
-                f"  dynamic rule ({g.get('membershipRuleProcessingState', '?')}): "
-                f"{g['membershipRule']}"
-            )
+            lines.append(f"  dynamic rule ({g.get('membershipRuleProcessingState', '?')}): {g['membershipRule']}")
         return "\n".join(lines)
 
     async def create_entra_group(
@@ -132,16 +118,11 @@ def register(
         if membership_rule:
             payload["membershipRule"] = membership_rule
             payload["membershipRuleProcessingState"] = "On"
-        resp, err = await client.request(
-            "post", "/groups", "create group", json=payload
-        )
+        resp, err = await client.request("post", "/groups", "create group", json=payload)
         if err:
             return err
         g = safe_json(resp)
-        return (
-            f"Created {_group_kind(g)} group '{g.get('displayName', display_name)}' "
-            f"(id: {g.get('id', '?')})."
-        )
+        return f"Created {_group_kind(g)} group '{g.get('displayName', display_name)}' (id: {g.get('id', '?')})."
 
     async def update_entra_group(
         group_id: str,
@@ -173,9 +154,7 @@ def register(
         return f"Updated group {group_id} - {', '.join(payload.keys())}."
 
     async def delete_entra_group(group_id: str) -> str:
-        _, err = await client.request(
-            "delete", f"/groups/{quote(group_id, safe='')}", "delete group"
-        )
+        _, err = await client.request("delete", f"/groups/{quote(group_id, safe='')}", "delete group")
         if err:
             return err
         return (
@@ -208,9 +187,7 @@ def register(
             "post",
             f"/groups/{quote(group_id, safe='')}/members/$ref",
             "add group member",
-            json={
-                "@odata.id": f"{GRAPH_BASE}/directoryObjects/{quote(member_id, safe='')}"
-            },
+            json={"@odata.id": f"{GRAPH_BASE}/directoryObjects/{quote(member_id, safe='')}"},
         )
         if err:
             return err
@@ -219,8 +196,7 @@ def register(
     async def remove_entra_group_member(group_id: str, member_id: str) -> str:
         _, err = await client.request(
             "delete",
-            f"/groups/{quote(group_id, safe='')}/members/"
-            f"{quote(member_id, safe='')}/$ref",
+            f"/groups/{quote(group_id, safe='')}/members/{quote(member_id, safe='')}/$ref",
             "remove group member",
         )
         if err:
@@ -259,9 +235,7 @@ def register(
                 "post",
                 f"/groups/{quote(group_id, safe='')}/owners/$ref",
                 "add group owner",
-                json={
-                    "@odata.id": f"{GRAPH_BASE}/users/{quote(principal_id, safe='')}"
-                },
+                json={"@odata.id": f"{GRAPH_BASE}/users/{quote(principal_id, safe='')}"},
             )
             return err or f"Added owner {principal_id} to group {group_id}."
         if action == "remove_owner":
@@ -269,8 +243,7 @@ def register(
                 return "Error: principal_id (a user object id) is required for remove_owner."
             _, err = await client.request(
                 "delete",
-                f"/groups/{quote(group_id, safe='')}/owners/"
-                f"{quote(principal_id, safe='')}/$ref",
+                f"/groups/{quote(group_id, safe='')}/owners/{quote(principal_id, safe='')}/$ref",
                 "remove group owner",
             )
             return err or f"Removed owner {principal_id} from group {group_id}."
@@ -285,17 +258,10 @@ def register(
                 return err
 
             def _fmt_ara(a: dict[str, Any]) -> str:
-                return (
-                    f"- {a.get('resourceDisplayName', '?')} | id: {a.get('id', '?')}"
-                )
+                return f"- {a.get('resourceDisplayName', '?')} | id: {a.get('id', '?')}"
 
-            return fmt_list(
-                items, _fmt_ara, noun="app role assignment", skiptoken=next_tok
-            )
-        return (
-            "Error: unknown action. Valid actions: list_owners, add_owner, "
-            "remove_owner, list_app_role_assignments."
-        )
+            return fmt_list(items, _fmt_ara, noun="app role assignment", skiptoken=next_tok)
+        return "Error: unknown action. Valid actions: list_owners, add_owner, remove_owner, list_app_role_assignments."
 
     handlers = {
         "list_entra_groups": list_entra_groups,
@@ -327,7 +293,7 @@ def register(
                     "search": {"type": "string", "description": "Free-text search on displayName, mail, description."},
                     "odata_filter": {
                         "type": "string",
-                        "description": "OData $filter, e.g. \"securityEnabled eq true\".",
+                        "description": 'OData $filter, e.g. "securityEnabled eq true".',
                     },
                     "top": {"type": "integer", "default": 25},
                     "skiptoken": {"type": "string"},
@@ -353,7 +319,7 @@ def register(
                 "Create an Entra ID group. Defaults to an assigned-membership "
                 "security group. Set unified=true for a Microsoft 365 group, or pass "
                 "membership_rule to create a dynamic group (e.g. "
-                "\"(user.department eq \\\"Sales\\\")\")."
+                '"(user.department eq \\"Sales\\")").'
             ),
             input_schema={
                 "type": "object",

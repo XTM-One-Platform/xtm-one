@@ -65,10 +65,9 @@ from app.core.utils import format_exception_message
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Iterable, Mapping
 
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.core.platform_identity import RegisteredPlatform
     from app.models.integration import Integration
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -427,16 +426,14 @@ def _load_manifest() -> tuple[dict[str, set[str]], dict[str, str]]:
                 if isinstance(bad, str) and isinstance(good, str):
                     corrections[bad.strip("/")] = good.strip("/")
             logger.info(
-                "url_guard: merged manifest override from %s "
-                "(%d sections, %d correction rules)",
+                "url_guard: merged manifest override from %s (%d sections, %d correction rules)",
                 path,
                 len(routes),
                 len(corrections),
             )
         except Exception as exc:
             logger.warning(
-                "url_guard: failed to load manifest override %s: %s — "
-                "using built-in manifest",
+                "url_guard: failed to load manifest override %s: %s — using built-in manifest",
                 path,
                 format_exception_message(exc),
             )
@@ -532,10 +529,9 @@ async def collect_platform_link_bases(db: AsyncSession, integration_bindings: di
     try:
         import uuid as _uuid
 
-        from sqlalchemy import select
-
         from app.core.platform_identity import platforms_reached_internally
         from app.models.integration import Integration
+        from sqlalchemy import select
 
         uuids = []
         for i in raw_ids:
@@ -558,9 +554,7 @@ async def collect_platform_link_bases(db: AsyncSession, integration_bindings: di
             platforms=tuple(platforms.values()),
         )
     except Exception as exc:
-        logger.warning(
-            "url_guard: failed to load integrations for base URLs: %s", format_exception_message(exc)
-        )
+        logger.warning("url_guard: failed to load integrations for base URLs: %s", format_exception_message(exc))
         return PlatformLinkBases()
 
 
@@ -591,9 +585,7 @@ def _match_platform_url(url: str, ctx: _GuardContext) -> _MatchedURL | None:
             return None
         # Carry ``?query#fragment`` separately so validation sees a clean
         # path and corrections preserve the suffix (same as absolute URLs).
-        rel_suffix = (f"?{rel.query}" if rel.query else "") + (
-            f"#{rel.fragment}" if rel.fragment else ""
-        )
+        rel_suffix = (f"?{rel.query}" if rel.query else "") + (f"#{rel.fragment}" if rel.fragment else "")
         return _MatchedURL(
             base_url="",
             route_path=rel.path,
@@ -607,9 +599,7 @@ def _match_platform_url(url: str, ctx: _GuardContext) -> _MatchedURL | None:
     if parsed.scheme not in ("http", "https"):
         return None
     netloc = (parsed.netloc or "").lower()
-    suffix = (f"?{parsed.query}" if parsed.query else "") + (
-        f"#{parsed.fragment}" if parsed.fragment else ""
-    )
+    suffix = (f"?{parsed.query}" if parsed.query else "") + (f"#{parsed.fragment}" if parsed.fragment else "")
     # Exact origins first: a subdomain repair only applies when no configured
     # base names the URL's host itself (two platforms may share a parent domain).
     exact = [b for b in ctx.base_urls if b[1] == netloc]
@@ -769,11 +759,7 @@ def _try_correct_route(route_path: str, ctx: _GuardContext, prefix: str) -> str 
     # 1b. A list-only section carrying extra segments (a hallucinated detail
     #     link such as /admin/threat-arsenal/<id>): truncate to the section
     #     root rather than demote, so the user still lands on the right screen.
-    if (
-        prefix == "admin"
-        and len(segments) >= 3
-        and segments[1] in OPENAEV_LIST_ONLY_SECTIONS
-    ):
+    if prefix == "admin" and len(segments) >= 3 and segments[1] in OPENAEV_LIST_ONLY_SECTIONS:
         return f"/{prefix}/{segments[1]}"
 
     if len(segments) >= 3:
@@ -804,23 +790,17 @@ def _meaningful_link_text(text: str) -> bool:
     stripped = text.strip()
     if not stripped or len(stripped) < 3:
         return False
-    return not stripped.lower().startswith(
-        ("http://", "https://", "/dashboard", "/admin")
-    )
+    return not stripped.lower().startswith(("http://", "https://", "/dashboard", "/admin"))
 
 
-def _process_platform_url(
-    url: str, matched: _MatchedURL, ctx: _GuardContext
-) -> str | None:
+def _process_platform_url(url: str, matched: _MatchedURL, ctx: _GuardContext) -> str | None:
     """Run validate -> correct -> UUID-resolver fallback for one URL.
 
     Returns the URL to use (possibly unchanged), or ``None`` when the
     URL could not be salvaged (caller degrades to search link / text).
     """
     ctx.stats.detected += 1
-    logger.debug(
-        "url.detected", extra=ctx.log_extra(url=url, event="url.detected")
-    )
+    logger.debug("url.detected", extra=ctx.log_extra(url=url, event="url.detected"))
 
     if matched.unsalvageable:
         ctx.stats.removed += 1
@@ -842,9 +822,7 @@ def _process_platform_url(
             )
             return new_url
         ctx.stats.validated += 1
-        logger.debug(
-            "url.validated", extra=ctx.log_extra(url=url, event="url.validated")
-        )
+        logger.debug("url.validated", extra=ctx.log_extra(url=url, event="url.validated"))
         return url
 
     corrected = _try_correct_route(matched.route_path, ctx, matched.prefix)
@@ -937,10 +915,7 @@ def _replace_token(match: re.Match[str], ctx: _GuardContext) -> str:
         # FR5 fallback: search link from meaningful text, else plain text.
         # Only OpenCTI has a /search/<text> route to fall back on.
         if matched.supports_salvage and _meaningful_link_text(text):
-            search_url = (
-                f"{matched.base_url}/dashboard/search/"
-                f"{quote(text.strip(), safe='')}"
-            )
+            search_url = f"{matched.base_url}/dashboard/search/{quote(text.strip(), safe='')}"
             return f"[{text}]({search_url})"
         return text or ""
 
@@ -1171,9 +1146,9 @@ def _guard_json_value(value: object, ctx: _GuardContext, *, drop: bool = True) -
 
 def _breaks_schema(guarded: object, original: object, schema: dict[str, Any]) -> bool:
     """Whether *guarded* is off *schema* while *original* met it."""
+    from app.services.output_schema_validation import (output_schema_errors,
+                                                       output_schema_validator)
     from jsonschema import Draft7Validator  # type: ignore[import-untyped]
-
-    from app.services.output_schema_validation import output_schema_errors, output_schema_validator
 
     validator = output_schema_validator(schema, Draft7Validator)
     if output_schema_errors(validator, original, limit=1):

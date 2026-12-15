@@ -22,16 +22,13 @@ from types import SimpleNamespace
 from typing import cast
 
 import pytest
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.services.agent_chat import (
-    QUOTA_EXCEEDED_MESSAGE,
-    enforce_agentic_quota,
-    enforce_agentic_quota_ex,
-)
+from app.services.agent_chat import (QUOTA_EXCEEDED_MESSAGE,
+                                     enforce_agentic_quota,
+                                     enforce_agentic_quota_ex)
 from app.services.assignment_engine import apply_run_usage_accounting
 from app.services.langfuse_tracing import get_trace_id, usage_token_totals
 from app.services.quota import QuotaExceededError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 SERVICES_DIR = Path(__file__).resolve().parents[1] / "app" / "services"
 
@@ -59,9 +56,7 @@ def _patch_quota(monkeypatch) -> dict[str, int]:
     # orchestration engine can credit the action back if it abandons that work.
     # A stub missing the kwarg makes the metering block look like a quota-backend
     # outage, which is a confusing way to fail.
-    async def _increment(
-        _uid, period="monthly", db=None, agent_id=None, receipt_token=None
-    ):
+    async def _increment(_uid, period="monthly", db=None, agent_id=None, receipt_token=None):
         calls["increment"] += 1
 
     monkeypatch.setattr("app.services.quota.check_agentic_quota", _check)
@@ -74,9 +69,7 @@ async def test_meter_quota_false_makes_no_quota_calls(monkeypatch):
     """A nested handover (meter_quota=False) must not check or increment."""
     calls = _patch_quota(monkeypatch)
 
-    result = await enforce_agentic_quota(
-        DB_SENTINEL, str(uuid.uuid4()), meter_quota=False
-    )
+    result = await enforce_agentic_quota(DB_SENTINEL, str(uuid.uuid4()), meter_quota=False)
 
     assert result is None
     assert calls == {"check": 0, "increment": 0}
@@ -104,9 +97,7 @@ async def test_quota_exceeded_returns_refusal_without_increment(monkeypatch):
     # orchestration engine can credit the action back if it abandons that work.
     # A stub missing the kwarg makes the metering block look like a quota-backend
     # outage, which is a confusing way to fail.
-    async def _increment(
-        _uid, period="monthly", db=None, agent_id=None, receipt_token=None
-    ):
+    async def _increment(_uid, period="monthly", db=None, agent_id=None, receipt_token=None):
         calls["increment"] += 1
 
     monkeypatch.setattr("app.services.quota.check_agentic_quota", _check)
@@ -188,12 +179,7 @@ async def test_an_accountless_user_id_is_charged_platform_wide_never_taken_for_a
 async def test_evaluation_skips_quota_and_accountless_turns_are_metered(monkeypatch):
     calls = _patch_quota(monkeypatch)
 
-    assert (
-        await enforce_agentic_quota(
-            DB_SENTINEL, str(uuid.uuid4()), evaluation_mode=True
-        )
-        is None
-    )
+    assert await enforce_agentic_quota(DB_SENTINEL, str(uuid.uuid4()), evaluation_mode=True) is None
     assert calls == {"check": 0, "increment": 0}
 
     # No account behind the turn: the platform-wide tiers still apply.
@@ -213,9 +199,7 @@ async def test_quota_out_reports_charged(monkeypatch):
     _patch_quota(monkeypatch)
     out: dict = {}
 
-    result = await enforce_agentic_quota(
-        DB_SENTINEL, str(uuid.uuid4()), quota_out=out
-    )
+    result = await enforce_agentic_quota(DB_SENTINEL, str(uuid.uuid4()), quota_out=out)
 
     assert result is None
     assert out == {"actions_consumed": 1, "reason": "charged"}
@@ -226,9 +210,7 @@ async def test_quota_out_reports_metered_by_parent(monkeypatch):
     _patch_quota(monkeypatch)
     out: dict = {}
 
-    result = await enforce_agentic_quota(
-        DB_SENTINEL, str(uuid.uuid4()), meter_quota=False, quota_out=out
-    )
+    result = await enforce_agentic_quota(DB_SENTINEL, str(uuid.uuid4()), meter_quota=False, quota_out=out)
 
     assert result is None
     assert out == {"actions_consumed": 0, "reason": "metered_by_parent"}
@@ -242,9 +224,7 @@ async def test_quota_out_reports_quota_exceeded(monkeypatch):
     monkeypatch.setattr("app.services.quota.check_agentic_quota", _check)
     out: dict = {}
 
-    result = await enforce_agentic_quota(
-        DB_SENTINEL, str(uuid.uuid4()), quota_out=out
-    )
+    result = await enforce_agentic_quota(DB_SENTINEL, str(uuid.uuid4()), quota_out=out)
 
     assert result == QUOTA_EXCEEDED_MESSAGE
     assert out == {"actions_consumed": 0, "reason": "quota_exceeded"}
@@ -260,9 +240,7 @@ async def test_quota_out_reports_unmetered_backend_error(monkeypatch):
     monkeypatch.setattr("app.services.quota.check_agentic_quota", _check)
     out: dict = {}
 
-    result = await enforce_agentic_quota(
-        DB_SENTINEL, str(uuid.uuid4()), quota_out=out
-    )
+    result = await enforce_agentic_quota(DB_SENTINEL, str(uuid.uuid4()), quota_out=out)
 
     assert result is None
     assert out == {"actions_consumed": 0, "reason": "unmetered_error"}
@@ -277,9 +255,7 @@ async def test_quota_out_reports_anonymous_and_evaluation(monkeypatch):
     assert out_anon == {"actions_consumed": 1, "reason": "charged_no_account"}
 
     out_eval: dict = {}
-    await enforce_agentic_quota(
-        DB_SENTINEL, str(uuid.uuid4()), evaluation_mode=True, quota_out=out_eval
-    )
+    await enforce_agentic_quota(DB_SENTINEL, str(uuid.uuid4()), evaluation_mode=True, quota_out=out_eval)
     assert out_eval == {"actions_consumed": 0, "reason": "evaluation"}
 
 
@@ -311,11 +287,7 @@ def _handover_type(call: ast.Call) -> str | None:
         if kw.arg != "handover_context" or not isinstance(kw.value, ast.Dict):
             continue
         for key, value in zip(kw.value.keys, kw.value.values, strict=True):
-            if (
-                isinstance(key, ast.Constant)
-                and key.value == "type"
-                and isinstance(value, ast.Constant)
-            ):
+            if isinstance(key, ast.Constant) and key.value == "type" and isinstance(value, ast.Constant):
                 return value.value
     return None
 
@@ -334,13 +306,9 @@ def test_nested_handover_call_sites_disable_quota_metering():
             if handover_type not in _NESTED_HANDOVER_TYPES:
                 continue
             nested_sites += 1
-            meter_kw = next(
-                (kw for kw in call.keywords if kw.arg == "meter_quota"), None
-            )
+            meter_kw = next((kw for kw in call.keywords if kw.arg == "meter_quota"), None)
             assert (
-                meter_kw is not None
-                and isinstance(meter_kw.value, ast.Constant)
-                and meter_kw.value.value is False
+                meter_kw is not None and isinstance(meter_kw.value, ast.Constant) and meter_kw.value.value is False
             ), (
                 f"{filename}: nested '{handover_type}' run_agent_chat call at "
                 f"line {call.lineno} must pass meter_quota=False — the parent "
@@ -348,8 +316,7 @@ def test_nested_handover_call_sites_disable_quota_metering():
             )
     # 2 sites each in agent_chat.py, assignment_engine.py, general_chat.py.
     assert nested_sites >= 6, (
-        f"expected at least 6 nested handover call sites, found {nested_sites} "
-        "— did a consult/transfer call site move?"
+        f"expected at least 6 nested handover call sites, found {nested_sites} — did a consult/transfer call site move?"
     )
 
 
@@ -362,9 +329,7 @@ def test_sub_agent_background_tasks_keep_metering():
         if _handover_type(call) != "sub_agent_task":
             continue
         sub_agent_sites += 1
-        meter_kw = next(
-            (kw for kw in call.keywords if kw.arg == "meter_quota"), None
-        )
+        meter_kw = next((kw for kw in call.keywords if kw.arg == "meter_quota"), None)
         assert meter_kw is None, (
             "sub_agent.py: background task run_agent_chat call must keep the "
             "default meter_quota=True (autonomous work units are metered)"
@@ -526,9 +491,7 @@ async def test_quota_out_actions_consumed_agrees_with_metered_flag(
         monkeypatch.setattr("app.services.quota.check_agentic_quota", _check)
 
     out: dict = {}
-    _, metered = await enforce_agentic_quota_ex(
-        DB_SENTINEL, str(uuid.uuid4()), quota_out=out, **kwargs
-    )
+    _, metered = await enforce_agentic_quota_ex(DB_SENTINEL, str(uuid.uuid4()), quota_out=out, **kwargs)
 
     assert metered is expected_metered
     assert out["reason"] == expected_reason
@@ -550,16 +513,10 @@ async def test_unmetered_branches_do_not_record_execution_telemetry(monkeypatch)
     async def _record(source: str) -> None:
         recorded.append(source)
 
-    monkeypatch.setattr(
-        "app.services.agent_chat.record_agentic_execution", _record
-    )
+    monkeypatch.setattr("app.services.agent_chat.record_agentic_execution", _record)
 
-    await enforce_agentic_quota_ex(
-        DB_SENTINEL, str(uuid.uuid4()), meter_quota=False
-    )
-    await enforce_agentic_quota_ex(
-        DB_SENTINEL, str(uuid.uuid4()), evaluation_mode=True
-    )
+    await enforce_agentic_quota_ex(DB_SENTINEL, str(uuid.uuid4()), meter_quota=False)
+    await enforce_agentic_quota_ex(DB_SENTINEL, str(uuid.uuid4()), evaluation_mode=True)
     assert recorded == []
 
     # An anonymous turn IS a real execution, counted once, and is charged to

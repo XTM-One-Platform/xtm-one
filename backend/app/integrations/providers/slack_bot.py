@@ -28,26 +28,24 @@ from typing import Any
 
 from app.core.egress import egress_client
 from app.core.utils import markdown_to_slack
-from app.integrations.file_delivery import deliver_file, read_pipe_file, uploaded_file_answer
-from app.integrations.http import (
-    format_entity_list,
-    is_publish_allowed,
-    safe_request,
-)
-from app.integrations.providers.slack import SLACK_API, _file_channels, _slack_call
-from app.integrations.providers.slack_files import (
-    MAX_SLACK_FILE_BYTES,
-    download_file_bytes,
-    file_links,
-    get_file_info,
-    message_files_suffix,
-    upload_file_bytes,
-)
+from app.integrations.file_delivery import (deliver_file, read_pipe_file,
+                                            uploaded_file_answer)
+from app.integrations.http import (format_entity_list, is_publish_allowed,
+                                   safe_request)
+from app.integrations.providers.slack import (SLACK_API, _file_channels,
+                                              _slack_call)
+from app.integrations.providers.slack_files import (MAX_SLACK_FILE_BYTES,
+                                                    download_file_bytes,
+                                                    file_links, get_file_info,
+                                                    message_files_suffix,
+                                                    upload_file_bytes)
 from app.services import chat_reply_guard
-from app.services.agent_posts import record_slack_file_shares, record_slack_post
+from app.services.agent_posts import (record_slack_file_shares,
+                                      record_slack_post)
 from app.services.content_safety import single_line
 from app.services.slack_conversations import claim_reply as claim_slack_reply
-from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.base import (CallableToolExecutor, FileContext, ToolDefinition,
+                            ToolResult)
 
 logger = logging.getLogger(__name__)
 
@@ -70,19 +68,11 @@ def build_tools(
     # ``build_channel_tools``); otherwise reads fall back to the publish
     # whitelist, preserving the historical single-whitelist behavior.
     _publish_channels: list[dict] | None = _kwargs.get("publish_channels")
-    _read_channels: list[dict] | None = (
-        _kwargs.get("read_channels") or _publish_channels
-    )
+    _read_channels: list[dict] | None = _kwargs.get("read_channels") or _publish_channels
     _allowed_ids: set[str] | None = (
-        {ch["id"] for ch in _publish_channels if ch.get("id")}
-        if _publish_channels
-        else None
+        {ch["id"] for ch in _publish_channels if ch.get("id")} if _publish_channels else None
     )
-    _read_allowed_ids: set[str] | None = (
-        {ch["id"] for ch in _read_channels if ch.get("id")}
-        if _read_channels
-        else None
-    )
+    _read_allowed_ids: set[str] | None = {ch["id"] for ch in _read_channels if ch.get("id")} if _read_channels else None
     persist_file_fn = _kwargs.get("persist_file_fn")
 
     # ── Read tools ────────────────────────────────────────────────────────
@@ -116,14 +106,8 @@ def build_tools(
                         break
                     return err
                 data = resp.json()
-                if (
-                    not data.get("ok")
-                    and data.get("error") == "missing_scope"
-                    and "private_channel" in channel_types
-                ):
-                    logger.info(
-                        "Slack bot missing groups:read scope, falling back to public channels only"
-                    )
+                if not data.get("ok") and data.get("error") == "missing_scope" and "private_channel" in channel_types:
+                    logger.info("Slack bot missing groups:read scope, falling back to public channels only")
                     channel_types = "public_channel"
                     cursor = None
                     all_channels.clear()
@@ -177,11 +161,7 @@ def build_tools(
                 user = m.get("user", "bot")
                 ts = m.get("ts", "")
                 text = (m.get("text") or "")[:300]
-                thread = (
-                    f" [thread: {m['thread_ts']}]"
-                    if m.get("thread_ts") and m.get("thread_ts") != ts
-                    else ""
-                )
+                thread = f" [thread: {m['thread_ts']}]" if m.get("thread_ts") and m.get("thread_ts") != ts else ""
                 return f"[{ts}] <{user}>{thread}: {text}{message_files_suffix(m)}"
 
             return format_entity_list(
@@ -191,9 +171,7 @@ def build_tools(
                 empty_msg="No messages found in this channel.",
             )
 
-    async def read_slack_bot_thread(
-        channel: str, thread_ts: str, count: int = 20
-    ) -> str:
+    async def read_slack_bot_thread(channel: str, thread_ts: str, count: int = 20) -> str:
         """Read all replies in a Slack message thread."""
         if not is_publish_allowed(channel, _read_allowed_ids):
             return f"Access denied: channel {channel} is not in the allowed channels list for this channel bot."
@@ -219,9 +197,7 @@ def build_tools(
             for m in msgs:
                 user = m.get("user", "bot")
                 text_content = (m.get("text") or "")[:300]
-                lines.append(
-                    f"[{m.get('ts', '')}] <{user}>: {text_content}{message_files_suffix(m)}"
-                )
+                lines.append(f"[{m.get('ts', '')}] <{user}>: {text_content}{message_files_suffix(m)}")
             return "\n".join(lines)
 
     # ── File tools ────────────────────────────────────────────────────────
@@ -280,9 +256,7 @@ def build_tools(
                 is_error=True,
             )
         if file_id.strip():
-            piped = await read_pipe_file(
-                file_context, file_id, max_bytes=MAX_SLACK_FILE_BYTES, target="Slack"
-            )
+            piped = await read_pipe_file(file_context, file_id, max_bytes=MAX_SLACK_FILE_BYTES, target="Slack")
             if isinstance(piped, str):
                 return ToolResult(tool_call_id="", content=piped, is_error=True)
             data, piped_name, _ = piped
@@ -360,11 +334,7 @@ def build_tools(
             if err := _slack_call(data):
                 return err
             members = data.get("members", [])
-            active = [
-                u
-                for u in members
-                if not u.get("deleted") and u.get("id") != "USLACKBOT"
-            ]
+            active = [u for u in members if not u.get("deleted") and u.get("id") != "USLACKBOT"]
 
             def _fmt_user(u: dict) -> str:
                 profile = u.get("profile", {})
@@ -448,7 +418,9 @@ def build_tools(
                 return err
             await guard.confirm()
             await record_slack_post(data)
-            return f"Reply sent in thread {thread_ts} (ts: {data.get('ts', '')})" + chat_reply_guard.answered_note(guard)
+            return f"Reply sent in thread {thread_ts} (ts: {data.get('ts', '')})" + chat_reply_guard.answered_note(
+                guard
+            )
 
     async def add_slack_bot_reaction(channel: str, timestamp: str, emoji: str) -> str:
         """Add an emoji reaction to a message."""
@@ -521,9 +493,7 @@ def build_tools(
                 return err
             return f"Message {timestamp} deleted from {channel}."
 
-    async def remove_slack_bot_reaction(
-        channel: str, timestamp: str, emoji: str
-    ) -> str:
+    async def remove_slack_bot_reaction(channel: str, timestamp: str, emoji: str) -> str:
         """Remove an emoji reaction from a Slack message."""
         if not is_publish_allowed(channel, _allowed_ids):
             return f"Access denied: channel {channel} is not in the publish channels list for this channel bot."
@@ -695,10 +665,16 @@ def build_tools(
                     "channel": {"type": "string", "description": "Slack channel ID"},
                     "file_id": {"type": "string", "description": "A file of this conversation to share as-is"},
                     "content": {"type": "string", "description": "Text to upload as a file (instead of file_id)"},
-                    "filename": {"type": "string", "description": "Filename with extension (default: the file's own name)"},
+                    "filename": {
+                        "type": "string",
+                        "description": "Filename with extension (default: the file's own name)",
+                    },
                     "title": {"type": "string", "description": "Optional display title"},
                     "initial_comment": {"type": "string", "description": "Optional message posted with the file"},
-                    "thread_ts": {"type": "string", "description": "Optional thread timestamp to share the file in a thread"},
+                    "thread_ts": {
+                        "type": "string",
+                        "description": "Optional thread timestamp to share the file in a thread",
+                    },
                 },
                 "required": ["channel"],
             },

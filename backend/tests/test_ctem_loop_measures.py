@@ -8,14 +8,13 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from fastapi import FastAPI
-
 from app.api import deps
 from app.api.v1 import ctem_cases as api_module
 from app.core.database import get_db
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.services import ctem_cases_view as view_of
 from app.services import ctem_loop_measures as measures
+from fastapi import FastAPI
 
 T0 = datetime(2026, 11, 20, 8, 0, tzinfo=UTC)
 ORG = uuid.uuid4()

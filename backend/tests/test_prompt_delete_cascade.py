@@ -2,11 +2,10 @@ import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
+import app.api.v1.prompts as prompts_mod
 import pytest
 from fastapi import HTTPException
 from sqlalchemy.sql.selectable import Select
-
-import app.api.v1.prompts as prompts_mod
 
 
 class _ScalarResult:
@@ -42,16 +41,12 @@ async def test_delete_prompt_purges_agent_prompt_ids(monkeypatch):
 
     async def _execute(statement):
         if isinstance(statement, Select):
-            return _ScalarResult(
-                [affected_agent, untouched_agent, empty_agent, none_agent]
-            )
+            return _ScalarResult([affected_agent, untouched_agent, empty_agent, none_agent])
         return MagicMock()
 
     db.execute.side_effect = _execute
 
-    monkeypatch.setattr(
-        prompts_mod, "get_manageable_entity", AsyncMock(return_value=prompt)
-    )
+    monkeypatch.setattr(prompts_mod, "get_manageable_entity", AsyncMock(return_value=prompt))
     audit_log = AsyncMock()
     monkeypatch.setattr(prompts_mod, "log_audit", audit_log)
 

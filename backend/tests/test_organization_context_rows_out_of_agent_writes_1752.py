@@ -11,7 +11,6 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-
 from app.services.organization import profile_changes as proposals
 
 PRIMARY = SimpleNamespace(role="primary")

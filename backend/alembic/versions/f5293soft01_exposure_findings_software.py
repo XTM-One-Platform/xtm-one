@@ -28,9 +28,9 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-
 from alembic import op
-from app.core.migration_ddl import column_exists, set_lock_timeout, terminate_lock_holders
+from app.core.migration_ddl import (column_exists, set_lock_timeout,
+                                    terminate_lock_holders)
 
 revision: str = "f5293soft01"
 # NOT a constant: must always be main's CURRENT head, re-pointed whenever main

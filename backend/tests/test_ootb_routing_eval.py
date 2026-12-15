@@ -21,7 +21,6 @@ from __future__ import annotations
 from collections import deque
 
 import pytest
-
 from app.agents.builtin_agents import BUILTIN_AGENTS
 from app.agents.seed import _build_intent_bindings, seed_matches_platform
 
@@ -123,7 +122,7 @@ def hops(source: str, target: str, mode: str = "xtm_one") -> int | None:
         slug, depth = queue.popleft()
         if slug == target:
             return depth
-        for nxt in (agents.get(slug, {}).get("handover_type_slugs") or {}):
+        for nxt in agents.get(slug, {}).get("handover_type_slugs") or {}:
             if nxt in agents and nxt not in seen:
                 seen.add(nxt)
                 queue.append((nxt, depth + 1))
@@ -167,9 +166,7 @@ def test_golden_task_routes_within_its_baseline(surface, task, target, baseline)
     assert entry is not None
     found = hops(entry, target)
     assert found is not None, f"{task!r}: {target} unreachable from {entry} ({surface})"
-    assert found <= baseline, (
-        f"{task!r} on {surface}: {found} hop(s) from {entry} to {target}, baseline {baseline}"
-    )
+    assert found <= baseline, f"{task!r} on {surface}: {found} hop(s) from {entry} to {target}, baseline {baseline}"
 
 
 @pytest.mark.parametrize(("slug", "surface_and_max"), sorted(SPECIALIST_REACH.items()))
@@ -177,9 +174,7 @@ def test_every_chat_specialist_is_reachable_from_its_surface(slug, surface_and_m
     surface, most = surface_and_max
     entry = entry_agent(surface)
     found = hops(entry, slug)
-    assert found is not None and found <= most, (
-        f"{slug}: {found} hop(s) from {entry} ({surface}), at most {most}"
-    )
+    assert found is not None and found <= most, f"{slug}: {found} hop(s) from {entry} ({surface}), at most {most}"
 
 
 def test_baseline_is_not_stale():

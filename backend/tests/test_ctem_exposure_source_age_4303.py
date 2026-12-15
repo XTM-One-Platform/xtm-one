@@ -20,7 +20,6 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-
 from app.agents import builtin_agents as ba
 from app.api.v1.ctem_cases import CaseValidation
 from app.core.config import Settings

@@ -20,25 +20,13 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
 
+import app.models  # noqa: F401 - registers every table on Base.metadata
 import httpx
 import pytest
-from fastapi import FastAPI
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
-import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.api import deps
-from app.api.v1 import (
-    agent_skills,
-    agents,
-    custom_tools,
-    integrations,
-    knowledge_bases,
-    mcp_servers,
-    presentations,
-    prompts,
-    runners,
-    template_containers,
-)
+from app.api.v1 import (agent_skills, agents, custom_tools, integrations,
+                        knowledge_bases, mcp_servers, presentations, prompts,
+                        runners, template_containers)
 from app.core.config import settings
 from app.core.database import get_db
 from app.models.agent import Agent
@@ -52,6 +40,8 @@ from app.models.prompt import Prompt
 from app.models.runner import Runner
 from app.models.template_container import TemplateContainer
 from app.models.user import User
+from fastapi import FastAPI
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

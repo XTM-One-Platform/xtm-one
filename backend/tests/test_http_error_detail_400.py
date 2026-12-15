@@ -6,7 +6,6 @@ Before, a body in a shape the extractor did not know answered a bare
 """
 
 import httpx
-
 from app.integrations.http import format_http_error
 
 _ACTION = "execute tool 'instance_list'"

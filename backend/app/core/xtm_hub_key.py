@@ -20,15 +20,15 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import jwt
+from app.core.config import settings
+from app.core.security import secret_key_is_guessable
+from app.core.xtm_auth import _hkdf_derive
+from app.models.platform_settings import (XTM_HUB_DEFAULT_KEY_VERSION,
+                                          PlatformSettings)
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.core.config import settings
-from app.core.security import secret_key_is_guessable
-from app.core.xtm_auth import _hkdf_derive
-from app.models.platform_settings import XTM_HUB_DEFAULT_KEY_VERSION, PlatformSettings
 
 #: The identifier XTM One registers under on the Hub (``platformIdentifier``),
 #: carried by every assertion as ``identifier``.

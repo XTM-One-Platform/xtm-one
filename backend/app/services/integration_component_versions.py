@@ -35,10 +35,7 @@ import logging
 from typing import Any
 
 from app.services.integration_versions import (
-    INTEGRATION_VERSION_CHANGED_EVENT,
-    version_change,
-    version_changed_data,
-)
+    INTEGRATION_VERSION_CHANGED_EVENT, version_change, version_changed_data)
 
 logger = logging.getLogger(__name__)
 
@@ -144,7 +141,8 @@ async def _read_opencti(db: Any, integration: Any, user_ids: list[Any]) -> list[
     """The connectors of the OpenCTI behind *integration*, read as the first of *user_ids* that can."""
     from app.integrations.providers.opencti._common import _client, _graphql
     from app.integrations.providers.opencti.capabilities import attach_probe
-    from app.services.platform_access import PlatformAccessError, resolve_platform_client
+    from app.services.platform_access import (PlatformAccessError,
+                                              resolve_platform_client)
 
     for user_id in user_ids:
         # The person-scoped resolver: the integration visible to *user_id* as a
@@ -189,11 +187,10 @@ async def component_versions_tick() -> int:
                 user_ids.append(candidate)
     if not user_ids:
         return 0
-    from sqlalchemy import select
-
     from app.core.database import async_session
     from app.models.integration import Integration
     from app.models.platform_registration import PlatformRegistration
+    from sqlalchemy import select
 
     raised = 0
     async with async_session() as db:

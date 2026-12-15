@@ -17,13 +17,12 @@ from __future__ import annotations
 
 import uuid
 
-import pytest
-from sqlalchemy import func, select
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
+import pytest
 from app.models.orchestration import OrchestrationExecution
 from app.models.video_studio import VideoRenderRange
 from app.services.video_studio import jobs, render_ranges
+from sqlalchemy import func, select
 from tests.scratch_database import scratch_database
 from tests.test_video_studio_render_ranges import _Store
 
@@ -88,6 +87,8 @@ async def test_who_draws_a_scene_range_is_decided_by_one_conditional_update(monk
         async with scratch.sessions() as db:
             left = (await db.execute(select(func.count()).select_from(VideoRenderRange))).scalar_one()
             state = (
-                await db.execute(select(OrchestrationExecution.state).where(OrchestrationExecution.id == anew[1].execution_id))
+                await db.execute(
+                    select(OrchestrationExecution.state).where(OrchestrationExecution.id == anew[1].execution_id)
+                )
             ).scalar_one()
         assert left == 0 and state == "cancelled"

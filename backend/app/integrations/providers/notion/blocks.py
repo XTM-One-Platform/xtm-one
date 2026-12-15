@@ -7,37 +7,18 @@ import re
 
 from app.tools.base import ToolDefinition, ToolResult
 
-from ._common import (
-    _BASE_URL,
-    _BLOCK_WRITE_RETRY_STATUSES,
-    _LIST_CHILDREN_MAX_BLOCKS,
-    _LIST_CHILDREN_MAX_DEPTH,
-    _LIST_CHILDREN_MAX_FETCHES,
-    _NOTION_BLOCK_TYPES,
-    _PROVIDER,
-    _TEXT_BLOCK_PREFIXES,
-    NotionContext,
-    _alignment_argument_refusal,
-    _alignment_refusal,
-    _block_to_text,
-    _edit_stamp,
-    _markdown_link_target,
-    _parse_json_arg,
-    _rich_text_link,
-    _rich_text_to_markdown,
-)
-from .formatting import (
-    CALLOUT_ICON_REMOVAL_REFUSAL,
-    MARKDOWN_LAYOUT_SYNTAX,
-    MarkdownBlockError,
-    _find_block_alignment,
-    _parse_inline_markdown,
-    _rich_text,
-    _sanitize_blocks,
-    _text_to_blocks,
-    _update_block_fields,
-    find_null_callout_icon,
-)
+from ._common import (_BASE_URL, _BLOCK_WRITE_RETRY_STATUSES,
+                      _LIST_CHILDREN_MAX_BLOCKS, _LIST_CHILDREN_MAX_DEPTH,
+                      _LIST_CHILDREN_MAX_FETCHES, _NOTION_BLOCK_TYPES,
+                      _PROVIDER, _TEXT_BLOCK_PREFIXES, NotionContext,
+                      _alignment_argument_refusal, _alignment_refusal,
+                      _block_to_text, _edit_stamp, _markdown_link_target,
+                      _parse_json_arg, _rich_text_link, _rich_text_to_markdown)
+from .formatting import (CALLOUT_ICON_REMOVAL_REFUSAL, MARKDOWN_LAYOUT_SYNTAX,
+                         MarkdownBlockError, _find_block_alignment,
+                         _parse_inline_markdown, _rich_text, _sanitize_blocks,
+                         _text_to_blocks, _update_block_fields,
+                         find_null_callout_icon)
 
 # How a write tool refuses a payload that carries ``alignment``: the
 # path names the exact key to drop so the agent resends the rest instead of
@@ -72,6 +53,7 @@ def _normalized_runs(rich_text: list) -> list[tuple]:
     ``_rich_text_to_markdown`` writes it, so a run read back from its own
     Markdown compares equal.
     """
+
     def merged(runs: list[list], text: str, style: tuple, link: str | None) -> None:
         if not text:
             return
@@ -95,10 +77,7 @@ def _normalized_runs(rich_text: list) -> list[tuple]:
         else:
             text = item.get("plain_text", "")
         annotations = item.get("annotations") or {}
-        flags = tuple(
-            bool(annotations.get(flag))
-            for flag in ("bold", "italic", "strikethrough", "code")
-        )
+        flags = tuple(bool(annotations.get(flag)) for flag in ("bold", "italic", "strikethrough", "code"))
         style = (
             kind,
             flags,
@@ -168,8 +147,7 @@ def _markdown_losses(rich_text: list) -> list[str]:
     found = list(dict.fromkeys(found))
     if not found:
         return [
-            "characters the Markdown would read back as formatting "
-            "(a literal *, _, `, ~~ or [label](url) in the text)"
+            "characters the Markdown would read back as formatting (a literal *, _, `, ~~ or [label](url) in the text)"
         ]
     if len(found) > _MAX_NAMED_LOSSES:
         more = len(found) - _MAX_NAMED_LOSSES
@@ -252,10 +230,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
     def _invalid_identifier_error(name: str, value: object) -> ToolResult:
         return ToolResult(
             tool_call_id="",
-            content=(
-                f"Error: Invalid '{name}' argument: expected a string, got "
-                f"{type(value).__name__}."
-            ),
+            content=(f"Error: Invalid '{name}' argument: expected a string, got {type(value).__name__}."),
             is_error=True,
         )
 
@@ -309,10 +284,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
         if not target_id:
             return "", ToolResult(
                 tool_call_id="",
-                content=(
-                    "Error: Missing block identifier. Provide 'block_id' (preferred) "
-                    "or 'page_id' (alias)."
-                ),
+                content=("Error: Missing block identifier. Provide 'block_id' (preferred) or 'page_id' (alias)."),
                 is_error=True,
             )
         return target_id, None
@@ -352,9 +324,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                 + f"Content: {text}"
             )
 
-    async def _fetch_children_page(
-        client, parent_id: str, count: int
-    ) -> tuple[list[dict], str | None, bool]:
+    async def _fetch_children_page(client, parent_id: str, count: int) -> tuple[list[dict], str | None, bool]:
         """Up to *count* direct children of *parent_id*, paginated, and whether it has MORE."""
         blocks: list[dict] = []
         params: dict[str, str] = {"page_size": str(min(max(count, 1), 100))}
@@ -446,21 +416,15 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                 if wants_children and fetches >= _LIST_CHILDREN_MAX_FETCHES:
                     stopped_descending = True
                 expanded = (
-                    wants_children
-                    and rendered < _LIST_CHILDREN_MAX_BLOCKS
-                    and fetches < _LIST_CHILDREN_MAX_FETCHES
+                    wants_children and rendered < _LIST_CHILDREN_MAX_BLOCKS and fetches < _LIST_CHILDREN_MAX_FETCHES
                 )
                 # ``▸`` marks children the listing does NOT descend into.
                 marker = "▸" if block.get("has_children") and not expanded else " "
-                lines.append(
-                    f"{indent}{number} [{block_type}] {marker} {text}\n{indent}   ID: {block['id']}"
-                )
+                lines.append(f"{indent}{number} [{block_type}] {marker} {text}\n{indent}   ID: {block['id']}")
                 if expanded:
                     child_err = await _render(client, block["id"], level + 1, number)
                     if child_err:
-                        lines.append(
-                            f"{indent}   (children of {block['id']} unavailable: {child_err})"
-                        )
+                        lines.append(f"{indent}   (children of {block['id']} unavailable: {child_err})")
             return err
 
         async with _client() as client:
@@ -500,9 +464,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
         action: str = "append blocks",
     ) -> tuple[int, str | None]:
         """Append ``children`` under ``block_id``: ``NotionContext.append_block_children``."""
-        return await ctx.append_block_children(
-            client, block_id, children, after_block_id=after_block_id, action=action
-        )
+        return await ctx.append_block_children(client, block_id, children, after_block_id=after_block_id, action=action)
 
     async def append_notion_blocks(
         block_id: str,
@@ -537,22 +499,15 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
         try:
             children = _text_to_blocks(content)
         except MarkdownBlockError as exc:
-            return ToolResult(
-                tool_call_id="", content=f"Error: {exc}; {_NOTHING_APPENDED}.", is_error=True
-            )
+            return ToolResult(tool_call_id="", content=f"Error: {exc}; {_NOTHING_APPENDED}.", is_error=True)
         if not children:
             return "Error: No content to append. Provide text separated by double newlines."
         after_block_id = (after_block_id or "").strip()
         async with _client() as client:
-            appended, err = await _append_children(
-                client, block_id, children, after_block_id
-            )
+            appended, err = await _append_children(client, block_id, children, after_block_id)
             if err:
                 if appended:
-                    return (
-                        f"Appended {appended} of {len(children)} block(s) "
-                        f"to {block_id}, then failed: {err}"
-                    )
+                    return f"Appended {appended} of {len(children)} block(s) to {block_id}, then failed: {err}"
                 return err
             suffix = f" after {after_block_id}" if after_block_id else ""
             return f"Appended {appended} block(s) to {block_id}{suffix}."
@@ -590,9 +545,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
         )
         if alignment_refusal:
             return _alignment_error(alignment_refusal)
-        children, parse_err = _parse_json_arg(
-            children_json, what="children_json", expected="array"
-        )
+        children, parse_err = _parse_json_arg(children_json, what="children_json", expected="array")
         if parse_err:
             return parse_err
         if not isinstance(children, list) or not children:
@@ -604,9 +557,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
             aligned = _find_block_alignment(child)
             if aligned:
                 return _alignment_error(
-                    _alignment_refusal(
-                        f"`children[{idx}].{aligned}` cannot be set", _ALIGNMENT_RETRY
-                    )
+                    _alignment_refusal(f"`children[{idx}].{aligned}` cannot be set", _ALIGNMENT_RETRY)
                 )
             null_icon = find_null_callout_icon(child)
             if null_icon:
@@ -627,10 +578,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
             )
             if err:
                 if appended:
-                    return (
-                        f"Appended {appended} of {len(children)} block(s) "
-                        f"to {block_id}, then failed: {err}"
-                    )
+                    return f"Appended {appended} of {len(children)} block(s) to {block_id}, then failed: {err}"
                 return err
             suffix = f" after {after_block_id}" if after_block_id else ""
             return f"Appended {appended} block(s) to {block_id}{suffix}."
@@ -672,23 +620,16 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                     ensure_ascii=False,
                 )
                 if len(quoted) > _RICH_TEXT_QUOTE_LIMIT:
-                    remedy = (
-                        "Its rich_text is too long to quote here "
-                        f"({len(quoted)} characters): change it in Notion."
-                    )
+                    remedy = f"Its rich_text is too long to quote here ({len(quoted)} characters): change it in Notion."
                 else:
-                    remedy = (
-                        "Edit its rich_text and send it as `block_json`:\n" + quoted
-                    )
+                    remedy = "Edit its rich_text and send it as `block_json`:\n" + quoted
                 return _update_refusal(
                     f"Error: block {block_id} holds {', '.join(losses)}, which "
                     "Markdown cannot write - a `content` update would remove "
                     f"them; {_NOTHING_UPDATED}. {remedy}"
                 )
             try:
-                text, fields = _update_block_fields(
-                    block_type, _strip_read_prefix(block_type, content)
-                )
+                text, fields = _update_block_fields(block_type, _strip_read_prefix(block_type, content))
             except MarkdownBlockError as exc:
                 return _update_refusal(f"Error: {exc}; {_NOTHING_UPDATED}.")
             rich_text = _rich_text(text)
@@ -738,9 +679,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
         Example for table_row (IMPORTANT - cells must be arrays of rich_text objects, NOT bare strings):
           {"table_row": {"cells": [[{"type": "text", "text": {"content": "Alice"}}], [{"type": "text", "text": {"content": "Manager"}}]]}}
         """
-        alignment_refusal = _alignment_argument_refusal(
-            alignment, f"block {block_id}", nothing_done=_NOTHING_UPDATED
-        )
+        alignment_refusal = _alignment_argument_refusal(alignment, f"block {block_id}", nothing_done=_NOTHING_UPDATED)
         if alignment_refusal:
             return _alignment_error(alignment_refusal)
         if isinstance(content, str) and not content.strip():
@@ -757,18 +696,14 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                 )
             if not isinstance(content, str):
                 return _update_refusal(
-                    "Error: `content` must be the block's new text as a "
-                    f"string; {_NOTHING_UPDATED}."
+                    f"Error: `content` must be the block's new text as a string; {_NOTHING_UPDATED}."
                 )
             return await _update_block_text(block_id, content)
         if not block_json:
             return _update_refusal(
-                "Error: provide `content` (the block's new text, in Markdown) "
-                f"or `block_json`; {_NOTHING_UPDATED}."
+                f"Error: provide `content` (the block's new text, in Markdown) or `block_json`; {_NOTHING_UPDATED}."
             )
-        payload, parse_err = _parse_json_arg(
-            block_json, what="block_json", expected="object"
-        )
+        payload, parse_err = _parse_json_arg(block_json, what="block_json", expected="object")
         if parse_err:
             return parse_err
         if not isinstance(payload, dict) or not payload:
@@ -815,9 +750,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                     live_block = block_resp.json()
                     existing_type = live_block.get("type")
                     new_body = payload.get(existing_type)
-                    if isinstance(new_body, dict) and isinstance(
-                        new_body.get("rich_text"), list
-                    ):
+                    if isinstance(new_body, dict) and isinstance(new_body.get("rich_text"), list):
                         links_note = _removed_links_note(
                             (live_block.get(existing_type) or {}).get("rich_text"),
                             new_body["rich_text"],
@@ -827,11 +760,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                     # type with another (e.g. ``paragraph`` + ``heading_3``),
                     # which would otherwise slip past a plain membership check
                     # and still hit Notion's block-type-mismatch 400.
-                    mismatched = (
-                        sorted(requested_types - {existing_type})
-                        if existing_type
-                        else []
-                    )
+                    mismatched = sorted(requested_types - {existing_type}) if existing_type else []
                     if mismatched:
                         requested = ", ".join(f"`{t}`" for t in mismatched)
                         return (
@@ -936,8 +865,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                         "minimum": 1,
                         "maximum": _LIST_CHILDREN_MAX_BLOCKS,
                         "description": (
-                            "Max blocks to return per level (default 50, "
-                            f"max {_LIST_CHILDREN_MAX_BLOCKS})"
+                            f"Max blocks to return per level (default 50, max {_LIST_CHILDREN_MAX_BLOCKS})"
                         ),
                         "default": 50,
                     },

@@ -15,27 +15,19 @@ import io
 import random
 
 import pytest
-from PIL import Image, ImageDraw
-
 from app.core.color import delta_e, format_hex, parse_hex_color
 from app.services import image_summary
-from app.services.image_summary import (
-    COLOR_MATCH_DELTA_E,
-    GATE_SEPARATION_DELTA_E,
-    MAX_CHECK_COLORS,
-    MAX_SUMMARY_COLORS,
-    SATURATED_COLOR_MIN_SHARE,
-    ColorShare,
-    ImageSummary,
-    check_color_expectations,
-    conflicting_gate_colors,
-    format_visual_summary,
-    looks_like_raster_image,
-    parse_color_list,
-    run_color_check,
-    summarize_image,
-    summarize_image_bytes,
-)
+from app.services.image_summary import (COLOR_MATCH_DELTA_E,
+                                        GATE_SEPARATION_DELTA_E,
+                                        MAX_CHECK_COLORS, MAX_SUMMARY_COLORS,
+                                        SATURATED_COLOR_MIN_SHARE, ColorShare,
+                                        ImageSummary, check_color_expectations,
+                                        conflicting_gate_colors,
+                                        format_visual_summary,
+                                        looks_like_raster_image,
+                                        parse_color_list, run_color_check,
+                                        summarize_image, summarize_image_bytes)
+from PIL import Image, ImageDraw
 
 BLUE = "#0015A8"
 PURPLE = "#7B2CBF"
@@ -57,9 +49,7 @@ def _diagram(*, mark: str | None = CYAN, mark_size: int = 40) -> Image.Image:
     draw.rectangle([100, 500, 1399, 519], fill="#333333")  # grey bar
     draw.rectangle([100, 600, 1399, 609], fill="#1A1F36")  # dark navy "text"
     if mark:
-        draw.rectangle(
-            [1500, 820, 1500 + mark_size - 1, 820 + mark_size - 1], fill=mark
-        )
+        draw.rectangle([1500, 820, 1500 + mark_size - 1, 820 + mark_size - 1], fill=mark)
     return image
 
 
@@ -135,9 +125,7 @@ def test_jpeg_artefacts_do_not_hide_a_forbidden_colour():
     summary = summarize_image_bytes(buffer.getvalue())
 
     assert summary is not None
-    problems = check_color_expectations(
-        summary, expect=[parse_hex_color(BLUE)], forbid=[parse_hex_color(CYAN)]
-    )
+    problems = check_color_expectations(summary, expect=[parse_hex_color(BLUE)], forbid=[parse_hex_color(CYAN)])
     assert len(problems) == 1
     assert problems[0].startswith("forbidden colour #0FBCFF is present (")
     # The listed value drifted a little; the check matched it by distance and
@@ -164,9 +152,7 @@ def test_a_colourful_photograph_stays_bounded():
     and the summary LINE prints at most MAX_SUMMARY_COLORS of them."""
     rng = random.Random(3714)  # noqa: S311 - deterministic test noise, not a secret
     noise = Image.new("RGB", (600, 400))
-    noise.putdata(
-        [(rng.randrange(256), rng.randrange(256), rng.randrange(256)) for _ in range(600 * 400)]
-    )
+    noise.putdata([(rng.randrange(256), rng.randrange(256), rng.randrange(256)) for _ in range(600 * 400)])
     summary = summarize_image_bytes(_png(noise))
     assert summary is not None
     assert len(summary.colors) <= image_summary._MAX_DISTINCT_COLORS
@@ -230,8 +216,7 @@ def test_a_sampled_summary_refuses_a_forbid_check_instead_of_passing_it():
     assert problems == ["forbidden colour #0015A8 is present (exactly, 20.0% of the image)"]
     problems = check_color_expectations(summary, expect=[parse_hex_color(CYAN)], forbid=[])
     assert len(problems) == 1 and problems[0].endswith(
-        "present: #0015A8 20.0%; the image was too large or too colourful to count every "
-        "pixel and was sampled)"
+        "present: #0015A8 20.0%; the image was too large or too colourful to count every pixel and was sampled)"
     )
 
 
@@ -343,9 +328,7 @@ def _capped_with_scattered_mark(*, mark_size: int) -> bytes:
         rgb = tuple(round(channel * 255) for channel in colorsys.hsv_to_rgb(index / 3, 0.9, 0.85))
         draw.rectangle([100 + index * 300, 100, 100 + index * 300 + 199, 499], fill=rgb)
     half = mark_size // 2
-    for quadrant, rgb in enumerate(
-        [(0x0F, 0xBC, 0xFF), (0x0F, 0xCC, 0xFF), (0x1F, 0xBC, 0xEF), (0x0F, 0xAC, 0xFF)]
-    ):
+    for quadrant, rgb in enumerate([(0x0F, 0xBC, 0xFF), (0x0F, 0xCC, 0xFF), (0x1F, 0xBC, 0xEF), (0x0F, 0xAC, 0xFF)]):
         x = 1500 + (quadrant % 2) * half
         y = 820 + (quadrant // 2) * half
         draw.rectangle([x, y, x + half - 1, y + half - 1], fill=rgb)
@@ -636,9 +619,7 @@ def test_a_container_whose_frames_cannot_be_counted_is_not_summarised(monkeypatc
         (b"", "image/png", False),
     ],
 )
-def test_looks_like_raster_image_reads_magic_first_and_the_declared_type_second(
-    data, content_type, expected
-):
+def test_looks_like_raster_image_reads_magic_first_and_the_declared_type_second(data, content_type, expected):
     assert looks_like_raster_image(data, content_type) is expected
 
 
@@ -661,8 +642,7 @@ def test_format_visual_summary_is_one_stable_line():
         "saturated colours (>= 0.05% coverage): #7B2CBF 2.3%, #0015A8 1.1%, #0FBCFF 0.40%."
     )
     assert format_visual_summary(ImageSummary(10, 10, ColorShare((0, 0, 0), 1.0), ())) == (
-        "Visual summary: 10x10 px; dominant #000000 100.0%; "
-        "saturated colours (>= 0.05% coverage): none."
+        "Visual summary: 10x10 px; dominant #000000 100.0%; saturated colours (>= 0.05% coverage): none."
     )
 
 
@@ -705,9 +685,7 @@ def test_a_supplied_gate_with_a_blank_entry_is_refused_not_read_as_no_gate(value
 def test_parse_color_list_names_the_entry_it_cannot_read():
     colors, err = parse_color_list(["#0015A8", "blue"], what="forbid_colors")
     assert colors == []
-    assert err == (
-        "Error: forbid_colors entry 'blue' is not a 6-digit hex colour (write it like #0015A8)."
-    )
+    assert err == ("Error: forbid_colors entry 'blue' is not a 6-digit hex colour (write it like #0015A8).")
     _, err = parse_color_list(["#FFF"], what="expect_colors")
     assert "'#FFF' is not a 6-digit hex colour" in err
     _, err = parse_color_list([42], what="expect_colors")

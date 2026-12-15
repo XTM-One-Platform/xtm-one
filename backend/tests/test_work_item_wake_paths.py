@@ -12,7 +12,8 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
-from app.integrations.providers.github.pr_events import parse_github_pull_request_event
+from app.integrations.providers.github.pr_events import \
+    parse_github_pull_request_event
 from app.integrations.pull_request_events import PullRequestEvent
 from app.services import work_item_pull_requests as wipr
 

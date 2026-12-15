@@ -14,21 +14,11 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-
 from app.a2a.client import credentials, delegation
-from app.a2a.protocol import (
-    DIALECT_PROTO_V10,
-    INSTANCE_METADATA_KEY,
-    instance_metadata,
-    outbound_message,
-)
-from tests.a2a_client_stubs import (
-    RecordingDb,
-    client_for,
-    integration_row,
-    rpc,
-    settings_row,
-)
+from app.a2a.protocol import (DIALECT_PROTO_V10, INSTANCE_METADATA_KEY,
+                              instance_metadata, outbound_message)
+from tests.a2a_client_stubs import (RecordingDb, client_for, integration_row,
+                                    rpc, settings_row)
 
 INSTANCE_ID = "6f1c2a7e-0d3b-4c55-9e1a-2b7d8c9e0f11"
 PLATFORM_NAME = "XTM One Test"

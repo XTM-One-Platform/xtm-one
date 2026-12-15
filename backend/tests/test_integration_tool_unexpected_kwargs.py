@@ -14,7 +14,6 @@ from __future__ import annotations
 import json
 
 import pytest
-
 from app.services.integration_tools import _SafeIntegrationExecutor
 from app.tools.base import ToolCall
 
@@ -23,9 +22,7 @@ from app.tools.base import ToolCall
 # ---------------------------------------------------------------------------
 
 
-def _make_executor_with_tool(
-    tool_name: str, has_var_keyword: bool = False
-) -> _SafeIntegrationExecutor:
+def _make_executor_with_tool(tool_name: str, has_var_keyword: bool = False) -> _SafeIntegrationExecutor:
     """Build a _SafeIntegrationExecutor with a single registered handler."""
 
     if has_var_keyword:

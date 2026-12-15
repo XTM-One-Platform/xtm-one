@@ -13,18 +13,10 @@ from unittest.mock import patch
 
 import httpx
 import pytest
-
 from app.integrations.providers.github import contents
-from tests.test_github_commit import (
-    _SAFE_REQUEST,
-    API,
-    BASE_TREE,
-    GRAPHQL,
-    NEW_COMMIT,
-    TIP,
-    _commit_tool,
-    _workspace_file_context,
-)
+from tests.test_github_commit import (_SAFE_REQUEST, API, BASE_TREE, GRAPHQL,
+                                      NEW_COMMIT, TIP, _commit_tool,
+                                      _workspace_file_context)
 
 #: The commit the checkout was read at; the branch has moved on to TIP since.
 RECORDED = "9" * 40

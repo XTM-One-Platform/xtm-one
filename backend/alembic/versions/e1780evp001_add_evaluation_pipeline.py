@@ -46,15 +46,11 @@ import logging
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import JSON, JSONB, UUID
-
 from alembic import op
-from app.core.migration_ddl import (
-    create_index_in_place,
-    set_lock_timeout,
-    terminate_lock_holders,
-)
+from app.core.migration_ddl import (create_index_in_place, set_lock_timeout,
+                                    terminate_lock_holders)
 from app.core.utils import null_non_finite_numbers
+from sqlalchemy.dialects.postgresql import JSON, JSONB, UUID
 
 revision: str = "e1780evp001"
 down_revision: str | None = "v6539rret01"
@@ -468,7 +464,8 @@ def encrypt_clear_secrets(conn: sa.engine.Connection) -> None:
     does not resolve, is dropped and logged: it already failed every callback.
     """
     from app.core.secret_refs import holds_secret_reference
-    from app.core.security import UnusableSecretError, configured_secret, encrypt_value
+    from app.core.security import (UnusableSecretError, configured_secret,
+                                   encrypt_value)
 
     for row_id, config in _rows_holding(conn, _CLEAR):
         value = config.pop(_CLEAR)
@@ -487,9 +484,8 @@ def encrypt_clear_secrets(conn: sa.engine.Connection) -> None:
 
 def decrypt_secrets(conn: sa.engine.Connection) -> None:
     """Put every ``resume_secret_enc`` back in clear as ``resume_secret`` (downgrade)."""
-    from cryptography.fernet import InvalidToken
-
     from app.core.security import decrypt_stored_value
+    from cryptography.fernet import InvalidToken
 
     for row_id, config in _rows_holding(conn, _ENC):
         stored = config.pop(_ENC)

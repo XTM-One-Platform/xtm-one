@@ -12,8 +12,8 @@ would refuse is refused with the field named.
 from __future__ import annotations
 
 import pytest
-
-from app.services.dashboard_definition import DefinitionError, validate_definition
+from app.services.dashboard_definition import (DefinitionError,
+                                               validate_definition)
 
 
 def _definition(viz: dict, *, sources: dict | None = None, inputs: dict | None = None) -> dict:

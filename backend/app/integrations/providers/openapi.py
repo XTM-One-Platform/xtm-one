@@ -46,49 +46,34 @@ from typing import TYPE_CHECKING, Any
 
 from app.core.parse_offload import run_parse
 from app.core.security import decrypt_json, decrypt_value
-from app.integrations.client_certificate import (
-    CERTIFICATE_KEYS,
-    ClientCertificateError,
-    certificate_id,
-    certificate_info,
-    client_ssl_context,
-)
-from app.integrations.connectivity import (
-    ProbeContext,
-    ProbeResult,
-    register_connectivity,
-)
-from app.integrations.oauth_token_grants import (
-    TokenGrantConfig,
-    TokenGrantError,
-    get_grant_token,
-)
-from app.services.declarative_http_executor import (
-    make_declarative_handler,
-    make_invalid_spec_handler,
-    spec_is_read,
-    validate_execution_spec,
-)
+from app.integrations.client_certificate import (CERTIFICATE_KEYS,
+                                                 ClientCertificateError,
+                                                 certificate_id,
+                                                 certificate_info,
+                                                 client_ssl_context)
+from app.integrations.connectivity import (ProbeContext, ProbeResult,
+                                           register_connectivity)
+from app.integrations.oauth_token_grants import (TokenGrantConfig,
+                                                 TokenGrantError,
+                                                 get_grant_token)
+from app.services.declarative_http_executor import (make_declarative_handler,
+                                                    make_invalid_spec_handler,
+                                                    spec_is_read,
+                                                    validate_execution_spec)
 from app.services.openapi_import.operations import method_access
 from app.services.openapi_import.schema import clean_text
-from app.services.openapi_import.security import (
-    AUTH_TYPE_CLIENT_CREDENTIALS,
-    AUTH_TYPE_OAUTH_PASSWORD,
-)
-from app.services.openapi_import.service import (
-    OPENAPI_PROVIDER,
-    effective_tools,
-    get_spec,
-    pick_probe_tool,
-)
+from app.services.openapi_import.security import (AUTH_TYPE_CLIENT_CREDENTIALS,
+                                                  AUTH_TYPE_OAUTH_PASSWORD)
+from app.services.openapi_import.service import (OPENAPI_PROVIDER,
+                                                 effective_tools, get_spec,
+                                                 pick_probe_tool)
 from app.services.vault import SecretUnavailableError, reveal_field
 from app.services.web_fetch import guarded_client_options
 from app.tools.base import CallableToolExecutor, ToolCall, ToolDefinition
 
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.models.integration import Integration
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -195,9 +180,7 @@ def token_client_options(integration: Integration) -> dict[str, object]:
     return guarded_client_options(allow_private=True, verify=context or True)
 
 
-async def load_openapi_runtime(
-    db: AsyncSession, integration: Integration
-) -> OpenAPIRuntime | None:
+async def load_openapi_runtime(db: AsyncSession, integration: Integration) -> OpenAPIRuntime | None:
     """Load an integration's runtime view; ``None`` when no spec is attached."""
     spec = await get_spec(db, integration.id, runtime_only=True)
     if spec is None:
@@ -217,9 +200,7 @@ async def load_openapi_runtime(
     credentials_error: str | None = None
     if integration.auth_type in TOKEN_GRANT_AUTH_TYPES:
         try:
-            token_grant = await token_grant_for(
-                integration, ssl_context=ssl_context, certificate=certificate_id(extra)
-            )
+            token_grant = await token_grant_for(integration, ssl_context=ssl_context, certificate=certificate_id(extra))
         except (TokenGrantError, SecretUnavailableError) as exc:
             credentials_error = str(exc)
     # Deep copies of every selected tool (thousands for a large API) on each
@@ -306,9 +287,7 @@ def build_tools(
         if runtime.certificate_error:
             executor.register(name, _refusing_handler(runtime.api_title, runtime.certificate_error))
         elif errors:
-            logger.warning(
-                "OpenAPI tool '%s' has an invalid execution spec: %s", name, "; ".join(errors)
-            )
+            logger.warning("OpenAPI tool '%s' has an invalid execution spec: %s", name, "; ".join(errors))
             executor.register(
                 name,
                 make_invalid_spec_handler(
@@ -402,7 +381,8 @@ async def check_connectivity(ctx: ProbeContext) -> ProbeResult:
             "arguments, so no request was sent. Use Test on an operation in the tools list."
         )
 
-    from app.services.integration_tools import BindingBasis, ToolBindings, build_integration_tools
+    from app.services.integration_tools import (BindingBasis, ToolBindings,
+                                                build_integration_tools)
 
     label = f"{probe['execution'].get('method')} {probe['execution'].get('path')}"
     try:
@@ -422,14 +402,11 @@ async def check_connectivity(ctx: ProbeContext) -> ProbeResult:
             },
         )
     except Exception:
-        logger.warning(
-            "Building tools for the connectivity test of %s failed", integration.id, exc_info=True
-        )
+        logger.warning("Building tools for the connectivity test of %s failed", integration.id, exc_info=True)
         return ProbeResult.failed("The integration's tools could not be built. Check its configuration.")
     if probe["name"] not in executor.tool_names:
         return ProbeResult.failed(
-            f"The credentials are missing or unusable, so {label} was not sent. "
-            "Check the integration's configuration."
+            f"The credentials are missing or unusable, so {label} was not sent. Check the integration's configuration."
         )
     try:
         result = await asyncio.wait_for(

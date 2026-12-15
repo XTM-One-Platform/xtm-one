@@ -64,24 +64,18 @@ import uuid
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.utils import format_exception_message
 from app.services.investigation_events import build_investigation_marker
 from app.services.investigation_orchestrator import (
-    DeepInvestigationOrchestrator,
-    InvestigationResult,
-)
-from app.services.investigation_packs import (
-    MAX_LIST_SEEDS,
-    classify_subject,
-    domain_list,
-    recommend_packs,
-    too_many_domains,
-)
+    DeepInvestigationOrchestrator, InvestigationResult)
+from app.services.investigation_packs import (MAX_LIST_SEEDS, classify_subject,
+                                              domain_list, recommend_packs,
+                                              too_many_domains)
 from app.services.investigation_queriers import make_dispatching_querier
-from app.services.investigation_report_status import clear_report_writing, mark_report_writing
+from app.services.investigation_report_status import (clear_report_writing,
+                                                      mark_report_writing)
 from app.services.investigation_state import RunSummary
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -115,9 +109,7 @@ class EmptySelectionError(ValueError):
     """
 
 
-def _summary_sentence(
-    subject_value: str, subject_type: str, pack_slugs: list[str], summary: RunSummary
-) -> str:
+def _summary_sentence(subject_value: str, subject_type: str, pack_slugs: list[str], summary: RunSummary) -> str:
     """One factual line about what the run did, problems first.
 
     Deliberately dull and deliberately generated: see the module docstring on
@@ -142,19 +134,13 @@ def _summary_sentence(
         # the block's footer say the same thing, and to dodge the a/an
         # agreement a code-formatted type makes awkward either way.
         return (
-            f"No source in {packs} covers subject type `{subject_type}`, so "
-            f"**{subject_value}** was not investigated."
+            f"No source in {packs} covers subject type `{subject_type}`, so **{subject_value}** was not investigated."
         )
     sources = "1 source" if summary.total == 1 else f"{summary.total} sources"
-    return (
-        f"Investigated **{subject_value}** (`{subject_type}`) across {sources} "
-        f"from {packs}: {', '.join(parts)}."
-    )
+    return f"Investigated **{subject_value}** (`{subject_type}`) across {sources} from {packs}: {', '.join(parts)}."
 
 
-def validate_turn_request(
-    subject: str, source_pack_slugs: list[str] | None
-) -> str:
+def validate_turn_request(subject: str, source_pack_slugs: list[str] | None) -> str:
     """The refusals that need no database, no model and no network.
 
     Split out so they can run BEFORE metering and the quota gate. Both are
@@ -175,8 +161,7 @@ def validate_turn_request(
     # guards top to bottom should show every refusal ahead of everything else.
     if source_pack_slugs is not None and not source_pack_slugs:
         raise EmptySelectionError(
-            "No source packs were selected, so there is nothing to "
-            "investigate. Pick at least one and try again."
+            "No source packs were selected, so there is nothing to investigate. Pick at least one and try again."
         )
     # A pasted list of domains is kept whole: the run reads its seeds from it
     # and stores a summary (`list_summary`), so the subject column still
@@ -185,8 +170,7 @@ def validate_turn_request(
         return cleaned
     if too_many_domains(cleaned):
         raise TooManyDomainsError(
-            f"A list investigation takes up to {MAX_LIST_SEEDS} domains. "
-            "Split the list and try again."
+            f"A list investigation takes up to {MAX_LIST_SEEDS} domains. Split the list and try again."
         )
     return cleaned[:MAX_SUBJECT_LENGTH]
 
@@ -277,9 +261,7 @@ async def run_deep_investigation_chat(
     # the orchestrator queries sources and stays free of model calls, and a
     # report that cannot be written must not fail a run whose sources answered.
     # A cancelled run gets no synthesis: Stop must stop the costly part too.
-    cancelled = result.investigation.status == "cancelled" or (
-        cancel_event is not None and cancel_event.is_set()
-    )
+    cancelled = result.investigation.status == "cancelled" or (cancel_event is not None and cancel_event.is_set())
     try:
         body = (
             None
@@ -361,18 +343,14 @@ async def run_deep_investigation_turn(
     finalizer marks the run ``aborted``. Catching it here would swallow a
     cancellation and return a message for a turn that is being torn down.
     """
-    from app.services.agentic_executions import (
-        SOURCE_DEEP_INVESTIGATION,
-        record_agentic_execution,
-        refund_agentic_execution,
-    )
-    from app.services.investigation_packs import UnknownPackOptionError, UnknownSourcePackError
-    from app.services.quota import (
-        QuotaExceededError,
-        check_agentic_quota,
-        increment_agentic_usage,
-        refund_agentic_usage,
-    )
+    from app.services.agentic_executions import (SOURCE_DEEP_INVESTIGATION,
+                                                 record_agentic_execution,
+                                                 refund_agentic_execution)
+    from app.services.investigation_packs import (UnknownPackOptionError,
+                                                  UnknownSourcePackError)
+    from app.services.quota import (QuotaExceededError, check_agentic_quota,
+                                    increment_agentic_usage,
+                                    refund_agentic_usage)
 
     # Refused before anything is metered or charged. These two need no
     # database, no model and no network, so there is nothing for the meter to
@@ -409,9 +387,7 @@ async def run_deep_investigation_turn(
             if usage and payer:
                 await refund_agentic_usage(uuid.UUID(str(payer)), db=db)
         except Exception as exc:
-            logger.warning(
-                "deep investigation refund failed: %s", format_exception_message(exc)
-            )
+            logger.warning("deep investigation refund failed: %s", format_exception_message(exc))
 
     charged = False
     try:
@@ -462,10 +438,7 @@ async def run_deep_investigation_turn(
         # primitives document: pack resolution is the orchestrator's first
         # act, so nothing was queried and no row was written.
         await _give_back(usage=True)
-        return (
-            "That source pack is no longer available. Pick another and try "
-            "again."
-        )
+        return "That source pack is no longer available. Pick another and try again."
     except UnknownPackOptionError as exc:
         # Same refund-safe condition: options apply to the resolved packs,
         # before the run is written. The reason goes to the logs only.
@@ -473,9 +446,7 @@ async def run_deep_investigation_turn(
         await _give_back(usage=True)
         return "That source pack option is no longer available. Pick another and try again."
     except Exception as exc:
-        logger.exception(
-            "deep investigation turn failed: %s", format_exception_message(exc)
-        )
+        logger.exception("deep investigation turn failed: %s", format_exception_message(exc))
         # ...and the record it DID write stays reachable. By the time anything
         # can fail the orchestrator has committed the skeleton and every step
         # it got through, so returning the sentence alone tells the user the
@@ -490,9 +461,8 @@ async def run_deep_investigation_turn(
         # the skeleton existed, and then no marker is the honest answer.
         failed = "The investigation could not be completed."
         if run_id:
-            from app.services.investigation_events import (
-                build_investigation_marker,
-            )
+            from app.services.investigation_events import \
+                build_investigation_marker
 
             failed += f"\n\n{build_investigation_marker(run_id)}"
         else:
@@ -522,7 +492,8 @@ async def _write_report(
     their results are already committed; losing that because the optional
     synthesis on top of it raised would be the wrong trade by a wide margin.
     """
-    from app.services.investigation_report import generate_report, render_markdown
+    from app.services.investigation_report import (generate_report,
+                                                   render_markdown)
 
     try:
         draft = await generate_report(
@@ -567,13 +538,9 @@ async def _write_report(
         from sqlalchemy.orm.attributes import set_committed_value
 
         set_committed_value(investigation, "report", draft.text)
-        set_committed_value(
-            investigation, "report_sources", [s.as_json() for s in draft.cited_sources]
-        )
+        set_committed_value(investigation, "report_sources", [s.as_json() for s in draft.cited_sources])
         set_committed_value(investigation, "report_claims", draft.claim_sentences)
-        set_committed_value(
-            investigation, "report_uncited_claims", draft.uncited_sentences
-        )
+        set_committed_value(investigation, "report_uncited_claims", draft.uncited_sentences)
 
     # The artifact, after the report is on the run: filing is additive, and a
     # coordination write must not decide whether the reader gets the report.
@@ -594,10 +561,9 @@ async def _persist_report(investigation_id, draft) -> bool:
     only in the transcript disappears on reload — the block renders from the
     record — and discovering that by refreshing is the worst way to learn it.
     """
-    from sqlalchemy import update
-
     from app.core.database import async_session
     from app.models.investigation import Investigation
+    from sqlalchemy import update
 
     try:
         async with async_session() as session:

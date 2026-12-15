@@ -39,7 +39,8 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from app.services.fleet_capability_slots import CAPABILITIES, bound_ids, providers_for
+from app.services.fleet_capability_slots import (CAPABILITIES, bound_ids,
+                                                 providers_for)
 
 logger = logging.getLogger(__name__)
 
@@ -174,11 +175,10 @@ async def fleet_source_holders_block(db: Any, agent: Any, fleet_id: Any) -> str:
 
 
 async def _block(db: Any, agent: Any, fleet_id: Any) -> str:
-    from sqlalchemy import select
-
     from app.api.v1.integration_catalog import PROVIDER_CATALOG
     from app.models.agent import Agent
     from app.models.fleet import FLEET_ROLE_MEMBER, Fleet, FleetMember
+    from sqlalchemy import select
 
     agent_id = str(getattr(agent, "id", ""))
     async with db.begin_nested():

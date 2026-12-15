@@ -28,11 +28,10 @@ from collections.abc import Iterable
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import delete, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.services import ctem_crypto_inventory as inventory
 from app.services.ctem_crypto_inventory import CryptoComponent
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -296,9 +295,8 @@ async def components_for_case(
 
 
 async def _view_for_refs(db: AsyncSession, organization_id: uuid.UUID, refs: list[str]) -> dict[str, Any]:
-    from sqlalchemy import func
-
     from app.models.ctem_crypto_inventory import CtemCryptoInventory
+    from sqlalchemy import func
 
     if not refs:
         return asset_view([])

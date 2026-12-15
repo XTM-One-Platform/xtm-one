@@ -19,9 +19,8 @@ import types
 import uuid
 from types import SimpleNamespace
 
-import pytest
-
 import app.services.quota as quota_module
+import pytest
 from app.api import auth_sso
 from app.api.auth_sso import _rename_uuid_groups, _sync_user_groups, saml_acs
 from app.core.config import settings
@@ -119,9 +118,7 @@ async def test_the_drop_is_one_delete_for_the_affected_users(monkeypatch):
         [first, str(first), str(first).upper(), second, None, "not-a-user-id"]
     )
 
-    assert redis.deletes == [
-        tuple(sorted(quota_module._config_cache_key(uid) for uid in (first, second)))
-    ]
+    assert redis.deletes == [tuple(sorted(quota_module._config_cache_key(uid) for uid in (first, second)))]
 
 
 async def test_the_drop_batches_a_large_membership(monkeypatch):
@@ -129,9 +126,7 @@ async def test_the_drop_batches_a_large_membership(monkeypatch):
     _use_redis(monkeypatch, redis)
     batch = quota_module._CONFIG_CACHE_DELETE_BATCH
 
-    await quota_module.invalidate_membership_quota_cache(
-        uuid.uuid4() for _ in range(2 * batch + 1)
-    )
+    await quota_module.invalidate_membership_quota_cache(uuid.uuid4() for _ in range(2 * batch + 1))
 
     assert [len(keys) for keys in redis.deletes] == [batch, batch, 1]
 
@@ -185,9 +180,7 @@ def test_every_module_writing_memberships_drops_the_quota_cache():
     for path in app_sources.python_files(app_root):
         source = app_sources.source(path)
         if _writes_memberships(app_sources.tree(path)):
-            writers[path.relative_to(app_root).as_posix()] = (
-                "invalidate_membership_quota_cache" in source
-            )
+            writers[path.relative_to(app_root).as_posix()] = "invalidate_membership_quota_cache" in source
 
     # The detection must keep seeing the writers it was written for.
     assert {"api/v1/groups.py", "api/auth_sso.py"} <= set(writers), sorted(writers)
@@ -263,9 +256,7 @@ async def test_sync_reports_an_added_membership(dana):
     db = _SyncDb(memberships=[], groups=[analysts])
 
     assert await _sync_user_groups(db, dana, ["Analysts"], auto_create=False) is True
-    assert [(m.group_id, m.user_id, m.source) for m in db.added] == [
-        (analysts.id, dana.id, "saml")
-    ]
+    assert [(m.group_id, m.user_id, m.source) for m in db.added] == [(analysts.id, dana.id, "saml")]
 
 
 async def test_sync_reports_a_membership_in_a_group_it_created(dana):
@@ -375,9 +366,7 @@ async def test_a_merged_uuid_group_records_the_members_it_moved(monkeypatch):
     )
     moved: set[uuid.UUID] = set()
 
-    renamed = await _rename_uuid_groups(
-        db, {entra_id: "Security Team"}, moved_members=moved
-    )
+    renamed = await _rename_uuid_groups(db, {entra_id: "Security Team"}, moved_members=moved)
 
     assert renamed == 1
     assert moved == {newcomer.id, already.id}

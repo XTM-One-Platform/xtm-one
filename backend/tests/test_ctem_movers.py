@@ -12,7 +12,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-
 from app.services import ctem_movers
 from app.services.ctem_movers import compute_movers, snapshot_objects
 

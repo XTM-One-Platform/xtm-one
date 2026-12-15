@@ -14,24 +14,54 @@ from types import SimpleNamespace
 
 import app.integrations.providers.github  # noqa: F401  (registers the shaper)
 from app.integrations.providers.github.run_payload import (
-    MESSAGE_FIRST_LINE_MAX_CHARS,
-    shape_github_run_payload,
-)
-from app.integrations.run_payload_shapers import (
-    register_run_payload_shaper,
-    run_payload_shaper,
-    shape_run_payload,
-)
+    MESSAGE_FIRST_LINE_MAX_CHARS, shape_github_run_payload)
+from app.integrations.run_payload_shapers import (register_run_payload_shaper,
+                                                  run_payload_shaper,
+                                                  shape_run_payload)
 from app.services.assignment_helpers import _build_trigger_information
 
 _BODY = "feat(dashboards): studio (#6601)\n\n" + ("A long pull request body line. " * 2_800)
-_URLS = {f"{name}_url": f"https://api.github.com/repos/o/r/{name}{{/id}}" for name in (
-    "archive", "assignees", "blobs", "branches", "collaborators", "comments", "commits", "compare",
-    "contents", "contributors", "deployments", "downloads", "events", "forks", "git_commits", "git_refs",
-    "git_tags", "hooks", "issue_comment", "issue_events", "issues", "keys", "labels", "languages",
-    "merges", "milestones", "notifications", "pulls", "releases", "stargazers", "statuses",
-    "subscribers", "subscription", "tags", "teams", "trees",
-)}
+_URLS = {
+    f"{name}_url": f"https://api.github.com/repos/o/r/{name}{{/id}}"
+    for name in (
+        "archive",
+        "assignees",
+        "blobs",
+        "branches",
+        "collaborators",
+        "comments",
+        "commits",
+        "compare",
+        "contents",
+        "contributors",
+        "deployments",
+        "downloads",
+        "events",
+        "forks",
+        "git_commits",
+        "git_refs",
+        "git_tags",
+        "hooks",
+        "issue_comment",
+        "issue_events",
+        "issues",
+        "keys",
+        "labels",
+        "languages",
+        "merges",
+        "milestones",
+        "notifications",
+        "pulls",
+        "releases",
+        "stargazers",
+        "statuses",
+        "subscribers",
+        "subscription",
+        "tags",
+        "teams",
+        "trees",
+    )
+}
 
 
 def _commit(sha: str, message: str, added: list[str]) -> dict:

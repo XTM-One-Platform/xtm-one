@@ -11,10 +11,10 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.agents import openaev_detection_desk as desk
 from app.integrations.providers import defender as df
-from tests.test_defender_detection_rules import _QUERY, _STORED_RULE, _call, _executor, _Graph
+from tests.test_defender_detection_rules import (_QUERY, _STORED_RULE, _call,
+                                                 _executor, _Graph)
 
 _HASH_QUERY = (
     'DeviceProcessEvents | where InitiatingProcessFileName =~ "powershell.exe" '

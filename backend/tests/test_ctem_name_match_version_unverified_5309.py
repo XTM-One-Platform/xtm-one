@@ -10,7 +10,6 @@ of product A is never compared with the fix of product B: ``Automator`` (macOS) 
 from __future__ import annotations
 
 import pytest
-
 from app.services import ctem_primary_assets as pa
 from app.services import ctem_scope_gate as gate
 

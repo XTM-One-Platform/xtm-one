@@ -7,7 +7,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.core.security import encrypt_value
 from app.services import vault
 from app.services.agent_accounts import pipeline

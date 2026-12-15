@@ -33,66 +33,48 @@ import json
 import logging
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile, status
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import get_current_user, require_admin, require_agentic_ai
 from app.api.v1.helpers import parse_path_id
 from app.api.v1.schemas.custom_dashboard import (
-    CustomDashboardCreate,
-    CustomDashboardImportResponse,
-    CustomDashboardRenderResponse,
-    CustomDashboardResponse,
-    CustomDashboardSharingUpdate,
-    CustomDashboardSummaryResponse,
-    CustomDashboardTagsUpdate,
-    CustomDashboardUpdate,
-    CustomDashboardVersionResponse,
-    DashboardDefinitionUpdate,
-    DashboardHubShareRequest,
-    DashboardPublicLinkListItem,
-    DashboardPublicLinkRequest,
-    DashboardPublicLinkResponse,
-    DashboardPublicLinkUpdate,
-    DashboardPublishRequest,
-    DashboardRenderExportRequest,
-    DashboardRestoreRequest,
-    DashboardVersionDiffResponse,
-    PlatformFormsResponse,
-    PlatformSchemaRequest,
-    PlatformSchemaResponse,
-    WidgetDataRequest,
-    WidgetDataResponse,
-    WidgetPreviewRequest,
-)
+    CustomDashboardCreate, CustomDashboardImportResponse,
+    CustomDashboardRenderResponse, CustomDashboardResponse,
+    CustomDashboardSharingUpdate, CustomDashboardSummaryResponse,
+    CustomDashboardTagsUpdate, CustomDashboardUpdate,
+    CustomDashboardVersionResponse, DashboardDefinitionUpdate,
+    DashboardHubShareRequest, DashboardPublicLinkListItem,
+    DashboardPublicLinkRequest, DashboardPublicLinkResponse,
+    DashboardPublicLinkUpdate, DashboardPublishRequest,
+    DashboardRenderExportRequest, DashboardRestoreRequest,
+    DashboardVersionDiffResponse, PlatformFormsResponse, PlatformSchemaRequest,
+    PlatformSchemaResponse, WidgetDataRequest, WidgetDataResponse,
+    WidgetPreviewRequest)
 from app.core.database import get_db
 from app.core.feature_flags import require_feature_or_404
 from app.core.rate_limit import enforce_rate_limit
 from app.models.custom_dashboard import CustomDashboard
 from app.models.user import User
 from app.services.audit import log_audit
-from app.services.custom_dashboard_spec import MAX_TITLE_CHARS, DashboardSpecError, validate_widget
-from app.services.custom_dashboards import (
-    DELETE_TIERS,
-    EDIT_TIERS,
-    DashboardRevisionConflictError,
-    DashboardTier,
-    clean_tags,
-    dashboard_permission,
-    diff_dashboard_versions,
-    duplicate_dashboard,
-    edit_dashboard,
-    empty_definition,
-    get_dashboard_version,
-    list_dashboard_versions,
-    list_visible_dashboards,
-    load_dashboard_for,
-    restore_dashboard_version,
-    save_dashboard,
-    serialize_dashboard,
-    serialize_version,
-    sharing_fields,
-)
+from app.services.custom_dashboard_spec import (MAX_TITLE_CHARS,
+                                                DashboardSpecError,
+                                                validate_widget)
+from app.services.custom_dashboards import (DELETE_TIERS, EDIT_TIERS,
+                                            DashboardRevisionConflictError,
+                                            DashboardTier, clean_tags,
+                                            dashboard_permission,
+                                            diff_dashboard_versions,
+                                            duplicate_dashboard,
+                                            edit_dashboard, empty_definition,
+                                            get_dashboard_version,
+                                            list_dashboard_versions,
+                                            list_visible_dashboards,
+                                            load_dashboard_for,
+                                            restore_dashboard_version,
+                                            save_dashboard,
+                                            serialize_dashboard,
+                                            serialize_version, sharing_fields)
+from fastapi import (APIRouter, Depends, File, Form, HTTPException, Query,
+                     Request, Response, UploadFile, status)
+from sqlalchemy.ext.asyncio import AsyncSession
 
 #: 404 while the Dashboard Studio is off: every dashboard route is the studio's,
 #: the dashboards an agent built included (nothing of them is offered then).
@@ -161,7 +143,11 @@ async def create_custom_dashboard(
     """An empty dashboard of the caller's, to fill in the studio."""
     try:
         dashboard = await save_dashboard(
-            db, user_id=user.id, spec_payload=empty_definition(body.title, body.description), source="manual", summary="created"
+            db,
+            user_id=user.id,
+            spec_payload=empty_definition(body.title, body.description),
+            source="manual",
+            summary="created",
         )
     except DashboardSpecError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
@@ -190,7 +176,8 @@ async def create_dashboard_from_integration(
     it with their own credential (``save_dashboard`` checks every source against the writer).
     """
     from app.api.v1.helpers import get_user_group_ids, get_user_integration
-    from app.services.dashboard_integration_packs import IntegrationDashboardError, create_from_integration
+    from app.services.dashboard_integration_packs import (
+        IntegrationDashboardError, create_from_integration)
 
     integration = await get_user_integration(
         db, user.id, integration_id, await get_user_group_ids(db, user.id), is_admin=user.is_admin
@@ -211,9 +198,7 @@ async def create_dashboard_from_integration(
     return _response(dashboard, "owner")
 
 
-@router.post(
-    "/import", response_model=CustomDashboardImportResponse, status_code=status.HTTP_201_CREATED
-)
+@router.post("/import", response_model=CustomDashboardImportResponse, status_code=status.HTTP_201_CREATED)
 async def import_custom_dashboard(
     request: Request,
     file: UploadFile = File(...),
@@ -233,7 +218,9 @@ async def import_custom_dashboard(
     if len(data) > MAX_FILE_BYTES:
         raise HTTPException(status_code=status.HTTP_413_CONTENT_TOO_LARGE, detail="The file is larger than 5 MB.")
     try:
-        dashboard, notes = await import_dashboard(db, user_id=user.id, data=data, filename=file.filename or "", title=title, bindings=chosen)
+        dashboard, notes = await import_dashboard(
+            db, user_id=user.id, data=data, filename=file.filename or "", title=title, bindings=chosen
+        )
     except (PackError, DashboardSpecError) as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
     await log_audit(
@@ -253,20 +240,26 @@ def _bindings(raw: str | None) -> dict[str, str] | None:
         value = json.loads(raw)
     except ValueError:
         value = None
-    if not isinstance(value, dict) or len(value) > 10 or not all(isinstance(k, str) and isinstance(v, str) and len(k) <= 40 and len(v) <= 60 for k, v in value.items()):
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="bindings must map each platform to an integration id.")
+    if (
+        not isinstance(value, dict)
+        or len(value) > 10
+        or not all(
+            isinstance(k, str) and isinstance(v, str) and len(k) <= 40 and len(v) <= 60 for k, v in value.items()
+        )
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="bindings must map each platform to an integration id.",
+        )
     return value
 
 
-@router.get(
-    "/public-links", response_model=list[DashboardPublicLinkListItem], dependencies=[Depends(require_admin)]
-)
+@router.get("/public-links", response_model=list[DashboardPublicLinkListItem], dependencies=[Depends(require_admin)])
 async def list_dashboard_public_links(db: AsyncSession = Depends(get_db)):
     """Every published dashboard link (administrators), newest first: what anyone holding a URL can see, to review and
     turn off. The links themselves are not listed: a manager copies one from its dashboard."""
-    from sqlalchemy import select
-
     from app.models.custom_dashboard import CustomDashboardPublicLink
+    from sqlalchemy import select
 
     rows = (
         await db.execute(
@@ -294,7 +287,9 @@ async def turn_off_dashboard_public_link(
     dashboard_id: str, request: Request, user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)
 ) -> Response:
     """Turn any published link off (administrators, from the review list): its address stops answering at once."""
-    from app.services.dashboard_public_links import OUTCOME_DISABLED, audit_details, disable_public_link
+    from app.services.dashboard_public_links import (OUTCOME_DISABLED,
+                                                     audit_details,
+                                                     disable_public_link)
 
     dashboard = await db.get(CustomDashboard, parse_path_id(dashboard_id, not_found_detail=_NOT_FOUND))
     if dashboard is None:
@@ -360,7 +355,9 @@ async def preview_platform_widget(
 
     await _load(db, user, dashboard_id, need="edit")
     if not isinstance(body.widget, dict) or body.widget.get("kind") != "platform":
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Only a platform widget is previewed.")
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Only a platform widget is previewed."
+        )
     try:
         widget = validate_widget(body.widget, where="widget")
     except DashboardSpecError as exc:
@@ -485,11 +482,15 @@ async def refresh_data_source(
     dashboard, _tier = await _load(db, user, dashboard_id)
     row_id = await snapshot_row_id(db, dashboard.id, source_id)
     if row_id is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="This data source is not refreshed on the server.")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="This data source is not refreshed on the server."
+        )
     row = await db.get(CustomDashboardSourceSnapshot, row_id)
-    recent = row is not None and row.refreshed_at is not None and (
-        datetime.now(UTC) - row.refreshed_at
-    ).total_seconds() < REFRESH_NOW_FLOOR_SECONDS
+    recent = (
+        row is not None
+        and row.refreshed_at is not None
+        and (datetime.now(UTC) - row.refreshed_at).total_seconds() < REFRESH_NOW_FLOOR_SECONDS
+    )
     if not recent:
         await refresh_row(async_session, row_id)
         if row is not None:
@@ -579,9 +580,7 @@ async def update_custom_dashboard(
     return _response(dashboard, tier)
 
 
-@router.put(
-    "/{dashboard_id}/definition", response_model=CustomDashboardResponse
-)
+@router.put("/{dashboard_id}/definition", response_model=CustomDashboardResponse)
 async def replace_custom_dashboard_definition(
     dashboard_id: str,
     body: DashboardDefinitionUpdate,
@@ -644,7 +643,9 @@ async def upload_custom_dashboard_asset(
     5 MB each, 100 per dashboard (``services/dashboard_assets.py``); a refusal
     is a 422 saying which rule, never what the file held.
     """
-    from app.services.dashboard_assets import MAX_ASSET_BYTES, DashboardAssetError, store_asset
+    from app.services.dashboard_assets import (MAX_ASSET_BYTES,
+                                               DashboardAssetError,
+                                               store_asset)
 
     dashboard, _tier = await _load(db, user, dashboard_id, need="edit")
     data = await file.read(MAX_ASSET_BYTES + 1)
@@ -695,7 +696,8 @@ async def _asset(db: AsyncSession, user: User, dashboard_id: str, file_id: str) 
     from app.services.dashboard_definition import upgrade
     from app.services.file_access import file_not_found
     from app.services.file_responses import file_response_headers
-    from app.services.file_storage import FileNotFoundInStorageError, file_storage
+    from app.services.file_storage import (FileNotFoundInStorageError,
+                                           file_storage)
 
     dashboard, _tier = await _load(db, user, dashboard_id)
     row = await load_drawn_asset(db, dashboard.id, upgrade(dashboard.spec), file_id)
@@ -851,7 +853,8 @@ async def export_custom_dashboard(
     Only what the format holds is written; ``X-Left-Out`` counts the notes of what was left out or changed.
     The OpenCTI saved filters its widgets name are read with the caller's own access and written in place.
     """
-    from app.services.dashboard_publish import PublishError, export_dashboard_file
+    from app.services.dashboard_publish import (PublishError,
+                                                export_dashboard_file)
 
     dashboard, _tier = await _load(db, user, dashboard_id)
     try:
@@ -879,7 +882,9 @@ async def publish_custom_dashboard(
     Whoever reads the dashboard may publish it where their own account may
     create dashboards; the widgets the platform cannot hold are listed.
     """
-    from app.services.dashboard_publish import PublishError, publish_dashboard, serialize_publication
+    from app.services.dashboard_publish import (PublishError,
+                                                publish_dashboard,
+                                                serialize_publication)
 
     dashboard, _tier = await _load(db, user, dashboard_id)
     try:
@@ -914,7 +919,9 @@ async def share_custom_dashboard_on_hub(
     with their own Hub account (its library upload right). The resource starts
     inactive: a person makes it visible on the XTM Hub.
     """
-    from app.services.dashboard_publish import PublishError, serialize_publication, share_on_hub
+    from app.services.dashboard_publish import (PublishError,
+                                                serialize_publication,
+                                                share_on_hub)
 
     dashboard, _tier = await _load(db, user, dashboard_id)
     try:
@@ -941,10 +948,9 @@ async def list_custom_dashboard_publications(
     db: AsyncSession = Depends(get_db),
 ):
     """Where the dashboard was published, most recent first."""
-    from sqlalchemy import select
-
     from app.models.custom_dashboard import CustomDashboardPublication
     from app.services.dashboard_publish import serialize_publication
+    from sqlalchemy import select
 
     dashboard, _tier = await _load(db, user, dashboard_id)
     rows = (
@@ -1010,7 +1016,9 @@ async def delete_custom_dashboard(
     """Delete a dashboard (its owner or a ``manage`` grantee; an admin, a company one). A chat marker then shows it as gone."""
     dashboard, tier = await _load(db, user, dashboard_id)
     if tier not in DELETE_TIERS:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only its owner or a manager can delete a dashboard")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Only its owner or a manager can delete a dashboard"
+        )
     await log_audit(
         db,
         user=user,
@@ -1030,7 +1038,6 @@ async def delete_custom_dashboard(
     await db.commit()
     if keys:
         await purge_storage_objects(keys)
-
 
 
 # ── Export, and the render routes its page reads through (render token only) ──
@@ -1145,9 +1152,11 @@ async def export_dashboard_render(
     its slot and runs.
     """
     from app.core.database import release_db_connection_before_loop
-    from app.core.utils import build_content_disposition, format_exception_message
+    from app.core.utils import (build_content_disposition,
+                                format_exception_message)
     from app.services.dashboard_definition import upgrade
-    from app.services.dashboard_export import DashboardRenderError, export_dashboard
+    from app.services.dashboard_export import (DashboardRenderError,
+                                               export_dashboard)
     from app.services.presentation_export import enforce_export_rate_limit
 
     await enforce_export_rate_limit(user.id)
@@ -1173,12 +1182,17 @@ async def export_dashboard_render(
         logger.warning("Dashboard export failed: dashboard=%s: %r", dashboard_uuid, str(exc)[:300])
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=_RENDER_FAILED) from exc
     except Exception as exc:
-        logger.error("Dashboard export crashed: dashboard=%s: %s", dashboard_uuid, format_exception_message(exc), exc_info=True)
+        logger.error(
+            "Dashboard export crashed: dashboard=%s: %s", dashboard_uuid, format_exception_message(exc), exc_info=True
+        )
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=_RENDER_FAILED) from exc
     return Response(
         content=exported.data,
         media_type=exported.content_type,
-        headers={"Content-Disposition": build_content_disposition(exported.filename), "Cache-Control": "private, no-store"},
+        headers={
+            "Content-Disposition": build_content_disposition(exported.filename),
+            "Cache-Control": "private, no-store",
+        },
     )
 
 
@@ -1195,13 +1209,11 @@ PUBLIC_SNAPSHOT_REFRESHES_PER_MINUTE = 6
 
 
 async def _public_link_response(db: AsyncSession, dashboard: CustomDashboard) -> DashboardPublicLinkResponse:
-    from app.services.dashboard_public_links import (
-        link_token,
-        load_public_link,
-        public_link_path,
-        public_link_url,
-        public_links_enabled,
-    )
+    from app.services.dashboard_public_links import (link_token,
+                                                     load_public_link,
+                                                     public_link_path,
+                                                     public_link_url,
+                                                     public_links_enabled)
 
     enabled = public_links_enabled()
     link = await load_public_link(db, dashboard.id)
@@ -1235,7 +1247,8 @@ async def _set_link_options(
     with someone else's access: *user* becomes the publisher. The caller
     commits, then reads the snapshot again (``_read_under_new_ceiling``).
     """
-    from app.services.dashboard_public_links import follow_author, set_link_options
+    from app.services.dashboard_public_links import (follow_author,
+                                                     set_link_options)
 
     changed = await set_link_options(db, dashboard.id, refresh_minutes=refresh_minutes, marking_ceiling=marking_ceiling)
     if changed is None:
@@ -1247,7 +1260,9 @@ async def _set_link_options(
 
 async def _read_under_new_ceiling(db: AsyncSession, dashboard: CustomDashboard) -> None:
     """Read the snapshot again now, under the link's new ceiling, with its publisher's access."""
-    from app.services.dashboard_public_links import current_snapshot, load_public_link, resolve_publisher
+    from app.services.dashboard_public_links import (current_snapshot,
+                                                     load_public_link,
+                                                     resolve_publisher)
 
     link = await load_public_link(db, dashboard.id)
     publisher = await resolve_publisher(db, dashboard, link) if link is not None else None
@@ -1257,7 +1272,8 @@ async def _read_under_new_ceiling(db: AsyncSession, dashboard: CustomDashboard) 
 
 async def _take_snapshot(db: AsyncSession, dashboard: CustomDashboard, user: User) -> None:
     """Read the snapshot now, as *user* (the publisher); the link answers for a publisher who may read the dashboard."""
-    from app.services.dashboard_public_links import current_snapshot, load_public_link
+    from app.services.dashboard_public_links import (current_snapshot,
+                                                     load_public_link)
 
     link = await load_public_link(db, dashboard.id)
     if link is not None:
@@ -1287,13 +1303,11 @@ async def publish_dashboard_link(
     ``marking_ceiling`` apply to it, as ``PATCH`` does: the answer never
     carries settings other than the ones asked for.
     """
-    from app.services.dashboard_public_links import (
-        OUTCOME_KEPT,
-        PUBLIC_LINKS_OFF_DETAIL,
-        audit_details,
-        enable_public_link,
-        public_links_enabled,
-    )
+    from app.services.dashboard_public_links import (OUTCOME_KEPT,
+                                                     PUBLIC_LINKS_OFF_DETAIL,
+                                                     audit_details,
+                                                     enable_public_link,
+                                                     public_links_enabled)
 
     if not public_links_enabled():
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=PUBLIC_LINKS_OFF_DETAIL)
@@ -1307,7 +1321,9 @@ async def publish_dashboard_link(
         marking_ceiling=body.marking_ceiling,
     )
     # Already published: the settings sent apply to the link kept, as PATCH does.
-    apply_options = change.outcome == OUTCOME_KEPT and (body.refresh_minutes is not None or body.marking_ceiling is not None)
+    apply_options = change.outcome == OUTCOME_KEPT and (
+        body.refresh_minutes is not None or body.marking_ceiling is not None
+    )
     if apply_options:
         await _set_link_options(
             db, dashboard, user, refresh_minutes=body.refresh_minutes, marking_ceiling=body.marking_ceiling
@@ -1352,17 +1368,21 @@ async def update_dashboard_public_link(
     return await _public_link_response(db, dashboard)
 
 
-@router.post(
-    "/{dashboard_id}/public-link/refresh", response_model=DashboardPublicLinkResponse
-)
+@router.post("/{dashboard_id}/public-link/refresh", response_model=DashboardPublicLinkResponse)
 async def refresh_dashboard_public_link(
     dashboard_id: str, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)
 ):
     """Read the published link's snapshot again now, with its publisher's access."""
-    from app.services.dashboard_public_links import current_snapshot, load_public_link, resolve_publisher
+    from app.services.dashboard_public_links import (current_snapshot,
+                                                     load_public_link,
+                                                     resolve_publisher)
 
     await enforce_rate_limit(
-        None, "dashboard-public-refresh", limit=PUBLIC_SNAPSHOT_REFRESHES_PER_MINUTE, window_seconds=60, bucket=str(user.id)
+        None,
+        "dashboard-public-refresh",
+        limit=PUBLIC_SNAPSHOT_REFRESHES_PER_MINUTE,
+        window_seconds=60,
+        bucket=str(user.id),
     )
     dashboard, _tier = await _load(db, user, dashboard_id, need="edit")
     link = await load_public_link(db, dashboard.id)
@@ -1383,7 +1403,9 @@ async def unpublish_dashboard_link(
     dashboard_id: str, request: Request, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)
 ) -> Response:
     """Turn the published link off: its address stops answering at once (never refused, the switch off included)."""
-    from app.services.dashboard_public_links import OUTCOME_DISABLED, audit_details, disable_public_link
+    from app.services.dashboard_public_links import (OUTCOME_DISABLED,
+                                                     audit_details,
+                                                     disable_public_link)
 
     dashboard, _tier = await _load(db, user, dashboard_id, need="edit")
     if await disable_public_link(db, dashboard.id):

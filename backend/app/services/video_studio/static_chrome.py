@@ -35,8 +35,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
-
-from app.services.video_studio.render_checks import FAIL, STATIC_FLICKER, Finding, clock
+from app.services.video_studio.render_checks import (FAIL, STATIC_FLICKER,
+                                                     Finding, clock)
 
 #: The scenes read: a recording's page chrome is the only picture that must never stand at two places in turn.
 READ_TYPES = frozenset({"recording"})

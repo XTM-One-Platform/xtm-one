@@ -408,7 +408,8 @@ async def _tanium_pages(
 
 
 async def read_tanium_groups(token: str, filters: dict[str, Any], *, limit: int, client: Any = None) -> GroupRead:
-    from app.integrations.providers.tanium import _GATEWAY_API, _headers, _parse
+    from app.integrations.providers.tanium import (_GATEWAY_API, _headers,
+                                                   _parse)
 
     result = GroupRead()
     base_url, api_token = _parse(token)
@@ -440,7 +441,8 @@ async def read_tanium_groups(token: str, filters: dict[str, Any], *, limit: int,
 
 async def read_crowdstrike_groups(token: str, filters: dict[str, Any], *, limit: int, client: Any = None) -> GroupRead:
     from app.integrations.http import parse_compound_token
-    from app.integrations.providers.crowdstrike import _DEFAULT_BASE_URL, _headers, _request_token_with_ttl
+    from app.integrations.providers.crowdstrike import (
+        _DEFAULT_BASE_URL, _headers, _request_token_with_ttl)
 
     result = GroupRead()
     base_url, client_id, client_secret = parse_compound_token(token, 3)
@@ -512,10 +514,7 @@ async def _falcon_members(http: Any, base_url: str, headers: dict[str, str], gro
 
 async def read_servicenow_groups(token: str, filters: dict[str, Any], *, limit: int, client: Any = None) -> GroupRead:
     from app.integrations.providers.servicenow._common import (
-        build_servicenow_headers,
-        parse_servicenow_token,
-        table_url,
-    )
+        build_servicenow_headers, parse_servicenow_token, table_url)
 
     result = GroupRead()
     base_url, username, password = parse_servicenow_token(token)

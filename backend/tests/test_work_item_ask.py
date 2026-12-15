@@ -5,7 +5,6 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import work_item as wi
 from app.services.work_item_ask import MAX_OPTIONS, ask_lines, normalize_ask
 

@@ -23,12 +23,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urlparse
 
-import pytest
-from fastapi import HTTPException
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-
 import app.models  # noqa: F401 - registers every table
+import pytest
 from app.api.v1 import decisions as decisions_api
 from app.core.config import settings
 from app.integrations.providers.microsoft._cards import parse_card
@@ -40,6 +36,9 @@ from app.models.work_item import WorkItem
 from app.services import decision_answer_links as answer_links
 from app.services import decision_graph_cards as cards
 from app.services import decision_router
+from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

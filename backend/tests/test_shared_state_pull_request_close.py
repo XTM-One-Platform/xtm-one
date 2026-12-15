@@ -16,7 +16,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.integrations.pull_request_events import PullRequestEvent
 from app.services import shared_state_pull_requests as mod
 

@@ -12,16 +12,18 @@ from unittest.mock import patch
 
 import httpx
 import pytest
-
 from app.integrations import base_url_policy
 from app.integrations.providers import xtm_hub as hub
 from app.services import web_fetch
 from app.services.declarative_http_executor import validate_execution_spec
-from app.services.integration_bundle_manager import parse_integration_bundle_zip
+from app.services.integration_bundle_manager import \
+    parse_integration_bundle_zip
 from app.services.integration_tools import _register_custom_declared_tools
 from app.tools.base import CallableToolExecutor, ToolCall
+from tests.test_integration_bundles_api import \
+    bundles_client  # noqa: F401 - fixture
+
 from scripts import build_xtm_hub_bundle as bundle
-from tests.test_integration_bundles_api import bundles_client  # noqa: F401 - fixture
 
 _STAMP = "2026-10-02T00:00:00+00:00"
 _TOOLS = [
@@ -169,7 +171,7 @@ async def test_an_imported_tool_sends_its_constant_query_whatever_the_model_pass
             ToolCall(
                 id="c1",
                 name="search_xtm_hub_resources",
-                arguments={"variables": variables, "query": "mutation { contactUs(message: \"x\") { success } }"},
+                arguments={"variables": variables, "query": 'mutation { contactUs(message: "x") { success } }'},
             )
         )
 

@@ -31,13 +31,9 @@ Revises: b3818logo001
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-
 from alembic import op
-from app.core.migration_ddl import (
-    create_index_concurrently,
-    set_lock_timeout,
-    terminate_lock_holders,
-)
+from app.core.migration_ddl import (create_index_concurrently,
+                                    set_lock_timeout, terminate_lock_holders)
 
 # revision identifiers, used by Alembic.
 revision: str = "r4244gaveup01"
@@ -52,8 +48,7 @@ _INDEXES = {
         "(dispatched_at) WHERE status = 'dispatched' AND given_up_at IS NOT NULL"
     ),
     "ix_runner_commands_flow_run_open": (
-        "(flow_run_id) WHERE flow_run_id IS NOT NULL "
-        "AND status IN ('pending', 'pending_approval', 'dispatched')"
+        "(flow_run_id) WHERE flow_run_id IS NOT NULL AND status IN ('pending', 'pending_approval', 'dispatched')"
     ),
 }
 
@@ -83,10 +78,7 @@ def upgrade() -> None:
         # 3. Safety belt: fail fast (55P03) instead of wedging the lock queue.
         set_lock_timeout(conn)
         # 4. Guarded DDL - nullable, no default: metadata-only, no rewrite.
-        op.execute(
-            f"ALTER TABLE {_TABLE} ADD COLUMN IF NOT EXISTS {_COLUMN} "
-            "TIMESTAMP WITH TIME ZONE"
-        )
+        op.execute(f"ALTER TABLE {_TABLE} ADD COLUMN IF NOT EXISTS {_COLUMN} TIMESTAMP WITH TIME ZONE")
     # Bounded, and an INVALID leftover of an interrupted build is dropped and
     # rebuilt rather than matched by IF NOT EXISTS (create_index_concurrently).
     with op.get_context().autocommit_block():

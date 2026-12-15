@@ -205,11 +205,10 @@ async def resolve_notices(db: Any, user_id: uuid.UUID, agent_id: str) -> list[st
     Read state is the bell's own (``notification_feed``): a resolved notice is
     dismissed there, so it reads as read on every device. The caller commits.
     """
-    from sqlalchemy import select
-
     from app.models.activity import Activity
     from app.models.agent import Agent
     from app.services.notification_feed import load_read_state, save_read_state
+    from sqlalchemy import select
 
     rows = await db.execute(
         select(Activity.id, Activity.extra_data)
@@ -313,9 +312,8 @@ def _catalog() -> dict[str, list[str]]:
 
 async def _store_snapshot(db: Any, version: str, git_sha: str, catalog: dict[str, list[str]]) -> bool:
     """Write *catalog* on the build row while it is still NULL; whether this call wrote it."""
-    from sqlalchemy import update
-
     from app.models.platform_build import PlatformBuild
+    from sqlalchemy import update
 
     result = await db.execute(
         update(PlatformBuild)
@@ -333,9 +331,8 @@ async def _store_snapshot(db: Any, version: str, git_sha: str, catalog: dict[str
 async def _previous_snapshot(db: Any, version: str | None, git_sha: str | None) -> dict[str, Any] | None:
     if not version:
         return None
-    from sqlalchemy import select
-
     from app.models.platform_build import PlatformBuild
+    from sqlalchemy import select
 
     value = await db.scalar(
         select(PlatformBuild.builtin_tools)
@@ -363,9 +360,8 @@ async def grant_implicit(db: Any, added: Mapping[str, list[str]], agents: Iterab
     """
     if not added:
         return 0
-    from sqlalchemy import update
-
     from app.models.agent import Agent
+    from sqlalchemy import update
 
     changed = 0
     for agent in agents:
@@ -385,9 +381,8 @@ async def grant_implicit(db: Any, added: Mapping[str, list[str]], agents: Iterab
 
 
 async def _scoped_agents(db: Any) -> list[Any]:
-    from sqlalchemy import select
-
     from app.models.agent import Agent
+    from sqlalchemy import select
 
     rows = await db.execute(
         select(Agent.id, Agent.name, Agent.user_id, Agent.builtin_tool_ids, Agent.builtin_allowed_tools, Agent.config)

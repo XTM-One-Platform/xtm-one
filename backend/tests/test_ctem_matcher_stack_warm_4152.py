@@ -14,7 +14,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_background_passes as passes
 from app.services import ctem_cases_source as source
 from app.services.organization import profile as org_context

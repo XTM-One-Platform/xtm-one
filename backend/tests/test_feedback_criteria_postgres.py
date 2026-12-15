@@ -11,14 +11,14 @@ from __future__ import annotations
 import uuid
 
 import pytest
-from sqlalchemy import delete, func, select
-from sqlalchemy.exc import IntegrityError
-
 from app.models.annotation import AnnotationScore
 from app.models.chat import MessageFeedback
 from app.models.feedback_criterion import FeedbackCriterion
 from app.services import annotations as annotation_service
-from app.services.feedback_criteria import ValidatedScore, load_scores, replace_scores
+from app.services.feedback_criteria import (ValidatedScore, load_scores,
+                                            replace_scores)
+from sqlalchemy import delete, func, select
+from sqlalchemy.exc import IntegrityError
 from tests.test_annotations_postgres import _seed, _target
 from tests.test_provisioning_postgres import _temp_database
 

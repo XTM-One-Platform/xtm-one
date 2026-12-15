@@ -18,7 +18,8 @@ from __future__ import annotations
 import re
 
 from app.agents.builtin_agents import BUILTIN_AGENTS
-from app.agents.seed import _INTENT_DESCRIPTIONS, BUILTIN_INTENT_BINDINGS, _resolve_seed_content
+from app.agents.seed import (_INTENT_DESCRIPTIONS, BUILTIN_INTENT_BINDINGS,
+                             _resolve_seed_content)
 
 _SLUG = "opencti-entity-insights"
 _INTENT = "cti.container_report"

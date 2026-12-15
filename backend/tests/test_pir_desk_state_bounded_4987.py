@@ -13,7 +13,8 @@ import pathlib
 
 from app.agents.opencti_pir_desk import ORCHESTRATOR, STATE_KEY
 from app.core.config import settings
-from app.services.shared_state import _trim_to_hard_limit, apply_list_ops, size_warning, value_size
+from app.services.shared_state import (_trim_to_hard_limit, apply_list_ops,
+                                       size_warning, value_size)
 
 _PERSONA = (
     pathlib.Path(__file__).resolve().parents[1]

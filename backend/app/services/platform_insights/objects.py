@@ -27,20 +27,17 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import String, func, literal_column, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.group import GroupMember
 from app.models.user import User
-from app.services.platform_builds import history_note, release_case, release_order, release_windows
-from app.services.platform_insights.scope import (
-    InsightRefusedError,
-    InsightScope,
-    as_list,
-    parse_instant,
-    resolve_groups,
-    resolve_users,
-)
+from app.services.platform_builds import (history_note, release_case,
+                                          release_order, release_windows)
+from app.services.platform_insights.scope import (InsightRefusedError,
+                                                  InsightScope, as_list,
+                                                  parse_instant,
+                                                  resolve_groups,
+                                                  resolve_users)
+from sqlalchemy import String, func, literal_column, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 BUCKETS: tuple[str, ...] = ("day", "week", "month", "release")
 MAX_LIMIT = 100
@@ -56,7 +53,8 @@ def _bucket_expression(column, bucket: str, windows: list):
 
 
 async def query_platform_objects(db: AsyncSession, scope: InsightScope, args: dict[str, Any]) -> dict[str, Any]:
-    from app.api.v1.admin_objects import DETAIL_COLUMNS, active_entity_arms, objects_union
+    from app.api.v1.admin_objects import (DETAIL_COLUMNS, active_entity_arms,
+                                          objects_union)
 
     arms = active_entity_arms()
     requested = as_list(args.get("object_types"))

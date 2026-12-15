@@ -8,7 +8,6 @@ extraction decoded it as UTF-8: the ftyp/moov/mdat bytes, cut at 80,000 characte
 from __future__ import annotations
 
 import pytest
-
 from app.llm import file_resolver
 from app.llm.base import FileRef
 

@@ -26,11 +26,11 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
+from app.core.utils import format_exception_message
+from app.models.ctem_case import (CLOSED_STATES, OPEN_STATES, CtemCase,
+                                  CtemCaseEvent)
 from sqlalchemy import or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.core.utils import format_exception_message
-from app.models.ctem_case import CLOSED_STATES, OPEN_STATES, CtemCase, CtemCaseEvent
 
 logger = logging.getLogger(__name__)
 

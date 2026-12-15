@@ -15,10 +15,8 @@ from __future__ import annotations
 
 import base64
 
-from app.integrations.oauth import (
-    build_token_request,
-    provider_uses_basic_auth_token,
-)
+from app.integrations.oauth import (build_token_request,
+                                    provider_uses_basic_auth_token)
 
 
 def _expected_basic(client_id: str, client_secret: str) -> str:
@@ -126,9 +124,7 @@ def test_apply_oauth_token_expiry_uses_provider_lifetime():
     apply_oauth_token_expiry(target, {"expires_in": 7200})
     after = datetime.now(UTC)
     assert target.token_expires_at is not None
-    assert timedelta(seconds=7190) <= (target.token_expires_at - before) <= timedelta(
-        seconds=7200
-    ) + (after - before)
+    assert timedelta(seconds=7190) <= (target.token_expires_at - before) <= timedelta(seconds=7200) + (after - before)
 
 
 def test_apply_oauth_token_expiry_stamps_synthetic_ttl_when_omitted():
@@ -137,18 +133,16 @@ def test_apply_oauth_token_expiry_stamps_synthetic_ttl_when_omitted():
     from datetime import UTC, datetime, timedelta
     from types import SimpleNamespace
 
-    from app.integrations.oauth import (
-        UNKNOWN_EXPIRY_TTL_SECONDS,
-        apply_oauth_token_expiry,
-    )
+    from app.integrations.oauth import (UNKNOWN_EXPIRY_TTL_SECONDS,
+                                        apply_oauth_token_expiry)
 
     target = SimpleNamespace(token_expires_at=None)
     before = datetime.now(UTC)
     apply_oauth_token_expiry(target, {"access_token": "nt", "refresh_token": "rt"})
     assert target.token_expires_at is not None
     delta = target.token_expires_at - before
-    assert timedelta(seconds=UNKNOWN_EXPIRY_TTL_SECONDS - 5) <= delta <= timedelta(
-        seconds=UNKNOWN_EXPIRY_TTL_SECONDS + 5
+    assert (
+        timedelta(seconds=UNKNOWN_EXPIRY_TTL_SECONDS - 5) <= delta <= timedelta(seconds=UNKNOWN_EXPIRY_TTL_SECONDS + 5)
     )
 
 
@@ -156,10 +150,8 @@ def test_apply_oauth_token_expiry_rejects_unusable_lifetime():
     from datetime import UTC, datetime, timedelta
     from types import SimpleNamespace
 
-    from app.integrations.oauth import (
-        UNKNOWN_EXPIRY_TTL_SECONDS,
-        apply_oauth_token_expiry,
-    )
+    from app.integrations.oauth import (UNKNOWN_EXPIRY_TTL_SECONDS,
+                                        apply_oauth_token_expiry)
 
     target = SimpleNamespace(token_expires_at=None, refresh_token_enc="enc-rt")
     before = datetime.now(UTC)

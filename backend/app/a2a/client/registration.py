@@ -33,10 +33,9 @@ import logging
 from typing import Any
 
 import httpx
-
-from app.a2a.client.credentials import CredentialError, forget_token, outbound_headers
+from app.a2a.client.credentials import (CredentialError, forget_token,
+                                        outbound_headers)
 from app.a2a.client.verification import Verdict, apply_verdict, verify_card
-
 # Where a partner lists the agents a credential reaches. Not an A2A method —
 # see ``a2a_server.list_partner_agents``. Imported rather than re-spelled: it
 # is the one definition our own card advertises, our own route serves, and a
@@ -45,12 +44,9 @@ from app.a2a.client.verification import Verdict, apply_verdict, verify_card
 from app.a2a.extensions import PARTNER_DISCOVERY_PATH
 from app.a2a.providers import GOOGLE_A2A_PROVIDER, OAUTH_A2A_PROVIDER
 from app.core.config import settings as app_settings
-from app.models.a2a import (
-    UNUSABLE_CARD_UNFETCHABLE,
-    UNUSABLE_CREDENTIAL_NO_TOKEN,
-    USABILITY_UNUSABLE,
-    USABILITY_USABLE,
-)
+from app.models.a2a import (UNUSABLE_CARD_UNFETCHABLE,
+                            UNUSABLE_CREDENTIAL_NO_TOKEN, USABILITY_UNUSABLE,
+                            USABILITY_USABLE)
 
 logger = logging.getLogger(__name__)
 
@@ -152,11 +148,10 @@ async def reverify_before_delegating(integration: Any, target: Any) -> None:
     import asyncio
     import time
 
-    from sqlalchemy import select
-
     from app.a2a import metrics as a2a_metrics
     from app.core.database import async_session
     from app.models.a2a import A2AClientTarget
+    from sqlalchemy import select
 
     verdict, url = await _fetch_verdict(integration, target, trigger="delegation")
     deadline = time.monotonic() + _CONTENDED_WAIT_SECONDS
@@ -237,9 +232,7 @@ async def _fetch_verdict(integration: Any, target: Any, *, trigger: str) -> tupl
         if integration.provider in _CARD_NEEDS_CREDENTIALS:
             try:
                 # An operator's Verify tests the credential, not a cached token.
-                headers = await outbound_headers(
-                    integration, client, fresh=trigger == "manual"
-                )
+                headers = await outbound_headers(integration, client, fresh=trigger == "manual")
             except CredentialError as exc:
                 verdict = Verdict(
                     usability=USABILITY_UNUSABLE,
@@ -254,10 +247,7 @@ async def _fetch_verdict(integration: Any, target: Any, *, trigger: str) -> tupl
                 verdict = Verdict(
                     usability=USABILITY_UNUSABLE,
                     unusable_reason=UNUSABLE_CARD_UNFETCHABLE,
-                    error_detail=(
-                        "Could not mint a token to fetch the card — "
-                        f"{type(exc).__name__}: {exc}"
-                    ),
+                    error_detail=(f"Could not mint a token to fetch the card — {type(exc).__name__}: {exc}"),
                 )
 
         if verdict is None:
@@ -344,7 +334,6 @@ _UNSUPPORTED: dict[str, float] = {}
 _UNSUPPORTED_BACKOFF_SECONDS = 600.0
 
 
-
 def _discovery_path(targets: list) -> str | None:
     """Where to ask this partner for its agent list, or ``None`` for "do not".
 
@@ -414,7 +403,8 @@ async def discover_partner_agents(db, integration) -> tuple[int, int]:
     """
     import time
 
-    from app.a2a.client.credentials import configured_card_urls, outbound_headers
+    from app.a2a.client.credentials import (configured_card_urls,
+                                            outbound_headers)
     from app.a2a.client.destinations import assert_allowed_async, origin_of
     from app.a2a.providers import outbound_targets, sync_targets
 
@@ -446,9 +436,7 @@ async def discover_partner_agents(db, integration) -> tuple[int, int]:
     except Exception:
         return (0, 0)
 
-    async with httpx.AsyncClient(
-        timeout=_CARD_TIMEOUT_SECONDS, follow_redirects=False
-    ) as client:
+    async with httpx.AsyncClient(timeout=_CARD_TIMEOUT_SECONDS, follow_redirects=False) as client:
         try:
             headers = await outbound_headers(integration, client)
             response = await client.get(f"{origin}{path}", headers=headers)
@@ -465,10 +453,7 @@ async def discover_partner_agents(db, integration) -> tuple[int, int]:
                 now = time.monotonic()
                 _UNSUPPORTED[key] = now
                 # Bounded: an entry past its backoff is dead weight.
-                for stale in [
-                    k for k, t in _UNSUPPORTED.items()
-                    if now - t >= _UNSUPPORTED_BACKOFF_SECONDS
-                ]:
+                for stale in [k for k, t in _UNSUPPORTED.items() if now - t >= _UNSUPPORTED_BACKOFF_SECONDS]:
                     del _UNSUPPORTED[stale]
             return (0, 0)
         # It answered: a partner that once implemented this is no longer
@@ -515,9 +500,5 @@ async def discover_partner_agents(db, integration) -> tuple[int, int]:
     # the operator's own card URLs are merged in rather than replaced by what
     # the partner enumerates — one the partner does not list would otherwise
     # lose its verdict, pin and fingerprint on every page load.
-    merged = list(
-        dict.fromkeys(
-            [*urls, *(u.strip() for u in configured_card_urls(integration) if u and u.strip())]
-        )
-    )
+    merged = list(dict.fromkeys([*urls, *(u.strip() for u in configured_card_urls(integration) if u and u.strip())]))
     return await sync_targets(db, integration.id, merged)

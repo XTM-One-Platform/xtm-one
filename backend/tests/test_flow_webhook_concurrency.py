@@ -9,12 +9,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-
-from app.services.flow_catalog import (
-    FIELD_NUMBER,
-    MAX_WEBHOOK_CONCURRENT_RUNS,
-    NODE_KINDS_BY_ID,
-)
+from app.services.flow_catalog import (FIELD_NUMBER,
+                                       MAX_WEBHOOK_CONCURRENT_RUNS,
+                                       NODE_KINDS_BY_ID)
 from app.services.flow_graph import normalize_graph, validate_graph
 from app.services.flow_triggers import webhook_concurrency_limit
 
@@ -64,10 +61,7 @@ def test_a_node_without_config_is_one_delivery_at_a_time():
 
 
 def test_the_catalog_offers_the_field_with_its_bounds():
-    field = next(
-        f for f in NODE_KINDS_BY_ID["trigger.webhook"].config_fields
-        if f.name == "max_concurrent_runs"
-    )
+    field = next(f for f in NODE_KINDS_BY_ID["trigger.webhook"].config_fields if f.name == "max_concurrent_runs")
     assert (field.type, field.default, field.min, field.max, field.step) == (
         FIELD_NUMBER,
         1,
@@ -86,8 +80,14 @@ def _issues(**config):
                 {"id": "s1", "kind": "util.stop", "config": {"result": "ok"}},
             ],
             "edges": [
-                {"id": "e1", "source": "w1", "source_handle": "out", "target": "s1",
-                 "target_handle": "in", "kind": "data"},
+                {
+                    "id": "e1",
+                    "source": "w1",
+                    "source_handle": "out",
+                    "target": "s1",
+                    "target_handle": "in",
+                    "kind": "data",
+                },
             ],
         }
     )
@@ -116,9 +116,7 @@ def test_a_readable_limit_in_range_raises_nothing(value):
     ],
 )
 def test_a_limit_the_trigger_would_change_is_flagged(value):
-    assert _issues(max_concurrent_runs=value) == [
-        ("webhook.concurrent_runs_out_of_range", "max_concurrent_runs")
-    ]
+    assert _issues(max_concurrent_runs=value) == [("webhook.concurrent_runs_out_of_range", "max_concurrent_runs")]
 
 
 @pytest.mark.asyncio

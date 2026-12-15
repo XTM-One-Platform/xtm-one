@@ -19,7 +19,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_case_loop as loop
 
 
@@ -69,14 +68,10 @@ def redis(monkeypatch: pytest.MonkeyPatch) -> _Redis:
 
 def _steps(monkeypatch: pytest.MonkeyPatch, ran: list[str], slow: dict[str, float] | None = None) -> None:
     """Every sweep step recorded in *ran*; a step named in *slow* sleeps that long."""
-    from app.services import (
-        ctem_case_asset_retire,
-        ctem_case_demo,
-        ctem_case_drift_declared,
-        ctem_case_owner,
-        ctem_case_stall,
-    )
+    from app.services import (ctem_case_asset_retire, ctem_case_demo,
+                              ctem_case_drift_declared)
     from app.services import ctem_case_opening as case_opening
+    from app.services import ctem_case_owner, ctem_case_stall
 
     slow = slow or {}
 

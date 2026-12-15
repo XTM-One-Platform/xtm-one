@@ -22,15 +22,15 @@ import asyncio
 import logging
 
 import pytest
-from starlette.requests import Request
-from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
-
 from app.api.v1 import webhooks
 from app.core import rate_limit, utils
 from app.core.config import settings
-from app.core.utils import CLIENT_ADDRESS_MAX_LENGTH, first_forwarded_hop, request_client_ip
+from app.core.utils import (CLIENT_ADDRESS_MAX_LENGTH, first_forwarded_hop,
+                            request_client_ip)
 from app.models.audit_log import AuditLog
 from app.services.audit import _get_client_ip
+from starlette.requests import Request
+from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 AUDIT_IP_LENGTH = AuditLog.__table__.c.ip_address.type.length
 
@@ -40,9 +40,7 @@ def _request(forwarded_for: str | None = None, peer: str | None = "10.0.0.5") ->
     headers = []
     if forwarded_for is not None:
         headers.append((b"x-forwarded-for", forwarded_for.encode("latin-1")))
-    return Request(
-        {"type": "http", "headers": headers, "client": (peer, 1234) if peer else None}
-    )
+    return Request({"type": "http", "headers": headers, "client": (peer, 1234) if peer else None})
 
 
 def _through_uvicorn(forwarded_for: bytes, trusted_hosts: str) -> Request:

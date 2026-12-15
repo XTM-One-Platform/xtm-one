@@ -14,16 +14,11 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import fleet_views
 from app.services.builtin_tools import fleets as fleet_tools
-from app.services.fleet_views import (
-    AutomationCounts,
-    FleetAutomationState,
-    OffAutomation,
-    automation_counts,
-    opt_in_state,
-)
+from app.services.fleet_views import (AutomationCounts, FleetAutomationState,
+                                      OffAutomation, automation_counts,
+                                      opt_in_state)
 
 
 @pytest.mark.parametrize(

@@ -158,9 +158,7 @@ def _check_headlines_signature() -> None:
 
 
 async def _start_episode(_db, *, run_id, entry_id, correlation_id=None):
-    return SimpleNamespace(
-        run_id=run_id, entry_id=entry_id, correlation_id=correlation_id, status="running", steps=[]
-    )
+    return SimpleNamespace(run_id=run_id, entry_id=entry_id, correlation_id=correlation_id, status="running", steps=[])
 
 
 async def _append_step(_db, *, episode, step):
@@ -316,14 +314,14 @@ async def run_on_postgres(
     import uuid
     from datetime import UTC, datetime
 
-    from sqlalchemy import select
-
     from app.models.agent import Agent
     from app.models.dataset import Dataset, DatasetEntry, EvaluationDataset
-    from app.models.evaluation import Evaluation, EvaluationResult, EvaluationRun
+    from app.models.evaluation import (Evaluation, EvaluationResult,
+                                       EvaluationRun)
     from app.models.llm_trace import LLMSpan, LLMTrace
     from app.services import evaluation_engine as ee
     from app.services.evaluation import params as run_params
+    from sqlalchemy import select
     from tests.scratch_database import ALL_TABLES, scratch_database
 
     trace_ids: list[str] = []
@@ -384,7 +382,8 @@ async def run_on_postgres(
             s.add_all(live_entries)
             pinned_versions = None
             if pinned:
-                from app.models.dataset_version import DatasetVersion, DatasetVersionEntry
+                from app.models.dataset_version import (DatasetVersion,
+                                                        DatasetVersionEntry)
 
                 await s.flush()
                 version = DatasetVersion(
@@ -407,9 +406,7 @@ async def run_on_postgres(
                     e.expected_answer = "the live answer, edited later"
                 pinned_versions = {str(dataset.id): 1}
             if tool_spans:
-                trace = LLMTrace(
-                    source="evaluation", name="agent turn", started_at=datetime.now(UTC), duration_ms=1500
-                )
+                trace = LLMTrace(source="evaluation", name="agent turn", started_at=datetime.now(UTC), duration_ms=1500)
                 s.add(trace)
                 await s.flush()
                 s.add_all(
@@ -481,15 +478,12 @@ async def run_on_postgres(
 
 async def _resume_every_episode(sm, run_id, answers) -> None:
     """Resume each paused entry of *run_id* from a callback carrying its answer."""
-    from sqlalchemy import select
-
     from app.models.dataset import DatasetEntry
     from app.models.evaluation import EvaluationEpisode
     from app.services.evaluation_continuation import (
-        CallbackOutcome,
-        ConversationContinuationService,
-        process_resume_episode,
-    )
+        CallbackOutcome, ConversationContinuationService,
+        process_resume_episode)
+    from sqlalchemy import select
 
     async with sm() as s:
         episodes = (

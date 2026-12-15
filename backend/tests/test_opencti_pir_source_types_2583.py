@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 
 import pytest
-
 from app.agents.opencti_pir_desk import PIR_DESK_ASSIGNMENTS
 from app.services import ctem_platform_sources as sources
 from app.services import opencti_trigger_provisioning as prov

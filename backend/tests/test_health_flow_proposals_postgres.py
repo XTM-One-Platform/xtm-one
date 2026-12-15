@@ -18,10 +18,8 @@ from __future__ import annotations
 import uuid
 from contextlib import asynccontextmanager
 
-import pytest
-from sqlalchemy import func, select
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.models.agent import Agent
 from app.models.assignment import Assignment
 from app.models.audit_log import AuditLog
@@ -29,8 +27,12 @@ from app.models.flow import Flow, FlowVersion
 from app.models.flow_shadow import SHADOW_PURPOSE_SWITCH_OVER, FlowShadow
 from app.models.user import User
 from app.services.flow_graph import auto_layout, normalize_graph
-from app.services.health.sandbox.copies import SandboxOverrides, create_sandbox_copy
-from app.services.improvement_proposals import ProposalError, ProposalSpec, approve, file_proposal, handler_for
+from app.services.health.sandbox.copies import (SandboxOverrides,
+                                                create_sandbox_copy)
+from app.services.improvement_proposals import (ProposalError, ProposalSpec,
+                                                approve, file_proposal,
+                                                handler_for)
+from sqlalchemy import func, select
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -40,9 +42,16 @@ def _graph(cron: str, operator: str = "is_not_empty") -> dict:
     return {
         "nodes": [
             {"id": "t1", "kind": "trigger.schedule", "position": {"x": 0, "y": 0}, "config": {"cron": cron}},
-            {"id": "c1", "kind": "condition.if", "position": {"x": 0, "y": 100}, "config": {"left": "x", "operator": operator}},
+            {
+                "id": "c1",
+                "kind": "condition.if",
+                "position": {"x": 0, "y": 100},
+                "config": {"left": "x", "operator": operator},
+            },
         ],
-        "edges": [{"id": "e1", "source": "t1", "source_handle": "out", "target": "c1", "target_handle": "in", "kind": "data"}],
+        "edges": [
+            {"id": "e1", "source": "t1", "source_handle": "out", "target": "c1", "target_handle": "in", "kind": "data"}
+        ],
         "viewport": {"x": 0, "y": 0, "zoom": 1},
     }
 
@@ -58,7 +67,13 @@ async def _database():
 
 
 def _user(name: str) -> User:
-    return User(id=uuid.uuid4(), email=f"{name}-{uuid.uuid4().hex[:6]}@example.com", full_name=name, hashed_password="x", role="user")
+    return User(
+        id=uuid.uuid4(),
+        email=f"{name}-{uuid.uuid4().hex[:6]}@example.com",
+        full_name=name,
+        hashed_password="x",
+        role="user",
+    )
 
 
 async def _seed(sessions) -> dict:
@@ -75,15 +90,30 @@ async def _seed(sessions) -> dict:
         # Every saved flow has its first version snapshot.
         db.add(FlowVersion(flow_id=flow.id, version_number=1, graph=BASE, author_id=owner.id))
         assignment = Assignment(
-            id=uuid.uuid4(), agent_id=agent.id, user_id=owner.id, name="Daily report", trigger_type="schedule",
-            trigger_config={"cron": "0 8 * * *"}, prompt="Send the report.", enabled=True,
+            id=uuid.uuid4(),
+            agent_id=agent.id,
+            user_id=owner.id,
+            name="Daily report",
+            trigger_type="schedule",
+            trigger_config={"cron": "0 8 * * *"},
+            prompt="Send the report.",
+            enabled=True,
         )
         db.add(assignment)
         await db.commit()
-        return {"owner": owner.id, "stranger": stranger.id, "foreign_agent": foreign.id, "flow": flow.id, "experimenter": experimenter.id, "assignment": assignment.id}
+        return {
+            "owner": owner.id,
+            "stranger": stranger.id,
+            "foreign_agent": foreign.id,
+            "flow": flow.id,
+            "experimenter": experimenter.id,
+            "assignment": assignment.id,
+        }
 
 
-async def _file(sessions, seeded: dict, *, proposal_type: str, target_id, source_id, graph: dict, base_version=None) -> uuid.UUID:
+async def _file(
+    sessions, seeded: dict, *, proposal_type: str, target_id, source_id, graph: dict, base_version=None
+) -> uuid.UUID:
     async with sessions() as db:
         copy = await create_sandbox_copy(
             db, source_type="flow", source_id=source_id, created_for="test", overrides=SandboxOverrides(graph=graph)
@@ -116,7 +146,13 @@ async def test_an_approved_repair_writes_a_version_and_its_rollback_restores_the
     async with _database() as sessions:
         seeded = await _seed(sessions)
         proposal_id, _ = await _file(
-            sessions, seeded, proposal_type="flow_repair", target_id=seeded["flow"], source_id=seeded["flow"], graph=REPAIRED, base_version=1
+            sessions,
+            seeded,
+            proposal_type="flow_repair",
+            target_id=seeded["flow"],
+            source_id=seeded["flow"],
+            graph=REPAIRED,
+            base_version=1,
         )
 
         assert await _approve(sessions, seeded["owner"], proposal_id) == "watching"
@@ -125,9 +161,15 @@ async def test_an_approved_repair_writes_a_version_and_its_rollback_restores_the
             flow = await db.get(Flow, seeded["flow"])
             assert flow.version_number == 2
             assert flow.graph == normalize_graph(auto_layout(REPAIRED))
-            version = await db.scalar(select(FlowVersion).where(FlowVersion.flow_id == flow.id, FlowVersion.version_number == 2))
+            version = await db.scalar(
+                select(FlowVersion).where(FlowVersion.flow_id == flow.id, FlowVersion.version_number == 2)
+            )
             assert version.author_id == seeded["owner"]
-            actions = list((await db.execute(select(AuditLog.action, AuditLog.entity_type).where(AuditLog.entity_id == flow.id))).all())
+            actions = list(
+                (
+                    await db.execute(select(AuditLog.action, AuditLog.entity_type).where(AuditLog.entity_id == flow.id))
+                ).all()
+            )
             assert actions == [("update", "flow")]
 
             from app.models.improvement_proposal import ImprovementProposal
@@ -143,7 +185,13 @@ async def test_a_person_who_may_not_manage_the_flow_cannot_approve():
     async with _database() as sessions:
         seeded = await _seed(sessions)
         proposal_id, _ = await _file(
-            sessions, seeded, proposal_type="flow_repair", target_id=seeded["flow"], source_id=seeded["flow"], graph=REPAIRED, base_version=1
+            sessions,
+            seeded,
+            proposal_type="flow_repair",
+            target_id=seeded["flow"],
+            source_id=seeded["flow"],
+            graph=REPAIRED,
+            base_version=1,
         )
         with pytest.raises(ProposalError) as refused:
             await _approve(sessions, seeded["stranger"], proposal_id)
@@ -156,7 +204,13 @@ async def test_a_flow_edited_after_the_measurement_is_stale():
     async with _database() as sessions:
         seeded = await _seed(sessions)
         proposal_id, _ = await _file(
-            sessions, seeded, proposal_type="flow_optimization", target_id=seeded["flow"], source_id=seeded["flow"], graph=REPAIRED, base_version=1
+            sessions,
+            seeded,
+            proposal_type="flow_optimization",
+            target_id=seeded["flow"],
+            source_id=seeded["flow"],
+            graph=REPAIRED,
+            base_version=1,
         )
         async with sessions() as db:
             (await db.get(Flow, seeded["flow"])).version_number = 2
@@ -171,7 +225,12 @@ async def test_an_approved_replacement_starts_a_shadow_on_a_fresh_copy():
         seeded = await _seed(sessions)
         prototype = _graph("0 8 * * *")
         proposal_id, working_copy = await _file(
-            sessions, seeded, proposal_type="agent_to_flow", target_id=seeded["assignment"], source_id=None, graph=prototype
+            sessions,
+            seeded,
+            proposal_type="agent_to_flow",
+            target_id=seeded["assignment"],
+            source_id=None,
+            graph=prototype,
         )
         async with sessions() as db:
             flows_before = await db.scalar(select(func.count()).select_from(Flow))
@@ -198,11 +257,24 @@ async def test_a_graph_naming_an_agent_the_approver_may_not_use_is_refused():
         seeded = await _seed(sessions)
         graph = _graph("0 8 * * *")
         graph["nodes"].append(
-            {"id": "a1", "kind": "agent", "position": {"x": 0, "y": 200}, "config": {"agent_id": str(seeded["foreign_agent"]), "prompt": "Go"}}
+            {
+                "id": "a1",
+                "kind": "agent",
+                "position": {"x": 0, "y": 200},
+                "config": {"agent_id": str(seeded["foreign_agent"]), "prompt": "Go"},
+            }
         )
-        graph["edges"].append({"id": "e2", "source": "t1", "source_handle": "out", "target": "a1", "target_handle": "in", "kind": "data"})
+        graph["edges"].append(
+            {"id": "e2", "source": "t1", "source_handle": "out", "target": "a1", "target_handle": "in", "kind": "data"}
+        )
         proposal_id, _ = await _file(
-            sessions, seeded, proposal_type="flow_repair", target_id=seeded["flow"], source_id=seeded["flow"], graph=graph, base_version=1
+            sessions,
+            seeded,
+            proposal_type="flow_repair",
+            target_id=seeded["flow"],
+            source_id=seeded["flow"],
+            graph=graph,
+            base_version=1,
         )
         with pytest.raises(ProposalError) as refused:
             await _approve(sessions, seeded["owner"], proposal_id)
@@ -218,7 +290,12 @@ async def test_the_switch_over_refuses_a_copy_changed_after_approval():
     async with _database() as sessions:
         seeded = await _seed(sessions)
         proposal_id, _ = await _file(
-            sessions, seeded, proposal_type="agent_to_flow", target_id=seeded["assignment"], source_id=None, graph=_graph("0 8 * * *")
+            sessions,
+            seeded,
+            proposal_type="agent_to_flow",
+            target_id=seeded["assignment"],
+            source_id=None,
+            graph=_graph("0 8 * * *"),
         )
         await _approve(sessions, seeded["owner"], proposal_id)
         async with sessions() as db:

@@ -36,22 +36,17 @@ import uuid
 from datetime import UTC, datetime
 from typing import Literal
 
-from sqlalchemy import delete, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.custom_dashboard import CustomDashboard, CustomDashboardVersion
 from app.services.custom_dashboard_spec import DashboardSpecError
-from app.services.dashboard_definition import (
-    apply_definition_operations,
-    from_widgets,
-    is_definition,
-    platform_sources,
-    upgrade,
-    validate_definition,
-    visualization_count,
-    widget_view,
-)
+from app.services.dashboard_definition import (apply_definition_operations,
+                                               from_widgets, is_definition,
+                                               platform_sources, upgrade,
+                                               validate_definition,
+                                               visualization_count,
+                                               widget_view)
 from app.services.dashboard_sources import check_source_references
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -162,11 +157,9 @@ def dashboard_permission(
     * a ``config_with_chats`` grant (by user or group) -> ``manage``: on a dashboard the strongest grant also
       deletes it (OpenCTI's "admin" access); a ``config`` grant -> ``config``; any other grant -> ``read_only``.
     """
-    from app.api.v1.helpers import (
-        SHARE_PERMISSION_CONFIG_WITH_CHATS,
-        SHARE_PERMISSIONS_CONFIG,
-        get_effective_permission,
-    )
+    from app.api.v1.helpers import (SHARE_PERMISSION_CONFIG_WITH_CHATS,
+                                    SHARE_PERMISSIONS_CONFIG,
+                                    get_effective_permission)
 
     acting = str(user_id) if user_id is not None else None
     if acting is not None and dashboard.user_id is not None and str(dashboard.user_id) == acting:
@@ -321,9 +314,7 @@ async def check_platform_integrations(db: AsyncSession, user_id: uuid.UUID | Non
         return
     from app.services.platform_access import visible_platform_integrations
 
-    usable = (
-        {(str(i.id), i.provider) for i in await visible_platform_integrations(db, user_id)} if user_id else set()
-    )
+    usable = {(str(i.id), i.provider) for i in await visible_platform_integrations(db, user_id)} if user_id else set()
     for widget in widgets:
         if (str(widget.get("integration_id")), widget.get("source")) not in usable:
             raise DashboardSpecError(
@@ -332,7 +323,9 @@ async def check_platform_integrations(db: AsyncSession, user_id: uuid.UUID | Non
             )
 
 
-async def _sync_refreshed_sources(db: AsyncSession, dashboard: CustomDashboard, spec: dict, writer_id: uuid.UUID | None) -> None:
+async def _sync_refreshed_sources(
+    db: AsyncSession, dashboard: CustomDashboard, spec: dict, writer_id: uuid.UUID | None
+) -> None:
     """The snapshots of the sources refreshed on the server, after a save (``dashboard_refresh.sync_snapshots``)."""
     from app.core.feature_flags import is_feature_enabled
     from app.services.dashboard_refresh import sync_snapshots
@@ -373,11 +366,10 @@ async def duplicate_dashboard(db: AsyncSession, dashboard: CustomDashboard, *, u
     its integration, so a copy never reads through someone else's access (``DashboardSpecError`` otherwise). An
     image is a file of ONE dashboard (``dashboard_assets``): each is copied to the new one and named by its copy.
     """
-    from sqlalchemy import Column, String
-
     from app.core.utils import fit_copy_name
     from app.services.custom_dashboard_spec import MAX_TITLE_CHARS
     from app.services.dashboard_assets import copy_drawn_assets
+    from sqlalchemy import Column, String
 
     # Fitted to the definition's title, shorter than the column.
     title = fit_copy_name(dashboard.title, Column("title", String(MAX_TITLE_CHARS)), suffix=" (copy)")
@@ -392,7 +384,12 @@ async def duplicate_dashboard(db: AsyncSession, dashboard: CustomDashboard, *, u
         spec = json.loads(text)
     try:
         copy = await save_dashboard(
-            db, user_id=user_id, spec_payload=spec, source="manual", summary=f"duplicated '{dashboard.title}'", new_id=new_id
+            db,
+            user_id=user_id,
+            spec_payload=spec,
+            source="manual",
+            summary=f"duplicated '{dashboard.title}'",
+            new_id=new_id,
         )
     except DashboardSpecError:
         # Refused (a widget reading through an integration the person cannot use): no copied file stays behind.
@@ -506,7 +503,10 @@ async def edit_dashboard(
         title is None
         and subtitle is None
         and isinstance(operations, list)
-        and (all(isinstance(op, dict) and op.get("op") == "layout" for op in operations) or _placement_only(current, spec))
+        and (
+            all(isinstance(op, dict) and op.get("op") == "layout" for op in operations)
+            or _placement_only(current, spec)
+        )
     )
     changed = check_platform_widgets_allowed(current, spec)
     await check_platform_integrations(db, acting_user_id, changed)
@@ -544,7 +544,11 @@ def _placement_only(previous: dict, current: dict) -> bool:
         definition = upgrade(spec)
         for layout in ((definition.get("layout") or {}).get("layoutDefinitions") or {}).values():
             if isinstance(layout, dict):
-                entries = [{k: v for k, v in e.items() if k != "position"} for e in layout.get("structure") or [] if isinstance(e, dict)]
+                entries = [
+                    {k: v for k, v in e.items() if k != "position"}
+                    for e in layout.get("structure") or []
+                    if isinstance(e, dict)
+                ]
                 layout["structure"] = sorted(entries, key=lambda e: str(e.get("item")))
         return json.dumps(definition, sort_keys=True, default=str)
 
@@ -585,7 +589,11 @@ def _summarize_change(previous: dict, current: dict, title: str | None, subtitle
     for label, ids in (("added", added), ("changed", changed), ("removed", removed)):
         if ids:
             parts.append(f"{label} {', '.join(str(i) for i in ids[:5])}{' …' if len(ids) > 5 else ''}")
-    for key, label in (("inputs", "changed inputs"), ("defaults", "changed defaults"), ("expressions", "changed expressions")):
+    for key, label in (
+        ("inputs", "changed inputs"),
+        ("defaults", "changed defaults"),
+        ("expressions", "changed expressions"),
+    ):
         if (old.get(key) or {}) != (new.get(key) or {}):
             parts.append(label)
     if [t for t in old["layout"]["tabs"]["items"]] != [t for t in new["layout"]["tabs"]["items"]]:

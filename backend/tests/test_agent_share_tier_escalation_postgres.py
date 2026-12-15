@@ -16,15 +16,14 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
-from sqlalchemy import select
-
 from app.api.v1 import agents as agents_api
 from app.api.v1.helpers import SHARE_GRANTS_OWNER_ONLY
 from app.api.v1.schemas.agent import UpdateAgentRequest
 from app.models.agent import Agent
 from app.models.group import Group, GroupMember
 from app.models.user import User
+from fastapi import HTTPException
+from sqlalchemy import select
 from tests.test_a2a_hooks_postgres import _temp_database
 
 pytestmark = pytest.mark.integration

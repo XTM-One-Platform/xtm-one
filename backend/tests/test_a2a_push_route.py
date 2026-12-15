@@ -9,10 +9,9 @@ task, so every one of them goes through that call: this file drives the route.
 import uuid
 
 import pytest
-from fastapi import FastAPI
-
 from app.api.v1 import a2a_server
 from app.core.database import get_db
+from fastapi import FastAPI
 from tests.a2a_chat_gate import stub_chat_gate
 from tests.a2a_server_stubs import partner_client
 
@@ -180,15 +179,11 @@ class TestEveryMethodReachesItsTask:
             return []
 
         monkeypatch.setattr(push_svc, "list_for_task", _list)
-        r = _rpc(
-            client, PUSH_list, {"taskId": str(TASK_ID)}
-        )
+        r = _rpc(client, PUSH_list, {"taskId": str(TASK_ID)})
         assert r.status_code == 200, r.text
         assert r.json()["result"] == []
 
-    def test_a_refused_address_is_a_structured_error_not_a_500(
-        self, client, monkeypatch
-    ):
+    def test_a_refused_address_is_a_structured_error_not_a_500(self, client, monkeypatch):
         import app.a2a.push as push_svc
         from app.a2a.client.destinations import DestinationRefusedError
 
@@ -296,12 +291,16 @@ class TestTheTaskIdIsSpelledAsTheRestOfTheSurfaceSpellsIt:
 
         async def _list(_db, **_kw):
             return [
-                type("C", (), {
-                    "id": "cfg-1",
-                    "task_id": TASK_ID,
-                    "url": "https://partner.example/hook",
-                    "auth_scheme": None,
-                })()
+                type(
+                    "C",
+                    (),
+                    {
+                        "id": "cfg-1",
+                        "task_id": TASK_ID,
+                        "url": "https://partner.example/hook",
+                        "auth_scheme": None,
+                    },
+                )()
             ]
 
         monkeypatch.setattr(push_svc, "list_for_task", _list)

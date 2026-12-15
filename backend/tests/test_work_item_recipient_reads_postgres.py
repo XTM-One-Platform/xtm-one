@@ -13,19 +13,16 @@ from __future__ import annotations
 
 import uuid
 
-import pytest
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-
 import app.services.work_item as wi_service
+import pytest
 from app.models.work_item import WorkItem
 from app.services.company_managed_writes import person_writer
 from app.services.workspaces import create_workspace
-from tests.test_work_item_workspace_scope_postgres import (
-    _make_agent,
-    _make_user,
-    _pointed_at_db,
-    _temp_database,
-)
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from tests.test_work_item_workspace_scope_postgres import (_make_agent,
+                                                           _make_user,
+                                                           _pointed_at_db,
+                                                           _temp_database)
 
 pytestmark = pytest.mark.integration
 

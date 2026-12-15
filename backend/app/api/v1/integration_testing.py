@@ -29,26 +29,19 @@ from app.integrations.providers.anyrun import ANYRUN_API, build_anyrun_headers
 from app.integrations.providers.feedly import FEEDLY_API, build_feedly_headers
 from app.integrations.providers.github import GITHUB_API
 from app.integrations.providers.google import GMAIL_API
-from app.integrations.providers.greynoise import (
-    GREYNOISE_API,
-    build_greynoise_headers,
-)
+from app.integrations.providers.greynoise import (GREYNOISE_API,
+                                                  build_greynoise_headers)
 from app.integrations.providers.microsoft import GRAPH_API
 from app.integrations.providers.notion import NOTION_API, NOTION_VERSION
 from app.integrations.providers.securityscorecard import (
-    SECURITYSCORECARD_API,
-    build_securityscorecard_headers,
-)
+    SECURITYSCORECARD_API, build_securityscorecard_headers)
 from app.integrations.providers.slack import SLACK_API
-from app.integrations.providers.vulncheck import (
-    VULNCHECK_API,
-    build_vulncheck_headers,
-)
+from app.integrations.providers.vulncheck import (VULNCHECK_API,
+                                                  build_vulncheck_headers)
 
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.models.integration import Integration
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -75,8 +68,8 @@ async def _defender_delegated_test(check: tuple[str, dict[str, str]], holder: st
     used to pass this test and fail every MDE tool with "re-authorize".
     """
     import httpx
-
-    from app.integrations.providers.defender import _MDE_SCOPE, token_failure_message
+    from app.integrations.providers.defender import (_MDE_SCOPE,
+                                                     token_failure_message)
     from app.services.integration_tools import redeem_azure_delegated_audience
 
     url, headers = check
@@ -236,7 +229,6 @@ async def test_provider_connectivity(
             "https://api.mistral.ai/v1/models",
             {"Authorization": f"Bearer {token.strip()}"},
         ),
-
         "jira": (
             # The cross-product /me endpoint validates the OAuth access token
             # (the cloud_id in extra_config is not needed just to verify auth).
@@ -248,7 +240,8 @@ async def test_provider_connectivity(
     # LinkedIn: a Page token has no member profile to read, so the
     # provider checks it on the Pages it administers instead.
     if provider == "linkedin":
-        from app.integrations.providers.linkedin import check_linkedin_connectivity
+        from app.integrations.providers.linkedin import \
+            check_linkedin_connectivity
 
         return await check_linkedin_connectivity(token, extra, name)
 
@@ -262,9 +255,7 @@ async def test_provider_connectivity(
             return {"status": "error", "message": "Missing API key"}
         try:
             async with egress_client(timeout=CONNECTIVITY_TIMEOUT) as client:
-                resp = await client.get(
-                    "https://api.shodan.io/api-info", params={"key": api_key}
-                )
+                resp = await client.get("https://api.shodan.io/api-info", params={"key": api_key})
             if resp.status_code == 200:
                 return {"status": "ok", "message": f"{name} is connected and responding"}
             if resp.status_code in (401, 403):
@@ -458,10 +449,8 @@ async def test_provider_connectivity(
     # network) still proves the key authenticated, so it needs a custom branch
     # instead of the 200-only checks table.
     if provider == "crowdsec":
-        from app.integrations.providers.crowdsec import (
-            validate_cti_key,
-            validate_service_key,
-        )
+        from app.integrations.providers.crowdsec import (validate_cti_key,
+                                                         validate_service_key)
 
         cti_key = (token or "").strip()
         service_key = (extra.get("service_api_key") or "").strip()
@@ -476,16 +465,11 @@ async def test_provider_connectivity(
                 if not await validate_cti_key(cti_key, timeout=CONNECTIVITY_TIMEOUT):
                     return {
                         "status": "error",
-                        "message": (
-                            "CTI API authentication failed - the CTI API key "
-                            "may be invalid or revoked"
-                        ),
+                        "message": ("CTI API authentication failed - the CTI API key may be invalid or revoked"),
                     }
                 validated.append("CTI API")
             if service_key:
-                if not await validate_service_key(
-                    service_key, timeout=CONNECTIVITY_TIMEOUT
-                ):
+                if not await validate_service_key(service_key, timeout=CONNECTIVITY_TIMEOUT):
                     return {
                         "status": "error",
                         "message": (
@@ -514,7 +498,8 @@ async def test_provider_connectivity(
     elif provider == "odoo":
         # The server version, the signed-in user and the companies it sees.
         from app.integrations.providers.odoo import OdooCredential
-        from app.integrations.providers.odoo import validate_connection as odoo_validate
+        from app.integrations.providers.odoo import \
+            validate_connection as odoo_validate
 
         ok, message = await odoo_validate(
             OdooCredential.build(
@@ -586,7 +571,8 @@ async def test_provider_connectivity(
             {"Authorization": f"ApiToken {token}"},
         )
     elif provider == "okta":
-        from app.integrations.providers.okta import build_okta_headers, okta_org_url
+        from app.integrations.providers.okta import (build_okta_headers,
+                                                     okta_org_url)
 
         org_url = okta_org_url(extra.get("base_url", ""))
         if not org_url:
@@ -594,7 +580,9 @@ async def test_provider_connectivity(
         # The token's own user: proves the org URL and the SSWS token.
         checks["okta"] = (f"{org_url}/api/v1/users/me", build_okta_headers(token or ""))
     elif provider == "snyk":
-        from app.integrations.providers.snyk import REST_VERSION, build_snyk_headers, snyk_base_url
+        from app.integrations.providers.snyk import (REST_VERSION,
+                                                     build_snyk_headers,
+                                                     snyk_base_url)
 
         # The orgs the token reaches: proves the token and the regional host.
         checks["snyk"] = (
@@ -602,7 +590,8 @@ async def test_provider_connectivity(
             build_snyk_headers(token or "", json_api=True),
         )
     elif provider == "runzero":
-        from app.integrations.providers.runzero import build_runzero_headers, runzero_base_url
+        from app.integrations.providers.runzero import (build_runzero_headers,
+                                                        runzero_base_url)
 
         # The organization the token belongs to: proves the token and the console URL.
         checks["runzero"] = (
@@ -612,7 +601,8 @@ async def test_provider_connectivity(
     elif provider == "prisma_cloud":
         # Log in with the access key, then list the cloud account names: proves
         # the key, its role and the stack's API URL (a JWT, so no static check).
-        from app.integrations.providers.prisma_cloud import validate_connection as prisma_validate
+        from app.integrations.providers.prisma_cloud import \
+            validate_connection as prisma_validate
 
         ok, message = await prisma_validate(
             str(extra.get("api_url") or ""), str(extra.get("access_key_id") or ""), token or ""
@@ -621,7 +611,8 @@ async def test_provider_connectivity(
     elif provider == "zscaler":
         # A ZIdentity token, then the ZIA activation status and, with a ZPA
         # customer ID, one page of segment groups (a bearer, so no static check).
-        from app.integrations.providers.zscaler import validate_connection as zscaler_validate
+        from app.integrations.providers.zscaler import \
+            validate_connection as zscaler_validate
 
         ok, message = await zscaler_validate(
             str(extra.get("vanity_domain") or ""),
@@ -710,10 +701,7 @@ async def test_provider_connectivity(
         if not all([sub, rg, ws]):
             return {
                 "status": "error",
-                "message": (
-                    "Missing subscription_id, resource_group, or workspace_name "
-                    "in extra config"
-                ),
+                "message": ("Missing subscription_id, resource_group, or workspace_name in extra config"),
             }
         checks["sentinel"] = (
             (
@@ -750,9 +738,7 @@ async def test_provider_connectivity(
         # overridden) public dataset and validates the data format, reporting
         # the loaded release version and object counts.
         from app.integrations.providers.mitre_atlas import (
-            fetch_atlas_dataset,
-            resolve_atlas_source_url,
-        )
+            fetch_atlas_dataset, resolve_atlas_source_url)
 
         source_url = resolve_atlas_source_url((extra.get("source_url") or "").strip())
         index, atlas_err = await fetch_atlas_dataset(source_url)
@@ -769,10 +755,7 @@ async def test_provider_connectivity(
         }
     elif provider == "mitre_attack":
         from app.integrations.providers.mitre_attack import (
-            DEFAULT_SOURCE_URL,
-            index_url,
-            sanitize_source_url,
-        )
+            DEFAULT_SOURCE_URL, index_url, sanitize_source_url)
 
         # ATT&CK is credential-less — verify the STIX data source is reachable
         # by fetching the small collection index (lists domains + versions).
@@ -821,17 +804,14 @@ async def test_provider_connectivity(
         )
     elif provider == "mattermost":
         from app.integrations.providers.mattermost import (
-            build_mattermost_headers,
-            mattermost_api,
-        )
+            build_mattermost_headers, mattermost_api)
 
         api = mattermost_api(str(extra.get("base_url") or ""))
         if api is None:
             return {
                 "status": "error",
                 "message": (
-                    "Missing or invalid base_url (the Mattermost URL, e.g. "
-                    "https://chat.company.com) in extra config"
+                    "Missing or invalid base_url (the Mattermost URL, e.g. https://chat.company.com) in extra config"
                 ),
             }
         # build_mattermost_headers raises on a blank token; this function must not.
@@ -839,11 +819,9 @@ async def test_provider_connectivity(
             return {"status": "error", "message": "Missing access token"}
         checks["mattermost"] = (f"{api}/users/me", build_mattermost_headers(token))
     elif provider == "zendesk":
-        from app.integrations.providers.zendesk import (
-            build_zendesk_headers,
-            zendesk_api,
-            zendesk_subdomain,
-        )
+        from app.integrations.providers.zendesk import (build_zendesk_headers,
+                                                        zendesk_api,
+                                                        zendesk_subdomain)
 
         subdomain = zendesk_subdomain(extra.get("subdomain"))
         email = str(extra.get("email") or "").strip()
@@ -860,7 +838,8 @@ async def test_provider_connectivity(
             build_zendesk_headers(email, token),
         )
     elif provider == "gitlab":
-        from app.integrations.providers.gitlab import build_gitlab_headers, gitlab_api_base
+        from app.integrations.providers.gitlab import (build_gitlab_headers,
+                                                       gitlab_api_base)
 
         api = gitlab_api_base(str(extra.get("base_url") or ""))
         if api is None:
@@ -874,9 +853,7 @@ async def test_provider_connectivity(
         checks["gitlab"] = (f"{api}/user", build_gitlab_headers(token))
     elif provider == "pagerduty":
         from app.integrations.providers.pagerduty import (
-            build_pagerduty_headers,
-            pagerduty_api,
-        )
+            build_pagerduty_headers, pagerduty_api)
 
         if not (token or "").strip():
             return {"status": "error", "message": "Missing API key"}
@@ -886,9 +863,11 @@ async def test_provider_connectivity(
             build_pagerduty_headers(token),
         )
     elif provider == "whatsapp":
-        from app.integrations.providers.whatsapp import GRAPH_API as WHATSAPP_GRAPH_API
+        from app.integrations.providers.whatsapp import \
+            GRAPH_API as WHATSAPP_GRAPH_API
         from app.integrations.providers.whatsapp import whatsapp_headers
-        from app.integrations.providers.whatsapp_gateway import BACKEND_GATEWAY, WHAPI_BASE_URL
+        from app.integrations.providers.whatsapp_gateway import (
+            BACKEND_GATEWAY, WHAPI_BASE_URL)
 
         if not (token or "").strip():
             return {"status": "error", "message": "Missing access token"}
@@ -921,10 +900,8 @@ async def test_provider_connectivity(
             {"session": token, "Accept": "application/json"},
         )
     elif provider == "qradar":
-        from app.integrations.providers.qradar import (
-            build_qradar_headers,
-            qradar_api_base,
-        )
+        from app.integrations.providers.qradar import (build_qradar_headers,
+                                                       qradar_api_base)
 
         base_url = extra.get("base_url", "").rstrip("/")
         if not base_url:
@@ -937,9 +914,7 @@ async def test_provider_connectivity(
         )
     elif provider == "fortisiem":
         from app.integrations.providers.fortisiem import (
-            build_fortisiem_headers,
-            fortisiem_api_base,
-        )
+            build_fortisiem_headers, fortisiem_api_base)
 
         # Strip whitespace too (a pasted " https://host " must behave the same
         # here as in the runtime token assembly, which trims it).
@@ -954,18 +929,14 @@ async def test_provider_connectivity(
         # probe (200 = ok, 401 = auth failed).
         checks["fortisiem"] = (
             f"{fortisiem_api_base(base_url)}/watchlist/cnt",
-            build_fortisiem_headers(
-                (extra.get("organization") or "").strip(), username, token
-            ),
+            build_fortisiem_headers((extra.get("organization") or "").strip(), username, token),
         )
     elif provider == "xsoar":
         # Cortex XSOAR needs version-aware headers (API key + optional
         # x-xdr-auth-id / advanced-key hashing) and a POST body, so handle it
         # inline rather than via the simple GET `checks` table.
-        from app.integrations.providers.xsoar import (
-            build_xsoar_headers,
-            xsoar_api_base,
-        )
+        from app.integrations.providers.xsoar import (build_xsoar_headers,
+                                                      xsoar_api_base)
 
         base_url = extra.get("base_url", "").rstrip("/")
         if not base_url:
@@ -1000,7 +971,8 @@ async def test_provider_connectivity(
     elif provider == "xdr":
         # Cortex XDR uses the Cortex platform auth (API key + x-xdr-auth-id,
         # standard/advanced) and a request_data POST body, so handle it inline.
-        from app.integrations.providers.xdr import build_xdr_headers, xdr_api_base
+        from app.integrations.providers.xdr import (build_xdr_headers,
+                                                    xdr_api_base)
 
         base_url = extra.get("base_url", "").rstrip("/")
         if not base_url:
@@ -1037,16 +1009,16 @@ async def test_provider_connectivity(
         # The credential is the provider's compound token (environment, account,
         # OAuth access token or JWT Grant key material): its validate_connection
         # reads /oauth/userinfo for the account's base URI, then the account.
-        from app.integrations.providers.docusign import (
-            validate_connection as docusign_validate,
-        )
+        from app.integrations.providers.docusign import \
+            validate_connection as docusign_validate
 
         ok, message = await docusign_validate(token)
         return {"status": "ok" if ok else "error", "message": message}
     elif provider == "pennylane":
         # GET /me names the company and the token's scopes; a firm token names
         # its company in the optional company_id field (X-Company-Id).
-        from app.integrations.providers.pennylane import validate_connection as pennylane_validate
+        from app.integrations.providers.pennylane import \
+            validate_connection as pennylane_validate
 
         company_id = str(extra.get("company_id") or "").strip()
         credential = f"{company_id}||{token or ''}" if company_id else (token or "")
@@ -1056,9 +1028,8 @@ async def test_provider_connectivity(
         # The credential is the provider's compound token (account, mode and
         # the M2M or TBA material): its validate_connection mints the token
         # (M2M) and runs one SuiteQL query over the subsidiaries.
-        from app.integrations.providers.netsuite import (
-            validate_connection as netsuite_validate,
-        )
+        from app.integrations.providers.netsuite import \
+            validate_connection as netsuite_validate
 
         ok, message = await netsuite_validate(token)
         return {"status": "ok" if ok else "error", "message": message}
@@ -1066,21 +1037,25 @@ async def test_provider_connectivity(
         # Ashby uses HTTP Basic auth (the key as username) and POST-only RPC
         # endpoints. apiKey.info names the key and its permissions; a key that
         # lacks "API Keys Read" is still told apart from a rejected one.
-        from app.integrations.providers.ashby import validate_connection as ashby_validate
+        from app.integrations.providers.ashby import \
+            validate_connection as ashby_validate
 
         ok, message = await ashby_validate(token)
         return {"status": "ok" if ok else "error", "message": message}
     elif provider == "quotapath":
         # A read of the users list through the provider's own client.
-        from app.integrations.providers.quotapath import validate_connection as quotapath_validate
+        from app.integrations.providers.quotapath import \
+            validate_connection as quotapath_validate
 
         ok, message = await quotapath_validate(token or "")
         return {"status": "ok" if ok else "error", "message": message}
     elif provider == "wordsmith":
         # GET /me through the provider's own client: the region host, the
         # rate limiter and Wordsmith's error_code reading are the runtime's.
-        from app.integrations.providers.wordsmith import resolve_base_url as wordsmith_base_url
-        from app.integrations.providers.wordsmith import validate_connection as wordsmith_validate
+        from app.integrations.providers.wordsmith import \
+            resolve_base_url as wordsmith_base_url
+        from app.integrations.providers.wordsmith import \
+            validate_connection as wordsmith_validate
 
         region = (extra.get("region") or "").strip()
         credential = token or ""
@@ -1092,9 +1067,8 @@ async def test_provider_connectivity(
         # Delegate to the provider's own validate_connection so the test shares
         # the runtime credential handling (incl. stripping) and its 401/403
         # guidance, instead of reaching into a private header helper.
-        from app.integrations.providers.hackerone import (
-            validate_connection as hackerone_validate,
-        )
+        from app.integrations.providers.hackerone import \
+            validate_connection as hackerone_validate
 
         api_username = (extra.get("api_username") or "").strip()
         ok, message = await hackerone_validate(api_username, token)
@@ -1104,9 +1078,8 @@ async def test_provider_connectivity(
         # URI path, keyed by the API key). Delegate to the provider's own
         # validate_connection so the test shares the runtime signing helper
         # and its 401/403 guidance.
-        from app.integrations.providers.domaintools import (
-            validate_connection as domaintools_validate,
-        )
+        from app.integrations.providers.domaintools import \
+            validate_connection as domaintools_validate
 
         api_username = (extra.get("api_username") or "").strip()
         ok, message = await domaintools_validate(api_username, token)
@@ -1116,9 +1089,8 @@ async def test_provider_connectivity(
         # Delegate to the provider's own validate_connection so the test shares
         # the runtime credential handling (stripping, 1-record GIR probe) and
         # its 401/403 guidance.
-        from app.integrations.providers.intel471 import (
-            validate_connection as intel471_validate,
-        )
+        from app.integrations.providers.intel471 import \
+            validate_connection as intel471_validate
 
         api_username = (extra.get("api_username") or "").strip()
         ok, message = await intel471_validate(api_username, token)
@@ -1128,18 +1100,15 @@ async def test_provider_connectivity(
         # Delegate to the provider's own validate_connection so the test shares
         # the runtime credential handling (stripping, minimal SIEM probe) and
         # its 401/403/429 guidance.
-        from app.integrations.providers.proofpoint import (
-            validate_connection as proofpoint_validate,
-        )
+        from app.integrations.providers.proofpoint import \
+            validate_connection as proofpoint_validate
 
         principal = (extra.get("principal") or "").strip()
         ok, message = await proofpoint_validate(principal, token)
         return {"status": "ok" if ok else "error", "message": message}
     elif provider == "tenable":
-        from app.integrations.providers.tenable import (
-            build_tenable_headers,
-            tenable_api_base,
-        )
+        from app.integrations.providers.tenable import (build_tenable_headers,
+                                                        tenable_api_base)
 
         access_key = (extra.get("access_key") or "").strip()
         if not access_key:
@@ -1153,9 +1122,7 @@ async def test_provider_connectivity(
         )
     elif provider == "infoblox":
         from app.integrations.providers.infoblox import (
-            build_infoblox_headers,
-            infoblox_api_base,
-        )
+            build_infoblox_headers, infoblox_api_base)
 
         # Infoblox CSP authenticates with the API key in the Authorization header
         # using the "Token" prefix (not Bearer); a cheap GET of the IPAM IP
@@ -1166,19 +1133,14 @@ async def test_provider_connectivity(
             build_infoblox_headers(token),
         )
     elif provider == "misp":
-        from app.integrations.providers.misp import (
-            build_misp_headers,
-            misp_api_base,
-        )
+        from app.integrations.providers.misp import (build_misp_headers,
+                                                     misp_api_base)
 
         base_url = misp_api_base(extra.get("base_url", ""))
         if not base_url:
             return {
                 "status": "error",
-                "message": (
-                    "Missing base_url (MISP instance URL, e.g. "
-                    "https://misp.company.com) in extra config"
-                ),
+                "message": ("Missing base_url (MISP instance URL, e.g. https://misp.company.com) in extra config"),
             }
         # Strip + validate the key before building the header so a blank
         # credential surfaces as a clear configuration error (MISP sends the
@@ -1200,8 +1162,7 @@ async def test_provider_connectivity(
             return {
                 "status": "error",
                 "message": (
-                    "Missing base_url (TheHive instance URL, e.g. "
-                    "https://thehive.company.com) in extra config"
+                    "Missing base_url (TheHive instance URL, e.g. https://thehive.company.com) in extra config"
                 ),
             }
         thehive_key = (token or "").strip()
@@ -1229,9 +1190,8 @@ async def test_provider_connectivity(
         except httpx.HTTPError:
             return {"status": "error", "message": f"{name} connection failed"}
     elif provider == "databricks":
-        from app.integrations.providers.databricks import (
-            validate_connection as validate_databricks,
-        )
+        from app.integrations.providers.databricks import \
+            validate_connection as validate_databricks
 
         # Databricks authenticates either with a personal access token (Bearer)
         # or, when a service principal client ID is configured, with an OAuth
@@ -1259,17 +1219,13 @@ async def test_provider_connectivity(
         # not merely that something answers 200; with an API token it also
         # says whom the token acts as. describe_connectivity never raises and
         # words every failure itself.
-        ok, message = await XtmHubIntegration().describe_connectivity(
-            extra.get("base_url"), token or ""
-        )
+        ok, message = await XtmHubIntegration().describe_connectivity(extra.get("base_url"), token or "")
         return {"status": "ok" if ok else "error", "message": message}
     elif provider == "supabase":
-        from app.integrations.providers.supabase import (
-            validate_connection as validate_supabase,
-        )
-        from app.integrations.providers.supabase import (
-            validate_database as validate_supabase_database,
-        )
+        from app.integrations.providers.supabase import \
+            validate_connection as validate_supabase
+        from app.integrations.providers.supabase import \
+            validate_database as validate_supabase_database
 
         # A custom branch, not the 200-only checks table: with a project ref
         # configured the token must reach THAT project (every tool is
@@ -1284,7 +1240,8 @@ async def test_provider_connectivity(
             message = f"{message}; {db_message}"
         return {"status": "ok" if ok and db_ok else "error", "message": message}
     elif provider == "onepassword":
-        from app.integrations.providers.onepassword import OnePasswordIntegration
+        from app.integrations.providers.onepassword import \
+            OnePasswordIntegration
 
         # Three independent bearer-token surfaces (Connect server, Events
         # Reporting API, SCIM bridge). describe_connectivity tests every
@@ -1299,11 +1256,7 @@ async def test_provider_connectivity(
         events_token = (extra.get("events_api_key") or "").strip()
         scim_url = (extra.get("scim_base_url") or "").strip().rstrip("/")
         scim_token = (extra.get("scim_api_key") or "").strip()
-        if (
-            not (connect_url and connect_token)
-            and not events_token
-            and not (scim_url and scim_token)
-        ):
+        if not (connect_url and connect_token) and not events_token and not (scim_url and scim_token):
             return {
                 "status": "error",
                 "message": (
@@ -1330,41 +1283,31 @@ async def test_provider_connectivity(
         except httpx.HTTPError:
             return {"status": "error", "message": f"{name} connection failed"}
     elif provider == "rapid7":
-        from app.integrations.providers.rapid7 import (
-            build_rapid7_headers,
-            rapid7_api_base,
-        )
+        from app.integrations.providers.rapid7 import (build_rapid7_headers,
+                                                       rapid7_api_base)
 
         # Rapid7 authenticates with the API key in the X-Api-Key header;
         # GET /validate confirms the key (and the region base URL).
-        base_url = (
-            extra.get("base_url") or "https://us.api.insight.rapid7.com"
-        ).strip()
+        base_url = (extra.get("base_url") or "https://us.api.insight.rapid7.com").strip()
         checks["rapid7"] = (
             f"{rapid7_api_base(base_url)}/validate",
             build_rapid7_headers(token),
         )
     elif provider == "recorded_future":
         from app.integrations.providers.recorded_future import (
-            build_rf_headers,
-            rf_api_base,
-        )
+            build_rf_headers, rf_api_base)
 
         # Recorded Future authenticates with the API token in the X-RFToken
         # header; the IP risk-rule catalog is a lightweight authenticated GET
         # that needs only basic Connect API access.
-        base_url = (
-            extra.get("base_url") or "https://api.recordedfuture.com"
-        ).strip()
+        base_url = (extra.get("base_url") or "https://api.recordedfuture.com").strip()
         checks["recorded_future"] = (
             f"{rf_api_base(base_url)}/v2/ip/riskrules",
             build_rf_headers(token),
         )
     elif provider == "sekoia":
-        from app.integrations.providers.sekoia import (
-            build_sekoia_headers,
-            sekoia_api_base,
-        )
+        from app.integrations.providers.sekoia import (build_sekoia_headers,
+                                                       sekoia_api_base)
 
         # Sekoia.io authenticates with the API key as a Bearer token;
         # GET /v1/auth/validate is the vendor's cheap authenticated probe
@@ -1392,10 +1335,8 @@ async def test_provider_connectivity(
             build_vulncheck_headers(token),
         )
     elif provider == "sublime":
-        from app.integrations.providers.sublime import (
-            build_sublime_headers,
-            sublime_api_base,
-        )
+        from app.integrations.providers.sublime import (build_sublime_headers,
+                                                        sublime_api_base)
 
         # Sublime authenticates with the API key as a Bearer token;
         # GET /v0/rules?limit=1 is a cheap authenticated read (validates the
@@ -1404,9 +1345,7 @@ async def test_provider_connectivity(
         # tokens and this function must never raise.
         if not (token or "").strip():
             return {"status": "error", "message": "Missing API key"}
-        base_url = (
-            extra.get("base_url") or "https://platform.sublime.security"
-        ).strip()
+        base_url = (extra.get("base_url") or "https://platform.sublime.security").strip()
         checks["sublime"] = (
             f"{sublime_api_base(base_url)}/v0/rules?limit=1",
             build_sublime_headers(token),
@@ -1425,9 +1364,7 @@ async def test_provider_connectivity(
         )
     elif provider == "flashpoint":
         from app.integrations.providers.flashpoint import (
-            build_flashpoint_headers,
-            flashpoint_api_base,
-        )
+            build_flashpoint_headers, flashpoint_api_base)
 
         # Flashpoint authenticates with the API token as a Bearer token; a
         # size-1 indicators query is the vendor's own connectivity probe
@@ -1443,7 +1380,8 @@ async def test_provider_connectivity(
             build_flashpoint_headers(token),
         )
     elif provider == "virustotal":
-        from app.integrations.providers.virustotal import VT_API, build_vt_headers
+        from app.integrations.providers.virustotal import (VT_API,
+                                                           build_vt_headers)
 
         # VirusTotal authenticates with the API key in the x-apikey header;
         # the popular-threat-categories catalog is a lightweight authenticated
@@ -1465,10 +1403,8 @@ async def test_provider_connectivity(
             build_gti_headers(token),
         )
     elif provider == "qualys":
-        from app.integrations.providers.qualys import (
-            build_qualys_headers,
-            qualys_api_base,
-        )
+        from app.integrations.providers.qualys import (build_qualys_headers,
+                                                       qualys_api_base)
 
         username = (extra.get("username") or "").strip()
         if not username:
@@ -1481,15 +1417,12 @@ async def test_provider_connectivity(
         # is a cheap, universally-permitted authenticated probe (200 = ok,
         # 401 = auth failed). build_qualys_headers adds the mandatory header.
         checks["qualys"] = (
-            f"{qualys_api_base(base_url)}/api/2.0/fo/knowledge_base/vuln/"
-            "?action=list&ids=0&details=None",
+            f"{qualys_api_base(base_url)}/api/2.0/fo/knowledge_base/vuln/?action=list&ids=0&details=None",
             build_qualys_headers(username, token),
         )
     elif provider == "anomali":
-        from app.integrations.providers.anomali import (
-            anomali_api_base,
-            build_anomali_headers,
-        )
+        from app.integrations.providers.anomali import (anomali_api_base,
+                                                        build_anomali_headers)
 
         username = (extra.get("username") or "").strip()
         if not username:
@@ -1510,9 +1443,7 @@ async def test_provider_connectivity(
         )
     elif provider == "socradar":
         from app.integrations.providers.socradar import (
-            build_socradar_headers,
-            socradar_api_base,
-        )
+            build_socradar_headers, socradar_api_base)
 
         socradar_company_id = str(extra.get("company_id") or "").strip()
         if not socradar_company_id:
@@ -1529,9 +1460,7 @@ async def test_provider_connectivity(
         # (200 = ok, 401 = bad key, 404 = wrong company ID). The Company ID
         # is user-controlled extra_config, so it is percent-encoded before
         # being interpolated into the path.
-        base_url = (
-            extra.get("base_url") or "https://platform.socradar.com/api"
-        ).strip()
+        base_url = (extra.get("base_url") or "https://platform.socradar.com/api").strip()
         checks["socradar"] = (
             f"{socradar_api_base(base_url)}"
             f"/company/{quote(socradar_company_id, safe='')}"
@@ -1540,10 +1469,8 @@ async def test_provider_connectivity(
         )
     elif provider == "doppel":
         from app.integrations.providers.doppel import (
-            build_doppel_headers,
-            doppel_api_base,
-            validate_doppel_v2_connection,
-        )
+            build_doppel_headers, doppel_api_base,
+            validate_doppel_v2_connection)
 
         base_url = (extra.get("base_url") or "").strip()
         client_id = (extra.get("client_id") or "").strip()
@@ -1552,9 +1479,7 @@ async def test_provider_connectivity(
             # V2 mode (OAuth client credentials): delegate to the provider's
             # own validation so the test shares the runtime token-exchange
             # path (POST /oauth/token + a 1-record /v2/alerts probe).
-            ok, message = await validate_doppel_v2_connection(
-                base_url, client_id, client_secret
-            )
+            ok, message = await validate_doppel_v2_connection(base_url, client_id, client_secret)
             return {"status": "ok" if ok else "error", "message": message}
         # Strip + validate the key before building the headers so a blank
         # credential surfaces as a clear configuration error instead of the
@@ -1564,8 +1489,7 @@ async def test_provider_connectivity(
             return {
                 "status": "error",
                 "message": (
-                    "Missing credentials - set either the V1 organization "
-                    "API key or a V2 client_id + client_secret"
+                    "Missing credentials - set either the V1 organization API key or a V2 client_id + client_secret"
                 ),
             }
         # V1: Doppel authenticates with the x-api-key (+ optional
@@ -1582,9 +1506,7 @@ async def test_provider_connectivity(
         )
     elif provider == "sumologic":
         from app.integrations.providers.sumologic import (
-            build_sumologic_headers,
-            sumologic_api_base,
-        )
+            build_sumologic_headers, sumologic_api_base)
 
         access_id = (extra.get("access_id") or "").strip()
         if not access_id:
@@ -1599,18 +1521,13 @@ async def test_provider_connectivity(
         )
     elif provider == "servicenow":
         from app.integrations.providers.servicenow import (
-            build_servicenow_headers,
-            servicenow_api_base,
-        )
+            build_servicenow_headers, servicenow_api_base)
 
         base_url = servicenow_api_base(extra.get("base_url", ""))
         if not base_url:
             return {
                 "status": "error",
-                "message": (
-                    "Missing base_url (instance URL, e.g. "
-                    "https://acme.service-now.com) in extra config"
-                ),
+                "message": ("Missing base_url (instance URL, e.g. https://acme.service-now.com) in extra config"),
             }
         username = (extra.get("username") or "").strip()
         if not username:
@@ -1623,9 +1540,7 @@ async def test_provider_connectivity(
         )
     elif provider == "logrhythm":
         from app.integrations.providers.logrhythm import (
-            build_logrhythm_headers,
-            logrhythm_api_base,
-        )
+            build_logrhythm_headers, logrhythm_api_base)
 
         base_url = (extra.get("base_url") or "").strip()
         if not base_url:
@@ -1649,9 +1564,7 @@ async def test_provider_connectivity(
         )
     elif provider == "abuseipdb":
         from app.integrations.providers.abuseipdb import (
-            ABUSEIPDB_API,
-            build_abuseipdb_headers,
-        )
+            ABUSEIPDB_API, build_abuseipdb_headers)
 
         # AbuseIPDB authenticates with the API key in the `Key` header; a
         # single-IP /check lookup (8.8.8.8) is a cheap authenticated probe
@@ -1664,11 +1577,9 @@ async def test_provider_connectivity(
             build_abuseipdb_headers(api_key),
         )
     elif provider == "censys":
-        from app.integrations.providers.censys import (
-            CENSYS_API,
-            build_censys_headers,
-            parse_censys_token,
-        )
+        from app.integrations.providers.censys import (CENSYS_API,
+                                                       build_censys_headers,
+                                                       parse_censys_token)
 
         # Censys Platform API v3: the personal access token as a bearer; the
         # caller's credits are a free authenticated read (no credit spent).
@@ -1690,9 +1601,7 @@ async def test_provider_connectivity(
         checks["flow"] = (f"{flow_base}/api/v1/me", flow_headers(flow_token))
     elif provider == "cloudflare":
         from app.integrations.providers.cloudflare import (
-            CLOUDFLARE_API,
-            build_cloudflare_headers,
-        )
+            CLOUDFLARE_API, build_cloudflare_headers)
 
         # Cloudflare API v4: the API token as a bearer; /user/tokens/verify is the
         # documented check of a token, whatever its permissions.
@@ -1704,10 +1613,8 @@ async def test_provider_connectivity(
             build_cloudflare_headers(cloudflare_token),
         )
     elif provider == "urlscan":
-        from app.integrations.providers.urlscan import (
-            URLSCAN_BASE,
-            build_urlscan_headers,
-        )
+        from app.integrations.providers.urlscan import (URLSCAN_BASE,
+                                                        build_urlscan_headers)
 
         # urlscan.io authenticates with the API key in the `API-Key` header;
         # GET /user/quotas/ is the documented lightweight probe. It answers
@@ -1721,10 +1628,8 @@ async def test_provider_connectivity(
             build_urlscan_headers(api_key),
         )
     elif provider == "abusech":
-        from app.integrations.providers.abusech import (
-            URLHAUS_API,
-            build_abusech_headers,
-        )
+        from app.integrations.providers.abusech import (URLHAUS_API,
+                                                        build_abusech_headers)
 
         # abuse.ch authenticates every API with the Auth-Key header (one key
         # for MalwareBazaar, URLhaus, and ThreatFox); a 1-entry URLhaus
@@ -1734,10 +1639,7 @@ async def test_provider_connectivity(
         if not auth_key:
             return {
                 "status": "error",
-                "message": (
-                    "Missing API key - paste your free abuse.ch Auth-Key "
-                    "from auth.abuse.ch"
-                ),
+                "message": ("Missing API key - paste your free abuse.ch Auth-Key from auth.abuse.ch"),
             }
         checks["abusech"] = (
             f"{URLHAUS_API}/urls/recent/limit/1/",
@@ -1745,9 +1647,7 @@ async def test_provider_connectivity(
         )
     elif provider == "ransomware_live":
         from app.integrations.providers.ransomware_live import (
-            build_ransomlive_headers,
-            ransomlive_status_url,
-        )
+            build_ransomlive_headers, ransomlive_status_url)
 
         # Ransomware.live is dual-tier: a real key probes the PRO /validate
         # endpoint (X-API-KEY); the free tier probes the unauthenticated v2
@@ -1770,9 +1670,7 @@ async def test_provider_connectivity(
         )
     elif provider == "vuln_intel":
         from app.integrations.providers.vuln_intel import (
-            build_vulnintel_headers,
-            vulnintel_status_url,
-        )
+            build_vulnintel_headers, vulnintel_status_url)
 
         # Vulnerability Intelligence is dual-tier: a real NVD API key probes
         # the NVD CVE API (apiKey header, 1-result page - validates the key);
@@ -1796,18 +1694,15 @@ async def test_provider_connectivity(
             build_vulnintel_headers(token),
         )
     elif provider == "splunk":
-        from app.integrations.providers.splunk import (
-            build_splunk_headers,
-            splunk_api_base,
-        )
+        from app.integrations.providers.splunk import (build_splunk_headers,
+                                                       splunk_api_base)
 
         base_url = splunk_api_base(extra.get("base_url", ""))
         if not base_url:
             return {
                 "status": "error",
                 "message": (
-                    "Missing base_url (management endpoint, e.g. "
-                    "https://splunk.example.com:8089) in extra config"
+                    "Missing base_url (management endpoint, e.g. https://splunk.example.com:8089) in extra config"
                 ),
             }
         # Strip + validate the secret before building the auth header so a blank

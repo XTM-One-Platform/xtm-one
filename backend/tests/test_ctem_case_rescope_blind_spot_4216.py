@@ -10,7 +10,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_case_rescope as rescope
 from tests.test_ctem_case_rescope_4181 import NOW, ORG, _Db, world
 

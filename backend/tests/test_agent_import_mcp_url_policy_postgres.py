@@ -12,11 +12,8 @@ import io
 import json
 import uuid
 
-import pytest
-from fastapi import HTTPException, Request, UploadFile
-from sqlalchemy import func, select
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
+import pytest
 from app.api.v1 import agents as agents_api
 from app.api.v1.schemas.agent import ImportAgentRequest
 from app.core import security_options
@@ -24,6 +21,8 @@ from app.models.agent import Agent
 from app.models.mcp_server import MCPServer
 from app.models.user import User
 from app.tools.mcp_destinations import REFUSED_DETAIL
+from fastapi import HTTPException, Request, UploadFile
+from sqlalchemy import func, select
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -69,9 +68,17 @@ _ROUTES = {"import": _import_json, "import-file": _import_file}
     ("policy", "server", "detail"),
     [
         ("permissive", {"name": "M", "transport": "sse", "url": "http://169.254.169.254/latest/"}, REFUSED_DETAIL),
-        ("private_networks", {"name": "M", "transport": "streamable_http", "url": "http://[::1]:8080/mcp"}, REFUSED_DETAIL),
+        (
+            "private_networks",
+            {"name": "M", "transport": "streamable_http", "url": "http://[::1]:8080/mcp"},
+            REFUSED_DETAIL,
+        ),
         ("public_only", {"name": "M", "transport": "sse", "url": "http://10.0.0.5/sse"}, REFUSED_DETAIL),
-        ("permissive", {"name": "M", "transport": "sse", "url": "file:///etc/passwd"}, "The MCP server URL must be an http or https URL."),
+        (
+            "permissive",
+            {"name": "M", "transport": "sse", "url": "file:///etc/passwd"},
+            "The MCP server URL must be an http or https URL.",
+        ),
     ],
     ids=["metadata", "loopback-v6", "private-public-only", "file-scheme"],
 )
@@ -105,7 +112,9 @@ async def test_an_admitted_or_stdio_mcp_server_imports(route):
             db.add(user)
             await db.commit()
         bundle = _bundle({"name": "Private", "transport": "sse", "url": "http://10.0.0.5:8080/sse"})
-        bundle["mcp_servers"].append({"name": "Local", "transport": "stdio", "command": "npx", "url": "http://127.0.0.1/"})
+        bundle["mcp_servers"].append(
+            {"name": "Local", "transport": "stdio", "command": "npx", "url": "http://127.0.0.1/"}
+        )
         async with scratch.sessions() as db:
             await _ROUTES[route](db, await db.get(User, user.id), bundle)
         async with scratch.sessions() as db:

@@ -19,7 +19,6 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-
 from app.api.v1.channel_bots import _to_response
 
 

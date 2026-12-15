@@ -24,12 +24,11 @@ real-DB harness.
 import uuid
 
 import pytest
-from fastapi import Depends, FastAPI
-from fastapi.testclient import TestClient
-
 from app.api import deps
 from app.core.config import settings
 from app.core.database import get_db
+from fastapi import Depends, FastAPI
+from fastapi.testclient import TestClient
 
 CURRENT = "2099-01-01"
 
@@ -74,9 +73,16 @@ def _patch_platform_accepted(monkeypatch, accepted_version):
     monkeypatch.setattr(ps_helpers, "peek_platform_settings", _peek)
 
 
-def _make_client(monkeypatch, user, *, agentic: bool = True, version: str = CURRENT,
-                 enabled: bool = True, platform_accepted: str | None = None,
-                 exempt: str = ""):
+def _make_client(
+    monkeypatch,
+    user,
+    *,
+    agentic: bool = True,
+    version: str = CURRENT,
+    enabled: bool = True,
+    platform_accepted: str | None = None,
+    exempt: str = "",
+):
     monkeypatch.setattr(settings, "terms_of_use_enabled", enabled)
     monkeypatch.setattr(settings, "terms_of_use_version", version)
     monkeypatch.setattr(settings, "terms_of_use_exempt_emails", exempt)
@@ -116,9 +122,8 @@ def test_pending_platform_blocks_every_user(monkeypatch):
 
 def test_the_refusal_carries_a_code_beside_its_readable_detail(monkeypatch):
     """``code`` for clients that branch; ``detail`` stays the string ``lib/api.ts`` sniffs."""
-    from starlette.exceptions import HTTPException as StarletteHTTPException
-
     from app.main import _log_http_exception
+    from starlette.exceptions import HTTPException as StarletteHTTPException
 
     client = _make_client(monkeypatch, _fake_user(), platform_accepted=None)
     client.app.add_exception_handler(StarletteHTTPException, _log_http_exception)
@@ -236,9 +241,8 @@ def _depends_on(dependant, call) -> bool:
 
 
 def test_every_web_chat_route_goes_through_the_gate():
-    from fastapi.routing import APIRoute
-
     from app.api.v1 import chat_web_stream
+    from fastapi.routing import APIRoute
 
     routes = [r for r in chat_web_stream.router.routes if isinstance(r, APIRoute)]
     assert routes
@@ -251,9 +255,7 @@ def test_pending_platform_blocks_a_web_chat_send(monkeypatch):
 
     client = _make_client(monkeypatch, _fake_user(), platform_accepted=None)
     client.app.include_router(chat_web_stream.router, prefix="/api/v1/web")
-    resp = client.post(
-        "/api/v1/web/chat/messages", json={"content": "hello", "conversation_id": str(uuid.uuid4())}
-    )
+    resp = client.post("/api/v1/web/chat/messages", json={"content": "hello", "conversation_id": str(uuid.uuid4())})
     assert resp.status_code == 403
     assert resp.json()["detail"].startswith("Terms of Use acceptance required")
 
@@ -345,9 +347,7 @@ EXEMPT = " Ops@Vendor.example , second@vendor.example,, "
 
 def test_exempt_email_set_is_trimmed_lowercased_and_drops_blanks(monkeypatch):
     monkeypatch.setattr(settings, "terms_of_use_exempt_emails", EXEMPT)
-    assert settings.terms_of_use_exempt_email_set == frozenset(
-        {"ops@vendor.example", "second@vendor.example"}
-    )
+    assert settings.terms_of_use_exempt_email_set == frozenset({"ops@vendor.example", "second@vendor.example"})
 
 
 @pytest.mark.parametrize(
@@ -374,9 +374,7 @@ def test_nothing_is_exempt_by_default(monkeypatch):
 
 
 def test_exempt_user_passes_a_pending_platform(monkeypatch):
-    client = _make_client(
-        monkeypatch, _fake_user(email="ops@vendor.example"), platform_accepted=None, exempt=EXEMPT
-    )
+    client = _make_client(monkeypatch, _fake_user(email="ops@vendor.example"), platform_accepted=None, exempt=EXEMPT)
     assert client.get("/protected").status_code == 200
 
 

@@ -17,29 +17,16 @@ import dataclasses
 import logging
 
 import pytest
-
 from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse
 from app.tools import agent_loop as al
-from app.tools.base import (
-    CallableToolExecutor,
-    CompositeToolExecutor,
-    ToolCall,
-    ToolDefinition,
-    build_llm_tool_names,
-    declared_aliases,
-    visible_aliases,
-)
-from app.tools.tool_gating import (
-    _SEARCH_LOADED_LIMIT,
-    _SEARCH_RESULT_LIMIT,
-    CORE_OVERFLOW_GROUP_ID,
-    LOAD_TOOLS_TOOL_NAME,
-    MIN_GATED_BUDGET,
-    ToolGate,
-    build_load_tools_definition,
-    build_tool_gate,
-    group_tools,
-)
+from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                            ToolCall, ToolDefinition, build_llm_tool_names,
+                            declared_aliases, visible_aliases)
+from app.tools.tool_gating import (_SEARCH_LOADED_LIMIT, _SEARCH_RESULT_LIMIT,
+                                   CORE_OVERFLOW_GROUP_ID,
+                                   LOAD_TOOLS_TOOL_NAME, MIN_GATED_BUDGET,
+                                   ToolGate, build_load_tools_definition,
+                                   build_tool_gate, group_tools)
 
 #: The aliases tools declare (``ToolDefinition.aliases``), as the GitHub
 #: provider declares ``list_github_issues`` on ``search_github_issues``.
@@ -257,9 +244,7 @@ def _capped_gate(
     *provider_counts: tuple[str, int],
     core: int = 1,
 ) -> ToolGate:
-    tools: list[ToolDefinition] = [
-        _tool(f"core_{i}", "builtin:knowledge") for i in range(core)
-    ]
+    tools: list[ToolDefinition] = [_tool(f"core_{i}", "builtin:knowledge") for i in range(core)]
     for provider, n in provider_counts:
         tools.extend(_integration_tools(provider, n))
     gate = build_tool_gate(tools, enabled=True, min_tools=1, max_visible=max_visible)
@@ -383,10 +368,7 @@ def test_reloading_a_partial_group_at_capacity_is_a_no_op_not_a_partial_reveal()
     assert _visible_names(gate) == before
 
     text = gate.describe_reveal(again)
-    assert (
-        'No new tools were loaded from "Notion" (integration:notion): '
-        "4 of 20 tool(s) are already loaded" in text
-    )
+    assert 'No new tools were loaded from "Notion" (integration:notion): 4 of 20 tool(s) are already loaded' in text
     assert "`tools` argument" in text
     # No re-listing of the remainder, and no misleading generic reason.
     assert "Not loaded:" not in text
@@ -875,18 +857,13 @@ def test_gate_and_dispatch_resolve_a_name_to_the_same_tool():
     ]
     pairs = build_llm_tool_names([t.name for t in originals])
     visible_defs = [
-        dataclasses.replace(t, name=visible)
-        for t, (_original, visible) in zip(originals, pairs, strict=True)
+        dataclasses.replace(t, name=visible) for t, (_original, visible) in zip(originals, pairs, strict=True)
     ]
     renamed = {visible: original for original, visible in pairs if visible != original}
     aliases = visible_aliases(dict(pairs), declared_aliases(originals))
     name_map = al._ExecutorNameMap(renamed, [t.name for t in visible_defs], aliases=aliases)
-    shared = build_tool_gate(
-        visible_defs, enabled=True, min_tools=1, max_visible=64, resolver=name_map.resolver
-    )
-    standalone = build_tool_gate(
-        visible_defs, enabled=True, min_tools=1, max_visible=64, aliases=aliases
-    )
+    shared = build_tool_gate(visible_defs, enabled=True, min_tools=1, max_visible=64, resolver=name_map.resolver)
+    standalone = build_tool_gate(visible_defs, enabled=True, min_tools=1, max_visible=64, aliases=aliases)
     assert shared is not None and standalone is not None
     # (call name, canonical visible name dispatch executes, gated group or None)
     expectations = [
@@ -905,9 +882,7 @@ def test_gate_and_dispatch_resolve_a_name_to_the_same_tool():
         gate.reveal(["integration:jira", "integration:p", "integration:gh"])
         for name, canonical, group in expectations:
             assert name_map.canonical_visible(name) == canonical, name
-            assert name_map.get(name, name) == (
-                renamed.get(canonical, canonical) if canonical else name
-            ), name
+            assert name_map.get(name, name) == (renamed.get(canonical, canonical) if canonical else name), name
             assert gate.groups_in_use([name]) == ([group] if group else []), name
             result = gate.reveal([], [name])
             assert result.unknown_tools == ([name] if canonical is None else []), name
@@ -1002,13 +977,9 @@ def test_search_is_bounded_and_scoped_and_matches_every_word():
     assert gate.search("   ").not_loaded == []
     assert gate.describe_search(gate.search("   ")) == "Empty `search` ignored."
     # Punctuation in the query is a separator, never a miss.
-    assert [n for n, _g in gate.search("Repository, CREATE.").not_loaded] == [
-        "github_create_issue"
-    ]
+    assert [n for n, _g in gate.search("Repository, CREATE.").not_loaded] == ["github_create_issue"]
     assert gate.search(", . ;").not_loaded == []
-    assert gate.describe_search(gate.search(", . ;")).startswith(
-        'No not-loaded tool matches ", . ;"'
-    )
+    assert gate.describe_search(gate.search(", . ;")).startswith('No not-loaded tool matches ", . ;"')
 
 
 def test_search_scoped_to_unknown_groups_searches_nothing():
@@ -1093,9 +1064,7 @@ def test_search_ranks_every_match_before_cutting_to_the_limit():
     assert result.not_loaded[0] == ("github_tool_hi", "integration:github")
     # Same rank -> catalogue order (group order, then declaration), exactly as
     # ``ToolGroup.ranked`` orders a partial reveal.
-    assert [n for n, _g in result.not_loaded[1:]] == [
-        f"notion_tool_{i}" for i in range(_SEARCH_RESULT_LIMIT - 1)
-    ]
+    assert [n for n, _g in result.not_loaded[1:]] == [f"notion_tool_{i}" for i in range(_SEARCH_RESULT_LIMIT - 1)]
     text = gate.describe_search(result)
     assert text.index("github_tool_hi") < text.index("notion_tool_0")
     assert f"({_SEARCH_RESULT_LIMIT} of 66)" in text
@@ -1163,8 +1132,7 @@ def test_search_names_the_always_on_tools_it_matches():
     assert result.loaded_total == 2
     assert result.not_loaded == [] and result.not_loaded_total == 0
     assert gate.describe_search(result) == (
-        'No not-loaded tool matches "workset". '
-        "Already loaded (call directly): workset_add_item, workset_seal."
+        'No not-loaded tool matches "workset". Already loaded (call directly): workset_add_item, workset_seal.'
     )
     assert [t.name for t in gate.visible_tools()] == visible, "read-only"
 
@@ -1356,18 +1324,14 @@ async def test_load_tools_reveals_group_then_tool_executes(_quiet_langfuse):
                 content="",
                 model="stub",
                 stop_reason="tool_calls",
-                tool_calls=[
-                    ToolCall(id="c2", name="notion_tool_3", arguments={"q": "x"})
-                ],
+                tool_calls=[ToolCall(id="c2", name="notion_tool_3", arguments={"q": "x"})],
             ),
             # Iteration 3: final answer.
             ChatResponse(content="Found it.", model="stub"),
         ]
     )
 
-    messages: list[ChatMessage] = [
-        ChatMessage(role="user", content="search my notion")
-    ]
+    messages: list[ChatMessage] = [ChatMessage(role="user", content="search my notion")]
     response = await al.run_agent_loop(
         llm=llm,
         messages=messages,
@@ -1389,10 +1353,7 @@ async def test_load_tools_reveals_group_then_tool_executes(_quiet_langfuse):
     # The conversation carries a tool result for the load_tools call so the
     # provider's tool_call/result pairing stays valid.
     load_results = [
-        m
-        for m in messages
-        if getattr(m, "role", None) == "tool"
-        and getattr(m, "tool_call_id", None) == "c1"
+        m for m in messages if getattr(m, "role", None) == "tool" and getattr(m, "tool_call_id", None) == "c1"
     ]
     assert len(load_results) == 1
     assert "Loaded 18 tool(s)" in load_results[0].content
@@ -1460,20 +1421,14 @@ async def test_visible_tools_never_exceed_provider_max_tools(_quiet_langfuse):
 
     assert llm.offered_tools, "expected at least one chat call"
     offered_counts = [len(o) for o in llm.offered_tools]
-    assert all(c <= 20 for c in offered_counts), (
-        f"visible tool list exceeded max_tools (20): {offered_counts}"
-    )
+    assert all(c <= 20 for c in offered_counts), f"visible tool list exceeded max_tools (20): {offered_counts}"
     # After loading the group the cap is fully used (19 tools + meta = 20).
     assert max(offered_counts) == 20
-    load_result = next(
-        m for m in messages if getattr(m, "tool_call_id", None) == "c1"
-    )
+    load_result = next(m for m in messages if getattr(m, "tool_call_id", None) == "c1")
     assert "Loaded 19 of 30 tool(s)" in load_result.content
     # No tool was truncated away from the run: the legacy notice is gone.
     assert not any(
-        "unavailable this run" in (m.content or "")
-        for m in messages
-        if getattr(m, "role", None) == "system"
+        "unavailable this run" in (m.content or "") for m in messages if getattr(m, "role", None) == "system"
     )
 
 
@@ -1543,9 +1498,7 @@ async def test_provider_cap_never_truncates_the_inventory_when_gating_is_active(
     )
     llm.max_tools = 20
 
-    messages: list[ChatMessage] = [
-        ChatMessage(role="user", content="what is on my calendar next week?")
-    ]
+    messages: list[ChatMessage] = [ChatMessage(role="user", content="what is on my calendar next week?")]
     response = await al.run_agent_loop(
         llm=llm,
         messages=messages,
@@ -1558,9 +1511,7 @@ async def test_provider_cap_never_truncates_the_inventory_when_gating_is_active(
     assert response.content == "done"
     assert executed == ["prov7_tool_3"]
 
-    system_texts = [
-        m.content or "" for m in messages if getattr(m, "role", None) == "system"
-    ]
+    system_texts = [m.content or "" for m in messages if getattr(m, "role", None) == "system"]
     catalogue = next(t for t in system_texts if "Available tool groups" in t)
     for i in range(8):
         assert f'"integration:prov{i}"' in catalogue, "every group stays in the catalogue"
@@ -1643,9 +1594,7 @@ async def test_group_called_alongside_load_tools_in_one_response_is_not_the_one_
         stop_reason="tool_calls",
         tool_calls=[
             ToolCall(id="c3a", name="a_tool_0", arguments={}),
-            ToolCall(
-                id="c3b", name=LOAD_TOOLS_TOOL_NAME, arguments={"groups": ["integration:c"]}
-            ),
+            ToolCall(id="c3b", name=LOAD_TOOLS_TOOL_NAME, arguments={"groups": ["integration:c"]}),
         ],
     )
     llm = _ScriptedLLM(
@@ -1695,9 +1644,7 @@ async def test_reordered_name_call_alongside_load_tools_keeps_its_group_loaded(
         stop_reason="tool_calls",
         tool_calls=[
             ToolCall(id="c3a", name="tool_a_0", arguments={}),
-            ToolCall(
-                id="c3b", name=LOAD_TOOLS_TOOL_NAME, arguments={"groups": ["integration:c"]}
-            ),
+            ToolCall(id="c3b", name=LOAD_TOOLS_TOOL_NAME, arguments={"groups": ["integration:c"]}),
         ],
     )
     llm = _ScriptedLLM(
@@ -1737,21 +1684,15 @@ async def test_two_load_tools_in_one_response_never_evict_the_group_in_use(
     reveal (C then becomes the newest); the batch-wide protection set keeps A
     — and the freshly loaded C — safe from the second one, which only gets the
     leftover room (a partial reveal) instead of evicting either."""
-    composite, executed = _executor_with_groups(
-        ("a", 15), ("b", 15), ("c", 15), ("d", 15)
-    )
+    composite, executed = _executor_with_groups(("a", 15), ("b", 15), ("c", 15), ("d", 15))
     mixed = ChatResponse(
         content="",
         model="stub",
         stop_reason="tool_calls",
         tool_calls=[
             ToolCall(id="c3a", name="a_tool_0", arguments={}),
-            ToolCall(
-                id="c3c", name=LOAD_TOOLS_TOOL_NAME, arguments={"groups": ["integration:c"]}
-            ),
-            ToolCall(
-                id="c3d", name=LOAD_TOOLS_TOOL_NAME, arguments={"groups": ["integration:d"]}
-            ),
+            ToolCall(id="c3c", name=LOAD_TOOLS_TOOL_NAME, arguments={"groups": ["integration:c"]}),
+            ToolCall(id="c3d", name=LOAD_TOOLS_TOOL_NAME, arguments={"groups": ["integration:d"]}),
         ],
     )
     llm = _ScriptedLLM(
@@ -1839,9 +1780,7 @@ async def test_collision_suffixed_call_touches_and_protects_its_own_group(
         stop_reason="tool_calls",
         tool_calls=[
             ToolCall(id="c3a", name="a_b_2", arguments={}),
-            ToolCall(
-                id="c3b", name=LOAD_TOOLS_TOOL_NAME, arguments={"groups": ["integration:z"]}
-            ),
+            ToolCall(id="c3b", name=LOAD_TOOLS_TOOL_NAME, arguments={"groups": ["integration:z"]}),
         ],
     )
     llm = _ScriptedLLM(
@@ -1933,9 +1872,7 @@ async def test_non_colliding_sanitised_name_works_on_touch_and_pin_paths(
         stop_reason="tool_calls",
         tool_calls=[
             ToolCall(id="c4a", name="foo_bar", arguments={}),
-            ToolCall(
-                id="c4b", name=LOAD_TOOLS_TOOL_NAME, arguments={"groups": ["integration:r"]}
-            ),
+            ToolCall(id="c4b", name=LOAD_TOOLS_TOOL_NAME, arguments={"groups": ["integration:r"]}),
         ],
     )
     llm = _ScriptedLLM(
@@ -2107,8 +2044,7 @@ async def test_search_for_an_always_on_tool_tells_the_model_to_call_it(_quiet_la
     assert {"workset_add_item", "workset_seal"} <= set(llm.offered_tools[0])
     assert not any(name.startswith("notion_tool_") for name in llm.offered_tools[0])
     assert _tool_result(messages, "c1") == (
-        'No not-loaded tool matches "workset". '
-        "Already loaded (call directly): workset_add_item, workset_seal."
+        'No not-loaded tool matches "workset". Already loaded (call directly): workset_add_item, workset_seal.'
     )
     assert executed == []
 
@@ -2134,9 +2070,7 @@ async def test_reordered_collision_suffixed_call_is_accepted_by_gate_and_dispatc
         stop_reason="tool_calls",
         tool_calls=[
             ToolCall(id="c3a", name="b_a_2", arguments={}),
-            ToolCall(
-                id="c3b", name=LOAD_TOOLS_TOOL_NAME, arguments={"groups": ["integration:z"]}
-            ),
+            ToolCall(id="c3b", name=LOAD_TOOLS_TOOL_NAME, arguments={"groups": ["integration:z"]}),
         ],
     )
     llm = _ScriptedLLM(
@@ -2190,9 +2124,7 @@ async def test_alias_after_a_sanitisation_collision_reaches_the_tool_it_stands_f
         stop_reason="tool_calls",
         tool_calls=[
             ToolCall(id="c3a", name="list_github_issues", arguments={}),
-            ToolCall(
-                id="c3b", name=LOAD_TOOLS_TOOL_NAME, arguments={"groups": ["integration:z"]}
-            ),
+            ToolCall(id="c3b", name=LOAD_TOOLS_TOOL_NAME, arguments={"groups": ["integration:z"]}),
         ],
     )
     llm = _ScriptedLLM(
@@ -2221,9 +2153,9 @@ async def test_alias_after_a_sanitisation_collision_reaches_the_tool_it_stands_f
     assert "search_github_issues_2" in llm.offered_tools[2]
     last = llm.offered_tools[3]
     assert "search_github_issues_2" in last, "the gate protected Y - the group dispatch ran"
-    assert "search_github_issues" not in last and not any(
-        n.startswith("x_tool_") for n in last
-    ), "X, idle, is the one evicted"
+    assert "search_github_issues" not in last and not any(n.startswith("x_tool_") for n in last), (
+        "X, idle, is the one evicted"
+    )
 
 
 @pytest.mark.asyncio
@@ -2246,9 +2178,7 @@ async def test_alias_whose_canonical_is_absent_is_refused_by_gate_and_dispatch_a
         stop_reason="tool_calls",
         tool_calls=[
             ToolCall(id="c2a", name="list_github_issues", arguments={}),
-            ToolCall(
-                id="c2b", name=LOAD_TOOLS_TOOL_NAME, arguments={"groups": ["integration:z"]}
-            ),
+            ToolCall(id="c2b", name=LOAD_TOOLS_TOOL_NAME, arguments={"groups": ["integration:z"]}),
         ],
     )
     llm = _ScriptedLLM(
@@ -2280,8 +2210,7 @@ async def test_alias_whose_canonical_is_absent_is_refused_by_gate_and_dispatch_a
     # And the gate's own by-name path agrees: the alias is unknown to it.
     pairs = build_llm_tool_names([t.name for t in composite.all_tools])
     visible_defs = [
-        dataclasses.replace(t, name=visible)
-        for t, (_original, visible) in zip(composite.all_tools, pairs, strict=True)
+        dataclasses.replace(t, name=visible) for t, (_original, visible) in zip(composite.all_tools, pairs, strict=True)
     ]
     gate = build_tool_gate(
         visible_defs,
@@ -2378,9 +2307,7 @@ async def test_ambiguous_reordered_name_is_refused_by_gate_and_dispatch_alike(
         stop_reason="tool_calls",
         tool_calls=[
             ToolCall(id="c3a", name="y_x_z", arguments={}),
-            ToolCall(
-                id="c3b", name=LOAD_TOOLS_TOOL_NAME, arguments={"groups": ["integration:r"]}
-            ),
+            ToolCall(id="c3b", name=LOAD_TOOLS_TOOL_NAME, arguments={"groups": ["integration:r"]}),
         ],
     )
     llm = _ScriptedLLM(
@@ -2472,9 +2399,7 @@ async def test_exact_core_call_is_not_a_recency_event_for_a_token_equivalent_gat
         stop_reason="tool_calls",
         tool_calls=[
             ToolCall(id="c3a", name=called, arguments={}),
-            ToolCall(
-                id="c3b", name=LOAD_TOOLS_TOOL_NAME, arguments={"groups": ["integration:r"]}
-            ),
+            ToolCall(id="c3b", name=LOAD_TOOLS_TOOL_NAME, arguments={"groups": ["integration:r"]}),
         ],
     )
     llm = _ScriptedLLM(
@@ -2528,9 +2453,7 @@ async def test_name_ambiguous_between_a_core_and_a_gated_tool_is_refused_by_both
         stop_reason="tool_calls",
         tool_calls=[
             ToolCall(id="c3a", name="issues_jira_search", arguments={}),
-            ToolCall(
-                id="c3b", name=LOAD_TOOLS_TOOL_NAME, arguments={"groups": ["integration:r"]}
-            ),
+            ToolCall(id="c3b", name=LOAD_TOOLS_TOOL_NAME, arguments={"groups": ["integration:r"]}),
         ],
     )
     llm = _ScriptedLLM(
@@ -2578,9 +2501,7 @@ async def test_a_64_tool_provider_with_a_large_builtin_suite_keeps_every_tool_re
     core = [
         *(_tool(f"builtin_{i}", f"builtin:suite_{i % 5}") for i in range(62)),
         *(
-            ToolDefinition(
-                name=f"builtin_lo_{i}", description="d", source="builtin:extras", priority=2
-            )
+            ToolDefinition(name=f"builtin_lo_{i}", description="d", source="builtin:extras", priority=2)
             for i in range(8)
         ),
     ]
@@ -2617,9 +2538,7 @@ async def test_a_64_tool_provider_with_a_large_builtin_suite_keeps_every_tool_re
     assert sum(1 for n in first if n.startswith("builtin_")) == 62
     assert not any(n.startswith("builtin_lo_") for n in first), "demoted, not always-on"
     assert LOAD_TOOLS_TOOL_NAME in first
-    catalogue = next(
-        m.content for m in messages if m.role == "system" and "Available tool groups" in m.content
-    )
+    catalogue = next(m.content for m in messages if m.role == "system" and "Available tool groups" in m.content)
     assert f'"{CORE_OVERFLOW_GROUP_ID}"' in catalogue and "builtin_lo_0" in catalogue
     assert "1 of which are free" in catalogue
     assert "Loaded 1 of 20" in _tool_result(messages, "c1")
@@ -2773,17 +2692,11 @@ async def test_iteration_span_reports_none_when_tools_stripped(monkeypatch):
 
     assert len(captured_iter) == 3, "expected three iteration spans"
     # Iterations 0 and 1: tools were sent, so the span lists them.
-    assert captured_iter[0] and any(
-        n.startswith("notion_tool_") for n in captured_iter[0]
-    )
-    assert captured_iter[1] and any(
-        n.startswith("notion_tool_") for n in captured_iter[1]
-    )
+    assert captured_iter[0] and any(n.startswith("notion_tool_") for n in captured_iter[0])
+    assert captured_iter[1] and any(n.startswith("notion_tool_") for n in captured_iter[1])
     # Iteration 2: tools stripped to force a text answer → span must be None,
     # and the LLM is indeed called with no tools on that iteration.
-    assert captured_iter[2] is None, (
-        "stripped iteration must report no available tools"
-    )
+    assert captured_iter[2] is None, "stripped iteration must report no available tools"
     assert llm.offered_tools[2] == []
 
 
@@ -2874,12 +2787,8 @@ async def test_rate_limited_tool_suppressed_for_full_cooldown(_quiet_langfuse):
     # Failure at iteration 0 with _RATE_LIMIT_COOLDOWN_ITERS = 3 → suppressed
     # on iterations 1, 2 and 3 (three full iterations), offered again on 4.
     for it in (1, 2, 3):
-        assert "limited" not in llm.offered_tools[it], (
-            f"iteration {it} must not offer the rate-limited tool"
-        )
-    assert "limited" in llm.offered_tools[4], (
-        "cooldown must expire after _RATE_LIMIT_COOLDOWN_ITERS full iterations"
-    )
+        assert "limited" not in llm.offered_tools[it], f"iteration {it} must not offer the rate-limited tool"
+    assert "limited" in llm.offered_tools[4], "cooldown must expire after _RATE_LIMIT_COOLDOWN_ITERS full iterations"
 
 
 @pytest.mark.asyncio
@@ -2895,9 +2804,7 @@ async def test_rate_limited_tool_suppressed_for_full_cooldown(_quiet_langfuse):
     ],
     ids=["bare-401", "422-permission-shape"],
 )
-async def test_auth_failed_tool_suppressed_for_full_cooldown(
-    _quiet_langfuse, auth_error
-):
+async def test_auth_failed_tool_suppressed_for_full_cooldown(_quiet_langfuse, auth_error):
     """A tool that fails with an auth/permission error must be withheld from
     the LLM for ``_AUTH_FAILURE_COOLDOWN_ITERS`` FULL subsequent iterations —
     the longer window that stops a broken credential from being
@@ -2964,9 +2871,7 @@ async def test_auth_failed_tool_suppressed_for_full_cooldown(
     # Failure at iteration 0 with _AUTH_FAILURE_COOLDOWN_ITERS = N → suppressed
     # on iterations 1..N (N full iterations), offered again on N+1.
     for it in range(1, cooldown + 1):
-        assert "broken" not in llm.offered_tools[it], (
-            f"iteration {it} must not offer the auth-broken tool"
-        )
+        assert "broken" not in llm.offered_tools[it], f"iteration {it} must not offer the auth-broken tool"
     assert "broken" in llm.offered_tools[cooldown + 1], (
         "cooldown must expire after _AUTH_FAILURE_COOLDOWN_ITERS full iterations"
     )
@@ -3072,9 +2977,7 @@ async def test_legacy_path_still_truncates_the_whole_list_to_the_cap(_quiet_lang
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("cap", [0, 1])
-async def test_a_provider_below_the_gated_minimum_gets_no_gate_and_a_capped_wire(
-    _quiet_langfuse, cap: int
-):
+async def test_a_provider_below_the_gated_minimum_gets_no_gate_and_a_capped_wire(_quiet_langfuse, cap: int):
     """Gating ON, but the provider cannot hold ``load_tools`` plus one real
     tool: no gate is built, so the request never carries the meta-tool -
     zero schemas on a zero-tool provider, exactly one on a one-tool provider
@@ -3179,9 +3082,7 @@ async def test_a_sticky_decline_route_re_caps_the_gate(_quiet_langfuse):
 
     assert len(llm.offered_tools[1]) > 20
     assert len(llm.offered_tools[2]) <= 20
-    assert any(
-        m.role == "system" and "accepts at most 20 tool schemas" in (m.content or "") for m in messages
-    )
+    assert any(m.role == "system" and "accepts at most 20 tool schemas" in (m.content or "") for m in messages)
 
 
 @pytest.mark.asyncio

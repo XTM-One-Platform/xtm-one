@@ -26,13 +26,9 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 
+import app.models  # noqa: F401 - registers every table on Base.metadata
 import httpx
 import pytest
-from fastapi import FastAPI
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
-import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.api import deps
 from app.api.v1 import video_public, video_studio
 from app.core.config import settings
@@ -41,10 +37,14 @@ from app.models.audit_log import AuditLog
 from app.models.file_attachment import FileAttachment
 from app.models.group import Group, GroupMember
 from app.models.user import User
-from app.models.video_studio import JOB_FAILED, JOB_READY, VideoProject, VideoPublicLink, VideoRender
+from app.models.video_studio import (JOB_FAILED, JOB_READY, VideoProject,
+                                     VideoPublicLink, VideoRender)
 from app.services.builtin_tools.video_studio import build_video_studio_tools
 from app.services.video_studio import assets, render_retention
 from app.tools.base import ToolCall
+from fastapi import FastAPI
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("video_studio_enabled")]
@@ -222,11 +222,17 @@ async def test_a_shared_video_opens_for_its_grants_and_its_public_link_for_anyon
         # Ada watches and downloads it, and can neither share nor render it.
         async with _client(scratch.sessions, viewer) as client:
             seen = (await client.get(project_url)).json()
-            assert (seen["permission"], seen["can_manage"], seen["owner_name"]) == ("read_only", False, "Samuel Hassine")
+            assert (seen["permission"], seen["can_manage"], seen["owner_name"]) == (
+                "read_only",
+                False,
+                "Samuel Hassine",
+            )
             assert (await client.patch(project_url, json={"shared_user_ids": []})).status_code == 403
             assert (await client.post(f"{project_url}/renders", json={"quality": "draft"})).status_code == 403
             assert (await client.get(f"{project_url}/public-link")).status_code == 403
-            assert (await client.patch(f"/api/v1/video-studio/renders/{render_id}", json={"keep": True})).status_code == 403
+            assert (
+                await client.patch(f"/api/v1/video-studio/renders/{render_id}", json={"keep": True})
+            ).status_code == 403
             token = await client.post(
                 "/api/v1/video-studio/media-token",
                 json={"kind": "render", "id": str(render_id), "asset": "video", "download": True},
@@ -288,7 +294,12 @@ async def test_a_shared_video_opens_for_its_grants_and_its_public_link_for_anyon
             assert opened.status_code == 200, opened.text
             assert (opened.headers["cache-control"], opened.headers["referrer-policy"]) == ("no-store", "no-referrer")
             body = opened.json()
-            assert (body["title"], body["rendered"], body["download"], body["size_bytes"]) == (_TITLE, True, False, None)
+            assert (body["title"], body["rendered"], body["download"], body["size_bytes"]) == (
+                _TITLE,
+                True,
+                False,
+                None,
+            )
             for private in ("user_id", "spec", "owner_name", "shared_user_ids", "permission", "can_manage", "id"):
                 assert private not in body
             assert "Samuel Hassine" not in opened.text and "samuel@filigran.io" not in opened.text
@@ -352,7 +363,9 @@ async def test_a_shared_video_opens_for_its_grants_and_its_public_link_for_anyon
 
         async with scratch.sessions() as db:
             rows = (await db.execute(select(AuditLog).where(AuditLog.entity_id == video_id))).scalars().all()
-            links = sorted((r.details or {}).get("public_link", "") for r in rows if (r.details or {}).get("public_link"))
+            links = sorted(
+                (r.details or {}).get("public_link", "") for r in rows if (r.details or {}).get("public_link")
+            )
             assert links == ["disabled", "download_enabled", "enabled", "regenerated"]
             assert sum(1 for r in rows if (r.details or {}).get("sharing_changed")) >= 6
 
@@ -417,10 +430,14 @@ async def test_a_public_link_charges_every_answer_its_bytes_and_the_share_dialog
         assert [cost for name, cost in charged if name == "video_public_media_bytes"] == [4, len(_MP4), 8]
         async with scratch.sessions() as db:
             rows = (
-                await db.execute(
-                    select(AuditLog).where(AuditLog.entity_id == project.id).order_by(AuditLog.created_at)
+                (
+                    await db.execute(
+                        select(AuditLog).where(AuditLog.entity_id == project.id).order_by(AuditLog.created_at)
+                    )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
         deltas = [
             (row.details["added_users"], row.details["retiered_users"], row.details["removed_users"])
             for row in rows

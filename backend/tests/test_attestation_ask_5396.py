@@ -20,20 +20,13 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services.ctem_card_quality import refuse_low_quality
-from app.services.decision_ask import (
-    ATTESTATION_RECOMMENDATION_MESSAGE,
-    is_attestation,
-    normalize_ask,
-    person_ask_missing,
-    refuse_incomplete_person_ask,
-)
+from app.services.decision_ask import (ATTESTATION_RECOMMENDATION_MESSAGE,
+                                       is_attestation, normalize_ask,
+                                       person_ask_missing,
+                                       refuse_incomplete_person_ask)
 from app.services.work_item_blocked_refs import (
-    ASK_REQUIRED_MESSAGE,
-    ask_is_complete,
-    refuse_needs_human_without_ask,
-)
+    ASK_REQUIRED_MESSAGE, ask_is_complete, refuse_needs_human_without_ask)
 
 _ATTESTATION: dict[str, Any] = {
     "kind": "attestation",

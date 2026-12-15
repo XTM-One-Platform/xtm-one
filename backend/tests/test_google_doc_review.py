@@ -24,16 +24,13 @@ from typing import Any
 
 import httpx
 import pytest
-
 from app.integrations.providers import google
-from app.integrations.providers.google_docs import (
-    DOCS_SCOPE,
-    DRIVE_READONLY_SCOPE,
-    DRIVE_SCOPE,
-    doc_segments,
-    parse_file_id,
-)
-from app.services.integration_read_only import integration_tool_access, withhold_write_tools
+from app.integrations.providers.google_docs import (DOCS_SCOPE,
+                                                    DRIVE_READONLY_SCOPE,
+                                                    DRIVE_SCOPE, doc_segments,
+                                                    parse_file_id)
+from app.services.integration_read_only import (integration_tool_access,
+                                                withhold_write_tools)
 from app.tools.base import CallableToolExecutor, ToolCall, ToolResult
 
 DOC_ID = "1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-xy"
@@ -114,7 +111,11 @@ async def _call(name: str, executor: CallableToolExecutor | None = None, **argum
 
 
 def _run(text: str, start: int, **extra: Any) -> dict:
-    return {"startIndex": start, "endIndex": start + len(text.encode("utf-16-le")) // 2, "textRun": {"content": text, **extra}}
+    return {
+        "startIndex": start,
+        "endIndex": start + len(text.encode("utf-16-le")) // 2,
+        "textRun": {"content": text, **extra},
+    }
 
 
 def _paragraph(*runs: dict, style: str = "NORMAL_TEXT", bullet: dict | None = None) -> dict:
@@ -237,7 +238,17 @@ async def test_a_reply_that_resolved_the_thread_says_so(api):
 async def test_a_quote_found_once_is_commented_on_its_exact_range(api):
     # An emoji before the quote is two UTF-16 code units: the range is in Google's indexes.
     api.on("GET", DOCS, DOC_PATH, _json(_document("Intro \U0001f600 text.", "Revenue grew 40% in Q3.")))
-    api.on("POST", DOCS, BATCH_PATH, _json({"replies": [{"insertComment": {"commentThread": {"commentId": "AAAAnew"}}}], "commentUpdateState": "ALL_SAVED"}))
+    api.on(
+        "POST",
+        DOCS,
+        BATCH_PATH,
+        _json(
+            {
+                "replies": [{"insertComment": {"commentThread": {"commentId": "AAAAnew"}}}],
+                "commentUpdateState": "ALL_SAVED",
+            }
+        ),
+    )
 
     result = await _call("add_google_doc_comment", file_id=DOC_ID, content="Source?", quoted_text="grew 40%")
 
@@ -670,7 +681,9 @@ async def test_an_edit_whose_find_matches_nothing_refuses_the_whole_call(api):
 async def test_an_edit_matching_more_than_its_expected_count_is_refused(api):
     api.on("GET", DOCS, DOC_PATH, _json(_document("Q3 and Q3.", "Q3 again.")))
 
-    result = await _call("edit_google_doc", file_id=DOC_ID, edits=[{"find": "Q3", "replace": "Q4", "expected_count": 2}])
+    result = await _call(
+        "edit_google_doc", file_id=DOC_ID, edits=[{"find": "Q3", "replace": "Q4", "expected_count": 2}]
+    )
 
     assert result.is_error and "REFUSED: 3 matches, more than expected_count=2" in result.content
     assert not api.sent("POST", BATCH_PATH)
@@ -698,7 +711,14 @@ async def test_a_dry_run_shows_each_match_in_context_and_changes_nothing(api):
 @pytest.mark.asyncio
 async def test_edits_are_counted_in_order_and_written_as_suggestions_on_the_counted_revision(api):
     api.on("GET", DOCS, DOC_PATH, _json(_document("Budget: 4.2M.")))
-    api.on("POST", DOCS, BATCH_PATH, _json({"replies": [{"replaceAllText": {"occurrencesChanged": 1}}, {"replaceAllText": {"occurrencesChanged": 1}}]}))
+    api.on(
+        "POST",
+        DOCS,
+        BATCH_PATH,
+        _json(
+            {"replies": [{"replaceAllText": {"occurrencesChanged": 1}}, {"replaceAllText": {"occurrencesChanged": 1}}]}
+        ),
+    )
 
     # The second find only exists once the first edit is applied.
     result = await _call(
@@ -721,7 +741,9 @@ async def test_a_direct_edit_writes_edits(api):
     api.on("GET", DOCS, DOC_PATH, _json(_document("Draft", revision=None)))
     api.on("POST", DOCS, BATCH_PATH, _json({"replies": [{"replaceAllText": {"occurrencesChanged": 1}}]}))
 
-    result = await _call("edit_google_doc", file_id=DOC_ID, edits=[{"find": "Draft", "replace": "Final"}], mode="direct")
+    result = await _call(
+        "edit_google_doc", file_id=DOC_ID, edits=[{"find": "Draft", "replace": "Final"}], mode="direct"
+    )
 
     assert result.content.startswith("Replaced 1 occurrence(s) in 'Q3 plan' directly.")
     assert api.bodies("POST", BATCH_PATH)[0]["writeControl"] == {"writeMode": "EDIT"}
@@ -734,7 +756,16 @@ async def test_an_edit_refused_by_a_newer_revision_says_the_doc_changed(api):
         "POST",
         DOCS,
         BATCH_PATH,
-        _json({"error": {"code": 400, "message": "The required revision ID 'rev-1' does not match the latest revision.", "status": "INVALID_ARGUMENT"}}, 400),
+        _json(
+            {
+                "error": {
+                    "code": 400,
+                    "message": "The required revision ID 'rev-1' does not match the latest revision.",
+                    "status": "INVALID_ARGUMENT",
+                }
+            },
+            400,
+        ),
     )
 
     result = await _call("edit_google_doc", file_id=DOC_ID, edits=[{"find": "Draft", "replace": "Final"}])
@@ -819,7 +850,13 @@ async def test_unreadable_token_scopes_let_the_call_run_and_its_403_name_the_sco
         DRIVE,
         COMMENTS_PATH,
         _json(
-            {"error": {"code": 403, "message": "Request had insufficient authentication scopes.", "errors": [{"reason": "insufficientPermissions"}]}},
+            {
+                "error": {
+                    "code": 403,
+                    "message": "Request had insufficient authentication scopes.",
+                    "errors": [{"reason": "insufficientPermissions"}],
+                }
+            },
             403,
             {"WWW-Authenticate": 'Bearer error="insufficient_scope"'},
         ),
@@ -840,7 +877,10 @@ async def test_a_file_that_is_not_found_or_not_shared(api):
     result = await _call("list_google_doc_comments", file_id=DOC_ID)
 
     assert result.is_error
-    assert f"cannot find file {DOC_ID}" in result.content and "not shared with the connected Google account" in result.content
+    assert (
+        f"cannot find file {DOC_ID}" in result.content
+        and "not shared with the connected Google account" in result.content
+    )
 
 
 @pytest.mark.asyncio
@@ -849,7 +889,16 @@ async def test_no_comment_permission_on_the_file(api):
         "POST",
         DRIVE,
         COMMENTS_PATH,
-        _json({"error": {"code": 403, "message": "The user does not have sufficient permissions for this file.", "errors": [{"reason": "insufficientFilePermissions"}]}}, 403),
+        _json(
+            {
+                "error": {
+                    "code": 403,
+                    "message": "The user does not have sufficient permissions for this file.",
+                    "errors": [{"reason": "insufficientFilePermissions"}],
+                }
+            },
+            403,
+        ),
     )
 
     result = await _call("add_google_doc_comment", file_id=DOC_ID, content="x")
@@ -864,7 +913,17 @@ async def test_the_docs_api_disabled_in_the_cloud_project(api):
         "GET",
         DOCS,
         DOC_PATH,
-        _json({"error": {"code": 403, "status": "PERMISSION_DENIED", "message": "Google Docs API has not been used in project 1 before or it is disabled.", "details": [{"reason": "SERVICE_DISABLED"}]}}, 403),
+        _json(
+            {
+                "error": {
+                    "code": 403,
+                    "status": "PERMISSION_DENIED",
+                    "message": "Google Docs API has not been used in project 1 before or it is disabled.",
+                    "details": [{"reason": "SERVICE_DISABLED"}],
+                }
+            },
+            403,
+        ),
     )
 
     result = await _call("edit_google_doc", file_id=DOC_ID, edits=[{"find": "a", "replace": "b"}], dry_run=True)
@@ -878,7 +937,12 @@ async def test_rate_limiting_is_retried_then_explained(api, monkeypatch):
 
     monkeypatch.setattr(integration_http, "_RATE_LIMIT_MAX_RETRIES", 1)
     monkeypatch.setattr(integration_http.asyncio, "sleep", _no_sleep)
-    api.on("GET", DRIVE, COMMENTS_PATH, _json({"error": {"code": 429, "message": "Quota exceeded", "status": "RESOURCE_EXHAUSTED"}}, 429))
+    api.on(
+        "GET",
+        DRIVE,
+        COMMENTS_PATH,
+        _json({"error": {"code": 429, "message": "Quota exceeded", "status": "RESOURCE_EXHAUSTED"}}, 429),
+    )
 
     result = await _call("list_google_doc_comments", file_id=DOC_ID)
 
@@ -905,7 +969,12 @@ def _rich_document() -> dict:
             "endIndex": 40,
             "table": {
                 "tableRows": [
-                    {"tableCells": [{"content": [_paragraph(_run("A\n", 34))]}, {"content": [_paragraph(_run("B\n", 37))]}]}
+                    {
+                        "tableCells": [
+                            {"content": [_paragraph(_run("A\n", 34))]},
+                            {"content": [_paragraph(_run("B\n", 37))]},
+                        ]
+                    }
                 ]
             },
         },
@@ -963,15 +1032,19 @@ async def test_without_the_docs_api_a_doc_falls_back_on_drives_export(api):
 @pytest.mark.asyncio
 async def test_unreadable_comments_do_not_fail_the_read(api):
     api.on("GET", DOCS, DOC_PATH, _json(_document("Hello")))
-    api.on("GET", DRIVE, COMMENTS_PATH, _json({"error": {"code": 403, "message": "no", "errors": [{"reason": "insufficientFilePermissions"}]}}, 403))
+    api.on(
+        "GET",
+        DRIVE,
+        COMMENTS_PATH,
+        _json({"error": {"code": 403, "message": "no", "errors": [{"reason": "insufficientFilePermissions"}]}}, 403),
+    )
 
     result = await _call("read_google_doc", file_id=DOC_ID)
 
     assert not result.is_error
     assert "Content:\nHello" in result.content
     assert (
-        "Comments: not available. The connected Google account is not allowed to list the "
-        "comments of 'Q3 plan'"
+        "Comments: not available. The connected Google account is not allowed to list the comments of 'Q3 plan'"
     ) in result.content
 
 
@@ -1022,7 +1095,8 @@ def test_a_read_only_binding_keeps_only_the_reading_doc_tools():
 
 
 def test_the_live_scratch_doc_check_needs_its_flag_and_both_variables():
-    from tests.live.test_live_google_docs import DOC_ENV, LIVE_FLAG, TOKEN_ENV, skip_reason
+    from tests.live.test_live_google_docs import (DOC_ENV, LIVE_FLAG,
+                                                  TOKEN_ENV, skip_reason)
 
     complete = {LIVE_FLAG: "1", TOKEN_ENV: "ya29.x", DOC_ENV: DOC_ID}
     assert skip_reason(complete) is None

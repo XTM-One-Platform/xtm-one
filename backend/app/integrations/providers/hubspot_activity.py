@@ -24,46 +24,30 @@ from datetime import UTC, datetime
 from typing import Any
 
 import httpx
-
 from app.core.egress import egress_client
 from app.integrations.http import format_pagination_hint
+from app.integrations.providers.hubspot_records import (ENGAGEMENT_SPECS,
+                                                        ENGAGEMENT_TYPES,
+                                                        REPORT_GROUPS,
+                                                        Engagement,
+                                                        FormSubmission,
+                                                        InboundContact,
+                                                        TimelineEvent,
+                                                        aggregate_inbound,
+                                                        assess_inbound,
+                                                        associations_of)
+from app.integrations.providers.hubspot_records import \
+    engagement_type as as_engagement_type
 from app.integrations.providers.hubspot_records import (
-    ENGAGEMENT_SPECS,
-    ENGAGEMENT_TYPES,
-    REPORT_GROUPS,
-    Engagement,
-    FormSubmission,
-    InboundContact,
-    TimelineEvent,
-    aggregate_inbound,
-    assess_inbound,
-    associations_of,
-    epoch_ms,
-    format_engagement,
-    format_group,
-    format_outcome,
-    format_submission,
-    is_uuid,
-    iso_utc,
-    merge_timeline,
-    normalize_engagement,
-    one_line,
-    parse_hubspot_time,
-    parse_time_bound,
-    property_changes,
-    record_properties,
-    split_ids,
-    split_names,
-    submission_from_form,
-    submissions_from_history,
-    submissions_from_profile,
-    within,
-)
-from app.integrations.providers.hubspot_records import (
-    engagement_type as as_engagement_type,
-)
-from app.integrations.providers.hubspot_scope import api_object_type, canonical_object_type
-from app.tools.base import ToolDefinition, ToolResult, is_auth_or_permission_error
+    epoch_ms, format_engagement, format_group, format_outcome,
+    format_submission, is_uuid, iso_utc, merge_timeline, normalize_engagement,
+    one_line, parse_hubspot_time, parse_time_bound, property_changes,
+    record_properties, split_ids, split_names, submission_from_form,
+    submissions_from_history, submissions_from_profile, within)
+from app.integrations.providers.hubspot_scope import (api_object_type,
+                                                      canonical_object_type)
+from app.tools.base import (ToolDefinition, ToolResult,
+                            is_auth_or_permission_error)
 
 _BASE_URL = "https://api.hubapi.com"
 
@@ -105,7 +89,11 @@ _HISTORY_PROPERTIES = {
     "deals": ("dealstage", "pipeline", "hubspot_owner_id"),
     "tickets": ("hs_pipeline_stage", "hs_pipeline", "hubspot_owner_id"),
 }
-_SEQUENCE_HISTORY = ("hs_latest_sequence_enrolled", "hs_latest_sequence_unenrolled_date", "hs_latest_sequence_finished_date")
+_SEQUENCE_HISTORY = (
+    "hs_latest_sequence_enrolled",
+    "hs_latest_sequence_unenrolled_date",
+    "hs_latest_sequence_finished_date",
+)
 _SEQUENCE_PROPERTIES = (
     "email",
     "hs_sequences_is_enrolled",
@@ -155,7 +143,14 @@ _REPORT_CONTACT_PROPERTIES = (
 )
 #: The few properties the report reads of each engagement (no bodies).
 _REPORT_ENGAGEMENT_PROPERTIES = {
-    "emails": ["hs_timestamp", "hs_createdate", "hubspot_owner_id", "hs_email_direction", "hs_email_status", "hs_sequence_id"],
+    "emails": [
+        "hs_timestamp",
+        "hs_createdate",
+        "hubspot_owner_id",
+        "hs_email_direction",
+        "hs_email_status",
+        "hs_sequence_id",
+    ],
     "calls": ["hs_timestamp", "hs_createdate", "hubspot_owner_id", "hs_call_direction", "hs_call_status"],
     "meetings": ["hs_timestamp", "hs_createdate", "hubspot_owner_id", "hs_meeting_outcome", "hs_meeting_source"],
     "communications": ["hs_timestamp", "hs_createdate", "hubspot_owner_id", "hs_communication_channel_type"],
@@ -210,9 +205,24 @@ TOOL_SCOPES: dict[str, tuple[str, ...]] = {
     "search_hubspot_owners": ("crm.objects.owners.read",),
     "get_hubspot_owner": ("crm.objects.owners.read",),
     "get_hubspot_associations": (*_RECORD_READ_SCOPES, *_ALL_ENGAGEMENT_SCOPES),
-    "create_hubspot_association": ("crm.objects.contacts.write", "crm.objects.companies.write", "crm.objects.deals.write", "tickets"),
-    "delete_hubspot_association": ("crm.objects.contacts.write", "crm.objects.companies.write", "crm.objects.deals.write", "tickets"),
-    "delete_hubspot_record": ("crm.objects.contacts.write", "crm.objects.companies.write", "crm.objects.deals.write", "tickets"),
+    "create_hubspot_association": (
+        "crm.objects.contacts.write",
+        "crm.objects.companies.write",
+        "crm.objects.deals.write",
+        "tickets",
+    ),
+    "delete_hubspot_association": (
+        "crm.objects.contacts.write",
+        "crm.objects.companies.write",
+        "crm.objects.deals.write",
+        "tickets",
+    ),
+    "delete_hubspot_record": (
+        "crm.objects.contacts.write",
+        "crm.objects.companies.write",
+        "crm.objects.deals.write",
+        "tickets",
+    ),
     "list_hubspot_line_items": ("crm.objects.deals.read", "crm.objects.line_items.read"),
     "create_hubspot_line_item": ("crm.objects.line_items.write", "crm.objects.deals.write"),
     "update_hubspot_line_item": ("crm.objects.line_items.write",),
@@ -225,7 +235,13 @@ TOOL_SCOPES: dict[str, tuple[str, ...]] = {
     "list_hubspot_attachments": ("files", "files.ui_hidden.read", *_ALL_ENGAGEMENT_SCOPES),
     "download_hubspot_file": ("files", "files.ui_hidden.read", *_ALL_ENGAGEMENT_SCOPES),
     "upload_hubspot_file": ("files",),
-    "upload_hubspot_attachment": ("files", "crm.objects.contacts.write", "crm.objects.companies.write", "crm.objects.deals.write", "tickets"),
+    "upload_hubspot_attachment": (
+        "files",
+        "crm.objects.contacts.write",
+        "crm.objects.companies.write",
+        "crm.objects.deals.write",
+        "tickets",
+    ),
     "create_hubspot_note": ("crm.objects.notes.write", *_RECORD_WRITE_SCOPES),
     "create_hubspot_task": ("crm.objects.tasks.write", *_RECORD_WRITE_SCOPES),
     "get_hubspot_engagement": (*_ALL_ENGAGEMENT_SCOPES, "crm.objects.owners.read"),
@@ -367,9 +383,13 @@ def _bounds(from_date: Any, to_date: Any) -> tuple[datetime | None, datetime | N
     end = parse_time_bound(to_date, end=True)
     for name, raw, parsed in (("from_date", from_date, start), ("to_date", to_date, end)):
         if parsed is None and str(raw or "").strip():
-            return None, None, (
-                f"Error: {name} '{raw}' is not a time: pass a date (YYYY-MM-DD, a whole UTC day), an ISO-8601 "
-                "time (2026-10-28T09:00:00+02:00) or epoch milliseconds."
+            return (
+                None,
+                None,
+                (
+                    f"Error: {name} '{raw}' is not a time: pass a date (YYYY-MM-DD, a whole UTC day), an ISO-8601 "
+                    "time (2026-10-28T09:00:00+02:00) or epoch milliseconds."
+                ),
             )
     if start and end and start > end:
         return None, None, "Error: from_date is after to_date."
@@ -495,7 +515,9 @@ class HubSpotActivity:
 
     # ── Property definitions, labels, pipelines ─────────────────────────
 
-    async def all_properties(self, client: httpx.AsyncClient, object_type: str) -> tuple[list[dict[str, Any]], str | None]:
+    async def all_properties(
+        self, client: httpx.AsyncClient, object_type: str
+    ) -> tuple[list[dict[str, Any]], str | None]:
         if object_type in self._all_properties:
             return self._all_properties[object_type], None
         data, err = await self._get(client, f"/crm/v3/properties/{object_type}", f"list {object_type} properties")
@@ -567,7 +589,10 @@ class HubSpotActivity:
         if any(_is_owner_property(n, defs.get(n)) for n in present):
             await self.owners(client)
         unlabelled = any(
-            n in _STAGE_PROPERTIES and str(r.get(n)) not in _options(defs.get(n)) for n in present for r in rows if r.get(n)
+            n in _STAGE_PROPERTIES and str(r.get(n)) not in _options(defs.get(n))
+            for n in present
+            for r in rows
+            if r.get(n)
         )
         if unlabelled:
             await self.pipeline_labels(client, object_type)
@@ -728,7 +753,10 @@ class HubSpotActivity:
                 client,
                 f"/crm/v3/objects/{type_}/batch/read",
                 f"read {len(chunk)} {type_}",
-                {"properties": list(properties or ENGAGEMENT_SPECS[type_].properties), "inputs": [{"id": i} for i in chunk]},
+                {
+                    "properties": list(properties or ENGAGEMENT_SPECS[type_].properties),
+                    "inputs": [{"id": i} for i in chunk],
+                },
             )
             if err:
                 error = err
@@ -737,12 +765,21 @@ class HubSpotActivity:
         await self._prepare_engagement_labels(client, type_, objects)
         return [normalize_engagement(type_, o, label=self.label) for o in objects], error
 
-    async def _prepare_engagement_labels(self, client: httpx.AsyncClient, type_: str, objects: list[dict[str, Any]]) -> None:
+    async def _prepare_engagement_labels(
+        self, client: httpx.AsyncClient, type_: str, objects: list[dict[str, Any]]
+    ) -> None:
         if not objects:
             return
         rows = [record_properties(o) for o in objects]
         spec = ENGAGEMENT_SPECS[type_]
-        names = [*spec.status, *(n for n in spec.extra if n in ("hs_activity_type", "hs_meeting_source", "hs_task_type", "hs_task_priority"))]
+        names = [
+            *spec.status,
+            *(
+                n
+                for n in spec.extra
+                if n in ("hs_activity_type", "hs_meeting_source", "hs_task_type", "hs_task_priority")
+            ),
+        ]
         await self.prepare_labels(client, type_, rows, names)
         if any(r.get("hubspot_owner_id") for r in rows):
             await self.owners(client)
@@ -753,7 +790,9 @@ class HubSpotActivity:
         """Readable lines of the most recent engagements among *ids* (never bare ids)."""
         shown = list(ids)[-_ASSOCIATED_ENGAGEMENTS_SHOWN * 3 :]
         engagements, err = await self.read_engagements(client, type_, shown)
-        engagements.sort(key=lambda e: (e.timestamp is not None, e.timestamp or datetime.min.replace(tzinfo=UTC)), reverse=True)
+        engagements.sort(
+            key=lambda e: (e.timestamp is not None, e.timestamp or datetime.min.replace(tzinfo=UTC)), reverse=True
+        )
         lines = [
             "  " + format_engagement(e, owner=self.owner_label, body_chars=body_chars).replace("\n", "\n  ")
             for e in engagements[:_ASSOCIATED_ENGAGEMENTS_SHOWN]
@@ -831,7 +870,10 @@ class HubSpotActivity:
             if cursor:
                 params["after"] = cursor
             data, err = await self._get(
-                client, f"/form-integrations/v1/submissions/forms/{form_id}", f"list the submissions of form {form_id}", params
+                client,
+                f"/form-integrations/v1/submissions/forms/{form_id}",
+                f"list the submissions of form {form_id}",
+                params,
             )
             if err:
                 return collected, cursor, err
@@ -857,7 +899,11 @@ class HubSpotActivity:
                 client,
                 "/crm/v3/objects/contacts/batch/read",
                 f"find the contacts of {len(chunk)} email address(es)",
-                {"idProperty": "email", "properties": list(dict.fromkeys(["email", *properties])), "inputs": [{"id": e} for e in chunk]},
+                {
+                    "idProperty": "email",
+                    "properties": list(dict.fromkeys(["email", *properties])),
+                    "inputs": [{"id": e} for e in chunk],
+                },
             )
             if err:
                 return found, err
@@ -887,7 +933,12 @@ class HubSpotActivity:
             client,
             f"/contacts/v1/contact/vid/{contact_id}/profile",
             f"read the form submissions of contact {contact_id}",
-            {"formSubmissionMode": "all", "showListMemberships": "false", "propertyMode": "value_only", "property": "email"},
+            {
+                "formSubmissionMode": "all",
+                "showListMemberships": "false",
+                "propertyMode": "value_only",
+                "property": "email",
+            },
         )
         if err is None:
             submissions = submissions_from_profile(profile, contact_id)
@@ -943,7 +994,10 @@ class HubSpotActivity:
                 if cursor:
                     params["after"] = cursor
                 data, err = await self._get(
-                    client, f"/form-integrations/v1/submissions/forms/{form_id}", f"list the submissions of form {form_id}", params
+                    client,
+                    f"/form-integrations/v1/submissions/forms/{form_id}",
+                    f"list the submissions of form {form_id}",
+                    params,
                 )
                 if err:
                     notes.append(f"values of form {form_id} not read ({_first_line(err)})")
@@ -1061,7 +1115,12 @@ class HubSpotActivity:
             filters.append({"propertyName": f"associations.{pseudo}", "operator": "EQ", "value": assoc_id})
         if start and end:
             filters.append(
-                {"propertyName": "hs_timestamp", "operator": "BETWEEN", "value": str(epoch_ms(start)), "highValue": str(epoch_ms(end))}
+                {
+                    "propertyName": "hs_timestamp",
+                    "operator": "BETWEEN",
+                    "value": str(epoch_ms(start)),
+                    "highValue": str(epoch_ms(end)),
+                }
             )
         elif start:
             filters.append({"propertyName": "hs_timestamp", "operator": "GTE", "value": str(epoch_ms(start))})
@@ -1082,7 +1141,9 @@ class HubSpotActivity:
         if not body["filterGroups"]:
             body.pop("filterGroups")
         async with egress_client(timeout=60) as client:
-            results, total, next_after, err = await self.search_pages(client, type_, body, count, action=f"search {type_}")
+            results, total, next_after, err = await self.search_pages(
+                client, type_, body, count, action=f"search {type_}"
+            )
             if err and not results:
                 return err
             await self._prepare_engagement_labels(client, type_, results)
@@ -1186,7 +1247,9 @@ class HubSpotActivity:
                 )
             )
             if history_names:
-                events.extend(await self._history_events(client, api_type, rid, history_names, start, end, counts, notes))
+                events.extend(
+                    await self._history_events(client, api_type, rid, history_names, start, end, counts, notes)
+                )
             if is_contact and "sequences" in wanted:
                 events.extend(await self._enrollment_events(client, rid, start, end, events, counts, notes))
         ordered = merge_timeline(events, newest_first=str(order).strip().lower() == "desc")
@@ -1242,16 +1305,28 @@ class HubSpotActivity:
                     "hs_latest_sequence_finished_date": "finished its latest sequence",
                 }[change.name]
                 counts["sequence events"] += 1
-                events.append(TimelineEvent(change.timestamp, "sequence", f"{change.name}-{change.value}", f"{iso_utc(change.timestamp)} | SEQUENCE {what}"))
+                events.append(
+                    TimelineEvent(
+                        change.timestamp,
+                        "sequence",
+                        f"{change.name}-{change.value}",
+                        f"{iso_utc(change.timestamp)} | SEQUENCE {what}",
+                    )
+                )
                 continue
             counts["property changes"] += 1
             value = self.shown(api_type, change.name, change.value) if change.value else "(cleared)"
-            parts = [iso_utc(change.timestamp), f"PROPERTY CHANGE {self.property_label(api_type, change.name)}: {value}"]
+            parts = [
+                iso_utc(change.timestamp),
+                f"PROPERTY CHANGE {self.property_label(api_type, change.name)}: {value}",
+            ]
             if change.source:
                 parts.append(f"source {change.source}")
             if change.user_id:
                 parts.append(f"by {self.user_label(change.user_id)}")
-            events.append(TimelineEvent(change.timestamp, "property change", f"{change.name}-{change.value}", " | ".join(parts)))
+            events.append(
+                TimelineEvent(change.timestamp, "property change", f"{change.name}-{change.value}", " | ".join(parts))
+            )
         return events
 
     async def _enrollment_events(
@@ -1274,7 +1349,9 @@ class HubSpotActivity:
         sequence_id = str(enrollment.get("sequenceId") or "")
         name = str(enrollment.get("sequenceName") or "")
         by = str(enrollment.get("enrolledByEmail") or enrollment.get("enrolledBy") or "")
-        text = f"{iso_utc(enrolled_at)} | SEQUENCE enrolled in '{name}' (sequence {sequence_id}) by {by} - still enrolled"
+        text = (
+            f"{iso_utc(enrolled_at)} | SEQUENCE enrolled in '{name}' (sequence {sequence_id}) by {by} - still enrolled"
+        )
         for event in events:
             if event.source == "sequence" and event.key == f"hs_latest_sequence_enrolled-{sequence_id}":
                 event.text = text
@@ -1407,7 +1484,9 @@ class HubSpotActivity:
 
     # ── Tools: properties and batch reads ───────────────────────────────
 
-    async def list_hubspot_properties(self, object_type: str, query: str = "", include_options: bool = True, count: int = 200) -> str | ToolResult:
+    async def list_hubspot_properties(
+        self, object_type: str, query: str = "", include_options: bool = True, count: int = 200
+    ) -> str | ToolResult:
         """List an object type's property definitions."""
         api_type = as_engagement_type(object_type) or api_object_type(object_type)
         if not api_type:
@@ -1448,7 +1527,12 @@ class HubSpotActivity:
         return "\n".join(lines)
 
     async def batch_get_hubspot_records(
-        self, object_type: str, ids: list[str] | str, properties: str = "", id_property: str = "", raw_values: bool = False
+        self,
+        object_type: str,
+        ids: list[str] | str,
+        properties: str = "",
+        id_property: str = "",
+        raw_values: bool = False,
     ) -> str | ToolResult:
         """Read up to 500 records (or engagements) of one type by id."""
         wanted = split_ids(ids)
@@ -1474,7 +1558,9 @@ class HubSpotActivity:
             api_type = api_object_type(object_type)
             if not api_type:
                 return _refuse("Error: pass object_type.")
-            names = list(dict.fromkeys([*split_names(self._default_properties.get(api_type, "")), *split_names(properties)]))
+            names = list(
+                dict.fromkeys([*split_names(self._default_properties.get(api_type, "")), *split_names(properties)])
+            )
             id_prop = str(id_property or "").strip()
             records: list[dict[str, Any]] = []
             error = None
@@ -1482,7 +1568,9 @@ class HubSpotActivity:
                 body: dict[str, Any] = {"properties": names, "inputs": [{"id": i} for i in chunk]}
                 if id_prop:
                     body["idProperty"] = id_prop
-                data, err = await self._post(client, f"/crm/v3/objects/{api_type}/batch/read", f"read {len(chunk)} {api_type}", body)
+                data, err = await self._post(
+                    client, f"/crm/v3/objects/{api_type}/batch/read", f"read {len(chunk)} {api_type}", body
+                )
                 if err:
                     error = err
                     break
@@ -1531,7 +1619,9 @@ class HubSpotActivity:
                 return err
             engagements: dict[str, Engagement] = {}
             if to_engagement and include_details:
-                all_ids = list(dict.fromkeys(i for targets in mapping.values() for i, _ in targets))[:_ASSOCIATION_MAX_IDS]
+                all_ids = list(dict.fromkeys(i for targets in mapping.values() for i, _ in targets))[
+                    :_ASSOCIATION_MAX_IDS
+                ]
                 read, read_err = await self.read_engagements(client, to_engagement, all_ids)
                 engagements = {e.id: e for e in read}
                 err = err or read_err
@@ -1605,7 +1695,9 @@ class HubSpotActivity:
                 teams_of[(team_id, name)].append(f"{self.owner_label(owner_id)} (owner {owner_id})")
         if not teams_of:
             return err if not owners else f"No owner belongs to a team. (Teams not listed: {_first_line(err)})"
-        lines.append(f"{len(teams_of)} team(s), read from the owners (the teams list did not answer: {_first_line(err)}):")
+        lines.append(
+            f"{len(teams_of)} team(s), read from the owners (the teams list did not answer: {_first_line(err)}):"
+        )
         for (team_id, name), members in sorted(teams_of.items(), key=lambda kv: kv[0][1].lower()):
             lines.append(f"{name} (team id {team_id}): {len(members)} member(s): " + "; ".join(members))
         return "\n".join(lines)
@@ -1620,7 +1712,8 @@ class HubSpotActivity:
             candidates = [
                 (str(o.get("userId")), oid)
                 for oid, o in owners.items()
-                if o.get("userId") is not None and not o.get("archived")
+                if o.get("userId") is not None
+                and not o.get("archived")
                 and (not ref or ref in (oid, str(o.get("userId")), str(o.get("email") or "").lower()))
             ]
             if ref and not candidates:
@@ -1635,7 +1728,9 @@ class HubSpotActivity:
                         params["name"] = str(query)
                     if after:
                         params["after"] = after
-                    data, err = await self._get(client, "/automation/v4/sequences", f"list the sequences of user {user_id}", params)
+                    data, err = await self._get(
+                        client, "/automation/v4/sequences", f"list the sequences of user {user_id}", params
+                    )
                     if err:
                         if is_auth_or_permission_error(err):
                             return err
@@ -1691,14 +1786,26 @@ class HubSpotActivity:
             body = self._search_body(
                 properties=ENGAGEMENT_SPECS["emails"].properties,
                 filters_json=[
-                    {"filters": [{"propertyName": "associations.contact", "operator": "EQ", "value": cid}, {"propertyName": "hs_sequence_id", "operator": "HAS_PROPERTY"}]},
-                    {"filters": [{"propertyName": "associations.contact", "operator": "EQ", "value": cid}, {"propertyName": "hs_email_direction", "operator": "EQ", "value": "INCOMING_EMAIL"}]},
+                    {
+                        "filters": [
+                            {"propertyName": "associations.contact", "operator": "EQ", "value": cid},
+                            {"propertyName": "hs_sequence_id", "operator": "HAS_PROPERTY"},
+                        ]
+                    },
+                    {
+                        "filters": [
+                            {"propertyName": "associations.contact", "operator": "EQ", "value": cid},
+                            {"propertyName": "hs_email_direction", "operator": "EQ", "value": "INCOMING_EMAIL"},
+                        ]
+                    },
                 ],
                 sort_by="hs_timestamp",
                 sort_direction="ASCENDING",
                 count=SEARCH_PAGE,
             )
-            emails, _total, _after, err = await self.search_pages(client, "emails", body, SEARCH_PAGE, action=f"search the sequence emails of contact {cid}")
+            emails, _total, _after, err = await self.search_pages(
+                client, "emails", body, SEARCH_PAGE, action=f"search the sequence emails of contact {cid}"
+            )
             if err:
                 notes.append(f"emails not read: {_first_line(err)}")
             await self._prepare_engagement_labels(client, "emails", emails)
@@ -1735,7 +1842,14 @@ class HubSpotActivity:
         for i, begin in enumerate(starts):
             next_start = starts[i + 1].timestamp if i + 1 < len(starts) else None
             finish = next(
-                (c for c in ends if c.timestamp and begin.timestamp and c.timestamp >= begin.timestamp and (next_start is None or c.timestamp <= next_start)),
+                (
+                    c
+                    for c in ends
+                    if c.timestamp
+                    and begin.timestamp
+                    and c.timestamp >= begin.timestamp
+                    and (next_start is None or c.timestamp <= next_start)
+                ),
                 None,
             )
             stop = finish.timestamp if finish else next_start
@@ -1744,15 +1858,23 @@ class HubSpotActivity:
             state = (
                 f"{'unenrolled' if finish.name == 'hs_latest_sequence_unenrolled_date' else 'finished'} {iso_utc(finish.timestamp)}"
                 if finish
-                else ("still enrolled" if current and str(current.get("sequenceId")) == begin.value else "end not recorded")
+                else (
+                    "still enrolled"
+                    if current and str(current.get("sequenceId")) == begin.value
+                    else "end not recorded"
+                )
             )
-            name = f" '{current.get('sequenceName')}'" if current and str(current.get("sequenceId")) == begin.value else ""
+            name = (
+                f" '{current.get('sequenceName')}'" if current and str(current.get("sequenceId")) == begin.value else ""
+            )
             line = f"  sequence {begin.value}{name} | enrolled {iso_utc(begin.timestamp)} | {state} | {len(steps)} email(s) sent"
             line += f" | replied {iso_utc(replied[0].timestamp)}" if replied else " | no reply"
             lines.append(line)
             for step, e in enumerate(steps, 1):
                 opened = next((v for n, v in e.details if n == "opens"), "0")
-                lines.append(f"    email {step}: {iso_utc(e.timestamp)} | '{one_line(e.subject, 120)}' | opens {opened} | email id {e.id}")
+                lines.append(
+                    f"    email {step}: {iso_utc(e.timestamp)} | '{one_line(e.subject, 120)}' | opens {opened} | email id {e.id}"
+                )
         if not starts and not current:
             lines.append("No sequence enrollment is recorded on this contact.")
         lines.append(
@@ -1797,7 +1919,9 @@ class HubSpotActivity:
         form_refs = split_names(forms)
         async with egress_client(timeout=60) as client:
             if form_refs:
-                population = await self._inbound_from_forms(client, form_refs, start, end, cap, properties, deadline, notes)
+                population = await self._inbound_from_forms(
+                    client, form_refs, start, end, cap, properties, deadline, notes
+                )
             else:
                 population = await self._inbound_from_conversions(client, start, end, cap, properties, notes)
             if isinstance(population, (str, ToolResult)):
@@ -1809,7 +1933,9 @@ class HubSpotActivity:
             deals = await self._contact_deals(client, list(anchors), deadline, notes)
             await self.owners(client)
             if region_prop:
-                await self.prepare_labels(client, "contacts", [record_properties(r) for r in records.values()], [region_prop])
+                await self.prepare_labels(
+                    client, "contacts", [record_properties(r) for r in records.values()], [region_prop]
+                )
         contacts = []
         for cid, (submitted_at, form) in anchors.items():
             p = record_properties(records.get(cid, {}))
@@ -1917,7 +2043,9 @@ class HubSpotActivity:
             f"submission in range); submissions whose email matches no contact: {unmatched}.",
         ]
         if beyond_cap:
-            notes.append(f"{len(beyond_cap)} later contacts not reported: raise max_contacts (max {_REPORT_MAX_CONTACTS})")
+            notes.append(
+                f"{len(beyond_cap)} later contacts not reported: raise max_contacts (max {_REPORT_MAX_CONTACTS})"
+            )
         return records, anchors, header
 
     async def _inbound_from_conversions(
@@ -1948,7 +2076,9 @@ class HubSpotActivity:
         if err:
             notes.append(f"contact search stopped early: {_first_line(err)}")
         if total > len(results):
-            notes.append(f"{total - len(results)} more contacts converted in range: raise max_contacts or narrow the range")
+            notes.append(
+                f"{total - len(results)} more contacts converted in range: raise max_contacts or narrow the range"
+            )
         anchors: dict[str, tuple[datetime | None, str]] = {}
         records: dict[str, dict[str, Any]] = {}
         for contact in results:
@@ -2109,7 +2239,11 @@ def activity_definitions(source: str) -> list[ToolDefinition]:
                         ),
                         "default": "",
                     },
-                    "limit": {"type": "integer", "description": "Max events shown (default 100, max 1000)", "default": 100},
+                    "limit": {
+                        "type": "integer",
+                        "description": "Max events shown (default 100, max 1000)",
+                        "default": 100,
+                    },
                     "order": {
                         "type": "string",
                         "enum": ["asc", "desc"],
@@ -2143,7 +2277,11 @@ def activity_definitions(source: str) -> list[ToolDefinition]:
             input_schema={
                 "type": "object",
                 "properties": {
-                    "engagement_type": {"type": "string", "enum": _ENGAGEMENT_TYPE_ENUM, "description": "Engagement type"},
+                    "engagement_type": {
+                        "type": "string",
+                        "enum": _ENGAGEMENT_TYPE_ENUM,
+                        "description": "Engagement type",
+                    },
                     "engagement_id": {"type": "string", "description": "Engagement ID"},
                     "properties": {
                         "type": "string",
@@ -2172,7 +2310,11 @@ def activity_definitions(source: str) -> list[ToolDefinition]:
             input_schema={
                 "type": "object",
                 "properties": {
-                    "engagement_type": {"type": "string", "enum": _ENGAGEMENT_TYPE_ENUM, "description": "Engagement type"},
+                    "engagement_type": {
+                        "type": "string",
+                        "enum": _ENGAGEMENT_TYPE_ENUM,
+                        "description": "Engagement type",
+                    },
                     "associated_object_type": {
                         "type": "string",
                         "description": "Type of the record the engagements are associated with: contacts, companies, deals or tickets",
@@ -2193,9 +2335,17 @@ def activity_definitions(source: str) -> list[ToolDefinition]:
                         "description": "By engagement time (default newest first)",
                         "default": "DESCENDING",
                     },
-                    "count": {"type": "integer", "description": "Max results (default 50, max 500; paged 200 per request)", "default": 50},
+                    "count": {
+                        "type": "integer",
+                        "description": "Max results (default 50, max 500; paged 200 per request)",
+                        "default": 50,
+                    },
                     "after": {"type": "string", "description": "Pagination cursor from a previous call", "default": ""},
-                    "properties": {"type": "string", "description": "Comma-separated extra properties to include", "default": ""},
+                    "properties": {
+                        "type": "string",
+                        "description": "Comma-separated extra properties to include",
+                        "default": "",
+                    },
                     "max_body_chars": {
                         "type": "integer",
                         "description": "Characters of each body shown (default 300, 0 for none)",
@@ -2232,8 +2382,16 @@ def activity_definitions(source: str) -> list[ToolDefinition]:
                 "type": "object",
                 "properties": {
                     "form_id": {"type": "string", "description": "Form ID, or its exact name"},
-                    "from_date": {"type": "string", "description": f"Oldest submission time: {_DATE_HELP}", "default": ""},
-                    "to_date": {"type": "string", "description": f"Newest submission time: {_DATE_HELP}", "default": ""},
+                    "from_date": {
+                        "type": "string",
+                        "description": f"Oldest submission time: {_DATE_HELP}",
+                        "default": "",
+                    },
+                    "to_date": {
+                        "type": "string",
+                        "description": f"Newest submission time: {_DATE_HELP}",
+                        "default": "",
+                    },
                     "count": {"type": "integer", "description": "Max submissions (default 50, max 500)", "default": 50},
                     "after": {"type": "string", "description": "Pagination cursor from a previous call", "default": ""},
                     "resolve_contacts": {
@@ -2241,7 +2399,11 @@ def activity_definitions(source: str) -> list[ToolDefinition]:
                         "description": "Match each submission to its contact by email (default true)",
                         "default": True,
                     },
-                    "value_chars": {"type": "integer", "description": "Characters of each value shown (default 300)", "default": 300},
+                    "value_chars": {
+                        "type": "integer",
+                        "description": "Characters of each value shown (default 300)",
+                        "default": 300,
+                    },
                 },
                 "required": ["form_id"],
             },
@@ -2263,7 +2425,11 @@ def activity_definitions(source: str) -> list[ToolDefinition]:
                         "description": "Look up the submitted values in each form's submissions (default true)",
                         "default": True,
                     },
-                    "value_chars": {"type": "integer", "description": "Characters of each value shown (default 300)", "default": 300},
+                    "value_chars": {
+                        "type": "integer",
+                        "description": "Characters of each value shown (default 300)",
+                        "default": 300,
+                    },
                 },
                 "required": ["contact_id"],
             },
@@ -2282,7 +2448,11 @@ def activity_definitions(source: str) -> list[ToolDefinition]:
                 "properties": {
                     "object_type": {"type": "string", "description": "Object type"},
                     "query": {"type": "string", "description": "Text the name or label contains", "default": ""},
-                    "include_options": {"type": "boolean", "description": "Show enumeration options (default true)", "default": True},
+                    "include_options": {
+                        "type": "boolean",
+                        "description": "Show enumeration options (default true)",
+                        "default": True,
+                    },
                     "count": {"type": "integer", "description": "Max properties (default 200)", "default": 200},
                 },
                 "required": ["object_type"],
@@ -2303,9 +2473,21 @@ def activity_definitions(source: str) -> list[ToolDefinition]:
                 "properties": {
                     "object_type": {"type": "string", "description": "Object type"},
                     "ids": {"type": "array", "items": {"type": "string"}, "description": "Record IDs (max 500)"},
-                    "properties": {"type": "string", "description": "Comma-separated extra properties to include", "default": ""},
-                    "id_property": {"type": "string", "description": "Unique property the ids are values of (default: record ID)", "default": ""},
-                    "raw_values": {"type": "boolean", "description": "Show raw values instead of labels", "default": False},
+                    "properties": {
+                        "type": "string",
+                        "description": "Comma-separated extra properties to include",
+                        "default": "",
+                    },
+                    "id_property": {
+                        "type": "string",
+                        "description": "Unique property the ids are values of (default: record ID)",
+                        "default": "",
+                    },
+                    "raw_values": {
+                        "type": "boolean",
+                        "description": "Show raw values instead of labels",
+                        "default": False,
+                    },
                 },
                 "required": ["object_type", "ids"],
             },
@@ -2323,8 +2505,15 @@ def activity_definitions(source: str) -> list[ToolDefinition]:
                 "type": "object",
                 "properties": {
                     "object_type": {"type": "string", "description": "Source object type"},
-                    "ids": {"type": "array", "items": {"type": "string"}, "description": "Source record IDs (max 1000)"},
-                    "to_object_type": {"type": "string", "description": "Target object type (a record or engagement type)"},
+                    "ids": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Source record IDs (max 1000)",
+                    },
+                    "to_object_type": {
+                        "type": "string",
+                        "description": "Target object type (a record or engagement type)",
+                    },
                     "include_details": {
                         "type": "boolean",
                         "description": "Read and summarise engagement targets (default true)",
@@ -2352,7 +2541,11 @@ def activity_definitions(source: str) -> list[ToolDefinition]:
             input_schema={
                 "type": "object",
                 "properties": {
-                    "user": {"type": "string", "description": "Owner ID, user ID or email of the owner (default: everyone)", "default": ""},
+                    "user": {
+                        "type": "string",
+                        "description": "Owner ID, user ID or email of the owner (default: everyone)",
+                        "default": "",
+                    },
                     "query": {"type": "string", "description": "Text the sequence name contains", "default": ""},
                     "count": {"type": "integer", "description": "Max sequences (default 100)", "default": 100},
                 },
@@ -2392,14 +2585,23 @@ def activity_definitions(source: str) -> list[ToolDefinition]:
                 "type": "object",
                 "properties": {
                     "from_date": {"type": "string", "description": f"Start of the submission range: {_DATE_HELP}"},
-                    "to_date": {"type": "string", "description": f"End of the range (default now): {_DATE_HELP}", "default": ""},
+                    "to_date": {
+                        "type": "string",
+                        "description": f"End of the range (default now): {_DATE_HELP}",
+                        "default": "",
+                    },
                     "forms": {
                         "type": "array",
                         "items": {"type": "string"},
                         "description": "Form IDs or names (a name matches every form containing it); empty: every conversion",
                         "default": [],
                     },
-                    "group_by": {"type": "string", "enum": list(REPORT_GROUPS), "description": "Grouping (default form)", "default": "form"},
+                    "group_by": {
+                        "type": "string",
+                        "enum": list(REPORT_GROUPS),
+                        "description": "Grouping (default form)",
+                        "default": "form",
+                    },
                     "region_property": {
                         "type": "string",
                         "description": "Contact property holding the region (default: the owner's primary team)",
@@ -2411,7 +2613,11 @@ def activity_definitions(source: str) -> list[ToolDefinition]:
                         "description": "summary: aggregates; untouched (default): plus the untouched contacts; all: plus every contact",
                         "default": "untouched",
                     },
-                    "max_contacts": {"type": "integer", "description": "Max contacts (default 1000, max 2000)", "default": 1000},
+                    "max_contacts": {
+                        "type": "integer",
+                        "description": "Max contacts (default 1000, max 2000)",
+                        "default": 1000,
+                    },
                 },
                 "required": ["from_date"],
             },
@@ -2419,4 +2625,3 @@ def activity_definitions(source: str) -> list[ToolDefinition]:
             priority=1,
         ),
     ]
-

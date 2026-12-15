@@ -12,7 +12,6 @@ from __future__ import annotations
 import re
 
 import pytest
-
 from app.services import ctem_remediation_decision as rd
 from app.services.decision_ask import MAX_EFFECT_CHARS
 

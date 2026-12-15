@@ -320,7 +320,10 @@ def _runs(tokens: Sequence[str], size: int) -> list[tuple[int, int]]:
     i = 0
     while i + 2 * size <= len(tokens):
         times = 1
-        while i + (times + 1) * size <= len(tokens) and tokens[i + times * size : i + (times + 1) * size] == tokens[i : i + size]:
+        while (
+            i + (times + 1) * size <= len(tokens)
+            and tokens[i + times * size : i + (times + 1) * size] == tokens[i : i + size]
+        ):
             times += 1
         if times > 1:
             runs.append((i, times))
@@ -386,7 +389,8 @@ class TranscriptCheck:
         return [word for word in self.words if not word.heard]
 
     def reason(self) -> str:
-        from app.services.video_studio.pronunciation_check import otherwise_line
+        from app.services.video_studio.pronunciation_check import \
+            otherwise_line
 
         failed = self.failed_terms
         parts = [term.message() for term in failed[:3]]
@@ -517,7 +521,8 @@ def _checked_at(record: dict) -> str:
 
 async def _records(prefix: str) -> list[dict]:
     """The records kept under *prefix* that still stand, in no order; none when they cannot be listed."""
-    from app.services.file_storage import FileNotFoundInStorageError, file_storage
+    from app.services.file_storage import (FileNotFoundInStorageError,
+                                           file_storage)
 
     try:
         names = await file_storage.list_object_names(f"{prefix}/")
@@ -622,14 +627,21 @@ class VoiceChange:
     closeness: str
 
     def as_dict(self) -> dict:
-        return {"video_voice": self.video_voice, "voice": self.voice, "reason": self.reason, "closeness": self.closeness}
+        return {
+            "video_voice": self.video_voice,
+            "voice": self.voice,
+            "reason": self.reason,
+            "closeness": self.closeness,
+        }
 
     @classmethod
     def of(cls, raw: object) -> VoiceChange | None:
         """The change a record or a summary keeps; ``None`` for none, or one written in another shape."""
         if not isinstance(raw, dict) or not raw.get("voice") or not raw.get("video_voice"):
             return None
-        return cls(str(raw["video_voice"]), str(raw["voice"]), str(raw.get("reason") or ""), str(raw.get("closeness") or ""))
+        return cls(
+            str(raw["video_voice"]), str(raw["voice"]), str(raw.get("reason") or ""), str(raw.get("closeness") or "")
+        )
 
     def sentence(self, scene_id: str | None) -> str:
         """What the audience hears, why, and what to change: the render's finding and the quality check's say it."""
@@ -840,7 +852,6 @@ def _transcribed_samples(path: str) -> Any:
 async def transcribe_wav(transcriber: Any, path: str, *, words: bool = False) -> Any:
     """A WAV transcribed: sent as 16 kHz mono 16-bit PCM, small enough for any narration."""
     import numpy as np
-
     from app.llm.speech import pcm_to_wav
 
     pcm = (np.clip(_transcribed_samples(path), -1.0, 1.0) * 32767.0).astype("<i2").tobytes()
@@ -1142,7 +1153,9 @@ async def speak_checked(speaker: Speaker, line: Any, *, workdir: str, fresh: boo
     ) -> SpokenSegment | None:
         """One take spoken and heard back (``attempts[-1]``): a segment when it cannot be heard back, else ``None``."""
         path = f"{workdir}/voice-{sid}-{len(attempts)}.wav"
-        attempt = Attempt(label or voice_name or getattr(speaker.target, "voice", None) or "its default voice", kind, path)
+        attempt = Attempt(
+            label or voice_name or getattr(speaker.target, "voice", None) or "its default voice", kind, path
+        )
         attempt.speed = speed if speed != base else None
         attempt.reframed = tuple(sorted(reframe))
         attempts.append(attempt)
@@ -1164,7 +1177,9 @@ async def speak_checked(speaker: Speaker, line: Any, *, workdir: str, fresh: boo
         notes.extend(note for note in spoken_notes if note not in notes)
         attempt.duration = _duration(path)
         if speaker.transcriber is None:
-            return SpokenSegment(sid, path, attempt.duration, UNCHECKED, attempts, reason=speaker.unchecked_reason, notes=notes)
+            return SpokenSegment(
+                sid, path, attempt.duration, UNCHECKED, attempts, reason=speaker.unchecked_reason, notes=notes
+            )
         try:
             await _heard(speaker, line, attempt)
         except Exception as exc:  # the speech-to-text failing is not the narration failing
@@ -1225,11 +1240,15 @@ async def speak_checked(speaker: Speaker, line: Any, *, workdir: str, fresh: boo
         unavailable = None if closest is not None else f"{_model_of(speaker.target)} lists no other voice"
     except Exception as exc:  # voices that cannot be listed leave the narration failed, as it is
         closest = None
-        unavailable = f"the voices of {_model_of(speaker.target)} could not be listed ({format_exception_message(exc)[:160]})"
+        unavailable = (
+            f"the voices of {_model_of(speaker.target)} could not be listed ({format_exception_message(exc)[:160]})"
+        )
     if closest is not None:
         change = VoiceChange(closest.of, closest.label, why[:_REASON_KEPT], closest.why())
         label = closest.label
-        if (unheard := await take("closest", closest.voice, base, fresh=fresh, level=lexicons.STRONGEST, label=label)) is not None:
+        if (
+            unheard := await take("closest", closest.voice, base, fresh=fresh, level=lexicons.STRONGEST, label=label)
+        ) is not None:
             unheard.fallback, unheard.voice_change = True, change
             return unheard
         attempt = attempts[-1]
@@ -1243,7 +1262,15 @@ async def speak_checked(speaker: Speaker, line: Any, *, workdir: str, fresh: boo
             kept["reason"] = f"{heard_as}; the closest voice of its speech model ({attempt.voice}) passed in its place"
             await save_record(digest, kept)
             return SpokenSegment(
-                sid, attempt.path, attempt.duration, PASSED, attempts, True, reason=why, notes=notes, voice_change=change
+                sid,
+                attempt.path,
+                attempt.duration,
+                PASSED,
+                attempts,
+                True,
+                reason=why,
+                notes=notes,
+                voice_change=change,
             )
     # Never placed in another voice: the closest take a forced render places is the video's own.
     closest_take, reason = _failure(attempts, own=True)
@@ -1446,7 +1473,8 @@ def _listed(items: Sequence[str]) -> str:
 def otherwise_of(attempt: Mapping, *, limit: int = 6) -> str:
     """The words a take as kept (:meth:`Attempt.as_dict`) heard otherwise, said (``'Their' heard as 'There'``); empty
     for a take that kept none (heard right, or kept before it did)."""
-    from app.services.video_studio.pronunciation_check import WordHeard, otherwise_line
+    from app.services.video_studio.pronunciation_check import (WordHeard,
+                                                               otherwise_line)
 
     kept = attempt.get("otherwise")
     words = [word for raw in kept if (word := WordHeard.of(raw)) is not None] if isinstance(kept, list) else []
@@ -1524,7 +1552,9 @@ class FallbackTake:
     def fact(self) -> str:
         """``scene `s2` plays a 0.85 take: the video's voice heard OpenAEV as 'OpenA' at its speed 1 - a lexicon entry
         for OpenAEV ... would let it pass at its speed``: what the quality check and the render say of it."""
-        return f"scene `{self.scene_id}` plays {self.take()}: {self.why()} - {self.fix()} would let it pass at its speed"
+        return (
+            f"scene `{self.scene_id}` plays {self.take()}: {self.why()} - {self.fix()} would let it pass at its speed"
+        )
 
     def as_dict(self) -> dict:
         out: dict[str, Any] = {"kind": self.kind, "video_speed": self.video_speed, "pipeline": self.pipeline}

@@ -17,9 +17,9 @@ import sys
 import time
 
 import pytest
-
 from app.services import widget_document_reader as reader
-from app.services.widget_document_reader import DocumentReadError, inspect_file, read_document
+from app.services.widget_document_reader import (DocumentReadError,
+                                                 inspect_file, read_document)
 
 
 @pytest.fixture(autouse=True)

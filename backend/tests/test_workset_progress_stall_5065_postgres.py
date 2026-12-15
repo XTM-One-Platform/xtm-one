@@ -13,18 +13,19 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 
-import pytest
-from sqlalchemy import select, update
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 import app.models  # noqa: F401 — registers every mapper
+import pytest
 from app.models.knowledge_base import KnowledgeDocument
 from app.models.user import User
 from app.models.workset import Workset, WorksetItem
-from app.services.workset import add_item, resolve_workset, set_priority, set_summary
+from app.services.workset import (add_item, resolve_workset, set_priority,
+                                  set_summary)
 from app.services.workset_read import list_items, progress_of
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
-from tests.test_workset_auto_pass_postgres import _after_embedding, _FakeLLM, _patch
+from tests.test_workset_auto_pass_postgres import (_after_embedding, _FakeLLM,
+                                                   _patch)
 
 pytestmark = pytest.mark.integration
 
@@ -150,7 +151,8 @@ async def test_the_automatic_pass_gives_duration_samples_and_an_eta(monkeypatch)
 
 async def test_a_large_tool_result_into_an_idle_workset_is_embedding_then_summarised(monkeypatch):
     from app.services.builtin_tools import build_workset_tools
-    from app.tools.base import CallableToolExecutor, CompositeToolExecutor, ToolCall, ToolDefinition, ToolResult
+    from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                                ToolCall, ToolDefinition, ToolResult)
 
     async def _no_queue(outcome):
         del outcome

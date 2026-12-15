@@ -8,13 +8,10 @@ search body construction, and input validation.
 from __future__ import annotations
 
 import pytest
-
 from app.integrations.providers import feedly
-from app.integrations.providers.feedly import (
-    FeedlyIntegration,
-    build_feedly_headers,
-    build_tools,
-)
+from app.integrations.providers.feedly import (FeedlyIntegration,
+                                               build_feedly_headers,
+                                               build_tools)
 from app.services.integration_tools import _SafeIntegrationExecutor
 
 _TOKEN = "fe_test_token"
@@ -144,9 +141,7 @@ def test_schemas_accept_case_insensitive_enum_inputs():
             {"sort_order": "DESC"},
         ),
     ):
-        feedback = validate_tool_arguments(
-            tool_name, args, by_name[tool_name].input_schema
-        )
+        feedback = validate_tool_arguments(tool_name, args, by_name[tool_name].input_schema)
         assert feedback is None, f"{tool_name} rejected valid input: {feedback}"
 
 
@@ -252,9 +247,7 @@ async def test_stream_articles_paginates_and_formats(monkeypatch):
         {"items": [_ARTICLE], "continuation": "tok123"},
     )
     handlers, _ = _build()
-    result = await handlers["get_feedly_stream_articles"](
-        stream_id="enterprise/acme/category/uuid-1", count=250
-    )
+    result = await handlers["get_feedly_stream_articles"](stream_id="enterprise/acme/category/uuid-1", count=250)
 
     assert captured["url"].endswith("/v3/streams/contents")
     assert captured["params"]["streamId"] == "enterprise/acme/category/uuid-1"
@@ -281,9 +274,7 @@ async def test_stream_articles_requires_stream_id(monkeypatch):
 async def test_get_article_encodes_entry_id_and_reports_404(monkeypatch):
     captured = _capture(monkeypatch, [_ARTICLE])
     handlers, _ = _build()
-    result = await handlers["get_feedly_article"](
-        entry_id="abc+def=_17ee7d2facc:14ddcbb:aa31659c"
-    )
+    result = await handlers["get_feedly_article"](entry_id="abc+def=_17ee7d2facc:14ddcbb:aa31659c")
     # Entry ids embed +, = and : - the path segment must be fully encoded.
     assert "/v3/entries/abc%2Bdef%3D_17ee7d2facc%3A14ddcbb%3Aaa31659c" in captured["url"]
     assert "VMware Horizon" in result
@@ -318,9 +309,7 @@ async def test_search_builds_layer_body(monkeypatch):
     assert {"text": "supply chain attack"} in matches["parts"]
     assert {"type": "security", "severities": ["HIGH"]} in body["layers"]
     assert {"type": "language", "languages": ["en"]} in body["layers"]
-    assert body["source"]["items"] == [
-        {"type": "stream", "id": "enterprise/acme/category/uuid-1"}
-    ]
+    assert body["source"]["items"] == [{"type": "stream", "id": "enterprise/acme/category/uuid-1"}]
     assert "newerThan" in captured["params"]
     assert "VMware Horizon" in result
 
@@ -333,9 +322,7 @@ async def test_search_validates_inputs(monkeypatch):
     monkeypatch.setattr(feedly, "safe_request", _must_not_call)
     handlers, _ = _build()
     assert "Error" in await handlers["search_feedly_articles"]()
-    assert "severity" in await handlers["search_feedly_articles"](
-        query="x", severity="EXTREME"
-    )
+    assert "severity" in await handlers["search_feedly_articles"](query="x", severity="EXTREME")
 
 
 # ---------------------------------------------------------------------------
@@ -430,9 +417,7 @@ async def test_lookup_entity_encodes_id_and_reports_404(monkeypatch):
         },
     )
     handlers, _ = _build()
-    result = await handlers["lookup_feedly_entity"](
-        entity_id="nlp/f/entity/gz:mal:ef0e3a56"
-    )
+    result = await handlers["lookup_feedly_entity"](entity_id="nlp/f/entity/gz:mal:ef0e3a56")
     assert "/v3/entities/nlp%2Ff%2Fentity%2Fgz%3Amal%3Aef0e3a56" in captured["url"]
     assert "Kinsing" in result
     assert "kinsing-malware" in result
@@ -441,26 +426,20 @@ async def test_lookup_entity_encodes_id_and_reports_404(monkeypatch):
         return _FakeResp(404, {}), "Feedly error 404"
 
     monkeypatch.setattr(feedly, "safe_request", _fake_404)
-    assert "No Feedly entity found" in await handlers["lookup_feedly_entity"](
-        entity_id="nlp/f/entity/missing"
-    )
+    assert "No Feedly entity found" in await handlers["lookup_feedly_entity"](entity_id="nlp/f/entity/missing")
 
 
 @pytest.mark.asyncio
 async def test_bulk_entities_validates_and_posts_ids(monkeypatch):
     captured = _capture(monkeypatch, [_CVE_CARD])
     handlers, _ = _build()
-    result = await handlers["get_feedly_entities"](
-        entity_ids=["CVE-2021-26084", " "]
-    )
+    result = await handlers["get_feedly_entities"](entity_ids=["CVE-2021-26084", " "])
     assert captured["url"].endswith("/v3/entities/.mget")
     assert captured["json"] == ["CVE-2021-26084"]
     assert "CVE-2021-26084" in result
 
     assert "Error" in await handlers["get_feedly_entities"](entity_ids=[])
-    assert "at most 100" in await handlers["get_feedly_entities"](
-        entity_ids=[f"CVE-2024-{i}" for i in range(101)]
-    )
+    assert "at most 100" in await handlers["get_feedly_entities"](entity_ids=[f"CVE-2024-{i}" for i in range(101)])
 
 
 @pytest.mark.asyncio
@@ -483,9 +462,7 @@ async def test_entity_relationships_builds_url_and_formats_ttps(monkeypatch):
                     "mitreId": "T1105",
                     "technique": "Ingress Tool Transfer",
                     "trend": "stable",
-                    "mitigations": [
-                        {"mitreId": "M1031", "label": "Network Intrusion Prevention"}
-                    ],
+                    "mitigations": [{"mitreId": "M1031", "label": "Network Intrusion Prevention"}],
                 }
             ],
         },
@@ -496,17 +473,13 @@ async def test_entity_relationships_builds_url_and_formats_ttps(monkeypatch):
         entity_id="nlp/f/entity/gz:mal:fd035735",
         interval="last_30_days",
     )
-    assert "/v3/ml/relationships/malware/nlp%2Ff%2Fentity%2Fgz%3Amal%3Afd035735" in (
-        captured["url"]
-    )
+    assert "/v3/ml/relationships/malware/nlp%2Ff%2Fentity%2Fgz%3Amal%3Afd035735" in (captured["url"])
     assert captured["params"]["intervalType"] == "LAST_30_DAYS"
     assert "MUSTANG PANDA" in result
     assert "T1105" in result
     assert "M1031" in result
 
-    assert "Error" in await handlers["get_feedly_entity_relationships"](
-        entity_type="campaign", entity_id="x"
-    )
+    assert "Error" in await handlers["get_feedly_entity_relationships"](entity_type="campaign", entity_id="x")
     assert "Error" in await handlers["get_feedly_entity_relationships"](
         entity_type="actor", entity_id="x", interval="ALWAYS"
     )
@@ -523,10 +496,7 @@ async def test_stream_iocs_summarizes_stix_and_uses_link_header(monkeypatch):
 
     class _RespWithLink(_FakeResp):
         headers = {
-            "Link": (
-                "<https://api.feedly.com/v3/enterprise/ioc?streamId=x"
-                "&continuation=tok456&count=20>; rel=next"
-            )
+            "Link": ("<https://api.feedly.com/v3/enterprise/ioc?streamId=x&continuation=tok456&count=20>; rel=next")
         }
 
     async def _fake_safe_request(client, method, url, provider, action, **kwargs):
@@ -538,8 +508,11 @@ async def test_stream_iocs_summarizes_stix_and_uses_link_header(monkeypatch):
                 {
                     "type": "bundle",
                     "objects": [
-                        {"type": "report", "name": "Log4Shell campaign",
-                         "external_references": [{"url": "https://example.com/post"}]},
+                        {
+                            "type": "report",
+                            "name": "Log4Shell campaign",
+                            "external_references": [{"url": "https://example.com/post"}],
+                        },
                         {"type": "ipv4-addr", "value": "140.246.171.141"},
                         {"type": "domain-name", "value": "b.oracleservice.top"},
                         {
@@ -554,9 +527,7 @@ async def test_stream_iocs_summarizes_stix_and_uses_link_header(monkeypatch):
 
     monkeypatch.setattr(feedly, "safe_request", _fake_safe_request)
     handlers, _ = _build()
-    result = await handlers["get_feedly_stream_iocs"](
-        stream_id="enterprise/acme/category/uuid-1"
-    )
+    result = await handlers["get_feedly_stream_iocs"](stream_id="enterprise/acme/category/uuid-1")
     assert captured["url"].endswith("/v3/enterprise/ioc")
     assert captured["params"]["streamId"] == "enterprise/acme/category/uuid-1"
     assert "newerThan" in captured["params"]
@@ -575,13 +546,7 @@ def test_parse_link_continuation_matches_rel_next_only():
     assert parse("<https://x/ioc?continuation=abc&count=20>; rel=next") == "abc"
     assert parse('<https://x/ioc?continuation=abc>; rel="next"') == "abc"
     # Multi-segment header: only the rel=next segment wins.
-    assert (
-        parse(
-            "<https://x/ioc?continuation=old>; rel=prev, "
-            "<https://x/ioc?continuation=new>; rel=next"
-        )
-        == "new"
-    )
+    assert parse("<https://x/ioc?continuation=old>; rel=prev, <https://x/ioc?continuation=new>; rel=next") == "new"
     # A URL merely containing "next" in a non-next segment must not match.
     assert parse("<https://x/next-batch?continuation=bad>; rel=prev") == ""
     # Space-separated relation lists per RFC 8288.
@@ -668,9 +633,7 @@ async def test_vulnerability_dashboard_builds_layers(monkeypatch):
     )
     assert captured["url"].endswith("/v3/trends/vulnerability-dashboard")
     body = captured["json"]
-    assert {"filters": [{"field": "period", "value": {"type": "Last30Days"}}]} in (
-        body["layers"]
-    )
+    assert {"filters": [{"field": "period", "value": {"type": "Last30Days"}}]} in (body["layers"])
     # Boolean signals are OR'd inside one layer.
     assert {
         "filters": [
@@ -679,19 +642,13 @@ async def test_vulnerability_dashboard_builds_layers(monkeypatch):
         ]
     } in body["layers"]
     assert {"filters": [{"field": "trending", "value": True}]} in body["layers"]
-    assert {"filters": [{"field": "cvssScore", "value": {"gte": 9.0}}]} in (
-        body["layers"]
-    )
+    assert {"filters": [{"field": "cvssScore", "value": {"gte": 9.0}}]} in (body["layers"])
     assert body["sort"] == {"field": "cvssScore", "order": "desc"}
     assert "CVE-2021-26084" in result
     assert 'continuation="vtok"' in result
 
-    assert "Error" in await handlers["query_feedly_vulnerability_dashboard"](
-        period="LastDecade"
-    )
-    assert "Error" in await handlers["query_feedly_vulnerability_dashboard"](
-        sort_field="severity"
-    )
+    assert "Error" in await handlers["query_feedly_vulnerability_dashboard"](period="LastDecade")
+    assert "Error" in await handlers["query_feedly_vulnerability_dashboard"](sort_field="severity")
 
 
 @pytest.mark.asyncio
@@ -719,9 +676,7 @@ async def test_cyberattacks_builds_filters(monkeypatch):
     body = captured["json"]
     assert body["period"] == {"type": "Last7Days"}
     assert {"filters": [{"field": "victimCountry", "value": "US"}]} in body["layers"]
-    assert {"filters": [{"field": "attackType", "value": "Ransomware"}]} in (
-        body["layers"]
-    )
+    assert {"filters": [{"field": "attackType", "value": "Ransomware"}]} in (body["layers"])
     assert "Acme Hospital" in result
     assert "LockBit" in result
 
@@ -747,9 +702,7 @@ async def test_emerging_trends_validates_and_builds_body(monkeypatch):
         },
     )
     handlers, _ = _build()
-    result = await handlers["get_feedly_emerging_trends"](
-        growth_stages=["exploding"], sizes=["known"]
-    )
+    result = await handlers["get_feedly_emerging_trends"](growth_stages=["exploding"], sizes=["known"])
     assert captured["url"].endswith("/v3/ml/trend-discovery/trends")
     assert captured["params"]["sort"] == "-growth"
     body = captured["json"]
@@ -759,9 +712,7 @@ async def test_emerging_trends_validates_and_builds_body(monkeypatch):
     assert "Passkeys" in result
     assert "Exploding" in result
 
-    assert "Error" in await handlers["get_feedly_emerging_trends"](
-        growth_stages=["Skyrocketing"]
-    )
+    assert "Error" in await handlers["get_feedly_emerging_trends"](growth_stages=["Skyrocketing"])
 
 
 @pytest.mark.asyncio
@@ -787,9 +738,7 @@ async def test_ask_ai_reports_missing_addon(monkeypatch):
     assert captured["url"].endswith("/v3/search/rag")
     body = captured["json"]
     assert body["query"] == "What threat actors are targeting aeronautics?"
-    assert body["source"]["items"] == [
-        {"type": "stream", "id": "enterprise/acme/category/uuid-1"}
-    ]
+    assert body["source"]["items"] == [{"type": "stream", "id": "enterprise/acme/category/uuid-1"}]
     assert "Scattered Spider" in result
     assert "Aviation sector under attack" in result
 
@@ -810,17 +759,11 @@ async def test_ask_ai_normalizes_entity_ids(monkeypatch):
 
     # Ask AI requires the full vulnerability path for CVEs - a bare CVE id
     # must be auto-converted (unlike /v3/entities/{id} which accepts both).
-    await handlers["ask_feedly_ai"](
-        question="Is Log4Shell patched?", entity_id="cve-2021-44228"
-    )
-    assert captured["json"]["entityIds"] == [
-        "vulnerability/m/entity/CVE-2021-44228"
-    ]
+    await handlers["ask_feedly_ai"](question="Is Log4Shell patched?", entity_id="cve-2021-44228")
+    assert captured["json"]["entityIds"] == ["vulnerability/m/entity/CVE-2021-44228"]
 
     # Non-CVE Feedly entity ids pass through untouched.
-    await handlers["ask_feedly_ai"](
-        question="What is Kinsing?", entity_id="nlp/f/entity/gz:mal:ef0e3a56"
-    )
+    await handlers["ask_feedly_ai"](question="What is Kinsing?", entity_id="nlp/f/entity/gz:mal:ef0e3a56")
     assert captured["json"]["entityIds"] == ["nlp/f/entity/gz:mal:ef0e3a56"]
 
 
@@ -856,39 +799,29 @@ async def test_board_add_and_remove_encode_paths(monkeypatch):
     board = "enterprise/acme/tag/002820c3-918f-4052-b5c9-595091c2e419"
     entry = "abc+def=_17ee7d2facc:14ddcbb:aa31659c"
 
-    result = await handlers["add_feedly_article_to_board"](
-        board_stream_id=board, entry_id=entry
-    )
+    result = await handlers["add_feedly_article_to_board"](board_stream_id=board, entry_id=entry)
     assert captured["method"] == "put"
     assert "/v3/tags/enterprise%2Facme%2Ftag%2F002820c3" in captured["url"]
     assert captured["json"] == {"entryId": entry}
     assert "saved to board" in result
 
     captured = _capture(monkeypatch, {})
-    result = await handlers["remove_feedly_article_from_board"](
-        board_stream_id=board, entry_id=entry
-    )
+    result = await handlers["remove_feedly_article_from_board"](board_stream_id=board, entry_id=entry)
     assert captured["method"] == "delete"
     assert "/v3/tags/" in captured["url"]
     # Both path segments are URL-encoded.
     assert "abc%2Bdef%3D_17ee7d2facc%3A14ddcbb%3Aaa31659c" in captured["url"]
     assert "removed from board" in result
 
-    assert "Error" in await handlers["add_feedly_article_to_board"](
-        board_stream_id="", entry_id=entry
-    )
-    assert "Error" in await handlers["remove_feedly_article_from_board"](
-        board_stream_id=board, entry_id=""
-    )
+    assert "Error" in await handlers["add_feedly_article_to_board"](board_stream_id="", entry_id=entry)
+    assert "Error" in await handlers["remove_feedly_article_from_board"](board_stream_id=board, entry_id="")
 
 
 @pytest.mark.asyncio
 async def test_annotate_article_posts_comment(monkeypatch):
     captured = _capture(monkeypatch, {})
     handlers, _ = _build()
-    result = await handlers["annotate_feedly_article"](
-        entry_id="entry-1", comment="Confirmed relevant, escalating."
-    )
+    result = await handlers["annotate_feedly_article"](entry_id="entry-1", comment="Confirmed relevant, escalating.")
     assert captured["url"].endswith("/v3/annotations")
     assert captured["json"] == {
         "entryId": "entry-1",
@@ -896,9 +829,7 @@ async def test_annotate_article_posts_comment(monkeypatch):
     }
     assert "Annotation added" in result
 
-    assert "Error" in await handlers["annotate_feedly_article"](
-        entry_id="entry-1", comment=" "
-    )
+    assert "Error" in await handlers["annotate_feedly_article"](entry_id="entry-1", comment=" ")
 
 
 # ---------------------------------------------------------------------------

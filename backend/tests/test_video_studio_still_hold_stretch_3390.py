@@ -6,7 +6,8 @@ import functools
 from types import SimpleNamespace
 
 from app.services.video_studio import narration_cues
-from app.services.video_studio.timeline import hold_at, map_inverse, still_before_step
+from app.services.video_studio.timeline import (hold_at, map_inverse,
+                                                still_before_step)
 
 # A take: a click at 1-1.5 s, nothing until step 2 (a click shown at 6 s), then step 3 at 8 s.
 EVENTS = [

@@ -1,12 +1,8 @@
 import uuid
 
 import pytest
-
-from app.services.sub_agent import (
-    get_task_result,
-    get_task_result_by_id,
-    get_task_statuses,
-)
+from app.services.sub_agent import (get_task_result, get_task_result_by_id,
+                                    get_task_statuses)
 
 
 @pytest.mark.asyncio

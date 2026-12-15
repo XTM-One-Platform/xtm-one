@@ -272,7 +272,12 @@ async def _footage_of(db: Any, scene: Any) -> tuple[tuple[str, str], str, bool] 
         return await shot(scene.clip_id) if scene.clip_id else (await upload(scene.file_id) if scene.file_id else None)
     if scene.type == "recording":
         take = await db.get(VideoTake, uuid.UUID(scene.take_id))
-        if take is None or take.status != JOB_READY or not take.file_id or getattr(take, "expired_at", None) is not None:
+        if (
+            take is None
+            or take.status != JOB_READY
+            or not take.file_id
+            or getattr(take, "expired_at", None) is not None
+        ):
             return None
         return ("take", scene.take_id), str(take.file_id), False
     if scene.type == "statement" and scene.backdrop is not None:
@@ -281,7 +286,11 @@ async def _footage_of(db: Any, scene: Any) -> tuple[tuple[str, str], str, bool] 
         return await upload(scene.backdrop.file_id) if scene.backdrop.file_id else None
     if scene.type == "image":
         # Its animation once made plays in its place, else its still: a picture, as a statement's picture backdrop.
-        if scene.animate is not None and scene.animate.clip_id and (animated := await shot(scene.animate.clip_id)) is not None:
+        if (
+            scene.animate is not None
+            and scene.animate.clip_id
+            and (animated := await shot(scene.animate.clip_id)) is not None
+        ):
             return animated
         return await upload(scene.file_id) if scene.file_id else None
     return None
@@ -385,16 +394,20 @@ async def _measure(
     import dataclasses
 
     import numpy as np
-    from PIL import Image
-
     from app.models.video_studio import VideoTake
-    from app.services.video_studio import assets, encoder, render_cache, screen_insert, surface_refine, timeline
+    from app.services.video_studio import (assets, encoder, render_cache,
+                                           screen_insert, surface_refine,
+                                           timeline)
     from app.services.video_studio.preview import planned_clip
     from app.services.video_studio.projects import take_media
+    from PIL import Image
 
     found: dict[str, tuple[tuple[str, str], str, bool]] = {}
     for scene in spec.scenes:
-        if any(_measured(overlay, tracks) for overlay in scene.overlays) and (footage := await _footage_of(db, scene)) is not None:
+        if (
+            any(_measured(overlay, tracks) for overlay in scene.overlays)
+            and (footage := await _footage_of(db, scene)) is not None
+        ):
             (kind, ref), _file, picture = footage
             if kind == "clip" and swap and ref in swap:
                 footage = ((kind, ref), swap[ref], picture)
@@ -424,7 +437,9 @@ async def _measure(
             if path is None:
                 return None
             info = await encoder.probe(path)
-            media = timeline.ClipMedia(info.duration, info.width, info.height, info.fps or 24.0, info.frame_count, info.has_audio)
+            media = timeline.ClipMedia(
+                info.duration, info.width, info.height, info.fps or 24.0, info.frame_count, info.has_audio
+            )
             await render_cache.put_json(MEDIA_KIND, file_id, dataclasses.asdict(media))
             return media
 
@@ -534,7 +549,11 @@ async def _measure(
                     continue
                 tracked = bool(overlay.track)
                 base = timeline.insert_key(sid, index)
-                placed = [p for p in payload.get("inserts") or [] if p.get("src") == base or str(p.get("src")).startswith(f"{base}.")]
+                placed = [
+                    p
+                    for p in payload.get("inserts") or []
+                    if p.get("src") == base or str(p.get("src")).startswith(f"{base}.")
+                ]
                 if not placed or not isinstance(under, dict):
                     continue
                 until = followed_over = None
@@ -549,7 +568,10 @@ async def _measure(
                     if tracked:
                         # The footage's seconds its track is followed over, as a preview follows it.
                         drawn_from, drawn_to = timeline.insert_drawn(placed[0])
-                        followed_over = (timeline.map_forward(time_map, drawn_from), timeline.map_forward(time_map, max(ends, drawn_to)))
+                        followed_over = (
+                            timeline.map_forward(time_map, drawn_from),
+                            timeline.map_forward(time_map, max(ends, drawn_to)),
+                        )
                 given = None if overlay.auto_quad else tuple((float(x), float(y)) for x, y in overlay.quad)
                 key = screen_insert.KeySpec.of(overlay.key)
                 despill = timeline.insert_despill(overlay)
@@ -580,7 +602,9 @@ async def _measure(
                     number = out_of["assigned"][index]
                     handed_screen = out_of["screens"][number]
                     screen = f"screen {number + 1} of {len(out_of['screens'])}"
-                digest = _digest(file_id, seconds, given, key, despill, until if key is not None else None, track=followed_over)
+                digest = _digest(
+                    file_id, seconds, given, key, despill, until if key is not None else None, track=followed_over
+                )
                 if handed_screen is not None:
                     digest = hashlib.sha256(f"{digest}:{json.dumps(handed_screen)}".encode()).hexdigest()
                 kept = await render_cache.get_json(CACHE_KIND, digest)
@@ -612,7 +636,8 @@ async def _measure(
                     size = (int(pixels.shape[1]), int(pixels.shape[0]))
                     surface = None
                     if handed_screen is not None:
-                        from app.services.video_studio.screens import FoundScreen
+                        from app.services.video_studio.screens import \
+                            FoundScreen
 
                         corners = tuple((float(x) * size[0], float(y) * size[1]) for x, y in handed_screen)
                         number = out_of["assigned"][index]
@@ -631,7 +656,13 @@ async def _measure(
                     # What stands in front over its clip, and a bowed surface drawn on: the static gates' readings.
                     if not tracked and key is not None and not picture and until is not None and quad is not None:
                         subject, key_hue = await _subject(path, pixels, quad, key, seconds, until, fps, label=label)
-                    if not tracked and key is not None and bezel is not None and not bezel.flatness.flat and bezel.flatness.convex:
+                    if (
+                        not tracked
+                        and key is not None
+                        and bezel is not None
+                        and not bezel.flatness.flat
+                        and bezel.flatness.convex
+                    ):
                         drawn = await _drawn(pixels, drawn_quad(given, bezel), key, despill, label=label)
                     record = {
                         "bezel": bezel.as_dict() if bezel else None,
@@ -712,7 +743,9 @@ async def _track_of(
         return None
     try:
         fps = float((await encoder.probe(path)).fps or EARLY_RATE)
-        asked = insert_tracking.asked_of(payload, under, fps, [list(p) for p in seed], label, scene_id=scene_id, key=key)
+        asked = insert_tracking.asked_of(
+            payload, under, fps, [list(p) for p in seed], label, scene_id=scene_id, key=key
+        )
         raw = None
         if footage[0] == "clip" and db is not None:
             row = await db.get(VideoClip, uuid.UUID(footage[1]))
@@ -799,7 +832,9 @@ def subjects(measured: list[Measured]) -> dict[str, Any]:
     screen_insert.Subject}`` - the overlay's key, every pane of a wall taking it (``render._subject_of``)."""
     from app.services.video_studio import timeline
 
-    return {timeline.insert_key(item.scene_id, item.index): item.subject for item in measured if item.subject is not None}
+    return {
+        timeline.insert_key(item.scene_id, item.index): item.subject for item in measured if item.subject is not None
+    }
 
 
 async def frame_png(measured: Measured) -> bytes | None:
@@ -842,9 +877,7 @@ class Resolution:
 def _scenes_by_id(spec: dict | None) -> dict[str, dict]:
     """The scenes of *spec* keyed by their id (those without one left out)."""
     return {
-        scene["id"]: scene
-        for scene in (spec or {}).get("scenes") or []
-        if isinstance(scene, dict) and scene.get("id")
+        scene["id"]: scene for scene in (spec or {}).get("scenes") or [] if isinstance(scene, dict) and scene.get("id")
     }
 
 
@@ -1026,7 +1059,9 @@ def spill_note(item: Measured) -> str | None:
         f"{spill.share:.0%} of its edge ({spill.edge_px} px) on {item.where}: expected edge spill"
     )
     if spill.after is None:
-        return f"{head}, which the edge despill is off for (despill.edge: false): a preview's halo gate reads it as it is."
+        return (
+            f"{head}, which the edge despill is off for (despill.edge: false): a preview's halo gate reads it as it is."
+        )
     if spill.after > MAX_HALO_SHARE:
         return (
             f"{head}; the edge despill (width {spill.width_px:g} px) leaves {spill.after:.1%} of it, past the halo gate's "
@@ -1040,7 +1075,8 @@ def subject_note(item: Measured) -> str | None:
     """What stands in front of the surface *item* measured holding the key's hue or its complement over its clip
     (``screen_insert.Subject``), in words, on ``screen_insert.OWN_HUE_MIN_SHARE`` of its pixels at least: its own colour,
     which the edge despill keeps and the halo gate never counts. ``None`` otherwise."""
-    from app.services.video_studio.screen_insert import OWN_HUE_MIN_SHARE, hue_name
+    from app.services.video_studio.screen_insert import (OWN_HUE_MIN_SHARE,
+                                                         hue_name)
 
     subject = item.subject
     if subject is None or item.key_hue is None:
@@ -1128,7 +1164,11 @@ def shot_verdict(params: dict | None, file_id: str) -> bool | None:
 
     qc = (params or {}).get(frame_qc.QC_KEY)
     record = qc.get(frame_qc.SURFACE) if isinstance(qc, dict) else None
-    if not isinstance(record, dict) or record.get("take_file_id") != str(file_id) or not isinstance(record.get("flatness"), dict):
+    if (
+        not isinstance(record, dict)
+        or record.get("take_file_id") != str(file_id)
+        or not isinstance(record.get("flatness"), dict)
+    ):
         return None
     return Flatness.from_dict(record["flatness"]).flat
 
@@ -1170,7 +1210,9 @@ def flat_problem(item: Measured) -> str | None:
     else:
         fix = "Replace its footage with one showing a flat screen"
     shape = "curved" if bezel.flatness.convex else "not flat"
-    return f"{fix}: the surface under {item.label} is {shape} (on {item.where}: {fault}) - a planar insert cannot cover it"
+    return (
+        f"{fix}: the surface under {item.label} is {shape} (on {item.where}: {fault}) - a planar insert cannot cover it"
+    )
 
 
 def findings(measured: list[Measured]) -> list[tuple[str, str, str, str | None]]:
@@ -1219,14 +1261,13 @@ async def promotion_findings(db: Any, user: Any, clip_id: str, file_id: str) -> 
     edge spill the despill leaves past the halo gate (:func:`spill_note`). The same measure the save and the
     pre-render lint make (:func:`measure`), read on the new file and kept by it: a preview after a promotion reads
     it back. Empty when no video draws an insert on the shot, or nothing could be measured. Never raises."""
-    from sqlalchemy import select
-
     from app.models.video_studio import VideoProject
     from app.services.video_studio import retention
     from app.services.video_studio.clips import UNDER_INSERT_SCAN
     from app.services.video_studio.projects import effective_spec
     from app.services.video_studio.screen_insert import MAX_HALO_SHARE
     from app.services.video_studio.spec import insert_footage, parse_video_spec
+    from sqlalchemy import select
 
     out: list[str] = []
     try:
@@ -1307,21 +1348,34 @@ async def settle(db: Any, project: Any, user: Any, effective: dict) -> Settled:
         resolution = resolve(dict(project.spec or {}), measured)
         if resolution.problems:
             return Settled(
-                problems=[(item.scene_id, problem.message) for problem, item in zip(resolution.problems, resolution.refused, strict=True)]
+                problems=[
+                    (item.scene_id, problem.message)
+                    for problem, item in zip(resolution.problems, resolution.refused, strict=True)
+                ]
             )
         if not resolution.changed:
             return Settled()
-        saved = await save_spec(db, user=user, raw=resolution.authored, project=project, conversation_id=project.conversation_id)
+        saved = await save_spec(
+            db, user=user, raw=resolution.authored, project=project, conversation_id=project.conversation_id
+        )
     except VideoSpecError as exc:
         return Settled(problems=[(None, problem.message) for problem in exc.problems])
     except Exception as exc:
-        logger.info("Screen insert bezels of video %s not settled: %s", getattr(project, "id", "?"), format_exception_message(exc))
+        logger.info(
+            "Screen insert bezels of video %s not settled: %s",
+            getattr(project, "id", "?"),
+            format_exception_message(exc),
+        )
         return Settled()
     if saved.unchanged:
         return Settled()
     notes = []
     for (scene_id, index), (quad, off) in resolution.written.items():
-        how = f"Quad {off * 100:.1f}% off: snapped to the measured bezel" if off is not None else "Quad measured on its footage"
+        how = (
+            f"Quad {off * 100:.1f}% off: snapped to the measured bezel"
+            if off is not None
+            else "Quad measured on its footage"
+        )
         notes.append(
             (
                 scene_id,

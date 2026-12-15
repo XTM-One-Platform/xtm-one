@@ -11,7 +11,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import opencti_trigger_provisioning as prov
 
 NOW = datetime(2026, 11, 27, 16, 0, tzinfo=UTC)

@@ -22,14 +22,11 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.agents.seed import SEED_DATA_DIR
 from app.api.v1 import ctem_metrics
 from app.services.builtin_tools import ctem_stage_assessment as tool_mod
 from app.services.builtin_tools.ctem_stage_assessment import (
-    STAGE_ASSESSMENT_TOOL,
-    build_ctem_stage_assessment_tools,
-)
+    STAGE_ASSESSMENT_TOOL, build_ctem_stage_assessment_tools)
 
 NOW = datetime(2026, 11, 28, 12, 0, tzinfo=UTC)
 
@@ -216,7 +213,8 @@ def test_every_seeded_agent_whose_persona_names_stage_assessments_holds_the_tool
 def test_the_loop_orchestrator_and_the_stage_analysts_hold_it_scoped() -> None:
     from app.agents.builtin_agents import _STAGE_AGENTS, BUILTIN_AGENTS
     from app.services.builtin_tools.ctem_settings import INVENTORY_SUMMARY_TOOL
-    from app.services.builtin_tools.inventory_query import INVENTORY_QUERY_TOOLS
+    from app.services.builtin_tools.inventory_query import \
+        INVENTORY_QUERY_TOOLS
 
     loop = next(a for a in BUILTIN_AGENTS if a["slug"] == "ctem-threat-response-orchestrator")
     assert _holds_the_tool(loop)

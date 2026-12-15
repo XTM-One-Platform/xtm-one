@@ -13,14 +13,11 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
-from app.agents.builtin_agents import (
-    BUILTIN_ASSIGNMENTS,
-    CTEM_F1_CASE_ASSIGNMENT,
-    CTEM_F2_CASE_ASSIGNMENT,
-    CTEM_F2_OPENAEV_ASSIGNMENT,
-    CTEM_OPENAEV_LOOP_EVENTS,
-)
+from app.agents.builtin_agents import (BUILTIN_ASSIGNMENTS,
+                                       CTEM_F1_CASE_ASSIGNMENT,
+                                       CTEM_F2_CASE_ASSIGNMENT,
+                                       CTEM_F2_OPENAEV_ASSIGNMENT,
+                                       CTEM_OPENAEV_LOOP_EVENTS)
 from app.models.assignment import marked_exact
 from app.services import ctem_openaev_events as aev
 from app.services import ctem_signal_listeners as listeners

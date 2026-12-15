@@ -14,9 +14,9 @@ import uuid
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-
 from app.services.assignment_engine import _report_unquarantined_auth_failure
-from app.services.integration_auth_guard import AuthGuardedExecutor, IntegrationAuthGuard
+from app.services.integration_auth_guard import (AuthGuardedExecutor,
+                                                 IntegrationAuthGuard)
 from app.tools.base import ToolCall, ToolDefinition, ToolResult
 
 

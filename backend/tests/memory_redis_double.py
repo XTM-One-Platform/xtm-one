@@ -103,7 +103,9 @@ class MemoryRedis:
 
 async def run_user_memory_script(redis, script, keys_and_args) -> int:
     """A ``user_memory`` Lua script over a double's ``get`` / ``set`` / ``delete``."""
-    from app.services.user_memory import _RELEASE_LEASE_SCRIPT, _SETTLE_COUNTER_SCRIPT, _WRITE_ENTRIES_SCRIPT
+    from app.services.user_memory import (_RELEASE_LEASE_SCRIPT,
+                                          _SETTLE_COUNTER_SCRIPT,
+                                          _WRITE_ENTRIES_SCRIPT)
 
     if script == _WRITE_ENTRIES_SCRIPT:
         return await write_entries(redis, keys_and_args)
@@ -165,10 +167,7 @@ class MemoryPipeline:
         return queue
 
     async def execute(self):
-        return [
-            await getattr(self._redis, name)(*args, **kwargs)
-            for name, args, kwargs in self._queued
-        ]
+        return [await getattr(self._redis, name)(*args, **kwargs) for name, args, kwargs in self._queued]
 
 
 def use_memory_redis(monkeypatch, redis: MemoryRedis) -> None:
@@ -199,11 +198,7 @@ def profile_memory(profile: str, short_term=()) -> dict:
 
 def summarizer(content: str = "- durable summary"):
     """An LLM answering every consolidation with *content*."""
-    return SimpleNamespace(
-        chat=AsyncMock(
-            return_value=SimpleNamespace(content=content, stop_reason="end_turn")
-        )
-    )
+    return SimpleNamespace(chat=AsyncMock(return_value=SimpleNamespace(content=content, stop_reason="end_turn")))
 
 
 class ParkedLLM:

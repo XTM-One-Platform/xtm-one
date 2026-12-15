@@ -7,10 +7,9 @@ import uuid
 from typing import Any, cast
 
 import pytest
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.services import ctem_case_gate_records as gates
 from app.services import ctem_case_gate_records_view as view
+from sqlalchemy.ext.asyncio import AsyncSession
 
 _CASE = str(uuid.UUID(int=3164))
 _VIEWER = uuid.UUID(int=1)

@@ -13,44 +13,30 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 
 import httpx
 import openai
-from openai import AsyncOpenAI
-
 from app.core.utils import format_exception_message
-from app.llm.base import (
-    BaseLLMProvider,
-    ChatMessage,
-    ChatResponse,
-    build_openai_payload,
-    parse_tool_arguments,
-    retry_llm_call,
-    usage_sink_of,
-)
-from app.llm.decisions import (
-    DECISIONS_OPENAI,
-    claim_decision_round,
-    recall_decision_support,
-    release_decision_round,
-    remember_decision_support,
-)
+from app.llm.base import (BaseLLMProvider, ChatMessage, ChatResponse,
+                          build_openai_payload, parse_tool_arguments,
+                          retry_llm_call, usage_sink_of)
+from app.llm.decisions import (DECISIONS_OPENAI, claim_decision_round,
+                               recall_decision_support, release_decision_round,
+                               remember_decision_support)
 from app.llm.file_resolver import native_file_key
-from app.llm.model_capabilities import build_openai_generation_params, uses_responses_api_with_tools
-from app.llm.openai_compat import (
-    consume_openai_stream_with_tools,
-    content_filter_finish,
-    create_with_effort_retry,
-    declined_by_filter,
-    endpoint_of,
-    extract_openai_response_usage,
-    extract_openai_usage,
-    is_retryable_openai,
-    normalize_openai_reasoning_effort,
-    openai_function_tools,
-    openai_reasoning_text,
-)
+from app.llm.model_capabilities import (build_openai_generation_params,
+                                        uses_responses_api_with_tools)
+from app.llm.openai_compat import (consume_openai_stream_with_tools,
+                                   content_filter_finish,
+                                   create_with_effort_retry,
+                                   declined_by_filter, endpoint_of,
+                                   extract_openai_response_usage,
+                                   extract_openai_usage, is_retryable_openai,
+                                   normalize_openai_reasoning_effort,
+                                   openai_function_tools,
+                                   openai_reasoning_text)
 from app.llm.openai_responses import responses_chat
 from app.llm.speech import OpenAISpeechMixin
 from app.llm.video import OpenAIVideosMixin
 from app.tools.base import ToolCall, ToolDefinition
+from openai import AsyncOpenAI
 
 logger = logging.getLogger(__name__)
 
@@ -116,9 +102,7 @@ async def _send_decision_probe(client: AsyncOpenAI, model: str) -> Exception | N
 _decision_bookkeeping: set[asyncio.Task[None]] = set()
 
 
-def _record_decision_round(
-    config_id: str | None, scope: str, token: str, found: dict[str, bool] | None
-) -> None:
+def _record_decision_round(config_id: str | None, scope: str, token: str, found: dict[str, bool] | None) -> None:
     """Remember the round's answers, then end it, off the caller's path.
 
     Only the probes count against the listing's deadline: a slow Redis then
@@ -192,8 +176,11 @@ class OpenAIProvider(OpenAISpeechMixin, OpenAIVideosMixin, BaseLLMProvider):
         )
         text_chars, image_count, native_file_bytes = self._measure_oai_payload(oai_messages)
         self._check_resolved_overflow(
-            text_chars=text_chars, image_count=image_count,
-            native_file_bytes=native_file_bytes, tools=tools, model=model,
+            text_chars=text_chars,
+            image_count=image_count,
+            native_file_bytes=native_file_bytes,
+            tools=tools,
+            model=model,
             native_document_tokens=pdf_tokens,
         )
 
@@ -259,9 +246,7 @@ class OpenAIProvider(OpenAISpeechMixin, OpenAIVideosMixin, BaseLLMProvider):
                     ToolCall(
                         id=tc.id,
                         name=tc.function.name,
-                        arguments=parse_tool_arguments(
-                            tc.function.arguments, tool_name=tc.function.name
-                        ),
+                        arguments=parse_tool_arguments(tc.function.arguments, tool_name=tc.function.name),
                     )
                 )
 
@@ -307,8 +292,11 @@ class OpenAIProvider(OpenAISpeechMixin, OpenAIVideosMixin, BaseLLMProvider):
         )
         text_chars, image_count, native_file_bytes = self._measure_oai_payload(api_messages)
         self._check_resolved_overflow(
-            text_chars=text_chars, image_count=image_count,
-            native_file_bytes=native_file_bytes, tools=tools, model=model,
+            text_chars=text_chars,
+            image_count=image_count,
+            native_file_bytes=native_file_bytes,
+            tools=tools,
+            model=model,
             native_document_tokens=pdf_tokens,
         )
 
@@ -336,9 +324,7 @@ class OpenAIProvider(OpenAISpeechMixin, OpenAIVideosMixin, BaseLLMProvider):
         # been yielded to the caller until the create() call returns.
         stream = await retry_llm_call(
             lambda: create_with_effort_retry(
-                lambda p: self.client.chat.completions.create(
-                    model=model, messages=api_messages, stream=True, **p
-                ),
+                lambda p: self.client.chat.completions.create(model=model, messages=api_messages, stream=True, **p),
                 extra_params,
                 model,
             ),
@@ -403,8 +389,11 @@ class OpenAIProvider(OpenAISpeechMixin, OpenAIVideosMixin, BaseLLMProvider):
         )
         text_chars, image_count, native_file_bytes = self._measure_oai_payload(oai_messages)
         self._check_resolved_overflow(
-            text_chars=text_chars, image_count=image_count,
-            native_file_bytes=native_file_bytes, tools=tools, model=model,
+            text_chars=text_chars,
+            image_count=image_count,
+            native_file_bytes=native_file_bytes,
+            tools=tools,
+            model=model,
             native_document_tokens=pdf_tokens,
         )
         if tools and uses_responses_api_with_tools(model):
@@ -421,8 +410,13 @@ class OpenAIProvider(OpenAISpeechMixin, OpenAIVideosMixin, BaseLLMProvider):
                 **kwargs,
             )
         return await consume_openai_stream_with_tools(
-            self.client, model=model, oai_messages=oai_messages, tools=tools,
-            on_token=on_token, temperature=temperature, max_tokens=max_tokens,
+            self.client,
+            model=model,
+            oai_messages=oai_messages,
+            tools=tools,
+            on_token=on_token,
+            temperature=temperature,
+            max_tokens=max_tokens,
             include_usage=self.supports_stream_usage,
             **kwargs,
         )
@@ -447,23 +441,15 @@ class OpenAIProvider(OpenAISpeechMixin, OpenAIVideosMixin, BaseLLMProvider):
         dims = self.embedding_dimensions
         if dims and model.startswith("text-embedding-3"):
             try:
-                response = await self.client.embeddings.create(
-                    input=text, model=model, dimensions=dims
-                )
+                response = await self.client.embeddings.create(input=text, model=model, dimensions=dims)
             except Exception as exc:
                 # Some deployments / model snapshots reject the parameter.
                 # Fall back to the native size and let the document processor's
                 # dimension-convergence guard surface any mismatch as an
                 # actionable error rather than silently corrupting the index.
                 msg = str(exc).lower()
-                if (
-                    "dimension" in msg
-                    or "unexpected keyword" in msg
-                    or "unsupported" in msg
-                ):
-                    response = await self.client.embeddings.create(
-                        input=text, model=model
-                    )
+                if "dimension" in msg or "unexpected keyword" in msg or "unsupported" in msg:
+                    response = await self.client.embeddings.create(input=text, model=model)
                 else:
                     raise
         else:
@@ -510,8 +496,7 @@ class OpenAIProvider(OpenAISpeechMixin, OpenAIVideosMixin, BaseLLMProvider):
             # the admin UI shows models the live API doesn't actually
             # offer. Log so this doesn't drift undetected.
             logger.warning(
-                "OpenAI list_models endpoint failed — returning hardcoded "
-                "fallback list (may be stale): %s",
+                "OpenAI list_models endpoint failed — returning hardcoded fallback list (may be stale): %s",
                 format_exception_message(exc),
                 exc_info=True,
             )
@@ -546,8 +531,7 @@ class OpenAIProvider(OpenAISpeechMixin, OpenAIVideosMixin, BaseLLMProvider):
             raise
         except Exception as exc:
             logger.warning(
-                "OpenAI list_embedding_models endpoint failed — returning "
-                "hardcoded fallback list (may be stale): %s",
+                "OpenAI list_embedding_models endpoint failed — returning hardcoded fallback list (may be stale): %s",
                 format_exception_message(exc),
                 exc_info=True,
             )
@@ -594,8 +578,7 @@ class OpenAIProvider(OpenAISpeechMixin, OpenAIVideosMixin, BaseLLMProvider):
             raise
         except Exception as exc:
             logger.warning(
-                "OpenAI list_image_models endpoint failed — returning "
-                "default image model fallback (may be stale): %s",
+                "OpenAI list_image_models endpoint failed — returning default image model fallback (may be stale): %s",
                 format_exception_message(exc),
                 exc_info=True,
             )
@@ -692,9 +675,7 @@ class OpenAIProvider(OpenAISpeechMixin, OpenAIVideosMixin, BaseLLMProvider):
         found = await self._check_decision_models(client, pending, deadline)
         return found, len(found) == len(pending)
 
-    async def _check_decision_models(
-        self, client: AsyncOpenAI, models: list[str], deadline: float
-    ) -> dict[str, bool]:
+    async def _check_decision_models(self, client: AsyncOpenAI, models: list[str], deadline: float) -> dict[str, bool]:
         """The definite answers about *models* by *deadline*; a rate limit ends the round."""
         semaphore = asyncio.Semaphore(_DECISION_PROBE_CONCURRENCY)
         tasks: list[asyncio.Task] = []

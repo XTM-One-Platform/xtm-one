@@ -17,7 +17,6 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
-
 from app.services.video_studio import insert_tracking, render, render_cache
 
 FOOTAGE = "/work/footage.mp4"

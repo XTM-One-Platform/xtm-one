@@ -12,8 +12,9 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import pytest
-
-from app.services.evaluation.sandbox_cases import SandboxCaseUnavailableError, agent_sandbox_case, case_ref
+from app.services.evaluation.sandbox_cases import (SandboxCaseUnavailableError,
+                                                   agent_sandbox_case,
+                                                   case_ref)
 from app.services.health import datasets
 from app.services.health.sandbox import copies, runs
 

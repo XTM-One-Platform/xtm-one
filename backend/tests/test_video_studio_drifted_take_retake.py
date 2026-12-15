@@ -12,9 +12,11 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
-
-from app.services.video_studio import audio_qc, frame_freeze, render, voice, voice_check
-from app.services.video_studio.render_checks import FAIL, PASSED, REPEATED_SENTENCE, Finding
+from app.services.video_studio import (audio_qc, frame_freeze, render, voice,
+                                       voice_check)
+from app.services.video_studio.render_checks import (FAIL, PASSED,
+                                                     REPEATED_SENTENCE,
+                                                     Finding)
 
 
 def _heard(text: str, start: float, step: float = 0.3) -> list[tuple[str, float, float]]:

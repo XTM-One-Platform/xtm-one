@@ -13,8 +13,8 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
-from app.models.organization_asset import OrganizationAsset, OrganizationSoftware
+from app.models.organization_asset import (OrganizationAsset,
+                                           OrganizationSoftware)
 from app.services.organization import profile as oc
 from app.services.organization.injection import category_counts
 

@@ -27,7 +27,8 @@ def test_a_linear_projection_reproduces_the_slope_of_a_linear_series():
 
 
 def test_cagr_and_last_n_average_and_their_limits():
-    from app.services.platform_insights.projection import ProjectionError, add_months, fit
+    from app.services.platform_insights.projection import (ProjectionError,
+                                                           add_months, fit)
 
     growing = [100 * 1.1**month for month in range(6)]
     cagr = fit("cagr", growing, horizon=3)
@@ -50,7 +51,9 @@ def test_cagr_and_last_n_average_and_their_limits():
 
 
 def test_every_cell_of_the_matrix_is_computed_or_names_an_alternative():
-    from app.services.platform_insights.analytics import DIMENSIONS, GROUP_BYS, METRICS, check_combination
+    from app.services.platform_insights.analytics import (DIMENSIONS,
+                                                          GROUP_BYS, METRICS,
+                                                          check_combination)
     from app.services.platform_insights.scope import InsightRefusedError
 
     computed = 0
@@ -69,13 +72,22 @@ def test_every_cell_of_the_matrix_is_computed_or_names_an_alternative():
 
 def test_the_tool_publishes_the_matrix_the_resolution_chain_and_the_attribution_rules():
     from app.services.builtin_tools import build_platform_insights_tools
-    from app.services.platform_insights.analytics import DIMENSIONS, GROUP_BYS, METRICS, capabilities
+    from app.services.platform_insights.analytics import (DIMENSIONS,
+                                                          GROUP_BYS, METRICS,
+                                                          capabilities)
 
     definitions, _executor = build_platform_insights_tools("")
     analytics = next(item for item in definitions if item.name == "query_platform_analytics")
     for metric in METRICS:
         assert metric in analytics.description, metric
-    for phrase in ("MATRIX", "ATTRIBUTION", "DEPARTMENTS", "directory department", "first admin group rule", "complement"):
+    for phrase in (
+        "MATRIX",
+        "ATTRIBUTION",
+        "DEPARTMENTS",
+        "directory department",
+        "first admin group rule",
+        "complement",
+    ):
         assert phrase in analytics.description, phrase
     schema = analytics.input_schema["properties"]
     assert schema["metric"]["enum"] == list(METRICS)
@@ -132,7 +144,8 @@ def test_a_sign_in_carries_the_directory_department_under_its_attribute():
 
 
 def test_a_projection_is_fitted_on_complete_months_only():
-    from app.services.platform_insights.analytics import _complete_months, _partial
+    from app.services.platform_insights.analytics import (_complete_months,
+                                                          _partial)
 
     start = datetime(2026, 1, 15, 9, tzinfo=UTC)
     end = datetime(2026, 6, 10, 12, tzinfo=UTC)
@@ -146,7 +159,9 @@ def test_a_projection_is_fitted_on_complete_months_only():
 
 
 def test_the_attribution_classes_explain_every_residual():
-    from app.services.tracing.attribution import PERSON_ATTRIBUTIONS, RESIDUAL_ATTRIBUTIONS, RESIDUAL_NOTES
+    from app.services.tracing.attribution import (PERSON_ATTRIBUTIONS,
+                                                  RESIDUAL_ATTRIBUTIONS,
+                                                  RESIDUAL_NOTES)
 
     assert set(RESIDUAL_NOTES) == set(RESIDUAL_ATTRIBUTIONS)
     assert not set(PERSON_ATTRIBUTIONS) & set(RESIDUAL_ATTRIBUTIONS)

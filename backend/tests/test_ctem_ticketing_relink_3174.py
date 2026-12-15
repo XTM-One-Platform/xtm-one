@@ -12,10 +12,10 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.services import ctem_ticketing as tk
 from app.services.organization.profile import TicketingSync
-from tests.test_ctem_ticketing import NOW, SYNC, FakeAdapter, FakeSession, _case
+from tests.test_ctem_ticketing import (NOW, SYNC, FakeAdapter, FakeSession,
+                                       _case)
 
 
 class _Resp:

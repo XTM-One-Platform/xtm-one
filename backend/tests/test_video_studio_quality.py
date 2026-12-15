@@ -19,10 +19,13 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
-from app.models.video_studio import JOB_PENDING, JOB_READY, VideoClip, VideoRender
-from app.services.video_studio import clips, projects, quality, render, timeline
-from app.services.video_studio.spec import authored_spec, parse_video_spec, referenced_ids, validate_video_spec
+from app.models.video_studio import (JOB_PENDING, JOB_READY, VideoClip,
+                                     VideoRender)
+from app.services.video_studio import (clips, projects, quality, render,
+                                       timeline)
+from app.services.video_studio.spec import (authored_spec, parse_video_spec,
+                                            referenced_ids,
+                                            validate_video_spec)
 
 pytestmark = pytest.mark.usefixtures("no_default_video_template")
 
@@ -446,7 +449,9 @@ def test_a_shot_whose_model_retired_is_refused_and_made_again_only_on_a_model_na
     )
     # One model per round: its retirement is said and the model to make it with asked, never the platform's
     # live one taken in its place.
-    with pytest.raises(clips.ClipError, match=r"^The shot's model sora-2-pro can no longer make it \(.*retired.*\): name the model") as refused:
+    with pytest.raises(
+        clips.ClipError, match=r"^The shot's model sora-2-pro can no longer make it \(.*retired.*\): name the model"
+    ) as refused:
         asyncio.run(clips.restart_clip(_Session(), SimpleNamespace(id=uuid.uuid4()), shot))
     assert refused.value.about_model and shot.model == "sora-2-pro" and (None, None) not in asked
     # A model the person names is theirs to change: its retirement is said, not replaced.
@@ -455,7 +460,12 @@ def test_a_shot_whose_model_retired_is_refused_and_made_again_only_on_a_model_na
         asyncio.run(clips.restart_clip(_Session(), SimpleNamespace(id=uuid.uuid4()), shot, model="sora-2-pro"))
     # Named, a live model makes it.
     shot.status = "failed"
-    assert asyncio.run(clips.restart_clip(_Session(), SimpleNamespace(id=uuid.uuid4()), shot, model="veo-3.1-generate-preview")).label == "Gemini"
+    assert (
+        asyncio.run(
+            clips.restart_clip(_Session(), SimpleNamespace(id=uuid.uuid4()), shot, model="veo-3.1-generate-preview")
+        ).label
+        == "Gemini"
+    )
     assert shot.model == "veo-3.1-generate-preview"
 
 
@@ -466,14 +476,14 @@ def test_the_watermark_waits_for_the_content_and_leaves_the_cards_to_the_brand()
     # A motion scene drawing a brand mark carries the brand like a card does.
     assert (
         "const brandsItself = (sc) => sc.type === 'title' || sc.type === 'outro' || (sc.type === 'statement' && !!sc.show_logo)\n"
-        "  || (sc.type === 'motion' && !!sc.brands);"
-        in js
+        "  || (sc.type === 'motion' && !!sc.brands);" in js
     )
     assert "wm.style.opacity = String(0.88 * watermarkAlpha(T));" in js
 
 
 def test_the_brand_films_open_on_a_centred_card():
-    from app.services.template_container_seed import BUILTIN_TEMPLATE_CONTAINERS
+    from app.services.template_container_seed import \
+        BUILTIN_TEMPLATE_CONTAINERS
 
     for slug in ("filigran-brand-film", "xtm-one-brand-film"):
         video = next(t for t in BUILTIN_TEMPLATE_CONTAINERS if t["slug"] == slug)["extra_metadata"]["video"]

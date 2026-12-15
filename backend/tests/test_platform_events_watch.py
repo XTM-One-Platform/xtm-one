@@ -11,7 +11,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import platform_events as pe
 
 
@@ -69,7 +68,9 @@ class _Db:
 
 @pytest.mark.asyncio
 async def test_consume_marks_the_watch_without_committing():
-    row = SimpleNamespace(enabled=True, trigger_type="platform_event", trigger_config={"event": "run.failed", "once": True})
+    row = SimpleNamespace(
+        enabled=True, trigger_type="platform_event", trigger_config={"event": "run.failed", "once": True}
+    )
     db = _Db(row)
     assert await pe._lock_current(db, uuid.uuid4(), "run.failed", {"event_id": "e7"}) == (row, True)
     assert row.trigger_config["fired_event_id"] == "e7" and row.trigger_config["fired_at"]
@@ -125,14 +126,18 @@ async def test_a_row_that_became_a_watch_is_read_again_locked() -> None:
     "row",
     [
         None,
-        SimpleNamespace(enabled=False, trigger_type="platform_event", trigger_config={"event": "run.failed", "once": True}),
+        SimpleNamespace(
+            enabled=False, trigger_type="platform_event", trigger_config={"event": "run.failed", "once": True}
+        ),
         SimpleNamespace(
             enabled=True,
             trigger_type="platform_event",
             trigger_config={"event": "run.failed", "once": True, "fired_event_id": "e1"},
         ),
         # Edited after the subscriptions were read: the locked row wins.
-        SimpleNamespace(enabled=True, trigger_type="platform_event", trigger_config={"event": "run.completed", "once": True}),
+        SimpleNamespace(
+            enabled=True, trigger_type="platform_event", trigger_config={"event": "run.completed", "once": True}
+        ),
         SimpleNamespace(enabled=True, trigger_type="schedule", trigger_config={"event": "run.failed", "once": True}),
         SimpleNamespace(
             enabled=True,
@@ -379,5 +384,7 @@ async def test_an_expired_standing_subscription_is_not_read(monkeypatch):
 )
 async def test_a_standing_snapshot_edited_away_starts_no_run(watch_world, config):
     watch_world.row.trigger_config = config
-    out = await pe._deliver("work_item.completed", {"event_id": "e1", "status": "done"}, _sub(once=False), object(), object())
+    out = await pe._deliver(
+        "work_item.completed", {"event_id": "e1", "status": "done"}, _sub(once=False), object(), object()
+    )
     assert out == "watch already fired or changed" and watch_world.triggered == []

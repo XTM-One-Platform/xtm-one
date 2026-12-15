@@ -47,13 +47,12 @@ from dataclasses import dataclass
 from html import escape as html_escape
 from pathlib import Path
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.base_path import BASE_PATH_META_NAME, with_base_path
 from app.core.config import settings as app_settings
 from app.core.csp import inline_script_hashes
 from app.models.platform_settings import PlatformSettings
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -250,11 +249,7 @@ def _from_row(ps: PlatformSettings | None) -> Branding:
         # tolerant of lightweight test stubs that mimic PlatformSettings
         # without declaring every column.
         login_message=getattr(ps, "platform_login_message", None),
-        instance_id=(
-            str(getattr(ps, "id", None))
-            if getattr(ps, "id", None) is not None
-            else None
-        ),
+        instance_id=(str(getattr(ps, "id", None)) if getattr(ps, "id", None) is not None else None),
         language=getattr(ps, "platform_language", None),
     )
 
@@ -383,11 +378,7 @@ def resolved_branding_payload(branding: Branding, *, is_xtm: bool) -> dict[str, 
     favicon_path = "/api/v1/platform/branding/asset/favicon" if favicon_hash else None
     return {
         "platform_name": branding.name or d.name,
-        "platform_logo": (
-            "/api/v1/platform/branding/asset/logo"
-            if logo_hash
-            else branding.logo or d.logo
-        ),
+        "platform_logo": ("/api/v1/platform/branding/asset/logo" if logo_hash else branding.logo or d.logo),
         "platform_logo_hash": logo_hash,
         # Only while the bundled logo is in use: an operator's own logo (an
         # upload or a URL) is theirs to draw in both themes.
@@ -407,9 +398,7 @@ def resolved_branding_payload(branding: Branding, *, is_xtm: bool) -> dict[str, 
         "platform_default_accent_color": d.accent_color,
         "platform_default_background_color": d.background_color,
         "platform_og_image": (
-            "/api/v1/platform/branding/asset/og-image"
-            if og_image_hash
-            else branding.og_image or d.og_image
+            "/api/v1/platform/branding/asset/og-image" if og_image_hash else branding.og_image or d.og_image
         ),
         "platform_og_image_hash": og_image_hash,
         "platform_login_message": branding.login_message or d.login_message,
@@ -457,9 +446,7 @@ def branding_asset_versions(branding: Branding, kind: str, *, is_xtm: bool) -> f
     return frozenset({content_hash, _branding_head_version(branding, payload, is_xtm=is_xtm)})
 
 
-def build_web_manifest(
-    branding: Branding, *, is_xtm: bool, base_path: str | None = None
-) -> dict:
+def build_web_manifest(branding: Branding, *, is_xtm: bool, base_path: str | None = None) -> dict:
     """Return a Web App Manifest reflecting current branding settings.
 
     Every URL in a manifest is resolved against the MANIFEST's own URL, which
@@ -490,10 +477,7 @@ def build_web_manifest(
             # browsers cache the icon without showing a replaced one.
             icons.append(
                 {
-                    "src": _url(
-                        "/api/v1/platform/branding/asset/favicon"
-                        f"?v={_data_url_hash(branding.favicon)}"
-                    ),
+                    "src": _url(f"/api/v1/platform/branding/asset/favicon?v={_data_url_hash(branding.favicon)}"),
                     "sizes": "any",
                     "type": decoded[0],
                 }
@@ -507,10 +491,7 @@ def build_web_manifest(
         if decoded is not None:
             icons.append(
                 {
-                    "src": _url(
-                        "/api/v1/platform/branding/asset/logo"
-                        f"?v={_data_url_hash(branding.logo)}"
-                    ),
+                    "src": _url(f"/api/v1/platform/branding/asset/logo?v={_data_url_hash(branding.logo)}"),
                     "sizes": "any",
                     "type": decoded[0],
                     "purpose": "any maskable",
@@ -631,18 +612,12 @@ def _branded_head_links(
     manifest_href = f"/api/v1/platform/manifest.webmanifest?v={version}"
 
     links = [
-        (
-            f'    <link rel="icon" href="{html_escape(with_base_path(favicon_href, base_path))}"'
-            ' sizes="any" />'
-        ),
+        (f'    <link rel="icon" href="{html_escape(with_base_path(favicon_href, base_path))}" sizes="any" />'),
         (
             f'    <link rel="apple-touch-icon" sizes="180x180"'
             f' href="{html_escape(with_base_path(apple_touch_href, base_path))}" />'
         ),
-        (
-            '    <link rel="manifest"'
-            f' href="{html_escape(with_base_path(manifest_href, base_path))}" />'
-        ),
+        (f'    <link rel="manifest" href="{html_escape(with_base_path(manifest_href, base_path))}" />'),
     ]
     return "\n".join(links)
 

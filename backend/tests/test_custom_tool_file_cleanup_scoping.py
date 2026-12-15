@@ -14,10 +14,9 @@ from __future__ import annotations
 import uuid
 from types import SimpleNamespace
 
-import pytest
-
 import app.api.v1.helpers as api_helpers
 import app.services.file_storage as file_storage_module
+import pytest
 from app.api.v1 import custom_tools as custom_tools_api
 
 
@@ -66,9 +65,7 @@ def stub_get_manageable(monkeypatch):
         return False
 
     monkeypatch.setattr(custom_tools_api, "get_manageable_entity", _get_manageable)
-    monkeypatch.setattr(
-        api_helpers, "is_package_origin_custom_tool", _not_package_origin
-    )
+    monkeypatch.setattr(api_helpers, "is_package_origin_custom_tool", _not_package_origin)
     return tool_id
 
 
@@ -139,9 +136,7 @@ async def test_package_origin_tool_cleanup_rejected(monkeypatch):
         return True
 
     monkeypatch.setattr(custom_tools_api, "get_manageable_entity", _get_manageable)
-    monkeypatch.setattr(
-        api_helpers, "is_package_origin_custom_tool", _is_package_origin
-    )
+    monkeypatch.setattr(api_helpers, "is_package_origin_custom_tool", _is_package_origin)
 
     fake_db = _FakeDB(file_row=None)
     with pytest.raises(HTTPException) as exc_info:

@@ -30,7 +30,8 @@ side; returning 1.0 there would score every unused label as perfect and inflate 
 the family knows the whole entry is empty on both sides.
 """
 
-from app.evaluation_metrics.core.contracts import POOLED_DENOMINATOR, POOLED_NUMERATOR
+from app.evaluation_metrics.core.contracts import (POOLED_DENOMINATOR,
+                                                   POOLED_NUMERATOR)
 from app.evaluation_metrics.quality.primitives.prf import precision_recall_f1
 
 EMPTY_ANSWER_SCORE = 100.0

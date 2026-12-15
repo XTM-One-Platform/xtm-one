@@ -16,7 +16,6 @@ from types import SimpleNamespace
 import httpx
 import openai
 import pytest
-
 from app.llm import router, speech
 from app.llm.speech import SpeechGenerationError, SpeechRequest, Voice
 
@@ -600,7 +599,10 @@ def test_the_gateway_default_speaks_when_nothing_else_does(_gateway_speech):
     gateway = _config("filigran_gateway")
     target = asyncio.run(router.get_speech_provider(_Db([_config("anthropic"), gateway])))
     assert (target.provider, target.model, target.config, target.voice) == (
-        _gateway_speech["gateway"], "gpt-4o-mini-tts", gateway, None,
+        _gateway_speech["gateway"],
+        "gpt-4o-mini-tts",
+        gateway,
+        None,
     )
     # A caller naming the gateway without a model gets its default too.
     named = asyncio.run(router.get_speech_provider(_Db([gateway]), provider_id=gateway.id))
@@ -655,7 +657,8 @@ def test_a_gateway_marking_no_speech_default_is_todays_refusal(_gateway_speech):
 
 def test_the_setting_is_a_provider_reference_like_the_video_one():
     from app.api.v1 import settings as settings_api
-    from app.api.v1.schemas.settings import GeneralAssistantConfigRequest, GeneralAssistantConfigResponse
+    from app.api.v1.schemas.settings import (GeneralAssistantConfigRequest,
+                                             GeneralAssistantConfigResponse)
     from app.models.platform_settings import PlatformSettings
 
     for column in ("speech_provider", "speech_provider_id", "speech_model", "speech_voice"):
@@ -747,9 +750,8 @@ def test_read_aloud_speaks_with_the_platforms_voice(monkeypatch):
 
 
 def test_read_aloud_without_a_speech_model_says_where_to_set_one(monkeypatch):
-    from fastapi import HTTPException
-
     from app.api.v1 import chat
+    from fastapi import HTTPException
 
     async def _none(_db, **_kwargs):
         raise ValueError("No speech model is available to you.")

@@ -14,9 +14,8 @@ import logging
 
 import pytest
 import structlog
-from starlette.testclient import TestClient
-
 from app.main import AccessLogMiddleware, application
+from starlette.testclient import TestClient
 
 
 class _Capture(logging.Handler):
@@ -389,9 +388,7 @@ def test_http_exception_detail_reaches_access_line(cap):
 def test_validation_errors_do_not_leak_submitted_secrets(cap):
     """The redacted validation_errors must never contain the submitted payload."""
     client = TestClient(application, raise_server_exceptions=False)
-    resp = client.post(
-        "/api/v1/auth/login", json={"password": "SUPER_SECRET_PW", "x": 1}
-    )
+    resp = client.post("/api/v1/auth/login", json={"password": "SUPER_SECRET_PW", "x": 1})
     assert resp.status_code == 422
     access = [r for r in cap.records if r[1] == "http_request"]
     assert access
@@ -406,9 +403,8 @@ def test_redact_validation_errors_drops_value_echoing_msg():
     """A custom validator's msg can interpolate the submitted value verbatim;
     for value_error/assertion_error types the msg is dropped so it cannot
     re-leak the very payload that stripping `input` was meant to keep out."""
-    from pydantic import BaseModel, field_validator
-
     from app.main import _redact_validation_errors
+    from pydantic import BaseModel, field_validator
 
     class _M(BaseModel):
         capability: str

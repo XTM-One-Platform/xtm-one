@@ -13,13 +13,12 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
 import pytest
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.ctem_case import CtemCase
 from app.services import ctem_ticket_behaviors as tb
 from app.services import ctem_ticketing as tk
 from app.services.ctem_ticket_behaviors import TicketBehaviorFields
 from app.services.organization.profile import TicketingSync
+from sqlalchemy.ext.asyncio import AsyncSession
 
 NOW = datetime(2026, 11, 21, 16, 0, tzinfo=UTC)
 
@@ -29,7 +28,9 @@ _DEFAULTS: dict[uuid.UUID, tb.Behavior] = {}
 
 def _row(org: uuid.UUID, default: dict[str, str]) -> object:
     """The organization version of *org*, whose Default behaviour carries *default* (integration, project)."""
-    _DEFAULTS[org] = tb.Behavior(id=tb.DEFAULT_ID, row_id=uuid.uuid4(), name=tb.DEFAULT_NAME, is_default=True, **default)
+    _DEFAULTS[org] = tb.Behavior(
+        id=tb.DEFAULT_ID, row_id=uuid.uuid4(), name=tb.DEFAULT_NAME, is_default=True, **default
+    )
     return type("V", (), {"organization_id": org})()
 
 

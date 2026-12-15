@@ -20,8 +20,6 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 from app.api.v1 import agents as agents_api
 from app.core.security import encrypt_value
 from app.models.agent import Agent
@@ -30,8 +28,10 @@ from app.models.group import Group, GroupMember
 from app.models.user import User
 from app.models.variable import Variable
 from app.services.variable_resolver import load_variables, missing_variable_ids
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import scratch_database
-from tests.test_catalog_clone_visibility_postgres import _temp_database as _full_database
+from tests.test_catalog_clone_visibility_postgres import \
+    _temp_database as _full_database
 
 pytestmark = pytest.mark.integration
 
@@ -187,9 +187,7 @@ async def test_missing_variable_ids_names_the_ids_no_variable_carries():
         seed = await _seed(session)
         deleted = str(uuid.uuid4())
         async with session() as db:
-            missing = await missing_variable_ids(
-                db, [seed.ids["stranger_private"], deleted.upper(), "not-a-uuid"]
-            )
+            missing = await missing_variable_ids(db, [seed.ids["stranger_private"], deleted.upper(), "not-a-uuid"])
 
         assert missing == {deleted, "not-a-uuid"}
 

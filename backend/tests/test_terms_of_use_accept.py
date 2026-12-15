@@ -25,13 +25,12 @@ import uuid
 from datetime import UTC, datetime
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
 from app.api import deps
 from app.api.v1 import auth as auth_api
 from app.core.config import settings
 from app.core.database import get_db
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 CURRENT = "2099-01-01"
 
@@ -61,11 +60,7 @@ class _FakeSession:
         params = getattr(stmt, "compile", lambda: None)()
         values = getattr(params, "params", {}) or {}
         new_version = values.get("tou_accepted_version")
-        if (
-            self._ps is not None
-            and new_version is not None
-            and self._ps.tou_accepted_version != new_version
-        ):
+        if self._ps is not None and new_version is not None and self._ps.tou_accepted_version != new_version:
             self._ps.tou_accepted_version = new_version
             self._ps.tou_accepted_at = values.get("tou_accepted_at")
             self._ps.tou_accepted_by_user_id = values.get("tou_accepted_by_user_id")
@@ -100,8 +95,9 @@ def _fake_user(*, is_admin: bool = True):
     )()
 
 
-def _make_client(monkeypatch, user, *, agentic: bool = True, enabled: bool = True,
-                 version: str = CURRENT, ps: _StubPS | None = None):
+def _make_client(
+    monkeypatch, user, *, agentic: bool = True, enabled: bool = True, version: str = CURRENT, ps: _StubPS | None = None
+):
     monkeypatch.setattr(settings, "terms_of_use_enabled", enabled)
     monkeypatch.setattr(settings, "terms_of_use_version", version)
 
@@ -159,9 +155,7 @@ def test_get_terms_reports_pending_state(monkeypatch):
 
 def test_get_terms_reports_accepted_state(monkeypatch):
     when = datetime(2099, 1, 2, 10, 30, tzinfo=UTC)
-    client, _, _, _ = _make_client(
-        monkeypatch, _fake_user(), ps=_StubPS(version=CURRENT, at=when)
-    )
+    client, _, _, _ = _make_client(monkeypatch, _fake_user(), ps=_StubPS(version=CURRENT, at=when))
     body = client.get("/api/v1/auth/terms").json()
     assert body["accepted"] is True
     assert body["accepted_version"] == CURRENT
@@ -244,9 +238,7 @@ def test_second_admin_cannot_rewrite_acceptance_evidence(monkeypatch):
     first_admin = _fake_user(is_admin=True)
     client, _session, audits, ps = _make_client(monkeypatch, first_admin)
 
-    assert client.post(
-        "/api/v1/auth/terms/accept", json={"version": CURRENT}
-    ).status_code == 200
+    assert client.post("/api/v1/auth/terms/accept", json={"version": CURRENT}).status_code == 200
     recorded_at = ps.tou_accepted_at
     assert ps.tou_accepted_by_user_id == first_admin.id
     assert len(audits) == 1
@@ -279,9 +271,7 @@ def test_accept_rejects_stale_version(monkeypatch):
 
 def test_accept_is_a_noop_when_gate_disabled(monkeypatch):
     """No record is written against a version this platform does not publish."""
-    client, session, audits, ps = _make_client(
-        monkeypatch, _fake_user(), enabled=False
-    )
+    client, session, audits, ps = _make_client(monkeypatch, _fake_user(), enabled=False)
 
     resp = client.post("/api/v1/auth/terms/accept", json={"version": CURRENT})
 
@@ -309,6 +299,7 @@ def test_decline_audits_without_recording_acceptance(monkeypatch):
 
 def test_terms_routes_bypass_the_gate(monkeypatch):
     """The escape hatch: these routes must not depend on the gated resolver."""
+
     def _calls(dependant) -> set:
         found = set()
         for sub in dependant.dependencies:
@@ -316,11 +307,7 @@ def test_terms_routes_bypass_the_gate(monkeypatch):
             found |= _calls(sub)
         return found
 
-    routes = {
-        r.path: r
-        for r in auth_api.router.routes
-        if getattr(r, "path", "").startswith("/terms")
-    }
+    routes = {r.path: r for r in auth_api.router.routes if getattr(r, "path", "").startswith("/terms")}
     assert set(routes) == {"/terms", "/terms/accept", "/terms/decline"}
     for path, route in routes.items():
         reachable = _calls(route.dependant)

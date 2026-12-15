@@ -34,11 +34,11 @@ from datetime import UTC, datetime
 from typing import Any
 
 import sqlalchemy as sa
-from sqlalchemy import CheckConstraint, DateTime, Float, ForeignKey, Index, Integer, String, Text
+from app.core.database import Base
+from sqlalchemy import (CheckConstraint, DateTime, Float, ForeignKey, Index,
+                        Integer, String, Text)
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
 
 # --- Types --------------------------------------------------------------------
 
@@ -130,7 +130,6 @@ _OPEN_PREDICATE = _in("status", OPEN_STATUSES)
 
 def _now() -> datetime:
     return datetime.now(UTC)
-
 
 
 class ImprovementProposal(Base):

@@ -19,7 +19,6 @@ import json
 from typing import Any
 
 import pytest
-
 from app.services.sandbox_workspace import commands, edit_hooks, hooks
 from app.services.sandbox_workspace.checkout import RECORD_NAME
 

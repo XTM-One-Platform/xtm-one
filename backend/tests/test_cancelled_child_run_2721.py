@@ -20,11 +20,11 @@ from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-
 from app.services import assignment_engine as engine
 from app.services import platform_events as pe
 from app.services import sub_agent
-from app.services.run_outcome import OUTCOME_OTHER, RunFact, member_verdict, run_outcome
+from app.services.run_outcome import (OUTCOME_OTHER, RunFact, member_verdict,
+                                      run_outcome)
 
 
 def _child_run(**extra: Any) -> SimpleNamespace:

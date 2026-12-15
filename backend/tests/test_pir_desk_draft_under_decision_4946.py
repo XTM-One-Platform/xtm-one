@@ -15,7 +15,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-
 from app.agents import opencti_pir_desk as pir
 from app.agents.builtin_agents import BUILTIN_ASSIGNMENTS
 

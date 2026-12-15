@@ -156,7 +156,8 @@ async def reap(*, client: Any = None, now: datetime | None = None) -> ReapReport
     server refuses or does not answer (the caller logs it).
     """
     from app.core.config import settings
-    from app.services.sandbox_workspace.kube import KubeClient, KubeConfig, KubeError
+    from app.services.sandbox_workspace.kube import (KubeClient, KubeConfig,
+                                                     KubeError)
 
     report = ReapReport()
     namespace = settings.opensandbox_k8s_namespace.strip()

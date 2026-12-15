@@ -7,24 +7,15 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
-
 from app.models.work_item import WorkItem
 from app.services import ctem_case_asset_retire as retire
 from app.services import ctem_case_drift_declared as drift
 from app.services.decision_ask import unreadable_reasons
 from app.services.work_item_ask_backfill import card_unreadable
-from tests.test_ctem_case_proposed_close_4194 import (
-    ASK,
-    HOST,
-    _case,
-    _database,
-    _declared,
-    _gate,
-    _holds,
-    _item,
-    _org,
-    _removed_case,
-)
+from tests.test_ctem_case_proposed_close_4194 import (ASK, HOST, _case,
+                                                      _database, _declared,
+                                                      _gate, _holds, _item,
+                                                      _org, _removed_case)
 
 NOW = datetime(2026, 12, 8, 9, 0, tzinfo=UTC)
 RECORD = "3f2b8c1e-9a4d-4b7e-8c21-5d6e7f809a1b"

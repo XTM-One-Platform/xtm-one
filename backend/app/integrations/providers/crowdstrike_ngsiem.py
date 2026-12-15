@@ -49,24 +49,16 @@ from typing import Any
 from urllib.parse import quote
 
 from app.core.egress import egress_client
-from app.integrations.file_delivery import (
-    PersistFileFn,
-    deliver_file,
-    fetch_file,
-    read_pipe_file,
-)
-from app.integrations.http import (
-    TRANSIENT_RETRY_STATUSES,
-    format_network_error,
-    parse_compound_token,
-    safe_request,
-)
-from app.integrations.providers.crowdstrike import (
-    request_falcon_token,
-    resolve_base_url,
-)
+from app.integrations.file_delivery import (PersistFileFn, deliver_file,
+                                            fetch_file, read_pipe_file)
+from app.integrations.http import (TRANSIENT_RETRY_STATUSES,
+                                   format_network_error, parse_compound_token,
+                                   safe_request)
+from app.integrations.providers.crowdstrike import (request_falcon_token,
+                                                    resolve_base_url)
 from app.services.content_safety import wrap_untrusted
-from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.base import (CallableToolExecutor, FileContext, ToolDefinition,
+                            ToolResult)
 
 logger = logging.getLogger(__name__)
 
@@ -144,8 +136,15 @@ _CANONICAL_UNITS = (
     (("w",), "w"),
     (("y",), "y"),
 )
-_UNIT_MILLIS = {"ms": 1, "s": 1_000, "m": 60_000, "h": 3_600_000, "d": 86_400_000,
-                "w": 7 * 86_400_000, "y": 365 * 86_400_000}
+_UNIT_MILLIS = {
+    "ms": 1,
+    "s": 1_000,
+    "m": 60_000,
+    "h": 3_600_000,
+    "d": 86_400_000,
+    "w": 7 * 86_400_000,
+    "y": 365 * 86_400_000,
+}
 
 _RELATIVE_TIME_RE = re.compile(
     r"^(\d{1,6})\s*(ms|millis|milliseconds?|s|secs?|seconds?|m|mins?|minutes?|"
@@ -192,9 +191,7 @@ _TRANSFER_TIMEOUT = 120
 # ---------------------------------------------------------------------------
 
 
-async def validate_connection(
-    base_url: str, client_id: str, client_secret: str
-) -> tuple[bool, str]:
+async def validate_connection(base_url: str, client_id: str, client_secret: str) -> tuple[bool, str]:
     """Verify the API client AND its NGSIEM access.
 
     A token exchange alone proves the client ID and secret, not that the client
@@ -228,9 +225,7 @@ async def validate_connection(
             "this tenant."
         )
     logger.warning("NGSIEM connectivity probe answered HTTP %s", resp.status_code)
-    return False, (
-        f"Authenticated, but the Next-Gen SIEM API answered HTTP {resp.status_code}."
-    )
+    return False, (f"Authenticated, but the Next-Gen SIEM API answered HTTP {resp.status_code}.")
 
 
 # ---------------------------------------------------------------------------
@@ -272,9 +267,7 @@ def check_repository(value: str) -> tuple[str | None, str | None]:
     if not _REPOSITORY_RE.fullmatch(name):
         return None, (
             "Error: repository must be a plain repository or view name (letters, "
-            "digits, '_' and '-'), such as "
-            + ", ".join(f"'{r}'" for r in _KNOWN_REPOSITORIES)
-            + "."
+            "digits, '_' and '-'), such as " + ", ".join(f"'{r}'" for r in _KNOWN_REPOSITORIES) + "."
         )
     return name, None
 
@@ -286,8 +279,7 @@ def check_lookup_filename(value: str) -> tuple[str | None, str | None]:
         return None, "Error: filename is required (for example 'bad_domains.csv')."
     if ".." in name or not _LOOKUP_FILENAME_RE.fullmatch(name):
         return None, (
-            "Error: filename must be a plain file name (letters, digits, spaces, "
-            "'.', '_' and '-'), with no path."
+            "Error: filename must be a plain file name (letters, digits, spaces, '.', '_' and '-'), with no path."
         )
     return name, None
 
@@ -310,8 +302,7 @@ def resolve_time(value: Any, field: str) -> tuple[str | int | None, str | None]:
         if len(raw) == 10:
             return int(raw) * 1000, None
         return None, (
-            f"Error: {field} '{raw}' is not a Unix timestamp in seconds (10 "
-            "digits) or milliseconds (13 digits)."
+            f"Error: {field} '{raw}' is not a Unix timestamp in seconds (10 digits) or milliseconds (13 digits)."
         )
     match = _RELATIVE_TIME_RE.fullmatch(raw)
     if match:
@@ -580,9 +571,7 @@ def build_tools(
             resp, err = await safe_request(client, method, url, _PROVIDER, action, **kwargs)
         else:
             async with egress_client(timeout=timeout) as own_client:
-                resp, err = await safe_request(
-                    own_client, method, url, _PROVIDER, action, **kwargs
-                )
+                resp, err = await safe_request(own_client, method, url, _PROVIDER, action, **kwargs)
         if err:
             return None, err
         try:
@@ -629,11 +618,15 @@ def build_tools(
         )
         if isinstance(fetched, str):
             if getattr(fetched, "too_large", False):
-                return None, (
-                    f"Error: the search's results are over {_MAX_POLL_BYTES // 1024 // 1024} MB. "
-                    "Keep fewer fields with `| select([...])`, cap the rows with "
-                    "`| head(N)`, aggregate with `| groupBy(...)`, or narrow the time range."
-                ), False
+                return (
+                    None,
+                    (
+                        f"Error: the search's results are over {_MAX_POLL_BYTES // 1024 // 1024} MB. "
+                        "Keep fewer fields with `| select([...])`, cap the rows with "
+                        "`| head(N)`, aggregate with `| groupBy(...)`, or narrow the time range."
+                    ),
+                    False,
+                )
             status = getattr(fetched, "status", None)
             return None, str(fetched), status is None or status in _POLL_RETRY_STATUSES
         try:
@@ -676,9 +669,7 @@ def build_tools(
         if start_back is not None and end_back is not None and start_back <= end_back:
             return "Error: start must be earlier than end."
         limit = _clamp_int(limit, _DEFAULT_EVENT_LIMIT, 1, _MAX_EVENT_LIMIT)
-        timeout = _clamp_int(
-            timeout_seconds, _DEFAULT_SEARCH_TIMEOUT, _MIN_SEARCH_TIMEOUT, _MAX_SEARCH_TIMEOUT
-        )
+        timeout = _clamp_int(timeout_seconds, _DEFAULT_SEARCH_TIMEOUT, _MIN_SEARCH_TIMEOUT, _MAX_SEARCH_TIMEOUT)
 
         body: dict[str, Any] = {"queryString": query, "start": start_value, "isLive": False}
         if end_value is not None:
@@ -721,9 +712,7 @@ def build_tools(
                     if remaining < _MIN_REQUEST_BUDGET:
                         break
                     try:
-                        job, err, transient = await asyncio.wait_for(
-                            _poll(client, job_path), remaining
-                        )
+                        job, err, transient = await asyncio.wait_for(_poll(client, job_path), remaining)
                     except TimeoutError:
                         break
                     wait = 1.0
@@ -743,11 +732,7 @@ def build_tools(
                         if result.get("done"):
                             done = True
                             break
-                        meta = (
-                            result.get("metaData")
-                            if isinstance(result.get("metaData"), dict)
-                            else {}
-                        )
+                        meta = result.get("metaData") if isinstance(result.get("metaData"), dict) else {}
                         try:
                             wait = float(meta.get("pollAfter") or 1000) / 1000
                         except (TypeError, ValueError):
@@ -763,8 +748,9 @@ def build_tools(
         if not done and not result and last_error:
             # Every poll failed: say why rather than report an empty search.
             return last_error
-        return _format_search(result, done=done, repository=repo, start=start_value,
-                              end=end_value, limit=limit, timeout=timeout)
+        return _format_search(
+            result, done=done, repository=repo, start=start_value, end=end_value, limit=limit, timeout=timeout
+        )
 
     def _format_search(
         result: dict,
@@ -805,10 +791,7 @@ def build_tools(
         # LogScale reports warnings in metaData (a capped result buffer among
         # them); some answers carry them at the top level too.
         warnings = [
-            w
-            for source in (result.get("warnings"), meta.get("warnings"))
-            if isinstance(source, list)
-            for w in source
+            w for source in (result.get("warnings"), meta.get("warnings")) if isinstance(source, list) for w in source
         ]
         warning_text = ""
         if warnings:
@@ -820,9 +803,7 @@ def build_tools(
                 if line not in rendered:
                     rendered.append(line)
             rendered = rendered[:5]
-            warning_text = "Warnings from the search engine:\n" + "\n".join(
-                f"- {w}" for w in rendered
-            )
+            warning_text = "Warnings from the search engine:\n" + "\n".join(f"- {w}" for w in rendered)
         if not events:
             lines.append("No events matched.")
             if warning_text:
@@ -880,9 +861,7 @@ def build_tools(
         params: dict[str, Any] = {"sort": sort, "limit": limit, "offset": offset}
         if clauses:
             params["filter"] = "+".join(clauses)
-        data, err = await _api(
-            "get", "/correlation-rules/combined/rules/v1", "list correlation rules", params=params
-        )
+        data, err = await _api("get", "/correlation-rules/combined/rules/v1", "list correlation rules", params=params)
         if err:
             return err
         rules = [r for r in _resources(data) if isinstance(r, dict)]
@@ -914,9 +893,7 @@ def build_tools(
         detail = _trunc(json.dumps(rules[0], ensure_ascii=False, indent=2, default=str), _MAX_DETAIL_CHARS)
         return "Correlation rule:\n" + wrap_untrusted(detail, f"{_PROVIDER} correlation rule")
 
-    async def set_crowdstrike_ngsiem_correlation_rule_status(
-        rule_id: str, status: str, comment: str = ""
-    ) -> str:
+    async def set_crowdstrike_ngsiem_correlation_rule_status(rule_id: str, status: str, comment: str = "") -> str:
         """Activate or deactivate a correlation rule."""
         rule_id = str(rule_id or "").strip()
         status = str(status or "").strip().lower()
@@ -943,8 +920,7 @@ def build_tools(
         updated = [r for r in _resources(data) if isinstance(r, dict)]
         if updated and str(updated[0].get("status", status)).lower() != status:
             return (
-                f"Error: {_PROVIDER} answered, but the rule's status is "
-                f"'{updated[0].get('status')}', not '{status}'."
+                f"Error: {_PROVIDER} answered, but the rule's status is '{updated[0].get('status')}', not '{status}'."
             )
         return f"Correlation rule {rule_id} is now {status}."
 
@@ -974,9 +950,7 @@ def build_tools(
         }
         if offset:
             params["offset"] = offset
-        data, err = await _api(
-            "get", "/alerts/queries/alerts/v2", "list NGSIEM detections", params=params
-        )
+        data, err = await _api("get", "/alerts/queries/alerts/v2", "list NGSIEM detections", params=params)
         if err:
             return err
         ids = [i for i in _resources(data) if isinstance(i, str)]
@@ -1047,9 +1021,7 @@ def build_tools(
         params, err = _content_params(name, search_domain, _SAVED_QUERY_DOMAINS, limit, offset)
         if err:
             return err
-        data, err = await _api(
-            "get", "/ngsiem-content/queries/savedqueries/v1", "list saved queries", params=params
-        )
+        data, err = await _api("get", "/ngsiem-content/queries/savedqueries/v1", "list saved queries", params=params)
         if err:
             return err
         items = _resources(data)
@@ -1092,8 +1064,10 @@ def build_tools(
                     (v for k, v in item.items() if "yaml" in k.lower() or k == "template"),
                     None,
                 )
-                text = template if isinstance(template, str) else json.dumps(
-                    item, ensure_ascii=False, indent=2, default=str
+                text = (
+                    template
+                    if isinstance(template, str)
+                    else json.dumps(item, ensure_ascii=False, indent=2, default=str)
                 )
             else:
                 text = str(item)
@@ -1112,9 +1086,7 @@ def build_tools(
         params, err = _content_params(name, search_domain, _LOOKUP_DOMAINS, limit, offset)
         if err:
             return err
-        data, err = await _api(
-            "get", "/ngsiem-content/queries/lookupfiles/v1", "list lookup files", params=params
-        )
+        data, err = await _api("get", "/ngsiem-content/queries/lookupfiles/v1", "list lookup files", params=params)
         if err:
             return err
         items = _resources(data)
@@ -1154,7 +1126,7 @@ def build_tools(
             )
         if isinstance(fetched, str):
             return fetched
-        suffix = name[name.rfind("."):].lower() if "." in name else ""
+        suffix = name[name.rfind(".") :].lower() if "." in name else ""
         content_type = _LOOKUP_CONTENT_TYPES.get(suffix) or fetched.content_type or "text/csv"
         return await deliver_file(
             data=fetched.data,
@@ -1173,16 +1145,14 @@ def build_tools(
         file_context: FileContext | None = None,
     ) -> str | ToolResult:
         """Upload a CSV or JSON file of the run as an NGSIEM lookup file."""
-        piped = await read_pipe_file(
-            file_context, file_id, max_bytes=_MAX_LOOKUP_BYTES, target=_PROVIDER
-        )
+        piped = await read_pipe_file(file_context, file_id, max_bytes=_MAX_LOOKUP_BYTES, target=_PROVIDER)
         if isinstance(piped, str):
             return ToolResult(tool_call_id="", content=piped, is_error=True)
         data, source_name, _content_type = piped
         name, err = check_lookup_filename(filename or source_name)
         if err:
             return err
-        suffix = name[name.rfind("."):].lower() if "." in name else ""
+        suffix = name[name.rfind(".") :].lower() if "." in name else ""
         if suffix not in _LOOKUP_CONTENT_TYPES:
             return "Error: a lookup file must be a .csv or a .json file - pass filename with that extension."
         repo, err = check_repository(repository)
@@ -1211,36 +1181,24 @@ def build_tools(
             return f"Error: {_PROVIDER} refused the lookup file: {envelope}"
         return wrap_untrusted(
             f"Uploaded lookup file '{name}' ({len(data)} bytes) to the '{repo}' "
-            f"repository. Queries use it with `| match(file=\"{name}\", field=...)`.",
+            f'repository. Queries use it with `| match(file="{name}", field=...)`.',
             f"{_PROVIDER} lookup-file upload result",
         )
 
     executor.register("search_crowdstrike_ngsiem", search_crowdstrike_ngsiem)
-    executor.register(
-        "list_crowdstrike_ngsiem_correlation_rules", list_crowdstrike_ngsiem_correlation_rules
-    )
-    executor.register(
-        "get_crowdstrike_ngsiem_correlation_rule", get_crowdstrike_ngsiem_correlation_rule
-    )
+    executor.register("list_crowdstrike_ngsiem_correlation_rules", list_crowdstrike_ngsiem_correlation_rules)
+    executor.register("get_crowdstrike_ngsiem_correlation_rule", get_crowdstrike_ngsiem_correlation_rule)
     executor.register(
         "set_crowdstrike_ngsiem_correlation_rule_status",
         set_crowdstrike_ngsiem_correlation_rule_status,
     )
     executor.register("list_crowdstrike_ngsiem_detections", list_crowdstrike_ngsiem_detections)
     executor.register("get_crowdstrike_ngsiem_detection", get_crowdstrike_ngsiem_detection)
-    executor.register(
-        "list_crowdstrike_ngsiem_saved_queries", list_crowdstrike_ngsiem_saved_queries
-    )
+    executor.register("list_crowdstrike_ngsiem_saved_queries", list_crowdstrike_ngsiem_saved_queries)
     executor.register("get_crowdstrike_ngsiem_saved_query", get_crowdstrike_ngsiem_saved_query)
-    executor.register(
-        "list_crowdstrike_ngsiem_lookup_files", list_crowdstrike_ngsiem_lookup_files
-    )
-    executor.register(
-        "download_crowdstrike_ngsiem_lookup_file", download_crowdstrike_ngsiem_lookup_file
-    )
-    executor.register(
-        "upload_crowdstrike_ngsiem_lookup_file", upload_crowdstrike_ngsiem_lookup_file
-    )
+    executor.register("list_crowdstrike_ngsiem_lookup_files", list_crowdstrike_ngsiem_lookup_files)
+    executor.register("download_crowdstrike_ngsiem_lookup_file", download_crowdstrike_ngsiem_lookup_file)
+    executor.register("upload_crowdstrike_ngsiem_lookup_file", upload_crowdstrike_ngsiem_lookup_file)
 
     src = "integration:crowdstrike_ngsiem"
     repository_schema = {
@@ -1296,8 +1254,7 @@ def build_tools(
                         "type": "integer",
                         "default": _DEFAULT_SEARCH_TIMEOUT,
                         "description": (
-                            f"How long to wait for the search, {_MIN_SEARCH_TIMEOUT}-"
-                            f"{_MAX_SEARCH_TIMEOUT} seconds."
+                            f"How long to wait for the search, {_MIN_SEARCH_TIMEOUT}-{_MAX_SEARCH_TIMEOUT} seconds."
                         ),
                     },
                 },
@@ -1473,7 +1430,7 @@ def build_tools(
                 "Upload a CSV or JSON file of the run (attached, generated or "
                 "downloaded, by file_id) as a Next-Gen SIEM lookup file - for "
                 "example an IOC list exported from OpenCTI, then matched in queries "
-                "with `| match(file=\"name.csv\", field=...)`. A lookup file with "
+                'with `| match(file="name.csv", field=...)`. A lookup file with '
                 "the same name in that repository is overwritten. Up to "
                 f"{_MAX_LOOKUP_BYTES // 1024 // 1024} MB."
             ),

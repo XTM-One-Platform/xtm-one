@@ -22,12 +22,13 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from PIL import Image
-
 from app.services.video_studio import clips, text_drift, timeline
-from app.services.video_studio.quality import ContentFacts, ShotFacts, content_findings
+from app.services.video_studio.quality import (ContentFacts, ShotFacts,
+                                               content_findings)
 from app.services.video_studio.render_checks import BLOCKING_SEVERITIES
-from app.services.video_studio.spec import authored_spec, parse_video_spec, validate_video_spec
+from app.services.video_studio.spec import (authored_spec, parse_video_spec,
+                                            validate_video_spec)
+from PIL import Image
 
 pytestmark = pytest.mark.usefixtures("no_default_video_template")
 
@@ -40,7 +41,9 @@ HEIGHTS = {"start_picture": 900, "first_frame": 882, "middle_frame": 882, "last_
 PILL = (0.3, 0.4, 0.2, 0.04)
 
 
-def _word(text: str, *, known: bool | None, height: float = 0.04, box=PILL, confidence: float = 0.95) -> text_drift.Word:
+def _word(
+    text: str, *, known: bool | None, height: float = 0.04, box=PILL, confidence: float = 0.95
+) -> text_drift.Word:
     return text_drift.Word(text, confidence, height, box, known)
 
 
@@ -72,12 +75,17 @@ def test_f67_a_garbled_pill_the_reading_knows_no_word_for_is_invented_lettering_
     )
     assert "invented_text" in verdict.invented_note
     record = verdict.record()
-    assert record["status"] == "passed" and record["invented"] == [{"word": "Qorvex", "frame": "first_frame", "box": list(PILL)}]
+    assert record["status"] == "passed" and record["invented"] == [
+        {"word": "Qorvex", "frame": "first_frame", "box": list(PILL)}
+    ]
     # The record read back for the video's quality check, the crop the worker stored kept with it.
     stored = {"frame_qc": {"text_check": {**record, "invented": [{**record["invented"][0], "crop_file_id": CROP}]}}}
     [kept] = text_drift.invented_of(stored)
     assert kept == text_drift.Invented("Qorvex", "first_frame", PILL, CROP)
-    assert text_drift.invented_of({"frame_qc": {"text_check": {"status": "passed"}}}) == [] and text_drift.invented_of(None) == []
+    assert (
+        text_drift.invented_of({"frame_qc": {"text_check": {"status": "passed"}}}) == []
+        and text_drift.invented_of(None) == []
+    )
 
 
 def test_f68_the_same_pill_reading_a_brand_term_a_number_or_a_word_of_the_plate_is_no_invention():
@@ -197,14 +205,24 @@ def test_f69_validate_only_refuses_the_plate_before_anything_is_paid(plate):
     said = str(refused.value)
     assert said.startswith('The start picture shows unreadable lettering at x 0.30-0.50, y 0.40-0.44: "Qorvex".')
     assert said.endswith("Nothing was queued or paid.")
-    assert plate == {"file_id": PLATE, "user_id": uuid.UUID("00000000-0000-0000-0000-00000000a001"), "mime": "image/png"}
+    assert plate == {
+        "file_id": PLATE,
+        "user_id": uuid.UUID("00000000-0000-0000-0000-00000000a001"),
+        "mime": "image/png",
+    }
 
 
 def test_a_keep_region_over_the_gibberish_lets_the_plate_through_and_the_words_are_kept(plate):
     kept, notes = _lint({"reference_file_id": PLATE}, regions=[[0.25, 0.35, 0.3, 0.15]])
-    assert kept == {"words": ["Filigran"], "invented": [{"word": "Qorvex", "frame": "start_picture", "box": list(PILL)}]}
+    assert kept == {
+        "words": ["Filigran"],
+        "invented": [{"word": "Qorvex", "frame": "start_picture", "box": list(PILL)}],
+    }
     assert any(note.startswith('Lettering: the start picture reads 1 printed word ("Filigran")') for note in notes)
-    assert any(note.startswith("The start picture's unreadable lettering (1 place) is covered by keep_regions") for note in notes)
+    assert any(
+        note.startswith("The start picture's unreadable lettering (1 place) is covered by keep_regions")
+        for note in notes
+    )
     # A region that does not cover the box is no cover.
     with pytest.raises(clips.ClipError, match="unreadable lettering"):
         _lint({"reference_file_id": PLATE}, regions=[[0.0, 0.0, 0.2, 0.2]])
@@ -235,7 +253,10 @@ def test_the_prompt_sent_holds_every_printed_word_of_the_plate_and_refuses_new_l
     # Never for a shot whose plate reads no word; the negative term is added once.
     assert text_drift.with_negative_lettering(negative) == negative
     assert clips.with_lettering({}, "A heron lands.", None) == ("A heron lands.", None)
-    assert text_drift.lettering_line([]) is None and text_drift.with_negative_lettering(None) == text_drift.NEGATIVE_LETTERING
+    assert (
+        text_drift.lettering_line([]) is None
+        and text_drift.with_negative_lettering(None) == text_drift.NEGATIVE_LETTERING
+    )
     # The whole art direction keeps it (``provider_prompts``), within the prompt's room.
     sent, _negative = clips.provider_prompts(params, "A" * clips.MAX_PROMPT_CHARS, None)
     assert len(sent) <= clips.MAX_PROMPT_CHARS and sent.endswith("No other lettering appears.")

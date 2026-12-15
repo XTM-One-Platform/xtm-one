@@ -10,10 +10,10 @@
 from __future__ import annotations
 
 import pytest
-
 from app.services.video_studio import music as music_tracks
 from app.services.video_studio import render, timeline
-from app.services.video_studio.spec import parse_video_spec, validate_video_spec
+from app.services.video_studio.spec import (parse_video_spec,
+                                            validate_video_spec)
 
 #: Ten cues over twelve scenes: s0 s2 s3 s4 s5 s6 s8 s9 s10 s11 start one.
 CUE_SCENES = ["s0", "s2", "s3", "s4", "s5", "s6", "s8", "s9", "s10", "s11"]

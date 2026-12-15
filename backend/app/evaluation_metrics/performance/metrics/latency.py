@@ -13,16 +13,10 @@
 
 """End-to-end latency and time to first token, from caller-supplied durations."""
 
-from app.evaluation_metrics.core.contracts import (
-    JSONValue,
-    MetricDirection,
-    MetricRollup,
-    MetricStatus,
-)
-from app.evaluation_metrics.performance.results import (
-    PerformanceMetadata,
-    PerformanceResult,
-)
+from app.evaluation_metrics.core.contracts import (JSONValue, MetricDirection,
+                                                   MetricRollup, MetricStatus)
+from app.evaluation_metrics.performance.results import (PerformanceMetadata,
+                                                        PerformanceResult)
 from app.evaluation_metrics.performance.telemetry import ExecutionTelemetry
 from app.evaluation_metrics.performance.units import MetricUnit
 
@@ -39,20 +33,12 @@ def _duration_metadata(key: str, label: str, measure: str) -> PerformanceMetadat
     )
 
 
-WALL_CLOCK_META = _duration_metadata(
-    "performance.latency.wall_clock", "End-to-End Latency", "wall_clock"
-)
-TTFT_META = _duration_metadata(
-    "performance.latency.ttft", "Time to First Token", "ttft"
-)
+WALL_CLOCK_META = _duration_metadata("performance.latency.wall_clock", "End-to-End Latency", "wall_clock")
+TTFT_META = _duration_metadata("performance.latency.ttft", "Time to First Token", "ttft")
 
 
-def _scored(
-    metadata: PerformanceMetadata, value: float, **detail: JSONValue
-) -> PerformanceResult:
-    return PerformanceResult(
-        status=MetricStatus.scored, value=value, detail=detail, metadata=metadata
-    )
+def _scored(metadata: PerformanceMetadata, value: float, **detail: JSONValue) -> PerformanceResult:
+    return PerformanceResult(status=MetricStatus.scored, value=value, detail=detail, metadata=metadata)
 
 
 def _unavailable(metadata: PerformanceMetadata, reason: str) -> PerformanceResult:

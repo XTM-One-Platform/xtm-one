@@ -11,19 +11,16 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
-
 from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse
 from app.tools import agent_loop as al
 from app.tools import wait_policy as wp
-from app.tools.agent_loop import (
-    _DEGENERATE_REPETITION_MIN_COVERAGE,
-    _DEGENERATE_REPETITION_NOTICE,
-    _DEGENERATE_REPETITION_STREAM_CHECK_CHARS,
-    DEGENERATE_REPETITION_STOP_REASON,
-    UNFINISHED_STOP_REASONS,
-    _looks_like_degenerate_repetition,
-    run_agent_loop,
-)
+from app.tools.agent_loop import (_DEGENERATE_REPETITION_MIN_COVERAGE,
+                                  _DEGENERATE_REPETITION_NOTICE,
+                                  _DEGENERATE_REPETITION_STREAM_CHECK_CHARS,
+                                  DEGENERATE_REPETITION_STOP_REASON,
+                                  UNFINISHED_STOP_REASONS,
+                                  _looks_like_degenerate_repetition,
+                                  run_agent_loop)
 from app.tools.base import CallableToolExecutor, ToolCall, ToolDefinition
 from app.tools.run_budget import RunBudget
 
@@ -238,16 +235,12 @@ class _ScriptedLLM(BaseLLMProvider):
         self._script = script
         self.calls = 0
 
-    async def chat(
-        self, messages, model=None, temperature=0.7, max_tokens=4096, tools=None, **kwargs
-    ):
+    async def chat(self, messages, model=None, temperature=0.7, max_tokens=4096, tools=None, **kwargs):
         idx = self.calls
         self.calls += 1
         return self._script(idx, model)
 
-    async def chat_stream(
-        self, messages, model=None, temperature=0.7, max_tokens=4096, tools=None, **kwargs
-    ):
+    async def chat_stream(self, messages, model=None, temperature=0.7, max_tokens=4096, tools=None, **kwargs):
         yield "x"
 
     async def embed(self, text, model=None):
@@ -299,9 +292,7 @@ async def test_degenerate_loop_is_cut_to_the_notice():
     tools, executor = _work_tools()
     messages = [ChatMessage(role="user", content="Build it")]
 
-    response = await run_agent_loop(
-        llm=llm, messages=messages, tools=tools, executor=executor, max_iterations=6
-    )
+    response = await run_agent_loop(llm=llm, messages=messages, tools=tools, executor=executor, max_iterations=6)
 
     assert response.content == _DEGENERATE_REPETITION_NOTICE
     assert "uncensored AI" not in (response.content or "")
@@ -310,17 +301,12 @@ async def test_degenerate_loop_is_cut_to_the_notice():
 @pytest.mark.asyncio
 async def test_legitimate_long_answer_is_not_cut():
     """A long, diverse tool-free answer passes through untouched."""
-    answer = "\n".join(
-        f"{i}. Finding {i}: distinct observation about asset number {i} here."
-        for i in range(60)
-    )
+    answer = "\n".join(f"{i}. Finding {i}: distinct observation about asset number {i} here." for i in range(60))
     llm = _ScriptedLLM(_tool_then(answer))
     tools, executor = _work_tools()
     messages = [ChatMessage(role="user", content="Summarise")]
 
-    response = await run_agent_loop(
-        llm=llm, messages=messages, tools=tools, executor=executor, max_iterations=6
-    )
+    response = await run_agent_loop(llm=llm, messages=messages, tools=tools, executor=executor, max_iterations=6)
 
     assert response.content == answer
 
@@ -437,9 +423,7 @@ def _segments(events: list[dict]) -> list[str]:
 
 
 def _thinking_text(events: list[dict]) -> str:
-    return "".join(
-        e.get("content") or "" for e in events if e.get("status") == "thinking_text"
-    )
+    return "".join(e.get("content") or "" for e in events if e.get("status") == "thinking_text")
 
 
 @pytest.mark.asyncio
@@ -464,8 +448,7 @@ async def test_a_streamed_runaway_is_cut_live_and_kept_as_shown(stop_reason):
     # The loop must be most of the shown text before the detector fires, so
     # the cut lands within one check step of that point.
     assert len(shown_answer) <= (
-        len(_PROSE) / (1 - _DEGENERATE_REPETITION_MIN_COVERAGE)
-        + _DEGENERATE_REPETITION_STREAM_CHECK_CHARS
+        len(_PROSE) / (1 - _DEGENERATE_REPETITION_MIN_COVERAGE) + _DEGENERATE_REPETITION_STREAM_CHECK_CHARS
     )
     assert not any(e.get("status") == "stream_retract" for e in events)
 
@@ -551,9 +534,7 @@ async def test_a_runaway_in_a_streamed_continuation_is_cut_live():
     """The answer is fine until the token budget; its continuation loops. The
     continuation stops reaching the screen at the cut and is not continued
     again; the answer is the shown text followed by the notice."""
-    llm = _StreamingLLM(
-        _tool_then_streamed(_PROSE, "max_tokens"), continuation=_STUCK_BLOCK * 120
-    )
+    llm = _StreamingLLM(_tool_then_streamed(_PROSE, "max_tokens"), continuation=_STUCK_BLOCK * 120)
 
     response, shown, events = await _run_streamed(llm)
 
@@ -586,11 +567,7 @@ def _spawned_transcript() -> list[ChatMessage]:
             role="tool",
             name="spawn_background_task",
             tool_call_id="s1",
-            content=(
-                "Background task spawned successfully.\n"
-                f"Task ID: {_TASK_ID}\n"
-                "Target agent: x\nStatus: pending\n"
-            ),
+            content=(f"Background task spawned successfully.\nTask ID: {_TASK_ID}\nTarget agent: x\nStatus: pending\n"),
         ),
     ]
 
@@ -695,9 +672,7 @@ def _cut_bound(prefix: str) -> int:
     of the shown text, then one check step, the chunk whose usage report counts
     output past the cut, plus a couple of chunks in flight."""
     return int(
-        len(prefix) / (1 - _DEGENERATE_REPETITION_MIN_COVERAGE)
-        + _DEGENERATE_REPETITION_STREAM_CHECK_CHARS
-        + 4 * _CHUNK
+        len(prefix) / (1 - _DEGENERATE_REPETITION_MIN_COVERAGE) + _DEGENERATE_REPETITION_STREAM_CHECK_CHARS + 4 * _CHUNK
     )
 
 
@@ -804,9 +779,7 @@ def generations(monkeypatch):
     monkeypatch.setattr(al, "_lf_start_empty_retry_gen", _start("empty_retry"))
     monkeypatch.setattr(al, "_lf_start_continuation_gen", _start("continuation"))
     monkeypatch.setattr(al, "_lf_start_direct_gen", _start("forced"))
-    monkeypatch.setattr(
-        al, "_lf_end_generation", lambda ctx, **kw: closed.append((ctx, kw))
-    )
+    monkeypatch.setattr(al, "_lf_end_generation", lambda ctx, **kw: closed.append((ctx, kw)))
     return SimpleNamespace(opened=opened, closed=closed)
 
 
@@ -845,9 +818,7 @@ async def test_a_runaway_cut_stops_the_streamed_tool_call(generations):
     assert response.content.endswith(_DEGENERATE_REPETITION_NOTICE)
     assert _ENDLESS.startswith(shown[: -len(_DEGENERATE_REPETITION_NOTICE)].rstrip("\n"))
     assert not any(e.get("status") == "stream_retract" for e in events)
-    _assert_cut_recorded(
-        _cut_close(generations, "llm"), response, llm.chars_streamed, len(_shown_answer(shown))
-    )
+    _assert_cut_recorded(_cut_close(generations, "llm"), response, llm.chars_streamed, len(_shown_answer(shown)))
 
 
 @pytest.mark.asyncio
@@ -901,9 +872,7 @@ async def test_a_runaway_cut_stops_the_streamed_empty_response_rescue(generation
 
 @pytest.mark.asyncio
 async def test_a_runaway_cut_stops_the_max_tokens_continuation(generations):
-    llm = _EndlessLLM(
-        _tool_then_streamed(_PROSE, "max_tokens"), stream_text=_STUCK_BLOCK * 2000
-    )
+    llm = _EndlessLLM(_tool_then_streamed(_PROSE, "max_tokens"), stream_text=_STUCK_BLOCK * 2000)
 
     response, shown, _events = await _run_streamed(llm)
 
@@ -936,9 +905,7 @@ def _tool_then_empty(idx, model):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("usage_shape", ["start", "end"])
 @pytest.mark.parametrize("path", ["stream_with_tools", "rescue", "continuation"])
-async def test_a_call_reporting_its_output_only_at_its_end_is_not_aborted(
-    generations, path, usage_shape
-):
+async def test_a_call_reporting_its_output_only_at_its_end_is_not_aborted(generations, path, usage_shape):
     """Aborted, a call is recorded with what its stream reported, and a provider
     that reports its output only at the end has counted none of the runaway:
     Anthropic reports the input and one output token at the start, Bedrock and
@@ -961,9 +928,7 @@ async def test_a_call_reporting_its_output_only_at_its_end_is_not_aborted(
     assert llm.finished == (2 if path == "continuation" else 1) and llm.aborted == 0
     streamed = llm.chars_streamed - (len(_PROSE) if path == "continuation" else 0)
     assert response.usage["output_tokens"] >= streamed // 4  # counted whole
-    assert not any(
-        isinstance(kw.get("error"), al._AnswerCutError) for _ctx, kw in generations.closed
-    )
+    assert not any(isinstance(kw.get("error"), al._AnswerCutError) for _ctx, kw in generations.closed)
     # The cut still bounds what was shown, and the run ends on the notice.
     assert response.content == shown
     assert response.content.endswith(_DEGENERATE_REPETITION_NOTICE)
@@ -994,9 +959,7 @@ async def test_a_cut_is_never_failed_over_as_a_provider_error(generations, path)
             )
         return ChatResponse(content="", model=model or "stub")
 
-    primary = _EndlessLLM(
-        _tool_then_streamed(_ENDLESS) if path == "stream_with_tools" else rescue
-    )
+    primary = _EndlessLLM(_tool_then_streamed(_ENDLESS) if path == "stream_with_tools" else rescue)
     fallback = _NeverCalled(_tool_then_streamed(_FINAL))
     llm = FailoverLLMProvider(primary=primary, fallbacks=[fallback])
 
@@ -1033,9 +996,7 @@ async def test_the_race_aborts_the_call_on_a_cut():
 
     cutter = asyncio.ensure_future(cut_soon())
     with pytest.raises(al._AnswerCutError) as exc_info:
-        await al._race_cancellation(
-            _never_ends(started, aborted), None, answer_cut=stream
-        )
+        await al._race_cancellation(_never_ends(started, aborted), None, answer_cut=stream)
     await cutter
 
     assert exc_info.value.stream is stream
@@ -1055,9 +1016,7 @@ async def test_a_user_cancel_stays_a_cancel_when_the_answer_is_cut_too():
 
     trigger = asyncio.ensure_future(both_soon())
     with pytest.raises(al._CancelledMidCallError):
-        await al._race_cancellation(
-            _never_ends(started, aborted), cancel, answer_cut=stream
-        )
+        await al._race_cancellation(_never_ends(started, aborted), cancel, answer_cut=stream)
     await trigger
 
     assert aborted == [True]
@@ -1077,9 +1036,7 @@ async def test_a_user_cancel_mid_stream_is_still_a_cancel(generations):
                         cancel.set()
 
                 on_token = on_token_then_cancel
-            return await super().chat_stream_with_tools(
-                messages, tools, on_token=on_token, **kw
-            )
+            return await super().chat_stream_with_tools(messages, tools, on_token=on_token, **kw)
 
     llm = _CancelsMidway(_tool_then_streamed(_ENDLESS))
 
@@ -1087,9 +1044,7 @@ async def test_a_user_cancel_mid_stream_is_still_a_cancel(generations):
 
     assert response.stop_reason == "cancelled"
     assert llm.aborted == 1
-    assert not any(
-        isinstance(kw.get("error"), al._AnswerCutError) for _ctx, kw in generations.closed
-    )
+    assert not any(isinstance(kw.get("error"), al._AnswerCutError) for _ctx, kw in generations.closed)
 
 
 # ── Tool-less streamed answers (tools stripped, or an agent without tools) ──
@@ -1384,9 +1339,7 @@ _TOOLLESS_AND_FORCED_SITES = {
 @pytest.mark.asyncio
 @pytest.mark.parametrize("usage_shape", ["running", "start"])
 @pytest.mark.parametrize("site", list(_TOOLLESS_AND_FORCED_SITES))
-async def test_the_cut_aborts_the_toolless_and_forced_answer_calls(
-    generations, site, usage_shape
-):
+async def test_the_cut_aborts_the_toolless_and_forced_answer_calls(generations, site, usage_shape):
     """Every call streaming through the cut is aborted at it once its output is
     counted past the cut, and counted whole when its provider reports the
     output only at the end."""
@@ -1405,9 +1358,7 @@ async def test_the_cut_aborts_the_toolless_and_forced_answer_calls(
     assert shown.startswith(before)
     assert len(_shown_answer(shown)) <= _cut_bound(_PROSE)
     assert not any(e.get("status") == "stream_retract" for e in events)
-    cut_closes = [
-        kw for _ctx, kw in generations.closed if isinstance(kw.get("error"), al._AnswerCutError)
-    ]
+    cut_closes = [kw for _ctx, kw in generations.closed if isinstance(kw.get("error"), al._AnswerCutError)]
     if usage_shape == "start":
         assert llm.aborted == 0 and llm.finished == len(answers)
         assert not cut_closes
@@ -1416,8 +1367,6 @@ async def test_the_cut_aborts_the_toolless_and_forced_answer_calls(
     assert llm.aborted == 1 and llm.finished == len(answers) - 1
     assert llm.last_call_chars <= _cut_bound(_PROSE) - len(before)
     close = _cut_close(generations, kind)
-    _assert_cut_recorded(
-        close, response, llm.last_call_chars, len(_shown_answer(shown)) - len(before)
-    )
+    _assert_cut_recorded(close, response, llm.last_call_chars, len(_shown_answer(shown)) - len(before))
     if not before:  # no earlier answer spent output: the cut call counts once
         assert response.usage["output_tokens"] == close["usage"]["output_tokens"]

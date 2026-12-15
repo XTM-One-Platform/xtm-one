@@ -20,19 +20,14 @@ from __future__ import annotations
 import inspect
 import uuid
 
-import pytest
-
 import app.core.database as database
 import app.services.builtin_tools as builtin_tools_module
+import pytest
 from app.models.agent import Agent
 from app.services.builtin_tools import build_agent_builder_tool
 from app.services.builtin_tools.agent_builder import _agent_share_tier
-from app.services.share_principals import (
-    MAX_PRINCIPALS_PER_CALL,
-    Principal,
-    plan_grants,
-    principal_entries,
-)
+from app.services.share_principals import (MAX_PRINCIPALS_PER_CALL, Principal,
+                                           plan_grants, principal_entries)
 from app.tools.base import ToolCall
 
 # ---------------------------------------------------------------------------

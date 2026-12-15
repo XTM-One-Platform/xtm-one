@@ -15,29 +15,16 @@
 
 from .canonical import canonicalise, normalise_label_set
 from .engine import ExtractionOutcome, apply_extractor
-from .failures import (
-    EXTRACTION_FAILED_KEY,
-    FAILURE_REASONS,
-    ExtractionFailure,
-    count_extraction_failures,
-    failure_metric_blob,
-)
+from .failures import (EXTRACTION_FAILED_KEY, FAILURE_REASONS,
+                       ExtractionFailure, count_extraction_failures,
+                       failure_metric_blob)
 from .limits import ExtractionLimits, current_limits
-from .record import (
-    EXTRACTED_PREDICTION_KEY,
-    ExtractedPrediction,
-    item_count,
-    record_extracted_prediction,
-)
+from .record import (EXTRACTED_PREDICTION_KEY, ExtractedPrediction, item_count,
+                     record_extracted_prediction)
 from .sources import last_successful_call, resolve_source
-from .spec import (
-    OPERATIONS,
-    OUTPUT_KINDS,
-    SOURCE_KINDS,
-    supported_output_kinds,
-    validate_extractor_chain,
-    validate_output_kind_for_family,
-)
+from .spec import (OPERATIONS, OUTPUT_KINDS, SOURCE_KINDS,
+                   supported_output_kinds, validate_extractor_chain,
+                   validate_output_kind_for_family)
 
 __all__ = [
     "EXTRACTED_PREDICTION_KEY",

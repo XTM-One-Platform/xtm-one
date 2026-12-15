@@ -5,14 +5,11 @@ from __future__ import annotations
 import uuid
 
 import pytest
-
 from app.services import tool_scope_names as tsn
-from app.services.tool_scope_names import (
-    IntegrationAllowedToolsError,
-    provider_tool_names,
-    unknown_integration_tool_names,
-    validate_integration_allowed_tools,
-)
+from app.services.tool_scope_names import (IntegrationAllowedToolsError,
+                                           provider_tool_names,
+                                           unknown_integration_tool_names,
+                                           validate_integration_allowed_tools)
 
 
 def test_the_opencti_catalog_holds_its_opt_in_tools():

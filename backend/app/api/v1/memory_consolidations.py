@@ -31,24 +31,22 @@ import logging
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import get_current_user, require_ai_enabled
-from app.api.v1.helpers import can_manage, get_user_agent, get_user_group_ids, parse_path_id
+from app.api.v1.helpers import (can_manage, get_user_agent, get_user_group_ids,
+                                parse_path_id)
 from app.core.database import get_db
 from app.models.agent import Agent
 from app.models.agent_memory_entry import AgentMemoryEntry
 from app.models.memory_consolidation import MemoryConsolidation
 from app.models.user import User
-from app.services.health.memory_history import (
-    ConsolidationNotFoundError,
-    UndoRefusedError,
-    list_consolidations,
-    undo_consolidation,
-)
+from app.services.health.memory_history import (ConsolidationNotFoundError,
+                                                UndoRefusedError,
+                                                list_consolidations,
+                                                undo_consolidation)
 from app.services.memory_holds import RETENTION_DAYS
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -60,9 +58,9 @@ _UNDO_REFUSED = "This consolidation can no longer be undone."
 
 
 async def _serialize(db: AsyncSession, rows: list[MemoryConsolidation]) -> list[dict]:
-    entry_ids = {
-        uuid.UUID(entry_id) for row in rows for entry_id in row.before_entry_ids
-    } | {row.after_entry_id for row in rows if row.after_entry_id is not None}
+    entry_ids = {uuid.UUID(entry_id) for row in rows for entry_id in row.before_entry_ids} | {
+        row.after_entry_id for row in rows if row.after_entry_id is not None
+    }
     entries = (
         {
             entry.id: entry
@@ -75,9 +73,7 @@ async def _serialize(db: AsyncSession, rows: list[MemoryConsolidation]) -> list[
     )
     agent_ids = {row.agent_id for row in rows}
     names = (
-        dict((await db.execute(select(Agent.id, Agent.name).where(Agent.id.in_(agent_ids)))).all())
-        if agent_ids
-        else {}
+        dict((await db.execute(select(Agent.id, Agent.name).where(Agent.id.in_(agent_ids)))).all()) if agent_ids else {}
     )
     restorable_after = datetime.now(UTC) - timedelta(days=RETENTION_DAYS)
 

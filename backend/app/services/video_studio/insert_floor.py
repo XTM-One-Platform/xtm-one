@@ -54,7 +54,9 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.core.utils import format_exception_message
-from app.services.video_studio.perceptual import INSERT_RATE_KEY, MIN_INSERT_PAINTED_FPS, insert_rate, painted_fps
+from app.services.video_studio.perceptual import (INSERT_RATE_KEY,
+                                                  MIN_INSERT_PAINTED_FPS,
+                                                  insert_rate, painted_fps)
 
 logger = logging.getLogger(__name__)
 
@@ -480,7 +482,8 @@ async def save_notes(db: Any, spec: Any, project: Any = None) -> list[str]:
             if rate is None:
                 continue
             if quality is None:
-                from app.services.video_studio.render_checks import target_quality
+                from app.services.video_studio.render_checks import \
+                    target_quality
                 from app.services.video_studio.spec import FINAL_QUALITY
 
                 quality = await target_quality(db, project, default=FINAL_QUALITY)

@@ -14,14 +14,12 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
-from fastapi.routing import APIRoute
-
 from app.api.deps import require_admin
 from app.api.v1 import abliteration as abliteration_console
 from app.api.v1 import integration_llm_feed as feed_routes
 from app.api.v1 import meragpt as meragpt_console
-from app.api.v1.schemas.integration_llm_feed import LinkProviderRequest, ProviderModelsRequest
+from app.api.v1.schemas.integration_llm_feed import (LinkProviderRequest,
+                                                     ProviderModelsRequest)
 from app.core.security import decrypt_stored_value, encrypt_value
 from app.integrations import lifecycle
 from app.llm.abliteration_provider import AbliterationProvider
@@ -29,6 +27,8 @@ from app.llm.router import PROVIDER_MAP
 from app.services import abliteration_llm_provider as abliteration_feed
 from app.services import integration_llm_provider as feeds
 from app.services import meragpt_llm_provider as meragpt_feed
+from fastapi import HTTPException
+from fastapi.routing import APIRoute
 
 
 def _integration(**fields) -> SimpleNamespace:
@@ -45,7 +45,11 @@ def _integration(**fields) -> SimpleNamespace:
 
 def _config(key: str) -> SimpleNamespace:
     return SimpleNamespace(
-        id=uuid.uuid4(), provider="meragpt", display_name=None, api_key_enc=encrypt_value(key), source_integration_id=None
+        id=uuid.uuid4(),
+        provider="meragpt",
+        display_name=None,
+        api_key_enc=encrypt_value(key),
+        source_integration_id=None,
     )
 
 

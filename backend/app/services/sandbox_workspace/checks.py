@@ -357,15 +357,23 @@ def load_checks(text: str) -> dict[str, CheckSpec]:
         if not isinstance(defaults, list) or not all(isinstance(a, str) and a for a in defaults):
             raise ChecksError(f"[check.{name}] default_args must be a list of non-empty strings.")
         if len(argv) + len(defaults) > MAX_ARGS or any(len(a) > MAX_ARG_CHARS for a in defaults):
-            raise ChecksError(f"[check.{name}] argv and default_args are at most {MAX_ARGS} items of {MAX_ARG_CHARS} characters.")
+            raise ChecksError(
+                f"[check.{name}] argv and default_args are at most {MAX_ARGS} items of {MAX_ARG_CHARS} characters."
+            )
         mode = _text(raw, "affected", name) or "tests"
         if mode not in AFFECTED_MODES:
             raise ChecksError(f"[check.{name}] affected must be one of {', '.join(AFFECTED_MODES)}.")
         globs = raw.get("affected_globs", [])
-        if not isinstance(globs, list) or not all(isinstance(g, str) and g for g in globs) or len(globs) > MAX_AFFECTED_GLOBS:
-            raise ChecksError(f"[check.{name}] affected_globs must be a list of at most {MAX_AFFECTED_GLOBS} non-empty strings.")
+        if (
+            not isinstance(globs, list)
+            or not all(isinstance(g, str) and g for g in globs)
+            or len(globs) > MAX_AFFECTED_GLOBS
+        ):
+            raise ChecksError(
+                f"[check.{name}] affected_globs must be a list of at most {MAX_AFFECTED_GLOBS} non-empty strings."
+            )
         if globs and mode == "tests":
-            raise ChecksError(f"[check.{name}] affected_globs applies to affected = \"files\" or \"lines\" only.")
+            raise ChecksError(f'[check.{name}] affected_globs applies to affected = "files" or "lines" only.')
         always = raw.get("affected_always", [])
         if (
             not isinstance(always, list)
@@ -508,7 +516,9 @@ def _fallback(raw: dict[str, object], name: str) -> tuple[str, str, str]:
             "(the text of its output that sends it there)."
         )
     if len(when) > MAX_FALLBACK_CHARS or len(reason) > MAX_FALLBACK_CHARS:
-        raise ChecksError(f"[check.{name}] fallback.when and fallback.reason are at most {MAX_FALLBACK_CHARS} characters.")
+        raise ChecksError(
+            f"[check.{name}] fallback.when and fallback.reason are at most {MAX_FALLBACK_CHARS} characters."
+        )
     if image == _text(raw, "image", name):
         raise ChecksError(f"[check.{name}] fallback.image must differ from the check's own image.")
     return image, when, reason
@@ -527,7 +537,7 @@ def _env(raw: dict[str, object], table: str) -> tuple[tuple[str, str], ...]:
     if env is None:
         return ()
     if not isinstance(env, dict):
-        raise ChecksError(f"[{table}] env must be a table of NAME = \"value\".")
+        raise ChecksError(f'[{table}] env must be a table of NAME = "value".')
     if len(env) > SERVICE_MAX_ENV:
         raise ChecksError(f"[{table}] env holds at most {SERVICE_MAX_ENV} variables.")
     pairs = []
@@ -592,11 +602,19 @@ def load_services(text: str) -> dict[str, ServiceSpec]:
         if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
             raise ChecksError(f"[service.{name}] needs port, the TCP port it listens on (1-65535).")
         ready_path = raw.get("ready_path", "") or ""
-        if not isinstance(ready_path, str) or (ready_path and (not ready_path.startswith("/") or any(c in ready_path for c in " \t\r\n\x00"))):
+        if not isinstance(ready_path, str) or (
+            ready_path and (not ready_path.startswith("/") or any(c in ready_path for c in " \t\r\n\x00"))
+        ):
             raise ChecksError(f"[service.{name}] ready_path must be a path starting with /.")
         ready_log = raw.get("ready_log", "") or ""
-        if not isinstance(ready_log, str) or len(ready_log) > SERVICE_MAX_READY_LOG or any(c in ready_log for c in "\r\n\x00"):
-            raise ChecksError(f"[service.{name}] ready_log must be one line of at most {SERVICE_MAX_READY_LOG} characters.")
+        if (
+            not isinstance(ready_log, str)
+            or len(ready_log) > SERVICE_MAX_READY_LOG
+            or any(c in ready_log for c in "\r\n\x00")
+        ):
+            raise ChecksError(
+                f"[service.{name}] ready_log must be one line of at most {SERVICE_MAX_READY_LOG} characters."
+            )
         session_log = raw.get("session_log", "") or ""
         if (
             not isinstance(session_log, str)
@@ -704,7 +722,10 @@ def _describe_services(specs: dict[str, ServiceSpec]) -> str:
     lines = []
     for spec in specs.values():
         what = f" ({spec.description})" if spec.description else ""
-        lines.append(f"- {spec.name}{what}: port {spec.port}" + (f", after {', '.join(spec.depends_on)}" if spec.depends_on else ""))
+        lines.append(
+            f"- {spec.name}{what}: port {spec.port}"
+            + (f", after {', '.join(spec.depends_on)}" if spec.depends_on else "")
+        )
     return "\n".join(lines) or "(none)"
 
 
@@ -1195,7 +1216,11 @@ def clip(text: str, head: int = OUTPUT_HEAD, tail: int = OUTPUT_TAIL) -> str:
     """*text* whole when it fits, else its head and tail with the elided count."""
     if len(text) <= head + tail:
         return text
-    return text[:head] + f"\n[... {len(text) - head - tail:,} characters elided; the whole output is in the run directory ...]\n" + text[-tail:]
+    return (
+        text[:head]
+        + f"\n[... {len(text) - head - tail:,} characters elided; the whole output is in the run directory ...]\n"
+        + text[-tail:]
+    )
 
 
 def green_tail(text: str, limit: int = GREEN_OUTPUT_CHARS) -> str:

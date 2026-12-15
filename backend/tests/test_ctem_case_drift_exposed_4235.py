@@ -9,28 +9,24 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from sqlalchemy import select
-
-from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent, CtemCaseIssue
+from app.models.ctem_case import (OPEN_STATES, CtemCase, CtemCaseEvent,
+                                  CtemCaseIssue)
 from app.models.ctem_signal import CtemSignal
 from app.services import ctem_case_drift_declared as drift
 from app.services import ctem_case_loop as loop
 from app.services import ctem_case_rescope as rescope
-from tests.test_ctem_case_drift_declared_4026 import (
-    HOST,
-    NO_DB,
-    NOW,
-    _asset,
-    _database,
-    _declared_hosts,
-    _drift_case,
-    _index,
-    _org,
-    _signal,
-)
+from sqlalchemy import select
+from tests.test_ctem_case_drift_declared_4026 import (HOST, NO_DB, NOW, _asset,
+                                                      _database,
+                                                      _declared_hosts,
+                                                      _drift_case, _index,
+                                                      _org, _signal)
 from tests.test_ctem_case_rescope_4181 import _Db, world
-from tests.test_ctem_case_rescope_surface_drift_4201 import _drift, _host_signal, _run, drift_world
-from tests.test_ctem_case_rescope_surface_drift_4201 import _drift_case as _rescope_case
+from tests.test_ctem_case_rescope_surface_drift_4201 import _drift
+from tests.test_ctem_case_rescope_surface_drift_4201 import \
+    _drift_case as _rescope_case
+from tests.test_ctem_case_rescope_surface_drift_4201 import (_host_signal,
+                                                             _run, drift_world)
 
 __all__ = ["drift_world", "world"]  # fixtures this module requests
 

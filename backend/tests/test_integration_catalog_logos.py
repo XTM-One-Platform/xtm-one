@@ -8,7 +8,6 @@ detail header and the left-nav shortcut (Nova shipped that way).
 from pathlib import Path
 
 import pytest
-
 from app.api.v1.channel_bots import CHANNEL_BOT_CATALOG
 from app.api.v1.integration_catalog import PROVIDER_CATALOG
 
@@ -17,7 +16,11 @@ PUBLIC = Path(__file__).resolve().parents[2] / "frontend" / "public"
 
 def _logos() -> list[tuple[str, str]]:
     entries = [*PROVIDER_CATALOG.items(), *CHANNEL_BOT_CATALOG.items()]
-    return [(key, entry["logo"]) for key, entry in entries if isinstance(entry.get("logo"), str) and entry["logo"].startswith("/")]
+    return [
+        (key, entry["logo"])
+        for key, entry in entries
+        if isinstance(entry.get("logo"), str) and entry["logo"].startswith("/")
+    ]
 
 
 def test_the_catalogs_name_logos():

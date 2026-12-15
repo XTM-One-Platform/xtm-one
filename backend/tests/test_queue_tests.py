@@ -8,10 +8,10 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
 from app.services.sandbox_workspace.checks import CheckSpec, load_checks
-from scripts import queue_tests
 from tests import selection
+
+from scripts import queue_tests
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CHECKS = REPO_ROOT / ".xtm-one" / "checks.toml"

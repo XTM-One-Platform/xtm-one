@@ -9,14 +9,10 @@ firing instance totals, and that legacy ``/api/alerts`` is never read.
 
 from __future__ import annotations
 
-import pytest
-
 import app.integrations.providers.grafana as grafana_provider
+import pytest
 from app.api.v1.integration_catalog import build_dummy_token
-from app.integrations.providers.grafana import (
-    _UNIFIED_RULES_PATH,
-    build_tools,
-)
+from app.integrations.providers.grafana import _UNIFIED_RULES_PATH, build_tools
 from app.tools.base import CallableToolExecutor
 
 _LEGACY_ALERTS_PATH = "/api/alerts"
@@ -97,14 +93,10 @@ def _executor(monkeypatch, routes: dict[str, _FakeResponse], calls: list[str]):
         if resp is None:
             return None, f"unexpected url {url}"
         if resp.status_code >= 400:
-            return (resp if kw.get("expected_statuses") is not None else None), (
-                f"Grafana error {resp.status_code}"
-            )
+            return (resp if kw.get("expected_statuses") is not None else None), (f"Grafana error {resp.status_code}")
         return resp, None
 
-    monkeypatch.setattr(
-        "app.integrations.providers.grafana.safe_request", fake_safe_request
-    )
+    monkeypatch.setattr("app.integrations.providers.grafana.safe_request", fake_safe_request)
     executor = CallableToolExecutor()
     build_tools(token=build_dummy_token("grafana"), executor=executor)
     return executor._handlers["list_grafana_alerts"]
@@ -113,9 +105,7 @@ def _executor(monkeypatch, routes: dict[str, _FakeResponse], calls: list[str]):
 @pytest.mark.asyncio
 async def test_unified_rules_are_listed_with_firing_totals(monkeypatch):
     calls: list[str] = []
-    fn = _executor(
-        monkeypatch, {_UNIFIED_RULES_PATH: _FakeResponse(_UNIFIED_PAYLOAD)}, calls
-    )
+    fn = _executor(monkeypatch, {_UNIFIED_RULES_PATH: _FakeResponse(_UNIFIED_PAYLOAD)}, calls)
 
     out = await fn()
 
@@ -139,9 +129,7 @@ async def test_unified_rules_are_listed_with_firing_totals(monkeypatch):
     ],
 )
 async def test_state_filter_is_honoured(monkeypatch, state, expected, absent):
-    fn = _executor(
-        monkeypatch, {_UNIFIED_RULES_PATH: _FakeResponse(_UNIFIED_PAYLOAD)}, []
-    )
+    fn = _executor(monkeypatch, {_UNIFIED_RULES_PATH: _FakeResponse(_UNIFIED_PAYLOAD)}, [])
 
     out = await fn(state=state)
 
@@ -154,9 +142,7 @@ async def test_state_filter_is_honoured(monkeypatch, state, expected, absent):
 @pytest.mark.asyncio
 async def test_unknown_state_is_refused_without_a_request(monkeypatch):
     calls: list[str] = []
-    fn = _executor(
-        monkeypatch, {_UNIFIED_RULES_PATH: _FakeResponse(_UNIFIED_PAYLOAD)}, calls
-    )
+    fn = _executor(monkeypatch, {_UNIFIED_RULES_PATH: _FakeResponse(_UNIFIED_PAYLOAD)}, calls)
 
     out = await fn(state="burning")
 
@@ -166,9 +152,7 @@ async def test_unknown_state_is_refused_without_a_request(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_limit_caps_the_listing_and_says_so(monkeypatch):
-    fn = _executor(
-        monkeypatch, {_UNIFIED_RULES_PATH: _FakeResponse(_UNIFIED_PAYLOAD)}, []
-    )
+    fn = _executor(monkeypatch, {_UNIFIED_RULES_PATH: _FakeResponse(_UNIFIED_PAYLOAD)}, [])
 
     out = await fn(limit=1)
 

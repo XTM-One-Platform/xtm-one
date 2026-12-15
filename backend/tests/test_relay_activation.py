@@ -13,7 +13,6 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-
 from app.core.config import Settings
 from app.core.feature_flags import FEATURE_FLAG_ALL, KNOWN_FEATURE_FLAGS
 from app.services import relay_transport, relays

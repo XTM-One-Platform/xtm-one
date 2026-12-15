@@ -15,10 +15,13 @@ from datetime import UTC, datetime
 
 import pytest
 import stix2
-
 from app.services.stix_extraction import ExtractionOptions, extract_stix, iocs
-from app.services.stix_extraction.bundle import ExtractedObject, ExtractedRelation, build_bundle, published_date
-from app.services.stix_extraction.grounding import build_chunks, find_occurrences, split_segments
+from app.services.stix_extraction.bundle import (ExtractedObject,
+                                                 ExtractedRelation,
+                                                 build_bundle, published_date)
+from app.services.stix_extraction.grounding import (build_chunks,
+                                                    find_occurrences,
+                                                    split_segments)
 from app.services.stix_extraction.iocs import find_pattern_entities
 from app.services.stix_extraction.ontology import resolve_relation
 
@@ -33,12 +36,12 @@ TEXT = (
 # --- grounding ----------------------------------------------------------------------
 
 
-
 def _payload(answer: object) -> dict:
     """The extraction tool's answer: its ``structured`` result, or its JSON text (a failure)."""
     from app.tools.base import ToolResult
 
     return answer.structured if isinstance(answer, ToolResult) else json.loads(answer)
+
 
 @pytest.mark.parametrize(
     ("text", "quote"),
@@ -80,7 +83,9 @@ def test_patterns_read_line_broken_and_defanged_tokens() -> None:
 
 
 def test_a_url_listed_in_brackets_ends_before_the_closing_bracket() -> None:
-    found = {(m.kind, m.value) for m in find_pattern_entities("Downloads:\n[hxxp://shop[.]example-bad[.]com/logs/k1.exe]\n")}
+    found = {
+        (m.kind, m.value) for m in find_pattern_entities("Downloads:\n[hxxp://shop[.]example-bad[.]com/logs/k1.exe]\n")
+    }
     assert ("url", "http://shop.example-bad.com/logs/k1.exe") in found
     assert not any(kind == "url" and value.endswith("]") for kind, value in found)
     # a bracket the URL opens is its own
@@ -88,16 +93,25 @@ def test_a_url_listed_in_brackets_ends_before_the_closing_bracket() -> None:
 
 
 def test_an_indicator_ends_before_a_sentence_end_or_a_capitalised_line() -> None:
-    found = {(m.kind, m.value) for m in find_pattern_entities(
-        "hfir.u230[.]org resuelve a la IP 192.211.49.214.\nC2:\n99.153.29.240 eidk.hopto.org\nThe latter\n"
-        "wtps[.]org\nIP addresses\nand carder.bit, outside ICANN's root"
-    )}
-    assert {("ipv4-addr", "192.211.49.214"), ("domain-name", "eidk.hopto.org"), ("domain-name", "wtps.org"),
-            ("domain-name", "carder.bit")} <= found
+    found = {
+        (m.kind, m.value)
+        for m in find_pattern_entities(
+            "hfir.u230[.]org resuelve a la IP 192.211.49.214.\nC2:\n99.153.29.240 eidk.hopto.org\nThe latter\n"
+            "wtps[.]org\nIP addresses\nand carder.bit, outside ICANN's root"
+        )
+    }
+    assert {
+        ("ipv4-addr", "192.211.49.214"),
+        ("domain-name", "eidk.hopto.org"),
+        ("domain-name", "wtps.org"),
+        ("domain-name", "carder.bit"),
+    } <= found
 
 
 def test_an_address_and_a_path_without_a_scheme_is_a_url_but_a_prefix_length_is_not() -> None:
-    found = {(m.kind, m.value) for m in find_pattern_entities("174[.]34.164.106:11443/2/natwest_62y7/ and 45.77.1.0/24")}
+    found = {
+        (m.kind, m.value) for m in find_pattern_entities("174[.]34.164.106:11443/2/natwest_62y7/ and 45.77.1.0/24")
+    }
     assert found == {("url", "174.34.164.106:11443/2/natwest_62y7/"), ("ipv4-addr", "45.77.1.0/24")}
     listed = {(m.kind, m.value) for m in find_pattern_entities("ranges 103.22.200.0/22;103.21.244.0/22:443|7600")}
     assert listed == {("ipv4-addr", "103.22.200.0/22"), ("ipv4-addr", "103.21.244.0/22")}
@@ -115,11 +129,16 @@ def test_a_line_that_starts_an_indicator_is_not_the_tail_of_the_previous_one() -
     )
     found = {(m.kind, m.value) for m in find_pattern_entities(text)}
     assert {
-        ("domain-name", "update-bad.com"), ("domain-name", "relay-bad.duckdns.org"),
-        ("url", "http://198.51.7.106/ico/VidT6cErs"), ("url", "https://drop-bad.ru/x.dat"),
-        ("ipv4-addr", "185.224.13.57"), ("sha256", first), ("sha256", second),
+        ("domain-name", "update-bad.com"),
+        ("domain-name", "relay-bad.duckdns.org"),
+        ("url", "http://198.51.7.106/ico/VidT6cErs"),
+        ("url", "https://drop-bad.ru/x.dat"),
+        ("ipv4-addr", "185.224.13.57"),
+        ("sha256", first),
+        ("sha256", second),
         ("domain-name", "ab3defghijklmnopqrstuvwxyzab3defghijklmnopqrstuvwxyz234567ab.onion"),
-        ("domain-name", "leak-bad.com"), ("domain-name", "server-bad.org"),
+        ("domain-name", "leak-bad.com"),
+        ("domain-name", "server-bad.org"),
     } <= found
     # a URL cut after its scheme still continues on the next line
     assert any(kind == "url" and value == "https://www.vendor-site.com/blog/post.html" for kind, value in found)
@@ -127,12 +146,19 @@ def test_a_line_that_starts_an_indicator_is_not_the_tail_of_the_previous_one() -
 
 
 def test_a_defanged_domain_is_read_whatever_its_case_or_top_level_domain() -> None:
-    found = {(m.kind, m.value) for m in find_pattern_entities(
-        "go0gIe[.]com, files on transfer[.]sh, hxxp[:]//svc-uc[.]a[.]run[.]app and "
-        "https://db-bad.firebasedatabase[.]app/ ; but README.md and WSCriPT.shELL are not"
-    )}
-    assert {("domain-name", "go0gie.com"), ("domain-name", "transfer.sh"), ("url", "http://svc-uc.a.run.app"),
-            ("url", "https://db-bad.firebasedatabase.app/")} <= found
+    found = {
+        (m.kind, m.value)
+        for m in find_pattern_entities(
+            "go0gIe[.]com, files on transfer[.]sh, hxxp[:]//svc-uc[.]a[.]run[.]app and "
+            "https://db-bad.firebasedatabase[.]app/ ; but README.md and WSCriPT.shELL are not"
+        )
+    }
+    assert {
+        ("domain-name", "go0gie.com"),
+        ("domain-name", "transfer.sh"),
+        ("url", "http://svc-uc.a.run.app"),
+        ("url", "https://db-bad.firebasedatabase.app/"),
+    } <= found
     assert not any(value.lower() in ("readme.md", "wscript.shell") for _, value in found)
 
 
@@ -144,9 +170,12 @@ def test_a_url_ends_at_a_curly_quote_a_backslash_or_a_bare_percent() -> None:
         "bad-host[.]com/Setup_7[.]21_win64[.]msix"
     )
     found = {(m.kind, m.value) for m in find_pattern_entities(text)}
-    assert {("url", "http://down-bad.info:8888/ok.txt"), ("url", "http://203.0.114.52/x.dat"),
-            ("url", "https://bad-sa.example-bad.net/015094_page"),
-            ("url", "bad-host.com/Setup_7.21_win64.msix")} <= found
+    assert {
+        ("url", "http://down-bad.info:8888/ok.txt"),
+        ("url", "http://203.0.114.52/x.dat"),
+        ("url", "https://bad-sa.example-bad.net/015094_page"),
+        ("url", "bad-host.com/Setup_7.21_win64.msix"),
+    } <= found
     # an escape of the URL's own grammar stays
     assert iocs._unwrapped("http://bad.example/a%20b") == "http://bad.example/a%20b"
 
@@ -163,7 +192,10 @@ def test_a_url_in_a_comma_separated_listing_ends_at_its_field() -> None:
 
 
 def test_a_host_and_path_written_without_a_scheme_is_a_url_not_a_citation() -> None:
-    found = {(m.kind, m.value, m.cited) for m in find_pattern_entities("payload at order-checks[.]com/bzu/ordc.exe, see node.js/v8")}
+    found = {
+        (m.kind, m.value, m.cited)
+        for m in find_pattern_entities("payload at order-checks[.]com/bzu/ordc.exe, see node.js/v8")
+    }
     assert ("url", "order-checks.com/bzu/ordc.exe", False) in found
     assert not any(kind == "url" and "node.js" in value for kind, value, _ in found)
     masked = {m.value for m in find_pattern_entities("hxxp://*****.com:280/x hxxp://xn--80aa8argd0e[.]xn--80aswg/a")}
@@ -172,8 +204,10 @@ def test_a_host_and_path_written_without_a_scheme_is_a_url_not_a_citation() -> N
 
 def test_a_hash_in_a_link_is_a_hash_and_digits_or_a_version_range_are_not_iocs() -> None:
     digest = "05a50b8b9cccdfa6adcb1f1173c021c8944b3aa5312e21e0af015a98735263b2"
-    text = (f"https://www.virustotal.com/en/file/{digest}/analysis/1/ ; Flash versions 11.4–19.0.0.207 ; "
-            "23456789101112131415161718192021 ; aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+    text = (
+        f"https://www.virustotal.com/en/file/{digest}/analysis/1/ ; Flash versions 11.4–19.0.0.207 ; "
+        "23456789101112131415161718192021 ; aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    )
     found = {(m.kind, m.value) for m in find_pattern_entities(text)}
     assert ("sha256", digest) in found
     assert not any(kind in ("ipv4-addr", "md5") for kind, _ in found)
@@ -240,8 +274,14 @@ class ScriptedModel:
             lines = block.splitlines()
             ref, kind, target = lines[0].strip(), lines[2].split(": ")[1], lines[3].split(": ", 1)[1]
             refused = "South Asia" in target
-            verdicts.append({"id": ref, "verdict": "not_supported" if refused else "supported",
-                             "score": 0.05 if refused else 0.9, "type": kind})
+            verdicts.append(
+                {
+                    "id": ref,
+                    "verdict": "not_supported" if refused else "supported",
+                    "score": 0.05 if refused else 0.9,
+                    "type": kind,
+                }
+            )
         return {"verdicts": verdicts}
 
     @staticmethod
@@ -252,7 +292,11 @@ class ScriptedModel:
             return next((i for text, i in segment.items() if text.startswith(prefix)), 0)
 
         entities = [
-            ("APT-K-47", ["intrusion-set"], [("APT-K-47", "named", "The APT-K-47"), ("The group", "nominal", "The group u")]),
+            (
+                "APT-K-47",
+                ["intrusion-set"],
+                [("APT-K-47", "named", "The APT-K-47"), ("The group", "nominal", "The group u")],
+            ),
             ("South Asia", ["region"], [("South Asia", "named", "The APT-K-47")]),
             ("defense sector", ["sector"], [("defense sector", "nominal", "The APT-K-47")]),
             ("Pakistan", ["country"], [("Pakistan", "named", "The APT-K-47")]),
@@ -266,7 +310,9 @@ class ScriptedModel:
             {
                 "name": name,
                 "kinds": kinds,
-                "mentions": [{"text": text, "segment": seg(prefix), "level": level} for text, level, prefix in mentions],
+                "mentions": [
+                    {"text": text, "segment": seg(prefix), "level": level} for text, level, prefix in mentions
+                ],
             }
             for name, kinds, mentions in entities
         ]
@@ -296,8 +342,13 @@ class ScriptedModel:
         ids = _ids(user)
 
         def rel(source: str, kind: str, target: str, evidence: str) -> dict:
-            return {"source": ids.get(source, source), "type": kind, "target": ids.get(target, target),
-                    "segment": 0, "evidence": evidence}
+            return {
+                "source": ids.get(source, source),
+                "type": kind,
+                "target": ids.get(target, target),
+                "segment": 0,
+                "evidence": evidence,
+            }
 
         relations = [
             rel("APT-K-47", "located-at", "South Asia", "The APT-K-47 group, based in South Asia"),
@@ -310,15 +361,18 @@ class ScriptedModel:
             rel("APT-K-47", "uses", "N1", "The group used WalkerShell"),
         ]
         return {
-            "relations": [r for r in relations if r["source"].startswith(("E", "N")) and r["target"].startswith(("E", "N"))],
+            "relations": [
+                r for r in relations if r["source"].startswith(("E", "N")) and r["target"].startswith(("E", "N"))
+            ],
             "new_entities": [{"ref": "N1", "kind": "tool", "name": "Mimikatz", "segment": 0}],
         }
 
 
 def _run(text: str = TEXT, **options) -> tuple:
     model = ScriptedModel()
-    result = asyncio.run(extract_stix(text, model, document_name="APT-K-47 report",
-                                      options=ExtractionOptions(**options)))
+    result = asyncio.run(
+        extract_stix(text, model, document_name="APT-K-47 report", options=ExtractionOptions(**options))
+    )
     return result, model
 
 
@@ -369,8 +423,11 @@ def test_one_detection_sample_makes_the_single_detection_call_it_always_made() -
 def test_an_entity_only_the_second_detection_sample_finds_is_in_the_bundle() -> None:
     def run(samples: int) -> tuple:
         model = _ForgetfulFirstReading()
-        result = asyncio.run(extract_stix(TEXT, model, document_name="APT-K-47 report",
-                                          options=ExtractionOptions(detection_samples=samples)))
+        result = asyncio.run(
+            extract_stix(
+                TEXT, model, document_name="APT-K-47 report", options=ExtractionOptions(detection_samples=samples)
+            )
+        )
         return result, model
 
     single, _ = run(1)
@@ -396,7 +453,7 @@ def test_a_sector_is_named_by_its_sector_words_and_grounded_there() -> None:
     result, _ = _run()
     sector = _named(result.bundle)["defense"]
     assert sector["identity_class"] == "class"
-    (start, end), = sector["x_xtm_mentions"]
+    ((start, end),) = sector["x_xtm_mentions"]
     assert TEXT[start:end] == "defense"
 
 
@@ -429,8 +486,15 @@ def test_a_detected_product_is_an_observable_left_out_too() -> None:
     class _Product(ScriptedModel):
         async def __call__(self, *, step: str, system: str, user: str, schema: dict) -> dict | None:
             if step == "detection":
-                return {"entities": [{"name": "Microsoft Exchange Server", "kinds": ["product"],
-                                      "mentions": [{"text": "Microsoft Exchange Server", "segment": 0, "level": "named"}]}]}
+                return {
+                    "entities": [
+                        {
+                            "name": "Microsoft Exchange Server",
+                            "kinds": ["product"],
+                            "mentions": [{"text": "Microsoft Exchange Server", "segment": 0, "level": "named"}],
+                        }
+                    ]
+                }
             if step == "relations":
                 return {"relations": [], "new_entities": []}
             return await super().__call__(step=step, system=system, user=user, schema=schema)
@@ -457,11 +521,13 @@ def test_locations_carry_their_codes() -> None:
 def test_a_region_is_renamed_to_opencti_s_only_when_its_name_is_that_region() -> None:
     """The model's region code classifies a place; it renames it only when the name is a
     spelling of that region. "CIS" in eastern-europe stays the CIS."""
-    objects = [ExtractedObject("R1", "region", "Southeast Asian", code="south-eastern-asia"),
-               ExtractedObject("R2", "region", "Commonwealth of Independent States", code="eastern-europe"),
-               ExtractedObject("R3", "region", "Crimea", code="eastern-europe"),
-               # "South and East Asia": the first is a direction alone, the region's name.
-               ExtractedObject("R4", "region", "South", code="southern-asia")]
+    objects = [
+        ExtractedObject("R1", "region", "Southeast Asian", code="south-eastern-asia"),
+        ExtractedObject("R2", "region", "Commonwealth of Independent States", code="eastern-europe"),
+        ExtractedObject("R3", "region", "Crimea", code="eastern-europe"),
+        # "South and East Asia": the first is a direction alone, the region's name.
+        ExtractedObject("R4", "region", "South", code="southern-asia"),
+    ]
     by_name = {o["name"]: o for o in build_bundle(objects, [], document_name="r")["objects"] if o["type"] == "location"}
     assert sorted(by_name) == ["Commonwealth of Independent States", "Crimea", "South-eastern Asia", "Southern Asia"]
     assert by_name["Crimea"]["region"] == by_name["Commonwealth of Independent States"]["region"] == "eastern-europe"
@@ -518,15 +584,20 @@ class _Llm:
         from app.llm.base import ChatResponse
 
         system, user = messages[0].content, messages[1].content
-        step = "detection" if "extract cyber threat intelligence entities" in system else (
-            "resolution" if "review entity candidates" in system else "relations"
+        step = (
+            "detection"
+            if "extract cyber threat intelligence entities" in system
+            else ("resolution" if "review entity candidates" in system else "relations")
         )
         answer = await self.model(step=step, system=system, user=user, schema={})
-        return ChatResponse(content=json.dumps(answer), model="scripted", usage={"input_tokens": 10, "output_tokens": 5})
+        return ChatResponse(
+            content=json.dumps(answer), model="scripted", usage={"input_tokens": 10, "output_tokens": 5}
+        )
 
 
 def _tool(llm: object | None):
-    from app.services.builtin_tools.stix_extraction import build_stix_extraction_tool
+    from app.services.builtin_tools.stix_extraction import \
+        build_stix_extraction_tool
 
     definitions, executor = build_stix_extraction_tool(llm, "scripted")
     return definitions[0], executor.handler("extract_stix_from_document")
@@ -602,8 +673,16 @@ class _Reclassifying(ScriptedModel):
     @staticmethod
     def _entities(chunk: str) -> list[dict]:
         return [
-            {"name": "insurance", "kinds": ["unknown"], "mentions": [{"text": "insurance", "segment": 0, "level": "named"}]},
-            {"name": "APT-K-47", "kinds": ["malware"], "mentions": [{"text": "APT-K-47", "segment": 0, "level": "named"}]},
+            {
+                "name": "insurance",
+                "kinds": ["unknown"],
+                "mentions": [{"text": "insurance", "segment": 0, "level": "named"}],
+            },
+            {
+                "name": "APT-K-47",
+                "kinds": ["malware"],
+                "mentions": [{"text": "APT-K-47", "segment": 0, "level": "named"}],
+            },
         ]
 
     @staticmethod
@@ -613,8 +692,18 @@ class _Reclassifying(ScriptedModel):
             lines = block.splitlines()
             ref, name = lines[0].strip(), lines[2].split(": ", 1)[1]
             kind = {"insurance": "sector", "APT-K-47": "intrusion-set", "the attackers": "unknown"}[name]
-            out.append({"id": ref, "keep": kind != "unknown", "kind": kind, "name": name, "aliases": [],
-                        "merge_into": "", "code": "", "reason": ""})
+            out.append(
+                {
+                    "id": ref,
+                    "keep": kind != "unknown",
+                    "kind": kind,
+                    "name": name,
+                    "aliases": [],
+                    "merge_into": "",
+                    "code": "",
+                    "reason": "",
+                }
+            )
         return out
 
     @staticmethod
@@ -622,10 +711,20 @@ class _Reclassifying(ScriptedModel):
         ids = _ids(user)
         return {
             "relations": [
-                {"source": ids["APT-K-47"], "type": "targets", "target": ids["insurance"], "segment": 0,
-                 "evidence": "APT-K-47 targeted insurance"},
-                {"source": "N1", "type": "targets", "target": ids["insurance"], "segment": 0,
-                 "evidence": "the attackers targeted insurance"},
+                {
+                    "source": ids["APT-K-47"],
+                    "type": "targets",
+                    "target": ids["insurance"],
+                    "segment": 0,
+                    "evidence": "APT-K-47 targeted insurance",
+                },
+                {
+                    "source": "N1",
+                    "type": "targets",
+                    "target": ids["insurance"],
+                    "segment": 0,
+                    "evidence": "the attackers targeted insurance",
+                },
             ],
             "new_entities": [{"ref": "N1", "kind": "intrusion-set", "name": "the attackers", "segment": 0}],
         }
@@ -664,8 +763,10 @@ def test_a_partial_failure_warns_and_a_total_failure_is_not_final() -> None:
 
         async def chat(self, messages, **kwargs: object):
             system = messages[0].content
-            step = "detection" if "extract cyber threat intelligence entities" in system else (
-                "resolution" if "review entity candidates" in system else "relations"
+            step = (
+                "detection"
+                if "extract cyber threat intelligence entities" in system
+                else ("resolution" if "review entity candidates" in system else "relations")
             )
             if step in self.fail_steps:
                 raise RuntimeError("provider down")
@@ -714,7 +815,11 @@ class _MergingResolution(ScriptedModel):
     @staticmethod
     def _entities(chunk: str) -> list[dict]:
         return [
-            {"name": "WalkerShell", "kinds": ["malware"], "mentions": [{"text": "WalkerShell", "segment": 0, "level": "named"}]},
+            {
+                "name": "WalkerShell",
+                "kinds": ["malware"],
+                "mentions": [{"text": "WalkerShell", "segment": 0, "level": "named"}],
+            },
             {"name": "WShell", "kinds": ["malware"], "mentions": [{"text": "WShell", "segment": 0, "level": "named"}]},
         ]
 
@@ -723,10 +828,26 @@ class _MergingResolution(ScriptedModel):
         ids = [block.splitlines()[0].strip() for block in user.split("- id: ")[1:]]
         first, second = ids
         return [
-            {"id": first, "keep": True, "kind": "malware", "name": "WalkerShell", "aliases": [],
-             "merge_into": "", "code": "", "reason": ""},
-            {"id": second, "keep": False, "kind": "malware", "name": "WShell", "aliases": [],
-             "merge_into": first, "code": "", "reason": "same malware"},
+            {
+                "id": first,
+                "keep": True,
+                "kind": "malware",
+                "name": "WalkerShell",
+                "aliases": [],
+                "merge_into": "",
+                "code": "",
+                "reason": "",
+            },
+            {
+                "id": second,
+                "keep": False,
+                "kind": "malware",
+                "name": "WShell",
+                "aliases": [],
+                "merge_into": first,
+                "code": "",
+                "reason": "same malware",
+            },
         ]
 
     @staticmethod
@@ -754,16 +875,32 @@ class _Linking(ScriptedModel):
         def one(name: str, kind: str) -> dict:
             return {"name": name, "kinds": [kind], "mentions": [{"text": name, "segment": 0, "level": "named"}]}
 
-        return [one("Crambus", "intrusion-set"), one("OilRig", "intrusion-set"), one("Cobalt Strike", "tool"),
-                one("PowerShell", "tool"), one("phishing", "attack-pattern"), one("Spearphishing Attachment", "attack-pattern")]
+        return [
+            one("Crambus", "intrusion-set"),
+            one("OilRig", "intrusion-set"),
+            one("Cobalt Strike", "tool"),
+            one("PowerShell", "tool"),
+            one("phishing", "attack-pattern"),
+            one("Spearphishing Attachment", "attack-pattern"),
+        ]
 
     @staticmethod
     def _decisions(user: str) -> list[dict]:
         out = []
         for block in user.split("- id: ")[1:]:
             lines = block.splitlines()
-            out.append({"id": lines[0].strip(), "keep": True, "kind": lines[1].split(": ")[1].split(", ")[0],
-                        "name": lines[2].split(": ", 1)[1], "aliases": [], "merge_into": "", "code": "", "reason": ""})
+            out.append(
+                {
+                    "id": lines[0].strip(),
+                    "keep": True,
+                    "kind": lines[1].split(": ")[1].split(", ")[0],
+                    "name": lines[2].split(": ", 1)[1],
+                    "aliases": [],
+                    "merge_into": "",
+                    "code": "",
+                    "reason": "",
+                }
+            )
         return out
 
     @staticmethod
@@ -778,8 +915,10 @@ async def _attack(names: list[str]) -> dict[str, list]:
         "cobalt strike": [_Entry("S0154", "Cobalt Strike", "malware")],
         "powershell": [_Entry("T1059.001", "PowerShell", "attack-pattern")],
         "phishing": [_Entry("T1566", "Phishing", "attack-pattern")],
-        "spearphishing attachment": [_Entry("T1566.001", "Spearphishing Attachment", "attack-pattern"),
-                                     _Entry("T1598.002", "Spearphishing Attachment", "attack-pattern")],
+        "spearphishing attachment": [
+            _Entry("T1566.001", "Spearphishing Attachment", "attack-pattern"),
+            _Entry("T1598.002", "Spearphishing Attachment", "attack-pattern"),
+        ],
     }
     return {name.lower(): table.get(name.lower(), []) for name in names}
 
@@ -805,16 +944,22 @@ def test_a_detection_name_links_by_its_bare_form_only_when_the_base_lacks_it() -
     class _Detection(_Linking):
         @staticmethod
         def _entities(chunk: str) -> list[dict]:
-            return [{"name": name, "kinds": ["malware"], "mentions": [{"text": name, "segment": 0, "level": "named"}]}
-                    for name in ("Backdoor.PowerExchange", "Trojan.Karagany")]
+            return [
+                {"name": name, "kinds": ["malware"], "mentions": [{"text": name, "segment": 0, "level": "named"}]}
+                for name in ("Backdoor.PowerExchange", "Trojan.Karagany")
+            ]
 
     async def lookup(names: list[str]) -> dict[str, list]:
-        table = {"powerexchange": [_Entry("S9001", "PowerExchange", "malware")],
-                 "trojan.karagany": [_Entry("S0094", "Trojan.Karagany", "malware")],
-                 "karagany": [_Entry("S9002", "Karagany", "malware")]}
+        table = {
+            "powerexchange": [_Entry("S9001", "PowerExchange", "malware")],
+            "trojan.karagany": [_Entry("S0094", "Trojan.Karagany", "malware")],
+            "karagany": [_Entry("S9002", "Karagany", "malware")],
+        }
         return {name.lower(): table.get(name.lower(), []) for name in names}
 
-    result = asyncio.run(extract_stix("Backdoor.PowerExchange and Trojan.Karagany were deployed.", _Detection(), knowledge=lookup))
+    result = asyncio.run(
+        extract_stix("Backdoor.PowerExchange and Trojan.Karagany were deployed.", _Detection(), knowledge=lookup)
+    )
     names = _named(result.bundle)
     assert names["PowerExchange"]["external_references"][0]["external_id"] == "S9001"
     # The base names this one with its prefix: the written form wins.
@@ -830,31 +975,48 @@ def test_stated_links_keeps_a_quoted_link_no_verb_expresses_as_related_to() -> N
     class _Personas(_Linking):
         @staticmethod
         def _entities(chunk: str) -> list[dict]:
-            return [{"name": n, "kinds": ["intrusion-set"], "mentions": [{"text": n, "segment": 0, "level": "named"}]}
-                    for n in ("Shahid Kaveh", "CyberAveng3rs", "Mr. Soul")]
+            return [
+                {"name": n, "kinds": ["intrusion-set"], "mentions": [{"text": n, "segment": 0, "level": "named"}]}
+                for n in ("Shahid Kaveh", "CyberAveng3rs", "Mr. Soul")
+            ]
 
         @staticmethod
         def _relations(user: str) -> dict:
             ids = _ids(user)
-            return {"relations": [
-                {"source": ids["CyberAveng3rs"], "type": "uses", "target": ids["Shahid Kaveh"], "segment": 0,
-                 "evidence": "Shahid Kaveh is known through its avatars CyberAveng3rs"},
-                {"source": ids["Mr. Soul"], "type": "uses", "target": ids["Shahid Kaveh"], "segment": 0,
-                 "evidence": "Mr. Soul works for the unit"},
-            ], "new_entities": []}
+            return {
+                "relations": [
+                    {
+                        "source": ids["CyberAveng3rs"],
+                        "type": "uses",
+                        "target": ids["Shahid Kaveh"],
+                        "segment": 0,
+                        "evidence": "Shahid Kaveh is known through its avatars CyberAveng3rs",
+                    },
+                    {
+                        "source": ids["Mr. Soul"],
+                        "type": "uses",
+                        "target": ids["Shahid Kaveh"],
+                        "segment": 0,
+                        "evidence": "Mr. Soul works for the unit",
+                    },
+                ],
+                "new_entities": [],
+            }
 
     def links(options: ExtractionOptions) -> list[tuple[str, str, str]]:
         bundle = asyncio.run(extract_stix(text, _Personas(), options=options)).bundle
         names = {o["id"]: o.get("name") for o in bundle["objects"]}
-        return [(names[o["source_ref"]], o["relationship_type"], names[o["target_ref"]])
-                for o in bundle["objects"] if o["type"] == "relationship"]
+        return [
+            (names[o["source_ref"]], o["relationship_type"], names[o["target_ref"]])
+            for o in bundle["objects"]
+            if o["type"] == "relationship"
+        ]
 
     # Off by default: the human golds rarely annotate such links (section 8.8).
     assert links(ExtractionOptions()) == []
     stated = links(ExtractionOptions(stated_links=True))
     assert ("CyberAveng3rs", "related-to", "Shahid Kaveh") in stated
     assert not [link for link in stated if "Mr. Soul" in link]
-
 
 
 def test_without_knowledge_names_stay_as_written() -> None:
@@ -867,8 +1029,11 @@ def test_verification_checks_only_doubtful_relationships_and_keeps_recall() -> N
     result = asyncio.run(extract_stix(TEXT, model, options=ExtractionOptions(verify_relations=True)))
     by_id = {o["id"]: o for o in result.bundle["objects"]}
     triples = {
-        (by_id[r["source_ref"]].get("name"), r["relationship_type"], by_id[r["target_ref"]].get("name")): r["confidence"]
-        for r in result.bundle["objects"] if r["type"] == "relationship"
+        (by_id[r["source_ref"]].get("name"), r["relationship_type"], by_id[r["target_ref"]].get("name")): r[
+            "confidence"
+        ]
+        for r in result.bundle["objects"]
+        if r["type"] == "relationship"
     }
     # Explicit, both ends named in the grounded sentence: not sent, kept at the stated level.
     assert triples[("APT-K-47", "targets", "Pakistan")] == 85
@@ -882,8 +1047,11 @@ def test_verification_in_score_only_mode_drops_nothing() -> None:
     options = ExtractionOptions(verify_relations=True, verify_score_only=True)
     result = asyncio.run(extract_stix(TEXT, ScriptedModel(), options=options))
     by_id = {o["id"]: o for o in result.bundle["objects"]}
-    south_asia = [r for r in result.bundle["objects"] if r["type"] == "relationship"
-                  and by_id[r["target_ref"]].get("name") == "Southern Asia"]
+    south_asia = [
+        r
+        for r in result.bundle["objects"]
+        if r["type"] == "relationship" and by_id[r["target_ref"]].get("name") == "Southern Asia"
+    ]
     assert south_asia and south_asia[0]["confidence"] == 5
 
 
@@ -893,16 +1061,25 @@ def test_relationship_gleaning_adds_what_the_first_pass_missed() -> None:
             if step == "gleaning":
                 self.steps.append(step)
                 ids = _ids(user)
-                return {"relations": [{"source": ids["APT-K-47"], "type": "uses", "target": ids["obfuscated files"],
-                                       "segment": 0, "evidence": "the obfuscated files attack pattern [T1027]",
-                                       "basis": "explicit"}], "new_entities": []}
+                return {
+                    "relations": [
+                        {
+                            "source": ids["APT-K-47"],
+                            "type": "uses",
+                            "target": ids["obfuscated files"],
+                            "segment": 0,
+                            "evidence": "the obfuscated files attack pattern [T1027]",
+                            "basis": "explicit",
+                        }
+                    ],
+                    "new_entities": [],
+                }
             return await super().__call__(step=step, system=system, user=user, schema=schema)
 
     model = _Gleaning()
     result = asyncio.run(extract_stix(TEXT, model, options=ExtractionOptions(relation_gleaning=True)))
     assert "gleaning" in model.steps
     assert result.stats["relationships_gleaned"] == 1
-
 
 
 def test_the_pair_pass_confirms_a_link_only_with_a_quote_of_the_chunk() -> None:
@@ -926,15 +1103,39 @@ def test_the_pair_pass_confirms_a_link_only_with_a_quote_of_the_chunk() -> None:
             for pair, line in pairs.items():
                 ids = re.findall(r"(E\d+) \[", line)
                 if "WalkerShell" in line and "CVE-2021-44207" in line:
-                    decisions.append({"pair": pair, "evidence": "WalkerShell exploits CVE-2021-44207",
-                                      "segment": 3, "type": "exploits", "source": ids[0], "basis": "explicit"})
+                    decisions.append(
+                        {
+                            "pair": pair,
+                            "evidence": "WalkerShell exploits CVE-2021-44207",
+                            "segment": 3,
+                            "type": "exploits",
+                            "source": ids[0],
+                            "basis": "explicit",
+                        }
+                    )
                 elif "Pakistan" in line and "WalkerShell" in line:
                     # Named together, stated nowhere: an invented quote confirms nothing.
-                    decisions.append({"pair": pair, "evidence": "WalkerShell targets Pakistan", "segment": 0,
-                                      "type": "targets", "source": ids[1], "basis": "explicit"})
+                    decisions.append(
+                        {
+                            "pair": pair,
+                            "evidence": "WalkerShell targets Pakistan",
+                            "segment": 0,
+                            "type": "targets",
+                            "source": ids[1],
+                            "basis": "explicit",
+                        }
+                    )
                 else:
-                    decisions.append({"pair": pair, "evidence": "", "segment": -1, "type": "none",
-                                      "source": ids[0], "basis": "explicit"})
+                    decisions.append(
+                        {
+                            "pair": pair,
+                            "evidence": "",
+                            "segment": -1,
+                            "type": "none",
+                            "source": ids[0],
+                            "basis": "explicit",
+                        }
+                    )
             return {"decisions": decisions}
 
     model = _Pairs()
@@ -948,7 +1149,6 @@ def test_the_pair_pass_confirms_a_link_only_with_a_quote_of_the_chunk() -> None:
     assert [(names[r.source], r.type, names[r.target]) for r in result.relations if r.origin == "pairs"] == [
         ("WalkerShell", "exploits", "CVE-2021-44207")
     ]
-
 
 
 def _digest(first: str) -> str:
@@ -972,10 +1172,12 @@ def test_the_layout_ties_listed_indicators_to_the_threat_it_names() -> None:
     class _Layout(ScriptedModel):
         async def __call__(self, *, step: str, system: str, user: str, schema: dict) -> dict | None:
             if step == "detection":
-                return {"entities": [
-                    {"name": n, "kinds": [k], "mentions": [{"text": n, "segment": 0, "level": "named"}]}
-                    for n, k in (("Crambus", "intrusion-set"), ("Backdoor.Tokel", "malware"), ("V3G4", "malware"))
-                ]}
+                return {
+                    "entities": [
+                        {"name": n, "kinds": [k], "mentions": [{"text": n, "segment": 0, "level": "named"}]}
+                        for n, k in (("Crambus", "intrusion-set"), ("Backdoor.Tokel", "malware"), ("V3G4", "malware"))
+                    ]
+                }
             if step == "relations":
                 return {"relations": [], "new_entities": []}
             return await super().__call__(step=step, system=system, user=user, schema=schema)
@@ -991,8 +1193,11 @@ def test_the_layout_ties_listed_indicators_to_the_threat_it_names() -> None:
     # A row naming no threat ("PowerShell script") ties its hash to nothing.
     assert not any(names[r.source].startswith("2") for r in result.relations)
     # Each relationship says in the bundle which step read it: here the page's layout.
-    origins = {o["x_xtm_origin"] for o in result.bundle["objects"]
-               if o["type"] == "relationship" and o["relationship_type"] == "indicates"}
+    origins = {
+        o["x_xtm_origin"]
+        for o in result.bundle["objects"]
+        if o["type"] == "relationship" and o["relationship_type"] == "indicates"
+    }
     assert origins == {"layout"}
 
 
@@ -1011,10 +1216,12 @@ def test_a_sentence_is_not_a_table_row_and_a_tool_s_own_file_is_no_indicator() -
     class _Rows(ScriptedModel):
         async def __call__(self, *, step: str, system: str, user: str, schema: dict) -> dict | None:
             if step == "detection":
-                return {"entities": [
-                    {"name": n, "kinds": [k], "mentions": [{"text": n, "segment": 0, "level": "named"}]}
-                    for n, k in (("APT41", "intrusion-set"), ("Ping", "tool"), ("DSQUERY", "tool"))
-                ]}
+                return {
+                    "entities": [
+                        {"name": n, "kinds": [k], "mentions": [{"text": n, "segment": 0, "level": "named"}]}
+                        for n, k in (("APT41", "intrusion-set"), ("Ping", "tool"), ("DSQUERY", "tool"))
+                    ]
+                }
             if step == "relations":
                 return {"relations": [], "new_entities": []}
             return await super().__call__(step=step, system=system, user=user, schema=schema)
@@ -1043,10 +1250,12 @@ def test_a_name_inside_a_listed_value_does_not_head_the_list_after_it() -> None:
     class _Layout(ScriptedModel):
         async def __call__(self, *, step: str, system: str, user: str, schema: dict) -> dict | None:
             if step == "detection":
-                return {"entities": [
-                    {"name": n, "kinds": [k], "mentions": [{"text": n, "segment": 0, "level": "named"}]}
-                    for n, k in (("NimDoor", "malware"), ("CoreKitAgent", "malware"))
-                ]}
+                return {
+                    "entities": [
+                        {"name": n, "kinds": [k], "mentions": [{"text": n, "segment": 0, "level": "named"}]}
+                        for n, k in (("NimDoor", "malware"), ("CoreKitAgent", "malware"))
+                    ]
+                }
             if step == "relations":
                 return {"relations": [], "new_entities": []}
             return await super().__call__(step=step, system=system, user=user, schema=schema)
@@ -1080,11 +1289,17 @@ def test_a_listed_threat_does_not_head_the_next_table() -> None:
     class _Layout(ScriptedModel):
         async def __call__(self, *, step: str, system: str, user: str, schema: dict) -> dict | None:
             if step == "detection":
-                return {"entities": [
-                    {"name": n, "kinds": [k], "mentions": [{"text": n, "segment": 0, "level": "named"}]}
-                    for n, k in (("APT41", "intrusion-set"), ("BADPOTATO", "tool"), ("DSQUERY", "tool"),
-                                 ("CVE-2021-44207", "vulnerability"))
-                ]}
+                return {
+                    "entities": [
+                        {"name": n, "kinds": [k], "mentions": [{"text": n, "segment": 0, "level": "named"}]}
+                        for n, k in (
+                            ("APT41", "intrusion-set"),
+                            ("BADPOTATO", "tool"),
+                            ("DSQUERY", "tool"),
+                            ("CVE-2021-44207", "vulnerability"),
+                        )
+                    ]
+                }
             if step == "relations":
                 return {"relations": [], "new_entities": []}
             return await super().__call__(step=step, system=system, user=user, schema=schema)
@@ -1110,17 +1325,25 @@ def test_the_layout_ties_a_technique_table_to_its_software_and_a_technique_list_
         "T1078 - Valid Accounts T1133 - External Remote Services\n"
         "Defenders should monitor Process Injection and Application Layer Protocol anomalies.\n"
     )
-    entities = (("BRONZE BUTLER", "intrusion-set"), ("ABK", "malware"), ("Avenger", "malware"),
-                ("Application Layer Protocol", "attack-pattern"), ("Ingress Tool Transfer", "attack-pattern"),
-                ("Process Injection", "attack-pattern"))
+    entities = (
+        ("BRONZE BUTLER", "intrusion-set"),
+        ("ABK", "malware"),
+        ("Avenger", "malware"),
+        ("Application Layer Protocol", "attack-pattern"),
+        ("Ingress Tool Transfer", "attack-pattern"),
+        ("Process Injection", "attack-pattern"),
+    )
 
     class _Layout(ScriptedModel):
         async def __call__(self, *, step: str, system: str, user: str, schema: dict) -> dict | None:
             if step == "detection":
-                return {"entities": [
-                    {"name": n, "kinds": [k], "mentions": [{"text": n, "segment": 0, "level": "named"}]}
-                    for n, k in entities if n in user
-                ]}
+                return {
+                    "entities": [
+                        {"name": n, "kinds": [k], "mentions": [{"text": n, "segment": 0, "level": "named"}]}
+                        for n, k in entities
+                        if n in user
+                    ]
+                }
             if step in ("relations", "gleaning"):
                 return {"relations": [], "new_entities": []}
             if step == "pairs":
@@ -1130,8 +1353,9 @@ def test_the_layout_ties_a_technique_table_to_its_software_and_a_technique_list_
     def links(**options: object) -> list[tuple[str, str, str, bool]]:
         result = asyncio.run(extract_stix(text, _Layout(), options=ExtractionOptions(**options)))
         names = {o.ref: o.name for o in result.objects}
-        return sorted((names[r.source], r.type, names[r.target], r.implied) for r in result.relations
-                      if r.origin == "layout")
+        return sorted(
+            (names[r.source], r.type, names[r.target], r.implied) for r in result.relations if r.origin == "layout"
+        )
 
     assert links() == []  # off by default
     assert links(structural_techniques=True) == [
@@ -1161,10 +1385,12 @@ def test_a_list_item_naming_a_tool_does_not_take_over_the_section_s_threat() -> 
     class _Layout(ScriptedModel):
         async def __call__(self, *, step: str, system: str, user: str, schema: dict) -> dict | None:
             if step == "detection":
-                return {"entities": [
-                    {"name": n, "kinds": [k], "mentions": [{"text": n, "segment": 0, "level": "named"}]}
-                    for n, k in (("Blinder Tunnel", "malware"), ("Visual Studio", "tool"))
-                ]}
+                return {
+                    "entities": [
+                        {"name": n, "kinds": [k], "mentions": [{"text": n, "segment": 0, "level": "named"}]}
+                        for n, k in (("Blinder Tunnel", "malware"), ("Visual Studio", "tool"))
+                    ]
+                }
             if step == "relations":
                 return {"relations": [], "new_entities": []}
             return await super().__call__(step=step, system=system, user=user, schema=schema)
@@ -1173,7 +1399,6 @@ def test_a_list_item_naming_a_tool_does_not_take_over_the_section_s_threat() -> 
     names = {o.ref: o.name for o in result.objects}
     linked = sorted((names[r.source][:1], r.type, names[r.target]) for r in result.relations)
     assert linked == [("5", "indicates", "Blinder Tunnel"), ("6", "indicates", "Blinder Tunnel")]
-
 
 
 def test_a_rendered_hyperlink_does_not_indicate_the_threat_its_anchor_names() -> None:
@@ -1190,8 +1415,15 @@ def test_a_rendered_hyperlink_does_not_indicate_the_threat_its_anchor_names() ->
     class _Tags(ScriptedModel):
         async def __call__(self, *, step: str, system: str, user: str, schema: dict) -> dict | None:
             if step == "detection":
-                return {"entities": [{"name": "BianLian", "kinds": ["intrusion-set"],
-                                      "mentions": [{"text": "BianLian", "segment": 0, "level": "named"}]}]}
+                return {
+                    "entities": [
+                        {
+                            "name": "BianLian",
+                            "kinds": ["intrusion-set"],
+                            "mentions": [{"text": "BianLian", "segment": 0, "level": "named"}],
+                        }
+                    ]
+                }
             if step == "relations":
                 return {"relations": [], "new_entities": []}
             return await super().__call__(step=step, system=system, user=user, schema=schema)
@@ -1220,20 +1452,37 @@ def test_the_relevance_review_leaves_out_names_that_only_frame_the_report() -> N
 
         async def __call__(self, *, step: str, system: str, user: str, schema: dict) -> dict | None:
             if step == "detection":
-                return {"entities": [
-                    {"name": n, "kinds": [k], "mentions": [{"text": n, "segment": 0, "level": "named"}]}
-                    for n, k in (("Acme Security", "organization"), ("APT99", "intrusion-set"), ("ShadowRat", "malware"))
-                ]}
+                return {
+                    "entities": [
+                        {"name": n, "kinds": [k], "mentions": [{"text": n, "segment": 0, "level": "named"}]}
+                        for n, k in (
+                            ("Acme Security", "organization"),
+                            ("APT99", "intrusion-set"),
+                            ("ShadowRat", "malware"),
+                        )
+                    ]
+                }
             if step == "relations":
                 ids = _ids(user)
-                return {"relations": [
-                    {"segment": 0, "evidence": "APT99 deploying ShadowRat", "source": ids["APT99"], "type": "uses",
-                     "target": ids["ShadowRat"], "basis": "explicit"},
-                ], "new_entities": []}
+                return {
+                    "relations": [
+                        {
+                            "segment": 0,
+                            "evidence": "APT99 deploying ShadowRat",
+                            "source": ids["APT99"],
+                            "type": "uses",
+                            "target": ids["ShadowRat"],
+                            "basis": "explicit",
+                        },
+                    ],
+                    "new_entities": [],
+                }
             if step == "relevance":
                 self.seen.append(user)
                 cards = dict(re.findall(r"- id: (O\d+)\n  kind: \S+\n  name: ([^\n]+)", user))
-                return {"decisions": [{"id": i, "keep": n not in ("Acme Security", "8.8.8.8")} for i, n in cards.items()]}
+                return {
+                    "decisions": [{"id": i, "keep": n not in ("Acme Security", "8.8.8.8")} for i, n in cards.items()]
+                }
             return await super().__call__(step=step, system=system, user=user, schema=schema)
 
     model = _Review()
@@ -1257,27 +1506,46 @@ def test_the_relevance_review_leaves_out_names_that_only_frame_the_report() -> N
 
 
 def test_a_threat_targeting_victims_in_a_country_targets_that_country() -> None:
-    """"Financial institutions in South Korea": the sector is located there, and the
+    """ "Financial institutions in South Korea": the sector is located there, and the
     threat targets the country too (OpenCTI's victimology reads ``targets`` a location)."""
     text = "Lazarus targeted financial institutions in South Korea."
 
     class _Victims(ScriptedModel):
         async def __call__(self, *, step: str, system: str, user: str, schema: dict) -> dict | None:
             if step == "detection":
-                return {"entities": [
-                    {"name": n, "kinds": [k], "mentions": [{"text": t, "segment": 0, "level": lvl}]}
-                    for n, k, t, lvl in (("Lazarus", "intrusion-set", "Lazarus", "named"),
-                                         ("financial", "sector", "financial", "nominal"),
-                                         ("South Korea", "country", "South Korea", "named"))
-                ]}
+                return {
+                    "entities": [
+                        {"name": n, "kinds": [k], "mentions": [{"text": t, "segment": 0, "level": lvl}]}
+                        for n, k, t, lvl in (
+                            ("Lazarus", "intrusion-set", "Lazarus", "named"),
+                            ("financial", "sector", "financial", "nominal"),
+                            ("South Korea", "country", "South Korea", "named"),
+                        )
+                    ]
+                }
             if step == "relations":
                 ids = _ids(user)
-                return {"relations": [
-                    {"segment": 0, "evidence": "Lazarus targeted financial institutions", "source": ids["Lazarus"],
-                     "type": "targets", "target": ids["financial"], "basis": "explicit"},
-                    {"segment": 0, "evidence": "financial institutions in South Korea", "source": ids["financial"],
-                     "type": "located-at", "target": ids["South Korea"], "basis": "explicit"},
-                ], "new_entities": []}
+                return {
+                    "relations": [
+                        {
+                            "segment": 0,
+                            "evidence": "Lazarus targeted financial institutions",
+                            "source": ids["Lazarus"],
+                            "type": "targets",
+                            "target": ids["financial"],
+                            "basis": "explicit",
+                        },
+                        {
+                            "segment": 0,
+                            "evidence": "financial institutions in South Korea",
+                            "source": ids["financial"],
+                            "type": "located-at",
+                            "target": ids["South Korea"],
+                            "basis": "explicit",
+                        },
+                    ],
+                    "new_entities": [],
+                }
             return await super().__call__(step=step, system=system, user=user, schema=schema)
 
     result = asyncio.run(extract_stix(text, _Victims()))
@@ -1285,7 +1553,6 @@ def test_a_threat_targeting_victims_in_a_country_targets_that_country() -> None:
     triples = {(names[r.source], r.type, names[r.target], r.implied) for r in result.relations}
     assert ("Lazarus", "targets", "South Korea", True) in triples
     assert ("financial", "located-at", "South Korea", False) in triples
-
 
 
 def test_an_enumeration_the_model_sampled_from_is_read_whole() -> None:
@@ -1296,10 +1563,17 @@ def test_an_enumeration_the_model_sampled_from_is_read_whole() -> None:
     class _Sampled(ScriptedModel):
         async def __call__(self, *, step: str, system: str, user: str, schema: dict) -> dict | None:
             if step == "detection":
-                return {"entities": [
-                    {"name": n, "kinds": [k], "mentions": [{"text": n, "segment": 0, "level": "named"}]}
-                    for n, k in (("Graphiron", "malware"), ("BurpSuite", "tool"), ("Charles", "tool"), ("Fiddler", "tool"))
-                ]}
+                return {
+                    "entities": [
+                        {"name": n, "kinds": [k], "mentions": [{"text": n, "segment": 0, "level": "named"}]}
+                        for n, k in (
+                            ("Graphiron", "malware"),
+                            ("BurpSuite", "tool"),
+                            ("Charles", "tool"),
+                            ("Fiddler", "tool"),
+                        )
+                    ]
+                }
             if step == "relations":
                 return {"relations": [], "new_entities": []}
             return await super().__call__(step=step, system=system, user=user, schema=schema)
@@ -1308,7 +1582,6 @@ def test_an_enumeration_the_model_sampled_from_is_read_whole() -> None:
     tools = sorted(o.name for o in result.objects if o.kind == "tool")
     assert tools == ["BurpSuite", "Charles", "DumpIt", "Fiddler", "ImportREC", "ollydbg"]
     assert result.stats["enumeration_items_added"] == 3
-
 
 
 def test_pair_options_list_the_relationships_the_ontology_allows_both_ways() -> None:
@@ -1346,10 +1619,12 @@ def test_every_candidate_pair_is_decided_however_long_the_list() -> None:
     class _Many(ScriptedModel):
         async def __call__(self, *, step: str, system: str, user: str, schema: dict) -> dict | None:
             if step == "detection":
-                return {"entities": [
-                    {"name": n, "kinds": [k], "mentions": [{"text": n, "segment": 0, "level": "named"}]}
-                    for n, k in (("Graphiron", "malware"), *((t, "tool") for t in tools))
-                ]}
+                return {
+                    "entities": [
+                        {"name": n, "kinds": [k], "mentions": [{"text": n, "segment": 0, "level": "named"}]}
+                        for n, k in (("Graphiron", "malware"), *((t, "tool") for t in tools))
+                    ]
+                }
             if step == "relations":
                 return {"relations": [], "new_entities": []}
             if step == "pairs":
@@ -1361,23 +1636,37 @@ def test_every_candidate_pair_is_decided_however_long_the_list() -> None:
     assert sorted(asked, reverse=True)[:2] == [40, 10]
 
 
-
 def test_a_relationship_the_text_applies_to_a_list_reaches_every_item() -> None:
     text = "APT41 targeted organizations in Germany, France, Italy, Spain and Poland."
 
     class _List(ScriptedModel):
         async def __call__(self, *, step: str, system: str, user: str, schema: dict) -> dict | None:
             if step == "detection":
-                return {"entities": [
-                    {"name": n, "kinds": [k], "mentions": [{"text": n, "segment": 0, "level": "named"}]}
-                    for n, k in (("APT41", "intrusion-set"), *((c, "country") for c in ("Germany", "France", "Italy", "Spain", "Poland")))
-                ]}
+                return {
+                    "entities": [
+                        {"name": n, "kinds": [k], "mentions": [{"text": n, "segment": 0, "level": "named"}]}
+                        for n, k in (
+                            ("APT41", "intrusion-set"),
+                            *((c, "country") for c in ("Germany", "France", "Italy", "Spain", "Poland")),
+                        )
+                    ]
+                }
             if step == "relations":
                 ids = _ids(user)
-                return {"relations": [
-                    {"segment": 0, "evidence": "APT41 targeted organizations in Germany, France", "source": ids["APT41"],
-                     "type": "targets", "target": ids[c], "basis": "explicit"} for c in ("Germany", "France")
-                ], "new_entities": []}
+                return {
+                    "relations": [
+                        {
+                            "segment": 0,
+                            "evidence": "APT41 targeted organizations in Germany, France",
+                            "source": ids["APT41"],
+                            "type": "targets",
+                            "target": ids[c],
+                            "basis": "explicit",
+                        }
+                        for c in ("Germany", "France")
+                    ],
+                    "new_entities": [],
+                }
             if step == "pairs":
                 return {"decisions": []}
             return await super().__call__(step=step, system=system, user=user, schema=schema)
@@ -1398,16 +1687,31 @@ def test_links_only_implied_do_not_spread_over_a_list() -> None:
     class _Implied(ScriptedModel):
         async def __call__(self, *, step: str, system: str, user: str, schema: dict) -> dict | None:
             if step == "detection":
-                return {"entities": [
-                    {"name": n, "kinds": [k], "mentions": [{"text": n, "segment": 0, "level": "named"}]}
-                    for n, k in (("APT41", "intrusion-set"), *((c, "country") for c in ("Germany", "France", "Italy", "Spain", "Poland")))
-                ]}
+                return {
+                    "entities": [
+                        {"name": n, "kinds": [k], "mentions": [{"text": n, "segment": 0, "level": "named"}]}
+                        for n, k in (
+                            ("APT41", "intrusion-set"),
+                            *((c, "country") for c in ("Germany", "France", "Italy", "Spain", "Poland")),
+                        )
+                    ]
+                }
             if step == "relations":
                 ids = _ids(user)
-                return {"relations": [
-                    {"segment": 0, "evidence": "APT41 targeted organizations in Germany, France", "source": ids["APT41"],
-                     "type": "targets", "target": ids[c], "basis": "implied"} for c in ("Germany", "France")
-                ], "new_entities": []}
+                return {
+                    "relations": [
+                        {
+                            "segment": 0,
+                            "evidence": "APT41 targeted organizations in Germany, France",
+                            "source": ids["APT41"],
+                            "type": "targets",
+                            "target": ids[c],
+                            "basis": "implied",
+                        }
+                        for c in ("Germany", "France")
+                    ],
+                    "new_entities": [],
+                }
             if step == "pairs":
                 return {"decisions": []}
             return await super().__call__(step=step, system=system, user=user, schema=schema)
@@ -1418,9 +1722,8 @@ def test_links_only_implied_do_not_spread_over_a_list() -> None:
     assert not result.stats.get("relationships_over_enumerations")
 
 
-
 def test_the_main_subject_is_paired_with_entities_named_far_from_it() -> None:
-    """"Blackfly ... Blackfly ... (paragraphs later) the group deployed ForkLib": the
+    """ "Blackfly ... Blackfly ... (paragraphs later) the group deployed ForkLib": the
     report's main subject is a candidate pair with every entity, however far."""
     filler = " ".join(f"Sentence {i} says nothing." for i in range(12))
     text = f"Blackfly attacked a firm. Blackfly is persistent. {filler} The group deployed ForkLib."
@@ -1429,17 +1732,37 @@ def test_the_main_subject_is_paired_with_entities_named_far_from_it() -> None:
     class _Far(ScriptedModel):
         async def __call__(self, *, step: str, system: str, user: str, schema: dict) -> dict | None:
             if step == "detection":
-                return {"entities": [
-                    {"name": "Blackfly", "kinds": ["intrusion-set"], "mentions": [{"text": "Blackfly", "segment": 0, "level": "named"}]},
-                    {"name": "ForkLib", "kinds": ["tool"], "mentions": [{"text": "ForkLib", "segment": 0, "level": "named"}]},
-                ]}
+                return {
+                    "entities": [
+                        {
+                            "name": "Blackfly",
+                            "kinds": ["intrusion-set"],
+                            "mentions": [{"text": "Blackfly", "segment": 0, "level": "named"}],
+                        },
+                        {
+                            "name": "ForkLib",
+                            "kinds": ["tool"],
+                            "mentions": [{"text": "ForkLib", "segment": 0, "level": "named"}],
+                        },
+                    ]
+                }
             if step == "relations":
                 return {"relations": [], "new_entities": []}
             if step == "pairs":
                 seen.extend(re.findall(r"^P\d+: .+$", user, re.MULTILINE))
                 ids = re.findall(r"(E\d+) \[", seen[-1]) if seen else []
-                return {"decisions": [{"pair": "P0", "evidence": "The group deployed ForkLib", "segment": 15,
-                                       "type": "uses", "source": ids[0], "basis": "explicit"}]}
+                return {
+                    "decisions": [
+                        {
+                            "pair": "P0",
+                            "evidence": "The group deployed ForkLib",
+                            "segment": 15,
+                            "type": "uses",
+                            "source": ids[0],
+                            "basis": "explicit",
+                        }
+                    ]
+                }
             return await super().__call__(step=step, system=system, user=user, schema=schema)
 
     result = asyncio.run(extract_stix(text, _Far()))
@@ -1454,16 +1777,31 @@ def test_several_main_subjects_are_paired_in_the_reports_order_so_the_prompt_is_
     names them."""
     filler = " ".join(f"Sentence {i} says nothing." for i in range(12))
     actors = ["Blackfly", "Grayfly", "Redfly", "Bluefly", "Greenfly"]
-    text = " ".join(f"{a} attacked a firm. {a} is persistent." for a in actors) + f" {filler} The group deployed ForkLib."
+    text = (
+        " ".join(f"{a} attacked a firm. {a} is persistent." for a in actors) + f" {filler} The group deployed ForkLib."
+    )
     seen: list[str] = []
 
     class _Many(ScriptedModel):
         async def __call__(self, *, step: str, system: str, user: str, schema: dict) -> dict | None:
             if step == "detection":
-                return {"entities": [
-                    *({"name": a, "kinds": ["intrusion-set"], "mentions": [{"text": a, "segment": 0, "level": "named"}]} for a in actors),
-                    {"name": "ForkLib", "kinds": ["tool"], "mentions": [{"text": "ForkLib", "segment": 0, "level": "named"}]},
-                ]}
+                return {
+                    "entities": [
+                        *(
+                            {
+                                "name": a,
+                                "kinds": ["intrusion-set"],
+                                "mentions": [{"text": a, "segment": 0, "level": "named"}],
+                            }
+                            for a in actors
+                        ),
+                        {
+                            "name": "ForkLib",
+                            "kinds": ["tool"],
+                            "mentions": [{"text": "ForkLib", "segment": 0, "level": "named"}],
+                        },
+                    ]
+                }
             if step == "relations":
                 return {"relations": [], "new_entities": []}
             if step == "pairs":
@@ -1472,7 +1810,9 @@ def test_several_main_subjects_are_paired_in_the_reports_order_so_the_prompt_is_
             return await super().__call__(step=step, system=system, user=user, schema=schema)
 
     asyncio.run(extract_stix(text, _Many()))
-    with_forklib = [line.split(" [")[0].split(": ")[1] for line in seen if "ForkLib" in line and "(main subject)" in line]
+    with_forklib = [
+        line.split(" [")[0].split(": ")[1] for line in seen if "ForkLib" in line and "(main subject)" in line
+    ]
     assert with_forklib == sorted(with_forklib, key=lambda ref: int(ref[1:])) and len(with_forklib) == len(actors)
 
 
@@ -1495,10 +1835,20 @@ class _CrossChunk(ScriptedModel):
     async def __call__(self, *, step: str, system: str, user: str, schema: dict) -> dict | None:
         if step == "detection":
             self.steps.append(step)
-            return {"entities": [
-                {"name": "Blackfly", "kinds": ["intrusion-set"], "mentions": [{"text": "Blackfly", "segment": 0, "level": "named"}]},
-                {"name": "ForkLib", "kinds": ["malware"], "mentions": [{"text": "ForkLib", "segment": 14, "level": "named"}]},
-            ]}
+            return {
+                "entities": [
+                    {
+                        "name": "Blackfly",
+                        "kinds": ["intrusion-set"],
+                        "mentions": [{"text": "Blackfly", "segment": 0, "level": "named"}],
+                    },
+                    {
+                        "name": "ForkLib",
+                        "kinds": ["malware"],
+                        "mentions": [{"text": "ForkLib", "segment": 14, "level": "named"}],
+                    },
+                ]
+            }
         if step == "relations":
             self.steps.append(step)
             return {"relations": [], "new_entities": []}
@@ -1509,10 +1859,12 @@ class _CrossChunk(ScriptedModel):
             self.steps.append(step)
             self.users.append(user)
             ids = dict(re.findall(r"(E\d+) \[[\w-]+\] (\w+)", user.split("# CANDIDATE PAIRS")[1]))
-            return {"decisions": [
-                {**d, "pair": "P0", "source": next(ref for ref, name in ids.items() if name == d["source"])}
-                for d in self.decisions
-            ]}
+            return {
+                "decisions": [
+                    {**d, "pair": "P0", "source": next(ref for ref, name in ids.items() if name == d["source"])}
+                    for d in self.decisions
+                ]
+            }
         return await super().__call__(step=step, system=system, user=user, schema=schema)
 
 
@@ -1527,9 +1879,11 @@ def test_the_cross_chunk_pass_links_entities_named_in_different_chunks_on_a_grou
     """An actor named in the first chunk and the malware "the group" deployed in the second:
     no per-chunk step sees both; the cross-chunk step, shown the sentences naming each,
     links them on a quote of the report, implied (the quote names only one of them)."""
-    result, model = _cross_chunk([
-        {"evidence": "The group deployed ForkLib", "segment": 14, "type": "uses", "source": "Blackfly"},
-    ])
+    result, model = _cross_chunk(
+        [
+            {"evidence": "The group deployed ForkLib", "segment": 14, "type": "uses", "source": "Blackfly"},
+        ]
+    )
     assert model.steps.count("cross_chunk") == 1
     entities = model.users[0].split("# CANDIDATE PAIRS")[0]
     assert "Blackfly is persistent" in entities and "The group deployed ForkLib on its servers." in entities
@@ -1541,7 +1895,10 @@ def test_the_cross_chunk_pass_links_entities_named_in_different_chunks_on_a_grou
     stix = {o["id"]: o for o in result.bundle["objects"]}
     [link] = [o for o in result.bundle["objects"] if o["type"] == "relationship"]
     assert (stix[link["source_ref"]]["name"], link["relationship_type"], stix[link["target_ref"]]["name"]) == (
-        "Blackfly", "uses", "ForkLib")
+        "Blackfly",
+        "uses",
+        "ForkLib",
+    )
     # Read across chunks, it is always doubtful: verification checks it.
     verified, model = _cross_chunk(
         [{"evidence": "The group deployed ForkLib", "segment": 14, "type": "uses", "source": "Blackfly"}],
@@ -1551,12 +1908,14 @@ def test_the_cross_chunk_pass_links_entities_named_in_different_chunks_on_a_grou
 
 
 def test_the_cross_chunk_pass_drops_an_ungrounded_quote_and_a_triple_the_ontology_refuses() -> None:
-    result, model = _cross_chunk([
-        {"evidence": "Blackfly deployed ForkLib everywhere", "segment": 14, "type": "uses", "source": "Blackfly"},
-        {"evidence": "The group deployed ForkLib", "segment": 14, "type": "variant-of", "source": "Blackfly"},
-        # a quote of the report, but of a sentence naming neither
-        {"evidence": "Sentence 3 says nothing", "segment": 5, "type": "uses", "source": "Blackfly"},
-    ])
+    result, model = _cross_chunk(
+        [
+            {"evidence": "Blackfly deployed ForkLib everywhere", "segment": 14, "type": "uses", "source": "Blackfly"},
+            {"evidence": "The group deployed ForkLib", "segment": 14, "type": "variant-of", "source": "Blackfly"},
+            # a quote of the report, but of a sentence naming neither
+            {"evidence": "Sentence 3 says nothing", "segment": 5, "type": "uses", "source": "Blackfly"},
+        ]
+    )
     assert "cross_chunk" in model.steps
     assert result.relations == []
     assert result.stats["cross_chunk_unconfirmed"] == 2
@@ -1575,21 +1934,24 @@ def test_the_cross_chunk_pass_is_off_by_default_and_skips_pairs_already_decided(
     assert "cross_chunk" not in model.steps
 
 
-
 def test_a_detection_name_is_named_by_its_family_unless_a_knowledge_base_says_otherwise() -> None:
     class _Detected(ScriptedModel):
         async def __call__(self, *, step: str, system: str, user: str, schema: dict) -> dict | None:
             if step == "detection":
-                return {"entities": [
-                    {"name": n, "kinds": ["malware"], "mentions": [{"text": n, "segment": 0, "level": "named"}]}
-                    for n in ("Backdoor.Winnkit", "Infostealer.Graphiron", "Downloader.Graphiron")
-                ]}
+                return {
+                    "entities": [
+                        {"name": n, "kinds": ["malware"], "mentions": [{"text": n, "segment": 0, "level": "named"}]}
+                        for n in ("Backdoor.Winnkit", "Infostealer.Graphiron", "Downloader.Graphiron")
+                    ]
+                }
             if step == "relations":
                 return {"relations": [], "new_entities": []}
             return await super().__call__(step=step, system=system, user=user, schema=schema)
 
     text = "Backdoor.Winnkit, Infostealer.Graphiron and Downloader.Graphiron were found."
-    malware = {o["name"]: o for o in asyncio.run(extract_stix(text, _Detected())).bundle["objects"] if o["type"] == "malware"}
+    malware = {
+        o["name"]: o for o in asyncio.run(extract_stix(text, _Detected())).bundle["objects"] if o["type"] == "malware"
+    }
     assert sorted(malware) == ["Graphiron", "Winnkit"]  # one Graphiron, its two detections
     assert malware["Winnkit"]["aliases"] == ["Backdoor.Winnkit"]
 
@@ -1608,27 +1970,38 @@ def test_a_detection_name_is_named_by_its_family_unless_a_knowledge_base_says_ot
         ("Version 2.1.0.12 of the agent; build 10.0.19041.1", []),
         ("Beacon to 45.77.1.2 every minute", [("ipv4-addr", "45.77.1.2")]),
         # A CVE id typeset with another dash.
-        ("Exploits CVE‑2021‑44228 and CVE–2023–34362.",
-         [("cve", "CVE-2021-44228"), ("cve", "CVE-2023-34362")]),
+        ("Exploits CVE‑2021‑44228 and CVE–2023–34362.", [("cve", "CVE-2021-44228"), ("cve", "CVE-2023-34362")]),
         # Digests that are no sample's: the empty file's, an imphash, a JA3.
         ("md5 d41d8cd98f00b204e9800998ecf8427e", []),
         ("imphash 0123456789abcdef0123456789abcdef; JA3: e7d705a3286e19ea42f587b344ee6865", []),
         # A digest a PDF typeset in mixed case is still the sample's.
-        ("SHA1\n029AA51549D0b9222Db49A53D2604D79AD1C1E59 loader x64",
-         [("sha1", "029aa51549d0b9222db49a53d2604d79ad1c1e59")]),
+        (
+            "SHA1\n029AA51549D0b9222Db49A53D2604D79AD1C1E59 loader x64",
+            [("sha1", "029aa51549d0b9222db49a53d2604d79ad1c1e59")],
+        ),
         # Defanged with an escaped dot.
-        ("mail server mx1.era.citon\\.com at 216.251.161\\.198", [("domain-name", "mx1.era.citon.com"), ("ipv4-addr", "216.251.161.198")]),
+        (
+            "mail server mx1.era.citon\\.com at 216.251.161\\.198",
+            [("domain-name", "mx1.era.citon.com"), ("ipv4-addr", "216.251.161.198")],
+        ),
         # A zone under a wildcard or a placeholder label may be a provider's (dynamic DNS).
         ("C2 under *.spdns.de and [victim_id].duckdns.org", []),
         # A remark in parentheses on a domain, in any script, is no method call.
-        ("ドメイン：rowatterding.ru(レジスター) and howbet.ru (registrar)", [("domain-name", "rowatterding.ru"), ("domain-name", "howbet.ru")]),
+        (
+            "ドメイン：rowatterding.ru(レジスター) and howbet.ru (registrar)",
+            [("domain-name", "rowatterding.ru"), ("domain-name", "howbet.ru")],
+        ),
         # More defanged forms.
         # Code, not domains: a variable's property, a method call, random case.
         ("$Drive.naMe; $sHortCUT.saVE(); WSCriPT.shELL", []),
-        ("C2 at Evil-Domain.com and update.MicrosoftUpdate.net",
-         [("domain-name", "evil-domain.com"), ("domain-name", "update.microsoftupdate.net")]),
-        ("C2 at evil{.}com and admin(at)evil[.]com and hxtp://bad.ru/x",
-         [("domain-name", "evil.com"), ("email-addr", "admin@evil.com"), ("url", "http://bad.ru/x")]),
+        (
+            "C2 at Evil-Domain.com and update.MicrosoftUpdate.net",
+            [("domain-name", "evil-domain.com"), ("domain-name", "update.microsoftupdate.net")],
+        ),
+        (
+            "C2 at evil{.}com and admin(at)evil[.]com and hxtp://bad.ru/x",
+            [("domain-name", "evil.com"), ("email-addr", "admin@evil.com"), ("url", "http://bad.ru/x")],
+        ),
     ],
 )
 def test_patterns_are_validated_in_context(text, expected):
@@ -1638,11 +2011,18 @@ def test_patterns_are_validated_in_context(text, expected):
 def test_a_report_that_defangs_its_indicators_cites_its_live_links():
     text = "C2 at hxxp://bad[.]ru/x. Analysis: https://blog.example.com/post and [ATT&CK](https://attack.mitre.org/x)."
     found = {m.value: m.cited for m in find_pattern_entities(text)}
-    assert found == {"http://bad.ru/x": False, "https://blog.example.com/post": True, "https://attack.mitre.org/x": True}
+    assert found == {
+        "http://bad.ru/x": False,
+        "https://blog.example.com/post": True,
+        "https://attack.mitre.org/x": True,
+    }
 
 
 def test_a_markdown_link_target_is_cited_even_when_nothing_is_defanged():
-    found = {m.value: m.cited for m in find_pattern_entities("see [ref](https://blog.example.com/p) and http://evil-cdn.ru/x")}
+    found = {
+        m.value: m.cited
+        for m in find_pattern_entities("see [ref](https://blog.example.com/p) and http://evil-cdn.ru/x")
+    }
     assert found == {"https://blog.example.com/p": True, "http://evil-cdn.ru/x": False}
 
 
@@ -1671,17 +2051,31 @@ def test_the_activity_hub_names_the_reports_unnamed_operation_and_links_it() -> 
 
         async def __call__(self, *, step: str, system: str, user: str, schema: dict) -> dict | None:
             if step == "detection":
-                return {"entities": [
-                    {"name": n, "kinds": [k], "mentions": [{"text": n, "segment": 0, "level": "named"}]}
-                    for n, k in (("APT99", "intrusion-set"), ("Contoso Bank", "organization"), ("France", "country"),
-                                 ("ShadowRat", "malware"))
-                ]}
+                return {
+                    "entities": [
+                        {"name": n, "kinds": [k], "mentions": [{"text": n, "segment": 0, "level": "named"}]}
+                        for n, k in (
+                            ("APT99", "intrusion-set"),
+                            ("Contoso Bank", "organization"),
+                            ("France", "country"),
+                            ("ShadowRat", "malware"),
+                        )
+                    ]
+                }
             if step == "activity":
-                ids = dict((n, i) for i, n in re.findall(r"- id: (O\d+)  kind: \S+  name: ([^\n]+?)(?:  links|$)", user, re.M))
-                return {"activity": "incident", "name": "Contoso Bank breach", "links": [
-                    {"id": ids["APT99"], "verb": "attributed-to"}, {"id": ids["Contoso Bank"], "verb": "targets"},
-                    {"id": ids["ShadowRat"], "verb": "uses"}, {"id": ids["France"], "verb": "attributed-to"},
-                ]}
+                ids = dict(
+                    (n, i) for i, n in re.findall(r"- id: (O\d+)  kind: \S+  name: ([^\n]+?)(?:  links|$)", user, re.M)
+                )
+                return {
+                    "activity": "incident",
+                    "name": "Contoso Bank breach",
+                    "links": [
+                        {"id": ids["APT99"], "verb": "attributed-to"},
+                        {"id": ids["Contoso Bank"], "verb": "targets"},
+                        {"id": ids["ShadowRat"], "verb": "uses"},
+                        {"id": ids["France"], "verb": "attributed-to"},
+                    ],
+                }
             return await super().__call__(step=step, system=system, user=user, schema=schema)
 
     result = asyncio.run(extract_stix(text, _Hub(), options=ExtractionOptions(activity_hub=True)))
@@ -1697,10 +2091,12 @@ def test_the_activity_hub_names_the_reports_unnamed_operation_and_links_it() -> 
     class _Named(_Hub):
         async def __call__(self, *, step: str, system: str, user: str, schema: dict) -> dict | None:
             if step == "detection":
-                return {"entities": [
-                    {"name": n, "kinds": [k], "mentions": [{"text": n, "segment": 0, "level": "named"}]}
-                    for n, k in (("Operation Nightfall", "campaign"), ("APT99", "intrusion-set"))
-                ]}
+                return {
+                    "entities": [
+                        {"name": n, "kinds": [k], "mentions": [{"text": n, "segment": 0, "level": "named"}]}
+                        for n, k in (("Operation Nightfall", "campaign"), ("APT99", "intrusion-set"))
+                    ]
+                }
             assert step != "activity"
             return await super().__call__(step=step, system=system, user=user, schema=schema)
 
@@ -1709,8 +2105,10 @@ def test_the_activity_hub_names_the_reports_unnamed_operation_and_links_it() -> 
 
 
 def test_the_product_a_vulnerability_is_in_is_a_software_observable_that_has_it():
-    objects = [ExtractedObject("P1", "product", "Microsoft  Exchange Server 2019"),
-               ExtractedObject("V1", "cve", "CVE-2026-0001", value="CVE-2026-0001")]
+    objects = [
+        ExtractedObject("P1", "product", "Microsoft  Exchange Server 2019"),
+        ExtractedObject("V1", "cve", "CVE-2026-0001", value="CVE-2026-0001"),
+    ]
     verb = resolve_relation("vulnerability", "has", "product")
     assert verb is None  # read the other way: the product has the vulnerability
     assert resolve_relation("product", "has", "cve") == "has"
@@ -1727,8 +2125,13 @@ def test_a_report_extracted_twice_keeps_one_id():
     objects = [ExtractedObject("A1", "malware", "Emotet")]
     first = build_bundle(objects, [], document_name="r", now=datetime(2026, 1, 1, 9, tzinfo=UTC))
     again = build_bundle(objects, [], document_name="r", now=datetime(2026, 1, 1, 17, tzinfo=UTC))
-    stated = build_bundle(objects, [], document_name="r", published=datetime(2024, 3, 5, tzinfo=UTC),
-                          references=["https://blog.example.com/p"])
+    stated = build_bundle(
+        objects,
+        [],
+        document_name="r",
+        published=datetime(2024, 3, 5, tzinfo=UTC),
+        references=["https://blog.example.com/p"],
+    )
 
     def report(bundle):
         return next(o for o in bundle["objects"] if o["type"] == "report")
@@ -1741,23 +2144,32 @@ def test_a_report_extracted_twice_keeps_one_id():
 def test_tokens_on_consecutive_lines_stay_apart_and_a_wrapped_one_is_joined():
     """A line break joins two pieces only when it cuts a token: an IOC list keeps one
     value per line, a PDF-wrapped hash or a table cell's domain is read whole."""
-    sha_a, sha_b = "0837de91aa6bd52ef79d744daba4238a5a48a79eb91cb1a727da3e97d5b36329", "c32f8df3cb019e83e0ac49ab0462c59ec70733c3d516ade011727408751c9d42"
+    sha_a, sha_b = (
+        "0837de91aa6bd52ef79d744daba4238a5a48a79eb91cb1a727da3e97d5b36329",
+        "c32f8df3cb019e83e0ac49ab0462c59ec70733c3d516ade011727408751c9d42",
+    )
     listing = f"root\nhive.bat\nshadow.bat\nasq.r77vh0.pw - Server\n{sha_a}\n{sha_b}\n"
     assert [(m.kind, m.value) for m in find_pattern_entities(listing)] == [
-        ("file-name", "hive.bat"), ("file-name", "shadow.bat"), ("domain-name", "asq.r77vh0.pw"),
-        ("sha256", sha_a), ("sha256", sha_b),
+        ("file-name", "hive.bat"),
+        ("file-name", "shadow.bat"),
+        ("domain-name", "asq.r77vh0.pw"),
+        ("sha256", sha_a),
+        ("sha256", sha_b),
     ]
     wrapped = f"The loader hash is {sha_a[:40]}\n{sha_a[40:]} and it beacons to outlook-\nweb.ddns.ne\nt daily."
     assert [(m.kind, m.value) for m in find_pattern_entities(wrapped)] == [
-        ("sha256", sha_a), ("domain-name", "outlook-web.ddns.net"),
+        ("sha256", sha_a),
+        ("domain-name", "outlook-web.ddns.net"),
     ]
     sentence = "The flaw was tracked as CVE-2025-2857.\nREAD THE STORY: it uses T1059.\n001 too."
     assert [(m.kind, m.value) for m in find_pattern_entities(sentence)] == [
-        ("cve", "CVE-2025-2857"), ("attack-pattern-id", "T1059.001"),
+        ("cve", "CVE-2025-2857"),
+        ("attack-pattern-id", "T1059.001"),
     ]
     table = "Domain ID Name Use\nEnterprise T1548 .002 Abuse Elevation Control\nEnterprise T1087 Account Discovery"
     assert [(m.kind, m.value) for m in find_pattern_entities(table)] == [
-        ("attack-pattern-id", "T1548.002"), ("attack-pattern-id", "T1087"),
+        ("attack-pattern-id", "T1548.002"),
+        ("attack-pattern-id", "T1087"),
     ]
 
 
@@ -1774,7 +2186,10 @@ def test_templates_and_placeholders_are_no_indicators(text):
 
 
 def test_a_bare_domain_listed_in_a_defanging_report_stays_an_indicator():
-    found = {m.value: m.cited for m in find_pattern_entities("wget hxxp://172.233.228[.]93/x then nhdata.s3-us-west-2.amazonaws.com")}
+    found = {
+        m.value: m.cited
+        for m in find_pattern_entities("wget hxxp://172.233.228[.]93/x then nhdata.s3-us-west-2.amazonaws.com")
+    }
     assert found["nhdata.s3-us-west-2.amazonaws.com"] is False
 
 
@@ -1803,40 +2218,59 @@ class _Behaviours(ScriptedModel):
 
     async def __call__(self, *, step: str, system: str, user: str, schema: dict) -> dict | None:
         if step == "detection":
-            return {"entities": [{"name": "Blackfly", "kinds": ["intrusion-set"],
-                                  "mentions": [{"text": "Blackfly", "segment": 0, "level": "named"}]}]}
+            return {
+                "entities": [
+                    {
+                        "name": "Blackfly",
+                        "kinds": ["intrusion-set"],
+                        "mentions": [{"text": "Blackfly", "segment": 0, "level": "named"}],
+                    }
+                ]
+            }
         if step == "relations":
             return {"relations": [], "new_entities": []}
         if step == "pairs":
             return {"decisions": []}
         if step == "behaviours":
             assert "  T1059.001 PowerShell" in system and "T1486 Data Encrypted for Impact [execution]" in system
-            return {"behaviours": [
-                {"evidence": "a scheduled task that runs a PowerShell script", "segment": 1, "actor": "Blackfly",
-                 "candidates": ["T1053.005", "T1059.001", "T1486", "T9999"]},
-                {"evidence": "encrypted every disk", "segment": 1, "actor": "", "candidates": ["T1486"]},
-            ]}
+            return {
+                "behaviours": [
+                    {
+                        "evidence": "a scheduled task that runs a PowerShell script",
+                        "segment": 1,
+                        "actor": "Blackfly",
+                        "candidates": ["T1053.005", "T1059.001", "T1486", "T9999"],
+                    },
+                    {"evidence": "encrypted every disk", "segment": 1, "actor": "", "candidates": ["T1486"]},
+                ]
+            }
         if step == "technique_check":
             self.checked += re.findall(r"^(V\d+): .*$", user, re.MULTILINE)
             support = {"T1053.005": "strong", "T1059.001": "explicit", "T1486": "weak"}
-            return {"verdicts": [
-                {"item": item, "support": support[attack_id]}
-                for item, attack_id in re.findall(r"^(V\d+): evidence .*\n  candidate (T[\d.]+)", user, re.MULTILINE)
-            ]}
+            return {
+                "verdicts": [
+                    {"item": item, "support": support[attack_id]}
+                    for item, attack_id in re.findall(
+                        r"^(V\d+): evidence .*\n  candidate (T[\d.]+)", user, re.MULTILINE
+                    )
+                ]
+            }
         return await super().__call__(step=step, system=system, user=user, schema=schema)
 
 
 def _catalogue():
     async def load() -> list:
         return _CATALOGUE
+
     return load
 
 
 def test_techniques_from_behaviour_are_proposed_broadly_and_kept_when_their_definition_holds() -> None:
     text = "Blackfly is active. Blackfly set up a scheduled task that runs a PowerShell script."
     model = _Behaviours()
-    result = asyncio.run(extract_stix(text, model, options=ExtractionOptions(behaviour_techniques=True),
-                                      techniques=_catalogue()))
+    result = asyncio.run(
+        extract_stix(text, model, options=ExtractionOptions(behaviour_techniques=True), techniques=_catalogue())
+    )
     techniques = {o["x_mitre_id"]: o for o in result.bundle["objects"] if o["type"] == "attack-pattern"}
     # Two techniques of one action, each judged on its own definition; the weak one, the
     # invented id and the ungrounded quote are left out.
@@ -1845,11 +2279,14 @@ def test_techniques_from_behaviour_are_proposed_broadly_and_kept_when_their_defi
     assert len(model.checked) == 3  # T9999 never reaches the checker
     names = {o.ref: o.name for o in result.objects}
     assert sorted((names[r.source], r.type, names[r.target], r.implied) for r in result.relations) == [
-        ("Blackfly", "uses", "PowerShell", False), ("Blackfly", "uses", "Scheduled Task", False),
+        ("Blackfly", "uses", "PowerShell", False),
+        ("Blackfly", "uses", "Scheduled Task", False),
     ]
     assert result.stats["behaviours_ungrounded"] == 1
     assert {s["id"]: s["score"] for s in result.stages["technique_scores"]} == {
-        "T1053.005": 0.8, "T1059.001": 1.0, "T1486": 0.4,
+        "T1053.005": 0.8,
+        "T1059.001": 1.0,
+        "T1486": 0.4,
     }
 
 
@@ -1865,8 +2302,11 @@ def test_behaviours_are_read_over_their_own_passage_size() -> None:
             asked.append(step)
             return await model(step=step, system=system, user=user, schema=schema)
 
-        asyncio.run(extract_stix(text, call, options=ExtractionOptions(behaviour_techniques=True, **options),
-                                 techniques=_catalogue()))
+        asyncio.run(
+            extract_stix(
+                text, call, options=ExtractionOptions(behaviour_techniques=True, **options), techniques=_catalogue()
+            )
+        )
         return asked.count("behaviours")
 
     assert behaviour_calls() == behaviour_calls(behaviour_chunk_chars=0) == 1
@@ -1881,8 +2321,9 @@ def test_behaviours_are_read_over_their_own_passage_size() -> None:
         ("candidates", {"selected": ["T1059.001", "T1486", "T9999"]}, ["T1059.001", "T1486"]),
     ],
 )
-def test_a_listwise_reading_selects_among_the_checked_techniques(selection: str, answer: dict | None,
-                                                                 expected: list[str]) -> None:
+def test_a_listwise_reading_selects_among_the_checked_techniques(
+    selection: str, answer: dict | None, expected: list[str]
+) -> None:
     text = "Blackfly is active. Blackfly set up a scheduled task that runs a PowerShell script."
     model, shown = _Behaviours(), []
 
@@ -1892,9 +2333,14 @@ def test_a_listwise_reading_selects_among_the_checked_techniques(selection: str,
             return answer
         return await model(step=step, system=system, user=user, schema=schema)
 
-    result = asyncio.run(extract_stix(text, call, options=ExtractionOptions(behaviour_techniques=True,
-                                                                            technique_selection=selection),
-                                      techniques=_catalogue()))
+    result = asyncio.run(
+        extract_stix(
+            text,
+            call,
+            options=ExtractionOptions(behaviour_techniques=True, technique_selection=selection),
+            techniques=_catalogue(),
+        )
+    )
     assert sorted(o["x_mitre_id"] for o in result.bundle["objects"] if o["type"] == "attack-pattern") == expected
     # Each candidate once, with its definition and its quote; a weak one only among "candidates".
     assert len(shown) == 1 and "T1059.001 PowerShell: Adversaries may abuse PowerShell" in shown[0]
@@ -1903,7 +2349,10 @@ def test_a_listwise_reading_selects_among_the_checked_techniques(selection: str,
 
 def test_techniques_from_behaviour_are_off_by_default_and_without_a_catalogue() -> None:
     text = "Blackfly is active. Blackfly set up a scheduled task that runs a PowerShell script."
-    for options, catalogue in ((ExtractionOptions(), _catalogue()), (ExtractionOptions(behaviour_techniques=True), None)):
+    for options, catalogue in (
+        (ExtractionOptions(), _catalogue()),
+        (ExtractionOptions(behaviour_techniques=True), None),
+    ):
         model = _Behaviours()
         result = asyncio.run(extract_stix(text, model, options=options, techniques=catalogue))
         assert "behaviours" not in model.steps
@@ -1912,8 +2361,9 @@ def test_techniques_from_behaviour_are_off_by_default_and_without_a_catalogue() 
 
 def test_a_technique_written_by_id_and_shown_by_behaviour_is_one_object() -> None:
     text = "Blackfly is active. Blackfly set up a scheduled task that runs a PowerShell script (T1059.001)."
-    result = asyncio.run(extract_stix(text, _Behaviours(), options=ExtractionOptions(behaviour_techniques=True),
-                                      techniques=_catalogue()))
+    result = asyncio.run(
+        extract_stix(text, _Behaviours(), options=ExtractionOptions(behaviour_techniques=True), techniques=_catalogue())
+    )
     ids = [o["x_mitre_id"] for o in result.bundle["objects"] if o["type"] == "attack-pattern"]
     assert sorted(ids) == ["T1053.005", "T1059.001"]
 
@@ -1921,13 +2371,17 @@ def test_a_technique_written_by_id_and_shown_by_behaviour_is_one_object() -> Non
 def test_knowledge_focus_keeps_linked_objects_and_iocs_and_leaves_out_the_rest() -> None:
     full, _ = _run()
     focused, _ = _run(knowledge_focus=True)
-    links = {r for o in focused.bundle["objects"] if o["type"] == "relationship" for r in (o["source_ref"], o["target_ref"])}
+    links = {
+        r for o in focused.bundle["objects"] if o["type"] == "relationship" for r in (o["source_ref"], o["target_ref"])
+    }
     standalone = ("ipv4-addr", "ipv6-addr", "email-addr", "file", "windows-registry-key", "relationship", "report")
     written = lambda o: o.get("x_mitre_id") or str(o.get("name", "")).upper().startswith("CVE-")  # noqa: E731
     assert all(o["id"] in links or written(o) for o in focused.bundle["objects"] if o["type"] not in standalone)
     # an IOC alone is knowledge, and so is an id the report writes out; the default keeps every mention
     assert any(o["type"] == "file" for o in focused.bundle["objects"])
-    assert {"T1027", "T1064"} <= {o.get("x_mitre_id") for o in focused.bundle["objects"] if o["type"] == "attack-pattern"}
+    assert {"T1027", "T1064"} <= {
+        o.get("x_mitre_id") for o in focused.bundle["objects"] if o["type"] == "attack-pattern"
+    }
     assert focused.stats.get("focus_dropped", 0) > 0
     assert len(focused.bundle["objects"]) < len(full.bundle["objects"])
     assert "focus_dropped" not in full.stats
@@ -1940,8 +2394,12 @@ class _Corroborating(_Behaviours):
     async def __call__(self, *, step: str, system: str, user: str, schema: dict) -> dict | None:
         if step == "technique_report":
             self.steps.append(step)
-            return {"techniques": [{"evidence": "set up a scheduled task", "id": "T1053.005"},
-                                   {"evidence": "ran PowerShell remotely", "id": "T1059.001"}]}
+            return {
+                "techniques": [
+                    {"evidence": "set up a scheduled task", "id": "T1053.005"},
+                    {"evidence": "ran PowerShell remotely", "id": "T1059.001"},
+                ]
+            }
         return await super().__call__(step=step, system=system, user=user, schema=schema)
 
 
@@ -1952,8 +2410,14 @@ class _Corroborating(_Behaviours):
 def test_the_technique_mode_keeps_what_a_second_reading_or_strong_evidence_supports(mode: str, kept: list[str]) -> None:
     text = "Blackfly is active. Blackfly set up a scheduled task that runs a PowerShell script."
     model = _Corroborating()
-    result = asyncio.run(extract_stix(text, model, options=ExtractionOptions(behaviour_techniques=True, technique_mode=mode),
-                                      techniques=_catalogue()))
+    result = asyncio.run(
+        extract_stix(
+            text,
+            model,
+            options=ExtractionOptions(behaviour_techniques=True, technique_mode=mode),
+            techniques=_catalogue(),
+        )
+    )
     assert sorted(o["x_mitre_id"] for o in result.bundle["objects"] if o["type"] == "attack-pattern") == kept
     # recall reads no second time; precision drops the technique only its own quote supports
     assert ("technique_report" in model.steps) == (mode != "recall")
@@ -1965,41 +2429,67 @@ class _Unquoted(_Behaviours):
     async def __call__(self, *, step: str, system: str, user: str, schema: dict) -> dict | None:
         if step == "technique_report":
             self.steps.append(step)
-            return {"techniques": [{"evidence": "set up a scheduled task", "id": "T1053.005"},
-                                   {"evidence": "", "id": "T1059.001"}]}
+            return {
+                "techniques": [
+                    {"evidence": "set up a scheduled task", "id": "T1053.005"},
+                    {"evidence": "", "id": "T1059.001"},
+                ]
+            }
         return await super().__call__(step=step, system=system, user=user, schema=schema)
 
 
 def test_a_technique_the_second_reading_lists_without_a_quote_does_not_corroborate() -> None:
     text = "Blackfly is active. Blackfly set up a scheduled task that runs a PowerShell script."
-    result = asyncio.run(extract_stix(text, _Unquoted(), options=ExtractionOptions(behaviour_techniques=True,
-                                      technique_mode="precision"), techniques=_catalogue()))
+    result = asyncio.run(
+        extract_stix(
+            text,
+            _Unquoted(),
+            options=ExtractionOptions(behaviour_techniques=True, technique_mode="precision"),
+            techniques=_catalogue(),
+        )
+    )
     assert sorted(o["x_mitre_id"] for o in result.bundle["objects"] if o["type"] == "attack-pattern") == ["T1053.005"]
 
 
 def test_a_technique_named_in_other_words_is_linked_to_the_attack_technique_it_is() -> None:
-    """"task scheduling" and "schtasks persistence" are the Scheduled Task technique in words
+    """ "task scheduling" and "schtasks persistence" are the Scheduled Task technique in words
     ATT&CK does not use: both become T1053.005, one object with the report's words as aliases.
     "lateral movement" (a tactic) is answered none and an invented id is never taken: both stay
     as written."""
-    text = ("Blackfly is active. It relied on task scheduling, also called schtasks persistence. "
-            "It then achieved lateral movement and used encryption tricks.")
+    text = (
+        "Blackfly is active. It relied on task scheduling, also called schtasks persistence. "
+        "It then achieved lateral movement and used encryption tricks."
+    )
 
     class _Link(ScriptedModel):
         async def __call__(self, *, step: str, system: str, user: str, schema: dict) -> dict | None:
             self.steps.append(step)
             if step == "detection":
-                return {"entities": [
-                    {"name": n, "kinds": [k], "mentions": [{"text": n, "segment": 0 if n == "Blackfly" else 1, "level": "named"}]}
-                    for n, k in (("Blackfly", "intrusion-set"), ("task scheduling", "attack-pattern"),
-                                 ("schtasks persistence", "attack-pattern"), ("lateral movement", "attack-pattern"),
-                                 ("encryption tricks", "attack-pattern"))
-                ]}
+                return {
+                    "entities": [
+                        {
+                            "name": n,
+                            "kinds": [k],
+                            "mentions": [{"text": n, "segment": 0 if n == "Blackfly" else 1, "level": "named"}],
+                        }
+                        for n, k in (
+                            ("Blackfly", "intrusion-set"),
+                            ("task scheduling", "attack-pattern"),
+                            ("schtasks persistence", "attack-pattern"),
+                            ("lateral movement", "attack-pattern"),
+                            ("encryption tricks", "attack-pattern"),
+                        )
+                    ]
+                }
             if step == "technique_link":
                 assert "  T1053.005 Scheduled Task" in system
                 ids = dict(re.findall(r"- id: (O\d+)\n  technique: (.+)", user))
-                answer = {"task scheduling": "T1053.005", "schtasks persistence": "t1053.005",
-                          "lateral movement": "none", "encryption tricks": "T9999"}
+                answer = {
+                    "task scheduling": "T1053.005",
+                    "schtasks persistence": "t1053.005",
+                    "lateral movement": "none",
+                    "encryption tricks": "T9999",
+                }
                 return {"links": [{"id": i, "attack_id": answer[name]} for i, name in ids.items()]}
             if step in ("relations",):
                 return {"relations": [], "new_entities": []}
@@ -2008,8 +2498,9 @@ def test_a_technique_named_in_other_words_is_linked_to_the_attack_technique_it_i
             return await super().__call__(step=step, system=system, user=user, schema=schema)
 
     model = _Link()
-    result = asyncio.run(extract_stix(text, model, options=ExtractionOptions(technique_linking=True),
-                                      techniques=_catalogue()))
+    result = asyncio.run(
+        extract_stix(text, model, options=ExtractionOptions(technique_linking=True), techniques=_catalogue())
+    )
     patterns = {o["name"]: o for o in result.bundle["objects"] if o["type"] == "attack-pattern"}
     assert sorted(patterns) == ["Scheduled Task", "encryption tricks", "lateral movement"]
     assert patterns["Scheduled Task"]["x_mitre_id"] == "T1053.005"
@@ -2023,12 +2514,19 @@ def test_a_technique_named_in_other_words_is_linked_to_the_attack_technique_it_i
 def test_a_hyphen_alone_on_its_line_is_a_list_bullet_not_a_cut_word() -> None:
     """A listing whose bullets sit on their own lines (``feed.php`` / ``-`` / ``evil.com``) keeps
     its entries apart; a word cut after its hyphen (``outlook-`` / ``web``) is still joined."""
-    text = ("soheylistore.ir:80:/modules/mod_feed/feed.php\n-\ntazohor.com:80:/wp-includes/x.php\n-\n"
-            "lucky-king-96d6.mopig92456.workers.dev\n-\neset.ydns.eu\nhosted on outlook-\nweb.example.org")
+    text = (
+        "soheylistore.ir:80:/modules/mod_feed/feed.php\n-\ntazohor.com:80:/wp-includes/x.php\n-\n"
+        "lucky-king-96d6.mopig92456.workers.dev\n-\neset.ydns.eu\nhosted on outlook-\nweb.example.org"
+    )
     found = {(e.kind, e.value) for e in find_pattern_entities(text)}
     domains = {v for k, v in found if k == "domain-name"}
-    assert domains == {"soheylistore.ir", "tazohor.com", "lucky-king-96d6.mopig92456.workers.dev", "eset.ydns.eu",
-                       "outlook-web.example.org"}
+    assert domains == {
+        "soheylistore.ir",
+        "tazohor.com",
+        "lucky-king-96d6.mopig92456.workers.dev",
+        "eset.ydns.eu",
+        "outlook-web.example.org",
+    }
 
 
 # --- the platform's names ------------------------------------------------------------------
@@ -2040,8 +2538,13 @@ class _Platform(_Linking):
         def one(name: str, kind: str) -> dict:
             return {"name": name, "kinds": [kind], "mentions": [{"text": name, "segment": 0, "level": "named"}]}
 
-        return [one("Fancy Bear", "intrusion-set"), one("finance", "sector"), one("Russia", "country"),
-                one("Lazarus", "intrusion-set"), one("Mimikatz", "tool")]
+        return [
+            one("Fancy Bear", "intrusion-set"),
+            one("finance", "sector"),
+            one("Russia", "country"),
+            one("Lazarus", "intrusion-set"),
+            one("Mimikatz", "tool"),
+        ]
 
 
 _PLATFORM_TEXT = "Fancy Bear targeted the finance sector in Russia; Lazarus used Mimikatz and T1059."
@@ -2098,8 +2601,10 @@ def test_a_name_two_platform_objects_answer_is_not_renamed() -> None:
                     decision["aliases"] = ["Strontium"]
             return out
 
-    table = {("intrusion-set", "Fancy Bear"): ("APT28", ["Fancy Bear"]),
-             ("intrusion-set", "Strontium"): ("Storm-0558", ["Strontium"])}
+    table = {
+        ("intrusion-set", "Fancy Bear"): ("APT28", ["Fancy Bear"]),
+        ("intrusion-set", "Strontium"): ("Storm-0558", ["Strontium"]),
+    }
     text = "Fancy Bear, also called Strontium, targeted the finance sector in Russia."
     result = asyncio.run(extract_stix(text, _Ambiguous(), platform_names=_platform(table)))
     assert any(o.name == "Fancy Bear" and "Strontium" in o.aliases for o in result.objects)
@@ -2112,12 +2617,18 @@ def test_two_objects_the_platform_names_alike_carry_each_other_s_names() -> None
     class _Twins(_Platform):
         @staticmethod
         def _entities(chunk: str) -> list[dict]:
-            return [{"name": n, "kinds": ["intrusion-set"], "mentions": [{"text": n, "segment": 0, "level": "named"}]}
-                    for n in ("Fancy Bear", "Sofacy")]
+            return [
+                {"name": n, "kinds": ["intrusion-set"], "mentions": [{"text": n, "segment": 0, "level": "named"}]}
+                for n in ("Fancy Bear", "Sofacy")
+            ]
 
-    table = {("intrusion-set", "Fancy Bear"): ("APT28", ["Fancy Bear", "Sofacy"]),
-             ("intrusion-set", "Sofacy"): ("APT28", ["Fancy Bear", "Sofacy"])}
-    result = asyncio.run(extract_stix("Fancy Bear, also known as Sofacy, struck.", _Twins(), platform_names=_platform(table)))
+    table = {
+        ("intrusion-set", "Fancy Bear"): ("APT28", ["Fancy Bear", "Sofacy"]),
+        ("intrusion-set", "Sofacy"): ("APT28", ["Fancy Bear", "Sofacy"]),
+    }
+    result = asyncio.run(
+        extract_stix("Fancy Bear, also known as Sofacy, struck.", _Twins(), platform_names=_platform(table))
+    )
     groups = [o for o in result.bundle["objects"] if o["type"] == "intrusion-set"]
     assert len(groups) == 1
     assert groups[0]["name"] == "APT28" and sorted(groups[0]["aliases"]) == ["Fancy Bear", "Sofacy"]
@@ -2138,7 +2649,8 @@ def test_a_platform_that_cannot_be_read_changes_nothing(failure: str) -> None:
 
 
 def test_the_tool_names_objects_as_the_run_s_one_platform_does() -> None:
-    from app.services.builtin_tools.stix_extraction import build_stix_extraction_tool
+    from app.services.builtin_tools.stix_extraction import \
+        build_stix_extraction_tool
 
     table = {("intrusion-set", "APT-K-47"): ("Mysterious Elephant", ["APT-K-47"])}
     asked: list = []
@@ -2161,7 +2673,8 @@ def test_the_tool_names_objects_as_the_run_s_one_platform_does() -> None:
 
 
 def test_the_tool_warns_when_the_platform_cannot_be_read() -> None:
-    from app.services.builtin_tools.stix_extraction import build_stix_extraction_tool
+    from app.services.builtin_tools.stix_extraction import \
+        build_stix_extraction_tool
 
     async def down(pairs: list[tuple[str, str]]) -> None:
         return None
@@ -2187,8 +2700,12 @@ def test_the_technique_choice_keeps_one_reading_of_a_behaviour(choice: str, kept
     from app.services.stix_extraction.pipeline import _one_reading
 
     span = (10, 40)
-    proposals = [(None, span, "q", "", "T1059.001"), (None, span, "q", "", "T1059.003"),
-                 (None, span, "q", "", "T1059"), (None, span, "q", "", "T1053.005")]
+    proposals = [
+        (None, span, "q", "", "T1059.001"),
+        (None, span, "q", "", "T1059.003"),
+        (None, span, "q", "", "T1059"),
+        (None, span, "q", "", "T1053.005"),
+    ]
     scores = {0: 1.0, 1: 0.8, 2: 1.0, 3: 0.8}
     assert _one_reading([0, 1, 2, 3], proposals, scores, choice) == kept
     # Two behaviours are read apart: a sibling on another quote stays.
@@ -2217,12 +2734,24 @@ def test_a_technique_kept_by_either_reading_of_the_check() -> None:
         return long
 
     text = "Blackfly is active. Blackfly set up a scheduled task that runs a PowerShell script."
-    one = asyncio.run(extract_stix(text, _LongerDefinitionConvinces(), options=ExtractionOptions(behaviour_techniques=True),
-                                   techniques=catalogue))
+    one = asyncio.run(
+        extract_stix(
+            text,
+            _LongerDefinitionConvinces(),
+            options=ExtractionOptions(behaviour_techniques=True),
+            techniques=catalogue,
+        )
+    )
     model = _LongerDefinitionConvinces()
     model.short = 4000
-    two = asyncio.run(extract_stix(text, model, options=ExtractionOptions(behaviour_techniques=True,
-                                   technique_check_views=(700, 4000)), techniques=catalogue))
+    two = asyncio.run(
+        extract_stix(
+            text,
+            model,
+            options=ExtractionOptions(behaviour_techniques=True, technique_check_views=(700, 4000)),
+            techniques=catalogue,
+        )
+    )
     techniques = lambda r: sorted(o["x_mitre_id"] for o in r.bundle["objects"] if o["type"] == "attack-pattern")  # noqa: E731
     # The weak verdict of the short reading alone drops ransomware encryption; the long
     # reading finds it strong, and a technique kept by either reading is kept.
@@ -2245,10 +2774,12 @@ def test_without_attack_the_techniques_named_in_words_are_kept_and_it_is_said() 
     class _Words(ScriptedModel):
         async def __call__(self, *, step: str, system: str, user: str, schema: dict) -> dict | None:
             if step == "detection":
-                return {"entities": [
-                    {"name": n, "kinds": [k], "mentions": [{"text": n, "segment": 0, "level": "named"}]}
-                    for n, k in (("APT28", "intrusion-set"), ("spearphishing", "attack-pattern"))
-                ]}
+                return {
+                    "entities": [
+                        {"name": n, "kinds": [k], "mentions": [{"text": n, "segment": 0, "level": "named"}]}
+                        for n, k in (("APT28", "intrusion-set"), ("spearphishing", "attack-pattern"))
+                    ]
+                }
             if step == "relations":
                 return {"relations": [], "new_entities": []}
             return await super().__call__(step=step, system=system, user=user, schema=schema)
@@ -2267,8 +2798,17 @@ def test_a_bundle_past_the_result_limit_is_kept_whole_and_not_shown_cut() -> Non
     from app.services.builtin_tools.stix_extraction import _answer
     from app.tools.base import limiting_tool_results
 
-    result = {"valid": True, "errors": [], "warnings": [], "stats": {},
-              "bundle": {"type": "bundle", "id": "bundle--1", "objects": [{"type": "x", "id": f"x--{i}"} for i in range(200)]}}
+    result = {
+        "valid": True,
+        "errors": [],
+        "warnings": [],
+        "stats": {},
+        "bundle": {
+            "type": "bundle",
+            "id": "bundle--1",
+            "objects": [{"type": "x", "id": f"x--{i}"} for i in range(200)],
+        },
+    }
     with limiting_tool_results(500):
         cut = _answer(result)
     assert cut.structured == result
@@ -2287,19 +2827,39 @@ def test_an_origin_is_recorded_only_when_the_text_states_it() -> None:
     class _Origins(ScriptedModel):
         async def __call__(self, *, step: str, system: str, user: str, schema: dict) -> dict | None:
             if step == "detection":
-                return {"entities": [
-                    {"name": n, "kinds": [k], "mentions": [{"text": t, "segment": s, "level": "named"}]}
-                    for n, k, t, s in (("MeduzaStealer", "malware", "MeduzaStealer", 0), ("Russia", "country", "Russia", 0),
-                                       ("APT28", "intrusion-set", "APT28", 1))
-                ]}
+                return {
+                    "entities": [
+                        {"name": n, "kinds": [k], "mentions": [{"text": t, "segment": s, "level": "named"}]}
+                        for n, k, t, s in (
+                            ("MeduzaStealer", "malware", "MeduzaStealer", 0),
+                            ("Russia", "country", "Russia", 0),
+                            ("APT28", "intrusion-set", "APT28", 1),
+                        )
+                    ]
+                }
             if step == "relations":
                 ids = _ids(user)
-                return {"relations": [
-                    {"segment": 0, "evidence": "MeduzaStealer was used by Russia-linked actors", "source": ids["MeduzaStealer"],
-                     "type": "originates-from", "target": ids["Russia"], "basis": "implied"},
-                    {"segment": 1, "evidence": "APT28 is a Russia-based group", "source": ids["APT28"],
-                     "type": "originates-from", "target": ids["Russia"], "basis": "explicit"},
-                ], "new_entities": []}
+                return {
+                    "relations": [
+                        {
+                            "segment": 0,
+                            "evidence": "MeduzaStealer was used by Russia-linked actors",
+                            "source": ids["MeduzaStealer"],
+                            "type": "originates-from",
+                            "target": ids["Russia"],
+                            "basis": "implied",
+                        },
+                        {
+                            "segment": 1,
+                            "evidence": "APT28 is a Russia-based group",
+                            "source": ids["APT28"],
+                            "type": "originates-from",
+                            "target": ids["Russia"],
+                            "basis": "explicit",
+                        },
+                    ],
+                    "new_entities": [],
+                }
             if step == "pairs":
                 return {"decisions": []}
             return await super().__call__(step=step, system=system, user=user, schema=schema)

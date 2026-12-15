@@ -58,55 +58,41 @@ from typing import Any
 
 from app.core.utils import format_exception_message
 from app.services.sandbox_workspace import affected as affecting
-from app.services.sandbox_workspace import (
-    audit,
-    codemod,
-    commands,
-    edit_hooks,
-    editing,
-    eviction,
-    filediff,
-    images,
-    installed,
-    jobs,
-    jsonkeys,
-    labs,
-    metrics,
-    moving,
-    patching,
-    playwright_trace,
-    prepush,
-    reading,
-    replacing,
-    services,
-)
+from app.services.sandbox_workspace import audit
 from app.services.sandbox_workspace import checkout as checkouts
+from app.services.sandbox_workspace import (codemod, commands, edit_hooks,
+                                            editing, eviction, filediff,
+                                            images, installed, jobs, jsonkeys,
+                                            labs)
 from app.services.sandbox_workspace import landed as landing
+from app.services.sandbox_workspace import (metrics, moving, patching,
+                                            playwright_trace, prepush, reading)
 from app.services.sandbox_workspace import rebase as rebasing
-from app.services.sandbox_workspace.checkout import RECORD_NAME, build_record, is_record_name, read_record_bytes
-from app.services.sandbox_workspace.checks import MAX_ARGS, WHOLE_ARG, ChecksError
+from app.services.sandbox_workspace import replacing, services
+from app.services.sandbox_workspace.checkout import (RECORD_NAME, build_record,
+                                                     is_record_name,
+                                                     read_record_bytes)
+from app.services.sandbox_workspace.checks import (MAX_ARGS, WHOLE_ARG,
+                                                   ChecksError)
 from app.services.sandbox_workspace.detect import WORKFLOWS_DIR
 from app.services.sandbox_workspace.gitignore import GitIgnore, gitignore_paths
-from app.services.sandbox_workspace.history import BUNDLE_NAME, is_bundle_name, stale_bundle_paths
-from app.services.sandbox_workspace.ingest import WorkspaceIngestor, read_ref_bytes
+from app.services.sandbox_workspace.history import (BUNDLE_NAME,
+                                                    is_bundle_name,
+                                                    stale_bundle_paths)
+from app.services.sandbox_workspace.ingest import (WorkspaceIngestor,
+                                                   read_ref_bytes)
 from app.services.sandbox_workspace.kube import KubeError
-from app.services.sandbox_workspace.manifest import QuotaExceededError, format_diff, format_size
-from app.services.sandbox_workspace.paths import WorkspacePathError, display, is_under, normalize
-from app.services.sandbox_workspace.repository import ArchiveTooLargeError, extract_tree
+from app.services.sandbox_workspace.manifest import (QuotaExceededError,
+                                                     format_diff, format_size)
+from app.services.sandbox_workspace.paths import (WorkspacePathError, display,
+                                                  is_under, normalize)
+from app.services.sandbox_workspace.repository import (ArchiveTooLargeError,
+                                                       extract_tree)
 from app.services.sandbox_workspace.session import (
-    WorkspaceFileUnreadableError,
-    WorkspaceSession,
-    WorkspaceUnavailableError,
-)
-from app.tools.base import (
-    CallableToolExecutor,
-    FileContext,
-    ToolCall,
-    ToolDefinition,
-    ToolResult,
-    capturing_ingest,
-    offered_tools,
-)
+    WorkspaceFileUnreadableError, WorkspaceSession, WorkspaceUnavailableError)
+from app.tools.base import (CallableToolExecutor, FileContext, ToolCall,
+                            ToolDefinition, ToolResult, capturing_ingest,
+                            offered_tools)
 
 logger = logging.getLogger(__name__)
 
@@ -280,7 +266,9 @@ async def _resolve_put_ref(
     context as a fetched file, so ``code_interpreter`` mounts it under ``attachments/`` from then on. Never
     another user's file.
     """
-    from app.services.builtin_tools._shared import _file_handle_key, load_scoped_file_ref, resolve_file_ref
+    from app.services.builtin_tools._shared import (_file_handle_key,
+                                                    load_scoped_file_ref,
+                                                    resolve_file_ref)
 
     if not isinstance(file_id, str) or not file_id.strip():
         return None, None
@@ -322,10 +310,9 @@ async def _file_owner_note(file_id: object, owner: uuid.UUID | None) -> str:
     if row_id is None:
         return ""
     try:
-        from sqlalchemy import select
-
         from app.models.file_attachment import FileAttachment
         from app.services.builtin_tools._shared import _own_session
+        from sqlalchemy import select
 
         async with _own_session() as db:
             row = (
@@ -360,11 +347,10 @@ async def _ended_runs(run_ids: set[str]) -> set[str]:
     if not ids:
         return set()
     try:
-        from sqlalchemy import select
-
         from app.models.assignment import AssignmentRun
         from app.services.assignment_engine import TERMINAL_RUN_STATUSES
         from app.services.builtin_tools._shared import _own_session
+        from sqlalchemy import select
 
         async with _own_session() as db:
             rows = (
@@ -1107,9 +1093,7 @@ def build_sandbox_workspace_tools(
         chosen = [
             rel
             for rel in sorted(entries)
-            if reading.selected(rel, prefix, globs)
-            and not is_record_name(rel)
-            and not reading.unread_binary(rel)
+            if reading.selected(rel, prefix, globs) and not is_record_name(rel) and not reading.unread_binary(rel)
         ]
         # The budget of sandbox_grep: a file it searches is a file a replace changes, and every
         # file left out is named with its reason, never folded into a "No match".
@@ -2611,7 +2595,7 @@ def build_sandbox_workspace_tools(
             return _error(text.removeprefix("Error: ")) if is_error else text
         if status == "running":
             return (
-                f"Rebase {job_id} ({text}) is still running. Call sandbox_checkout_rebase(run_id=\"{job_id}\") again "
+                f'Rebase {job_id} ({text}) is still running. Call sandbox_checkout_rebase(run_id="{job_id}") again '
                 "to wait for it; do not start another rebase of this checkout.\n"
             )
         if status == "lost":
@@ -3101,7 +3085,9 @@ def build_sandbox_workspace_tools(
             )
         if not check and not argv:
             metrics.operation("run_command", "refused")
-            return _error("with service_id, check names the check to run in the lab (sandbox_run_command without a check lists them).")
+            return _error(
+                "with service_id, check names the check to run in the lab (sandbox_run_command without a check lists them)."
+            )
         try:
             command = await commands.resolve(
                 session,
@@ -3435,7 +3421,9 @@ def build_sandbox_workspace_tools(
             outcome = await services.start_service(resolved, workspace=session, user_id=owner, db=db)
         metrics.operation(
             "start_service",
-            "refused" if outcome.refused else ("ok" if outcome.ready else ("starting" if outcome.starting else "failed")),
+            "refused"
+            if outcome.refused
+            else ("ok" if outcome.ready else ("starting" if outcome.starting else "failed")),
         )
         if outcome.refused and not outcome.service_id:
             return _error(outcome.text.removeprefix("Error: "))

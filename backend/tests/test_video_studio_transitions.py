@@ -5,7 +5,6 @@ import shutil
 import subprocess
 
 import pytest
-
 from app.services.video_studio import compositor_page, spec, timeline
 
 CLIP = "00000000-0000-0000-0000-00000000000c"
@@ -87,7 +86,8 @@ def test_a_named_transition_is_used_as_named_for_its_own_length_or_the_one_given
 
 
 def test_the_built_in_templates_cut_automatically_at_their_pace():
-    from app.services.template_container_seed import BUILTIN_TEMPLATE_CONTAINERS
+    from app.services.template_container_seed import \
+        BUILTIN_TEMPLATE_CONTAINERS
 
     paces = {
         entry["slug"]: entry["extra_metadata"]["video"]["defaults"]["default_transition"]

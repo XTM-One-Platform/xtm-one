@@ -32,7 +32,6 @@ Create Date: 2026-07-29 10:00:00.000000
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-
 from alembic import op
 from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
 
@@ -85,8 +84,7 @@ def _table_exists(conn, table: str) -> bool:
     return bool(
         conn.execute(
             sa.text(
-                "SELECT 1 FROM information_schema.tables "
-                "WHERE table_schema = current_schema() AND table_name = :table"
+                "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = :table"
             ),
             {"table": table},
         ).scalar()
@@ -181,15 +179,13 @@ def upgrade() -> None:
             continue
         terminate_lock_holders(conn, _ATTACHMENTS)
         set_lock_timeout(conn)
-        op.execute(
-            f"ALTER TABLE {_ATTACHMENTS} ADD COLUMN IF NOT EXISTS {column} {ddl_type}"
-        )
+        op.execute(f"ALTER TABLE {_ATTACHMENTS} ADD COLUMN IF NOT EXISTS {column} {ddl_type}")
 
     # FK skipped entirely when the referencing column is missing (a fresh
     # install ran create_all, which already produced both column and FK).
-    if _column_exists(
-        conn, _ATTACHMENTS, "template_container_id"
-    ) and not _constraint_exists(conn, _ATTACHMENTS_CONTAINER_FK):
+    if _column_exists(conn, _ATTACHMENTS, "template_container_id") and not _constraint_exists(
+        conn, _ATTACHMENTS_CONTAINER_FK
+    ):
         terminate_lock_holders(conn, _ATTACHMENTS)
         terminate_lock_holders(conn, _CONTAINERS)
         set_lock_timeout(conn)
@@ -219,10 +215,7 @@ def upgrade() -> None:
         for index_name, table, column in _INDEXES:
             if not _column_exists(conn, table, column):
                 continue
-            op.execute(
-                f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {index_name} "
-                f"ON {table} ({column})"
-            )
+            op.execute(f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {index_name} ON {table} ({column})")
 
 
 def downgrade() -> None:
@@ -235,10 +228,7 @@ def downgrade() -> None:
     if _constraint_exists(conn, _ATTACHMENTS_CONTAINER_FK):
         terminate_lock_holders(conn, _ATTACHMENTS)
         set_lock_timeout(conn)
-        op.execute(
-            f"ALTER TABLE {_ATTACHMENTS} "
-            f"DROP CONSTRAINT IF EXISTS {_ATTACHMENTS_CONTAINER_FK}"
-        )
+        op.execute(f"ALTER TABLE {_ATTACHMENTS} DROP CONSTRAINT IF EXISTS {_ATTACHMENTS_CONTAINER_FK}")
 
     for column, _ddl_type in _ATTACHMENT_COLUMNS:
         if not _column_exists(conn, _ATTACHMENTS, column):

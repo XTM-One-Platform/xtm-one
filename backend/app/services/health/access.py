@@ -49,10 +49,9 @@ from typing import TYPE_CHECKING, Any, Protocol
 from app.core.utils import format_exception_message
 
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.models.agent import Agent
     from app.models.user import User
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -126,7 +125,8 @@ def _current_principal(agent_id: str | None) -> Any | None:
     A principal stays bound over what its run executes inline (a sandbox
     copy's turn, a consulted agent): those agents read as their runner.
     """
-    from app.services.builtin_tools.improvements import calling_health_principal
+    from app.services.builtin_tools.improvements import \
+        calling_health_principal
 
     return calling_health_principal(agent_id)
 
@@ -199,10 +199,9 @@ async def _agent_access(db: AsyncSession, reader: Reader, agent_id: uuid.UUID) -
 
     if reader.user is None:
         return None
-    from fastapi import HTTPException
-
     from app.services import annotations as annotation_service
     from app.services.builtin_tools.traces import may_read_agent_traces
+    from fastapi import HTTPException
 
     try:
         agent = await annotation_service.load_feedback_agent(db, reader.user, str(agent_id))

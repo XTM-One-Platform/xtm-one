@@ -22,10 +22,9 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator
-
 from app.services.agent_accounts.providers import get_provider
 from app.services.reaction_feedback import ReactionFeedbackConfig
+from pydantic import BaseModel, Field, field_validator
 
 Mode = Literal["on_behalf", "ai_user"]
 ResponseMode = Literal["auto", "approval", "shadow"]

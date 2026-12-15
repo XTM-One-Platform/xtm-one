@@ -18,13 +18,13 @@ import uuid
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
-import pytest
-
 import app.services.shared_state as shared_state_service
+import pytest
 from app.agents.gate_answered import GATE_ANSWERED_CONCURRENCY
 from app.agents.opencti_pir_desk import ORCHESTRATOR
 from app.services.company_managed_writes import agent_writer
-from app.services.shared_state import SharedStateStaleRevisionError, value_revision
+from app.services.shared_state import (SharedStateStaleRevisionError,
+                                       value_revision)
 
 _PERSONA = (
     pathlib.Path(__file__).resolve().parents[1]

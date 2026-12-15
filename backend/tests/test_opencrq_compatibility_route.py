@@ -12,15 +12,15 @@ import uuid
 from datetime import UTC, datetime
 from types import MappingProxyType, SimpleNamespace
 
-import pytest
-from fastapi import HTTPException
-from fastapi.routing import APIRoute
-
 import app.integrations.providers.opencrq as opencrq
+import pytest
 from app.api.v1 import opencrq as route
 from app.core.platform_identity import ProcedureManifestStatus
-from app.integrations.providers.opencrq.procedure_manifest import Manifest, load_tool_procedures
+from app.integrations.providers.opencrq.procedure_manifest import (
+    Manifest, load_tool_procedures)
 from app.tools.base import CallableToolExecutor
+from fastapi import HTTPException
+from fastapi.routing import APIRoute
 
 _USER = SimpleNamespace(id=uuid.uuid4(), role="user", is_admin=False)
 FINGERPRINT = "ab" * 32

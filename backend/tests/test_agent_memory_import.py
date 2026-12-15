@@ -11,11 +11,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from fastapi import HTTPException
-from pydantic import ValidationError
-
 from app.api.v1 import agent_memory as api
 from app.services import persistent_memory as pm
+from fastapi import HTTPException
+from pydantic import ValidationError
 
 
 class _Result:
@@ -110,11 +109,7 @@ async def test_import_older_state_lands_superseded_by_the_held_one(monkeypatch):
     (entry,) = await pm.import_memories(
         db,
         agent_id=uuid.uuid4(),
-        entries=[
-            pm.MemoryImportEntry(
-                "old view", "state", "doc:1", created_at=datetime(2025, 5, 1, tzinfo=UTC)
-            )
-        ],
+        entries=[pm.MemoryImportEntry("old view", "state", "doc:1", created_at=datetime(2025, 5, 1, tzinfo=UTC))],
     )
 
     assert entry.superseded_by_id == held and entry.superseded_at is not None
@@ -148,9 +143,7 @@ async def test_import_naive_and_future_dates_are_clamped():
 async def test_import_refuses_bad_entries_before_writing(entry, message):
     db = _DB()
     with pytest.raises(pm.MemoryImportError, match=message) as exc_info:
-        await pm.import_memories(
-            db, agent_id=uuid.uuid4(), entries=[pm.MemoryImportEntry("ok"), entry]
-        )
+        await pm.import_memories(db, agent_id=uuid.uuid4(), entries=[pm.MemoryImportEntry("ok"), entry])
     assert exc_info.value.index == 1
     assert db.added == []
 
@@ -208,9 +201,7 @@ async def _post(agent, user, body, db, *, manages: bool):
         patch.object(api, "can_manage", return_value=manages),
         patch.object(api, "log_audit", new=AsyncMock()),
     ):
-        return await api.import_agent_memories(
-            str(agent.id), body, request=None, user=user, db=db
-        )
+        return await api.import_agent_memories(str(agent.id), body, request=None, user=user, db=db)
 
 
 async def test_route_refuses_non_manager():
@@ -218,9 +209,7 @@ async def test_route_refuses_non_manager():
     agent = _agent(owner_id=uuid.uuid4())
     db = _DB()
     with pytest.raises(HTTPException) as exc_info:
-        await _post(
-            agent, user, api.ImportMemoryRequest(entries=[{"content": "x"}]), db, manages=False
-        )
+        await _post(agent, user, api.ImportMemoryRequest(entries=[{"content": "x"}]), db, manages=False)
     assert exc_info.value.status_code == 403
     assert db.added == [] and not db.committed
 
@@ -297,12 +286,7 @@ async def test_bundle_without_memories_writes_nothing():
     db = _DB()
     warnings: list[str] = []
     for entries in (None, [], "x"):
-        assert (
-            await _import_bundle_memories(
-                db, agent_id=uuid.uuid4(), entries=entries, warnings=warnings
-            )
-            == 0
-        )
+        assert await _import_bundle_memories(db, agent_id=uuid.uuid4(), entries=entries, warnings=warnings) == 0
     assert db.added == [] and db.statements == [] and warnings == []
 
 
@@ -333,7 +317,8 @@ async def test_bundle_memories_skip_unreadable_and_unknown_users_with_warnings()
 
 
 def test_native_bundle_validation_refuses_non_list_memories():
-    from app.services.agentschema.detect import AgentSchemaError, validate_native_bundle
+    from app.services.agentschema.detect import (AgentSchemaError,
+                                                 validate_native_bundle)
 
     bundle = {"version": 3, "export_type": "agent", "agent": {"name": "A"}}
     validate_native_bundle({**bundle, "memories": []})
@@ -345,7 +330,8 @@ def test_native_bundle_validation_refuses_non_list_memories():
 
 
 def _tool(user_id: str):
-    from app.services.builtin_tools.agent_builder import build_agent_builder_tool
+    from app.services.builtin_tools.agent_builder import \
+        build_agent_builder_tool
 
     definitions, executor = build_agent_builder_tool(SimpleNamespace(), user_id)
     return {d.name: d for d in definitions}, executor

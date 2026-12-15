@@ -19,11 +19,11 @@ import dataclasses
 
 import numpy as np
 import pytest
-from PIL import Image, ImageDraw
-
-from app.services.video_studio import insert_checks, screen_insert, surface_refine
+from app.services.video_studio import (insert_checks, screen_insert,
+                                       surface_refine)
 from app.services.video_studio.insert_tracking import InsertTrack
 from app.services.video_studio.surface_refine import ALIGNMENT_MAX_SHARE
+from PIL import Image, ImageDraw
 
 W, H = 960, 540
 GREEN = (32, 255, 30)

@@ -35,19 +35,12 @@ from unittest.mock import patch
 
 import httpx
 import pytest
-
-from app.integrations.http import (
-    JWT_PROACTIVE_REFRESH_SKEW_SECONDS,
-    AutoRefreshClient,
-    RefreshableHeaders,
-)
+from app.integrations.http import (JWT_PROACTIVE_REFRESH_SKEW_SECONDS,
+                                   AutoRefreshClient, RefreshableHeaders)
 from app.integrations.providers.opencti import build_tools
-from app.integrations.providers.opencti._common import (
-    _client,
-    _graphql,
-    _graphql_upload,
-    _is_auth_error,
-)
+from app.integrations.providers.opencti._common import (_client, _graphql,
+                                                        _graphql_upload,
+                                                        _is_auth_error)
 from app.tools.base import CallableToolExecutor
 
 BASE_URL = "https://demo.opencti.io"
@@ -88,9 +81,7 @@ def _headers(token: str, refresh_fn: Any = None) -> dict[str, str]:
 
 
 def _json_resp(url: str, body: dict, status: int = 200) -> httpx.Response:
-    return httpx.Response(
-        status, json=body, request=httpx.Request("POST", url)
-    )
+    return httpx.Response(status, json=body, request=httpx.Request("POST", url))
 
 
 class _Remint:
@@ -114,9 +105,7 @@ class _Remint:
     "errors",
     [
         pytest.param(AUTH_REQUIRED_BODY["errors"], id="message+extensions"),
-        pytest.param(
-            [{"message": "You must be logged in to do this."}], id="message-only"
-        ),
+        pytest.param([{"message": "You must be logged in to do this."}], id="message-only"),
         pytest.param(
             [{"message": "boom", "extensions": {"code": "AUTH_REQUIRED"}}],
             id="extensions-code-only",
@@ -143,9 +132,7 @@ def test_is_auth_error_recognises_opencti_auth_failures(errors: list) -> None:
             ],
             id="forbidden-access-is-not-an-auth-error",
         ),
-        pytest.param(
-            [{"message": "Cannot read property 'id' of undefined"}], id="server-error"
-        ),
+        pytest.param([{"message": "Cannot read property 'id' of undefined"}], id="server-error"),
         pytest.param([{"message": ""}], id="empty-message"),
         pytest.param(["a bare string"], id="non-dict-entry"),
         pytest.param([], id="empty-list"),
@@ -222,9 +209,7 @@ async def test_run_recovers_when_a_later_call_returns_auth_required() -> None:
     headers = _headers(stale, _remint_fresh)
     seen_auth: list[str | None] = []
 
-    async def _fake_request(
-        self: httpx.AsyncClient, method: str, url: str, **kwargs: Any
-    ) -> httpx.Response:
+    async def _fake_request(self: httpx.AsyncClient, method: str, url: str, **kwargs: Any) -> httpx.Response:
         auth = (kwargs.get("headers") or {}).get("Authorization")
         seen_auth.append(auth)
         if auth == f"Bearer {stale}" and len(seen_auth) > 1:
@@ -260,9 +245,7 @@ async def test_auth_required_retries_exactly_once() -> None:
     headers = _headers(_jwt(600), remint)
     calls = {"n": 0}
 
-    async def _always_auth_required(
-        self: httpx.AsyncClient, method: str, url: str, **kwargs: Any
-    ) -> httpx.Response:
+    async def _always_auth_required(self: httpx.AsyncClient, method: str, url: str, **kwargs: Any) -> httpx.Response:
         calls["n"] += 1
         return _json_resp(url, AUTH_REQUIRED_BODY)
 
@@ -282,9 +265,7 @@ async def test_auth_required_is_surfaced_for_a_static_api_key() -> None:
     headers = _headers("static-api-key")
     calls = {"n": 0}
 
-    async def _auth_required(
-        self: httpx.AsyncClient, method: str, url: str, **kwargs: Any
-    ) -> httpx.Response:
+    async def _auth_required(self: httpx.AsyncClient, method: str, url: str, **kwargs: Any) -> httpx.Response:
         calls["n"] += 1
         return _json_resp(url, AUTH_REQUIRED_BODY)
 
@@ -303,9 +284,7 @@ async def test_forbidden_access_is_not_retried() -> None:
     headers = _headers(_jwt(600), remint)
     calls = {"n": 0}
 
-    async def _forbidden(
-        self: httpx.AsyncClient, method: str, url: str, **kwargs: Any
-    ) -> httpx.Response:
+    async def _forbidden(self: httpx.AsyncClient, method: str, url: str, **kwargs: Any) -> httpx.Response:
         calls["n"] += 1
         return _json_resp(
             url,
@@ -339,9 +318,7 @@ async def test_http_401_still_refreshes_and_retries() -> None:
     headers = _headers(_jwt(600), remint)
     calls = {"n": 0}
 
-    async def _401_then_ok(
-        self: httpx.AsyncClient, method: str, url: str, **kwargs: Any
-    ) -> httpx.Response:
+    async def _401_then_ok(self: httpx.AsyncClient, method: str, url: str, **kwargs: Any) -> httpx.Response:
         calls["n"] += 1
         if calls["n"] == 1:
             return httpx.Response(401, request=httpx.Request("POST", url))
@@ -373,9 +350,7 @@ async def test_near_expiry_token_is_reminted_before_sending() -> None:
     headers = _headers(_jwt(JWT_PROACTIVE_REFRESH_SKEW_SECONDS - 10), remint)
     seen_auth: list[str | None] = []
 
-    async def _ok(
-        self: httpx.AsyncClient, method: str, url: str, **kwargs: Any
-    ) -> httpx.Response:
+    async def _ok(self: httpx.AsyncClient, method: str, url: str, **kwargs: Any) -> httpx.Response:
         seen_auth.append((kwargs.get("headers") or {}).get("Authorization"))
         return _json_resp(url, {"data": {"me": {"id": "u1"}}})
 
@@ -396,9 +371,7 @@ async def test_healthy_token_is_not_reminted() -> None:
     remint = _Remint()
     headers = _headers(_jwt(JWT_PROACTIVE_REFRESH_SKEW_SECONDS + 300), remint)
 
-    async def _ok(
-        self: httpx.AsyncClient, method: str, url: str, **kwargs: Any
-    ) -> httpx.Response:
+    async def _ok(self: httpx.AsyncClient, method: str, url: str, **kwargs: Any) -> httpx.Response:
         return _json_resp(url, {"data": {"me": {"id": "u1"}}})
 
     with patch.object(httpx.AsyncClient, "request", _ok):
@@ -424,9 +397,7 @@ async def test_upload_recovers_from_auth_required() -> None:
     headers = _headers(stale, _remint_fresh)
     seen_auth: list[str | None] = []
 
-    async def _auth_required_then_ok(
-        self: httpx.AsyncClient, method: str, url: str, **kwargs: Any
-    ) -> httpx.Response:
+    async def _auth_required_then_ok(self: httpx.AsyncClient, method: str, url: str, **kwargs: Any) -> httpx.Response:
         auth = (kwargs.get("headers") or {}).get("Authorization")
         seen_auth.append(auth)
         if auth == f"Bearer {stale}":
@@ -480,9 +451,7 @@ async def test_build_tools_binds_refresh_fn_so_search_opencti_recovers() -> None
 
     seen_auth: list[str | None] = []
 
-    async def _auth_required_then_ok(
-        self: httpx.AsyncClient, method: str, url: str, **kwargs: Any
-    ) -> httpx.Response:
+    async def _auth_required_then_ok(self: httpx.AsyncClient, method: str, url: str, **kwargs: Any) -> httpx.Response:
         auth = (kwargs.get("headers") or {}).get("Authorization")
         seen_auth.append(auth)
         if auth == f"Bearer {stale}":

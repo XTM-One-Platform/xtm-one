@@ -11,9 +11,8 @@ import contextlib
 from collections.abc import AsyncIterator
 from typing import Any
 
-import pytest
-
 import app.integrations.providers.opencti.customization as customization_mod
+import pytest
 from app.integrations.providers.opencti import build_tools
 from app.tools.base import CallableToolExecutor, ToolCall, ToolResult
 

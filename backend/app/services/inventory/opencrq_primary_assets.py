@@ -37,9 +37,8 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.services.organization.profile import OrganizationProfile, PrimaryAsset
+from sqlalchemy.ext.asyncio import AsyncSession
 
 #: Profile criticality -> OpenCRQ supporting-asset criticality.
 TO_OPENCRQ: dict[str, str] = {"low": "low", "medium": "medium", "high": "high", "critical": "very_high"}
@@ -121,7 +120,9 @@ def plan_sync(
     a linked row OpenCRQ no longer holds is reported. Nothing is pushed: a
     primary asset's rating is its four security needs, owned by OpenCRQ.
     """
-    from app.services.inventory.platform_import import OPENCRQ_LEVELS, opencrq_primary_asset, primary_asset_level
+    from app.services.inventory.platform_import import (OPENCRQ_LEVELS,
+                                                        opencrq_primary_asset,
+                                                        primary_asset_level)
 
     if min_criticality and min_criticality not in OPENCRQ_LEVELS:
         min_criticality = DEFAULT_MIN_CRITICALITY
@@ -169,12 +170,11 @@ def plan_sync(
 
 async def _opencrq_connection(db: AsyncSession, user_id: str) -> tuple[str, Any] | str:
     """``(base_url, headers)`` of the company-managed OpenCRQ for *user_id*, or why not."""
-    from sqlalchemy import select
-
     from app.api.v1.helpers import integration_visible_filter
     from app.integrations.providers.opencrq._common import _headers
     from app.models.integration import Integration
     from app.services.integration_tools import _get_token, platform_refresh_fn
+    from sqlalchemy import select
 
     integration = (
         (
@@ -195,7 +195,8 @@ async def _opencrq_connection(db: AsyncSession, user_id: str) -> tuple[str, Any]
     )
     if integration is None:
         return "no company-managed OpenCRQ integration is registered"
-    from app.services.module_identity import platform_is_registered, service_account_refusal
+    from app.services.module_identity import (platform_is_registered,
+                                              service_account_refusal)
 
     registered = await platform_is_registered(db, "opencrq")
     if (refusal := service_account_refusal("opencrq", integration, user_id, registered=registered)) is not None:
@@ -243,8 +244,12 @@ async def _list_assets(base_url: str, headers: Any, tenant: str) -> tuple[list[d
     page = 1
     while True:
         result, err = await _trpc(
-            base_url, headers, "supportingAssets.listSupportingAssets", "list supporting assets",
-            input={"page": page, "limit": ASSET_PAGE, "sortDesc": False}, tenant_id=tenant,
+            base_url,
+            headers,
+            "supportingAssets.listSupportingAssets",
+            "list supporting assets",
+            input={"page": page, "limit": ASSET_PAGE, "sortDesc": False},
+            tenant_id=tenant,
         )
         if err:
             return assets, str(err)
@@ -258,9 +263,8 @@ async def _list_assets(base_url: str, headers: Any, tenant: str) -> tuple[list[d
 
 async def saved_min_criticality(db: AsyncSession) -> str:
     """The minimum security need of the saved OpenCRQ primary-asset sync, else every primary asset (#1591)."""
-    from sqlalchemy import select
-
     from app.models.organization_profile import OrganizationContextSync
+    from sqlalchemy import select
 
     row = (
         (

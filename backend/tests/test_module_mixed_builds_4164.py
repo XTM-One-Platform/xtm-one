@@ -12,15 +12,10 @@ from __future__ import annotations
 import inspect
 from datetime import UTC, datetime, timedelta
 
-from app.core.module_versions import (
-    LIVE_VERSION_WINDOW,
-    RegisteredVersion,
-    compared_version,
-    live_versions,
-    record_live_version,
-    version_answer,
-    version_live,
-)
+from app.core.module_versions import (LIVE_VERSION_WINDOW, RegisteredVersion,
+                                      compared_version, live_versions,
+                                      record_live_version, version_answer,
+                                      version_live)
 from app.services.health.snapshots import registration_restarted
 from app.services.integration_versions import version_change
 

@@ -9,21 +9,16 @@ import uuid
 from types import SimpleNamespace
 from typing import Any, cast
 
-import pytest
-
 import app.api.v1.helpers as api_helpers
 import app.core.database as database
+import pytest
 from app.services.builtin_tools.agent_builder import (
-    GET_ASSIGNMENT_SECTIONS,
-    parse_get_assignment_sections,
-)
+    GET_ASSIGNMENT_SECTIONS, parse_get_assignment_sections)
 from app.tools.base import ToolCall
-from tests.test_agent_builder_tool import (
-    _DedicatedAssignmentSession,
-    _DedicatedToolSession,
-    _SharedSession,
-    build_agent_builder_tool,
-)
+from tests.test_agent_builder_tool import (_DedicatedAssignmentSession,
+                                           _DedicatedToolSession,
+                                           _SharedSession,
+                                           build_agent_builder_tool)
 
 _GATE = "Is this a pull request event? Answer YES or NO only."
 _ACTION = "ACTION:" + ("x" * 600)

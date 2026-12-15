@@ -55,11 +55,8 @@ from unittest.mock import patch
 
 import httpx
 import pytest
-
-from app.integrations.providers.notion import (
-    _RESOLUTION_FAILED_SENTINEL,
-    build_tools,
-)
+from app.integrations.providers.notion import (_RESOLUTION_FAILED_SENTINEL,
+                                               build_tools)
 from app.services.integration_tools import _SafeIntegrationExecutor
 
 # ── Shared constants ──────────────────────────────────────────────────────────
@@ -415,10 +412,20 @@ async def test_query_notion_database_retries_once_on_stale_post_404():
         if method == "post" and f"/data_sources/{_FRESH_DS_ID}/query" in url:
             post_calls.append(url)
             # Retry succeeds
-            return _ok({"object": "list", "results": [
-                {"id": "page-id-1", "object": "page", "url": "https://notion.so/page1",
-                 "properties": {"Name": {"type": "title", "title": [{"plain_text": "Test"}]}}}
-            ], "has_more": False})
+            return _ok(
+                {
+                    "object": "list",
+                    "results": [
+                        {
+                            "id": "page-id-1",
+                            "object": "page",
+                            "url": "https://notion.so/page1",
+                            "properties": {"Name": {"type": "title", "title": [{"plain_text": "Test"}]}},
+                        }
+                    ],
+                    "has_more": False,
+                }
+            )
         if method == "get" and "/pages/page-id-1" in url:
             # Auto-expansion metadata fetch — non-database parent skips
             # the relation-resolution path.

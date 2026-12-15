@@ -5,11 +5,13 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-
 from app.agents.builtin_agents import BUILTIN_AGENTS
 from app.agents.builtin_fleets import BUILTIN_FLEETS
-from app.services.builtin_tool_wiring import builtin_wiring_keys, seed_selection, sub_suite_functions
-from app.services.fleets import ORCHESTRATOR_PROGRAM_FUNCTIONS, grant_program_status
+from app.services.builtin_tool_wiring import (builtin_wiring_keys,
+                                              seed_selection,
+                                              sub_suite_functions)
+from app.services.fleets import (ORCHESTRATOR_PROGRAM_FUNCTIONS,
+                                 grant_program_status)
 
 PROGRAMS = set(ORCHESTRATOR_PROGRAM_FUNCTIONS)
 

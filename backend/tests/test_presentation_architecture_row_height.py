@@ -13,7 +13,8 @@ from __future__ import annotations
 from pathlib import Path
 
 from app.services import presentation_export
-from app.services.presentation_layout import ARCH_ROW_SPREAD_PX, findings_from_observations
+from app.services.presentation_layout import (ARCH_ROW_SPREAD_PX,
+                                              findings_from_observations)
 
 FRONTEND = Path(__file__).resolve().parents[2] / "frontend" / "src" / "components" / "presentation"
 
@@ -55,7 +56,13 @@ def test_a_row_within_the_tolerance_says_nothing():
 
 def test_a_row_mixing_unsized_logos_and_icon_tiles_names_logo_height_as_the_remedy():
     observation = {
-        "kind": "arch_row", "architecture": 1, "row": 1, "amount": 8, "cards": 5, "unsized": 3, "tiles": 2,
+        "kind": "arch_row",
+        "architecture": 1,
+        "row": 1,
+        "amount": 8,
+        "cards": 5,
+        "unsized": 3,
+        "tiles": 2,
     }
     (finding,) = findings_from_observations(_slide([observation]), _deck())
     assert "Set logo_height on its 3 logo cards" in finding.message

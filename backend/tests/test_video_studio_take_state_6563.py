@@ -24,14 +24,13 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import pytest
-from PIL import Image
-
 from app.api.v1.schemas.browser_profiles import BrowserProfileWrite
 from app.models.video_studio import JOB_FAILED, JOB_READY, VideoTake
 from app.services.browser_profiles import profiles
 from app.services.builtin_tools import video_studio as tool
 from app.services.video_studio import capture, capture_rate, spec, take_state
 from app.tools.base import ToolCall
+from PIL import Image
 
 GRAPH = "https://app.example.test/reports/7/graph"
 RADIAL = f"{GRAPH}?layoutMode=radial&layoutCentreId=19423125"
@@ -47,7 +46,9 @@ def _take_script(**fields) -> spec.TakeScript:
 def test_a_take_resets_its_page_state_by_default_and_a_goto_may_reset_its_page():
     script = _take_script()
     assert script.reset_state is True and spec.page_reset(script.reset_state) == spec.PageReset()
-    assert spec.PageReset() == spec.PageReset(url_query=True, local_storage=True, session_storage=True, indexed_db=False)
+    assert spec.PageReset() == spec.PageReset(
+        url_query=True, local_storage=True, session_storage=True, indexed_db=False
+    )
     assert script.fps_fallback == "refuse"
 
     parts = spec.page_reset(_take_script(reset_state={"local_storage": False}).reset_state)
@@ -78,8 +79,13 @@ def test_a_profile_declares_the_storage_keys_its_session_lives_in():
     with pytest.raises(profiles.ProfileError, match="at most 30 keys"):
         profiles.clean_login_config({"keep_storage_keys": [f"k{i}" for i in range(31)]})
     # The REST body takes the list beside the selectors.
-    body = BrowserProfileWrite(name="Demo", start_url=GRAPH, login_config={"keep_storage_keys": ["auth"], "signed_in_selector": "#app"})
-    assert profiles.clean_login_config(body.login_config) == {"keep_storage_keys": ["auth"], "signed_in_selector": "#app"}
+    body = BrowserProfileWrite(
+        name="Demo", start_url=GRAPH, login_config={"keep_storage_keys": ["auth"], "signed_in_selector": "#app"}
+    )
+    assert profiles.clean_login_config(body.login_config) == {
+        "keep_storage_keys": ["auth"],
+        "signed_in_selector": "#app",
+    }
 
     snap = profiles.ProfileSnapshot(id="p", name="Demo", start_url=GRAPH, login_url=None, login_config=cleaned)
     assert snap.keep_storage_keys == ("auth", "msal.token")
@@ -140,12 +146,20 @@ def test_a_missed_step_says_the_page_state_it_missed_its_element_in():
     )
     same = take_state.missed_words(take_state.PageState(GRAPH, "", "role button", 1), earlier)
     assert same.endswith(
-        "found on take t-1 (\"Radial take\") at this same URL: the page is in another state (its storage, or the "
+        'found on take t-1 ("Radial take") at this same URL: the page is in another state (its storage, or the '
         "application's own data)"
     )
-    assert take_state.PageState(GRAPH, "", "selector", 2, 0).words().endswith("where 2 elements match its selector (none of them shown)")
+    assert (
+        take_state.PageState(GRAPH, "", "selector", 2, 0)
+        .words()
+        .endswith("where 2 elements match its selector (none of them shown)")
+    )
     assert take_state.PageState(GRAPH, "", "text", 0, 0).words().endswith("where nothing matches its text")
-    assert state.as_dict() == {"url": RADIAL, "title": "Akira - Knowledge", "candidates": {"of": "role button", "count": 4}}
+    assert state.as_dict() == {
+        "url": RADIAL,
+        "title": "Akira - Knowledge",
+        "candidates": {"of": "role button", "count": 4},
+    }
     assert take_state.missed_words(None, earlier) == ""
 
 
@@ -167,7 +181,9 @@ def test_the_action_log_s_first_line_says_what_the_take_opened_on():
         "untouched; start_url opened as given"
     )
     assert take_state.added_query(GRAPH, RADIAL) == [["layoutMode", "radial"], ["layoutCentreId", "19423125"]]
-    kept_query = take_state.opened_words({**opened, "url": RADIAL, "added_query": take_state.added_query(GRAPH, RADIAL)})
+    kept_query = take_state.opened_words(
+        {**opened, "url": RADIAL, "added_query": take_state.added_query(GRAPH, RADIAL)}
+    )
     assert kept_query.endswith(
         "; the page wrote layoutMode=radial, layoutCentreId=19423125 into its address itself (a state its storage reset "
         "does not reach)"
@@ -209,12 +225,20 @@ async def test_the_take_s_answer_opens_its_action_log_on_the_page_state_it_opene
         pixel_ratio=1.0,
         fps=60,
         captured_frames=120,
-        events=[{"step": 0, "action": "click", "label": "Layered layout", "t0": 0.5, "ta": 1.0, "t1": 1.1, "url": GRAPH}],
+        events=[
+            {"step": 0, "action": "click", "label": "Layered layout", "t0": 0.5, "ta": 1.0, "t1": 1.1, "url": GRAPH}
+        ],
         script={"steps": [{"action": "click", "role": "button", "name": "Layered layout"}], "pixel_ratio": 1},
-        capture={"opened": {"asked": GRAPH, "carried": True, "url": GRAPH, "reset": {"url_query": True}, "cleared": cleared}},
+        capture={
+            "opened": {"asked": GRAPH, "carried": True, "url": GRAPH, "reset": {"url_query": True}, "cleared": cleared}
+        },
     )
     answer = await _executor(monkeypatch, take).execute_tool(
-        ToolCall(id="c1", name="get_video_recording", arguments={"recording_id": str(take.id), "include_contact_sheet": False})
+        ToolCall(
+            id="c1",
+            name="get_video_recording",
+            arguments={"recording_id": str(take.id), "include_contact_sheet": False},
+        )
     )
     log = answer.content.split("Action log (use at_step in overlays and highlights):\n", 1)[1].splitlines()
     # A take recorded before its build was kept says so last (#11407).
@@ -227,7 +251,11 @@ async def test_the_take_s_answer_opens_its_action_log_on_the_page_state_it_opene
     # A take a step failed says the page state it opened in too.
     take.status, take.error = JOB_FAILED, "Step 0 (click Layered layout) failed: Timeout 15000ms exceeded."
     failed = await _executor(monkeypatch, take).execute_tool(
-        ToolCall(id="c2", name="get_video_recording", arguments={"recording_id": str(take.id), "include_contact_sheet": False})
+        ToolCall(
+            id="c2",
+            name="get_video_recording",
+            arguments={"recording_id": str(take.id), "include_contact_sheet": False},
+        )
     )
     assert not failed.is_error and f"\nIt opened on {GRAPH} - page state reset before step 0" in failed.content
 
@@ -298,7 +326,9 @@ def fresh_table(monkeypatch):
 
 
 def _named_width(refusal: str) -> int:
-    match = re.search(r"is a (\d+)x(\d+) window at pixel ratio 1\.5 \((\d+)x(\d+) painted, (\d+) fps measured\)", refusal)
+    match = re.search(
+        r"is a (\d+)x(\d+) window at pixel ratio 1\.5 \((\d+)x(\d+) painted, (\d+) fps measured\)", refusal
+    )
     assert match, refusal
     return int(match[1])
 
@@ -308,7 +338,9 @@ async def test_a_refused_60_fps_take_names_the_largest_size_measured_sustaining_
     planned = await capture_rate.choose(_sixty(), (1600, 900), 1.5, _throttled(calls), shape=(2, 4096))
 
     assert planned.refused is not None and planned.window is None
-    assert planned.refused.startswith("Refused before recording: this worker captures 2400x1350 frames at 50 fps, under the take's 60 fps")
+    assert planned.refused.startswith(
+        "Refused before recording: this worker captures 2400x1350 frames at 50 fps, under the take's 60 fps"
+    )
     # The largest window at pixel ratio 1.5 that measures 60 fps: 1460.6 CSS px wide.
     largest = 2400 * math.sqrt(THROTTLED_FPS / 60) / 1.5
     named = _named_width(planned.refused)
@@ -348,13 +380,17 @@ async def test_fps_fallback_records_at_the_size_or_the_rate_it_names():
     sized = await capture_rate.choose(_sixty(fps_fallback="size"), (1600, 900), 1.5, _throttled(), shape=(2, 0))
     assert sized.refused is None and sized.window is not None and sized.pixel_ratio == 1.5
     assert 0.9 * 1460.6 <= sized.window[0] <= 1460.6 and sized.window[1] == round(sized.window[0] * 900 / 1600)
-    assert sized.ratio == pytest.approx(1.5) and sized.fallback.startswith(f"recorded at a {sized.window[0]}x{sized.window[1]} window")
+    assert sized.ratio == pytest.approx(1.5) and sized.fallback.startswith(
+        f"recorded at a {sized.window[0]}x{sized.window[1]} window"
+    )
     assert "(fps_fallback size: 2400x1350 captured at 50 fps)" in sized.fallback
     assert sized.record()["fallback"] == sized.fallback
 
     slower = await capture_rate.choose(_sixty(fps_fallback="fps"), (1600, 900), 1.5, _throttled(), shape=(2, 0))
     assert slower.refused is None and slower.fps == 30 and slower.window is None and slower.pixel_ratio == 1.5
-    assert slower.fallback == "recorded at fps 30 at its own size (50 fps measured there) (fps_fallback fps: under 60 fps)"
+    assert (
+        slower.fallback == "recorded at fps 30 at its own size (50 fps measured there) (fps_fallback fps: under 60 fps)"
+    )
 
 
 async def test_a_size_named_is_one_that_works_or_none_is():
@@ -363,7 +399,9 @@ async def test_a_size_named_is_one_that_works_or_none_is():
 
     planned = await capture_rate.choose(_sixty(fps_fallback="size"), (1600, 900), 1.5, slow, shape=(1, 0))
     assert planned.refused is not None and planned.window is None
-    assert "no window a recording takes sustains 60 fps on this worker (1 CPU), even at pixel ratio 1" in planned.refused
+    assert (
+        "no window a recording takes sustains 60 fps on this worker (1 CPU), even at pixel ratio 1" in planned.refused
+    )
     assert "fps 30 at the requested size would not hold either (20 fps measured there)" in planned.refused
     assert "fps_fallback" not in planned.refused
 
@@ -387,4 +425,7 @@ async def test_a_size_named_is_one_that_works_or_none_is():
 
     unmeasured = await capture_rate.choose(_sixty(fps_fallback="size"), (1600, 900), 1.5, own_size_only, shape=(5, 0))
     assert unmeasured.refused is not None and unmeasured.window is None
-    assert "the smaller sizes could not be measured on this worker (5 CPUs): the warm-up browser closed" in unmeasured.refused
+    assert (
+        "the smaller sizes could not be measured on this worker (5 CPUs): the warm-up browser closed"
+        in unmeasured.refused
+    )

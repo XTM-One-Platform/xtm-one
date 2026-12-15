@@ -72,11 +72,10 @@ from dataclasses import field as dc_field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func, or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
+from sqlalchemy import func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -192,6 +191,7 @@ def executor_mode(executors: Any, *, limit: datetime) -> ExecutorMode:
     if agent_active or not others:
         return ExecutorMode()
     return ExecutorMode(agent_in_use=False, executors=tuple(dict.fromkeys(others)))
+
 
 #: #4381: the verdicts a fact read from the subject's own source proves (inventory record, sensor or agent
 #: record, the profile's declared and excluded hosts, the latest committed pass). A case whose every member
@@ -782,7 +782,8 @@ def decide_member(
         return Verdict(True, NO_RULE)
     if signal.trigger_path == "blind_spot":
         evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
-        from app.services.ctem_signal_sources import signal_provider_named_as_inventory_gap
+        from app.services.ctem_signal_sources import \
+            signal_provider_named_as_inventory_gap
 
         # A member read without its subject (a projection, a stub) holds no provider to name.
         named = signal_provider_named_as_inventory_gap(signal.trigger_path, getattr(signal, "subject_ref", None))
@@ -1041,8 +1042,11 @@ async def _drift_context(db: AsyncSession, organization_id: uuid.UUID, profile: 
 
 async def _coverage_context(db: AsyncSession, organization_id: uuid.UUID, signals: list[Any]) -> CoverageContext | None:
     """The ``blind_spot`` rule's reads (#4216), or ``None`` when the inventory is unreadable (every gap holds)."""
-    from app.models.organization_asset_record import OrganizationAssetRecord as Rec
-    from app.services.ctem_sensor_coverage import EDR_SOURCES, latest_activity, sensor_activity
+    from app.models.organization_asset_record import \
+        OrganizationAssetRecord as Rec
+    from app.services.ctem_sensor_coverage import (EDR_SOURCES,
+                                                   latest_activity,
+                                                   sensor_activity)
     from app.services.inventory.rows import name_key
 
     devices: set[str] = set()
@@ -1175,7 +1179,8 @@ async def _device_seen(
     """#4803: the latest sighting per inventory source of every device a gap names (every source, the
     device-management and other inventory records included), keyed by ``asset:<id>``, ``record:<id>`` and
     host name key, so the rule tells a device offline everywhere from a sensor dead on a living device."""
-    from app.models.organization_asset_record import OrganizationAssetRecord as Rec
+    from app.models.organization_asset_record import \
+        OrganizationAssetRecord as Rec
     from app.services.inventory.rows import name_key
 
     by_key: dict[str, dict[str, datetime | None]] = defaultdict(dict)
@@ -1346,7 +1351,8 @@ async def _edr_by_host(
     db: AsyncSession, organization_id: uuid.UUID, hosts: set[str], agents: dict[str, Any]
 ) -> dict[str, datetime | None]:
     """Host name key -> latest ``last_seen_at`` of an EDR record of that host (#4391)."""
-    from app.models.organization_asset_record import OrganizationAssetRecord as Rec
+    from app.models.organization_asset_record import \
+        OrganizationAssetRecord as Rec
     from app.services.ctem_sensor_coverage import EDR_SOURCES
     from app.services.inventory.rows import name_key
 
@@ -1380,7 +1386,8 @@ async def _refile_for_executor(
     """
     from app.services import ctem_case_loop as loop
     from app.services import ctem_cases as rules
-    from app.services.ctem_decision_executor import flag_agent_decisions, refile_reason
+    from app.services.ctem_decision_executor import (flag_agent_decisions,
+                                                     refile_reason)
 
     flagged = await flag_agent_decisions(db, case, executors=mode.executors, now=now)
     if not flagged:
@@ -1762,7 +1769,14 @@ async def daily_blind_spot_pass(
             pending = out.pop("pending", None)
             if pending is not None:
                 await loop.publish_pending(pending)
-            for name in ("cases_read", "closed", "kept_open", "close_proposed", "closed_through_held_gate", "gates_cancelled"):
+            for name in (
+                "cases_read",
+                "closed",
+                "kept_open",
+                "close_proposed",
+                "closed_through_held_gate",
+                "gates_cancelled",
+            ):
                 totals[name] += int(out.get(name) or 0)
             by_reason.update(out.get("by_reason") or {})
             kept_by_reason.update(out.get("kept_open_by_reason") or {})

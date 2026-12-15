@@ -9,7 +9,8 @@ link names, and keeps every other link.
 
 from __future__ import annotations
 
-from app.services.decision_ask import drop_links_shadowed_by_drafts, normalize_ask
+from app.services.decision_ask import (drop_links_shadowed_by_drafts,
+                                       normalize_ask)
 
 CTI = "https://cti.example.test"
 DRAFT = f"{CTI}/dashboard/data/import/draft/0f1e2d3c-4b5a-4968-8776-5a4b3c2d1e0f"

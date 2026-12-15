@@ -16,15 +16,10 @@ import re
 import zlib
 
 import pytest
-
 from app.services import pdf_shading
-from app.services.pdf_shading import (
-    CalculatorError,
-    evaluate_calculator,
-    linear_pieces,
-    make_shadings_viewer_safe,
-    parse_calculator,
-)
+from app.services.pdf_shading import (CalculatorError, evaluate_calculator,
+                                      linear_pieces, make_shadings_viewer_safe,
+                                      parse_calculator)
 
 #: The hero's linear wash: x alone, two stops then the end colour, alpha last.
 AXIAL = b"""{pop
@@ -116,15 +111,9 @@ def _soft_masked_pdf() -> bytes:
     function is the only FunctionType 4 of the file (issue #10748).
     """
     from pypdf import PdfWriter
-    from pypdf.generic import (
-        ArrayObject,
-        BooleanObject,
-        DecodedStreamObject,
-        DictionaryObject,
-        FloatObject,
-        NameObject,
-        NumberObject,
-    )
+    from pypdf.generic import (ArrayObject, BooleanObject, DecodedStreamObject,
+                               DictionaryObject, FloatObject, NameObject,
+                               NumberObject)
 
     writer = PdfWriter()
     page = writer.add_blank_page(100, 100)
@@ -201,7 +190,8 @@ def test_a_soft_mask_transfer_function_is_rewritten_and_paints_the_same():
 
 
 def test_a_stepped_transfer_function_becomes_a_stitching_of_linear_pieces():
-    from pypdf.generic import ArrayObject, DecodedStreamObject, NameObject, NumberObject
+    from pypdf.generic import (ArrayObject, DecodedStreamObject, NameObject,
+                               NumberObject)
 
     function = DecodedStreamObject()
     function.set_data(b"{dup .5 lt {2 mul} {pop 1} ifelse}")

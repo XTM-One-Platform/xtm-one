@@ -30,13 +30,10 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.core.utils import format_exception_message
-from app.services.inventory.connectors.microsoft import (
-    REASON_NO_TOKEN,
-    REASON_NOT_CONNECTED,
-    EndpointRead,
-    _text,
-    has_credential,
-)
+from app.services.inventory.connectors.microsoft import (REASON_NO_TOKEN,
+                                                         REASON_NOT_CONNECTED,
+                                                         EndpointRead, _text,
+                                                         has_credential)
 
 logger = logging.getLogger(__name__)
 
@@ -266,8 +263,10 @@ async def _collection(
 def _client_get_page(token: str) -> GetPage:
     """The one GET of the agent tools' Okta client: the org URL, the SSWS header, retries on 5xx."""
     from app.core.egress import egress_client
-    from app.integrations.http import TRANSIENT_RETRY_STATUSES, parse_compound_token, safe_request
-    from app.integrations.providers.okta import build_okta_headers, next_cursor, okta_org_url
+    from app.integrations.http import (TRANSIENT_RETRY_STATUSES,
+                                       parse_compound_token, safe_request)
+    from app.integrations.providers.okta import (build_okta_headers,
+                                                 next_cursor, okta_org_url)
 
     base_url, api_token = parse_compound_token(token or "", 2, greedy_last=True)
     api_base = f"{okta_org_url(base_url or '')}/api/v1"

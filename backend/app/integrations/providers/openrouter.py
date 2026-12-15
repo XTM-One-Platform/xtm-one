@@ -44,7 +44,6 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 import httpx
-
 from app.core.egress import egress_client
 from app.integrations.http import PLATFORM_USER_AGENT
 
@@ -351,9 +350,7 @@ async def get_key_info(api_key: str) -> dict[str, Any]:
 
 async def get_credits(management_key: str) -> dict[str, Any]:
     """``GET /credits`` (management key): credits bought and used, all keys together."""
-    payload = await request(
-        "GET", "/credits", key=management_key, action="read credits", management=True
-    )
+    payload = await request("GET", "/credits", key=management_key, action="read credits", management=True)
     data = _data(payload, "credits")
     if not isinstance(data, dict):
         raise _error("invalid_response", "credits: not an object")
@@ -401,8 +398,12 @@ async def get_activity(
             raise ValueError("api_key_hash must be a key hash")
         params["api_key_hash"] = api_key_hash
     payload = await request(
-        "GET", "/activity", key=management_key, action="read activity",
-        params=params or None, management=True,
+        "GET",
+        "/activity",
+        key=management_key,
+        action="read activity",
+        params=params or None,
+        management=True,
     )
     rows = _data(payload, "activity")
     if not isinstance(rows, list):
@@ -514,9 +515,7 @@ def normalize_endpoint(endpoint: Any) -> dict[str, Any] | None:
         return None
     pricing = endpoint.get("pricing") if isinstance(endpoint.get("pricing"), dict) else {}
     latency = endpoint.get("latency_last_30m") if isinstance(endpoint.get("latency_last_30m"), dict) else {}
-    throughput = (
-        endpoint.get("throughput_last_30m") if isinstance(endpoint.get("throughput_last_30m"), dict) else {}
-    )
+    throughput = endpoint.get("throughput_last_30m") if isinstance(endpoint.get("throughput_last_30m"), dict) else {}
     return {
         "provider_name": _str(endpoint.get("provider_name"), 120) or "",
         "tag": _str(endpoint.get("tag"), 120),
@@ -544,9 +543,7 @@ async def list_model_endpoints(api_key: str | None, model_id: str) -> list[dict[
         raise ValueError("not an OpenRouter model id")
     # The endpoints route takes the model without its variant suffix.
     author, slug = model_id.split(":", 1)[0].split("/", 1)
-    payload = await request(
-        "GET", f"/models/{author}/{slug}/endpoints", key=api_key, action="list model endpoints"
-    )
+    payload = await request("GET", f"/models/{author}/{slug}/endpoints", key=api_key, action="list model endpoints")
     data = _data(payload, "endpoints")
     endpoints = data.get("endpoints") if isinstance(data, dict) else None
     if not isinstance(endpoints, list):
@@ -596,9 +593,12 @@ async def list_api_keys(management_key: str, *, include_disabled: bool = True) -
     async with egress_client(timeout=_TIMEOUT, follow_redirects=False) as client:
         for page in range(_MAX_KEY_PAGES):
             payload = await request(
-                "GET", "/keys", key=management_key, action="list API keys", management=True,
-                params={"include_disabled": "true" if include_disabled else "false",
-                        "offset": page * _KEYS_PAGE_SIZE},
+                "GET",
+                "/keys",
+                key=management_key,
+                action="list API keys",
+                management=True,
+                params={"include_disabled": "true" if include_disabled else "false", "offset": page * _KEYS_PAGE_SIZE},
                 client=client,
             )
             rows = _data(payload, "keys")
@@ -613,8 +613,12 @@ async def list_api_keys(management_key: str, *, include_disabled: bool = True) -
 async def create_api_key(management_key: str, body: dict[str, Any]) -> tuple[dict[str, Any], str]:
     """Create a key; returns it and its secret, which OpenRouter shows only once."""
     payload = await request(
-        "POST", "/keys", key=management_key, action="create an API key",
-        json_body=body, management=True,
+        "POST",
+        "/keys",
+        key=management_key,
+        action="create an API key",
+        json_body=body,
+        management=True,
     )
     created = normalize_api_key(_data(payload, "key"))
     secret = payload.get("key") if isinstance(payload, dict) else None
@@ -627,8 +631,12 @@ async def update_api_key(management_key: str, hash_: str, body: dict[str, Any]) 
     if not KEY_HASH_RE.fullmatch(hash_):
         raise ValueError("not a key hash")
     payload = await request(
-        "PATCH", f"/keys/{hash_}", key=management_key, action="update an API key",
-        json_body=body, management=True,
+        "PATCH",
+        f"/keys/{hash_}",
+        key=management_key,
+        action="update an API key",
+        json_body=body,
+        management=True,
     )
     updated = normalize_api_key(_data(payload, "key"))
     if updated is None:
@@ -639,8 +647,6 @@ async def update_api_key(management_key: str, hash_: str, body: dict[str, Any]) 
 async def delete_api_key(management_key: str, hash_: str) -> None:
     if not KEY_HASH_RE.fullmatch(hash_):
         raise ValueError("not a key hash")
-    payload = await request(
-        "DELETE", f"/keys/{hash_}", key=management_key, action="delete an API key", management=True
-    )
+    payload = await request("DELETE", f"/keys/{hash_}", key=management_key, action="delete an API key", management=True)
     if not isinstance(payload, dict) or payload.get("deleted") is not True:
         raise _error("invalid_response", "delete key: not confirmed")

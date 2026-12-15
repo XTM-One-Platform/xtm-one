@@ -16,20 +16,14 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-
 from app.api.v1 import mcp_platform
 from app.api.v1.mcp_platform import MCP_TOOL_ALLOW_LISTS
 from app.integrations.providers import openaev, opencrq, opencti
 from app.services.integration_tools import _suffix_instance_tools
 from app.services.mcp_tool_metadata import tools_to_mcp
-from app.tools.base import (
-    CallableToolExecutor,
-    ScopedToolExecutor,
-    ToolCall,
-    ToolDefinition,
-    fit_descriptions_to_surface,
-    offering_tools,
-)
+from app.tools.base import (CallableToolExecutor, ScopedToolExecutor, ToolCall,
+                            ToolDefinition, fit_descriptions_to_surface,
+                            offering_tools)
 from tests.integration_file_fakes import fake_api
 
 _BASE = "https://octi.example.com"
@@ -88,9 +82,7 @@ def test_a_surface_offering_the_file_tool_under_another_name_is_not_pointed_at_i
     defs, _ = _opencti()
     container = next(d for d in defs if d.name == _CONTAINER)
     renamed = ToolDefinition(name=f"{_DOWNLOAD}__prod", description="Download.")
-    (fitted,) = [
-        d for d in fit_descriptions_to_surface([container, renamed]) if d.name == _CONTAINER
-    ]
+    (fitted,) = [d for d in fit_descriptions_to_surface([container, renamed]) if d.name == _CONTAINER]
     assert _DOWNLOAD not in fitted.description
 
 
@@ -107,9 +99,7 @@ def test_an_instance_suffixed_tool_keeps_its_label_on_its_surface_description():
     )
     container = next(d for d in suffixed if d.base_name == _CONTAINER)
     assert container.description.startswith("[Prod] ")
-    (fitted,) = [
-        d for d in fit_descriptions_to_surface(suffixed) if d.base_name == _CONTAINER
-    ]
+    (fitted,) = [d for d in fit_descriptions_to_surface(suffixed) if d.base_name == _CONTAINER]
     assert fitted.description.startswith("[Prod] ")
     # The surface offers ``download_opencti_file__<slug>``, never the bare name.
     assert _DOWNLOAD not in fitted.description
@@ -131,9 +121,7 @@ def test_no_mcp_listed_description_names_a_tool_the_server_does_not_serve(provid
     hidden = {d.name for d in defs} - allow
     served = [d for d in defs if d.name in allow]
     named = {
-        tool["name"]: sorted(
-            name for name in hidden if re.search(rf"\b{re.escape(name)}\b", tool["description"])
-        )
+        tool["name"]: sorted(name for name in hidden if re.search(rf"\b{re.escape(name)}\b", tool["description"]))
         for tool in tools_to_mcp(served)
     }
     assert {name: found for name, found in named.items() if found} == {}
@@ -172,9 +160,7 @@ def _report_with_a_file(request: httpx.Request) -> httpx.Response:
 
 async def _container_text(executor: CallableToolExecutor) -> str:
     with fake_api(_report_with_a_file):
-        result = await executor.execute_tool(
-            ToolCall(id="c1", name=_CONTAINER, arguments={"container_id": "r1"})
-        )
+        result = await executor.execute_tool(ToolCall(id="c1", name=_CONTAINER, arguments={"container_id": "r1"}))
     assert not result.is_error, result.content
     return result.content
 

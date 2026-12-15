@@ -30,23 +30,24 @@ import logging
 import uuid
 from typing import TYPE_CHECKING
 
-from sqlalchemy import select
-
 from app.api.v1.helpers import writable_agent_error
 from app.models.agent import Agent
-from app.models.improvement_proposal import STATUS_WATCHING, TARGET_AGENT, TYPE_PERSONA, ImprovementProposal
+from app.models.improvement_proposal import (STATUS_WATCHING, TARGET_AGENT,
+                                             TYPE_PERSONA, ImprovementProposal)
 from app.models.user import User
 from app.services.audit import log_audit, log_system_audit
 from app.services.improvement_proposals.candidate import queue_candidate
-from app.services.improvement_proposals.lifecycle import ProposalError, ProposalSpec, existing_user_id
-from app.services.improvement_proposals.registry import Applied, TargetInfo, locked, register_proposal_type
-from app.services.persona_improvement import (
-    CANDIDATE_TRIGGER_REASON,
-    MAX_PERSONA_CHARS,
-    SYSTEM_ACTOR,
-    rewrite_length_limit,
-)
-from app.services.prompt_versioning import create_agent_persona_version, get_active_agent_persona_version_number
+from app.services.improvement_proposals.lifecycle import (ProposalError,
+                                                          ProposalSpec,
+                                                          existing_user_id)
+from app.services.improvement_proposals.registry import (
+    Applied, TargetInfo, locked, register_proposal_type)
+from app.services.persona_improvement import (CANDIDATE_TRIGGER_REASON,
+                                              MAX_PERSONA_CHARS, SYSTEM_ACTOR,
+                                              rewrite_length_limit)
+from app.services.prompt_versioning import (
+    create_agent_persona_version, get_active_agent_persona_version_number)
+from sqlalchemy import select
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -82,9 +83,7 @@ class PersonaHandler:
             name=target.name, agent_id=target.id, is_company_managed=bool(target.is_company_managed), managed=target
         )
 
-    def manage_error(
-        self, target: Agent, user: User, user_group_ids: list[str] | None, *, action: str
-    ) -> str | None:
+    def manage_error(self, target: Agent, user: User, user_group_ids: list[str] | None, *, action: str) -> str | None:
         return writable_agent_error(target, user, user_group_ids, action=action)
 
     async def validate(self, db: AsyncSession, spec: ProposalSpec, target: Agent) -> None:
@@ -100,17 +99,13 @@ class PersonaHandler:
             return "The persona changed since this rewrite was proposed. Reject it and ask for a new one."
         return None
 
-    async def apply(
-        self, db: AsyncSession, proposal: ImprovementProposal, target: Agent, approver: User
-    ) -> Applied:
+    async def apply(self, db: AsyncSession, proposal: ImprovementProposal, target: Agent, approver: User) -> Applied:
         """The rewrite as a new persona version, and one candidate run of the same
         evaluation on the baseline's model, in the approval's transaction: an
         approval is never committed without the run that judges it. A baseline
         on a sandbox copy (an agent's filing) is matched by a fresh copy of the
         agent, the rewrite in it (``candidate.queue_candidate``)."""
-        queued = await queue_candidate(
-            db, proposal, target, noun="rewrite", trigger_reason=CANDIDATE_TRIGGER_REASON
-        )
+        queued = await queue_candidate(db, proposal, target, noun="rewrite", trigger_reason=CANDIDATE_TRIGGER_REASON)
         target.persona = proposal.proposed_content
         version = await create_agent_persona_version(
             db,
@@ -147,9 +142,7 @@ class PersonaHandler:
         active = await get_active_agent_persona_version_number(db, agent_id=target.id)
         return active == proposal.applied_version_number and (target.persona or "") == proposal.proposed_content
 
-    async def rollback(
-        self, db: AsyncSession, proposal: ImprovementProposal, target: Agent, reason: str
-    ) -> int | None:
+    async def rollback(self, db: AsyncSession, proposal: ImprovementProposal, target: Agent, reason: str) -> int | None:
         target.persona = proposal.base_content or None
         version = await create_agent_persona_version(
             db,
@@ -161,9 +154,7 @@ class PersonaHandler:
             author_id=await existing_user_id(db, proposal.decided_by_user_id),
             commit_message=f"Automatic rollback: {reason[:200]}",
         )
-        anchor = await existing_user_id(
-            db, proposal.decided_by_user_id, target.user_id, proposal.requested_by_user_id
-        )
+        anchor = await existing_user_id(db, proposal.decided_by_user_id, target.user_id, proposal.requested_by_user_id)
         if anchor is None:
             logger.warning("Persona rollback of agent %s has no user left to anchor its audit entry", target.id)
         else:

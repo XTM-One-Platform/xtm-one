@@ -471,7 +471,14 @@ async def open_cleared(rb: ProfileBrowser, url: str, reset: StorageReset, *, rel
     with contextlib.suppress(Exception):  # navigating on: read as unknown
         said = await page.evaluate(_CLEARED_JS)
     if not isinstance(said, dict):
-        return {"origin": origin, "local_storage": [], "session_storage": [], "indexed_db": [], "kept": [], "unread": True}
+        return {
+            "origin": origin,
+            "local_storage": [],
+            "session_storage": [],
+            "indexed_db": [],
+            "kept": [],
+            "unread": True,
+        }
     return {
         "origin": origin,
         "local_storage": [str(key) for key in said.get("local") or []],
@@ -531,7 +538,9 @@ class ProfileBrowser:
     @asynccontextmanager
     async def fresh_page(self, storage_state: dict | None = None) -> AsyncIterator[Any]:
         """A page in a new context of this browser, holding *storage_state* (or nothing), under the same policy."""
-        context, _restore = await _new_context(self.browser, self.policy, storage_state=storage_state, **self.context_options)
+        context, _restore = await _new_context(
+            self.browser, self.policy, storage_state=storage_state, **self.context_options
+        )
         try:
             page = await context.new_page()
             page.set_default_timeout(ACTION_TIMEOUT_MS)
@@ -610,9 +619,8 @@ async def profile_browser(
     """A launched profile browser and its one page, closed on exit whatever happened; *extra_args* join its launch flags
     (a recording's GL backend, ``capture_rate.gl_backend``) and *env*, when given, is its environment
     (``capture_rate.launch_env``)."""
-    from playwright.async_api import async_playwright
-
     from app.services.browser_tool import RedirectGuard
+    from playwright.async_api import async_playwright
 
     async def _validate(url: str) -> str:
         return await check_target(url, policy)

@@ -10,12 +10,14 @@ script gets the notices' ``data-notice-variant`` selectors in ``hide``.
 from __future__ import annotations
 
 from app.services.browser_profiles.browser import browser_options
-from app.services.browser_profiles.profiles import clean_browser_options, updated_browser_options
+from app.services.browser_profiles.profiles import (clean_browser_options,
+                                                    updated_browser_options)
 from app.services.video_studio import app_notices, timeline
 from app.services.video_studio.capture import _page_css
 from app.services.video_studio.quality import ContentFacts, content_findings
 from app.services.video_studio.render_checks import BLOCKING_SEVERITIES
-from app.services.video_studio.spec import TakeScript, authored_spec, parse_video_spec
+from app.services.video_studio.spec import (TakeScript, authored_spec,
+                                            parse_video_spec)
 
 TAKE = "85171df7-0000-0000-0000-000000003391"
 NOTICE = [{"variant": "warning", "x": 24.0, "y": 80.0, "w": 1200.0, "h": 56.0}]

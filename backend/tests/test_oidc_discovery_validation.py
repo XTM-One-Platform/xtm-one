@@ -9,10 +9,9 @@ from __future__ import annotations
 import logging
 from types import SimpleNamespace
 
+import app.core.sso_helpers as helpers
 import httpx
 import pytest
-
-import app.core.sso_helpers as helpers
 from app.api import auth_sso
 from app.core.config import settings
 
@@ -113,17 +112,13 @@ UNUSABLE = [
     pytest.param(_reply(429), FAILED, id="rate-limited"),
     pytest.param(_reply(408), FAILED, id="request-timeout"),
     pytest.param(_raises(httpx.ConnectError("refused")), FAILED, id="unreachable"),
-    pytest.param(
-        _raises(httpx.RemoteProtocolError("reset")), FAILED, id="connection-reset"
-    ),
+    pytest.param(_raises(httpx.RemoteProtocolError("reset")), FAILED, id="connection-reset"),
     pytest.param(_raises(httpx.ReadTimeout("slow")), FAILED, id="timeout"),
 ]
 
 
 @pytest.mark.parametrize(("handler", "location"), UNUSABLE)
-async def test_login_redirects_when_the_document_is_unusable(
-    monkeypatch, handler, location
-):
+async def test_login_redirects_when_the_document_is_unusable(monkeypatch, handler, location):
     _stack(monkeypatch, _cfg(), handler)
 
     response = await auth_sso.oidc_login(db=None)
@@ -132,9 +127,7 @@ async def test_login_redirects_when_the_document_is_unusable(
 
 
 @pytest.mark.parametrize(("handler", "location"), UNUSABLE)
-async def test_callback_redirects_when_the_document_is_unusable(
-    monkeypatch, handler, location
-):
+async def test_callback_redirects_when_the_document_is_unusable(monkeypatch, handler, location):
     _stack(monkeypatch, _cfg(), handler)
 
     response = await auth_sso.oidc_callback(request=None, code="x", db=None)
@@ -155,9 +148,7 @@ async def test_login_sends_the_browser_to_the_authorization_endpoint(monkeypatch
     monkeypatch.setattr(
         auth_sso,
         "_oidc_client_from_cfg",
-        lambda cfg: SimpleNamespace(
-            create_authorization_url=lambda endpoint, **kw: (f"{endpoint}?x=1", "s")
-        ),
+        lambda cfg: SimpleNamespace(create_authorization_url=lambda endpoint, **kw: (f"{endpoint}?x=1", "s")),
     )
 
     response = await auth_sso.oidc_login(db=None)
@@ -229,9 +220,7 @@ async def test_the_log_hints_at_the_issuer_root_mistake(monkeypatch, caplog, han
     [_reply(503), _reply(429), _raises(httpx.ConnectError("refused"))],
     ids=["5xx", "rate-limited", "unreachable"],
 )
-async def test_the_log_gives_no_hint_when_the_provider_is_down(
-    monkeypatch, caplog, handler
-):
+async def test_the_log_gives_no_hint_when_the_provider_is_down(monkeypatch, caplog, handler):
     _stack(monkeypatch, _cfg(), handler)
 
     with caplog.at_level(logging.WARNING, logger=auth_sso.logger.name):
@@ -285,9 +274,7 @@ async def test_login_follows_a_redirect_to_the_document(monkeypatch):
     monkeypatch.setattr(
         auth_sso,
         "_oidc_client_from_cfg",
-        lambda cfg: SimpleNamespace(
-            create_authorization_url=lambda endpoint, **kw: (endpoint, "s")
-        ),
+        lambda cfg: SimpleNamespace(create_authorization_url=lambda endpoint, **kw: (endpoint, "s")),
     )
 
     response = await auth_sso.oidc_login(db=None)
@@ -319,17 +306,11 @@ async def test_callback_accepts_a_blank_userinfo_endpoint(monkeypatch):
     assert seen["endpoint"] == DISCOVERY["token_endpoint"]
 
 
-async def test_the_log_names_where_a_redirect_ended_without_its_query(
-    monkeypatch, caplog
-):
+async def test_the_log_names_where_a_redirect_ended_without_its_query(monkeypatch, caplog):
     def _handler(request):
         if request.url.path.endswith("/moved"):
-            return httpx.Response(
-                302, headers={"location": "https://sso.example/login?ticket=SECRET"}
-            )
-        return httpx.Response(
-            200, text="<html>login</html>", headers={"content-type": "text/html"}
-        )
+            return httpx.Response(302, headers={"location": "https://sso.example/login?ticket=SECRET"})
+        return httpx.Response(200, text="<html>login</html>", headers={"content-type": "text/html"})
 
     _stack(monkeypatch, _cfg(url=f"{ISSUER}/moved"), _handler)
 

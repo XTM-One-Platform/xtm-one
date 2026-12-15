@@ -14,9 +14,9 @@ import re
 from pathlib import Path
 
 import pytest
+from app.services.presentation_spec import (FeatureItem, FeatureListBlock,
+                                            ListBlock, ListItem)
 from pydantic import ValidationError
-
-from app.services.presentation_spec import FeatureItem, FeatureListBlock, ListBlock, ListItem
 
 FLAG = "83bb4dbc-0000-4000-8000-000000000001"
 PRESENTATION_CSS = (

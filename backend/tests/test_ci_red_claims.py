@@ -14,7 +14,6 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import ci_red_claims
 from app.services import work_item_pull_requests as wipr
 

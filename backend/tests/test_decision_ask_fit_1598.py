@@ -10,7 +10,8 @@ from __future__ import annotations
 
 from app.services import ctem_remediation_decision as rd
 from app.services import ctem_version_match as matching
-from app.services.decision_ask import CUT_MARK, MAX_CONTEXT_CHARS, MAX_LABEL_CHARS, fit, normalize_ask
+from app.services.decision_ask import (CUT_MARK, MAX_CONTEXT_CHARS,
+                                       MAX_LABEL_CHARS, fit, normalize_ask)
 
 
 def test_a_text_that_fits_is_unchanged() -> None:

@@ -8,25 +8,18 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-
 from app.services.agent_accounts import instructions, pipeline
-from app.services.agent_accounts.conversation import account_brief, message_context
+from app.services.agent_accounts.conversation import (account_brief,
+                                                      message_context)
 from app.services.agent_accounts.events import AccountEvent
 from app.services.agent_accounts.providers import get_provider
-from app.services.agent_accounts.rules import (
-    REASONS,
-    AccountSettings,
-    EventState,
-    RuleError,
-    carries_marker,
-    evaluate,
-    follows_channel_threads,
-    hears_channel_in_full,
-    listening_plan,
-    normalize_rule,
-    normalize_rules,
-    reply_color,
-)
+from app.services.agent_accounts.rules import (REASONS, AccountSettings,
+                                               EventState, RuleError,
+                                               carries_marker, evaluate,
+                                               follows_channel_threads,
+                                               hears_channel_in_full,
+                                               listening_plan, normalize_rule,
+                                               normalize_rules, reply_color)
 from app.services.teams_format import TEAMS_TEXT_COLORS, color_teams_html
 
 NOW = datetime(2026, 12, 8, 12, 0, tzinfo=UTC)  # a Tuesday
@@ -265,8 +258,13 @@ def test_a_forced_destination_takes_the_text_as_it_is():
 
 
 def test_the_brief_says_whose_instruction_it_is_and_where_its_result_goes():
-    common = {"mode": "on_behalf", "platform_label": "Microsoft Teams", "account_name": "Olivia",
-              "conversation_name": None, "instructions": ""}
+    common = {
+        "mode": "on_behalf",
+        "platform_label": "Microsoft Teams",
+        "account_name": "Olivia",
+        "conversation_name": None,
+        "instructions": "",
+    }
     private = account_brief(**common, owner_instruction="owner")
     assert "wrote you an instruction" in private and "Olivia alone, never" in private
     assert "answer the last one" not in private
@@ -298,7 +296,10 @@ def test_every_run_of_text_is_colored_mentions_included():
     colored = color_teams_html(html, "green")
     green = TEAMS_TEXT_COLORS["green"]
     assert colored.count(f'<span style="color:{green}">') == 2
-    assert f'<p><span style="color:{green}"><at id="0">Bob</at> here are the <strong>figures</strong></span></p>' in colored
+    assert (
+        f'<p><span style="color:{green}"><at id="0">Bob</at> here are the <strong>figures</strong></span></p>'
+        in colored
+    )
     assert f'<li><span style="color:{green}">one</span></li>' in colored
 
 
@@ -316,7 +317,7 @@ async def test_the_teams_provider_colors_the_reply_it_posts():
     provider = get_provider("microsoft_teams")
     session = SimpleNamespace(text_color="green", account_external_id="me", delivery={})
     body = await provider._reply_body(session, {"kind": "chat", "chat_id": "c"}, "Here **they** are")
-    assert f'color:{TEAMS_TEXT_COLORS["green"]}' in body["body"]["content"]
+    assert f"color:{TEAMS_TEXT_COLORS['green']}" in body["body"]["content"]
     session.text_color = None
     body = await provider._reply_body(session, {"kind": "chat", "chat_id": "c"}, "Here **they** are")
     assert "color:" not in body["body"]["content"]
@@ -351,7 +352,9 @@ def quiet_state(monkeypatch) -> dict[str, list]:
 
 
 def _account(*rules: dict) -> SimpleNamespace:
-    return SimpleNamespace(id=uuid.uuid4(), provider="microsoft_teams", owner_takeover_minutes=60, rules=rules or (_rule(),))
+    return SimpleNamespace(
+        id=uuid.uuid4(), provider="microsoft_teams", owner_takeover_minutes=60, rules=rules or (_rule(),)
+    )
 
 
 async def test_an_instruction_starts_a_turn_and_is_no_takeover(quiet_state, monkeypatch):
@@ -407,7 +410,10 @@ def test_the_owners_notification_opens_the_results_given_to_them():
     from app.services.notification_feed import _agent_account_route
 
     account_id = str(uuid.uuid4())
-    assert _agent_account_route(account_id, "instruction") == f"/profile/agent-accounts/{account_id}/replies?status=to_owner"
+    assert (
+        _agent_account_route(account_id, "instruction")
+        == f"/profile/agent-accounts/{account_id}/replies?status=to_owner"
+    )
 
 
 async def test_an_instruction_run_again_after_a_platform_stop_is_not_a_duplicate(quiet_state, monkeypatch):

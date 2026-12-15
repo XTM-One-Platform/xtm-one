@@ -106,22 +106,18 @@ from typing import Any
 
 from app.core.config import settings
 from app.core.utils import format_exception_message
-from app.services.video_studio.scroll_pacing import (
-    PROBE_TAIL,
-    canvas_limited,
-    held_back_over,
-    kept_every_drawn,
-    mark_probes,
-    mark_quota,
-    mark_unclassified,
-    page_drawn_rate,
-    page_frame_times,
-    page_limited_fps,
-    page_limited_kept,
-    page_rate,
-    probe_kept,
-    refused_cause,
-)
+from app.services.video_studio.scroll_pacing import (PROBE_TAIL,
+                                                     canvas_limited,
+                                                     held_back_over,
+                                                     kept_every_drawn,
+                                                     mark_probes, mark_quota,
+                                                     mark_unclassified,
+                                                     page_drawn_rate,
+                                                     page_frame_times,
+                                                     page_limited_fps,
+                                                     page_limited_kept,
+                                                     page_rate, probe_kept,
+                                                     refused_cause)
 
 logger = logging.getLogger(__name__)
 
@@ -1167,9 +1163,8 @@ class CaptureFault:
 
 def _alike(a: Path, b: Path) -> bool:
     """Whether two frames are the same picture: one size, :data:`FAULT_ALIKE_SSIM` of structure at least."""
-    from PIL import Image
-
     from app.services.video_studio.frame_qc import ssim
+    from PIL import Image
 
     with Image.open(a) as first, Image.open(b) as second:
         if first.size != second.size:
@@ -2181,7 +2176,8 @@ def refused_spans(
     :func:`scroll_pacing.refused_cause`. Empty where the take keeps."""
     if fallback != "refuse" or ((capture or {}).get("gl") or {}).get("gpu") is not True:
         return []
-    from app.services.video_studio.scroll_pacing import synthesised_transitions, synthesised_words
+    from app.services.video_studio.scroll_pacing import (
+        synthesised_transitions, synthesised_words)
 
     mark_starved_spans(capture, events)
     said: list[tuple[str, str]] = []
@@ -2278,14 +2274,16 @@ class GlBackend:
     def alone_ratio(self) -> float:
         """The pixel ratio its canvases are copied at (``canvas_alone``): ``canvas_alone.ALONE_RATIO`` on software GL,
         ``canvas_alone.GPU_ALONE_RATIO`` on a GPU, where a copy at the take's own ratio held the encoders back."""
-        from app.services.video_studio.canvas_alone import ALONE_RATIO, GPU_ALONE_RATIO
+        from app.services.video_studio.canvas_alone import (ALONE_RATIO,
+                                                            GPU_ALONE_RATIO)
 
         return GPU_ALONE_RATIO if self.gpu else ALONE_RATIO
 
     @property
     def alone_quality(self) -> float:
         """The JPEG quality its canvas copies are encoded at (``canvas_alone``), higher on a GPU."""
-        from app.services.video_studio.canvas_alone import ALONE_QUALITY, GPU_ALONE_QUALITY
+        from app.services.video_studio.canvas_alone import (ALONE_QUALITY,
+                                                            GPU_ALONE_QUALITY)
 
         return GPU_ALONE_QUALITY if self.gpu else ALONE_QUALITY
 
@@ -2294,7 +2292,8 @@ class GlBackend:
         """The threads its pages encode their canvas copies on (``canvas_alone``): more on a GPU, where one thread
         encoding copies at the take's own ratio fell behind a re-layout, as many as the worker's CPUs leave beside
         the page and the screencast (``canvas_alone.gpu_encoders``)."""
-        from app.services.video_studio.canvas_alone import ENCODERS, gpu_encoders
+        from app.services.video_studio.canvas_alone import (ENCODERS,
+                                                            gpu_encoders)
 
         return gpu_encoders() if self.gpu else ENCODERS
 
@@ -2384,10 +2383,10 @@ def launch_env(args: tuple[str, ...]) -> dict[str, str] | None:
 async def _probe(args: tuple[str, ...]) -> dict:
     """:func:`gl_status` of a Chromium launched under *args* (with :func:`launch_env`), once a page of it made a WebGL
     context, with the WebGL renderer that page read (``renderer``, :data:`RENDERER_JS`)."""
-    from playwright.async_api import async_playwright
-
     from app.services.browser_profiles.browser import PROFILE_CHROMIUM_ARGS
-    from app.services.headless_render import RENDER_CHROMIUM_ARGS, RENDER_SERVICE_WORKERS
+    from app.services.headless_render import (RENDER_CHROMIUM_ARGS,
+                                              RENDER_SERVICE_WORKERS)
+    from playwright.async_api import async_playwright
 
     async with async_playwright() as pw:
         browser = await pw.chromium.launch(
@@ -2836,7 +2835,8 @@ def measured_table(shape: tuple[int, int]) -> dict[tuple[int, int], float]:
 
 def narrowest(window: tuple[int, int]) -> int:
     """The narrowest window of *window*'s shape a recording takes: its width and its height within a viewport's."""
-    from app.services.video_studio.spec import MIN_VIEWPORT_HEIGHT, MIN_VIEWPORT_WIDTH
+    from app.services.video_studio.spec import (MIN_VIEWPORT_HEIGHT,
+                                                MIN_VIEWPORT_WIDTH)
 
     return max(MIN_VIEWPORT_WIDTH, math.ceil(MIN_VIEWPORT_HEIGHT * window[0] / window[1]))
 
@@ -2980,11 +2980,10 @@ async def warm_ups(script: Any) -> AsyncIterator[Measure]:
 
     It runs in the worker's process, at the priority the take's capture records at: a scene preview's process
     runs ``cpu_share.PREVIEW_NICE`` steps below it, and yields its CPU to the warm-up as it does to the take."""
-    from playwright.async_api import async_playwright
-
     from app.services.browser_profiles.browser import PROFILE_CHROMIUM_ARGS
     from app.services.headless_render import RENDER_CHROMIUM_ARGS
     from app.services.video_studio.spec import zoomed_window
+    from playwright.async_api import async_playwright
 
     gl = await gl_backend()
     async with async_playwright() as pw:

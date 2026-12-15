@@ -29,10 +29,9 @@ import copy
 import uuid
 from dataclasses import dataclass
 
+from app.models.video_studio import VideoProjectRevision
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.video_studio import VideoProjectRevision
 
 #: Revisions kept per video, the newest first; an older one is deleted by the save that makes a new one.
 KEPT_REVISIONS = 100

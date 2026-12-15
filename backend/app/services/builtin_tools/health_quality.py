@@ -42,9 +42,8 @@ from app.tools.base import CallableToolExecutor, ToolDefinition
 from ._shared import logger
 
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.services.health.access import Reader
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 #: Its functions belong to Platform Health's one internal group (#1943).
 DIAGNOSIS_GROUP_ID = "health_specialists"
@@ -279,7 +278,8 @@ async def _draft_variant(
     text: str = "",
     summary: str = "",
 ) -> str:
-    from app.services.health import text_kinds  # noqa: F401 - registers level 6's kinds
+    from app.services.health import \
+        text_kinds  # noqa: F401 - registers level 6's kinds
     from app.services.health.experiments import draft
 
     refusal = reader.write_refusal("quality_analyst")
@@ -473,8 +473,10 @@ def add_health_quality_tools(
     (an assignment run) names the Platform Health cycle an experiment's spend is
     booked on.
     """
-    from .health_experiments import EXPERIMENTS_GROUP_ID, build_health_experiment_tools
-    from .health_modules import MODULES_GROUP_ID, build_health_module_tools, module_tools_offered
+    from .health_experiments import (EXPERIMENTS_GROUP_ID,
+                                     build_health_experiment_tools)
+    from .health_modules import (MODULES_GROUP_ID, build_health_module_tools,
+                                 module_tools_offered)
 
     if not any(gid in builtin_tool_ids for gid in (DIAGNOSIS_GROUP_ID, EXPERIMENTS_GROUP_ID, MODULES_GROUP_ID)):
         return

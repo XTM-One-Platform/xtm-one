@@ -11,13 +11,10 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.channels.base import ChannelType, InboundMessage
-from app.channels.router import (
-    _find_existing_external_conversation,
-    _shared_thread_fallback,
-    _should_allow_shared_thread,
-)
+from app.channels.router import (_find_existing_external_conversation,
+                                 _shared_thread_fallback,
+                                 _should_allow_shared_thread)
 
 # ---------------------------------------------------------------------------
 # `_should_allow_shared_thread` — pure detection
@@ -51,60 +48,27 @@ class TestShouldAllowSharedThread:
         assert _should_allow_shared_thread(_inbound(channel=ChannelType.WEB)) is False
 
     def test_web_embed_is_never_shared(self):
-        assert (
-            _should_allow_shared_thread(_inbound(channel=ChannelType.WEB_EMBED))
-            is False
-        )
+        assert _should_allow_shared_thread(_inbound(channel=ChannelType.WEB_EMBED)) is False
 
     def test_teams_personal_chat_is_not_shared(self):
         # Teams DMs report `conversation_type == "personal"`.
-        assert (
-            _should_allow_shared_thread(
-                _inbound(channel=ChannelType.TEAMS, conversation_type="personal")
-            )
-            is False
-        )
+        assert _should_allow_shared_thread(_inbound(channel=ChannelType.TEAMS, conversation_type="personal")) is False
 
     def test_teams_group_chat_is_shared(self):
-        assert (
-            _should_allow_shared_thread(
-                _inbound(channel=ChannelType.TEAMS, conversation_type="groupChat")
-            )
-            is True
-        )
+        assert _should_allow_shared_thread(_inbound(channel=ChannelType.TEAMS, conversation_type="groupChat")) is True
 
     def test_slack_dm_is_not_shared(self):
         # Slack DMs report `channel_type == "im"`.
-        assert (
-            _should_allow_shared_thread(
-                _inbound(channel=ChannelType.SLACK, channel_type="im")
-            )
-            is False
-        )
+        assert _should_allow_shared_thread(_inbound(channel=ChannelType.SLACK, channel_type="im")) is False
 
     def test_slack_public_channel_is_shared(self):
-        assert (
-            _should_allow_shared_thread(
-                _inbound(channel=ChannelType.SLACK, channel_type="channel")
-            )
-            is True
-        )
+        assert _should_allow_shared_thread(_inbound(channel=ChannelType.SLACK, channel_type="channel")) is True
 
     def test_telegram_private_is_not_shared(self):
-        assert (
-            _should_allow_shared_thread(
-                _inbound(channel=ChannelType.TELEGRAM, chat_type="private")
-            )
-            is False
-        )
+        assert _should_allow_shared_thread(_inbound(channel=ChannelType.TELEGRAM, chat_type="private")) is False
 
     def test_telegram_group_is_shared(self):
-        assert (
-            _should_allow_shared_thread(
-                _inbound(channel=ChannelType.TELEGRAM, chat_type="group")
-            )
-            is True
-        )
+        assert _should_allow_shared_thread(_inbound(channel=ChannelType.TELEGRAM, chat_type="group")) is True
 
 
 # ---------------------------------------------------------------------------
@@ -156,9 +120,7 @@ class _StubSession:
     async def execute(self, statement: Any) -> _ResultStub:
         self.statements.append(statement)
         if not self._results:
-            raise AssertionError(
-                "Unexpected extra execute() call — provide more queued results."
-            )
+            raise AssertionError("Unexpected extra execute() call — provide more queued results.")
         return _ResultStub(self._results.pop(0))
 
 

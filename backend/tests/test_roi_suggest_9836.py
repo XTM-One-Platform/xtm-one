@@ -12,11 +12,10 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
-
 from app.api.v1 import roi as roi_api
 from app.services import roi, roi_records, roi_suggest
 from app.services.roi_suggest import CatalogUnit, suggest_unit
+from fastapi import HTTPException
 
 CTEM = roi_suggest.catalog_of(roi.builtin_baselines(xtm_one=True), [])
 CORPORATE = roi_suggest.catalog_of(roi.builtin_baselines(xtm_one=False), [])

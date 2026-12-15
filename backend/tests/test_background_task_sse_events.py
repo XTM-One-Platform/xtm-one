@@ -20,7 +20,6 @@ import uuid
 from unittest.mock import AsyncMock, patch
 
 import pytest
-
 from app.services.sub_agent import publish_task_event
 
 

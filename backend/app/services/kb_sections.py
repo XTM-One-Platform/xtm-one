@@ -147,8 +147,7 @@ def _closest(headings: list[Heading], wanted: str) -> str:
 
 def _ambiguous(selector: str, matches: list[Heading]) -> SectionError:
     listed = "; ".join(
-        f"#{h.index} at offset {h.start}"
-        + (f" (under '{' > '.join(h.ancestors)}')" if h.ancestors else "")
+        f"#{h.index} at offset {h.start}" + (f" (under '{' > '.join(h.ancestors)}')" if h.ancestors else "")
         for h in matches
     )
     return SectionError(
@@ -172,7 +171,9 @@ def find_section(source: str, selector: object) -> Heading:
         index = int(index_match.group(1))
         if 1 <= index <= len(headings):
             return headings[index - 1]
-        raise SectionError(f"section index {index} is out of range: the outline has {len(headings)} headings (1 to {len(headings)}).")
+        raise SectionError(
+            f"section index {index} is out of range: the outline has {len(headings)} headings (1 to {len(headings)})."
+        )
 
     parts = [_normalise(p) for p in raw.split(_PATH_SEPARATOR)] if _PATH_SEPARATOR in raw else [_normalise(raw)]
     if any(not p for p in parts):

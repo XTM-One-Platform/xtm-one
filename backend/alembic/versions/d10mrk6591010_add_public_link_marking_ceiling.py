@@ -16,7 +16,6 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-
 from alembic import op
 from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
 
@@ -43,7 +42,9 @@ def upgrade() -> None:
         return
     terminate_lock_holders(conn, "custom_dashboard_public_links")
     set_lock_timeout(conn)
-    op.execute("ALTER TABLE custom_dashboard_public_links ADD COLUMN IF NOT EXISTS marking_ceiling JSON NOT NULL DEFAULT '[]'")
+    op.execute(
+        "ALTER TABLE custom_dashboard_public_links ADD COLUMN IF NOT EXISTS marking_ceiling JSON NOT NULL DEFAULT '[]'"
+    )
 
 
 def downgrade() -> None:

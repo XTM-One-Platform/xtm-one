@@ -141,8 +141,10 @@ def test_context_resolves_like_the_runtime(assignment, agent, expected) -> None:
 
 
 def test_the_migration_lists_match_the_runtime_tiles() -> None:
-    from app.services.builtin_tools.ctem import cases_tool_names, signals_tool_names
-    from app.services.builtin_tools.inventory_query import INVENTORY_QUERY_TOOLS
+    from app.services.builtin_tools.ctem import (cases_tool_names,
+                                                 signals_tool_names)
+    from app.services.builtin_tools.inventory_query import \
+        INVENTORY_QUERY_TOOLS
     from app.services.builtin_tools.inventory_tile import inventory_tool_names
 
     # The settings writes are new in S3, the findings reader run is new in #5342: no stored selection

@@ -52,10 +52,11 @@ import re
 import uuid
 from typing import Annotated, Literal, Union
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
-
-from app.services.dashboard_grid import fill_layouts, reading_order, reflow, width_columns, width_of
+from app.services.dashboard_grid import (fill_layouts, reading_order, reflow,
+                                         width_columns, width_of)
 from app.services.dashboard_platform import PLATFORM_VIEWS
+from pydantic import (BaseModel, ConfigDict, Field, ValidationError,
+                      field_validator, model_validator)
 
 # ── Catalog constants ────────────────────────────────────────────────────────
 
@@ -453,7 +454,8 @@ class PlatformWidget(_WidgetBase):
 
     @model_validator(mode="after")
     def _check_native(self) -> PlatformWidget:
-        from app.services.dashboard_platform import NativeError, check_native, resolve_view
+        from app.services.dashboard_platform import (NativeError, check_native,
+                                                     resolve_view)
 
         try:
             check = check_native(self.source, self.native)

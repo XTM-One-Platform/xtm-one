@@ -2,7 +2,6 @@
 
 import httpx
 import pytest
-
 from app.api.v1.integration_github_webhooks import _forbidden_detail
 
 

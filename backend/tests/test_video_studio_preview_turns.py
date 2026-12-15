@@ -21,7 +21,6 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-
 from app.core.config import settings
 from app.services.video_studio import jobs, preview_lane
 from app.services.video_studio.preview_lane import Lane, VideoAhead
@@ -176,7 +175,9 @@ def test_the_queue_line_names_the_video_ahead_and_its_remaining_previews(world, 
     row = SimpleNamespace(id=uuid.uuid4(), status="pending", progress=0, stage="Queued", progress_at=None)
     line = jobs.describe(jobs.job_state("render", row, queue=queue))
     assert line == "waiting for a worker: 1 preview of video X ahead (a worker makes 2 at a time)"
-    assert queue.as_dict()["videos_ahead"] == [{"video_id": str(A), "title": "X", "previews": 1, "being_made": 0, "own": False}]
+    assert queue.as_dict()["videos_ahead"] == [
+        {"video_id": str(A), "title": "X", "previews": 1, "being_made": 0, "own": False}
+    ]
 
     # Two previews of X being made and none queued ahead: named, never "0 ahead".
     lane.pending.remove(ahead)
@@ -185,4 +186,7 @@ def test_the_queue_line_names_the_video_ahead_and_its_remaining_previews(world, 
     place = asyncio.run(preview_lane.place_of(None, mine))
     assert place.ahead == 0 and preview_lane.ahead_words(place.videos) == "2 previews of video X (being made) ahead"
     # Its own video's previews ahead are its own.
-    assert VideoAhead(str(B), "Y", previews=3, being_made=1, own=True).words() == "3 of this video's previews (1 being made)"
+    assert (
+        VideoAhead(str(B), "Y", previews=3, being_made=1, own=True).words()
+        == "3 of this video's previews (1 being made)"
+    )

@@ -28,12 +28,11 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterable
 
+from app.models.dataset import Dataset, EvaluationDataset
+from app.models.dataset_trajectory import DatasetTrajectory
 from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
-
-from app.models.dataset import Dataset, EvaluationDataset
-from app.models.dataset_trajectory import DatasetTrajectory
 
 #: Why a dataset built from agent runs is kept out of every evaluation.
 FOR_TRAINING_ONLY = (
@@ -58,7 +57,9 @@ async def training_datasets(db: AsyncSession, dataset_ids: Iterable[uuid.UUID]) 
     if not ids:
         return []
     rows = await db.execute(
-        select(Dataset.id, Dataset.name).where(Dataset.id.in_(ids), for_training_clause(Dataset.id)).order_by(Dataset.name)
+        select(Dataset.id, Dataset.name)
+        .where(Dataset.id.in_(ids), for_training_clause(Dataset.id))
+        .order_by(Dataset.name)
     )
     return [(row.id, row.name) for row in rows]
 

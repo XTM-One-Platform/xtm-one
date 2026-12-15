@@ -7,12 +7,11 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from sqlalchemy.dialects import postgresql
-
 from app.core.config import settings
 from app.models.assignment import AssignmentRun
 from app.models.decision_hooks import carried_asked_at
 from app.services import decision_waits as dw
+from sqlalchemy.dialects import postgresql
 
 
 def _sql(clause: Any) -> str:

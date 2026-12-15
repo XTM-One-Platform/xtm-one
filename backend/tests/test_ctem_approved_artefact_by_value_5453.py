@@ -10,9 +10,8 @@ Coordinator reads it from the case before it refuses.
 
 from pathlib import Path
 
-import pytest
-
 import app.agents.builtin_agents as ba
+import pytest
 from app.agents import openaev_detection_desk as desk
 
 _PERSONAS = Path(ba.__file__).parent / "seed_data" / "agent_persona"

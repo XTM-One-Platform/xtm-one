@@ -19,8 +19,8 @@ import re
 
 import numpy as np
 import pytest
-
-from app.services.video_studio import brightness_dip, compositor_page, encoder, frame_freeze, render_checks
+from app.services.video_studio import (brightness_dip, compositor_page,
+                                       encoder, frame_freeze, render_checks)
 
 RATE = 30.0
 
@@ -79,7 +79,13 @@ def test_a_dark_picture_and_frames_not_read_are_never_judged():
             "duration": 6.0,
             "scenes": [
                 {"id": "a", "type": "recording", "start": 0.0, "end": 2.5},
-                {"id": "b", "type": "recording", "start": 1.8, "end": 6.0, "transition_in": {"type": "fade_black", "duration": 1.4}},
+                {
+                    "id": "b",
+                    "type": "recording",
+                    "start": 1.8,
+                    "end": 6.0,
+                    "transition_in": {"type": "fade_black", "duration": 1.4},
+                },
             ],
         },
         # Any declared transition (a zoom), and a plain cut from one picture to another.
@@ -87,14 +93,34 @@ def test_a_dark_picture_and_frames_not_read_are_never_judged():
             "duration": 6.0,
             "scenes": [
                 {"id": "a", "type": "clip", "start": 0.0, "end": 2.3},
-                {"id": "b", "type": "clip", "start": 2.0, "end": 6.0, "transition_in": {"type": "zoom", "duration": 0.6}},
+                {
+                    "id": "b",
+                    "type": "clip",
+                    "start": 2.0,
+                    "end": 6.0,
+                    "transition_in": {"type": "zoom", "duration": 0.6},
+                },
             ],
         },
-        {"duration": 6.0, "scenes": [{"id": "a", "type": "clip", "start": 0.0, "end": 2.4}, {"id": "b", "type": "clip", "start": 2.4, "end": 6.0}]},
+        {
+            "duration": 6.0,
+            "scenes": [
+                {"id": "a", "type": "clip", "start": 0.0, "end": 2.4},
+                {"id": "b", "type": "clip", "start": 2.4, "end": 6.0},
+            ],
+        },
         # An author's spotlight overlay asks for the dim.
         {
             "duration": 6.0,
-            "scenes": [{"id": "a", "type": "recording", "start": 0.0, "end": 6.0, "overlays": [{"type": "spotlight", "t0": 1.9, "t1": 3.2}]}],
+            "scenes": [
+                {
+                    "id": "a",
+                    "type": "recording",
+                    "start": 0.0,
+                    "end": 6.0,
+                    "overlays": [{"type": "spotlight", "t0": 1.9, "t1": 3.2}],
+                }
+            ],
         },
         # A statement's reveal: its own motion.
         {"duration": 6.0, "scenes": [{"id": "s", "type": "statement", "start": 0.0, "end": 6.0}]},

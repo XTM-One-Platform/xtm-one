@@ -10,12 +10,10 @@ from __future__ import annotations
 import uuid
 from types import SimpleNamespace
 
-from app.api.v1.helpers import (
-    SHARE_GRANTS_OWNER_ONLY,
-    can_change_share_grants,
-    share_grants_change_refusal,
-    share_grants_snapshot,
-)
+from app.api.v1.helpers import (SHARE_GRANTS_OWNER_ONLY,
+                                can_change_share_grants,
+                                share_grants_change_refusal,
+                                share_grants_snapshot)
 
 OWNER = uuid.uuid4()
 GRANTEE = uuid.uuid4()

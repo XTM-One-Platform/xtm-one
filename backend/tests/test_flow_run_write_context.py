@@ -9,9 +9,8 @@ other one is opened in its place without being asked.
 import uuid
 from types import SimpleNamespace
 
-import pytest
-
 import app.integrations.providers.opencti.knowledge as knowledge_mod
+import pytest
 from app.integrations.base import RUN_CONTEXT_LOST
 from app.integrations.providers.opencti import build_tools
 from app.integrations.providers.opencti._common import _drop_dead_draft

@@ -12,7 +12,6 @@ them flagged ``is_error``, with the same sentence for the model.
 from __future__ import annotations
 
 import pytest
-
 from app.services.builtin_tools import build_browser_tool
 from app.tools.base import ToolCall, ToolResult
 

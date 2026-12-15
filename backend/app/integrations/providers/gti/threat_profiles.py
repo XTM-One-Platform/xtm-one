@@ -27,24 +27,11 @@ from urllib.parse import quote
 from app.integrations.http import format_pagination_hint, safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._common import (
-    _PROVIDER,
-    _SOURCE,
-    attributes_of,
-    clamp,
-    client,
-    context_of,
-    csv_list,
-    cursor_of,
-    data_of,
-    format_threat_summary,
-    trunc,
-    ts,
-)
+from ._common import (_PROVIDER, _SOURCE, attributes_of, clamp, client,
+                      context_of, csv_list, cursor_of, data_of,
+                      format_threat_summary, trunc, ts)
 
-_PROFILE_ACTIONS = frozenset(
-    {"create", "update", "delete", "add_objects", "remove_objects"}
-)
+_PROFILE_ACTIONS = frozenset({"create", "update", "delete", "add_objects", "remove_objects"})
 _INTEREST_KEYS = frozenset(
     {
         "INTEREST_TYPE_TARGETED_INDUSTRY",
@@ -67,10 +54,7 @@ def _format_profile(obj: dict[str, Any]) -> str:
     if modified:
         bits.append(f"updated {modified}")
     suffix = f" [{', '.join(bits)}]" if bits else ""
-    return (
-        f"  {trunc(attrs.get('name'), 100) or '?'}{suffix} "
-        f"(id: {trunc(obj.get('id'), 80) or '?'})"
-    )
+    return f"  {trunc(attrs.get('name'), 100) or '?'}{suffix} (id: {trunc(obj.get('id'), 80) or '?'})"
 
 
 def _parse_interests(interests: str) -> tuple[dict[str, list[str]] | None, str | None]:
@@ -102,9 +86,7 @@ def _parse_interests(interests: str) -> tuple[dict[str, list[str]] | None, str |
     return cleaned, None
 
 
-def register(
-    api: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     """Register Threat Profile tools and return their definitions."""
 
     async def list_gti_threat_profiles(limit: int = 10, cursor: str = "") -> str:
@@ -129,8 +111,7 @@ def register(
         items = items if isinstance(items, list) else []
         if not items:
             return (
-                "No Threat Profiles found for this account. Create one with "
-                "manage_gti_threat_profile(action='create')."
+                "No Threat Profiles found for this account. Create one with manage_gti_threat_profile(action='create')."
             )
         lines = [f"Threat Profiles ({len(items)} shown):"]
         lines.extend(_format_profile(o) for o in items if isinstance(o, dict))
@@ -162,9 +143,7 @@ def register(
         attrs = attributes_of(obj)
         ctx = context_of(obj)
         safe_id = trunc(obj.get("id"), 80) or trunc(profile_id, 80)
-        lines = [
-            f"Threat Profile: {trunc(attrs.get('name'), 120) or '?'} (id: {safe_id})"
-        ]
+        lines = [f"Threat Profile: {trunc(attrs.get('name'), 120) or '?'} (id: {safe_id})"]
         role = ctx.get("role")
         if role:
             lines.append(f"Your role: {trunc(role, 20)}")
@@ -174,10 +153,7 @@ def register(
                 values = interests.get(key)
                 if isinstance(values, list) and values:
                     label = key.replace("INTEREST_TYPE_", "").replace("_", " ").title()
-                    lines.append(
-                        f"{label}: "
-                        f"{trunc(', '.join(str(v) for v in values[:12]), 300)}"
-                    )
+                    lines.append(f"{label}: {trunc(', '.join(str(v) for v in values[:12]), 300)}")
         config = attrs.get("recommendation_config")
         if isinstance(config, dict) and config:
             lines.append(
@@ -193,10 +169,7 @@ def register(
         modified = ts(attrs.get("last_modification_date"))
         if modified:
             lines.append(f"Last modified: {modified} UTC")
-        lines.append(
-            "List its threats with get_gti_threat_profile_recommendations"
-            f"(profile_id='{safe_id}')."
-        )
+        lines.append(f"List its threats with get_gti_threat_profile_recommendations(profile_id='{safe_id}').")
         return "\n".join(lines)
 
     async def get_gti_threat_profile_recommendations(
@@ -235,9 +208,7 @@ def register(
                 f"Threat Profile '{trunc(profile_id, 80)}' has no associated "
                 f"threat objects matching '{trunc(filter, 100) or 'all'}'."
             )
-        lines = [
-            f"Threat objects in profile {trunc(profile_id, 80)} ({len(items)} shown):"
-        ]
+        lines = [f"Threat objects in profile {trunc(profile_id, 80)} ({len(items)} shown):"]
         for obj in items:
             if not isinstance(obj, dict):
                 continue
@@ -312,15 +283,12 @@ def register(
                     _PROVIDER,
                     f"update threat profile {trunc(profile_id, 60)}",
                     headers=headers,
-                    json={
-                        "data": {"type": "threat_profile", "attributes": attributes}
-                    },
+                    json={"data": {"type": "threat_profile", "attributes": attributes}},
                 )
                 if err:
                     return err
                 note = (
-                    " Note: interests were replaced wholesale (the API does "
-                    "not merge them)."
+                    " Note: interests were replaced wholesale (the API does not merge them)."
                     if parsed is not None
                     else ""
                 )
@@ -336,17 +304,11 @@ def register(
                 )
                 if err:
                     return err
-                return (
-                    f"Threat Profile '{trunc(profile_id, 80)}' permanently "
-                    "deleted."
-                )
+                return f"Threat Profile '{trunc(profile_id, 80)}' permanently deleted."
             # add_objects / remove_objects
             values = csv_list(object_ids)
             if not values:
-                return (
-                    "Error: object_ids (comma-separated threat object ids "
-                    "from search_gti_threats) is required."
-                )
+                return "Error: object_ids (comma-separated threat object ids from search_gti_threats) is required."
             descriptors = [{"type": "collection", "id": v} for v in values]
             verb = "post" if action == "add_objects" else "delete"
             _resp, err = await safe_request(
@@ -361,16 +323,11 @@ def register(
             if err:
                 return err
         did = "added to" if action == "add_objects" else "removed from"
-        return (
-            f"{len(values)} threat object(s) {did} profile "
-            f"'{trunc(profile_id, 80)}'."
-        )
+        return f"{len(values)} threat object(s) {did} profile '{trunc(profile_id, 80)}'."
 
     executor.register("list_gti_threat_profiles", list_gti_threat_profiles)
     executor.register("get_gti_threat_profile", get_gti_threat_profile)
-    executor.register(
-        "get_gti_threat_profile_recommendations", get_gti_threat_profile_recommendations
-    )
+    executor.register("get_gti_threat_profile_recommendations", get_gti_threat_profile_recommendations)
     executor.register("manage_gti_threat_profile", manage_gti_threat_profile)
 
     return [
@@ -498,17 +455,14 @@ def register(
                     "interests": {
                         "type": "string",
                         "description": (
-                            'JSON object of interests, e.g. '
+                            "JSON object of interests, e.g. "
                             '{"INTEREST_TYPE_TARGETED_REGION": ["FR"], '
                             '"INTEREST_TYPE_ACTOR_MOTIVATION": ["Espionage"]}'
                         ),
                     },
                     "object_ids": {
                         "type": "string",
-                        "description": (
-                            "Comma-separated threat object ids "
-                            "(add_objects / remove_objects)"
-                        ),
+                        "description": ("Comma-separated threat object ids (add_objects / remove_objects)"),
                     },
                 },
                 "required": ["action"],

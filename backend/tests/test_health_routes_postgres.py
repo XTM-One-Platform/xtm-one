@@ -15,13 +15,9 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import app.models  # noqa: F401 - registers every table on Base.metadata
 import httpx
 import pytest
-from fastapi import FastAPI
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
-import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.api import deps
 from app.api.v1 import platform_health as concierge_api
 from app.core.config import settings
@@ -33,6 +29,9 @@ from app.models.user import User
 from app.services import agentic_gate
 from app.services.health import consent
 from app.services.health.consent import Revocation
+from fastapi import FastAPI
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.health_support import World, health_database
 
 pytestmark = pytest.mark.integration
@@ -49,6 +48,7 @@ def handlers(monkeypatch) -> list[Revocation]:
 
     consent.register_revocation_handler(_record)
     return seen
+
 
 @pytest.fixture
 def licensed(monkeypatch):
@@ -103,7 +103,9 @@ async def test_the_agent_opt_in_is_written_by_whoever_may_manage_it(who: str, st
         assert await _opt_in(sessions, Agent, world.private.id) is (status == 200)
         if status == 200:
             async with sessions() as db:
-                rows = (await db.execute(select(AuditLog).where(AuditLog.entity_id == world.private.id))).scalars().all()
+                rows = (
+                    (await db.execute(select(AuditLog).where(AuditLog.entity_id == world.private.id))).scalars().all()
+                )
             assert [(r.action, r.details) for r in rows] == [("update", {"health_enrolled": True})]
             assert rows[0].user_id == getattr(world, who).id
         assert handlers == []
@@ -239,4 +241,3 @@ async def test_every_route_is_served_without_any_flag(monkeypatch, handlers) -> 
                 ("GET", "/api/v1/health/budget"),
             ]:
                 assert (await client.request(method, url)).status_code != 403, url
-

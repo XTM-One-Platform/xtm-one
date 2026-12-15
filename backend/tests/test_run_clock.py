@@ -12,7 +12,8 @@ from datetime import UTC, datetime, timedelta, timezone
 from app.services.run_clock import clock_sentence, utc_stamp
 from app.services.run_context import format_run_context
 from app.services.turn_checkpoint import ResumedWork, resume_note
-from app.tools.wait_policy import WAIT_REASON_ELAPSED, WaitBudget, _format_outcome
+from app.tools.wait_policy import (WAIT_REASON_ELAPSED, WaitBudget,
+                                   _format_outcome)
 
 _T = datetime(2026, 11, 5, 5, 30, 12, tzinfo=UTC)
 _NOW = re.compile(r"It is now (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ) \(UTC\)\.")

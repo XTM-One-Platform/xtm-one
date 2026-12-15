@@ -6,7 +6,8 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
-from app.services.builtin_tools.work_items import _UNSET, _clearable, _due_deferral_line
+from app.services.builtin_tools.work_items import (_UNSET, _clearable,
+                                                   _due_deferral_line)
 from app.services.work_item_blocked_refs import due_deferral, release_note
 
 NOW = datetime(2026, 11, 4, 21, 55, 46, tzinfo=UTC)

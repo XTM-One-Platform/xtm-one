@@ -16,7 +16,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import work_item_group_reroute as reroute
 
 G1 = str(uuid.uuid4())

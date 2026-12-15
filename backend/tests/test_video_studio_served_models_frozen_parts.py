@@ -23,12 +23,13 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-
 from app.llm import provider_access, router, video_served
-from app.llm.video import VideoAPIError, VideoGenerationError, VideoModelNotServedError, VideoResult, status_error
+from app.llm.video import (VideoAPIError, VideoGenerationError,
+                           VideoModelNotServedError, VideoResult, status_error)
 from app.models.user import User
 from app.models.video_studio import JOB_FAILED, JOB_PENDING, VideoClip
-from app.services.video_studio import assets, clips, encoder, frame_freeze, jobs, runners
+from app.services.video_studio import (assets, clips, encoder, frame_freeze,
+                                       jobs, runners)
 
 pytestmark = pytest.mark.usefixtures("no_default_video_template")
 
@@ -173,7 +174,9 @@ def test_a_fallback_the_provider_answers_404_for_is_refused_at_validate_naming_i
     assert [entry["model"] for entry in served] == ["model-a"]
     assert [(entry["model"], entry["label"]) for entry in not_served] == [("model-b", "Kling AI")]
     assert not_served[0]["reason"].startswith("model-b is not served by Kling AI (HTTP 404")
-    assert [entry["model"] for entry in asyncio.run(router.list_video_models_for(world.db, user_id=USER.id))] == ["model-a"]
+    assert [entry["model"] for entry in asyncio.run(router.list_video_models_for(world.db, user_id=USER.id))] == [
+        "model-a"
+    ]
     # A fallback it serves is kept; the shot's own model named alone is refused the same way.
     world.provider.models.append("model-c")
     plan = _plan(world, model="model-a", fallback_models=["model-c"])
@@ -214,7 +217,12 @@ def _tool(world, monkeypatch):
 def test_validate_only_and_the_real_call_refuse_it_before_anything_is_paid(world, monkeypatch):
     call = _tool(world, monkeypatch)
     for validate_only in (True, False):
-        head = call(prompt="A cat sitting by a candle", model="model-a", fallback_models=["model-b"], validate_only=validate_only)
+        head = call(
+            prompt="A cat sitting by a candle",
+            model="model-a",
+            fallback_models=["model-b"],
+            validate_only=validate_only,
+        )
         assert head["status"] == "invalid_parameters" and head["queued"] is False
         assert "fallback model-b is not served by Kling AI" in head["reason"]
     assert world.enqueued is False and world.provider.generated == []
@@ -280,9 +288,8 @@ def test_a_404_polling_a_job_is_about_the_job_never_the_model():
 
 
 def test_geminis_probe_reads_the_models_own_record():
-    from google.genai import errors as genai_errors
-
     from app.llm.gemini_provider import GeminiProvider
+    from google.genai import errors as genai_errors
 
     async def get(*, model):
         if model.startswith("veo-2"):
@@ -373,7 +380,10 @@ def test_a_flickering_candle_under_a_static_page_is_never_frozen(monkeypatch):
 def test_the_same_footage_frozen_from_3_s_under_its_static_page_is_frozen_naming_the_footage(monkeypatch):
     [finding] = _check(monkeypatch, _frames(flame_until=3.0)).findings
     assert (finding.kind, finding.scene_id, finding.at, finding.end) == ("frozen", "room", 3.0, 8.0)
-    assert "in a clip: its footage stops moving while its screen insert 0 is still: give its footage more length" in finding.message
+    assert (
+        "in a clip: its footage stops moving while its screen insert 0 is still: give its footage more length"
+        in finding.message
+    )
     assert finding.data["still"] == ["footage", "insert/room.0"] and finding.data["stopped"] == ["footage"]
 
 
@@ -382,7 +392,10 @@ def test_a_still_room_under_a_page_that_scrolls_is_not_frozen_until_the_page_sto
     assert _check(monkeypatch, still_room).findings == []
     [finding] = _check(monkeypatch, _frames(flame_until=0.0, scroll_until=3.0)).findings
     assert (finding.at, finding.end) == (3.0, 8.0)
-    assert "its screen insert 0 stops moving while its footage is still: its footage holds still under it" in finding.message
+    assert (
+        "its screen insert 0 stops moving while its footage is still: its footage holds still under it"
+        in finding.message
+    )
     assert finding.data["stopped"] == ["insert/room.0"]
 
 
@@ -391,7 +404,12 @@ def test_the_parts_are_placed_where_the_page_draws_them():
     assert (footage, key) == ("footage", "insert/room.0") and not (room & screen).any() and (room | screen).all()
     assert screen[SCREEN].all() and not screen[FLAME].any()
     # Outside its time on screen, or in a scene that is no clip, the frame is one part.
-    assert frame_freeze.frame_parts({**DOCUMENT["scenes"][0], "inserts": [{**DOCUMENT["scenes"][0]["inserts"][0], "t1": 0.5}]}, 1.0, (W, H)) is None
+    assert (
+        frame_freeze.frame_parts(
+            {**DOCUMENT["scenes"][0], "inserts": [{**DOCUMENT["scenes"][0]["inserts"][0], "t1": 0.5}]}, 1.0, (W, H)
+        )
+        is None
+    )
     assert frame_freeze.frame_parts({**DOCUMENT["scenes"][0], "type": "recording"}, 1.0, (W, H)) is None
     # A clip of another shape stands in the frame clear of its edges, its insert on it.
     assert frame_freeze.footage_box({"src_w": 1080, "src_h": 1920}, 1920.0, 1080.0) == pytest.approx(

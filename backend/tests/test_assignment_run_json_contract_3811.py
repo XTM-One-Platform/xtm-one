@@ -19,14 +19,11 @@ import json
 from typing import Any
 
 import pytest
-from jsonschema import ValidationError, validate
-
 from app.agents.builtin_agents import _EXPOSURE_BRIEFING_SCHEMA
-from app.services.structured_output import (
-    OUTPUT_INVALID_STOP_REASON,
-    SCHEMA_VIOLATION_STOP_REASON,
-    deliver_run_json_answer,
-)
+from app.services.structured_output import (OUTPUT_INVALID_STOP_REASON,
+                                            SCHEMA_VIOLATION_STOP_REASON,
+                                            deliver_run_json_answer)
+from jsonschema import ValidationError, validate
 
 _GOOD_FINDING = {
     "title": "Two control-decay cases wait for a decision",

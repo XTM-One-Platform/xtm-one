@@ -13,11 +13,13 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.integrations.providers.opencti import build_tools, health_reads
-from app.integrations.providers.opencti._common import _describe_graphql_failure
-from app.services.integration_auth_guard import AuthGuardedExecutor, IntegrationAuthGuard
-from app.tools.base import CallableToolExecutor, ToolCall, is_auth_failure_result, looks_like_tool_error
+from app.integrations.providers.opencti._common import \
+    _describe_graphql_failure
+from app.services.integration_auth_guard import (AuthGuardedExecutor,
+                                                 IntegrationAuthGuard)
+from app.tools.base import (CallableToolExecutor, ToolCall,
+                            is_auth_failure_result, looks_like_tool_error)
 
 TOKEN = "https://demo.opencti.io||test-token"
 

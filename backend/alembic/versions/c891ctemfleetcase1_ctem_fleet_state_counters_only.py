@@ -24,7 +24,6 @@ from datetime import UTC, datetime
 from typing import Any
 
 import sqlalchemy as sa
-
 from alembic import op
 
 revision: str = "c891ctemfleetcase1"

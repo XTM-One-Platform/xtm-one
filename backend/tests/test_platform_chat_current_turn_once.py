@@ -14,14 +14,14 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from starlette.requests import Request
-
 from app.api.v1 import platform as platform_api
 from app.channels.router import without_current_turn
 from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse
 from app.tools import agent_loop as al
 from app.tools.base import CompositeToolExecutor, FileContext
-from app.tools.session_input import INPUT_MOUNT_NAME, detach_input_document, input_reference_for_run
+from app.tools.session_input import (INPUT_MOUNT_NAME, detach_input_document,
+                                     input_reference_for_run)
+from starlette.requests import Request
 
 _INSTRUCTIONS = "Add the label phishing.\n\n--- STIX BUNDLE ---\n"
 

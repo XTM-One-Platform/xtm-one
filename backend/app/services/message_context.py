@@ -109,7 +109,5 @@ def render_message_context(context: dict) -> tuple[str, bool]:
         (lines if _is_structural(key, value) else member_lines).append(f"{key}: {value}")
     section = "\n── Message Context ──\n" + "\n".join(lines)
     if member_lines:
-        section += "\n" + wrap_untrusted(
-            "\n".join(member_lines), source=f"{platform} message metadata", stable=True
-        )
+        section += "\n" + wrap_untrusted("\n".join(member_lines), source=f"{platform} message metadata", stable=True)
     return section, bool(member_lines)

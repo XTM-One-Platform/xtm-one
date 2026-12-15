@@ -15,16 +15,13 @@ import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
-import pytest
-from fastapi import HTTPException
-
 import app.api.v1.knowledge_bases as kb_mod
+import pytest
 from app.agents import seed
-from app.api.v1.schemas.knowledge_base import (
-    CreateSyncSourceRequest,
-    UpdateSyncSourceRequest,
-)
+from app.api.v1.schemas.knowledge_base import (CreateSyncSourceRequest,
+                                               UpdateSyncSourceRequest)
 from app.models.knowledge_base import KnowledgeBase
+from fastapi import HTTPException
 
 
 class _ScalarsList:
@@ -116,9 +113,7 @@ async def test_update_sync_source_marks_builtin_customized(monkeypatch):
 
     body = UpdateSyncSourceRequest(enabled=False)
 
-    await kb_mod.update_sync_source(
-        kb_id=str(kb.id), source_id=str(uuid.uuid4()), body=body, user=user, db=db
-    )
+    await kb_mod.update_sync_source(kb_id=str(kb.id), source_id=str(uuid.uuid4()), body=body, user=user, db=db)
 
     assert kb.sync_sources_customized is True
     db.commit.assert_awaited_once()
@@ -135,9 +130,7 @@ async def test_delete_sync_source_marks_builtin_customized(monkeypatch):
     db.execute = AsyncMock(return_value=_ExecScalarOne(source))
     db.delete = AsyncMock()
 
-    await kb_mod.delete_sync_source(
-        kb_id=str(kb.id), source_id=str(source.id), user=user, db=db
-    )
+    await kb_mod.delete_sync_source(kb_id=str(kb.id), source_id=str(source.id), user=user, db=db)
 
     assert kb.sync_sources_customized is True
     db.delete.assert_awaited_once_with(source)
@@ -155,9 +148,7 @@ async def test_delete_sync_source_does_not_mark_non_builtin(monkeypatch):
     db.execute = AsyncMock(return_value=_ExecScalarOne(source))
     db.delete = AsyncMock()
 
-    await kb_mod.delete_sync_source(
-        kb_id=str(kb.id), source_id=str(source.id), user=user, db=db
-    )
+    await kb_mod.delete_sync_source(kb_id=str(kb.id), source_id=str(source.id), user=user, db=db)
 
     assert kb.sync_sources_customized is False
 
@@ -197,9 +188,7 @@ async def test_update_sync_source_reenable_resets_watchdog_budgets(monkeypatch):
 
     body = UpdateSyncSourceRequest(enabled=True)
 
-    await kb_mod.update_sync_source(
-        kb_id=str(kb.id), source_id=str(uuid.uuid4()), body=body, user=user, db=db
-    )
+    await kb_mod.update_sync_source(kb_id=str(kb.id), source_id=str(uuid.uuid4()), body=body, user=user, db=db)
 
     assert source.enabled is True
     assert source.sync_stale_count == 0
@@ -364,9 +353,7 @@ async def test_assert_sync_sources_licensed_blocks_when_not_licensed(monkeypatch
     would wave an unlicensed Copilot through)."""
     import app.api.v1.platform as platform_mod
 
-    monkeypatch.setattr(
-        platform_mod, "is_agentic_ai_licensed", AsyncMock(return_value=False)
-    )
+    monkeypatch.setattr(platform_mod, "is_agentic_ai_licensed", AsyncMock(return_value=False))
 
     with pytest.raises(HTTPException) as exc_info:
         await kb_mod._assert_sync_sources_licensed(AsyncMock())
@@ -425,9 +412,7 @@ async def test_assert_sync_sources_licensed_allows_licensed_deployments(monkeypa
     """Enterprise Edition / a valid Copilot license must pass the gate."""
     import app.api.v1.platform as platform_mod
 
-    monkeypatch.setattr(
-        platform_mod, "is_agentic_ai_licensed", AsyncMock(return_value=True)
-    )
+    monkeypatch.setattr(platform_mod, "is_agentic_ai_licensed", AsyncMock(return_value=True))
     # Must not raise.
     await kb_mod._assert_sync_sources_licensed(AsyncMock())
 

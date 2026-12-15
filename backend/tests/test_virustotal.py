@@ -16,29 +16,18 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
-from app.integrations.providers.virustotal import (
-    VT_API,
-    build_tools,
-    build_vt_headers,
-    collections,
-    community,
-    hunting,
-    reports,
-    scanning,
-    search,
-)
+from app.integrations.providers.virustotal import (VT_API, build_tools,
+                                                   build_vt_headers,
+                                                   collections, community,
+                                                   hunting, reports, scanning,
+                                                   search)
 from app.integrations.providers.virustotal._common import (
-    as_int,
-    format_analysis_stats,
-    gui_link,
-    trunc,
-    ts,
-    url_identifier,
-)
+    as_int, format_analysis_stats, gui_link, trunc, ts, url_identifier)
 from app.llm.base import FileRef
 from app.tools.base import CallableToolExecutor, FileContext, ToolCall
-from tests.integration_file_fakes import HOSTILE_FILE_NAMES, assert_name_only_inside, fenced_and_open
+from tests.integration_file_fakes import (HOSTILE_FILE_NAMES,
+                                          assert_name_only_inside,
+                                          fenced_and_open)
 
 _TOKEN = "vt-key-123"
 _DOMAIN_MODULES = (reports, search, scanning, community, hunting, collections)
@@ -67,9 +56,7 @@ class _Recorder:
         self._router = router
         self.calls: list[dict[str, Any]] = []
 
-    async def __call__(
-        self, _client, method, url, _provider, action, *, expected_statuses=None, **kwargs
-    ):
+    async def __call__(self, _client, method, url, _provider, action, *, expected_statuses=None, **kwargs):
         self.calls.append(
             {
                 "method": method,
@@ -200,9 +187,7 @@ def test_as_int_coerces_untrusted_numerics():
 def test_format_analysis_stats_survives_hostile_values():
     # Non-int stats from a hostile/corrupt payload must not crash the tool
     # call or echo raw strings - they coerce to 0.
-    line = format_analysis_stats(
-        {"last_analysis_stats": {"malicious": "12\r\nfake", "harmless": None}}
-    )
+    line = format_analysis_stats({"last_analysis_stats": {"malicious": "12\r\nfake", "harmless": None}})
     assert line.startswith("Detections:")
     assert "\r" not in line
     assert "0 malicious" in line
@@ -269,9 +254,7 @@ async def test_file_report_formats_detections_and_label(monkeypatch):
         }
 
     executor, recorder = _build(monkeypatch, router)
-    result = await executor.execute_tool(
-        ToolCall(id="f1", name="get_vt_file_report", arguments={"hash": sha256})
-    )
+    result = await executor.execute_tool(ToolCall(id="f1", name="get_vt_file_report", arguments={"hash": sha256}))
     assert not result.is_error
     assert "evil.exe" in result.content
     assert "45 malicious" in result.content
@@ -286,15 +269,9 @@ async def test_action_strings_sanitize_user_input(monkeypatch):
     action strings (which surface in logs and error messages)."""
     executor, recorder = _build(monkeypatch, lambda m, u: {"data": {}})
     hostile = "abc\r\nInjected-Log-Line: pwned\x1b[2Jcleared"
-    await executor.execute_tool(
-        ToolCall(id="lg1", name="get_vt_file_report", arguments={"hash": hostile})
-    )
-    await executor.execute_tool(
-        ToolCall(id="lg2", name="get_vt_domain_report", arguments={"domain": hostile})
-    )
-    await executor.execute_tool(
-        ToolCall(id="lg3", name="get_vt_ip_report", arguments={"ip": hostile})
-    )
+    await executor.execute_tool(ToolCall(id="lg1", name="get_vt_file_report", arguments={"hash": hostile}))
+    await executor.execute_tool(ToolCall(id="lg2", name="get_vt_domain_report", arguments={"domain": hostile}))
+    await executor.execute_tool(ToolCall(id="lg3", name="get_vt_ip_report", arguments={"ip": hostile}))
     await executor.execute_tool(
         ToolCall(
             id="lg4",
@@ -337,9 +314,7 @@ async def test_result_text_sanitizes_untrusted_api_attributes(monkeypatch):
         }
 
     executor, _recorder = _build(monkeypatch, router)
-    result = await executor.execute_tool(
-        ToolCall(id="sx1", name="get_vt_file_report", arguments={"hash": "a" * 64})
-    )
+    result = await executor.execute_tool(ToolCall(id="sx1", name="get_vt_file_report", arguments={"hash": "a" * 64}))
     assert not result.is_error
     assert "FAKE LINE: pwned" not in result.content.split("\n")
     assert "\r" not in result.content
@@ -358,9 +333,7 @@ async def test_delete_success_messages_sanitize_ids(monkeypatch):
         ("delete_vt_hunting_notifications", {"tag": hostile_id}),
         ("delete_vt_comment", {"comment_id": hostile_id}),
     ):
-        result = await executor.execute_tool(
-            ToolCall(id=f"del-{name}", name=name, arguments=args)
-        )
+        result = await executor.execute_tool(ToolCall(id=f"del-{name}", name=name, arguments=args))
         assert not result.is_error
         assert "\r" not in result.content
         assert "Deleted everything: true" not in result.content.split("\n")
@@ -379,9 +352,7 @@ async def test_report_headers_sanitize_user_supplied_ids(monkeypatch):
         ("get_vt_domain_report", {"domain": hostile}),
         ("get_vt_ip_report", {"ip": hostile}),
     ):
-        result = await executor.execute_tool(
-            ToolCall(id=f"hdr-{tool}", name=tool, arguments=args)
-        )
+        result = await executor.execute_tool(ToolCall(id=f"hdr-{tool}", name=tool, arguments=args))
         assert not result.is_error
         assert "\r" not in result.content
         assert "\x1b" not in result.content
@@ -395,9 +366,7 @@ async def test_report_headers_sanitize_user_supplied_ids(monkeypatch):
 @pytest.mark.asyncio
 async def test_file_report_404_suggests_upload(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: ({"error": {}}, 404))
-    result = await executor.execute_tool(
-        ToolCall(id="f2", name="get_vt_file_report", arguments={"hash": "d" * 64})
-    )
+    result = await executor.execute_tool(ToolCall(id="f2", name="get_vt_file_report", arguments={"hash": "d" * 64}))
     assert not result.is_error
     assert "never seen" in result.content.lower()
     assert "scan_vt_file" in result.content
@@ -435,9 +404,7 @@ async def test_ip_report_includes_asn(monkeypatch):
         }
 
     executor, recorder = _build(monkeypatch, router)
-    result = await executor.execute_tool(
-        ToolCall(id="i1", name="get_vt_ip_report", arguments={"ip": "1.2.3.4"})
-    )
+    result = await executor.execute_tool(ToolCall(id="i1", name="get_vt_ip_report", arguments={"ip": "1.2.3.4"}))
     assert not result.is_error
     assert "AS666" in result.content
     assert "EVIL-AS" in result.content
@@ -457,19 +424,13 @@ async def test_file_behaviour_formats_summary(monkeypatch):
                 "processes_created": [f"C:\\evil{i}.exe" for i in range(10)],
                 "registry_keys_set": [{"key": "HKCU\\Run\\evil", "value": "x"}],
                 "dns_lookups": [{"hostname": "c2.example", "resolved_ips": ["1.2.3.4"]}],
-                "ip_traffic": [
-                    {"destination_ip": "1.2.3.4", "destination_port": 443}
-                ],
-                "mitre_attack_techniques": [
-                    {"id": "T1547", "signature_description": "Boot autostart"}
-                ],
+                "ip_traffic": [{"destination_ip": "1.2.3.4", "destination_port": 443}],
+                "mitre_attack_techniques": [{"id": "T1547", "signature_description": "Boot autostart"}],
             }
         }
 
     executor, recorder = _build(monkeypatch, router)
-    result = await executor.execute_tool(
-        ToolCall(id="b1", name="get_vt_file_behaviour", arguments={"hash": "a" * 64})
-    )
+    result = await executor.execute_tool(ToolCall(id="b1", name="get_vt_file_behaviour", arguments={"hash": "a" * 64}))
     assert not result.is_error
     assert "MALWARE" in result.content
     # 10 processes, sample limit 8 -> overflow suffix.
@@ -484,9 +445,7 @@ async def test_file_behaviour_formats_summary(monkeypatch):
 @pytest.mark.asyncio
 async def test_file_behaviour_404_reports_no_sandbox_runs(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: ({"error": {}}, 404))
-    result = await executor.execute_tool(
-        ToolCall(id="b2", name="get_vt_file_behaviour", arguments={"hash": "e" * 64})
-    )
+    result = await executor.execute_tool(ToolCall(id="b2", name="get_vt_file_behaviour", arguments={"hash": "e" * 64}))
     assert not result.is_error
     assert "no sandbox behaviour reports" in result.content.lower()
     assert recorder.calls[0]["expected_statuses"] == {404}
@@ -564,9 +523,7 @@ async def test_search_vt_formats_hits(monkeypatch):
         }
 
     executor, recorder = _build(monkeypatch, router)
-    result = await executor.execute_tool(
-        ToolCall(id="s1", name="search_vt", arguments={"query": "e" * 64})
-    )
+    result = await executor.execute_tool(ToolCall(id="s1", name="search_vt", arguments={"query": "e" * 64}))
     assert not result.is_error
     assert "dropper.bin" in result.content
     # Verdict suffix names both numbers explicitly (never "0/0 malicious").
@@ -593,9 +550,7 @@ async def test_search_hit_coerces_non_int_stats(monkeypatch):
         }
 
     executor, _recorder = _build(monkeypatch, router)
-    result = await executor.execute_tool(
-        ToolCall(id="s3", name="search_vt", arguments={"query": "e" * 64})
-    )
+    result = await executor.execute_tool(ToolCall(id="s3", name="search_vt", arguments={"query": "e" * 64}))
     assert not result.is_error
     assert "None malicious" not in result.content
     assert "[0 malicious of 60 engines]" in result.content
@@ -603,9 +558,7 @@ async def test_search_hit_coerces_non_int_stats(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_intelligence_search_passes_modifier_params(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: {"data": [], "meta": {}}
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: {"data": [], "meta": {}})
     result = await executor.execute_tool(
         ToolCall(
             id="s2",
@@ -634,9 +587,7 @@ async def test_intelligence_search_passes_modifier_params(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_scan_url_returns_analysis_id(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: {"data": {"type": "analysis", "id": "u-abc-123"}}
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: {"data": {"type": "analysis", "id": "u-abc-123"}})
     result = await executor.execute_tool(
         ToolCall(id="sc1", name="scan_vt_url", arguments={"url": "http://example.com/x"})
     )
@@ -650,16 +601,12 @@ async def test_scan_url_returns_analysis_id(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_scan_file_uploads_attached_bytes(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: {"data": {"type": "analysis", "id": "f-abc-123"}}
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: {"data": {"type": "analysis", "id": "f-abc-123"}})
     ctx = FileContext()
     ctx.add(FileRef.from_bytes(b"MZ...binary...", "sample.exe", "application/octet-stream"))
     file_id = ctx.list_files()[0].file_id
     executor.file_context = ctx
-    result = await executor.execute_tool(
-        ToolCall(id="sc2", name="scan_vt_file", arguments={"file_id": file_id})
-    )
+    result = await executor.execute_tool(ToolCall(id="sc2", name="scan_vt_file", arguments={"file_id": file_id}))
     assert not result.is_error
     inside, outside = fenced_and_open(result.content)
     assert outside.startswith(f"Uploaded file '{file_id}' (0.0 KB) for analysis.\nAnalysis id: f-abc-123\n")
@@ -675,20 +622,12 @@ async def test_scan_file_uploads_attached_bytes(monkeypatch):
 async def test_scan_file_sanitizes_multipart_filename(monkeypatch):
     """A hostile attachment filename (CR/LF) cannot corrupt the multipart
     Content-Disposition headers - the sanitised display name is sent."""
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: {"data": {"type": "analysis", "id": "f-abc-124"}}
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: {"data": {"type": "analysis", "id": "f-abc-124"}})
     ctx = FileContext()
-    ctx.add(
-        FileRef.from_bytes(
-            b"MZ", 'evil"\r\nX-Injected: 1.exe', "application/octet-stream"
-        )
-    )
+    ctx.add(FileRef.from_bytes(b"MZ", 'evil"\r\nX-Injected: 1.exe', "application/octet-stream"))
     file_id = ctx.list_files()[0].file_id
     executor.file_context = ctx
-    result = await executor.execute_tool(
-        ToolCall(id="sc6", name="scan_vt_file", arguments={"file_id": file_id})
-    )
+    result = await executor.execute_tool(ToolCall(id="sc6", name="scan_vt_file", arguments={"file_id": file_id}))
     assert not result.is_error
     sent_name = recorder.calls[0]["files"]["file"][0]
     assert "\r" not in sent_name
@@ -720,9 +659,7 @@ async def test_scan_file_large_upload_rejects_foreign_upload_url(monkeypatch):
 
     executor, recorder = _build(monkeypatch, router)
     file_id = _attach_large_file(monkeypatch, executor)
-    result = await executor.execute_tool(
-        ToolCall(id="sc-big", name="scan_vt_file", arguments={"file_id": file_id})
-    )
+    result = await executor.execute_tool(ToolCall(id="sc-big", name="scan_vt_file", arguments={"file_id": file_id}))
     assert "no usable upload url" in result.content.lower()
     # Only the upload-URL fetch happened - the file bytes never left.
     assert len(recorder.calls) == 1
@@ -737,9 +674,7 @@ async def test_scan_file_large_upload_accepts_vt_upload_url(monkeypatch):
 
     executor, recorder = _build(monkeypatch, router)
     file_id = _attach_large_file(monkeypatch, executor)
-    result = await executor.execute_tool(
-        ToolCall(id="sc-big2", name="scan_vt_file", arguments={"file_id": file_id})
-    )
+    result = await executor.execute_tool(ToolCall(id="sc-big2", name="scan_vt_file", arguments={"file_id": file_id}))
     assert not result.is_error
     assert "big-1" in result.content
     assert recorder.calls[1]["url"] == "https://www.virustotal.com/_ah/upload/abc123/"
@@ -754,9 +689,7 @@ async def test_scan_file_rejects_over_absolute_cap(monkeypatch):
     ctx.add(FileRef.from_bytes(b"A" * 33, "huge.bin", "application/octet-stream"))
     executor.file_context = ctx
     file_id = ctx.list_files()[0].file_id
-    result = await executor.execute_tool(
-        ToolCall(id="sc-huge", name="scan_vt_file", arguments={"file_id": file_id})
-    )
+    result = await executor.execute_tool(ToolCall(id="sc-huge", name="scan_vt_file", arguments={"file_id": file_id}))
     assert result.content == f"Error: file '{file_id}' is 33 bytes - VirusTotal accepts uploads up to 0 MB."
     assert recorder.calls == []
 
@@ -772,9 +705,7 @@ async def test_scan_file_names_the_file_only_inside_the_block(monkeypatch, hosti
     ctx.add(FileRef.from_bytes(b"MZ", name, "application/octet-stream"))
     file_id = ctx.list_files()[0].file_id
     executor.file_context = ctx
-    result = await executor.execute_tool(
-        ToolCall(id="sc7", name="scan_vt_file", arguments={"file_id": file_id})
-    )
+    result = await executor.execute_tool(ToolCall(id="sc7", name="scan_vt_file", arguments={"file_id": file_id}))
     assert not result.is_error
     outside = assert_name_only_inside(result.content, name)
     assert f"file '{file_id}'" in outside
@@ -783,9 +714,7 @@ async def test_scan_file_names_the_file_only_inside_the_block(monkeypatch, hosti
         return None, f"Error: {provider} access denied while trying to {action}."
 
     monkeypatch.setattr(scanning, "safe_request", _refused)
-    refused = await executor.execute_tool(
-        ToolCall(id="sc8", name="scan_vt_file", arguments={"file_id": file_id})
-    )
+    refused = await executor.execute_tool(ToolCall(id="sc8", name="scan_vt_file", arguments={"file_id": file_id}))
     assert refused.content == f"Error: VirusTotal access denied while trying to upload file '{file_id}'."
 
 
@@ -793,9 +722,7 @@ async def test_scan_file_names_the_file_only_inside_the_block(monkeypatch, hosti
 async def test_scan_file_requires_available_file(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: {})
     executor.file_context = FileContext()
-    result = await executor.execute_tool(
-        ToolCall(id="sc3", name="scan_vt_file", arguments={"file_id": "missing"})
-    )
+    result = await executor.execute_tool(ToolCall(id="sc3", name="scan_vt_file", arguments={"file_id": "missing"}))
     assert "not available" in result.content.lower()
     assert recorder.calls == []
 
@@ -806,9 +733,7 @@ async def test_scan_file_error_messages_sanitize_file_id(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: {})
     executor.file_context = FileContext()
     hostile = "missing\r\nUploaded: yes\x1b[31m"
-    result = await executor.execute_tool(
-        ToolCall(id="sc5", name="scan_vt_file", arguments={"file_id": hostile})
-    )
+    result = await executor.execute_tool(ToolCall(id="sc5", name="scan_vt_file", arguments={"file_id": hostile}))
     assert "not available" in result.content.lower()
     assert "\r" not in result.content
     assert "\x1b" not in result.content
@@ -863,9 +788,7 @@ async def test_get_analysis_reports_completed_stats(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_add_comment_builds_v3_body(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: {"data": {"id": "f-xyz-c1", "type": "comment"}}
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: {"data": {"id": "f-xyz-c1", "type": "comment"}})
     result = await executor.execute_tool(
         ToolCall(
             id="c1",
@@ -880,9 +803,7 @@ async def test_add_comment_builds_v3_body(monkeypatch):
     assert not result.is_error
     call = recorder.calls[0]
     assert call["url"] == f"{VT_API}/domains/evil.example/comments"
-    assert call["json"] == {
-        "data": {"type": "comment", "attributes": {"text": "C2 infra #apt"}}
-    }
+    assert call["json"] == {"data": {"type": "comment", "attributes": {"text": "C2 infra #apt"}}}
 
 
 @pytest.mark.asyncio
@@ -912,17 +833,13 @@ async def test_add_vote_builds_v3_body(monkeypatch):
     assert not result.is_error
     call = recorder.calls[0]
     assert call["url"] == f"{VT_API}/ip_addresses/1.2.3.4/votes"
-    assert call["json"] == {
-        "data": {"type": "vote", "attributes": {"verdict": "malicious"}}
-    }
+    assert call["json"] == {"data": {"type": "vote", "attributes": {"verdict": "malicious"}}}
 
 
 @pytest.mark.asyncio
 async def test_delete_comment_requires_id(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: {})
-    result = await executor.execute_tool(
-        ToolCall(id="c2", name="delete_vt_comment", arguments={"comment_id": ""})
-    )
+    result = await executor.execute_tool(ToolCall(id="c2", name="delete_vt_comment", arguments={"comment_id": ""}))
     assert "comment_id is required" in result.content.lower()
     assert recorder.calls == []
 
@@ -934,9 +851,7 @@ async def test_delete_comment_requires_id(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_create_hunting_ruleset_builds_body(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: {"data": {"id": "hr-1", "type": "hunting_ruleset"}}
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: {"data": {"id": "hr-1", "type": "hunting_ruleset"}})
     result = await executor.execute_tool(
         ToolCall(
             id="h1",
@@ -1022,9 +937,7 @@ async def test_delete_hunting_notifications_requires_tag(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_create_retrohunt_job_builds_body(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: {"data": {"id": "rj-1", "type": "retrohunt_job"}}
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: {"data": {"id": "rj-1", "type": "retrohunt_job"}})
     result = await executor.execute_tool(
         ToolCall(
             id="rh1",
@@ -1041,9 +954,7 @@ async def test_create_retrohunt_job_builds_body(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_create_retrohunt_job_converts_time_range_to_epoch(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: {"data": {"id": "rj-2", "type": "retrohunt_job"}}
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: {"data": {"id": "rj-2", "type": "retrohunt_job"}})
     result = await executor.execute_tool(
         ToolCall(
             id="rh-t1",
@@ -1113,9 +1024,7 @@ async def test_manage_retrohunt_abort_posts(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_create_collection_with_raw_items(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: {"data": {"id": "col-1", "type": "collection"}}
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: {"data": {"id": "col-1", "type": "collection"}})
     result = await executor.execute_tool(
         ToolCall(
             id="co1",

@@ -26,17 +26,15 @@ import logging
 import uuid
 from datetime import UTC, datetime
 
+from app.core.utils import safe_uuid
+from app.llm.provider_access import (acting_for, pinned_models,
+                                     queued_models_pinned)
+from app.models.orchestration import OrchestrationExecution
+from app.services.orchestration_adapters.base import (AdapterContext,
+                                                      AdapterResult,
+                                                      OrchestrationAdapter)
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.core.utils import safe_uuid
-from app.llm.provider_access import acting_for, pinned_models, queued_models_pinned
-from app.models.orchestration import OrchestrationExecution
-from app.services.orchestration_adapters.base import (
-    AdapterContext,
-    AdapterResult,
-    OrchestrationAdapter,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -98,11 +96,7 @@ async def _rebuild_file_context(ctx: AdapterContext, file_ids: list[str] | None)
             continue
     if not parsed:
         return None
-    rows = (
-        await ctx.db.execute(
-            select(FileAttachment).where(FileAttachment.id.in_(parsed))
-        )
-    ).scalars().all()
+    rows = (await ctx.db.execute(select(FileAttachment).where(FileAttachment.id.in_(parsed)))).scalars().all()
     fc = FileContext()
     for fa in rows:
         fc.add(FileRef.from_attachment(fa))
@@ -113,9 +107,7 @@ async def _rebuild_file_context(ctx: AdapterContext, file_ids: list[str] | None)
 HANDED_BACK_STATE = "handed_back"
 
 
-async def _end_hand_back(
-    ctx: AdapterContext, execution: OrchestrationExecution
-) -> OrchestrationExecution:
+async def _end_hand_back(ctx: AdapterContext, execution: OrchestrationExecution) -> OrchestrationExecution:
     """Close the deferral record a hand-back left, before the task resumes.
 
     ``engine.defer`` writes ``payload['hold']`` for every deferral, and the AI
@@ -417,9 +409,8 @@ async def _raise_attempt_bound(ctx: AdapterContext, execution: OrchestrationExec
     task gets; any other value is an operator's or a newer row's and is left
     alone. Only that column is written, under the claim this worker holds.
     """
-    from sqlalchemy import update
-
     from app.services import background_checkpoint
+    from sqlalchemy import update
 
     old_floor = background_checkpoint.MAX_ATTEMPTS
     current = getattr(execution, "max_attempts", None)
@@ -508,14 +499,10 @@ class SubAgentAdapter(OrchestrationAdapter):
         own = settings.sub_agent_lease_seconds
         return int(own) if isinstance(own, (int, float)) and own > 0 else None
 
-    async def execute(
-        self, ctx: AdapterContext, execution: OrchestrationExecution
-    ) -> AdapterResult:
-        from app.a2a.partner_scope import (
-            partner_task_scope,
-            queued_partner_principal,
-            queued_partner_task,
-        )
+    async def execute(self, ctx: AdapterContext, execution: OrchestrationExecution) -> AdapterResult:
+        from app.a2a.partner_scope import (partner_task_scope,
+                                           queued_partner_principal,
+                                           queued_partner_task)
         from app.models.sub_agent_task import SubAgentTask
         from app.services.element_scope import queued_task_scope
         from app.services.sub_agent import _execute_sub_agent_task
@@ -530,9 +517,7 @@ class SubAgentAdapter(OrchestrationAdapter):
         # value would raise deep in the body and surface as an unhandled
         # execution error instead of a clean, non-retryable adapter failure.
         if not (task_id and target_agent_id and task_description and user_id):
-            return AdapterResult.failed(
-                "Sub-agent payload missing required fields", retryable=False
-            )
+            return AdapterResult.failed("Sub-agent payload missing required fields", retryable=False)
 
         # A corrupted payload with a non-UUID task_id can never succeed: parse
         # it gracefully (like get_task_statuses does) so it surfaces as a clean
@@ -548,20 +533,14 @@ class SubAgentAdapter(OrchestrationAdapter):
         # task body finished but the execution row update was lost) must not
         # re-run the agentic loop for a task already in a terminal state — just
         # mirror that state onto the execution.
-        task_row = (
-            await ctx.db.execute(
-                select(SubAgentTask).where(SubAgentTask.id == task_uuid)
-            )
-        ).scalar_one_or_none()
+        task_row = (await ctx.db.execute(select(SubAgentTask).where(SubAgentTask.id == task_uuid))).scalar_one_or_none()
         if task_row is not None and task_row.status in (
             "completed",
             "failed",
             "incomplete",
         ):
             if task_row.status == "failed":
-                return AdapterResult.failed(
-                    task_row.error or "Sub-agent task failed", retryable=False
-                )
+                return AdapterResult.failed(task_row.error or "Sub-agent task failed", retryable=False)
             return AdapterResult.completed()
 
         # Its parent run ended while it waited (a re-run after a hand-back or a
@@ -573,7 +552,8 @@ class SubAgentAdapter(OrchestrationAdapter):
             parent_run_id = safe_uuid((getattr(task_row, "metadata_json", None) or {}).get("parent_run_id"))
             if parent_run_id is not None:
                 from app.models.assignment import AssignmentRun
-                from app.services.sub_agent import cancel_task_of_gone_parent, task_collected_after_parent
+                from app.services.sub_agent import (
+                    cancel_task_of_gone_parent, task_collected_after_parent)
 
                 parent_status = (
                     await ctx.db.execute(select(AssignmentRun.status).where(AssignmentRun.id == parent_run_id))
@@ -594,11 +574,8 @@ class SubAgentAdapter(OrchestrationAdapter):
         # ``_execute_sub_agent_task`` owns its own session(s), enforces its own
         # timeout, and records the SubAgentTask / linked AssignmentRun outcome —
         # it never raises on a normal failure and returns the terminal outcome.
-        from app.services.ai_hold import (
-            close_hold_if_ai_is_back,
-            hold_budget_left,
-            hold_result,
-        )
+        from app.services.ai_hold import (close_hold_if_ai_is_back,
+                                          hold_budget_left, hold_result)
 
         # Taken back from a worker that said it was stopping: a graceful
         # resume, not counted against the task's ``MAX_RESUMES``.
@@ -694,14 +671,10 @@ class SubAgentAdapter(OrchestrationAdapter):
             # The task body already recorded the terminal SubAgentTask /
             # AssignmentRun failure (including its own timeout handling), so a
             # retry would re-run an already-failed task — fail permanently.
-            return AdapterResult.failed(
-                outcome.error or "Sub-agent task failed", retryable=False
-            )
+            return AdapterResult.failed(outcome.error or "Sub-agent task failed", retryable=False)
         return AdapterResult.completed()
 
-    async def on_dead_letter(
-        self, ctx: AdapterContext, execution: OrchestrationExecution
-    ) -> None:
+    async def on_dead_letter(self, ctx: AdapterContext, execution: OrchestrationExecution) -> None:
         """Fail a task the engine gave up on, release what it held, wake its parent.
 
         A task that resumed (or was handed back) and lost its worker with no
@@ -715,8 +688,7 @@ class SubAgentAdapter(OrchestrationAdapter):
         task_id = payload.get("task_id")
         error = (
             execution.last_error
-            or "Sub-agent task abandoned by the orchestration engine "
-            "(deadline exceeded or attempts exhausted)."
+            or "Sub-agent task abandoned by the orchestration engine (deadline exceeded or attempts exhausted)."
         )
         now = datetime.now(UTC)
         expiry = lease_expiry(execution)
@@ -731,11 +703,7 @@ class SubAgentAdapter(OrchestrationAdapter):
             task = None
             if task_uuid is not None:
                 task = (
-                    await ctx.db.execute(
-                        select(SubAgentTask)
-                        .where(SubAgentTask.id == task_uuid)
-                        .with_for_update()
-                    )
+                    await ctx.db.execute(select(SubAgentTask).where(SubAgentTask.id == task_uuid).with_for_update())
                 ).scalar_one_or_none()
             # A completed or incomplete task ran its work, and keeps its charge.
             # A failed one may still hold a charge nobody credited: a stale
@@ -801,7 +769,8 @@ class SubAgentAdapter(OrchestrationAdapter):
                 # Its turn never ended, so it never wrote its own trace: close
                 # it with the spans its turn checkpointed and what ended it,
                 # found by the task id.
-                from app.services.tracing.background_run import record_lost_background_run
+                from app.services.tracing.background_run import \
+                    record_lost_background_run
 
                 record_lost_background_run(
                     task,
@@ -855,9 +824,7 @@ class SubAgentAdapter(OrchestrationAdapter):
 
             run = (
                 await ctx.db.execute(
-                    select(AssignmentRun)
-                    .where(AssignmentRun.id == run_uuid)
-                    .with_for_update(key_share=True)
+                    select(AssignmentRun).where(AssignmentRun.id == run_uuid).with_for_update(key_share=True)
                 )
             ).scalar_one_or_none()
             if run is not None and run.status in ("pending", "running"):
@@ -884,9 +851,7 @@ class SubAgentAdapter(OrchestrationAdapter):
             agent_name = "Agent"
             try:
                 resolved = (
-                    await ctx.db.execute(
-                        select(Agent.name).where(Agent.id == woke_task.target_agent_id)
-                    )
+                    await ctx.db.execute(select(Agent.name).where(Agent.id == woke_task.target_agent_id))
                 ).scalar_one_or_none()
                 if resolved:
                     agent_name = resolved
@@ -898,9 +863,7 @@ class SubAgentAdapter(OrchestrationAdapter):
                 )
 
             await ctx.db.commit()
-            _schedule_parent_wake_if_needed(
-                woke_task, agent_name=agent_name, terminal_status="failed"
-            )
+            _schedule_parent_wake_if_needed(woke_task, agent_name=agent_name, terminal_status="failed")
             committed = True
         else:
             committed = False

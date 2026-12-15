@@ -109,9 +109,7 @@ def test_nested_dict_mutations_on_duplicate_do_not_affect_source():
     dup.config["flags"]["experimental"] = False
     dup.output_schema["properties"]["alerts"]["type"] = "string"
 
-    assert src.integration_element_bindings["github"]["repos"] == [
-        "filigran/filigran-copilot"
-    ]
+    assert src.integration_element_bindings["github"]["repos"] == ["filigran/filigran-copilot"]
     assert src.handover_conditions["transfer"]["min_confidence"] == 0.7
     assert src.prepare_tool_ref["args"]["tags"] == ["cti"]
     assert src.config["flags"]["experimental"] is True

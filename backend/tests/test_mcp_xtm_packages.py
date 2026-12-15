@@ -23,18 +23,12 @@ import zipfile
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
-
-from app.services.mcp_packages import (
-    PACKAGE_FORMATS,
-    PLUGIN_NAME,
-    SKILL_NAME,
-    UnknownPackageFormatError,
-    build_package,
-    embeds_api_key,
-)
+from app.services.mcp_packages import (PACKAGE_FORMATS, PLUGIN_NAME,
+                                       SKILL_NAME, UnknownPackageFormatError,
+                                       build_package, embeds_api_key)
 from app.services.skill_package_manager import parse_skill_markdown
 from app.tools.base import ToolDefinition
+from fastapi import HTTPException
 
 URL = "https://xtm.example.com/mcp/xtm"
 KEY = "fcp-" + "a" * 48
@@ -141,9 +135,7 @@ def test_unknown_format_is_rejected():
 def test_agent_plugin_manifest_uses_only_permitted_fields():
     archive = _build("agent-plugin")
     manifest = json.loads(archive.read(f"{PLUGIN_NAME}/plugin.json"))
-    assert set(manifest) <= _AGENT_PLUGIN_FIELDS, (
-        f"unknown top-level fields: {set(manifest) - _AGENT_PLUGIN_FIELDS}"
-    )
+    assert set(manifest) <= _AGENT_PLUGIN_FIELDS, f"unknown top-level fields: {set(manifest) - _AGENT_PLUGIN_FIELDS}"
     assert manifest["$schema"].endswith("/1.0.0/plugin.schema.json")
     assert manifest["name"] == PLUGIN_NAME
 
@@ -241,9 +233,7 @@ def test_the_branding_name_reaches_the_package():
 
 def test_the_tool_reference_is_generated_from_the_callers_tools():
     archive = _build("agent-plugin")
-    reference = archive.read(
-        f"{PLUGIN_NAME}/skills/{SKILL_NAME}/references/tool-reference.md"
-    ).decode("utf-8")
+    reference = archive.read(f"{PLUGIN_NAME}/skills/{SKILL_NAME}/references/tool-reference.md").decode("utf-8")
     for tool in _tools():
         assert f"`{tool.name}`" in reference
     # Grouped, not one flat list — and grouped by meaning, so a trace tool does
@@ -338,7 +328,8 @@ class _RecordingSession:
 @pytest.mark.asyncio
 async def test_download_refused_while_the_server_is_disabled(monkeypatch):
     from app.api.v1 import mcp_xtm
-    from app.api.v1.platform import XtmMCPPackageRequest, download_xtm_mcp_package
+    from app.api.v1.platform import (XtmMCPPackageRequest,
+                                     download_xtm_mcp_package)
 
     async def _disabled(_db):
         return False
@@ -358,7 +349,8 @@ async def test_download_refused_while_the_server_is_disabled(monkeypatch):
 @pytest.mark.asyncio
 async def test_download_refuses_a_key_for_a_format_that_cannot_carry_one(monkeypatch):
     from app.api.v1 import mcp_xtm
-    from app.api.v1.platform import XtmMCPPackageRequest, download_xtm_mcp_package
+    from app.api.v1.platform import (XtmMCPPackageRequest,
+                                     download_xtm_mcp_package)
 
     async def _enabled(_db):
         return True
@@ -381,7 +373,8 @@ async def test_download_refuses_a_key_for_a_format_that_cannot_carry_one(monkeyp
 @pytest.mark.asyncio
 async def test_download_refuses_to_mint_a_key_while_impersonating(monkeypatch):
     from app.api.v1 import mcp_xtm
-    from app.api.v1.platform import XtmMCPPackageRequest, download_xtm_mcp_package
+    from app.api.v1.platform import (XtmMCPPackageRequest,
+                                     download_xtm_mcp_package)
 
     async def _enabled(_db):
         return True
@@ -403,7 +396,8 @@ async def test_download_refuses_to_mint_a_key_while_impersonating(monkeypatch):
 @pytest.mark.asyncio
 async def test_download_without_a_key_mints_nothing(monkeypatch):
     from app.api.v1 import mcp_xtm
-    from app.api.v1.platform import XtmMCPPackageRequest, download_xtm_mcp_package
+    from app.api.v1.platform import (XtmMCPPackageRequest,
+                                     download_xtm_mcp_package)
 
     async def _enabled(_db):
         return True
@@ -447,7 +441,8 @@ class _OrderRecordingSession(_RecordingSession):
 @pytest.mark.asyncio
 async def test_download_with_a_key_mints_one_and_embeds_it(monkeypatch):
     from app.api.v1 import mcp_xtm
-    from app.api.v1.platform import XtmMCPPackageRequest, download_xtm_mcp_package
+    from app.api.v1.platform import (XtmMCPPackageRequest,
+                                     download_xtm_mcp_package)
 
     async def _enabled(_db):
         return True
@@ -521,7 +516,8 @@ async def test_a_platform_target_downloads_with_a_key(monkeypatch, package_forma
     """
     from urllib.parse import unquote
 
-    from app.api.v1.platform import XtmMCPPackageRequest, download_xtm_mcp_package
+    from app.api.v1.platform import (XtmMCPPackageRequest,
+                                     download_xtm_mcp_package)
 
     _connect_a_platform(monkeypatch)
     session = _OrderRecordingSession()
@@ -553,7 +549,8 @@ async def test_no_key_is_committed_when_the_response_cannot_be_built(monkeypatch
     rather than stay live in the user's profile, never delivered.
     """
     from app.api.v1 import platform
-    from app.api.v1.platform import XtmMCPPackageRequest, download_xtm_mcp_package
+    from app.api.v1.platform import (XtmMCPPackageRequest,
+                                     download_xtm_mcp_package)
 
     _connect_a_platform(monkeypatch)
     monkeypatch.setattr(platform, "quote", lambda value, safe="": value)
@@ -608,7 +605,8 @@ def test_every_target_is_a_single_server():
 
 
 def test_an_unknown_target_is_rejected():
-    from app.services.mcp_packages import UnknownPackageTargetError, resolve_target
+    from app.services.mcp_packages import (UnknownPackageTargetError,
+                                           resolve_target)
 
     with pytest.raises(UnknownPackageTargetError):
         resolve_target("all")
@@ -627,9 +625,7 @@ def test_a_bridge_package_points_at_its_own_endpoint(target_key, display):
     server = mcp["mcpServers"][target.server_key]
     assert server["url"].endswith(f"/mcp/{target_key}")
 
-    manifest = json.loads(
-        archive.read(f"{target.plugin_name}/.claude-plugin/plugin.json")
-    )
+    manifest = json.loads(archive.read(f"{target.plugin_name}/.claude-plugin/plugin.json"))
     # The product is named, and the brand is named as the bridge — a user with
     # four packages installed must be able to tell them apart.
     assert display in manifest["displayName"]
@@ -667,9 +663,7 @@ def test_a_bridge_package_can_embed_a_key_too():
     mcp = json.loads(archive.read(f"{target.plugin_name}/.mcp.json"))
     header = mcp["mcpServers"][target.server_key]["headers"]["Authorization"]
     assert header == f"Bearer {KEY}"
-    manifest = json.loads(
-        archive.read(f"{target.plugin_name}/.claude-plugin/plugin.json")
-    )
+    manifest = json.loads(archive.read(f"{target.plugin_name}/.claude-plugin/plugin.json"))
     assert "userConfig" not in manifest
 
 
@@ -795,7 +789,8 @@ async def test_an_unknown_format_is_refused_before_any_key_is_minted(monkeypatch
     write an audit row before raising.
     """
     from app.api.v1 import mcp_xtm
-    from app.api.v1.platform import XtmMCPPackageRequest, download_xtm_mcp_package
+    from app.api.v1.platform import (XtmMCPPackageRequest,
+                                     download_xtm_mcp_package)
 
     async def _enabled(_db):
         return True

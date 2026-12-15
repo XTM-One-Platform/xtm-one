@@ -44,26 +44,13 @@ from typing import Annotated, Any
 from urllib.parse import quote, urlencode, urlparse, urlunparse
 
 import jwt
-from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, status
-from fastapi.responses import HTMLResponse, JSONResponse
-from pydantic import BaseModel
-from sqlalchemy import delete, func, select, text
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.api.deps import (
-    INSECURE_TRANSPORT_DETAIL,
-    credential_transport_route,
-    refuses_credential_transport,
-)
+from app.api.deps import (INSECURE_TRANSPORT_DETAIL,
+                          credential_transport_route,
+                          refuses_credential_transport)
 from app.core.config import settings
-from app.core.csp import (
-    GOOGLE_FONTS_SOURCES,
-    PagePolicy,
-    add_response_sources,
-    origin_source,
-    register_page_policy,
-    script_hash_source,
-)
+from app.core.csp import (GOOGLE_FONTS_SOURCES, PagePolicy,
+                          add_response_sources, origin_source,
+                          register_page_policy, script_hash_source)
 from app.core.database import get_db
 from app.core.rate_limit import enforce_rate_limit
 from app.core.redis import redis_client
@@ -73,15 +60,19 @@ from app.models.oauth_client import OAuthClient
 from app.models.user import User, is_platform_admin
 from app.services.audit import log_audit
 from app.services.branding import get_branding, get_cached_branding
-from app.services.mcp_oauth_clients import (
-    cached_refusal,
-    document_host,
-    is_metadata_document_url,
-    redirect_uri_allowed,
-    redirect_uri_matches,
-    resolve_client_metadata,
-)
-from app.services.platform_sign_in_clients import PLATFORM_CLIENT_PREFIX, is_active_platform_client
+from app.services.mcp_oauth_clients import (cached_refusal, document_host,
+                                            is_metadata_document_url,
+                                            redirect_uri_allowed,
+                                            redirect_uri_matches,
+                                            resolve_client_metadata)
+from app.services.platform_sign_in_clients import (PLATFORM_CLIENT_PREFIX,
+                                                   is_active_platform_client)
+from fastapi import (APIRouter, Depends, Form, HTTPException, Query, Request,
+                     status)
+from fastapi.responses import HTMLResponse, JSONResponse
+from pydantic import BaseModel
+from sqlalchemy import delete, func, select, text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -195,12 +186,7 @@ def _base_path_js_literal() -> str:
     routes); under a URL path prefix those must carry it. ``<``, ``>``
     and ``&`` are escaped so a prefix can never close the script element.
     """
-    return (
-        json.dumps(settings.base_path)
-        .replace("<", "\\u003c")
-        .replace(">", "\\u003e")
-        .replace("&", "\\u0026")
-    )
+    return json.dumps(settings.base_path).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
 
 
 def _hash_code_verifier(verifier: str) -> str | None:
@@ -264,9 +250,7 @@ _GRANT_HANDLERS: dict[str, Any] = {}
 _ACCESS_TOKEN_TYPES: set[str] = {MCP_OAUTH_TOKEN_TYPE}
 
 
-def register_grant_handler(
-    grant_type: str, handler: Any, *, token_type: str | None = None
-) -> None:
+def register_grant_handler(grant_type: str, handler: Any, *, token_type: str | None = None) -> None:
     """Register a feature's grant handler. Idempotent.
 
     Raises when *token_type* collides with a type already minted here: two
@@ -274,11 +258,7 @@ def register_grant_handler(
     the other's are, which is precisely the confusion the claim exists to
     prevent.
     """
-    if (
-        token_type
-        and token_type in _ACCESS_TOKEN_TYPES
-        and _GRANT_HANDLERS.get(grant_type) is not handler
-    ):
+    if token_type and token_type in _ACCESS_TOKEN_TYPES and _GRANT_HANDLERS.get(grant_type) is not handler:
         raise ValueError(
             f"token_type {token_type!r} is already minted by this server; "
             "each grant needs a distinct type or its tokens become "
@@ -299,16 +279,10 @@ async def authenticate_client(
     than distinguishing them: the caller turns that into one uniform error, and
     a caller that could tell the failures apart could enumerate registrations.
     """
-    client = (
-        await db.execute(
-            select(OAuthClient).where(OAuthClient.client_id == client_id)
-        )
-    ).scalar_one_or_none()
+    client = (await db.execute(select(OAuthClient).where(OAuthClient.client_id == client_id))).scalar_one_or_none()
     if client is None or not client.client_secret_hash:
         return None
-    if not await bcrypt_checkpw_async(
-        client_secret, client.client_secret_hash.encode()
-    ):
+    if not await bcrypt_checkpw_async(client_secret, client.client_secret_hash.encode()):
         return None
     if grant_type not in (client.grant_types or []):
         return None
@@ -651,7 +625,17 @@ async def openid_configuration(path: str = ""):
         "subject_types_supported": ["public"],
         "id_token_signing_alg_values_supported": ["EdDSA"],
         "claims_supported": [
-            "iss", "sub", "aud", "iat", "exp", "nonce", "email", "name", "xtm_title", "xtm_role", "xtm_super_admin",
+            "iss",
+            "sub",
+            "aud",
+            "iat",
+            "exp",
+            "nonce",
+            "email",
+            "name",
+            "xtm_title",
+            "xtm_role",
+            "xtm_super_admin",
         ],
     }
     return JSONResponse(content=metadata, headers={"Access-Control-Allow-Origin": "*"})
@@ -754,9 +738,7 @@ async def _evict_oldest_clients_if_full(db: AsyncSession) -> None:
         .scalar_subquery()
     )
     result = await db.execute(
-        delete(OAuthClient)
-        .where(OAuthClient.id.in_(oldest_ids))
-        .execution_options(synchronize_session=False)
+        delete(OAuthClient).where(OAuthClient.id.in_(oldest_ids)).execution_options(synchronize_session=False)
     )
     logger.warning(
         "MCP DCR client cap reached (%d/%d) — evicted %d oldest registration(s)",
@@ -846,9 +828,7 @@ async def register_client(
     client_secret_hash: str | None = None
     if auth_method != "none":
         client_secret = secrets.token_urlsafe(32)
-        client_secret_hash = (
-            await bcrypt_hashpw_async(client_secret.encode())
-        ).decode()
+        client_secret_hash = (await bcrypt_hashpw_async(client_secret.encode())).decode()
 
     # Acquire the advisory lock (inside the helper) only now — after the
     # CPU-only work above (client_id generation, bcrypt secret hashing,
@@ -888,9 +868,7 @@ async def register_client(
     return JSONResponse(content=result, status_code=status.HTTP_201_CREATED)
 
 
-router.add_api_route(
-    "/register", register_client, methods=["POST"], route_class_override=_TransportFirstRoute
-)
+router.add_api_route("/register", register_client, methods=["POST"], route_class_override=_TransportFirstRoute)
 
 
 # ── Authorization Endpoint ───────────────────────────────────────────────────
@@ -1249,7 +1227,9 @@ def _consent_html(
         headline = f"<strong>{html_module.escape(client_host)}</strong>"
         details = ""
         if client_name:
-            details += f'<div class="client-claim">It calls itself &ldquo;{html_module.escape(client_name)}&rdquo;.</div>'
+            details += (
+                f'<div class="client-claim">It calls itself &ldquo;{html_module.escape(client_name)}&rdquo;.</div>'
+            )
         if redirect_host:
             note = f" &mdash; {html_module.escape(redirect_note)}" if redirect_note else "."
             details += (
@@ -1287,7 +1267,7 @@ def _consent_html(
     signing_in_style = "" if card_style else ' style="display:none"'
     # A product sign-in needs the script (the session is in ``localStorage``).
     noscript = (
-        '<noscript><style>#signing-in { display: none; }</style>'
+        "<noscript><style>#signing-in { display: none; }</style>"
         '<p class="session-info">JavaScript is required to sign in.</p></noscript>'
         if card_style
         else ""
@@ -1637,9 +1617,7 @@ async def authorize_get(
     redirected to ``redirect_uri``.
     """
     if response_type != "code":
-        raise HTTPException(
-            status_code=400, detail="Only response_type=code is supported"
-        )
+        raise HTTPException(status_code=400, detail="Only response_type=code is supported")
 
     client = await _load_client(
         db, client_id, request, redirect_uri=redirect_uri, code_challenge_method=code_challenge_method
@@ -1708,9 +1686,7 @@ async def _grant_authorization_code(
     # ``#fragment`` would yield ``...#fragment?code=...`` — the code lands in
     # the fragment, breaking the exchange and violating OAuth redirect rules.
     if parsed.fragment:
-        raise HTTPException(
-            status_code=400, detail="redirect_uri must not contain a fragment"
-        )
+        raise HTTPException(status_code=400, detail="redirect_uri must not contain a fragment")
     # Enforce the OAuth 2.1 transport rule (loopback host or HTTPS), not just a
     # bare http/https scheme — the same contract registration applies.
     if not _validate_redirect_uri(redirect_uri):
@@ -1724,9 +1700,7 @@ async def _grant_authorization_code(
     # advertised metadata), so minting a code for anything else would store an
     # un-exchangeable grant in Redis (and churn it for malformed requests).
     if code_challenge_method not in SUPPORTED_CODE_CHALLENGE_METHODS:
-        raise HTTPException(
-            status_code=400, detail="Unsupported code_challenge_method"
-        )
+        raise HTTPException(status_code=400, detail="Unsupported code_challenge_method")
 
     _check_oidc_params(scope, nonce)
     requested_openid = "openid" in scope.split()
@@ -1824,9 +1798,7 @@ async def _resolve_session_user(request: Request, db: AsyncSession) -> User:
         payload = decode_access_token(token)
         user_id = uuid.UUID(payload["sub"])
     except Exception as exc:
-        raise HTTPException(
-            status_code=401, detail="Invalid or expired token"
-        ) from exc
+        raise HTTPException(status_code=401, detail="Invalid or expired token") from exc
 
     # Reject any confined credential replayed as a platform session — the
     # shared predicate covers both marker claims, so the MFA challenge token
@@ -1858,9 +1830,7 @@ async def _resolve_session_user(request: Request, db: AsyncSession) -> User:
     if user.password_changed_at is not None:
         iat = payload.get("iat")
         if iat is None or iat < int(user.password_changed_at.timestamp()):
-            raise HTTPException(
-                status_code=401, detail="Session expired, please sign in again"
-            )
+            raise HTTPException(status_code=401, detail="Session expired, please sign in again")
 
     # A phone's session locked behind its PIN grants nothing either, an MCP
     # client least of all: its token would outlive the lock (423, or 401 for a
@@ -1916,9 +1886,7 @@ async def authorize_post(
     # Throttle this unauthenticated, credential-checking endpoint per
     # client IP — same envelope as ``auth.login`` — so it cannot be used
     # for password brute-force / credential stuffing.
-    await enforce_rate_limit(
-        request, "mcp-oauth-authorize", limit=10, window_seconds=60
-    )
+    await enforce_rate_limit(request, "mcp-oauth-authorize", limit=10, window_seconds=60)
 
     client_row = await _load_client(
         db, client_id, request, redirect_uri=redirect_uri, code_challenge_method=code_challenge_method
@@ -1977,21 +1945,16 @@ async def authorize_post(
 
     cfg = await get_sso_config(db)
     if not cfg.local_auth_enabled:
-        return _consent_error(
-            "Local authentication is disabled. Please sign in through your "
-            "identity provider."
-        )
+        return _consent_error("Local authentication is disabled. Please sign in through your identity provider.")
 
     if mfa_token:
         # Second step of a password sign-in for an account with two-factor
         # enabled. The code is checked by the very function behind
         # ``POST /auth/mfa/verify``: one check, so this page can never grant on
         # a weaker one. Never falls back to the email and password.
-        from app.api.v1.auth import (
-            MFA_INVALID_CODE_DETAIL,
-            MfaInvalidCodeError,
-            complete_mfa_challenge,
-        )
+        from app.api.v1.auth import (MFA_INVALID_CODE_DETAIL,
+                                     MfaInvalidCodeError,
+                                     complete_mfa_challenge)
 
         # A 429 or 503 (the shared ``mfa-verify`` budget) is raised as it is,
         # like this route's own rate limit at the top.
@@ -2008,9 +1971,7 @@ async def authorize_post(
             if exc.status_code != 401:
                 raise
             await db.commit()
-            return _consent_error(
-                "Your verification session has expired. Please sign in again."
-            )
+            return _consent_error("Your verification session has expired. Please sign in again.")
         target = await _grant_authorization_code(
             db,
             user=user,
@@ -2039,13 +2000,10 @@ async def authorize_post(
     # auth path (``auth.login`` / ``register`` / ``forgot_password``). The
     # prior ``User.email == email.lower().strip()`` was case-sensitive in
     # Postgres and silently missed those rows.
-    result = await db.execute(
-        select(User).where(func.lower(User.email) == email.strip().lower())
-    )
+    result = await db.execute(select(User).where(func.lower(User.email) == email.strip().lower()))
     user = result.scalar_one_or_none()
 
     from app.core.security import verify_password_async
-
     # ``hashed_password`` is the actual model field. The old code read a
     # non-existent ``user.password_hash`` (→ AttributeError → 500).
     # SSO-only accounts have it as ``None``; the short-circuit guarantees
@@ -2071,9 +2029,7 @@ async def authorize_post(
     if challenge_required(user):
         from app.api.v1.auth import begin_mfa_challenge
 
-        challenge = await begin_mfa_challenge(
-            db, user, request=request, login_method="mcp_oauth"
-        )
+        challenge = await begin_mfa_challenge(db, user, request=request, login_method="mcp_oauth")
         return _consent_error("", mfa_token=challenge)
 
     target = await _grant_authorization_code(
@@ -2133,9 +2089,7 @@ async def authorize_session(
         if value is None:
             return ""
         if not isinstance(value, str):
-            raise HTTPException(
-                status_code=400, detail=f"Invalid '{name}' parameter"
-            )
+            raise HTTPException(status_code=400, detail=f"Invalid '{name}' parameter")
         return value
 
     client_id = _field("client_id").strip()
@@ -2149,13 +2103,9 @@ async def authorize_session(
     nonce = _field("nonce")
 
     if response_type != "code":
-        raise HTTPException(
-            status_code=400, detail="Only response_type=code is supported"
-        )
+        raise HTTPException(status_code=400, detail="Only response_type=code is supported")
     if not client_id or not redirect_uri or not code_challenge:
-        raise HTTPException(
-            status_code=400, detail="Missing required OAuth parameters"
-        )
+        raise HTTPException(status_code=400, detail="Missing required OAuth parameters")
 
     client_row = await _load_client(
         db, client_id, request, redirect_uri=redirect_uri, code_challenge_method=code_challenge_method
@@ -2266,9 +2216,7 @@ async def token_endpoint(
     )
 
 
-async def _authenticate_token_client(
-    db: AsyncSession, client_id: str, data: dict
-) -> JSONResponse | None:
+async def _authenticate_token_client(db: AsyncSession, client_id: str, data: dict) -> JSONResponse | None:
     """The ``invalid_client`` answer for a client the token endpoint refuses.
 
     A metadata-document client is public (its document says so, or it was
@@ -2293,9 +2241,7 @@ async def _authenticate_token_client(
         return invalid
     if client_row.client_secret_hash:
         client_secret = data.get("client_secret")
-        if not client_secret or not await bcrypt_checkpw_async(
-            client_secret, client_row.client_secret_hash.encode()
-        ):
+        if not client_secret or not await bcrypt_checkpw_async(client_secret, client_row.client_secret_hash.encode()):
             return invalid
     return None
 
@@ -2395,9 +2341,7 @@ async def _handle_authorization_code(data: dict, db: AsyncSession) -> JSONRespon
     # resource server accepts it (``mcp_auth._audience_matches``), and no
     # refresh token.
     sign_in = user is not None
-    access_token = _create_mcp_access_token(
-        user_id, client_id=client_id, resource=client_id if sign_in else resource
-    )
+    access_token = _create_mcp_access_token(user_id, client_id=client_id, resource=client_id if sign_in else resource)
     content: dict[str, Any] = {
         "access_token": access_token,
         "token_type": "bearer",
@@ -2472,9 +2416,7 @@ async def _handle_refresh_token(data: dict, db: AsyncSession) -> JSONResponse:
     user_id = token_data["user_id"]
     resource = token_data.get("resource")
 
-    new_access = _create_mcp_access_token(
-        user_id, client_id=client_id, resource=resource
-    )
+    new_access = _create_mcp_access_token(user_id, client_id=client_id, resource=resource)
 
     # Rotate refresh token (required for public clients per OAuth 2.1)
     new_refresh = _generate_refresh_token()

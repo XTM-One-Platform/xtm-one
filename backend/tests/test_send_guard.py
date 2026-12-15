@@ -15,24 +15,16 @@ import json
 from pathlib import Path
 
 import pytest
-
 from app.core.config import settings
 from app.llm.base import ChatMessage, ChatResponse
 from app.tools import agent_loop as al
 from app.tools import send_guard
-from app.tools.base import (
-    CallableToolExecutor,
-    CompositeToolExecutor,
-    SendGuard,
-    ToolCall,
-    ToolDefinition,
-)
-from tests.test_tool_call_dedup import (
-    _quiet_langfuse,  # noqa: F401 - pytest fixture
-    _ScriptedLLM,
-    _tool_call_response,
-    _tool_messages,
-)
+from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                            SendGuard, ToolCall, ToolDefinition)
+from tests.test_tool_call_dedup import \
+    _quiet_langfuse  # noqa: F401 - pytest fixture
+from tests.test_tool_call_dedup import (_ScriptedLLM, _tool_call_response,
+                                        _tool_messages)
 
 _SEND = "post_message"
 _SPEC = SendGuard(recipients=("chat_id", "to"), body=("message",))
@@ -138,7 +130,8 @@ async def test_an_unreachable_store_fails_open(monkeypatch):
 
 def test_every_declared_send_tool_carries_a_guard():
     from app.integrations.providers import google, teams_bot
-    from app.integrations.providers.microsoft import mail, teams_channels, teams_chats
+    from app.integrations.providers.microsoft import (mail, teams_channels,
+                                                      teams_chats)
 
     sources = {
         "send_gmail": google,
@@ -188,9 +181,7 @@ def _recording_sender(*, fail: bool = False) -> tuple[CompositeToolExecutor, lis
 async def _run(composite, rounds):
     messages: list[ChatMessage] = [ChatMessage(role="user", content="go")]
     llm = _ScriptedLLM([*[_tool_call_response(*r) for r in rounds], ChatResponse(content="Done.", model="stub")])
-    await al.run_agent_loop(
-        llm=llm, messages=messages, tools=composite.all_tools, executor=composite, max_iterations=6
-    )
+    await al.run_agent_loop(llm=llm, messages=messages, tools=composite.all_tools, executor=composite, max_iterations=6)
     return messages
 
 

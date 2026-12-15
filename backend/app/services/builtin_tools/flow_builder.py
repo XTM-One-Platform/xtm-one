@@ -34,19 +34,19 @@ import logging
 import uuid
 from typing import Any
 
+from app.services.health.sandbox.guards import (guard_flow_builder,
+                                                in_health_run)
+from app.tools.base import CallableToolExecutor, ToolDefinition
 from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services.health.sandbox.guards import guard_flow_builder, in_health_run
-from app.tools.base import CallableToolExecutor, ToolDefinition
-
 logger = logging.getLogger(__name__)
 
 _GRAPH_PRIMER = (
-    "Graph JSON: {\"nodes\": [{\"id\", \"kind\", \"config\", \"position\"?}], "
-    "\"edges\": [{\"id\", \"source\", \"source_handle\", \"target\", "
-    "\"target_handle\", \"kind\", \"label\"?}], \"viewport\"?}. Node ids: "
+    'Graph JSON: {"nodes": [{"id", "kind", "config", "position"?}], '
+    '"edges": [{"id", "source", "source_handle", "target", '
+    '"target_handle", "kind", "label"?}], "viewport"?}. Node ids: '
     "letters/digits/-/_ only (no dots). Reference upstream outputs as "
     "{{node_id.output_variable}} (see output_variables in the catalog); "
     "trigger.manual declared parameters read as "
@@ -92,10 +92,7 @@ def _event_type_refusal(exc: ValidationError) -> str:
     loc = error["loc"]
     if loc[:1] == ("name",):
         if error["type"] == "string_too_long":
-            return (
-                "The event type name is too long - keep it to "
-                f"{EVENT_TYPE_NAME_MAX_LENGTH} characters or fewer."
-            )
+            return f"The event type name is too long - keep it to {EVENT_TYPE_NAME_MAX_LENGTH} characters or fewer."
         return "Give the event type a name."
     if len(loc) == 3 and loc[0] == "fields" and loc[2] in ("name", "type"):
         return (
@@ -125,9 +122,7 @@ def build_flow_builder_tool(
     async def _caller():
         from app.models.user import User
 
-        return (
-            await db.execute(select(User).where(User.id == caller_id))
-        ).scalar_one()
+        return (await db.execute(select(User).where(User.id == caller_id))).scalar_one()
 
     async def _integration_refusals(
         graph: Any,
@@ -139,12 +134,10 @@ def build_flow_builder_tool(
         the strict-mode reference check, as the tool's refusal text ("" when
         none)."""
         from app.api.v1.helpers import agent_tool_admin_bypass
-        from app.services.flow_references import (
-            check_integration_references,
-            check_source_references,
-            check_three_tier_references,
-            check_tool_references,
-        )
+        from app.services.flow_references import (check_integration_references,
+                                                  check_source_references,
+                                                  check_three_tier_references,
+                                                  check_tool_references)
 
         user = await _caller()
         issues = await check_integration_references(
@@ -161,9 +154,7 @@ def build_flow_builder_tool(
             previous_graph=previous_graph,
             flow_owner_id=flow_owner_id,
         )
-        issues += await check_three_tier_references(
-            db, user, graph=graph, previous_graph=previous_graph
-        )
+        issues += await check_three_tier_references(db, user, graph=graph, previous_graph=previous_graph)
         issues += [
             issue
             for issue in await check_tool_references(
@@ -182,7 +173,8 @@ def build_flow_builder_tool(
         return "The graph cannot be saved as it stands:\n" + _reference_issues_text(issues)
 
     async def _visible_flow(flow_id: str):
-        from app.api.v1.helpers import agent_tool_admin_bypass, get_user_group_ids, user_visible_query
+        from app.api.v1.helpers import (agent_tool_admin_bypass,
+                                        get_user_group_ids, user_visible_query)
         from app.models.flow import Flow
 
         user = await _caller()
@@ -193,9 +185,9 @@ def build_flow_builder_tool(
             return None
         flow = (
             await db.execute(
-                user_visible_query(
-                    Flow, user.id, group_ids, is_admin=agent_tool_admin_bypass(user)
-                ).where(Flow.id == fid)
+                user_visible_query(Flow, user.id, group_ids, is_admin=agent_tool_admin_bypass(user)).where(
+                    Flow.id == fid
+                )
             )
         ).scalar_one_or_none()
         if flow is None and in_health_run():
@@ -216,10 +208,7 @@ def build_flow_builder_tool(
             return None
         if flow.is_company_managed:
             return f"Only admins can {verb} company-managed flows."
-        return (
-            f"Only the flow's owner, an admin or a config-tier collaborator "
-            f"can {verb} this flow."
-        )
+        return f"Only the flow's owner, an admin or a config-tier collaborator can {verb} this flow."
 
     async def _audit(
         user: Any,
@@ -246,7 +235,8 @@ def build_flow_builder_tool(
     # ── Discover ──────────────────────────────────────────────────────
 
     async def _get_node_catalog(detail: str = "summary") -> str:
-        from app.services.flow_access import available_node_kinds, catalog_sources
+        from app.services.flow_access import (available_node_kinds,
+                                              catalog_sources)
         from app.services.flow_catalog import EDGE_KINDS, SOURCE_RELAY_GROUPS
         from app.services.flow_graph import MAX_EDGES, MAX_NODES
 
@@ -260,12 +250,10 @@ def build_flow_builder_tool(
                 "label": nk["label"],
                 "description": nk["description"],
                 "inputs": [
-                    {"id": p["id"], "types": p["types"], "multiple": p["multiple"]}
-                    for p in nk.get("inputs") or []
+                    {"id": p["id"], "types": p["types"], "multiple": p["multiple"]} for p in nk.get("inputs") or []
                 ],
                 "outputs": [
-                    {"id": p["id"], "types": p["types"], "multiple": p["multiple"]}
-                    for p in nk.get("outputs") or []
+                    {"id": p["id"], "types": p["types"], "multiple": p["multiple"]} for p in nk.get("outputs") or []
                 ],
                 "config_fields": [
                     {
@@ -274,8 +262,7 @@ def build_flow_builder_tool(
                             "name": f["name"],
                             "type": f["type"],
                             "required": f["required"],
-                            "options": [o.get("value") for o in f.get("options") or []]
-                            or None,
+                            "options": [o.get("value") for o in f.get("options") or []] or None,
                             "source": f.get("source"),
                             "help": (f.get("help") or "")[:200] or None,
                         }.items()
@@ -308,10 +295,7 @@ def build_flow_builder_tool(
             await db.rollback()
             sources = {}
         wanted_sources = {
-            key: [
-                {"value": o["value"], "label": o["label"]}
-                for o in sources.get(key) or []
-            ]
+            key: [{"value": o["value"], "label": o["label"]} for o in sources.get(key) or []]
             for key in (
                 "agents",
                 "flows",
@@ -324,9 +308,7 @@ def build_flow_builder_tool(
             )
         }
         payload = {
-            "node_kinds": [
-                nk if detail == "full" else _trim(nk) for nk in kinds
-            ],
+            "node_kinds": [nk if detail == "full" else _trim(nk) for nk in kinds],
             "edge_kinds": list(EDGE_KINDS),
             "limits": {"max_nodes": MAX_NODES, "max_edges": MAX_EDGES},
             "sources": wanted_sources,
@@ -335,29 +317,23 @@ def build_flow_builder_tool(
         return json.dumps(payload, ensure_ascii=False)
 
     async def _list_flows(search: str = "") -> str:
-        from app.api.v1.helpers import agent_tool_admin_bypass, get_user_group_ids, user_visible_query
+        from app.api.v1.helpers import (agent_tool_admin_bypass,
+                                        get_user_group_ids, user_visible_query)
         from app.models.flow import Flow
 
         user = await _caller()
         group_ids = await get_user_group_ids(db, user.id)
-        query = user_visible_query(
-            Flow, user.id, group_ids, is_admin=agent_tool_admin_bypass(user)
-        ).order_by(Flow.updated_at.desc()).limit(50)
+        query = (
+            user_visible_query(Flow, user.id, group_ids, is_admin=agent_tool_admin_bypass(user))
+            .order_by(Flow.updated_at.desc())
+            .limit(50)
+        )
         rows = (await db.execute(query)).scalars().all()
         needle = (search or "").strip().lower()
-        rows = [
-            f
-            for f in rows
-            if not needle or needle in (f.name or "").lower()
-        ]
+        rows = [f for f in rows if not needle or needle in (f.name or "").lower()]
         if not rows:
-            return "No flows visible to you." + (
-                f" (search: {search})" if search else ""
-            )
-        return "\n".join(
-            f"- {f.id} · **{f.name}** · {f.status} · v{f.version_number}"
-            for f in rows
-        )
+            return "No flows visible to you." + (f" (search: {search})" if search else "")
+        return "\n".join(f"- {f.id} · **{f.name}** · {f.status} · v{f.version_number}" for f in rows)
 
     async def _get_flow(flow_id: str) -> str:
         flow = await _visible_flow(flow_id)
@@ -376,11 +352,10 @@ def build_flow_builder_tool(
         )
 
     async def _get_flow_examples(name: str = "") -> str:
-        from sqlalchemy import cast
-        from sqlalchemy.dialects.postgresql import JSONB
-
         from app.core.json_sql import when_json_parseable
         from app.models.flow import Flow
+        from sqlalchemy import cast
+        from sqlalchemy.dialects.postgresql import JSONB
 
         # ``tags`` is a ``json`` column, which has no equality operator on
         # PostgreSQL: containment through ``jsonb``. A row whose stored tags
@@ -399,28 +374,21 @@ def build_flow_builder_tool(
             .order_by(Flow.name)
         )
         rows = [
-            f
-            for f in (await db.execute(query)).scalars().all()
-            if isinstance(f.tags, list) and "example" in f.tags
+            f for f in (await db.execute(query)).scalars().all() if isinstance(f.tags, list) and "example" in f.tags
         ]
         if not rows:
             return "No example flows are seeded on this platform."
         needle = (name or "").strip().lower()
         if needle:
-            match = next(
-                (f for f in rows if needle in (f.name or "").lower()), None
-            )
+            match = next((f for f in rows if needle in (f.name or "").lower()), None)
             if match is None:
-                return "No example matches. Available:\n" + "\n".join(
-                    f"- {f.name}" for f in rows
-                )
+                return "No example matches. Available:\n" + "\n".join(f"- {f.name}" for f in rows)
             return json.dumps(
                 {"name": match.name, "graph": match.graph or {}},
                 ensure_ascii=False,
             )
-        return (
-            "Seeded examples (pass `name` to fetch one graph as a template):\n"
-            + "\n".join(f"- {f.name}" for f in rows)
+        return "Seeded examples (pass `name` to fetch one graph as a template):\n" + "\n".join(
+            f"- {f.name}" for f in rows
         )
 
     # ── Author ─────────────────────────────────────────────────────────
@@ -435,15 +403,10 @@ def build_flow_builder_tool(
         verdict = "VALID" if result.is_valid else "INVALID (errors block saving)"
         return f"{verdict}\n{_issues_text(result.issues)}"
 
-    async def _create_flow(
-        name: str, graph: Any, description: str = ""
-    ) -> str:
+    async def _create_flow(name: str, graph: Any, description: str = "") -> str:
         from app.models.flow import Flow
-        from app.services.flow_graph import (
-            auto_layout,
-            normalize_graph,
-            validate_graph,
-        )
+        from app.services.flow_graph import (auto_layout, normalize_graph,
+                                             validate_graph)
         from app.services.flow_versioning import create_flow_version
 
         parsed = _parse_graph(graph)
@@ -454,10 +417,7 @@ def build_flow_builder_tool(
         laid_out = auto_layout(parsed)
         result = validate_graph(laid_out)
         if not result.is_valid:
-            return (
-                "The graph cannot be saved as it stands:\n"
-                + _issues_text(result.errors)
-            )
+            return "The graph cannot be saved as it stands:\n" + _issues_text(result.errors)
         normalized = normalize_graph(laid_out)
         refused = await _integration_refusals(normalized, None)
         if refused:
@@ -465,7 +425,8 @@ def build_flow_builder_tool(
         if in_health_run():
             # A Platform Health prototype lands in the sandbox (#8255): a production
             # flow comes only from an approved proposal.
-            from app.services.health.sandbox.copies import SandboxOverrides, create_sandbox_copy
+            from app.services.health.sandbox.copies import (
+                SandboxOverrides, create_sandbox_copy)
 
             copy = await create_sandbox_copy(
                 db,
@@ -503,17 +464,11 @@ def build_flow_builder_tool(
         await _audit(await _caller(), "create", flow, f"Created flow '{flow.name}'")
         await db.commit()
         warnings = _issues_text(result.warnings)
-        return (
-            f"Flow **{flow.name}** created — id `{flow.id}`, draft v1.\n"
-            f"Warnings:\n{warnings}"
-        )
+        return f"Flow **{flow.name}** created — id `{flow.id}`, draft v1.\nWarnings:\n{warnings}"
 
     async def _update_flow_graph(flow_id: str, graph: Any) -> str:
-        from app.services.flow_graph import (
-            auto_layout,
-            normalize_graph,
-            validate_graph,
-        )
+        from app.services.flow_graph import (auto_layout, normalize_graph,
+                                             validate_graph)
         from app.services.flow_versioning import create_flow_version
 
         flow = await _visible_flow(flow_id)
@@ -529,14 +484,9 @@ def build_flow_builder_tool(
         laid_out = auto_layout(parsed)
         result = validate_graph(laid_out)
         if not result.is_valid:
-            return (
-                "The graph cannot be saved as it stands:\n"
-                + _issues_text(result.errors)
-            )
+            return "The graph cannot be saved as it stands:\n" + _issues_text(result.errors)
         normalized = normalize_graph(laid_out)
-        refused = await _integration_refusals(
-            normalized, flow.graph, flow.user_id, flow.is_company_managed
-        )
+        refused = await _integration_refusals(normalized, flow.graph, flow.user_id, flow.is_company_managed)
         if refused:
             return refused
         flow.graph = normalized
@@ -550,14 +500,9 @@ def build_flow_builder_tool(
         )
         await _audit(user, "update", flow, f"Updated flow '{flow.name}'")
         await db.commit()
-        return (
-            f"Flow **{flow.name}** updated to v{flow.version_number}.\n"
-            f"Warnings:\n{_issues_text(result.warnings)}"
-        )
+        return f"Flow **{flow.name}** updated to v{flow.version_number}.\nWarnings:\n{_issues_text(result.warnings)}"
 
-    async def _create_flow_event_type(
-        name: str, fields: Any = None, description: str = ""
-    ) -> str:
+    async def _create_flow_event_type(name: str, fields: Any = None, description: str = "") -> str:
         from app.api.v1.schemas.flow import FlowEventTypeCreate
         from app.models.flow_event import FlowEventType
 
@@ -567,10 +512,7 @@ def build_flow_builder_tool(
             try:
                 raw = json.loads(raw)
             except ValueError:
-                return (
-                    "`fields` must be JSON, e.g. "
-                    '[{"name": "title", "type": "string", "required": true}].'
-                )
+                return '`fields` must be JSON, e.g. [{"name": "title", "type": "string", "required": true}].'
         if isinstance(raw, list):
             for f in raw:
                 if isinstance(f, dict) and (f.get("name") or "").strip():
@@ -605,7 +547,8 @@ def build_flow_builder_tool(
         return f"Event type **{event_type.name}** declared — id `{event_type.id}`."
 
     async def _list_flow_event_types() -> str:
-        from app.api.v1.helpers import agent_tool_admin_bypass, get_user_group_ids, user_visible_query
+        from app.api.v1.helpers import (agent_tool_admin_bypass,
+                                        get_user_group_ids, user_visible_query)
         from app.models.flow_event import FlowEventType
 
         user = await _caller()
@@ -625,12 +568,7 @@ def build_flow_builder_tool(
             return "No event types declared yet."
         return "\n".join(
             f"- {et.id} · **{et.name}** · fields: "
-            + (
-                ", ".join(
-                    f"{f.get('name')}:{f.get('type')}" for f in et.fields or []
-                )
-                or "(none)"
-            )
+            + (", ".join(f"{f.get('name')}:{f.get('type')}" for f in et.fields or []) or "(none)")
             for et in rows
         )
 
@@ -639,36 +577,27 @@ def build_flow_builder_tool(
     async def _run_flow(flow_id: str, parameters: Any = None) -> str:
         from app.services import orchestration_engine as engine
         from app.services.flow_graph import validate_graph
-        from app.services.flow_runner import (
-            TriggerParametersError,
-            create_flow_run,
-            find_trigger_nodes,
-            manual_run_trigger,
-        )
+        from app.services.flow_runner import (TriggerParametersError,
+                                              create_flow_run,
+                                              find_trigger_nodes,
+                                              manual_run_trigger)
 
         flow = await _visible_flow(flow_id)
         if flow is None:
             return f"Flow `{flow_id}` not found."
         from app.services.assignment_pause import (
-            FLOW_OWNER_DEACTIVATED_MESSAGE,
-            is_paused_by_deactivated_owner,
-        )
+            FLOW_OWNER_DEACTIVATED_MESSAGE, is_paused_by_deactivated_owner)
 
         if await is_paused_by_deactivated_owner(db, flow):
             return f"Flow **{flow.name}** was not run. {FLOW_OWNER_DEACTIVATED_MESSAGE}"
         result = validate_graph(flow.graph or {})
         if not result.is_valid:
-            return (
-                "Fix the validation errors before running:\n"
-                + _issues_text(result.errors)
-            )
+            return "Fix the validation errors before running:\n" + _issues_text(result.errors)
         if not find_trigger_nodes(flow.graph or {}):
             return "Add a trigger node — a run needs an entry point."
         from app.api.v1.helpers import agent_tool_admin_bypass
-        from app.services.flow_references import (
-            check_three_tier_references,
-            check_tool_references,
-        )
+        from app.services.flow_references import (check_three_tier_references,
+                                                  check_tool_references)
 
         caller = await _caller()
         outside = await check_three_tier_references(db, caller, graph=flow.graph or {})
@@ -722,17 +651,13 @@ def build_flow_builder_tool(
         )
         await db.commit()
         await engine.notify_orchestration_wake()
-        return (
-            f"Run `{run.id}` started on **{flow.name}**. "
-            "Poll get_flow_run for the step journal."
-        )
+        return f"Run `{run.id}` started on **{flow.name}**. Poll get_flow_run for the step journal."
 
     async def _get_flow_run(run_id: str) -> str:
-        from fastapi import HTTPException
-
         from app.api.v1.helpers import agent_tool_admin_bypass
         from app.models.flow_run import FlowRunStep
         from app.services.flow_access import get_visible_run
+        from fastapi import HTTPException
 
         try:
             rid = uuid.UUID(str(run_id))
@@ -744,13 +669,7 @@ def build_flow_builder_tool(
         except HTTPException:
             return f"Run `{run_id}` not found."
         steps = (
-            (
-                await db.execute(
-                    select(FlowRunStep)
-                    .where(FlowRunStep.flow_run_id == rid)
-                    .order_by(FlowRunStep.seq)
-                )
-            )
+            (await db.execute(select(FlowRunStep).where(FlowRunStep.flow_run_id == rid).order_by(FlowRunStep.seq)))
             .scalars()
             .all()
         )
@@ -788,10 +707,7 @@ def build_flow_builder_tool(
 
             result = validate_graph(flow.graph or {})
             if not result.is_valid:
-                return (
-                    "Fix the validation errors before activating:\n"
-                    + _issues_text(result.errors)
-                )
+                return "Fix the validation errors before activating:\n" + _issues_text(result.errors)
             triggers = find_trigger_nodes(flow.graph or {})
             if not triggers:
                 return "Add a trigger node — an active flow needs a way to start."
@@ -803,8 +719,7 @@ def build_flow_builder_tool(
                     "flow's page, which shows the delivery secret once."
                 )
             if flow.user_id is None and any(
-                (n.get("kind") or "") not in ("trigger.manual", "trigger.chat")
-                for n in triggers
+                (n.get("kind") or "") not in ("trigger.manual", "trigger.chat") for n in triggers
             ):
                 notes = (
                     " This company-managed flow has no owner: its automatic "
@@ -884,9 +799,7 @@ def build_flow_builder_tool(
             description="List the flows visible to the user (id, name, status).",
             input_schema={
                 "type": "object",
-                "properties": {
-                    "search": {"type": "string", "description": "Name filter."}
-                },
+                "properties": {"search": {"type": "string", "description": "Name filter."}},
                 "required": [],
             },
             source="builtin:platform",
@@ -945,10 +858,7 @@ def build_flow_builder_tool(
         ),
         ToolDefinition(
             name="update_flow_graph",
-            description=(
-                "Replace a flow's graph (bumps its version). Same "
-                "validation/auto-layout as create_flow."
-            ),
+            description=("Replace a flow's graph (bumps its version). Same validation/auto-layout as create_flow."),
             input_schema={
                 "type": "object",
                 "properties": {

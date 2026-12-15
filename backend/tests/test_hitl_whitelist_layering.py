@@ -26,22 +26,18 @@ import os
 import urllib.parse
 import uuid
 
-import pytest
-from sqlalchemy import text
-from sqlalchemy.exc import DBAPIError, IntegrityError, OperationalError, ProgrammingError
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-
 import app.models as _models  # noqa: F401 — registers every model
+import pytest
 from app.core.database import Base
 from app.models.tool_approval import HitlWhitelistOverride
 from app.services import hitl_whitelist
-from app.services.hitl_whitelist import (
-    ACTION_ADD,
-    ACTION_REMOVE,
-    clear_override,
-    resolve_whitelist,
-    set_override,
-)
+from app.services.hitl_whitelist import (ACTION_ADD, ACTION_REMOVE,
+                                         clear_override, resolve_whitelist,
+                                         set_override)
+from sqlalchemy import text
+from sqlalchemy.exc import (DBAPIError, IntegrityError, OperationalError,
+                            ProgrammingError)
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 pytestmark = pytest.mark.integration
 
@@ -124,9 +120,7 @@ def shipped(monkeypatch):
 
 def _ship(monkeypatch, *names: str) -> None:
     """Simulate deploying a release with a different shipped default."""
-    monkeypatch.setattr(
-        hitl_whitelist, "SHIPPED_DEFAULT_WHITELIST", frozenset(names)
-    )
+    monkeypatch.setattr(hitl_whitelist, "SHIPPED_DEFAULT_WHITELIST", frozenset(names))
 
 
 async def test_no_overrides_yields_the_shipped_default(session, shipped):
@@ -134,18 +128,14 @@ async def test_no_overrides_yields_the_shipped_default(session, shipped):
 
 
 async def test_addition_persists_and_applies(session, shipped):
-    await set_override(
-        session, tool_key="delete_entity", action=ACTION_ADD, user_id=None
-    )
+    await set_override(session, tool_key="delete_entity", action=ACTION_ADD, user_id=None)
     await session.commit()
 
     assert "delete_entity" in await resolve_whitelist(session)
 
 
 async def test_removal_persists_and_applies(session, shipped):
-    await set_override(
-        session, tool_key="get_agent", action=ACTION_REMOVE, user_id=None
-    )
+    await set_override(session, tool_key="get_agent", action=ACTION_REMOVE, user_id=None)
     await session.commit()
 
     effective = await resolve_whitelist(session)
@@ -153,18 +143,14 @@ async def test_removal_persists_and_applies(session, shipped):
     assert "list_agents" in effective
 
 
-async def test_removal_survives_an_upgrade_that_re_adds_the_tool(
-    session, shipped, monkeypatch
-):
+async def test_removal_survives_an_upgrade_that_re_adds_the_tool(session, shipped, monkeypatch):
     """FR-001e, proven end to end. The dangerous direction.
 
     An administrator re-gates a tool; a later release ships it exempt again. If
     the removal did not win, the upgrade would silently un-gate something
     somebody deliberately gated, and nothing would surface it.
     """
-    await set_override(
-        session, tool_key="get_agent", action=ACTION_REMOVE, user_id=None
-    )
+    await set_override(session, tool_key="get_agent", action=ACTION_REMOVE, user_id=None)
     await session.commit()
     assert "get_agent" not in await resolve_whitelist(session)
 
@@ -175,12 +161,8 @@ async def test_removal_survives_an_upgrade_that_re_adds_the_tool(
     assert "brand_new_tool" in effective, "new default entry did not apply (FR-001f)"
 
 
-async def test_addition_survives_an_upgrade_that_omits_it(
-    session, shipped, monkeypatch
-):
-    await set_override(
-        session, tool_key="delete_entity", action=ACTION_ADD, user_id=None
-    )
+async def test_addition_survives_an_upgrade_that_omits_it(session, shipped, monkeypatch):
+    await set_override(session, tool_key="delete_entity", action=ACTION_ADD, user_id=None)
     await session.commit()
 
     _ship(monkeypatch, "list_agents")
@@ -190,19 +172,13 @@ async def test_addition_survives_an_upgrade_that_omits_it(
 
 async def test_re_adding_flips_the_row_rather_than_duplicating(session, shipped):
     """One decision per tool — the unique constraint is real, not aspirational."""
-    await set_override(
-        session, tool_key="get_agent", action=ACTION_REMOVE, user_id=None
-    )
+    await set_override(session, tool_key="get_agent", action=ACTION_REMOVE, user_id=None)
     await session.commit()
 
-    await set_override(
-        session, tool_key="get_agent", action=ACTION_ADD, user_id=None
-    )
+    await set_override(session, tool_key="get_agent", action=ACTION_ADD, user_id=None)
     await session.commit()
 
-    count = await session.scalar(
-        text("SELECT count(*) FROM hitl_whitelist_overrides WHERE tool_key='get_agent'")
-    )
+    count = await session.scalar(text("SELECT count(*) FROM hitl_whitelist_overrides WHERE tool_key='get_agent'"))
     assert count == 1
     assert "get_agent" in await resolve_whitelist(session)
 
@@ -219,9 +195,7 @@ async def test_duplicate_tool_key_is_rejected_by_the_database(session, shipped):
 
 
 async def test_clearing_an_override_restores_the_shipped_state(session, shipped):
-    await set_override(
-        session, tool_key="get_agent", action=ACTION_REMOVE, user_id=None
-    )
+    await set_override(session, tool_key="get_agent", action=ACTION_REMOVE, user_id=None)
     await session.commit()
     assert "get_agent" not in await resolve_whitelist(session)
 
@@ -266,26 +240,21 @@ def platform_reads(monkeypatch):
     return derived
 
 
-async def test_a_registration_makes_its_read_tools_exempt(
-    session, shipped, platform_reads
-):
+async def test_a_registration_makes_its_read_tools_exempt(session, shipped, platform_reads):
     assert await resolve_whitelist(session) == shipped
     await _register(session)
     assert await resolve_whitelist(session) == shipped | platform_reads
 
 
-async def test_an_unregistered_platform_releases_its_read_tools(
-    session, shipped, platform_reads
-):
+async def test_an_unregistered_platform_releases_its_read_tools(session, shipped, platform_reads):
     """Disconnecting a platform re-gates the tools it was vouching for.
 
     ``platform_approval_by_provider`` excludes the terminal status, so this
     also pins that the exclusion reaches the derived whitelist and not only the
     per-source exemption it was written for.
     """
-    from sqlalchemy import select as _select
-
     from app.models.platform_registration import PlatformRegistration
+    from sqlalchemy import select as _select
 
     await _register(session)
     registration = await session.scalar(_select(PlatformRegistration))
@@ -295,9 +264,7 @@ async def test_an_unregistered_platform_releases_its_read_tools(
     assert await resolve_whitelist(session) == shipped
 
 
-async def test_re_gating_a_platform_read_survives_the_platform_reconnecting(
-    session, shipped, platform_reads
-):
+async def test_re_gating_a_platform_read_survives_the_platform_reconnecting(session, shipped, platform_reads):
     """The dangerous direction, for the derived half.
 
     An operator who decided a platform read must ask cannot have that undone by
@@ -305,9 +272,7 @@ async def test_re_gating_a_platform_read_survives_the_platform_reconnecting(
     gives the curated half.
     """
     await _register(session)
-    await set_override(
-        session, tool_key="search_opencti", action=ACTION_REMOVE, user_id=None
-    )
+    await set_override(session, tool_key="search_opencti", action=ACTION_REMOVE, user_id=None)
     await session.commit()
 
     assert "search_opencti" not in await resolve_whitelist(session)
@@ -315,10 +280,7 @@ async def test_re_gating_a_platform_read_survives_the_platform_reconnecting(
     # Re-registering (the heartbeat) and shipping a new curated default must
     # both leave the decision standing.
     await session.execute(
-        text(
-            "UPDATE platform_registrations SET platform_version = '7.0.0' "
-            "WHERE platform_identifier = 'opencti'"
-        )
+        text("UPDATE platform_registrations SET platform_version = '7.0.0' WHERE platform_identifier = 'opencti'")
     )
     await session.commit()
 
@@ -326,9 +288,7 @@ async def test_re_gating_a_platform_read_survives_the_platform_reconnecting(
     assert "list_opencti_entities" in await resolve_whitelist(session)
 
 
-async def test_a_former_product_id_registration_governs_only_itself(
-    session, shipped, monkeypatch
-):
+async def test_a_former_product_id_registration_governs_only_itself(session, shipped, monkeypatch):
     """A row stored as ``openbas`` is no alias of ``openaev`` (#5257).
 
     Stored registrations moved with revision ``s5257nolegacy01`` and a
@@ -371,29 +331,17 @@ async def test_concurrent_overrides_on_one_tool_converge(session, shipped):
         async with maker() as a, maker() as b:
             # Both observe the absence first — the read that made the old shape
             # decide to INSERT.
-            assert await a.scalar(
-                _select(func.count()).select_from(HitlWhitelistOverride)
-            ) == 0
-            assert await b.scalar(
-                _select(func.count()).select_from(HitlWhitelistOverride)
-            ) == 0
+            assert await a.scalar(_select(func.count()).select_from(HitlWhitelistOverride)) == 0
+            assert await b.scalar(_select(func.count()).select_from(HitlWhitelistOverride)) == 0
 
-            await set_override(
-                a, tool_key="search_opencti", action=ACTION_REMOVE, user_id=None
-            )
+            await set_override(a, tool_key="search_opencti", action=ACTION_REMOVE, user_id=None)
             await a.commit()
 
-            await set_override(
-                b, tool_key="search_opencti", action=ACTION_ADD, user_id=None
-            )
+            await set_override(b, tool_key="search_opencti", action=ACTION_ADD, user_id=None)
             await b.commit()
 
         # One row, last writer wins — converged rather than raised.
-        rows = (
-            await session.execute(
-                _select(HitlWhitelistOverride.tool_key, HitlWhitelistOverride.action)
-            )
-        ).all()
+        rows = (await session.execute(_select(HitlWhitelistOverride.tool_key, HitlWhitelistOverride.action))).all()
         assert rows == [("search_opencti", ACTION_ADD)]
     finally:
         await engine.dispose()
@@ -410,11 +358,9 @@ async def test_an_unreadable_registration_leaves_the_session_usable(session, shi
     deployment; unit tests could not see it, because they raise the error
     directly instead of failing a real query.
     """
-    from app.services.hitl_whitelist import (
-        PlatformReadsUnavailableError,
-        load_overrides,
-        platform_read_default,
-    )
+    from app.services.hitl_whitelist import (PlatformReadsUnavailableError,
+                                             load_overrides,
+                                             platform_read_default)
 
     # CASCADE: an FK from ctem_metrics depends on the table. Renaming
     # instead would leave the FK pointing at the renamed table, which still
@@ -428,8 +374,6 @@ async def test_an_unreadable_registration_leaves_the_session_usable(session, shi
     # The whole point: the caller can still do its own work, so the endpoint
     # reaches its own error handling instead of dying on the dead transaction.
     assert await load_overrides(session) == {}
-    await set_override(
-        session, tool_key="get_agent", action=ACTION_REMOVE, user_id=None
-    )
+    await set_override(session, tool_key="get_agent", action=ACTION_REMOVE, user_id=None)
     await session.commit()
     assert await load_overrides(session) == {"get_agent": ACTION_REMOVE}

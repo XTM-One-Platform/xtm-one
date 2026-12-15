@@ -26,17 +26,13 @@ import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import pytest
-
 import app.services.kb_helpers as kb_helpers
+import pytest
 from app.api.v1 import helpers as api_helpers
 from app.core import database
 from app.services.builtin_tools import agent_builder, build_agent_builder_tool
-from tests.test_agent_builder_crud_tools import (
-    _call,
-    _session_factory,
-    _stub_manageable_gate,
-)
+from tests.test_agent_builder_crud_tools import (_call, _session_factory,
+                                                 _stub_manageable_gate)
 
 
 def _builtin_kb(slug: str, **extra):

@@ -20,9 +20,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from sqlalchemy.dialects import postgresql
-
 from app.api.v1 import helpers
+from sqlalchemy.dialects import postgresql
 from tests import app_sources
 
 _APP = Path(__file__).resolve().parents[1] / "app"
@@ -66,14 +65,10 @@ def _selects_company_managed(node: ast.AST, names: set[str]) -> bool:
     if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.args:
         method, arg = node.func.attr, node.args[0]
         if _column(node.func.value):
-            return (method == "is_" and _const(arg, True)) or (
-                method in ("isnot", "is_not") and _const(arg, False)
-            )
+            return (method == "is_" and _const(arg, True)) or (method in ("isnot", "is_not") and _const(arg, False))
     if isinstance(node, ast.Compare) and len(node.ops) == 1 and _column(node.left):
         op, right = node.ops[0], node.comparators[0]
-        return (isinstance(op, ast.Eq) and _const(right, True)) or (
-            isinstance(op, ast.NotEq) and _const(right, False)
-        )
+        return (isinstance(op, ast.Eq) and _const(right, True)) or (isinstance(op, ast.NotEq) and _const(right, False))
     return False
 
 
@@ -167,9 +162,7 @@ async def test_a_known_user_gets_the_three_tier_filter_with_their_groups_and_rol
 
     monkeypatch.setattr(helpers, "user_visible_filter", visible)
     monkeypatch.setattr(helpers, "get_user_group_ids", AsyncMock(return_value=["g1"]))
-    db = SimpleNamespace(
-        execute=AsyncMock(return_value=SimpleNamespace(scalar_one_or_none=lambda: role))
-    )
+    db = SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(scalar_one_or_none=lambda: role)))
 
     assert await helpers.integration_visible_filter(db, spelling(user_id)) == "clause"
     assert seen == {"model": helpers.Integration, "uid": user_id, "groups": ["g1"], "admin": is_admin}

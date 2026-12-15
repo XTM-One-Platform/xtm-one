@@ -20,11 +20,10 @@ import uuid
 from datetime import UTC, datetime
 
 import sqlalchemy as sa
+from app.core.database import Base
 from sqlalchemy import Boolean, DateTime, ForeignKey, String, Text
 from sqlalchemy.dialects.postgresql import JSON, UUID
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
 
 
 class MobileDevice(Base):

@@ -27,17 +27,11 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from PIL import Image
-
 from app.core.config import settings
-from app.services.video_studio import (
-    compositor,
-    insert_frames,
-    render_history,
-    render_preflight,
-    screen_insert,
-    screens,
-)
+from app.services.video_studio import (compositor, insert_frames,
+                                       render_history, render_preflight,
+                                       screen_insert, screens)
+from PIL import Image
 
 W, H = 640, 360
 QUAD = ((0.30, 0.22), (0.72, 0.22), (0.72, 0.62), (0.30, 0.62))
@@ -78,11 +72,33 @@ def _ffmpeg_media(tmp_path: Path) -> tuple[Path, Path]:
     x0, y0, x1, y1 = MONITOR
     footage, source = tmp_path / "footage.mp4", tmp_path / "insert.mp4"
     for path, lavfi in (
-        (footage, f"testsrc2=size={W}x{H}:rate=24,drawbox=x={x0}:y={y0}:w={x1 - x0}:h={y1 - y0}:color=0x101418@1:t=fill"),
+        (
+            footage,
+            f"testsrc2=size={W}x{H}:rate=24,drawbox=x={x0}:y={y0}:w={x1 - x0}:h={y1 - y0}:color=0x101418@1:t=fill",
+        ),
         (source, "mandelbrot=size=320x180:rate=24"),
     ):
         subprocess.run(  # noqa: S603
-            [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", lavfi, "-t", "1", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", str(path)],
+            [
+                ffmpeg,
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                lavfi,
+                "-t",
+                "1",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-pix_fmt",
+                "yuv420p",
+                str(path),
+            ],
             check=True,
             timeout=120,
         )
@@ -118,12 +134,16 @@ def test_a_page_or_an_attempt_after_the_first_reads_each_insert_frame_back_with_
         fps=24.0,
         footage=screen_insert.Footage(str(footage), "video", 24.0, "clip/s1"),
     )
-    assets = compositor.CompositorAssets(sources={"clip/s1": compositor.FrameSource(str(footage), 24.0)}, inserts={key: insert})
+    assets = compositor.CompositorAssets(
+        sources={"clip/s1": compositor.FrameSource(str(footage), 24.0)}, inserts={key: insert}
+    )
     evidence = tmp_path / compositor.SEGMENTS_DIR / compositor.EVIDENCE_DIR
     first = compositor.FrameServer(assets, "<html></html>", max_open=3, evidence_dir=evidence)
     drawn = asyncio.run(_serve(first, key, range(12)))
     audits = first.take_audits(0, 12)
-    assert (first.insert_drawn, first.insert_cached) == (12, 0) and set(audits[key]["frames"]) == {str(n) for n in range(12)}
+    assert (first.insert_drawn, first.insert_cached) == (12, 0) and set(audits[key]["frames"]) == {
+        str(n) for n in range(12)
+    }
     asyncio.run(first.close())
 
     # Another page, an attempt run again, the next preview: nothing composed, the frames and their audits as drawn.
@@ -169,7 +189,9 @@ def test_what_an_insert_is_drawn_by_keys_its_frames_never_when_it_shows():
     base = _insert()
     # When it shows and what the findings call it: the segments' digest reads them, its pixels do not.
     placed = compositor._insert_inputs(base, assets, [{"t0": 1.0, "t1": 3.0}])
-    elsewhere = compositor._insert_inputs(dataclasses.replace(base, label="Scene s9: its screen insert 0"), assets, [{"t0": 7.0, "t1": 9.0}])
+    elsewhere = compositor._insert_inputs(
+        dataclasses.replace(base, label="Scene s9: its screen insert 0"), assets, [{"t0": 7.0, "t1": 9.0}]
+    )
     assert placed != elsewhere and key(dataclasses.replace(base, label="Scene s9: its screen insert 0")) == key(base)
     # Its source, quad, light, fit and key are what it is drawn by.
     for changed in (
@@ -181,7 +203,17 @@ def test_what_an_insert_is_drawn_by_keys_its_frames_never_when_it_shows():
     ):
         assert key(changed) != key(base)
     # A frame of it is its source frame, the footage frame under it, the host's size and a push's scale.
-    names = {insert_frames.frame_name(*args) for args in ((3, 3, (W, H), 1.0), (3, 4, (W, H), 1.0), (4, 3, (W, H), 1.0), (3, 3, (1920, 1080), 1.0), (3, 3, (W, H), 1.2), (3, None, (W, H), 1.0))}
+    names = {
+        insert_frames.frame_name(*args)
+        for args in (
+            (3, 3, (W, H), 1.0),
+            (3, 4, (W, H), 1.0),
+            (4, 3, (W, H), 1.0),
+            (3, 3, (1920, 1080), 1.0),
+            (3, 3, (W, H), 1.2),
+            (3, None, (W, H), 1.0),
+        )
+    }
     assert len(names) == 6
 
 
@@ -209,7 +241,9 @@ def test_a_static_inserts_bezel_is_found_once_and_a_tracked_ones_on_every_frame(
     assert lock is not None and len(locked) == 1
     state = screen_insert.Matting()
     for n in range(6):
-        layer = screen_insert.compose(static, picture, (W, H), n, footage=_room(n), surface=surface, lock=lock, state=state)
+        layer = screen_insert.compose(
+            static, picture, (W, H), n, footage=_room(n), surface=surface, lock=lock, state=state
+        )
         assert layer.audit.refined == [[round(x / W, 5), round(y / H, 5)] for x, y in lock.found_px]
     assert len(locked) == 1
     # A tracked insert follows its quad frame by frame: its bezel is found on each, and it takes no lock.
@@ -229,7 +263,9 @@ def test_each_footage_frames_matte_is_read_once_whatever_frames_show_it(monkeypa
     if keyed:
         insert = screen_insert.keyed_on(insert, _room(0, green=True))
         # A keyed insert that is tracked keys frame by frame: its matte is read once a footage frame too.
-        insert = dataclasses.replace(insert, track=SimpleNamespace(quad_at=lambda _frame: list(QUAD), box_quad=lambda: list(insert.box)))
+        insert = dataclasses.replace(
+            insert, track=SimpleNamespace(quad_at=lambda _frame: list(QUAD), box_quad=lambda: list(insert.box))
+        )
     reads = _counting(monkeypatch, screen_insert.Surface, "front") if not keyed else None
     keys = _counting(monkeypatch, screens, "key_matte") if keyed else None
     first = _room(0, green=keyed)
@@ -245,7 +281,15 @@ def test_each_footage_frames_matte_is_read_once_whatever_frames_show_it(monkeypa
         last = footage
         ahead = [(footage + k, _room(footage + k, green=keyed)) for k in (1, 2)]
         screen_insert.compose(
-            insert, picture, (W, H), footage, footage=_room(footage, green=keyed), surface=surface, lock=lock, state=state, footage_ahead=ahead
+            insert,
+            picture,
+            (W, H),
+            footage,
+            footage=_room(footage, green=keyed),
+            surface=surface,
+            lock=lock,
+            state=state,
+            footage_ahead=ahead,
         )
     read = len(keys if keyed else reads)
     # Each footage frame shown and the two the last one reads ahead: once each.
@@ -264,22 +308,36 @@ def test_a_page_starting_mid_insert_draws_the_frame_a_page_drawing_on_would():
     on = screen_insert.Matting()
     drawn = {}
     for n in range(9):
-        layer = screen_insert.compose(insert, picture, (W, H), n, footage=_room(n), surface=surface, lock=lock, state=on, footage_ahead=ahead(n))
+        layer = screen_insert.compose(
+            insert, picture, (W, H), n, footage=_room(n), surface=surface, lock=lock, state=on, footage_ahead=ahead(n)
+        )
         drawn[n] = np.asarray(layer.warped.image)
     # A page starting at frame 6 - another page's piece, or after frames read back drawn - reads frames 4 and 5 too.
     fresh = screen_insert.Matting()
     window = [(4, _room(4)), (5, _room(5)), *ahead(6)]
-    started = screen_insert.compose(insert, picture, (W, H), 6, footage=_room(6), surface=surface, lock=lock, state=fresh, footage_ahead=window)
+    started = screen_insert.compose(
+        insert, picture, (W, H), 6, footage=_room(6), surface=surface, lock=lock, state=fresh, footage_ahead=window
+    )
     assert np.array_equal(np.asarray(started.warped.image), drawn[6])
     # Without them its matte's window is narrower: a hand coming in is matted otherwise.
     narrow = screen_insert.compose(
-        insert, picture, (W, H), 6, footage=_room(6), surface=surface, lock=lock, state=screen_insert.Matting(), footage_ahead=ahead(6)
+        insert,
+        picture,
+        (W, H),
+        6,
+        footage=_room(6),
+        surface=surface,
+        lock=lock,
+        state=screen_insert.Matting(),
+        footage_ahead=ahead(6),
     )
     assert not np.array_equal(np.asarray(narrow.warped.image), drawn[6])
 
 
 def test_a_page_reads_behind_only_what_it_has_not_read_and_never_before_the_insert_comes_in(tmp_path):
-    insert = dataclasses.replace(_insert(), first_frame=10, footage=screen_insert.Footage("footage.mp4", "video", 24.0, "clip/s1"))
+    insert = dataclasses.replace(
+        _insert(), first_frame=10, footage=screen_insert.Footage("footage.mp4", "video", 24.0, "clip/s1")
+    )
     server = compositor.FrameServer(compositor.CompositorAssets(), "<html></html>")
     asked: list[int] = []
 
@@ -351,10 +409,20 @@ def test_frames_read_back_price_the_renders_schedule_never_the_next_preflights()
     assert tracker.kinds() == {"insert": [40, 80.0]} and tracker.scenes() == {"clip+insert": [40, 80.0]}
     assert tracker.insert_frames() == {"cached": 60, "drawn": 40, "share": 0.6}
     layout = SimpleNamespace(as_dict=lambda: {"pages": 2, "cpus": 2})
-    measured = render_preflight.measurement(layout, frames=100, seconds=40.0, insert_frames=tracker.insert_frames(), scenes=tracker.scenes())
+    measured = render_preflight.measurement(
+        layout, frames=100, seconds=40.0, insert_frames=tracker.insert_frames(), scenes=tracker.scenes()
+    )
     assert measured["insert_frames"]["cached"] == 60 and render_history.read_back(measured)
-    assert render_history.estimate_error({"model": render_preflight.ESTIMATE_MODEL, "raw_seconds": 100.0}, {**measured, "total_seconds": 50.0}) is None
+    assert (
+        render_history.estimate_error(
+            {"model": render_preflight.ESTIMATE_MODEL, "raw_seconds": 100.0}, {**measured, "total_seconds": 50.0}
+        )
+        is None
+    )
     said = render_preflight.said_of(SimpleNamespace(preflight=None, measured=measured))
-    assert "Its screen inserts: 60 frames read back as an earlier page, attempt or render of this worker drew them, 40 drawn." in said
+    assert (
+        "Its screen inserts: 60 frames read back as an earlier page, attempt or render of this worker drew them, 40 drawn."
+        in said
+    )
     # A render that read none back is a measure like any.
     assert not render_history.read_back(render_preflight.measurement(layout, frames=100, seconds=40.0))

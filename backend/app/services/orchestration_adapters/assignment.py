@@ -28,27 +28,22 @@ import time
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.database import release_db_connection_before_loop
 from app.core.utils import format_exception_message, safe_uuid
 from app.llm.provider_access import pinned_models, queued_models_pinned
 from app.models.assignment import AssignmentRun
-from app.models.orchestration import OrchestrationExecution, OrchestrationOutboxEvent
+from app.models.orchestration import (OrchestrationExecution,
+                                      OrchestrationOutboxEvent)
 from app.services import assignment_run_resume, assignment_run_wake
 from app.services import orchestration_engine as engine
-from app.services.failure_causes import (
-    FailureCause,
-    FailureContext,
-    FailureDetermination,
-    classify_run_failure,
-)
-from app.services.orchestration_adapters.base import (
-    AdapterContext,
-    AdapterResult,
-    OrchestrationAdapter,
-)
+from app.services.failure_causes import (FailureCause, FailureContext,
+                                         FailureDetermination,
+                                         classify_run_failure)
+from app.services.orchestration_adapters.base import (AdapterContext,
+                                                      AdapterResult,
+                                                      OrchestrationAdapter)
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -78,9 +73,7 @@ async def _held_run_person(ctx: AdapterContext, execution: OrchestrationExecutio
     if record is None or record.get("reason") != held_adapter_state(AI_DISABLED_CODE):
         return None
     try:
-        row = await ctx.db.execute(
-            select(AssignmentRun.user_id).where(AssignmentRun.id == uuid.UUID(str(run_id)))
-        )
+        row = await ctx.db.execute(select(AssignmentRun.user_id).where(AssignmentRun.id == uuid.UUID(str(run_id))))
         return row.scalar_one_or_none()
     except Exception:
         logger.debug("Could not read the person of held assignment run %s", run_id, exc_info=True)
@@ -132,9 +125,7 @@ async def _bind_memory_chain(ctx: AdapterContext, run_id: object):
     """
     try:
         row = await ctx.db.execute(
-            select(AssignmentRun.trigger_context).where(
-                AssignmentRun.id == uuid.UUID(str(run_id))
-            )
+            select(AssignmentRun.trigger_context).where(AssignmentRun.id == uuid.UUID(str(run_id)))
         )
         chain = (row.scalar_one_or_none() or {}).get("memory_chain")
         if not isinstance(chain, dict):
@@ -240,11 +231,10 @@ async def fair_share_deal(
     share of the pool after the others. An execution whose run cannot be read
     keeps its place at the end, oldest first.
     """
-    from sqlalchemy import func
-
     from app.core.config import settings
     from app.models.fleet import FLEET_ROLE_MEMBER, FleetMember
     from app.services import assignment_dispatch
+    from sqlalchemy import func
 
     if not due or not settings.assignment_fair_share_enabled:
         return list(due)
@@ -351,8 +341,7 @@ async def fair_share_deal(
 
 #: What a run dead-lettered after a take-back from a worker gone fails with.
 WORKER_GONE_DEAD_LETTER_ERROR = (
-    "Assignment run was abandoned by the orchestration engine: its worker was lost "
-    "with no attempt left."
+    "Assignment run was abandoned by the orchestration engine: its worker was lost with no attempt left."
 )
 
 
@@ -405,7 +394,8 @@ class AssignmentAdapter(OrchestrationAdapter):
         row losing its worker before its next claim raises it is not
         dead-lettered at 4.
         """
-        from app.services.orchestration_adapters.sub_agent import raised_task_bound
+        from app.services.orchestration_adapters.sub_agent import \
+            raised_task_bound
 
         return raised_task_bound(max_attempts)
 
@@ -414,36 +404,22 @@ class AssignmentAdapter(OrchestrationAdapter):
         """Opt into the reconciler's fast cancel watcher (emergency stop)."""
         return self._configured_cancel_poll()
 
-    async def execute(
-        self, ctx: AdapterContext, execution: OrchestrationExecution
-    ) -> AdapterResult:
-        from app.services.ai_hold import (
-            close_hold_if_ai_is_back,
-            hold_budget_left,
-            hold_result,
-        )
-        from app.services.assignment_engine import (
-            ACTIVE_RUN_STATUSES,
-            RUN_DEFERRED,
-            TERMINAL_RUN_STATUSES,
-            RunHeld,
-            execute_assignment_run,
-        )
+    async def execute(self, ctx: AdapterContext, execution: OrchestrationExecution) -> AdapterResult:
+        from app.services.ai_hold import (close_hold_if_ai_is_back,
+                                          hold_budget_left, hold_result)
+        from app.services.assignment_engine import (ACTIVE_RUN_STATUSES,
+                                                    RUN_DEFERRED,
+                                                    TERMINAL_RUN_STATUSES,
+                                                    RunHeld,
+                                                    execute_assignment_run)
 
         run_id = execution.payload.get("run_id")
         if not run_id:
-            return AdapterResult.failed(
-                "Assignment execution payload missing run_id", retryable=False
-            )
+            return AdapterResult.failed("Assignment execution payload missing run_id", retryable=False)
 
         from app.services.orchestration_adapters.sub_agent import (
-            _end_hand_back,
-            _give_hand_back_gap_back,
-            _give_stop_gap_back,
-            _raise_attempt_bound,
-            _stop_gap_since,
-            _taken_back_on_its_word,
-        )
+            _end_hand_back, _give_hand_back_gap_back, _give_stop_gap_back,
+            _raise_attempt_bound, _stop_gap_since, _taken_back_on_its_word)
 
         # Taken back from a worker that said it was stopping, or that a deploy
         # replaced: a graceful resume (as a background task).
@@ -473,9 +449,7 @@ class AssignmentAdapter(OrchestrationAdapter):
         # Held until now and agentic AI is back: the hold ends here,
         # before the run starts, so a later hold starts its own bound. The
         # run acts on the same reading of the gate (``None``: never held).
-        verdict = await close_hold_if_ai_is_back(
-            ctx, execution, user_id=await _held_run_person(ctx, execution, run_id)
-        )
+        verdict = await close_hold_if_ai_is_back(ctx, execution, user_id=await _held_run_person(ctx, execution, run_id))
 
         # Rebind the memory event chain the dispatching flow froze onto the run.
         # This is the process boundary: the flow's ContextVar does not
@@ -487,7 +461,9 @@ class AssignmentAdapter(OrchestrationAdapter):
         # chain into the next.
         chain_token = await _bind_memory_chain(ctx, run_id)
         # Started by a partner's task: the run answers it, in its scope.
-        from app.a2a.partner_scope import partner_task_scope, queued_partner_principal, queued_partner_task
+        from app.a2a.partner_scope import (partner_task_scope,
+                                           queued_partner_principal,
+                                           queued_partner_task)
 
         trigger_payload = await _run_trigger_payload(ctx, run_id)
         models_pinned_run = await _run_models_pinned(ctx, run_id)
@@ -498,10 +474,8 @@ class AssignmentAdapter(OrchestrationAdapter):
         # The run binds its assignment as the author of what it posts;
         # released here too, so the next run of this worker starts unbound.
         from app.services import chat_reply_guard
-        from app.services.agent_posts import (
-            reset_posting_assignment,
-            set_posting_assignment,
-        )
+        from app.services.agent_posts import (reset_posting_assignment,
+                                              set_posting_assignment)
 
         posting_token = set_posting_assignment(None)
         turn_token = chat_reply_guard.bind_turn(None)
@@ -532,9 +506,8 @@ class AssignmentAdapter(OrchestrationAdapter):
             reset_posting_assignment(posting_token)
             chat_reply_guard.reset_turn(turn_token)
             if chain_token is not None:
-                from app.services.memory_flow_events import (
-                    reset_memory_chain_context,
-                )
+                from app.services.memory_flow_events import \
+                    reset_memory_chain_context
 
                 reset_memory_chain_context(chain_token)
 
@@ -553,7 +526,8 @@ class AssignmentAdapter(OrchestrationAdapter):
             # per rollout and dead-lettered the run at its fourth. The resume
             # that follows is graceful, bounded by ``MAX_GRACEFUL_RESUMES``,
             # never by ``MAX_RESUMES``.
-            from app.services.orchestration_adapters.sub_agent import HANDED_BACK_STATE, hand_back_stop_record
+            from app.services.orchestration_adapters.sub_agent import (
+                HANDED_BACK_STATE, hand_back_stop_record)
 
             return AdapterResult.defer(
                 assignment_run_resume.HANDED_BACK_ERROR,
@@ -570,10 +544,8 @@ class AssignmentAdapter(OrchestrationAdapter):
             # the engine's retry path. Read before the status mapping below: a
             # paused run must not be re-paused waiting for a resume that
             # already arrived.
-            from app.services.agentic_gate import (
-                UNKNOWN_STATE_DETAIL,
-                UNKNOWN_STATE_RETRY_SECONDS,
-            )
+            from app.services.agentic_gate import (UNKNOWN_STATE_DETAIL,
+                                                   UNKNOWN_STATE_RETRY_SECONDS)
 
             return AdapterResult.failed(
                 UNKNOWN_STATE_DETAIL,
@@ -582,14 +554,10 @@ class AssignmentAdapter(OrchestrationAdapter):
             )
 
         run = (
-            await ctx.db.execute(
-                select(AssignmentRun).where(AssignmentRun.id == uuid.UUID(str(run_id)))
-            )
+            await ctx.db.execute(select(AssignmentRun).where(AssignmentRun.id == uuid.UUID(str(run_id))))
         ).scalar_one_or_none()
         if run is None:
-            return AdapterResult.failed(
-                f"AssignmentRun {run_id} vanished during execution", retryable=False
-            )
+            return AdapterResult.failed(f"AssignmentRun {run_id} vanished during execution", retryable=False)
 
         if run.status == "awaiting_human":
             # Pause: keep the execution alive (lease released) with no deadline
@@ -603,15 +571,14 @@ class AssignmentAdapter(OrchestrationAdapter):
             context = context if isinstance(context, dict) else {}
             if context.get("type") == "work_item":
                 # A serial inbox is free again: its next item now, not at the next tick.
-                from app.services.work_item_dispatch_wake import notify_dispatch
+                from app.services.work_item_dispatch_wake import \
+                    notify_dispatch
 
                 await notify_dispatch()
         if run.status == "failed":
             # retry_on_failure is handled inside execute_assignment_run, so a
             # terminal failed status here is definitive — don't double-retry.
-            return AdapterResult.failed(
-                run.error or "Assignment run failed", retryable=False
-            )
+            return AdapterResult.failed(run.error or "Assignment run failed", retryable=False)
         if run.status in TERMINAL_RUN_STATUSES:
             # completed / skipped / cancelled — the dispatch unit is done.
             return AdapterResult.completed()
@@ -633,8 +600,7 @@ class AssignmentAdapter(OrchestrationAdapter):
             )
         else:
             reason = (
-                "Assignment run has unknown status after execution and was "
-                f"force-failed for safety: '{prior_status}'."
+                f"Assignment run has unknown status after execution and was force-failed for safety: '{prior_status}'."
             )
         run.status = "failed"
         run.error = reason[:2000]
@@ -705,7 +671,8 @@ class AssignmentAdapter(OrchestrationAdapter):
         written before charges were fenced may have been credited already. A
         completed run keeps its charge, the work ran.
         """
-        from app.services.attempt_charges import recorded_charge, settle_recorded_charge
+        from app.services.attempt_charges import (recorded_charge,
+                                                  settle_recorded_charge)
 
         if run.status != "failed":
             return
@@ -724,25 +691,19 @@ class AssignmentAdapter(OrchestrationAdapter):
             cause=FailureCause.ENGINE_ABANDONED.value,
         )
 
-    async def on_dead_letter(
-        self, ctx: AdapterContext, execution: OrchestrationExecution
-    ) -> None:
+    async def on_dead_letter(self, ctx: AdapterContext, execution: OrchestrationExecution) -> None:
         """Mark the AssignmentRun failed when the engine gives up on it."""
         from app.services.assignment_engine import TERMINAL_RUN_STATUSES
-        from app.services.attempt_charges import (
-            attempt_fence,
-            recorded_charge,
-            without_recorded_charge,
-        )
+        from app.services.attempt_charges import (attempt_fence,
+                                                  recorded_charge,
+                                                  without_recorded_charge)
 
         run_id = execution.payload.get("run_id")
         if not run_id:
             return
         run = (
             await ctx.db.execute(
-                select(AssignmentRun)
-                .where(AssignmentRun.id == uuid.UUID(str(run_id)))
-                .with_for_update(key_share=True)
+                select(AssignmentRun).where(AssignmentRun.id == uuid.UUID(str(run_id))).with_for_update(key_share=True)
             )
         ).scalar_one_or_none()
         # Never overwrite an already-terminal run (completed / failed /
@@ -770,8 +731,7 @@ class AssignmentAdapter(OrchestrationAdapter):
                 allowed=execution.max_attempts or 0,
             )
             or _public_dead_letter_error(execution)
-            or "Assignment run was abandoned by the orchestration engine "
-            "(deadline exceeded or attempts exhausted)."
+            or "Assignment run was abandoned by the orchestration engine (deadline exceeded or attempts exhausted)."
         )
         deadline_exceeded = execution.deadline_at is not None and execution.deadline_at < datetime.now(UTC)
         # What its attempt did before the engine gave up (#5133): the checkpoint's
@@ -851,7 +811,8 @@ class AssignmentAdapter(OrchestrationAdapter):
         charge = recorded_charge(run.trigger_context)
         if charge is not None:
             from app.services.attempt_charges import settle_recorded_charge
-            from app.services.quota import refund_agentic_usage_for_provider_outage
+            from app.services.quota import \
+                refund_agentic_usage_for_provider_outage
 
             # Which abandonment it was, so the admin card can say what it
             # is forgiving. "Never claimed" and "attempts
@@ -860,9 +821,7 @@ class AssignmentAdapter(OrchestrationAdapter):
             # a distinction the two headline totals cannot express.
             reason = f"abandoned assignment run {run.id}"
             if charge.charge_id is not None:
-                await settle_recorded_charge(
-                    ctx.db, run, charge, reason=reason, cause=classification.cause.value
-                )
+                await settle_recorded_charge(ctx.db, run, charge, reason=reason, cause=classification.cause.value)
             else:
                 # A record from before charges were fenced has no receipt:
                 # taken off first, then credited, as it always was.
@@ -964,6 +923,4 @@ class AssignmentRunWakeSweepAdapter(OrchestrationAdapter):
         try:
             await assignment_run_wake.sweep_lost_wakes()
         except Exception as exc:
-            logger.warning(
-                "The assignment run wake sweep failed: %s", format_exception_message(exc), exc_info=True
-            )
+            logger.warning("The assignment run wake sweep failed: %s", format_exception_message(exc), exc_info=True)

@@ -23,13 +23,13 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
 from app.api.v1 import integration_notifications as notifications
 from app.core.config import settings
 from app.core.security import encrypt_value
-from app.services.integration_notification_auth import SlackAppSecret, SlackSigningSecrets
+from app.services.integration_notification_auth import (SlackAppSecret,
+                                                        SlackSigningSecrets)
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 SLACK_URL = "/api/v1/integrations/notifications/slack"
 GRAPH_URL = "/api/v1/integrations/notifications/microsoft"

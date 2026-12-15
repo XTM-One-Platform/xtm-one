@@ -12,10 +12,9 @@ Revises: x3420ghds0001
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-from sqlalchemy.dialects import postgresql
-
 from alembic import op
 from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
+from sqlalchemy.dialects import postgresql
 
 revision: str = "x3428train01"
 # NOT a constant: must always be main's CURRENT head, re-pointed whenever main

@@ -20,16 +20,13 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.core.config import settings
 from app.llm.base import ChatMessage, ChatResponse
 from app.services import assignment_dispatch
 from app.tools import agent_loop as al
-from tests.test_tool_call_dedup import (
-    _quiet_langfuse,  # noqa: F401 - pytest fixture
-    _ScriptedLLM,
-    _tool_call_response,
-)
+from tests.test_tool_call_dedup import \
+    _quiet_langfuse  # noqa: F401 - pytest fixture
+from tests.test_tool_call_dedup import _ScriptedLLM, _tool_call_response
 from tests.test_turn_pruning_and_recall import _call, _reader_executor
 
 _CALLS = 46

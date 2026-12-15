@@ -13,7 +13,6 @@ import uuid
 from typing import Any
 
 import pytest
-
 from app.agents.builtin_agents import _STAGE_DEFS, _stage_prompt
 from app.services.inventory import asset_records as records
 from app.services.organization import categories as cats

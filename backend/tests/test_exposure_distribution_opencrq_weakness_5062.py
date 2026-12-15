@@ -8,8 +8,8 @@ from types import MappingProxyType
 from typing import Any
 
 import pytest
-
-from app.integrations.providers.opencrq.procedure_manifest import parse_manifest
+from app.integrations.providers.opencrq.procedure_manifest import \
+    parse_manifest
 from app.services import exposure_distribution_opencrq as ev
 from app.services.inventory import outbound_opencrq as out
 

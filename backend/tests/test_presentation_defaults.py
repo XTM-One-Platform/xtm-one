@@ -216,7 +216,8 @@ def test_a_uuid_names_the_template_without_touching_the_db():
 
 @pytest.mark.parametrize("sentinel", ["none", "NONE", " None "])
 def test_an_opt_out_sentinel_means_no_template_and_flags_the_unlink(sentinel):
-    from app.services.presentations import TEMPLATE_NONE, resolve_deck_template_id
+    from app.services.presentations import (TEMPLATE_NONE,
+                                            resolve_deck_template_id)
 
     assert sentinel.strip().lower() == TEMPLATE_NONE
     session = _FakeSession()
@@ -237,7 +238,8 @@ def test_an_opt_out_sentinel_means_no_template_and_flags_the_unlink(sentinel):
 @pytest.mark.parametrize("guess", ["null", "no", "false", "-"])
 def test_only_the_declared_opt_out_unlinks_any_other_word_is_refused(guess):
     """The tools declare 'none' alone; another word is refused with the accepted shapes."""
-    from app.services.presentations import TemplateChoiceError, resolve_deck_template_id
+    from app.services.presentations import (TemplateChoiceError,
+                                            resolve_deck_template_id)
 
     session = _FakeSession()
     with pytest.raises(TemplateChoiceError, match="'none' for no template"):
@@ -299,7 +301,8 @@ def test_omitted_on_a_create_takes_the_platform_default(monkeypatch, omitted):
 
 @pytest.mark.parametrize("garbage", ["nope", "filigran", "12345", "none please", 42])
 def test_anything_else_is_a_precise_error_the_agent_can_act_on(garbage):
-    from app.services.presentations import TemplateChoiceError, resolve_deck_template_id
+    from app.services.presentations import (TemplateChoiceError,
+                                            resolve_deck_template_id)
 
     session = _FakeSession()
     with pytest.raises(TemplateChoiceError) as excinfo:
@@ -340,7 +343,8 @@ def test_a_valid_admin_setting_wins():
 
 
 def test_a_setting_pointing_at_a_gone_or_private_container_falls_back_to_the_brand():
-    from app.services.presentations import DEFAULT_TEMPLATE_SLUGS, resolve_default_template_id
+    from app.services.presentations import (DEFAULT_TEMPLATE_SLUGS,
+                                            resolve_default_template_id)
 
     configured = uuid.uuid4()
     brand = uuid.uuid4()
@@ -357,7 +361,8 @@ def test_a_setting_pointing_at_a_gone_or_private_container_falls_back_to_the_bra
 
 
 def test_without_a_setting_the_seeded_brands_are_tried_in_declared_order():
-    from app.services.presentations import DEFAULT_TEMPLATE_SLUGS, resolve_default_template_id
+    from app.services.presentations import (DEFAULT_TEMPLATE_SLUGS,
+                                            resolve_default_template_id)
 
     assert DEFAULT_TEMPLATE_SLUGS == ("filigran-brand", "xtm-one-brand")
     second = uuid.uuid4()
@@ -395,10 +400,9 @@ def test_builtin_container_filter_tests_the_text_form_of_the_json_tags():
     ``json`` and rejects the statement, so every deck generated without an
     explicit template failed on a real database while the fake-session tests
     passed. The lookup must cast to text and match the QUOTED token."""
-    from sqlalchemy import select
-
     from app.models.template_container import TemplateContainer
     from app.services.template_container_seed import builtin_container_filter
+    from sqlalchemy import select
 
     sql = _compiled(select(TemplateContainer.id).where(builtin_container_filter("filigran-brand")))
     assert "CAST(template_containers.tags AS TEXT) LIKE" in sql
@@ -452,7 +456,8 @@ def test_the_asset_seed_and_the_default_resolution_share_one_lookup():
     ],
 )
 def test_template_deck_defaults_are_whitelisted_strings(extra, expected):
-    from app.services.presentations import DECK_DEFAULT_KEYS, template_deck_defaults
+    from app.services.presentations import (DECK_DEFAULT_KEYS,
+                                            template_deck_defaults)
 
     assert DECK_DEFAULT_KEYS == ("theme", "transition", "aspect_ratio")
     assert template_deck_defaults(extra) == expected
@@ -475,7 +480,8 @@ def test_seeded_deck_defaults_pass_through_the_whitelist():
     logo packs became its assets), so there is no seeded deck without defaults.
     The built-in video templates carry video rules instead."""
     from app.services.presentations import template_deck_defaults
-    from app.services.template_container_seed import BUILTIN_TEMPLATE_CONTAINERS
+    from app.services.template_container_seed import \
+        BUILTIN_TEMPLATE_CONTAINERS
 
     decks = [c for c in BUILTIN_TEMPLATE_CONTAINERS if c["kind"] == "presentation"]
     assert {c["slug"] for c in decks} == {"filigran-brand", "thread-brand", "xtm-one-brand"}
@@ -1099,9 +1105,7 @@ def test_a_chat_call_whose_request_names_the_template_creates_the_deck(monkeypat
         "Presentación sobre el roadmap sin plantilla",
     ],
 )
-def test_a_chat_call_opting_out_when_the_request_asks_for_no_template_creates_a_free_deck(
-    monkeypatch, request_text
-):
+def test_a_chat_call_opting_out_when_the_request_asks_for_no_template_creates_a_free_deck(monkeypatch, request_text):
     import app.core.database as database
 
     session = _FakeSession()
@@ -1260,12 +1264,10 @@ def test_the_template_choice_marker_is_fail_open(monkeypatch):
     """No Redis: the marker is skipped, the read says 'not asked', nothing raises
     - at worst the question is put once more, never a deck the user did not pick."""
     import app.core.redis as redis_module
-    from app.services.presentations import (
-        TEMPLATE_CHOICE_ASKED_TTL_SECS,
-        mark_template_choice_asked,
-        template_choice_asked,
-        template_choice_asked_key,
-    )
+    from app.services.presentations import (TEMPLATE_CHOICE_ASKED_TTL_SECS,
+                                            mark_template_choice_asked,
+                                            template_choice_asked,
+                                            template_choice_asked_key)
 
     async def _down():
         raise ConnectionError("redis is down")
@@ -1282,7 +1284,8 @@ def test_the_template_choice_marker_is_fail_open(monkeypatch):
 
 def test_the_template_choice_marker_round_trips_through_redis(monkeypatch):
     import app.core.redis as redis_module
-    from app.services.presentations import mark_template_choice_asked, template_choice_asked
+    from app.services.presentations import (mark_template_choice_asked,
+                                            template_choice_asked)
 
     store: dict[str, tuple[str, int]] = {}
 
@@ -1341,9 +1344,7 @@ def test_a_chat_turn_delegated_from_an_assignment_run_is_an_automation(monkeypat
     monkeypatch.setattr(database, "async_session", _session_factory(session))
     calls = _offer(monkeypatch, [_option("A"), _option("B")])
 
-    _defs, executor = _build_tools(
-        conversation_id=str(uuid.uuid4()), assignment_run_id=str(uuid.uuid4())
-    )
+    _defs, executor = _build_tools(conversation_id=str(uuid.uuid4()), assignment_run_id=str(uuid.uuid4()))
     result = _run_tool(executor, "generate_presentation", {"title": "D", "slides": _slides(1)})
 
     assert not result.is_error, result.content

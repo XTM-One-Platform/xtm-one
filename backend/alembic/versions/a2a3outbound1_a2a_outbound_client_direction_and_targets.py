@@ -39,10 +39,9 @@ foreign keys do — and ``integrations``, ``agents``, ``users`` and
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-from sqlalchemy.dialects import postgresql
-
 from alembic import op
 from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
+from sqlalchemy.dialects import postgresql
 
 revision: str = "a2a3outbound1"
 down_revision: str | Sequence[str] | None = "d4und0173"
@@ -111,9 +110,7 @@ def upgrade() -> None:
     if _TARGETS not in existing:
         op.create_table(
             _TARGETS,
-            sa.Column(
-                "id", postgresql.UUID(as_uuid=True), primary_key=True, nullable=False
-            ),
+            sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True, nullable=False),
             sa.Column(
                 "integration_id",
                 postgresql.UUID(as_uuid=True),
@@ -136,9 +133,7 @@ def upgrade() -> None:
             sa.Column("signature_state", sa.String(16), nullable=True),
             # Fail-closed: a row exists before verification, so an unverified
             # target is unusable rather than usable-by-omission.
-            sa.Column(
-                "usability", sa.String(16), nullable=False, server_default="unusable"
-            ),
+            sa.Column("usability", sa.String(16), nullable=False, server_default="unusable"),
             sa.Column("unusable_reason", sa.String(48), nullable=True),
             sa.Column("last_verified_at", sa.DateTime(timezone=True), nullable=True),
             sa.Column("last_verification_error", sa.Text(), nullable=True),
@@ -166,9 +161,7 @@ def upgrade() -> None:
             # one thing.
             sa.UniqueConstraint("integration_id", "card_url", name="uq_a2a_target_card"),
         )
-        op.create_index(
-            "ix_a2a_client_targets_integration_id", _TARGETS, ["integration_id"]
-        )
+        op.create_index("ix_a2a_client_targets_integration_id", _TARGETS, ["integration_id"])
         # What the sweep scans. ``NULLS FIRST`` matches ``due_targets``'s
         # ORDER BY: PostgreSQL's default btree ordering is NULLS LAST, which
         # cannot serve that ordering in either scan direction, so a plain index

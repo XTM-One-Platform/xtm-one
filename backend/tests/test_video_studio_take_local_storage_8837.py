@@ -10,7 +10,6 @@ from __future__ import annotations
 import json
 
 import pytest
-
 from app.services.browser_profiles import browser
 from app.services.video_studio import capture, spec, take_script
 

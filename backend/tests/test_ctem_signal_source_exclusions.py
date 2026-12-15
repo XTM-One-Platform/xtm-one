@@ -10,7 +10,6 @@ paths, and the recording points record nothing from it on that path.
 from __future__ import annotations
 
 import pytest
-
 from app.services import ctem_attack_surface as surface
 from app.services import ctem_signal_sources as sources
 from app.services import ctem_signals

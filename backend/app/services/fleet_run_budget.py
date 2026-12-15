@@ -49,11 +49,10 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from app.core.utils import format_exception_message, safe_uuid
 from sqlalchemy import func, literal, select, update
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.core.utils import format_exception_message, safe_uuid
 
 logger = logging.getLogger(__name__)
 
@@ -80,7 +79,8 @@ def held_queue_deadline(execution: Any, now: datetime) -> tuple[datetime, float]
     carrying the start budget and no start). The window is the one recorded at its first hold, else its
     ``deadline_at - run_at``. The bound never moves back.
     """
-    from app.services.orchestration_engine import START_BUDGET_PAYLOAD_KEY, STARTED_AT_PAYLOAD_KEY
+    from app.services.orchestration_engine import (START_BUDGET_PAYLOAD_KEY,
+                                                   STARTED_AT_PAYLOAD_KEY)
 
     payload = getattr(execution, "payload", None) or {}
     deadline = getattr(execution, "deadline_at", None)

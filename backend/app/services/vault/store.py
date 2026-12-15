@@ -21,23 +21,17 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
+from app.core.utils import format_exception_message
+from app.services.vault.config import (ADMIN_PRINCIPAL, VaultConfigError,
+                                       VaultPrincipal, VaultProviderConfig,
+                                       database_config)
+from app.services.vault.resolver import get_resolver
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.core.utils import format_exception_message
-from app.services.vault.config import (
-    ADMIN_PRINCIPAL,
-    VaultConfigError,
-    VaultPrincipal,
-    VaultProviderConfig,
-    database_config,
-)
-from app.services.vault.resolver import get_resolver
-
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.models.secret_vault_provider import SecretVaultProvider
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 

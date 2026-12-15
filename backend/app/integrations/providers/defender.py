@@ -56,34 +56,26 @@ import zipfile
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import parse_qsl, urlencode, urlsplit
+from urllib.parse import parse_qsl
 from urllib.parse import quote as _url_encode
+from urllib.parse import urlencode, urlsplit
 
 import httpx
-
 from app.core.egress import egress_client
 from app.core.utils import format_exception_message
 from app.integrations import entra_token_errors
-from app.integrations.file_content import (
-    keep_file,
-    kept_file_line,
-    kilobytes,
-    rest_of_file_hint,
-)
+from app.integrations.file_content import (keep_file, kept_file_line,
+                                           kilobytes, rest_of_file_hint)
 from app.integrations.file_delivery import FetchError
-from app.integrations.http import (
-    TRANSIENT_RETRY_STATUSES,
-    app_token_cache_key,
-    drop_cached_app_token,
-    format_entity_list,
-    get_cached_app_token,
-    parse_compound_token,
-    safe_request,
-    set_cached_app_token,
-)
+from app.integrations.http import (TRANSIENT_RETRY_STATUSES,
+                                   app_token_cache_key, drop_cached_app_token,
+                                   format_entity_list, get_cached_app_token,
+                                   parse_compound_token, safe_request,
+                                   set_cached_app_token)
 from app.integrations.providers.social_media import fetch_public_media
 from app.services.branding import get_cached_branding
-from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult, tool_call_timeout
+from app.tools.base import (CallableToolExecutor, FileContext, ToolDefinition,
+                            ToolResult, tool_call_timeout)
 
 logger = logging.getLogger(__name__)
 
@@ -170,9 +162,7 @@ _REPUTATION_ICONS: dict[str, str] = {
 # ---------------------------------------------------------------------------
 
 
-async def _get_token(
-    tenant_id: str, client_id: str, client_secret: str, scope: str
-) -> str | None:
+async def _get_token(tenant_id: str, client_id: str, client_secret: str, scope: str) -> str | None:
     """Acquire an app-only bearer token for the requested *scope* audience.
 
     App-only tokens are cached in-process (keyed by a hash of the credentials +
@@ -345,8 +335,7 @@ def _package_contents(data: bytes) -> str:
     lines = [f"Contents ({len(entries)} files):"]
     # A ZIP entry name can be 64 KB long: each one is cut so the listing stays small.
     lines.extend(
-        f"- {_trunc(info.filename, _MAX_LISTED_ENTRY_NAME)} ({round(info.file_size / 1024, 1)} KB)"
-        for info in shown
+        f"- {_trunc(info.filename, _MAX_LISTED_ENTRY_NAME)} ({round(info.file_size / 1024, 1)} KB)" for info in shown
     )
     if len(entries) > len(shown):
         lines.append(f"- ... and {len(entries) - len(shown)} more")
@@ -1427,9 +1416,7 @@ def build_tools(
             text += f"\n{_INCIDENTS_FAILURE_HINT}"
         return text
 
-    async def get_defender_incident(
-        incident_id: str, include_alerts: bool = True, alert_offset: int = 0
-    ) -> str:
+    async def get_defender_incident(incident_id: str, include_alerts: bool = True, alert_offset: int = 0) -> str:
         """Get full details of a Defender XDR incident, optionally with alerts.
 
         The alerts are listed by pages of ``_INCIDENT_ALERTS_PAGE`` from
@@ -1686,8 +1673,7 @@ def build_tools(
                 f"Incident: {a.get('incidentId', '—')}",
                 f"Classification: {a.get('classification') or 'N/A'} — "
                 f"Determination: {a.get('determination') or 'N/A'}",
-                f"Service source: {a.get('serviceSource', '?')} | "
-                f"Detection: {a.get('detectionSource', '?')}",
+                f"Service source: {a.get('serviceSource', '?')} | Detection: {a.get('detectionSource', '?')}",
                 f"Category: {a.get('category', 'N/A')}",
                 f"MITRE techniques: {', '.join(a.get('mitreTechniques', []) or []) or 'N/A'}",
                 f"Assigned to: {a.get('assignedTo') or 'Unassigned'}",
@@ -1697,9 +1683,7 @@ def build_tools(
             if a.get("description"):
                 lines.append(f"\nDescription:\n{_trunc(a.get('description'), 500)}")
             if a.get("recommendedActions"):
-                lines.append(
-                    f"\nRecommended actions:\n{_trunc(a.get('recommendedActions'), 500)}"
-                )
+                lines.append(f"\nRecommended actions:\n{_trunc(a.get('recommendedActions'), 500)}")
 
             evidence = a.get("evidence", []) or []
             if evidence:
@@ -1717,10 +1701,7 @@ def build_tools(
                         or ""
                     )
                     verdict = ev.get("verdict", "")
-                    lines.append(
-                        f"  [{kind}] {detail}"
-                        + (f" — verdict: {verdict}" if verdict else "")
-                    )
+                    lines.append(f"  [{kind}] {detail}" + (f" — verdict: {verdict}" if verdict else ""))
             return "\n".join(lines)
 
     async def update_defender_alert(
@@ -1846,12 +1827,7 @@ def build_tools(
                         # Strip embedded newlines/tabs so a value (e.g. a process
                         # command line) can't break the pipe-delimited table into
                         # misaligned visual rows.
-                        vals.append(
-                            str(v)
-                            .replace("\r", " ")
-                            .replace("\n", " ")
-                            .replace("\t", " ")[:80]
-                        )
+                        vals.append(str(v).replace("\r", " ").replace("\n", " ").replace("\t", " ")[:80])
                 lines.append(" | ".join(vals))
             if len(results) > max_rows:
                 lines.append(f"\n... [{len(results) - max_rows} more rows not shown]")
@@ -1915,8 +1891,7 @@ def build_tools(
             summary = (art.get("summary") or {}).get("content", "")
             lines = [
                 f"Article: {art.get('title', 'Untitled')}",
-                f"Published: {_dt(art.get('createdDateTime'))} | "
-                f"Updated: {_dt(art.get('lastUpdatedDateTime'))}",
+                f"Published: {_dt(art.get('createdDateTime'))} | Updated: {_dt(art.get('lastUpdatedDateTime'))}",
                 f"Tags: {', '.join(art.get('tags', []) or []) or 'None'}",
             ]
             if summary:
@@ -1990,11 +1965,7 @@ def build_tools(
                 lines.append(f"Targets: {', '.join(str(t) for t in targets)}")
             origins = p.get("countriesOrRegionsOfOrigin", []) or []
             if origins:
-                names = [
-                    o.get("label") or o.get("code", "?")
-                    for o in origins
-                    if isinstance(o, dict)
-                ]
+                names = [o.get("label") or o.get("code", "?") for o in origins if isinstance(o, dict)]
                 lines.append(f"Origin: {', '.join(names) or 'N/A'}")
             summary = (p.get("summary") or {}).get("content", "")
             if summary:
@@ -2028,8 +1999,7 @@ def build_tools(
             kind = (h.get("@odata.type") or "").split(".")[-1] or "host"
             lines = [
                 f"Host: {h.get('id', host)} [{kind}]",
-                f"First seen: {_dt(h.get('firstSeenDateTime'))} | "
-                f"Last seen: {_dt(h.get('lastSeenDateTime'))}",
+                f"First seen: {_dt(h.get('firstSeenDateTime'))} | Last seen: {_dt(h.get('lastSeenDateTime'))}",
             ]
             if h.get("registrar"):
                 lines.append(f"Registrar: {h.get('registrar')}")
@@ -2058,8 +2028,7 @@ def build_tools(
             classification = r.get("classification", "unknown")
             icon = _REPUTATION_ICONS.get(str(classification).lower(), "⚪")
             lines = [
-                f"Reputation for {host}: {icon} {classification} "
-                f"(score: {r.get('score', '?')}/100)",
+                f"Reputation for {host}: {icon} {classification} (score: {r.get('score', '?')}/100)",
             ]
             rules = r.get("rules", []) or []
             if rules:
@@ -2129,8 +2098,7 @@ def build_tools(
                 f"Active exploits observed: {v.get('activeExploitsObserved', '?')} | "
                 f"Chatter: {v.get('hasChatter', '?')}",
                 f"CWE: {', '.join(v.get('commonWeaknessEnumerationIds', []) or []) or 'N/A'}",
-                f"Published: {_dt(v.get('publishedDateTime'))} | "
-                f"Updated: {_dt(v.get('lastModifiedDateTime'))}",
+                f"Published: {_dt(v.get('publishedDateTime'))} | Updated: {_dt(v.get('lastModifiedDateTime'))}",
             ]
             description = (v.get("description") or {}).get("content", "")
             if description:
@@ -2313,8 +2281,7 @@ def build_tools(
             "indicatorType": indicator_type,
             "action": action,
             "title": title,
-            "description": description
-            or f"Indicator created via {get_cached_branding().name}",
+            "description": description or f"Indicator created via {get_cached_branding().name}",
             "severity": severity,
             "generateAlert": generate_alert,
         }
@@ -2336,10 +2303,7 @@ def build_tools(
             if err:
                 return err
             created = resp.json()
-            return (
-                f"Indicator created (id: {created.get('id', '?')}): "
-                f"{indicator_type}={indicator_value} → {action}"
-            )
+            return f"Indicator created (id: {created.get('id', '?')}): {indicator_type}={indicator_value} → {action}"
 
     async def delete_defender_indicator(indicator_id: str) -> str:
         """Delete a custom threat indicator (IOC) from Defender for Endpoint."""
@@ -2609,9 +2573,7 @@ def build_tools(
         if template_changes or response_actions is not None or checked:
             # A PATCH replaces a complex property whole: read the stored
             # detection action and change only the fields given.
-            current, err = await _detection_request(
-                "get", url, f"get custom detection rule {rule_id}", write=False
-            )
+            current, err = await _detection_request("get", url, f"get custom detection rule {rule_id}", write=False)
             if err or current is None:
                 return err or "Error: no response."
             stored = current.json()
@@ -2741,18 +2703,14 @@ def build_tools(
             # out of each before joining (joining the dicts directly would raise
             # TypeError). Fall back to ``lastIpAddress`` when the collection is
             # absent or yields nothing.
-            ip_values = [
-                (ip.get("ipAddress") if isinstance(ip, dict) else ip)
-                for ip in (m.get("ipAddresses") or [])
-            ]
+            ip_values = [(ip.get("ipAddress") if isinstance(ip, dict) else ip) for ip in (m.get("ipAddresses") or [])]
             ip_values = [str(v) for v in ip_values if v]
             ips = ", ".join(ip_values)[:300] if ip_values else m.get("lastIpAddress", "?")
             lines = [
                 _fmt_machine(m),
                 f"    First seen: {_dt(m.get('firstSeen'))}",
                 f"    AAD device ID: {m.get('aadDeviceId', '—')}",
-                f"    Onboarding: {m.get('onboardingStatus', '?')} | "
-                f"AV status: {m.get('defenderAvStatus', '?')}",
+                f"    Onboarding: {m.get('onboardingStatus', '?')} | AV status: {m.get('defenderAvStatus', '?')}",
                 f"    Last external IP: {m.get('lastExternalIpAddress', '?')}",
                 f"    IPs: {ips}",
             ]
@@ -2872,9 +2830,7 @@ def build_tools(
             return "Error: no response."
         return on_forbidden(resp, entra_token_errors.token_permissions(access_token or ""))
 
-    async def isolate_defender_machine(
-        machine_id: str, comment: str, isolation_type: str = "Full"
-    ) -> str:
+    async def isolate_defender_machine(machine_id: str, comment: str, isolation_type: str = "Full") -> str:
         """Isolate a device from the network (containment). Reversible."""
         return await _machine_action(
             machine_id,
@@ -2885,13 +2841,9 @@ def build_tools(
 
     async def unisolate_defender_machine(machine_id: str, comment: str) -> str:
         """Release a device from network isolation."""
-        return await _machine_action(
-            machine_id, "unisolate", "Release from isolation", {"Comment": comment}
-        )
+        return await _machine_action(machine_id, "unisolate", "Release from isolation", {"Comment": comment})
 
-    async def run_defender_antivirus_scan(
-        machine_id: str, comment: str, scan_type: str = "Quick"
-    ) -> str:
+    async def run_defender_antivirus_scan(machine_id: str, comment: str, scan_type: str = "Quick") -> str:
         """Run a Microsoft Defender Antivirus scan (Quick or Full) on a device."""
         return await _machine_action(
             machine_id,
@@ -2900,9 +2852,7 @@ def build_tools(
             {"Comment": comment, "ScanType": scan_type},
         )
 
-    async def collect_defender_investigation_package(
-        machine_id: str, comment: str
-    ) -> str:
+    async def collect_defender_investigation_package(machine_id: str, comment: str) -> str:
         """Collect a forensic investigation package from a device."""
         return await _machine_action(
             machine_id,
@@ -2929,9 +2879,7 @@ def build_tools(
             {"Comment": comment},
         )
 
-    async def stop_and_quarantine_file(
-        machine_id: str, sha1: str, comment: str
-    ) -> str:
+    async def stop_and_quarantine_file(machine_id: str, sha1: str, comment: str) -> str:
         """Stop and quarantine a file (by SHA1) on a device."""
         return await _machine_action(
             machine_id,
@@ -3178,8 +3126,7 @@ def build_tools(
                 f"Device: {a.get('computerDnsName', a.get('machineId', '?'))}",
                 f"Requestor: {a.get('requestor', '?')}",
                 f"Comment: {a.get('requestorComment', '—')}",
-                f"Created: {_dt(a.get('creationDateTime'))} | "
-                f"Last updated: {_dt(a.get('lastUpdateDateTime'))}",
+                f"Created: {_dt(a.get('creationDateTime'))} | Last updated: {_dt(a.get('lastUpdateDateTime'))}",
             ]
             return "\n".join(lines)
 
@@ -3216,10 +3163,7 @@ def build_tools(
             action = resp.json() or {}
             kind = action.get("type") or "unknown"
             if kind != "CollectInvestigationPackage":
-                return (
-                    f"Error: machine action {aid} is of type {kind}, not an "
-                    "investigation package collection."
-                )
+                return f"Error: machine action {aid} is of type {kind}, not an investigation package collection."
             status = action.get("status") or "unknown"
             device = action.get("computerDnsName") or action.get("machineId") or "the device"
             if status in ("Pending", "InProgress"):
@@ -3258,19 +3202,14 @@ def build_tools(
         limit_mb = _MAX_PACKAGE_BYTES // 1024 // 1024
         header = f"Investigation package of {device} (machine action {aid})."
         if isinstance(download, FetchError) and download.too_large:
-            size = (
-                f"{round(download.size / 1024 / 1024, 1)} MB"
-                if download.size
-                else f"over {limit_mb} MB"
-            )
+            size = f"{round(download.size / 1024 / 1024, 1)} MB" if download.size else f"over {limit_mb} MB"
             return (
                 f"{header}\nThe package is {size}, over the {limit_mb} MB download "
                 f"limit, so it was not saved in the conversation.\n{link_line}"
             )
         if isinstance(download, FetchError):
             expired = (
-                "\nThe link may have expired already: call "
-                "get_defender_investigation_package again for a fresh one."
+                "\nThe link may have expired already: call get_defender_investigation_package again for a fresh one."
                 if download.status in (401, 403)
                 else ""
             )
@@ -3315,9 +3254,7 @@ def build_tools(
     # 7. THREAT & VULNERABILITY MANAGEMENT (Defender for Endpoint)
     # ══════════════════════════════════════════════════════════════════════
 
-    async def list_defender_vulnerabilities(
-        count: int = 25, odata_filter: str = ""
-    ) -> str:
+    async def list_defender_vulnerabilities(count: int = 25, odata_filter: str = "") -> str:
         """List vulnerabilities (CVEs) known across the organization (TVM)."""
         if odata_filter and (refusal := _odata_filter_error("vulnerabilities", odata_filter)):
             return refusal
@@ -3381,10 +3318,8 @@ def build_tools(
                 f"Vulnerability: {v.get('id', cve_id)} — {v.get('name', '')}",
                 f"Severity: {v.get('severity', '?')} | CVSS v3: {v.get('cvssV3', '?')}",
                 f"Exposed devices: {v.get('exposedMachines', '?')}",
-                f"Public exploit: {v.get('publicExploit', '?')} | "
-                f"Exploit verified: {v.get('exploitVerified', '?')}",
-                f"Published: {_dt(v.get('publishedOn'))} | "
-                f"Updated: {_dt(v.get('updatedOn'))}",
+                f"Public exploit: {v.get('publicExploit', '?')} | Exploit verified: {v.get('exploitVerified', '?')}",
+                f"Published: {_dt(v.get('publishedOn'))} | Updated: {_dt(v.get('updatedOn'))}",
             ]
             if v.get("description"):
                 lines.append(f"\nDescription:\n{_trunc(v.get('description'), 1500)}")
@@ -3410,10 +3345,7 @@ def build_tools(
             machines = resp.json().get("value", [])
 
             def _fmt(m: dict) -> str:
-                return (
-                    f"  {m.get('computerDnsName', '?')} (id: {m.get('id', '?')}) — "
-                    f"OS: {m.get('osPlatform', '?')}"
-                )
+                return f"  {m.get('computerDnsName', '?')} (id: {m.get('id', '?')}) — OS: {m.get('osPlatform', '?')}"
 
             return format_entity_list(machines, _fmt, noun="affected device")
 
@@ -3529,13 +3461,10 @@ def build_tools(
                 f"Recommendation: {r.get('recommendationName', '?')}",
                 f"Product: {r.get('vendor', '?')} {r.get('productName', '?')} | "
                 f"Recommended version: {r.get('recommendedVersion', 'N/A')}",
-                f"Severity score: {r.get('severityScore', '?')} | "
-                f"Status: {r.get('status', '?')}",
+                f"Severity score: {r.get('severityScore', '?')} | Status: {r.get('status', '?')}",
                 f"Category: {r.get('recommendationCategory', '?')} / {r.get('subCategory', '?')}",
-                f"Exposed devices: {r.get('exposedMachinesCount', '?')} / "
-                f"{r.get('totalMachineCount', '?')} total",
-                f"Public exploit: {r.get('publicExploit', '?')} | "
-                f"Active alert: {r.get('activeAlert', '?')}",
+                f"Exposed devices: {r.get('exposedMachinesCount', '?')} / {r.get('totalMachineCount', '?')} total",
+                f"Public exploit: {r.get('publicExploit', '?')} | Active alert: {r.get('activeAlert', '?')}",
                 f"Remediation type: {r.get('remediationType', '?')}",
             ]
             threats = r.get("associatedThreats", []) or []
@@ -3561,10 +3490,7 @@ def build_tools(
             if err:
                 return err
             data = resp.json()
-            return (
-                f"Organization exposure score: {data.get('score', '?')} "
-                f"(as of {_dt(data.get('time'))})"
-            )
+            return f"Organization exposure score: {data.get('score', '?')} (as of {_dt(data.get('time'))})"
 
     async def get_defender_device_secure_score() -> str:
         """Get the organization's Microsoft Secure Score for Devices (config score)."""
@@ -3584,10 +3510,7 @@ def build_tools(
             if err:
                 return err
             data = resp.json()
-            return (
-                f"Microsoft Secure Score for Devices: {data.get('score', '?')} "
-                f"(as of {_dt(data.get('time'))})"
-            )
+            return f"Microsoft Secure Score for Devices: {data.get('score', '?')} (as of {_dt(data.get('time'))})"
 
     # ══════════════════════════════════════════════════════════════════════
     # 8. ENTITY INVESTIGATION — File / IP / Domain (Defender for Endpoint)
@@ -3632,15 +3555,13 @@ def build_tools(
                 f"SHA1: {f.get('sha1', '?')} | MD5: {f.get('md5', '?')}",
                 f"Type: {f.get('fileType', '?')} | Size: {f.get('size', '?')} bytes | "
                 f"PE file: {f.get('isPeFile', '?')}",
-                f"Publisher: {f.get('filePublisher', '?')} | "
-                f"Product: {f.get('fileProductName', '?')}",
+                f"Publisher: {f.get('filePublisher', '?')} | Product: {f.get('fileProductName', '?')}",
                 f"Signer: {f.get('signer', '?')} | Issuer: {f.get('issuer', '?')} | "
                 f"Valid certificate: {f.get('isValidCertificate', '?')}",
                 f"Global prevalence: {f.get('globalPrevalence', '?')} | "
                 f"First observed: {_dt(f.get('globalFirstObserved'))} | "
                 f"Last observed: {_dt(f.get('globalLastObserved'))}",
-                f"Determination: {f.get('determinationType', '?')} "
-                f"({f.get('determinationValue', '—')})",
+                f"Determination: {f.get('determinationType', '?')} ({f.get('determinationValue', '—')})",
             ]
             return "\n".join(lines)
 
@@ -3758,9 +3679,7 @@ def build_tools(
                 current = s.get("currentScore", "?")
                 maximum = s.get("maxScore", "?")
                 pct = ""
-                if isinstance(current, (int, float)) and isinstance(
-                    maximum, (int, float)
-                ) and maximum:
+                if isinstance(current, (int, float)) and isinstance(maximum, (int, float)) and maximum:
                     pct = f" ({current * 100 / maximum:.1f}%)"
                 lines.append(
                     f"  {_dt(s.get('createdDateTime'))}: {current}/{maximum}{pct} | "
@@ -3820,9 +3739,7 @@ def build_tools(
     executor.register("list_defender_intel_profiles", list_defender_intel_profiles)
     executor.register("get_defender_intel_profile", get_defender_intel_profile)
     executor.register("get_defender_ti_host", get_defender_ti_host)
-    executor.register(
-        "get_defender_ti_host_reputation", get_defender_ti_host_reputation
-    )
+    executor.register("get_defender_ti_host_reputation", get_defender_ti_host_reputation)
     executor.register("get_defender_ti_passive_dns", get_defender_ti_passive_dns)
     executor.register("get_defender_ti_vulnerability", get_defender_ti_vulnerability)
     executor.register("list_defender_indicators", list_defender_indicators)
@@ -3836,12 +3753,8 @@ def build_tools(
     executor.register("delete_defender_detection_rule", delete_defender_detection_rule)
     executor.register("list_defender_machines", list_defender_machines)
     executor.register("get_defender_machine", get_defender_machine)
-    executor.register(
-        "list_defender_machine_vulnerabilities", list_defender_machine_vulnerabilities
-    )
-    executor.register(
-        "get_defender_machine_logged_on_users", get_defender_machine_logged_on_users
-    )
+    executor.register("list_defender_machine_vulnerabilities", list_defender_machine_vulnerabilities)
+    executor.register("get_defender_machine_logged_on_users", get_defender_machine_logged_on_users)
     executor.register("isolate_defender_machine", isolate_defender_machine)
     executor.register("unisolate_defender_machine", unisolate_defender_machine)
     executor.register("offboard_defender_machine", offboard_defender_machine)
@@ -3851,29 +3764,19 @@ def build_tools(
         "collect_defender_investigation_package",
         collect_defender_investigation_package,
     )
-    executor.register(
-        "restrict_defender_app_execution", restrict_defender_app_execution
-    )
-    executor.register(
-        "unrestrict_defender_app_execution", unrestrict_defender_app_execution
-    )
+    executor.register("restrict_defender_app_execution", restrict_defender_app_execution)
+    executor.register("unrestrict_defender_app_execution", unrestrict_defender_app_execution)
     executor.register("stop_and_quarantine_file", stop_and_quarantine_file)
     executor.register("run_defender_live_response_script", run_defender_live_response_script)
     executor.register("list_defender_live_response_library", list_defender_live_response_library)
     executor.register("get_defender_live_response_result", get_defender_live_response_result)
     executor.register("list_defender_machine_actions", list_defender_machine_actions)
     executor.register("get_defender_machine_action", get_defender_machine_action)
-    executor.register(
-        "get_defender_investigation_package", get_defender_investigation_package
-    )
-    executor.register(
-        "cancel_defender_machine_action", cancel_defender_machine_action
-    )
+    executor.register("get_defender_investigation_package", get_defender_investigation_package)
+    executor.register("cancel_defender_machine_action", cancel_defender_machine_action)
     executor.register("list_defender_vulnerabilities", list_defender_vulnerabilities)
     executor.register("get_defender_vulnerability", get_defender_vulnerability)
-    executor.register(
-        "list_defender_vulnerability_machines", list_defender_vulnerability_machines
-    )
+    executor.register("list_defender_vulnerability_machines", list_defender_vulnerability_machines)
     executor.register("list_defender_software", list_defender_software)
     executor.register(
         "list_defender_security_recommendations",
@@ -3881,17 +3784,13 @@ def build_tools(
     )
     executor.register("get_defender_recommendation", get_defender_recommendation)
     executor.register("get_defender_exposure_score", get_defender_exposure_score)
-    executor.register(
-        "get_defender_device_secure_score", get_defender_device_secure_score
-    )
+    executor.register("get_defender_device_secure_score", get_defender_device_secure_score)
     executor.register("get_defender_file_info", get_defender_file_info)
     executor.register("get_defender_file_stats", get_defender_file_stats)
     executor.register("get_defender_ip_stats", get_defender_ip_stats)
     executor.register("get_defender_domain_stats", get_defender_domain_stats)
     executor.register("get_defender_secure_score", get_defender_secure_score)
-    executor.register(
-        "list_defender_secure_score_controls", list_defender_secure_score_controls
-    )
+    executor.register("list_defender_secure_score_controls", list_defender_secure_score_controls)
 
     # ──────────────────────────────────────────────────────────────────────
     # TOOL DEFINITIONS
@@ -4233,8 +4132,7 @@ def build_tools(
         ToolDefinition(
             name="get_defender_ti_host",
             description=(
-                "Enrich a host/domain/IP with Defender TI base data (registrar, "
-                "registrant, first/last seen)."
+                "Enrich a host/domain/IP with Defender TI base data (registrar, registrant, first/last seen)."
             ),
             input_schema={
                 "type": "object",
@@ -5060,9 +4958,7 @@ def build_tools(
             ),
             input_schema={
                 "type": "object",
-                "properties": {
-                    "file_hash": {"type": "string", "description": "SHA1 or SHA256"}
-                },
+                "properties": {"file_hash": {"type": "string", "description": "SHA1 or SHA256"}},
                 "required": ["file_hash"],
             },
             source=src,
@@ -5115,8 +5011,7 @@ def build_tools(
         ToolDefinition(
             name="get_defender_secure_score",
             description=(
-                "Get recent Microsoft Secure Score snapshots for the tenant "
-                "(current vs max score, active users)."
+                "Get recent Microsoft Secure Score snapshots for the tenant (current vs max score, active users)."
             ),
             input_schema={
                 "type": "object",

@@ -19,9 +19,9 @@ import json
 import uuid
 
 import pytest
-
 from app.core.config import settings
-from app.services.video_studio import compositor, compositor_page, render_segments, screen_insert
+from app.services.video_studio import (compositor, compositor_page,
+                                       render_segments, screen_insert)
 from app.services.video_studio.spec import QUALITY_PRESETS
 
 PRESET = QUALITY_PRESETS["high"]

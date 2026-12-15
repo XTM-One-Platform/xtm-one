@@ -15,14 +15,11 @@ from __future__ import annotations
 import asyncio
 
 import pytest
-
 from app.api.v1 import a2a_server
 from app.core import shutdown_finalizers
-from app.core.shutdown_finalizers import (
-    BACKGROUND_TURN_CANCEL_MESSAGE,
-    background_turns_in_flight,
-    drain_shutdown_finalizers,
-)
+from app.core.shutdown_finalizers import (BACKGROUND_TURN_CANCEL_MESSAGE,
+                                          background_turns_in_flight,
+                                          drain_shutdown_finalizers)
 
 
 @pytest.fixture(autouse=True)

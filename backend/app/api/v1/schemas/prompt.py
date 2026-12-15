@@ -15,10 +15,9 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
-
 from app.api.v1.schemas.column_limits import column_length_validator
 from app.models.prompt import Prompt
+from pydantic import BaseModel, Field
 
 
 class PromptCreate(BaseModel):

@@ -22,11 +22,6 @@ import uuid
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import get_current_user
 from app.api.v1.helpers import parse_path_id
 from app.core.database import get_db
@@ -35,8 +30,13 @@ from app.core.security import encrypt_value
 from app.models.mobile_device import MobileDevice
 from app.models.user import User
 from app.services.audit import log_audit
-from app.services.mobile_push import PushEndpointError, Subscription, get_vapid_keys
+from app.services.mobile_push import (PushEndpointError, Subscription,
+                                      get_vapid_keys)
 from app.services.notification_feed import NOTIFICATION_KINDS
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -348,7 +348,8 @@ async def press_notification_button(
 ):
     """Approve or reject a run's pending tool calls from its phone notification."""
     from app.api.v1.assignments import respond_to_human_input
-    from app.api.v1.schemas.assignment import ApprovalDecision, RespondToHumanInputRequest
+    from app.api.v1.schemas.assignment import (ApprovalDecision,
+                                               RespondToHumanInputRequest)
     from app.services.push_action_tokens import consume_token, void_run_tokens
 
     await enforce_rate_limit(

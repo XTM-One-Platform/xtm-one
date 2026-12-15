@@ -8,7 +8,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services.builtin_tools import health_modules as tools
 from app.services.builtin_tools.health_quality import RefusalError
 
@@ -179,9 +178,8 @@ async def test_a_non_admin_never_reads_module_findings(role, admin):
 
 def test_findings_are_ordered_by_severity_weight_not_by_the_string() -> None:
     """critical, warning, info: an alphabetical ORDER BY severity would put info before warning."""
-    from sqlalchemy.dialects import postgresql
-
     from app.services.health.engine import SEVERITY_WEIGHTS
+    from sqlalchemy.dialects import postgresql
 
     query = tools._open_findings_query("opencti", uuid.uuid4(), 10)
     pg = postgresql.dialect()  # type: ignore[no-untyped-call]

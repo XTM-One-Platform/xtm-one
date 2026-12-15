@@ -29,12 +29,11 @@ import uuid
 from copy import deepcopy
 from typing import Any
 
-from sqlalchemy import delete, func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.config import settings
 from app.models.custom_tool import CustomTool
 from app.models.custom_tool_version import CustomToolVersion
+from sqlalchemy import delete, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 #: The fields a snapshot holds, with the value a tool leaving one unset behaves as.
 VERSIONED_CUSTOM_TOOL_FIELDS: dict[str, Any] = {
@@ -155,7 +154,9 @@ async def list_custom_tool_versions(
     return list(result.scalars().all()), int(total or 0)
 
 
-async def get_custom_tool_version(db: AsyncSession, tool_id: uuid.UUID, version_number: int) -> CustomToolVersion | None:
+async def get_custom_tool_version(
+    db: AsyncSession, tool_id: uuid.UUID, version_number: int
+) -> CustomToolVersion | None:
     result = await db.execute(
         select(CustomToolVersion).where(
             CustomToolVersion.tool_id == tool_id, CustomToolVersion.version_number == version_number

@@ -33,15 +33,10 @@ from typing import Any
 from urllib.parse import quote
 
 import httpx
-
 from app.core.egress import egress_client
-from app.integrations.http import (
-    TRANSIENT_RETRY_STATUSES,
-    clip_text,
-    operator_base_url,
-    parse_compound_token,
-    safe_request,
-)
+from app.integrations.http import (TRANSIENT_RETRY_STATUSES, clip_text,
+                                   operator_base_url, parse_compound_token,
+                                   safe_request)
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 _PROVIDER = "GitLab"
@@ -177,17 +172,14 @@ def _format_mr(mr: dict[str, Any], *, detail: bool = False) -> str:
 
 def _format_release(rel: dict[str, Any], *, detail: bool = False) -> str:
     line = (
-        f"{_clean(rel.get('tag_name'), 100)}: {_clean(rel.get('name'))}"
-        f" (released {_clean(rel.get('released_at'), 40)})"
+        f"{_clean(rel.get('tag_name'), 100)}: {_clean(rel.get('name'))} (released {_clean(rel.get('released_at'), 40)})"
     )
     if detail and rel.get("description"):
         line += "\n  Notes:\n" + str(rel["description"])
     return line
 
 
-def build_tools(
-    token: str, executor: CallableToolExecutor, **_kwargs: Any
-) -> list[ToolDefinition]:
+def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> list[ToolDefinition]:
     base_url, access_token = parse_compound_token(token, 2, greedy_last=True)
     if "||" not in (token or ""):
         base_url, access_token = "", token or ""
@@ -212,9 +204,7 @@ def build_tools(
 
     async def _write(method: str, path: str, action: str, body: dict | None = None):
         async with egress_client(timeout=_TIMEOUT) as client:
-            return await safe_request(
-                client, method, f"{api}{path}", _PROVIDER, action, headers=headers, json=body
-            )
+            return await safe_request(client, method, f"{api}{path}", _PROVIDER, action, headers=headers, json=body)
 
     def _bad_project() -> str:
         return "Error: project must be a numeric project id or its 'group/project' path."
@@ -468,8 +458,12 @@ def build_tools(
     # -- Merge requests -----------------------------------------------------
 
     async def list_gitlab_merge_requests(
-        project: str, state: str = "opened", labels: list[str] | str | None = None,
-        search: str = "", limit: int = _DEFAULT_LIMIT, page: int = 1,
+        project: str,
+        state: str = "opened",
+        labels: list[str] | str | None = None,
+        search: str = "",
+        limit: int = _DEFAULT_LIMIT,
+        page: int = 1,
     ) -> str:
         ref = project_ref(project)
         if not ref:
@@ -510,7 +504,9 @@ def build_tools(
         if not text:
             return "Error: body is required."
         _resp, err = await _write(
-            "post", f"/projects/{ref}/merge_requests/{iid}/notes", f"comment on merge request !{iid}",
+            "post",
+            f"/projects/{ref}/merge_requests/{iid}/notes",
+            f"comment on merge request !{iid}",
             {"body": text[:1_000_000]},
         )
         return err or f"Commented on merge request !{iid}."
@@ -563,8 +559,9 @@ def build_tools(
         )
         return head + clip_text(text, _MAX_FILE_CHARS)
 
-    async def _file_write(method: str, project: str, file_path: str, branch: str, commit_message: str,
-                          content: str | None, verb: str) -> str:
+    async def _file_write(
+        method: str, project: str, file_path: str, branch: str, commit_message: str, content: str | None, verb: str
+    ) -> str:
         pref, fref = project_ref(project), file_ref(file_path)
         if not pref:
             return _bad_project()
@@ -730,15 +727,22 @@ def build_tools(
             "List GitLab projects the token is a member of (or a user's projects), most recently active first.",
             {
                 "search": _s("Part of the project name"),
-                "membership": {"type": "boolean", "description": "Only projects the token's user belongs to (default true)"},
+                "membership": {
+                    "type": "boolean",
+                    "description": "Only projects the token's user belongs to (default true)",
+                },
                 "username": _s("List this user's projects instead"),
                 "limit": limit_p,
                 "page": page_p,
             },
             [],
         ),
-        _tool("get_gitlab_project", "Read a GitLab project: visibility, default branch, open issues, link.",
-              {"project": project_p}, ["project"]),
+        _tool(
+            "get_gitlab_project",
+            "Read a GitLab project: visibility, default branch, open issues, link.",
+            {"project": project_p},
+            ["project"],
+        ),
         _tool(
             "list_gitlab_issues",
             "List a GitLab project's issues by state, labels, text and assignee: the remediation backlog.",
@@ -753,8 +757,12 @@ def build_tools(
             },
             ["project"],
         ),
-        _tool("get_gitlab_issue", "Read a GitLab issue with its whole description, labels, assignees and dates.",
-              {"project": project_p, "issue_iid": issue_p}, ["project", "issue_iid"]),
+        _tool(
+            "get_gitlab_issue",
+            "Read a GitLab issue with its whole description, labels, assignees and dates.",
+            {"project": project_p, "issue_iid": issue_p},
+            ["project", "issue_iid"],
+        ),
         _tool(
             "create_gitlab_issue",
             "Open a GitLab issue, e.g. a remediation ticket for a vulnerable component or exposed service.",
@@ -782,22 +790,35 @@ def build_tools(
                 "labels": {**labels_p, "description": "Replace every label"},
                 "add_labels": labels_p,
                 "remove_labels": labels_p,
-                "assignee_ids": {"type": "array", "items": {"type": "integer"}, "description": "Replace the assignees ([] unassigns)"},
+                "assignee_ids": {
+                    "type": "array",
+                    "items": {"type": "integer"},
+                    "description": "Replace the assignees ([] unassigns)",
+                },
                 "due_date": _s("YYYY-MM-DD"),
                 "discussion_locked": {"type": "boolean", "description": "Lock or unlock the discussion"},
             },
             ["project", "issue_iid"],
         ),
-        _tool("list_gitlab_issue_notes",
-              "List the comments of a GitLab issue, oldest first, each on one line with its note id "
-              f"(a comment longer than {_LISTING_NOTE_CHARS} characters is cut: get_gitlab_issue_note reads it whole).",
-              {"project": project_p, "issue_iid": issue_p, "limit": limit_p, "page": page_p}, ["project", "issue_iid"]),
-        _tool("get_gitlab_issue_note", "Read one comment of a GitLab issue whole, by the note id the listing shows.",
-              {"project": project_p, "issue_iid": issue_p, "note_id": _i("Note id from list_gitlab_issue_notes")},
-              ["project", "issue_iid", "note_id"]),
-        _tool("add_gitlab_issue_note", "Comment on a GitLab issue.",
-              {"project": project_p, "issue_iid": issue_p, "body": _s("Markdown comment")},
-              ["project", "issue_iid", "body"]),
+        _tool(
+            "list_gitlab_issue_notes",
+            "List the comments of a GitLab issue, oldest first, each on one line with its note id "
+            f"(a comment longer than {_LISTING_NOTE_CHARS} characters is cut: get_gitlab_issue_note reads it whole).",
+            {"project": project_p, "issue_iid": issue_p, "limit": limit_p, "page": page_p},
+            ["project", "issue_iid"],
+        ),
+        _tool(
+            "get_gitlab_issue_note",
+            "Read one comment of a GitLab issue whole, by the note id the listing shows.",
+            {"project": project_p, "issue_iid": issue_p, "note_id": _i("Note id from list_gitlab_issue_notes")},
+            ["project", "issue_iid", "note_id"],
+        ),
+        _tool(
+            "add_gitlab_issue_note",
+            "Comment on a GitLab issue.",
+            {"project": project_p, "issue_iid": issue_p, "body": _s("Markdown comment")},
+            ["project", "issue_iid", "body"],
+        ),
         _tool(
             "list_gitlab_merge_requests",
             "List a GitLab project's merge requests by state, labels and text.",
@@ -811,11 +832,18 @@ def build_tools(
             },
             ["project"],
         ),
-        _tool("get_gitlab_merge_request", "Read a GitLab merge request: branches, merge status, reviewers, whole description.",
-              {"project": project_p, "merge_request_iid": mr_p}, ["project", "merge_request_iid"]),
-        _tool("add_gitlab_merge_request_note", "Comment on a GitLab merge request.",
-              {"project": project_p, "merge_request_iid": mr_p, "body": _s("Markdown comment")},
-              ["project", "merge_request_iid", "body"]),
+        _tool(
+            "get_gitlab_merge_request",
+            "Read a GitLab merge request: branches, merge status, reviewers, whole description.",
+            {"project": project_p, "merge_request_iid": mr_p},
+            ["project", "merge_request_iid"],
+        ),
+        _tool(
+            "add_gitlab_merge_request_note",
+            "Comment on a GitLab merge request.",
+            {"project": project_p, "merge_request_iid": mr_p, "body": _s("Markdown comment")},
+            ["project", "merge_request_iid", "body"],
+        ),
         _tool(
             "list_gitlab_repository_tree",
             "List the files and folders of a GitLab repository path.",
@@ -829,21 +857,34 @@ def build_tools(
             },
             ["project"],
         ),
-        _tool("get_gitlab_file", "Read a text file of a GitLab repository (e.g. a dependency manifest or a config).",
-              {"project": project_p, "file_path": file_p, "ref": _s("Branch, tag or commit (default HEAD)")},
-              ["project", "file_path"]),
+        _tool(
+            "get_gitlab_file",
+            "Read a text file of a GitLab repository (e.g. a dependency manifest or a config).",
+            {"project": project_p, "file_path": file_p, "ref": _s("Branch, tag or commit (default HEAD)")},
+            ["project", "file_path"],
+        ),
         _tool(
             "create_gitlab_file",
             "Commit a new file to a branch of a GitLab repository.",
-            {"project": project_p, "file_path": file_p, "branch": _s("Branch"), "content": _s("File content"),
-             "commit_message": _s("Commit message")},
+            {
+                "project": project_p,
+                "file_path": file_p,
+                "branch": _s("Branch"),
+                "content": _s("File content"),
+                "commit_message": _s("Commit message"),
+            },
             ["project", "file_path", "branch", "content", "commit_message"],
         ),
         _tool(
             "update_gitlab_file",
             "Commit new content for an existing file on a branch of a GitLab repository (e.g. bump a vulnerable dependency).",
-            {"project": project_p, "file_path": file_p, "branch": _s("Branch"), "content": _s("Whole new file content"),
-             "commit_message": _s("Commit message")},
+            {
+                "project": project_p,
+                "file_path": file_p,
+                "branch": _s("Branch"),
+                "content": _s("Whole new file content"),
+                "commit_message": _s("Commit message"),
+            },
             ["project", "file_path", "branch", "content", "commit_message"],
         ),
         _tool(
@@ -852,20 +893,40 @@ def build_tools(
             {"project": project_p, "file_path": file_p, "branch": _s("Branch"), "commit_message": _s("Commit message")},
             ["project", "file_path", "branch", "commit_message"],
         ),
-        _tool("list_gitlab_releases", "List a GitLab project's releases, newest first.",
-              {"project": project_p, "limit": limit_p, "page": page_p}, ["project"]),
-        _tool("get_gitlab_release", "Read a GitLab release and its notes.",
-              {"project": project_p, "tag_name": tag_p}, ["project", "tag_name"]),
+        _tool(
+            "list_gitlab_releases",
+            "List a GitLab project's releases, newest first.",
+            {"project": project_p, "limit": limit_p, "page": page_p},
+            ["project"],
+        ),
+        _tool(
+            "get_gitlab_release",
+            "Read a GitLab release and its notes.",
+            {"project": project_p, "tag_name": tag_p},
+            ["project", "tag_name"],
+        ),
         _tool(
             "create_gitlab_release",
             "Create a GitLab release on a tag (created from ref when the tag does not exist).",
-            {"project": project_p, "tag_name": tag_p, "name": _s("Release title"),
-             "description": _s("Release notes (markdown)"), "ref": _s("Branch or commit for a new tag")},
+            {
+                "project": project_p,
+                "tag_name": tag_p,
+                "name": _s("Release title"),
+                "description": _s("Release notes (markdown)"),
+                "ref": _s("Branch or commit for a new tag"),
+            },
             ["project", "tag_name"],
         ),
-        _tool("update_gitlab_release", "Change a GitLab release's title or notes.",
-              {"project": project_p, "tag_name": tag_p, "name": _s("New title"), "description": _s("New notes")},
-              ["project", "tag_name"]),
-        _tool("delete_gitlab_release", "Delete a GitLab release (its tag stays).",
-              {"project": project_p, "tag_name": tag_p}, ["project", "tag_name"]),
+        _tool(
+            "update_gitlab_release",
+            "Change a GitLab release's title or notes.",
+            {"project": project_p, "tag_name": tag_p, "name": _s("New title"), "description": _s("New notes")},
+            ["project", "tag_name"],
+        ),
+        _tool(
+            "delete_gitlab_release",
+            "Delete a GitLab release (its tag stays).",
+            {"project": project_p, "tag_name": tag_p},
+            ["project", "tag_name"],
+        ),
     ]

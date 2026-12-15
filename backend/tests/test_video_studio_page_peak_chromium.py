@@ -33,9 +33,9 @@ import os
 import time
 
 import pytest
-
 from app.services.builtin_tools.html_render import font_face_css
-from app.services.video_studio import compositor, encoder, render_preflight, render_process, resources
+from app.services.video_studio import (compositor, encoder, render_preflight,
+                                       render_process, resources)
 from app.services.video_studio.spec import QUALITY_PRESETS
 from tests import video_studio_render_fixture as fixture
 from tests.video_studio_memory import TreeSampler
@@ -140,9 +140,13 @@ async def test_one_page_drawing_2160p_peaks_within_the_budget_measured_for_it(tm
         f"{render_preflight.PAGE_PEAK_FILE.name}: {json.dumps(record)}"
     )
     logging.getLogger(__name__).warning("%s", report)
-    assert tracker.encoder_threads == WORKER_CPUS and set(tracker.kind_frames) >= {"plain", "transition", "insert"}, report
+    assert tracker.encoder_threads == WORKER_CPUS and set(tracker.kind_frames) >= {"plain", "transition", "insert"}, (
+        report
+    )
     assert peak and plain and sampler.samples > 100, report
-    assert measured is not None and measured.threads == WORKER_CPUS, f"no 2160p page peak in {render_preflight.PAGE_PEAK_FILE}"
+    assert measured is not None and measured.threads == WORKER_CPUS, (
+        f"no 2160p page peak in {render_preflight.PAGE_PEAK_FILE}"
+    )
     assert (measured.inserts.videos, measured.inserts.pictures) == (load.videos, load.pictures), report
     margin = 1 + render_preflight.PAGE_MARGIN
     # The budget the layout holds a page to holds what this page held, with or without an insert on screen ...

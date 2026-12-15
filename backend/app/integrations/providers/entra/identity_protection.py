@@ -42,9 +42,7 @@ def _fmt_detection(d: dict[str, Any]) -> str:
     )
 
 
-def register(
-    client: EntraClient, executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDefinition]:
     src = "integration:entra"
 
     async def list_entra_risky_users(
@@ -76,9 +74,7 @@ def register(
             empty_msg="No risky users (requires Entra ID P2).",
         )
 
-    async def get_entra_risky_user_history(
-        user_id: str, top: int = 25, skiptoken: str = ""
-    ) -> str:
+    async def get_entra_risky_user_history(user_id: str, top: int = 25, skiptoken: str = "") -> str:
         items, err, next_tok = await client.paged(
             f"/identityProtection/riskyUsers/{quote(user_id, safe='')}/history",
             "get risky user history",
@@ -96,13 +92,9 @@ def register(
                 f"{h.get('activity', {}).get('riskEventTypes', '-')}"
             )
 
-        return fmt_list(
-            items, _fmt_hist, noun="history entry", skiptoken=next_tok
-        )
+        return fmt_list(items, _fmt_hist, noun="history entry", skiptoken=next_tok)
 
-    async def list_entra_risk_detections(
-        risk_level: str = "", top: int = 25, skiptoken: str = ""
-    ) -> str:
+    async def list_entra_risk_detections(risk_level: str = "", top: int = 25, skiptoken: str = "") -> str:
         params: dict[str, Any] = {}
         if risk_level:
             params["$filter"] = f"riskLevel eq '{odata_quote(risk_level)}'"

@@ -13,15 +13,10 @@ from __future__ import annotations
 import json
 
 import pytest
-
 from app.services.builtin_tools import ctem_cases
 from app.tools import agent_loop as al
-from app.tools.base import (
-    CallableToolExecutor,
-    ToolCall,
-    is_error_shaped_result,
-    looks_like_tool_error,
-)
+from app.tools.base import (CallableToolExecutor, ToolCall,
+                            is_error_shaped_result, looks_like_tool_error)
 
 _CASE = {
     "id": "case-1",

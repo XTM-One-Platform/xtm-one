@@ -48,7 +48,8 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.core.utils import next_cron_run, previous_cron_run, schedule_timezone
-from app.services.background_checkpoint import MAX_GRACEFUL_STREAK, RESUME_CAP_REACHED
+from app.services.background_checkpoint import (MAX_GRACEFUL_STREAK,
+                                                RESUME_CAP_REACHED)
 
 #: The graceful resumes in a row with no progress a run may make while a fire
 #: of its schedule waits behind it: it ends at its second such take-back.
@@ -126,9 +127,7 @@ def starving_note(bound: int) -> str:
     )
 
 
-def wall_time_refusal(
-    run: Any, *, effective_timeout: float | None, now: datetime | None = None
-) -> str | None:
+def wall_time_refusal(run: Any, *, effective_timeout: float | None, now: datetime | None = None) -> str | None:
     """Why a resumed *run* is not resumed again: its wall time is past its timeout, else ``None``.
 
     *effective_timeout* is the run's floored timeout in seconds (``None`` when
@@ -171,11 +170,11 @@ async def supersede_never_started(db: Any, run: Any, *, now: datetime | None = N
     never superseded. The execution is cancelled and the run ends ``skipped``
     with ``stop_reason`` :data:`SUPERSEDED_STOP_REASON`; flushed, not committed.
     """
-    from sqlalchemy import select
-
     from app.models.orchestration import OrchestrationExecution
-    from app.services.orchestration_adapters.assignment import execution_dedup_key
+    from app.services.orchestration_adapters.assignment import \
+        execution_dedup_key
     from app.services.orchestration_engine import STARTED_AT_PAYLOAD_KEY
+    from sqlalchemy import select
 
     if getattr(run, "status", None) not in SUPERSEDABLE_STATUSES or getattr(run, "started_at", None) is not None:
         return False

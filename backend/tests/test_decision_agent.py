@@ -16,21 +16,14 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
-
-from app.llm.agent_model import (
-    AgentModelSelection,
-    agent_model_selection,
-    normalize_llm_model_source,
-)
+from app.llm.agent_model import (AgentModelSelection, agent_model_selection,
+                                 normalize_llm_model_source)
 from app.llm.decisions import ChoiceDecision
-from app.services.decision_agent import (
-    MAX_DECISION_CHOICES,
-    UNCERTAIN,
-    DecisionConfigError,
-    decision_output_schema,
-    parse_decision_config,
-    run_decision_turn,
-)
+from app.services.decision_agent import (MAX_DECISION_CHOICES, UNCERTAIN,
+                                         DecisionConfigError,
+                                         decision_output_schema,
+                                         parse_decision_config,
+                                         run_decision_turn)
 from app.services.flow_classifier import MAX_STATE_CHARS, ClassifierError
 
 _PID = uuid.UUID("00000000-0000-0000-0000-0000000de515")
@@ -361,9 +354,8 @@ def test_a_body_takes_the_decision_source():
 
 
 def test_a_body_refuses_the_decision_source_with_a_model_of_its_own():
-    from pydantic import ValidationError
-
     from app.api.v1.schemas.agent import UpdateAgentRequest
+    from pydantic import ValidationError
 
     with pytest.raises(ValidationError) as exc_info:
         UpdateAgentRequest(llm_model_source="decision", llm_model="gpt-5")
@@ -372,9 +364,8 @@ def test_a_body_refuses_the_decision_source_with_a_model_of_its_own():
 
 
 def test_the_rest_check_refuses_a_decision_agent_without_labels():
-    from fastapi import HTTPException
-
     from app.api.v1.agents import _check_decision_config
+    from fastapi import HTTPException
 
     with pytest.raises(HTTPException) as exc_info:
         _check_decision_config("decision", {})

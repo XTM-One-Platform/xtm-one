@@ -12,7 +12,6 @@ from __future__ import annotations
 from itertools import pairwise
 
 import numpy as np
-
 from app.services.video_studio import audio_qc, pause_check
 from app.services.video_studio.speech_timing import voiced_runs
 

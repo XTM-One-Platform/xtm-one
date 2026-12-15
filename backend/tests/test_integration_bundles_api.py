@@ -7,9 +7,6 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
 from app.api import deps
 from app.api.deps import require_agentic_ai_licensed
 from app.api.v1 import integrations as integrations_api
@@ -17,12 +14,13 @@ from app.core import feature_flags
 from app.core.database import get_db
 from app.core.security import decrypt_json, encrypt_value
 from app.models.agent import Agent
-from app.models.custom_integration_definition import CustomIntegrationDefinition
+from app.models.custom_integration_definition import \
+    CustomIntegrationDefinition
 from app.models.integration import Integration
 from app.services.integration_bundle_manager import (
-    build_integration_bundle_zip,
-    parse_integration_bundle_zip,
-)
+    build_integration_bundle_zip, parse_integration_bundle_zip)
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 from tests.a2a_chat_gate import stub_chat_gate
 
 
@@ -109,11 +107,7 @@ class _FakeDb:
                     else:
                         id_values.append(v)
             if id_values:
-                rows = [
-                    self.integrations[str(v)]
-                    for v in id_values
-                    if str(v) in self.integrations
-                ]
+                rows = [self.integrations[str(v)] for v in id_values if str(v) in self.integrations]
                 return _Result(rows=rows)
             provider = next((v for k, v in params.items() if "provider" in k), None)
             if provider is None:
@@ -222,7 +216,8 @@ def test_validate_bundle_route_is_not_feature_gated(bundles_client, monkeypatch)
 def test_oversized_bundle_upload_is_rejected_early(bundles_client):
     """Uploads beyond the bundle size limit are rejected by the bounded read
     (before ZIP parsing), on both the validate and import endpoints."""
-    from app.services.integration_bundle_manager import INTEGRATION_BUNDLE_MAX_BYTES
+    from app.services.integration_bundle_manager import \
+        INTEGRATION_BUNDLE_MAX_BYTES
 
     client, _db = bundles_client
     oversized = b"\0" * (INTEGRATION_BUNDLE_MAX_BYTES + 1)
@@ -283,9 +278,7 @@ def test_custom_provider_disable_blocks_create_integration(
     )
     assert resp_import.status_code == 200, resp_import.text
 
-    resp_disable = client.put(
-        "/api/v1/integrations/admin/custom/custom-demo/enabled/false"
-    )
+    resp_disable = client.put("/api/v1/integrations/admin/custom/custom-demo/enabled/false")
     assert resp_disable.status_code == 200, resp_disable.text
 
     create_resp = client.post(
@@ -346,9 +339,7 @@ def test_export_existing_integration_includes_instance_config(
     )
     db.integrations[str(integration.id)] = integration
 
-    export_resp = client.get(
-        f"/api/v1/integrations/admin/export/custom:custom-demo?integration_id={integration.id}"
-    )
+    export_resp = client.get(f"/api/v1/integrations/admin/export/custom:custom-demo?integration_id={integration.id}")
     assert export_resp.status_code == 200, export_resp.text
 
     parsed = parse_integration_bundle_zip(export_resp.content)
@@ -589,9 +580,8 @@ def test_imported_bundle_console_url_is_linked_only_when_safe(bundles_client, ur
     ],
 )
 def test_setup_guide_open_source_url_must_be_a_plain_https_link(url):
-    from pydantic import ValidationError
-
     from app.api.v1.schemas.integration import SetupGuideOpenSource
+    from pydantic import ValidationError
 
     with pytest.raises(ValidationError):
         SetupGuideOpenSource(name="x", url=url)
@@ -747,9 +737,7 @@ def test_disabled_custom_provider_stops_tool_resolution(
     assert create_resp.status_code == 201, create_resp.text
     integration_id = create_resp.json()["id"]
 
-    disable_resp = client.put(
-        "/api/v1/integrations/admin/custom/youtube-integration/enabled/false"
-    )
+    disable_resp = client.put("/api/v1/integrations/admin/custom/youtube-integration/enabled/false")
     assert disable_resp.status_code == 200, disable_resp.text
 
     test_tool_resp = client.post(
@@ -789,11 +777,7 @@ def test_export_native_provider_uses_platform_version(bundles_client):
     assert export_resp.status_code == 200, export_resp.text
 
     parsed = parse_integration_bundle_zip(export_resp.content)
-    expected = (
-        app_settings.app_version
-        if is_valid_semver(app_settings.app_version)
-        else "1.0.0"
-    )
+    expected = app_settings.app_version if is_valid_semver(app_settings.app_version) else "1.0.0"
     assert parsed.metadata.version == expected
     # The download filename embeds the same version.
     assert f"-{expected}.zip" in export_resp.headers["content-disposition"]
@@ -1045,7 +1029,6 @@ async def test_youtube_v3_get_generic_forbidden_is_not_referrer_guidance(
     """A generic 403 (quota exceeded, API disabled) carries the catch-all
     "forbidden" reason and must NOT be rewritten into referrer guidance."""
     import httpx as httpx_mod
-
     from app.services import integration_tools as it
 
     class _Resp:
@@ -1124,9 +1107,7 @@ def test_uninstall_custom_provider_cleans_integrations_and_bindings(
     assert agent.integration_bindings == {}
 
 
-def test_catalog_exposes_disabled_providers_to_members_only_on_request(
-    bundles_client, monkeypatch
-):
+def test_catalog_exposes_disabled_providers_to_members_only_on_request(bundles_client, monkeypatch):
     """Members see admin-disabled providers only when they ask for them.
 
     The marketplace opts in so it can render a greyed-out tile with a
@@ -1153,9 +1134,7 @@ def test_catalog_exposes_disabled_providers_to_members_only_on_request(
     assert default_resp.status_code == 200, default_resp.text
     assert not any(i["provider"] == "slack" for i in default_resp.json())
 
-    included_resp = client.get(
-        "/api/v1/integrations/catalog?category=integration&include_disabled=true"
-    )
+    included_resp = client.get("/api/v1/integrations/catalog?category=integration&include_disabled=true")
     assert included_resp.status_code == 200, included_resp.text
     slack = next(i for i in included_resp.json() if i["provider"] == "slack")
     assert slack["is_disabled"] is True

@@ -19,7 +19,8 @@ import random
 import time
 from collections.abc import Awaitable, Callable, Sequence
 
-from app.llm.provider_errors import api_error_message, error_status, retry_delay
+from app.llm.provider_errors import (api_error_message, error_status,
+                                     retry_delay)
 
 #: A drawing the provider refused as rate limited or failed with a server error is asked again this many times ...
 IMAGE_RETRIES = 2

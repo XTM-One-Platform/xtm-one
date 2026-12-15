@@ -10,7 +10,6 @@ executor) has its own COMPLETE trace, served per target by
 from __future__ import annotations
 
 import pytest
-
 from app.integrations.providers.openaev import build_tools
 from app.tools.base import CallableToolExecutor, ToolCall
 
@@ -126,7 +125,8 @@ async def test_execution_timeout_and_expectation_window_are_two_named_facts(
 
 
 def test_timeout_line_without_threshold_or_distribution() -> None:
-    from app.integrations.providers.openaev.injects import _execution_timeout_line, _expectation_window_line
+    from app.integrations.providers.openaev.injects import (
+        _execution_timeout_line, _expectation_window_line)
 
     line = _execution_timeout_line(None, None)
     assert "threshold not exposed" in line and "not distributed yet" in line
@@ -156,7 +156,9 @@ def test_terminal_trace_prefers_the_last_complete() -> None:
 
 def test_failure_cause_names_the_failing_step_of_an_error_complete() -> None:
     """ERROR + 'Payload completed': the cause is the earlier failing execution step."""
-    from app.integrations.providers.openaev.injects import _cause_line, _failure_cause, _terminal_trace
+    from app.integrations.providers.openaev.injects import (_cause_line,
+                                                            _failure_cause,
+                                                            _terminal_trace)
 
     failing = {
         "execution_action": "COMMAND_EXECUTION",
@@ -276,7 +278,8 @@ async def test_offset_past_the_end_says_so(monkeypatch: pytest.MonkeyPatch) -> N
 
 
 def test_failure_cause_is_none_on_success_and_message_is_truncated() -> None:
-    from app.integrations.providers.openaev.injects import _CAUSE_MESSAGE_CHARS, _cause_line, _failure_cause
+    from app.integrations.providers.openaev.injects import (
+        _CAUSE_MESSAGE_CHARS, _cause_line, _failure_cause)
 
     ok = {"execution_action": "COMPLETE", "execution_status": "SUCCESS"}
     assert _failure_cause([{"execution_action": "EXECUTION", "execution_status": "ERROR"}, ok], ok) is None

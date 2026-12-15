@@ -31,25 +31,14 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.core.secret_refs import SecretReference
-from app.services.vault.base import (
-    FAILURE_RETRY_SECONDS,
-    SecretListing,
-    SecretPayload,
-    VaultProvider,
-    plain_http_off_loopback,
-)
-from app.services.vault.config import (
-    DEFAULT_POLICY,
-    SOURCE_DATABASE,
-    SOURCE_ENVIRONMENT,
-    Policy,
-    VaultConfigError,
-    VaultDeclarations,
-    VaultPrincipal,
-    VaultProviderConfig,
-    provider_policy,
-    read_declarations,
-)
+from app.services.vault.base import (FAILURE_RETRY_SECONDS, SecretListing,
+                                     SecretPayload, VaultProvider,
+                                     plain_http_off_loopback)
+from app.services.vault.config import (DEFAULT_POLICY, SOURCE_DATABASE,
+                                       SOURCE_ENVIRONMENT, Policy,
+                                       VaultConfigError, VaultDeclarations,
+                                       VaultPrincipal, VaultProviderConfig,
+                                       provider_policy, read_declarations)
 from app.services.vault.errors import VaultReadError
 
 logger = logging.getLogger(__name__)
@@ -148,9 +137,7 @@ class SecretResolver:
         self._last_ticket += 1
         return self._last_ticket
 
-    def apply_database_providers(
-        self, configs: Iterable[VaultProviderConfig], *, ticket: int | None = None
-    ) -> bool:
+    def apply_database_providers(self, configs: Iterable[VaultProviderConfig], *, ticket: int | None = None) -> bool:
         """Put the database providers *configs* in force, in place of the ones applied before.
 
         A provider whose client settings did not change keeps its client, its

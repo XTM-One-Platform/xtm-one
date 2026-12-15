@@ -9,7 +9,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import fleet_health_signals as signals
 
 NOW = datetime(2026, 11, 14, 12, 0, tzinfo=UTC)
@@ -329,7 +328,8 @@ async def test_an_orchestrator_also_gets_the_fleet_design_practices_skill():
 @pytest.mark.asyncio
 async def test_an_orchestrator_on_the_health_tools_alone_gets_the_documentation_tools():
     """#1631: an orchestrator granted before the documentation tools gets them at the next backfill."""
-    from app.services.fleets import FLEET_DOC_FUNCTIONS, grant_fleet_health_advisory
+    from app.services.fleets import (FLEET_DOC_FUNCTIONS,
+                                     grant_fleet_health_advisory)
 
     agent = SimpleNamespace(
         builtin_tool_ids=["platform"],
@@ -343,7 +343,8 @@ async def test_an_orchestrator_on_the_health_tools_alone_gets_the_documentation_
 
 def test_the_documentation_tools_granted_are_platform_fleet_functions():
     """#1631: the regeneration rule line of the seeded orchestrator personas names a granted tool."""
-    from app.services.builtin_tool_wiring import sub_suite_functions, sub_suite_group
+    from app.services.builtin_tool_wiring import (sub_suite_functions,
+                                                  sub_suite_group)
     from app.services.fleets import FLEET_DOC_FUNCTIONS
 
     assert sub_suite_group("fleets") == "platform"
@@ -425,12 +426,10 @@ def _orchestrator():
 async def test_an_orchestrator_gets_the_weekly_check_born_off_and_gated():
     from app.services.assignment_activation_check import parse_activation_check
     from app.services.assignment_pause import CREATED_DISABLED_REASON
-    from app.services.fleets import (
-        FLEET_HEALTH_CHECK_CRON,
-        FLEET_HEALTH_CHECK_NAME,
-        ensure_fleet_health_check,
-        is_fleet_health_check,
-    )
+    from app.services.fleets import (FLEET_HEALTH_CHECK_CRON,
+                                     FLEET_HEALTH_CHECK_NAME,
+                                     ensure_fleet_health_check,
+                                     is_fleet_health_check)
 
     db, fleet, agent = _AssignmentDb(), _fleet(), _orchestrator()
     assert await ensure_fleet_health_check(db, fleet, agent)
@@ -476,13 +475,11 @@ async def test_an_existing_check_keeps_its_switch_and_follows_its_fleet():
 async def test_the_answer_listener_takes_the_health_decisions_with_the_check_switch():
     """#1406: an owner's answer on a fleet-health item reaches one listener, on with the check."""
     from app.services.assignment_pause import CREATED_DISABLED_REASON
-    from app.services.fleets import (
-        FLEET_HEALTH_KEY_PREFIX,
-        ensure_fleet_health_answered,
-        ensure_fleet_health_check,
-        fleet_health_check_prompt,
-        is_fleet_health_answered,
-    )
+    from app.services.fleets import (FLEET_HEALTH_KEY_PREFIX,
+                                     ensure_fleet_health_answered,
+                                     ensure_fleet_health_check,
+                                     fleet_health_check_prompt,
+                                     is_fleet_health_answered)
 
     db, fleet, agent = _AssignmentDb(), _fleet(), _orchestrator()
     # No seeded check (opted out): nothing files the items, so no listener.
@@ -508,7 +505,8 @@ async def test_the_answer_listener_takes_the_health_decisions_with_the_check_swi
 
 @pytest.mark.asyncio
 async def test_the_answer_listener_of_a_running_check_is_born_on_as_its_run_as():
-    from app.services.fleets import ensure_fleet_health_answered, ensure_fleet_health_check
+    from app.services.fleets import (ensure_fleet_health_answered,
+                                     ensure_fleet_health_check)
 
     db, fleet, agent = _AssignmentDb(), _fleet(), _orchestrator()
     await ensure_fleet_health_check(db, fleet, agent)
@@ -522,7 +520,8 @@ async def test_the_answer_listener_of_a_running_check_is_born_on_as_its_run_as()
 def test_the_skill_keys_the_owner_decisions_for_the_listener():
     from app.agents.builtin_agents import BUILTIN_SKILLS
     from app.agents.seed import _resolve_seed_content
-    from app.services.fleets import FLEET_HEALTH_ANSWERED_NAME, FLEET_HEALTH_KEY_PREFIX
+    from app.services.fleets import (FLEET_HEALTH_ANSWERED_NAME,
+                                     FLEET_HEALTH_KEY_PREFIX)
 
     entry = next(s for s in BUILTIN_SKILLS if s["slug"] == "fleet-health-advisory")
     content = _resolve_seed_content("skill_content", entry["content"])
@@ -531,7 +530,8 @@ def test_the_skill_keys_the_owner_decisions_for_the_listener():
 
 @pytest.mark.asyncio
 async def test_a_former_orchestrator_loses_a_check_that_never_ran_only():
-    from app.services.fleets import drop_fleet_health_check, ensure_fleet_health_check
+    from app.services.fleets import (drop_fleet_health_check,
+                                     ensure_fleet_health_check)
 
     db, agent = _AssignmentDb(), _orchestrator()
     await ensure_fleet_health_check(db, _fleet(), agent)

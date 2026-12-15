@@ -13,7 +13,6 @@ import uuid
 from typing import Any
 
 import pytest
-
 from app.services import consult_watchdog as cw
 
 pytestmark = pytest.mark.asyncio

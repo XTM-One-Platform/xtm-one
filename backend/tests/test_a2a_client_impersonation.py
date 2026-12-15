@@ -23,15 +23,11 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-
 from app.a2a.client import credentials
 from app.a2a.client.credentials import CredentialError
 
 TARGET = "agent-caller@their-project.iam.gserviceaccount.com"
-IAM_URL = (
-    "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/"
-    f"{TARGET}:generateAccessToken"
-)
+IAM_URL = f"https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/{TARGET}:generateAccessToken"
 CLOUD_PLATFORM = "https://www.googleapis.com/auth/cloud-platform"
 
 
@@ -120,9 +116,7 @@ def _client(handler):
 
 class TestTheExchange:
     @pytest.mark.asyncio
-    async def test_it_borrows_the_platform_identity_to_become_the_target(
-        self, platform_identity
-    ):
+    async def test_it_borrows_the_platform_identity_to_become_the_target(self, platform_identity):
         seen: dict = {}
 
         def handler(request):
@@ -138,9 +132,7 @@ class TestTheExchange:
             )
 
         async with _client(handler) as client:
-            minted = await credentials.mint_token(
-                _integration(impersonate_service_account=TARGET), client
-            )
+            minted = await credentials.mint_token(_integration(impersonate_service_account=TARGET), client)
 
         assert minted.value == "ya29.a-token-as-the-partner"
         assert seen["url"] == IAM_URL
@@ -153,9 +145,7 @@ class TestTheExchange:
         assert minted.headers() == {"Authorization": "Bearer ya29.a-token-as-the-partner"}
 
     @pytest.mark.asyncio
-    async def test_the_expiry_comes_from_the_reply_not_from_a_guess(
-        self, platform_identity
-    ):
+    async def test_the_expiry_comes_from_the_reply_not_from_a_guess(self, platform_identity):
         # proto-JSON names: ``accessToken`` and an RFC 3339 ``expireTime``,
         # where the OAuth reader looks for ``access_token``/``expires_in``.
         # Reusing that reader would find no token at all.
@@ -166,32 +156,21 @@ class TestTheExchange:
             )
 
         async with _client(handler) as client:
-            minted = await credentials.mint_token(
-                _integration(impersonate_service_account=TARGET), client
-            )
+            minted = await credentials.mint_token(_integration(impersonate_service_account=TARGET), client)
         # 2030-06-01T12:00:00Z, i.e. read from the reply rather than assumed.
         assert minted.expires_at > time.time() + 3600 * 24
 
     @pytest.mark.asyncio
-    async def test_an_unreadable_expiry_assumes_the_api_default(
-        self, platform_identity
-    ):
+    async def test_an_unreadable_expiry_assumes_the_api_default(self, platform_identity):
         def handler(_request):
-            return httpx.Response(
-                200, json={"accessToken": "t", "expireTime": "not-a-timestamp"}
-            )
+            return httpx.Response(200, json={"accessToken": "t", "expireTime": "not-a-timestamp"})
 
         async with _client(handler) as client:
-            minted = await credentials.mint_token(
-                _integration(impersonate_service_account=TARGET), client
-            )
+            minted = await credentials.mint_token(_integration(impersonate_service_account=TARGET), client)
         assert 3500 < minted.expires_at - time.time() <= 3600
 
-
     @pytest.mark.asyncio
-    async def test_the_platform_identity_is_resolved_once_and_reused(
-        self, platform_identity
-    ):
+    async def test_the_platform_identity_is_resolved_once_and_reused(self, platform_identity):
         # Module state on purpose: the identity is a fact about the deployment,
         # so resolving it per delegation would be a metadata round trip per
         # delegation. google-auth refreshes the credential itself, so nothing
@@ -209,17 +188,11 @@ class TestTheExchange:
         assert platform_identity.stub.refreshes == 0
 
     @pytest.mark.asyncio
-    async def test_an_expired_platform_identity_is_refreshed_not_re_resolved(
-        self, platform_identity
-    ):
+    async def test_an_expired_platform_identity_is_refreshed_not_re_resolved(self, platform_identity):
         platform_identity.stub.valid = False
 
-        async with _client(
-            lambda _r: httpx.Response(200, json={"accessToken": "t"})
-        ) as client:
-            await credentials.mint_token(
-                _integration(impersonate_service_account=TARGET), client
-            )
+        async with _client(lambda _r: httpx.Response(200, json={"accessToken": "t"})) as client:
+            await credentials.mint_token(_integration(impersonate_service_account=TARGET), client)
 
         assert platform_identity.stub.refreshes == 1
 
@@ -236,10 +209,7 @@ class TestTheSelectedModeDecides:
     async def test_mode_key_uses_the_key_even_with_a_target_left_behind(self):
         from cryptography.hazmat.primitives.asymmetric import rsa
         from cryptography.hazmat.primitives.serialization import (
-            Encoding,
-            NoEncryption,
-            PrivateFormat,
-        )
+            Encoding, NoEncryption, PrivateFormat)
 
         pem = (
             rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -268,9 +238,7 @@ class TestTheSelectedModeDecides:
         assert seen["url"] == "https://oauth2.googleapis.com/token"
 
     @pytest.mark.asyncio
-    async def test_mode_impersonation_ignores_a_key_left_behind(
-        self, platform_identity
-    ):
+    async def test_mode_impersonation_ignores_a_key_left_behind(self, platform_identity):
         seen: dict = {}
 
         def handler(request):
@@ -292,35 +260,23 @@ class TestTheSelectedModeDecides:
     async def test_a_mode_whose_field_is_empty_says_which_is_missing(self):
         async with _client(lambda _r: httpx.Response(200)) as client:
             with pytest.raises(CredentialError) as caught:
-                await credentials.mint_token(
-                    _integration(credential_mode="key"), client
-                )
+                await credentials.mint_token(_integration(credential_mode="key"), client)
             assert "no key JSON is configured" in str(caught.value)
             with pytest.raises(CredentialError) as caught:
-                await credentials.mint_token(
-                    _integration(credential_mode="impersonation"), client
-                )
+                await credentials.mint_token(_integration(credential_mode="impersonation"), client)
             assert "no service account to impersonate" in str(caught.value)
 
     @pytest.mark.asyncio
-    async def test_a_registration_predating_the_choice_still_works(
-        self, platform_identity
-    ):
+    async def test_a_registration_predating_the_choice_still_works(self, platform_identity):
         # No mode recorded: inferred from what is filled in, exactly as before.
-        async with _client(
-            lambda _r: httpx.Response(200, json={"accessToken": "t"})
-        ) as client:
-            minted = await credentials.mint_token(
-                _integration(impersonate_service_account=TARGET), client
-            )
+        async with _client(lambda _r: httpx.Response(200, json={"accessToken": "t"})) as client:
+            minted = await credentials.mint_token(_integration(impersonate_service_account=TARGET), client)
         assert minted.value == "t"
 
 
 class TestEachRefusalNamesWhoCanFixIt:
     @pytest.mark.asyncio
-    async def test_no_platform_identity_says_so_rather_than_blaming_the_fields(
-        self, monkeypatch
-    ):
+    async def test_no_platform_identity_says_so_rather_than_blaming_the_fields(self, monkeypatch):
         # The most consequential message here: the fix is not on the
         # integration at all, and an operator told "cannot mint a token" would
         # re-type a credential that was never the problem. Raised from where
@@ -336,25 +292,19 @@ class TestEachRefusalNamesWhoCanFixIt:
 
         async with _client(lambda _r: httpx.Response(200)) as client:
             with pytest.raises(CredentialError) as caught:
-                await credentials.mint_token(
-                    _integration(impersonate_service_account=TARGET), client
-                )
+                await credentials.mint_token(_integration(impersonate_service_account=TARGET), client)
         message = str(caught.value)
         assert "no Google identity" in message
         assert "Application Default Credentials" in message
 
     @pytest.mark.asyncio
-    async def test_a_missing_grant_names_the_role_and_whose_end_it_is_at(
-        self, platform_identity
-    ):
+    async def test_a_missing_grant_names_the_role_and_whose_end_it_is_at(self, platform_identity):
         def handler(_request):
             return httpx.Response(403, json={"error": {"message": "denied"}})
 
         async with _client(handler) as client:
             with pytest.raises(CredentialError) as caught:
-                await credentials.mint_token(
-                    _integration(impersonate_service_account=TARGET), client
-                )
+                await credentials.mint_token(_integration(impersonate_service_account=TARGET), client)
         message = str(caught.value)
         # Google's own words first: several causes share a 403 - the missing
         # permission, a disabled API, a user credential with no quota project -
@@ -368,18 +318,14 @@ class TestEachRefusalNamesWhoCanFixIt:
     async def test_an_unknown_account_is_its_own_answer(self, platform_identity):
         async with _client(lambda _r: httpx.Response(404)) as client:
             with pytest.raises(CredentialError) as caught:
-                await credentials.mint_token(
-                    _integration(impersonate_service_account=TARGET), client
-                )
+                await credentials.mint_token(_integration(impersonate_service_account=TARGET), client)
         assert TARGET in str(caught.value)
 
     @pytest.mark.asyncio
     async def test_a_reply_with_no_token_is_refused(self, platform_identity):
         async with _client(lambda _r: httpx.Response(200, json={})) as client:
             with pytest.raises(CredentialError) as caught:
-                await credentials.mint_token(
-                    _integration(impersonate_service_account=TARGET), client
-                )
+                await credentials.mint_token(_integration(impersonate_service_account=TARGET), client)
         assert "accessToken" in str(caught.value)
 
     @pytest.mark.asyncio
@@ -412,9 +358,7 @@ class TestEachRefusalNamesWhoCanFixIt:
         ["not-an-email", "has space@project.iam.gserviceaccount.com", "@project.com", "a@b"],
     )
     @pytest.mark.asyncio
-    async def test_an_address_no_account_could_have_is_refused_before_the_call(
-        self, platform_identity, target
-    ):
+    async def test_an_address_no_account_could_have_is_refused_before_the_call(self, platform_identity, target):
         called = {"n": 0}
 
         def handler(_request):
@@ -423,9 +367,7 @@ class TestEachRefusalNamesWhoCanFixIt:
 
         async with _client(handler) as client:
             with pytest.raises(CredentialError):
-                await credentials.mint_token(
-                    _integration(impersonate_service_account=target), client
-                )
+                await credentials.mint_token(_integration(impersonate_service_account=target), client)
         assert called["n"] == 0
 
 
@@ -436,24 +378,17 @@ class TestTheKeyModeIsUntouched:
         # key must not notice that a second mode exists.
         from cryptography.hazmat.primitives.asymmetric import rsa
         from cryptography.hazmat.primitives.serialization import (
-            Encoding,
-            NoEncryption,
-            PrivateFormat,
-        )
+            Encoding, NoEncryption, PrivateFormat)
 
         key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-        pem = key.private_bytes(
-            Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()
-        ).decode()
+        pem = key.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()).decode()
 
         seen: dict = {}
 
         def handler(request):
             seen["url"] = str(request.url)
             seen["body"] = request.content.decode()
-            return httpx.Response(
-                200, json={"access_token": "ya29.from-the-assertion", "expires_in": 3600}
-            )
+            return httpx.Response(200, json={"access_token": "ya29.from-the-assertion", "expires_in": 3600})
 
         async with _client(handler) as client:
             minted = await credentials.mint_token(

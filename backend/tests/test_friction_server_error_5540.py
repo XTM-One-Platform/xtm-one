@@ -11,15 +11,13 @@ from __future__ import annotations
 import asyncio
 
 import pytest
-
-from app.agents.builtin_agents import (
-    BUILTIN_AGENTS,
-    CTEM_FRICTION_CLASSIFICATION_RULE,
-    CTEM_LOOP_GAPS_KEY,
-    CTEM_SEED_GUARDRAILS,
-)
+from app.agents.builtin_agents import (BUILTIN_AGENTS,
+                                       CTEM_FRICTION_CLASSIFICATION_RULE,
+                                       CTEM_LOOP_GAPS_KEY,
+                                       CTEM_SEED_GUARDRAILS)
 from app.services import frictions
-from tests.test_frictions import AGENT, RUN, USER, published, store  # noqa: F401 - fixtures
+from tests.test_frictions import (AGENT, RUN, USER,  # noqa: F401 - fixtures
+                                  published, store)
 
 SERVER_500 = (
     "Error: OpenAEV server error (500) while trying to read expectation target results. "

@@ -16,14 +16,10 @@ from typing import Any
 from urllib.parse import quote, urlencode
 
 from app.core.egress import egress_client
-from app.integrations.http import (
-    PLATFORM_USER_AGENT,
-    TRANSIENT_RETRY_STATUSES,
-    RateLimiter,
-    app_token_cache_key,
-    get_shared_rate_limiter,
-    safe_request,
-)
+from app.integrations.http import (PLATFORM_USER_AGENT,
+                                   TRANSIENT_RETRY_STATUSES, RateLimiter,
+                                   app_token_cache_key,
+                                   get_shared_rate_limiter, safe_request)
 
 PROVIDER = "QuotaPath"
 SOURCE = "integration:quotapath"

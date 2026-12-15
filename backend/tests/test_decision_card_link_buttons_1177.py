@@ -16,20 +16,14 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.core.config import settings
 from app.integrations.providers.microsoft._cards import parse_card
 from app.models.decision_hooks import work_item_opening
 from app.services import decision_answer_links as links
 from app.services.channel_notices import notice
-from app.services.decision_ask import (
-    MAX_CARD_LINKS,
-    card_link_label,
-    card_links,
-    reference_links,
-    source_links,
-    with_reference_links,
-)
+from app.services.decision_ask import (MAX_CARD_LINKS, card_link_label,
+                                       card_links, reference_links,
+                                       source_links, with_reference_links)
 
 DID = uuid.UUID("0f1d2c3b-4a59-4687-9a1b-2c3d4e5f6a7b")
 ALICE = uuid.UUID("11111111-2222-4333-8444-555555555555")

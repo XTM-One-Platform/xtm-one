@@ -17,17 +17,11 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import fleet_docs
-from app.services.fleet_doc_findings import (
-    clean_findings,
-    dismissal_print,
-    dismissal_record,
-    facet_of,
-    lapse_reason,
-    settled_dismissals,
-    unsettled,
-)
+from app.services.fleet_doc_findings import (clean_findings, dismissal_print,
+                                             dismissal_record, facet_of,
+                                             lapse_reason, settled_dismissals,
+                                             unsettled)
 from app.services.fleet_practice_suggestions import PRACTICE_KINDS
 
 

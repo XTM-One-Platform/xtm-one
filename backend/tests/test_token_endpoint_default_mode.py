@@ -22,8 +22,6 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-from fastapi import HTTPException
-
 from app.api.v1 import helpers as api_helpers
 from app.api.v1 import integrations as integrations_api
 from app.api.v1 import security_audit
@@ -31,11 +29,10 @@ from app.core import config
 from app.core.destination_policy import METADATA_ADDRESSES
 from app.core.security import encrypt_value
 from app.integrations import oauth, token_endpoint
-from app.integrations.token_endpoint import (
-    TokenEndpointRefusedError,
-    assert_token_endpoint_allowed,
-)
+from app.integrations.token_endpoint import (TokenEndpointRefusedError,
+                                             assert_token_endpoint_allowed)
 from app.services import integration_tools, token_refresh
+from fastapi import HTTPException
 
 # Each of these could receive a token request before the guard existed, and
 # still can by default.

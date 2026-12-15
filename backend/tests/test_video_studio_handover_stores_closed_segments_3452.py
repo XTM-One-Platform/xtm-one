@@ -21,8 +21,8 @@ from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
-
-from app.services.video_studio import compositor, jobs, render_process, render_segments
+from app.services.video_studio import (compositor, jobs, render_process,
+                                       render_segments)
 from app.services.video_studio.render_process import RenderExit
 
 

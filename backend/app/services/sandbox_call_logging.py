@@ -163,7 +163,8 @@ async def log_sandbox_create_failure(
     lives in exactly one place — duplicating it per call site risked one
     site silently drifting out of sync with the others.
     """
-    from opensandbox.exceptions.sandbox import SandboxException, SandboxReadyTimeoutException
+    from opensandbox.exceptions.sandbox import (SandboxException,
+                                                SandboxReadyTimeoutException)
 
     if isinstance(exc, SandboxReadyTimeoutException):
         failure_reason: FailureReason = "sandbox_ready_timeout"

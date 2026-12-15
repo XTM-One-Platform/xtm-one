@@ -121,7 +121,8 @@ class Shared:
 
 async def shared(db: Any, effective: dict[str, Any], template: Any, *, user: Any) -> Shared:
     """What :func:`inputs_from` reads for any scene of the *effective* spec drawn for *user*, wearing *template*."""
-    from app.services.video_studio import lexicon_store, render_checks, reuse_index
+    from app.services.video_studio import (lexicon_store, render_checks,
+                                           reuse_index)
     from app.services.video_studio.projects import estimate
     from app.services.video_studio.spec import parse_video_spec
 
@@ -138,7 +139,9 @@ async def shared(db: Any, effective: dict[str, Any], template: Any, *, user: Any
     )
 
 
-async def inputs(db: Any, effective: dict, template: Any, *, scene_id: str, quality: str, user: Any) -> KeptInputs | None:
+async def inputs(
+    db: Any, effective: dict, template: Any, *, scene_id: str, quality: str, user: Any
+) -> KeptInputs | None:
     """What a preview of *scene_id* at *quality* drawn for *user* from the *effective* spec, wearing *template*
     (``templates.VideoTemplate``), is made from, before anything is drawn; ``None`` for a scene the video does not
     have or whose drawing cannot be read."""
@@ -179,10 +182,9 @@ def inputs_from(context: Shared, *, scene_id: str, quality: str) -> KeptInputs |
 async def kept(db: Any, project_id: object, *, scene_id: str, quality: str, made_from: KeptInputs) -> Kept | None:
     """The newest ready preview of *scene_id* at *quality* made from the same inputs (*made_from*) whose MP4 is still
     stored: every frame of a preview asked now is cached in it. ``None`` otherwise."""
-    from sqlalchemy import select
-
     from app.models.file_attachment import FileAttachment
     from app.models.video_studio import JOB_READY, VideoRender
+    from sqlalchemy import select
 
     rows = (
         (
@@ -293,7 +295,9 @@ async def serve(render_id: str, source: Kept) -> bool:
     try:
         served = await _serve(render_id, source)
     except Exception as exc:  # drawn by its job instead
-        logger.warning("Video preview %s not served from %s: %s", render_id, source.render_id, format_exception_message(exc))
+        logger.warning(
+            "Video preview %s not served from %s: %s", render_id, source.render_id, format_exception_message(exc)
+        )
     if not served:
         await _give_back(render_id)
     return served
@@ -302,7 +306,8 @@ async def serve(render_id: str, source: Kept) -> bool:
 async def _give_back(render_id: str) -> None:
     """A preview not served: queued again as it was, its held job due now."""
     from app.core.database import async_session
-    from app.models.video_studio import JOB_PENDING, JOB_RUNNING, JOB_TERMINAL_STATUSES, VideoRender
+    from app.models.video_studio import (JOB_PENDING, JOB_RUNNING,
+                                         JOB_TERMINAL_STATUSES, VideoRender)
     from app.services.video_studio import jobs
 
     async with async_session() as db:
@@ -318,8 +323,11 @@ async def _give_back(render_id: str) -> None:
 
 async def _serve(render_id: str, source: Kept) -> bool:
     from app.core.database import async_session
-    from app.models.video_studio import JOB_READY, JOB_RUNNING, JOB_TERMINAL_STATUSES, VideoProject, VideoRender
-    from app.services.video_studio import assets, encoder, render, render_checks
+    from app.models.video_studio import (JOB_READY, JOB_RUNNING,
+                                         JOB_TERMINAL_STATUSES, VideoProject,
+                                         VideoRender)
+    from app.services.video_studio import (assets, encoder, render,
+                                           render_checks)
     from app.services.video_studio.runners import _slug
 
     began = time.monotonic()
@@ -368,7 +376,12 @@ async def _serve(render_id: str, source: Kept) -> bool:
             stored.append(video.id)
             frames = []
             for index, file_id in enumerate(made_from["frame_file_ids"]):
-                copied = await _copy(str(file_id), folder, user_id=user_id, name=f"{base}-{('first', 'mid', 'last', 'frame')[min(index, 3)]}.jpg")
+                copied = await _copy(
+                    str(file_id),
+                    folder,
+                    user_id=user_id,
+                    name=f"{base}-{('first', 'mid', 'last', 'frame')[min(index, 3)]}.jpg",
+                )
                 if copied is not None:
                     frames.append(copied)
                     stored.append(copied.id)

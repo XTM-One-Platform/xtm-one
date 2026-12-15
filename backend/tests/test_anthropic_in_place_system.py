@@ -20,12 +20,9 @@ from unittest.mock import MagicMock
 import anthropic
 import httpx
 import pytest
-
-from app.llm.anthropic_provider import (
-    AnthropicProvider,
-    _fold_in_place_system,
-    _refuses_in_place_system,
-)
+from app.llm.anthropic_provider import (AnthropicProvider,
+                                        _fold_in_place_system,
+                                        _refuses_in_place_system)
 from app.llm.anthropic_thinking_replay import current_tool_round
 from app.llm.base import ChatMessage
 from app.llm.model_capabilities import supports_in_place_system_messages

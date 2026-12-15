@@ -13,11 +13,11 @@ import re
 from types import SimpleNamespace
 from typing import Any
 
-import pytest
-
 import app.integrations.providers.microsoft as ms
+import pytest
 from app.integrations.providers.microsoft import mail
-from app.integrations.providers.microsoft._body_window import BODY_WINDOW_CHARS, format_body_window
+from app.integrations.providers.microsoft._body_window import (
+    BODY_WINDOW_CHARS, format_body_window)
 from app.tools.base import CallableToolExecutor, ToolCall
 
 MESSAGE_ID = "AAMkAGI2NGVhZTVlLTI1OGMtNDI4My1iZmVmLTI1ZmM5OWM5MTIwNgBGAAAAAADUuTJK1K9aTpCdqXop_4NaBwCd9nJ-tVys"

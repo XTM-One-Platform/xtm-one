@@ -16,7 +16,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_case_rescope as rescope
 from app.services import ctem_inventory_staleness as staleness
 from app.services.inventory import asset_identity as identity

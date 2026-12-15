@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import pytest
-
 from app.services import software_names as names
 from app.services.ctem_case_versions import publisher_key
 from app.services.inventory import asset_identity as identity
@@ -27,7 +26,9 @@ WIN_DN = "CN=Microsoft Windows, O=Microsoft Corporation, L=Redmond, S=Washington
         ("cn=microsoft corporation o=microsoft corporation l=redmond", "microsoft corporation"),
     ],
 )
-def test_the_vendor_of_a_certificate_subject_is_its_organization_else_its_common_name(subject: str, vendor: str) -> None:
+def test_the_vendor_of_a_certificate_subject_is_its_organization_else_its_common_name(
+    subject: str, vendor: str
+) -> None:
     assert names.certificate_vendor(subject) == vendor
 
 
@@ -66,8 +67,16 @@ def test_intune_store_apps_get_a_readable_vendor_and_product_and_keep_what_was_r
         {"displayName": "Microsoft.MicrosoftEdge.Stable", "version": "131.0.2903.70", "publisher": MS_DN},
         {"displayName": "MSTeams", "version": "24335.206.3315.1830", "publisher": MS_DN},
         {"displayName": "MicrosoftWindows.Client.WebExperience", "version": "524.33200.0.0", "publisher": WIN_DN},
-        {"displayName": "AppUp.IntelArcSoftware", "version": "25.40", "publisher": "CN=EB51A5DA-0E72-4863-82E4-EA21C1F8DFE3"},
-        {"displayName": "NVIDIACorp.NVIDIAControlPanel", "version": "8.1", "publisher": "CN=D6816951-877F-493B-B4EE-41AB9419C326"},
+        {
+            "displayName": "AppUp.IntelArcSoftware",
+            "version": "25.40",
+            "publisher": "CN=EB51A5DA-0E72-4863-82E4-EA21C1F8DFE3",
+        },
+        {
+            "displayName": "NVIDIACorp.NVIDIAControlPanel",
+            "version": "8.1",
+            "publisher": "CN=D6816951-877F-493B-B4EE-41AB9419C326",
+        },
         {"displayName": "Contoso.Widget", "version": "1.0", "publisher": "CN=33F0F141-36F3-4EC2-A77D-51B53D0BA0E4"},
         {"displayName": "Google Chrome", "version": "131.0", "publisher": "Google LLC"},
         {"displayName": "Brave", "version": "1.73", "publisher": "Auteurs de Brave"},

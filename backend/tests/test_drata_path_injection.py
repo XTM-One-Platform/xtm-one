@@ -17,7 +17,6 @@ returns the friendly error WITHOUT issuing any HTTP request.
 from __future__ import annotations
 
 import pytest
-
 from app.integrations.providers import drata
 from app.integrations.providers.drata import _common as drata_common
 from app.tools.base import CallableToolExecutor, ToolCall
@@ -49,9 +48,7 @@ class _FakeResp:
 def _patch_capture(monkeypatch, *, payload: dict | None = None) -> dict:
     captured: dict = {}
 
-    async def _fake_safe_request(
-        client, method, url, provider, action, *, expected_statuses=None, **kwargs
-    ):
+    async def _fake_safe_request(client, method, url, provider, action, *, expected_statuses=None, **kwargs):
         captured["url"] = url
         captured["method"] = method
         return _FakeResp(payload=payload), None
@@ -77,9 +74,7 @@ async def _call(executor, name, args):
 
 @pytest.mark.asyncio
 async def test_list_users_valid_email_uses_email_ref(monkeypatch):
-    captured = _patch_capture(
-        monkeypatch, payload={"id": 1, "firstName": "A", "email": "a@acme.com"}
-    )
+    captured = _patch_capture(monkeypatch, payload={"id": 1, "firstName": "A", "email": "a@acme.com"})
     executor = _build_executor()
     await _call(executor, "list_drata_users", {"email": "A@Acme.com"})
     # Built via _user_ref -> documented ``email:<address>`` path form (the
@@ -116,9 +111,7 @@ async def test_get_personnel_numeric_id(monkeypatch):
 async def test_get_personnel_email_ref(monkeypatch):
     captured = _patch_capture(monkeypatch, payload={"id": 42})
     executor = _build_executor()
-    await _call(
-        executor, "get_drata_personnel", {"personnel_id": "leaver@acme.com"}
-    )
+    await _call(executor, "get_drata_personnel", {"personnel_id": "leaver@acme.com"})
     assert captured["url"].endswith("/personnel/email:leaver@acme.com")
 
 

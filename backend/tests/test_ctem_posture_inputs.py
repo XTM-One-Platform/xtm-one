@@ -16,11 +16,10 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 
-from fastapi import Response
-
 from app.api.v1 import ctem_metrics
 from app.services import asset_reachability, ctem_metrics_collector
 from app.services import ctem_posture_inputs as inputs
+from fastapi import Response
 
 ORG = uuid.UUID("00000000-0000-0000-0000-0000000000aa")
 ASSETS = [

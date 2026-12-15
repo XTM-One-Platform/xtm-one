@@ -12,7 +12,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.api.v1 import platform as platform_api
 from app.models.tool_approval import ToolApprovalPreference
 from app.services import chat_approval_resume, chat_turn_guard

@@ -9,11 +9,12 @@ from typing import Any
 
 import httpx
 import pytest
-
 from app.integrations.http import format_http_error
 from app.integrations.providers import microsoft as ms
-from app.integrations.providers.microsoft import MicrosoftIntegration, build_tools
-from app.integrations.providers.microsoft.teams_scope import DROPPED_WHEN_SCOPED, ScopedChannel
+from app.integrations.providers.microsoft import (MicrosoftIntegration,
+                                                  build_tools)
+from app.integrations.providers.microsoft.teams_scope import (
+    DROPPED_WHEN_SCOPED, ScopedChannel)
 from app.services.integration_read_only import withhold_write_tools
 from app.services.integration_tools import _SafeIntegrationExecutor
 from app.services.tool_classification import infer_tool_type

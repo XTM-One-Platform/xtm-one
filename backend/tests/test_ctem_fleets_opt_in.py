@@ -10,10 +10,12 @@ import importlib.util
 import pathlib
 from typing import Any
 
+from app.agents.builtin_agents import (ADMIN_OPT_IN_BUILTIN_ASSIGNMENTS,
+                                       BUILTIN_ASSIGNMENTS)
+from app.agents.fleet_opt_in import (ENABLED_BY_DEFAULT_ALLOWLIST,
+                                     PROVISIONING_STATE_KEYS,
+                                     SEEDED_FLEET_OPT_IN)
 from sqlalchemy.dialects import postgresql
-
-from app.agents.builtin_agents import ADMIN_OPT_IN_BUILTIN_ASSIGNMENTS, BUILTIN_ASSIGNMENTS
-from app.agents.fleet_opt_in import ENABLED_BY_DEFAULT_ALLOWLIST, PROVISIONING_STATE_KEYS, SEEDED_FLEET_OPT_IN
 
 _FLEET_ASSIGNMENTS = {
     ("ctem-threat-response-orchestrator", "New relevant threat"),
@@ -193,7 +195,8 @@ def test_golden_dashboard_and_decay_automations_unchanged():
 
 
 def test_the_provisioning_state_keys_are_the_provisioners_own():
-    from app.services import jira_webhooks, openaev_trigger_provisioning, opencti_trigger_provisioning
+    from app.services import (jira_webhooks, openaev_trigger_provisioning,
+                              opencti_trigger_provisioning)
 
     assert set(PROVISIONING_STATE_KEYS) == {
         opencti_trigger_provisioning.STATE_KEY,
@@ -271,7 +274,8 @@ async def test_allowlisted_automation_prompts_unchanged_with_fleets_active(monke
 
 
 async def test_pre_existing_member_gets_the_fleet_only_on_a_run_the_fleet_started(monkeypatch):
-    from app.services.fleet_runs import NO_FLEET, assignment_fleet_context, fleet_run_defaults
+    from app.services.fleet_runs import (NO_FLEET, assignment_fleet_context,
+                                         fleet_run_defaults)
 
     fleet = _active_fleets(monkeypatch)
     creator = _agent("openaev-scenario-creator", ["openaev"])
@@ -343,9 +347,8 @@ async def test_enable_refused_without_the_module_token(monkeypatch):
     import uuid
 
     import pytest
-    from fastapi import HTTPException
-
     from app.services import fleet_run_as
+    from fastapi import HTTPException
 
     async def _missing(_db, _user_id, providers):
         return [p for p in providers if p == "opencti"]

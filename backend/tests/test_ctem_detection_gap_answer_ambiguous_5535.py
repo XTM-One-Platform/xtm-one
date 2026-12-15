@@ -22,7 +22,8 @@ from typing import Any
 from app.agents import openaev_detection_desk as desk
 from app.models.ctem_case import CtemCaseEvent
 from tests.test_ctem_case_tools import env  # noqa: F401 (fixture)
-from tests.test_ctem_detection_gap_dedupe_4380 import items, validated  # noqa: F401 (fixtures)
+from tests.test_ctem_detection_gap_dedupe_4380 import (  # noqa: F401 (fixtures)
+    items, validated)
 
 TECHNIQUE = "T1555.003"
 

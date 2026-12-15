@@ -17,9 +17,9 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.services import ctem_ticketing as tk
-from tests.test_ctem_ticketing import NOW, SYNC, FakeAdapter, FakeSession, _case
+from tests.test_ctem_ticketing import (NOW, SYNC, FakeAdapter, FakeSession,
+                                       _case)
 
 STEPS = ["Upgrade 7-Zip to 24.09 on host-1", "Reboot host-1", "Run the re-test scenario"]
 

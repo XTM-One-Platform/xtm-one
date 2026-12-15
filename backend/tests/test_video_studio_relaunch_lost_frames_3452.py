@@ -16,7 +16,6 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
 import pytest
-
 from app.models.video_studio import JOB_RUNNING
 from app.services.video_studio import jobs, render_process
 

@@ -13,7 +13,6 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
-
 from app.api.v1 import channel_bots as channel_bots_api
 
 
@@ -65,9 +64,7 @@ async def test_catalog_substitutes_app_name_into_manifest_example(monkeypatch):
         lambda: SimpleNamespace(name="Acme Brand"),
     )
 
-    items = await channel_bots_api.list_channel_bot_catalog(
-        _user=SimpleNamespace(id=uuid4()), db=_FakeSession()
-    )
+    items = await channel_bots_api.list_channel_bot_catalog(_user=SimpleNamespace(id=uuid4()), db=_FakeSession())
 
     teams = next(item for item in items if item.provider == "teams_bot")
     assert teams.setup_guide is not None
@@ -97,9 +94,7 @@ async def test_teams_manifest_example_is_one_teams_accepts_without_any_deploymen
         lambda: SimpleNamespace(name="Acme Brand"),
     )
 
-    items = await channel_bots_api.list_channel_bot_catalog(
-        _user=SimpleNamespace(id=uuid4()), db=_FakeSession()
-    )
+    items = await channel_bots_api.list_channel_bot_catalog(_user=SimpleNamespace(id=uuid4()), db=_FakeSession())
 
     teams = next(item for item in items if item.provider == "teams_bot")
     manifest_example = teams.setup_guide.manifest_example
@@ -110,9 +105,7 @@ async def test_teams_manifest_example_is_one_teams_accepts_without_any_deploymen
     assert "supportedChannelTypes" not in parsed
     assert parsed["bots"][0]["supportsFiles"] is True
     assert parsed["id"] == parsed["bots"][0]["botId"] == "<YOUR_APP_ID>"
-    rsc = {
-        p["name"] for p in parsed["authorization"]["permissions"]["resourceSpecific"]
-    }
+    rsc = {p["name"] for p in parsed["authorization"]["permissions"]["resourceSpecific"]}
     assert rsc == {
         "ChannelMessage.Read.Group",
         "ChatMessage.Read.Chat",
@@ -135,9 +128,7 @@ async def test_catalog_json_escapes_app_name_in_manifest_example(monkeypatch):
         lambda: SimpleNamespace(name='Acme "Edge" \\ Co'),
     )
 
-    items = await channel_bots_api.list_channel_bot_catalog(
-        _user=SimpleNamespace(id=uuid4()), db=_FakeSession()
-    )
+    items = await channel_bots_api.list_channel_bot_catalog(_user=SimpleNamespace(id=uuid4()), db=_FakeSession())
 
     teams = next(item for item in items if item.provider == "teams_bot")
     assert teams.setup_guide is not None
@@ -150,7 +141,7 @@ async def test_catalog_json_escapes_app_name_in_manifest_example(monkeypatch):
     parsed = json.loads(manifest_example)
     # And the parsed name field should round-trip the original value
     # (not the escaped form).
-    assert "Acme \"Edge\" \\ Co" in parsed["name"]["short"]
+    assert 'Acme "Edge" \\ Co' in parsed["name"]["short"]
 
 
 @pytest.mark.asyncio
@@ -168,9 +159,7 @@ async def test_catalog_falls_back_to_branding_name_when_platform_name_unset(
 
     expected_fallback = "Fallback Brand"
 
-    items = await channel_bots_api.list_channel_bot_catalog(
-        _user=SimpleNamespace(id=uuid4()), db=_FakeSession()
-    )
+    items = await channel_bots_api.list_channel_bot_catalog(_user=SimpleNamespace(id=uuid4()), db=_FakeSession())
 
     teams = next(item for item in items if item.provider == "teams_bot")
     assert teams.setup_guide is not None
@@ -191,9 +180,7 @@ async def test_catalog_passes_the_open_source_credit_through(monkeypatch):
     }
     monkeypatch.setattr(channel_bots_api, "CHANNEL_BOT_CATALOG", {"teams_bot": teams})
 
-    items = await channel_bots_api.list_channel_bot_catalog(
-        _user=SimpleNamespace(id=uuid4()), db=_FakeSession()
-    )
+    items = await channel_bots_api.list_channel_bot_catalog(_user=SimpleNamespace(id=uuid4()), db=_FakeSession())
 
     credit = items[0].setup_guide.open_source
     assert credit is not None

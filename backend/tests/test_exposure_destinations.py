@@ -7,7 +7,6 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import exposure_destinations as dest
 
 
@@ -333,7 +332,6 @@ async def test_the_card_state_is_read_as_the_run_as_user(monkeypatch: pytest.Mon
 def _opencrq_answering(monkeypatch: pytest.MonkeyPatch, procedures: list[dict]) -> None:
     """A connected OpenCRQ whose ``procedureManifest`` lists *procedures*."""
     import httpx
-
     from app.integrations.providers.opencrq import procedure_manifest as pm
     from app.services.inventory import opencrq_primary_assets as crq_context
 

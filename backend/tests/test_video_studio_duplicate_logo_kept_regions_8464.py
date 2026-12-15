@@ -15,9 +15,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
-from PIL import Image, ImageDraw
-
 from app.services.video_studio import logos, quality, render, render_checks
+from PIL import Image, ImageDraw
 
 FRAME_W, FRAME_H, FPS = 1280, 720, 30.0
 #: Where the subject wearing the brand's logo stands, and where the banner a kept region covers hangs (0-1 boxes, both
@@ -133,8 +132,15 @@ def _run(
     notes: list[str] = []
     found = asyncio.run(
         render._duplicate_logos(
-            SimpleNamespace(scenes=[clip]), document, media, str(tmp_path / "p.mp4"), tmp_path,
-            fps=FPS, span=None, scene_id=None, notes=notes,
+            SimpleNamespace(scenes=[clip]),
+            document,
+            media,
+            str(tmp_path / "p.mp4"),
+            tmp_path,
+            fps=FPS,
+            span=None,
+            scene_id=None,
+            notes=notes,
         )
     )
     return found, notes

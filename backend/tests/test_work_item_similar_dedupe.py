@@ -8,9 +8,9 @@ store path (owner, window, unfinished, lock) runs against a real PostgreSQL in
 from __future__ import annotations
 
 import pytest
-
 from app.services import work_item as wi_service
-from app.services.work_item import key_namespace, near_duplicate, normalize_dedupe_by, recent_twin
+from app.services.work_item import (key_namespace, near_duplicate,
+                                    normalize_dedupe_by, recent_twin)
 
 
 def test_two_slugs_for_one_trigger_filter_are_one_item():

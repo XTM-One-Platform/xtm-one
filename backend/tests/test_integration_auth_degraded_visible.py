@@ -14,17 +14,15 @@ import json
 from types import SimpleNamespace
 
 import pytest
-
-from app.api.v1.ctem_metrics import _artifact_stale, _artifact_status, _run_unreadable
+from app.api.v1.ctem_metrics import (_artifact_stale, _artifact_status,
+                                     _run_unreadable)
 from app.services.builtin_tools.agent_builder import _run_degraded_lines
-from app.services.integration_auth_guard import (
-    FORBIDDEN_FAIL_FAST,
-    UNREADABLE_STOP_REASON,
-    AuthGuardedExecutor,
-    IntegrationAuthGuard,
-    auth_failures_line,
-    with_coverage_key,
-)
+from app.services.integration_auth_guard import (FORBIDDEN_FAIL_FAST,
+                                                 UNREADABLE_STOP_REASON,
+                                                 AuthGuardedExecutor,
+                                                 IntegrationAuthGuard,
+                                                 auth_failures_line,
+                                                 with_coverage_key)
 from app.tools.base import ToolCall, ToolDefinition, ToolResult
 
 _FORBIDDEN = "Error: OpenAEV access denied: 403 Forbidden"

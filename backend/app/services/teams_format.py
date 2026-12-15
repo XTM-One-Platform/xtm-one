@@ -111,10 +111,10 @@ from urllib.parse import urlparse
 
 import markdown as _markdown
 import nh3
-from bs4 import BeautifulSoup, Comment, NavigableString
-
-from app.services.markdown_guards import add_missing_table_delimiters, escape_glued_hash
+from app.services.markdown_guards import add_missing_table_delimiters
 from app.services.markdown_guards import code_fence_mask as _code_fence_mask
+from app.services.markdown_guards import escape_glued_hash
+from bs4 import BeautifulSoup, Comment, NavigableString
 
 logger = logging.getLogger(__name__)
 
@@ -127,10 +127,7 @@ logger = logging.getLogger(__name__)
 # styling untouched.
 
 #: ``<table>`` - collapse borders, full width, readable sans-serif font.
-TEAMS_TABLE_STYLE = (
-    "border-collapse:collapse;width:100%;"
-    "font-family:'Segoe UI',Arial,sans-serif;font-size:14px"
-)
+TEAMS_TABLE_STYLE = "border-collapse:collapse;width:100%;font-family:'Segoe UI',Arial,sans-serif;font-size:14px"
 #: ``<td>`` (and the base for ``<th>``) - visible cell borders + padding.
 TEAMS_CELL_STYLE = "border:1px solid #d0d0d0;padding:6px 10px;text-align:left"
 #: ``<th>`` - cell style plus a shaded, bold header.
@@ -146,12 +143,38 @@ TEAMS_HEADER_STYLE = f"{TEAMS_CELL_STYLE};background:#f3f3f3;font-weight:600"
 #: agent that authors its own HTML therefore keeps the structure it relies on;
 #: only genuinely dangerous markup is stripped.
 _ALLOWED_TAGS: set[str] = {
-    "table", "thead", "tbody", "tr", "th", "td",
-    "a", "b", "strong", "i", "em", "u", "s", "strike", "del",
-    "p", "div", "span", "hr",
-    "ul", "ol", "li",
-    "h1", "h2", "h3", "h4", "h5", "h6",
-    "blockquote", "pre", "code", "br",
+    "table",
+    "thead",
+    "tbody",
+    "tr",
+    "th",
+    "td",
+    "a",
+    "b",
+    "strong",
+    "i",
+    "em",
+    "u",
+    "s",
+    "strike",
+    "del",
+    "p",
+    "div",
+    "span",
+    "hr",
+    "ul",
+    "ol",
+    "li",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "blockquote",
+    "pre",
+    "code",
+    "br",
 }
 
 #: ``<script>`` / ``<style>`` are removed *with their content* (otherwise the
@@ -185,10 +208,25 @@ _ALLOWED_ATTRIBUTES: dict[str, set[str]] = {
 #: CSS properties allowed to survive on author-supplied ``style`` attributes.
 #: nh3 drops every other property (e.g. ``position``, ``url(javascript:...)``).
 _ALLOWED_STYLE_PROPS: set[str] = {
-    "border", "border-collapse", "border-color", "border-spacing", "border-style",
-    "border-width", "padding", "margin", "text-align", "vertical-align",
-    "background", "background-color", "color", "font-weight", "font-style",
-    "font-family", "font-size", "width", "white-space",
+    "border",
+    "border-collapse",
+    "border-color",
+    "border-spacing",
+    "border-style",
+    "border-width",
+    "padding",
+    "margin",
+    "text-align",
+    "vertical-align",
+    "background",
+    "background-color",
+    "color",
+    "font-weight",
+    "font-style",
+    "font-family",
+    "font-size",
+    "width",
+    "white-space",
 }
 
 #: URL schemes permitted on ``href``. Everything else (``javascript:``,
@@ -228,8 +266,19 @@ _MARKDOWN_EXTENSIONS = ["tables", "fenced_code", "sane_lists", "nl2br"]
 #: (``<li>`` / ``<tr>``) are intentionally absent - only sibling blocks are
 #: spaced, never the rows inside a list or table.
 _SPACED_BLOCKS: set[str] = {
-    "h1", "h2", "h3", "h4", "h5", "h6",
-    "p", "ul", "ol", "table", "blockquote", "pre", "hr",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "p",
+    "ul",
+    "ol",
+    "table",
+    "blockquote",
+    "pre",
+    "hr",
 }
 #: Blocks Teams already opens with a gap of their own (a list's top margin
 #: survives the chatMessage sanitizer): a ``<br/>`` before them doubles it.
@@ -489,23 +538,11 @@ def _tables_to_records(text: str) -> str:
     n = len(lines)
     while i < n:
         header = lines[i]
-        if (
-            not in_code[i]
-            and "|" in header
-            and i + 1 < n
-            and not in_code[i + 1]
-            and _is_delimiter_row(lines[i + 1])
-        ):
+        if not in_code[i] and "|" in header and i + 1 < n and not in_code[i + 1] and _is_delimiter_row(lines[i + 1]):
             header_cells = _split_table_row(header)
             j = i + 2
             rows: list[list[str]] = []
-            while (
-                j < n
-                and not in_code[j]
-                and lines[j].strip()
-                and "|" in lines[j]
-                and not _is_delimiter_row(lines[j])
-            ):
+            while j < n and not in_code[j] and lines[j].strip() and "|" in lines[j] and not _is_delimiter_row(lines[j]):
                 rows.append(_split_table_row(lines[j]))
                 j += 1
             # Ensure a blank line separates the records from preceding content
@@ -601,12 +638,7 @@ def _is_list_item(line: str, *, in_list: bool) -> bool:
 
 
 def _is_table_start(lines: list[str], idx: int, in_code: list[bool]) -> bool:
-    return (
-        "|" in lines[idx]
-        and idx + 1 < len(lines)
-        and not in_code[idx + 1]
-        and _is_delimiter_row(lines[idx + 1])
-    )
+    return "|" in lines[idx] and idx + 1 < len(lines) and not in_code[idx + 1] and _is_delimiter_row(lines[idx + 1])
 
 
 def _split_inline_list(line: str) -> list[str] | None:
@@ -938,10 +970,7 @@ def _mask_code_constructs(body: str) -> str:
     """
     lines = body.split("\n")
     in_code = _code_fence_mask(lines)
-    return "\n".join(
-        "" if in_code[idx] else _INLINE_CODE_RE.sub("", line)
-        for idx, line in enumerate(lines)
-    )
+    return "\n".join("" if in_code[idx] else _INLINE_CODE_RE.sub("", line) for idx, line in enumerate(lines))
 
 
 #: An opening or closing block-level tag (the names of :data:`_BLOCK_HTML_RE`).
@@ -1141,7 +1170,8 @@ def _replace_images(html: str, taken: list[MessageImage] | None) -> str:
     """
     if "<img" not in html.lower():
         return html
-    from app.channels.base import MAX_EXTERNAL_CHANNEL_IMAGES, is_trusted_media_url, trusted_media_hosts
+    from app.channels.base import (MAX_EXTERNAL_CHANNEL_IMAGES,
+                                   is_trusted_media_url, trusted_media_hosts)
 
     soup = BeautifulSoup(html, "html.parser")
     for tag in soup.find_all("img"):
@@ -1223,30 +1253,36 @@ def _apply_block_spacing(html: str) -> str:
     """
     try:
         soup = BeautifulSoup(html, "html.parser")
-        blocks = [
-            child
-            for child in soup.contents
-            if getattr(child, "name", None) in _SPACED_BLOCKS
-        ]
+        blocks = [child for child in soup.contents if getattr(child, "name", None) in _SPACED_BLOCKS]
         for block in blocks[1:]:
             if getattr(block, "name", None) in _SELF_SPACED_BLOCKS:
                 continue
             block.insert_before(soup.new_tag("br"))
         return str(soup)
     except Exception:
-        logger.warning(
-            "Teams block-spacing failed; returning unspaced HTML", exc_info=True
-        )
+        logger.warning("Teams block-spacing failed; returning unspaced HTML", exc_info=True)
         return html
 
 
 #: Elements whose text keeps every whitespace character (code is literal).
 _WHITESPACE_KEEP_PARENTS = frozenset({"pre", "code", "textarea"})
 #: Elements a line starts in: their first text starts at column 0 in Teams.
-_LINE_START_PARENTS = frozenset({
-    "p", "li", "td", "th", "blockquote", "div",
-    "h1", "h2", "h3", "h4", "h5", "h6",
-})
+_LINE_START_PARENTS = frozenset(
+    {
+        "p",
+        "li",
+        "td",
+        "th",
+        "blockquote",
+        "div",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+    }
+)
 #: Containers whose whitespace-only text children are layout, never content.
 _LAYOUT_PARENTS = frozenset({"ul", "ol", "table", "thead", "tbody", "tfoot", "tr"})
 #: Elements that end a line: whitespace beside them is never a word gap.
@@ -1289,30 +1325,30 @@ def _strip_line_break_whitespace(html: str, *, formatter: str = "minimal") -> st
         for node in list(soup.find_all(string=True)):
             if not isinstance(node, NavigableString) or isinstance(node, Comment):
                 continue
-            if any(
-                getattr(parent, "name", None) in _WHITESPACE_KEEP_PARENTS
-                for parent in node.parents
-            ):
+            if any(getattr(parent, "name", None) in _WHITESPACE_KEEP_PARENTS for parent in node.parents):
                 continue
             text = str(node)
             parent = node.parent
             parent_name = getattr(parent, "name", None)
             previous = node.previous_sibling
             following = node.next_sibling
-            if text and not text.strip(_SOURCE_WHITESPACE) and (
-                parent_name in _LAYOUT_PARENTS
-                or previous is None
-                or following is None
-                or getattr(previous, "name", None) in _LINE_BREAKING_TAGS
-                or getattr(following, "name", None) in _LINE_BREAKING_TAGS
+            if (
+                text
+                and not text.strip(_SOURCE_WHITESPACE)
+                and (
+                    parent_name in _LAYOUT_PARENTS
+                    or previous is None
+                    or following is None
+                    or getattr(previous, "name", None) in _LINE_BREAKING_TAGS
+                    or getattr(following, "name", None) in _LINE_BREAKING_TAGS
+                )
             ):
                 # Source layout between or around blocks and breaks, never the
                 # space between two inline words (``<b>a</b> <i>b</i>``).
                 node.extract()
                 continue
-            starts_line = (
-                getattr(previous, "name", None) == "br"
-                or (previous is None and parent_name in _LINE_START_PARENTS)
+            starts_line = getattr(previous, "name", None) == "br" or (
+                previous is None and parent_name in _LINE_START_PARENTS
             )
             if starts_line:
                 text = _strip_line_start(text)
@@ -1549,9 +1585,7 @@ def _needs_default_text_format(text: str) -> bool:
     """
     lines = text.split("\n")
     in_code = _code_fence_mask(lines)
-    prose = "\n".join(
-        _CODE_SPAN_RE.sub("", line) for idx, line in enumerate(lines) if not in_code[idx]
-    )
+    prose = "\n".join(_CODE_SPAN_RE.sub("", line) for idx, line in enumerate(lines) if not in_code[idx])
     return prose.count("$") >= 2 or bool(_HTML_TOKEN_RE.search(prose))
 
 
@@ -1602,13 +1636,11 @@ def _mark_mentions(body: str, count: int, nonce: str) -> tuple[str, set[int]]:
         index = int(match.group(1))
         if index >= count:
             raise MentionPlacementError(
-                f'the message places <at id="{index}"> but only {count} mention(s) '
-                f"were given (ids 0 to {count - 1})"
+                f'the message places <at id="{index}"> but only {count} mention(s) were given (ids 0 to {count - 1})'
             )
         if index in placed:
             raise MentionPlacementError(
-                f'the message places <at id="{index}"> more than once; give each '
-                "place its own entry in mentions"
+                f'the message places <at id="{index}"> more than once; give each place its own entry in mentions'
             )
         placed.add(index)
         return _mention_token(nonce, index)
@@ -1707,8 +1739,29 @@ TEAMS_TEXT_COLORS: dict[str, str] = {
 
 #: Elements that hold blocks, never text of their own: their children are colored, not them.
 _BLOCK_TAGS = frozenset(
-    {"p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "table", "thead", "tbody", "tr", "td",
-     "th", "blockquote", "pre", "hr", "attachment"}
+    {
+        "p",
+        "div",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "ul",
+        "ol",
+        "li",
+        "table",
+        "thead",
+        "tbody",
+        "tr",
+        "td",
+        "th",
+        "blockquote",
+        "pre",
+        "hr",
+        "attachment",
+    }
 )
 
 

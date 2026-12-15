@@ -13,7 +13,6 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
-
 from app.services.builtin_allowed_tools import builtin_group_ids
 
 BACKEND = Path(__file__).resolve().parents[1]

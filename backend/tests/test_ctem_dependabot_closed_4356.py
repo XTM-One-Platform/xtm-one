@@ -13,7 +13,6 @@ import uuid
 from typing import Any
 
 import pytest
-
 from app.services import ctem_dependabot_gone as gone
 
 ORG = uuid.uuid4()

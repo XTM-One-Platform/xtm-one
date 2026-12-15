@@ -5,7 +5,6 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-
 from app.api.v1.integration_catalog import PROVIDER_CATALOG
 from app.services import drata_webhooks as dw
 
@@ -156,9 +155,8 @@ async def test_a_delivery_runs_once_and_its_retry_is_dropped(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_the_receiver_refuses_a_delivery_without_the_token(monkeypatch):
-    from fastapi import HTTPException
-
     from app.api.v1 import webhooks
+    from fastapi import HTTPException
 
     monkeypatch.setattr(webhooks, "_read_webhook_config", lambda enc, *, context: {dw.TOKEN_FIELD: TOKEN})
     dispatched: list[tuple] = []

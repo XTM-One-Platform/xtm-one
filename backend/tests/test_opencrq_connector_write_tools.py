@@ -15,7 +15,6 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
-
 from app.integrations.providers.opencrq import _common as opencrq_common
 from app.integrations.providers.opencrq import build_tools, connectors
 from app.tools.base import CallableToolExecutor, ToolCall

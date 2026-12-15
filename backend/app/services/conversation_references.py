@@ -52,15 +52,13 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
+from app.core.utils import safe_uuid
 from sqlalchemy import and_, func, or_, select
 
-from app.core.utils import safe_uuid
-
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.models.chat import Conversation
     from app.models.user import User
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 #: The field a send carries, in the web chat's send and every REST body.
 REFERENCED_CONVERSATIONS_FIELD = "referenced_conversation_ids"
@@ -195,9 +193,7 @@ async def _load_referenced(
     if owner_ids:
         for owner_id, full_name, email in (
             await db.execute(
-                select(UserModel.id, UserModel.full_name, UserModel.email).where(
-                    UserModel.id.in_(owner_ids)
-                )
+                select(UserModel.id, UserModel.full_name, UserModel.email).where(UserModel.id.in_(owner_ids))
             )
         ).all():
             owner_names[owner_id] = full_name or email
@@ -341,9 +337,7 @@ async def _brief_body(db: AsyncSession, ref: ReferencedConversation) -> tuple[st
     from app.services.conversation_memory import parse_compaction_state
 
     total = (
-        await db.execute(
-            select(func.count()).select_from(Message).where(visible_message_filter(ref.id))
-        )
+        await db.execute(select(func.count()).select_from(Message).where(visible_message_filter(ref.id)))
     ).scalar_one()
     rows = (
         await db.execute(
@@ -356,9 +350,7 @@ async def _brief_body(db: AsyncSession, ref: ReferencedConversation) -> tuple[st
     last = list(reversed(rows[:_BRIEF_MESSAGES]))
     state = parse_compaction_state(
         (
-            await db.execute(
-                select(Conversation.compaction_state_json).where(Conversation.id == ref.id)
-            )
+            await db.execute(select(Conversation.compaction_state_json).where(Conversation.id == ref.id))
         ).scalar_one_or_none()
     )
     lines = [f"Title: {ref.title}"]
@@ -396,13 +388,9 @@ async def build_reference_brief(db: AsyncSession, resolution: ReferenceResolutio
         body, total = await _brief_body(db, ref)
         updated = f", last updated {ref.updated_at:%Y-%m-%d}" if ref.updated_at else ""
         whose = "the user's own" if ref.is_own else "shared with the user"
-        parts.append(
-            f"@{ref.key} is the conversation {ref.id} ({whose}, {total} messages{updated})."
-        )
+        parts.append(f"@{ref.key} is the conversation {ref.id} ({whose}, {total} messages{updated}).")
         parts.append(wrap_untrusted(body, source="a referenced conversation"))
-        parts.append(
-            f'To read all of it, call read_conversation(conversation_id="{ref.id}").'
-        )
+        parts.append(f'To read all of it, call read_conversation(conversation_id="{ref.id}").')
     if resolution.unavailable:
         parts.append(
             f"[Note: {resolution.unavailable} referenced conversation(s) could not be "
@@ -426,9 +414,7 @@ class StoredReference:
     key: str
 
 
-async def stored_references(
-    db: AsyncSession, conversation_id: uuid.UUID | str | None
-) -> list[StoredReference]:
+async def stored_references(db: AsyncSession, conversation_id: uuid.UUID | str | None) -> list[StoredReference]:
     """The references the user messages of *conversation_id* hold.
 
     Newest reference first, each conversation once, with the key its newest
@@ -466,16 +452,12 @@ async def stored_references(
     return refs
 
 
-async def referenced_conversation_ids(
-    db: AsyncSession, conversation_id: uuid.UUID | str | None
-) -> list[uuid.UUID]:
+async def referenced_conversation_ids(db: AsyncSession, conversation_id: uuid.UUID | str | None) -> list[uuid.UUID]:
     """The ids of `stored_references`, newest first."""
     return [ref.id for ref in await stored_references(db, conversation_id)]
 
 
-async def stored_references_safe(
-    db: AsyncSession, conversation_id: uuid.UUID | str | None
-) -> list[StoredReference]:
+async def stored_references_safe(db: AsyncSession, conversation_id: uuid.UUID | str | None) -> list[StoredReference]:
     """`stored_references`, or none when it cannot be read.
 
     For the turn deciding whether to carry ``read_conversation``: a failed read
@@ -514,9 +496,7 @@ async def readable_references(
     reader = user if not isinstance(user, uuid.UUID) else await db.get(UserModel, user)
     if reader is None:
         return []
-    rows = (
-        await db.execute(select(Conversation).where(Conversation.id.in_([r.id for r in refs])))
-    ).scalars().all()
+    rows = (await db.execute(select(Conversation).where(Conversation.id.in_([r.id for r in refs])))).scalars().all()
     readable: set[uuid.UUID] = set()
     for conv in rows:
         if await conversation_access(db, reader, conv) is not None:
@@ -566,9 +546,7 @@ async def search_reference_candidates(
             ConversationShare.shared_with_group_id.in_(member_group_ids),
         )
     )
-    has_message = (
-        select(Message.id).where(visible_message_filter(Conversation.id)).exists()
-    )
+    has_message = select(Message.id).where(visible_message_filter(Conversation.id)).exists()
     conditions = [
         or_(
             and_(

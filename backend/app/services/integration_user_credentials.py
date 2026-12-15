@@ -16,19 +16,16 @@ import uuid
 from collections.abc import Iterable
 from typing import Any
 
-from sqlalchemy import delete, func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.security import decrypt_json, encrypt_value
 from app.models.integration import Integration
 from app.models.integration_user_credential import IntegrationUserCredential
-from app.services.integration_credentials import (
-    PER_USER_CREDENTIAL_MODE as CREDENTIAL_MODE_PER_USER,
-)
-from app.services.integration_credentials import (
-    SHARED_CREDENTIAL_MODE as CREDENTIAL_MODE_SHARED,
-)
+from app.services.integration_credentials import \
+    PER_USER_CREDENTIAL_MODE as CREDENTIAL_MODE_PER_USER
+from app.services.integration_credentials import \
+    SHARED_CREDENTIAL_MODE as CREDENTIAL_MODE_SHARED
 from app.services.integration_credentials import normalize_acting_user_id
+from sqlalchemy import delete, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -58,9 +55,9 @@ def credential_holder_id(integration: Any) -> uuid.UUID | None:
     else the owner. ``None`` for an owner-less company-managed row:
     in ``per_user`` mode nobody then uses the integration's own credential.
     """
-    return normalize_acting_user_id(
-        getattr(integration, "oauth_token_owner_id", None)
-    ) or normalize_acting_user_id(getattr(integration, "user_id", None))
+    return normalize_acting_user_id(getattr(integration, "oauth_token_owner_id", None)) or normalize_acting_user_id(
+        getattr(integration, "user_id", None)
+    )
 
 
 def holds_integration_credential(integration: Any, acting_user_id: Any) -> bool:
@@ -71,9 +68,7 @@ def holds_integration_credential(integration: Any, acting_user_id: Any) -> bool:
 
 def needs_own_credential(integration: Any, acting_user_id: Any) -> bool:
     """Whether *acting_user_id* acts with their own credential on *integration*."""
-    return is_per_user(integration) and not holds_integration_credential(
-        integration, acting_user_id
-    )
+    return is_per_user(integration) and not holds_integration_credential(integration, acting_user_id)
 
 
 def signs_in_own_account(user: Any, integration: Any) -> bool:
@@ -156,9 +151,7 @@ async def load_token_holder(db: AsyncSession, ref: str) -> Any:
     return await db.get(Integration, iid)
 
 
-async def get_user_credential(
-    db: AsyncSession, integration_id: Any, user_id: Any
-) -> IntegrationUserCredential | None:
+async def get_user_credential(db: AsyncSession, integration_id: Any, user_id: Any) -> IntegrationUserCredential | None:
     """*user_id*'s own credential on the integration, if they connected one."""
     iid = normalize_acting_user_id(integration_id)
     uid = normalize_acting_user_id(user_id)
@@ -299,9 +292,9 @@ def reader_clause(acting_user_id: Any):
     """SQL form for a background reader acting as *acting_user_id*: the rows it
     may read a credential from - the personal-token rule's, or a ``per_user``
     one, whose holder :func:`resolve_token_holder` then picks for that person."""
+    from app.services.integration_credentials import \
+        oauth_credentials_usable_clause
     from sqlalchemy import or_
-
-    from app.services.integration_credentials import oauth_credentials_usable_clause
 
     return or_(
         oauth_credentials_usable_clause(acting_user_id),
@@ -319,12 +312,9 @@ async def usable_credential_holder(
     the caller's own credential (the integration's for its holder), admins
     included; a 403 that says how to connect one otherwise.
     """
-    from fastapi import HTTPException
-
     from app.services.integration_credentials import (
-        OWN_ACCOUNT_NOT_CONNECTED_DETAIL,
-        require_oauth_credentials_usable,
-    )
+        OWN_ACCOUNT_NOT_CONNECTED_DETAIL, require_oauth_credentials_usable)
+    from fastapi import HTTPException
 
     if not is_per_user(integration):
         require_oauth_credentials_usable(integration, user_id, is_admin=is_admin)
@@ -403,9 +393,7 @@ async def prune_unreachable_user_credentials(db: AsyncSession, integration: Inte
     from app.services.integration_credentials import users_seeing_integration
 
     result = await db.execute(
-        select(IntegrationUserCredential.user_id).where(
-            IntegrationUserCredential.integration_id == integration.id
-        )
+        select(IntegrationUserCredential.user_id).where(IntegrationUserCredential.integration_id == integration.id)
     )
     user_ids = list(result.scalars().all())
     if not user_ids:
@@ -430,9 +418,7 @@ async def apply_share_choice(db: AsyncSession, integration: Integration, **conse
         await delete_user_credentials(db, integration.id)
 
 
-async def upsert_user_credential(
-    db: AsyncSession, integration: Integration, user_id: Any
-) -> IntegrationUserCredential:
+async def upsert_user_credential(db: AsyncSession, integration: Integration, user_id: Any) -> IntegrationUserCredential:
     """*user_id*'s credential row on *integration*, created when missing (not flushed)."""
     uid = normalize_acting_user_id(user_id)
     if uid is None:

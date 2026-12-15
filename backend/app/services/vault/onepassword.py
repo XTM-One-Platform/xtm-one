@@ -33,20 +33,14 @@ from __future__ import annotations
 import asyncio
 
 import httpx
-
-from app.integrations.onepassword_connect import ConnectAPI, ConnectFailure, field_label, item_fields, sid
-from app.services.vault.base import (
-    REQUEST_TIMEOUT_SECONDS,
-    ListedSecret,
-    SecretListing,
-    SecretPayload,
-    VaultProvider,
-    page_entries,
-    read_setting_or_file,
-    service_address,
-    status_failure,
-    tls_verify,
-)
+from app.integrations.onepassword_connect import (ConnectAPI, ConnectFailure,
+                                                  field_label, item_fields,
+                                                  sid)
+from app.services.vault.base import (REQUEST_TIMEOUT_SECONDS, ListedSecret,
+                                     SecretListing, SecretPayload,
+                                     VaultProvider, page_entries,
+                                     read_setting_or_file, service_address,
+                                     status_failure, tls_verify)
 from app.services.vault.config import VaultConfigError, VaultProviderConfig
 from app.services.vault.destinations import client_options
 from app.services.vault.errors import VaultReadError
@@ -145,7 +139,11 @@ class OnePasswordVaultProvider(VaultProvider):
             if failure:
                 raise _read_failure(failure)
             entries = [
-                ListedSecret(name=f"{sid(vault.get('name')) or sid(vault.get('id'))}/", path=f"{sid(vault.get('id'))}/", folder=True)
+                ListedSecret(
+                    name=f"{sid(vault.get('name')) or sid(vault.get('id'))}/",
+                    path=f"{sid(vault.get('id'))}/",
+                    folder=True,
+                )
                 for vault in vaults
                 if sid(vault.get("id"))
             ]

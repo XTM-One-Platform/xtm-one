@@ -116,8 +116,7 @@ def test_bootstrap_lock_cleans_up_when_acquisition_fails():
         "acquisition still RESETs statement_timeout in the finally"
     )
     assert rollback_idx > finally_idx != -1, (
-        "the finally block must roll back aborted transaction state before "
-        "the session-level unlock / RESET statements"
+        "the finally block must roll back aborted transaction state before the session-level unlock / RESET statements"
     )
     assert "held=locked" in src and "if held:" in src, (
         "pg_advisory_unlock must be guarded on a locked flag so the cleanup "
@@ -141,27 +140,22 @@ def test_all_bootstrap_writes_run_inside_bootstrap_platform_data():
     # ``bootstrap_lock()`` — but the calls are one level down, so follow the
     # delegation. Guarded below: if boot stops calling it, this stops counting
     # and every seed call is reported missing again.
-    from app.services.provisioning import (
-        provision_builtin_content,
-        provision_env_providers,
-    )
+    from app.services.provisioning import (provision_builtin_content,
+                                           provision_env_providers)
 
     for delegate in (provision_builtin_content, provision_env_providers):
         name = delegate.__name__
         assert f"{name}()" in bootstrap_src, (
-            f"boot no longer calls {name}, so the steps it owns would run "
-            "outside bootstrap_lock() — or not at all"
+            f"boot no longer calls {name}, so the steps it owns would run outside bootstrap_lock() — or not at all"
         )
         assert f"{name}(" not in startup_src, (
-            "provisioning must not be called from _do_all_startup_work — it "
-            "would race across uvicorn workers/replicas"
+            "provisioning must not be called from _do_all_startup_work — it would race across uvicorn workers/replicas"
         )
         bootstrap_src += inspect.getsource(delegate)
 
     for call in _BOOTSTRAP_WRITE_CALLS:
         assert f"{call}(" in bootstrap_src, (
-            f"{call} must run inside _bootstrap_platform_data so it is "
-            f"serialized by bootstrap_lock()"
+            f"{call} must run inside _bootstrap_platform_data so it is serialized by bootstrap_lock()"
         )
         assert f"{call}(" not in startup_src, (
             f"{call} must NOT be called directly from _do_all_startup_work "
@@ -179,20 +173,16 @@ def test_startup_invokes_bootstrap_platform_data_under_the_lock():
     call_idx = src.find("_bootstrap_platform_data()")
     assert lock_idx != -1, "bootstrap_lock() is not acquired during startup"
     assert call_idx != -1, "_bootstrap_platform_data() is not invoked"
-    assert lock_idx < call_idx, (
-        "_bootstrap_platform_data() must be called INSIDE the "
-        "bootstrap_lock() block"
-    )
+    assert lock_idx < call_idx, "_bootstrap_platform_data() must be called INSIDE the bootstrap_lock() block"
 
 
 def test_get_or_create_intent_compiles_to_on_conflict_do_nothing():
     """The intent upsert must emit ``INSERT ... ON CONFLICT (name) DO
     NOTHING`` so a losing concurrent insert is silently skipped instead of
     raising UniqueViolationError on ix_intents_name."""
-    from sqlalchemy.dialects.postgresql import insert as pg_insert
-
     from app.api.v1.helpers import get_or_create_intent
     from app.models.intent import Intent
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
 
     src = inspect.getsource(get_or_create_intent)
     assert "on_conflict_do_nothing" in src
@@ -237,9 +227,9 @@ def test_seed_intent_bindings_uses_race_safe_upserts():
     src = inspect.getsource(seed.seed_builtin_intent_bindings)
     assert "get_or_create_intent" in src
     assert "get_or_create_vertical" in src
-    assert "Intent(" not in src.replace("get_or_create_intent(", "").replace(
-        "IntentBinding(", ""
-    ), "direct Intent(...) construction reintroduces the race"
+    assert "Intent(" not in src.replace("get_or_create_intent(", "").replace("IntentBinding(", ""), (
+        "direct Intent(...) construction reintroduces the race"
+    )
     assert "Vertical(" not in src.replace("get_or_create_vertical(", "")
 
 
@@ -253,9 +243,9 @@ def test_platform_registration_uses_race_safe_upserts():
     assert "get_or_create_intent" in src
     assert "get_or_create_vertical" in src
     assert "on_conflict_do_nothing" in src
-    assert "Intent(" not in src.replace("get_or_create_intent(", "").replace(
-        "PlatformIntentDeclaration(", ""
-    ), "direct Intent(...) construction reintroduces the race"
+    assert "Intent(" not in src.replace("get_or_create_intent(", "").replace("PlatformIntentDeclaration(", ""), (
+        "direct Intent(...) construction reintroduces the race"
+    )
     assert "Vertical(" not in src.replace("get_or_create_vertical(", "")
 
 
@@ -304,7 +294,6 @@ async def test_a_lost_lock_connection_does_not_hide_the_bodys_error(monkeypatch)
     and used to raise ``connection is closed`` from ``pg_advisory_unlock`` in
     place of the error that broke the bootstrap (#10368)."""
     import pytest
-
     from app.core.migrations import bootstrap_lock
 
     conn = _Connection()
@@ -329,7 +318,6 @@ async def test_a_bootstrap_that_finished_stands_when_the_lock_connection_is_lost
 async def test_a_cleanup_failure_on_a_live_connection_is_still_raised(monkeypatch):
     """A live connection whose unlock failed may still hold the lock: never swallowed."""
     import pytest
-
     from app.core.migrations import bootstrap_lock
 
     conn = _Connection()

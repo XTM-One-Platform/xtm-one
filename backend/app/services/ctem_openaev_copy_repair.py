@@ -33,13 +33,13 @@ from datetime import UTC, date, datetime
 from typing import Any
 from urllib.parse import quote
 
+from app.core.utils import format_exception_message
+from app.integrations.providers.openaev.copy_naming import (
+    copy_name, has_duplicate_suffix)
+from app.models.ctem_case import CtemCase
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
-
-from app.core.utils import format_exception_message
-from app.integrations.providers.openaev.copy_naming import copy_name, has_duplicate_suffix
-from app.models.ctem_case import CtemCase
 
 logger = logging.getLogger(__name__)
 

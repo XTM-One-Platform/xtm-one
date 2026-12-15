@@ -7,20 +7,14 @@ An audit of one setting across several agents read every persona whole: the
 import uuid
 from typing import Any, cast
 
-import pytest
-
 import app.core.database as database
+import pytest
 from app.services.builtin_tools.agent_builder import (
-    GET_AGENT_SECTIONS,
-    parse_get_agent_sections,
-    project_get_agent_sections,
-)
+    GET_AGENT_SECTIONS, parse_get_agent_sections, project_get_agent_sections)
 from app.tools.base import ToolCall
-from tests.test_agent_builder_tool import (
-    _DedicatedToolSession,
-    _SharedSession,
-    build_agent_builder_tool,
-)
+from tests.test_agent_builder_tool import (_DedicatedToolSession,
+                                           _SharedSession,
+                                           build_agent_builder_tool)
 
 _PARTS = [
     "**Desk**",

@@ -16,14 +16,13 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-from sqlalchemy import String
-from sqlalchemy import cast as sql_cast
-from sqlalchemy.dialects import postgresql
-
 from app.models.ctem_case import CtemCase
 from app.services import ctem_case_loop as loop
 from app.services import ctem_case_run_start as run_start
 from app.services import ctem_case_stall as stall
+from sqlalchemy import String
+from sqlalchemy import cast as sql_cast
+from sqlalchemy.dialects import postgresql
 from tests.test_ctem_case_stall import _case, _session
 
 NOW = datetime(2026, 12, 11, 8, 0, tzinfo=UTC)

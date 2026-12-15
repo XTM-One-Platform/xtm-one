@@ -9,7 +9,6 @@ module-level ``_request`` helper (mirrors ``test_ses_integration``).
 from __future__ import annotations
 
 import pytest
-
 from app.integrations.providers import anthropic
 from app.integrations.providers.anthropic import build_tools
 from app.tools.base import CallableToolExecutor
@@ -218,18 +217,14 @@ async def test_web_search_extracts_sources_and_sets_tool(monkeypatch):
             },
             {
                 "type": "web_search_tool_result",
-                "content": [
-                    {"type": "web_search_result", "url": "https://b.com", "title": "B"}
-                ],
+                "content": [{"type": "web_search_result", "url": "https://b.com", "title": "B"}],
             },
             {"type": "text", "text": "More info."},
         ],
         "model": "claude-x",
     }
     captured = _patch(monkeypatch, data=data)
-    out = await _handlers()["query_anthropic_web_search"](
-        query="What about Acme?", max_searches=3
-    )
+    out = await _handlers()["query_anthropic_web_search"](query="What about Acme?", max_searches=3)
     assert "Acme is a company." in out
     assert "More info." in out
     assert "https://a.com" in out

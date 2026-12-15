@@ -17,11 +17,10 @@ import inspect
 from typing import Any
 
 import pytest
-from fastapi.params import Depends as DependsParam
-from fastapi.routing import APIRoute
-
 from app.api.deps import get_current_user, require_admin
 from app.api.v1 import ctem_signals, exposure_findings, users
+from fastapi.params import Depends as DependsParam
+from fastapi.routing import APIRoute
 
 #: The reads a CTEM viewer needs to see the Signals configuration (Overview, Sources, Paths, Destinations,
 #: a path page and a source page).
@@ -136,9 +135,8 @@ def xtm_one(monkeypatch: pytest.MonkeyPatch) -> None:
 async def test_require_ctem_reader_by_right(
     monkeypatch: pytest.MonkeyPatch, xtm_one: None, level: str | None, allowed: bool
 ) -> None:
-    from fastapi import HTTPException
-
     from app.services import ctem_access
+    from fastapi import HTTPException
 
     async def _level(_db: Any, _user: Any) -> str | None:
         return level

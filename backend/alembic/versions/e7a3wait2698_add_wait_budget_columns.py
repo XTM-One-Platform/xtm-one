@@ -38,7 +38,6 @@ Create Date: 2026-07-31 10:00:00.000000
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-
 from alembic import op
 from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
 
@@ -87,9 +86,7 @@ def upgrade() -> None:
         # 3. Safety belt: fail fast (55P03) instead of wedging the lock queue.
         set_lock_timeout(conn)
         # 4. Guarded, constant-default (metadata-only) DDL.
-        op.execute(
-            f"ALTER TABLE {_TABLE} ADD COLUMN IF NOT EXISTS {column} {ddl_type}"
-        )
+        op.execute(f"ALTER TABLE {_TABLE} ADD COLUMN IF NOT EXISTS {column} {ddl_type}")
 
 
 def downgrade() -> None:

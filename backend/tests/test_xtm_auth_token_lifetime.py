@@ -16,17 +16,10 @@ from types import SimpleNamespace
 
 import jwt as pyjwt
 import pytest
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-
 from app.core.config import settings
-from app.core.xtm_auth import (
-    XTM_JWT_MAX_LIFETIME,
-    _kid,
-    _private_key,
-    _public_key_raw,
-    issue_xtm_jwt,
-    verify_xtm_jwt,
-)
+from app.core.xtm_auth import (XTM_JWT_MAX_LIFETIME, _kid, _private_key,
+                               _public_key_raw, issue_xtm_jwt, verify_xtm_jwt)
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 PLATFORM = "http://localhost:8080"
 XTM_ONE = "http://localhost:8090"

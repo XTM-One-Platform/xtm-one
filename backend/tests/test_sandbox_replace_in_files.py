@@ -7,9 +7,10 @@ import re
 import uuid
 
 import pytest
-
 from app.services.sandbox_workspace import replacing
-from tests.test_sandbox_workspace_tools import _call, _composite, _put, _workspace_bytes, store  # noqa: F401
+from tests.test_sandbox_workspace_tools import (_call,  # noqa: F401
+                                                _composite, _put,
+                                                _workspace_bytes, store)
 
 
 def test_plan_counts_per_file_and_skips_unchanged():

@@ -49,23 +49,21 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
+from app.core.feature_flags import is_feature_enabled
+from app.core.security import decrypt_value, encrypt_value, hash_token
+from app.core.security_options import security_option
+from app.models.video_studio import (JOB_READY, VideoProject, VideoPublicLink,
+                                     VideoRender)
+from app.services.presentation_public_links import (OUTCOME_CREATED,
+                                                    OUTCOME_DISABLED,
+                                                    OUTCOME_KEPT,
+                                                    OUTCOME_REGENERATED,
+                                                    mint_token,
+                                                    well_formed_token)
 from cryptography.fernet import InvalidToken
 from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.core.feature_flags import is_feature_enabled
-from app.core.security import decrypt_value, encrypt_value, hash_token
-from app.core.security_options import security_option
-from app.models.video_studio import JOB_READY, VideoProject, VideoPublicLink, VideoRender
-from app.services.presentation_public_links import (
-    OUTCOME_CREATED,
-    OUTCOME_DISABLED,
-    OUTCOME_KEPT,
-    OUTCOME_REGENERATED,
-    mint_token,
-    well_formed_token,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -73,9 +71,7 @@ logger = logging.getLogger(__name__)
 PUBLIC_LINK_ROUTE = "/public/videos"
 
 #: The answer while the admin switch is off, for the REST surface and the tool.
-PUBLIC_LINKS_OFF_DETAIL = (
-    "Public video links are turned off on this platform by an administrator (Settings > Access and security > Public video links)."
-)
+PUBLIC_LINKS_OFF_DETAIL = "Public video links are turned off on this platform by an administrator (Settings > Access and security > Public video links)."
 
 #: The audit ``details.public_link`` of the download option's changes.
 OUTCOME_DOWNLOAD_ON = "download_enabled"

@@ -26,7 +26,6 @@ import json
 
 import jsonschema
 import pytest
-
 from app.llm.speech import PronunciationSupport
 from app.services.video_studio import lexicon as lex
 from app.services.video_studio import phonetics, pronunciation_check
@@ -166,7 +165,13 @@ def test_each_match_mode_finds_what_it_says():
 
 
 def test_captions_keep_the_written_form_unless_the_entry_says_otherwise():
-    both = lex.merge(SEED, [{"text": "SecOps", "say": "Sec Ops", "apply_to": "both"}, {"text": "K8s", "say": "Kubernetes", "apply_to": "captions"}])
+    both = lex.merge(
+        SEED,
+        [
+            {"text": "SecOps", "say": "Sec Ops", "apply_to": "both"},
+            {"text": "K8s", "say": "Kubernetes", "apply_to": "captions"},
+        ],
+    )
     text = "SecOps on K8s with Filigran"
     assert both.caption_text(text) == "Sec Ops on Kubernetes with Filigran"
     assert both.rewrite(text) == "Sec Ops on K8s with Fil-i-gran"
@@ -206,7 +211,9 @@ def test_a_model_without_ssml_or_lexicon_gets_the_text_rewrite_and_the_retry_glu
     plain = lex.render("OpenCTI and CTEM.", LEXICON, PronunciationSupport())
     assert not plain.ssml and plain.mechanism == "text_rewrite"
     assert plain.text == "OpenCTI and see-tem."
-    retry = lex.render("OpenCTI and CTEM.", LEXICON, PronunciationSupport(ssml="inline", phoneme=True), level=lex.FALLBACK)
+    retry = lex.render(
+        "OpenCTI and CTEM.", LEXICON, PronunciationSupport(ssml="inline", phoneme=True), level=lex.FALLBACK
+    )
     assert not retry.ssml and retry.text == "OpenCTI and see-tem." and retry.mechanism == "text_rewrite"
     assert lex.render("Nothing to say.", LEXICON, PronunciationSupport()).terms == ()
 
@@ -335,7 +342,9 @@ def test_a_reading_is_held_to_its_consonants_and_the_vowels_its_words_start_with
     assert phonetics.key(igram) == ("f", "l", phonetics.WORD_VOWEL, "g", "r", "m")
     assert phonetics.key_edits(phonetics.key(filigran.words), phonetics.key(igram)) == 2
     # The weighted distance alone saw one near swap, inside its bound: what let it pass.
-    assert phonetics.distance(filigran.phonemes, tuple(p for w in igram for p in w)) <= phonetics.bound(filigran.phonemes)
+    assert phonetics.distance(filigran.phonemes, tuple(p for w in igram for p in w)) <= phonetics.bound(
+        filigran.phonemes
+    )
     assert phonetics.reading_cost(filigran.words, igram) is None
     assert phonetics.reading_cost(filigran.words, phonetics.word_readings("Philigran")) == 0.0
 
@@ -407,7 +416,9 @@ def test_the_final_render_warns_on_a_term_heard_otherwise_and_fails_on_one_heard
     narrations = [audio_qc.Narration("s1", "Filigran builds it. Filigran ships it.", 0.0, 4.0)]
     words = [("Philigran", 0.5, 0.9), ("builds", 1.0, 1.2), ("it", 1.2, 1.3)]
     words += [("Philigran", 2.0, 2.4), ("ships", 2.5, 2.7), ("it", 2.7, 2.8)]
-    section, findings = audio_qc.pronunciation_findings(pronunciation_check.hear([n.text for n in narrations], words, LEXICON), narrations)
+    section, findings = audio_qc.pronunciation_findings(
+        pronunciation_check.hear([n.text for n in narrations], words, LEXICON), narrations
+    )
     assert section["status"] == render_checks.PASSED and section["terms"][0]["passed"] == 2
     (warning,) = findings
     assert warning.severity == render_checks.WARN and warning.kind == render_checks.PRONUNCIATION and warning.at == 0.5
@@ -417,14 +428,17 @@ def test_the_final_render_warns_on_a_term_heard_otherwise_and_fails_on_one_heard
     )
     checks = render_checks.Checks(pronunciation=section, findings=findings)
     assert not checks.failed and checks.status == render_checks.FINDINGS
-    assert "[warn] 0:00.50 scene `s1` (pronunciation): brand term Filigran heard as 'Philigran'" in render_checks.format_checks(
-        checks.as_dict()
+    assert (
+        "[warn] 0:00.50 scene `s1` (pronunciation): brand term Filigran heard as 'Philigran'"
+        in render_checks.format_checks(checks.as_dict())
     )
     # A warning holds no render back: only a failing audio finding does.
     assert render_checks.open_findings(checks.as_dict(), same_quality=True) == []
     wrong = [("Phil", 0.5, 0.7), ("Igram", 0.7, 0.9), ("builds", 1.0, 1.2), ("it", 1.2, 1.3), ("Filigran", 2.0, 2.4)]
     wrong += [("ships", 2.5, 2.7), ("it", 2.7, 2.8)]
-    section, findings = audio_qc.pronunciation_findings(pronunciation_check.hear([n.text for n in narrations], wrong, LEXICON), narrations)
+    section, findings = audio_qc.pronunciation_findings(
+        pronunciation_check.hear([n.text for n in narrations], wrong, LEXICON), narrations
+    )
     assert section["status"] == render_checks.FAILED
     assert [(f.severity, f.message) for f in findings] == [
         (render_checks.FAIL, "brand term mispronounced: Filigran heard as 'Phil Igram' at 0:00.5")
@@ -510,7 +524,11 @@ NUMBERS = [
     ({"text": "85%", "say": "eighty-five percent"}, "We cut triage by 85%.", "we cut triage by 85%"),
     ({"text": "85%", "say": "eighty-five percent"}, "We cut triage by 85%.", "we cut triage by eighty-five percent"),
     ({"text": "85%", "say": "eighty-five percent"}, "We cut triage by 85%.", "we cut triage by 85 percent"),
-    ({"text": "eighty-five percent", "say": "eighty-five percent"}, "We cut triage by eighty-five percent.", "we cut triage by 85%"),
+    (
+        {"text": "eighty-five percent", "say": "eighty-five percent"},
+        "We cut triage by eighty-five percent.",
+        "we cut triage by 85%",
+    ),
     ({"text": "Win11", "say": "Windows 11"}, "Patch Win11 now.", "patch Windows 11 now"),
     ({"text": "Win11", "say": "Windows 11"}, "Patch Win11 now.", "patch windows eleven now"),
     ({"text": "O365", "say": "Office 365"}, "Move to O365 today.", "move to Office 365 today"),
@@ -532,7 +550,9 @@ def test_a_say_form_reads_its_number_as_words():
     # The letters of a word still read together across its separators; a number beside them apart.
     assert lex.Entry("Filigran", "Fil-i-gran").phonemes == phonetics.word_phonemes("filigran")
     assert lex.Entry("A2Z", "a2z").phonemes == phonetics.words_phonemes(["a", "two", "z"])
-    assert not pronunciation_check.hear("Patch Win11 now.", "patch Windows 12 now", lex.merge(SEED, [win])).terms[0].passed
+    assert (
+        not pronunciation_check.hear("Patch Win11 now.", "patch Windows 12 now", lex.merge(SEED, [win])).terms[0].passed
+    )
 
 
 # ── Fluency ───────────────────────────────────────────────────────────────
@@ -580,11 +600,16 @@ def test_a_broken_term_fails_the_segment_check_under_the_wer_threshold():
     from app.services.video_studio import voice_check
 
     text = "Filigran builds open source threat management tools for every security team today."
-    words = [("Phil", 0.0, 0.3), ("Egran", 0.5, 0.9)] + [(w, 1.0 + 0.4 * i, 1.3 + 0.4 * i) for i, w in enumerate(text.split()[1:])]
+    words = [("Phil", 0.0, 0.3), ("Egran", 0.5, 0.9)] + [
+        (w, 1.0 + 0.4 * i, 1.3 + 0.4 * i) for i, w in enumerate(text.split()[1:])
+    ]
     transcript = " ".join(w for w, _s, _e in words)
     check = voice_check.compare(text, transcript, lexicon=LEXICON, words=words, pauses=[(0.3, 0.5)])
     assert check.wer == 0.0 and not check.passed
-    assert "brand term mispronounced: Filigran spelled with pauses, a 0.20 s silence inside ('Phil Egran')" in check.reason()
+    assert (
+        "brand term mispronounced: Filigran spelled with pauses, a 0.20 s silence inside ('Phil Egran')"
+        in check.reason()
+    )
     assert voice_check.compare(text, transcript, lexicon=LEXICON, words=words, pauses=[]).passed
 
 
@@ -592,7 +617,6 @@ def test_the_pauses_are_read_from_the_take_itself(tmp_path):
     import wave
 
     import numpy as np
-
     from app.services.video_studio import voice_check
 
     rate = 16000
@@ -625,7 +649,9 @@ def test_the_pauses_are_read_from_the_take_itself(tmp_path):
 
 
 def test_the_save_time_check_warns_about_what_the_voice_may_not_say_as_the_lexicon_does():
-    warnings = lex.pronunciation_warnings("Opencti ships Ctem with SOAR and SecOps; spell C-T-E-M, AI and XTM One.", LEXICON)
+    warnings = lex.pronunciation_warnings(
+        "Opencti ships Ctem with SOAR and SecOps; spell C-T-E-M, AI and XTM One.", LEXICON
+    )
     # Each names the narration: the title or the lines on screen may write the term as its entry does.
     assert warnings == [
         'its narration writes "Ctem" where the pronunciation lexicon has "CTEM": the voice is only told how to say '
@@ -634,7 +660,7 @@ def test_the_save_time_check_warns_about_what_the_voice_may_not_say_as_the_lexic
         '"CTEM" in the narration',
         'its narration writes "Opencti" where the pronunciation lexicon has "OpenCTI": the voice is only told how to say '
         '"OpenCTI" - write "OpenCTI" in the narration',
-        "its narration says \"SOAR\", \"SecOps\", which no pronunciation lexicon entry (the platform's or the video's) "
+        'its narration says "SOAR", "SecOps", which no pronunciation lexicon entry (the platform\'s or the video\'s) '
         "covers: the voice guesses how to say it - add a reading to voiceover.pronunciations (preview_voiceover tells "
         "how a voice says it), or ask an administrator to add it to the platform lexicon",
     ]
@@ -657,13 +683,18 @@ def test_an_entry_that_only_changes_case_is_never_flagged_written_in_another_cas
     ):
         written = entry["text"].swapcase()
         (warning,) = lex.pronunciation_warnings(f"The {written} platform.", lex.merge(SEED, [entry]))
-        assert warning.startswith(f'its narration writes "{written}" where the pronunciation lexicon has "{entry["text"]}"')
+        assert warning.startswith(
+            f'its narration writes "{written}" where the pronunciation lexicon has "{entry["text"]}"'
+        )
 
 
 def test_the_quality_check_reports_the_warnings_on_their_scene():
     from app.services.video_studio import timeline
-    from app.services.video_studio.quality import ContentFacts, content_findings
-    from app.services.video_studio.spec import authored_spec, parse_video_spec, validate_video_spec
+    from app.services.video_studio.quality import (ContentFacts,
+                                                   content_findings)
+    from app.services.video_studio.spec import (authored_spec,
+                                                parse_video_spec,
+                                                validate_video_spec)
 
     raw = {
         "title": "Readings",
@@ -680,7 +711,9 @@ def test_the_quality_check_reports_the_warnings_on_their_scene():
     assert said == [("cased", "pronunciation", "advisory"), ("cased", "pronunciation", "advisory")]
     # Without a voice, nothing is said, so nothing to warn about.
     quiet = parse_video_spec(validate_video_spec({**raw, "voiceover": {"enabled": False}}))
-    assert not [f for f in content_findings(quiet, document, ContentFacts(lexicon=LEXICON), None) if f.kind == "pronunciation"]
+    assert not [
+        f for f in content_findings(quiet, document, ContentFacts(lexicon=LEXICON), None) if f.kind == "pronunciation"
+    ]
 
 
 def test_every_seeded_term_in_one_narration_heard_right():
@@ -688,4 +721,13 @@ def test_every_seeded_term_in_one_narration_heard_right():
     heard = "filigrand ships X T M one and XTM hub open C T I open A E V and open see are queue for see tem then thread"
     hearing = pronunciation_check.hear(text, heard, LEXICON)
     assert all(t.passed for t in hearing.terms) and hearing.wer == 0.0
-    assert [t.term for t in hearing.terms] == ["Filigran", "XTM One", "XTM Hub", "OpenCTI", "OpenAEV", "OpenCRQ", "CTEM", "THREAD"]
+    assert [t.term for t in hearing.terms] == [
+        "Filigran",
+        "XTM One",
+        "XTM Hub",
+        "OpenCTI",
+        "OpenAEV",
+        "OpenCRQ",
+        "CTEM",
+        "THREAD",
+    ]

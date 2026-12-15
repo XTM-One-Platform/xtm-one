@@ -15,8 +15,6 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from fastapi.routing import APIRoute
-
 from app.api.deps import require_ai_enabled
 from app.api.v1 import integration_testing
 from app.api.v1 import ovhcloud_ai_endpoints as console
@@ -25,6 +23,7 @@ from app.llm.ovhcloud_ai_endpoints_provider import OVHcloudAIEndpointsProvider
 from app.llm.router import PROVIDER_MAP
 from app.services.tool_classification import classify_tool_name
 from app.tools.base import CallableToolExecutor
+from fastapi.routing import APIRoute
 
 _KEY = "ovh-ai-endpoints-test-key"
 

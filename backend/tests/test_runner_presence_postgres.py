@@ -27,15 +27,14 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
-import pytest
-from sqlalchemy import func, select, text
-from sqlalchemy.ext.asyncio import async_sessionmaker
-from starlette.websockets import WebSocketDisconnect
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.core.config import settings
 from app.models.runner import Runner, RunnerCommand
 from app.services import runner_flow_events, runner_transport
+from sqlalchemy import func, select, text
+from sqlalchemy.ext.asyncio import async_sessionmaker
+from starlette.websockets import WebSocketDisconnect
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -188,9 +187,7 @@ async def test_a_heartbeat_from_a_revoked_runner_writes_nothing(maker, presence)
 
 
 @pytest.mark.parametrize(("before", "expected"), [("online", ["offline"]), ("offline", [])])
-async def test_revoking_a_runner_fires_offline_only_if_it_was_online(
-    maker, presence, revoke, before, expected
-):
+async def test_revoking_a_runner_fires_offline_only_if_it_was_online(maker, presence, revoke, before, expected):
     runner_id = await _runner(maker, status=before, seen_ago=5)
     async with maker() as db:
         await revoke(db, await db.get(Runner, runner_id))
@@ -216,9 +213,7 @@ async def test_a_revoke_decides_on_the_row_under_its_lock(maker, presence, revok
     assert await _status(maker, runner_id) == "revoked"
 
 
-@pytest.mark.parametrize(
-    ("existing", "expected"), [(None, ["online"]), ("offline", ["online"]), ("online", [])]
-)
+@pytest.mark.parametrize(("existing", "expected"), [(None, ["online"]), ("offline", ["online"]), ("online", [])])
 async def test_enrolling_fires_online_only_for_a_machine_that_was_not_online(
     maker, presence, monkeypatch, existing, expected
 ):
@@ -239,9 +234,7 @@ async def test_enrolling_fires_online_only_for_a_machine_that_was_not_online(
         )
         db.add(user)
         await db.flush()
-        key = RunnerEnrollmentKey(
-            user_id=user.id, name="fleet", key_prefix="renr-test", key_hash="hash"
-        )
+        key = RunnerEnrollmentKey(user_id=user.id, name="fleet", key_prefix="renr-test", key_hash="hash")
         db.add(key)
         if existing is not None:
             db.add(
@@ -308,9 +301,7 @@ async def _command(
             payload={},
             status=status,
             flow_run_id=flow_run_id,
-            dispatched_at=(
-                now - timedelta(seconds=dispatched_ago) if dispatched_ago is not None else None
-            ),
+            dispatched_at=(now - timedelta(seconds=dispatched_ago) if dispatched_ago is not None else None),
             given_up_at=now if given_up else None,
         )
         db.add(cmd)
@@ -367,20 +358,14 @@ async def test_a_command_a_runner_holds_keeps_its_late_result(maker, presence, t
     assert terminal == []
     assert (await _command_row(maker, command_id)).given_up_at is not None
     # What ran is still recorded - the evidence outlives the waiter.
-    assert await runner_transport.submit_result(
-        command_id, status="completed", result={"stdout": "done"}
-    )
+    assert await runner_transport.submit_result(command_id, status="completed", result={"stdout": "done"})
     assert (await _command_row(maker, command_id)).status == "completed"
 
 
 @pytest.mark.parametrize(("given_up", "expected"), [(False, "pending"), (True, "timeout")])
-async def test_a_failed_send_requeues_only_a_command_still_awaited(
-    maker, presence, terminal, given_up, expected
-):
+async def test_a_failed_send_requeues_only_a_command_still_awaited(maker, presence, terminal, given_up, expected):
     runner_id = await _runner(maker, status="online", seen_ago=5)
-    command_id = await _command(
-        maker, runner_id, "dispatched", dispatched_ago=1, given_up=given_up
-    )
+    command_id = await _command(maker, runner_id, "dispatched", dispatched_ago=1, given_up=given_up)
     await runner_transport._requeue_command(command_id)
     assert (await _command_row(maker, command_id)).status == expected
 
@@ -420,13 +405,9 @@ async def test_the_result_wait_ends_while_the_lease_still_holds_the_command(make
     assert (await _command_row(maker, waited)).status == "dispatched"
 
 
-async def test_a_given_up_command_is_never_redelivered_and_ends_after_its_lease(
-    maker, presence, terminal
-):
+async def test_a_given_up_command_is_never_redelivered_and_ends_after_its_lease(maker, presence, terminal):
     runner_id = await _runner(maker, status="online", seen_ago=5)
-    expired = await _command(
-        maker, runner_id, "dispatched", dispatched_ago=_past_lease(), given_up=True
-    )
+    expired = await _command(maker, runner_id, "dispatched", dispatched_ago=_past_lease(), given_up=True)
     fresh = await _command(maker, runner_id, "dispatched", dispatched_ago=5, given_up=True)
     async with maker() as db:
         assert await runner_transport.claim_next_command(db, runner_id) is None
@@ -450,12 +431,9 @@ async def test_a_flow_run_that_ends_gives_up_its_commands(maker, presence, termi
     taken = await _command(maker, runner_id, "dispatched", dispatched_ago=5, flow_run_id=run_id)
     other = await _command(maker, runner_id, "pending", flow_run_id=uuid.uuid4())
     async with maker() as db:
-        await release_runner_commands(
-            db, SimpleNamespace(id=run_id, state={}), reason="flow cancelled"
-        )
+        await release_runner_commands(db, SimpleNamespace(id=run_id, state={}), reason="flow cancelled")
         await db.commit()
-    rows = {name: await _command_row(maker, cid) for name, cid in
-            (("held", held), ("taken", taken), ("other", other))}
+    rows = {name: await _command_row(maker, cid) for name, cid in (("held", held), ("taken", taken), ("other", other))}
     assert {name: (row.status, row.given_up_at is not None) for name, row in rows.items()} == {
         "held": ("cancelled", True),
         "taken": ("dispatched", True),
@@ -468,9 +446,7 @@ async def test_a_flow_run_that_ends_gives_up_its_commands(maker, presence, termi
 
 @pytest.mark.parametrize(("active", "handed"), [(True, True), (False, False)])
 async def test_a_revoked_runner_is_handed_nothing(maker, presence, active, handed):
-    runner_id = await _runner(
-        maker, status="online" if active else "revoked", seen_ago=5, active=active
-    )
+    runner_id = await _runner(maker, status="online" if active else "revoked", seen_ago=5, active=active)
     await _command(maker, runner_id, "pending")
     async with maker() as db:
         claimed = await runner_transport.claim_next_command(db, runner_id)
@@ -478,15 +454,11 @@ async def test_a_revoked_runner_is_handed_nothing(maker, presence, active, hande
 
 
 @pytest.mark.parametrize(("active", "expected"), [(True, "pending"), (False, "revoked")])
-async def test_a_command_is_never_queued_for_a_revoked_runner(
-    maker, presence, terminal, active, expected
-):
+async def test_a_command_is_never_queued_for_a_revoked_runner(maker, presence, terminal, active, expected):
     """A tool or flow that loaded the runner before the revoke: dispatch reads
     it again under its row lock, so nothing is left queued that no transport
     will deliver and no revoke will end."""
-    runner_id = await _runner(
-        maker, status="online" if active else "revoked", seen_ago=5, active=active
-    )
+    runner_id = await _runner(maker, status="online" if active else "revoked", seen_ago=5, active=active)
     command_id, status = await runner_transport.dispatch_command(
         runner_id=runner_id, kind="run_shell", payload={}, user_id=None
     )
@@ -498,29 +470,19 @@ async def test_a_command_is_never_queued_for_a_revoked_runner(
     assert (bool(command_id), queued) == ((True, 1) if active else (False, 0))
 
 
-async def test_a_dispatch_cancelled_after_its_commit_gives_the_command_up(
-    maker, presence, terminal, monkeypatch
-):
+async def test_a_dispatch_cancelled_after_its_commit_gives_the_command_up(maker, presence, terminal, monkeypatch):
     """The caller never learns the id of a command committed just before it was
     cancelled, so nobody would wait for it: dispatch gives it up itself."""
     runner_id = await _runner(maker, status="online", seen_ago=5)
-    monkeypatch.setattr(
-        runner_transport, "_notify_new_command", AsyncMock(side_effect=asyncio.CancelledError)
-    )
+    monkeypatch.setattr(runner_transport, "_notify_new_command", AsyncMock(side_effect=asyncio.CancelledError))
     with pytest.raises(asyncio.CancelledError):
-        await runner_transport.dispatch_command(
-            runner_id=runner_id, kind="run_shell", payload={}, user_id=None
-        )
+        await runner_transport.dispatch_command(runner_id=runner_id, kind="run_shell", payload={}, user_id=None)
     async with maker() as db:
-        row = (
-            await db.execute(select(RunnerCommand).where(RunnerCommand.runner_id == runner_id))
-        ).scalar_one()
+        row = (await db.execute(select(RunnerCommand).where(RunnerCommand.runner_id == runner_id))).scalar_one()
     assert (row.status, row.given_up_at is not None) == ("cancelled", True)
 
 
-async def test_a_decision_takes_the_runner_lock_before_the_command(
-    maker, presence, terminal, monkeypatch
-):
+async def test_a_decision_takes_the_runner_lock_before_the_command(maker, presence, terminal, monkeypatch):
     """Runner then command, the revoke's order: while a revoke holds the runner
     row, a remembered approval waits before touching the command, so the two
     can never deadlock."""
@@ -573,9 +535,7 @@ async def test_a_decision_takes_the_runner_lock_before_the_command(
                 assert waiting, "the approval never waited on the runner row"
                 # The command row is still free: the approval waits on the runner.
                 locked = await probe.scalar(
-                    select(RunnerCommand.id)
-                    .where(RunnerCommand.id == command_id)
-                    .with_for_update(nowait=True)
+                    select(RunnerCommand.id).where(RunnerCommand.id == command_id).with_for_update(nowait=True)
                 )
                 assert locked == command_id
                 await probe.rollback()
@@ -591,9 +551,7 @@ def _socket(receive) -> MagicMock:
     return websocket
 
 
-async def test_a_revoked_runners_socket_closes_at_its_next_heartbeat(
-    maker, presence, monkeypatch
-):
+async def test_a_revoked_runners_socket_closes_at_its_next_heartbeat(maker, presence, monkeypatch):
     """The Redis revoke signal never arrives: the heartbeat's database read
     closes the socket anyway."""
     runner_id = await _runner(maker, status="online", seen_ago=5)
@@ -620,9 +578,7 @@ async def test_a_revoked_runners_socket_closes_at_its_next_heartbeat(
     assert await _status(maker, runner_id) == "revoked"
 
 
-async def test_a_socket_revoked_before_it_was_served_is_closed_at_once(
-    maker, presence, monkeypatch
-):
+async def test_a_socket_revoked_before_it_was_served_is_closed_at_once(maker, presence, monkeypatch):
     runner_id = await _runner(maker, status="revoked", seen_ago=5, active=False)
     drain = AsyncMock(return_value=0)
     monkeypatch.setattr(runner_transport, "_wake_listener", AsyncMock())
@@ -634,22 +590,15 @@ async def test_a_socket_revoked_before_it_was_served_is_closed_at_once(
     assert not runner_transport.has_local_connection(runner_id)
 
 
-async def test_revoking_a_runner_ends_its_outstanding_commands(
-    maker, presence, revoke, terminal
-):
+async def test_revoking_a_runner_ends_its_outstanding_commands(maker, presence, revoke, terminal):
     runner_id = await _runner(maker, status="online", seen_ago=5)
     commands = {
-        status: await _command(
-            maker, runner_id, status, dispatched_ago=5 if status == "dispatched" else None
-        )
+        status: await _command(maker, runner_id, status, dispatched_ago=5 if status == "dispatched" else None)
         for status in ("pending", "pending_approval", "dispatched", "completed")
     }
     async with maker() as db:
         await revoke(db, await db.get(Runner, runner_id))
-    after = {
-        status: (await _command_row(maker, command_id)).status
-        for status, command_id in commands.items()
-    }
+    after = {status: (await _command_row(maker, command_id)).status for status, command_id in commands.items()}
     assert after == {
         "pending": "cancelled",
         "pending_approval": "cancelled",

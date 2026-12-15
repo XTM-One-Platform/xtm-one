@@ -30,19 +30,15 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
-from app.services.template_asset_seed import load_brand_manifests, merge_manifests
+from app.services.template_asset_seed import (load_brand_manifests,
+                                              merge_manifests)
 from app.services.template_container_seed import BUILTIN_TEMPLATE_CONTAINERS
 from app.services.video_studio import quality, templates, timeline
 from app.services.video_studio.render_checks import BLOCKING_SEVERITIES
-from app.services.video_studio.spec import (
-    BRAND_ASSETS,
-    VideoSpecError,
-    authored_spec,
-    brand_marks,
-    parse_video_spec,
-    validate_video_spec,
-)
+from app.services.video_studio.spec import (BRAND_ASSETS, VideoSpecError,
+                                            authored_spec, brand_marks,
+                                            parse_video_spec,
+                                            validate_video_spec)
 from app.services.video_studio.themes import build_theme
 
 _SEEDED = [entry for entry in BUILTIN_TEMPLATE_CONTAINERS if entry["kind"] == "video"]
@@ -64,7 +60,11 @@ def _as_shipped(entry: dict, kicker: str) -> dict:
 
 _VIDEO_TEMPLATES = [
     *_SEEDED,
-    *(_as_shipped(entry, _KICKERS_AS_SHIPPED[entry["slug"]]) for entry in _SEEDED if entry["slug"] in _KICKERS_AS_SHIPPED),
+    *(
+        _as_shipped(entry, _KICKERS_AS_SHIPPED[entry["slug"]])
+        for entry in _SEEDED
+        if entry["slug"] in _KICKERS_AS_SHIPPED
+    ),
 ]
 _MANIFESTS = merge_manifests(load_brand_manifests())
 LOGO, LOGO_LIGHT, MARK = (str(uuid.uuid5(uuid.NAMESPACE_URL, role)) for role in BRAND_ASSETS)
@@ -75,11 +75,15 @@ def _seeded_marks(slug: str) -> dict[str, templates.BrandMark]:
     marks: dict[str, templates.BrandMark] = {}
     for asset in _MANIFESTS[slug]:
         if asset.role in BRAND_ASSETS and asset.role not in marks:
-            marks[asset.role] = templates.BrandMark(str(uuid.uuid5(uuid.NAMESPACE_URL, asset.filename)), asset.role, asset.description)
+            marks[asset.role] = templates.BrandMark(
+                str(uuid.uuid5(uuid.NAMESPACE_URL, asset.filename)), asset.role, asset.description
+            )
     return marks
 
 
-def _template(name: str, style: dict, marks: dict[str, templates.BrandMark], *, schemes=None) -> templates.VideoTemplate:
+def _template(
+    name: str, style: dict, marks: dict[str, templates.BrandMark], *, schemes=None
+) -> templates.VideoTemplate:
     row = SimpleNamespace(
         id=uuid.uuid4(),
         name=name,
@@ -149,6 +153,7 @@ def _occurrences(scene: dict, template: templates.VideoTemplate, theme: dict) ->
 
 # ── Every built-in template ───────────────────────────────────────────────
 
+
 def _case(entry: dict) -> str:
     return entry.get("case") or entry["slug"]
 
@@ -206,7 +211,9 @@ def test_a_kicker_the_name_appears_in_is_left_off_whatever_its_case_and_its_othe
 
 
 def test_a_kicker_that_is_not_the_brand_stays():
-    template = _template("Filigran Brand Film", {**_OLD_FILM, "intro": {"scene": {"kicker": "Threat briefing"}}}, _FILIGRAN_MARKS)
+    template = _template(
+        "Filigran Brand Film", {**_OLD_FILM, "intro": {"scene": {"kicker": "Threat briefing"}}}, _FILIGRAN_MARKS
+    )
     assert templates.apply_template(_xtm_blast(), template).spec["scenes"][0]["kicker"] == "Threat briefing"
 
 
@@ -217,9 +224,12 @@ def test_the_symbol_alone_and_an_uncaptioned_logo_spell_no_name():
         **no_logo,
         "scene_defaults": {"title": {"overlays": [{"type": "image", "asset": "logo_mark", "position": "top_left"}]}},
     }
-    assert templates.apply_template(_xtm_blast(), _template("Filigran", with_mark, _FILIGRAN_MARKS)).spec["scenes"][0][
-        "kicker"
-    ] == "Filigran"
+    assert (
+        templates.apply_template(_xtm_blast(), _template("Filigran", with_mark, _FILIGRAN_MARKS)).spec["scenes"][0][
+            "kicker"
+        ]
+        == "Filigran"
+    )
     uncaptioned = {role: templates.BrandMark(mark.file_id, role) for role, mark in _FILIGRAN_MARKS.items()}
     intro = templates.apply_template(_xtm_blast(), _template("Filigran", _OLD_FILM, uncaptioned)).spec["scenes"][0]
     assert intro["kicker"] == "Filigran"
@@ -310,7 +320,11 @@ def _findings(raw: dict, template: templates.VideoTemplate) -> list[quality.Qual
 
 def test_a_kicker_the_spec_sets_to_the_brand_is_a_finding_naming_its_fix():
     template = _template("Filigran Brand Film", _OLD_FILM, _FILIGRAN_MARKS)
-    raw = {"title": "XTM Blast", "scenes": [{"type": "statement", "lines": ["One"]}], "template_scenes": {"intro": {"kicker": "FILIGRAN"}}}
+    raw = {
+        "title": "XTM Blast",
+        "scenes": [{"type": "statement", "lines": ["One"]}],
+        "template_scenes": {"intro": {"kicker": "FILIGRAN"}},
+    }
     [finding] = _findings(raw, template)
     assert (finding.scene_id, finding.scene_index, finding.severity) == ("intro", None, "dense")
     # What the audience would see: the render waits for it.
@@ -340,13 +354,21 @@ def test_the_authors_own_card_and_statement_drawing_a_logo_are_checked_too():
                 "overlays": [{"type": "image", "asset": "logo", "position": "top_left"}],
             },
             {"id": "quiet", "type": "statement", "lines": ["Built by Filigran"]},
-            {"id": "marked", "type": "statement", "lines": ["Built by Filigran"], "overlays": [{"type": "image", "asset": "logo_mark"}]},
+            {
+                "id": "marked",
+                "type": "statement",
+                "lines": ["Built by Filigran"],
+                "overlays": [{"type": "image", "asset": "logo_mark"}],
+            },
         ],
     }
     found = {finding.scene_id: finding for finding in _findings(raw, template)}
     assert set(found) == {"open", "proof"}
     assert found["open"].scene_index == 0 and "hide its logo (show_logo: false)" in found["open"].message
-    assert "its logo overlay (overlays.0)" in found["proof"].message and 'its lines.0 "Built by Filigran"' in found["proof"].message
+    assert (
+        "its logo overlay (overlays.0)" in found["proof"].message
+        and 'its lines.0 "Built by Filigran"' in found["proof"].message
+    )
     assert "drop the logo overlay (overlays.0)" in found["proof"].message
 
 
@@ -411,11 +433,11 @@ def test_the_marks_are_the_palettes_files_else_the_oldest_asset_of_each_role():
 
 async def _drawn_card(document: dict, frame: int) -> dict:
     """The words and the logo of the card on screen at *frame*, as the compositor draws it."""
-    from playwright.async_api import async_playwright
-
     from app.services.builtin_tools.html_render import font_face_css
-    from app.services.headless_render import RENDER_CHROMIUM_ARGS, RENDER_SERVICE_WORKERS
+    from app.services.headless_render import (RENDER_CHROMIUM_ARGS,
+                                              RENDER_SERVICE_WORKERS)
     from app.services.video_studio.compositor_page import ORIGIN, page_html
+    from playwright.async_api import async_playwright
 
     html = page_html(font_face_css()).encode("utf-8")
     index = f"{ORIGIN}/index.html"

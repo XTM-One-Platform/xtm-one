@@ -14,14 +14,10 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
-from app.agents.builtin_agents import (
-    BUILTIN_AGENTS,
-    CTEM_F2_GATE_ASSIGNMENT,
-    CTEM_GATE_LEARNING_SENTENCE,
-    CTEM_OPERATOR_LEARNING_RULE,
-    CTEM_SEED_GUARDRAILS,
-)
+from app.agents.builtin_agents import (BUILTIN_AGENTS, CTEM_F2_GATE_ASSIGNMENT,
+                                       CTEM_GATE_LEARNING_SENTENCE,
+                                       CTEM_OPERATOR_LEARNING_RULE,
+                                       CTEM_SEED_GUARDRAILS)
 from app.services import builtin_learned_skill as learned
 
 
@@ -172,7 +168,8 @@ class _Rows:
 
 def _patch_writes(monkeypatch, *, decisions=None, agents=()):
     from app.api.v1 import helpers
-    from app.services import builtin_customer_layer, organizations, skill_versioning
+    from app.services import (builtin_customer_layer, organizations,
+                              skill_versioning)
 
     async def _none(*_a, **_k):
         return None

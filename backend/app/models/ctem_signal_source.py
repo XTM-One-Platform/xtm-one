@@ -22,11 +22,10 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
+from app.core.database import Base
 from sqlalchemy import Boolean, DateTime, ForeignKey, String, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSON, UUID
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
 
 
 def _now() -> datetime:

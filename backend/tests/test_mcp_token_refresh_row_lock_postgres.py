@@ -17,19 +17,15 @@ import socket
 import uuid
 from datetime import UTC, datetime, timedelta
 
-import pytest
-from sqlalchemy import update
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.api import oauth_callbacks
 from app.models.mcp_server import MCPServer
 from app.services import token_refresh
+from sqlalchemy import update
 from tests.test_token_refresh_row_lock_postgres import (
-    _FakeRedis,
-    _temp_database,
-    _TokenEndpoint,
-    _wait_for_a_writer_blocked_on_the_row,
-)
+    _FakeRedis, _temp_database, _TokenEndpoint,
+    _wait_for_a_writer_blocked_on_the_row)
 
 pytestmark = pytest.mark.integration
 

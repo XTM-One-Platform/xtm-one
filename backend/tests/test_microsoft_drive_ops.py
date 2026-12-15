@@ -12,7 +12,6 @@ from typing import Any
 
 import httpx
 import pytest
-
 from app.integrations import file_delivery
 from app.integrations.providers import microsoft as ms
 from app.llm.base import FileRef

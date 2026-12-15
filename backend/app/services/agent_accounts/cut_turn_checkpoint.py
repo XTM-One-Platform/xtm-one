@@ -42,14 +42,11 @@ import logging
 import uuid
 
 from app.services.agent_accounts.events import AccountEvent
-from app.services.background_checkpoint import (
-    CHECKPOINT_TTL_SECONDS,
-    RESUMED_FROM_TRACE_KEY,
-    TaskCheckpoint,
-    TaskReplay,
-    discard_task_checkpoint,
-    load_task_replay,
-)
+from app.services.background_checkpoint import (CHECKPOINT_TTL_SECONDS,
+                                                RESUMED_FROM_TRACE_KEY,
+                                                TaskCheckpoint, TaskReplay,
+                                                discard_task_checkpoint,
+                                                load_task_replay)
 
 logger = logging.getLogger(__name__)
 

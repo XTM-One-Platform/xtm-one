@@ -17,40 +17,32 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from pydantic import BaseModel
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import get_current_user, require_agentic_ai_licensed
-from app.api.v1.helpers import (
-    ENTITY_LIST_SCOPE_DESCRIPTION,
-    EntityListScope,
-    apply_group_share_fields,
-    apply_user_share_fields,
-    can_manage,
-    get_user_group_ids,
-    list_scope_admin_bypass,
-    parse_path_id,
-    require_admin_for_company_managed,
-    user_visible_filter,
-    user_visible_query,
-)
+from app.api.v1.helpers import (ENTITY_LIST_SCOPE_DESCRIPTION, EntityListScope,
+                                apply_group_share_fields,
+                                apply_user_share_fields, can_manage,
+                                get_user_group_ids, list_scope_admin_bypass,
+                                parse_path_id,
+                                require_admin_for_company_managed,
+                                user_visible_filter, user_visible_query)
 from app.api.v1.schemas.column_limits import column_length_validator
-from app.api.v1.schemas.vault_references import (
-    VaultSecretStatus,
-    attach_vault_failures,
-    require_vault_writer,
-    vault_status,
-)
+from app.api.v1.schemas.vault_references import (VaultSecretStatus,
+                                                 attach_vault_failures,
+                                                 require_vault_writer,
+                                                 vault_status)
 from app.core.database import get_db
 from app.core.security import encrypt_value
 from app.core.security_options import security_option
 from app.models.user import User
 from app.models.variable import Variable
 from app.services.audit import log_audit
-from app.services.vault import VaultPrincipal, holds_any_reference, reference_problem
+from app.services.vault import (VaultPrincipal, holds_any_reference,
+                                reference_problem)
 from app.services.vault.store import principal_from, vault_principal
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from pydantic import BaseModel
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -198,9 +190,7 @@ async def list_variables(
     db: AsyncSession = Depends(get_db),
 ):
     user_group_ids = await get_user_group_ids(db, user.id)
-    stmt = user_visible_query(
-        Variable, user.id, user_group_ids, is_admin=list_scope_admin_bypass(scope, user)
-    )
+    stmt = user_visible_query(Variable, user.id, user_group_ids, is_admin=list_scope_admin_bypass(scope, user))
     result = await db.execute(stmt)
     viewer = principal_from(user, user_group_ids)
     responses = [
@@ -293,9 +283,7 @@ async def update_variable(
         raise HTTPException(status_code=403, detail=detail)
 
     if body.is_company_managed is not None:
-        require_admin_for_company_managed(
-            body, user, "Only admins can manage company-managed variables"
-        )
+        require_admin_for_company_managed(body, user, "Only admins can manage company-managed variables")
         if body.is_company_managed and not var.is_company_managed:
             # Owner is always preserved; only visibility flips. Backfill the
             # owner for legacy rows that never had one.
@@ -314,9 +302,7 @@ async def update_variable(
         var.description = body.description
     if body.tags is not None:
         var.tags = body.tags
-    await apply_group_share_fields(
-        db, var, body, partial=True, null_keeps_stored=True
-    )
+    await apply_group_share_fields(db, var, body, partial=True, null_keeps_stored=True)
 
     # Per-user sharing — after the company-managed handling above,
     # since ``access_restricted`` is only meaningful relative to it. This is
@@ -333,12 +319,7 @@ async def update_variable(
     # encrypted in ``value_enc`` and is NOT decrypted into the plaintext
     # ``value`` column here, so the variable would resolve to an empty string at
     # runtime (see ``variable_resolver``). Require an explicit new value.
-    if (
-        was_secret
-        and not var.is_secret
-        and body.value is None
-        and var.value_enc is not None
-    ):
+    if was_secret and not var.is_secret and body.value is None and var.value_enc is not None:
         raise HTTPException(
             status_code=400,
             detail=(
@@ -417,9 +398,7 @@ async def delete_variable(
 # ---------------------------------------------------------------------------
 
 
-async def _get_user_variable(
-    db: AsyncSession, user: User, variable_id: str
-) -> Variable:
+async def _get_user_variable(db: AsyncSession, user: User, variable_id: str) -> Variable:
     uid = parse_path_id(variable_id, not_found_detail="Variable not found")
     user_group_ids = await get_user_group_ids(db, user.id)
 

@@ -31,22 +31,12 @@ from dataclasses import dataclass
 from urllib.parse import quote
 
 import httpx
-
 from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse
 from app.llm.images import ImageGenerationError, accepted_image
-from app.llm.video import (
-    JobState,
-    VideoAPIError,
-    VideoGenerationError,
-    VideoRequest,
-    VideoResult,
-    await_job,
-    download_video,
-    normalised,
-    snap_duration,
-    snap_resolution,
-    status_error,
-)
+from app.llm.video import (JobState, VideoAPIError, VideoGenerationError,
+                           VideoRequest, VideoResult, await_job,
+                           download_video, normalised, snap_duration,
+                           snap_resolution, status_error)
 from app.tools.base import ToolDefinition
 
 _DEFAULT_BASE_URL = "https://api.dev.runwayml.com"
@@ -166,6 +156,7 @@ class RunwayProvider(BaseLLMProvider):
     def reference_images_with_start_frame(self, model: str) -> bool:
         """Runway's reference mode and a positioned first frame exclude each other."""
         return False
+
     def takes_negative_prompt(self, model: str) -> bool:
         """The models whose schema has ``negativePrompt`` (an unknown model is sent none)."""
         spec = _MODELS.get(model)
@@ -178,7 +169,9 @@ class RunwayProvider(BaseLLMProvider):
         except VideoAPIError as exc:
             if exc.code == 401:
                 raise VideoGenerationError("Runway refused the API key.") from None
-            raise VideoGenerationError(f"Runway refused the request (HTTP {exc.code or 'error'}): {exc.message}") from None
+            raise VideoGenerationError(
+                f"Runway refused the request (HTTP {exc.code or 'error'}): {exc.message}"
+            ) from None
         tier = organization.get("tier") if isinstance(organization.get("tier"), dict) else {}
         allowed = tier.get("models") if isinstance(tier.get("models"), dict) else None
         return [model for model in _MODELS if allowed is None or model in allowed]
@@ -253,7 +246,9 @@ class RunwayProvider(BaseLLMProvider):
                 raise VideoGenerationError(f"{request.model} takes no reference images: seedance2 does.")
             if request.reference_image:
                 raise VideoGenerationError(f"{request.model} takes reference images or a start frame, not both.")
-            body["references"] = [{"type": "image", "uri": _data_uri(data, mime)} for data, mime in request.reference_images]
+            body["references"] = [
+                {"type": "image", "uri": _data_uri(data, mime)} for data, mime in request.reference_images
+            ]
         if not request.reference_image:
             return "/v1/text_to_video", body
         body["promptImage"] = _data_uri(request.reference_image, request.reference_mime)

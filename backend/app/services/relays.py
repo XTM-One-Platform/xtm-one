@@ -45,22 +45,17 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import String, case, cast, delete, func, select, update
-
 from app.core.config import settings
 from app.core.egress import EgressRoute
 from app.core.redaction import redact_known_secrets
 from app.core.security import bcrypt_checkpw_async
 from app.core.utils import format_exception_message, slugify
-from app.models.relay import (
-    RELAY_ENROLLMENT_KEY_PREFIX,
-    RELAY_KEY_PREFIX,
-    Relay,
-    RelayEnrollmentKey,
-    RelayGroup,
-    RelayRequestLog,
-)
-from app.services.runners import hash_key, key_display_prefix, runner_version_below
+from app.models.relay import (RELAY_ENROLLMENT_KEY_PREFIX, RELAY_KEY_PREFIX,
+                              Relay, RelayEnrollmentKey, RelayGroup,
+                              RelayRequestLog)
+from app.services.runners import (hash_key, key_display_prefix,
+                                  runner_version_below)
+from sqlalchemy import String, case, cast, delete, func, select, update
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -138,9 +133,7 @@ async def resolve_relay_credential(token: str, db: AsyncSession) -> Relay | None
     if not token or not token.startswith(RELAY_KEY_PREFIX):
         return None
     prefix = key_display_prefix(token)
-    rows = await db.execute(
-        select(Relay).where(Relay.key_prefix == prefix, Relay.is_active.is_(True))
-    )
+    rows = await db.execute(select(Relay).where(Relay.key_prefix == prefix, Relay.is_active.is_(True)))
     for relay in rows.scalars().all():
         if await bcrypt_checkpw_async(token.encode(), relay.key_hash.encode()):
             return relay
@@ -246,9 +239,7 @@ def relay_status_expression(now: datetime | None = None):
 
 async def online_relay_count(db: AsyncSession, group_id: uuid.UUID) -> int:
     """How many relays of *group_id* are online right now."""
-    online_since = datetime.now(UTC) - timedelta(
-        seconds=settings.relay_offline_after_seconds
-    )
+    online_since = datetime.now(UTC) - timedelta(seconds=settings.relay_offline_after_seconds)
     return int(
         (
             await db.execute(
@@ -262,15 +253,11 @@ async def online_relay_count(db: AsyncSession, group_id: uuid.UUID) -> int:
     )
 
 
-async def group_relay_counts(
-    db: AsyncSession, group_ids: list[uuid.UUID]
-) -> dict[uuid.UUID, tuple[int, int]]:
+async def group_relay_counts(db: AsyncSession, group_ids: list[uuid.UUID]) -> dict[uuid.UUID, tuple[int, int]]:
     """``{group_id: (online, active)}`` for each group, in one query."""
     if not group_ids:
         return {}
-    online_since = datetime.now(UTC) - timedelta(
-        seconds=settings.relay_offline_after_seconds
-    )
+    online_since = datetime.now(UTC) - timedelta(seconds=settings.relay_offline_after_seconds)
     rows = await db.execute(
         select(
             Relay.group_id,
@@ -286,14 +273,10 @@ async def group_relay_counts(
 # -- Slugs --------------------------------------------------------------------
 
 
-async def unique_group_slug(
-    db: AsyncSession, name: str, *, exclude_id: uuid.UUID | None = None
-) -> str:
+async def unique_group_slug(db: AsyncSession, name: str, *, exclude_id: uuid.UUID | None = None) -> str:
     """``slugify(name)``, suffixed ``-2``, ``-3``, ... until it is unused."""
     base = slugify(name)[:180] or "relay-group"
-    stmt = select(RelayGroup.slug).where(
-        (RelayGroup.slug == base) | RelayGroup.slug.like(f"{base}-%")
-    )
+    stmt = select(RelayGroup.slug).where((RelayGroup.slug == base) | RelayGroup.slug.like(f"{base}-%"))
     if exclude_id is not None:
         stmt = stmt.where(RelayGroup.id != exclude_id)
     taken = set((await db.execute(stmt)).scalars().all())
@@ -362,9 +345,7 @@ def _parse_pattern(raw: str) -> _Pattern:
     if text == "*":
         return _Pattern(any_host=True)
     if "://" in text:
-        raise DestinationPatternError(
-            f"'{raw}': a destination is a host, '*.domain' or a CIDR, not a URL"
-        )
+        raise DestinationPatternError(f"'{raw}': a destination is a host, '*.domain' or a CIDR, not a URL")
     if _looks_like_cidr(text):
         cidr, port = _split_cidr_port(raw, text)
         try:
@@ -380,18 +361,14 @@ def _parse_pattern(raw: str) -> _Pattern:
     except ValueError:
         address = None
     if address is not None:
-        return _Pattern(
-            network=ipaddress.ip_network(address, strict=False), port=port
-        )
+        return _Pattern(network=ipaddress.ip_network(address, strict=False), port=port)
     if host.startswith("*."):
         suffix = host[2:]
         if not _valid_hostname(suffix):
             raise DestinationPatternError(f"'{raw}': invalid domain after '*.'")
         return _Pattern(suffix=suffix, port=port)
     if "*" in host:
-        raise DestinationPatternError(
-            f"'{raw}': '*' is only allowed alone or as a leading '*.'"
-        )
+        raise DestinationPatternError(f"'{raw}': '*' is only allowed alone or as a leading '*.'")
     if not _valid_hostname(host):
         raise DestinationPatternError(f"'{raw}': not a valid host name")
     return _Pattern(host=host, port=port)
@@ -428,9 +405,7 @@ def normalize_destination_patterns(values: Any) -> list[str] | None:
     if not isinstance(values, list):
         raise DestinationPatternError("destinations must be a list of patterns")
     if len(values) > MAX_DESTINATION_PATTERNS:
-        raise DestinationPatternError(
-            f"at most {MAX_DESTINATION_PATTERNS} destination patterns"
-        )
+        raise DestinationPatternError(f"at most {MAX_DESTINATION_PATTERNS} destination patterns")
     out: list[str] = []
     for value in values:
         if not isinstance(value, str):
@@ -478,10 +453,7 @@ def destination_allowed(patterns: list[str] | None, host: str, port: int) -> boo
 
 def allows_all(patterns: list[str] | None) -> bool:
     """True when a relay's declared patterns admit every host (``*``)."""
-    return any(
-        isinstance(p, str) and p.strip().split(":", 1)[0] == "*"
-        for p in patterns or []
-    )
+    return any(isinstance(p, str) and p.strip().split(":", 1)[0] == "*" for p in patterns or [])
 
 
 # -- Routes --------------------------------------------------------------------
@@ -554,9 +526,7 @@ async def integration_egress_route(db: AsyncSession, integration: Any) -> Egress
     return await egress_route_for(db, "integration", getattr(integration, "id", None), group_id)
 
 
-async def integration_egress_route_by_id(
-    db: AsyncSession, integration_id: Any
-) -> EgressRoute | None:
+async def integration_egress_route_by_id(db: AsyncSession, integration_id: Any) -> EgressRoute | None:
     """The route of the integration *integration_id* (``None``: direct or unknown)."""
     from app.models.integration import Integration
 
@@ -631,9 +601,9 @@ async def routed_resources(db: AsyncSession, group_id: uuid.UUID) -> RoutedResou
     out = RoutedResources()
     for row in (
         await db.execute(
-            select(
-                Integration.id, Integration.name, Integration.provider, Integration.user_id
-            ).where(Integration.relay_group_id == group_id)
+            select(Integration.id, Integration.name, Integration.provider, Integration.user_id).where(
+                Integration.relay_group_id == group_id
+            )
         )
     ).all():
         out.integrations.append(
@@ -646,9 +616,7 @@ async def routed_resources(db: AsyncSession, group_id: uuid.UUID) -> RoutedResou
         )
     for row in (
         await db.execute(
-            select(MCPServer.id, MCPServer.name, MCPServer.user_id).where(
-                MCPServer.relay_group_id == group_id
-            )
+            select(MCPServer.id, MCPServer.name, MCPServer.user_id).where(MCPServer.relay_group_id == group_id)
         )
     ).all():
         out.mcp_servers.append(
@@ -676,9 +644,7 @@ async def routed_resources(db: AsyncSession, group_id: uuid.UUID) -> RoutedResou
     return out
 
 
-async def routed_resource_counts(
-    db: AsyncSession, group_ids: list[uuid.UUID]
-) -> dict[uuid.UUID, int]:
+async def routed_resource_counts(db: AsyncSession, group_ids: list[uuid.UUID]) -> dict[uuid.UUID, int]:
     """Integrations + MCP servers routed per group (the list cards' count)."""
     from app.models.integration import Integration
     from app.models.mcp_server import MCPServer
@@ -781,9 +747,7 @@ async def flush_relay_request_logs() -> int:
                 await db.execute(RelayRequestLog.__table__.insert(), rows)
                 for relay_id, n in per_relay.items():
                     await db.execute(
-                        update(Relay)
-                        .where(Relay.id == relay_id)
-                        .values(request_count=Relay.request_count + n)
+                        update(Relay).where(Relay.id == relay_id).values(request_count=Relay.request_count + n)
                     )
                 await db.commit()
             written += len(rows)
@@ -796,9 +760,7 @@ async def flush_relay_request_logs() -> int:
     return written
 
 
-async def group_request_stats(
-    db: AsyncSession, group_id: uuid.UUID, *, hours: int = 24
-) -> dict:
+async def group_request_stats(db: AsyncSession, group_id: uuid.UUID, *, hours: int = 24) -> dict:
     """Totals and hourly buckets of a group's relayed requests over *hours*."""
     since = datetime.now(UTC) - timedelta(hours=hours)
     failed = (RelayRequestLog.error_code.is_not(None)) | (RelayRequestLog.status_code >= 500)
@@ -828,10 +790,7 @@ async def group_request_stats(
         "bytes_sent": int(totals[2] or 0),
         "bytes_received": int(totals[3] or 0),
         "avg_duration_ms": round(float(totals[4]), 1) if totals[4] is not None else None,
-        "buckets": [
-            {"at": _iso(at), "requests": int(n or 0), "errors": int(e or 0)}
-            for at, n, e in rows.all()
-        ],
+        "buckets": [{"at": _iso(at), "requests": int(n or 0), "errors": int(e or 0)} for at, n, e in rows.all()],
     }
 
 
@@ -841,9 +800,7 @@ async def purge_expired_request_logs(db: AsyncSession) -> int:
     if days <= 0:
         return 0
     cutoff = datetime.now(UTC) - timedelta(days=days)
-    result = await db.execute(
-        delete(RelayRequestLog).where(RelayRequestLog.created_at < cutoff)
-    )
+    result = await db.execute(delete(RelayRequestLog).where(RelayRequestLog.created_at < cutoff))
     return int(result.rowcount or 0)
 
 
@@ -912,9 +869,7 @@ def serialize_group(
     }
 
 
-def serialize_relay(
-    relay: Relay, *, now: datetime | None = None, inflight: int | None = None
-) -> dict:
+def serialize_relay(relay: Relay, *, now: datetime | None = None, inflight: int | None = None) -> dict:
     """Never exposes ``key_hash``."""
     return {
         "id": str(relay.id),
@@ -937,9 +892,7 @@ def serialize_relay(
         "is_active": relay.is_active,
         "request_count": int(relay.request_count or 0),
         "inflight": inflight,
-        "outdated": relay_version_below(
-            relay.agent_version, settings.relay_min_supported_version
-        ),
+        "outdated": relay_version_below(relay.agent_version, settings.relay_min_supported_version),
         "enrolled_at": _iso(relay.enrolled_at),
         "created_at": _iso(relay.created_at),
         "updated_at": _iso(relay.updated_at),

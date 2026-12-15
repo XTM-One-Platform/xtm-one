@@ -21,21 +21,19 @@ import re
 from pathlib import Path
 
 import pytest
+from app.services import pptx_writer
+from app.services.presentation_guidance import (
+    ARCHITECTURE_EDGE_HINT, build_generate_presentation_description)
+from app.services.presentation_spec import (MAX_ARCHITECTURE_LANE,
+                                            ZONE_REF_PREFIX, ArchitectureZone,
+                                            PresentationSpecError,
+                                            resolve_zone_ref, spec_reference,
+                                            validate_spec)
 from pptx import Presentation as PptxPresentation
 from pptx.enum.shapes import MSO_SHAPE_TYPE
-
-from app.services import pptx_writer
-from app.services.presentation_guidance import ARCHITECTURE_EDGE_HINT, build_generate_presentation_description
-from app.services.presentation_spec import (
-    MAX_ARCHITECTURE_LANE,
-    ZONE_REF_PREFIX,
-    ArchitectureZone,
-    PresentationSpecError,
-    resolve_zone_ref,
-    spec_reference,
-    validate_spec,
-)
-from tests.test_presentation_architecture_bare import _chromium, _close, _page, _pixels, _svg_box
+from tests.test_presentation_architecture_bare import (_chromium, _close,
+                                                       _page, _pixels,
+                                                       _svg_box)
 from tests.test_presentation_architecture_zone_chips import _to_page
 
 DATA = Path(__file__).parent / "data" / "architecture"
@@ -310,12 +308,17 @@ def _type_line(name: str) -> str:
 def test_the_type_lines_document_the_sides_the_lane_and_the_zone_end():
     edge_line = _type_line("ArchitectureEdge")
     assert "source: text<=45 (node id the edge leaves, or zone:ID (ID = a zone's id, label or index)" in edge_line
-    assert "target: text<=45 (node id it reaches, or zone:ID: it ends on that zone's border, nearest the node)" in edge_line
+    assert (
+        "target: text<=45 (node id it reaches, or zone:ID: it ends on that zone's border, nearest the node)"
+        in edge_line
+    )
     assert "source_side?: EdgeSide (the side it leaves, honoured even facing away" in edge_line
     assert "target_side?: EdgeSide (the side it enters (a zone end: the side of the zone's border))" in edge_line
     assert "lane?: int (1-6: the edges of one pair of nodes on different lanes run parallel" in edge_line
     assert "no side is pinned" in edge_line
-    assert "id?: text<=32 (unique among the zones; an edge end names the zone zone:ID)" in _type_line("ArchitectureZone")
+    assert "id?: text<=32 (unique among the zones; an edge end names the zone zone:ID)" in _type_line(
+        "ArchitectureZone"
+    )
     assert _type_line("EdgeSide") == '- EdgeSide: "top"|"right"|"bottom"|"left"'
 
 
@@ -351,7 +354,7 @@ def test_the_frontend_mirrors_the_side_alias_and_resolves_zone_ends_like_the_val
     assert "const byId = zones.findIndex((zone) => zone.id === key);" in layout
     assert "return byLabel.length === 1 ? byLabel[0] : null;" in layout
     # A digit-only key past the last zone falls through to the labels.
-    assert 'if (/^[0-9]+$/.test(key) && Number(key) < zones.length) return Number(key);' in layout
+    assert "if (/^[0-9]+$/.test(key) && Number(key) < zones.length) return Number(key);" in layout
 
 
 # ── In a real browser: the paint, the layout check and the editable PPTX ────

@@ -19,32 +19,29 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import require_admin, require_agentic_ai, require_ai_enabled
 from app.api.v1.helpers import parse_path_id
 from app.api.v1.platform_settings_helpers import peek_platform_settings
-from app.api.v1.schemas.settings import (
-    CapabilityNewsSummary,
-    CatalogModelSummary,
-    ModelAnnouncementCatalogsResponse,
-    ModelAnnouncementPreviewResponse,
-    ModelAnnouncementStatusResponse,
-    ModelAnnouncementSummary,
-    ModelAnnouncementTestRequest,
-    ModelAnnouncementTestResponse,
-    ModelCatalogChangeSummary,
-    ModelChangesAnnouncementRequest,
-    ProviderCatalogSummary,
-    RetiredModelChoice,
-)
+from app.api.v1.schemas.settings import (CapabilityNewsSummary,
+                                         CatalogModelSummary,
+                                         ModelAnnouncementCatalogsResponse,
+                                         ModelAnnouncementPreviewResponse,
+                                         ModelAnnouncementStatusResponse,
+                                         ModelAnnouncementSummary,
+                                         ModelAnnouncementTestRequest,
+                                         ModelAnnouncementTestResponse,
+                                         ModelCatalogChangeSummary,
+                                         ModelChangesAnnouncementRequest,
+                                         ProviderCatalogSummary,
+                                         RetiredModelChoice)
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.rate_limit import enforce_rate_limit
 from app.models.user import User
 from app.services import model_catalog_announcements as announcements
 from app.services.audit import log_audit
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from sqlalchemy.ext.asyncio import AsyncSession
 
 router = APIRouter()
 
@@ -275,7 +272,8 @@ async def send_test_model_announcement(
 ) -> ModelAnnouncementTestResponse:
     """Email the calling admin the announcement the users would get."""
     from app.services.branding import get_cached_branding
-    from app.services.email import EmailDeliveryError, deliver_email, email_greeting_name
+    from app.services.email import (EmailDeliveryError, deliver_email,
+                                    email_greeting_name)
 
     try:
         announcements.refuse_unless_emails_allowed()

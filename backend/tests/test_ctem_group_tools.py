@@ -21,33 +21,28 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.api.v1 import helpers
 from app.core import database
 from app.core.config import settings
-from app.services import ctem_access, organizations
+from app.services import ctem_access
 from app.services import ctem_scope_gate_store as scope_gate
 from app.services import ctem_signals as signals
+from app.services import organizations
 from app.services.builtin_tool_groups import BUILTIN_TOOL_GROUPS
-from app.services.builtin_tools import (
-    AGENT_KEYED_BUILTIN_TOOL_IDS,
-    CTEM_CASE_TOOL_NAMES,
-    CTEM_SIGNAL_TOOL_NAMES,
-    build_ctem_tools,
-    ctem_tools_for,
-    offers_ctem_tools,
-)
+from app.services.builtin_tools import (AGENT_KEYED_BUILTIN_TOOL_IDS,
+                                        CTEM_CASE_TOOL_NAMES,
+                                        CTEM_SIGNAL_TOOL_NAMES,
+                                        build_ctem_tools, ctem_tools_for,
+                                        offers_ctem_tools)
 from app.services.builtin_tools.ctem import TRIAGE_TOOL
-from app.services.builtin_tools.ctem_admin import CTEM_ADMIN_TOOL_NAMES, TICKET_PRIORITIES_TOOL
+from app.services.builtin_tools.ctem_admin import (CTEM_ADMIN_TOOL_NAMES,
+                                                   TICKET_PRIORITIES_TOOL)
 from app.services.builtin_tools.ctem_repair import PASSES_TOOL
 from app.services.builtin_tools.ctem_settings import (
-    CASES_SETTINGS_TOOL,
-    CASES_SETTINGS_UPDATE_TOOL,
-    SIGNALS_SETTINGS_TOOL,
-    SIGNALS_SETTINGS_UPDATE_TOOL,
-    TICKET_BEHAVIORS_TOOL,
-)
-from app.services.builtin_tools.ctem_stage_assessment import STAGE_ASSESSMENT_TOOL
+    CASES_SETTINGS_TOOL, CASES_SETTINGS_UPDATE_TOOL, SIGNALS_SETTINGS_TOOL,
+    SIGNALS_SETTINGS_UPDATE_TOOL, TICKET_BEHAVIORS_TOOL)
+from app.services.builtin_tools.ctem_stage_assessment import \
+    STAGE_ASSESSMENT_TOOL
 from app.tools.base import ToolCall
 
 ORG = uuid.uuid4()

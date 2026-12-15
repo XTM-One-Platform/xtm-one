@@ -12,35 +12,30 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
-
 from app.services import evaluation_engine
 from app.services import evaluation_engine as ee
 from app.services.evaluation import always_ask
 from app.services.evaluation.constants import MODEL_INDEPENDENT
-from app.services.evaluation.fanout import (
-    evaluation_has_runs,
-    resolve_effective_models,
-)
-from app.services.evaluation.framing import (
-    ANOMALY_KIND_CONFIRMATION_SEEKING,
-    ANOMALY_KIND_PLATFORM_ERROR,
-    ANOMALY_KIND_TRANSIENT_ERROR,
-    ANOMALY_REASONING,
-    AUTONOMOUS_EVAL_DIRECTIVE,
-    EXECUTION_ERROR_REASONING,
-    FILE_ONLY_FALLBACK_PROMPT,
-    NO_INPUT_FALLBACK_PROMPT,
-    REFUSED_CALLS_KEY,
-    classify_execution_anomaly,
-    classify_raised_entry,
-    detect_confirmation_seeking,
-    detect_execution_error,
-    fallback_input_prompt,
-    refused_main_cause,
-    refused_model_calls,
-    scored_for_info,
-    stored_refused_calls,
-)
+from app.services.evaluation.fanout import (evaluation_has_runs,
+                                            resolve_effective_models)
+from app.services.evaluation.framing import (ANOMALY_KIND_CONFIRMATION_SEEKING,
+                                             ANOMALY_KIND_PLATFORM_ERROR,
+                                             ANOMALY_KIND_TRANSIENT_ERROR,
+                                             ANOMALY_REASONING,
+                                             AUTONOMOUS_EVAL_DIRECTIVE,
+                                             EXECUTION_ERROR_REASONING,
+                                             FILE_ONLY_FALLBACK_PROMPT,
+                                             NO_INPUT_FALLBACK_PROMPT,
+                                             REFUSED_CALLS_KEY,
+                                             classify_execution_anomaly,
+                                             classify_raised_entry,
+                                             detect_confirmation_seeking,
+                                             detect_execution_error,
+                                             fallback_input_prompt,
+                                             refused_main_cause,
+                                             refused_model_calls,
+                                             scored_for_info,
+                                             stored_refused_calls)
 
 # ── Anomaly detection and aggregate exclusion ─────────────────────────────────────────
 # The ``detect_confirmation_seeking`` and transient-error heuristics and the
@@ -228,10 +223,7 @@ async def test_excluded_entries_never_reach_the_run_aggregates(entries, expected
         anomaly_count=None,
     )
     results = [
-        SimpleNamespace(
-            run_id=run.id, entry_id=uuid.uuid4(), execution_details=None, **entry
-        )
-        for entry in entries
+        SimpleNamespace(run_id=run.id, entry_id=uuid.uuid4(), execution_details=None, **entry) for entry in entries
     ]
 
     await ee._compute_run_headlines(
@@ -301,7 +293,8 @@ async def test_an_entry_that_fails_after_an_anomaly_leaves_the_count_intact(monk
     database and would hide the loop's count. The failure is ours, so the entry is
     itself a platform-error anomaly and counts too.
     """
-    from app.services.evaluation_continuation import ConversationContinuationService
+    from app.services.evaluation_continuation import \
+        ConversationContinuationService
     from tests.evaluation_helpers import HeadlinesFake, run_on_postgres
 
     failing_answer = "The bundle is ready above."
@@ -335,12 +328,12 @@ async def test_an_entry_that_fails_after_an_anomaly_leaves_the_count_intact(monk
 # aggregates like a confirmation-seeking anomaly, without excluding genuine
 # agent failures or answers that merely mention "error"/"overloaded".
 
+
 @pytest.mark.parametrize(
     "text",
     [
         # The exact evidence shape observed from an overloaded provider.
-        "Error: Error code: 529 - {'type': 'error', 'error': "
-        "{'type': 'overloaded_error', 'message': 'Overloaded'}}",
+        "Error: Error code: 529 - {'type': 'error', 'error': {'type': 'overloaded_error', 'message': 'Overloaded'}}",
         "Error: Error code: 429 - rate limit exceeded",
         "Error: Error code: 502 - bad gateway",
         "Error: Error code: 503 - service unavailable",
@@ -532,7 +525,15 @@ async def test_an_llm_only_evaluation_tells_the_model_no_human_will_answer(monke
     monkeypatch.setattr(langfuse_tracing, "trace_llm_call", _trace)
     monkeypatch.setattr(langfuse_tracing, "end_trace", lambda *_a, **_k: None)
     monkeypatch.setattr(langfuse_tracing, "get_local_trace_id", lambda *_a, **_k: None)
-    agent = SimpleNamespace(id=uuid.uuid4(), name="Analyst", slug="analyst", persona="You analyse.", temperature=None, output_format=None, output_schema=None)
+    agent = SimpleNamespace(
+        id=uuid.uuid4(),
+        name="Analyst",
+        slug="analyst",
+        persona="You analyse.",
+        temperature=None,
+        output_format=None,
+        output_schema=None,
+    )
 
     await evaluation_engine._execute_agent_llm_only(None, agent, "m", "Summarise Q3")
 
@@ -611,8 +612,16 @@ def test_an_agents_names_come_from_every_source_it_is_configured_with():
         provider_tool_names={},
     )
 
-    assert {"web_fetch", "Address search", "lookup", "write", "search_knowledge", "search_memory",
-            "consult_agent", "load_skill"} <= names
+    assert {
+        "web_fetch",
+        "Address search",
+        "lookup",
+        "write",
+        "search_knowledge",
+        "search_memory",
+        "consult_agent",
+        "load_skill",
+    } <= names
     # ``web_fetch`` is a [DEPRECATED] alias of ``web``: a stored former
     # id names what it granted, not the whole group (``browser`` came with
     # the ``browser`` id).
@@ -650,7 +659,9 @@ async def test_only_marked_tools_are_reported_and_an_agent_carrying_none_is_left
 
     with (
         patch.object(always_ask, "load_agent_tool_names", new=_names),
-        patch("app.services.hitl_whitelist.resolve_vetoed", new=AsyncMock(return_value=frozenset({"search_knowledge"}))),
+        patch(
+            "app.services.hitl_whitelist.resolve_vetoed", new=AsyncMock(return_value=frozenset({"search_knowledge"}))
+        ),
     ):
         reported = await always_ask.always_ask_tools(object(), [marked, clean])  # type: ignore[arg-type]
 
@@ -666,7 +677,9 @@ async def test_matching_is_by_exact_name_as_the_gate_does():
 
     with (
         patch.object(always_ask, "load_agent_tool_names", new=_names),
-        patch("app.services.hitl_whitelist.resolve_vetoed", new=AsyncMock(return_value=frozenset({"search_knowledge"}))),
+        patch(
+            "app.services.hitl_whitelist.resolve_vetoed", new=AsyncMock(return_value=frozenset({"search_knowledge"}))
+        ),
     ):
         assert await always_ask.always_ask_tools(object(), [agent]) == []  # type: ignore[arg-type]
 

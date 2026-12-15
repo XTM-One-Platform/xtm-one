@@ -14,13 +14,12 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from sqlalchemy import select
-from sqlalchemy.dialects import postgresql
-
 from app.models.work_item import WorkItem
 from app.services import work_item as work_item_service
 from app.services.company_managed_writes import agent_writer, person_writer
 from app.services.ownership_scope import ownership_clause
+from sqlalchemy import select
+from sqlalchemy.dialects import postgresql
 
 
 def _sql(clause) -> str:

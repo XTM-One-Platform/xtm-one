@@ -16,11 +16,10 @@ A row lives as long as the integration's received messages
 import uuid
 from datetime import UTC, datetime
 
+from app.core.database import Base
 from sqlalchemy import DateTime, ForeignKey, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
 
 
 class WhatsAppPollTally(Base):

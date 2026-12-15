@@ -9,9 +9,8 @@ list change, an unset or a take still marks the entry active.
 import uuid
 from types import SimpleNamespace
 
-import pytest
-
 import app.services.shared_state as shared_state_service
+import pytest
 from app.services.builtin_tools import build_shared_state_tools
 from tests.test_shared_state_list_ops import _call
 

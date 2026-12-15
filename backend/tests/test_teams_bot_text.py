@@ -9,7 +9,6 @@ never when a card of its own shows it.
 from __future__ import annotations
 
 import pytest
-
 from app.channels.base import OutboundMessage, resolve_channel_images
 from app.channels.teams import TeamsChannel
 from app.services.teams_format import teams_bot_text_fields

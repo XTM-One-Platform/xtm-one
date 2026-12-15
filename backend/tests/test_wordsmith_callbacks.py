@@ -14,11 +14,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
-from fastapi import HTTPException
-
 from app.integrations.providers import wordsmith
 from app.integrations.providers.wordsmith import build_tools
 from app.services import wordsmith_webhooks as ws
+from fastapi import HTTPException
 
 INTEGRATION = "11111111-2222-3333-4444-555555555555"
 SECRET = "whsec_callback_test_secret"

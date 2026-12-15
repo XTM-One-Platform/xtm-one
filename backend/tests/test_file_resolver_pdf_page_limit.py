@@ -9,12 +9,8 @@ import sys
 from types import SimpleNamespace
 
 from app.llm.base import FileRef
-from app.llm.file_resolver import (
-    PROVIDER_PDF_PAGE_LIMITS,
-    FallbackText,
-    NativeFile,
-    resolve_file,
-)
+from app.llm.file_resolver import (PROVIDER_PDF_PAGE_LIMITS, FallbackText,
+                                   NativeFile, resolve_file)
 from app.llm.router import FailoverLLMProvider
 
 _PDF_BYTES = b"%PDF-1.4 fake"
@@ -25,14 +21,9 @@ def _install_fake_pypdf(monkeypatch, page_count: int) -> None:
 
     class _FakePdfReader:
         def __init__(self, _stream):
-            self.pages = [
-                SimpleNamespace(extract_text=lambda: "some extracted page text")
-                for _ in range(page_count)
-            ]
+            self.pages = [SimpleNamespace(extract_text=lambda: "some extracted page text") for _ in range(page_count)]
 
-    monkeypatch.setitem(
-        sys.modules, "pypdf", SimpleNamespace(PdfReader=_FakePdfReader)
-    )
+    monkeypatch.setitem(sys.modules, "pypdf", SimpleNamespace(PdfReader=_FakePdfReader))
 
 
 def _pdf_ref() -> FileRef:
@@ -75,9 +66,7 @@ async def test_unparseable_pdf_stays_native(monkeypatch):
         def __init__(self, _stream):
             raise ValueError("corrupt xref table")
 
-    monkeypatch.setitem(
-        sys.modules, "pypdf", SimpleNamespace(PdfReader=_BrokenPdfReader)
-    )
+    monkeypatch.setitem(sys.modules, "pypdf", SimpleNamespace(PdfReader=_BrokenPdfReader))
 
     resolved = await resolve_file(_pdf_ref(), "anthropic")
 

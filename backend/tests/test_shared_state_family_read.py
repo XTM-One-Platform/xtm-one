@@ -11,9 +11,8 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-import pytest
-
 import app.services.builtin_tools as builtin_tools_module
+import pytest
 from app.tools.base import ToolCall
 
 

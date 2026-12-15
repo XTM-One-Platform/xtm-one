@@ -12,12 +12,12 @@ import anthropic
 import httpx
 import openai
 import pytest
-from google.genai import errors as genai_errors
-
 from app.api.v1.chat import _friendly_error_message
 from app.llm.base import BaseLLMProvider, ChatMessage, FileRef
-from app.llm.router import AllProvidersFailedError, FailoverLLMProvider, input_rejection
+from app.llm.router import (AllProvidersFailedError, FailoverLLMProvider,
+                            input_rejection)
 from app.services.failure_causes import FailureCause, classify_run_failure
+from google.genai import errors as genai_errors
 
 _IMAGE_TOO_LARGE = "At least one of the image dimensions exceed max allowed size: 8000 pixels"
 

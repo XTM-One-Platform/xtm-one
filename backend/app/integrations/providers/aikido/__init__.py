@@ -24,15 +24,9 @@ from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._client import (
-    DEFAULT_REGION,
-    PROVIDER,
-    REGIONS,
-    AikidoClient,
-    build_aikido_token,
-    parse_aikido_token,
-    token_from_config,
-)
+from ._client import (DEFAULT_REGION, PROVIDER, REGIONS, AikidoClient,
+                      build_aikido_token, parse_aikido_token,
+                      token_from_config)
 from ._tools import build_operation_tools, operations
 from .webhooks import EVENT_TYPES, SIGNATURE_HEADER, verify_signature
 

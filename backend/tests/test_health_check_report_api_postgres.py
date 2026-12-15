@@ -27,22 +27,24 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import app.models  # noqa: F401 - registers every table on Base.metadata
 import httpx
 import pytest
-from fastapi import FastAPI
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-
-import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.api import deps
 from app.api.v1 import platform_health_cycles
 from app.core.config import settings
 from app.core.database import get_db
 from app.models.health import HealthCycle
-from app.models.health_check import STATUS_OPEN, STATUS_RESOLVED, HealthCheckFinding
+from app.models.health_check import (STATUS_OPEN, STATUS_RESOLVED,
+                                     HealthCheckFinding)
 from app.models.health_module_analyst import HealthModuleCheckReport
-from app.services.health.check_reports import agentic_check_id, apply_verdicts, clean_checks, counts
+from app.services.health.check_reports import (agentic_check_id,
+                                               apply_verdicts, clean_checks,
+                                               counts)
 from app.services.health.digest import build_digest
 from app.services.health.engine import finding_key
+from fastapi import FastAPI
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from tests.health_support import health_database, make_user
 
 pytestmark = pytest.mark.integration

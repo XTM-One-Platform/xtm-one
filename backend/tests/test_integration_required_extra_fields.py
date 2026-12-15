@@ -13,17 +13,13 @@ import json
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
-
 from app.api.v1 import integrations as integrations_api
 from app.api.v1.integration_catalog import (
-    PROVIDER_CATALOG,
-    missing_required_extra_fields,
-    missing_required_extra_fields_message,
-    newly_missing_required_extra_fields,
-)
+    PROVIDER_CATALOG, missing_required_extra_fields,
+    missing_required_extra_fields_message, newly_missing_required_extra_fields)
 from app.api.v1.integrations import required_extra_refusal
 from app.core.security import encrypt_value
+from fastapi import HTTPException
 
 GATEWAY = {"backend": "linked_device_gateway", "gateway_vendor": "whapi", "base_url": "https://gate.test"}
 CLOUD = {"backend": "meta_cloud_api", "phone_number_id": "123456"}

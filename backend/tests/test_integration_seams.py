@@ -6,18 +6,13 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-
-from app.integrations.lifecycle import (
-    dispatch_on_connect,
-    dispatch_on_disconnect,
-    register_lifecycle,
-)
-from app.integrations.node_registry import (
-    get_registered_node_kind,
-    node_kind_required_provider,
-    register_node_kind,
-    registered_node_kinds,
-)
+from app.integrations.lifecycle import (dispatch_on_connect,
+                                        dispatch_on_disconnect,
+                                        register_lifecycle)
+from app.integrations.node_registry import (get_registered_node_kind,
+                                            node_kind_required_provider,
+                                            register_node_kind,
+                                            registered_node_kinds)
 
 
 def _demo_kind(kind: str) -> dict:

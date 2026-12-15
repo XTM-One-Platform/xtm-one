@@ -19,7 +19,8 @@ of passes. Averaged less the spread penalty, a pass/fail value would read
 consistency it claims to measure.
 """
 
-from app.evaluation_metrics.core.contracts import POOLED_DENOMINATOR, POOLED_NUMERATOR
+from app.evaluation_metrics.core.contracts import (POOLED_DENOMINATOR,
+                                                   POOLED_NUMERATOR)
 
 
 def pass_fail_counts(passed: bool) -> dict[str, int]:

@@ -28,13 +28,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
-
 from app.api.v1 import webhooks
-from app.api.v1.webhooks import (
-    _AssignmentMatcher,
-    _match_provider_assignments,
-    _ProviderRouting,
-)
+from app.api.v1.webhooks import (_AssignmentMatcher,
+                                 _match_provider_assignments, _ProviderRouting)
 from app.core.security import encrypt_value
 
 
@@ -459,11 +455,7 @@ def _fresh_row(wf_id, agent_id, trigger_type="integration_event", trigger_config
         name="On issue closed",
         enabled=True,
         trigger_type=trigger_type,
-        trigger_config=(
-            {"provider": "github", "event": "issues"}
-            if trigger_config is None
-            else trigger_config
-        ),
+        trigger_config=({"provider": "github", "event": "issues"} if trigger_config is None else trigger_config),
     )
 
 
@@ -500,9 +492,7 @@ async def test_matching_delivery_triggers_with_fresh_rows():
         ),
     )
 
-    session = _FakeMatchSession(
-        [agent], [wf], [_integration_row(integration_id, owner_id)]
-    )
+    session = _FakeMatchSession([agent], [wf], [_integration_row(integration_id, owner_id)])
     trigger_mock = AsyncMock(return_value="run-123")
     p1, p2, p3 = _patch_dedup()
     with (
@@ -721,8 +711,7 @@ def test_loader_uses_single_in_query_for_assignments():
     # Count actual awaited execute calls (comments/strings can't skew it).
     assert "Integration.id.in_(" in scoping
     assert len(re.findall(r"await db\.execute\(", loader + scoping + bound)) == 4, (
-        "loader must issue exactly 4 queries: OAuthDefault, agents, "
-        "assignments IN, candidate integrations IN"
+        "loader must issue exactly 4 queries: OAuthDefault, agents, assignments IN, candidate integrations IN"
     )
     # Plus, only when an agent is bound to an integration its owner does not
     # own, the owners' current visibility of it: two queries per batch of

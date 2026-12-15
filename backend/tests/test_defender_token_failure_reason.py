@@ -10,7 +10,6 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.api.v1 import integration_testing as it
 from app.integrations import entra_token_errors as ete
 from app.integrations.granted_scopes import missing_tool_scopes

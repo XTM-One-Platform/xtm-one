@@ -9,10 +9,7 @@ from app.integrations.http import format_entity_list
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 from . import _common
-from ._common import (
-    _empty,
-    _full_name,
-)
+from ._common import _empty, _full_name
 
 #: ``GET /events`` (EventsPublicV2Controller_listEvents) answers only ``userId``
 #: and ``connectionId`` unless the related objects are expanded; ``metadata``

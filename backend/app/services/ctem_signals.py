@@ -25,12 +25,12 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
+from app.models.ctem_signal import (INTAKES, LENSES, SIGNAL_STATES,
+                                    SUBJECT_KINDS, TRIGGER_PATHS, CtemSignal)
 from sqlalchemy import String, and_, case, cast, exists, func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
-
-from app.models.ctem_signal import INTAKES, LENSES, SIGNAL_STATES, SUBJECT_KINDS, TRIGGER_PATHS, CtemSignal
 
 #: Largest page one list answers.
 MAX_PAGE = 200
@@ -473,7 +473,8 @@ def normalize(inp: SignalInput) -> SignalInput:
     ref = _clean(inp.subject_ref, 300)
     if not ref:
         raise SignalError("subject_ref is required (hostname, IP, URL, CPE, CVE id, account, organization...)")
-    from app.services.ctem_signal_sources import signal_provider_named_as_inventory_gap
+    from app.services.ctem_signal_sources import \
+        signal_provider_named_as_inventory_gap
 
     named = signal_provider_named_as_inventory_gap(inp.trigger_path, ref)
     if named:
@@ -2113,7 +2114,9 @@ def path_catalog(
     (:func:`silent_reason`, #2642), read with its own evaluation in *evaluations*.
     """
     from app.services.ctem_signal_listeners import paths_with_listener
-    from app.services.ctem_signal_sources import PATH_CAPABILITIES, PATH_DESCRIPTIONS, path_sources, path_status
+    from app.services.ctem_signal_sources import (PATH_CAPABILITIES,
+                                                  PATH_DESCRIPTIONS,
+                                                  path_sources, path_status)
 
     listened = paths_with_listener()
     out: list[dict[str, Any]] = []

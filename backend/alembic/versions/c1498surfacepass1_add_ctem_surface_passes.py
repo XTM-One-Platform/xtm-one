@@ -15,10 +15,9 @@ Create Date: 2026-11-23 11:50:00.000000
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-from sqlalchemy.dialects import postgresql
-
 from alembic import op
 from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
+from sqlalchemy.dialects import postgresql
 
 revision: str = "c1498surfacepass1"
 # NOT a constant: must always be main's CURRENT head, re-pointed whenever main

@@ -26,14 +26,11 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
-
-from app.services.token_refresh import (
-    _TRANSIENT_FAIL_COOLDOWN,
-    _do_refresh_integration,
-    format_refresh_error,
-    is_terminal_refresh_failure,
-    refresh_expiring_tokens,
-)
+from app.services.token_refresh import (_TRANSIENT_FAIL_COOLDOWN,
+                                        _do_refresh_integration,
+                                        format_refresh_error,
+                                        is_terminal_refresh_failure,
+                                        refresh_expiring_tokens)
 
 
 @pytest.fixture(autouse=True)
@@ -94,9 +91,7 @@ def test_format_refresh_error_handles_bare_timeout():
 
 
 def test_invalid_grant_400_json_is_terminal():
-    body = json.dumps(
-        {"error": "invalid_grant", "error_description": "Invalid refresh token"}
-    )
+    body = json.dumps({"error": "invalid_grant", "error_description": "Invalid refresh token"})
     assert is_terminal_refresh_failure(400, body) is True
 
 
@@ -141,9 +136,7 @@ def test_atlassian_unauthorized_client_invalid_refresh_token_is_terminal():
 
 
 def test_other_400_errors_are_not_terminal():
-    body = json.dumps(
-        {"error": "invalid_client", "error_description": "bad client secret"}
-    )
+    body = json.dumps({"error": "invalid_client", "error_description": "bad client secret"})
     assert is_terminal_refresh_failure(400, body) is False
     assert is_terminal_refresh_failure(401, body) is False
     assert is_terminal_refresh_failure(400, "") is False
@@ -197,15 +190,11 @@ def _http_returning(status_code: int, payload: dict) -> AsyncMock:
 
 async def test_terminal_invalid_grant_marks_reauthorize():
     integration = _make_integration()
-    http = _http_returning(
-        400, {"error": "invalid_grant", "error_description": "Invalid refresh token"}
-    )
+    http = _http_returning(400, {"error": "invalid_grant", "error_description": "Invalid refresh token"})
     fake_redis = AsyncMock()
 
     with (
-        patch(
-            "app.services.token_refresh.decrypt_value", side_effect=lambda v: v
-        ),
+        patch("app.services.token_refresh.decrypt_value", side_effect=lambda v: v),
         patch(
             "app.services.token_refresh.redis_client",
             new=AsyncMock(return_value=fake_redis),
@@ -227,17 +216,14 @@ async def test_terminal_aadsts_revoked_grant_marks_reauthorize():
         {
             "error": "invalid_grant",
             "error_description": (
-                "AADSTS50173: The provided grant has expired due to it being "
-                "revoked, a fresh auth token is needed."
+                "AADSTS50173: The provided grant has expired due to it being revoked, a fresh auth token is needed."
             ),
         },
     )
     fake_redis = AsyncMock()
 
     with (
-        patch(
-            "app.services.token_refresh.decrypt_value", side_effect=lambda v: v
-        ),
+        patch("app.services.token_refresh.decrypt_value", side_effect=lambda v: v),
         patch(
             "app.services.token_refresh.redis_client",
             new=AsyncMock(return_value=fake_redis),
@@ -261,9 +247,7 @@ async def test_terminal_unauthorized_client_marks_reauthorize():
     fake_redis = AsyncMock()
 
     with (
-        patch(
-            "app.services.token_refresh.decrypt_value", side_effect=lambda v: v
-        ),
+        patch("app.services.token_refresh.decrypt_value", side_effect=lambda v: v),
         patch(
             "app.services.token_refresh.redis_client",
             new=AsyncMock(return_value=fake_redis),
@@ -291,9 +275,7 @@ async def test_terminal_marker_past_log_truncation_is_still_detected():
     fake_redis = AsyncMock()
 
     with (
-        patch(
-            "app.services.token_refresh.decrypt_value", side_effect=lambda v: v
-        ),
+        patch("app.services.token_refresh.decrypt_value", side_effect=lambda v: v),
         patch(
             "app.services.token_refresh.redis_client",
             new=AsyncMock(return_value=fake_redis),
@@ -333,9 +315,7 @@ async def test_non_terminal_http_error_keeps_error_status_with_cooldown():
     fake_redis = AsyncMock()
 
     with (
-        patch(
-            "app.services.token_refresh.decrypt_value", side_effect=lambda v: v
-        ),
+        patch("app.services.token_refresh.decrypt_value", side_effect=lambda v: v),
         patch(
             "app.services.token_refresh.redis_client",
             new=AsyncMock(return_value=fake_redis),
@@ -363,9 +343,7 @@ async def test_generic_exception_logs_class_name_and_sets_cooldown(caplog):
 
     with (
         caplog.at_level(logging.WARNING, logger="app.services.token_refresh"),
-        patch(
-            "app.services.token_refresh.decrypt_value", side_effect=lambda v: v
-        ),
+        patch("app.services.token_refresh.decrypt_value", side_effect=lambda v: v),
         patch(
             "app.services.token_refresh.redis_client",
             new=AsyncMock(return_value=fake_redis),
@@ -376,16 +354,11 @@ async def test_generic_exception_logs_class_name_and_sets_cooldown(caplog):
     assert ok is False
     assert integration.status == "error"
 
-    matching = [
-        r
-        for r in caplog.records
-        if "Failed to refresh token" in r.getMessage() and r.levelname == "WARNING"
-    ]
+    matching = [r for r in caplog.records if "Failed to refresh token" in r.getMessage() and r.levelname == "WARNING"]
     assert matching, f"expected a refresh-failure warning, got: {caplog.records!r}"
     for record in matching:
         assert "ConnectTimeout" in record.getMessage(), (
-            "the warning must include the exception class name when str(e) "
-            f"is empty, got: {record.getMessage()!r}"
+            f"the warning must include the exception class name when str(e) is empty, got: {record.getMessage()!r}"
         )
         assert record.exc_info, "warning must carry exc_info for the traceback"
 
@@ -488,9 +461,7 @@ async def test_mcp_refresh_failure_sets_transient_cooldown(caplog):
 
     with (
         caplog.at_level(logging.WARNING, logger="app.services.token_refresh"),
-        patch(
-            "app.services.token_refresh.decrypt_value", side_effect=lambda v: v
-        ),
+        patch("app.services.token_refresh.decrypt_value", side_effect=lambda v: v),
         patch(
             "app.services.token_refresh.redis_client",
             new=AsyncMock(return_value=fake_redis),
@@ -503,13 +474,10 @@ async def test_mcp_refresh_failure_sets_transient_cooldown(caplog):
     fake_redis.set.assert_awaited_once()
     args, kwargs = fake_redis.set.await_args
     assert args[0] == f"token_refresh_cooldown:mcp:{srv.id}", (
-        "MCP cooldown keys must use the distinct 'mcp:' prefix to avoid "
-        "colliding with integration cooldown keys"
+        "MCP cooldown keys must use the distinct 'mcp:' prefix to avoid colliding with integration cooldown keys"
     )
     assert kwargs.get("ex") == _TRANSIENT_FAIL_COOLDOWN
-    matching = [
-        r for r in caplog.records if "Failed to refresh token" in r.getMessage()
-    ]
+    matching = [r for r in caplog.records if "Failed to refresh token" in r.getMessage()]
     assert matching
     for record in matching:
         assert "ConnectTimeout" in record.getMessage()
@@ -532,9 +500,7 @@ async def test_mcp_refresh_terminal_invalid_grant_sets_long_cooldown():
     fake_redis.get = AsyncMock(return_value=None)
 
     with (
-        patch(
-            "app.services.token_refresh.decrypt_value", side_effect=lambda v: v
-        ),
+        patch("app.services.token_refresh.decrypt_value", side_effect=lambda v: v),
         patch(
             "app.services.token_refresh.redis_client",
             new=AsyncMock(return_value=fake_redis),
@@ -593,17 +559,11 @@ async def test_successful_refresh_without_expires_in_stamps_synthetic_ttl():
     from app.integrations.oauth import UNKNOWN_EXPIRY_TTL_SECONDS
 
     integration = _make_integration(token_expires_at=None)
-    http = _http_returning(
-        200, {"access_token": "new-at", "refresh_token": "new-rt"}
-    )
+    http = _http_returning(200, {"access_token": "new-at", "refresh_token": "new-rt"})
 
     with (
-        patch(
-            "app.services.token_refresh.decrypt_value", side_effect=lambda v: v
-        ),
-        patch(
-            "app.services.token_refresh.encrypt_value", side_effect=lambda v: v
-        ),
+        patch("app.services.token_refresh.decrypt_value", side_effect=lambda v: v),
+        patch("app.services.token_refresh.encrypt_value", side_effect=lambda v: v),
     ):
         ok = await _do_refresh_integration(integration, http)
 
@@ -612,6 +572,6 @@ async def test_successful_refresh_without_expires_in_stamps_synthetic_ttl():
     assert integration.refresh_token_enc == "new-rt"
     assert integration.token_expires_at is not None
     delta = integration.token_expires_at - datetime.now(UTC)
-    assert timedelta(seconds=UNKNOWN_EXPIRY_TTL_SECONDS - 15) <= delta <= timedelta(
-        seconds=UNKNOWN_EXPIRY_TTL_SECONDS + 5
+    assert (
+        timedelta(seconds=UNKNOWN_EXPIRY_TTL_SECONDS - 15) <= delta <= timedelta(seconds=UNKNOWN_EXPIRY_TTL_SECONDS + 5)
     )

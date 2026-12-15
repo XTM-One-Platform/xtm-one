@@ -14,8 +14,11 @@ from __future__ import annotations
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 from ._common import _BASE_URL, _PROVIDER, MicrosoftContext
-from ._teams import _channel_url, _team_url, _teams_segment, _validate_teams_channel_ids, _validate_teams_team_id
-from .teams_chat_members import _FALSE_WORDS, _format_chat_members, _member_label, _member_matches, _parse_member_refs
+from ._teams import (_channel_url, _team_url, _teams_segment,
+                     _validate_teams_channel_ids, _validate_teams_team_id)
+from .teams_chat_members import (_FALSE_WORDS, _format_chat_members,
+                                 _member_label, _member_matches,
+                                 _parse_member_refs)
 
 #: The delegated Graph permissions the write tools need, named on a denial.
 TEAM_MEMBER_PERMISSION = "TeamMember.ReadWrite.All"

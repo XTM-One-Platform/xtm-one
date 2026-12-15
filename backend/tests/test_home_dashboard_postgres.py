@@ -16,12 +16,9 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import app.models  # noqa: F401 - registers every table on Base.metadata
 import httpx
 import pytest
-from fastapi import Depends, FastAPI
-from sqlalchemy.ext.asyncio import AsyncSession
-
-import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.api import deps
 from app.api.v1 import auth, custom_dashboards, settings
 from app.core.database import get_db
@@ -29,6 +26,8 @@ from app.models.audit_log import AuditLog
 from app.models.custom_dashboard import CustomDashboard
 from app.models.user import User
 from app.services.custom_dashboard_spec import validate_spec
+from fastapi import Depends, FastAPI
+from sqlalchemy.ext.asyncio import AsyncSession
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 # Every dashboard route is behind DASHBOARD_STUDIO: on for the module.
@@ -105,7 +104,9 @@ async def test_the_owner_chooses_their_dashboard_and_clears_it() -> None:
             from sqlalchemy import select
 
             details = (
-                (await db.execute(select(AuditLog.details).where(AuditLog.entity_type == "preferences"))).scalars().all()
+                (await db.execute(select(AuditLog.details).where(AuditLog.entity_type == "preferences")))
+                .scalars()
+                .all()
             )
             assert [d.get("home_dashboard_id", "absent") for d in details] == [str(dashboard_id), "absent", None]
 

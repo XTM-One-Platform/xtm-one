@@ -23,33 +23,31 @@ from types import SimpleNamespace
 
 import jwt
 import pytest
+from app.core.config import settings
+from app.core.security import (JWT_CLOCK_SKEW_LEEWAY, create_access_token,
+                               is_confined_token)
+from app.services import pptx_writer
+from app.services.presentation_export import (CANVAS_SIZES,
+                                              EXPORT_CONTENT_TYPES,
+                                              EXPORT_EXTENSIONS,
+                                              EXPORT_FORMATS,
+                                              PDF_PAGE_SIZES_IN,
+                                              PDF_PRINT_SCALE,
+                                              PDF_PRINT_SCALES,
+                                              RENDER_TOKEN_SCOPE,
+                                              RENDER_TOKEN_TTL,
+                                              RenderTokenError,
+                                              decode_render_token,
+                                              export_filename,
+                                              mint_render_token,
+                                              referenced_file_ids,
+                                              render_base_url,
+                                              static_render_url)
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pptx import Presentation as PptxPresentation
 from pptx.enum.text import PP_ALIGN
 from pptx.util import Emu
-
-from app.core.config import settings
-from app.core.security import JWT_CLOCK_SKEW_LEEWAY, create_access_token, is_confined_token
-from app.services import pptx_writer
-from app.services.presentation_export import (
-    CANVAS_SIZES,
-    EXPORT_CONTENT_TYPES,
-    EXPORT_EXTENSIONS,
-    EXPORT_FORMATS,
-    PDF_PAGE_SIZES_IN,
-    PDF_PRINT_SCALE,
-    PDF_PRINT_SCALES,
-    RENDER_TOKEN_SCOPE,
-    RENDER_TOKEN_TTL,
-    RenderTokenError,
-    decode_render_token,
-    export_filename,
-    mint_render_token,
-    referenced_file_ids,
-    render_base_url,
-    static_render_url,
-)
 from tests.jwt_clock import freeze_pyjwt_clock
 
 # ── Fixtures ─────────────────────────────────────────────────────────────────
@@ -390,16 +388,22 @@ def test_both_powerpoint_variants_play_the_deck_transition_with_the_notes(transi
     editable alike - the closest base PresentationML transition, at reveal's
     pace, on every slide, placed where the schema wants it (after
     ``clrMapOvr``) - and the speaker notes ride along, markup stripped."""
-    from pptx.oxml.ns import qn
-
     from app.services.presentation_spec import PRESENTATION_TRANSITIONS
+    from pptx.oxml.ns import qn
 
     assert set(pptx_writer._PPTX_TRANSITIONS) == set(PRESENTATION_TRANSITIONS)
     notes = ["Land the **42%**.", None]
-    measured = [{"index": n, "w": 1920, "h": 1080, "background": {"r": 10, "g": 10, "b": 10, "a": 1}, "items": []} for n in (0, 1)]
+    measured = [
+        {"index": n, "w": 1920, "h": 1080, "background": {"r": 10, "g": 10, "b": 10, "a": 1}, "items": []}
+        for n in (0, 1)
+    ]
     variants = {
-        "image": pptx_writer.build_image_pptx([_png(), _png()], aspect_ratio="16:9", notes=notes, transition=transition),
-        "native": pptx_writer.build_native_pptx(measured, captures={}, aspect_ratio="16:9", notes=notes, transition=transition),
+        "image": pptx_writer.build_image_pptx(
+            [_png(), _png()], aspect_ratio="16:9", notes=notes, transition=transition
+        ),
+        "native": pptx_writer.build_native_pptx(
+            measured, captures={}, aspect_ratio="16:9", notes=notes, transition=transition
+        ),
     }
     for variant, data in variants.items():
         prs = PptxPresentation(io.BytesIO(data))
@@ -737,7 +741,14 @@ def test_native_pptx_widens_wrapped_boxes_without_moving_their_anchor():
     and the slack is added on the side the text is NOT anchored to: a
     left-aligned box grows right, a right-aligned one grows left, a centred one
     grows both ways - so nothing visibly drifts."""
-    run = {"text": "Community forum; 24x7 with Enterprise", "font": "IBM Plex Sans", "size": 32, "weight": 400, "italic": False, "color": {"r": 0, "g": 0, "b": 0, "a": 1}}
+    run = {
+        "text": "Community forum; 24x7 with Enterprise",
+        "font": "IBM Plex Sans",
+        "size": 32,
+        "weight": 400,
+        "italic": False,
+        "color": {"r": 0, "g": 0, "b": 0, "a": 1},
+    }
     x, w, lh = 500, 400, 40
     items = [_text_item([run], x=x, w=w, h=90, lineHeight=lh, align=align) for align in ("left", "right", "center")]
     items.append(_text_item([run], x=x, w=w, h=44, lineHeight=lh, align="right"))  # single line
@@ -746,7 +757,9 @@ def test_native_pptx_widens_wrapped_boxes_without_moving_their_anchor():
     left, right, center, single = list(PptxPresentation(io.BytesIO(data)).slides[0].shapes)
     slack = w * pptx_writer._WRAP_SLACK_RATIO
     assert left.left == pytest.approx(x * emu, abs=emu) and left.width == pytest.approx((w + slack) * emu, abs=emu)
-    assert right.left == pytest.approx((x - slack) * emu, abs=emu) and right.left + right.width == pytest.approx((x + w) * emu, abs=2 * emu)
+    assert right.left == pytest.approx((x - slack) * emu, abs=emu) and right.left + right.width == pytest.approx(
+        (x + w) * emu, abs=2 * emu
+    )
     assert center.left + center.width / 2 == pytest.approx((x + w / 2) * emu, abs=2 * emu)
     # A single line only needs a hair, anchored the same way.
     assert single.width == pytest.approx((w + 6) * emu, abs=emu)
@@ -764,7 +777,14 @@ def test_native_pptx_keeps_a_fill_blocks_rows_where_the_render_spread_them():
 
     from app.services.presentation_export import EXTRACT_PRIMITIVES_JS
 
-    run = {"text": "Detect", "font": "IBM Plex Sans", "size": 32, "weight": 500, "italic": False, "color": {"r": 0, "g": 0, "b": 0, "a": 1}}
+    run = {
+        "text": "Detect",
+        "font": "IBM Plex Sans",
+        "size": 32,
+        "weight": 500,
+        "italic": False,
+        "color": {"r": 0, "g": 0, "b": 0, "a": 1},
+    }
     emu = pptx_writer.SLIDE_SIZES_EMU["16:9"][0] / 1920
     # Six rows of 60px in a block that runs from y=240 to y=1020 (780px).
     stacked_tops = [240 + index * 76 for index in range(6)]  # 60px rows, the 16px gap
@@ -1136,7 +1156,10 @@ def test_a_donuts_values_keep_their_leaders_outside_and_their_ink_inside():
     from pptx.dml.color import RGBColor
     from pptx.shapes.connector import Connector
 
-    leaders = [{"x1": 900, "y1": 600, "x2": 914, "y2": 614, "w": 2}, {"x1": 700, "y1": 500, "x2": 686, "y2": 486, "w": 2}]
+    leaders = [
+        {"x1": 900, "y1": 600, "x2": 914, "y2": 614, "w": 2},
+        {"x1": 700, "y1": 500, "x2": 686, "y2": 486, "w": 2},
+    ]
     labels = [_slice_label(index, text) for index, text in enumerate(_QUARTER_TEXTS[:2])]
     outside = _build([_chart_item("donut", labels=labels, slice_leaders=leaders, values_placement="outside")])
     connectors = [shape for shape in outside.shapes if isinstance(shape, Connector)]
@@ -1148,7 +1171,9 @@ def test_a_donuts_values_keep_their_leaders_outside_and_their_ink_inside():
     )
     assert [shape.text_frame.text for shape in outside.shapes if shape.has_text_frame] == _QUARTER_TEXTS[:2]
 
-    inside = _build([_chart_item("donut", labels=[_slice_label(1, "\u20ac22M", role="segment")], values_placement="inside")])
+    inside = _build(
+        [_chart_item("donut", labels=[_slice_label(1, "\u20ac22M", role="segment")], values_placement="inside")]
+    )
     (text,) = [shape for shape in inside.shapes if shape.has_text_frame]
     assert text.text_frame.text == "\u20ac22M"
     run = text.text_frame.paragraphs[0].runs[0]
@@ -1300,15 +1325,47 @@ def test_a_horizontal_stacks_totals_are_pinned_at_the_bar_end_inside_the_frame()
     # The canvas (the frame) spans x 120..1800; the plot ends at 1733 and each
     # total starts LABEL_OFFSET past it, its 60.7px run ending 2.7px inside.
     totals = [
-        {"text": "100%", "x": 1739, "y": 330 + row * 140, "w": 60.7, "h": 20, "role": "total", "series": 2, "category": row, "anchor": "start"}
+        {
+            "text": "100%",
+            "x": 1739,
+            "y": 330 + row * 140,
+            "w": 60.7,
+            "h": 20,
+            "role": "total",
+            "series": 2,
+            "category": row,
+            "anchor": "start",
+        }
         for row in range(4)
     ]
     # One value written back toward the axis (a negative bar's), and one centred.
     others = [
-        {"text": "-5%", "x": 300, "y": 900, "w": 40, "h": 20, "role": "value", "series": 0, "category": 0, "anchor": "end"},
-        {"text": "50%", "x": 900, "y": 900, "w": 50, "h": 20, "role": "value", "series": 0, "category": 1, "anchor": "middle"},
+        {
+            "text": "-5%",
+            "x": 300,
+            "y": 900,
+            "w": 40,
+            "h": 20,
+            "role": "value",
+            "series": 0,
+            "category": 0,
+            "anchor": "end",
+        },
+        {
+            "text": "50%",
+            "x": 900,
+            "y": 900,
+            "w": 50,
+            "h": 20,
+            "role": "value",
+            "series": 0,
+            "category": 1,
+            "anchor": "middle",
+        },
     ]
-    item = _chart_item("stacked_bar", chart=share, labels=totals + others, inner={"x": 300, "y": 320, "w": 1433, "h": 560})
+    item = _chart_item(
+        "stacked_bar", chart=share, labels=totals + others, inner={"x": 300, "y": 320, "w": 1433, "h": 560}
+    )
     item["axis"] = {"min": 0, "max": 100, "step": 25}
     slide = _build([item])
     frame = _the_chart(slide)
@@ -1415,7 +1472,9 @@ def test_values_the_page_did_not_measure_take_the_size_their_chart_names_convert
     assert plain.plots[0].data_labels.font.size.pt == pytest.approx(round(22 * 0.8 * pt_per_px, 1))
     # A stack's segments without a measured size follow the values' size too.
     stack = _chart_item("stacked_bar", style=style, chart={"label_size": "md", "value_label_size": 16})
-    stack["labels"] = [{"text": "\u20ac11.2M", "x": 300, "y": 700, "w": 70, "h": 20, "role": "segment", "series": 0, "category": 0}]
+    stack["labels"] = [
+        {"text": "\u20ac11.2M", "x": 300, "y": 700, "w": 70, "h": 20, "role": "segment", "series": 0, "category": 0}
+    ]
     first = _the_chart(_build([stack])).chart.plots[0].series[0]
     assert first.data_labels.font.size.pt == pytest.approx(round(16 * 0.8 * pt_per_px, 1))
 
@@ -1433,7 +1492,17 @@ def test_a_stack_labels_the_segments_the_viewer_wrote_inside_and_places_its_tota
         {"text": "\u20ac11.2M", "x": 300, "y": 700, "w": 70, "h": 20, "role": "segment", "series": 0, "category": 0},
         {"text": "\u20ac22.4M", "x": 700, "y": 690, "w": 70, "h": 20, "role": "segment", "series": 0, "category": 1},
         {"text": "\u20ac9.4M", "x": 700, "y": 520, "w": 60, "h": 20, "role": "segment", "series": 1, "category": 1},
-        {"text": "\u20ac26.3M", "x": 310, "y": 330, "w": 28, "h": 80, "role": "total", "series": 1, "category": 0, "rotate": True},
+        {
+            "text": "\u20ac26.3M",
+            "x": 310,
+            "y": 330,
+            "w": 28,
+            "h": 80,
+            "role": "total",
+            "series": 1,
+            "category": 0,
+            "rotate": True,
+        },
     ]
     item = _chart_item("stacked_bar", labels=labels, label_size=22, segment_size=16)
     slide = _build([item])
@@ -1499,8 +1568,28 @@ def test_a_segment_value_is_inked_from_its_segment_as_the_viewer_inks_it():
 #: value the viewer wrote past the stack, over the total, and its leader's legs.
 _PAST_THE_STACK_LABELS = [
     {"text": "\u20ac11.2M", "x": 300, "y": 700, "w": 70, "h": 20, "role": "segment", "series": 0, "category": 0},
-    {"text": "\u20ac48.2M", "x": 300, "y": 330, "w": 90, "h": 28, "role": "total", "series": 1, "category": 0, "anchor": "middle"},
-    {"text": "\u20ac612k", "x": 319, "y": 296, "w": 52, "h": 18, "role": "annotation", "series": 1, "category": 0, "anchor": "middle"},
+    {
+        "text": "\u20ac48.2M",
+        "x": 300,
+        "y": 330,
+        "w": 90,
+        "h": 28,
+        "role": "total",
+        "series": 1,
+        "category": 0,
+        "anchor": "middle",
+    },
+    {
+        "text": "\u20ac612k",
+        "x": 319,
+        "y": 296,
+        "w": 52,
+        "h": 18,
+        "role": "annotation",
+        "series": 1,
+        "category": 0,
+        "anchor": "middle",
+    },
 ]
 _PAST_THE_STACK_LEADER = [
     {"x": 380, "y": 359, "w": 8, "h": 2, "series": 1},
@@ -1538,7 +1627,9 @@ def test_a_thin_segment_value_past_its_stack_is_the_viewers_text_in_its_series_c
     assert total.font.size.pt == pytest.approx(round(22 * pt_per_px, 1))
     assert total.font.color.rgb == pptx_writer._rgb((255, 255, 255))
     # Where the viewer wrote it: centred on the measured box.
-    assert boxes["\u20ac612k"].left + boxes["\u20ac612k"].width / 2 == pytest.approx((319 + 26) * emu_per_px, abs=emu_per_px)
+    assert boxes["\u20ac612k"].left + boxes["\u20ac612k"].width / 2 == pytest.approx(
+        (319 + 26) * emu_per_px, abs=emu_per_px
+    )
     legs = [shape for shape in slide.shapes if isinstance(shape, Connector)]
     assert len(legs) == 3
     for leg in legs:
@@ -1726,9 +1817,8 @@ def test_a_gauge_is_pasted_as_a_picture_and_said_so_in_the_log():
     the kind (and the extractor's reason): the capture is placed as a picture
     and the export log tells the person which slide and why. An untagged
     picture (an icon) says nothing."""
-    from pptx.enum.shapes import MSO_SHAPE_TYPE
-
     from app.services.chart_export import TWO_AXIS_BARS_REASON, picture_note
+    from pptx.enum.shapes import MSO_SHAPE_TYPE
 
     log: list[str] = []
     slide = _build(
@@ -1775,18 +1865,24 @@ def test_a_map_is_pasted_as_a_picture_its_title_legend_and_caption_written_as_te
     and walks its title, its ramp legend and its caption as it walks any text:
     the writer places the picture, writes the text as editable runs, and the
     log says which slide holds a map picture."""
-    from pptx.enum.shapes import MSO_SHAPE_TYPE
-
     from app.services.chart_export import NATIVE_CHART_KINDS, picture_note
     from app.services.presentation_export import NATIVE_PPTX_IMAGE_SCALE
+    from pptx.enum.shapes import MSO_SHAPE_TYPE
 
     assert "map" not in NATIVE_CHART_KINDS and NATIVE_PPTX_IMAGE_SCALE == 2
     ink = {"r": 236, "g": 238, "b": 242, "a": 1}
 
     def run(text: str, size: int) -> dict:
         return {
-            "text": text, "font": "IBM Plex Sans", "size": size, "weight": 400, "italic": False,
-            "color": ink, "stroke": None, "underline": False, "mono": False,
+            "text": text,
+            "font": "IBM Plex Sans",
+            "size": size,
+            "weight": 400,
+            "italic": False,
+            "color": ink,
+            "stroke": None,
+            "underline": False,
+            "mono": False,
         }
 
     log: list[str] = []
@@ -1798,7 +1894,17 @@ def test_a_map_is_pasted_as_a_picture_its_title_legend_and_caption_written_as_te
             # The ramp's bar is a gradient: a picture of its own.
             {"kind": "image", "id": "x0-2", "x": 1480, "y": 214, "w": 120, "h": 12, "opacity": 1},
             _text_item([run("84", 20)], x=1610, y=206, w=30, h=28),
-            {"kind": "image", "id": "x0-1", "x": 120, "y": 260, "w": 1680, "h": 460, "opacity": 1, "chart": "map", "chart_reason": "map"},
+            {
+                "kind": "image",
+                "id": "x0-1",
+                "x": 120,
+                "y": 260,
+                "w": 1680,
+                "h": 460,
+                "opacity": 1,
+                "chart": "map",
+                "chart_reason": "map",
+            },
             _text_item([run("End of quarter", 20)], x=120, y=740, w=400, h=28),
         ],
         captures={"x0-1": _png(), "x0-2": _png()},
@@ -1817,7 +1923,7 @@ def test_a_map_is_pasted_as_a_picture_its_title_legend_and_caption_written_as_te
 
 
 def _board_chart_item(**chart) -> dict:
-    """"New logos and ASP" as the extractor emits it: bars of a count against
+    """ "New logos and ASP" as the extractor emits it: bars of a count against
     the left-hand axis, a price line against the right-hand one, both axes
     the viewer settled on, each tick ink and the dotted right-hand target."""
     payload = {
@@ -1895,8 +2001,28 @@ def test_a_combo_line_carries_its_values_where_the_viewer_wrote_them():
     series = [{**_CHART_SERIES[0], "kind": "bar"}, {**_CHART_SERIES[1], "kind": "line"}]
     written = [
         {"text": "\u20ac9M", "x": 300, "y": 400, "w": 60, "h": 24, "role": "value", "series": 1, "category": 0},
-        {"text": "\u20ac12M", "x": 700, "y": 520, "w": 70, "h": 24, "role": "value", "series": 1, "category": 1, "placement": "below"},
-        {"text": "\u20ac15M", "x": 1100, "y": 300, "w": 70, "h": 24, "role": "value", "series": 1, "category": 2, "placement": "lifted"},
+        {
+            "text": "\u20ac12M",
+            "x": 700,
+            "y": 520,
+            "w": 70,
+            "h": 24,
+            "role": "value",
+            "series": 1,
+            "category": 1,
+            "placement": "below",
+        },
+        {
+            "text": "\u20ac15M",
+            "x": 1100,
+            "y": 300,
+            "w": 70,
+            "h": 24,
+            "role": "value",
+            "series": 1,
+            "category": 2,
+            "placement": "lifted",
+        },
     ]
     slide = _build([_chart_item("combo", chart={"series": series}, labels=written, point_size=18)])
     _bars, line = _the_chart(slide).chart.plots
@@ -2095,8 +2221,28 @@ def test_a_horizontal_stack_fitted_by_stagger_writes_every_value_at_the_size_ask
     ``annotation_size``) and the PPTX sets each at it."""
     labels = [
         {"text": "41%", "x": 700, "y": 300, "w": 40, "h": 18, "role": "segment", "series": 0, "category": 0},
-        {"text": "100%", "x": 1500, "y": 300, "w": 60, "h": 18, "role": "total", "series": 1, "category": 0, "anchor": "start"},
-        {"text": "3%", "x": 1580, "y": 300, "w": 28, "h": 18, "role": "annotation", "series": 1, "category": 0, "anchor": "start"},
+        {
+            "text": "100%",
+            "x": 1500,
+            "y": 300,
+            "w": 60,
+            "h": 18,
+            "role": "total",
+            "series": 1,
+            "category": 0,
+            "anchor": "start",
+        },
+        {
+            "text": "3%",
+            "x": 1580,
+            "y": 300,
+            "w": 28,
+            "h": 18,
+            "role": "annotation",
+            "series": 1,
+            "category": 0,
+            "anchor": "start",
+        },
     ]
     leaders = [
         {"x": 820, "y": 270, "w": 2, "h": 12, "series": 1},
@@ -2116,7 +2262,9 @@ def test_a_horizontal_stack_fitted_by_stagger_writes_every_value_at_the_size_ask
     slide = _build([item])
     _slide_w, _slide_h, _emu, pt_per_px = pptx_writer._slide_geometry("16:9")
     size = round(22 * pt_per_px, 1)
-    boxes = {shape.text_frame.text: shape.text_frame.paragraphs[0].runs[0] for shape in slide.shapes if shape.has_text_frame}
+    boxes = {
+        shape.text_frame.text: shape.text_frame.paragraphs[0].runs[0] for shape in slide.shapes if shape.has_text_frame
+    }
     assert set(boxes) == {"100%", "3%"}
     assert boxes["100%"].font.size.pt == pytest.approx(size)
     assert boxes["3%"].font.size.pt == pytest.approx(size)
@@ -2190,7 +2338,9 @@ def test_a_group_of_upright_bars_keeps_its_tight_groups_in_powerpoint_under_ever
     new_logos, expansion, churn = plot.series
     for series in (new_logos, churn):
         assert series._element.find(qn("c:dLbls")).findall(qn("c:dLbl")) == []
-    points = {int(d.find(qn("c:idx")).get("val")): d for d in expansion._element.find(qn("c:dLbls")).findall(qn("c:dLbl"))}
+    points = {
+        int(d.find(qn("c:idx")).get("val")): d for d in expansion._element.find(qn("c:dLbls")).findall(qn("c:dLbl"))
+    }
     assert sorted(points) == [1]
     if fit == "upright":
         assert points[1].find(qn("c:delete")).get("val") == "1"
@@ -2331,7 +2481,7 @@ def test_a_second_unit_reads_against_a_right_hand_value_axis():
 
 
 def test_a_ratio_axis_writes_its_unit_and_two_lines_label_in_their_own_formats():
-    """"Burn and net new ARR": millions on the left, a ratio on the
+    """ "Burn and net new ARR": millions on the left, a ratio on the
     right whose ticks keep their unit (``0.5x``) so the axis says what it
     reads; on a line chart with two axes each plot labels its values in the
     format of its own axis."""
@@ -2341,8 +2491,19 @@ def test_a_ratio_axis_writes_its_unit_and_two_lines_label_in_their_own_formats()
         unit="EUR",
         series=[
             {"name": "Burn", "values": [3_400_000, 3_900_000, 4_600_000, 3_100_000], "color": "x", "kind": "bar"},
-            {"name": "Net new ARR", "values": [2_100_000, 3_400_000, 4_900_000, 6_200_000], "color": "y", "kind": "bar"},
-            {"name": "Burn multiple", "values": [1.62, 1.15, 0.94, 0.5], "color": "z", "kind": "line", "axis": "secondary"},
+            {
+                "name": "Net new ARR",
+                "values": [2_100_000, 3_400_000, 4_900_000, 6_200_000],
+                "color": "y",
+                "kind": "bar",
+            },
+            {
+                "name": "Burn multiple",
+                "values": [1.62, 1.15, 0.94, 0.5],
+                "color": "z",
+                "kind": "line",
+                "axis": "secondary",
+            },
         ],
         secondary_format="number",
         secondary_unit="x",
@@ -2392,7 +2553,12 @@ def test_the_decimals_a_chart_sets_reach_the_editable_chart():
         format="currency",
         unit="EUR",
         series=[
-            {"name": "Net new ARR", "values": [1.56e6, 1.95e6, 4.1e6, 1.6e6, 2.8e6, 1.5e6, 2.2e6], "color": "x", "kind": "bar"},
+            {
+                "name": "Net new ARR",
+                "values": [1.56e6, 1.95e6, 4.1e6, 1.6e6, 2.8e6, 1.5e6, 2.2e6],
+                "color": "x",
+                "kind": "bar",
+            },
             {"name": "Burn multiple", "values": multiple, "color": "z", "kind": "line", "axis": "secondary"},
         ],
         secondary_format="number",
@@ -2445,7 +2611,9 @@ def test_a_pinned_unit_scale_reaches_the_editable_chart():
         {"start": 3_750_000, "end": 3_500_000, "value": -250_000, "role": "decrease", "color": "var(--deck-error)"},
         {"start": 0, "end": 3_500_000, "value": 3_500_000, "role": "total", "color": "var(--deck-accent)"},
     ]
-    written = [{"text": text, "x": 260 + 300 * i, "y": 300, "w": 110, "h": 28} for i, text in enumerate(_PINNED_BRIDGE_TEXT)]
+    written = [
+        {"text": text, "x": 260 + 300 * i, "y": 300, "w": 110, "h": 28} for i, text in enumerate(_PINNED_BRIDGE_TEXT)
+    ]
     bridge = _waterfall_item(
         steps,
         ["Licences", "Services", "Churn", "Ending"],
@@ -2490,7 +2658,13 @@ def test_the_legend_keeps_every_entry_in_the_room_powerpoint_needs():
         series=[
             {"name": "Burn", "values": [1, 2, 3, 4], "color": "x", "kind": "bar"},
             {"name": "Net new ARR", "values": [2, 3, 4, 5], "color": "y", "kind": "bar"},
-            {"name": "Burn multiple", "values": [1.6, 1.2, 0.9, 0.5], "color": "z", "kind": "line", "axis": "secondary"},
+            {
+                "name": "Burn multiple",
+                "values": [1.6, 1.2, 0.9, 0.5],
+                "color": "z",
+                "kind": "line",
+                "axis": "secondary",
+            },
         ],
     )
     wrapped["legend"] = {"x": 1640, "y": 240, "w": 160, "h": 70}
@@ -2620,12 +2794,11 @@ def test_a_waterfall_is_an_editable_stacked_column_chart_with_an_invisible_base(
     decrease, a total, the gap), carries the signed change the viewer wrote as
     text (a data label would write the bar's length), and the connectors run
     where the viewer drew them. The log says it is an emulation."""
+    from app.services.chart_export import emulation_note
     from pptx.enum.chart import XL_CHART_TYPE
     from pptx.enum.dml import MSO_FILL, MSO_LINE_DASH_STYLE
     from pptx.enum.shapes import MSO_SHAPE_TYPE
     from pptx.shapes.connector import Connector
-
-    from app.services.chart_export import emulation_note
 
     log: list[str] = []
     slide = _build([_waterfall_item()], log=log)
@@ -2684,7 +2857,10 @@ def test_a_waterfall_step_across_zero_is_two_segments_and_the_legend_names_the_s
     assert bars == [5, 5, -3]
     assert below == [0, -3, 0]
     entries = chart.legend._element.findall(qn("c:legendEntry"))
-    assert [(e.find(qn("c:idx")).get("val"), e.find(qn("c:delete")).get("val")) for e in entries] == [("0", "1"), ("2", "1")]
+    assert [(e.find(qn("c:idx")).get("val"), e.find(qn("c:delete")).get("val")) for e in entries] == [
+        ("0", "1"),
+        ("2", "1"),
+    ]
     # Schema order: the entries sit between the position and the manual layout.
     tags = [child.tag.split("}")[1] for child in chart.legend._element]
     assert tags.index("legendPos") < tags.index("legendEntry") < tags.index("layout")
@@ -2756,10 +2932,10 @@ def test_a_butterfly_is_an_editable_clustered_bar_chart_its_left_side_negative_a
     both its sections - PowerPoint shows 80, never -80; the labels' empty
     zero section leaves a zero unlabelled. The categories read
     top-down, on the left axis; the log says they left the spine."""
-    from pptx.enum.chart import XL_CHART_TYPE, XL_LABEL_POSITION, XL_TICK_LABEL_POSITION
-    from pptx.enum.shapes import MSO_SHAPE_TYPE
-
     from app.services.chart_export import spine_note
+    from pptx.enum.chart import (XL_CHART_TYPE, XL_LABEL_POSITION,
+                                 XL_TICK_LABEL_POSITION)
+    from pptx.enum.shapes import MSO_SHAPE_TYPE
 
     log: list[str] = []
     slide = _build([_butterfly_item()], log=log)
@@ -2834,7 +3010,16 @@ def test_a_butterfly_s_left_labels_stay_off_the_categories_and_a_zero_keeps_none
 
     def measured_labels(written: bool) -> list[dict]:
         return [
-            {"role": "value", "series": 0, "category": category, "text": str(value), "x": 0, "y": 0, "w": 13 * len(str(value)), "h": 22}
+            {
+                "role": "value",
+                "series": 0,
+                "category": category,
+                "text": str(value),
+                "x": 0,
+                "y": 0,
+                "w": 13 * len(str(value)),
+                "h": 22,
+            }
             for category, value in enumerate(_PYRAMID_SERIES[0]["values"])
             if value or written
         ]
@@ -2843,7 +3028,10 @@ def test_a_butterfly_s_left_labels_stay_off_the_categories_and_a_zero_keeps_none
         chart = _the_chart(_build([_butterfly_item(labels=measured_labels(zero_measured))])).chart
         assert (chart.value_axis.minimum_scale, chart.value_axis.maximum_scale) == (-80, 80)
         left = chart.plots[0].series[0]
-        points = {int(d_lbl.find(qn("c:idx")).get("val")): d_lbl for d_lbl in left._element.find(qn("c:dLbls")).findall(qn("c:dLbl"))}
+        points = {
+            int(d_lbl.find(qn("c:idx")).get("val")): d_lbl
+            for d_lbl in left._element.find(qn("c:dLbls")).findall(qn("c:dLbl"))
+        }
         assert sorted(points) == [4], zero_measured
         senior = points[4]
         assert senior.find(qn("c:dLblPos")).get("val") == "inEnd"
@@ -2937,12 +3125,10 @@ def test_hero_backdrops_are_captured_alone_and_the_writer_keeps_the_text_native(
     from pathlib import Path
 
     from app.services import presentation_export
-    from app.services.presentation_export import (
-        _ISOLATE_BACKDROP_JS,
-        EXPORT_ISOLATE_ATTR,
-        EXTRACT_PRIMITIVES_JS,
-        _capture_backdrop,
-    )
+    from app.services.presentation_export import (_ISOLATE_BACKDROP_JS,
+                                                  EXPORT_ISOLATE_ATTR,
+                                                  EXTRACT_PRIMITIVES_JS,
+                                                  _capture_backdrop)
 
     # A picture INSIDE a backdrop (the mosaic's SVG) is the backdrop.
     assert 'if (el.closest("[data-export-backdrop]")) item.backdrop = true;' in EXTRACT_PRIMITIVES_JS
@@ -3028,7 +3214,19 @@ def test_hero_backdrops_are_captured_alone_and_the_writer_keeps_the_text_native(
                 "w": 1200,
                 "h": 120,
                 "opacity": 1,
-                "runs": [{"text": "Uncover Threats.", "font": "Geologica", "size": 112, "weight": 500, "italic": False, "color": {"r": 24, "g": 25, "b": 27, "a": 1}, "stroke": None, "underline": False, "mono": False}],
+                "runs": [
+                    {
+                        "text": "Uncover Threats.",
+                        "font": "Geologica",
+                        "size": 112,
+                        "weight": 500,
+                        "italic": False,
+                        "color": {"r": 24, "g": 25, "b": 27, "a": 1},
+                        "stroke": None,
+                        "underline": False,
+                        "mono": False,
+                    }
+                ],
                 "align": "left",
                 "lineHeight": 118,
                 "padding": {"top": 0, "right": 0, "bottom": 0, "left": 0},
@@ -3037,15 +3235,16 @@ def test_hero_backdrops_are_captured_alone_and_the_writer_keeps_the_text_native(
             },
         ],
     }
-    from pptx.enum.shapes import MSO_SHAPE_TYPE
-
     from app.services import pptx_writer
+    from pptx.enum.shapes import MSO_SHAPE_TYPE
 
     data = pptx_writer.build_native_pptx([slide], captures={"x0-0": _png()}, aspect_ratio="16:9")
     prs = PptxPresentation(io.BytesIO(data))
     shapes = list(prs.slides[0].shapes)
     assert any(shape.shape_type == MSO_SHAPE_TYPE.PICTURE for shape in shapes)
-    assert any(getattr(shape, "has_text_frame", False) and "Uncover Threats." in shape.text_frame.text for shape in shapes)
+    assert any(
+        getattr(shape, "has_text_frame", False) and "Uncover Threats." in shape.text_frame.text for shape in shapes
+    )
 
 
 _DECORATED_SLIDE = """
@@ -3116,9 +3315,9 @@ def test_pseudo_element_decorations_reach_the_editable_pptx_in_a_real_browser():
     except ImportError:  # pragma: no cover - the export dependency is always installed
         pytest.skip("playwright is not installed")
 
+    from app.services.presentation_export import (_ISOLATE_BACKDROP_JS,
+                                                  EXTRACT_PRIMITIVES_JS)
     from PIL import Image
-
-    from app.services.presentation_export import _ISOLATE_BACKDROP_JS, EXTRACT_PRIMITIVES_JS
 
     css = _deck_stylesheet()
     with sync_playwright() as p:
@@ -3218,9 +3417,9 @@ def test_a_challenge_connector_reaches_the_editable_pptx_alone_and_where_the_pag
         pytest.skip("playwright is not installed")
     import math
 
+    from app.services.presentation_export import (_ISOLATE_BACKDROP_JS,
+                                                  EXTRACT_PRIMITIVES_JS)
     from PIL import Image
-
-    from app.services.presentation_export import _ISOLATE_BACKDROP_JS, EXTRACT_PRIMITIVES_JS
 
     css = _deck_stylesheet()
     with sync_playwright() as p:
@@ -3421,12 +3620,10 @@ def test_the_extractor_and_the_figure_agree_on_the_chart_contract():
     import json
     from pathlib import Path
 
-    from app.services.chart_export import (
-        MIRRORED_CHART_KINDS,
-        NATIVE_CHART_KINDS,
-        TWO_AXIS_BARS_REASON,
-        TWO_AXIS_PICTURE_SERIES_KINDS,
-    )
+    from app.services.chart_export import (MIRRORED_CHART_KINDS,
+                                           NATIVE_CHART_KINDS,
+                                           TWO_AXIS_BARS_REASON,
+                                           TWO_AXIS_PICTURE_SERIES_KINDS)
     from app.services.presentation_export import EXTRACT_PRIMITIVES_JS
 
     assert f"new Set({json.dumps(sorted(NATIVE_CHART_KINDS))})" in EXTRACT_PRIMITIVES_JS
@@ -3766,9 +3963,8 @@ def test_render_asset_serves_a_readers_picture_through_the_deck_it_renders(monke
     not own the pictures the author's agent generated. The route hands the deck
     to ``authorize_file_access`` as the hint, so the grant is the hinted deck's
     own visibility looked up by primary key - no text scan per picture."""
-    from sqlalchemy.dialects import postgresql
-
     from app.services import file_storage as storage
+    from sqlalchemy.dialects import postgresql
 
     owner, reader = uuid.uuid4(), uuid.uuid4()
     picture = SimpleNamespace(
@@ -3883,10 +4079,9 @@ def test_render_asset_answers_through_the_file_contract_and_is_never_stored(
 def test_the_session_surface_refuses_a_render_token():
     """``get_current_user`` must never accept the confined token (it would turn
     a leaked render token into a full API session)."""
-    from fastapi import Depends
-
     from app.api.deps import get_current_user
     from app.core.database import get_db
+    from fastapi import Depends
 
     deps_app = FastAPI()
 
@@ -4583,9 +4778,7 @@ def _capture(executor, deck, slides: str | None = None):
     arguments = {"presentation_id": str(deck.id)}
     if slides is not None:
         arguments["slides"] = slides
-    return asyncio.run(
-        executor.execute_tool(ToolCall(id="c", name="capture_presentation_slides", arguments=arguments))
-    )
+    return asyncio.run(executor.execute_tool(ToolCall(id="c", name="capture_presentation_slides", arguments=arguments)))
 
 
 def test_a_recapture_of_unchanged_slides_hands_back_the_same_files(monkeypatch):
@@ -4834,7 +5027,9 @@ async def test_the_loop_spends_the_vision_budget_only_on_slides_that_changed(mon
         [
             _tool_call_response(ToolCall(id="c1", name="capture_presentation_slides", arguments=capture)),
             _tool_call_response(ToolCall(id="c2", name="capture_presentation_slides", arguments=capture)),
-            _tool_call_response(ToolCall(id="c3", name="capture_presentation_slides", arguments={**capture, "slides": "1,5,9"})),
+            _tool_call_response(
+                ToolCall(id="c3", name="capture_presentation_slides", arguments={**capture, "slides": "1,5,9"})
+            ),
             ChatResponse(content="Done.", model="stub"),
         ]
     )

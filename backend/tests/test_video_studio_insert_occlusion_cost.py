@@ -10,7 +10,6 @@ cost cut never moves a gate.
 from __future__ import annotations
 
 import numpy as np
-
 from app.services.video_studio import screen_insert
 
 

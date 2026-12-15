@@ -20,9 +20,8 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
-import pytest
-
 import app.services.work_item as wi_service
+import pytest
 from app.services import assignment_engine, autonomous, schedule_overlap
 
 

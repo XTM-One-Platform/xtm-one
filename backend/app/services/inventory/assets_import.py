@@ -35,15 +35,11 @@ import io
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.services.organization.profile import (LEGACY_ASSET_GROUP_TYPE,
+                                               AssetEntry, AssetGroupEntry,
+                                               OrganizationProfile,
+                                               legacy_group_row)
 from pydantic import ValidationError
-
-from app.services.organization.profile import (
-    LEGACY_ASSET_GROUP_TYPE,
-    AssetEntry,
-    AssetGroupEntry,
-    OrganizationProfile,
-    legacy_group_row,
-)
 
 #: Rows one file may carry (the profile caps ``assets_exposure`` at 5,000).
 MAX_ROWS = 5000

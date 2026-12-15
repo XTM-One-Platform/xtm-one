@@ -36,7 +36,6 @@ Revises: r5140relay01
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-
 from alembic import op
 from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
 
@@ -54,10 +53,7 @@ _UNIQUE_INDEX = "uq_llm_provider_configs_source_integration_id"
 def _has_index(conn, name: str) -> bool:
     return bool(
         conn.execute(
-            sa.text(
-                "SELECT 1 FROM pg_indexes "
-                "WHERE schemaname = current_schema() AND indexname = :n"
-            ),
+            sa.text("SELECT 1 FROM pg_indexes WHERE schemaname = current_schema() AND indexname = :n"),
             {"n": name},
         ).scalar()
     )
@@ -67,8 +63,7 @@ def _has_table(conn, table: str) -> bool:
     return bool(
         conn.execute(
             sa.text(
-                "SELECT 1 FROM information_schema.tables "
-                "WHERE table_schema = current_schema() AND table_name = :t"
+                "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = :t"
             ),
             {"t": table},
         ).scalar()
@@ -141,8 +136,7 @@ def upgrade() -> None:
         set_lock_timeout(conn)
         op.execute(
             sa.text(
-                f"CREATE UNIQUE INDEX IF NOT EXISTS {_UNIQUE_INDEX} ON {_TABLE} "
-                f"({_COLUMN}) WHERE {_COLUMN} IS NOT NULL"
+                f"CREATE UNIQUE INDEX IF NOT EXISTS {_UNIQUE_INDEX} ON {_TABLE} ({_COLUMN}) WHERE {_COLUMN} IS NOT NULL"
             )
         )
 

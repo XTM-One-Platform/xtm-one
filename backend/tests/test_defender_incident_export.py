@@ -11,7 +11,6 @@ from typing import Any
 from urllib.parse import parse_qsl, urlsplit
 
 import pytest
-
 from app.integrations.providers import defender as df
 from app.tools.base import CallableToolExecutor, ToolCall, timing_tool_call
 
@@ -647,7 +646,8 @@ async def test_at_the_180_s_tool_limit_the_slowest_page_guard_stops_before_the_d
 async def test_at_the_180_s_tool_limit_to_workset_ingests_the_partial_read_and_its_token(monkeypatch):
     """#5054: through to_workset the partial read is ingested and the receipt carries the resume token."""
     from app.services.workset_split import SplitSpec, split_result
-    from app.tools.base import WORKSET_INGEST_ARGUMENT, CompositeToolExecutor, ToolDefinition, ToolResult
+    from app.tools.base import (WORKSET_INGEST_ARGUMENT, CompositeToolExecutor,
+                                ToolDefinition, ToolResult)
 
     monkeypatch.setattr(df, "_INCIDENTS_JSON_INLINE_CHARS", 10_000_000)
     # Pages 1-7 end at 84 s, page 8 hangs to the deadline (one call ingests 500 items at most).

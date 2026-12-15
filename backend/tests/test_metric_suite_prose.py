@@ -11,26 +11,19 @@ from itertools import product
 from typing import Any
 
 import pytest
-
 from app.evaluation_metrics.core.contracts import MetricStatus
 from app.evaluation_metrics.core.errors import ConfigurationError
-from app.evaluation_metrics.quality import (
-    CaseMode,
-    Family,
-    FamilyConfig,
-    ProseConfig,
-    ProseNormalizationPolicy,
-    PunctuationMode,
-    UnicodeForm,
-    WhitespaceMode,
-    prose_exact_match,
-    prose_forbidden_phrase_absence,
-    prose_required_phrase_coverage,
-    prose_rouge_l,
-    prose_token_prf,
-    run_for_family,
-)
-from app.evaluation_metrics.quality.families.prose import metrics as prose_metrics
+from app.evaluation_metrics.quality import (CaseMode, Family, FamilyConfig,
+                                            ProseConfig,
+                                            ProseNormalizationPolicy,
+                                            PunctuationMode, UnicodeForm,
+                                            WhitespaceMode, prose_exact_match,
+                                            prose_forbidden_phrase_absence,
+                                            prose_required_phrase_coverage,
+                                            prose_rouge_l, prose_token_prf,
+                                            run_for_family)
+from app.evaluation_metrics.quality.families.prose import \
+    metrics as prose_metrics
 from app.evaluation_metrics.quality.families.prose.metrics import _lcs_length
 from app.evaluation_metrics.quality.results import ScoreResult
 from tests.evaluation_helpers import FIXTURES_DIR, detail_list, detail_map
@@ -88,6 +81,7 @@ def test_detail_reports_normalized_lengths_and_policy() -> None:
 
 # ── prose.token_prf: multiset counting, one result, long input ──
 
+
 @pytest.mark.parametrize(
     ("metric", "extra_detail"),
     [(prose_token_prf, {"tp": 3, "fp": 0, "fn": 0}), (prose_rouge_l, {"lcs_length": 3})],
@@ -122,9 +116,7 @@ def test_partial_overlap_reports_counts_and_totals() -> None:
     [("a a", "a", 1, 0, 1), ("a", "a a", 1, 1, 0)],
     ids=["missing_repeat_is_a_false_negative", "extra_repeat_is_a_false_positive"],
 )
-def test_multiset_counting_respects_repeats(
-    reference: str, prediction: str, tp: int, fp: int, fn: int
-) -> None:
+def test_multiset_counting_respects_repeats(reference: str, prediction: str, tp: int, fp: int, fn: int) -> None:
     """Each repeat of a token is counted: one match uses up one occurrence on each side."""
     result = prose_token_prf(reference, prediction, _POLICY)
     assert (result.detail["tp"], result.detail["fp"], result.detail["fn"]) == (tp, fp, fn)
@@ -171,6 +163,7 @@ def test_long_input_detail_carries_no_unbounded_field() -> None:
 
 
 # ── prose.rouge_l: LCS scoring and the token-product bound ──
+
 
 def test_partial_overlap_reports_lcs_and_counts() -> None:
     result = prose_rouge_l("a b c d", "a x c", _POLICY)
@@ -258,6 +251,7 @@ def test_one_token_over_the_bound_is_skipped(monkeypatch: pytest.MonkeyPatch) ->
 # Each claim is negative, so each test names the permissive behavior a wrong implementation
 # would exhibit and asserts it does not happen.
 
+
 @pytest.mark.parametrize(
     ("reference", "prediction", "lcs_length", "reference_tokens"),
     [("running", "run", 0, 1), ("cats", "cat", 0, 1), ("the cat", "the cat", 2, 2)],
@@ -331,12 +325,8 @@ def test_generated_agreement_with_the_naive_oracle(seed: int) -> None:
 
     rng = random.Random(seed)  # noqa: S311 - a seeded PRNG for a deterministic oracle fixture, not security
     for _ in range(20):
-        left = tuple(
-            rng.choice(_ALPHABET) for _ in range(rng.randint(0, _GENERATED_MAX_LENGTH))
-        )
-        right = tuple(
-            rng.choice(_ALPHABET) for _ in range(rng.randint(0, _GENERATED_MAX_LENGTH))
-        )
+        left = tuple(rng.choice(_ALPHABET) for _ in range(rng.randint(0, _GENERATED_MAX_LENGTH)))
+        right = tuple(rng.choice(_ALPHABET) for _ in range(rng.randint(0, _GENERATED_MAX_LENGTH)))
         assert _lcs_length(left, right) == _naive_lcs_length(left, right), (left, right)
 
 
@@ -356,9 +346,7 @@ _TEXT = "the threat actor used spearphishing for initial access"
 
 
 def test_all_required_present_scores_100() -> None:
-    result = prose_required_phrase_coverage(
-        _TEXT, ("threat actor", "initial access"), _POLICY
-    )
+    result = prose_required_phrase_coverage(_TEXT, ("threat actor", "initial access"), _POLICY)
     assert result.status is MetricStatus.scored
     assert result.value == 100.0
     assert detail_list(result, "unmatched") == []
@@ -371,18 +359,14 @@ def test_no_forbidden_present_scores_100() -> None:
 
 
 def test_partial_coverage_reports_matched_and_unmatched_in_caller_order() -> None:
-    result = prose_required_phrase_coverage(
-        _TEXT, ("threat actor", "kill chain", "initial access"), _POLICY
-    )
+    result = prose_required_phrase_coverage(_TEXT, ("threat actor", "kill chain", "initial access"), _POLICY)
     assert result.value == pytest.approx(2 / 3 * 100.0)
     assert detail_list(result, "matched") == ["threat actor", "initial access"]
     assert detail_list(result, "unmatched") == ["kill chain"]
 
 
 def test_forbidden_absence_rewards_unmatched_and_lists_violations_as_matched() -> None:
-    result = prose_forbidden_phrase_absence(
-        _TEXT, ("spearphishing", "ransomware"), _POLICY
-    )
+    result = prose_forbidden_phrase_absence(_TEXT, ("spearphishing", "ransomware"), _POLICY)
     assert result.value == pytest.approx(1 / 2 * 100.0)
     assert detail_list(result, "matched") == ["spearphishing"]
     assert detail_list(result, "unmatched") == ["ransomware"]
@@ -393,14 +377,8 @@ def test_phrase_does_not_match_inside_a_larger_token() -> None:
 
 
 def test_phrase_token_order_matters() -> None:
-    assert (
-        prose_required_phrase_coverage("source open here", ("open source",), _POLICY).value
-        == 0.0
-    )
-    assert (
-        prose_required_phrase_coverage("open source here", ("open source",), _POLICY).value
-        == 100.0
-    )
+    assert prose_required_phrase_coverage("source open here", ("open source",), _POLICY).value == 0.0
+    assert prose_required_phrase_coverage("open source here", ("open source",), _POLICY).value == 100.0
 
 
 def test_phrase_longer_than_the_prediction_is_absent() -> None:
@@ -415,9 +393,7 @@ def test_zero_token_prediction_with_a_configured_list_scores_zero() -> None:
 
 
 def test_duplicates_are_removed_after_normalization() -> None:
-    result = prose_required_phrase_coverage(
-        _TEXT, ("Threat Actor", "threat actor"), _CASEFOLD
-    )
+    result = prose_required_phrase_coverage(_TEXT, ("Threat Actor", "threat actor"), _CASEFOLD)
     assert result.detail["total"] == 1
     assert result.detail["duplicates_removed"] == 1
     assert result.value == 100.0
@@ -425,9 +401,7 @@ def test_duplicates_are_removed_after_normalization() -> None:
 
 def test_unicode_composition_duplicates_are_removed() -> None:
     nfc = ProseNormalizationPolicy(unicode_form=UnicodeForm.NFC)
-    result = prose_required_phrase_coverage(
-        "caf\u00e9 open", ("caf\u00e9", "cafe\u0301"), nfc
-    )
+    result = prose_required_phrase_coverage("caf\u00e9 open", ("caf\u00e9", "cafe\u0301"), nfc)
     assert result.detail["total"] == 1
     assert result.detail["duplicates_removed"] == 1
 
@@ -472,6 +446,7 @@ def test_no_result_field_claims_a_semantic_capability() -> None:
 
 
 # ── ProseConfig: policy requirement, absent vs. empty lists, cross-list check ──
+
 
 def test_policy_is_required_with_no_default() -> None:
     with pytest.raises(Exception):  # noqa: B017 - pydantic ValidationError
@@ -536,9 +511,7 @@ _PREDICTION_CALLS: list[tuple[str, Callable[[object], ScoreResult]]] = [
     [(b"x", "bytes"), (42, "int"), (None, "NoneType"), ([], "list"), ({}, "dict")],
     ids=["bytes", "int", "None", "list", "dict"],
 )
-@pytest.mark.parametrize(
-    "call", [call for _, call in _PREDICTION_CALLS], ids=[name for name, _ in _PREDICTION_CALLS]
-)
+@pytest.mark.parametrize("call", [call for _, call in _PREDICTION_CALLS], ids=[name for name, _ in _PREDICTION_CALLS])
 def test_invalid_message_names_the_type_not_the_value(
     call: Callable[[object], ScoreResult], prediction: object, type_name: str
 ) -> None:
@@ -606,8 +579,7 @@ def _via_metric(list_name: str, phrases: object, policy: ProseNormalizationPolic
         (
             "threat actor",
             _POLICY,
-            "{list_name} must be a sequence of phrases, not a single str; "
-            "pass ('threat actor',) to supply one phrase",
+            "{list_name} must be a sequence of phrases, not a single str; pass ('threat actor',) to supply one phrase",
         ),
         (("ok", 7), _POLICY, "{list_name}[1] must be str, got int"),
         (("ok", ""), _POLICY, _ZERO_TOKENS),
@@ -945,9 +917,7 @@ def _routed(case: dict[str, Any]) -> dict[str, str]:
             forbidden_phrases=_phrases(case, "forbidden_phrases"),
         )
     )
-    results = run_for_family(
-        _reference(case), _prediction(case), Family.PROSE, config
-    )
+    results = run_for_family(_reference(case), _prediction(case), Family.PROSE, config)
     return {key: results[key].to_json() for key in results}
 
 

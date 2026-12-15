@@ -22,25 +22,26 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-
 from app.core.config import settings
-from app.core.database import ENGINE_CONNECT_ARGS, json_deserializer, json_serializer
+from app.core.database import (ENGINE_CONNECT_ARGS, json_deserializer,
+                               json_serializer)
 from app.core.utils import format_exception_message, strip_null_bytes
 from app.models.llm_trace import LLMScore, LLMSpan, LLMTrace
 from app.services.langfuse_tracing import USAGE_PARTS_KEY
 from app.services.trace_switches import apply_trace_switches, trace_switches
-from app.services.tracing.attribution import TraceRefs, TraceStamp, stamp_traces
+from app.services.tracing.attribution import (TraceRefs, TraceStamp,
+                                              stamp_traces)
 from app.services.tracing.base import SpanData, TraceData
-from app.services.tracing.cost_calculator import (
-    ModelPrice,
-    cached_input_tokens,
-    calculate_costs,
-    resolve_model_price,
-    resolve_model_price_any,
-)
-from app.services.tracing.feedback_scores import FEEDBACK_SCORE_NAME, lock_rater_score
+from app.services.tracing.cost_calculator import (ModelPrice,
+                                                  cached_input_tokens,
+                                                  calculate_costs,
+                                                  resolve_model_price,
+                                                  resolve_model_price_any)
+from app.services.tracing.feedback_scores import (FEEDBACK_SCORE_NAME,
+                                                  lock_rater_score)
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import (AsyncSession, async_sessionmaker,
+                                    create_async_engine)
 
 logger = logging.getLogger(__name__)
 
@@ -182,9 +183,7 @@ async def _stamp_trace(session: AsyncSession, trace: TraceData) -> TraceStamp | 
         async with session.begin_nested():
             return (await stamp_traces(session, {trace.id: refs})).get(trace.id)
     except Exception as exc:
-        logger.warning(
-            "Trace attribution failed, left for the backfill: %s", format_exception_message(exc)
-        )
+        logger.warning("Trace attribution failed, left for the backfill: %s", format_exception_message(exc))
         return None
 
 
@@ -229,12 +228,8 @@ async def write_score_row(session: AsyncSession, score: dict[str, Any], trace_id
         "string_value": _strip_null_bytes(score.get("string_value"))
         if isinstance(score.get("string_value"), str)
         else None,
-        "comment": _strip_null_bytes(score.get("comment"))
-        if isinstance(score.get("comment"), str)
-        else None,
-        "metadata_json": _strip_null_bytes(score.get("metadata"))
-        if isinstance(score.get("metadata"), dict)
-        else None,
+        "comment": _strip_null_bytes(score.get("comment")) if isinstance(score.get("comment"), str) else None,
+        "metadata_json": _strip_null_bytes(score.get("metadata")) if isinstance(score.get("metadata"), dict) else None,
         # The time of the ACTION, when the caller says it: scores are
         # flushed by detached tasks, so they can land out of order.
         "created_at": score["created_at"] if isinstance(score.get("created_at"), datetime) else datetime.now(UTC),
@@ -324,9 +319,7 @@ class LocalPGSink:
                 return price_cache[model]
             price: ModelPrice | None = None
             if provider:
-                price = await resolve_model_price(
-                    session, model_id=model, provider=provider
-                )
+                price = await resolve_model_price(session, model_id=model, provider=provider)
             if price is None:
                 price = await resolve_model_price_any(session, model_id=model)
             price_cache[model] = price
@@ -347,9 +340,7 @@ class LocalPGSink:
         parent_trace_uuid = _coerce_uuid(trace.parent_trace_id)
         trace_metadata = trace.metadata
         if parent_trace_uuid is not None:
-            parent_exists = await session.scalar(
-                select(LLMTrace.id).where(LLMTrace.id == parent_trace_uuid)
-            )
+            parent_exists = await session.scalar(select(LLMTrace.id).where(LLMTrace.id == parent_trace_uuid))
             if parent_exists is None:
                 trace_metadata = {
                     **(trace.metadata or {}),
@@ -453,7 +444,8 @@ class LocalPGSink:
             async with self._session_factory() as session:
                 changed = await self._flush_score_with_session(session, score, trace_id)
                 if changed and (score.get("name") or FEEDBACK_SCORE_NAME) == FEEDBACK_SCORE_NAME:
-                    from app.services.trace_storage import record_feedback_day_stale
+                    from app.services.trace_storage import \
+                        record_feedback_day_stale
 
                     await record_feedback_day_stale(session, trace_id)
                 await session.commit()

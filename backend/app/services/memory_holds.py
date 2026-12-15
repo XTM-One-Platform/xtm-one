@@ -21,10 +21,9 @@ or its undo would find nothing to restore.
 
 from __future__ import annotations
 
-from sqlalchemy import String, cast, exists, func
-
 from app.models.agent_memory_entry import AgentMemoryEntry
 from app.models.memory_consolidation import MemoryConsolidation
+from sqlalchemy import String, cast, exists, func
 
 #: How long a consolidated-away entry stays restorable: the medium-term
 #: memory TTL (decision B19).
@@ -39,7 +38,5 @@ def held_by_consolidation():
     return exists().where(
         MemoryConsolidation.undone_at.is_(None),
         MemoryConsolidation.operation.in_(HOLDING_OPERATIONS),
-        MemoryConsolidation.before_entry_ids.op("@>")(
-            func.jsonb_build_array(cast(AgentMemoryEntry.id, String))
-        ),
+        MemoryConsolidation.before_entry_ids.op("@>")(func.jsonb_build_array(cast(AgentMemoryEntry.id, String))),
     )

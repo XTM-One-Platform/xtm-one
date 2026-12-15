@@ -181,9 +181,9 @@ def _metadata_tool_names(metadata_json: Any) -> set[str]:
 
 
 async def _custom_provider_tool_names(db: AsyncSession, provider: str) -> frozenset[str] | None:
+    from app.models.custom_integration_definition import \
+        CustomIntegrationDefinition
     from sqlalchemy import select
-
-    from app.models.custom_integration_definition import CustomIntegrationDefinition
 
     row = (
         await db.execute(
@@ -208,7 +208,8 @@ async def _openapi_bound_tool_names(db: AsyncSession, integration_ids: list[str]
 async def _valid_names_for_key(
     db: AsyncSession, key: str, openapi_integration_ids: list[str] | None = None
 ) -> frozenset[str] | None:
-    from app.services.openapi_import.service import PER_USER_UNRESOLVABLE_PROVIDERS
+    from app.services.openapi_import.service import \
+        PER_USER_UNRESOLVABLE_PROVIDERS
 
     provider, sep, integration_id = key.partition(_INSTANCE_SCOPE_SEP)
     if provider in PER_USER_UNRESOLVABLE_PROVIDERS:

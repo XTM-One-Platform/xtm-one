@@ -16,13 +16,13 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
-
 from app.models.orchestration import OrchestrationExecution
 from app.services import orchestration_engine as engine
 from app.services import sub_agent as sub_agent_module
 from app.services.assignment_engine import max_queue_wait_seconds
 from app.services.failure_causes import BILLABLE_CANDIDATE_CAUSES, FailureCause
-from app.services.orchestration_adapters import assignment as assignment_adapter
+from app.services.orchestration_adapters import \
+    assignment as assignment_adapter
 
 
 class _Result:

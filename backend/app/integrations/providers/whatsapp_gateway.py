@@ -40,14 +40,15 @@ import time
 from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import HTTPException
-
 from app.core.egress import egress_client
 from app.core.rate_limit import enforce_rate_limit, refund_rate_limit
 from app.integrations.file_delivery import deliver_file, read_pipe_file
-from app.integrations.http import bearer_auth_headers, parse_compound_token, safe_request
+from app.integrations.http import (bearer_auth_headers, parse_compound_token,
+                                   safe_request)
 from app.services.outbound_links import markdown_links_as_plain_urls
-from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.base import (CallableToolExecutor, FileContext, ToolDefinition,
+                            ToolResult)
+from fastapi import HTTPException
 
 logger = logging.getLogger(__name__)
 

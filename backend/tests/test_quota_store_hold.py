@@ -22,21 +22,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from redis.exceptions import (
-    AuthenticationError,
-    AuthenticationWrongNumberOfArgsError,
-    AuthorizationError,
-    BusyLoadingError,
-    ClusterDownError,
-    ExternalAuthProviderError,
-    MasterDownError,
-    NoPermissionError,
-    OutOfMemoryError,
-    ReadOnlyError,
-    TryAgainError,
-)
-from redis.exceptions import ConnectionError as RedisConnectionError
-
 from app.core.config import settings
 from app.services import ai_hold, orchestration_engine
 from app.services.agent_chat import run_agent_chat as real_run_agent_chat
@@ -45,23 +30,24 @@ from app.services.failure_causes import FailureCause
 from app.services.quota import QUOTA_UNAVAILABLE_MESSAGE
 from app.services.quota import quota_store_out as real_quota_store_out
 from app.services.quota import quota_store_outage as real_quota_store_outage
+from redis.exceptions import (AuthenticationError,
+                              AuthenticationWrongNumberOfArgsError,
+                              AuthorizationError, BusyLoadingError,
+                              ClusterDownError)
+from redis.exceptions import ConnectionError as RedisConnectionError
+from redis.exceptions import (ExternalAuthProviderError, MasterDownError,
+                              NoPermissionError, OutOfMemoryError,
+                              ReadOnlyError, TryAgainError)
 from tests.test_ai_unavailable_hold import _execution
-from tests.test_background_edition_gate import (
-    ENTERPRISE,
-    _patch_task_collaborators,
-    _pin,
-    _run_stubs,
-    _Session,
-    _task_row,
-    _TaskSession,
-)
+from tests.test_background_edition_gate import (ENTERPRISE,
+                                                _patch_task_collaborators,
+                                                _pin, _run_stubs, _Session,
+                                                _task_row, _TaskSession)
 
 QUOTA = "quota_unavailable"
 QUOTA_HELD = ai_hold.held_adapter_state(QUOTA)
 
-TRIGGERS = pytest.mark.parametrize(
-    "trigger_type", ["schedule", "webhook", "integration_event", "work_item"]
-)
+TRIGGERS = pytest.mark.parametrize("trigger_type", ["schedule", "webhook", "integration_event", "work_item"])
 
 
 class _Started(BaseException):
@@ -91,9 +77,7 @@ def _engine(monkeypatch, run, assignment, agent):
     """The run's collaborators around the quota, recorded."""
     from app.services import assignment_engine
 
-    monkeypatch.setattr(
-        assignment_engine, "async_session", lambda: _Session([run, assignment, agent])
-    )
+    monkeypatch.setattr(assignment_engine, "async_session", lambda: _Session([run, assignment, agent]))
     spies = SimpleNamespace(
         increment=AsyncMock(),
         executions=AsyncMock(side_effect=_Started),
@@ -105,9 +89,7 @@ def _engine(monkeypatch, run, assignment, agent):
     monkeypatch.setattr(assignment_engine, "record_agentic_execution", spies.executions)
     monkeypatch.setattr(assignment_engine, "_publish_run_status", spies.publish)
     monkeypatch.setattr("app.services.quota.refund_agentic_usage_for_failure", spies.pool)
-    monkeypatch.setattr(
-        "app.services.quota.refund_agentic_usage_for_provider_outage", spies.free
-    )
+    monkeypatch.setattr("app.services.quota.refund_agentic_usage_for_provider_outage", spies.free)
     return assignment_engine, spies
 
 
@@ -122,9 +104,7 @@ def _check(monkeypatch, *, down: bool):
 
 @pytest.mark.asyncio
 @TRIGGERS
-async def test_a_due_run_is_held_through_a_store_outage_then_charged_once(
-    monkeypatch, xtm_one, trigger_type
-):
+async def test_a_due_run_is_held_through_a_store_outage_then_charged_once(monkeypatch, xtm_one, trigger_type):
     run, assignment, agent = _run_stubs()
     run.trigger_context = {"type": trigger_type}
     engine, spies = _engine(monkeypatch, run, assignment, agent)
@@ -170,17 +150,13 @@ async def test_a_run_asked_again_while_the_store_is_out_writes_nothing(monkeypat
     monkeypatch.setattr(assignment_engine, "async_session", lambda: session)
     _check(monkeypatch, down=True)
 
-    assert await assignment_engine.execute_assignment_run(str(run.id), hold=True) == (
-        assignment_engine.RunHeld(QUOTA)
-    )
+    assert await assignment_engine.execute_assignment_run(str(run.id), hold=True) == (assignment_engine.RunHeld(QUOTA))
     assert session.commits == 0
     assert run.trigger_context[ai_hold.HOLD_MARKER_KEY]["since"] == since
 
 
 @pytest.mark.asyncio
-async def test_a_run_held_for_the_store_past_the_bound_fails_with_the_reason(
-    monkeypatch, xtm_one
-):
+async def test_a_run_held_for_the_store_past_the_bound_fails_with_the_reason(monkeypatch, xtm_one):
     run, assignment, agent = _run_stubs()
     run.trigger_context = ai_hold.with_hold_marker({"type": "webhook"}, QUOTA)
     engine, spies = _engine(monkeypatch, run, assignment, agent)
@@ -258,21 +234,15 @@ async def test_an_outage_met_while_charging_is_not_held(monkeypatch, xtm_one):
     ],
     ids=["read-only-replica", "out-of-memory"],
 )
-async def test_a_store_refusing_writes_is_held_before_anything_is_charged(
-    monkeypatch, xtm_one, refused
-):
+async def test_a_store_refusing_writes_is_held_before_anything_is_charged(monkeypatch, xtm_one, refused):
     """Such a store still answers the check's reads: the run asks it for a
     write first, so it is held uncharged instead of failing at the charge."""
     run, assignment, agent = _run_stubs()
     engine, spies = _engine(monkeypatch, run, assignment, agent)
-    monkeypatch.setattr(
-        "app.services.quota.quota_store_outage", AsyncMock(return_value=refused)
-    )
+    monkeypatch.setattr("app.services.quota.quota_store_outage", AsyncMock(return_value=refused))
     check = _check(monkeypatch, down=False)
 
-    assert await engine.execute_assignment_run(str(run.id), hold=True) == (
-        engine.RunHeld(QUOTA)
-    )
+    assert await engine.execute_assignment_run(str(run.id), hold=True) == (engine.RunHeld(QUOTA))
 
     assert run.status == "pending" and run.error is None
     assert ai_hold.held_code_of(run.trigger_context) == QUOTA
@@ -321,7 +291,8 @@ async def test_the_adapter_keeps_the_hold_open_while_the_store_is_out(monkeypatc
     """The bound, the backoff and the runnable budget keep counting: the hold
     is not ended and reopened at every re-check."""
     from app.services import assignment_engine
-    from app.services.orchestration_adapters import assignment as assignment_adapter
+    from app.services.orchestration_adapters import \
+        assignment as assignment_adapter
     from app.services.orchestration_adapters.base import AdapterContext
 
     monkeypatch.setattr("app.services.quota.quota_store_out", AsyncMock(return_value=True))
@@ -334,9 +305,7 @@ async def test_the_adapter_keeps_the_hold_open_while_the_store_is_out(monkeypatc
     since = orchestration_engine.hold_started_at(execution)
     db = _Session()
 
-    result = await assignment_adapter.AssignmentAdapter().execute(
-        AdapterContext(db=db, worker_id="w1"), execution
-    )
+    result = await assignment_adapter.AssignmentAdapter().execute(AdapterContext(db=db, worker_id="w1"), execution)
 
     assert orchestration_engine.hold_started_at(execution) == since
     assert db.commits == 0
@@ -349,20 +318,17 @@ async def test_the_adapter_keeps_the_hold_open_while_the_store_is_out(monkeypatc
 
 
 @pytest.mark.asyncio
-async def test_the_adapter_ends_the_hold_before_the_run_once_the_store_answers(
-    monkeypatch, xtm_one
-):
+async def test_the_adapter_ends_the_hold_before_the_run_once_the_store_answers(monkeypatch, xtm_one):
     """Ended before the work starts, as a hold for agentic AI is: a running run
     never carries a hold the deadline sweep would read as waiting."""
     from app.services import assignment_engine
-    from app.services.orchestration_adapters import assignment as assignment_adapter
+    from app.services.orchestration_adapters import \
+        assignment as assignment_adapter
     from app.services.orchestration_adapters.base import AdapterContext
 
     monkeypatch.setattr("app.services.quota.quota_store_out", AsyncMock(return_value=False))
     execution = _held_execution(seconds=600)
-    monkeypatch.setattr(
-        orchestration_engine, "_locked_get", AsyncMock(return_value=execution)
-    )
+    monkeypatch.setattr(orchestration_engine, "_locked_get", AsyncMock(return_value=execution))
     seen: dict = {}
 
     async def _body(run_id, *, hold, verdict, deadline_at, attempt, cancel_event=None, **_taken_back):
@@ -402,9 +368,7 @@ async def test_the_store_is_probed_only_for_a_hold_on_it(monkeypatch, xtm_one):
             },
         }
     )
-    monkeypatch.setattr(
-        orchestration_engine, "_locked_get", AsyncMock(return_value=ai_held)
-    )
+    monkeypatch.setattr(orchestration_engine, "_locked_get", AsyncMock(return_value=ai_held))
     await ai_hold.close_hold_if_ai_is_back(ctx, ai_held)
     probe.assert_not_awaited()
 
@@ -420,9 +384,7 @@ async def test_a_quota_hold_ends_once_quotas_fail_open(monkeypatch):
         AsyncMock(side_effect=AssertionError("probed the quota store")),
     )
     execution = _held_execution(seconds=600)
-    monkeypatch.setattr(
-        orchestration_engine, "_locked_get", AsyncMock(return_value=execution)
-    )
+    monkeypatch.setattr(orchestration_engine, "_locked_get", AsyncMock(return_value=execution))
     ctx = SimpleNamespace(db=_Session(), worker_id="w1")
 
     verdict = await ai_hold.close_hold_if_ai_is_back(ctx, execution)
@@ -432,9 +394,7 @@ async def test_a_quota_hold_ends_once_quotas_fail_open(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_a_run_re_checked_while_the_store_is_out_holds_on_that_reading(
-    monkeypatch, xtm_one
-):
+async def test_a_run_re_checked_while_the_store_is_out_holds_on_that_reading(monkeypatch, xtm_one):
     """The re-check found the store out: the run holds on that verdict and
     never meets the store a second time, so it cannot start while its hold is
     open (a store that answered in between would otherwise run it held)."""
@@ -449,28 +409,19 @@ async def test_a_run_re_checked_while_the_store_is_out_holds_on_that_reading(
         AsyncMock(side_effect=AssertionError("met the quota store again")),
     )
 
-    outcome = await assignment_engine.execute_assignment_run(
-        str(run.id), hold=True, verdict=AgenticVerdict(QUOTA)
-    )
+    outcome = await assignment_engine.execute_assignment_run(str(run.id), hold=True, verdict=AgenticVerdict(QUOTA))
 
     assert outcome == assignment_engine.RunHeld(QUOTA)
     assert session.commits == 0
 
 
 @pytest.mark.asyncio
-async def test_a_run_re_checked_past_the_bound_fails_with_the_store_s_cause(
-    monkeypatch, xtm_one
-):
+async def test_a_run_re_checked_past_the_bound_fails_with_the_store_s_cause(monkeypatch, xtm_one):
     run, assignment, agent = _run_stubs()
     run.trigger_context = ai_hold.with_hold_marker({"type": "webhook"}, QUOTA)
     engine, spies = _engine(monkeypatch, run, assignment, agent)
 
-    assert (
-        await engine.execute_assignment_run(
-            str(run.id), hold=False, verdict=AgenticVerdict(QUOTA)
-        )
-        is None
-    )
+    assert await engine.execute_assignment_run(str(run.id), hold=False, verdict=AgenticVerdict(QUOTA)) is None
 
     assert run.status == "failed"
     assert run.error.startswith(QUOTA_UNAVAILABLE_MESSAGE) and "held for" in run.error
@@ -519,9 +470,7 @@ async def test_a_delegated_task_is_held_pending_while_the_store_is_out(monkeypat
 
 
 @pytest.mark.asyncio
-async def test_a_delegated_task_re_checked_while_the_store_is_out_holds_on_that_reading(
-    monkeypatch, xtm_one
-):
+async def test_a_delegated_task_re_checked_while_the_store_is_out_holds_on_that_reading(monkeypatch, xtm_one):
     from app.services import sub_agent
 
     monkeypatch.setattr(
@@ -554,9 +503,7 @@ async def test_a_held_delegated_task_goes_ahead_once_the_store_answers(monkeypat
     monkeypatch.setattr("app.services.quota.quota_store_out", AsyncMock(return_value=False))
     task = _task_row()
     task.metadata_json = ai_hold.with_hold_marker({"assignment_run_id": "x"}, QUOTA)
-    monkeypatch.setattr(
-        "app.core.database.async_session", lambda: _TaskSession([task, None])
-    )
+    monkeypatch.setattr("app.core.database.async_session", lambda: _TaskSession([task, None]))
     _patch_task_collaborators(monkeypatch)
     monkeypatch.setattr("app.api.v1.helpers.get_user_group_ids", AsyncMock(return_value=[]))
 
@@ -573,9 +520,7 @@ async def test_a_held_delegated_task_goes_ahead_once_the_store_answers(monkeypat
 
 
 @pytest.mark.asyncio
-async def test_a_delegated_task_held_past_the_bound_fails_and_wakes_its_parent(
-    monkeypatch, xtm_one
-):
+async def test_a_delegated_task_held_past_the_bound_fails_and_wakes_its_parent(monkeypatch, xtm_one):
     from app.services import sub_agent
 
     monkeypatch.setattr("app.services.quota.quota_store_out", AsyncMock(return_value=True))
@@ -600,9 +545,7 @@ async def test_a_delegated_task_held_past_the_bound_fails_and_wakes_its_parent(
     assert not outcome.succeeded
     assert task.status == "failed"
     assert task.error.startswith(QUOTA_UNAVAILABLE_MESSAGE) and "held for" in task.error
-    assert collaborators.update_run.await_args.kwargs["failure_cause"] == (
-        FailureCause.QUOTA_BACKEND_UNAVAILABLE
-    )
+    assert collaborators.update_run.await_args.kwargs["failure_cause"] == (FailureCause.QUOTA_BACKEND_UNAVAILABLE)
     collaborators.run_agent_chat.assert_not_awaited()
     collaborators.wake.assert_called_once()
 
@@ -617,9 +560,7 @@ async def test_a_delegated_task_is_not_probed_when_quotas_fail_open(monkeypatch)
         AsyncMock(side_effect=AssertionError("probed the quota store")),
     )
     task = _task_row()
-    monkeypatch.setattr(
-        "app.core.database.async_session", lambda: _TaskSession([task, None])
-    )
+    monkeypatch.setattr("app.core.database.async_session", lambda: _TaskSession([task, None]))
     _patch_task_collaborators(monkeypatch)
     monkeypatch.setattr("app.api.v1.helpers.get_user_group_ids", AsyncMock(return_value=[]))
 
@@ -641,9 +582,7 @@ async def _refused_turn(*_args, error_out=None, **_kwargs):
     """An agent turn whose quota check met the outage: refused, uncharged."""
     from app.services.agent_chat import QUOTA_STORE_OUTAGE_KEY
 
-    error_out.update(
-        error=QUOTA_UNAVAILABLE_MESSAGE, error_code=QUOTA, **{QUOTA_STORE_OUTAGE_KEY: True}
-    )
+    error_out.update(error=QUOTA_UNAVAILABLE_MESSAGE, error_code=QUOTA, **{QUOTA_STORE_OUTAGE_KEY: True})
     return QUOTA_UNAVAILABLE_MESSAGE, None
 
 
@@ -663,9 +602,7 @@ def _flapping_store_task(monkeypatch, run_row):
     collaborators = _patch_task_collaborators(monkeypatch)
     collaborators.run_agent_chat.side_effect = _refused_turn
     collaborators.refund = AsyncMock()
-    monkeypatch.setattr(
-        "app.services.agentic_executions.refund_agentic_execution", collaborators.refund
-    )
+    monkeypatch.setattr("app.services.agentic_executions.refund_agentic_execution", collaborators.refund)
     collaborators.mark_run = AsyncMock(return_value=True)
     monkeypatch.setattr(sub_agent, "_mark_run_held", collaborators.mark_run)
     monkeypatch.setattr("app.api.v1.helpers.get_user_group_ids", AsyncMock(return_value=[]))
@@ -714,9 +651,7 @@ async def test_a_task_whose_turn_meets_the_outage_is_held_again_uncounted(monkey
 
 
 @pytest.mark.asyncio
-async def test_a_task_whose_turn_meets_the_outage_past_the_bound_fails_with_its_cause(
-    monkeypatch, xtm_one
-):
+async def test_a_task_whose_turn_meets_the_outage_past_the_bound_fails_with_its_cause(monkeypatch, xtm_one):
     from app.services import sub_agent
 
     run_row = SimpleNamespace(status="pending", started_at=None, trigger_context={})
@@ -735,9 +670,7 @@ async def test_a_task_whose_turn_meets_the_outage_past_the_bound_fails_with_its_
     assert not outcome.succeeded
     assert task.status == "failed" and task.error == QUOTA_UNAVAILABLE_MESSAGE
     assert collaborators.update_run.await_args.args[2] == "failed"
-    assert collaborators.update_run.await_args.kwargs["failure_cause"] == (
-        FailureCause.QUOTA_BACKEND_UNAVAILABLE
-    )
+    assert collaborators.update_run.await_args.kwargs["failure_cause"] == (FailureCause.QUOTA_BACKEND_UNAVAILABLE)
     collaborators.refund.assert_awaited_once()
     collaborators.mark_run.assert_not_awaited()
     collaborators.wake.assert_called_once()
@@ -776,11 +709,10 @@ async def test_a_turn_refused_for_another_reason_still_completes_the_task(monkey
 
 @pytest.mark.asyncio
 async def test_the_chat_gate_names_an_outage_its_check_met(monkeypatch, xtm_one):
-    from app.services.agent_chat import QUOTA_STORE_OUTAGE_KEY, enforce_agentic_quota_ex
+    from app.services.agent_chat import (QUOTA_STORE_OUTAGE_KEY,
+                                         enforce_agentic_quota_ex)
 
-    monkeypatch.setattr(
-        "app.services.quota.check_agentic_quota", AsyncMock(side_effect=_store_down())
-    )
+    monkeypatch.setattr("app.services.quota.check_agentic_quota", AsyncMock(side_effect=_store_down()))
     increment = AsyncMock()
     monkeypatch.setattr("app.services.quota.increment_agentic_usage", increment)
     out: dict = {}
@@ -794,13 +726,12 @@ async def test_the_chat_gate_names_an_outage_its_check_met(monkeypatch, xtm_one)
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failing", ["check_fault", "charge_outage"])
-async def test_the_chat_gate_names_no_outage_it_did_not_meet_before_charging(
-    monkeypatch, xtm_one, failing
-):
+async def test_the_chat_gate_names_no_outage_it_did_not_meet_before_charging(monkeypatch, xtm_one, failing):
     """A fault of the quota code, or an outage met while charging (part of the
     charge may have landed), refuses as before and is never named an outage a
     held task could be retried after."""
-    from app.services.agent_chat import QUOTA_STORE_OUTAGE_KEY, enforce_agentic_quota_ex
+    from app.services.agent_chat import (QUOTA_STORE_OUTAGE_KEY,
+                                         enforce_agentic_quota_ex)
 
     check = AsyncMock(side_effect=KeyError("tier") if failing == "check_fault" else None)
     increment = AsyncMock(side_effect=_store_down() if failing == "charge_outage" else None)
@@ -819,9 +750,7 @@ async def test_an_agent_turn_refused_by_the_outage_says_so_in_its_errors(monkeyp
     from app.services import agent_chat
     from tests.test_agent_chat_smoke import USER_ID, _agent
 
-    monkeypatch.setattr(
-        "app.services.quota.check_agentic_quota", AsyncMock(side_effect=_store_down())
-    )
+    monkeypatch.setattr("app.services.quota.check_agentic_quota", AsyncMock(side_effect=_store_down()))
     error_out: dict = {}
 
     text, _ = await agent_chat.run_agent_chat(
@@ -847,9 +776,7 @@ async def test_a_run_marked_running_with_its_task_waits_again_with_it():
     started and waits again, held, when the task goes back."""
     from app.services import sub_agent
 
-    run = SimpleNamespace(
-        status="running", started_at=datetime.now(UTC), trigger_context={"k": "v"}
-    )
+    run = SimpleNamespace(status="running", started_at=datetime.now(UTC), trigger_context={"k": "v"})
 
     class _Nested:
         async def __aenter__(self):
@@ -861,9 +788,7 @@ async def test_a_run_marked_running_with_its_task_waits_again_with_it():
     session = _TaskSession([run])
     session.begin_nested = lambda: _Nested()
 
-    wrote = await sub_agent._mark_run_held(
-        session, str(uuid.uuid4()), QUOTA, back_to_pending=True
-    )
+    wrote = await sub_agent._mark_run_held(session, str(uuid.uuid4()), QUOTA, back_to_pending=True)
 
     assert wrote
     assert run.status == "pending" and run.started_at is None
@@ -890,9 +815,7 @@ REJECTED_CREDENTIALS = pytest.mark.parametrize(
 FAILING_OVER = pytest.mark.parametrize(
     "failing_over",
     [
-        MasterDownError(
-            "MASTERDOWN Link with MASTER is down and replica-serve-stale-data is set to 'no'."
-        ),
+        MasterDownError("MASTERDOWN Link with MASTER is down and replica-serve-stale-data is set to 'no'."),
         ClusterDownError("CLUSTERDOWN The cluster is down"),
         TryAgainError("TRYAGAIN Multiple keys request during rehashing of slot"),
     ],
@@ -921,9 +844,7 @@ def test_a_rejected_credential_is_a_configuration_error_not_an_outage(rejected):
 
 @pytest.mark.asyncio
 @REJECTED_CREDENTIALS
-async def test_a_due_run_meeting_a_rejected_credential_fails_at_once_as_before(
-    monkeypatch, xtm_one, rejected
-):
+async def test_a_due_run_meeting_a_rejected_credential_fails_at_once_as_before(monkeypatch, xtm_one, rejected):
     run, assignment, agent = _run_stubs()
     engine, spies = _engine(monkeypatch, run, assignment, agent)
     redis, check = _rejecting_store(monkeypatch, rejected)
@@ -942,16 +863,12 @@ async def test_a_due_run_meeting_a_rejected_credential_fails_at_once_as_before(
 
 @pytest.mark.asyncio
 @REJECTED_CREDENTIALS
-async def test_a_quota_hold_re_checked_against_a_rejected_credential_ends(
-    monkeypatch, xtm_one, rejected
-):
+async def test_a_quota_hold_re_checked_against_a_rejected_credential_ends(monkeypatch, xtm_one, rejected):
     """The store answers, refusing the credential: nothing to wait out, so the
     hold ends before the work starts and the work meets that refusal at once."""
     _rejecting_store(monkeypatch, rejected)
     execution = _held_execution(seconds=600)
-    monkeypatch.setattr(
-        orchestration_engine, "_locked_get", AsyncMock(return_value=execution)
-    )
+    monkeypatch.setattr(orchestration_engine, "_locked_get", AsyncMock(return_value=execution))
     ctx = SimpleNamespace(db=_Session(), worker_id="w1")
 
     verdict = await ai_hold.close_hold_if_ai_is_back(ctx, execution)
@@ -962,9 +879,7 @@ async def test_a_quota_hold_re_checked_against_a_rejected_credential_ends(
 
 @pytest.mark.asyncio
 @REJECTED_CREDENTIALS
-async def test_a_delegated_task_meeting_a_rejected_credential_ends_as_before(
-    monkeypatch, xtm_one, rejected
-):
+async def test_a_delegated_task_meeting_a_rejected_credential_ends_as_before(monkeypatch, xtm_one, rejected):
     """Not held at its start, nor sent back after its turn: the real turn is
     refused by the real gate at once, and that refusal is the task's answer."""
     from app.services import sub_agent
@@ -1001,14 +916,10 @@ async def test_a_delegated_task_meeting_a_rejected_credential_ends_as_before(
 
 @pytest.mark.asyncio
 @REJECTED_CREDENTIALS
-async def test_the_chat_gate_refuses_a_rejected_credential_as_before(
-    monkeypatch, xtm_one, rejected
-):
+async def test_the_chat_gate_refuses_a_rejected_credential_as_before(monkeypatch, xtm_one, rejected):
     from app.services.agent_chat import enforce_agentic_quota_ex
 
-    monkeypatch.setattr(
-        "app.services.quota.check_agentic_quota", AsyncMock(side_effect=rejected)
-    )
+    monkeypatch.setattr("app.services.quota.check_agentic_quota", AsyncMock(side_effect=rejected))
     increment = AsyncMock()
     monkeypatch.setattr("app.services.quota.increment_agentic_usage", increment)
     out: dict = {}
@@ -1027,13 +938,9 @@ async def test_a_store_failing_over_holds_the_due_run(monkeypatch, xtm_one, fail
     a configuration error: the run waits it out uncharged."""
     run, assignment, agent = _run_stubs()
     engine, spies = _engine(monkeypatch, run, assignment, agent)
-    monkeypatch.setattr(
-        "app.services.quota.check_agentic_quota", AsyncMock(side_effect=failing_over)
-    )
+    monkeypatch.setattr("app.services.quota.check_agentic_quota", AsyncMock(side_effect=failing_over))
 
-    assert await engine.execute_assignment_run(str(run.id), hold=True) == (
-        engine.RunHeld(QUOTA)
-    )
+    assert await engine.execute_assignment_run(str(run.id), hold=True) == (engine.RunHeld(QUOTA))
 
     assert run.status == "pending" and run.error is None
     assert ai_hold.held_code_of(run.trigger_context) == QUOTA

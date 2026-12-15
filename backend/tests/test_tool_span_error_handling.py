@@ -37,20 +37,10 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
-
-from app.llm.base import (
-    BaseLLMProvider,
-    ChatMessage,
-    ChatResponse,
-)
+from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse
 from app.tools import agent_loop as al
-from app.tools.base import (
-    CallableToolExecutor,
-    CompositeToolExecutor,
-    ToolCall,
-    ToolDefinition,
-    ToolResult,
-)
+from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                            ToolCall, ToolDefinition, ToolResult)
 
 # ---------------------------------------------------------------------------
 # Raising executor — bypasses ``CallableToolExecutor`` which would
@@ -121,8 +111,7 @@ class _ToolCallingLLM(BaseLLMProvider):
                 model="stub",
                 stop_reason="tool_use",
                 tool_calls=[
-                    ToolCall(id=f"call_{i}", name=name, arguments={})
-                    for i, name in enumerate(self._tool_names)
+                    ToolCall(id=f"call_{i}", name=name, arguments={}) for i, name in enumerate(self._tool_names)
                 ],
             )
         return ChatResponse(content="done", model="stub", stop_reason="end_turn")
@@ -239,9 +228,7 @@ async def test_single_tool_exception_passes_exception_object(monkeypatch):
     error_closes = [c for c in log["ended"] if c.get("is_error")]
     assert len(error_closes) == 1, error_closes
     err = error_closes[0]["error"]
-    assert isinstance(err, RuntimeError), (
-        f"expected exception object, got {type(err).__name__}: {err!r}"
-    )
+    assert isinstance(err, RuntimeError), f"expected exception object, got {type(err).__name__}: {err!r}"
     assert str(err) == "boom"
     assert error_closes[0]["error_kind"] == "exception"
 
@@ -269,16 +256,11 @@ async def test_single_tool_cancellederror_closes_span_and_propagates(monkeypatch
 
     # The tool span was closed with the CancelledError instance and the
     # explicit ``cancelled`` error_kind so it can be filtered in Langfuse.
-    cancelled_closes = [
-        c for c in log["ended"] if c.get("error_kind") == "cancelled"
-    ]
-    assert len(cancelled_closes) == 1, (
-        f"expected exactly one cancelled close, got {log['ended']}"
-    )
+    cancelled_closes = [c for c in log["ended"] if c.get("error_kind") == "cancelled"]
+    assert len(cancelled_closes) == 1, f"expected exactly one cancelled close, got {log['ended']}"
     err = cancelled_closes[0]["error"]
     assert isinstance(err, asyncio.CancelledError), (
-        f"error annotation must be the CancelledError instance so the "
-        f"facade renders 'CancelledError: ...'; got {err!r}"
+        f"error annotation must be the CancelledError instance so the facade renders 'CancelledError: ...'; got {err!r}"
     )
     assert cancelled_closes[0]["is_error"] is True
 
@@ -394,9 +376,7 @@ def _make_two_tool_executor(*, a_raises=None, b_raises=None):
     """
     composite = CompositeToolExecutor()
     if a_raises is not None or b_raises is not None:
-        inner: Any = _PerNameRaisingExecutor(
-            {"tool_a": a_raises, "tool_b": b_raises}
-        )
+        inner: Any = _PerNameRaisingExecutor({"tool_a": a_raises, "tool_b": b_raises})
     else:
         inner = CallableToolExecutor()
 
@@ -434,9 +414,7 @@ async def test_parallel_tool_exception_passes_exception_object(monkeypatch):
     silently lost the exception type when ``str(exc)`` was non-empty
     (so Langfuse showed ``'boom'`` instead of ``'RuntimeError: boom'``)."""
     log = _capture_tool_span_calls(monkeypatch)
-    composite = _make_two_tool_executor(
-        a_raises=RuntimeError("boom_a"), b_raises=None
-    )
+    composite = _make_two_tool_executor(a_raises=RuntimeError("boom_a"), b_raises=None)
     llm = _ToolCallingLLM(["tool_a", "tool_b"])
 
     await al.run_agent_loop(
@@ -450,9 +428,7 @@ async def test_parallel_tool_exception_passes_exception_object(monkeypatch):
     error_closes = [c for c in log["ended"] if c.get("error_kind") == "exception"]
     assert len(error_closes) == 1, error_closes
     err = error_closes[0]["error"]
-    assert isinstance(err, RuntimeError), (
-        f"expected exception object, got {type(err).__name__}: {err!r}"
-    )
+    assert isinstance(err, RuntimeError), f"expected exception object, got {type(err).__name__}: {err!r}"
     assert str(err) == "boom_a"
 
 
@@ -469,9 +445,7 @@ async def test_parallel_tool_cancellederror_closes_span_with_exception_object(
     + ``except Exception`` matches the round-5 pattern already adopted
     by the continuation and empty-response-retry rescue blocks."""
     log = _capture_tool_span_calls(monkeypatch)
-    composite = _make_two_tool_executor(
-        a_raises=asyncio.CancelledError(), b_raises=None
-    )
+    composite = _make_two_tool_executor(a_raises=asyncio.CancelledError(), b_raises=None)
     llm = _ToolCallingLLM(["tool_a", "tool_b"])
 
     # The CancelledError surfaces through ``asyncio.gather(...,
@@ -488,17 +462,11 @@ async def test_parallel_tool_cancellederror_closes_span_with_exception_object(
         max_iterations=2,
     )
 
-    cancelled_closes = [
-        c for c in log["ended"] if c.get("error_kind") == "cancelled"
-    ]
-    assert len(cancelled_closes) == 1, (
-        f"expected one cancelled close from the parallel branch, got "
-        f"{log['ended']}"
-    )
+    cancelled_closes = [c for c in log["ended"] if c.get("error_kind") == "cancelled"]
+    assert len(cancelled_closes) == 1, f"expected one cancelled close from the parallel branch, got {log['ended']}"
     err = cancelled_closes[0]["error"]
     assert isinstance(err, asyncio.CancelledError), (
-        f"error annotation must be the CancelledError instance so the "
-        f"facade renders 'CancelledError: ...'; got {err!r}"
+        f"error annotation must be the CancelledError instance so the facade renders 'CancelledError: ...'; got {err!r}"
     )
 
 
@@ -550,8 +518,7 @@ async def test_parallel_tool_timeout_passes_timeout_exception_object(monkeypatch
     assert len(timeout_closes) == 1, log["ended"]
     err = timeout_closes[0]["error"]
     assert isinstance(err, TimeoutError), (
-        f"error must be a TimeoutError instance (not a string); "
-        f"got {type(err).__name__}: {err!r}"
+        f"error must be a TimeoutError instance (not a string); got {type(err).__name__}: {err!r}"
     )
 
 
@@ -592,6 +559,5 @@ def test_parallel_tool_path_has_no_baseexception_catch():
         "with the exception object before re-raising."
     )
     assert "except Exception" in helper_body, (
-        "_exec_with_span must include an `except Exception` handler "
-        "for ordinary tool failures."
+        "_exec_with_span must include an `except Exception` handler for ordinary tool failures."
     )

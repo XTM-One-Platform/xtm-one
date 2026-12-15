@@ -20,21 +20,11 @@ No Redis scheduling keys, no per-consumer recovery loops, no stale sweeps.
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import (
-    CheckConstraint,
-    DateTime,
-    ForeignKey,
-    Index,
-    Integer,
-    String,
-    Text,
-    UniqueConstraint,
-    text,
-)
+from app.core.database import Base
+from sqlalchemy import (CheckConstraint, DateTime, ForeignKey, Index, Integer,
+                        String, Text, UniqueConstraint, text)
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
 
 # Common-vocabulary lifecycle states. The transition table that governs which
 # moves are legal lives in ``services.orchestration_engine._ALLOWED_TRANSITIONS``.
@@ -46,9 +36,7 @@ EXECUTION_STATES: tuple[str, ...] = (
     "dead_letter",
     "cancelled",
 )
-TERMINAL_EXECUTION_STATES: frozenset[str] = frozenset(
-    {"completed", "failed", "dead_letter", "cancelled"}
-)
+TERMINAL_EXECUTION_STATES: frozenset[str] = frozenset({"completed", "failed", "dead_letter", "cancelled"})
 # The in-flight states as an ``IN`` list: the planner does not use a partial
 # index on ``state IN (...)`` (``ix_orchestration_exec_rescore_run_ids``) for
 # ``NOT IN (terminal)``, although the CHECK constraint makes them equal.
@@ -136,8 +124,7 @@ class OrchestrationExecution(Base):
 
     __table_args__ = (
         CheckConstraint(
-            "state IN ('pending','running','completed','failed',"
-            "'dead_letter','cancelled')",
+            "state IN ('pending','running','completed','failed','dead_letter','cancelled')",
             name="ck_orchestration_executions_state",
         ),
         CheckConstraint(
@@ -181,24 +168,19 @@ class OrchestrationExecution(Base):
         Index(
             "ix_orchestration_exec_sub_agent_parent_run",
             text("(payload ->> 'parent_run_id')"),
-            postgresql_where=text(
-                "adapter = 'sub_agent' AND state IN ('pending', 'running')"
-            ),
+            postgresql_where=text("adapter = 'sub_agent' AND state IN ('pending', 'running')"),
         ),
         Index(
             "ix_orchestration_exec_sub_agent_conversation",
             text("(payload ->> 'conversation_id')"),
-            postgresql_where=text(
-                "adapter = 'sub_agent' AND state IN ('pending', 'running')"
-            ),
+            postgresql_where=text("adapter = 'sub_agent' AND state IN ('pending', 'running')"),
         ),
         # Only evaluated turns carry a cap_scope: the other rows stay out.
         Index(
             "ix_orchestration_exec_sub_agent_cap_scope",
             text("(payload ->> 'cap_scope')"),
             postgresql_where=text(
-                "adapter = 'sub_agent' AND state IN ('pending', 'running') "
-                "AND (payload ->> 'cap_scope') IS NOT NULL"
+                "adapter = 'sub_agent' AND state IN ('pending', 'running') AND (payload ->> 'cap_scope') IS NOT NULL"
             ),
         ),
         # ``is_rescore_pending_for_run``: every completed run's detail
@@ -208,9 +190,7 @@ class OrchestrationExecution(Base):
             "ix_orchestration_exec_rescore_run_ids",
             text("(payload -> 'run_ids')"),
             postgresql_using="gin",
-            postgresql_where=text(
-                "adapter = 'evaluation' AND state IN ('pending', 'running')"
-            ),
+            postgresql_where=text("adapter = 'evaluation' AND state IN ('pending', 'running')"),
         ),
     )
 

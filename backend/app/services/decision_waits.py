@@ -38,11 +38,10 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import ColumnElement, and_, exists, not_, or_, select
-
 from app.core.config import settings
 from app.core.utils import format_exception_message
 from app.models.decision import Decision, DecisionEvent
+from sqlalchemy import ColumnElement, and_, exists, not_, or_, select
 
 logger = logging.getLogger(__name__)
 
@@ -145,7 +144,9 @@ async def _expire_one(decision_id: uuid.UUID, now: datetime) -> bool:
         if decision is None or decision.status != "open" or decision.deadline is None or decision.deadline > now:
             return False
         run = (
-            await db.execute(select(AssignmentRun).where(AssignmentRun.id == decision.source_id).with_for_update(key_share=True))
+            await db.execute(
+                select(AssignmentRun).where(AssignmentRun.id == decision.source_id).with_for_update(key_share=True)
+            )
         ).scalar_one_or_none()
         approval = bool(run is not None and run.pending_approvals)
         outcome = expiry_outcome(decision.ask, approval=approval)
@@ -160,8 +161,10 @@ async def _expire_one(decision_id: uuid.UUID, now: datetime) -> bool:
             await db.commit()
             return True
         if approval:
-            from app.services.chat_approval_resume import record_approval_decision
-            from app.tools.approval import DECISION_SOURCE_DEADLINE, DECISION_SOURCE_KEY
+            from app.services.chat_approval_resume import \
+                record_approval_decision
+            from app.tools.approval import (DECISION_SOURCE_DEADLINE,
+                                            DECISION_SOURCE_KEY)
 
             # Named for what refused it: the run reads "nobody answered", never
             # "Rejected by human reviewer", and the audit row is the platform's.

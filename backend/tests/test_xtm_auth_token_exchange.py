@@ -19,14 +19,13 @@ from typing import Any
 import httpx
 import jwt as pyjwt
 import pytest
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
 from app.api.v1 import xtm_auth as route
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.xtm_auth import _kid, _private_key, _public_key_raw
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 XTM_ONE = "http://localhost:8090"
 OPENCTI = "http://localhost:8080"

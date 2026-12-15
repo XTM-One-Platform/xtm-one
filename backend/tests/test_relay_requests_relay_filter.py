@@ -10,10 +10,9 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
+from app.api.v1 import relays
 from fastapi import HTTPException
 from sqlalchemy.dialects import postgresql
-
-from app.api.v1 import relays
 
 
 class _Db:

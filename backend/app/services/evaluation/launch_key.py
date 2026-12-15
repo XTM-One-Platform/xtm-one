@@ -25,9 +25,8 @@ import uuid
 from datetime import UTC, datetime
 from typing import Protocol
 
-from sqlalchemy import ColumnElement, String, case, cast, func, literal
-
 from app.models.evaluation import EvaluationRun
+from sqlalchemy import ColumnElement, String, case, cast, func, literal
 
 _MINUTE_FORMAT = "%Y-%m-%dT%H:%M"
 _SQL_MINUTE_FORMAT = 'YYYY-MM-DD"T"HH24:MI'

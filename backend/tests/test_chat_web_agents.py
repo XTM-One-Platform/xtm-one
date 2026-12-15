@@ -14,11 +14,10 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
-
 from app.api.v1 import chat as chat_module
 from app.api.v1 import chat_web_stream
 from app.services import general_assistant_link
+from fastapi import HTTPException
 
 
 def _agent(

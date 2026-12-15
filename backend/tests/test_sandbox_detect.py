@@ -6,11 +6,11 @@ import json
 import uuid
 
 import pytest
-
 from app.services.sandbox_workspace import checks, commands, detect
 from app.services.sandbox_workspace.manifest import Limits
 from app.services.sandbox_workspace.session import WorkspaceSession
-from app.services.sandbox_workspace.store import MemoryWorkspaceStore, WorkspaceScope
+from app.services.sandbox_workspace.store import (MemoryWorkspaceStore,
+                                                  WorkspaceScope)
 
 IMAGES = {"python", "python-dev", "nodejs-dev", "jvm-dev", "rust-dev"}
 
@@ -105,7 +105,9 @@ def test_workflow_run_lines_become_checks_in_their_working_directory():
     assert not any("deploy" in " ".join(a) or "e2e" in " ".join(a) or "echo" in a for a in argv.values())
     assert not any("matrix" in " ".join(a) for a in argv.values())
     assert found.checks["app:node-lint"].description == ".github/workflows/ci.yml job test: yarn lint"
-    assert found.checks["app:node-lint"].image == "nodejs-dev" and found.checks["client:python-unit"].image == "python-dev"
+    assert (
+        found.checks["app:node-lint"].image == "nodejs-dev" and found.checks["client:python-unit"].image == "python-dev"
+    )
     assert [(i.name, i.image) for i in found.infra] == [("db", "postgres:16"), ("cache", "redis:7")]
 
 
@@ -276,9 +278,14 @@ def test_classify_reads_the_tool_and_its_subcommand(line, expected):
 
 def test_node_workspaces_install_once_at_the_lock_and_run_scripts_per_package():
     root = json.dumps({"packageManager": "yarn@4.5.0", "workspaces": ["front", "back"]})
-    front = json.dumps({"scripts": {"lint": "eslint .", "typecheck": "tsc --noEmit", "test": "vitest run", "build": "vite build"}})
-    back = json.dumps({"scripts": {"test": "echo \"Error: no test specified\" && exit 1", "check-ts": "tsc"}})
-    found = _detect({"package.json": root, "front/package.json": front, "back/package.json": back}, extra=("yarn.lock", ".yarnrc.yml"))
+    front = json.dumps(
+        {"scripts": {"lint": "eslint .", "typecheck": "tsc --noEmit", "test": "vitest run", "build": "vite build"}}
+    )
+    back = json.dumps({"scripts": {"test": 'echo "Error: no test specified" && exit 1', "check-ts": "tsc"}})
+    found = _detect(
+        {"package.json": root, "front/package.json": front, "back/package.json": back},
+        extra=("yarn.lock", ".yarnrc.yml"),
+    )
     argv = _argv(found)
     assert argv["node-install"] == ("yarn", "install", "--immutable")
     assert "front:node-install" not in argv and "back:node-install" not in argv
@@ -659,7 +666,9 @@ def test_root_generate_check_and_test_scripts_are_checks_of_their_own():
     }
     pkg = json.dumps({"packageManager": "pnpm@12.18.0", "scripts": scripts})
     member = json.dumps({"scripts": {"check:size": "size-limit"}})
-    found = _detect({"package.json": pkg, "packages/ui/package.json": member}, extra=("pnpm-lock.yaml", "pnpm-workspace.yaml"))
+    found = _detect(
+        {"package.json": pkg, "packages/ui/package.json": member}, extra=("pnpm-lock.yaml", "pnpm-workspace.yaml")
+    )
     argv = _argv(found)
     pnpm = ("corepack", "pnpm@12.18.0", "run")
     assert argv["node-generate-icons"] == (*pnpm, "generate:icons")
@@ -789,10 +798,23 @@ def test_python_uv_poetry_and_requirements():
     assert found["python-install"] == ("uv", "sync", "--locked")
     assert found["python-lint"][:4] == ("uv", "run", "ruff", "check") and found["python-types"] == ("uv", "run", "mypy")
     assert found["python-unit"] == ("uv", "run", "python", "-m", "pytest", "-q", "--junitxml=.xtm/pytest.xml")
-    poetry = _argv(_detect({"svc/pyproject.toml": "[tool.poetry]\nname='x'\n"}, extra=("svc/poetry.lock", "svc/tests/test_b.py")))
-    assert poetry["svc:python-install"] == ("poetry", "install", "--no-interaction") and poetry["svc:python-unit"][:2] == ("poetry", "run")
+    poetry = _argv(
+        _detect({"svc/pyproject.toml": "[tool.poetry]\nname='x'\n"}, extra=("svc/poetry.lock", "svc/tests/test_b.py"))
+    )
+    assert poetry["svc:python-install"] == ("poetry", "install", "--no-interaction") and poetry["svc:python-unit"][
+        :2
+    ] == ("poetry", "run")
     reqs = _argv(_detect({}, extra=("requirements.txt", "requirements-dev.txt", ".flake8", "conftest.py")))
-    assert reqs["python-install"] == ("python", "-m", "pip", "install", "-r", "requirements-dev.txt", "-r", "requirements.txt")
+    assert reqs["python-install"] == (
+        "python",
+        "-m",
+        "pip",
+        "install",
+        "-r",
+        "requirements-dev.txt",
+        "-r",
+        "requirements.txt",
+    )
     assert reqs["python-lint"] == ("flake8", ".") and "python-unit" in reqs
 
 
@@ -807,17 +829,26 @@ def test_a_django_project_without_pytest_gets_its_manage_py_test_check() -> None
 
 def test_python_reports_are_parsed():
     found = _detect({"pyproject.toml": "[tool.ruff]\n"}, extra=("tests/test_a.py",))
-    assert found.checks["python-lint"].report == "sarif" and found.checks["python-lint"].report_path == ".xtm/ruff.sarif"
-    assert found.checks["python-unit"].report == "junit" and found.checks["python-unit"].report_path == ".xtm/pytest.xml"
+    assert (
+        found.checks["python-lint"].report == "sarif" and found.checks["python-lint"].report_path == ".xtm/ruff.sarif"
+    )
+    assert (
+        found.checks["python-unit"].report == "junit" and found.checks["python-unit"].report_path == ".xtm/pytest.xml"
+    )
 
 
 def test_jvm_maven_root_only_and_gradle_wrapper():
     pom = "<project><build><plugins><plugin><artifactId>spotless-maven-plugin</artifactId></plugin></plugins></build></project>"
     found = _argv(_detect({"pom.xml": pom, "api/pom.xml": "<project/>"}, extra=("mvnw",)))
     assert found["jvm-install"] == ("sh", "mvnw", "-B", "dependency:go-offline")
-    assert found["jvm-lint"] == ("sh", "mvnw", "-B", "spotless:check") and found["jvm-unit"] == ("sh", "mvnw", "-B", "test")
+    assert found["jvm-lint"] == ("sh", "mvnw", "-B", "spotless:check") and found["jvm-unit"] == (
+        "sh",
+        "mvnw",
+        "-B",
+        "test",
+    )
     assert not any(name.startswith("api:") for name in found)
-    gradle = _argv(_detect({"build.gradle.kts": "plugins { id(\"com.diffplug.spotless\") }"}, extra=("gradlew",)))
+    gradle = _argv(_detect({"build.gradle.kts": 'plugins { id("com.diffplug.spotless") }'}, extra=("gradlew",)))
     assert gradle["jvm-lint"] == ("sh", "gradlew", "--no-daemon", "spotlessCheck")
     assert gradle["jvm-build"] == ("sh", "gradlew", "--no-daemon", "build", "-x", "test")
 
@@ -878,7 +909,10 @@ def test_a_workflow_check_carries_the_literal_env_of_its_workflow_job_and_step()
 def test_makefile_targets_run_on_the_stack_of_their_directory():
     make = "install:\n\tpip install .\nlint: install\n\truff .\nVAR := 1\nrelease:\n\ttwine upload\ntest:\n\tpytest\n"
     found = _detect({"lib/Makefile": make, "lib/package.json": "{}"})
-    assert found.checks["lib:make-lint"].argv == ("make", "lint") and found.checks["lib:make-unit"].argv == ("make", "test")
+    assert found.checks["lib:make-lint"].argv == ("make", "lint") and found.checks["lib:make-unit"].argv == (
+        "make",
+        "test",
+    )
     assert found.checks["lib:make-lint"].image == "nodejs-dev"
     assert not any("release" in " ".join(s.argv) for s in found.checks.values())
 
@@ -1019,7 +1053,11 @@ _DECLARED = checks.load_checks(
         (["backend"], ["backend"], []),
         (["docs", "frontend/src"], ["docs", "frontend"], [("frontend/src", "frontend", ("front",))]),
         (["backendish/x"], ["backendish/x"], []),
-        (["backend/app/a", "backend/app/b", "backend"], ["backend"], [("backend/app/a", "backend", ("lint", "unit")), ("backend/app/b", "backend", ("lint", "unit"))]),
+        (
+            ["backend/app/a", "backend/app/b", "backend"],
+            ["backend"],
+            [("backend/app/a", "backend", ("lint", "unit")), ("backend/app/b", "backend", ("lint", "unit"))],
+        ),
     ],
     ids=["inside", "equal", "one-of-two", "prefix-not-a-directory", "merged"],
 )
@@ -1217,17 +1255,26 @@ def test_a_per_project_test_script_gives_one_test_check_per_test_requirements_fi
         "stream/a/tests/test-requirements.txt",
         detect.LOCAL_REQUIREMENTS_SCRIPT,
     )
-    assert spec.cwd == "" and spec.image == "toolchain-python" and spec.report == "junit" and spec.report_path == ".xtm/junit.xml"
+    assert (
+        spec.cwd == ""
+        and spec.image == "toolchain-python"
+        and spec.report == "junit"
+        and spec.report_path == ".xtm/junit.xml"
+    )
     assert "bash run_test.sh stream/a/tests/test-requirements.txt" in spec.description
     assert checks.describe_checks({spec.name: spec}).count("\n") == 0, "the inline script is named, not printed"
 
 
 def test_no_test_check_without_the_script_or_a_requirements_step():
     files = {"stream/a/tests/test-requirements.txt": "pytest\n"}
-    assert not any(n.endswith(":python-test") for n in _detect({".github/workflows/t.yml": SCRIPT_WORKFLOW, **files}).checks)
+    assert not any(
+        n.endswith(":python-test") for n in _detect({".github/workflows/t.yml": SCRIPT_WORKFLOW, **files}).checks
+    )
     plain = SCRIPT_WORKFLOW.replace("${{ matrix.requirements }}", "${{ matrix.dirs }}").replace("req_file", "d")
     found = _detect({".github/workflows/t.yml": plain, "run_test.sh": "", **files})
-    assert not any(n.endswith(":python-test") for n in found.checks), "a step that names no requirements is not a per-project test"
+    assert not any(n.endswith(":python-test") for n in found.checks), (
+        "a step that names no requirements is not a per-project test"
+    )
 
 
 def test_a_test_script_above_a_sub_path_is_a_companion():
@@ -1663,7 +1710,9 @@ def test_a_narrow_checkout_keeps_the_test_script_and_the_package_a_requirement_i
     assert tree.dependencies == ["connectors-sdk"] and tree.sub_paths == ["stream/a", "connectors-sdk"]
     assert {"run_test.sh", "connectors-sdk/sdk/__init__.py", "stream/a/tests/test-requirements.txt"} <= written
     assert "stream/b/src/main.py" not in written
-    found = detect.detect(sorted(written), {p: d for p, d in tree.files if p in detect.candidates(written)}, images=IMAGES)
+    found = detect.detect(
+        sorted(written), {p: d for p, d in tree.files if p in detect.candidates(written)}, images=IMAGES
+    )
     assert "stream/a/tests:python-test" in found.checks
 
 
@@ -1681,7 +1730,10 @@ def test_the_local_requirements_script_points_a_repository_package_at_the_checko
     (project / "tests" / "test-requirements.txt").write_text("-r ../src/requirements.txt\npytest\n")
     monkeypatch.chdir(tmp_path)
     run = subprocess.run(  # noqa: S603 - the interpreter running the tests on the module's own script
-        [sys.executable, "-c", detect.LOCAL_REQUIREMENTS_SCRIPT, "stream/a/tests"], capture_output=True, text=True, check=True
+        [sys.executable, "-c", detect.LOCAL_REQUIREMENTS_SCRIPT, "stream/a/tests"],
+        capture_output=True,
+        text=True,
+        check=True,
     )
     text = (project / "src" / "requirements.txt").read_text()
     assert f"sdk[x] @ {(tmp_path / 'connectors-sdk').resolve().as_uri()}\n" in text
@@ -1787,7 +1839,10 @@ def test_a_project_requiring_an_older_python_runs_on_the_one_the_image_carries()
 
 
 def test_a_python_version_file_wins_and_an_image_without_the_interpreter_changes_nothing():
-    files = {"svc/pyproject.toml": "[project]\nname = 's'\nrequires-python = '>=3.10'\n", "svc/.python-version": "3.12\n"}
+    files = {
+        "svc/pyproject.toml": "[project]\nname = 's'\nrequires-python = '>=3.10'\n",
+        "svc/.python-version": "3.12\n",
+    }
     found = _detect(files, images={*IMAGES, "toolchain-python"})
     assert dict(found.checks["svc:python-install"].env)["UV_PYTHON"] == "3.12"
     plain = _detect(files, images=IMAGES)
@@ -2119,7 +2174,8 @@ def test_a_narrow_checkout_covers_the_root_changeset_directory():
 
 
 def test_a_root_changeset_written_in_a_narrow_checkout_is_a_change_from_checkout_commits():
-    from app.services.sandbox_workspace.checkout import build_record, changes_since
+    from app.services.sandbox_workspace.checkout import (build_record,
+                                                         changes_since)
 
     tree, _ = _narrow_tree({".changeset/config.json": b"{}", "packages/ui/src/a.ts": b""}, ["packages/ui"])
     record = build_record(
@@ -2376,7 +2432,10 @@ def test_a_bare_cd_moves_the_rest_of_the_step_and_a_ci_mount_maps_to_the_checkou
         "          yarn test\n"
     )
     found = _detect({".github/workflows/a.yml": wf}, extra=("platform/api/package.json", "platform/web/package.json"))
-    assert {k: v for k, v in _argv(found).items() if k != "actions-lint"} == {"platform/api:node-types": ("yarn", "check-ts"), "platform/web:node-lint": ("yarn", "lint")}
+    assert {k: v for k, v in _argv(found).items() if k != "actions-lint"} == {
+        "platform/api:node-types": ("yarn", "check-ts"),
+        "platform/web:node-lint": ("yarn", "lint"),
+    }
 
 
 def test_release_publish_and_deploy_jobs_are_not_read():
@@ -2403,21 +2462,34 @@ def test_every_detected_check_is_a_valid_check_spec():
 
 def _workspace() -> WorkspaceSession:
     scope = WorkspaceScope(user_id=uuid.UUID(int=7), conversation_id=uuid.uuid4())
-    return WorkspaceSession(scope, store=MemoryWorkspaceStore(), limits=Limits(quota_bytes=8 * 1024 * 1024, max_files=200))
+    return WorkspaceSession(
+        scope, store=MemoryWorkspaceStore(), limits=Limits(quota_bytes=8 * 1024 * 1024, max_files=200)
+    )
 
 
 async def _resolve(workspace, **kwargs):
     return await commands.resolve(
-        workspace, checkout="co", allow_argv=False, max_timeout=3600, known_images={"python", "python-dev", "nodejs-dev"}, **kwargs
+        workspace,
+        checkout="co",
+        allow_argv=False,
+        max_timeout=3600,
+        known_images={"python", "python-dev", "nodejs-dev"},
+        **kwargs,
     )
 
 
 async def test_a_checkout_without_checks_toml_runs_a_detected_check():
     workspace = _workspace()
     pkg = json.dumps({"scripts": {"test": "vitest run"}})
-    await workspace.put_tree([("co/front/package.json", pkg.encode()), ("co/front/yarn.lock", b""), ("co/README.md", b"x")])
+    await workspace.put_tree(
+        [("co/front/package.json", pkg.encode()), ("co/front/yarn.lock", b""), ("co/README.md", b"x")]
+    )
     command = await _resolve(workspace, check="front:node-unit", args=["src/a.test.ts"])
-    assert command.argv == ("yarn", "test", "src/a.test.ts") and command.cwd == "co/front" and command.image == "nodejs-dev"
+    assert (
+        command.argv == ("yarn", "test", "src/a.test.ts")
+        and command.cwd == "co/front"
+        and command.image == "nodejs-dev"
+    )
     with pytest.raises(checks.ChecksError, match=r"(?s)Detected from the repository's own files.*- front:node-install"):
         await _resolve(workspace, check="nope")
     with pytest.raises(checks.ChecksError, match=r"(?s)check names the check to run.*front:node-unit"):
@@ -2574,7 +2646,10 @@ def test_the_install_cache_key_differs_per_pinned_pnpm_version():
 async def test_checks_toml_overrides_detection():
     workspace = _workspace()
     await workspace.put_tree(
-        [("co/.xtm-one/checks.toml", b'[check.mine]\nargv = ["python", "-c", "print(1)"]\n'), ("co/package.json", b'{"scripts": {"test": "x"}}')]
+        [
+            ("co/.xtm-one/checks.toml", b'[check.mine]\nargv = ["python", "-c", "print(1)"]\n'),
+            ("co/package.json", b'{"scripts": {"test": "x"}}'),
+        ]
     )
     assert (await _resolve(workspace, check="mine")).argv == ("python", "-c", "print(1)")
     with pytest.raises(checks.ChecksError, match=r"Declared in workspace/co/\.xtm-one/checks\.toml"):
@@ -2584,5 +2659,7 @@ async def test_checks_toml_overrides_detection():
 async def test_a_checkout_with_nothing_detected_says_what_to_materialize():
     workspace = _workspace()
     await workspace.put_tree([("co/README.md", b"x")])
-    with pytest.raises(checks.ChecksError, match=r"declares no check \(no \.xtm-one/checks\.toml\) and none was detected"):
+    with pytest.raises(
+        checks.ChecksError, match=r"declares no check \(no \.xtm-one/checks\.toml\) and none was detected"
+    ):
         await _resolve(workspace, check="a")

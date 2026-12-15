@@ -8,7 +8,6 @@ import json
 
 import httpx
 import pytest
-
 from app.api.v1.webhooks import _hubspot_object_type
 from app.integrations.providers import hubspot
 from app.integrations.providers.hubspot_activity import TOOL_SCOPES

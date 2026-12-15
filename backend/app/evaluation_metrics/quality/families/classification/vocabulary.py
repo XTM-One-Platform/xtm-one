@@ -28,14 +28,12 @@ result may not carry one (``ScoreResult._validate_invariants``).
 from collections.abc import Iterable
 from collections.abc import Set as AbstractSet
 
-from app.evaluation_metrics.quality.primitives.pass_fail import pass_fail_counts
-from app.evaluation_metrics.quality.results import (
-    MetricDirection,
-    MetricMetadata,
-    MetricRollup,
-    MetricStatus,
-    ScoreResult,
-)
+from app.evaluation_metrics.quality.primitives.pass_fail import \
+    pass_fail_counts
+from app.evaluation_metrics.quality.results import (MetricDirection,
+                                                    MetricMetadata,
+                                                    MetricRollup, MetricStatus,
+                                                    ScoreResult)
 
 _META = MetricMetadata(
     key="classification.vocabulary_validity",
@@ -52,9 +50,7 @@ def _offenders(prediction: Iterable[str], vocabulary: AbstractSet[str]) -> list[
     return sorted({label for label in prediction if label not in vocabulary})
 
 
-def label_vocabulary_validity(
-    prediction: Iterable[str], vocabulary: AbstractSet[str]
-) -> ScoreResult:
+def label_vocabulary_validity(prediction: Iterable[str], vocabulary: AbstractSet[str]) -> ScoreResult:
     """Gate predicted labels against an allowed ``vocabulary``.
 
     Args:

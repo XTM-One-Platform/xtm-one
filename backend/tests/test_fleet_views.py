@@ -5,31 +5,20 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime
 
+from app.models.fleet import (FLEET_ROLE_CONNECTED, FLEET_ROLE_MEMBER, Fleet,
+                              FleetMember)
+from app.services.fleet_views import (EDGE_INBOUND, EDGE_INTERNAL,
+                                      EDGE_OUTBOUND, NODE_CONNECTED,
+                                      NODE_EXTERNAL, NODE_FLEET, NODE_MEMBER,
+                                      AgentFacts, assemble_fleet_graph,
+                                      case_run_clause, fleet_node_id,
+                                      fleet_scope_clause, fleet_tree,
+                                      member_health, run_case_id, worst_status)
+from app.services.fleets import HomeFleet
+from app.services.run_outcome import RunFact, member_verdict
 from sqlalchemy import Column, MetaData, Table
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.dialects.postgresql import UUID
-
-from app.models.fleet import FLEET_ROLE_CONNECTED, FLEET_ROLE_MEMBER, Fleet, FleetMember
-from app.services.fleet_views import (
-    EDGE_INBOUND,
-    EDGE_INTERNAL,
-    EDGE_OUTBOUND,
-    NODE_CONNECTED,
-    NODE_EXTERNAL,
-    NODE_FLEET,
-    NODE_MEMBER,
-    AgentFacts,
-    assemble_fleet_graph,
-    case_run_clause,
-    fleet_node_id,
-    fleet_scope_clause,
-    fleet_tree,
-    member_health,
-    run_case_id,
-    worst_status,
-)
-from app.services.fleets import HomeFleet
-from app.services.run_outcome import RunFact, member_verdict
 
 
 def test_a_run_started_by_a_case_event_names_its_case_and_nothing_else_does():
@@ -89,8 +78,9 @@ def test_the_tree_puts_the_orchestrator_first_and_lifts_orphans_to_it() -> None:
         _home(fleet, ux, dev_row),
         _home(fleet, ea),
         # A parent that left the fleet: the member reports to the orchestrator.
-        FleetMember(id=uuid.uuid4(), fleet_id=fleet.id, agent_id=analyst, role=FLEET_ROLE_MEMBER,
-                    parent_member_id=uuid.uuid4()),
+        FleetMember(
+            id=uuid.uuid4(), fleet_id=fleet.id, agent_id=analyst, role=FLEET_ROLE_MEMBER, parent_member_id=uuid.uuid4()
+        ),
     ]
     tree = fleet_tree(ea, rows)
     assert [(r.agent_id, r.depth, r.parent_agent_id) for r in tree] == [
@@ -128,8 +118,14 @@ def test_the_graph_draws_members_connected_fleets_and_crossing_edges() -> None:
     rows = [
         ea_row,
         _home(fleet, dev, ea_row),
-        FleetMember(id=uuid.uuid4(), fleet_id=fleet.id, agent_id=partner, role=FLEET_ROLE_CONNECTED,
-                    collaboration_instruction="Ask for a brief", context_inclusion="summary"),
+        FleetMember(
+            id=uuid.uuid4(),
+            fleet_id=fleet.id,
+            agent_id=partner,
+            role=FLEET_ROLE_CONNECTED,
+            collaboration_instruction="Ask for a brief",
+            context_inclusion="summary",
+        ),
         FleetMember(id=uuid.uuid4(), fleet_id=fleet.id, target_fleet_id=other.id, role=FLEET_ROLE_CONNECTED),
     ]
     agents = {
@@ -140,8 +136,9 @@ def test_the_graph_draws_members_connected_fleets_and_crossing_edges() -> None:
         hidden_lead: _facts(hidden_lead, "Lead"),
     }
     homes = {
-        hidden_lead: HomeFleet(fleet_id=other.id, fleet_name="SOC", member_id=uuid.uuid4(),
-                               is_orchestrator=False, is_exposed=False),
+        hidden_lead: HomeFleet(
+            fleet_id=other.id, fleet_name="SOC", member_id=uuid.uuid4(), is_orchestrator=False, is_exposed=False
+        ),
     }
     graph = assemble_fleet_graph(
         fleet=fleet,
@@ -191,8 +188,11 @@ def test_inbound_edges_carry_governance_and_exposure() -> None:
         caller: _facts(caller, "Caller", [ea]),
         rogue: _facts(rogue, "Rogue", [desk]),
     }
-    homes = {caller: HomeFleet(fleet_id=caller_fleet, fleet_name="SOC", member_id=uuid.uuid4(),
-                               is_orchestrator=True, is_exposed=True)}
+    homes = {
+        caller: HomeFleet(
+            fleet_id=caller_fleet, fleet_name="SOC", member_id=uuid.uuid4(), is_orchestrator=True, is_exposed=True
+        )
+    }
     graph = assemble_fleet_graph(
         fleet=fleet,
         rows=rows,
@@ -205,7 +205,10 @@ def test_inbound_edges_carry_governance_and_exposure() -> None:
     edges = {(e.source, e.target): e for e in graph.edges}
     governed = edges[(str(caller), str(ea))]
     assert (governed.scope, governed.governed, governed.allowed, governed.source_fleet_id) == (
-        EDGE_INBOUND, True, True, caller_fleet,
+        EDGE_INBOUND,
+        True,
+        True,
+        caller_fleet,
     )
     ungoverned = edges[(str(rogue), str(desk))]
     assert (ungoverned.governed, ungoverned.allowed, ungoverned.source_fleet_id) == (False, False, None)
@@ -220,8 +223,14 @@ _NOW = datetime(2026, 10, 31, tzinfo=UTC)
 
 def _health(runs: tuple[tuple[str, str | None], ...] = (("completed", None),), **kw):
     facts = [RunFact(created_at=_NOW, status=s, error=e) for s, e in runs]
-    base = dict(agent_id=uuid.uuid4(), enabled=True, verdict=member_verdict(facts, now=_NOW),
-                runs_in_flight=0, open_work_items=0, stale_work_items=0)
+    base = dict(
+        agent_id=uuid.uuid4(),
+        enabled=True,
+        verdict=member_verdict(facts, now=_NOW),
+        runs_in_flight=0,
+        open_work_items=0,
+        stale_work_items=0,
+    )
     return member_health(**{**base, **kw})
 
 

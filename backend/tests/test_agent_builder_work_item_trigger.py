@@ -11,20 +11,15 @@ from __future__ import annotations
 import uuid
 from types import SimpleNamespace
 
-import pytest
-
 import app.core.database as database
 import app.services.builtin_tools as builtin_tools_module
-from app.services.builtin_tools.agent_builder import (
-    ASSIGNMENT_TRIGGER_TYPES,
-    work_item_trigger_error,
-)
+import pytest
+from app.services.builtin_tools.agent_builder import (ASSIGNMENT_TRIGGER_TYPES,
+                                                      work_item_trigger_error)
 from app.tools.base import ToolCall
-from tests.test_agent_builder_tool import (
-    _DedicatedAssignmentSession,
-    _SharedSession,
-    _writable_assignment_from_session,
-)
+from tests.test_agent_builder_tool import (_DedicatedAssignmentSession,
+                                           _SharedSession,
+                                           _writable_assignment_from_session)
 
 # ---------------------------------------------------------------------------
 # The validator

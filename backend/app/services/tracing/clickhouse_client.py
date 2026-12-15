@@ -25,7 +25,6 @@ from typing import Any
 from uuid import UUID
 
 import httpx
-
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)

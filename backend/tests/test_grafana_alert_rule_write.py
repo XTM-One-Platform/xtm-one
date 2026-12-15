@@ -12,9 +12,9 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 import pytest
-
 from app.api.v1.integration_catalog import build_dummy_token
-from app.integrations.providers.grafana import _PROVISIONING_RULES_PATH, build_tools
+from app.integrations.providers.grafana import (_PROVISIONING_RULES_PATH,
+                                                build_tools)
 from app.tools.base import CallableToolExecutor
 
 _RULE = {

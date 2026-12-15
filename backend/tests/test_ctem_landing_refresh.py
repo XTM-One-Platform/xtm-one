@@ -16,7 +16,6 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-
 from app.api.v1 import ctem_metrics
 
 

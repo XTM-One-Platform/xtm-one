@@ -14,7 +14,6 @@ from unittest.mock import patch
 
 import httpx
 import pytest
-
 from app.integrations.providers.opencti import build_tools
 from app.tools.base import CallableToolExecutor, ToolCall
 

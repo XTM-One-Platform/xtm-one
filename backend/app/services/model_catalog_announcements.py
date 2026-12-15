@@ -122,14 +122,14 @@ from datetime import UTC, datetime, timedelta
 from html import escape as html_escape
 from urllib.parse import urlsplit
 
-from sqlalchemy import and_, delete, exists, func, or_, select, text, update
-from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.config import settings
 from app.core.database import async_session
 from app.core.utils import format_exception_message
-from app.models.model_catalog_announcement import ModelCatalogAnnouncement, ModelCatalogAnnouncementRecipient
+from app.models.model_catalog_announcement import (
+    ModelCatalogAnnouncement, ModelCatalogAnnouncementRecipient)
+from sqlalchemy import and_, delete, exists, func, or_, select, text, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -334,7 +334,8 @@ async def _pinned_capabilities(db: AsyncSession, ps) -> tuple[CapabilityModel, .
     video and music models while the Video Studio is off), so it is
     never announced, and turning its feature on announces it as new.
     """
-    from app.llm.env_capability_defaults import capability_offered, pinned_choices
+    from app.llm.env_capability_defaults import (capability_offered,
+                                                 pinned_choices)
     from app.models.llm_config import LLMProviderConfig
 
     choices = [choice for choice in pinned_choices(ps) if capability_offered(choice.key)]
@@ -895,18 +896,11 @@ def render_announcement(change: CatalogChange, *, recipient_name: str | None, pl
     the capabilities alone. Every new model is listed with its provider,
     then each capability with its model, the retired models last.
     """
-    from app.services.email import (
-        EmailPanelItem,
-        email_button,
-        email_heading,
-        email_link,
-        email_panel,
-        email_paragraph,
-        email_paragraph_html,
-        email_signoff_team,
-        platform_url,
-        render_email,
-    )
+    from app.services.email import (EmailPanelItem, email_button,
+                                    email_heading, email_link, email_panel,
+                                    email_paragraph, email_paragraph_html,
+                                    email_signoff_team, platform_url,
+                                    render_email)
 
     url = platform_url()
     host = urlsplit(url).netloc or url
@@ -1538,7 +1532,8 @@ async def deliver_pending_announcements(*, send: SendEmail | None = None, now: d
     worker claims the row next, a user is emailed at most once.
     """
     from app.services.branding import get_cached_branding
-    from app.services.email import EmailDeliveryError, deliver_email, email_greeting_name, is_email_configured
+    from app.services.email import (EmailDeliveryError, deliver_email,
+                                    email_greeting_name, is_email_configured)
 
     send = send or deliver_email
     now = now or datetime.now(UTC)
@@ -2311,7 +2306,8 @@ async def list_provider_catalogs(db: AsyncSession) -> tuple[ProviderCatalog, ...
     fan-out does not hold a pooled connection.
     """
     from app.core.database import release_db_connection_before_loop
-    from app.llm.router import PROVIDER_MAP, is_chat_capable_model, provider_instance
+    from app.llm.router import (PROVIDER_MAP, is_chat_capable_model,
+                                provider_instance)
     from app.models.llm_config import LLMProviderConfig
     from app.services.vault import SecretOwner, reveal_ciphertext
 

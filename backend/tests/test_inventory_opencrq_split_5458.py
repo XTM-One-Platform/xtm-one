@@ -12,7 +12,6 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.services import ctem_upgrade_repairs
 from app.services.inventory import asset_identity as ident
 from app.services.inventory import asset_store as store

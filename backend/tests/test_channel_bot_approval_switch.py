@@ -14,7 +14,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services.hitl_whitelist import resolve_exempt_sources
 
 
@@ -56,9 +55,7 @@ async def test_switching_a_bot_off_exempts_that_bot_only():
     """Keyed by bot id, not provider: the other Slack bot keeps asking."""
     ungated, other = uuid.uuid4(), uuid.uuid4()
 
-    sources = await resolve_exempt_sources(
-        _DB(ungated_bots=(("slack_bot", ungated),))
-    )
+    sources = await resolve_exempt_sources(_DB(ungated_bots=(("slack_bot", ungated),)))
 
     assert f"channel_bot:slack_bot:{ungated}" in sources
     assert f"channel_bot:slack_bot:{other}" not in sources
@@ -68,13 +65,9 @@ async def test_switching_a_bot_off_exempts_that_bot_only():
 async def test_bots_and_integrations_are_independent():
     bot = uuid.uuid4()
 
-    sources = await resolve_exempt_sources(
-        _DB(ungated_integrations=("notion",), ungated_bots=(("discord_bot", bot),))
-    )
+    sources = await resolve_exempt_sources(_DB(ungated_integrations=("notion",), ungated_bots=(("discord_bot", bot),)))
 
-    assert sources == frozenset(
-        {"integration:notion:notion-id", f"channel_bot:discord_bot:{bot}"}
-    )
+    assert sources == frozenset({"integration:notion:notion-id", f"channel_bot:discord_bot:{bot}"})
 
 
 @pytest.mark.asyncio
@@ -127,17 +120,12 @@ def test_a_bot_uninterrupted_call_is_not_recorded_as_an_ungated_agent():
     so a turn let through by one trusted bot gets its own outcome, exactly as
     the platform switch and the user's allow-all get theirs.
     """
-    from app.tools.approval import (
-        OUTCOME_BOT_UNINTERRUPTED,
-        OUTCOME_HITL_OFF,
-        resolve_log_outcome,
-    )
+    from app.tools.approval import (OUTCOME_BOT_UNINTERRUPTED,
+                                    OUTCOME_HITL_OFF, resolve_log_outcome)
 
     assert OUTCOME_BOT_UNINTERRUPTED != OUTCOME_HITL_OFF
 
-    agent_ungated = resolve_log_outcome(
-        "send_discord_bot_message", "call_1", outcomes={}, hitl_enabled=False
-    )
+    agent_ungated = resolve_log_outcome("send_discord_bot_message", "call_1", outcomes={}, hitl_enabled=False)
     via_bot = resolve_log_outcome(
         "update_opencti_field",
         "call_2",
@@ -153,7 +141,8 @@ def test_a_bot_uninterrupted_call_is_not_recorded_as_an_ungated_agent():
 def test_a_decision_the_gate_made_still_wins_over_the_bot_reason():
     """The reason only explains calls that ran with no gate installed; anything
     the gate itself decided keeps its own outcome."""
-    from app.tools.approval import OUTCOME_BOT_UNINTERRUPTED, resolve_log_outcome
+    from app.tools.approval import (OUTCOME_BOT_UNINTERRUPTED,
+                                    resolve_log_outcome)
 
     assert (
         resolve_log_outcome(
@@ -180,9 +169,11 @@ def test_the_source_carries_the_provider_as_well_as_the_bot():
 
     from app.services import integration_tools
 
-    source = inspect.getsource(integration_tools.load_channel_bot_tools) if hasattr(
-        integration_tools, "load_channel_bot_tools"
-    ) else inspect.getsource(integration_tools)
+    source = (
+        inspect.getsource(integration_tools.load_channel_bot_tools)
+        if hasattr(integration_tools, "load_channel_bot_tools")
+        else inspect.getsource(integration_tools)
+    )
     assert 'f"channel_bot:{provider}:{channel_bot_id}"' in source
 
     from app.tools.agent_loop import _DYNAMIC_TOOL_SOURCE_PREFIXES
@@ -208,9 +199,7 @@ async def test_the_switch_read_is_the_bot_the_agent_is_bound_to():
     bound = SimpleNamespace(id=uuid.uuid4(), requires_approval=False)
     arbitrary = SimpleNamespace(id=uuid.uuid4(), requires_approval=True)
     channel = SimpleNamespace(value="slack")
-    agent = SimpleNamespace(
-        channel_config={"slack": {"channel_bot_id": str(bound.id)}}
-    )
+    agent = SimpleNamespace(channel_config={"slack": {"channel_bot_id": str(bound.id)}})
 
     class _DBOne:
         async def scalar(self, _stmt):

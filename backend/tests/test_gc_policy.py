@@ -18,7 +18,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-
 from app.core import gc_policy
 from app.core.config import settings
 from app.core.gc_policy import GcPolicy

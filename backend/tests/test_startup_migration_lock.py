@@ -11,9 +11,8 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import exc as sa_exc
-
 from app.core import migrations
+from sqlalchemy import exc as sa_exc
 
 
 class _PostgresError(Exception):

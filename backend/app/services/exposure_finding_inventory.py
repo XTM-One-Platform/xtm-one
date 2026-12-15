@@ -205,7 +205,8 @@ async def _open_assets(
 
 
 async def _own_count(db: AsyncSession, organization_id: uuid.UUID, source: str, own: str) -> int:
-    from app.models.organization_asset_record import OrganizationAssetRecord as R
+    from app.models.organization_asset_record import \
+        OrganizationAssetRecord as R
 
     return int(
         (

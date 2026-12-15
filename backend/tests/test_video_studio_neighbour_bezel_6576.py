@@ -21,13 +21,16 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from PIL import Image
-
-from app.services.video_studio import insert_bezels, insert_checks, render_answer, render_checks, surface_refine
+from app.services.video_studio import (insert_bezels, insert_checks,
+                                       render_answer, render_checks,
+                                       surface_refine)
 from app.services.video_studio.frame_owners import FrameOwners
-from app.services.video_studio.render_checks import INSERT_ALIGNMENT, WARN, Checks
+from app.services.video_studio.render_checks import (INSERT_ALIGNMENT, WARN,
+                                                     Checks)
 from app.services.video_studio.screen_insert import Footage, InsertSource
-from app.services.video_studio.spec import parse_video_spec, validate_video_spec
+from app.services.video_studio.spec import (parse_video_spec,
+                                            validate_video_spec)
+from PIL import Image
 
 pytestmark = pytest.mark.usefixtures("no_default_video_template")
 
@@ -49,7 +52,13 @@ def _document() -> dict:
     whole scene - planned as ``timeline.plan`` lays it out (the statement painted on through the crossfade)."""
     payload = {"src": KEY, "quad": QUAD, "t0": 0.0, "t1": 3.0, "to_end": True}
     scenes = [
-        {"id": "s01", "type": "statement", "start": 0.0, "end": 3.0 + FADE, "transition_in": {"type": "cut", "duration": 0.0}},
+        {
+            "id": "s01",
+            "type": "statement",
+            "start": 0.0,
+            "end": 3.0 + FADE,
+            "transition_in": {"type": "cut", "duration": 0.0},
+        },
         {
             "id": "s02",
             "type": "clip",
@@ -100,7 +109,9 @@ def _passed(saved: insert_bezels.Measured, drawings: dict | None = None) -> dict
     return passed
 
 
-def _checked(audits: dict, saved: insert_bezels.Measured, *, scene_id: str | None, drawings: dict | None = None) -> Checks:
+def _checked(
+    audits: dict, saved: insert_bezels.Measured, *, scene_id: str | None, drawings: dict | None = None
+) -> Checks:
     """A render's insert checks as ``render.py`` makes them: the bezel readings settled, then the findings and the
     reports, a scene preview's verdict its own scene's."""
     placed = _placed()
@@ -108,7 +119,9 @@ def _checked(audits: dict, saved: insert_bezels.Measured, *, scene_id: str | Non
     measured = insert_bezels.measured_surfaces([saved])
     window = (0, _join(placed).stop) if scene_id else None
     readings = insert_checks.bezel_readings(audits, placed, passed=passed, measured=measured, scene_id=scene_id)
-    found = insert_checks.findings(readings.audits, placed, fps=FPS, passed=passed, frame_range=window, measured=measured)
+    found = insert_checks.findings(
+        readings.audits, placed, fps=FPS, passed=passed, frame_range=window, measured=measured
+    )
     checks = Checks(
         findings=[finding for finding, _proof in found],
         notes=list(readings.facts),
@@ -166,10 +179,14 @@ def test_the_neighbours_own_preview_is_the_measure_a_draft_says_when_it_has_one(
     placed = _placed()
     own = {n: {"size": STANDARD, **ON_BEZEL} for n in range(_join(placed).stop, 6 * FPS)}
     [report] = insert_checks.reports(_audits(own), placed, fps=FPS)
-    drawings = render_checks.record_seen(None, {"s02": "d2"}, "r-own", checks={"inserts": [report], "findings": []}, stage="preview")
+    drawings = render_checks.record_seen(
+        None, {"s02": "d2"}, "r-own", checks={"inserts": [report], "findings": []}, stage="preview"
+    )
     assert drawings["s02"]["inserts"][KEY]["alignment"] == 0.0002
     assert drawings["s02"]["inserts"][KEY]["measured_at"] == [1920, 1080]
-    checks = _checked(_audits({n: {"size": DRAFT, **MISREAD} for n in _join(placed)}), _save(), scene_id="s01", drawings=drawings)
+    checks = _checked(
+        _audits({n: {"size": DRAFT, **MISREAD} for n in _join(placed)}), _save(), scene_id="s01", drawings=drawings
+    )
     assert _aligned(checks) == []
     [fact] = [note for note in checks.notes if "0.02%" in note]
     assert "as preview r-own measured it at 1920x1080 - not measured again at another size" in fact
@@ -265,7 +282,9 @@ def test_the_save_keeps_the_size_of_the_frame_it_read_with_its_measure(monkeypat
                         "type": "statement",
                         "lines": ["Live"],
                         "backdrop": {"file_id": BACKDROP},
-                        "overlays": [{"type": "screen_insert", "source": {"file_id": CLIP}, "quad": quad, "duration": 4.0}],
+                        "overlays": [
+                            {"type": "screen_insert", "source": {"file_id": CLIP}, "quad": quad, "duration": 4.0}
+                        ],
                     }
                 ],
             }
@@ -304,7 +323,9 @@ def test_the_save_keeps_the_size_of_the_frame_it_read_with_its_measure(monkeypat
     [again] = asyncio.run(insert_bezels.measure(None, parsed))
     assert again.size == (1280, 720)
     # A quad left to the save is the bezel: no alignment to say.
-    left = insert_bezels.Measured("s1", 0, ("file", BACKDROP), BACKDROP, 0, 0.0, None, item.bezel, "d", size=(1280, 720))
+    left = insert_bezels.Measured(
+        "s1", 0, ("file", BACKDROP), BACKDROP, 0, 0.0, None, item.bezel, "d", size=(1280, 720)
+    )
     assert "alignment" not in insert_bezels.verdicts([left], 4)["insert/s1.0"][0]
 
 

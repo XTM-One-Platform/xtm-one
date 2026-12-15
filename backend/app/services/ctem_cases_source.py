@@ -41,28 +41,28 @@ from typing import Any
 
 import httpx
 import structlog
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.utils import format_exception_message
-from app.integrations.providers.openaev._common import Finding, _api, _search_body, parse_finding
+from app.integrations.providers.openaev._common import (Finding, _api,
+                                                        _search_body,
+                                                        parse_finding)
 from app.integrations.providers.opencti._common import _graphql
 from app.integrations.providers.opencti.capabilities import attach_probe
-from app.integrations.providers.opencti.cvss import opencti_cvss as shared_opencti_cvss
+from app.integrations.providers.opencti.cvss import \
+    opencti_cvss as shared_opencti_cvss
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_store as store
 from app.services import ctem_fixed_version as fixed_versions
 from app.services import ctem_product_identity as product_identity
-from app.services.ctem_cases import VERSION_AFFECTED, VERSION_NOT_AFFECTED, VERSION_UNKNOWN
-from app.services.ctem_metrics_collector import (
-    _AEV_VALIDATION_WINDOW_DAYS,
-    StackMatcher,
-    _fg,
-    _organization_software,
-    _read_stack_software,
-    _user_creds,
-)
+from app.services.ctem_cases import (VERSION_AFFECTED, VERSION_NOT_AFFECTED,
+                                     VERSION_UNKNOWN)
+from app.services.ctem_metrics_collector import (_AEV_VALIDATION_WINDOW_DAYS,
+                                                 StackMatcher, _fg,
+                                                 _organization_software,
+                                                 _read_stack_software,
+                                                 _user_creds)
 from app.services.ctem_verticals import VERTICAL_CYBER, normalize_vertical
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -2253,9 +2253,8 @@ async def _remap_gone_openaev(db: AsyncSession, out: SourceRead, cred: tuple[str
     """
     if not out.gone or cred is None:
         return
-    from sqlalchemy import select
-
     from app.models.ctem_signal import CtemSignal
+    from sqlalchemy import select
 
     old_ids = [m.partition(":")[2] for m in out.gone]
     rows = (
@@ -2939,11 +2938,10 @@ async def _signal_members(
     a signal the viewer may not read stays absent, as a source issue they cannot
     see does.
     """
-    from sqlalchemy import String, cast, select
-
     from app.models.ctem_case import CtemCaseIssue
     from app.models.ctem_signal import CtemSignal
     from app.models.user import User
+    from sqlalchemy import String, cast, select
 
     try:
         viewer = await db.get(User, uuid.UUID(str(user_id)))
@@ -2968,12 +2966,8 @@ async def _signal_members(
         statement = statement.where(cast(CtemSignal.id, String).in_(ids))
     rows = (await db.execute(statement)).scalars().all()
     from app.services.ctem_primary_assets import (
-        decision_assets,
-        decision_primary_assets,
-        decision_scope_kinds,
-        decision_unmatched_assets,
-        decision_unmatched_assets_more,
-    )
+        decision_assets, decision_primary_assets, decision_scope_kinds,
+        decision_unmatched_assets, decision_unmatched_assets_more)
     from app.services.ctem_scope_gate import COVERAGE_PATHS, case_cve_ids
     from app.services.ctem_signals import finding_ref_id
 
@@ -3073,7 +3067,9 @@ def signal_own_facts(evidence: Any, decision: Any = None) -> dict[str, Any]:
     #5323: a score the evidence does not hold is taken from the OpenCRQ scores the gate recorded in
     *decision* (:func:`decision_opencrq_scores`); OpenCTI's score still replaces both at enrichment.
     """
-    from app.services.ctem_scope_gate import CVSS_EVIDENCE_KEYS, EPSS_EVIDENCE_KEYS, evidence_score
+    from app.services.ctem_scope_gate import (CVSS_EVIDENCE_KEYS,
+                                              EPSS_EVIDENCE_KEYS,
+                                              evidence_score)
 
     if not isinstance(evidence, dict):
         evidence = {}

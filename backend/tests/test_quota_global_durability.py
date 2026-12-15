@@ -27,27 +27,19 @@ import uuid
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from sqlalchemy.dialects import postgresql
-
 from app.core import config
 from app.models.quota import QuotaUsage
 from app.services import agentic_executions
 from app.services import quota as quota_module
 from app.services.agent_chat import enforce_agentic_quota_ex
-from app.services.quota import (
-    QUOTA_UNAVAILABLE_MESSAGE,
-    QuotaExceededError,
-    _current_period_key,
-    _global_usage_key,
-    _usage_key,
-    check_agentic_quota,
-    flush_quota_usage,
-    get_user_quota_usage,
-    increment_agentic_usage,
-    increment_llm_proxy_usage,
-    increment_sandbox_usage,
-    refund_agentic_usage,
-)
+from app.services.quota import (QUOTA_UNAVAILABLE_MESSAGE, QuotaExceededError,
+                                _current_period_key, _global_usage_key,
+                                _usage_key, check_agentic_quota,
+                                flush_quota_usage, get_user_quota_usage,
+                                increment_agentic_usage,
+                                increment_llm_proxy_usage,
+                                increment_sandbox_usage, refund_agentic_usage)
+from sqlalchemy.dialects import postgresql
 from tests.frozen_clock import FROZEN_NOW
 from tests.quota_redis_scripts import RedisHashes, run_quota_script
 
@@ -125,10 +117,7 @@ class _Pipeline:
         self._keys.append(key)
 
     async def execute(self):
-        return [
-            None if self._store.get(key) is None else str(self._store[key]).encode()
-            for key in self._keys
-        ]
+        return [None if self._store.get(key) is None else str(self._store[key]).encode() for key in self._keys]
 
 
 class _Saved:
@@ -265,9 +254,7 @@ def _upserted_rows(stmt) -> set[tuple[str, str, int]]:
     params = stmt.compile(dialect=postgresql.dialect()).params
     rows, index = set(), 0
     while f"usage_type_m{index}" in params:
-        rows.add(
-            (params[f"usage_type_m{index}"], params[f"period_m{index}"], params[f"count_m{index}"])
-        )
+        rows.add((params[f"usage_type_m{index}"], params[f"period_m{index}"], params[f"count_m{index}"]))
         index += 1
     return rows
 
@@ -302,9 +289,7 @@ async def test_the_flush_saves_the_platform_wide_counters_with_no_user(redis):
     assert "WHERE quota_global_usage.count < excluded.count" in sql, "a saved mark only grows"
     # The user's own counter is a ``quota_usage`` row as before; nothing of the
     # platform-wide counters is attributed to anybody.
-    assert [(row.user_id, row.usage_type, row.count) for row in session.added] == [
-        (user, "agentic", 5)
-    ]
+    assert [(row.user_id, row.usage_type, row.count) for row in session.added] == [(user, "agentic", 5)]
     assert all(isinstance(row, QuotaUsage) and row.user_id for row in session.added)
     # Saved first, in a transaction of their own under a lock of their own:
     # their read-back waits on that lock, never on the per-user rows.
@@ -415,9 +400,7 @@ def _save_warnings(caplog) -> list[logging.LogRecord]:
     return [r for r in caplog.records if "platform-wide counters" in r.getMessage()]
 
 
-async def test_a_platform_wide_save_cut_by_a_statement_timeout_is_retried_in_the_cycle(
-    redis, monkeypatch
-):
+async def test_a_platform_wide_save_cut_by_a_statement_timeout_is_retried_in_the_cycle(redis, monkeypatch):
     """The save used to ride the per-user retries; on its own it still gets a
     second try at a statement timeout, not a whole flush cycle later."""
     monkeypatch.setattr(quota_module, "_compute_flush_retry_delay", lambda attempt: 0.0)
@@ -440,9 +423,7 @@ async def test_a_platform_wide_save_cut_by_a_statement_timeout_is_retried_in_the
     assert _upserted_rows(landed) == {("agentic", MONTH, 7)}
 
 
-async def test_a_platform_wide_save_still_timing_out_waits_for_the_next_cycle_quietly(
-    redis, monkeypatch, caplog
-):
+async def test_a_platform_wide_save_still_timing_out_waits_for_the_next_cycle_quietly(redis, monkeypatch, caplog):
     monkeypatch.setattr(quota_module, "_compute_flush_retry_delay", lambda attempt: 0.0)
     monkeypatch.setattr(quota_module, "_global_save_failures", 0)
     user = _user_and_global(redis)
@@ -607,9 +588,7 @@ async def test_racing_reads_of_a_lost_counter_share_one_database_read(monkeypatc
     monkeypatch.setattr(quota_module, "_load_global_baseline", _REAL_LOAD_GLOBAL_BASELINE)
     monkeypatch.setattr(quota_module, "_read_global_baseline", _slow_read)
 
-    counts = await asyncio.gather(
-        *(quota_module._load_global_baseline("agentic", MONTH) for _ in range(10))
-    )
+    counts = await asyncio.gather(*(quota_module._load_global_baseline("agentic", MONTH) for _ in range(10)))
 
     assert counts == [4] * 10
     assert reads == 1

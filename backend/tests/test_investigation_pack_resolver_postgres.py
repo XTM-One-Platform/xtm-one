@@ -21,29 +21,24 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-import pytest
-from sqlalchemy import text
-from sqlalchemy.exc import DBAPIError, OperationalError, ProgrammingError
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
+import pytest
 from app.core.database import Base
 from app.models.integration import Integration
 from app.models.knowledge_base import KnowledgeBase
 from app.models.mcp_server import MCPServer
 from app.models.user import User
 from app.services import investigation_packs
-from app.services.investigation_pack_resolver import (
-    KB_PACK_SLUG,
-    MCP_PACK_SLUG,
-    resolve_packs,
-    resolve_selected,
-)
-from app.services.investigation_packs import (
-    DISINFO_INFRASTRUCTURE_SLUG,
-    UnknownSourcePackError,
-    recommend_packs,
-)
+from app.services.investigation_pack_resolver import (KB_PACK_SLUG,
+                                                      MCP_PACK_SLUG,
+                                                      resolve_packs,
+                                                      resolve_selected)
+from app.services.investigation_packs import (DISINFO_INFRASTRUCTURE_SLUG,
+                                              UnknownSourcePackError,
+                                              recommend_packs)
+from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError, OperationalError, ProgrammingError
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 pytestmark = pytest.mark.integration
 
@@ -100,9 +95,7 @@ async def _temp_database(prefix: str) -> AsyncIterator[async_sessionmaker]:
 def _user(email: str) -> User:
     # `role`, not `is_admin`: the latter is a read-only property over it, and
     # assigning it raises.
-    return User(
-        id=uuid.uuid4(), email=email, hashed_password="x", full_name=email, role="user"
-    )
+    return User(id=uuid.uuid4(), email=email, hashed_password="x", full_name=email, role="user")
 
 
 def _server(owner: User, name: str, **kw) -> MCPServer:
@@ -130,10 +123,12 @@ async def test_a_corpus_someone_else_owns_is_not_a_source() -> None:
         mine, theirs = _user("mine@x.io"), _user("theirs@x.io")
         db.add_all([mine, theirs])
         await db.flush()
-        db.add_all([
-            KnowledgeBase(id=uuid.uuid4(), user_id=mine.id, name="Mine"),
-            KnowledgeBase(id=uuid.uuid4(), user_id=theirs.id, name="Theirs"),
-        ])
+        db.add_all(
+            [
+                KnowledgeBase(id=uuid.uuid4(), user_id=mine.id, name="Mine"),
+                KnowledgeBase(id=uuid.uuid4(), user_id=theirs.id, name="Theirs"),
+            ]
+        )
         await db.commit()
 
         packs = await resolve_packs(db, mine)
@@ -156,17 +151,17 @@ async def test_only_a_designated_enabled_tool_becomes_a_source() -> None:
         me = _user("me@x.io")
         db.add(me)
         await db.flush()
-        db.add_all([
-            # Two designated servers, added in reverse name order, so the
-            # sort has something to do — with one, any order looks right.
-            _server(me, "Zulu", investigation_tool_name="lookup"),
-            _server(me, "Alpha", investigation_tool_name="search"),
-            _server(me, "Undesignated"),
-            _server(me, "Blank", investigation_tool_name=""),
-            _server(
-                me, "Disabled", enabled=False, investigation_tool_name="lookup"
-            ),
-        ])
+        db.add_all(
+            [
+                # Two designated servers, added in reverse name order, so the
+                # sort has something to do — with one, any order looks right.
+                _server(me, "Zulu", investigation_tool_name="lookup"),
+                _server(me, "Alpha", investigation_tool_name="search"),
+                _server(me, "Undesignated"),
+                _server(me, "Blank", investigation_tool_name=""),
+                _server(me, "Disabled", enabled=False, investigation_tool_name="lookup"),
+            ]
+        )
         await db.commit()
 
         packs = await resolve_packs(db, me)
@@ -399,10 +394,12 @@ async def test_a_disconnected_or_keyless_virustotal_is_not_a_source() -> None:
         me = _user("me@x.io")
         db.add(me)
         await db.flush()
-        db.add_all([
-            _virustotal(me, "Broken", status="error"),
-            _virustotal(me, "Keyless", api_key_enc=None),
-        ])
+        db.add_all(
+            [
+                _virustotal(me, "Broken", status="error"),
+                _virustotal(me, "Keyless", api_key_enc=None),
+            ]
+        )
         await db.commit()
 
         pack = (await resolve_packs(db, me))[DISINFO_INFRASTRUCTURE_SLUG]
@@ -545,7 +542,8 @@ async def test_only_the_registered_opencti_is_read_and_as_the_caller(monkeypatch
     """An ``api_key`` OpenCTI would read as its key's owner: never a source."""
     from app.core import database
     from app.services import integration_tools
-    from app.services.investigation_pack_resolver import visible_opencti_integration
+    from app.services.investigation_pack_resolver import \
+        visible_opencti_integration
     from app.services.investigation_queriers import load_opencti_access
 
     async with _temp_database("inv_resolver") as sessions:
@@ -553,11 +551,13 @@ async def test_only_the_registered_opencti_is_read_and_as_the_caller(monkeypatch
             me = _user("me@x.io")
             db.add(me)
             await db.flush()
-            db.add_all([
-                _opencti(None, "A service token", auth_type="api_key"),
-                _opencti(me, "B my own", is_company_managed=False),
-                _opencti(None, "C disconnected", status="disconnected"),
-            ])
+            db.add_all(
+                [
+                    _opencti(None, "A service token", auth_type="api_key"),
+                    _opencti(me, "B my own", is_company_managed=False),
+                    _opencti(None, "C disconnected", status="disconnected"),
+                ]
+            )
             await db.commit()
             assert await visible_opencti_integration(db, me) is None
             assert _opencti_sources((await resolve_packs(db, me))[DISINFO_INFRASTRUCTURE_SLUG]) == []
@@ -590,7 +590,8 @@ async def test_only_the_registered_opencti_is_read_and_as_the_caller(monkeypatch
 
 @pytest.mark.asyncio
 async def test_a_restricted_opencti_serves_its_grantees_only() -> None:
-    from app.services.investigation_pack_resolver import visible_opencti_integration
+    from app.services.investigation_pack_resolver import \
+        visible_opencti_integration
 
     async with _temp_database("inv_resolver") as sessions, sessions() as db:
         me, granted = _user("me@x.io"), _user("granted@x.io")

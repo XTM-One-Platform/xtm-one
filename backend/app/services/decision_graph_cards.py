@@ -41,13 +41,12 @@ from collections.abc import Awaitable, Callable, Mapping
 from types import SimpleNamespace
 from typing import Any, Literal
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.utils import format_exception_message
 from app.models.decision import Decision, DecisionEvent
 from app.services import decision_answer_links as answer_links
 from app.services import work_item_notify as notify
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -223,11 +222,10 @@ async def open_work_item_decision(db: AsyncSession, item_id: uuid.UUID) -> Decis
     """
     from datetime import UTC, datetime
 
-    from sqlalchemy.exc import IntegrityError
-
     from app.models.decision_hooks import work_item_opening
     from app.models.work_item import WorkItem
     from app.services.decision_card_delivery import open_decision
+    from sqlalchemy.exc import IntegrityError
 
     row = await db.get(WorkItem, item_id)
     if row is None:
@@ -437,10 +435,9 @@ async def deliver_work_item_cards(*, limit: int = _SEND_BATCH, caller: CallerFac
     """
     from datetime import UTC, datetime, timedelta
 
-    from sqlalchemy import func
-
     from app.core.database import async_session
     from app.models.work_item import WorkItem
+    from sqlalchemy import func
 
     since = datetime.now(UTC) - timedelta(days=_SEND_WINDOW_DAYS)
     sent = 0
@@ -462,7 +459,8 @@ async def deliver_work_item_cards(*, limit: int = _SEND_BATCH, caller: CallerFac
         for decision, item in rows:
             if (notify.notify_spec(item.payload) or {}).get("channel") == notify.GOOGLE_CHAT:
                 # The Chat app's card, else the link message as a user (#842, S11).
-                from app.services.google_chat_decision_cards import deliver_work_item_card
+                from app.services.google_chat_decision_cards import \
+                    deliver_work_item_card
 
                 sent += int(await deliver_work_item_card(db, decision, item, caller=caller))
                 continue
@@ -518,7 +516,8 @@ async def refresh_after_answer(decision_id: uuid.UUID) -> None:
             await update_sent_cards(db, decision_id, answered_by_name=name)
             if decision is not None:
                 # The cards the Google Chat app posted (#842, S11), edited as the app.
-                from app.services.google_chat_decision_cards import update_sent_cards as update_chat_cards
+                from app.services.google_chat_decision_cards import \
+                    update_sent_cards as update_chat_cards
 
                 await update_chat_cards(db, decision)
     except Exception:

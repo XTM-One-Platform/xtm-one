@@ -16,7 +16,8 @@
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, FiniteFloat, StrictBool, model_validator
+from pydantic import (AfterValidator, BaseModel, ConfigDict, Field,
+                      FiniteFloat, StrictBool, model_validator)
 
 # ---------------------------------------------------------------------------
 # Output extraction
@@ -88,14 +89,7 @@ class DedupeSortOp(_Strict):
 
 
 OperationSpec = Annotated[
-    FindJsonOp
-    | ParseJsonOp
-    | SelectPathOp
-    | ObjectKeysOp
-    | ObjectValuesOp
-    | CollectKeysOp
-    | FlattenOp
-    | DedupeSortOp,
+    FindJsonOp | ParseJsonOp | SelectPathOp | ObjectKeysOp | ObjectValuesOp | CollectKeysOp | FlattenOp | DedupeSortOp,
     Field(discriminator="op"),
 ]
 
@@ -173,9 +167,11 @@ class ExtractorSampleResultResponse(BaseModel):
     position: int | None = None
 
 
-from app.api.v1.schemas.column_limits import column_length_validator, lone_surrogate_validator
+from app.api.v1.schemas.column_limits import (column_length_validator,
+                                              lone_surrogate_validator)
 from app.models.evaluation import Evaluation, EvaluationResult, EvaluationRun
-from app.services.evaluation.settings import PENALTY_FACTOR_MAX, SubScoreWeights
+from app.services.evaluation.settings import (PENALTY_FACTOR_MAX,
+                                              SubScoreWeights)
 from app.services.evaluation_placebo import PlaceboConfig, placebo_mode_error
 
 _EVALUATION_COLUMN_FIELDS = ("name", "execution_mode", "run_mode", "evaluator_model", "quality_source")
@@ -307,7 +303,6 @@ class CreateEvaluationRequest(BaseModel):
     # The placebo-controlled method; null runs without placebo arms.
     placebo_config: PlaceboConfig | None = None
 
-
     _fit_columns = column_length_validator(Evaluation, *_EVALUATION_COLUMN_FIELDS)
 
     @model_validator(mode="after")
@@ -371,7 +366,6 @@ class UpdateEvaluationRequest(BaseModel):
     # The placebo-controlled method: `null` removes it. Its fit with the
     # execution mode is checked by the route, on the row as the update leaves it.
     placebo_config: PlaceboConfig | None = None
-
 
     _fit_columns = column_length_validator(Evaluation, *_EVALUATION_COLUMN_FIELDS)
 
@@ -466,9 +460,7 @@ class CreateExternalSubjectRequest(BaseModel):
             or self.temperature is not None
             or self.output_format == "json"
         ):
-            raise ValueError(
-                "Imported answers take no system prompt, temperature or output format: nothing runs them"
-            )
+            raise ValueError("Imported answers take no system prompt, temperature or output format: nothing runs them")
         return self
 
 

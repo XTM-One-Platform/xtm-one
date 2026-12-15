@@ -15,19 +15,19 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
-import pytest
-from sqlalchemy.dialects import postgresql
-
 import app.services.builtin_tools._shared as shared_tools
 import app.services.work_item as wi_service
 import app.services.work_item_files as wi_files
+import pytest
 from app.llm.base import FileRef
 from app.services import work_item_context
 from app.services.builtin_tools import build_work_item_tools
 from app.services.builtin_tools import work_items as wi_tools
 from app.services.builtin_tools.work_items import _attachment_ids_argument
 from app.services.work_item import WorkItemOrigin
-from app.tools.base import FileContext, ToolCall, ToolDefinition, offering_tools
+from app.tools.base import (FileContext, ToolCall, ToolDefinition,
+                            offering_tools)
+from sqlalchemy.dialects import postgresql
 
 LONG_DESCRIPTION = "Brief: " + "x" * 493 + "PAST-THE-PREVIEW" + "y" * 1484
 
@@ -878,9 +878,7 @@ async def test_complete_work_item_refuses_a_file_the_run_does_not_hold(monkeypat
     _defs, executor = _tools(origin=WorkItemOrigin(run_id=run_id))
     executor.file_context = FileContext()
     foreign = str(uuid.uuid4())
-    result = await _call(
-        executor, "complete_work_item", work_item_id=str(uuid.uuid4()), attachment_file_ids=[foreign]
-    )
+    result = await _call(executor, "complete_work_item", work_item_id=str(uuid.uuid4()), attachment_file_ids=[foreign])
 
     assert f"'{foreign}' cannot be attached" in result.content
     assert "Nothing was completed" in result.content
@@ -1152,9 +1150,7 @@ def test_result_files_join_the_creators_files_deduplicated():
     creator, result_file = str(uuid.uuid4()), str(uuid.uuid4())
     item = SimpleNamespace(attachment_file_ids=[creator])
     assert wi_service._merged_attachment_ids(item, [result_file, creator]) == [creator, result_file]
-    assert wi_service._merged_attachment_ids(SimpleNamespace(attachment_file_ids=None), [result_file]) == [
-        result_file
-    ]
+    assert wi_service._merged_attachment_ids(SimpleNamespace(attachment_file_ids=None), [result_file]) == [result_file]
 
 
 def test_result_files_past_the_cap_are_refused_naming_the_cap_and_the_count():

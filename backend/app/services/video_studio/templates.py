@@ -73,19 +73,13 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Annotated, Any, Literal
 
+from app.services.video_studio.spec import (BRAND_ASSETS,
+                                            MAX_OVERLAYS_PER_SCENE,
+                                            SpecProblem, VideoSpecError,
+                                            _problems_from, _Strict,
+                                            brand_marks, card_draws_logo,
+                                            validate_video_spec)
 from pydantic import Field, ValidationError, model_validator
-
-from app.services.video_studio.spec import (
-    BRAND_ASSETS,
-    MAX_OVERLAYS_PER_SCENE,
-    SpecProblem,
-    VideoSpecError,
-    _problems_from,
-    _Strict,
-    brand_marks,
-    card_draws_logo,
-    validate_video_spec,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -107,7 +101,17 @@ AspectRatio = Literal["16:9", "9:16", "1:1", "4:5"]
 SceneType = Literal["title", "statement", "recording", "slide", "figure", "clip", "image", "outro", "motion"]
 OverlayType = Literal["lower_third", "callout", "badge", "caption", "spotlight", "image"]
 ASPECT_RATIOS: tuple[str, ...] = ("16:9", "9:16", "1:1", "4:5")
-SCENE_TYPES: tuple[str, ...] = ("title", "statement", "recording", "slide", "figure", "clip", "image", "outro", "motion")
+SCENE_TYPES: tuple[str, ...] = (
+    "title",
+    "statement",
+    "recording",
+    "slide",
+    "figure",
+    "clip",
+    "image",
+    "outro",
+    "motion",
+)
 #: What a template is made for: the "New video" dialog suggests one per kind of video.
 TEMPLATE_PURPOSES: tuple[str, ...] = ("product_demo", "brand_film", "event", "launch", "explainer", "social")
 TemplatePurpose = Literal["product_demo", "brand_film", "event", "launch", "explainer", "social"]
@@ -506,7 +510,8 @@ class VideoTemplate:
     @classmethod
     def from_container(cls, container: Any) -> VideoTemplate:
         from app.services.template_container_seed import BUILTIN_TAG
-        from app.services.template_containers import VIDEO_KIND, container_supported_schemes
+        from app.services.template_containers import (
+            VIDEO_KIND, container_supported_schemes)
 
         metadata = container.extra_metadata if isinstance(container.extra_metadata, dict) else {}
         kind = str(container.kind or "").strip().lower()
@@ -676,7 +681,9 @@ def apply_template(authored: dict, template: VideoTemplate | None) -> AppliedTem
     added: list[str] = []
     style = template.style if template is not None else None
     # The video's pace presets what the spec leaves unset before the template's defaults do.
-    spec = pace.with_defaults(copy.deepcopy(authored), authored.get("pace") or (style.defaults.get("pace") if style else None))
+    spec = pace.with_defaults(
+        copy.deepcopy(authored), authored.get("pace") or (style.defaults.get("pace") if style else None)
+    )
     if template is not None and style is not None:
         name = template.name
         for key, value in style.defaults.items():
@@ -940,11 +947,10 @@ def shot_notes(template: VideoTemplate | None, uses: list[ShotUse], *, video_id:
 
 async def load_usable_template(db: Any, template_id: object, user: Any) -> Any | None:
     """The template container *user* may dress a video with (three tiers; an admin, any), or ``None``."""
-    from sqlalchemy import select
-
     from app.api.v1.helpers import get_user_group_ids, user_visible_filter
     from app.core.utils import safe_uuid
     from app.models.template_container import TemplateContainer
+    from sqlalchemy import select
 
     tid = template_id if isinstance(template_id, uuid.UUID) else safe_uuid(str(template_id or "").strip())
     if tid is None:
@@ -968,11 +974,12 @@ async def load_video_template(db: Any, container: Any | None) -> VideoTemplate |
     """
     if container is None:
         return None
-    from sqlalchemy import or_, select
-
     from app.models.file_attachment import FileAttachment
     from app.models.template_container import TEMPLATE_ASSET_SOURCE
-    from app.services.presentations import THEME_FILE_ID_KEYS, THEME_FILE_ID_ROLES, sanitize_theme_config
+    from app.services.presentations import (THEME_FILE_ID_KEYS,
+                                            THEME_FILE_ID_ROLES,
+                                            sanitize_theme_config)
+    from sqlalchemy import or_, select
 
     template = VideoTemplate.from_container(container)
     named = {
@@ -1026,11 +1033,10 @@ async def card_product_logos(
     of *skip_files* (the card's own logo, the watermark) is left out: a mark is
     never drawn twice on the frame. ``[]``: no template, or none of them.
     """
-    from sqlalchemy import select
-
     from app.core.utils import safe_uuid
     from app.models.file_attachment import FileAttachment
     from app.models.template_container import TEMPLATE_ASSET_SOURCE
+    from sqlalchemy import select
 
     tid = template_id if isinstance(template_id, uuid.UUID) else safe_uuid(str(template_id or "").strip())
     if tid is None:
@@ -1061,11 +1067,10 @@ async def card_product_logos(
 
 async def default_template(db: Any) -> Any | None:
     """The platform's default video template (:data:`DEFAULT_VIDEO_TEMPLATE_SLUGS`), or ``None``."""
-    from sqlalchemy import select
-
     from app.models.template_container import TemplateContainer
     from app.services.template_container_seed import builtin_container_filter
     from app.services.template_containers import VIDEO_KIND
+    from sqlalchemy import select
 
     for slug in DEFAULT_VIDEO_TEMPLATE_SLUGS:
         result = await db.execute(select(TemplateContainer).where(builtin_container_filter(slug)).limit(1))
@@ -1126,11 +1131,10 @@ async def resolve_for_spec(db: Any, user: Any, authored: dict, *, current_id: uu
 
 async def list_video_templates(db: Any, user: Any) -> list[Any]:
     """The video templates *user* may pick (the picker's three tiers), the default first."""
-    from sqlalchemy import func, select
-
     from app.api.v1.helpers import get_user_group_ids, user_visible_filter
     from app.models.template_container import TemplateContainer
     from app.services.template_containers import VIDEO_KIND
+    from sqlalchemy import func, select
 
     groups = await get_user_group_ids(db, user.id)
     result = await db.execute(

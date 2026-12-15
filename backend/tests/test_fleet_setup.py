@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import pytest
-
 from app.services.builtin_tools import fleets as fleet_tools
-from app.services.fleet_setup import SETUP_STEPS, FleetSetupFacts, can_consult, next_step, render_setup
+from app.services.fleet_setup import (SETUP_STEPS, FleetSetupFacts,
+                                      can_consult, next_step, render_setup)
 
 _COMPLETE = FleetSetupFacts(
     name="Desk", description="Triage alerts for the SOC.", home_members=2, has_orchestrator=True

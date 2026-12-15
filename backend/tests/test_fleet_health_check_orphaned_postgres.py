@@ -14,23 +14,19 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
-import pytest
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.models.agent import Agent
 from app.models.assignment import Assignment, AssignmentRun
 from app.models.fleet import Fleet, FleetMember
 from app.models.user import User
 from app.models.work_item import WorkItem
-from app.services.fleets import (
-    FLEET_HEALTH_CHECK_NAME,
-    backfill_fleet_health_advisory,
-    fleet_health_check_gate,
-    gate_fleet_refusal,
-)
+from app.services.fleets import (FLEET_HEALTH_CHECK_NAME,
+                                 backfill_fleet_health_advisory,
+                                 fleet_health_check_gate, gate_fleet_refusal)
 from app.services.workspaces import create_workspace
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

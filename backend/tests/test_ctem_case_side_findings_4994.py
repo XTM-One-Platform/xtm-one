@@ -16,7 +16,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.models.ctem_case import CtemCaseEvent
 from app.services import ctem_case_side_findings as side
 from app.services import ctem_cases as rules

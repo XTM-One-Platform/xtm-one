@@ -16,9 +16,9 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import organizations as orgs
-from app.services.builtin_tools import ORGANIZATION_CONTEXT_TOOL, build_organization_context_tool
+from app.services.builtin_tools import (ORGANIZATION_CONTEXT_TOOL,
+                                        build_organization_context_tool)
 from app.services.organization import profile as oc
 from app.tools.base import ToolCall
 
@@ -192,7 +192,8 @@ def with_stack(monkeypatch):
 
 
 async def test_category_star_lists_every_selectable_category_with_its_size(with_stack: None, tool: Any) -> None:
-    from app.services.organization.categories import DOMAIN_CATEGORIES, SELECTABLE_NAMES
+    from app.services.organization.categories import (DOMAIN_CATEGORIES,
+                                                      SELECTABLE_NAMES)
 
     text = await tool(category="*")
     for name in SELECTABLE_NAMES:

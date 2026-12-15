@@ -18,7 +18,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
 from app.services.video_studio import clips, content_drift
 
 PROMPT = "two clearly different cats sit side by side"

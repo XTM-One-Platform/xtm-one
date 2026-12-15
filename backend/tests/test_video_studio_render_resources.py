@@ -13,7 +13,6 @@ import os
 import sys
 
 import pytest
-
 from app.services.video_studio import compositor, encoder, resources
 
 

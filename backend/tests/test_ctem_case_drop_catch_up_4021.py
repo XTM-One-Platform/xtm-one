@@ -15,7 +15,6 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.services import ctem_case_drop_catch_up as drops
 from app.services import ctem_case_routing as routing
 from app.services import fleet_health_signals as signals

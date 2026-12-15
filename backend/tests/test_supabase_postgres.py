@@ -18,7 +18,6 @@ import ssl
 from typing import Any
 
 import pytest
-
 from app.core.egress import EgressRoute, egress_route
 from app.integrations.providers import supabase_postgres as pg
 

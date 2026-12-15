@@ -17,10 +17,9 @@ import asyncio
 import uuid
 from typing import Any, TypedDict
 
-from fastapi import HTTPException
-
 from app.core.utils import format_exception_message
 from app.llm.media_fallback import IMAGE, KINDS, MUSIC, SPEECH
+from fastapi import HTTPException
 
 #: The provider method that lists the models of each capability.
 _LISTING = {

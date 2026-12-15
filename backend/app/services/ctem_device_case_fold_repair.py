@@ -63,13 +63,12 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import exists, select, text
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.utils import format_exception_message
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
 from app.models.ctem_signal import CtemSignal
 from app.services.ctem_cases import SYSTEM_ACTOR
+from sqlalchemy import exists, select, text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -232,10 +231,9 @@ async def repoint_orphan_signals(db: AsyncSession, vertical: str) -> int:
     a target, never every case-less sighting the scope gate keeps, and bind no list of ids (asyncpg
     caps a statement at 32767 arguments). Answers how many.
     """
+    from app.models.ctem_case import CtemCaseIssue
     from sqlalchemy import String, cast, or_
     from sqlalchemy.orm import aliased
-
-    from app.models.ctem_case import CtemCaseIssue
 
     # Its own alias: the reads below join CtemCase for the target's vertical, which must not correlate.
     stored = aliased(CtemCase)
@@ -592,11 +590,10 @@ async def refresh_stale_cards(
     the platform and the loop asked once (:func:`ctem_case_loop.supersede_after_fold`). A card a
     person answered is no longer open; a card a run holds is left to it. Answers how many cases.
     """
-    from sqlalchemy import func
-
     from app.services import ctem_case_loop as loop
     from app.services import ctem_cases as rules
     from app.services.ctem_decision_retarget import open_decisions
+    from sqlalchemy import func
 
     survivors = [
         c for c in await _open_cases(db, vertical) if _device_keys(c) and len(c.keys or []) > len(_device_keys(c))

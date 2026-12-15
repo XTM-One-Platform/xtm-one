@@ -26,13 +26,15 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import String, func, literal, literal_column, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.utils import safe_uuid
 from app.models.agent import Agent
-from app.models.agent_friction import FRICTION_CLASSES, FRICTION_KINDS, AgentFriction
-from app.services.platform_insights.scope import InsightRefusedError, InsightScope, as_list, resolve_period
+from app.models.agent_friction import (FRICTION_CLASSES, FRICTION_KINDS,
+                                       AgentFriction)
+from app.services.platform_insights.scope import (InsightRefusedError,
+                                                  InsightScope, as_list,
+                                                  resolve_period)
+from sqlalchemy import String, func, literal, literal_column, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 #: What a count can be cut by.
 GROUP_BYS: tuple[str, ...] = ("agent", "kind", "class", "tool", "disposition")
@@ -81,9 +83,7 @@ def _subset(args: dict[str, Any], key: str, allowed: tuple[str, ...]) -> list[st
     values = [value.lower() for value in as_list(args.get(key))]
     unknown = [value for value in values if value not in allowed]
     if unknown:
-        raise InsightRefusedError(
-            f"Error: unknown {key} {', '.join(map(repr, unknown))}. Known: {', '.join(allowed)}."
-        )
+        raise InsightRefusedError(f"Error: unknown {key} {', '.join(map(repr, unknown))}. Known: {', '.join(allowed)}.")
     return values
 
 

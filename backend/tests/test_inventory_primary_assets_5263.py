@@ -7,7 +7,8 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from app.models.inventory_primary_assets import InventoryPrimaryAsset, InventoryPrimaryAssetRecord
+from app.models.inventory_primary_assets import (InventoryPrimaryAsset,
+                                                 InventoryPrimaryAssetRecord)
 from app.services.inventory import primary_assets as pa
 
 _MIGRATION = (

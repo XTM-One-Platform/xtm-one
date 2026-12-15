@@ -15,7 +15,6 @@ sweep.
 from __future__ import annotations
 
 import pytest
-
 from app.a2a.client.sdk import project_card as _project_card
 from app.a2a.client.verification import fingerprint_card
 from tests.a2a_client_stubs import GOOD_CARD, card_declaring, card_without
@@ -71,7 +70,5 @@ class TestACapabilityIsNotAMaterialChange:
         """The guard on the guard: if this passes while the two above pass,
         the fingerprint is still doing its job."""
         before = fingerprint_card(project_card(GOOD_CARD))
-        after = fingerprint_card(
-            project_card(dict(GOOD_CARD, url="https://elsewhere.example/rpc"))
-        )
+        after = fingerprint_card(project_card(dict(GOOD_CARD, url="https://elsewhere.example/rpc")))
         assert before != after

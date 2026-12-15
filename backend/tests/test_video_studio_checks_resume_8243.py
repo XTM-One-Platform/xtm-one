@@ -19,7 +19,6 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-
 from app.services.file_storage import FileNotFoundInStorageError
 from app.services.video_studio import encoder, frame_freeze, render_segments
 
@@ -102,7 +101,9 @@ def _checkpoint(workdir: Path, render_id: str = "r1") -> frame_freeze.Checkpoint
 
 def _watch(checkpoint: frame_freeze.Checkpoint, **options) -> frame_freeze.FrameCheck:
     return asyncio.run(
-        frame_freeze.check_frames("final.mp4", document=DOCUMENT, width=1920, height=1080, fps=30, checkpoint=checkpoint, **options)
+        frame_freeze.check_frames(
+            "final.mp4", document=DOCUMENT, width=1920, height=1080, fps=30, checkpoint=checkpoint, **options
+        )
     )
 
 

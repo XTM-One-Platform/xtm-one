@@ -10,28 +10,30 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from fastapi import HTTPException
-from sqlalchemy import select
-
-from app.api.v1.evaluations import (
-    compare_evaluations_route,
-    get_bundle_review,
-    get_bundle_reviews,
-    get_result_metrics,
-    get_run,
-    get_run_metrics_aggregate,
-)
-from app.api.v1.schemas.evaluation import BundleReviewResponse, BundleReviewsRequest, EvaluationComparisonResponse
+from app.api.v1.evaluations import (compare_evaluations_route,
+                                    get_bundle_review, get_bundle_reviews,
+                                    get_result_metrics, get_run,
+                                    get_run_metrics_aggregate)
+from app.api.v1.schemas.evaluation import (BundleReviewResponse,
+                                           BundleReviewsRequest,
+                                           EvaluationComparisonResponse)
 from app.core.config import settings as app_settings
 from app.models.agent import Agent
 from app.models.dataset import Dataset, DatasetEntry, EvaluationDataset
-from app.models.evaluation import Evaluation, EvaluationAgent, EvaluationResult, EvaluationRun
+from app.models.evaluation import (Evaluation, EvaluationAgent,
+                                   EvaluationResult, EvaluationRun)
 from app.models.evaluation_metric import EvaluationMetric
-from app.services.evaluation.answer_facts import is_unreadable, judge_score, metric_counts, setup_of
+from app.services.evaluation.answer_facts import (is_unreadable, judge_score,
+                                                  metric_counts, setup_of)
 from app.services.evaluation.bundle_review import EXPECTED, build_review
-from app.services.evaluation.cost_visibility import served_execution_details, served_value
-from app.services.evaluation.metric_package import canonical_stix_bundle, reference_key
-from tests.evaluation_database import _admin, _make_db, _stub_audit_and_groups  # noqa: F401
+from app.services.evaluation.cost_visibility import (served_execution_details,
+                                                     served_value)
+from app.services.evaluation.metric_package import (canonical_stix_bundle,
+                                                    reference_key)
+from fastapi import HTTPException
+from sqlalchemy import select
+from tests.evaluation_database import (_admin, _make_db,  # noqa: F401
+                                       _stub_audit_and_groups)
 
 MICRO = "classification.micro_prf"
 NOW = datetime(2026, 11, 16, 12, 0, tzinfo=UTC)
@@ -42,14 +44,28 @@ def _bundle(*objects: dict) -> str:
 
 
 def _sdo(kind: str, name: str, **extra) -> dict:
-    return {"type": kind, "spec_version": "2.1", "id": f"{kind}--{uuid.uuid4()}", "name": name,
-            "created": "2026-01-01T00:00:00.000Z", "modified": "2026-01-01T00:00:00.000Z", **extra}
+    return {
+        "type": kind,
+        "spec_version": "2.1",
+        "id": f"{kind}--{uuid.uuid4()}",
+        "name": name,
+        "created": "2026-01-01T00:00:00.000Z",
+        "modified": "2026-01-01T00:00:00.000Z",
+        **extra,
+    }
 
 
 def _rel(source: dict, kind: str, target: dict) -> dict:
-    return {"type": "relationship", "spec_version": "2.1", "id": f"relationship--{uuid.uuid4()}",
-            "relationship_type": kind, "source_ref": source["id"], "target_ref": target["id"],
-            "created": "2026-01-01T00:00:00.000Z", "modified": "2026-01-01T00:00:00.000Z"}
+    return {
+        "type": "relationship",
+        "spec_version": "2.1",
+        "id": f"relationship--{uuid.uuid4()}",
+        "relationship_type": kind,
+        "source_ref": source["id"],
+        "target_ref": target["id"],
+        "created": "2026-01-01T00:00:00.000Z",
+        "modified": "2026-01-01T00:00:00.000Z",
+    }
 
 
 # ── The seam: the scorer's reading of an expected answer ──
@@ -91,7 +107,11 @@ def test_the_review_pairs_a_near_miss_and_keeps_a_spurious_object_apart():
     expected = _bundle(actor, malware, _rel(actor, "uses", malware))
     # Another name for the actor (an intrusion set, same family of types), the malware
     # found, one object nobody expected, and the relationship on the near-miss actor.
-    near, found, extra = _sdo("intrusion-set", "Memento Labs"), _sdo("malware", "Dante"), _sdo("identity", "Kaspersky", identity_class="organization")
+    near, found, extra = (
+        _sdo("intrusion-set", "Memento Labs"),
+        _sdo("malware", "Dante"),
+        _sdo("identity", "Kaspersky", identity_class="organization"),
+    )
     answer = _bundle(near, found, extra, _rel(near, "uses", found))
     review = build_review(expected, [("a", answer), ("b", "no bundle here")])
     assert review is not None
@@ -117,29 +137,52 @@ def test_an_unreadable_expected_bundle_has_no_review():
 # ── GET /evaluations/compare ──
 
 
-async def _evaluation(session, name: str, family: str, answers: list[str], agent_name: str) -> tuple[Evaluation, Agent, list[DatasetEntry]]:
+async def _evaluation(
+    session, name: str, family: str, answers: list[str], agent_name: str
+) -> tuple[Evaluation, Agent, list[DatasetEntry]]:
     agent = Agent(name=agent_name, builtin_tool_ids=["web"], max_iterations=4)
     evaluation = Evaluation(name=name, family=family, sub_score_weights={"response_accuracy": 1.0})
     dataset = Dataset(name=f"{name} data", family=family)
     session.add_all([agent, evaluation, dataset])
     await session.flush()
-    entries = [DatasetEntry(dataset_id=dataset.id, position=i, expected_answer=a, description=f"{name} #{i}") for i, a in enumerate(answers)]
-    session.add_all([*entries, EvaluationDataset(evaluation_id=evaluation.id, dataset_id=dataset.id, position=0),
-                     EvaluationAgent(evaluation_id=evaluation.id, agent_id=agent.id)])
+    entries = [
+        DatasetEntry(dataset_id=dataset.id, position=i, expected_answer=a, description=f"{name} #{i}")
+        for i, a in enumerate(answers)
+    ]
+    session.add_all(
+        [
+            *entries,
+            EvaluationDataset(evaluation_id=evaluation.id, dataset_id=dataset.id, position=0),
+            EvaluationAgent(evaluation_id=evaluation.id, agent_id=agent.id),
+        ]
+    )
     await session.flush()
     return evaluation, agent, entries
 
 
 async def _run(session, evaluation, agent, model, entries, counts, *, age_hours=0, status="completed", cost=None):
-    run = EvaluationRun(evaluation_id=evaluation.id, agent_id=agent.id, model_id=model, trigger_reason="manual",
-                        status=status, metric_suite_version="15.0.0", created_at=NOW - timedelta(hours=age_hours))
+    run = EvaluationRun(
+        evaluation_id=evaluation.id,
+        agent_id=agent.id,
+        model_id=model,
+        trigger_reason="manual",
+        status=status,
+        metric_suite_version="15.0.0",
+        created_at=NOW - timedelta(hours=age_hours),
+    )
     session.add(run)
     await session.flush()
     for entry, (num, den) in zip(entries, counts, strict=True):
-        result = EvaluationResult(run_id=run.id, entry_id=entry.id, agent_output="[]", score=50.0, duration_seconds=30.0)
+        result = EvaluationResult(
+            run_id=run.id, entry_id=entry.id, agent_output="[]", score=50.0, duration_seconds=30.0
+        )
         session.add(result)
         await session.flush()
-        session.add(EvaluationMetric(run_id=run.id, result_id=result.id, key=MICRO, value=100 * num / den, numerator=num, denominator=den))
+        session.add(
+            EvaluationMetric(
+                run_id=run.id, result_id=result.id, key=MICRO, value=100 * num / den, numerator=num, denominator=den
+            )
+        )
         if cost is not None:
             session.add(EvaluationMetric(run_id=run.id, result_id=result.id, key="performance.cost.llm", value=cost))
     await session.flush()
@@ -281,7 +324,9 @@ async def test_two_evaluations_answers_on_one_stix_entry_are_reviewed_together()
         async with sessionmaker() as session:
             admin = await _admin(session)
             a, agent_a, [entry_a] = await _evaluation(session, "A", "STIX_BUNDLE", [expected], "Harvester")
-            b, agent_b, [entry_b] = await _evaluation(session, "B", "STIX_BUNDLE", [_bundle(malware, actor, _rel(actor, "uses", malware))], "Grounded")
+            b, agent_b, [entry_b] = await _evaluation(
+                session, "B", "STIX_BUNDLE", [_bundle(malware, actor, _rel(actor, "uses", malware))], "Grounded"
+            )
             entry_a.input_prompt = "Memento Labs uses Dante.\n\n\nPage two."
             results = []
             # B's run has its judge off: its stored 0-or-60 score is no verdict.
@@ -289,17 +334,34 @@ async def test_two_evaluations_answers_on_one_stix_entry_are_reviewed_together()
                 (a, agent_a, entry_a, _bundle(actor), None),
                 (b, agent_b, entry_b, expected, ["deterministic"]),
             ):
-                run = EvaluationRun(evaluation_id=evaluation.id, agent_id=agent.id, model_id="m1", trigger_reason="manual",
-                                    status="completed", scorer_selection=scorers)
+                run = EvaluationRun(
+                    evaluation_id=evaluation.id,
+                    agent_id=agent.id,
+                    model_id="m1",
+                    trigger_reason="manual",
+                    status="completed",
+                    scorer_selection=scorers,
+                )
                 session.add(run)
                 await session.flush()
                 result = EvaluationResult(run_id=run.id, entry_id=entry.id, agent_output=answer, score=60.0)
                 session.add(result)
                 await session.flush()
-                session.add(EvaluationMetric(run_id=run.id, result_id=result.id, key="stix.entity_prf", value=50.0, numerator=1, denominator=2))
+                session.add(
+                    EvaluationMetric(
+                        run_id=run.id,
+                        result_id=result.id,
+                        key="stix.entity_prf",
+                        value=50.0,
+                        numerator=1,
+                        denominator=2,
+                    )
+                )
                 results.append(result)
             other, agent_o, [entry_o] = await _evaluation(session, "C", "STIX_BUNDLE", [_bundle(actor)], "Third")
-            run_o = EvaluationRun(evaluation_id=other.id, agent_id=agent_o.id, model_id="m1", trigger_reason="manual", status="completed")
+            run_o = EvaluationRun(
+                evaluation_id=other.id, agent_id=agent_o.id, model_id="m1", trigger_reason="manual", status="completed"
+            )
             session.add(run_o)
             await session.flush()
             off = EvaluationResult(run_id=run_o.id, entry_id=entry_o.id, agent_output="{}", score=0.0)
@@ -335,8 +397,10 @@ def _scored(value: float, **detail) -> dict:
 
 
 def test_an_answer_gives_its_counts_and_whether_the_scorer_could_read_it():
-    readable = {"stix.entity_prf": _scored(34.1, tp=7, fp=17, fn=10, numerator=14, denominator=41),
-                "performance.cost.llm": _scored(0.13)}
+    readable = {
+        "stix.entity_prf": _scored(34.1, tp=7, fp=17, fn=10, numerator=14, denominator=41),
+        "performance.cost.llm": _scored(0.13),
+    }
     unreadable = {"stix.entity_prf": _scored(0.0, reason="prediction_not_well_formed", numerator=0, denominator=34)}
     assert metric_counts(readable, ("stix.entity_prf",)) == {"stix.entity_prf": [7.0, 17.0, 10.0]}
     assert metric_counts(unreadable, ("stix.entity_prf",)) == {}
@@ -353,9 +417,15 @@ def test_a_judge_score_exists_only_when_the_judge_gave_a_verdict():
 
 def test_reruns_of_one_setup_share_a_setup_key_whatever_the_model():
     agent = uuid.uuid4()
-    first = EvaluationRun(agent_id=agent, model_id="m1", persona_version_number=3, execution_mode="full_loop", skill_versions={"s": 2})
-    rerun = EvaluationRun(agent_id=agent, model_id="m2", persona_version_number=3, execution_mode="full_loop", skill_versions={"s": 2})
-    changed = EvaluationRun(agent_id=agent, model_id="m1", persona_version_number=4, execution_mode="full_loop", skill_versions={"s": 2})
+    first = EvaluationRun(
+        agent_id=agent, model_id="m1", persona_version_number=3, execution_mode="full_loop", skill_versions={"s": 2}
+    )
+    rerun = EvaluationRun(
+        agent_id=agent, model_id="m2", persona_version_number=3, execution_mode="full_loop", skill_versions={"s": 2}
+    )
+    changed = EvaluationRun(
+        agent_id=agent, model_id="m1", persona_version_number=4, execution_mode="full_loop", skill_versions={"s": 2}
+    )
     assert setup_of(first)[0] == setup_of(rerun)[0] != setup_of(changed)[0]
     assert setup_of(first)[1]["persona_version"] == 3
 
@@ -368,8 +438,16 @@ async def test_a_runs_cells_carry_counts_unreadable_answers_and_judge_scores():
         async with sessionmaker() as session:
             admin = await _admin(session)
             a, agent, entries = await _evaluation(session, "A", "CLASSIFICATION", ['["x"]', '["y"]'], "Harvester")
-            run = EvaluationRun(evaluation_id=a.id, agent_id=agent.id, model_id="m1", trigger_reason="schedule", status="completed",
-                                score=72.5, persona_version_number=2, created_at=NOW)
+            run = EvaluationRun(
+                evaluation_id=a.id,
+                agent_id=agent.id,
+                model_id="m1",
+                trigger_reason="schedule",
+                status="completed",
+                score=72.5,
+                persona_version_number=2,
+                created_at=NOW,
+            )
             session.add(run)
             await session.flush()
             details = [
@@ -377,12 +455,25 @@ async def test_a_runs_cells_carry_counts_unreadable_answers_and_judge_scores():
                 {"metric_results": {MICRO: _scored(0.0, reason="prediction_not_scorable", numerator=0, denominator=2)}},
             ]
             for entry, detail, (num, den) in zip(entries, details, [(2, 4), (0, 2)], strict=True):
-                result = EvaluationResult(run_id=run.id, entry_id=entry.id, agent_output="x", score=40.0, execution_details=detail)
+                result = EvaluationResult(
+                    run_id=run.id, entry_id=entry.id, agent_output="x", score=40.0, execution_details=detail
+                )
                 session.add(result)
                 await session.flush()
-                session.add(EvaluationMetric(run_id=run.id, result_id=result.id, key=MICRO, value=100 * num / den, numerator=num, denominator=den))
+                session.add(
+                    EvaluationMetric(
+                        run_id=run.id,
+                        result_id=result.id,
+                        key=MICRO,
+                        value=100 * num / den,
+                        numerator=num,
+                        denominator=den,
+                    )
+                )
             await session.commit()
-            served = EvaluationComparisonResponse.model_validate(await compare_evaluations_route(ids=str(a.id), user=admin, db=session))
+            served = EvaluationComparisonResponse.model_validate(
+                await compare_evaluations_route(ids=str(a.id), user=admin, db=session)
+            )
     finally:
         await cleanup()
 
@@ -412,24 +503,44 @@ async def test_an_answer_the_platforms_refusals_left_out_is_shown_for_informatio
         async with sessionmaker() as session:
             admin = await _admin(session)
             a, agent, entries = await _evaluation(session, "A", "CLASSIFICATION", ['["x"]', '["y"]'], "Harvester")
-            run = EvaluationRun(evaluation_id=a.id, agent_id=agent.id, model_id="m1", trigger_reason="manual",
-                                status="completed", created_at=NOW)
+            run = EvaluationRun(
+                evaluation_id=a.id,
+                agent_id=agent.id,
+                model_id="m1",
+                trigger_reason="manual",
+                status="completed",
+                created_at=NOW,
+            )
             session.add(run)
             await session.flush()
             details = [
-                {"metric_results": {MICRO: _scored(50.0, tp=1, fp=1, fn=1, numerator=2, denominator=4)},
-                 REFUSED_CALLS_KEY: refused},
+                {
+                    "metric_results": {MICRO: _scored(50.0, tp=1, fp=1, fn=1, numerator=2, denominator=4)},
+                    REFUSED_CALLS_KEY: refused,
+                },
                 {"metric_results": {}},
             ]
             for entry, detail in zip(entries, details, strict=True):
-                result = EvaluationResult(run_id=run.id, entry_id=entry.id, agent_output="x", score=40.0,
-                                          execution_details=detail, execution_anomaly_kind="platform_error")
+                result = EvaluationResult(
+                    run_id=run.id,
+                    entry_id=entry.id,
+                    agent_output="x",
+                    score=40.0,
+                    execution_details=detail,
+                    execution_anomaly_kind="platform_error",
+                )
                 session.add(result)
                 await session.flush()
                 if REFUSED_CALLS_KEY in detail:
-                    session.add(EvaluationMetric(run_id=run.id, result_id=result.id, key=MICRO, value=50.0, numerator=2, denominator=4))
+                    session.add(
+                        EvaluationMetric(
+                            run_id=run.id, result_id=result.id, key=MICRO, value=50.0, numerator=2, denominator=4
+                        )
+                    )
             await session.commit()
-            served = EvaluationComparisonResponse.model_validate(await compare_evaluations_route(ids=str(a.id), user=admin, db=session))
+            served = EvaluationComparisonResponse.model_validate(
+                await compare_evaluations_route(ids=str(a.id), user=admin, db=session)
+            )
     finally:
         await cleanup()
 
@@ -456,30 +567,51 @@ async def test_a_runs_entries_are_reviewed_in_one_batch_without_their_text():
             a, agent, entries = await _evaluation(session, "A", "STIX_BUNDLE", [first, second], "Grounded")
             for entry in entries:
                 entry.input_prompt = "Memento Labs uses Dante."
-            run = EvaluationRun(evaluation_id=a.id, agent_id=agent.id, model_id="m1", trigger_reason="manual", status="completed")
+            run = EvaluationRun(
+                evaluation_id=a.id, agent_id=agent.id, model_id="m1", trigger_reason="manual", status="completed"
+            )
             session.add(run)
             await session.flush()
             results = []
             for entry, answer in zip(entries, [_bundle(actor), "I could not do it"], strict=True):
-                result = EvaluationResult(run_id=run.id, entry_id=entry.id, agent_output=answer, score=55.0,
-                                          evaluator_reasoning="Missing the malware.", duration_seconds=12.0,
-                                          execution_details={"metric_results": {"stix.entity_prf": _scored(66.7, tp=1, fp=0, fn=1, numerator=2, denominator=3)}})
+                result = EvaluationResult(
+                    run_id=run.id,
+                    entry_id=entry.id,
+                    agent_output=answer,
+                    score=55.0,
+                    evaluator_reasoning="Missing the malware.",
+                    duration_seconds=12.0,
+                    execution_details={
+                        "metric_results": {
+                            "stix.entity_prf": _scored(66.7, tp=1, fp=0, fn=1, numerator=2, denominator=3)
+                        }
+                    },
+                )
                 session.add(result)
                 await session.flush()
-                session.add(EvaluationMetric(run_id=run.id, result_id=result.id, key="performance.cost.llm", value=0.25))
+                session.add(
+                    EvaluationMetric(run_id=run.id, result_id=result.id, key="performance.cost.llm", value=0.25)
+                )
                 results.append(result)
             await session.commit()
             served = [
                 BundleReviewResponse.model_validate(r)
-                for r in await get_bundle_reviews(BundleReviewsRequest(groups=[[str(results[0].id)], [str(results[1].id)]]), user=admin, db=session)
+                for r in await get_bundle_reviews(
+                    BundleReviewsRequest(groups=[[str(results[0].id)], [str(results[1].id)]]), user=admin, db=session
+                )
             ]
-            with_text = BundleReviewResponse.model_validate(await get_bundle_review(result_ids=str(results[0].id), user=admin, db=session))
+            with_text = BundleReviewResponse.model_validate(
+                await get_bundle_review(result_ids=str(results[0].id), user=admin, db=session)
+            )
     finally:
         await cleanup()
 
     assert len(served) == 2
     assert served[0].entry.pages == [] and served[0].answers[0].judge_reasoning is None
-    assert with_text.entry.pages == ["Memento Labs uses Dante."] and with_text.answers[0].judge_reasoning == "Missing the malware."
+    assert (
+        with_text.entry.pages == ["Memento Labs uses Dante."]
+        and with_text.answers[0].judge_reasoning == "Missing the malware."
+    )
     answer = with_text.answers[0]
     assert answer.counts == {"stix.entity_prf": [1.0, 0.0, 1.0]} and answer.cost == 0.25 and answer.seconds == 12.0
     assert served[1].unreadable == [str(results[1].id)]
@@ -501,9 +633,13 @@ async def test_every_evaluation_page_read_follows_the_cost_data_setting(monkeypa
     try:
         async with sessionmaker() as session:
             admin = await _admin(session)
-            a, agent, entries = await _evaluation(session, "A", "STIX_BUNDLE", [_bundle(_sdo("malware", "Dante"))], "Grounded")
+            a, agent, entries = await _evaluation(
+                session, "A", "STIX_BUNDLE", [_bundle(_sdo("malware", "Dante"))], "Grounded"
+            )
             run = await _run(session, a, agent, "m1", entries, [(1, 2)], cost=0.25)
-            result = (await session.execute(select(EvaluationResult).where(EvaluationResult.run_id == run.id))).scalar_one()
+            result = (
+                await session.execute(select(EvaluationResult).where(EvaluationResult.run_id == run.id))
+            ).scalar_one()
             result.execution_details = stored
             await session.commit()
             run_id, result_id = str(run.id), str(result.id)
@@ -524,7 +660,9 @@ async def test_every_evaluation_page_read_follows_the_cost_data_setting(monkeypa
     assert [answer["cost"] for answer in review["answers"]] == [amount]
     outcomes = detail["results"][0]["execution_details"]["metric_results"]
     assert outcomes["stix.entity_prf"] == stored["metric_results"]["stix.entity_prf"]
-    assert outcomes[cost] == (stored["metric_results"][cost] if shown else {"status": "scored", "value": None, "detail": None})
+    assert outcomes[cost] == (
+        stored["metric_results"][cost] if shown else {"status": "scored", "value": None, "detail": None}
+    )
     assert {r["key"]: r["value"] for r in per_result} == {cost: amount, MICRO: 50.0}
     stats = {a["key"]: a for a in aggregate["aggregates"]}
     assert [stats[cost][name] for name in ("mean", "p50", "p95", "min", "max", "count")] == [amount] * 5 + [1]
@@ -545,5 +683,8 @@ def test_only_cost_amounts_follow_the_cost_data_setting(monkeypatch, key, hidden
 def test_a_top_level_cost_follows_the_cost_data_setting(monkeypatch, shown):
     monkeypatch.setattr(app_settings, "observability_cost_data_enabled", shown)
     details = {"performance.cost.llm": 0.4, "agent_duration_ms": 1200}
-    assert served_execution_details(details) == {"performance.cost.llm": 0.4 if shown else None, "agent_duration_ms": 1200}
+    assert served_execution_details(details) == {
+        "performance.cost.llm": 0.4 if shown else None,
+        "agent_duration_ms": 1200,
+    }
     assert details["performance.cost.llm"] == 0.4

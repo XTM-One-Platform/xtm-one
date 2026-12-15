@@ -39,9 +39,8 @@ from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select
-
 from app.core.utils import safe_uuid
+from sqlalchemy import select
 
 
 def inactive_days() -> int:
@@ -95,15 +94,13 @@ def group_inactive_reason(member_logins: Sequence[datetime | None], *, now: date
     return f"no member of its recipient groups signed in within {days} days"
 
 
-
 # ── Reads ────────────────────────────────────────────────────────────────────
 
 
 async def last_logins(db: Any, user_ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, datetime]:
     """The last sign-in of each account: its newest ``login`` audit row."""
-    from sqlalchemy import func
-
     from app.models.audit_log import AuditLog
+    from sqlalchemy import func
 
     ids = list({u for u in user_ids if u is not None})
     if not ids:

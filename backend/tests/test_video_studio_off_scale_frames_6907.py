@@ -16,11 +16,10 @@ import io
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
-
 from app.services.video_studio import capture, capture_rate, timeline
 from app.services.video_studio.quality import ContentFacts, content_findings
 from app.services.video_studio.spec import authored_spec, parse_video_spec
+from PIL import Image
 
 FPS = 30
 WIDTH, HEIGHT = 320, 180

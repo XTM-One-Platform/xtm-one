@@ -105,7 +105,8 @@ def _index() -> _SuiteIndex:
     # Lazy: the catalog imports every built-in tool builder (see the module
     # docstring).
     try:
-        from app.services.builtin_tool_catalog import build_builtin_tool_catalog
+        from app.services.builtin_tool_catalog import \
+            build_builtin_tool_catalog
 
         # Disabled suites included: see the module docstring.
         catalog = build_builtin_tool_catalog(include_disabled=True)

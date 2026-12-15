@@ -10,7 +10,6 @@ the investigation feature exists to prevent.
 
 import httpx
 import pytest
-
 from app.services import investigation_queriers as queriers
 from app.services.investigation_orchestrator import Evidence
 from app.services.investigation_packs import SourceDefinition
@@ -162,9 +161,7 @@ async def test_a_page_with_content_produces_one_finding_and_its_evidence_url(
     outcome = await _query(monkeypatch, _return(_fetch_result("x" * 5000, url="https://final.test/page")))
     assert outcome.error_type is None
     assert outcome.findings_count == 1
-    assert outcome.evidence == (
-        Evidence(kind="url", label="https://final.test/page", href="https://final.test/page"),
-    )
+    assert outcome.evidence == (Evidence(kind="url", label="https://final.test/page", href="https://final.test/page"),)
     assert outcome.partial is False
 
 

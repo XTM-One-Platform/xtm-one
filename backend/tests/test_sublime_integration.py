@@ -13,14 +13,10 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.integrations.providers import sublime
-from app.integrations.providers.sublime import (
-    SublimeIntegration,
-    build_sublime_headers,
-    build_tools,
-    sublime_api_base,
-)
+from app.integrations.providers.sublime import (SublimeIntegration,
+                                                build_sublime_headers,
+                                                build_tools, sublime_api_base)
 from app.tools.base import CallableToolExecutor, ToolCall
 
 _TOKEN = "https://platform.sublime.security||key-abc"
@@ -82,14 +78,8 @@ def _build(monkeypatch, router) -> tuple[CallableToolExecutor, _Recorder]:
 def test_sublime_api_base_default_and_normalisation():
     assert sublime_api_base("") == "https://platform.sublime.security"
     assert sublime_api_base("   ") == "https://platform.sublime.security"
-    assert (
-        sublime_api_base("https://eu.platform.sublime.security/")
-        == "https://eu.platform.sublime.security"
-    )
-    assert (
-        sublime_api_base("  https://ca.platform.sublime.security  ")
-        == "https://ca.platform.sublime.security"
-    )
+    assert sublime_api_base("https://eu.platform.sublime.security/") == "https://eu.platform.sublime.security"
+    assert sublime_api_base("  https://ca.platform.sublime.security  ") == "https://ca.platform.sublime.security"
 
 
 def test_build_sublime_headers_bearer_and_accept():
@@ -149,9 +139,7 @@ async def test_list_message_groups_builds_params_and_formats(monkeypatch):
                     "id": "grp-1",
                     "state": "flagged",
                     "classification": None,
-                    "flagged_rules": [
-                        {"id": "r1", "name": "Credential phishing", "tags": []}
-                    ],
+                    "flagged_rules": [{"id": "r1", "name": "Credential phishing", "tags": []}],
                     "messages": [
                         {
                             "id": "msg-1",
@@ -197,9 +185,7 @@ async def test_list_message_groups_builds_params_and_formats(monkeypatch):
 @pytest.mark.asyncio
 async def test_search_message_groups_requires_a_criterion(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: {})
-    result = await executor.execute_tool(
-        ToolCall(id="s2", name="search_sublime_message_groups", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="s2", name="search_sublime_message_groups", arguments={}))
     assert "at least one" in result.content.lower()
     assert recorder.calls == []
 
@@ -239,9 +225,7 @@ async def test_get_by_id_tools_guard_blank_ids(monkeypatch, tool, arg):
     """A blank/whitespace id must short-circuit with a clear error instead of
     requesting a malformed path like ``/v0/messages/``."""
     executor, recorder = _build(monkeypatch, lambda m, u: {})
-    result = await executor.execute_tool(
-        ToolCall(id=f"g-{tool}", name=tool, arguments={arg: "   "})
-    )
+    result = await executor.execute_tool(ToolCall(id=f"g-{tool}", name=tool, arguments={arg: "   "}))
     assert f"{arg} is required" in result.content
     assert recorder.calls == []
 
@@ -348,9 +332,7 @@ async def test_attack_score_combines_asa_verdict(monkeypatch):
                 "score": 92.5,
                 "graymail_score": 1.0,
                 "verdict": "malicious",
-                "top_signals": [
-                    {"rank": 1, "category": "Sender", "description": "New sender domain"}
-                ],
+                "top_signals": [{"rank": 1, "category": "Sender", "description": "New sender domain"}],
             }
         return {"verdict": "malicious"}
 
@@ -382,9 +364,7 @@ async def test_get_task_reports_state_and_error(monkeypatch):
         }
 
     executor, _ = _build(monkeypatch, router)
-    result = await executor.execute_tool(
-        ToolCall(id="s7", name="get_sublime_task", arguments={"task_id": "task-1"})
-    )
+    result = await executor.execute_tool(ToolCall(id="s7", name="get_sublime_task", arguments={"task_id": "task-1"}))
     assert not result.is_error
     assert "failed" in result.content
     assert "mailbox unavailable" in result.content
@@ -564,9 +544,7 @@ async def test_validate_rule_reports_validation_error(monkeypatch):
 @pytest.mark.asyncio
 async def test_validate_rule_requires_source(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: {})
-    result = await executor.execute_tool(
-        ToolCall(id="s13", name="validate_sublime_rule", arguments={"source": "  "})
-    )
+    result = await executor.execute_tool(ToolCall(id="s13", name="validate_sublime_rule", arguments={"source": "  "}))
     assert "required" in result.content.lower()
     assert recorder.calls == []
 
@@ -592,9 +570,7 @@ async def test_list_lists_defaults_entry_type(monkeypatch):
         }
 
     executor, recorder = _build(monkeypatch, router)
-    result = await executor.execute_tool(
-        ToolCall(id="s14", name="list_sublime_lists", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="s14", name="list_sublime_lists", arguments={}))
     assert not result.is_error
     assert "malicious_hashes" in result.content
     assert recorder.calls[-1]["params"]["entry_type"] == "string"
@@ -614,9 +590,7 @@ async def test_get_list_fetches_metadata_and_entries(monkeypatch):
         }
 
     executor, recorder = _build(monkeypatch, router)
-    result = await executor.execute_tool(
-        ToolCall(id="s15", name="get_sublime_list", arguments={"list_id": "l1"})
-    )
+    result = await executor.execute_tool(ToolCall(id="s15", name="get_sublime_list", arguments={"list_id": "l1"}))
     assert not result.is_error
     assert "malicious_hashes" in result.content
     assert "Entries (2):" in result.content
@@ -694,9 +668,7 @@ async def test_list_email_bombs_formats_review_state(monkeypatch):
 @pytest.mark.asyncio
 async def test_analyze_link_requires_url(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: {})
-    result = await executor.execute_tool(
-        ToolCall(id="s18", name="analyze_sublime_link", arguments={"url": " "})
-    )
+    result = await executor.execute_tool(ToolCall(id="s18", name="analyze_sublime_link", arguments={"url": " "}))
     assert "required" in result.content.lower()
     assert recorder.calls == []
 
@@ -733,9 +705,7 @@ async def test_analyze_link_posts_body_and_formats(monkeypatch):
 @pytest.mark.asyncio
 async def test_review_message_groups_posts_body_and_reports_task(monkeypatch):
     def router(method, url):
-        return _StubResponse(
-            {"actions": ["trash"], "task_id": "task-9"}, status_code=202
-        )
+        return _StubResponse({"actions": ["trash"], "task_id": "task-9"}, status_code=202)
 
     executor, recorder = _build(monkeypatch, router)
     result = await executor.execute_tool(
@@ -1039,9 +1009,7 @@ async def test_manage_list_set_entries_overwrites(monkeypatch):
 @pytest.mark.asyncio
 async def test_manage_list_requires_list_id_for_non_create(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: {})
-    result = await executor.execute_tool(
-        ToolCall(id="w16", name="manage_sublime_list", arguments={"action": "delete"})
-    )
+    result = await executor.execute_tool(ToolCall(id="w16", name="manage_sublime_list", arguments={"action": "delete"}))
     assert "list_id is required" in result.content
     assert recorder.calls == []
 

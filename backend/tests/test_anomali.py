@@ -16,13 +16,10 @@ import json
 from typing import Any
 
 import pytest
-
 from app.integrations.providers import anomali as an
-from app.integrations.providers.anomali import (
-    anomali_api_base,
-    build_anomali_headers,
-    build_tools,
-)
+from app.integrations.providers.anomali import (anomali_api_base,
+                                                build_anomali_headers,
+                                                build_tools)
 from app.tools.base import CallableToolExecutor, ToolCall
 
 _TOKEN = "https://api.threatstream.com||analyst@example.com||s3cret-key"
@@ -109,9 +106,7 @@ _IMPORT_OK = {"success": True, "import_session_id": 12345, "job_id": "abc-123"}
 
 def test_build_tools_returns_definitions_with_dummy_token():
     executor = CallableToolExecutor()
-    tools = build_tools(
-        token="https://dummy.example.com||__dummy__||__dummy__", executor=executor
-    )
+    tools = build_tools(token="https://dummy.example.com||__dummy__||__dummy__", executor=executor)
     names = {t.name for t in tools}
     assert "search_anomali_intelligence" in names
     assert "get_anomali_observable" in names
@@ -200,9 +195,7 @@ async def test_search_intelligence_forwards_filters_and_paginates(monkeypatch):
     assert call["params"]["status"] == "active"
     assert call["params"]["confidence__gte"] == 80
     assert call["params"]["tags.name"] == "tor"
-    assert call["headers"]["Authorization"] == (
-        "apikey analyst@example.com:s3cret-key"
-    )
+    assert call["headers"]["Authorization"] == ("apikey analyst@example.com:s3cret-key")
 
 
 @pytest.mark.asyncio
@@ -363,9 +356,7 @@ async def test_manage_threat_model_rejects_invalid_action(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_manage_threat_model_associate(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: {"success": True, "ids": [7, 8]}
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: {"success": True, "ids": [7, 8]})
     result = await executor.execute_tool(
         ToolCall(
             id="c8",
@@ -506,9 +497,7 @@ async def test_manage_investigation_add_elements_maps_observable_type(monkeypatc
 
 @pytest.mark.asyncio
 async def test_create_investigation_payload(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: {"id": 77, "name": "Case X"}
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: {"id": 77, "name": "Case X"})
     result = await executor.execute_tool(
         ToolCall(
             id="c12",
@@ -538,9 +527,7 @@ async def test_create_investigation_payload(monkeypatch):
 @pytest.mark.asyncio
 async def test_manage_rule_create_requires_name_and_keywords(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: {"id": 1})
-    result = await executor.execute_tool(
-        ToolCall(id="c13", name="manage_anomali_rule", arguments={"action": "create"})
-    )
+    result = await executor.execute_tool(ToolCall(id="c13", name="manage_anomali_rule", arguments={"action": "create"}))
     assert "name and keywords are required" in result.content
     assert recorder.calls == []
 
@@ -770,11 +757,7 @@ async def test_sandbox_report_url_and_results_envelope(monkeypatch):
     # does not follow; the report endpoint must carry the trailing slash.
     # The detonation report rides in a Cuckoo-style ``results`` envelope
     # (per the Cortex XSOAR v3 reference connector).
-    payload = {
-        "results": {
-            "info": {"started": "2026-01-01 10:00:00", "duration": 120, "score": 7.5}
-        }
-    }
+    payload = {"results": {"info": {"started": "2026-01-01 10:00:00", "duration": 120, "score": 7.5}}}
     executor, recorder = _build(monkeypatch, lambda m, u: payload)
     result = await executor.execute_tool(
         ToolCall(

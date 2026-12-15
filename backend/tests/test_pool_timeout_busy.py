@@ -11,12 +11,12 @@ from __future__ import annotations
 import uuid
 
 import pytest
-from sqlalchemy import exc as sa_exc
-
 from app.core import db_availability
-from app.core.db_availability import POOL_BUSY_ANSWER, POOL_BUSY_WRITE_ANSWER, is_pool_timeout
+from app.core.db_availability import (POOL_BUSY_ANSWER, POOL_BUSY_WRITE_ANSWER,
+                                      is_pool_timeout)
 from app.services import assignment_dispatch as dispatch
 from app.services.builtin_tools import ctem_cases
+from sqlalchemy import exc as sa_exc
 
 _QUEUE_POOL_TEXT = "QueuePool limit of size 15 overflow 10 reached, connection timed out, timeout 30.00"
 

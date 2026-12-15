@@ -27,21 +27,18 @@ syntactic-validity metric said nothing more and was removed.
 import json
 from collections.abc import Mapping
 
+from app.evaluation_metrics.core.errors import ConfigurationError
+from app.evaluation_metrics.quality.families.structured_json.pointer import \
+    pointer_from_tokens
+from app.evaluation_metrics.quality.primitives.pass_fail import \
+    pass_fail_counts
+from app.evaluation_metrics.quality.results import (JSONValue, MetricDirection,
+                                                    MetricError,
+                                                    MetricMetadata,
+                                                    MetricRollup, MetricStatus,
+                                                    ScoreResult)
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
-
-from app.evaluation_metrics.core.errors import ConfigurationError
-from app.evaluation_metrics.quality.families.structured_json.pointer import pointer_from_tokens
-from app.evaluation_metrics.quality.primitives.pass_fail import pass_fail_counts
-from app.evaluation_metrics.quality.results import (
-    JSONValue,
-    MetricDirection,
-    MetricError,
-    MetricMetadata,
-    MetricRollup,
-    MetricStatus,
-    ScoreResult,
-)
 
 _SCHEMA_META = MetricMetadata(
     key="json.schema_validity",
@@ -86,9 +83,7 @@ def json_parse_error(prediction: str | bytes) -> MetricError | None:
     return None
 
 
-def json_schema_validity(
-    prediction: object, schema: Mapping[str, JSONValue]
-) -> ScoreResult:
+def json_schema_validity(prediction: object, schema: Mapping[str, JSONValue]) -> ScoreResult:
     """Validate a parsed value against a JSON Schema Draft 2020-12 ``schema``.
 
     Args:

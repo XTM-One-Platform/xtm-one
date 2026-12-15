@@ -16,11 +16,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from jsonschema import Draft202012Validator  # type: ignore[import-untyped]
-
 from app.services.organization import injection as inj
 from app.services.organization import profile as oc
 from app.services.organization.profile_changes import _contract_paths
+from jsonschema import Draft202012Validator  # type: ignore[import-untyped]
 
 _SEED = Path(__file__).resolve().parents[1] / "app" / "agents" / "seed_data"
 _SCHEMA = json.loads((_SEED / "agent_output_schema" / "ctem-risk-quantifier.json").read_text(encoding="utf-8"))

@@ -13,7 +13,6 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
-
 from app.services import ctem_cases_source as source
 
 NOW = datetime(2026, 11, 25, 12, 0, tzinfo=UTC)

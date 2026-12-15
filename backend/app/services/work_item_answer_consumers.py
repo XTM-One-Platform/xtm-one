@@ -49,9 +49,8 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select
-
 from app.core.utils import format_exception_message
+from sqlalchemy import select
 
 logger = logging.getLogger(__name__)
 
@@ -107,7 +106,8 @@ async def _an_inbox_takes(db: Any, item: Any, owner: Any) -> bool:
     another agent's queue included: the same rule the dispatch applies.
     """
     from app.services.flow_triggers import load_flow_work_item_inboxes
-    from app.services.work_item import accepted_by_inbox, load_assignment_inboxes
+    from app.services.work_item import (accepted_by_inbox,
+                                        load_assignment_inboxes)
 
     item_id = getattr(item, "id", None)
     if item_id is None:
@@ -252,7 +252,8 @@ async def items_with_runs_in_flight(db: Any, item_ids: list[uuid.UUID]) -> set[u
     ``trigger_payload.work_item_id``: the answer is being taken, only later.
     """
     from app.models.assignment import AssignmentRun
-    from app.services.assignment_engine import ACTIVE_RUN_STATUSES, QUEUED_RUN_STATUS
+    from app.services.assignment_engine import (ACTIVE_RUN_STATUSES,
+                                                QUEUED_RUN_STATUS)
 
     if not item_ids:
         return set()

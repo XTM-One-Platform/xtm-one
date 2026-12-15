@@ -17,22 +17,17 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 import app.models  # noqa: F401 - every table on the metadata
+import pytest
 from app.models.agent import Agent
 from app.models.assignment import AssignmentRun
 from app.models.user import User
-from app.services.attempt_charges import (
-    RecordedCharge,
-    claim_charge_record,
-    recorded_charge,
-    release_charge_record,
-    settle_lost_charge,
-    take_lost_charge,
-    with_recorded_charge,
-)
+from app.services.attempt_charges import (RecordedCharge, claim_charge_record,
+                                          recorded_charge,
+                                          release_charge_record,
+                                          settle_lost_charge, take_lost_charge,
+                                          with_recorded_charge)
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -103,9 +98,7 @@ async def test_a_stale_attempt_alive_cannot_credit_the_charge_its_rerun_took():
             # The stale attempt fails now. Its release waits for the row the
             # re-run holds until its "running" commit, then finds the re-run's
             # charge recorded, not its own.
-            release = asyncio.create_task(
-                release_charge_record(stale_db, stale_run, charge_id="lost")
-            )
+            release = asyncio.create_task(release_charge_record(stale_db, stale_run, charge_id="lost"))
             await asyncio.sleep(0.5)
             assert not release.done(), "the row is locked until the re-run commits"
             await rerun_db.commit()
@@ -120,9 +113,7 @@ async def test_a_stale_attempt_alive_cannot_credit_the_charge_its_rerun_took():
 @pytest.mark.asyncio
 async def test_an_attempt_that_charges_after_its_replacement_recorded_nothing_overwrites():
     async with _temp_database() as sessions:
-        run_id, user_id = await _seed_run(
-            sessions, status="pending", trigger_context={"type": "schedule"}
-        )
+        run_id, user_id = await _seed_run(sessions, status="pending", trigger_context={"type": "schedule"})
         async with sessions() as late_db, sessions() as rerun_db:
             late_run = await late_db.get(AssignmentRun, run_id)
             await late_db.commit()
@@ -144,16 +135,15 @@ async def test_an_attempt_that_charges_after_its_replacement_recorded_nothing_ov
 
 @pytest.mark.asyncio
 async def test_the_dead_letter_credits_the_recorded_charge_once(monkeypatch):
-    from app.services.orchestration_adapters.assignment import AssignmentAdapter
+    from app.services.orchestration_adapters.assignment import \
+        AssignmentAdapter
     from app.services.orchestration_adapters.base import AdapterContext
 
     async with _temp_database() as sessions:
         run_id, _user_id = await _seed_run(
             sessions,
             status="running",
-            trigger_context=with_recorded_charge(
-                {"type": "schedule"}, charge_id="owner", user_id=None, attempt=3
-            ),
+            trigger_context=with_recorded_charge({"type": "schedule"}, charge_id="owner", user_id=None, attempt=3),
         )
         from app.services import quota
 
@@ -170,9 +160,7 @@ async def test_the_dead_letter_credits_the_recorded_charge_once(monkeypatch):
 
         for _ in range(2):
             async with sessions() as session:
-                await AssignmentAdapter().on_dead_letter(
-                    AdapterContext(db=session, worker_id="test"), execution
-                )
+                await AssignmentAdapter().on_dead_letter(AdapterContext(db=session, worker_id="test"), execution)
                 await session.commit()
 
         credit.assert_awaited_once()

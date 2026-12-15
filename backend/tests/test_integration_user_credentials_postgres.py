@@ -14,17 +14,16 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 
-import pytest
-from sqlalchemy import delete, func, select
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.models.integration import Integration
 from app.models.integration_user_credential import IntegrationUserCredential
 from app.models.user import User
 from app.services import integration_user_credentials as user_credentials
 from app.services import token_refresh
 from app.services.integration_tools import template_candidate_clause
+from sqlalchemy import delete, func, select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -32,9 +31,7 @@ pytestmark = pytest.mark.integration
 
 @asynccontextmanager
 async def _temp_database() -> AsyncIterator[async_sessionmaker]:
-    async with scratch_database(
-        "usercred", tables=ALL_TABLES, extensions=("vector",), bind_app_sessions=False
-    ) as db:
+    async with scratch_database("usercred", tables=ALL_TABLES, extensions=("vector",), bind_app_sessions=False) as db:
         yield db.sessions
 
 

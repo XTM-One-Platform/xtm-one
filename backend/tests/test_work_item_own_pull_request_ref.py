@@ -11,7 +11,6 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 import pytest
-
 from app.integrations.pull_request_events import PullRequestEvent
 from app.services import work_item_blocked_refs as refs_mod
 

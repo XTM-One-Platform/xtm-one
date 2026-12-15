@@ -42,17 +42,18 @@ import uuid
 from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime, timedelta
 
-from fastapi import HTTPException
-from sqlalchemy import select
-
 from app.core.config import settings
 from app.core.utils import format_exception_message, safe_uuid
 from app.models.user import User
 from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES
 from app.services.work_item import WorkItemInbox
 from app.services.work_item_blocked_refs import open_refs
-from app.services.work_item_fleet_impact import effective_fleet_impact, impacted_agent_ids
-from app.services.work_item_pull_requests import pull_requests_waiting_for_ci, waiting_for_ci
+from app.services.work_item_fleet_impact import (effective_fleet_impact,
+                                                 impacted_agent_ids)
+from app.services.work_item_pull_requests import (pull_requests_waiting_for_ci,
+                                                  waiting_for_ci)
+from fastapi import HTTPException
+from sqlalchemy import select
 
 logger = logging.getLogger(__name__)
 
@@ -103,9 +104,7 @@ def _origin_run_id(item: dict) -> uuid.UUID | None:
     return run_id
 
 
-async def pickup_inboxes(
-    db, items: Sequence[dict]
-) -> dict[uuid.UUID, list[tuple[WorkItemInbox, bool]]]:
+async def pickup_inboxes(db, items: Sequence[dict]) -> dict[uuid.UUID, list[tuple[WorkItemInbox, bool]]]:
     """For each owned, unfinished, unscheduled item: the inboxes draining its
     owner's queue, each with whether it takes the item.
 
@@ -114,7 +113,8 @@ async def pickup_inboxes(
     present, then one ``accepted_by_inbox`` query per inbox.
     """
     from app.services.flow_triggers import load_flow_work_item_inboxes
-    from app.services.work_item import accepted_by_inbox, load_assignment_inboxes
+    from app.services.work_item import (accepted_by_inbox,
+                                        load_assignment_inboxes)
 
     candidates = [
         item
@@ -135,9 +135,7 @@ async def pickup_inboxes(
     for inbox in inboxes:
         owner = _uuid(inbox.owner_agent_id)
         ids = [
-            item_id
-            for item in candidates
-            if _uuid(item["owner_agent_id"]) == owner and (item_id := _uuid(item["id"]))
+            item_id for item in candidates if _uuid(item["owner_agent_id"]) == owner and (item_id := _uuid(item["id"]))
         ]
         accepted = await accepted_by_inbox(db, inbox, ids)
         for item_id in ids:
@@ -155,9 +153,7 @@ def claim_holder_ended(item: dict) -> bool:
     return isinstance(holder, dict) and holder.get("alive") is False
 
 
-def pickup_state(
-    item: dict, inboxes: Sequence[tuple[WorkItemInbox, bool]], now: datetime
-) -> str:
+def pickup_state(item: dict, inboxes: Sequence[tuple[WorkItemInbox, bool]], now: datetime) -> str:
     """Which of :data:`PICKUP_STATES` *item* is in, given its owner's inboxes."""
     status = item.get("status")
     if item.get("scheduled"):
@@ -287,13 +283,10 @@ class _Lookup:
         self.retention: dict[str, int] | None = None
 
     async def load(self, db, items: Sequence[dict], *, extra_agent_ids: Iterable = ()) -> _Lookup:
-        from app.api.v1.helpers import (
-            assignment_visible_filter,
-            company_wide_visible_filter,
-            get_user_group_ids,
-            run_visible_filter,
-            user_visible_filter,
-        )
+        from app.api.v1.helpers import (assignment_visible_filter,
+                                        company_wide_visible_filter,
+                                        get_user_group_ids, run_visible_filter,
+                                        user_visible_filter)
         from app.models.agent import Agent
         from app.models.assignment import Assignment, AssignmentRun
         from app.models.chat import Conversation
@@ -317,9 +310,7 @@ class _Lookup:
             agent_ids.update(a for a in (_uuid(t) for t in impacted_agent_ids(item)) if a)
         agent_ids.update(a for a in (_uuid(x) for x in extra_agent_ids) if a)
         if agent_ids:
-            rows = await db.execute(
-                select(Agent.id, Agent.name, Agent.icon).where(Agent.id.in_(agent_ids))
-            )
+            rows = await db.execute(select(Agent.id, Agent.name, Agent.icon).where(Agent.id.in_(agent_ids)))
             self.agents = {row[0]: (row[1], row[2]) for row in rows.all()}
             if admin:
                 self.visible_agents = set(self.agents)
@@ -339,9 +330,7 @@ class _Lookup:
 
         workspaces = ids("workspace_id")
         if workspaces:
-            rows = await db.execute(
-                select(Workspace.id, Workspace.name).where(Workspace.id.in_(workspaces))
-            )
+            rows = await db.execute(select(Workspace.id, Workspace.name).where(Workspace.id.in_(workspaces)))
             self.workspaces = {row[0]: row[1] for row in rows.all()}
 
         conversations = ids("conversation_id")
@@ -365,9 +354,7 @@ class _Lookup:
                 self.visible_runs = set(self.runs)
             else:
                 visible = await db.execute(
-                    select(AssignmentRun.id).where(
-                        AssignmentRun.id.in_(runs), run_visible_filter(viewer.id)
-                    )
+                    select(AssignmentRun.id).where(AssignmentRun.id.in_(runs), run_visible_filter(viewer.id))
                 )
                 self.visible_runs = set(visible.scalars().all())
 
@@ -404,13 +391,9 @@ class _Lookup:
                 self.visible_assignments = set(visible.scalars().all())
             if flow_ids:
                 visible_flow = (
-                    user_visible_filter(Flow, viewer.id, group_ids)
-                    if viewer.id
-                    else company_wide_visible_filter(Flow)
+                    user_visible_filter(Flow, viewer.id, group_ids) if viewer.id else company_wide_visible_filter(Flow)
                 )
-                visible = await db.execute(
-                    select(Flow.id).where(Flow.id.in_(flow_ids), visible_flow)
-                )
+                visible = await db.execute(select(Flow.id).where(Flow.id.in_(flow_ids), visible_flow))
                 self.visible_flows = set(visible.scalars().all())
         return self
 
@@ -482,11 +465,7 @@ class _Lookup:
         return {
             "owner_agent": self.agent(item.get("owner_agent_id"), named=True),
             "created_by_agent": self.agent(item.get("created_by_agent_id")),
-            "claimed_by_agent": (
-                None
-                if claim_holder_ended(item)
-                else self.agent(item.get("claimed_by_agent_id"))
-            ),
+            "claimed_by_agent": (None if claim_holder_ended(item) else self.agent(item.get("claimed_by_agent_id"))),
             "person": (
                 {
                     "id": str(person_id),
@@ -592,9 +571,7 @@ class _Lookup:
             "auto_cancel_at": auto_cancel_at,
             "purge_at": purge_at,
             "dispatch_attempts": int((item.get("payload") or {}).get("_dispatch_attempts") or 0),
-            "max_dispatch_attempts": max(
-                int(getattr(settings, "work_item_max_dispatch_attempts", 5) or 0), 1
-            ),
+            "max_dispatch_attempts": max(int(getattr(settings, "work_item_max_dispatch_attempts", 5) or 0), 1),
         }
 
     def _inbox_visible(self, inbox: WorkItemInbox) -> bool:
@@ -628,9 +605,7 @@ async def describe_work_items(items: Sequence[dict], *, viewer: User) -> list[di
     return [{**item, "context": lookup.context(item, now)} for item in items]
 
 
-async def describe_owners(
-    counts: Sequence[tuple[str | None, int]], *, viewer: User
-) -> list[dict]:
+async def describe_owners(counts: Sequence[tuple[str | None, int]], *, viewer: User) -> list[dict]:
     """``work_item.count_work_items_by_owner`` rows, each owner as *viewer* may see it.
 
     The owners *viewer* cannot open are counted together, unnamed: an agent
@@ -639,9 +614,7 @@ async def describe_owners(
     from app.core.database import async_session
 
     async with async_session() as db:
-        lookup = await _Lookup(viewer).load(
-            db, [], extra_agent_ids=[owner for owner, _ in counts if owner]
-        )
+        lookup = await _Lookup(viewer).load(db, [], extra_agent_ids=[owner for owner, _ in counts if owner])
     out: list[dict] = []
     hidden = 0
     for owner, count in counts:
@@ -654,7 +627,5 @@ async def describe_owners(
             continue
         out.append({"agent": ref, "count": count})
     if hidden:
-        out.append(
-            {"agent": {"id": None, "name": None, "icon": None, "accessible": False}, "count": hidden}
-        )
+        out.append({"agent": {"id": None, "name": None, "icon": None, "accessible": False}, "count": hidden})
     return out

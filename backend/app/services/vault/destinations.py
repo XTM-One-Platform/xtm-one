@@ -68,8 +68,8 @@ from types import MappingProxyType
 from typing import Any
 
 import httpx
-
-from app.core.destination_policy import IPAddress, forbidden_address_reason, shorthand_ipv4_address
+from app.core.destination_policy import (IPAddress, forbidden_address_reason,
+                                         shorthand_ipv4_address)
 from app.core.pinned_transport import PinnedTransport
 from app.services.vault.config import VaultProviderConfig
 

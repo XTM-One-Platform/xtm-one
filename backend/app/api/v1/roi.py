@@ -70,11 +70,6 @@ import logging
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import Response
-from pydantic import BaseModel, Field
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import get_current_user, require_admin
 from app.api.v1.platform_settings_helpers import get_platform_settings
 from app.core.config import settings
@@ -82,9 +77,14 @@ from app.core.database import get_db, release_db_connection_before_loop
 from app.core.phase_log import PhaseLog
 from app.core.utils import build_content_disposition
 from app.models.user import User
-from app.services import roi, roi_access, roi_records, roi_report, roi_subjects, roi_suggest
+from app.services import (roi, roi_access, roi_records, roi_report,
+                          roi_subjects, roi_suggest)
 from app.services.audit import log_audit
 from app.services.file_responses import NO_STORE_CACHE_CONTROL
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import Response
+from pydantic import BaseModel, Field
+from sqlalchemy.ext.asyncio import AsyncSession
 
 router = APIRouter()
 logger = logging.getLogger(__name__)

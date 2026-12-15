@@ -15,17 +15,13 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.integrations import reference_state
-from app.integrations.providers.github.reference_state import first_successful_run
+from app.integrations.providers.github.reference_state import \
+    first_successful_run
 from app.services import work_item_blocked_refs as refs_mod
-from app.services.work_item_blocked_refs import (
-    BlockedRefError,
-    blocked_why,
-    normalize_blocked_on_refs,
-    read_kind,
-    workflow_run_note,
-)
+from app.services.work_item_blocked_refs import (BlockedRefError, blocked_why,
+                                                 normalize_blocked_on_refs,
+                                                 read_kind, workflow_run_note)
 
 REPO = "xtm-one-platform/release"
 AFTER = "2026-11-06T00:40:00Z"

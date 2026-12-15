@@ -37,20 +37,17 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import and_, delete, func, or_, select, update
-from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.agent_memory_entry import AgentMemoryEntry
-from app.models.memory_consolidation import (
-    MemoryConsolidation,
-    MemoryConsolidationTombstone,
-    MemoryLaneCheckpoint,
-)
+from app.models.memory_consolidation import (MemoryConsolidation,
+                                             MemoryConsolidationTombstone,
+                                             MemoryLaneCheckpoint)
 from app.models.user import User
 from app.services.audit import log_audit
 from app.services.health.consent import Revocation, register_revocation_handler
 from app.services.memory_holds import HOLDING_OPERATIONS, RETENTION_DAYS
+from sqlalchemy import and_, delete, func, or_, select, update
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -96,19 +93,13 @@ class UndoRefusedError(Exception):
 
 
 def lane_entries(lane: Lane):
-    user = (
-        AgentMemoryEntry.user_id.is_(None)
-        if lane.user_id is None
-        else AgentMemoryEntry.user_id == lane.user_id
-    )
+    user = AgentMemoryEntry.user_id.is_(None) if lane.user_id is None else AgentMemoryEntry.user_id == lane.user_id
     return and_(AgentMemoryEntry.agent_id == lane.agent_id, user)
 
 
 def lane_rows(lane: Lane):
     user = (
-        MemoryConsolidation.user_id.is_(None)
-        if lane.user_id is None
-        else MemoryConsolidation.user_id == lane.user_id
+        MemoryConsolidation.user_id.is_(None) if lane.user_id is None else MemoryConsolidation.user_id == lane.user_id
     )
     return and_(MemoryConsolidation.agent_id == lane.agent_id, user)
 
@@ -212,7 +203,9 @@ async def undo_consolidation(
         if row.operation == "promote":
             promoted = (
                 await db.execute(
-                    select(AgentMemoryEntry.content).where(lane_entries(lane), AgentMemoryEntry.id == row.after_entry_id)
+                    select(AgentMemoryEntry.content).where(
+                        lane_entries(lane), AgentMemoryEntry.id == row.after_entry_id
+                    )
                 )
             ).scalar_one_or_none()
             if promoted is None:
@@ -304,9 +297,7 @@ async def _purge_rows(
     return deleted
 
 
-async def purge_lane_consolidations(
-    db: AsyncSession, *, user_id: uuid.UUID, agent_id: uuid.UUID | None = None
-) -> int:
+async def purge_lane_consolidations(db: AsyncSession, *, user_id: uuid.UUID, agent_id: uuid.UUID | None = None) -> int:
     """At once, retention included: a user's own deletion of their memory
     (all of it, or with one agent) or their opt-out. Returns the held
     entries deleted."""

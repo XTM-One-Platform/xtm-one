@@ -13,12 +13,9 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import app.models  # noqa: F401 - registers every table on Base.metadata
 import httpx
 import pytest
-from fastapi import FastAPI
-from sqlalchemy import select
-
-import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.api.deps import get_current_user
 from app.api.v1 import integrations as integrations_api
 from app.core.database import get_db
@@ -27,6 +24,8 @@ from app.models.integration import Integration
 from app.models.user import User
 from app.services.builtin_tools import build_agent_builder_tool
 from app.tools.base import ToolCall
+from fastapi import FastAPI
+from sqlalchemy import select
 from tests.a2a_chat_gate import stub_chat_gate
 from tests.scratch_database import ALL_TABLES, scratch_database
 

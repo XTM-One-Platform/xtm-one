@@ -66,14 +66,13 @@ def build_phone_tools(
     sent = {"count": 0}
 
     async def _notify_my_phone(title: str, message: str, path: str | None = None, **_kw: object) -> ToolResult:
-        from fastapi import HTTPException
-        from sqlalchemy import select
-
         from app.core.database import async_session
         from app.core.internal_paths import is_internal_path
         from app.core.rate_limit import enforce_rate_limit
         from app.models.mobile_device import MobileDevice
         from app.services.notify import notify_web_user
+        from fastapi import HTTPException
+        from sqlalchemy import select
 
         user_uuid = safe_uuid(user_id)
         if user_uuid is None:
@@ -83,7 +82,9 @@ def build_phone_tools(
         if not title or not message:
             return _error("title and message are both required.")
         if len(title) > MAX_TITLE_CHARS or len(message) > MAX_MESSAGE_CHARS:
-            return _error(f"Keep the title under {MAX_TITLE_CHARS} characters and the message under {MAX_MESSAGE_CHARS}.")
+            return _error(
+                f"Keep the title under {MAX_TITLE_CHARS} characters and the message under {MAX_MESSAGE_CHARS}."
+            )
         if path and not is_internal_path(str(path).strip()):
             return _error(
                 "path must be a page of this platform's web app starting with a single '/' (for example "

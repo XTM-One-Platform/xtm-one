@@ -19,12 +19,11 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.core.lone_surrogates import lone_surrogate_error
+from app.core.utils import text_column_error
 from pydantic import ValidationInfo, field_validator
 from sqlalchemy import JSON, String
 from sqlalchemy.types import TypeDecorator
-
-from app.core.lone_surrogates import lone_surrogate_error
-from app.core.utils import text_column_error
 
 
 def column_length_validator(model: Any, *fields: str, stripped: bool = False) -> Any:

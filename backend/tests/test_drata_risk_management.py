@@ -22,7 +22,6 @@ agent can run the programme end-to-end:
 from __future__ import annotations
 
 import pytest
-
 from app.integrations.providers import drata
 from app.integrations.providers.drata import _common as drata_common
 from app.tools.base import CallableToolExecutor, ToolCall
@@ -45,9 +44,7 @@ def _patch(monkeypatch, payload: dict) -> list[dict]:
     """Patch ``safe_request`` to capture each call and return a fixed payload."""
     calls: list[dict] = []
 
-    async def _fake_safe_request(
-        client, method, url, provider, action, *, expected_statuses=None, **kwargs
-    ):
+    async def _fake_safe_request(client, method, url, provider, action, *, expected_statuses=None, **kwargs):
         calls.append({"method": method, "url": url, "kwargs": kwargs})
         return _Resp(payload), None
 
@@ -387,9 +384,7 @@ async def test_create_risk_register_sends_flat_owner_ids(monkeypatch):
 async def test_delete_risk_register(monkeypatch):
     calls = _patch(monkeypatch, {})
     executor = _build_executor()
-    result = await _call(
-        executor, "delete_drata_risk_register", {"risk_register_id": 4}
-    )
+    result = await _call(executor, "delete_drata_risk_register", {"risk_register_id": 4})
     assert result.is_error is False
     assert calls[0]["method"] == "delete"
     assert calls[0]["url"].endswith("/risk-registers/4")
@@ -500,9 +495,7 @@ async def test_copy_risk_library_by_groups(monkeypatch):
 async def test_copy_risk_library_rejects_unknown_group(monkeypatch):
     calls = _patch(monkeypatch, {})
     executor = _build_executor()
-    result = await _call(
-        executor, "copy_drata_risk_library", {"risk_groups": "NOPE"}
-    )
+    result = await _call(executor, "copy_drata_risk_library", {"risk_groups": "NOPE"})
     assert "invalid risk group" in result.content
     assert not calls  # nothing sent
 
@@ -767,9 +760,7 @@ async def test_vendor_stats_explicit_scopes_and_include_archived(monkeypatch):
 async def test_vendor_stats_rejects_invalid_scope(monkeypatch):
     calls = _patch(monkeypatch, {})
     executor = _build_executor()
-    result = await _call(
-        executor, "get_drata_vendor_stats", {"scopes": "risk, bogus"}
-    )
+    result = await _call(executor, "get_drata_vendor_stats", {"scopes": "risk, bogus"})
     assert "invalid scope" in result.content
     assert not calls  # nothing sent
 
@@ -781,9 +772,7 @@ async def test_vendor_stats_normalizes_scope_case_and_dedupes(monkeypatch):
     ["risk", "hasPii"] instead of hitting an avoidable invalid-scope error."""
     calls = _patch(monkeypatch, {"risk": [], "hasPii": []})
     executor = _build_executor()
-    result = await _call(
-        executor, "get_drata_vendor_stats", {"scopes": "RISK, risk, haspii"}
-    )
+    result = await _call(executor, "get_drata_vendor_stats", {"scopes": "RISK, risk, haspii"})
 
     assert result.is_error is False
     params = calls[0]["kwargs"]["params"]

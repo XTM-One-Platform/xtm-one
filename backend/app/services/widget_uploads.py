@@ -81,17 +81,16 @@ from collections.abc import AsyncIterator, Coroutine, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import and_, delete, func, or_, select, text, update
-
 from app.core.config import settings
 from app.core.utils import format_exception_message, safe_uuid
 from app.services.file_storage import MAX_UPLOAD_SIZE_BYTES, guess_content_type
-from app.services.widget_upload_inspection import OOXML_MAIN_PARTS, needs_inspection
+from app.services.widget_upload_inspection import (OOXML_MAIN_PARTS,
+                                                   needs_inspection)
+from sqlalchemy import and_, delete, func, or_, select, text, update
 
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.models.file_attachment import FileAttachment
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -310,9 +309,7 @@ def check_upload(raw_filename: str | None, data: bytes) -> tuple[str, str]:
     filename = clean_filename(raw_filename)
     ext = _extension(filename)
     if ext not in ACCEPTED_EXTENSIONS:
-        raise UploadRefusedError(
-            415, f"Files of this type cannot be attached here. Accepted: {_accepted_list()}."
-        )
+        raise UploadRefusedError(415, f"Files of this type cannot be attached here. Accepted: {_accepted_list()}.")
     if not data:
         raise UploadRefusedError(400, "The file is empty.")
     if len(data) > MAX_FILE_BYTES:
@@ -338,7 +335,8 @@ async def inspect_upload(filename: str, data: bytes) -> None:
     """
     if not needs_inspection(filename):
         return
-    from app.services.widget_document_reader import DocumentReadError, inspect_file
+    from app.services.widget_document_reader import (DocumentReadError,
+                                                     inspect_file)
 
     try:
         problem = await inspect_file(filename, data)
@@ -360,7 +358,8 @@ async def document_text(data: bytes, filename: str, content_type: str, *, file_i
     raises :class:`UploadRefusedError`.
     """
     from app.llm.file_resolver import upload_header
-    from app.services.widget_document_reader import DocumentReadError, read_document
+    from app.services.widget_document_reader import (DocumentReadError,
+                                                     read_document)
 
     try:
         text, total, stripped_total = await read_document(data, filename, content_type, INLINE_MAX_CHARS)
@@ -465,7 +464,9 @@ async def _screen(
     anchored on the admin the widget acts as), on a session of its own that
     commits the entry whatever happens to the upload next.
     """
-    from app.services.prompt_guards import SURFACE_WIDGET_UPLOAD, guard_chat_message, known_unconnected
+    from app.services.prompt_guards import (SURFACE_WIDGET_UPLOAD,
+                                            guard_chat_message,
+                                            known_unconnected)
 
     if known_unconnected():
         return
@@ -498,9 +499,7 @@ async def _screen(
         raise UploadRefusedError(422, GUARD_REFUSAL_DETAIL)
 
 
-async def _remember_orphan(
-    *, object_name: str, filename: str, content_type: str, size: int, sha256: str
-) -> None:
+async def _remember_orphan(*, object_name: str, filename: str, content_type: str, size: int, sha256: str) -> None:
     """Keep the key of an object whose row was not written and whose deletion failed.
 
     As a row with no conversation, which the retention sweep deletes - object
@@ -694,20 +693,24 @@ async def load_pending_uploads(
     if not wanted:
         return []
     rows = (
-        await db.execute(
-            select(FileAttachment)
-            .join(Conversation, Conversation.id == FileAttachment.conversation_id)
-            .where(
-                FileAttachment.id.in_(wanted),
-                FileAttachment.conversation_id == conversation_id,
-                Conversation.agent_id == agent_id,
-                Conversation.channel == "web_embed",
-                FileAttachment.user_id.is_(None),
-                FileAttachment.source == WIDGET_UPLOAD_SOURCE,
-                FileAttachment.message_id.is_(None),
+        (
+            await db.execute(
+                select(FileAttachment)
+                .join(Conversation, Conversation.id == FileAttachment.conversation_id)
+                .where(
+                    FileAttachment.id.in_(wanted),
+                    FileAttachment.conversation_id == conversation_id,
+                    Conversation.agent_id == agent_id,
+                    Conversation.channel == "web_embed",
+                    FileAttachment.user_id.is_(None),
+                    FileAttachment.source == WIDGET_UPLOAD_SOURCE,
+                    FileAttachment.message_id.is_(None),
+                )
             )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     by_id = {row.id: row for row in rows}
     if len(by_id) != len(wanted):
         raise UploadRefusedError(400, FILE_GONE_DETAIL)
@@ -722,7 +725,8 @@ async def document_texts(rows: Sequence[FileAttachment]) -> dict[str, str]:
     (:func:`upload_slot`), like the upload that stored them. Raises
     :class:`UploadRefusedError` when a file cannot be read.
     """
-    from app.services.file_storage import FileNotFoundInStorageError, file_storage
+    from app.services.file_storage import (FileNotFoundInStorageError,
+                                           file_storage)
 
     documents = [row for row in rows if not is_image(row.content_type)]
     if not documents:
@@ -796,8 +800,7 @@ async def _purge_batch(where: Any, batch: int) -> tuple[int, bool]:
                     await file_storage.delete(object_name)
             except Exception as exc:
                 logger.warning(
-                    "Object store unreachable while deleting expired unsent uploads (%s); "
-                    "%d left for the next sweep",
+                    "Object store unreachable while deleting expired unsent uploads (%s); %d left for the next sweep",
                     type(exc).__name__,
                     len(rows) - len(gone),
                 )
@@ -806,9 +809,7 @@ async def _purge_batch(where: Any, batch: int) -> tuple[int, bool]:
             gone.append(row_id)
         if gone:
             await db.execute(
-                delete(FileAttachment)
-                .where(FileAttachment.id.in_(gone))
-                .execution_options(synchronize_session=False)
+                delete(FileAttachment).where(FileAttachment.id.in_(gone)).execution_options(synchronize_session=False)
             )
         await db.commit()
     return len(gone), answered
@@ -837,9 +838,7 @@ async def purge_expired_uploads(
     return removed
 
 
-async def purge_unsent_files(
-    where: Any, *, batch: int = PURGE_BATCH, max_batches: int = PURGE_MAX_BATCHES
-) -> int:
+async def purge_unsent_files(where: Any, *, batch: int = PURGE_BATCH, max_batches: int = PURGE_MAX_BATCHES) -> int:
     """Delete the files matching *where*, each object before its row; return how many rows were deleted.
 
     *where* names files no message shows (``FileAttachment.message_id IS

@@ -492,10 +492,8 @@ def _classify_context(ctx: FailureContext) -> FailureClassification | None:
     return None
 
 
-def _classify_before_model_call(
-    exc: BaseException, ctx: FailureContext
-) -> FailureClassification | None:
-    """"Nothing was ever called" — decisive, but only over the heuristics.
+def _classify_before_model_call(exc: BaseException, ctx: FailureContext) -> FailureClassification | None:
+    """ "Nothing was ever called" — decisive, but only over the heuristics.
 
     Ranked BELOW the structural exception steps (an exception carrying a real
     status code cannot have been raised before a provider was reached, so those
@@ -509,9 +507,7 @@ def _classify_before_model_call(
     """
     if ctx.llm_resolved is not False:
         return None
-    return _structural(
-        FailureCause.FAILED_BEFORE_MODEL_CALL, _exception_label(exc)
-    )
+    return _structural(FailureCause.FAILED_BEFORE_MODEL_CALL, _exception_label(exc))
 
 
 def _classify_engine(ctx: FailureContext) -> FailureClassification | None:
@@ -589,23 +585,13 @@ def _classify_own_exception(exc: BaseException) -> FailureClassification | None:
     if isinstance(exc, PipelineToolFailedError):
         return _structural(FailureCause.PIPELINE_TOOL_FAILED, exc.error_code)
 
-    if _is_instance_of(
-        "app.integrations.stale_references", "StaleIntegrationReferenceError", exc
-    ):
+    if _is_instance_of("app.integrations.stale_references", "StaleIntegrationReferenceError", exc):
         references = getattr(exc, "references", ()) or ()
-        detail = ", ".join(
-            sorted({f"{ref.provider}:{ref.resource_type}" for ref in references})
-        )
-        return _structural(
-            FailureCause.STALE_INTEGRATION_REFERENCE, detail[:120] or None
-        )
+        detail = ", ".join(sorted({f"{ref.provider}:{ref.resource_type}" for ref in references}))
+        return _structural(FailureCause.STALE_INTEGRATION_REFERENCE, detail[:120] or None)
 
     if _is_instance_of("app.llm.base", "ContextOverflowError", exc):
-        detail = (
-            TOOL_OVERFLOW_DETAIL
-            if getattr(exc, "is_tool_dominated", False)
-            else "context_overflow"
-        )
+        detail = TOOL_OVERFLOW_DETAIL if getattr(exc, "is_tool_dominated", False) else "context_overflow"
         return _structural(FailureCause.CONTEXT_OVERFLOW, detail)
 
     if _is_instance_of("app.services.quota", "QuotaExceededError", exc):
@@ -618,7 +604,8 @@ def _classify_own_exception(exc: BaseException) -> FailureClassification | None:
         return declined
 
     try:
-        from app.llm.router import AllProvidersFailedError, is_request_too_large_error
+        from app.llm.router import (AllProvidersFailedError,
+                                    is_request_too_large_error)
     except Exception:  # pragma: no cover - defensive
         return None
 
@@ -775,9 +762,7 @@ def _classify_by_message(exc: BaseException) -> FailureClassification | None:
         if cause is None and 500 <= status < 600:
             cause = FailureCause.PROVIDER_OVERLOADED
         if cause is not None:
-            return _heuristic(
-                _unless_account_exhausted(cause, exc), f"{_exception_label(exc)} status~{status}"
-            )
+            return _heuristic(_unless_account_exhausted(cause, exc), f"{_exception_label(exc)} status~{status}")
     return None
 
 

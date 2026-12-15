@@ -2,9 +2,8 @@
 """The Cases attention points in the organization profile (#1176 slice 2b)."""
 
 import pytest
-from pydantic import ValidationError
-
 from app.services.organization import profile as oc
+from pydantic import ValidationError
 
 
 def test_the_defaults_are_the_shipped_ranking():

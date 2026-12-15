@@ -45,12 +45,6 @@ import secrets
 from datetime import UTC, datetime
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Request, status
-from pydantic import BaseModel
-from sqlalchemy import cast, func, select
-from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import get_current_user
 from app.api.v1.helpers import get_user_group_ids, get_user_integration
 from app.core.config import settings
@@ -62,9 +56,15 @@ from app.integrations.providers.github import GITHUB_API
 from app.models.assignment import Assignment
 from app.models.user import User
 from app.services.audit import log_audit
-from app.services.integration_credentials import require_oauth_credentials_usable
+from app.services.integration_credentials import \
+    require_oauth_credentials_usable
 from app.services.relays import integration_egress_route
 from app.services.vault import reveal_field, reveal_json_field
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from pydantic import BaseModel
+from sqlalchemy import cast, func, select
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 

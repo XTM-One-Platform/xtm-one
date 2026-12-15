@@ -9,7 +9,8 @@ from __future__ import annotations
 
 from app.agents import builtin_agents as ba
 from app.agents.openaev_detection_desk import RETEST_PREFIX
-from app.agents.retest_end_of_run import RETEST_END_OF_RUN_RULE, SIMULATION_FINISHED_RETEST_SETTLE_RULE
+from app.agents.retest_end_of_run import (
+    RETEST_END_OF_RUN_RULE, SIMULATION_FINISHED_RETEST_SETTLE_RULE)
 
 _RETEST_PREFIXES = ("ctem:f1:retest:", "ctem:f2:retest:", RETEST_PREFIX)
 

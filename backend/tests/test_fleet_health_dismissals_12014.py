@@ -8,7 +8,6 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import fleet_health_dismissals as dismissals
 from app.services import fleet_health_signals as signals
 

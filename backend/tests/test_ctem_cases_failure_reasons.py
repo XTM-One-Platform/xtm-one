@@ -17,7 +17,6 @@ from typing import Any, cast
 import httpx
 import pytest
 import structlog
-
 from app.services import ctem_cases_refresh as refresh
 from app.services import ctem_cases_source as source
 from app.services.ctem_cases_view import ViewerView

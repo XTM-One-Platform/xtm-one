@@ -20,10 +20,11 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
-from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals, organizations
+from app.services import ctem_case_loop
 from app.services import ctem_inventory_staleness as staleness
+from app.services import ctem_scope_gate_store
 from app.services import ctem_signal_sources as sources
+from app.services import ctem_signals, organizations
 from app.services.organization import profile as organization_context
 
 ORG = uuid.uuid4()

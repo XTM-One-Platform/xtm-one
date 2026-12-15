@@ -17,14 +17,13 @@ import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 
-import pytest
-
 import app.services.agent_chat as agent_chat_mod
+import pytest
 from app.llm.base import ChatMessage
 from app.tools.base import ToolDefinition, ToolResult
-
 # Shared with main's own tests, which keep these helpers in test_agent_chat_smoke.py.
-from tests.test_agent_chat_smoke import USER_ID, _agent, _FakeRedis, _pipeline_exec, _traced_agent
+from tests.test_agent_chat_smoke import (USER_ID, _agent, _FakeRedis,
+                                         _pipeline_exec, _traced_agent)
 
 
 class _ExpireFailingRedis(_FakeRedis):
@@ -134,18 +133,12 @@ async def test_skip_llm_eval_mode_populates_pipeline_traces():
             input_schema={"type": "object", "properties": {"response": {"type": "string"}}},
         )
     ]
-    prep_exec = SimpleNamespace(
-        execute_tool=AsyncMock(
-            return_value=ToolResult(tool_call_id="p", content="prepared")
-        )
-    )
-    fin_exec = SimpleNamespace(
-        execute_tool=AsyncMock(
-            return_value=ToolResult(tool_call_id="f", content="finalized")
-        )
-    )
+    prep_exec = SimpleNamespace(execute_tool=AsyncMock(return_value=ToolResult(tool_call_id="p", content="prepared")))
+    fin_exec = SimpleNamespace(execute_tool=AsyncMock(return_value=ToolResult(tool_call_id="f", content="finalized")))
 
-    async def _fake_load(db, ref, user_id, agent, headers, element_scope=None, company_automation=None, for_no_one=False):
+    async def _fake_load(
+        db, ref, user_id, agent, headers, element_scope=None, company_automation=None, for_no_one=False
+    ):
         if ref.get("tool_name") == "prep_tool":
             return prep_defs, prep_exec
         return fin_defs, fin_exec
@@ -153,9 +146,7 @@ async def test_skip_llm_eval_mode_populates_pipeline_traces():
     eval_out: dict = {}
 
     with (
-        patch.object(
-            agent_chat_mod, "_load_pipeline_tool_standalone", new=_fake_load
-        ),
+        patch.object(agent_chat_mod, "_load_pipeline_tool_standalone", new=_fake_load),
         patch(
             "app.core.redis.redis_client",
             new=AsyncMock(return_value=fake_redis),
@@ -641,18 +632,28 @@ async def test_passing_loop_outcome_out_changes_nothing_the_turn_does():
 @pytest.mark.asyncio
 async def test_a_pipeline_agent_hands_back_its_pipeline_tool_calls():
     """The ``skip_llm`` path opens no trace; its ledger is its two pipeline tools."""
-    prep_exec = SimpleNamespace(
-        execute_tool=AsyncMock(return_value=ToolResult(tool_call_id="p", content="prepared"))
-    )
-    fin_exec = SimpleNamespace(
-        execute_tool=AsyncMock(return_value=ToolResult(tool_call_id="f", content="finalized"))
-    )
+    prep_exec = SimpleNamespace(execute_tool=AsyncMock(return_value=ToolResult(tool_call_id="p", content="prepared")))
+    fin_exec = SimpleNamespace(execute_tool=AsyncMock(return_value=ToolResult(tool_call_id="f", content="finalized")))
     defs = {
-        "prep_tool": [ToolDefinition(name="prep_tool", description="", input_schema={"type": "object", "properties": {"input": {"type": "string"}}})],
-        "fin_tool": [ToolDefinition(name="fin_tool", description="", input_schema={"type": "object", "properties": {"response": {"type": "string"}}})],
+        "prep_tool": [
+            ToolDefinition(
+                name="prep_tool",
+                description="",
+                input_schema={"type": "object", "properties": {"input": {"type": "string"}}},
+            )
+        ],
+        "fin_tool": [
+            ToolDefinition(
+                name="fin_tool",
+                description="",
+                input_schema={"type": "object", "properties": {"response": {"type": "string"}}},
+            )
+        ],
     }
 
-    async def _fake_load(db, ref, user_id, agent, headers, element_scope=None, company_automation=None, for_no_one=False):
+    async def _fake_load(
+        db, ref, user_id, agent, headers, element_scope=None, company_automation=None, for_no_one=False
+    ):
         name = ref.get("tool_name")
         return defs[name], prep_exec if name == "prep_tool" else fin_exec
 
@@ -697,7 +698,16 @@ def _helper_publishing(output_tokens: int, *, raises: bool = False, delay: float
     async def _helper(*_args, **kwargs):
         await asyncio.sleep(delay)
         kwargs["loop_outcome_out"]["ledger"] = {
-            "calls": [{"kind": "model", "name": "llm_call", "model": "helper-model", "duration_ms": 3.0, "outcome": "success", "usage": {"input": 10, "output": output_tokens}}],
+            "calls": [
+                {
+                    "kind": "model",
+                    "name": "llm_call",
+                    "model": "helper-model",
+                    "duration_ms": 3.0,
+                    "outcome": "success",
+                    "usage": {"input": 10, "output": output_tokens},
+                }
+            ],
             "spawned_task_ids": [],
         }
         if raises:
@@ -775,7 +785,14 @@ async def test_a_consults_own_steps_stay_out_of_the_agents_timeline():
     async def _loop(**kwargs):
         on_event = kwargs["on_event"]
         await on_event({"status": "thinking", "iteration": 1})
-        await on_event({"status": "tool_start", "tools": ["consult_agent"], "llm_model": "fake-model", "llm_usage": {"input_tokens": 120, "output_tokens": 8}})
+        await on_event(
+            {
+                "status": "tool_start",
+                "tools": ["consult_agent"],
+                "llm_model": "fake-model",
+                "llm_usage": {"input_tokens": 120, "output_tokens": 8},
+            }
+        )
         await on_event(_wrapped({"status": "thinking", "iteration": 1}))
         await on_event(_wrapped({"status": "llm_step", "llm_usage": {"input_tokens": 70, "output_tokens": 5}}))
         await on_event(_wrapped({"status": "tool_start", "tools": ["lookup"]}))
@@ -893,9 +910,18 @@ async def _run_transfer_turn(
             clock.advance(source_seconds)
         trace_ctx["local_spans"].append(_generation_span(30))
         if not mandatory:
-            await on_event({"status": "tool_start", "tools": ["transfer_to_agent"], "llm_model": "fake-model", "llm_usage": {"input_tokens": 90, "output_tokens": 30}})
+            await on_event(
+                {
+                    "status": "tool_start",
+                    "tools": ["transfer_to_agent"],
+                    "llm_model": "fake-model",
+                    "llm_usage": {"input_tokens": 90, "output_tokens": 30},
+                }
+            )
             await kwargs["executor"].execute_tool(
-                ToolCall(id="t1", name="transfer_to_agent", arguments={"agent_id": str(target.id), "reason": "specialist"})
+                ToolCall(
+                    id="t1", name="transfer_to_agent", arguments={"agent_id": str(target.id), "reason": "specialist"}
+                )
             )
             await on_event({"status": "tool_done", "tool": "transfer_to_agent", "success": True})
         return ChatResponse(content="handing over", model="fake-model", stop_reason="end_turn")
@@ -913,7 +939,16 @@ async def _run_transfer_turn(
             else:
                 await asyncio.sleep(target_seconds)
             kwargs["loop_outcome_out"]["ledger"] = {
-                "calls": [{"kind": "model", "name": "llm_call", "model": "fake-model", "duration_ms": 9.0, "outcome": "success", "usage": {"input": 60, "output": 12}}],
+                "calls": [
+                    {
+                        "kind": "model",
+                        "name": "llm_call",
+                        "model": "fake-model",
+                        "duration_ms": 9.0,
+                        "outcome": "success",
+                        "usage": {"input": 60, "output": 12},
+                    }
+                ],
                 "spawned_task_ids": [],
             }
             kwargs["loop_outcome_out"]["degraded"] = list(target_degraded or [])
@@ -971,7 +1006,11 @@ async def test_a_transfer_counts_the_source_and_the_target(mandatory):
 
 
 def _answer_step(output_tokens: int) -> dict:
-    return {"status": "llm_step", "llm_usage": {"input_tokens": 100, "output_tokens": output_tokens}, "llm_raw_response": "working on it"}
+    return {
+        "status": "llm_step",
+        "llm_usage": {"input_tokens": 100, "output_tokens": output_tokens},
+        "llm_raw_response": "working on it",
+    }
 
 
 def _park_start() -> dict:
@@ -1049,7 +1088,14 @@ async def test_an_explicit_wait_call_is_its_own_tool_step_not_a_second_wait(batc
     async def _loop(**kwargs):
         on_event = kwargs["on_event"]
         await on_event({"status": "thinking", "iteration": 1})
-        await on_event({"status": "tool_start", "tools": batch, "llm_model": "fake-model", "llm_usage": {"input_tokens": 90, "output_tokens": 6}})
+        await on_event(
+            {
+                "status": "tool_start",
+                "tools": batch,
+                "llm_model": "fake-model",
+                "llm_usage": {"input_tokens": 90, "output_tokens": 6},
+            }
+        )
         if "lookup" in batch:
             await on_event({"status": "tool_done", "tool": "lookup", "success": True})
         await on_event(_park_start())
@@ -1139,7 +1185,11 @@ def _real_loop(script, *, with_tool: bool = False, steered: bool = False):
     from tests.test_agent_loop_steering import _NoopExecutor, _ScriptedStubLLM
 
     llm = _ScriptedStubLLM(script)
-    tools = [ToolDefinition(name="noop_tool", description="No-op test tool", input_schema={"type": "object", "properties": {}})]
+    tools = [
+        ToolDefinition(
+            name="noop_tool", description="No-op test tool", input_schema={"type": "object", "properties": {}}
+        )
+    ]
     queue: asyncio.Queue[str] = asyncio.Queue()
 
     async def _loop(**kwargs):
@@ -1190,7 +1240,8 @@ def _empty_rescue_script():
 
 def _stall_nudge_script():
     from app.llm.base import ChatResponse
-    from tests.test_agent_loop_steering import _STALLY_TEXT, _tool_call_response
+    from tests.test_agent_loop_steering import (_STALLY_TEXT,
+                                                _tool_call_response)
 
     return [
         _tool_call_response("stub"),
@@ -1206,14 +1257,20 @@ def _truncated_tool_call_script():
     from app.tools.base import ToolCall
 
     return [
-        ChatResponse(content="", model="stub", stop_reason="max_tokens", tool_calls=[ToolCall(id="tc-cut", name="noop_tool", arguments={})]),
+        ChatResponse(
+            content="",
+            model="stub",
+            stop_reason="max_tokens",
+            tool_calls=[ToolCall(id="tc-cut", name="noop_tool", arguments={})],
+        ),
         ChatResponse(content="A concise checkpoint.", model="stub"),
     ]
 
 
 def _resume_promise_script():
     from app.llm.base import ChatResponse
-    from tests.test_agent_loop_steering import _PROMISE_TEXT, _tool_call_response
+    from tests.test_agent_loop_steering import (_PROMISE_TEXT,
+                                                _tool_call_response)
 
     return [
         _tool_call_response("stub"),
@@ -1234,7 +1291,13 @@ def _resume_promise_script():
         (_truncated_tool_call_script, True, False, 2, 0),
         (_resume_promise_script, True, True, 4, 2),
     ],
-    ids=["length-cut-continuation", "empty-response-rescue", "stall-nudge", "truncated-tool-call", "resume-promise-nudge"],
+    ids=[
+        "length-cut-continuation",
+        "empty-response-rescue",
+        "stall-nudge",
+        "truncated-tool-call",
+        "resume-promise-nudge",
+    ],
 )
 async def test_a_re_prompt_that_is_no_timeout_is_not_recorded_as_one(script, with_tool, steered, calls, tool_steps):
     """Only the non-streamed timeout retry sends ``thinking`` again over a call with no ``llm_step``."""
@@ -1366,7 +1429,9 @@ async def test_a_chat_turn_keeps_its_failover_and_its_downgrade():
 # --- An evaluated turn's iteration cap, budget and reuse fingerprint ---------
 
 
-async def _turn_budget(*, evaluation_mode: bool, configured: int | None, replayed: int | None = None) -> tuple[int, int]:
+async def _turn_budget(
+    *, evaluation_mode: bool, configured: int | None, replayed: int | None = None
+) -> tuple[int, int]:
     """The iteration cap and wall-clock budget one turn hands the loop, chat or evaluation."""
     from app.llm.base import ChatResponse
 
@@ -1415,8 +1480,14 @@ async def _turn_budget(*, evaluation_mode: bool, configured: int | None, replaye
     ("configured", "replayed"),
     [(1, None), (3, None), (15, None), (16, None), (100, None), (None, None), (7, 3), (7, 40)],
     ids=[
-        "configured=1", "configured=3", "configured=15", "configured=16", "configured=100", "configured=None",
-        "replayed=3", "replayed=40",
+        "configured=1",
+        "configured=3",
+        "configured=15",
+        "configured=16",
+        "configured=100",
+        "configured=None",
+        "replayed=3",
+        "replayed=40",
     ],
 )
 async def test_an_evaluated_agent_gets_the_iteration_cap_and_budget_chat_gives_it(configured, replayed):
@@ -1444,7 +1515,12 @@ class _NoPlatformSettingDB:
 @pytest.mark.parametrize(
     ("configured", "replayed", "floored"),
     [
-        (3, None, 15), (None, None, None), (40, None, None), (7, 3, 15), (7, 40, None), (7, "not a number", None),
+        (3, None, 15),
+        (None, None, None),
+        (40, None, None),
+        (7, 3, 15),
+        (7, 40, None),
+        (7, "not a number", None),
         # ``isinstance(True, int)`` holds, but ``true`` is no number: the platform default, not 1 floored to 15.
         (7, True, None),
     ],
@@ -1603,7 +1679,13 @@ async def test_a_transferred_answer_follows_the_setting(flag, withheld):
         ({}, True, True),
     ],
     ids=[
-        "evaluated-off", "evaluated-on", "nested-off", "nested-on", "delegated", "chat", "chat-given-off",
+        "evaluated-off",
+        "evaluated-on",
+        "nested-off",
+        "nested-on",
+        "delegated",
+        "chat",
+        "chat-given-off",
         "chat-given-on",
     ],
 )
@@ -2093,7 +2175,12 @@ async def test_a_consult_hands_the_peer_the_evaluations_settings_and_no_answer_c
     """An evaluated consult runs the peer in the chain under the run's settings; in chat the peer's held calls stay its own."""
     held: list = []
     turn = (
-        {"evaluation_mode": True, "eval_result_out": {}, "evaluation_prompt_guards": guards, "evaluation_tool_approval": approval}
+        {
+            "evaluation_mode": True,
+            "eval_result_out": {},
+            "evaluation_prompt_guards": guards,
+            "evaluation_tool_approval": approval,
+        }
         if evaluated
         else {}
     )
@@ -2152,7 +2239,9 @@ class _StreamingModel:
         await asyncio.sleep(0.02)  # the rest of the answer arrives later
         await on_token(text[3:])
 
-    async def chat_stream_with_tools(self, *_args, on_token=None, on_thinking=None, text: str = "the answer", **_kwargs):
+    async def chat_stream_with_tools(
+        self, *_args, on_token=None, on_thinking=None, text: str = "the answer", **_kwargs
+    ):
         from app.llm.base import ChatResponse
 
         if on_thinking is not None:
@@ -2241,6 +2330,7 @@ async def test_a_turn_outside_evaluation_hands_the_loop_its_callers_callback_and
 @pytest.mark.asyncio
 async def test_a_short_answer_starts_at_its_calls_first_token_not_when_it_is_shown():
     """Held back by the loop, a short answer reaches the callback after its call: the start is still its first token."""
+
     async def _loop(**kwargs):
         await kwargs["on_event"]({"status": "thinking", "iteration": 1})
         response = await kwargs["llm"].chat_stream_with_tools(on_token=_raw)
@@ -2360,6 +2450,7 @@ async def test_the_answer_starts_after_the_last_tool_call():
 @pytest.mark.asyncio
 async def test_streaming_leaves_the_final_calls_recorded_duration_whole():
     """The first token does not close the model step: it lasts as long as the call."""
+
     async def _loop(**kwargs):
         on_event = kwargs["on_event"]
         await on_event({"status": "thinking", "iteration": 1})
@@ -2409,6 +2500,7 @@ async def test_a_transferred_answer_has_no_start(mandatory):
 @pytest.mark.asyncio
 async def test_an_answer_from_a_call_the_timer_did_not_see_has_no_start():
     """A budget downgrade swaps the loop's client for one the turn did not wrap: no stale start."""
+
     async def _loop(**kwargs):
         on_event = kwargs["on_event"]
         await on_event({"status": "thinking", "iteration": 1})
@@ -2793,7 +2885,8 @@ async def test_an_answer_given_after_the_budget_stopped_tool_use_is_recorded(sto
     """The budget refused an iteration mid-loop: the forced answer ends on
     ``end_turn``, from partial work, and is recorded all the same."""
     from app.llm.base import ChatResponse
-    from app.tools.run_budget import BudgetDimension, BudgetViolation, RunBudget
+    from app.tools.run_budget import (BudgetDimension, BudgetViolation,
+                                      RunBudget)
 
     budget = RunBudget(max_tool_calls=5)
 
@@ -2857,7 +2950,13 @@ async def test_a_failed_pipeline_step_of_an_llm_agent_is_recorded(stage, loaded)
     agent = _loop_agent()
     setattr(agent, f"{stage}_tool_ref", {"tool_name": "step_tool"})
     failing = _pipeline_exec(ToolResult(tool_call_id="s", content="upstream down", is_error=True))
-    step_defs = [ToolDefinition(name="step_tool", description="", input_schema={"type": "object", "properties": {"input": {"type": "string"}}})]
+    step_defs = [
+        ToolDefinition(
+            name="step_tool",
+            description="",
+            input_schema={"type": "object", "properties": {"input": {"type": "string"}}},
+        )
+    ]
 
     async def _load(*_args, **_kwargs):
         return (step_defs, failing) if loaded else None
@@ -2880,7 +2979,13 @@ async def test_a_failed_pipeline_step_of_an_llm_agent_is_recorded(stage, loaded)
 async def test_a_pipeline_step_a_skip_llm_agent_went_on_without_is_recorded(stage, failure):
     """The fast path answers without the step (the user's text, or PREPARE's
     output unfinalized): scored, but never reused."""
-    step_defs = [ToolDefinition(name="step_tool", description="", input_schema={"type": "object", "properties": {"input": {"type": "string"}}})]
+    step_defs = [
+        ToolDefinition(
+            name="step_tool",
+            description="",
+            input_schema={"type": "object", "properties": {"input": {"type": "string"}}},
+        )
+    ]
     other = _pipeline_exec(ToolResult(tool_call_id="o", content="prepared"))
 
     async def _load(_db, ref, *_args, **_kwargs):
@@ -2919,10 +3024,22 @@ async def test_a_pipeline_step_a_skip_llm_agent_went_on_without_is_recorded(stag
 async def test_a_skip_llm_turn_whose_steps_all_ran_records_no_degraded_state():
     eval_out: dict = {}
     with (
-        patch.object(agent_chat_mod, "_load_pipeline_tool_standalone", new=AsyncMock(return_value=(
-            [ToolDefinition(name="prep_tool", description="", input_schema={"type": "object", "properties": {"input": {"type": "string"}}})],
-            _pipeline_exec(ToolResult(tool_call_id="p", content="prepared")),
-        ))),
+        patch.object(
+            agent_chat_mod,
+            "_load_pipeline_tool_standalone",
+            new=AsyncMock(
+                return_value=(
+                    [
+                        ToolDefinition(
+                            name="prep_tool",
+                            description="",
+                            input_schema={"type": "object", "properties": {"input": {"type": "string"}}},
+                        )
+                    ],
+                    _pipeline_exec(ToolResult(tool_call_id="p", content="prepared")),
+                )
+            ),
+        ),
         patch("app.core.redis.redis_client", new=AsyncMock(return_value=_FakeRedis())),
         patch("app.llm.router.get_llm_for_user", new=AsyncMock()),
     ):

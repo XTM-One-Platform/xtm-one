@@ -12,16 +12,13 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime, timedelta
 
-import pytest
-
 import app.services.work_item as wi_service
+import pytest
 from app.models.work_item import WorkItem
-from tests.test_work_item_workspace_scope_postgres import (
-    _make_agent,
-    _make_user,
-    _pointed_at_db,
-    _temp_database,
-)
+from tests.test_work_item_workspace_scope_postgres import (_make_agent,
+                                                           _make_user,
+                                                           _pointed_at_db,
+                                                           _temp_database)
 
 pytestmark = pytest.mark.integration
 
@@ -139,7 +136,8 @@ async def test_the_deadline_and_the_pickup_time_are_two_fields_each_cleared_by_n
     """``due_at`` is the deadline, ``not_before`` the pickup time (#8753):
     the inbox takes an item whose deadline is ahead at once, waits for a
     future ``not_before``, and an update clears either one with ``""``."""
-    from app.services.company_managed_writes import PLATFORM_WRITER, agent_writer
+    from app.services.company_managed_writes import (PLATFORM_WRITER,
+                                                     agent_writer)
 
     ahead = datetime.now(UTC) + timedelta(days=2)
     async with _temp_database() as sessions:

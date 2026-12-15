@@ -17,7 +17,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.services import ctem_case_audit as audit
 from app.services import ctem_case_gate_records as gate_records

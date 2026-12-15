@@ -14,35 +14,21 @@ import re
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 
 import httpx
-from google import genai
-from google.genai import errors as genai_errors
-from google.genai import types
-
 from app.core.utils import format_exception_message
-from app.llm.base import (
-    IMAGE_UNAVAILABLE_TEXT,
-    TOOL_RESULT_IMAGE_DATA_NOTE,
-    BaseLLMProvider,
-    ChatMessage,
-    ChatResponse,
-    prepare_image_bytes_for_llm_async,
-    reads_reasoning,
-    register_provider_extra_counter,
-    retry_llm_call,
-    tool_results_in_call_order,
-    usage_sink_of,
-)
-from app.llm.file_resolver import (
-    FallbackText,
-    NativeFile,
-    PayloadFilePlan,
-    prepare_tool_result_attachments,
-    resolve_file,
-    resolve_payload_files,
-)
+from app.llm.base import (IMAGE_UNAVAILABLE_TEXT, TOOL_RESULT_IMAGE_DATA_NOTE,
+                          BaseLLMProvider, ChatMessage, ChatResponse,
+                          prepare_image_bytes_for_llm_async, reads_reasoning,
+                          register_provider_extra_counter, retry_llm_call,
+                          tool_results_in_call_order, usage_sink_of)
+from app.llm.file_resolver import (FallbackText, NativeFile, PayloadFilePlan,
+                                   prepare_tool_result_attachments,
+                                   resolve_file, resolve_payload_files)
 from app.llm.images import nearest_aspect_ratio
 from app.llm.model_limits import reported_context_window
 from app.tools.base import ToolCall, ToolDefinition
+from google import genai
+from google.genai import errors as genai_errors
+from google.genai import types
 
 logger = logging.getLogger(__name__)
 
@@ -348,7 +334,9 @@ class GeminiProvider(BaseLLMProvider):
     }
 
     def _build_thinking_config(
-        self, model: str, reasoning_effort: str,
+        self,
+        model: str,
+        reasoning_effort: str,
     ) -> types.ThinkingConfig:
         """Map a platform reasoning_effort onto the model's thinking dialect."""
         if model.startswith("gemini-3"):
@@ -358,7 +346,9 @@ class GeminiProvider(BaseLLMProvider):
         return types.ThinkingConfig(thinking_budget=budget)
 
     def _streaming_thinking_config(
-        self, model: str, kwargs: dict,
+        self,
+        model: str,
+        kwargs: dict,
     ) -> types.ThinkingConfig | None:
         """Thinking config of a streaming call: the reasoning-effort dialect,
         plus thought summaries when an ``on_thinking`` consumer reads them.
@@ -404,12 +394,8 @@ class GeminiProvider(BaseLLMProvider):
             "gemini",
             context_window=self._resolve_context_window(model),
         )
-        system_instruction, contents = await self._build_gemini_contents(
-            messages, file_plan=plan
-        )
-        text_chars, image_count, native_file_bytes = self._measure_gemini_payload(
-            system_instruction, contents
-        )
+        system_instruction, contents = await self._build_gemini_contents(messages, file_plan=plan)
+        text_chars, image_count, native_file_bytes = self._measure_gemini_payload(system_instruction, contents)
         self._check_resolved_overflow(
             text_chars=text_chars,
             image_count=image_count,
@@ -439,11 +425,7 @@ class GeminiProvider(BaseLLMProvider):
 
         for m_idx, msg in enumerate(tool_results_in_call_order(messages)):
             if msg.role == "system":
-                system_instruction = (
-                    (system_instruction + "\n\n" + msg.content)
-                    if system_instruction
-                    else msg.content
-                )
+                system_instruction = (system_instruction + "\n\n" + msg.content) if system_instruction else msg.content
 
             elif msg.role == "user":
                 user_parts: list[types.Part] = [types.Part.from_text(text=msg.content)]
@@ -457,15 +439,10 @@ class GeminiProvider(BaseLLMProvider):
                                 prepared_bytes = await prepare_image_bytes_for_llm_async(
                                     resolved.data,
                                     resolved.content_type,
-                                    source=(
-                                        f"gemini:user_file_image:{f_idx}"
-                                        f"[{file_ref.file_id}]"
-                                    ),
+                                    source=(f"gemini:user_file_image:{f_idx}[{file_ref.file_id}]"),
                                 )
                                 if prepared_bytes is None:
-                                    user_parts.append(
-                                        types.Part.from_text(text=IMAGE_UNAVAILABLE_TEXT)
-                                    )
+                                    user_parts.append(types.Part.from_text(text=IMAGE_UNAVAILABLE_TEXT))
                                     continue
                                 opt_bytes, opt_mime = prepared_bytes
                                 user_parts.append(
@@ -497,10 +474,7 @@ class GeminiProvider(BaseLLMProvider):
                     if msg.tool_calls:
                         tc_lines = []
                         for tc in msg.tool_calls:
-                            tc_lines.append(
-                                f"[Called tool `{tc.name}` with: "
-                                f"{json.dumps(tc.arguments, default=str)}]"
-                            )
+                            tc_lines.append(f"[Called tool `{tc.name}` with: {json.dumps(tc.arguments, default=str)}]")
                         parts.append(types.Part.from_text(text="\n".join(tc_lines)))
                     contents.append(types.Content(role="model", parts=parts))
 
@@ -514,10 +488,7 @@ class GeminiProvider(BaseLLMProvider):
                         source=f"gemini:tool_result:{msg.tool_call_id}",
                     )
                     if extra_texts:
-                        result_text = (
-                            (result_text + "\n\n" if result_text else "")
-                            + "\n\n".join(extra_texts)
-                        )
+                        result_text = (result_text + "\n\n" if result_text else "") + "\n\n".join(extra_texts)
                     for img in images:
                         extra_parts.append(
                             types.Part.from_bytes(
@@ -526,10 +497,7 @@ class GeminiProvider(BaseLLMProvider):
                             )
                         )
                     if images and TOOL_RESULT_IMAGE_DATA_NOTE:
-                        result_text = (
-                            (result_text + "\n\n" if result_text else "")
-                            + TOOL_RESULT_IMAGE_DATA_NOTE
-                        )
+                        result_text = (result_text + "\n\n" if result_text else "") + TOOL_RESULT_IMAGE_DATA_NOTE
                 fn_response = types.Part.from_function_response(
                     name=msg.name or "unknown",
                     response={"result": result_text},
@@ -539,16 +507,11 @@ class GeminiProvider(BaseLLMProvider):
                     contents
                     and contents[-1].role == "user"
                     and contents[-1].parts
-                    and any(
-                        hasattr(p, "function_response") and p.function_response
-                        for p in contents[-1].parts
-                    )
+                    and any(hasattr(p, "function_response") and p.function_response for p in contents[-1].parts)
                 ):
                     contents[-1].parts.extend(turn_parts)
                 else:
-                    contents.append(
-                        types.Content(role="user", parts=turn_parts)
-                    )
+                    contents.append(types.Content(role="user", parts=turn_parts))
 
         return system_instruction, contents
 
@@ -590,9 +553,7 @@ class GeminiProvider(BaseLLMProvider):
     ) -> ChatResponse:
         model = model or self.default_model
 
-        system_instruction, contents = await self._prepare_request(
-            messages, tools, model
-        )
+        system_instruction, contents = await self._prepare_request(messages, tools, model)
 
         # --- build config ---
         config = types.GenerateContentConfig(
@@ -610,9 +571,7 @@ class GeminiProvider(BaseLLMProvider):
         # Structured output: native Gemini JSON schema enforcement
         structured_output_cfg = kwargs.get("structured_output")
         if isinstance(structured_output_cfg, dict):
-            config.response_mime_type = structured_output_cfg.get(
-                "response_mime_type", "application/json"
-            )
+            config.response_mime_type = structured_output_cfg.get("response_mime_type", "application/json")
             if schema := structured_output_cfg.get("response_schema"):
                 config.response_schema = schema
 
@@ -636,11 +595,7 @@ class GeminiProvider(BaseLLMProvider):
         tool_calls: list[ToolCall] = []
         raw_parts: list[types.Part] = []
 
-        if (
-            response.candidates
-            and response.candidates[0].content
-            and response.candidates[0].content.parts
-        ):
+        if response.candidates and response.candidates[0].content and response.candidates[0].content.parts:
             raw_parts = list(response.candidates[0].content.parts)
             for part in raw_parts:
                 if part.text and getattr(part, "thought", False):
@@ -707,9 +662,7 @@ class GeminiProvider(BaseLLMProvider):
         if usage_sink is not None:
             usage_sink.restart()
 
-        system_instruction, contents = await self._prepare_request(
-            messages, tools, model
-        )
+        system_instruction, contents = await self._prepare_request(messages, tools, model)
 
         config = types.GenerateContentConfig(
             temperature=temperature,
@@ -727,9 +680,7 @@ class GeminiProvider(BaseLLMProvider):
         # the non-streaming ``generate_content`` path.
         structured_output_cfg = kwargs.get("structured_output")
         if isinstance(structured_output_cfg, dict):
-            config.response_mime_type = structured_output_cfg.get(
-                "response_mime_type", "application/json"
-            )
+            config.response_mime_type = structured_output_cfg.get("response_mime_type", "application/json")
             if schema := structured_output_cfg.get("response_schema"):
                 config.response_schema = schema
 
@@ -760,7 +711,7 @@ class GeminiProvider(BaseLLMProvider):
                 elif _fr is not None:
                     self.last_stop_reason = "end_turn"
                 if chunk.candidates[0].content:
-                    for part in (chunk.candidates[0].content.parts or []):
+                    for part in chunk.candidates[0].content.parts or []:
                         if getattr(part, "thought", False) and part.text:
                             if on_thinking:
                                 await on_thinking(part.text)
@@ -790,9 +741,7 @@ class GeminiProvider(BaseLLMProvider):
         if usage_sink is not None:
             usage_sink.restart()
 
-        system_instruction, contents = await self._prepare_request(
-            messages, tools, model
-        )
+        system_instruction, contents = await self._prepare_request(messages, tools, model)
 
         # --- build config ---
         config = types.GenerateContentConfig(
@@ -828,7 +777,9 @@ class GeminiProvider(BaseLLMProvider):
                 usage_sink.restart()
 
             stream = await self.client.aio.models.generate_content_stream(
-                model=model, contents=contents, config=config,
+                model=model,
+                contents=contents,
+                config=config,
             )
 
             async for chunk in stream:
@@ -844,7 +795,7 @@ class GeminiProvider(BaseLLMProvider):
                     if _finish_reason_is_max_tokens(_fr):
                         stop_reason = "max_tokens"
                     if chunk.candidates[0].content:
-                        for part in (chunk.candidates[0].content.parts or []):
+                        for part in chunk.candidates[0].content.parts or []:
                             raw_parts.append(part)
                             if getattr(part, "thought", False) and part.text:
                                 thinking_parts.append(part.text)
@@ -983,9 +934,7 @@ class GeminiProvider(BaseLLMProvider):
         """The Gemini chat models: the image, speech and embedding ones are listed by their own capability."""
         from app.llm.router import is_chat_capable_model
 
-        models = [
-            m for m in await self._list_all_model_ids() if m.startswith("gemini-") and is_chat_capable_model(m)
-        ]
+        models = [m for m in await self._list_all_model_ids() if m.startswith("gemini-") and is_chat_capable_model(m)]
         models.sort(reverse=True)
         return models
 
@@ -1236,7 +1185,8 @@ class GeminiProvider(BaseLLMProvider):
             directions.append(f"Do not show: {request.negative_prompt.strip()}.")
         directions.extend(uses)
         blocks: list[dict] = [
-            {"type": "image", "data": base64.b64encode(data).decode("ascii"), "mime_type": mime} for data, mime in images
+            {"type": "image", "data": base64.b64encode(data).decode("ascii"), "mime_type": mime}
+            for data, mime in images
         ]
         blocks.append({"type": "text", "text": "\n".join(directions)})
         return blocks
@@ -1249,14 +1199,9 @@ class GeminiProvider(BaseLLMProvider):
         """
         from urllib.parse import quote
 
-        from app.llm.video import (
-            VideoAPIError,
-            VideoGenerationError,
-            VideoProviderBusyError,
-            VideoResult,
-            await_finished_job,
-            status_error,
-        )
+        from app.llm.video import (VideoAPIError, VideoGenerationError,
+                                   VideoProviderBusyError, VideoResult,
+                                   await_finished_job, status_error)
 
         headers = {"x-goog-api-key": self._api_key}
         if resume_job:
@@ -1286,7 +1231,9 @@ class GeminiProvider(BaseLLMProvider):
             interaction_id = str(response.json().get("id") or "")
             if not interaction_id:
                 raise VideoGenerationError("The video provider started no generation it can be asked about.")
-            notes.append(f"{request.model} has no length setting: {request.duration_seconds} s was asked in its prompt.")
+            notes.append(
+                f"{request.model} has no length setting: {request.duration_seconds} s was asked in its prompt."
+            )
             if on_job is not None:
                 await on_job(interaction_id)
 
@@ -1307,14 +1254,9 @@ class GeminiProvider(BaseLLMProvider):
 
     async def _start_video_operation(self, request, notes: list[str]):
         """The Veo operation of *request*, its settings relaxed in turn while the model refuses one."""
-        from app.llm.video import (
-            VideoGenerationError,
-            VideoProviderBusyError,
-            api_error_message,
-            names_a_field,
-            snap_duration,
-            status_error,
-        )
+        from app.llm.video import (VideoGenerationError,
+                                   VideoProviderBusyError, api_error_message,
+                                   names_a_field, snap_duration, status_error)
 
         seconds = snap_duration(request.duration_seconds, self._VIDEO_DURATIONS, notes)
         image = None
@@ -1328,7 +1270,9 @@ class GeminiProvider(BaseLLMProvider):
             for data, mime in request.reference_images
         ] or None
         if references and seconds != self._REFERENCE_SECONDS:
-            notes.append(f"Veo makes a shot with reference images at {self._REFERENCE_SECONDS} s only: generated at that length.")
+            notes.append(
+                f"Veo makes a shot with reference images at {self._REFERENCE_SECONDS} s only: generated at that length."
+            )
             seconds = self._REFERENCE_SECONDS
         operation = None
         refused: BaseException | None = None
@@ -1396,15 +1340,12 @@ class GeminiProvider(BaseLLMProvider):
         import asyncio
         import time
 
-        from app.llm.provider_errors import rpc_busy_status, status_retry_delay, status_says_quota
-        from app.llm.video import (
-            MAX_WAIT_SECONDS,
-            POLL_SECONDS,
-            TransientFailures,
-            VideoGenerationError,
-            VideoJobState,
-            VideoProviderBusyError,
-        )
+        from app.llm.provider_errors import (rpc_busy_status,
+                                             status_retry_delay,
+                                             status_says_quota)
+        from app.llm.video import (MAX_WAIT_SECONDS, POLL_SECONDS,
+                                   TransientFailures, VideoGenerationError,
+                                   VideoJobState, VideoProviderBusyError)
 
         def code_of(exc: BaseException) -> int | None:
             return getattr(exc, "code", None) if isinstance(exc, genai_errors.APIError) else None
@@ -1469,7 +1410,8 @@ class GeminiProvider(BaseLLMProvider):
         """A made video the operation names without its bytes, read through the Gemini API's Files API."""
         import asyncio
 
-        from app.llm.video import DOWNLOAD_ATTEMPTS, TransientFailures, VideoGenerationError
+        from app.llm.video import (DOWNLOAD_ATTEMPTS, TransientFailures,
+                                   VideoGenerationError)
 
         downloads = TransientFailures(model, budget=0, attempts=DOWNLOAD_ATTEMPTS)
         while True:
@@ -1574,7 +1516,6 @@ class GeminiProvider(BaseLLMProvider):
 
     async def _read_voice_library(self) -> list:
         import httpx
-
         from app.llm.speech import Voice
 
         async with httpx.AsyncClient(timeout=15) as http:
@@ -1610,7 +1551,8 @@ class GeminiProvider(BaseLLMProvider):
         """Speak with a Gemini TTS model: the Interactions API, ``generateContent`` for the preview models."""
         import base64
 
-        from app.llm.speech import SpeechResult, clamp_speed, pcm_to_wav, pick_voice
+        from app.llm.speech import (SpeechResult, clamp_speed, pcm_to_wav,
+                                    pick_voice)
 
         notes: list[str] = []
         wanted = (request.voice or "").strip()
@@ -1633,7 +1575,9 @@ class GeminiProvider(BaseLLMProvider):
                 config=types.GenerateContentConfig(
                     response_modalities=["AUDIO"],
                     speech_config=types.SpeechConfig(
-                        voice_config=types.VoiceConfig(prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=voice))
+                        voice_config=types.VoiceConfig(
+                            prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=voice)
+                        )
                     ),
                 ),
             )
@@ -1698,8 +1642,8 @@ class GeminiProvider(BaseLLMProvider):
         import base64
 
         import httpx
-
-        from app.llm.music import MusicGenerationError, MusicResult, clamp_seconds, length_label, status_error
+        from app.llm.music import (MusicGenerationError, MusicResult,
+                                   clamp_seconds, length_label, status_error)
 
         notes: list[str] = []
         directions = [request.prompt.strip()]
@@ -1708,7 +1652,9 @@ class GeminiProvider(BaseLLMProvider):
             if abs(seconds - self._CLIP_MUSIC_SECONDS) > 1:
                 notes.append(f"{request.model} makes {self._CLIP_MUSIC_SECONDS:.0f}-second clips: the track loops.")
         else:
-            directions.append(f"Length: {length_label(seconds)} ({seconds:.0f} seconds), ending on a clear final chord.")
+            directions.append(
+                f"Length: {length_label(seconds)} ({seconds:.0f} seconds), ending on a clear final chord."
+            )
         if request.instrumental:
             directions.append("Instrumental only, no vocals.")
         if request.negative_prompt:

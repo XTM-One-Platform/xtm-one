@@ -14,7 +14,6 @@ from datetime import timedelta
 from typing import Any
 
 import pytest
-
 from app.models.ctem_case import CtemCaseEvent
 from app.services import ctem_case_loop as loop
 from app.services import ctem_case_write_guard as guard
@@ -119,7 +118,8 @@ def test_an_agent_close_or_a_matching_read_is_not_refused() -> None:
 
 
 def test_the_seeded_case_prompt_re_reads_before_a_state_write_or_a_gate() -> None:
-    from app.agents.builtin_agents import CTEM_F1_CASE_ASSIGNMENT, CTEM_F2_CASE_ASSIGNMENT
+    from app.agents.builtin_agents import (CTEM_F1_CASE_ASSIGNMENT,
+                                           CTEM_F2_CASE_ASSIGNMENT)
 
     for assignment in (CTEM_F1_CASE_ASSIGNMENT, CTEM_F2_CASE_ASSIGNMENT):
         prompt = assignment["prompt"]

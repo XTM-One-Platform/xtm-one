@@ -22,13 +22,9 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+import app.models  # noqa: F401 - registers every table on Base.metadata
 import httpx
 import pytest
-from fastapi import Depends, FastAPI
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
-import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.api import deps
 from app.api.v1 import dashboard_widget_packs
 from app.core.database import get_db
@@ -39,6 +35,9 @@ from app.models.user import User
 from app.services import dashboard_widget_packs as packs
 from app.services.custom_dashboard_spec import validate_spec
 from app.services.dashboard_definition import summary_widgets
+from fastapi import Depends, FastAPI
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 # Every dashboard route is behind DASHBOARD_STUDIO: on for the module.
@@ -109,7 +108,9 @@ def _upload(document: dict, name: str = "pack.json") -> dict:
     return {"files": {"file": (name, json.dumps(document).encode(), "application/json")}}
 
 
-async def test_the_builtins_are_seeded_once_and_follow_what_is_shipped(dashboard_studio_enabled, tmp_path, monkeypatch) -> None:
+async def test_the_builtins_are_seeded_once_and_follow_what_is_shipped(
+    dashboard_studio_enabled, tmp_path, monkeypatch
+) -> None:
     async with _world() as (scratch, _ids), scratch.sessions() as db:
         rows = (await db.execute(select(DashboardWidgetPack))).scalars().all()
         assert sorted(r.name for r in rows) == [
@@ -220,7 +221,10 @@ async def test_a_shared_pack_reaches_its_grantee_only(dashboard_studio_enabled) 
         async with _client(scratch.sessions, ids["owner"]) as client:
             shared = await client.put(
                 f"/api/v1/dashboard-widget-packs/{pack['id']}/sharing",
-                json={"shared_user_ids": [str(ids["other"])], "shared_user_permissions": {str(ids["other"]): "read_only"}},
+                json={
+                    "shared_user_ids": [str(ids["other"])],
+                    "shared_user_permissions": {str(ids["other"]): "read_only"},
+                },
             )
         async with _client(scratch.sessions, ids["other"]) as client:
             after = await client.get(f"/api/v1/dashboard-widget-packs/{pack['id']}")
@@ -235,7 +239,11 @@ async def test_a_shared_pack_reaches_its_grantee_only(dashboard_studio_enabled) 
     ("content", "status", "fragment"),
     [
         (b"not json", 422, "is not valid JSON"),
-        (json.dumps({"format": "xtm-one-widget-pack", "version": 9, "name": "x", "widgets": []}).encode(), 422, "version 9"),
+        (
+            json.dumps({"format": "xtm-one-widget-pack", "version": 9, "name": "x", "widgets": []}).encode(),
+            422,
+            "version 9",
+        ),
         (b"x" * (5 * 1024 * 1024 + 1), 413, "larger than 5 MB"),
     ],
     ids=["garbage", "version", "too-large"],
@@ -274,7 +282,9 @@ async def test_the_agent_lists_and_inserts_a_builtin(dashboard_studio_enabled, m
         listed = await _call("list_widget_packs", {"source": "opencti"})
         async with scratch.sessions() as db:
             builtin = (
-                await db.execute(select(DashboardWidgetPack).where(DashboardWidgetPack.name == "OpenCTI - Global overview"))
+                await db.execute(
+                    select(DashboardWidgetPack).where(DashboardWidgetPack.name == "OpenCTI - Global overview")
+                )
             ).scalar_one()
         inserted = await _call(
             "insert_widgets_from_pack",
@@ -290,7 +300,9 @@ async def test_the_agent_lists_and_inserts_a_builtin(dashboard_studio_enabled, m
     assert {w["integration_id"] for w in platform} == {str(ids["cti"])}
 
 
-async def test_an_inserted_opencti_widget_keeps_its_portable_standard_ids(dashboard_studio_enabled, monkeypatch) -> None:
+async def test_an_inserted_opencti_widget_keeps_its_portable_standard_ids(
+    dashboard_studio_enabled, monkeypatch
+) -> None:
     """Resolved when the widget is read (``dashboard_live.opencti.fetch``), never stored: the dashboard stays
     exportable to another OpenCTI, and inserting asks the platform nothing."""
     from app.services.dashboard_live import _http
@@ -314,7 +326,8 @@ async def test_an_inserted_opencti_widget_keeps_its_portable_standard_ids(dashbo
     async with _world() as (scratch, ids), _client(scratch.sessions, ids["owner"]) as client:
         pack = (await client.post("/api/v1/dashboard-widget-packs/import", **_upload(document))).json()
         inserted = await client.post(
-            f"/api/v1/dashboard-widget-packs/{pack['id']}/insert", json={"dashboard_id": str(ids["dashboard"]), "revision": 1}
+            f"/api/v1/dashboard-widget-packs/{pack['id']}/insert",
+            json={"dashboard_id": str(ids["dashboard"]), "revision": 1},
         )
     assert inserted.status_code == 200, inserted.text
     widget = next(w for w in inserted.json()["dashboard"]["widgets"] if w["id"] == "by-author")
@@ -324,7 +337,9 @@ async def test_an_inserted_opencti_widget_keeps_its_portable_standard_ids(dashbo
 async def test_a_long_duplicated_name_can_be_sent_back_on_update(dashboard_studio_enabled) -> None:
     long_name = "N" * 118
     async with _world() as (scratch, ids), _client(scratch.sessions, ids["owner"]) as client:
-        pack = (await client.post("/api/v1/dashboard-widget-packs/import", **_upload({**_PACK, "name": long_name}))).json()
+        pack = (
+            await client.post("/api/v1/dashboard-widget-packs/import", **_upload({**_PACK, "name": long_name}))
+        ).json()
         copy = (await client.post(f"/api/v1/dashboard-widget-packs/{pack['id']}/duplicate")).json()
         renamed = await client.patch(
             f"/api/v1/dashboard-widget-packs/{copy['id']}", json={"name": copy["name"], "description": "Mine"}
@@ -336,10 +351,28 @@ async def test_a_long_duplicated_name_can_be_sent_back_on_update(dashboard_studi
 def _custom_view() -> dict:
     from app.services.dashboard_interop.opencti import encode_base64_json
 
-    selected = {"filters": {"mode": "and", "filters": [{"key": ["objects"], "values": ["SELF_ID"], "operator": "eq", "mode": "or"}], "filterGroups": []}}
-    widgets = {"w1": {"type": "number", "perspective": "entities", "layout": {"x": 0, "y": 0, "w": 4, "h": 2}, "parameters": {"title": "Reports about it"}, "dataSelection": [selected]}}
+    selected = {
+        "filters": {
+            "mode": "and",
+            "filters": [{"key": ["objects"], "values": ["SELF_ID"], "operator": "eq", "mode": "or"}],
+            "filterGroups": [],
+        }
+    }
+    widgets = {
+        "w1": {
+            "type": "number",
+            "perspective": "entities",
+            "layout": {"x": 0, "y": 0, "w": 4, "h": 2},
+            "parameters": {"title": "Reports about it"},
+            "dataSelection": [selected],
+        }
+    }
     manifest = encode_base64_json({"config": {}, "widgets": widgets})
-    return {"openCTI_version": "7.260706.0", "type": "custom-view", "configuration": {"name": "Country view", "manifest": manifest, "target_entity_type": "Country"}}
+    return {
+        "openCTI_version": "7.260706.0",
+        "type": "custom-view",
+        "configuration": {"name": "Country view", "manifest": manifest, "target_entity_type": "Country"},
+    }
 
 
 async def test_a_custom_view_is_inserted_with_its_entity_input_bound_and_shown_once(dashboard_studio_enabled) -> None:
@@ -350,10 +383,24 @@ async def test_a_custom_view_is_inserted_with_its_entity_input_bound_and_shown_o
         assert imported.status_code == 201, imported.text
         pack = imported.json()
         assert pack["origin"] == "opencti"
-        assert pack["inputs"] == [{"type": "input.entity", "title": "Country", "token": "entity", "options": {"source": "opencti", "entityTypes": ["Country"]}, "dataSources": {}}]
-        first = await client.post(f"/api/v1/dashboard-widget-packs/{pack['id']}/insert", json={"dashboard_id": str(ids["dashboard"]), "revision": 1})
+        assert pack["inputs"] == [
+            {
+                "type": "input.entity",
+                "title": "Country",
+                "token": "entity",
+                "options": {"source": "opencti", "entityTypes": ["Country"]},
+                "dataSources": {},
+            }
+        ]
+        first = await client.post(
+            f"/api/v1/dashboard-widget-packs/{pack['id']}/insert",
+            json={"dashboard_id": str(ids["dashboard"]), "revision": 1},
+        )
         assert first.status_code == 200, first.text
-        second = await client.post(f"/api/v1/dashboard-widget-packs/{pack['id']}/insert", json={"dashboard_id": str(ids["dashboard"]), "revision": 2})
+        second = await client.post(
+            f"/api/v1/dashboard-widget-packs/{pack['id']}/insert",
+            json={"dashboard_id": str(ids["dashboard"]), "revision": 2},
+        )
         assert second.status_code == 200, second.text
         exported = await client.get(f"/api/v1/dashboard-widget-packs/{pack['id']}/export")
         async with scratch.sessions() as db:
@@ -365,11 +412,17 @@ async def test_a_custom_view_is_inserted_with_its_entity_input_bound_and_shown_o
     inputs = definition["inputs"]
     # Inserted twice, one input: the second insertion reads the token the first one's input sets.
     assert list(inputs) == ["input_entity"]
-    assert inputs["input_entity"]["options"] == {"source": "opencti", "integration_id": str(ids["cti"]), "entityTypes": ["Country"]}
+    assert inputs["input_entity"]["options"] == {
+        "source": "opencti",
+        "integration_id": str(ids["cti"]),
+        "entityTypes": ["Country"],
+    }
     assert definition["layout"]["globalInputs"] == ["input_entity"]
     sources = [s for s in definition["dataSources"].values() if s.get("type") == "platform"]
     assert len(sources) == 2
-    assert all(s["options"]["native"]["dataSelection"][0]["filters"]["filters"][0]["values"] == ["$entity$"] for s in sources)
+    assert all(
+        s["options"]["native"]["dataSelection"][0]["filters"]["filters"][0]["values"] == ["$entity$"] for s in sources
+    )
     document = json.loads(exported.content)
     assert document["inputs"] == pack["inputs"]
     assert [i["token"] for i in saved_inputs] == ["entity"]
@@ -387,12 +440,21 @@ async def test_an_entity_input_reads_through_an_integration_its_writer_can_use_o
 
         def with_input(integration_id: object) -> dict:
             options = {"source": "opencti", "integration_id": str(integration_id), "entityTypes": ["Country"]}
-            return {**definition, "inputs": {"country": {"type": "input.entity", "token": "entity", "title": "Country", "options": options}}}
+            return {
+                **definition,
+                "inputs": {
+                    "country": {"type": "input.entity", "token": "entity", "title": "Country", "options": options}
+                },
+            }
 
         # The Lab integration is the owner's: another person cannot point an input at it.
         with pytest.raises(DashboardSpecError, match="integration"):
-            await save_dashboard(db, user_id=ids["other"], spec_payload=with_input(ids["cti"]), dashboard=stored, expected_revision=1)
+            await save_dashboard(
+                db, user_id=ids["other"], spec_payload=with_input(ids["cti"]), dashboard=stored, expected_revision=1
+            )
         await db.rollback()
         stored = await db.get(CustomDashboard, ids["dashboard"])
-        saved = await save_dashboard(db, user_id=ids["owner"], spec_payload=with_input(ids["cti"]), dashboard=stored, expected_revision=1)
+        saved = await save_dashboard(
+            db, user_id=ids["owner"], spec_payload=with_input(ids["cti"]), dashboard=stored, expected_revision=1
+        )
         assert upgrade(saved.spec)["inputs"]["country"]["options"]["integration_id"] == str(ids["cti"])

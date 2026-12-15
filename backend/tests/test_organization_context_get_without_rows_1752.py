@@ -13,7 +13,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.api.v1 import organization_profile as api
 from app.services.organization import profile as oc
 

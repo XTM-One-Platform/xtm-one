@@ -11,7 +11,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services.tracing import usage_breakdown
 
 
@@ -35,11 +34,7 @@ class _Session:
             rows = [(group_id, *self.groups[group_id]) for group_id in asked if group_id in self.groups]
         elif "FROM group_members" in sql:
             self.queries.append(("memberships", list(asked)))
-            rows = [
-                (user_id, group_id)
-                for user_id in asked
-                for group_id in self.memberships.get(user_id, ())
-            ]
+            rows = [(user_id, group_id) for user_id in asked for group_id in self.memberships.get(user_id, ())]
         elif "FROM users" in sql:
             self.queries.append(("accounts", list(asked)))
             rows = [(user_id, *self.accounts[user_id]) for user_id in asked if user_id in self.accounts]

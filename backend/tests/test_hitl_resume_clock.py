@@ -20,9 +20,9 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import hitl_resume_clock as clock
-from app.services.builtin_tools.prompting import TIME_QUOTING_RULE, format_datetime_prompt
+from app.services.builtin_tools.prompting import (TIME_QUOTING_RULE,
+                                                  format_datetime_prompt)
 from app.services.schedule_overlap import wall_time_refusal
 
 T0 = datetime(2026, 11, 24, 4, 0, tzinfo=UTC)
@@ -124,8 +124,7 @@ def test_a_utc_only_clock_is_restamped(frozen_now, now) -> None:
     fresh = clock.restamp_prompt_clock(stale)
     assert "Monday, November 23, 2026" not in fresh
     assert fresh == (
-        f"x\nCurrent date and time (UTC): {now.strftime('%A, %B %d, %Y at %H:%M UTC')}\n"
-        f"{TIME_QUOTING_RULE}\ny"
+        f"x\nCurrent date and time (UTC): {now.strftime('%A, %B %d, %Y at %H:%M UTC')}\n{TIME_QUOTING_RULE}\ny"
     )
 
 

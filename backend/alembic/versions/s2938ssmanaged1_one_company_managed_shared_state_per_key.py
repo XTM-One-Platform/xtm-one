@@ -28,13 +28,9 @@ from datetime import UTC, datetime
 from typing import Any
 
 import sqlalchemy as sa
-
 from alembic import op
-from app.core.migration_ddl import (
-    create_index_in_place,
-    set_lock_timeout,
-    terminate_lock_holders,
-)
+from app.core.migration_ddl import (create_index_in_place, set_lock_timeout,
+                                    terminate_lock_holders)
 
 revision: str = "s2938ssmanaged1"
 down_revision: str | Sequence[str] | None = "e2508bare01"

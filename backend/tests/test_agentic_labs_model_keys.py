@@ -8,18 +8,10 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-
 from app.core.config import settings
 from app.services.sandbox_workspace import labs, model_keys
-from tests.test_agentic_labs import (  # noqa: F401
-    _Kube,
-    _no_sleep,
-    _resolved,
-    _workspace,
-    lab_settings,
-    no_quota,
-    redis,
-)
+from tests.test_agentic_labs import (_Kube, _no_sleep, _resolved,  # noqa: F401
+                                     _workspace, lab_settings, no_quota, redis)
 
 RAW = "fcp-" + "ab" * 24
 

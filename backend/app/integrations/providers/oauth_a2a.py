@@ -30,17 +30,13 @@ from __future__ import annotations
 import logging
 import secrets
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.a2a.client.probe import outbound_probe as _outbound_probe
 from app.a2a.providers import OAUTH_A2A_PROVIDER, agents_binding
-from app.integrations.connectivity import (
-    ProbeContext,
-    ProbeResult,
-    register_connectivity,
-)
+from app.integrations.connectivity import (ProbeContext, ProbeResult,
+                                           register_connectivity)
 from app.models.integration import Integration
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -190,16 +186,10 @@ async def check_connectivity(ctx: ProbeContext) -> ProbeResult:
     if ctx.db is not None and not await is_chat_enabled(ctx.db):
         return ProbeResult.failed(CHAT_UNAVAILABLE_DETAIL)
     if ctx.db is None or ctx.integration is None:
-        return ProbeResult.degraded(
-            "No integration context — cannot check the credential."
-        )
+        return ProbeResult.degraded("No integration context — cannot check the credential.")
 
     client_id = (
-        await ctx.db.execute(
-            select(OAuthClient.client_id).where(
-                OAuthClient.a2a_integration_id == ctx.integration.id
-            )
-        )
+        await ctx.db.execute(select(OAuthClient.client_id).where(OAuthClient.a2a_integration_id == ctx.integration.id))
     ).scalar_one_or_none()
     if client_id is None:
         return ProbeResult.failed(

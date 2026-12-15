@@ -17,15 +17,12 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
-
-from app.services.video_studio import forbidden_content, pace, render, render_checks, timeline, voice
+from app.services.video_studio import (forbidden_content, pace, render,
+                                       render_checks, timeline, voice)
 from app.services.video_studio.canvas_ocr import Word
-from app.services.video_studio.quality import (
-    FORBIDDEN_UNCHECKED,
-    ContentFacts,
-    content_findings,
-    dead_air_unmeasured,
-)
+from app.services.video_studio.quality import (FORBIDDEN_UNCHECKED,
+                                               ContentFacts, content_findings,
+                                               dead_air_unmeasured)
 from app.services.video_studio.spec import authored_spec, parse_video_spec
 
 TAKE = "00000000-0000-0000-0000-000000003391"

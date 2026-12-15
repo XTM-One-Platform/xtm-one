@@ -23,11 +23,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from fastapi import FastAPI, HTTPException
-from fastapi.testclient import TestClient
-from sqlalchemy.sql.dml import Delete
-from sqlalchemy.sql.elements import TextClause
-
 from app.api.deps import get_db
 from app.api.v1 import helpers as helpers_api
 from app.api.v1 import platform as platform_api
@@ -35,19 +30,21 @@ from app.api.v1 import security_audit
 from app.api.v1.platform import PRODUCT_PLATFORM_IDENTIFIERS
 from app.core import rate_limit
 from app.core.config import settings
-from app.core.registration_token import (
-    PUBLISHED_DEFAULT_REFUSED_DETAIL,
-    PUBLISHED_DEFAULT_REGISTRATION_TOKEN,
-    REGISTRATION_DISABLED_DETAIL,
-    REGISTRATION_TOKEN_GENERATE_COMMAND,
-    configured_registration_token,
-    log_registration_token_status,
-    registration_token_matches,
-    registration_token_state,
-)
+from app.core.registration_token import (PUBLISHED_DEFAULT_REFUSED_DETAIL,
+                                         PUBLISHED_DEFAULT_REGISTRATION_TOKEN,
+                                         REGISTRATION_DISABLED_DETAIL,
+                                         REGISTRATION_TOKEN_GENERATE_COMMAND,
+                                         configured_registration_token,
+                                         log_registration_token_status,
+                                         registration_token_matches,
+                                         registration_token_state)
 from app.models.integration import Integration
 from app.models.oauth_client import OAuthClient
 from app.models.platform_registration import PlatformRegistration
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
+from sqlalchemy.sql.dml import Delete
+from sqlalchemy.sql.elements import TextClause
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = BACKEND_ROOT.parent
@@ -606,9 +603,7 @@ def test_an_identifier_unfit_for_a_client_id_is_refused_before_any_write(heartbe
     db = _HeartbeatDB(_registration(), _company_integration())
 
     with caplog.at_level(logging.INFO, logger=platform_api.__name__):
-        response = heartbeat(
-            db, SECRET, platform_identifier="Not A Client Id", sign_in_redirect_uris=[_CALLBACK]
-        )
+        response = heartbeat(db, SECRET, platform_identifier="Not A Client Id", sign_in_redirect_uris=[_CALLBACK])
 
     assert response.status_code == 400
     assert db.added == []
@@ -1198,9 +1193,7 @@ async def test_the_registration_check_reads_a_bounded_amount_in_sql():
     for sql in (count_sql, list_sql):
         assert f"platform_registrations.platform_identifier NOT IN ({products})" in sql
     assert f"LIMIT {security_audit._LISTED_REGISTRATIONS}" in list_sql
-    assert (
-        f"substr(platform_registrations.platform_url, 1, {security_audit._LISTED_URL_CHARS + 1})" in list_sql
-    )
+    assert f"substr(platform_registrations.platform_url, 1, {security_audit._LISTED_URL_CHARS + 1})" in list_sql
     # The URL is read only through that cut.
     assert list_sql.count("platform_registrations.platform_url") == 1
 

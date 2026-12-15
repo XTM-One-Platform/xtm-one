@@ -53,12 +53,10 @@ from typing import Any
 from app.agents.fleet_opt_in import SEEDED_FLEET_OPT_IN
 from app.agents.gate_answered import gate_answered_assignment
 from app.agents.retest_end_of_run import (
-    RETEST_END_OF_RUN_RULE,
-    RETEST_EXCLUDED_STEP_RULE,
-    RETEST_RETIRED_INJECT_RULE,
-    SIMULATION_FINISHED_RETEST_SETTLE_RULE,
-)
-from app.services.builtin_tool_wiring import seed_selection, sub_suite_functions
+    RETEST_END_OF_RUN_RULE, RETEST_EXCLUDED_STEP_RULE,
+    RETEST_RETIRED_INJECT_RULE, SIMULATION_FINISHED_RETEST_SETTLE_RULE)
+from app.services.builtin_tool_wiring import (seed_selection,
+                                              sub_suite_functions)
 from app.services.builtin_tools.inventory_query import INVENTORY_QUERY_TOOLS
 
 ORCHESTRATOR = "openaev-detection-desk-orchestrator"

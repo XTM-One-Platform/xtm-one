@@ -11,21 +11,11 @@ from urllib.parse import unquote, urlparse
 from app.integrations.http import AutoRefreshClient
 from app.tools.base import ToolDefinition
 
-from ._common import (
-    _BASE_URL,
-    _NOTION_RICH_TEXT_LIMIT,
-    _PROVIDER,
-    NotionContext,
-    _extract_notion_user_name,
-    _format_comment_scope_error,
-    _is_unnamed_user,
-    _parse_json_arg,
-    _person_label,
-    _rich_text_to_plain,
-    format_entity_list,
-    logger,
-    user_capability_error,
-)
+from ._common import (_BASE_URL, _NOTION_RICH_TEXT_LIMIT, _PROVIDER,
+                      NotionContext, _extract_notion_user_name,
+                      _format_comment_scope_error, _is_unnamed_user,
+                      _parse_json_arg, _person_label, _rich_text_to_plain,
+                      format_entity_list, logger, user_capability_error)
 
 # Distinct comment authors looked up per call: a comment's ``created_by`` is
 # only ever the author's id, whatever the integration may read.
@@ -142,9 +132,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
     _client = ctx.client
     _throttled_request_with_error_metadata = ctx.request_meta
 
-    async def _resolve_authors(
-        client: AutoRefreshClient, comments: list[dict]
-    ) -> tuple[dict[str, dict], bool]:
+    async def _resolve_authors(client: AutoRefreshClient, comments: list[dict]) -> tuple[dict[str, dict], bool]:
         """The authors Notion names, by id, and whether it refused to name any.
 
         A 403 means the integration lacks the "Read user information"
@@ -179,11 +167,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
         if first[2] == 403:
             return {}, True
         results = [first, *await asyncio.gather(*(lookup(uid) for uid in author_ids[1:]))]
-        resolved = {
-            uid: user
-            for uid, user, _status in results
-            if isinstance(user, dict) and user.get("name")
-        }
+        resolved = {uid: user for uid, user, _status in results if isinstance(user, dict) and user.get("name")}
         return resolved, any(status == 403 for _uid, _user, status in results)
 
     async def list_notion_comments(page_id: str) -> str:
@@ -379,10 +363,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                 f"Error: a comment mentions at most {_MAX_MENTIONS} people ({len(wanted)} given); nothing was posted."
             )
         if not page_id and not discussion_id:
-            return (
-                "Error: provide page_id (new page-level comment) or "
-                "discussion_id (reply to an existing thread)."
-            )
+            return "Error: provide page_id (new page-level comment) or discussion_id (reply to an existing thread)."
         if page_id and discussion_id:
             return (
                 "Error: provide EITHER page_id OR discussion_id, not both "
@@ -424,9 +405,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                     status_code=status_code,
                     error_code=error_code,
                 )
-            target = (
-                f"discussion {discussion_id}" if discussion_id else f"page {page_id}"
-            )
+            target = f"discussion {discussion_id}" if discussion_id else f"page {page_id}"
             if people:
                 names = ", ".join(name for _user_id, name in people.values())
                 return f"Comment added to {target}, mentioning {names}."
@@ -473,8 +452,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                     "page_id": {
                         "type": "string",
                         "description": (
-                            "Notion page ID for a new page-level comment "
-                            "(mutually exclusive with discussion_id)."
+                            "Notion page ID for a new page-level comment (mutually exclusive with discussion_id)."
                         ),
                     },
                     "discussion_id": {

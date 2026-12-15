@@ -10,7 +10,6 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.llm.gemini_provider import _clean_schema_for_gemini, _gemini_tool
 from app.llm.openai_compat import openai_function_tools
 from app.tools.base import ToolDefinition

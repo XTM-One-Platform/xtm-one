@@ -8,19 +8,13 @@ the warnings from firing on every message of a large-persona agent.
 from __future__ import annotations
 
 import pytest
-
 from app.services import prompt_budget
-from app.services.prompt_budget import (
-    LARGE_PROMPT_TOKEN_THRESHOLD,
-    estimate_tokens,
-    fixed_context,
-    format_section_breakdown,
-    reset_warning_state,
-    section_sizes,
-    sent_context,
-    should_log_large_prompt,
-    tool_schema_sizes,
-)
+from app.services.prompt_budget import (LARGE_PROMPT_TOKEN_THRESHOLD,
+                                        estimate_tokens, fixed_context,
+                                        format_section_breakdown,
+                                        reset_warning_state, section_sizes,
+                                        sent_context, should_log_large_prompt,
+                                        tool_schema_sizes)
 
 
 @pytest.fixture(autouse=True)
@@ -78,9 +72,7 @@ class TestFormatSectionBreakdown:
         assert "platform_scaffolding=300" in out
 
     def test_empty_sections_are_skipped(self):
-        out = format_section_breakdown(
-            [("persona", "abc"), ("skills", "")], total_chars=3
-        )
+        out = format_section_breakdown([("persona", "abc"), ("skills", "")], total_chars=3)
         assert "skills" not in out
         assert "persona=3" in out
 

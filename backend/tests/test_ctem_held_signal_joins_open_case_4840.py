@@ -12,10 +12,10 @@ from datetime import timedelta
 from typing import Any
 
 import pytest
-
 from app.agents import builtin_agents as ba
 from app.services import ctem_case_loop as loop
-from tests.test_ctem_case_upgrade_family_3197 import NOW, _db, _opening_on, _Session, _signal  # noqa: F401 (fixture)
+from tests.test_ctem_case_upgrade_family_3197 import (  # noqa: F401 (fixture)
+    NOW, _db, _opening_on, _Session, _signal)
 
 PACKAGE, REPO = "tar", "acme/web"
 

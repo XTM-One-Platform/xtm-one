@@ -15,12 +15,11 @@ import uuid
 from pathlib import Path
 
 import pytest
-from sqlalchemy import func, select
-
 from app.models.file_attachment import FileAttachment
 from app.models.user import User
 from app.models.video_studio import JOB_READY, VideoProject, VideoRender
 from app.services.file_storage import file_storage
+from sqlalchemy import func, select
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

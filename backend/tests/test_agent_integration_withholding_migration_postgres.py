@@ -11,18 +11,19 @@ import uuid
 from pathlib import Path
 
 import pytest
-from sqlalchemy import select, text
-
 from app.models.activity import Activity
 from app.models.agent import Agent
 from app.models.integration import Integration
 from app.models.user import User
 from app.services.notification_feed import present_activity
+from sqlalchemy import select, text
 from tests.scratch_database import scratch_database, with_referenced_tables
 
 pytestmark = pytest.mark.integration
 
-_REVISION = Path(__file__).resolve().parents[1] / "alembic" / "versions" / "u2607lend0001_agent_integration_withholding.py"
+_REVISION = (
+    Path(__file__).resolve().parents[1] / "alembic" / "versions" / "u2607lend0001_agent_integration_withholding.py"
+)
 
 
 def _load_revision():

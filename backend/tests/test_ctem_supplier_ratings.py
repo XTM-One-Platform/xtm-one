@@ -15,17 +15,12 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.config import settings
-from app.services import (
-    ctem_case_loop,
-    ctem_code_findings,
-    ctem_scope_gate_store,
-    ctem_signals,
-    ctem_supplier_ratings,
-)
+from app.services import (ctem_case_loop, ctem_code_findings,
+                          ctem_scope_gate_store)
 from app.services import ctem_signal_sources as sources
+from app.services import ctem_signals, ctem_supplier_ratings
+from sqlalchemy.ext.asyncio import AsyncSession
 
 ORG = uuid.uuid4()
 INTEGRATION = "7b1c2d3e-4f50-4617-8a9b-0c1d2e3f4a5b"

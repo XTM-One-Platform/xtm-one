@@ -36,14 +36,8 @@ from app.integrations.base import BaseIntegration, OAuthDefaults
 from app.integrations.http import parse_compound_token, safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._common import (
-    PROVIDER,
-    build_splunk_headers,
-    content,
-    entries,
-    make_api,
-    splunk_api_base,
-)
+from ._common import (PROVIDER, build_splunk_headers, content, entries,
+                      make_api, splunk_api_base)
 from .kvstore import register as register_kvstore
 from .notable import register as register_notable
 from .search import register as register_search
@@ -124,9 +118,7 @@ class SplunkIntegration(BaseIntegration):
             }
 
 
-def build_tools(
-    token: str, executor: CallableToolExecutor, **_kwargs: Any
-) -> list[ToolDefinition]:
+def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> list[ToolDefinition]:
     """Build Splunk tools from a ``base_url||username||token`` compound token."""
     base_url, username, secret = parse_compound_token(token, 3, greedy_last=True)
     base_url = splunk_api_base(base_url)

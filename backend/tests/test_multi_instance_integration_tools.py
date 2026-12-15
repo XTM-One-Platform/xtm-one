@@ -21,25 +21,17 @@ from __future__ import annotations
 import dataclasses
 import uuid
 
-import pytest
-
 import app.services.integration_tools as integration_tools
+import pytest
 from app.models.integration import Integration
 from app.services.builtin_tools.filtering import (
-    apply_tool_deny_list,
-    filter_integration_tools,
-    instance_base_tool_name,
-    instance_scope_key,
-    is_openaev_write_tool,
-    narrow_orchestrator_arsenal_tools,
-    strip_openaev_write_tools,
-)
-from app.services.integration_tools import (
-    InstanceSlugBudgetError,
-    _instance_tool_slug,
-    _SafeIntegrationExecutor,
-    _suffix_instance_tools,
-)
+    apply_tool_deny_list, filter_integration_tools, instance_base_tool_name,
+    instance_scope_key, is_openaev_write_tool,
+    narrow_orchestrator_arsenal_tools, strip_openaev_write_tools)
+from app.services.integration_tools import (InstanceSlugBudgetError,
+                                            _instance_tool_slug,
+                                            _SafeIntegrationExecutor,
+                                            _suffix_instance_tools)
 from app.tools.base import ToolCall, ToolDefinition
 
 PROVIDER = "fakeprov"
@@ -88,9 +80,7 @@ def test_instance_slug_fallback_when_name_missing():
 
 def test_instance_slug_respects_name_length_budget():
     used: dict[str, set[str]] = {}
-    slug = _instance_tool_slug(
-        PROVIDER, "a very long integration display name", "id-1", used, max_len=10
-    )
+    slug = _instance_tool_slug(PROVIDER, "a very long integration display name", "id-1", used, max_len=10)
     assert len(slug) <= 10
 
 
@@ -241,9 +231,7 @@ async def test_suffixing_drops_definition_without_registered_handler():
         used_slugs={},
     )
     assert [d.name for d in enriched] == ["fake_send_message__account_a"]
-    result = await executor.execute_tool(
-        ToolCall(id="1", name="fake_send_message__account_a")
-    )
+    result = await executor.execute_tool(ToolCall(id="1", name="fake_send_message__account_a"))
     assert result.content == "ok"
 
 
@@ -354,9 +342,7 @@ async def test_two_instances_of_one_provider_build_distinct_tools(monkeypatch):
     assert result_a.content == "sent-with:token-A"
     assert result_b.content == "sent-with:token-B"
 
-    stale = await executor.execute_tool(
-        ToolCall(id="3", name="fake_send_channel_message")
-    )
+    stale = await executor.execute_tool(ToolCall(id="3", name="fake_send_channel_message"))
     assert stale.is_error is True
 
 
@@ -393,9 +379,7 @@ async def test_single_instance_keeps_base_names(monkeypatch):
     )
 
     assert [d.name for d in defs] == ["fake_send_channel_message"]
-    result = await executor.execute_tool(
-        ToolCall(id="1", name="fake_send_channel_message")
-    )
+    result = await executor.execute_tool(ToolCall(id="1", name="fake_send_channel_message"))
     assert result.content == "sent-with:token-only"
 
 
@@ -437,9 +421,7 @@ async def test_stale_binding_does_not_force_multi_instance_naming(monkeypatch):
     )
 
     assert [d.name for d in defs] == ["fake_send_channel_message"]
-    result = await executor.execute_tool(
-        ToolCall(id="1", name="fake_send_channel_message")
-    )
+    result = await executor.execute_tool(ToolCall(id="1", name="fake_send_channel_message"))
     assert result.content == "sent-with:token-only"
 
 
@@ -612,15 +594,11 @@ def test_strip_openaev_write_tools_strips_suffixed_run_scoped_writes():
     assert "search_openaev_assets__acme" in names
     # The suffixed arsenal tool is NARROWED (kept, destructive actions
     # dropped), exactly like its base-name form.
-    arsenal = next(
-        d for d in kept if d.name == "manage_openaev_threat_arsenal__acme"
-    )
+    arsenal = next(d for d in kept if d.name == "manage_openaev_threat_arsenal__acme")
     assert "bulk_delete" not in arsenal.input_schema["properties"]["action"]["enum"]
 
 
 def test_narrow_orchestrator_arsenal_tools_rewrites_suffixed_variant():
-    (narrowed,) = narrow_orchestrator_arsenal_tools(
-        [_arsenal_def("manage_openaev_threat_arsenal__acme")]
-    )
+    (narrowed,) = narrow_orchestrator_arsenal_tools([_arsenal_def("manage_openaev_threat_arsenal__acme")])
     assert "bulk_delete" not in narrowed.input_schema["properties"]["action"]["enum"]
     assert "create" in narrowed.input_schema["properties"]["action"]["enum"]

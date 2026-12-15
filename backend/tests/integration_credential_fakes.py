@@ -13,10 +13,9 @@ import re
 import uuid
 from typing import Any
 
+from app.models.integration import Integration
 from sqlalchemy import types as sqltypes
 from sqlalchemy.sql import elements, functions, operators, selectable, visitors
-
-from app.models.integration import Integration
 
 OWNER_ID = uuid.uuid4()
 COLLEAGUE_ID = uuid.uuid4()
@@ -74,9 +73,7 @@ def _exists(clause: selectable.Exists, row: Any, rows_by_model: dict[type, list[
         inner = inner.element
     where = inner.whereclause
     tables = {
-        col.table
-        for col in visitors.iterate(where)
-        if isinstance(col, elements.ColumnClause) and col.table is not None
+        col.table for col in visitors.iterate(where) if isinstance(col, elements.ColumnClause) and col.table is not None
     }
     outer_table = _table_of(row, rows_by_model)
     for model, candidates in rows_by_model.items():
@@ -118,9 +115,7 @@ def _operand(expr: Any, row: Any, rows_by_model: dict[type, list[Any]] | None = 
     return evaluate(expr, row, rows_by_model)
 
 
-def evaluate(
-    clause: Any, row: Any, rows_by_model: dict[type, list[Any]] | None = None
-) -> bool | None:
+def evaluate(clause: Any, row: Any, rows_by_model: dict[type, list[Any]] | None = None) -> bool | None:
     """SQL three-valued result of *clause* for *row*; ``None`` is NULL.
 
     *rows_by_model* answers a correlated ``EXISTS`` (the owner-deactivation

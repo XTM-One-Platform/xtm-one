@@ -12,7 +12,6 @@ unattended read.
 from __future__ import annotations
 
 import pytest
-
 from app.services.tool_classification import infer_tool_type
 
 #: The plan builder tools: every one changes the workspace.

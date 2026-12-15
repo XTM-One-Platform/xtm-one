@@ -11,10 +11,9 @@ import uuid
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
-from sqlalchemy.dialects import postgresql
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.services import roi_chat_records as rec
+from sqlalchemy.dialects import postgresql
 
 
 class _Session:

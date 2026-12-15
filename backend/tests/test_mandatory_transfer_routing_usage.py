@@ -17,7 +17,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.llm.base import ChatResponse
 from app.services import langfuse_tracing as lft
 from app.tools.agent_loop import add_call_usage

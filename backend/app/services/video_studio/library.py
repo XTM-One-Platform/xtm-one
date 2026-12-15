@@ -49,13 +49,14 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Literal
 
+from app.models.user import User
+from app.models.video_studio import (JOB_CANCELLED, JOB_FAILED, VideoClip,
+                                     VideoProject, VideoTake)
+from app.services.library_filters import (LibraryVisibility, library_filters,
+                                          search_words)
+from app.services.video_studio import retention
 from sqlalchemy import func, literal, or_, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.user import User
-from app.models.video_studio import JOB_CANCELLED, JOB_FAILED, VideoClip, VideoProject, VideoTake
-from app.services.library_filters import LibraryVisibility, library_filters, search_words
-from app.services.video_studio import retention
 
 VideoVisibility = LibraryVisibility
 AssetKind = Literal["all", "take", "clip"]
@@ -291,10 +292,14 @@ async def delete_assets(
                 named = AssetFilters(ids=ids[start : start + DELETE_BATCH])
                 used = replace(named, usage="used")
                 done.kept += (
-                    await db.execute(select(func.count()).select_from(model).where(*_asset_filters(model, label, user, used)))
+                    await db.execute(
+                        select(func.count()).select_from(model).where(*_asset_filters(model, label, user, used))
+                    )
                 ).scalar_one()
                 unused = replace(named, usage="unused")
-                rows = (await db.execute(select(model).where(*_asset_filters(model, label, user, unused)))).scalars().all()
+                rows = (
+                    (await db.execute(select(model).where(*_asset_filters(model, label, user, unused)))).scalars().all()
+                )
                 held = [row for row in rows if label == "take" and str(row.id) in repairing]
                 done.kept += len(held)
                 rows = [row for row in rows if row not in held]

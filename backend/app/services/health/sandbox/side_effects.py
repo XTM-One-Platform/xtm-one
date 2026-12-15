@@ -37,10 +37,9 @@ import uuid
 from collections.abc import Collection
 from typing import Any, Literal
 
+from app.services.tool_classification import infer_tool_type
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.services.tool_classification import infer_tool_type
 
 CallEffect = Literal["read", "write"]
 NodeEffect = Literal["none", "nested", "read", "write"]
@@ -80,9 +79,7 @@ async def company_mcp_server_ids() -> frozenset[str]:
         return frozenset(str(server_id) for (server_id,) in rows.all())
 
 
-def tool_call_effect(
-    name: str, *, base_name: str | None = None, vouched: bool, read_only: bool = False
-) -> CallEffect:
+def tool_call_effect(name: str, *, base_name: str | None = None, vouched: bool, read_only: bool = False) -> CallEffect:
     """``read`` or ``write`` for a tool call, as the shared classifier reads it.
 
     *base_name* is the definition's ``base_name`` (the name the tool was built
@@ -144,12 +141,9 @@ def node_effect(
     tool at run time, so the effect is unknown, hence a write. *vouched*: the
     node's tool may be classified by its name (:func:`node_tool_vouched`).
     """
-    from app.services.flow_catalog import (
-        NODE_KINDS_BY_ID,
-        SIDE_EFFECT_NESTED,
-        SIDE_EFFECT_NONE,
-        SIDE_EFFECT_TOOL,
-    )
+    from app.services.flow_catalog import (NODE_KINDS_BY_ID,
+                                           SIDE_EFFECT_NESTED,
+                                           SIDE_EFFECT_NONE, SIDE_EFFECT_TOOL)
 
     spec = NODE_KINDS_BY_ID.get(kind)
     declared = spec.side_effect if spec is not None else None

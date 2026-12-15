@@ -17,30 +17,15 @@ import base64
 from typing import Any
 
 import pytest
-
-from app.integrations.providers.gti import (
-    GTI_API,
-    GTI_ASM_API,
-    GTI_DTM_API,
-    asm,
-    build_gti_headers,
-    build_tools,
-    dtm,
-    enrichment,
-    ioc_stream,
-    threat_lists,
-    threat_profiles,
-    threats,
-)
-from app.integrations.providers.gti._common import (
-    classify_ioc,
-    format_gti_assessment,
-    gui_link,
-    next_page_token,
-    trunc,
-    ts,
-    url_identifier,
-)
+from app.integrations.providers.gti import (GTI_API, GTI_ASM_API, GTI_DTM_API,
+                                            asm, build_gti_headers,
+                                            build_tools, dtm, enrichment,
+                                            ioc_stream, threat_lists,
+                                            threat_profiles, threats)
+from app.integrations.providers.gti._common import (classify_ioc,
+                                                    format_gti_assessment,
+                                                    gui_link, next_page_token,
+                                                    trunc, ts, url_identifier)
 from app.tools.base import CallableToolExecutor, ToolCall
 
 _TOKEN = "gti-key-123"
@@ -79,9 +64,7 @@ class _Recorder:
         self._router = router
         self.calls: list[dict[str, Any]] = []
 
-    async def __call__(
-        self, _client, method, url, _provider, action, *, expected_statuses=None, **kwargs
-    ):
+    async def __call__(self, _client, method, url, _provider, action, *, expected_statuses=None, **kwargs):
         self.calls.append(
             {
                 "method": method,
@@ -265,17 +248,13 @@ def test_url_identifier_forms():
 def test_next_page_token_parses_dtm_link_header():
     resp = _StubResponse(
         {},
-        headers={
-            "link": '<https://www.virustotal.com/api/v3/dtm/alerts?page=tok123&size=10>; rel="next"'
-        },
+        headers={"link": '<https://www.virustotal.com/api/v3/dtm/alerts?page=tok123&size=10>; rel="next"'},
     )
     assert next_page_token(resp) == "tok123"
     assert next_page_token(_StubResponse({})) is None
     assert next_page_token(None) is None
     # rel="prev" only -> no next page.
-    resp_prev = _StubResponse(
-        {}, headers={"link": '<https://x.example/a?page=zz>; rel="prev"'}
-    )
+    resp_prev = _StubResponse({}, headers={"link": '<https://x.example/a?page=zz>; rel="prev"'})
     assert next_page_token(resp_prev) is None
 
 
@@ -309,9 +288,7 @@ async def test_file_assessment_formats_gti_verdict(monkeypatch):
                         "harmless": 0,
                         "undetected": 23,
                     },
-                    "popular_threat_classification": {
-                        "suggested_threat_label": "trojan.emotet/krypt"
-                    },
+                    "popular_threat_classification": {"suggested_threat_label": "trojan.emotet/krypt"},
                 },
                 "relationships": {
                     "malware_families": {
@@ -328,9 +305,7 @@ async def test_file_assessment_formats_gti_verdict(monkeypatch):
         }
 
     executor, recorder = _build(monkeypatch, router)
-    result = await executor.execute_tool(
-        ToolCall(id="f1", name="get_gti_file_assessment", arguments={"hash": sha256})
-    )
+    result = await executor.execute_tool(ToolCall(id="f1", name="get_gti_file_assessment", arguments={"hash": sha256}))
     assert not result.is_error
     assert "verdict malicious" in result.content
     assert "threat score 92/100" in result.content
@@ -383,15 +358,9 @@ async def test_action_strings_sanitize_user_input(monkeypatch):
     action strings (which surface in logs and error messages)."""
     executor, recorder = _build(monkeypatch, lambda m, u: {"data": {}})
     hostile = "abc\r\nInjected-Log-Line: pwned\x1b[2Jcleared"
-    await executor.execute_tool(
-        ToolCall(id="lg1", name="get_gti_file_assessment", arguments={"hash": hostile})
-    )
-    await executor.execute_tool(
-        ToolCall(id="lg2", name="get_gti_domain_assessment", arguments={"domain": hostile})
-    )
-    await executor.execute_tool(
-        ToolCall(id="lg3", name="get_gti_threat", arguments={"threat_id": hostile})
-    )
+    await executor.execute_tool(ToolCall(id="lg1", name="get_gti_file_assessment", arguments={"hash": hostile}))
+    await executor.execute_tool(ToolCall(id="lg2", name="get_gti_domain_assessment", arguments={"domain": hostile}))
+    await executor.execute_tool(ToolCall(id="lg3", name="get_gti_threat", arguments={"threat_id": hostile}))
     for call in recorder.calls:
         assert "\n" not in call["action"]
         assert "\r" not in call["action"]
@@ -470,9 +439,7 @@ async def test_ioc_summaries_builds_descriptors(monkeypatch):
 async def test_ioc_summaries_rejects_oversized_batch(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: {})
     too_many = ", ".join(f"host{i}.example" for i in range(101))
-    result = await executor.execute_tool(
-        ToolCall(id="b2", name="get_gti_ioc_summaries", arguments={"iocs": too_many})
-    )
+    result = await executor.execute_tool(ToolCall(id="b2", name="get_gti_ioc_summaries", arguments={"iocs": too_many}))
     assert "too many" in result.content.lower()
     assert recorder.calls == []
 
@@ -483,7 +450,7 @@ async def test_analyse_code_round_trips_base64(monkeypatch):
     encoded_analysis = base64.b64encode(analysis.encode("utf-8")).decode("ascii")
 
     executor, recorder = _build(monkeypatch, lambda m, u: {"data": encoded_analysis})
-    code = "RegSetValueExA(hKey, \"MalwareEntry\", ...)"
+    code = 'RegSetValueExA(hKey, "MalwareEntry", ...)'
     result = await executor.execute_tool(
         ToolCall(
             id="ci1",
@@ -772,9 +739,7 @@ async def test_list_threat_lists(monkeypatch):
         }
 
     executor, recorder = _build(monkeypatch, router)
-    result = await executor.execute_tool(
-        ToolCall(id="l1", name="list_gti_threat_lists", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="l1", name="list_gti_threat_lists", arguments={}))
     assert not result.is_error
     assert "ransomware" in result.content
     assert recorder.calls[0]["url"] == f"{GTI_API}/threat_lists"
@@ -967,9 +932,7 @@ async def test_list_threat_profiles_shows_role(monkeypatch):
         }
 
     executor, recorder = _build(monkeypatch, router)
-    result = await executor.execute_tool(
-        ToolCall(id="tp1", name="list_gti_threat_profiles", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="tp1", name="list_gti_threat_profiles", arguments={}))
     assert not result.is_error
     assert "EU Fin threats" in result.content
     assert "owner" in result.content
@@ -1051,9 +1014,7 @@ async def test_profile_recommendations_label_sources(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_manage_profile_create_builds_body(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: {"data": {"id": "tp-9", "type": "threat_profile"}}
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: {"data": {"id": "tp-9", "type": "threat_profile"}})
     result = await executor.execute_tool(
         ToolCall(
             id="tp4",
@@ -1062,8 +1023,7 @@ async def test_manage_profile_create_builds_body(monkeypatch):
                 "action": "create",
                 "name": "FR Gov threats",
                 "interests": (
-                    '{"INTEREST_TYPE_TARGETED_REGION": ["FR"], '
-                    '"INTEREST_TYPE_TARGETED_INDUSTRY": ["Government"]}'
+                    '{"INTEREST_TYPE_TARGETED_REGION": ["FR"], "INTEREST_TYPE_TARGETED_INDUSTRY": ["Government"]}'
                 ),
             },
         )
@@ -1206,9 +1166,7 @@ async def test_dtm_alerts_filters_and_repeatable_params(monkeypatch):
 @pytest.mark.asyncio
 async def test_dtm_alerts_rejects_bad_status(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: {})
-    result = await executor.execute_tool(
-        ToolCall(id="d2", name="list_gti_dtm_alerts", arguments={"status": "snoozed"})
-    )
+    result = await executor.execute_tool(ToolCall(id="d2", name="list_gti_dtm_alerts", arguments={"status": "snoozed"}))
     assert "status must be from" in result.content.lower()
     assert recorder.calls == []
 
@@ -1320,9 +1278,7 @@ async def test_get_dtm_alert_requests_doc_refs(monkeypatch):
         }
 
     executor, recorder = _build(monkeypatch, router)
-    result = await executor.execute_tool(
-        ToolCall(id="d11", name="get_gti_dtm_alert", arguments={"alert_id": "al-1"})
-    )
+    result = await executor.execute_tool(ToolCall(id="d11", name="get_gti_dtm_alert", arguments={"alert_id": "al-1"}))
     assert not result.is_error
     assert "user:pass dump" in result.content
     call = recorder.calls[0]
@@ -1402,9 +1358,7 @@ async def test_asm_projects_lists_ids(monkeypatch):
         }
 
     executor, recorder = _build(monkeypatch, router)
-    result = await executor.execute_tool(
-        ToolCall(id="a1", name="list_gti_asm_projects", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="a1", name="list_gti_asm_projects", arguments={}))
     assert not result.is_error
     assert "Acme Attack Surface" in result.content
     assert "6797" in result.content
@@ -1482,12 +1436,8 @@ async def test_asm_scoped_tools_require_project_id(monkeypatch):
     # instead of sending an unscoped request.
     executor, recorder = _build(monkeypatch, lambda m, u: {})
     for call in (
-        ToolCall(
-            id="p1", name="search_gti_asm_entities", arguments={"search_string": "x"}
-        ),
-        ToolCall(
-            id="p2", name="get_gti_asm_entity", arguments={"entity_uid": "ent-1"}
-        ),
+        ToolCall(id="p1", name="search_gti_asm_entities", arguments={"search_string": "x"}),
+        ToolCall(id="p2", name="get_gti_asm_entity", arguments={"entity_uid": "ent-1"}),
         ToolCall(
             id="p3",
             name="set_gti_asm_issue_status",

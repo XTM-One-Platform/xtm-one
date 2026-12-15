@@ -23,13 +23,12 @@ import uuid
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
-import pytest
-from fastapi import HTTPException
-from sqlalchemy.dialects import postgresql
-
 import app.models  # noqa: F401 - every table on Base.metadata, for the inventory tripwires
+import pytest
 from app.api import deps
 from app.api.v1 import datasets as datasets_api
+from fastapi import HTTPException
+from sqlalchemy.dialects import postgresql
 
 
 @pytest.fixture(autouse=True)
@@ -98,7 +97,12 @@ def _admin():
 
 def _dataset():
     return SimpleNamespace(
-        id=uuid.uuid4(), name="Bench", is_company_managed=False, is_read_only=False, user_id=uuid.uuid4(), content_hash="h"
+        id=uuid.uuid4(),
+        name="Bench",
+        is_company_managed=False,
+        is_read_only=False,
+        user_id=uuid.uuid4(),
+        content_hash="h",
     )
 
 
@@ -339,7 +343,9 @@ def test_every_foreign_key_to_file_attachments_is_checked():
 
 def test_the_text_holders_cover_every_column_that_names_files_by_id():
     from app.models.orchestration import TERMINAL_EXECUTION_STATES
-    from app.services.assignment_engine import ACTIVE_RUN_STATUSES, QUEUED_RUN_STATUS, TERMINAL_RUN_STATUSES
+    from app.services.assignment_engine import (ACTIVE_RUN_STATUSES,
+                                                QUEUED_RUN_STATUS,
+                                                TERMINAL_RUN_STATUSES)
 
     holders = {}
     for text, criteria in datasets_api._file_id_text_holders():

@@ -11,9 +11,8 @@ import asyncio
 from typing import Any
 from unittest.mock import AsyncMock
 
-import pytest
-
 import app.services.coordination_retention as cr
+import pytest
 from app.core.config import Settings
 from app.services import ctem_signal_purge as purge
 from app.services import ctem_signal_retention as retention

@@ -23,10 +23,10 @@ What is proven here, on frames made the way the screencast makes them (JPEG at i
 from __future__ import annotations
 
 import numpy as np
-from PIL import Image
-
 from app.services.video_studio import scroll_pacing
-from tests.test_video_studio_canvas_zoom_6430 import BOX, END, START, TOOLBAR, _take, _view, _world
+from PIL import Image
+from tests.test_video_studio_canvas_zoom_6430 import (BOX, END, START, TOOLBAR,
+                                                      _take, _view, _world)
 
 RATIO = 2
 VIEW = (800, 450)
@@ -97,7 +97,14 @@ def _list_take(tmp_path, page: np.ndarray) -> tuple[list[tuple[float, str]], lis
     while s <= LOG_TO + 1e-9:
         samples.append([round(s, 4), _offset(s), 0, []])
         s += 1 / scroll_pacing.SCROLL_SAMPLE_HZ
-    event = {"step": 0, "action": "scroll", "ok": True, "t0": S_START, "t1": S_END, "scrolls": [{"t": [LOG_FROM, LOG_TO], "samples": samples}]}
+    event = {
+        "step": 0,
+        "action": "scroll",
+        "ok": True,
+        "t0": S_START,
+        "t1": S_END,
+        "scrolls": [{"t": [LOG_FROM, LOG_TO], "samples": samples}],
+    }
     return frames, [event]
 
 
@@ -110,7 +117,9 @@ def test_a_sticky_sub_header_is_held_as_painted_and_never_translated_with_the_co
     bar = TOP_BAR_CSS * RATIO
     sub = SUB_CSS * RATIO
     # The take says the band it held: the sub-header, pinned under the top bar.
-    assert any(abs(top - TOP_BAR_CSS) <= 2 and abs(height - SUB_CSS) <= 4 for top, height in scroll["pinned"]), scroll["pinned"]
+    assert any(abs(top - TOP_BAR_CSS) <= 2 and abs(height - SUB_CSS) <= 4 for top, height in scroll["pinned"]), scroll[
+        "pinned"
+    ]
     band = _sub_header().astype(np.int16)
     during = [(t, name) for t, name in paced.frames if S_START <= t < S_END]
     assert len(during) == 60
@@ -119,13 +128,19 @@ def test_a_sticky_sub_header_is_held_as_painted_and_never_translated_with_the_co
         shown = _decoded(tmp_path / name)
         offset = _offset(t)
         # The fixed top bar stands still on every frame.
-        assert np.abs(shown[:bar] - _view_list(page, offset).astype(np.int16)[:bar]).mean() < 3.0, f"the top bar at {t:.3f} s"
+        assert np.abs(shown[:bar] - _view_list(page, offset).astype(np.int16)[:bar]).mean() < 3.0, (
+            f"the top bar at {t:.3f} s"
+        )
         if offset >= pinned_from + 40:
             # Pinned: the sub-header under the top bar as painted, the content under it the page at its instant.
             assert np.abs(shown[bar : bar + sub] - band).mean() < 4.0, f"the sub-header at {t:.3f} s"
             expected = _view_list(page, offset).astype(np.int16)
             error = min(
-                float(np.abs(shown[bar + sub :] - _view_list(page, offset + nudge / RATIO).astype(np.int16)[bar + sub :]).mean())
+                float(
+                    np.abs(
+                        shown[bar + sub :] - _view_list(page, offset + nudge / RATIO).astype(np.int16)[bar + sub :]
+                    ).mean()
+                )
                 for nudge in (-2, -1, 0, 1, 2)
             )
             assert error < 6.0, f"the content at {t:.3f} s: {error:.2f}"
@@ -161,4 +176,6 @@ def test_a_box_over_a_zoomed_canvas_is_never_zoomed_even_where_it_changed(tmp_pa
                 held = after_name
         nearer = _decoded(tmp_path / held)
         assert np.abs(shown[y0:y1, x0:x1] - nearer[y0:y1, x0:x1]).mean() < 2.0, f"the toolbar at {t:.3f} s"
-        assert np.abs(shown[: BOX[1]] - _view(world, t).astype(np.int16)[: BOX[1]]).mean() < 3.0, f"the header at {t:.3f} s"
+        assert np.abs(shown[: BOX[1]] - _view(world, t).astype(np.int16)[: BOX[1]]).mean() < 3.0, (
+            f"the header at {t:.3f} s"
+        )

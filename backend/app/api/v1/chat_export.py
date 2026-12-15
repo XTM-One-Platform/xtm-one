@@ -29,22 +29,18 @@ a text past ``ARTIFACT_MAX_CHARS`` is 413; same export budget.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import Response
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import get_current_user
 from app.core.database import get_db, release_db_connection_before_loop
 from app.core.utils import build_content_disposition
 from app.models.user import User
-from app.services.conversation_export import (
-    conversation_markdown,
-    conversation_pdf,
-    export_filename,
-    export_messages,
-)
+from app.services.conversation_export import (conversation_markdown,
+                                              conversation_pdf,
+                                              export_filename, export_messages)
 from app.services.file_responses import NO_STORE_CACHE_CONTROL
 from app.tools.artifact_stream import ARTIFACT_MAX_CHARS, artifact_language
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import Response
+from sqlalchemy.ext.asyncio import AsyncSession
 
 # The artifact languages a document renderer takes: the rest stay a source download.
 RENDERABLE_ARTIFACT_LANGUAGES = frozenset({"markdown", "html"})
@@ -105,7 +101,8 @@ async def export_artifact(
 ) -> Response:
     from app.services.file_access import load_readable_file
     from app.services.file_retention import raise_if_deleted
-    from app.services.file_storage import FileNotFoundInStorageError, file_storage
+    from app.services.file_storage import (FileNotFoundInStorageError,
+                                           file_storage)
 
     file_att = await load_readable_file(db, file_id, user)
     raise_if_deleted(file_att)
@@ -124,7 +121,9 @@ async def export_artifact(
         raise HTTPException(status_code=404, detail="File not found") from None
     text = data.decode("utf-8", errors="replace")
     if len(text) > ARTIFACT_MAX_CHARS:
-        raise HTTPException(status_code=413, detail="This artifact is too large to render. Download its source instead.")
+        raise HTTPException(
+            status_code=413, detail="This artifact is too large to render. Download its source instead."
+        )
     title = filename.rsplit(".", 1)[0] if "." in filename else filename
     try:
         if format == "pdf":
@@ -137,7 +136,8 @@ async def export_artifact(
             rendered = await render_text_to_docx(text, title=title)
     except Exception as exc:
         raise HTTPException(
-            status_code=503, detail="The platform could not render the document. Try again later, or download its source."
+            status_code=503,
+            detail="The platform could not render the document. Try again later, or download its source.",
         ) from exc
     headers = {
         "Content-Disposition": build_content_disposition(artifact_export_filename(filename, format)),

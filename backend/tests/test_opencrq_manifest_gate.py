@@ -17,26 +17,16 @@ import uuid
 from types import MappingProxyType, SimpleNamespace
 from unittest.mock import AsyncMock
 
-import httpx
-import pytest
-
 import app.integrations.providers.opencrq as opencrq
 import app.services.integration_tools as integration_tools
+import httpx
+import pytest
 from app.core.egress import current_route
 from app.integrations.providers.opencrq import admin as opencrq_admin
 from app.integrations.providers.opencrq import procedure_manifest as pm
 from app.integrations.providers.opencrq.procedure_manifest import (
-    PROBE,
-    HiddenTool,
-    Manifest,
-    ManifestProbe,
-    availability,
-    hidden_refusal,
-    load_tool_procedures,
-    parse_manifest,
-    read_manifest,
-    reduce_schema,
-)
+    PROBE, HiddenTool, Manifest, ManifestProbe, availability, hidden_refusal,
+    load_tool_procedures, parse_manifest, read_manifest, reduce_schema)
 from app.services.integration_read_only import withhold_write_tools
 from app.services.integration_tools import BindingBasis, ToolBindings
 from app.tools.base import CallableToolExecutor, ToolCall
@@ -758,7 +748,11 @@ async def _built_kwargs(monkeypatch, provider: str, auth_type: str):
         return []
 
     monkeypatch.setitem(integration_tools.PROVIDER_TOOLS, provider, _record)
-    await integration_tools.build_integration_tools(_Db(), ToolBindings({provider: [integration_id]}, basis=BindingBasis.CALLER_CHECKED, reason="test"), context={"source": "test"})
+    await integration_tools.build_integration_tools(
+        _Db(),
+        ToolBindings({provider: [integration_id]}, basis=BindingBasis.CALLER_CHECKED, reason="test"),
+        context={"source": "test"},
+    )
     [kwargs] = seen
     return kwargs, manifest, integration_id
 
@@ -790,7 +784,9 @@ async def _built(monkeypatch, manifest):
     monkeypatch.setattr(integration_tools, "platforms_reached_internally", AsyncMock(return_value={}))
     monkeypatch.setattr(integration_tools, "_opencrq_manifest", AsyncMock(return_value=manifest))
     return await integration_tools.build_integration_tools(
-        _Db(), ToolBindings({"opencrq": [integration_id]}, basis=BindingBasis.CALLER_CHECKED, reason="test"), context={"source": "test"}
+        _Db(),
+        ToolBindings({"opencrq": [integration_id]}, basis=BindingBasis.CALLER_CHECKED, reason="test"),
+        context={"source": "test"},
     )
 
 
@@ -826,7 +822,9 @@ async def _built_registered(monkeypatch, stored, served):
     )
     monkeypatch.setattr(integration_tools, "registered_procedure_manifest", AsyncMock(return_value=stored))
     return await integration_tools.build_integration_tools(
-        _Db(), ToolBindings({"opencrq": [integration_id]}, basis=BindingBasis.CALLER_CHECKED, reason="test"), context={"source": "test"}
+        _Db(),
+        ToolBindings({"opencrq": [integration_id]}, basis=BindingBasis.CALLER_CHECKED, reason="test"),
+        context={"source": "test"},
     )
 
 

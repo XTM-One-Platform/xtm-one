@@ -17,9 +17,9 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.core.config import settings
-from app.services.video_studio import render_preflight, render_process, resources
+from app.services.video_studio import (render_preflight, render_process,
+                                       resources)
 
 _GIB = 1 << 30
 
@@ -141,7 +141,9 @@ def test_an_ultra_render_short_of_memory_is_told_the_memory_to_give_never_a_lowe
 
 
 def test_a_render_stopped_at_its_ceiling_names_the_ultra_setting_too():
-    ended = render_process.RenderExit(kind="memory", peak_memory=int(7.3 * _GIB), progress=59, stage="Drawing frames (62%)")
+    ended = render_process.RenderExit(
+        kind="memory", peak_memory=int(7.3 * _GIB), progress=59, stage="Drawing frames (62%)"
+    )
     said = ended.describe(ceiling=int(7.2 * _GIB), stall_seconds=120)
     # All but the 8 GiB its scene previews keep, more than the worker's own 4 GiB.
     assert "VIDEO_STUDIO_ULTRA_RENDER_MEMORY_MB for a 4K render" in said and "all but 8 GiB to a 4K one" in said

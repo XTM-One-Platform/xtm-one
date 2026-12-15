@@ -15,10 +15,10 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-
 from app.integrations.pull_request_events import PullRequestEvent
 from app.services import work_item_blocked_refs as refs_mod
-from app.services.work_item_pull_requests import apply_pull_request_event, red_pull_requests
+from app.services.work_item_pull_requests import (apply_pull_request_event,
+                                                  red_pull_requests)
 
 REPO = "owner/name"
 NOW = datetime(2026, 11, 6, 23, 0, tzinfo=UTC)

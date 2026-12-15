@@ -30,13 +30,9 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import app.models  # noqa: F401 - registers every table on Base.metadata
 import httpx
 import pytest
-from fastapi import FastAPI
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
-import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.api import auth_sso, deps
 from app.api.v1 import agents as agents_api
 from app.api.v1 import assignments as assignments_api
@@ -51,11 +47,17 @@ from app.models.group import Group, GroupMember
 from app.models.integration import Integration
 from app.models.user import User
 from app.services import work_item as wi_service
-from app.services.builtin_tools import build_agent_builder_tool, load_work_item_peers
+from app.services.builtin_tools import (build_agent_builder_tool,
+                                        load_work_item_peers)
 from app.services.company_managed_writes import agent_writer
 from app.services.fleet_runs import active_handover_target_clause
-from app.services.fleets import configured_handover_reach, handover_peer_clause, refresh_deprecated_handovers
+from app.services.fleets import (configured_handover_reach,
+                                 handover_peer_clause,
+                                 refresh_deprecated_handovers)
 from app.tools.base import ToolCall
+from fastapi import FastAPI
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.test_work_item_workspace_scope_postgres import _pointed_at_db
 
@@ -296,8 +298,6 @@ async def test_an_agent_shared_with_people_only_names_the_owners_personal_integr
             ]
 
 
-
-
 async def test_removing_a_grant_keeps_every_list_and_the_next_run_skips_the_agent(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -374,7 +374,9 @@ async def test_removing_a_grant_keeps_every_list_and_the_next_run_skips_the_agen
             read = (await client.get(f"/api/v1/agents/{ids['alice']}")).json()
             # Deprecated, unnamed: Alice may no longer open it.
             assert read["deprecated_handover_agent_ids"] == [str(target_id)]
-            assert read["deprecated_handovers"] == [{"id": str(target_id), "name": None, "reason": "deprecated", "reached": False}]
+            assert read["deprecated_handovers"] == [
+                {"id": str(target_id), "name": None, "reason": "deprecated", "reached": False}
+            ]
             hidden = await client.put(
                 f"/api/v1/agents/{ids['alice']}",
                 json={"handover_agent_ids": [str(target_id), str(other_id), str(ids["sam"])]},
@@ -498,9 +500,7 @@ async def test_the_agent_builder_removing_a_person_keeps_their_agents_lists() ->
             await db.commit()
             target_id, alices_id = target.id, alices.id
 
-        answer = await _tool(
-            sam, "update_agent", agent_id=str(target_id), users=[str(alice.id)], binding_mode="remove"
-        )
+        answer = await _tool(sam, "update_agent", agent_id=str(target_id), users=[str(alice.id)], binding_mode="remove")
         assert "updated: users" in answer, answer
         assert await _references(sessions, alices_id, target_id) == ALL_KEPT
         assert await _run_peers(sessions, alices_id, alice) == set()
@@ -545,7 +545,9 @@ async def test_making_a_company_managed_agent_private_keeps_every_list() -> None
             )
             assert renamed.status_code == 200, renamed.text
             read = (await client.get(f"/api/v1/agents/{company_id}")).json()
-            assert read["deprecated_handovers"] == [{"id": str(target_id), "name": "Onboarding", "reason": "deprecated", "reached": True}]
+            assert read["deprecated_handovers"] == [
+                {"id": str(target_id), "name": "Onboarding", "reason": "deprecated", "reached": True}
+            ]
             assert (await client.get(f"/api/v1/agents/{admins_id}")).json()["deprecated_handovers"] == []
         rebound = await _tool(
             admin, "update_agent", agent_id=str(company_id), handover_agent_ids=str(target_id), binding_mode="add"
@@ -594,9 +596,7 @@ async def test_leaving_a_group_keeps_the_former_members_lists_and_their_runs_ski
             marie = await _user(db, "Marie")
             nina = await _user(db, "Nina")
             omar = await _user(db, "Omar")
-            soc = await _group(
-                db, "SOC", marie, nina, omar, sources={nina.id: scim_api.SCIM_SOURCE, omar.id: "saml"}
-            )
+            soc = await _group(db, "SOC", marie, nina, omar, sources={nina.id: scim_api.SCIM_SOURCE, omar.id: "saml"})
             target = _agent(
                 sam,
                 "Onboarding",
@@ -717,7 +717,10 @@ async def test_merging_a_uuid_named_group_into_its_named_twin_drops_its_grants()
             by_id = await _group(db, idp_id, marie)
             soc = await _group(db, "SOC")
             via_id = _agent(
-                sam, "Onboarding", shared_group_ids=[str(by_id.id)], shared_group_permissions={str(by_id.id): "read_only"}
+                sam,
+                "Onboarding",
+                shared_group_ids=[str(by_id.id)],
+                shared_group_permissions={str(by_id.id): "read_only"},
             )
             via_name = _agent(
                 sam, "Triage", shared_group_ids=[str(soc.id)], shared_group_permissions={str(soc.id): "read_only"}
@@ -755,7 +758,11 @@ async def test_deactivating_and_reactivating_an_owner_judges_their_shared_agents
             await db.flush()
             # Shared, so a deactivation hands it to the administrator.
             desk = _pointing_at(
-                alice, "Alice desk", target, shared_user_ids=[str(carol.id)], shared_user_permissions={str(carol.id): "read_only"}
+                alice,
+                "Alice desk",
+                target,
+                shared_user_ids=[str(carol.id)],
+                shared_user_permissions={str(carol.id): "read_only"},
             )
             db.add(desk)
             await db.flush()
@@ -765,7 +772,11 @@ async def test_deactivating_and_reactivating_an_owner_judges_their_shared_agents
 
         async def stored() -> tuple[uuid.UUID | None, list | None]:
             async with sessions() as db:
-                row = (await db.execute(select(Agent.user_id, Agent.deprecated_handover_agent_ids).where(Agent.id == desk_id))).one()
+                row = (
+                    await db.execute(
+                        select(Agent.user_id, Agent.deprecated_handover_agent_ids).where(Agent.id == desk_id)
+                    )
+                ).one()
                 return row.user_id, row.deprecated_handover_agent_ids
 
         assert await stored() == (alice_id, [str(target_id)])
@@ -806,8 +817,8 @@ async def test_a_duplicate_keeps_a_deprecated_handover_deprecated_and_a_deleted_
             assert copied.status_code in (200, 201), copied.text
         async with sessions() as db:
             copies = (
-                await db.execute(select(Agent).where(Agent.user_id == alice_id, Agent.id != desk_id))
-            ).scalars().all()
+                (await db.execute(select(Agent).where(Agent.user_id == alice_id, Agent.id != desk_id))).scalars().all()
+            )
             assert len(copies) == 1
             # The copy hands over to the target too, deprecated for its owner.
             assert copies[0].handover_agent_ids == [str(target_id)]
@@ -876,7 +887,9 @@ async def test_the_home_notice_lists_the_agents_an_editor_holds_with_a_deprecate
             carol = await _user(db, "Carol")
             dave = await _user(db, "Dave")
             admin = await _user(db, "Admin", admin=True)
-            target = _agent(sam, "Onboarding", shared_user_ids=[str(alice.id)], shared_user_permissions={str(alice.id): "read_only"})
+            target = _agent(
+                sam, "Onboarding", shared_user_ids=[str(alice.id)], shared_user_permissions={str(alice.id): "read_only"}
+            )
             db.add(target)
             await db.flush()
             desk = _pointing_at(
@@ -913,7 +926,9 @@ async def test_the_home_notice_lists_the_agents_an_editor_holds_with_a_deprecate
         # target named only for a viewer who may open it.
         async with _client(sessions, dave) as client:
             page = (await client.get(f"/api/v1/agents/{desk_id}")).json()
-            assert page["deprecated_handovers"] == [{"id": str(target_id), "name": None, "reason": "deprecated", "reached": False}]
+            assert page["deprecated_handovers"] == [
+                {"id": str(target_id), "name": None, "reason": "deprecated", "reached": False}
+            ]
 
 
 async def test_a_run_counts_only_the_deprecated_targets_its_person_may_not_open() -> None:
@@ -925,7 +940,9 @@ async def test_a_run_counts_only_the_deprecated_targets_its_person_may_not_open(
             alice = await _user(db, "Alice")
             carol = await _user(db, "Carol")
             # Carol may open the first target, nobody but Sam the second.
-            seen = _agent(sam, "Seen", shared_user_ids=[str(carol.id)], shared_user_permissions={str(carol.id): "read_only"})
+            seen = _agent(
+                sam, "Seen", shared_user_ids=[str(carol.id)], shared_user_permissions={str(carol.id): "read_only"}
+            )
             hidden = _agent(sam, "Hidden")
             db.add_all([seen, hidden])
             await db.flush()
@@ -947,9 +964,13 @@ async def test_a_run_counts_only_the_deprecated_targets_its_person_may_not_open(
             desk = await db.get(Agent, desk_id)
             assert sorted(desk.deprecated_handover_agent_ids) == sorted([str(seen.id), str(hidden.id)])
             # Carol's run still reaches the target she may open.
-            assert "One of this agent's handovers is deprecated" in await run_deprecated_handovers_notice(db, desk, carol_id, "markdown")
+            assert "One of this agent's handovers is deprecated" in await run_deprecated_handovers_notice(
+                db, desk, carol_id, "markdown"
+            )
             # A run with no person reaches neither.
-            assert "2 of this agent's handovers are deprecated" in await run_deprecated_handovers_notice(db, desk, None, "markdown")
+            assert "2 of this agent's handovers are deprecated" in await run_deprecated_handovers_notice(
+                db, desk, None, "markdown"
+            )
             desk.handover_agent_ids = []
             assert await run_deprecated_handovers_notice(db, desk, None, "markdown") == ""
 
@@ -974,7 +995,8 @@ async def test_the_home_notice_ignores_a_mark_whose_target_left_the_configuratio
 
 
 async def test_an_administrator_is_named_a_deprecated_target_their_turns_do_not_reach() -> None:
-    from app.services.fleets import deprecated_handover_targets, run_deprecated_handovers_notice
+    from app.services.fleets import (deprecated_handover_targets,
+                                     run_deprecated_handovers_notice)
 
     async with _database() as sessions:
         async with sessions() as db:
@@ -1013,11 +1035,17 @@ async def test_the_assignment_and_flow_pages_warn_for_the_profile_their_runs_act
             alice = await _user(db, "Alice")
             carol = await _user(db, "Carol")
             # Carol may open the target; Alice, whose profile the runs act as, may not.
-            target = _agent(sam, "Intel", shared_user_ids=[str(carol.id)], shared_user_permissions={str(carol.id): "read_only"})
+            target = _agent(
+                sam, "Intel", shared_user_ids=[str(carol.id)], shared_user_permissions={str(carol.id): "read_only"}
+            )
             db.add(target)
             await db.flush()
             desk = _pointing_at(
-                alice, "Alice desk", target, shared_user_ids=[str(carol.id)], shared_user_permissions={str(carol.id): "read_only"}
+                alice,
+                "Alice desk",
+                target,
+                shared_user_ids=[str(carol.id)],
+                shared_user_permissions={str(carol.id): "read_only"},
             )
             db.add(desk)
             await db.flush()
@@ -1042,12 +1070,16 @@ async def test_the_assignment_and_flow_pages_warn_for_the_profile_their_runs_act
             on_assignment = await client.get(f"/api/v1/assignments/{ids['assignment']}/deprecated-handovers")
             assert on_assignment.status_code == 200, on_assignment.text
             assert on_assignment.json() == expected
-            on_flow = await client.get(f"/api/v1/flows/{ids['flow']}/deprecated-handovers", params={"agent_id": str(ids["desk"])})
+            on_flow = await client.get(
+                f"/api/v1/flows/{ids['flow']}/deprecated-handovers", params={"agent_id": str(ids["desk"])}
+            )
             assert on_flow.status_code == 200, on_flow.text
             assert on_flow.json() == expected
         # Sam may not see the agent: neither page answers him.
         async with _client(sessions, sam) as client:
-            assert (await client.get(f"/api/v1/assignments/{ids['assignment']}/deprecated-handovers")).status_code == 404
+            assert (
+                await client.get(f"/api/v1/assignments/{ids['assignment']}/deprecated-handovers")
+            ).status_code == 404
 
 
 async def test_the_assignment_page_judges_the_run_as_user_and_no_one_for_a_platform_health_agent() -> None:
@@ -1060,7 +1092,9 @@ async def test_the_assignment_page_judges_the_run_as_user_and_no_one_for_a_platf
             bob = await _user(db, "Bob")
             admin = await _user(db, "Admin", admin=True)
             # Alice may open the target, Bob (the run-as user) may not.
-            target = _agent(sam, "Intel", shared_user_ids=[str(alice.id)], shared_user_permissions={str(alice.id): "read_only"})
+            target = _agent(
+                sam, "Intel", shared_user_ids=[str(alice.id)], shared_user_permissions={str(alice.id): "read_only"}
+            )
             db.add(target)
             await db.flush()
             desk = _pointing_at(alice, "Alice desk", target)
@@ -1070,8 +1104,13 @@ async def test_the_assignment_page_judges_the_run_as_user_and_no_one_for_a_platf
             desk.deprecated_handover_agent_ids = [str(target.id)]
             health.deprecated_handover_agent_ids = [str(target.id)]
             run_as = Assignment(
-                id=uuid.uuid4(), agent_id=desk.id, user_id=alice.id, run_as_user_id=bob.id,
-                name="Nightly", trigger_type="manual", prompt="go",
+                id=uuid.uuid4(),
+                agent_id=desk.id,
+                user_id=alice.id,
+                run_as_user_id=bob.id,
+                name="Nightly",
+                trigger_type="manual",
+                prompt="go",
             )
             healthy = Assignment(
                 id=uuid.uuid4(), agent_id=health.id, user_id=admin.id, name="Sweep", trigger_type="manual", prompt="go"
@@ -1087,4 +1126,3 @@ async def test_the_assignment_page_judges_the_run_as_user_and_no_one_for_a_platf
             on_health = (await client.get(f"/api/v1/assignments/{ids['health']}/deprecated-handovers")).json()
             # A Platform Health run nobody started acts as no person.
             assert on_health == {"profile_id": None, "profile_name": None, "count": 1}
-

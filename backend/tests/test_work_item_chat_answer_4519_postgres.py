@@ -11,10 +11,8 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-import pytest
-from sqlalchemy import select
-
 import app.services.work_item as wi_service
+import pytest
 from app.models import decision_hooks
 from app.models.audit_log import AuditLog
 from app.models.chat import Conversation, Message
@@ -22,13 +20,12 @@ from app.models.decision import Decision
 from app.services import work_item_chat_answer as chat_answer
 from app.services.builtin_tools import decision_chat_answer
 from app.tools.base import ToolCall
+from sqlalchemy import select
 from tests.test_work_item_decision_finish_1719_postgres import _asked
-from tests.test_work_item_workspace_scope_postgres import (
-    _make_agent,
-    _make_user,
-    _pointed_at_db,
-    _temp_database,
-)
+from tests.test_work_item_workspace_scope_postgres import (_make_agent,
+                                                           _make_user,
+                                                           _pointed_at_db,
+                                                           _temp_database)
 
 pytestmark = pytest.mark.integration
 

@@ -7,10 +7,9 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.user import User
 from app.services import ctem_case_opening as case_opening
+from sqlalchemy.ext.asyncio import AsyncSession
 
 
 async def test_stop_drains_cancels_only_the_paused_vertical(monkeypatch: pytest.MonkeyPatch) -> None:

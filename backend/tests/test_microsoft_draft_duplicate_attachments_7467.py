@@ -12,11 +12,11 @@ import base64
 from types import SimpleNamespace
 from typing import Any
 
-import pytest
-
 import app.integrations.providers.microsoft as ms
+import pytest
 from app.integrations.providers.microsoft import mail
-from app.integrations.providers.microsoft._attachment_dedupe import duplicates_line, removed_note
+from app.integrations.providers.microsoft._attachment_dedupe import (
+    duplicates_line, removed_note)
 from app.integrations.providers.microsoft._raw_markup import raw_markup_report
 from app.tools.base import CallableToolExecutor, ToolCall
 
@@ -72,13 +72,15 @@ def graph(monkeypatch):
         if url.endswith(base + "/attachments"):
             return _Ok({"value": [{k: v for k, v in a.items() if k != "_bytes"} for a in state.attachments]}), None
         if url.split("?", 1)[0].endswith(base) and method == "get":
-            return _Ok({
-                "id": DRAFT,
-                "subject": "S",
-                "toRecipients": [],
-                "hasAttachments": bool(state.attachments),
-                "body": {"contentType": "html", "content": BODY},
-            }), None
+            return _Ok(
+                {
+                    "id": DRAFT,
+                    "subject": "S",
+                    "toRecipients": [],
+                    "hasAttachments": bool(state.attachments),
+                    "body": {"contentType": "html", "content": BODY},
+                }
+            ), None
         return _Ok({}), None
 
     async def _quiet(*_args, **_kwargs):

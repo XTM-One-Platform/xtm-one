@@ -8,7 +8,6 @@ not shown (dev:harness-gaps get-agent-self-fanout-effective-value).
 from __future__ import annotations
 
 import pytest
-
 from app.services.builtin_tools.handover import self_fanout_effective_text
 
 

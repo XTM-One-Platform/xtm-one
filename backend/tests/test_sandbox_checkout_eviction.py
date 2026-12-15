@@ -17,22 +17,14 @@ from types import SimpleNamespace
 from app.services.builtin_tools import sandbox_workspace as workspace_tools
 from app.services.builtin_tools.media import build_code_interpreter_tool
 from app.services.sandbox_workspace import eviction
-from app.services.sandbox_workspace.checkout import RECORD_NAME, CheckoutRecord, build_record
-from app.tools.base import (
-    CallableToolExecutor,
-    CompositeToolExecutor,
-    FileContext,
-    ToolCall,
-    ToolDefinition,
-    ToolResult,
-    offering_tools,
-)
+from app.services.sandbox_workspace.checkout import (RECORD_NAME,
+                                                     CheckoutRecord,
+                                                     build_record)
+from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                            FileContext, ToolCall, ToolDefinition, ToolResult,
+                            offering_tools)
 from tests.test_sandbox_workspace_tools import (  # noqa: F401  (fixture)
-    _archive_tool,
-    _companion_archive,
-    _composite,
-    store,
-)
+    _archive_tool, _companion_archive, _composite, store)
 
 
 def _entries(record, extra: dict[str, bytes] | None = None) -> dict[str, SimpleNamespace]:

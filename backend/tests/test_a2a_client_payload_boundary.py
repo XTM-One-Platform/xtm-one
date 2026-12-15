@@ -16,15 +16,9 @@ import json
 
 import httpx
 import pytest
-
 from app.a2a.client import delegation
-from tests.a2a_client_stubs import (
-    RecordingDb,
-    client_for,
-    integration_row,
-    rpc,
-    settings_row,
-)
+from tests.a2a_client_stubs import (RecordingDb, client_for, integration_row,
+                                    rpc, settings_row)
 
 # Things a run might plausibly hold that must never reach a partner.
 PLATFORM_TOKEN = "xtm-platform-jwt-aaaabbbbcccc"
@@ -63,9 +57,7 @@ def captured(monkeypatch):
 class TestOnlyTheComposedMessage:
     @pytest.mark.asyncio
     async def test_the_body_carries_the_message_and_nothing_else(self, captured):
-        await delegation.delegate(
-            RecordingDb(), integration_row(), settings_row(), message="triage alert 42"
-        )
+        await delegation.delegate(RecordingDb(), integration_row(), settings_row(), message="triage alert 42")
         body = json.loads(captured[0].content)
         parts = body["params"]["message"]["parts"]
         assert parts == [{"text": "triage alert 42"}]
@@ -77,9 +69,7 @@ class TestOnlyTheComposedMessage:
     async def test_no_run_context_reaches_the_partner(self, captured):
         # The delegate() signature takes no history parameter at all, which is
         # the structural half; this is the observed half.
-        await delegation.delegate(
-            RecordingDb(), integration_row(), settings_row(), message="triage alert 42"
-        )
+        await delegation.delegate(RecordingDb(), integration_row(), settings_row(), message="triage alert 42")
         raw = captured[0].content.decode()
         for secret in (PLATFORM_TOKEN, OTHER_CREDENTIAL, RUN_HISTORY):
             assert secret not in raw

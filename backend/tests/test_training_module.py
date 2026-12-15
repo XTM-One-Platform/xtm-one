@@ -17,21 +17,21 @@ from typing import Any
 
 import pytest
 import yaml
-from sqlalchemy import select as sa_select
-
-from app.models.training import TrainingComponent, TrainingJob, TrainingJobMetric
+from app.models.training import (TrainingComponent, TrainingJob,
+                                 TrainingJobMetric)
 from app.services.evaluation.training import component as components
 from app.services.evaluation.training import jobs as job_service
-from app.services.evaluation.training.config import (
-    HYPERPARAMETERS,
-    TrainingConfigError,
-    check_base_model,
-    check_target_modules,
-    check_target_parameters,
-    resolve_hyperparameters,
-    trainer_config,
-)
-from app.services.evaluation.training.data import dpo_row, sft_row, split_entries, target_text, to_jsonl
+from app.services.evaluation.training.config import (HYPERPARAMETERS,
+                                                     TrainingConfigError,
+                                                     check_base_model,
+                                                     check_target_modules,
+                                                     check_target_parameters,
+                                                     resolve_hyperparameters,
+                                                     trainer_config)
+from app.services.evaluation.training.data import (dpo_row, sft_row,
+                                                   split_entries, target_text,
+                                                   to_jsonl)
+from sqlalchemy import select as sa_select
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -61,9 +61,14 @@ def test_the_platform_and_the_trainer_check_the_same_hyperparameters():
 def test_a_job_config_is_one_the_trainer_accepts():
     trainer = _trainer_module("config")
     job = SimpleNamespace(
-        method="dpo", base_model="Qwen/Qwen3-8B", adapter="qlora", lr_scheduler_type="linear",
-        lora_target_modules=["q_proj", "v_proj"], hyperparameters=resolve_hyperparameters({"lora_r": 8}),
-        lora_target_parameters=["mlp.experts.gate_up_proj"], trust_remote_code=True,
+        method="dpo",
+        base_model="Qwen/Qwen3-8B",
+        adapter="qlora",
+        lr_scheduler_type="linear",
+        lora_target_modules=["q_proj", "v_proj"],
+        hyperparameters=resolve_hyperparameters({"lora_r": 8}),
+        lora_target_parameters=["mlp.experts.gate_up_proj"],
+        trust_remote_code=True,
     )
     parsed = trainer.parse_config({"job_id": "j", **trainer_config(job)})
     assert parsed.hyperparameters["lora_r"] == 8
@@ -138,9 +143,15 @@ def test_sft_and_dpo_rows_have_the_trainer_shapes(tmp_path):
 
 def _component(**over: Any) -> TrainingComponent:
     base: dict[str, Any] = {
-        "runner_id": uuid.uuid4(), "docker_version": "28.0", "installed_version": "1.2.0",
-        "installing_version": None, "last_install_error": None, "running_job_id": None,
-        "auto_update": True, "last_install_requested_at": None, "reported_at": datetime.now(UTC),
+        "runner_id": uuid.uuid4(),
+        "docker_version": "28.0",
+        "installed_version": "1.2.0",
+        "installing_version": None,
+        "last_install_error": None,
+        "running_job_id": None,
+        "auto_update": True,
+        "last_install_requested_at": None,
+        "reported_at": datetime.now(UTC),
     }
     base.update(over)
     return TrainingComponent(**base)
@@ -300,31 +311,50 @@ class FakeDb:
 
 
 def _job(status: str = "queued") -> TrainingJob:
-    return TrainingJob(id=uuid.uuid4(), name="j", status=status, method="sft", base_model="m",
-                       runner_id=uuid.uuid4(), progress={}, log_tail=[])
+    return TrainingJob(
+        id=uuid.uuid4(),
+        name="j",
+        status=status,
+        method="sft",
+        base_model="m",
+        runner_id=uuid.uuid4(),
+        progress={},
+        log_tail=[],
+    )
 
 
 def _event(event_type: str, **fields: Any) -> dict[str, Any]:
     trainer_events = _trainer_module("events")
-    return json.loads(trainer_events.format_event(event_type, **fields)[len(trainer_events.EVENT_PREFIX):])
+    return json.loads(trainer_events.format_event(event_type, **fields)[len(trainer_events.EVENT_PREFIX) :])
 
 
 async def test_a_report_runs_the_job_and_stores_its_metrics_and_gpus():
     job = _job()
     component = _component(runner_id=job.runner_id)
     db = FakeDb({job.runner_id: component})
-    await job_service.ingest_report(db, job, {
-        "status": "running",
-        "events": [
-            _event("started", version="1.3.0"),
-            _event("phase", phase="training", total_steps=200),
-            _event("metric", kind="train", step=10, total_steps=200, percentage=5.0, epoch=0.1,
-                   values={"loss": 1.5, "lr": 2e-4, "grad_norm": 0.7}),
-            _event("metric", kind="eval", step=10, values={"eval_loss": 1.4}),
-            _event("gpu", gpus=[{"index": 0, "name": "GB10", "utilization_pct": 97}]),
-        ],
-        "log_lines": ["loading shards"],
-    })
+    await job_service.ingest_report(
+        db,
+        job,
+        {
+            "status": "running",
+            "events": [
+                _event("started", version="1.3.0"),
+                _event("phase", phase="training", total_steps=200),
+                _event(
+                    "metric",
+                    kind="train",
+                    step=10,
+                    total_steps=200,
+                    percentage=5.0,
+                    epoch=0.1,
+                    values={"loss": 1.5, "lr": 2e-4, "grad_norm": 0.7},
+                ),
+                _event("metric", kind="eval", step=10, values={"eval_loss": 1.4}),
+                _event("gpu", gpus=[{"index": 0, "name": "GB10", "utilization_pct": 97}]),
+            ],
+            "log_lines": ["loading shards"],
+        },
+    )
     assert job.status == "running" and job.trainer_version == "1.3.0" and job.phase == "training"
     assert job.progress["loss"] == 1.5 and job.progress["eval_loss"] == 1.4 and job.progress["step"] == 10
     assert job.latest_gpus[0]["utilization_pct"] == 97
@@ -387,11 +417,25 @@ async def test_a_start_the_runner_cannot_receive_puts_the_job_back_to_draft(monk
 async def test_the_summary_closes_the_progress_and_keeps_the_last_step_loss():
     job = _job("running")
     db = FakeDb({job.runner_id: _component(runner_id=job.runner_id)})
-    await job_service.ingest_report(db, job, {"events": [
-        _event("metric", kind="train", step=40, total_steps=42, percentage=95.2, values={"loss": 1.04}),
-        _event("metric", kind="summary", step=42, total_steps=42, percentage=100.0, elapsed_s=27.0,
-               throughput_tokens_s=3344.0, values={"train_loss": 1.41}),
-    ]})
+    await job_service.ingest_report(
+        db,
+        job,
+        {
+            "events": [
+                _event("metric", kind="train", step=40, total_steps=42, percentage=95.2, values={"loss": 1.04}),
+                _event(
+                    "metric",
+                    kind="summary",
+                    step=42,
+                    total_steps=42,
+                    percentage=100.0,
+                    elapsed_s=27.0,
+                    throughput_tokens_s=3344.0,
+                    values={"train_loss": 1.41},
+                ),
+            ]
+        },
+    )
     assert job.progress["step"] == 42 and job.progress["percentage"] == 100.0
     assert job.progress["elapsed_s"] == 27.0 and job.progress["throughput_tokens_s"] == 3344.0
     assert job.progress["loss"] == 1.04
@@ -400,15 +444,33 @@ async def test_the_summary_closes_the_progress_and_keeps_the_last_step_loss():
 async def test_the_artifact_keeps_what_the_adapter_trains():
     job = _job("running")
     db = FakeDb({job.runner_id: _component(runner_id=job.runner_id)})
-    await job_service.ingest_report(db, job, {"events": [
-        _event("artifact", kind="lora_adapter", path="/srv/jobs/j/output/adapter", size_bytes=10,
-               base_model="Qwen/Qwen4-35B-A3B-FP8", lora_target_modules="all-linear",
-               lora_target_parameters=["mlp.experts.gate_up_proj"], moe_lora_3d=True, unexpected="x"),
-    ]})
+    await job_service.ingest_report(
+        db,
+        job,
+        {
+            "events": [
+                _event(
+                    "artifact",
+                    kind="lora_adapter",
+                    path="/srv/jobs/j/output/adapter",
+                    size_bytes=10,
+                    base_model="Qwen/Qwen4-35B-A3B-FP8",
+                    lora_target_modules="all-linear",
+                    lora_target_parameters=["mlp.experts.gate_up_proj"],
+                    moe_lora_3d=True,
+                    unexpected="x",
+                ),
+            ]
+        },
+    )
     assert job.artifact == {
-        "kind": "lora_adapter", "path": "/srv/jobs/j/output/adapter", "size_bytes": 10,
-        "base_model": "Qwen/Qwen4-35B-A3B-FP8", "lora_target_modules": "all-linear",
-        "lora_target_parameters": ["mlp.experts.gate_up_proj"], "moe_lora_3d": True,
+        "kind": "lora_adapter",
+        "path": "/srv/jobs/j/output/adapter",
+        "size_bytes": 10,
+        "base_model": "Qwen/Qwen4-35B-A3B-FP8",
+        "lora_target_modules": "all-linear",
+        "lora_target_parameters": ["mlp.experts.gate_up_proj"],
+        "moe_lora_3d": True,
     }
 
 
@@ -424,9 +486,14 @@ async def test_a_failed_end_keeps_the_log_tail_as_the_error_and_frees_the_runner
 async def test_the_trainer_error_wins_and_late_reports_are_ignored():
     job = _job("running")
     db = FakeDb()
-    await job_service.ingest_report(db, job, {
-        "events": [_event("finished", status="failed", error="ValueError: bad row")], "status": "failed",
-    })
+    await job_service.ingest_report(
+        db,
+        job,
+        {
+            "events": [_event("finished", status="failed", error="ValueError: bad row")],
+            "status": "failed",
+        },
+    )
     assert job.error == "ValueError: bad row"
     await job_service.ingest_report(db, job, {"status": "running", "log_lines": ["late"]})
     assert job.status == "failed" and "late" not in (job.log_tail or [])
@@ -458,9 +525,8 @@ async def test_a_queued_job_whose_start_command_failed_fails_with_its_error():
 
 
 def test_the_routes_are_behind_the_evaluation_flag_and_the_runner_credential():
-    from fastapi.routing import APIRoute
-
     from app.main import application
+    from fastapi.routing import APIRoute
 
     routes = {r.path: r for r in application.routes if isinstance(r, APIRoute) and "training" in r.path}
     assert "/api/v1/evaluation-training/jobs" in routes
@@ -504,8 +570,13 @@ def test_the_verdict_counts_what_moved_and_needs_an_entry():
     from app.services.evaluation.training.held_out import verdict
 
     assert verdict([(90, 50), (10, 50), (61, 60)]) == {
-        "verdict": "chaotic", "mean_delta": 0.33, "entries": 3, "improved": 2, "regressed": 1,
-        "swings_up": 1, "swings_down": 1,
+        "verdict": "chaotic",
+        "mean_delta": 0.33,
+        "entries": 3,
+        "improved": 2,
+        "regressed": 1,
+        "swings_up": 1,
+        "swings_down": 1,
     }
     assert verdict([]) is None
 
@@ -538,9 +609,16 @@ def test_an_answer_is_kept_under_its_subject_and_entry_only_when_asked():
 def test_the_trainer_answers_the_held_out_entries_only_when_an_evaluation_waits():
     trainer = _trainer_module("config")
     job = SimpleNamespace(
-        method="sft", base_model="m", adapter="lora", lr_scheduler_type="cosine", lora_target_modules="all-linear",
-        lora_target_parameters=None, trust_remote_code=False, hyperparameters=resolve_hyperparameters({}),
-        evaluation_id=uuid.uuid4(), eval_entry_ids=["e1"],
+        method="sft",
+        base_model="m",
+        adapter="lora",
+        lr_scheduler_type="cosine",
+        lora_target_modules="all-linear",
+        lora_target_parameters=None,
+        trust_remote_code=False,
+        hyperparameters=resolve_hyperparameters({}),
+        evaluation_id=uuid.uuid4(),
+        eval_entry_ids=["e1"],
     )
     assert trainer.parse_config({"job_id": "j", **trainer_config(job)}).answer_held_out is True
     assert trainer_config(SimpleNamespace(**{**vars(job), "eval_entry_ids": []}))["answer_held_out"] is False
@@ -559,23 +637,38 @@ async def test_a_completed_report_hands_the_answers_to_the_evaluation(monkeypatc
         return True
 
     monkeypatch.setattr(held_out, "import_held_out", fake_import)
-    staged = await job_service.ingest_report(db, job, {"events": [
-        _event("phase", phase="answering_held_out", entries=2),
-        _event("answer", subject="fine_tuned", entry="e1", answer="A"),
-    ]})
+    staged = await job_service.ingest_report(
+        db,
+        job,
+        {
+            "events": [
+                _event("phase", phase="answering_held_out", entries=2),
+                _event("answer", subject="fine_tuned", entry="e1", answer="A"),
+            ]
+        },
+    )
     assert staged is False and job.held_out_answers["fine_tuned"]["e1"]["answer"] == "A"
-    staged = await job_service.ingest_report(db, job, {
-        "events": [_event("finished", status="completed", answer_error="CUDA out of memory")],
-        "status": "completed", "final": True,
-    })
+    staged = await job_service.ingest_report(
+        db,
+        job,
+        {
+            "events": [_event("finished", status="completed", answer_error="CUDA out of memory")],
+            "status": "completed",
+            "final": True,
+        },
+    )
     assert staged is True and seen == [("completed", "CUDA out of memory")]
 
 
 @pytest.mark.parametrize(
     "status, answers, error, reason",
     [
-        ("failed", {"fine_tuned": {"e1": {"answer": "A"}}, "base": {"e1": {"answer": "B"}}}, None,
-         "The job did not complete."),
+        (
+            "failed",
+            {"fine_tuned": {"e1": {"answer": "A"}}, "base": {"e1": {"answer": "B"}}},
+            None,
+            "The job did not complete.",
+        ),
         ("completed", {"fine_tuned": {"e1": {"answer": "A"}}}, None, "The trainer sent no answers."),
         ("completed", None, "CUDA out of memory", "CUDA out of memory"),
     ],
@@ -603,13 +696,9 @@ async def test_the_held_out_answers_become_two_scored_runs_of_the_evaluation():
     """A job's answers, imported into the evaluation of its dataset, compared once scored."""
     import app.models  # noqa: F401 - register model metadata
     from app.models.dataset import Dataset, DatasetEntry, EvaluationDataset
-    from app.models.evaluation import (
-        EXTERNAL_KIND_IMPORTED_ANSWERS,
-        Evaluation,
-        EvaluationExternalSubject,
-        EvaluationResult,
-        EvaluationRun,
-    )
+    from app.models.evaluation import (EXTERNAL_KIND_IMPORTED_ANSWERS,
+                                       Evaluation, EvaluationExternalSubject,
+                                       EvaluationResult, EvaluationRun)
     from app.models.user import User
     from app.services.evaluation.training import held_out
     from app.services.evaluation.training.data import freeze_split
@@ -634,9 +723,18 @@ async def test_the_held_out_answers_become_two_scored_runs_of_the_evaluation():
         await s.flush()
         split = await freeze_split(s, dataset, 0.5, 42)
         job = TrainingJob(
-            name="STIX SFT", status="running", method="sft", base_model="Qwen/Qwen3-1.7B",
-            dataset_id=dataset.id, dataset_version=split.dataset_version, train_entry_ids=split.train,
-            eval_entry_ids=split.eval, train_rows=2, eval_rows=2, progress={}, log_tail=[],
+            name="STIX SFT",
+            status="running",
+            method="sft",
+            base_model="Qwen/Qwen3-1.7B",
+            dataset_id=dataset.id,
+            dataset_version=split.dataset_version,
+            train_entry_ids=split.train,
+            eval_entry_ids=split.eval,
+            train_rows=2,
+            eval_rows=2,
+            progress={},
+            log_tail=[],
         )
         s.add(job)
         await s.flush()
@@ -652,16 +750,18 @@ async def test_the_held_out_answers_become_two_scored_runs_of_the_evaluation():
         assert await held_out.import_held_out(s, job) is True
         await s.commit()
         state = dict(job.held_out_scoring)
-        runs = {
-            key: await s.get(EvaluationRun, uuid.UUID(state[f"{key}_run_id"])) for key in held_out.SUBJECTS
-        }
+        runs = {key: await s.get(EvaluationRun, uuid.UUID(state[f"{key}_run_id"])) for key in held_out.SUBJECTS}
         subjects = (
-            await s.execute(
-                select_subjects := sa_select(EvaluationExternalSubject).where(
-                    EvaluationExternalSubject.evaluation_id == evaluation.id
+            (
+                await s.execute(
+                    select_subjects := sa_select(EvaluationExternalSubject).where(
+                        EvaluationExternalSubject.evaluation_id == evaluation.id
+                    )
                 )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         assert sorted(x.name for x in subjects) == ["STIX SFT · base", "STIX SFT · fine-tuned"]
         assert {x.kind for x in subjects} == {EXTERNAL_KIND_IMPORTED_ANSWERS}
         assert runs["base"].model_id == "Qwen/Qwen3-1.7B"
@@ -674,11 +774,16 @@ async def test_the_held_out_answers_become_two_scored_runs_of_the_evaluation():
         for key, scores in (("fine_tuned", (80.0, 70.0)), ("base", (50.0, 60.0))):
             run = runs[key]
             results = (
-                await s.execute(
-                    sa_select(EvaluationResult).where(EvaluationResult.run_id == run.id)
-                    .order_by(EvaluationResult.agent_output)
+                (
+                    await s.execute(
+                        sa_select(EvaluationResult)
+                        .where(EvaluationResult.run_id == run.id)
+                        .order_by(EvaluationResult.agent_output)
+                    )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             for result, score in zip(results, scores, strict=True):
                 result.score = score
             run.status, run.score = "completed", sum(scores) / 2
@@ -691,8 +796,15 @@ async def test_the_held_out_answers_become_two_scored_runs_of_the_evaluation():
 
         # A second job with the same name reuses the two subjects.
         again = TrainingJob(
-            name="STIX SFT", status="completed", method="sft", base_model="m", dataset_id=dataset.id,
-            eval_entry_ids=split.eval, evaluation_id=evaluation.id, progress={}, log_tail=[],
+            name="STIX SFT",
+            status="completed",
+            method="sft",
+            base_model="m",
+            dataset_id=dataset.id,
+            eval_entry_ids=split.eval,
+            evaluation_id=evaluation.id,
+            progress={},
+            log_tail=[],
             held_out_answers={k: {e: {"answer": "x"} for e in split.eval} for k in held_out.SUBJECTS},
         )
         s.add(again)

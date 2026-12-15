@@ -10,7 +10,6 @@ this cannot.
 import uuid
 
 import pytest
-
 from app.services import deep_investigation_chat as dic
 from app.services.investigation_events import INVESTIGATION_MARKER_RE
 from app.services.investigation_orchestrator import SourceOutcome
@@ -81,9 +80,7 @@ def _install(monkeypatch, *sources: SourceDefinition, max_iterations: int = 10):
     return pack
 
 
-def _patch_querier(
-    monkeypatch, outcomes: dict[str, SourceOutcome], calls: list[str] | None = None
-):
+def _patch_querier(monkeypatch, outcomes: dict[str, SourceOutcome], calls: list[str] | None = None):
     """Replace the querier the chat path builds.
 
     `make_dispatching_querier` widens a source beyond HTTP: it
@@ -104,9 +101,7 @@ def _patch_querier(
 
         return _query
 
-    assert hasattr(dic, "make_dispatching_querier"), (
-        "the chat path no longer builds its querier through this name"
-    )
+    assert hasattr(dic, "make_dispatching_querier"), "the chat path no longer builds its querier through this name"
     monkeypatch.setattr(dic, "make_dispatching_querier", _factory)
 
 
@@ -119,9 +114,7 @@ def _patch_querier(
 async def test_the_assistant_text_carries_the_run_marker(monkeypatch):
     _install(monkeypatch, _source("NVD"))
     _patch_querier(monkeypatch, {})
-    text, result = await dic.run_deep_investigation_chat(
-        _StubSession(), subject="CVE-2024-3400"
-    )
+    text, result = await dic.run_deep_investigation_chat(_StubSession(), subject="CVE-2024-3400")
     match = INVESTIGATION_MARKER_RE.search(text)
     assert match
     assert match.group(1) == str(result.investigation.id)
@@ -145,9 +138,7 @@ async def test_the_sentence_reports_failures_before_successes(monkeypatch):
             "Half": SourceOutcome(findings_count=1, partial=True),
         },
     )
-    text, _ = await dic.run_deep_investigation_chat(
-        _StubSession(), subject="185.220.101.42"
-    )
+    text, _ = await dic.run_deep_investigation_chat(_StubSession(), subject="185.220.101.42")
     body = text.split("\n\n")[0]
     assert body.index("1 failed") < body.index("1 with findings")
     assert "1 partial" in body
@@ -174,9 +165,7 @@ async def test_an_uncovered_subject_says_so_instead_of_reporting_zero_sources(
 ):
     _install(monkeypatch, _source("IpOnly", types=("ip",)))
     _patch_querier(monkeypatch, {})
-    text, result = await dic.run_deep_investigation_chat(
-        _StubSession(), subject="Cozy Bear"
-    )
+    text, result = await dic.run_deep_investigation_chat(_StubSession(), subject="Cozy Bear")
     assert "covers subject type `unknown`" in text
     assert "was not investigated" in text
     assert result.summary.total == 0
@@ -187,9 +176,7 @@ async def test_an_uncovered_subject_says_so_instead_of_reporting_zero_sources(
 async def test_the_subject_type_is_classified_and_reported(monkeypatch):
     _install(monkeypatch, _source("Any", types=("ip",)))
     _patch_querier(monkeypatch, {})
-    text, result = await dic.run_deep_investigation_chat(
-        _StubSession(), subject="8.8.8.8"
-    )
+    text, result = await dic.run_deep_investigation_chat(_StubSession(), subject="8.8.8.8")
     assert result.investigation.subject_type == "ip"
     assert "`ip`" in text
 
@@ -223,9 +210,7 @@ async def test_an_oversized_subject_is_truncated_not_refused(monkeypatch):
     """Every source URL is built from the subject, so it must be bounded."""
     _install(monkeypatch, _source("A"))
     _patch_querier(monkeypatch, {})
-    _text, result = await dic.run_deep_investigation_chat(
-        _StubSession(), subject="A" * (dic.MAX_SUBJECT_LENGTH + 200)
-    )
+    _text, result = await dic.run_deep_investigation_chat(_StubSession(), subject="A" * (dic.MAX_SUBJECT_LENGTH + 200))
     assert len(result.investigation.subject_value) == dic.MAX_SUBJECT_LENGTH
 
 
@@ -266,9 +251,7 @@ async def test_the_callers_on_event_receives_the_investigation_frames(monkeypatc
     async def _on_event(frame):
         frames.append(frame)
 
-    await dic.run_deep_investigation_chat(
-        _StubSession(), subject="x", on_event=_on_event
-    )
+    await dic.run_deep_investigation_chat(_StubSession(), subject="x", on_event=_on_event)
     statuses = [f["status"] for f in frames]
     assert statuses[0] == "investigation_planned"
     assert statuses[-1] == "investigation_complete"
@@ -279,10 +262,10 @@ async def test_the_callers_on_event_receives_the_investigation_frames(monkeypatc
 async def test_a_run_without_an_event_sink_still_completes(monkeypatch):
     _install(monkeypatch, _source("A"))
     _patch_querier(monkeypatch, {})
-    _text, result = await dic.run_deep_investigation_chat(
-        _StubSession(), subject="x", on_event=None
-    )
+    _text, result = await dic.run_deep_investigation_chat(_StubSession(), subject="x", on_event=None)
     assert result.investigation.status == "completed"
+
+
 # ---------------------------------------------------------------------------
 # The turn wrapper: metering, the quota gate, and a message for every failure
 #
@@ -336,9 +319,7 @@ async def test_the_turn_meters_before_it_charges(monkeypatch, metering):
     _install(monkeypatch, _source("A"))
     _patch_querier(monkeypatch, {})
     user = uuid.uuid4()
-    text = await dic.run_deep_investigation_turn(
-        _StubSession(), subject="x", user_id=user
-    )
+    text = await dic.run_deep_investigation_turn(_StubSession(), subject="x", user_id=user)
     assert metering["recorded"] == ["deep_investigation"]
     assert metering["checked"] == [user]
     assert metering["charged"] == [user]
@@ -362,9 +343,7 @@ async def test_an_exceeded_quota_is_surfaced_and_no_run_starts(monkeypatch, mete
 
     monkeypatch.setattr(dic, "make_dispatching_querier", _factory)
 
-    refusal = quota.QuotaExceededError(
-        "agentic", limit=50, current=50, period="daily"
-    )
+    refusal = quota.QuotaExceededError("agentic", limit=50, current=50, period="daily")
 
     async def _refuse(_db, _uid):
         raise refusal
@@ -372,9 +351,7 @@ async def test_an_exceeded_quota_is_surfaced_and_no_run_starts(monkeypatch, mete
     monkeypatch.setattr(quota, "check_agentic_quota", _refuse)
 
     db = _StubSession()
-    text = await dic.run_deep_investigation_turn(
-        db, subject="x", user_id=uuid.uuid4()
-    )
+    text = await dic.run_deep_investigation_turn(db, subject="x", user_id=uuid.uuid4())
     # The error's own detail is surfaced verbatim, so the user learns which
     # quota and where they stand rather than a generic refusal.
     assert text == str(refusal)
@@ -439,16 +416,12 @@ async def test_a_refund_that_fails_does_not_replace_the_answer(monkeypatch, mete
 
     monkeypatch.setattr(dic, "run_deep_investigation_chat", _broken)
     monkeypatch.setattr(quota, "refund_agentic_usage", _refund_fails)
-    text = await dic.run_deep_investigation_turn(
-        _StubSession(), subject="x", user_id=uuid.uuid4()
-    )
+    text = await dic.run_deep_investigation_turn(_StubSession(), subject="x", user_id=uuid.uuid4())
     assert text == "The investigation could not be completed."
 
 
 @pytest.mark.asyncio
-async def test_an_anonymous_turn_skips_the_quota_but_is_still_metered(
-    monkeypatch, metering
-):
+async def test_an_anonymous_turn_skips_the_quota_but_is_still_metered(monkeypatch, metering):
     _install(monkeypatch, _source("A"))
     _patch_querier(monkeypatch, {})
     await dic.run_deep_investigation_turn(_StubSession(), subject="x", user_id=None)
@@ -469,9 +442,7 @@ async def test_a_blank_subject_returns_its_own_message(monkeypatch, metering):
 async def test_an_unknown_pack_returns_a_recoverable_message(monkeypatch, metering):
     _install(monkeypatch, _source("A"))
     _patch_querier(monkeypatch, {})
-    text = await dic.run_deep_investigation_turn(
-        _StubSession(), subject="x", source_pack_slugs=["gone"]
-    )
+    text = await dic.run_deep_investigation_turn(_StubSession(), subject="x", source_pack_slugs=["gone"])
     assert "no longer available" in text
     assert "Pick another" in text
 
@@ -497,8 +468,7 @@ async def test_an_unexpected_failure_still_answers_the_user(monkeypatch, meterin
     text = await dic.run_deep_investigation_turn(_StubSession(), subject="x")
     assert text == "The investigation could not be completed."
     assert INVESTIGATION_MARKER_RE.search(text) is None, (
-        "it failed before the skeleton existed, so there is no record to "
-        "point at and no marker is the honest answer"
+        "it failed before the skeleton existed, so there is no record to point at and no marker is the honest answer"
     )
 
 
@@ -534,16 +504,12 @@ async def test_a_failed_run_still_points_at_its_record(monkeypatch, metering):
     text = await dic.run_deep_investigation_turn(_StubSession(), subject="x")
 
     assert text.startswith("The investigation could not be completed.")
-    assert INVESTIGATION_MARKER_RE.search(text) is not None, (
-        "the partial run must stay reachable from the conversation"
-    )
+    assert INVESTIGATION_MARKER_RE.search(text) is not None, "the partial run must stay reachable from the conversation"
     assert _RUN_ID in text, "the marker must name the run that actually ran"
 
 
 @pytest.mark.asyncio
-async def test_a_later_frame_without_an_id_does_not_clobber_it(
-    monkeypatch, metering
-):
+async def test_a_later_frame_without_an_id_does_not_clobber_it(monkeypatch, metering):
     """Most frames carry no id. Taking the last one instead of the first would
     drop the marker on exactly the path that needs it."""
     monkeypatch.setattr(
@@ -562,9 +528,7 @@ async def test_a_later_frame_without_an_id_does_not_clobber_it(
 
 
 @pytest.mark.asyncio
-async def test_capturing_the_id_does_not_disturb_the_callers_event_stream(
-    monkeypatch, metering
-):
+async def test_capturing_the_id_does_not_disturb_the_callers_event_stream(monkeypatch, metering):
     """The capture wraps ``on_event``; every frame must still reach the caller,
     in order — and a caller that passed none must not be invented."""
     frames = [
@@ -574,19 +538,17 @@ async def test_capturing_the_id_does_not_disturb_the_callers_event_stream(
     seen: list[dict] = []
 
     monkeypatch.setattr(dic, "run_deep_investigation_chat", _explode_after(frames))
+
     async def _on_event(frame: dict) -> None:
         seen.append(frame)
 
-    await dic.run_deep_investigation_turn(
-        _StubSession(), subject="x", on_event=_on_event
-    )
+    await dic.run_deep_investigation_turn(_StubSession(), subject="x", on_event=_on_event)
     assert seen == frames
 
     # ...and with no sink at all the turn still fails cleanly.
     monkeypatch.setattr(dic, "run_deep_investigation_chat", _explode_after(frames))
     text = await dic.run_deep_investigation_turn(_StubSession(), subject="x")
     assert _RUN_ID in text
-
 
 
 @pytest.mark.asyncio
@@ -615,9 +577,7 @@ async def test_the_cancel_event_reaches_the_orchestrator(monkeypatch, metering):
     _patch_querier(monkeypatch, {})
     cancel = asyncio.Event()
     cancel.set()
-    text = await dic.run_deep_investigation_turn(
-        _StubSession(), subject="x", cancel_event=cancel
-    )
+    text = await dic.run_deep_investigation_turn(_StubSession(), subject="x", cancel_event=cancel)
     # Nothing was queried, so the sentence reports no findings at all.
     assert "with findings" not in text
 
@@ -713,9 +673,7 @@ def test_the_investigation_import_is_not_inside_the_receive_loop() -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_confirmed_selection_of_nothing_is_refused_not_widened(
-    monkeypatch, metering
-):
+async def test_a_confirmed_selection_of_nothing_is_refused_not_widened(monkeypatch, metering):
     """`[]` is an answer — "none of these" — and it is not `None`.
 
     Widening it to the recommendation queries sources the user explicitly did
@@ -733,9 +691,7 @@ async def test_a_confirmed_selection_of_nothing_is_refused_not_widened(
     assert "No source packs were selected" in text
     assert calls == [], "nothing may be queried when nothing was confirmed"
     assert db.objects == [], "and no run row may be written"
-    assert metering["charged"] == [], (
-        "a refusal must not spend the user's quota — it queried nothing"
-    )
+    assert metering["charged"] == [], "a refusal must not spend the user's quota — it queried nothing"
 
 
 @pytest.mark.asyncio
@@ -748,9 +704,7 @@ async def test_a_confirmed_selection_of_nothing_is_refused_not_widened(
     ],
     ids=["empty selection", "blank subject", "unknown pack"],
 )
-async def test_a_refusal_never_spends_the_users_quota(
-    monkeypatch, metering, kwargs, expected
-):
+async def test_a_refusal_never_spends_the_users_quota(monkeypatch, metering, kwargs, expected):
     """Metering before the gate is deliberate — the execution happened whether
     or not it was chargeable — but a request refused BEFORE any work is the
     refund-safe condition `refund_agentic_execution` documents, and the same
@@ -773,18 +727,12 @@ async def test_a_refusal_never_spends_the_users_quota(
     assert calls == [], "nothing was queried"
     assert db.objects == [], "and no run row was written"
     # Either never charged, or charged and given back — never spent.
-    assert metering["charged"] == metering["uncharged"], (
-        "the refusal spent the user's quota and did not give it back"
-    )
-    assert metering["recorded"] == metering["refunded"], (
-        "every metered execution that was refused must be refunded"
-    )
+    assert metering["charged"] == metering["uncharged"], "the refusal spent the user's quota and did not give it back"
+    assert metering["recorded"] == metering["refunded"], "every metered execution that was refused must be refunded"
 
 
 @pytest.mark.asyncio
-async def test_an_absent_selection_still_uses_the_recommendation(
-    monkeypatch, metering
-):
+async def test_an_absent_selection_still_uses_the_recommendation(monkeypatch, metering):
     """The other half of the distinction: absent means "you choose"."""
     _install(monkeypatch, _source("A"))
     calls: list[str] = []
@@ -803,10 +751,9 @@ async def test_the_report_write_does_not_dirty_the_callers_session(monkeypatch):
     """
     from types import SimpleNamespace
 
-    from sqlalchemy import inspect as sa_inspect
-
     from app.models.investigation import Investigation
     from app.services import investigation_report as report_mod
+    from sqlalchemy import inspect as sa_inspect
 
     run = Investigation(
         subject_type="ip",
@@ -821,7 +768,10 @@ async def test_the_report_write_does_not_dirty_the_callers_session(monkeypatch):
         text="The report [1].",
         sources=(
             report_mod.ReportSource(
-                n=1, source_name="Web", label="A page", quote="q",
+                n=1,
+                source_name="Web",
+                label="A page",
+                quote="q",
                 href="https://a.example/",
             ),
         ),
@@ -851,8 +801,7 @@ async def test_the_report_write_does_not_dirty_the_callers_session(monkeypatch):
     state = sa_inspect(run)
     dirty = [
         name
-        for name in ("report", "report_sources", "report_claims",
-                     "report_uncited_claims")
+        for name in ("report", "report_sources", "report_claims", "report_uncited_claims")
         if state.attrs[name].history.has_changes()
     ]
     assert not dirty, f"these would be flushed a second time: {dirty}"

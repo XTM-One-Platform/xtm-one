@@ -22,31 +22,19 @@ import asyncio
 import os
 from types import SimpleNamespace
 
+import app.core.redis as redis_module
 import pytest
 import redis.asyncio as redis_asyncio
-from fastapi import HTTPException
-
-import app.core.redis as redis_module
 from app.api.v1 import chat as chat_module
 from app.api.v1 import chat_web_stream
 from app.services import chat_turn_guard, chat_web_transport
+from fastapi import HTTPException
 from tests import redis_unreachable
 from tests.test_chat_web_sse_transport import (  # noqa: F401 - fixtures
-    _REAL_STOP_CONVERSATION_WORK,
-    _Asgi,
-    _assistant_answers,
-    _cancel,
-    _cancel_seen_at_start,
-    _request,
-    _stream,
-    web_env,
-)
+    _REAL_STOP_CONVERSATION_WORK, _Asgi, _assistant_answers, _cancel,
+    _cancel_seen_at_start, _request, _stream, web_env)
 from tests.test_chat_web_steering import (  # noqa: F401 - fixtures
-    _FakeSession,
-    _patch_general_chat,
-    fake_rl,
-    ws_env,
-)
+    _FakeSession, _patch_general_chat, fake_rl, ws_env)
 
 pytestmark = pytest.mark.integration
 

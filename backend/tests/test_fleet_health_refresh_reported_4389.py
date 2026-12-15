@@ -12,20 +12,16 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-
-from app.services.fleets import (
-    FLEET_HEALTH_ANSWERED_NAME,
-    FLEET_PAST_DUE_NAME,
-    ensure_fleet_health_answered,
-    ensure_fleet_health_check,
-    ensure_fleet_past_due_listener,
-    fleet_health_answered_prompt,
-    fleet_health_answered_trigger,
-    fleet_health_check_gate,
-    fleet_health_check_prompt,
-    fleet_past_due_prompt,
-    fleet_past_due_trigger,
-)
+from app.services.fleets import (FLEET_HEALTH_ANSWERED_NAME,
+                                 FLEET_PAST_DUE_NAME,
+                                 ensure_fleet_health_answered,
+                                 ensure_fleet_health_check,
+                                 ensure_fleet_past_due_listener,
+                                 fleet_health_answered_prompt,
+                                 fleet_health_answered_trigger,
+                                 fleet_health_check_gate,
+                                 fleet_health_check_prompt,
+                                 fleet_past_due_prompt, fleet_past_due_trigger)
 
 
 class _Db:

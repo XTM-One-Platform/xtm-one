@@ -8,10 +8,11 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-
-from app.models.health_check import STATUS_OPEN, STATUS_PENDING, STATUS_RESOLVED, HealthCheckFinding
+from app.models.health_check import (STATUS_OPEN, STATUS_PENDING,
+                                     STATUS_RESOLVED, HealthCheckFinding)
 from app.services.health import alerts, engine, snapshots
-from app.services.health.engine import CheckResult, apply_grace, finding_key, in_startup_grace, record_results
+from app.services.health.engine import (CheckResult, apply_grace, finding_key,
+                                        in_startup_grace, record_results)
 from app.services.health.settings import HealthAlertEmailSettings
 
 T0 = datetime(2026, 11, 21, 18, 0, tzinfo=UTC)

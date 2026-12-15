@@ -32,32 +32,17 @@ from __future__ import annotations
 import logging
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import get_current_user, require_admin, require_ai_enabled
-from app.api.v1.helpers import (
-    can_manage,
-    get_user_group_ids,
-    get_user_integration,
-    parse_path_id,
-)
-from app.api.v1.schemas.lmstudio import (
-    DownloadJob,
-    DownloadRequest,
-    LinkableProvider,
-    LinkProviderRequest,
-    LoadRequest,
-    LoadResponse,
-    ModelsResponse,
-    OverviewResponse,
-    ProviderModelsRequest,
-    ServerModel,
-    UnloadRequest,
-    UnloadResponse,
-)
-from app.api.v1.schemas.settings import LLMProviderResponse, LLMProviderUpdateRequest
+from app.api.v1.helpers import (can_manage, get_user_group_ids,
+                                get_user_integration, parse_path_id)
+from app.api.v1.schemas.lmstudio import (DownloadJob, DownloadRequest,
+                                         LinkableProvider, LinkProviderRequest,
+                                         LoadRequest, LoadResponse,
+                                         ModelsResponse, OverviewResponse,
+                                         ProviderModelsRequest, ServerModel,
+                                         UnloadRequest, UnloadResponse)
+from app.api.v1.schemas.settings import (LLMProviderResponse,
+                                         LLMProviderUpdateRequest)
 from app.core.database import get_db
 from app.core.egress import egress_route
 from app.integrations.providers import lmstudio as client
@@ -67,6 +52,10 @@ from app.models.user import User
 from app.services import integration_llm_provider as feeds
 from app.services import lmstudio_llm_provider as llm_link
 from app.services.audit import log_audit
+from fastapi import (APIRouter, Depends, HTTPException, Request, Response,
+                     status)
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -92,9 +81,7 @@ def _upstream_failure(exc: client.LMStudioError) -> HTTPException:
 async def _load(db: AsyncSession, user: User, integration_id: str) -> Integration:
     """The LM Studio integration ``integration_id``, for a caller who manages it."""
     group_ids = await get_user_group_ids(db, user.id)
-    integration = await get_user_integration(
-        db, user.id, integration_id, group_ids, is_admin=user.is_admin
-    )
+    integration = await get_user_integration(db, user.id, integration_id, group_ids, is_admin=user.is_admin)
     if integration.provider != client.PROVIDER:
         raise HTTPException(status_code=404, detail=_NOT_FOUND)
     if not can_manage(user, integration, group_ids):
@@ -205,9 +192,7 @@ async def get_overview(
         can_manage_server=_is_server_holder(user, integration),
         can_link_provider=can_link,
         link_refusal=refusal,
-        llm_providers=[
-            _serialize_provider(c, user) for c in await feeds.linked_configs(db, integration.id)
-        ],
+        llm_providers=[_serialize_provider(c, user) for c in await feeds.linked_configs(db, integration.id)],
         adoptable_providers=[
             LinkableProvider(id=str(c.id), display_name=c.display_name, default_model=c.default_model)
             for c in await feeds.adoptable_configs(db, llm_link.FEED)
@@ -235,9 +220,7 @@ async def get_models(
     offered: set[str] = set()
     for config in await feeds.linked_configs(db, integration.id):
         offered.update(m for m in (config.available_models or []) if isinstance(m, str))
-    return ModelsResponse(
-        models=[ServerModel(**m, offered=m["key"] in offered) for m in models]
-    )
+    return ModelsResponse(models=[ServerModel(**m, offered=m["key"] in offered) for m in models])
 
 
 @router.post("/{integration_id}/lmstudio/models/load", response_model=LoadResponse)
@@ -416,8 +399,12 @@ async def link_provider(
     if body.provider_config_id is not None:
         try:
             config = await feeds.adopt_provider(
-                db, llm_link.FEED, integration=integration, config_id=body.provider_config_id,
-                user=user, request=request,
+                db,
+                llm_link.FEED,
+                integration=integration,
+                config_id=body.provider_config_id,
+                user=user,
+                request=request,
             )
         except feeds.LinkRefusedError as exc:
             raise _link_failure(exc) from exc
@@ -444,9 +431,7 @@ async def link_provider(
         raise _link_failure(exc) from exc
 
 
-async def _linked_config(
-    db: AsyncSession, integration: Integration, config_id: str
-) -> LLMProviderConfig:
+async def _linked_config(db: AsyncSession, integration: Integration, config_id: str) -> LLMProviderConfig:
     parsed: uuid.UUID = parse_path_id(config_id, not_found_detail="Provider config not found")
     config = (
         await db.execute(
@@ -484,9 +469,7 @@ async def update_provider_models(
     catalog = await _catalog_by_key(db, integration)
     # A model deleted from the server since it was offered may be kept, never added.
     _refuse_unknown_models(body.available_models, catalog, keep=set(previous))
-    windows = feeds.merged_context_windows(
-        config.context_windows, previous, body.available_models, catalog
-    )
+    windows = feeds.merged_context_windows(config.context_windows, previous, body.available_models, catalog)
     # The default follows the selection: kept while still offered, else the
     # first model offered - never a model the provider no longer lists.
     default_model = body.default_model or (
@@ -499,9 +482,7 @@ async def update_provider_models(
         default_model=default_model,
         **({"context_windows": windows} if windows is not None else {}),
     )
-    return await update_provider_config(
-        db, config_id=config.id, body=update, user=user, request=request
-    )
+    return await update_provider_config(db, config_id=config.id, body=update, user=user, request=request)
 
 
 @router.delete(
@@ -520,9 +501,7 @@ async def unlink_provider(
     integration = await _load(db, user, integration_id)
     parsed = parse_path_id(config_id, not_found_detail="Provider config not found")
     try:
-        await feeds.unlink_provider(
-            db, integration=integration, config_id=parsed, user=user, request=request
-        )
+        await feeds.unlink_provider(db, integration=integration, config_id=parsed, user=user, request=request)
     except feeds.LinkRefusedError as exc:
         raise _link_failure(exc) from exc
     await db.commit()

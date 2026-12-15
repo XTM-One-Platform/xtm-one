@@ -26,8 +26,10 @@ from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._client import PROVIDER, RydooClient, build_rydoo_token, parse_rydoo_token, token_from_config
-from ._tools import BANK_DETAILS_GROUP, build_operation_tools, operations, sanitize
+from ._client import (PROVIDER, RydooClient, build_rydoo_token,
+                      parse_rydoo_token, token_from_config)
+from ._tools import (BANK_DETAILS_GROUP, build_operation_tools, operations,
+                     sanitize)
 from .webhooks import EVENT_TYPES, TRIGGER_EVENTS, is_delivery, trigger_event
 
 __all__ = [

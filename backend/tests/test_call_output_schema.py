@@ -19,16 +19,13 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-
 from app.services.builtin_tools import build_sub_agent_tools
-from app.services.output_format import (
-    CALL_OUTPUT_SCHEMA_KEY,
-    CALL_OUTPUT_SCHEMA_MAX_BYTES,
-    CALL_OUTPUT_SCHEMA_PROPERTY,
-    caller_output_format_refusal,
-    effective_output_contract,
-    parse_call_output_schema,
-)
+from app.services.output_format import (CALL_OUTPUT_SCHEMA_KEY,
+                                        CALL_OUTPUT_SCHEMA_MAX_BYTES,
+                                        CALL_OUTPUT_SCHEMA_PROPERTY,
+                                        caller_output_format_refusal,
+                                        effective_output_contract,
+                                        parse_call_output_schema)
 
 _SERVICES = Path(__file__).resolve().parents[1] / "app" / "services"
 
@@ -128,7 +125,8 @@ def test_no_schema_is_never_refused(accepts: bool) -> None:
 
 
 def test_the_setting_is_off_by_default_on_the_model_and_the_api() -> None:
-    from app.api.v1.schemas.agent import AgentResponse, CreateAgentRequest, UpdateAgentRequest
+    from app.api.v1.schemas.agent import (AgentResponse, CreateAgentRequest,
+                                          UpdateAgentRequest)
     from app.models.agent import Agent
 
     column = Agent.__table__.c.accept_caller_output_format

@@ -44,12 +44,11 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.config import settings
 from app.services import fleet_value_marks, roi
 from app.services.roi_spend import COST_SOURCE, COST_SOURCE_LABEL, unallocated
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 #: The currency used when neither the request nor the organization names one.
 DEFAULT_CURRENCY = "USD"
@@ -366,11 +365,10 @@ async def price_rows(
     *scope_agents* are the agents whose spend the report counts even without a record (a
     cost-only row each); ``None`` counts every agent that spent (the organization).
     """
-    from sqlalchemy import func
-
     from app.models.roi import RoiRunRecord
     from app.services import roi_spend
     from app.services.fleets import home_fleets_of
+    from sqlalchemy import func
 
     record_agents = {r.agent_id for r in rows if r.agent_id is not None}
     wanted = None if scope_agents is None else record_agents | scope_agents
@@ -654,7 +652,8 @@ async def load_pricing(db: AsyncSession, currency: str | None) -> Pricing:
     The one pricing of :func:`load_report` and of the ledger (``roi_ledger``), so a figure never
     differs between the scoped report and the list column of the same subject and window.
     """
-    from app.services.organization.profile import current_version, parse_profile, profile_json
+    from app.services.organization.profile import (current_version,
+                                                   parse_profile, profile_json)
     from app.services.roi_records import effective_baselines, list_rates
 
     baselines, overridden = await effective_baselines(db)

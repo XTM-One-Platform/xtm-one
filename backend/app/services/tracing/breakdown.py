@@ -39,11 +39,11 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any
 
-from sqlalchemy import Date, DateTime, String, and_, case, cast, false, func, literal, literal_column, not_, or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.services.departments import UNASSIGNED_KEY, UNATTRIBUTED_KEY
 from app.services.platform_builds import BEFORE_HISTORY_BUCKET
+from sqlalchemy import (Date, DateTime, String, and_, case, cast, false, func,
+                        literal, literal_column, not_, or_, select)
+from sqlalchemy.ext.asyncio import AsyncSession
 
 ATTRIBUTION_MODES: tuple[str, ...] = ("attributed", "raw")
 #: The attribution class of a row the backfill has not reached yet.
@@ -82,7 +82,10 @@ class Selection:
                 else_=literal(UNASSIGNED_KEY),
             )
         return case(
-            (and_(columns.attribution.is_not(None), columns.department_id.is_not(None)), cast(columns.department_id, String)),
+            (
+                and_(columns.attribution.is_not(None), columns.department_id.is_not(None)),
+                cast(columns.department_id, String),
+            ),
             (person.is_not(None), literal(UNASSIGNED_KEY)),
             else_=literal(UNATTRIBUTED_KEY),
         )

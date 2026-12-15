@@ -20,23 +20,13 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
-
 from app.api.v1.mcp_platform import OPENCRQ_MCP_READ_TOOLS, OPENCRQ_MCP_TOOLS
 from app.integrations.providers.opencrq import _common as opencrq_common
-from app.integrations.providers.opencrq import (
-    build_tools,
-    connectors,
-    control_validation,
-    dashboard,
-    findings,
-    threats,
-    treatment,
-)
+from app.integrations.providers.opencrq import (build_tools, connectors,
+                                                control_validation, dashboard,
+                                                findings, threats, treatment)
 from app.integrations.providers.opencrq._common import (
-    _grc_link,
-    _grc_primary_asset_link,
-    _grc_scenario_link,
-)
+    _grc_link, _grc_primary_asset_link, _grc_scenario_link)
 from app.tools.base import CallableToolExecutor, ToolCall
 
 BASE = "https://demo.opencrq.io"
@@ -106,12 +96,17 @@ def _recorded_trpc(answers: dict[str, Any]):
     calls: list[dict] = []
 
     async def fake(
-        base_url, headers, procedure, action, *, input=None, mutation=False,
-        tenant_id="", client=None,
+        base_url,
+        headers,
+        procedure,
+        action,
+        *,
+        input=None,
+        mutation=False,
+        tenant_id="",
+        client=None,
     ):
-        calls.append(
-            {"procedure": procedure, "input": input, "mutation": mutation, "tenant_id": tenant_id}
-        )
+        calls.append({"procedure": procedure, "input": input, "mutation": mutation, "tenant_id": tenant_id})
         answer = answers.get(procedure)
         if isinstance(answer, str) and answer.startswith("Error:"):
             return None, answer
@@ -126,9 +121,7 @@ def _recorded_trpc(answers: dict[str, Any]):
 async def _execute(tool: str, /, **arguments):
     executor = CallableToolExecutor()
     build_tools(TOKEN, executor)
-    return await executor.execute_tool(
-        ToolCall(id="call-1", name=tool, arguments={"tenant_id": TENANT, **arguments})
-    )
+    return await executor.execute_tool(ToolCall(id="call-1", name=tool, arguments={"tenant_id": TENANT, **arguments}))
 
 
 async def _run(tool: str, /, **arguments) -> str:
@@ -182,7 +175,8 @@ class Read:
 
 READS = {
     "get_opencrq_findings_summary": Read(
-        "get_opencrq_findings_summary", {},
+        "get_opencrq_findings_summary",
+        {},
         [
             # finding-score/finding-score-router.ts: getFindingsPanelCounts and
             # getOpenFindingFigures take estateInput, organizationId defaulting to null
@@ -191,15 +185,16 @@ READS = {
         ],
         ("findingScore.getFindingsPanelCounts", "findingScore.getOpenFindingFigures"),
         (
-            "Findings summary (whole tenant):", "Open findings: 28 on 16 of 40 assets",
+            "Findings summary (whole tenant):",
+            "Open findings: 28 on 16 of 40 assets",
             "By band: low 17 (+2 new), medium 4 (+0 new) (new since 2026-10-07)",
-            "Critical: 0, internet-exposed: 8, known exploited (CISA KEV): 21, "
-            "open for more than 90 days: 19",
+            "Critical: 0, internet-exposed: 8, known exploited (CISA KEV): 21, open for more than 90 days: 19",
             "7 findings wait for a CVSS vector",
         ),
     ),
     "get_opencrq_findings_summary_organization": Read(
-        "get_opencrq_findings_summary", {"organization_id": ORGANIZATION},
+        "get_opencrq_findings_summary",
+        {"organization_id": ORGANIZATION},
         [
             # organizations/organizations-router.ts: getOrganization input is {id}
             _sent("organizations.getOrganization", {"id": ORGANIZATION}),
@@ -207,13 +202,15 @@ READS = {
             _sent("findingScore.getOpenFindingFigures", {"organizationId": ORGANIZATION}),
         ],
         (
-            "organizations.getOrganization", "findingScore.getFindingsPanelCounts",
+            "organizations.getOrganization",
+            "findingScore.getFindingsPanelCounts",
             "findingScore.getOpenFindingFigures",
         ),
         ("Findings summary (Acme Bank, measured over the whole tenant estate):",),
     ),
     "get_opencrq_top_vulnerabilities": Read(
-        "get_opencrq_top_vulnerabilities", {},
+        "get_opencrq_top_vulnerabilities",
+        {},
         # finding-score/finding-score-router.ts: getTopVulnerabilities takes estateInput
         [_sent("findingScore.getTopVulnerabilities", {})],
         ("findingScore.getTopVulnerabilities",),
@@ -226,12 +223,22 @@ READS = {
         ),
     ),
     "list_opencrq_findings": Read(
-        "list_opencrq_findings", {"limit": 3},
+        "list_opencrq_findings",
+        {"limit": 3},
         # finding-score/finding-score-router.ts: listScoredFindings, pagedInput + estateInput +
         # state defaulting to applicable
-        [_sent("findingScore.listScoredFindings", {
-            "page": 1, "limit": 3, "sortBy": "score", "sortDesc": True, "state": "applicable",
-        })],
+        [
+            _sent(
+                "findingScore.listScoredFindings",
+                {
+                    "page": 1,
+                    "limit": 3,
+                    "sortBy": "score",
+                    "sortDesc": True,
+                    "state": "applicable",
+                },
+            )
+        ],
         ("findingScore.listScoredFindings",),
         (
             "Findings (whole tenant; page 1, showing 3 of 37):",
@@ -242,36 +249,58 @@ READS = {
         ),
     ),
     "list_opencrq_findings_of_a_cve": Read(
-        "list_opencrq_findings", {"cve_id": "cve-2021-44228", "state": "all", "limit": 3},
+        "list_opencrq_findings",
+        {"cve_id": "cve-2021-44228", "state": "all", "limit": 3},
         # the vulnerability filter is a discriminated union, {kind: 'cve', cveId}; a null state
         # reads both states
-        [_sent("findingScore.listScoredFindings", {
-            "page": 1, "limit": 3, "sortBy": "score", "sortDesc": True, "state": None,
-            "vulnerability": {"kind": "cve", "cveId": LOG4SHELL},
-        })],
+        [
+            _sent(
+                "findingScore.listScoredFindings",
+                {
+                    "page": 1,
+                    "limit": 3,
+                    "sortBy": "score",
+                    "sortDesc": True,
+                    "state": None,
+                    "vulnerability": {"kind": "cve", "cveId": LOG4SHELL},
+                },
+            )
+        ],
         ("findingScore.listScoredFindings",),
         ("Findings (whole tenant; page 1, showing 3 of 37):",),
     ),
     "get_opencrq_cve_finding": Read(
-        "get_opencrq_cve_finding", {"cve_id": LOG4SHELL},
+        "get_opencrq_cve_finding",
+        {"cve_id": LOG4SHELL},
         # finding-score/finding-score-router.ts: getUniqueCveFinding, estateInput + cveId
         [_sent("findingScore.getUniqueCveFinding", {"cveId": LOG4SHELL})],
         ("findingScore.getUniqueCveFinding",),
         (
             "[CVE finding] CVE-2021-44228 (Apache Log4j2 JNDI Remote Code Execution (Log4Shell))",
-            "Estate: whole tenant", "Score: 52 (medium)", "Affected assets: 3",
-            "Known exploited (CISA KEV): yes", "EPSS: 0.976", "First seen: 2025-11-13",
+            "Estate: whole tenant",
+            "Score: 52 (medium)",
+            "Affected assets: 3",
+            "Known exploited (CISA KEV): yes",
+            "EPSS: 0.976",
+            "First seen: 2025-11-13",
         ),
     ),
     "get_opencrq_asset_posture": Read(
-        "get_opencrq_asset_posture", {"supporting_asset_id": TRADING_PLATFORM},
+        "get_opencrq_asset_posture",
+        {"supporting_asset_id": TRADING_PLATFORM},
         [
             # finding-score/finding-score-router.ts: getAssetPosture input is {supportingAssetId}
             _sent("findingScore.getAssetPosture", {"supportingAssetId": TRADING_PLATFORM}),
             # listAssetFindings: pagedInput + supportingAssetId, state defaulting to applicable
-            _sent("findingScore.listAssetFindings", {
-                "supportingAssetId": TRADING_PLATFORM, "page": 1, "limit": 10, "sortBy": "score",
-            }),
+            _sent(
+                "findingScore.listAssetFindings",
+                {
+                    "supportingAssetId": TRADING_PLATFORM,
+                    "page": 1,
+                    "limit": 10,
+                    "sortBy": "score",
+                },
+            ),
         ],
         ("findingScore.getAssetPosture",),
         (
@@ -288,17 +317,20 @@ READS = {
         },
     ),
     "get_opencrq_technique_test_posture": Read(
-        "get_opencrq_technique_test_posture", {},
+        "get_opencrq_technique_test_posture",
+        {},
         # finding-score/finding-score-router.ts: getTechniqueTestPosture takes estateInput
         [_sent("findingScore.getTechniqueTestPosture", {})],
         ("findingScore.getTechniqueTestPosture",),
         (
             "Attack simulation results on 3 tested assets (whole tenant):",
-            "Prevention: 5 of 9 results held (56%)", "Detection: 5 of 10 results held (50%)",
+            "Prevention: 5 of 9 results held (56%)",
+            "Detection: 5 of 10 results held (50%)",
         ),
     ),
     "list_opencrq_threats": Read(
-        "list_opencrq_threats", {"limit": 3},
+        "list_opencrq_threats",
+        {"limit": 3},
         # threats/threats-router.ts: list, pagedInput(THREAT_LIST_SORT_KEYS) + filters
         [_sent("threats.list", {"page": 1, "limit": 3, "sortBy": "outcomeScore", "sortDesc": True})],
         ("threats.list",),
@@ -311,7 +343,8 @@ READS = {
         ),
     ),
     "get_opencrq_threat": Read(
-        "get_opencrq_threat", {"threat_id": SANDWORM},
+        "get_opencrq_threat",
+        {"threat_id": SANDWORM},
         [
             # threats/threats-router.ts: getDetail input is {id}, getOutcomeScoresForAnalysis {analysisId}
             _sent("threats.getDetail", {"id": SANDWORM}),
@@ -321,15 +354,18 @@ READS = {
         (
             "[Threat] Sandworm Team (G0034, intrusion-set)",
             f"{BASE}/{TENANT}/threat-center/threats/{SANDWORM}/overview",
-            "Actor class: state sponsored", "First seen: 2013-08-23",
+            "Actor class: state sponsored",
+            "First seen: 2013-08-23",
             "Goals: Disrupt regional power grid operations for as long as possible",
             "Targeted locations: Germany, France (matching your organizations: Germany, France)",
-            "Exploited CVEs (1): CVE-2020-1472", "T1485 Data Destruction",
+            "Exploited CVEs (1): CVE-2020-1472",
+            "T1485 Data Destruction",
             "Destructive Attack: 97% (5 matching techniques)",
         ),
     ),
     "list_opencrq_scenario_threats": Read(
-        "list_opencrq_scenario_threats", {"risk_scenario_id": SCENARIO},
+        "list_opencrq_scenario_threats",
+        {"risk_scenario_id": SCENARIO},
         # threats/threats-router.ts: getRelevantForScenario input is {scenarioId}
         [_sent("threats.getRelevantForScenario", {"scenarioId": SCENARIO})],
         ("threats.getRelevantForScenario",),
@@ -345,7 +381,8 @@ READS = {
         ),
     ),
     "list_opencrq_cve_threats": Read(
-        "list_opencrq_cve_threats", {"cve_id": LOG4SHELL},
+        "list_opencrq_cve_threats",
+        {"cve_id": LOG4SHELL},
         # threats/threats-router.ts: getByCveId input is {cveId}
         [_sent("threats.getByCveId", {"cveId": LOG4SHELL})],
         ("threats.getByCveId",),
@@ -355,7 +392,8 @@ READS = {
         ),
     ),
     "list_opencrq_treatment_plans": Read(
-        "list_opencrq_treatment_plans", {},
+        "list_opencrq_treatment_plans",
+        {},
         # treatment-plans/treatment-plans-router.ts: getTreatmentPlans, {organizationId?}
         [_sent("treatmentPlans.getTreatmentPlans", {})],
         ("treatmentPlans.getTreatmentPlans",),
@@ -367,7 +405,8 @@ READS = {
         ),
     ),
     "get_opencrq_treatment_plan": Read(
-        "get_opencrq_treatment_plan", {"treatment_plan_id": PLAN},
+        "get_opencrq_treatment_plan",
+        {"treatment_plan_id": PLAN},
         [
             # treatment-plans/treatment-plans-router.ts: getTreatmentPlan {id}, then {planId}
             _sent("treatmentPlans.getTreatmentPlan", {"id": PLAN}),
@@ -375,11 +414,13 @@ READS = {
             _sent("treatmentPlans.getTreatmentPlanCandidates", {"planId": PLAN}),
         ],
         (
-            "treatmentPlans.getTreatmentPlan", "treatmentPlans.getTreatmentPlanProjection",
+            "treatmentPlans.getTreatmentPlan",
+            "treatmentPlans.getTreatmentPlanProjection",
             "treatmentPlans.getTreatmentPlanCandidates",
         ),
         (
-            "[Treatment plan] Widen endpoint coverage", "Owner: Bob Johnson",
+            "[Treatment plan] Widen endpoint coverage",
+            "Owner: Bob Johnson",
             "Cost: 95,000 USD one-off, 140,000 USD/yr recurring",
             "IDPS Detection and Prevention Systems: from strength L1, coverage L1 to coverage L2",
             "IAM Identity and Access Management: from strength L2, coverage L2 to coverage L3",
@@ -390,7 +431,8 @@ READS = {
         ),
     ),
     "list_opencrq_budget_reviews": Read(
-        "list_opencrq_budget_reviews", {},
+        "list_opencrq_budget_reviews",
+        {},
         # budget-reviews/budget-reviews-router.ts: getBudgetReviews, {organizationId?}
         [_sent("budgetReviews.getBudgetReviews", {})],
         ("budgetReviews.getBudgetReviews",),
@@ -401,7 +443,8 @@ READS = {
         ),
     ),
     "get_opencrq_budget_review": Read(
-        "get_opencrq_budget_review", {"budget_review_id": REVIEW},
+        "get_opencrq_budget_review",
+        {"budget_review_id": REVIEW},
         [
             # budget-reviews/budget-reviews-router.ts: getBudgetReview {id}, getBudgetReviewFigures {reviewId}
             _sent("budgetReviews.getBudgetReview", {"id": REVIEW}),
@@ -409,9 +452,9 @@ READS = {
         ],
         ("budgetReviews.getBudgetReview", "budgetReviews.getBudgetReviewFigures"),
         (
-            "[Budget review] Exercice 2025-2026", "Owner: Alice Martin",
-            "Identity hardening project (build): 900,000 USD, amortized over 3 years, CSF PR/DE, "
-            "2 controls",
+            "[Budget review] Exercice 2025-2026",
+            "Owner: Alice Martin",
+            "Identity hardening project (build): 900,000 USD, amortized over 3 years, CSF PR/DE, 2 controls",
             "line Identity hardening project: spent 900,000 USD, loss avoided 2,256,048 USD/yr "
             "(P10 958,486 USD, P90 3,740,987 USD), return 151% (amortized 652%)",
             # a run line spends its whole amount in the year: no amortized return
@@ -421,7 +464,8 @@ READS = {
         ),
     ),
     "get_opencrq_control_validation": Read(
-        "get_opencrq_control_validation", {"control_id": EDR},
+        "get_opencrq_control_validation",
+        {"control_id": EDR},
         [
             # controls/capability/control-capabilities-router.ts: getControlCapability {id}
             _sent("controlCapabilities.getControlCapability", {"id": EDR}),
@@ -432,19 +476,19 @@ READS = {
         ("controlValidation.getControlValidation", "controlValidation.getControlValidationEvidence"),
         (
             f"[Control validation] EDR Endpoint Detection and Response (id: {EDR}, whole tenant)",
-            "Techniques tested: 3, validated: 1, contradicted: 2", "Latest proof: 2026-10-08",
+            "Techniques tested: 3, validated: 1, contradicted: 2",
+            "Latest proof: 2026-10-08",
             "Contradicted technique checks (3): T1190 detect (1/2 votes)",
             "Validated technique checks (1): T1003 prevent (1/1 votes)",
-            "T1190 detect: contradicted in Web exploitation simulation (EDR, 2026-10-07) on "
-            "Card Authorization Engine",
+            "T1190 detect: contradicted in Web exploitation simulation (EDR, 2026-10-07) on Card Authorization Engine",
         ),
         overrides={
-            "controlCapabilities.getControlCapability":
-                _fixture("controlCapabilities.getControlCapability.edr")[1],
+            "controlCapabilities.getControlCapability": _fixture("controlCapabilities.getControlCapability.edr")[1],
         },
     ),
     "get_opencrq_risk_dashboard": Read(
-        "get_opencrq_risk_dashboard", {},
+        "get_opencrq_risk_dashboard",
+        {},
         [
             # dashboard/dashboard-router.ts: getScenarioSummaries takes WindowedDashboardInput,
             # the others DashboardInput, organizationId optional and not nullable
@@ -454,8 +498,10 @@ READS = {
             _sent("dashboard.getMostActiveThreats", {}),
         ],
         (
-            "dashboard.getScenarioSummaries", "dashboard.getToleranceGaps",
-            "dashboard.getTopControls", "dashboard.getMostActiveThreats",
+            "dashboard.getScenarioSummaries",
+            "dashboard.getToleranceGaps",
+            "dashboard.getTopControls",
+            "dashboard.getMostActiveThreats",
         ),
         (
             "Total exposure: 630,733 USD/yr over 2 priced of 3 risk scenarios.",
@@ -467,14 +513,14 @@ READS = {
             "Data Breach on Retail Lending Platform: 52,797,958 USD loss at 10% annual "
             "probability, above the 50,000,000 USD the scenario tolerance accepts",
             "1 scenarios have no risk tolerance set.",
-            "DLP Data Loss Prevention: improve coverage, ALE reduction "
-            "4,655,896 USD/yr across 6 scenarios",
+            "DLP Data Loss Prevention: improve coverage, ALE reduction 4,655,896 USD/yr across 6 scenarios",
             # the recorded dashboard row has no lastObservedAt
             "Salt Typhoon (intrusion-set): activity unknown, relevant to 7 scenarios",
         ),
     ),
     "list_opencrq_connectors": Read(
-        "list_opencrq_connectors", {},
+        "list_opencrq_connectors",
+        {},
         # connectors/connectors-router.ts: listConnectors, no input
         [_sent("connectors.listConnectors")],
         ("connectors.listConnectors",),
@@ -486,7 +532,8 @@ READS = {
         ),
     ),
     "list_opencrq_connector_syncs_stream": Read(
-        "list_opencrq_connector_syncs", {"source": "opencti"},
+        "list_opencrq_connector_syncs",
+        {"source": "opencti"},
         # connectors/connectors-router.ts: getStreamState answers the live stream, listRuns refuses it
         [_sent("connectors.getStreamState", {"source": "opencti"})],
         ("connectors.getStreamState",),
@@ -584,10 +631,12 @@ async def test_invalid_arguments_return_before_any_call(name, args, expected):
 async def test_a_closed_estate_names_its_mapped_assets():
     _, organization = _fixture("organizations.getOrganization")
     closed = dict(organization, estateMode="closed", mappedAssetCount=12)
-    with _recorded_trpc({
-        "organizations.getOrganization": closed,
-        "findingScore.getTopVulnerabilities": _fixture("findingScore.getTopVulnerabilities")[1],
-    }):
+    with _recorded_trpc(
+        {
+            "organizations.getOrganization": closed,
+            "findingScore.getTopVulnerabilities": _fixture("findingScore.getTopVulnerabilities")[1],
+        }
+    ):
         out = await _run("get_opencrq_top_vulnerabilities", organization_id=ORGANIZATION)
     assert "Top 3 vulnerabilities by finding score (Acme Bank, its 12 mapped assets):" in out
     # A CVE finding is read per organization, so its link opens under the one asked for.
@@ -603,9 +652,14 @@ async def test_an_unknown_organization_stops_a_findings_read():
 
 async def test_a_failed_dashboard_section_is_named_and_the_rest_still_shown():
     answers = {
-        **dict(_fixture(name) for name in (
-            "dashboard.getScenarioSummaries", "dashboard.getToleranceGaps", "dashboard.getTopControls",
-        )),
+        **dict(
+            _fixture(name)
+            for name in (
+                "dashboard.getScenarioSummaries",
+                "dashboard.getToleranceGaps",
+                "dashboard.getTopControls",
+            )
+        ),
         "dashboard.getMostActiveThreats": (
             "Error: OpenCRQ server error (500) while trying to get most active threats."
         ),
@@ -617,12 +671,13 @@ async def test_a_failed_dashboard_section_is_named_and_the_rest_still_shown():
 
 
 async def test_a_control_no_simulation_tested_is_declared_not_proven():
-    with _recorded_trpc({
-        "controlCapabilities.getControlCapability":
-            _fixture("controlCapabilities.getControlCapability.edr")[1],
-        "controlValidation.getControlValidation": {"summary": {"testedTechniques": 0}, "cells": []},
-        "controlValidation.getControlValidationEvidence": [],
-    }):
+    with _recorded_trpc(
+        {
+            "controlCapabilities.getControlCapability": _fixture("controlCapabilities.getControlCapability.edr")[1],
+            "controlValidation.getControlValidation": {"summary": {"testedTechniques": 0}, "cells": []},
+            "controlValidation.getControlValidationEvidence": [],
+        }
+    ):
         out = await _run("get_opencrq_control_validation", control_id=EDR)
     assert "its posture is declared, not proven" in out
 
@@ -641,11 +696,17 @@ async def test_a_control_that_cannot_be_read_is_not_reported_as_untested():
 async def test_connector_syncs_list_a_job_connector_runs():
     runs = {
         "inProgress": [],
-        "completed": [{
-            "id": "r-1", "status": "succeeded", "enqueuedAt": "2026-10-14T06:00:00.000Z",
-            "finishedAt": "2026-10-14T06:01:10.000Z", "processedTotal": 10, "expectedTotal": 10,
-            "triggeredBy": "schedule",
-        }],
+        "completed": [
+            {
+                "id": "r-1",
+                "status": "succeeded",
+                "enqueuedAt": "2026-10-14T06:00:00.000Z",
+                "finishedAt": "2026-10-14T06:01:10.000Z",
+                "processedTotal": 10,
+                "expectedTotal": 10,
+                "triggeredBy": "schedule",
+            }
+        ],
         "inProgressCount": 0,
         "completedCount": 31,
     }
@@ -672,8 +733,12 @@ async def test_a_whole_list_pages_with_an_offset():
 
 def _threat(name: str, observed: str | None, **extra) -> dict:
     return {
-        "id": name, "name": name, "entityType": "intrusion-set",
-        "activityScore": 0.5, "lastObservedAt": observed, **extra,
+        "id": name,
+        "name": name,
+        "entityType": "intrusion-set",
+        "activityScore": 0.5,
+        "lastObservedAt": observed,
+        **extra,
     }
 
 
@@ -700,23 +765,27 @@ def _relevant(name: str, relevance: float, score: float | None, weight: float, *
 
 
 async def test_an_undated_threat_ranks_after_the_dated_ones_with_a_low_non_zero_score():
-    out = await _scenario_threats([
-        _relevant("Undated", 0.9, None, 0.021),
-        _relevant("Dated", 0.2, 0.5, 0.5),
-    ])
+    out = await _scenario_threats(
+        [
+            _relevant("Undated", 0.9, None, 0.021),
+            _relevant("Dated", 0.2, 0.5, 0.5),
+        ]
+    )
     assert out.index("- Dated ") < out.index("- Undated ")
     assert "- Undated (intrusion-set): threat score 2, relevance 90%, matches none; activity unknown" in out
     assert "- Dated (intrusion-set): threat score 10," in out
 
 
 async def test_a_threat_ranks_on_the_unrounded_product_and_ties_keep_relevance_order():
-    out = await _scenario_threats([
-        _relevant("Low", 0.5, None, 0.021),
-        _relevant("High", 0.9, None, 0.021),
-        # both round to 2, but 0.9 x 0.0225 outweighs 0.95 x 0.0205
-        _relevant("Heavier", 0.9, None, 0.0225),
-        _relevant("Lighter", 0.95, None, 0.0205),
-    ])
+    out = await _scenario_threats(
+        [
+            _relevant("Low", 0.5, None, 0.021),
+            _relevant("High", 0.9, None, 0.021),
+            # both round to 2, but 0.9 x 0.0225 outweighs 0.95 x 0.0205
+            _relevant("Heavier", 0.9, None, 0.0225),
+            _relevant("Lighter", 0.95, None, 0.0205),
+        ]
+    )
     names = [line.split(" (")[0] for line in out.splitlines() if line.startswith("- ")]
     assert names == ["- Heavier", "- Lighter", "- High", "- Low"]
     assert threats._threat_score(_relevant("Heavier", 0.9, None, 0.0225)) == 2
@@ -724,10 +793,12 @@ async def test_a_threat_ranks_on_the_unrounded_product_and_ties_keep_relevance_o
 
 
 async def test_two_undated_threats_of_the_same_weight_follow_their_relevance():
-    out = await _scenario_threats([
-        _relevant("Less", 0.4, None, 0.021),
-        _relevant("More", 0.8, None, 0.021),
-    ])
+    out = await _scenario_threats(
+        [
+            _relevant("Less", 0.4, None, 0.021),
+            _relevant("More", 0.8, None, 0.021),
+        ]
+    )
     assert out.index("- More ") < out.index("- Less ")
 
 
@@ -768,9 +839,7 @@ async def test_a_page_past_the_end_says_so():
 
 async def test_a_client_sending_null_or_a_string_number_gets_an_answer():
     with _recorded_trpc({"threats.list": _fixture("threats.list")[1]}) as calls:
-        out = await _run(
-            "list_opencrq_threats", search=None, attack_outcome_id=None, page="1", limit="3"
-        )
+        out = await _run("list_opencrq_threats", search=None, attack_outcome_id=None, page="1", limit="3")
     assert "Threats (page 1, showing 3 of 16):" in out
     assert calls[0]["input"] == {"page": 1, "limit": 3, "sortBy": "outcomeScore", "sortDesc": True}
     with _recorded_trpc({}) as calls:
@@ -802,10 +871,12 @@ async def test_an_organization_must_be_a_uuid():
 
 async def test_an_unreported_estate_mode_claims_no_estate():
     _, organization = _fixture("organizations.getOrganization")
-    with _recorded_trpc({
-        "organizations.getOrganization": {k: v for k, v in organization.items() if k != "estateMode"},
-        "findingScore.getTechniqueTestPosture": _fixture("findingScore.getTechniqueTestPosture")[1],
-    }):
+    with _recorded_trpc(
+        {
+            "organizations.getOrganization": {k: v for k, v in organization.items() if k != "estateMode"},
+            "findingScore.getTechniqueTestPosture": _fixture("findingScore.getTechniqueTestPosture")[1],
+        }
+    ):
         out = await _run("get_opencrq_technique_test_posture", organization_id=ORGANIZATION)
     assert "(Acme Bank, estate not reported by OpenCRQ):" in out
 
@@ -816,14 +887,14 @@ async def test_an_organization_dashboard_names_it_and_links_under_it():
         {"name": "Unmapped", "noMappedAsset": True, "latestRun": {"aleMean": 9_000_000}},
         {"name": "Steady", "latestRun": {"aleMean": 100_000}, "trend": {"deltaPct": 0.004}},
     ]
-    with _recorded_trpc({
-        "organizations.getOrganization": organization,
-        "dashboard.getScenarioSummaries": scenarios,
-    }) as calls:
+    with _recorded_trpc(
+        {
+            "organizations.getOrganization": organization,
+            "dashboard.getScenarioSummaries": scenarios,
+        }
+    ) as calls:
         out = await _run("get_opencrq_risk_dashboard", organization_id=ORGANIZATION)
-    assert calls[1] == _sent(
-        "dashboard.getScenarioSummaries", {"windowDays": 90, "organizationId": ORGANIZATION}
-    )
+    assert calls[1] == _sent("dashboard.getScenarioSummaries", {"windowDays": 90, "organizationId": ORGANIZATION})
     assert "Risk dashboard (Acme Bank, last 90 days):" in out
     assert f"{BASE}/{TENANT}/{ORGANIZATION}/dashboards/risk)" in out
     # OpenCRQ keeps an unmapped scenario's last run on the row but counts it as not priced

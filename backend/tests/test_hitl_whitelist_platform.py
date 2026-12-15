@@ -19,14 +19,10 @@ test has no opinion about whether it is right.
 from pathlib import Path
 
 import pytest
-
-from app.services.hitl_whitelist_platform import (
-    HAND_GATED,
-    PLATFORM_PROVIDERS,
-    platform_read_tools,
-    provider_of,
-    read_tools_for,
-)
+from app.services.hitl_whitelist_platform import (HAND_GATED,
+                                                  PLATFORM_PROVIDERS,
+                                                  platform_read_tools,
+                                                  provider_of, read_tools_for)
 
 _SNAPSHOT = Path(__file__).with_name("data") / "hitl_platform_read_whitelist.txt"
 
@@ -149,24 +145,17 @@ def test_every_read_classified_download_tool_is_hand_gated():
     downloads: set[str] = set()
     for provider, builder in PROVIDER_TOOLS.items():
         try:
-            defs = builder(
-                build_dummy_token(provider), CallableToolExecutor(), refresh_fn=lambda: None
-            )
+            defs = builder(build_dummy_token(provider), CallableToolExecutor(), refresh_fn=lambda: None)
         except Exception:  # noqa: S112 - introspection only, as above
             continue
         downloads.update(
-            d.name
-            for d in defs
-            if d.name
-            and d.name.startswith("download_")
-            and infer_tool_type(d.name) == "read"
+            d.name for d in defs if d.name and d.name.startswith("download_") and infer_tool_type(d.name) == "read"
         )
 
     assert downloads, "the guard is meaningless if no provider declares a download"
     ungated = sorted(downloads - HAND_GATED.keys())
     assert not ungated, (
-        f"Read-classified download tools not in HAND_GATED: {ungated}. Add them "
-        "with the download reason."
+        f"Read-classified download tools not in HAND_GATED: {ungated}. Add them with the download reason."
     )
 
 

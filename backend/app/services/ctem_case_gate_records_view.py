@@ -15,14 +15,13 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.agent import Agent
 from app.models.decision import Decision
 from app.models.group import Group
 from app.models.user import User
 from app.services import ctem_case_gate_records as gates
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 
 def _uuid(value: Any) -> uuid.UUID | None:
@@ -103,7 +102,8 @@ async def _names(db: AsyncSession, ids: dict[str, set[str]], viewer_id: uuid.UUI
             names[str(group_id)] = name
     agents = [a for a in (_uuid(i) for i in ids["agent"]) if a]
     if agents:
-        from app.api.v1.helpers import caller_visible_filter, get_user_group_ids
+        from app.api.v1.helpers import (caller_visible_filter,
+                                        get_user_group_ids)
 
         viewer_groups = await get_user_group_ids(db, viewer_id)
         rows = await db.execute(

@@ -18,7 +18,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_validation_scopes as scopes
 from app.services.organization import profile as oc
 

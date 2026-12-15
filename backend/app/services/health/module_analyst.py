@@ -44,10 +44,9 @@ from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any, Final, Literal
 
+from app.services.tool_classification import infer_tool_type
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.services.tool_classification import infer_tool_type
 
 logger = logging.getLogger(__name__)
 
@@ -376,7 +375,9 @@ async def _start(
             state.last_value[DEPLOY_KEY] = build if trigger == "deploy" else taken
     await db.commit()
     if not result.started:
-        logger.info("Platform Health module analyst on %s (%s): no cycle (%s)", registration_id, trigger, result.refusal)
+        logger.info(
+            "Platform Health module analyst on %s (%s): no cycle (%s)", registration_id, trigger, result.refusal
+        )
     return result.started
 
 

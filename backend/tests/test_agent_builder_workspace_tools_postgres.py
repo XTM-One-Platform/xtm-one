@@ -18,11 +18,8 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-import pytest
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
+import pytest
 from app.models.audit_log import AuditLog
 from app.models.chat import Conversation
 from app.models.knowledge_base import KnowledgeBase
@@ -32,6 +29,8 @@ from app.models.workspace import Workspace, WorkspaceKnowledgeBase
 from app.services.builtin_tools import build_agent_builder_tool
 from app.services.workspaces import create_workspace, ensure_default_workspace
 from app.tools.base import ToolCall
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -45,14 +44,10 @@ async def _database() -> AsyncIterator[async_sessionmaker]:
         yield db.sessions
 
 
-async def _tool(
-    caller: User | str, name: str, /, conversation_id: str | None = None, **arguments
-) -> str:
+async def _tool(caller: User | str, name: str, /, conversation_id: str | None = None, **arguments) -> str:
     user_id = caller if isinstance(caller, str) else str(caller.id)
     _, executor = build_agent_builder_tool(None, user_id, conversation_id=conversation_id)
-    result = await executor.execute_tool(
-        ToolCall(id=str(uuid.uuid4()), name=name, arguments=arguments)
-    )
+    result = await executor.execute_tool(ToolCall(id=str(uuid.uuid4()), name=name, arguments=arguments))
     return result.content
 
 
@@ -131,13 +126,13 @@ async def test_create_then_move_the_current_conversation_by_name() -> None:
             workspace = (
                 await s.execute(select(Workspace).where(Workspace.user_id == alice.id, Workspace.name == "Acme audit"))
             ).scalar_one()
-            audit = (
-                await s.execute(select(AuditLog).where(AuditLog.entity_id == str(workspace.id)))
-            ).scalar_one()
+            audit = (await s.execute(select(AuditLog).where(AuditLog.entity_id == str(workspace.id)))).scalar_one()
             assert audit.details["via"] == "agent"
 
         moved = await _tool(
-            alice, "move_conversations_to_workspace", conversation_id=str(here.id),
+            alice,
+            "move_conversations_to_workspace",
+            conversation_id=str(here.id),
             workspace_id="acme audit",
         )
         assert "Moved 1 conversation(s) into **Acme audit**" in moved, moved
@@ -149,13 +144,18 @@ async def test_create_then_move_the_current_conversation_by_name() -> None:
         assert "this conversation is filed here" in listed, listed
 
         again = await _tool(
-            alice, "move_conversations_to_workspace", conversation_id=str(here.id),
-            workspace_id=str(workspace.id), conversation_ids="current",
+            alice,
+            "move_conversations_to_workspace",
+            conversation_id=str(here.id),
+            workspace_id=str(workspace.id),
+            conversation_ids="current",
         )
         assert "Already in **Acme audit**" in again, again
 
         unfiled = await _tool(
-            alice, "move_conversations_to_workspace", conversation_id=str(here.id),
+            alice,
+            "move_conversations_to_workspace",
+            conversation_id=str(here.id),
             workspace_id="none",
         )
         assert "out of their workspace" in unfiled, unfiled
@@ -183,7 +183,9 @@ async def test_only_the_owners_conversations_move_and_all_or_nothing() -> None:
             await s.commit()
 
         answer = await _tool(
-            alice, "move_conversations_to_workspace", workspace_id=str(workspace.id),
+            alice,
+            "move_conversations_to_workspace",
+            workspace_id=str(workspace.id),
             conversation_ids=f"{mine.id}, {theirs.id}",
         )
         assert "not found, or not yours" in answer and str(theirs.id) in answer, answer
@@ -202,19 +204,25 @@ async def test_a_workspace_the_caller_cannot_see_answers_like_an_unknown_one() -
             await s.commit()
 
         on_hidden = await _tool(
-            alice, "move_conversations_to_workspace", workspace_id=str(hidden.id),
+            alice,
+            "move_conversations_to_workspace",
+            workspace_id=str(hidden.id),
             conversation_ids=str(mine.id),
         )
         missing = uuid.uuid4()
         on_missing = await _tool(
-            alice, "move_conversations_to_workspace", workspace_id=str(missing),
+            alice,
+            "move_conversations_to_workspace",
+            workspace_id=str(missing),
             conversation_ids=str(mine.id),
         )
         assert on_hidden.replace(str(hidden.id), "<id>") == on_missing.replace(str(missing), "<id>")
         assert "not found" in on_missing, on_missing
         # By name, a workspace the caller cannot see is simply not one of theirs.
         by_name = await _tool(
-            alice, "move_conversations_to_workspace", workspace_id="Bob private",
+            alice,
+            "move_conversations_to_workspace",
+            workspace_id="Bob private",
             conversation_ids=str(mine.id),
         )
         assert "No workspace named" in by_name, by_name
@@ -236,7 +244,9 @@ async def test_a_read_only_grantee_reads_but_cannot_file() -> None:
         opened = await _tool(alice, "get_workspace", workspace_id=str(shared.id))
         assert "**Team**" in opened and "read it only" in opened, opened
         refused = await _tool(
-            alice, "move_conversations_to_workspace", workspace_id=str(shared.id),
+            alice,
+            "move_conversations_to_workspace",
+            workspace_id=str(shared.id),
             conversation_ids=str(mine.id),
         )
         assert "don't have permission to use this workspace" in refused, refused
@@ -251,25 +261,25 @@ async def test_an_archived_workspace_takes_no_conversation_until_restored() -> N
             mine = await _conversation(s, alice, "Mine")
             await s.commit()
 
-        assert "archived" in await _tool(
-            alice, "update_workspace", workspace_id=str(workspace.id), archived=True
-        )
+        assert "archived" in await _tool(alice, "update_workspace", workspace_id=str(workspace.id), archived=True)
         refused = await _tool(
-            alice, "move_conversations_to_workspace", workspace_id=str(workspace.id),
+            alice,
+            "move_conversations_to_workspace",
+            workspace_id=str(workspace.id),
             conversation_ids=str(mine.id),
         )
         assert "That workspace is archived." in refused, refused
         # Kwargs reach the handler verbatim: the string "false" restores it,
         # where `bool("false")` would have kept it archived.
-        assert "restored" in await _tool(
-            alice, "update_workspace", workspace_id=str(workspace.id), archived="false"
-        )
+        assert "restored" in await _tool(alice, "update_workspace", workspace_id=str(workspace.id), archived="false")
         assert (await _reload(sessions, Workspace, workspace.id)).is_archived is False
         assert "must be 'true' or 'false'" in await _tool(
             alice, "update_workspace", workspace_id=str(workspace.id), archived="maybe"
         )
         assert "Moved 1" in await _tool(
-            alice, "move_conversations_to_workspace", workspace_id=str(workspace.id),
+            alice,
+            "move_conversations_to_workspace",
+            workspace_id=str(workspace.id),
             conversation_ids=str(mine.id),
         )
 
@@ -285,17 +295,11 @@ async def test_the_default_is_neither_archived_nor_deleted_and_can_change() -> N
         assert "cannot be archived" in await _tool(
             alice, "update_workspace", workspace_id=str(default.id), archived=True
         )
-        assert "cannot be deleted" in await _tool(
-            alice, "delete_workspace", workspace_id=str(default.id)
-        )
-        assert "now your default" in await _tool(
-            alice, "set_default_workspace", workspace_id="Research"
-        )
+        assert "cannot be deleted" in await _tool(alice, "delete_workspace", workspace_id=str(default.id))
+        assert "now your default" in await _tool(alice, "set_default_workspace", workspace_id="Research")
         assert (await _reload(sessions, Workspace, other.id)).is_default is True
         assert (await _reload(sessions, Workspace, default.id)).is_default is False
-        assert "already your default" in await _tool(
-            alice, "set_default_workspace", workspace_id=str(other.id)
-        )
+        assert "already your default" in await _tool(alice, "set_default_workspace", workspace_id=str(other.id))
 
 
 async def test_deleting_unfiles_conversations_and_is_refused_while_work_items_remain() -> None:
@@ -333,30 +337,34 @@ async def test_knowledge_bases_are_bound_only_when_the_caller_sees_them() -> Non
             await s.commit()
 
         refused = await _tool(
-            alice, "update_workspace_knowledge_bases", workspace_id=str(workspace.id),
+            alice,
+            "update_workspace_knowledge_bases",
+            workspace_id=str(workspace.id),
             add_knowledge_base_ids=f"{visible.id},{hidden.id}",
         )
         assert "not visible to you" in refused and "Nothing was changed" in refused, refused
         assert "Bob corpus" not in refused
 
         bound = await _tool(
-            alice, "update_workspace_knowledge_bases", workspace_id=str(workspace.id),
+            alice,
+            "update_workspace_knowledge_bases",
+            workspace_id=str(workspace.id),
             add_knowledge_base_ids=str(visible.id),
         )
         assert "1 knowledge base(s) bound" in bound and "Policies" in bound, bound
         assert "Policies" in await _tool(alice, "get_workspace", workspace_id="Research")
 
         unbound = await _tool(
-            alice, "update_workspace_knowledge_bases", workspace_id=str(workspace.id),
+            alice,
+            "update_workspace_knowledge_bases",
+            workspace_id=str(workspace.id),
             remove_knowledge_base_ids=str(visible.id),
         )
         assert "1 unbound" in unbound and "Now bound: none" in unbound, unbound
         async with sessions() as s:
             assert (
                 await s.execute(
-                    select(WorkspaceKnowledgeBase).where(
-                        WorkspaceKnowledgeBase.workspace_id == workspace.id
-                    )
+                    select(WorkspaceKnowledgeBase).where(WorkspaceKnowledgeBase.workspace_id == workspace.id)
                 )
             ).first() is None
             assert await s.get(KnowledgeBase, visible.id) is not None
@@ -402,8 +410,12 @@ async def test_update_clears_the_optional_fields_like_rest_and_omitted_keeps_the
             await s.commit()
 
         styled = await _tool(
-            alice, "update_workspace", workspace_id=str(workspace.id),
-            description="CTI threads", icon="Shield", color="#00d4ff",
+            alice,
+            "update_workspace",
+            workspace_id=str(workspace.id),
+            description="CTI threads",
+            icon="Shield",
+            color="#00d4ff",
         )
         assert "updated" in styled, styled
 
@@ -413,8 +425,12 @@ async def test_update_clears_the_optional_fields_like_rest_and_omitted_keeps_the
         assert (kept.description, kept.icon, kept.color) == ("CTI threads", "Shield", "#00d4ff")
 
         cleared = await _tool(
-            alice, "update_workspace", workspace_id=str(workspace.id),
-            description="", icon="", color="",
+            alice,
+            "update_workspace",
+            workspace_id=str(workspace.id),
+            description="",
+            icon="",
+            color="",
         )
         assert "description cleared" in cleared and "default icon" in cleared, cleared
         after = await _reload(sessions, Workspace, workspace.id)
@@ -466,8 +482,10 @@ async def test_a_workspace_named_like_an_unfile_word_is_never_unfiled_silently()
             await s.commit()
 
         refused = await _tool(
-            alice, "move_conversations_to_workspace",
-            workspace_id="None", conversation_ids=str(thread.id),
+            alice,
+            "move_conversations_to_workspace",
+            workspace_id="None",
+            conversation_ids=str(thread.id),
         )
         assert str(named_none.id) in refused and "Nothing was moved" in refused, refused
         assert "workspace_id null" in refused, "the refusal names the unambiguous unfile value"
@@ -496,7 +514,9 @@ async def test_removing_a_knowledge_base_the_caller_cannot_see_says_so() -> None
             await s.commit()
 
         answer = await _tool(
-            alice, "update_workspace_knowledge_bases", workspace_id=str(workspace.id),
+            alice,
+            "update_workspace_knowledge_bases",
+            workspace_id=str(workspace.id),
             remove_knowledge_base_ids=str(hidden.id),
         )
         assert "or not visible to you" in answer, answer

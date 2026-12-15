@@ -14,10 +14,9 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
-from sqlalchemy.dialects import postgresql
-
 from app.services import ctem_scope_gate_backfill as backfill
 from app.services import ctem_scope_gate_store as store
+from sqlalchemy.dialects import postgresql
 
 NOW = datetime(2026, 12, 9, 10, 30, tzinfo=UTC)
 

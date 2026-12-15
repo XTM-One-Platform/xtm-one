@@ -10,12 +10,9 @@ import re
 
 import pytest
 
-from scripts.dump_platform_read_whitelist import (
-    INTEGRATION_SNAPSHOT,
-    SNAPSHOT,
-    render,
-    render_integrations,
-)
+from scripts.dump_platform_read_whitelist import (INTEGRATION_SNAPSHOT,
+                                                  SNAPSHOT, render,
+                                                  render_integrations)
 
 CASES = [
     pytest.param(SNAPSHOT, render, id="platform"),

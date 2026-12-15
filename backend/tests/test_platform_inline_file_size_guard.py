@@ -15,13 +15,11 @@ the DoS protection.
 
 import base64
 
-from app.api.v1.platform import (
-    _MAX_INLINE_FILE_B64_LENGTH,
-    _MAX_INLINE_FILE_BYTES,
-    _MAX_INLINE_FILES_TOTAL_B64_LENGTH,
-    _MAX_INLINE_FILES_TOTAL_BYTES,
-    _max_b64_length_for,
-)
+from app.api.v1.platform import (_MAX_INLINE_FILE_B64_LENGTH,
+                                 _MAX_INLINE_FILE_BYTES,
+                                 _MAX_INLINE_FILES_TOTAL_B64_LENGTH,
+                                 _MAX_INLINE_FILES_TOTAL_BYTES,
+                                 _max_b64_length_for)
 
 
 class TestMaxB64LengthFor:

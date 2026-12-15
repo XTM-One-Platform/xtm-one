@@ -17,7 +17,6 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import scheduled_work_items as swi
 
 PARIS = "Europe/Paris"
@@ -101,7 +100,9 @@ def test_an_instruction_done_outcome_keeps_the_agent_answer_as_written():
 
 @pytest.mark.parametrize("mode", ["exact", "instruction"])
 def test_a_blocked_outcome_gives_the_reason_and_one_fix_never_the_raw_error(mode):
-    raw = "'send_microsoft_chat_message' returned an error, so it may not have been done: 403 chat 19:abc@unq.gbl.spaces"
+    raw = (
+        "'send_microsoft_chat_message' returned an error, so it may not have been done: 403 chat 19:abc@unq.gbl.spaces"
+    )
     item = _item(status="blocked", outcome_code=swi.OUTCOME_EXECUTION, result=raw, action_mode=mode)
     text = swi.outcome_text(item, PARIS)
     assert text.startswith("**Not run**: ")

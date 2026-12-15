@@ -6,7 +6,6 @@ import time
 from types import SimpleNamespace
 
 import pytest
-
 from app.services.agent_accounts import pipeline, state
 from app.services.agent_accounts.providers import ProviderCapabilities
 from app.services.agent_accounts.rules import normalize_rules
@@ -233,7 +232,9 @@ async def test_an_answer_in_a_channel_heard_for_mentions_only_follows_its_thread
     account = SimpleNamespace(id="acct", agent_id="agent", enabled=True, rules=mentions)
 
     def _reply(conversation_type: str):
-        return SimpleNamespace(conversation_type=conversation_type, conversation_id="c", thread_id="c:root", route=ROUTE)
+        return SimpleNamespace(
+            conversation_type=conversation_type, conversation_id="c", thread_id="c:root", route=ROUTE
+        )
 
     await pipeline._follow_thread(provider, account, _reply("channel"))
     assert followed == [("acct", "c", "c:root", ROUTE)]
@@ -242,7 +243,9 @@ async def test_an_answer_in_a_channel_heard_for_mentions_only_follows_its_thread
     # A chat is heard in full; a channel a rule answers in full too; a rule that takes no follow-up
     # follows nothing; a provider that cannot read a thread neither.
     await pipeline._follow_thread(provider, account, _reply("group"))
-    everything = SimpleNamespace(**{**vars(account), "rules": normalize_rules([{"conversation_types": ["channel"], "trigger": "any"}])})
+    everything = SimpleNamespace(
+        **{**vars(account), "rules": normalize_rules([{"conversation_types": ["channel"], "trigger": "any"}])}
+    )
     await pipeline._follow_thread(provider, everything, _reply("channel"))
     no_threads = SimpleNamespace(
         **{**vars(account), "rules": normalize_rules([{"conversation_types": ["channel"], "continue_threads": False}])}

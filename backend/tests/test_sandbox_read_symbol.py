@@ -86,11 +86,7 @@ def test_a_python_file_that_does_not_parse_falls_back_to_the_scan():
 
 
 def test_a_typescript_definition_runs_to_the_next_one_at_its_depth():
-    ts = (
-        "export function a() {\n  return 1;\n}\n\n"
-        "export class B {\n  m() {}\n}\n\n"
-        "export const c = () => 3;\n"
-    )
+    ts = "export function a() {\n  return 1;\n}\n\nexport class B {\n  m() {}\n}\n\nexport const c = () => 3;\n"
     spans = _spans("x.ts", ts)
     assert spans["a"][:2] == (1, 3)
     assert spans["B"][:2] == (5, 7)

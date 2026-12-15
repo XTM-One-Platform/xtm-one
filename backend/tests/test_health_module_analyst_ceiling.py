@@ -15,7 +15,6 @@ from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
-
 from app.llm.base import ChatMessage, ChatResponse
 from app.services import assignment_engine as assignment_engine_mod
 from app.services.health import budget as health_budget

@@ -20,7 +20,6 @@ The contract is:
 """
 
 import pytest
-
 from app.api.v1.platform import _should_forward_platform_status_event
 
 
@@ -28,9 +27,7 @@ def test_platform_chat_forwards_thinking_text_status_event():
     """Reasoning prose carrying ``status='thinking_text'`` MUST forward —
     the chatbot renders it in the dedicated reasoning pane.
     """
-    assert _should_forward_platform_status_event(
-        {"status": "thinking_text", "content": "model reasoning"}
-    )
+    assert _should_forward_platform_status_event({"status": "thinking_text", "content": "model reasoning"})
 
 
 @pytest.mark.parametrize(
@@ -87,6 +84,4 @@ def test_platform_chat_forwards_unknown_status_values(status_value):
 def test_platform_chat_keeps_the_agentic_action_charge_private():
     from app.services.agent_chat import AGENTIC_ACTION_STATUS
 
-    assert not _should_forward_platform_status_event(
-        {"status": AGENTIC_ACTION_STATUS, "actions": 1}
-    )
+    assert not _should_forward_platform_status_event({"status": AGENTIC_ACTION_STATUS, "actions": 1})

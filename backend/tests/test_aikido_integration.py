@@ -9,20 +9,19 @@ from collections import Counter
 
 import httpx
 import pytest
-
 from app.api.v1.integration_catalog import PROVIDER_CATALOG, build_dummy_token
 from app.integrations.providers import aikido
 from app.integrations.providers.aikido import _client, _tools
-from app.integrations.providers.aikido._client import (
-    REGIONS,
-    AikidoClient,
-    build_aikido_token,
-    parse_aikido_token,
-    token_from_config,
-)
-from app.integrations.providers.aikido.webhooks import EVENT_TYPES, TRIGGER_EVENTS, verify_signature
+from app.integrations.providers.aikido._client import (REGIONS, AikidoClient,
+                                                       build_aikido_token,
+                                                       parse_aikido_token,
+                                                       token_from_config)
+from app.integrations.providers.aikido.webhooks import (EVENT_TYPES,
+                                                        TRIGGER_EVENTS,
+                                                        verify_signature)
 from app.services import integration_tools
-from app.services.integration_read_only import integration_tool_access, withhold_write_tools
+from app.services.integration_read_only import (integration_tool_access,
+                                                withhold_write_tools)
 from app.services.integration_tools import PROVIDER_TOOLS
 from app.tools.base import CallableToolExecutor
 

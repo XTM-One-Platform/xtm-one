@@ -46,20 +46,9 @@ from app.core.egress import egress_client
 from app.integrations.base import BaseIntegration, OAuthDefaults
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from . import (
-    calendar,
-    drive_ops,
-    files,
-    mail,
-    meetings,
-    sharepoint,
-    tasks,
-    teams_channels,
-    teams_chat_members,
-    teams_chats,
-    teams_members,
-    transcripts,
-)
+from . import (calendar, drive_ops, files, mail, meetings, sharepoint, tasks,
+               teams_channels, teams_chat_members, teams_chats, teams_members,
+               transcripts)
 from ._chat_file_markers import wrap_chat_send_file_markers
 from ._common import _BASE_URL, GRAPH_API, MicrosoftContext
 from ._drive import _drive_item_link_lines, _encode_share_id

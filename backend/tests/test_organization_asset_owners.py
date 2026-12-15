@@ -5,17 +5,10 @@
 import uuid
 from typing import Any
 
-from app.services.inventory.asset_owners import (
-    FROM_ASSET,
-    FROM_DEFAULT,
-    FROM_GROUP,
-    GroupOwner,
-    OwnerRef,
-    labelled,
-    live_refs,
-    match_text,
-    pick_owner,
-)
+from app.services.inventory.asset_owners import (FROM_ASSET, FROM_DEFAULT,
+                                                 FROM_GROUP, GroupOwner,
+                                                 OwnerRef, labelled, live_refs,
+                                                 match_text, pick_owner)
 
 ALICE = OwnerRef(user_id=uuid.uuid4())
 INFRA = OwnerRef(group_id=uuid.uuid4())
@@ -145,9 +138,8 @@ def test_an_owner_is_answered_with_its_name_for_every_reader() -> None:
 
 def test_an_administrator_sets_an_asset_owner_by_the_asset_id() -> None:
     """#5152: the inventory addresses an asset by its id; the write route is admin-only and keyed on it."""
-    from fastapi.routing import APIRoute
-
     from app.api.v1 import organization_profile as api
+    from fastapi.routing import APIRoute
 
     route = next(
         r
@@ -161,10 +153,9 @@ def test_an_administrator_sets_an_asset_owner_by_the_asset_id() -> None:
 
 def test_every_reader_reads_the_owners_of_a_page_of_asset_groups_in_one_call() -> None:
     """#5310: the Asset groups list reads the owner set on each group in one POST, open to every inventory reader."""
-    from fastapi.routing import APIRoute
-
     from app.api.deps import require_admin
     from app.api.v1 import organization_profile as api
+    from fastapi.routing import APIRoute
 
     route = next(
         r

@@ -19,12 +19,11 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from starlette.requests import Request
-
 from app.api.v1 import platform as platform_api
 from app.core import worker_shutdown
 from app.core.utils import GRACEFUL_SHUTDOWN_CANCEL_HINT
 from app.core.worker_shutdown import WIND_DOWN_CANCEL_MESSAGE, TurnWoundDown
+from starlette.requests import Request
 
 _DRAIN_MESSAGE = f"Task cancelled, {GRACEFUL_SHUTDOWN_CANCEL_HINT}"
 

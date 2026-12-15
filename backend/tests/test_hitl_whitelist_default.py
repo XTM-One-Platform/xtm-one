@@ -14,11 +14,8 @@ import re
 from pathlib import Path
 
 import pytest
-
-from app.services.hitl_whitelist_default import (
-    DELIBERATELY_EXCLUDED,
-    SHIPPED_DEFAULT_WHITELIST,
-)
+from app.services.hitl_whitelist_default import (DELIBERATELY_EXCLUDED,
+                                                 SHIPPED_DEFAULT_WHITELIST)
 
 _BACKEND = Path(__file__).resolve().parents[1]
 _TOOL_SOURCES = [
@@ -41,19 +38,15 @@ _NAME_RE = re.compile(r'ToolDefinition\(\s*(?:source=[^,\n]+,\s*)?name="([a-z0-9
 #: truth the registration uses rather than a second spelling to keep in sync.
 def _constant_named_tools() -> set[str]:
     from app.services.builtin_tools.platform_admin import (
-        DELETE_OAUTH_DEFAULT,
-        GET_PLATFORM_AI_SETTINGS,
-        GET_PLATFORM_STORAGE_REPORT,
-        LIST_OAUTH_DEFAULTS,
-        UPDATE_PLATFORM_AI_SETTINGS,
-        UPSERT_OAUTH_DEFAULT,
-    )
+        DELETE_OAUTH_DEFAULT, GET_PLATFORM_AI_SETTINGS,
+        GET_PLATFORM_STORAGE_REPORT, LIST_OAUTH_DEFAULTS,
+        UPDATE_PLATFORM_AI_SETTINGS, UPSERT_OAUTH_DEFAULT)
     from app.services.builtin_tools.platform_admin_credentials import (
-        APPLY_OAUTH_DEFAULT_TO_INTEGRATION,
-        CREATE_INTEGRATION_APP_SECRET,
-    )
-    from app.services.builtin_tools.stix_extraction import TOOL_NAME as EXTRACT_STIX_FROM_DOCUMENT
-    from app.tools.wait_policy import CHECK_TASK_STATUS_TOOL_NAME, WAIT_TOOL_NAME
+        APPLY_OAUTH_DEFAULT_TO_INTEGRATION, CREATE_INTEGRATION_APP_SECRET)
+    from app.services.builtin_tools.stix_extraction import \
+        TOOL_NAME as EXTRACT_STIX_FROM_DOCUMENT
+    from app.tools.wait_policy import (CHECK_TASK_STATUS_TOOL_NAME,
+                                       WAIT_TOOL_NAME)
 
     return {
         WAIT_TOOL_NAME,

@@ -69,7 +69,8 @@ def _seeded_texts() -> dict[str, str]:
 
 def _integration_tool_names() -> set[str]:
     from app.api.v1.integration_catalog import build_dummy_token
-    from app.services.integration_tools import CHANNEL_BOT_TOOLS, PROVIDER_TOOLS
+    from app.services.integration_tools import (CHANNEL_BOT_TOOLS,
+                                                PROVIDER_TOOLS)
     from app.tools.base import CallableToolExecutor
 
     names: set[str] = set()
@@ -85,7 +86,9 @@ def _integration_tool_names() -> set[str]:
     opencti = PROVIDER_TOOLS["opencti"]
     names.update(
         d.name
-        for d in opencti(build_dummy_token("opencti"), CallableToolExecutor(), refresh_fn=lambda: None, live_writes=True)
+        for d in opencti(
+            build_dummy_token("opencti"), CallableToolExecutor(), refresh_fn=lambda: None, live_writes=True
+        )
         if d.name
     )
     return names
@@ -103,16 +106,16 @@ def _builtin_tool_names() -> set[str]:
 
 def _agent_loop_tool_names() -> set[str]:
     """Tools a turn adds from an agent's columns or for every agent, outside the groups."""
-    from app.services.builtin_tools import (
-        CTEM_CASE_TOOL_NAMES,
-        CTEM_SIGNAL_TOOL_NAMES,
-        ORGANIZATION_CONTEXT_TOOL,
-        SCHEDULING_TOOL_NAMES,
-    )
-    from app.services.builtin_tools.inventory_query import INVENTORY_QUERY_TOOLS
+    from app.services.builtin_tools import (CTEM_CASE_TOOL_NAMES,
+                                            CTEM_SIGNAL_TOOL_NAMES,
+                                            ORGANIZATION_CONTEXT_TOOL,
+                                            SCHEDULING_TOOL_NAMES)
+    from app.services.builtin_tools.inventory_query import \
+        INVENTORY_QUERY_TOOLS
     from app.services.evaluation import always_ask
     from app.tools.tool_gating import LOAD_TOOLS_TOOL_NAME
-    from app.tools.wait_policy import CHECK_TASK_STATUS_TOOL_NAME, WAIT_TOOL_NAME
+    from app.tools.wait_policy import (CHECK_TASK_STATUS_TOOL_NAME,
+                                       WAIT_TOOL_NAME)
 
     return {
         # The loop answers these itself, never through a group or the executor.

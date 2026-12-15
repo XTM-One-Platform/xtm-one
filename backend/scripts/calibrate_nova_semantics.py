@@ -28,20 +28,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 def separation(matching: list[float], non_matching: list[float]) -> float:
     """How often a matching text outscores a non-matching one (ROC AUC, 0.5 = chance)."""
-    wins = sum(
-        1.0 if m > n else 0.5 if m == n else 0.0 for m in matching for n in non_matching
-    )
+    wins = sum(1.0 if m > n else 0.5 if m == n else 0.0 for m in matching for n in non_matching)
     return wins / (len(matching) * len(non_matching))
 
 
 async def _measure(model_override: str | None) -> None:
     from app.core.database import async_session
     from app.llm.router import get_embedding_provider
-    from app.services.nova_calibration import (
-        calibration_set_version,
-        derive_calibration,
-        load_calibration_set,
-    )
+    from app.services.nova_calibration import (calibration_set_version,
+                                               derive_calibration,
+                                               load_calibration_set)
     from app.services.nova_engine import _cosine
     from app.services.persistent_memory import embed_text_with_model
 

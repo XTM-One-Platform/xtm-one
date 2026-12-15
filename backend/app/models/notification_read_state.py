@@ -11,11 +11,10 @@ one by one since). A run awaiting the person stays unread until answered.
 import uuid
 from datetime import UTC, datetime
 
+from app.core.database import Base
 from sqlalchemy import DateTime, ForeignKey
 from sqlalchemy.dialects.postgresql import JSON, UUID
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
 
 
 class NotificationReadState(Base):

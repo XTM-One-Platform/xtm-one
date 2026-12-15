@@ -12,7 +12,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-
 from app.tools.approval import build_action_proposal, redact_proposals
 
 
@@ -229,14 +228,10 @@ def test_the_by_tool_sweep_re_reads_each_run_under_the_lock():
     source = inspect.getsource(mod.approve_by_tool)
 
     assert "_locked_run(db, candidate.id)" in source
-    assert "run.approval_decisions" in source, (
-        "the sweep must refuse a run answered between the select and the lock"
-    )
+    assert "run.approval_decisions" in source, "the sweep must refuse a run answered between the select and the lock"
 
 
-@pytest.mark.parametrize(
-    "endpoint", ["answer_paused_run", "batch_respond_to_approvals"]
-)
+@pytest.mark.parametrize("endpoint", ["answer_paused_run", "batch_respond_to_approvals"])
 def test_an_answered_run_is_refused_even_though_it_still_reads_awaiting(endpoint):
     """The lock serialises but does not decide. ``resume_assignment_run`` leaves
     the run in ``awaiting_human`` until the worker drains it, so a status check
@@ -285,9 +280,7 @@ async def test_a_personal_allow_all_does_not_suppress_a_company_managed_run():
     answer it the power to remove it."""
     from app.services.hitl_whitelist import resolve_gate_suppression
 
-    outcome = await resolve_gate_suppression(
-        _SuppressionDB(), uuid.uuid4(), is_company_managed=True
-    )
+    outcome = await resolve_gate_suppression(_SuppressionDB(), uuid.uuid4(), is_company_managed=True)
 
     assert outcome is None
 
@@ -351,9 +344,7 @@ async def test_a_sweep_does_not_write_standing_consent_onto_another_account(
         db=SimpleNamespace(commit=AsyncMock()),
     )
 
-    assert granted == ["approve"], (
-        "the run is answered, but the durable half is withheld"
-    )
+    assert granted == ["approve"], "the run is answered, but the durable half is withheld"
 
 
 # --- unknown means gated --------------------------------------------------
@@ -408,9 +399,7 @@ def test_agent_chat_keeps_the_other_trade_on_purpose():
     source = (root / "app/services/agent_chat.py").read_text(encoding="utf-8")
 
     called = {
-        n.func.id
-        for n in ast.walk(ast.parse(source))
-        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+        n.func.id for n in ast.walk(ast.parse(source)) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
     }
 
     assert "make_fail_closed_gate" not in called
@@ -473,9 +462,7 @@ def test_a_re_gate_outranks_whitelist_membership():
 
 def test_a_re_gate_does_not_survive_the_hitl_switch_being_off():
     """That one is documented as the hard override and stays so."""
-    decision = _gate(
-        hitl_enabled=False, vetoed=frozenset({"download_jira_attachment"})
-    )
+    decision = _gate(hitl_enabled=False, vetoed=frozenset({"download_jira_attachment"}))
 
     assert decision.action == "execute"
 
@@ -494,9 +481,7 @@ class _Composite:
         self._schema = schema
 
     def get_tool_definition(self, _name):
-        return SimpleNamespace(
-            input_schema=self._schema, source="builtin", entity_id=None
-        )
+        return SimpleNamespace(input_schema=self._schema, source="builtin", entity_id=None)
 
 
 @pytest.mark.asyncio
@@ -559,9 +544,7 @@ async def _build_gate(monkeypatch, live_schema, shapes, sink=None):
     monkeypatch.setattr(mod, "resolve_whitelist", _whitelist)
     monkeypatch.setattr(mod, "resolve_vetoed", _vetoed)
     monkeypatch.setattr(mod, "resolve_exempt_sources", _exempt)
-    monkeypatch.setattr(
-        "app.services.tool_approval_service.list_active_exceptions", _exceptions
-    )
+    monkeypatch.setattr("app.services.tool_approval_service.list_active_exceptions", _exceptions)
 
     return await mod.build_approval_gate(
         object(),

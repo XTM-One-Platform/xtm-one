@@ -10,17 +10,13 @@ from __future__ import annotations
 
 import uuid
 
-import pytest
-
 import app.core.database as database
+import pytest
 from app.services.builtin_tools import build_agent_builder_tool
-from tests.test_agent_builder_crud_tools import (
-    _admin_caller,
-    _call,
-    _slug_integration,
-    _slug_session_factory,
-    _stub_manageable_gate,
-)
+from tests.test_agent_builder_crud_tools import (_admin_caller, _call,
+                                                 _slug_integration,
+                                                 _slug_session_factory,
+                                                 _stub_manageable_gate)
 
 
 def _integration(**overrides):

@@ -13,7 +13,6 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.services import ctem_openaev_events as aev
 
 

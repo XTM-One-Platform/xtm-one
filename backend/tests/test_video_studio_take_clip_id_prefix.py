@@ -12,7 +12,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import audit
 from app.services.builtin_tools import video_studio as tool
 from app.services.video_studio import clips

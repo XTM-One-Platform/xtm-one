@@ -10,9 +10,8 @@ when nothing alive holds it.
 import uuid
 from types import SimpleNamespace
 
-import pytest
-
 import app.services.work_item as wi_service
+import pytest
 from app.services import platform_events as pe
 from app.services import sub_agent
 

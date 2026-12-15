@@ -22,38 +22,26 @@ from collections.abc import Collection, Iterable, Iterator
 from dataclasses import dataclass
 from typing import Any
 
-from app.core.secret_refs import (
-    COMPOUND_SEPARATOR,
-    SecretReference,
-    SecretReferenceSyntaxError,
-    holds_secret_reference,
-    is_secret_reference,
-    parse_secret_reference,
-    secret_reference_problem,
-    secret_references_in,
-)
-from app.services.vault.config import ADMIN_PRINCIPAL, GrantPolicy, VaultPrincipal
-from app.services.vault.errors import (
-    REASON_DESCRIPTIONS,
-    VAULT_UNAVAILABLE_DETAIL,
-    SecretUnavailableError,
-    VaultReadError,
-)
-from app.services.vault.failures import (
-    SecretOwner,
-    clear_failure,
-    entity_failures,
-    recent_failures,
-    record_failure,
-    reference_fingerprint,
-)
-from app.services.vault.resolver import configured_provider_names, get_resolver, log_vault_configuration
-from app.services.vault.variable_refs import (
-    holds_variable_reference,
-    resolve_variable_references,
-    takes_variable_references,
-    variable_reference_problem,
-)
+from app.core.secret_refs import (COMPOUND_SEPARATOR, SecretReference,
+                                  SecretReferenceSyntaxError,
+                                  holds_secret_reference, is_secret_reference,
+                                  parse_secret_reference,
+                                  secret_reference_problem,
+                                  secret_references_in)
+from app.services.vault.config import (ADMIN_PRINCIPAL, GrantPolicy,
+                                       VaultPrincipal)
+from app.services.vault.errors import (REASON_DESCRIPTIONS,
+                                       VAULT_UNAVAILABLE_DETAIL,
+                                       SecretUnavailableError, VaultReadError)
+from app.services.vault.failures import (SecretOwner, clear_failure,
+                                         entity_failures, recent_failures,
+                                         record_failure, reference_fingerprint)
+from app.services.vault.resolver import (configured_provider_names,
+                                         get_resolver, log_vault_configuration)
+from app.services.vault.variable_refs import (holds_variable_reference,
+                                              resolve_variable_references,
+                                              takes_variable_references,
+                                              variable_reference_problem)
 
 __all__ = [
     "ADMIN_PRINCIPAL",
@@ -230,7 +218,9 @@ async def reveal_json_field(entity: Any, column: str, *, without: Collection[str
         return None
     if without and isinstance(document, dict):
         dropped = {key.lower() for key in without}
-        document = {key: value for key, value in document.items() if not (isinstance(key, str) and key.lower() in dropped)}
+        document = {
+            key: value for key, value in document.items() if not (isinstance(key, str) and key.lower() in dropped)
+        }
     return await _resolve_values(document, owner_of(entity, column))
 
 

@@ -34,12 +34,12 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterable
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.core.feature_flags import feature_disabled_detail, is_feature_enabled, require_feature
+from app.core.feature_flags import (feature_disabled_detail,
+                                    is_feature_enabled, require_feature)
 from app.models.evaluation import Evaluation, EvaluationRun
 from app.services.health.availability import health_active
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 DISABLED_DETAIL = feature_disabled_detail("EVALUATION")
 

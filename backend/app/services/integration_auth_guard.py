@@ -38,7 +38,8 @@ import re
 from typing import Any
 
 from app.integrations.http import FORCE_TOKEN_REMINT, TOKEN_REFRESH_OUTCOMES
-from app.tools.base import ToolCall, ToolDefinition, ToolResult, is_auth_failure_result
+from app.tools.base import (ToolCall, ToolDefinition, ToolResult,
+                            is_auth_failure_result)
 
 #: Prefix of ``ToolDefinition.source`` for an integration tool.
 INTEGRATION_SOURCE_PREFIX = "integration:"

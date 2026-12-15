@@ -15,12 +15,9 @@ from pathlib import Path
 from typing import get_args
 
 import pytest
-
-from app.models.health_module_analyst import (
-    RECOMMENDATION_CONFIDENCES,
-    RECOMMENDATION_MAX_CHARS,
-    HealthFindingRecommendation,
-)
+from app.models.health_module_analyst import (RECOMMENDATION_CONFIDENCES,
+                                              RECOMMENDATION_MAX_CHARS,
+                                              HealthFindingRecommendation)
 from app.services.health import module_analyst
 from app.services.health.cycles import TargetType
 from app.services.health.identity import HEALTH_ROLES

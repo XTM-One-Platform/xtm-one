@@ -6,14 +6,10 @@ import os
 import zipfile
 
 import pytest
-
 from app.services.integration_bundle_manager import (
-    INTEGRATION_BUNDLE_CHECKSUM_FILE,
-    INTEGRATION_BUNDLE_METADATA_FILE,
-    build_integration_bundle_zip,
-    normalize_custom_provider_slug,
-    parse_integration_bundle_zip,
-)
+    INTEGRATION_BUNDLE_CHECKSUM_FILE, INTEGRATION_BUNDLE_METADATA_FILE,
+    build_integration_bundle_zip, normalize_custom_provider_slug,
+    parse_integration_bundle_zip)
 
 
 def _metadata() -> dict:
@@ -241,9 +237,7 @@ def test_parse_integration_instance_payload():
     assert parsed.integration_instance is not None
     assert parsed.integration_instance.name == "Primary Connection"
     assert parsed.integration_instance.api_key == "super-secret"
-    assert parsed.integration_instance.extra_config == {
-        "api_url": "https://api.example.test"
-    }
+    assert parsed.integration_instance.extra_config == {"api_url": "https://api.example.test"}
 
 
 def _zip_with_checksum(metadata: dict) -> bytes:
@@ -277,9 +271,7 @@ def test_parse_accepts_valid_tool_execution_spec():
         }
     ]
 
-    parsed = parse_integration_bundle_zip(build_integration_bundle_zip(
-        metadata, assets={"assets/icon.png": b"PNG"}
-    ))
+    parsed = parse_integration_bundle_zip(build_integration_bundle_zip(metadata, assets={"assets/icon.png": b"PNG"}))
     assert parsed.metadata_raw["tools"][0]["execution"]["method"] == "POST"
 
 

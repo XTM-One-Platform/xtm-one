@@ -162,120 +162,117 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, NoReturn
 
+from app.core.config import settings
+from app.core.database import async_session
+from app.core.feature_flags import is_feature_enabled
+from app.core.json_sql import (json_unparseable, jsonb_field, jsonb_has_key,
+                               when_json_parseable)
+from app.core.log_once import log_once_soon
+from app.core.rate_limit import INCR_EXPIRE_LUA, enforce_rate_limit
+from app.core.security import (UnusableSecretError, compute_linkedin_challenge,
+                               configured_secret, decrypt_value,
+                               timing_safe_header_eq, timing_safe_str_eq,
+                               verify_github_signature,
+                               verify_linkedin_signature,
+                               verify_slack_signature)
+from app.core.utils import (format_exception_message, is_valid_uuid,
+                            redact_secret_text, request_client_ip, safe_uuid)
+from app.integrations.providers.aikido.webhooks import \
+    SIGNATURE_HEADER as AIKIDO_SIGNATURE_HEADER
+from app.integrations.providers.aikido.webhooks import \
+    trigger_event as aikido_trigger_event
+from app.integrations.providers.aikido.webhooks import \
+    verify_signature as verify_aikido_signature
+from app.integrations.providers.airwallex.webhooks import \
+    TIMESTAMP_HEADER as AIRWALLEX_TIMESTAMP_HEADER
+from app.integrations.providers.airwallex.webhooks import \
+    is_delivery as is_airwallex_delivery
+from app.integrations.providers.airwallex.webhooks import \
+    trigger_event as airwallex_trigger_event
+from app.integrations.providers.airwallex.webhooks import \
+    verify_signature as verify_airwallex_signature
+from app.integrations.providers.learnworlds.webhooks import \
+    SIGNATURE_FIELD as LEARNWORLDS_SIGNATURE_FIELD
+from app.integrations.providers.learnworlds.webhooks import \
+    SIGNATURE_HEADER as LEARNWORLDS_SIGNATURE_HEADER
+from app.integrations.providers.learnworlds.webhooks import \
+    is_delivery as is_learnworlds_delivery
+from app.integrations.providers.learnworlds.webhooks import \
+    refused_deliveries as learnworlds_refused_deliveries
+from app.integrations.providers.learnworlds.webhooks import \
+    signature_matches as learnworlds_signature_matches
+from app.integrations.providers.learnworlds.webhooks import \
+    trigger_event as learnworlds_trigger_event
+from app.integrations.providers.rydoo.webhooks import \
+    TOKEN_FIELD as RYDOO_TOKEN_FIELD
+from app.integrations.providers.rydoo.webhooks import \
+    TOKEN_PARAM as RYDOO_TOKEN_PARAM
+from app.integrations.providers.rydoo.webhooks import \
+    is_delivery as is_rydoo_delivery
+from app.integrations.providers.rydoo.webhooks import \
+    token_matches as rydoo_token_matches
+from app.integrations.providers.rydoo.webhooks import \
+    trigger_event as rydoo_trigger_event
+from app.integrations.providers.spendesk.webhooks import \
+    SIGNATURE_HEADER as SPENDESK_SIGNATURE_HEADER
+from app.integrations.providers.spendesk.webhooks import \
+    event_key as spendesk_event_key
+from app.integrations.providers.spendesk.webhooks import \
+    verify_signature as verify_spendesk_signature
+from app.integrations.providers.wiz_webhooks import \
+    TOKEN_HEADER as WIZ_TOKEN_HEADER
+from app.integrations.providers.wiz_webhooks import event_key as wiz_event_key
+from app.integrations.providers.wiz_webhooks import is_wiz_delivery
+from app.integrations.providers.workramp.webhooks import \
+    TOKEN_FIELD as WORKRAMP_TOKEN_FIELD
+from app.integrations.providers.workramp.webhooks import \
+    TOKEN_PARAM as WORKRAMP_TOKEN_PARAM
+from app.integrations.providers.workramp.webhooks import \
+    is_delivery as is_workramp_delivery
+from app.integrations.providers.workramp.webhooks import \
+    token_matches as workramp_token_matches
+from app.integrations.providers.workramp.webhooks import \
+    trigger_event as workramp_trigger_event
+from app.models.agent import Agent
+from app.models.assignment import Assignment, read_trigger_config
+from app.models.integration import Integration
+from app.models.oauth_default import OAuthDefault
+from app.services import (ctem_analyst_mark, ctem_openaev_events,
+                          ctem_signal_inbox, ctem_signal_listeners,
+                          ctem_signal_sources)
+from app.services import event_enrichment_retry as enrichment_retry
+from app.services import github_token_installations
+from app.services.assignment_engine import (QUOTA_DROP_REASON,
+                                            queue_busy_pushed_event,
+                                            trigger_assignment,
+                                            trigger_or_queue_assignment)
+from app.services.assignment_pause import (AssignmentOwnerDeactivatedError,
+                                           FlowOwnerDeactivatedError,
+                                           is_paused_by_deactivated_owner,
+                                           owner_not_deactivated)
+from app.services.event_enrichment import (enrichment_for,
+                                           enrichment_retryable,
+                                           may_still_match, watch_subject,
+                                           with_enrichment)
+from app.services.integration_event_filters import (event_filter_reason,
+                                                    needs_enrichment,
+                                                    plain_filter_reason,
+                                                    reason_label,
+                                                    record_filter_reasons,
+                                                    record_filtered_events,
+                                                    trigger_filter)
+from app.services.integration_notification_auth import (
+    NO_CLIENT_SECRET, NO_OAUTH_DEFAULT, NO_WEBHOOK_SECRET,
+    admin_app_scoping_required, log_rate_limited,
+    warn_unscoped_admin_app_delivery, warn_unverified_provider_delivery)
+from app.services.integration_state import uses_admin_oauth_app
+from app.services.vault import (SecretOwner, SecretUnavailableError,
+                                reveal_ciphertext)
 from fastapi import APIRouter, HTTPException, Request, Response, status
 from sqlalchemy import String, cast, literal, select, union_all
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only
-
-from app.core.config import settings
-from app.core.database import async_session
-from app.core.feature_flags import is_feature_enabled
-from app.core.json_sql import json_unparseable, jsonb_field, jsonb_has_key, when_json_parseable
-from app.core.log_once import log_once_soon
-from app.core.rate_limit import INCR_EXPIRE_LUA, enforce_rate_limit
-from app.core.security import (
-    UnusableSecretError,
-    compute_linkedin_challenge,
-    configured_secret,
-    decrypt_value,
-    timing_safe_header_eq,
-    timing_safe_str_eq,
-    verify_github_signature,
-    verify_linkedin_signature,
-    verify_slack_signature,
-)
-from app.core.utils import (
-    format_exception_message,
-    is_valid_uuid,
-    redact_secret_text,
-    request_client_ip,
-    safe_uuid,
-)
-from app.integrations.providers.aikido.webhooks import SIGNATURE_HEADER as AIKIDO_SIGNATURE_HEADER
-from app.integrations.providers.aikido.webhooks import trigger_event as aikido_trigger_event
-from app.integrations.providers.aikido.webhooks import verify_signature as verify_aikido_signature
-from app.integrations.providers.airwallex.webhooks import TIMESTAMP_HEADER as AIRWALLEX_TIMESTAMP_HEADER
-from app.integrations.providers.airwallex.webhooks import is_delivery as is_airwallex_delivery
-from app.integrations.providers.airwallex.webhooks import trigger_event as airwallex_trigger_event
-from app.integrations.providers.airwallex.webhooks import verify_signature as verify_airwallex_signature
-from app.integrations.providers.learnworlds.webhooks import SIGNATURE_FIELD as LEARNWORLDS_SIGNATURE_FIELD
-from app.integrations.providers.learnworlds.webhooks import SIGNATURE_HEADER as LEARNWORLDS_SIGNATURE_HEADER
-from app.integrations.providers.learnworlds.webhooks import is_delivery as is_learnworlds_delivery
-from app.integrations.providers.learnworlds.webhooks import refused_deliveries as learnworlds_refused_deliveries
-from app.integrations.providers.learnworlds.webhooks import signature_matches as learnworlds_signature_matches
-from app.integrations.providers.learnworlds.webhooks import trigger_event as learnworlds_trigger_event
-from app.integrations.providers.rydoo.webhooks import TOKEN_FIELD as RYDOO_TOKEN_FIELD
-from app.integrations.providers.rydoo.webhooks import TOKEN_PARAM as RYDOO_TOKEN_PARAM
-from app.integrations.providers.rydoo.webhooks import is_delivery as is_rydoo_delivery
-from app.integrations.providers.rydoo.webhooks import token_matches as rydoo_token_matches
-from app.integrations.providers.rydoo.webhooks import trigger_event as rydoo_trigger_event
-from app.integrations.providers.spendesk.webhooks import SIGNATURE_HEADER as SPENDESK_SIGNATURE_HEADER
-from app.integrations.providers.spendesk.webhooks import event_key as spendesk_event_key
-from app.integrations.providers.spendesk.webhooks import verify_signature as verify_spendesk_signature
-from app.integrations.providers.wiz_webhooks import TOKEN_HEADER as WIZ_TOKEN_HEADER
-from app.integrations.providers.wiz_webhooks import event_key as wiz_event_key
-from app.integrations.providers.wiz_webhooks import is_wiz_delivery
-from app.integrations.providers.workramp.webhooks import TOKEN_FIELD as WORKRAMP_TOKEN_FIELD
-from app.integrations.providers.workramp.webhooks import TOKEN_PARAM as WORKRAMP_TOKEN_PARAM
-from app.integrations.providers.workramp.webhooks import is_delivery as is_workramp_delivery
-from app.integrations.providers.workramp.webhooks import token_matches as workramp_token_matches
-from app.integrations.providers.workramp.webhooks import trigger_event as workramp_trigger_event
-from app.models.agent import Agent
-from app.models.assignment import (
-    Assignment,
-    read_trigger_config,
-)
-from app.models.integration import Integration
-from app.models.oauth_default import OAuthDefault
-from app.services import (
-    ctem_analyst_mark,
-    ctem_openaev_events,
-    ctem_signal_inbox,
-    ctem_signal_listeners,
-    ctem_signal_sources,
-    github_token_installations,
-)
-from app.services import event_enrichment_retry as enrichment_retry
-from app.services.assignment_engine import (
-    QUOTA_DROP_REASON,
-    queue_busy_pushed_event,
-    trigger_assignment,
-    trigger_or_queue_assignment,
-)
-from app.services.assignment_pause import (
-    AssignmentOwnerDeactivatedError,
-    FlowOwnerDeactivatedError,
-    is_paused_by_deactivated_owner,
-    owner_not_deactivated,
-)
-from app.services.event_enrichment import (
-    enrichment_for,
-    enrichment_retryable,
-    may_still_match,
-    watch_subject,
-    with_enrichment,
-)
-from app.services.integration_event_filters import (
-    event_filter_reason,
-    needs_enrichment,
-    plain_filter_reason,
-    reason_label,
-    record_filter_reasons,
-    record_filtered_events,
-    trigger_filter,
-)
-from app.services.integration_notification_auth import (
-    NO_CLIENT_SECRET,
-    NO_OAUTH_DEFAULT,
-    NO_WEBHOOK_SECRET,
-    admin_app_scoping_required,
-    log_rate_limited,
-    warn_unscoped_admin_app_delivery,
-    warn_unverified_provider_delivery,
-)
-from app.services.integration_state import uses_admin_oauth_app
-from app.services.vault import SecretOwner, SecretUnavailableError, reveal_ciphertext
 
 if TYPE_CHECKING:
     from app.integrations.pull_request_events import PullRequestEvent
@@ -292,9 +289,7 @@ _OWNER_DEACTIVATED_REASON = "assignment paused: its owner's account is deactivat
 _FLOW_OWNER_DEACTIVATED_REASON = "flow paused: its owner's account is deactivated"
 
 
-async def _owner_paused_answer(
-    dedup_key: str | None, reason: str = _OWNER_DEACTIVATED_REASON
-) -> dict:
+async def _owner_paused_answer(dedup_key: str | None, reason: str = _OWNER_DEACTIVATED_REASON) -> dict:
     """The ``ignored`` answer for a paused assignment or flow, never cached.
 
     The claimed dedup slot is released, not finalized: a replayed ``ignored``
@@ -302,6 +297,7 @@ async def _owner_paused_answer(
     """
     await _release_webhook_dedup_slot(dedup_key)
     return {"status": "ignored", "reason": reason}
+
 
 # Per-target ceiling on assignment webhook deliveries (keyed by assignment ID,
 # or agent ID + path for the legacy agent-level endpoint). A misbehaving or
@@ -317,6 +313,7 @@ async def _owner_paused_answer(
 def _webhook_requests_per_minute() -> int:
     """Effective per-target webhook throttle (clamped so 0 can't disable it)."""
     return max(1, int(settings.webhook_requests_per_minute))
+
 
 # Repeated direct webhook misses for the same assignment ID usually indicate an
 # external sender still pointing at a deleted/disabled/non-webhook assignment.
@@ -546,9 +543,7 @@ async def _clear_direct_webhook_drift_state(assignment_id: str) -> None:
         )
 
 
-async def _handle_direct_webhook_miss(
-    canonical_assignment_id: str, assignment_id: str, request: Request
-) -> None:
+async def _handle_direct_webhook_miss(canonical_assignment_id: str, assignment_id: str, request: Request) -> None:
     """Record one direct-webhook miss and emit the escalation-aware log.
 
     First miss in the window: one warning with source diagnostics (also the
@@ -571,8 +566,7 @@ async def _handle_direct_webhook_miss(
     miss_count = await _record_direct_webhook_miss(canonical_assignment_id)
     if miss_count <= 1:
         logger.warning(
-            "Direct webhook: assignment %s not found, not a webhook trigger, "
-            "or disabled (source_ip=%s user_agent=%s)",
+            "Direct webhook: assignment %s not found, not a webhook trigger, or disabled (source_ip=%s user_agent=%s)",
             assignment_id,
             source_ip,
             user_agent,
@@ -671,13 +665,9 @@ def _log_admin_app_unreadable(provider: str, *, refused: bool = True) -> None:
 
 
 _UNREADABLE_INTEGRATION_EFFECT = {
-    "client_id": (
-        "its client id cannot be decrypted, so it receives none of the admin "
-        "app's deliveries"
-    ),
+    "client_id": ("its client id cannot be decrypted, so it receives none of the admin app's deliveries"),
     "config": (
-        "its configuration cannot be decrypted or parsed, so no delivery naming "
-        "a GitHub App installation reaches it"
+        "its configuration cannot be decrypted or parsed, so no delivery naming a GitHub App installation reaches it"
     ),
 }
 _unreadable_integrations_warned: set[tuple[str, str]] = set()
@@ -712,9 +702,7 @@ def _bound_integration_ids(bindings: object, provider: str) -> tuple[str, ...]:
     return tuple(str(i) for i in ids if i)
 
 
-def _assignment_candidate_ids(
-    trigger_config: object, bindings: object, provider: str
-) -> tuple[str, ...]:
+def _assignment_candidate_ids(trigger_config: object, bindings: object, provider: str) -> tuple[str, ...]:
     """The integrations an assignment receives this provider's events through.
 
     Its pinned ``trigger_config.integration_id`` when set, else its agent's
@@ -748,11 +736,7 @@ def _recorded_installations(provider: str, extra_config_enc: str | None) -> froz
     entries = extra.get("installations")
     if entries is not None and not isinstance(entries, list):
         return frozenset()
-    ids = {
-        str(entry.get("id"))
-        for entry in entries or []
-        if isinstance(entry, dict) and entry.get("id")
-    }
+    ids = {str(entry.get("id")) for entry in entries or [] if isinstance(entry, dict) and entry.get("id")}
     if extra.get("installation_id"):
         ids.add(str(extra["installation_id"]))
     return frozenset(ids) or None
@@ -808,9 +792,7 @@ async def _foreign_visible_by_owner(db, candidates_by_owner: dict, rows_by_id: d
     for start in range(0, len(owners), _VISIBILITY_OWNERS_PER_QUERY):
         batch = owners[start : start + _VISIBILITY_OWNERS_PER_QUERY]
         memberships = await db.execute(
-            select(GroupMember.user_id, cast(GroupMember.group_id, String)).where(
-                GroupMember.user_id.in_(batch)
-            )
+            select(GroupMember.user_id, cast(GroupMember.group_id, String)).where(GroupMember.user_id.in_(batch))
         )
         group_ids: dict = {}
         for user_id, group_id in memberships.all():
@@ -859,18 +841,14 @@ def _admin_app_integrations(
         row = rows_by_id.get(safe_uuid(candidate))
         if row is None or row.provider != provider:
             continue
-        on_admin_app = uses_admin_oauth_app(
-            row.uses_admin_oauth_credentials, row.client_id_enc, admin_client_id
-        )
+        on_admin_app = uses_admin_oauth_app(row.uses_admin_oauth_credentials, row.client_id_enc, admin_client_id)
         if on_admin_app is None:
             _warn_unreadable_integration(row.id, "client_id")
         if not on_admin_app:
             continue
         owned = owner_id is not None and row.user_id == owner_id
         shareable = row.auth_type != "oauth" or row.oauth_share_acknowledged is True
-        usable = owned or (
-            shareable and (owner_id is None or row.id in visible_foreign)
-        )
+        usable = owned or (shareable and (owner_id is None or row.id in visible_foreign))
         if not usable:
             continue
         recorded = _recorded_installations(provider, row.extra_config_enc)
@@ -960,9 +938,7 @@ async def _admin_app_integrations_by_assignment(
     Raises ``_admin_app_unreadable_error`` when the OAuth default's client id is
     stored but cannot be decrypted: the delivery cannot be routed.
     """
-    admin_client_id, unreadable = (
-        _decrypt_client_id(oauth_default.client_id_enc) if oauth_default else (None, False)
-    )
+    admin_client_id, unreadable = _decrypt_client_id(oauth_default.client_id_enc) if oauth_default else (None, False)
     if unreadable:
         _log_admin_app_unreadable(provider, refused=admin_app_scoping_required())
         raise _admin_app_unreadable_error()
@@ -972,14 +948,10 @@ async def _admin_app_integrations_by_assignment(
         ids = _assignment_candidate_ids(wf.trigger_config, agent.integration_bindings, provider)
         candidates[str(wf.id)] = ids
         owner_candidates.setdefault(agent.user_id, set()).update(ids)
-    candidate_uuids = {
-        u for ids in candidates.values() for u in (safe_uuid(i) for i in ids) if u
-    }
+    candidate_uuids = {u for ids in candidates.values() for u in (safe_uuid(i) for i in ids) if u}
     rows_by_id: dict = {}
     if admin_client_id and candidate_uuids:
-        rows = await db.execute(
-            select(*_integration_row_columns()).where(Integration.id.in_(candidate_uuids))
-        )
+        rows = await db.execute(select(*_integration_row_columns()).where(Integration.id.in_(candidate_uuids)))
         rows_by_id = {row[0]: _IntegrationRow(*row) for row in rows.all()}
     visible_by_owner = await _foreign_visible_by_owner(db, owner_candidates, rows_by_id)
     return {
@@ -1032,19 +1004,13 @@ async def _scope_matchers(
     pending: list[tuple[_AssignmentMatcher, tuple[str, ...], object]],
 ) -> list[_AssignmentMatcher]:
     """Every pending matcher, with the admin-app integrations it may be reached through."""
-    candidate_uuids = {
-        u for _m, ids, _o in pending for u in (safe_uuid(i) for i in ids) if u
-    }
+    candidate_uuids = {u for _m, ids, _o in pending for u in (safe_uuid(i) for i in ids) if u}
     rows_by_id: dict = {}
     if admin_client_id and candidate_uuids:
         integration_rows = await db.execute(
-            select(*_integration_row_columns()).where(
-                Integration.id.in_(candidate_uuids)
-            )
+            select(*_integration_row_columns()).where(Integration.id.in_(candidate_uuids))
         )
-        rows_by_id = {
-            row[0]: _IntegrationRow(*row) for row in integration_rows.all()
-        }
+        rows_by_id = {row[0]: _IntegrationRow(*row) for row in integration_rows.all()}
     # Integrations an owner does not own count only while visible to them.
     owner_candidates: dict = {}
     for _m, ids, owner in pending:
@@ -1136,9 +1102,7 @@ async def _agents_bound_to_provider(db, provider: str) -> dict:
     return agents
 
 
-async def _agents_bound_to_integration(
-    db, provider: str, integration_id: str, *, route: str
-) -> list[Agent]:
+async def _agents_bound_to_integration(db, provider: str, integration_id: str, *, route: str) -> list[Agent]:
     """The enabled agents whose ``integration_bindings[provider]`` holds *integration_id*.
 
     ``integration_bindings`` is JSON like ``{"github": ["<uuid>", ...], ...}``.
@@ -1178,11 +1142,7 @@ async def _load_provider_routing(provider: str) -> _ProviderRouting:
     filters stay runtime — they depend on the delivery's event key).
     """
     async with async_session() as db:
-        od = (
-            await db.execute(
-                select(OAuthDefault).where(OAuthDefault.provider == provider)
-            )
-        ).scalar_one_or_none()
+        od = (await db.execute(select(OAuthDefault).where(OAuthDefault.provider == provider))).scalar_one_or_none()
 
         agents = await _agents_bound_to_provider(db, provider)
         agent_ids = list(agents)
@@ -1202,21 +1162,15 @@ async def _load_provider_routing(provider: str) -> _ProviderRouting:
                     Assignment.enabled.is_(True),
                 )
             )
-            for wf_id, wf_agent_id, trigger_type, trigger_config in (
-                wf_result.all()
-            ):
+            for wf_id, wf_agent_id, trigger_type, trigger_config in wf_result.all():
                 # Load-time filter (the same one the match path applies to
                 # the fresh row) — never-matching assignments don't inflate
                 # the snapshot or the storm-path scan.
-                matcher = _assignment_matcher(
-                    provider, wf_id, wf_agent_id, trigger_type, trigger_config
-                )
+                matcher = _assignment_matcher(provider, wf_id, wf_agent_id, trigger_type, trigger_config)
                 if matcher is None:
                     continue
                 owner_id, bindings = agents.get(wf_agent_id, (None, None))
-                candidates = _assignment_candidate_ids(
-                    trigger_config or {}, bindings, provider
-                )
+                candidates = _assignment_candidate_ids(trigger_config or {}, bindings, provider)
                 pending.append((matcher, candidates, owner_id))
 
         # Only the integrations on the app this route belongs to:
@@ -1267,10 +1221,7 @@ def _store_provider_routing(provider: str, routing: _ProviderRouting) -> None:
     paths repeatedly blow away the hot ``github`` entry and force DB reloads
     for legitimate traffic.
     """
-    if (
-        provider not in _provider_routing_cache
-        and len(_provider_routing_cache) >= _PROVIDER_ROUTING_MAX_ENTRIES
-    ):
+    if provider not in _provider_routing_cache and len(_provider_routing_cache) >= _PROVIDER_ROUTING_MAX_ENTRIES:
         oldest = min(_provider_routing_cache, key=lambda k: _provider_routing_cache[k][0])
         _provider_routing_cache.pop(oldest, None)
     _provider_routing_cache[provider] = (time.monotonic(), routing)
@@ -1319,11 +1270,7 @@ async def _refresh_provider_routing_after_auth_failure(
     """
     async with _provider_routing_lock:
         cached = _provider_routing_cache.get(provider)
-        if (
-            cached
-            and time.monotonic() - cached[0]
-            < _PROVIDER_ROUTING_SIG_RETRY_MIN_AGE_SECONDS
-        ):
+        if cached and time.monotonic() - cached[0] < _PROVIDER_ROUTING_SIG_RETRY_MIN_AGE_SECONDS:
             return None
         async with _WEBHOOK_DB_SEMAPHORE:
             routing = await _load_provider_routing(provider)
@@ -1346,12 +1293,8 @@ async def _verify_provider_signatures(
     can never drift apart: the generic ``webhook_secret`` HMAC gate plus the
     fail-closed LinkedIn ``X-LI-Signature`` gate.
     """
-    _try_verify_webhook_signature(
-        body, extra_config_enc, request, context=f"provider={provider}"
-    )
-    await _verify_linkedin_provider_signature(
-        body, provider, client_secret_enc, request, oauth_default_id
-    )
+    _try_verify_webhook_signature(body, extra_config_enc, request, context=f"provider={provider}")
+    await _verify_linkedin_provider_signature(body, provider, client_secret_enc, request, oauth_default_id)
 
 
 def provider_webhook_unverified_reason(provider: str, oauth_default: object | None) -> str | None:
@@ -1485,9 +1428,7 @@ def _events_allow_list(events_filter: object) -> tuple[str, ...] | None:
     names no event and admits none: skipping it must never widen the list to
     every event.
     """
-    if events_filter is None or (
-        isinstance(events_filter, str | list | tuple) and not events_filter
-    ):
+    if events_filter is None or (isinstance(events_filter, str | list | tuple) and not events_filter):
         return None
     entries: Sequence[object]
     if isinstance(events_filter, str):
@@ -1810,13 +1751,9 @@ def _matcher_admits(m: _AssignmentMatcher, provider: str, event_key: str) -> boo
     allow-list, each in the assignment's own matching mode.
     """
     if m.trigger_type == "integration_event":
-        return m.provider == provider and _event_selected(
-            event_key, m.event, assignment_id=m.assignment_id
-        )
+        return m.provider == provider and _event_selected(event_key, m.event, assignment_id=m.assignment_id)
     if m.trigger_type == "webhook":
-        return m.path == provider and _event_key_allowed(
-            event_key, m.events_filter, assignment_id=m.assignment_id
-        )
+        return m.path == provider and _event_key_allowed(event_key, m.events_filter, assignment_id=m.assignment_id)
     return False  # pragma: no cover - the snapshot only holds the two types
 
 
@@ -2073,21 +2010,15 @@ def _verify_hubspot_signature(
     timestamp = request.headers.get("X-HubSpot-Request-Timestamp", "")
     if sig_v3:
         if not timestamp:
-            raise HTTPException(
-                status_code=401, detail="Missing HubSpot v3 timestamp"
-            )
+            raise HTTPException(status_code=401, detail="Missing HubSpot v3 timestamp")
         try:
             ts_ms = int(timestamp)
             if abs(time.time() * 1000 - ts_ms) > 300_000:  # 5 min
-                raise HTTPException(
-                    status_code=401, detail="HubSpot webhook timestamp expired"
-                )
+                raise HTTPException(status_code=401, detail="HubSpot webhook timestamp expired")
         # OverflowError: a digit string too long for a float (``1`` + 400 zeros)
         # parses as an int and then cannot be subtracted from one.
         except (ValueError, OverflowError) as exc:
-            raise HTTPException(
-                status_code=401, detail="Invalid HubSpot timestamp"
-            ) from exc
+            raise HTTPException(status_code=401, detail="Invalid HubSpot timestamp") from exc
         url = _signed_url(request)
         message = f"{request.method}{url}{body.decode('utf-8', errors='replace')}{timestamp}"
         expected = base64.b64encode(
@@ -2300,6 +2231,7 @@ def _webhook_dedup_ttl_seconds() -> int:
     """Effective idempotency window (clamped so 0 can't disable dedup)."""
     return max(1, int(settings.webhook_dedup_ttl_seconds))
 
+
 # Headers that callers may set to opt into explicit idempotency.  Order
 # is significant — earlier entries win on conflict.  Vendor-specific
 # delivery IDs (``X-GitHub-Delivery``, ``Svix-Id``) are documented as
@@ -2356,9 +2288,7 @@ def _extract_payload_dedup_id(payload: object) -> str | None:
     return None
 
 
-def _compute_webhook_dedup_key(
-    request: Request, body: bytes, scope: str
-) -> str:
+def _compute_webhook_dedup_key(request: Request, body: bytes, scope: str) -> str:
     """Compute a stable idempotency key suffix for the inbound webhook.
 
     Priority order (most precise → most generic):
@@ -2390,9 +2320,7 @@ def _compute_webhook_dedup_key(
     return f"sha256:{digest.hexdigest()}"
 
 
-async def _claim_webhook_dedup_slot(
-    request: Request, body: bytes, scope: str
-) -> tuple[bool, dict | None, str | None]:
+async def _claim_webhook_dedup_slot(request: Request, body: bytes, scope: str) -> tuple[bool, dict | None, str | None]:
     """Atomically claim an idempotency slot for the current delivery.
 
     Returns ``(is_duplicate, cached_response, redis_key)``:
@@ -2435,8 +2363,7 @@ async def _claim_webhook_dedup_slot(
             except Exception:
                 # Corrupted cache entry — fall through to the generic answer.
                 logger.debug(
-                    "Webhook dedup cache entry for %s is unparseable; "
-                    "returning generic duplicate response",
+                    "Webhook dedup cache entry for %s is unparseable; returning generic duplicate response",
                     redis_key,
                 )
         # Original delivery is still in flight (or its response was not
@@ -2454,9 +2381,7 @@ async def _claim_webhook_dedup_slot(
         return False, None, None
 
 
-async def _persist_webhook_dedup_response(
-    redis_key: str | None, response: dict
-) -> None:
+async def _persist_webhook_dedup_response(redis_key: str | None, response: dict) -> None:
     """Cache the original response so retries replay it identically.
 
     A no-op when ``redis_key`` is ``None`` (Redis was unavailable when the
@@ -2509,9 +2434,7 @@ async def _release_webhook_dedup_slot(redis_key: str | None) -> None:
         redis = await redis_client()
         await redis.delete(redis_key)
     except Exception as exc:
-        logger.debug(
-            "Failed to release webhook dedup slot %s: %s", redis_key, format_exception_message(exc)
-        )
+        logger.debug("Failed to release webhook dedup slot %s: %s", redis_key, format_exception_message(exc))
 
 
 async def _finalize_dedup(redis_key: str | None, response: dict) -> dict:
@@ -2573,9 +2496,7 @@ def _verify_signature(
     aikido_sig = request.headers.get(AIKIDO_SIGNATURE_HEADER, "")
     airwallex_ts = request.headers.get(AIRWALLEX_TIMESTAMP_HEADER, "")
     spendesk_sig = request.headers.get(SPENDESK_SIGNATURE_HEADER, "")
-    webhook_token = next(
-        (value for header in _STATIC_TOKEN_HEADERS if (value := request.headers.get(header, ""))), ""
-    )
+    webhook_token = next((value for header in _STATIC_TOKEN_HEADERS if (value := request.headers.get(header, ""))), "")
     openaev_token = request.headers.get(_OPENAEV_HEADER, "")
     wiz_token = request.headers.get(WIZ_TOKEN_HEADER, "")
 
@@ -2601,9 +2522,7 @@ def _verify_signature(
         # Perk sends HMAC-SHA256 signatures in the Tk-Signature header
         expected = hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
         if not timing_safe_str_eq(perk_sig, expected):
-            raise HTTPException(
-                status_code=401, detail="Invalid Perk webhook signature"
-            )
+            raise HTTPException(status_code=401, detail="Invalid Perk webhook signature")
     elif aikido_sig:
         # Aikido signs the JSON payload (hex HMAC-SHA256) and stamps it with
         # dispatched_at, refused past its 30-second replay window.
@@ -2630,9 +2549,7 @@ def _verify_signature(
         # A provisioned OpenAEV webhook notifier sends the integration's
         # webhook_secret as a static header (services/openaev_trigger_provisioning.py).
         if not timing_safe_header_eq(openaev_token, secret):
-            raise HTTPException(
-                status_code=401, detail="Invalid OpenAEV webhook token"
-            )
+            raise HTTPException(status_code=401, detail="Invalid OpenAEV webhook token")
     elif wiz_token:
         # A Wiz Automation Rule webhook sends the integration's webhook_secret
         # as a custom header the administrator adds (#3925).
@@ -2688,12 +2605,8 @@ async def _verify_linkedin_provider_signature(
         )
     except UnreadableWebhookConfigError as exc:
         _refuse_unverifiable_delivery(f"provider={provider} client secret", exc.__cause__)
-    if not linkedin_sig or not verify_linkedin_signature(
-        body, client_secret, linkedin_sig
-    ):
-        raise HTTPException(
-            status_code=401, detail="Missing or invalid LinkedIn signature"
-        )
+    if not linkedin_sig or not verify_linkedin_signature(body, client_secret, linkedin_sig):
+        raise HTTPException(status_code=401, detail="Missing or invalid LinkedIn signature")
 
 
 def _try_verify_webhook_signature(
@@ -2732,9 +2645,7 @@ def _signed_with_webhook_secret(extra_config_enc: str | None) -> bool:
         return False
 
 
-async def _route_pull_request_event(
-    provider: str, event_key: str, payload: dict, extra_config_enc: str | None
-) -> None:
+async def _route_pull_request_event(provider: str, event_key: str, payload: dict, extra_config_enc: str | None) -> None:
     """Hand a signed pull request delivery to the work items naming it.
 
     The provider's parser decides whether the delivery is one
@@ -2764,13 +2675,15 @@ async def _route_pull_request_event(
     if event.kind == "ci":
         # A successful workflow run may meet a blocked item's workflow_run reference:
         # read back from the code host in the background, signed or not.
-        from app.services.work_item_blocked_refs import schedule_workflow_run_release
+        from app.services.work_item_blocked_refs import \
+            schedule_workflow_run_release
 
         schedule_workflow_run_release(event)
     if not _signed_with_webhook_secret(extra_config_enc):
         if event.kind not in ("closed", "issue_closed"):
             return
-        from app.services.work_item_blocked_refs import release_from_unverified_delivery
+        from app.services.work_item_blocked_refs import \
+            release_from_unverified_delivery
 
         try:
             await release_from_unverified_delivery(event)
@@ -2831,9 +2744,7 @@ def _usable_secret(value: object, *, refusal: str, context: str = "") -> str | N
     try:
         return configured_secret(value)
     except UnusableSecretError as exc:
-        logger.warning(
-            "Webhook delivery refused%s: %s", f" ({context})" if context else "", exc
-        )
+        logger.warning("Webhook delivery refused%s: %s", f" ({context})" if context else "", exc)
         raise HTTPException(status_code=401, detail=refusal) from None
 
 
@@ -2900,8 +2811,7 @@ def _safe_webhook_headers(request: Request) -> dict[str, str]:
     return {
         k: v
         for k, v in request.headers.items()
-        if not k.lower().startswith("x-forwarded")
-        and k.lower() not in _SENSITIVE_WEBHOOK_HEADERS
+        if not k.lower().startswith("x-forwarded") and k.lower() not in _SENSITIVE_WEBHOOK_HEADERS
     }
 
 
@@ -3063,14 +2973,10 @@ def _verify_assignment_webhook_secret(
             # Header-derived value on the right — same latin-1 TypeError risk
             # as the token comparisons above.
             if not timing_safe_str_eq(generic_sig, expected):
-                raise HTTPException(
-                    status_code=401, detail="Invalid webhook signature"
-                )
+                raise HTTPException(status_code=401, detail="Invalid webhook signature")
         elif bearer:
             if not timing_safe_header_eq(bearer, secret):
-                raise HTTPException(
-                    status_code=401, detail="Invalid webhook bearer token"
-                )
+                raise HTTPException(status_code=401, detail="Invalid webhook bearer token")
         else:
             # A secret is configured but the request carries no recognised
             # signature/token header → reject the unsigned delivery.
@@ -3137,7 +3043,8 @@ def _normalize_openaev_payload(payload: dict) -> str | None:
     provisioned trigger is named ``... - <event>``; that event is returned and
     recorded, ``None`` for a delivery from a trigger XTM One did not provision.
     """
-    from app.services.openaev_trigger_provisioning import event_from_notification_name
+    from app.services.openaev_trigger_provisioning import \
+        event_from_notification_name
 
     event = event_from_notification_name(payload.get("notification_name"))
     first: dict = {}
@@ -3248,9 +3155,7 @@ async def validate_provider_webhook(provider: str, request: Request) -> dict:
 
     # Look up the client secret for this provider from OAuthDefault
     async with async_session() as db:
-        od_result = await db.execute(
-            select(OAuthDefault).where(OAuthDefault.provider == provider)
-        )
+        od_result = await db.execute(select(OAuthDefault).where(OAuthDefault.provider == provider))
         oauth_default = od_result.scalar_one_or_none()
 
         if not oauth_default or not oauth_default.client_secret_enc:
@@ -3272,8 +3177,7 @@ async def validate_provider_webhook(provider: str, request: Request) -> dict:
             # The POST's refusal: the challenge cannot be answered, and
             # LinkedIn re-validates on its own schedule once the key is back.
             logger.error(
-                "LinkedIn challenge refused for provider=%s: the client secret "
-                "(OAuth default %s) cannot be read: %s",
+                "LinkedIn challenge refused for provider=%s: the client secret (OAuth default %s) cannot be read: %s",
                 provider,
                 oauth_default.id,
                 format_exception_message(exc.__cause__ or exc),
@@ -3365,9 +3269,7 @@ async def receive_provider_webhook(provider: str, request: Request) -> dict:
             # to ~1/second/provider so invalid-signature storms can't turn
             # the cache back into a per-delivery DB load) and retry once
             # against the fresh secrets before rejecting.
-            refreshed = await _refresh_provider_routing_after_auth_failure(
-                provider
-            )
+            refreshed = await _refresh_provider_routing_after_auth_failure(provider)
             if refreshed is None:
                 raise
             routing = refreshed
@@ -3392,8 +3294,7 @@ async def receive_provider_webhook(provider: str, request: Request) -> dict:
     )
     if is_duplicate:
         logger.info(
-            "Provider webhook deduplicated for provider=%s "
-            "(returning cached response from prior delivery within TTL)",
+            "Provider webhook deduplicated for provider=%s (returning cached response from prior delivery within TTL)",
             provider,
         )
         return cached_response or {
@@ -3456,9 +3357,7 @@ async def receive_provider_webhook(provider: str, request: Request) -> dict:
                 provider,
                 event_key,
             )
-            return await _finalize_dedup(
-                dedup_key, {"status": "ok", "triggered": [], "count": 0}
-            )
+            return await _finalize_dedup(dedup_key, {"status": "ok", "triggered": [], "count": 0})
 
         filtered: dict[str, int] = {}
         reasons: dict[str, dict[str, int]] = {}
@@ -3476,9 +3375,7 @@ async def receive_provider_webhook(provider: str, request: Request) -> dict:
                 provider,
                 event_key,
             )
-            return await _finalize_dedup(
-                dedup_key, {"status": "ok", "triggered": [], "count": 0}
-            )
+            return await _finalize_dedup(dedup_key, {"status": "ok", "triggered": [], "count": 0})
 
         # ── Match path: one bounded session, fresh rows ──────────────────
         triggered: list[dict] = []
@@ -3488,9 +3385,7 @@ async def receive_provider_webhook(provider: str, request: Request) -> dict:
             # rate-limited refresh-and-retry for rotated secrets) — a
             # delivery still signed with the OLD secret is rejected here
             # before it can trigger work, no matter how fresh the cache is.
-            od_result = await db.execute(
-                select(OAuthDefault).where(OAuthDefault.provider == provider)
-            )
+            od_result = await db.execute(select(OAuthDefault).where(OAuthDefault.provider == provider))
             oauth_default = od_result.scalar_one_or_none()
             if oauth_default:
                 await _verify_provider_signatures(
@@ -3523,9 +3418,7 @@ async def receive_provider_webhook(provider: str, request: Request) -> dict:
                     owner_not_deactivated(),
                 )
             )
-            assignments_by_id = {
-                str(w.id): w for w in wf_result.scalars().all()
-            }
+            assignments_by_id = {str(w.id): w for w in wf_result.scalars().all()}
 
             # The same app / owner / installation scoping, on fresh rows: a
             # client id replaced or a share withdrawn since the snapshot must
@@ -3542,8 +3435,7 @@ async def receive_provider_webhook(provider: str, request: Request) -> dict:
                 [
                     (assignments_by_id[m.assignment_id], agents_by_id[m.agent_id])
                     for m in matched
-                    if m.assignment_id in assignments_by_id
-                    and m.agent_id in agents_by_id
+                    if m.assignment_id in assignments_by_id and m.agent_id in agents_by_id
                 ],
             )
             # A GitHub App event reaches an integration recording no installation
@@ -3562,9 +3454,7 @@ async def receive_provider_webhook(provider: str, request: Request) -> dict:
                     continue  # disabled/deleted since the cache snapshot
                 # Nothing refreshes the snapshot when a trigger is edited:
                 # the fresh row must still take this delivery.
-                current = _assignment_matcher(
-                    provider, wf.id, wf.agent_id, wf.trigger_type, wf.trigger_config
-                )
+                current = _assignment_matcher(provider, wf.id, wf.agent_id, wf.trigger_type, wf.trigger_config)
                 if current is None or not _matcher_admits(current, provider, event_key):
                     continue
                 # The fresh row's filter too: one edited since the snapshot, and
@@ -3587,9 +3477,7 @@ async def receive_provider_webhook(provider: str, request: Request) -> dict:
                     if reason is not None:
                         _note_filtered(filtered, reasons, m.assignment_id, reason)
                         continue
-                if not _reaches_installation(
-                    fresh_integrations.get(m.assignment_id, ()), installation_id, token_reach
-                ):
+                if not _reaches_installation(fresh_integrations.get(m.assignment_id, ()), installation_id, token_reach):
                     if strict:
                         continue  # no longer an admin-app integration it may use
                     unscoped += 1
@@ -3710,9 +3598,7 @@ async def _handle_hubspot_webhook(
     # ── 1. Signature validation (uses client_secret, not webhook_secret) ──
     # An unreadable config refuses the delivery; an error raised while
     # verifying propagates instead of skipping the check.
-    secret = _hubspot_secret(
-        integration.extra_config_enc, context=f"integration={integration.id}"
-    )
+    secret = _hubspot_secret(integration.extra_config_enc, context=f"integration={integration.id}")
     if secret:
         _verify_hubspot_signature(body, secret, request)
 
@@ -3783,22 +3669,16 @@ async def _handle_hubspot_webhook(
             }
 
             for agent, wf, config in agent_assignments:
-                if not _event_selected(
-                    event_key, config.get("event"), assignment_id=wf.id
-                ):
+                if not _event_selected(event_key, config.get("event"), assignment_id=wf.id):
                     continue
 
                 # Check events filter list too (if set)
-                if not _event_key_allowed(
-                    event_key, config.get("events"), assignment_id=wf.id
-                ):
+                if not _event_key_allowed(event_key, config.get("events"), assignment_id=wf.id):
                     continue
 
                 # Entity-type (CRM object) filter — scope the trigger to specific
                 # HubSpot object types when configured (empty = every type).
-                allowed_object_types = (
-                    (config.get("filter") or {}).get("scope") or {}
-                ).get("crm_object_type") or []
+                allowed_object_types = ((config.get("filter") or {}).get("scope") or {}).get("crm_object_type") or []
                 if allowed_object_types and object_type not in allowed_object_types:
                     continue
                 # The rest of the filter is matched on the event itself
@@ -3864,9 +3744,7 @@ async def _handle_hubspot_webhook(
                 )
 
         if not triggered:
-            logger.info(
-                "HubSpot webhook %s: no events matched any assignment", integration_id
-            )
+            logger.info("HubSpot webhook %s: no events matched any assignment", integration_id)
 
         await db.commit()
         await _count_filtered(filtered, reasons)
@@ -4130,11 +4008,7 @@ async def receive_integration_webhook(integration_id: str, request: Request) -> 
     # fresh ``{"challenge": ...}`` answer.  Slack uses the response to
     # *validate* the endpoint and we don't want a cached ``__pending__``
     # marker to ever block validation.
-    if (
-        isinstance(payload_raw, dict)
-        and payload_raw.get("type") == "url_verification"
-        and "challenge" in payload_raw
-    ):
+    if isinstance(payload_raw, dict) and payload_raw.get("type") == "url_verification" and "challenge" in payload_raw:
         return {"challenge": payload_raw["challenge"]}
 
     if not is_valid_uuid(integration_id):
@@ -4147,9 +4021,7 @@ async def receive_integration_webhook(integration_id: str, request: Request) -> 
         integ_pre = (
             await db.execute(
                 select(Integration)
-                .options(
-                    load_only(Integration.provider, Integration.extra_config_enc)
-                )
+                .options(load_only(Integration.provider, Integration.extra_config_enc))
                 .where(Integration.id == integration_id)
             )
         ).scalar_one_or_none()
@@ -4208,9 +4080,7 @@ async def receive_integration_webhook(integration_id: str, request: Request) -> 
         # through to the ``webhook_secret``-only path, reaching the dedup cache
         # unauthenticated even with a signing secret configured.
         if integ_pre.provider == "hubspot":
-            hs_secret = _hubspot_secret(
-                integ_pre.extra_config_enc, context=f"integration={integration_id}"
-            )
+            hs_secret = _hubspot_secret(integ_pre.extra_config_enc, context=f"integration={integration_id}")
             if hs_secret:
                 _verify_hubspot_signature(body, hs_secret, request)
         else:
@@ -4259,9 +4129,7 @@ async def receive_integration_webhook(integration_id: str, request: Request) -> 
             )
             integration = result.scalar_one_or_none()
             if not integration:
-                logger.warning(
-                    "Integration webhook for unknown integration: %s", integration_id
-                )
+                logger.warning("Integration webhook for unknown integration: %s", integration_id)
                 return await _finalize_dedup(
                     dedup_key,
                     {"status": "ignored", "reason": "integration not found"},
@@ -4282,11 +4150,7 @@ async def receive_integration_webhook(integration_id: str, request: Request) -> 
             return await _finalize_dedup(dedup_key, hs_response)
 
         # ── Generic single-payload flow ──────────────────────────────────
-        payload = (
-            payload_raw
-            if isinstance(payload_raw, dict)
-            else {"raw_body": str(payload_raw)}
-        )
+        payload = payload_raw if isinstance(payload_raw, dict) else {"raw_body": str(payload_raw)}
 
         async with async_session() as db:
             # ── 2. Event key ────────────────────────────────────────────────
@@ -4302,9 +4166,7 @@ async def receive_integration_webhook(integration_id: str, request: Request) -> 
 
             # The work items waiting on this pull request, whether or not the
             # event reaches an assignment.
-            await _route_pull_request_event(
-                provider, event_key, payload, integration.extra_config_enc
-            )
+            await _route_pull_request_event(provider, event_key, payload, integration.extra_config_enc)
 
             # ── 4. Inject metadata into payload ─────────────────────────────
             payload["_webhook_meta"] = {
@@ -4335,9 +4197,7 @@ async def receive_integration_webhook(integration_id: str, request: Request) -> 
                     integration_id,
                     provider,
                 )
-                return await _finalize_dedup(
-                    dedup_key, {"status": "ok", "triggered": [], "count": 0}
-                )
+                return await _finalize_dedup(dedup_key, {"status": "ok", "triggered": [], "count": 0})
 
             # ── 6. Fan out to matching assignments ────────────────────────────
             triggered: list[dict] = []
@@ -4361,11 +4221,7 @@ async def receive_integration_webhook(integration_id: str, request: Request) -> 
                 if not _gh_self_echo_memo:
                     from app.services.github_echo import was_self_action
 
-                    _gh_self_echo_memo.append(
-                        await was_self_action(
-                            integration_id, _gh_target[0], _gh_target[1]
-                        )
-                    )
+                    _gh_self_echo_memo.append(await was_self_action(integration_id, _gh_target[0], _gh_target[1]))
                 return _gh_self_echo_memo[0]
 
             # Deliveries each assignment's trigger filter dropped, counted at the end.
@@ -4599,8 +4455,7 @@ async def _handle_hubspot_assignment_webhook(
             return {"status": "ignored", "reason": "assignment not found or disabled"}
         if await is_paused_by_deactivated_owner(db, wf):
             logger.info(
-                "HubSpot per-assignment webhook: assignment %s ignored, its "
-                "owner is deactivated",
+                "HubSpot per-assignment webhook: assignment %s ignored, its owner is deactivated",
                 assignment_id,
             )
             return {"status": "ignored", "reason": _OWNER_DEACTIVATED_REASON}
@@ -4625,9 +4480,7 @@ async def _handle_hubspot_assignment_webhook(
         events_filter = config.get("events")
         # Entity-type (CRM object) filter — scope the trigger to specific HubSpot
         # object types when configured (empty = every type).
-        allowed_object_types = (
-            (config.get("filter") or {}).get("scope") or {}
-        ).get("crm_object_type") or []
+        allowed_object_types = ((config.get("filter") or {}).get("scope") or {}).get("crm_object_type") or []
         filtered: dict[str, int] = {}
         reasons: dict[str, dict[str, int]] = {}
 
@@ -4638,13 +4491,9 @@ async def _handle_hubspot_assignment_webhook(
             object_id = str(evt.get("objectId", ""))
 
             # Event filter
-            if not _event_selected(
-                event_key, wf_event, assignment_id=wf.id
-            ):
+            if not _event_selected(event_key, wf_event, assignment_id=wf.id):
                 continue
-            if not _event_key_allowed(
-                event_key, events_filter, assignment_id=wf.id
-            ):
+            if not _event_key_allowed(event_key, events_filter, assignment_id=wf.id):
                 continue
             if allowed_object_types and object_type not in allowed_object_types:
                 continue
@@ -4704,9 +4553,7 @@ async def _handle_hubspot_assignment_webhook(
                     # Busy: with INTEGRATION_EVENT_QUEUE_ENABLED on a pushed
                     # event has no poller to fetch it again, so it is queued, past
                     # the cap if need be; off, the skip stands.
-                    run_id = await queue_busy_pushed_event(
-                        wf, agent, payload, db=db, trigger_context=trigger_context
-                    )
+                    run_id = await queue_busy_pushed_event(wf, agent, payload, db=db, trigger_context=trigger_context)
             except AssignmentOwnerDeactivatedError:
                 # Owner deactivated since the check above: the rest of
                 # the batch is paused. With nothing started yet this is the
@@ -4934,7 +4781,8 @@ async def _receive_signal_source_delivery(
             _normalize_opencti_payload(payload)
             # #2583 point 5: the tracked organizations a report or incident names, from the ids the
             # source's third-party trigger resolved at provisioning; recorded as path 11 by the drain.
-            from app.services.ctem_signal_inbox import TRACKED_KEY, tracked_named
+            from app.services.ctem_signal_inbox import (TRACKED_KEY,
+                                                        tracked_named)
 
             named = tracked_named(facts.tracking_state(), payload)
             if named:
@@ -5003,9 +4851,7 @@ async def receive_assignment_webhook(
         integ_pre = (
             await db.execute(
                 select(Integration)
-                .options(
-                    load_only(Integration.provider, Integration.extra_config_enc)
-                )
+                .options(load_only(Integration.provider, Integration.extra_config_enc))
                 .where(Integration.id == integration_id)
             )
         ).scalar_one_or_none()
@@ -5111,11 +4957,7 @@ async def receive_assignment_webhook(
             return await _finalize_dedup(dedup_key, hs_response)
 
         # For non-batch payloads, continue with the single-event flow
-        payload = (
-            payload_raw
-            if isinstance(payload_raw, dict)
-            else {"raw_body": str(payload_raw)}
-        )
+        payload = payload_raw if isinstance(payload_raw, dict) else {"raw_body": str(payload_raw)}
 
         async with async_session() as db:
             # ── 2. Event key ────────────────────────────────────────────────
@@ -5242,8 +5084,7 @@ async def receive_assignment_webhook(
                 )
             if await is_paused_by_deactivated_owner(db, wf):
                 logger.info(
-                    "Per-assignment webhook: assignment %s ignored, its owner "
-                    "is deactivated",
+                    "Per-assignment webhook: assignment %s ignored, its owner is deactivated",
                     assignment_id,
                 )
                 return await _owner_paused_answer(dedup_key)
@@ -5253,7 +5094,8 @@ async def receive_assignment_webhook(
             if provider == "opencti":
                 # A trigger serving tracked organizations (#9157 M4): the run
                 # learns which ones this event concerns.
-                from app.services.organization.events import annotate_payload, named_in_payload
+                from app.services.organization.events import (annotate_payload,
+                                                              named_in_payload)
 
                 annotate_payload(payload, config)
                 # CTEM-29: a report or incident naming a tracked organization is a
@@ -5287,15 +5129,10 @@ async def receive_assignment_webhook(
                 # plus ``events`` below: an OpenCTI notifier's ``type`` is not
                 # always the catalog id.
                 wf_event = config.get("event")
-                github_delivery = provider == "github" and bool(
-                    request.headers.get("X-GitHub-Event")
-                )
-                if github_delivery and not _event_selected(
-                    event_key, wf_event, assignment_id=assignment_id
-                ):
+                github_delivery = provider == "github" and bool(request.headers.get("X-GitHub-Event"))
+                if github_delivery and not _event_selected(event_key, wf_event, assignment_id=assignment_id):
                     logger.info(
-                        "Per-assignment webhook: GitHub event %s is not the "
-                        "event %s selected for assignment %s",
+                        "Per-assignment webhook: GitHub event %s is not the event %s selected for assignment %s",
                         event_key,
                         wf_event,
                         assignment_id,
@@ -5400,18 +5237,12 @@ async def receive_assignment_webhook(
             # an issue (title/labels/comment) re-triggers on its own webhook
             # echo and loops forever. Target-based (not actor-based) because the
             # agent usually acts through the owner's own credentials.
-            if provider == "github" and getattr(
-                wf, "ignore_self_triggered_events", False
-            ):
-                from app.services.github_echo import (
-                    extract_github_target,
-                    was_self_action,
-                )
+            if provider == "github" and getattr(wf, "ignore_self_triggered_events", False):
+                from app.services.github_echo import (extract_github_target,
+                                                      was_self_action)
 
                 target = extract_github_target(payload)
-                if target and await was_self_action(
-                    integration_id, target[0], target[1]
-                ):
+                if target and await was_self_action(integration_id, target[0], target[1]):
                     logger.info(
                         "Per-assignment webhook: event %s on %s#%s is the "
                         "agent's own echo — skipped for assignment %s "
@@ -5449,9 +5280,7 @@ async def receive_assignment_webhook(
                     )
 
             # ── 8. Resolve agent and trigger ────────────────────────────────
-            agent_result = await db.execute(
-                select(Agent).where(Agent.id == wf.agent_id)
-            )
+            agent_result = await db.execute(select(Agent).where(Agent.id == wf.agent_id))
             agent = agent_result.scalar_one_or_none()
             if not agent or not agent.enabled:
                 logger.warning(
@@ -5523,9 +5352,7 @@ async def receive_assignment_webhook(
 
         response = {
             "status": "ok",
-            "triggered": [
-                {"agent": agent.name, "assignment": wf.name, "run_id": run_id}
-            ],
+            "triggered": [{"agent": agent.name, "assignment": wf.name, "run_id": run_id}],
             "count": 1,
         }
         return await _finalize_dedup(dedup_key, response)
@@ -5542,9 +5369,7 @@ async def receive_assignment_webhook(
 
 
 @router.post("/assignments/{assignment_id}")
-async def receive_direct_assignment_webhook(
-    assignment_id: str, request: Request
-) -> dict:
+async def receive_direct_assignment_webhook(assignment_id: str, request: Request) -> dict:
     """Receive an external webhook targeting a specific assignment by ID.
 
     URL pattern: ``POST /api/hooks/assignments/{assignment_id}``
@@ -5628,18 +5453,14 @@ async def receive_direct_assignment_webhook(
                 )
             )
         ).scalar_one_or_none()
-        owner_paused = wf_pre is not None and await is_paused_by_deactivated_owner(
-            db, wf_pre
-        )
+        owner_paused = wf_pre is not None and await is_paused_by_deactivated_owner(db, wf_pre)
     if wf_pre is None:
         # Miss path — short-circuit BEFORE the idempotency claim so repeated
         # identical deliveries (same dedup key within the TTL) still count
         # toward the drift escalation.  Deduplicating a miss would let a
         # sender hammering the endpoint with a stable payload return early
         # as "duplicate" and never trip the drift alert.
-        await _handle_direct_webhook_miss(
-            str(assignment_uuid), assignment_id, request
-        )
+        await _handle_direct_webhook_miss(str(assignment_uuid), assignment_id, request)
         return {
             "status": "ignored",
             "reason": "assignment not found, not a webhook trigger, or disabled",
@@ -5662,8 +5483,7 @@ async def receive_direct_assignment_webhook(
     # nor deduplicated: there is nothing to replay once the owner is back.
     if owner_paused:
         logger.info(
-            "Direct webhook delivery for assignment %s ignored: its owner is "
-            "deactivated",
+            "Direct webhook delivery for assignment %s ignored: its owner is deactivated",
             assignment_id,
         )
         return {"status": "ignored", "reason": _OWNER_DEACTIVATED_REASON}
@@ -5715,9 +5535,7 @@ async def receive_direct_assignment_webhook(
                 # pre-claim lookup above but was deleted/disabled since.
                 # Count it like any other miss so the escalation stays
                 # accurate.
-                await _handle_direct_webhook_miss(
-                    str(assignment_uuid), assignment_id, request
-                )
+                await _handle_direct_webhook_miss(str(assignment_uuid), assignment_id, request)
                 return await _finalize_dedup(
                     dedup_key,
                     {
@@ -5726,9 +5544,7 @@ async def receive_direct_assignment_webhook(
                     },
                 )
 
-            agent_result = await db.execute(
-                select(Agent).where(Agent.id == wf.agent_id)
-            )
+            agent_result = await db.execute(select(Agent).where(Agent.id == wf.agent_id))
             agent = agent_result.scalar_one_or_none()
             if not agent or not agent.enabled:
                 logger.warning(
@@ -5753,9 +5569,7 @@ async def receive_direct_assignment_webhook(
             # unsigned/invalid delivery, but re-verify against the shared
             # fail-closed helper so this path can never drift back open.
             webhook_secret = (wf.trigger_config or {}).get("webhook_secret")
-            _verify_assignment_webhook_secret(
-                body, request, webhook_secret, assignment_id=assignment_id
-            )
+            _verify_assignment_webhook_secret(body, request, webhook_secret, assignment_id=assignment_id)
 
             # --- Event filter (optional) ---
             wf_config = wf.trigger_config or {}
@@ -5840,9 +5654,7 @@ async def receive_direct_assignment_webhook(
                             f"({queue_result.queue_depth} waiting). Retry "
                             "after the current backlog drains."
                         ),
-                        headers={
-                            "Retry-After": str(queue_result.retry_after_seconds)
-                        },
+                        headers={"Retry-After": str(queue_result.retry_after_seconds)},
                     )
                 if queue_result.status == "dropped":
                     return await _finalize_dedup(
@@ -5851,8 +5663,7 @@ async def receive_direct_assignment_webhook(
                             "status": "dropped",
                             "reason": (
                                 # The agentic quota is spent, no run created.
-                                "the agent's agentic quota is exhausted - this "
-                                "delivery will not run"
+                                "the agent's agentic quota is exhausted - this delivery will not run"
                                 if queue_result.reason == QUOTA_DROP_REASON
                                 else "assignment delivery queue is full and the "
                                 "overflow policy is 'drop_newest' — this "
@@ -5875,10 +5686,7 @@ async def receive_direct_assignment_webhook(
                     dedup_key,
                     {
                         "status": "queued",
-                        "reason": (
-                            "assignment already has an active run — this "
-                            "delivery is queued and will run next"
-                        ),
+                        "reason": ("assignment already has an active run — this delivery is queued and will run next"),
                         "run_id": run_id,
                         "queue_depth": queue_result.queue_depth,
                         "queued": [
@@ -5900,9 +5708,7 @@ async def receive_direct_assignment_webhook(
 
         response = {
             "status": "ok",
-            "triggered": [
-                {"agent": agent.name, "assignment": wf.name, "run_id": run_id}
-            ],
+            "triggered": [{"agent": agent.name, "assignment": wf.name, "run_id": run_id}],
             "count": 1,
         }
         return await _finalize_dedup(dedup_key, response)
@@ -5982,25 +5788,17 @@ async def receive_flow_webhook(flow_id: str, path: str, request: Request) -> dic
     body = await request.body()
 
     from app.models.flow import FLOW_STATUS_ACTIVE, Flow
-    from app.services.flow_triggers import (
-        resolve_webhook_trigger,
-        trigger_flow_from_webhook_outcome,
-    )
+    from app.services.flow_triggers import (resolve_webhook_trigger,
+                                            trigger_flow_from_webhook_outcome)
 
     # ── Authenticate BEFORE consulting the idempotency cache, same order as
     # the assignment receiver: a replay with a bad signature must never read
     # a cached response.
     async with async_session() as db:
         flow_pre = (
-            await db.execute(
-                select(Flow).where(
-                    Flow.id == flow_uuid, Flow.status == FLOW_STATUS_ACTIVE
-                )
-            )
+            await db.execute(select(Flow).where(Flow.id == flow_uuid, Flow.status == FLOW_STATUS_ACTIVE))
         ).scalar_one_or_none()
-        owner_paused = flow_pre is not None and await is_paused_by_deactivated_owner(
-            db, flow_pre
-        )
+        owner_paused = flow_pre is not None and await is_paused_by_deactivated_owner(db, flow_pre)
     if flow_pre is None or resolve_webhook_trigger(flow_pre.graph or {}, path) is None:
         return {
             "status": "ignored",
@@ -6039,30 +5837,19 @@ async def receive_flow_webhook(flow_id: str, path: str, request: Request) -> dic
 
         async with async_session() as db:
             flow = (
-                await db.execute(
-                    select(Flow).where(
-                        Flow.id == flow_uuid, Flow.status == FLOW_STATUS_ACTIVE
-                    )
-                )
+                await db.execute(select(Flow).where(Flow.id == flow_uuid, Flow.status == FLOW_STATUS_ACTIVE))
             ).scalar_one_or_none()
-            node = (
-                resolve_webhook_trigger(flow.graph or {}, path) if flow else None
-            )
+            node = resolve_webhook_trigger(flow.graph or {}, path) if flow else None
             if flow is None or node is None:
                 return await _finalize_dedup(
                     dedup_key,
                     {
                         "status": "ignored",
-                        "reason": (
-                            "flow not found, not active, or no webhook trigger "
-                            "on this path"
-                        ),
+                        "reason": ("flow not found, not active, or no webhook trigger on this path"),
                     },
                 )
             if await is_paused_by_deactivated_owner(db, flow):
-                return await _owner_paused_answer(
-                    dedup_key, _FLOW_OWNER_DEACTIVATED_REASON
-                )
+                return await _owner_paused_answer(dedup_key, _FLOW_OWNER_DEACTIVATED_REASON)
 
             try:
                 outcome = await trigger_flow_from_webhook_outcome(
@@ -6074,9 +5861,7 @@ async def receive_flow_webhook(flow_id: str, path: str, request: Request) -> dic
                 )
             except FlowOwnerDeactivatedError:
                 # Owner deactivated since the check above.
-                return await _owner_paused_answer(
-                    dedup_key, _FLOW_OWNER_DEACTIVATED_REASON
-                )
+                return await _owner_paused_answer(dedup_key, _FLOW_OWNER_DEACTIVATED_REASON)
         run_id = outcome.run_id
 
         if run_id is None:
@@ -6091,9 +5876,7 @@ async def receive_flow_webhook(flow_id: str, path: str, request: Request) -> dic
             )
 
         logger.info("Flow webhook triggered flow %s: run %s", flow_id, run_id)
-        return await _finalize_dedup(
-            dedup_key, {"status": "ok", "run_id": run_id}
-        )
+        return await _finalize_dedup(dedup_key, {"status": "ok", "run_id": run_id})
     except HTTPException:
         raise
     except Exception:

@@ -88,9 +88,7 @@ def validate(
         raise TaskWatchError("event must name a platform event, or a list of them (see list_platform_events).")
     unknown = [n for n in names if not isinstance(n, str) or n not in PLATFORM_EVENTS]
     if unknown:
-        raise TaskWatchError(
-            f"unknown platform event(s) {unknown!r}; known: {', '.join(sorted(PLATFORM_EVENTS))}."
-        )
+        raise TaskWatchError(f"unknown platform event(s) {unknown!r}; known: {', '.join(sorted(PLATFORM_EVENTS))}.")
     if filter is None:
         filter = {}
     if not isinstance(filter, dict):
@@ -166,9 +164,9 @@ async def create_watch(
     created_by_agent_id: uuid.UUID | None = None,
 ) -> Any:
     """Set a watch and commit it. The caller has checked the user may write *agent_id*."""
+    from app.models.platform_event_task_watch import \
+        PlatformEventTaskWatch as Watch
     from sqlalchemy import func, select
-
-    from app.models.platform_event_task_watch import PlatformEventTaskWatch as Watch
 
     text, names, flt, deadline = validate(task=task, events=events, filter=filter, expires_at=expires_at)
     now = datetime.now(UTC)
@@ -205,9 +203,9 @@ async def create_watch(
 
 async def list_watches(db: Any, *, user_id: uuid.UUID, include_ended: bool = False, limit: int = 50) -> list[Any]:
     """The user's watches, newest first; armed only unless *include_ended*."""
+    from app.models.platform_event_task_watch import \
+        PlatformEventTaskWatch as Watch
     from sqlalchemy import select
-
-    from app.models.platform_event_task_watch import PlatformEventTaskWatch as Watch
 
     query = select(Watch).where(Watch.user_id == user_id)
     if not include_ended:
@@ -220,14 +218,12 @@ async def list_watches(db: Any, *, user_id: uuid.UUID, include_ended: bool = Fal
 
 async def cancel_watch(db: Any, *, user_id: uuid.UUID, watch_id: uuid.UUID) -> Any | None:
     """Cancel one of the user's armed watches; the row (whatever its state), ``None`` when not theirs."""
+    from app.models.platform_event_task_watch import \
+        PlatformEventTaskWatch as Watch
     from sqlalchemy import select
 
-    from app.models.platform_event_task_watch import PlatformEventTaskWatch as Watch
-
     watch = (
-        await db.execute(
-            select(Watch).where(Watch.id == watch_id, Watch.user_id == user_id).with_for_update()
-        )
+        await db.execute(select(Watch).where(Watch.id == watch_id, Watch.user_id == user_id).with_for_update())
     ).scalar_one_or_none()
     if watch is None:
         await db.rollback()
@@ -257,9 +253,9 @@ def task_text(watch: Any, name: str, payload: Mapping[str, Any]) -> str:
 
 
 async def _armed_for(db: Any, name: str) -> list[Any]:
+    from app.models.platform_event_task_watch import \
+        PlatformEventTaskWatch as Watch
     from sqlalchemy import select
-
-    from app.models.platform_event_task_watch import PlatformEventTaskWatch as Watch
 
     rows = (
         await db.execute(
@@ -273,18 +269,16 @@ async def _armed_for(db: Any, name: str) -> list[Any]:
 
 async def _claim(watch_id: uuid.UUID, name: str, payload: Mapping[str, Any]) -> Any | None:
     """Lock the watch, re-check it, its owner and its agent, and commit the fired mark; the row or ``None``."""
-    from sqlalchemy import select
-
     from app.core.database import async_session
     from app.models.agent import Agent
-    from app.models.platform_event_task_watch import PlatformEventTaskWatch as Watch
+    from app.models.platform_event_task_watch import \
+        PlatformEventTaskWatch as Watch
     from app.models.user import User
     from app.services.integration_event_filters import payload_filter_reason
+    from sqlalchemy import select
 
     async with async_session() as db:
-        watch = (
-            await db.execute(select(Watch).where(Watch.id == watch_id).with_for_update())
-        ).scalar_one_or_none()
+        watch = (await db.execute(select(Watch).where(Watch.id == watch_id).with_for_update())).scalar_one_or_none()
         if (
             not armed(watch)
             or name not in (watch.events or [])
@@ -306,10 +300,10 @@ async def _claim(watch_id: uuid.UUID, name: str, payload: Mapping[str, Any]) -> 
 
 async def _set_task(watch_id: uuid.UUID, task_id: uuid.UUID | None) -> None:
     """Record the task the watch started, or re-arm it when none started."""
-    from sqlalchemy import update
-
     from app.core.database import async_session
-    from app.models.platform_event_task_watch import PlatformEventTaskWatch as Watch
+    from app.models.platform_event_task_watch import \
+        PlatformEventTaskWatch as Watch
+    from sqlalchemy import update
 
     values: dict[str, Any] = {"task_id": task_id} if task_id else {"fired_at": None, "fired_event_id": None}
     async with async_session() as db:

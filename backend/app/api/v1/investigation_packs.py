@@ -24,57 +24,38 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.api.deps import get_current_user, require_agentic_ai, require_ai_enabled
-from app.api.v1.helpers import (
-    ENTITY_LIST_SCOPE_DESCRIPTION,
-    EntityListScope,
-    apply_group_share_fields,
-    apply_owner_transfer,
-    apply_user_share_fields,
-    can_manage,
-    get_manageable_entity,
-    get_user_group_ids,
-    handle_company_managed_toggle,
-    list_scope_admin_bypass,
-    parse_path_id,
-    require_admin_for_company_managed,
-    resolve_owner_names,
-    user_visible_filter,
-    user_visible_query,
-    wants_access_restriction,
-)
+from app.api.deps import (get_current_user, require_agentic_ai,
+                          require_ai_enabled)
+from app.api.v1.helpers import (ENTITY_LIST_SCOPE_DESCRIPTION, EntityListScope,
+                                apply_group_share_fields, apply_owner_transfer,
+                                apply_user_share_fields, can_manage,
+                                get_manageable_entity, get_user_group_ids,
+                                handle_company_managed_toggle,
+                                list_scope_admin_bypass, parse_path_id,
+                                require_admin_for_company_managed,
+                                resolve_owner_names, user_visible_filter,
+                                user_visible_query, wants_access_restriction)
 from app.api.v1.schemas.investigation_pack import (
-    BuiltinPackItem,
-    InvestigationPackCreate,
-    InvestigationPackResponse,
-    InvestigationPackUpdate,
-    InvestigationPackVersionDetail,
-    InvestigationPackVersionItem,
-    PackAssistRequest,
-    PackAssistResponse,
-    PackPreviewRequest,
-    PackPreviewResponse,
-    PreviewAction,
-    PreviewSource,
-)
+    BuiltinPackItem, InvestigationPackCreate, InvestigationPackResponse,
+    InvestigationPackUpdate, InvestigationPackVersionDetail,
+    InvestigationPackVersionItem, PackAssistRequest, PackAssistResponse,
+    PackPreviewRequest, PackPreviewResponse, PreviewAction, PreviewSource)
 from app.core.database import get_db
 from app.core.rate_limit import enforce_rate_limit
 from app.core.utils import format_exception_message
-from app.models.investigation_pack import InvestigationPack, InvestigationPackVersion
+from app.models.investigation_pack import (InvestigationPack,
+                                           InvestigationPackVersion)
 from app.models.user import User
 from app.services.audit import log_audit
-from app.services.investigation_pack_builder import (
-    MAX_PACKS_PER_OWNER,
-    PackDefinitionError,
-    PackFields,
-    built_pack_slug,
-    definition_from_builtin,
-    parse_definition,
-)
+from app.services.investigation_pack_builder import (MAX_PACKS_PER_OWNER,
+                                                     PackDefinitionError,
+                                                     PackFields,
+                                                     built_pack_slug,
+                                                     definition_from_builtin,
+                                                     parse_definition)
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -82,7 +63,9 @@ logger = logging.getLogger(__name__)
 _NOT_FOUND = "Investigation pack not found"
 
 
-def _to_response(pack: InvestigationPack, *, can_manage: bool, owner_name: str | None = None) -> InvestigationPackResponse:
+def _to_response(
+    pack: InvestigationPack, *, can_manage: bool, owner_name: str | None = None
+) -> InvestigationPackResponse:
     return InvestigationPackResponse(
         id=str(pack.id),
         slug=built_pack_slug(pack.id),
@@ -142,7 +125,9 @@ def _content(pack: InvestigationPack, body: PackFields) -> bool:
     return changed
 
 
-async def _add_version(db: AsyncSession, pack: InvestigationPack, user: User, message: str | None) -> InvestigationPackVersion:
+async def _add_version(
+    db: AsyncSession, pack: InvestigationPack, user: User, message: str | None
+) -> InvestigationPackVersion:
     version = InvestigationPackVersion(
         pack_id=pack.id,
         version_number=pack.version_number,
@@ -217,15 +202,12 @@ async def list_investigation_packs(
     lists every pack for an admin."""
     group_ids = await get_user_group_ids(db, user.id)
     result = await db.execute(
-        user_visible_query(
-            InvestigationPack, user.id, group_ids, is_admin=list_scope_admin_bypass(scope, user)
-        )
+        user_visible_query(InvestigationPack, user.id, group_ids, is_admin=list_scope_admin_bypass(scope, user))
     )
     packs = result.scalars().all()
     names = await resolve_owner_names(db, packs)
     return [
-        _to_response(p, can_manage=can_manage(user, p, group_ids), owner_name=names.get(str(p.user_id)))
-        for p in packs
+        _to_response(p, can_manage=can_manage(user, p, group_ids), owner_name=names.get(str(p.user_id))) for p in packs
     ]
 
 
@@ -234,7 +216,9 @@ async def _create(
 ) -> InvestigationPackResponse:
     require_admin_for_company_managed(body, user, "Only admins can create company-managed investigation packs")
     owned = (
-        await db.execute(select(func.count()).select_from(InvestigationPack).where(InvestigationPack.user_id == user.id))
+        await db.execute(
+            select(func.count()).select_from(InvestigationPack).where(InvestigationPack.user_id == user.id)
+        )
     ).scalar_one()
     if owned >= MAX_PACKS_PER_OWNER:
         raise HTTPException(
@@ -376,7 +360,10 @@ async def update_investigation_pack(
         entity_id=pack.id,
         entity_name=pack.name,
         summary=f"Updated investigation pack '{pack.name}'",
-        details={"new_version": pack.version_number if changed else None, "is_company_managed": pack.is_company_managed},
+        details={
+            "new_version": pack.version_number if changed else None,
+            "is_company_managed": pack.is_company_managed,
+        },
         request=request,
     )
     await _commit_as_written(db, pack)
@@ -536,10 +523,15 @@ async def preview_investigation_pack(
 ):
     """What a pack would do on ``subject`` for the caller: the plan, which
     sources apply, what is not available to them. No source is queried."""
-    from app.services.deep_investigation_chat import EmptySubjectError, TooManyDomainsError, validate_turn_request
+    from app.services.deep_investigation_chat import (EmptySubjectError,
+                                                      TooManyDomainsError,
+                                                      validate_turn_request)
     from app.services.investigation_pack_builder import build_source_pack
-    from app.services.investigation_pack_resolver import caller_resources, with_caller_corpora
-    from app.services.investigation_packs import UnknownPackOptionError, classify_subject, domain_list, with_seeds
+    from app.services.investigation_pack_resolver import (caller_resources,
+                                                          with_caller_corpora)
+    from app.services.investigation_packs import (UnknownPackOptionError,
+                                                  classify_subject,
+                                                  domain_list, with_seeds)
 
     if (body.pack is None) == (body.pack_id is None):
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Give a pack or a pack_id")
@@ -654,7 +646,8 @@ async def assist_investigation_pack(
     message; the cause goes to the logs only."""
     from app.llm.provider_access import ProviderNotUsableError
     from app.llm.router import get_llm_for_user
-    from app.services.investigation_pack_assistant import PackAssistantError, assist
+    from app.services.investigation_pack_assistant import (PackAssistantError,
+                                                           assist)
     from app.services.investigation_pack_resolver import caller_resources
 
     await enforce_rate_limit(

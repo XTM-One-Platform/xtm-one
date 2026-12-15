@@ -58,7 +58,6 @@ Create Date: 2026-08-22 13:30:00.000000
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-
 from alembic import op
 from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
 
@@ -112,13 +111,9 @@ def upgrade() -> None:
         if table not in tables_in_db:
             continue
 
-        needs_json = [
-            col for col in json_columns if _column_state(conn, table, col) is None
-        ]
+        needs_json = [col for col in json_columns if _column_state(conn, table, col) is None]
         bool_state = _column_state(conn, table, _BOOL_COLUMN)
-        bool_converged = (
-            bool_state is not None and bool_state[0] == "NO" and bool_state[1] is not None
-        )
+        bool_converged = bool_state is not None and bool_state[0] == "NO" and bool_state[1] is not None
 
         if not needs_json and bool_converged:
             continue  # already converged - no lock taken for this table
@@ -130,10 +125,7 @@ def upgrade() -> None:
             op.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {col} JSON")
 
         if bool_state is None:
-            op.execute(
-                f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {_BOOL_COLUMN} "
-                "BOOLEAN NOT NULL DEFAULT FALSE"
-            )
+            op.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {_BOOL_COLUMN} BOOLEAN NOT NULL DEFAULT FALSE")
         elif not bool_converged:
             # Created bare-nullable by the ``_ensure_model_columns`` safety net.
             # Backfill before SET NOT NULL - Postgres refuses the constraint
@@ -155,11 +147,7 @@ def downgrade() -> None:
         # complete or partial downgrade must not terminate lock holders and take
         # an ACCESS EXCLUSIVE lock to run DROP COLUMN IF EXISTS over columns
         # that are already gone.
-        present = [
-            col
-            for col in (*json_columns, _BOOL_COLUMN)
-            if _column_state(conn, table, col) is not None
-        ]
+        present = [col for col in (*json_columns, _BOOL_COLUMN) if _column_state(conn, table, col) is not None]
         if not present:
             continue
         terminate_lock_holders(conn, table)

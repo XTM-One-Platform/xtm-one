@@ -11,9 +11,6 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 import pytest
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 from app.integrations.providers import nova as nova_provider
 from app.models.integration import Integration
 from app.models.nova_rule import NovaRule
@@ -21,6 +18,8 @@ from app.models.nova_rule_source import NovaRuleSource
 from app.models.relay import RelayGroup
 from app.models.user import User
 from app.services import nova_guard, nova_rule_sync
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import scratch_database
 
 pytestmark = pytest.mark.integration
@@ -71,11 +70,7 @@ async def _temp_database() -> AsyncIterator[async_sessionmaker]:
 
 
 def _rule_block(name: str, keyword: str) -> str:
-    return (
-        f'rule {name} {{ meta: category = "Jailbreak"\n'
-        f'  keywords: $k = "{keyword}"\n'
-        f"  condition: keywords.$k }}"
-    )
+    return f'rule {name} {{ meta: category = "Jailbreak"\n  keywords: $k = "{keyword}"\n  condition: keywords.$k }}'
 
 
 def _patch_github(monkeypatch, files: dict[str, str]):
@@ -92,9 +87,7 @@ def _patch_github(monkeypatch, files: dict[str, str]):
 @pytest.mark.asyncio
 async def test_sync_upserts_then_prunes(monkeypatch):
     async with _temp_database() as sessions, sessions() as session:
-        source = NovaRuleSource(
-            id=uuid.uuid4(), repo="acme/rules", branch="main", sync_interval="daily"
-        )
+        source = NovaRuleSource(id=uuid.uuid4(), repo="acme/rules", branch="main", sync_interval="daily")
         session.add(source)
         await session.commit()
         tag = nova_rule_sync._sync_tag(source.id)
@@ -103,9 +96,7 @@ async def test_sync_upserts_then_prunes(monkeypatch):
         _patch_github(
             monkeypatch,
             {
-                "a.nov": _rule_block("Alpha", "danger")
-                + "\n"
-                + _rule_block("Beta", "attack"),
+                "a.nov": _rule_block("Alpha", "danger") + "\n" + _rule_block("Beta", "attack"),
             },
         )
         count = await nova_rule_sync.sync_nova_rule_source(session, source)
@@ -124,9 +115,7 @@ async def test_sync_upserts_then_prunes(monkeypatch):
         count2 = await nova_rule_sync.sync_nova_rule_source(session, source)
         await session.commit()
         assert count2 == 2
-        names = sorted(
-            r.name for r in (await session.execute(select(NovaRule))).scalars().all()
-        )
+        names = sorted(r.name for r in (await session.execute(select(NovaRule))).scalars().all())
         assert names == ["Alpha", "Gamma"]
 
 
@@ -255,7 +244,7 @@ async def test_unparseable_rules_are_skipped(monkeypatch):
         await session.commit()
         _patch_github(
             monkeypatch,
-            {"x.nov": _rule_block("Good", "danger") + "\nrule Bad { keywords: $a = \"z\" }"},
+            {"x.nov": _rule_block("Good", "danger") + '\nrule Bad { keywords: $a = "z" }'},
         )
         count = await nova_rule_sync.sync_nova_rule_source(session, source)
         await session.commit()
@@ -269,8 +258,11 @@ async def test_unparseable_rules_are_skipped(monkeypatch):
 async def test_on_connect_seeds_default_source_idempotently():
     async with _temp_database() as sessions, sessions() as session:
         integ = Integration(
-            id=uuid.uuid4(), name="Nova", provider="nova",
-            auth_type="none", status="connected",
+            id=uuid.uuid4(),
+            name="Nova",
+            provider="nova",
+            auth_type="none",
+            status="connected",
             # Only a company-managed connection owns platform-wide Nova state.
             is_company_managed=True,
         )
@@ -282,9 +274,7 @@ async def test_on_connect_seeds_default_source_idempotently():
         await nova_provider.on_connect(session, integ)  # idempotent
         await session.commit()
 
-        sources = (
-            (await session.execute(select(NovaRuleSource))).scalars().all()
-        )
+        sources = (await session.execute(select(NovaRuleSource))).scalars().all()
         assert len(sources) == 1
         assert sources[0].repo == nova_provider.DEFAULT_REPO
         assert sources[0].integration_id == integ.id
@@ -297,8 +287,12 @@ async def test_personal_connection_never_seeds_a_source():
     rules just by connecting/disconnecting a personal integration."""
     async with _temp_database() as sessions, sessions() as session:
         personal = Integration(
-            id=uuid.uuid4(), name="Nova", provider="nova", auth_type="none",
-            status="connected", is_company_managed=False,
+            id=uuid.uuid4(),
+            name="Nova",
+            provider="nova",
+            auth_type="none",
+            status="connected",
+            is_company_managed=False,
         )
         session.add(personal)
         await session.commit()
@@ -309,8 +303,12 @@ async def test_personal_connection_never_seeds_a_source():
 
         # And disconnecting it must not touch company-managed rules.
         keeper = NovaRule(
-            id=uuid.uuid4(), name="Keeper", category="T", action="log",
-            rule_text=_rule_block("Keeper", "x"), enabled=True,
+            id=uuid.uuid4(),
+            name="Keeper",
+            category="T",
+            action="log",
+            rule_text=_rule_block("Keeper", "x"),
+            enabled=True,
             is_company_managed=True,
         )
         session.add(keeper)
@@ -329,9 +327,14 @@ async def test_sync_skips_a_name_owned_outside_this_source(monkeypatch):
     async with _temp_database() as sessions, sessions() as session:
         source = NovaRuleSource(id=uuid.uuid4(), repo="acme/rules")
         handmade = NovaRule(
-            id=uuid.uuid4(), name="Shared", category="Hand", action="block",
-            rule_text=_rule_block("Shared", "original"), enabled=True,
-            is_company_managed=True, tags=["mine"],
+            id=uuid.uuid4(),
+            name="Shared",
+            category="Hand",
+            action="block",
+            rule_text=_rule_block("Shared", "original"),
+            enabled=True,
+            is_company_managed=True,
+            tags=["mine"],
         )
         session.add_all([source, handmade])
         await session.commit()

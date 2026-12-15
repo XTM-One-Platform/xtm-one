@@ -15,9 +15,9 @@ import re
 from pathlib import Path
 
 import pytest
-
 from app.services import presentation_notes as notes
-from app.services.builtin_tools.presentation import notes_line, summarize_slides
+from app.services.builtin_tools.presentation import (notes_line,
+                                                     summarize_slides)
 from app.services.pptx_writer import _set_notes
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
@@ -348,7 +348,10 @@ def test_the_speaker_routes_send_a_page_back_to_its_reader():
     one lands on the page's own reader instead of a deck of pages."""
     for name in ("PresentationSpeaker.tsx", "PresentationNotes.tsx"):
         source = _read(PAGES_DIR / name)
-        assert re.search(r'if \(data\.kind !== "deck"\) \{\s*return <Navigate to=\{`/presentations/\$\{data\.id\}`\} replace />;', source), name
+        assert re.search(
+            r'if \(data\.kind !== "deck"\) \{\s*return <Navigate to=\{`/presentations/\$\{data\.id\}`\} replace />;',
+            source,
+        ), name
 
 
 def test_the_s_key_and_the_menus_open_the_speaker_view_for_decks_only():

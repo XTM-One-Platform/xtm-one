@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import pytest
-
 from app.services.builtin_tools.work_items import _blocked_why_lines
 from app.services.decision_ask import ask_lines, keeps_waiting, normalize_ask
 from app.services.work_item import _repeats_kept_answer

@@ -16,7 +16,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_signal_inbox as inbox
 from app.services.ctem_signal_listeners import OPENCTI_EXTENSION
 
@@ -94,9 +93,8 @@ async def _deliver(monkeypatch: Any, *, signed: bool, verify_fails: bool) -> tup
     """One delivery to the signal-source receiver with its gates stubbed: the throttles taken and the error code."""
     from types import SimpleNamespace
 
-    from fastapi import HTTPException
-
     from app.api.v1 import webhooks
+    from fastapi import HTTPException
 
     integration_id, source_id = str(uuid.uuid4()), str(uuid.uuid4())
     integration = SimpleNamespace(id=integration_id, provider="opencti", extra_config_enc="enc")

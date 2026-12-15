@@ -20,11 +20,11 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
 from app.services.sandbox_workspace import remote
 from app.services.sandbox_workspace.manifest import Limits, QuotaExceededError
 from app.services.sandbox_workspace.session import WorkspaceSession
-from app.services.sandbox_workspace.store import MemoryWorkspaceStore, WorkspaceScope
+from app.services.sandbox_workspace.store import (MemoryWorkspaceStore,
+                                                  WorkspaceScope)
 
 #: The container's own ``/tmp``, kept in a local directory by the fake.
 _CONTAINER_TMP = "/tmp"  # noqa: S108
@@ -211,7 +211,17 @@ def _helper_namespace() -> dict:
     ],
 )
 def test_a_directory_pattern_ignores_every_path_under_it(path, ignored):
-    patterns = [".xtm/", "*/.xtm/", "__pycache__/", "*/__pycache__/", "*.pyc", ".venv/", "*/.venv/", "node_modules/", "*/node_modules/"]
+    patterns = [
+        ".xtm/",
+        "*/.xtm/",
+        "__pycache__/",
+        "*/__pycache__/",
+        "*.pyc",
+        ".venv/",
+        "*/.venv/",
+        "node_modules/",
+        "*/node_modules/",
+    ]
     assert _helper_namespace()["_ignored"](path, patterns) is ignored
 
 

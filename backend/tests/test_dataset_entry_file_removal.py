@@ -20,12 +20,11 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from fastapi import FastAPI, HTTPException
-from fastapi.testclient import TestClient
-
 from app.api import deps
 from app.api.v1 import datasets as datasets_api
 from app.core.database import get_db
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
 
 
 @pytest.fixture(autouse=True)
@@ -41,7 +40,6 @@ def _dataset_version_bump_is_a_collaborator(monkeypatch):
         return None
 
     monkeypatch.setattr(datasets_api.dataset_versioning, "bump_version", _bump)
-
 
 
 class _Session:

@@ -10,7 +10,6 @@ of an external Alertmanager datasource.
 from __future__ import annotations
 
 import pytest
-
 from app.api.v1.integration_catalog import build_dummy_token
 from app.integrations.providers.grafana import build_tools
 from app.tools.base import CallableToolExecutor

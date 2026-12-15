@@ -15,7 +15,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
-
 from app.services import attempt_charges, sub_agent
 from app.services.orchestration_adapters.sub_agent import SubAgentAdapter
 from app.services.orchestration_engine import LEASE_EXPIRY_PAYLOAD_KEY

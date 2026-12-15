@@ -29,15 +29,10 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.channels.base import ChannelType, InboundMessage
-from app.channels.router import (
-    _is_bot_mentioned,
-    _is_private_conversation,
-    _resolve_allow_anonymous,
-    _resolve_allow_private,
-    _resolve_only_mention,
-)
+from app.channels.router import (_is_bot_mentioned, _is_private_conversation,
+                                 _resolve_allow_anonymous,
+                                 _resolve_allow_private, _resolve_only_mention)
 
 # ---------------------------------------------------------------------------
 # Stub builders — the resolvers only read plain attributes, so lightweight
@@ -119,14 +114,8 @@ class TestResolveAllowAnonymous:
         assert _resolve_allow_anonymous(None, None, self.CH) is False
 
     def test_agent_without_channel_config_inherits_bot(self):
-        assert (
-            _resolve_allow_anonymous(_bot(allow_anonymous=True), _agent(None), self.CH)
-            is True
-        )
-        assert (
-            _resolve_allow_anonymous(_bot(allow_anonymous=False), _agent(None), self.CH)
-            is False
-        )
+        assert _resolve_allow_anonymous(_bot(allow_anonymous=True), _agent(None), self.CH) is True
+        assert _resolve_allow_anonymous(_bot(allow_anonymous=False), _agent(None), self.CH) is False
 
     def test_agent_config_for_other_channel_is_ignored(self):
         # Override set on Teams must not affect Slack resolution.
@@ -172,14 +161,8 @@ class TestResolveAllowPrivate:
         assert _resolve_allow_private(None, None, self.CH) is True
 
     def test_agent_without_channel_config_inherits_bot(self):
-        assert (
-            _resolve_allow_private(_bot(allow_private=True), _agent(None), self.CH)
-            is True
-        )
-        assert (
-            _resolve_allow_private(_bot(allow_private=False), _agent(None), self.CH)
-            is False
-        )
+        assert _resolve_allow_private(_bot(allow_private=True), _agent(None), self.CH) is True
+        assert _resolve_allow_private(_bot(allow_private=False), _agent(None), self.CH) is False
 
 
 # ---------------------------------------------------------------------------
@@ -220,14 +203,8 @@ class TestResolveOnlyMention:
         assert _resolve_only_mention(None, None, self.CH) is False
 
     def test_agent_without_channel_config_inherits_bot(self):
-        assert (
-            _resolve_only_mention(_bot(only_mention=True), _agent(None), self.CH)
-            is True
-        )
-        assert (
-            _resolve_only_mention(_bot(only_mention=False), _agent(None), self.CH)
-            is False
-        )
+        assert _resolve_only_mention(_bot(only_mention=True), _agent(None), self.CH) is True
+        assert _resolve_only_mention(_bot(only_mention=False), _agent(None), self.CH) is False
 
 
 # ---------------------------------------------------------------------------
@@ -250,9 +227,7 @@ class TestIsPrivateConversation:
     # Teams: conversation_type == "personal" wins; otherwise a thread id
     # NOT starting with "19:" (channel ids) indicates a personal chat.
     def test_teams_personal_conversation_type_is_private(self):
-        msg = _inbound(
-            ChannelType.TEAMS, metadata={"conversation_type": "personal"}
-        )
+        msg = _inbound(ChannelType.TEAMS, metadata={"conversation_type": "personal"})
         assert _is_private_conversation(msg) is True
 
     def test_teams_group_chat_is_not_private(self):
@@ -269,9 +244,7 @@ class TestIsPrivateConversation:
         assert _is_private_conversation(msg) is True
 
     def test_teams_missing_type_with_channel_thread_prefix_is_not_private(self):
-        msg = _inbound(
-            ChannelType.TEAMS, channel_thread_id="19:meeting_thread@thread.v2"
-        )
+        msg = _inbound(ChannelType.TEAMS, channel_thread_id="19:meeting_thread@thread.v2")
         assert _is_private_conversation(msg) is False
 
     def test_teams_missing_type_and_thread_is_not_private(self):
@@ -362,10 +335,7 @@ class TestIsBotMentioned:
 
     @pytest.mark.parametrize("channel", MENTION_CHANNELS)
     def test_mention_flag_false_or_missing_not_detected(self, channel):
-        assert (
-            _is_bot_mentioned(_inbound(channel, metadata={"bot_was_mentioned": False}))
-            is False
-        )
+        assert _is_bot_mentioned(_inbound(channel, metadata={"bot_was_mentioned": False})) is False
         assert _is_bot_mentioned(_inbound(channel)) is False
 
     def test_whatsapp_is_always_false(self):

@@ -17,16 +17,10 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.core.config import settings
-from app.services import (
-    ctem_case_loop,
-    ctem_code_findings,
-    ctem_scope_gate_store,
-    ctem_signal_sources,
-    ctem_signals,
-    exposure_findings,
-)
+from app.services import (ctem_case_loop, ctem_code_findings,
+                          ctem_scope_gate_store, ctem_signal_sources,
+                          ctem_signals, exposure_findings)
 
 ORG = uuid.uuid4()
 DEVICES = 300

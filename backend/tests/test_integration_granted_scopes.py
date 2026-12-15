@@ -11,19 +11,17 @@ from __future__ import annotations
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import pytest
-
 import app.api.oauth_callbacks as callbacks
-from app.integrations.granted_scopes import (
-    granted_scope_string,
-    missing_scopes,
-    record_granted_scopes,
-    split_scopes,
-)
+import pytest
+from app.integrations.granted_scopes import (granted_scope_string,
+                                             missing_scopes,
+                                             record_granted_scopes,
+                                             split_scopes)
 from app.models.integration import Integration
 from app.models.user import User
 from app.services.builtin_tools.agent_builder import _oauth_scope_lines
-from tests.integration_credential_fakes import OWNER_ID, FakeSession, make_integration
+from tests.integration_credential_fakes import (OWNER_ID, FakeSession,
+                                                make_integration)
 
 GMAIL = "https://www.googleapis.com/auth/gmail"
 REQUESTED = f"openid email {GMAIL}.readonly {GMAIL}.modify"
@@ -184,9 +182,7 @@ def _connect(monkeypatch):
     monkeypatch.setattr(callbacks, "encrypt_value", lambda value: f"enc:{value}")
 
     async def _run(integration, answer):
-        monkeypatch.setattr(
-            callbacks, "exchange_code_for_tokens_with_integration", AsyncMock(return_value=answer)
-        )
+        monkeypatch.setattr(callbacks, "exchange_code_for_tokens_with_integration", AsyncMock(return_value=answer))
         owner = User(
             id=OWNER_ID,
             email="owner@example.com",
@@ -233,9 +229,7 @@ async def test_a_provider_that_reports_no_scope_leaves_the_grant_unknown(_connec
 
 
 def test_get_integration_lists_the_missing_scope():
-    integ = make_integration(
-        provider="custom", scopes=REQUESTED, granted_scopes=f"openid email {GMAIL}.readonly"
-    )
+    integ = make_integration(provider="custom", scopes=REQUESTED, granted_scopes=f"openid email {GMAIL}.readonly")
 
     lines = "\n".join(_oauth_scope_lines(integ))
 

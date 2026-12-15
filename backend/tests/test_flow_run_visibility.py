@@ -17,9 +17,8 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
-
 from app.services import flow_access
+from fastapi import HTTPException
 
 
 class _FakeResult:
@@ -102,15 +101,11 @@ async def test_access_restricted_company_run_stays_visible_to_its_grantees():
     assert await _visible(run, grantee)
 
     group_id = str(uuid.uuid4())
-    group_run = _run(
-        is_company_managed=True, access_restricted=True, shared_group_ids=[group_id]
-    )
+    group_run = _run(is_company_managed=True, access_restricted=True, shared_group_ids=[group_id])
     assert await _visible(group_run, _user(), group_ids=[group_id])
 
     owner = _user()
-    owned = _run(
-        is_company_managed=True, access_restricted=True, user_id=owner.id
-    )
+    owned = _run(is_company_managed=True, access_restricted=True, user_id=owner.id)
     assert await _visible(owned, owner)
 
 

@@ -4,19 +4,10 @@ from __future__ import annotations
 
 import uuid
 
-from app.services.fleet_flow import (
-    EDGE_HANDOVER,
-    EDGE_READ,
-    EDGE_TRIGGER,
-    EDGE_WRITE,
-    LANE_AGENT,
-    LANE_OUTPUT,
-    LANE_SOURCE,
-    FlowAgent,
-    FlowAssignment,
-    FlowIntegration,
-    assemble_fleet_flow,
-)
+from app.services.fleet_flow import (EDGE_HANDOVER, EDGE_READ, EDGE_TRIGGER,
+                                     EDGE_WRITE, LANE_AGENT, LANE_OUTPUT,
+                                     LANE_SOURCE, FlowAgent, FlowAssignment,
+                                     FlowIntegration, assemble_fleet_flow)
 
 
 def _agent(name: str, **kw) -> FlowAgent:

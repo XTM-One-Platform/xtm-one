@@ -21,13 +21,12 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from PIL import Image
-
 from app.models.video_studio import JOB_READY, VideoTake
 from app.services.builtin_tools import video_studio as tool
 from app.services.video_studio import page_settle, quality, spec, timeline
 from app.services.video_studio.page_settle import PageRead, PageWatch
 from app.tools.base import ToolCall
+from PIL import Image
 
 BAR = "span.MuiLinearProgress-root.MuiLinearProgress-indeterminate[progressbar]"
 GRAPH = ("canvas#graph", (100.0, 200.0, 800.0, 500.0))
@@ -64,7 +63,12 @@ def test_a_wait_holds_until_settled_by_default_after_a_click_that_navigated_or_s
 
 
 def test_the_watch_s_answer_is_read_in_seconds_of_the_take():
-    raw = {"t": 12_500.0, "changed": 11_000.0, "busy": [BAR], "canvases": [["canvas#graph", [100, 200, 800, 500]], "bad"]}
+    raw = {
+        "t": 12_500.0,
+        "changed": 11_000.0,
+        "busy": [BAR],
+        "canvases": [["canvas#graph", [100, 200, 800, 500]], "bad"],
+    }
     read = page_settle.page_read(raw, origin=10.0, at=9.9)
     assert read == PageRead(t=2.5, changed=1.0, busy=(BAR,), canvases=(GRAPH,))
     assert page_settle.page_read(None, origin=10.0, at=3.0) == PageRead(t=3.0, changed=3.0)
@@ -175,7 +179,13 @@ def test_the_frame_s_canvases_are_read_off_its_pixels():
 
 
 def test_a_pause_is_flagged_for_every_second_it_showed_loading_and_a_wait_for_what_it_ends_on():
-    pause = {"step": 5, "action": "pause", "t0": 12.0, "t1": 15.0, "loading": [[12.0, 13.1, [BAR]], [13.5, 14.5, ["canvas#graph (empty)"]]]}
+    pause = {
+        "step": 5,
+        "action": "pause",
+        "t0": 12.0,
+        "t1": 15.0,
+        "loading": [[12.0, 13.1, [BAR]], [13.5, 14.5, ["canvas#graph (empty)"]]],
+    }
     hold = page_settle.loading_hold(pause)
     assert hold == page_settle.Hold(5, "pause", 2.1, (12.0, 14.5), (BAR, "canvas#graph (empty)"))
     assert page_settle.hold_words(hold) == (
@@ -205,7 +215,10 @@ def test_the_action_log_says_when_a_wait_settled():
     assert page_settle.settled_words({"at": 19.7, "after": 7.4, "seconds": 6}) == (
         " (until settled: settled at 19.7 s, 7.4 s in, past its 6 s)"
     )
-    assert page_settle.settled_words({"at": 14.0, "after": 1.7, "seconds": 6}) == " (until settled: settled at 14.0 s, 1.7 s in)"
+    assert (
+        page_settle.settled_words({"at": 14.0, "after": 1.7, "seconds": 6})
+        == " (until settled: settled at 14.0 s, 1.7 s in)"
+    )
     assert page_settle.settled_words({"at": None, "waited": 16.0, "seconds": 6}) == (
         " (until settled: not settled when it gave up after 16.0 s)"
     )
@@ -222,7 +235,16 @@ def test_a_snapshot_says_how_long_its_page_took_to_settle():
 TAKE_ID = "00000000-0000-4000-8000-000000006545"
 EVENTS = [
     {"step": 0, "action": "goto", "t0": 0.0, "ta": 0.0, "t1": 1.0, "url": "https://app/e/1"},
-    {"step": 1, "action": "click", "t0": 1.0, "ta": 1.5, "t1": 1.6, "tab": True, "url": "https://app/e/1", "url_before": "https://app/e/1"},
+    {
+        "step": 1,
+        "action": "click",
+        "t0": 1.0,
+        "ta": 1.5,
+        "t1": 1.6,
+        "tab": True,
+        "url": "https://app/e/1",
+        "url_before": "https://app/e/1",
+    },
     {
         "step": 2,
         "action": "wait",
@@ -233,7 +255,15 @@ EVENTS = [
         "settled": {"at": 9.1, "after": 7.4, "seconds": 6.0},
         "loading": [[1.7, 9.1, [BAR]]],
     },
-    {"step": 3, "action": "click", "t0": 9.6, "ta": 10.0, "t1": 10.1, "url": "https://app/e/1", "url_before": "https://app/e/1"},
+    {
+        "step": 3,
+        "action": "click",
+        "t0": 9.6,
+        "ta": 10.0,
+        "t1": 10.1,
+        "url": "https://app/e/1",
+        "url_before": "https://app/e/1",
+    },
     {"step": 4, "action": "pause", "t0": 10.2, "ta": 10.2, "t1": 13.2, "loading": [[10.2, 12.3, [BAR]]]},
 ]
 
@@ -243,7 +273,13 @@ def _media() -> timeline.TakeMedia:
 
 
 def _findings(scene: dict) -> list:
-    authored = spec.validate_video_spec({"title": "Entity", "freestyle": True, "scenes": [{"id": "demo", "type": "recording", "take_id": TAKE_ID, **scene}]})
+    authored = spec.validate_video_spec(
+        {
+            "title": "Entity",
+            "freestyle": True,
+            "scenes": [{"id": "demo", "type": "recording", "take_id": TAKE_ID, **scene}],
+        }
+    )
     parsed = spec.parse_video_spec(authored)
     document = timeline.estimate_plan(parsed, {}, {}).document
     found = quality.content_findings(parsed, document, quality.ContentFacts(takes={TAKE_ID: _media()}), authored)
@@ -292,7 +328,9 @@ async def test_the_take_s_answer_flags_its_holds_and_says_when_a_wait_settled(mo
     monkeypatch.setattr(tool, "async_session", session)
     _definitions, executor = tool.build_video_studio_tools(None, str(user_id))
     answer = await executor.execute_tool(
-        ToolCall(id="c1", name="get_video_recording", arguments={"recording_id": TAKE_ID, "include_contact_sheet": False})
+        ToolCall(
+            id="c1", name="get_video_recording", arguments={"recording_id": TAKE_ID, "include_contact_sheet": False}
+        )
     )
     assert "  step 2 wait at 1.7 s (until settled: settled at 9.1 s, 7.4 s in, past its 6 s)" in answer.content
     assert (

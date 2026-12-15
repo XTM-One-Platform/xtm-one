@@ -9,7 +9,6 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import ctem_cases_refresh as refresh
 
 
@@ -274,9 +273,9 @@ async def test_viewer_due_after_the_interval_only(redis):
 
 
 def test_profile_interval_defaults_to_15_minutes_and_refuses_under_5():
+    from app.services.organization.profile import (CasesRecompute,
+                                                   OrganizationProfile)
     from pydantic import ValidationError
-
-    from app.services.organization.profile import CasesRecompute, OrganizationProfile
 
     assert OrganizationProfile().cases_recompute.interval_minutes == 15
     with pytest.raises(ValidationError):

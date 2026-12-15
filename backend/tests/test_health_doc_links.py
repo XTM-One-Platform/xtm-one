@@ -12,10 +12,10 @@ The platform health page has no section per checker, so a link names the page.
 from __future__ import annotations
 
 import pytest
-
 from app.core import docs_links
 from app.core.docs_links import DOCS_BASE_URL, docs_url
-from app.services.health import agent_checks, openaev_checks, opencrq_checks, opencti_checks, platform_checks
+from app.services.health import (agent_checks, openaev_checks, opencrq_checks,
+                                 opencti_checks, platform_checks)
 
 CHECK_MODULES = (agent_checks, openaev_checks, opencrq_checks, opencti_checks, platform_checks)
 

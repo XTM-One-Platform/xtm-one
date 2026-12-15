@@ -17,13 +17,10 @@ import time
 
 from app.api.v1.chat import _REASONING_META_MAX, ReasoningAccumulator
 from app.llm.base import ChatMessage, FileRef
-from app.tools.agent_loop import (
-    EMPTY_RESPONSE_FALLBACK,
-    _humanise_tool_name,
-    recover_empty_response,
-    summarise_tool_results,
-    summarise_tool_results_resolved,
-)
+from app.tools.agent_loop import (EMPTY_RESPONSE_FALLBACK, _humanise_tool_name,
+                                  recover_empty_response,
+                                  summarise_tool_results,
+                                  summarise_tool_results_resolved)
 from app.tools.base import ToolCall
 
 
@@ -41,8 +38,7 @@ def test_digest_never_quotes_truncation_markers():
     msgs = [
         _tool_msg(
             "list_runs",
-            "[Truncated — originally 2,066 chars. Showing last 160 chars.] "
-            "…ST",
+            "[Truncated — originally 2,066 chars. Showing last 160 chars.] …ST",
         ),
         _tool_msg("get_run", "Run abc completed successfully with 3 actions."),
     ]
@@ -83,8 +79,7 @@ def test_digest_omits_all_curation_stub_shapes():
     msgs = [
         _tool_msg(
             "list_runs",
-            "[Pruned tool result — originally 9,000 chars. Content omitted "
-            "to stay within context budget.]",
+            "[Pruned tool result — originally 9,000 chars. Content omitted to stay within context budget.]",
         ),
         _tool_msg(
             "list_runs",
@@ -249,9 +244,7 @@ def test_digest_names_the_pending_task_from_its_spawn_in_the_transcript():
                 ],
             )
         )
-        msgs.append(
-            _tool_msg("wait", f"Waited 5m. Remaining wait budget for this run: {55 - 5 * i}m.")
-        )
+        msgs.append(_tool_msg("wait", f"Waited 5m. Remaining wait budget for this run: {55 - 5 * i}m."))
 
     digest = summarise_tool_results(msgs)
 
@@ -279,8 +272,7 @@ def _spawn_exchange(call_id: str, task_id: str, *, agent: str, task: str) -> lis
             name="spawn_background_task",
             tool_call_id=call_id,
             content=(
-                "Background task spawned successfully.\n"
-                f"Task ID: {task_id}\nTarget agent: {agent}\nStatus: pending\n"
+                f"Background task spawned successfully.\nTask ID: {task_id}\nTarget agent: {agent}\nStatus: pending\n"
             ),
         ),
     ]
@@ -295,14 +287,10 @@ def test_digest_names_each_task_with_its_own_description_under_repeated_ids():
     older = "11111111-1111-4111-8111-111111111111"
     newer = "33333333-3333-4333-8333-333333333333"
     msgs = [
-        *_spawn_exchange(
-            "call_spawn_background_task_0", older, agent="Research Analyst", task="Leak analysis"
-        ),
+        *_spawn_exchange("call_spawn_background_task_0", older, agent="Research Analyst", task="Leak analysis"),
         ChatMessage(role="assistant", content="Started the analysis."),
         ChatMessage(role="user", content="also the PDFs, then wait for the analysis"),
-        *_spawn_exchange(
-            "call_spawn_background_task_0", newer, agent="Report Writer", task="Build the PDFs"
-        ),
+        *_spawn_exchange("call_spawn_background_task_0", newer, agent="Report Writer", task="Build the PDFs"),
         *_wait_rounds(older, 12),
     ]
 
@@ -375,9 +363,7 @@ async def test_resolved_digest_names_a_task_the_transcript_cannot():
     assert pending not in sync_digest
 
     # ... the resolved form names it, through the condition.
-    digest = await summarise_tool_results_resolved(
-        msgs, _labelled_condition(pending, calls=asked)
-    )
+    digest = await summarise_tool_results_resolved(msgs, _labelled_condition(pending, calls=asked))
     assert asked == [[pending]]
     assert pending not in digest
     assert '**Research Analyst** - "Leak analysis"' in digest
@@ -395,9 +381,7 @@ async def test_resolved_digest_never_queries_when_it_has_findings():
     ]
     asked: list[list[str]] = []
 
-    digest = await summarise_tool_results_resolved(
-        msgs, _labelled_condition(pending, calls=asked)
-    )
+    digest = await summarise_tool_results_resolved(msgs, _labelled_condition(pending, calls=asked))
     assert asked == []
     assert digest == summarise_tool_results(msgs)
     assert "Found the Metabase pod logs" in digest
@@ -450,9 +434,7 @@ async def test_resolved_digest_degrades_to_the_transcript_when_the_lookup_stalls
     assert digest == summarise_tool_results(msgs)
 
     asked: list[list[str]] = []
-    digest = await summarise_tool_results_resolved(
-        msgs, _labelled_condition(pending, calls=asked), lookup_timeout=0.05
-    )
+    digest = await summarise_tool_results_resolved(msgs, _labelled_condition(pending, calls=asked), lookup_timeout=0.05)
     assert asked == [[pending]]
     assert '**Research Analyst** - "Leak analysis"' in digest
 
@@ -499,9 +481,7 @@ def test_digest_stays_empty_for_plain_pacing_waits_without_until():
         ChatMessage(
             role="assistant",
             content="",
-            tool_calls=[
-                ToolCall(id="w1", name="wait", arguments={"duration": "30s"})
-            ],
+            tool_calls=[ToolCall(id="w1", name="wait", arguments={"duration": "30s"})],
         ),
         _tool_msg("wait", "Waited 30s."),
         _tool_msg("load_tools", "Loaded group opencti"),

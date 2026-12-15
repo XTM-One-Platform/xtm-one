@@ -261,7 +261,8 @@ async def fail(payload: dict[str, Any], error: str) -> None:
 async def start(*, prefix: str = "") -> dict[str, Any]:
     """Queue a report as an orchestration execution; answers its run id (read it with :func:`read`)."""
     from app.core.database import async_session
-    from app.services.orchestration_engine import create_execution, notify_orchestration_wake
+    from app.services.orchestration_engine import (create_execution,
+                                                   notify_orchestration_wake)
 
     run_id = uuid.uuid4().hex
     started = datetime.now(UTC).isoformat()

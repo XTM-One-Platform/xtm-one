@@ -49,42 +49,30 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 import httpx
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.egress import egress_client, egress_route
 from app.core.redis import redis_client
 from app.core.security import decrypt_value, encrypt_value
 from app.integrations.granted_scopes import record_granted_scopes
-from app.integrations.service_token_exchange import (
-    oauth_exchange_spec,
-    read_service_token_answer,
-    refresh_request,
-    service_base_url,
-)
+from app.integrations.service_token_exchange import (oauth_exchange_spec,
+                                                     read_service_token_answer,
+                                                     refresh_request,
+                                                     service_base_url)
 from app.integrations.token_answer import MalformedTokenAnswerError
-from app.integrations.token_endpoint import (
-    TokenEndpointRefusedError,
-    assert_token_endpoint_allowed,
-)
+from app.integrations.token_endpoint import (TokenEndpointRefusedError,
+                                             assert_token_endpoint_allowed)
 from app.models.integration import Integration
 from app.models.integration_user_credential import IntegrationUserCredential
 from app.models.mcp_server import MCPServer
 from app.models.mcp_server_user_credential import MCPServerUserCredential
 from app.services.integration_status import record_status_reason
-from app.services.integration_user_credentials import (
-    holder_ref,
-    integration_of,
-    load_token_holder,
-)
-from app.services.mcp_user_credentials import (
-    PER_USER,
-    MCPTokenHolder,
-    is_per_user,
-    load_mcp_holder,
-    mcp_holder_key,
-    server_of,
-)
+from app.services.integration_user_credentials import (holder_ref,
+                                                       integration_of,
+                                                       load_token_holder)
+from app.services.mcp_user_credentials import (PER_USER, MCPTokenHolder,
+                                               is_per_user, load_mcp_holder,
+                                               mcp_holder_key, server_of)
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -262,7 +250,9 @@ def is_terminal_refresh_failure(status_code: int, body: str) -> bool:
 
 
 _PLAIN_INVALID_GRANT_RE = re.compile(r"\binvalid_grant\b")
-_PLAIN_REFRESH_TOKEN_ERROR_CODE_RE = re.compile(r"\b(?:" + "|".join(map(re.escape, _REFRESH_TOKEN_ERROR_CODES)) + r")\b")
+_PLAIN_REFRESH_TOKEN_ERROR_CODE_RE = re.compile(
+    r"\b(?:" + "|".join(map(re.escape, _REFRESH_TOKEN_ERROR_CODES)) + r")\b"
+)
 
 
 def _names_a_dead_refresh_token(text: str) -> bool:
@@ -294,10 +284,7 @@ def is_client_credentials_rejected(status_code: int, body: str) -> bool:
 
 _PLAIN_INVALID_CLIENT_RE = re.compile(r"\berror\s*=\s*invalid_client\b", re.IGNORECASE)
 
-_DEAD_GRANT_REASON = (
-    "the OAuth grant is permanently invalid "
-    "(invalid_grant / revoked or expired refresh token)"
-)
+_DEAD_GRANT_REASON = "the OAuth grant is permanently invalid (invalid_grant / revoked or expired refresh token)"
 _CLIENT_REJECTED_REASON = (
     "the token endpoint rejected the OAuth client credentials (invalid_client): "
     "update the integration's client ID / client secret first, then re-authorize"
@@ -412,8 +399,7 @@ def usable_token_answer(payload: object) -> dict:
     if not isinstance(access_token, str) or not access_token.strip():
         error = payload.get("error")
         raise MalformedTokenAnswerError(
-            "the token endpoint answered without an access token"
-            + (f" (error: {str(error)[:100]})" if error else ""),
+            "the token endpoint answered without an access token" + (f" (error: {str(error)[:100]})" if error else ""),
             refused=bool(error),
         )
     if not isinstance(payload.get("refresh_token") or "", str):
@@ -665,7 +651,8 @@ async def _refresh_stored_integration(integration_id: object, http: httpx.AsyncC
     refresh already spent is never presented, and the result is committed
     before the lock is released, so the next holder reads the new token.
     """
-    from app.core.database import async_session, release_db_connection_before_loop
+    from app.core.database import (async_session,
+                                   release_db_connection_before_loop)
     from app.services.relays import integration_egress_route
 
     async with async_session() as db:
@@ -729,12 +716,9 @@ async def _do_refresh_integration(
     on one, which reads the OAuth app from its integration and holds
     the tokens, expiry, status and back-off this refresh writes.
     """
-    from app.integrations.oauth import (
-        apply_oauth_token_expiry,
-        build_token_request,
-        provider_token_url,
-        substitute_tenant,
-    )
+    from app.integrations.oauth import (apply_oauth_token_expiry,
+                                        build_token_request,
+                                        provider_token_url, substitute_tenant)
     from app.services.vault import SecretUnavailableError, reveal_field
 
     # The OAuth app is the integration's (its vault record too); the back-off
@@ -745,15 +729,15 @@ async def _do_refresh_integration(
     try:
         # A service that refreshes its own tokens is never sent the client
         # secret: its vault is not read, so a vault outage does not stop it.
-        client_secret = (
-            ""
-            if service_exchange is not None
-            else await reveal_field(app_row, "client_secret_enc") or ""
-        )
+        client_secret = "" if service_exchange is not None else await reveal_field(app_row, "client_secret_enc") or ""
     except SecretUnavailableError:
         # The client secret's vault did not answer: not the grant's fault,
         # so the integration keeps its status and the next sweep tries again.
-        logger.warning("Skipping refresh for %s (%s): its client secret could not be read from its vault", integration.name, integration.provider)
+        logger.warning(
+            "Skipping refresh for %s (%s): its client secret could not be read from its vault",
+            integration.name,
+            integration.provider,
+        )
         return False
     refresh_token = decrypt_value(integration.refresh_token_enc)
 
@@ -763,9 +747,7 @@ async def _do_refresh_integration(
         # AADSTS9002313) — don't even send it, the row needs a fresh
         # OAuth grant.
         if await _tokens_still_stored(integration, tokens_unchanged):
-            _mark_needs_reauthorization(
-                integration, "stored refresh token is empty"
-            )
+            _mark_needs_reauthorization(integration, "stored refresh token is empty")
         return False
 
     params: dict[str, str] = {
@@ -842,16 +824,13 @@ async def _do_refresh_integration(
             client = http
             if integration.provider == "openapi":
                 # A user-supplied token URL: pinned connection, client certificate.
-                from app.integrations.providers.openapi import token_client_options
+                from app.integrations.providers.openapi import \
+                    token_client_options
 
-                client = await stack.enter_async_context(
-                    egress_client(**token_client_options(app_row))
-                )
+                client = await stack.enter_async_context(egress_client(**token_client_options(app_row)))
             resp = await client.post(token_url, timeout=30, **request_kwargs)
             # A rotated client secret only matters to the standard token request.
-            if service_request is None and (
-                retry_secret := await rotated_client_secret(app_row, client_secret, resp)
-            ):
+            if service_request is None and (retry_secret := await rotated_client_secret(app_row, client_secret, resp)):
                 retry_kwargs = build_token_request(
                     integration.provider, client_id, retry_secret, params, json_provider=is_json_provider
                 )
@@ -908,11 +887,7 @@ async def _do_refresh_integration(
         # integration on every tick: 1 hour for auth errors (401/403 —
         # possibly rotated client credentials), 15 minutes for anything
         # else (5xx, rate limiting, ...).
-        cooldown = (
-            _AUTH_FAIL_COOLDOWN
-            if e.response.status_code in (401, 403)
-            else _TRANSIENT_FAIL_COOLDOWN
-        )
+        cooldown = _AUTH_FAIL_COOLDOWN if e.response.status_code in (401, 403) else _TRANSIENT_FAIL_COOLDOWN
         await start_refresh_cooldown(cooldown_key, integration.refresh_token_enc, cooldown)
         logger.info(
             "Cooldown set for %s (%s): will retry in %ds after HTTP %d",
@@ -1068,7 +1043,8 @@ async def _refresh_stored_mcp(holder_key: object, http: httpx.AsyncClient) -> bo
     nothing is left for the sweep's final commit to write over a
     re-authorization.
     """
-    from app.core.database import async_session, release_db_connection_before_loop
+    from app.core.database import (async_session,
+                                   release_db_connection_before_loop)
     from app.services.relays import mcp_server_egress_route
 
     async with async_session() as db:
@@ -1093,9 +1069,7 @@ async def _refresh_stored_mcp(holder_key: object, http: httpx.AsyncClient) -> bo
         return ok
 
 
-async def _mcp_tokens_still_stored(
-    srv: MCPTokenHolder, tokens_unchanged: Callable[[], Awaitable[bool]] | None
-) -> bool:
+async def _mcp_tokens_still_stored(srv: MCPTokenHolder, tokens_unchanged: Callable[[], Awaitable[bool]] | None) -> bool:
     if tokens_unchanged is None or await tokens_unchanged():
         return True
     logger.info(
@@ -1128,7 +1102,9 @@ async def _do_refresh_mcp(
     except SecretUnavailableError:
         # The client secret's vault did not answer: not the grant's fault,
         # so the server keeps its status and the next sweep tries again.
-        logger.warning("Skipping refresh for MCP server %s: its client secret could not be read from its vault", srv.name)
+        logger.warning(
+            "Skipping refresh for MCP server %s: its client secret could not be read from its vault", srv.name
+        )
         return False
     refresh_token = decrypt_value(srv.refresh_token_enc)
 
@@ -1189,9 +1165,7 @@ async def _do_refresh_mcp(
             body = ""
             with contextlib.suppress(Exception):
                 body = e.response.text
-            if e.response.status_code in (401, 403) or permanent_refresh_failure_reason(
-                e.response.status_code, body
-            ):
+            if e.response.status_code in (401, 403) or permanent_refresh_failure_reason(e.response.status_code, body):
                 cooldown = _AUTH_FAIL_COOLDOWN
         elif _refused_inside_a_success(e):
             # A refusal inside a 2xx, the classifier's permanent ones included.
@@ -1324,8 +1298,10 @@ async def current_mcp_access_token(server_id: object, *, refused: str | None = N
         current = _sendable_token(srv, refused)
         if _fresh(current):
             return current
-        if srv is None or srv.oauth_status not in _MCP_SWEEP_STATUSES or not (
-            srv.refresh_token_enc and srv.client_id_enc and srv.token_url
+        if (
+            srv is None
+            or srv.oauth_status not in _MCP_SWEEP_STATUSES
+            or not (srv.refresh_token_enc and srv.client_id_enc and srv.token_url)
         ):
             return current
 
@@ -1337,9 +1313,7 @@ async def current_mcp_access_token(server_id: object, *, refused: str | None = N
     return await _await_refresh_in_flight(server_id, refused) or current
 
 
-async def _refresh_mcp_holding_lock(
-    server_id: object, refused: str | None
-) -> tuple[bool, MCPAccessToken | None]:
+async def _refresh_mcp_holding_lock(server_id: object, refused: str | None) -> tuple[bool, MCPAccessToken | None]:
     """Take the server's refresh lock, refresh, release; whether the lock was free."""
     lock_id = mcp_refresh_lock_id(server_id)
     lock = await acquire_refresh_lock(lock_id)
@@ -1379,7 +1353,8 @@ async def _refresh_mcp_in_use(server_id: object, refused: str | None) -> MCPAcce
     the sweep refreshes it: the hook runs in the transport's tasks, outside any
     route the connection was opened in, so the route is read from the row.
     """
-    from app.core.database import async_session, release_db_connection_before_loop
+    from app.core.database import (async_session,
+                                   release_db_connection_before_loop)
     from app.services.relays import mcp_server_egress_route
 
     async with async_session() as db:
@@ -1560,9 +1535,7 @@ async def refresh_expiring_tokens(db: AsyncSession) -> int:
                 # here cannot swallow a cancellation of the surrounding
                 # task (that case makes ``gather`` itself raise instead of
                 # returning results).
-                logger.warning(
-                    "Unexpected token refresh error: %r", r, exc_info=r
-                )
+                logger.warning("Unexpected token refresh error: %r", r, exc_info=r)
 
     # Every refresh committed its own outcome under its lock. Never write an
     # outcome through the rows selected above: this commit would land it over

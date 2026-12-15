@@ -7,30 +7,14 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.integrations.file_delivery import deliver_file, fetch_file, file_content_type
+from app.integrations.file_delivery import (deliver_file, fetch_file,
+                                            file_content_type)
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
 
-from ._common import (
-    CURSOR,
-    DATE_FROM,
-    DATE_TO,
-    LIMIT,
-    PROVIDER,
-    PennylaneContext,
-    categories_label,
-    clamp,
-    definition,
-    filters,
-    id_list,
-    id_schema,
-    ids_schema,
-    line,
-    money,
-    page_footer,
-    ref_label,
-    text,
-    to_date,
-)
+from ._common import (CURSOR, DATE_FROM, DATE_TO, LIMIT, PROVIDER,
+                      PennylaneContext, categories_label, clamp, definition,
+                      filters, id_list, id_schema, ids_schema, line, money,
+                      page_footer, ref_label, text, to_date)
 
 #: Largest invoice PDF downloaded.
 MAX_PDF_BYTES = 25 * 1024 * 1024

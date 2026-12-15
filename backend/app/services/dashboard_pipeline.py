@@ -136,7 +136,9 @@ def form_of(model: type[BaseModel]) -> str:
     parts = []
     for name, info in model.model_fields.items():
         choices = get_args(info.annotation) if get_origin(info.annotation) is Literal else ()
-        part = f"{info.alias or name}{'' if info.is_required() else '?'}" + (": " + "|".join(map(str, choices)) if choices else "")
+        part = f"{info.alias or name}{'' if info.is_required() else '?'}" + (
+            ": " + "|".join(map(str, choices)) if choices else ""
+        )
         parts.insert(0, part) if name == "op" else parts.append(part)
     return "{" + ", ".join(parts) + "}"
 
@@ -164,7 +166,9 @@ def parse_expression(source: str) -> Any:
             tokens.append(("name", name))
         elif other.strip():
             if other not in "+-*/(),":
-                raise PipelineError(f"eval: '{other}' is not allowed (numbers, fields, + - * / ( ) and round, abs, min, max)")
+                raise PipelineError(
+                    f"eval: '{other}' is not allowed (numbers, fields, + - * / ( ) and round, abs, min, max)"
+                )
             tokens.append(("sym", other))
     pos = 0
 
@@ -299,7 +303,10 @@ def _equal(actual: object, wanted: object) -> bool:
     left, right = _number(actual), _number(wanted)
     if left is not None and right is not None:
         return left == right
-    return str(actual if actual is not None else "").strip().lower() == str(wanted if wanted is not None else "").strip().lower()
+    return (
+        str(actual if actual is not None else "").strip().lower()
+        == str(wanted if wanted is not None else "").strip().lower()
+    )
 
 
 def _sort_key(value: object) -> tuple[int, float, str]:
@@ -323,7 +330,12 @@ def _apply(step: Any, shape: str, data: dict, where: str) -> tuple[str, dict]:
     if isinstance(step, WhereStep | SortStep | HeadStep) and shape == "series":
         series = []
         for one in data.get("series") or []:
-            _, points = _apply(step, "distribution", {"items": [{"label": p["x"], "value": p["y"]} for p in one.get("points") or []]}, where)
+            _, points = _apply(
+                step,
+                "distribution",
+                {"items": [{"label": p["x"], "value": p["y"]} for p in one.get("points") or []]},
+                where,
+            )
             series.append({**one, "points": [{"x": i["label"], "y": i["value"]} for i in points["items"]]})
         return shape, {"series": series}
     if isinstance(step, WhereStep):
@@ -332,7 +344,9 @@ def _apply(step: Any, shape: str, data: dict, where: str) -> tuple[str, dict]:
         return shape, _with_items(shape, data, items)
     if isinstance(step, SortStep):
         field = _alias(shape, step.field)
-        items = sorted(_items_of(shape, data, where), key=lambda item: _sort_key(item.get(field)), reverse=step.order == "desc")
+        items = sorted(
+            _items_of(shape, data, where), key=lambda item: _sort_key(item.get(field)), reverse=step.order == "desc"
+        )
         return shape, _with_items(shape, data, items)
     if isinstance(step, HeadStep):
         items = _items_of(shape, data, where)
@@ -345,9 +359,15 @@ def _apply(step: Any, shape: str, data: dict, where: str) -> tuple[str, dict]:
     rows = [dict(row) for row in data.get("rows") or []]
     if isinstance(step, FieldsStep):
         keep = set(step.keep)
-        return shape, {**data, "columns": [c for c in columns if c["key"] in keep], "rows": [{k: v for k, v in r.items() if k in keep or k.startswith("_")} for r in rows]}
+        return shape, {
+            **data,
+            "columns": [c for c in columns if c["key"] in keep],
+            "rows": [{k: v for k, v in r.items() if k in keep or k.startswith("_")} for r in rows],
+        }
     if isinstance(step, RenameStep):
-        columns = [{"key": step.to, "label": step.label or c["label"]} if c["key"] == step.field else c for c in columns]
+        columns = [
+            {"key": step.to, "label": step.label or c["label"]} if c["key"] == step.field else c for c in columns
+        ]
         rows = [{(step.to if k == step.field else k): v for k, v in r.items()} for r in rows]
         return shape, {**data, "columns": columns, "rows": rows}
     if isinstance(step, EvalStep):
@@ -374,7 +394,9 @@ def _stages_of(value: object) -> list[tuple[str, str | None, int | None]]:
         if isinstance(item, dict) and item.get("label"):
             rank = item.get("rank")
             group = str(item["group"]) if item.get("group") else None
-            out.append((str(item["label"]), group, rank if isinstance(rank, int) and not isinstance(rank, bool) else None))
+            out.append(
+                (str(item["label"]), group, rank if isinstance(rank, int) and not isinstance(rank, bool) else None)
+            )
         elif isinstance(item, str | int | float) and str(item).strip():
             out.append((str(item).strip(), None, None))
     return out
@@ -430,7 +452,15 @@ def _flow(step: FlowStep, rows: list[dict]) -> dict:
         for number, row in enumerate(stages[stage]):
             node_id = f"s{index}-{number}"
             technique = _cell_text(row.get(step.technique)) if step.technique else ""
-            nodes.append({"id": node_id, "label": _cell_text(row.get(step.label)), "kind": "action", "tactic": stage, "technique": technique})
+            nodes.append(
+                {
+                    "id": node_id,
+                    "label": _cell_text(row.get(step.label)),
+                    "kind": "action",
+                    "tactic": stage,
+                    "technique": technique,
+                }
+            )
             current.append(node_id)
         if previous:
             join = f"or{index}"
@@ -497,7 +527,9 @@ def _stats(step: StatsStep, shape: str, data: dict, where: str) -> tuple[str, di
         groups: dict[str, list[dict]] = {}
         for row in rows:
             groups.setdefault(str(row.get(step.by) or "-"), []).append(row)
-        items = [{"label": label, "value": _aggregate(step.agg, values_of(group)) or 0.0} for label, group in groups.items()]
+        items = [
+            {"label": label, "value": _aggregate(step.agg, values_of(group)) or 0.0} for label, group in groups.items()
+        ]
         return "distribution", {"items": items}
     result = _aggregate(step.agg, values_of(list(rows)))
     return "number", {"value": result if result is not None else 0.0}

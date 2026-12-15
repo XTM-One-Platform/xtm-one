@@ -11,15 +11,15 @@ from __future__ import annotations
 
 from unittest.mock import AsyncMock
 
-import pytest
-
 import app.api.oauth_callbacks as callbacks
 import app.services.token_refresh as token_refresh
+import pytest
 from app.api.v1.integration_catalog import PROVIDER_CATALOG
 from app.core.config import settings
 from app.models.integration import Integration
 from app.models.user import User
-from tests.integration_credential_fakes import COLLEAGUE_ID, OWNER_ID, FakeSession, make_integration
+from tests.integration_credential_fakes import (COLLEAGUE_ID, OWNER_ID,
+                                                FakeSession, make_integration)
 
 GMAIL_MODIFY = "https://www.googleapis.com/auth/gmail.modify"
 

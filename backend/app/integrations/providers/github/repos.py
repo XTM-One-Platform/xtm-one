@@ -8,7 +8,8 @@ from app.core.egress import egress_client
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 from . import _common
-from ._common import _BASE_URL, _PROVIDER, _json_headers, login_error, parse_repo
+from ._common import (_BASE_URL, _PROVIDER, _json_headers, login_error,
+                      parse_repo)
 
 _SOURCE = "integration:github"
 
@@ -58,7 +59,8 @@ def register(
                 # Under a repository Scope(s): the scoped repositories
                 # only, and the ones this page did not return still named.
                 kept = [
-                    r for r in (repos if isinstance(repos, list) else [])
+                    r
+                    for r in (repos if isinstance(repos, list) else [])
                     if isinstance(r, dict) and _common.in_repo_scope(r.get("full_name"))
                 ]
                 listed = {str(r["full_name"]).lower() for r in kept}
@@ -394,8 +396,16 @@ def register(
                 "type": "object",
                 "properties": {
                     "count": {"type": "integer", "description": "Number of repos to return (max 100)", "default": 30},
-                    "sort": {"type": "string", "enum": ["updated", "created", "pushed", "full_name"], "default": "updated"},
-                    "org": {"type": "string", "description": "Organization login to list repos for (omit for user's repos)", "default": ""},
+                    "sort": {
+                        "type": "string",
+                        "enum": ["updated", "created", "pushed", "full_name"],
+                        "default": "updated",
+                    },
+                    "org": {
+                        "type": "string",
+                        "description": "Organization login to list repos for (omit for user's repos)",
+                        "default": "",
+                    },
                 },
                 "required": [],
             },
@@ -451,25 +461,61 @@ def register(
             input_schema={
                 "type": "object",
                 "properties": {
-                    "repo": {"type": "string", "description": "Repository owner/name (required for all actions except create)", "default": ""},
+                    "repo": {
+                        "type": "string",
+                        "description": "Repository owner/name (required for all actions except create)",
+                        "default": "",
+                    },
                     "action": {
                         "type": "string",
                         "enum": [
-                            "create", "update", "set_topics", "add_collaborator",
-                            "remove_collaborator", "archive", "unarchive", "transfer", "fork",
-                            "enable_actions", "delete",
+                            "create",
+                            "update",
+                            "set_topics",
+                            "add_collaborator",
+                            "remove_collaborator",
+                            "archive",
+                            "unarchive",
+                            "transfer",
+                            "fork",
+                            "enable_actions",
+                            "delete",
                         ],
                     },
-                    "org": {"type": "string", "description": "Org to create the repo or the fork under (create/fork; omit for the user)", "default": ""},
-                    "name": {"type": "string", "description": "New repository name (create; optional new name of a fork)", "default": ""},
-                    "default_branch_only": {"type": "boolean", "description": "Fork the default branch only (fork only)", "default": False},
+                    "org": {
+                        "type": "string",
+                        "description": "Org to create the repo or the fork under (create/fork; omit for the user)",
+                        "default": "",
+                    },
+                    "name": {
+                        "type": "string",
+                        "description": "New repository name (create; optional new name of a fork)",
+                        "default": "",
+                    },
+                    "default_branch_only": {
+                        "type": "boolean",
+                        "description": "Fork the default branch only (fork only)",
+                        "default": False,
+                    },
                     "description": {"type": "string", "default": ""},
                     "private": {"type": "boolean", "description": "Visibility (create/update)"},
                     "homepage": {"type": "string", "default": ""},
-                    "default_branch": {"type": "string", "description": "New default branch (update only)", "default": ""},
+                    "default_branch": {
+                        "type": "string",
+                        "description": "New default branch (update only)",
+                        "default": "",
+                    },
                     "topics": {"type": "array", "items": {"type": "string"}, "description": "Topics (set_topics only)"},
-                    "username": {"type": "string", "description": "Collaborator login (add/remove_collaborator)", "default": ""},
-                    "permission": {"type": "string", "enum": ["pull", "triage", "push", "maintain", "admin"], "default": "push"},
+                    "username": {
+                        "type": "string",
+                        "description": "Collaborator login (add/remove_collaborator)",
+                        "default": "",
+                    },
+                    "permission": {
+                        "type": "string",
+                        "enum": ["pull", "triage", "push", "maintain", "admin"],
+                        "default": "push",
+                    },
                     "new_owner": {"type": "string", "description": "Destination owner (transfer only)", "default": ""},
                 },
                 "required": ["action"],

@@ -7,16 +7,13 @@ import uuid
 
 import numpy as np
 import pytest
-
-from app.services.video_studio import beats, motion_design, render_preflight, templates, timeline
+from app.services.video_studio import (beats, motion_design, render_preflight,
+                                       templates, timeline)
 from app.services.video_studio.encoder import motion_blur_filter
-from app.services.video_studio.spec import (
-    MOTION_COMPOSITIONS,
-    VideoSpecError,
-    parse_video_spec,
-    referenced_ids,
-    validate_video_spec,
-)
+from app.services.video_studio.spec import (MOTION_COMPOSITIONS,
+                                            VideoSpecError, parse_video_spec,
+                                            referenced_ids,
+                                            validate_video_spec)
 from app.services.video_studio.themes import build_theme
 
 FILE = str(uuid.UUID(int=7))
@@ -69,12 +66,16 @@ def test_a_video_without_motion_is_drawn_with_the_precise_tokens():
 
 
 def test_speed_and_the_overrides_shape_a_personality():
-    tokens = motion_design.resolve_motion({"personality": "cinematic", "speed": 2.0, "title": "words", "logo": "fade", "accent": "none"})
+    tokens = motion_design.resolve_motion(
+        {"personality": "cinematic", "speed": 2.0, "title": "words", "logo": "fade", "accent": "none"}
+    )
     base = motion_design.resolve_motion({"personality": "cinematic"})
     assert tokens["time"] == pytest.approx(base["time"] / 2)
     assert tokens["title"]["duration"] == pytest.approx(base["title"]["duration"] / 2)
     assert tokens["block"]["step"] == pytest.approx(base["block"]["step"] / 2)
-    assert tokens["title"]["split"] == "words" and tokens["card"]["logo"] == "fade" and tokens["card"]["accent"] == "none"
+    assert (
+        tokens["title"]["split"] == "words" and tokens["card"]["logo"] == "fade" and tokens["card"]["accent"] == "none"
+    )
     assert base["card"]["accent"] == "sweep" and base["title"]["style"] == "blur"
 
 
@@ -113,22 +114,33 @@ def test_a_motion_scene_draws_a_composition_or_elements_and_a_composition_its_te
 
 
 def test_an_element_takes_the_fields_of_its_kind_only():
-    assert "text is not a field of a shape element" in _problems({"type": "motion", "elements": [{"kind": "shape", "text": "x"}]})
+    assert "text is not a field of a shape element" in _problems(
+        {"type": "motion", "elements": [{"kind": "shape", "text": "x"}]}
+    )
     assert "needs its text" in _problems({"type": "motion", "elements": [{"kind": "text"}]})
     assert "one picture" in _problems({"type": "motion", "elements": [{"kind": "image"}]})
     assert "needs its file_id" in _problems({"type": "motion", "elements": [{"kind": "lottie"}]})
     assert "8 design pixels" in _problems({"type": "motion", "elements": [{"kind": "text", "text": "x", "size": 4}]})
     assert "40 design pixels" in _problems({"type": "motion", "elements": [{"kind": "particles", "size": 60}]})
-    assert "time order" in _problems({"type": "motion", "elements": [{"kind": "text", "text": "x", "keys": [{"t": 2}, {"t": 1}]}]})
+    assert "time order" in _problems(
+        {"type": "motion", "elements": [{"kind": "text", "text": "x", "keys": [{"t": 2}, {"t": 1}]}]}
+    )
     assert "no element listed before it" in _problems(
-        {"type": "motion", "elements": [{"kind": "text", "text": "x", "below": "later"}, {"id": "later", "kind": "text", "text": "y"}]}
+        {
+            "type": "motion",
+            "elements": [{"kind": "text", "text": "x", "below": "later"}, {"id": "later", "kind": "text", "text": "y"}],
+        }
     )
 
 
 def test_path_data_is_path_commands_and_numbers_only():
-    assert "SVG path commands" in _problems({"type": "motion", "elements": [{"kind": "path", "d": "M0 0 L1 1'><script>"}]})
+    assert "SVG path commands" in _problems(
+        {"type": "motion", "elements": [{"kind": "path", "d": "M0 0 L1 1'><script>"}]}
+    )
     assert "SVG path commands" in _problems({"type": "motion", "elements": [{"kind": "path", "d": "L 0 0"}]})
-    scene = _spec({"type": "motion", "elements": [{"kind": "path", "d": "M0 0   L10 10 Z", "morph_to": "m 0 0 c 1 1 2 2 3 3"}]}).scenes[0]
+    scene = _spec(
+        {"type": "motion", "elements": [{"kind": "path", "d": "M0 0   L10 10 Z", "morph_to": "m 0 0 c 1 1 2 2 3 3"}]}
+    ).scenes[0]
     assert scene.elements[0].d == "M0 0 L10 10 Z"
 
 
@@ -138,13 +150,19 @@ def test_an_easing_is_a_name_a_bezier_or_a_spring():
             "type": "motion",
             "elements": [
                 {"kind": "text", "text": "x", "enter": {"preset": "pop", "ease": "Spring(170, 14)"}},
-                {"kind": "text", "text": "y", "keys": [{"t": 0, "x": 0.1}, {"t": 1, "x": 0.9, "ease": "cubic-bezier(0.2, 1, 0.3, 1)"}]},
+                {
+                    "kind": "text",
+                    "text": "y",
+                    "keys": [{"t": 0, "x": 0.1}, {"t": 1, "x": 0.9, "ease": "cubic-bezier(0.2, 1, 0.3, 1)"}],
+                },
             ],
         }
     ).scenes[0]
     assert scene.elements[0].enter.ease == "spring(170, 14)"
     assert scene.elements[1].keys[1].ease == "cubic-bezier(0.2, 1, 0.3, 1)"
-    assert "an easing is one of" in _problems({"type": "motion", "elements": [{"kind": "text", "text": "x", "enter": {"ease": "bounce"}}]})
+    assert "an easing is one of" in _problems(
+        {"type": "motion", "elements": [{"kind": "text", "text": "x", "enter": {"ease": "bounce"}}]}
+    )
     assert "x1 and x2 within 0-1" in _problems(
         {"type": "motion", "elements": [{"kind": "text", "text": "x", "enter": {"ease": "cubic-bezier(2, 0, 0, 1)"}}]}
     )
@@ -158,7 +176,12 @@ def test_a_motion_scene_draws_a_bounded_number_of_particles():
 def test_a_motion_scene_s_pictures_and_lotties_are_references_of_the_video():
     spec = {
         "title": "T",
-        "scenes": [{"type": "motion", "elements": [{"kind": "image", "file_id": FILE}, {"kind": "lottie", "file_id": str(uuid.UUID(int=8))}]}],
+        "scenes": [
+            {
+                "type": "motion",
+                "elements": [{"kind": "image", "file_id": FILE}, {"kind": "lottie", "file_id": str(uuid.UUID(int=8))}],
+            }
+        ],
     }
     assert referenced_ids(validate_video_spec(spec))["file"] == {FILE, str(uuid.UUID(int=8))}
 
@@ -184,20 +207,37 @@ def test_every_composition_lays_out_valid_elements_on_every_frame(personality, s
 
 def test_a_logo_reveal_without_a_logo_spells_the_title_letter_by_letter():
     scene = _spec({"type": "motion", "composition": "logo_reveal", "title": "XTM One"}).scenes[0]
-    drawn = motion_design.compose(scene, motion_design.resolve_motion(None), frame=motion_design.Frame(1920, 1080), theme={"logo": False}, length=4)
+    drawn = motion_design.compose(
+        scene,
+        motion_design.resolve_motion(None),
+        frame=motion_design.Frame(1920, 1080),
+        theme={"logo": False},
+        length=4,
+    )
     wordmark = next(e for e in drawn["elements"] if e["id"] == "wordmark")
     assert wordmark["text"]["text"] == "XTM One" and wordmark["text"]["split"] == "letters"
     assert not drawn["brands"]
-    with_logo = motion_design.compose(scene, motion_design.resolve_motion(None), frame=motion_design.Frame(1920, 1080), theme={"logo": True}, length=4)
-    assert with_logo["brands"] and any(e["kind"] == "image" and e["image"]["src"] == "logo" for e in with_logo["elements"])
+    with_logo = motion_design.compose(
+        scene, motion_design.resolve_motion(None), frame=motion_design.Frame(1920, 1080), theme={"logo": True}, length=4
+    )
+    assert with_logo["brands"] and any(
+        e["kind"] == "image" and e["image"]["src"] == "logo" for e in with_logo["elements"]
+    )
 
 
 def test_a_title_moves_as_the_brand_moves():
     scene = _spec({"type": "motion", "composition": "kinetic_title", "title": "Moving brands"}).scenes[0]
     frame = motion_design.Frame(1920, 1080)
-    energetic = motion_design.compose(scene, motion_design.resolve_motion({"personality": "energetic"}), frame=frame, theme={}, length=4)
-    calm = motion_design.compose(scene, motion_design.resolve_motion({"personality": "calm"}), frame=frame, theme={}, length=4)
-    title = {name: next(e for e in drawn["elements"] if e["id"] == "title") for name, drawn in (("energetic", energetic), ("calm", calm))}
+    energetic = motion_design.compose(
+        scene, motion_design.resolve_motion({"personality": "energetic"}), frame=frame, theme={}, length=4
+    )
+    calm = motion_design.compose(
+        scene, motion_design.resolve_motion({"personality": "calm"}), frame=frame, theme={}, length=4
+    )
+    title = {
+        name: next(e for e in drawn["elements"] if e["id"] == "title")
+        for name, drawn in (("energetic", energetic), ("calm", calm))
+    }
     assert title["energetic"]["text"]["split"] == "letters" and title["energetic"]["enter"]["preset"] == "pop"
     assert title["energetic"]["enter"]["ease"] == "emphasis"
     assert title["calm"]["text"]["split"] == "lines" and title["calm"]["enter"]["preset"] == "mask_up"
@@ -206,11 +246,27 @@ def test_a_title_moves_as_the_brand_moves():
 
 def test_an_element_s_presets_take_the_brand_s_timings_and_its_exit_the_scene_s_end():
     scene = _spec(
-        {"type": "motion", "elements": [{"kind": "text", "text": "Bye", "split": "words", "enter": {"preset": "rise"}, "exit": {"preset": "fade"}}]}
+        {
+            "type": "motion",
+            "elements": [
+                {
+                    "kind": "text",
+                    "text": "Bye",
+                    "split": "words",
+                    "enter": {"preset": "rise"},
+                    "exit": {"preset": "fade"},
+                }
+            ],
+        }
     ).scenes[0]
     tokens = motion_design.resolve_motion({"personality": "calm"})
-    element = motion_design.compose(scene, tokens, frame=motion_design.Frame(1920, 1080), theme={}, length=5.0)["elements"][0]
-    assert element["enter"]["duration"] == tokens["title"]["duration"] and element["enter"]["stagger"] == tokens["title"]["stagger"]
+    element = motion_design.compose(scene, tokens, frame=motion_design.Frame(1920, 1080), theme={}, length=5.0)[
+        "elements"
+    ][0]
+    assert (
+        element["enter"]["duration"] == tokens["title"]["duration"]
+        and element["enter"]["stagger"] == tokens["title"]["stagger"]
+    )
     assert element["exit"]["at"] == pytest.approx(5.0 - element["exit"]["duration"])
     assert element["exit"]["ease"] == "exit"
 
@@ -225,7 +281,9 @@ def _lottie(**over) -> dict:
 def test_a_lottie_is_played_only_when_it_loads_nothing_from_outside_itself():
     ok = motion_design.check_lottie(json.dumps(_lottie()).encode())
     assert ok.problem is None and ok.width == 200 and ok.seconds == 2.0
-    embedded = _lottie(assets=[{"id": "img", "w": 10, "h": 10, "u": "", "p": "data:image/png;base64,iVBORw0KGgo=", "e": 1}])
+    embedded = _lottie(
+        assets=[{"id": "img", "w": 10, "h": 10, "u": "", "p": "data:image/png;base64,iVBORw0KGgo=", "e": 1}]
+    )
     assert motion_design.check_lottie(json.dumps(embedded).encode()).problem is None
     linked = _lottie(assets=[{"id": "img", "w": 10, "h": 10, "u": "https://tracker.example/", "p": "pixel.png"}])
     assert "picture from outside itself" in motion_design.check_lottie(json.dumps(linked).encode()).problem
@@ -257,7 +315,9 @@ def _clicks(bpm: float, offset: float, seconds: float = 30.0) -> np.ndarray:
     for k in range(int(seconds / period)):
         start = int((offset + k * period) * rate)
         if start + burst < t.size:
-            signal[start : start + burst] += np.sin(2 * np.pi * 1800 * t[:burst]) * np.exp(-t[:burst] * 80) * (1.0 if k % 4 == 0 else 0.6)
+            signal[start : start + burst] += (
+                np.sin(2 * np.pi * 1800 * t[:burst]) * np.exp(-t[:burst] * 80) * (1.0 if k % 4 == 0 else 0.6)
+            )
     return signal.astype(np.float32)
 
 
@@ -390,7 +450,11 @@ def test_motion_blur_is_drawn_at_high_and_ultra_only():
     assert motion_design.blur_samples(None, "ultra") == 1
     assert motion_design.blur_offsets(1) == [0.0]
     offsets = motion_design.blur_offsets(3)
-    assert offsets[1] == 0.0 and offsets[0] == pytest.approx(-offsets[2]) and offsets[2] - offsets[0] < motion_design.BLUR_SHUTTER
+    assert (
+        offsets[1] == 0.0
+        and offsets[0] == pytest.approx(-offsets[2])
+        and offsets[2] - offsets[0] < motion_design.BLUR_SHUTTER
+    )
 
 
 def test_the_encoder_averages_each_frame_s_sub_frames():
@@ -462,7 +526,8 @@ async def test_a_begun_page_is_begun_again_until_its_renderer_gives_a_picture():
 
 
 def _video_templates() -> list[dict]:
-    from app.services.template_container_seed import BUILTIN_TEMPLATE_CONTAINERS
+    from app.services.template_container_seed import \
+        BUILTIN_TEMPLATE_CONTAINERS
 
     return [data for data in BUILTIN_TEMPLATE_CONTAINERS if data["kind"] == "video"]
 
@@ -489,7 +554,11 @@ def test_a_template_s_motion_reaches_the_effective_spec_and_its_lock_holds():
     data = next(d for d in _video_templates() if d["slug"] == "filigran-brand-film")
     style = templates.parse_style(data["extra_metadata"]["video"])
     template = templates.VideoTemplate(id=str(uuid.uuid4()), name="Filigran Brand Film", kind="video", style=style)
-    authored = {"title": "Film", "theme": {"motion": {"personality": "playful", "speed": 1.2}}, "scenes": [{"type": "statement", "lines": ["Hi"]}]}
+    authored = {
+        "title": "Film",
+        "theme": {"motion": {"personality": "playful", "speed": 1.2}},
+        "scenes": [{"type": "statement", "lines": ["Hi"]}],
+    }
     applied = templates.apply_template(authored, template)
     motion = applied.spec["theme"]["motion"]
     assert motion["personality"] == "cinematic" and motion["speed"] == 1.2 and motion["motion_blur"] == "on"

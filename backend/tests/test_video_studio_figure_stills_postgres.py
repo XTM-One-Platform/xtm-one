@@ -9,9 +9,8 @@ from __future__ import annotations
 
 import uuid
 
-import pytest
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
+import pytest
 from app.models.orchestration import OrchestrationExecution
 from app.services.orchestration_engine import create_execution
 from app.services.video_studio import figure_stills

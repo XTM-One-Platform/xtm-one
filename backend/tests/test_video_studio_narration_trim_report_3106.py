@@ -14,8 +14,8 @@ import struct
 from pathlib import Path
 
 import numpy as np
-
-from app.services.video_studio import narration_tail, render, render_checks, stitch
+from app.services.video_studio import (narration_tail, render, render_checks,
+                                       stitch)
 
 RATE = stitch.MIX_RATE
 

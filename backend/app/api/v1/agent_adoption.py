@@ -20,16 +20,17 @@ itself is shown under (``helpers.can_view_agent_chats``): an administrator,
 the agent's owner, or a ``config_with_chats`` grantee.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import get_current_user
-from app.api.v1.helpers import can_view_agent_chats, get_user_agent, get_user_group_ids
+from app.api.v1.helpers import (can_view_agent_chats, get_user_agent,
+                                get_user_group_ids)
 from app.core.database import get_db
 from app.models.user import User
 from app.services.agent_adoption import agent_adoption
-from app.services.tracing.read_store import ANALYTICS_PERIODS, resolve_date_range
+from app.services.tracing.read_store import (ANALYTICS_PERIODS,
+                                             resolve_date_range)
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
+from sqlalchemy.ext.asyncio import AsyncSession
 
 router = APIRouter()
 

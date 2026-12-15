@@ -14,12 +14,11 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.v1 import exposure_findings as api
 from app.integrations.providers.opencrq import _common
 from app.services import exposure_finding_opencrq_link as link
 from app.services.inventory import opencrq_primary_assets
+from sqlalchemy.ext.asyncio import AsyncSession
 from tests.test_source_findings_5213 import ORG, _Db, _Result
 
 

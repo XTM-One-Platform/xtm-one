@@ -11,11 +11,8 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
-import pytest
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.models.audit_log import AuditLog
 from app.models.ctem_case import CtemCase
 from app.models.ctem_signal import CtemSignal
@@ -27,6 +24,8 @@ from app.services import ctem_signal_purge as purge
 from app.services import ctem_signal_refused as kept_store
 from app.services import ctem_signals
 from app.services.builtin_tools.ctem_cases import resolve_case_id
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

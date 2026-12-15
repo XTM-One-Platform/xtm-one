@@ -14,7 +14,6 @@ from __future__ import annotations
 import asyncio
 
 import pytest
-
 from app.services import worker_presence
 from app.services.orchestration_adapters.video_studio import VideoTakeAdapter
 from app.services.video_studio import capture_rate, jobs, recording_lane
@@ -30,7 +29,9 @@ def lane(monkeypatch):
 
 
 def test_a_refused_lane_says_its_gl_in_its_presence_record(lane):
-    why = f"VIDEO_STUDIO_RECORDING_GL=gpu and Chromium found no GPU to draw WebGL on (ANGLE on EGL: renderer {LLVMPIPE})"
+    why = (
+        f"VIDEO_STUDIO_RECORDING_GL=gpu and Chromium found no GPU to draw WebGL on (ANGLE on EGL: renderer {LLVMPIPE})"
+    )
     capture_rate._BACKEND[:] = [
         capture_rate.GlBackend(capture_rate.SOFTWARE_GL_ARGS, gpu=False, why=why, refused=True, renderer=LLVMPIPE)
     ]
@@ -72,12 +73,21 @@ REFUSING = {
     "version": "1.2.3",
     "state": worker_presence.STATE_RUNNING,
     "claims": ["video_studio_render"],
-    "recording_gl": {"gpu": False, "refused": "Chromium found no GPU to draw WebGL on (llvmpipe)", "renderer": LLVMPIPE},
+    "recording_gl": {
+        "gpu": False,
+        "refused": "Chromium found no GPU to draw WebGL on (llvmpipe)",
+        "renderer": LLVMPIPE,
+    },
 }
 
 
 def test_a_queued_take_no_worker_claims_names_the_workers_refusing_recordings(monkeypatch):
-    other = {"worker_id": "w-1", "host": "copilot-worker-1", "state": worker_presence.STATE_RUNNING, "claims": ["video_studio_render"]}
+    other = {
+        "worker_id": "w-1",
+        "host": "copilot-worker-1",
+        "state": worker_presence.STATE_RUNNING,
+        "claims": ["video_studio_render"],
+    }
     _present(monkeypatch, [REFUSING, other])
     refusing = asyncio.run(recording_lane.refusing_workers())
     assert refusing == (
@@ -85,7 +95,9 @@ def test_a_queued_take_no_worker_claims_names_the_workers_refusing_recordings(mo
     )
     place = jobs.QueuePlace(running=0, ahead=0, per_worker=1, lane="recording", recordings=(), refusing=refusing)
     line = recording_lane.line(place)
-    assert line.startswith("waiting for a worker in the recording lane, place 1 (nothing queued ahead of it), but no worker takes recordings now: ")
+    assert line.startswith(
+        "waiting for a worker in the recording lane, place 1 (nothing queued ahead of it), but no worker takes recordings now: "
+    )
     assert "copilot-worker-recording-7f9c (version 1.2.3) refuses recordings: Chromium found no GPU" in line
     assert line.endswith("It fails on its deadline unless a recording lane draws on a GPU")
     assert place.as_dict()["recording_lane_refused"] == list(refusing)

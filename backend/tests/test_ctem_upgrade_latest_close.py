@@ -15,7 +15,6 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import ctem_case_loop as loop
 from app.services import ctem_case_versions as versions
 from app.services import ctem_cases as cc

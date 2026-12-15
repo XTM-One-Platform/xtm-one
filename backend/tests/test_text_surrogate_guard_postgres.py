@@ -10,7 +10,6 @@ and the response says what was stored.
 
 import pytest
 from sqlalchemy import text
-
 from tests.test_null_byte_guard_postgres import _client, _stored
 
 pytestmark = pytest.mark.integration

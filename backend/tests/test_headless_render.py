@@ -18,7 +18,8 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-from app.services.headless_render import RENDER_CHROMIUM_ARGS, RENDER_SERVICE_WORKERS
+from app.services.headless_render import (RENDER_CHROMIUM_ARGS,
+                                          RENDER_SERVICE_WORKERS)
 
 APP_ROOT = Path(__file__).resolve().parents[1] / "app"
 

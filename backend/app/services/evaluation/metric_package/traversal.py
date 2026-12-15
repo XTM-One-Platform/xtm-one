@@ -32,9 +32,8 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from types import ModuleType
 from typing import Any
 
-from app.services.evaluation.metric_package.availability import (
-    MetadataNestedTooDeeplyError,
-)
+from app.services.evaluation.metric_package.availability import \
+    MetadataNestedTooDeeplyError
 
 logger = logging.getLogger(__name__)
 

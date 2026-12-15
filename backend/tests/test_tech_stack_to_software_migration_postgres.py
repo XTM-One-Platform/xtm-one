@@ -14,24 +14,21 @@ import uuid
 from pathlib import Path
 from typing import Any, cast
 
+import app.models  # noqa: F401 - registers every mapper on Base.metadata
 import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
+from app.models.agent import Agent
+from app.models.organization import Organization
+from app.models.organization_asset import (OrganizationAsset,
+                                           OrganizationAssetSoftware,
+                                           OrganizationSoftware,
+                                           OrganizationSoftwareVersion)
+from app.models.user import User
 from sqlalchemy import Column, Integer, MetaData, Table, select, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.ext.asyncio import AsyncEngine
-
-import app.models  # noqa: F401 - registers every mapper on Base.metadata
-from app.models.agent import Agent
-from app.models.organization import Organization
-from app.models.organization_asset import (
-    OrganizationAsset,
-    OrganizationAssetSoftware,
-    OrganizationSoftware,
-    OrganizationSoftwareVersion,
-)
-from app.models.user import User
 from tests.scratch_database import scratch_database, with_referenced_tables
 
 _REVISION = next((Path(__file__).resolve().parents[1] / "alembic" / "versions").glob("s1495swprofile01_*.py"))

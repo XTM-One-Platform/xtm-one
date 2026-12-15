@@ -20,9 +20,8 @@ from __future__ import annotations
 
 import uuid
 
-import pytest
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
+import pytest
 from app.models.chat import Conversation
 from app.models.file_attachment import FileAttachment
 from app.models.user import User
@@ -56,9 +55,7 @@ def _file(owner: User, conversation: Conversation, name: str) -> FileAttachment:
 
 
 def _clip(owner: User) -> VideoClip:
-    return VideoClip(
-        user_id=owner.id, provider="gemini", model="veo-3", prompt="A cow", params={}, status=JOB_READY
-    )
+    return VideoClip(user_id=owner.id, provider="gemini", model="veo-3", prompt="A cow", params={}, status=JOB_READY)
 
 
 def _spec(files: list[FileAttachment], clip: VideoClip) -> dict:

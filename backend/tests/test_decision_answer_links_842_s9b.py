@@ -14,12 +14,11 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from fastapi import HTTPException
-
 from app.core.config import settings
 from app.integrations.providers.microsoft._cards import parse_card
 from app.services import decision_answer_links as links
 from app.services.decision_router import SURFACES
+from fastapi import HTTPException
 
 DID = uuid.UUID("0f1d2c3b-4a59-4687-9a1b-2c3d4e5f6a7b")
 ALICE = uuid.UUID("11111111-2222-4333-8444-555555555555")

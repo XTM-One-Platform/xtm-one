@@ -16,13 +16,10 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.api.v1 import assignments as api
 from app.api.v1.schemas.assignment import ApproveByToolRequest
 
-USER = SimpleNamespace(
-    id=uuid.uuid4(), role="user", email="r@example.com", full_name="Reviewer"
-)
+USER = SimpleNamespace(id=uuid.uuid4(), role="user", email="r@example.com", full_name="Reviewer")
 
 
 def _run(*tools, owner=None, company=False):
@@ -36,8 +33,7 @@ def _run(*tools, owner=None, company=False):
         human_input_history=None,
         approval_decisions=None,
         pending_approvals=[
-            {"tool_call_id": f"toolu_{i}", "tool_name": t, "input_schema": {}}
-            for i, t in enumerate(tools)
+            {"tool_call_id": f"toolu_{i}", "tool_name": t, "input_schema": {}} for i, t in enumerate(tools)
         ],
     )
 
@@ -132,22 +128,14 @@ async def test_the_summary_accounts_for_every_run_the_sweep_would_answer():
     disclose two runs — understating the reach of the very decision it was
     asking consent for.
     """
-    db = _DB(
-        [_run("generate_file"), _run("web_fetch"), _run("generate_file", "web_fetch")]
-    )
+    db = _DB([_run("generate_file"), _run("web_fetch"), _run("generate_file", "web_fetch")])
 
     out = await api.pending_approvals_by_tool(user=USER, db=db)
 
     singles = {t.tool_name: t for t in out.tools}
-    covered = [
-        g for g in out.mixed if set(g.tool_names) <= {"generate_file", "web_fetch"}
-    ]
-    runs = sum(t.run_count for t in singles.values()) + sum(
-        g.run_count for g in covered
-    )
-    calls = sum(t.call_count for t in singles.values()) + sum(
-        g.call_count for g in covered
-    )
+    covered = [g for g in out.mixed if set(g.tool_names) <= {"generate_file", "web_fetch"}]
+    runs = sum(t.run_count for t in singles.values()) + sum(g.run_count for g in covered)
+    calls = sum(t.call_count for t in singles.values()) + sum(g.call_count for g in covered)
     assert (runs, calls) == (3, 4)
 
 
@@ -238,9 +226,7 @@ async def test_naming_both_tools_makes_the_mixed_run_answerable(_stub_pipeline):
     db = _DB([mixed])
 
     out = await api.approve_by_tool(
-        body=ApproveByToolRequest(
-            tool_names=["generate_file", "web_fetch"], decision="approve"
-        ),
+        body=ApproveByToolRequest(tool_names=["generate_file", "web_fetch"], decision="approve"),
         user=USER,
         db=db,
     )
@@ -286,9 +272,7 @@ async def test_a_rejection_carries_its_reason_to_every_call(_stub_pipeline, monk
     monkeypatch.setattr(api, "_apply_decisions_to_run", lambda run, ds, u: seen.extend(ds))
 
     await api.approve_by_tool(
-        body=ApproveByToolRequest(
-            tool_names=["generate_file"], decision="reject", rejection_reason="wrong scope"
-        ),
+        body=ApproveByToolRequest(tool_names=["generate_file"], decision="reject", rejection_reason="wrong scope"),
         user=USER,
         db=_DB([_run("generate_file", "generate_file")]),
     )
@@ -318,9 +302,7 @@ async def test_approve_always_by_tool_grants_through_the_shared_helper(monkeypat
     monkeypatch.setattr(api, "_grant_standing_approvals", _grant)
 
     out = await api.approve_by_tool(
-        body=ApproveByToolRequest(
-            tool_names=["generate_file"], decision="approve_always"
-        ),
+        body=ApproveByToolRequest(tool_names=["generate_file"], decision="approve_always"),
         user=USER,
         db=_DB([_run("generate_file"), _run("generate_file")]),
     )
@@ -337,9 +319,7 @@ async def test_always_still_respects_the_mixed_run_rule(_stub_pipeline):
     """Widening the verdict must not widen what it reaches."""
     mixed = _run("generate_file", "web_fetch")
     out = await api.approve_by_tool(
-        body=ApproveByToolRequest(
-            tool_names=["generate_file"], decision="approve_always"
-        ),
+        body=ApproveByToolRequest(tool_names=["generate_file"], decision="approve_always"),
         user=USER,
         db=_DB([mixed]),
     )
@@ -379,7 +359,6 @@ async def test_an_answered_run_is_not_answered_a_second_time(_stub_pipeline):
 
     assert out.results == []
     assert _stub_pipeline == []
-
 
 
 # --- agent scoping ---------------------------------------------------------
@@ -431,9 +410,7 @@ async def test_the_sweep_is_scoped_too_not_only_the_count(_stub_pipeline):
     db = _CapturingDB([_run("generate_file")])
 
     await api.approve_by_tool(
-        ApproveByToolRequest(
-            tool_names=["generate_file"], decision="approve", agent_id=agent_id
-        ),
+        ApproveByToolRequest(tool_names=["generate_file"], decision="approve", agent_id=agent_id),
         user=USER,
         db=db,
     )
@@ -444,9 +421,7 @@ async def test_the_sweep_is_scoped_too_not_only_the_count(_stub_pipeline):
 
 # --- own-runs scoping (FR-043) --------------------------------------
 
-ADMIN = SimpleNamespace(
-    id=uuid.uuid4(), role="admin", email="a@example.com", full_name="Admin"
-)
+ADMIN = SimpleNamespace(id=uuid.uuid4(), role="admin", email="a@example.com", full_name="Admin")
 
 
 @pytest.mark.asyncio
@@ -481,9 +456,7 @@ async def test_the_own_runs_scope_reaches_the_sweep_too(_stub_pipeline):
     db = _CapturingDB([_run("generate_file")])
 
     await api.approve_by_tool(
-        ApproveByToolRequest(
-            tool_names=["generate_file"], decision="approve", own_only=True
-        ),
+        ApproveByToolRequest(tool_names=["generate_file"], decision="approve", own_only=True),
         user=ADMIN,
         db=db,
     )

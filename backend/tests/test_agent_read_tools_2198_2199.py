@@ -12,9 +12,9 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import notification_feed_tool as bell
-from app.services.builtin_tools.health_orchestrator import TOOL_NAMES, build_health_orchestrator_tools
+from app.services.builtin_tools.health_orchestrator import (
+    TOOL_NAMES, build_health_orchestrator_tools)
 
 
 class _Db:

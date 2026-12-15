@@ -15,25 +15,18 @@ from typing import Any
 import httpx
 import openai
 import pytest
-
-from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse, ModelDeclinedError
+from app.llm.base import (BaseLLMProvider, ChatMessage, ChatResponse,
+                          ModelDeclinedError)
 from app.llm.gateway_provider import FiligranGatewayProvider
 from app.llm.model_capabilities import uses_responses_api_with_tools
-from app.llm.openai_compat import (
-    _TOOLS_REFUSED_UNTIL,
-    FUNCTION_TOOLS_UNSUPPORTED,
-    Endpoint,
-    _create_completion,
-    create_with_effort_retry,
-    endpoint_of,
-)
+from app.llm.openai_compat import (_TOOLS_REFUSED_UNTIL,
+                                   FUNCTION_TOOLS_UNSUPPORTED, Endpoint,
+                                   _create_completion,
+                                   create_with_effort_retry, endpoint_of)
 from app.llm.openai_provider import OpenAIProvider
-from app.llm.openai_responses import (
-    build_responses_params,
-    parse_responses_output,
-    responses_effort,
-    responses_input,
-)
+from app.llm.openai_responses import (build_responses_params,
+                                      parse_responses_output, responses_effort,
+                                      responses_input)
 from app.llm.router import AllProvidersFailedError, FailoverLLMProvider
 from app.tools.base import ToolDefinition
 
@@ -371,7 +364,10 @@ def test_the_endpoint_names_a_hash_of_the_key_not_the_key():
 def test_gateway_rows_with_another_route_or_token_are_other_endpoints(other):
     """The gateway client's api_key is a placeholder: the row's token and target name the endpoint."""
     row = FiligranGatewayProvider(api_key="https://gw.example||openai||tok-a")
-    assert row.refusal_endpoint() == FiligranGatewayProvider(api_key="https://gw.example||openai||tok-a").refusal_endpoint()
+    assert (
+        row.refusal_endpoint()
+        == FiligranGatewayProvider(api_key="https://gw.example||openai||tok-a").refusal_endpoint()
+    )
     assert row.refusal_endpoint() != FiligranGatewayProvider(api_key=other).refusal_endpoint()
     assert "tok-a" not in repr(row.refusal_endpoint())
 
@@ -399,7 +395,9 @@ def _refusing_client(calls: list[dict]) -> SimpleNamespace:
         return await create(params)
 
     client = SimpleNamespace(
-        base_url=httpx.URL(_GATEWAY.url), api_key="k", chat=SimpleNamespace(completions=SimpleNamespace(create=completions_create))
+        base_url=httpx.URL(_GATEWAY.url),
+        api_key="k",
+        chat=SimpleNamespace(completions=SimpleNamespace(create=completions_create)),
     )
     client.with_options = lambda **_options: client  # the gateway's chat client: no SDK retry
     return client

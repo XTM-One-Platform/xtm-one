@@ -22,20 +22,22 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from fastapi import FastAPI, HTTPException
-from fastapi.exceptions import RequestValidationError
-from fastapi.testclient import TestClient
-from pydantic import ValidationError
-
-from app.api.v1.schemas.agent import CreateTemplateRequest, UpdateTemplateRequest
-from app.api.v1.schemas.assignment import CreateAssignmentRequest, UpdateAssignmentRequest
+from app.api.v1.schemas.agent import (CreateTemplateRequest,
+                                      UpdateTemplateRequest)
+from app.api.v1.schemas.assignment import (CreateAssignmentRequest,
+                                           UpdateAssignmentRequest)
 from app.api.v1.schemas.column_limits import text_or_json_columns
 from app.core import database
-from app.core.lone_surrogates import escape_surrogates, find_lone_surrogate, lone_surrogate_error
+from app.core.lone_surrogates import (escape_surrogates, find_lone_surrogate,
+                                      lone_surrogate_error)
 from app.models.agent_template import AgentTemplate
 from app.models.assignment import Assignment
 from app.services.builtin_tools import build_agent_builder_tool
 from app.tools.base import ToolCall
+from fastapi import FastAPI, HTTPException
+from fastapi.exceptions import RequestValidationError
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
 
 EMOJI = "\U0001f600"  # what the JSON escape pair "\ud83d\ude00" decodes to
 
@@ -199,7 +201,10 @@ _ASSIGNMENT_SAMPLES: dict[str, tuple[object, str]] = {
     "trigger_type": ("manual\ud800", "trigger_type"),
     "trigger_config": ({"path": "hook", "filter": {"subject": "x\ud800"}}, "trigger_config.filter.subject"),
     "activation_prompt": ("Run?\ud800", "activation_prompt"),
-    "activation_check": ({"tool": "list_issues", "arguments": {"query": "x\ud800"}}, "activation_check.arguments.query"),
+    "activation_check": (
+        {"tool": "list_issues", "arguments": {"query": "x\ud800"}},
+        "activation_check.arguments.query",
+    ),
     "prompt": ("Summarise\ud800", "prompt"),
     "delay": ("\ud80010m", "delay"),
     "tool_sources": (["github", "\ud800"], "tool_sources[1]"),
@@ -501,7 +506,8 @@ async def test_the_builder_tools_refuse_a_surrogate_character_in_trigger_config(
 
 async def test_the_builder_parses_a_trigger_config_escape_into_a_refusal():
     """Both tools decode ``trigger_config`` here, once the writable row is loaded."""
-    from app.services.builtin_tools.agent_builder import _parse_trigger_config_arg
+    from app.services.builtin_tools.agent_builder import \
+        _parse_trigger_config_arg
 
     assert _parse_trigger_config_arg('{"path": "\\ud800"}') == (
         None,

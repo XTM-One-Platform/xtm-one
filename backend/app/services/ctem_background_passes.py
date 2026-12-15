@@ -127,7 +127,8 @@ async def _decide_within(
     """
     from app.core.database import async_session
     from app.services import ctem_signal_inbox
-    from app.services.ctem_scope_gate_store import DECIDE_RESERVE_SECONDS, shared_reads
+    from app.services.ctem_scope_gate_store import (DECIDE_RESERVE_SECONDS,
+                                                    shared_reads)
 
     started = time.monotonic()
     with shared_reads(ctem_signal_inbox.shared_gate_reads()):
@@ -422,13 +423,9 @@ async def _case_sweep(deadline: float) -> None:
     every call however large the parked backlog is.
     """
     from app.core.database import async_session
-    from app.services import (
-        ctem_case_loop,
-        ctem_cases_store,
-        ctem_decision_groups,
-        ctem_retest_launches,
-        ctem_scope_gate_store,
-    )
+    from app.services import (ctem_case_loop, ctem_cases_store,
+                              ctem_decision_groups, ctem_retest_launches,
+                              ctem_scope_gate_store)
     from app.services.ctem_case_routing import catch_up
 
     # #2528: no recheck and no case sweep while a purge of every signal runs.
@@ -666,13 +663,9 @@ async def _scanner_sync(deadline: float) -> None:
     #3927 slice 5: and the daily SecurityScorecard read of tracked suppliers' ratings.
     #5219: and the daily GitHub and GitLab findings reads (``ctem_code_findings_sync``).
     """
-    from app.services import (
-        ctem_code_findings_sync,
-        ctem_crypto_sync,
-        ctem_identity_risk,
-        ctem_scanner_findings,
-        ctem_supplier_ratings,
-    )
+    from app.services import (ctem_code_findings_sync, ctem_crypto_sync,
+                              ctem_identity_risk, ctem_scanner_findings,
+                              ctem_supplier_ratings)
 
     if await _paused():
         return

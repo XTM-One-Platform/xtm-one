@@ -28,10 +28,9 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
+from app.services.organization import profile as org_context
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.services.organization import profile as org_context
 
 #: Most fields one change carries (one chat request, not an import).
 MAX_CHANGES = 20

@@ -11,14 +11,13 @@ import uuid
 from typing import Any
 
 import pytest
-from jsonschema import ValidationError, validate
-
 from app.agents.builtin_agents import _EXPOSURE_BRIEFING_SCHEMA
 from app.core.config import settings
 from app.llm.base import ChatMessage
 from app.services.builtin_tools import ctem_cases
 from app.services.structured_output import emit_repaired_json
 from app.services.url_guard import guard_json_urls
+from jsonschema import ValidationError, validate
 
 CASE = "11111111-2222-3333-4444-555555555555"
 OTHER = "66666666-7777-8888-9999-000000000000"

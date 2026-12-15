@@ -16,7 +16,8 @@ from types import SimpleNamespace
 from app.models.video_studio import JOB_FAILED, JOB_READY, VideoRender
 from app.services.builtin_tools import _shared
 from app.services.builtin_tools import video_studio as tool
-from app.services.video_studio import jobs, projects, render_checks, render_preflight
+from app.services.video_studio import (jobs, projects, render_checks,
+                                       render_preflight)
 from app.tools.base import ToolCall
 
 READER = uuid.UUID("00000000-0000-0000-0000-00000000a480")
@@ -28,7 +29,12 @@ def _segments() -> dict:
     """90 kept runs of 2 segments each, drawn by 30 attempts over 3 revisions."""
     return {
         "segments": [
-            {"frames": [n * 120, n * 120 + 120], "segments": 2, "revision": 10 + n % 3, "attempt": f"started 0{n % 10}:{n % 30:02d}"}
+            {
+                "frames": [n * 120, n * 120 + 120],
+                "segments": 2,
+                "revision": 10 + n % 3,
+                "attempt": f"started 0{n % 10}:{n % 30:02d}",
+            }
             for n in range(RUNS)
         ],
         "matched": {"document": "a1b2c3d4e5f6", "insert screen 1": "0f0e0d0c0b0a"},
@@ -36,7 +42,9 @@ def _segments() -> dict:
 
 
 def _render(status: str = JOB_READY) -> VideoRender:
-    checks = render_checks.Checks(audio={"status": render_checks.PASSED}, frames={"status": render_checks.PASSED}).as_dict()
+    checks = render_checks.Checks(
+        audio={"status": render_checks.PASSED}, frames={"status": render_checks.PASSED}
+    ).as_dict()
     return VideoRender(
         id=uuid.uuid4(),
         project_id=VIDEO,
@@ -56,7 +64,14 @@ def _render(status: str = JOB_READY) -> VideoRender:
         scene_id=None,
         keep=False,
         checks=checks,
-        measured={"frames": 400, "seconds": 120, "pages": 2, "cpus": 4, "frames_reused": RUNS * 120, "segments_reused": _segments()},
+        measured={
+            "frames": 400,
+            "seconds": 120,
+            "pages": 2,
+            "cpus": 4,
+            "frames_reused": RUNS * 120,
+            "segments_reused": _segments(),
+        },
     )
 
 
@@ -101,7 +116,9 @@ def _answer(monkeypatch, rows: list[VideoRender], **arguments):
 
 def test_the_compact_summary_counts_the_frames_segments_and_attempts():
     said = render_preflight.reused_line(_segments(), compact=True)
-    assert said == f"{RUNS * 120:,} frames in {RUNS * 2} segments by 30 earlier attempts, each listed in the full report"
+    assert (
+        said == f"{RUNS * 120:,} frames in {RUNS * 2} segments by 30 earlier attempts, each listed in the full report"
+    )
     assert render_preflight.reused_line({"segments": [{"frames": [0, 60], "segments": 1}]}, compact=True) == (
         "60 frames in 1 segment, each listed in the full report"
     )

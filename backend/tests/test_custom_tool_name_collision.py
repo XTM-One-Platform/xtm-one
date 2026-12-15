@@ -20,7 +20,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.models.custom_tool import CustomTool
 from app.services import hitl_whitelist
 from app.services.hitl_whitelist_default import SHIPPED_DEFAULT_WHITELIST
@@ -42,9 +41,7 @@ def test_a_whitelisted_name_is_a_valid_custom_tool_name(name):
 def test_a_custom_tool_on_a_whitelisted_name_still_gates(name, reach):
     """With the reach the resolver records, and with none at all."""
     whitelist_reach = (
-        {n: frozenset({REACH_PRODUCT}) for n in SHIPPED_DEFAULT_WHITELIST}
-        if reach == "recorded"
-        else None
+        {n: frozenset({REACH_PRODUCT}) for n in SHIPPED_DEFAULT_WHITELIST} if reach == "recorded" else None
     )
     tool_id = str(uuid.uuid4())
     decision = evaluate_gate(
@@ -84,13 +81,10 @@ _OLD_BUNDLE = {
 @pytest.mark.integration
 @pytest.mark.asyncio
 @pytest.mark.parametrize("route", ["import", "import-file"])
-async def test_an_old_bundle_with_a_whitelisted_tool_name_imports_and_still_gates(
-    route, monkeypatch
-):
-    from sqlalchemy import select
-
+async def test_an_old_bundle_with_a_whitelisted_tool_name_imports_and_still_gates(route, monkeypatch):
     from app.services.builtin_tools.loaders import load_custom_tools
     from app.tools.base import CompositeToolExecutor
+    from sqlalchemy import select
     from tests.test_agent_import_null_fields_postgres import _ROUTES, _user
     from tests.test_provisioning_postgres import _temp_database
 
@@ -126,16 +120,12 @@ async def test_an_old_bundle_with_a_whitelisted_tool_name_imports_and_still_gate
             monkeypatch.setattr(hitl_whitelist, "resolve_whitelist", _whitelist)
             monkeypatch.setattr(hitl_whitelist, "resolve_vetoed", _nothing)
             monkeypatch.setattr(hitl_whitelist, "resolve_exempt_sources", _nothing)
-            monkeypatch.setattr(
-                hitl_whitelist, "resolve_gate_suppression", _no_suppression
-            )
+            monkeypatch.setattr(hitl_whitelist, "resolve_gate_suppression", _no_suppression)
             monkeypatch.setattr(
                 "app.services.tool_approval_service.list_active_exceptions",
                 _exceptions,
             )
-            gate = await hitl_whitelist.build_approval_gate(
-                db, composite, user_id=user.id, hitl_enabled=True
-            )
+            gate = await hitl_whitelist.build_approval_gate(db, composite, user_id=user.id, hitl_enabled=True)
 
         with pytest.raises(HumanInputRequestedError):
             gate(SimpleNamespace(id="c1", name="code_interpreter"))
@@ -183,10 +173,7 @@ def test_an_approval_that_names_no_custom_tool_covers_none(granted_to):
 def test_a_caller_that_resolved_no_sources_covers_no_custom_tool():
     assert _standing("custom:t9", granted_to="custom:t9", sources=None).action == "pause"
     # ...and leaves every other source as it was.
-    assert (
-        _standing("integration:gmail", granted_to="integration:gmail", sources=None).action
-        == "execute"
-    )
+    assert _standing("integration:gmail", granted_to="integration:gmail", sources=None).action == "execute"
 
 
 class _Composite:
@@ -202,9 +189,7 @@ class _Composite:
     ("granted_to", "outcome"),
     [("integration:gmail", "pause"), ("custom:t9", "execute")],
 )
-async def test_the_chat_gate_reads_the_source_an_approval_was_granted_to(
-    monkeypatch, granted_to, outcome
-):
+async def test_the_chat_gate_reads_the_source_an_approval_was_granted_to(monkeypatch, granted_to, outcome):
     from app.tools.base import ToolDefinition
 
     async def _nothing(*_a, **_k):
@@ -221,9 +206,7 @@ async def test_the_chat_gate_reads_the_source_an_approval_was_granted_to(
     monkeypatch.setattr(hitl_whitelist, "resolve_vetoed", _nothing)
     monkeypatch.setattr(hitl_whitelist, "resolve_exempt_sources", _nothing)
     monkeypatch.setattr(hitl_whitelist, "resolve_gate_suppression", _nothing)
-    monkeypatch.setattr(
-        "app.services.tool_approval_service.list_active_exceptions", _exceptions
-    )
+    monkeypatch.setattr("app.services.tool_approval_service.list_active_exceptions", _exceptions)
     definition = ToolDefinition(
         name="send_email",
         description="",
@@ -246,10 +229,9 @@ async def test_the_chat_gate_reads_the_source_an_approval_was_granted_to(
 @pytest.mark.asyncio
 async def test_a_grant_from_the_tools_list_names_the_custom_tool(monkeypatch):
     """Recorded as ``custom:<id>``; a bare ``custom`` would cover no tool."""
-    from sqlalchemy import select
-
     from app.api.v1 import helpers
     from app.api.v1 import tool_approvals as api
+    from sqlalchemy import select
 
     tool_id = uuid.uuid4()
 
@@ -257,9 +239,7 @@ async def test_a_grant_from_the_tools_list_names_the_custom_tool(monkeypatch):
         return set()
 
     monkeypatch.setattr(helpers, "get_user_group_ids", _groups)
-    monkeypatch.setattr(
-        helpers, "user_visible_query", lambda *_a, **_k: select(CustomTool)
-    )
+    monkeypatch.setattr(helpers, "user_visible_query", lambda *_a, **_k: select(CustomTool))
 
     class _DB:
         async def execute(self, _stmt):

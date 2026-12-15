@@ -8,10 +8,9 @@ only carries what its start picture already shows passes.
 from __future__ import annotations
 
 import numpy as np
+from app.services.video_studio import perceptual, quality
 from PIL import Image, ImageDraw, ImageFilter
 from scipy import ndimage
-
-from app.services.video_studio import perceptual, quality
 
 H, W = 540, 960
 

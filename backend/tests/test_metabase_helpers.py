@@ -11,23 +11,12 @@ from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
-
 from app.integrations.providers.metabase import (
-    _SCHEMA_HINT_MAX_COLUMNS_PER_TABLE,
-    _SCHEMA_HINT_MAX_TABLES,
-    _card_source_id,
-    _check_dataset_failed,
-    _explain_sql_bracket_error,
-    _extract_optional_clauses,
-    _format_age,
-    _is_column_not_found_error,
-    _missing_column,
-    _normalise_mbql,
-    _parse_json_arg,
-    _result_freshness,
-    _validate_template_tag_coverage,
-    build_tools,
-)
+    _SCHEMA_HINT_MAX_COLUMNS_PER_TABLE, _SCHEMA_HINT_MAX_TABLES,
+    _card_source_id, _check_dataset_failed, _explain_sql_bracket_error,
+    _extract_optional_clauses, _format_age, _is_column_not_found_error,
+    _missing_column, _normalise_mbql, _parse_json_arg, _result_freshness,
+    _validate_template_tag_coverage, build_tools)
 
 
 def _mock_response(payload: dict, status_code: int = 200) -> httpx.Response:
@@ -39,6 +28,7 @@ def _get_registered_fn(executor_mock: MagicMock, name: str):
         if call[0][0] == name:
             return call[0][1]
     raise KeyError(f"Tool {name!r} not registered")
+
 
 # ---------------------------------------------------------------------------
 # _parse_json_arg
@@ -133,9 +123,7 @@ def test_validate_passes_when_tags_match():
 
 
 def test_validate_flags_undeclared_template_tag():
-    err = _validate_template_tag_coverage(
-        "SELECT * FROM t WHERE id = {{user_id}}", {}
-    )
+    err = _validate_template_tag_coverage("SELECT * FROM t WHERE id = {{user_id}}", {})
     assert err is not None
     assert "user_id" in err
     assert "NOT declared" in err
@@ -143,9 +131,7 @@ def test_validate_flags_undeclared_template_tag():
 
 def test_validate_flags_bare_optional_clause():
     """`[[…]]` without any `{{var}}` is the smoking gun for the bracket error."""
-    err = _validate_template_tag_coverage(
-        "SELECT * FROM t WHERE TRUE [[AND status = 'active']]", None
-    )
+    err = _validate_template_tag_coverage("SELECT * FROM t WHERE TRUE [[AND status = 'active']]", None)
     assert err is not None
     assert "leak" in err
     assert "`[[" in err
@@ -386,9 +372,7 @@ async def test_update_refuses_template_tags_on_mbql_question():
         },
     }
 
-    with patch(
-        "app.integrations.providers.metabase.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.metabase.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (_mock_response(existing_mbql_card), None)
         result = await update_fn(
             card_id=42,
@@ -421,9 +405,7 @@ async def test_update_refuses_empty_sql_native_question():
         },
     }
 
-    with patch(
-        "app.integrations.providers.metabase.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.metabase.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (_mock_response(existing_native_card), None)
         # Whitespace-only payload that the legacy code happily saved.
         result = await update_fn(card_id=7, native_query="   \n   ")
@@ -457,9 +439,7 @@ async def test_update_accepts_template_tags_only_on_native_question():
     }
     updated_card = {**existing_native_card, "name": "Updated"}
 
-    with patch(
-        "app.integrations.providers.metabase.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.metabase.safe_request", new_callable=AsyncMock) as mock_req:
         # First call: read. Second call: put. Both succeed.
         mock_req.side_effect = [
             (_mock_response(existing_native_card), None),
@@ -483,10 +463,7 @@ async def test_update_accepts_template_tags_only_on_native_question():
     put_call = mock_req.call_args_list[1]
     put_body = put_call.kwargs["json"]
     assert put_body["dataset_query"]["type"] == "native"
-    assert (
-        put_body["dataset_query"]["native"]["query"]
-        == "SELECT * FROM t WHERE TRUE [[AND status = {{status}}]]"
-    )
+    assert put_body["dataset_query"]["native"]["query"] == "SELECT * FROM t WHERE TRUE [[AND status = {{status}}]]"
     tags = put_body["dataset_query"]["native"]["template-tags"]
     assert "status" in tags and "period" in tags
 
@@ -519,9 +496,7 @@ async def test_read_native_question_emits_fenced_sql_block():
         "collection": None,
     }
 
-    with patch(
-        "app.integrations.providers.metabase.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.metabase.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (_mock_response(card), None)
         result = await read_fn(card_id=11)
 
@@ -561,15 +536,14 @@ async def test_read_mbql_question_emits_fenced_json_block():
         "collection": None,
     }
 
-    with patch(
-        "app.integrations.providers.metabase.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.metabase.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (_mock_response(card), None)
         result = await read_fn(card_id=99)
 
     assert "```json" in result
     # The JSON block must parse back to the exact MBQL stage.
     import json
+
     start = result.index("```json") + len("```json")
     end = result.rindex("```")
     body = result[start:end].strip()
@@ -639,12 +613,11 @@ def test_missing_column_reads_qualifier_and_column():
         "public.events",
         "user_idd",
     )
-    assert _missing_column(
-        "ERROR: column __mb_source.Narr Target does not exist\n  Position: 203"
-    ) == ("__mb_source", "Narr Target")
-    assert _missing_column(
-        'ERROR: column "user_idd" of relation "events" does not exist'
-    ) == ("", "user_idd")
+    assert _missing_column("ERROR: column __mb_source.Narr Target does not exist\n  Position: 203") == (
+        "__mb_source",
+        "Narr Target",
+    )
+    assert _missing_column('ERROR: column "user_idd" of relation "events" does not exist') == ("", "user_idd")
     assert _missing_column('ERROR: relation "events" does not exist') is None
 
 
@@ -699,11 +672,12 @@ async def test_run_metabase_query_column_error_appends_schema_hint():
 
     # First call: the SQL query → HTTP 400 column error
     # Second call: DB metadata fetch triggered by the column-hint path
-    with patch(
-        "app.integrations.providers.metabase.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.metabase.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.side_effect = [
-            (None, 'Error: Metabase returned HTTP 400 while trying to run SQL query. ERROR: column "platforms_count" does not exist\n  Position: 236'),
+            (
+                None,
+                'Error: Metabase returned HTTP 400 while trying to run SQL query. ERROR: column "platforms_count" does not exist\n  Position: 236',
+            ),
             (_mock_response(_DB_METADATA_TWO_TABLES), None),
         ]
         result = await run_fn(database_id=3, query="SELECT platforms_count FROM events")
@@ -729,9 +703,7 @@ async def test_run_metabase_query_non_column_error_no_schema_fetch():
     build_tools("https://metabase.example.com||fake-key", executor)
     run_fn = _get_registered_fn(executor, "run_metabase_query")
 
-    with patch(
-        "app.integrations.providers.metabase.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.metabase.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (
             None,
             'Error: Metabase returned HTTP 400 while trying to run SQL query. syntax error at or near "["',
@@ -752,11 +724,12 @@ async def test_run_metabase_query_schema_fetch_failure_degrades_gracefully():
     build_tools("https://metabase.example.com||fake-key", executor)
     run_fn = _get_registered_fn(executor, "run_metabase_query")
 
-    with patch(
-        "app.integrations.providers.metabase.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.metabase.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.side_effect = [
-            (None, 'Error: Metabase returned HTTP 400 while trying to run SQL query. ERROR: column "bad_col" does not exist'),
+            (
+                None,
+                'Error: Metabase returned HTTP 400 while trying to run SQL query. ERROR: column "bad_col" does not exist',
+            ),
             # Metadata fetch returns an error too.
             (None, "Error: Metabase returned HTTP 403 while trying to fetch schema for column hint. Forbidden"),
         ]
@@ -781,11 +754,12 @@ async def test_validate_metabase_native_query_column_error_appends_schema_hint()
     build_tools("https://metabase.example.com||fake-key", executor)
     validate_fn = _get_registered_fn(executor, "validate_metabase_native_query")
 
-    with patch(
-        "app.integrations.providers.metabase.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.metabase.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.side_effect = [
-            (None, 'Error: Metabase returned HTTP 400 while trying to validate SQL query. ERROR: column "total_logins_count" does not exist\n  Position: 146'),
+            (
+                None,
+                'Error: Metabase returned HTTP 400 while trying to validate SQL query. ERROR: column "total_logins_count" does not exist\n  Position: 146',
+            ),
             (_mock_response(_DB_METADATA_TWO_TABLES), None),
         ]
         result = await validate_fn(database_id=3, query="SELECT total_logins_count FROM users")
@@ -809,9 +783,7 @@ async def test_validate_metabase_native_query_in_body_failure_appends_schema_hin
         "status": "failed",
         "error": 'ERROR: column "total_logins_count" does not exist\n  Position: 146',
     }
-    with patch(
-        "app.integrations.providers.metabase.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.metabase.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.side_effect = [
             (_mock_response(failed_body, status_code=202), None),
             (_mock_response(_DB_METADATA_TWO_TABLES), None),
@@ -843,9 +815,7 @@ async def test_schema_hint_caps_tables_and_columns():
             for i in range(_SCHEMA_HINT_MAX_TABLES + 2)
         ],
     }
-    with patch(
-        "app.integrations.providers.metabase.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.metabase.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.side_effect = [
             (None, 'ERROR: column "ghost" does not exist'),
             (_mock_response(big_metadata), None),
@@ -875,9 +845,7 @@ async def test_run_metabase_query_in_body_failure_appends_schema_hint():
         "status": "failed",
         "error": 'ERROR: column "platforms_count" does not exist\n  Position: 236',
     }
-    with patch(
-        "app.integrations.providers.metabase.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.metabase.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.side_effect = [
             (_mock_response(failed_body, status_code=202), None),
             (_mock_response(_DB_METADATA_TWO_TABLES), None),
@@ -899,9 +867,7 @@ async def test_schema_hint_cached_across_repeated_column_errors():
     build_tools("https://metabase.example.com||fake-key", executor)
     run_fn = _get_registered_fn(executor, "run_metabase_query")
 
-    with patch(
-        "app.integrations.providers.metabase.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.metabase.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.side_effect = [
             (None, 'ERROR: column "bad_one" does not exist'),
             (_mock_response(_DB_METADATA_TWO_TABLES), None),
@@ -925,9 +891,7 @@ async def test_run_metabase_mbql_query_column_error_appends_schema_hint():
     build_tools("https://metabase.example.com||fake-key", executor)
     mbql_fn = _get_registered_fn(executor, "run_metabase_mbql_query")
 
-    with patch(
-        "app.integrations.providers.metabase.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.metabase.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.side_effect = [
             (None, 'ERROR: column "ghost_col" does not exist'),
             (_mock_response(_DB_METADATA_TWO_TABLES), None),
@@ -952,9 +916,7 @@ async def test_run_metabase_mbql_query_in_body_failure_appends_schema_hint():
         "status": "failed",
         "error": 'ERROR: column "ghost_col" does not exist\n  Position: 42',
     }
-    with patch(
-        "app.integrations.providers.metabase.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.metabase.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.side_effect = [
             (_mock_response(failed_body, status_code=202), None),
             (_mock_response(_DB_METADATA_TWO_TABLES), None),
@@ -993,8 +955,7 @@ _SOURCE_COLUMN_ERROR = (
 )
 
 _CARD_MBQL = (
-    '{"source-table": "card__123", '
-    '"aggregation": [["sum", ["field", "Narr Target", {"base-type": "type/Float"}]]]}'
+    '{"source-table": "card__123", "aggregation": [["sum", ["field", "Narr Target", {"base-type": "type/Float"}]]]}'
 )
 
 
@@ -1006,9 +967,7 @@ async def test_mbql_source_column_error_lists_the_saved_question_columns():
     build_tools("https://metabase.example.com||fake-key", executor)
     mbql_fn = _get_registered_fn(executor, "run_metabase_mbql_query")
 
-    with patch(
-        "app.integrations.providers.metabase.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.metabase.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.side_effect = [
             (None, _SOURCE_COLUMN_ERROR),
             (_mock_response(_PIPELINE_CARD), None),
@@ -1036,9 +995,7 @@ async def test_mbql_source_column_error_in_body_failure_is_grounded_too():
         "status": "failed",
         "error": "ERROR: column __mb_source.Marketing Sourced does not exist\n  Position: 327",
     }
-    with patch(
-        "app.integrations.providers.metabase.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.metabase.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.side_effect = [
             (_mock_response(failed_body, status_code=202), None),
             (_mock_response(_PIPELINE_CARD), None),
@@ -1055,9 +1012,7 @@ async def test_mbql_source_column_hint_reads_the_card_once_per_tool_set():
     build_tools("https://metabase.example.com||fake-key", executor)
     mbql_fn = _get_registered_fn(executor, "run_metabase_mbql_query")
 
-    with patch(
-        "app.integrations.providers.metabase.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.metabase.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.side_effect = [
             (None, _SOURCE_COLUMN_ERROR),
             (_mock_response(_PIPELINE_CARD), None),
@@ -1077,9 +1032,7 @@ async def test_mbql_source_column_error_degrades_when_the_card_cannot_be_read():
     build_tools("https://metabase.example.com||fake-key", executor)
     mbql_fn = _get_registered_fn(executor, "run_metabase_mbql_query")
 
-    with patch(
-        "app.integrations.providers.metabase.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.metabase.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.side_effect = [
             (None, _SOURCE_COLUMN_ERROR),
             (None, "Error: Metabase returned HTTP 403 while trying to read question columns."),
@@ -1097,9 +1050,7 @@ async def test_mbql_nested_query_source_column_error_states_the_rule_without_a_f
     build_tools("https://metabase.example.com||fake-key", executor)
     mbql_fn = _get_registered_fn(executor, "run_metabase_mbql_query")
 
-    with patch(
-        "app.integrations.providers.metabase.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.metabase.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (None, _SOURCE_COLUMN_ERROR)
         result = await mbql_fn(
             database_id=3,
@@ -1119,9 +1070,7 @@ async def test_native_query_source_qualifier_keeps_the_database_schema_hint():
     build_tools("https://metabase.example.com||fake-key", executor)
     run_fn = _get_registered_fn(executor, "run_metabase_query")
 
-    with patch(
-        "app.integrations.providers.metabase.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.metabase.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.side_effect = [
             (None, "ERROR: column source.ghost does not exist"),
             (_mock_response(_DB_METADATA_TWO_TABLES), None),
@@ -1138,9 +1087,7 @@ async def test_table_metadata_with_card_id_lists_the_saved_question_columns():
     build_tools("https://metabase.example.com||fake-key", executor)
     meta_fn = _get_registered_fn(executor, "get_metabase_table_metadata")
 
-    with patch(
-        "app.integrations.providers.metabase.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.metabase.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (_mock_response(_PIPELINE_CARD), None)
         result = await meta_fn(card_id=123)
 
@@ -1157,9 +1104,7 @@ async def test_table_metadata_without_an_id_asks_for_one():
     build_tools("https://metabase.example.com||fake-key", executor)
     meta_fn = _get_registered_fn(executor, "get_metabase_table_metadata")
 
-    with patch(
-        "app.integrations.providers.metabase.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.metabase.safe_request", new_callable=AsyncMock) as mock_req:
         result = await meta_fn()
 
     assert "table_id" in result and "card_id" in result
@@ -1249,9 +1194,7 @@ async def test_run_question_with_ignore_cache_returns_the_current_value():
         result = await run_fn(card_id=1234, ignore_cache=True)
 
     assert mock_req.call_args.kwargs["json"] == {"ignore_cache": True}
-    assert result.splitlines()[0] == (
-        "Freshness: computed 2026-10-06 09:31 UTC, not cached (cache bypassed)."
-    )
+    assert result.splitlines()[0] == ("Freshness: computed 2026-10-06 09:31 UTC, not cached (cache bypassed).")
     assert str(_CURRENT_AVERAGE) in result
     assert str(_STALE_AVERAGE) not in result
 
@@ -1284,9 +1227,7 @@ async def test_run_question_failure_carries_no_freshness_line():
     run_fn = _get_registered_fn(executor, "run_metabase_question")
 
     failed = {"status": "failed", "error": "relation does not exist", "cached": None}
-    with patch(
-        "app.integrations.providers.metabase.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.metabase.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (_mock_response(failed, status_code=202), None)
         result = await run_fn(card_id=1234, ignore_cache=True)
 
@@ -1327,7 +1268,4 @@ def test_run_metabase_question_offers_ignore_cache_for_board_figures():
     assert tool.input_schema["properties"]["ignore_cache"]["type"] == "boolean"
     assert tool.input_schema["properties"]["ignore_cache"]["default"] is False
     assert "ignore_cache" not in tool.input_schema["required"]
-    assert (
-        "For Board or finance figures, run with ignore_cache=true, or report the result's age."
-        in tool.description
-    )
+    assert "For Board or finance figures, run with ignore_cache=true, or report the result's age." in tool.description

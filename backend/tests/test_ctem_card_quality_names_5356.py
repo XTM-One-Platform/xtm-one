@@ -15,7 +15,6 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import ctem_gate_order
 from app.services.ctem_card_quality import _ACRONYM, refuse_low_quality
 

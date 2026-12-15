@@ -35,16 +35,13 @@ import logging
 import re
 import uuid
 
+from app.models.file_attachment import FileAttachment
+from app.models.template_container import (MAX_ASSET_DESCRIPTION_CHARS,
+                                           TEMPLATE_ASSET_SOURCE,
+                                           TemplateContainer)
+from app.services.file_responses import file_version
 from sqlalchemy import Text, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.file_attachment import FileAttachment
-from app.models.template_container import (
-    MAX_ASSET_DESCRIPTION_CHARS,
-    TEMPLATE_ASSET_SOURCE,
-    TemplateContainer,
-)
-from app.services.file_responses import file_version
 
 logger = logging.getLogger(__name__)
 
@@ -103,9 +100,7 @@ def serialize_asset(attachment: FileAttachment) -> dict:
                 else None
             ),
         ),
-        "created_at": (
-            attachment.created_at.isoformat() if attachment.created_at else None
-        ),
+        "created_at": (attachment.created_at.isoformat() if attachment.created_at else None),
     }
 
 
@@ -180,12 +175,8 @@ def serialize_container(
         "is_builtin": is_builtin_container(container),
         "shared_group_ids": container.shared_group_ids,
         "shared_group_permissions": container.shared_group_permissions,
-        "created_at": (
-            container.created_at.isoformat() if container.created_at else None
-        ),
-        "updated_at": (
-            container.updated_at.isoformat() if container.updated_at else None
-        ),
+        "created_at": (container.created_at.isoformat() if container.created_at else None),
+        "updated_at": (container.updated_at.isoformat() if container.updated_at else None),
     }
     if assets is not None:
         payload["assets"] = [serialize_asset(a) for a in assets]
@@ -195,9 +186,7 @@ def serialize_container(
     return payload
 
 
-async def load_role_asset_ids(
-    db: AsyncSession, container_id: uuid.UUID, roles: list[str]
-) -> dict[str, uuid.UUID]:
+async def load_role_asset_ids(db: AsyncSession, container_id: uuid.UUID, roles: list[str]) -> dict[str, uuid.UUID]:
     """The oldest IMAGE asset of a container for each of *roles*, by role.
 
     This is the "assets by role" convention: the deck chrome draws the
@@ -226,9 +215,7 @@ async def load_role_asset_ids(
     return found
 
 
-async def load_assets(
-    db: AsyncSession, container_id: uuid.UUID
-) -> list[FileAttachment]:
+async def load_assets(db: AsyncSession, container_id: uuid.UUID) -> list[FileAttachment]:
     """Load a container's assets, oldest first.
 
     Filters on BOTH the FK and ``source`` so a row that somehow lost its
@@ -336,9 +323,7 @@ async def template_asset_sha256(stored: bytes) -> str:
     return await asyncio.to_thread(lambda: hashlib.sha256(stored).hexdigest())
 
 
-async def count_assets_by_container(
-    db: AsyncSession, container_ids: list[uuid.UUID]
-) -> dict[str, int]:
+async def count_assets_by_container(db: AsyncSession, container_ids: list[uuid.UUID]) -> dict[str, int]:
     """Batch asset counts for a list of containers (avoids an N+1 in list views)."""
     if not container_ids:
         return {}
@@ -383,7 +368,8 @@ def normalize_tags(tags: list[str] | None) -> list[str]:
     tag field must not lock their own template forever. The seed writes its
     tags directly and never calls this.
     """
-    from app.services.template_container_seed import BUILTIN_TAG, SLUG_TAG_PREFIX
+    from app.services.template_container_seed import (BUILTIN_TAG,
+                                                      SLUG_TAG_PREFIX)
 
     seen: dict[str, None] = {}
     for tag in tags or []:
@@ -512,9 +498,7 @@ def theme_config_keys_for_kind(kind: str | None) -> tuple[str, ...]:
     return THEME_CONFIG_KEYS
 
 
-def validate_theme_config(
-    raw: object, *, kind: str | None = None
-) -> tuple[dict[str, str], list[str]]:
+def validate_theme_config(raw: object, *, kind: str | None = None) -> tuple[dict[str, str], list[str]]:
     """Split a proposed ``theme_config`` into what is honoured and what is not.
 
     Returns ``(accepted, problems)``. ``accepted`` is what should be stored;
@@ -530,10 +514,7 @@ def validate_theme_config(
     if raw is None:
         return {}, []
     if not isinstance(raw, dict):
-        return {}, [
-            "theme_config must be a JSON object mapping theme keys to values, "
-            f"got {type(raw).__name__}."
-        ]
+        return {}, [f"theme_config must be a JSON object mapping theme keys to values, got {type(raw).__name__}."]
 
     keys = theme_config_keys_for_kind(kind)
     accepted = sanitize_theme_config(raw, keys=keys)
@@ -565,13 +546,11 @@ def _theme_value_refusal(key: str, value: object, *, label: str = "theme_config"
     the same one every read runs, so what an author is told is exactly what a
     deck would drop.
     """
-    from app.services.presentations import (
-        MAX_THEME_VALUE_CHARS,
-        THEME_FILE_ID_KEYS,
-        THEME_FILE_ID_ROLES,
-        theme_value_problem,
-        trim_theme_value,
-    )
+    from app.services.presentations import (MAX_THEME_VALUE_CHARS,
+                                            THEME_FILE_ID_KEYS,
+                                            THEME_FILE_ID_ROLES,
+                                            theme_value_problem,
+                                            trim_theme_value)
 
     reason = theme_value_problem(key, value)
     if reason is None:
@@ -584,11 +563,7 @@ def _theme_value_refusal(key: str, value: object, *, label: str = "theme_config"
             f"'{THEME_FILE_ID_ROLES.get(key, 'logo')}' automatically."
         )
     if not isinstance(value, str) or not trim_theme_value(value):
-        return (
-            f"{label}['{key}'] must be a non-empty string "
-            "(a CSS colour or font-family), got "
-            f"{type(value).__name__}."
-        )
+        return f"{label}['{key}'] must be a non-empty string (a CSS colour or font-family), got {type(value).__name__}."
     # Passed the whitelist but failed the value guard: a function that can make
     # the browser load a URL, or a character that would let the value
     # escape the single CSS declaration it is interpolated into.
@@ -603,9 +578,7 @@ def _theme_value_refusal(key: str, value: object, *, label: str = "theme_config"
     )
 
 
-def unsafe_theme_value_problems(
-    theme_config: object, extra_metadata: object, *, kind: str | None = None
-) -> list[str]:
+def unsafe_theme_value_problems(theme_config: object, extra_metadata: object, *, kind: str | None = None) -> list[str]:
     """The palette values a REST write must refuse, one sentence each.
 
     The REST surface trusts its caller about what merely does nothing - a key
@@ -620,7 +593,8 @@ def unsafe_theme_value_problems(
     sanitizer drops such a value anyway; refusing it here tells the author
     instead of storing a colour no deck will ever draw.
     """
-    from app.services.presentations import THEME_SCHEMES, THEME_VARIANTS_KEY, trim_theme_value
+    from app.services.presentations import (THEME_SCHEMES, THEME_VARIANTS_KEY,
+                                            trim_theme_value)
 
     palettes: list[tuple[str, object]] = [("theme_config", theme_config)]
     if isinstance(extra_metadata, dict):
@@ -645,9 +619,7 @@ def unsafe_theme_value_problems(
     return problems
 
 
-def validate_theme_variants(
-    extra_metadata: object, *, kind: str | None = None
-) -> tuple[object, list[str]]:
+def validate_theme_variants(extra_metadata: object, *, kind: str | None = None) -> tuple[object, list[str]]:
     """Validate ``extra_metadata.theme_variants`` the way ``theme_config`` is.
 
     Returns ``(extra_metadata, problems)`` — the metadata with each variant
@@ -682,16 +654,13 @@ def validate_theme_variants(
             continue
         accepted, palette_problems = validate_theme_config(palette, kind=kind)
         problems.extend(
-            p.replace("theme_config", f"extra_metadata.{THEME_VARIANTS_KEY}.{scheme}", 1)
-            for p in palette_problems
+            p.replace("theme_config", f"extra_metadata.{THEME_VARIANTS_KEY}.{scheme}", 1) for p in palette_problems
         )
         accepted_variants[scheme] = accepted
     return {**extra_metadata, THEME_VARIANTS_KEY: accepted_variants}, problems
 
 
-def validate_supported_schemes(
-    extra_metadata: object, *, kind: str | None = None
-) -> tuple[object, list[str]]:
+def validate_supported_schemes(extra_metadata: object, *, kind: str | None = None) -> tuple[object, list[str]]:
     """Validate the ``extra_metadata.supported_schemes`` declaration.
 
     Returns ``(extra_metadata, problems)``. On a presentation template the
@@ -720,10 +689,7 @@ def validate_supported_schemes(
             f"the template supports ({' / '.join(THEME_SCHEMES)}), got "
             f"{type(raw).__name__}."
         ]
-    unknown = [
-        repr(item) for item in raw
-        if not isinstance(item, str) or item.strip().lower() not in THEME_SCHEMES
-    ]
+    unknown = [repr(item) for item in raw if not isinstance(item, str) or item.strip().lower() not in THEME_SCHEMES]
     if unknown:
         return extra_metadata, [
             f"extra_metadata.{SUPPORTED_SCHEMES_KEY} names a scheme the renderer "
@@ -740,9 +706,7 @@ def validate_supported_schemes(
     return {**extra_metadata, SUPPORTED_SCHEMES_KEY: ordered}, []
 
 
-def validate_slide_cap(
-    extra_metadata: object, *, kind: str | None = None
-) -> tuple[object, list[str]]:
+def validate_slide_cap(extra_metadata: object, *, kind: str | None = None) -> tuple[object, list[str]]:
     """Validate the ``extra_metadata.max_slides`` declaration.
 
     Returns ``(extra_metadata, problems)`` - the same contract as
@@ -790,9 +754,7 @@ def validate_slide_cap(
     return {**extra_metadata, SLIDE_CAP_KEY: value}, []
 
 
-def validate_template_heroes(
-    extra_metadata: object, *, kind: str | None = None
-) -> tuple[object, list[str]]:
+def validate_template_heroes(extra_metadata: object, *, kind: str | None = None) -> tuple[object, list[str]]:
     """Validate the ``extra_metadata.heroes`` declaration: a template's own covers.
 
     Returns ``(extra_metadata, problems)`` - the same contract as
@@ -821,9 +783,7 @@ def validate_template_heroes(
             f"extra_metadata.{TEMPLATE_HEROES_KEY} must be a list of the covers of the "
             f"template's own ({' / '.join(TEMPLATE_HEROES)}), got {type(raw).__name__}."
         ]
-    unknown = [
-        repr(item) for item in raw if not isinstance(item, str) or item.strip().lower() not in TEMPLATE_HEROES
-    ]
+    unknown = [repr(item) for item in raw if not isinstance(item, str) or item.strip().lower() not in TEMPLATE_HEROES]
     if unknown:
         return extra_metadata, [
             f"extra_metadata.{TEMPLATE_HEROES_KEY} names {', '.join(unknown)}: list only the covers "
@@ -835,9 +795,7 @@ def validate_template_heroes(
     return ({**extra_metadata, TEMPLATE_HEROES_KEY: ordered} if ordered else without), []
 
 
-def validate_chrome(
-    extra_metadata: object, *, kind: str | None = None
-) -> tuple[object, list[str]]:
+def validate_chrome(extra_metadata: object, *, kind: str | None = None) -> tuple[object, list[str]]:
     """Validate the ``extra_metadata.chrome`` header / footer declaration.
 
     Returns ``(extra_metadata, problems)`` - the same contract as
@@ -853,7 +811,8 @@ def validate_chrome(
     any other kind the key is meaningless (a report has no slide footer) and
     is dropped without a problem.
     """
-    from app.services.presentation_chrome import CHROME_KEY, normalize_template_chrome
+    from app.services.presentation_chrome import (CHROME_KEY,
+                                                  normalize_template_chrome)
 
     if not isinstance(extra_metadata, dict) or CHROME_KEY not in extra_metadata:
         return extra_metadata, []
@@ -868,9 +827,7 @@ def validate_chrome(
     return {**extra_metadata, CHROME_KEY: canonical}, []
 
 
-def validate_video_style(
-    extra_metadata: object, *, kind: str | None = None
-) -> tuple[object, list[str]]:
+def validate_video_style(extra_metadata: object, *, kind: str | None = None) -> tuple[object, list[str]]:
     """Validate the ``extra_metadata.video`` rules of a video template.
 
     Returns ``(extra_metadata, problems)`` - the same contract as
@@ -881,7 +838,8 @@ def validate_video_style(
     its palette alone). On any other kind the key is meaningless and is dropped
     without a problem.
     """
-    from app.services.video_studio.templates import VIDEO_STYLE_KEY, validate_style
+    from app.services.video_studio.templates import (VIDEO_STYLE_KEY,
+                                                     validate_style)
 
     if not isinstance(extra_metadata, dict) or VIDEO_STYLE_KEY not in extra_metadata:
         return extra_metadata, []
@@ -922,10 +880,7 @@ def validate_layouts(
         # is dropped, as a deck-only key is on any other kind.
         return [], []
     if not isinstance(raw, list):
-        return [], [
-            "layouts must be a JSON array of layout objects, got "
-            f"{type(raw).__name__}."
-        ]
+        return [], [f"layouts must be a JSON array of layout objects, got {type(raw).__name__}."]
 
     # ``known`` empty means "this kind has no renderer contract yet" — the ids
     # stay free-form and no ``fields`` list is derived. The consequence clause
@@ -1003,12 +958,10 @@ def coerce_metadata_to_kind(data: dict, *, kind: str) -> tuple[dict, list[str]]:
     row of the copy's own kind is a real problem in the source, and the strict
     pipeline names it.
     """
-    from app.services.presentations import (
-        SLIDE_CAP_KEY,
-        SUPPORTED_SCHEMES_KEY,
-        TEMPLATE_HEROES_KEY,
-        THEME_VARIANTS_KEY,
-    )
+    from app.services.presentations import (SLIDE_CAP_KEY,
+                                            SUPPORTED_SCHEMES_KEY,
+                                            TEMPLATE_HEROES_KEY,
+                                            THEME_VARIANTS_KEY)
 
     accepted_config, dropped = validate_theme_config(data.get("theme_config"), kind=kind)
     layouts, layout_problems = validate_layouts(data.get("layouts"), kind=kind)
@@ -1081,9 +1034,7 @@ def is_builtin_container(container: TemplateContainer) -> bool:
     """
     from app.services.template_container_seed import BUILTIN_TAG
 
-    return bool(container.is_company_managed) and BUILTIN_TAG in (
-        container.tags or []
-    )
+    return bool(container.is_company_managed) and BUILTIN_TAG in (container.tags or [])
 
 
 #: Where a built-in's description stops describing the DESIGN and starts
@@ -1200,20 +1151,13 @@ def apply_structured_filters(
     if kind:
         query = query.where(func.lower(TemplateContainer.kind) == kind.strip().lower())
     if theme and not is_scheme_filter(theme):
-        query = query.where(
-            func.lower(TemplateContainer.theme) == theme.strip().lower()
-        )
+        query = query.where(func.lower(TemplateContainer.theme) == theme.strip().lower())
     if aspect_ratio:
-        query = query.where(
-            func.lower(TemplateContainer.aspect_ratio) == aspect_ratio.strip().lower()
-        )
+        query = query.where(func.lower(TemplateContainer.aspect_ratio) == aspect_ratio.strip().lower())
 
     cleaned_tags = [t.strip().lower() for t in (tags or []) if t and t.strip()]
     if cleaned_tags:
-        clauses = [
-            func.lower(cast(TemplateContainer.tags, Text)).contains(f'"{tag}"')
-            for tag in cleaned_tags
-        ]
+        clauses = [func.lower(cast(TemplateContainer.tags, Text)).contains(f'"{tag}"') for tag in cleaned_tags]
         query = query.where(*clauses) if match_all_tags else query.where(or_(*clauses))
     return query
 
@@ -1253,9 +1197,7 @@ async def search_containers(
     """
     from app.api.v1.helpers import caller_visible_filter
 
-    query = select(TemplateContainer).where(
-        caller_visible_filter(TemplateContainer, user_id, user_group_ids)
-    )
+    query = select(TemplateContainer).where(caller_visible_filter(TemplateContainer, user_id, user_group_ids))
 
     query = apply_structured_filters(
         query,
@@ -1268,9 +1210,7 @@ async def search_containers(
     )
     # Stable, useful ordering: most-used first, then newest, so an agent's
     # truncated result set is the most relevant slice rather than an arbitrary one.
-    query = query.order_by(
-        TemplateContainer.lookup_count.desc(), TemplateContainer.created_at.desc()
-    )
+    query = query.order_by(TemplateContainer.lookup_count.desc(), TemplateContainer.created_at.desc())
     bound = max(1, min(limit, MAX_SEARCH_RESULTS))
     if is_scheme_filter(theme):
         # A colour scheme is derived from the palette, not stored, so the rows

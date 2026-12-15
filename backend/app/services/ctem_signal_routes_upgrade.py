@@ -32,15 +32,17 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy import func, select, text
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.utils import format_exception_message
 from app.models.ctem_signal_route import ALL_INTEGRATIONS
-from app.services.ctem_added_sources import MAX_SOURCES_PER_CALL, WEBHOOK_PROVIDER, SourceRef
+from app.services.ctem_added_sources import (MAX_SOURCES_PER_CALL,
+                                             WEBHOOK_PROVIDER, SourceRef)
 from app.services.ctem_signal_route_store import MAX_ROUTES_PER_CALL
-from app.services.ctem_signal_routes import NO_INTEGRATION_PROVIDERS, Route, routes_from_profile
-from app.services.ctem_signal_sources import OAUTH_DEFAULT_INTEGRATION, PATH_SOURCES
+from app.services.ctem_signal_routes import (NO_INTEGRATION_PROVIDERS, Route,
+                                             routes_from_profile)
+from app.services.ctem_signal_sources import (OAUTH_DEFAULT_INTEGRATION,
+                                              PATH_SOURCES)
+from sqlalchemy import func, select, text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 

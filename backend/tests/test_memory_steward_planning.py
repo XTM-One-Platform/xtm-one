@@ -13,18 +13,14 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
-
-from app.services.health.memory_history import operation_fingerprint, text_digest
-from app.services.health.memory_steward_plan import (
-    MAX_MODEL_GROUP,
-    Candidate,
-    PlannedOp,
-    Verdict,
-    observe_summary,
-    parse_verdict,
-    plan_entry_operations,
-    plan_promotions,
-)
+from app.services.health.memory_history import (operation_fingerprint,
+                                                text_digest)
+from app.services.health.memory_steward_plan import (MAX_MODEL_GROUP,
+                                                     Candidate, PlannedOp,
+                                                     Verdict, observe_summary,
+                                                     parse_verdict,
+                                                     plan_entry_operations,
+                                                     plan_promotions)
 
 NOW = datetime(2026, 11, 3, 12, 0, tzinfo=UTC)
 
@@ -50,7 +46,10 @@ def _ops(planned: list[PlannedOp]) -> list[tuple[str, tuple, object]]:
 @pytest.mark.parametrize(
     ("raw", "expected"),
     [
-        ('{"duplicates": [[1, 2]], "contradictions": [[2, 3]], "time_bound": [3]}', Verdict(((0, 1),), ((1, 2),), (2,))),
+        (
+            '{"duplicates": [[1, 2]], "contradictions": [[2, 3]], "time_bound": [3]}',
+            Verdict(((0, 1),), ((1, 2),), (2,)),
+        ),
         ('```json\n{"duplicates": [[1, 2, 3]]}\n```', Verdict(duplicates=((0, 1, 2),))),
         ('Here it is: {"time_bound": [2, 2, 1]}', Verdict(time_bound=(0, 1))),
         # Out of range, zero, negative, booleans, strings, floats: dropped.
@@ -156,9 +155,7 @@ def test_an_entry_takes_part_in_one_operation_per_pass() -> None:
     b = _candidate("lives in lyon", days_old=5)
     c = _candidate("Lives in Paris", days_old=1)
 
-    planned = plan_entry_operations(
-        [a, b, c], Verdict(contradictions=((1, 2),), time_bound=(0,)), now=NOW
-    )
+    planned = plan_entry_operations([a, b, c], Verdict(contradictions=((1, 2),), time_bound=(0,)), now=NOW)
 
     assert _ops(planned) == [("merge", (a.id,), b.id)]
 
@@ -185,9 +182,7 @@ def test_an_operation_the_lane_recorded_is_not_planned_again() -> None:
     first = plan_entry_operations([old, new], Verdict(), now=NOW)
     assert len(first) == 1
 
-    again = plan_entry_operations(
-        [old, new], Verdict(), now=NOW, known_fingerprints=frozenset({first[0].fingerprint})
-    )
+    again = plan_entry_operations([old, new], Verdict(), now=NOW, known_fingerprints=frozenset({first[0].fingerprint}))
 
     assert again == []
 

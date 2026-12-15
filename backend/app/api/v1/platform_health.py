@@ -33,13 +33,9 @@ import logging
 import uuid
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, ConfigDict
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import get_current_user, require_admin
-from app.api.v1.helpers import can_manage, get_user_agent, get_user_group_ids, parse_path_id, user_visible_filter
+from app.api.v1.helpers import (can_manage, get_user_agent, get_user_group_ids,
+                                parse_path_id, user_visible_filter)
 from app.core.database import get_db
 from app.models.flow import Flow
 from app.models.health import HealthBudgetMonth, HealthCycle
@@ -47,20 +43,21 @@ from app.models.user import User
 from app.services.audit import log_audit
 from app.services.health import budget as health_budget
 from app.services.health.consent import Revocation, apply_revocation
-from app.services.health.naming import default_health_agent_name, load_health_agent_name
-from app.services.health.settings import (
-    SPEND_LIMITS_ENV_VAR,
-    SPEND_LIMITS_LOCKED_REASON,
-    HealthBudgetCaps,
-    HealthSettings,
-    SpendLimitsLockedError,
-    describe_spend_limits,
-    load_health_settings,
-    load_stored_health_settings,
-    save_health_settings,
-    scope_narrowed,
-    spend_limits_unlocked,
-)
+from app.services.health.naming import (default_health_agent_name,
+                                        load_health_agent_name)
+from app.services.health.settings import (SPEND_LIMITS_ENV_VAR,
+                                          SPEND_LIMITS_LOCKED_REASON,
+                                          HealthBudgetCaps, HealthSettings,
+                                          SpendLimitsLockedError,
+                                          describe_spend_limits,
+                                          load_health_settings,
+                                          load_stored_health_settings,
+                                          save_health_settings, scope_narrowed,
+                                          spend_limits_unlocked)
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, ConfigDict
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -329,12 +326,10 @@ async def check_module_run_as(db: AsyncSession, user_id: uuid.UUID | None) -> No
     """
     if user_id is None:
         return
-    from app.services.health.run_as import (
-        missing_module_access,
-        run_as_inactive_detail,
-        run_as_refusal_detail,
-        user_is_active,
-    )
+    from app.services.health.run_as import (missing_module_access,
+                                            run_as_inactive_detail,
+                                            run_as_refusal_detail,
+                                            user_is_active)
 
     if not await user_is_active(db, user_id):
         raise HTTPException(status_code=400, detail=run_as_inactive_detail())

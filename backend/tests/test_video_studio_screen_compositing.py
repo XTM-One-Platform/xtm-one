@@ -33,10 +33,11 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from PIL import Image, ImageDraw
-
-from app.services.video_studio import encoder, insert_checks, pictures, render, render_checks, screen_insert, screens
+from app.services.video_studio import (encoder, insert_checks, pictures,
+                                       render, render_checks, screen_insert,
+                                       screens)
 from app.services.video_studio.spec import validate_take_script
+from PIL import Image, ImageDraw
 
 GREEN = screens.Key("green", (0, 177, 64))
 W, H = 640, 360
@@ -109,7 +110,9 @@ def test_a_cover_fit_cuts_margins_for_free_and_content_at_a_price():
 # ── The replaced screen: its bezel, its band, its matte, its content ──────
 
 
-def _room(quad=QUAD_PX, *, key=GREEN, rim: int = 0, rim_shade: float = 0.6, sticker: tuple | None = None, size=(W, H)) -> np.ndarray:
+def _room(
+    quad=QUAD_PX, *, key=GREEN, rim: int = 0, rim_shade: float = 0.6, sticker: tuple | None = None, size=(W, H)
+) -> np.ndarray:
     """A grey room with a flat key screen at *quad*; *rim* pixels of the key darkened by *rim_shade* around it."""
     picture = Image.new("RGB", size, (96, 92, 88))
     draw = ImageDraw.Draw(picture)
@@ -203,22 +206,31 @@ def test_the_measure_refuses_spill_flicker_and_cropped_content_by_name():
     measure = screens.Measure()
     measure.frame(0, spill=0.0, hold=None, overflow=0.0)
     measure.frame(1, spill=0.004, hold=0.995, overflow=0.0)
-    with pytest.raises(screens.KeySpillError, match=r"key spill: 0\.40% of the band around the screen is still green at t=0\.04 s"):
+    with pytest.raises(
+        screens.KeySpillError, match=r"key spill: 0\.40% of the band around the screen is still green at t=0\.04 s"
+    ):
         measure.judge(GREEN, 24.0)
     measure = screens.Measure()
     measure.frame(0, spill=0.0, hold=None, overflow=0.0)
     measure.frame(3, spill=0.0, hold=0.91, overflow=0.0)
-    with pytest.raises(screens.KeyFlickerError, match=r"key flicker: 9\.0% of the screen's matte toggles back from one frame to the next at t=0\.12 s"):
+    with pytest.raises(
+        screens.KeyFlickerError,
+        match=r"key flicker: 9\.0% of the screen's matte toggles back from one frame to the next at t=0\.12 s",
+    ):
         measure.judge(GREEN, 24.0)
     measure = screens.Measure()
     measure.frame(5, spill=0.0, hold=0.999, overflow=6.0)
-    with pytest.raises(screens.ScreenContentCroppedError, match="screen content cropped: the screenshot's content stands 6 px past"):
+    with pytest.raises(
+        screens.ScreenContentCroppedError, match="screen content cropped: the screenshot's content stands 6 px past"
+    ):
         measure.judge(GREEN, 24.0)
     clean = screens.Measure()
     clean.frame(0, spill=0.001, hold=0.99, overflow=0.5)
     clean.judge(GREEN, 24.0)
     assert clean.record() == {"frames": 1, "spill": 0.001, "edge_hold": 0.99, "overflow": 0.5}
-    assert issubclass(screens.KeySpillError, screens.ScreenLostError) and issubclass(screens.KeyFlickerError, screens.ScreenLostError)
+    assert issubclass(screens.KeySpillError, screens.ScreenLostError) and issubclass(
+        screens.KeyFlickerError, screens.ScreenLostError
+    )
 
 
 def test_a_screenshot_is_fitted_by_its_content_box_and_cover_is_refused_when_it_cuts_it():
@@ -232,12 +244,18 @@ def test_a_screenshot_is_fitted_by_its_content_box_and_cover_is_refused_when_it_
     assert shaped.getpixel((shaped.width // 2, 2))[:3] == (245, 246, 248)
     assert shaped.getpixel((x0 + 5, y0 + 5))[:3] == (24, 28, 40), "the sidebar is whole, at the content's top left"
     spec = screens.ScreenSpec("f", QUAD_PX, fit="cover")
-    with pytest.raises(screens.ScreenError, match=r"screen\.fit: cover would cut \d+% of the screenshot's content .* at its left and right"):
+    with pytest.raises(
+        screens.ScreenError,
+        match=r"screen\.fit: cover would cut \d+% of the screenshot's content .* at its left and right",
+    ):
         screens.check_content_fit(spec, picture)
     # A cover fit onto a screen of the content's proportions cuts margins only: allowed.
     screens.check_content_fit(screens.ScreenSpec("f", ((0, 0), (760, 0), (760, 460), (0, 460)), fit="cover"), picture)
     screens.check_content_fit(screens.ScreenSpec("f", QUAD_PX, fit="contain"), picture)
-    assert screens.DEFAULT_FIT == "contain" and screens.ScreenSpec.from_params({"file_id": "f", "quad": QUAD_PX}).fit == "contain"
+    assert (
+        screens.DEFAULT_FIT == "contain"
+        and screens.ScreenSpec.from_params({"file_id": "f", "quad": QUAD_PX}).fit == "contain"
+    )
 
 
 def _shot(tmp_path, frames: list[np.ndarray], fps: int = 24) -> str:
@@ -248,13 +266,18 @@ def _shot(tmp_path, frames: list[np.ndarray], fps: int = 24) -> str:
         names.append((index / fps, name))
     out = str(tmp_path / "shot.mp4")
     asyncio.run(
-        encoder.frames_to_mezzanine(names, end_time=len(frames) / fps, out_path=out, fps=fps, crf=12, preset="ultrafast", workdir=str(tmp_path))
+        encoder.frames_to_mezzanine(
+            names, end_time=len(frames) / fps, out_path=out, fps=fps, crf=12, preset="ultrafast", workdir=str(tmp_path)
+        )
     )
     return out
 
 
 async def _decoded(path: str) -> list[np.ndarray]:
-    return [np.frombuffer(raw, dtype=np.uint8).reshape(H, W, 3) async for raw in encoder.iter_rgb_frames(path, width=W, height=H)]
+    return [
+        np.frombuffer(raw, dtype=np.uint8).reshape(H, W, 3)
+        async for raw in encoder.iter_rgb_frames(path, width=W, height=H)
+    ]
 
 
 @pytest.mark.skipif(not encoder.encoder_available(), reason="ffmpeg is not installed")
@@ -327,7 +350,15 @@ def test_a_static_keyed_insert_fills_its_quad_once_and_never_blinks():
     drawn = []
     for index in range(6):
         layer = screen_insert.compose(
-            insert, picture, (W, H), index, footage=_drifting_room(index), surface=surface, fill=fill, state=state, window_frame=index
+            insert,
+            picture,
+            (W, H),
+            index,
+            footage=_drifting_room(index),
+            surface=surface,
+            fill=fill,
+            state=state,
+            window_frame=index,
         )
         drawn.append(np.asarray(layer.warped.image, dtype=int))
         assert layer.audit.residual_key == 0.0 and layer.audit.alignment == round(fill.alignment, 5)
@@ -345,7 +376,12 @@ def test_a_static_keyed_insert_fills_its_quad_once_and_never_blinks():
     # Keyed frame by frame instead, the surface's drift would show over the whole quad: the fill is what holds it.
     keying = screen_insert.Matting()
     keyed = [
-        np.asarray(screen_insert.compose(insert, picture, (W, H), i, footage=_drifting_room(i), state=keying, window_frame=i).warped.image, dtype=int)
+        np.asarray(
+            screen_insert.compose(
+                insert, picture, (W, H), i, footage=_drifting_room(i), state=keying, window_frame=i
+            ).warped.image,
+            dtype=int,
+        )
         for i in range(3)
     ]
     moved = np.abs(keyed[2] - keyed[0])[inside].max(axis=1)
@@ -353,9 +389,24 @@ def test_a_static_keyed_insert_fills_its_quad_once_and_never_blinks():
     # The per-frame key (a tracked insert's) is the path whose audit says how much of the matte holds from the frame
     # before - read once two frames came before it.
     state = screen_insert.Matting()
-    assert screen_insert.compose(insert, picture, (W, H), 1, footage=_drifting_room(1), state=state, window_frame=1).audit.edge_hold is None
-    assert screen_insert.compose(insert, picture, (W, H), 2, footage=_drifting_room(2), state=state, window_frame=2).audit.edge_hold is None
-    assert screen_insert.compose(insert, picture, (W, H), 3, footage=_drifting_room(3), state=state, window_frame=3).audit.edge_hold is not None
+    assert (
+        screen_insert.compose(
+            insert, picture, (W, H), 1, footage=_drifting_room(1), state=state, window_frame=1
+        ).audit.edge_hold
+        is None
+    )
+    assert (
+        screen_insert.compose(
+            insert, picture, (W, H), 2, footage=_drifting_room(2), state=state, window_frame=2
+        ).audit.edge_hold
+        is None
+    )
+    assert (
+        screen_insert.compose(
+            insert, picture, (W, H), 3, footage=_drifting_room(3), state=state, window_frame=3
+        ).audit.edge_hold
+        is not None
+    )
 
 
 def test_what_enters_a_filled_quad_through_its_rim_still_stays_in_front():
@@ -433,16 +484,37 @@ def test_soft_inserts_are_findings_that_name_the_source_and_block_the_render():
             "Scene s1: its screen insert 0",
             2.0,
             8.0,
-            soft={"source": [1280, 800], "quad": [1400, 875], "value": 0.914, "needed": [1400, 875], "pixel_ratio": 1.5},
+            soft={
+                "source": [1280, 800],
+                "quad": [1400, 875],
+                "value": 0.914,
+                "needed": [1400, 875],
+                "pixel_ratio": 1.5,
+            },
             source=("take", "take-1"),
         ),
-        "insert/s2.0": insert_checks.Placed("insert/s2.0", "s2", "Scene s2: its screen insert 0", 9.0, 12.0, soft={"value": 1.4}),
+        "insert/s2.0": insert_checks.Placed(
+            "insert/s2.0", "s2", "Scene s2: its screen insert 0", 9.0, 12.0, soft={"value": 1.4}
+        ),
     }
-    placed["insert/s1.0"] = dataclasses.replace(placed["insert/s1.0"], soft={**placed["insert/s1.0"].soft, "value": 0.61})
+    placed["insert/s1.0"] = dataclasses.replace(
+        placed["insert/s1.0"], soft={**placed["insert/s1.0"].soft, "value": 0.61}
+    )
     [finding] = insert_checks.soft(placed)
-    assert (finding.kind, finding.severity, finding.scene_id, finding.at, finding.end) == (render_checks.INSERT_SOFT, render_checks.FAIL, "s1", 2.0, 8.0)
-    assert finding.message.startswith("insert soft: Scene s1: its screen insert 0 draws take `take-1` (1280x800 px) on a quad 1400x875 px")
-    assert "0.61 source pixels per pixel (at least 0.8)" in finding.message and "record it again with pixel_ratio: 1.5" in finding.message
+    assert (finding.kind, finding.severity, finding.scene_id, finding.at, finding.end) == (
+        render_checks.INSERT_SOFT,
+        render_checks.FAIL,
+        "s1",
+        2.0,
+        8.0,
+    )
+    assert finding.message.startswith(
+        "insert soft: Scene s1: its screen insert 0 draws take `take-1` (1280x800 px) on a quad 1400x875 px"
+    )
+    assert (
+        "0.61 source pixels per pixel (at least 0.8)" in finding.message
+        and "record it again with pixel_ratio: 1.5" in finding.message
+    )
     assert finding.data["source_kind"] == "take" and finding.data["needed"] == [1400, 875]
     # Outside a preview's window: not that preview's.
     assert insert_checks.soft(placed, offset=20.0, span=(20.0, 5.0)) == []
@@ -479,12 +551,19 @@ def test_a_cover_fit_cutting_content_and_a_matte_toggling_back_become_findings()
     found = {finding.kind: (finding, proof) for finding, proof in insert_checks.findings(audits, placed, fps=10)}
     # Over 2 % of the matte toggling back is flicker, beside the coverage and luma reversals.
     flicker, _proof = found[render_checks.INSERT_FLICKER]
-    assert flicker.message.startswith("insert flickers at t=0:02.00: Scene s1: its screen insert 0's matte coverage or luma reverses")
-    assert "its matte toggles back at its edge" in flicker.message and "over 2% of the matte toggling back" in flicker.message
+    assert flicker.message.startswith(
+        "insert flickers at t=0:02.00: Scene s1: its screen insert 0's matte coverage or luma reverses"
+    )
+    assert (
+        "its matte toggles back at its edge" in flicker.message
+        and "over 2% of the matte toggling back" in flicker.message
+    )
     assert flicker.data["frames"] == 1
     assert insert_checks.flicker_frames({int(n): a for n, a in frames.items()}) == [20]
     cropped, proof = found[render_checks.INSERT_CROPPED]
-    assert cropped.message.startswith("insert cropped at t=0:00.30: fit: cover cuts 18% of Scene s1: its screen insert 0's content")
+    assert cropped.message.startswith(
+        "insert cropped at t=0:00.30: fit: cover cuts 18% of Scene s1: its screen insert 0's content"
+    )
     assert cropped.data["frames"] == 30 and proof == "ev/cropped.jpg"
     assert render_checks.INSERT_COLOUR_SHIFT not in found and render_checks.INSERT_FOREGROUND not in found
     steady = {n: {**a, "edge_hold": 0.999} for n, a in ((int(n), a) for n, a in frames.items())}
@@ -499,12 +578,19 @@ def test_a_replaced_screen_s_screenshot_is_judged_at_the_render_s_size():
         ]
     }
     shots = {"s1": "clip-a", "s2": "clip-b"}
-    screen = {"quad": [[200, 100], [1000, 110], [990, 600], [210, 590]], "start_size": [1280, 720], "picture_size": [800, 500]}
+    screen = {
+        "quad": [[200, 100], [1000, 110], [990, 600], [210, 590]],
+        "start_size": [1280, 720],
+        "picture_size": [800, 500],
+    }
     records = {"clip-a": screen, "clip-b": {**screen, "picture_size": [2400, 1500]}}
     # At 2160p the 1280 px shot is drawn 3x: the 800 px screen is 2400 px wide, the 800 px screenshot a third of what it needs.
     [finding] = insert_checks.soft_screens(document, shots, records, (3840, 2160))
     assert (finding.kind, finding.scene_id, finding.at, finding.end) == (render_checks.INSERT_SOFT, "s1", 0.0, 6.0)
-    assert "insert soft: scene s1's replaced screen draws its screenshot (800x500 px as fitted)" in finding.message and "give the shot `clip-a` a screenshot at least" in finding.message
+    assert (
+        "insert soft: scene s1's replaced screen draws its screenshot (800x500 px as fitted)" in finding.message
+        and "give the shot `clip-a` a screenshot at least" in finding.message
+    )
     assert finding.data["clip_id"] == "clip-a" and finding.data["value"] < 0.4
     # At 720p the same screenshot is one to one: nothing to say.
     assert insert_checks.soft_screens(document, shots, records, (1280, 720)) == []
@@ -540,11 +626,21 @@ def test_the_gate_judges_the_same_density_before_a_render_from_what_it_knows():
     footage = {"s1": (1920, 1080)}
     ratios = {"00000000-0000-0000-0000-0000000000a1": 1.0}
     # 1080p: the quad is 960 px wide, the recording 1280: sharp. 2160p: 1920 px wide, 0.67 per pixel: soft, record at 1.5x.
-    assert insert_checks.soft_before(spec, (1920, 1080), sources=sources, footage=footage, pixel_ratios=ratios, screens_replaced={}) == []
-    [(scene_id, why)] = insert_checks.soft_before(spec, (3840, 2160), sources=sources, footage=footage, pixel_ratios=ratios, screens_replaced={})
+    assert (
+        insert_checks.soft_before(
+            spec, (1920, 1080), sources=sources, footage=footage, pixel_ratios=ratios, screens_replaced={}
+        )
+        == []
+    )
+    [(scene_id, why)] = insert_checks.soft_before(
+        spec, (3840, 2160), sources=sources, footage=footage, pixel_ratios=ratios, screens_replaced={}
+    )
     assert scene_id == "s1" and "0.67 source pixels per pixel" in why and "record it again with pixel_ratio: 1.5" in why
     # A source of unknown size is not judged by the gate (the render judges it).
-    assert insert_checks.soft_before(spec, (3840, 2160), sources={}, footage=footage, pixel_ratios={}, screens_replaced={}) == []
+    assert (
+        insert_checks.soft_before(spec, (3840, 2160), sources={}, footage=footage, pixel_ratios={}, screens_replaced={})
+        == []
+    )
 
 
 def test_the_host_of_a_quad_is_the_footage_as_the_frame_shows_it():
@@ -554,7 +650,10 @@ def test_the_host_of_a_quad_is_the_footage_as_the_frame_shows_it():
     w, h = render.host_size({"type": "clip", "src_w": 1600, "src_h": 1200}, (1920, 1080))
     assert (w, round(h)) == (1920.0, 1440)
     # A recording is seen at its camera's closest zoom.
-    w, h = render.host_size({"type": "recording", "css_w": 1600, "css_h": 900, "camera": [[0, 0.5, 0.5, 1.0], [2, 0.4, 0.4, 1.6]]}, (1920, 1080))
+    w, h = render.host_size(
+        {"type": "recording", "css_w": 1600, "css_h": 900, "camera": [[0, 0.5, 0.5, 1.0], [2, 0.4, 0.4, 1.6]]},
+        (1920, 1080),
+    )
     assert (round(w), round(h)) == (3072, 1728)
     document = {"scenes": [{"id": "a", "inserts": [{"src": "insert/a.0"}]}, {"id": "b"}, {"id": "c"}]}
     spec = SimpleNamespace(scenes=[SimpleNamespace(id="c", type="clip", clip_id="clip-x", backdrop=None)])
@@ -565,4 +664,9 @@ def test_the_host_of_a_quad_is_the_footage_as_the_frame_shows_it():
 def test_a_recording_is_made_at_two_device_pixels_per_css_pixel_by_default():
     script = validate_take_script({"steps": [{"action": "goto", "url": "https://example.test"}]})
     assert script["pixel_ratio"] == 2
-    assert validate_take_script({"steps": [{"action": "goto", "url": "https://example.test"}], "pixel_ratio": 1.5})["pixel_ratio"] == 1.5
+    assert (
+        validate_take_script({"steps": [{"action": "goto", "url": "https://example.test"}], "pixel_ratio": 1.5})[
+            "pixel_ratio"
+        ]
+        == 1.5
+    )

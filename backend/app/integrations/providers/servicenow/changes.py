@@ -10,31 +10,17 @@ from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._common import (
-    _MAX_BODY_CHARS,
-    _SOURCE,
-    build_encoded_query,
-    create_record,
-    disp,
-    field_lines,
-    get_record,
-    list_table,
-    record_url,
-    truncate,
-    update_record,
-)
+from ._common import (_MAX_BODY_CHARS, _SOURCE, build_encoded_query,
+                      create_record, disp, field_lines, get_record, list_table,
+                      record_url, truncate, update_record)
 
 _TABLE = "change_request"
 # State model values differ per instance; these are the common OOB "state model"
 # values surfaced to the agent as guidance.
-_STATES = (
-    "-5=New, -4=Assess, -3=Authorize, -2=Scheduled, -1=Implement, 0=Review, "
-    "3=Closed, 4=Canceled"
-)
+_STATES = "-5=New, -4=Assess, -3=Authorize, -2=Scheduled, -1=Implement, 0=Review, 3=Closed, 4=Canceled"
 _TYPES = "normal, standard, emergency"
 _LIST_FIELDS = (
-    "number,short_description,state,type,risk,assignment_group,assigned_to,"
-    "start_date,end_date,sys_updated_on,sys_id"
+    "number,short_description,state,type,risk,assignment_group,assigned_to,start_date,end_date,sys_updated_on,sys_id"
 )
 
 
@@ -89,9 +75,7 @@ def _detail_formatter(base: str) -> Any:
     return _format
 
 
-def register(
-    base: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(base: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     detail = _detail_formatter(base)
 
     async def list_servicenow_changes(
@@ -117,9 +101,7 @@ def register(
                 "type": type,
                 "assignment_group": assignment_group,
                 "assigned_to": assigned_to,
-                "active": (
-                    None if active is None else ("true" if active else "false")
-                ),
+                "active": (None if active is None else ("true" if active else "false")),
             },
             raw_query=query,
             text=text,
@@ -140,9 +122,7 @@ def register(
 
     async def get_servicenow_change(change: str) -> str:
         """Get full detail of a change request by number (CHG...) or sys_id."""
-        return await get_record(
-            base, headers, _TABLE, change, f"get change {change}", detail
-        )
+        return await get_record(base, headers, _TABLE, change, f"get change {change}", detail)
 
     async def create_servicenow_change(
         short_description: str,
@@ -178,9 +158,7 @@ def register(
                 body[key] = value
         if extra_fields:
             body.update(extra_fields)
-        return await create_record(
-            base, headers, _TABLE, "create change", body, detail
-        )
+        return await create_record(base, headers, _TABLE, "create change", body, detail)
 
     async def update_servicenow_change(
         change: str,
@@ -212,9 +190,7 @@ def register(
                 body[key] = value
         if extra_fields:
             body.update(extra_fields)
-        return await update_record(
-            base, headers, _TABLE, change, f"update change {change}", body, detail
-        )
+        return await update_record(base, headers, _TABLE, change, f"update change {change}", body, detail)
 
     executor.register("list_servicenow_changes", list_servicenow_changes)
     executor.register("get_servicenow_change", get_servicenow_change)
@@ -254,9 +230,7 @@ def register(
             description="Get full detail of one change request by number (CHG...) or sys_id.",
             input_schema={
                 "type": "object",
-                "properties": {
-                    "change": {"type": "string", "description": "Change number or sys_id"}
-                },
+                "properties": {"change": {"type": "string", "description": "Change number or sys_id"}},
                 "required": ["change"],
             },
             source=_SOURCE,

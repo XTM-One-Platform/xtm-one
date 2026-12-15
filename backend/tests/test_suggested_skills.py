@@ -8,12 +8,9 @@ names them, resolved for the caller, without attaching them.
 from __future__ import annotations
 
 import pytest
-
 from app.agents.builtin_agents import BUILTIN_SKILLS
-from app.services.agent_template_skills import (
-    SKILL_SLUGS_BY_BUILTIN_GROUP,
-    suggested_skill_slugs,
-)
+from app.services.agent_template_skills import (SKILL_SLUGS_BY_BUILTIN_GROUP,
+                                                suggested_skill_slugs)
 from app.services.builtin_tool_groups import BUILTIN_TOOL_GROUPS
 
 

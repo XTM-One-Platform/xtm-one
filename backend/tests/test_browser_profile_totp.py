@@ -7,7 +7,6 @@ tool both compute their codes with it.
 import base64
 
 import pytest
-
 from app.core import totp
 
 # RFC 6238 appendix B: the seeds are ASCII digits, 20 / 32 / 64 bytes long.

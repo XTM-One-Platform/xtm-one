@@ -28,7 +28,6 @@ from unittest.mock import patch
 
 import httpx
 import pytest
-
 from app.integrations.providers.notion import build_tools
 from app.integrations.providers.notion._common import _is_database_not_page_400
 from app.services.integration_tools import _SafeIntegrationExecutor
@@ -39,10 +38,7 @@ _DS_ID = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
 
 def _db_not_page_msg(db_id: str) -> str:
     """Notion's exact error message when a database ID is used as a page ID."""
-    return (
-        f"Provided ID {db_id} is a database, not a page. "
-        "Use the retrieve database API instead."
-    )
+    return f"Provided ID {db_id} is a database, not a page. Use the retrieve database API instead."
 
 
 def _db_not_page_400(db_id: str = _DB_ID) -> tuple[httpx.Response, str]:
@@ -76,9 +72,7 @@ def test_detector_matches_notion_message():
 
 
 def test_detector_rejects_other_400():
-    resp = httpx.Response(
-        400, json={"object": "error", "status": 400, "message": "Some other error."}
-    )
+    resp = httpx.Response(400, json={"object": "error", "status": 400, "message": "Some other error."})
     assert not _is_database_not_page_400(resp)
 
 
@@ -168,10 +162,7 @@ async def test_get_notion_page_other_400_returns_original_error():
                 400,
                 json={"object": "error", "status": 400, "message": "Invalid UUID."},
             )
-            return resp, (
-                "Error: Notion rejected the request to read page — "
-                "bad request. Invalid UUID."
-            )
+            return resp, ("Error: Notion rejected the request to read page — bad request. Invalid UUID.")
         raise AssertionError(f"Unexpected: {method} {url}")
 
     with patch(
@@ -373,7 +364,8 @@ async def test_a_data_source_id_resolves_without_a_warning_or_a_stale_count(capl
 async def test_an_id_neither_probe_finds_still_warns_and_counts_once(caplog):
     """The other half of the contract: an id that is neither a database nor a
     data source is reported, and counted once for the run."""
-    from app.integrations.providers.notion._common import _RESOLUTION_FAILED_SENTINEL
+    from app.integrations.providers.notion._common import \
+        _RESOLUTION_FAILED_SENTINEL
 
     ctx = _counting_context()
 

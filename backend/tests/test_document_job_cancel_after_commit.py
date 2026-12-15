@@ -22,12 +22,11 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from app import worker as worker_module
+from app.services import kb_helpers
 from sqlalchemy import ForeignKey, String, create_engine, event
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
-
-from app import worker as worker_module
-from app.services import kb_helpers
 
 
 class _Base(DeclarativeBase):

@@ -8,10 +8,8 @@ silently fall back to prompt-based SAP because the wrapper was not an
 
 from types import SimpleNamespace
 
-from app.services.structured_output import (
-    build_native_structured_output,
-    unwrap_failover_llm,
-)
+from app.services.structured_output import (build_native_structured_output,
+                                            unwrap_failover_llm)
 
 _SCHEMA: dict = {
     "type": "object",

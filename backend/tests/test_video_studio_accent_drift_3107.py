@@ -6,7 +6,6 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import numpy as np
-
 from app.services.video_studio import perceptual, quality
 
 RATE = 24000

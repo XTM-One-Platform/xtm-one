@@ -11,15 +11,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
-
 from app.integrations.providers.github import build_tools
 from app.integrations.providers.github.contents import (
-    _OMITTED_BRANCH_SENTINEL,
-    _branch_cache_token,
-    _file_404_cache_key,
-    _normalize_commit_message,
-    _token_digest,
-)
+    _OMITTED_BRANCH_SENTINEL, _branch_cache_token, _file_404_cache_key,
+    _normalize_commit_message, _token_digest)
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -101,9 +96,7 @@ async def test_get_github_file_directory_returns_error():
         {"type": "dir", "name": "lib", "path": "stream/splunk/src/lib"},
     ]
 
-    with patch(
-        "app.integrations.providers.github._common.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.github._common.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (_mock_response(directory_listing), None)
         result = await get_file_fn(
             repo="OpenCTI-Platform/connectors",
@@ -127,13 +120,8 @@ async def test_get_github_file_directory_truncates_listing():
     build_tools("fake-token", mock_executor)
     get_file_fn = _get_registered_fn(mock_executor, "get_github_file")
 
-    entries = [
-        {"type": "file", "name": f"file_{i:03d}.txt", "path": f"dir/file_{i:03d}.txt"}
-        for i in range(35)
-    ]
-    with patch(
-        "app.integrations.providers.github._common.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    entries = [{"type": "file", "name": f"file_{i:03d}.txt", "path": f"dir/file_{i:03d}.txt"} for i in range(35)]
+    with patch("app.integrations.providers.github._common.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (_mock_response(entries), None)
         result = await get_file_fn(
             repo="owner/repo",
@@ -157,9 +145,7 @@ async def test_get_github_file_success():
 
     file_payload = _build_file_response("README.md", "# Hello World\n")
 
-    with patch(
-        "app.integrations.providers.github._common.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.github._common.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (_mock_response(file_payload), None)
         result = await get_file_fn(
             repo="owner/repo",
@@ -181,9 +167,7 @@ async def test_get_github_file_non_file_type_returns_error():
 
     submodule_payload = {"type": "submodule", "name": "submod", "path": "vendor/submod"}
 
-    with patch(
-        "app.integrations.providers.github._common.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.github._common.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (_mock_response(submodule_payload), None)
         result = await get_file_fn(
             repo="owner/repo",
@@ -206,9 +190,7 @@ async def test_get_github_file_resolves_default_branch_when_none_specified():
     repo_meta = {"default_branch": "master", "full_name": "OpenCTI-Platform/opencti"}
     file_payload = _build_file_response("opencti-platform/Dockerfile_ubi9", "FROM ubi9\n")
 
-    with patch(
-        "app.integrations.providers.github._common.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.github._common.safe_request", new_callable=AsyncMock) as mock_req:
         # First call: repo metadata; second call: file contents
         mock_req.side_effect = [
             (_mock_response(repo_meta), None),
@@ -250,9 +232,7 @@ async def test_get_github_file_uses_main_when_default_branch_missing(repo_meta: 
 
     file_payload = _build_file_response("README.md", "# Hi\n")
 
-    with patch(
-        "app.integrations.providers.github._common.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.github._common.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.side_effect = [
             (_mock_response(repo_meta), None),
             (_mock_response(file_payload), None),
@@ -275,9 +255,7 @@ async def test_get_github_file_whitespace_branch_resolves_default():
     repo_meta = {"default_branch": "master"}
     file_payload = _build_file_response("README.md", "# Hi\n")
 
-    with patch(
-        "app.integrations.providers.github._common.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.github._common.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.side_effect = [
             (_mock_response(repo_meta), None),
             (_mock_response(file_payload), None),
@@ -300,9 +278,7 @@ async def test_get_github_file_explicit_branch_skips_repo_lookup():
 
     file_payload = _build_file_response("README.md", "# Hello\n")
 
-    with patch(
-        "app.integrations.providers.github._common.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.github._common.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (_mock_response(file_payload), None)
         result = await get_file_fn(repo="owner/repo", path="README.md", branch="develop")
 
@@ -324,9 +300,7 @@ async def test_get_github_file_non_string_branch_resolves_default():
     repo_meta = {"default_branch": "master"}
     file_payload = _build_file_response("README.md", "# Hi\n")
 
-    with patch(
-        "app.integrations.providers.github._common.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.github._common.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.side_effect = [
             (_mock_response(repo_meta), None),
             (_mock_response(file_payload), None),
@@ -348,9 +322,7 @@ async def test_get_github_file_non_string_or_blank_path_returns_error():
     build_tools("fake-token", mock_executor)
     get_file_fn = _get_registered_fn(mock_executor, "get_github_file")
 
-    with patch(
-        "app.integrations.providers.github._common.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.github._common.safe_request", new_callable=AsyncMock) as mock_req:
         # None mimics {"path": null} sent to the tool-test endpoint
         result_none = await get_file_fn(repo="owner/repo", path=None)
         result_blank = await get_file_fn(repo="owner/repo", path="   ")
@@ -383,9 +355,7 @@ async def test_get_github_repository_tree_non_string_ref_and_path_resolve_defaul
         "truncated": False,
     }
 
-    with patch(
-        "app.integrations.providers.github._common.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.github._common.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.side_effect = [
             (_mock_response(repo_meta), None),
             (_mock_response(tree_payload), None),
@@ -412,9 +382,7 @@ async def test_get_github_file_repo_lookup_error_returns_error():
     build_tools("fake-token", mock_executor)
     get_file_fn = _get_registered_fn(mock_executor, "get_github_file")
 
-    with patch(
-        "app.integrations.providers.github._common.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.github._common.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (None, "GitHub resource not found: owner/missing-repo")
         result = await get_file_fn(repo="owner/missing-repo", path="README.md")
 
@@ -439,9 +407,7 @@ async def test_resolve_branch_404_appends_actionable_repo_not_found_hint():
         "for Filigran-SAS/xtm-hub. Detail: Not Found"
     )
 
-    with patch(
-        "app.integrations.providers.github._common.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.github._common.safe_request", new_callable=AsyncMock) as mock_req:
         # Only the repo-metadata call fires; no tree call because _resolve_branch
         # returns early with the error. The metadata call opts into receiving
         # the failed response (expected_statuses=set()), so the mock returns
@@ -474,9 +440,7 @@ async def test_resolve_branch_non_404_error_not_extended():
 
     rate_limit_err = "Error: GitHub rate limit exceeded while trying to get default branch for owner/repo. Wait a moment and try again."
 
-    with patch(
-        "app.integrations.providers.github._common.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.github._common.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (httpx.Response(429, json={"message": "rate limited"}), rate_limit_err)
         result = await get_tree_fn(repo="owner/repo")
 
@@ -497,13 +461,10 @@ async def test_resolve_branch_non_404_error_mentioning_not_found_not_extended():
     get_tree_fn = _get_registered_fn(mock_executor, "get_github_repository_tree")
 
     proxy_err = (
-        "Error: GitHub server error (502) while trying to get default branch "
-        "for owner/repo. Detail: upstream not found"
+        "Error: GitHub server error (502) while trying to get default branch for owner/repo. Detail: upstream not found"
     )
 
-    with patch(
-        "app.integrations.providers.github._common.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.github._common.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (httpx.Response(502, json={"message": "upstream not found"}), proxy_err)
         result = await get_tree_fn(repo="owner/repo")
 
@@ -515,7 +476,8 @@ async def test_resolve_branch_non_404_error_mentioning_not_found_not_extended():
 @pytest.mark.asyncio
 async def test_create_or_update_github_file_resolves_default_branch_when_unspecified():
     """Write operations should resolve the repository default branch when branch is omitted."""
-    from tests.test_github_commit import _SAFE_REQUEST, API, GRAPHQL, FakeGitHub
+    from tests.test_github_commit import (_SAFE_REQUEST, API, GRAPHQL,
+                                          FakeGitHub)
 
     mock_executor = MagicMock()
     mock_executor.register = MagicMock()
@@ -542,9 +504,7 @@ async def test_create_or_update_github_file_surfaces_a_failed_branch_read() -> N
     build_tools("fake-token", mock_executor)
     write_fn = _get_registered_fn(mock_executor, "create_or_update_github_file")
 
-    with patch(
-        "app.integrations.providers.github._common.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.github._common.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (
             httpx.Response(403, json={"message": "Forbidden"}),
             "GitHub API error (403): Forbidden",
@@ -586,7 +546,8 @@ async def test_create_or_update_github_file_normalizes_non_conventional_message(
 @pytest.mark.asyncio
 async def test_delete_github_file_resolves_default_branch_and_normalizes_message():
     """Deletes resolve the default branch when omitted and normalize the commit message."""
-    from tests.test_github_commit import _SAFE_REQUEST, API, GRAPHQL, FakeGitHub
+    from tests.test_github_commit import (_SAFE_REQUEST, API, GRAPHQL,
+                                          FakeGitHub)
 
     mock_executor = MagicMock()
     mock_executor.register = MagicMock()
@@ -650,9 +611,10 @@ async def test_get_github_file_404_returns_file_not_found_message():
     build_tools("fake-token", mock_executor)
     get_file_fn = _get_registered_fn(mock_executor, "get_github_file")
 
-    with patch(
-        "app.integrations.providers.github._common.safe_request", new_callable=AsyncMock
-    ) as mock_req, patch.dict(sys.modules, {"app.core.redis": _redis_module_unavailable()}):
+    with (
+        patch("app.integrations.providers.github._common.safe_request", new_callable=AsyncMock) as mock_req,
+        patch.dict(sys.modules, {"app.core.redis": _redis_module_unavailable()}),
+    ):
         mock_req.side_effect = [
             (_mock_response({"default_branch": "master"}), None),
             (
@@ -686,9 +648,10 @@ async def test_get_github_file_404_caches_negative_result_in_redis():
     mock_redis = AsyncMock()
     mock_redis.get.return_value = None  # cache miss on first call
 
-    with patch(
-        "app.integrations.providers.github._common.safe_request", new_callable=AsyncMock
-    ) as mock_req, patch.dict(sys.modules, {"app.core.redis": _redis_module_with(mock_redis)}):
+    with (
+        patch("app.integrations.providers.github._common.safe_request", new_callable=AsyncMock) as mock_req,
+        patch.dict(sys.modules, {"app.core.redis": _redis_module_with(mock_redis)}),
+    ):
         mock_req.side_effect = [
             # Explicit branch="master" means _resolve_branch makes no HTTP call,
             # so only the file-contents request fires — and it returns 404.
@@ -727,9 +690,10 @@ async def test_get_github_file_serves_cached_404_without_http_call():
     mock_redis = AsyncMock()
     mock_redis.get.return_value = b"1"  # cache hit
 
-    with patch(
-        "app.integrations.providers.github._common.safe_request", new_callable=AsyncMock
-    ) as mock_req, patch.dict(sys.modules, {"app.core.redis": _redis_module_with(mock_redis)}):
+    with (
+        patch("app.integrations.providers.github._common.safe_request", new_callable=AsyncMock) as mock_req,
+        patch.dict(sys.modules, {"app.core.redis": _redis_module_with(mock_redis)}),
+    ):
         # Explicit branch so that _resolve_branch skips the repo-metadata call
         result = await get_file_fn(
             repo="FiligranHQ/platform",
@@ -757,9 +721,10 @@ async def test_get_github_file_cached_404_skips_default_branch_resolution():
     mock_redis = AsyncMock()
     mock_redis.get.return_value = b"1"  # cache hit
 
-    with patch(
-        "app.integrations.providers.github._common.safe_request", new_callable=AsyncMock
-    ) as mock_req, patch.dict(sys.modules, {"app.core.redis": _redis_module_with(mock_redis)}):
+    with (
+        patch("app.integrations.providers.github._common.safe_request", new_callable=AsyncMock) as mock_req,
+        patch.dict(sys.modules, {"app.core.redis": _redis_module_with(mock_redis)}),
+    ):
         result = await get_file_fn(repo="FiligranHQ/platform", path="AGENTS.md")
 
     assert "File not found" in result
@@ -798,9 +763,10 @@ async def test_get_github_file_404_not_cached_for_arbitrary_paths():
     mock_redis = AsyncMock()
     mock_redis.get.return_value = None
 
-    with patch(
-        "app.integrations.providers.github._common.safe_request", new_callable=AsyncMock
-    ) as mock_req, patch.dict(sys.modules, {"app.core.redis": _redis_module_with(mock_redis)}):
+    with (
+        patch("app.integrations.providers.github._common.safe_request", new_callable=AsyncMock) as mock_req,
+        patch.dict(sys.modules, {"app.core.redis": _redis_module_with(mock_redis)}),
+    ):
         mock_req.side_effect = [
             (
                 httpx.Response(404, json={"message": "Not Found"}),
@@ -830,9 +796,10 @@ async def test_get_github_file_404_not_cached_for_non_canonical_casing():
     mock_redis = AsyncMock()
     mock_redis.get.return_value = None
 
-    with patch(
-        "app.integrations.providers.github._common.safe_request", new_callable=AsyncMock
-    ) as mock_req, patch.dict(sys.modules, {"app.core.redis": _redis_module_with(mock_redis)}):
+    with (
+        patch("app.integrations.providers.github._common.safe_request", new_callable=AsyncMock) as mock_req,
+        patch.dict(sys.modules, {"app.core.redis": _redis_module_with(mock_redis)}),
+    ):
         mock_req.side_effect = [
             (
                 httpx.Response(404, json={"message": "Not Found"}),
@@ -859,9 +826,10 @@ async def test_get_github_file_redis_failure_falls_through_to_http():
     # consulted (arbitrary paths skip the cache entirely).
     file_payload = _build_file_response("AGENTS.md", "# Hello from fallback\n")
 
-    with patch(
-        "app.integrations.providers.github._common.safe_request", new_callable=AsyncMock
-    ) as mock_req, patch.dict(sys.modules, {"app.core.redis": _redis_module_unavailable()}):
+    with (
+        patch("app.integrations.providers.github._common.safe_request", new_callable=AsyncMock) as mock_req,
+        patch.dict(sys.modules, {"app.core.redis": _redis_module_unavailable()}),
+    ):
         mock_req.side_effect = [
             (_mock_response({"default_branch": "main"}), None),
             (_mock_response(file_payload), None),
@@ -882,9 +850,10 @@ async def test_get_github_file_404_expected_statuses_suppresses_warning():
     build_tools("fake-token", mock_executor)
     get_file_fn = _get_registered_fn(mock_executor, "get_github_file")
 
-    with patch(
-        "app.integrations.providers.github._common.safe_request", new_callable=AsyncMock
-    ) as mock_req, patch.dict(sys.modules, {"app.core.redis": _redis_module_unavailable()}):
+    with (
+        patch("app.integrations.providers.github._common.safe_request", new_callable=AsyncMock) as mock_req,
+        patch.dict(sys.modules, {"app.core.redis": _redis_module_unavailable()}),
+    ):
         mock_req.side_effect = [
             (_mock_response({"default_branch": "main"}), None),
             (

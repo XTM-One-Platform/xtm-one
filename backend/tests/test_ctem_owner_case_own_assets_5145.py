@@ -16,7 +16,6 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-
 from app.models.ctem_case import CtemCaseEvent
 from app.services import ctem_case_owner as owner_of
 from tests.test_ctem_case_owner import Session, _no_decider, _signal

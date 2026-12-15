@@ -19,10 +19,8 @@ import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
-import pytest
-from sqlalchemy import func, select, text
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.models.agent import Agent
 from app.models.audit_log import AuditLog
 from app.models.integration import Integration
@@ -32,6 +30,7 @@ from app.models.user import User
 from app.services import nova_engine, prompt_guards
 from app.services.nova_guard import NOVA_REFUSAL_MESSAGE
 from app.services.prompt_guards import guard_chat_message
+from sqlalchemy import func, select, text
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

@@ -65,8 +65,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
-
-from app.services.video_studio.render_checks import DOUBLE_IMAGE, WARN, Finding, clock
+from app.services.video_studio.render_checks import (DOUBLE_IMAGE, WARN,
+                                                     Finding, clock)
 
 logger = logging.getLogger(__name__)
 

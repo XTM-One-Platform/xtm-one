@@ -130,9 +130,7 @@ async def sweep_identity(redis, identity: str, *, migrate: bool = True) -> dict[
         user_id = safe_uuid(identity)
         if not (migrate and legacy.strip() and user_id is not None):
             return counts
-        if not await redis.set(
-            _SPLIT_ATTEMPT_KEY.format(identity=identity), "1", nx=True, ex=_SPLIT_RETRY_SECS
-        ):
+        if not await redis.set(_SPLIT_ATTEMPT_KEY.format(identity=identity), "1", nx=True, ex=_SPLIT_RETRY_SECS):
             return counts
         counts["offered"] = 1
         if await _migrate(identity, user_id):
@@ -174,11 +172,10 @@ async def _migrate(identity: str, user_id: uuid.UUID) -> bool:
 
 async def _recent_agents(db, user_id: uuid.UUID) -> list[tuple[str, str]]:
     """``(id, name)`` of the agents the user worked with lately, the latest first."""
-    from sqlalchemy import func, select, union_all
-
     from app.models.agent import Agent
     from app.models.assignment import AssignmentRun
     from app.models.chat import Conversation
+    from sqlalchemy import func, select, union_all
 
     since = datetime.now(UTC) - timedelta(days=_ROSTER_WINDOW_DAYS)
     worked = union_all(
@@ -192,11 +189,7 @@ async def _recent_agents(db, user_id: uuid.UUID) -> list[tuple[str, str]]:
             AssignmentRun.created_at >= since,
         ),
     ).subquery()
-    latest = (
-        select(worked.c.agent_id, func.max(worked.c.at).label("at"))
-        .group_by(worked.c.agent_id)
-        .subquery()
-    )
+    latest = select(worked.c.agent_id, func.max(worked.c.at).label("at")).group_by(worked.c.agent_id).subquery()
     rows = await db.execute(
         select(Agent.id, Agent.name)
         .join(latest, latest.c.agent_id == Agent.id)

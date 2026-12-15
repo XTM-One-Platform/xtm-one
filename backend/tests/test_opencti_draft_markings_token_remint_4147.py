@@ -24,17 +24,13 @@ from unittest.mock import patch
 
 import httpx
 import pytest
-
-from app.integrations.http import JWT_PROACTIVE_REFRESH_SKEW_SECONDS, AutoRefreshClient, RefreshableHeaders
+from app.integrations.http import (JWT_PROACTIVE_REFRESH_SKEW_SECONDS,
+                                   AutoRefreshClient, RefreshableHeaders)
 from app.integrations.providers.opencti import knowledge
 from app.integrations.providers.opencti._common import (
-    _DRAFT_HEADER,
-    _client,
-    _describe_graphql_failure,
-    _graphql,
-    with_draft,
-)
-from app.services.integration_auth_guard import AuthGuardedExecutor, IntegrationAuthGuard
+    _DRAFT_HEADER, _client, _describe_graphql_failure, _graphql, with_draft)
+from app.services.integration_auth_guard import (AuthGuardedExecutor,
+                                                 IntegrationAuthGuard)
 from app.tools.base import CallableToolExecutor, ToolCall, ToolDefinition
 
 BASE_URL = "https://cti.example.test"

@@ -28,13 +28,14 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from pydantic import BaseModel
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.database import get_db
 from app.core.rate_limit import enforce_rate_limit
-from app.services.dashboard_public_links import public_payload, resolve_public_link
+from app.services.dashboard_public_links import (public_payload,
+                                                 resolve_public_link)
+from fastapi import (APIRouter, Depends, HTTPException, Request, Response,
+                     status)
+from pydantic import BaseModel
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -68,7 +69,11 @@ def _not_found(detail: str = NOT_FOUND_DETAIL) -> HTTPException:
 async def get_public_dashboard(token: str, request: Request, response: Response, db: AsyncSession = Depends(get_db)):
     """The dashboard a published link opens, with its snapshot (read again first when it is stale)."""
     await enforce_rate_limit(
-        request, "dashboard_public", limit=PUBLIC_DASHBOARD_RATE_LIMIT, window_seconds=RATE_WINDOW_SECONDS, fail_closed=True
+        request,
+        "dashboard_public",
+        limit=PUBLIC_DASHBOARD_RATE_LIMIT,
+        window_seconds=RATE_WINDOW_SECONDS,
+        fail_closed=True,
     )
     resolved = await resolve_public_link(db, token)
     if resolved is None:
@@ -86,10 +91,15 @@ async def get_public_dashboard_asset(token: str, file_id: str, request: Request,
     from app.services.dashboard_definition import upgrade
     from app.services.file_access import FILE_NOT_FOUND_DETAIL
     from app.services.file_responses import file_response_headers
-    from app.services.file_storage import FileNotFoundInStorageError, file_storage
+    from app.services.file_storage import (FileNotFoundInStorageError,
+                                           file_storage)
 
     await enforce_rate_limit(
-        request, "dashboard_public_asset", limit=PUBLIC_ASSET_RATE_LIMIT, window_seconds=RATE_WINDOW_SECONDS, fail_closed=True
+        request,
+        "dashboard_public_asset",
+        limit=PUBLIC_ASSET_RATE_LIMIT,
+        window_seconds=RATE_WINDOW_SECONDS,
+        fail_closed=True,
     )
     resolved = await resolve_public_link(db, token)
     if resolved is None:

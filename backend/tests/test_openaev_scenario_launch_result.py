@@ -10,7 +10,6 @@ name and status, so a caller can chain on the launch.
 from __future__ import annotations
 
 import pytest
-
 from app.integrations.providers.openaev import build_tools, simulations
 from app.tools.base import CallableToolExecutor, ToolCall
 

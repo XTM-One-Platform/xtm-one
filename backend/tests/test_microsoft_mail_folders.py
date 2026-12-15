@@ -12,7 +12,6 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.integrations.providers import microsoft as ms
 from app.integrations.providers.microsoft import build_tools
 from app.services.integration_tools import _SafeIntegrationExecutor

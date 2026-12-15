@@ -16,26 +16,20 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
-from fastapi import HTTPException
-from pydantic import BaseModel, PrivateAttr, ValidationInfo, field_validator
-
-from app.services.vault import (
-    ENTITY_KINDS,
-    REASON_DESCRIPTIONS,
-    REFERENCE_COLUMNS,
-    UNSUPPORTED_REFERENCE,
-    VaultPrincipal,
-    holds_any_reference,
-    reference_fingerprint,
-    reference_problem,
-    scan_stored_references,
-    secret_fields_writer_problem,
-    stored_reference_entries,
-    variable_reference_problem,
-)
+from app.services.vault import (ENTITY_KINDS, REASON_DESCRIPTIONS,
+                                REFERENCE_COLUMNS, UNSUPPORTED_REFERENCE,
+                                VaultPrincipal, holds_any_reference,
+                                reference_fingerprint, reference_problem,
+                                scan_stored_references,
+                                secret_fields_writer_problem,
+                                stored_reference_entries,
+                                variable_reference_problem)
 from app.services.vault.failures import failure_matches, failures_by_entity
 from app.services.vault.resolver import get_resolver
-from app.services.vault.variable_refs import stored_variable_references, variable_reference
+from app.services.vault.variable_refs import (stored_variable_references,
+                                              variable_reference)
+from fastapi import HTTPException
+from pydantic import BaseModel, PrivateAttr, ValidationInfo, field_validator
 
 
 class VaultSecretFailure(BaseModel):
@@ -90,7 +84,9 @@ def _locations(entity: Any, column: str, principal: VaultPrincipal) -> list[Vaul
         found.append(
             VaultSecretLocation(
                 provider=reference.provider,
-                provider_display_name=config.display_name if config is not None and config.display_name else reference.provider,
+                provider_display_name=config.display_name
+                if config is not None and config.display_name
+                else reference.provider,
                 path=reference.path if shown else None,
                 key=reference.key if shown else None,
                 entry=entry,
@@ -123,9 +119,7 @@ def vault_status(entity: Any, principal: VaultPrincipal | None = None) -> VaultS
             if (field := column.removesuffix("_enc")) in stored.by_field
             and (locations := _locations(entity, column, principal))
         }
-    fingerprints = {
-        field: {reference_fingerprint(ref) for ref in refs} for field, refs in stored.by_field.items()
-    }
+    fingerprints = {field: {reference_fingerprint(ref) for ref in refs} for field, refs in stored.by_field.items()}
     for field, ids in variables.items():
         fingerprints.setdefault(field, set()).update(reference_fingerprint(variable_reference(vid)) for vid in ids)
     status._fingerprints = {field: frozenset(prints) for field, prints in fingerprints.items()}

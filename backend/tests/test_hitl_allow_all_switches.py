@@ -16,13 +16,11 @@ from __future__ import annotations
 import uuid
 
 import pytest
-
-from app.services.hitl_whitelist import (
-    build_approval_gate,
-    make_recording_gate,
-    resolve_gate_suppression,
-)
-from app.tools.approval import OUTCOME_APPROVALS_DISABLED, OUTCOME_USER_ALLOWS_ALL
+from app.services.hitl_whitelist import (build_approval_gate,
+                                         make_recording_gate,
+                                         resolve_gate_suppression)
+from app.tools.approval import (OUTCOME_APPROVALS_DISABLED,
+                                OUTCOME_USER_ALLOWS_ALL)
 
 _USER = uuid.uuid4()
 
@@ -124,10 +122,7 @@ async def test_an_anonymous_caller_holds_no_preference():
     """The public embed has no user. It must still honour the platform switch,
     and must not crash looking up a preference nobody owns."""
     assert await resolve_gate_suppression(_FakeDB(platform=True, allows_all=True), None) is None
-    assert (
-        await resolve_gate_suppression(_FakeDB(platform=False, allows_all=True), None)
-        == OUTCOME_APPROVALS_DISABLED
-    )
+    assert await resolve_gate_suppression(_FakeDB(platform=False, allows_all=True), None) == OUTCOME_APPROVALS_DISABLED
 
 
 @pytest.mark.asyncio
@@ -236,8 +231,7 @@ def test_chat_and_scheduled_runs_resolve_the_switches_at_the_same_point():
     assert "make_recording_gate" in engine
     for column in ("tool_approvals_enabled", "approve_all_tools"):
         assert column not in engine, (
-            f"the engine reads {column} itself — that inline copy is exactly "
-            "what drifts; there must be one resolver"
+            f"the engine reads {column} itself — that inline copy is exactly what drifts; there must be one resolver"
         )
 
 
@@ -287,7 +281,8 @@ async def test_enabling_allow_all_keeps_the_standing_preferences(audited):
     to being asked about tools they had already trusted."""
     from types import SimpleNamespace
 
-    from app.api.v1.tool_approvals import ApprovalModeRequest, set_my_approval_mode
+    from app.api.v1.tool_approvals import (ApprovalModeRequest,
+                                           set_my_approval_mode)
 
     user = SimpleNamespace(id=_USER, approve_all_tools=False, impersonated_by=None)
     db = _ApiDB()
@@ -313,7 +308,8 @@ async def test_setting_allow_all_to_its_current_value_writes_no_audit_entry(audi
     a reader stops reading."""
     from types import SimpleNamespace
 
-    from app.api.v1.tool_approvals import ApprovalModeRequest, set_my_approval_mode
+    from app.api.v1.tool_approvals import (ApprovalModeRequest,
+                                           set_my_approval_mode)
 
     user = SimpleNamespace(id=_USER, approve_all_tools=True, impersonated_by=None)
     await set_my_approval_mode(
@@ -380,18 +376,15 @@ async def test_a_missing_settings_row_reports_approvals_as_on(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("value", ["false", "true", 0, 1, None, "off"])
-async def test_the_platform_switch_refuses_anything_that_is_not_a_boolean(
-    monkeypatch, value
-):
+async def test_the_platform_switch_refuses_anything_that_is_not_a_boolean(monkeypatch, value):
     """`"false"` is truthy. Coercing it would switch OFF the one control that
     pauses destructive tools, on a payload that looks like it asked for the
     opposite."""
     from types import SimpleNamespace
 
-    from fastapi import HTTPException
-
     from app.api.v1 import platform_settings_helpers
     from app.api.v1 import settings as settings_api
+    from fastapi import HTTPException
 
     ps = SimpleNamespace(tool_approvals_enabled=True)
 

@@ -14,11 +14,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
-from app.services.assignment_engine import (
-    MAX_EARLIER_ITEM_RUN_FILES,
-    load_earlier_item_run_files,
-)
+from app.services.assignment_engine import (MAX_EARLIER_ITEM_RUN_FILES,
+                                            load_earlier_item_run_files)
 
 
 class _Result:

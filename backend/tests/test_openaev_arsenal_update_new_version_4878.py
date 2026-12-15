@@ -12,7 +12,8 @@ from __future__ import annotations
 from typing import Any
 
 from app.integrations.providers.openaev import build_tools, threat_arsenal
-from app.integrations.providers.openaev.threat_arsenal import _new_payload_version_line
+from app.integrations.providers.openaev.threat_arsenal import \
+    _new_payload_version_line
 from app.tools.base import CallableToolExecutor, ToolCall
 
 TOKEN = "https://demo.openaev.io||test-token"

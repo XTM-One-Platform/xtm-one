@@ -118,9 +118,7 @@ class _NoAliasSafeLoader(yaml.SafeLoader):
     def compose_node(self, parent, index):  # type: ignore[no-untyped-def]
         if self.check_event(yaml.events.AliasEvent):
             anchor = self.peek_event().anchor
-            raise yaml.YAMLError(
-                f"YAML aliases are not accepted in agent imports (found '*{anchor}')"
-            )
+            raise yaml.YAMLError(f"YAML aliases are not accepted in agent imports (found '*{anchor}')")
         return super().compose_node(parent, index)
 
 
@@ -173,16 +171,11 @@ def _schema_registry() -> tuple[Registry, dict[str, Any]]:
     root: dict[str, Any] | None = None
     for path in sorted(_SCHEMA_DIR.glob("*.yaml")):
         document = yaml.safe_load(path.read_text(encoding="utf-8"))
-        resources.append(
-            (path.name, Resource.from_contents(document, default_specification=DRAFT202012))
-        )
+        resources.append((path.name, Resource.from_contents(document, default_specification=DRAFT202012)))
         if path.name == _ROOT_SCHEMA:
             root = document
     if root is None:  # pragma: no cover — vendor integrity is test-enforced
-        raise RuntimeError(
-            f"Vendored AgentSchema is incomplete: {_ROOT_SCHEMA} is missing from "
-            f"{_SCHEMA_DIR}."
-        )
+        raise RuntimeError(f"Vendored AgentSchema is incomplete: {_ROOT_SCHEMA} is missing from {_SCHEMA_DIR}.")
     return Registry().with_resources(resources), root
 
 
@@ -254,8 +247,7 @@ def parse_document(raw: bytes, *, filename: str | None = None) -> ParsedDocument
         text = raw.decode("utf-8")
     except UnicodeDecodeError as exc:
         raise AgentSchemaError(
-            "The uploaded file is not valid UTF-8 text. Agent imports accept a "
-            "JSON or YAML document."
+            "The uploaded file is not valid UTF-8 text. Agent imports accept a JSON or YAML document."
         ) from exc
 
     try:
@@ -266,38 +258,28 @@ def parse_document(raw: bytes, *, filename: str | None = None) -> ParsedDocument
             # Not a positioned syntax error — this is the alias refusal above
             # (or another loader-level rejection), whose own message is the
             # actionable part.
-            raise AgentSchemaError(
-                f"The uploaded document could not be read: {exc}."
-            ) from exc
+            raise AgentSchemaError(f"The uploaded document could not be read: {exc}.") from exc
         # ``mark`` carries 0-based line/column — worth surfacing, it is usually
         # the whole diagnosis.
         raise AgentSchemaError(
-            "The uploaded file is not valid JSON or YAML at line "
-            f"{mark.line + 1}, column {mark.column + 1}."
+            f"The uploaded file is not valid JSON or YAML at line {mark.line + 1}, column {mark.column + 1}."
         ) from exc
 
     if not isinstance(data, dict):
         raise AgentSchemaError(
-            "The uploaded document must be a JSON/YAML object at the top level, "
-            f"got {type(data).__name__}."
+            f"The uploaded document must be a JSON/YAML object at the top level, got {type(data).__name__}."
         )
     if _exceeds_depth(data, _MAX_PARSE_DEPTH):
-        raise AgentSchemaError(
-            f"The uploaded document nests deeper than {_MAX_PARSE_DEPTH} levels."
-        )
+        raise AgentSchemaError(f"The uploaded document nests deeper than {_MAX_PARSE_DEPTH} levels.")
 
     syntax = "json" if text.lstrip().startswith(("{", "[")) else "yaml"
     warnings: list[str] = []
     if filename:
         suffix = Path(filename).suffix.lower()
         if suffix in (".yaml", ".yml") and syntax == "json":
-            warnings.append(
-                f"'{filename}' contains JSON rather than YAML; it was read as JSON."
-            )
+            warnings.append(f"'{filename}' contains JSON rather than YAML; it was read as JSON.")
         elif suffix == ".json" and syntax == "yaml":
-            warnings.append(
-                f"'{filename}' contains YAML rather than JSON; it was read as YAML."
-            )
+            warnings.append(f"'{filename}' contains YAML rather than JSON; it was read as YAML.")
     return ParsedDocument(data=data, syntax=syntax, warnings=warnings)
 
 
@@ -330,10 +312,7 @@ def normalize_document(data: dict[str, Any]) -> tuple[dict[str, Any], list[str]]
 
     if "kind" not in document:
         document["kind"] = AGENTSCHEMA_SUPPORTED_KIND
-        notes.append(
-            "The document declares no 'kind'; it was read as "
-            f"'{AGENTSCHEMA_SUPPORTED_KIND}'."
-        )
+        notes.append(f"The document declares no 'kind'; it was read as '{AGENTSCHEMA_SUPPORTED_KIND}'.")
 
     model = document.get("model")
     if isinstance(model, str):
@@ -345,18 +324,12 @@ def normalize_document(data: dict[str, Any]) -> tuple[dict[str, Any], list[str]]
         expanded: list[dict[str, Any]] = []
         for name, spec in tools.items():
             if not isinstance(spec, dict):
-                raise AgentSchemaError(
-                    f"tools/{name}: each tool must be an object, got "
-                    f"{type(spec).__name__}."
-                )
+                raise AgentSchemaError(f"tools/{name}: each tool must be an object, got {type(spec).__name__}.")
             entry = dict(spec)
             entry.setdefault("name", str(name))
             expanded.append(entry)
         document["tools"] = expanded
-        notes.append(
-            f"'tools' was given as a mapping; {len(expanded)} tool(s) were read "
-            "from its keys."
-        )
+        notes.append(f"'tools' was given as a mapping; {len(expanded)} tool(s) were read from its keys.")
 
     return document, notes
 

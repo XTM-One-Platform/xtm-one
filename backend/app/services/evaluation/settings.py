@@ -25,9 +25,8 @@ import copy
 import math
 from typing import Any, Self
 
-from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, model_validator
-
 from app.models.evaluation import Evaluation, EvaluationAgent
+from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, model_validator
 
 
 class SubScoreWeights(BaseModel):
@@ -143,9 +142,7 @@ EVALUATION_AGENT_NOT_SETTINGS: tuple[str, ...] = (
 # and ``scorer_selection`` (null runs every scorer, the judge included).
 NULL_KEEPS: frozenset[str] = frozenset({"family", "scorer_selection"})
 CLEARED_BY_NULL: frozenset[str] = frozenset(
-    field
-    for field in EVALUATION_SETTINGS
-    if Evaluation.__table__.c[field].nullable and field not in NULL_KEEPS
+    field for field in EVALUATION_SETTINGS if Evaluation.__table__.c[field].nullable and field not in NULL_KEEPS
 )
 
 

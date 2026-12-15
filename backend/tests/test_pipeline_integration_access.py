@@ -19,12 +19,12 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-
 from app.models.integration import Integration
 from app.services import agent_chat
 from app.services.integration_tools import BindingBasis
 from app.tools.base import CallableToolExecutor, ToolDefinition
-from tests.integration_credential_fakes import COLLEAGUE_ID, OWNER_ID, FakeSession, make_integration
+from tests.integration_credential_fakes import (COLLEAGUE_ID, OWNER_ID,
+                                                FakeSession, make_integration)
 
 _AGENT = SimpleNamespace(id=uuid.uuid4(), name="Pipeline agent", user_id=OWNER_ID)
 

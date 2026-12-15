@@ -26,17 +26,13 @@ from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
+from app.core.utils import build_content_disposition
+from app.services.file_responses import (INLINE_DOCUMENT_CONTENT_TYPES,
+                                         INLINE_FILE_CONTENT_TYPES, file_etag,
+                                         file_response_headers)
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from starlette.responses import Response
-
-from app.core.utils import build_content_disposition
-from app.services.file_responses import (
-    INLINE_DOCUMENT_CONTENT_TYPES,
-    INLINE_FILE_CONTENT_TYPES,
-    file_etag,
-    file_response_headers,
-)
 from tests import app_sources
 
 APP_ROOT = Path(__file__).resolve().parent.parent / "app"

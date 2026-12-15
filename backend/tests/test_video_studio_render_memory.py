@@ -29,10 +29,11 @@ import threading
 import uuid
 
 import pytest
-
 from app.services.builtin_tools.html_render import font_face_css
-from app.services.video_studio import compositor, encoder, resources, themes, timeline
-from app.services.video_studio.spec import QUALITY_PRESETS, parse_video_spec, validate_video_spec
+from app.services.video_studio import (compositor, encoder, resources, themes,
+                                       timeline)
+from app.services.video_studio.spec import (QUALITY_PRESETS, parse_video_spec,
+                                            validate_video_spec)
 
 pytestmark = pytest.mark.chromium
 

@@ -3,7 +3,6 @@
 """A code block split across channel messages is closed and reopened on every part (#3839)."""
 
 import pytest
-
 from app.channels.base import chunk_message
 
 LINES = [f"line{i}" for i in range(60)]

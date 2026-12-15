@@ -17,7 +17,6 @@ from dataclasses import dataclass, field
 import httpcore
 import httpx
 import pytest
-
 from app.core import pinned_transport
 from app.core.pinned_transport import PinnedTransport
 
@@ -166,9 +165,12 @@ async def test_the_check_receives_the_request_url_of_each_hop():
         seen.append(str(url))
         return None
 
-    async with _server() as server, httpx.AsyncClient(
-        transport=PinnedTransport(_check, refusal=REFUSAL, resolve=_answers("127.0.0.1")), trust_env=False
-    ) as client:
+    async with (
+        _server() as server,
+        httpx.AsyncClient(
+            transport=PinnedTransport(_check, refusal=REFUSAL, resolve=_answers("127.0.0.1")), trust_env=False
+        ) as client,
+    ):
         await client.get(f"http://a.example.test:{server.port}/x?q=1")
     assert seen == [f"http://a.example.test:{server.port}/x?q=1"]
 
@@ -267,9 +269,10 @@ async def test_every_raced_attempt_failing_outside_httpcore_is_a_connect_error(c
     backend = transport._pool._network_backend
     backend._inner = _FailingFirst(backend._inner, {"127.0.0.2", "127.0.0.3"}, RuntimeError("boom"))
     async with httpx.AsyncClient(transport=transport, trust_env=False) as client:
-        with caplog.at_level("DEBUG", logger="app.core.pinned_transport"), pytest.raises(
-            httpx.ConnectError, match="Connection attempt failed: RuntimeError"
-        ) as failed:
+        with (
+            caplog.at_level("DEBUG", logger="app.core.pinned_transport"),
+            pytest.raises(httpx.ConnectError, match="Connection attempt failed: RuntimeError") as failed,
+        ):
             await client.get("http://none.example.test:9/")
     # The caller's message names neither the address nor the original error;
     # the operator's DEBUG log names both, for each address tried.

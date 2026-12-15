@@ -21,13 +21,9 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import app.models  # noqa: F401 - registers every table on Base.metadata
 import httpx
 import pytest
-from fastapi import FastAPI
-from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
-
-import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.api import deps
 from app.api.v1 import fleets as fleets_api
 from app.api.v1 import workspaces as workspaces_api
@@ -37,19 +33,17 @@ from app.models.agent import Agent
 from app.models.fleet import FLEET_ROLE_MEMBER, Fleet, FleetMember
 from app.models.user import User
 from app.models.workspace import Workspace
-from app.services.fleets import (
-    FleetActionRefusedError,
-    ensure_workspace_can_host,
-    fleet_boundary_violations,
-    refused_cross_fleet_handovers,
-)
-from app.services.workspaces import (
-    WorkspaceActionRefusedError,
-    hosted_fleets_of,
-    lock_workspace_for_hosting,
-    remove_workspace,
-    set_workspace_archived,
-)
+from app.services.fleets import (FleetActionRefusedError,
+                                 ensure_workspace_can_host,
+                                 fleet_boundary_violations,
+                                 refused_cross_fleet_handovers)
+from app.services.workspaces import (WorkspaceActionRefusedError,
+                                     hosted_fleets_of,
+                                     lock_workspace_for_hosting,
+                                     remove_workspace, set_workspace_archived)
+from fastapi import FastAPI
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -60,9 +54,10 @@ WORKSPACES = "/api/v1/workspaces"
 
 @asynccontextmanager
 async def _database():
-    async with scratch_database(
-        "fleets", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True
-    ) as db, db.sessions() as session:
+    async with (
+        scratch_database("fleets", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True) as db,
+        db.sessions() as session,
+    ):
         yield session
 
 
@@ -163,8 +158,12 @@ async def test_a_workspace_names_the_fleets_it_hosts_to_who_can_see_them() -> No
         alice = await _user(session, "alice")
         bob = await _user(session, "bob")
         shared = Workspace(
-            id=uuid.uuid4(), user_id=alice.id, name="Shared", slug="shared",
-            shared_user_ids=[str(bob.id)], shared_user_permissions={str(bob.id): "read_only"},
+            id=uuid.uuid4(),
+            user_id=alice.id,
+            name="Shared",
+            slug="shared",
+            shared_user_ids=[str(bob.id)],
+            shared_user_permissions={str(bob.id): "read_only"},
         )
         session.add(shared)
         await session.commit()
@@ -185,9 +184,7 @@ async def test_a_workspace_names_the_fleets_it_hosts_to_who_can_see_them() -> No
             assert seen["hosted_fleets"] == []
             assert seen["hosted_fleet_count"] == 1
         # One query for many workspaces, the visibility clause applied in it.
-        hosted = await hosted_fleets_of(
-            session, [shared.id, uuid.uuid4()], user_visible_filter(Fleet, bob.id, [])
-        )
+        hosted = await hosted_fleets_of(session, [shared.id, uuid.uuid4()], user_visible_filter(Fleet, bob.id, []))
         assert list(hosted) == [shared.id]
         assert hosted[shared.id].total == 1 and hosted[shared.id].visible == ()
 
@@ -201,9 +198,7 @@ async def test_the_hosting_lock_rereads_a_workspace_archived_since_it_was_loaded
         session.add(workspace)
         await session.commit()
         # Archived behind the ORM's back, as a concurrent archive would.
-        await session.execute(
-            Workspace.__table__.update().where(Workspace.id == workspace.id).values(is_archived=True)
-        )
+        await session.execute(Workspace.__table__.update().where(Workspace.id == workspace.id).values(is_archived=True))
         assert workspace.is_archived is False  # the stale identity-map copy
         await lock_workspace_for_hosting(session, workspace)
         assert workspace.is_archived is True
@@ -298,7 +293,9 @@ async def test_hierarchy_orchestrator_exposure_and_card() -> None:
             assert loop.status_code == 400
             # A role label is a label on the membership row: set, trimmed, read back, cleared.
             assert dev_row["role_label"] == ""
-            labelled = await client.patch(f"{BASE}/{fid}/members/{dev_row['id']}", json={"role_label": "  Release manager "})
+            labelled = await client.patch(
+                f"{BASE}/{fid}/members/{dev_row['id']}", json={"role_label": "  Release manager "}
+            )
             assert labelled.status_code == 200, labelled.text
             assert labelled.json()["role_label"] == "Release manager"
             listed = (await client.get(f"{BASE}/{fid}/members")).json()
@@ -367,7 +364,9 @@ async def test_an_archived_fleet_keeps_its_members_until_it_is_restored() -> Non
             assert renamed.status_code == 200, renamed.text
             restored = await client.put(f"{BASE}/{fid}", json={"is_archived": False})
             assert restored.status_code == 200, restored.text
-            labelled = await client.patch(f"{BASE}/{fid}/members/{dev_row['id']}", json={"role_label": "Release manager"})
+            labelled = await client.patch(
+                f"{BASE}/{fid}/members/{dev_row['id']}", json={"role_label": "Release manager"}
+            )
             assert labelled.status_code == 200, labelled.text
             assert labelled.json()["role_label"] == "Release manager"
             # Deleting an archived fleet stays open as well.
@@ -404,7 +403,9 @@ async def test_member_defaults_are_inherited_and_a_bulk_call_is_all_or_nothing()
             assert {(m["context_inclusion"], m["collaboration_instruction"]) for m in connected} == {("summary", "Ask")}
 
             ids = [r["id"] for r in rows]
-            bulk = await client.post(f"{BASE}/{fid}/members/bulk", json={"member_ids": ids, "set": {"context_inclusion": "full"}})
+            bulk = await client.post(
+                f"{BASE}/{fid}/members/bulk", json={"member_ids": ids, "set": {"context_inclusion": "full"}}
+            )
             assert bulk.status_code == 200, bulk.text
             assert {(m["context_inclusion"], tuple(m["overridden"])) for m in bulk.json()} == {
                 ("full", ("context_inclusion",))
@@ -450,8 +451,14 @@ async def test_a_member_moves_to_another_fleet_in_one_transaction() -> None:
             target = await _fleet(client, "Target")
             lead_row = (await _member(client, source["id"], lead)).json()
             analyst_row = (
-                await _member(client, source["id"], analyst, parent_member_id=lead_row["id"], is_exposed=True,
-                              role_label="Release manager")
+                await _member(
+                    client,
+                    source["id"],
+                    analyst,
+                    parent_member_id=lead_row["id"],
+                    is_exposed=True,
+                    role_label="Release manager",
+                )
             ).json()
             await client.put(f"{BASE}/{source['id']}", json={"orchestrator_agent_id": str(lead.id)})
 
@@ -498,8 +505,14 @@ async def test_a_refused_move_leaves_the_member_where_it_was() -> None:
             connects = await _fleet(client, "Connects")
             lead_row = (await _member(client, source["id"], lead)).json()
             analyst_row = (
-                await _member(client, source["id"], analyst, parent_member_id=lead_row["id"], is_exposed=True,
-                              role_label="Release manager")
+                await _member(
+                    client,
+                    source["id"],
+                    analyst,
+                    parent_member_id=lead_row["id"],
+                    is_exposed=True,
+                    role_label="Release manager",
+                )
             ).json()
             await client.put(f"{BASE}/{source['id']}", json={"orchestrator_agent_id": str(lead.id)})
             assert (await client.put(f"{BASE}/{archived['id']}", json={"is_archived": True})).status_code == 200
@@ -527,7 +540,10 @@ async def test_a_refused_move_leaves_the_member_where_it_was() -> None:
             assert set(rows) == {lead.id, analyst.id}
             kept = rows[analyst.id]
             assert (kept.id, kept.parent_member_id, kept.is_exposed, kept.role_label) == (
-                uuid.UUID(analyst_row["id"]), uuid.UUID(lead_row["id"]), True, "Release manager"
+                uuid.UUID(analyst_row["id"]),
+                uuid.UUID(lead_row["id"]),
+                True,
+                "Release manager",
             )
             assert (await client.get(f"{BASE}/{source['id']}")).json()["orchestrator_agent_id"] == str(lead.id)
             assert await _rows(session, connects["id"]) == {}
@@ -632,8 +648,12 @@ async def test_the_agent_page_reads_its_home_fleet_and_the_fleets_that_connect_i
             await client.put(f"{BASE}/{office['id']}", json={"orchestrator_agent_id": str(ea.id)})
             design = await _fleet(client, "Design")
             linked = await _member(
-                client, design["id"], dev, role="connected",
-                collaboration_instruction="Ask for builds", context_inclusion="summary",
+                client,
+                design["id"],
+                dev,
+                role="connected",
+                collaboration_instruction="Ask for builds",
+                context_inclusion="summary",
             )
             assert linked.status_code == 201, linked.text
 

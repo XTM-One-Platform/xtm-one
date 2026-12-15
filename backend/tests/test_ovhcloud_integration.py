@@ -7,19 +7,17 @@ import json
 
 import httpx
 import pytest
-
 from app.integrations.providers import ovhcloud
 from app.integrations.providers.ovhcloud import _common
-from app.integrations.providers.ovhcloud._common import (
-    OvhClient,
-    build_ovhcloud_token,
-    compute_signature,
-    parse_ovhcloud_token,
-    redact,
-    render,
-    token_from_config,
-)
-from app.integrations.providers.ovhcloud.inventory import cloud_row, dedicated_row, filter_rows
+from app.integrations.providers.ovhcloud._common import (OvhClient,
+                                                         build_ovhcloud_token,
+                                                         compute_signature,
+                                                         parse_ovhcloud_token,
+                                                         redact, render,
+                                                         token_from_config)
+from app.integrations.providers.ovhcloud.inventory import (cloud_row,
+                                                           dedicated_row,
+                                                           filter_rows)
 from app.integrations.providers.ovhcloud.network import normalize_api_path
 from app.services.tool_classification import infer_tool_type
 from app.tools.base import CallableToolExecutor
@@ -368,7 +366,8 @@ def test_no_destructive_tool_exists():
 
 
 def test_provider_is_in_the_catalog_and_the_tool_registry():
-    from app.api.v1.integration_catalog import PROVIDER_CATALOG, build_dummy_token
+    from app.api.v1.integration_catalog import (PROVIDER_CATALOG,
+                                                build_dummy_token)
     from app.services.integration_tools import PROVIDER_TOOLS
 
     entry = PROVIDER_CATALOG["ovhcloud"]

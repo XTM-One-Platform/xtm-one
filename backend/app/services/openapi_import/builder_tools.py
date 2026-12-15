@@ -26,10 +26,9 @@ import base64
 import json
 from typing import TYPE_CHECKING, Any
 
-from pydantic import ValidationError
-
 from app.api.v1.schemas.integration_openapi import OpenAPIImportOptions
 from app.services.openapi_import.service import OPENAPI_PROVIDER
+from pydantic import ValidationError
 
 if TYPE_CHECKING:
     from app.tools.base import FileContext
@@ -92,16 +91,11 @@ MISSING_SPEC = (
     "An OpenAPI integration needs its spec: pass openapi with the spec's url, its "
     "content, or the file_id of a conversation file."
 )
-NOT_A_SPEC_PROVIDER = (
-    "the openapi argument replaces the spec of an OpenAPI integration, and this one is not"
-)
+NOT_A_SPEC_PROVIDER = "the openapi argument replaces the spec of an OpenAPI integration, and this one is not"
 
 
 def wrong_provider(provider: str) -> str:
-    return (
-        f"The openapi argument imports an API spec: it needs provider "
-        f"'{OPENAPI_PROVIDER}', not '{provider}'."
-    )
+    return f"The openapi argument imports an API spec: it needs provider '{OPENAPI_PROVIDER}', not '{provider}'."
 
 
 async def options_from_argument(
@@ -115,7 +109,8 @@ async def options_from_argument(
     schema. Returns ``(options, None)``, ``(None, None)`` when the argument is
     absent, or ``(None, error)``.
     """
-    from app.services.builtin_tools._shared import resolve_file_ref, unresolved_file_message
+    from app.services.builtin_tools._shared import (resolve_file_ref,
+                                                    unresolved_file_message)
 
     if raw is None or raw == "" or raw == {}:
         return None, None
@@ -146,15 +141,13 @@ async def options_from_argument(
                 block["content"] = data.decode("utf-8-sig")
             except UnicodeDecodeError:
                 return None, (
-                    f"Invalid openapi: '{ref.filename}' is not a UTF-8 JSON or YAML "
-                    "document, nor a ZIP archive of one."
+                    f"Invalid openapi: '{ref.filename}' is not a UTF-8 JSON or YAML document, nor a ZIP archive of one."
                 )
     try:
         return OpenAPIImportOptions.model_validate(block), None
     except ValidationError as exc:
         problems = "; ".join(
-            f"{'.'.join(str(p) for p in err['loc']) or 'openapi'}: {err['msg']}"
-            for err in exc.errors()[:5]
+            f"{'.'.join(str(p) for p in err['loc']) or 'openapi'}: {err['msg']}" for err in exc.errors()[:5]
         )
         return None, f"Invalid openapi: {problems}."
 
@@ -168,12 +161,10 @@ async def plan_for_create(
     and the base URL. Returns ``(plan, spec row, extra config)``; raises the
     route's ``HTTPException`` with the document's problem.
     """
-    from app.api.v1.integration_openapi import (
-        ensure_openapi_enabled,
-        limit_spec_fetches,
-        openapi_extra_config,
-        plan_openapi_import,
-    )
+    from app.api.v1.integration_openapi import (ensure_openapi_enabled,
+                                                limit_spec_fetches,
+                                                openapi_extra_config,
+                                                plan_openapi_import)
 
     await ensure_openapi_enabled(db)
     await limit_spec_fetches(None, caller)
@@ -185,9 +176,7 @@ def status_after_create(integration: Any, current: str | None) -> str | None:
     """The REST create's status rule: an API key is optional, token grants count."""
     from app.api.v1.integration_openapi import token_grant_status
     from app.services.openapi_import.security import (
-        AUTH_TYPE_CLIENT_CREDENTIALS,
-        AUTH_TYPE_OAUTH_PASSWORD,
-    )
+        AUTH_TYPE_CLIENT_CREDENTIALS, AUTH_TYPE_OAUTH_PASSWORD)
 
     if integration.auth_type == "api_key":
         return "connected"
@@ -205,15 +194,12 @@ async def replace_for_update(
     ``attach_spec``). Returns ``(spec row, None)`` or ``(None, refusal)``;
     nothing is committed.
     """
-    from fastapi import HTTPException
-
-    from app.api.v1.integration_openapi import (
-        attach_spec,
-        ensure_openapi_enabled,
-        limit_spec_fetches,
-        replace_spec,
-    )
+    from app.api.v1.integration_openapi import (attach_spec,
+                                                ensure_openapi_enabled,
+                                                limit_spec_fetches,
+                                                replace_spec)
     from app.services.openapi_import.service import get_spec
+    from fastapi import HTTPException
 
     if integration.provider != OPENAPI_PROVIDER:
         return None, NOT_A_SPEC_PROVIDER
@@ -236,7 +222,8 @@ def tools_line(row: Any) -> str:
     One line per tool with its access and ``METHOD /path``
     (``service.operation_table``), so the caller never rebuilds it from the spec.
     """
-    from app.services.openapi_import.service import imported_operations, operation_table
+    from app.services.openapi_import.service import (imported_operations,
+                                                     operation_table)
 
     operations = imported_operations(row.active_tools)
     reads = sum(1 for op in operations if op["access"] == "read")

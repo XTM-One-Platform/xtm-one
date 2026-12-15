@@ -99,10 +99,8 @@ def restamp_prompt_clock(text: str) -> str:
     answered unchanged.
     """
     from app.llm.system_prompt_split import SYSTEM_VOLATILE_TAIL_MARKER
-    from app.services.builtin_tools.prompting import (
-        TIME_QUOTING_RULE,
-        format_datetime_prompt,
-    )
+    from app.services.builtin_tools.prompting import (TIME_QUOTING_RULE,
+                                                      format_datetime_prompt)
 
     lines = text.split("\n")
     for index, line in enumerate(lines):

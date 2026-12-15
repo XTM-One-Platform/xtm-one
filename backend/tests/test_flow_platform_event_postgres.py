@@ -9,11 +9,10 @@ licence on the app's own engine). No worker walks the runs.
 import uuid
 
 import pytest
-from sqlalchemy import select
-
 from app.models.agent import Agent
 from app.models.flow_run import FlowRun
 from app.services import platform_events
+from sqlalchemy import select
 from tests.agentic_gate_stub import stub_agentic_gate
 from tests.test_flow_runner_postgres import _seed, _temp_database
 
@@ -28,14 +27,21 @@ def _agentic_ai_available(monkeypatch):
 def _graph():
     return {
         "nodes": [
-            {"id": "t1", "kind": "trigger.platform_event", "position": {"x": 0, "y": 0},
-             "config": {"events": ["video.render.finished"], "filter": {"status": "ready"}}},
-            {"id": "s1", "kind": "util.stop", "position": {"x": 0, "y": 0},
-             "config": {"result": "{{t1.payload.file_id}}"}},
+            {
+                "id": "t1",
+                "kind": "trigger.platform_event",
+                "position": {"x": 0, "y": 0},
+                "config": {"events": ["video.render.finished"], "filter": {"status": "ready"}},
+            },
+            {
+                "id": "s1",
+                "kind": "util.stop",
+                "position": {"x": 0, "y": 0},
+                "config": {"result": "{{t1.payload.file_id}}"},
+            },
         ],
         "edges": [
-            {"id": "e1", "source": "t1", "source_handle": "out", "target": "s1",
-             "target_handle": "in", "kind": "data"},
+            {"id": "e1", "source": "t1", "source_handle": "out", "target": "s1", "target_handle": "in", "kind": "data"},
         ],
         "viewport": {"x": 0, "y": 0, "zoom": 1},
     }

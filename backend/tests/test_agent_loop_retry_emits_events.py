@@ -8,13 +8,8 @@ from __future__ import annotations
 from unittest.mock import MagicMock
 
 import pytest
-
-from app.llm.base import (
-    BaseLLMProvider,
-    ChatMessage,
-    ChatResponse,
-    retry_llm_call,
-)
+from app.llm.base import (BaseLLMProvider, ChatMessage, ChatResponse,
+                          retry_llm_call)
 from app.tools import agent_loop as al
 
 
@@ -130,9 +125,7 @@ async def test_agent_loop_emits_retry_events_under_iteration_generation(
         "attempt:retry:2",
     ]
     assert all(c.kwargs["level"] == "WARNING" for c in retry_calls)
-    assert all(
-        c.kwargs["metadata"]["error_type"] == "_RetryableError" for c in retry_calls
-    )
+    assert all(c.kwargs["metadata"]["error_type"] == "_RetryableError" for c in retry_calls)
 
 
 @pytest.mark.asyncio

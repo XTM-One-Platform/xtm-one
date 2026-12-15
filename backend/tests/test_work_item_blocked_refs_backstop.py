@@ -14,7 +14,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import work_item_blocked_refs as refs_mod
 
 NOW = datetime(2026, 11, 18, 22, 0, tzinfo=UTC)

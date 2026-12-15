@@ -10,7 +10,6 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import ctem_decision_routing as routing
 
 OWNER = uuid.UUID("00000000-0000-4000-8000-000000000001")

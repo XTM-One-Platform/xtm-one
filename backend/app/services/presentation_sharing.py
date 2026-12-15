@@ -52,25 +52,18 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.chat_artifact_share import ChatArtifactShare
 from app.models.custom_dashboard import CustomDashboard
 from app.models.dashboard_widget_pack import DashboardWidgetPack
 from app.models.presentation import Presentation
 from app.models.user import User
 from app.models.video_studio import VideoProject
-from app.services.share_principals import (
-    GrantDelta,
-    Principal,
-    PrincipalIndex,
-    SharingChange,
-    count_principals,
-    load_principals,
-    plan_grants,
-    stored_grants,
-)
+from app.services.share_principals import (GrantDelta, Principal,
+                                           PrincipalIndex, SharingChange,
+                                           count_principals, load_principals,
+                                           plan_grants, stored_grants)
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 #: The tiers a deck grant gives: open, present, export, duplicate and comment
 #: (``read_only``), or also edit it, by hand or through one's own assistant.
@@ -117,12 +110,10 @@ async def apply_sharing(
     used: the write records ``shared`` on its chat ROI record (#10544, S2c;
     ``roi_chat_records.record_sharing``), in a savepoint that never fails it.
     """
-    from app.api.v1.helpers import (
-        apply_group_share_fields,
-        apply_user_share_fields,
-        handle_company_managed_toggle,
-        wants_access_restriction,
-    )
+    from app.api.v1.helpers import (apply_group_share_fields,
+                                    apply_user_share_fields,
+                                    handle_company_managed_toggle,
+                                    wants_access_restriction)
     from app.services.roi_chat_records import record_sharing
     from app.services.share_principals import grant_snapshot, grants_audit
 

@@ -11,7 +11,6 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
-
 from app.services.inventory import outbound
 from app.services.inventory import outbound_opencrq as crq
 from app.services.inventory import sync as osync

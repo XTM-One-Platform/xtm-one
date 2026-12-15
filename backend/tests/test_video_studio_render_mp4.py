@@ -19,7 +19,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.models.file_attachment import FileAttachment
 from app.models.video_studio import JOB_FAILED, JOB_READY, VideoRender
 from app.services.builtin_tools import video_studio as tool
@@ -75,26 +74,41 @@ def _answer(monkeypatch, row: VideoRender) -> str:
     monkeypatch.setattr(tool, "_wait_budget", lambda _default: 0.0)
     monkeypatch.setattr(projects, "load_visible_project", visible)
     _defs, executor = tool.build_video_studio_tools(user_id=str(READER))
-    result = asyncio.run(executor.execute_tool(ToolCall(id="j", name="get_video_jobs", arguments={"render_ids": [str(row.id)]})))
+    result = asyncio.run(
+        executor.execute_tool(ToolCall(id="j", name="get_video_jobs", arguments={"render_ids": [str(row.id)]}))
+    )
     return result.content
 
 
 def test_a_ready_render_names_its_mp4_and_how_to_look_at_any_moment(monkeypatch):
     said = _answer(monkeypatch, _render())
-    assert f"Its MP4 is file `{MP4}`: save_video_frame(file_id='{MP4}', at_seconds=t) saves its frame at any moment t" in said
+    assert (
+        f"Its MP4 is file `{MP4}`: save_video_frame(file_id='{MP4}', at_seconds=t) saves its frame at any moment t"
+        in said
+    )
     assert "up to 185.0 s as a picture to look at." in said and "The poster frame is attached." in said
 
 
 def test_get_videos_list_names_each_renders_mp4():
     ready = _render()
     line = tool.render_list_line(ready, SimpleNamespace(status=jobs.STATE_READY), current=ready.id)
-    assert line == f"- render `{ready.id}`: ready ultra rev 12, 185.0 s 3840x2160, MP4 file `{MP4}` - current (what the video plays)"
+    assert (
+        line
+        == f"- render `{ready.id}`: ready ultra rev 12, 185.0 s 3840x2160, MP4 file `{MP4}` - current (what the video plays)"
+    )
     # A failed render keeps its MP4 to look at; a scene preview is said to be one.
     failed = _render(JOB_FAILED, scene_id="s05", quality="draft")
-    said = tool.render_list_line(failed, SimpleNamespace(status=jobs.STATE_FAILED, reason="its narration failed"), current=None)
-    assert said == f"- render `{failed.id}`: failed draft rev 12: its narration failed, MP4 file `{MP4}` (scene `s05` preview)"
+    said = tool.render_list_line(
+        failed, SimpleNamespace(status=jobs.STATE_FAILED, reason="its narration failed"), current=None
+    )
+    assert (
+        said
+        == f"- render `{failed.id}`: failed draft rev 12: its narration failed, MP4 file `{MP4}` (scene `s05` preview)"
+    )
     unmade = _render(JOB_FAILED, file_id=None)
-    assert "MP4" not in tool.render_list_line(unmade, SimpleNamespace(status=jobs.STATE_FAILED, reason="no voice"), current=None)
+    assert "MP4" not in tool.render_list_line(
+        unmade, SimpleNamespace(status=jobs.STATE_FAILED, reason="no voice"), current=None
+    )
 
 
 class _Db:

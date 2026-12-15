@@ -16,8 +16,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
-from app.services.fleet_doc_generation import FleetDocDraftError, build_messages, extract_sections
+from app.services.fleet_doc_generation import (FleetDocDraftError,
+                                               build_messages,
+                                               extract_sections)
 from app.services.fleet_docs import DOC_SECTIONS
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -83,7 +84,8 @@ def test_a_regenerate_answers_the_asked_section_alone_with_a_new_text():
 
 
 def test_a_whole_draft_with_structured_parts_answers_parts_the_generator_keeps():
-    from app.services.fleet_doc_generation import STRUCTURED_GUIDE, build_structured
+    from app.services.fleet_doc_generation import (STRUCTURED_GUIDE,
+                                                   build_structured)
 
     request = _request(list(DOC_SECTIONS))
     request["messages"][-1]["content"] += f"\n\n{STRUCTURED_GUIDE}"
@@ -104,7 +106,8 @@ _MEMBERS = [
 
 def test_the_structured_steps_follow_the_guide_with_markdown_bodies_from_the_members():
     """#10327: more than five steps (the About fold), each a markdown body of 25 to 40 words."""
-    from app.services.fleet_doc_generation import STRUCTURED_GUIDE, build_structured
+    from app.services.fleet_doc_generation import (STRUCTURED_GUIDE,
+                                                   build_structured)
 
     request = _request(list(DOC_SECTIONS), members=_MEMBERS)
     request["messages"][-1]["content"] += f"\n\n{STRUCTURED_GUIDE}"

@@ -23,10 +23,10 @@ import itertools
 import os
 
 import pytest
-
 from app.models.video_studio import JOB_READY, JOB_RUNNING
 from app.services.video_studio import compositor_page, quality, timeline
-from app.services.video_studio.spec import parse_video_spec, validate_video_spec
+from app.services.video_studio.spec import (parse_video_spec,
+                                            validate_video_spec)
 
 CLIP_ID = "00000000-0000-0000-0000-0000000000c1"
 TAKE_ID = "00000000-0000-0000-0000-0000000000a1"

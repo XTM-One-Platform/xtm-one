@@ -15,27 +15,15 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
-from app.integrations.providers.github.pr_events import parse_github_pull_request_event
+from app.integrations.providers.github.pr_events import \
+    parse_github_pull_request_event
 from app.integrations.pull_request_events import PullRequestEvent
 from app.services.work_item_blocked_refs import (
-    RELEASE_GRACE_SECONDS,
-    WHY_FIELDS_MESSAGE,
-    BlockedRefError,
-    all_satisfied,
-    apply_reference_event,
-    blocked_why,
-    bound_pull_request_wait,
-    due_deferral,
-    normalize_blocked_on_refs,
-    record_closing_on_payload,
-    refuse_blocked_without_why,
-    refuse_needs_human_without_ask,
-    release_not_before,
-    release_note,
-    still_waiting_note,
-    unmet_note,
-)
+    RELEASE_GRACE_SECONDS, WHY_FIELDS_MESSAGE, BlockedRefError, all_satisfied,
+    apply_reference_event, blocked_why, bound_pull_request_wait, due_deferral,
+    normalize_blocked_on_refs, record_closing_on_payload,
+    refuse_blocked_without_why, refuse_needs_human_without_ask,
+    release_not_before, release_note, still_waiting_note, unmet_note)
 
 NOW = datetime(2026, 11, 3, 23, 30, tzinfo=UTC)
 REPO = "xtm-one-platform/xtm-one"

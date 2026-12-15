@@ -6,10 +6,9 @@ import asyncio
 import uuid
 
 import httpx
-from prometheus_client import REGISTRY
-
 from app.api.v1 import metrics
 from app.services import relay_transport, relays
+from prometheus_client import REGISTRY
 
 GROUP = uuid.uuid4()
 

@@ -28,12 +28,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from .failures import (
-    LABEL_INVALID,
-    LIMIT_EXCEEDED,
-    TYPE_MISMATCH,
-    ExtractionFailure,
-)
+from .failures import (LABEL_INVALID, LIMIT_EXCEEDED, TYPE_MISMATCH,
+                       ExtractionFailure)
 from .limits import ExtractionLimits
 from .spec import ARRAY, LABEL_SET, OBJECT
 
@@ -51,9 +47,7 @@ def _label_problem(value: Any) -> str | None:
     return None
 
 
-def normalise_label_set(
-    value: Any, limits: ExtractionLimits
-) -> tuple[list[str] | None, ExtractionFailure | None]:
+def normalise_label_set(value: Any, limits: ExtractionLimits) -> tuple[list[str] | None, ExtractionFailure | None]:
     """Validate, deduplicate and code-point sort a label set.
 
     Lives here so one definition of "a label set" serves both the ``dedupe_sort``
@@ -62,9 +56,7 @@ def normalise_label_set(
     if not isinstance(value, list):
         return None, ExtractionFailure(
             reason=LABEL_INVALID,
-            message=(
-                f"a label set must be produced from a list, met {type(value).__name__}"
-            ),
+            message=(f"a label set must be produced from a list, met {type(value).__name__}"),
             expected_kind=ARRAY,
             actual_kind=type(value).__name__,
         )
@@ -78,26 +70,18 @@ def normalise_label_set(
         if len(element) > limits.max_value_chars:
             return None, ExtractionFailure(
                 reason=LIMIT_EXCEEDED,
-                message=(
-                    "a label exceeds the maximum length of "
-                    f"{limits.max_value_chars} characters"
-                ),
+                message=(f"a label exceeds the maximum length of {limits.max_value_chars} characters"),
             )
     labels = sorted(set(value))
     if len(labels) > limits.max_values:
         return None, ExtractionFailure(
             reason=LIMIT_EXCEEDED,
-            message=(
-                f"the extracted label set holds {len(labels)} labels, at most "
-                f"{limits.max_values} are allowed"
-            ),
+            message=(f"the extracted label set holds {len(labels)} labels, at most {limits.max_values} are allowed"),
         )
     return labels, None
 
 
-def canonicalise(
-    value: Any, output_kind: str, limits: ExtractionLimits
-) -> tuple[str | None, ExtractionFailure | None]:
+def canonicalise(value: Any, output_kind: str, limits: ExtractionLimits) -> tuple[str | None, ExtractionFailure | None]:
     """Serialise ``value`` canonically, or explain why it cannot be."""
     if output_kind == LABEL_SET:
         labels, failure = normalise_label_set(value, limits)
@@ -110,10 +94,7 @@ def canonicalise(
     if output_kind not in (OBJECT, ARRAY):
         return None, ExtractionFailure(
             reason=TYPE_MISMATCH,
-            message=(
-                f"output_kind {output_kind!r} is not a kind this version can "
-                "serialise"
-            ),
+            message=(f"output_kind {output_kind!r} is not a kind this version can serialise"),
             expected_kind=OBJECT,
             actual_kind=_kind_of(value),
             configuration=True,

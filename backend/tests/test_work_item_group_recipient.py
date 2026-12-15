@@ -19,11 +19,11 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.models.decision_hooks import work_item_opening
 from app.services.decision_inbox import _reaches
 from app.services.work_item import _not_waiting_message
-from app.services.work_item_recipient import RecipientError, group_refs, recipient_line
+from app.services.work_item_recipient import (RecipientError, group_refs,
+                                              recipient_line)
 
 G1 = "11111111-1111-4111-8111-111111111111"
 G2 = "22222222-2222-4222-8222-222222222222"

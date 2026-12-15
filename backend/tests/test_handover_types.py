@@ -14,20 +14,15 @@ import pathlib
 import re
 
 import pytest
-
 from app.services import agent_chat, assignment_engine, general_chat
 from app.services.builtin_tools import agent_builder
-from app.services.handover_types import (
-    handover_types_after_removal,
-    is_legacy_handover_map,
-    runs_every_handover_type,
-    with_added_handover_targets,
-)
+from app.services.handover_types import (handover_types_after_removal,
+                                         is_legacy_handover_map,
+                                         runs_every_handover_type,
+                                         with_added_handover_targets)
 
 FRONTEND_ROOT = pathlib.Path(__file__).resolve().parents[2] / "frontend"
-CASES = json.loads(
-    (FRONTEND_ROOT / "tests_e2e" / "fixtures" / "handover-type-cases.json").read_text(encoding="utf-8")
-)
+CASES = json.loads((FRONTEND_ROOT / "tests_e2e" / "fixtures" / "handover-type-cases.json").read_text(encoding="utf-8"))
 
 
 def _runs(type_map: dict[str, str], agent_id: str) -> str:

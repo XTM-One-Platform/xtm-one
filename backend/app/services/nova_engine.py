@@ -67,13 +67,12 @@ from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import select
-
 import app.core.config as _config
 from app.models.nova_rule import NOVA_ACTION_BLOCK, NOVA_ACTION_LOG, NovaRule
 from app.services import nova_guard, nova_matching
 from app.services.nova_guard import NovaMatch
 from app.services.nova_matching import pattern_text as _pattern_text
+from sqlalchemy import select
 
 logger = logging.getLogger(__name__)
 
@@ -331,15 +330,7 @@ async def load_rule_rows(db, extra_rule_ids: list[str] | None = None) -> list[No
             ids.add(uid)
     if ids:
         rows.extend(
-            (
-                await db.execute(
-                    select(NovaRule).where(
-                        NovaRule.id.in_(ids), NovaRule.enabled.is_(True)
-                    )
-                )
-            )
-            .scalars()
-            .all()
+            (await db.execute(select(NovaRule).where(NovaRule.id.in_(ids), NovaRule.enabled.is_(True)))).scalars().all()
         )
     return rows
 
@@ -360,9 +351,7 @@ async def evaluate_prompt(
     `nova-hunting` is installed; otherwise the built-in keyword tier.
     """
     if not NOVA_HUNTING_AVAILABLE:
-        return await nova_guard.evaluate_prompt(
-            db, prompt, extra_rule_ids=extra_rule_ids
-        )
+        return await nova_guard.evaluate_prompt(db, prompt, extra_rule_ids=extra_rule_ids)
     try:
         rows = await load_rule_rows(db, extra_rule_ids)
         if not rows:
@@ -374,9 +363,7 @@ async def evaluate_prompt(
             "Nova engine evaluation failed; falling back to keyword tier",
             exc_info=True,
         )
-        return await nova_guard.evaluate_prompt(
-            db, prompt, extra_rule_ids=extra_rule_ids
-        )
+        return await nova_guard.evaluate_prompt(db, prompt, extra_rule_ids=extra_rule_ids)
 
 
 async def _evaluate_with_nova(
@@ -594,9 +581,7 @@ async def _precompute_semantics(
         vec, _ = await embed_text_with_model(db, text, _provider_model=provider_model)
         return vec
 
-    embedded = await _run_bounded(
-        [functools.partial(_embed, text) for text in misses], _evaluation_concurrency()
-    )
+    embedded = await _run_bounded([functools.partial(_embed, text) for text in misses], _evaluation_concurrency())
     for text, vec in zip(misses, embedded, strict=True):
         if vec:
             vectors[text] = vec
@@ -768,9 +753,7 @@ async def _precompute_llm(
         answer = (getattr(response, "content", "") or "").strip().lower()
         return answer.startswith("yes")
 
-    judged = await _run_bounded(
-        [functools.partial(_judge, key) for key in asked], _evaluation_concurrency()
-    )
+    judged = await _run_bounded([functools.partial(_judge, key) for key in asked], _evaluation_concurrency())
     return {key: verdict for key, verdict in zip(asked, judged, strict=True) if verdict is not None}
 
 
@@ -812,9 +795,7 @@ def _conditions_to_ask(
     return ordered[:ceiling]
 
 
-def _report_skipped_conditions(
-    ordered: list[tuple[str, float | None]], ceiling: int, skipped: int
-) -> None:
+def _report_skipped_conditions(ordered: list[tuple[str, float | None]], ceiling: int, skipped: int) -> None:
     """Warn once per rule set (its conditions and the ceiling) about what goes unasked."""
     conditions = sorted(f"{template}\x00{temperature}" for template, temperature in ordered)
     digest = hashlib.sha256("\n".join([str(ceiling), *conditions]).encode()).hexdigest()

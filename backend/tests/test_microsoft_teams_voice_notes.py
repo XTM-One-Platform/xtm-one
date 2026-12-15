@@ -15,10 +15,10 @@ from types import SimpleNamespace
 from urllib.parse import quote
 
 import pytest
-
 from app.integrations.providers.microsoft import _voice_notes
 from app.integrations.providers.microsoft._common import _BASE_URL
-from app.integrations.providers.microsoft._teams import _chat_message_block, _format_chat_listing
+from app.integrations.providers.microsoft._teams import (_chat_message_block,
+                                                         _format_chat_listing)
 from app.llm import provider_access, transcription
 from app.llm.transcription import Transcript, TranscriptionUnavailableError
 

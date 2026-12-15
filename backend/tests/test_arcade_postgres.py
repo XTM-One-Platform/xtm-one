@@ -16,12 +16,11 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import func, select, text
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 from app.models.arcade import ArcadeProfile, ArcadeScore
 from app.models.user import User
 from app.services import arcade
+from sqlalchemy import func, select, text
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import scratch_database
 
 pytestmark = pytest.mark.integration
@@ -161,11 +160,23 @@ async def test_a_recorded_run_lands_ranked_and_merges_achievements():
         alice = people["alice"]
         session_payload = {"user_id": str(alice.id), "started_at": arcade._now() - 120, "mode": "free"}
         stats = arcade.RunStats(
-            score=12_000, wave=4, kills=150, shots=300, hits=200, ui_destroyed=3,
-            bosses=0, max_combo=20, ufo_kills=1, duration_ms=110_000,
+            score=12_000,
+            wave=4,
+            kills=150,
+            shots=300,
+            hits=200,
+            ui_destroyed=3,
+            bosses=0,
+            max_combo=20,
+            ufo_kills=1,
+            duration_ms=110_000,
         )
         first = await arcade.record_run(
-            session, alice, session=session_payload, stats=stats, cheat=False,
+            session,
+            alice,
+            session=session_payload,
+            stats=stats,
+            cheat=False,
             claimed_achievements=["first_blood", "lucky_23", "wave_10"],
         )
         await session.commit()
@@ -173,7 +184,11 @@ async def test_a_recorded_run_lands_ranked_and_merges_achievements():
         assert first["new_achievements"] == ["first_blood", "lucky_23"]
 
         second = await arcade.record_run(
-            session, alice, session=session_payload, stats=stats, cheat=False,
+            session,
+            alice,
+            session=session_payload,
+            stats=stats,
+            cheat=False,
             claimed_achievements=["first_blood", "night_owl"],
         )
         await session.commit()
@@ -192,12 +207,24 @@ async def test_a_run_over_the_ceiling_of_its_waves_writes_nothing():
         alice = people["alice"]
         session_payload = {"user_id": str(alice.id), "started_at": arcade._now() - 3600, "mode": "free"}
         stats = arcade.RunStats(
-            score=5_000_000, wave=1, kills=55, shots=300, hits=200, ui_destroyed=0,
-            bosses=0, max_combo=20, ufo_kills=0, duration_ms=3_600_000,
+            score=5_000_000,
+            wave=1,
+            kills=55,
+            shots=300,
+            hits=200,
+            ui_destroyed=0,
+            bosses=0,
+            max_combo=20,
+            ufo_kills=0,
+            duration_ms=3_600_000,
         )
         with pytest.raises(arcade.ArcadeError) as caught:
             await arcade.record_run(
-                session, alice, session=session_payload, stats=stats, cheat=False,
+                session,
+                alice,
+                session=session_payload,
+                stats=stats,
+                cheat=False,
                 claimed_achievements=["first_blood"],
             )
         assert caught.value.message == "This score is more than the game can yield by wave 1."

@@ -35,9 +35,8 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.services import exposure_finding_inventory as _assets
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -120,7 +119,8 @@ def weakness_of(finding: Mapping[str, Any]) -> str:
     #5173: a GitHub advisory with no CVE (a Dependabot alert keyed on its package) names its GHSA id first,
     read from its key or its title, so OpenCRQ books the advisory rather than a manifest path.
     """
-    from app.services.exposure_findings import SOURCE_ID_PREFIX, ghsa_id, main_value
+    from app.services.exposure_findings import (SOURCE_ID_PREFIX, ghsa_id,
+                                                main_value)
 
     key = str(finding.get("finding_key") or "").strip()
     if key.startswith(SOURCE_ID_PREFIX) or key.lower() == str(finding.get("asset_key") or "").strip().lower():

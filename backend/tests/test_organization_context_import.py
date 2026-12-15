@@ -12,7 +12,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services.inventory import platform_import as imp
 from app.services.organization import profile as oc
 

@@ -13,9 +13,9 @@ from typing import Any
 
 import httpx
 import pytest
-
 from app.integrations.providers import brave_search
-from app.tools.base import CallableToolExecutor, ToolCall, ToolNameResolver, ToolResult, declared_aliases
+from app.tools.base import (CallableToolExecutor, ToolCall, ToolNameResolver,
+                            ToolResult, declared_aliases)
 
 KEY = "BSA-test-key"
 QUERY = "open source threat intelligence platform"

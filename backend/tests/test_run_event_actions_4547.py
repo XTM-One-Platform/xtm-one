@@ -35,7 +35,6 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
-
 from app.llm.base import ChatMessage
 from app.services import assignment_run_resume as resume
 from app.services import background_checkpoint
@@ -166,9 +165,7 @@ class _Redis:
     async def get(self, key: str) -> str | None:
         return self.store.get(key)
 
-    async def eval(
-        self, script: Any, numkeys: int, key: str, payload: str, epoch: int, attempt: int, ttl: Any
-    ) -> int:
+    async def eval(self, script: Any, numkeys: int, key: str, payload: str, epoch: int, attempt: int, ttl: Any) -> int:
         doc = json.loads(self.store[key]) if key in self.store else {}
         stored = doc.get("place") if isinstance(doc, dict) else None
         if isinstance(stored, list):
@@ -234,7 +231,8 @@ async def _dead_letter_then_event(
     monkeypatch: pytest.MonkeyPatch, run: Any, session: Any, execution: Any
 ) -> dict[str, Any]:
     from app.services import assignment_engine as ae
-    from app.services.orchestration_adapters.assignment import AssignmentAdapter
+    from app.services.orchestration_adapters.assignment import \
+        AssignmentAdapter
 
     monkeypatch.setattr("app.services.assignment_run_wake.schedule", lambda run_id: None)
     monkeypatch.setattr("app.services.integration_tools.cancel_run_partner_tasks", AsyncMock())

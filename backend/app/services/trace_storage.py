@@ -23,32 +23,25 @@ from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import exists, select, text
-from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.utils import format_exception_message
 from app.models.llm_trace import LLM_TRACE_SOURCES, LLMDailyStats, LLMTrace
 from app.models.platform_settings import PlatformSettings
 from app.services.tracing.feedback_scores import (
-    FEEDBACK_PER_TRACE_SQL_POSTGRES_ONE_DAY,
-    FEEDBACK_SCORE_NAME,
-    lock_rater_score,
-    rater_score_payload,
-)
-from app.services.tracing.latency_histogram import (
-    bucket_expression_sql,
-    encode_histogram,
-)
+    FEEDBACK_PER_TRACE_SQL_POSTGRES_ONE_DAY, FEEDBACK_SCORE_NAME,
+    lock_rater_score, rater_score_payload)
+from app.services.tracing.latency_histogram import (bucket_expression_sql,
+                                                    encode_histogram)
 from app.services.tracing.local_sink import write_score_row
 from app.services.tracing.media_offload import MEDIA_KEY
-from app.services.tracing.payload_offload import (
-    ENVELOPE_KEY,
-    ENVELOPE_VERSION,
-    delete_object_names,
-    delete_trace_objects,
-)
-from app.services.tracing.trace_archive import ArchiveConfig, ArchivedTrace, archive_batch
+from app.services.tracing.payload_offload import (ENVELOPE_KEY,
+                                                  ENVELOPE_VERSION,
+                                                  delete_object_names,
+                                                  delete_trace_objects)
+from app.services.tracing.trace_archive import (ArchiveConfig, ArchivedTrace,
+                                                archive_batch)
+from sqlalchemy import exists, select, text
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -326,7 +319,9 @@ async def _archive_rows(db: AsyncSession, trace_ids: list) -> list[ArchivedTrace
     async def _rows(sql: str) -> list[dict[str, Any]]:
         return [dict(row) for row in (await db.execute(text(sql), {"ids": trace_ids})).mappings().all()]
 
-    traces = {str(row["id"]): ArchivedTrace(trace=row) for row in await _rows("SELECT * FROM llm_traces WHERE id = ANY(:ids)")}
+    traces = {
+        str(row["id"]): ArchivedTrace(trace=row) for row in await _rows("SELECT * FROM llm_traces WHERE id = ANY(:ids)")
+    }
     for row in await _rows("SELECT * FROM llm_spans WHERE trace_id = ANY(:ids) ORDER BY position, started_at"):
         traces[str(row["trace_id"])].spans.append(row)
     for row in await _rows("SELECT * FROM llm_scores WHERE trace_id = ANY(:ids) ORDER BY created_at"):
@@ -344,9 +339,7 @@ async def _archive_batch_ids(db: AsyncSession, trace_ids: list, archive: Archive
         await archive_batch(rows, archive)
 
 
-async def purge_expired_traces(
-    db: AsyncSession, retention_days: int, archive: ArchiveConfig | None = None
-) -> int:
+async def purge_expired_traces(db: AsyncSession, retention_days: int, archive: ArchiveConfig | None = None) -> int:
     """Delete expired traces in batches and return the number of deleted rows.
 
     Never deletes a day whose aggregate is missing: the rollup is the only thing
@@ -406,12 +399,8 @@ async def purge_expired_traces(
             # the objects belong to that purge, and sweeping them here would
             # strip the payloads out from under the rows still serving them.
             owns_objects = _postgres_owns_offloaded_objects()
-            object_names = (
-                await _offloaded_object_names(db, batch_ids) if owns_objects else []
-            )
-            sweep_ids = (
-                await _traces_needing_object_sweep(db, batch_ids) if owns_objects else []
-            )
+            object_names = await _offloaded_object_names(db, batch_ids) if owns_objects else []
+            sweep_ids = await _traces_needing_object_sweep(db, batch_ids) if owns_objects else []
             if archive is not None and owns_objects:
                 # Before the DELETE, and raising: a batch whose archive failed
                 # keeps its rows and objects for the next cycle (FR-013). Under
@@ -434,8 +423,7 @@ async def purge_expired_traces(
             if object_names:
                 purged_objects = await delete_object_names(object_names)
                 logger.info(
-                    "Trace retention purge deleted %d/%d offloaded payload and "
-                    "media object(s)",
+                    "Trace retention purge deleted %d/%d offloaded payload and media object(s)",
                     purged_objects,
                     len(object_names),
                 )
@@ -444,8 +432,7 @@ async def purge_expired_traces(
                 # objects referenced only from inside that stored payload.
                 swept = await delete_trace_objects(sweep_ids)
                 logger.info(
-                    "Trace retention purge swept %d remaining object(s) for %d "
-                    "trace(s) with offloaded payloads",
+                    "Trace retention purge swept %d remaining object(s) for %d trace(s) with offloaded payloads",
                     swept,
                     len(sweep_ids),
                 )
@@ -494,9 +481,7 @@ async def sync_clickhouse_trace_retention(
     configured. Returns the tables whose TTL was (re)declared.
     """
     from app.services.tracing.clickhouse_client import (
-        HTTPClickHouseClient,
-        has_clickhouse_runtime_config,
-    )
+        HTTPClickHouseClient, has_clickhouse_runtime_config)
     from app.services.tracing.store import get_trace_store_provider
 
     if get_trace_store_provider() != "clickhouse":
@@ -597,9 +582,7 @@ def _ch_object_sweep_trace_ids_sql(before: str) -> str:
     # interpolated piece is a module constant or a datetime literal this module
     # built. Nothing comes from a request or a row.
     marker_test = " OR ".join(
-        f"position({column}, '{marker}') > 0"
-        for column in _CH_OFFLOAD_COLUMNS
-        for marker in (MEDIA_KEY, ENVELOPE_KEY)
+        f"position({column}, '{marker}') > 0" for column in _CH_OFFLOAD_COLUMNS for marker in (MEDIA_KEY, ENVELOPE_KEY)
     )
     selects = [
         f"SELECT DISTINCT toString({_CH_TRACE_ID_COLUMNS[table]}) AS trace_id "  # noqa: S608
@@ -677,9 +660,7 @@ async def purge_expired_clickhouse_traces(
     the number of payload objects deleted.
     """
     from app.services.tracing.clickhouse_client import (
-        HTTPClickHouseClient,
-        has_clickhouse_runtime_config,
-    )
+        HTTPClickHouseClient, has_clickhouse_runtime_config)
     from app.services.tracing.store import get_trace_store_provider
 
     if get_trace_store_provider() != "clickhouse":
@@ -739,15 +720,13 @@ async def purge_expired_clickhouse_traces(
             swept = await delete_trace_objects(sweep_trace_ids)
             purged_objects += swept
             logger.info(
-                "ClickHouse retention purge swept %d media/remaining object(s) for "
-                "%d trace(s)",
+                "ClickHouse retention purge swept %d media/remaining object(s) for %d trace(s)",
                 swept,
                 len(sweep_trace_ids),
             )
 
         logger.info(
-            "ClickHouse retention purge deleted trace rows started before %s "
-            "(retention %d day(s), cutoff %s)",
+            "ClickHouse retention purge deleted trace rows started before %s (retention %d day(s), cutoff %s)",
             window_end.isoformat(),
             retention_days,
             cutoff.isoformat(),
@@ -826,9 +805,10 @@ async def _duration_histograms_for_day(
     """
     bucket_expr = bucket_expression_sql("t.duration_ms")
     rows = (
-        await db.execute(
-            text(
-                f"""
+        (
+            await db.execute(
+                text(
+                    f"""
                 SELECT
                     t.agent_id,
                     t.user_id,
@@ -846,10 +826,13 @@ async def _duration_histograms_for_day(
                   AND t.duration_ms IS NOT NULL
                 GROUP BY {_GRAIN_SQL}, {bucket_expr}
                 """  # noqa: S608 - bucket_expr and the grain are module constants, not input
-            ),
-            day_window,
+                ),
+                day_window,
+            )
         )
-    ).mappings().all()
+        .mappings()
+        .all()
+    )
 
     counts: dict[_HistogramKey, dict[int, int]] = {}
     for row in rows:
@@ -878,9 +861,10 @@ async def _day_rollup_rows(db: AsyncSession, target: date) -> list[dict[str, Any
     day_window = _day_window(target)
 
     rows = (
-        await db.execute(
-            text(
-                f"""
+        (
+            await db.execute(
+                text(
+                    f"""
                 SELECT
                     t.agent_id,
                     t.user_id,
@@ -911,10 +895,13 @@ async def _day_rollup_rows(db: AsyncSession, target: date) -> list[dict[str, Any
                   AND t.source = ANY(:sources)
                 GROUP BY {_GRAIN_SQL}
                 """  # noqa: S608 - the feedback rule and the grain are module constants, not input
-            ),
-            day_window,
+                ),
+                day_window,
+            )
         )
-    ).mappings().all()
+        .mappings()
+        .all()
+    )
     if not rows:
         return []
 
@@ -953,9 +940,7 @@ async def _insert_rollup_rows(db: AsyncSession, payload: list[dict[str, Any]]) -
     # crash before last_aggregation_at committed) re-runs cleanly instead
     # of failing the whole batch on the unique constraint.
     await db.execute(
-        pg_insert(LLMDailyStats).on_conflict_do_nothing(
-            constraint="uq_llm_daily_stats_date_agent_model_source_user"
-        ),
+        pg_insert(LLMDailyStats).on_conflict_do_nothing(constraint="uq_llm_daily_stats_date_agent_model_source_user"),
         payload,
     )
 
@@ -1138,9 +1123,7 @@ async def rebuild_daily_stats(
             if kept is not None:
                 await db.execute(text(_CLEAR_STALE_DAY_SQL), record)
                 await db.commit()
-                logger.warning(
-                    "Kept the stale daily-stats rollup of %s: %s", target.isoformat(), kept
-                )
+                logger.warning("Kept the stale daily-stats rollup of %s: %s", target.isoformat(), kept)
                 return 0
             await db.execute(text("DELETE FROM llm_daily_stats WHERE date = :day"), day)
         if payload:
@@ -1173,15 +1156,12 @@ _STALE_DAYS_SQL = {
         "WHERE date BETWEEN :first AND :last ORDER BY date DESC LIMIT :limit"
     ),
     False: (
-        "SELECT date FROM llm_daily_stats_stale_days "
-        "WHERE date BETWEEN :first AND :last ORDER BY date ASC LIMIT :limit"
+        "SELECT date FROM llm_daily_stats_stale_days WHERE date BETWEEN :first AND :last ORDER BY date ASC LIMIT :limit"
     ),
 }
 
 
-async def _stale_days(
-    db: AsyncSession, *, first: date, last: date, limit: int, newest_first: bool
-) -> list[date]:
+async def _stale_days(db: AsyncSession, *, first: date, last: date, limit: int, newest_first: bool) -> list[date]:
     """The days recorded stale between *first* and *last*, at most *limit*.
 
     Ends the read's transaction: every rebuild takes its own lock and commits.
@@ -1309,7 +1289,9 @@ async def _claim_full_feedback_refresh() -> str | None:
         )
         return token if claimed else None
     except Exception as exc:
-        logger.warning("Feedback rollup refresh: marker unreadable, recent days only: %s", format_exception_message(exc))
+        logger.warning(
+            "Feedback rollup refresh: marker unreadable, recent days only: %s", format_exception_message(exc)
+        )
         return None
 
 
@@ -1443,7 +1425,9 @@ async def rewrite_legacy_chat_scores(db: AsyncSession, *, limit: int = _LEGACY_C
             if not copied:
                 # ClickHouse is likely down: the rest waits for the next run.
                 failed = True
-                logger.error("Old chat feedback rewrite stopped: ClickHouse did not take the score of trace %s", trace_id)
+                logger.error(
+                    "Old chat feedback rewrite stopped: ClickHouse did not take the score of trace %s", trace_id
+                )
                 break
             rewritten += int(applied)
     if rewritten:
@@ -1612,10 +1596,7 @@ async def run_daily_stats_backfill(
         total += await rebuild_daily_stats(db, target, now=now_utc)
 
     existing_result = await db.execute(
-        text(
-            "SELECT DISTINCT date FROM llm_daily_stats "
-            "WHERE date BETWEEN :earliest AND :latest"
-        ),
+        text("SELECT DISTINCT date FROM llm_daily_stats WHERE date BETWEEN :earliest AND :latest"),
         {"earliest": earliest, "latest": latest},
     )
     existing = {row[0] for row in existing_result.all()}

@@ -8,7 +8,8 @@ from app.services.sandbox_workspace import affected
 from app.services.sandbox_workspace.checkout import build_record, changes_since
 from app.services.sandbox_workspace.manifest import Limits
 from app.services.sandbox_workspace.session import WorkspaceSession
-from app.services.sandbox_workspace.store import MemoryWorkspaceStore, WorkspaceScope
+from app.services.sandbox_workspace.store import (MemoryWorkspaceStore,
+                                                  WorkspaceScope)
 
 TOOL = b'''"""A tool."""
 

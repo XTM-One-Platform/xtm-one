@@ -25,15 +25,11 @@ from pathlib import Path
 import anyio
 import jsonschema
 import pytest
-from mcp import types as mcp_types
-
 from app.tools import agent_loop
-from app.tools.agent_loop import (
-    _already_valid,
-    coerce_tool_arguments,
-    validate_tool_arguments,
-)
+from app.tools.agent_loop import (_already_valid, coerce_tool_arguments,
+                                  validate_tool_arguments)
 from app.tools.mcp_client import ClientSession
+from mcp import types as mcp_types
 
 # A pattern the argument below can never match: a refusal would prove the
 # pattern was evaluated.

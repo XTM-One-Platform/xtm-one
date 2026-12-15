@@ -7,8 +7,6 @@ from __future__ import annotations
 from datetime import date
 
 import pytest
-from pydantic import ValidationError
-
 from app.services import ctem_case_loop as loop
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_signal_listeners as listeners
@@ -16,6 +14,7 @@ from app.services.inventory import rows
 from app.services.organization import categories
 from app.services.organization import profile as oc
 from app.services.organization.profile_changes import _contract_paths
+from pydantic import ValidationError
 
 TODAY = date(2026, 11, 23)
 CVE = "CVE-2026-12345"

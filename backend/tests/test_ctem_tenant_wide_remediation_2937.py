@@ -15,7 +15,6 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 import pytest
-
 from app.agents import builtin_agents as ba
 from app.services import ctem_cases as cc
 from app.services import ctem_remediation_decision as rd

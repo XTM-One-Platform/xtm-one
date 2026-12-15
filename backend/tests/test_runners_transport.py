@@ -20,16 +20,13 @@ import re
 from pathlib import Path
 
 import pytest
-
 from app.core.config import Settings, settings
-from app.services.runner_transport import (
-    _RESULT_WAIT_MARGIN_SECONDS,
-    _RUNNER_EXECUTION_GRACE_SECONDS,
-    RUNNER_UPLOAD_RETRY_BUDGET_SECONDS,
-    _command_lease_seconds,
-    default_result_wait_seconds,
-    runner_report_window_seconds,
-)
+from app.services.runner_transport import (_RESULT_WAIT_MARGIN_SECONDS,
+                                           _RUNNER_EXECUTION_GRACE_SECONDS,
+                                           RUNNER_UPLOAD_RETRY_BUDGET_SECONDS,
+                                           _command_lease_seconds,
+                                           default_result_wait_seconds,
+                                           runner_report_window_seconds)
 
 RUNNER_SRC = Path(__file__).resolve().parents[2] / "apps" / "runner" / "src"
 
@@ -61,9 +58,7 @@ def test_lease_leaves_headroom_for_upload_retries():
     budget = settings.runner_command_default_timeout_seconds
     runner_execution_ceiling = budget + _RUNNER_EXECUTION_GRACE_SECONDS
     headroom = _command_lease_seconds() - runner_execution_ceiling
-    upload_budget = _runner_constant(
-        "api.rs", r"const UPLOAD_RETRY_BUDGET_SECS: u64 = (\d+);"
-    )
+    upload_budget = _runner_constant("api.rs", r"const UPLOAD_RETRY_BUDGET_SECS: u64 = (\d+);")
     assert 0 < upload_budget < headroom
 
 
@@ -80,9 +75,7 @@ def test_every_command_runs_under_the_budget_the_platform_hands_it():
 
 
 def test_upload_retry_budget_is_the_runners():
-    upload_budget = _runner_constant(
-        "api.rs", r"const UPLOAD_RETRY_BUDGET_SECS: u64 = (\d+);"
-    )
+    upload_budget = _runner_constant("api.rs", r"const UPLOAD_RETRY_BUDGET_SECS: u64 = (\d+);")
     assert upload_budget == RUNNER_UPLOAD_RETRY_BUDGET_SECONDS
 
 
@@ -93,9 +86,7 @@ def test_result_wait_outlasts_the_runners_report_window():
     # waiting for it.
     budget = settings.runner_command_default_timeout_seconds
     grace = _runner_constant("executor.rs", r"Duration::from_secs\(budget \+ (\d+)\)")
-    upload_budget = _runner_constant(
-        "api.rs", r"const UPLOAD_RETRY_BUDGET_SECS: u64 = (\d+);"
-    )
+    upload_budget = _runner_constant("api.rs", r"const UPLOAD_RETRY_BUDGET_SECS: u64 = (\d+);")
     assert runner_report_window_seconds() == budget + grace + upload_budget
     assert default_result_wait_seconds() > runner_report_window_seconds()
 
@@ -110,11 +101,7 @@ def test_result_wait_ends_before_the_lease():
 @pytest.mark.parametrize("budget", [1, 120, 600])
 def test_result_wait_follows_the_command_budget(monkeypatch, budget):
     monkeypatch.setattr(settings, "runner_command_default_timeout_seconds", budget)
-    assert (
-        runner_report_window_seconds()
-        < default_result_wait_seconds()
-        < _command_lease_seconds()
-    )
+    assert runner_report_window_seconds() < default_result_wait_seconds() < _command_lease_seconds()
 
 
 def test_result_wait_default_is_derived_and_documented(monkeypatch):

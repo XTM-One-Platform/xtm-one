@@ -10,11 +10,10 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from fastapi import HTTPException
-
 from app.api.v1 import ctem_signals as route
 from app.models.ctem_signal import CtemSignal
 from app.services import ctem_signals
+from fastapi import HTTPException
 
 
 def test_lens_is_a_count_dimension_on_the_signal_lens() -> None:
@@ -33,7 +32,10 @@ async def test_the_counts_route_answers_the_service_rows(monkeypatch: pytest.Mon
 
     async def _count(_db: Any, **kwargs: Any) -> tuple[int, list[dict[str, Any]]]:
         seen.update(kwargs)
-        return 5, [{"lens": "outside", "state": "new", "count": 3}, {"lens": "inside", "state": "confirmed", "count": 2}]
+        return 5, [
+            {"lens": "outside", "state": "new", "count": 3},
+            {"lens": "inside", "state": "confirmed", "count": 2},
+        ]
 
     monkeypatch.setattr(route, "_require_xtm_one", lambda: None)
     monkeypatch.setattr(route, "get_primary", _org)

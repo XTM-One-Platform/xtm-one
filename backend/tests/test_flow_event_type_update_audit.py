@@ -17,19 +17,16 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
+from app.api.v1 import flow_event_types as fet_api
+from app.api.v1.schemas import flow as flow_schemas
+from app.api.v1.schemas.flow import (FlowEventTypeCreate,
+                                     FlowEventTypeResponse,
+                                     FlowEventTypeUpdate)
+from app.services.builtin_tools.flow_builder import build_flow_builder_tool
+from app.tools.base import ToolCall
 from fastapi import HTTPException
 from pydantic import TypeAdapter, ValidationError
 from sqlalchemy.dialects import postgresql
-
-from app.api.v1 import flow_event_types as fet_api
-from app.api.v1.schemas import flow as flow_schemas
-from app.api.v1.schemas.flow import (
-    FlowEventTypeCreate,
-    FlowEventTypeResponse,
-    FlowEventTypeUpdate,
-)
-from app.services.builtin_tools.flow_builder import build_flow_builder_tool
-from app.tools.base import ToolCall
 
 
 class _FakeDB:
@@ -49,9 +46,7 @@ def _make_row(**overrides):
         description="Fired when an incident is created",
         # Full ``FlowEventFieldSchema.model_dump()`` shape, as stored by the
         # create handler.
-        fields=[
-            {"name": "severity", "type": "string", "required": False, "description": ""}
-        ],
+        fields=[{"name": "severity", "type": "string", "required": False, "description": ""}],
         is_company_managed=False,
         created_at=now,
         updated_at=now,
@@ -88,9 +83,7 @@ async def test_update_writes_audit_entry_naming_changed_attributes(monkeypatch):
             {"name": "assignee", "type": "string"},
         ],
     )
-    await fet_api.update_event_type(
-        str(row.id), payload, db=_FakeDB(), user=user, _=None
-    )
+    await fet_api.update_event_type(str(row.id), payload, db=_FakeDB(), user=user, _=None)
 
     assert len(audit_calls) == 1
     entry = audit_calls[0]
@@ -114,9 +107,7 @@ async def test_noop_update_writes_no_audit_entry(monkeypatch):
         description=row.description,
         fields=list(row.fields),
     )
-    await fet_api.update_event_type(
-        str(row.id), payload, db=_FakeDB(), user=user, _=None
-    )
+    await fet_api.update_event_type(str(row.id), payload, db=_FakeDB(), user=user, _=None)
 
     assert audit_calls == []
 
@@ -152,9 +143,7 @@ async def test_update_with_the_same_name_padded_is_a_noop(monkeypatch):
     user = SimpleNamespace(id=row.user_id, is_admin=False)
 
     payload = FlowEventTypeUpdate(name=f"  {row.name}  ")
-    await fet_api.update_event_type(
-        str(row.id), payload, db=_FakeDB(), user=user, _=None
-    )
+    await fet_api.update_event_type(str(row.id), payload, db=_FakeDB(), user=user, _=None)
 
     assert row.name == "incident-created"
     assert audit_calls == []
@@ -233,10 +222,7 @@ def test_invisible_padding_is_stripped_only_at_the_edges():
 def test_interleaved_padding_is_stripped_in_one_pass():
     # A whitespace strip followed by a zero-width strip would leave " incident"
     # for " \u200b incident": the whole set is stripped together.
-    assert (
-        FlowEventTypeCreate(name=" \u200b \ufeff incident \u2060 \u200b").name
-        == "incident"
-    )
+    assert FlowEventTypeCreate(name=" \u200b \ufeff incident \u2060 \u200b").name == "incident"
     padded = " \u200b" * 20_000 + "incident" + "\u200b " * 20_000
     assert FlowEventTypeCreate(name=padded).name == "incident"
 
@@ -268,9 +254,7 @@ async def _declare_with_the_agent_tool(name, fields=None):
     arguments = {"name": name}
     if fields is not None:
         arguments["fields"] = json.dumps(fields)
-    result = await executor.execute_tool(
-        ToolCall(id="call-1", name="create_flow_event_type", arguments=arguments)
-    )
+    result = await executor.execute_tool(ToolCall(id="call-1", name="create_flow_event_type", arguments=arguments))
     return db, result
 
 
@@ -345,9 +329,7 @@ async def test_the_agent_tool_stores_fields_in_the_api_shape():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("legacy_name", ["", "  incident-created  "])
-async def test_an_update_without_a_name_leaves_a_legacy_name_alone(
-    monkeypatch, legacy_name
-):
+async def test_an_update_without_a_name_leaves_a_legacy_name_alone(monkeypatch, legacy_name):
     row = _make_row(name=legacy_name)
     audit_calls = _setup(monkeypatch, row)
     user = SimpleNamespace(id=row.user_id, is_admin=False)
@@ -471,8 +453,6 @@ async def test_rows_the_agent_tool_stored_before_still_list(monkeypatch):
     listed = await fet_api.list_event_types(db=_CompilingDB(row), user=user, _=None)
     # FastAPI dumps what the handler returns, then validates it again against
     # the route's response model.
-    served = TypeAdapter(list[FlowEventTypeResponse]).validate_python(
-        [item.model_dump() for item in listed]
-    )
+    served = TypeAdapter(list[FlowEventTypeResponse]).validate_python([item.model_dump() for item in listed])
 
     assert [field.model_dump() for field in served[0].fields] == [stored]

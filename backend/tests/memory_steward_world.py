@@ -12,13 +12,12 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import func, select, update
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.agent import Agent
 from app.models.agent_memory_entry import AgentMemoryEntry
 from app.models.memory_consolidation import MemoryConsolidation
 from app.models.user import User
+from sqlalchemy import func, select, update
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 
@@ -73,7 +72,9 @@ async def world_database():
         yield db, session
 
 
-async def entry(world: World, content: str, *, user: uuid.UUID | None, days_old: float, memory_type="fact") -> uuid.UUID:
+async def entry(
+    world: World, content: str, *, user: uuid.UUID | None, days_old: float, memory_type="fact"
+) -> uuid.UUID:
     async with world.sessions() as session:
         row = AgentMemoryEntry(
             agent_id=world.agent,

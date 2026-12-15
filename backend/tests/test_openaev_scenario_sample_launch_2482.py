@@ -13,9 +13,9 @@ import copy
 from typing import Any
 
 import pytest
-
 from app.integrations.providers.openaev import build_tools, simulations
-from app.integrations.providers.openaev.simulations import sample_targets_change
+from app.integrations.providers.openaev.simulations import \
+    sample_targets_change
 from app.tools.base import CallableToolExecutor, ToolCall
 
 TOKEN = "https://demo.openaev.io||test-token"

@@ -15,7 +15,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.api.v1 import platform as platform_api
 from app.core import worker_shutdown
 from app.core.shutdown_finalizers import BACKGROUND_TURN_CANCEL_MESSAGE
@@ -65,15 +64,18 @@ async def test_a_cut_wake_is_queued_with_its_stored_message(stopping, queued):
 
 @pytest.mark.parametrize(
     ("exc", "message_id", "queued_expected"),
-    [(GRACEFUL, str(MSG), True), (PLAIN, str(MSG), False), (GRACEFUL, None, False), (RuntimeError("x"), str(MSG), False)],
+    [
+        (GRACEFUL, str(MSG), True),
+        (PLAIN, str(MSG), False),
+        (GRACEFUL, None, False),
+        (RuntimeError("x"), str(MSG), False),
+    ],
     ids=["platform-stop", "other-cancel", "resumed-turn", "error"],
 )
 async def test_a_wake_is_handed_on_only_when_the_platform_cut_its_stored_message(
     stopping, queued, exc, message_id, queued_expected
 ):
-    assert (
-        await parent_wake._hand_on_cut_wake(exc, CONV, user_id=USER, message_id=message_id) is queued_expected
-    )
+    assert await parent_wake._hand_on_cut_wake(exc, CONV, user_id=USER, message_id=message_id) is queued_expected
     assert len(queued) == int(queued_expected)
 
 
@@ -103,8 +105,12 @@ async def test_a_resumed_wake_restores_the_platform_text_a_person_message_does_n
 
     def _session_answers():
         conv = SimpleNamespace(
-            id=CONV, user_id=uuid.UUID(USER), agent_id=None, channel="web",
-            channel_thread_id=None, tool_overrides_json=None,
+            id=CONV,
+            user_id=uuid.UUID(USER),
+            agent_id=None,
+            channel="web",
+            channel_thread_id=None,
+            tool_overrides_json=None,
         )
         msg = SimpleNamespace(id=MSG, role="user", content="the task finished", sequence=3)
         return [conv, msg, None]
@@ -163,9 +169,7 @@ async def test_a_platform_api_turn_cut_by_the_drain_is_queued(stopping, queued):
     ids=["client-left", "generator-closed", "no-stored-message"],
 )
 async def test_a_platform_api_turn_not_cut_by_the_platform_is_not_queued(stopping, queued, exc, message_id):
-    assert (
-        await platform_api.queue_cut_platform_turn(exc, CONV, user_id=USER, user_message_id=message_id) is False
-    )
+    assert await platform_api.queue_cut_platform_turn(exc, CONV, user_id=USER, user_message_id=message_id) is False
     assert queued == []
 
 
@@ -258,9 +262,12 @@ async def test_a_platform_turn_that_answered_deletes_its_checkpoint_and_its_resu
     monkeypatch.setattr(cut_turn_resume, "forget_cut_turn", _forget)
     for cut_queued in (True, False):
         checkpoint = _Checkpoint()
-        assert await platform_api.settle_platform_checkpoint(
-            checkpoint, CONV, cut=cut_queued, cut_queued=cut_queued, answered=True, user_message_id=MSG
-        ) is True
+        assert (
+            await platform_api.settle_platform_checkpoint(
+                checkpoint, CONV, cut=cut_queued, cut_queued=cut_queued, answered=True, user_message_id=MSG
+            )
+            is True
+        )
         assert checkpoint.closes == [False]
 
     assert forgotten == [MSG], "only the queued cut drops a resume"

@@ -42,11 +42,10 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Final, Literal
 
+from app.models.user import User
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.user import User
 
 #: How long a failure keeps the pet on its ``failed`` row.
 FAILURE_WINDOW: Final = timedelta(minutes=30)

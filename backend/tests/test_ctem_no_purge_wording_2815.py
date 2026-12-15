@@ -15,7 +15,6 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
-
 from app.services import ctem_attack_surface as surface
 from app.services import ctem_signal_listeners as listeners
 from app.services import ctem_signal_resync as resync

@@ -17,9 +17,8 @@ from typing import Any
 import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
-from sqlalchemy import select
-
 from app.services.inventory.platform_import import SECTION_SOURCES
+from sqlalchemy import select
 
 _REVISION = Path(__file__).resolve().parents[1] / "alembic" / "versions" / "v5308once01_sync_frequency_once.py"
 NOW = datetime(2026, 12, 13, 6, 0, tzinfo=UTC)
@@ -68,7 +67,8 @@ async def test_unsynced_integration_rows_get_one_once_sync_per_source() -> None:
     import app.models  # noqa: F401 - registers every mapper on Base.metadata
     from app.models.organization import Organization
     from app.models.organization_asset_record import OrganizationAssetRecord
-    from app.models.organization_profile import OrganizationContextSync, OrganizationProfileRecord
+    from app.models.organization_profile import (OrganizationContextSync,
+                                                 OrganizationProfileRecord)
     from app.models.user import User
     from tests.scratch_database import ALL_TABLES, scratch_database
 

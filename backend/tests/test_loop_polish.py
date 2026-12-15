@@ -18,21 +18,14 @@ from __future__ import annotations
 import inspect
 
 import pytest
-
 from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse
-from app.tools.agent_loop import (
-    _FORCED_FINAL_ANSWER,
-    _TRUNCATION_NOTICE_MAX_NAMES,
-    FORCED_ANSWER_TIMEOUT_MESSAGE,
-    _build_tool_truncation_notice,
-    run_agent_loop,
-)
-from app.tools.base import (
-    CallableToolExecutor,
-    CompositeToolExecutor,
-    ToolCall,
-    ToolDefinition,
-)
+from app.tools.agent_loop import (_FORCED_FINAL_ANSWER,
+                                  _TRUNCATION_NOTICE_MAX_NAMES,
+                                  FORCED_ANSWER_TIMEOUT_MESSAGE,
+                                  _build_tool_truncation_notice,
+                                  run_agent_loop)
+from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                            ToolCall, ToolDefinition)
 
 # ---------------------------------------------------------------------------
 # CORE-9 — forced-final-answer timeout produces an explicit user message
@@ -102,9 +95,7 @@ def _build_echo_executor() -> tuple[list[ToolDefinition], CompositeToolExecutor]
 
     callable_exec = CallableToolExecutor()
     callable_exec.register("echo_tool", _echo)
-    definitions = [
-        ToolDefinition(name="echo_tool", description="Echo a value back")
-    ]
+    definitions = [ToolDefinition(name="echo_tool", description="Echo a value back")]
     composite = CompositeToolExecutor()
     composite.add_tools(definitions, callable_exec)
     return definitions, composite
@@ -150,10 +141,7 @@ class _ForcedAnswerTimeoutThenEmptyLLM(_ForcedAnswerTimeoutLLM):
         tools=None,
         **kwargs,
     ):
-        if (
-            any((m.content or "") == _FORCED_FINAL_ANSWER for m in messages)
-            and self.forced_calls >= 1
-        ):
+        if any((m.content or "") == _FORCED_FINAL_ANSWER for m in messages) and self.forced_calls >= 1:
             self.call_count += 1
             self.forced_calls += 1
             return ChatResponse(content="", model=model or "stub")
@@ -244,8 +232,7 @@ async def test_tool_truncation_appends_notice_once_with_dropped_names():
     notices = [
         m
         for m in messages
-        if m.role == "system"
-        and "unavailable this run due to provider tool-count limits" in (m.content or "")
+        if m.role == "system" and "unavailable this run due to provider tool-count limits" in (m.content or "")
     ]
     assert len(notices) == 1, "the truncation notice must be appended exactly once"
     notice = notices[0].content
@@ -274,10 +261,7 @@ async def test_no_truncation_notice_when_under_provider_limit():
         progressive_tools=False,
     )
 
-    assert not any(
-        "unavailable this run due to provider tool-count limits" in (m.content or "")
-        for m in messages
-    )
+    assert not any("unavailable this run due to provider tool-count limits" in (m.content or "") for m in messages)
 
 
 def test_truncation_notice_caps_listed_names():
@@ -339,9 +323,7 @@ def test_assignment_engine_timeout_handler_uses_formatter():
 
     source = inspect.getsource(assignment_engine.execute_assignment_run)
     assert "_loop_timeout_error(" in source
-    assert "_format_assignment_timeout_error(" in inspect.getsource(
-        assignment_engine._loop_timeout_error
-    )
+    assert "_format_assignment_timeout_error(" in inspect.getsource(assignment_engine._loop_timeout_error)
     assert "after {assignment.timeout_seconds}s" not in source
 
 

@@ -28,7 +28,6 @@ import logging
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-
 from alembic import op
 from app.core.migration_ddl import set_lock_timeout
 
@@ -79,11 +78,7 @@ def _pending_updates(conn, *, lock: bool) -> list[tuple[object, str]]:
             + (" FOR UPDATE" if lock else "")
         )
     ).all()
-    return [
-        (row_id, value)
-        for row_id, stored in rows
-        if (value := with_added_tools(stored)) is not None
-    ]
+    return [(row_id, value) for row_id, stored in rows if (value := with_added_tools(stored)) is not None]
 
 
 def upgrade() -> None:

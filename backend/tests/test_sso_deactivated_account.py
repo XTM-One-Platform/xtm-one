@@ -29,18 +29,13 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from fastapi.responses import RedirectResponse
-
 from app.api import auth_sso
-from app.api.auth_sso import (
-    SSOAccountDeactivatedError,
-    _get_or_create_sso_user,
-    oidc_callback,
-    saml_acs,
-)
+from app.api.auth_sso import (SSOAccountDeactivatedError,
+                              _get_or_create_sso_user, oidc_callback, saml_acs)
 from app.core.config import settings
 from app.models.audit_log import AuditLog
 from app.models.user import User
+from fastapi.responses import RedirectResponse
 
 EMAIL = "dana@example.com"
 SUBJECT = "idp|dana"
@@ -201,9 +196,7 @@ async def test_a_deactivated_account_found_by_email_is_not_linked():
     db = _FakeDb(by_email=existing)
 
     with pytest.raises(SSOAccountDeactivatedError):
-        await _get_or_create_sso_user(
-            db, EMAIL, "Dana (from the IdP)", "saml", SUBJECT, auto_create=True
-        )
+        await _get_or_create_sso_user(db, EMAIL, "Dana (from the IdP)", "saml", SUBJECT, auto_create=True)
 
     assert _snapshot(existing) == before
     assert existing.sso_subject is None
@@ -215,9 +208,7 @@ async def test_an_active_account_found_by_email_is_still_linked():
     existing = _account(active=True, linked=False)
     db = _FakeDb(by_email=existing)
 
-    user = await _get_or_create_sso_user(
-        db, EMAIL, "Dana (from the IdP)", "saml", SUBJECT
-    )
+    user = await _get_or_create_sso_user(db, EMAIL, "Dana (from the IdP)", "saml", SUBJECT)
 
     assert user is existing
     assert (user.sso_provider, user.sso_subject) == ("saml", SUBJECT)
@@ -270,11 +261,7 @@ def oidc(monkeypatch):
 async def test_oidc_refuses_a_deactivated_account_before_any_token(oidc, matched_by):
     existing = _account(active=False, linked=matched_by == "subject")
     before = _snapshot(existing)
-    db = (
-        _FakeDb(by_subject=existing)
-        if matched_by == "subject"
-        else _FakeDb(by_email=existing)
-    )
+    db = _FakeDb(by_subject=existing) if matched_by == "subject" else _FakeDb(by_email=existing)
 
     response = await oidc_callback(request=None, code="x", db=db)
 
@@ -379,9 +366,7 @@ def saml(monkeypatch):
         ),
         attrs={
             "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress": [EMAIL],
-            "http://schemas.microsoft.com/identity/claims/displayname": [
-                "Dana (from the IdP)"
-            ],
+            "http://schemas.microsoft.com/identity/claims/displayname": ["Dana (from the IdP)"],
             "groups": ["Security Team"],
         },
         synced=[],
@@ -435,11 +420,7 @@ async def test_saml_refuses_a_deactivated_account_before_any_token(saml, matched
     existing = _account(active=False, linked=matched_by == "subject")
     existing.sso_provider = "saml" if matched_by == "subject" else None
     before = _snapshot(existing)
-    db = (
-        _FakeDb(by_subject=existing)
-        if matched_by == "subject"
-        else _FakeDb(by_email=existing)
-    )
+    db = _FakeDb(by_subject=existing) if matched_by == "subject" else _FakeDb(by_email=existing)
 
     response = await saml_acs(_Request(), db=db)
 

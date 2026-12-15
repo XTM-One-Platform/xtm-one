@@ -46,9 +46,8 @@ import logging
 import uuid
 from dataclasses import dataclass
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.utils import format_exception_message
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -137,10 +136,9 @@ async def agent_roi_reader(
     if user_id is None or agent_id is None:
         return False
     try:
-        from sqlalchemy import select
-
         from app.api.v1.helpers import get_user_group_ids, user_visible_filter
         from app.models.agent import Agent
+        from sqlalchemy import select
 
         found = await db.execute(
             select(Agent.id).where(
@@ -162,10 +160,9 @@ async def fleet_visible(db: AsyncSession, *, user_id: uuid.UUID | None, fleet_id
     if user_id is None or fleet_id is None:
         return False
     try:
-        from sqlalchemy import select
-
         from app.api.v1.helpers import get_user_group_ids, user_visible_filter
         from app.models.fleet import Fleet
+        from sqlalchemy import select
 
         found = await db.execute(
             select(Fleet.id).where(
@@ -194,13 +191,12 @@ async def reader_scope(db: AsyncSession, *, user_id: uuid.UUID | None, is_admin:
     if user_id is None:
         return EMPTY_SCOPE
     try:
-        from sqlalchemy import select
-
         from app.api.v1.helpers import get_user_group_ids, user_visible_filter
         from app.models.agent import Agent
         from app.models.fleet import Fleet
         from app.models.workspace import Workspace
         from app.services.group_managers import managed_groups
+        from sqlalchemy import select
 
         group_ids = await get_user_group_ids(db, user_id)
         agent_ids = frozenset(

@@ -13,14 +13,10 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.integrations.providers.openaev import build_tools
 from app.integrations.providers.openaev._common import (
-    _fmt_asset_group,
-    asset_group_member_ids_lines,
-    describe_filter_group,
-    fmt_asset_group_members,
-)
+    _fmt_asset_group, asset_group_member_ids_lines, describe_filter_group,
+    fmt_asset_group_members)
 from app.tools.base import CallableToolExecutor, ToolCall
 
 TOKEN = "https://demo.openaev.io||test-token"

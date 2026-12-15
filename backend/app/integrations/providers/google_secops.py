@@ -97,13 +97,9 @@ from urllib.parse import urlparse
 
 import httpx
 import jwt
-
 from app.core.egress import egress_client
 from app.core.utils import format_exception_message
-from app.integrations.http import (
-    format_entity_list,
-    safe_request,
-)
+from app.integrations.http import format_entity_list, safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 logger = logging.getLogger(__name__)
@@ -283,9 +279,7 @@ async def _request_access_token(service_account_json: str) -> tuple[str | None, 
     client_email = sa.get("client_email")
     private_key = sa.get("private_key")
     if not client_email or not private_key:
-        logger.warning(
-            "Google SecOps: service account JSON missing client_email/private_key."
-        )
+        logger.warning("Google SecOps: service account JSON missing client_email/private_key.")
         return None, 0
     token_uri = sa.get("token_uri") or "https://oauth2.googleapis.com/token"
     now = int(time.time())
@@ -329,17 +323,13 @@ async def _request_access_token(service_account_json: str) -> tuple[str | None, 
     return None, 0
 
 
-async def validate_connection(
-    region: str, project: str, customer: str, service_account_json: str
-) -> tuple[bool, str]:
+async def validate_connection(region: str, project: str, customer: str, service_account_json: str) -> tuple[bool, str]:
     """Verify SecOps credentials by minting an OAuth2 access token.
 
     Returns ``(ok, message)``. Used by the integration connectivity test.
     """
     if not all([region, project, customer, service_account_json]):
-        return False, (
-            "Missing region, project ID, customer ID, or service account JSON."
-        )
+        return False, ("Missing region, project ID, customer ID, or service account JSON.")
     token, _ = await _request_access_token(service_account_json)
     if token:
         return True, "Google SecOps is connected and authenticated."
@@ -729,13 +719,7 @@ def _format_view_alert(alert: dict[str, Any]) -> str:
     detections = alert.get("detection") or []
     first = detections[0] if isinstance(detections, list) and detections else {}
     feedback = alert.get("feedbackSummary") or {}
-    rule = (
-        first.get("ruleName")
-        or first.get("threatName")
-        or alert.get("ruleName")
-        or alert.get("type")
-        or "Detection"
-    )
+    rule = first.get("ruleName") or first.get("threatName") or alert.get("ruleName") or alert.get("type") or "Detection"
     severity = feedback.get("severityDisplay") or first.get("severity") or "N/A"
     case_name = _short_name(alert.get("caseName")) if alert.get("caseName") else ""
     event_count = len(_collect_udm_events(alert))
@@ -794,9 +778,7 @@ def _observables(events: list[dict[str, Any]]) -> str:
             if not isinstance(noun, dict):
                 continue
             asset = noun.get("asset") or {}
-            buckets["Hostnames"] += [
-                h for h in (noun.get("hostname"), asset.get("hostname")) if h
-            ]
+            buckets["Hostnames"] += [h for h in (noun.get("hostname"), asset.get("hostname")) if h]
             for source in (noun.get("ip"), asset.get("ip")):
                 if isinstance(source, str):
                     buckets["IPs"].append(source)
@@ -806,9 +788,7 @@ def _observables(events: list[dict[str, Any]]) -> str:
             if user:
                 buckets["Users"].append(user)
             domain = noun.get("domain") if isinstance(noun.get("domain"), dict) else {}
-            buckets["Domains/URLs"] += [
-                d for d in (noun.get("url"), domain.get("name")) if d
-            ]
+            buckets["Domains/URLs"] += [d for d in (noun.get("url"), domain.get("name")) if d]
             file_info = noun.get("file") or {}
             buckets["Hashes"] += [
                 h
@@ -866,10 +846,7 @@ def _format_entity(entity: dict[str, Any]) -> list[str]:
     if detail:
         lines.append(f"    {detail}")
     if metric.get("firstSeen") or metric.get("lastSeen"):
-        lines.append(
-            f"    First seen: {_dt(metric.get('firstSeen'))} | "
-            f"Last seen: {_dt(metric.get('lastSeen'))}"
-        )
+        lines.append(f"    First seen: {_dt(metric.get('firstSeen'))} | Last seen: {_dt(metric.get('lastSeen'))}")
     return lines
 
 
@@ -1041,11 +1018,7 @@ def build_tools(
             # answers 200 with validSnapshotQuery=false and an empty alert
             # list, which would otherwise read as "nothing matched".
             if data.get("validSnapshotQuery") is False:
-                problems = "; ".join(
-                    str(e.get("message") or e)
-                    for e in (data.get("queryValidationErrors") or [])
-                    if e
-                )
+                problems = "; ".join(str(e.get("message") or e) for e in (data.get("queryValidationErrors") or []) if e)
                 return (
                     [],
                     "Error: the snapshot query was rejected by Google SecOps"
@@ -1074,9 +1047,7 @@ def build_tools(
     # 0. HUNTING — UDM search + IoC matches
     # ══════════════════════════════════════════════════════════════════════
 
-    async def run_secops_udm_search(
-        query: str, hours: int = 24, count: int = 50
-    ) -> str:
+    async def run_secops_udm_search(query: str, hours: int = 24, count: int = 50) -> str:
         """Run a UDM search for events matching a query over the last N hours.
 
         ``query`` is a Google SecOps UDM query, e.g.
@@ -1140,10 +1111,7 @@ def build_tools(
         lines = [f"UDM query:\n{query}"]
         tr = data.get("timeRange") or {}
         if tr.get("startTime") or tr.get("endTime"):
-            lines.append(
-                f"\nSuggested time range: {_dt(tr.get('startTime'))} → "
-                f"{_dt(tr.get('endTime'))}"
-            )
+            lines.append(f"\nSuggested time range: {_dt(tr.get('startTime'))} → {_dt(tr.get('endTime'))}")
         if data.get("message"):
             lines.append(f"\nNote: {data.get('message')}")
         return "\n".join(lines)
@@ -1165,13 +1133,9 @@ def build_tools(
         pos = data.get("errorPosition") or {}
         where = ""
         if pos.get("startLine"):
-            where = (
-                f" (line {pos.get('startLine')}, "
-                f"column {pos.get('startColumn', '?')})"
-            )
-        return (
-            f"Invalid UDM query{where}: {data.get('errorText')}"
-            + (f" [{data.get('errorType')}]" if data.get("errorType") else "")
+            where = f" (line {pos.get('startLine')}, column {pos.get('startColumn', '?')})"
+        return f"Invalid UDM query{where}: {data.get('errorText')}" + (
+            f" [{data.get('errorType')}]" if data.get("errorType") else ""
         )
 
     async def list_secops_iocs(hours: int = 24, count: int = 25) -> str:
@@ -1206,11 +1170,7 @@ def build_tools(
                 or "N/A"
             )
             categories = i.get("categories")
-            category = (
-                str(categories[0])
-                if isinstance(categories, list) and categories
-                else ""
-            )
+            category = str(categories[0]) if isinstance(categories, list) and categories else ""
             extra = " | ".join(
                 p
                 for p in (
@@ -1223,8 +1183,7 @@ def build_tools(
             return (
                 f"  {indicator} — "
                 f"First seen: {_dt(i.get('firstSeenTimestamp'))} | "
-                f"Last seen: {_dt(i.get('lastSeenTimestamp'))}"
-                + (f" | {extra}" if extra else "")
+                f"Last seen: {_dt(i.get('lastSeenTimestamp'))}" + (f" | {extra}" if extra else "")
             )
 
         return format_entity_list(iocs, _fmt, noun="IoC match") + _truncation_note(
@@ -1269,11 +1228,7 @@ def build_tools(
             )
 
         primary = next(
-            (
-                e
-                for e in entities
-                if (e.get("metadata") or {}).get("entityType") == preferred_type
-            ),
+            (e for e in entities if (e.get("metadata") or {}).get("entityType") == preferred_type),
             entities[0],
         )
         lines = [f"Entity summary for '{term}' (query: {query}):", "", "Primary entity:"]
@@ -1301,9 +1256,7 @@ def build_tools(
                 if alert_counts:
                     lines.append("\nAssociated alerts:")
                     for ac in alert_counts[:15]:
-                        lines.append(
-                            f"  {ac.get('rule', 'Unknown rule')} — {ac.get('count', 0)}"
-                        )
+                        lines.append(f"  {ac.get('rule', 'Unknown rule')} — {ac.get('count', 0)}")
                     if details.get("hasMoreAlerts"):
                         lines.append("  … more alerts available")
                 buckets = (details.get("timeline") or {}).get("buckets") or []
@@ -1331,9 +1284,7 @@ def build_tools(
         """Append the filter grammar to a rejected-filter error."""
         return f"{err}\n\n{_CASE_FILTER_HELP}" if filter_query else err
 
-    async def list_secops_cases(
-        filter_query: str = "", order_by: str = "", count: int = 25
-    ) -> str:
+    async def list_secops_cases(filter_query: str = "", order_by: str = "", count: int = 25) -> str:
         """List SecOps cases (v1beta case collection).
 
         ``filter_query`` follows the case filter grammar, e.g.
@@ -1370,9 +1321,7 @@ def build_tools(
             )
 
         total = (data or {}).get("totalSize") if isinstance(data, dict) else None
-        listing = format_entity_list(
-            cases, _fmt, noun="case", total=int(total) if total else None
-        )
+        listing = format_entity_list(cases, _fmt, noun="case", total=int(total) if total else None)
         return listing + (
             "\n\n[case_id is the value every other case tool takes. For the "
             "alerts in a case use list_secops_case_alerts, which also returns "
@@ -1404,10 +1353,8 @@ def build_tools(
             f"Stage: {data.get('stage', 'N/A')} | "
             f"Status: {data.get('status', 'N/A')}",
             f"Assignee: {data.get('assignee') or 'Unassigned'}",
-            f"Alert count: {data.get('alertCount', 'N/A')} | "
-            f"SOAR severity: {data.get('soarSeverity', 'N/A')}",
-            f"Created: {_dt(data.get('createTime'))} | "
-            f"Updated: {_dt(data.get('updateTime'))}",
+            f"Alert count: {data.get('alertCount', 'N/A')} | SOAR severity: {data.get('soarSeverity', 'N/A')}",
+            f"Created: {_dt(data.get('createTime'))} | Updated: {_dt(data.get('updateTime'))}",
         ]
         tags = data.get("tags") or []
         if tags:
@@ -1444,10 +1391,7 @@ def build_tools(
         if display_name:
             body["displayName"] = display_name
         if not body:
-            return (
-                "Error: nothing to update — pass at least one of priority, stage, "
-                "assignee, or display_name."
-            )
+            return "Error: nothing to update — pass at least one of priority, stage, assignee, or display_name."
         _, err = await _api(
             "patch",
             f"{instance_path}/cases/{cid}",
@@ -1483,9 +1427,7 @@ def build_tools(
             elif _case_value_matches(key, value, observed):
                 confirmed.append(f"{key}={value}")
             elif key in _CONTRADICTABLE_CASE_KEYS:
-                contradicted.append(
-                    f"{key}: sent {value!r}, platform now reports {observed!r}"
-                )
+                contradicted.append(f"{key}: sent {value!r}, platform now reports {observed!r}")
             else:
                 differing.append(f"{key}: sent {value!r}, platform reports {observed!r}")
 
@@ -1503,15 +1445,9 @@ def build_tools(
             if confirmed:
                 lines.append(f"Confirmed: {', '.join(confirmed)}.")
         elif confirmed:
-            lines.append(
-                f"Case {cid} updated and confirmed on the platform "
-                f"({', '.join(confirmed)})."
-            )
+            lines.append(f"Case {cid} updated and confirmed on the platform ({', '.join(confirmed)}).")
         else:
-            lines.append(
-                f"Case {cid}: the update was accepted ({changes}), but nothing in "
-                "the read-back confirms it."
-            )
+            lines.append(f"Case {cid}: the update was accepted ({changes}), but nothing in the read-back confirms it.")
         if differing:
             lines.append(
                 f"Reported differently: {'; '.join(differing)}. The platform may "
@@ -1658,9 +1594,7 @@ def build_tools(
             return err
         author = (data or {}).get("userOwnerFullName") or (data or {}).get("user") or ""
         return (
-            f"Comment added to case {cid}"
-            + (f" as {author}" if author else "")
-            + f": {_trunc(comment.strip(), 200)}"
+            f"Comment added to case {cid}" + (f" as {author}" if author else "") + f": {_trunc(comment.strip(), 200)}"
         )
 
     async def list_secops_case_comments(case_id: str, count: int = 25) -> str:
@@ -1695,9 +1629,7 @@ def build_tools(
             empty_msg=f"Case {cid} has no comments.",
         )
 
-    async def _case_alerts(
-        cid: str, filter_query: str, count: int
-    ) -> tuple[list[dict[str, Any]], str | None]:
+    async def _case_alerts(cid: str, filter_query: str, count: int) -> tuple[list[dict[str, Any]], str | None]:
         """Fetch a case's alerts from the first-class ``caseAlerts`` collection."""
         params: dict[str, Any] = {
             "pageSize": min(max(count, 1), 1000),
@@ -1713,9 +1645,7 @@ def build_tools(
             version="v1beta",
         )
         if err:
-            return [], (
-                f"{err}\n\n{_CASE_ALERT_FILTER_HELP}" if filter_query else err
-            )
+            return [], (f"{err}\n\n{_CASE_ALERT_FILTER_HELP}" if filter_query else err)
         alerts = (data or {}).get("caseAlerts", []) if isinstance(data, dict) else []
         return [a for a in alerts if isinstance(a, dict)], None
 
@@ -1747,9 +1677,7 @@ def build_tools(
             line += f"\n    Entities: {shown}{more}"
         return line
 
-    async def list_secops_case_alerts(
-        case_id: str, filter_query: str = "", count: int = 25
-    ) -> str:
+    async def list_secops_case_alerts(case_id: str, filter_query: str = "", count: int = 25) -> str:
         """List the alerts attached to a case, with the SIEM alert id for each."""
         cid = _resource_id(case_id)
         if not cid:
@@ -1774,9 +1702,7 @@ def build_tools(
             else ""
         )
 
-    async def list_secops_case_events(
-        case_id: str, alert_id: str = "", count: int = 25, max_alerts: int = 10
-    ) -> str:
+    async def list_secops_case_events(case_id: str, alert_id: str = "", count: int = 25, max_alerts: int = 10) -> str:
         """List the UDM events behind a case's alerts (IP, hostname, OS, user…).
 
         Walks case → caseAlerts → siemAlertId → legacyGetAlert, which is the
@@ -1795,11 +1721,7 @@ def build_tools(
 
         wanted = _resource_id(alert_id) if alert_id else ""
         if wanted:
-            alerts = [
-                a
-                for a in alerts
-                if wanted in {str(a.get("siemAlertId") or ""), str(a.get("identifier") or "")}
-            ]
+            alerts = [a for a in alerts if wanted in {str(a.get("siemAlertId") or ""), str(a.get("identifier") or "")}]
             if not alerts:
                 return (
                     f"Alert {wanted} was not found in case {cid}. Use "
@@ -1807,9 +1729,7 @@ def build_tools(
                 )
 
         # Only SIEM-backed alerts have UDM events; SOAR-only alerts carry none.
-        siem_ids = [
-            str(a["siemAlertId"]) for a in alerts[:max_alerts] if a.get("siemAlertId")
-        ]
+        siem_ids = [str(a["siemAlertId"]) for a in alerts[:max_alerts] if a.get("siemAlertId")]
         if not siem_ids:
             return (
                 f"None of the {len(alerts)} alert(s) on case {cid} carry a "
@@ -1852,9 +1772,7 @@ def build_tools(
         if digest:
             lines.append(f"\nObservables:\n{digest}")
         if failures:
-            lines.append(
-                f"\n[{len(failures)} alert(s) could not be fetched: {', '.join(failures)}]"
-            )
+            lines.append(f"\n[{len(failures)} alert(s) could not be fetched: {', '.join(failures)}]")
         return "\n".join(lines)
 
     # ══════════════════════════════════════════════════════════════════════
@@ -1884,9 +1802,7 @@ def build_tools(
         )
         if err:
             return err
-        rule_alerts = (
-            (data or {}).get("ruleAlerts", []) if isinstance(data, dict) else []
-        )
+        rule_alerts = (data or {}).get("ruleAlerts", []) if isinstance(data, dict) else []
 
         def _fmt(a: dict) -> str:
             # legacySearchRulesAlerts groups alerts per rule: each entry is a
@@ -1899,29 +1815,18 @@ def build_tools(
             if isinstance(alerts, list):
                 count_str = str(len(alerts))
                 stamps = sorted(
-                    d.get("detectionTimestamp")
-                    for d in alerts
-                    if isinstance(d, dict) and d.get("detectionTimestamp")
+                    d.get("detectionTimestamp") for d in alerts if isinstance(d, dict) and d.get("detectionTimestamp")
                 )
-                window = (
-                    f" | Detections: {_dt(stamps[0])} → {_dt(stamps[-1])}"
-                    if stamps
-                    else ""
-                )
+                window = f" | Detections: {_dt(stamps[0])} → {_dt(stamps[-1])}" if stamps else ""
             else:
                 count_str = str(a.get("alertCount", "N/A"))
                 window = ""
             status = props.get("liveRuleStatus") or ""
             return (
-                f"  {name}\n"
-                f"    rule_id: {rule_id} | Alerts: {count_str}"
-                + (f" | {status}" if status else "")
-                + window
+                f"  {name}\n    rule_id: {rule_id} | Alerts: {count_str}" + (f" | {status}" if status else "") + window
             )
 
-        return format_entity_list(
-            rule_alerts, _fmt, noun="rule alert"
-        ) + _truncation_note(
+        return format_entity_list(rule_alerts, _fmt, noun="rule alert") + _truncation_note(
             data, "tooManyAlerts", "increase count or narrow the time range"
         )
 
@@ -1982,8 +1887,7 @@ def build_tools(
             f"Severity: {feedback.get('severityDisplay') or sec.get('severity', 'N/A')} | "
             f"State: {feedback.get('status') or sec.get('alertState', 'N/A')} | "
             f"Priority: {feedback.get('priority', 'N/A')}",
-            f"Rule ID: {sec.get('ruleId', 'N/A')} | "
-            f"Detection time: {_dt(alert.get('detectionTime'))}",
+            f"Rule ID: {sec.get('ruleId', 'N/A')} | Detection time: {_dt(alert.get('detectionTime'))}",
             f"Window: {_dt(window.get('startTime'))} → {_dt(window.get('endTime'))}",
         ]
         if alert.get("caseName"):
@@ -2178,13 +2082,9 @@ def build_tools(
             elif _feedback_matches(value, summary[key], _FEEDBACK_ECHO_PREFIXES[key]):
                 confirmed.append(f"{key}={value}")
             elif key in _CONTRADICTABLE_FEEDBACK_KEYS:
-                contradicted.append(
-                    f"{key}: sent {value!r}, platform now reports {summary[key]!r}"
-                )
+                contradicted.append(f"{key}: sent {value!r}, platform now reports {summary[key]!r}")
             else:
-                differing.append(
-                    f"{key}: sent {value!r}, platform reports {summary[key]!r}"
-                )
+                differing.append(f"{key}: sent {value!r}, platform reports {summary[key]!r}")
 
         lines: list[str] = []
         if contradicted:
@@ -2201,17 +2101,13 @@ def build_tools(
             if confirmed:
                 lines.append(f"Confirmed: {', '.join(confirmed)}.")
         elif confirmed:
-            lines.append(
-                f"Alert {aid} updated and confirmed on the platform "
-                f"({', '.join(confirmed)})."
-            )
+            lines.append(f"Alert {aid} updated and confirmed on the platform ({', '.join(confirmed)}).")
         else:
             # Nothing was contradicted and nothing was confirmed. Saying
             # "confirmed" here would be the same unearned claim as before, one
             # API call later.
             lines.append(
-                f"Alert {aid}: the update was accepted ({requested}), but "
-                "nothing in the read-back confirms it."
+                f"Alert {aid}: the update was accepted ({requested}), but nothing in the read-back confirms it."
             )
         if differing:
             lines.append(
@@ -2232,11 +2128,7 @@ def build_tools(
             lines.append(
                 "severity is a 0–100 score and is not echoed back; the alert now "
                 f"displays severityDisplay={shown!r}"
-                + (
-                    ". Pass severity_display to change the label an analyst reads."
-                    if not severity_display
-                    else "."
-                )
+                + (". Pass severity_display to change the label an analyst reads." if not severity_display else ".")
             )
         if case_id:
             soar = await _soar_alert_line(case_id, aid)
@@ -2264,9 +2156,7 @@ def build_tools(
             # BASIC view populates displayName, author, severity and type at the
             # top level (the metadata map and createTime are FULL-view only).
             sev = r.get("severity")
-            severity = (
-                sev.get("displayName", "") if isinstance(sev, dict) else (sev or "")
-            )
+            severity = sev.get("displayName", "") if isinstance(sev, dict) else (sev or "")
             return (
                 f"  {r.get('displayName') or _short_name(r.get('name'))}"
                 + (f" [{severity}]" if severity else "")
@@ -2291,17 +2181,13 @@ def build_tools(
         if not isinstance(data, dict) or not data.get("name"):
             return f"Rule {rule_id} not found."
         sev = data.get("severity")
-        severity = (
-            sev.get("displayName", "") if isinstance(sev, dict) else (sev or "")
-        )
+        severity = sev.get("displayName", "") if isinstance(sev, dict) else (sev or "")
         lines = [
             f"Rule: {data.get('displayName') or rule_id}",
-            f"rule_id: {_short_name(data.get('name'))} | "
-            f"revision: {data.get('revisionId', 'N/A')}",
+            f"rule_id: {_short_name(data.get('name'))} | revision: {data.get('revisionId', 'N/A')}",
             f"Type: {data.get('type', 'N/A')} | Author: {data.get('author', 'N/A')}"
             + (f" | Severity: {severity}" if severity else ""),
-            f"Created: {_dt(data.get('createTime'))} | "
-            f"Updated: {_dt(data.get('revisionCreateTime'))}",
+            f"Created: {_dt(data.get('createTime'))} | Updated: {_dt(data.get('revisionCreateTime'))}",
         ]
         if data.get("text"):
             lines.append(f"\nYARA-L:\n{_trunc(data.get('text'), 1500)}")
@@ -2321,10 +2207,7 @@ def build_tools(
             return err
         if not isinstance(data, dict) or not data.get("name"):
             return "Rule creation failed (no rule returned)."
-        return (
-            f"Rule created: {_short_name(data.get('name'))} "
-            f"(revision: {data.get('revisionId', 'N/A')})."
-        )
+        return f"Rule created: {_short_name(data.get('name'))} (revision: {data.get('revisionId', 'N/A')})."
 
     async def update_secops_rule(rule_id: str, rule_text: str) -> str:
         """Update a detection rule's YARA-L text (creates a new revision)."""
@@ -2357,9 +2240,7 @@ def build_tools(
             return err
         return f"Rule {rule_id} live deployment {'enabled' if enable else 'disabled'}."
 
-    async def list_secops_rule_detections(
-        rule_id: str, hours: int = 168, count: int = 25
-    ) -> str:
+    async def list_secops_rule_detections(rule_id: str, hours: int = 168, count: int = 25) -> str:
         """List detections generated by a rule over the last N hours (default 7d)."""
         start, end = _time_range(hours)
         data, err = await _api(
@@ -2382,7 +2263,7 @@ def build_tools(
         detections = (data or {}).get("detections", []) if isinstance(data, dict) else []
 
         def _fmt(d: dict) -> str:
-            detection = (d.get("detection") or [{}])
+            detection = d.get("detection") or [{}]
             first = detection[0] if isinstance(detection, list) and detection else {}
             return (
                 f"  {first.get('ruleName') or d.get('id', '?')} "
@@ -2392,9 +2273,7 @@ def build_tools(
                 f"Window: {_dt((d.get('timeWindow') or {}).get('startTime'))}"
             )
 
-        return format_entity_list(
-            detections, _fmt, noun="detection"
-        ) + _truncation_note(
+        return format_entity_list(detections, _fmt, noun="detection") + _truncation_note(
             data,
             "nextPageToken",
             "more detections exist than returned — raise count (max 100) or "
@@ -2511,19 +2390,13 @@ def build_tools(
 
         ``syntax_type``: plain_text, regex, or cidr.
         """
-        values = [
-            v.strip()
-            for v in entries.replace(",", "\n").splitlines()
-            if v.strip()
-        ]
+        values = [v.strip() for v in entries.replace(",", "\n").splitlines() if v.strip()]
         if not values:
             return "Error: at least one entry value is required."
         body = {
             "description": description,
             "entries": [{"value": v} for v in values],
-            "syntaxType": _REFLIST_SYNTAX.get(
-                syntax_type.lower(), _REFLIST_SYNTAX["plain_text"]
-            ),
+            "syntaxType": _REFLIST_SYNTAX.get(syntax_type.lower(), _REFLIST_SYNTAX["plain_text"]),
         }
         data, err = await _api(
             "post",
@@ -2540,11 +2413,7 @@ def build_tools(
 
     async def add_secops_reference_list_entries(name: str, entries: str) -> str:
         """Add entries to an existing reference list (merges with current entries)."""
-        new_values = [
-            v.strip()
-            for v in entries.replace(",", "\n").splitlines()
-            if v.strip()
-        ]
+        new_values = [v.strip() for v in entries.replace(",", "\n").splitlines() if v.strip()]
         if not new_values:
             return "Error: at least one entry value is required."
         # Fetch existing entries so the PATCH merges instead of replacing.
@@ -2559,9 +2428,7 @@ def build_tools(
         existing = []
         if isinstance(current, dict):
             existing = [
-                e.get("value")
-                for e in (current.get("entries") or [])
-                if isinstance(e, dict) and e.get("value")
+                e.get("value") for e in (current.get("entries") or []) if isinstance(e, dict) and e.get("value")
             ]
         merged = list(dict.fromkeys([*existing, *new_values]))
         _, err = await _api(
@@ -2573,10 +2440,7 @@ def build_tools(
         )
         if err:
             return err
-        return (
-            f"Reference list '{name}' now has {len(merged)} entries "
-            f"(added {len(merged) - len(existing)})."
-        )
+        return f"Reference list '{name}' now has {len(merged)} entries (added {len(merged) - len(existing)})."
 
     # ══════════════════════════════════════════════════════════════════════
     # REGISTER ALL TOOLS
@@ -2590,9 +2454,7 @@ def build_tools(
     executor.register("list_secops_cases", list_secops_cases)
     executor.register("get_secops_case", get_secops_case)
     executor.register("update_secops_case", update_secops_case)
-    executor.register(
-        "bulk_change_secops_case_priority", bulk_change_secops_case_priority
-    )
+    executor.register("bulk_change_secops_case_priority", bulk_change_secops_case_priority)
     executor.register("bulk_assign_secops_cases", bulk_assign_secops_cases)
     executor.register("close_secops_cases", close_secops_cases)
     executor.register("reopen_secops_cases", reopen_secops_cases)
@@ -2615,9 +2477,7 @@ def build_tools(
     executor.register("list_secops_reference_lists", list_secops_reference_lists)
     executor.register("get_secops_reference_list", get_secops_reference_list)
     executor.register("create_secops_reference_list", create_secops_reference_list)
-    executor.register(
-        "add_secops_reference_list_entries", add_secops_reference_list_entries
-    )
+    executor.register("add_secops_reference_list_entries", add_secops_reference_list_entries)
 
     src = "integration:google_secops"
     return [
@@ -2627,8 +2487,8 @@ def build_tools(
             description=(
                 "Run a Google SecOps UDM search for events over the last N hours. "
                 "query is UDM syntax, e.g. "
-                "principal.hostname = \"host1\" AND metadata.event_type = "
-                "\"PROCESS_LAUNCH\"."
+                'principal.hostname = "host1" AND metadata.event_type = '
+                '"PROCESS_LAUNCH".'
             ),
             input_schema={
                 "type": "object",
@@ -2721,8 +2581,7 @@ def build_tools(
             description=(
                 "List Google SecOps cases with their priority, stage, assignee "
                 "and alert count. Returns the SIEM case_id used by the other "
-                "case tools. "
-                + _CASE_FILTER_HELP
+                "case tools. " + _CASE_FILTER_HELP
             ),
             input_schema={
                 "type": "object",
@@ -2803,7 +2662,7 @@ def build_tools(
             name="bulk_assign_secops_cases",
             description=(
                 "Assign several SecOps cases to a user or group (e.g. "
-                "\"@SecurityTeam\"). case_ids is a comma-separated list."
+                '"@SecurityTeam"). case_ids is a comma-separated list.'
             ),
             input_schema={
                 "type": "object",
@@ -2838,10 +2697,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="reopen_secops_cases",
-            description=(
-                "Reopen closed SecOps cases, recording why. case_ids is a "
-                "comma-separated list."
-            ),
+            description=("Reopen closed SecOps cases, recording why. case_ids is a comma-separated list."),
             input_schema={
                 "type": "object",
                 "properties": {
@@ -2894,8 +2750,7 @@ def build_tools(
                 "List the alerts attached to a SecOps case with their priority, "
                 "status, product and event count. Returns the siem_alert_id for "
                 "each alert — that is the id get_secops_alert and "
-                "update_secops_alert take, as opposed to the SOAR identifier. "
-                + _CASE_ALERT_FILTER_HELP
+                "update_secops_alert take, as opposed to the SOAR identifier. " + _CASE_ALERT_FILTER_HELP
             ),
             input_schema={
                 "type": "object",
@@ -3028,8 +2883,7 @@ def build_tools(
                     "reason": {
                         "type": "string",
                         "description": (
-                            "One of REASON_UNSPECIFIED, REASON_NOT_MALICIOUS, "
-                            "REASON_MALICIOUS, REASON_MAINTENANCE."
+                            "One of REASON_UNSPECIFIED, REASON_NOT_MALICIOUS, REASON_MALICIOUS, REASON_MAINTENANCE."
                         ),
                     },
                     "risk_score": {
@@ -3078,8 +2932,7 @@ def build_tools(
         ToolDefinition(
             name="create_secops_rule",
             description=(
-                "Create a new YARA-L detection rule from its rule text (for "
-                "authoring new detections / intelligence)."
+                "Create a new YARA-L detection rule from its rule text (for authoring new detections / intelligence)."
             ),
             input_schema={
                 "type": "object",
@@ -3119,10 +2972,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_secops_rule_detections",
-            description=(
-                "List detections generated by a rule over the last N hours "
-                "(default 7 days)."
-            ),
+            description=("List detections generated by a rule over the last N hours (default 7 days)."),
             input_schema={
                 "type": "object",
                 "properties": {
@@ -3170,10 +3020,7 @@ def build_tools(
         # ── 5. Reference lists ────────────────────────────────────────────
         ToolDefinition(
             name="list_secops_reference_lists",
-            description=(
-                "List reference lists (collections of values used by detection "
-                "rules for matching)."
-            ),
+            description=("List reference lists (collections of values used by detection rules for matching)."),
             input_schema={
                 "type": "object",
                 "properties": {"count": {"type": "integer", "default": 25}},

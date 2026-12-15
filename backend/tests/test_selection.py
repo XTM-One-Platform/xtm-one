@@ -9,18 +9,10 @@ from pathlib import Path
 
 import pytest
 import yaml
-
 from tests import selection
-from tests.selection import (
-    FrontendUnit,
-    Graph,
-    e2e_projects,
-    path_pieces,
-    read_selected_files,
-    select_backend,
-    select_frontend_unit,
-    shard_list,
-)
+from tests.selection import (FrontendUnit, Graph, e2e_projects, path_pieces,
+                             read_selected_files, select_backend,
+                             select_frontend_unit, shard_list)
 
 
 def _tree(root: Path, files: dict[str, str]) -> Path:

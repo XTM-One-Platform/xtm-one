@@ -11,13 +11,13 @@ from __future__ import annotations
 import uuid
 
 import pytest
-from sqlalchemy import select
-
 from app.models.audit_log import AuditLog
 from app.models.tool_approval import ToolApprovalPreference
 from app.models.user import User
-from app.services.tool_approval_service import grant_exception, list_active_exceptions
+from app.services.tool_approval_service import (grant_exception,
+                                                list_active_exceptions)
 from app.tools.approval import evaluate_gate
+from sqlalchemy import select
 from tests.scratch_database import scratch_database
 
 pytestmark = pytest.mark.integration
@@ -68,9 +68,7 @@ async def test_an_mcp_approval_covers_the_server_it_was_last_granted_on():
 
         sources: dict[str, str] = {}
         entity_ids: dict[str, str] = {}
-        exceptions = await list_active_exceptions(
-            db, user_id, sources=sources, entity_ids=entity_ids
-        )
+        exceptions = await list_active_exceptions(db, user_id, sources=sources, entity_ids=entity_ids)
         assert entity_ids == {TOOL: first}
         assert _decide(exceptions, sources, entity_ids, server=first) == "execute"
         assert _decide(exceptions, sources, entity_ids, server=second) == "pause"
@@ -97,9 +95,7 @@ async def test_an_mcp_approval_covers_the_server_it_was_last_granted_on():
         assert [r.tool_entity_id for r in rows] == [second]
 
         sources, entity_ids = {}, {}
-        exceptions = await list_active_exceptions(
-            db, user_id, sources=sources, entity_ids=entity_ids
-        )
+        exceptions = await list_active_exceptions(db, user_id, sources=sources, entity_ids=entity_ids)
         assert _decide(exceptions, sources, entity_ids, server=second) == "execute"
         assert _decide(exceptions, sources, entity_ids, server=first) == "pause"
 
@@ -122,9 +118,7 @@ async def test_an_approval_stored_without_a_server_covers_no_mcp_tool():
 
         sources: dict[str, str] = {}
         entity_ids: dict[str, str] = {}
-        exceptions = await list_active_exceptions(
-            db, user_id, sources=sources, entity_ids=entity_ids
-        )
+        exceptions = await list_active_exceptions(db, user_id, sources=sources, entity_ids=entity_ids)
 
         assert exceptions == {TOOL: FP}
         assert entity_ids == {}

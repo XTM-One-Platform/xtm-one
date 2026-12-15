@@ -26,11 +26,8 @@ from contextvars import ContextVar
 from typing import Any
 from urllib.parse import quote, unquote, urlsplit
 
-from app.integrations.http import (
-    TRANSIENT_RETRY_STATUSES,
-    format_entity_list,
-    format_pagination_hint,
-)
+from app.integrations.http import (TRANSIENT_RETRY_STATUSES,
+                                   format_entity_list, format_pagination_hint)
 from app.integrations.http import safe_request as _http_safe_request
 
 __all__ = [
@@ -149,6 +146,7 @@ def _is_template_token(raw: str) -> bool:
         candidate = unescaped
     return bool(_PLACEHOLDER_TOKEN_RE.match(candidate))
 
+
 # Lowercase literal strings an LLM commonly uses as stand-in values when it
 # does not have the real username. None of these are plausible production
 # GitHub account names, so we reject them at the validation layer and surface
@@ -217,9 +215,13 @@ def parse_repo(repo: Any) -> tuple[str, str, str | None]:
         return "", "", f"Error: invalid repository '{raw}'. Use the 'owner/name' format (e.g. 'octocat/Hello-World')."
     owner, name = parts[0], parts[1]
     if not _OWNER_RE.match(owner) or not _NAME_RE.match(name):
-        return "", "", (
-            f"Error: invalid repository '{raw}'. The owner may contain letters, "
-            "digits and hyphens; the name may also contain '.' and '_'."
+        return (
+            "",
+            "",
+            (
+                f"Error: invalid repository '{raw}'. The owner may contain letters, "
+                "digits and hyphens; the name may also contain '.' and '_'."
+            ),
         )
     return owner, name, None
 

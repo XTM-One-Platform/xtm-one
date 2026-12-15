@@ -12,8 +12,9 @@ from typing import Any
 import httpx
 import openai
 import pytest
-
-from app.llm.openai_compat import FUNCTION_TOOLS_UNSUPPORTED, create_with_effort_retry, gateway_upstream_refusal
+from app.llm.openai_compat import (FUNCTION_TOOLS_UNSUPPORTED,
+                                   create_with_effort_retry,
+                                   gateway_upstream_refusal)
 from tests.gateway_helpers import gateway_refusal_body
 
 _EFFORT_REFUSAL = (

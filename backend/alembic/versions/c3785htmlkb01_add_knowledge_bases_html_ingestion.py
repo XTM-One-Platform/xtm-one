@@ -19,7 +19,6 @@ Revises: f4566flwarn01
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-
 from alembic import op
 from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
 
@@ -59,10 +58,7 @@ def upgrade() -> None:
     # 3. Safety belt: fail fast (55P03) instead of wedging the lock queue.
     set_lock_timeout(conn)
     # 4. Guarded DDL - constant default: metadata-only, no rewrite.
-    op.execute(
-        f"ALTER TABLE {_TABLE} ADD COLUMN IF NOT EXISTS {_COLUMN} "
-        "VARCHAR(20) NOT NULL DEFAULT 'source'"
-    )
+    op.execute(f"ALTER TABLE {_TABLE} ADD COLUMN IF NOT EXISTS {_COLUMN} VARCHAR(20) NOT NULL DEFAULT 'source'")
 
 
 def downgrade() -> None:

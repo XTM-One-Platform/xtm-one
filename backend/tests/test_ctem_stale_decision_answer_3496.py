@@ -18,7 +18,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_decision_groups as groups
 from app.services import ctem_decision_retarget as retarget
 
@@ -163,7 +162,8 @@ def test_the_not_applied_note_names_both_versions() -> None:
 
 
 def test_a_recorded_stale_answer_never_lets_an_agent_lift_the_decision() -> None:
-    from app.services.work_item import DECISION_LIFT_REFUSAL, _refuse_lifting_decision_without_answer
+    from app.services.work_item import (
+        DECISION_LIFT_REFUSAL, _refuse_lifting_decision_without_answer)
 
     answer = {"answered_at": NOW.isoformat(), "option": "A"}
     stale = SimpleNamespace(

@@ -7,7 +7,8 @@ import uuid
 
 from app.services.builtin_tools import health_modules
 from app.services.health.module_analyst import REFUSAL_REASON
-from app.tools.base import CallableToolExecutor, CompositeToolExecutor, ToolCall, ToolDefinition
+from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                            ToolCall, ToolDefinition)
 
 
 def _defs(*names: str) -> tuple[list[ToolDefinition], CallableToolExecutor]:

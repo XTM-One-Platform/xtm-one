@@ -20,18 +20,14 @@ cost the same. Only agent-scoped usage counts; evaluation overhead is excluded.
 from collections.abc import Mapping
 from decimal import Decimal
 
-from app.evaluation_metrics.core.contracts import MetricDirection, MetricRollup, MetricStatus
+from app.evaluation_metrics.core.contracts import (MetricDirection,
+                                                   MetricRollup, MetricStatus)
 from app.evaluation_metrics.core.errors import ConfigurationError
 from app.evaluation_metrics.performance.pricing import CostBasis, PriceTable
-from app.evaluation_metrics.performance.results import (
-    PerformanceMetadata,
-    PerformanceResult,
-)
+from app.evaluation_metrics.performance.results import (PerformanceMetadata,
+                                                        PerformanceResult)
 from app.evaluation_metrics.performance.telemetry import (
-    ExecutionTelemetry,
-    NormalizedTokenUsage,
-    normalize_token_usage,
-)
+    ExecutionTelemetry, NormalizedTokenUsage, normalize_token_usage)
 from app.evaluation_metrics.performance.units import MetricUnit
 
 COST_META = PerformanceMetadata(
@@ -75,9 +71,7 @@ def _priced_buckets(
             continue
         price = getattr(prices, price_attr)
         if price is None:
-            raise ConfigurationError(
-                f"PriceTable is missing a price for the captured bucket {bucket_name!r}"
-            )
+            raise ConfigurationError(f"PriceTable is missing a price for the captured bucket {bucket_name!r}")
         total += Decimal(count) * price
         applied_prices[bucket_name] = format(price, "f")
         applied_counts[bucket_name] = count

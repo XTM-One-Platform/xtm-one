@@ -10,7 +10,8 @@ from typing import Any
 
 from app.services import exposure_distribution as dist
 from app.services.inventory.outbound import OutboundPlan
-from app.services.inventory.outbound_opencti import NOT_SUPPORTED as OPENCTI_NOT_SUPPORTED
+from app.services.inventory.outbound_opencti import \
+    NOT_SUPPORTED as OPENCTI_NOT_SUPPORTED
 
 
 def _stats(sync: Any, plan: Any) -> dist.RunStats:
@@ -80,7 +81,8 @@ def test_a_module_without_the_push_is_not_supported_never_an_error() -> None:
 
 
 def test_an_opencrq_without_evidence_is_not_supported_and_counts_its_evidence_otherwise() -> None:
-    from app.services.exposure_distribution_opencrq import NEEDS_OPENCRQ_EVIDENCE
+    from app.services.exposure_distribution_opencrq import \
+        NEEDS_OPENCRQ_EVIDENCE
 
     old = OutboundPlan(evidence={"push": 0, "withdraw": 0, "error": NEEDS_OPENCRQ_EVIDENCE})
     assert _stats(_sync("opencrq", {"findings": True}), old).outcome == "not_supported"
@@ -107,7 +109,8 @@ def test_openaev_run_counts_its_finding_plan_and_its_rejections() -> None:
 
 
 def test_an_openaev_without_the_ingest_routes_is_not_supported_never_an_error() -> None:
-    from app.services.exposure_distribution_openaev import NOT_SUPPORTED as OPENAEV_NOT_SUPPORTED
+    from app.services.exposure_distribution_openaev import \
+        NOT_SUPPORTED as OPENAEV_NOT_SUPPORTED
 
     plan = OutboundPlan(platform="openaev", evidence={"state": OPENAEV_NOT_SUPPORTED, "push": 0, "withdraw": 0})
     stats = _stats(_sync("openaev", {"findings": True}), plan)

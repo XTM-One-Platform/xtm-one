@@ -16,20 +16,9 @@ from urllib.parse import quote
 from app.integrations.http import format_pagination_hint, safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._common import (
-    _PROVIDER,
-    _SOURCE,
-    ENTITY_PATHS,
-    as_int,
-    attributes_of,
-    clamp,
-    client,
-    cursor_of,
-    data_of,
-    trunc,
-    ts,
-    url_identifier,
-)
+from ._common import (_PROVIDER, _SOURCE, ENTITY_PATHS, as_int, attributes_of,
+                      clamp, client, cursor_of, data_of, trunc, ts,
+                      url_identifier)
 
 _VOTE_VERDICTS = frozenset({"harmless", "malicious"})
 
@@ -50,11 +39,7 @@ def _format_comment(obj: dict[str, Any]) -> str:
     attrs = attributes_of(obj)
     date = ts(attrs.get("date"))
     tags = attrs.get("tags")
-    tag_str = (
-        f" [{trunc(', '.join(str(t) for t in tags[:5]), 200)}]"
-        if isinstance(tags, list) and tags
-        else ""
-    )
+    tag_str = f" [{trunc(', '.join(str(t) for t in tags[:5]), 200)}]" if isinstance(tags, list) and tags else ""
     votes = attrs.get("votes")
     vote_str = ""
     if isinstance(votes, dict) and any(votes.values()):
@@ -65,9 +50,7 @@ def _format_comment(obj: dict[str, Any]) -> str:
     )
 
 
-def register(
-    api: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     """Register comment + vote tools and return their definitions."""
 
     async def get_vt_comments(

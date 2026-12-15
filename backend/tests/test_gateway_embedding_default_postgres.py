@@ -10,10 +10,8 @@ import contextlib
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 import app.models  # noqa: F401 - registers every mapper
+import pytest
 from app.api.v1.platform_settings_helpers import get_platform_settings
 from app.api.v1.settings import _ensure_platform_default_model
 from app.core.config import settings
@@ -23,6 +21,7 @@ from app.llm.gateway_provider import FiligranGatewayProvider
 from app.models.agent_memory_entry import AgentMemoryEntry
 from app.models.embedding import Embedding
 from app.models.llm_config import LLMProviderConfig
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

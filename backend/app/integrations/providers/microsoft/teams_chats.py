@@ -9,42 +9,30 @@ from typing import Any
 
 from app.integrations.http import format_entity_list
 from app.services import chat_reply_guard
-from app.services.teams_chat_posts import REPLY_GUARD_CHANNEL, chat_conversation_key, record_teams_chat_post
-from app.services.teams_late_reply import RECENT_MESSAGES, message_to_quote, with_quote
-from app.tools.base import CallableToolExecutor, SendGuard, ToolDefinition, WriteCoalescing, WriteReadBack
+from app.services.teams_chat_posts import (REPLY_GUARD_CHANNEL,
+                                           chat_conversation_key,
+                                           record_teams_chat_post)
+from app.services.teams_late_reply import (RECENT_MESSAGES, message_to_quote,
+                                           with_quote)
+from app.tools.base import (CallableToolExecutor, SendGuard, ToolDefinition,
+                            WriteCoalescing, WriteReadBack)
 
-from ._cards import build_chat_message, card_note, card_schema, card_sent_note, nothing_to_post, parse_card
-from ._common import (
-    _BASE_URL,
-    _PROVIDER,
-    MicrosoftContext,
-    _coerce_int,
-    _parse_graph_timestamp,
-)
-from ._kept_files import file_attachments, keep_file_attachments, kept_files_note
-from ._mentions import (
-    CHAT_MENTION_TYPES,
-    build_message,
-    mentions_schema,
-    parse_mentions,
-    posted_note,
-    sent_note,
-)
-from ._teams import (
-    _chat_message_target,
-    _format_chat_listing,
-    _format_chat_participants,
-    _format_message_detail,
-    _format_unreferenced_hosted_contents,
-    _looks_empty,
-    _soft_delete_message,
-    _teams_segment,
-    _validate_teams_chat_id,
-    _validate_teams_message_id,
-    teams_reaction_refusal,
-    teams_reaction_type,
-)
-from ._voice_notes import audio_hosted_contents, heard_hosted_lines, heard_lines, with_heard
+from ._cards import (build_chat_message, card_note, card_schema,
+                     card_sent_note, nothing_to_post, parse_card)
+from ._common import (_BASE_URL, _PROVIDER, MicrosoftContext, _coerce_int,
+                      _parse_graph_timestamp)
+from ._kept_files import (file_attachments, keep_file_attachments,
+                          kept_files_note)
+from ._mentions import (CHAT_MENTION_TYPES, build_message, mentions_schema,
+                        parse_mentions, posted_note, sent_note)
+from ._teams import (_chat_message_target, _format_chat_listing,
+                     _format_chat_participants, _format_message_detail,
+                     _format_unreferenced_hosted_contents, _looks_empty,
+                     _soft_delete_message, _teams_segment,
+                     _validate_teams_chat_id, _validate_teams_message_id,
+                     teams_reaction_refusal, teams_reaction_type)
+from ._voice_notes import (audio_hosted_contents, heard_hosted_lines,
+                           heard_lines, with_heard)
 
 logger = logging.getLogger(__name__)
 
@@ -238,8 +226,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                         # A later page failing should not throw away the
                         # chats already collected — degrade to a partial list.
                         logger.warning(
-                            "list_all_microsoft_chat_messages: chat paging "
-                            "stopped early after %d chat(s): %s",
+                            "list_all_microsoft_chat_messages: chat paging stopped early after %d chat(s): %s",
                             len(chats),
                             err,
                         )
@@ -284,9 +271,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                     msgs = [
                         m
                         for m in msgs
-                        if (ts := _parse_graph_timestamp(m.get("createdDateTime")))
-                        is not None
-                        and ts >= since_dt
+                        if (ts := _parse_graph_timestamp(m.get("createdDateTime"))) is not None and ts >= since_dt
                     ]
                 return msgs, None
 
@@ -324,11 +309,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
             topic = chat.get("topic") or "(no topic)"
             members_str = _format_chat_participants(chat.get("members", []))
 
-            header = (
-                f"### Chat: {topic} [{chat_type}]\n"
-                f"Participants: {members_str}\n"
-                f"Chat ID: {chat.get('id', '')}"
-            )
+            header = f"### Chat: {topic} [{chat_type}]\nParticipants: {members_str}\nChat ID: {chat.get('id', '')}"
 
             if fetch_err:
                 sections.append(f"{header}\n(Could not fetch messages: {fetch_err})")
@@ -353,8 +334,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         # ``len(results)`` counts every chat attempted — including the ones
         # whose fetch failed and only produced an error placeholder section.
         summary = (
-            f"Found {total_messages} message(s) in {chats_with_messages} of "
-            f"{len(results)} chat(s){time_note}:\n\n"
+            f"Found {total_messages} message(s) in {chats_with_messages} of {len(results)} chat(s){time_note}:\n\n"
         )
         return summary + "\n\n---\n\n".join(sections)
 
@@ -528,9 +508,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         """
         if err := _validate_teams_chat_id(chat_id, "update_microsoft_chat_message"):
             return err
-        if err := _validate_teams_message_id(
-            message_id, "update_microsoft_chat_message"
-        ):
+        if err := _validate_teams_message_id(message_id, "update_microsoft_chat_message"):
             return err
         requests, err = parse_mentions(mentions, CHAT_MENTION_TYPES)
         if err:
@@ -857,8 +835,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                     "url": {
                         "type": "string",
                         "description": (
-                            "A Teams message link (https://teams.microsoft.com/l/message/...), "
-                            "instead of the IDs"
+                            "A Teams message link (https://teams.microsoft.com/l/message/...), instead of the IDs"
                         ),
                         "default": "",
                     },
@@ -946,15 +923,12 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                     },
                     "message_id": {
                         "type": "string",
-                        "description": (
-                            "ID of the message to edit (from send or list)"
-                        ),
+                        "description": ("ID of the message to edit (from send or list)"),
                     },
                     "message": {
                         "type": "string",
                         "description": (
-                            "Replacement body in Markdown. Do NOT wrap in "
-                            "HTML tags and do NOT entity-encode tags."
+                            "Replacement body in Markdown. Do NOT wrap in HTML tags and do NOT entity-encode tags."
                         ),
                     },
                     "content_type": {

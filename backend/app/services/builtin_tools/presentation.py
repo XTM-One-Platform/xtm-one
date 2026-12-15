@@ -120,84 +120,60 @@ from typing import TYPE_CHECKING, Any
 
 from app.core.utils import format_exception_message, safe_uuid
 from app.llm.base import AGENT_CHECK_FILE_SOURCE
-from app.services.presentation_chrome import (
-    footer_status_line,
-    opening_subtitle,
-    template_chrome_redraws,
-)
+from app.services.presentation_chrome import (footer_status_line,
+                                              opening_subtitle,
+                                              template_chrome_redraws)
 from app.services.presentation_guidance import (
-    ARCHITECTURE_BARE_HINT,
-    ARCHITECTURE_EDGE_HINT,
-    build_generate_presentation_description,
-    build_presentation_reference,
-    format_org_chart_guidance,
-)
-from app.services.presentation_markup import literal_markdown_links, slide_link_targets
-from app.services.presentation_notes import (
-    NOTES_OPTIONAL_LAYOUTS,
-    format_notes_coverage,
-    notes_coverage,
-)
-from app.services.presentation_patch import (
-    LAYOUT_DECK_FIELDS,
-    MAX_OPERATIONS,
-    OPERATIONS,
-    ImageSwap,
-    PatchResult,
-    PresentationPatchError,
-    PresentationPatchNoChangeError,
-    TextMatch,
-    apply_operations,
-    canonical,
-    coerce_operations,
-    coerce_revision,
-    describe_operations,
-    parse_slide_selection,
-    reconcile,
-    search_text,
-    summarize_patch,
-    verify_untouched,
-)
-from app.services.presentation_pictures import (
-    PictureFacts,
-    PicturePlacement,
-    canonical_file_reference,
-    picture_placements,
-    slide_file_ids,
-    slide_file_references,
-)
-from app.services.presentation_spec import (
-    DASHBOARD_TILE_SIZES,
-    DEFAULT_SLIDE_CAP,
-    HERO_TONES,
-    HERO_VARIANTS,
-    MAX_SLIDE_CAP,
-    MAX_TITLE_CHARS,
-    OVERLAY_VARIANTS,
-    PRESENTATION_ASPECT_RATIOS,
-    PRESENTATION_THEMES,
-    PRESENTATION_TRANSITIONS,
-    SHARED_HEROES,
-    SLIDE_LAYOUTS,
-    SLIDE_PALETTES,
-    PresentationSpecError,
-    org_chart_hint_note,
-    slide_theme_override,
-    spec_kind,
-    unit_noun,
-    validate_spec,
-)
+    ARCHITECTURE_BARE_HINT, ARCHITECTURE_EDGE_HINT,
+    build_generate_presentation_description, build_presentation_reference,
+    format_org_chart_guidance)
+from app.services.presentation_markup import (literal_markdown_links,
+                                              slide_link_targets)
+from app.services.presentation_notes import (NOTES_OPTIONAL_LAYOUTS,
+                                             format_notes_coverage,
+                                             notes_coverage)
+from app.services.presentation_patch import (LAYOUT_DECK_FIELDS,
+                                             MAX_OPERATIONS, OPERATIONS,
+                                             ImageSwap, PatchResult,
+                                             PresentationPatchError,
+                                             PresentationPatchNoChangeError,
+                                             TextMatch, apply_operations,
+                                             canonical, coerce_operations,
+                                             coerce_revision,
+                                             describe_operations,
+                                             parse_slide_selection, reconcile,
+                                             search_text, summarize_patch,
+                                             verify_untouched)
+from app.services.presentation_pictures import (PictureFacts, PicturePlacement,
+                                                canonical_file_reference,
+                                                picture_placements,
+                                                slide_file_ids,
+                                                slide_file_references)
+from app.services.presentation_spec import (DASHBOARD_TILE_SIZES,
+                                            DEFAULT_SLIDE_CAP, HERO_TONES,
+                                            HERO_VARIANTS, MAX_SLIDE_CAP,
+                                            MAX_TITLE_CHARS, OVERLAY_VARIANTS,
+                                            PRESENTATION_ASPECT_RATIOS,
+                                            PRESENTATION_THEMES,
+                                            PRESENTATION_TRANSITIONS,
+                                            SHARED_HEROES, SLIDE_LAYOUTS,
+                                            SLIDE_PALETTES,
+                                            PresentationSpecError,
+                                            org_chart_hint_note,
+                                            slide_theme_override, spec_kind,
+                                            unit_noun, validate_spec)
 from app.services.share_principals import MAX_PRINCIPALS_PER_CALL
-from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult, WriteReadBack
+from app.tools.base import (CallableToolExecutor, FileContext, ToolDefinition,
+                            ToolResult, WriteReadBack)
 from app.tools.tool_events import PRESENTATION_SAVED_EVENT, emit_tool_event
 
 from ._shared import TurnExport, export_result, format_file_size, logger
 
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.llm.base import FileRef
     from app.models.presentation import Presentation
+    from sqlalchemy.ext.asyncio import AsyncSession
+
 
 def _refusal(message: str) -> ToolResult:
     """A call turned down for a validation reason: nothing changed, and *message* says what to do instead.
@@ -220,19 +196,13 @@ def _delete_refusal(presentation: Presentation, tier: str | None) -> str:
     """Why ``delete_presentation`` leaves a deck the user can see but does not own."""
     name = f"**{presentation.title}** (`{presentation.id}`)"
     if presentation.is_company_managed:
-        return (
-            f"Nothing was deleted: {name} is published to the company, and only an administrator "
-            "can delete it."
-        )
+        return f"Nothing was deleted: {name} is published to the company, and only an administrator can delete it."
     if tier == "config":
         return (
             f"Nothing was deleted: {name} is shared with the user for editing, but only its owner "
             "can delete it. Ask the owner, or leave it as it is."
         )
-    return (
-        f"Nothing was deleted: {name} is shared with the user read-only, and only its owner "
-        "can delete it."
-    )
+    return f"Nothing was deleted: {name} is shared with the user read-only, and only its owner can delete it."
 
 
 #: How many slides one ``capture_presentation_slides`` call may return. Each
@@ -284,10 +254,7 @@ def _unchanged_capture_line(unchanged: list[int], captured: list[int]) -> str:
             "each renders the identical PNG and keeps its file id. If you edited them since, "
             "the edit did not change what they show."
         )
-    return (
-        f"\n\nSlide(s) {listed} render the identical PNG of your earlier capture this turn "
-        "and keep its file id."
-    )
+    return f"\n\nSlide(s) {listed} render the identical PNG of your earlier capture this turn and keep its file id."
 
 
 #: Per-call budget for the spec JSON returned by ``get_presentation``. A 100-slide
@@ -317,7 +284,7 @@ _EDIT_DESCRIPTION = (
     "generate_presentation with presentation_id is only "
     "for rewriting a deck wholesale: a re-submitted deck drifts on every slide "
     "the user did not ask about. You do not need the other slides in context: "
-    "get_presentation(slides=\"12\") reads the one you change. Address a slide "
+    'get_presentation(slides="12") reads the one you change. Address a slide '
     "by its 1-based number or its id (both in every outline); address a block "
     "by position: '3' = block 3; on a columns SLIDE '2.3' = column 2, block 3; "
     "inside a block, '3.2' = 2nd child of callout 3, '3.2.1' = block 3 "
@@ -354,10 +321,7 @@ _EDIT_DESCRIPTION = (
     + " "
     + ARCHITECTURE_EDGE_HINT
     + " An org chart is changed seat by seat: update_block with the block's whole nodes list, or "
-    "replace_block with a new org_chart. "
-    + format_org_chart_guidance()
-    + "\nOperations:\n"
-    + describe_operations()
+    "replace_block with a new org_chart. " + format_org_chart_guidance() + "\nOperations:\n" + describe_operations()
 )
 
 _EDIT_INPUT_SCHEMA: dict = {
@@ -366,8 +330,7 @@ _EDIT_INPUT_SCHEMA: dict = {
         "presentation_id": {
             "type": "string",
             "description": (
-                "UUID of the deck to edit (from generate_presentation, "
-                "get_presentation or a /presentations/ID link)."
+                "UUID of the deck to edit (from generate_presentation, get_presentation or a /presentations/ID link)."
             ),
         },
         "operations": {
@@ -428,8 +391,7 @@ _EDIT_INPUT_SCHEMA: dict = {
                     "after": {
                         "type": "string",
                         "description": (
-                            "insert_slide: put the new slide right after this slide "
-                            "(its number or its id)."
+                            "insert_slide: put the new slide right after this slide (its number or its id)."
                         ),
                     },
                     "to": {
@@ -812,7 +774,9 @@ def gone_pictures_line(spec: dict, gone: list[tuple[str, str | None, str]]) -> s
     unit = unit_noun(spec, 1)
     places = [
         placement.label(unit)
-        for placement, (path, _layout, _value) in zip(picture_placements(spec), slide_file_references(spec), strict=True)
+        for placement, (path, _layout, _value) in zip(
+            picture_placements(spec), slide_file_references(spec), strict=True
+        )
         if path in paths
     ]
     count = len({canonical_file_reference(value) for _path, _layout, value in gone})
@@ -912,8 +876,7 @@ def _render_edit_account(
     if outcome.changed:
         lines.append("Changed:")
         lines.extend(
-            f"  {ref.index}. [{ref.layout}] {ref.title}  link: {slide_link(deck_id, ref.id)}"
-            for ref in outcome.changed
+            f"  {ref.index}. [{ref.layout}] {ref.title}  link: {slide_link(deck_id, ref.id)}" for ref in outcome.changed
         )
     if outcome.inserted:
         lines.append("Inserted:")
@@ -924,7 +887,9 @@ def _render_edit_account(
     if outcome.deleted:
         lines.append(
             "Deleted: "
-            + "; ".join(f"former {unit_noun(spec, 1)} {ref.index} [{ref.layout}] {ref.title}" for ref in outcome.deleted)
+            + "; ".join(
+                f"former {unit_noun(spec, 1)} {ref.index} [{ref.layout}] {ref.title}" for ref in outcome.deleted
+            )
         )
     if outcome.moved:
         lines.append(
@@ -1140,7 +1105,7 @@ def format_text_search(
         where.append(f"in the deck's {', '.join(deck_fields)}")
     lines = [
         f"{head}\n{len(matches)} occurrence(s), {' and '.join(where)}. Nothing was changed.",
-        *(f"- {_match_place(spec, m)}: \"{m.snippet}\"" for m in matches[:_SEARCH_LIST_LIMIT]),
+        *(f'- {_match_place(spec, m)}: "{m.snippet}"' for m in matches[:_SEARCH_LIST_LIMIT]),
     ]
     if len(matches) > _SEARCH_LIST_LIMIT:
         lines.append(
@@ -1155,9 +1120,7 @@ def format_text_search(
     return "\n".join(lines)
 
 
-def template_status_line(
-    template_name: str | None, supported_schemes: object, *, note: str | None = None
-) -> str:
+def template_status_line(template_name: str | None, supported_schemes: object, *, note: str | None = None) -> str:
     """The ``Template:`` line of a tool result.
 
     Names the template that brands the deck and the colour schemes it can
@@ -1171,11 +1134,7 @@ def template_status_line(
     if not template_name:
         line = "Template: none (free deck - renderer theme only, dark or light; link one with template_id)"
     else:
-        schemes = (
-            [str(s) for s in supported_schemes]
-            if isinstance(supported_schemes, (list, tuple))
-            else []
-        )
+        schemes = [str(s) for s in supported_schemes] if isinstance(supported_schemes, (list, tuple)) else []
         if not schemes:
             line = f"Template: {template_name}"
         else:
@@ -1252,11 +1211,9 @@ async def layout_check_note(
         return ""
     if written_slide_ids is not None and not written_slide_ids:
         return ""
-    from app.services.presentation_layout import (
-        check_presentation_layout,
-        format_layout_report,
-        narrow_layout_report,
-    )
+    from app.services.presentation_layout import (check_presentation_layout,
+                                                  format_layout_report,
+                                                  narrow_layout_report)
 
     try:
         report = await check_presentation_layout(deck_id, user_uuid, spec, expected_revision=revision)
@@ -1302,16 +1259,15 @@ async def resolve_presentation_id_prefix(db: Any, value: object, user_id: str) -
     not an id prefix and a prefix starting no deck come back unchanged."""
     from app.api.v1.helpers import get_user_group_ids, user_visible_filter
     from app.models.presentation import Presentation
-    from app.services.builtin_tools.id_prefix import id_prefix, resolve_id_prefix
+    from app.services.builtin_tools.id_prefix import (id_prefix,
+                                                      resolve_id_prefix)
 
     user_uuid = safe_uuid(user_id)
     if id_prefix(value) is None or user_uuid is None:
         return value, None
     groups = await get_user_group_ids(db, user_uuid)
     visible = user_visible_filter(Presentation, user_uuid, groups)
-    return await resolve_id_prefix(
-        db, Presentation, value, [visible], noun="presentations", label=Presentation.title
-    )
+    return await resolve_id_prefix(db, Presentation, value, [visible], noun="presentations", label=Presentation.title)
 
 
 def _with_presentation_id_prefix(handler: Any, user_id: str) -> Any:
@@ -1381,28 +1337,25 @@ def build_presentation_tools(
         **_kw: object,
     ) -> ToolResult:
         from app.core.database import async_session
-        from app.services.presentations import (
-            DECK_SLIDE_DEFAULT_KEYS,
-            TemplateChoiceError,
-            apply_deck_defaults,
-            deck_heroes,
-            fit_slide_heroes,
-            fit_slide_themes_to_schemes,
-            fit_theme_to_schemes,
-            format_template_choice,
-            list_template_options,
-            load_visible_presentation,
-            load_visible_template_facts,
-            load_writable_presentation,
-            mark_template_choice_asked,
-            resolve_deck_template_id,
-            save_presentation,
-            slide_hero_snap_note,
-            slide_theme_snap_note,
-            template_choice_asked,
-            template_choice_settled,
-            theme_fits_schemes,
-        )
+        from app.services.presentations import (DECK_SLIDE_DEFAULT_KEYS,
+                                                TemplateChoiceError,
+                                                apply_deck_defaults,
+                                                deck_heroes, fit_slide_heroes,
+                                                fit_slide_themes_to_schemes,
+                                                fit_theme_to_schemes,
+                                                format_template_choice,
+                                                list_template_options,
+                                                load_visible_presentation,
+                                                load_visible_template_facts,
+                                                load_writable_presentation,
+                                                mark_template_choice_asked,
+                                                resolve_deck_template_id,
+                                                save_presentation,
+                                                slide_hero_snap_note,
+                                                slide_theme_snap_note,
+                                                template_choice_asked,
+                                                template_choice_settled,
+                                                theme_fits_schemes)
 
         # LLMs occasionally hand a JSON *string* to an array-typed parameter.
         # Parsing it here turns a guaranteed failure into a working call; a
@@ -1431,8 +1384,7 @@ def build_presentation_tools(
             target_id = safe_uuid(str(presentation_id).strip())
             if target_id is None:
                 return _refusal(
-                    "presentation_id must be the UUID of a deck you generated "
-                    "earlier (omit it to create a new deck)."
+                    "presentation_id must be the UUID of a deck you generated earlier (omit it to create a new deck)."
                 )
 
         if isinstance(chrome, str):
@@ -1465,13 +1417,9 @@ def build_presentation_tools(
                     # Writable = the user's own deck, or one shared with them
                     # for editing — the contract that lets a colleague
                     # keep working on a deck with their own assistant.
-                    existing = await load_writable_presentation(
-                        own_db, target_id, user_id=user_uuid, for_update=True
-                    )
+                    existing = await load_writable_presentation(own_db, target_id, user_id=user_uuid, for_update=True)
                     if existing is None:
-                        visible = await load_visible_presentation(
-                            own_db, target_id, user_id=user_uuid
-                        )
+                        visible = await load_visible_presentation(own_db, target_id, user_id=user_uuid)
                         if visible is None:
                             return _refusal(
                                 f"No presentation `{presentation_id}` you can "
@@ -1498,9 +1446,7 @@ def build_presentation_tools(
                             if isinstance(stored.get(key), str) and stored[key]
                         },
                     )
-                    if "chrome" not in spec_payload and isinstance(
-                        stored.get("chrome"), dict
-                    ):
+                    if "chrome" not in spec_payload and isinstance(stored.get("chrome"), dict):
                         spec_payload["chrome"] = stored["chrome"]
 
                 # The template of a NEW deck is the user's choice. In a
@@ -1534,10 +1480,7 @@ def build_presentation_tools(
                             )
                     elif len(options) == 1 and not template_named:
                         template_id = str(options[0].id)
-                        template_note = (
-                            "the only template available to this user, so it was used "
-                            "without asking"
-                        )
+                        template_note = "the only template available to this user, so it was used without asking"
                 elif existing is None and not template_named:
                     template_note = "platform default: no template was named"
 
@@ -1545,9 +1488,7 @@ def build_presentation_tools(
                     template_uuid, explicit_none = await resolve_deck_template_id(
                         own_db,
                         requested=template_id,
-                        existing_template_id=(
-                            existing.template_container_id if existing else None
-                        ),
+                        existing_template_id=(existing.template_container_id if existing else None),
                         is_edit=existing is not None,
                     )
                 except TemplateChoiceError as exc:
@@ -1594,9 +1535,7 @@ def build_presentation_tools(
                 # the correction is stated in the result, so the agent never
                 # believes it delivered a light deck the brand cannot render.
                 theme_note = ""
-                if facts is not None and not theme_fits_schemes(
-                    spec_payload.get("theme"), facts.supported_schemes
-                ):
+                if facts is not None and not theme_fits_schemes(spec_payload.get("theme"), facts.supported_schemes):
                     asked = str(spec_payload.get("theme") or "dark")
                     spec_payload["theme"] = fit_theme_to_schemes(asked, facts.supported_schemes)
                     theme_note = (
@@ -1653,9 +1592,7 @@ def build_presentation_tools(
                     verify_carried=slide_file_ids(existing.spec) if existing is not None else (),
                     gone_pictures=gone,
                     author_id=user_uuid,
-                    change_summary=(
-                        change_summary if isinstance(change_summary, str) else None
-                    ),
+                    change_summary=(change_summary if isinstance(change_summary, str) else None),
                     # How long the deck may run is the template's to say:
                     # a free deck takes the platform default.
                     slide_cap=facts.slide_cap if facts is not None else DEFAULT_SLIDE_CAP,
@@ -1681,9 +1618,7 @@ def build_presentation_tools(
                 # before this tool returns, and the stage in the studio, the
                 # viewer and the chat card must not wait for that render to
                 # show a deck the database already serves. Never raises.
-                await emit_tool_event(
-                    PRESENTATION_SAVED_EVENT, presentation_id=deck_id, revision=revision
-                )
+                await emit_tool_event(PRESENTATION_SAVED_EVENT, presentation_id=deck_id, revision=revision)
         except PresentationSpecError as exc:
             # Validation failure: the deck was NOT written. The message names the
             # offending field(s), so return it verbatim.
@@ -1761,30 +1696,16 @@ def build_presentation_tools(
         from app.core.database import async_session
         from app.services.presentation_patch import SlideRef
         from app.services.presentations import (
-            TEMPLATE_NONE,
-            deck_heroes,
-            deck_theme_change_note,
-            effective_slide_cap,
-            fit_slide_heroes,
-            fit_slide_themes_to_schemes,
-            fit_theme_to_schemes,
-            gone_pictures_note,
-            introduced_slide_heroes,
-            introduced_slide_themes,
-            load_visible_presentation,
-            load_visible_template_facts,
-            load_writable_presentation,
-            save_presentation,
-            slide_hero_snap_note,
-            slide_theme_snap_note,
-            theme_fits_schemes,
-            unsupported_slide_hero_message,
-            unsupported_slide_heroes,
-            unsupported_slide_theme_message,
-            unsupported_slide_themes,
-            unsupported_theme_message,
-            verify_file_references,
-        )
+            TEMPLATE_NONE, deck_heroes, deck_theme_change_note,
+            effective_slide_cap, fit_slide_heroes, fit_slide_themes_to_schemes,
+            fit_theme_to_schemes, gone_pictures_note, introduced_slide_heroes,
+            introduced_slide_themes, load_visible_presentation,
+            load_visible_template_facts, load_writable_presentation,
+            save_presentation, slide_hero_snap_note, slide_theme_snap_note,
+            theme_fits_schemes, unsupported_slide_hero_message,
+            unsupported_slide_heroes, unsupported_slide_theme_message,
+            unsupported_slide_themes, unsupported_theme_message,
+            verify_file_references)
 
         _refuse = _refusal
 
@@ -1838,9 +1759,7 @@ def build_presentation_tools(
                 # the lost update. The lock spans the
                 # patch, the file check and the save, all of it in-process or
                 # in this transaction; the layout render happens after commit.
-                existing = await load_writable_presentation(
-                    own_db, deck_id, user_id=user_uuid, for_update=True
-                )
+                existing = await load_writable_presentation(own_db, deck_id, user_id=user_uuid, for_update=True)
                 if existing is None:
                     visible = await load_visible_presentation(own_db, deck_id, user_id=user_uuid)
                     if visible is None:
@@ -1898,9 +1817,7 @@ def build_presentation_tools(
                 template_changed = (unlink and current_template is not None) or (
                     new_template_uuid is not None and new_template_uuid != current_template
                 )
-                effective_template = (
-                    None if unlink else (new_template_uuid if relink else current_template)
-                )
+                effective_template = None if unlink else (new_template_uuid if relink else current_template)
                 # How many slides the deck may hold is the template's to say,
                 # so the facts are read BEFORE the operations run when
                 # one of them can grow the deck - insert_slide refuses at the
@@ -1911,9 +1828,7 @@ def build_presentation_tools(
                 cap_loaded = False
                 slide_cap = DEFAULT_SLIDE_CAP
                 if effective_template is not None and any(op.get("op") == "insert_slide" for op in ops):
-                    cap_facts = await load_visible_template_facts(
-                        own_db, effective_template, user_id=user_uuid
-                    )
+                    cap_facts = await load_visible_template_facts(own_db, effective_template, user_id=user_uuid)
                     cap_loaded = True
                     if cap_facts is not None:
                         slide_cap = cap_facts.slide_cap
@@ -1967,9 +1882,7 @@ def build_presentation_tools(
                     facts = (
                         cap_facts
                         if cap_loaded
-                        else await load_visible_template_facts(
-                            own_db, effective_template, user_id=user_uuid
-                        )
+                        else await load_visible_template_facts(own_db, effective_template, user_id=user_uuid)
                     )
                     if facts is None and template_changed:
                         return _refuse(
@@ -1983,9 +1896,7 @@ def build_presentation_tools(
                             "presentation template from search_templates (kind=presentation)."
                         )
                 theme_note = ""
-                if facts is not None and not theme_fits_schemes(
-                    outcome.spec.get("theme"), facts.supported_schemes
-                ):
+                if facts is not None and not theme_fits_schemes(outcome.spec.get("theme"), facts.supported_schemes):
                     if "theme" in outcome.deck_fields and not template_changed:
                         # The agent SET a theme this template cannot dress:
                         # refused, never silently degraded - the user asked
@@ -2019,9 +1930,7 @@ def build_presentation_tools(
                         # A slide an operation named but left as it was
                         # DID change now: it moves from the unchanged
                         # account to the changed one, never in both.
-                        outcome.named_unchanged = [
-                            ref for ref in outcome.named_unchanged if ref.id != slide.get("id")
-                        ]
+                        outcome.named_unchanged = [ref for ref in outcome.named_unchanged if ref.id != slide.get("id")]
                         outcome.changed.append(
                             SlideRef(
                                 index=index + 1,
@@ -2166,17 +2075,13 @@ def build_presentation_tools(
                 template_summary = ""
                 if template_changed:
                     template_summary = (
-                        f"Applied template '{facts.name}'"
-                        if facts is not None
-                        else "Unlinked the template (free deck)"
+                        f"Applied template '{facts.name}'" if facts is not None else "Unlinked the template (free deck)"
                     )
                 derived = summarize_patch(outcome, patched)
                 if template_summary:
                     derived = template_summary if derived == "No change" else f"{template_summary}; {derived}"
                 summary = (
-                    change_summary.strip()
-                    if isinstance(change_summary, str) and change_summary.strip()
-                    else derived
+                    change_summary.strip() if isinstance(change_summary, str) and change_summary.strip() else derived
                 )
                 summary = gone_pictures_note(summary, gone)
                 previous_revision = existing.revision
@@ -2274,14 +2179,12 @@ def build_presentation_tools(
                     for _path, _layout, value in slide_file_references(deck)
                 }
                 described = {
-                    file_id
-                    for swap in outcome.image_swaps
-                    for file_id in (swap.find, swap.replace)
-                    if file_id in shown
+                    file_id for swap in outcome.image_swaps for file_id in (swap.find, swap.replace) if file_id in shown
                 }
                 if described:
                     from app.api.v1.helpers import get_user_group_ids
-                    from app.services.presentation_pictures import load_picture_facts
+                    from app.services.presentation_pictures import \
+                        load_picture_facts
 
                     try:
                         swap_facts = await load_picture_facts(
@@ -2328,9 +2231,7 @@ def build_presentation_tools(
         # deck (the same template_chrome_redraws() reading that gated
         # the footer read-back above), never by widening the global set.
         redraws_every_slide = (
-            template_changed
-            or any(name in LAYOUT_DECK_FIELDS for name in outcome.deck_fields)
-            or chrome_text_changed
+            template_changed or any(name in LAYOUT_DECK_FIELDS for name in outcome.deck_fields) or chrome_text_changed
         )
         layout_note = await layout_check_note(
             deck_id,
@@ -2379,19 +2280,15 @@ def build_presentation_tools(
             return build_presentation_reference(reference)
         from app.core.database import async_session
         from app.services.presentation_comments import (
-            format_open_comments_for_agent,
-            list_comments,
-        )
-        from app.services.presentation_public_links import load_public_link, public_link_status_line
+            format_open_comments_for_agent, list_comments)
+        from app.services.presentation_public_links import (
+            load_public_link, public_link_status_line)
         from app.services.presentation_sharing import describe_sharing
         from app.services.presentation_versions import resolve_user_names
-        from app.services.presentations import (
-            deck_heroes,
-            deck_permission,
-            load_visible_presentation,
-            load_visible_template_facts,
-            served_hero_spec,
-        )
+        from app.services.presentations import (deck_heroes, deck_permission,
+                                                load_visible_presentation,
+                                                load_visible_template_facts,
+                                                served_hero_spec)
 
         deck_id = safe_uuid((presentation_id or "").strip())
         user_uuid = safe_uuid(user_id)
@@ -2402,39 +2299,30 @@ def build_presentation_tools(
 
         try:
             async with async_session() as own_db:
-                loaded = await load_visible_presentation(
-                    own_db, deck_id, user_id=user_uuid
-                )
+                loaded = await load_visible_presentation(own_db, deck_id, user_id=user_uuid)
                 if loaded is None:
-                    return (
-                        f"No presentation `{presentation_id}` you can access was found."
-                    )
+                    return f"No presentation `{presentation_id}` you can access was found."
                 presentation, group_ids = loaded
                 spec = presentation.spec or {}
                 revision = presentation.revision
-                editable = deck_permission(
-                    presentation, user_id=user_uuid, user_group_ids=group_ids
-                ) in ("owner", "config")
+                editable = deck_permission(presentation, user_id=user_uuid, user_group_ids=group_ids) in (
+                    "owner",
+                    "config",
+                )
                 # Open review notes ride along: a reviewer's "shorten
                 # slide 5" is exactly what the owner's assistant should act on
                 # next. Each carries its comment id — the handle
                 # resolve_presentation_comment takes once the user asks for
                 # the note to be closed; this read never closes one itself.
                 comments = await list_comments(own_db, presentation.id)
-                names = await resolve_user_names(
-                    own_db, [c.author_id for c in comments]
-                )
-                open_comments = format_open_comments_for_agent(
-                    comments, spec=spec, names=names
-                )
+                names = await resolve_user_names(own_db, [c.author_id for c in comments])
+                open_comments = format_open_comments_for_agent(comments, spec=spec, names=names)
                 # The template that brands the deck and the schemes it allows:
                 # read AFTER the comments so the fixture order of the
                 # existing read-back tests is kept; as this reader may see it,
                 # so a template that vanished or was un-shared reads as free -
                 # the same answer the REST response gives the same reader.
-                facts = await load_visible_template_facts(
-                    own_db, presentation.template_container_id, user_id=user_uuid
-                )
+                facts = await load_visible_template_facts(own_db, presentation.template_container_id, user_id=user_uuid)
                 template_line = template_status_line(
                     facts.name if facts is not None else None,
                     facts.supported_schemes if facts is not None else None,
@@ -2510,19 +2398,14 @@ def build_presentation_tools(
         # reader could not act on it, so their read stays cheap. Pinned to the
         # revision just read: right after a save this is the report the save
         # produced, served from its cache rather than rendered a second time.
-        layout_note = (
-            await layout_check_note(deck_id, user_uuid, spec, revision=revision) if editable else ""
-        )
+        layout_note = await layout_check_note(deck_id, user_uuid, spec, revision=revision) if editable else ""
 
         access = (
             "you can edit it in place: edit_presentation changes one slide, block or "
             "word and leaves every other slide byte-identical; "
             "generate_presentation(presentation_id=...) only to rewrite it wholesale"
             if editable
-            else (
-                "shared with you READ-ONLY: to change it, copy it with "
-                "duplicate_presentation and edit the copy"
-            )
+            else ("shared with you READ-ONLY: to change it, copy it with duplicate_presentation and edit the copy")
         )
         # The marker is the same one generate_presentation returns: a user who
         # opens a deck shared with them ("load /presentations/<id> and show it")
@@ -2562,8 +2445,7 @@ def build_presentation_tools(
             shown, left = _slide_payloads(spec, selected, _SPEC_READBACK_BUDGET)
             body = (
                 f"Deck settings: {_deck_settings(spec)}\n\n"
-                f"{noun.capitalize()} {_format_positions(selected[: len(shown)])} in full:\n"
-                + "\n".join(shown)
+                f"{noun.capitalize()} {_format_positions(selected[: len(shown)])} in full:\n" + "\n".join(shown)
             )
             if left:
                 body += (
@@ -2582,8 +2464,7 @@ def build_presentation_tools(
             f"per-call budget, so it is served whole {unit_noun(spec, 1)} by whole "
             f"{unit_noun(spec, 1)} (never cut mid-{unit_noun(spec, 1)}).\n"
             f"Deck settings: {_deck_settings(spec)}\n\n"
-            f"{noun.capitalize()} {_format_positions(list(range(len(shown))))} in full:\n"
-            + "\n".join(shown)
+            f"{noun.capitalize()} {_format_positions(list(range(len(shown))))} in full:\n" + "\n".join(shown)
         )
         if left:
             body += (
@@ -2594,9 +2475,7 @@ def build_presentation_tools(
             )
         return head + body + _pictures(list(range(len(shown))), f"the {noun} shown")
 
-    async def _duplicate_presentation(
-        presentation_id: str, title: object = None, **_kw: object
-    ) -> ToolResult:
+    async def _duplicate_presentation(presentation_id: str, title: object = None, **_kw: object) -> ToolResult:
         """Copy a deck the user can READ into a new deck they own, under a new title.
 
         The library's ``Duplicate`` (``POST /presentations/{id}/duplicate``)
@@ -2610,11 +2489,9 @@ def build_presentation_tools(
         """
         from app.core.database import async_session
         from app.services.audit import log_audit
-        from app.services.presentations import (
-            duplicate_presentation,
-            load_visible_presentation,
-            load_visible_template_facts,
-        )
+        from app.services.presentations import (duplicate_presentation,
+                                                load_visible_presentation,
+                                                load_visible_template_facts)
 
         _refuse = _refusal
 
@@ -2630,13 +2507,11 @@ def build_presentation_tools(
         new_title = title.strip() if isinstance(title, str) else ""
         if not new_title:
             return _refuse(
-                "Nothing was copied: title is required - the copy's own title, e.g. "
-                "'Quarterly Review, Q4 2026'."
+                "Nothing was copied: title is required - the copy's own title, e.g. 'Quarterly Review, Q4 2026'."
             )
         if len(new_title) > MAX_TITLE_CHARS:
             return _refuse(
-                f"Nothing was copied: the title is {len(new_title)} characters long, "
-                f"the limit is {MAX_TITLE_CHARS}."
+                f"Nothing was copied: the title is {len(new_title)} characters long, the limit is {MAX_TITLE_CHARS}."
             )
 
         try:
@@ -2666,9 +2541,7 @@ def build_presentation_tools(
                 spec = duplicate.spec or {}
                 # As the new owner may see the template, like every read-back:
                 # a template they cannot open reads as a free deck.
-                facts = await load_visible_template_facts(
-                    own_db, duplicate.template_container_id, user_id=user_uuid
-                )
+                facts = await load_visible_template_facts(own_db, duplicate.template_container_id, user_id=user_uuid)
                 template_chrome = facts.chrome if facts is not None else None
                 template_line = template_status_line(
                     facts.name if facts is not None else None,
@@ -2692,9 +2565,7 @@ def build_presentation_tools(
                         },
                     )
                 await own_db.commit()
-                await emit_tool_event(
-                    PRESENTATION_SAVED_EVENT, presentation_id=str(deck_uuid), revision=revision
-                )
+                await emit_tool_event(PRESENTATION_SAVED_EVENT, presentation_id=str(deck_uuid), revision=revision)
         except Exception as exc:
             logger.error(
                 "duplicate_presentation failed: %s",
@@ -2811,11 +2682,9 @@ def build_presentation_tools(
         explicit request.
         """
         from app.core.database import async_session
-        from app.services.presentations import (
-            agent_deck_permission,
-            load_visible_presentation,
-            remove_presentation,
-        )
+        from app.services.presentations import (agent_deck_permission,
+                                                load_visible_presentation,
+                                                remove_presentation)
 
         user_uuid = safe_uuid(user_id)
         if user_uuid is None:
@@ -2854,9 +2723,7 @@ def build_presentation_tools(
                 is_error=True,
             )
 
-        access = (
-            f", and the {grants} person/group grant(s) it was shared through no longer open it" if grants else ""
-        )
+        access = f", and the {grants} person/group grant(s) it was shared through no longer open it" if grants else ""
         return ToolResult(
             tool_call_id="",
             content=(
@@ -2882,9 +2749,8 @@ def build_presentation_tools(
 
     async def _actor(own_db: AsyncSession, user_uuid):
         """The calling user's row, for the audit trail (None if it is gone)."""
-        from sqlalchemy import select
-
         from app.models.user import User
+        from sqlalchemy import select
 
         return (await own_db.execute(select(User).where(User.id == user_uuid))).scalar_one_or_none()
 
@@ -2897,15 +2763,10 @@ def build_presentation_tools(
     ) -> str:
         from app.core.database import async_session
         from app.services.presentation_comments import (
-            COMMENT_STATUSES,
-            CommentError,
-            format_comments_for_agent,
-            list_comments,
-            resolve_slide_anchor,
-        )
-        from app.services.presentation_comments import (
-            slide_position as position_of,
-        )
+            COMMENT_STATUSES, CommentError, format_comments_for_agent,
+            list_comments, resolve_slide_anchor)
+        from app.services.presentation_comments import \
+            slide_position as position_of
         from app.services.presentation_versions import resolve_user_names
         from app.services.presentations import load_visible_presentation
 
@@ -2972,15 +2833,12 @@ def build_presentation_tools(
     ) -> str:
         from app.core.database import async_session
         from app.services.audit import log_audit
-        from app.services.presentation_comments import (
-            CommentError,
-            create_comment,
-            resolve_slide_anchor,
-            whole_noun,
-        )
-        from app.services.presentation_comments import (
-            slide_position as position_of,
-        )
+        from app.services.presentation_comments import (CommentError,
+                                                        create_comment,
+                                                        resolve_slide_anchor)
+        from app.services.presentation_comments import \
+            slide_position as position_of
+        from app.services.presentation_comments import whole_noun
         from app.services.presentations import load_visible_presentation
 
         deck_id = safe_uuid((presentation_id or "").strip())
@@ -3067,18 +2925,14 @@ def build_presentation_tools(
     ) -> str:
         from app.core.database import async_session
         from app.services.audit import log_audit
-        from app.services.presentation_comments import (
-            CommentError,
-            can_manage_comment,
-            count_open_comments,
-            create_comment,
-            get_comment,
-            set_comment_resolved,
-        )
-        from app.services.presentations import (
-            agent_deck_permission,
-            load_visible_presentation,
-        )
+        from app.services.presentation_comments import (CommentError,
+                                                        can_manage_comment,
+                                                        count_open_comments,
+                                                        create_comment,
+                                                        get_comment,
+                                                        set_comment_resolved)
+        from app.services.presentations import (agent_deck_permission,
+                                                load_visible_presentation)
 
         async def open_threads_left(db: AsyncSession, deck: Presentation) -> int:
             # The badge's grouped COUNT of open roots (see the recount below).
@@ -3211,31 +3065,20 @@ def build_presentation_tools(
         action: str | None = "add",
         **_kw: object,
     ) -> str:
-        from fastapi import HTTPException
-
         from app.core.database import async_session
         from app.services.audit import log_audit
         from app.services.presentation_comments import MANAGE_TIERS
         from app.services.presentation_sharing import (
-            SHARE_PERMISSIONS,
-            apply_sharing,
-            audience_line,
-            format_sharing_result,
-            lock_for_sharing,
-            normalize_share_action,
-            normalize_share_permission,
-            plan_sharing,
-        )
-        from app.services.presentations import (
-            agent_deck_permission,
-            load_visible_presentation,
-        )
-        from app.services.share_principals import (
-            SHARE_ACTIONS,
-            load_principals,
-            principal_entries,
-            resolve_principals,
-        )
+            SHARE_PERMISSIONS, apply_sharing, audience_line,
+            format_sharing_result, lock_for_sharing, normalize_share_action,
+            normalize_share_permission, plan_sharing)
+        from app.services.presentations import (agent_deck_permission,
+                                                load_visible_presentation)
+        from app.services.share_principals import (SHARE_ACTIONS,
+                                                   load_principals,
+                                                   principal_entries,
+                                                   resolve_principals)
+        from fastapi import HTTPException
 
         deck_id = safe_uuid((presentation_id or "").strip())
         user_uuid = safe_uuid(user_id)
@@ -3359,26 +3202,14 @@ def build_presentation_tools(
         from app.services.audit import log_audit
         from app.services.presentation_comments import MANAGE_TIERS
         from app.services.presentation_public_links import (
-            OUTCOME_DISABLED,
-            OUTCOME_KEPT,
-            OUTCOME_PDF_OFF,
-            OUTCOME_PDF_ON,
-            PUBLIC_LINK_ACTIONS,
-            PUBLIC_LINKS_OFF_DETAIL,
-            audit_details,
-            audit_summary,
-            disable_public_link,
-            enable_public_link,
-            format_public_link_result,
-            normalize_download_flag,
-            normalize_public_link_action,
-            public_links_enabled,
-            set_pdf_download,
-        )
-        from app.services.presentations import (
-            agent_deck_permission,
-            load_visible_presentation,
-        )
+            OUTCOME_DISABLED, OUTCOME_KEPT, OUTCOME_PDF_OFF, OUTCOME_PDF_ON,
+            PUBLIC_LINK_ACTIONS, PUBLIC_LINKS_OFF_DETAIL, audit_details,
+            audit_summary, disable_public_link, enable_public_link,
+            format_public_link_result, normalize_download_flag,
+            normalize_public_link_action, public_links_enabled,
+            set_pdf_download)
+        from app.services.presentations import (agent_deck_permission,
+                                                load_visible_presentation)
 
         deck_id = safe_uuid((presentation_id or "").strip())
         user_uuid = safe_uuid(user_id)
@@ -3407,7 +3238,9 @@ def build_presentation_tools(
                 # The Share dialog's rule, server-side: on a company-managed deck
                 # an administrator counts as its owner (agent_deck_permission),
                 # everyone else reads it only.
-                standing = await agent_deck_permission(own_db, presentation, user_id=user_uuid, user_group_ids=group_ids)
+                standing = await agent_deck_permission(
+                    own_db, presentation, user_id=user_uuid, user_group_ids=group_ids
+                )
                 if standing not in MANAGE_TIERS and presentation.is_company_managed:
                     return (
                         f'Error: "{title}" is published to the whole platform (company-managed): only an '
@@ -3465,9 +3298,7 @@ def build_presentation_tools(
             )
             return "Error: failed to change the public link of the presentation. Nothing was changed."
 
-        return format_public_link_result(
-            title, outcome, token, allow_pdf_download=allow_pdf, pdf_changed=pdf_changed
-        )
+        return format_public_link_result(title, outcome, token, allow_pdf_download=allow_pdf, pdf_changed=pdf_changed)
 
     async def _presentation_poll(
         presentation_id: str,
@@ -3481,15 +3312,15 @@ def build_presentation_tools(
 
         from app.core.database import async_session
         from app.services.presentation_comments import MANAGE_TIERS
-        from app.services.presentation_polls import (
-            CONTROL_ACTIONS,
-            MODE_ACTIONS,
-            PollNoopError,
-            control_poll,
-            deck_poll_states,
-            spec_with_poll_mode,
-        )
-        from app.services.presentations import agent_deck_permission, load_visible_presentation, save_presentation
+        from app.services.presentation_polls import (CONTROL_ACTIONS,
+                                                     MODE_ACTIONS,
+                                                     PollNoopError,
+                                                     control_poll,
+                                                     deck_poll_states,
+                                                     spec_with_poll_mode)
+        from app.services.presentations import (agent_deck_permission,
+                                                load_visible_presentation,
+                                                save_presentation)
 
         deck_id = safe_uuid((presentation_id or "").strip())
         user_uuid = safe_uuid(user_id)
@@ -3549,21 +3380,14 @@ def build_presentation_tools(
         state.pop("qr", None)
         return json.dumps(state, ensure_ascii=False)
 
-    async def _export_presentation(
-        presentation_id: str, format: str = "pdf", **_kw: object
-    ) -> ToolResult:
+    async def _export_presentation(presentation_id: str, format: str = "pdf", **_kw: object) -> ToolResult:
         from app.core.database import async_session
         from app.llm.base import FileRef
         from app.services.presentation_export import (
-            EXPORT_FORMATS,
-            HeadlessBrowserUnavailableError,
-            PresentationRenderError,
-            export_presentation,
-        )
-        from app.services.presentations import (
-            load_visible_presentation,
-            resolve_template_export_stamp,
-        )
+            EXPORT_FORMATS, HeadlessBrowserUnavailableError,
+            PresentationRenderError, export_presentation)
+        from app.services.presentations import (load_visible_presentation,
+                                                resolve_template_export_stamp)
 
         from ._shared import _persist_generated_file
 
@@ -3593,15 +3417,11 @@ def build_presentation_tools(
             async with async_session() as own_db:
                 # Reading is enough to export: a read-only grantee may take a
                 # PDF of a deck shared with them.
-                loaded = await load_visible_presentation(
-                    own_db, deck_id, user_id=user_uuid
-                )
+                loaded = await load_visible_presentation(own_db, deck_id, user_id=user_uuid)
                 if loaded is None:
                     return ToolResult(
                         tool_call_id="",
-                        content=(
-                            f"No presentation `{presentation_id}` you can access was found."
-                        ),
+                        content=(f"No presentation `{presentation_id}` you can access was found."),
                         is_error=True,
                     )
                 presentation, _group_ids = loaded
@@ -3699,10 +3519,8 @@ def build_presentation_tools(
         **_kw: object,
     ) -> ToolResult:
         from app.services.presentation_export import (
-            HeadlessBrowserUnavailableError,
-            PresentationRenderError,
-            render_deck,
-        )
+            HeadlessBrowserUnavailableError, PresentationRenderError,
+            render_deck)
         from app.services.presentations import load_visible_presentation
 
         from ._shared import _own_session, persist_tool_artifact
@@ -3726,15 +3544,11 @@ def build_presentation_tools(
             async with _own_session() as own_db:
                 # Read access is enough to LOOK at a deck, as it is to export
                 # one: a read-only grantee may capture a deck shared with them.
-                loaded = await load_visible_presentation(
-                    own_db, deck_id, user_id=user_uuid
-                )
+                loaded = await load_visible_presentation(own_db, deck_id, user_id=user_uuid)
                 if loaded is None:
                     return ToolResult(
                         tool_call_id="",
-                        content=(
-                            f"No presentation `{presentation_id}` you can access was found."
-                        ),
+                        content=(f"No presentation `{presentation_id}` you can access was found."),
                         is_error=True,
                     )
                 presentation, group_ids = loaded
@@ -4223,9 +4037,7 @@ def build_presentation_tools(
                                 "contacts": {
                                     "type": "array",
                                     "items": {"type": "object"},
-                                    "description": (
-                                        "closing: up to 6 {kind, value, label} contacts."
-                                    ),
+                                    "description": ("closing: up to 6 {kind, value, label} contacts."),
                                 },
                                 "tagline": {
                                     "type": "string",
@@ -4325,16 +4137,14 @@ def build_presentation_tools(
                         "type": "string",
                         "enum": list(PRESENTATION_ASPECT_RATIOS),
                         "description": (
-                            "Slide aspect ratio. Omit to inherit the template's "
-                            "default; falls back to 16:9."
+                            "Slide aspect ratio. Omit to inherit the template's default; falls back to 16:9."
                         ),
                     },
                     "transition": {
                         "type": "string",
                         "enum": list(PRESENTATION_TRANSITIONS),
                         "description": (
-                            "Slide transition. Omit to inherit the template's "
-                            "default; falls back to 'slide'."
+                            "Slide transition. Omit to inherit the template's default; falls back to 'slide'."
                         ),
                     },
                     "chrome": {
@@ -4412,8 +4222,8 @@ def build_presentation_tools(
             description=(
                 "Read the deck CATALOG with reference (no presentation_id): the fields, "
                 "bounds and a minimal example of the layouts, blocks or types you name "
-                "(\"content,kpi_row,chart\"), or \"all\" / \"layouts\" / \"blocks\" / \"types\" / "
-                "\"examples\" - what generate_presentation and edit_presentation accept. "
+                '("content,kpi_row,chart"), or "all" / "layouts" / "blocks" / "types" / '
+                '"examples" - what generate_presentation and edit_presentation accept. '
                 "Or read back a deck — one you generated earlier or one shared with "
                 "the user — before changing it, or simply to show it. Always returns "
                 "the complete outline (slide number, layout, title, id per slide), "
@@ -4426,8 +4236,8 @@ def build_presentation_tools(
                 "[[PRESENTATION:ID]] marker that draws the deck in the chat. The "
                 "spec follows: whole if it fits the per-call budget, otherwise whole "
                 "slide by whole slide with the slides left over named — pass 'slides' "
-                "to read exactly the ones you need in full (\"12\", \"16-25\", "
-                "\"3,7,9-11\", a slide id). It is never cut mid-slide. To change what "
+                'to read exactly the ones you need in full ("12", "16-25", '
+                '"3,7,9-11", a slide id). It is never cut mid-slide. To change what '
                 "you read, use edit_presentation (one slide, block or word; the "
                 "others stay byte-identical); generate_presentation with the same "
                 "presentation_id only to rewrite the deck wholesale. To find where a "
@@ -4448,8 +4258,8 @@ def build_presentation_tools(
                         "type": "string",
                         "description": (
                             "Which slides to return in full: 1-based numbers, ranges "
-                            "and slide ids, comma-separated (\"12\", \"16-25\", "
-                            "\"30-\", \"1,4,9-11\", \"all\"). Omit for the whole spec "
+                            'and slide ids, comma-separated ("12", "16-25", '
+                            '"30-", "1,4,9-11", "all"). Omit for the whole spec '
                             "(served slide by slide when over budget)."
                         ),
                     },
@@ -4745,7 +4555,7 @@ def build_presentation_tools(
                         "type": "string",
                         "description": (
                             "Which slides, same selector as get_presentation: "
-                            "\"3\", \"1,4\", \"2-4\" or a slide id. Omit for the "
+                            '"3", "1,4", "2-4" or a slide id. Omit for the '
                             "opening, middle and closing slide."
                         ),
                     },

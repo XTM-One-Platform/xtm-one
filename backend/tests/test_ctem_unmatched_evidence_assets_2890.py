@@ -18,11 +18,9 @@ from app.services import ctem_case_assets as case_assets
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_view as view_of
 from app.services import ctem_scope_gate as gate
-from app.services.ctem_primary_assets import (
-    decision_assets,
-    decision_unmatched_assets,
-    decision_unmatched_assets_more,
-)
+from app.services.ctem_primary_assets import (decision_assets,
+                                              decision_unmatched_assets,
+                                              decision_unmatched_assets_more)
 from app.services.organization.profile import AssetEntry, OrganizationProfile
 
 NOW = datetime.now(UTC)

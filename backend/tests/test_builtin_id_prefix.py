@@ -11,14 +11,13 @@ import uuid
 from types import SimpleNamespace
 from typing import Any
 
-import pytest
-from sqlalchemy.dialects import postgresql
-
 import app.services.work_item as wi_service
+import pytest
 from app.models.agent_skill import AgentSkill
 from app.services.builtin_tools import build_work_item_tools
 from app.services.builtin_tools import id_prefix as idp
 from app.tools.base import ToolCall
+from sqlalchemy.dialects import postgresql
 
 FULL = "48b4e177-1c2d-4e5f-8a9b-0c1d2e3f4a5b"
 OTHER = "48b4e177-ffff-4e5f-8a9b-0c1d2e3f4a5b"
@@ -216,9 +215,8 @@ class _ScalarsDb:
 async def test_work_items_by_id_prefix_matches_a_uuid_range_the_index_serves(monkeypatch: pytest.MonkeyPatch) -> None:
     # A text match on the cast id scans the table under the visibility clause
     # and hits the statement timeout under parallel reads (#5488).
-    from sqlalchemy import true
-
     from app.core import database
+    from sqlalchemy import true
 
     db = _ScalarsDb()
 
@@ -273,7 +271,8 @@ async def test_a_failed_prefix_lookup_is_refused_never_answered_not_found(
 async def test_get_skill_refuses_a_prefix_of_two_skills(monkeypatch):
     from app.api.v1 import helpers
     from app.core import database
-    from app.services.builtin_tools.agent_builder import build_agent_builder_tool
+    from app.services.builtin_tools.agent_builder import \
+        build_agent_builder_tool
 
     class _Session:
         async def __aenter__(self):
@@ -428,7 +427,8 @@ async def test_run_agent_once_takes_an_unambiguous_prefix_for_the_full_id(monkey
 
 @pytest.mark.asyncio
 async def test_get_skill_still_refuses_a_value_that_is_no_id():
-    from app.services.builtin_tools.agent_builder import build_agent_builder_tool
+    from app.services.builtin_tools.agent_builder import \
+        build_agent_builder_tool
 
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
     result = await _call(executor, "get_skill", skill_id="48b4e17")

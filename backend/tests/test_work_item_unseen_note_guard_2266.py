@@ -13,7 +13,6 @@ import json
 import uuid
 
 import pytest
-
 from app.services import work_item as work_item_mod
 from app.services import work_item_note_steering as steering
 

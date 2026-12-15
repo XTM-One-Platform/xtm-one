@@ -45,27 +45,21 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.core.egress import egress_client, egress_route
-from app.integrations.providers.whatsapp import GRAPH_API, recipient_fields, whatsapp_headers
-from app.integrations.providers.whatsapp_gateway import (
-    BACKEND_GATEWAY,
-    DEFAULT_VENDOR,
-    GATEWAY_CLIENTS,
-    WHAPI_BASE_URL,
-    GatewayClient,
-    chat_id,
-)
-from app.services.agent_accounts.events import (
-    AccountEvent,
-    AccountIdentity,
-    ContextMessage,
-    ConversationOption,
-)
-from app.services.agent_accounts.providers import (
-    AccountProvider,
-    ProviderCapabilities,
-    ProviderError,
-    ProviderSession,
-)
+from app.integrations.providers.whatsapp import (GRAPH_API, recipient_fields,
+                                                 whatsapp_headers)
+from app.integrations.providers.whatsapp_gateway import (BACKEND_GATEWAY,
+                                                         DEFAULT_VENDOR,
+                                                         GATEWAY_CLIENTS,
+                                                         WHAPI_BASE_URL,
+                                                         GatewayClient,
+                                                         chat_id)
+from app.services.agent_accounts.events import (AccountEvent, AccountIdentity,
+                                                ContextMessage,
+                                                ConversationOption)
+from app.services.agent_accounts.providers import (AccountProvider,
+                                                   ProviderCapabilities,
+                                                   ProviderError,
+                                                   ProviderSession)
 
 logger = logging.getLogger(__name__)
 
@@ -166,8 +160,6 @@ async def dispatch_stored(integration_id: uuid.UUID | str, rows: Iterable[dict[s
     ``self_chat_agent_id`` names, never to the others, and to none when the
     field is empty (the default). Every other chat is dispatched as before.
     """
-    from sqlalchemy import select
-
     from app.core.database import async_session
     from app.core.utils import format_exception_message
     from app.models.agent_account import AgentAccount
@@ -175,6 +167,7 @@ async def dispatch_stored(integration_id: uuid.UUID | str, rows: Iterable[dict[s
     from app.models.user import User
     from app.services.agent_accounts.pipeline import dispatch
     from app.services.vault import reveal_json_field
+    from sqlalchemy import select
 
     rows = [row for row in rows if str(row.get("message_type") or "") not in _NOT_MESSAGES]
     if not rows:
@@ -229,10 +222,9 @@ async def sent_replies(integration_id: str, conversation_id: str, limit: int) ->
     Each is a ``from_account`` message whose id is the sent message's id: the
     gateway's echo of it in the number's own chat carries that id.
     """
-    from sqlalchemy import select
-
     from app.core.database import async_session
     from app.models.agent_account import AgentAccount, AgentAccountReply
+    from sqlalchemy import select
 
     key = uuid.UUID(str(integration_id))
     r = AgentAccountReply

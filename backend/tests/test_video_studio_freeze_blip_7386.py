@@ -8,7 +8,6 @@ most, CI run 41510219264): one frame off, the next back to the run's own picture
 from __future__ import annotations
 
 import numpy as np
-
 from app.services.video_studio import frame_freeze
 
 FPS = 30.0

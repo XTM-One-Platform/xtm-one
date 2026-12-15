@@ -70,9 +70,8 @@ async def _first_of_the_day(agent_id: Any, now: datetime | None) -> bool:
 
 async def _admin_ids(db: Any) -> list[str]:
     """Every active platform administrator's id."""
-    from sqlalchemy import select
-
     from app.models.user import User
+    from sqlalchemy import select
 
     rows = (await db.execute(select(User.id).where(User.role == "admin", User.is_active.is_(True)))).scalars().all()
     return [str(user_id) for user_id in rows]

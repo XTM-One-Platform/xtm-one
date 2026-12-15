@@ -6,10 +6,10 @@ import asyncio
 from typing import Any
 
 import pytest
-
 from app.services.inventory import asset_identity as identity
 from app.services.inventory.connectors import microsoft
-from app.services.inventory.platform_import import SECTION_SOURCES, SOURCE_FILTERS
+from app.services.inventory.platform_import import (SECTION_SOURCES,
+                                                    SOURCE_FILTERS)
 from app.services.organization.profile import AssetEntry
 
 INTUNE_DEVICE = {

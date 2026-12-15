@@ -16,10 +16,12 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import pytest
-
-from app.models.video_studio import JOB_PENDING, JOB_READY, VideoClip, VideoProject, VideoTake
-from app.services.video_studio import encoder, media, preview, projects, templates, timeline
-from app.services.video_studio.spec import parse_video_spec, validate_video_spec
+from app.models.video_studio import (JOB_PENDING, JOB_READY, VideoClip,
+                                     VideoProject, VideoTake)
+from app.services.video_studio import (encoder, media, preview, projects,
+                                       templates, timeline)
+from app.services.video_studio.spec import (parse_video_spec,
+                                            validate_video_spec)
 
 CLIP_A = "00000000-0000-0000-0000-00000000a001"
 CLIP_B = "00000000-0000-0000-0000-00000000b002"
@@ -94,7 +96,12 @@ def test_every_plan_gives_a_media_the_same_url_and_names_the_file_it_plays(monke
     user = _user()
     shot, pending = _clip(CLIP_A, poster=True), _clip(CLIP_B, poster=False, status=JOB_PENDING)
     take = VideoTake(
-        id=uuid.UUID(TAKE_ID), name="Flow", status=JOB_READY, script={}, file_id=uuid.uuid4(), poster_file_id=uuid.uuid4()
+        id=uuid.UUID(TAKE_ID),
+        name="Flow",
+        status=JOB_READY,
+        script={},
+        file_id=uuid.uuid4(),
+        poster_file_id=uuid.uuid4(),
     )
     rows = {(VideoClip, CLIP_A): shot, (VideoClip, CLIP_B): pending, (VideoTake, TAKE_ID): take}
     scenes = [
@@ -117,9 +124,9 @@ def test_every_plan_gives_a_media_the_same_url_and_names_the_file_it_plays(monke
 
 def test_a_shot_without_a_poster_yet_has_none_in_the_plan(monkeypatch):
     shot = _clip(CLIP_A, poster=False)
-    document = _plan(monkeypatch, {(VideoClip, CLIP_A): shot, "user": _user()}, [{"id": "shot", "type": "clip", "clip_id": CLIP_A}])[
-        "document"
-    ]
+    document = _plan(
+        monkeypatch, {(VideoClip, CLIP_A): shot, "user": _user()}, [{"id": "shot", "type": "clip", "clip_id": CLIP_A}]
+    )["document"]
     assert "clip/shot" in document["preview_media"] and "poster/shot" not in document["preview_media"]
 
 
@@ -176,13 +183,33 @@ def files(tmp_path_factory):
     for name, colour in (("red", "red"), ("blue", "blue")):
         asyncio.run(
             encoder.ffmpeg(
-                ["-f", "lavfi", "-i", f"color=c={colour}:s={W}x{H}:d=2:r=30", "-c:v", "libvpx", "-b:v", "200k", str(folder / f"{name}.webm")]
+                [
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    f"color=c={colour}:s={W}x{H}:d=2:r=30",
+                    "-c:v",
+                    "libvpx",
+                    "-b:v",
+                    "200k",
+                    str(folder / f"{name}.webm"),
+                ]
             )
         )
     # A dark product recorded a few pixels narrower than its viewport, as a capture rounded to even sizes is.
     asyncio.run(
         encoder.ffmpeg(
-            ["-f", "lavfi", "-i", f"color=c=0x141a28:s={W - 8}x{H}:d=4:r=30", "-c:v", "libvpx", "-b:v", "200k", str(folder / "dark.webm")]
+            [
+                "-f",
+                "lavfi",
+                "-i",
+                f"color=c=0x141a28:s={W - 8}x{H}:d=4:r=30",
+                "-c:v",
+                "libvpx",
+                "-b:v",
+                "200k",
+                str(folder / "dark.webm"),
+            ]
         )
     )
     for name, colour in (("green", GREEN), ("red", RED), ("blue", BLUE)):
@@ -198,7 +225,9 @@ def _document(scenes: list[dict], played: dict[str, str], ids: dict[str, str]) -
     plan_media = timeline.PlanMedia()
     for scene in scenes:
         if scene["type"] == "clip":
-            plan_media.clips[scene["id"]] = timeline.ClipMedia(duration=2.0, width=W, height=H, fps=30.0, frame_count=60)
+            plan_media.clips[scene["id"]] = timeline.ClipMedia(
+                duration=2.0, width=W, height=H, fps=30.0, frame_count=60
+            )
         elif scene["type"] == "image":
             plan_media.images[scene["id"]] = timeline.ImageMedia(W, H)
     document = timeline.plan(spec, plan_media, fps=30, theme=build_theme(mode="dark", background_style="grid")).document
@@ -218,10 +247,9 @@ def _document(scenes: list[dict], played: dict[str, str], ids: dict[str, str]) -
 @asynccontextmanager
 async def _stage(files, *, slow: tuple[str, ...] = (), gone: tuple[str, ...] = ()):
     """The compositor page; ``/m/<file>?<token>`` serves *files* - after 1.5 s for *slow*, a 404 for *gone*."""
-    from playwright.async_api import async_playwright
-
     from app.services.headless_render import RENDER_CHROMIUM_ARGS
     from app.services.video_studio.compositor_page import ORIGIN, page_html
+    from playwright.async_api import async_playwright
 
     html = page_html("").encode("utf-8")
     asked: list[str] = []
@@ -275,11 +303,15 @@ def _near(pixel: tuple[int, int, int], colour: tuple[int, int, int]) -> bool:
 
 
 SHOT = [{"id": "shot", "type": "clip", "clip_id": CLIP_A}]
-DRAWN = "() => { const v = document.querySelector('#stage .layer video'); return !!v && v.readyState >= 2 && !v.seeking; }"
+DRAWN = (
+    "() => { const v = document.querySelector('#stage .layer video'); return !!v && v.readyState >= 2 && !v.seeking; }"
+)
 
 
 async def _first_plan(page) -> None:
-    await page.evaluate("d => window.__xtm.load(d)", _document(SHOT, {"clip/shot": _url("red.webm", "1")}, {"clip/shot": "A"}))
+    await page.evaluate(
+        "d => window.__xtm.load(d)", _document(SHOT, {"clip/shot": _url("red.webm", "1")}, {"clip/shot": "A"})
+    )
     await page.evaluate("() => window.__xtm.render(15)")
     await page.wait_for_function(DRAWN)
     await page.evaluate("() => { window.firstVideo = document.querySelector('#stage .layer video'); }")
@@ -326,7 +358,9 @@ async def test_a_new_take_plays_once_it_can_draw_the_old_one_standing_in_front(f
 async def test_a_poll_while_a_new_take_loads_keeps_the_old_one_in_front(files):
     async with _stage(files, slow=("blue.webm",)) as (page, _asked):
         await _first_plan(page)
-        await page.evaluate("d => window.__xtm.load(d)", _document(SHOT, {"clip/shot": _url("blue.webm", "1")}, {"clip/shot": "C"}))
+        await page.evaluate(
+            "d => window.__xtm.load(d)", _document(SHOT, {"clip/shot": _url("blue.webm", "1")}, {"clip/shot": "C"})
+        )
         # The next poll lands before the new take has drawn: the old one still stands in front of it.
         watched = await page.evaluate(
             "d => window.loadWatched(d)", _document(SHOT, {"clip/shot": _url("blue.webm", "2")}, {"clip/shot": "C"})
@@ -342,9 +376,13 @@ async def test_a_poll_while_a_new_take_loads_keeps_the_old_one_in_front(files):
 async def test_a_shot_seen_first_shows_its_poster_until_its_video_draws(files):
     async with _stage(files, slow=("blue.webm",)) as (page, _asked):
         played = {"clip/shot": _url("blue.webm", "1"), "poster/shot": _url("green.png", "1")}
-        await page.evaluate("d => window.__xtm.load(d)", _document(SHOT, played, {"clip/shot": "B", "poster/shot": "P"}))
+        await page.evaluate(
+            "d => window.__xtm.load(d)", _document(SHOT, played, {"clip/shot": "B", "poster/shot": "P"})
+        )
         await page.evaluate("() => window.__xtm.render(15)")
-        await page.wait_for_function("() => { const p = document.querySelector('#stage img.poster'); return !!p && p.complete; }")
+        await page.wait_for_function(
+            "() => { const p = document.querySelector('#stage img.poster'); return !!p && p.complete; }"
+        )
         assert _near(await _pixel(page), GREEN)
         await page.wait_for_function("() => !document.querySelector('#stage img.poster')")
         assert _near(await _pixel(page), BLUE)
@@ -363,7 +401,9 @@ async def test_the_next_scene_is_loaded_at_its_first_frame_before_it_plays(files
             "() => { const l = document.querySelectorAll('#stage > .layer'); const v = l[1] && l[1].querySelector('video');"
             " return l.length === 2 && l[1].style.display === 'none' && !!v && v.readyState >= 2; }"
         )
-        await page.evaluate("() => { window.firstVideo = document.querySelectorAll('#stage > .layer')[1].querySelector('video'); }")
+        await page.evaluate(
+            "() => { window.firstVideo = document.querySelectorAll('#stage > .layer')[1].querySelector('video'); }"
+        )
         second = next(scene for scene in document["scenes"] if scene["id"] == "next")
         settled = round((second["start"] + (second.get("transition_in") or {}).get("duration", 0) + 0.1) * 30)
         await page.evaluate("i => window.__xtm.render(i)", settled)
@@ -383,7 +423,9 @@ async def test_a_scene_built_after_the_one_behind_it_still_comes_in_over_it(file
     scenes = [*SHOT, {"id": "next", "type": "clip", "clip_id": CLIP_B}]
     played = {"clip/shot": _url("red.webm", "1"), "clip/next": _url("blue.webm", "1")}
     async with _stage(files) as (page, _asked):
-        await page.evaluate("d => window.__xtm.load(d)", _document(scenes, played, {"clip/shot": "A", "clip/next": "B"}))
+        await page.evaluate(
+            "d => window.__xtm.load(d)", _document(scenes, played, {"clip/shot": "A", "clip/next": "B"})
+        )
         # The editor opened late in the video, then the playhead went back: the second scene is built first.
         await page.evaluate("() => window.__xtm.render(110)")
         await page.evaluate("() => window.__xtm.render(5)")
@@ -409,7 +451,11 @@ def _zooming_recording(played: dict[str, str], ids: dict[str, str]) -> dict:
     """A recording scene of 4 s whose camera holds the whole window for 0.8 s, then zooms in on a corner."""
     from app.services.video_studio.themes import build_theme
 
-    spec = parse_video_spec(validate_video_spec({"title": "Film", "freestyle": True, "scenes": [{"id": "flow", "type": "recording", "take_id": TAKE_ID}]}))
+    spec = parse_video_spec(
+        validate_video_spec(
+            {"title": "Film", "freestyle": True, "scenes": [{"id": "flow", "type": "recording", "take_id": TAKE_ID}]}
+        )
+    )
     plan_media = timeline.PlanMedia()
     plan_media.takes[TAKE_ID] = timeline.TakeMedia(
         take_id=TAKE_ID, duration=4.0, css_width=1600, css_height=900, pixel_ratio=1.0, fps=30, frame_count=120
@@ -424,7 +470,15 @@ def _zooming_recording(played: dict[str, str], ids: dict[str, str]) -> dict:
         cursor={**scene["cursor"], "visible": False},
     )
     document.update(
-        width=W, height=H, duration=4.0, frames=120, fade_in=0.0, fade_out=0.0, watermark="none", preview_media=played, preview_media_ids=ids
+        width=W,
+        height=H,
+        duration=4.0,
+        frames=120,
+        fade_in=0.0,
+        fade_out=0.0,
+        watermark="none",
+        preview_media=played,
+        preview_media_ids=ids,
     )
     document["captions"] = {**document["captions"], "enabled": False, "cues": []}
     return document
@@ -440,7 +494,9 @@ async def test_a_recording_window_keeps_its_edges_while_the_camera_zooms(files):
         " return [w.left, w.right, w.bottom, v.top]; }"
     )
     async with _stage(files) as (page, _asked):
-        await page.evaluate("d => window.__xtm.load(d)", _zooming_recording({"take/flow": _url("dark.webm", "1")}, {"take/flow": "D"}))
+        await page.evaluate(
+            "d => window.__xtm.load(d)", _zooming_recording({"take/flow": _url("dark.webm", "1")}, {"take/flow": "D"})
+        )
         brightest = []
         for index in range(0, 100, 3):
             await page.evaluate("i => window.__xtm.render(i)", index)
@@ -449,8 +505,14 @@ async def test_a_recording_window_keeps_its_edges_while_the_camera_zooms(files):
             shot = Image.open(io.BytesIO(await page.screenshot())).convert("L")
             pixels = shot.load()
             # A band across each edge of the footage: its left, right and bottom, clear of the rounded corners.
-            band = [(x, y) for y in range(int(top) + 24, int(bottom) - 24) for x in (*range(int(left) - 3, int(left) + 4), *range(int(right) - 3, int(right) + 4))]
-            band += [(x, y) for x in range(int(left) + 24, int(right) - 24) for y in range(int(bottom) - 3, int(bottom) + 4)]
+            band = [
+                (x, y)
+                for y in range(int(top) + 24, int(bottom) - 24)
+                for x in (*range(int(left) - 3, int(left) + 4), *range(int(right) - 3, int(right) + 4))
+            ]
+            band += [
+                (x, y) for x in range(int(left) + 24, int(right) - 24) for y in range(int(bottom) - 3, int(bottom) + 4)
+            ]
             brightest.append(max(pixels[x, y] for x, y in band if 0 <= x < W and 0 <= y < H))
         # The dark footage, the window's faint border and the dark backdrop: no frame ever lights its edge up
         # (a fill under the footage leaking through an edge the camera put between two pixels; a letterbox).
@@ -461,12 +523,20 @@ async def test_a_recording_window_keeps_its_edges_while_the_camera_zooms(files):
 async def test_a_new_picture_under_a_key_shows_the_old_one_until_it_is_decoded(files):
     picture = [{"id": "pic", "type": "image", "file_id": str(uuid.uuid4())}]
     async with _stage(files, slow=("blue.png",)) as (page, _asked):
-        await page.evaluate("d => window.__xtm.load(d)", _document(picture, {"image/pic": _url("red.png", "1")}, {"image/pic": "R"}))
+        await page.evaluate(
+            "d => window.__xtm.load(d)", _document(picture, {"image/pic": _url("red.png", "1")}, {"image/pic": "R"})
+        )
         await page.evaluate("() => window.__xtm.render(15)")
-        await page.wait_for_function("() => { const i = document.querySelector('#stage .still img'); return !!i && i.complete && i.naturalWidth > 0; }")
+        await page.wait_for_function(
+            "() => { const i = document.querySelector('#stage .still img'); return !!i && i.complete && i.naturalWidth > 0; }"
+        )
         assert _near(await _pixel(page), RED)
-        await page.evaluate("d => window.__xtm.load(d)", _document(picture, {"image/pic": _url("blue.png", "1")}, {"image/pic": "B"}))
+        await page.evaluate(
+            "d => window.__xtm.load(d)", _document(picture, {"image/pic": _url("blue.png", "1")}, {"image/pic": "B"})
+        )
         assert _near(await _pixel(page), RED)
-        await page.wait_for_function("() => (document.querySelector('#stage .still img') || {}).dataset?.src?.includes('blue')")
+        await page.wait_for_function(
+            "() => (document.querySelector('#stage .still img') || {}).dataset?.src?.includes('blue')"
+        )
         await asyncio.sleep(0.1)
         assert _near(await _pixel(page), BLUE)

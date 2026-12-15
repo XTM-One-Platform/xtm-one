@@ -21,13 +21,9 @@ import uuid
 from dataclasses import dataclass
 from unittest.mock import AsyncMock, patch
 
+import app.models  # noqa: F401 - registers every table on Base.metadata
 import httpx
 import pytest
-from fastapi import FastAPI
-from sqlalchemy import delete
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
-import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.api.v1 import integration_notifications as notifications
 from app.core.security import encrypt_value
 from app.models.agent import Agent
@@ -36,6 +32,9 @@ from app.models.group import Group, GroupMember
 from app.models.integration import Integration
 from app.models.oauth_default import OAuthDefault
 from app.models.user import User
+from fastapi import FastAPI
+from sqlalchemy import delete
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -231,6 +230,7 @@ async def test_without_an_oauth_default_nobody_is_reached():
     assert response.status_code == 200
     assert response.json() == {"status": "ok", "triggered": 0}
     assert _keys(world, triggered) == set()
+
 
 @pytest.fixture(autouse=True)
 def _strict_admin_app_scoping(monkeypatch):

@@ -6,11 +6,10 @@ import json
 from typing import Any
 
 import pytest
-from fastapi import HTTPException
-from starlette.requests import Request
-
 from app.api.v1 import webhooks
 from app.services import webhook_refusals
+from fastapi import HTTPException
+from starlette.requests import Request
 
 
 class _Lists:

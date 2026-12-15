@@ -11,11 +11,11 @@ or a narrowed scope finds the entries to remove through these columns.
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, String, UniqueConstraint, func
+from app.core.database import Base
+from sqlalchemy import (CheckConstraint, DateTime, ForeignKey, Index, String,
+                        UniqueConstraint, func)
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
 
 CASE_TO_FIX = "to_fix"
 CASE_NON_REGRESSION = "non_regression"

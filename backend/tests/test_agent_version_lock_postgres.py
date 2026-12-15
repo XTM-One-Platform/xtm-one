@@ -16,12 +16,11 @@ import time
 import uuid
 
 import pytest
-from sqlalchemy import select, text
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-
 from app.models.agent import Agent
 from app.models.prompt_version import PromptVersion
 from app.services import prompt_versioning
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from tests.test_agent_builder_versions_postgres import _agent, _builder, _user
 from tests.test_provisioning_postgres import _temp_database
 

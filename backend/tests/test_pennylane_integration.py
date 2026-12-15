@@ -14,14 +14,15 @@ from urllib.parse import parse_qs
 
 import httpx
 import pytest
-
 from app.api.v1 import integration_testing
 from app.api.v1.integration_catalog import PROVIDER_CATALOG
 from app.integrations.providers import pennylane
 from app.integrations.providers.pennylane import _common, banking, catalog
-from app.services.integration_tools import PROVIDER_TOOLS, _SafeIntegrationExecutor
+from app.services.integration_tools import (PROVIDER_TOOLS,
+                                            _SafeIntegrationExecutor)
 from app.services.tool_classification import definition_tool_type
-from tests.integration_file_fakes import RecordingPersist, call, fake_api, file_context_with
+from tests.integration_file_fakes import (RecordingPersist, call, fake_api,
+                                          file_context_with)
 
 PREFIX = "/api/external/v2/"
 

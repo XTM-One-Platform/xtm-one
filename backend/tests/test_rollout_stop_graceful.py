@@ -17,10 +17,11 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-
 from app.core.config import settings
-from app.services import orchestration_engine, orchestration_reconciler, worker_presence
-from app.services.orchestration_adapters.sub_agent import _taken_back_on_its_word
+from app.services import (orchestration_engine, orchestration_reconciler,
+                          worker_presence)
+from app.services.orchestration_adapters.sub_agent import \
+    _taken_back_on_its_word
 from app.services.orchestration_engine import _take_back, stopped_on_its_word
 
 _LAST_HEARD_AT = orchestration_engine.last_heard_at
@@ -101,9 +102,18 @@ async def test_gone_marks_the_worker_a_deploy_replaced(monkeypatch):
 
 def _row(*, attempt_count: int) -> SimpleNamespace:
     return SimpleNamespace(
-        id=uuid.uuid4(), adapter="sub_agent", lease_owner="worker-old", lease_expires_at=datetime.now(UTC),
-        adapter_state=None, updated_at=None, payload={}, attempt_count=attempt_count, max_attempts=4,
-        state="running", run_at=None, last_error=None,
+        id=uuid.uuid4(),
+        adapter="sub_agent",
+        lease_owner="worker-old",
+        lease_expires_at=datetime.now(UTC),
+        adapter_state=None,
+        updated_at=None,
+        payload={},
+        attempt_count=attempt_count,
+        max_attempts=4,
+        state="running",
+        run_at=None,
+        last_error=None,
     )
 
 
@@ -149,7 +159,8 @@ async def test_the_gone_sweep_reads_expired_leases_and_runs_before_the_expired_l
 def _leased(*, expires_in: float, written_ago: float) -> SimpleNamespace:
     now = datetime.now(UTC)
     return SimpleNamespace(
-        lease_expires_at=now + timedelta(seconds=expires_in), updated_at=now - timedelta(seconds=written_ago),
+        lease_expires_at=now + timedelta(seconds=expires_in),
+        updated_at=now - timedelta(seconds=written_ago),
     )
 
 
@@ -209,7 +220,9 @@ async def test_the_deadline_hold_repair_is_no_word_of_a_leased_rows_holder(_real
     held.deadline_at = now - timedelta(minutes=5)
     held.payload = {
         orchestration_engine.HOLD_PAYLOAD_KEY: {
-            "since": (now - timedelta(minutes=1)).isoformat(), "count": 1, "reason": "held:ai_disabled",
+            "since": (now - timedelta(minutes=1)).isoformat(),
+            "count": 1,
+            "reason": "held:ai_disabled",
             "budget_seconds": 600.0,
         }
     }
@@ -217,9 +230,7 @@ async def test_the_deadline_hold_repair_is_no_word_of_a_leased_rows_holder(_real
     unleased.state, unleased.lease_owner, unleased.lease_expires_at = "pending", None, None
     unleased.deadline_at, unleased.payload = held.deadline_at, {**held.payload}
     db = SimpleNamespace(
-        execute=AsyncMock(
-            return_value=SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: [held, unleased]))
-        ),
+        execute=AsyncMock(return_value=SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: [held, unleased]))),
         flush=AsyncMock(),
     )
 
@@ -267,7 +278,8 @@ def _task_bound() -> int:
 
 @pytest.mark.parametrize("adapter", ["assignment", "sub_agent"])
 async def test_a_legacy_row_losing_its_worker_wordlessly_is_requeued_under_the_raised_bound(adapter):
-    from app.services.orchestration_adapters.assignment import AssignmentAdapter
+    from app.services.orchestration_adapters.assignment import \
+        AssignmentAdapter
     from app.services.orchestration_adapters.sub_agent import SubAgentAdapter
 
     row = _legacy_row(AssignmentAdapter.name if adapter == "assignment" else SubAgentAdapter.name)
@@ -283,7 +295,8 @@ async def test_a_legacy_row_losing_its_worker_wordlessly_is_requeued_under_the_r
 
 
 async def test_a_legacy_row_whose_lease_expired_is_requeued_under_the_raised_bound():
-    from app.services.orchestration_adapters.assignment import AssignmentAdapter
+    from app.services.orchestration_adapters.assignment import \
+        AssignmentAdapter
 
     row = _legacy_row(AssignmentAdapter.name)
     bound_of = orchestration_reconciler.attempt_bound_of([AssignmentAdapter()])
@@ -333,4 +346,3 @@ def test_the_cycle_hands_the_adapters_bounds_to_both_take_backs():
     assert "bound_of = attempt_bound_of(adapters)" in source
     assert "_reclaim_from_gone_workers(db, worker_id, resumable, batch, bound_of, now=swept_at)" in source
     assert "head_adapters=resumable, bound_of=bound_of" in source
-

@@ -15,17 +15,13 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-
 from app.agents import seed
-from app.agents.builtin_agents import (
-    BUILTIN_AGENTS,
-    BUILTIN_KNOWLEDGE_BASES,
-    BUILTIN_SKILLS,
-    DEFAULT_ASSISTANT_BASELINE_KB_SLUGS,
-    DEFAULT_ASSISTANT_BASELINE_SKILL_SLUGS,
-    DEFAULT_ASSISTANT_MODULE_SKILL_SLUGS,
-    DEFAULT_ASSISTANT_SLUGS,
-)
+from app.agents.builtin_agents import (BUILTIN_AGENTS, BUILTIN_KNOWLEDGE_BASES,
+                                       BUILTIN_SKILLS,
+                                       DEFAULT_ASSISTANT_BASELINE_KB_SLUGS,
+                                       DEFAULT_ASSISTANT_BASELINE_SKILL_SLUGS,
+                                       DEFAULT_ASSISTANT_MODULE_SKILL_SLUGS,
+                                       DEFAULT_ASSISTANT_SLUGS)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -55,7 +51,8 @@ def test_every_default_assistant_builds_the_platform_and_its_fleets(slug: str) -
 
 @pytest.mark.parametrize("skill_slug", DEFAULT_ASSISTANT_BASELINE_SKILL_SLUGS)
 def test_every_default_assistant_and_the_general_assistant_carry_the_baseline_skills(skill_slug: str) -> None:
-    from app.services.general_assistant_skills import GENERAL_ASSISTANT_SKILL_SLUGS
+    from app.services.general_assistant_skills import \
+        GENERAL_ASSISTANT_SKILL_SLUGS
 
     skill = _skill(skill_slug)
     missing = [slug for slug in DEFAULT_ASSISTANT_SLUGS if slug not in skill["bind_to_agent_slugs"]]

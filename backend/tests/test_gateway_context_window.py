@@ -13,11 +13,11 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
-
 from app.llm.anthropic_provider import AnthropicProvider
 from app.llm.base import ChatMessage, ContextOverflowError
 from app.llm.gateway_provider import FiligranGatewayProvider
-from app.llm.model_limits import known_context_window, resolve_effective_context_window
+from app.llm.model_limits import (known_context_window,
+                                  resolve_effective_context_window)
 from app.llm.openrouter_provider import OpenRouterProvider
 from app.tools.base import ToolDefinition
 

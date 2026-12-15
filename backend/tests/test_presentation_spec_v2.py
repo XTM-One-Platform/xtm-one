@@ -15,64 +15,46 @@ from pathlib import Path
 from typing import get_args
 
 import pytest
-
 from app.services.country_codes import ISO_3166_ALPHA2
-from app.services.presentation_icons import (
-    LUCIDE_ICON_ALIASES,
-    LUCIDE_ICON_NAMES,
-    normalize_icon_name,
-    suggest_icon_names,
-)
+from app.services.presentation_icons import (LUCIDE_ICON_ALIASES,
+                                             LUCIDE_ICON_NAMES,
+                                             normalize_icon_name,
+                                             suggest_icon_names)
 
 #: The v1 layout ids retired by #5257 (migration u5257presv101 rewrote the stored ones).
 RETIRED_LAYOUTS: tuple[str, ...] = ("two_columns", "comparison", "generic")
-from app.services.presentation_markup import (
-    MARKUP_SPAN_KINDS,
-    InlineMarkupError,
-    check_markup,
-    markup_to_plain_text,
-    parse_inline_markup,
-)
-from app.services.presentation_spec import (
-    AGENDA_GRID_COLUMNS,
-    AGENDA_GRID_MAX_ITEMS,
-    AGENDA_GRID_MIN_ITEMS,
-    BLOCK_TYPES,
-    CARD_FILL_DESCRIPTION,
-    CHART_FILL_DESCRIPTION,
-    CHART_SIZE_DESCRIPTION,
-    CONTAINER_BLOCK_TYPES,
-    DASHBOARD_GRID_COLUMNS,
-    DASHBOARD_PANEL_COLUMNS,
-    FILL_BLOCK_TYPES,
-    FILL_CARDS_DESCRIPTION,
-    FILL_ROWS_DESCRIPTION,
-    GAUGE_DIAMETERS,
-    HERO_TONES,
-    HERO_VARIANTS,
-    LOGO_POSITIONS,
-    MAP_DEFAULT_CLASSES,
-    MAP_LEGEND_STYLES,
-    MAP_REGIONS,
-    MAX_AGENDA_ITEMS,
-    MAX_CHART_CATEGORIES,
-    MAX_MAP_CATEGORIES,
-    OVERLAY_VARIANTS,
-    SLIDE_LAYOUTS,
-    ChartBlock,
-    MapClassCount,
-    PresentationSpecError,
-    Size,
-    auto_agenda_columns,
-    auto_agenda_style,
-    block_catalog,
-    fill_description,
-    layout_catalog,
-    resolved_slide_scheme,
-    slide_theme_overrides,
-    spec_reference,
-    validate_spec,
-)
+from app.services.presentation_markup import (MARKUP_SPAN_KINDS,
+                                              InlineMarkupError, check_markup,
+                                              markup_to_plain_text,
+                                              parse_inline_markup)
+from app.services.presentation_spec import (AGENDA_GRID_COLUMNS,
+                                            AGENDA_GRID_MAX_ITEMS,
+                                            AGENDA_GRID_MIN_ITEMS, BLOCK_TYPES,
+                                            CARD_FILL_DESCRIPTION,
+                                            CHART_FILL_DESCRIPTION,
+                                            CHART_SIZE_DESCRIPTION,
+                                            CONTAINER_BLOCK_TYPES,
+                                            DASHBOARD_GRID_COLUMNS,
+                                            DASHBOARD_PANEL_COLUMNS,
+                                            FILL_BLOCK_TYPES,
+                                            FILL_CARDS_DESCRIPTION,
+                                            FILL_ROWS_DESCRIPTION,
+                                            GAUGE_DIAMETERS, HERO_TONES,
+                                            HERO_VARIANTS, LOGO_POSITIONS,
+                                            MAP_DEFAULT_CLASSES,
+                                            MAP_LEGEND_STYLES, MAP_REGIONS,
+                                            MAX_AGENDA_ITEMS,
+                                            MAX_CHART_CATEGORIES,
+                                            MAX_MAP_CATEGORIES,
+                                            OVERLAY_VARIANTS, SLIDE_LAYOUTS,
+                                            ChartBlock, MapClassCount,
+                                            PresentationSpecError, Size,
+                                            auto_agenda_columns,
+                                            auto_agenda_style, block_catalog,
+                                            fill_description, layout_catalog,
+                                            resolved_slide_scheme,
+                                            slide_theme_overrides,
+                                            spec_reference, validate_spec)
 from app.services.presentations import THEME_CONFIG_KEYS
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
@@ -296,9 +278,7 @@ def test_logo_position_defaults_to_auto_and_accepts_every_placement():
     spec = validate_spec(_deck({"layout": "title", "title": "A"}))
     assert spec["chrome"]["logo_position"] == "auto"
     for position in LOGO_POSITIONS:
-        spec = validate_spec(
-            _deck({"layout": "title", "title": "A"}, chrome={"logo_position": position})
-        )
+        spec = validate_spec(_deck({"layout": "title", "title": "A"}, chrome={"logo_position": position}))
         assert spec["chrome"]["logo_position"] == position
     # The other chrome keys keep their defaults when only the position is set.
     assert spec["chrome"]["show_logo"] is True
@@ -552,7 +532,13 @@ def test_frontend_agenda_layout_mirrors_the_backend_rule():
     assert "id={transposed ? cellId(index) : undefined}" in body
     # Number, separator, title and description are separate elements: the
     # editable PPTX reads the DOM and gives each one its own text box.
-    for class_name in ("deck-agenda-head", "deck-agenda-number", "deck-agenda-sep", "deck-agenda-title", "deck-agenda-desc"):
+    for class_name in (
+        "deck-agenda-head",
+        "deck-agenda-number",
+        "deck-agenda-sep",
+        "deck-agenda-title",
+        "deck-agenda-desc",
+    ):
         assert f'className="{class_name}"' in body, class_name
     assert 'data-empty="true" aria-hidden="true"' in body
     css = _read("presentation.css")
@@ -686,7 +672,10 @@ def _architecture(**overrides: object) -> dict:
             {"source": "core", "target": "cti", "arrows": "none", "tone": "muted"},
         ],
         "zones": [{"label": "XTM Platform", "row": 2, "col": 1, "row_span": 3, "col_span": 3}],
-        "legend": [{"label": "Data flow", "marker": "arrow"}, {"label": "Runs on the core", "marker": "line", "tone": "muted"}],
+        "legend": [
+            {"label": "Data flow", "marker": "arrow"},
+            {"label": "Runs on the core", "marker": "line", "tone": "muted"},
+        ],
     }
     block.update(overrides)
     return block
@@ -727,7 +716,15 @@ def test_architecture_node_icon_tile_is_kept_on_a_card_and_a_band():
         _architecture_deck(
             nodes=[
                 {"id": "band", "label": "Band", "row": 1, "col": 1, "col_span": 2, "icon": "globe", "icon_tile": False},
-                {"id": "ghost", "label": "Ghost", "row": 2, "col": 1, "icon": "shield", "emphasis": "ghost", "icon_tile": False},
+                {
+                    "id": "ghost",
+                    "label": "Ghost",
+                    "row": 2,
+                    "col": 1,
+                    "icon": "shield",
+                    "emphasis": "ghost",
+                    "icon_tile": False,
+                },
                 {"id": "card", "label": "Card", "row": 2, "col": 2, "icon": "brain"},
             ],
             edges=[{"source": "band", "target": "card"}, {"source": "ghost", "target": "card"}],
@@ -761,7 +758,12 @@ def test_architecture_node_icon_tile_is_kept_on_a_card_and_a_band():
         ({"edges": [{"source": "cti", "target": "cti"}]}, "cannot connect to itself"),
         # The same ordered pair twice.
         (
-            {"edges": [{"source": "cti", "target": "aev", "label": "x"}, {"source": "cti", "target": "aev", "label": "y"}]},
+            {
+                "edges": [
+                    {"source": "cti", "target": "aev", "label": "x"},
+                    {"source": "cti", "target": "aev", "label": "y"},
+                ]
+            },
             "declared twice",
         ),
         # Two nodes on one cell.
@@ -860,7 +862,14 @@ def test_architecture_node_icon_tile_is_kept_on_a_card_and_a_band():
         (
             {
                 "nodes": [
-                    {"id": "a", "label": "A", "row": 1, "col": 1, "icon": "brain", "logo_file_id": "11111111-1111-4111-8111-111111111111"},
+                    {
+                        "id": "a",
+                        "label": "A",
+                        "row": 1,
+                        "col": 1,
+                        "icon": "brain",
+                        "logo_file_id": "11111111-1111-4111-8111-111111111111",
+                    },
                     {"id": "b", "label": "B", "row": 2, "col": 1},
                 ],
                 "edges": [{"source": "a", "target": "b"}],
@@ -893,7 +902,17 @@ def test_architecture_node_icon_tile_is_kept_on_a_card_and_a_band():
             "icon_tile applies to a card",
         ),
         # An invented field is refused, not dropped.
-        ({"nodes": [{"id": "a", "label": "A", "row": 1, "col": 1, "colour": "red"}, {"id": "b", "label": "B", "row": 2, "col": 1}], "edges": [{"source": "a", "target": "b"}], "zones": []}, "colour"),
+        (
+            {
+                "nodes": [
+                    {"id": "a", "label": "A", "row": 1, "col": 1, "colour": "red"},
+                    {"id": "b", "label": "B", "row": 2, "col": 1},
+                ],
+                "edges": [{"source": "a", "target": "b"}],
+                "zones": [],
+            },
+            "colour",
+        ),
     ],
 )
 def test_architecture_block_refuses_inconsistent_graphs(overrides: dict, fragment: str):
@@ -907,7 +926,9 @@ def test_architecture_block_bounds():
     with pytest.raises(PresentationSpecError):
         validate_spec(_architecture_deck(nodes=too_many, edges=[{"source": "n0", "target": "n1"}], zones=[]))
     with pytest.raises(PresentationSpecError):
-        validate_spec(_architecture_deck(nodes=[{"id": "only", "label": "Alone", "row": 1, "col": 1}], edges=[], zones=[]))
+        validate_spec(
+            _architecture_deck(nodes=[{"id": "only", "label": "Alone", "row": 1, "col": 1}], edges=[], zones=[])
+        )
     with pytest.raises(PresentationSpecError):
         validate_spec(
             _architecture_deck(
@@ -962,7 +983,7 @@ def test_frontend_architecture_block_draws_through_react_only():
     # The router avoids nodes and crossings instead of drawing straight lines through cards.
     assert "segmentIntersectsRect" in layout and "segmentsCross" in layout
     # Async media hold the export capture until they have settled.
-    assert 'data-deck-pending' in view
+    assert "data-deck-pending" in view
     # Node ids from the spec never become CSS classes or DOM ids.
     assert "className={node.id" not in view and "className={`deck-arch-${node.id" not in view
 
@@ -1275,7 +1296,9 @@ def test_frontend_renderers_emit_data_fill_from_the_field_and_the_css_spreads_it
     with its rows still packed at the top."""
     css = _read("presentation.css")
     assert '.deck-root .deck-blocks > [data-fill="true"]' in css
-    sources = "\n".join(_read("blocks", name) for name in ("cards.tsx", "list.tsx", "brief.tsx", "metrics.tsx", "table.tsx"))
+    sources = "\n".join(
+        _read("blocks", name) for name in ("cards.tsx", "list.tsx", "brief.tsx", "metrics.tsx", "table.tsx")
+    )
     for block in FILL_BLOCK_TYPES:
         root = _FILL_ROOT_CLASSES[block]
         # The table's rule is scoped to a run or a dashboard panel body
@@ -1343,6 +1366,7 @@ def test_distribute_is_accepted_and_off_by_default_on_both_content_forms():
     columns_spread = validate_spec(_deck(_content_columns(distribute=True)))
     assert columns_packed["slides"][0]["distribute"] is False
     assert columns_spread["slides"][0]["distribute"] is True
+
     # The switch is the ONLY difference the validator writes (slide ids are
     # minted per validation), and a deck saved before the field reads back as
     # one that says `distribute: false`.
@@ -1481,13 +1505,20 @@ def _refused(deck: dict) -> str:
         _chart(kind="bar", horizontal=True, unit="users"),
         _chart(kind="stacked_bar", series=[{"name": "CE", "values": [1, 2, 3]}, {"name": "EE", "values": [4, 5, 6]}]),
         _chart(kind="line", format="currency", unit="USD", target=30, goal_label="Plan"),
-        _chart(kind="area", stacked=True, series=[{"name": "A", "values": [1, 2, 3]}, {"name": "B", "values": [1, 1, 1]}]),
+        _chart(
+            kind="area", stacked=True, series=[{"name": "A", "values": [1, 2, 3]}, {"name": "B", "values": [1, 1, 1]}]
+        ),
         _chart(kind="pie", categories=["CE", "EE"], series=[{"name": "Share", "values": [64, 36]}], format="percent"),
-        _chart(kind="donut", categories=["CE", "EE"], series=[{"name": "Share", "values": [64, 36]}], show_values=False),
+        _chart(
+            kind="donut", categories=["CE", "EE"], series=[{"name": "Share", "values": [64, 36]}], show_values=False
+        ),
         _chart(kind="gauge", categories=["Coverage"], series=[{"name": "MITRE", "values": [86]}], format="percent"),
         _chart(
             kind="combo",
-            series=[{"name": "Revenue", "values": [1, 2, 3], "kind": "bar"}, {"name": "Margin", "values": [4, 5, 6], "kind": "line"}],
+            series=[
+                {"name": "Revenue", "values": [1, 2, 3], "kind": "bar"},
+                {"name": "Margin", "values": [4, 5, 6], "kind": "line"},
+            ],
         ),
         _chart(kind="waterfall", series=[{"name": "ARR", "values": [18.2, 3.2, 21.4]}], totals=[0, 2]),
         _chart(kind="map", categories=["FR", "US", "BR"], series=[{"name": "Customers", "values": [31, 42, 7]}]),
@@ -1505,7 +1536,9 @@ def test_a_chart_series_must_have_one_value_per_category_and_the_error_names_the
     """The error is addressed to the slide,
     its layout, the panel and the series - the agent patches ONE field."""
     short = _chart(series=[{"name": "ARR", "values": [1, 2, 3]}, {"name": "Plan", "values": [1]}])
-    message = _refused(_deck({"layout": "title", "title": "T"}, _dashboard(panels=[{"block": _chart()}, {"block": short}])))
+    message = _refused(
+        _deck({"layout": "title", "title": "T"}, _dashboard(panels=[{"block": _chart()}, {"block": short}]))
+    )
     assert "slides.1" in message and "layout=dashboard" in message
     assert "panels.1.block" in message and "series.1.values" in message
     assert "1 value(s) but the chart has 3 categories (length mismatch)" in message
@@ -1517,9 +1550,17 @@ def test_pie_donut_and_gauge_plot_exactly_one_series_and_no_negative_share():
     two = [{"name": "A", "values": [1, 2, 3]}, {"name": "B", "values": [1, 2, 3]}]
     for kind in ("pie", "donut"):
         assert "exactly one series" in _refused(_deck(_content(_chart(kind=kind, series=two))))
-        assert "negative share" in _refused(_deck(_content(_chart(kind=kind, series=[{"name": "S", "values": [5, -1, 2]}]))))
+        assert "negative share" in _refused(
+            _deck(_content(_chart(kind=kind, series=[{"name": "S", "values": [5, -1, 2]}])))
+        )
     assert "exactly one series" in _refused(
-        _deck(_content(_chart(kind="gauge", categories=["x"], series=[{"name": "A", "values": [1]}, {"name": "B", "values": [2]}])))
+        _deck(
+            _content(
+                _chart(
+                    kind="gauge", categories=["x"], series=[{"name": "A", "values": [1]}, {"name": "B", "values": [2]}]
+                )
+            )
+        )
     )
 
 
@@ -1585,7 +1626,9 @@ def test_a_map_is_one_series_with_no_axis_no_target_and_no_stack():
     assert "a map has neither; drop target" in _refused(_deck(_content(_map(target=50))))
     assert "y_max pins a value axis, which a map chart does not have" in _refused(_deck(_content(_map(y_max=100))))
     assert "stacked only applies to bar / area charts, not map" in _refused(_deck(_content(_map(stacked=True))))
-    assert "horizontal only applies to bar / stacked_bar charts, not map" in _refused(_deck(_content(_map(horizontal=True))))
+    assert "horizontal only applies to bar / stacked_bar charts, not map" in _refused(
+        _deck(_content(_map(horizontal=True)))
+    )
     own = [{"name": "Customers", "values": [84, 36, 14, 9], "show_values": False}]
     assert "series.0.show_values only applies" in _refused(_deck(_content(_map(series=own))))
     axis = [{"name": "Customers", "values": [84, 36, 14, 9], "axis": "secondary"}]
@@ -1594,7 +1637,9 @@ def test_a_map_is_one_series_with_no_axis_no_target_and_no_stack():
 
 def test_a_map_takes_a_value_per_country_past_an_axis_charts_sixteen_categories():
     every = sorted(ISO_3166_ALPHA2)
-    spec = validate_spec(_deck(_content(_map(categories=every, series=[{"name": "C", "values": list(range(len(every)))}]))))
+    spec = validate_spec(
+        _deck(_content(_map(categories=every, series=[{"name": "C", "values": list(range(len(every)))}])))
+    )
     assert len(spec["slides"][0]["blocks"][0]["categories"]) == MAX_MAP_CATEGORIES == 249
     seventeen = [f"M{month}" for month in range(17)]
     message = _refused(_deck(_content(_chart(categories=seventeen, series=[{"name": "C", "values": list(range(17))}]))))
@@ -1674,7 +1719,11 @@ def test_the_class_counts_and_legend_styles_are_the_ones_the_map_draws():
     drawing = _read("blocks", "chart-format.ts")
     bounds = {name: int(value) for name, value in re.findall(r"export const (MAP_\w+_CLASSES) = (\d+);", drawing)}
     counts = get_args(MapClassCount)
-    assert bounds == {"MAP_DEFAULT_CLASSES": MAP_DEFAULT_CLASSES, "MAP_MIN_CLASSES": min(counts), "MAP_MAX_CLASSES": max(counts)}
+    assert bounds == {
+        "MAP_DEFAULT_CLASSES": MAP_DEFAULT_CLASSES,
+        "MAP_MIN_CLASSES": min(counts),
+        "MAP_MAX_CLASSES": max(counts),
+    }
     assert list(counts) == list(range(min(counts), max(counts) + 1))
     schema = _read("block-schema.ts")
     assert f"export const MAP_CLASS_COUNTS = [{', '.join(map(str, counts))}] as const;" in schema
@@ -1701,9 +1750,13 @@ def test_a_gauge_reads_one_value_against_a_maximum():
     # A percent gauge is a 0-100 dial: the target is filled in.
     spec = validate_spec(_deck(_content(_chart(kind="gauge", categories=["Coverage"], series=one, format="percent"))))
     assert spec["slides"][0]["blocks"][0]["target"] == 100
-    explicit = validate_spec(_deck(_content(_chart(kind="gauge", categories=["ARR"], series=one, target=120, unit="EUR"))))
+    explicit = validate_spec(
+        _deck(_content(_chart(kind="gauge", categories=["ARR"], series=one, target=120, unit="EUR")))
+    )
     assert explicit["slides"][0]["blocks"][0]["target"] == 120
-    assert "greater than zero" in _refused(_deck(_content(_chart(kind="gauge", categories=["x"], series=one, target=0))))
+    assert "greater than zero" in _refused(
+        _deck(_content(_chart(kind="gauge", categories=["x"], series=one, target=0)))
+    )
     assert "one category and one value" in _refused(
         _deck(_content(_chart(kind="gauge", categories=["a", "b"], series=[{"name": "S", "values": [1, 2]}], target=5)))
     )
@@ -1754,12 +1807,18 @@ def _two_units(**overrides) -> dict:
         _chart(
             kind="line",
             format="percent",
-            series=[{"name": "NRR", "values": [104, 108, 112]}, {"name": "Logos", "values": [610, 640, 690], "axis": "secondary"}],
+            series=[
+                {"name": "NRR", "values": [104, 108, 112]},
+                {"name": "Logos", "values": [610, 640, 690], "axis": "secondary"},
+            ],
             secondary_format="number",
         ),
         _chart(
             kind="bar",
-            series=[{"name": "Deals", "values": [31, 44, 52], "axis": "primary"}, {"name": "Pipeline", "values": [8e6, 9e6, 12e6], "axis": "secondary"}],
+            series=[
+                {"name": "Deals", "values": [31, 44, 52], "axis": "primary"},
+                {"name": "Pipeline", "values": [8e6, 9e6, 12e6], "axis": "secondary"},
+            ],
             secondary_format="currency",
         ),
     ],
@@ -1789,7 +1848,9 @@ def test_a_right_hand_axis_says_how_it_reads_and_the_error_names_the_field():
     chart that does not say how that axis reads is refused, addressed to the
     slide, the panel and the series - never drawn in the left-hand format."""
     unsaid = _two_units(secondary_format=None, secondary_unit=None)
-    message = _refused(_deck({"layout": "title", "title": "T"}, _dashboard(panels=[{"block": _chart()}, {"block": unsaid}])))
+    message = _refused(
+        _deck({"layout": "title", "title": "T"}, _dashboard(panels=[{"block": _chart()}, {"block": unsaid}]))
+    )
     assert "slides.1" in message and "layout=dashboard" in message and "panels.1.block" in message
     assert "series.1.axis secondary needs secondary_format or reads with format" in message
     # The unit alone does not say it either.
@@ -1931,7 +1992,10 @@ def test_a_chart_that_names_no_value_label_fit_stores_none_and_an_unknown_one_is
     assert "value_label_fit" not in validate_spec(_deck(_content(_chart())))["slides"][0]["blocks"][0]
     message = _refused(_deck(_content(_chart(value_label_fit="rotate"))))
     assert "value_label_fit" in message
-    assert 'value_label_fit?: "auto"|"stagger"|"upright" (bar / stacked_bar / combo, upright or horizontal:' in spec_reference()
+    assert (
+        'value_label_fit?: "auto"|"stagger"|"upright" (bar / stacked_bar / combo, upright or horizontal:'
+        in spec_reference()
+    )
     # A horizontal chart is fitted too, and the reference says how.
     assert "on horizontal bars a value in the way of another moved along its row" in spec_reference()
 
@@ -2017,10 +2081,17 @@ def test_a_chart_pins_its_value_axes_and_stores_only_what_it_sets():
         ),
         (_chart(y_min=-10, y_max=-10), "y_min -10 must be under y_max -10."),
         (_two_units(y_max=20), "y_max 20 is under series.0.values.2 (56): the left-hand axis keeps zero"),
-        (_two_units(secondary_y_max=200_000), "secondary_y_max 200,000 is under series.1.values.2 (540,000): the right-hand"),
+        (
+            _two_units(secondary_y_max=200_000),
+            "secondary_y_max 200,000 is under series.1.values.2 (540,000): the right-hand",
+        ),
         (_chart(target=30, y_max=26), "y_max 26 is under target (30)"),
         (
-            _chart(kind="stacked_bar", series=[{"name": "A", "values": [1, 2, 3]}, {"name": "B", "values": [4, 5, 6]}], y_max=8),
+            _chart(
+                kind="stacked_bar",
+                series=[{"name": "A", "values": [1, 2, 3]}, {"name": "B", "values": [4, 5, 6]}],
+                y_max=8,
+            ),
             "y_max 8 is under the stack of categories.2 (9)",
         ),
         (
@@ -2095,7 +2166,14 @@ def test_a_series_leaves_its_segments_values_to_the_tooltip_on_a_stacked_bar(sha
             ),
             "waterfall",
         ),
-        (_chart(kind="pie", categories=["CE", "EE"], series=[{"name": "Share", "values": [64, 36], "show_values": False}]), "pie"),
+        (
+            _chart(
+                kind="pie",
+                categories=["CE", "EE"],
+                series=[{"name": "Share", "values": [64, 36], "show_values": False}],
+            ),
+            "pie",
+        ),
     ],
 )
 def test_a_series_own_show_values_is_refused_where_the_chart_writes_its_values_as_one(chart, shape):
@@ -2169,7 +2247,9 @@ def test_a_chart_that_sets_no_decimals_stores_none():
 @pytest.mark.parametrize("value", [-1, 4, 1.5, "2"])
 def test_decimals_outside_none_to_three_are_refused_and_the_error_names_the_field(field, value):
     chart = _burn_and_net_new_arr(**{field: value})
-    in_a_column = _content({"type": "columns", "columns": [[{"type": "metric", "value": "1.27x", "label": "Burn"}, chart]]})
+    in_a_column = _content(
+        {"type": "columns", "columns": [[{"type": "metric", "value": "1.27x", "label": "Burn"}, chart]]}
+    )
     message = _refused(_deck({"layout": "title", "title": "T"}, {"layout": "title", "title": "U"}, in_a_column))
     where = "(layout=content, block=columns, block=chart)"
     assert f"slides.2.blocks.0.columns.0.1.{field} {where}: Input should be 0, 1, 2 or 3" in message
@@ -2243,7 +2323,9 @@ def test_a_unit_scale_where_it_has_no_effect_is_kept_not_refused():
 def test_a_unit_scale_outside_auto_k_m_b_is_refused_with_the_letters_allowed(field, value):
     chart = _two_units(**{field: value})
     message = _refused(_deck(_content(chart)))
-    assert f"slides.0.blocks.0.{field} (layout=content, block=chart): Input should be 'auto', 'k', 'M' or 'B'" in message
+    assert (
+        f"slides.0.blocks.0.{field} (layout=content, block=chart): Input should be 'auto', 'k', 'M' or 'B'" in message
+    )
 
 
 def test_chart_flags_apply_to_their_kinds():
@@ -2262,7 +2344,9 @@ def test_chart_caps_and_number_hygiene():
     seven = [{"name": f"S{index}", "values": values} for index in range(7)]
     assert "series" in _refused(_deck(_content(_chart(series=seven))))
     many = [f"C{index}" for index in range(17)]
-    assert "categories" in _refused(_deck(_content(_chart(categories=many, series=[{"name": "S", "values": list(range(17))}]))))
+    assert "categories" in _refused(
+        _deck(_content(_chart(categories=many, series=[{"name": "S", "values": list(range(17))}])))
+    )
     # A category typed as a number is its text; a non-finite value is refused.
     spec = validate_spec(_deck(_content(_chart(categories=[2024, 2025.0, "2026"]))))
     assert spec["slides"][0]["blocks"][0]["categories"] == ["2024", "2025", "2026"]
@@ -2344,10 +2428,24 @@ def test_every_total_is_checked_against_the_steps_since_the_previous_one():
     total, a miss is reported once, and every miss of the chart is named."""
     categories = ["Opening", "New", "Churn", "H1", "New", "Churn", "H2"]
     good = [100, 20, -5, 115, 10, -2, 123]
-    validate_spec(_deck(_content(_chart(kind="waterfall", categories=categories, series=[{"name": "ARR", "values": good}], totals=[0, 3, 6]))))
+    validate_spec(
+        _deck(
+            _content(
+                _chart(
+                    kind="waterfall", categories=categories, series=[{"name": "ARR", "values": good}], totals=[0, 3, 6]
+                )
+            )
+        )
+    )
     both = [100, 20, -5, 118, 10, -2, 130]
     message = _refused(
-        _deck(_content(_chart(kind="waterfall", categories=categories, series=[{"name": "ARR", "values": both}], totals=[0, 3, 6])))
+        _deck(
+            _content(
+                _chart(
+                    kind="waterfall", categories=categories, series=[{"name": "ARR", "values": both}], totals=[0, 3, 6]
+                )
+            )
+        )
     )
     assert '"H1" (categories.3) 118 vs running sum 115, gap 3' in message
     # H2 is held to H1 as stated (118 + 8 = 126), not to the running sum before it.
@@ -2363,7 +2461,10 @@ def test_two_totals_with_no_step_between_them_must_be_equal_and_a_miss_says_so()
     the EUR 0 the steps moved" - and allow_gap still draws it."""
     categories = ["Q3 ending", "Q4 opening", "New logos", "Q4 ending"]
     equal = _chart(
-        kind="waterfall", categories=categories, series=[{"name": "ARR", "values": [100, 100, 5, 105]}], totals=[0, 1, 3]
+        kind="waterfall",
+        categories=categories,
+        series=[{"name": "ARR", "values": [100, 100, 5, 105]}],
+        totals=[0, 1, 3],
     )
     validate_spec(_deck(_content(equal)))
     moved = {**equal, "series": [{"name": "ARR", "values": [100, 104, 5, 109]}]}
@@ -2434,7 +2535,10 @@ def test_the_seniority_pyramid_saves_on_a_slide_and_in_a_panel_and_stores_nothin
     assert not {"spine", "symmetric", "show_totals"} & set(block)
     validate_spec(_deck(_dashboard(panels=[{"title": "Seniority mix", "block": _PYRAMID}])))
     named = validate_spec(_deck(_content({**_PYRAMID, "spine": "left", "symmetric": False, "show_totals": True})))
-    assert named["slides"][0]["blocks"][0] | {"spine": "left", "symmetric": False, "show_totals": True} == named["slides"][0]["blocks"][0]
+    assert (
+        named["slides"][0]["blocks"][0] | {"spine": "left", "symmetric": False, "show_totals": True}
+        == named["slides"][0]["blocks"][0]
+    )
     assert "spine" in _refused(_deck(_content({**_PYRAMID, "spine": "right"})))
 
 
@@ -2466,7 +2570,9 @@ def test_a_butterfly_has_no_reference_line_no_pinned_axis_and_no_switch_of_a_bar
     assert "stacked only applies to bar / area" in _refused(_deck(_content({**_PYRAMID, "stacked": True})))
     assert "always run sideways from its spine" in _refused(_deck(_content({**_PYRAMID, "horizontal": True})))
     secondary = [{**_PYRAMID["series"][0], "axis": "secondary"}, _PYRAMID["series"][1]]
-    assert "series.0.axis only applies" in _refused(_deck(_content({**_PYRAMID, "series": secondary, "secondary_format": "number"})))
+    assert "series.0.axis only applies" in _refused(
+        _deck(_content({**_PYRAMID, "series": secondary, "secondary_format": "number"}))
+    )
     drawn = [{**_PYRAMID["series"][0], "kind": "bar"}, _PYRAMID["series"][1]]
     assert "series.0.kind only applies to a combo" in _refused(_deck(_content({**_PYRAMID, "series": drawn})))
     quiet = [_PYRAMID["series"][0], {**_PYRAMID["series"][1], "show_values": False}]
@@ -2564,7 +2670,12 @@ _HALF_AND_HALF = [
         "block": {
             "type": "table",
             "headers": ["Account", "Region", "ARR"],
-            "rows": [["Acme", "EMEA", "2.4M"], ["Globex", "NA", "1.9M"], ["Initech", "APAC", "1.2M"], ["Umbrella", "EMEA", "0.9M"]],
+            "rows": [
+                ["Acme", "EMEA", "2.4M"],
+                ["Globex", "NA", "1.9M"],
+                ["Initech", "APAC", "1.2M"],
+                ["Umbrella", "EMEA", "0.9M"],
+            ],
         },
     },
 ]
@@ -2582,7 +2693,9 @@ def test_a_dashboard_grid_takes_two_equal_columns():
     (slide,) = validate_spec(_deck(_dashboard(tiles=_SIX_TILES, panel_columns=2, panels=_HALF_AND_HALF)))["slides"]
     assert slide["panel_columns"] == 2 and [panel.get("span", 1) for panel in slide["panels"]] == [1, 1]
     # A full-width span is 2 there, and four single panels fill the two rows...
-    validate_spec(_deck(_dashboard(panel_columns=2, panels=[{"span": 2, "block": _chart()}, {"span": 2, "block": _chart()}])))
+    validate_spec(
+        _deck(_dashboard(panel_columns=2, panels=[{"span": 2, "block": _chart()}, {"span": 2, "block": _chart()}]))
+    )
     validate_spec(_deck(_dashboard(panel_columns=2, panels=[{"block": _chart()} for _ in range(4)])))
     # ...while a fifth needs a third row, which the three columns would have held.
     message = _refused(_deck(_dashboard(panel_columns=2, panels=[{"block": _chart()} for _ in range(5)])))
@@ -2594,7 +2707,12 @@ def test_a_dashboard_grid_takes_two_equal_columns():
     assert "panels.0.span (3) is wider than the panel grid" in message
     assert "panel_columns is 2, so a panel spans 1 or 2 columns" in message and "set panel_columns to 3" in message
     message = _refused(
-        _deck(_dashboard(panel_columns=2, panels=[{"span": 3, "block": _chart()}, {"block": _chart()}, {"span": 3, "block": _chart()}]))
+        _deck(
+            _dashboard(
+                panel_columns=2,
+                panels=[{"span": 3, "block": _chart()}, {"block": _chart()}, {"span": 3, "block": _chart()}],
+            )
+        )
     )
     assert "panels.0.span (3), panels.2.span (3) are wider than the panel grid" in message
     # 2 and 3, nothing else - not a third value, not a numeral in a string.
@@ -2626,7 +2744,10 @@ def test_the_renderer_draws_the_columns_the_validator_counts():
 def test_dashboard_panels_take_tables_and_metrics_too():
     table = {"type": "table", "headers": ["Version", "Share"], "rows": [["6.x", "38%"], ["5.x", "62%"]]}
     metric = {"type": "metric", "value": "112", "label": "EE trials", "trend": "up"}
-    grid = {"type": "metrics_grid", "items": [{"value": "1", "label": "a", "sparkline": [1, 2, 3]}, {"value": "2", "label": "b"}]}
+    grid = {
+        "type": "metrics_grid",
+        "items": [{"value": "1", "label": "a", "sparkline": [1, 2, 3]}, {"value": "2", "label": "b"}],
+    }
     spec = validate_spec(
         _deck(
             _dashboard(
@@ -2673,7 +2794,12 @@ def test_a_kpi_tile_sparkline_is_bounded():
 
 def test_the_reference_documents_charts_panels_and_the_chart_palette():
     reference = spec_reference()
-    for word in ("- chart: kind: ChartKind", "- dashboard: title", "panels: DashboardPanel[] (1-6)", "tiles: MetricItem[] (2-8)"):
+    for word in (
+        "- chart: kind: ChartKind",
+        "- dashboard: title",
+        "panels: DashboardPanel[] (1-6)",
+        "tiles: MetricItem[] (2-8)",
+    ):
         assert word in reference, word
     assert "panel_columns?: 2|3 = 3 (columns of the panel grid" in reference
     assert "PanelBlock = chart/table/metric/metrics_grid/org_chart" in reference
@@ -2685,11 +2811,20 @@ def test_the_reference_documents_charts_panels_and_the_chart_palette():
     for field in ("totals?: int[] (0-16) (waterfall only", "tolerance?: number (waterfall only", "allow_gap?: bool"):
         assert field in reference, field
     # A butterfly's own fields, its spine's two places spelled inline.
-    for field in ('spine?: "center"|"left" (butterfly only', "symmetric?: bool (butterfly only", "show_totals?: bool (butterfly only"):
+    for field in (
+        'spine?: "center"|"left" (butterfly only',
+        "symmetric?: bool (butterfly only",
+        "show_totals?: bool (butterfly only",
+    ):
         assert field in reference, field
     # The right-hand axis of a two-unit chart, documented from the models like the rest.
     assert '- SeriesAxis: "primary"|"secondary"' in reference
-    for field in ("axis?: SeriesAxis", "secondary_format?: ValueFormat", "secondary_unit?: text<=8", "secondary_target?: number"):
+    for field in (
+        "axis?: SeriesAxis",
+        "secondary_format?: ValueFormat",
+        "secondary_unit?: text<=8",
+        "secondary_target?: number",
+    ):
         assert field in reference, field
     # The decimals of each axis read as the four counts they may be.
     for field in ("decimals?: 0|1|2|3 (every value written", "secondary_decimals?: 0|1|2|3"):
@@ -2697,8 +2832,7 @@ def test_the_reference_documents_charts_panels_and_the_chart_palette():
     # The unit scale of each axis, with the letters it may be - in the tool description too.
     from app.services.presentation_guidance import (
         build_generate_presentation_description,
-        build_presentation_reference_text,
-    )
+        build_presentation_reference_text)
 
     assert build_generate_presentation_description()
     description = build_presentation_reference_text()
@@ -2811,7 +2945,9 @@ def test_frontend_block_components_never_build_html_from_spec_text():
     assert offenders == []
     layouts_dir = PRESENTATION_DIR / "layouts"
     assert not (layouts_dir / "legacy.tsx").exists(), "the v1 renderers were retired"
-    sinks = [path.name for path in layouts_dir.glob("*.tsx") if "dangerouslySetInnerHTML" in path.read_text(encoding="utf-8")]
+    sinks = [
+        path.name for path in layouts_dir.glob("*.tsx") if "dangerouslySetInnerHTML" in path.read_text(encoding="utf-8")
+    ]
     assert sinks == []
 
 
@@ -2975,12 +3111,28 @@ def test_frontend_deck_keys_are_gated_and_documented():
         assert f"[DECK_KEY_CODES.{code}]" in deck, f"DECK_KEY_CODES.{code} is declared but never bound"
     sheet = _read("DeckShortcutsDialog.tsx")
     docs = (BACKEND_ROOT.parent / "docs" / "docs" / "usage" / "presentations.md").read_text(encoding="utf-8")
-    for label, doc_key in (('"F"', "++f++"), ('"G"', "++g++"), ('"S"', "++s++"), ('"?"', "++question++"), ('"F1"', "++f1++"), ('"Esc"', "++esc++"), ('"A"', "++a++"), ('"O"', "++o++"), ('"B"', "++b++")):
+    for label, doc_key in (
+        ('"F"', "++f++"),
+        ('"G"', "++g++"),
+        ('"S"', "++s++"),
+        ('"?"', "++question++"),
+        ('"F1"', "++f1++"),
+        ('"Esc"', "++esc++"),
+        ('"A"', "++a++"),
+        ('"O"', "++o++"),
+        ('"B"', "++b++"),
+    ):
         assert label in sheet, f"shortcut sheet does not list {label}"
         assert doc_key in docs, f"usage docs do not list {doc_key}"
     # Regions that own their keys: menus, dialogs, listboxes, an open popup's
     # trigger and the explicit opt-out the editor panel uses.
-    for region in ('[role="menu"]', '[role="dialog"]', '[role="listbox"]', '[aria-haspopup][aria-expanded="true"]', '[data-deck-keys="off"]'):
+    for region in (
+        '[role="menu"]',
+        '[role="dialog"]',
+        '[role="listbox"]',
+        '[aria-haspopup][aria-expanded="true"]',
+        '[data-deck-keys="off"]',
+    ):
         assert region in keys, f"deckMayHandleKey does not exempt {region}"
     assert "DECK_KEYS_OFF_ATTR" in _read("PresentationEditorPanel.tsx")
     assert "DECK_KEYS_OFF_ATTR" in _read("SlideJumpMenu.tsx")
@@ -3014,13 +3166,15 @@ def test_frontend_fullscreen_takes_the_stage_and_hides_the_toolbar_when_idle():
     # the subtree re-declares it to re-resolve against its own dark set - the
     # product accent generically, the XTM One purple under that theme - at a
     # specificity the branding block (0,2,0) still beats.
-    assert re.search(r'^\[data-mode="dark"\] \{\s*--color-accent: var\(--color-filigran-brand-primary\);', index_css, re.M), (
-        "the forced-dark subtree must re-resolve the product accent, or the presenting bar reads the light-mode value"
-    )
-    assert re.search(r'^:where\(\[data-theme="xtm-one"\]\) \[data-mode="dark"\] \{\s*--color-accent: var\(--color-filigran-ia-primary\);', index_css, re.M), (
-        "under the XTM One theme the presenting bar keeps the purple accent, re-resolved on the subtree"
-    )
-    assert not re.search(r'^\.dark[^\n{]*\{[^}]*--color-accent\s*:', index_css, re.M | re.S), (
+    assert re.search(
+        r'^\[data-mode="dark"\] \{\s*--color-accent: var\(--color-filigran-brand-primary\);', index_css, re.M
+    ), "the forced-dark subtree must re-resolve the product accent, or the presenting bar reads the light-mode value"
+    assert re.search(
+        r'^:where\(\[data-theme="xtm-one"\]\) \[data-mode="dark"\] \{\s*--color-accent: var\(--color-filigran-ia-primary\);',
+        index_css,
+        re.M,
+    ), "under the XTM One theme the presenting bar keeps the purple accent, re-resolved on the subtree"
+    assert not re.search(r"^\.dark[^\n{]*\{[^}]*--color-accent\s*:", index_css, re.M | re.S), (
         "a declaration on the bare `dark` class would outrank and shadow the theme's accent on the subtree"
     )
     # An administrator's accent (the unlayered branding block of
@@ -3028,11 +3182,11 @@ def test_frontend_fullscreen_takes_the_stage_and_hides_the_toolbar_when_idle():
     # carries would otherwise reinstate the library's own; its background
     # palette is not, a black stage wants the dark set.
     color_utils = (FRONTEND_ROOT / "src" / "lib" / "color-utils.ts").read_text(encoding="utf-8")
-    assert "export const ACCENT_SELECTOR = ':root:root,[data-mode=\"dark\"][data-mode=\"dark\"]';" in color_utils, (
+    assert 'export const ACCENT_SELECTOR = \':root:root,[data-mode="dark"][data-mode="dark"]\';' in color_utils, (
         "the branding accent must be declared on the forced-dark subtree too"
     )
-    assert "`${ACCENT_SELECTOR}{${rules.join(\";\")}}`" in color_utils
-    assert "`:root:root{${rules.join(\";\")}}`" in color_utils, (
+    assert '`${ACCENT_SELECTOR}{${rules.join(";")}}`' in color_utils
+    assert '`:root:root{${rules.join(";")}}`' in color_utils, (
         # Doubled like the accent - it sets the library's own surface tokens,
         # which `.light` / `.dark` also declare - but on the root ALONE.
         "the background palette stays on the root alone"
@@ -3043,7 +3197,7 @@ def test_frontend_fullscreen_takes_the_stage_and_hides_the_toolbar_when_idle():
         declaration = re.search(rf"^@custom-variant {variant} \((.*)\);$", index_css, re.M)
         assert declaration, f"the `{variant}:` custom variant is gone"
         assert '[data-mode="dark"]' in declaration.group(1), (
-            f"the `{variant}:` variant must honour a forced-dark subtree ([data-mode=\"dark\"])"
+            f'the `{variant}:` variant must honour a forced-dark subtree ([data-mode="dark"])'
         )
     css = _read("presentation.css")
     assert ".deck-stage:fullscreen .deck-toolbar" in css
@@ -3117,7 +3271,9 @@ def test_frontend_fullscreen_takes_the_stage_and_hides_the_toolbar_when_idle():
     assert 'import { IDLE_HIDE_MS } from "./deck-idle";' in stage
     idle_module = _read("deck-idle.ts")
     assert re.search(r"^export const IDLE_HIDE_MS = \d+;$", idle_module, re.M)
-    assert not re.search(r"^import ", idle_module, re.M), "deck-idle.ts must stay dependency-free: the e2e spec imports it"
+    assert not re.search(r"^import ", idle_module, re.M), (
+        "deck-idle.ts must stay dependency-free: the e2e spec imports it"
+    )
     # The e2e spec drives both modes on a 16:9 and a 16:10 screen, asserts the
     # native path was taken where the browser grants it, and reads the idle
     # delay from the stage's own module.
@@ -3298,7 +3454,9 @@ def test_frontend_the_paper_under_a_slide_is_the_slides_own():
     for scheme in ("dark", "light"):
         block = re.search(rf'\.deck-root \[data-scheme="{scheme}"\] \{{[^}}]*?--deck-bg: ([^;]+);', css)
         assert block, scheme
-        assert block.group(1).strip() == f"var(--deck-paper-{scheme})", f"the {scheme} token block no longer reads its paper"
+        assert block.group(1).strip() == f"var(--deck-paper-{scheme})", (
+            f"the {scheme} token block no longer reads its paper"
+        )
     assert len(re.findall(r"^\s*--deck-bg:", css, re.M)) == 2, "a third `--deck-bg` would drift from the paper tokens"
     papers = re.search(r"export const SCHEME_PAPER[^=]*=\s*\{([^}]*)\}", theme)
     assert papers, "theme.ts no longer declares SCHEME_PAPER"
@@ -3386,11 +3544,9 @@ def test_frontend_pages_are_read_as_documents_not_presented_as_decks():
     that mounts an interactive presentation picks the reader for a page and the
     stage for a deck — so a brief never opens with a slide counter, fullscreen
     and transitions."""
-    from app.services.presentation_spec import (
-        DOCUMENT_ASPECT_RATIOS,
-        PRESENTATION_ASPECT_RATIOS,
-        PRESENTATION_KINDS,
-    )
+    from app.services.presentation_spec import (DOCUMENT_ASPECT_RATIOS,
+                                                PRESENTATION_ASPECT_RATIOS,
+                                                PRESENTATION_KINDS)
 
     geometry = _read("geometry.ts")
     # Same catalog, same page family, same derivation.
@@ -3545,7 +3701,9 @@ def test_slide_theme_wins_over_the_deck_theme_and_is_normalised_like_it():
     assert cover["theme"] == "dark" and cover["hero"] == "gradient" and cover["hero_accent_word"] is True
     # The hero's colour is a palette choice, kept as written; absent = the brand gradient.
     assert cover["hero_tone"] == "brand" and closing["hero_tone"] == "brand"
-    toned = validate_spec(_deck(_cover(hero="gradient", hero_tone="accent"), {"layout": "closing", "hero_tone": "gradient_from"}))
+    toned = validate_spec(
+        _deck(_cover(hero="gradient", hero_tone="accent"), {"layout": "closing", "hero_tone": "gradient_from"})
+    )
     assert toned["slides"][0]["hero_tone"] == "accent" and toned["slides"][1]["hero_tone"] == "gradient_from"
     assert "theme" not in body
     # ``" Light "`` folds like the deck theme.
@@ -3591,19 +3749,35 @@ def test_hero_and_overlay_catalogs_are_the_models_and_the_reference_carries_them
     the Literals: a variant added on one side only would render a blank
     backdrop or be refused by the validator."""
     assert HERO_VARIANTS == ("plain", "gradient", "split", "spotlight", "mosaic", "cascade", "horizon", "pillar")
-    assert HERO_TONES == ("brand", "accent", "gradient_from", "gradient_to", "info", "success", "warning", "error", "muted")
+    assert HERO_TONES == (
+        "brand",
+        "accent",
+        "gradient_from",
+        "gradient_to",
+        "info",
+        "success",
+        "warning",
+        "error",
+        "muted",
+    )
     assert OVERLAY_VARIANTS == ("none", "soft", "strong")
     hero_ts = _read("hero.ts")
-    variants_ts = hero_ts[hero_ts.index("export const HERO_VARIANTS") : hero_ts.index("];", hero_ts.index("export const HERO_VARIANTS"))]
+    variants_ts = hero_ts[
+        hero_ts.index("export const HERO_VARIANTS") : hero_ts.index("];", hero_ts.index("export const HERO_VARIANTS"))
+    ]
     assert re.findall(r'"(\w+)"', variants_ts) == list(HERO_VARIANTS), "hero.ts lists the heroes in another order"
     # The covers every deck may wear; the others are a template's own.
     from app.services.presentation_spec import SHARED_HEROES, TEMPLATE_HEROES
 
     assert SHARED_HEROES + TEMPLATE_HEROES == HERO_VARIANTS
-    shared_ts = hero_ts[hero_ts.index("export const SHARED_HEROES") : hero_ts.index(";", hero_ts.index("export const SHARED_HEROES"))]
+    shared_ts = hero_ts[
+        hero_ts.index("export const SHARED_HEROES") : hero_ts.index(";", hero_ts.index("export const SHARED_HEROES"))
+    ]
     assert re.findall(r'"(\w+)"', shared_ts) == list(SHARED_HEROES), "hero.ts shares other covers than the backend"
     assert 'export const OVERLAY_VARIANTS: readonly DeckOverlay[] = ["none", "soft", "strong"];' in hero_ts
-    tones_ts = hero_ts[hero_ts.index("export const HERO_TONES") : hero_ts.index("];", hero_ts.index("export const HERO_TONES"))]
+    tones_ts = hero_ts[
+        hero_ts.index("export const HERO_TONES") : hero_ts.index("];", hero_ts.index("export const HERO_TONES"))
+    ]
     assert [tone for tone in HERO_TONES if f'"{tone}"' not in tones_ts] == []
     assert tones_ts.count('"') == 2 * len(HERO_TONES), "hero.ts lists a tone the backend does not"
     reference = spec_reference()
@@ -3619,7 +3793,10 @@ def test_hero_and_overlay_catalogs_are_the_models_and_the_reference_carries_them
     assert 'hero?: Hero = "plain"' in closing and 'hero_tone?: HeroTone = "brand"' in closing
     assert '- SlideTheme: "dark"|"light"' in reference
     assert '- Hero: "plain"|"gradient"|"split"|"spotlight"|"mosaic"|"cascade"|"horizon"|"pillar"' in reference
-    assert '- HeroTone: "brand"|"accent"|"gradient_from"|"gradient_to"|"info"|"success"|"warning"|"error"|"muted"' in reference
+    assert (
+        '- HeroTone: "brand"|"accent"|"gradient_from"|"gradient_to"|"info"|"success"|"warning"|"error"|"muted"'
+        in reference
+    )
     assert '- Overlay: "none"|"soft"|"strong"' in reference
     # The layout catalog (the template `layouts` guardrail) lists the fields too.
     catalog = layout_catalog()
@@ -3665,7 +3842,7 @@ def test_frontend_renders_every_hero_variant_and_the_opening_layouts_publish_it(
     for every non-plain variant, the stylesheet's token-only rules, and the
     isolation state the PPTX capture relies on."""
     opening = _read("layouts", "opening.tsx")
-    assert 'data-hero={hero}' in opening
+    assert "data-hero={hero}" in opening
     assert opening.count("<HeroBackdrop") == 2
     # Both openings hand the backdrop the slide's colour choice.
     assert opening.count("tone={slideHeroTone(slide)}") == 2
@@ -3751,7 +3928,7 @@ def test_every_slide_root_resolves_its_scheme_through_the_one_resolver():
         assert "heroHostsBackgroundImage(slide)" in host
     # An overriding section paints its own paper and image (no flash); an
     # inheriting one keeps reveal's background layer.
-    assert 'backgroundImage={!ownPaper && background ? background : undefined}' in deck
+    assert "backgroundImage={!ownPaper && background ? background : undefined}" in deck
     assert 'section[data-scheme-override="true"]' in _read("presentation.css")
 
 
@@ -3766,7 +3943,9 @@ def test_the_panel_snaps_slide_themes_for_a_tried_template_only():
     schemes alone (a relink between two dark-only templates is a template
     change the save snaps against, so the preview must snap as well)."""
     panel = _read("PresentationEditorPanel.tsx")
-    effect = panel[panel.index("const [snappedSlides, setSnappedSlides]") : panel.index("// Hand the host the draft to render")]
+    effect = panel[
+        panel.index("const [snappedSlides, setSnappedSlides]") : panel.index("// Hand the host the draft to render")
+    ]
     assert "if (!templateChanged) return;" in effect
     assert 'editor.writeAt(index, "theme", fitted, "theme");' in effect
     assert '}, [draft.template_container_id, supportedSchemes.join("|")]);' in effect
@@ -3880,7 +4059,9 @@ def test_one_size_on_every_slide_of_a_deck_is_stored_as_written():
     """The same KPI row on three content slides."""
     slides = [_content({**_KPI_ROW, "size": "sm"}, {"type": "text", "content": f"Slide {n}"}) for n in (2, 3, 4)]
     stored = validate_spec(_deck({"layout": "title", "title": "Q3"}, *slides))
-    grids = [block for slide in stored["slides"] for block in slide.get("blocks", []) if block["type"] == "metrics_grid"]
+    grids = [
+        block for slide in stored["slides"] for block in slide.get("blocks", []) if block["type"] == "metrics_grid"
+    ]
     assert [grid["size"] for grid in grids] == ["sm", "sm", "sm"]
 
 
@@ -3910,7 +4091,10 @@ def test_the_renderer_draws_the_size_the_spec_stores():
     assert '.deck-metrics[data-size="md"]' not in css
     assert re.search(r"\.deck-metrics\s*\{[^}]*--deck-metric-value-fs:\s*72px;", css)
     assert re.search(r'\.deck-metrics\[data-density="tight"\]\s*\{[^}]*--deck-metric-value-fs:\s*44px;', css)
-    assert ".deck-metrics .deck-metric-value { font-size: calc(var(--deck-metric-value-fs) * var(--deck-metric-k)); }" in css
+    assert (
+        ".deck-metrics .deck-metric-value { font-size: calc(var(--deck-metric-value-fs) * var(--deck-metric-k)); }"
+        in css
+    )
     types = (FRONTEND_ROOT / "src" / "types" / "index.ts").read_text(encoding="utf-8")
     body = types.split("export interface DeckMetricsGridBlock ", 1)[1].split("\n}\n", 1)[0]
     assert "size?: DeckSize;" in body
@@ -3973,7 +4157,9 @@ def test_the_sparse_remedy_never_stretches_a_table():
 
 def test_the_reference_documents_the_table_size_and_fill():
     (line,) = [line for line in spec_reference().splitlines() if line.startswith("- table:")]
-    assert 'size?: Size = "md" (header, cell and footnote type one step down (sm) or up (lg), padding 80% / 125%)' in line
+    assert (
+        'size?: Size = "md" (header, cell and footnote type one step down (sm) or up (lg), padding 80% / 125%)' in line
+    )
     assert f"fill?: bool = false ({FILL_ROWS_DESCRIPTION})" in line
 
 
@@ -4003,7 +4189,10 @@ def test_the_renderer_draws_the_table_size_the_spec_stores():
     assert re.search(r'\.deck-table-block\[data-size="lg"\]\s*\{[^}]*--deck-table-fs:\s*var\(--deck-fs-md\);', css)
     assert '.deck-table-block[data-size="md"]' not in css
     assert "padding: calc(18px * var(--deck-table-scale)) calc(28px * var(--deck-table-scale));" in css
-    assert ".deck-root .deck-table-footnote {\n  flex: none;\n  padding: 12px 4px 0;\n  font-size: var(--deck-table-footnote-fs);" in css
+    assert (
+        ".deck-root .deck-table-footnote {\n  flex: none;\n  padding: 12px 4px 0;\n  font-size: var(--deck-table-footnote-fs);"
+        in css
+    )
     types = (FRONTEND_ROOT / "src" / "types" / "index.ts").read_text(encoding="utf-8")
     body = types.split("export interface DeckTableBlock ", 1)[1].split("\n}\n", 1)[0]
     assert "size?: DeckSize;" in body and "fill?: boolean;" in body
@@ -4100,14 +4289,24 @@ def test_a_delta_tone_off_its_scale_is_refused_at_its_field(bad: object):
     tiles = [{**_GOOD_FALLS[0], "delta_tone": bad}, _GOOD_FALLS[1]]
     error = _refused(_deck(_dashboard(tiles=tiles)))
     assert "slides.0.tiles.0.delta_tone" in error
-    grid = _refused(_deck(_content({"type": "metrics_grid", "items": [_GOOD_FALLS[0], {**_GOOD_FALLS[1], "delta_tone": bad}]})))
+    grid = _refused(
+        _deck(_content({"type": "metrics_grid", "items": [_GOOD_FALLS[0], {**_GOOD_FALLS[1], "delta_tone": bad}]}))
+    )
     assert "blocks.0.items.1.delta_tone" in grid
 
 
 def test_a_quote_figure_has_no_delta_to_tone():
     """A figure under a quote is a plain tile: value, label, tone and nothing else."""
     error = _refused(
-        _deck(_content({"type": "quote", "content": "q", "figures": [{"value": "80K", "label": "Employees", "delta_tone": "success"}]}))
+        _deck(
+            _content(
+                {
+                    "type": "quote",
+                    "content": "q",
+                    "figures": [{"value": "80K", "label": "Employees", "delta_tone": "success"}],
+                }
+            )
+        )
     )
     assert "figures.0.delta_tone" in error
 
@@ -4214,7 +4413,9 @@ def test_the_tile_size_is_the_slides_and_size_is_still_no_dashboard_field():
 
 def test_the_reference_names_the_tile_size_on_the_dashboard_line():
     (line,) = [line for line in spec_reference().splitlines() if line.startswith("- dashboard:")]
-    assert 'tile_size?: "sm"|"md" = "md" (type of the tile row: sm = value 36px and 16px label / sublabel / delta' in line
+    assert (
+        'tile_size?: "sm"|"md" = "md" (type of the tile row: sm = value 36px and 16px label / sublabel / delta' in line
+    )
 
 
 def test_the_tool_schema_offers_the_tile_size_to_a_dashboard():
@@ -4252,7 +4453,7 @@ def test_the_renderer_draws_the_tile_size_the_spec_stores():
         (".deck-sparkline", "{ width: 84px; height: 30px; }"),
     ):
         selectors = ",\n".join(
-            f'.deck-root .deck-dashboard-tiles[{attribute}] {target}'
+            f".deck-root .deck-dashboard-tiles[{attribute}] {target}"
             for attribute in ('data-count="7"', 'data-count="8"', 'data-size="sm"')
         )
         assert f"{selectors} {rule}" in css, target

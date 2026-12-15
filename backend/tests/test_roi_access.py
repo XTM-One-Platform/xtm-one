@@ -12,12 +12,11 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
-
 from app.api.deps import get_current_user, require_admin
 from app.api.v1 import roi as roi_api
 from app.services import roi_access, roi_records
 from app.services.group_managers import ManagedGroup
+from fastapi import HTTPException
 
 OWNER = uuid.uuid4()
 GRANTEE = uuid.uuid4()

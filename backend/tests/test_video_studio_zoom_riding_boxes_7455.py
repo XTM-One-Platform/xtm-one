@@ -19,26 +19,22 @@ said ``held_from: nearer``, so the save stayed silent. What is proven here:
 from __future__ import annotations
 
 import numpy as np
-from PIL import Image, ImageDraw
-
 from app.services.video_studio import scroll_pacing, take_repair
-from tests.test_video_studio_canvas_zoom_6430 import (
-    BOX,
-    END,
-    FPS,
-    RATIO,
-    START,
-    TOOLBAR,
-    TOOLBAR_CSS,
-    _take,
-    _view,
-    _world,
-)
+from PIL import Image, ImageDraw
+from tests.test_video_studio_canvas_zoom_6430 import (BOX, END, FPS, RATIO,
+                                                      START, TOOLBAR,
+                                                      TOOLBAR_CSS, _take,
+                                                      _view, _world)
 
 #: A label the graph lays over a node, far enough from the cursor for the zoom to carry it: CSS px of the viewport,
 #: and device px of the canvas's box.
 LABEL_CSS = [1180.0, 640.0, 260.0, 80.0]
-LABEL = (round(LABEL_CSS[0] * RATIO - BOX[0]), round(LABEL_CSS[1] * RATIO - BOX[1]), round(LABEL_CSS[2] * RATIO), round(LABEL_CSS[3] * RATIO))
+LABEL = (
+    round(LABEL_CSS[0] * RATIO - BOX[0]),
+    round(LABEL_CSS[1] * RATIO - BOX[1]),
+    round(LABEL_CSS[2] * RATIO),
+    round(LABEL_CSS[3] * RATIO),
+)
 
 
 def _labelled_world() -> Image.Image:
@@ -108,7 +104,14 @@ def test_a_label_box_riding_a_zoomed_canvas_is_drawn_with_it_and_the_toolbar_hel
 
 
 def test_a_zoom_paced_by_7364_is_named_one_paced_now_is_not():
-    base = {"t": [12.3, 14.0], "scroller": "canvas", "paced": True, "fps": 30.0, "synthesis": scroll_pacing.ZOOM_SYNTHESIS, "overlays": 8}
+    base = {
+        "t": [12.3, 14.0],
+        "scroller": "canvas",
+        "paced": True,
+        "fps": 30.0,
+        "synthesis": scroll_pacing.ZOOM_SYNTHESIS,
+        "overlays": 8,
+    }
     by_7364 = [{"step": 3, "scrolls": [{**base, "held_from": "nearer"}]}]
     assert scroll_pacing.misheld_zooms(by_7364) == [(3, 12.3, 14.0)]
     now = [{"step": 3, "scrolls": [{**base, "overlays": 1, "riding": 7, "held_from": scroll_pacing.ZOOM_HELD_FROM}]}]
@@ -129,9 +132,13 @@ def test_a_repair_says_when_its_keyframes_came_off_an_mp4():
     left = take_repair.residual(keyframes, recorded=recorded, notes=[], origin=mp4)
     assert len(left) == 1 and "earlier repair" in left[0]
     assert take_repair.residual(keyframes, recorded=recorded, notes=[], origin=keyframes) == []
-    said = take_repair.repair_words({take_repair.REPAIRED_KEY: {"of": "d", "from": keyframes, "origin": mp4, "spans": [], "residual": left}})
+    said = take_repair.repair_words(
+        {take_repair.REPAIRED_KEY: {"of": "d", "from": keyframes, "origin": mp4, "spans": [], "residual": left}}
+    )
     assert "read off an MP4 by an earlier repair (approximate)" in said
-    assert "(exact)" in take_repair.repair_words({take_repair.REPAIRED_KEY: {"of": "e", "from": keyframes, "spans": []}})
+    assert "(exact)" in take_repair.repair_words(
+        {take_repair.REPAIRED_KEY: {"of": "e", "from": keyframes, "spans": []}}
+    )
 
 
 def test_the_report_version_moved():

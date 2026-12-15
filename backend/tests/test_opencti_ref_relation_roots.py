@@ -11,9 +11,8 @@ relationship through ``stixCoreRelationshipEdit`` and a sighting through
 ``stixSightingRelationshipEdit`` - the roots OpenCTI's own views use.
 """
 
-import pytest
-
 import app.integrations.providers.opencti.knowledge as knowledge_mod
+import pytest
 from app.integrations.providers.opencti import build_tools
 from app.integrations.providers.opencti._common import _operation_names
 from app.integrations.providers.opencti.knowledge import _ref_edit_root
@@ -204,8 +203,7 @@ async def test_a_missing_element_changes_nothing(monkeypatch, tool):
 
     result = await _run(executor, tool, {"entity_id": "blocked-ips", **extra})
     assert result.content == (
-        "Error: no entity, observable, relationship or sighting has this ID "
-        "in OpenCTI. Nothing was changed."
+        "Error: no entity, observable, relationship or sighting has this ID in OpenCTI. Nothing was changed."
     )
     assert result.is_error
     assert [label for label, _r in stub.operations() if label in _MUTATIONS] == []

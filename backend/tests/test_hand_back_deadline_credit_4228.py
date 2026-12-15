@@ -27,13 +27,13 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import assignment_run_resume as resume
 from app.services import handed_back_sweep as sweep
 from app.services import orchestration_engine as engine
 from app.services import orchestration_reconciler as reconciler
 from app.services import platform_events as pe
-from app.services.background_checkpoint import COMPLETED_CALLS_KEY, HANDED_BACK_KEY, RESUMES_KEY
+from app.services.background_checkpoint import (COMPLETED_CALLS_KEY,
+                                                HANDED_BACK_KEY, RESUMES_KEY)
 from app.services.orchestration_adapters import sub_agent as adapter
 
 BUDGET = 1500.0
@@ -137,11 +137,9 @@ def _resumed_context(*, calls: int = 21, resumes: int = 3) -> dict:
 
 
 def test_a_resumed_run_cut_after_output_fails_as_lost_to_restarts():
-    from app.services.assignment_engine import (
-        DeadlineCutTimeoutError,
-        DeadlineLostToRestartsError,
-        _loop_timeout_error,
-    )
+    from app.services.assignment_engine import (DeadlineCutTimeoutError,
+                                                DeadlineLostToRestartsError,
+                                                _loop_timeout_error)
 
     deadline = datetime(2026, 12, 8, 6, 25, tzinfo=UTC)
     error = _loop_timeout_error(

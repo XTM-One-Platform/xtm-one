@@ -20,7 +20,6 @@ import logging
 from collections.abc import Iterator
 
 import pytest
-
 from app.services import file_storage as file_storage_module
 from app.services.video_studio import demo_grammar, render_cache
 

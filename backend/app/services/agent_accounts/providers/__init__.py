@@ -35,14 +35,11 @@ from typing import Any, ClassVar
 
 from app.core.egress import EgressRoute
 from app.integrations.http import AutoRefreshClient
-from app.services.agent_accounts.events import (
-    AccountAttachment,
-    AccountEvent,
-    AccountIdentity,
-    ContextMessage,
-    ConversationOption,
-    PersonOption,
-)
+from app.services.agent_accounts.events import (AccountAttachment,
+                                                AccountEvent, AccountIdentity,
+                                                ContextMessage,
+                                                ConversationOption,
+                                                PersonOption)
 from app.services.agent_accounts.rules import ListeningPlan
 from app.services.reaction_feedback import PlatformReaction
 
@@ -240,9 +237,7 @@ class UnheardConversation:
 
 
 #: A ``[[FILE:id]]`` marker an agent writes in its answer to name a file of its run.
-FILE_MARKER = re.compile(
-    r"\[\[FILE:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\]\]", re.IGNORECASE
-)
+FILE_MARKER = re.compile(r"\[\[FILE:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\]\]", re.IGNORECASE)
 
 
 _UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
@@ -545,9 +540,7 @@ class AccountProvider(ABC):
     # -- answering ----------------------------------------------------------
 
     @abstractmethod
-    async def fetch_context(
-        self, session: ProviderSession, event: AccountEvent, limit: int
-    ) -> list[ContextMessage]:
+    async def fetch_context(self, session: ProviderSession, event: AccountEvent, limit: int) -> list[ContextMessage]:
         """The messages before *event* in its thread or chat, oldest first."""
 
     @abstractmethod
@@ -589,9 +582,7 @@ class AccountProvider(ABC):
 
     # -- editor -------------------------------------------------------------
 
-    async def list_conversations(
-        self, session: ProviderSession, query: str | None = None
-    ) -> list[ConversationOption]:
+    async def list_conversations(self, session: ProviderSession, query: str | None = None) -> list[ConversationOption]:
         return []
 
     async def search_people(self, session: ProviderSession, query: str) -> list[PersonOption]:
@@ -599,9 +590,12 @@ class AccountProvider(ABC):
 
 
 def _registry() -> dict[str, AccountProvider]:
-    from app.services.agent_accounts.providers.google_gmail import GmailProvider
-    from app.services.agent_accounts.providers.microsoft_outlook import MicrosoftOutlookProvider
-    from app.services.agent_accounts.providers.microsoft_teams import MicrosoftTeamsProvider
+    from app.services.agent_accounts.providers.google_gmail import \
+        GmailProvider
+    from app.services.agent_accounts.providers.microsoft_outlook import \
+        MicrosoftOutlookProvider
+    from app.services.agent_accounts.providers.microsoft_teams import \
+        MicrosoftTeamsProvider
     from app.services.agent_accounts.providers.whatsapp import WhatsAppProvider
 
     providers: list[AccountProvider] = [

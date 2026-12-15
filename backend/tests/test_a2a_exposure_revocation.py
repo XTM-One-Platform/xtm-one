@@ -18,10 +18,7 @@ import uuid
 
 from app.a2a import exposure as expo
 from app.a2a import hooks
-from app.models.a2a import (
-    REVOKED_SHARING_CHANGE,
-    REVOKED_TIER_CHANGE,
-)
+from app.models.a2a import REVOKED_SHARING_CHANGE, REVOKED_TIER_CHANGE
 from tests.a2a_session_doubles import TxnSurface
 
 

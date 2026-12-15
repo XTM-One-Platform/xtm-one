@@ -7,14 +7,11 @@ from typing import Any
 
 import httpx
 import pytest
-
 from app.integrations.http import format_http_error
 from app.integrations.providers import microsoft as ms
 from app.integrations.providers.microsoft import build_tools
 from app.integrations.providers.microsoft.teams_scope import (
-    DROPPED_WHEN_SCOPED,
-    ScopedChannel,
-)
+    DROPPED_WHEN_SCOPED, ScopedChannel)
 from app.services.integration_read_only import withhold_write_tools
 from app.services.tool_classification import infer_tool_type
 from app.tools.base import CallableToolExecutor, ToolCall
@@ -98,8 +95,7 @@ async def test_a_thread_reply_is_deleted_through_its_root(monkeypatch):
     )
 
     reply = (
-        f"https://graph.microsoft.com/v1.0/teams/{TEAM}/channels/{CHANNEL}"
-        "/messages/1700000000100/replies/1700000000101"
+        f"https://graph.microsoft.com/v1.0/teams/{TEAM}/channels/{CHANNEL}/messages/1700000000100/replies/1700000000101"
     )
     assert sent == [("post", f"{reply}/softDelete"), ("get", reply)]
     assert result.content.startswith("Channel reply deleted. Message ID: 1700000000101.")

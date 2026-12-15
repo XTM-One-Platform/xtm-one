@@ -14,12 +14,9 @@ import pathlib
 from types import ModuleType
 from typing import Any
 
-from app.agents.builtin_agents import (
-    BUILTIN_AGENTS,
-    BUILTIN_ASSIGNMENTS,
-    CTEM_F1_CASE_ASSIGNMENT,
-    CTEM_F2_CASE_ASSIGNMENT,
-)
+from app.agents.builtin_agents import (BUILTIN_AGENTS, BUILTIN_ASSIGNMENTS,
+                                       CTEM_F1_CASE_ASSIGNMENT,
+                                       CTEM_F2_CASE_ASSIGNMENT)
 from app.models.ctem_signal import TRIGGER_PATHS
 from app.services import platform_events
 from app.services.builtin_tools.ctem_cases import CTEM_CASE_AGENT_SLUGS

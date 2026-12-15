@@ -36,33 +36,23 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
-from fastapi import HTTPException, Request
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.api.v1.helpers import (
-    generate_unique_agent_slug,
-    get_user_group_ids,
-    lower_budget_to_ceiling,
-    require_allowed_mcp_server_url,
-    user_visible_filter,
-)
+from app.api.v1.helpers import (generate_unique_agent_slug, get_user_group_ids,
+                                lower_budget_to_ceiling,
+                                require_allowed_mcp_server_url,
+                                user_visible_filter)
 from app.core.lone_surrogates import find_lone_surrogate, lone_surrogate_error
-from app.core.utils import ensure_webhook_secret, safe_uuid, validate_schedule_trigger_config
-from app.llm.agent_model import LLM_MODEL_SOURCE_ROUTING, normalize_llm_model_source
+from app.core.utils import (ensure_webhook_secret, safe_uuid,
+                            validate_schedule_trigger_config)
+from app.llm.agent_model import (LLM_MODEL_SOURCE_ROUTING,
+                                 normalize_llm_model_source)
 from app.models.agent import Agent
-from app.models.agent_copy import (
-    AGENT_BUNDLE_PORTABLE_FIELDS,
-    REDACTED_MCP_SERVER_ID,
-    build_agent_import_kwargs,
-    import_integration_override,
-)
+from app.models.agent_copy import (AGENT_BUNDLE_PORTABLE_FIELDS,
+                                   REDACTED_MCP_SERVER_ID,
+                                   build_agent_import_kwargs,
+                                   import_integration_override)
 from app.models.agent_skill import AgentSkill
-from app.models.assignment import (
-    ASSIGNMENT_BOUNDED_TEXT_FIELDS,
-    Assignment,
-    assignment_text_length_error,
-)
+from app.models.assignment import (ASSIGNMENT_BOUNDED_TEXT_FIELDS, Assignment,
+                                   assignment_text_length_error)
 from app.models.custom_tool import CustomTool
 from app.models.general_assistant_config import clamp_max_iterations
 from app.models.integration import Integration
@@ -72,10 +62,7 @@ from app.models.user import User
 from app.models.variable import Variable
 from app.services.agent_config_versioning import seed_initial_agent_versions
 from app.services.assignment_activation_check import stored_activation_check
-from app.services.assignment_pause import (
-    actor_display_name,
-    pause_assignment,
-)
+from app.services.assignment_pause import actor_display_name, pause_assignment
 from app.services.audit import log_audit
 from app.services.builtin_tools.filtering import fold_unbound_instance_scopes
 from app.services.company_managed_writes import portable_coordination_access
@@ -84,6 +71,9 @@ from app.services.element_scope import normalize_scope_enforcement
 from app.services.skill_versioning import version_skill_if_changed
 from app.services.variable_resolver import rewrite_variable_ids
 from app.tools.mcp_client import stdio_server_refusal
+from fastapi import HTTPException, Request
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -132,19 +122,13 @@ def _require_importable(bundle: dict[str, Any]) -> dict[str, Any]:
     """
     version = bundle.get("version")
     if version not in SUPPORTED_BUNDLE_VERSIONS:
-        raise HTTPException(
-            status_code=400, detail=f"Unsupported export version: {version}"
-        )
+        raise HTTPException(status_code=400, detail=f"Unsupported export version: {version}")
     export_type = bundle.get("export_type", "agent")
     if export_type != "agent":
-        raise HTTPException(
-            status_code=400, detail=f"Unsupported export type: {export_type}"
-        )
+        raise HTTPException(status_code=400, detail=f"Unsupported export type: {export_type}")
     agent_data = bundle.get("agent")
     if not isinstance(agent_data, dict) or not agent_data.get("name"):
-        raise HTTPException(
-            status_code=400, detail="Agent name is required in the export bundle"
-        )
+        raise HTTPException(status_code=400, detail="Agent name is required in the export bundle")
     _refuse_unwritable_text(bundle, agent_data)
     # Refused before anything is written: an unknown built-in id (#5257).
     _resolve_builtin_tool_ids(agent_data)
@@ -279,9 +263,7 @@ def _refuse_unwritable_text(bundle: dict[str, Any], agent_data: dict[str, Any]) 
                 )
                 if error is not None:
                     at = f"#{position}" if key == "name" else where
-                    raise HTTPException(
-                        status_code=400, detail=f"Imported {label} {at}: {error}"
-                    )
+                    raise HTTPException(status_code=400, detail=f"Imported {label} {at}: {error}")
 
     columns = Agent.__table__.c
     for key in _AGENT_TEXT_FIELDS:
@@ -299,9 +281,7 @@ def _refuse_unwritable_text(bundle: dict[str, Any], agent_data: dict[str, Any]) 
         for key in _ASSIGNMENT_TEXT_FIELDS:
             error = text_column_error(columns[key], entry.get(key))
             if error is not None:
-                raise HTTPException(
-                    status_code=400, detail=f"Imported assignment {where}: {error}"
-                )
+                raise HTTPException(status_code=400, detail=f"Imported assignment {where}: {error}")
 
 
 def _variable_name(entry: dict[str, Any]) -> tuple[str, str]:
@@ -331,10 +311,7 @@ def _entry_text(entry: dict[str, Any], key: str, default: str, *, section: str) 
     if not isinstance(value, str):
         raise HTTPException(
             status_code=400,
-            detail=(
-                f"Imported {section} entry '{key}' must be a string, got "
-                f"{type(value).__name__}."
-            ),
+            detail=(f"Imported {section} entry '{key}' must be a string, got {type(value).__name__}."),
         )
     return value
 
@@ -413,9 +390,7 @@ def resolve_bundle_tool_sources(
     return kept, dropped
 
 
-def _referenced_server_ids(
-    assignments: Any, id_by_ref: dict[str, str]
-) -> set[uuid.UUID]:
+def _referenced_server_ids(assignments: Any, id_by_ref: dict[str, str]) -> set[uuid.UUID]:
     """Every id-shaped ``tool_sources`` entry that is not a ref of the file."""
     found: set[uuid.UUID] = set()
     for wf_data in assignments if isinstance(assignments, list) else []:
@@ -428,9 +403,7 @@ def _referenced_server_ids(
     return found
 
 
-async def _visible_mcp_server_ids(
-    db: AsyncSession, user: User, candidates: set[uuid.UUID]
-) -> set[str]:
+async def _visible_mcp_server_ids(db: AsyncSession, user: User, candidates: set[uuid.UUID]) -> set[str]:
     """The ids among ``candidates`` of MCP servers ``user`` can see.
 
     The visibility an assignment write checks a server it adds against
@@ -463,9 +436,7 @@ def _referenced_trigger_integration_ids(assignments: Any) -> set[uuid.UUID]:
     return found
 
 
-async def _visible_integration_ids(
-    db: AsyncSession, user: User, candidates: set[uuid.UUID]
-) -> set[str]:
+async def _visible_integration_ids(db: AsyncSession, user: User, candidates: set[uuid.UUID]) -> set[str]:
     """The ids among ``candidates`` of integrations ``user`` can see.
 
     The rule a trigger write checks its integration against (three-tier,
@@ -486,16 +457,12 @@ async def _visible_integration_ids(
     return {str(integration_id) for integration_id in result.scalars().all()}
 
 
-def _importable_trigger_config(
-    trigger_config: dict[str, Any], visible_ids: set[str]
-) -> tuple[dict[str, Any], bool]:
+def _importable_trigger_config(trigger_config: dict[str, Any], visible_ids: set[str]) -> tuple[dict[str, Any], bool]:
     """``trigger_config`` without the integration it names unless the importer
     can see it, and whether it was removed. An integration the file
     names that is not a UUID, or that names nothing here, is removed too."""
-    from app.api.v1.binding_access import (
-        trigger_integration_ref,
-        without_trigger_integration,
-    )
+    from app.api.v1.binding_access import (trigger_integration_ref,
+                                           without_trigger_integration)
 
     ref = trigger_integration_ref(trigger_config)
     if ref is None:
@@ -514,9 +481,7 @@ def _dropped_trigger_integration_warning(name: str) -> str:
     )
 
 
-def _dropped_tool_sources_warning(
-    name: str, dropped: int, tool_sources: list[str] | None
-) -> str:
+def _dropped_tool_sources_warning(name: str, dropped: int, tool_sources: list[str] | None) -> str:
     if tool_sources == [UNRESOLVED_TOOL_SOURCE]:
         return (
             f"Assignment '{name}' was limited to MCP servers that are not in "
@@ -543,7 +508,8 @@ def _resolve_builtin_tool_ids(agent_data: dict[str, Any]) -> list[str]:
     if isinstance(declared, list):
         # An id that is no built-in group (a former id included) is refused
         # with the valid ones, as the agents API does (#5257): nothing folds it.
-        from app.services.builtin_allowed_tools import BuiltinToolIdsError, validate_builtin_tool_ids
+        from app.services.builtin_allowed_tools import (
+            BuiltinToolIdsError, validate_builtin_tool_ids)
 
         try:
             return validate_builtin_tool_ids(declared)
@@ -565,9 +531,7 @@ def _default_builtin_scope(agent_data: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-async def _seed_initial_versions(
-    db: AsyncSession, *, agent: Agent, author_id: uuid.UUID
-) -> None:
+async def _seed_initial_versions(db: AsyncSession, *, agent: Agent, author_id: uuid.UUID) -> None:
     """Give the imported agent the version history a created agent gets.
 
     ``create_agent`` and ``duplicate_agent`` both seed an "Initial version" for
@@ -637,14 +601,8 @@ def _refuse_over_long_assignment_text(entries: object) -> None:
             if error is None:
                 continue
             name = entry.get("name")
-            label = (
-                f"'{name}'"
-                if key != "name" and isinstance(name, str) and name.strip()
-                else f"#{position}"
-            )
-            raise HTTPException(
-                status_code=400, detail=f"Imported assignment {label}: {error}"
-            )
+            label = f"'{name}'" if key != "name" and isinstance(name, str) and name.strip() else f"#{position}"
+            raise HTTPException(status_code=400, detail=f"Imported assignment {label}: {error}")
 
 
 async def _import_bundle_memories(
@@ -661,15 +619,12 @@ async def _import_bundle_memories(
     refuses (empty, tradecraft), is left out with a warning rather than
     failing the import. Returns the number of entries recreated.
     """
-    from pydantic import ValidationError
-
     from app.api.v1.agent_memory import ImportMemoryEntry, unknown_user_ids
-    from app.services.persistent_memory import (
-        MemoryImportEntry,
-        MemoryImportError,
-        import_memories,
-        prepare_import_entry,
-    )
+    from app.services.persistent_memory import (MemoryImportEntry,
+                                                MemoryImportError,
+                                                import_memories,
+                                                prepare_import_entry)
+    from pydantic import ValidationError
 
     if not isinstance(entries, list) or not entries:
         return 0
@@ -683,9 +638,7 @@ async def _import_bundle_memories(
             malformed += 1
             continue
         parsed.append(entry)
-    unknown = await unknown_user_ids(
-        db, {e.user_id for e in parsed if e.user_id is not None}
-    )
+    unknown = await unknown_user_ids(db, {e.user_id for e in parsed if e.user_id is not None})
     importable = [e for e in parsed if e.user_id not in unknown]
     if len(importable) < len(parsed):
         warnings.append(
@@ -725,19 +678,13 @@ async def create_agent_from_bundle(
     creation logic is identical for every format by design.
     """
     agent_data = _require_importable(bundle)
-    from app.services.llm_provider_deletion import (
-        AGENT_MODEL_FIELDS,
-        lock_provider_configs,
-    )
+    from app.services.llm_provider_deletion import (AGENT_MODEL_FIELDS,
+                                                    lock_provider_configs)
 
     # The bundle's model choice is serialized with provider deletions like an
     # agent save's, before this import writes anything - a provider
     # named without a model included, since a deletion resets that one by name.
-    if any(
-        agent_data.get(field)
-        for field in AGENT_MODEL_FIELDS
-        if field in AGENT_BUNDLE_PORTABLE_FIELDS
-    ):
+    if any(agent_data.get(field) for field in AGENT_MODEL_FIELDS if field in AGENT_BUNDLE_PORTABLE_FIELDS):
         await lock_provider_configs(db, shared=True)
     warnings: list[str] = []
 
@@ -786,14 +733,10 @@ async def create_agent_from_bundle(
             icon_url=ct_data.get("icon_url"),
             input_schema=ct_data.get("input_schema"),
             js_function=_rewrite(ct_data.get("js_function")),
-            language=(
-                _ct_language if _ct_language in ("javascript", "python") else "javascript"
-            ),
+            language=(_ct_language if _ct_language in ("javascript", "python") else "javascript"),
             timeout=(
                 _ct_timeout
-                if isinstance(_ct_timeout, int)
-                and not isinstance(_ct_timeout, bool)
-                and _ct_timeout > 0
+                if isinstance(_ct_timeout, int) and not isinstance(_ct_timeout, bool) and _ct_timeout > 0
                 else 300
             ),
             tags=ct_data.get("tags", []),
@@ -868,9 +811,7 @@ async def create_agent_from_bundle(
         )
         db.add(skill)
         await db.flush()
-        await version_skill_if_changed(
-            db, skill, author_id=user.id, commit_message="Initial version"
-        )
+        await version_skill_if_changed(db, skill, author_id=user.id, commit_message="Initial version")
         new_skill_ids.append(str(skill.id))
         # Re-key the exported per-skill load mode onto the freshly created id.
         # Unknown / missing values degrade to progressive (the default), which
@@ -910,9 +851,7 @@ async def create_agent_from_bundle(
     # A bundle is untrusted: an unknown source reads as none. On the
     # routing model the agent keeps no model of its own: one carried alongside
     # would come back as a stale pin the day the source is cleared.
-    imported_llm_model_source = normalize_llm_model_source(
-        agent_data.get("llm_model_source")
-    )
+    imported_llm_model_source = normalize_llm_model_source(agent_data.get("llm_model_source"))
     if imported_llm_model_source == LLM_MODEL_SOURCE_ROUTING:
         imported_llm_provider = None
         imported_llm_model = None
@@ -951,10 +890,7 @@ async def create_agent_from_bundle(
         None,
     )
     if unstorable is not None:
-        warnings.append(
-            f"The model override was not imported: {unstorable} The imported "
-            "agent uses the default model."
-        )
+        warnings.append(f"The model override was not imported: {unstorable} The imported agent uses the default model.")
         imported_llm_model = None
         imported_llm_provider = None
 
@@ -980,25 +916,19 @@ async def create_agent_from_bundle(
             # Clamp the agent-level value from the imported bundle to the shared
             # ceiling (null = inherit -> platform default), same as the REST paths.
             max_iterations=(
-                clamp_max_iterations(_agent_mi)
-                if (_agent_mi := agent_data.get("max_iterations")) is not None
-                else None
+                clamp_max_iterations(_agent_mi) if (_agent_mi := agent_data.get("max_iterations")) is not None else None
             ),
             # Same for the run budget: a document is written elsewhere,
             # so importing one must not be a way to hold a budget above the
             # platform ceiling. Lowered rather than refused — the importer did
             # not choose the number.
-            budget_config=lower_budget_to_ceiling(
-                agent_data.get("budget_config"), user=user
-            ),
+            budget_config=lower_budget_to_ceiling(agent_data.get("budget_config"), user=user),
             builtin_tool_ids=_resolve_builtin_tool_ids(agent_data),
             **_default_builtin_scope(agent_data),
             # A per-integration tool scope names an integration of the source
             # install: folded into its provider's list, read per integration
             # once the new owner binds theirs (never silently widened).
-            integration_allowed_tools=fold_unbound_instance_scopes(
-                agent_data.get("integration_allowed_tools"), set()
-            ),
+            integration_allowed_tools=fold_unbound_instance_scopes(agent_data.get("integration_allowed_tools"), set()),
             # A bundle is untrusted: only the flags of enforceable types the
             # imported selection has are kept.
             integration_element_enforcement=normalize_scope_enforcement(
@@ -1007,9 +937,7 @@ async def create_agent_from_bundle(
             ),
             # The scopes, never the agents they list (they are the exporting
             # instance's); an unknown scope reads as the narrowest.
-            coordination_access=portable_coordination_access(
-                agent_data.get("coordination_access")
-            ),
+            coordination_access=portable_coordination_access(agent_data.get("coordination_access")),
             # Re-keyed onto the tools / servers / skills / prompts created above.
             custom_tool_ids=new_tool_ids,
             mcp_server_ids=new_mcp_ids,
@@ -1068,10 +996,7 @@ async def create_agent_from_bundle(
         if not isinstance(wf_data, dict):
             raise HTTPException(
                 status_code=400,
-                detail=(
-                    "Imported assignments must be objects, got "
-                    f"{type(wf_data).__name__}."
-                ),
+                detail=(f"Imported assignments must be objects, got {type(wf_data).__name__}."),
             )
         wf_name = _entry_text(wf_data, "name", "Imported Assignment", section="assignment")
         wf_trigger_type = _entry_text(wf_data, "trigger_type", "manual", section="assignment")
@@ -1118,10 +1043,7 @@ async def create_agent_from_bundle(
                 # surface it verbatim so the API doesn't double-print the prefix.
                 raise HTTPException(
                     status_code=400,
-                    detail=(
-                        f"Imported assignment '{wf_name}': "
-                        f"{cron_err}"
-                    ),
+                    detail=(f"Imported assignment '{wf_name}': {cron_err}"),
                 ) from cron_err
         wf_trigger_config, dropped_trigger_integration = _importable_trigger_config(
             wf_trigger_config, visible_trigger_integration_ids
@@ -1175,9 +1097,7 @@ async def create_agent_from_bundle(
             # out-of-range max_iterations past the same invariant the REST
             # create/update paths enforce.
             max_iterations=(
-                clamp_max_iterations(_wf_mi)
-                if (_wf_mi := wf_data.get("max_iterations")) is not None
-                else None
+                clamp_max_iterations(_wf_mi) if (_wf_mi := wf_data.get("max_iterations")) is not None else None
             ),
             timeout_seconds=wf_data.get("timeout_seconds", 300),
             retry_on_failure=wf_data.get("retry_on_failure", False),
@@ -1185,12 +1105,8 @@ async def create_agent_from_bundle(
             dry_run=wf_data.get("dry_run", False),
             # Narrowing fields: the self-trigger loop guard and the tool scopes
             # (provider-keyed, portable). Absent in older bundles -> defaults.
-            ignore_self_triggered_events=bool(
-                wf_data.get("ignore_self_triggered_events", False)
-            ),
-            integration_allowed_tools=fold_unbound_instance_scopes(
-                wf_data.get("integration_allowed_tools"), set()
-            ),
+            ignore_self_triggered_events=bool(wf_data.get("ignore_self_triggered_events", False)),
+            integration_allowed_tools=fold_unbound_instance_scopes(wf_data.get("integration_allowed_tools"), set()),
             integration_element_bindings=wf_data.get("integration_element_bindings"),
             # Only the flags of enforceable types the imported selection has.
             integration_element_enforcement=normalize_scope_enforcement(
@@ -1209,10 +1125,7 @@ async def create_agent_from_bundle(
         pause_assignment(
             wf,
             reason="created_disabled",
-            details=(
-                "Created switched off: imported from a file. Review the "
-                "configuration, then enable it."
-            ),
+            details=("Created switched off: imported from a file. Review the configuration, then enable it."),
             actor_user_id=user.id,
             actor_label=actor_display_name(user),
         )

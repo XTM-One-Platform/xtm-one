@@ -14,10 +14,11 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
-
 from app.integrations.providers.github import attachments
-from app.integrations.providers.github.pr_events import parse_github_pull_request_event, queue_run_hint
-from app.integrations.providers.github.reference_state import dequeued_from_timeline
+from app.integrations.providers.github.pr_events import (
+    parse_github_pull_request_event, queue_run_hint)
+from app.integrations.providers.github.reference_state import \
+    dequeued_from_timeline
 from app.services import work_item_pull_requests as wipr
 from app.services.work_item_blocked_refs import dequeued_note
 

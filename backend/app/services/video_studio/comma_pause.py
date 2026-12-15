@@ -41,7 +41,6 @@ from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
-
 from app.services.video_studio import pause_check
 
 #: The beat kept after a comma (seconds): a natural pause, well under the check's limit.

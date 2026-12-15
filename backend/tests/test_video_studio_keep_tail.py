@@ -11,10 +11,10 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-
 from app.services.video_studio import pace, timeline
 from app.services.video_studio.quality import ContentFacts, content_findings
-from app.services.video_studio.spec import IdleCompression, authored_spec, parse_video_spec
+from app.services.video_studio.spec import (IdleCompression, authored_spec,
+                                            parse_video_spec)
 
 TAKE = "00000000-0000-0000-0000-00000000a7a1"
 

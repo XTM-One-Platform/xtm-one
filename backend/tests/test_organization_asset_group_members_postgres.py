@@ -13,20 +13,17 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
-import pytest
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.models.organization import Organization
-from app.models.organization_asset_record import (
-    OrganizationAssetGroup,
-    OrganizationAssetGroupMember,
-    OrganizationAssetRecord,
-)
+from app.models.organization_asset_record import (OrganizationAssetGroup,
+                                                  OrganizationAssetGroupMember,
+                                                  OrganizationAssetRecord)
 from app.models.organization_profile import OrganizationProfileRecord
 from app.services.inventory import asset_records as records
 from app.services.inventory import asset_store as store
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

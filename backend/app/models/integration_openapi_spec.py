@@ -36,19 +36,16 @@ The row is deleted with its integration (``ON DELETE CASCADE``).
 import uuid
 from datetime import UTC, datetime
 
+from app.core.database import Base
 from sqlalchemy import DateTime, ForeignKey, String, Text
 from sqlalchemy.dialects.postgresql import JSON, UUID
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
 
 
 class IntegrationOpenAPISpec(Base):
     __tablename__ = "integration_openapi_specs"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     # unique + index yields ONE unique index named ix_..., the same object the
     # migration builds, so create_all and Alembic converge.
     integration_id: Mapped[uuid.UUID] = mapped_column(
@@ -87,22 +84,16 @@ class IntegrationOpenAPISpec(Base):
     tags: Mapped[list | None] = mapped_column(JSON, nullable=True)
     operations: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     tool_definitions: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
-    selected_operation_keys: Mapped[list] = mapped_column(
-        JSON, nullable=False, default=list
-    )
+    selected_operation_keys: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     active_tools: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     tool_overrides: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     warnings: Mapped[list | None] = mapped_column(JSON, nullable=True, default=list)
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),
         onupdate=lambda: datetime.now(UTC),
     )
     # Last time the document was (re)imported or re-fetched from its URL.
-    refreshed_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    refreshed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))

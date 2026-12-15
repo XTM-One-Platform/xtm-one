@@ -29,19 +29,15 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
-
 from app.llm.base import ChatMessage
-from app.services import assignment_engine, assignment_run_resume, background_checkpoint, orchestration_reconciler
-from app.services.background_checkpoint import (
-    HANDED_BACK_KEY,
-    MAX_GRACEFUL_RESUMES,
-    MAX_GRACEFUL_STREAK,
-    MAX_LOST_RESUMES,
-    MAX_RESUMES,
-    RESUME_CAP_REACHED,
-    TaskReplay,
-    record_resume,
-)
+from app.services import (assignment_engine, assignment_run_resume,
+                          background_checkpoint, orchestration_reconciler)
+from app.services.background_checkpoint import (HANDED_BACK_KEY,
+                                                MAX_GRACEFUL_RESUMES,
+                                                MAX_GRACEFUL_STREAK,
+                                                MAX_LOST_RESUMES, MAX_RESUMES,
+                                                RESUME_CAP_REACHED, TaskReplay,
+                                                record_resume)
 from app.services.orchestration_adapters.assignment import AssignmentAdapter
 from app.services.turn_checkpoint import ResumedWork
 from app.tools.base import ToolCall
@@ -301,9 +297,9 @@ def test_every_replaced_return_of_the_engine_marks_the_attempt_replaced():
     assert ending_checks == 3
     assert source.count("_replaced = _elsewhere == REPLACED_ATTEMPT") == ending_checks
     assert "replaced=_replaced," in source
-    assert "cancel_run_partner_tasks(db, run.id)" not in source.split("finally:")[-1].split(
-        "cleanup_mcp_manager"
-    )[0], "the teardown cancels only through _teardown_partner_work"
+    assert "cancel_run_partner_tasks(db, run.id)" not in source.split("finally:")[-1].split("cleanup_mcp_manager")[0], (
+        "the teardown cancels only through _teardown_partner_work"
+    )
 
 
 async def test_a_run_lost_with_nothing_checkpointed_starts_from_its_prompt(redis):
@@ -372,9 +368,7 @@ async def test_the_adapter_requeues_a_handed_back_run_at_once(monkeypatch):
     monkeypatch.setattr(
         "app.services.orchestration_adapters.assignment._bind_memory_chain", AsyncMock(return_value=None)
     )
-    monkeypatch.setattr(
-        "app.services.orchestration_adapters.assignment.release_db_connection_before_loop", AsyncMock()
-    )
+    monkeypatch.setattr("app.services.orchestration_adapters.assignment.release_db_connection_before_loop", AsyncMock())
     execution = SimpleNamespace(payload={"run_id": RUN}, attempt_count=1, deadline_at=None)
 
     result = await AssignmentAdapter().execute(SimpleNamespace(db=SimpleNamespace()), execution)
@@ -488,7 +482,8 @@ async def test_a_run_dead_lettered_after_a_worker_gone_names_no_worker_detail(mo
     # version and memory into the execution's error; the run's viewers read
     # the generic words instead.
     from app.services import orchestration_engine
-    from app.services.orchestration_adapters import assignment as assignment_adapter
+    from app.services.orchestration_adapters import \
+        assignment as assignment_adapter
 
     monkeypatch.setattr("app.services.assignment_run_wake.schedule", lambda run_id: None)
     monkeypatch.setattr("app.services.integration_tools.cancel_run_partner_tasks", AsyncMock())
@@ -741,7 +736,10 @@ async def test_a_run_waiting_on_ci_across_four_graceful_take_backs_completes_its
         context = background_checkpoint.handed_back(context, attempt=attempt, signal="SIGTERM")
         replay = await assignment_run_resume.load_replay(RUN)
         assert replay.completed_calls == attempt, "every cut wait is a completed call"
-        assert assignment_run_resume.resume_refused(context, attempt=attempt, completed_calls=replay.completed_calls) is None
+        assert (
+            assignment_run_resume.resume_refused(context, attempt=attempt, completed_calls=replay.completed_calls)
+            is None
+        )
         run = SimpleNamespace(id=RUN, trigger_context=context)
         await assignment_run_resume.prepare_resume(run, attempt=attempt, replay=replay)
         context = run.trigger_context
@@ -757,7 +755,9 @@ async def test_three_graceful_stops_with_flat_progress_end_the_run_at_the_fourth
     handed = background_checkpoint.handed_back(context, attempt=4, signal="SIGTERM")
     reason = assignment_run_resume.resume_refused(handed, attempt=4, completed_calls=7)
     assert reason is not None and reason.startswith(RESUME_CAP_REACHED)
-    assert "stopped gracefully again after 3 graceful resume(s), at the bound of 3 graceful resume(s) in a row" in reason
+    assert (
+        "stopped gracefully again after 3 graceful resume(s), at the bound of 3 graceful resume(s) in a row" in reason
+    )
     assert "3 in a row after a graceful stop with no progress between them (the most a run makes is 3)" in reason
     assert assignment_run_resume.resume_refused(handed, attempt=4, completed_calls=8) is None, "progress restarts it"
     # A take-back on its worker's word is graceful too, under the same streak.
@@ -865,9 +865,7 @@ async def test_the_claim_resuming_a_handed_back_run_ends_its_deferral_record(mon
     monkeypatch.setattr(
         "app.services.orchestration_adapters.assignment._bind_memory_chain", AsyncMock(return_value=None)
     )
-    monkeypatch.setattr(
-        "app.services.orchestration_adapters.assignment.release_db_connection_before_loop", AsyncMock()
-    )
+    monkeypatch.setattr("app.services.orchestration_adapters.assignment.release_db_connection_before_loop", AsyncMock())
     execution = SimpleNamespace(payload={"run_id": RUN}, attempt_count=1, deadline_at=None)
 
     await AssignmentAdapter().execute(SimpleNamespace(db=SimpleNamespace()), execution)
@@ -879,7 +877,8 @@ async def test_a_hand_back_keeps_its_charge_recorded_for_a_durable_credit(monkey
     # The hand-back credits nothing and removes no
     # record, so no worker death or refund failure between the two loses the
     # charge. The claim resuming the run (or the dead letter) credits it.
-    from app.services.attempt_charges import recorded_charge_id, with_recorded_charge
+    from app.services.attempt_charges import (recorded_charge_id,
+                                              with_recorded_charge)
     from tests.test_background_edition_gate import _Session
 
     context = with_recorded_charge({}, charge_id="charge-2", user_id=uuid.uuid4(), attempt=2, epoch=0)
@@ -888,9 +887,7 @@ async def test_a_hand_back_keeps_its_charge_recorded_for_a_durable_credit(monkey
     refund = AsyncMock(return_value=True)
     monkeypatch.setattr("app.services.quota.refund_agentic_usage_for_provider_outage", refund)
 
-    await assignment_run_resume.hand_back(
-        RUN, checkpoint=SimpleNamespace(aclose=AsyncMock()), attempt=2, place=(0, 2)
-    )
+    await assignment_run_resume.hand_back(RUN, checkpoint=SimpleNamespace(aclose=AsyncMock()), attempt=2, place=(0, 2))
 
     assert recorded_charge_id(run.trigger_context) == "charge-2" and HANDED_BACK_KEY in run.trigger_context
     refund.assert_not_awaited()
@@ -899,7 +896,8 @@ async def test_a_hand_back_keeps_its_charge_recorded_for_a_durable_credit(monkey
 def test_the_claim_resuming_a_hand_back_takes_the_handed_back_attempt_s_charge():
     # The deferral gives the attempt back: the resuming claim runs at the same
     # attempt number, and the charge of that attempt is the lost one.
-    from app.services.attempt_charges import lost_attempt_charge, with_recorded_charge
+    from app.services.attempt_charges import (lost_attempt_charge,
+                                              with_recorded_charge)
 
     context = with_recorded_charge({}, charge_id="charge-2", user_id=uuid.uuid4(), attempt=2, epoch=0)
     context = background_checkpoint.handed_back(context, attempt=2, signal="SIGTERM")
@@ -954,9 +952,7 @@ async def test_a_first_attempt_handed_back_then_dead_lettered_fences_its_checkpo
     first = assignment_run_resume.checkpoint_for(RUN, replay=None, attempt=1, place=(0, 1))
     first.offer(_round("a", "result a"))
     await first._task
-    _run, session, execution = _dead_lettered_run(
-        background_checkpoint.handed_back({}, attempt=1, signal="SIGTERM")
-    )
+    _run, session, execution = _dead_lettered_run(background_checkpoint.handed_back({}, attempt=1, signal="SIGTERM"))
     execution.attempt_count = 0
     execution.last_error = "deadline exceeded"
 

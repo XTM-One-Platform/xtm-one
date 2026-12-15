@@ -32,10 +32,9 @@ import uuid
 from dataclasses import dataclass
 from typing import Any
 
+from app.models.ctem_case import OPEN_STATES, CtemCase
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.ctem_case import OPEN_STATES, CtemCase
 
 #: The case events whose run is checked at start.
 CHECKED_EVENTS: frozenset[str] = frozenset({"ctem_case.opened"})

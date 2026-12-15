@@ -21,13 +21,13 @@ import uuid
 from collections.abc import Iterable
 from typing import Any
 
+from app.models.ctem_signal import TRIGGER_PATHS
+from app.models.ctem_signal_route import (ALL_INTEGRATIONS, ROUTE_ORIGINS,
+                                          CtemSignalRoute)
+from app.services.ctem_signal_routes import Route, compatible
 from sqlalchemy import and_, delete, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.ctem_signal import TRIGGER_PATHS
-from app.models.ctem_signal_route import ALL_INTEGRATIONS, ROUTE_ORIGINS, CtemSignalRoute
-from app.services.ctem_signal_routes import Route, compatible
 
 #: The source key prefix of a custom webhook source (``ctem_webhook_sources.source_key``).
 WEBHOOK_KEY_PREFIX = "webhook:webhook:"

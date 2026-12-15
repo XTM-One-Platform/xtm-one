@@ -17,13 +17,16 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
-from app.services import ctem_case_delete, ctem_case_versions, ctem_gate_order, roi_records
+from app.services import ctem_case_delete
 from app.services import ctem_case_version_history as version_history
+from app.services import ctem_case_versions
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_store as store
-from tests.test_ctem_loop_close_cancels_work_3337 import NOW, _assert_cancelled, _case, _item
+from app.services import ctem_gate_order, roi_records
+from tests.test_ctem_loop_close_cancels_work_3337 import (NOW,
+                                                          _assert_cancelled,
+                                                          _case, _item)
 
 
 @pytest.fixture

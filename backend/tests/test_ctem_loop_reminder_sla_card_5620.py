@@ -20,10 +20,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-import pytest
-from pydantic import ValidationError
-
 import app.agents.builtin_agents as ba
+import pytest
 from app.models.ctem_case import CtemCase
 from app.services import ctem_case_loop as case_loop
 from app.services import ctem_gate_order
@@ -31,6 +29,7 @@ from app.services import ctem_ticket_behaviors as tb
 from app.services import ctem_ticketing as tk
 from app.services import ctem_ticketing_targets as tt
 from app.services.organization.profile import TicketingSync
+from pydantic import ValidationError
 
 NOW = datetime(2026, 12, 15, 9, 0, tzinfo=UTC)
 GITHUB = "22222222-2222-2222-2222-222222222222"

@@ -73,11 +73,10 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import Text, and_, cast, or_, select
-
 from app.core.utils import format_exception_message, safe_uuid
 from app.integrations.pull_request_events import PullRequestEvent
 from app.models.work_item import WorkItem
+from sqlalchemy import Text, and_, cast, or_, select
 
 logger = logging.getLogger(__name__)
 
@@ -927,17 +926,13 @@ async def carry_dependants_to_deployment(work_item_id: str, *, repo: str, number
     is. A system write, like the dependency sweep: best-effort, never raises.
     Returns how many items were carried.
     """
-    from sqlalchemy.dialects.postgresql import JSONB
-
     from app.core.database import async_session
     from app.core.json_sql import when_json_parseable
-    from app.services.work_item_blocked_refs import (
-        MAX_REFS,
-        BlockedRefError,
-        carried_deployment_ref,
-        carried_note,
-        normalize_blocked_on_refs,
-    )
+    from app.services.work_item_blocked_refs import (MAX_REFS, BlockedRefError,
+                                                     carried_deployment_ref,
+                                                     carried_note,
+                                                     normalize_blocked_on_refs)
+    from sqlalchemy.dialects.postgresql import JSONB
 
     target = safe_uuid(str(work_item_id).strip())
     try:
@@ -1011,13 +1006,10 @@ async def carry_to_blockers_pull_requests(work_item_id: str) -> int:
     references were added.
     """
     from app.core.database import async_session
-    from app.services.work_item_blocked_refs import (
-        MAX_REFS,
-        BlockedRefError,
-        carried_deployment_ref,
-        carried_note,
-        normalize_blocked_on_refs,
-    )
+    from app.services.work_item_blocked_refs import (MAX_REFS, BlockedRefError,
+                                                     carried_deployment_ref,
+                                                     carried_note,
+                                                     normalize_blocked_on_refs)
 
     target = safe_uuid(str(work_item_id).strip())
     if target is None:
@@ -1162,7 +1154,8 @@ def holding_runs_alive(holders: dict, run_id: uuid.UUID) -> bool:
 
 async def _owner_inbox(db, item: WorkItem):
     """The owner's first ``work_item`` assignment inbox that takes the item."""
-    from app.services.work_item import accepted_by_inbox, load_assignment_inboxes
+    from app.services.work_item import (accepted_by_inbox,
+                                        load_assignment_inboxes)
 
     if item.owner_agent_id is None:
         return None
@@ -1177,17 +1170,14 @@ async def _owner_inbox(db, item: WorkItem):
 async def _dispatch(item_id: uuid.UUID, done: CiCompleted, now: datetime) -> str:
     """Hand the item to its owner's inbox now; what happened, for the note."""
     from app.core.database import async_session
-    from app.services.assignment_engine import has_active_run, trigger_assignment
+    from app.services.assignment_engine import (has_active_run,
+                                                trigger_assignment)
     from app.services.shared_state_pull_requests import live_pull_request_lease
-    from app.services.work_item import (
-        bounded_trigger_item,
-        clear_red_deferral,
-        get_work_item,
-        publish_transition,
-        record_claim_run,
-        release_work_item_claim,
-        waits_on_items,
-    )
+    from app.services.work_item import (bounded_trigger_item,
+                                        clear_red_deferral, get_work_item,
+                                        publish_transition, record_claim_run,
+                                        release_work_item_claim,
+                                        waits_on_items)
 
     async with async_session() as db:
         item = (await db.execute(select(WorkItem).where(WorkItem.id == item_id).with_for_update())).scalar_one_or_none()
@@ -1680,7 +1670,8 @@ def _parse_time(value: Any) -> datetime | None:
 
 def red_deferral_start(item: Any) -> datetime | None:
     """When the deferral of *item* on an unchanged red began (its release), ``None`` when it is not deferred. Pure."""
-    from app.services.work_item import RED_DEFERRED_UNTIL_KEY, RED_UNCHANGED_DEFER
+    from app.services.work_item import (RED_DEFERRED_UNTIL_KEY,
+                                        RED_UNCHANGED_DEFER)
 
     payload = getattr(item, "payload", None)
     until = _parse_time(payload.get(RED_DEFERRED_UNTIL_KEY)) if isinstance(payload, dict) else None
@@ -1986,7 +1977,8 @@ async def handle_pull_request_event(event: PullRequestEvent) -> dict:
     Returns ``{"items": n, "actions": [...]}``. Never raises.
     """
     from app.core.database import async_session
-    from app.services.work_item_blocked_refs import release_blocked_on_refs, surface_on_dequeue
+    from app.services.work_item_blocked_refs import (release_blocked_on_refs,
+                                                     surface_on_dequeue)
 
     released: dict = {}
     if event.kind in ("closed", "issue_closed"):

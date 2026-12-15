@@ -19,25 +19,18 @@ import logging
 import re
 from pathlib import Path
 
+import app.core.csp as csp
 import pytest
+from app.core.base_path import BasePathMiddleware
+from app.core.config import Settings, settings
+from app.core.csp import (CSP_REPORT_PATH, REFERRER_POLICY,
+                          ContentSecurityPolicyMiddleware, PagePolicy,
+                          inline_script_hashes, normalize_csp_mode,
+                          normalize_frame_ancestor_sources, page_policy_for,
+                          register_page_policy)
 from fastapi import FastAPI
 from fastapi.responses import HTMLResponse, JSONResponse
 from starlette.testclient import TestClient
-
-import app.core.csp as csp
-from app.core.base_path import BasePathMiddleware
-from app.core.config import Settings, settings
-from app.core.csp import (
-    CSP_REPORT_PATH,
-    REFERRER_POLICY,
-    ContentSecurityPolicyMiddleware,
-    PagePolicy,
-    inline_script_hashes,
-    normalize_csp_mode,
-    normalize_frame_ancestor_sources,
-    page_policy_for,
-    register_page_policy,
-)
 
 ENFORCE = "content-security-policy"
 REPORT_ONLY = "content-security-policy-report-only"
@@ -596,7 +589,8 @@ def test_the_real_index_html_pre_paint_script_is_allowed_by_its_hash(tmp_path: P
 def test_the_middleware_sits_inside_the_base_path_normaliser():
     from app.main import application
     from app.services.branding import get_branded_index_script_hashes
-    from app.services.registered_platform_origins import registered_platform_origins
+    from app.services.registered_platform_origins import \
+        registered_platform_origins
 
     classes = [m.cls for m in application.user_middleware]
     assert ContentSecurityPolicyMiddleware in classes
@@ -1042,7 +1036,9 @@ def test_a_heartbeat_costs_no_query_while_registered_platforms_cannot_frame(monk
     calls = _counting_refresh(monkeypatch, platform_origins_state)
     asyncio.run(platform_origins_state.refresh_for_registration("https://new.example.com"))
     asyncio.run(
-        platform_origins_state.refresh_for_registration("https://new.example.com", previous_url="https://left.example.com")
+        platform_origins_state.refresh_for_registration(
+            "https://new.example.com", previous_url="https://left.example.com"
+        )
     )
     assert calls == []
 

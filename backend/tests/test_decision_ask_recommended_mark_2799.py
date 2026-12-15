@@ -10,16 +10,11 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.services.decision_answer_links import _option_row
-from app.services.decision_ask import (
-    RECOMMENDED_EFFECT_MESSAGE,
-    ask_lines,
-    has_recommended_mark,
-    normalize_ask,
-    run_question_text,
-    without_recommended_mark,
-)
+from app.services.decision_ask import (RECOMMENDED_EFFECT_MESSAGE, ask_lines,
+                                       has_recommended_mark, normalize_ask,
+                                       run_question_text,
+                                       without_recommended_mark)
 
 
 def _ask(label_a: str, effect_a: str | None = None) -> dict[str, Any]:

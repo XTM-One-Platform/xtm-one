@@ -1,7 +1,6 @@
 """ROI core: catalog, unit declaration, unit count and figures (issue #8990)."""
 
 import pytest
-
 from app.services import roi
 
 

@@ -60,11 +60,10 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
-from starlette.responses import Response, StreamingResponse
-from starlette.types import Message, Receive, Scope, Send
-
 from app.core.sessions import SESSION_EXPIRED_CODE, SessionEndReason
 from app.services.chat_turn_stream import NON_TURN_FRAME_TYPES
+from starlette.responses import Response, StreamingResponse
+from starlette.types import Message, Receive, Scope, Send
 
 if TYPE_CHECKING:
     from app.services.chat_turn_guard import SteeringPayload
@@ -496,10 +495,9 @@ async def session_lock_state(user_id: object, web_session: object) -> SessionLoc
     import uuid
     from types import SimpleNamespace
 
-    from fastapi import HTTPException
-
     from app.core.database import async_session
     from app.services.app_lock import enforce as enforce_app_lock
+    from fastapi import HTTPException
 
     try:
         async with async_session() as lock_db:

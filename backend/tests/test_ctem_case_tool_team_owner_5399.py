@@ -17,12 +17,12 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.api.v1 import ctem_cases as api_module
 from app.services import ctem_case_loop as loop
 from app.services import ctem_case_owner as owner_of
 from app.services.builtin_tools import ctem_cases as tools_module
-from tests.test_ctem_case_tools import env  # noqa: F401 (the shared tools fixture)
+from tests.test_ctem_case_tools import \
+    env  # noqa: F401 (the shared tools fixture)
 
 TEAM_ID = uuid.uuid4()
 TEAM = owner_of.Team(TEAM_ID, "Platform Team")

@@ -23,37 +23,25 @@ loop-over-ids tool that partially failed no longer reports a plain success.
 from __future__ import annotations
 
 import pytest
-
 from app.integrations.providers.opencti import _common as opencti_common
 from app.integrations.providers.opencti._common import (
-    _describe_graphql_failure,
-    _graphql,
-    _operation_names,
-    _required_capability,
-    format_bulk_outcome,
-)
+    _describe_graphql_failure, _graphql, _operation_names,
+    _required_capability, format_bulk_outcome)
 from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse
 from app.services.integration_tools import _SafeIntegrationExecutor
 from app.tools import agent_loop as al
-from app.tools.base import (
-    CallableToolExecutor,
-    CompositeToolExecutor,
-    ToolCall,
-    ToolDefinition,
-    is_auth_failure_result,
-    is_auth_or_permission_error,
-    is_error_shaped_result,
-)
+from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                            ToolCall, ToolDefinition, is_auth_failure_result,
+                            is_auth_or_permission_error,
+                            is_error_shaped_result)
 
 # The three failures from the reported traces (90bcc5ce…, 024f20bd…,
 # e3d8a383…), each of which was displayed as a successful tool call.
 _TRACE_GRAPHQL_ERRORS = (
     "GraphQL error in 'AddLabel': You are not allowed to do this.",
-    'GraphQL error in \'EntityLogs\': Cannot query field "references" on '
-    'type "ContextData".',
+    'GraphQL error in \'EntityLogs\': Cannot query field "references" on type "ContextData".',
     "GraphQL error in 'StixCoreObjects': You must be logged in to do this.",
-    "Error: OpenCTI server error (500) while trying to execute GraphQL "
-    "operation 'ReadEntity'.",
+    "Error: OpenCTI server error (500) while trying to execute GraphQL operation 'ReadEntity'.",
 )
 
 
@@ -99,8 +87,7 @@ def test_error_shaped_classifier(content, expected):
         # the call's own status: ``get_trace_payload`` reports a historical
         # offload failure this way while itself succeeding.
         (
-            '{"trace_id": "t1", "unavailable": true, '
-            '"error": "object storage unavailable", "content": "excerpt"}',
+            '{"trace_id": "t1", "unavailable": true, "error": "object storage unavailable", "content": "excerpt"}',
             False,
         ),
         ('{"error": false, "score": 1.0}', False),
@@ -121,8 +108,7 @@ def test_json_error_envelope_classifier(content, expected):
     [
         # The reported regression: a keyless ``get_vulnintel_status`` SUCCESS
         # whose closing tip mentions the NVD rate limit.
-        "NVD CVE API 2.0: OK\nCISA KEV catalog: OK\nEPSS: OK\n"
-        "Tip: an NVD API key raises the NVD rate limit 10x.",
+        "NVD CVE API 2.0: OK\nCISA KEV catalog: OK\nEPSS: OK\nTip: an NVD API key raises the NVD rate limit 10x.",
         # The same class: a successful result that merely talks about limits.
         "Found 3 articles about API rate limit design.",
         "Report complete. 429 findings triaged, none blocking.",
@@ -130,8 +116,7 @@ def test_json_error_envelope_classifier(content, expected):
         # listing it - data quoting the failure statement below their first line.
         "Subject: GitHub API Rate Limit [FS2-2433]\nStatus: Waiting for customer\n"
         'Content: Invoke-WebRequest : {"message":"API rate limit exceeded for 194.206.23.33."}',
-        "\u2022 Untitled\n  ID: 3fe8fce1\n  Preview: the inject fails with 429 Too Many Requests "
-        "from api.github.com",
+        "\u2022 Untitled\n  ID: 3fe8fce1\n  Preview: the inject fails with 429 Too Many Requests from api.github.com",
     ],
 )
 def test_benign_rate_limit_mentions_are_not_errors(content):
@@ -168,15 +153,11 @@ def test_rate_limit_errors_are_still_caught(content):
         "Created issue #401: Fix login redirect",
         "PROJ-401 Update the onboarding checklist (status: Done)",
         "Indicators matched: 401",
-        "Report: APT29 gained unauthorized access to the domain controller "
-        "via a phishing lure.",
-        "CVE-2026-1234 allows remote attackers to bypass access control "
-        "(Access Denied page is not enforced).",
-        "Found 3 issues:\n- #12 Permission denied when saving\n- #13 Dark mode\n"
-        "- #14 Crash on start",
+        "Report: APT29 gained unauthorized access to the domain controller via a phishing lure.",
+        "CVE-2026-1234 allows remote attackers to bypass access control (Access Denied page is not enforced).",
+        "Found 3 issues:\n- #12 Permission denied when saving\n- #13 Dark mode\n- #14 Crash on start",
         "Access Denied malware family: loader analysis\nThe sample drops ...",
-        "Unauthorized access attempts were blocked by the WAF on 12 hosts.\n"
-        "Top sources: 203.0.113.7, 198.51.100.4",
+        "Unauthorized access attempts were blocked by the WAF on 12 hosts.\nTop sources: 203.0.113.7, 198.51.100.4",
         '[{"title": "Unauthorized sign-in attempt", "severity": "high"}]',
         # Review follow-ups: a result that COUNTS errors, and titles that
         # merely start with a failure phrase.
@@ -219,10 +200,8 @@ def test_benign_auth_mentions_are_not_errors(content):
         "Tool execution failed: GitHub API error: 401 Unauthorized",
         "Validation Failed (422): you do not have permission to view them",
         "Notion: insufficient permissions to read this page",
-        "Error: HubSpot access denied while trying to list campaigns - "
-        "insufficient scopes. Required scopes: content.",
-        '{"message": "Bad credentials", '
-        '"documentation_url": "https://docs.github.com/rest"}',
+        "Error: HubSpot access denied while trying to list campaigns - insufficient scopes. Required scopes: content.",
+        '{"message": "Bad credentials", "documentation_url": "https://docs.github.com/rest"}',
         '{"detail": "Invalid token."}',
         '{"error": "Unauthorized", "statusCode": 401}',
         # An em / en dash ends the phrase like a hyphen does (the providers'
@@ -237,8 +216,7 @@ def test_auth_failures_are_still_caught(content):
 
 
 _JIRA_404_QUOTING_401 = (
-    "Error: Jira resource not found while trying to get comment. "
-    "Detail: No comment 401 on this issue"
+    "Error: Jira resource not found while trying to get comment. Detail: No comment 401 on this issue"
 )
 
 
@@ -248,8 +226,7 @@ _JIRA_404_QUOTING_401 = (
         # A raised error the platform wrapped: the first paragraph is the
         # upstream message, the paragraphs below are hints.
         (
-            "Tool 'search' failed with error: 401 Unauthorized\n\n"
-            "Detected an authentication/permission failure.",
+            "Tool 'search' failed with error: 401 Unauthorized\n\nDetected an authentication/permission failure.",
             True,
         ),
         (
@@ -260,8 +237,7 @@ _JIRA_404_QUOTING_401 = (
         ("Error executing tool 'get_issue': 401 Unauthorized", True),
         ("Error executing tool: Unauthorized: token revoked", True),
         (
-            "Error executing tool 'x': Client error '401 Unauthorized' for url "
-            "'https://api.example.test/x'",
+            "Error executing tool 'x': Client error '401 Unauthorized' for url 'https://api.example.test/x'",
             True,
         ),
         # A short raised message that only NAMES an auth word is data.
@@ -286,12 +262,9 @@ def test_auth_failure_result_reads_the_error_statement(content, expected):
 
 def _formatted(status: int, body: dict, provider: str, action: str) -> str:
     import httpx
-
     from app.integrations.http import format_http_error
 
-    response = httpx.Response(
-        status, request=httpx.Request("POST", "https://api.example.test/x"), json=body
-    )
+    response = httpx.Response(status, request=httpx.Request("POST", "https://api.example.test/x"), json=body)
     return format_http_error(response, provider, action)
 
 
@@ -373,9 +346,7 @@ def test_a_quoted_auth_word_does_not_change_the_is_error_stamp():
 
 
 def test_rate_limit_phrasing_is_never_an_auth_failure_result():
-    assert is_auth_failure_result(
-        "Permission Denied: You have exceeded a secondary rate limit."
-    ) is False
+    assert is_auth_failure_result("Permission Denied: You have exceeded a secondary rate limit.") is False
 
 
 def test_head_scan_requires_a_top_level_error_member():
@@ -468,7 +439,6 @@ async def test_executor_leaves_successful_results_unflagged(executor_cls):
 async def test_integration_executor_flags_a_returned_http_error():
     """``format_http_error`` is what ``safe_request`` callers return."""
     import httpx
-
     from app.integrations.http import format_http_error
 
     response = httpx.Response(
@@ -483,9 +453,7 @@ async def test_integration_executor_flags_a_returned_http_error():
         return content
 
     executor.register("list_things", _handler)
-    result = await executor.execute_tool(
-        ToolCall(id="c1", name="list_things", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="c1", name="list_things", arguments={}))
     assert result.is_error is True
 
 
@@ -497,9 +465,7 @@ async def test_integration_executor_leaves_a_success_mentioning_401_unflagged():
         return "Created issue #401: Fix the unauthorized redirect on login"
 
     executor.register("create_github_issue", _handler)
-    result = await executor.execute_tool(
-        ToolCall(id="c1", name="create_github_issue", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="c1", name="create_github_issue", arguments={}))
     assert result.is_error is False
 
 
@@ -513,9 +479,7 @@ async def test_integration_executor_leaves_an_echoed_failure_title_unflagged():
         return "Issue created: SEC-12 \u2014 Login failed (401) for SSO users"
 
     executor.register("create_youtrack_issue", _handler)
-    result = await executor.execute_tool(
-        ToolCall(id="c1", name="create_youtrack_issue", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="c1", name="create_youtrack_issue", arguments={}))
     assert result.is_error is False
 
 
@@ -584,9 +548,7 @@ class _ScriptedLLM(BaseLLMProvider):
 
 
 def _tool_call_response(*calls: ToolCall) -> ChatResponse:
-    return ChatResponse(
-        content="", model="stub", stop_reason="tool_calls", tool_calls=list(calls)
-    )
+    return ChatResponse(content="", model="stub", stop_reason="tool_calls", tool_calls=list(calls))
 
 
 @pytest.fixture
@@ -634,12 +596,8 @@ async def test_graphql_error_reaches_span_event_and_error_counts(_recorded_spans
 
     llm = _ScriptedLLM(
         [
-            _tool_call_response(
-                ToolCall(id="c1", name="add_opencti_label", arguments={"a": 1})
-            ),
-            _tool_call_response(
-                ToolCall(id="c2", name="add_opencti_label", arguments={"a": 2})
-            ),
+            _tool_call_response(ToolCall(id="c1", name="add_opencti_label", arguments={"a": 1})),
+            _tool_call_response(ToolCall(id="c2", name="add_opencti_label", arguments={"a": 2})),
             ChatResponse(content="Could not label it.", model="stub"),
         ]
     )
@@ -696,9 +654,7 @@ mutation AddLabel($id: ID!, $input: StixRefRelationshipAddInput!) {
     stixDomainObjectEdit(id: $id) { relationAdd(input: $input) { id } }
 }
 """
-_ANONYMOUS_TRIGGER = (
-    "mutation($input: TriggerLiveAddInput!) { triggerLiveAdd(input: $input) { id } }"
-)
+_ANONYMOUS_TRIGGER = "mutation($input: TriggerLiveAddInput!) { triggerLiveAdd(input: $input) { id } }"
 
 
 @pytest.mark.parametrize(
@@ -747,9 +703,7 @@ def test_permission_error_names_the_step_and_the_capability():
             "extensions": {"code": "FORBIDDEN_ACCESS"},
         }
     ]
-    message = _describe_graphql_failure(
-        errors, *_operation_names(_CREATE_LABEL), _CREATE_LABEL
-    )
+    message = _describe_graphql_failure(errors, *_operation_names(_CREATE_LABEL), _CREATE_LABEL)
     assert message.startswith("GraphQL error in 'CreateLabel':")
     assert "FORBIDDEN_ACCESS" in message
     assert "SETTINGS_SETLABELS" in message
@@ -760,7 +714,7 @@ def test_permission_error_names_the_step_and_the_capability():
 
 
 def test_rejected_token_is_distinguished_from_a_missing_capability():
-    """"You must be logged in" needs re-authorization, not a new capability —
+    """ "You must be logged in" needs re-authorization, not a new capability —
     the two remediations must never be collapsed."""
     message = _describe_graphql_failure(
         [{"message": "You must be logged in to do this."}],
@@ -782,10 +736,7 @@ def test_non_permission_error_gets_no_remediation_hint():
         "logs",
         "query EntityLogs { logs { edges } }",
     )
-    assert message == (
-        "GraphQL error in 'EntityLogs': Cannot query field \"references\" on "
-        'type "ContextData".'
-    )
+    assert message == ('GraphQL error in \'EntityLogs\': Cannot query field "references" on type "ContextData".')
     assert is_error_shaped_result(message) is True
     assert is_auth_or_permission_error(message) is False
 

@@ -27,19 +27,15 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-import pytest
-from sqlalchemy import select, text
-from sqlalchemy.exc import (
-    DBAPIError,
-    IntegrityError,
-)
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 import app.models  # noqa: F401 — registers every mapper on Base.metadata
+import pytest
 from app.a2a.hooks import register_a2a_hooks
 from app.models.a2a import REVOKED_SHARING_CHANGE, A2AExposure
 from app.models.agent import Agent
 from app.models.user import User
+from sqlalchemy import select, text
+from sqlalchemy.exc import DBAPIError, IntegrityError
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -184,9 +180,7 @@ async def test_sharing_change_plus_new_binding_commits_a_fresh_exposure():
         agent.shared_group_ids = ["g1", "g2"]
         agent.integration_bindings = {
             "oauth_a2a": [str(await _seed_inbound_integration(session, owner.id))],
-            "entra_a2a": [
-                str(await _seed_inbound_integration(session, owner.id, "entra_a2a"))
-            ],
+            "entra_a2a": [str(await _seed_inbound_integration(session, owner.id, "entra_a2a"))],
         }
         await session.commit()
 
@@ -237,9 +231,7 @@ async def test_enabling_an_agent_bound_while_disabled_exposes_it():
 
         agent.integration_bindings = {"oauth_a2a": [str(await _seed_inbound_integration(session, owner.id))]}
         await session.commit()
-        assert await _live_exposures(session, agent.id) == [], (
-            "a disabled agent must not be reachable"
-        )
+        assert await _live_exposures(session, agent.id) == [], "a disabled agent must not be reachable"
 
         agent.enabled = True
         await session.commit()
@@ -270,7 +262,9 @@ async def test_giving_an_ownerless_agent_an_owner_exposes_it():
         session.add(agent)
         await session.commit()
 
-        agent.integration_bindings = {"entra_a2a": [str(await _seed_inbound_integration(session, owner.id, "entra_a2a"))]}
+        agent.integration_bindings = {
+            "entra_a2a": [str(await _seed_inbound_integration(session, owner.id, "entra_a2a"))]
+        }
         await session.commit()
         assert await _live_exposures(session, agent.id) == []
 
@@ -398,12 +392,7 @@ async def test_a_pending_exposure_does_not_survive_a_failed_flush():
 def _exposure_count(action: str, reason: str) -> float:
     from prometheus_client import REGISTRY
 
-    return (
-        REGISTRY.get_sample_value(
-            "a2a_exposure_changes_total", {"action": action, "reason": reason}
-        )
-        or 0.0
-    )
+    return REGISTRY.get_sample_value("a2a_exposure_changes_total", {"action": action, "reason": reason}) or 0.0
 
 
 async def test_an_exposure_is_counted_once_it_commits():
@@ -421,9 +410,7 @@ async def test_an_exposure_is_counted_once_it_commits():
         agent = _agent(owner.id, integration_bindings={"oauth_a2a": [str(integration_id)]})
         session.add(agent)
         await session.flush()
-        assert _exposure_count("expose", EXPOSED_BOUND) == before, (
-            "counted before the transaction committed"
-        )
+        assert _exposure_count("expose", EXPOSED_BOUND) == before, "counted before the transaction committed"
         await session.commit()
 
         assert len(await _live_exposures(session, agent.id)) == 1
@@ -513,9 +500,7 @@ async def test_a_savepoint_rollback_keeps_the_exposure_decided_before_it():
 
         session.add(_agent(owner_id, integration_bindings={}))
         await session.commit()
-        assert _exposure_count("expose", EXPOSED_BOUND) == before + 1, (
-            "a later commit counted it again"
-        )
+        assert _exposure_count("expose", EXPOSED_BOUND) == before + 1, "a later commit counted it again"
         assert len(await _live_exposures(session, kept_id)) == 1
         assert await _live_exposures(session, dropped_id) == []
 

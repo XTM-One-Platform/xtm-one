@@ -19,8 +19,8 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
-from app.agents.builtin_fleet_docs import CTEM_VALIDATION_ACTION, CTEM_VALIDATION_GATE
+from app.agents.builtin_fleet_docs import (CTEM_VALIDATION_ACTION,
+                                           CTEM_VALIDATION_GATE)
 from app.services import agent_chat, fleet_autonomy, fleet_runs
 from app.services.fleet_runs import NO_FLEET, FleetRunDefaults
 

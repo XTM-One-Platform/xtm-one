@@ -554,7 +554,9 @@ async def _excluded_listener_paths(sessions: Any) -> set[str]:
     ``note_event`` drops such a delivery without a word, so a route read on one would
     say N read, 0 recorded with no reason; the resync skips it and says why instead.
     """
-    from app.services.ctem_signal_sources import PATH_SOURCES, excluded_sources, is_excluded
+    from app.services.ctem_signal_sources import (PATH_SOURCES,
+                                                  excluded_sources,
+                                                  is_excluded)
     from app.services.organizations import get_primary
 
     try:
@@ -638,10 +640,9 @@ async def _pir_scope(sessions: Any) -> dict[str, int]:
     paths; a PIR's minimum is its Intelligence policy row's, 1 otherwise, as the
     provisioning reads it.
     """
-    from sqlalchemy import select
-
     from app.models.organization_pir import OrganizationPir
     from app.services.ctem_platform_sources import pir_path_selections
+    from sqlalchemy import select
 
     async with sessions() as db:
         selected = {pid for ids in (await pir_path_selections(db)).values() for pid in ids}
@@ -670,7 +671,8 @@ async def resync_pir(
     for any PIR path, or a match below its PIR's minimum is never delivered live,
     so the resync leaves it too (``below_minimum`` counts the latter).
     """
-    from app.integrations.providers.opencti.pir import _build_pir_context_filters
+    from app.integrations.providers.opencti.pir import \
+        _build_pir_context_filters
     from app.services.ctem_signal_listeners import note_event
     from app.services.ctem_signal_sources import PIR_PATHS
 
@@ -725,7 +727,8 @@ async def resync_third_party(
     note: Callable[..., Awaitable[int]] | None = None,
 ) -> dict[str, Any]:
     """Path 11: the reports naming a tracked organization's OpenCTI identity, one signal per organization."""
-    from app.services.ctem_signal_listeners import OPENCTI_EXTENSION, note_tracked_organizations
+    from app.services.ctem_signal_listeners import (OPENCTI_EXTENSION,
+                                                    note_tracked_organizations)
     from app.services.organizations import list_organizations
 
     notify = note or note_tracked_organizations
@@ -875,7 +878,8 @@ async def resync_aikido(
     note: Callable[..., Awaitable[bool]] | None = None,
 ) -> dict[str, Any]:
     """Paths 3 and 10: the open issues of every Aikido integration, as their ``issue.open.created`` delivery."""
-    from app.integrations.providers.aikido._client import AikidoClient, parse_aikido_token
+    from app.integrations.providers.aikido._client import (AikidoClient,
+                                                           parse_aikido_token)
     from app.services.ctem_signal_listeners import note_event
 
     notify = note or note_event
@@ -932,7 +936,8 @@ async def github_organizations(integration: Any) -> list[str]:
     person's own credential (``per_user``) reads its account's extra, as the OAuth callback
     writes it (#3157).
     """
-    from app.services.integration_user_credentials import account_extra, is_user_credential
+    from app.services.integration_user_credentials import (account_extra,
+                                                           is_user_credential)
     from app.services.vault import reveal_json_field
 
     if not getattr(integration, "extra_config_enc", None):
@@ -960,7 +965,8 @@ _ORG_PAGES = 10
 
 async def _github_pages(client: Any, url: str, token: str, action: str) -> tuple[list[Any] | None, str | None]:
     """Every page of a GitHub list (bounded), or ``(None, error)`` when the first page is refused."""
-    from app.integrations.providers.github._common import _PROVIDER, _headers, safe_request
+    from app.integrations.providers.github._common import (_PROVIDER, _headers,
+                                                           safe_request)
 
     items: list[Any] = []
     next_url: str | None = f"{url}?per_page=100"
@@ -1097,7 +1103,9 @@ async def resync_github(
     not read as a live delivery, the listener's source key kept for the exclusions.
     """
     from app.core.egress import egress_client
-    from app.integrations.providers.github._common import _BASE_URL, _PROVIDER, _headers, safe_request
+    from app.integrations.providers.github._common import (_BASE_URL,
+                                                           _PROVIDER, _headers,
+                                                           safe_request)
     from app.services.ctem_signal_listeners import note_event
 
     notify = note or note_event
@@ -1192,7 +1200,8 @@ def finding_delivery(raw: dict[str, Any], base_url: str, source: str = "") -> di
     adds nothing). ``None`` for a row without an id. #4557: *source* is the injector type of
     the row's inject (a Censys or Shodan finding is passive by its source contract).
     """
-    from app.integrations.providers.openaev._common import finding_with_source, parse_finding
+    from app.integrations.providers.openaev._common import (
+        finding_with_source, parse_finding)
     from app.services.ctem_signal_listeners import finding_label, finding_meta
 
     finding = parse_finding(raw)
@@ -1285,7 +1294,8 @@ async def resync_openaev_findings(
     with its reason when that source is off on path 5; a refused read is one error line
     for its integration, the other integrations and routes go on.
     """
-    from app.integrations.providers.openaev._common import _api, _search_body, parse_finding
+    from app.integrations.providers.openaev._common import (_api, _search_body,
+                                                            parse_finding)
     from app.services.ctem_signal_listeners import note_event
 
     notify = note or note_event
@@ -1466,7 +1476,8 @@ async def resync_passes(sessions: Any, *, skip: Collection[str] = ()) -> dict[st
 
     A pass named in *skip* (unticked in the purge dialog, #2745) does not run.
     """
-    from app.services import ctem_attack_surface, ctem_evidence_health, ctem_inventory_staleness
+    from app.services import (ctem_attack_surface, ctem_evidence_health,
+                              ctem_inventory_staleness)
     from app.services.ctem_pass_runs import triggered_by
 
     out: dict[str, Any] = {}

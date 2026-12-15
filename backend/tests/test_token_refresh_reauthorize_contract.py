@@ -37,36 +37,33 @@ import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import httpx
-import pytest
-from sqlalchemy.dialects import postgresql
-from sqlalchemy.orm.attributes import set_committed_value
-
 import app.core.database as database
 import app.services.builtin_tools as builtin_tools_module
+import httpx
+import pytest
 from app.api import oauth_callbacks
 from app.core.security import encrypt_value
 from app.integrations import token_endpoint
 from app.services import token_refresh
 from app.services.integration_tools import _INLINE_TRANSIENT_FAIL_COOLDOWN
-from app.services.token_refresh import (
-    _AUTH_FAIL_COOLDOWN,
-    _CLIENT_REJECTED_REASON,
-    _DEAD_GRANT_REASON,
-    _TRANSIENT_FAIL_COOLDOWN,
-    _do_refresh_integration,
-    permanent_refresh_failure_reason,
-)
+from app.services.token_refresh import (_AUTH_FAIL_COOLDOWN,
+                                        _CLIENT_REJECTED_REASON,
+                                        _DEAD_GRANT_REASON,
+                                        _TRANSIENT_FAIL_COOLDOWN,
+                                        _do_refresh_integration,
+                                        permanent_refresh_failure_reason)
 from app.tools.base import ToolCall
-from tests.test_integration_oauth_sharing_guard import _build_client, _FakeDb, _make_integration
-from tests.test_token_refresh_permanent_failures import (
-    _back_off,
-    _integration,
-    _loaded_integration,
-    _RefreshSession,
-    _response,
-)
-from tests.test_token_refresh_permanent_failures import _inline_refresh as _chat_refresh
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.orm.attributes import set_committed_value
+from tests.test_integration_oauth_sharing_guard import (_build_client, _FakeDb,
+                                                        _make_integration)
+from tests.test_token_refresh_permanent_failures import _back_off
+from tests.test_token_refresh_permanent_failures import \
+    _inline_refresh as _chat_refresh
+from tests.test_token_refresh_permanent_failures import (_integration,
+                                                         _loaded_integration,
+                                                         _RefreshSession,
+                                                         _response)
 
 
 @pytest.fixture(autouse=True)
@@ -206,16 +203,12 @@ def _urlencoded_body(error: str | None, description: str) -> str:
     ("status_code", "error", "description"),
     list(itertools.product(_STATUS_CODES, _ERRORS, _DESCRIPTIONS)),
 )
-@pytest.mark.parametrize(
-    "encode", [_json_body, _form_body, _urlencoded_body], ids=["json", "form", "urlencoded"]
-)
+@pytest.mark.parametrize("encode", [_json_body, _form_body, _urlencoded_body], ids=["json", "form", "urlencoded"])
 def test_the_classifier_matches_the_documented_table(status_code, error, description, encode):
     """Every other combination of status, error code and description stays retryable."""
     body = encode(error, description)
 
-    assert permanent_refresh_failure_reason(status_code, body) == _documented_verdict(
-        status_code, error, description
-    )
+    assert permanent_refresh_failure_reason(status_code, body) == _documented_verdict(status_code, error, description)
 
 
 @pytest.mark.parametrize(
@@ -374,7 +367,9 @@ def test_github_and_slack_refusals_inside_a_200_are_a_verdict(body, verdict):
         pytest.param("error=bad_refresh_token&error=bad_refresh_token", id="error-sent-twice"),
         pytest.param("error=bad_refresh_token&error=ratelimited", id="two-errors"),
         pytest.param('{"error": "ratelimited", "error": "bad_refresh_token"}', id="json-two-errors"),
-        pytest.param('{"error": "invalid_refresh_token", "error": "invalid_refresh_token"}', id="json-error-sent-twice"),
+        pytest.param(
+            '{"error": "invalid_refresh_token", "error": "invalid_refresh_token"}', id="json-error-sent-twice"
+        ),
         pytest.param(json.dumps({"error": ["bad_refresh_token"]}), id="error-not-a-string"),
         pytest.param(json.dumps([{"error": "bad_refresh_token"}]), id="not-an-object"),
         pytest.param(json.dumps({"access_token": "ghu_new", "error": "bad_refresh_token"}), id="with-an-access-token"),
@@ -502,7 +497,10 @@ def _answer_200(payload: object) -> httpx.Response:
 
 def _raw_answer_200(body: str, content_type: str) -> httpx.Response:
     return httpx.Response(
-        200, content=body.encode(), headers={"content-type": content_type}, request=httpx.Request("POST", "https://x/token")
+        200,
+        content=body.encode(),
+        headers={"content-type": content_type},
+        request=httpx.Request("POST", "https://x/token"),
     )
 
 
@@ -527,7 +525,9 @@ _MALFORMED_2XX = [
 # GitHub and Slack refuse a refresh inside a 200: their documented codes, exactly.
 _DEAD_GRANTS_INSIDE_A_2XX = [
     pytest.param(
-        _answer_200({"error": "bad_refresh_token", "error_description": "The refresh token passed is incorrect or expired."}),
+        _answer_200(
+            {"error": "bad_refresh_token", "error_description": "The refresh token passed is incorrect or expired."}
+        ),
         id="2xx-github",
     ),
     pytest.param(
@@ -810,7 +810,11 @@ async def test_an_mcp_server_answer_without_an_access_token_is_never_a_refresh(a
     assert srv.oauth_status == "error"
     _, kwargs = fake_redis.set.await_args
     assert kwargs.get("ex") == cooldown
-    assert (srv.access_token_enc, srv.refresh_token_enc, srv.token_expires_at) == ("access-token", "refresh-token", None)
+    assert (srv.access_token_enc, srv.refresh_token_enc, srv.token_expires_at) == (
+        "access-token",
+        "refresh-token",
+        None,
+    )
 
 
 @pytest.mark.parametrize(

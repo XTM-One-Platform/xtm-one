@@ -27,17 +27,13 @@ from uuid import uuid4
 
 import httpx
 import pytest
-
 from app.services.autonomous import _refresh_stale_skills
 from app.services.skill_source import SkillCredential, SkillCredentialError
 
 TOKEN = "ghp_PRIVATEREPOTOKEN0987654321"
 INTEGRATION_ID = uuid4()
 BLOB_URL = "https://github.com/sopra/agent-skills/blob/main/skills/triage/SKILL.md"
-CONTENTS_URL = (
-    "https://api.github.com/repos/sopra/agent-skills/contents/"
-    "skills/triage/SKILL.md?ref=main"
-)
+CONTENTS_URL = "https://api.github.com/repos/sopra/agent-skills/contents/skills/triage/SKILL.md?ref=main"
 
 # ---------------------------------------------------------------------------
 # Test doubles
@@ -176,8 +172,7 @@ async def test_authenticated_refresh_reads_contents_api_with_bearer_token():
     db = _FakeDB([skill])
     get = AsyncMock(
         return_value=_ok_response(
-            "---\nname: triage-v2\ndescription: merged desc\n"
-            "compatibility: filigran-copilot\n---\n# body"
+            "---\nname: triage-v2\ndescription: merged desc\ncompatibility: filigran-copilot\n---\n# body"
         )
     )
 
@@ -185,9 +180,7 @@ async def test_authenticated_refresh_reads_contents_api_with_bearer_token():
 
     assert refreshed == 1
     request_url, kwargs = get.call_args[0][0], get.call_args[1]
-    assert request_url == CONTENTS_URL, (
-        "an authenticated fetch must go through the contents API, not the web URL"
-    )
+    assert request_url == CONTENTS_URL, "an authenticated fetch must go through the contents API, not the web URL"
     headers = kwargs["headers"]
     assert headers["Authorization"] == f"Bearer {TOKEN}"
     assert headers["Accept"] == "application/vnd.github.v3.raw", (
@@ -205,10 +198,7 @@ async def test_authenticated_refresh_updates_content_and_frontmatter_metadata():
     """
     skill = _skill(refresh_failure_count=2, auth_failure_count=2)
     db = _FakeDB([skill])
-    raw = (
-        "---\nname: triage-v2\ndescription: merged desc\n"
-        "compatibility: filigran-copilot\n---\n# new body"
-    )
+    raw = "---\nname: triage-v2\ndescription: merged desc\ncompatibility: filigran-copilot\n---\n# new body"
 
     await _refresh(db, _client(AsyncMock(return_value=_ok_response(raw))))
 
@@ -218,25 +208,19 @@ async def test_authenticated_refresh_updates_content_and_frontmatter_metadata():
     assert skill.compatibility == "filigran-copilot"
     assert skill.fetched_at is not None
     assert skill.refresh_failure_count == 0
-    assert skill.auth_failure_count == 0, (
-        "a successful authenticated refresh must clear the auth-failure counter"
-    )
+    assert skill.auth_failure_count == 0, "a successful authenticated refresh must clear the auth-failure counter"
 
 
 @pytest.mark.asyncio
 async def test_source_ref_omitted_tracks_default_branch_head():
     """No ref in the URL and none pinned -> no ``ref`` param -> default-branch HEAD."""
-    skill = _skill(
-        url="https://api.github.com/repos/sopra/agent-skills/contents/SKILL.md"
-    )
+    skill = _skill(url="https://api.github.com/repos/sopra/agent-skills/contents/SKILL.md")
     db = _FakeDB([skill])
     get = AsyncMock(return_value=_ok_response("# body"))
 
     await _refresh(db, _client(get))
 
-    assert get.call_args[0][0] == (
-        "https://api.github.com/repos/sopra/agent-skills/contents/SKILL.md"
-    )
+    assert get.call_args[0][0] == ("https://api.github.com/repos/sopra/agent-skills/contents/SKILL.md")
     assert "ref=" not in get.call_args[0][0]
 
 
@@ -261,9 +245,7 @@ async def test_successful_authenticated_refresh_never_logs_the_token(caplog):
 
     combined = "\n".join(caplog.messages)
     assert TOKEN not in combined
-    assert "authenticated fetch" in combined, (
-        "the success log must record whether the fetch was authenticated"
-    )
+    assert "authenticated fetch" in combined, "the success log must record whether the fetch was authenticated"
 
 
 # ---------------------------------------------------------------------------
@@ -283,9 +265,7 @@ async def test_401_with_credential_increments_auth_counter_only(caplog):
 
     assert refreshed == 0
     assert skill.auth_failure_count == 1
-    assert skill.refresh_failure_count == 0, (
-        "an auth failure must never advance the quarantine counter"
-    )
+    assert skill.refresh_failure_count == 0, "an auth failure must never advance the quarantine counter"
     combined = "\n".join(caplog.messages)
     assert "Authentication failure" in combined
     assert "NOT quarantined" in combined
@@ -328,9 +308,7 @@ async def test_auth_failure_never_quarantines_even_past_the_threshold(caplog):
     combined = "\n".join(caplog.messages)
     assert "failed authentication 3 times" in combined
     assert "still enabled" in combined
-    assert "quarantin" not in combined.lower(), (
-        "the auth alert must not reuse the quarantine wording"
-    )
+    assert "quarantin" not in combined.lower(), "the auth alert must not reuse the quarantine wording"
 
 
 @pytest.mark.asyncio
@@ -346,8 +324,7 @@ async def test_auth_failure_keeps_the_daily_retry_cadence():
 
     assert skill.fetched_at is not None
     assert skill.fetched_at > datetime.now(UTC) - timedelta(minutes=5), (
-        "an expired token will not fix itself within the hour — do not back off "
-        "to the short transient window"
+        "an expired token will not fix itself within the hour — do not back off to the short transient window"
     )
 
 
@@ -403,19 +380,13 @@ async def test_403_rate_limit_is_transient_not_an_auth_failure():
 
     skill = _skill(refresh_failure_count=1, auth_failure_count=1)
     db = _FakeDB([skill])
-    get = AsyncMock(
-        return_value=_error_response(
-            403, "Forbidden", headers={"x-ratelimit-remaining": "0"}
-        )
-    )
+    get = AsyncMock(return_value=_error_response(403, "Forbidden", headers={"x-ratelimit-remaining": "0"}))
 
     await _refresh(db, _client(get))
 
     assert skill.auth_failure_count == 1, "a throttle must not advance the auth counter"
     assert skill.refresh_failure_count == 1, "a throttle must not advance quarantine"
-    assert skill.fetched_at < datetime.now(UTC) - timedelta(hours=22), (
-        "a throttle gets the short transient back-off"
-    )
+    assert skill.fetched_at < datetime.now(UTC) - timedelta(hours=22), "a throttle gets the short transient back-off"
 
 
 @pytest.mark.asyncio
@@ -451,9 +422,7 @@ async def test_404_with_forbidden_repo_is_an_auth_failure(caplog):
         await _refresh(db, _client(get))
 
     assert skill.auth_failure_count == 1
-    assert skill.refresh_failure_count == 2, (
-        "a credential-scope problem must not push the skill toward quarantine"
-    )
+    assert skill.refresh_failure_count == 2, "a credential-scope problem must not push the skill toward quarantine"
     assert "Authentication failure" in "\n".join(caplog.messages)
 
 
@@ -489,9 +458,9 @@ async def test_public_skill_without_credential_uses_a_plain_get():
 
     await _refresh(db, _client(get))
 
-    assert get.call_args[0][0] == (
-        "https://raw.githubusercontent.com/public/repo/main/SKILL.md"
-    ), "a public skill must keep fetching its own URL, not the contents API"
+    assert get.call_args[0][0] == ("https://raw.githubusercontent.com/public/repo/main/SKILL.md"), (
+        "a public skill must keep fetching its own URL, not the contents API"
+    )
     assert get.call_args[1]["headers"] is None
 
 
@@ -572,9 +541,7 @@ async def test_one_credential_serves_several_skills_and_resolves_once():
         refreshed = await _refresh_stale_skills(db)
 
     assert refreshed == 3
-    assert resolver.await_count == 1, (
-        "skills sharing an integration must not each re-resolve the credential"
-    )
+    assert resolver.await_count == 1, "skills sharing an integration must not each re-resolve the credential"
     assert get.await_count == 3
 
 

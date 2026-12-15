@@ -17,18 +17,14 @@ import uuid
 from pathlib import Path
 from types import SimpleNamespace
 
-import pytest
-from pydantic import ValidationError
-
 import app.api.v1.settings as settings_api
+import pytest
 from app.api.v1.schemas.settings import UserPreferencesRequest
-from app.services.dashboard_layouts import (
-    COPILOT_DASHBOARD_WIDGETS,
-    CTEM_DASHBOARD_WIDGETS,
-    GRID_COLUMNS,
-    MAX_WIDGET_HEIGHT,
-    max_grid_row,
-)
+from app.services.dashboard_layouts import (COPILOT_DASHBOARD_WIDGETS,
+                                            CTEM_DASHBOARD_WIDGETS,
+                                            GRID_COLUMNS, MAX_WIDGET_HEIGHT,
+                                            max_grid_row)
+from pydantic import ValidationError
 
 MAX_GRID_ROW = max_grid_row(COPILOT_DASHBOARD_WIDGETS)
 

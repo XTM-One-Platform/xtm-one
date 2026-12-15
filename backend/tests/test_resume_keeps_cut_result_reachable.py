@@ -17,7 +17,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.core import worker_shutdown
 from app.llm.base import ChatMessage
 from app.services import background_checkpoint, turn_checkpoint

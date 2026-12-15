@@ -37,7 +37,8 @@ from pathlib import Path
 from typing import Any
 
 from app.core.egress import egress_client
-from app.integrations.file_delivery import deliver_file, fetch_file, file_content_type
+from app.integrations.file_delivery import (deliver_file, fetch_file,
+                                            file_content_type)
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
 
 from ._client import PROVIDER, SOURCE, SpendeskClient, seg

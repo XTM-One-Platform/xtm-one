@@ -13,7 +13,6 @@ import asyncio
 from datetime import UTC, datetime, timedelta
 
 import pytest
-
 from app.services.agent_accounts import sender_turns, state
 from app.services.agent_accounts.events import AccountEvent
 from app.tools.agent_loop import SteeringMessage, drain_steering_queue

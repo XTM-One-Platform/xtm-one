@@ -25,13 +25,12 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
-
 from app.api.v1 import media_fallback_settings
 from app.llm import media_fallback, router
 from app.llm.media_fallback import IMAGE, MUSIC, SPEECH, FallbackChoice
 from app.llm.music import MusicRequest, MusicResult
 from app.services.video_studio import music, voice_check
+from fastapi import HTTPException
 
 PROVIDER_A = uuid.UUID("00000000-0000-0000-0000-00000000a020")
 PROVIDER_B = uuid.UUID("00000000-0000-0000-0000-00000000b020")

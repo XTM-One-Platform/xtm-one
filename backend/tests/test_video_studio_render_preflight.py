@@ -29,9 +29,10 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.core.config import settings
-from app.services.video_studio import jobs, projects, render_checks, render_preflight, render_process, reuse_index
+from app.services.video_studio import (jobs, projects, render_checks,
+                                       render_preflight, render_process,
+                                       reuse_index)
 from app.services.video_studio.spec import validate_video_spec
 
 _GIB = 1 << 30
@@ -104,7 +105,10 @@ def test_the_pages_are_as_many_as_the_memory_ceiling_holds():
     said = render_preflight.estimate(frames=7860, size=(3840, 2160), pages=8, cpus=8, ceiling=16 * _GIB)
     assert not said.problems and said.notes[0].startswith(f"It draws on {drawn.pages} pages at 3840x2160")
     [sizing] = said.infra
-    assert f"holds {drawn.pages} of its 8 pages at 3840x2160" in sizing.text and "set VIDEO_STUDIO_ULTRA_RENDER_MEMORY_MB to" in sizing.text
+    assert (
+        f"holds {drawn.pages} of its 8 pages at 3840x2160" in sizing.text
+        and "set VIDEO_STUDIO_ULTRA_RENDER_MEMORY_MB to" in sizing.text
+    )
     assert "VIDEO_STUDIO_ULTRA_RENDER_MEMORY_MB" not in said.line()
 
 
@@ -121,7 +125,14 @@ def test_an_ultra_render_runs_past_4_hours_in_segments_up_to_8_when_it_is_not_sp
     assert split.expected_seconds < long.seconds and "it is drawn in 2 scene ranges" in split.notes[-1]
     # Another quality keeps its 4 h.
     high = render_preflight.estimate(
-        frames=7860 * 12, size=(1920, 1080), quality="high", pages=1, cpus=1, ceiling=16 * _GIB, rate=rates, max_ranges=1
+        frames=7860 * 12,
+        size=(1920, 1080),
+        quality="high",
+        pages=1,
+        cpus=1,
+        ceiling=16 * _GIB,
+        rate=rates,
+        max_ranges=1,
     )
     assert high.wall_seconds == 4 * 3600 and any("past the 4 h a render at high may run" in p for p in high.problems)
 
@@ -156,7 +167,10 @@ def test_a_render_short_of_the_worker_is_given_the_worker_never_a_lower_quality(
     one_page = render_preflight.memory_budget((3840, 2160), pages=1, x264_preset="slow", cpus=small.cpus)
     # An ultra render has a ceiling of its own: its setting, and a container that leaves the worker its own
     # jobs and its scene previews' reserve.
-    assert f"set VIDEO_STUDIO_ULTRA_RENDER_MEMORY_MB to {math.ceil(one_page / (1 << 20) / 100) * 100} or more" in small.problems[0]
+    assert (
+        f"set VIDEO_STUDIO_ULTRA_RENDER_MEMORY_MB to {math.ceil(one_page / (1 << 20) / 100) * 100} or more"
+        in small.problems[0]
+    )
     assert render_process.memory_to_give(one_page, "ultra") in small.problems[0]
     assert "stay with the worker's own jobs and its scene previews" in small.problems[0]
     high = render_preflight.estimate(frames=1800, size=(1920, 1080), quality="high", ceiling=int(0.6 * _GIB))
@@ -223,11 +237,18 @@ def test_the_rate_is_what_one_page_drew_in_the_last_renders_measured_at_that_qua
     other = asyncio.run(render_preflight.measured_rates(_Rows(rows), "standard"))
     assert (other.measured, other.measured_quality, other.rendered_here) == (4, 0, 0)
     # Two pages that shared one CPU drew half as fast: the rate counts each for the CPU it lacked.
-    lone = asyncio.run(render_preflight.measured_rates(_Rows([_row("high", 1920, 1080, 60, _drawn(3600, 900, cpus=1))]), "high"))
+    lone = asyncio.run(
+        render_preflight.measured_rates(_Rows([_row("high", 1920, 1080, 60, _drawn(3600, 900, cpus=1))]), "high")
+    )
     assert lone.page_rate == pytest.approx(rates.page_rate)
     assert asyncio.run(render_preflight.measured_rates(_Rows([]), "ultra")) is None
     # Too few frames to measure a page by: no rate.
-    assert asyncio.run(render_preflight.measured_rates(_Rows([_row("high", 1920, 1080, 2, _drawn(60, 9))]), "high")).measured == 0
+    assert (
+        asyncio.run(
+            render_preflight.measured_rates(_Rows([_row("high", 1920, 1080, 2, _drawn(60, 9))]), "high")
+        ).measured
+        == 0
+    )
 
 
 def test_what_a_render_measured_and_what_it_was_expected_to_take_are_said():
@@ -253,7 +274,10 @@ def test_what_a_render_measured_and_what_it_was_expected_to_take_are_said():
         "frame on each of 4 pages (8 CPUs) - the CI measurement: no render of this platform measured yet." in line
     )
     # Nothing kept is said too: a render never takes another render's frames.
-    assert "It drew 7,860 frames on 4 pages (8 CPUs) in 31 min, 4.37 frames/s; no frame was kept from an earlier attempt." in line
+    assert (
+        "It drew 7,860 frames on 4 pages (8 CPUs) in 31 min, 4.37 frames/s; no frame was kept from an earlier attempt."
+        in line
+    )
     assert "more were kept" not in line and "Its figures" not in line
     assert render_preflight.said_of(SimpleNamespace()) == ""
 
@@ -279,16 +303,23 @@ def test_an_attempt_that_resumed_says_what_it_kept_beside_what_it_drew():
     assert "Its figures: 240 frames drawn, 1,860 served by drawings kept by an earlier render or attempt." in line
     # Every frame kept: what was kept is still said.
     whole = render_preflight.measurement(drawn, frames=0, frames_reused=11100, seconds=0)
-    assert "It drew 0 frames on 4 pages (8 CPUs); 11,100 more were kept" in render_preflight.said_of(SimpleNamespace(measured=whole))
+    assert "It drew 0 frames on 4 pages (8 CPUs); 11,100 more were kept" in render_preflight.said_of(
+        SimpleNamespace(measured=whole)
+    )
     # Drawn in scene ranges: what the other ranges' workers drew is theirs, never kept by this one.
     ranged = {**render_preflight.measurement(drawn, frames=2000, seconds=600), "ranges": 3, "frames_joined": 6000}
     said = render_preflight.said_of(SimpleNamespace(measured=ranged))
-    assert "It drew 2,000 frames on 4 pages (8 CPUs) in 10 min, 3.33 frames/s; no frame was kept from an earlier attempt; 6,000 were drawn by the workers of" in said
+    assert (
+        "It drew 2,000 frames on 4 pages (8 CPUs) in 10 min, 3.33 frames/s; no frame was kept from an earlier attempt; 6,000 were drawn by the workers of"
+        in said
+    )
     assert "more were kept" not in said
 
 
 def test_the_figures_an_earlier_render_kept_are_left_out_of_the_estimate_and_said():
-    full = render_preflight.estimate(frames=11100, size=(3840, 2160), figure_seconds=60, pages=8, cpus=8, ceiling=16 * _GIB)
+    full = render_preflight.estimate(
+        frames=11100, size=(3840, 2160), figure_seconds=60, pages=8, cpus=8, ceiling=16 * _GIB
+    )
     served = reuse_index.Served(figures=3, served=2, seconds=40)
     reused = render_preflight.estimate(
         frames=11100, size=(3840, 2160), figure_seconds=60, pages=8, cpus=8, ceiling=16 * _GIB, reuse=served
@@ -308,7 +339,10 @@ def test_the_figures_an_earlier_render_kept_are_left_out_of_the_estimate_and_sai
     assert ", 2 of its 3 figures kept from an earlier render." in said
     # Never more than the figures there are.
     over = reuse_index.Served(figures=1, served=1, seconds=600)
-    assert render_preflight.estimate(frames=11100, size=(3840, 2160), figure_seconds=60, reuse=over).figure_frames_reused == 3600
+    assert (
+        render_preflight.estimate(frames=11100, size=(3840, 2160), figure_seconds=60, reuse=over).figure_frames_reused
+        == 3600
+    )
 
 
 class _Redis:
@@ -438,7 +472,10 @@ def test_a_render_the_worker_can_hold_starts_with_its_estimate_kept_on_it(starti
 def _figure_spec() -> dict:
     block = {
         "type": "architecture",
-        "nodes": [{"id": "a", "label": "OpenCTI", "row": 1, "col": 1}, {"id": "b", "label": "OpenAEV", "row": 1, "col": 2}],
+        "nodes": [
+            {"id": "a", "label": "OpenCTI", "row": 1, "col": 1},
+            {"id": "b", "label": "OpenAEV", "row": 1, "col": 2},
+        ],
         "edges": [{"source": "a", "target": "b"}],
     }
     return validate_video_spec(

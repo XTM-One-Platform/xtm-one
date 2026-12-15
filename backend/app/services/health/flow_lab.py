@@ -46,19 +46,15 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.core.utils import normalize_correlation_key, safe_uuid, schedule_timezone
+from app.core.utils import (normalize_correlation_key, safe_uuid,
+                            schedule_timezone)
 from app.models.assignment import Assignment, AssignmentRun
 from app.models.flow import Flow
-from app.models.flow_run import (
-    FLOW_RUN_STATUS_COMPLETED,
-    FLOW_RUN_STATUS_FAILED,
-    FlowRun,
-    FlowRunStep,
-)
+from app.models.flow_run import (FLOW_RUN_STATUS_COMPLETED,
+                                 FLOW_RUN_STATUS_FAILED, FlowRun, FlowRunStep)
 from app.models.work_item import WORK_ITEM_PRIORITIES
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 #: How many characters of an error or a payload a diagnosis carries: enough to
 #: read the cause, bounded so a hostile or huge value cannot flood the context.
@@ -522,9 +518,8 @@ async def repeated_sequences(
     (``tracing/store.build_trace_write_sink`` mirrors ClickHouse writes), so
     this reads it there.
     """
-    from sqlalchemy import func
-
     from app.models.llm_trace import LLMSpan, LLMTrace
+    from sqlalchemy import func
 
     if not agent_ids:
         return []

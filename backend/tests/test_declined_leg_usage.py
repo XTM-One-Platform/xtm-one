@@ -12,16 +12,9 @@ from datetime import date
 from decimal import Decimal
 
 import pytest
-
-from app.llm.base import (
-    USAGE_PARTS_KEY,
-    BaseLLMProvider,
-    ChatMessage,
-    ChatResponse,
-    ModelDeclinedError,
-    StreamUsageSink,
-    usage_of_legs,
-)
+from app.llm.base import (USAGE_PARTS_KEY, BaseLLMProvider, ChatMessage,
+                          ChatResponse, ModelDeclinedError, StreamUsageSink,
+                          usage_of_legs)
 from app.llm.router import AllProvidersFailedError, FailoverLLMProvider
 from app.services.langfuse_tracing import usage_token_totals
 from app.services.tracing.cost_calculator import ModelPrice, price_usage

@@ -308,7 +308,8 @@ def _fits(values: Sequence[Sequence[float]], start: int, end: int, tolerance: fl
 
 def _rewrite(shading: Any, function: Any) -> bool:
     """Rewrite one Type 1 shading in place; whether it was rewritten."""
-    from pypdf.generic import ArrayObject, BooleanObject, DictionaryObject, FloatObject, NameObject, NumberObject
+    from pypdf.generic import (ArrayObject, BooleanObject, DictionaryObject,
+                               FloatObject, NameObject, NumberObject)
 
     if "/Matrix" in shading:
         matrix = [float(v) for v in shading["/Matrix"]]
@@ -409,7 +410,8 @@ def _sampled_function(function: Any) -> Any | None:
     ``/FunctionType 2 /C0 [1] /C1 [0] /N 1``. Only a function whose range is
     ``[0, 1]`` per output is rewritten, as :func:`evaluate_calculator` clamps there.
     """
-    from pypdf.generic import ArrayObject, DictionaryObject, FloatObject, NameObject, NumberObject
+    from pypdf.generic import (ArrayObject, DictionaryObject, FloatObject,
+                               NameObject, NumberObject)
 
     domain = [float(v) for v in function.get("/Domain", [])]
     bounds = [float(v) for v in function.get("/Range", [])]
@@ -457,7 +459,8 @@ def _rewrite_transfers(root: Any) -> tuple[int, int]:
     the sampled equivalent; the calculator object is left an orphan and
     dropped when the file is written.
     """
-    from pypdf.generic import ArrayObject, DictionaryObject, IndirectObject, NameObject
+    from pypdf.generic import (ArrayObject, DictionaryObject, IndirectObject,
+                               NameObject)
 
     replacements: dict[int, Any] = {}
     rewritten = kept = 0

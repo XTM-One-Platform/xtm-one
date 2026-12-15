@@ -6,11 +6,12 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
 from app.agents import fleet_seed
 from app.agents.builtin_fleet_docs import BUILTIN_FLEET_STRUCTURED
 from app.agents.builtin_fleets import BUILTIN_FLEETS
-from app.services.fleet_doc_generation import build_structured, with_computed_facts, with_derived_parts
+from app.services.fleet_doc_generation import (build_structured,
+                                               with_computed_facts,
+                                               with_derived_parts)
 from app.services.fleet_docs import clean_structured
 
 _CONTEXT = {

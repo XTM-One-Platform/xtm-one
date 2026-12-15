@@ -27,11 +27,11 @@ from unittest.mock import patch
 
 import httpx
 import pytest
-
 from app.integrations.http import format_http_error
 from app.integrations.providers.opencrq import _common as opencrq_common
 from app.integrations.providers.opencrq import admin as opencrq_admin
-from app.integrations.providers.opencrq import assessments as opencrq_assessments
+from app.integrations.providers.opencrq import \
+    assessments as opencrq_assessments
 from app.integrations.providers.opencrq import assets as opencrq_assets
 from app.integrations.providers.opencrq import build_tools
 from app.integrations.providers.opencrq import crq as opencrq_crq
@@ -89,12 +89,17 @@ def _recorded_trpc(module: ModuleType, answers: dict[str, Any]):
     calls: list[dict] = []
 
     async def fake(
-        base_url, headers, procedure, action, *, input=None, mutation=False,
-        tenant_id="", client=None,
+        base_url,
+        headers,
+        procedure,
+        action,
+        *,
+        input=None,
+        mutation=False,
+        tenant_id="",
+        client=None,
     ):
-        calls.append(
-            {"procedure": procedure, "input": input, "mutation": mutation, "tenant_id": tenant_id}
-        )
+        calls.append({"procedure": procedure, "input": input, "mutation": mutation, "tenant_id": tenant_id})
         return answers.get(procedure), None
 
     with patch.object(module, "_trpc", fake), patch.object(opencrq_common, "_trpc", fake):
@@ -104,9 +109,7 @@ def _recorded_trpc(module: ModuleType, answers: dict[str, Any]):
 async def _execute(tool: str, /, **arguments):
     executor = CallableToolExecutor()
     build_tools(TOKEN, executor)
-    return await executor.execute_tool(
-        ToolCall(id="call-1", name=tool, arguments={"tenant_id": TENANT, **arguments})
-    )
+    return await executor.execute_tool(ToolCall(id="call-1", name=tool, arguments={"tenant_id": TENANT, **arguments}))
 
 
 async def _run(tool: str, /, **arguments) -> str:
@@ -180,7 +183,9 @@ class Read:
 
 READS = {
     "list_opencrq_frameworks": Read(
-        "list_opencrq_frameworks", {}, opencrq_frameworks,
+        "list_opencrq_frameworks",
+        {},
+        opencrq_frameworks,
         [
             # compliance-assessments/compliance-assessments-router.ts: getFrameworks, no input
             _sent("complianceAssessments.getFrameworks"),
@@ -189,27 +194,41 @@ READS = {
         ],
         ("complianceAssessments.getFrameworks", "drata.getFrameworks"),
         (
-            "(assessment catalog)", "NIST CSF 2.0", "Key: nist-csf-2.0", "Version: 1.2.0",
-            "(Drata mirror)", "ISO 27001:2022", "Slug: iso27001-2022 (tag ISO270012022)",
+            "(assessment catalog)",
+            "NIST CSF 2.0",
+            "Key: nist-csf-2.0",
+            "Version: 1.2.0",
+            "(Drata mirror)",
+            "ISO 27001:2022",
+            "Slug: iso27001-2022 (tag ISO270012022)",
             "Requirements (Drata report): 11 in scope, 6 ready",
-            "Requirements (mirror): 12 total, 11 in scope, 6 ready", "In-scope controls: 9",
-            "SOC 2", "Requirements (Drata report): 7 in scope, 4 ready",
+            "Requirements (mirror): 12 total, 11 in scope, 6 ready",
+            "In-scope controls: 9",
+            "SOC 2",
+            "Requirements (Drata report): 7 in scope, 4 ready",
         ),
     ),
     "get_opencrq_framework": Read(
-        "get_opencrq_framework", {"framework_id": ISO_FRAMEWORK}, opencrq_frameworks,
+        "get_opencrq_framework",
+        {"framework_id": ISO_FRAMEWORK},
+        opencrq_frameworks,
         # drata/drata-router.ts: getFramework input is {id}
         [_sent("drata.getFramework", {"id": ISO_FRAMEWORK})],
         ("drata.getFramework",),
         (
-            "ISO 27001:2022 (Drata mirror)", ISO_FRAMEWORK, _link(f"/compliance/{ISO_FRAMEWORK}"),
+            "ISO 27001:2022 (Drata mirror)",
+            ISO_FRAMEWORK,
+            _link(f"/compliance/{ISO_FRAMEWORK}"),
             "Slug: iso27001-2022",
-            "Requirements (Drata report): 11 in scope, 6 ready", "In-scope controls: 9",
+            "Requirements (Drata report): 11 in scope, 6 ready",
+            "In-scope controls: 9",
             "Last reported: 2026-10-14",
         ),
     ),
     "get_opencrq_framework_catalog_id": Read(
-        "get_opencrq_framework", {"framework_id": NIST_FRAMEWORK}, opencrq_frameworks,
+        "get_opencrq_framework",
+        {"framework_id": NIST_FRAMEWORK},
+        opencrq_frameworks,
         [
             _sent("drata.getFramework", {"id": NIST_FRAMEWORK}),
             _sent("complianceAssessments.getFrameworks"),
@@ -219,7 +238,9 @@ READS = {
         overrides={"drata.getFramework": None},
     ),
     "list_opencrq_framework_requirements": Read(
-        "list_opencrq_framework_requirements", {"framework_id": ISO_FRAMEWORK}, opencrq_frameworks,
+        "list_opencrq_framework_requirements",
+        {"framework_id": ISO_FRAMEWORK},
+        opencrq_frameworks,
         # drata/drata-router.ts: getRequirements input is {frameworkId}
         [_sent("drata.getRequirements", {"frameworkId": ISO_FRAMEWORK})],
         ("drata.getRequirements",),
@@ -227,11 +248,14 @@ READS = {
             "Requirements (3)",
             "4.1 Understanding the organization and its context [Clauses] in scope: yes, ready: no, controls: 1",
             "A.5.1 Policies for information security [Organizational] in scope: yes, ready: yes, controls: 1",
-            "A.5.15 Access control", "controls: 2",
+            "A.5.15 Access control",
+            "controls: 2",
         ),
     ),
     "list_opencrq_drata_controls_by_framework": Read(
-        "list_opencrq_drata_controls", {"framework_id": ISO_FRAMEWORK}, opencrq_frameworks,
+        "list_opencrq_drata_controls",
+        {"framework_id": ISO_FRAMEWORK},
+        opencrq_frameworks,
         # drata/drata-router.ts: getControlsForFramework input is {frameworkId}
         [_sent("drata.getControlsForFramework", {"frameworkId": ISO_FRAMEWORK})],
         ("drata.getControlsForFramework",),
@@ -239,18 +263,23 @@ READS = {
             "Drata controls (3)",
             "DCF-1001 MFA enforced for every account: ready: yes, monitored: yes, evidence: yes, "
             "policy: no, requirements: 2",
-            "DCF-1002 Information security policy approved", "DCF-1003 Security awareness training completed",
+            "DCF-1002 Information security policy approved",
+            "DCF-1003 Security awareness training completed",
         ),
     ),
     "list_opencrq_drata_controls_by_requirement": Read(
-        "list_opencrq_drata_controls", {"requirement_id": DRATA_REQUIREMENT}, opencrq_frameworks,
+        "list_opencrq_drata_controls",
+        {"requirement_id": DRATA_REQUIREMENT},
+        opencrq_frameworks,
         # drata/drata-router.ts: getControlsForRequirement input is {requirementId}
         [_sent("drata.getControlsForRequirement", {"requirementId": DRATA_REQUIREMENT})],
         ("drata.getControlsForRequirement",),
         ("Drata controls (1)", "DCF-1004 Legacy VPN concentrator hardened", "archived 2026-07-16"),
     ),
     "list_opencrq_control_capabilities": Read(
-        "list_opencrq_control_capabilities", {}, opencrq_frameworks,
+        "list_opencrq_control_capabilities",
+        {},
+        opencrq_frameworks,
         # controls/capability/control-capabilities-router.ts: getControlCapabilities, no input
         [_sent("controlCapabilities.getControlCapabilities")],
         ("controlCapabilities.getControlCapabilities",),
@@ -264,11 +293,14 @@ READS = {
             "Endpoint Detection and Response (EDR)",
             "Strength: L2 (manual); coverage: L2 (manual)",
             "Last assessed: 2026-10-10 by Platform Admin",
-            "Multi-Factor Authentication (MFA)", "Strength: L3 (manual); coverage: L2 (manual)",
+            "Multi-Factor Authentication (MFA)",
+            "Strength: L3 (manual); coverage: L2 (manual)",
         ),
     ),
     "get_opencrq_control_capability": Read(
-        "get_opencrq_control_capability", {"capability_id": CAPABILITY}, opencrq_frameworks,
+        "get_opencrq_control_capability",
+        {"capability_id": CAPABILITY},
+        opencrq_frameworks,
         [
             # controls/capability/control-capabilities-router.ts: getControlCapability, getControlCapabilityRiskScenarios
             _sent("controlCapabilities.getControlCapability", {"id": CAPABILITY}),
@@ -279,20 +311,23 @@ READS = {
             "controlCapabilities.getControlCapabilityRiskScenarios",
         ),
         (
-            "Cloud Security Posture Management (CSPM)", _link(f"/controls/{CAPABILITY}/overview"),
+            "Cloud Security Posture Management (CSPM)",
+            _link(f"/controls/{CAPABILITY}/overview"),
             "Functions: detect, prevent",
             "Fed by: strength: drata; strength: NIST CSF 2.0; coverage: NIST CSF 2.0",
-            "L0: No cloud posture management.", "L3: L2 plus pre-deployment infrastructure-as-code",
+            "L0: No cloud posture management.",
+            "L3: L2 plus pre-deployment infrastructure-as-code",
             "MITRE techniques, detect (1): T1040 Network Sniffing",
             "MITRE techniques, prevent (2): T1021 Remote Services, T1021.008 Direct Cloud VM Connections",
             "Linked risk scenarios (2)",
-            "Business Interruption on Internet Banking Platform (organization Acme Bank Europe, "
-            "shared techniques: 1",
+            "Business Interruption on Internet Banking Platform (organization Acme Bank Europe, shared techniques: 1",
             "Card Data Breach via Processing Partner (organization FinSecure Partners",
         ),
     ),
     "get_opencrq_control_capability_history": Read(
-        "get_opencrq_control_capability_history", {"capability_id": CAPABILITY}, opencrq_frameworks,
+        "get_opencrq_control_capability_history",
+        {"capability_id": CAPABILITY},
+        opencrq_frameworks,
         # controls/capability/control-capabilities-router.ts: getCapabilityEvents input is {capabilityId}
         [_sent("controlCapabilities.getCapabilityEvents", {"capabilityId": CAPABILITY})],
         ("controlCapabilities.getCapabilityEvents",),
@@ -302,16 +337,21 @@ READS = {
         ),
     ),
     "list_opencrq_compliance_assessments": Read(
-        "list_opencrq_compliance_assessments", {}, opencrq_assessments,
+        "list_opencrq_compliance_assessments",
+        {},
+        opencrq_assessments,
         # compliance-assessments/compliance-assessments-router.ts: getAssessments, no input
         [_sent("complianceAssessments.getAssessments")],
         ("complianceAssessments.getAssessments",),
         (
             "Compliance assessments (2) in tenant",
-            "NIST CSF 2.0 · T4 2026", "Status: draft",
+            "NIST CSF 2.0 · T4 2026",
+            "Status: draft",
             "Answered on a level: 41 of 106 requirements, 2 not applicable",
-            "Mean level (0-5): 2.05", "Requirements per level 0 to 5: 5, 7, 13, 13, 3, 0",
-            "NIST CSF 2.0 · T2 2026", "Status: published",
+            "Mean level (0-5): 2.05",
+            "Requirements per level 0 to 5: 5, 7, 13, 13, 3, 0",
+            "NIST CSF 2.0 · T2 2026",
+            "Status: published",
             "Answered on a level: 99 of 106 requirements, 7 not applicable",
             "Framework: NIST CSF 2.0 (id: " + NIST_FRAMEWORK + ")",
         ),
@@ -324,45 +364,60 @@ READS = {
         [_sent("complianceAssessments.getAssessment", {"id": ASSESSMENT})],
         ("complianceAssessments.getAssessment",),
         (
-            "NIST CSF 2.0 · T2 2026", "Status: published",
-            "Created: 2026-06-16 by Alice Martin", "Published: 2026-07-16 by Alice Martin",
+            "NIST CSF 2.0 · T2 2026",
+            "Status: published",
+            "Created: 2026-06-16 by Alice Martin",
+            "Published: 2026-07-16 by Alice Martin",
             "Requirements (4):",
-            "GV.OC-01 The organizational mission is understood", "level 3 (owner Bob Johnson; due 2026-07-17)",
+            "GV.OC-01 The organizational mission is understood",
+            "level 3 (owner Bob Johnson; due 2026-07-17)",
             "level 2 (owner Bob Johnson; due 2026-07-25)",
             "not applicable (owner Charlie Dupont; due 2026-08-30)",
-            "Control links (3):", "PR.DS-10 -> API Security (API, axis capability",
+            "Control links (3):",
+            "PR.DS-10 -> API Security (API, axis capability",
             "PR.DS-10 -> Data Loss Prevention (DLP, axis capability",
         ),
     ),
     "get_opencrq_compliance_assessment": Read(
-        "get_opencrq_compliance_assessment", {"assessment_id": ASSESSMENT}, opencrq_assessments,
+        "get_opencrq_compliance_assessment",
+        {"assessment_id": ASSESSMENT},
+        opencrq_assessments,
         [_sent("complianceAssessments.getAssessment", {"id": ASSESSMENT})],
         ("complianceAssessments.getAssessment",),
         ("Answered on a level: 3 of 4 requirements, 1 not applicable", "Mean level (0-5): 3.00"),
         absent=("Requirements (", "Control links ("),
     ),
     "list_opencrq_risk_scenarios": Read(
-        "list_opencrq_risk_scenarios", {"organization_id": ORGANIZATION}, opencrq_risk,
+        "list_opencrq_risk_scenarios",
+        {"organization_id": ORGANIZATION},
+        opencrq_risk,
         # risk-scenarios/risk-scenarios-router.ts: getRiskScenariosOverview input is {organizationId?}
         [_sent("riskScenarios.getRiskScenariosOverview", {"organizationId": ORGANIZATION})],
         ("riskScenarios.getRiskScenariosOverview",),
         (
-            "Risk scenarios (2, showing 2)", "Data Breach on Retail Lending Platform",
+            "Risk scenarios (2, showing 2)",
+            "Data Breach on Retail Lending Platform",
             "Latest run: ALE mean 18,670,571 (P10 9,109,408 / P90 30,389,564), LEF mean 0.48, "
             "39 of 39 techniques covered",
-            "Readiness: ready", "Owner: Bob Johnson", "Primary assets: Credit Decision Process",
+            "Readiness: ready",
+            "Owner: Bob Johnson",
+            "Primary assets: Credit Decision Process",
             "Data Breach / Exfiltration on Core Banking Database",
             "Latest run: ALE mean 2,111,063 (P10 418,540 / P90 4,202,588), LEF mean 0.0521",
         ),
     ),
     "list_opencrq_risk_scenarios_whole_tenant": Read(
-        "list_opencrq_risk_scenarios", {}, opencrq_risk,
+        "list_opencrq_risk_scenarios",
+        {},
+        opencrq_risk,
         [_sent("riskScenarios.getRiskScenariosOverview", {})],
         ("riskScenarios.getRiskScenariosOverview",),
         ("Risk scenarios (2, showing 2)",),
     ),
     "get_opencrq_risk_scenario": Read(
-        "get_opencrq_risk_scenario", {"risk_scenario_id": SCENARIO}, opencrq_risk,
+        "get_opencrq_risk_scenario",
+        {"risk_scenario_id": SCENARIO},
+        opencrq_risk,
         [
             # risk-scenarios/risk-scenarios-router.ts: getRiskScenario {id}, getControlCapabilitiesForRiskScenario
             _sent("riskScenarios.getRiskScenario", {"id": SCENARIO}),
@@ -373,7 +428,8 @@ READS = {
             "riskScenarios.getControlCapabilitiesForRiskScenario",
         ),
         (
-            "Data Breach on Retail Lending Platform", "Attack outcome: Data Breach & Resale",
+            "Data Breach on Retail Lending Platform",
+            "Attack outcome: Data Breach & Resale",
             "Business value categories: Services delivered to others under commitments, Personal data",
             "Mitigating control capabilities (3):",
             "API API Security (strength L2, coverage L1)",
@@ -382,7 +438,9 @@ READS = {
         ),
     ),
     "get_opencrq_scenario_exposure": Read(
-        "get_opencrq_scenario_exposure", {"risk_scenario_id": SCENARIO}, opencrq_risk,
+        "get_opencrq_scenario_exposure",
+        {"risk_scenario_id": SCENARIO},
+        opencrq_risk,
         # risk-scenarios/risk-scenarios-router.ts: listDerivedSupportingAssets input is
         # pagedInput(SCENARIO_SUPPORTING_ASSET_SORT_KEYS) + {riskScenarioId}
         [_sent("riskScenarios.listDerivedSupportingAssets", EXPOSURE_PAGE)],
@@ -396,7 +454,9 @@ READS = {
         absent=("more.",),
     ),
     "get_opencrq_scenario_exposure_past_one_page": Read(
-        "get_opencrq_scenario_exposure", {"risk_scenario_id": SCENARIO}, opencrq_risk,
+        "get_opencrq_scenario_exposure",
+        {"risk_scenario_id": SCENARIO},
+        opencrq_risk,
         [_sent("riskScenarios.listDerivedSupportingAssets", EXPOSURE_PAGE)],
         (),
         (
@@ -414,7 +474,9 @@ READS = {
         },
     ),
     "get_opencrq_scenario_exposure_without_counts": Read(
-        "get_opencrq_scenario_exposure", {"risk_scenario_id": SCENARIO}, opencrq_risk,
+        "get_opencrq_scenario_exposure",
+        {"risk_scenario_id": SCENARIO},
+        opencrq_risk,
         [_sent("riskScenarios.listDerivedSupportingAssets", EXPOSURE_PAGE)],
         (),
         ("Derived supporting assets (2, highest impact first):",),
@@ -429,7 +491,9 @@ READS = {
         },
     ),
     "get_opencrq_scenario_exposure_of_an_unknown_scenario": Read(
-        "get_opencrq_scenario_exposure", {"risk_scenario_id": SCENARIO}, opencrq_risk,
+        "get_opencrq_scenario_exposure",
+        {"risk_scenario_id": SCENARIO},
+        opencrq_risk,
         [_sent("riskScenarios.listDerivedSupportingAssets", EXPOSURE_PAGE)],
         (),
         ("Derived supporting assets: none",),
@@ -532,7 +596,8 @@ READS = {
     ),
     "get_opencrq_attack_outcome_for_an_organization": Read(
         "get_opencrq_attack_outcome",
-        {"attack_outcome_id": ATTACK_OUTCOME, "organization_id": ORGANIZATION}, opencrq_risk,
+        {"attack_outcome_id": ATTACK_OUTCOME, "organization_id": ORGANIZATION},
+        opencrq_risk,
         [
             # attack-outcomes/attack-outcomes-router.ts: getAttackOutcome {id}, getMitreTechniquesForOutcome
             _sent("attackOutcomes.getAttackOutcome", {"id": ATTACK_OUTCOME}),
@@ -543,14 +608,18 @@ READS = {
         ],
         ("attackOutcomes.getAttackOutcome", "attackOutcomes.getMitreTechniquesForOutcome"),
         (
-            "Data Breach & Resale", "Reaches: confidentiality full", "Reference dwell: 21 days",
+            "Data Breach & Resale",
+            "Reaches: confidentiality full",
+            "Reference dwell: 21 days",
             "MITRE techniques weighted for this organization (2, evidence: attacker-mixture)",
             "T1041 Exfiltration Over C2 Channel (signature, weight 0.18)",
             "T1048 Exfiltration Over Alternative Protocol (signature, weight 0.28)",
         ),
     ),
     "get_opencrq_attack_outcome_curated": Read(
-        "get_opencrq_attack_outcome", {"attack_outcome_id": ATTACK_OUTCOME}, opencrq_risk,
+        "get_opencrq_attack_outcome",
+        {"attack_outcome_id": ATTACK_OUTCOME},
+        opencrq_risk,
         [
             _sent("attackOutcomes.getAttackOutcome", {"id": ATTACK_OUTCOME}),
             # attack-outcomes/attack-outcomes-router.ts: getCuratedMitreTechniquesForOutcome, no organization
@@ -564,7 +633,9 @@ READS = {
         ),
     ),
     "get_opencrq_financial_summary": Read(
-        "get_opencrq_financial_summary", {"risk_scenario_id": SCENARIO}, opencrq_risk,
+        "get_opencrq_financial_summary",
+        {"risk_scenario_id": SCENARIO},
+        opencrq_risk,
         [
             # scenario-loss-estimates/scenario-loss-estimates-router.ts: getFinancialSummary, getScenarioLossEstimates
             _sent("scenarioLossEstimates.getFinancialSummary", {"riskScenarioId": SCENARIO}),
@@ -583,12 +654,15 @@ READS = {
         ),
     ),
     "get_opencrq_crq_run_latest": Read(
-        "get_opencrq_crq_run", {"risk_scenario_id": SCENARIO}, opencrq_crq,
+        "get_opencrq_crq_run",
+        {"risk_scenario_id": SCENARIO},
+        opencrq_crq,
         # crq-indicators/crq-indicators-router.ts: getLatestRun input is {riskScenarioId}
         [_sent("crqIndicators.getLatestRun", {"riskScenarioId": SCENARIO})],
         ("crqIndicators.getLatestRun",),
         (
-            CRQ_RUN, "Iterations: 400",
+            CRQ_RUN,
+            "Iterations: 400",
             "Vulnerability: P5 0.117 / P50 0.136 / P95 0.229, mean 0.145",
             "LEF (loss event frequency): mean 0.48 (P10 0.262 / P90 0.7)",
             "ALE (annualized loss expectancy): mean 18,670,571 (P10 9,109,408 / P90 30,389,564)",
@@ -600,7 +674,9 @@ READS = {
         absent=("SLE",),
     ),
     "get_opencrq_crq_run_by_id": Read(
-        "get_opencrq_crq_run", {"run_id": CRQ_RUN}, opencrq_crq,
+        "get_opencrq_crq_run",
+        {"run_id": CRQ_RUN},
+        opencrq_crq,
         # crq-indicators/crq-indicators-router.ts: getRunWithScores input is {runId}
         [_sent("crqIndicators.getRunWithScores", {"runId": CRQ_RUN})],
         ("crqIndicators.getRunWithScores",),
@@ -613,7 +689,9 @@ READS = {
         absent=("SLE",),
     ),
     "list_opencrq_crq_run_history": Read(
-        "list_opencrq_crq_run_history", {"risk_scenario_id": SCENARIO}, opencrq_crq,
+        "list_opencrq_crq_run_history",
+        {"risk_scenario_id": SCENARIO},
+        opencrq_crq,
         # crq-indicators/crq-indicators-router.ts: getRunHistory input is {riskScenarioId}
         [_sent("crqIndicators.getRunHistory", {"riskScenarioId": SCENARIO})],
         ("crqIndicators.getRunHistory",),
@@ -624,7 +702,9 @@ READS = {
         ),
     ),
     "get_opencrq_crq_what_if": Read(
-        "get_opencrq_crq_what_if", {"risk_scenario_id": SCENARIO}, opencrq_crq,
+        "get_opencrq_crq_what_if",
+        {"risk_scenario_id": SCENARIO},
+        opencrq_crq,
         [
             # crq-indicators/crq-indicators-router.ts: getWhatIfResults input is {riskScenarioId}
             _sent("crqIndicators.getWhatIfResults", {"riskScenarioId": SCENARIO}),
@@ -644,7 +724,9 @@ READS = {
         ),
     ),
     "list_opencrq_loss_drivers": Read(
-        "list_opencrq_loss_drivers", {}, opencrq_crq,
+        "list_opencrq_loss_drivers",
+        {},
+        opencrq_crq,
         # loss-drivers/loss-drivers-router.ts: getLossDrivers takes no input
         [_sent("lossDrivers.getLossDrivers")],
         ("lossDrivers.getLossDrivers",),
@@ -656,48 +738,68 @@ READS = {
         ),
     ),
     "get_opencrq_loss_driver": Read(
-        "get_opencrq_loss_driver", {"loss_driver_id": LOSS_DRIVER}, opencrq_crq,
+        "get_opencrq_loss_driver",
+        {"loss_driver_id": LOSS_DRIVER},
+        opencrq_crq,
         # loss-drivers/loss-drivers-router.ts: getLossDriver input is {id}
         [_sent("lossDrivers.getLossDriver", {"id": LOSS_DRIVER})],
         ("lossDrivers.getLossDriver",),
         (
-            "Forensics & incident management", "Category: Response & Investigation",
-            "Dwell sensitivity: strong", "Scales with: systems_in_scope",
+            "Forensics & incident management",
+            "Category: Response & Investigation",
+            "Dwell sensitivity: strong",
+            "Scales with: systems_in_scope",
             "Description: External DFIR fees",
         ),
     ),
     "search_opencrq_cves": Read(
-        "search_opencrq_cves", {"query": "CVE-2026-9999"}, opencrq_assets,
+        "search_opencrq_cves",
+        {"query": "CVE-2026-9999"},
+        opencrq_assets,
         # cve/cve-router.ts: search input is {query (3..100), excludeAttachedToAssetId}
         [_sent("cve.search", {"query": "CVE-2026-9999"})],
         ("cve.search",),
         (
-            "CVEs (1, showing 1)", "[CVE] CVE-2026-9999", "ID: 01a13a4b-1fce-7d6d-ad0b-839ee508f30f",
+            "CVEs (1, showing 1)",
+            "[CVE] CVE-2026-9999",
+            "ID: 01a13a4b-1fce-7d6d-ad0b-839ee508f30f",
             _link("/settings/taxonomies/cve/CVE-2026-9999"),
         ),
     ),
     "list_opencrq_cves": Read(
-        "list_opencrq_cves", {"limit": 5}, opencrq_assets,
+        "list_opencrq_cves",
+        {"limit": 5},
+        opencrq_assets,
         # cve/cve-router.ts: list input is pagedInput + search
         [_sent("cve.list", {"page": 1, "limit": 5})],
         ("cve.list",),
         (
-            "CVEs (page 1, showing 2 of 16977)", "[CVE] CVE-2026-9999", "CVSS: 6.5",
-            "[CVE] CVE-2026-9998", "CVSS: 9.8", "CISA KEV: no",
+            "CVEs (page 1, showing 2 of 16977)",
+            "[CVE] CVE-2026-9999",
+            "CVSS: 6.5",
+            "[CVE] CVE-2026-9998",
+            "CVSS: 9.8",
+            "CISA KEV: no",
         ),
     ),
     "get_opencrq_cve": Read(
-        "get_opencrq_cve", {"cve_id": "CVE-2026-9999"}, opencrq_assets,
+        "get_opencrq_cve",
+        {"cve_id": "CVE-2026-9999"},
+        opencrq_assets,
         # cve/cve-router.ts: getInfo input is {cveId}
         [_sent("cve.getInfo", {"cveId": "CVE-2026-9999"})],
         ("cve.getInfo",),
         (
-            "[CVE] CVE-2026-9999", _link("/settings/taxonomies/cve/CVE-2026-9999"), "CVSS: 6.5",
+            "[CVE] CVE-2026-9999",
+            _link("/settings/taxonomies/cve/CVE-2026-9999"),
+            "CVSS: 6.5",
             "CISA KEV: no",
         ),
     ),
     "list_opencrq_supporting_assets": Read(
-        "list_opencrq_supporting_assets", {"search": "#1 AI", "limit": 3}, opencrq_assets,
+        "list_opencrq_supporting_assets",
+        {"search": "#1 AI", "limit": 3},
+        opencrq_assets,
         # supporting-assets/supporting-assets-router.ts: listSupportingAssets, pagedInput + search
         [
             _sent(
@@ -709,39 +811,56 @@ READS = {
         (
             "Supporting assets (page 1, showing 2 of 2295)",
             "[SupportingAsset] #1 AI Meeting Note Taker - TeamsMaestro",
-            "Category: identity", "Subcategory: service_account", "Criticality: low",
-            "Last seen: 2026-10-12", "Sources: microsoft_graph",
-            "[SupportingAsset] 172.16.1.192", "Category: generic_asset",
+            "Category: identity",
+            "Subcategory: service_account",
+            "Criticality: low",
+            "Last seen: 2026-10-12",
+            "Sources: microsoft_graph",
+            "[SupportingAsset] 172.16.1.192",
+            "Category: generic_asset",
         ),
     ),
     "get_opencrq_supporting_asset": Read(
-        "get_opencrq_supporting_asset", {"supporting_asset_id": SUPPORTING_ASSET}, opencrq_assets,
+        "get_opencrq_supporting_asset",
+        {"supporting_asset_id": SUPPORTING_ASSET},
+        opencrq_assets,
         # supporting-assets/supporting-assets-router.ts: getSupportingAsset input is {id}
         [_sent("supportingAssets.getSupportingAsset", {"id": SUPPORTING_ASSET})],
         ("supportingAssets.getSupportingAsset",),
         (
-            "[SupportingAsset] ACME-SRV-0412", "Category: host", "Subcategory: server",
-            "Criticality: high", "Exposure: internal", "Last seen: 2026-10-14",
+            "[SupportingAsset] ACME-SRV-0412",
+            "Category: host",
+            "Subcategory: server",
+            "Criticality: high",
+            "Exposure: internal",
+            "Last seen: 2026-10-14",
             "Properties (machine): hostname acme-srv-0412, platform windows",
             "Applicable findings: 1",
         ),
     ),
     "get_opencrq_supporting_asset_unnamed": Read(
-        "get_opencrq_supporting_asset", {"supporting_asset_id": UNNAMED_ASSET}, opencrq_assets,
+        "get_opencrq_supporting_asset",
+        {"supporting_asset_id": UNNAMED_ASSET},
+        opencrq_assets,
         [_sent("supportingAssets.getSupportingAsset", {"id": UNNAMED_ASSET})],
         ("supportingAssets.getSupportingAsset.unnamed",),
         (
-            "[SupportingAsset] 172.16.1.192", "Category: generic_asset", "Sources: microsoft_graph",
+            "[SupportingAsset] 172.16.1.192",
+            "Category: generic_asset",
+            "Sources: microsoft_graph",
             "Applicable findings: 0",
         ),
     ),
     "get_opencrq_supporting_asset_shows_tags_url_and_linked_person": Read(
-        "get_opencrq_supporting_asset", {"supporting_asset_id": SUPPORTING_ASSET}, opencrq_assets,
+        "get_opencrq_supporting_asset",
+        {"supporting_asset_id": SUPPORTING_ASSET},
+        opencrq_assets,
         # supporting-assets/service.ts getSupportingAsset: tags carry isManual, the recording has none
         [_sent("supportingAssets.getSupportingAsset", {"id": SUPPORTING_ASSET})],
         ("supportingAssets.getSupportingAsset",),
         (
-            "URL: https://cmdb.acme.io/srv-0412", "Linked person: Jane Doe",
+            "URL: https://cmdb.acme.io/srv-0412",
+            "Linked person: Jane Doe",
             "Tags: primary-asset (hand-set), edr",
         ),
         overrides={
@@ -757,21 +876,27 @@ READS = {
         },
     ),
     "get_opencrq_evidence": Read(
-        "get_opencrq_evidence", {"evidence_id": EVIDENCE}, opencrq_assets,
+        "get_opencrq_evidence",
+        {"evidence_id": EVIDENCE},
+        opencrq_assets,
         # supporting-assets/supporting-assets-router.ts: getEvidenceDetail input is {evidenceId}
         [_sent("supportingAssets.getEvidenceDetail", {"evidenceId": EVIDENCE})],
         ("supportingAssets.getEvidenceDetail",),
         (
-            "[AssetEvidence] id: " + EVIDENCE, "CVE: CVE-2026-9999",
+            "[AssetEvidence] id: " + EVIDENCE,
+            "CVE: CVE-2026-9999",
             "Asset: workstation-01 (id: 01a13a4d-db9e-7183-9dc1-ebee96b0ffd8)",
-            "Current state: applicable", "History (1):",
+            "Current state: applicable",
+            "History (1):",
             "2026-10-14T10:47:58.622Z: applicable (Reported by Microsoft Defender) [origin: connector]",
             "Sources (1):",
             "microsoft_graph, connector 019edb28-0004-7000-8000-000000000004, last seen 2026-10-14T10:47:58.622Z",
         ),
     ),
     "list_opencrq_cve_evidences": Read(
-        "list_opencrq_cve_evidences", {"cve_id": "CVE-2026-9999"}, opencrq_assets,
+        "list_opencrq_cve_evidences",
+        {"cve_id": "CVE-2026-9999"},
+        opencrq_assets,
         # supporting-assets/supporting-assets-router.ts: getEvidencesForCve, pagedInput + cveId
         [
             _sent(
@@ -788,7 +913,9 @@ READS = {
         ),
     ),
     "list_opencrq_unique_findings": Read(
-        "list_opencrq_unique_findings", {"limit": 2}, opencrq_assets,
+        "list_opencrq_unique_findings",
+        {"limit": 2},
+        opencrq_assets,
         # finding-score/finding-score-router.ts: listUniqueFindings, pagedInput + estateInput + source
         [
             _sent(
@@ -819,7 +946,8 @@ READS = {
     ),
     "list_opencrq_asset_dependencies": Read(
         "list_opencrq_asset_dependencies",
-        {"supporting_asset_id": CORE_BANKING, "primary_asset_id": PRIMARY_ASSET}, opencrq_assets,
+        {"supporting_asset_id": CORE_BANKING, "primary_asset_id": PRIMARY_ASSET},
+        opencrq_assets,
         [
             # asset-dependencies/asset-dependencies-router.ts: the three link reads
             _sent(
@@ -1005,7 +1133,9 @@ READS = {
         },
     ),
     "get_opencrq_job": Read(
-        "get_opencrq_job", {"job_id": JOB}, opencrq_ops,
+        "get_opencrq_job",
+        {"job_id": JOB},
+        opencrq_ops,
         # jobs/jobs-router.ts: getJob and getRun inputs are {id}
         [_sent("jobs.getJob", {"id": JOB}), _sent("jobs.getRun", {"id": JOB})],
         ("jobs.getJob", "jobs.getRun"),
@@ -1030,13 +1160,17 @@ READS = {
         [_sent("jobs.getJob", {"id": JOB}), _sent("jobs.getRun", {"id": JOB})],
         ("jobs.getJob",),
         (
-            "[Job] id: " + JOB, "Status: succeeded",
-            "Enqueued: 2026-10-14T13:52:58.363Z", "Started: 2026-10-14T13:52:58.377Z",
+            "[Job] id: " + JOB,
+            "Status: succeeded",
+            "Enqueued: 2026-10-14T13:52:58.363Z",
+            "Started: 2026-10-14T13:52:58.377Z",
         ),
         absent=("Kind:", "Finished:", "Progress:", "Risk scenario ids:"),
     ),
     "list_opencrq_business_value_categories": Read(
-        "list_opencrq_business_value_categories", {}, opencrq_assets,
+        "list_opencrq_business_value_categories",
+        {},
+        opencrq_assets,
         # business-value-categories/business-value-categories-router.ts: getBusinessValueCategories, no input
         [_sent("businessValueCategories.getBusinessValueCategories")],
         ("businessValueCategories.getBusinessValueCategories",),
@@ -1048,7 +1182,9 @@ READS = {
         ),
     ),
     "search_opencrq_mitre_techniques": Read(
-        "search_opencrq_mitre_techniques", {"search": "phishing"}, opencrq_mitre,
+        "search_opencrq_mitre_techniques",
+        {"search": "phishing"},
+        opencrq_mitre,
         # mitre-attack/mitre-attack-router.ts: getTechniques takes no input
         [_sent("mitreAttack.getTechniques")],
         ("mitreAttack.getTechniques",),
@@ -1060,30 +1196,41 @@ READS = {
         absent=("T1001",),
     ),
     "search_opencrq_mitre_techniques_without_subtechniques": Read(
-        "search_opencrq_mitre_techniques", {"include_subtechniques": False}, opencrq_mitre,
+        "search_opencrq_mitre_techniques",
+        {"include_subtechniques": False},
+        opencrq_mitre,
         [_sent("mitreAttack.getTechniques")],
         ("mitreAttack.getTechniques",),
         (
             "MITRE techniques (2, showing 2):",
-            "T1001 Data Obfuscation (id: 2974044c-d7ea-56d8-9b73-57b1fc294b7c)", "T1566 Phishing",
+            "T1001 Data Obfuscation (id: 2974044c-d7ea-56d8-9b73-57b1fc294b7c)",
+            "T1566 Phishing",
         ),
         absent=("[sub-technique]",),
     ),
     "get_opencrq_mitre_technique": Read(
-        "get_opencrq_mitre_technique", {"technique_id": "T1566"}, opencrq_mitre,
+        "get_opencrq_mitre_technique",
+        {"technique_id": "T1566"},
+        opencrq_mitre,
         # mitre-attack/mitre-attack-router.ts: getTechniqueByExternalId input is {externalId}
         [_sent("mitreAttack.getTechniqueByExternalId", {"externalId": "T1566"})],
         ("mitreAttack.getTechniqueByExternalId",),
         (
-            "[MitreTechnique] T1566 Phishing", "ID: " + PHISHING_TECHNIQUE,
+            "[MitreTechnique] T1566 Phishing",
+            "ID: " + PHISHING_TECHNIQUE,
             _link("/settings/taxonomies/mitre-attack/techniques/T1566/overview"),
-            "Description: Adversaries may send phishing messages", "Tactics: TA0001 Initial Access",
-            "Sub-techniques (2):", "T1566.001 Spearphishing Attachment", "Mitigations (6):",
+            "Description: Adversaries may send phishing messages",
+            "Tactics: TA0001 Initial Access",
+            "Sub-techniques (2):",
+            "T1566.001 Spearphishing Attachment",
+            "Mitigations (6):",
             "M1017 User Training",
         ),
     ),
     "get_opencrq_mitre_technique_by_uuid": Read(
-        "get_opencrq_mitre_technique", {"technique_id": PHISHING_TECHNIQUE}, opencrq_mitre,
+        "get_opencrq_mitre_technique",
+        {"technique_id": PHISHING_TECHNIQUE},
+        opencrq_mitre,
         [
             _sent("mitreAttack.getTechniques"),
             _sent("mitreAttack.getTechniqueByExternalId", {"externalId": "T1566"}),
@@ -1092,7 +1239,9 @@ READS = {
         ("[MitreTechnique] T1566 Phishing", "Sub-techniques (2):"),
     ),
     "list_opencrq_mitre_mitigations_detail": Read(
-        "list_opencrq_mitre_mitigations", {"mitigation_id": "M1013"}, opencrq_mitre,
+        "list_opencrq_mitre_mitigations",
+        {"mitigation_id": "M1013"},
+        opencrq_mitre,
         # mitre-attack/mitre-attack-router.ts: getMitigationByExternalId input is {externalId}
         [_sent("mitreAttack.getMitigationByExternalId", {"externalId": "M1013"})],
         ("mitreAttack.getMitigationByExternalId",),
@@ -1101,11 +1250,15 @@ READS = {
             "ID: 0c47db65-3a58-5200-832c-411ff156e649",
             _link("/settings/taxonomies/mitre-attack/mitigations/M1013"),
             "Description: Application Developer Guidance focuses on",
-            "Addresses techniques (3):", "T1078 Valid Accounts", "T1195 Supply Chain Compromise",
+            "Addresses techniques (3):",
+            "T1078 Valid Accounts",
+            "T1195 Supply Chain Compromise",
         ),
     ),
     "list_opencrq_mitre_mitigations_detail_by_uuid": Read(
-        "list_opencrq_mitre_mitigations", {"mitigation_id": MITIGATION}, opencrq_mitre,
+        "list_opencrq_mitre_mitigations",
+        {"mitigation_id": MITIGATION},
+        opencrq_mitre,
         [
             _sent("mitreAttack.getMitigations"),
             _sent("mitreAttack.getMitigationByExternalId", {"externalId": "M1013"}),
@@ -1234,7 +1387,8 @@ BUSINESS_VALUE_CATEGORIES = [
 WRITES = {
     "create_opencrq_compliance_assessment": Write(
         "create_opencrq_compliance_assessment",
-        {"framework_id": NIST_FRAMEWORK, "name": " NIST CSF 2.0 · T1 2027 "}, opencrq_assessments,
+        {"framework_id": NIST_FRAMEWORK, "name": " NIST CSF 2.0 · T1 2027 "},
+        opencrq_assessments,
         # compliance-assessments/compliance-assessments-router.ts: createAssessment input is {name, frameworkId}
         "complianceAssessments.createAssessment",
         {"name": "NIST CSF 2.0 · T1 2027", "frameworkId": NIST_FRAMEWORK},
@@ -1243,50 +1397,62 @@ WRITES = {
     ),
     "manage_opencrq_compliance_assessment_rename": Write(
         "manage_opencrq_compliance_assessment",
-        {"action": "rename", "assessment_id": ASSESSMENT, "name": "Renamed"}, opencrq_assessments,
+        {"action": "rename", "assessment_id": ASSESSMENT, "name": "Renamed"},
+        opencrq_assessments,
         # compliance-assessments/compliance-assessments-router.ts: renameAssessment input is {id, name}
-        "complianceAssessments.renameAssessment", {"id": ASSESSMENT, "name": "Renamed"},
+        "complianceAssessments.renameAssessment",
+        {"id": ASSESSMENT, "name": "Renamed"},
         ("Renamed compliance assessment " + ASSESSMENT + " to 'Renamed'",),
     ),
     "manage_opencrq_compliance_assessment_publish": Write(
         "manage_opencrq_compliance_assessment",
-        {"action": "publish", "assessment_id": ASSESSMENT}, opencrq_assessments,
+        {"action": "publish", "assessment_id": ASSESSMENT},
+        opencrq_assessments,
         # compliance-assessments/compliance-assessments-router.ts: publishAssessment input is {id}
-        "complianceAssessments.publishAssessment", {"id": ASSESSMENT},
+        "complianceAssessments.publishAssessment",
+        {"id": ASSESSMENT},
         ("Published compliance assessment " + ASSESSMENT,),
     ),
     "manage_opencrq_compliance_assessment_reopen": Write(
         "manage_opencrq_compliance_assessment",
-        {"action": "reopen", "assessment_id": ASSESSMENT}, opencrq_assessments,
+        {"action": "reopen", "assessment_id": ASSESSMENT},
+        opencrq_assessments,
         # compliance-assessments/compliance-assessments-router.ts: reopenAssessment input is {id}
-        "complianceAssessments.reopenAssessment", {"id": ASSESSMENT},
+        "complianceAssessments.reopenAssessment",
+        {"id": ASSESSMENT},
         ("Reopened compliance assessment " + ASSESSMENT,),
     ),
     "update_opencrq_control_capability_assessment": Write(
         "update_opencrq_control_capability_assessment",
         {
-            "capability_id": CAPABILITY, "strength": "l3", "coverage": "L1",
+            "capability_id": CAPABILITY,
+            "strength": "l3",
+            "coverage": "L1",
             "comment": " Reviewed with the SOC ",
         },
         opencrq_frameworks,
         # controls/capability/control-capabilities-router.ts: upsertAssessment (null leaves an axis as it is)
         "controlCapabilities.upsertAssessment",
         {
-            "capabilityId": CAPABILITY, "strengthRung": "L3", "coverageBucket": "L1",
-            "reattach": [], "comment": "Reviewed with the SOC",
+            "capabilityId": CAPABILITY,
+            "strengthRung": "L3",
+            "coverageBucket": "L1",
+            "reattach": [],
+            "comment": "Reviewed with the SOC",
         },
-        (
-            "Control capability " + CAPABILITY
-            + ": declared strength L3, coverage L1, now manual.",
-        ),
+        ("Control capability " + CAPABILITY + ": declared strength L3, coverage L1, now manual.",),
     ),
     "update_opencrq_control_capability_assessment_one_axis": Write(
         "update_opencrq_control_capability_assessment",
-        {"capability_id": CAPABILITY, "coverage": "L3"}, opencrq_frameworks,
+        {"capability_id": CAPABILITY, "coverage": "L3"},
+        opencrq_frameworks,
         "controlCapabilities.upsertAssessment",
         {
-            "capabilityId": CAPABILITY, "strengthRung": None, "coverageBucket": "L3",
-            "reattach": [], "comment": None,
+            "capabilityId": CAPABILITY,
+            "strengthRung": None,
+            "coverageBucket": "L3",
+            "reattach": [],
+            "comment": None,
         },
         ("Control capability " + CAPABILITY + ": declared coverage L3, now manual.",),
     ),
@@ -1297,19 +1463,27 @@ WRITES = {
         # same file: reattach names the axes given back to their sources, never one declared
         "controlCapabilities.upsertAssessment",
         {
-            "capabilityId": CAPABILITY, "strengthRung": None, "coverageBucket": "L2",
-            "reattach": ["strength"], "comment": None,
+            "capabilityId": CAPABILITY,
+            "strengthRung": None,
+            "coverageBucket": "L2",
+            "reattach": ["strength"],
+            "comment": None,
         },
         (
-            "Control capability " + CAPABILITY
+            "Control capability "
+            + CAPABILITY
             + ": declared coverage L2, now manual; re-attached strength to its sources.",
         ),
     ),
     "manage_opencrq_scope_control_posture_declare": Write(
         "manage_opencrq_scope_control_posture",
         {
-            "action": "declare", "organization_id": ORGANIZATION, "capability_id": CAPABILITY,
-            "strength": "l2", "coverage": " L1 ", "comment": " Hardened on this scope only ",
+            "action": "declare",
+            "organization_id": ORGANIZATION,
+            "capability_id": CAPABILITY,
+            "strength": "l2",
+            "coverage": " L1 ",
+            "comment": " Hardened on this scope only ",
             "replace_overlay": True,
         },
         opencrq_frameworks,
@@ -1317,8 +1491,11 @@ WRITES = {
         # scope overlay, a null level follows the tenant
         "controlCapabilities.declareScopeControlPosture",
         {
-            "organizationId": ORGANIZATION, "capabilityId": CAPABILITY, "strengthRung": "L2",
-            "coverageBucket": "L1", "comment": "Hardened on this scope only",
+            "organizationId": ORGANIZATION,
+            "capabilityId": CAPABILITY,
+            "strengthRung": "L2",
+            "coverageBucket": "L1",
+            "comment": "Hardened on this scope only",
         },
         (
             f"Organization {ORGANIZATION}, control capability {CAPABILITY}: "
@@ -1328,14 +1505,20 @@ WRITES = {
     "manage_opencrq_scope_control_posture_declare_one_level": Write(
         "manage_opencrq_scope_control_posture",
         {
-            "action": "declare", "organization_id": ORGANIZATION, "capability_id": CAPABILITY,
-            "strength": "L3", "replace_overlay": True,
+            "action": "declare",
+            "organization_id": ORGANIZATION,
+            "capability_id": CAPABILITY,
+            "strength": "L3",
+            "replace_overlay": True,
         },
         opencrq_frameworks,
         "controlCapabilities.declareScopeControlPosture",
         {
-            "organizationId": ORGANIZATION, "capabilityId": CAPABILITY, "strengthRung": "L3",
-            "coverageBucket": None, "comment": None,
+            "organizationId": ORGANIZATION,
+            "capabilityId": CAPABILITY,
+            "strengthRung": "L3",
+            "coverageBucket": None,
+            "comment": None,
         },
         ("the scope now overrides strength L3; coverage follows the tenant.",),
     ),
@@ -1366,14 +1549,16 @@ WRITES = {
     "update_opencrq_primary_asset": Write(
         "update_opencrq_primary_asset",
         {
-            "primary_asset_id": PRIMARY_ASSET, "description": "Card payments",
+            "primary_asset_id": PRIMARY_ASSET,
+            "description": "Card payments",
             "business_value_category_ids": [BUSINESS_VALUE_CATEGORIES[0], None, f" {BUSINESS_VALUE_CATEGORIES[1]} "],
         },
         opencrq_assets,
         # primary-assets/primary-assets-router.ts: updatePrimaryAsset, businessValueCategoryIds (min 1)
         "primaryAssets.updatePrimaryAsset",
         {
-            "id": PRIMARY_ASSET, "description": "Card payments",
+            "id": PRIMARY_ASSET,
+            "description": "Card payments",
             "businessValueCategoryIds": BUSINESS_VALUE_CATEGORIES,
         },
         ("Updated primary asset " + PRIMARY_ASSET,),
@@ -1417,7 +1602,9 @@ WRITES = {
     "update_opencrq_supporting_asset_sets_a_classification_tags_and_a_block": Write(
         "update_opencrq_supporting_asset",
         {
-            "supporting_asset_id": SUPPORTING_ASSET, "category": "identity", "subcategory": " Service_Account ",
+            "supporting_asset_id": SUPPORTING_ASSET,
+            "category": "identity",
+            "subcategory": " Service_Account ",
             "tag_names": [" primary-asset ", "", "edr"],
             "properties": {"user_principal_name": "svc@acme.io", "is_enabled": True, "privileged_pim_roles": []},
         },
@@ -1425,10 +1612,14 @@ WRITES = {
         # same file: tagNames replaces the hand-set tags, properties is a family block in camelCase
         "supportingAssets.updateSupportingAsset",
         {
-            "id": SUPPORTING_ASSET, "categoryId": "identity", "subcategoryId": "service_account",
+            "id": SUPPORTING_ASSET,
+            "categoryId": "identity",
+            "subcategoryId": "service_account",
             "tagNames": ["primary-asset", "edr"],
             "properties": {
-                "family": "identity", "userPrincipalName": "svc@acme.io", "isEnabled": True,
+                "family": "identity",
+                "userPrincipalName": "svc@acme.io",
+                "isEnabled": True,
                 "privilegedPimRoles": [],
             },
         },
@@ -1507,16 +1698,28 @@ WRITES = {
     "update_opencrq_organization_sets_and_clears": Write(
         "update_opencrq_organization",
         {
-            "organization_id": ORGANIZATION, "description": "Retail bank", "legal_entity_name": "",
-            "domain": "", "sector_id": "", "country_ids": [], "revenue_band": "", "employee_count": "",
+            "organization_id": ORGANIZATION,
+            "description": "Retail bank",
+            "legal_entity_name": "",
+            "domain": "",
+            "sector_id": "",
+            "country_ids": [],
+            "revenue_band": "",
+            "employee_count": "",
         },
         opencrq_admin,
         # organizations/organizations-router.ts: OrganizationValuesSchema, each of these is nullable,
         # and countryIds is the scope's whole set, emptied by an empty list
         "organizations.updateOrganization",
         {
-            "id": ORGANIZATION, "description": "Retail bank", "legalEntityName": None, "domain": None,
-            "sectorId": None, "countryIds": [], "revenueBand": None, "employeeCount": None,
+            "id": ORGANIZATION,
+            "description": "Retail bank",
+            "legalEntityName": None,
+            "domain": None,
+            "sectorId": None,
+            "countryIds": [],
+            "revenueBand": None,
+            "employeeCount": None,
         },
         ("Updated organization " + ORGANIZATION,),
     ),
@@ -1541,8 +1744,11 @@ WRITES = {
     "update_opencrq_organization_sets_the_reaction_time_the_estate_and_the_mapping": Write(
         "update_opencrq_organization",
         {
-            "organization_id": ORGANIZATION, "reaction_time_min_hours": 0, "reaction_time_likely_hours": 4,
-            "reaction_time_max_hours": 24.5, "estate_mode": " Closed ",
+            "organization_id": ORGANIZATION,
+            "reaction_time_min_hours": 0,
+            "reaction_time_likely_hours": 4,
+            "reaction_time_max_hours": 24.5,
+            "estate_mode": " Closed ",
             "mapped_asset_ids_added": [SUPPORTING_ASSET, f" {SUPPORTING_ASSET} "],
             "mapped_asset_ids_removed": [CORE_BANKING],
         },
@@ -1551,8 +1757,12 @@ WRITES = {
         # and mapping {added, removed} deduplicated by mappingIds
         "organizations.updateOrganization",
         {
-            "id": ORGANIZATION, "reactionTimeMin": 0, "reactionTimeLikely": 4, "reactionTimeMax": 24.5,
-            "estateMode": "closed", "mapping": {"added": [SUPPORTING_ASSET], "removed": [CORE_BANKING]},
+            "id": ORGANIZATION,
+            "reactionTimeMin": 0,
+            "reactionTimeLikely": 4,
+            "reactionTimeMax": 24.5,
+            "estateMode": "closed",
+            "mapping": {"added": [SUPPORTING_ASSET], "removed": [CORE_BANKING]},
         },
         ("Updated organization " + ORGANIZATION,),
     ),
@@ -1575,7 +1785,9 @@ WRITES = {
         ("Updated organization " + ORGANIZATION,),
     ),
     "delete_opencrq_asset_evidence": Write(
-        "delete_opencrq_asset_evidence", {"evidence_id": EVIDENCE}, opencrq_assets,
+        "delete_opencrq_asset_evidence",
+        {"evidence_id": EVIDENCE},
+        opencrq_assets,
         # supporting-assets/supporting-assets-router.ts: deleteAssetEvidence input is {evidenceId}
         "supportingAssets.deleteAssetEvidence",
         {"evidenceId": EVIDENCE},
@@ -1902,25 +2114,36 @@ async def test_write_tool_sends_the_current_input(case: Write):
     [
         pytest.param({}, "exactly one of risk_scenario_id or organization_id", id="no target"),
         pytest.param(
-            {"risk_scenario_id": SCENARIO, "organization_id": ORGANIZATION, "annual_loss": 1, "max_exceedance_probability": 0.1},
-            "exactly one of risk_scenario_id or organization_id", id="two targets",
+            {
+                "risk_scenario_id": SCENARIO,
+                "organization_id": ORGANIZATION,
+                "annual_loss": 1,
+                "max_exceedance_probability": 0.1,
+            },
+            "exactly one of risk_scenario_id or organization_id",
+            id="two targets",
         ),
         pytest.param({"organization_id": ORGANIZATION, "clear": True}, "cannot be cleared", id="clearing a scope"),
         pytest.param(
-            {"risk_scenario_id": SCENARIO, "clear": True, "annual_loss": 1}, "do not pass annual_loss", id="clear with a value",
+            {"risk_scenario_id": SCENARIO, "clear": True, "annual_loss": 1},
+            "do not pass annual_loss",
+            id="clear with a value",
         ),
         pytest.param({"risk_scenario_id": SCENARIO, "annual_loss": 1}, "both annual_loss", id="half a tolerance"),
         pytest.param(
             {"risk_scenario_id": SCENARIO, "annual_loss": 0, "max_exceedance_probability": 0.05},
-            "annual_loss must be above zero", id="no loss",
+            "annual_loss must be above zero",
+            id="no loss",
         ),
         pytest.param(
             {"risk_scenario_id": SCENARIO, "annual_loss": 1000, "max_exceedance_probability": 5},
-            "a fraction between 0.001 and 1 (5% is 0.05)", id="a percentage",
+            "a fraction between 0.001 and 1 (5% is 0.05)",
+            id="a percentage",
         ),
         pytest.param(
             {"risk_scenario_id": SCENARIO, "annual_loss": 1000, "max_exceedance_probability": 0.0005},
-            "a fraction between 0.001 and 1", id="below the smallest probability",
+            "a fraction between 0.001 and 1",
+            id="below the smallest probability",
         ),
     ],
 )
@@ -1933,15 +2156,23 @@ async def test_a_risk_tolerance_that_cannot_be_sent_is_refused_before_any_call(a
 
 async def test_a_capability_read_on_a_scope_says_which_axis_comes_from_the_scope():
     posture = {
-        "capabilityId": CAPABILITY, "strengthRung": "L1", "coverageBucket": "L2",
-        "strengthSource": "tenant", "coverageSource": "scope",
-        "comment": "Pen-tested in Q3", "tenantStrengthRung": "L1", "tenantCoverageBucket": None,
+        "capabilityId": CAPABILITY,
+        "strengthRung": "L1",
+        "coverageBucket": "L2",
+        "strengthSource": "tenant",
+        "coverageSource": "scope",
+        "comment": "Pen-tested in Q3",
+        "tenantStrengthRung": "L1",
+        "tenantCoverageBucket": None,
         "scopeDeclaredAt": "2026-10-14T09:00:00.000Z",
     }
-    answers = _answers(("controlCapabilities.getControlCapability",), {
-        "controlCapabilities.getControlCapabilityRiskScenarios": [],
-        "controlCapabilities.getResolvedControlPosture": [{**posture, "capabilityId": "other"}, posture],
-    })
+    answers = _answers(
+        ("controlCapabilities.getControlCapability",),
+        {
+            "controlCapabilities.getControlCapabilityRiskScenarios": [],
+            "controlCapabilities.getResolvedControlPosture": [{**posture, "capabilityId": "other"}, posture],
+        },
+    )
     with _recorded_trpc(opencrq_frameworks, answers) as calls:
         out = await _run("get_opencrq_control_capability", capability_id=CAPABILITY, organization_id=ORGANIZATION)
     # controls/capability/control-capabilities-router.ts: getResolvedControlPosture input is {organizationId}
@@ -1973,7 +2204,10 @@ async def _declare_posture(postures: Any, **args: Any) -> tuple[str, list[dict]]
     with _recorded_trpc(opencrq_frameworks, {_READ_POSTURE: postures}) as calls:
         out = await _run(
             "manage_opencrq_scope_control_posture",
-            action="declare", organization_id=ORGANIZATION, capability_id=CAPABILITY, **args,
+            action="declare",
+            organization_id=ORGANIZATION,
+            capability_id=CAPABILITY,
+            **args,
         )
     return out, calls
 
@@ -1986,8 +2220,11 @@ async def test_declaring_a_posture_carries_over_the_axes_the_scope_already_sets(
         _sent(
             _DECLARE_POSTURE,
             {
-                "organizationId": ORGANIZATION, "capabilityId": CAPABILITY, "strengthRung": "L3",
-                "coverageBucket": "L0", "comment": None,
+                "organizationId": ORGANIZATION,
+                "capabilityId": CAPABILITY,
+                "strengthRung": "L3",
+                "coverageBucket": "L0",
+                "comment": None,
             },
             mutation=True,
         ),
@@ -2002,8 +2239,11 @@ async def test_declaring_a_posture_does_not_send_an_axis_the_tenant_provides():
     row = _scope_posture(strength=("L2", "tenant"), coverage=("L2", "tenant"))
     out, calls = await _declare_posture([row], strength="L3")
     assert calls[1]["input"] == {
-        "organizationId": ORGANIZATION, "capabilityId": CAPABILITY, "strengthRung": "L3",
-        "coverageBucket": None, "comment": None,
+        "organizationId": ORGANIZATION,
+        "capabilityId": CAPABILITY,
+        "strengthRung": "L3",
+        "coverageBucket": None,
+        "comment": None,
     }
     assert "kept from the scope" not in out
     assert "the scope now overrides strength L3; coverage follows the tenant." in out
@@ -2023,8 +2263,11 @@ async def test_declaring_a_posture_with_replace_overlay_reads_nothing_and_sends_
         _sent(
             _DECLARE_POSTURE,
             {
-                "organizationId": ORGANIZATION, "capabilityId": CAPABILITY, "strengthRung": None,
-                "coverageBucket": "L2", "comment": None,
+                "organizationId": ORGANIZATION,
+                "capabilityId": CAPABILITY,
+                "strengthRung": None,
+                "coverageBucket": "L2",
+                "comment": None,
             },
             mutation=True,
         )
@@ -2041,7 +2284,10 @@ async def test_a_failed_posture_read_is_returned_and_nothing_is_written():
     with patch.object(opencrq_frameworks, "_trpc", fake), patch.object(opencrq_common, "_trpc", fake):
         result = await _execute(
             "manage_opencrq_scope_control_posture",
-            action="declare", organization_id=ORGANIZATION, capability_id=CAPABILITY, strength="L1",
+            action="declare",
+            organization_id=ORGANIZATION,
+            capability_id=CAPABILITY,
+            strength="L1",
         )
     assert result.is_error
     assert "503" in result.content
@@ -2055,16 +2301,22 @@ def test_replace_overlay_is_a_boolean_argument_the_arguments_layer_coerces():
 async def test_clearing_a_posture_refuses_replace_overlay():
     out = await _run(
         "manage_opencrq_scope_control_posture",
-        action="clear", organization_id=ORGANIZATION, capability_id=CAPABILITY,
-        dimension="strength", replace_overlay=True,
+        action="clear",
+        organization_id=ORGANIZATION,
+        capability_id=CAPABILITY,
+        dimension="strength",
+        replace_overlay=True,
     )
     assert "do not pass replace_overlay" in out
 
 
 async def test_a_capability_read_without_a_scope_does_not_ask_for_its_posture():
-    answers = _answers(("controlCapabilities.getControlCapability",), {
-        "controlCapabilities.getControlCapabilityRiskScenarios": [],
-    })
+    answers = _answers(
+        ("controlCapabilities.getControlCapability",),
+        {
+            "controlCapabilities.getControlCapabilityRiskScenarios": [],
+        },
+    )
     with _recorded_trpc(opencrq_frameworks, answers) as calls:
         out = await _run("get_opencrq_control_capability", capability_id=CAPABILITY)
     assert [c["procedure"] for c in calls] == [
@@ -2087,10 +2339,22 @@ def _capability_with_overrides() -> dict:
         **capability,
         "edges": [
             *capability["edges"],
-            {**edge, "techniqueId": REMOVED_TECHNIQUE, "techniqueExternalId": "T1566", "techniqueName": "Phishing",
-             "source": "tenant", "state": "removed"},
-            {**edge, "techniqueId": ADDED_TECHNIQUE, "techniqueExternalId": "T1059", "techniqueName": "Command Interpreter",
-             "source": "tenant", "state": "added"},
+            {
+                **edge,
+                "techniqueId": REMOVED_TECHNIQUE,
+                "techniqueExternalId": "T1566",
+                "techniqueName": "Phishing",
+                "source": "tenant",
+                "state": "removed",
+            },
+            {
+                **edge,
+                "techniqueId": ADDED_TECHNIQUE,
+                "techniqueExternalId": "T1059",
+                "techniqueName": "Command Interpreter",
+                "source": "tenant",
+                "state": "added",
+            },
         ],
     }
 
@@ -2124,10 +2388,14 @@ def _capability_with_overrides() -> dict:
         ),
     ],
 )
-async def test_a_capability_technique_is_changed_after_one_read_of_its_coverage(args: dict, procedure: str, summary: str):
+async def test_a_capability_technique_is_changed_after_one_read_of_its_coverage(
+    args: dict, procedure: str, summary: str
+):
     answers = {
         "controlCapabilities.getControlCapability": _capability_with_overrides(),
-        "mitreAttack.getTechniques": [{"id": UNCOVERED_TECHNIQUE, "externalId": "T1190", "name": "Exploit Public-Facing Application"}],
+        "mitreAttack.getTechniques": [
+            {"id": UNCOVERED_TECHNIQUE, "externalId": "T1190", "name": "Exploit Public-Facing Application"}
+        ],
     }
     with _recorded_trpc(opencrq_frameworks, answers) as calls:
         out = await _run("manage_opencrq_capability_techniques", capability_id=CAPABILITY, function="prevent", **args)
@@ -2149,18 +2417,46 @@ async def test_a_capability_technique_is_changed_after_one_read_of_its_coverage(
 @pytest.mark.parametrize(
     ("action", "function", "technique", "refusal"),
     [
-        pytest.param("add", "prevent", CATALOGUE_TECHNIQUE, "already covered for prevent (recommended by the catalogue)",
-                     id="the catalogue covers it"),
-        pytest.param("add", "prevent", ADDED_TECHNIQUE, "already covered for prevent (added by this tenant)",
-                     id="an override exists"),
+        pytest.param(
+            "add",
+            "prevent",
+            CATALOGUE_TECHNIQUE,
+            "already covered for prevent (recommended by the catalogue)",
+            id="the catalogue covers it",
+        ),
+        pytest.param(
+            "add",
+            "prevent",
+            ADDED_TECHNIQUE,
+            "already covered for prevent (added by this tenant)",
+            id="an override exists",
+        ),
         pytest.param("add", "prevent", REMOVED_TECHNIQUE, "use action=restore", id="it was removed"),
         pytest.param("add", "detect", CATALOGUE_TECHNIQUE, None, id="another function is free"),
-        pytest.param("remove", "prevent", UNCOVERED_TECHNIQUE, "not covered by this capability for prevent", id="not covered"),
-        pytest.param("remove", "detect", CATALOGUE_TECHNIQUE, "not covered by this capability for detect", id="not covered on that function"),
+        pytest.param(
+            "remove", "prevent", UNCOVERED_TECHNIQUE, "not covered by this capability for prevent", id="not covered"
+        ),
+        pytest.param(
+            "remove",
+            "detect",
+            CATALOGUE_TECHNIQUE,
+            "not covered by this capability for detect",
+            id="not covered on that function",
+        ),
         pytest.param("remove", "prevent", REMOVED_TECHNIQUE, "already removed from prevent", id="already removed"),
-        pytest.param("restore", "prevent", CATALOGUE_TECHNIQUE, "only a catalogue technique this tenant removed", id="not removed"),
-        pytest.param("restore", "prevent", ADDED_TECHNIQUE, "only a catalogue technique this tenant removed", id="an addition"),
-        pytest.param("restore", "prevent", UNCOVERED_TECHNIQUE, "is not removed from prevent", id="unknown to the capability"),
+        pytest.param(
+            "restore",
+            "prevent",
+            CATALOGUE_TECHNIQUE,
+            "only a catalogue technique this tenant removed",
+            id="not removed",
+        ),
+        pytest.param(
+            "restore", "prevent", ADDED_TECHNIQUE, "only a catalogue technique this tenant removed", id="an addition"
+        ),
+        pytest.param(
+            "restore", "prevent", UNCOVERED_TECHNIQUE, "is not removed from prevent", id="unknown to the capability"
+        ),
     ],
 )
 async def test_a_technique_change_opencrq_would_refuse_is_refused_before_the_mutation(
@@ -2173,7 +2469,10 @@ async def test_a_technique_change_opencrq_would_refuse_is_refused_before_the_mut
     with _recorded_trpc(opencrq_frameworks, answers) as calls:
         out = await _run(
             "manage_opencrq_capability_techniques",
-            action=action, capability_id=CAPABILITY, function=function, technique_id=technique,
+            action=action,
+            capability_id=CAPABILITY,
+            function=function,
+            technique_id=technique,
         )
     if refusal is None:
         # the capability holds an edge for it on another function only: the catalogue is asked, then the add goes out
@@ -2191,7 +2490,10 @@ async def test_adding_a_technique_uuid_the_catalogue_does_not_hold_is_refused_be
     with _recorded_trpc(opencrq_frameworks, answers) as calls:
         out = await _run(
             "manage_opencrq_capability_techniques",
-            action="add", capability_id=CAPABILITY, function="detect", technique_id=UNCOVERED_TECHNIQUE,
+            action="add",
+            capability_id=CAPABILITY,
+            function="detect",
+            technique_id=UNCOVERED_TECHNIQUE,
         )
     assert out == f"MITRE technique {UNCOVERED_TECHNIQUE} not found."
     assert [c["mutation"] for c in calls] == [False, False]
@@ -2223,52 +2525,78 @@ ANSWER_UPDATED_AT = "2026-07-16T09:00:00.459Z"
     ("args", "requirement", "answer", "summary"),
     [
         pytest.param(
-            {"level": 4}, ANSWERED_REQUIREMENT,
+            {"level": 4},
+            ANSWERED_REQUIREMENT,
             {
-                "ownerId": ANSWER_OWNER, "dueDate": ANSWER_OWNER_DUE_DATE, "level": 4,
-                "notApplicable": False, "comment": None, "updatedAt": ANSWER_UPDATED_AT,
+                "ownerId": ANSWER_OWNER,
+                "dueDate": ANSWER_OWNER_DUE_DATE,
+                "level": 4,
+                "notApplicable": False,
+                "comment": None,
+                "updatedAt": ANSWER_UPDATED_AT,
             },
             "as level 4.",
             id="a level keeps the owner and the due date",
         ),
         pytest.param(
-            {"not_applicable": True}, ANSWERED_REQUIREMENT,
+            {"not_applicable": True},
+            ANSWERED_REQUIREMENT,
             {
-                "ownerId": ANSWER_OWNER, "dueDate": ANSWER_OWNER_DUE_DATE, "level": None,
-                "notApplicable": True, "comment": None, "updatedAt": ANSWER_UPDATED_AT,
+                "ownerId": ANSWER_OWNER,
+                "dueDate": ANSWER_OWNER_DUE_DATE,
+                "level": None,
+                "notApplicable": True,
+                "comment": None,
+                "updatedAt": ANSWER_UPDATED_AT,
             },
             "as not applicable.",
             id="not applicable clears the level",
         ),
         pytest.param(
-            {"comment": "Evidence on the wiki"}, ANSWERED_REQUIREMENT,
+            {"comment": "Evidence on the wiki"},
+            ANSWERED_REQUIREMENT,
             {
-                "ownerId": ANSWER_OWNER, "dueDate": ANSWER_OWNER_DUE_DATE, "level": 3,
-                "notApplicable": False, "comment": "Evidence on the wiki", "updatedAt": ANSWER_UPDATED_AT,
+                "ownerId": ANSWER_OWNER,
+                "dueDate": ANSWER_OWNER_DUE_DATE,
+                "level": 3,
+                "notApplicable": False,
+                "comment": "Evidence on the wiki",
+                "updatedAt": ANSWER_UPDATED_AT,
             },
             "as level 3, with a comment.",
             id="a comment alone keeps the level",
         ),
         pytest.param(
-            {"clear": True}, ANSWERED_REQUIREMENT,
+            {"clear": True},
+            ANSWERED_REQUIREMENT,
             {
-                "ownerId": ANSWER_OWNER, "dueDate": ANSWER_OWNER_DUE_DATE, "level": None,
-                "notApplicable": False, "comment": None, "updatedAt": ANSWER_UPDATED_AT,
+                "ownerId": ANSWER_OWNER,
+                "dueDate": ANSWER_OWNER_DUE_DATE,
+                "level": None,
+                "notApplicable": False,
+                "comment": None,
+                "updatedAt": ANSWER_UPDATED_AT,
             },
             "as not answered.",
             id="clear makes it unanswered and keeps the owner",
         ),
         pytest.param(
-            {"owner_id": NEW_ANSWER_OWNER, "due_date": ""}, ANSWERED_REQUIREMENT,
+            {"owner_id": NEW_ANSWER_OWNER, "due_date": ""},
+            ANSWERED_REQUIREMENT,
             {
-                "ownerId": NEW_ANSWER_OWNER, "dueDate": None, "level": 3,
-                "notApplicable": False, "comment": None, "updatedAt": ANSWER_UPDATED_AT,
+                "ownerId": NEW_ANSWER_OWNER,
+                "dueDate": None,
+                "level": 3,
+                "notApplicable": False,
+                "comment": None,
+                "updatedAt": ANSWER_UPDATED_AT,
             },
             f"as level 3, owner {NEW_ANSWER_OWNER}, due date removed.",
             id="an owner and a due date are set or removed on their own",
         ),
         pytest.param(
-            {"level": 0}, UNANSWERED_REQUIREMENT,
+            {"level": 0},
+            UNANSWERED_REQUIREMENT,
             {"ownerId": None, "dueDate": None, "level": 0, "notApplicable": False, "comment": None, "updatedAt": None},
             "as level 0.",
             id="a requirement without an answer has no owner to keep",
@@ -2282,7 +2610,9 @@ async def test_requirement_answer_is_the_full_upsert_with_what_was_read_back(
     with _recorded_trpc(opencrq_assessments, answers) as calls:
         out = await _run(
             "update_opencrq_requirement_answer",
-            assessment_id=ASSESSMENT, requirement_id=requirement, **args,
+            assessment_id=ASSESSMENT,
+            requirement_id=requirement,
+            **args,
         )
     assert calls == [
         # compliance-assessments/compliance-assessments-router.ts: getAssessment input is {id}
@@ -2303,9 +2633,7 @@ def _answer_requirement_error(status: int, error: dict):
 
     async def answer(self: httpx.AsyncClient, method: str, url: str, **kwargs: Any) -> httpx.Response:
         if url.endswith("/complianceAssessments.getAssessment"):
-            return httpx.Response(
-                200, json={"result": {"data": assessment}}, request=httpx.Request("GET", url)
-            )
+            return httpx.Response(200, json={"result": {"data": assessment}}, request=httpx.Request("GET", url))
         return httpx.Response(status, json={"error": error}, request=httpx.Request("POST", url))
 
     return patch.object(httpx.AsyncClient, "request", answer)
@@ -2324,7 +2652,9 @@ async def test_a_requirement_answer_changed_since_it_was_read_is_not_saved_and_s
     with _answer_requirement_error(409, _conflict("STALE_WRITE", "Any wording at all")):
         result = await _execute(
             "update_opencrq_requirement_answer",
-            assessment_id=ASSESSMENT, requirement_id=ANSWERED_REQUIREMENT, level=4,
+            assessment_id=ASSESSMENT,
+            requirement_id=ANSWERED_REQUIREMENT,
+            level=4,
         )
     assert result.content.startswith("Error: someone changed requirement")
     assert "nothing was saved" in result.content
@@ -2336,7 +2666,9 @@ async def test_a_requirement_answer_on_a_published_assessment_says_to_reopen_it(
     with _answer_requirement_error(409, _conflict("ASSESSMENT_PUBLISHED", "Any wording at all")):
         result = await _execute(
             "update_opencrq_requirement_answer",
-            assessment_id=ASSESSMENT, requirement_id=ANSWERED_REQUIREMENT, level=4,
+            assessment_id=ASSESSMENT,
+            requirement_id=ANSWERED_REQUIREMENT,
+            level=4,
         )
     assert result.content.startswith(f"Error: compliance assessment {ASSESSMENT} is published")
     assert "nothing was saved" in result.content
@@ -2363,7 +2695,9 @@ async def test_another_requirement_answer_error_is_passed_through_unchanged(stat
     with _answer_requirement_error(status, error):
         result = await _execute(
             "update_opencrq_requirement_answer",
-            assessment_id=ASSESSMENT, requirement_id=ANSWERED_REQUIREMENT, level=4,
+            assessment_id=ASSESSMENT,
+            requirement_id=ANSWERED_REQUIREMENT,
+            level=4,
         )
     assert result.content.startswith("Error: OpenCRQ ")
     assert error["message"] in result.content
@@ -2434,17 +2768,20 @@ def _envelope_client(status: int, body: Any = None, *, content: bytes | None = N
 async def _call_trpc(client: httpx.AsyncClient):
     async with client:
         return await opencrq_common._trpc(
-            "https://demo.opencrq.io", {"Authorization": "Bearer t"},
-            "complianceAssessments.answerRequirement", "answer a requirement",
-            input={"assessmentId": ASSESSMENT}, mutation=True, tenant_id=TENANT, client=client,
+            "https://demo.opencrq.io",
+            {"Authorization": "Bearer t"},
+            "complianceAssessments.answerRequirement",
+            "answer a requirement",
+            input={"assessmentId": ASSESSMENT},
+            mutation=True,
+            tenant_id=TENANT,
+            client=client,
         )
 
 
 def _http_error_text(status: int, **response: Any) -> str:
     request = httpx.Request("POST", "https://demo.opencrq.io/trpc/complianceAssessments.answerRequirement")
-    return format_http_error(
-        httpx.Response(status, request=request, **response), "OpenCRQ", "answer a requirement"
-    )
+    return format_http_error(httpx.Response(status, request=request, **response), "OpenCRQ", "answer a requirement")
 
 
 def _warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
@@ -2473,7 +2810,9 @@ async def test_a_trpc_409_stale_write_carries_its_reason_and_status_and_is_still
     [
         pytest.param(409, {"error": _conflict(None)}, None, id="a null code"),
         pytest.param(
-            400, {"error": {"message": "Invalid input", "data": {"code": "BAD_REQUEST"}}}, None,
+            400,
+            {"error": {"message": "Invalid input", "data": {"code": "BAD_REQUEST"}}},
+            None,
             id="no reason key",
         ),
         pytest.param(409, {"error": {"message": "Refused", "data": {"reason": 5}}}, None, id="a non-string code"),
@@ -2496,9 +2835,7 @@ async def test_a_trpc_4xx_without_a_reason_keeps_its_error_text_and_logs(
 
 
 async def test_a_trpc_5xx_envelope_keeps_its_reason_and_status(caplog: pytest.LogCaptureFixture):
-    client, _ = _envelope_client(
-        500, {"error": {"message": "Internal error", "data": {"reason": "SOME_CODE"}}}
-    )
+    client, _ = _envelope_client(500, {"error": {"message": "Internal error", "data": {"reason": "SOME_CODE"}}})
     with caplog.at_level("WARNING"):
         _, err = await _call_trpc(client)
     assert err.status == 500
@@ -2543,8 +2880,11 @@ async def test_risk_scenario_creation_sends_exactly_the_keys_opencrq_accepts():
     with _recorded_trpc(opencrq_risk, {}) as calls:
         out = await _run(
             "create_opencrq_risk_scenario",
-            organization_id=ORGANIZATION, name="Ransomware", description="Encrypts the estate",
-            attack_outcome_id=ATTACK_OUTCOME, primary_asset_ids=[PRIMARY_ASSET],
+            organization_id=ORGANIZATION,
+            name="Ransomware",
+            description="Encrypts the estate",
+            attack_outcome_id=ATTACK_OUTCOME,
+            primary_asset_ids=[PRIMARY_ASSET],
         )
     (call,) = calls
     scenario_id = call["input"]["id"]
@@ -2553,8 +2893,11 @@ async def test_risk_scenario_creation_sends_exactly_the_keys_opencrq_accepts():
         "riskScenarios.createRiskScenario",
         # risk-scenarios/risk-scenarios-router.ts: createRiskScenario, with no confidence
         {
-            "id": scenario_id, "organizationId": ORGANIZATION, "name": "Ransomware",
-            "description": "Encrypts the estate", "attackOutcomeId": ATTACK_OUTCOME,
+            "id": scenario_id,
+            "organizationId": ORGANIZATION,
+            "name": "Ransomware",
+            "description": "Encrypts the estate",
+            "attackOutcomeId": ATTACK_OUTCOME,
             "primaryAssetIds": [PRIMARY_ASSET],
         },
         mutation=True,
@@ -2566,8 +2909,12 @@ async def test_organization_creation_sends_an_array_of_one_scope_with_its_mappin
     with _recorded_trpc(opencrq_admin, {}) as calls:
         out = await _run(
             "create_opencrq_organization",
-            name="Retail", reaction_time_min_hours=1, reaction_time_likely_hours=4, reaction_time_max_hours=12,
-            estate_mode="closed", mapped_asset_ids=[SUPPORTING_ASSET, SUPPORTING_ASSET, CORE_BANKING],
+            name="Retail",
+            reaction_time_min_hours=1,
+            reaction_time_likely_hours=4,
+            reaction_time_max_hours=12,
+            estate_mode="closed",
+            mapped_asset_ids=[SUPPORTING_ASSET, SUPPORTING_ASSET, CORE_BANKING],
         )
     (call,) = calls
     (scope,) = call["input"]
@@ -2575,10 +2922,17 @@ async def test_organization_creation_sends_an_array_of_one_scope_with_its_mappin
     assert call == _sent(
         "organizations.createOrganizationsTransaction",
         # organizations/organizations-router.ts: CreateOrganizationInputSchema, an array whose items carry mappedAssetIds
-        [{
-            "id": scope["id"], "name": "Retail", "reactionTimeMin": 1, "reactionTimeLikely": 4,
-            "reactionTimeMax": 12, "estateMode": "closed", "mappedAssetIds": [SUPPORTING_ASSET, CORE_BANKING],
-        }],
+        [
+            {
+                "id": scope["id"],
+                "name": "Retail",
+                "reactionTimeMin": 1,
+                "reactionTimeLikely": 4,
+                "reactionTimeMax": 12,
+                "estateMode": "closed",
+                "mappedAssetIds": [SUPPORTING_ASSET, CORE_BANKING],
+            }
+        ],
         mutation=True,
     )
     assert f"(id: {scope['id']})" in out
@@ -2604,9 +2958,17 @@ def test_deleting_an_evidence_says_a_connector_s_evidence_is_refused():
 async def test_creating_an_evidence_answers_with_the_id_of_the_evidence_not_the_cve():
     created = {"id": EVIDENCE, "supportingAssetId": SUPPORTING_ASSET, "cveId": CVE_RECORD}
     with _recorded_trpc(opencrq_assets, {"supportingAssets.createAssetEvidence": created}) as calls:
-        out = await _run("create_opencrq_asset_evidence", supporting_asset_id=SUPPORTING_ASSET, cve_record_id=CVE_RECORD)
+        out = await _run(
+            "create_opencrq_asset_evidence", supporting_asset_id=SUPPORTING_ASSET, cve_record_id=CVE_RECORD
+        )
     # supporting-assets/supporting-assets-router.ts: createAssetEvidence input is {supportingAssetId, cveId}
-    assert calls == [_sent("supportingAssets.createAssetEvidence", {"supportingAssetId": SUPPORTING_ASSET, "cveId": CVE_RECORD}, mutation=True)]
+    assert calls == [
+        _sent(
+            "supportingAssets.createAssetEvidence",
+            {"supportingAssetId": SUPPORTING_ASSET, "cveId": CVE_RECORD},
+            mutation=True,
+        )
+    ]
     assert f"evidence id: {EVIDENCE}" in out
     assert CVE_RECORD in out
 
@@ -2627,12 +2989,18 @@ _REPORTED, _SET_BY_A_PERSON = _SET_ASIDE["history"]
 _AFTERWARDS = "2026-10-14T15:30:00.000Z"
 _REPORTED_AFTERWARDS = {**_REPORTED, "id": "01a13a5b-7e10-7c44-8f0b-2d6a9e4c1f35", "stateChangedAt": _AFTERWARDS}
 _HANDED_BACK = {
-    **_SET_BY_A_PERSON, "id": "01a13a5b-7e10-7c44-8f0b-2d6a9e4c1f36", "stateChangedAt": _AFTERWARDS,
-    "reason": None, "origin": "reset",
+    **_SET_BY_A_PERSON,
+    "id": "01a13a5b-7e10-7c44-8f0b-2d6a9e4c1f36",
+    "stateChangedAt": _AFTERWARDS,
+    "reason": None,
+    "origin": "reset",
 }
 # Same instant as the person's row: only the id tells which one OpenCRQ reads as the latest.
-_HANDED_BACK_IN_THE_SAME_MS_BEFORE = {**_HANDED_BACK, "id": "01a13a52-0c4e-7b31-9d2a-5e8f1c3b7a8f",
-                                      "stateChangedAt": _SET_BY_A_PERSON["stateChangedAt"]}
+_HANDED_BACK_IN_THE_SAME_MS_BEFORE = {
+    **_HANDED_BACK,
+    "id": "01a13a52-0c4e-7b31-9d2a-5e8f1c3b7a8f",
+    "stateChangedAt": _SET_BY_A_PERSON["stateChangedAt"],
+}
 _HANDED_BACK_IN_THE_SAME_MS_AFTER = {**_HANDED_BACK_IN_THE_SAME_MS_BEFORE, "id": "01a13a52-0c4e-7b31-9d2a-5e8f1c3b7a91"}
 
 
@@ -2672,11 +3040,15 @@ async def test_an_evidence_set_by_a_person_on_a_live_connector_is_handed_back(hi
         *_in_both_orders([*_SET_ASIDE["history"], _REPORTED_AFTERWARDS], "reported again afterwards", "exposed"),
         *_in_both_orders([*_SET_ASIDE["history"], _HANDED_BACK], "already handed back", "reset"),
         *_in_both_orders(
-            [_SET_BY_A_PERSON, _HANDED_BACK_IN_THE_SAME_MS_AFTER], "same instant, reset's id larger", "reset",
+            [_SET_BY_A_PERSON, _HANDED_BACK_IN_THE_SAME_MS_AFTER],
+            "same instant, reset's id larger",
+            "reset",
         ),
     ],
 )
-async def test_an_evidence_whose_latest_state_no_person_set_is_refused_whatever_the_order(history: list[dict], origin: str):
+async def test_an_evidence_whose_latest_state_no_person_set_is_refused_whatever_the_order(
+    history: list[dict], origin: str
+):
     detail = {**_SET_ASIDE, "history": history}
     with _recorded_trpc(opencrq_assets, {"supportingAssets.getEvidenceDetail": detail}) as calls:
         out = await _run("reset_opencrq_evidence_state", evidence_id=EVIDENCE)
@@ -2692,14 +3064,18 @@ async def test_an_evidence_whose_latest_state_no_person_set_is_refused_whatever_
     [
         pytest.param(
             _evidence_detail(sources=[], history=[_SET_BY_A_PERSON]),
-            "has no live connector source (attached by hand, or its connector was deleted)", id="attached by hand",
+            "has no live connector source (attached by hand, or its connector was deleted)",
+            id="attached by hand",
         ),
         pytest.param(
             _evidence_detail(sources=[{"connectorId": None, "source": None}], history=[_SET_BY_A_PERSON]),
-            "has no live connector source", id="connector deleted",
+            "has no live connector source",
+            id="connector deleted",
         ),
         pytest.param(_evidence_detail(history=[]), "has no history", id="no history"),
-        pytest.param(_evidence_detail(), "was not set by a person (origin: connector)", id="recorded, set by the connector"),
+        pytest.param(
+            _evidence_detail(), "was not set by a person (origin: connector)", id="recorded, set by the connector"
+        ),
     ],
 )
 async def test_an_evidence_reset_that_opencrq_would_refuse_is_refused_before_the_mutation(detail: dict, refusal: str):
@@ -2731,9 +3107,18 @@ def test_changing_an_asset_s_category_is_said_to_drop_its_hand_typed_properties(
 
 
 async def test_an_evidence_attached_by_hand_is_shown_without_sources():
-    detail = {**_fixture("supportingAssets.getEvidenceDetail")[1], "sources": [], "history": [
-        {"state": "applicable", "stateChangedAt": "2026-10-14T10:47:58.622Z", "origin": "user", "changedByUserName": "Jane"},
-    ]}
+    detail = {
+        **_fixture("supportingAssets.getEvidenceDetail")[1],
+        "sources": [],
+        "history": [
+            {
+                "state": "applicable",
+                "stateChangedAt": "2026-10-14T10:47:58.622Z",
+                "origin": "user",
+                "changedByUserName": "Jane",
+            },
+        ],
+    }
     with _recorded_trpc(opencrq_assets, {"supportingAssets.getEvidenceDetail": detail}):
         out = await _run("get_opencrq_evidence", evidence_id=EVIDENCE)
     assert "Sources: none (attached by hand)" in out
@@ -2741,9 +3126,12 @@ async def test_an_evidence_attached_by_hand_is_shown_without_sources():
 
 
 async def test_a_source_whose_connector_was_deleted_is_shown_as_such():
-    detail = {**_fixture("supportingAssets.getEvidenceDetail")[1], "sources": [
-        {"connectorId": None, "source": None, "lastSeenAt": None},
-    ]}
+    detail = {
+        **_fixture("supportingAssets.getEvidenceDetail")[1],
+        "sources": [
+            {"connectorId": None, "source": None, "lastSeenAt": None},
+        ],
+    }
     with _recorded_trpc(opencrq_assets, {"supportingAssets.getEvidenceDetail": detail}):
         out = await _run("get_opencrq_evidence", evidence_id=EVIDENCE)
     assert "unknown source, connector deleted, last seen never" in out
@@ -2771,7 +3159,8 @@ async def test_resetting_an_asset_opencrq_lists_nothing_hand_set_on_says_what_it
     with _recorded_trpc(opencrq_assets, {"supportingAssets.getSupportingAsset": detail}) as calls:
         out = await _run("reset_opencrq_supporting_asset_to_connectors", supporting_asset_id=SUPPORTING_ASSET)
     assert [c["procedure"] for c in calls] == [
-        "supportingAssets.getSupportingAsset", "supportingAssets.resyncSupportingAssetWithConnectors",
+        "supportingAssets.getSupportingAsset",
+        "supportingAssets.resyncSupportingAssetWithConnectors",
     ]
     assert out == (
         f"Resynced supporting asset {SUPPORTING_ASSET} with microsoft_graph: OpenCRQ listed "
@@ -2784,7 +3173,8 @@ async def test_resetting_an_asset_opencrq_lists_nothing_hand_set_on_says_what_it
     [
         pytest.param(_fixture("supportingAssets.getSupportingAsset")[1], id="recorded, neither key"),
         pytest.param(
-            {k: v for k, v in _HAND_SET_ASSET.items() if k != "manualProperties"}, id="manual values only",
+            {k: v for k, v in _HAND_SET_ASSET.items() if k != "manualProperties"},
+            id="manual values only",
         ),
         pytest.param({k: v for k, v in _HAND_SET_ASSET.items() if k != "manualValues"}, id="manual properties only"),
     ],
@@ -2793,7 +3183,8 @@ async def test_resetting_an_asset_whose_read_does_not_list_its_hand_set_values_n
     with _recorded_trpc(opencrq_assets, {"supportingAssets.getSupportingAsset": detail}) as calls:
         out = await _run("reset_opencrq_supporting_asset_to_connectors", supporting_asset_id=SUPPORTING_ASSET)
     assert [c["procedure"] for c in calls] == [
-        "supportingAssets.getSupportingAsset", "supportingAssets.resyncSupportingAssetWithConnectors",
+        "supportingAssets.getSupportingAsset",
+        "supportingAssets.resyncSupportingAssetWithConnectors",
     ]
     assert out == (
         f"Reset supporting asset {SUPPORTING_ASSET} with microsoft_graph. OpenCRQ's read of the "
@@ -2806,7 +3197,9 @@ async def test_resetting_an_asset_whose_read_does_not_list_its_hand_set_values_n
     "sources",
     [
         pytest.param([], id="attached by hand"),
-        pytest.param([{"connectorId": None, "source": "microsoft_graph", "origin": "connector"}], id="connector deleted"),
+        pytest.param(
+            [{"connectorId": None, "source": "microsoft_graph", "origin": "connector"}], id="connector deleted"
+        ),
         pytest.param([{"connectorId": None, "source": None, "origin": "user"}], id="manual observation only"),
     ],
 )
@@ -2821,7 +3214,13 @@ async def test_resetting_an_asset_no_live_connector_observes_changes_nothing(sou
 
 def test_resetting_an_asset_states_what_is_lost_and_what_is_kept():
     description = _tool_description("reset_opencrq_supporting_asset_to_connectors")
-    for expected in ("set by hand", "cannot be undone", "Tags and the owner are kept", "live connector", "Confirm with the user"):
+    for expected in (
+        "set by hand",
+        "cannot be undone",
+        "Tags and the owner are kept",
+        "live connector",
+        "Confirm with the user",
+    ):
         assert expected in description
     assert "service account" not in description
 
@@ -2836,21 +3235,29 @@ def test_organization_creation_says_a_service_account_is_refused():
         pytest.param({"reaction_time_min_hours": 1}, "must be provided together", id="an incomplete triplet"),
         pytest.param(
             {"reaction_time_min_hours": 5, "reaction_time_likely_hours": 4, "reaction_time_max_hours": 12},
-            "min <= likely <= max", id="a triplet out of order",
+            "min <= likely <= max",
+            id="a triplet out of order",
         ),
         pytest.param(
             {"reaction_time_min_hours": 0, "reaction_time_likely_hours": 0, "reaction_time_max_hours": 12},
-            "greater than 0", id="a likely time of zero",
+            "greater than 0",
+            id="a likely time of zero",
         ),
         pytest.param({"estate_mode": "half"}, "estate_mode must be one of", id="an unknown estate mode"),
         pytest.param(
             {"mapped_asset_ids_added": [f"00000000-0000-4000-8000-{n:012d}" for n in range(5001)]},
-            "at most 5000", id="more assets than one save maps",
+            "at most 5000",
+            id="more assets than one save maps",
         ),
         pytest.param(
-            {"clear_reaction_time": True, "reaction_time_min_hours": 0, "reaction_time_likely_hours": 1,
-             "reaction_time_max_hours": 2},
-            "not both", id="a clear next to a value",
+            {
+                "clear_reaction_time": True,
+                "reaction_time_min_hours": 0,
+                "reaction_time_likely_hours": 1,
+                "reaction_time_max_hours": 2,
+            },
+            "not both",
+            id="a clear next to a value",
         ),
     ],
 )
@@ -2865,12 +3272,21 @@ async def test_supporting_asset_creation_sends_every_field_opencrq_accepts():
     with _recorded_trpc(opencrq_assets, {}) as calls:
         out = await _run(
             "create_opencrq_supporting_asset",
-            name="ACME-SRV-0500", category="host", exposure="internal", criticality="high",
-            subcategory="server", url="https://cmdb.acme.io/srv-0500", linked_person="Jane Doe",
+            name="ACME-SRV-0500",
+            category="host",
+            exposure="internal",
+            criticality="high",
+            subcategory="server",
+            url="https://cmdb.acme.io/srv-0500",
+            linked_person="Jane Doe",
             tag_names=["primary-asset", " edr "],
             properties={
-                "family": "machine", "hostname": "acme-srv-0500", "ip_addresses": ["10.0.0.5"],
-                "cloud_provider": "aws", "arch": "x86_64", "is_eol": False,
+                "family": "machine",
+                "hostname": "acme-srv-0500",
+                "ip_addresses": ["10.0.0.5"],
+                "cloud_provider": "aws",
+                "arch": "x86_64",
+                "is_eol": False,
             },
             organization_id=ORGANIZATION,
         )
@@ -2882,13 +3298,24 @@ async def test_supporting_asset_creation_sends_every_field_opencrq_accepts():
         # supporting-assets/supporting-assets-router.ts: createSupportingAsset, MANUAL_MACHINE_PROPERTIES_SCHEMA,
         # plus organizationId from app-router/estate.ts
         {
-            "id": asset_id, "name": "ACME-SRV-0500", "description": None, "ownerId": None,
-            "exposure": "internal", "categoryId": "host", "criticality": "high",
-            "subcategoryId": "server", "url": "https://cmdb.acme.io/srv-0500", "linkedPerson": "Jane Doe",
+            "id": asset_id,
+            "name": "ACME-SRV-0500",
+            "description": None,
+            "ownerId": None,
+            "exposure": "internal",
+            "categoryId": "host",
+            "criticality": "high",
+            "subcategoryId": "server",
+            "url": "https://cmdb.acme.io/srv-0500",
+            "linkedPerson": "Jane Doe",
             "tagNames": ["primary-asset", "edr"],
             "properties": {
-                "family": "machine", "hostname": "acme-srv-0500", "ipAddresses": ["10.0.0.5"],
-                "cloudProvider": "aws", "arch": "x86_64", "isEol": False,
+                "family": "machine",
+                "hostname": "acme-srv-0500",
+                "ipAddresses": ["10.0.0.5"],
+                "cloudProvider": "aws",
+                "arch": "x86_64",
+                "isEol": False,
             },
             "organizationId": ORGANIZATION,
         },
@@ -2977,11 +3404,13 @@ async def test_a_group_opencrq_would_refuse_is_refused_before_any_call(groups: l
     ("args", "refusal"),
     [
         pytest.param(
-            {"subcategory": "firewall"}, "does not belong to category 'host'",
+            {"subcategory": "firewall"},
+            "does not belong to category 'host'",
             id="a subcategory of another category than the asset's",
         ),
         pytest.param(
-            {"properties": {"family": "identity", "department": "IT"}}, "takes a 'machine' block",
+            {"properties": {"family": "identity", "department": "IT"}},
+            "takes a 'machine' block",
             id="a block of another family than the asset's",
         ),
     ],
@@ -3000,15 +3429,18 @@ async def test_supporting_asset_update_checks_a_subcategory_and_a_block_against_
     answers = _answers(("supportingAssets.getSupportingAsset",), {})
     with _recorded_trpc(opencrq_assets, answers) as calls:
         await _run(
-            "update_opencrq_supporting_asset", supporting_asset_id=SUPPORTING_ASSET,
-            subcategory="laptop", properties={"vendor": "Dell", "model": "Latitude"},
+            "update_opencrq_supporting_asset",
+            supporting_asset_id=SUPPORTING_ASSET,
+            subcategory="laptop",
+            properties={"vendor": "Dell", "model": "Latitude"},
         )
     assert calls == [
         _sent("supportingAssets.getSupportingAsset", {"id": SUPPORTING_ASSET}),
         _sent(
             "supportingAssets.updateSupportingAsset",
             {
-                "id": SUPPORTING_ASSET, "subcategoryId": "laptop",
+                "id": SUPPORTING_ASSET,
+                "subcategoryId": "laptop",
                 "properties": {"family": "machine", "vendor": "Dell", "model": "Latitude"},
             },
             mutation=True,
@@ -3018,12 +3450,12 @@ async def test_supporting_asset_update_checks_a_subcategory_and_a_block_against_
 
 async def test_support_to_support_link_creation_sends_provider_and_dependent():
     provider, dependent = CORE_BANKING, "15c5d6e7-f8a9-4b0c-ad2e-3f4a5b6c7d8e"
-    with _recorded_trpc(
-        opencrq_assets, {"assetDependencies.createSupportToSupportLinks": {"goneIds": []}}
-    ) as calls:
+    with _recorded_trpc(opencrq_assets, {"assetDependencies.createSupportToSupportLinks": {"goneIds": []}}) as calls:
         out = await _run(
             "create_opencrq_asset_dependency",
-            link_type="support_to_support", provider_asset_id=provider, dependent_asset_id=dependent,
+            link_type="support_to_support",
+            provider_asset_id=provider,
+            dependent_asset_id=dependent,
         )
     (call,) = calls
     (link,) = call["input"]
@@ -3110,8 +3542,14 @@ async def test_the_run_history_keeps_the_runs_of_a_time_window_newest_first():
 
 async def test_a_scenario_without_loss_estimates_is_not_shown_zero_totals():
     _, zeros = _fixture("scenarioLossEstimates.getFinancialSummary")
-    zeros = {**zeros, "totalMinDollar": 0, "totalLikelyDollar": 0, "totalMaxDollar": 0,
-             "pertExpectedValue": 0, "updatedAt": None}
+    zeros = {
+        **zeros,
+        "totalMinDollar": 0,
+        "totalLikelyDollar": 0,
+        "totalMaxDollar": 0,
+        "pertExpectedValue": 0,
+        "updatedAt": None,
+    }
     answers = {
         "scenarioLossEstimates.getFinancialSummary": zeros,
         "scenarioLossEstimates.getScenarioLossEstimates": [],
@@ -3137,8 +3575,7 @@ async def test_the_financial_summary_names_its_warnings_and_a_pending_recompute(
         out = await _run("get_opencrq_financial_summary", risk_scenario_id=SCENARIO)
     assert "Recompute pending" in out
     assert (
-        "Sanity warning (over-pricing): expected total 42,842,531 against an anchor of "
-        "5,000,000 (ratio 8.57)"
+        "Sanity warning (over-pricing): expected total 42,842,531 against an anchor of 5,000,000 (ratio 8.57)"
     ) in out
 
 
@@ -3268,17 +3705,13 @@ async def test_a_refused_section_is_named_and_does_not_hide_the_rest_of_the_answ
 
     async def answer(self: httpx.AsyncClient, method: str, url: str, **kwargs: Any) -> httpx.Response:
         if url.endswith("/riskScenarios.getRiskScenario"):
-            return httpx.Response(
-                200, json={"result": {"data": scenario}}, request=httpx.Request("GET", url)
-            )
+            return httpx.Response(200, json={"result": {"data": scenario}}, request=httpx.Request("GET", url))
         return _refusal(url)
 
     with patch.object(httpx.AsyncClient, "request", answer):
         out = await _run("get_opencrq_risk_scenario", risk_scenario_id=SCENARIO)
     assert "[RiskScenario] Data Breach on Retail Lending Platform" in out
-    assert (
-        "Mitigating control capabilities: lookup failed - Error: OpenCRQ server error (500)"
-    ) in out
+    assert ("Mitigating control capabilities: lookup failed - Error: OpenCRQ server error (500)") in out
 
 
 # -- A control is assessed on strength and coverage only ---------------------------
@@ -3296,7 +3729,9 @@ def _all_strings(node: Any):
             yield from _all_strings(value)
 
 
-@pytest.mark.parametrize("tool", ["update_opencrq_control_capability_assessment", "manage_opencrq_scope_control_posture"])
+@pytest.mark.parametrize(
+    "tool", ["update_opencrq_control_capability_assessment", "manage_opencrq_scope_control_posture"]
+)
 def test_a_control_assessment_tool_offers_no_reliability(tool: str):
     executor = CallableToolExecutor()
     definition = next(t for t in build_tools(TOKEN, executor) if t.name == tool)
@@ -3314,7 +3749,9 @@ def test_the_axes_a_tool_re_attaches_or_clears_are_strength_and_coverage():
 async def test_a_reattachment_of_reliability_is_refused_before_any_call():
     with _recorded_trpc(opencrq_frameworks, {}) as calls:
         result = await _execute(
-            "update_opencrq_control_capability_assessment", capability_id=CAPABILITY, reattach=["reliability"],
+            "update_opencrq_control_capability_assessment",
+            capability_id=CAPABILITY,
+            reattach=["reliability"],
         )
     assert calls == []
     assert "reattach must name axes among: strength, coverage." in result.content
@@ -3324,7 +3761,10 @@ async def test_a_scope_clear_of_reliability_is_refused_before_any_call():
     with _recorded_trpc(opencrq_frameworks, {}) as calls:
         result = await _execute(
             "manage_opencrq_scope_control_posture",
-            action="clear", organization_id=ORGANIZATION, capability_id=CAPABILITY, dimension="reliability",
+            action="clear",
+            organization_id=ORGANIZATION,
+            capability_id=CAPABILITY,
+            dimension="reliability",
         )
     assert calls == []
     assert "dimension must be one of: strength, coverage." in result.content

@@ -13,7 +13,6 @@ import uuid
 from datetime import UTC, datetime
 
 import pytest
-
 from app.services import fleet_datasheet as sheet
 from app.services.fleet_datasheet import GraphNode, PrerequisiteLine
 
@@ -90,7 +89,9 @@ def test_a_one_value_quota_reads_about_n():
 
 
 def test_member_cards_cap_the_tools_with_a_count():
-    live = [{"member": "Hunter", "integrations": ["opencti", "openaev", "opencrq"], "tool_groups": ["web", "a_b", "c_d"]}]
+    live = [
+        {"member": "Hunter", "integrations": ["opencti", "openaev", "opencrq"], "tool_groups": ["web", "a_b", "c_d"]}
+    ]
     page = _doc(tool_uses=live)
     cards = page.split("Member cards</h2>")[1].split("</section>")[0]
     assert cards.count('class="card"') == 1
@@ -270,7 +271,6 @@ def test_the_filename_is_safe():
 @pytest.mark.asyncio
 async def test_the_renderer_prints_page_one_only_with_javascript_off(monkeypatch):
     import playwright.async_api as pw_api
-
     from app.services import pdf_render
 
     seen: dict = {}

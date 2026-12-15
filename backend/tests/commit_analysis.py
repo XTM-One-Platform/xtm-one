@@ -52,9 +52,8 @@ import types
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
-from fastapi.routing import APIRoute
-
 from app.core.database import get_db
+from fastapi.routing import APIRoute
 
 _SESSION_WRITES = frozenset({"add", "add_all", "delete", "merge", "flush"})
 _SESSION_STATEMENTS = frozenset({"execute", "scalar", "scalars", "stream", "stream_scalars"})
@@ -340,9 +339,17 @@ class _Function:
                 for target in sub.targets:
                     if isinstance(target, ast.Name):
                         own.setdefault(target.id, []).append(sub.value)
-            elif isinstance(sub, (ast.AnnAssign, ast.NamedExpr)) and isinstance(sub.target, ast.Name) and sub.value is not None:
+            elif (
+                isinstance(sub, (ast.AnnAssign, ast.NamedExpr))
+                and isinstance(sub.target, ast.Name)
+                and sub.value is not None
+            ):
                 own.setdefault(sub.target.id, []).append(sub.value)
-            elif isinstance(sub, (ast.For, ast.AsyncFor)) and isinstance(sub.target, ast.Name) and isinstance(sub.iter, (ast.List, ast.Tuple)):
+            elif (
+                isinstance(sub, (ast.For, ast.AsyncFor))
+                and isinstance(sub.target, ast.Name)
+                and isinstance(sub.iter, (ast.List, ast.Tuple))
+            ):
                 own.setdefault(sub.target.id, []).extend(sub.iter.elts)
         lists = _list_elements(node, own)
         for sub in ast.walk(node):
@@ -504,7 +511,10 @@ class _Function:
             headers = [item.context_expr for item in stmt.items]
         elif isinstance(stmt, ast.Match):
             headers = [stmt.subject]
-        elif isinstance(stmt, (ast.Try, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) or type(stmt).__name__ == "TryStar":
+        elif (
+            isinstance(stmt, (ast.Try, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+            or type(stmt).__name__ == "TryStar"
+        ):
             headers = []
         else:
             headers = [stmt]
@@ -1016,7 +1026,9 @@ class _Function:
 
     def inline(self, fdef: ast.AST, node: ast.Call, state: frozenset[str]) -> tuple[str | None, frozenset[str]]:
         kinds, keywords, state = self._arguments(node, state)
-        child = _Function(self.engine, None, fdef, self.line_offset, self.sessions, self.orms, self.depth + 1, scope=self)
+        child = _Function(
+            self.engine, None, fdef, self.line_offset, self.sessions, self.orms, self.depth + 1, scope=self
+        )
         child.name = f"{self.name}.<{fdef.name}>"
         params = [a.arg for a in fdef.args.posonlyargs + fdef.args.args]
         for param, kind in [*zip(params, kinds, strict=False), *keywords.items()]:
@@ -1128,7 +1140,9 @@ class Engine:
         (name,) = returned
         # Every value given to the returned name has to chain on the parameter
         # (``query = query.where(...)``); a fresh statement means it is not it.
-        stores = [s for s in ast.walk(node) if isinstance(s, ast.Name) and isinstance(s.ctx, ast.Store) and s.id == name]
+        stores = [
+            s for s in ast.walk(node) if isinstance(s, ast.Name) and isinstance(s.ctx, ast.Store) and s.id == name
+        ]
         values = [
             s.value
             for s in ast.walk(node)

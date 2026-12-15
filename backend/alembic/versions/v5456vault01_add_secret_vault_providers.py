@@ -14,10 +14,9 @@ Create Date: 2026-10-21 15:00:00.000000
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-from sqlalchemy.dialects import postgresql
-
 from alembic import op
 from app.core.migration_ddl import set_lock_timeout
+from sqlalchemy.dialects import postgresql
 
 revision: str = "v5456vault01"
 # NOT a constant: must always be the base branch's CURRENT head, re-pointed

@@ -9,7 +9,6 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-
 from app.services import ctem_attack_surface as surface
 from app.services.organization import profile as oc
 

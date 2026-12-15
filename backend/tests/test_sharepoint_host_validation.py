@@ -10,7 +10,6 @@ with a multi-segment suffix (e.g. ``evil.sharepoint.com.evil.com``).
 from __future__ import annotations
 
 import pytest
-
 from app.services.integration_tools import _SHAREPOINT_HOST_RE
 
 

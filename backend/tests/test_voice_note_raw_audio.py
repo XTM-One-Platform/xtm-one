@@ -8,9 +8,9 @@ conversation on both backends, so the agent can hear it again on demand.
 from __future__ import annotations
 
 import pytest
-
 from app.integrations.providers import whatsapp, whatsapp_gateway
-from app.integrations.providers.whatsapp_gateway import gateway_token, sniffed_mime
+from app.integrations.providers.whatsapp_gateway import (gateway_token,
+                                                         sniffed_mime)
 from app.services import whatsapp_inbound
 from app.services.whatsapp_gateway_inbound import parse_whapi
 from app.tools.base import CallableToolExecutor

@@ -14,16 +14,15 @@ import json
 from typing import Any
 
 import pytest
-
 from app.integrations.providers.openaev import build_tools
 from app.integrations.providers.openaev.core import (
-    _OPENAEV_DEFAULT_EXPECTATION_NAMES,
-    _build_inject_expectations,
-    _contract_offered_expectations,
-)
+    _OPENAEV_DEFAULT_EXPECTATION_NAMES, _build_inject_expectations,
+    _contract_offered_expectations)
 from app.integrations.providers.openaev.injects import stored_inject_input
 from app.tools.base import CallableToolExecutor, ToolCall
-from tests.test_openaev_inject_expectations import _add, _content, _contract_content, _install
+from tests.test_openaev_inject_expectations import (_add, _content,
+                                                    _contract_content,
+                                                    _install)
 
 #: The expectation types the acceptance rule names.
 ALL_TYPES = ["VULNERABILITY", "DETECTION", "PREVENTION", "MANUAL", "ARTICLE", "CHALLENGE", "LOGGING"]

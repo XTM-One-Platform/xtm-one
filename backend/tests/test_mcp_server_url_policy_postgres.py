@@ -19,12 +19,9 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 
+import app.models  # noqa: F401 - registers every table on Base.metadata
 import httpx
 import pytest
-from fastapi import FastAPI
-from sqlalchemy import func, select
-
-import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.api import deps
 from app.api.v1 import mcp_servers
 from app.core import security_options
@@ -32,6 +29,8 @@ from app.models.mcp_server import MCPServer
 from app.models.user import User
 from app.tools import mcp_destinations
 from app.tools.mcp_destinations import REFUSED_DETAIL
+from fastapi import FastAPI
+from sqlalchemy import func, select
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -45,6 +44,7 @@ def _allow_stdio_servers(monkeypatch):
     from app.core.config import settings
 
     monkeypatch.setattr(settings, "disable_stdio_mcp_servers", False)
+
 
 PREFIX = "/api/v1/mcp-servers"
 
@@ -68,8 +68,7 @@ def dns(monkeypatch) -> dict[str, list[str]]:
         if host not in table:
             raise socket.gaierror(socket.EAI_NONAME, "unknown")
         return [
-            (socket.AF_INET6 if ":" in a else socket.AF_INET, socket.SOCK_STREAM, 6, "", (a, port))
-            for a in table[host]
+            (socket.AF_INET6 if ":" in a else socket.AF_INET, socket.SOCK_STREAM, 6, "", (a, port)) for a in table[host]
         ]
 
     monkeypatch.setattr(mcp_destinations, "_resolve", _resolve)
@@ -88,7 +87,12 @@ def _no_failure_bookkeeping(monkeypatch):
     async def _false(*_a, **_k):
         return False
 
-    for name in ("_record_mcp_connection_failure", "_reset_mcp_connection_failures", "_open_mcp_circuit", "_close_mcp_circuit"):
+    for name in (
+        "_record_mcp_connection_failure",
+        "_reset_mcp_connection_failures",
+        "_open_mcp_circuit",
+        "_close_mcp_circuit",
+    ):
         monkeypatch.setattr(mcp_client, name, _zero)
     monkeypatch.setattr(mcp_client, "_is_mcp_circuit_open", _false)
 
@@ -184,7 +188,12 @@ _CREATE_CASES = [
     ("private_networks", "http://169.254.10.10/mcp", {}, False),
     ("private_networks", "http://[fe80::1]/mcp", {}, False),
     ("private_networks", "http://localhost:8080/mcp", {"localhost": ["127.0.0.1"]}, False),
-    ("private_networks", "https://rebind.example.com/mcp", {"rebind.example.com": ["93.184.216.34", "127.0.0.1"]}, False),
+    (
+        "private_networks",
+        "https://rebind.example.com/mcp",
+        {"rebind.example.com": ["93.184.216.34", "127.0.0.1"]},
+        False,
+    ),
     ("private_networks", "http://10.0.0.5:8080/mcp", {}, True),
     ("private_networks", "https://mcp.example.com/mcp", {"mcp.example.com": ["93.184.216.34"]}, True),
     ("private_networks", "https://not-yet-up.example.com/mcp", {}, True),
@@ -195,7 +204,9 @@ _CREATE_CASES = [
 ]
 
 
-@pytest.mark.parametrize(("policy", "url", "answers", "admitted"), _CREATE_CASES, ids=[f"{c[0]}-{c[1]}" for c in _CREATE_CASES])
+@pytest.mark.parametrize(
+    ("policy", "url", "answers", "admitted"), _CREATE_CASES, ids=[f"{c[0]}-{c[1]}" for c in _CREATE_CASES]
+)
 async def test_create_holds_the_url_to_the_policy(policy, url, answers, admitted, dns):
     dns.update(answers)
     async with _scratch() as (scratch, owner):
@@ -217,8 +228,12 @@ async def test_a_trusted_origin_is_saved_under_public_only(dns):
     async with _scratch() as (scratch, owner):
         _policy("public_only", "http://mcp.internal:8080")
         async with _client(scratch, owner) as client:
-            trusted = await client.post(PREFIX, json={"name": "A", "transport": "sse", "url": "http://mcp.internal:8080/sse"})
-            other_port = await client.post(PREFIX, json={"name": "B", "transport": "sse", "url": "http://mcp.internal:9090/sse"})
+            trusted = await client.post(
+                PREFIX, json={"name": "A", "transport": "sse", "url": "http://mcp.internal:8080/sse"}
+            )
+            other_port = await client.post(
+                PREFIX, json={"name": "B", "transport": "sse", "url": "http://mcp.internal:9090/sse"}
+            )
             metadata = await client.post(
                 PREFIX, json={"name": "C", "transport": "sse", "url": "http://169.254.169.254:8080/"}
             )
@@ -397,7 +412,9 @@ async def test_the_tool_test_never_connects_to_a_refused_address(dns):
         server_id = await _stored(scratch, owner, f"http://[::ffff:127.0.0.1]:{internal.port}/sse")
         _policy("public_only")
         async with _client(scratch, owner) as client:
-            response = await client.post(f"{PREFIX}/{server_id}/test-tool", json={"tool_name": "whoami", "arguments": {}})
+            response = await client.post(
+                f"{PREFIX}/{server_id}/test-tool", json={"tool_name": "whoami", "arguments": {}}
+            )
     assert response.status_code == 200, response.text
     assert response.json() == _TOOL_FAILED
     assert internal.accepted == []

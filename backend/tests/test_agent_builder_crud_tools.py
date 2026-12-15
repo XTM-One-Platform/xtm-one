@@ -18,12 +18,11 @@ import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import pytest
-
 import app.api.v1.helpers as api_helpers
 import app.core.config as config_module
 import app.core.database as database
 import app.services.builtin_tools as builtin_tools_module
+import pytest
 from app.models.agent import Agent
 from app.models.knowledge_base import KnowledgeBase
 from app.services import custom_tool_versioning
@@ -188,9 +187,7 @@ def _stub_manageable_gate(monkeypatch, *, entity=None, error=None, package_origi
     async def _fake(_db, _model, _uid, _entity_uuid, *, action="modify", entity_label="entity", lock=False):
         return entity, error
 
-    monkeypatch.setattr(
-        builtin_tools_module, "_load_manageable_entity_for_builder", _fake
-    )
+    monkeypatch.setattr(builtin_tools_module, "_load_manageable_entity_for_builder", _fake)
     _stub_package_origin(monkeypatch, package_origin)
 
 
@@ -212,9 +209,7 @@ def _stub_writable_agent(monkeypatch, *, agent=None, error=None):
     async def _fake(_db, _uid, _agent_uuid, *, action="modify"):
         return agent, error
 
-    monkeypatch.setattr(
-        builtin_tools_module, "_load_writable_agent_for_builder", _fake
-    )
+    monkeypatch.setattr(builtin_tools_module, "_load_writable_agent_for_builder", _fake)
 
 
 def _stub_personal_bindings(monkeypatch, *, recorder=None, error=None):
@@ -227,9 +222,8 @@ def _stub_personal_bindings(monkeypatch, *, recorder=None, error=None):
     visibility tests pass ``error`` to force the rejection path and an optional
     ``recorder`` dict to capture the kwargs the builder forwarded.
     """
-    from fastapi import HTTPException
-
     import app.services.agent_bindings as agent_bindings_module
+    from fastapi import HTTPException
 
     async def _fake(_db, _uid, _group_ids, **kwargs):
         if recorder is not None:
@@ -237,15 +231,11 @@ def _stub_personal_bindings(monkeypatch, *, recorder=None, error=None):
         if error is not None:
             raise HTTPException(status_code=400, detail=error)
 
-    monkeypatch.setattr(
-        agent_bindings_module, "validate_personal_agent_bindings", _fake
-    )
+    monkeypatch.setattr(agent_bindings_module, "validate_personal_agent_bindings", _fake)
 
 
 async def _call(executor, tool_name, /, **arguments):
-    result = await executor.execute_tool(
-        ToolCall(id=str(uuid.uuid4()), name=tool_name, arguments=arguments)
-    )
+    result = await executor.execute_tool(ToolCall(id=str(uuid.uuid4()), name=tool_name, arguments=arguments))
     return result
 
 
@@ -256,23 +246,46 @@ async def _call(executor, tool_name, /, **arguments):
 # Every CRUD tool the agent builder is expected to expose.
 _EXPECTED_TOOLS = {
     # prompts
-    "list_prompts", "get_prompt", "create_prompt", "update_prompt", "delete_prompt",
+    "list_prompts",
+    "get_prompt",
+    "create_prompt",
+    "update_prompt",
+    "delete_prompt",
     # skills
-    "list_skills", "get_skill", "create_skill", "update_skill", "delete_skill",
+    "list_skills",
+    "get_skill",
+    "create_skill",
+    "update_skill",
+    "delete_skill",
     # variables
-    "list_variables", "get_variable", "create_variable", "update_variable",
+    "list_variables",
+    "get_variable",
+    "create_variable",
+    "update_variable",
     "delete_variable",
     # mcp servers
-    "list_mcp_servers", "get_mcp_server", "create_mcp_server", "update_mcp_server",
+    "list_mcp_servers",
+    "get_mcp_server",
+    "create_mcp_server",
+    "update_mcp_server",
     "delete_mcp_server",
     # custom tools (create/update/delete added)
-    "create_custom_tool", "update_custom_tool", "delete_custom_tool",
+    "create_custom_tool",
+    "update_custom_tool",
+    "delete_custom_tool",
     # knowledge bases (get/update/delete + docs added)
-    "get_knowledge_base", "update_knowledge_base", "delete_knowledge_base",
-    "list_kb_documents", "get_kb_document", "delete_kb_document",
+    "get_knowledge_base",
+    "update_knowledge_base",
+    "delete_knowledge_base",
+    "list_kb_documents",
+    "get_kb_document",
+    "delete_kb_document",
     # integrations
-    "list_integration_catalog", "get_integration", "create_integration",
-    "update_integration", "delete_integration",
+    "list_integration_catalog",
+    "get_integration",
+    "create_integration",
+    "update_integration",
+    "delete_integration",
 }
 
 
@@ -340,18 +353,14 @@ async def test_get_prompt_rejects_invalid_uuid():
 @pytest.mark.asyncio
 async def test_create_integration_rejects_unknown_provider():
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
-    result = await _call(
-        executor, "create_integration", provider="definitely-not-real", name="X"
-    )
+    result = await _call(executor, "create_integration", provider="definitely-not-real", name="X")
     assert "Unknown integration provider" in result.content
 
 
 @pytest.mark.asyncio
 async def test_create_mcp_server_rejects_invalid_transport():
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
-    result = await _call(
-        executor, "create_mcp_server", name="srv", transport="carrier-pigeon"
-    )
+    result = await _call(executor, "create_mcp_server", name="srv", transport="carrier-pigeon")
     assert "Invalid transport" in result.content
 
 
@@ -366,9 +375,7 @@ async def test_create_skill_requires_url_or_content():
 async def test_create_custom_tool_rejects_unknown_language(monkeypatch):
     monkeypatch.setattr(config_module.settings, "disable_custom_tools", False)
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
-    result = await _call(
-        executor, "create_custom_tool", name="t", language="rust"
-    )
+    result = await _call(executor, "create_custom_tool", name="t", language="rust")
     assert "Invalid language" in result.content
 
 
@@ -381,13 +388,9 @@ async def test_create_custom_tool_rejects_unknown_language(monkeypatch):
 async def test_update_prompt_surfaces_permission_error(monkeypatch):
     created: list = []
     monkeypatch.setattr(database, "async_session", _session_factory(created))
-    _stub_manageable_gate(
-        monkeypatch, error="Only admins can edit company-managed prompts."
-    )
+    _stub_manageable_gate(monkeypatch, error="Only admins can edit company-managed prompts.")
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
-    result = await _call(
-        executor, "update_prompt", prompt_id=str(uuid.uuid4()), name="new"
-    )
+    result = await _call(executor, "update_prompt", prompt_id=str(uuid.uuid4()), name="new")
     assert result.content == "Only admins can edit company-managed prompts."
     # No commit should have happened.
     assert created and created[0].commits == 0
@@ -540,9 +543,7 @@ async def test_update_prompt_edit_absent_or_ambiguous_find_saves_nothing(monkeyp
 async def test_update_prompt_append_and_replace_section(monkeypatch):
     before = _long_prompt_text()
     prompt, versions, _created, executor = await _update_prompt_harness(monkeypatch, before)
-    appended = await _call(
-        executor, "update_prompt", prompt_id=str(prompt.id), mode="append", content="## Tone\nCalm."
-    )
+    appended = await _call(executor, "update_prompt", prompt_id=str(prompt.id), mode="append", content="## Tone\nCalm.")
     assert "updated: content (append)" in appended.content
     assert prompt.content.startswith(before) and prompt.content.endswith("## Tone\nCalm.")
     replaced = await _call(
@@ -568,9 +569,7 @@ async def test_update_prompt_shrinking_replace_needs_confirm_shrink(monkeypatch)
     assert refused.content.startswith("Error:") and "confirm_shrink" in refused.content
     assert "shrink the prompt" in refused.content
     assert prompt.content == before and versions == [] and created[0].commits == 0
-    confirmed = await _call(
-        executor, "update_prompt", prompt_id=str(prompt.id), content=short, confirm_shrink=True
-    )
+    confirmed = await _call(executor, "update_prompt", prompt_id=str(prompt.id), content=short, confirm_shrink=True)
     assert "updated: content" in confirmed.content
     assert prompt.content == short
 
@@ -587,13 +586,9 @@ async def test_update_prompt_unknown_mode_is_refused(monkeypatch):
 async def test_delete_mcp_server_surfaces_permission_error(monkeypatch):
     created: list = []
     monkeypatch.setattr(database, "async_session", _session_factory(created))
-    _stub_manageable_gate(
-        monkeypatch, error="You don't have permission to delete this MCP server."
-    )
+    _stub_manageable_gate(monkeypatch, error="You don't have permission to delete this MCP server.")
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
-    result = await _call(
-        executor, "delete_mcp_server", server_id=str(uuid.uuid4())
-    )
+    result = await _call(executor, "delete_mcp_server", server_id=str(uuid.uuid4()))
     assert "don't have permission" in result.content
 
 
@@ -621,9 +616,7 @@ async def test_get_variable_masks_secret_value(monkeypatch):
         is_company_managed=False,
     )
     created: list = []
-    monkeypatch.setattr(
-        database, "async_session", _session_factory(created, execute_results=[var])
-    )
+    monkeypatch.setattr(database, "async_session", _session_factory(created, execute_results=[var]))
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
     result = await _call(executor, "get_variable", variable_id=str(var.id))
     assert "sk-supersecret-value" not in result.content
@@ -725,9 +718,7 @@ async def test_delete_kb_document_purges_embeddings_and_decrements_chunk_count(
         knowledge_base_id=kb.id,
     )
     created: list = []
-    monkeypatch.setattr(
-        database, "async_session", _session_factory(created, execute_results=[doc])
-    )
+    monkeypatch.setattr(database, "async_session", _session_factory(created, execute_results=[doc]))
 
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
     result = await _call(
@@ -775,9 +766,7 @@ async def test_delete_kb_document_normalizes_inconsistent_chunk_count(monkeypatc
         knowledge_base_id=kb.id,
     )
     created: list = []
-    monkeypatch.setattr(
-        database, "async_session", _session_factory(created, execute_results=[doc])
-    )
+    monkeypatch.setattr(database, "async_session", _session_factory(created, execute_results=[doc]))
 
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
     result = await _call(
@@ -1005,9 +994,7 @@ async def test_update_variable_to_secret_without_value_encrypts_existing_plainte
     monkeypatch.setattr(database, "async_session", _session_factory(created))
 
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
-    result = await _call(
-        executor, "update_variable", variable_id=str(var.id), is_secret="true"
-    )
+    result = await _call(executor, "update_variable", variable_id=str(var.id), is_secret="true")
 
     assert not result.is_error
     assert var.is_secret is True
@@ -1037,9 +1024,7 @@ async def test_update_variable_unsecret_without_value_is_rejected(monkeypatch):
     monkeypatch.setattr(database, "async_session", _session_factory(created))
 
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
-    result = await _call(
-        executor, "update_variable", variable_id=str(var.id), is_secret="false"
-    )
+    result = await _call(executor, "update_variable", variable_id=str(var.id), is_secret="false")
 
     assert not result.is_error
     assert "requires a new 'value'" in result.content
@@ -1153,9 +1138,7 @@ async def test_create_mcp_server_validates_transport_fields(monkeypatch):
     stdio = await _call(executor, "create_mcp_server", name="srv", transport="stdio")
     assert "requires a 'command'" in stdio.content
 
-    sse = await _call(
-        executor, "create_mcp_server", name="srv", transport="sse"
-    )
+    sse = await _call(executor, "create_mcp_server", name="srv", transport="sse")
     assert "requires a 'url'" in sse.content
 
 
@@ -1221,9 +1204,7 @@ async def test_update_variable_whitespace_only_name_leaves_unchanged(monkeypatch
     monkeypatch.setattr(database, "async_session", _session_factory(created))
 
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
-    result = await _call(
-        executor, "update_variable", variable_id=str(var.id), name="   "
-    )
+    result = await _call(executor, "update_variable", variable_id=str(var.id), name="   ")
 
     assert not result.is_error
     assert result.content == "No fields to update. Provide at least one field."
@@ -1295,9 +1276,7 @@ async def test_delete_integration_purges_integration_bindings(monkeypatch):
     _stub_manageable_gate(monkeypatch, entity=integ)
     iid = str(integ.id)
     other_id = str(uuid.uuid4())
-    agent = SimpleNamespace(
-        integration_bindings={"github": [iid], "slack": [other_id]}
-    )
+    agent = SimpleNamespace(integration_bindings={"github": [iid], "slack": [other_id]})
     created: list = []
     monkeypatch.setattr(
         database,
@@ -1339,9 +1318,7 @@ async def test_update_mcp_server_whitespace_command_url_leave_unchanged(monkeypa
     monkeypatch.setattr(database, "async_session", _session_factory(created))
 
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
-    result = await _call(
-        executor, "update_mcp_server", server_id=str(srv.id), command="   ", url=" "
-    )
+    result = await _call(executor, "update_mcp_server", server_id=str(srv.id), command="   ", url=" ")
 
     assert not result.is_error
     assert result.content == "No fields to update. Provide at least one field."
@@ -1440,9 +1417,7 @@ async def test_update_mcp_server_auth_mode_headers_resets_oauth_session(monkeypa
     monkeypatch.setattr(database, "async_session", _session_factory(created))
 
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
-    result = await _call(
-        executor, "update_mcp_server", server_id=str(srv.id), auth_mode="headers"
-    )
+    result = await _call(executor, "update_mcp_server", server_id=str(srv.id), auth_mode="headers")
 
     assert not result.is_error
     assert srv.auth_mode == "headers"
@@ -1478,9 +1453,7 @@ async def test_update_integration_switches_auth_type_to_platform_managed(monkeyp
     """
     import app.api.v1.integration_catalog as integration_catalog_module
 
-    monkeypatch.setattr(
-        integration_catalog_module, "PROVIDER_CATALOG", {"acme": {}}, raising=False
-    )
+    monkeypatch.setattr(integration_catalog_module, "PROVIDER_CATALOG", {"acme": {}}, raising=False)
 
     from app.core.security import encrypt_value
 
@@ -1563,9 +1536,7 @@ async def test_update_integration_refuses_platform_managed_without_a_base_url(mo
     at all; the switch is refused before anything is written."""
     import app.api.v1.integration_catalog as integration_catalog_module
 
-    monkeypatch.setattr(
-        integration_catalog_module, "PROVIDER_CATALOG", {"acme": {}}, raising=False
-    )
+    monkeypatch.setattr(integration_catalog_module, "PROVIDER_CATALOG", {"acme": {}}, raising=False)
     integ = SimpleNamespace(
         id=uuid.uuid4(),
         name="Acme",
@@ -1580,9 +1551,7 @@ async def test_update_integration_refuses_platform_managed_without_a_base_url(mo
     monkeypatch.setattr(database, "async_session", _session_factory(created))
 
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
-    result = await _call(
-        executor, "update_integration", integration_id=str(integ.id), auth_type="platform_managed"
-    )
+    result = await _call(executor, "update_integration", integration_id=str(integ.id), auth_type="platform_managed")
 
     assert "needs the platform's base_url" in result.content
     assert integ.auth_type == "api_key"
@@ -1602,17 +1571,13 @@ async def test_update_integration_refuses_a_type_outside_the_default_auth_type(m
         {"acme": {"auth_type": "oauth"}},
         raising=False,
     )
-    integ = SimpleNamespace(
-        id=uuid.uuid4(), name="Acme", provider="acme", auth_type="oauth", status="configured"
-    )
+    integ = SimpleNamespace(id=uuid.uuid4(), name="Acme", provider="acme", auth_type="oauth", status="configured")
     _stub_manageable_gate(monkeypatch, entity=integ)
     created: list = []
     monkeypatch.setattr(database, "async_session", _session_factory(created))
 
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
-    result = await _call(
-        executor, "update_integration", integration_id=str(integ.id), auth_type="platform_managed"
-    )
+    result = await _call(executor, "update_integration", integration_id=str(integ.id), auth_type="platform_managed")
 
     assert "Auth type 'platform_managed' is not supported for provider 'acme'. Supported: oauth" in result.content
     assert integ.auth_type == "oauth"
@@ -1634,9 +1599,7 @@ async def test_create_integration_refuses_a_type_outside_the_default_auth_type(m
     monkeypatch.setattr(database, "async_session", _session_factory(created))
 
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
-    result = await _call(
-        executor, "create_integration", provider="acme", name="Acme", auth_type="platform_managed"
-    )
+    result = await _call(executor, "create_integration", provider="acme", name="Acme", auth_type="platform_managed")
 
     assert "is not supported for provider 'acme'. Supported: oauth" in result.content
     assert all(c.commits == 0 for c in created)
@@ -1649,9 +1612,7 @@ async def test_update_integration_switching_away_from_oauth_drops_the_personal_t
     integration is shared with."""
     import app.api.v1.integration_catalog as integration_catalog_module
 
-    monkeypatch.setattr(
-        integration_catalog_module, "PROVIDER_CATALOG", {"acme": {}}, raising=False
-    )
+    monkeypatch.setattr(integration_catalog_module, "PROVIDER_CATALOG", {"acme": {}}, raising=False)
 
     integ = SimpleNamespace(
         id=uuid.uuid4(),
@@ -1873,9 +1834,7 @@ async def test_create_integration_company_managed_never_takes_the_admin_default(
     )
 
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
-    result = await _call(
-        executor, "create_integration", provider="microsoft", name="MS", is_company_managed=True
-    )
+    result = await _call(executor, "create_integration", provider="microsoft", name="MS", is_company_managed=True)
 
     assert not result.is_error, result.content
     stored = _added_integration(created)
@@ -2014,9 +1973,7 @@ async def test_update_integration_sets_the_tool_slug(monkeypatch):
     monkeypatch.setattr(database, "async_session", _slug_session_factory(created))
 
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
-    result = await _call(
-        executor, "update_integration", integration_id=str(integ.id), tool_slug="filigran_page"
-    )
+    result = await _call(executor, "update_integration", integration_id=str(integ.id), tool_slug="filigran_page")
 
     assert not result.is_error
     assert "updated: tool_slug" in result.content
@@ -2037,9 +1994,7 @@ async def test_update_integration_surfaces_a_tool_slug_collision(monkeypatch):
     monkeypatch.setattr(database, "async_session", _slug_session_factory(created, taken=1))
 
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
-    result = await _call(
-        executor, "update_integration", integration_id=str(integ.id), tool_slug="filigran_page"
-    )
+    result = await _call(executor, "update_integration", integration_id=str(integ.id), tool_slug="filigran_page")
 
     assert "another notion integration of the same owner already uses the tool suffix 'filigran_page'" in result.content
     assert integ.tool_slug == "notion_filigran"
@@ -2070,9 +2025,7 @@ async def test_update_integration_with_the_current_tool_slug_says_so(monkeypatch
     monkeypatch.setattr(database, "async_session", _slug_session_factory(created))
 
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
-    result = await _call(
-        executor, "update_integration", integration_id=str(integ.id), tool_slug="filigran_page"
-    )
+    result = await _call(executor, "update_integration", integration_id=str(integ.id), tool_slug="filigran_page")
 
     assert "already uses the tool suffix `__filigran_page`" in result.content
     assert created[0].scalar_calls == 0
@@ -2085,9 +2038,7 @@ async def test_create_integration_refuses_an_invalid_tool_slug_before_any_read(m
     monkeypatch.setattr(database, "async_session", _slug_session_factory(created))
 
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
-    result = await _call(
-        executor, "create_integration", provider="github", name="GitHub Sam", tool_slug="Git-Hub"
-    )
+    result = await _call(executor, "create_integration", provider="github", name="GitHub Sam", tool_slug="Git-Hub")
 
     assert result.content.startswith("Integration not created - tool_slug")
     assert created == []
@@ -2100,9 +2051,7 @@ async def test_create_integration_surfaces_a_tool_slug_collision(monkeypatch):
     monkeypatch.setattr(database, "async_session", _slug_session_factory(created, taken=1))
 
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
-    result = await _call(
-        executor, "create_integration", provider="github", name="GitHub Sam", tool_slug="github_sam"
-    )
+    result = await _call(executor, "create_integration", provider="github", name="GitHub Sam", tool_slug="github_sam")
 
     assert "already uses the tool suffix 'github_sam'" in result.content
     assert created[0].added == []
@@ -2118,9 +2067,7 @@ async def test_get_integration_shows_the_tool_suffix(monkeypatch):
 
     monkeypatch.setattr(api_helpers, "get_user_group_ids", _no_groups)
     created: list = []
-    monkeypatch.setattr(
-        database, "async_session", _session_factory(created, execute_results=[integ])
-    )
+    monkeypatch.setattr(database, "async_session", _session_factory(created, execute_results=[integ]))
 
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
     result = await _call(executor, "get_integration", integration_id=str(integ.id))
@@ -2161,9 +2108,7 @@ async def test_the_builder_saves_a_loopback_token_url_unless_strict(monkeypatch,
     monkeypatch.setattr(database, "async_session", _session_factory(created))
 
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
-    result = await _call(
-        executor, tool, **{id_arg: str(entity.id)}, token_url="http://127.0.0.1:8080/token"
-    )
+    result = await _call(executor, tool, **{id_arg: str(entity.id)}, token_url="http://127.0.0.1:8080/token")
 
     if strict:
         assert "Invalid token_url" in result.content
@@ -2186,14 +2131,10 @@ async def test_create_mcp_server_rejects_whitespace_only_required_field(monkeypa
     monkeypatch.setattr(config_module.settings, "disable_stdio_mcp_servers", False)
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
 
-    stdio = await _call(
-        executor, "create_mcp_server", name="srv", transport="stdio", command="   "
-    )
+    stdio = await _call(executor, "create_mcp_server", name="srv", transport="stdio", command="   ")
     assert "requires a 'command'" in stdio.content
 
-    sse = await _call(
-        executor, "create_mcp_server", name="srv", transport="sse", url="  "
-    )
+    sse = await _call(executor, "create_mcp_server", name="srv", transport="sse", url="  ")
     assert "requires a 'url'" in sse.content
 
 
@@ -2222,9 +2163,7 @@ async def test_update_mcp_server_rejects_transport_switch_without_required_field
     monkeypatch.setattr(database, "async_session", _session_factory(created))
 
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
-    result = await _call(
-        executor, "update_mcp_server", server_id=str(srv.id), transport="sse"
-    )
+    result = await _call(executor, "update_mcp_server", server_id=str(srv.id), transport="sse")
 
     assert not result.is_error
     assert "requires a 'url'" in result.content
@@ -2243,9 +2182,7 @@ async def test_update_mcp_server_rejects_transport_switch_without_required_field
     monkeypatch.setattr(database, "async_session", _session_factory(created2))
 
     _, executor2 = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
-    result2 = await _call(
-        executor2, "update_mcp_server", server_id=str(srv2.id), transport="stdio"
-    )
+    result2 = await _call(executor2, "update_mcp_server", server_id=str(srv2.id), transport="stdio")
 
     assert not result2.is_error
     assert "requires a 'command'" in result2.content
@@ -2301,18 +2238,14 @@ async def test_update_skill_rejects_oversized_content(monkeypatch):
     rejecting before any mutation/commit (the REST API runs `parse_skill_frontmatter`
     on inline content; the builder must too).
     """
-    skill = SimpleNamespace(
-        id=uuid.uuid4(), name="Skill", url=None, content="old body", tags=[]
-    )
+    skill = SimpleNamespace(id=uuid.uuid4(), name="Skill", url=None, content="old body", tags=[])
     _stub_manageable_gate(monkeypatch, entity=skill)
     created: list = []
     monkeypatch.setattr(database, "async_session", _session_factory(created))
 
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
     oversized = "x" * (1024 * 1024 + 1)
-    result = await _call(
-        executor, "update_skill", skill_id=str(skill.id), content=oversized
-    )
+    result = await _call(executor, "update_skill", skill_id=str(skill.id), content=oversized)
 
     assert "exceeds maximum size" in result.content
     assert skill.content == "old body"  # untouched
@@ -2328,9 +2261,7 @@ async def test_create_agent_rejects_non_uuid_binding_ids(monkeypatch):
     created: list = []
     monkeypatch.setattr(database, "async_session", _session_factory(created))
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
-    result = await _call(
-        executor, "create_agent", name="My Agent", knowledge_base_ids="not-a-uuid"
-    )
+    result = await _call(executor, "create_agent", name="My Agent", knowledge_base_ids="not-a-uuid")
     assert "Invalid knowledge_base_ids" in result.content
     assert all(c.commits == 0 for c in created)
 
@@ -2476,9 +2407,7 @@ async def test_create_mcp_server_rejects_whitespace_name(monkeypatch):
     created: list = []
     monkeypatch.setattr(database, "async_session", _session_factory(created))
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
-    result = await _call(
-        executor, "create_mcp_server", name="   ", transport="stdio", command="x"
-    )
+    result = await _call(executor, "create_mcp_server", name="   ", transport="stdio", command="x")
     assert "name is required" in result.content
     assert all(c.commits == 0 for c in created)
 
@@ -2507,16 +2436,12 @@ async def test_create_custom_tool_rejects_whitespace_name(monkeypatch):
 @pytest.mark.asyncio
 async def test_update_knowledge_base_strips_name(monkeypatch):
     """update_knowledge_base canonicalises a padded name to its stripped form."""
-    kb = SimpleNamespace(
-        id=uuid.uuid4(), name="Old", description=None, tags=[], is_builtin=False
-    )
+    kb = SimpleNamespace(id=uuid.uuid4(), name="Old", description=None, tags=[], is_builtin=False)
     _stub_manageable_gate(monkeypatch, entity=kb)
     created: list = []
     monkeypatch.setattr(database, "async_session", _session_factory(created))
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
-    result = await _call(
-        executor, "update_knowledge_base", knowledge_base_id=str(kb.id), name="  Docs  "
-    )
+    result = await _call(executor, "update_knowledge_base", knowledge_base_id=str(kb.id), name="  Docs  ")
     assert not result.is_error
     assert kb.name == "Docs"  # stored stripped
     assert created[0].commits == 1
@@ -2560,9 +2485,7 @@ async def test_create_agent_handles_null_name(monkeypatch):
 async def test_update_knowledge_base_handles_null_name_and_description(monkeypatch):
     """``null`` name/description on update must be treated as "leave unchanged"
     (no AttributeError), so with no other field it's a clean no-op."""
-    kb = SimpleNamespace(
-        id=uuid.uuid4(), name="Old", description="orig", tags=[], is_builtin=False
-    )
+    kb = SimpleNamespace(id=uuid.uuid4(), name="Old", description="orig", tags=[], is_builtin=False)
     _stub_manageable_gate(monkeypatch, entity=kb)
     created: list = []
     monkeypatch.setattr(database, "async_session", _session_factory(created))
@@ -2718,9 +2641,7 @@ async def test_create_skill_handles_null_url_and_content(monkeypatch):
     created: list = []
     monkeypatch.setattr(database, "async_session", _session_factory(created))
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
-    result = await _call(
-        executor, "create_skill", name="My Skill", url=None, content=None
-    )
+    result = await _call(executor, "create_skill", name="My Skill", url=None, content=None)
     assert not result.is_error
     assert "Provide either" in result.content
     assert all(c.commits == 0 for c in created)
@@ -2824,9 +2745,7 @@ async def test_get_agent_returns_full_persona(monkeypatch):
     created: list = []
     # Empty prompt/skill/handover lists -> no id->name lookups execute, so only
     # two executes are needed: the agent row then the assignment count.
-    monkeypatch.setattr(
-        database, "async_session", _session_factory(created, execute_results=[agent, 0])
-    )
+    monkeypatch.setattr(database, "async_session", _session_factory(created, execute_results=[agent, 0]))
 
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
     result = await _call(executor, "get_agent", agent_id=str(agent.id))
@@ -2858,9 +2777,7 @@ async def test_get_prompt_returns_full_content(monkeypatch):
         user_id=None,
     )
     created: list = []
-    monkeypatch.setattr(
-        database, "async_session", _session_factory(created, execute_results=[prompt])
-    )
+    monkeypatch.setattr(database, "async_session", _session_factory(created, execute_results=[prompt]))
 
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
     result = await _call(executor, "get_prompt", prompt_id=str(prompt.id))
@@ -2903,9 +2820,7 @@ async def test_update_agent_company_managed_requires_admin(monkeypatch):
     monkeypatch.setattr(database, "async_session", _session_factory(created))
 
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
-    result = await _call(
-        executor, "update_agent", agent_id=str(agent.id), is_company_managed="true"
-    )
+    result = await _call(executor, "update_agent", agent_id=str(agent.id), is_company_managed="true")
 
     assert not result.is_error
     assert "Only admins" in result.content
@@ -2930,16 +2845,12 @@ async def test_update_agent_company_managed_admin_toggles(monkeypatch):
         _agent.is_company_managed = want
         return None
 
-    monkeypatch.setattr(
-        builtin_tools_module, "_apply_agent_company_managed_toggle", _toggle
-    )
+    monkeypatch.setattr(builtin_tools_module, "_apply_agent_company_managed_toggle", _toggle)
     created: list = []
     monkeypatch.setattr(database, "async_session", _session_factory(created))
 
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
-    result = await _call(
-        executor, "update_agent", agent_id=str(agent.id), is_company_managed="true"
-    )
+    result = await _call(executor, "update_agent", agent_id=str(agent.id), is_company_managed="true")
 
     assert not result.is_error
     assert "company-managed" in result.content
@@ -2967,9 +2878,7 @@ async def test_update_agent_company_managed_noop_when_unchanged(monkeypatch):
     monkeypatch.setattr(database, "async_session", _session_factory(created))
 
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
-    result = await _call(
-        executor, "update_agent", agent_id=str(agent.id), is_company_managed="true"
-    )
+    result = await _call(executor, "update_agent", agent_id=str(agent.id), is_company_managed="true")
 
     assert not result.is_error
     assert "No fields to update" in result.content
@@ -2978,7 +2887,8 @@ async def test_update_agent_company_managed_noop_when_unchanged(monkeypatch):
 
 def test_workset_is_no_builtin_tool_id():
     """#5257: ``workset`` is a sub-suite of ``coordination``, never an id a caller names."""
-    from app.services.builtin_tools.agent_builder import _VALID_BUILTIN_TOOL_IDS
+    from app.services.builtin_tools.agent_builder import \
+        _VALID_BUILTIN_TOOL_IDS
 
     assert "workset" not in _VALID_BUILTIN_TOOL_IDS
     assert "coordination" in _VALID_BUILTIN_TOOL_IDS
@@ -3018,9 +2928,7 @@ def test_every_registered_group_and_nothing_else_is_a_valid_builtin_tool_id():
     group the settings picker sets, and no former id (#5257)."""
     from app.services.builtin_tool_groups import BUILTIN_TOOL_GROUPS
     from app.services.builtin_tools.agent_builder import (
-        _VALID_BUILTIN_TOOL_IDS,
-        _advertised_builtin_tool_ids,
-    )
+        _VALID_BUILTIN_TOOL_IDS, _advertised_builtin_tool_ids)
 
     groups = {group.id for group in BUILTIN_TOOL_GROUPS}
     assert set(_VALID_BUILTIN_TOOL_IDS) == groups
@@ -3143,9 +3051,8 @@ async def test_update_agent_company_managed_rejects_personal_binding(monkeypatch
     committed. The toggle helper only guards the private -> company-managed flip,
     so this end-of-update check is what mirrors ``PUT /agents/{id}`` for binding
     edits on an already-shared agent."""
-    from fastapi import HTTPException
-
     import app.services.agent_bindings as agent_bindings_module
+    from fastapi import HTTPException
 
     # A real Agent model (not a SimpleNamespace) so the update flow's
     # ``prune_orphaned_knowledge_base_permissions`` call — which now runs
@@ -3206,9 +3113,7 @@ async def test_create_agent_company_managed_requires_admin(monkeypatch):
     monkeypatch.setattr(database, "async_session", _session_factory(created))
 
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
-    result = await _call(
-        executor, "create_agent", name="Shared Bot", is_company_managed=True
-    )
+    result = await _call(executor, "create_agent", name="Shared Bot", is_company_managed=True)
 
     assert not result.is_error
     assert "Only admins can create company-managed agents" in result.content
@@ -3436,9 +3341,7 @@ async def test_get_skill_returns_full_content(monkeypatch):
         user_id=None,
     )
     created: list = []
-    monkeypatch.setattr(
-        database, "async_session", _session_factory(created, execute_results=[skill])
-    )
+    monkeypatch.setattr(database, "async_session", _session_factory(created, execute_results=[skill]))
 
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
     result = await _call(executor, "get_skill", skill_id=str(skill.id))
@@ -3811,9 +3714,7 @@ async def test_update_knowledge_base_company_managed_requires_admin(monkeypatch)
     async def _toggle_must_not_run(*_a, **_k):
         raise AssertionError("toggle must not run for a non-admin")
 
-    monkeypatch.setattr(
-        api_helpers, "handle_company_managed_toggle", _toggle_must_not_run
-    )
+    monkeypatch.setattr(api_helpers, "handle_company_managed_toggle", _toggle_must_not_run)
     created: list = []
     monkeypatch.setattr(database, "async_session", _session_factory(created))
 
@@ -3889,9 +3790,7 @@ async def test_update_knowledge_base_company_managed_noop_when_unchanged(monkeyp
     async def _toggle_must_not_run(*_a, **_k):
         raise AssertionError("toggle must not run when the value is unchanged")
 
-    monkeypatch.setattr(
-        api_helpers, "handle_company_managed_toggle", _toggle_must_not_run
-    )
+    monkeypatch.setattr(api_helpers, "handle_company_managed_toggle", _toggle_must_not_run)
     created: list = []
     monkeypatch.setattr(database, "async_session", _session_factory(created))
 
@@ -3917,9 +3816,7 @@ async def test_create_knowledge_base_company_managed_requires_admin(monkeypatch)
     monkeypatch.setattr(database, "async_session", _session_factory(created))
 
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
-    result = await _call(
-        executor, "create_knowledge_base", name="Shared KB", is_company_managed=True
-    )
+    result = await _call(executor, "create_knowledge_base", name="Shared KB", is_company_managed=True)
 
     assert not result.is_error
     assert "Only admins" in result.content
@@ -3935,9 +3832,7 @@ async def test_create_knowledge_base_company_managed_admin_creates(monkeypatch):
     monkeypatch.setattr(database, "async_session", _session_factory(created))
 
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
-    result = await _call(
-        executor, "create_knowledge_base", name="Shared KB", is_company_managed=True
-    )
+    result = await _call(executor, "create_knowledge_base", name="Shared KB", is_company_managed=True)
 
     assert not result.is_error
     assert "created successfully" in result.content
@@ -4461,9 +4356,7 @@ async def test_update_agent_temperature_out_of_range_rejected(monkeypatch):
     monkeypatch.setattr(database, "async_session", _session_factory(created))
 
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
-    result = await _call(
-        executor, "update_agent", agent_id=str(agent.id), temperature="5"
-    )
+    result = await _call(executor, "update_agent", agent_id=str(agent.id), temperature="5")
 
     assert not result.is_error
     assert "temperature must be at most" in result.content
@@ -4558,9 +4451,7 @@ async def test_update_agent_sets_output_schema_json(monkeypatch):
         "properties": {"response": {"type": "string"}},
     }
 
-    bad = await _call(
-        executor, "update_agent", agent_id=str(agent.id), output_schema="not json"
-    )
+    bad = await _call(executor, "update_agent", agent_id=str(agent.id), output_schema="not json")
     assert "must be a valid JSON object" in bad.content
 
 
@@ -4702,9 +4593,7 @@ async def test_update_agent_clear_llm_provider_also_clears_provider_id(monkeypat
 async def test_update_agent_clearing_the_provider_never_checks_the_id_sent_with_it(monkeypatch):
     """The call clears the provider, which clears the id it also sends,
     so that id is never stored and is not refused for naming no config."""
-    agent = Agent(
-        id=uuid.uuid4(), name="Pinned", llm_provider="openai", llm_provider_id=uuid.uuid4()
-    )
+    agent = Agent(id=uuid.uuid4(), name="Pinned", llm_provider="openai", llm_provider_id=uuid.uuid4())
     _stub_writable_agent(monkeypatch, agent=agent)
     created: list = []
     monkeypatch.setattr(database, "async_session", _session_factory(created))
@@ -4774,9 +4663,7 @@ async def test_update_agent_web_token_not_backfilled_on_unrelated_update(monkeyp
     backfilled when web_enabled is not part of THIS update (mirrors REST, which
     gates the backfill on ``body.web_enabled`` truthiness, not the stored
     flag)."""
-    agent = Agent(
-        id=uuid.uuid4(), name="Legacy Web", web_enabled=True, web_token=None
-    )
+    agent = Agent(id=uuid.uuid4(), name="Legacy Web", web_enabled=True, web_token=None)
     _stub_writable_agent(monkeypatch, agent=agent)
     created: list = []
     monkeypatch.setattr(database, "async_session", _session_factory(created))
@@ -4798,9 +4685,7 @@ async def test_update_agent_web_token_not_backfilled_on_unrelated_update(monkeyp
 async def test_update_agent_web_token_generated_when_web_enabled_set(monkeypatch):
     """Enabling web exposure in THIS call auto-generates the web_token (parity
     with REST when ``body.web_enabled`` is truthy)."""
-    agent = Agent(
-        id=uuid.uuid4(), name="Newly Web", web_enabled=False, web_token=None
-    )
+    agent = Agent(id=uuid.uuid4(), name="Newly Web", web_enabled=False, web_token=None)
     _stub_writable_agent(monkeypatch, agent=agent)
     created: list = []
     monkeypatch.setattr(database, "async_session", _session_factory(created))
@@ -4861,9 +4746,7 @@ async def test_update_agent_only_checks_the_channel_bots_it_adds(monkeypatch):
 
     monkeypatch.setattr(agent_bindings_module, "validate_channel_config", _ok_validate)
     stored_bot, new_bot = str(uuid.uuid4()), str(uuid.uuid4())
-    agent = Agent(
-        id=uuid.uuid4(), name="Chan", channel_config={"teams": {"channel_bot_id": stored_bot}}
-    )
+    agent = Agent(id=uuid.uuid4(), name="Chan", channel_config={"teams": {"channel_bot_id": stored_bot}})
     _stub_writable_agent(monkeypatch, agent=agent)
     _admin_caller(monkeypatch, is_admin=False)
     created: list = []
@@ -4897,9 +4780,7 @@ async def test_update_agent_only_checks_the_channel_bots_it_adds(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("strict", [False, True], ids=["default", "strict-admin-access"])
-async def test_update_agent_checks_an_added_bot_with_the_agent_tools_admin_bypass(
-    monkeypatch, strict
-):
+async def test_update_agent_checks_an_added_bot_with_the_agent_tools_admin_bypass(monkeypatch, strict):
     """An admin's agent adding a bot: its visibility check takes the agent
     tools' admin bypass, which strict admin access withdraws; the
     admin-only ``bypass_whitelist`` check still reads the admin role."""
@@ -5017,9 +4898,7 @@ async def test_update_agent_shared_group_permissions_empty_dict_collapses_to_non
     _stub_writable_agent(monkeypatch, agent=agent)
     created: list = []
     # The group lookup finds the granted group.
-    monkeypatch.setattr(
-        database, "async_session", _session_factory(created, execute_results=[[(gid,)]])
-    )
+    monkeypatch.setattr(database, "async_session", _session_factory(created, execute_results=[[(gid,)]]))
 
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(owner))
     # Empty dict → None (never persisted as non-canonical {}).
@@ -5054,17 +4933,11 @@ async def test_update_agent_group_grants_go_through_the_rest_writer(monkeypatch)
     agent = Agent(id=uuid.uuid4(), name="Shared", user_id=owner, shared_group_ids=[stored])
     _stub_writable_agent(monkeypatch, agent=agent)
     created: list = []
-    monkeypatch.setattr(
-        database, "async_session", _session_factory(created, execute_results=[[(stored,)]])
-    )
+    monkeypatch.setattr(database, "async_session", _session_factory(created, execute_results=[[(stored,)]]))
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(owner))
 
-    added = await _call(
-        executor, "update_agent", agent_id=str(agent.id), shared_group_ids=f"{stored},{unknown}"
-    )
-    assert added.content == (
-        f"Cannot share agent **Shared**: Cannot share with unknown group(s): {unknown}"
-    )
+    added = await _call(executor, "update_agent", agent_id=str(agent.id), shared_group_ids=f"{stored},{unknown}")
+    assert added.content == (f"Cannot share agent **Shared**: Cannot share with unknown group(s): {unknown}")
     tier = await _call(
         executor,
         "update_agent",
@@ -5091,9 +4964,7 @@ async def test_update_agent_refuses_a_grant_change_by_a_non_owner_non_admin(monk
     _stub_writable_agent(monkeypatch, agent=agent)
     _admin_caller(monkeypatch, is_admin=False)
     created: list = []
-    monkeypatch.setattr(
-        database, "async_session", _session_factory(created, execute_results=[[(gid,)]])
-    )
+    monkeypatch.setattr(database, "async_session", _session_factory(created, execute_results=[[(gid,)]]))
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
 
     result = await _call(
@@ -5102,9 +4973,7 @@ async def test_update_agent_refuses_a_grant_change_by_a_non_owner_non_admin(monk
         agent_id=str(agent.id),
         shared_group_permissions=f'{{"{gid}": "config_with_chats"}}',
     )
-    assert "Only the owner or an admin can change who this agent is shared with" in (
-        result.content
-    )
+    assert "Only the owner or an admin can change who this agent is shared with" in (result.content)
     assert all(session.commits == 0 for session in created)
 
 
@@ -5216,9 +5085,7 @@ async def test_update_agent_element_bindings_validate_value_shapes(monkeypatch):
         integration_element_bindings='{"github:repo": [{"id": "1", "name": "repo"}]}',
     )
     assert not ok.is_error
-    assert agent.integration_element_bindings == {
-        "github:repo": [{"id": "1", "name": "repo"}]
-    }
+    assert agent.integration_element_bindings == {"github:repo": [{"id": "1", "name": "repo"}]}
 
     bad = await _call(
         executor,
@@ -5333,9 +5200,7 @@ async def test_update_agent_personal_binding_skipped_on_remove(monkeypatch):
         mcp_server_ids=[m1, m2],
     )
     _stub_writable_agent(monkeypatch, agent=agent)
-    _stub_personal_bindings(
-        monkeypatch, error="validator must not run for pure removals"
-    )
+    _stub_personal_bindings(monkeypatch, error="validator must not run for pure removals")
     created: list = []
     monkeypatch.setattr(database, "async_session", _session_factory(created))
 
@@ -5369,9 +5234,7 @@ async def test_update_agent_company_managed_skips_personal_binding_check(monkeyp
         knowledge_base_permissions=None,
     )
     _stub_writable_agent(monkeypatch, agent=agent)
-    _stub_personal_bindings(
-        monkeypatch, error="personal validator must not run for company-managed"
-    )
+    _stub_personal_bindings(monkeypatch, error="personal validator must not run for company-managed")
     created: list = []
     monkeypatch.setattr(database, "async_session", _session_factory(created))
 
@@ -5528,15 +5391,11 @@ async def test_update_agent_channel_config_accepts_object_value(monkeypatch):
         executor,
         "update_agent",
         agent_id=str(agent.id),
-        channel_config=(
-            '{"slack": {"channel_bot_id": "' + bot_id + '", "receive_enabled": true}}'
-        ),
+        channel_config=('{"slack": {"channel_bot_id": "' + bot_id + '", "receive_enabled": true}}'),
     )
 
     assert not result.is_error
-    assert agent.channel_config == {
-        "slack": {"channel_bot_id": bot_id, "receive_enabled": True}
-    }
+    assert agent.channel_config == {"slack": {"channel_bot_id": bot_id, "receive_enabled": True}}
     assert "slack" in (agent.available_channel_types or [])
     assert created[0].commits == 1
 
@@ -5742,9 +5601,7 @@ async def test_create_agent_personal_binding_admin_bypasses(monkeypatch):
 async def test_create_agent_personal_binding_skipped_without_bindings(monkeypatch):
     """A personal agent created with NO bindings skips the visibility validator
     entirely (nothing to validate). The stubbed validator raises if reached."""
-    _stub_personal_bindings(
-        monkeypatch, error="validator must not run without bindings"
-    )
+    _stub_personal_bindings(monkeypatch, error="validator must not run without bindings")
     created: list = []
     monkeypatch.setattr(database, "async_session", _session_factory(created))
 
@@ -5769,9 +5626,7 @@ async def test_create_agent_company_managed_skips_personal_binding_check(monkeyp
     to raise) is never reached."""
     kb_id = str(uuid.uuid4())
     _admin_caller(monkeypatch, is_admin=True)
-    _stub_personal_bindings(
-        monkeypatch, error="personal validator must not run for company-managed"
-    )
+    _stub_personal_bindings(monkeypatch, error="personal validator must not run for company-managed")
     created: list = []
     monkeypatch.setattr(database, "async_session", _session_factory(created))
 
@@ -5799,15 +5654,17 @@ _PACKAGE_ORIGIN_WRITES = [
     ("delete_custom_tool", {}, "Custom tools imported from skill packages cannot be deleted"),
     ("update_knowledge_base", {"name": "Renamed"}, "Knowledge bases imported from skill packages cannot be modified"),
     ("delete_knowledge_base", {}, "Knowledge bases imported from skill packages cannot be deleted"),
-    ("delete_kb_document", {"document_id": "__doc__"}, "Knowledge bases imported from skill packages cannot be modified"),
+    (
+        "delete_kb_document",
+        {"document_id": "__doc__"},
+        "Knowledge bases imported from skill packages cannot be modified",
+    ),
 ]
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("tool_name", "extra", "refusal"), _PACKAGE_ORIGIN_WRITES)
-async def test_builder_writes_refuse_a_package_installed_entity(
-    monkeypatch, tool_name, extra, refusal
-):
+async def test_builder_writes_refuse_a_package_installed_entity(monkeypatch, tool_name, extra, refusal):
     """The REST routes refuse these writes on a package-installed entity; the
     builder tools, another write surface, must refuse them too - even for the
     owner or an admin, whom the manage gate lets through."""
@@ -5823,9 +5680,7 @@ async def test_builder_writes_refuse_a_package_installed_entity(
     _stub_manageable_gate(monkeypatch, entity=entity, package_origin=True)
     doc = SimpleNamespace(id=uuid.uuid4(), filename="a.md", chunk_count=1, knowledge_base_id=entity.id)
     created: list = []
-    monkeypatch.setattr(
-        database, "async_session", _session_factory(created, execute_results=[doc])
-    )
+    monkeypatch.setattr(database, "async_session", _session_factory(created, execute_results=[doc]))
     id_arg = "tool_id" if "custom_tool" in tool_name else "knowledge_base_id"
     arguments = {id_arg: str(entity.id)}
     for key, value in extra.items():
@@ -5842,9 +5697,7 @@ async def test_builder_writes_refuse_a_package_installed_entity(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("tool_name", ["update_custom_tool", "update_knowledge_base"])
-async def test_builder_writes_still_work_on_an_entity_no_package_installed(
-    monkeypatch, tool_name
-):
+async def test_builder_writes_still_work_on_an_entity_no_package_installed(monkeypatch, tool_name):
     monkeypatch.setattr(config_module.settings, "disable_custom_tools", False, raising=False)
     entity = SimpleNamespace(id=uuid.uuid4(), name="Mine", is_builtin=False, tags=[])
     _stub_manageable_gate(monkeypatch, entity=entity, package_origin=False)
@@ -5879,14 +5732,10 @@ async def test_add_kb_document_refuses_a_package_installed_knowledge_base(monkey
     )
     _stub_package_origin(monkeypatch, True)
     created: list = []
-    monkeypatch.setattr(
-        database, "async_session", _session_factory(created, execute_results=[[], kb])
-    )
+    monkeypatch.setattr(database, "async_session", _session_factory(created, execute_results=[[], kb]))
 
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(caller.id))
-    result = await _call(
-        executor, "add_kb_document", knowledge_base_id=str(kb.id), title="t", content="body"
-    )
+    result = await _call(executor, "add_kb_document", knowledge_base_id=str(kb.id), title="t", content="body")
 
     assert "Knowledge bases imported from skill packages cannot be modified" in result.content
     assert created[0].added == []
@@ -5914,19 +5763,12 @@ async def test_add_kb_document_refuses_a_read_only_knowledge_base_for_its_owner(
     )
     _stub_package_origin(monkeypatch, False)
     created: list = []
-    monkeypatch.setattr(
-        database, "async_session", _session_factory(created, execute_results=[[], kb])
-    )
+    monkeypatch.setattr(database, "async_session", _session_factory(created, execute_results=[[], kb]))
 
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(caller.id))
-    result = await _call(
-        executor, "add_kb_document", knowledge_base_id=str(kb.id), title="t", content="body"
-    )
+    result = await _call(executor, "add_kb_document", knowledge_base_id=str(kb.id), title="t", content="body")
 
-    assert (
-        "'Ground truth' is read-only: its content is locked, so you cannot add "
-        "documents to it." in result.content
-    )
+    assert "'Ground truth' is read-only: its content is locked, so you cannot add documents to it." in result.content
     assert created[0].added == []
     assert created[0].commits == 0
     assert kb.document_count == 3
@@ -5940,9 +5782,7 @@ async def test_add_kb_document_refuses_a_read_only_knowledge_base_for_its_owner(
         ("delete_knowledge_base", {}, "so you cannot delete it"),
     ],
 )
-async def test_builder_deletes_refuse_a_read_only_knowledge_base(
-    monkeypatch, tool_name, extra, refusal
-):
+async def test_builder_deletes_refuse_a_read_only_knowledge_base(monkeypatch, tool_name, extra, refusal):
     """Deleting a document of, or the whole, read-only KB is refused like the
     REST routes refuse it - even for the owner the manage gate lets through."""
     kb = SimpleNamespace(
@@ -5957,9 +5797,7 @@ async def test_builder_deletes_refuse_a_read_only_knowledge_base(
     _stub_manageable_gate(monkeypatch, entity=kb, package_origin=False)
     doc = SimpleNamespace(id=uuid.uuid4(), filename="a.md", chunk_count=1, knowledge_base_id=kb.id)
     created: list = []
-    monkeypatch.setattr(
-        database, "async_session", _session_factory(created, execute_results=[doc])
-    )
+    monkeypatch.setattr(database, "async_session", _session_factory(created, execute_results=[doc]))
     arguments = {"knowledge_base_id": str(kb.id)}
     for key, value in extra.items():
         arguments[key] = str(doc.id) if value == "__doc__" else value
@@ -6004,10 +5842,7 @@ async def test_update_mcp_server_masked_arg_keeps_the_stored_token(monkeypatch):
         executor,
         "update_mcp_server",
         server_id=str(srv.id),
-        args=(
-            f'["-y", "other-server", "--client-secret", "***", '
-            f'"{mask_secret_arg(_BUILDER_TOKEN)}"]'
-        ),
+        args=(f'["-y", "other-server", "--client-secret", "***", "{mask_secret_arg(_BUILDER_TOKEN)}"]'),
     )
 
     assert not result.is_error
@@ -6105,7 +5940,8 @@ async def test_update_mcp_server_judges_the_restored_token_url(monkeypatch):
     async def _refused(url):
         judged.append(url)
         if "cs-s3cret" in url:
-            from app.integrations.token_endpoint import TokenEndpointRefusedError
+            from app.integrations.token_endpoint import \
+                TokenEndpointRefusedError
 
             raise TokenEndpointRefusedError("refused")
 
@@ -6170,8 +6006,7 @@ async def test_update_mcp_server_url_edited_around_its_mask_is_refused(monkeypat
     )
 
     assert result.content == (
-        "The URL is still masked and does not match the stored one. "
-        "Ask the user for the full URL."
+        "The URL is still masked and does not match the stored one. Ask the user for the full URL."
     )
     assert srv.url == _BUILDER_URL
     assert created[0].commits == 0
@@ -6198,9 +6033,7 @@ async def test_get_mcp_server_shows_the_url_masked(monkeypatch):
 
     monkeypatch.setattr(api_helpers, "get_user_group_ids", _no_groups)
     created: list = []
-    monkeypatch.setattr(
-        database, "async_session", _session_factory(created, execute_results=[srv])
-    )
+    monkeypatch.setattr(database, "async_session", _session_factory(created, execute_results=[srv]))
 
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
     result = await _call(executor, "get_mcp_server", server_id=str(srv.id))
@@ -6217,9 +6050,7 @@ async def test_get_mcp_server_shows_the_url_masked(monkeypatch):
     [(False, False), (True, True)],
     ids=["sent-back-as-read", "token-moved"],
 )
-async def test_update_mcp_server_masked_args_are_restored_before_the_repoint_check(
-    monkeypatch, moved, refused
-):
+async def test_update_mcp_server_masked_args_are_restored_before_the_repoint_check(monkeypatch, moved, refused):
     """The re-point check compares the arguments to the stored ones:
     it sees them restored, so sending them back as read is no re-point of a
     reference the caller could not write, while a token moved elsewhere is."""
@@ -6244,14 +6075,10 @@ async def test_update_mcp_server_masked_args_are_restored_before_the_repoint_che
     sent = [shown[-1], *shown[:-1]] if moved else shown
 
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
-    result = await _call(
-        executor, "update_mcp_server", server_id=str(srv.id), args=json.dumps(sent)
-    )
+    result = await _call(executor, "update_mcp_server", server_id=str(srv.id), args=json.dumps(sent))
 
     if refused:
-        assert result.content == (
-            "MCP server not updated - keeps a reference you could not write."
-        )
+        assert result.content == ("MCP server not updated - keeps a reference you could not write.")
         assert created[0].commits == 0
     else:
         assert not result.is_error
@@ -6303,7 +6130,11 @@ async def test_create_mcp_server_holds_the_url_to_the_policy(monkeypatch, policy
 async def test_update_mcp_server_judges_the_server_as_it_will_be_saved(monkeypatch):
     _mcp_url_policy("private_networks")
     srv = SimpleNamespace(
-        id=uuid.uuid4(), name="Remote", transport="stdio", command="npx", url="http://127.0.0.1:8080/mcp",
+        id=uuid.uuid4(),
+        name="Remote",
+        transport="stdio",
+        command="npx",
+        url="http://127.0.0.1:8080/mcp",
         relay_group_id=None,
     )
     _stub_manageable_gate(monkeypatch, entity=srv)
@@ -6332,8 +6163,15 @@ async def test_update_mcp_server_masked_url_pasted_back_is_no_new_destination(mo
     _mcp_url_policy("public_only")
     stored = "http://user:pw-s3cret@127.0.0.1:8080/sse"
     srv = SimpleNamespace(
-        id=uuid.uuid4(), name="Kept", transport="sse", command=None, url=stored, args=None,
-        authorize_url=None, token_url=None, relay_group_id=None,
+        id=uuid.uuid4(),
+        name="Kept",
+        transport="sse",
+        command=None,
+        url=stored,
+        args=None,
+        authorize_url=None,
+        token_url=None,
+        relay_group_id=None,
     )
     _stub_manageable_gate(monkeypatch, entity=srv)
     created: list = []
@@ -6352,7 +6190,11 @@ async def test_update_mcp_server_masked_url_pasted_back_is_no_new_destination(mo
 async def test_update_mcp_server_of_a_routed_server_judges_only_what_the_url_spells(monkeypatch):
     _mcp_url_policy("public_only")
     srv = SimpleNamespace(
-        id=uuid.uuid4(), name="Routed", transport="sse", command=None, url="https://mcp.example.com/sse",
+        id=uuid.uuid4(),
+        name="Routed",
+        transport="sse",
+        command=None,
+        url="https://mcp.example.com/sse",
         relay_group_id=uuid.uuid4(),
     )
     _stub_manageable_gate(monkeypatch, entity=srv)

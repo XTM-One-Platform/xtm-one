@@ -7,21 +7,16 @@ import logging
 from pathlib import Path
 
 import pytest
-
 from app.services import consult_watchdog as cw
-from app.services.consult_watchdog import (
-    CONSULT_CANCELLED_ERROR,
-    CONSULT_RETRY_WARN_AFTER,
-    CONSULT_ROLLOUT_ERROR,
-    ConsultCutError,
-    ConsultRetryLedger,
-    ConsultStalledError,
-    ConsultWatchdog,
-    consult_cancel_error,
-    report_consult_retry,
-    rollout_cut_reason,
-    run_watched,
-)
+from app.services.consult_watchdog import (CONSULT_CANCELLED_ERROR,
+                                           CONSULT_RETRY_WARN_AFTER,
+                                           CONSULT_ROLLOUT_ERROR,
+                                           ConsultCutError, ConsultRetryLedger,
+                                           ConsultStalledError,
+                                           ConsultWatchdog,
+                                           consult_cancel_error,
+                                           report_consult_retry,
+                                           rollout_cut_reason, run_watched)
 
 
 class _Clock:
@@ -103,9 +98,7 @@ class TestRunWatched:
             return "never"
 
         with pytest.raises(ConsultStalledError) as info:
-            await asyncio.wait_for(
-                run_watched(turn(), dog, child_run_id="76b3891a", poll_seconds=0.01), timeout=5
-            )
+            await asyncio.wait_for(run_watched(turn(), dog, child_run_id="76b3891a", poll_seconds=0.01), timeout=5)
         assert info.value.child_run_id == "76b3891a"
         assert "76b3891a" in str(info.value)
         assert "never started" in str(info.value)
@@ -256,9 +249,7 @@ class TestRetryLedger:
         recorded: list[tuple[object, dict]] = []
         root = {"local_trace_id": "t1"}
         monkeypatch.setattr(langfuse_tracing, "get_current_trace_ctx", lambda: root)
-        monkeypatch.setattr(
-            langfuse_tracing, "enrich_trace_metadata", lambda ctx, meta: recorded.append((ctx, meta))
-        )
+        monkeypatch.setattr(langfuse_tracing, "enrich_trace_metadata", lambda ctx, meta: recorded.append((ctx, meta)))
         ledger = ConsultRetryLedger()
         for _ in range(CONSULT_RETRY_WARN_AFTER):
             ledger.failed("peer")
@@ -405,9 +396,7 @@ class TestDurableConsultAfterCut:
 
         question = "UX review of PR 42 on head abcdef12, captures attached"
         with pytest.raises(ConsultCutError) as caught:
-            await run_watched(
-                consulted_turn(), ConsultWatchdog(), child_run_id=None, poll_seconds=0.01, cut_check=cut
-            )
+            await run_watched(consulted_turn(), ConsultWatchdog(), child_run_id=None, poll_seconds=0.01, cut_check=cut)
         text = await cw.durable_consult_after_cut(
             user_id="u-1",
             caller_agent_id="dev-agent",

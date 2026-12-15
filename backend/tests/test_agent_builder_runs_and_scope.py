@@ -16,11 +16,10 @@ import uuid
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
-import pytest
-
 import app.api.v1.helpers as api_helpers
 import app.core.database as database
 import app.services.builtin_tools as builtin_tools_module
+import pytest
 from app.tools.base import ToolCall
 
 build_agent_builder_tool = builtin_tools_module.build_agent_builder_tool
@@ -85,9 +84,7 @@ class _FakeSession:
 
     async def execute(self, _stmt):
         self.executed += 1
-        value = (
-            self._execute_results.pop(0) if self._execute_results else None
-        )
+        value = self._execute_results.pop(0) if self._execute_results else None
         if isinstance(value, BaseException):
             raise value
         return _Result(value)
@@ -101,16 +98,12 @@ def _session_factory(created, **kwargs):
 
 
 def _stub_caller(monkeypatch, *, is_admin):
-    fake = SimpleNamespace(
-        id=uuid.uuid4(), role="admin" if is_admin else "user", is_admin=is_admin
-    )
+    fake = SimpleNamespace(id=uuid.uuid4(), role="admin" if is_admin else "user", is_admin=is_admin)
 
     async def _fake(_db, _uid):
         return fake
 
-    monkeypatch.setattr(
-        builtin_tools_module, "_load_caller_user_for_builder", _fake
-    )
+    monkeypatch.setattr(builtin_tools_module, "_load_caller_user_for_builder", _fake)
     return fake
 
 
@@ -125,9 +118,7 @@ def _forbid_group_ids(monkeypatch):
     """Fail the test if the group-membership query is executed."""
 
     async def _fail(_db, _uid):
-        raise AssertionError(
-            "get_user_group_ids must not be called on this path"
-        )
+        raise AssertionError("get_user_group_ids must not be called on this path")
 
     monkeypatch.setattr(api_helpers, "get_user_group_ids", _fail)
 
@@ -136,13 +127,9 @@ def _forbid_caller_load(monkeypatch):
     """Fail the test if the caller ``User`` row is loaded."""
 
     async def _fail(_db, _uid):
-        raise AssertionError(
-            "_load_caller_user_for_builder must not be called on this path"
-        )
+        raise AssertionError("_load_caller_user_for_builder must not be called on this path")
 
-    monkeypatch.setattr(
-        builtin_tools_module, "_load_caller_user_for_builder", _fail
-    )
+    monkeypatch.setattr(builtin_tools_module, "_load_caller_user_for_builder", _fail)
 
 
 def _record_user_visible_filter(monkeypatch):
@@ -217,9 +204,7 @@ def _fake_run(
 
 
 async def _call(executor, tool_name, /, **arguments):
-    return await executor.execute_tool(
-        ToolCall(id=str(uuid.uuid4()), name=tool_name, arguments=arguments)
-    )
+    return await executor.execute_tool(ToolCall(id=str(uuid.uuid4()), name=tool_name, arguments=arguments))
 
 
 # ---------------------------------------------------------------------------
@@ -228,9 +213,7 @@ async def _call(executor, tool_name, /, **arguments):
 
 
 def test_run_tools_registered_and_defined():
-    definitions, executor = build_agent_builder_tool(
-        SimpleNamespace(), str(uuid.uuid4())
-    )
+    definitions, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
     defined = {d.name for d in definitions}
     registered = set(executor.tool_names)
     for name in ("list_runs", "get_run"):
@@ -239,9 +222,7 @@ def test_run_tools_registered_and_defined():
 
 
 def test_list_agents_schema_exposes_scope_and_pagination():
-    definitions, _ = build_agent_builder_tool(
-        SimpleNamespace(), str(uuid.uuid4())
-    )
+    definitions, _ = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
     schema = next(d for d in definitions if d.name == "list_agents").input_schema
     props = schema["properties"]
     assert {"search", "scope", "limit", "offset", "detail"} <= set(props)
@@ -250,9 +231,7 @@ def test_list_agents_schema_exposes_scope_and_pagination():
 
 
 def test_list_runs_schema_exposes_filters_and_pagination():
-    definitions, _ = build_agent_builder_tool(
-        SimpleNamespace(), str(uuid.uuid4())
-    )
+    definitions, _ = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
     schema = next(d for d in definitions if d.name == "list_runs").input_schema
     props = schema["properties"]
     assert {
@@ -272,15 +251,11 @@ def test_list_runs_status_description_matches_engine_vocabulary():
     vocabulary — it must list every accepted status (including the reserved
     'skipped' / 'cancelled') so the description can never drift from the
     validation."""
-    from app.services.assignment_engine import (
-        ACTIVE_RUN_STATUSES,
-        QUEUED_RUN_STATUS,
-        TERMINAL_RUN_STATUSES,
-    )
+    from app.services.assignment_engine import (ACTIVE_RUN_STATUSES,
+                                                QUEUED_RUN_STATUS,
+                                                TERMINAL_RUN_STATUSES)
 
-    definitions, _ = build_agent_builder_tool(
-        SimpleNamespace(), str(uuid.uuid4())
-    )
+    definitions, _ = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
     schema = next(d for d in definitions if d.name == "list_runs").input_schema
     description = schema["properties"]["status"]["description"]
     for status in (*ACTIVE_RUN_STATUSES, QUEUED_RUN_STATUS, *TERMINAL_RUN_STATUSES):
@@ -552,10 +527,7 @@ async def test_list_agents_full_detail_batches_resource_resolution(monkeypatch):
     assert "HiBob [`hibob`]: [Filigran] HiBob (SENSITIVE)" in result.content
     assert "Docs KB" in result.content and "HR KB" in result.content
     assert "web widget: Yes; channels: All channels" in result.content
-    assert (
-        "web widget: No; channels: slack; public catalog: Yes"
-        in result.content
-    )
+    assert "web widget: No; channels: slack; public catalog: Yes" in result.content
     # Exactly 5 queries for the whole page: count, page, assignment counts,
     # KB names, integration names — no per-agent lookups.
     assert created[0].executed == 5
@@ -1089,9 +1061,7 @@ def test_list_runs_search_description_documents_deep_fields():
     """The search now covers run content (trigger payload, actions, error)
     — the schema must say so, and must point at get_run for conversation-log
     search, so the model stops burning iterations on search variants."""
-    definitions, _ = build_agent_builder_tool(
-        SimpleNamespace(), str(uuid.uuid4())
-    )
+    definitions, _ = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
     schema = next(d for d in definitions if d.name == "list_runs").input_schema
     description = schema["properties"]["search"]["description"]
     assert "trigger payload" in description
@@ -1100,9 +1070,7 @@ def test_list_runs_search_description_documents_deep_fields():
 
 
 def test_get_run_schema_exposes_search():
-    definitions, _ = build_agent_builder_tool(
-        SimpleNamespace(), str(uuid.uuid4())
-    )
+    definitions, _ = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
     schema = next(d for d in definitions if d.name == "get_run").input_schema
     assert "search" in schema["properties"]
     # search must stay opt-in.
@@ -1290,9 +1258,7 @@ async def test_get_run_search_returns_excerpts_from_full_content(monkeypatch):
     _forbid_caller_load(monkeypatch)
 
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
-    result = await _call(
-        executor, "get_run", run_id=str(run.id), search="harfanglab"
-    )
+    result = await _call(executor, "get_run", run_id=str(run.id), search="harfanglab")
 
     assert not result.is_error
     assert f"in run `{run.id}`" in result.content
@@ -1317,9 +1283,7 @@ async def test_get_run_search_miss_says_what_was_searched(monkeypatch):
     _forbid_caller_load(monkeypatch)
 
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
-    result = await _call(
-        executor, "get_run", run_id=str(run.id), search="harfanglab"
-    )
+    result = await _call(executor, "get_run", run_id=str(run.id), search="harfanglab")
 
     assert not result.is_error
     assert "No matches for `harfanglab`" in result.content
@@ -1331,11 +1295,9 @@ def test_cross_run_search_payload_expression_excludes_webhook_meta():
     ``_webhook_meta`` before matching, aligning cross-run search with the
     in-run "safe to surface" contract (internal routing metadata can
     neither produce false positives nor be probed via search)."""
+    from app.services.builtin_tools.agent_builder import \
+        _searchable_trigger_payload
     from sqlalchemy.dialects import postgresql
-
-    from app.services.builtin_tools.agent_builder import (
-        _searchable_trigger_payload,
-    )
 
     sql = str(
         _searchable_trigger_payload().compile(
@@ -1359,11 +1321,9 @@ def test_cross_run_search_payload_expression_skips_nul_poisoned_rows():
     refuses both. The exact test is
     ``core/json_sql.json_unparseable``; its agreement with PostgreSQL's own
     cast is ``test_unparseable_json_rows_postgres.py``."""
+    from app.services.builtin_tools.agent_builder import \
+        _searchable_trigger_payload
     from sqlalchemy.dialects import postgresql
-
-    from app.services.builtin_tools.agent_builder import (
-        _searchable_trigger_payload,
-    )
 
     sql = str(
         _searchable_trigger_payload().compile(
@@ -1455,16 +1415,12 @@ def test_search_run_content_caps_total_matches():
     """The excerpt report must stay bounded even when the needle appears
     hundreds of times across a long conversation log."""
     from app.services.builtin_tools.agent_builder import (
-        _RUN_SEARCH_MAX_TOTAL,
-        _search_run_content,
-    )
+        _RUN_SEARCH_MAX_TOTAL, _search_run_content)
 
     run = _fake_run()
     run.trigger_payload = None
     run.trigger_context = None
-    run.messages = [
-        {"role": "assistant", "content": "needle " * 50} for _ in range(50)
-    ]
+    run.messages = [{"role": "assistant", "content": "needle " * 50} for _ in range(50)]
 
     report = _search_run_content(run, "needle")
 

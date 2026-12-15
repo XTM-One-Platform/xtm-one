@@ -14,7 +14,6 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
-
 from app.a2a import tasks as task_svc
 from app.core.config import settings
 from tests import a2a_server_stubs as stubs
@@ -92,9 +91,7 @@ def _no_delegated_work(monkeypatch):
 class TestReaping:
     async def test_abandoned_run_is_driven_to_a_terminal_state(self):
         run = _Run("running")
-        stale = datetime.now(UTC) - timedelta(
-            seconds=settings.a2a_run_lease_seconds + 60
-        )
+        stale = datetime.now(UTC) - timedelta(seconds=settings.a2a_run_lease_seconds + 60)
         task = _Task(run.id, stale)
         count = await task_svc.reap_stale_tasks(_DB([task], [run]))
         assert count == 1
@@ -127,7 +124,6 @@ class TestReaping:
         assert await task_svc.reap_stale_tasks(_DB([task], [None])) == 1
         assert task.reaped is True
 
-
     async def test_what_it_reaped_is_handed_back_to_be_announced(self):
         """The sweep announces after its commit, and can only do that for
         tasks it is told about. Unhanded, a reaped task's terminal state
@@ -135,15 +131,14 @@ class TestReaping:
         run = _Run("running")
         task = _Task(run.id, datetime.now(UTC) - timedelta(days=1))
         handed: list = []
-        assert await task_svc.reap_stale_tasks(
-            _DB([task], [run]), reaped_out=handed
-        ) == 1
+        assert await task_svc.reap_stale_tasks(_DB([task], [run]), reaped_out=handed) == 1
         assert handed == [task]
 
     async def test_nothing_reaped_hands_back_nothing(self):
         handed: list = []
         await task_svc.reap_stale_tasks(_DB([], []), reaped_out=handed)
         assert handed == []
+
 
 class TestReaperScheduling:
     """The reaper only enforces the lease if something actually runs it.

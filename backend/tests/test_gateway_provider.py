@@ -15,25 +15,16 @@ import httpx
 import jwt as pyjwt
 import openai
 import pytest
-
 from app.core.xtm_auth import _normalize_url, get_jwks_payload
 from app.llm.base import ChatMessage, ModelDeclinedError, ModelRetirement
-from app.llm.gateway_provider import (
-    FiligranGatewayProvider,
-    StaticTokenAuth,
-    XtmJwtAuth,
-    _gateway_http_client,
-    _obey_retryable_false,
-    parse_gateway_credential,
-    redact_token,
-)
-from app.llm.identity import (
-    LLMCallerIdentity,
-    _llm_caller,
-    resolve_llm_caller,
-    set_llm_caller,
-)
-from app.llm.music import MusicGenerationError, MusicProviderBusyError, MusicReference, MusicRequest
+from app.llm.gateway_provider import (FiligranGatewayProvider, StaticTokenAuth,
+                                      XtmJwtAuth, _gateway_http_client,
+                                      _obey_retryable_false,
+                                      parse_gateway_credential, redact_token)
+from app.llm.identity import (LLMCallerIdentity, _llm_caller,
+                              resolve_llm_caller, set_llm_caller)
+from app.llm.music import (MusicGenerationError, MusicProviderBusyError,
+                           MusicReference, MusicRequest)
 from app.llm.openai_compat import is_retryable_openai
 from app.tools.base import ToolDefinition
 from tests.gateway_helpers import gateway_refusal_body, gateway_throttle_body
@@ -55,7 +46,8 @@ def _clear_caller_context():
 
 def _public_key():
     """This platform's Ed25519 public key, as PyJWT expects it."""
-    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import \
+        Ed25519PublicKey
 
     jwk = get_jwks_payload()["keys"][0]
     import base64
@@ -84,9 +76,7 @@ class TestXtmJwtAuth:
         assert bearer.startswith("Bearer ")
         token = bearer.removeprefix("Bearer ")
         # Verifies against this platform's own JWKS (what the gateway fetches).
-        claims = pyjwt.decode(
-            token, _public_key(), algorithms=["EdDSA"], audience=AUD
-        )
+        claims = pyjwt.decode(token, _public_key(), algorithms=["EdDSA"], audience=AUD)
         assert claims["sub"] == str(USER_ID)
         assert claims["email"] == EMAIL
         assert claims["aud"] == AUD
@@ -126,12 +116,8 @@ class TestXtmJwtAuth:
         auth = XtmJwtAuth(AUD)
         t1 = _run_auth_flow(auth).headers["Authorization"]
         t2 = _run_auth_flow(auth).headers["Authorization"]
-        j1 = pyjwt.decode(
-            t1.removeprefix("Bearer "), _public_key(), algorithms=["EdDSA"], audience=AUD
-        )
-        j2 = pyjwt.decode(
-            t2.removeprefix("Bearer "), _public_key(), algorithms=["EdDSA"], audience=AUD
-        )
+        j1 = pyjwt.decode(t1.removeprefix("Bearer "), _public_key(), algorithms=["EdDSA"], audience=AUD)
+        j2 = pyjwt.decode(t2.removeprefix("Bearer "), _public_key(), algorithms=["EdDSA"], audience=AUD)
         assert j1["jti"] != j2["jti"]
 
 
@@ -261,9 +247,7 @@ class TestTokenRedaction:
 
         provider = FiligranGatewayProvider(
             api_key=f"{GATEWAY_URL}||||{token}",
-            http_client=_gateway_http_client(
-                StaticTokenAuth(token), token, transport=httpx.MockTransport(handler)
-            ),
+            http_client=_gateway_http_client(StaticTokenAuth(token), token, transport=httpx.MockTransport(handler)),
         )
         messages = [ChatMessage(role="user", content="hi")]
         with pytest.raises(Exception) as exc:
@@ -277,12 +261,12 @@ class TestTokenRedaction:
 
         text = repr(exc.value) + str(exc.value) + str(getattr(exc.value, "body", ""))
         assert token not in text
-        assert "s3cret\\\"token" not in text  # the JSON-escaped form
+        assert 's3cret\\"token' not in text  # the JSON-escaped form
         assert "***" in text
 
     def test_redaction_covers_the_encoded_forms(self):
         token = 'abc"def/ghi=jkl'
-        assert redact_token(f'x {token} y', token) == "x *** y"
+        assert redact_token(f"x {token} y", token) == "x *** y"
         assert redact_token('x abc\\"def/ghi=jkl y', token) == "x *** y"
         assert redact_token("x abc%22def%2Fghi%3Djkl y", token) == "x *** y"
 
@@ -312,10 +296,14 @@ class TestTokenRedaction:
 class TestRetryableFalse:
     """A gateway 502 marked ``retryable: false`` is sent once (#11619)."""
 
-    _UPSTREAM_400 = {"error": {
-        "message": "upstream returned status 400 Bad Request",
-        "type": "provider_error", "code": "provider_error", "retryable": False,
-    }}
+    _UPSTREAM_400 = {
+        "error": {
+            "message": "upstream returned status 400 Bad Request",
+            "type": "provider_error",
+            "code": "provider_error",
+            "retryable": False,
+        }
+    }
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("call", ["chat", "chat_stream"])
@@ -391,12 +379,24 @@ class TestGatewayThrottle:
             (502, "<html>Bad Gateway</html>", False),
             (500, gateway_throttle_body(), False),
             # The gateway shedding load: the caller should slow down too.
-            (503, {"error": {"message": "gateway overloaded", "code": "gateway_overloaded", "retry_after_seconds": 1}},
-             True),
+            (
+                503,
+                {"error": {"message": "gateway overloaded", "code": "gateway_overloaded", "retry_after_seconds": 1}},
+                True,
+            ),
             (503, {"error": {"message": "unavailable", "code": "service_unavailable"}}, False),
         ],
-        ids=["throttled", "circuit-open", "unwrapped", "plain-fault", "refusal", "html", "not-502", "overloaded",
-             "other-503"],
+        ids=[
+            "throttled",
+            "circuit-open",
+            "unwrapped",
+            "plain-fault",
+            "refusal",
+            "html",
+            "not-502",
+            "overloaded",
+            "other-503",
+        ],
     )
     def test_only_a_gateway_throttle_counts_as_a_rate_limit(self, status, body, expected):
         from app.llm.base import is_rate_limit_error
@@ -444,8 +444,18 @@ class TestGatewayThrottle:
     @pytest.mark.parametrize(
         ("status", "body", "retry_after"),
         [
-            (429, {"error": {"message": "quota exceeded", "type": "quota_exceeded", "code": "quota_exceeded",
-                             "retry_after_seconds": 86400}}, 86400),
+            (
+                429,
+                {
+                    "error": {
+                        "message": "quota exceeded",
+                        "type": "quota_exceeded",
+                        "code": "quota_exceeded",
+                        "retry_after_seconds": 86400,
+                    }
+                },
+                86400,
+            ),
             (502, {"error": {**gateway_throttle_body(circuit_open=True)["error"], "retry_after_seconds": 120}}, 120),
         ],
         ids=["quota-exceeded", "long-circuit-open"],
@@ -500,13 +510,20 @@ class TestGatewayThrottle:
     @pytest.mark.asyncio
     async def test_an_embedding_keeps_the_sdk_retry(self):
         # Nothing above the SDK retries an embedding.
-        answers = iter([
-            httpx.Response(502, json=gateway_throttle_body(), headers={"retry-after-ms": "1"}),
-            httpx.Response(200, json={
-                "object": "list", "data": [{"object": "embedding", "index": 0, "embedding": [0.1]}],
-                "model": "e", "usage": {"prompt_tokens": 1, "total_tokens": 1},
-            }),
-        ])
+        answers = iter(
+            [
+                httpx.Response(502, json=gateway_throttle_body(), headers={"retry-after-ms": "1"}),
+                httpx.Response(
+                    200,
+                    json={
+                        "object": "list",
+                        "data": [{"object": "embedding", "index": 0, "embedding": [0.1]}],
+                        "model": "e",
+                        "usage": {"prompt_tokens": 1, "total_tokens": 1},
+                    },
+                ),
+            ]
+        )
 
         def handler(request: httpx.Request) -> httpx.Response:
             if request.url.path == "/v1/models":
@@ -543,9 +560,7 @@ class TestChatAndModels:
 
         set_llm_caller(USER_ID, EMAIL)
         provider = _mock_provider(handler)
-        response = await provider.chat(
-            [ChatMessage(role="user", content="hi")], model="claude-sonnet-4-5"
-        )
+        response = await provider.chat([ChatMessage(role="user", content="hi")], model="claude-sonnet-4-5")
         assert response.content == "Hello!"
         assert response.usage["prompt_tokens"] == 5
 
@@ -578,9 +593,7 @@ class TestChatAndModels:
             )
 
         set_llm_caller(USER_ID, EMAIL)
-        tool = ToolDefinition(
-            name="lookup", description="Look up", input_schema={"type": "object", "properties": {}}
-        )
+        tool = ToolDefinition(name="lookup", description="Look up", input_schema={"type": "object", "properties": {}})
         await _mock_provider(handler).chat(
             [ChatMessage(role="user", content="hi")],
             model="gpt-6",
@@ -612,18 +625,28 @@ class TestChatAndModels:
             body = json.loads(request.content)
             sent.extend(body["messages"])
             if body.get("stream"):
-                chunk = {"id": "1", "object": "chat.completion.chunk", "created": 1, "model": model,
-                         "choices": [{"index": 0, "delta": {"content": "ok"}, "finish_reason": "stop"}]}
+                chunk = {
+                    "id": "1",
+                    "object": "chat.completion.chunk",
+                    "created": 1,
+                    "model": model,
+                    "choices": [{"index": 0, "delta": {"content": "ok"}, "finish_reason": "stop"}],
+                }
                 return httpx.Response(
-                    200, content=f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n".encode(),
+                    200,
+                    content=f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n".encode(),
                     headers={"content-type": "text/event-stream"},
                 )
             return httpx.Response(
                 200,
                 json={
-                    "id": "chatcmpl-1", "object": "chat.completion", "created": 1, "model": model,
-                    "choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"},
-                                 "finish_reason": "stop"}],
+                    "id": "chatcmpl-1",
+                    "object": "chat.completion",
+                    "created": 1,
+                    "model": model,
+                    "choices": [
+                        {"index": 0, "message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}
+                    ],
                     "usage": {"prompt_tokens": 1, "completion_tokens": 1},
                 },
             )
@@ -657,22 +680,42 @@ class TestChatAndModels:
     def _recording_handler(sent: dict, model: str, owner: str = "openai"):
         def handler(request: httpx.Request) -> httpx.Response:
             if request.url.path.endswith("/models"):
-                return httpx.Response(200, json={"object": "list", "data": [
-                    {"id": model, "object": "model", "created": 0, "owned_by": owner},
-                ]})
+                return httpx.Response(
+                    200,
+                    json={
+                        "object": "list",
+                        "data": [
+                            {"id": model, "object": "model", "created": 0, "owned_by": owner},
+                        ],
+                    },
+                )
             sent.update(json.loads(request.content))
             if sent.get("stream"):
-                chunk = {"id": "1", "object": "chat.completion.chunk", "created": 1, "model": model,
-                         "choices": [{"index": 0, "delta": {"content": "ok"}, "finish_reason": "stop"}]}
+                chunk = {
+                    "id": "1",
+                    "object": "chat.completion.chunk",
+                    "created": 1,
+                    "model": model,
+                    "choices": [{"index": 0, "delta": {"content": "ok"}, "finish_reason": "stop"}],
+                }
                 return httpx.Response(
-                    200, content=f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n".encode(),
+                    200,
+                    content=f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n".encode(),
                     headers={"content-type": "text/event-stream"},
                 )
-            return httpx.Response(200, json={
-                "id": "chatcmpl-1", "object": "chat.completion", "created": 1, "model": model,
-                "choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}],
-                "usage": {"prompt_tokens": 1, "completion_tokens": 1},
-            })
+            return httpx.Response(
+                200,
+                json={
+                    "id": "chatcmpl-1",
+                    "object": "chat.completion",
+                    "created": 1,
+                    "model": model,
+                    "choices": [
+                        {"index": 0, "message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}
+                    ],
+                    "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+                },
+            )
 
         return handler
 
@@ -737,17 +780,23 @@ class TestChatAndModels:
 
         marker = {"type": "ephemeral"}
         tool_result = {"role": "tool", "tool_call_id": "c1", "content": "result"}
-        params = {"model": "claude-opus-5-5", "messages": [
-            {"role": "system", "content": "base"},
-            {"role": "system", "content": [{"type": "text", "text": "a"}, {"type": "text", "text": "b"}]},
-            {"role": "user", "content": "hi"},
-            {"role": "system", "content": "nudge"},
-            tool_result,
-        ]}
+        params = {
+            "model": "claude-opus-5-5",
+            "messages": [
+                {"role": "system", "content": "base"},
+                {"role": "system", "content": [{"type": "text", "text": "a"}, {"type": "text", "text": "b"}]},
+                {"role": "user", "content": "hi"},
+                {"role": "system", "content": "nudge"},
+                tool_result,
+            ],
+        }
         mark_claude_cache_breakpoints(params, marker)
         messages = params["messages"]
         assert messages[0] == {"role": "system", "content": "base"}
-        assert messages[1]["content"] == [{"type": "text", "text": "a"}, {"type": "text", "text": "b", "cache_control": marker}]
+        assert messages[1]["content"] == [
+            {"type": "text", "text": "a"},
+            {"type": "text", "text": "b", "cache_control": marker},
+        ]
         assert messages[3] == {"role": "system", "content": "nudge"}
         # The gateway reads a tool result only as a string.
         assert messages[4] == tool_result
@@ -759,10 +808,13 @@ class TestChatAndModels:
 
         marker = {"type": "ephemeral"}
         volatile = f"\n\n{SYSTEM_VOLATILE_TAIL_MARKER}2026-11-16 09:00"
-        params = {"model": "claude-opus-5-5", "messages": [
-            {"role": "system", "content": "persona" + volatile},
-            {"role": "user", "content": "hi"},
-        ]}
+        params = {
+            "model": "claude-opus-5-5",
+            "messages": [
+                {"role": "system", "content": "persona" + volatile},
+                {"role": "user", "content": "hi"},
+            ],
+        }
         mark_claude_cache_breakpoints(params, marker)
         assert params["messages"][0]["content"] == [
             {"type": "text", "text": "persona", "cache_control": marker},
@@ -812,9 +864,7 @@ class TestChatAndModels:
             ("claude-sonnet-4-5", True, None),
         ],
     )
-    async def test_disable_thinking_sends_effort_none_to_claude(
-        self, call, model, disable_thinking, expected
-    ):
+    async def test_disable_thinking_sends_effort_none_to_claude(self, call, model, disable_thinking, expected):
         """``disable_thinking`` reaches Claude as ``reasoning_effort: none`` (#11655)."""
         sent: dict = {}
 
@@ -823,18 +873,28 @@ class TestChatAndModels:
                 return httpx.Response(200, json={"object": "list", "data": []})
             sent.update(json.loads(request.content))
             if sent.get("stream"):
-                chunk = {"id": "1", "object": "chat.completion.chunk", "created": 1, "model": model,
-                         "choices": [{"index": 0, "delta": {"content": "{}"}, "finish_reason": "stop"}]}
+                chunk = {
+                    "id": "1",
+                    "object": "chat.completion.chunk",
+                    "created": 1,
+                    "model": model,
+                    "choices": [{"index": 0, "delta": {"content": "{}"}, "finish_reason": "stop"}],
+                }
                 return httpx.Response(
-                    200, content=f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n".encode(),
+                    200,
+                    content=f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n".encode(),
                     headers={"content-type": "text/event-stream"},
                 )
             return httpx.Response(
                 200,
                 json={
-                    "id": "chatcmpl-1", "object": "chat.completion", "created": 1, "model": model,
-                    "choices": [{"index": 0, "message": {"role": "assistant", "content": "{}"},
-                                 "finish_reason": "stop"}],
+                    "id": "chatcmpl-1",
+                    "object": "chat.completion",
+                    "created": 1,
+                    "model": model,
+                    "choices": [
+                        {"index": 0, "message": {"role": "assistant", "content": "{}"}, "finish_reason": "stop"}
+                    ],
                     "usage": {"prompt_tokens": 1, "completion_tokens": 1},
                 },
             )
@@ -863,18 +923,28 @@ class TestChatAndModels:
             body = json.loads(request.content)
             sent.update(body)
             if body.get("stream"):
-                chunk = {"id": "1", "object": "chat.completion.chunk", "created": 1, "model": model,
-                         "choices": [{"index": 0, "delta": {"content": "ok"}, "finish_reason": "stop"}]}
+                chunk = {
+                    "id": "1",
+                    "object": "chat.completion.chunk",
+                    "created": 1,
+                    "model": model,
+                    "choices": [{"index": 0, "delta": {"content": "ok"}, "finish_reason": "stop"}],
+                }
                 return httpx.Response(
-                    200, content=f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n".encode(),
+                    200,
+                    content=f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n".encode(),
                     headers={"content-type": "text/event-stream"},
                 )
             return httpx.Response(
                 200,
                 json={
-                    "id": "chatcmpl-1", "object": "chat.completion", "created": 1, "model": model,
-                    "choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"},
-                                 "finish_reason": "stop"}],
+                    "id": "chatcmpl-1",
+                    "object": "chat.completion",
+                    "created": 1,
+                    "model": model,
+                    "choices": [
+                        {"index": 0, "message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}
+                    ],
                     "usage": {"prompt_tokens": 1, "completion_tokens": 1},
                 },
             )
@@ -889,9 +959,7 @@ class TestChatAndModels:
             ToolDefinition(name="lookup", description="new", input_schema=schema),
         ]
         set_llm_caller(USER_ID, EMAIL)
-        await getattr(_mock_provider(handler), call)(
-            [ChatMessage(role="user", content="hi")], model=model, tools=tools
-        )
+        await getattr(_mock_provider(handler), call)([ChatMessage(role="user", content="hi")], model=model, tools=tools)
         functions = [t["function"] for t in sent["tools"]]
         if claude:
             assert [(f["name"], f["description"]) for f in functions] == [("lookup", "new")]
@@ -916,9 +984,7 @@ class TestChatAndModels:
             (None, None, False),
         ],
     )
-    async def test_an_alias_anthropic_serves_gets_the_anthropic_tool_wire_form(
-        self, call, target, listing, anthropic
-    ):
+    async def test_an_alias_anthropic_serves_gets_the_anthropic_tool_wire_form(self, call, target, listing, anthropic):
         sent: dict = {}
 
         def handler(request: httpx.Request) -> httpx.Response:
@@ -929,18 +995,28 @@ class TestChatAndModels:
             body = json.loads(request.content)
             sent.update(body)
             if body.get("stream"):
-                chunk = {"id": "1", "object": "chat.completion.chunk", "created": 1, "model": "default",
-                         "choices": [{"index": 0, "delta": {"content": "ok"}, "finish_reason": "stop"}]}
+                chunk = {
+                    "id": "1",
+                    "object": "chat.completion.chunk",
+                    "created": 1,
+                    "model": "default",
+                    "choices": [{"index": 0, "delta": {"content": "ok"}, "finish_reason": "stop"}],
+                }
                 return httpx.Response(
-                    200, content=f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n".encode(),
+                    200,
+                    content=f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n".encode(),
                     headers={"content-type": "text/event-stream"},
                 )
             return httpx.Response(
                 200,
                 json={
-                    "id": "chatcmpl-1", "object": "chat.completion", "created": 1, "model": "default",
-                    "choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"},
-                                 "finish_reason": "stop"}],
+                    "id": "chatcmpl-1",
+                    "object": "chat.completion",
+                    "created": 1,
+                    "model": "default",
+                    "choices": [
+                        {"index": 0, "message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}
+                    ],
                     "usage": {"prompt_tokens": 1, "completion_tokens": 1},
                 },
             )
@@ -948,9 +1024,7 @@ class TestChatAndModels:
         schema = {"type": "object", "oneOf": [{"required": ["id"]}, {"required": ["name"]}]}
         provider = FiligranGatewayProvider(
             api_key=f"{GATEWAY_URL}||{target}" if target else GATEWAY_URL,
-            http_client=httpx.AsyncClient(
-                auth=XtmJwtAuth(AUD), transport=httpx.MockTransport(handler)
-            ),
+            http_client=httpx.AsyncClient(auth=XtmJwtAuth(AUD), transport=httpx.MockTransport(handler)),
             max_retries=0,
         )
         set_llm_caller(USER_ID, EMAIL)
@@ -966,24 +1040,28 @@ class TestChatAndModels:
         def handler(request: httpx.Request) -> httpx.Response:
             _assert_gateway_auth(request)
             chunks = [
-                {"id": "1", "object": "chat.completion.chunk", "created": 1,
-                 "model": "m", "choices": [{"index": 0, "delta": {"content": "Hel"},
-                                            "finish_reason": None}]},
-                {"id": "1", "object": "chat.completion.chunk", "created": 1,
-                 "model": "m", "choices": [{"index": 0, "delta": {"content": "lo"},
-                                            "finish_reason": "stop"}]},
+                {
+                    "id": "1",
+                    "object": "chat.completion.chunk",
+                    "created": 1,
+                    "model": "m",
+                    "choices": [{"index": 0, "delta": {"content": "Hel"}, "finish_reason": None}],
+                },
+                {
+                    "id": "1",
+                    "object": "chat.completion.chunk",
+                    "created": 1,
+                    "model": "m",
+                    "choices": [{"index": 0, "delta": {"content": "lo"}, "finish_reason": "stop"}],
+                },
             ]
             body = "".join(f"data: {json.dumps(c)}\n\n" for c in chunks) + "data: [DONE]\n\n"
-            return httpx.Response(
-                200, content=body.encode(), headers={"content-type": "text/event-stream"}
-            )
+            return httpx.Response(200, content=body.encode(), headers={"content-type": "text/event-stream"})
 
         set_llm_caller(USER_ID, EMAIL)
         provider = _mock_provider(handler)
         out = []
-        async for chunk in provider.chat_stream(
-            [ChatMessage(role="user", content="hi")], model="m"
-        ):
+        async for chunk in provider.chat_stream([ChatMessage(role="user", content="hi")], model="m"):
             out.append(chunk)
         assert "".join(out) == "Hello"
 
@@ -1014,9 +1092,7 @@ class TestChatAndModels:
         set_llm_caller(USER_ID, EMAIL)
         provider = _mock_provider(handler)
         with pytest.raises(ModelDeclinedError) as caught:
-            await provider.chat(
-                [ChatMessage(role="user", content="hi")], model="claude-sonnet-5-5"
-            )
+            await provider.chat([ChatMessage(role="user", content="hi")], model="claude-sonnet-5-5")
         assert caught.value.category == "cyber"
         assert caught.value.explanation == "Cyber harm."
         assert caught.value.usage["prompt_tokens"] == 5
@@ -1026,22 +1102,26 @@ class TestChatAndModels:
         def handler(request: httpx.Request) -> httpx.Response:
             chunk = {"id": "1", "object": "chat.completion.chunk", "created": 1, "model": "m"}
             chunks = [
-                {**chunk, "choices": [{"index": 0, "delta": {}, "finish_reason": "content_filter",
-                                       "stop_details": {"category": "cyber"}}]},
-                {**chunk, "choices": [], "usage": {"prompt_tokens": 5, "completion_tokens": 2,
-                                                   "total_tokens": 7}},
+                {
+                    **chunk,
+                    "choices": [
+                        {
+                            "index": 0,
+                            "delta": {},
+                            "finish_reason": "content_filter",
+                            "stop_details": {"category": "cyber"},
+                        }
+                    ],
+                },
+                {**chunk, "choices": [], "usage": {"prompt_tokens": 5, "completion_tokens": 2, "total_tokens": 7}},
             ]
             body = "".join(f"data: {json.dumps(c)}\n\n" for c in chunks) + "data: [DONE]\n\n"
-            return httpx.Response(
-                200, content=body.encode(), headers={"content-type": "text/event-stream"}
-            )
+            return httpx.Response(200, content=body.encode(), headers={"content-type": "text/event-stream"})
 
         set_llm_caller(USER_ID, EMAIL)
         provider = _mock_provider(handler)
         with pytest.raises(ModelDeclinedError) as caught:
-            async for _ in provider.chat_stream(
-                [ChatMessage(role="user", content="hi")], model="m"
-            ):
+            async for _ in provider.chat_stream([ChatMessage(role="user", content="hi")], model="m"):
                 pass
         assert caught.value.category == "cyber"
         assert caught.value.usage["prompt_tokens"] == 5
@@ -1053,11 +1133,14 @@ class TestChatAndModels:
             _assert_gateway_auth(request)
             return httpx.Response(
                 200,
-                json={"object": "list", "data": [
-                    {"id": "claude-sonnet-4-5", "object": "model", "owned_by": "anthropic", "type": "chat"},
-                    {"id": "gpt-4o", "object": "model", "owned_by": "openai", "type": "chat"},
-                    {"id": "text-embedding-3-large", "object": "model", "owned_by": "openai", "type": "embedding"},
-                ]},
+                json={
+                    "object": "list",
+                    "data": [
+                        {"id": "claude-sonnet-4-5", "object": "model", "owned_by": "anthropic", "type": "chat"},
+                        {"id": "gpt-4o", "object": "model", "owned_by": "openai", "type": "chat"},
+                        {"id": "text-embedding-3-large", "object": "model", "owned_by": "openai", "type": "embedding"},
+                    ],
+                },
             )
 
         set_llm_caller(USER_ID, EMAIL)
@@ -1067,12 +1150,15 @@ class TestChatAndModels:
 
     @pytest.mark.asyncio
     async def test_typed_listing_and_grouping(self):
-        payload = {"object": "list", "data": [
-            {"id": "gpt-4o", "object": "model", "owned_by": "openai", "type": "chat"},
-            {"id": "claude-sonnet-4-5", "object": "model", "owned_by": "anthropic", "type": "chat"},
-            {"id": "text-embedding-3-large", "object": "model", "owned_by": "openai", "type": "embedding"},
-            {"id": "dall-e-3", "object": "model", "owned_by": "openai", "type": "image"},
-        ]}
+        payload = {
+            "object": "list",
+            "data": [
+                {"id": "gpt-4o", "object": "model", "owned_by": "openai", "type": "chat"},
+                {"id": "claude-sonnet-4-5", "object": "model", "owned_by": "anthropic", "type": "chat"},
+                {"id": "text-embedding-3-large", "object": "model", "owned_by": "openai", "type": "embedding"},
+                {"id": "dall-e-3", "object": "model", "owned_by": "openai", "type": "image"},
+            ],
+        }
         provider = _mock_provider(lambda r: httpx.Response(200, json=payload))
         set_llm_caller(USER_ID, EMAIL)
         assert await provider.list_embedding_models() == ["text-embedding-3-large"]
@@ -1085,18 +1171,31 @@ class TestChatAndModels:
         def handler(request: httpx.Request) -> httpx.Response:
             _assert_gateway_auth(request)
             if request.url.path == "/v1/models":
-                return httpx.Response(200, json={"object": "list", "data": [
-                    {"id": "text-embedding-3-large", "object": "model",
-                     "owned_by": "openai", "type": "embedding"},
-                ]})
+                return httpx.Response(
+                    200,
+                    json={
+                        "object": "list",
+                        "data": [
+                            {
+                                "id": "text-embedding-3-large",
+                                "object": "model",
+                                "owned_by": "openai",
+                                "type": "embedding",
+                            },
+                        ],
+                    },
+                )
             assert request.url.path == "/v1/embeddings"
             assert request.headers["X-Target-Provider"] == "openai"
-            return httpx.Response(200, json={
-                "object": "list",
-                "data": [{"object": "embedding", "index": 0, "embedding": [0.1, 0.2, 0.3]}],
-                "model": "text-embedding-3-large",
-                "usage": {"prompt_tokens": 2, "total_tokens": 2},
-            })
+            return httpx.Response(
+                200,
+                json={
+                    "object": "list",
+                    "data": [{"object": "embedding", "index": 0, "embedding": [0.1, 0.2, 0.3]}],
+                    "model": "text-embedding-3-large",
+                    "usage": {"prompt_tokens": 2, "total_tokens": 2},
+                },
+            )
 
         set_llm_caller(USER_ID, EMAIL)
         provider = _mock_provider(handler)
@@ -1114,17 +1213,27 @@ class TestChatAndModels:
             bodies.append(body)
             if refuse_dimensions and "dimensions" in body:
                 # How the gateway reports any upstream 4xx (ai-gateway ``upstream_status_error``).
-                return httpx.Response(502, json={"error": {
-                    "message": "upstream returned status 400 Bad Request",
-                    "type": "provider_error", "code": "provider_error", "retryable": False,
-                }})
+                return httpx.Response(
+                    502,
+                    json={
+                        "error": {
+                            "message": "upstream returned status 400 Bad Request",
+                            "type": "provider_error",
+                            "code": "provider_error",
+                            "retryable": False,
+                        }
+                    },
+                )
             size = body.get("dimensions", 3072)
-            return httpx.Response(200, json={
-                "object": "list",
-                "data": [{"object": "embedding", "index": 0, "embedding": [0.1] * size}],
-                "model": body["model"],
-                "usage": {"prompt_tokens": 1, "total_tokens": 1},
-            })
+            return httpx.Response(
+                200,
+                json={
+                    "object": "list",
+                    "data": [{"object": "embedding", "index": 0, "embedding": [0.1] * size}],
+                    "model": body["model"],
+                    "usage": {"prompt_tokens": 1, "total_tokens": 1},
+                },
+            )
 
         set_llm_caller(USER_ID, EMAIL)
         return _mock_provider(handler)
@@ -1175,11 +1284,14 @@ class TestChatAndModels:
             if body["input"] == "too long":
                 return httpx.Response(502, json=gateway_refusal_body())
             size = body.get("dimensions", 3072)
-            return httpx.Response(200, json={
-                "object": "list",
-                "data": [{"object": "embedding", "index": 0, "embedding": [0.1] * size}],
-                "model": body["model"],
-            })
+            return httpx.Response(
+                200,
+                json={
+                    "object": "list",
+                    "data": [{"object": "embedding", "index": 0, "embedding": [0.1] * size}],
+                    "model": body["model"],
+                },
+            )
 
         set_llm_caller(USER_ID, EMAIL)
         provider = _mock_provider(handler)
@@ -1201,11 +1313,14 @@ class TestChatAndModels:
             bodies.append(body)
             if "dimensions" in body:
                 return httpx.Response(502, json=gateway_refusal_body(provider_message))
-            return httpx.Response(200, json={
-                "object": "list",
-                "data": [{"object": "embedding", "index": 0, "embedding": [0.1] * 3072}],
-                "model": body["model"],
-            })
+            return httpx.Response(
+                200,
+                json={
+                    "object": "list",
+                    "data": [{"object": "embedding", "index": 0, "embedding": [0.1] * 3072}],
+                    "model": body["model"],
+                },
+            )
 
         set_llm_caller(USER_ID, EMAIL)
         provider = _mock_provider(handler)
@@ -1214,10 +1329,13 @@ class TestChatAndModels:
         return provider
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("provider_message", [
-        "Invalid value for 'dimensions' = 4096. Must be less than or equal to 3072.",
-        "Dimensions must be at most 3072.",
-    ])
+    @pytest.mark.parametrize(
+        "provider_message",
+        [
+            "Invalid value for 'dimensions' = 4096. Must be less than or equal to 3072.",
+            "Dimensions must be at most 3072.",
+        ],
+    )
     async def test_a_dimension_the_provider_names_falls_back_to_the_native_size(self, provider_message):
         bodies: list[dict] = []
         provider = self._provider_message_gateway(bodies, provider_message)
@@ -1239,9 +1357,15 @@ class TestChatAndModels:
         def handler(request: httpx.Request) -> httpx.Response:
             if request.url.path == "/v1/models":
                 return httpx.Response(200, json={"object": "list", "data": []})
-            return httpx.Response(502, json={"error": {
-                "message": "upstream returned status 500 Internal Server Error", "code": "provider_error",
-            }})
+            return httpx.Response(
+                502,
+                json={
+                    "error": {
+                        "message": "upstream returned status 500 Internal Server Error",
+                        "code": "provider_error",
+                    }
+                },
+            )
 
         set_llm_caller(USER_ID, EMAIL)
         provider = _mock_provider(handler)
@@ -1363,7 +1487,8 @@ class TestGenerateMusic:
         def handler(request: httpx.Request) -> httpx.Response:
             if request.url.path == "/v1/models":
                 return httpx.Response(
-                    200, json={"object": "list", "data": [{"id": "lyria-3.5", "owned_by": "google", "types": ["music"]}]}
+                    200,
+                    json={"object": "list", "data": [{"id": "lyria-3.5", "owned_by": "google", "types": ["music"]}]},
                 )
             calls.append(request)
             if isinstance(answer, Exception):
@@ -1382,7 +1507,9 @@ class TestGenerateMusic:
 
     @pytest.mark.asyncio
     async def test_it_posts_the_request_and_returns_the_audio_with_its_type(self):
-        provider, calls = self._provider(httpx.Response(200, content=b"ID3audio", headers={"content-type": "audio/mpeg"}))
+        provider, calls = self._provider(
+            httpx.Response(200, content=b"ID3audio", headers={"content-type": "audio/mpeg"})
+        )
         made = await provider.generate_music(
             MusicRequest(model="lyria-3.5", prompt=" Cinematic ", duration_seconds=90, negative_prompt="drums")
         )
@@ -1468,7 +1595,9 @@ class TestGenerateMusic:
 
     @pytest.mark.asyncio
     async def test_the_retry_after_header_stands_in_for_the_envelope(self):
-        answer = httpx.Response(429, json={"error": {"message": "slow", "code": "rate_limited"}}, headers={"retry-after": "7"})
+        answer = httpx.Response(
+            429, json={"error": {"message": "slow", "code": "rate_limited"}}, headers={"retry-after": "7"}
+        )
         provider, _ = self._provider(answer)
         with pytest.raises(MusicProviderBusyError) as raised:
             await provider.generate_music(MusicRequest(model="lyria-3.5", prompt="x"))
@@ -1500,7 +1629,9 @@ class TestGenerateMusic:
 
     @pytest.mark.asyncio
     async def test_a_non_audio_content_type_is_read_as_mpeg(self):
-        provider, _ = self._provider(httpx.Response(200, content=b"x", headers={"content-type": "application/octet-stream"}))
+        provider, _ = self._provider(
+            httpx.Response(200, content=b"x", headers={"content-type": "application/octet-stream"})
+        )
         assert (await provider.generate_music(MusicRequest(model="lyria-3.5", prompt="x"))).mime == "audio/mpeg"
 
     @pytest.mark.asyncio
@@ -1623,9 +1754,21 @@ class TestImageEdits:
     def _gateway(asked: list[httpx.Request], answer: httpx.Response | None = None) -> FiligranGatewayProvider:
         def handler(request: httpx.Request) -> httpx.Response:
             if request.url.path == "/v1/models":
-                return httpx.Response(200, json={"object": "list", "data": [
-                    {"id": "gpt-image-1", "object": "model", "owned_by": "openai", "types": ["image"], "image_edit": True},
-                ]})
+                return httpx.Response(
+                    200,
+                    json={
+                        "object": "list",
+                        "data": [
+                            {
+                                "id": "gpt-image-1",
+                                "object": "model",
+                                "owned_by": "openai",
+                                "types": ["image"],
+                                "image_edit": True,
+                            },
+                        ],
+                    },
+                )
             request.read()
             asked.append(request)
             return answer or httpx.Response(200, json={"data": [{"b64_json": "SU1H"}]})
@@ -1644,7 +1787,9 @@ class TestImageEdits:
         assert provider.image_reference_limit("gpt-image-1") == 0
         await provider.load_image_capabilities("gpt-image-1")
         assert provider.image_reference_limit("gpt-image-1") == 3 and provider.image_takes_mask("gpt-image-1")
-        assert provider.image_reference_limit("gpt-image-azure") == 0 and not provider.image_takes_mask("gpt-image-azure")
+        assert provider.image_reference_limit("gpt-image-azure") == 0 and not provider.image_takes_mask(
+            "gpt-image-azure"
+        )
 
     @pytest.mark.asyncio
     async def test_a_gemini_image_model_takes_pictures_but_no_mask(self):
@@ -1672,7 +1817,9 @@ class TestImageEdits:
 
     @pytest.mark.asyncio
     async def test_a_relisting_without_image_mask_falls_back_to_the_model_family(self):
-        listed = [{"id": "gpt-image-1", "owned_by": "openai", "types": ["image"], "image_edit": True, "image_mask": False}]
+        listed = [
+            {"id": "gpt-image-1", "owned_by": "openai", "types": ["image"], "image_edit": True, "image_mask": False}
+        ]
         set_llm_caller(USER_ID, EMAIL)
         provider = _mock_provider(lambda r: httpx.Response(200, json={"object": "list", "data": listed}))
         await provider.list_image_models()
@@ -1686,7 +1833,9 @@ class TestImageEdits:
 
     @pytest.mark.asyncio
     async def test_a_model_no_longer_listed_is_no_longer_edited_with(self):
-        listed = [{"id": "gpt-image-1", "owned_by": "openai", "types": ["image"], "image_edit": True, "image_mask": True}]
+        listed = [
+            {"id": "gpt-image-1", "owned_by": "openai", "types": ["image"], "image_edit": True, "image_mask": True}
+        ]
         set_llm_caller(USER_ID, EMAIL)
         provider = _mock_provider(lambda r: httpx.Response(200, json={"object": "list", "data": listed}))
         await provider.list_image_models()
@@ -1707,9 +1856,21 @@ class TestImageEdits:
 
         def handler(request: httpx.Request) -> httpx.Response:
             asked.append(request)
-            return httpx.Response(200, json={"object": "list", "data": [
-                {"id": "house-image", "object": "model", "owned_by": "litellm", "types": ["image"], "image_edit": True},
-            ]})
+            return httpx.Response(
+                200,
+                json={
+                    "object": "list",
+                    "data": [
+                        {
+                            "id": "house-image",
+                            "object": "model",
+                            "owned_by": "litellm",
+                            "types": ["image"],
+                            "image_edit": True,
+                        },
+                    ],
+                },
+            )
 
         provider = FiligranGatewayProvider(
             api_key=f"{GATEWAY_URL}||litellm",
@@ -1725,10 +1886,18 @@ class TestImageEdits:
         from app.llm import images
 
         answers = [
-            httpx.Response(429, headers={"Retry-After": "15"}, json={"error": {
-                "message": "too many image edits at once", "type": "rate_limit_error",
-                "code": "capacity_exceeded", "retry_after_seconds": 15,
-            }}),
+            httpx.Response(
+                429,
+                headers={"Retry-After": "15"},
+                json={
+                    "error": {
+                        "message": "too many image edits at once",
+                        "type": "rate_limit_error",
+                        "code": "capacity_exceeded",
+                        "retry_after_seconds": 15,
+                    }
+                },
+            ),
             httpx.Response(200, json={"data": [{"b64_json": "SU1H"}]}),
         ]
 
@@ -1746,7 +1915,9 @@ class TestImageEdits:
         set_llm_caller(USER_ID, EMAIL)
         provider = _mock_provider(handler)
         provider.client = provider.client.with_options(max_retries=0)  # the drawing's own retry, not the SDK's
-        made = await images.draw_retrying(lambda: provider.edit_image("x", [(_png(), "image/png")], model="gpt-image-1"))
+        made = await images.draw_retrying(
+            lambda: provider.edit_image("x", [(_png(), "image/png")], model="gpt-image-1")
+        )
         assert made == b"IMG" and len(waits) == 1 and 15 <= waits[0] <= 15 * 1.25
 
     @pytest.mark.asyncio
@@ -1761,8 +1932,11 @@ class TestImageEdits:
         asked: list[httpx.Request] = []
         picture = _png()
         made = await self._gateway(asked).edit_image(
-            "Put the mark on the wall", [(picture, "image/png"), (picture, "image/png")],
-            mask=(picture, "image/png"), model="gpt-image-1", size="1536x1024",
+            "Put the mark on the wall",
+            [(picture, "image/png"), (picture, "image/png")],
+            mask=(picture, "image/png"),
+            model="gpt-image-1",
+            size="1536x1024",
         )
         assert made == b"IMG"
         (request,) = asked
@@ -1772,7 +1946,11 @@ class TestImageEdits:
         assert request.headers["Content-Type"].startswith("multipart/form-data; boundary=")
         body = request.content
         assert body.count(b'name="image[]"') == 2 and b'name="mask"; filename="mask.png"' in body
-        for field, value in (("model", b"gpt-image-1"), ("prompt", b"Put the mark on the wall"), ("size", b"1536x1024")):
+        for field, value in (
+            ("model", b"gpt-image-1"),
+            ("prompt", b"Put the mark on the wall"),
+            ("size", b"1536x1024"),
+        ):
             assert f'name="{field}"\r\n\r\n'.encode() + value in body
         # The gateway refuses a form without exactly one ``model`` text field.
         assert body.count(b'name="model"') == 1
@@ -1789,10 +1967,17 @@ class TestImageEdits:
     async def test_an_oversized_upload_reads_as_too_large(self):
         from app.llm.images import failure_message
 
-        too_large = httpx.Response(413, json={"error": {
-            "message": "request body exceeds the 50 MiB limit", "type": "invalid_request_error",
-            "code": "request_too_large", "retryable": False,
-        }})
+        too_large = httpx.Response(
+            413,
+            json={
+                "error": {
+                    "message": "request body exceeds the 50 MiB limit",
+                    "type": "invalid_request_error",
+                    "code": "request_too_large",
+                    "retryable": False,
+                }
+            },
+        )
         provider = self._gateway([], too_large)
         with pytest.raises(openai.APIStatusError) as raised:
             await provider.edit_image("x", [(_png(), "image/png")], model="gpt-image-1")
@@ -1925,9 +2110,24 @@ class TestListedDefaults:
 
     @pytest.mark.asyncio
     async def test_a_failed_listing_keeps_the_last_defaults_read(self):
-        answers = [httpx.Response(200, json={"object": "list", "data": [
-            {"id": "gpt-image-2", "object": "model", "owned_by": "openai", "types": ["image"], "default_for": ["image"]},
-        ]}), httpx.Response(503, json={"error": {"message": "down"}})]
+        answers = [
+            httpx.Response(
+                200,
+                json={
+                    "object": "list",
+                    "data": [
+                        {
+                            "id": "gpt-image-2",
+                            "object": "model",
+                            "owned_by": "openai",
+                            "types": ["image"],
+                            "default_for": ["image"],
+                        },
+                    ],
+                },
+            ),
+            httpx.Response(503, json={"error": {"message": "down"}}),
+        ]
         set_llm_caller(USER_ID, EMAIL)
         provider = _mock_provider(lambda _r: answers.pop(0))
         assert await provider.marked_default_model("image") == "gpt-image-2"
@@ -1949,8 +2149,13 @@ class TestModelRetirements:
     @pytest.mark.asyncio
     async def test_the_models_the_listing_marks_deprecated(self):
         provider = _listing_provider(
-            {"id": "claude-3-5-haiku", "types": ["chat"], "deprecated": True,
-             "retires_at": "2026-02-19T00:00:00Z", "replacement": "claude-haiku-5-5"},
+            {
+                "id": "claude-3-5-haiku",
+                "types": ["chat"],
+                "deprecated": True,
+                "retires_at": "2026-02-19T00:00:00Z",
+                "replacement": "claude-haiku-5-5",
+            },
             {"id": "gemini-2.5-flash", "types": ["chat"], "deprecated": True},
             {"id": "gpt-6", "types": ["chat"]},
         )
@@ -2016,7 +2221,10 @@ class TestModelRetirements:
             {"id": "a", "types": ["chat"], "deprecated": True, "retires_at": "0001-01-01T00:00:00+01:00"},
             {"id": "b", "types": ["chat"], "deprecated": True, "retires_at": "9999-12-31T23:00:00-05:00"},
         )
-        assert await provider.model_retirements() == {"a": ModelRetirement(None, None), "b": ModelRetirement(None, None)}
+        assert await provider.model_retirements() == {
+            "a": ModelRetirement(None, None),
+            "b": ModelRetirement(None, None),
+        }
         assert await provider.list_models() == ["a", "b"]
 
     @staticmethod
@@ -2221,8 +2429,14 @@ class TestElevenLabsVoices:
         {"id": "gpt-4o-mini-tts", "owned_by": "openai", "types": ["speech"]},
     )
     _VOICES = (
-        {"id": "v-rachel", "name": "Rachel", "category": "premade", "description": "calm",
-         "labels": {"accent": "american", "gender": "female"}, "preview_url": "https://x/1.mp3"},
+        {
+            "id": "v-rachel",
+            "name": "Rachel",
+            "category": "premade",
+            "description": "calm",
+            "labels": {"accent": "american", "gender": "female"},
+            "preview_url": "https://x/1.mp3",
+        },
         {"id": "v-clone", "name": "My clone", "category": "cloned"},
     )
 

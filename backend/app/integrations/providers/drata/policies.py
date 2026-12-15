@@ -11,12 +11,8 @@ from app.integrations.http import format_entity_list
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 from . import _common
-from ._common import (
-    _PROVIDER,
-    _dedupe_assigned_policies,
-    _fmt_assigned_policy,
-    _full_name,
-)
+from ._common import (_PROVIDER, _dedupe_assigned_policies,
+                      _fmt_assigned_policy, _full_name)
 
 # Window of policy text one call returns; offset / max_chars page the rest.
 _POLICY_TEXT_DEFAULT_CHARS = 10_000

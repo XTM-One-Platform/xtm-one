@@ -9,9 +9,8 @@ missing context.
 
 from pathlib import Path
 
-import pytest
-
 import app.agents.builtin_agents as ba
+import pytest
 
 _PERSONAS = Path(ba.__file__).parent / "seed_data" / "agent_persona"
 _ORCHESTRATORS = ("ctem-threat-response-orchestrator.md", "ctem-vuln-prioritization-orchestrator.md")

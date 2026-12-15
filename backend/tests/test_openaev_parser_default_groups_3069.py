@@ -9,9 +9,7 @@ single-value type and refuses a multi-field type without its fields.
 from __future__ import annotations
 
 from app.integrations.providers.openaev._common import (
-    _expand_findings,
-    _normalize_output_parsers,
-)
+    _expand_findings, _normalize_output_parsers)
 
 
 def _element(parsers: list[dict]) -> dict:

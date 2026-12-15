@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import pytest
-
 from app.core.config import settings
 from app.services import code_interpreter
 from app.services._sandbox_selector import OPEN_EGRESS_DENY, egress_policy

@@ -16,7 +16,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_case_run_start as run_start
 from app.services import ctem_cases_store as store
 from tests.test_ctem_case_tools import env  # noqa: F401 - fixture

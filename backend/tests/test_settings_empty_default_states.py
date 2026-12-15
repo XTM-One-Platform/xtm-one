@@ -11,7 +11,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.api.v1 import settings as settings_api
 from app.llm import router
 from app.llm.gateway_provider import FiligranGatewayProvider
@@ -255,7 +254,9 @@ def test_the_general_assistant_model_answers_an_empty_agent_default(platform):
             return result
 
     db = _GaSession(platform.configs)
-    answer = asyncio.run(settings_api.media_models_in_use(user=SimpleNamespace(id=None, email=None), db=db)).model_dump()
+    answer = asyncio.run(
+        settings_api.media_models_in_use(user=SimpleNamespace(id=None, email=None), db=db)
+    ).model_dump()
     assert answer["chat"]["model"] == "claude-x"
     assert answer["states"]["chat"] == "automatic"
 

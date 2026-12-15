@@ -7,12 +7,11 @@ of the full list (by name), so a caller that passes nothing gets what it got.
 """
 
 import pytest
-from sqlalchemy import select
-from sqlalchemy.dialects import postgresql
-
 from app.api.v1 import groups, users
 from app.models.group import Group
 from app.models.user import User
+from sqlalchemy import select
+from sqlalchemy.dialects import postgresql
 
 
 def _sql(clauses) -> list[str]:

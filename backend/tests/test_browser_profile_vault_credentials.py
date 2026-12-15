@@ -17,12 +17,12 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.core import totp
 from app.models.browser_profile import BrowserProfile
 from app.services.browser_profiles import profiles
 from app.services.vault.config import VaultProviderConfig
-from tests.test_vault_references import FakeVault, _use, fake_redis  # noqa: F401 - fixture
+from tests.test_vault_references import (FakeVault,  # noqa: F401 - fixture
+                                         _use, fake_redis)
 
 _SEED = base64.b32encode(b"neutral-test-key-0001").decode()
 _PASSWORD_REF = "vault://corp/apps/demo#password"
@@ -35,14 +35,20 @@ def _profile(**columns) -> BrowserProfile:
 
 
 def _corp(**secrets) -> FakeVault:
-    return FakeVault("corp", {"apps/demo": {"username": "demo@example.test", "password": "pw", "TOTP_k3j": _SEED, **secrets}})
+    return FakeVault(
+        "corp", {"apps/demo": {"username": "demo@example.test", "password": "pw", "TOTP_k3j": _SEED, **secrets}}
+    )
 
 
 def test_a_credential_may_be_a_vault_reference_and_a_totp_reference_is_checked_when_read():
     _use(_corp())
     profile = _profile()
     assert profiles.write_credentials(profile, username=_USERNAME_REF, password=_PASSWORD_REF, totp_secret=_TOTP_REF)
-    assert profiles.read_credentials(profile) == {"username": _USERNAME_REF, "password": _PASSWORD_REF, "totp_secret": _TOTP_REF}
+    assert profiles.read_credentials(profile) == {
+        "username": _USERNAME_REF,
+        "password": _PASSWORD_REF,
+        "totp_secret": _TOTP_REF,
+    }
     assert profiles.referenced_credentials(profile) == {"username", "password", "totp_secret"}
 
 
@@ -106,7 +112,8 @@ async def test_a_value_read_for_the_totp_secret_that_is_not_one_is_a_failure_of_
 async def test_a_recording_step_typing_a_password_read_from_a_vault_is_refused(fake_redis):  # noqa: F811
     """The record tool's preflight compares the steps with the credentials as read, never with their references."""
     from app.services.video_studio import take_preflight
-    from app.services.video_studio.spec import parse_take_script, validate_take_script
+    from app.services.video_studio.spec import (parse_take_script,
+                                                validate_take_script)
 
     _use(_corp(password="vault-held-password"))
     profile = _profile()

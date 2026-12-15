@@ -39,25 +39,40 @@ WEB_GRACE_SECONDS = 90.0
 
 def _repairs() -> list[tuple[str, Callable[[], Awaitable[Any]]]]:
     """The repairs, in the order they run: (task name, coroutine function)."""
-    from app.services import ctem_family_key_repair, ctem_finding_subject_repair
-    from app.services.ctem_case_side_findings import run_upgrade_repair as side_finding_backfill
+    from app.services import (ctem_family_key_repair,
+                              ctem_finding_subject_repair)
+    from app.services.ctem_case_side_findings import \
+        run_upgrade_repair as side_finding_backfill
     from app.services.ctem_cases_store import run_merged_work_cleanup
     from app.services.ctem_copy_simulation import run_upgrade_sweep
-    from app.services.ctem_cross_case_cancel_repair import run_upgrade_repair as cross_case_cancel
-    from app.services.ctem_decision_executor import run_upgrade_repair as executor_refile
+    from app.services.ctem_cross_case_cancel_repair import \
+        run_upgrade_repair as cross_case_cancel
+    from app.services.ctem_decision_executor import \
+        run_upgrade_repair as executor_refile
     from app.services.ctem_detection_gap_merge import run_upgrade_merge
-    from app.services.ctem_device_case_fold_repair import run_upgrade_repair as device_case_fold
-    from app.services.ctem_drift_validation_reopen import run_upgrade_repair as drift_validation_reopen
+    from app.services.ctem_device_case_fold_repair import \
+        run_upgrade_repair as device_case_fold
+    from app.services.ctem_drift_validation_reopen import \
+        run_upgrade_repair as drift_validation_reopen
     from app.services.ctem_gate_answer import run_upgrade_repair as gate_answer
-    from app.services.ctem_openaev_copy_repair import run_upgrade_repair as openaev_copy
-    from app.services.ctem_openaev_finding_class_repair import run_upgrade_repair as finding_class
-    from app.services.ctem_openaev_link_repair import run_upgrade_repair as openaev_link
-    from app.services.ctem_past_due_repair import run_upgrade_repair as past_due
-    from app.services.ctem_scope_gate_backfill import run_upgrade_repair as vulnerability_backfill
-    from app.services.ctem_signal_routes_upgrade import run_upgrade_repair as signal_routes
-    from app.services.inventory.opencrq_detail_repair import run_upgrade_repair as opencrq_detail
-    from app.services.pir_desk_case_fold import run_upgrade_repair as pir_desk_case_fold
-    from app.services.work_item_case_decision_fold import run_upgrade_repair as case_decision
+    from app.services.ctem_openaev_copy_repair import \
+        run_upgrade_repair as openaev_copy
+    from app.services.ctem_openaev_finding_class_repair import \
+        run_upgrade_repair as finding_class
+    from app.services.ctem_openaev_link_repair import \
+        run_upgrade_repair as openaev_link
+    from app.services.ctem_past_due_repair import \
+        run_upgrade_repair as past_due
+    from app.services.ctem_scope_gate_backfill import \
+        run_upgrade_repair as vulnerability_backfill
+    from app.services.ctem_signal_routes_upgrade import \
+        run_upgrade_repair as signal_routes
+    from app.services.inventory.opencrq_detail_repair import \
+        run_upgrade_repair as opencrq_detail
+    from app.services.pir_desk_case_fold import \
+        run_upgrade_repair as pir_desk_case_fold
+    from app.services.work_item_case_decision_fold import \
+        run_upgrade_repair as case_decision
 
     return [
         ("ctem-family-key-repair", ctem_family_key_repair.run_upgrade_repair),

@@ -12,7 +12,6 @@ from unittest.mock import MagicMock, patch
 
 import httpx
 import pytest
-
 from app.integrations import playwright_context
 from app.integrations.providers.github import build_tools
 from app.integrations.providers.github.actions import _context_artifacts

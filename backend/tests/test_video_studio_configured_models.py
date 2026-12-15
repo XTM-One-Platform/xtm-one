@@ -23,7 +23,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.llm import router
 from app.services.video_studio import clips
 

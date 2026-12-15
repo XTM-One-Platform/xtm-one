@@ -6,19 +6,14 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.models.ctem_signal import TRIGGER_PATHS
 from app.services import roi, roi_records
-from app.services.roi_records import (
-    BUILTIN_FLEET_ROI_DECLARATIONS,
-    COUNT_PER_WORK_ITEM,
-    SELECT_CTEM_CASE_DECIDED,
-    ResolvedDeclaration,
-    ctem_case_decision,
-    ctem_case_id_of,
-    validate_declaration,
-    work_item_selector_error,
-)
+from app.services.roi_records import (BUILTIN_FLEET_ROI_DECLARATIONS,
+                                      COUNT_PER_WORK_ITEM,
+                                      SELECT_CTEM_CASE_DECIDED,
+                                      ResolvedDeclaration, ctem_case_decision,
+                                      ctem_case_id_of, validate_declaration,
+                                      work_item_selector_error)
 
 _DECL = ResolvedDeclaration(
     unit=roi.CTEM_CASE_UNIT, count_mode=COUNT_PER_WORK_ITEM, count_path=SELECT_CTEM_CASE_DECIDED

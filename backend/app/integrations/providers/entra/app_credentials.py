@@ -21,12 +21,9 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.core.utils import format_exception_message, safe_uuid
-from app.integrations.app_secrets import (
-    AppRegistration,
-    AppSecretMinter,
-    MintedSecret,
-    register_app_secret_minter,
-)
+from app.integrations.app_secrets import (AppRegistration, AppSecretMinter,
+                                          MintedSecret,
+                                          register_app_secret_minter)
 
 from ._common import EntraClient
 
@@ -131,7 +128,9 @@ async def add_secret(
         "post",
         f"/applications/{app.object_id}/addPassword",
         "add a client secret",
-        json={"passwordCredential": {"displayName": display_name, "endDateTime": end.isoformat().replace("+00:00", "Z")}},
+        json={
+            "passwordCredential": {"displayName": display_name, "endDateTime": end.isoformat().replace("+00:00", "Z")}
+        },
         expected_statuses={403, 404},
     )
     if err or resp is None:

@@ -37,45 +37,33 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from app.core.utils import is_valid_uuid
+from app.models.presentation import (VERSION_SOURCE_AGENT,
+                                     VERSION_SOURCE_DUPLICATE, Presentation,
+                                     PresentationVersion)
+from app.services.image_geometry import (backfill_image_geometry,
+                                         render_geometry)
+from app.services.presentation_chrome import TemplateChrome, template_chrome
+from app.services.presentation_design import TemplateDesign, template_design
+from app.services.presentation_pictures import \
+    canonical_file_reference as _canonical_file_reference
+from app.services.presentation_pictures import slide_file_references
+from app.services.presentation_spec import (DEFAULT_SLIDE_CAP, HERO_TONES,
+                                            HERO_VARIANTS, MAX_SLIDE_CAP,
+                                            PALETTE_COLORS,
+                                            PRESENTATION_THEMES, SHARED_HEROES,
+                                            SLIDE_LAYOUTS, TEMPLATE_HEROES,
+                                            clamp_slide_cap, logo_file_ids,
+                                            normalize_aspect_ratio,
+                                            normalize_theme, presentation_kind,
+                                            slide_theme_overrides, unit_noun,
+                                            validate_spec)
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.utils import is_valid_uuid
-from app.models.presentation import (
-    VERSION_SOURCE_AGENT,
-    VERSION_SOURCE_DUPLICATE,
-    Presentation,
-    PresentationVersion,
-)
-from app.services.image_geometry import backfill_image_geometry, render_geometry
-from app.services.presentation_chrome import TemplateChrome, template_chrome
-from app.services.presentation_design import TemplateDesign, template_design
-from app.services.presentation_pictures import canonical_file_reference as _canonical_file_reference
-from app.services.presentation_pictures import slide_file_references
-from app.services.presentation_spec import (
-    DEFAULT_SLIDE_CAP,
-    HERO_TONES,
-    HERO_VARIANTS,
-    MAX_SLIDE_CAP,
-    PALETTE_COLORS,
-    PRESENTATION_THEMES,
-    SHARED_HEROES,
-    SLIDE_LAYOUTS,
-    TEMPLATE_HEROES,
-    clamp_slide_cap,
-    logo_file_ids,
-    normalize_aspect_ratio,
-    normalize_theme,
-    presentation_kind,
-    slide_theme_overrides,
-    unit_noun,
-    validate_spec,
-)
-
 if TYPE_CHECKING:
-    from fastapi import Request
-
     from app.models.user import User
+    from fastapi import Request
 
 logger = logging.getLogger(__name__)
 
@@ -397,9 +385,7 @@ def is_safe_theme_value(key: str, value: object) -> bool:
     return theme_value_problem(key, value) is None
 
 
-def sanitize_theme_config(
-    raw: object, *, keys: tuple[str, ...] = THEME_CONFIG_KEYS
-) -> dict[str, str]:
+def sanitize_theme_config(raw: object, *, keys: tuple[str, ...] = THEME_CONFIG_KEYS) -> dict[str, str]:
     """Keep only whitelisted, syntactically safe theme values from a container.
 
     *keys* is the whitelist to apply. It defaults to the deck's keys, and reports
@@ -574,9 +560,7 @@ def palette_scheme(palette: Mapping[str, str]) -> str | None:
     return "dark" if luminance < _DARK_SURFACE_LUMINANCE else "light"
 
 
-def scheme_palette(
-    base: Mapping[str, str], variant: Mapping[str, str], scheme: str
-) -> dict[str, str]:
+def scheme_palette(base: Mapping[str, str], variant: Mapping[str, str], scheme: str) -> dict[str, str]:
     """The palette a template contributes to a deck of colour scheme *scheme*.
 
     The *variant* (``theme_variants[scheme]``, possibly empty) is laid over the
@@ -804,9 +788,7 @@ def fit_theme_to_schemes(theme: object, supported_schemes: Sequence[str]) -> str
     return supported_schemes[0]
 
 
-def unsupported_theme_message(
-    theme: object, *, template_name: str, supported_schemes: Sequence[str]
-) -> str:
+def unsupported_theme_message(theme: object, *, template_name: str, supported_schemes: Sequence[str]) -> str:
     """The one sentence every surface (REST 422, tool error) uses for a theme a template cannot dress."""
     wanted = theme_scheme(theme if isinstance(theme, str) else None)
     offered = " / ".join(supported_schemes) if supported_schemes else "no scheme"
@@ -835,9 +817,7 @@ def unsupported_slide_themes(spec: Mapping[str, Any] | None, supported_schemes: 
     An empty *supported_schemes* supports nothing, like :func:`theme_fits_schemes`.
     """
     return [
-        (index, scheme)
-        for index, scheme in slide_theme_overrides(dict(spec or {}))
-        if scheme not in supported_schemes
+        (index, scheme) for index, scheme in slide_theme_overrides(dict(spec or {})) if scheme not in supported_schemes
     ]
 
 
@@ -1155,9 +1135,7 @@ def template_facts(container) -> TemplateFacts:
         id=container.id,
         name=str(getattr(container, "name", "") or "").strip() or "template",
         kind=str(getattr(container, "kind", "") or ""),
-        supported_schemes=tuple(
-            template_supported_schemes(container.theme_config, container.extra_metadata)
-        ),
+        supported_schemes=tuple(template_supported_schemes(container.theme_config, container.extra_metadata)),
         deck_defaults=template_deck_defaults(container.extra_metadata),
         chrome=template_chrome(container.extra_metadata),
         slide_cap=template_slide_cap(container.extra_metadata),
@@ -1191,9 +1169,7 @@ async def load_visible_template_facts(
     """
     if template_id is None:
         return None
-    container = await _load_visible_template(
-        db, template_id, user_id=user_id, is_admin=is_admin
-    )
+    container = await _load_visible_template(db, template_id, user_id=user_id, is_admin=is_admin)
     return template_facts(container) if container is not None else None
 
 
@@ -1226,10 +1202,8 @@ def deck_permission(
     ``permission`` and for the tool's writable-deck check, so the UI can never
     offer an edit the tool would refuse.
     """
-    from app.api.v1.helpers import (
-        SHARE_PERMISSIONS_CONFIG,
-        get_effective_permission,
-    )
+    from app.api.v1.helpers import (SHARE_PERMISSIONS_CONFIG,
+                                    get_effective_permission)
 
     canonical_user = str(user_id) if user_id is not None else None
     owner = str(presentation.user_id) if presentation.user_id else None
@@ -1347,18 +1321,10 @@ def serialize_presentation(
         "revision": presentation.revision,
         "user_id": str(presentation.user_id) if presentation.user_id else None,
         "owner_name": owner_name,
-        "conversation_id": (
-            str(presentation.conversation_id) if presentation.conversation_id else None
-        ),
-        "assignment_run_id": (
-            str(presentation.assignment_run_id)
-            if presentation.assignment_run_id
-            else None
-        ),
+        "conversation_id": (str(presentation.conversation_id) if presentation.conversation_id else None),
+        "assignment_run_id": (str(presentation.assignment_run_id) if presentation.assignment_run_id else None),
         "template_container_id": (
-            str(presentation.template_container_id)
-            if presentation.template_container_id
-            else None
+            str(presentation.template_container_id) if presentation.template_container_id else None
         ),
         "is_company_managed": bool(presentation.is_company_managed),
         "shared_group_ids": presentation.shared_group_ids,
@@ -1369,11 +1335,7 @@ def serialize_presentation(
         "permission": permission,
         "can_manage": permission in ("owner", "config"),
         "has_public_link": bool(has_public_link),
-        "updated_by_user_id": (
-            str(presentation.updated_by_user_id)
-            if presentation.updated_by_user_id
-            else None
-        ),
+        "updated_by_user_id": (str(presentation.updated_by_user_id) if presentation.updated_by_user_id else None),
         "updated_by_name": updated_by_name,
         "open_comment_count": int(open_comment_count or 0),
         # The template the deck WEARS, by name, on both shapes: the
@@ -1381,12 +1343,8 @@ def serialize_presentation(
         # scheme, and a free deck reads ``None``. Resolved by the caller (one
         # batch per list, the palette load per read), never per row here.
         "template_name": template_name,
-        "created_at": (
-            presentation.created_at.isoformat() if presentation.created_at else None
-        ),
-        "updated_at": (
-            presentation.updated_at.isoformat() if presentation.updated_at else None
-        ),
+        "created_at": (presentation.created_at.isoformat() if presentation.created_at else None),
+        "updated_at": (presentation.updated_at.isoformat() if presentation.updated_at else None),
     }
     if include_spec:
         payload["spec"] = spec
@@ -1429,9 +1387,7 @@ def serialize_presentation(
         ) or list(SLIDE_LAYOUTS)
         # The covers the hero picker may offer: the shared heroes,
         # plus the template's own. Catalog order.
-        payload["supported_heroes"] = [
-            hero for hero in HERO_VARIANTS if hero in (supported_heroes or SHARED_HEROES)
-        ]
+        payload["supported_heroes"] = [hero for hero in HERO_VARIANTS if hero in (supported_heroes or SHARED_HEROES)]
         payload["asset_meta"] = dict(asset_meta or {})
         # How many slides the deck may hold: the template's
         # ``max_slides`` as the reader sees the template (an invisible one
@@ -1507,23 +1463,16 @@ async def _load_visible_template(
     colleague's deck by id sees it dressed in its template, as its owner does.
     The agent tools never pass it.
     """
-    from app.api.v1.helpers import (
-        caller_visible_filter,
-        get_user_group_ids,
-        user_visible_filter,
-    )
+    from app.api.v1.helpers import (caller_visible_filter, get_user_group_ids,
+                                    user_visible_filter)
     from app.models.template_container import TemplateContainer
 
     try:
         if user_id is not None and is_admin:
-            query = select(TemplateContainer).where(
-                user_visible_filter(TemplateContainer, user_id, is_admin=True)
-            )
+            query = select(TemplateContainer).where(user_visible_filter(TemplateContainer, user_id, is_admin=True))
         else:
             group_ids = await get_user_group_ids(db, user_id) if user_id is not None else []
-            query = select(TemplateContainer).where(
-                caller_visible_filter(TemplateContainer, user_id, group_ids)
-            )
+            query = select(TemplateContainer).where(caller_visible_filter(TemplateContainer, user_id, group_ids))
         result = await db.execute(query.where(TemplateContainer.id == container_id))
         return result.scalar_one_or_none()
     except Exception:  # pragma: no cover - defensive, theme is decorative
@@ -1560,9 +1509,7 @@ async def resolve_template_names(
             .where(visible)
             .where(TemplateContainer.id.in_(list(wanted)))
         )
-        return {
-            str(cid): (str(name or "").strip() or "template") for cid, name in result.all()
-        }
+        return {str(cid): (str(name or "").strip() or "template") for cid, name in result.all()}
     except Exception:  # pragma: no cover - defensive, the name is decorative
         logger.warning("Could not resolve template names", exc_info=True)
         return {}
@@ -1591,15 +1538,11 @@ async def _fill_role_logos(
     """
     from app.services.template_containers import load_role_asset_ids
 
-    missing_logo_keys = [
-        k for k in THEME_FILE_ID_KEYS if k in keys and any(k not in theme for theme in themes)
-    ]
+    missing_logo_keys = [k for k in THEME_FILE_ID_KEYS if k in keys and any(k not in theme for theme in themes)]
     if not missing_logo_keys:
         return
     try:
-        role_ids = await load_role_asset_ids(
-            db, container.id, [THEME_FILE_ID_ROLES[k] for k in missing_logo_keys]
-        )
+        role_ids = await load_role_asset_ids(db, container.id, [THEME_FILE_ID_ROLES[k] for k in missing_logo_keys])
     except Exception:  # pragma: no cover - defensive, the logo is decorative
         logger.warning("Could not resolve logo assets of %s", container.id, exc_info=True)
         role_ids = {}
@@ -1640,9 +1583,7 @@ async def resolve_template_theme(
     """
     if container_id is None:
         return {}
-    container = await _load_visible_template(
-        db, container_id, user_id=user_id, is_admin=is_admin
-    )
+    container = await _load_visible_template(db, container_id, user_id=user_id, is_admin=is_admin)
     if container is None:
         return {}
     theme = sanitize_theme_config(container.theme_config, keys=keys)
@@ -1692,9 +1633,7 @@ async def resolve_template_export_stamp(
     from app.services.file_responses import file_version
     from app.services.template_containers import load_assets
 
-    palette = await resolve_template_theme(
-        db, container_id, user_id=user_id, keys=keys, deck_theme=deck_theme
-    )
+    palette = await resolve_template_theme(db, container_id, user_id=user_id, keys=keys, deck_theme=deck_theme)
     assets = sorted(
         (
             str(asset.id),
@@ -1710,9 +1649,7 @@ async def resolve_template_export_stamp(
         "extra_metadata": container.extra_metadata or {},
         "assets": assets,
     }
-    return hashlib.sha256(
-        json.dumps(render_inputs, sort_keys=True, default=str).encode("utf-8")
-    ).hexdigest()
+    return hashlib.sha256(json.dumps(render_inputs, sort_keys=True, default=str).encode("utf-8")).hexdigest()
 
 
 async def resolve_template_themes(
@@ -1794,9 +1731,7 @@ async def resolve_template_palette(
     empty = TemplatePalette(themes={scheme: {} for scheme in THEME_SCHEMES})
     if container_id is None:
         return empty
-    container = await _load_visible_template(
-        db, container_id, user_id=user_id, is_admin=is_admin
-    )
+    container = await _load_visible_template(db, container_id, user_id=user_id, is_admin=is_admin)
     if container is None:
         return empty
     base = sanitize_theme_config(container.theme_config, keys=keys)
@@ -1942,9 +1877,7 @@ def template_deck_defaults(extra_metadata: object) -> dict[str, Any]:
         per_layout = {
             layout: value.strip().lower()
             for layout, value in raw.items()
-            if layout in DECK_SLIDE_DEFAULT_LAYOUTS
-            and isinstance(value, str)
-            and value.strip().lower() in allowed
+            if layout in DECK_SLIDE_DEFAULT_LAYOUTS and isinstance(value, str) and value.strip().lower() in allowed
         }
         if per_layout:
             cleaned[key] = per_layout
@@ -2068,11 +2001,9 @@ async def list_template_options(db: AsyncSession, *, user_id: uuid.UUID) -> list
     own and shared ones, each group by name.
     """
     from app.api.v1.helpers import get_user_group_ids
-    from app.services.template_containers import (
-        MAX_SEARCH_RESULTS,
-        PRESENTATION_KIND,
-        search_containers,
-    )
+    from app.services.template_containers import (MAX_SEARCH_RESULTS,
+                                                  PRESENTATION_KIND,
+                                                  search_containers)
 
     group_ids = await get_user_group_ids(db, user_id)
     rows = await search_containers(
@@ -2088,9 +2019,7 @@ async def list_template_options(db: AsyncSession, *, user_id: uuid.UUID) -> list
             id=row.id,
             name=str(row.name or "").strip() or "template",
             description=(str(row.description).strip() or None) if row.description else None,
-            supported_schemes=tuple(
-                template_supported_schemes(row.theme_config, row.extra_metadata)
-            ),
+            supported_schemes=tuple(template_supported_schemes(row.theme_config, row.extra_metadata)),
             is_default=default_id is not None and row.id == default_id,
             is_company_managed=bool(row.is_company_managed),
             slide_cap=template_slide_cap(row.extra_metadata),
@@ -2368,11 +2297,11 @@ async def verify_file_references(
 
     Only the deck's own spec is walked (:func:`slide_file_references`).
     """
-    from fastapi import HTTPException
-
     from app.models.file_attachment import FileAttachment
     from app.services.file_access import authorize_file_access
-    from app.services.presentation_spec import PresentationSpecError, SpecProblem
+    from app.services.presentation_spec import (PresentationSpecError,
+                                                SpecProblem)
+    from fastapi import HTTPException
 
     vouched: set[str] = set()
     if _unresolved_video_blocks(spec) or _unimported_video_links(spec) or _posterless_player_links(spec):
@@ -2486,7 +2415,8 @@ async def resolve_video_blocks(db: AsyncSession, spec: dict[str, Any], user: Use
     whether the writer owns the render (a colleague who renders a shared
     video owns its MP4, not the writer).
     """
-    from app.services.presentation_spec import PresentationSpecError, SpecProblem
+    from app.services.presentation_spec import (PresentationSpecError,
+                                                SpecProblem)
     from app.services.video_studio.projects import load_visible_project
     from app.services.video_studio.public_links import current_render
 
@@ -2599,8 +2529,10 @@ async def import_video_links(spec: dict[str, Any], user: User | None) -> set[str
     Returns the canonical ids of the files imported (the writer's own files).
     """
     from app.services.builtin_tools._shared import _persist_generated_file
-    from app.services.builtin_tools.image_assets import ImageAssetError, download_public_image
-    from app.services.presentation_spec import PresentationSpecError, SpecProblem
+    from app.services.builtin_tools.image_assets import (ImageAssetError,
+                                                         download_public_image)
+    from app.services.presentation_spec import (PresentationSpecError,
+                                                SpecProblem)
 
     pending = _unimported_video_links(spec)
     if not pending:
@@ -2699,7 +2631,8 @@ async def import_player_posters(spec: dict[str, Any], user: User | None) -> set[
     Returns the canonical ids of the posters imported (the writer's own files).
     """
     from app.services.builtin_tools._shared import _persist_generated_file
-    from app.services.builtin_tools.image_assets import ALLOWED_IMAGE_TYPES, download_public_image
+    from app.services.builtin_tools.image_assets import (ALLOWED_IMAGE_TYPES,
+                                                         download_public_image)
 
     imported: set[str] = set()
     if user is None:
@@ -2818,7 +2751,8 @@ async def save_presentation(
     reference check) if the payload is malformed — the caller surfaces it
     verbatim as a tool error.
     """
-    from app.services.presentation_versions import open_edit_session, record_presentation_version
+    from app.services.presentation_versions import (
+        open_edit_session, record_presentation_version)
 
     cap = effective_slide_cap(slide_cap, presentation.spec) if presentation is not None else slide_cap
     spec = validate_spec(spec_payload, slide_cap=cap)
@@ -2993,15 +2927,11 @@ async def load_writable_presentation(
     must never be able to rewrite a colleague's artifact from a chat (the REST
     surface, where the admin acts in person, is where ``can_manage`` applies).
     """
-    loaded = await load_visible_presentation(
-        db, presentation_id, user_id=user_id, for_update=for_update
-    )
+    loaded = await load_visible_presentation(db, presentation_id, user_id=user_id, for_update=for_update)
     if loaded is None:
         return None
     presentation, group_ids = loaded
-    tier = await agent_deck_permission(
-        db, presentation, user_id=user_id, user_group_ids=group_ids
-    )
+    tier = await agent_deck_permission(db, presentation, user_id=user_id, user_group_ids=group_ids)
     if tier not in ("owner", "config"):
         return None
     return presentation
@@ -3028,13 +2958,9 @@ async def agent_deck_permission(
     if presentation.is_company_managed and presentation.user_id != user_id:
         from app.models.user import User
 
-        role = (
-            await db.execute(select(User.role).where(User.id == user_id))
-        ).scalar_one_or_none()
+        role = (await db.execute(select(User.role).where(User.id == user_id))).scalar_one_or_none()
         is_admin = role == "admin"
-    return deck_permission(
-        presentation, user_id=user_id, user_group_ids=user_group_ids, is_admin=is_admin
-    )
+    return deck_permission(presentation, user_id=user_id, user_group_ids=user_group_ids, is_admin=is_admin)
 
 
 async def remove_presentation(

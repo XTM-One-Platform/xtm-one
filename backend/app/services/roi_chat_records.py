@@ -52,11 +52,10 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
+from app.services import roi_chat
 from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.services import roi_chat
 
 logger = logging.getLogger(__name__)
 
@@ -342,7 +341,9 @@ async def record_attached(files: list[tuple[str, str]] | tuple[tuple[str, str], 
     for file_id in dict.fromkeys(ids):
         if _uuid(file_id) is None:
             continue
-        if await record_signal_detached(kind=roi_chat.KIND_FILE, deliverable_id=file_id, signal=roi_chat.SIGNAL_ATTACHED):
+        if await record_signal_detached(
+            kind=roi_chat.KIND_FILE, deliverable_id=file_id, signal=roi_chat.SIGNAL_ATTACHED
+        ):
             marked += 1
     return marked
 

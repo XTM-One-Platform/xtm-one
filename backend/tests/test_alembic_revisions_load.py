@@ -21,7 +21,6 @@ VERSIONS = pathlib.Path(__file__).resolve().parents[1] / "alembic" / "versions"
 
 def test_every_revision_loads_through_the_alembic_script_directory():
     from alembic.script import ScriptDirectory
-
     from app.core.migrations import _build_alembic_config
 
     script = ScriptDirectory.from_config(_build_alembic_config())

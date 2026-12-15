@@ -26,12 +26,12 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from sqlalchemy.exc import DBAPIError, PendingRollbackError
-
 from app.services import ctem_background_passes as passes
-from app.services import ctem_pass_runs, ctem_signal_inbox
+from app.services import ctem_pass_runs
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
+from app.services import ctem_signal_inbox
+from sqlalchemy.exc import DBAPIError, PendingRollbackError
 
 NOW = datetime(2026, 12, 10, 14, 0, tzinfo=UTC)
 

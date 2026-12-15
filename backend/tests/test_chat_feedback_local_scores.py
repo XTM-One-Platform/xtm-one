@@ -5,7 +5,6 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
-
 from app.api.v1 import chat
 from app.services.feedback_criteria import ValidatedScore
 

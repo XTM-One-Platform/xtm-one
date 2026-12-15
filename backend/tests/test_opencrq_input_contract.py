@@ -17,25 +17,18 @@ from collections.abc import Mapping
 from types import MappingProxyType
 from unittest.mock import AsyncMock
 
+import app.integrations.providers.opencrq as opencrq
 import httpx
 import pytest
-
-import app.integrations.providers.opencrq as opencrq
 from app.integrations.providers.opencrq import _common as opencrq_common
 from app.integrations.providers.opencrq import input_contract
-from app.integrations.providers.opencrq.input_contract import (
-    InputContract,
-    LimitedField,
-    issues,
-    known_paths,
-    limited_fields,
-)
+from app.integrations.providers.opencrq.input_contract import (InputContract,
+                                                               LimitedField,
+                                                               issues,
+                                                               known_paths,
+                                                               limited_fields)
 from app.integrations.providers.opencrq.procedure_manifest import (
-    PROBE,
-    Manifest,
-    ManifestProbe,
-    load_tool_procedures,
-)
+    PROBE, Manifest, ManifestProbe, load_tool_procedures)
 from app.tools.base import CallableToolExecutor, ToolCall
 
 TOKEN = "https://demo.opencrq.io||test-token"

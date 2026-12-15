@@ -18,7 +18,6 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-
 from app.a2a.client import delegation
 from app.a2a.client.delegation import CallingRun, DelegationResult
 from app.models.a2a import MECHANISM_ASKED, OUTCOME_COMPLETED

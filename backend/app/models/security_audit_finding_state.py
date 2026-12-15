@@ -25,11 +25,10 @@ import uuid
 from datetime import UTC, datetime
 
 import sqlalchemy as sa
+from app.core.database import Base
 from sqlalchemy import DateTime, ForeignKey, String
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
 
 #: Longest finding id stored; the ids the audit builds are far shorter.
 FINDING_ID_MAX_CHARS = 200

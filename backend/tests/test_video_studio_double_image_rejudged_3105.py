@@ -24,9 +24,8 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import numpy as np
-from scipy.ndimage import gaussian_filter
-
 from app.services.video_studio import double_frames, double_take, render_checks
+from scipy.ndimage import gaussian_filter
 
 RATE = 30.0
 H, W = 108, 192
@@ -68,8 +67,18 @@ def _frames(double_at: int | None = None) -> dict[int, np.ndarray]:
 
 
 def _double(at: float = 0.5, **data) -> render_checks.Finding:
-    return double_frames.findings([[int(at * RATE), 0.5, 1.0]], RATE, DOCUMENT)[0] if not data else render_checks.Finding(
-        render_checks.DOUBLE_IMAGE, at, at + 1 / RATE, SCENE["id"], "1 frame draws two pictures", render_checks.WARN, data
+    return (
+        double_frames.findings([[int(at * RATE), 0.5, 1.0]], RATE, DOCUMENT)[0]
+        if not data
+        else render_checks.Finding(
+            render_checks.DOUBLE_IMAGE,
+            at,
+            at + 1 / RATE,
+            SCENE["id"],
+            "1 frame draws two pictures",
+            render_checks.WARN,
+            data,
+        )
     )
 
 
@@ -92,7 +101,9 @@ def test_a_clean_preview_records_that_it_judged_no_double_image():
 def test_a_preview_that_finds_one_records_its_time_and_cause():
     finding = _double(1.2, cause="drawing", frame_at=1.2)
     previews = render_checks.record_seen(None, {SCENE["id"]: "d1"}, "p1", checks=_checks(finding), stage="preview")
-    assert _drawing(previews)[render_checks.DOUBLE_IMAGES] == [{"at": 1.2, "end": round(1.2 + 1 / RATE, 3), "cause": "drawing"}]
+    assert _drawing(previews)[render_checks.DOUBLE_IMAGES] == [
+        {"at": 1.2, "end": round(1.2 + 1 / RATE, 3), "cause": "drawing"}
+    ]
 
 
 def test_a_drawing_with_no_checks_records_nothing_it_did_not_judge():
@@ -178,7 +189,9 @@ def test_the_take_frame_follows_the_scene_s_time_map():
     assert double_take.take_frame_at(SCENE, 0.5) == 15
 
 
-def _attributed(finding: render_checks.Finding, frames: dict[int, np.ndarray], offset: float = 0.0) -> render_checks.Finding:
+def _attributed(
+    finding: render_checks.Finding, frames: dict[int, np.ndarray], offset: float = 0.0
+) -> render_checks.Finding:
     async def read(_path, wanted, *, src_fps, size):
         return {frame: frames[frame] for frame in wanted if frame in frames}
 

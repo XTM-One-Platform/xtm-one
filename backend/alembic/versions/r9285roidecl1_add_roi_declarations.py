@@ -19,10 +19,10 @@ Create Date: 2026-11-06 16:00:00.000000
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-from sqlalchemy.dialects import postgresql
-
 from alembic import op
-from app.core.migration_ddl import create_index_in_place, set_lock_timeout, terminate_lock_holders
+from app.core.migration_ddl import (create_index_in_place, set_lock_timeout,
+                                    terminate_lock_holders)
+from sqlalchemy.dialects import postgresql
 
 revision: str = "r9285roidecl1"
 # NOT a constant: must always be main's CURRENT head, re-pointed on every rebase

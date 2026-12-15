@@ -12,9 +12,9 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
+from app.services.video_studio import (double_frames, scroll_pacing,
+                                       transition_pacing)
 from PIL import Image
-
-from app.services.video_studio import double_frames, scroll_pacing, transition_pacing
 
 VIEW = (1280, 720)
 

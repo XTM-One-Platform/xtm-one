@@ -15,13 +15,12 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-import pytest
-from fastapi import HTTPException
-
 import app.api.v1.settings as settings_api
+import pytest
 from app.api.v1.auth import RegisterRequest, register
 from app.api.v1.schemas.settings import UserPreferencesRequest
 from app.core.config import settings
+from fastapi import HTTPException
 
 EXEMPT = "ops@vendor.example"
 
@@ -51,9 +50,7 @@ def _open_registration(monkeypatch):
     import app.core.sso_helpers as sso_helpers
 
     async def _cfg(_db):
-        return SimpleNamespace(
-            local_auth_enabled=True, registration_enabled=True, allowed_domain_list=[]
-        )
+        return SimpleNamespace(local_auth_enabled=True, registration_enabled=True, allowed_domain_list=[])
 
     monkeypatch.setattr(sso_helpers, "get_sso_config", _cfg)
 
@@ -105,9 +102,7 @@ async def test_exempt_account_keeps_its_own_address(monkeypatch, _exempt):
         return None
 
     monkeypatch.setattr(settings_api, "log_audit", _no_audit)
-    user = SimpleNamespace(
-        email=EXEMPT, full_name="Ops", title=None, preferred_llm_model=None, favorite_agent_ids=None
-    )
+    user = SimpleNamespace(email=EXEMPT, full_name="Ops", title=None, preferred_llm_model=None, favorite_agent_ids=None)
     await settings_api.update_preferences(
         body=UserPreferencesRequest(email=EXEMPT),
         request=SimpleNamespace(headers={}, client=None),

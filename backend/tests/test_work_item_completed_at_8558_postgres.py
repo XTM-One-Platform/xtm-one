@@ -14,13 +14,12 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime, timedelta
 
-import pytest
-from sqlalchemy import select
-
 import app.models  # noqa: F401 - every table, for ALL_TABLES
+import pytest
 from app.models.user import User
 from app.models.work_item import WorkItem
 from app.services import work_item as wi_service
+from sqlalchemy import select
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

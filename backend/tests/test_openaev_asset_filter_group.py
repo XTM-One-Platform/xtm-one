@@ -22,7 +22,6 @@ from unittest.mock import patch
 
 import httpx
 import pytest
-
 from app.agents.builtin_agents import _STAGE_DEFS
 from app.integrations.providers.openaev._common import _headers
 from app.integrations.providers.openaev.core import register_core

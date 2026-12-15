@@ -72,7 +72,11 @@ async def _logos(workdir: str, render_id: str, kill_at: int) -> None:
     from typing import Any, cast
 
     from app.services.video_studio import encoder, render, render_segments
-    from tests.test_video_studio_duplicate_logo_overlay_8421 import FPS, _card, _document, _mark, _wordmark
+    from tests.test_video_studio_duplicate_logo_overlay_8421 import (FPS,
+                                                                     _card,
+                                                                     _document,
+                                                                     _mark,
+                                                                     _wordmark)
 
     render.DUPLICATE_LOGO_PLACE_FRAMES = 1
     work = Path(workdir)

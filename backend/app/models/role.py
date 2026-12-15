@@ -17,12 +17,12 @@ non-administrator could do before roles existed). The one reader is
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, String, Text, UniqueConstraint, text
+from app.core.database import Base
+from sqlalchemy import (Boolean, DateTime, ForeignKey, Index, String, Text,
+                        UniqueConstraint, text)
 from sqlalchemy.dialects.postgresql import JSON, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.sql import expression
-
-from app.core.database import Base
 
 
 class Role(Base):

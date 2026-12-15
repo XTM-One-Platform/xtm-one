@@ -8,7 +8,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-
 from app.services import browser_tool
 
 LAB = "http://10.42.3.17:3000"
@@ -130,7 +129,10 @@ async def test_nothing_removed_names_nothing(redis):
 
 
 def test_the_notice_names_the_removed_keys_and_does_not_promise_a_sign_in():
-    state = {"cookies": COOKIES, "origins": [{"origin": LAB, "localStorage": [{"name": "copilot-theme", "value": "d"}]}]}
+    state = {
+        "cookies": COOKIES,
+        "origins": [{"origin": LAB, "localStorage": [{"name": "copilot-theme", "value": "d"}]}],
+    }
     page = {"url": f"{LAB}/login", "storage_removed": ["copilot_token"]}
 
     notice = browser_tool._restored_notice(KEY, state, page, True, reopens=True)

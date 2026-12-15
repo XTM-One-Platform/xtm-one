@@ -9,7 +9,6 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.services.inventory import asset_records as records
 from app.services.inventory import rows
 

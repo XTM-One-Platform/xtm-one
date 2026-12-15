@@ -30,10 +30,9 @@ from __future__ import annotations
 import logging
 from datetime import UTC, datetime, timedelta
 
+from app.llm.base import AGENT_CHECK_FILE_SOURCE
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.llm.base import AGENT_CHECK_FILE_SOURCE
 
 logger = logging.getLogger(__name__)
 
@@ -102,12 +101,15 @@ async def sweep(db: AsyncSession, *, now: datetime | None = None, batch: int = S
     """
     import uuid
 
-    from app.services.file_cleanup import delete_file_attachment_rows, purge_storage_objects
+    from app.services.file_cleanup import (delete_file_attachment_rows,
+                                           purge_storage_objects)
 
     ids = await expired_ids(db, now=now, batch=batch)
     if not ids:
         return 0
-    keys = await delete_file_attachment_rows(db, id=[uuid.UUID(file_id) for file_id in ids], source=AGENT_CHECK_FILE_SOURCE)
+    keys = await delete_file_attachment_rows(
+        db, id=[uuid.UUID(file_id) for file_id in ids], source=AGENT_CHECK_FILE_SOURCE
+    )
     await db.commit()
     await purge_storage_objects(keys)
     return len(keys)

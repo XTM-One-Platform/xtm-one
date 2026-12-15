@@ -31,51 +31,44 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
-from pydantic import BaseModel, Field
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.api.deps import get_current_runner, require_admin, require_agentic_ai, require_ai_enabled
-from app.api.v1.helpers import (
-    ENTITY_LIST_SCOPE_DESCRIPTION,
-    EntityListScope,
-    apply_group_share_fields,
-    apply_user_share_fields,
-    can_manage,
-    get_user_group_ids,
-    handle_company_managed_toggle,
-    list_scope_admin_bypass,
-    user_visible_query,
-    wants_access_restriction,
-)
+from app.api.deps import (get_current_runner, require_admin,
+                          require_agentic_ai, require_ai_enabled)
+from app.api.v1.helpers import (ENTITY_LIST_SCOPE_DESCRIPTION, EntityListScope,
+                                apply_group_share_fields,
+                                apply_user_share_fields, can_manage,
+                                get_user_group_ids,
+                                handle_company_managed_toggle,
+                                list_scope_admin_bypass, user_visible_query,
+                                wants_access_restriction)
 from app.core.config import settings
 from app.core.database import get_db
 from app.models.dataset import Dataset
 from app.models.runner import Runner
-from app.models.training import TrainingComponent, TrainingJob, TrainingJobMetric
+from app.models.training import (TrainingComponent, TrainingJob,
+                                 TrainingJobMetric)
 from app.models.user import User
 from app.services.audit import log_audit
 from app.services.evaluation.ownership import (
-    OwnerTransferRequest,
-    OwnerTransferResponse,
-    transfer_evaluation_module_entity,
-    transfer_response,
-)
+    OwnerTransferRequest, OwnerTransferResponse,
+    transfer_evaluation_module_entity, transfer_response)
 from app.services.evaluation.training import component as components
-from app.services.evaluation.training import held_out, trajectories
+from app.services.evaluation.training import held_out
 from app.services.evaluation.training import jobs as job_service
 from app.services.evaluation.training import plan as training_plan
-from app.services.evaluation.training.config import (
-    TrainingConfigError,
-    check_adapter,
-    check_base_model,
-    check_scheduler,
-    check_target_modules,
-    check_target_parameters,
-    resolve_hyperparameters,
-)
+from app.services.evaluation.training import trajectories
+from app.services.evaluation.training.config import (TrainingConfigError,
+                                                     check_adapter,
+                                                     check_base_model,
+                                                     check_scheduler,
+                                                     check_target_modules,
+                                                     check_target_parameters,
+                                                     resolve_hyperparameters)
 from app.services.evaluation.training.data import build_rows, to_jsonl
+from fastapi import (APIRouter, Depends, HTTPException, Query, Request,
+                     Response, status)
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 router = APIRouter()
 runner_router = APIRouter()
@@ -227,9 +220,7 @@ async def list_jobs(
 ):
     """The caller's own jobs, those shared with them and the company-managed ones; ``scope=all`` every job."""
     user_group_ids = await get_user_group_ids(db, user.id)
-    query = user_visible_query(
-        TrainingJob, user.id, user_group_ids, is_admin=list_scope_admin_bypass(scope, user)
-    )
+    query = user_visible_query(TrainingJob, user.id, user_group_ids, is_admin=list_scope_admin_bypass(scope, user))
     jobs = (await db.execute(query.order_by(TrainingJob.created_at.desc()).limit(500))).scalars().all()
     return [await _serialize(db, job, user) for job in jobs]
 
@@ -249,7 +240,10 @@ async def get_plan(
 
 
 @router.post("/jobs", status_code=status.HTTP_201_CREATED)
-async def create_job(body: TrainingJobCreate, user: User = Depends(require_admin), db: AsyncSession = Depends(get_db),
+async def create_job(
+    body: TrainingJobCreate,
+    user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
     _agentic_gate: None = Depends(require_agentic_ai),
 ):
     try:
@@ -316,7 +310,9 @@ async def update_job(
         if "trust_remote_code" in fields and body.trust_remote_code is not None:
             job.trust_remote_code = body.trust_remote_code
         if "hyperparameters" in fields:
-            job.hyperparameters = resolve_hyperparameters({**(job.hyperparameters or {}), **(body.hyperparameters or {})})
+            job.hyperparameters = resolve_hyperparameters(
+                {**(job.hyperparameters or {}), **(body.hyperparameters or {})}
+            )
     except TrainingConfigError as exc:
         raise _bad_request(exc) from exc
     if "runner_id" in fields:
@@ -342,8 +338,13 @@ async def update_job(
     )
     await apply_user_share_fields(db, job, body, partial=True)
     await log_audit(
-        db, user=user, action="update", entity_type="training_job", entity_id=str(job.id),
-        entity_name=job.name, summary=f"Updated training job '{job.name}'",
+        db,
+        user=user,
+        action="update",
+        entity_type="training_job",
+        entity_id=str(job.id),
+        entity_name=job.name,
+        summary=f"Updated training job '{job.name}'",
     )
     await db.commit()
     await db.refresh(job)
@@ -382,8 +383,13 @@ async def delete_job(job_id: uuid.UUID, user: User = Depends(require_admin), db:
     if job.status in ("queued", "running"):
         raise HTTPException(status_code=409, detail="Cancel the job before deleting it.")
     await log_audit(
-        db, user=user, action="delete", entity_type="training_job", entity_id=str(job.id),
-        entity_name=job.name, summary=f"Deleted training job '{job.name}'",
+        db,
+        user=user,
+        action="delete",
+        entity_type="training_job",
+        entity_id=str(job.id),
+        entity_name=job.name,
+        summary=f"Deleted training job '{job.name}'",
     )
     await db.delete(job)
     await db.commit()
@@ -391,7 +397,10 @@ async def delete_job(job_id: uuid.UUID, user: User = Depends(require_admin), db:
 
 
 @router.post("/jobs/{job_id}/start")
-async def start_job(job_id: uuid.UUID, user: User = Depends(require_admin), db: AsyncSession = Depends(get_db),
+async def start_job(
+    job_id: uuid.UUID,
+    user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
     _agentic_gate: None = Depends(require_agentic_ai),
 ):
     _require_runners()
@@ -402,8 +411,13 @@ async def start_job(job_id: uuid.UUID, user: User = Depends(require_admin), db: 
     except job_service.TrainingJobError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     await log_audit(
-        db, user=user, action="trigger", entity_type="training_job", entity_id=str(job.id),
-        entity_name=job.name, summary=f"Started training job '{job.name}'",
+        db,
+        user=user,
+        action="trigger",
+        entity_type="training_job",
+        entity_id=str(job.id),
+        entity_name=job.name,
+        summary=f"Started training job '{job.name}'",
         details={"runner_id": str(job.runner_id), "trainer_version": job.trainer_version},
     )
     await db.commit()
@@ -421,8 +435,13 @@ async def cancel_job(job_id: uuid.UUID, user: User = Depends(require_admin), db:
     except job_service.TrainingJobError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     await log_audit(
-        db, user=user, action="cancel", entity_type="training_job", entity_id=str(job.id),
-        entity_name=job.name, summary=f"Cancelled training job '{job.name}'",
+        db,
+        user=user,
+        action="cancel",
+        entity_type="training_job",
+        entity_id=str(job.id),
+        entity_name=job.name,
+        summary=f"Cancelled training job '{job.name}'",
     )
     await db.commit()
     await db.refresh(job)
@@ -444,8 +463,13 @@ async def deliver_job(
     except (job_service.TrainingJobError, job_service.TrainingJobInvalidError) as exc:
         raise _service_error(exc) from exc
     await log_audit(
-        db, user=user, action="update", entity_type="training_job", entity_id=str(job.id),
-        entity_name=job.name, summary=f"Delivered training job '{job.name}'",
+        db,
+        user=user,
+        action="update",
+        entity_type="training_job",
+        entity_id=str(job.id),
+        entity_name=job.name,
+        summary=f"Delivered training job '{job.name}'",
     )
     await db.commit()
     await db.refresh(job)
@@ -454,7 +478,10 @@ async def deliver_job(
 
 
 @router.post("/jobs/{job_id}/duplicate", status_code=status.HTTP_201_CREATED)
-async def duplicate_job(job_id: uuid.UUID, user: User = Depends(require_admin), db: AsyncSession = Depends(get_db),
+async def duplicate_job(
+    job_id: uuid.UUID,
+    user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
     _agentic_gate: None = Depends(require_agentic_ai),
 ):
     """A new draft with the same settings, the same frozen split and the same plan (not its delivery)."""
@@ -463,8 +490,13 @@ async def duplicate_job(job_id: uuid.UUID, user: User = Depends(require_admin), 
     db.add(copy)
     await db.flush()
     await log_audit(
-        db, user=user, action="create", entity_type="training_job", entity_id=str(copy.id),
-        entity_name=copy.name, summary=f"Duplicated training job '{source.name}'",
+        db,
+        user=user,
+        action="create",
+        entity_type="training_job",
+        entity_id=str(copy.id),
+        entity_name=copy.name,
+        summary=f"Duplicated training job '{source.name}'",
     )
     await db.commit()
     await db.refresh(copy)
@@ -510,7 +542,9 @@ async def preview_trajectories(
 
 @router.post("/trajectories/datasets", status_code=status.HTTP_201_CREATED)
 async def create_trajectory_dataset(
-    body: TrajectoryDatasetCreate, user: User = Depends(require_admin), db: AsyncSession = Depends(get_db),
+    body: TrajectoryDatasetCreate,
+    user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
     _agentic_gate: None = Depends(require_agentic_ai),
 ):
     """A new dataset whose entries hold the agent runs these evaluation runs scored well."""
@@ -565,18 +599,24 @@ async def job_metrics(
 ):
     await _job(db, job_id)
     rows = (
-        await db.execute(
-            select(TrainingJobMetric)
-            .where(TrainingJobMetric.job_id == job_id, TrainingJobMetric.id > after_id)
-            .order_by(TrainingJobMetric.id)
-            .limit(job_service.MAX_METRIC_ROWS)
+        (
+            await db.execute(
+                select(TrainingJobMetric)
+                .where(TrainingJobMetric.job_id == job_id, TrainingJobMetric.id > after_id)
+                .order_by(TrainingJobMetric.id)
+                .limit(job_service.MAX_METRIC_ROWS)
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     return [job_service.serialize_metric(row) for row in rows]
 
 
 @router.get("/jobs/{job_id}/data/{split}")
-async def job_data(job_id: uuid.UUID, split: str, user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
+async def job_data(
+    job_id: uuid.UUID, split: str, user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)
+):
     """The JSONL a split trains on, as the runner downloads it."""
     if split not in _SPLITS:
         raise HTTPException(status_code=404, detail="Unknown split")
@@ -638,8 +678,13 @@ async def _runner_action(db: AsyncSession, runner_id: uuid.UUID, user: User, act
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     await log_audit(
-        db, user=user, action="configure", entity_type="training_component", entity_id=str(runner.id),
-        entity_name=runner.name, summary=f"Trainer {action} sent to runner '{runner.name}'",
+        db,
+        user=user,
+        action="configure",
+        entity_type="training_component",
+        entity_id=str(runner.id),
+        entity_name=runner.name,
+        summary=f"Trainer {action} sent to runner '{runner.name}'",
         details={"expected": components.expected_release().as_dict()}
         if action == "install"
         else {"auto_update": False}
@@ -651,19 +696,26 @@ async def _runner_action(db: AsyncSession, runner_id: uuid.UUID, user: User, act
 
 
 @router.post("/runners/{runner_id}/inspect")
-async def inspect_trainer(runner_id: uuid.UUID, user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
+async def inspect_trainer(
+    runner_id: uuid.UUID, user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)
+):
     return await _runner_action(db, runner_id, user, "inspect")
 
 
 @router.post("/runners/{runner_id}/install")
-async def install_trainer(runner_id: uuid.UUID, user: User = Depends(require_admin), db: AsyncSession = Depends(get_db),
+async def install_trainer(
+    runner_id: uuid.UUID,
+    user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
     _agentic_gate: None = Depends(require_agentic_ai),
 ):
     return await _runner_action(db, runner_id, user, "install")
 
 
 @router.post("/runners/{runner_id}/rollback")
-async def rollback_trainer(runner_id: uuid.UUID, user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
+async def rollback_trainer(
+    runner_id: uuid.UUID, user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)
+):
     return await _runner_action(db, runner_id, user, "rollback")
 
 
@@ -675,7 +727,11 @@ async def update_trainer_settings(
     component = await components.get_or_create_component(db, runner.id)
     component.auto_update = body.auto_update
     await log_audit(
-        db, user=user, action="configure", entity_type="training_component", entity_id=str(runner.id),
+        db,
+        user=user,
+        action="configure",
+        entity_type="training_component",
+        entity_id=str(runner.id),
         entity_name=runner.name,
         summary=f"Trainer auto-update {'on' if body.auto_update else 'off'} for runner '{runner.name}'",
     )
@@ -695,7 +751,9 @@ async def _runner_job(db: AsyncSession, runner: Runner, job_id: uuid.UUID, *, lo
 
 
 @runner_router.post("/component")
-async def report_component(body: dict, runner: Runner = Depends(get_current_runner), db: AsyncSession = Depends(get_db)):
+async def report_component(
+    body: dict, runner: Runner = Depends(get_current_runner), db: AsyncSession = Depends(get_db)
+):
     _require_runners()
     await components.record_report(db, runner, body)
     await db.commit()

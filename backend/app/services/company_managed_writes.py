@@ -140,16 +140,12 @@ def agent_writer(
     )
 
 
-def flow_writer(
-    *, is_company_managed: bool, flow_id: str | uuid.UUID | None = None
-) -> CompanyManagedWriter:
+def flow_writer(*, is_company_managed: bool, flow_id: str | uuid.UUID | None = None) -> CompanyManagedWriter:
     """A flow's trigger and nodes: a company-managed flow writes them.
 
     *flow_id* is the writing flow, named on the platform events its writes raise.
     """
-    return CompanyManagedWriter(
-        bool(is_company_managed), "company-managed flows", flow_id=_as_uuid(flow_id)
-    )
+    return CompanyManagedWriter(bool(is_company_managed), "company-managed flows", flow_id=_as_uuid(flow_id))
 
 
 # The OpenAEV autonomous cycle clearing the decision signal of the run it drives.
@@ -177,9 +173,7 @@ def refuse_company_managed_write(
     company-managed shared state``.
     """
     if is_company_managed and not writer.may_write:
-        raise CompanyManagedWriteRefusedError(
-            f"Only {writer.allowed} can {action} company-managed {subject}"
-        )
+        raise CompanyManagedWriteRefusedError(f"Only {writer.allowed} can {action} company-managed {subject}")
 
 
 # ── The agent-level narrowing ────────────────────────────────────────────────
@@ -226,9 +220,7 @@ def _id_list(raw: Any, *, field: str, self_id: uuid.UUID | None) -> list[str]:
         if parsed != self_id and text not in out:
             out.append(text)
     if len(out) > MAX_COORDINATION_AGENTS:
-        raise CoordinationAccessError(
-            f"{field} lists more than {MAX_COORDINATION_AGENTS} agents"
-        )
+        raise CoordinationAccessError(f"{field} lists more than {MAX_COORDINATION_AGENTS} agents")
     return out
 
 
@@ -249,24 +241,16 @@ def normalize_coordination_access(
         raise CoordinationAccessError("coordination_access must be an object")
     unknown = set(value) - {READ, WRITE, "read_agent_ids", "write_agent_ids"}
     if unknown:
-        raise CoordinationAccessError(
-            f"coordination_access has unknown field(s): {', '.join(sorted(unknown))}"
-        )
+        raise CoordinationAccessError(f"coordination_access has unknown field(s): {', '.join(sorted(unknown))}")
     own = _as_uuid(self_id)
     scopes: dict[str, str] = {}
     for mode in (READ, WRITE):
         scope = value.get(mode) or SCOPE_ALL
         if scope not in COORDINATION_SCOPES:
-            raise CoordinationAccessError(
-                f"coordination_access.{mode} must be one of "
-                f"{', '.join(COORDINATION_SCOPES)}"
-            )
+            raise CoordinationAccessError(f"coordination_access.{mode} must be one of {', '.join(COORDINATION_SCOPES)}")
         scopes[mode] = scope
     ids = {
-        mode: _id_list(
-            value.get(f"{mode}_agent_ids"), field=f"{mode}_agent_ids", self_id=own
-        )
-        for mode in (READ, WRITE)
+        mode: _id_list(value.get(f"{mode}_agent_ids"), field=f"{mode}_agent_ids", self_id=own) for mode in (READ, WRITE)
     }
     read, write = scopes[READ], scopes[WRITE]
     if write == SCOPE_ALL:
@@ -399,14 +383,11 @@ def refuse_restricted_write(
         participants=participants,
     ):
         raise CompanyManagedWriteRefusedError(
-            f"Only the agents {governor_label} allows can {action} this "
-            f"company-managed {subject}"
+            f"Only the agents {governor_label} allows can {action} this company-managed {subject}"
         )
 
 
-def may_hand_to(
-    access: CoordinationAccess, *, governor_id: Any, target_id: Any
-) -> bool:
+def may_hand_to(access: CoordinationAccess, *, governor_id: Any, target_id: Any) -> bool:
     """Whether a row under *access* may be handed to *target_id* by a non-governor.
 
     A restricted write scope admits only the governor and its listed writers;
@@ -426,18 +407,15 @@ async def load_coordination_access(db, agent_ids: Iterable[Any]) -> dict[uuid.UU
 
     Agents without a narrowing are left out (they are :data:`DEFAULT_ACCESS`).
     """
-    from sqlalchemy import select
-
     from app.models.agent import Agent
+    from sqlalchemy import select
 
     ids = {i for i in (_as_uuid(a) for a in agent_ids) if i is not None}
     if not ids:
         return {}
     rows = (
         await db.execute(
-            select(Agent.id, Agent.coordination_access).where(
-                Agent.id.in_(ids), Agent.coordination_access.is_not(None)
-            )
+            select(Agent.id, Agent.coordination_access).where(Agent.id.in_(ids), Agent.coordination_access.is_not(None))
         )
     ).all()
     out: dict[uuid.UUID, CoordinationAccess] = {}
@@ -465,19 +443,16 @@ def restricted_governors(actor: CompanyManagedWriter, *, mode: str):
     governor that keeps itself out, and an agent acting for an administrator is
     kept out of nothing it reads.
     """
+    from app.models.agent import Agent
     from sqlalchemy import Text, and_, cast, false, func, literal, not_, select
     from sqlalchemy.dialects.postgresql import ARRAY, JSONB
-
-    from app.models.agent import Agent
 
     access = Agent.coordination_access
     scope = func.coalesce(access[mode].astext, literal(SCOPE_ALL))
     restricts = scope != SCOPE_ALL
     if actor.may_write and actor.agent_id is not None:
         listed = func.coalesce(
-            cast(access[f"{mode}_agent_ids"], JSONB).op("?|")(
-                cast([str(actor.agent_id)], ARRAY(Text))
-            ),
+            cast(access[f"{mode}_agent_ids"], JSONB).op("?|")(cast([str(actor.agent_id)], ARRAY(Text))),
             false(),
         )
         restricts = and_(restricts, not_(and_(scope == SCOPE_AGENTS, listed)))

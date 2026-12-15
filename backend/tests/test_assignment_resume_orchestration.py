@@ -14,7 +14,6 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import access_requests
 from app.services import assignment_engine as ae
 from app.services import orchestration_engine as oe
@@ -84,9 +83,7 @@ async def test_resume_running_execution_emits_resume_event_only(monkeypatch):
     # The dedup_key is keyed on the pause instant (execution.updated_at), so
     # repeated respond clicks within the same pause collapse onto one event
     # while a later HITL round (fresh updated_at) gets a distinct key.
-    assert events[0]["dedup_key"] == (
-        f"resume:{run.id}:{int(paused_at.timestamp() * 1000)}"
-    )
+    assert events[0]["dedup_key"] == (f"resume:{run.id}:{int(paused_at.timestamp() * 1000)}")
     assert created == []
     assert db.commits == 1
     assert woke == [True]

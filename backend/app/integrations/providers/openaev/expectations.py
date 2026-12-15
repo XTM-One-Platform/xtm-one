@@ -25,15 +25,9 @@ from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._common import (
-    EXPECTATION_RESULT_TYPES,
-    EXPECTATION_TYPES,
-    _api,
-    _fmt_expectation_results_by_type,
-    _fmt_expectation_row,
-    expectation_label,
-    simulation_results_answer,
-)
+from ._common import (EXPECTATION_RESULT_TYPES, EXPECTATION_TYPES, _api,
+                      _fmt_expectation_results_by_type, _fmt_expectation_row,
+                      expectation_label, simulation_results_answer)
 
 logger = logging.getLogger(__name__)
 
@@ -93,10 +87,7 @@ def _fmt_drift(d: dict, scope: str, parent_id: str) -> str:
     dismissed = bool(d.get("drift_dismissed"))
     lines = [f"Expectations drift for {scope} {parent_id}:"]
     if not detected:
-        lines.append(
-            f"  No drift: all {total} inject(s) whose contract declares "
-            "expectations match their contract."
-        )
+        lines.append(f"  No drift: all {total} inject(s) whose contract declares expectations match their contract.")
         return "\n".join(lines)
     lines.append(f"  Drift detected on {drifted} of {total} inject(s).")
     lines.append(f"  Dismissed: {'yes' if dismissed else 'no'}")
@@ -114,8 +105,7 @@ def _fmt_drift(d: dict, scope: str, parent_id: str) -> str:
         "customisation. Prefer 'dismiss' when the difference is deliberate."
     )
     lines.append(
-        "  Note: total_inject_count counts only injects whose contract declares "
-        "expectations at all, not every inject."
+        "  Note: total_inject_count counts only injects whose contract declares expectations at all, not every inject."
     )
     return "\n".join(lines)
 
@@ -433,9 +423,7 @@ async def _traces_answer(
     return "\n".join([f"Alert evidence ({found}):", *blocks])
 
 
-def register(
-    base_url: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(base_url: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     async def manage_openaev_expectation(
         action: str = "",
         exercise_id: str = "",
@@ -465,13 +453,14 @@ def register(
             if not ids and exercise_id:
                 ids = [exercise_id]
             if not ids:
-                return (
-                    "exercise_ids (or exercise_id) is required for action "
-                    "'global_scores'."
-                )
+                return "exercise_ids (or exercise_id) is required for action 'global_scores'."
             resp, err = await _api(
-                base_url, headers, "post", "/api/exercises/global-scores",
-                "get global scores", json={"exercise_ids": ids},
+                base_url,
+                headers,
+                "post",
+                "/api/exercises/global-scores",
+                "get global scores",
+                json={"exercise_ids": ids},
             )
             if err:
                 return err
@@ -481,18 +470,16 @@ def register(
                 return "No global scores returned for those simulations."
             blocks = []
             for ex_id, results in by_id.items():
-                blocks.append(
-                    _fmt_expectation_results_by_type(
-                        results, subject=f"simulation {ex_id}"
-                    )
-                )
+                blocks.append(_fmt_expectation_results_by_type(results, subject=f"simulation {ex_id}"))
             return "\n\n".join(blocks)
 
         if action == "by_attack_pattern":
             if not exercise_id:
                 return "exercise_id is required for action 'by_attack_pattern'."
             resp, err = await _api(
-                base_url, headers, "get",
+                base_url,
+                headers,
+                "get",
                 f"/api/exercises/{exercise_id}/injects/results-by-attack-patterns",
                 "get results by attack pattern",
             )
@@ -528,9 +515,7 @@ def register(
                     blocks.append(
                         _fmt_expectation_results_by_type(
                             row.get("results") or [],
-                            subject=row.get("inject_title")
-                            or row.get("inject_id")
-                            or "inject",
+                            subject=row.get("inject_title") or row.get("inject_id") or "inject",
                         )
                     )
             return "\n".join(blocks)
@@ -546,19 +531,14 @@ def register(
                 None,
             )
             if resolved is None:
-                return (
-                    f"target_type must be one of: {', '.join(_TARGET_TYPES)} "
-                    f"(got '{target_type}')."
-                )
+                return f"target_type must be one of: {', '.join(_TARGET_TYPES)} (got '{target_type}')."
             path = f"/api/atomic-testings/{inject_id}/target_results/{target_id}/types/{resolved}"
             params: dict | None = None
             if action == "target_results_merged":
                 path += "/merged"
             elif parent_target_id:
                 params = {"parentTargetId": parent_target_id}
-            resp, err = await _api(
-                base_url, headers, "get", path, "get target results", params=params
-            )
+            resp, err = await _api(base_url, headers, "get", path, "get target results", params=params)
             if err:
                 return err
             rows = resp.json() or []
@@ -578,25 +558,17 @@ def register(
 
         if action == "agent_breakdown":
             if not inject_id or not target_id or not expectation_type:
-                return (
-                    "inject_id, target_id (the asset) and expectation_type are "
-                    "required for 'agent_breakdown'."
-                )
+                return "inject_id, target_id (the asset) and expectation_type are required for 'agent_breakdown'."
             resolved_type = next(
-                (
-                    t
-                    for t in EXPECTATION_TYPES
-                    if t.lower() == expectation_type.strip().lower()
-                ),
+                (t for t in EXPECTATION_TYPES if t.lower() == expectation_type.strip().lower()),
                 None,
             )
             if resolved_type is None:
-                return (
-                    f"expectation_type must be one of: {', '.join(EXPECTATION_TYPES)} "
-                    f"(got '{expectation_type}')."
-                )
+                return f"expectation_type must be one of: {', '.join(EXPECTATION_TYPES)} (got '{expectation_type}')."
             resp, err = await _api(
-                base_url, headers, "get",
+                base_url,
+                headers,
+                "get",
                 f"/api/atomic-testings/{inject_id}/target_results/{target_id}/asset_with_agents",
                 "get agent breakdown",
                 params={"expectationType": resolved_type},
@@ -621,15 +593,9 @@ def register(
                 # InjectExpectationAgentOutput exposes the readable name as
                 # `inject_expectation_agent_name`; `inject_expectation_agent` is
                 # only the agent id, so it is a last-resort fallback.
-                agent = (
-                    row.get("inject_expectation_agent_name")
-                    or row.get("inject_expectation_agent")
-                    or "?"
-                )
+                agent = row.get("inject_expectation_agent_name") or row.get("inject_expectation_agent") or "?"
                 status = str(row.get("inject_expectation_status") or "UNKNOWN").upper()
-                lines.append(
-                    f"  - {agent}: {status} ({expectation_label(resolved_type, status)})"
-                )
+                lines.append(f"  - {agent}: {status} ({expectation_label(resolved_type, status)})")
             return "\n".join(lines)
 
         if action == "traces":
@@ -650,15 +616,8 @@ def register(
         if action in ("drift", "realign_drift", "dismiss_drift"):
             root = _DRIFT_BASES.get(scope)
             if root is None:
-                return (
-                    "scope must be 'simulation', 'scenario' or 'atomic' for the "
-                    "drift actions."
-                )
-            parent_id = (
-                inject_id
-                if scope == "atomic"
-                else (scenario_id if scope == "scenario" else exercise_id)
-            )
+                return "scope must be 'simulation', 'scenario' or 'atomic' for the drift actions."
+            parent_id = inject_id if scope == "atomic" else (scenario_id if scope == "scenario" else exercise_id)
             if not parent_id:
                 needed = {
                     "atomic": "inject_id",
@@ -668,15 +627,16 @@ def register(
                 return f"{needed} is required for '{action}' with scope='{scope}'."
             base = f"{root}/{parent_id}/expectations-drift"
             if action == "drift":
-                resp, err = await _api(
-                    base_url, headers, "get", base, "get expectations drift"
-                )
+                resp, err = await _api(base_url, headers, "get", base, "get expectations drift")
                 if err:
                     return err
                 return _fmt_drift(resp.json() or {}, scope, parent_id)
             if action == "realign_drift":
                 resp, err = await _api(
-                    base_url, headers, "post", f"{base}/realign",
+                    base_url,
+                    headers,
+                    "post",
+                    f"{base}/realign",
                     "realign expectations drift",
                 )
                 if err:
@@ -696,8 +656,12 @@ def register(
                     "'dismiss_drift'."
                 )
             resp, err = await _api(
-                base_url, headers, "put", f"{base}/dismiss",
-                "dismiss expectations drift", json={"dismissed": dismissed},
+                base_url,
+                headers,
+                "put",
+                f"{base}/dismiss",
+                "dismiss expectations drift",
+                json={"dismissed": dismissed},
             )
             if err:
                 return err
@@ -723,8 +687,12 @@ def register(
                 "expectation_score": score,
             }
             _, err = await _api(
-                base_url, headers, "put", f"/api/expectations/{expectation_id}",
-                "validate expectation", json=body,
+                base_url,
+                headers,
+                "put",
+                f"/api/expectations/{expectation_id}",
+                "validate expectation",
+                json=body,
             )
             if err:
                 if "asset group" in err.lower():
@@ -792,10 +760,17 @@ def register(
                     "action": {
                         "type": "string",
                         "enum": [
-                            "simulation_results", "global_scores",
-                            "by_attack_pattern", "target_results",
-                            "target_results_merged", "agent_breakdown", "traces",
-                            "drift", "realign_drift", "dismiss_drift", "validate",
+                            "simulation_results",
+                            "global_scores",
+                            "by_attack_pattern",
+                            "target_results",
+                            "target_results_merged",
+                            "agent_breakdown",
+                            "traces",
+                            "drift",
+                            "realign_drift",
+                            "dismiss_drift",
+                            "validate",
                         ],
                     },
                     "exercise_id": {"type": "string", "description": "Simulation (exercise) ID."},
@@ -804,16 +779,28 @@ def register(
                         "items": {"type": "string"},
                         "description": "Simulation IDs for 'global_scores'.",
                     },
-                    "scenario_id": {"type": "string", "description": "Scenario ID (drift actions with scope='scenario')."},
+                    "scenario_id": {
+                        "type": "string",
+                        "description": "Scenario ID (drift actions with scope='scenario').",
+                    },
                     "inject_id": {"type": "string", "description": "Inject / atomic test ID."},
-                    "expectation_id": {"type": "string", "description": "Expectation row ID (traces, validate). For traces, inject_id + target_id + target_type or exercise_id locate its row."},
-                    "target_id": {"type": "string", "description": "Target entity ID (asset, agent, team, player, asset group)."},
+                    "expectation_id": {
+                        "type": "string",
+                        "description": "Expectation row ID (traces, validate). For traces, inject_id + target_id + target_type or exercise_id locate its row.",
+                    },
+                    "target_id": {
+                        "type": "string",
+                        "description": "Target entity ID (asset, agent, team, player, asset group).",
+                    },
                     "target_type": {
                         "type": "string",
                         "enum": _TARGET_TYPES,
                         "description": "Level being read. Agent rows are the ground truth; asset and group rows are derived from them.",
                     },
-                    "parent_target_id": {"type": "string", "description": "Parent target ID when reading an asset reached through an asset group."},
+                    "parent_target_id": {
+                        "type": "string",
+                        "description": "Parent target ID when reading an asset reached through an asset group.",
+                    },
                     "expectation_type": {
                         "type": "string",
                         "enum": EXPECTATION_TYPES,
@@ -838,7 +825,10 @@ def register(
                             "contribution to aggregates."
                         ),
                     },
-                    "dismissed": {"type": "boolean", "description": "For 'dismiss_drift': true to downgrade the warning, false to restore it."},
+                    "dismissed": {
+                        "type": "boolean",
+                        "description": "For 'dismiss_drift': true to downgrade the warning, false to restore it.",
+                    },
                     "scope": {
                         "type": "string",
                         "enum": ["simulation", "scenario", "atomic"],

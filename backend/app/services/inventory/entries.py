@@ -25,11 +25,10 @@ import uuid
 from collections.abc import Mapping
 from typing import Any
 
+from app.models.inventory_entries import InventoryEntry
 from pydantic import BaseModel
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.inventory_entries import InventoryEntry
 
 logger = logging.getLogger(__name__)
 

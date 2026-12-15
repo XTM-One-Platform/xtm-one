@@ -7,9 +7,8 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy.exc import DBAPIError
-
 from app.services.video_studio import projects
+from sqlalchemy.exc import DBAPIError
 
 
 class _CancelledError(Exception):

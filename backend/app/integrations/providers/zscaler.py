@@ -41,17 +41,12 @@ from typing import Any
 from urllib.parse import quote
 
 import httpx
-
 from app.core.egress import egress_client
 from app.core.utils import format_exception_message
-from app.integrations.http import (
-    TRANSIENT_RETRY_STATUSES,
-    app_token_cache_key,
-    get_cached_app_token,
-    parse_compound_token,
-    safe_request,
-    set_cached_app_token,
-)
+from app.integrations.http import (TRANSIENT_RETRY_STATUSES,
+                                   app_token_cache_key, get_cached_app_token,
+                                   parse_compound_token, safe_request,
+                                   set_cached_app_token)
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 logger = logging.getLogger(__name__)

@@ -17,7 +17,6 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
-
 from app.models.ctem_case import CtemCase, CtemCaseIssue
 from app.services import ctem_case_assets as case_assets
 from app.services import ctem_case_versions as versions

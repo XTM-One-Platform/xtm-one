@@ -13,27 +13,23 @@ from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from typing import Any
 
+import app.models  # noqa: F401 - registers every mapper on Base.metadata
 import pytest
+from app.models.organization import Organization
+from app.models.organization_asset import (OrganizationAsset,
+                                           OrganizationAssetSoftware,
+                                           OrganizationSoftware,
+                                           OrganizationSoftwareDependency,
+                                           OrganizationSoftwareVersion)
+from app.models.organization_asset_record import (OrganizationAssetGroup,
+                                                  OrganizationAssetGroupMember,
+                                                  OrganizationAssetRecord,
+                                                  OrganizationPrimaryAssetLink)
+from app.services.inventory import query as q
+from app.services.inventory.query import \
+    group_source_id  # the real one: conftest stubs q's
 from sqlalchemy import event, insert, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-
-import app.models  # noqa: F401 - registers every mapper on Base.metadata
-from app.models.organization import Organization
-from app.models.organization_asset import (
-    OrganizationAsset,
-    OrganizationAssetSoftware,
-    OrganizationSoftware,
-    OrganizationSoftwareDependency,
-    OrganizationSoftwareVersion,
-)
-from app.models.organization_asset_record import (
-    OrganizationAssetGroup,
-    OrganizationAssetGroupMember,
-    OrganizationAssetRecord,
-    OrganizationPrimaryAssetLink,
-)
-from app.services.inventory import query as q
-from app.services.inventory.query import group_source_id  # the real one: conftest stubs q's
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

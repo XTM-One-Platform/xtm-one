@@ -40,12 +40,11 @@ import uuid
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.agent import Agent
 from app.models.assignment import Assignment
 from app.models.flow import Flow
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 NOT_FOUND = "not found, or not within your reach"
 #: Rows sharing one name a lookup by name reads, a bound on a pathological name.
@@ -70,7 +69,8 @@ async def resolve_caller(
 ) -> FlowLabCaller | None:
     """The caller of a tool call: Platform Health when *agent_id*, the agent calling the tool, is its
     principal's own (level 3's ``calling_health_principal``), else the user row."""
-    from app.services.builtin_tools.improvements import calling_health_principal
+    from app.services.builtin_tools.improvements import \
+        calling_health_principal
 
     principal = calling_health_principal(agent_id)
     if principal is not None:
@@ -200,10 +200,9 @@ async def resolve_assignment(db: AsyncSession, caller: FlowLabCaller, ref: str) 
 
 async def _shadowed_origin(db: AsyncSession, run: Any) -> tuple[Any, Any] | None:
     """``(agent_id, user_id)`` of the assignment run a shadow flow run copied, else ``None``."""
-    from sqlalchemy import select
-
     from app.models.assignment import AssignmentRun
     from app.models.flow_shadow import FlowShadowPair
+    from sqlalchemy import select
 
     row = (
         await db.execute(

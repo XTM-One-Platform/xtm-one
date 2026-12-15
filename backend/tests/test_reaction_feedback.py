@@ -5,10 +5,10 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from pydantic import ValidationError
-
 from app.services import reaction_feedback as rf
-from app.services.reaction_feedback import PlatformReaction, ReactionFeedbackConfig
+from app.services.reaction_feedback import (PlatformReaction,
+                                            ReactionFeedbackConfig)
+from pydantic import ValidationError
 
 UP = "\U0001f44d"
 DOWN = "\U0001f44e"

@@ -18,20 +18,20 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-import pytest
-from sqlalchemy import delete, select, update
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.models.exposure_finding import ExposureFinding
 from app.models.organization import Organization
 from app.models.organization_asset import OrganizationAsset
-from app.models.organization_asset_record import OrganizationAssetGroupMember, OrganizationAssetRecord
+from app.models.organization_asset_record import (OrganizationAssetGroupMember,
+                                                  OrganizationAssetRecord)
 from app.models.organization_profile import OrganizationProfileRecord
 from app.services import exposure_finding_assets as links
 from app.services import exposure_findings as ef
 from app.services.inventory import asset_records as records
 from app.services.inventory import asset_store as store
+from sqlalchemy import delete, select, update
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -173,9 +173,7 @@ async def test_the_hourly_pass_backfills_then_unlinks_a_deleted_asset_which_then
         assert await ef.expire_unused(session, days=30, now=AT + timedelta(days=40)) == 0
         # The asset leaves the inventory: the pass unlinks the finding, which then falls under the 30-day rule.
         await session.execute(
-            update(OrganizationAssetRecord)
-            .where(OrganizationAssetRecord.organization_id == org)
-            .values(asset_id=None)
+            update(OrganizationAssetRecord).where(OrganizationAssetRecord.organization_id == org).values(asset_id=None)
         )
         await session.execute(delete(OrganizationAsset).where(OrganizationAsset.id == srv1))
         await session.commit()
@@ -193,7 +191,9 @@ async def test_the_asset_and_group_reads_page_sort_count_and_stay_in_the_organiz
             org,
             "tenable",
             {
-                "srv-1": [_row("srv-1", f"CVE-2026-000{i}", severity=s) for i, s in enumerate(["low", "critical", "high"])],
+                "srv-1": [
+                    _row("srv-1", f"CVE-2026-000{i}", severity=s) for i, s in enumerate(["low", "critical", "high"])
+                ],
                 "srv-2": [_row("srv-2", "CVE-2026-0100")],
                 "srv-3": [_row("srv-3", "CVE-2026-0300")],
             },
@@ -254,7 +254,8 @@ async def test_the_asset_and_group_reads_page_sort_count_and_stay_in_the_organiz
             record_id = (
                 await session.execute(
                     select(OrganizationAssetRecord.id).where(
-                        OrganizationAssetRecord.organization_id == org, OrganizationAssetRecord.external_id == external_id
+                        OrganizationAssetRecord.organization_id == org,
+                        OrganizationAssetRecord.external_id == external_id,
                     )
                 )
             ).scalar_one()

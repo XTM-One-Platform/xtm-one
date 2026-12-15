@@ -52,12 +52,11 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import quote, unquote, urlparse
 
 import httpx
+from app.core.config import settings
+from app.core.egress import egress_client
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.core.config import settings
-from app.core.egress import egress_client
 
 # The row's model is imported where it is used: the router and the model limits
 # import this module from everywhere, and a top-level import of a model from
@@ -68,9 +67,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 #: The LiteLLM file read when neither the administrator nor the deployment names one.
-DEFAULT_SOURCE_URL = (
-    "https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json"
-)
+DEFAULT_SOURCE_URL = "https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json"
 
 #: The fields of a catalog entry the platform reads at runtime.
 CATALOG_FIELDS: tuple[str, ...] = ("mode", "max_input_tokens", "max_output_tokens", "max_tokens")
@@ -226,9 +223,7 @@ async def fetch_source(raw_url: str) -> tuple[dict[str, Any], str]:
     except (UnicodeDecodeError, ValueError) as exc:
         raise ModelCatalogSourceError("The file is not valid JSON.") from exc
     if not looks_like_litellm_map(raw):
-        raise ModelCatalogSourceError(
-            "The file is not a LiteLLM model map (model_prices_and_context_window.json)."
-        )
+        raise ModelCatalogSourceError("The file is not a LiteLLM model map (model_prices_and_context_window.json).")
     return raw, hashlib.sha256(bytes(body)).hexdigest()
 
 

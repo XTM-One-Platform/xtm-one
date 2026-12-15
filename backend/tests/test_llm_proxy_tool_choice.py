@@ -12,7 +12,6 @@ every non-forcing choice, is forwarded as the client sent it.
 from __future__ import annotations
 
 import pytest
-
 from app.api.v1.llm_proxy import _map_anthropic_stop, _proxy_tool_choice
 
 _NAMED_FUNCTION = {"type": "function", "function": {"name": "get_weather"}}
@@ -55,9 +54,7 @@ def _allowed_tools(mode: str) -> dict:
 
 
 def test_allowed_tools_that_force_a_call_keep_the_subset_without_forcing_it():
-    assert _proxy_tool_choice("anthropic/claude-sonnet-5.5", _allowed_tools("required")) == (
-        _allowed_tools("auto")
-    )
+    assert _proxy_tool_choice("anthropic/claude-sonnet-5.5", _allowed_tools("required")) == (_allowed_tools("auto"))
 
 
 @pytest.mark.parametrize(

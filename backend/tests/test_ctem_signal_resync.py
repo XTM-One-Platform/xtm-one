@@ -9,7 +9,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_signal_listeners as listeners
 from app.services import ctem_signal_resync as resync
 
@@ -315,7 +314,8 @@ def test_a_pass_says_why_it_raised_nothing() -> None:
 
 @pytest.mark.asyncio
 async def test_each_pass_runs_once_with_its_slot_given_back(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_attack_surface, ctem_evidence_health, ctem_inventory_staleness
+    from app.services import (ctem_attack_surface, ctem_evidence_health,
+                              ctem_inventory_staleness)
 
     calls: list[str] = []
 

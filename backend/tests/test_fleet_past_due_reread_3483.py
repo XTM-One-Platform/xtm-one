@@ -14,13 +14,9 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-
-from app.services.fleets import (
-    FLEET_PAST_DUE_NAME,
-    ensure_fleet_past_due_listener,
-    fleet_past_due_prompt,
-    fleet_past_due_trigger,
-)
+from app.services.fleets import (FLEET_PAST_DUE_NAME,
+                                 ensure_fleet_past_due_listener,
+                                 fleet_past_due_prompt, fleet_past_due_trigger)
 from app.services.work_item_past_due import PAST_DUE_EVENT
 
 

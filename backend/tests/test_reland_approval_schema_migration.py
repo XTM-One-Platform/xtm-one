@@ -15,15 +15,12 @@ import importlib.util
 import uuid
 from pathlib import Path
 
+import app.models as _models  # noqa: F401 — side-effect: register all models
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-
-import app.models as _models  # noqa: F401 — side-effect: register all models
-from tests.test_approval_upgrade_migration import (
-    _seed_pre_upgrade_fleet,
-    _temporary_database,
-)
+from tests.test_approval_upgrade_migration import (_seed_pre_upgrade_fleet,
+                                                   _temporary_database)
 
 pytestmark = pytest.mark.integration
 
@@ -48,12 +45,7 @@ def _run_reland_body(sync_conn) -> None:
     from alembic.migration import MigrationContext
     from alembic.operations import Operations
 
-    path = (
-        Path(__file__).resolve().parents[1]
-        / "alembic"
-        / "versions"
-        / "e5rel3298_reland_per_tool_approval_schema.py"
-    )
+    path = Path(__file__).resolve().parents[1] / "alembic" / "versions" / "e5rel3298_reland_per_tool_approval_schema.py"
     spec = importlib.util.spec_from_file_location("reland_migration", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -81,9 +73,7 @@ async def test_stranded_gated_pause_fails_and_free_text_wait_survives(db_url, mo
                         agent_id=agent_id,
                         status="awaiting_human",
                         human_input_question="Approval required before running: send_email",
-                        pending_approvals=[
-                            {"tool_call_id": "call_1", "tool_name": "send_email"}
-                        ],
+                        pending_approvals=[{"tool_call_id": "call_1", "tool_name": "send_email"}],
                     ),
                     AssignmentRun(
                         id=asked_id,
@@ -97,26 +87,19 @@ async def test_stranded_gated_pause_fails_and_free_text_wait_survives(db_url, mo
 
         async with engine.begin() as conn:
             for column in _DROPPED:
-                await conn.execute(
-                    text(f"ALTER TABLE assignment_runs DROP COLUMN {column}")
-                )
+                await conn.execute(text(f"ALTER TABLE assignment_runs DROP COLUMN {column}"))
 
         async with engine.begin() as conn:
             await conn.run_sync(_run_reland_body)
 
         async with sessionmaker() as session:
-            statuses = dict(
-                (
-                    await session.execute(text("SELECT id, status FROM assignment_runs"))
-                ).all()
-            )
+            statuses = dict((await session.execute(text("SELECT id, status FROM assignment_runs"))).all())
             assert statuses[gated_id] == "failed", (
                 "a gated pause whose proposals the revert destroyed stays "
                 "awaiting_human forever — no endpoint accepts an answer for it"
             )
             assert statuses[asked_id] == "awaiting_human", (
-                "a classic request_human_input wait is still answerable with "
-                "free text and must not be failed"
+                "a classic request_human_input wait is still answerable with free text and must not be failed"
             )
             cause = await session.scalar(
                 text("SELECT failure_cause FROM assignment_runs WHERE id = :id"),

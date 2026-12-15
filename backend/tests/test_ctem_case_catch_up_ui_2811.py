@@ -10,7 +10,6 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.services import ctem_case_routing as routing
 from tests.test_ctem_case_routing import LOOP, _case, _Db, _fleets, _loop
 
@@ -47,7 +46,14 @@ async def test_an_unreadable_spent_read_answers_nothing(monkeypatch: pytest.Monk
 
 
 async def test_rows_carry_the_place_or_the_spent_flag(monkeypatch: pytest.MonkeyPatch) -> None:
-    place = {"position": 260, "backlog": 294, "batch_size": 100, "passes_ahead": 2, "sweep_seconds": 3600, "asked_before": 0}
+    place = {
+        "position": 260,
+        "backlog": 294,
+        "batch_size": 100,
+        "passes_ahead": 2,
+        "sweep_seconds": 3600,
+        "asked_before": 0,
+    }
 
     async def places(_db: Any, ids: Any, **_k: Any) -> dict[str, dict[str, Any]]:
         return {"a": place} if "a" in {str(i) for i in ids} else {}

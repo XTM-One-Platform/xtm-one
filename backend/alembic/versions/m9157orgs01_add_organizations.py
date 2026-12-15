@@ -32,10 +32,10 @@ Create Date: 2026-11-06 11:30:00.000000
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-from sqlalchemy.dialects import postgresql
-
 from alembic import op
-from app.core.migration_ddl import create_index_in_place, set_lock_timeout, terminate_lock_holders
+from app.core.migration_ddl import (create_index_in_place, set_lock_timeout,
+                                    terminate_lock_holders)
+from sqlalchemy.dialects import postgresql
 
 revision: str = "m9157orgs01"
 # NOT a constant: must always be main's CURRENT head, re-pointed on every rebase
@@ -120,9 +120,7 @@ def _create_organizations(conn) -> None:
         if_not_exists=True,
     )
     # A new, empty table: the index is built in place within the transaction.
-    op.execute(
-        sa.text(f"CREATE UNIQUE INDEX IF NOT EXISTS {_PRIMARY_INDEX} ON {_ORGS} (role) WHERE role = 'primary'")
-    )
+    op.execute(sa.text(f"CREATE UNIQUE INDEX IF NOT EXISTS {_PRIMARY_INDEX} ON {_ORGS} (role) WHERE role = 'primary'"))
 
 
 def _insert_primary(conn) -> None:
@@ -173,9 +171,7 @@ def _link_versions(conn) -> None:
         terminate_lock_holders(conn, _VERSIONS)
         set_lock_timeout(conn)
         op.execute(
-            sa.text(
-                f"ALTER TABLE {_VERSIONS} ADD CONSTRAINT {_NOT_NULL} CHECK (organization_id IS NOT NULL) NOT VALID"
-            )
+            sa.text(f"ALTER TABLE {_VERSIONS} ADD CONSTRAINT {_NOT_NULL} CHECK (organization_id IS NOT NULL) NOT VALID")
         )
     if _constraint_state(conn, _NOT_NULL) == "not_valid":
         op.execute(sa.text(f"ALTER TABLE {_VERSIONS} VALIDATE CONSTRAINT {_NOT_NULL}"))

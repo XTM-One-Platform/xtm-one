@@ -15,13 +15,10 @@ import json
 
 import anthropic
 import httpx
-
 from app.llm.router import AllProvidersFailedError, FailoverLeg
-from app.services.structured_output import (
-    build_anthropic_structured_output,
-    build_bedrock_structured_output,
-    validate_and_parse,
-)
+from app.services.structured_output import (build_anthropic_structured_output,
+                                            build_bedrock_structured_output,
+                                            validate_and_parse)
 
 _BOUNDED = {
     "type": "object",

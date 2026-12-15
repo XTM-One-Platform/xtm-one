@@ -9,13 +9,11 @@ soft score's partial credit.
 from __future__ import annotations
 
 import pytest
-
 from app.evaluation_metrics.core.contracts import MetricStatus
 from app.evaluation_metrics.quality.families.stix_bundle.alignment import (
-    name_key,
-    stix_aligned_scores,
-)
-from app.evaluation_metrics.quality.families.stix_bundle.metrics import stix_entity_scores
+    name_key, stix_aligned_scores)
+from app.evaluation_metrics.quality.families.stix_bundle.metrics import \
+    stix_entity_scores
 
 
 class _Identity:
@@ -128,9 +126,7 @@ def test_pairing_is_one_to_one() -> None:
 
 
 def test_an_over_split_object_reports_its_fragments() -> None:
-    reference = _bundle(
-        _sdo("identity--a", "U.S. state government", identity_class="organization")
-    )
+    reference = _bundle(_sdo("identity--a", "U.S. state government", identity_class="organization"))
     prediction = _bundle(
         _country("location--b", "U.S."),
         _sdo("identity--c", "state government", identity_class="organization"),
@@ -153,9 +149,7 @@ def test_a_confusable_class_earns_half_credit_in_the_soft_score_only() -> None:
 
 def test_a_sub_technique_earns_half_credit_against_its_technique() -> None:
     reference = _bundle(_sdo("attack-pattern--a", "Phishing", x_mitre_id="T1566"))
-    prediction = _bundle(
-        _sdo("attack-pattern--b", "Spearphishing Attachment", x_mitre_id="T1566.001")
-    )
+    prediction = _bundle(_sdo("attack-pattern--b", "Spearphishing Attachment", x_mitre_id="T1566.001"))
 
     result = _scores(reference, prediction)
     assert _counts(result["stix.entity_prf.aligned"]) == (0, 1, 1)
@@ -284,9 +278,14 @@ def test_a_long_report_of_many_kinds_is_scored_block_by_block() -> None:
     the compute bound applies to each class's block, not to the whole entry: 120 x 120
     objects of three kinds (14,400 pairs, 4,800 per block) are scored, as the pairing of
     the whole entry would; one block past the bound still skips, saying which."""
+
     def objects(prefix: str, count: int) -> list[dict]:
         return [
-            _sdo(f"{kind}--{prefix}{i}", f"{kind} {i}", **({"identity_class": "organization"} if kind == "identity" else {}))
+            _sdo(
+                f"{kind}--{prefix}{i}",
+                f"{kind} {i}",
+                **({"identity_class": "organization"} if kind == "identity" else {}),
+            )
             for kind in ("malware", "vulnerability", "identity")
             for i in range(count)
         ]
@@ -355,8 +354,12 @@ def test_a_reference_that_splits_one_entity_finds_its_relationships_in_the_one_t
     )
     prediction = _bundle(
         _sdo("intrusion-set--x", "BianLian"),
-        _sdo("identity--y", "Boston Children's Health Physicians", identity_class="organization",
-             x_opencti_aliases=["BCHP", "BHCP"]),
+        _sdo(
+            "identity--y",
+            "Boston Children's Health Physicians",
+            identity_class="organization",
+            x_opencti_aliases=["BCHP", "BHCP"],
+        ),
         _rel("relationship--9", "intrusion-set--x", "targets", "identity--y"),
     )
     scores = _scores(reference, prediction)
@@ -378,12 +381,18 @@ def test_the_dataset_types_reading_leaves_out_what_the_guideline_never_annotates
     technique and its relationship as errors in the aligned scores; read in the dataset's
     types, they are neither hits nor errors. What the dataset does annotate scores as
     before, and the aligned scores themselves are unchanged."""
-    from app.evaluation_metrics.quality.families.stix_bundle.alignment import stix_closed_world_scores
+    from app.evaluation_metrics.quality.families.stix_bundle.alignment import \
+        stix_closed_world_scores
 
-    reference = _bundle(_sdo("malware--m", "Emotet"), _country("location--l", "Germany"),
-                        _rel("relationship--1", "malware--m", "targets", "location--l"))
+    reference = _bundle(
+        _sdo("malware--m", "Emotet"),
+        _country("location--l", "Germany"),
+        _rel("relationship--1", "malware--m", "targets", "location--l"),
+    )
     prediction = _bundle(
-        _sdo("malware--x", "Emotet"), _country("location--y", "Germany"), _sdo("attack-pattern--t", "Phishing"),
+        _sdo("malware--x", "Emotet"),
+        _country("location--y", "Germany"),
+        _sdo("attack-pattern--t", "Phishing"),
         _rel("relationship--8", "malware--x", "targets", "location--y"),
         _rel("relationship--9", "malware--x", "uses", "attack-pattern--t"),
         _sdo("tool--z", "Cobalt Strike"),
@@ -394,9 +403,18 @@ def test_the_dataset_types_reading_leaves_out_what_the_guideline_never_annotates
 
     assert _counts(aligned["stix.entity_prf.aligned"]) == (2, 2, 0)
     assert _counts(aligned["stix.relationship_prf.aligned"]) == (1, 1, 0)
-    assert _counts(closed["stix.entity_prf.aligned.closed"]) == (2, 1, 0)  # the tool stays: a type the dataset annotates
+    assert _counts(closed["stix.entity_prf.aligned.closed"]) == (
+        2,
+        1,
+        0,
+    )  # the tool stays: a type the dataset annotates
     assert _counts(closed["stix.relationship_prf.aligned.closed"]) == (1, 0, 0)
-    assert closed["stix.entity_prf.aligned.closed"].detail["dataset_types"] == ["location", "malware", "relationship", "tool"]
+    assert closed["stix.entity_prf.aligned.closed"].detail["dataset_types"] == [
+        "location",
+        "malware",
+        "relationship",
+        "tool",
+    ]
 
 
 def test_the_dataset_types_reading_reads_types_as_the_pairing_does() -> None:
@@ -404,12 +422,17 @@ def test_the_dataset_types_reading_reads_types_as_the_pairing_does() -> None:
     those types: a dataset annotating threat actors annotates their class (a correct intrusion
     set is a hit in both readings), and an indicator kept keeps the observable the pairing
     reads it through."""
-    from app.evaluation_metrics.quality.families.stix_bundle.alignment import stix_closed_world_scores
+    from app.evaluation_metrics.quality.families.stix_bundle.alignment import \
+        stix_closed_world_scores
 
     actor = _bundle(_sdo("threat-actor--1", "Fancy Bear"))
     guessed = _bundle(_sdo("intrusion-set--9", "Fancy Bear"))
     closed = stix_closed_world_scores(actor, guessed, frozenset({"threat-actor"}), _Identity())
-    assert _counts(closed["stix.entity_prf.aligned.closed"]) == _counts(_scores(actor, guessed)["stix.entity_prf.aligned"]) == (1, 0, 0)
+    assert (
+        _counts(closed["stix.entity_prf.aligned.closed"])
+        == _counts(_scores(actor, guessed)["stix.entity_prf.aligned"])
+        == (1, 0, 0)
+    )
 
     indicators = _bundle(
         _sdo("malware--1", "Emotet"),
@@ -434,11 +457,15 @@ def test_a_dataset_that_annotates_no_relationship_does_not_score_them_in_its_typ
     """An indicator list (botvrij) holds no relationship in any reference: every relationship
     an answer gives would be an error against an empty gold. Read in the dataset's types, the
     relationship score is not scored; the entity score is."""
-    from app.evaluation_metrics.quality.families.stix_bundle.alignment import stix_closed_world_scores
+    from app.evaluation_metrics.quality.families.stix_bundle.alignment import \
+        stix_closed_world_scores
 
     reference = _bundle(_sdo("malware--m", "Emotet"))
-    prediction = _bundle(_sdo("malware--x", "Emotet"), _sdo("tool--z", "Cobalt Strike"),
-                         _rel("relationship--8", "malware--x", "uses", "tool--z"))
+    prediction = _bundle(
+        _sdo("malware--x", "Emotet"),
+        _sdo("tool--z", "Cobalt Strike"),
+        _rel("relationship--8", "malware--x", "uses", "tool--z"),
+    )
     closed = stix_closed_world_scores(reference, prediction, frozenset({"malware", "tool"}), _Identity())
 
     assert _counts(closed["stix.entity_prf.aligned.closed"]) == (1, 1, 0)
@@ -453,12 +480,16 @@ def test_the_scores_break_down_per_object_and_relationship_type() -> None:
     gives precision, recall and F1 per object class and per relationship type, whose counts
     add up to the entry's."""
     reference = _bundle(
-        _sdo("malware--m", "Emotet"), _country("location--l", "Germany"), _sdo("intrusion-set--g", "TA542"),
+        _sdo("malware--m", "Emotet"),
+        _country("location--l", "Germany"),
+        _sdo("intrusion-set--g", "TA542"),
         _rel("relationship--1", "intrusion-set--g", "uses", "malware--m"),
         _rel("relationship--2", "malware--m", "targets", "location--l"),
     )
     prediction = _bundle(
-        _sdo("malware--x", "Emotet"), _country("location--y", "Germany"), _sdo("intrusion-set--z", "TA542"),
+        _sdo("malware--x", "Emotet"),
+        _country("location--y", "Germany"),
+        _sdo("intrusion-set--z", "TA542"),
         _sdo("tool--t", "Cobalt Strike"),
         _rel("relationship--8", "intrusion-set--z", "uses", "malware--x"),
     )

@@ -37,12 +37,11 @@ import uuid
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from app.models.decision import SOURCE_TYPES, Decision, DecisionEvent
+from app.models.decision_hooks import answer_surface
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.decision import SOURCE_TYPES, Decision, DecisionEvent
-from app.models.decision_hooks import answer_surface
 
 #: The surfaces an answer may name; anything else is recorded as ``router``.
 SURFACES: frozenset[str] = frozenset(
@@ -150,7 +149,8 @@ async def _dispatch(
 ) -> dict[str, Any]:
     if ref.source_type == "run":
         from app.api.v1.assignments import answer_paused_run
-        from app.api.v1.schemas.assignment import ApprovalDecision, RespondToHumanInputRequest
+        from app.api.v1.schemas.assignment import (ApprovalDecision,
+                                                   RespondToHumanInputRequest)
         from app.models.assignment import AssignmentRun
 
         run = await db.get(AssignmentRun, ref.source_id)
@@ -193,7 +193,8 @@ async def _dispatch(
         flow_run = await answer_flow_park(db, user, str(ref.source_id), response, acting_as=acting_as)
         return {"source_type": "flow_run", "source_id": str(flow_run.id), "status": flow_run.status}
     from app.services import work_item as work_item_service
-    from app.services.company_managed_writes import CompanyManagedWriteRefusedError, person_writer
+    from app.services.company_managed_writes import (
+        CompanyManagedWriteRefusedError, person_writer)
     from app.services.scheduled_work_items import ScheduledWorkItemError
 
     try:

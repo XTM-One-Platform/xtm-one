@@ -35,11 +35,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.core.egress import egress_client
-from app.integrations.http import (
-    format_entity_list,
-    parse_compound_token,
-    safe_request,
-)
+from app.integrations.http import (format_entity_list, parse_compound_token,
+                                   safe_request)
 from app.services.branding import get_cached_branding
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
@@ -54,12 +51,8 @@ _DV_TIMEOUT = 60
 _MITIGATION_ACTIONS: frozenset[str] = frozenset(
     {"kill", "quarantine", "un-quarantine", "remediate", "rollback-remediation"}
 )
-_ANALYST_VERDICTS: frozenset[str] = frozenset(
-    {"true_positive", "false_positive", "suspicious", "undefined"}
-)
-_INCIDENT_STATUSES: frozenset[str] = frozenset(
-    {"in_progress", "resolved", "unresolved"}
-)
+_ANALYST_VERDICTS: frozenset[str] = frozenset({"true_positive", "false_positive", "suspicious", "undefined"})
+_INCIDENT_STATUSES: frozenset[str] = frozenset({"in_progress", "resolved", "unresolved"})
 
 _VERDICT_ICONS: dict[str, str] = {
     "true_positive": "🔴",
@@ -184,8 +177,7 @@ def build_tools(
             )
         if not api_token:
             return None, (
-                "Error: SentinelOne API token is not configured. Edit the "
-                "integration and set the management API token."
+                "Error: SentinelOne API token is not configured. Edit the integration and set the management API token."
             )
         async with egress_client(timeout=timeout) as client:
             resp, err = await safe_request(
@@ -261,9 +253,7 @@ def build_tools(
                 f"    Created: {_dt(ti.get('createdAt') or t.get('createdAt'))}"
             )
 
-        return format_entity_list(
-            threats, _fmt, noun="threat", total=_total(resp)
-        )
+        return format_entity_list(threats, _fmt, noun="threat", total=_total(resp))
 
     async def get_sentinelone_threat(threat_id: str) -> str:
         """Get full details of a SentinelOne threat by ID."""
@@ -294,14 +284,11 @@ def build_tools(
             f"Agent: {ar.get('agentComputerName') or t.get('agentComputerName', 'N/A')} "
             f"({ar.get('agentOsType') or t.get('agentOsType', 'N/A')}) | "
             f"Agent ID: {ar.get('agentId') or t.get('agentId', 'N/A')}",
-            f"Detection: {ti.get('detectionType', 'N/A')} engine "
-            f"{ti.get('engines') or 'N/A'}",
-            f"File: {ti.get('threatName', 'N/A')} | "
-            f"SHA1: {ti.get('sha1') or t.get('fileSha1', 'N/A')}",
+            f"Detection: {ti.get('detectionType', 'N/A')} engine {ti.get('engines') or 'N/A'}",
+            f"File: {ti.get('threatName', 'N/A')} | SHA1: {ti.get('sha1') or t.get('fileSha1', 'N/A')}",
             f"File path: {_trunc(ti.get('filePath') or ad.get('filePath'), 200)}",
             f"Process user: {ad.get('processUser', 'N/A')}",
-            f"Created: {_dt(ti.get('createdAt') or t.get('createdAt'))} | "
-            f"Identified: {_dt(ti.get('identifiedAt'))}",
+            f"Created: {_dt(ti.get('createdAt') or t.get('createdAt'))} | Identified: {_dt(ti.get('identifiedAt'))}",
         ]
         return "\n".join(lines)
 
@@ -372,10 +359,7 @@ def build_tools(
         """
         action = (action or "").strip().lower()
         if action not in _MITIGATION_ACTIONS:
-            return (
-                f"Error: invalid mitigation action '{action}'. Use one of: "
-                f"{', '.join(sorted(_MITIGATION_ACTIONS))}."
-            )
+            return f"Error: invalid mitigation action '{action}'. Use one of: {', '.join(sorted(_MITIGATION_ACTIONS))}."
         resp, err = await _api(
             "post",
             f"/threats/mitigate/{action}",
@@ -394,19 +378,14 @@ def build_tools(
             f"(affected: {affected if affected is not None else 'N/A'})."
         )
 
-    async def update_sentinelone_threat_verdict(
-        threat_id: str, verdict: str
-    ) -> str:
+    async def update_sentinelone_threat_verdict(threat_id: str, verdict: str) -> str:
         """Set the analyst verdict on a SentinelOne threat.
 
         ``verdict``: true_positive, false_positive, suspicious, undefined.
         """
         verdict = (verdict or "").strip().lower()
         if verdict not in _ANALYST_VERDICTS:
-            return (
-                f"Error: invalid analyst verdict '{verdict}'. Use one of: "
-                f"{', '.join(sorted(_ANALYST_VERDICTS))}."
-            )
+            return f"Error: invalid analyst verdict '{verdict}'. Use one of: {', '.join(sorted(_ANALYST_VERDICTS))}."
         resp, err = await _api(
             "post",
             "/threats/analyst-verdict",
@@ -423,19 +402,14 @@ def build_tools(
             return f"Error setting verdict on threat {threat_id}: {env_err}"
         return f"Analyst verdict for threat {threat_id} set to '{verdict}'."
 
-    async def update_sentinelone_threat_status(
-        threat_id: str, status: str
-    ) -> str:
+    async def update_sentinelone_threat_status(threat_id: str, status: str) -> str:
         """Set the incident status on a SentinelOne threat.
 
         ``status``: in_progress, resolved, unresolved.
         """
         status = (status or "").strip().lower()
         if status not in _INCIDENT_STATUSES:
-            return (
-                f"Error: invalid incident status '{status}'. Use one of: "
-                f"{', '.join(sorted(_INCIDENT_STATUSES))}."
-            )
+            return f"Error: invalid incident status '{status}'. Use one of: {', '.join(sorted(_INCIDENT_STATUSES))}."
         resp, err = await _api(
             "post",
             "/threats/incident",
@@ -493,9 +467,7 @@ def build_tools(
 
     async def get_sentinelone_agent(agent_id: str) -> str:
         """Get full details of a SentinelOne agent (endpoint) by ID."""
-        resp, err = await _api(
-            "get", "/agents", f"get agent {agent_id}", params={"ids": agent_id}
-        )
+        resp, err = await _api("get", "/agents", f"get agent {agent_id}", params={"ids": agent_id})
         if err:
             return err
         agents = _data_list(resp)
@@ -511,10 +483,8 @@ def build_tools(
             f"Infected: {a.get('infected', '?')} | "
             f"Active threats: {a.get('activeThreats', 0)} | "
             f"Network status: {a.get('networkStatus', 'N/A')}",
-            f"IP (mgmt): {a.get('lastIpToMgmt', 'N/A')} | "
-            f"External IP: {a.get('externalIp', 'N/A')}",
-            f"Domain: {a.get('domain', 'N/A')} | "
-            f"Last logged-in user: {a.get('lastLoggedInUserName', 'N/A')}",
+            f"IP (mgmt): {a.get('lastIpToMgmt', 'N/A')} | External IP: {a.get('externalIp', 'N/A')}",
+            f"Domain: {a.get('domain', 'N/A')} | Last logged-in user: {a.get('lastLoggedInUserName', 'N/A')}",
             f"Site: {a.get('siteName', 'N/A')} | Group: {a.get('groupName', 'N/A')}",
             f"Scan status: {a.get('scanStatus', 'N/A')} | "
             f"Registered: {_dt(a.get('registeredAt'))} | "
@@ -558,10 +528,7 @@ def build_tools(
         if env_err:
             return f"Error: failed to {verb} agent {agent_id}: {env_err}"
         affected = _affected(resp)
-        return (
-            f"Agent {agent_id}: {verb} request accepted "
-            f"(affected: {affected if affected is not None else 'N/A'})."
-        )
+        return f"Agent {agent_id}: {verb} request accepted (affected: {affected if affected is not None else 'N/A'})."
 
     async def isolate_sentinelone_agent(agent_id: str) -> str:
         """Network-isolate (disconnect) an agent from the network."""
@@ -579,9 +546,7 @@ def build_tools(
     # 2. ACTIVITIES
     # ══════════════════════════════════════════════════════════════════════
 
-    async def list_sentinelone_activities(
-        query: str = "", count: int = 25
-    ) -> str:
+    async def list_sentinelone_activities(query: str = "", count: int = 25) -> str:
         """List console activities (audit log) with an optional free-text query."""
         params: dict[str, Any] = {
             "limit": min(count, 100),
@@ -590,9 +555,7 @@ def build_tools(
         }
         if query:
             params["query"] = query
-        resp, err = await _api(
-            "get", "/activities", "list activities", params=params
-        )
+        resp, err = await _api("get", "/activities", "list activities", params=params)
         if err:
             return err
         activities = _data_list(resp)
@@ -603,9 +566,7 @@ def build_tools(
                 f"{_trunc(a.get('primaryDescription'), 220)}"
             )
 
-        return format_entity_list(
-            activities, _fmt, noun="activity", total=_total(resp)
-        )
+        return format_entity_list(activities, _fmt, noun="activity", total=_total(resp))
 
     # ══════════════════════════════════════════════════════════════════════
     # 3. DEEP VISIBILITY HUNTING
@@ -627,9 +588,7 @@ def build_tools(
         if not query or not query.strip():
             return "Error: a Deep Visibility query string is required."
         now = datetime.now(UTC)
-        from_date = from_date or (now - timedelta(days=1)).strftime(
-            "%Y-%m-%dT%H:%M:%S.000000Z"
-        )
+        from_date = from_date or (now - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%S.000000Z")
         to_date = to_date or now.strftime("%Y-%m-%dT%H:%M:%S.000000Z")
 
         init, err = await _api(
@@ -651,8 +610,7 @@ def build_tools(
         query_id = data.get("queryId") if isinstance(data, dict) else None
         if not query_id:
             return (
-                "Error: Deep Visibility query did not return a query ID "
-                f"({_envelope_error(init) or 'unknown error'})."
+                f"Error: Deep Visibility query did not return a query ID ({_envelope_error(init) or 'unknown error'})."
             )
 
         # Poll for completion (status endpoint rate limit is ~1 call/sec).
@@ -668,17 +626,14 @@ def build_tools(
             if sterr:
                 return sterr
             sd = _data(st)
-            status = (sd.get("responseState") or sd.get("state") or "") if isinstance(
-                sd, dict
-            ) else ""
+            status = (sd.get("responseState") or sd.get("state") or "") if isinstance(sd, dict) else ""
             if status in ("FINISHED", "QUERY_FINISHED"):
                 break
             if status in ("FAILED", "QUERY_CANCELED", "CANCELED", "ERROR"):
                 return f"Deep Visibility query {query_id} ended with status {status}."
         else:
             return (
-                f"Deep Visibility query {query_id} is still running "
-                f"(status: {status or 'unknown'}). Try again shortly."
+                f"Deep Visibility query {query_id} is still running (status: {status or 'unknown'}). Try again shortly."
             )
 
         events_resp, eerr = await _api(
@@ -719,9 +674,7 @@ def build_tools(
             params["query"] = query
         if ioc_type:
             params["type"] = ioc_type.upper()
-        resp, err = await _api(
-            "get", "/threat-intelligence/iocs", "list IOCs", params=params
-        )
+        resp, err = await _api("get", "/threat-intelligence/iocs", "list IOCs", params=params)
         if err:
             return err
         iocs = _data_list(resp)
@@ -764,9 +717,7 @@ def build_tools(
         }
         if description:
             indicator["description"] = description
-        indicator["validUntil"] = valid_until or (
-            now + timedelta(days=30)
-        ).strftime("%Y-%m-%dT%H:%M:%S.000000Z")
+        indicator["validUntil"] = valid_until or (now + timedelta(days=30)).strftime("%Y-%m-%dT%H:%M:%S.000000Z")
 
         params: dict[str, Any] = {}
         if account_ids:
@@ -805,16 +756,12 @@ def build_tools(
     # 5. BLOCKLIST (restrictions) + EXCLUSIONS
     # ══════════════════════════════════════════════════════════════════════
 
-    async def list_sentinelone_blocklist(
-        query: str = "", count: int = 25
-    ) -> str:
+    async def list_sentinelone_blocklist(query: str = "", count: int = 25) -> str:
         """List blocklist items (black-hash restrictions)."""
         params: dict[str, Any] = {"type": "black_hash", "limit": min(count, 100)}
         if query:
             params["query"] = query
-        resp, err = await _api(
-            "get", "/restrictions", "list blocklist", params=params
-        )
+        resp, err = await _api("get", "/restrictions", "list blocklist", params=params)
         if err:
             return err
         items = _data_list(resp)
@@ -871,9 +818,7 @@ def build_tools(
             params["type"] = exclusion_type
         if query:
             params["query"] = query
-        resp, err = await _api(
-            "get", "/exclusions", "list exclusions", params=params
-        )
+        resp, err = await _api("get", "/exclusions", "list exclusions", params=params)
         if err:
             return err
         items = _data_list(resp)
@@ -893,9 +838,7 @@ def build_tools(
 
     async def list_sentinelone_sites(count: int = 25) -> str:
         """List sites in the SentinelOne tenant."""
-        resp, err = await _api(
-            "get", "/sites", "list sites", params={"limit": min(count, 100)}
-        )
+        resp, err = await _api("get", "/sites", "list sites", params={"limit": min(count, 100)})
         if err:
             return err
         sites = _data_list(resp)
@@ -912,9 +855,7 @@ def build_tools(
 
     async def list_sentinelone_groups(count: int = 25) -> str:
         """List agent groups in the SentinelOne tenant."""
-        resp, err = await _api(
-            "get", "/groups", "list groups", params={"limit": min(count, 100)}
-        )
+        resp, err = await _api("get", "/groups", "list groups", params={"limit": min(count, 100)})
         if err:
             return err
         groups = _data_list(resp)
@@ -929,9 +870,7 @@ def build_tools(
 
         return format_entity_list(groups, _fmt, noun="group", total=_total(resp))
 
-    async def list_sentinelone_application_cves(
-        query: str = "", count: int = 25
-    ) -> str:
+    async def list_sentinelone_application_cves(query: str = "", count: int = 25) -> str:
         """List application vulnerabilities (CVEs) found across installed software."""
         params: dict[str, Any] = {"limit": min(count, 100)}
         if query:
@@ -955,9 +894,7 @@ def build_tools(
                 f"Endpoint: {c.get('endpointName', c.get('agentComputerName', 'N/A'))}"
             )
 
-        return format_entity_list(
-            cves, _fmt, noun="application CVE", total=_total(resp)
-        )
+        return format_entity_list(cves, _fmt, noun="application CVE", total=_total(resp))
 
     # ══════════════════════════════════════════════════════════════════════
     # REGISTER ALL TOOLS
@@ -965,23 +902,15 @@ def build_tools(
 
     executor.register("list_sentinelone_threats", list_sentinelone_threats)
     executor.register("get_sentinelone_threat", get_sentinelone_threat)
-    executor.register(
-        "get_sentinelone_threat_timeline", get_sentinelone_threat_timeline
-    )
+    executor.register("get_sentinelone_threat_timeline", get_sentinelone_threat_timeline)
     executor.register("list_sentinelone_threat_notes", list_sentinelone_threat_notes)
     executor.register("add_sentinelone_threat_note", add_sentinelone_threat_note)
     executor.register("mitigate_sentinelone_threat", mitigate_sentinelone_threat)
-    executor.register(
-        "update_sentinelone_threat_verdict", update_sentinelone_threat_verdict
-    )
-    executor.register(
-        "update_sentinelone_threat_status", update_sentinelone_threat_status
-    )
+    executor.register("update_sentinelone_threat_verdict", update_sentinelone_threat_verdict)
+    executor.register("update_sentinelone_threat_status", update_sentinelone_threat_status)
     executor.register("list_sentinelone_agents", list_sentinelone_agents)
     executor.register("get_sentinelone_agent", get_sentinelone_agent)
-    executor.register(
-        "list_sentinelone_agent_applications", list_sentinelone_agent_applications
-    )
+    executor.register("list_sentinelone_agent_applications", list_sentinelone_agent_applications)
     executor.register("isolate_sentinelone_agent", isolate_sentinelone_agent)
     executor.register("reconnect_sentinelone_agent", reconnect_sentinelone_agent)
     executor.register("scan_sentinelone_agent", scan_sentinelone_agent)
@@ -991,15 +920,11 @@ def build_tools(
     executor.register("create_sentinelone_ioc", create_sentinelone_ioc)
     executor.register("delete_sentinelone_ioc", delete_sentinelone_ioc)
     executor.register("list_sentinelone_blocklist", list_sentinelone_blocklist)
-    executor.register(
-        "add_sentinelone_blocklist_hash", add_sentinelone_blocklist_hash
-    )
+    executor.register("add_sentinelone_blocklist_hash", add_sentinelone_blocklist_hash)
     executor.register("list_sentinelone_exclusions", list_sentinelone_exclusions)
     executor.register("list_sentinelone_sites", list_sentinelone_sites)
     executor.register("list_sentinelone_groups", list_sentinelone_groups)
-    executor.register(
-        "list_sentinelone_application_cves", list_sentinelone_application_cves
-    )
+    executor.register("list_sentinelone_application_cves", list_sentinelone_application_cves)
 
     src = "integration:sentinelone"
     return [
@@ -1121,10 +1046,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="update_sentinelone_threat_status",
-            description=(
-                "Set the incident status on a SentinelOne threat: in_progress, "
-                "resolved, or unresolved."
-            ),
+            description=("Set the incident status on a SentinelOne threat: in_progress, resolved, or unresolved."),
             input_schema={
                 "type": "object",
                 "properties": {
@@ -1188,10 +1110,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="isolate_sentinelone_agent",
-            description=(
-                "Network-isolate (disconnect) an agent from the network to "
-                "contain an active threat."
-            ),
+            description=("Network-isolate (disconnect) an agent from the network to contain an active threat."),
             input_schema={
                 "type": "object",
                 "properties": {"agent_id": {"type": "string"}},
@@ -1246,7 +1165,7 @@ def build_tools(
             description=(
                 "Run a SentinelOne Deep Visibility threat-hunting query. Uses "
                 "Deep Visibility query syntax (e.g. "
-                "ProcessName containscis \"powershell\"). Optional from_date / "
+                'ProcessName containscis "powershell"). Optional from_date / '
                 "to_date are ISO-8601 UTC; defaults to the last 24 hours. "
                 "Initiates the query, waits for completion, and returns events."
             ),
@@ -1327,8 +1246,7 @@ def build_tools(
         ToolDefinition(
             name="list_sentinelone_blocklist",
             description=(
-                "List blocklist items (black-hash restrictions) that prevent "
-                "specified SHA1 hashes from executing."
+                "List blocklist items (black-hash restrictions) that prevent specified SHA1 hashes from executing."
             ),
             input_schema={
                 "type": "object",

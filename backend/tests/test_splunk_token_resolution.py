@@ -16,9 +16,8 @@ import uuid
 from types import SimpleNamespace
 from typing import Any
 
-import pytest
-
 import app.services.integration_tools as integration_tools
+import pytest
 from app.integrations.http import parse_compound_token
 
 _TOKEN = "splunk-auth-token-secret-xyz"
@@ -79,9 +78,7 @@ def _resolve(monkeypatch):
         if extra is None:
             integ = _FakeIntegration(extra_config_enc=None)
         else:
-            monkeypatch.setattr(
-                integration_tools, "decrypt_json", lambda _blob, _e=extra: dict(_e)
-            )
+            monkeypatch.setattr(integration_tools, "decrypt_json", lambda _blob, _e=extra: dict(_e))
             # extra_config is read through the vault resolver (#6080), which decrypts in app.core.security.
             monkeypatch.setattr("app.core.security.decrypt_json", integration_tools.decrypt_json)
             integ = _FakeIntegration(extra_config_enc=b"blob")
@@ -117,9 +114,7 @@ async def test_basic_auth_with_username(_resolve):
 
 @pytest.mark.asyncio
 async def test_surrounding_whitespace_is_stripped(_resolve):
-    token = await _resolve(
-        {"base_url": "  https://splunk:8089  ", "username": "  admin  "}
-    )
+    token = await _resolve({"base_url": "  https://splunk:8089  ", "username": "  admin  "})
     base_url, username, secret = parse_compound_token(token, 3)
     assert base_url == "https://splunk:8089"
     assert username == "admin"

@@ -24,12 +24,12 @@ from urllib.parse import urlparse
 
 import numpy as np
 import pytest
-from PIL import Image
-
 from app.services import web_fetch
 from app.services.browser_profiles import browser
 from app.services.browser_profiles.browser import TargetPolicy
-from app.services.video_studio import capture, quality, scroll_pacing, spec, timeline
+from app.services.video_studio import (capture, quality, scroll_pacing, spec,
+                                       timeline)
+from PIL import Image
 from tests import paced_scroll
 from tests.test_video_studio_scroll_pacing_chromium import _painting_at
 
@@ -38,7 +38,7 @@ pytestmark = pytest.mark.chromium
 HOST = "app.localhost"
 ROWS = "".join(
     f'<div class="row" style="background: hsl({(i * 47) % 360} 45% {30 + (i * 7) % 30}%)">Row {i} - '
-    f'{"alpha beta gamma delta " * (1 + i % 4)}</div>'
+    f"{'alpha beta gamma delta ' * (1 + i % 4)}</div>"
     for i in range(90)
 )
 STYLE = """body { margin: 0; font: 22px sans-serif; color: #f4f6fa; background: #0b0f1a; }
@@ -108,11 +108,19 @@ def site(monkeypatch) -> Iterator[str]:
 async def _record(start_url: str, workdir: str, steps: list[dict], *, pixel_ratio: int = 1) -> capture.CaptureResult:
     script = spec.parse_take_script(
         spec.validate_take_script(
-            {"viewport": {"width": 1600, "height": 900}, "pixel_ratio": pixel_ratio, "settle_ms": 0, "end_hold_ms": 400, "steps": steps}
+            {
+                "viewport": {"width": 1600, "height": 900},
+                "pixel_ratio": pixel_ratio,
+                "settle_ms": 0,
+                "end_hold_ms": 400,
+                "steps": steps,
+            }
         )
     )
     try:
-        return await capture.record_take(script, workdir=workdir, profile=None, start_url=start_url, policy=TargetPolicy(), max_seconds=60)
+        return await capture.record_take(
+            script, workdir=workdir, profile=None, start_url=start_url, policy=TargetPolicy(), max_seconds=60
+        )
     except Exception as exc:
         if "Executable doesn't exist" in str(exc) or "playwright install" in str(exc).lower():
             if os.environ.get("REQUIRE_CHROMIUM") == "1":
@@ -154,14 +162,25 @@ async def test_an_inner_scroll_panel_and_a_hover_tooltip_play_at_the_take_s_rate
         result = await _record(f"{site}/panel", workdir, steps)
         hover = next(event for event in result.events if event["action"] == "hover")
         assert any("div#tip.tooltip" in str(window[2]) for window in hover["motion"]), hover.get("motion")
-        paced = scroll_pacing.pace(result.frames, result.events, workdir=workdir, fps=30, pixel_ratio=result.pixel_ratio, painted=result.painted)
+        paced = scroll_pacing.pace(
+            result.frames,
+            result.events,
+            workdir=workdir,
+            fps=30,
+            pixel_ratio=result.pixel_ratio,
+            painted=result.painted,
+        )
         scroll = next(event for event in result.events if event["action"] == "scroll")
         # The log names the panel it scrolled, and both steps play at the take's rate.
         assert scroll["scrolled_element"].startswith("main#panel.content"), scroll["scrolls"]
         assert scroll["fps"] >= 24 and scroll["painted_fps"] < 5, scroll["scrolls"]
         assert hover["fps"] >= 24 and hover["painted_fps"] < 5, hover["motion"]
         # The tooltip fades in over its window: no frame there repeats the one before.
-        tip = next(window for window in hover["motion"] if window.get("element", "").startswith("div#tip") and window.get("paced"))
+        tip = next(
+            window
+            for window in hover["motion"]
+            if window.get("element", "").startswith("div#tip") and window.get("paced")
+        )
         start, end = tip["t"]
         during = [(t, name) for t, name in paced.frames if start < t <= end]
         assert len(during) >= 0.9 * 30 * (end - start) - 1
@@ -172,8 +191,19 @@ async def test_an_inner_scroll_panel_and_a_hover_tooltip_play_at_the_take_s_rate
 
 async def test_a_page_painting_300_ms_an_offset_scrolled_600_px_over_2_5_s_plays_at_30_fps(site):
     with tempfile.TemporaryDirectory() as workdir:
-        result = await _record(f"{site}/slow", workdir, [{"action": "wait", "seconds": 0.3}, {"action": "scroll", "by": 600, "seconds": 2.5}])
-        paced = scroll_pacing.pace(result.frames, result.events, workdir=workdir, fps=30, pixel_ratio=result.pixel_ratio, painted=result.painted)
+        result = await _record(
+            f"{site}/slow",
+            workdir,
+            [{"action": "wait", "seconds": 0.3}, {"action": "scroll", "by": 600, "seconds": 2.5}],
+        )
+        paced = scroll_pacing.pace(
+            result.frames,
+            result.events,
+            workdir=workdir,
+            fps=30,
+            pixel_ratio=result.pixel_ratio,
+            painted=result.painted,
+        )
         event = next(event for event in result.events if event["action"] == "scroll")
         [scroll] = [s for s in event["scrolls"] if s.get("why") != scroll_pacing.DID_NOT_MOVE]
         moving = [t for t, top in scroll["log"] if 0 < top < scroll["log"][-1][1]]
@@ -182,7 +212,11 @@ async def test_a_page_painting_300_ms_an_offset_scrolled_600_px_over_2_5_s_plays
         assert event["fps"] == 30.0 and len(during) >= 0.9 * 30 * (end - start) - 1, scroll
         assert _distinct(workdir, during, (slice(0, 225), slice(0, 400)), scroll=scroll) == [], scroll
         authored = spec.validate_video_spec(
-            {"title": "Slow", "freestyle": True, "scenes": [{"id": "demo", "type": "recording", "take_id": "00000000-0000-4000-8000-000000006432"}]}
+            {
+                "title": "Slow",
+                "freestyle": True,
+                "scenes": [{"id": "demo", "type": "recording", "take_id": "00000000-0000-4000-8000-000000006432"}],
+            }
         )
         parsed = spec.parse_video_spec(authored)
         take = timeline.TakeMedia(
@@ -196,8 +230,12 @@ async def test_a_page_painting_300_ms_an_offset_scrolled_600_px_over_2_5_s_plays
 
 async def test_a_step_missing_a_row_the_page_s_search_term_hides_names_the_term(site):
     with tempfile.TemporaryDirectory() as workdir, pytest.raises(capture.TakeError) as raised:
-        await _record(f"{site}/list?searchTerm=alpha", workdir, [{"action": "click", "text": "Row beta 3", "timeout": 1}])
+        await _record(
+            f"{site}/list?searchTerm=alpha", workdir, [{"action": "click", "text": "Row beta 3", "timeout": 1}]
+        )
     said = str(raised.value)
     assert 'The page then held its field "Search" "alpha"; its address searchTerm=alpha' in said
     # The page state it missed its row in: the address with its query, and what matched the text.
-    assert said.endswith(f"{capture.FILTERED}. The page was at {site}/list?searchTerm=alpha, where nothing matches its text.")
+    assert said.endswith(
+        f"{capture.FILTERED}. The page was at {site}/list?searchTerm=alpha, where nothing matches its text."
+    )

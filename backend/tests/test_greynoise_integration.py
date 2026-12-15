@@ -9,13 +9,10 @@ consolidated blocklist tool's validation.
 from __future__ import annotations
 
 import pytest
-
 from app.integrations.providers import greynoise
-from app.integrations.providers.greynoise import (
-    GreyNoiseIntegration,
-    build_greynoise_headers,
-    build_tools,
-)
+from app.integrations.providers.greynoise import (GreyNoiseIntegration,
+                                                  build_greynoise_headers,
+                                                  build_tools)
 from app.services.integration_tools import _SafeIntegrationExecutor
 
 _TOKEN = "gn_test_key"
@@ -188,9 +185,7 @@ async def test_multi_lookup_reports_not_found_and_caps_batch(monkeypatch):
         },
     )
     handlers, _ = _build()
-    result = await handlers["lookup_greynoise_ips"](
-        ips=["8.8.8.8", "10.0.0.1", "not-an-ip"]
-    )
+    result = await handlers["lookup_greynoise_ips"](ips=["8.8.8.8", "10.0.0.1", "not-an-ip"])
 
     assert captured["method"] == "post"
     # Invalid entries are dropped from the request and reported in the output.
@@ -200,9 +195,7 @@ async def test_multi_lookup_reports_not_found_and_caps_batch(monkeypatch):
     assert "Skipped 1 invalid IP(s): not-an-ip" in result
 
     # Over-limit batches are rejected before any request is made.
-    result = await handlers["lookup_greynoise_ips"](
-        ips=[f"10.0.0.{i % 250}" for i in range(1001)]
-    )
+    result = await handlers["lookup_greynoise_ips"](ips=[f"10.0.0.{i % 250}" for i in range(1001)])
     assert "too many IPs" in result
 
 
@@ -331,17 +324,13 @@ async def test_blocklist_validates_before_any_request(monkeypatch):
     # Non-UUID ids are rejected before any request is made.
     assert "workspace_id" in await manage(action="list", workspace_id="ws-1")
     assert "blocklist_id" in await manage(action="delete", workspace_id=_WS_UUID)
-    assert "blocklist_id" in await manage(
-        action="delete", workspace_id=_WS_UUID, blocklist_id="not-a-uuid"
-    )
+    assert "blocklist_id" in await manage(action="delete", workspace_id=_WS_UUID, blocklist_id="not-a-uuid")
     assert "GNQL query is required" in await manage(action="create", workspace_id=_WS_UUID)
 
 
 @pytest.mark.asyncio
 async def test_blocklist_create_posts_expected_body(monkeypatch):
-    captured = _capture(
-        monkeypatch, {"id": "bl-1", "name": "Malicious scanners"}
-    )
+    captured = _capture(monkeypatch, {"id": "bl-1", "name": "Malicious scanners"})
     handlers, _ = _build()
     result = await handlers["manage_greynoise_blocklist"](
         action="create",

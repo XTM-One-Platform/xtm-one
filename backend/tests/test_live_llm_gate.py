@@ -11,15 +11,8 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-
-from tests.live.live_llm_support import (
-    KEY_ENV,
-    LIVE_FLAG,
-    REDACTED,
-    register_secret,
-    scrub,
-    skip_reason,
-)
+from tests.live.live_llm_support import (KEY_ENV, LIVE_FLAG, REDACTED,
+                                         register_secret, scrub, skip_reason)
 
 _FAKE_KEY = "fake-provider-key-for-the-gate-test"
 

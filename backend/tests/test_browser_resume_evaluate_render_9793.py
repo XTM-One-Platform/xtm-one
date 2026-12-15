@@ -12,7 +12,6 @@ from __future__ import annotations
 from unittest.mock import AsyncMock
 
 import pytest
-
 from app.services import browser_tool
 
 KEY = "agent:assignment:run-9793"

@@ -556,10 +556,9 @@ async def _integration(db: Any, user_id: str, provider: str) -> Any:
     """The administrator's own integration of *provider*, else a company-managed one they may use."""
     import uuid
 
-    from sqlalchemy import case, select
-
     from app.api.v1.helpers import integration_visible_filter
     from app.models.integration import Integration
+    from sqlalchemy import case, select
 
     result = await db.execute(
         select(Integration)

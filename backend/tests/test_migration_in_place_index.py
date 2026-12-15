@@ -14,7 +14,6 @@ import ast
 from pathlib import Path
 
 import pytest
-
 from app.core.migration_ddl import DEFAULT_LOCK_TIMEOUT, create_index_in_place
 
 _INDEX = "ix_worksets_workspace"
@@ -143,9 +142,7 @@ def test_non_identifiers_are_rejected(index, table):
 )
 def test_the_rolling_deploy_chain_never_builds_concurrently_on_upgrade(filename):
     tree = ast.parse((_VERSIONS / filename).read_text(encoding="utf-8"))
-    upgrade = next(
-        node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "upgrade"
-    )
+    upgrade = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "upgrade")
     source = ast.unparse(upgrade)
 
     assert "CONCURRENTLY" not in source

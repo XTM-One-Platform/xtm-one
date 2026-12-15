@@ -25,8 +25,7 @@ def test_grafana_in_url_dummy_providers():
     from app.api.v1.integration_catalog import _URL_DUMMY_PROVIDERS
 
     assert "grafana" in _URL_DUMMY_PROVIDERS, (
-        "grafana is missing from _URL_DUMMY_PROVIDERS — "
-        "catalog introspection will log a warning and return no tools"
+        "grafana is missing from _URL_DUMMY_PROVIDERS — catalog introspection will log a warning and return no tools"
     )
 
 
@@ -34,9 +33,7 @@ def test_build_dummy_token_grafana_is_compound():
     """build_dummy_token('grafana') must return a compound 'base_url||api_key'
     string so that the Grafana provider can parse it without emitting a warning."""
     token = build_dummy_token("grafana")
-    assert "||" in token, (
-        f"Expected a compound 'base_url||api_key' token for grafana, got {token!r}"
-    )
+    assert "||" in token, f"Expected a compound 'base_url||api_key' token for grafana, got {token!r}"
     base_url, api_key = token.split("||", 1)
     assert base_url, "base_url component of Grafana dummy token must not be empty"
     assert api_key, "api_key component of Grafana dummy token must not be empty"
@@ -52,14 +49,9 @@ def test_catalog_dummy_token_yields_all_grafana_tools(caplog):
     Grafana provider to log a warning and return an empty list on every fetch.
     """
     with caplog.at_level(logging.WARNING, logger="app.integrations.providers.grafana"):
-        tools = build_tools(
-            token=build_dummy_token("grafana"), executor=CallableToolExecutor()
-        )
+        tools = build_tools(token=build_dummy_token("grafana"), executor=CallableToolExecutor())
 
-    assert len(tools) >= 29, (
-        f"Expected at least 29 Grafana tools from dummy-token introspection, "
-        f"got {len(tools)}"
-    )
+    assert len(tools) >= 29, f"Expected at least 29 Grafana tools from dummy-token introspection, got {len(tools)}"
     tool_names = {t.name for t in tools}
     assert "get_grafana_org" in tool_names
     assert "list_grafana_dashboards" in tool_names
@@ -67,8 +59,7 @@ def test_catalog_dummy_token_yields_all_grafana_tools(caplog):
     assert "list_grafana_alerts" in tool_names
 
     grafana_warnings = [
-        r for r in caplog.records
-        if r.levelno >= logging.WARNING and "Grafana token missing" in r.message
+        r for r in caplog.records if r.levelno >= logging.WARNING and "Grafana token missing" in r.message
     ]
     assert not grafana_warnings, (
         "build_tools with build_dummy_token('grafana') must not log a warning; "
@@ -84,9 +75,6 @@ def test_plain_probe_token_triggers_warning(caplog):
 
     assert tools == [], "Plain '__probe__' token should return no tools for Grafana"
     grafana_warnings = [
-        r for r in caplog.records
-        if r.levelno >= logging.WARNING and "Grafana token missing" in r.message
+        r for r in caplog.records if r.levelno >= logging.WARNING and "Grafana token missing" in r.message
     ]
-    assert grafana_warnings, (
-        "build_tools with '__probe__' token should log the missing-token warning"
-    )
+    assert grafana_warnings, "build_tools with '__probe__' token should log the missing-token warning"

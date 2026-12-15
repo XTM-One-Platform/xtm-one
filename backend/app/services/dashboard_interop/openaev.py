@@ -38,9 +38,11 @@ import io
 import json
 import zipfile
 
-from app.services.custom_dashboard_spec import MAX_TITLE_CHARS, DashboardSpecError
+from app.services.custom_dashboard_spec import (MAX_TITLE_CHARS,
+                                                DashboardSpecError)
 
-from . import MAX_PACK_WIDGETS, ConversionReport, InteropError, ParsedWidgets, loads_bounded
+from . import (MAX_PACK_WIDGETS, ConversionReport, InteropError, ParsedWidgets,
+               loads_bounded)
 from .layout import placement, platform_layouts, reading_order
 from .opencti import slug
 from .pack_format import unique_ids, validate_pack_widget
@@ -92,13 +94,17 @@ def _strip_parameter_refs(
         refs = [v for v in values if isinstance(v, str) and v in params] if isinstance(values, list) else []
         if refs:
             kinds = ", ".join(sorted({params[r] for r in refs}))
-            report.note(f"{where}: its filter on the dashboard's {kinds} was removed (it only means something in that dashboard).")
+            report.note(
+                f"{where}: its filter on the dashboard's {kinds} was removed (it only means something in that dashboard)."
+            )
             continue
         kept.append(item)
     return {**group, "filters": kept}
 
 
-def _clean_config(config: object, params: dict[str, str], tokens: dict[str, str], where: str, report: ConversionReport) -> object:
+def _clean_config(
+    config: object, params: dict[str, str], tokens: dict[str, str], where: str, report: ConversionReport
+) -> object:
     if not isinstance(config, dict):
         return config
     clean = json.loads(json.dumps(config))
@@ -242,7 +248,12 @@ def _parameters_of(inputs: list[dict] | None) -> dict[str, tuple[str, str]]:
     for entry in inputs or []:
         options = entry.get("options") if isinstance(entry, dict) and isinstance(entry.get("options"), dict) else {}
         types = options.get("entityTypes") or []
-        if entry.get("type") == "input.entity" and options.get("source") == "openaev" and len(types) == 1 and types[0] in ENTITY_PARAMETERS:
+        if (
+            entry.get("type") == "input.entity"
+            and options.get("source") == "openaev"
+            and len(types) == 1
+            and types[0] in ENTITY_PARAMETERS
+        ):
             found[str(entry.get("token"))] = (types[0], str(entry.get("title") or types[0])[:120])
     return found
 
@@ -270,7 +281,9 @@ def build_export(
         unknown = names_in(widget.get("native")) - set(available)
         if unknown:
             names = ", ".join(f"${name}$" for name in sorted(unknown))
-            report.note(f"Widget '{label}' reads the dashboard's input {names}, which OpenAEV cannot set, so it was left out.")
+            report.note(
+                f"Widget '{label}' reads the dashboard's input {names}, which OpenAEV cannot set, so it was left out."
+            )
             continue
         kept.append(widget)
     if not kept:
@@ -315,7 +328,10 @@ def build_export(
                 },
             }
         )  # fmt: skip
-    attributes: dict = {"custom_dashboard_name": name[:MAX_TITLE_CHARS], "custom_dashboard_description": description or ""}
+    attributes: dict = {
+        "custom_dashboard_name": name[:MAX_TITLE_CHARS],
+        "custom_dashboard_description": description or "",
+    }
     document = {
         "data": {
             "id": "d1",

@@ -21,12 +21,8 @@ from typing import Any
 
 from app.core.egress import egress_client
 from app.integrations.base import BaseIntegration, OAuthDefaults
-from app.integrations.http import (
-    format_entity_list,
-    format_pagination_hint,
-    parse_compound_token,
-    safe_request,
-)
+from app.integrations.http import (format_entity_list, format_pagination_hint,
+                                   parse_compound_token, safe_request)
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 _PROVIDER = "n8n"
@@ -36,7 +32,9 @@ class N8nIntegration(BaseIntegration):
     provider_name = "n8n"
     display_name = "n8n"
     icon = "Workflow"
-    description = "Connect n8n for workflow automation — create, manage, execute, and monitor n8n workflows programmatically."
+    description = (
+        "Connect n8n for workflow automation — create, manage, execute, and monitor n8n workflows programmatically."
+    )
     auth_types = ["api_key"]
 
     def get_oauth_defaults(self) -> OAuthDefaults | None:
@@ -98,9 +96,7 @@ def _format_workflow(wf: dict, *, detail: bool = False) -> str:
 
     tags = wf.get("tags", [])
     if tags:
-        tag_names = [
-            t.get("name", "?") if isinstance(t, dict) else str(t) for t in tags
-        ]
+        tag_names = [t.get("name", "?") if isinstance(t, dict) else str(t) for t in tags]
         lines.append(f"  Tags: {', '.join(tag_names)}")
 
     if detail:
@@ -155,16 +151,10 @@ def _format_execution(ex: dict, *, detail: bool = False) -> str:
             if result_data:
                 run_data = result_data.get("runData", {})
                 if run_data:
-                    lines.append(
-                        f"  Executed nodes: {', '.join(list(run_data.keys())[:15])}"
-                    )
+                    lines.append(f"  Executed nodes: {', '.join(list(run_data.keys())[:15])}")
                 error = result_data.get("error")
                 if error:
-                    msg = (
-                        error.get("message", str(error))
-                        if isinstance(error, dict)
-                        else str(error)
-                    )
+                    msg = error.get("message", str(error)) if isinstance(error, dict) else str(error)
                     lines.append(f"  Error: {str(msg)[:500]}")
 
     return "\n".join(lines)
@@ -175,9 +165,7 @@ def _format_execution(ex: dict, *, detail: bool = False) -> str:
 # ---------------------------------------------------------------------------
 
 
-def build_tools(
-    token: str, executor: CallableToolExecutor, **_kwargs: Any
-) -> list[ToolDefinition]:
+def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> list[ToolDefinition]:
     _base_raw, api_key = parse_compound_token(token, 2)
     base_url = _base_raw.rstrip("/")
 
@@ -280,23 +268,17 @@ def build_tools(
         except json.JSONDecodeError:
             return "Error: 'nodes' must be valid JSON array."
         try:
-            payload["connections"] = (
-                json.loads(connections) if isinstance(connections, str) else connections
-            )
+            payload["connections"] = json.loads(connections) if isinstance(connections, str) else connections
         except json.JSONDecodeError:
             return "Error: 'connections' must be valid JSON object."
         try:
-            parsed_settings = (
-                json.loads(settings) if isinstance(settings, str) else settings
-            )
+            parsed_settings = json.loads(settings) if isinstance(settings, str) else settings
             if parsed_settings:
                 payload["settings"] = parsed_settings
         except json.JSONDecodeError:
             pass  # Optional field — skip if not valid JSON
         try:
-            parsed_static = (
-                json.loads(static_data) if isinstance(static_data, str) else static_data
-            )
+            parsed_static = json.loads(static_data) if isinstance(static_data, str) else static_data
             if parsed_static is not None:
                 payload["staticData"] = parsed_static
         except json.JSONDecodeError:
@@ -518,9 +500,7 @@ def build_tools(
                 return err
             return f"Execution {execution_id} deleted."
 
-    async def retry_n8n_execution(
-        execution_id: str, load_workflow: bool = False
-    ) -> str:
+    async def retry_n8n_execution(execution_id: str, load_workflow: bool = False) -> str:
         """Retry a failed execution.
 
         load_workflow=False: retry with the original workflow version.

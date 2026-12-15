@@ -78,9 +78,7 @@ def guard_package_call[T](operation: str, call: Callable[[], T]) -> T:
     try:
         return call()
     except ImportError as exc:
-        raise MetricPackageUnavailableError(
-            _message(f"{operation} could not import from the package ({exc})")
-        ) from exc
+        raise MetricPackageUnavailableError(_message(f"{operation} could not import from the package ({exc})")) from exc
     except AttributeError as exc:
         raise MetricPackageUnavailableError(
             _message(f"{operation} called a name the package no longer provides ({exc})")

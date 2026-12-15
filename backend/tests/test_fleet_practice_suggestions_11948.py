@@ -19,7 +19,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import fleet_docs
 from app.services import fleet_practice_suggestions as practice
 from app.services.fleet_doc_findings import FINDING_KINDS
@@ -28,7 +27,14 @@ _computed = practice.practice_suggestions
 
 
 def _agent(name: str, **fields) -> SimpleNamespace:
-    base = {"id": uuid.uuid4(), "name": name, "handover_agent_ids": [], "handover_types": {}, "deprecated_handover_agent_ids": None, "disable_chat": True}
+    base = {
+        "id": uuid.uuid4(),
+        "name": name,
+        "handover_agent_ids": [],
+        "handover_types": {},
+        "deprecated_handover_agent_ids": None,
+        "disable_chat": True,
+    }
     return SimpleNamespace(**{**base, **fields})
 
 

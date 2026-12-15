@@ -34,7 +34,8 @@ import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
-from app.tools.base import CompositeToolExecutor, ScopedToolExecutor, ToolDefinition, ToolExecutor
+from app.tools.base import (CompositeToolExecutor, ScopedToolExecutor,
+                            ToolDefinition, ToolExecutor)
 
 logger = logging.getLogger(__name__)
 
@@ -70,15 +71,12 @@ async def rebuild_bound_builtin_groups(
     from app.models.agent import Agent
     from app.models.user import User
     from app.services.builtin_tool_wiring import builtin_wiring_keys
-    from app.services.builtin_tools import (
-        CTEM_GROUP,
-        SIGNALS_GROUP,
-        build_user_admin_tools,
-        ctem_repair_tools_for,
-        ctem_tools_for,
-        inventory_tile_tools_for,
-        offers_user_admin,
-    )
+    from app.services.builtin_tools import (CTEM_GROUP, SIGNALS_GROUP,
+                                            build_user_admin_tools,
+                                            ctem_repair_tools_for,
+                                            ctem_tools_for,
+                                            inventory_tile_tools_for,
+                                            offers_user_admin)
 
     async with async_session() as db:
         agent = await db.get(Agent, agent_id)

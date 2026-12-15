@@ -27,7 +27,6 @@ import logging
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-
 from alembic import op
 from app.core.migration_ddl import set_lock_timeout
 
@@ -71,9 +70,7 @@ def with_added_tools(stored: str | None) -> str | None:
     if not isinstance(tool_ids, list):
         return None
     missing = [
-        tool_id
-        for tool_id, group in ADDED_TOOL_IDS.items()
-        if tool_id not in tool_ids and group not in tool_ids
+        tool_id for tool_id, group in ADDED_TOOL_IDS.items() if tool_id not in tool_ids and group not in tool_ids
     ]
     if not missing:
         return None

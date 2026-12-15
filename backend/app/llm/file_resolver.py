@@ -97,9 +97,7 @@ PDF_UNCOUNTED_AS_TEXT: frozenset[str] = frozenset({"openai"})
 
 def carries_pdf(messages: list[ChatMessage]) -> bool:
     """Whether a user message of *messages* attaches a PDF: only then does a file key differ."""
-    return any(
-        f.content_type == "application/pdf" for m in messages if m.role == "user" for f in m.files or ()
-    )
+    return any(f.content_type == "application/pdf" for m in messages if m.role == "user" for f in m.files or ())
 
 
 def native_file_key(provider_key: str, model: str | None) -> str:
@@ -107,6 +105,7 @@ def native_file_key(provider_key: str, model: str | None) -> str:
     from app.llm.model_capabilities import takes_file_input
 
     return provider_key if takes_file_input(model) else "openai_compat"
+
 
 # What a natively-sent PDF page costs. Anthropic bills each page as its
 # extracted text PLUS a rendered image of the page - "1,500 to 3,000 tokens
@@ -135,14 +134,72 @@ _MAX_FALLBACK_CHARS = 80_000
 #: must read the same in every process.
 _LABEL_KINDS = frozenset(
     {
-        "pdf", "doc", "docx", "odt", "rtf", "txt", "md", "markdown", "html", "htm",
-        "xls", "xlsx", "ods", "csv", "tsv", "json", "jsonl", "xml", "yaml", "yml", "toml",
-        "ppt", "pptx", "odp", "eml", "msg", "ics", "log", "sql", "py", "js", "ts", "sh",
-        "png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "tif", "tiff",
-        "zip", "gz", "tgz", "tar", "7z", "rar", "pcap", "pcapng", "stix", "mp3", "mp4", "wav",
-        "webm", "mov", "m4v", "mkv", "avi", "m4a", "ogg", "flac", "aac",
+        "pdf",
+        "doc",
+        "docx",
+        "odt",
+        "rtf",
+        "txt",
+        "md",
+        "markdown",
+        "html",
+        "htm",
+        "xls",
+        "xlsx",
+        "ods",
+        "csv",
+        "tsv",
+        "json",
+        "jsonl",
+        "xml",
+        "yaml",
+        "yml",
+        "toml",
+        "ppt",
+        "pptx",
+        "odp",
+        "eml",
+        "msg",
+        "ics",
+        "log",
+        "sql",
+        "py",
+        "js",
+        "ts",
+        "sh",
+        "png",
+        "jpg",
+        "jpeg",
+        "gif",
+        "webp",
+        "svg",
+        "bmp",
+        "tif",
+        "tiff",
+        "zip",
+        "gz",
+        "tgz",
+        "tar",
+        "7z",
+        "rar",
+        "pcap",
+        "pcapng",
+        "stix",
+        "mp3",
+        "mp4",
+        "wav",
+        "webm",
+        "mov",
+        "m4v",
+        "mkv",
+        "avi",
+        "m4a",
+        "ogg",
+        "flac",
+        "aac",
     }
 )
+
 
 def file_label(file_ref: FileRef, detail: str = "") -> str:
     """``[File <file_id><detail>]`` and the file's name in an untrusted block.
@@ -314,11 +371,8 @@ async def prepare_tool_result_attachments(
     ``role=tool`` or replaced them with a ``[File: name (N bytes)]`` stub,
     so the model never saw runner screenshots at all.
     """
-    from app.llm.base import (
-        IMAGE_DETAIL_HIGH,
-        IMAGE_UNAVAILABLE_TEXT,
-        prepare_image_bytes_for_llm_async,
-    )
+    from app.llm.base import (IMAGE_DETAIL_HIGH, IMAGE_UNAVAILABLE_TEXT,
+                              prepare_image_bytes_for_llm_async)
 
     images: list[PreparedVisionImage] = []
     extra_texts: list[str] = []
@@ -327,10 +381,7 @@ async def prepare_tool_result_attachments(
 
     for idx, file_ref in enumerate(files):
         resolved = await resolve_file(file_ref, provider_key)
-        if (
-            isinstance(resolved, NativeFile)
-            and resolved.content_type.startswith("image/")
-        ):
+        if isinstance(resolved, NativeFile) and resolved.content_type.startswith("image/"):
             prepared = await prepare_image_bytes_for_llm_async(
                 resolved.data,
                 resolved.content_type,
@@ -341,18 +392,12 @@ async def prepare_tool_result_attachments(
                 extra_texts.append(IMAGE_UNAVAILABLE_TEXT)
                 continue
             data, mime = prepared
-            images.append(
-                PreparedVisionImage(
-                    data=data, mime=mime, filename=resolved.filename
-                )
-            )
+            images.append(PreparedVisionImage(data=data, mime=mime, filename=resolved.filename))
         elif isinstance(resolved, NativeFile):
             # A tool result carries text and images only: a document the
             # provider reads natively elsewhere (a PDF on Anthropic / Gemini / OpenAI,
             # an Office or text file on Bedrock) is read here as its text.
-            extra_texts.append(
-                (await _extract_fallback(file_ref, data=resolved.data)).text
-            )
+            extra_texts.append((await _extract_fallback(file_ref, data=resolved.data)).text)
         else:
             extra_texts.append(resolved.text)
     return images, extra_texts
@@ -368,7 +413,8 @@ async def _load_bytes(file_ref: FileRef) -> bytes | None:
     ``None`` when the download failed; callers fall back to text extraction,
     which reports the failure in its own words. A failure is never kept.
     """
-    from app.llm.attachment_cache import MISSING, STORED_BYTES, stored_object_key
+    from app.llm.attachment_cache import (MISSING, STORED_BYTES,
+                                          stored_object_key)
 
     try:
         if file_ref.has_inline_data:
@@ -388,8 +434,7 @@ async def _load_bytes(file_ref: FileRef) -> bytes | None:
         return data
     except Exception:
         logger.warning(
-            "Failed to download %s from S3 for native resolution, "
-            "falling back to text extraction",
+            "Failed to download %s from S3 for native resolution, falling back to text extraction",
             file_ref.s3_object_name,
         )
         return None
@@ -431,7 +476,8 @@ def _prefetch_refs(
     total, or of unknown size) is downloaded when the plan reaches it, so a
     history of large files is never in memory all at once.
     """
-    from app.llm.attachment_cache import STORED_BYTES_MAX_ITEM, STORED_BYTES_MAX_TOTAL
+    from app.llm.attachment_cache import (STORED_BYTES_MAX_ITEM,
+                                          STORED_BYTES_MAX_TOTAL)
 
     picked: list[tuple[tuple[int, int], FileRef]] = []
     room = STORED_BYTES_MAX_TOTAL
@@ -480,8 +526,7 @@ def _pdf_over_native_limits(
     if pages is None or page_limit is None or pages <= page_limit:
         return False
     logger.warning(
-        "PDF %s has %d pages, over the %s native limit of %d "
-        "— degrading to text extraction",
+        "PDF %s has %d pages, over the %s native limit of %d — degrading to text extraction",
         file_ref.filename,
         pages,
         provider_key,
@@ -629,7 +674,8 @@ async def _content_digest(data: bytes, file_ref: FileRef | None = None) -> str:
     stored file's digest is kept by its object key
     (``attachment_cache.CONTENT_DIGESTS``), so it is computed once.
     """
-    from app.llm.attachment_cache import CONTENT_DIGESTS, MISSING, stored_object_key
+    from app.llm.attachment_cache import (CONTENT_DIGESTS, MISSING,
+                                          stored_object_key)
 
     key = None
     if file_ref is not None and not file_ref.has_inline_data:
@@ -810,9 +856,7 @@ async def resolve_payload_files(
                         est_tokens = (
                             pages * PDF_TOKENS_PER_PAGE
                             if pages is not None
-                            else max(
-                                len(data) // BaseLLMProvider._BYTES_PER_NATIVE_TOKEN, 1
-                            )
+                            else max(len(data) // BaseLLMProvider._BYTES_PER_NATIVE_TOKEN, 1)
                         )
                         if _fits(pages or 0, est_tokens, len(data)):
                             plan.resolved[key] = NativeFile(
@@ -833,9 +877,7 @@ async def resolve_payload_files(
                     # Another native document type (Bedrock: csv, docx,
                     # xlsx...): no page count, costed by bytes as the
                     # overflow check does.
-                    est_tokens = max(
-                        len(data) // BaseLLMProvider._BYTES_PER_NATIVE_TOKEN, 1
-                    )
+                    est_tokens = max(len(data) // BaseLLMProvider._BYTES_PER_NATIVE_TOKEN, 1)
                     if _fits(0, est_tokens):
                         plan.resolved[key] = NativeFile(
                             data=data,
@@ -900,10 +942,8 @@ async def _extract_fallback(
     offers it (``offered_tools()``) - the surface the tools read too,
     so the two renderings stay one text; outside a loop nothing is named.
     """
-    from app.services.attachment_extract import (
-        inline_attachment_text_async,
-        inline_truncation_footer,
-    )
+    from app.services.attachment_extract import (inline_attachment_text_async,
+                                                 inline_truncation_footer)
     from app.services.code_interpreter import code_interpreter_offered
     from app.tools.base import offered_tools
 
@@ -921,6 +961,7 @@ async def _extract_fallback(
                 data = file_ref._data
             else:
                 from app.services.file_storage import file_storage
+
                 data = await file_storage.download(file_ref.s3_object_name)
         # Off-loop: this extraction re-runs on every turn of a conversation
         # whose history carries the attachment - memoised per

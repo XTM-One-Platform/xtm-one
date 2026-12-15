@@ -24,22 +24,10 @@ from urllib.parse import quote
 from app.integrations.http import safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._common import (
-    _PROVIDER,
-    _SOURCE,
-    as_int,
-    attributes_of,
-    classify_ioc,
-    client,
-    csv_list,
-    data_of,
-    format_analysis_stats,
-    format_gti_assessment,
-    gui_link,
-    trunc,
-    ts,
-    url_identifier,
-)
+from ._common import (_PROVIDER, _SOURCE, as_int, attributes_of, classify_ioc,
+                      client, csv_list, data_of, format_analysis_stats,
+                      format_gti_assessment, gui_link, trunc, ts,
+                      url_identifier)
 
 _SUMMARY_BATCH_MAX = 100
 _CODE_TYPES = frozenset({"decompiled", "disassembled"})
@@ -68,14 +56,10 @@ def _format_relationship_names(obj: dict[str, Any], key: str, label: str) -> str
     return f"{label}: {', '.join(names)}{more}"
 
 
-def register(
-    api: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     """Register enrichment tools and return their definitions."""
 
-    async def _fetch_object(
-        path: str, object_id: str, action: str
-    ) -> tuple[dict[str, Any] | None, str | None]:
+    async def _fetch_object(path: str, object_id: str, action: str) -> tuple[dict[str, Any] | None, str | None]:
         url = f"{api}/{path}/{quote(object_id, safe='')}"
         async with client() as c:
             resp, err = await safe_request(
@@ -121,9 +105,7 @@ def register(
         value = (hash or "").strip()
         if not value:
             return "Error: a file hash (MD5, SHA-1, or SHA-256) is required."
-        obj, err = await _fetch_object(
-            "files", value, f"get file assessment for {trunc(value, 80)}"
-        )
+        obj, err = await _fetch_object("files", value, f"get file assessment for {trunc(value, 80)}")
         if err == "__not_found__":
             return f"Google TI has never seen file '{trunc(value, 100)}'."
         if err:
@@ -143,9 +125,7 @@ def register(
         lines.extend(_common_lines(attrs))
         ptc = attrs.get("popular_threat_classification")
         if isinstance(ptc, dict) and ptc.get("suggested_threat_label"):
-            lines.append(
-                f"Suggested threat label: {trunc(ptc.get('suggested_threat_label'), 120)}"
-            )
+            lines.append(f"Suggested threat label: {trunc(ptc.get('suggested_threat_label'), 120)}")
         for key, label in (
             ("malware_families", "Associated malware families"),
             ("threat_actors", "Associated threat actors"),
@@ -158,10 +138,7 @@ def register(
         if first_seen:
             lines.append(f"First submitted: {first_seen} UTC")
         lines.append(f"Link: {gui_link('file', sha256 or value)}")
-        lines.append(
-            "Sample: download_gti_file_sample(hash) stores it as Google TI's "
-            "password-protected ZIP."
-        )
+        lines.append("Sample: download_gti_file_sample(hash) stores it as Google TI's password-protected ZIP.")
         return "\n".join(lines)
 
     # -- URL assessment -------------------------------------------------------
@@ -170,9 +147,7 @@ def register(
         object_id = url_identifier(url)
         if not object_id:
             return "Error: a URL (or GTI URL identifier) is required."
-        obj, err = await _fetch_object(
-            "urls", object_id, f"get URL assessment for {trunc(url, 120)}"
-        )
+        obj, err = await _fetch_object("urls", object_id, f"get URL assessment for {trunc(url, 120)}")
         if err == "__not_found__":
             return f"Google TI has never analysed URL '{trunc(url, 200)}'."
         if err:
@@ -200,9 +175,7 @@ def register(
         value = (domain or "").strip().lower()
         if not value:
             return "Error: a domain name is required."
-        obj, err = await _fetch_object(
-            "domains", value, f"get domain assessment for {trunc(value, 120)}"
-        )
+        obj, err = await _fetch_object("domains", value, f"get domain assessment for {trunc(value, 120)}")
         if err == "__not_found__":
             return f"Google TI has no report for domain '{trunc(value, 120)}'."
         if err:
@@ -229,9 +202,7 @@ def register(
         value = (ip or "").strip()
         if not value:
             return "Error: an IP address is required."
-        obj, err = await _fetch_object(
-            "ip_addresses", value, f"get IP assessment for {trunc(value, 60)}"
-        )
+        obj, err = await _fetch_object("ip_addresses", value, f"get IP assessment for {trunc(value, 60)}")
         if err == "__not_found__":
             return f"Google TI has no report for IP address '{trunc(value, 60)}'."
         if err:
@@ -242,10 +213,7 @@ def register(
         owner = attrs.get("as_owner")
         asn = attrs.get("asn")
         if owner or asn:
-            lines.append(
-                f"AS: {'AS' + trunc(asn, 20) if asn else '?'} "
-                f"({trunc(owner, 120) or 'unknown owner'})"
-            )
+            lines.append(f"AS: {'AS' + trunc(asn, 20) if asn else '?'} ({trunc(owner, 120) or 'unknown owner'})")
         country = attrs.get("country")
         if country:
             lines.append(f"Country: {trunc(country, 60)}")
@@ -322,10 +290,7 @@ def register(
             rendered = _summary_entry(entry)
             if rendered:
                 lines.append(rendered)
-        lines.append(
-            "Use the get_gti_*_assessment tools for the full report on any "
-            "single IoC."
-        )
+        lines.append("Use the get_gti_*_assessment tools for the full report on any single IoC.")
         return "\n".join(lines)
 
     # -- Code Insight ----------------------------------------------------------
@@ -474,8 +439,7 @@ def register(
                     "iocs": {
                         "type": "string",
                         "description": (
-                            "Comma or newline separated IoC values - hashes, "
-                            "raw URLs, domains, IPs (max 100)"
+                            "Comma or newline separated IoC values - hashes, raw URLs, domains, IPs (max 100)"
                         ),
                     },
                 },

@@ -46,16 +46,12 @@ import uuid
 from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime
 
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.presentation import (
-    COMMENT_MAX_CHARS,
-    Presentation,
-    PresentationComment,
-)
+from app.models.presentation import (COMMENT_MAX_CHARS, Presentation,
+                                     PresentationComment)
 from app.services.presentation_spec import unit_noun, whole_noun
 from app.services.presentations import DeckPermission
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 MANAGE_TIERS: frozenset[str] = frozenset({"owner", "config"})
 

@@ -7,9 +7,8 @@ not declare) is named in the answer as ignored and the action runs with the rest
 
 from typing import Any
 
-import pytest
-
 import app.integrations.providers.opencti.knowledge as knowledge_mod
+import pytest
 from app.integrations.providers.opencti import build_tools
 from app.tools.base import CallableToolExecutor, ToolCall, ToolResult
 

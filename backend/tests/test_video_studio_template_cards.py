@@ -18,9 +18,9 @@ from the spec as written to the planned timeline and the quality check:
 from __future__ import annotations
 
 import pytest
-
 from app.services.video_studio import quality, templates, timeline
-from app.services.video_studio.spec import VideoSpecError, authored_spec, parse_video_spec
+from app.services.video_studio.spec import (VideoSpecError, authored_spec,
+                                            parse_video_spec)
 
 #: The intro card of a brand's template: the video's title over a long tagline the author never wrote.
 _INTRO = {
@@ -41,7 +41,11 @@ def _template(**style) -> templates.VideoTemplate:
 
 def _authored(**top) -> dict:
     return authored_spec(
-        {"title": "Threat intelligence in practice", "scenes": [{"id": "s1", "type": "statement", "lines": ["One"]}], **top}
+        {
+            "title": "Threat intelligence in practice",
+            "scenes": [{"id": "s1", "type": "statement", "lines": ["One"]}],
+            **top,
+        }
     )
 
 
@@ -55,7 +59,15 @@ def _audit_reading(document: dict, index: int) -> dict:
     start, end = float(scene["start"]), float(scene["end"])
     return {
         "scenes": [
-            {"index": index, "start": start, "end": end, "shown_until": end, "fit": 1.0, "reveal_end": 0.4, "findings": []}
+            {
+                "index": index,
+                "start": start,
+                "end": end,
+                "shown_until": end,
+                "fit": 1.0,
+                "reveal_end": 0.4,
+                "findings": [],
+            }
         ]
     }
 
@@ -66,7 +78,9 @@ def test_the_spec_sets_the_length_of_the_card_its_template_adds():
     assert plain.added_scenes == ["intro", "outro"]
     assert plain.spec["scenes"][0]["duration"] == 2.5
 
-    applied = templates.apply_template(_authored(template_scenes={"intro": {"duration": 7}, "outro": {"duration": 3}}), template)
+    applied = templates.apply_template(
+        _authored(template_scenes={"intro": {"duration": 7}, "outro": {"duration": 3}}), template
+    )
     intro, outro = applied.spec["scenes"][0], applied.spec["scenes"][-1]
     assert (intro["id"], intro["duration"]) == ("intro", 7.0) and (outro["id"], outro["duration"]) == ("outro", 3.0)
     # The planned timeline plays the card that long.
@@ -80,7 +94,10 @@ def test_a_card_the_author_writes_keeps_its_own_duration():
         {
             "title": "T",
             "template_scenes": {"intro": {"duration": 9}},
-            "scenes": [{"id": "open", "type": "title", "title": "Mine", "duration": 4}, {"type": "statement", "lines": ["x"]}],
+            "scenes": [
+                {"id": "open", "type": "title", "title": "Mine", "duration": 4},
+                {"type": "statement", "lines": ["x"]},
+            ],
         }
     )
     applied = templates.apply_template(own, template)
@@ -95,9 +112,12 @@ def test_a_reading_finding_on_a_template_card_names_the_field_that_fixes_it():
     [graded] = quality.findings_from_audit(_audit_reading(document, 0), document, authored)
     assert (graded.kind, graded.scene_id, graded.scene_index) == ("reading", "intro", None)
     assert "s long (template_scenes.intro.duration) or cut words" in graded.message
-    assert quality.format_quality_report(quality.QualityReport(scene_count=2, findings=(graded,))).count(
-        "the template's title scene"
-    ) == 1
+    assert (
+        quality.format_quality_report(quality.QualityReport(scene_count=2, findings=(graded,))).count(
+            "the template's title scene"
+        )
+        == 1
+    )
 
     # Set as the finding says: the card is long enough to read, and the check says nothing of it.
     fixed = _authored(template_scenes={"intro": {"duration": 8}})
@@ -107,7 +127,12 @@ def test_a_reading_finding_on_a_template_card_names_the_field_that_fixes_it():
 
 def test_a_finding_on_the_authors_own_card_names_its_duration():
     own = authored_spec(
-        {"title": "T", "scenes": [{"id": "open", "type": "title", "title": "Mine", "subtitle": _INTRO["scene"]["subtitle"], "duration": 2}]}
+        {
+            "title": "T",
+            "scenes": [
+                {"id": "open", "type": "title", "title": "Mine", "subtitle": _INTRO["scene"]["subtitle"], "duration": 2}
+            ],
+        }
     )
     document = _planned(templates.apply_template(own, None))
     [graded] = quality.findings_from_audit(_audit_reading(document, 0), document, own)
@@ -168,9 +193,13 @@ def test_the_tools_say_how_to_set_the_cards_a_template_adds():
 
     template = _template(intro=_INTRO)
     text = tool._template_text(templates.apply_template(_authored(), template))
-    assert "It adds the scenes intro around yours" in text and "template_scenes: {intro: {duration, kicker, align}" in text
+    assert (
+        "It adds the scenes intro around yours" in text and "template_scenes: {intro: {duration, kicker, align}" in text
+    )
     definitions, _executor = tool.build_video_studio_tools(None, "00000000-0000-0000-0000-00000000a064", None)
     described = " ".join(d.description for d in definitions if d.name in ("create_video", "edit_video"))
-    assert "template_scenes? {intro?: {duration?, kicker?, align? left|center}, outro?: {duration?, kicker?}}" in described
+    assert (
+        "template_scenes? {intro?: {duration?, kicker?, align? left|center}, outro?: {duration?, kicker?}}" in described
+    )
     assert "the closing card always centred; false: no card)}" in described
     assert "template_scenes: {intro: false} drops the opening card" in text

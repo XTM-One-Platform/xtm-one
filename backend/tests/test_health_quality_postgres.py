@@ -21,22 +21,25 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
-import pytest
-from sqlalchemy import func, select
-
 import app.core.database as database
+import pytest
 from app.models.agent import Agent
 from app.models.group import Group, GroupMember
 from app.models.health_finding import HealthFinding
 from app.models.platform_settings import PlatformSettings
 from app.models.user import User
-from app.services.builtin_tools.health_experiments import build_health_experiment_tools
-from app.services.builtin_tools.health_quality import build_health_diagnosis_tools
+from app.services.builtin_tools.health_experiments import \
+    build_health_experiment_tools
+from app.services.builtin_tools.health_quality import \
+    build_health_diagnosis_tools
 from app.services.health import availability
 from app.services.health.access import NOT_IN_REACH, WRITE_REFUSED
 from app.services.health.findings import Evidence, record_finding
-from app.services.health.identity import HealthPrincipal, acting_as_health_principal, current_health_principal
+from app.services.health.identity import (HealthPrincipal,
+                                          acting_as_health_principal,
+                                          current_health_principal)
 from app.tools.base import ToolCall
+from sqlalchemy import func, select
 from tests.test_provisioning_postgres import _temp_database
 
 pytestmark = pytest.mark.integration
@@ -350,7 +353,8 @@ async def test_the_tools_answer_off_while_the_capability_is_off(monkeypatch):
 
 async def _drafted(sessions, world: World) -> uuid.UUID:
     """A persona experiment drafted for the seeded finding, as the Quality Analyst would."""
-    from app.services.health import experiments, text_kinds  # noqa: F401 - registers the text kinds
+    from app.services.health import (  # noqa: F401 - registers the text kinds
+        experiments, text_kinds)
 
     async with sessions() as db:
         finding = await db.get(HealthFinding, world.finding_id)

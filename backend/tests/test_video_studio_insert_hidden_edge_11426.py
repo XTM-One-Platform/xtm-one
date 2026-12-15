@@ -14,16 +14,10 @@ the green being the screen. Synthetic frames only:
 from __future__ import annotations
 
 import numpy as np
+from app.services.video_studio import (insert_bezels, insert_checks,
+                                       render_checks, screen_insert, screens,
+                                       surface_refine)
 from PIL import Image, ImageDraw
-
-from app.services.video_studio import (
-    insert_bezels,
-    insert_checks,
-    render_checks,
-    screen_insert,
-    screens,
-    surface_refine,
-)
 
 FRAME = (1280, 720)
 KEY = screens.Key("green", (0, 177, 64))

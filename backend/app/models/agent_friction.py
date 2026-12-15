@@ -20,11 +20,10 @@ raises ``count`` instead of adding a row.
 import uuid
 from datetime import UTC, datetime
 
+from app.core.database import Base
 from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
 
 #: What produced the friction. ``manual`` is the agent's own observation.
 FRICTION_KINDS: tuple[str, ...] = (

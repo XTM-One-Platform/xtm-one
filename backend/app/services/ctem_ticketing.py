@@ -40,11 +40,10 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, ClassVar, Protocol, cast
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
 from app.services import ctem_case_loop as case_loop
 from app.services import ctem_gate_order
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -1922,7 +1921,9 @@ class JiraAdapter:
             sent[field_id] = _field_value(by_id.get(field_id), value)
         return sent
 
-    async def _write(self, action: str, send: Any, fields: dict[str, Any], optional: set[str]) -> tuple[Any, tuple[str, ...]]:
+    async def _write(
+        self, action: str, send: Any, fields: dict[str, Any], optional: set[str]
+    ) -> tuple[Any, tuple[str, ...]]:
         """Send *fields*; a refusal naming only *optional* fields is retried once without them (#4483)."""
         try:
             return await send(fields), ()
@@ -1930,7 +1931,9 @@ class JiraAdapter:
             refused = set(exc.fields) & optional
             if exc.fix_code != "fix_ticketing_field" or not refused or set(exc.fields) - optional:
                 raise
-            logger.warning("CTEM ticket in %s: Jira refused %s on %s, written without", self.project, sorted(refused), action)
+            logger.warning(
+                "CTEM ticket in %s: Jira refused %s on %s, written without", self.project, sorted(refused), action
+            )
             kept = {name: value for name, value in fields.items() if name not in refused}
             return await send(kept), tuple(sorted(refused))
 
@@ -2190,7 +2193,8 @@ class ServiceNowAdapter:
         self.status_map = status_map or {}
 
     async def _call(self, method: str, url: str, action: str, **kwargs: Any) -> Any:
-        from app.integrations.providers.servicenow._common import result_of, sn_request
+        from app.integrations.providers.servicenow._common import (result_of,
+                                                                   sn_request)
 
         resp, err = await sn_request(method, url, action, headers=self.headers, **kwargs)
         if err or resp is None:
@@ -3537,10 +3541,9 @@ async def remediation_preconditions(db: AsyncSession, case_id: Any) -> list[str]
     ``decide_ctem_case_remediation`` writes them on the case whoever decided; the
     ticket the Mobilize step opens carries them. Empty when none was chosen or none given.
     """
-    from sqlalchemy import or_, select
-
     from app.models.ctem_case import CtemCaseEvent
     from app.services import ctem_remediation_decision as decision_rules
+    from sqlalchemy import or_, select
 
     notes = (
         await db.execute(
@@ -3560,10 +3563,9 @@ async def remediation_preconditions(db: AsyncSession, case_id: Any) -> list[str]
 
 async def mobilize_answered(db: AsyncSession, case_id: Any) -> bool:
     """Whether a person answered the ``ctem.mobilize`` decision of *case_id* (#2901): their create opens the ticket."""
-    from sqlalchemy import select
-
     from app.models.decision import Decision
     from app.models.work_item import WorkItem
+    from sqlalchemy import select
 
     keys = [prefix + str(case_id) for prefix in _MOBILIZE_ITEM_PREFIXES]
     found = await db.execute(
@@ -3605,10 +3607,9 @@ async def approved_steps(db: AsyncSession, case_id: Any) -> list[str]:
     Read from the newest answered Mobilize decision (:func:`steps_of_decision`); empty when
     the gate was not answered by a person or its decision recorded no steps.
     """
-    from sqlalchemy import select
-
     from app.models.decision import Decision
     from app.models.work_item import WorkItem
+    from sqlalchemy import select
 
     keys = [prefix + str(case_id) for prefix in _MOBILIZE_ITEM_PREFIXES]
     row = (
@@ -3687,9 +3688,8 @@ async def apply_inbound_status(
     like a pull, so the case moves the moment the ticket does, and ``done``
     asks for the re-test once. The caller commits and publishes *events*.
     """
-    from sqlalchemy import select
-
     from app.services.organization import profile as oc
+    from sqlalchemy import select
 
     now = now or datetime.now(UTC)
     key = (key or "").strip()
@@ -3874,7 +3874,8 @@ async def jira_site_url(integration: Any, *, access_token: str = "") -> str:
     the write past its response; the read routes use :func:`stored_jira_site_url`.
     ``""`` when no site can be known: the ticket key is then shown without a link.
     """
-    from app.integrations.providers.jira._common import fetch_site_url, site_url_of
+    from app.integrations.providers.jira._common import (fetch_site_url,
+                                                         site_url_of)
 
     extra = _jira_extra(integration)
     site = site_url_of(extra)
@@ -3924,7 +3925,8 @@ async def person_ticket_links(db: AsyncSession, rendered: Sequence[dict[str, Any
     ticket is never changed here (the next sync writes the site link); every
     rewritten ticket is a new dict, never the case row's own JSON.
     """
-    from app.integrations.providers.jira._common import gateway_browse_parts, person_browse_url
+    from app.integrations.providers.jira._common import (gateway_browse_parts,
+                                                         person_browse_url)
     from app.models.integration import Integration
 
     wanted = {
@@ -3998,7 +4000,8 @@ async def adapter_for(db: AsyncSession, *, target: Any, repository: str = "") ->
             token, repo, status_map=status_map, assignee=str(getattr(sync, "assignee", "") or "").strip()
         )
     if integration.provider == "jira":
-        from app.integrations.providers.jira._common import jira_headers, parse_jira_token
+        from app.integrations.providers.jira._common import (jira_headers,
+                                                             parse_jira_token)
 
         base, access = parse_jira_token(token)
         if not base or not access:
@@ -4012,7 +4015,8 @@ async def adapter_for(db: AsyncSession, *, target: Any, repository: str = "") ->
             site_url=site,
             resolution_map=dict(getattr(sync, "resolution_map", {}) or {}),
         )
-    from app.integrations.providers.servicenow._common import build_servicenow_headers, parse_servicenow_token
+    from app.integrations.providers.servicenow._common import (
+        build_servicenow_headers, parse_servicenow_token)
 
     base, user, password = parse_servicenow_token(token)
     if not base:

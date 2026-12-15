@@ -20,31 +20,24 @@ from types import SimpleNamespace
 
 import jwt as pyjwt
 import pytest
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
 from app.api.v1 import xtm_auth as xtm_auth_api
 from app.core import platform_identity, xtm_auth
 from app.core.base_path import RESERVED_FIRST_SEGMENTS, BasePathMiddleware
 from app.core.config import settings
-from app.core.platform_identity import (
-    PlatformCall,
-    captured_api_url,
-    platform_token_audience,
-    resolve_platform_call,
-)
+from app.core.platform_identity import (PlatformCall, captured_api_url,
+                                        platform_token_audience,
+                                        resolve_platform_call)
 from app.core.security import encrypt_value
-from app.core.url_identity import (
-    URLSettingError,
-    normalize_url_identity,
-    parse_url_identity_list,
-    redact_url,
-    same_url_identity,
-)
-from app.core.xtm_auth import _kid, _private_key, _public_key_raw, verify_xtm_jwt
+from app.core.url_identity import (URLSettingError, normalize_url_identity,
+                                   parse_url_identity_list, redact_url,
+                                   same_url_identity)
+from app.core.xtm_auth import (_kid, _private_key, _public_key_raw,
+                               verify_xtm_jwt)
 from app.models.integration import Integration
 from app.models.platform_registration import PlatformRegistration
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 PUBLIC = "http://localhost:8080"
 INTERNAL = "http://opencti:8080"

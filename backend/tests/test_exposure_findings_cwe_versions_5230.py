@@ -10,8 +10,8 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
-from app.integrations.providers.opencrq.procedure_manifest import parse_manifest
+from app.integrations.providers.opencrq.procedure_manifest import \
+    parse_manifest
 from app.services import ctem_signal_listeners as listeners
 from app.services import ctem_snyk_issues as snyk
 from app.services import exposure_distribution_opencrq as ev

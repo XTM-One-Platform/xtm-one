@@ -18,18 +18,12 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import fleet_doc_generation as gen
-from app.services.fleet_doc_findings import (
-    DISMISSAL_DAYS,
-    clean_findings,
-    decided_points,
-    dismissal_record,
-    drop_contradicted,
-    finding_id,
-    holding_dismissals,
-    visible_findings,
-)
+from app.services.fleet_doc_findings import (DISMISSAL_DAYS, clean_findings,
+                                             decided_points, dismissal_record,
+                                             drop_contradicted, finding_id,
+                                             holding_dismissals,
+                                             visible_findings)
 from app.services.fleets import FleetActionRefusedError
 
 UX = "UX Director"
@@ -185,7 +179,8 @@ def _fleet(doc: dict) -> SimpleNamespace:
 
 
 async def test_dismiss_all_then_restore_one_then_restore_all(prints) -> None:
-    from app.services.fleet_docs import dismiss_findings, documentation_view, restore_findings
+    from app.services.fleet_docs import (dismiss_findings, documentation_view,
+                                         restore_findings)
 
     async def _no_fp(_db, _fleet):
         return "x"

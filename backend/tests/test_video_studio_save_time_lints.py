@@ -25,20 +25,14 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from app.services.video_studio import (audio_qc, insert_bezels, insert_checks,
+                                       projects, render_checks, screen_insert,
+                                       spec, surface_refine)
+from app.services.video_studio.render_checks import (INSERT_FLATNESS,
+                                                     REPEATED_SENTENCE)
+from app.services.video_studio.spec import (VideoSpecError, parse_video_spec,
+                                            validate_video_spec)
 from PIL import Image, ImageDraw
-
-from app.services.video_studio import (
-    audio_qc,
-    insert_bezels,
-    insert_checks,
-    projects,
-    render_checks,
-    screen_insert,
-    spec,
-    surface_refine,
-)
-from app.services.video_studio.render_checks import INSERT_FLATNESS, REPEATED_SENTENCE
-from app.services.video_studio.spec import VideoSpecError, parse_video_spec, validate_video_spec
 
 pytestmark = pytest.mark.usefixtures("no_default_video_template")
 
@@ -85,18 +79,26 @@ SHARED = "Every alert is triaged by an agent before an analyst sees it."
 
 def test_a_sentence_two_narrations_say_is_found_normalised_and_close_ones_too():
     [shared] = audio_qc.shared_sentences(
-        [("intro", f"Welcome to the console. {SHARED}"), ("triage", "EVERY alert is triaged by an agent, before an analyst sees it! Then it closes.")]
+        [
+            ("intro", f"Welcome to the console. {SHARED}"),
+            ("triage", "EVERY alert is triaged by an agent, before an analyst sees it! Then it closes."),
+        ]
     )
     assert shared.scene_ids == ("intro", "triage") and shared.sentence == SHARED
     # Close enough that the audio check hears one as the other: a word apart in twelve.
     [close] = audio_qc.shared_sentences([("intro", SHARED), ("triage", SHARED.replace("an agent", "the agent"))])
     assert close.scene_ids == ("intro", "triage")
     # Distinct sentences, a short one said twice, or one narration repeating itself are not.
-    assert audio_qc.shared_sentences([("intro", SHARED), ("triage", "The analyst reads the verdict and closes the case.")]) == []
+    assert (
+        audio_qc.shared_sentences([("intro", SHARED), ("triage", "The analyst reads the verdict and closes the case.")])
+        == []
+    )
     assert audio_qc.shared_sentences([("intro", "Let's go."), ("triage", "Let's go.")]) == []
     assert audio_qc.shared_sentences([("intro", f"{SHARED} {SHARED}")]) == []
     # Three scenes saying it are one sentence, all three named.
-    [thrice] = audio_qc.shared_sentences([("a", SHARED), ("b", "Something else entirely here."), ("c", SHARED), ("d", SHARED)])
+    [thrice] = audio_qc.shared_sentences(
+        [("a", SHARED), ("b", "Something else entirely here."), ("c", SHARED), ("d", SHARED)]
+    )
     assert thrice.scene_ids == ("a", "c", "d")
 
 
@@ -147,14 +149,18 @@ def _recorded(**overlay) -> dict:
                 "id": "s1",
                 "type": "clip",
                 "clip_id": CLIP,
-                "overlays": [{"type": "screen_insert", "source": {"take_id": TAKE}, "quad": QUAD, "duration": 6, **overlay}],
+                "overlays": [
+                    {"type": "screen_insert", "source": {"take_id": TAKE}, "quad": QUAD, "duration": 6, **overlay}
+                ],
             }
         ],
     }
 
 
 def _geometry(frame: tuple[int, int] = (1280, 720), ratio: float = 1.0) -> render_checks.InsertGeometry:
-    return render_checks.InsertGeometry({("take", TAKE): frame, ("clip", CLIP): SHOT}, {"s1": SHOT}, {TAKE: ratio}, {}, {TAKE: 100})
+    return render_checks.InsertGeometry(
+        {("take", TAKE): frame, ("clip", CLIP): SHOT}, {"s1": SHOT}, {TAKE: ratio}, {}, {TAKE: 100}
+    )
 
 
 def _async(value):
@@ -168,7 +174,12 @@ def test_a_1280_px_take_on_a_2400_px_quad_at_ultra_needs_a_window_at_pixel_ratio
     parsed = parse_video_spec(validate_video_spec(_recorded()))
     geometry = _geometry()
     [soft] = insert_checks.soft_takes(
-        parsed, (3840, 2160), "ultra", sources=geometry.sources, footage=geometry.footage, pixel_ratios=geometry.pixel_ratios
+        parsed,
+        (3840, 2160),
+        "ultra",
+        sources=geometry.sources,
+        footage=geometry.footage,
+        pixel_ratios=geometry.pixel_ratios,
     )
     assert soft.soft.surface.quad == pytest.approx((2400.0, 1296.0)) and round(soft.soft.density.value, 2) == 0.53
     recording = soft.recording
@@ -179,16 +190,34 @@ def test_a_1280_px_take_on_a_2400_px_quad_at_ultra_needs_a_window_at_pixel_ratio
         f"its screen insert 0 draws take `{TAKE}` (1280x720 px) on a quad 2400x1296 px at 3840x2160, the ultra render the "
         "video is made for: 0.53 source pixels per pixel, under 0.8"
     )
-    assert "Record it again as a 1280x720 window at pixel ratio 1.5, its frames 1920x1080 px (0.80 per pixel there)" in said
-    assert 'record_browser_demo(target_render: "ultra", video_id, scene: "s1", insert: 0) records it at that size' in said
+    assert (
+        "Record it again as a 1280x720 window at pixel ratio 1.5, its frames 1920x1080 px (0.80 per pixel there)"
+        in said
+    )
+    assert (
+        'record_browser_demo(target_render: "ultra", video_id, scene: "s1", insert: 0) records it at that size' in said
+    )
     # The same take is sharp on that quad at 1080p (1.07 per pixel): what every preview drew.
-    assert insert_checks.soft_takes(
-        parsed, (1920, 1080), "high", sources=geometry.sources, footage=geometry.footage, pixel_ratios=geometry.pixel_ratios
-    ) == []
+    assert (
+        insert_checks.soft_takes(
+            parsed,
+            (1920, 1080),
+            "high",
+            sources=geometry.sources,
+            footage=geometry.footage,
+            pixel_ratios=geometry.pixel_ratios,
+        )
+        == []
+    )
     # Pushed in 4x by its zoom, no window a recording takes passes: the quad or the push to change.
     pushed = parse_video_spec(validate_video_spec(_recorded(zoom={"end": 2, "scale": 4})))
     [none] = insert_checks.soft_takes(
-        pushed, (3840, 2160), "ultra", sources=geometry.sources, footage=geometry.footage, pixel_ratios=geometry.pixel_ratios
+        pushed,
+        (3840, 2160),
+        "ultra",
+        sources=geometry.sources,
+        footage=geometry.footage,
+        pixel_ratios=geometry.pixel_ratios,
     )
     assert none.recording is None and none.words().endswith("give the insert a smaller quad or a smaller push")
 
@@ -204,7 +233,10 @@ def test_a_1280_px_take_on_a_2400_px_quad_is_refused_at_save_with_the_size_to_re
     assert "a 1280x720 window at pixel ratio 1.5, its frames 1920x1080 px" in problem.message
     # Recorded at that size, it saves past the lint.
     monkeypatch.setattr(render_checks, "insert_geometry", _async(_geometry((1920, 1080), 1.5)))
-    assert asyncio.run(render_checks.soft_recordings(None, parse_video_spec(validate_video_spec(_recorded())), "ultra")) == []
+    assert (
+        asyncio.run(render_checks.soft_recordings(None, parse_video_spec(validate_video_spec(_recorded())), "ultra"))
+        == []
+    )
 
 
 def test_the_quality_a_save_holds_recordings_to_is_the_newest_whole_renders_else_ultra(monkeypatch):
@@ -252,7 +284,14 @@ def _bowed_bezel(sag: float) -> np.ndarray:
     bottom = [(320 + t * 640, 550 + sag * (1 - (2 * t - 1) ** 2)) for t in ts[::-1]]
     outer_top, outer_bottom = [(x, y - 14) for x, y in top], [(x, y + 14) for x, y in bottom]
     draw.polygon(
-        [(306, outer_top[0][1]), *outer_top, (974, outer_top[-1][1]), (974, outer_bottom[0][1]), *outer_bottom, (306, outer_bottom[-1][1])],
+        [
+            (306, outer_top[0][1]),
+            *outer_top,
+            (974, outer_top[-1][1]),
+            (974, outer_bottom[0][1]),
+            *outer_bottom,
+            (306, outer_bottom[-1][1]),
+        ],
         fill=(18, 18, 20),
     )
     draw.polygon(top + bottom, fill=(0, 177, 64))
@@ -274,7 +313,14 @@ def _measured_on(frame: np.ndarray, monkeypatch) -> insert_bezels.Measured:
                         "type": "statement",
                         "lines": ["Live"],
                         "backdrop": {"file_id": BACKDROP},
-                        "overlays": [{"type": "screen_insert", "source": {"file_id": CLIP}, "key": {"color": "green"}, "duration": 4.0}],
+                        "overlays": [
+                            {
+                                "type": "screen_insert",
+                                "source": {"file_id": CLIP},
+                                "key": {"color": "green"},
+                                "duration": 4.0,
+                            }
+                        ],
                     }
                 ],
             }
@@ -315,7 +361,11 @@ def test_a_bowed_bezel_under_an_aligned_insert_is_a_fact_at_save_never_a_finding
     item = _measured_on(_bowed_bezel(40.0), monkeypatch)
     shape = item.bezel.flatness
     # The bow is real - 6% of the edge, its points confirming it - and the save's own reading of it.
-    assert not shape.flat and shape.convex and shape.words().startswith(("its top edge bows 6%", "its bottom edge bows 6%"))
+    assert (
+        not shape.flat
+        and shape.convex
+        and shape.words().startswith(("its top edge bows 6%", "its bottom edge bows 6%"))
+    )
     # The insert drawn on that frame sits on the bezel with no key left past it: it covers the bow.
     assert insert_checks.off_bezel(item.drawn) <= surface_refine.ALIGNMENT_MAX_SHARE
     assert item.drawn["residual_key"] <= screen_insert.RESIDUAL_FAIL_SHARE
@@ -325,7 +375,11 @@ def test_a_bowed_bezel_under_an_aligned_insert_is_a_fact_at_save_never_a_finding
     note = insert_bezels.bow_note(item)
     assert note.startswith("Scene s1: the surface under its screen insert 0 bows on frame 0 (0.00 s) of its footage")
     assert note.endswith("of its quad left showing the key: a fact, not a finding.")
-    authored = {"title": "Booth", "freestyle": True, "scenes": [{"id": "s1", "type": "statement", "overlays": [{"type": "screen_insert"}]}]}
+    authored = {
+        "title": "Booth",
+        "freestyle": True,
+        "scenes": [{"id": "s1", "type": "statement", "overlays": [{"type": "screen_insert"}]}],
+    }
     assert note in insert_bezels.resolve(authored, [item]).notes
 
 
@@ -337,7 +391,9 @@ def test_a_bow_that_leaves_key_past_the_insert_stays_a_finding(monkeypatch):
     assert (scene_id, kind) == ("s1", "insert_flatness") and "a planar insert cannot cover it" in words
     assert insert_bezels.bow_note(item) is None
     # Unkeyed, nothing reads the key left past it: a bow is never taken as covered.
-    assert not insert_bezels.bow_covered(insert_bezels.Measured("s1", 0, ("file", BACKDROP), BACKDROP, 0, 0.0, None, item.bezel, "d"))
+    assert not insert_bezels.bow_covered(
+        insert_bezels.Measured("s1", 0, ("file", BACKDROP), BACKDROP, 0, 0.0, None, item.bezel, "d")
+    )
 
 
 # ── One measure, at every resolution ──────────────────────────────────────
@@ -382,7 +438,10 @@ def test_a_bow_a_4k_frame_reads_on_a_surface_the_save_measured_flat_is_no_findin
     assert insert_checks.findings(_audits(), _placed(), fps=24, passed=passed, measured=flat) == []
     [report] = insert_checks.reports(_audits(), _placed(), fps=24, measured=flat)
     assert report["verdicts"]["flatness"] is True
-    assert report["flatness"]["measured"] == "at save, on frame 12 (0.50 s) of its footage" and "curved" not in report["flatness"]
+    assert (
+        report["flatness"]["measured"] == "at save, on frame 12 (0.50 s) of its footage"
+        and "curved" not in report["flatness"]
+    )
     # A pane of a wall is held to its overlay's measure.
     assert insert_checks.saved_measure(flat, f"{KEY}.1") is flat[KEY]
 
@@ -391,8 +450,15 @@ def test_a_surface_the_save_measured_curved_is_the_renders_finding_whatever_its_
     curved = insert_bezels.measured_surfaces([_save_measure(True)])
     flat_frames = _audits(edge_bows=[0.0] * 4, alignment=0.0003, residual_key=0.0)
     [(finding, _proof)] = insert_checks.findings(flat_frames, _placed(), fps=24, measured=curved)
-    assert finding.kind == INSERT_FLATNESS and finding.severity == render_checks.FAIL and finding.data["measured"] == "save"
-    assert "surface is curved as the save measured it on frame 12 (0.50 s) of its footage (its top edge bows 8%" in finding.message
+    assert (
+        finding.kind == INSERT_FLATNESS
+        and finding.severity == render_checks.FAIL
+        and finding.data["measured"] == "save"
+    )
+    assert (
+        "surface is curved as the save measured it on frame 12 (0.50 s) of its footage (its top edge bows 8%"
+        in finding.message
+    )
     # Covered by the insert drawn on it at save, it is a fact there and here.
     covered = insert_bezels.measured_surfaces([_save_measure(True, {"alignment": 0.0002, "residual_key": 0.0})])
     assert insert_checks.findings(_audits(), _placed(), fps=24, measured=covered) == []

@@ -2,13 +2,11 @@
 
 from app.agents import seed
 from app.agents.builtin_agents import BUILTIN_ASSIGNMENTS
-from app.services.assignment_dispatch import (
-    MAX_CONCURRENT_RUNS_KEY,
-    SEEDED_EVENT_CONCURRENCY,
-    SEEDED_EVENT_TRIGGER_TYPES,
-    assignment_concurrency_cap,
-    seeded_trigger_config,
-)
+from app.services.assignment_dispatch import (MAX_CONCURRENT_RUNS_KEY,
+                                              SEEDED_EVENT_CONCURRENCY,
+                                              SEEDED_EVENT_TRIGGER_TYPES,
+                                              assignment_concurrency_cap,
+                                              seeded_trigger_config)
 
 
 def test_an_event_trigger_is_capped_at_one_run() -> None:

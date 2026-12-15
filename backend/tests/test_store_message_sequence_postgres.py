@@ -23,14 +23,13 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-import pytest
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 import app.models  # noqa: F401 — registers every mapper on Base.metadata
+import pytest
 from app.channels.router import store_message
 from app.models.chat import Conversation, Message
 from app.models.user import User
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -86,13 +85,8 @@ async def test_concurrent_store_message_allocates_distinct_sequences():
         await asyncio.gather(*(_write(n) for n in range(writers)))
 
         async with sessionmaker() as session:
-            rows = await session.execute(
-                select(Message.sequence).where(
-                    Message.conversation_id == conv_id
-                )
-            )
+            rows = await session.execute(select(Message.sequence).where(Message.conversation_id == conv_id))
             sequences = sorted(r[0] for r in rows)
         assert sequences == list(range(1, writers + 1)), (
-            "concurrent store_message calls must serialize sequence "
-            f"allocation per conversation — got {sequences}"
+            f"concurrent store_message calls must serialize sequence allocation per conversation — got {sequences}"
         )

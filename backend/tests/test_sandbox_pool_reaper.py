@@ -6,7 +6,6 @@ from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
-
 from app.services import sandbox_pool_reaper as reaper
 from app.services.sandbox_workspace import kube
 
@@ -232,10 +231,9 @@ async def test_without_redis_the_turn_is_unknown(monkeypatch):
 
 
 async def test_a_pooled_create_timeout_requests_a_reap(monkeypatch):
-    from opensandbox.exceptions.sandbox import SandboxApiException
-
     from app.core.config import settings
     from app.services import _sandbox_selector
+    from opensandbox.exceptions.sandbox import SandboxApiException
 
     requested: list[bool] = []
 

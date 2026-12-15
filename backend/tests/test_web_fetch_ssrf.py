@@ -17,15 +17,11 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-
 from app.core.egress import EgressRoute, egress_route
 from app.core.pinned_request import REFUSED_MESSAGE, send_pinned
 from app.services import browser_tool, web_fetch
-from app.services.web_fetch import (
-    MAX_REDIRECTS,
-    fetch_and_extract,
-    validate_outbound_url,
-)
+from app.services.web_fetch import (MAX_REDIRECTS, fetch_and_extract,
+                                    validate_outbound_url)
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -104,9 +100,7 @@ class _Web:
     @property
     def calls(self) -> list[str]:
         """Each request's URL as named: scheme, the ``Host`` header, path."""
-        return [
-            f"{r.url.scheme}://{r.headers['host']}{r.url.raw_path.decode()}" for r in self.requests
-        ]
+        return [f"{r.url.scheme}://{r.headers['host']}{r.url.raw_path.decode()}" for r in self.requests]
 
 
 def _refused(request: httpx.Request) -> Exception:
@@ -197,10 +191,7 @@ def test_validate_blocks_when_any_resolved_ip_is_private(monkeypatch):
 
 def test_validate_allows_public_hostname(monkeypatch):
     _install_dns(monkeypatch, {"example.com": ["93.184.216.34"]})
-    assert (
-        validate_outbound_url("https://example.com/page?q=1")
-        == "https://example.com/page?q=1"
-    )
+    assert validate_outbound_url("https://example.com/page?q=1") == "https://example.com/page?q=1"
 
 
 # ── fetch_and_extract redirect handling (SEC-2) ──────────────────────────────
@@ -239,10 +230,7 @@ async def test_fetch_redirect_to_loopback_hostname_blocked(monkeypatch):
 
 async def test_fetch_redirect_chain_depth_capped(monkeypatch):
     _install_dns(monkeypatch, {"example.com": ["93.184.216.34"]})
-    responses = [
-        _response(302, location=f"https://example.com/hop{i + 1}")
-        for i in range(MAX_REDIRECTS + 1)
-    ]
+    responses = [_response(302, location=f"https://example.com/hop{i + 1}") for i in range(MAX_REDIRECTS + 1)]
     web, _ = _install_client(monkeypatch, responses)
     with pytest.raises(ValueError, match="Too many redirects"):
         await fetch_and_extract("https://example.com/hop0")
@@ -302,9 +290,7 @@ async def test_fetch_relative_redirect_resolved_and_validated(monkeypatch):
 
 async def test_fetch_sends_to_resolved_address_with_name_as_host_and_sni(monkeypatch):
     _install_dns(monkeypatch, {"example.com": ["93.184.216.34"]})
-    web, init_kwargs = _install_client(
-        monkeypatch, [_response(200, text="body", content_type="text/plain")]
-    )
+    web, init_kwargs = _install_client(monkeypatch, [_response(200, text="body", content_type="text/plain")])
 
     result = await fetch_and_extract("https://example.com/page?q=1")
 
@@ -354,9 +340,7 @@ async def test_fetch_over_plain_http_sets_no_tls_server_name(monkeypatch):
 async def test_fetch_resolves_each_name_once_so_a_rebinding_answer_is_never_used(monkeypatch):
     # First answer public, every later one the metadata endpoint: a client
     # that resolved the name again to connect would reach 169.254.169.254.
-    lookups = _install_dns(
-        monkeypatch, {"rebind.example.com": [["93.184.216.34"], ["169.254.169.254"]]}
-    )
+    lookups = _install_dns(monkeypatch, {"rebind.example.com": [["93.184.216.34"], ["169.254.169.254"]]})
     web, _ = _install_client(monkeypatch, [_response(200, text="ok", content_type="text/plain")])
 
     await fetch_and_extract("https://rebind.example.com/")
@@ -370,9 +354,7 @@ async def test_fetch_redirect_to_a_name_resolving_privately_is_never_requested(m
         monkeypatch,
         {"example.com": ["93.184.216.34"], "internal.example.com": ["10.1.2.3"]},
     )
-    web, _ = _install_client(
-        monkeypatch, [_response(302, location="https://internal.example.com/admin")]
-    )
+    web, _ = _install_client(monkeypatch, [_response(302, location="https://internal.example.com/admin")])
 
     with pytest.raises(ValueError, match="private or non-routable") as exc:
         await fetch_and_extract("https://example.com/")
@@ -393,9 +375,7 @@ async def test_fetch_refuses_a_name_with_one_private_address_among_public_ones(m
 
 
 async def test_fetch_prefers_ipv4_on_a_dual_stack_name(monkeypatch):
-    _install_dns(
-        monkeypatch, {"example.com": ["2606:2800:220:1:248:1893:25c8:1946", "93.184.216.34"]}
-    )
+    _install_dns(monkeypatch, {"example.com": ["2606:2800:220:1:248:1893:25c8:1946", "93.184.216.34"]})
     web, _ = _install_client(monkeypatch, [_response(200, text="ok", content_type="text/plain")])
 
     await fetch_and_extract("https://example.com/")
@@ -495,9 +475,7 @@ async def test_fetch_tries_the_next_checked_address_when_one_is_down(monkeypatch
     [(_wrong_certificate, httpx.ConnectError), (_timed_out, httpx.ConnectTimeout)],
     ids=["tls-failure", "connect-timeout"],
 )
-async def test_fetch_does_not_try_another_address_after_a_tls_failure_or_a_timeout(
-    monkeypatch, failure, raised
-):
+async def test_fetch_does_not_try_another_address_after_a_tls_failure_or_a_timeout(monkeypatch, failure, raised):
     # A certificate that does not name the host fails on every address, and
     # each black-holed address would cost another connect timeout.
     _install_dns(monkeypatch, {"example.com": ["93.184.216.34", "93.184.216.35"]})
@@ -631,9 +609,7 @@ async def test_browser_navigate_rejects_metadata_endpoint(monkeypatch):
     get_session = AsyncMock()
     monkeypatch.setattr(browser_tool, "_get_or_create_session", get_session)
 
-    result = await browser_tool.browser_navigate(
-        "k", "http://169.254.169.254/latest/meta-data/"
-    )
+    result = await browser_tool.browser_navigate("k", "http://169.254.169.254/latest/meta-data/")
 
     assert "Navigation blocked by URL policy" in result
     get_session.assert_not_awaited()
@@ -651,15 +627,11 @@ async def test_browser_navigate_allows_public_url(monkeypatch):
     session = browser_tool.BrowserSession(pw=None, browser=None, context=context, page=page, last_used=0.0)
     monkeypatch.setattr(browser_tool, "_kept_states", {})
     monkeypatch.setattr(browser_tool, "_known_stamps", {})
-    monkeypatch.setattr(
-        browser_tool, "_get_or_create_session", AsyncMock(return_value=session)
-    )
+    monkeypatch.setattr(browser_tool, "_get_or_create_session", AsyncMock(return_value=session))
 
     result = await browser_tool.browser_navigate("k", "https://example.com/")
 
-    page.goto.assert_awaited_once_with(
-        "https://example.com/", wait_until="domcontentloaded"
-    )
+    page.goto.assert_awaited_once_with("https://example.com/", wait_until="domcontentloaded")
     assert "Navigated to: https://example.com/" in result
     assert "Title: Example" in result
 

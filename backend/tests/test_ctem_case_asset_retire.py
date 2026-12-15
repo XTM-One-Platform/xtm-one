@@ -8,19 +8,19 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any
 
-import pytest
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.models.organization_asset import OrganizationAsset
-from app.models.organization_asset_record import OrganizationAssetChange, OrganizationAssetRecord
+from app.models.organization_asset_record import (OrganizationAssetChange,
+                                                  OrganizationAssetRecord)
 from app.models.work_item import WorkItem
 from app.services import ctem_case_asset_retire as retire
 from app.services import ctem_case_loop as loop
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 NOW = datetime(2026, 11, 25, 13, 0, tzinfo=UTC)
 

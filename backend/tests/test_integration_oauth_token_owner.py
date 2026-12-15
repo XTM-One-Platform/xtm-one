@@ -15,21 +15,18 @@ from types import SimpleNamespace
 
 from app.models.integration import Integration
 from app.services.integration_credentials import (
-    apply_oauth_share_consent,
-    may_consent_to_share,
-    oauth_token_owner_differs,
-    record_token_owner_on_transfer,
-)
+    apply_oauth_share_consent, may_consent_to_share, oauth_token_owner_differs,
+    record_token_owner_on_transfer)
 from app.services.integration_state import replace_oauth_client_id
-from tests.integration_credential_fakes import COLLEAGUE_ID, OWNER_ID, make_integration
-from tests.test_integration_oauth_callback_owner import _callback, _user  # noqa: F401
-from tests.test_integration_oauth_sharing_guard import (
-    _build_client,
-    _connected_oauth,
-    _FakeDb,
-    _make_integration,
-    _Result,
-)
+from tests.integration_credential_fakes import (COLLEAGUE_ID, OWNER_ID,
+                                                make_integration)
+from tests.test_integration_oauth_callback_owner import (  # noqa: F401
+    _callback, _user)
+from tests.test_integration_oauth_sharing_guard import (_build_client,
+                                                        _connected_oauth,
+                                                        _FakeDb,
+                                                        _make_integration,
+                                                        _Result)
 
 _THIRD = uuid.uuid4()
 
@@ -80,9 +77,7 @@ def test_an_ownerless_previous_owner_records_nothing():
 
 
 def test_a_removed_token_says_nothing_about_its_owner():
-    integration = make_integration(
-        user_id=COLLEAGUE_ID, oauth_token_owner_id=OWNER_ID, access_token_enc=None
-    )
+    integration = make_integration(user_id=COLLEAGUE_ID, oauth_token_owner_id=OWNER_ID, access_token_enc=None)
 
     assert oauth_token_owner_differs(integration) is False
 
@@ -130,9 +125,7 @@ class _TransferDb(_FakeDb):
 
     async def get(self, _model, key):
         if key in self.names:
-            return SimpleNamespace(
-                id=key, is_active=True, full_name=self.names[key], email=f"{key}@example.com"
-            )
+            return SimpleNamespace(id=key, is_active=True, full_name=self.names[key], email=f"{key}@example.com")
         return None
 
     async def execute(self, stmt):

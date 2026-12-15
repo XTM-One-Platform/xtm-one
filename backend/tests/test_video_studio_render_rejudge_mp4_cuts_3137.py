@@ -15,8 +15,8 @@ from typing import Any
 
 import numpy as np
 import pytest
-
-from app.services.video_studio import cut_blend, encoder, render_checks, render_rejudge
+from app.services.video_studio import (cut_blend, encoder, render_checks,
+                                       render_rejudge)
 
 PLAN: dict[str, Any] = {
     "fps": 30,

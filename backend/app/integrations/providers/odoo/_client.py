@@ -25,15 +25,10 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
-
 from app.core.egress import egress_client
-from app.integrations.http import (
-    TRANSIENT_RETRY_STATUSES,
-    RateLimiter,
-    app_token_cache_key,
-    get_shared_rate_limiter,
-    safe_request,
-)
+from app.integrations.http import (TRANSIENT_RETRY_STATUSES, RateLimiter,
+                                   app_token_cache_key,
+                                   get_shared_rate_limiter, safe_request)
 
 PROVIDER = "Odoo"
 SOURCE = "integration:odoo"

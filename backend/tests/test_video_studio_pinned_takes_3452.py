@@ -18,7 +18,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services.file_storage import FileNotFoundInStorageError
 from app.services.video_studio import render, render_segments, voice_check
 

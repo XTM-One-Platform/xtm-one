@@ -312,9 +312,8 @@ async def due(
     after: tuple[datetime, uuid.UUID] | None = None,
 ) -> list[tuple[uuid.UUID, datetime, int]]:
     """``(id, age, size)`` of the files of *category* past *days*, not deleted yet, oldest first."""
-    from sqlalchemy import tuple_
-
     from app.models.file_attachment import FileAttachment
+    from sqlalchemy import tuple_
 
     before = cutoff(days, now=now)
     if before is None:

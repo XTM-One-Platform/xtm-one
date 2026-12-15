@@ -13,14 +13,9 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.integrations.providers import xdr as xd
-from app.integrations.providers.xdr import (
-    _ts,
-    build_tools,
-    build_xdr_headers,
-    xdr_api_base,
-)
+from app.integrations.providers.xdr import (_ts, build_tools,
+                                            build_xdr_headers, xdr_api_base)
 from app.tools.base import CallableToolExecutor, ToolCall
 
 # base_url || api_key || api_key_id || auth_mode
@@ -93,9 +88,7 @@ def test_build_tools_requires_api_key_id():
     builder must yield no tools rather than emit unauthenticated calls."""
     executor = CallableToolExecutor()
     # 3rd segment (api_key_id) empty.
-    tools = build_tools(
-        token="https://api.example||key||||standard", executor=executor
-    )
+    tools = build_tools(token="https://api.example||key||||standard", executor=executor)
     assert tools == []
 
 
@@ -173,12 +166,8 @@ async def test_list_incidents_builds_request_data_envelope(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_list_incidents_clamps_nonpositive_limit(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: {"reply": {"incidents": [], "total_count": 0}}
-    )
-    await executor.execute_tool(
-        ToolCall(id="c1", name="list_xdr_incidents", arguments={"limit": 0})
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: {"reply": {"incidents": [], "total_count": 0}})
+    await executor.execute_tool(ToolCall(id="c1", name="list_xdr_incidents", arguments={"limit": 0}))
     assert recorder.calls[0]["json"]["request_data"]["search_to"] == 1
 
 

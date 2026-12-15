@@ -16,9 +16,9 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import cut_turn_resume, parent_wake, turn_checkpoint
-from app.services.cut_turn_resume import RESUMED_FROM_META_KEY, RESUMING_FRAME_TYPE, CutTurn
+from app.services.cut_turn_resume import (RESUMED_FROM_META_KEY,
+                                          RESUMING_FRAME_TYPE, CutTurn)
 
 CONV = uuid.UUID("11111111-1111-1111-1111-111111111111")
 USER = uuid.UUID("22222222-2222-2222-2222-222222222222")
@@ -179,9 +179,9 @@ async def test_a_hidden_wake_after_the_cut_is_not_the_person_writing(env):
 
     compiled = env.statements[2].compile(dialect=postgresql.dialect())
     assert "messages.metadata_json IS NULL" in str(compiled)
-    assert any(
-        isinstance(value, str) and '"hidden": true' in value for value in compiled.params.values()
-    ), "a hidden message does not count"
+    assert any(isinstance(value, str) and '"hidden": true' in value for value in compiled.params.values()), (
+        "a hidden message does not count"
+    )
     import json
 
     stored = json.dumps({"hidden": True, "source": parent_wake.PARENT_WAKE_SOURCE})
@@ -320,7 +320,8 @@ async def test_a_resume_refused_by_the_agentic_gate_keeps_the_one_click(env):
 
 async def test_a_resume_cut_again_by_a_platform_stop_is_queued_once_more(env, monkeypatch):
     from app.core import worker_shutdown
-    from app.core.shutdown_finalizers import BACKGROUND_TURN_CANCEL_MESSAGE, drain_shutdown_finalizers
+    from app.core.shutdown_finalizers import (BACKGROUND_TURN_CANCEL_MESSAGE,
+                                              drain_shutdown_finalizers)
 
     queued: list[dict] = []
 
@@ -355,7 +356,8 @@ async def test_a_resume_cut_again_is_queued_once_by_its_own_teardown_with_its_lo
     """Queued while it still holds the conversation, never a second time after."""
     from app.core import worker_shutdown
     from app.core.shutdown_finalizers import drain_shutdown_finalizers
-    from app.core.worker_shutdown import WIND_DOWN_CANCEL_MESSAGE, TurnWoundDown
+    from app.core.worker_shutdown import (WIND_DOWN_CANCEL_MESSAGE,
+                                          TurnWoundDown)
 
     queued: list[dict] = []
 
@@ -388,7 +390,8 @@ async def test_a_resume_cut_again_is_queued_once_by_its_own_teardown_with_its_lo
 async def test_a_resume_cut_after_progress_starts_its_stalled_count_over(env, monkeypatch):
     """A long turn that completes rounds between rollouts keeps resuming by itself."""
     from app.core import worker_shutdown
-    from app.core.shutdown_finalizers import BACKGROUND_TURN_CANCEL_MESSAGE, drain_shutdown_finalizers
+    from app.core.shutdown_finalizers import (BACKGROUND_TURN_CANCEL_MESSAGE,
+                                              drain_shutdown_finalizers)
     from app.llm.base import ChatMessage
     from app.tools.base import ToolCall
 
@@ -411,7 +414,9 @@ async def test_a_resume_cut_after_progress_starts_its_stalled_count_over(env, mo
     async def _run(db, *, on_checkpoint, **kw):
         on_checkpoint(
             [
-                ChatMessage(role="assistant", content="", tool_calls=[ToolCall(id="c1", name="read_file", arguments={})]),
+                ChatMessage(
+                    role="assistant", content="", tool_calls=[ToolCall(id="c1", name="read_file", arguments={})]
+                ),
                 ChatMessage(role="tool", content="ok", tool_call_id="c1"),
             ]
         )
@@ -447,7 +452,8 @@ async def test_the_sweep_hands_the_runner_on_detached(monkeypatch):
 async def _cut_again(monkeypatch, cut: CutTurn, *, opened: uuid.UUID | None) -> dict:
     """Cut *cut*'s resume by the drain, after it opened trace *opened* (or none); the record queued."""
     from app.core import worker_shutdown
-    from app.core.shutdown_finalizers import BACKGROUND_TURN_CANCEL_MESSAGE, drain_shutdown_finalizers
+    from app.core.shutdown_finalizers import (BACKGROUND_TURN_CANCEL_MESSAGE,
+                                              drain_shutdown_finalizers)
     from app.services import langfuse_tracing
 
     queued: list[dict] = []

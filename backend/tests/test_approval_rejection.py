@@ -18,14 +18,9 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 from app.services.assignment_engine import (
-    _apply_approval_decisions,
-    _dispatch_calls_the_pause_left_behind,
-)
-from app.tools.approval import (
-    OUTCOME_CLEARED_PRE_PAUSE,
-    OUTCOME_NOT_OFFERED,
-    OUTCOME_WHITELISTED,
-)
+    _apply_approval_decisions, _dispatch_calls_the_pause_left_behind)
+from app.tools.approval import (OUTCOME_CLEARED_PRE_PAUSE, OUTCOME_NOT_OFFERED,
+                                OUTCOME_WHITELISTED)
 
 
 class _FakeExecutor:
@@ -63,9 +58,7 @@ async def _apply(proposals, decisions, executor=None):
 
 
 async def test_approved_call_executes_with_original_arguments():
-    messages, executor = await _apply(
-        [_proposal("c1")], {"c1": {"decision": "approve"}}
-    )
+    messages, executor = await _apply([_proposal("c1")], {"c1": {"decision": "approve"}})
 
     assert [c.name for c in executor.calls] == ["delete_entity"]
     assert executor.calls[0].arguments == {"target": "old"}
@@ -131,9 +124,7 @@ async def test_every_proposal_gets_exactly_one_result():
 
 async def test_results_follow_proposal_order():
     proposals = [_proposal("c1"), _proposal("c2")]
-    messages, _ = await _apply(
-        proposals, {"c2": {"decision": "approve"}, "c1": {"decision": "approve"}}
-    )
+    messages, _ = await _apply(proposals, {"c2": {"decision": "approve"}, "c1": {"decision": "approve"}})
 
     assert [m.tool_call_id for m in messages] == ["c1", "c2"]
 
@@ -149,9 +140,7 @@ async def test_missing_decision_defaults_to_reject():
 
 
 async def test_approve_always_executes_like_approve():
-    _messages, executor = await _apply(
-        [_proposal("c1")], {"c1": {"decision": "approve_always"}}
-    )
+    _messages, executor = await _apply([_proposal("c1")], {"c1": {"decision": "approve_always"}})
 
     assert [c.name for c in executor.calls] == ["delete_entity"]
 
@@ -194,9 +183,7 @@ async def test_the_dispatch_helper_runs_nothing_without_an_executor():
     ]
     outcomes: dict[str, str] = {}
 
-    await _dispatch_calls_the_pause_left_behind(
-        executor=None, messages=messages, outcomes=outcomes
-    )
+    await _dispatch_calls_the_pause_left_behind(executor=None, messages=messages, outcomes=outcomes)
 
     results = [m for m in messages if getattr(m, "role", None) == "tool"]
     assert [m.tool_call_id for m in results] == ["c1", "c2"]
@@ -253,9 +240,7 @@ async def test_a_call_that_was_not_run_is_not_recorded_as_auto_run():
     ]
     outcomes: dict[str, str] = {}
 
-    await _dispatch_calls_the_pause_left_behind(
-        executor=None, messages=messages, outcomes=outcomes
-    )
+    await _dispatch_calls_the_pause_left_behind(executor=None, messages=messages, outcomes=outcomes)
 
     assert outcomes["c1"] == OUTCOME_NOT_OFFERED
     assert outcomes["c1"] != OUTCOME_WHITELISTED
@@ -275,9 +260,7 @@ async def test_a_call_cleared_before_the_pause_does_not_invent_a_reason():
     ]
     outcomes: dict[str, str] = {}
 
-    await _dispatch_calls_the_pause_left_behind(
-        executor=_FakeExecutor(), messages=messages, outcomes=outcomes
-    )
+    await _dispatch_calls_the_pause_left_behind(executor=_FakeExecutor(), messages=messages, outcomes=outcomes)
 
     assert outcomes["c1"] == OUTCOME_CLEARED_PRE_PAUSE
 
@@ -380,9 +363,7 @@ async def test_a_stopped_resume_runs_none_of_the_calls_the_pause_left_behind():
         )
     ]
 
-    await _dispatch_calls_the_pause_left_behind(
-        executor=executor, messages=messages, cancel_event=stopped
-    )
+    await _dispatch_calls_the_pause_left_behind(executor=executor, messages=messages, cancel_event=stopped)
 
     assert executor.calls == []
     results = [m for m in messages if getattr(m, "role", None) == "tool"]

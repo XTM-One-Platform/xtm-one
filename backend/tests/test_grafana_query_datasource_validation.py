@@ -9,7 +9,6 @@ receiving an HTTP 400 "Query does not contain a valid data source identifier".
 from __future__ import annotations
 
 import pytest
-
 from app.api.v1.integration_catalog import build_dummy_token
 from app.integrations.providers.grafana import build_tools
 from app.tools.base import CallableToolExecutor

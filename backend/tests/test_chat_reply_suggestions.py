@@ -14,7 +14,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import chat_reply_suggestions as rs
 from app.services import chat_turn_stream
 
@@ -363,7 +362,8 @@ def test_a_send_offers_no_suggestion_unless_it_says_so():
 
     web = WebChatSendRequest(content="hi", conversation_id="c1")
     assert web.supports_reply_suggestions is False
-    assert "supports_reply_suggestions" in WebChatSendRequest(
-        content="hi", conversation_id="c1", supports_reply_suggestions=True
-    ).frame()
+    assert (
+        "supports_reply_suggestions"
+        in WebChatSendRequest(content="hi", conversation_id="c1", supports_reply_suggestions=True).frame()
+    )
     assert PlatformChatRequest(content="hi").supports_reply_suggestions is False

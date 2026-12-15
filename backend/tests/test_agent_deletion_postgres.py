@@ -16,12 +16,8 @@ import datetime as dt
 import uuid
 from unittest.mock import AsyncMock
 
-import pytest
-from fastapi import HTTPException
-from sqlalchemy import func, insert, select, text
-from sqlalchemy.exc import DBAPIError
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
+import pytest
 from app.a2a import tasks as a2a_tasks
 from app.api.v1 import agents as agents_api
 from app.models.agent import Agent
@@ -31,6 +27,9 @@ from app.models.orchestration import OrchestrationExecution
 from app.models.sub_agent_task import SubAgentTask
 from app.models.user import User
 from app.services import agent_deletion, agent_memory, orchestration_engine
+from fastapi import HTTPException
+from sqlalchemy import func, insert, select, text
+from sqlalchemy.exc import DBAPIError
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -42,13 +41,24 @@ async def test_no_run_is_created_for_an_agent_once_its_deletion_read_its_runs(mo
     late_run = uuid.uuid4()
     attempts: list[str] = []
 
-    async with scratch_database("agentrun", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True) as scratch:
+    async with scratch_database(
+        "agentrun", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True
+    ) as scratch:
         async with scratch.sessions() as db:
             db.add(User(id=owner_id, email=f"{owner_id}@example.com", hashed_password="x", full_name="Owner"))
             await db.flush()
             db.add(Agent(id=agent_id, user_id=owner_id, name="Doomed", slug=f"doomed-{agent_id.hex[:8]}", persona="p"))
             await db.flush()
-            db.add(Assignment(id=assignment_id, agent_id=agent_id, user_id=owner_id, name="Nightly", trigger_type="manual", prompt="go"))
+            db.add(
+                Assignment(
+                    id=assignment_id,
+                    agent_id=agent_id,
+                    user_id=owner_id,
+                    name="Nightly",
+                    trigger_type="manual",
+                    prompt="go",
+                )
+            )
             await db.commit()
 
         cancel = orchestration_engine.cancel_executions_for_runs
@@ -60,7 +70,11 @@ async def test_no_run_is_created_for_an_agent_once_its_deletion_read_its_runs(mo
                     await conn.execute(text("SET LOCAL lock_timeout = '500ms'"))
                     await conn.execute(
                         insert(AssignmentRun).values(
-                            id=late_run, agent_id=agent_id, assignment_id=assignment_id, user_id=owner_id, status="pending"
+                            id=late_run,
+                            agent_id=agent_id,
+                            assignment_id=assignment_id,
+                            user_id=owner_id,
+                            status="pending",
                         )
                     )
                     await conn.execute(
@@ -86,10 +100,16 @@ async def test_no_run_is_created_for_an_agent_once_its_deletion_read_its_runs(mo
 
         async with scratch.sessions() as db:
             live = (
-                await db.execute(
-                    select(OrchestrationExecution.dedup_key).where(OrchestrationExecution.state.in_(("pending", "running")))
+                (
+                    await db.execute(
+                        select(OrchestrationExecution.dedup_key).where(
+                            OrchestrationExecution.state.in_(("pending", "running"))
+                        )
+                    )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             assert await db.get(Agent, agent_id) is None
 
     # The trigger waited on the agent's row lock, and gave up: no run was
@@ -111,11 +131,15 @@ async def test_a_long_history_goes_in_committed_batches_and_a_failure_keeps_them
     run_ids = [uuid.uuid4() for _ in range(5)]
     oldest = run_ids[0]
 
-    async with scratch_database("agentbatch", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True) as scratch:
+    async with scratch_database(
+        "agentbatch", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True
+    ) as scratch:
         async with scratch.sessions() as db:
             db.add(User(id=owner_id, email=f"{owner_id}@example.com", hashed_password="x", full_name="Owner"))
             await db.flush()
-            db.add(Agent(id=agent_id, user_id=owner_id, name="Guardian", slug=f"guardian-{agent_id.hex[:8]}", persona="p"))
+            db.add(
+                Agent(id=agent_id, user_id=owner_id, name="Guardian", slug=f"guardian-{agent_id.hex[:8]}", persona="p")
+            )
             await db.flush()
             db.add(
                 Assignment(
@@ -185,10 +209,16 @@ async def test_a_long_history_goes_in_committed_batches_and_a_failure_keeps_them
         async def _left() -> tuple[list[uuid.UUID], list[str], list[str], bool]:
             async with scratch.sessions() as db:
                 runs = (
-                    await db.execute(
-                        select(AssignmentRun.id).where(AssignmentRun.agent_id == agent_id).order_by(AssignmentRun.created_at)
+                    (
+                        await db.execute(
+                            select(AssignmentRun.id)
+                            .where(AssignmentRun.agent_id == agent_id)
+                            .order_by(AssignmentRun.created_at)
+                        )
                     )
-                ).scalars().all()
+                    .scalars()
+                    .all()
+                )
                 executions = (await db.execute(select(OrchestrationExecution.state))).scalars().all()
                 tasks = (await db.execute(select(SubAgentTask.status))).scalars().all()
                 return list(runs), list(executions), list(tasks), await db.get(Agent, agent_id) is not None
@@ -230,11 +260,15 @@ async def test_a_run_another_deletion_took_first_is_not_uncounted_twice(monkeypa
     started = dt.datetime(2026, 1, 1, tzinfo=dt.UTC)
     run_ids = [uuid.uuid4() for _ in range(4)]
 
-    async with scratch_database("agentrace", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True) as scratch:
+    async with scratch_database(
+        "agentrace", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True
+    ) as scratch:
         async with scratch.sessions() as db:
             db.add(User(id=owner_id, email=f"{owner_id}@example.com", hashed_password="x", full_name="Owner"))
             await db.flush()
-            db.add(Agent(id=agent_id, user_id=owner_id, name="Guardian", slug=f"guardian-{agent_id.hex[:8]}", persona="p"))
+            db.add(
+                Agent(id=agent_id, user_id=owner_id, name="Guardian", slug=f"guardian-{agent_id.hex[:8]}", persona="p")
+            )
             await db.flush()
             db.add(
                 Assignment(
@@ -299,8 +333,16 @@ async def test_a_run_another_deletion_took_first_is_not_uncounted_twice(monkeypa
 
         async with scratch.sessions() as db:
             left = (
-                await db.execute(select(AssignmentRun.id).where(AssignmentRun.agent_id == agent_id).order_by(AssignmentRun.created_at))
-            ).scalars().all()
+                (
+                    await db.execute(
+                        select(AssignmentRun.id)
+                        .where(AssignmentRun.agent_id == agent_id)
+                        .order_by(AssignmentRun.created_at)
+                    )
+                )
+                .scalars()
+                .all()
+            )
             count = (await db.get(Assignment, assignment_id)).execution_count
         assert raced == [run_ids[0]]
         # The first batch read 2 runs and deleted 1; a full selection, so the

@@ -28,11 +28,9 @@ import asyncio
 import contextlib
 
 from app.integrations.providers.openaev._common import (
-    _expand_findings,
-    _fmt_group_index,
-    _normalize_output_parsers,
-)
-from app.integrations.providers.openaev.threat_arsenal import _action_findings_count
+    _expand_findings, _fmt_group_index, _normalize_output_parsers)
+from app.integrations.providers.openaev.threat_arsenal import \
+    _action_findings_count
 
 # ---------------------------------------------------------------------------
 # RC-1: findings-param expansion -> nested DTO (isFinding=true)
@@ -66,8 +64,7 @@ def test_expand_findings_builds_nested_dto_with_is_finding_true():
     assert element["contract_output_element_name"]
     assert element["contract_output_element_key"]
     groups = {
-        g["regex_group_field"]: g["regex_group_index_values"]
-        for g in element["contract_output_element_regex_groups"]
+        g["regex_group_field"]: g["regex_group_index_values"] for g in element["contract_output_element_regex_groups"]
     }
     assert groups == {"username": "$1$", "password": "$2$"}
     # And the expanded shape is accepted by the strict normalizer unchanged.
@@ -164,17 +161,14 @@ def test_normalizer_lifts_legacy_flat_parser_into_nested_element():
         ]
     }
     assert _normalize_output_parsers(body) is None
-    elements = body["action_output_parsers"][0][
-        "output_parser_contract_output_elements"
-    ]
+    elements = body["action_output_parsers"][0]["output_parser_contract_output_elements"]
     assert len(elements) == 1
     element = elements[0]
     assert element["contract_output_element_type"] == "credentials"
     assert element["contract_output_element_rule"] == "([^:]+):(.+)"
     assert element["contract_output_element_is_finding"] is True
     groups = {
-        g["regex_group_field"]: g["regex_group_index_values"]
-        for g in element["contract_output_element_regex_groups"]
+        g["regex_group_field"]: g["regex_group_index_values"] for g in element["contract_output_element_regex_groups"]
     }
     assert groups == {"username": "$1$", "password": "$2$"}
     # The consumed flat regex is dropped so OpenAEV never sees a stale field.
@@ -185,11 +179,7 @@ def test_normalizer_rejects_element_less_parser_with_actionable_error():
     # Neither a nested element nor a flat rule+type to build one -> would store an
     # action with NO findings. Must REJECT (not silently drop) and point at the
     # easy `findings` param.
-    body = {
-        "action_output_parsers": [
-            {"output_parser_type": "REGEX", "output_parser_mode": "STDOUT"}
-        ]
-    }
+    body = {"action_output_parsers": [{"output_parser_type": "REGEX", "output_parser_mode": "STDOUT"}]}
     err = _normalize_output_parsers(body)
     assert err is not None
     assert "no finding element" in err.lower()
@@ -225,9 +215,7 @@ def test_normalizer_forces_is_finding_and_derives_labels_on_nested_element():
         ]
     }
     assert _normalize_output_parsers(body) is None
-    element = body["action_output_parsers"][0][
-        "output_parser_contract_output_elements"
-    ][0]
+    element = body["action_output_parsers"][0]["output_parser_contract_output_elements"][0]
     assert element["contract_output_element_is_finding"] is True
     assert element["contract_output_element_name"]
     assert element["contract_output_element_key"]
@@ -254,9 +242,7 @@ def test_normalizer_coerces_none_is_finding_to_true():
         ]
     }
     assert _normalize_output_parsers(body) is None
-    element = body["action_output_parsers"][0][
-        "output_parser_contract_output_elements"
-    ][0]
+    element = body["action_output_parsers"][0]["output_parser_contract_output_elements"][0]
     assert element["contract_output_element_is_finding"] is True
 
 
@@ -304,9 +290,7 @@ def test_normalizer_preserves_explicit_false_is_finding():
         ]
     }
     assert _normalize_output_parsers(body) is None
-    element = body["action_output_parsers"][0][
-        "output_parser_contract_output_elements"
-    ][0]
+    element = body["action_output_parsers"][0]["output_parser_contract_output_elements"][0]
     assert element["contract_output_element_is_finding"] is False
 
 
@@ -422,11 +406,7 @@ def test_action_findings_count_ignores_action_providing():
     action = {
         "action_providing": ["credentials", "username"],
         "action_output_parsers": [
-            {
-                "output_parser_contract_output_elements": [
-                    {"contract_output_element_is_finding": False}
-                ]
-            }
+            {"output_parser_contract_output_elements": [{"contract_output_element_is_finding": False}]}
         ],
     }
     assert _action_findings_count(action) == 0
@@ -440,9 +420,7 @@ def test_action_findings_count_requires_boolean_true_not_truthy():
     # NOT a finding - locks the strict identity check the verify relies on.
     action = {
         "action_output_parsers": [
-            {"output_parser_contract_output_elements": [
-                {"contract_output_element_is_finding": 1}
-            ]}
+            {"output_parser_contract_output_elements": [{"contract_output_element_is_finding": 1}]}
         ]
     }
     assert _action_findings_count(action) == 0
@@ -455,15 +433,11 @@ def test_action_findings_count_requires_boolean_true_not_truthy():
 
 def test_phase_gate_blocks_after_lead_arsenal_without_steps():
     from app.services.builtin_tools.filtering import (
-        PHASE_GATE_LEAD,
-        orchestrator_phase_gate_blocked,
+        PHASE_GATE_LEAD, orchestrator_phase_gate_blocked,
         record_orchestrator_arsenal_authored,
-        record_orchestrator_step_authored,
-        reset_orchestrator_arsenal_writes,
-        reset_orchestrator_phase_counter,
-        set_orchestrator_arsenal_writes,
-        set_orchestrator_phase_counter,
-    )
+        record_orchestrator_step_authored, reset_orchestrator_arsenal_writes,
+        reset_orchestrator_phase_counter, set_orchestrator_arsenal_writes,
+        set_orchestrator_phase_counter)
 
     # The user's hard requirement: at most ~3 arsenal items before a step.
     assert PHASE_GATE_LEAD == 3
@@ -487,12 +461,9 @@ def test_phase_gate_inert_without_orchestrator_marker():
     # A live counter but no orchestrator-run marker (chat / other agents): the
     # records are ignored and the gate never blocks.
     from app.services.builtin_tools.filtering import (
-        PHASE_GATE_LEAD,
-        orchestrator_phase_gate_blocked,
-        record_orchestrator_arsenal_authored,
-        reset_orchestrator_phase_counter,
-        set_orchestrator_phase_counter,
-    )
+        PHASE_GATE_LEAD, orchestrator_phase_gate_blocked,
+        record_orchestrator_arsenal_authored, reset_orchestrator_phase_counter,
+        set_orchestrator_phase_counter)
 
     counter = set_orchestrator_phase_counter(True)
     try:
@@ -507,14 +478,10 @@ def test_phase_gate_inert_when_counter_absent():
     # Orchestrator marker set but the counter is None (a nested Payload Creator
     # run clears it): the gate is a strict no-op.
     from app.services.builtin_tools.filtering import (
-        PHASE_GATE_LEAD,
-        orchestrator_phase_gate_blocked,
+        PHASE_GATE_LEAD, orchestrator_phase_gate_blocked,
         record_orchestrator_arsenal_authored,
-        reset_orchestrator_arsenal_writes,
-        reset_orchestrator_phase_counter,
-        set_orchestrator_arsenal_writes,
-        set_orchestrator_phase_counter,
-    )
+        reset_orchestrator_arsenal_writes, reset_orchestrator_phase_counter,
+        set_orchestrator_arsenal_writes, set_orchestrator_phase_counter)
 
     marker = set_orchestrator_arsenal_writes(True)
     counter = set_orchestrator_phase_counter(False)
@@ -542,9 +509,7 @@ async def test_arsenal_write_guard_uncapped_when_findings_not_required():
 async def test_arsenal_write_guard_caps_only_write_actions_under_flag():
     from app.integrations.providers.openaev import threat_arsenal as ta
     from app.services.builtin_tools.filtering import (
-        reset_arsenal_findings_required,
-        set_arsenal_findings_required,
-    )
+        reset_arsenal_findings_required, set_arsenal_findings_required)
 
     token = set_arsenal_findings_required(True)
     try:
@@ -576,9 +541,7 @@ async def test_arsenal_write_semaphore_is_loop_bound_and_three():
 async def test_arsenal_write_guard_serializes_findings_forks_to_three():
     from app.integrations.providers.openaev import threat_arsenal as ta
     from app.services.builtin_tools.filtering import (
-        reset_arsenal_findings_required,
-        set_arsenal_findings_required,
-    )
+        reset_arsenal_findings_required, set_arsenal_findings_required)
 
     token = set_arsenal_findings_required(True)
     ta._arsenal_write_semaphores.clear()  # fresh cap in this loop

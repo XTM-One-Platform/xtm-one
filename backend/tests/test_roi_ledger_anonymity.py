@@ -14,43 +14,17 @@ import uuid
 from datetime import timedelta
 
 import pytest
-
-from app.services.roi_figures import (
-    CLASS_AUTOMATION,
-    CLASS_CHAT,
-    CLASS_PLATFORM,
-    ROW_OTHER,
-    ROW_OTHER_SOURCES,
-    ROW_OTHER_UNITS,
-    SCOPE_AGENT,
-    SCOPE_FLEET,
-    SCOPE_MINE,
-    SCOPE_ORGANIZATION,
-    Figures,
-    LedgerFact,
-    Row,
-    Totals,
-    Viewer,
-    compute_subjects,
-    merge_weeks,
-    suppress_rows,
-)
-from tests.test_roi_ledger_invariants import (
-    ADMIN,
-    AGENTS,
-    BIG_FLEET,
-    FIRST,
-    LAST,
-    PEOPLE,
-    SEEDS,
-    SMALL_FLEET,
-    _close,
-    _figures,
-    _fixture,
-    _scopes,
-    _sum,
-    _viewer,
-)
+from app.services.roi_figures import (CLASS_AUTOMATION, CLASS_CHAT,
+                                      CLASS_PLATFORM, ROW_OTHER,
+                                      ROW_OTHER_SOURCES, ROW_OTHER_UNITS,
+                                      SCOPE_AGENT, SCOPE_FLEET, SCOPE_MINE,
+                                      SCOPE_ORGANIZATION, Figures, LedgerFact,
+                                      Row, Totals, Viewer, compute_subjects,
+                                      merge_weeks, suppress_rows)
+from tests.test_roi_ledger_invariants import (ADMIN, AGENTS, BIG_FLEET, FIRST,
+                                              LAST, PEOPLE, SEEDS, SMALL_FLEET,
+                                              _close, _figures, _fixture,
+                                              _scopes, _sum, _viewer)
 
 KS = (2, 3, 4, 5, 6)
 

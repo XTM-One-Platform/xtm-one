@@ -20,61 +20,38 @@ import asyncio
 import json
 import uuid
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC
 from datetime import date as date_type
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, Literal, Protocol
-
-from fastapi import HTTPException
-from sqlalchemy import (
-    Date,
-    DateTime,
-    Float,
-    Integer,
-    and_,
-    cast,
-    exists,
-    func,
-    literal,
-    literal_column,
-    not_,
-    null,
-    or_,
-    select,
-    text,
-    true,
-)
-from sqlalchemy.dialects import postgresql
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.helpers import parse_uuid, user_visible_filter
 from app.core.utils import coerce_tool_arguments_object
 from app.models.agent import Agent
 from app.models.agent_tombstone import AgentTombstone
 from app.models.assignment import AssignmentRun
-from app.models.llm_trace import LLM_TRACE_SOURCES, LLMDailyStats, LLMSpan, LLMTrace
+from app.models.llm_trace import LLM_TRACE_SOURCES, LLMDailyStats
 from app.models.llm_trace import LLMScore as LLMScoreModel
+from app.models.llm_trace import LLMSpan, LLMTrace
 from app.models.platform_settings import PlatformSettings
 from app.models.user import User
 from app.services.failure_causes import UNRECORDED_FAILURE_CAUSE
 from app.services.tracing.clickhouse_client import (
-    HTTPClickHouseClient,
-    has_clickhouse_runtime_config,
-)
+    HTTPClickHouseClient, has_clickhouse_runtime_config)
 from app.services.tracing.feedback_scores import (
-    FEEDBACK_PER_TRACE_SQL_CLICKHOUSE,
-    FEEDBACK_SCORE_NAME,
-    begin_score_action,
-    end_score_action,
-    feedback_per_trace_subquery,
-    new_score_id,
-)
-from app.services.tracing.latency_histogram import (
-    bucket_expression_sql,
-    merge_histograms,
-    normalize_histogram,
-    percentile_from_histogram,
-)
+    FEEDBACK_PER_TRACE_SQL_CLICKHOUSE, FEEDBACK_SCORE_NAME, begin_score_action,
+    end_score_action, feedback_per_trace_subquery, new_score_id)
+from app.services.tracing.latency_histogram import (bucket_expression_sql,
+                                                    merge_histograms,
+                                                    normalize_histogram,
+                                                    percentile_from_histogram)
+from fastapi import HTTPException
+from sqlalchemy import (Date, DateTime, Float, Integer, and_, cast, exists,
+                        func, literal, literal_column, not_, null, or_, select,
+                        text, true)
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.ext.asyncio import AsyncSession
 
 TraceStoreProvider = Literal["postgres", "clickhouse"]
 
@@ -244,7 +221,11 @@ async def agent_row_access(
     tombstones: dict[uuid.UUID, str] = {}
     if gone:
         tombstones = dict(
-            (await db.execute(select(AgentTombstone.agent_id, AgentTombstone.name).where(AgentTombstone.agent_id.in_(gone)))).all()
+            (
+                await db.execute(
+                    select(AgentTombstone.agent_id, AgentTombstone.name).where(AgentTombstone.agent_id.in_(gone))
+                )
+            ).all()
         )
     access: dict[str, dict[str, Any]] = {}
     for agent_id in ids:
@@ -441,9 +422,13 @@ def build_stats_filters(
     start: datetime,
     end: datetime,
 ):
-    query = select(LLMDailyStats).outerjoin(Agent, Agent.id == LLMDailyStats.agent_id).where(
-        LLMDailyStats.date >= _utc_day(start),
-        LLMDailyStats.date <= _utc_day(end),
+    query = (
+        select(LLMDailyStats)
+        .outerjoin(Agent, Agent.id == LLMDailyStats.agent_id)
+        .where(
+            LLMDailyStats.date >= _utc_day(start),
+            LLMDailyStats.date <= _utc_day(end),
+        )
     )
 
     visible = daily_stats_visible_filter(user, user_group_ids)
@@ -967,7 +952,11 @@ def _as_iso(value: datetime | None) -> str | None:
 async def oldest_trace_started_at(db: AsyncSession) -> datetime | None:
     """When the oldest trace the platform still holds started: one ``(source, started_at)`` index probe per source."""
     edges = [
-        select(LLMTrace.started_at).where(LLMTrace.source == source).order_by(LLMTrace.started_at.asc()).limit(1).scalar_subquery()
+        select(LLMTrace.started_at)
+        .where(LLMTrace.source == source)
+        .order_by(LLMTrace.started_at.asc())
+        .limit(1)
+        .scalar_subquery()
         for source in LLM_TRACE_SOURCES
     ]
     return _normalize_utc((await db.execute(select(func.least(*edges)))).scalar())
@@ -1301,11 +1290,7 @@ class PostgresTraceReadStore:
             # without it this filter returns a page of successes and the
             # instrumentation-gap metric becomes unreadable, which is the one
             # thing keeping ``unrecorded`` separate was for.
-            named = [
-                value
-                for value in failure_cause
-                if value != UNRECORDED_FAILURE_CAUSE
-            ]
+            named = [value for value in failure_cause if value != UNRECORDED_FAILURE_CAUSE]
             arms = []
             if named:
                 arms.append(LLMTrace.failure_cause.in_(named))
@@ -1384,10 +1369,7 @@ class PostgresTraceReadStore:
         # has_scores: correlated EXISTS so the trace list can render the Score column
         # without a per-row N+1 fetch of llm_scores.
         has_scores_col = (
-            select(LLMScoreModel.id)
-            .where(LLMScoreModel.trace_id == LLMTrace.id)
-            .exists()
-            .label("has_scores")
+            select(LLMScoreModel.id).where(LLMScoreModel.trace_id == LLMTrace.id).exists().label("has_scores")
         )
         enriched_query = (
             query.add_columns(
@@ -1474,22 +1456,19 @@ class PostgresTraceReadStore:
             query = query.where(trace_filter)
 
         base = query.subquery()
-        sessions_query = (
-            select(
-                base.c.conversation_id.label("conversation_id"),
-                func.min(base.c.started_at).label("first_activity_at"),
-                func.max(base.c.started_at).label("last_activity_at"),
-                func.count(base.c.id).label("trace_count"),
-                func.count(base.c.id).filter(base.c.status == "error").label("error_count"),
-                func.count(func.distinct(base.c.agent_id)).label("agent_count"),
-                func.count(func.distinct(base.c.model)).label("model_count"),
-                func.coalesce(func.sum(base.c.input_tokens), 0).label("input_tokens"),
-                func.coalesce(func.sum(base.c.output_tokens), 0).label("output_tokens"),
-                func.coalesce(func.sum(base.c.total_tokens), 0).label("total_tokens"),
-                func.coalesce(func.sum(base.c.total_cost), 0).label("total_cost"),
-            )
-            .group_by(base.c.conversation_id)
-        )
+        sessions_query = select(
+            base.c.conversation_id.label("conversation_id"),
+            func.min(base.c.started_at).label("first_activity_at"),
+            func.max(base.c.started_at).label("last_activity_at"),
+            func.count(base.c.id).label("trace_count"),
+            func.count(base.c.id).filter(base.c.status == "error").label("error_count"),
+            func.count(func.distinct(base.c.agent_id)).label("agent_count"),
+            func.count(func.distinct(base.c.model)).label("model_count"),
+            func.coalesce(func.sum(base.c.input_tokens), 0).label("input_tokens"),
+            func.coalesce(func.sum(base.c.output_tokens), 0).label("output_tokens"),
+            func.coalesce(func.sum(base.c.total_tokens), 0).label("total_tokens"),
+            func.coalesce(func.sum(base.c.total_cost), 0).label("total_cost"),
+        ).group_by(base.c.conversation_id)
         total = await db.scalar(select(func.count()).select_from(sessions_query.subquery())) or 0
         if page_is_past_end(offset, int(total)):
             return [], int(total)
@@ -1595,9 +1574,7 @@ class PostgresTraceReadStore:
         serve a single field would pull megabytes per request.
         """
         trace = await self._get_visible_trace(db, user=user, user_group_ids=user_group_ids, trace_id=trace_id)
-        result = await db.execute(
-            select(LLMSpan).where(LLMSpan.trace_id == trace.id, LLMSpan.id == span_id)
-        )
+        result = await db.execute(select(LLMSpan).where(LLMSpan.trace_id == trace.id, LLMSpan.id == span_id))
         span = result.scalar_one_or_none()
         if span is None:
             raise HTTPException(status_code=404, detail="Span not found for this trace")
@@ -1649,9 +1626,7 @@ class PostgresTraceReadStore:
     ) -> list[LLMScoreModel]:
         trace = await self._get_visible_trace(db, user=user, user_group_ids=user_group_ids, trace_id=trace_id)
         result = await db.execute(
-            select(LLMScoreModel)
-            .where(LLMScoreModel.trace_id == trace.id)
-            .order_by(LLMScoreModel.created_at.desc())
+            select(LLMScoreModel).where(LLMScoreModel.trace_id == trace.id).order_by(LLMScoreModel.created_at.desc())
         )
         return result.scalars().all()
 
@@ -1707,17 +1682,21 @@ class PostgresTraceReadStore:
         # over name='user_feedback'). `.first()` (not scalar_one_or_none) tolerates
         # any pre-existing duplicates created before this guard.
         existing = (
-            await db.execute(
-                select(LLMScoreModel)
-                .where(
-                    LLMScoreModel.trace_id == trace.id,
-                    LLMScoreModel.user_id == user.id,
-                    LLMScoreModel.name == name,
+            (
+                await db.execute(
+                    select(LLMScoreModel)
+                    .where(
+                        LLMScoreModel.trace_id == trace.id,
+                        LLMScoreModel.user_id == user.id,
+                        LLMScoreModel.name == name,
+                    )
+                    .order_by(LLMScoreModel.created_at.desc(), LLMScoreModel.id.desc())
+                    .limit(1)
                 )
-                .order_by(LLMScoreModel.created_at.desc(), LLMScoreModel.id.desc())
-                .limit(1)
             )
-        ).scalars().first()
+            .scalars()
+            .first()
+        )
         if existing is not None and existing.created_at > action_at:
             # A later action already holds this rater's score.
             await db.commit()
@@ -1807,7 +1786,9 @@ class PostgresTraceReadStore:
             current_query = select(
                 func.coalesce(func.sum(current_sub.c.trace_count), 0).label("trace_count"),
                 func.sum(current_sub.c.total_cost).filter(current_sub.c.total_cost.is_not(None)).label("total_cost"),
-                func.coalesce(func.sum(current_sub.c.total_input_tokens + current_sub.c.total_output_tokens), 0).label("total_tokens"),
+                func.coalesce(func.sum(current_sub.c.total_input_tokens + current_sub.c.total_output_tokens), 0).label(
+                    "total_tokens"
+                ),
                 # C3: weight by trace_count only over rows that actually have a value,
                 # otherwise NULL-duration/NULL-feedback days dilute the average.
                 (
@@ -1829,7 +1810,9 @@ class PostgresTraceReadStore:
             previous_query = select(
                 func.coalesce(func.sum(previous_sub.c.trace_count), 0).label("trace_count"),
                 func.sum(previous_sub.c.total_cost).filter(previous_sub.c.total_cost.is_not(None)).label("total_cost"),
-                func.coalesce(func.sum(previous_sub.c.total_input_tokens + previous_sub.c.total_output_tokens), 0).label("total_tokens"),
+                func.coalesce(
+                    func.sum(previous_sub.c.total_input_tokens + previous_sub.c.total_output_tokens), 0
+                ).label("total_tokens"),
                 (
                     func.sum(previous_sub.c.avg_duration_ms * previous_sub.c.trace_count)
                     / func.nullif(
@@ -1847,7 +1830,9 @@ class PostgresTraceReadStore:
                 ).label("avg_feedback_score"),
             )
         else:
-            current_sub = build_trace_filters(filters, user=user, user_group_ids=user_group_ids, start=start, end=end).subquery()
+            current_sub = build_trace_filters(
+                filters, user=user, user_group_ids=user_group_ids, start=start, end=end
+            ).subquery()
             previous_sub = build_trace_filters(
                 filters,
                 user=user,
@@ -1867,7 +1852,9 @@ class PostgresTraceReadStore:
                 func.sum(current_sub.c.total_cost).filter(current_sub.c.total_cost.is_not(None)).label("total_cost"),
                 func.coalesce(func.sum(current_sub.c.total_tokens), 0).label("total_tokens"),
                 func.avg(current_sub.c.duration_ms).label("avg_duration_ms"),
-                func.count(func.distinct(current_sub.c.id)).filter(current_sub.c.status == "error").label("error_count"),
+                func.count(func.distinct(current_sub.c.id))
+                .filter(current_sub.c.status == "error")
+                .label("error_count"),
                 func.avg(current_feedback.c.feedback_value).label("avg_feedback_score"),
             ).select_from(
                 current_sub.outerjoin(
@@ -1880,7 +1867,9 @@ class PostgresTraceReadStore:
                 func.sum(previous_sub.c.total_cost).filter(previous_sub.c.total_cost.is_not(None)).label("total_cost"),
                 func.coalesce(func.sum(previous_sub.c.total_tokens), 0).label("total_tokens"),
                 func.avg(previous_sub.c.duration_ms).label("avg_duration_ms"),
-                func.count(func.distinct(previous_sub.c.id)).filter(previous_sub.c.status == "error").label("error_count"),
+                func.count(func.distinct(previous_sub.c.id))
+                .filter(previous_sub.c.status == "error")
+                .label("error_count"),
                 func.avg(previous_feedback.c.feedback_value).label("avg_feedback_score"),
             ).select_from(
                 previous_sub.outerjoin(
@@ -1901,13 +1890,11 @@ class PostgresTraceReadStore:
             )
         )
         last_aggregation_at = _normalize_utc(
-            getattr(platform_settings_row, "last_aggregation_at", None)
-            if platform_settings_row
-            else None
+            getattr(platform_settings_row, "last_aggregation_at", None) if platform_settings_row else None
         )
-        aggregation_stale = last_aggregation_at is None or (
-            datetime.now(UTC) - last_aggregation_at
-        ).total_seconds() > 48 * 3600
+        aggregation_stale = (
+            last_aggregation_at is None or (datetime.now(UTC) - last_aggregation_at).total_seconds() > 48 * 3600
+        )
 
         unknown_cost_sub = build_trace_filters(
             filters,
@@ -1918,15 +1905,13 @@ class PostgresTraceReadStore:
         ).subquery()
         unknown_cost_row = first_row(
             await db.execute(
-                select(
-                    func.count(unknown_cost_sub.c.id).label("unknown_cost_trace_count")
-                ).where(unknown_cost_sub.c.total_cost.is_(None))
+                select(func.count(unknown_cost_sub.c.id).label("unknown_cost_trace_count")).where(
+                    unknown_cost_sub.c.total_cost.is_(None)
+                )
             )
         )
         unknown_cost_trace_count = metric_int(
-            getattr(unknown_cost_row, "unknown_cost_trace_count", 0)
-            if unknown_cost_row
-            else 0
+            getattr(unknown_cost_row, "unknown_cost_trace_count", 0) if unknown_cost_row else 0
         )
 
         coverage_start = await stats_coverage_start(db)
@@ -1938,9 +1923,7 @@ class PostgresTraceReadStore:
             "aggregation_stale": aggregation_stale,
             "unknown_cost_trace_count": unknown_cost_trace_count,
             "stats_coverage_start": coverage_start,
-            "window_starts_before_coverage": (
-                coverage_start is not None and _utc_day(start) < coverage_start
-            ),
+            "window_starts_before_coverage": (coverage_start is not None and _utc_day(start) < coverage_start),
         }
 
     async def analytics_cost_by_model(
@@ -1959,7 +1942,9 @@ class PostgresTraceReadStore:
             # (today, yesterday until the ~01:00 UTC aggregation, a day the backfill
             # has not reached) so none of them are dropped.
             await _skip_jit(db)
-            base = combined_daily_stats_subquery(filters, user=user, user_group_ids=user_group_ids, start=start, end=end)
+            base = combined_daily_stats_subquery(
+                filters, user=user, user_group_ids=user_group_ids, start=start, end=end
+            )
             query = (
                 select(
                     base.c.model.label("model"),
@@ -1975,7 +1960,9 @@ class PostgresTraceReadStore:
                 .order_by(func.coalesce(func.sum(base.c.total_cost), 0).desc())
             )
         else:
-            base = build_trace_filters(filters, user=user, user_group_ids=user_group_ids, start=start, end=end).subquery()
+            base = build_trace_filters(
+                filters, user=user, user_group_ids=user_group_ids, start=start, end=end
+            ).subquery()
             query = (
                 select(
                     base.c.model.label("model"),
@@ -2020,7 +2007,9 @@ class PostgresTraceReadStore:
             # (today, yesterday until the ~01:00 UTC aggregation, a day the backfill
             # has not reached) so none of them are dropped.
             await _skip_jit(db)
-            base = combined_daily_stats_subquery(filters, user=user, user_group_ids=user_group_ids, start=start, end=end)
+            base = combined_daily_stats_subquery(
+                filters, user=user, user_group_ids=user_group_ids, start=start, end=end
+            )
             query = (
                 select(
                     base.c.date.label("date"),
@@ -2032,7 +2021,9 @@ class PostgresTraceReadStore:
                 .order_by(base.c.date.asc(), base.c.model.asc())
             )
         else:
-            base = build_trace_filters(filters, user=user, user_group_ids=user_group_ids, start=start, end=end).subquery()
+            base = build_trace_filters(
+                filters, user=user, user_group_ids=user_group_ids, start=start, end=end
+            ).subquery()
             query = (
                 select(
                     utc_date(base.c.started_at).label("date"),
@@ -2069,7 +2060,9 @@ class PostgresTraceReadStore:
             # (today, yesterday until the ~01:00 UTC aggregation, a day the backfill
             # has not reached) so none of them are dropped.
             await _skip_jit(db)
-            base = combined_daily_stats_subquery(filters, user=user, user_group_ids=user_group_ids, start=start, end=end)
+            base = combined_daily_stats_subquery(
+                filters, user=user, user_group_ids=user_group_ids, start=start, end=end
+            )
             query = (
                 select(
                     base.c.date.label("date"),
@@ -2080,7 +2073,9 @@ class PostgresTraceReadStore:
                 .order_by(base.c.date.asc(), base.c.source.asc())
             )
         else:
-            base = build_trace_filters(filters, user=user, user_group_ids=user_group_ids, start=start, end=end).subquery()
+            base = build_trace_filters(
+                filters, user=user, user_group_ids=user_group_ids, start=start, end=end
+            ).subquery()
             query = (
                 select(
                     utc_date(base.c.started_at).label("date"),
@@ -2303,7 +2298,9 @@ class PostgresTraceReadStore:
             # (today, yesterday until the ~01:00 UTC aggregation, a day the backfill
             # has not reached) so none of them are dropped.
             await _skip_jit(db)
-            base = combined_daily_stats_subquery(filters, user=user, user_group_ids=user_group_ids, start=start, end=end)
+            base = combined_daily_stats_subquery(
+                filters, user=user, user_group_ids=user_group_ids, start=start, end=end
+            )
             query = (
                 select(
                     base.c.agent_id.label("agent_id"),
@@ -2331,7 +2328,9 @@ class PostgresTraceReadStore:
                 .order_by(func.coalesce(func.sum(base.c.total_cost), 0).desc())
             )
         else:
-            base = build_trace_filters(filters, user=user, user_group_ids=user_group_ids, start=start, end=end).subquery()
+            base = build_trace_filters(
+                filters, user=user, user_group_ids=user_group_ids, start=start, end=end
+            ).subquery()
             # E: pre-aggregate feedback to one row per trace before joining, otherwise a
             # trace with N feedback scores multiplies SUM(total_cost) and weights AVG(duration).
             feedback_sub = _feedback_avg_subquery()
@@ -2392,16 +2391,22 @@ class PostgresTraceReadStore:
         """
         if use_daily:
             await _skip_jit(db)
-            base = combined_daily_stats_subquery(filters, user=user, user_group_ids=user_group_ids, start=start, end=end)
+            base = combined_daily_stats_subquery(
+                filters, user=user, user_group_ids=user_group_ids, start=start, end=end
+            )
             query = select(
                 base.c.user_id.label("user_id"),
                 func.coalesce(func.sum(base.c.trace_count), 0).label("trace_count"),
-                func.coalesce(func.sum(base.c.total_input_tokens + base.c.total_output_tokens), 0).label("total_tokens"),
+                func.coalesce(func.sum(base.c.total_input_tokens + base.c.total_output_tokens), 0).label(
+                    "total_tokens"
+                ),
                 func.sum(base.c.total_cost).filter(base.c.total_cost.is_not(None)).label("total_cost"),
                 func.count(func.distinct(base.c.agent_id)).label("agent_count"),
             ).group_by(base.c.user_id)
         else:
-            base = build_trace_filters(filters, user=user, user_group_ids=user_group_ids, start=start, end=end).subquery()
+            base = build_trace_filters(
+                filters, user=user, user_group_ids=user_group_ids, start=start, end=end
+            ).subquery()
             query = select(
                 base.c.user_id.label("user_id"),
                 func.count(base.c.id).label("trace_count"),
@@ -2623,9 +2628,7 @@ class ClickHouseTraceReadStore:
         user: User,
         user_group_ids: list[str],
     ) -> list[str]:
-        result = await db.execute(
-            select(Agent.id).where(user_visible_filter(Agent, user.id, user_group_ids))
-        )
+        result = await db.execute(select(Agent.id).where(user_visible_filter(Agent, user.id, user_group_ids)))
         visible: list[str] = []
         for row in result.all():
             mapping = self._row_mapping(row)
@@ -2835,16 +2838,8 @@ class ClickHouseTraceReadStore:
             model=row.get("model"),
             environment=str(row.get("environment") or "production"),
             metadata_json=self._json_object(row.get("metadata")),
-            input=(
-                self._maybe_parse_json(row.get("input"))
-                if row.get("input") is not None
-                else {}
-            ),
-            output=(
-                self._maybe_parse_json(row.get("output"))
-                if row.get("output") is not None
-                else {}
-            ),
+            input=(self._maybe_parse_json(row.get("input")) if row.get("input") is not None else {}),
+            output=(self._maybe_parse_json(row.get("output")) if row.get("output") is not None else {}),
             tags=self._json_array(row.get("tags")),
             started_at=self._parse_datetime(row.get("started_at")),
             ended_at=self._parse_datetime(row.get("ended_at")),
@@ -2925,10 +2920,7 @@ class ClickHouseTraceReadStore:
         if not user.is_admin:
             clauses.append(await self._visibility_sql(db, user=user, user_group_ids=user_group_ids))
         rows = await self._query_clickhouse(
-            "SELECT * FROM llm_traces "
-            f"WHERE {' AND '.join(clauses)} "
-            "ORDER BY started_at DESC "
-            "LIMIT 1"
+            f"SELECT * FROM llm_traces WHERE {' AND '.join(clauses)} ORDER BY started_at DESC LIMIT 1"
         )
         if not rows:
             raise HTTPException(status_code=404, detail="Trace not found")
@@ -2958,7 +2950,7 @@ class ClickHouseTraceReadStore:
         if source:
             clauses.append(f"source IN ({self._sql_list(source)})")
         if agent_id:
-            parsed = [str(parse_uuid(item, label='agent_id')) for item in agent_id]
+            parsed = [str(parse_uuid(item, label="agent_id")) for item in agent_id]
             clauses.append(f"toString(agent_id) IN ({self._sql_list(parsed)})")
         if model:
             clauses.append(f"model IN ({self._sql_list(model)})")
@@ -2967,11 +2959,7 @@ class ClickHouseTraceReadStore:
         if failure_cause:
             # Mirrors the Postgres arm, ``status`` guard included — see the
             # note there for why the sentinel cannot be a bare NULL check.
-            named = [
-                value
-                for value in failure_cause
-                if value != UNRECORDED_FAILURE_CAUSE
-            ]
+            named = [value for value in failure_cause if value != UNRECORDED_FAILURE_CAUSE]
             arms = []
             if named:
                 arms.append(f"failure_cause IN ({self._sql_list(named)})")
@@ -3541,13 +3529,11 @@ class ClickHouseTraceReadStore:
             )
         )
         last_aggregation_at = _normalize_utc(
-            getattr(platform_settings_row, "last_aggregation_at", None)
-            if platform_settings_row
-            else None
+            getattr(platform_settings_row, "last_aggregation_at", None) if platform_settings_row else None
         )
-        aggregation_stale = last_aggregation_at is None or (
-            datetime.now(UTC) - last_aggregation_at
-        ).total_seconds() > 48 * 3600
+        aggregation_stale = (
+            last_aggregation_at is None or (datetime.now(UTC) - last_aggregation_at).total_seconds() > 48 * 3600
+        )
         unknown_cost_trace_count = metric_int(
             (unknown_rows[0] if unknown_rows else {}).get("unknown_cost_trace_count", 0)
         )
@@ -3560,9 +3546,7 @@ class ClickHouseTraceReadStore:
             "aggregation_stale": aggregation_stale,
             "unknown_cost_trace_count": unknown_cost_trace_count,
             "stats_coverage_start": coverage_start,
-            "window_starts_before_coverage": (
-                coverage_start is not None and _utc_day(start) < coverage_start
-            ),
+            "window_starts_before_coverage": (coverage_start is not None and _utc_day(start) < coverage_start),
         }
 
     async def _coverage_start(self, db: AsyncSession) -> date_type | None:
@@ -3578,9 +3562,7 @@ class ClickHouseTraceReadStore:
         of the two rather than under-reporting coverage.
         """
         postgres_start = await stats_coverage_start(db)
-        rows = await self._query_clickhouse(
-            "SELECT min(started_at) AS earliest FROM llm_traces"
-        )
+        rows = await self._query_clickhouse("SELECT min(started_at) AS earliest FROM llm_traces")
         earliest = (rows[0] if rows else {}).get("earliest")
         clickhouse_start = None
         if isinstance(earliest, datetime):
@@ -3841,7 +3823,9 @@ class ClickHouseTraceReadStore:
             ORDER BY ifNull(total_cost, 0) DESC
             """
         )
-        metadata = await self._resolve_agent_metadata(db, [str(row.get("agent_id")) for row in rows if row.get("agent_id")])
+        metadata = await self._resolve_agent_metadata(
+            db, [str(row.get("agent_id")) for row in rows if row.get("agent_id")]
+        )
         return [
             {
                 "agent_id": str(row.get("agent_id")),
@@ -3927,7 +3911,9 @@ class ClickHouseTraceReadStore:
             LIMIT {max(1, int(kwargs.get("limit", ANALYTICS_ERRORS_DEFAULT_LIMIT)))}
             """
         )
-        metadata = await self._resolve_agent_metadata(db, [str(row.get("agent_id")) for row in rows if row.get("agent_id")])
+        metadata = await self._resolve_agent_metadata(
+            db, [str(row.get("agent_id")) for row in rows if row.get("agent_id")]
+        )
         return [
             {
                 "error_message": row.get("error_message"),

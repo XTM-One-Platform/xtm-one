@@ -14,9 +14,8 @@ from __future__ import annotations
 
 import json
 
-import pytest
-
 import app.services.assignment_helpers as helpers
+import pytest
 
 PROPOSALS = [
     {
@@ -134,9 +133,7 @@ async def test_string_none_user_id_is_treated_as_absent(redis):
 
 async def test_routing_matches_run_status_publishing(redis):
     """Pin the mirror explicitly — the two must not drift apart."""
-    await helpers._publish_run_status(
-        "user-7", "run-1", "awaiting_human", "A", is_company=False
-    )
+    await helpers._publish_run_status("user-7", "run-1", "awaiting_human", "A", is_company=False)
     status_channel = redis.published[-1][0]
 
     await _publish(user_id="user-7")

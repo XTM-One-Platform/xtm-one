@@ -15,8 +15,10 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from app.integrations.file_delivery import deliver_file, file_content_type
-from app.integrations.providers.dealhub._client import SOURCE, DealHubClient, seg
-from app.integrations.providers.dealhub._operations import OPERATIONS, Operation
+from app.integrations.providers.dealhub._client import (SOURCE, DealHubClient,
+                                                        seg)
+from app.integrations.providers.dealhub._operations import (OPERATIONS,
+                                                            Operation)
 from app.tools.base import ToolDefinition, ToolResult
 
 MAX_ANSWER_CHARS = 60_000

@@ -10,15 +10,10 @@ catches it.
 from __future__ import annotations
 
 import pytest
-
 from app.a2a.client import destinations as destinations_module
-from app.a2a.client.destinations import (
-    DestinationRefusedError,
-    assert_allowed,
-    assert_allowed_async,
-    assert_same_origin,
-    origin_of,
-)
+from app.a2a.client.destinations import (DestinationRefusedError,
+                                         assert_allowed, assert_allowed_async,
+                                         assert_same_origin, origin_of)
 from app.core import config
 
 
@@ -92,9 +87,7 @@ class TestRefusedDestinations:
 
 class TestAllowedDestinations:
     def test_public_hostname_is_allowed(self):
-        assert assert_allowed("https://partner.example/card.json", resolve=False) == (
-            "https://partner.example"
-        )
+        assert assert_allowed("https://partner.example/card.json", resolve=False) == ("https://partner.example")
 
     @pytest.mark.parametrize(
         ("host", "why"),
@@ -114,9 +107,7 @@ class TestAllowedDestinations:
         assert assert_allowed(f"https://{host}/c", resolve=False)
 
     def test_public_literal_address_is_allowed(self):
-        assert assert_allowed("https://93.184.216.34/c", resolve=False) == (
-            "https://93.184.216.34"
-        )
+        assert assert_allowed("https://93.184.216.34/c", resolve=False) == ("https://93.184.216.34")
 
 
 class TestOriginPinning:
@@ -161,9 +152,7 @@ class TestTheDevTrustedOriginAllowList:
 
     def test_a_listed_origin_is_reachable_over_plain_http(self, trusted_origins):
         trusted_origins("http://localhost:8200")
-        assert assert_allowed("http://localhost:8200/a2a/t/card.json") == (
-            "http://localhost:8200"
-        )
+        assert assert_allowed("http://localhost:8200/a2a/t/card.json") == ("http://localhost:8200")
 
     @pytest.mark.parametrize(
         ("url", "why"),
@@ -174,9 +163,7 @@ class TestTheDevTrustedOriginAllowList:
             ("http://evil.example/c", "not listed at all"),
         ],
     )
-    def test_listing_one_origin_widens_only_that_origin(
-        self, trusted_origins, url, why
-    ):
+    def test_listing_one_origin_widens_only_that_origin(self, trusted_origins, url, why):
         # The reason this is an allow-list and not a boolean. `127.0.0.1` is
         # in here on purpose: it reaches the same server as `localhost` on a
         # normal machine, and is still refused, because the setting names an
@@ -209,9 +196,7 @@ class TestTheDevTrustedOriginAllowList:
         with pytest.raises(DestinationRefusedError):
             assert_allowed(url)
 
-    def test_listed_metadata_still_reports_the_address_as_the_reason(
-        self, trusted_origins
-    ):
+    def test_listed_metadata_still_reports_the_address_as_the_reason(self, trusted_origins):
         # On the https spelling the allow-list declines and the address check
         # is what refuses it, so an operator reads "that destination is not
         # one this platform will send to" rather than a transport complaint
@@ -249,10 +234,7 @@ class TestTheAllowListIsParsedSafely:
         ],
     )
     def test_entries_are_normalised_and_deduplicated(self, raw, expected):
-        assert (
-            config.Settings(a2a_client_dev_trusted_origins=raw).a2a_client_dev_trusted_origins
-            == expected
-        )
+        assert config.Settings(a2a_client_dev_trusted_origins=raw).a2a_client_dev_trusted_origins == expected
 
     @pytest.mark.parametrize("raw", ["localhost:8200", "not a url", "/just/a/path"])
     def test_a_malformed_entry_refuses_to_start(self, raw):
@@ -282,8 +264,7 @@ class TestTheAllowListIsParsedSafely:
         guarded = [
             node
             for node in ast.walk(tree)
-            if isinstance(node, ast.If)
-            and "a2a_client_dev_trusted_origins" in ast.unparse(node.test)
+            if isinstance(node, ast.If) and "a2a_client_dev_trusted_origins" in ast.unparse(node.test)
         ]
         assert guarded, "nothing in main.py reacts to the setting being on"
         body = ast.unparse(guarded[0].body)
@@ -335,9 +316,7 @@ class TestTheAsyncGuard:
             return [(None, None, None, "", ("93.184.216.34", 443))]
 
         monkeypatch.setattr(destinations_module, "_resolve", _public)
-        assert await assert_allowed_async("https://partner.example:8443/c.json") == (
-            "https://partner.example:8443"
-        )
+        assert await assert_allowed_async("https://partner.example:8443/c.json") == ("https://partner.example:8443")
 
     @pytest.mark.asyncio
     async def test_an_unresolvable_name_is_a_partner_that_is_not_there(self, monkeypatch):
@@ -354,15 +333,14 @@ class TestTheAsyncGuard:
     def test_resolution_goes_through_the_loop_not_the_thread(self):
         import inspect
 
-        assert "get_running_loop().getaddrinfo" in inspect.getsource(
-            destinations_module._resolve
-        )
+        assert "get_running_loop().getaddrinfo" in inspect.getsource(destinations_module._resolve)
         assert "socket.getaddrinfo" not in inspect.getsource(assert_allowed_async)
 
     def test_every_coroutine_that_resolves_uses_the_async_entry_point(self):
         import inspect
 
-        from app.a2a.client import credentials, delegation, registration, verification
+        from app.a2a.client import (credentials, delegation, registration,
+                                    verification)
 
         for module in (credentials, delegation, registration, verification):
             assert "assert_allowed(" not in inspect.getsource(module), module.__name__

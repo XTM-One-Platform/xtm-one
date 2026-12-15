@@ -55,15 +55,7 @@ def _format_meta_field(f: dict[str, Any]) -> list[str]:
         rendered = []
         for v in allowed[:15]:
             if isinstance(v, dict):
-                rendered.append(
-                    str(
-                        v.get("name")
-                        or v.get("value")
-                        or v.get("id")
-                        or v.get("key")
-                        or v
-                    )
-                )
+                rendered.append(str(v.get("name") or v.get("value") or v.get("id") or v.get("key") or v))
             else:
                 rendered.append(str(v))
         more = "..." if len(allowed) > 15 else ""
@@ -71,14 +63,10 @@ def _format_meta_field(f: dict[str, Any]) -> list[str]:
     return lines
 
 
-def register(
-    base: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(base: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     api = api3(base)
 
-    async def list_jira_fields(
-        query: str = "", field_type: str = "all", count: int = 50
-    ) -> str:
+    async def list_jira_fields(query: str = "", field_type: str = "all", count: int = 50) -> str:
         """List Jira fields (system + custom), resolving a name to its field ID.
 
         Use this to map a human field name (e.g. 'Github url', 'Story Points')
@@ -94,9 +82,7 @@ def register(
             params["query"] = query
         if field_type in ("custom", "system"):
             params["type"] = field_type
-        resp, err = await jira_request(
-            "get", f"{api}/field/search", "list fields", headers=headers, params=params
-        )
+        resp, err = await jira_request("get", f"{api}/field/search", "list fields", headers=headers, params=params)
         if err:
             return err
         data = resp.json()
@@ -104,19 +90,14 @@ def register(
         if not fields:
             # /field/search only covers company-managed fields; fall back to the
             # full /field list (which the query filter must then apply locally).
-            resp2, err2 = await jira_request(
-                "get", f"{api}/field", "list all fields", headers=headers
-            )
+            resp2, err2 = await jira_request("get", f"{api}/field", "list all fields", headers=headers)
             if err2:
                 return err2
             all_fields = resp2.json() or []
             if query:
                 q = query.lower()
                 all_fields = [
-                    f
-                    for f in all_fields
-                    if q in (f.get("name", "").lower())
-                    or q in (f.get("id", "").lower())
+                    f for f in all_fields if q in (f.get("name", "").lower()) or q in (f.get("id", "").lower())
                 ]
             if field_type == "custom":
                 all_fields = [f for f in all_fields if f.get("custom")]
@@ -178,17 +159,13 @@ def register(
             (
                 it
                 for it in issue_types
-                if str(it.get("id")) == str(issue_type)
-                or (it.get("name", "").lower() == issue_type.lower())
+                if str(it.get("id")) == str(issue_type) or (it.get("name", "").lower() == issue_type.lower())
             ),
             None,
         )
         if not match:
             available = ", ".join(it.get("name", "?") for it in issue_types)
-            return (
-                f"Issue type '{issue_type}' not found in {project_key}. "
-                f"Available: {available}"
-            )
+            return f"Issue type '{issue_type}' not found in {project_key}. Available: {available}"
         type_id = match.get("id")
         resp2, err2 = await jira_request(
             "get",
@@ -202,18 +179,15 @@ def register(
         fields = resp2.json().get("values") or resp2.json().get("fields") or []
         if not fields:
             return f"No create fields returned for {project_key}/{match.get('name')}."
-        header = (
-            f"Create fields for {project_key} / {match.get('name')} "
-            f"({len(fields)} fields):"
-        )
+        header = f"Create fields for {project_key} / {match.get('name')} ({len(fields)} fields):"
         body: list[str] = []
         for f in fields:
             body.extend(_format_meta_field(f))
         tip = (
             "\nTip: pass any custom field via create_jira_issue 'custom_fields' "
-            "as {\"FIELD_ID\": VALUE}. For option/select fields use "
-            "{\"value\": \"...\"} or {\"id\": \"...\"}; for user fields use "
-            "{\"accountId\": \"...\"}; for multi-value fields use a list."
+            'as {"FIELD_ID": VALUE}. For option/select fields use '
+            '{"value": "..."} or {"id": "..."}; for user fields use '
+            '{"accountId": "..."}; for multi-value fields use a list.'
         )
         return "\n".join([header, *body, tip])
 
@@ -245,7 +219,7 @@ def register(
             body.extend(_format_meta_field(meta))
         tip = (
             "\nTip: pass custom fields via update_jira_issue 'custom_fields' as "
-            "{\"FIELD_ID\": VALUE} using the value shapes shown above."
+            '{"FIELD_ID": VALUE} using the value shapes shown above.'
         )
         return "\n".join([header, *body, tip])
 

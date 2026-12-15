@@ -20,9 +20,10 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.core import totp
-from app.models.browser_profile import SESSION_ACTIVE, SESSION_EXPIRED, SESSION_NONE, SESSION_UNVERIFIED, BrowserProfile
+from app.models.browser_profile import (SESSION_ACTIVE, SESSION_EXPIRED,
+                                        SESSION_NONE, SESSION_UNVERIFIED,
+                                        BrowserProfile)
 from app.services.browser_profiles import browser, profiles, signin
 from app.services.builtin_tools import video_studio as tool
 from app.services.video_studio import capture
@@ -458,9 +459,7 @@ def test_the_profile_reports_its_totp_secret_status_and_whether_it_renews_itself
     from app.core.security import encrypt_value
 
     broken = _profile()
-    broken.credentials_enc = encrypt_value(
-        _json.dumps({"username": "u", "password": "p", "totp_secret": "op://x/y"})
-    )
+    broken.credentials_enc = encrypt_value(_json.dumps({"username": "u", "password": "p", "totp_secret": "op://x/y"}))
     assert profiles.totp_secret_status(broken) == "invalid"
     assert profiles.renews_by_itself(broken) is False
     assert profiles.serialize_profile(broken, can_manage=True)["totp_secret_status"] == "invalid"
@@ -684,9 +683,8 @@ async def test_the_session_check_route_does_not_sign_an_unavailable_application_
 
 
 async def test_the_session_check_route_answers_in_bounded_time(monkeypatch):
-    from fastapi import HTTPException
-
     from app.api.v1 import browser_profiles as route
+    from fastapi import HTTPException
 
     profile = _renewable_profile()
 

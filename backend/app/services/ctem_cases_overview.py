@@ -22,7 +22,8 @@ from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from app.models.ctem_case import CASE_STATES, OPEN_STATES, CtemCase, CtemCaseIssue
+from app.models.ctem_case import (CASE_STATES, OPEN_STATES, CtemCase,
+                                  CtemCaseIssue)
 from app.services import ctem_case_audit as audit
 from app.services import ctem_cases_view as view_of
 

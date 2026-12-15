@@ -12,11 +12,10 @@ from __future__ import annotations
 import uuid
 from types import SimpleNamespace
 
-import pytest
-
 import app.a2a.providers as providers_module
 import app.core.database as database
 import app.services.builtin_tools as builtin_tools_module
+import pytest
 from app.a2a.providers import ALL_A2A_PROVIDERS, requested_direction
 from app.models.a2a import A2AClientTarget, A2AIntegrationSettings
 from app.models.integration import Integration

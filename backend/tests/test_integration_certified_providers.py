@@ -8,11 +8,9 @@ of this file, and check every key still names a catalog entry.
 
 from __future__ import annotations
 
-from app.api.v1.integration_catalog import (
-    CERTIFIED_PROVIDERS,
-    PROVIDER_CATALOG,
-    is_certified_provider,
-)
+from app.api.v1.integration_catalog import (CERTIFIED_PROVIDERS,
+                                            PROVIDER_CATALOG,
+                                            is_certified_provider)
 from app.api.v1.schemas.integration import ProviderCatalogItem
 
 EXPECTED_CERTIFIED = frozenset(

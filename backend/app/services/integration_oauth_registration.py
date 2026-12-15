@@ -27,11 +27,9 @@ from typing import Any
 
 from app.core.redis import redis_client
 from app.core.security import encrypt_value
-from app.services.mcp_oauth_discovery import (
-    MCPOAuthDiscoveryError,
-    oauth_redirect_uri,
-    register_dynamic_client,
-)
+from app.services.mcp_oauth_discovery import (MCPOAuthDiscoveryError,
+                                              oauth_redirect_uri,
+                                              register_dynamic_client)
 
 __all__ = [
     "IntegrationOAuthRegistrationError",

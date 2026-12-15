@@ -5,9 +5,9 @@ import uuid
 
 import httpx
 import pytest
-
 from app.llm import gateway_provider
-from app.llm.gateway_provider import FiligranGatewayProvider, XtmJwtAuth, _normalize_url
+from app.llm.gateway_provider import (FiligranGatewayProvider, XtmJwtAuth,
+                                      _normalize_url)
 
 GATEWAY_URL = "http://gateway.local:8080"
 

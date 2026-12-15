@@ -15,9 +15,9 @@ import json
 from typing import Any
 
 import pytest
-
 from app.integrations.providers.openaev import _common, build_tools
-from app.integrations.providers.openaev.platform import _runtime_settings_answer
+from app.integrations.providers.openaev.platform import \
+    _runtime_settings_answer
 from app.tools.base import CallableToolExecutor, ToolCall
 
 BASE = "https://demo.openaev.io"

@@ -17,11 +17,11 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, String, text
+from app.core.database import Base
+from sqlalchemy import (Boolean, CheckConstraint, DateTime, ForeignKey, Index,
+                        Integer, String, text)
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
 
 #: Who wrote the profile last: the admin form, the API (an agent, a script) or an import from a platform.
 ORGANIZATION_CONTEXT_SOURCES: tuple[str, ...] = ("form", "api", "import")

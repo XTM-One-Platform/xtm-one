@@ -17,19 +17,16 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-from sqlalchemy.dialects import postgresql
-
 from app.services import channel_continuation, chat_turn_guard
-from app.services.channel_continuation import (
-    ChannelContinuationError,
-    ChannelTurn,
-    continuable_on_web,
-    is_private_channel_thread,
-    web_continuation_refusal,
-    web_listable_clause,
-    web_send_refusal,
-)
-from tests.test_chat_turn_singleflight import _relay_the_other_turn, fake_rl, ws_env  # noqa: F401 - fixtures
+from app.services.channel_continuation import (ChannelContinuationError,
+                                               ChannelTurn, continuable_on_web,
+                                               is_private_channel_thread,
+                                               web_continuation_refusal,
+                                               web_listable_clause,
+                                               web_send_refusal)
+from sqlalchemy.dialects import postgresql
+from tests.test_chat_turn_singleflight import (  # noqa: F401 - fixtures
+    _relay_the_other_turn, fake_rl, ws_env)
 from tests.test_chat_web_steering import _FakeRedisKV, _FakeSession, _send
 
 CONV = "11111111-2222-3333-4444-555555555555"
@@ -103,8 +100,7 @@ def test_what_the_web_continues_and_what_it_refuses():
     group = _conv("teams", "19:abc@thread.v2")
     assert not continuable_on_web(group)
     assert web_continuation_refusal(group) == (
-        "This conversation is a Microsoft Teams thread shared with other people. "
-        "Continue it in Microsoft Teams."
+        "This conversation is a Microsoft Teams thread shared with other people. Continue it in Microsoft Teams."
     )
     anonymous = _conv("slack", "D0123:1.0", user_id=None)
     assert not continuable_on_web(anonymous)
@@ -121,8 +117,7 @@ async def test_a_channel_turn_token_names_its_channel(fake_redis):
     assert token.startswith("channel:slack:")
     assert await chat_turn_guard.channel_turn_holder(CONV) == "slack"
     assert await web_send_refusal(_conv_with_id(CONV, "web")) == (
-        "A reply to a message sent from Slack is being written in this "
-        "conversation. Send yours again once it arrives."
+        "A reply to a message sent from Slack is being written in this conversation. Send yours again once it arrives."
     )
     await chat_turn_guard.release_turn(CONV, token)
     web_token = await chat_turn_guard.acquire_turn(CONV)
@@ -450,8 +445,7 @@ async def test_a_running_channel_turn_refuses_the_hold(fake_redis, publisher, mo
     hold, refusal = await channel_continuation.hold_off_channel_turns(CONV)
     assert hold is None
     assert refusal == (
-        "A reply to a message sent from Slack is being written in this "
-        "conversation. Send yours again once it arrives."
+        "A reply to a message sent from Slack is being written in this conversation. Send yours again once it arrives."
     )
     assert fake_redis._live_members(chat_turn_guard.turn_entries_key(CONV)) == {}
     await turn.release()
@@ -471,9 +465,7 @@ async def test_a_wake_waits_out_the_channel_turn_then_holds(fake_redis, publishe
         await turn.release()
 
     ender = asyncio.create_task(_turn_ends())
-    hold, refusal = await channel_continuation.hold_off_channel_turns(
-        CONV, wait_seconds=5, before_wait=_before_wait
-    )
+    hold, refusal = await channel_continuation.hold_off_channel_turns(CONV, wait_seconds=5, before_wait=_before_wait)
     await ender
     assert hold and refusal is None
     assert released == [True]
@@ -515,14 +507,10 @@ async def test_a_bot_that_keeps_direct_messages_out_is_read_from_the_router_gate
     from app.channels import router
     from app.channels.base import ChannelType
 
-    bot = SimpleNamespace(
-        only_mention=True, allow_private=False, allowed_receive_channels=[{"id": "C0SUPPORT"}]
-    )
+    bot = SimpleNamespace(only_mention=True, allow_private=False, allowed_receive_channels=[{"id": "C0SUPPORT"}])
     monkeypatch.setattr(router, "_get_channel_bot", AsyncMock(return_value=bot))
     monkeypatch.setattr(router, "_any_agent_bypasses_whitelist", AsyncMock(return_value=False))
-    monkeypatch.setattr(
-        "app.services.general_assistant_link.general_assistant_stand_in", AsyncMock(return_value=None)
-    )
+    monkeypatch.setattr("app.services.general_assistant_link.general_assistant_stand_in", AsyncMock(return_value=None))
     # A Slack DM is checked against the whitelist; a Teams personal chat never
     # is (the router lets it through), and only_mention never gates a DM.
     assert (
@@ -560,9 +548,7 @@ def _dm(text, *, thread=THREAD, message_id=None, files=()):
 def drains(monkeypatch):
     """The drains the queue asks for, recorded instead of spawned."""
     asked: list[str] = []
-    monkeypatch.setattr(
-        channel_continuation, "schedule_queue_drain", lambda cid: asked.append(str(cid))
-    )
+    monkeypatch.setattr(channel_continuation, "schedule_queue_drain", lambda cid: asked.append(str(cid)))
     return asked
 
 
@@ -615,9 +601,7 @@ async def test_a_message_queued_where_no_file_is_stored_keeps_no_url_either(fake
 
     await chat_turn_guard.acquire_turn(CONV)
     attachment = InboundFileAttachment(url="https://files.example.test/f?token=secret", filename="f.txt")
-    notice = await channel_continuation.take_turn_or_queue(
-        ChannelTurn("teams"), CONV, _dm("hello", files=[attachment])
-    )
+    notice = await channel_continuation.take_turn_or_queue(ChannelTurn("teams"), CONV, _dm("hello", files=[attachment]))
     assert notice == channel_continuation.QUEUED_NOTICE
     (stored,) = fake_redis.lists[QUEUE]
     assert "secret" not in stored and json.loads(stored)["file_ids"] == []
@@ -632,8 +616,7 @@ async def test_a_free_turn_is_taken_unless_messages_wait_ahead(fake_redis, drain
     await chat_turn_guard.enqueue_channel_message(CONV, channel_continuation._queue_item(_dm("older")))
     later = ChannelTurn("slack")
     assert (
-        await channel_continuation.take_turn_or_queue(later, CONV, _dm("newer"))
-        == channel_continuation.QUEUED_NOTICE
+        await channel_continuation.take_turn_or_queue(later, CONV, _dm("newer")) == channel_continuation.QUEUED_NOTICE
     ), "arrival order: a message never jumps the queue, even with no turn running"
     assert not later.held
     assert [json.loads(i)["text"] for i in fake_redis.lists[QUEUE]] == ["older", "newer"]
@@ -760,9 +743,7 @@ async def test_queued_messages_run_in_arrival_order_one_turn_per_thread(fake_red
 
 async def test_two_drains_never_run_the_same_message(fake_redis, drains, ran):
     for text, thread in (("a", THREAD), ("b", "D0Q1:1700000000.000999")):
-        await chat_turn_guard.enqueue_channel_message(
-            CONV, channel_continuation._queue_item(_dm(text, thread=thread))
-        )
+        await chat_turn_guard.enqueue_channel_message(CONV, channel_continuation._queue_item(_dm(text, thread=thread)))
     results = await asyncio.gather(
         channel_continuation.drain_channel_queue(CONV),
         channel_continuation.drain_channel_queue(CONV),
@@ -823,9 +804,7 @@ async def test_a_drain_ends_by_deleting_the_files_its_turn_left_unattached(
 
     monkeypatch.setattr(channel_continuation, "_run_queued_message", _run)
     for text, file_ids in (("first", ["f-1"]), ("second", ["f-2", "f-3"])):
-        await chat_turn_guard.enqueue_channel_message(
-            CONV, channel_continuation._queue_item(_dm(text), file_ids)
-        )
+        await chat_turn_guard.enqueue_channel_message(CONV, channel_continuation._queue_item(_dm(text), file_ids))
 
     assert await channel_continuation.drain_channel_queue(CONV)
     files = ["f-1", "f-2", "f-3"]
@@ -921,8 +900,7 @@ async def test_a_message_never_jumps_ahead_of_one_a_dead_process_claimed(fake_re
     await _die_holding_a_claim(fake_redis, "older")
     later = ChannelTurn("slack")
     assert (
-        await channel_continuation.take_turn_or_queue(later, CONV, _dm("newer"))
-        == channel_continuation.QUEUED_NOTICE
+        await channel_continuation.take_turn_or_queue(later, CONV, _dm("newer")) == channel_continuation.QUEUED_NOTICE
     )
     assert not later.held and drains == [CONV]
 
@@ -1005,9 +983,7 @@ async def test_the_router_forgets_the_claim_before_it_releases_the_turn(fake_red
 
     monkeypatch.setattr(channel_continuation, "_run_queued_message", _run)
     for text, thread in (("first", THREAD), ("next", "D0Q1:1700000000.000999")):
-        await chat_turn_guard.enqueue_channel_message(
-            CONV, channel_continuation._queue_item(_dm(text, thread=thread))
-        )
+        await chat_turn_guard.enqueue_channel_message(CONV, channel_continuation._queue_item(_dm(text, thread=thread)))
 
     assert await channel_continuation.drain_channel_queue(CONV)
     assert answered == [("first", 1)] and drains == [CONV]
@@ -1111,9 +1087,14 @@ async def test_a_dropped_message_is_told_on_its_thread_in_its_senders_language(m
     monkeypatch.setattr(slack, "post_queued_notice", _post)
     monkeypatch.setattr(channel_continuation, "_sender", AsyncMock(return_value=SimpleNamespace(language="fr-fr")))
     other = "D0Q1:1700000000.000999"
-    items = [json.loads(channel_continuation._queue_item(_dm(text, thread=thread))) for text, thread in (
-        ("first", THREAD), ("second", THREAD), ("elsewhere", other),
-    )]
+    items = [
+        json.loads(channel_continuation._queue_item(_dm(text, thread=thread)))
+        for text, thread in (
+            ("first", THREAD),
+            ("second", THREAD),
+            ("elsewhere", other),
+        )
+    ]
 
     await channel_continuation._tell_dropped(items)
     # One notice per thread, in the sender's own language.
@@ -1336,7 +1317,7 @@ async def test_a_teams_message_records_the_personal_chat_it_came_from(monkeypatc
     await teams._process_teams_message(inbound, SERVICE_URL, conversation)
 
     calls = [(c.args, c.kwargs) for c in stored.await_args_list]
-    assert ((("ada@example.test", SERVICE_URL, conversation), {}) in calls)
+    assert (("ada@example.test", SERVICE_URL, conversation), {}) in calls
     assert ((("ada@example.test", SERVICE_URL, conversation), {"personal": True}) in calls) is personal
 
 
@@ -1453,7 +1434,9 @@ class _AgentAwareSession(_FakeSession):
 
 @pytest.mark.parametrize("linked", [True, False], ids=["linked-agent", "no-link"])
 async def test_a_web_turn_of_a_slack_conversation_is_its_linked_agents_as_in_slack(
-    monkeypatch, ws_env, linked  # noqa: F811
+    monkeypatch,
+    ws_env,
+    linked,  # noqa: F811
 ):
     """The web answers an unbound Slack conversation with the agent standing in
     for the General Assistant, asked through the one rule for this conversation
@@ -1509,9 +1492,8 @@ async def test_a_web_turn_of_a_slack_conversation_is_its_linked_agents_as_in_sla
 
 
 async def test_starting_a_continuation_is_rate_limited_per_user_before_anything_runs(monkeypatch):
-    from fastapi import HTTPException
-
     from app.api.v1 import chat_continuation as continuation_api
+    from fastapi import HTTPException
 
     limited: list[tuple] = []
 
@@ -1535,7 +1517,5 @@ async def test_starting_a_continuation_is_rate_limited_per_user_before_anything_
         )
 
     assert exc.value.status_code == 429
-    assert limited == [
-        ("chat-channel-binding", continuation_api.CHANNEL_BINDINGS_PER_MINUTE, 60, str(user.id))
-    ]
+    assert limited == [("chat-channel-binding", continuation_api.CHANNEL_BINDINGS_PER_MINUTE, 60, str(user.id))]
     opened.assert_not_awaited()

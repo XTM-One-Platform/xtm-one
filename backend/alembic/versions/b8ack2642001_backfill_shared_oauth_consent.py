@@ -28,7 +28,6 @@ Create Date: 2026-09-26 19:00:00.000000
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-
 from alembic import op
 from app.core.migration_ddl import DEFAULT_LOCK_TIMEOUT
 
@@ -63,9 +62,7 @@ def backfill_in_batches(conn, batch_size: int = _BATCH_SIZE) -> int:
     afterwards (``SET LOCAL`` would not outlive the statement).
     """
     previous = conn.execute(sa.text("SELECT current_setting('lock_timeout')")).scalar()
-    conn.execute(
-        sa.text("SELECT set_config('lock_timeout', :t, false)"), {"t": DEFAULT_LOCK_TIMEOUT}
-    )
+    conn.execute(sa.text("SELECT set_config('lock_timeout', :t, false)"), {"t": DEFAULT_LOCK_TIMEOUT})
     total = 0
     try:
         while True:

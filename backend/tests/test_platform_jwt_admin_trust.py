@@ -13,7 +13,6 @@ from types import SimpleNamespace
 
 import jwt as _jwt
 import pytest
-
 from app.api import deps as deps_module
 
 
@@ -28,9 +27,7 @@ class _OneUserDB:
 
 @pytest.mark.asyncio
 async def test_platform_jwt_reaches_an_admin_account_with_its_role(monkeypatch):
-    admin = SimpleNamespace(
-        id=uuid.uuid4(), email="admin@example.com", role="admin", is_active=True
-    )
+    admin = SimpleNamespace(id=uuid.uuid4(), email="admin@example.com", role="admin", is_active=True)
 
     async def _verify(_token, _db):
         return SimpleNamespace(

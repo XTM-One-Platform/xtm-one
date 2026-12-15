@@ -29,28 +29,21 @@ from types import SimpleNamespace
 import anyio
 import httpx
 import pytest
-
-from app.integrations.oauth import (
-    MAX_TOKEN_LIFETIME_SECONDS,
-    UNKNOWN_EXPIRY_TTL_SECONDS,
-    apply_oauth_token_expiry,
-    jwt_expiry_seconds,
-)
+from app.integrations.oauth import (MAX_TOKEN_LIFETIME_SECONDS,
+                                    UNKNOWN_EXPIRY_TTL_SECONDS,
+                                    apply_oauth_token_expiry,
+                                    jwt_expiry_seconds)
 from app.services import mcp_oauth_discovery, mcp_oauth_tokens, token_refresh
-from app.services.mcp_oauth_discovery import (
-    MCPOAuthClientSetup,
-    OAuthEndpoints,
-    discover_oauth_endpoints,
-    ensure_mcp_oauth_client,
-)
+from app.services.mcp_oauth_discovery import (MCPOAuthClientSetup,
+                                              OAuthEndpoints,
+                                              discover_oauth_endpoints,
+                                              ensure_mcp_oauth_client)
 from app.services.mcp_oauth_tokens import StoredMCPOAuthToken
 from app.services.token_refresh import MCPAccessToken, current_mcp_access_token
-from tests.test_mcp_token_refresh_race import (
-    SERVER_ID,
-    _HttpClient,
-    _RotatingTokenEndpoint,
-)
-from tests.test_token_refresh_rotation_race import _FakeRedis, _StoredRow, _TrackedSession
+from tests.test_mcp_token_refresh_race import (SERVER_ID, _HttpClient,
+                                               _RotatingTokenEndpoint)
+from tests.test_token_refresh_rotation_race import (_FakeRedis, _StoredRow,
+                                                    _TrackedSession)
 
 MCP_URL = "https://mcp.example.com/mcp"
 AS_ORIGIN = "https://auth.example.com"
@@ -141,7 +134,10 @@ def test_an_out_of_range_lifetime_is_bounded_never_raised(tokens):
     """It is stamped after the refresh token rotated: an overflow would lose it."""
     stamped = _stamped(tokens)
     assert stamped <= MAX_TOKEN_LIFETIME_SECONDS
-    assert stamped in (pytest.approx(MAX_TOKEN_LIFETIME_SECONDS, abs=5), pytest.approx(UNKNOWN_EXPIRY_TTL_SECONDS, abs=5))
+    assert stamped in (
+        pytest.approx(MAX_TOKEN_LIFETIME_SECONDS, abs=5),
+        pytest.approx(UNKNOWN_EXPIRY_TTL_SECONDS, abs=5),
+    )
 
 
 # ── offline_access ───────────────────────────────────────────────────────────
@@ -554,9 +550,7 @@ async def test_the_connection_hands_the_hook_to_the_transport(monkeypatch, trans
     monkeypatch.setattr(mcp_client, "sse_client", _transport)
     monkeypatch.setattr(mcp_client, "streamablehttp_client", _transport)
     auth = StoredMCPOAuthToken(SERVER_ID, "at-1", None)
-    config = mcp_client.MCPServerRuntime(
-        name=f"hook-handover-{transport}", transport=transport, url=MCP_URL, auth=auth
-    )
+    config = mcp_client.MCPServerRuntime(name=f"hook-handover-{transport}", transport=transport, url=MCP_URL, auth=auth)
 
     # Past the circuit breaker, whose failure counts other tests share.
     with pytest.raises(ConnectionError):
@@ -655,9 +649,7 @@ async def test_no_refresh_where_the_sweep_would_not_refresh(world, change):
 
 
 async def test_a_refresh_backing_off_is_not_retried_by_a_connection(world):
-    await token_refresh.start_refresh_cooldown(
-        token_refresh.mcp_refresh_cooldown_key(SERVER_ID), "rt-1", 900
-    )
+    await token_refresh.start_refresh_cooldown(token_refresh.mcp_refresh_cooldown_key(SERVER_ID), "rt-1", 900)
     assert await current_mcp_access_token(SERVER_ID, refused="at-1") is None
     assert world.endpoint.presented == []
 
@@ -803,9 +795,7 @@ async def test_a_refusal_for_a_missing_scope_is_not_a_stale_token(stored):
     auth = StoredMCPOAuthToken(SERVER_ID, "at-1", _later(600))
 
     def _scope_refusal(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
-            401, headers={"www-authenticate": 'Bearer error="insufficient_scope", scope="mcp:admin"'}
-        )
+        return httpx.Response(401, headers={"www-authenticate": 'Bearer error="insufficient_scope", scope="mcp:admin"'})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(_scope_refusal)) as http:
         response = await http.get(MCP_URL, auth=auth)

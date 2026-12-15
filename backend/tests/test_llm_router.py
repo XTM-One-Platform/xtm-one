@@ -3,7 +3,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.llm import router
 
 
@@ -39,9 +38,7 @@ def _mock_provider_instance(provider_name: str):
     )
 
 
-def test_get_llm_for_user_routes_to_model_owner_when_override_mismatches(
-    monkeypatch, caplog
-):
+def test_get_llm_for_user_routes_to_model_owner_when_override_mismatches(monkeypatch, caplog):
     configs = [
         SimpleNamespace(
             id=uuid.uuid4(),
@@ -85,9 +82,7 @@ def test_get_llm_for_user_routes_to_model_owner_when_override_mismatches(
     assert "Explicit LLM provider override" in caplog.text
 
 
-def test_get_llm_for_user_skips_non_chat_model_override_and_falls_through(
-    monkeypatch, caplog
-):
+def test_get_llm_for_user_skips_non_chat_model_override_and_falls_through(monkeypatch, caplog):
     """A stored non-chat chat-model reference (e.g. a GA ``llm_model`` left as
     ``gpt-image-1`` by the pre-fix auto-seeding) must be skipped at resolution
     so chat keeps working via the next tier — not routed to ``chat.completions``
@@ -249,9 +244,7 @@ def test_get_llm_for_user_prefers_exact_model_owner_over_prefix_inference(monkey
     assert model == "claude-custom-openai-wrapper"
 
 
-def test_get_llm_for_user_routes_to_model_owner_when_provider_id_override_mismatches(
-    monkeypatch, caplog
-):
+def test_get_llm_for_user_routes_to_model_owner_when_provider_id_override_mismatches(monkeypatch, caplog):
     """``provider_id_override`` (UUID) mismatch must auto-correct AND
     surface the UUID in the warning. The previous wording reused the
     generic "Resolved LLM provider …" message, which made it impossible
@@ -420,9 +413,7 @@ def test_resolve_provider_for_model_raises_when_owner_not_configured():
         asyncio.run(router.resolve_provider_for_model(db, "gpt-5-mini"))
 
 
-def test_get_llm_for_user_falls_back_to_model_owner_when_explicit_override_stale(
-    monkeypatch, caplog
-):
+def test_get_llm_for_user_falls_back_to_model_owner_when_explicit_override_stale(monkeypatch, caplog):
     """Stale-override fallback: caller passes ``provider_override='deleted-provider'``
     that doesn't resolve to any configured row. Without the fallback,
     `primary_config` would stay None and `get_llm_provider()` would pick
@@ -473,9 +464,7 @@ def test_get_llm_for_user_falls_back_to_model_owner_when_explicit_override_stale
     assert "did not resolve to a configured provider" in caplog.text
 
 
-def test_get_llm_for_user_falls_back_to_model_owner_when_provider_id_override_stale(
-    monkeypatch, caplog
-):
+def test_get_llm_for_user_falls_back_to_model_owner_when_provider_id_override_stale(monkeypatch, caplog):
     """Same fallback for `provider_id_override` pointing at a deleted UUID
     (no matching config) and no `provider_override` supplied."""
     configs = [
@@ -524,9 +513,7 @@ def test_get_llm_for_user_falls_back_to_model_owner_when_provider_id_override_st
     assert "did not resolve to a configured provider" in caplog.text
 
 
-def test_get_llm_for_user_empty_string_provider_override_uses_implicit_wording(
-    monkeypatch, caplog
-):
+def test_get_llm_for_user_empty_string_provider_override_uses_implicit_wording(monkeypatch, caplog):
     """Regression: ``provider_override=''`` (common when a UI form sends
     an empty string for "no override") must not be treated as an explicit
     override. Otherwise the mismatch warning would use the
@@ -586,9 +573,7 @@ def test_get_llm_for_user_empty_string_provider_override_uses_implicit_wording(
     assert "Explicit LLM provider override" not in caplog.text
 
 
-def test_get_llm_for_user_stale_uuid_with_name_fallback_uses_name_wording(
-    monkeypatch, caplog
-):
+def test_get_llm_for_user_stale_uuid_with_name_fallback_uses_name_wording(monkeypatch, caplog):
     """Regression: when ``provider_id_override`` is stale (UUID doesn't
     resolve) and ``provider_override`` (name) is supplied as a soft
     fallback, the mismatch warning must use the *name-override* wording —
@@ -701,9 +686,10 @@ def test_build_provider_wires_config_default_model():
     # Instance attribute only — the class fallback stays untouched for
     # rows that have no catalog at all.
     assert "default_model" in provider.__dict__
-    assert AnthropicProvider.default_model != provider.__dict__[
-        "default_model"
-    ] or AnthropicProvider.default_model == "claude-sonnet-4-6"
+    assert (
+        AnthropicProvider.default_model != provider.__dict__["default_model"]
+        or AnthropicProvider.default_model == "claude-sonnet-4-6"
+    )
 
 
 def test_build_provider_falls_back_to_first_available_model():
@@ -720,9 +706,7 @@ def test_build_provider_falls_back_to_first_available_model():
 def test_build_provider_keeps_class_default_without_any_catalog():
     from app.llm.anthropic_provider import AnthropicProvider
 
-    provider = router.build_provider(
-        _provider_config(default_model=None, available_models=None)
-    )
+    provider = router.build_provider(_provider_config(default_model=None, available_models=None))
 
     assert provider.default_model == AnthropicProvider.default_model
     assert "default_model" not in provider.__dict__
@@ -816,21 +800,13 @@ def test_is_chat_capable_model():
     # re-exports the same basename with mode="chat"
     # (vercel_ai_gateway/openai/gpt-3.5-turbo-instruct) — and that gateway
     # alias itself remains chat-capable.
-    assert (
-        router.is_chat_capable_model("vercel_ai_gateway/openai/gpt-3.5-turbo-instruct")
-        is True
-    )
+    assert router.is_chat_capable_model("vercel_ai_gateway/openai/gpt-3.5-turbo-instruct") is True
     # Gateway-prefixed completion entries are routing artifacts, not model
     # facts: plain "mistral" chats fine on Ollama even though the catalog has
     # ollama/mistral with mode="completion". No basename generalization.
     assert router.is_chat_capable_model("mistral") is True
     # Realtime (websocket audio) models cannot serve chat completions.
-    assert (
-        router.is_chat_capable_model(
-            "gemini-live-2.5-flash-preview-native-audio-09-2025"
-        )
-        is False
-    )
+    assert router.is_chat_capable_model("gemini-live-2.5-flash-preview-native-audio-09-2025") is False
     # Empty / None
     assert router.is_chat_capable_model(None) is False
     assert router.is_chat_capable_model("") is False
@@ -974,9 +950,7 @@ def test_get_llm_provider_skips_embedding_only_provider_for_implicit_default(
 
     # tei is first in the list, but the implicit "first found" default must
     # skip it and pick the chat-capable provider instead.
-    provider = asyncio.run(
-        router.get_llm_provider("system", db=None, _all_configs=configs)
-    )
+    provider = asyncio.run(router.get_llm_provider("system", db=None, _all_configs=configs))
     assert provider.provider_name == "anthropic"
 
 
@@ -1001,11 +975,7 @@ def test_get_llm_provider_honours_explicit_embedding_only_override(monkeypatch):
 
     # An explicit override naming the embedding-only provider is still honoured
     # (used for embedding flows / deliberate selection).
-    provider = asyncio.run(
-        router.get_llm_provider(
-            "system", db=None, provider_override="tei", _all_configs=configs
-        )
-    )
+    provider = asyncio.run(router.get_llm_provider("system", db=None, provider_override="tei", _all_configs=configs))
     assert provider.provider_name == "tei"
 
 
@@ -1028,9 +998,7 @@ def test_get_llm_provider_falls_back_to_embedding_only_when_no_chat_provider(
     # On an embedding-only install there is no chat-capable provider — prior
     # behaviour is preserved (return the only provider) rather than failing
     # differently; the chat call then raises a clear provider error.
-    provider = asyncio.run(
-        router.get_llm_provider("system", db=None, _all_configs=configs)
-    )
+    provider = asyncio.run(router.get_llm_provider("system", db=None, _all_configs=configs))
     assert provider.provider_name == "tei"
 
 
@@ -1066,9 +1034,7 @@ def test_get_llm_for_user_excludes_embedding_only_provider_from_failover(monkeyp
         lambda cfg: _mock_provider_instance(cfg.provider),
     )
 
-    provider, model = asyncio.run(
-        router.get_llm_for_user(db, user_id=None, model_override="claude-sonnet-4-6")
-    )
+    provider, model = asyncio.run(router.get_llm_for_user(db, user_id=None, model_override="claude-sonnet-4-6"))
 
     assert model == "claude-sonnet-4-6"
     # tei is the only other provider, but it's embedding-only and excluded from
@@ -1288,11 +1254,7 @@ def test_get_llm_for_user_dedupes_non_chat_fallback_warning(monkeypatch, caplog)
 
     def _resolve_once():
         db = _MockAsyncSession([_MockSQLAlchemyResult(configs)])
-        return asyncio.run(
-            router.get_llm_for_user(
-                db, user_id=None, model_override="claude-sonnet-4-6"
-            )
-        )
+        return asyncio.run(router.get_llm_for_user(db, user_id=None, model_override="claude-sonnet-4-6"))
 
     _resolve_once()
     assert caplog.text.count("not chat-capable") == 1
@@ -1412,9 +1374,7 @@ def test_get_llm_for_user_reference_wins_over_the_recency_guess(monkeypatch, cap
     assert "Auto-correcting" not in caplog.text
 
 
-def test_get_llm_for_user_reference_still_auto_corrects_when_it_cannot_serve(
-    monkeypatch, caplog
-):
+def test_get_llm_for_user_reference_still_auto_corrects_when_it_cannot_serve(monkeypatch, caplog):
     """The safety net stays: a reference to a config that does NOT advertise the
     model would 404 on the provider, so the model owner still wins there."""
     anthropic_id = uuid.uuid4()
@@ -1542,9 +1502,7 @@ def test_platform_default_reference_does_not_claim_someone_elses_model(monkeypat
         lambda cfg: _mock_provider_instance(cfg.provider),
     )
 
-    provider, model = asyncio.run(
-        router.get_llm_for_user(db, user_id=None, model_override="gpt-4o")
-    )
+    provider, model = asyncio.run(router.get_llm_for_user(db, user_id=None, model_override="gpt-4o"))
     assert provider.provider_name == "openai"
     assert model == "gpt-4o"
 
@@ -1559,9 +1517,7 @@ def test_general_assistant_model_reference_is_honoured_by_the_router(monkeypatch
 
     class _GAResult:
         def scalar_one_or_none(self):
-            return SimpleNamespace(
-                llm_model="claude-sonnet-4-6", llm_provider_id=gateway_id
-            )
+            return SimpleNamespace(llm_model="claude-sonnet-4-6", llm_provider_id=gateway_id)
 
     configs = [
         SimpleNamespace(
@@ -1597,9 +1553,7 @@ def test_general_assistant_model_reference_is_honoured_by_the_router(monkeypatch
     assert model == "claude-sonnet-4-6"
 
 
-def test_general_assistant_stale_reference_falls_back_to_its_provider_name(
-    monkeypatch, caplog
-):
+def test_general_assistant_stale_reference_falls_back_to_its_provider_name(monkeypatch, caplog):
     """FR-007 on the GA tier: a dangling reference must fall back to the stored
     provider name and log the id, not drop silently to the model-owner guess.
     """
@@ -1784,9 +1738,7 @@ def test_get_llm_for_user_honours_a_prefix_inferred_reference(monkeypatch, caplo
     assert "Auto-correcting" not in caplog.text
 
 
-def test_general_assistant_dangling_reference_is_logged_without_a_name(
-    monkeypatch, caplog
-):
+def test_general_assistant_dangling_reference_is_logged_without_a_name(monkeypatch, caplog):
     """The endpoint writes ``llm_provider`` and ``llm_provider_id`` independently,
     so a dangling id with no stored name is reachable — and it is the case with
     the least evidence, because routing silently drops to the model-owner guess.

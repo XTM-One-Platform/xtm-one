@@ -83,7 +83,8 @@ def _link(source: Path, target: Path) -> None:
 
 async def get_file(kind: str, digest: str, path: str, *, suffix: str = "") -> bool:
     """Whether a file kept under *kind* / *digest* was written to *path*: from this worker's disk, else the store."""
-    from app.services.file_storage import FileNotFoundInStorageError, file_storage
+    from app.services.file_storage import (FileNotFoundInStorageError,
+                                           file_storage)
 
     local = _local(kind, digest, suffix)
     try:
@@ -122,7 +123,8 @@ async def put_file(kind: str, digest: str, path: str, *, suffix: str = "") -> No
 
 async def get_json(kind: str, digest: str) -> object | None:
     """The JSON value kept under *kind* / *digest*, or ``None``."""
-    from app.services.file_storage import FileNotFoundInStorageError, file_storage
+    from app.services.file_storage import (FileNotFoundInStorageError,
+                                           file_storage)
 
     local = _local(kind, digest, ".json")
     try:

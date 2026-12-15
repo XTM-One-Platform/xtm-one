@@ -30,7 +30,8 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from app.models.ctem_signal import LENSES, SIGNAL_STATES, SUBJECT_KINDS, TRIGGER_PATHS
+from app.models.ctem_signal import (LENSES, SIGNAL_STATES, SUBJECT_KINDS,
+                                    TRIGGER_PATHS)
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 from ._shared import logger
@@ -213,7 +214,8 @@ def signal_sources_report(
     a provider carries ``last_run`` (:func:`reader_last_run`, ``None`` when no reader ran) and its path
     ``reader_failing`` when one of them ended on an error; a source with no findings reader has no ``last_run``.
     """
-    from app.services.ctem_signal_sources import PATH_SOURCES, path_sources, path_status
+    from app.services.ctem_signal_sources import (PATH_SOURCES, path_sources,
+                                                  path_status)
     from app.services.ctem_signals import silent_reason, source_activity
 
     paths: list[dict[str, Any]] = []
@@ -308,9 +310,8 @@ async def case_signal_scope(
     (a single-case read) only the signals bound to that case are counted, so a
     case with no hidden member never reports one.
     """
-    from sqlalchemy import func, select
-
     from app.models.ctem_signal import CtemSignal
+    from sqlalchemy import func, select
 
     whole, block = await reader_scope(db, user_id, agent_reach=False)
     if whole:
@@ -697,12 +698,11 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
     async def _reader_runs(db: Any) -> dict[str, dict[str, dict[str, Any] | None]]:
         """#5468: per provider of a findings reader, the integrations the caller sees (the Sources tab's read)
         to their reader's last run, ``None`` when none ran; ``{}`` when unread, so the report never fails on it."""
-        from sqlalchemy import select
-
         from app.api.v1.helpers import integration_visible_filter
         from app.models.integration import Integration
         from app.services.exposure_finding_inventory import reader_providers
         from app.services.exposure_findings import last_runs
+        from sqlalchemy import select
 
         try:
             rows = (
@@ -724,7 +724,8 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
 
     async def _list_sources(trigger_path: str = "") -> str:
         from app.core.database import async_session
-        from app.services.ctem_signal_sources import PATH_SOURCES, bound_sources
+        from app.services.ctem_signal_sources import (PATH_SOURCES,
+                                                      bound_sources)
 
         if scope is None:
             return "No user: there are no signal sources to read."

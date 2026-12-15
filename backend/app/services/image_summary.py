@@ -88,7 +88,8 @@ from dataclasses import dataclass, field
 from functools import partial
 from typing import TYPE_CHECKING
 
-from app.core.color import RGB, chroma, delta_e, format_hex, parse_hex_color, srgb_to_lab
+from app.core.color import (RGB, chroma, delta_e, format_hex, parse_hex_color,
+                            srgb_to_lab)
 from app.core.utils import format_exception_message
 
 if TYPE_CHECKING:
@@ -321,9 +322,7 @@ def _bucket_means(buckets: dict[tuple[int, int, int], list[int]]) -> list[tuple[
     return means
 
 
-def _merge_close_colors(
-    means: list[tuple[RGB, int]], threshold_count: float
-) -> tuple[list[tuple[RGB, int]], bool]:
+def _merge_close_colors(means: list[tuple[RGB, int]], threshold_count: float) -> tuple[list[tuple[RGB, int]], bool]:
     """Fold buckets within :data:`MERGE_DELTA_E` of a larger one into it.
 
     Largest first, so the colour that names a group is the one that covers the
@@ -350,9 +349,7 @@ def _merge_close_colors(
         lab = srgb_to_lab(rgb)
         for entry in kept:
             other = entry[2]
-            distance = (
-                (lab[0] - other[0]) ** 2 + (lab[1] - other[1]) ** 2 + (lab[2] - other[2]) ** 2
-            ) ** 0.5
+            distance = ((lab[0] - other[0]) ** 2 + (lab[1] - other[1]) ** 2 + (lab[2] - other[2]) ** 2) ** 0.5
             if distance < MERGE_DELTA_E:
                 entry[1] += count
                 break
@@ -499,11 +496,7 @@ def summarize_image_bytes(data: bytes) -> ImageSummary | None:
     merged, truncated = _merge_close_colors(_bucket_means(saturated_buckets), threshold_count)
     # Every colour over the threshold, uncapped, for the LINE (which applies
     # MAX_SUMMARY_COLORS when it prints).
-    listed = tuple(
-        ColorShare(rgb, count / total_opaque)
-        for rgb, count in merged
-        if count >= threshold_count
-    )
+    listed = tuple(ColorShare(rgb, count / total_opaque) for rgb, count in merged if count >= threshold_count)
     return ImageSummary(
         width,
         height,
@@ -652,18 +645,14 @@ def parse_color_list(value: object, *, what: str) -> tuple[list[RGB], str | None
             tokens.extend(item_tokens)
     else:
         return [], (
-            f"Error: {what} must be a list of hex colours such as "
-            f'["#0015A8", "#7B2CBF"] (got {type(value).__name__}).'
+            f'Error: {what} must be a list of hex colours such as ["#0015A8", "#7B2CBF"] (got {type(value).__name__}).'
         )
     colors: list[RGB] = []
     for token in tokens:
         rgb = parse_hex_color(token)
         if rgb is None:
             shown = token if len(token) <= _TOKEN_DISPLAY_CHARS else token[:_TOKEN_DISPLAY_CHARS] + "..."
-            return [], (
-                f"Error: {what} entry '{shown}' is not a 6-digit hex colour "
-                "(write it like #0015A8)."
-            )
+            return [], (f"Error: {what} entry '{shown}' is not a 6-digit hex colour (write it like #0015A8).")
         if not _is_checkable_color(rgb):
             return [], (
                 f"Error: {what} entry '{format_hex(rgb)}' is a grey, white, near-black "
@@ -734,9 +723,7 @@ def _matching_share(summary: ImageSummary, rgb: RGB) -> tuple[float, ColorShare 
     closest_distance = 0.0
     for color in summary.saturated or summary.colors:
         lab = color.lab if color.lab is not None else srgb_to_lab(color.rgb)
-        distance = (
-            (lab[0] - target[0]) ** 2 + (lab[1] - target[1]) ** 2 + (lab[2] - target[2]) ** 2
-        ) ** 0.5
+        distance = ((lab[0] - target[0]) ** 2 + (lab[1] - target[1]) ** 2 + (lab[2] - target[2]) ** 2) ** 0.5
         if distance > COLOR_MATCH_DELTA_E:
             continue
         matched += color.share
@@ -745,9 +732,7 @@ def _matching_share(summary: ImageSummary, rgb: RGB) -> tuple[float, ColorShare 
     return matched, closest
 
 
-def check_color_expectations(
-    summary: ImageSummary, *, expect: list[RGB], forbid: list[RGB]
-) -> list[str]:
+def check_color_expectations(summary: ImageSummary, *, expect: list[RGB], forbid: list[RGB]) -> list[str]:
     """The problems an ``expect_colors`` / ``forbid_colors`` check finds, if any.
 
     A colour is "present" when the exact saturated colours within
@@ -767,9 +752,7 @@ def check_color_expectations(
     problems: list[str] = []
     reasons: list[str] = []
     if summary.sampled:
-        reasons.append(
-            "the image was too large or too colourful to count every pixel and was sampled"
-        )
+        reasons.append("the image was too large or too colourful to count every pixel and was sampled")
     if summary.palette_cut:
         reasons.append(
             "the image has more distinct saturated colours than the check can compare, so "
@@ -783,8 +766,7 @@ def check_color_expectations(
         if closest is not None and share >= SATURATED_COLOR_MIN_SHARE:
             spelled = closest.hex if closest.hex != format_hex(rgb) else "exactly"
             problems.append(
-                f"forbidden colour {format_hex(rgb)} is present "
-                f"({spelled}, {_percent(share)} of the image)"
+                f"forbidden colour {format_hex(rgb)} is present ({spelled}, {_percent(share)} of the image)"
             )
         elif incomplete:
             problems.append(
@@ -795,10 +777,7 @@ def check_color_expectations(
         share, _ = _matching_share(summary, rgb)
         if share < SATURATED_COLOR_MIN_SHARE:
             present = (
-                ", ".join(
-                    f"{color.hex} {_percent(color.share)}"
-                    for color in summary.colors[:MAX_SUMMARY_COLORS]
-                )
+                ", ".join(f"{color.hex} {_percent(color.share)}" for color in summary.colors[:MAX_SUMMARY_COLORS])
                 or "none"
             )
             if len(summary.colors) > MAX_SUMMARY_COLORS:
@@ -812,9 +791,7 @@ def check_color_expectations(
     return problems
 
 
-async def run_color_check(
-    summary: ImageSummary, *, expect: list[RGB], forbid: list[RGB]
-) -> list[str]:
+async def run_color_check(summary: ImageSummary, *, expect: list[RGB], forbid: list[RGB]) -> list[str]:
     """:func:`check_color_expectations` on the parse executor.
 
     Unlike :func:`summarize_image` this does NOT swallow a failure: a gate the

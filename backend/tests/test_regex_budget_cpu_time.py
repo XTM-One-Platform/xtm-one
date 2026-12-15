@@ -25,12 +25,12 @@ import time
 
 import jsonschema
 import pytest
-
 from app.core import loop_watchdog
 from app.core.cpu_time import CpuStopwatch, process_cpu_clock
 from app.services import nova_matching, output_schema_validation, schema_guard
 from app.services.nova_matching import KeywordRule
-from app.services.output_schema_validation import output_schema_errors, output_schema_validator
+from app.services.output_schema_validation import (output_schema_errors,
+                                                   output_schema_validator)
 from app.tools import agent_loop
 from app.tools.agent_loop import coerce_tool_arguments
 

@@ -21,11 +21,11 @@ import json
 from pathlib import Path
 
 import pytest
-from PIL import Image
-
 from app.services.video_studio import clips, frame_qc, runners, text_drift
 from app.services.video_studio.jobs import JOB_FAILED, JOB_READY
-from tests.test_video_studio_shot_rescue import _logo, _png, take  # noqa: F401 - the run_clip fixture
+from PIL import Image
+from tests.test_video_studio_shot_rescue import (  # noqa: F401 - the run_clip fixture
+    _logo, _png, take)
 
 NAMES = ["start_picture", *text_drift.FRAMES]
 #: The pictures' heights in pixels: the start picture 900 tall, the frames 882 (1568 wide, 16:9).
@@ -57,7 +57,9 @@ def _answer(start: list[dict], first: list[dict], last: list[dict], unreadable: 
     )
 
 
-def _verdict(start: list[dict], first: list[dict], last: list[dict], unreadable: dict | None = None) -> text_drift.TextCheck:
+def _verdict(
+    start: list[dict], first: list[dict], last: list[dict], unreadable: dict | None = None
+) -> text_drift.TextCheck:
     reading = text_drift._parse(_answer(start, first, last, unreadable), NAMES)
     assert reading is not None
     return text_drift.verdict(reading, HEIGHTS)
@@ -74,7 +76,10 @@ def test_the_reading_comes_word_by_word_and_the_older_shapes_still_read():
     assert reading.unreadable == {"start_picture": 0, "first_frame": 0, "middle_frame": 0, "last_frame": 2}
     assert reading.words["last_frame"] == []
     # The older shape: one text per picture, every word at full confidence with no size.
-    old = text_drift._parse('{"start_picture": {"text": "Orchestration", "unreadable": 1}, "first_frame": "", "last_frame": "Orcheatration"}', NAMES)
+    old = text_drift._parse(
+        '{"start_picture": {"text": "Orchestration", "unreadable": 1}, "first_frame": "", "last_frame": "Orcheatration"}',
+        NAMES,
+    )
     assert old is not None and old.words == {} and old.words_of("last_frame") == [text_drift.Word("Orcheatration")]
     assert old.words_of("start_picture")[0].readable(900) and old.unreadable["start_picture"] == 1
     # A bare list of words, a word with a box and no height, a word that is no word, a malformed box.
@@ -89,13 +94,18 @@ def test_the_reading_comes_word_by_word_and_the_older_shapes_still_read():
         NAMES,
     )
     assert loose is not None
-    assert loose.words["start_picture"] == [text_drift.Word("Filigran"), text_drift.Word("Badge", 1.0, 0.05, (0.1, 0.1, 0.2, 0.05))]
+    assert loose.words["start_picture"] == [
+        text_drift.Word("Filigran"),
+        text_drift.Word("Badge", 1.0, 0.05, (0.1, 0.1, 0.2, 0.05)),
+    ]
     assert loose.words["first_frame"] == [text_drift.Word("Filigran")] and loose.texts["last_frame"] == ""
     assert text_drift._parse("no json", NAMES) is None and text_drift._parse("[1]", NAMES) is None
 
 
 def test_the_expected_words_are_the_ones_the_start_picture_reads_clearly():
-    reading = text_drift._parse(_answer([*FOREGROUND, *FLAGS, _word("Tiny", height=0.01), _word("Soft", confidence=0.59)], [], []), NAMES)
+    reading = text_drift._parse(
+        _answer([*FOREGROUND, *FLAGS, _word("Tiny", height=0.01), _word("Soft", confidence=0.59)], [], []), NAMES
+    )
     kept, left = text_drift.readable_words(reading.words_of("start_picture"), 900)
     assert [word.text for word in kept] == ["Filigran", "Orchestration"]
     # Each word left out says why it does not count: its confidence, and its height in the start picture's pixels.
@@ -109,7 +119,10 @@ def test_the_expected_words_are_the_ones_the_start_picture_reads_clearly():
     ]
     assert left[4].height_px == pytest.approx(9.0) and left[0].height_px == pytest.approx(10.8)
     # Without a size (an older reading) the height is not held against a word; a short word is never compared.
-    assert text_drift.readable_words([text_drift.Word("Filigran", 0.9), text_drift.Word("OK", 1.0)], 900) == ([text_drift.Word("Filigran", 0.9)], [])
+    assert text_drift.readable_words([text_drift.Word("Filigran", 0.9), text_drift.Word("OK", 1.0)], 900) == (
+        [text_drift.Word("Filigran", 0.9)],
+        [],
+    )
 
 
 # ── The verdict ───────────────────────────────────────────────────────────
@@ -120,7 +133,9 @@ def test_a_take_that_keeps_the_foreground_text_and_garbles_the_flags_passes():
         _word("Filgron", confidence=0.25, height=0.012, x=0.6, y=0.05),
         _word("Flgm", confidence=0.2, height=0.011, x=0.7, y=0.05),
     ]
-    verdict = _verdict([*FOREGROUND, *FLAGS], [*FOREGROUND, *garbled_flags], [*FOREGROUND, *garbled_flags], {"last_frame": 1})
+    verdict = _verdict(
+        [*FOREGROUND, *FLAGS], [*FOREGROUND, *garbled_flags], [*FOREGROUND, *garbled_flags], {"last_frame": 1}
+    )
     assert verdict.checked and not verdict.failed, verdict.reason
     assert verdict.expected == ["Filigran", "Orchestration"]
     assert [item.word for item in verdict.excluded] == ["Fillgran", "Flgrn", "Orchestrotion", "Bakery"]
@@ -144,20 +159,31 @@ def test_a_take_that_garbles_the_foreground_text_fails_naming_the_word_the_frame
     [drift] = verdict.drifts
     assert drift == text_drift.Drift("orchestration", "Orcheatration", "last_frame", (0.1, 0.3, 0.3, 0.06))
     assert verdict.failure == drift
-    assert verdict.reason.startswith('text drift: the video model redrew the text of the start picture - "orchestration" reads "Orcheatration" (last frame)')
+    assert verdict.reason.startswith(
+        'text drift: the video model redrew the text of the start picture - "orchestration" reads "Orcheatration" (last frame)'
+    )
     record = verdict.record()
     assert record["status"] == "failed"
-    assert record["failure"] == {"word": "orchestration", "seen": "Orcheatration", "frame": "last_frame", "box": [0.1, 0.3, 0.3, 0.06]}
+    assert record["failure"] == {
+        "word": "orchestration",
+        "seen": "Orcheatration",
+        "frame": "last_frame",
+        "box": [0.1, 0.3, 0.3, 0.06],
+    }
     # A near miss of a word the start picture holds unreadable is no drift: "Flgrn" was never compared.
     assert _verdict([*FOREGROUND, *FLAGS], FOREGROUND, [*FOREGROUND, _word("Flgrm", confidence=0.9)]).drifts == []
 
 
 def test_a_take_that_adds_a_new_word_is_reported_and_not_failed():
-    verdict = _verdict([*FOREGROUND, *FLAGS], FOREGROUND, [*FOREGROUND, _word("WELCOME", x=0.5, y=0.6), _word("Bakery", x=0.5, y=0.8)])
+    verdict = _verdict(
+        [*FOREGROUND, *FLAGS], FOREGROUND, [*FOREGROUND, _word("WELCOME", x=0.5, y=0.6), _word("Bakery", x=0.5, y=0.8)]
+    )
     assert not verdict.failed
     # "Bakery" is a flag's word, at any confidence: not new (and no near miss of a word checked); "WELCOME" is new.
     assert verdict.hallucinated == [text_drift.NewText("WELCOME", "last_frame", (0.5, 0.6, 0.3, 0.06))]
-    assert verdict.new_text_note.startswith('The take shows text the start picture does not: "WELCOME" (last frame) - hallucinated lettering')
+    assert verdict.new_text_note.startswith(
+        'The take shows text the start picture does not: "WELCOME" (last frame) - hallucinated lettering'
+    )
     assert verdict.record()["hallucinated"] == [{"word": "WELCOME", "frame": "last_frame"}]
     # New lettering too small or too soft to read is no report: it is the unreadable count's.
     small = _verdict([*FOREGROUND, *FLAGS], FOREGROUND, [*FOREGROUND, _word("Noise", confidence=0.3, height=0.01)])
@@ -175,7 +201,9 @@ def test_the_start_pictures_own_illegible_lettering_is_the_baseline_of_the_unrea
     worse = _verdict([*FOREGROUND, *FLAGS], FOREGROUND, FOREGROUND, {"last_frame": 5})
     assert worse.failed and worse.unreadable == [("last_frame", 1)] and worse.failure is None
     assert "text the start picture reads drawn unreadable (1 place in the last frame)" in worse.reason
-    reading = text_drift._parse(_answer([*FOREGROUND, *FLAGS], FOREGROUND, [], {"start_picture": 1, "last_frame": 4}), NAMES)
+    reading = text_drift._parse(
+        _answer([*FOREGROUND, *FLAGS], FOREGROUND, [], {"start_picture": 1, "last_frame": 4}), NAMES
+    )
     assert text_drift.illegible_counts(reading, HEIGHTS) == {
         "start_picture": 5,
         "first_frame": 0,
@@ -193,7 +221,10 @@ def test_the_frame_qc_text_match_reads_the_expected_words_alone():
     assert frame_qc.text_match(verdict.texts["start_picture"], verdict.texts["first_frame"]) < 1.0
     # A check from before the words were sized keeps its text as the expected text.
     assert text_drift.TextCheck(True, texts={"start_picture": "Filigran Badge"}).expected_text == "Filigran Badge"
-    assert text_drift.TextCheck(True, texts={"start_picture": "Filigran Badge"}).record()["words_checked"] == ["Filigran", "Badge"]
+    assert text_drift.TextCheck(True, texts={"start_picture": "Filigran Badge"}).record()["words_checked"] == [
+        "Filigran",
+        "Badge",
+    ]
     assert text_drift.TextCheck(False, note="not checked").record() == {
         "status": "skipped",
         "words_checked": [],
@@ -233,7 +264,11 @@ def test_run_clip_keeps_the_text_check_with_the_take_and_stores_the_failed_words
     verdict = text_drift.TextCheck(
         True,
         [text_drift.Drift("orchestration", "Orcheatration", "last_frame", (0.1, 0.3, 0.3, 0.06))],
-        texts={"start_picture": "Filigran Orchestration", "first_frame": "Filigran Orchestration", "last_frame": "Filigran Orcheatration"},
+        texts={
+            "start_picture": "Filigran Orchestration",
+            "first_frame": "Filigran Orchestration",
+            "last_frame": "Filigran Orcheatration",
+        },
         expected=["Filigran", "Orchestration"],
         excluded=[text_drift.Excluded("Fillgran", 0.3, 10.8)],
         frame_paths=paths,
@@ -262,10 +297,18 @@ def test_run_clip_keeps_the_text_check_with_the_take_and_stores_the_failed_words
     asyncio.run(runners.run_clip(str(take.row.id)))
     row = take.row
     assert row.status == JOB_FAILED
-    assert row.error.startswith('text drift: the video model redrew the text of the start picture - "orchestration" reads "Orcheatration" (last frame)')
-    qc = next(qc for qc in [row.params.get(frame_qc.QC_KEY), *(a.get("frame_qc") for a in row.params.get(clips.ATTEMPTS) or [])] if qc)
+    assert row.error.startswith(
+        'text drift: the video model redrew the text of the start picture - "orchestration" reads "Orcheatration" (last frame)'
+    )
+    qc = next(
+        qc
+        for qc in [row.params.get(frame_qc.QC_KEY), *(a.get("frame_qc") for a in row.params.get(clips.ATTEMPTS) or [])]
+        if qc
+    )
     record = frame_qc.text_check(qc)
-    assert record["words_checked"] == ["Filigran", "Orchestration"] and record["excluded"] == [{"word": "Fillgran", "confidence": 0.3}]
+    assert record["words_checked"] == ["Filigran", "Orchestration"] and record["excluded"] == [
+        {"word": "Fillgran", "confidence": 0.3}
+    ]
     crop_id = record["failure"]["crop_file_id"]
     assert row.error.endswith(f"(crop: file `{crop_id}`)") and record["failure"]["word"] == "orchestration"
     # The crop is the word's box out of the last frame, grown by half its height, a file of the take.
@@ -305,4 +348,7 @@ def test_run_clip_records_a_passed_text_check_and_says_the_new_text(take, monkey
     assert row.status == JOB_READY, row.error
     record = frame_qc.text_check(row.params[frame_qc.QC_KEY])
     assert record["status"] == "passed" and record["hallucinated"] == [{"word": "WELCOME", "frame": "first_frame"}]
-    assert any(note.startswith('The take shows text the start picture does not: "WELCOME" (first frame)') for note in row.params["notes"])
+    assert any(
+        note.startswith('The take shows text the start picture does not: "WELCOME" (first frame)')
+        for note in row.params["notes"]
+    )

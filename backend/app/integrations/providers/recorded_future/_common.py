@@ -27,7 +27,6 @@ from __future__ import annotations
 from typing import Any
 
 import httpx
-
 from app.core.egress import egress_client
 
 _PROVIDER = "Recorded Future"
@@ -39,9 +38,7 @@ _SOURCE = "integration:recorded_future"
 DEFAULT_BASE_URL = "https://api.recordedfuture.com"
 
 # Entity types accepted by the Connect API v2 lookup / search paths.
-ENTITY_TYPES: frozenset[str] = frozenset(
-    {"ip", "domain", "url", "hash", "vulnerability", "malware", "company"}
-)
+ENTITY_TYPES: frozenset[str] = frozenset({"ip", "domain", "url", "hash", "vulnerability", "malware", "company"})
 
 # Entity types whose Connect API v2 exposes a ``/v2/{type}/riskrules`` endpoint.
 # Malware entities are scored differently and have no risk-rule catalogue, so
@@ -58,10 +55,7 @@ DEFAULT_FIELDS: dict[str, str] = {
     "domain": "entity,risk,intelCard,relatedEntities,timestamps",
     "url": "entity,risk,intelCard,relatedEntities,timestamps",
     "hash": "entity,risk,intelCard,hashAlgorithm,relatedEntities,timestamps",
-    "vulnerability": (
-        "entity,risk,intelCard,cvssv3,cvss,nvdDescription,"
-        "lifecycleStage,relatedEntities,timestamps"
-    ),
+    "vulnerability": ("entity,risk,intelCard,cvssv3,cvss,nvdDescription,lifecycleStage,relatedEntities,timestamps"),
     "malware": "entity,intelCard,relatedEntities,timestamps",
     "company": "entity,risk,intelCard,relatedEntities,timestamps",
 }

@@ -18,20 +18,15 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import autonomous, cut_turn_resume, in_process_runs
-from app.services.cut_turn_resume import (
-    AWAITING_AUTO_RESUME_KEY,
-    AWAITING_SINCE_KEY,
-    PARENT_ADOPTION_GRACE_SECONDS,
-    PENDING_KEY,
-    CutTurn,
-    adoptable_parent_run,
-    enqueue_cut_turn,
-    queued_conversations,
-    record_key,
-    resuming_key,
-)
+from app.services.cut_turn_resume import (AWAITING_AUTO_RESUME_KEY,
+                                          AWAITING_SINCE_KEY,
+                                          PARENT_ADOPTION_GRACE_SECONDS,
+                                          PENDING_KEY, CutTurn,
+                                          adoptable_parent_run,
+                                          enqueue_cut_turn,
+                                          queued_conversations, record_key,
+                                          resuming_key)
 from app.services.orchestration_adapters.assignment import execution_dedup_key
 
 CONV = "11111111-1111-1111-1111-111111111111"
@@ -371,8 +366,12 @@ async def test_the_resume_hands_the_parent_to_the_turn(monkeypatch):
     from app.services import parent_wake, turn_checkpoint
 
     conv = SimpleNamespace(
-        id=uuid.UUID(CONV), user_id=uuid.UUID(USER), agent_id=None, channel="web",
-        channel_thread_id=None, tool_overrides_json=None,
+        id=uuid.UUID(CONV),
+        user_id=uuid.UUID(USER),
+        agent_id=None,
+        channel="web",
+        channel_thread_id=None,
+        tool_overrides_json=None,
     )
     msg = SimpleNamespace(id=uuid.UUID(MSG), role="user", content="go on", sequence=3)
     answers = [conv, msg, None]

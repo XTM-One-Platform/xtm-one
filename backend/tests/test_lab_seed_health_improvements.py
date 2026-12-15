@@ -34,14 +34,21 @@ def _rows():
     module = _load(SCRIPT, "lab_seed_concierge_improvements")
     keys = ("agent", "skill1", "skill2", "assignment", "assignment2", "flow", "flow2")
     targets = {key: str(uuid.uuid4()) for key in keys}
-    texts = {"agent": "Persona.\n", "skill1": "Skill.\n", "skill2": "Other.\n", "assignment": "Prompt.\n",
-             "assignment2": "Sweep.\n"}
+    texts = {
+        "agent": "Persona.\n",
+        "skill1": "Skill.\n",
+        "skill2": "Other.\n",
+        "assignment": "Prompt.\n",
+        "assignment2": "Sweep.\n",
+    }
     admin, agent = str(uuid.uuid4()), targets["agent"]
     return module, targets, texts, admin, module.plan_proposals(targets, texts, admin, agent, datetime.now(UTC))
 
 
 def test_the_proposals_cover_every_type_status_and_verdict():
-    from app.models.improvement_proposal import EXPERIMENT_VERDICTS, PROPOSAL_STATUSES, PROPOSAL_TYPES, TARGET_OF
+    from app.models.improvement_proposal import (EXPERIMENT_VERDICTS,
+                                                 PROPOSAL_STATUSES,
+                                                 PROPOSAL_TYPES, TARGET_OF)
 
     _, _, _, _, rows = _rows()
     assert 25 <= len(rows) <= 40

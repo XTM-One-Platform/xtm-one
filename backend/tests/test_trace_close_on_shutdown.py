@@ -12,7 +12,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-
 from app.services import langfuse_tracing as lft
 from tests.ast_helpers import call_lines as _call_lines
 from tests.ast_helpers import function_node as _function_node

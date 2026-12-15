@@ -24,23 +24,10 @@ from typing import Any, NamedTuple
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._common import (
-    NO_COVERED_TECHNIQUE_HINT,
-    OFFSET_PROP,
-    TENANT_PROP,
-    _client,
-    _fmt_amount,
-    _fmt_rate,
-    _fmt_usd,
-    _grc_link,
-    _no_covered_technique,
-    _one_line,
-    _organization_scope,
-    _page,
-    _quarantined,
-    _resolve_tenant,
-    _trpc,
-)
+from ._common import (NO_COVERED_TECHNIQUE_HINT, OFFSET_PROP, TENANT_PROP,
+                      _client, _fmt_amount, _fmt_rate, _fmt_usd, _grc_link,
+                      _no_covered_technique, _one_line, _organization_scope,
+                      _page, _quarantined, _resolve_tenant, _trpc)
 
 logger = logging.getLogger(__name__)
 
@@ -143,94 +130,178 @@ _PROFILE_QUESTIONS: tuple[_ProfileQuestion, ...] = (
     _ProfileQuestion("Revenue and margin", "annual_revenue", "annualRevenue", "usd", "Annual revenue"),
     _ProfileQuestion("Revenue and margin", "gross_margin_pct", "grossMarginPct", "pct", "Gross margin"),
     _ProfileQuestion(
-        "Revenue and margin", "operating_days_band", "operatingDaysBand", "band", "Operating days per year",
+        "Revenue and margin",
+        "operating_days_band",
+        "operatingDaysBand",
+        "band",
+        "Operating days per year",
         ("about_250", "about_300", "continuous_365"),
     ),
     _ProfileQuestion("Revenue and margin", "seasonal_peak_pct", "seasonalPeakPct", "pct", "Seasonal peak uplift"),
     _ProfileQuestion(
-        "Digital dependency", "it_dependent_revenue_pct", "itDependentRevenuePct", "pct",
+        "Digital dependency",
+        "it_dependent_revenue_pct",
+        "itDependentRevenuePct",
+        "pct",
         "Revenue that stops while systems are down",
     ),
     _ProfileQuestion(
-        "Digital dependency", "time_to_revenue_impact_band", "timeToRevenueImpactBand", "band",
-        "Delay before an outage costs money", ("under_6h", "6_12h", "12_24h", "24_48h", "over_48h"),
+        "Digital dependency",
+        "time_to_revenue_impact_band",
+        "timeToRevenueImpactBand",
+        "band",
+        "Delay before an outage costs money",
+        ("under_6h", "6_12h", "12_24h", "24_48h", "over_48h"),
     ),
     _ProfileQuestion(
-        "Digital dependency", "full_restore_band", "fullRestoreBand", "band", "Time to full restore, backups intact",
+        "Digital dependency",
+        "full_restore_band",
+        "fullRestoreBand",
+        "band",
+        "Time to full restore, backups intact",
         ("under_1d", "1_3d", "3_7d", "1_2w", "over_2w", "unknown"),
     ),
     _ProfileQuestion(
-        "Digital dependency", "revenue_recapture_band", "revenueRecaptureBand", "band",
-        "Revenue recaptured after an outage", ("mostly_lost", "partly_deferred", "mostly_deferred"),
+        "Digital dependency",
+        "revenue_recapture_band",
+        "revenueRecaptureBand",
+        "band",
+        "Revenue recaptured after an outage",
+        ("mostly_lost", "partly_deferred", "mostly_deferred"),
     ),
     _ProfileQuestion(
-        "Digital dependency", "restore_test_recency", "restoreTestRecency", "band", "Last restore test",
+        "Digital dependency",
+        "restore_test_recency",
+        "restoreTestRecency",
+        "band",
+        "Last restore test",
         ("within_12m", "over_12m", "never"),
     ),
     _ProfileQuestion(
-        "Data held", "records_held_gate", "recordsHeldGate", "bool",
+        "Data held",
+        "records_held_gate",
+        "recordsHeldGate",
+        "bool",
         "Holds personal data beyond its own employees",
     ),
     _ProfileQuestion(
-        "Data held", "individuals_band", "individualsBand", "band", "Individuals whose personal data is held",
+        "Data held",
+        "individuals_band",
+        "individualsBand",
+        "band",
+        "Individuals whose personal data is held",
         ("under_100k", "100k_500k", "500k_1m", "1m_5m", "over_5m"),
     ),
     _ProfileQuestion(
-        "Data held", "card_transactions_band", "cardTransactionsBand", "band", "Card transactions per year",
+        "Data held",
+        "card_transactions_band",
+        "cardTransactionsBand",
+        "band",
+        "Card transactions per year",
         ("none", "under_500k", "500k_5m", "over_5m"),
     ),
     _ProfileQuestion(
-        "Data held", "sensitive_records_band", "sensitiveRecordsBand", "band",
-        "Sensitive records (health, biometric, financial identifiers)", ("none", "under_100k", "100k_1m", "over_1m"),
+        "Data held",
+        "sensitive_records_band",
+        "sensitiveRecordsBand",
+        "band",
+        "Sensitive records (health, biometric, financial identifiers)",
+        ("none", "under_100k", "100k_1m", "over_1m"),
     ),
     _ProfileQuestion(
-        "Data held", "largest_repository_band", "largestRepositoryBand", "band",
-        "Individuals held in the largest single system", ("under_100k", "100k_500k", "500k_1m", "1m_5m", "over_5m"),
+        "Data held",
+        "largest_repository_band",
+        "largestRepositoryBand",
+        "band",
+        "Individuals held in the largest single system",
+        ("under_100k", "100k_500k", "500k_1m", "1m_5m", "over_5m"),
     ),
     _ProfileQuestion(
-        "Regulatory", "regulatory_regime", "regulatoryRegime", "band", "Strictest regulatory regime that applies",
+        "Regulatory",
+        "regulatory_regime",
+        "regulatoryRegime",
+        "band",
+        "Strictest regulatory regime that applies",
         ("none", "nis2_essential", "nis2_important", "dora", "other_sectoral"),
     ),
     _ProfileQuestion(
-        "Customers and contracts", "customer_count_band", "customerCountBand", "band", "Customer count",
+        "Customers and contracts",
+        "customer_count_band",
+        "customerCountBand",
+        "band",
+        "Customer count",
         ("under_1k", "1k_10k", "10k_100k", "100k_1m", "over_1m"),
     ),
     _ProfileQuestion("Customers and contracts", "b2c_revenue_pct", "b2cRevenuePct", "pct", "B2C share of revenue"),
     _ProfileQuestion(
-        "Customers and contracts", "recurring_revenue_pct", "recurringRevenuePct", "pct", "Recurring share of revenue",
+        "Customers and contracts",
+        "recurring_revenue_pct",
+        "recurringRevenuePct",
+        "pct",
+        "Recurring share of revenue",
     ),
     _ProfileQuestion(
-        "Customers and contracts", "contracted_revenue_band", "contractedRevenueBand", "band",
-        "Share of revenue under SLA or breach-liability clauses", ("none", "under_25", "25_75", "over_75"),
+        "Customers and contracts",
+        "contracted_revenue_band",
+        "contractedRevenueBand",
+        "band",
+        "Share of revenue under SLA or breach-liability clauses",
+        ("none", "under_25", "25_75", "over_75"),
     ),
     _ProfileQuestion(
-        "Customers and contracts", "contractual_liability_cap_band", "contractualLiabilityCapBand", "band",
-        "Contractual liability cap, as a share of that revenue", ("under_25", "25_100", "100_200", "over_200", "no_cap"),
+        "Customers and contracts",
+        "contractual_liability_cap_band",
+        "contractualLiabilityCapBand",
+        "band",
+        "Contractual liability cap, as a share of that revenue",
+        ("under_25", "25_100", "100_200", "over_200", "no_cap"),
     ),
     _ProfileQuestion(
-        "Funds and IP", "payment_flow_daily_value_band", "paymentFlowDailyValueBand", "band",
-        "Daily value of outbound electronic payments, in USD",("under_100k", "100k_500k", "500k_1m", "1m_5m", "over_5m"),
+        "Funds and IP",
+        "payment_flow_daily_value_band",
+        "paymentFlowDailyValueBand",
+        "band",
+        "Daily value of outbound electronic payments, in USD",
+        ("under_100k", "100k_500k", "500k_1m", "1m_5m", "over_5m"),
     ),
     _ProfileQuestion(
-        "Funds and IP", "out_of_band_verification_gate", "outOfBandVerificationGate", "bool",
+        "Funds and IP",
+        "out_of_band_verification_gate",
+        "outOfBandVerificationGate",
+        "bool",
         "Out-of-band verification above an approval ceiling",
     ),
     _ProfileQuestion("Funds and IP", "out_of_band_threshold", "outOfBandThreshold", "usd", "Approval ceiling"),
     _ProfileQuestion(
-        "Funds and IP", "rd_ip_value_band", "rdIpValueBand", "band", "R&D and IP value, as a share of revenue",
+        "Funds and IP",
+        "rd_ip_value_band",
+        "rdIpValueBand",
+        "band",
+        "R&D and IP value, as a share of revenue",
         ("none", "under_2", "2_8", "over_8"),
     ),
     _ProfileQuestion(
-        "Extortion", "ransom_payment_posture", "ransomPaymentPosture", "bool",
+        "Extortion",
+        "ransom_payment_posture",
+        "ransomPaymentPosture",
+        "bool",
         "Would pay a ransom",
     ),
     _ProfileQuestion("Extortion", "ransom_payment_ceiling", "ransomPaymentCeiling", "usd", "Ransom payment ceiling"),
     _ProfileQuestion(
-        "Loss history", "worst_outage_band", "worstOutageBand", "band", "Worst outage, past three years",
+        "Loss history",
+        "worst_outage_band",
+        "worstOutageBand",
+        "band",
+        "Worst outage, past three years",
         ("none", "under_1d", "1_3d", "3_7d", "1_2w", "over_2w"),
     ),
     _ProfileQuestion(
-        "Loss history", "costliest_incident_band", "costliestIncidentBand", "band", "Costliest incident, past three years",
+        "Loss history",
+        "costliest_incident_band",
+        "costliestIncidentBand",
+        "band",
+        "Costliest incident, past three years",
         ("none", "under_25k", "25k_100k", "100k_500k", "500k_2m", "over_2m"),
     ),
 )
@@ -277,10 +348,7 @@ def _fmt_crq_settings(settings: dict) -> str:
     lines = ["CRQ engine settings:"]
     if "iterations" in settings:
         iterations = settings["iterations"]
-        lines.append(
-            "  Simulation iterations: "
-            + (f"{iterations:,}" if isinstance(iterations, int) else "not set")
-        )
+        lines.append("  Simulation iterations: " + (f"{iterations:,}" if isinstance(iterations, int) else "not set"))
     weights = [
         f"{label} {_fmt_rate(settings[key])}"
         for key, label in (
@@ -305,9 +373,7 @@ def _fmt_crq_settings(settings: dict) -> str:
             + (f"{days} days" if days is not None else "no limit (window off)")
         )
     if "unknownCriticalityCountsAs" in settings:
-        lines.append(
-            f"  Unknown criticality counts as: {settings['unknownCriticalityCountsAs']}"
-        )
+        lines.append(f"  Unknown criticality counts as: {settings['unknownCriticalityCountsAs']}")
     if "unknownExposureCountsAs" in settings:
         lines.append(f"  Unknown exposure counts as: {settings['unknownExposureCountsAs']}")
     return "\n".join(lines)
@@ -333,15 +399,10 @@ def _fmt_run(run: dict) -> str:
             f"  Vulnerability: P5 {_fmt_rate(run.get('vulnerabilityP5'))} / "
             f"P50 {_fmt_rate(run['vulnerabilityP50'])} / "
             f"P95 {_fmt_rate(run.get('vulnerabilityP95'))}"
-            + (
-                f", mean {_fmt_rate(run['vulnerabilityMean'])}"
-                if run.get("vulnerabilityMean") is not None
-                else ""
-            )
+            + (f", mean {_fmt_rate(run['vulnerabilityMean'])}" if run.get("vulnerabilityMean") is not None else "")
         )
     lines.append(
-        "  LEF (loss event frequency): "
-        + _band(run.get("lefMean"), run.get("lefP10"), run.get("lefP90"), _fmt_rate)
+        "  LEF (loss event frequency): " + _band(run.get("lefMean"), run.get("lefP10"), run.get("lefP90"), _fmt_rate)
     )
     lines.append(
         "  ALE (annualized loss expectancy): "
@@ -351,15 +412,14 @@ def _fmt_run(run: dict) -> str:
         lines.append(
             "  Loss of one successful attack: "
             + _band(
-                run["magnitudeMean"], run.get("magnitudeP10"),
-                run.get("magnitudeP90"), _fmt_amount,
+                run["magnitudeMean"],
+                run.get("magnitudeP10"),
+                run.get("magnitudeP90"),
+                _fmt_amount,
             )
         )
     if run.get("tefLikely") is not None:
-        lines.append(
-            f"  TEF: min {run.get('tefMin')} / likely {run.get('tefLikely')} "
-            f"/ max {run.get('tefMax')}"
-        )
+        lines.append(f"  TEF: min {run.get('tefMin')} / likely {run.get('tefLikely')} / max {run.get('tefMax')}")
     outcomes = [
         f"{label} {run[key]:.0%}"
         for key, label in (
@@ -373,10 +433,7 @@ def _fmt_run(run: dict) -> str:
     if outcomes:
         lines.append(f"  Attack outcomes: {', '.join(outcomes)}")
     if run.get("techniqueCount") is not None:
-        lines.append(
-            f"  Techniques: {run.get('coveredTechniqueCount', 0)} covered "
-            f"of {run['techniqueCount']}"
-        )
+        lines.append(f"  Techniques: {run.get('coveredTechniqueCount', 0)} covered of {run['techniqueCount']}")
         if _no_covered_technique(run):
             lines.append(f"  Coverage: {NO_COVERED_TECHNIQUE_HINT}")
     return "\n".join(lines)
@@ -627,12 +684,8 @@ def _empty_what_if_reason(latest: dict[str, Any] | None, err: str | None) -> str
     )
 
 
-def register(
-    base_url: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
-    async def run_opencrq_crq_simulation(
-        risk_scenario_id: str = "", family: str = "", tenant_id: str = ""
-    ) -> str:
+def register(base_url: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
+    async def run_opencrq_crq_simulation(risk_scenario_id: str = "", family: str = "", tenant_id: str = "") -> str:
         if not risk_scenario_id:
             return "risk_scenario_id is required."
         if family and family not in FIGURE_FAMILIES:
@@ -672,9 +725,7 @@ def register(
             + f". Check its status with get_opencrq_job, then read results with {read}."
         )
 
-    async def get_opencrq_crq_run(
-        risk_scenario_id: str = "", run_id: str = "", tenant_id: str = ""
-    ) -> str:
+    async def get_opencrq_crq_run(risk_scenario_id: str = "", run_id: str = "", tenant_id: str = "") -> str:
         if not risk_scenario_id and not run_id:
             return "Provide risk_scenario_id (latest run) or run_id (specific run)."
         tenant, err = await _resolve_tenant(base_url, headers, tenant_id)
@@ -682,8 +733,12 @@ def register(
             return err
         if run_id:
             run, err = await _trpc(
-                base_url, headers, "crqIndicators.getRunWithScores",
-                "get CRQ run", input={"runId": run_id}, tenant_id=tenant,
+                base_url,
+                headers,
+                "crqIndicators.getRunWithScores",
+                "get CRQ run",
+                input={"runId": run_id},
+                tenant_id=tenant,
             )
             if err:
                 return err
@@ -708,17 +763,17 @@ def register(
                 return _quarantined("", out, "CRQ run (technique names)")
             return out
         run, err = await _trpc(
-            base_url, headers, "crqIndicators.getLatestRun",
+            base_url,
+            headers,
+            "crqIndicators.getLatestRun",
             "get latest CRQ run",
-            input={"riskScenarioId": risk_scenario_id}, tenant_id=tenant,
+            input={"riskScenarioId": risk_scenario_id},
+            tenant_id=tenant,
         )
         if err:
             return err
         if not run:
-            return (
-                "No CRQ simulation run recorded for this risk scenario. "
-                "Start one with run_opencrq_crq_simulation."
-            )
+            return "No CRQ simulation run recorded for this risk scenario. Start one with run_opencrq_crq_simulation."
         return _fmt_run(run)
 
     async def list_opencrq_crq_run_history(
@@ -743,9 +798,12 @@ def register(
         if err:
             return err
         runs, err = await _trpc(
-            base_url, headers, "crqIndicators.getRunHistory",
+            base_url,
+            headers,
+            "crqIndicators.getRunHistory",
             "get CRQ run history",
-            input={"riskScenarioId": risk_scenario_id}, tenant_id=tenant,
+            input={"riskScenarioId": risk_scenario_id},
+            tenant_id=tenant,
         )
         if err:
             return err
@@ -884,15 +942,16 @@ def register(
         if not risk_scenario_id:
             return "risk_scenario_id is required."
         async with _client(headers, timeout=30) as client:
-            tenant, err = await _resolve_tenant(
-                base_url, headers, tenant_id, client=client
-            )
+            tenant, err = await _resolve_tenant(base_url, headers, tenant_id, client=client)
             if err:
                 return err
             results, err = await _trpc(
-                base_url, headers, "crqIndicators.getWhatIfResults",
+                base_url,
+                headers,
+                "crqIndicators.getWhatIfResults",
                 "get CRQ what-if results",
-                input={"riskScenarioId": risk_scenario_id}, tenant_id=tenant,
+                input={"riskScenarioId": risk_scenario_id},
+                tenant_id=tenant,
                 client=client,
             )
             if err:
@@ -909,18 +968,17 @@ def register(
                 )
                 return _empty_what_if_reason(latest, latest_err)
             capabilities, names_err = await _trpc(
-                base_url, headers, "controlCapabilities.getControlCapabilities",
-                "list control capabilities", tenant_id=tenant, client=client,
+                base_url,
+                headers,
+                "controlCapabilities.getControlCapabilities",
+                "list control capabilities",
+                tenant_id=tenant,
+                client=client,
             )
         # Without the names the rows still stand on their capability ids.
         known = [] if names_err else capabilities or []
-        names = {
-            c.get("id"): f"{_one_line(c.get('externalId'), 40)} {_one_line(c.get('name'), 200)}"
-            for c in known
-        }
-        results = sorted(
-            results, key=lambda r: r.get("aleReductionMean") or 0, reverse=True
-        )
+        names = {c.get("id"): f"{_one_line(c.get('externalId'), 40)} {_one_line(c.get('name'), 200)}" for c in known}
+        results = sorted(results, key=lambda r: r.get("aleReductionMean") or 0, reverse=True)
         total = len(results)
         if control_id:
             wanted = {control_id} | {c.get("id") for c in known if c.get("externalId") == control_id}
@@ -934,16 +992,11 @@ def register(
         lines = []
         for r in shown:
             moves = ", ".join(
-                f"{axis} {r.get(f'current{axis.capitalize()}')} -> "
-                f"{r.get(f'upgraded{axis.capitalize()}')}"
+                f"{axis} {r.get(f'current{axis.capitalize()}')} -> {r.get(f'upgraded{axis.capitalize()}')}"
                 for axis in ("strength", "coverage")
             )
             control_id = r.get("controlId", "unknown")
-            label = (
-                f"{names[control_id]} (id: {control_id})"
-                if control_id in names
-                else control_id
-            )
+            label = f"{names[control_id]} (id: {control_id})" if control_id in names else control_id
             lines.append(
                 f"- control {label} "
                 f"({r.get('dimension', 'unknown')} upgrade): {moves}: "
@@ -959,21 +1012,22 @@ def register(
             more,
         )
 
-    async def get_opencrq_tef_input(
-        risk_scenario_id: str = "", tenant_id: str = ""
-    ) -> str:
+    async def get_opencrq_tef_input(risk_scenario_id: str = "", tenant_id: str = "") -> str:
         if not risk_scenario_id:
             return "risk_scenario_id is required."
         scenario = {"riskScenarioId": risk_scenario_id}
         async with _client(headers, timeout=30) as client:
-            tenant, err = await _resolve_tenant(
-                base_url, headers, tenant_id, client=client
-            )
+            tenant, err = await _resolve_tenant(base_url, headers, tenant_id, client=client)
             if err:
                 return err
             mode, err = await _trpc(
-                base_url, headers, "crqIndicators.getTefMode", "get TEF mode",
-                input=scenario, tenant_id=tenant, client=client,
+                base_url,
+                headers,
+                "crqIndicators.getTefMode",
+                "get TEF mode",
+                input=scenario,
+                tenant_id=tenant,
+                client=client,
             )
             if err:
                 return err
@@ -983,16 +1037,18 @@ def register(
                 else ("crqIndicators.getTefInput", "get TEF input")
             )
             tef, err = await _trpc(
-                base_url, headers, procedure, action,
-                input=scenario, tenant_id=tenant, client=client,
+                base_url,
+                headers,
+                procedure,
+                action,
+                input=scenario,
+                tenant_id=tenant,
+                client=client,
             )
         if err:
             return err
         if not tef:
-            return (
-                f"TEF of risk scenario {risk_scenario_id}: manual, with no value "
-                "entered yet."
-            )
+            return f"TEF of risk scenario {risk_scenario_id}: manual, with no value entered yet."
         triplet = (
             f"min {_fmt_rate(tef.get('min'))} / likely {_fmt_rate(tef.get('likely'))} / "
             f"max {_fmt_rate(tef.get('max'))} events per year"
@@ -1031,34 +1087,33 @@ def register(
             if any(v is None for v in values):
                 return "min_value, likely_value and max_value are required with mode=manual."
             if min_value < 0 or likely_value <= 0 or max_value <= 0:
-                return (
-                    "min_value must be >= 0 and likely_value / max_value must "
-                    "be > 0."
-                )
+                return "min_value must be >= 0 and likely_value / max_value must be > 0."
             if not min_value <= likely_value <= max_value:
                 return "Values must satisfy min_value <= likely_value <= max_value."
         async with _client(headers, timeout=30) as client:
-            tenant, err = await _resolve_tenant(
-                base_url, headers, tenant_id, client=client
-            )
+            tenant, err = await _resolve_tenant(base_url, headers, tenant_id, client=client)
             if err:
                 return err
             # Leaving auto copies the automatic estimate into the manual values,
             # so the switch goes first and the values land over it.
             _, err = await _trpc(
-                base_url, headers, "crqIndicators.setTefMode", "set TEF mode",
+                base_url,
+                headers,
+                "crqIndicators.setTefMode",
+                "set TEF mode",
                 input={"riskScenarioId": risk_scenario_id, "tefMode": mode},
-                mutation=True, tenant_id=tenant, client=client,
+                mutation=True,
+                tenant_id=tenant,
+                client=client,
             )
             if err:
                 return err
             if mode == "auto":
-                return (
-                    f"Risk scenario {risk_scenario_id} uses the automatic TEF "
-                    "estimate again."
-                )
+                return f"Risk scenario {risk_scenario_id} uses the automatic TEF estimate again."
             _, err = await _trpc(
-                base_url, headers, "crqIndicators.upsertTefInput",
+                base_url,
+                headers,
+                "crqIndicators.upsertTefInput",
                 "update TEF input",
                 input={
                     "riskScenarioId": risk_scenario_id,
@@ -1066,7 +1121,9 @@ def register(
                     "likely": likely_value,
                     "max": max_value,
                 },
-                mutation=True, tenant_id=tenant, client=client,
+                mutation=True,
+                tenant_id=tenant,
+                client=client,
             )
         if err:
             return err
@@ -1080,8 +1137,11 @@ def register(
         if err:
             return err
         drivers, err = await _trpc(
-            base_url, headers, "lossDrivers.getLossDrivers",
-            "list loss drivers", tenant_id=tenant,
+            base_url,
+            headers,
+            "lossDrivers.getLossDrivers",
+            "list loss drivers",
+            tenant_id=tenant,
         )
         if err:
             return err
@@ -1101,17 +1161,19 @@ def register(
             f"... and {len(drivers) - 40} more." if len(drivers) > 40 else "",
         )
 
-    async def get_opencrq_loss_driver(
-        loss_driver_id: str = "", tenant_id: str = ""
-    ) -> str:
+    async def get_opencrq_loss_driver(loss_driver_id: str = "", tenant_id: str = "") -> str:
         if not loss_driver_id:
             return "loss_driver_id is required."
         tenant, err = await _resolve_tenant(base_url, headers, tenant_id)
         if err:
             return err
         driver, err = await _trpc(
-            base_url, headers, "lossDrivers.getLossDriver",
-            "get loss driver", input={"id": loss_driver_id}, tenant_id=tenant,
+            base_url,
+            headers,
+            "lossDrivers.getLossDriver",
+            "get loss driver",
+            input={"id": loss_driver_id},
+            tenant_id=tenant,
         )
         if err:
             return err
@@ -1141,10 +1203,7 @@ def register(
         if not risk_scenario_id:
             return "risk_scenario_id is required."
         if not estimates:
-            return (
-                "estimates is required - a list of objects with "
-                "loss_driver_id and min/likely/max values."
-            )
+            return "estimates is required - a list of objects with loss_driver_id and min/likely/max values."
         cleaned = []
         reverted: list[str] = []
         seen: set[str] = set()
@@ -1182,25 +1241,22 @@ def register(
             if any(v < 0 for v in known):
                 return "estimate values must be >= 0."
             if known != sorted(known):
-                return (
-                    "each estimate must satisfy min_value <= likely_value "
-                    "<= max_value (among the provided values)."
-                )
+                return "each estimate must satisfy min_value <= likely_value <= max_value (among the provided values)."
             cleaned.append({"lossDriverId": driver_id, "action": "set", **values})
         # The write is guarded by a fingerprint of the rows read last: the
         # newest updatedAt and the row count (a deletion cannot lower the
         # newest date).
         async with _client(headers, timeout=30) as client:
-            tenant, err = await _resolve_tenant(
-                base_url, headers, tenant_id, client=client
-            )
+            tenant, err = await _resolve_tenant(base_url, headers, tenant_id, client=client)
             if err:
                 return err
             rows, err = await _trpc(
-                base_url, headers,
+                base_url,
+                headers,
                 "scenarioLossEstimates.getScenarioLossEstimates",
                 "list loss estimates",
-                input={"riskScenarioId": risk_scenario_id}, tenant_id=tenant,
+                input={"riskScenarioId": risk_scenario_id},
+                tenant_id=tenant,
                 client=client,
             )
             if err:
@@ -1208,7 +1264,8 @@ def register(
             rows = rows or []
             stamps = [r["updatedAt"] for r in rows if r.get("updatedAt")]
             _, err = await _trpc(
-                base_url, headers,
+                base_url,
+                headers,
                 "scenarioLossEstimates.upsertScenarioLossEstimates",
                 "update loss estimates",
                 input={
@@ -1218,7 +1275,9 @@ def register(
                     "rowCount": len(rows),
                     **({"revertLossDriverIds": reverted} if reverted else {}),
                 },
-                mutation=True, tenant_id=tenant, client=client,
+                mutation=True,
+                tenant_id=tenant,
+                client=client,
             )
         if getattr(err, "reason", None) == "STALE_WRITE":
             return (
@@ -1240,8 +1299,11 @@ def register(
         if err:
             return err
         settings, err = await _trpc(
-            base_url, headers, "crqIndicatorSettings.getCrqIndicatorSettings",
-            "get CRQ settings", tenant_id=tenant,
+            base_url,
+            headers,
+            "crqIndicatorSettings.getCrqIndicatorSettings",
+            "get CRQ settings",
+            tenant_id=tenant,
         )
         if err:
             return err
@@ -1282,9 +1344,7 @@ def register(
             payload["measuredValidityDays"] = measured_validity_days or None
         if unknown_criticality_counts_as:
             if unknown_criticality_counts_as not in _DECLARED_CRITICALITIES:
-                return "unknown_criticality_counts_as must be among: " + ", ".join(
-                    _DECLARED_CRITICALITIES
-                ) + "."
+                return "unknown_criticality_counts_as must be among: " + ", ".join(_DECLARED_CRITICALITIES) + "."
             payload["unknownCriticalityCountsAs"] = unknown_criticality_counts_as
         if unknown_exposure_counts_as:
             if unknown_exposure_counts_as not in _UNKNOWN_EXPOSURE_COUNTS_AS:
@@ -1296,33 +1356,36 @@ def register(
         if err:
             return err
         _, err = await _trpc(
-            base_url, headers,
+            base_url,
+            headers,
             "crqIndicatorSettings.updateCrqIndicatorSettings",
-            "update CRQ settings", input=payload, mutation=True,
+            "update CRQ settings",
+            input=payload,
+            mutation=True,
             tenant_id=tenant,
         )
         if err:
             return err
         return "Updated CRQ engine settings."
 
-    async def get_opencrq_financial_profile(
-        organization_id: str = "", tenant_id: str = ""
-    ) -> str:
+    async def get_opencrq_financial_profile(organization_id: str = "", tenant_id: str = "") -> str:
         if not organization_id:
             return "organization_id is required."
         async with _client(headers, timeout=30) as client:
             tenant, err = await _resolve_tenant(base_url, headers, tenant_id, client=client)
             if err:
                 return err
-            scope, err = await _organization_scope(
-                base_url, headers, tenant, organization_id, client=client
-            )
+            scope, err = await _organization_scope(base_url, headers, tenant, organization_id, client=client)
             if err:
                 return err
             profile, err = await _trpc(
-                base_url, headers, "financialProfiles.getFinancialProfile",
-                "get financial profile", input={"organizationId": organization_id},
-                tenant_id=tenant, client=client,
+                base_url,
+                headers,
+                "financialProfiles.getFinancialProfile",
+                "get financial profile",
+                input={"organizationId": organization_id},
+                tenant_id=tenant,
+                client=client,
             )
         if err:
             return err
@@ -1330,9 +1393,7 @@ def register(
             return f"The financial profile of {_one_line(scope, 200)} has not been filled in yet."
         return _quarantined(
             "",
-            _fmt_financial_profile(
-                profile, scope, _grc_link(base_url, tenant, "organization", organization_id)
-            ),
+            _fmt_financial_profile(profile, scope, _grc_link(base_url, tenant, "organization", organization_id)),
             "risk scope financial profile (scope name and answers)",
         )
 
@@ -1354,7 +1415,8 @@ def register(
         if unknown:
             return (
                 f"Unknown financial profile question(s): {', '.join(unknown)}. The questions are: "
-                + ", ".join(q.name for q in _PROFILE_QUESTIONS) + "."
+                + ", ".join(q.name for q in _PROFILE_QUESTIONS)
+                + "."
             )
         both = sorted(to_set.keys() & to_clear)
         if both:
@@ -1365,15 +1427,17 @@ def register(
             tenant, err = await _resolve_tenant(base_url, headers, tenant_id, client=client)
             if err:
                 return err
-            scope, err = await _organization_scope(
-                base_url, headers, tenant, organization_id, client=client
-            )
+            scope, err = await _organization_scope(base_url, headers, tenant, organization_id, client=client)
             if err:
                 return err
             current, err = await _trpc(
-                base_url, headers, "financialProfiles.getFinancialProfile",
-                "get financial profile", input={"organizationId": organization_id},
-                tenant_id=tenant, client=client,
+                base_url,
+                headers,
+                "financialProfiles.getFinancialProfile",
+                "get financial profile",
+                input={"organizationId": organization_id},
+                tenant_id=tenant,
+                client=client,
             )
             if err:
                 return err
@@ -1383,7 +1447,9 @@ def register(
             for name in to_clear:
                 merged[_PROFILE_QUESTION_BY_NAME[name].key] = None
             _, err = await _trpc(
-                base_url, headers, "financialProfiles.saveFinancialProfile",
+                base_url,
+                headers,
+                "financialProfiles.saveFinancialProfile",
                 "save financial profile",
                 input={
                     "organizationId": organization_id,
@@ -1419,7 +1485,9 @@ def register(
                         "costliestIncidentBand": merged["costliestIncidentBand"],
                     },
                 },
-                mutation=True, tenant_id=tenant, client=client,
+                mutation=True,
+                tenant_id=tenant,
+                client=client,
             )
         if err:
             return err
@@ -1457,9 +1525,7 @@ def register(
     _organization_prop = {
         "organization_id": {
             "type": "string",
-            "description": (
-                "Organization (risk scope) UUID (use list_opencrq_organizations to discover)."
-            ),
+            "description": ("Organization (risk scope) UUID (use list_opencrq_organizations to discover)."),
         }
     }
 
@@ -1669,8 +1735,7 @@ def register(
                         "enum": list(_TEF_MODES),
                         "default": "manual",
                         "description": (
-                            "manual (default) to set the three values, auto to "
-                            "return to the automatic estimate."
+                            "manual (default) to set the three values, auto to return to the automatic estimate."
                         ),
                     },
                     **TENANT_PROP,

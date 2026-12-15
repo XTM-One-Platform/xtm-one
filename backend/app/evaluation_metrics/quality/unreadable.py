@@ -33,20 +33,14 @@ item.
 
 from collections.abc import Mapping
 
-from app.evaluation_metrics.quality.results import (
-    MACRO_CLASSES,
-    POOLED_DENOMINATOR,
-    POOLED_NUMERATOR,
-    JSONValue,
-    MetricRollup,
-    MetricStatus,
-    ScoreResult,
-)
+from app.evaluation_metrics.quality.results import (MACRO_CLASSES,
+                                                    POOLED_DENOMINATOR,
+                                                    POOLED_NUMERATOR,
+                                                    JSONValue, MetricRollup,
+                                                    MetricStatus, ScoreResult)
 
 
-def unreadable_answer(
-    expected: ScoreResult, detail: Mapping[str, JSONValue], *, limited: bool = False
-) -> ScoreResult:
+def unreadable_answer(expected: ScoreResult, detail: Mapping[str, JSONValue], *, limited: bool = False) -> ScoreResult:
     """*expected*'s metric scored 0 for an answer it cannot read, *detail* saying why.
 
     Args:
@@ -76,10 +70,7 @@ def unreadable_answer(
     elif rollup is MetricRollup.macro:
         classes = expected.detail.get(MACRO_CLASSES) or {}
         counts = {
-            MACRO_CLASSES: {
-                name: {"tp": 0, "fp": 0, "fn": held["tp"] + held["fn"]}
-                for name, held in classes.items()
-            }
+            MACRO_CLASSES: {name: {"tp": 0, "fp": 0, "fn": held["tp"] + held["fn"]} for name, held in classes.items()}
         }
     return ScoreResult(
         status=MetricStatus.scored,

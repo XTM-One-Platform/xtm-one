@@ -114,18 +114,14 @@ from typing import Any
 from urllib.parse import quote, unquote, urlparse
 
 import httpx
-
 from app.core.egress import egress_client
 from app.core.http_headers import HEADER_NAME_RE
 from app.integrations.file_content import TEXT_MIME_PREFIXES
-from app.integrations.http import (
-    TRANSIENT_RETRY_STATUSES,
-    AutoRefreshClient,
-    format_network_error,
-    safe_request,
-)
+from app.integrations.http import (TRANSIENT_RETRY_STATUSES, AutoRefreshClient,
+                                   format_network_error, safe_request)
 from app.services.content_safety import wrap_untrusted
-from app.services.web_fetch import guarded_client_options, validate_outbound_url_async
+from app.services.web_fetch import (guarded_client_options,
+                                    validate_outbound_url_async)
 
 logger = logging.getLogger(__name__)
 
@@ -141,9 +137,7 @@ NO_AUTH_TOKEN = "__no_auth__"  # noqa: S105 - tier marker, not a secret
 
 _AUTH_TYPES = {"bearer", "header", "query", "cookie", "basic", "none"}
 #: Spelled in capitals on the wire; any other method is sent as declared.
-_STANDARD_METHODS = frozenset(
-    {"GET", "PUT", "POST", "DELETE", "PATCH", "HEAD", "OPTIONS", "QUERY", "TRACE", "CONNECT"}
-)
+_STANDARD_METHODS = frozenset({"GET", "PUT", "POST", "DELETE", "PATCH", "HEAD", "OPTIONS", "QUERY", "TRACE", "CONNECT"})
 #: Never sent: TRACE echoes the request (credentials included) back, CONNECT
 #: opens a tunnel.
 _REFUSED_METHODS = frozenset({"TRACE", "CONNECT"})
@@ -166,9 +160,7 @@ _MAX_UPLOAD_FILENAME_CHARS = 255
 #: wherever the platform runs.
 _MEDIA_TYPES = mimetypes.MimeTypes()
 _MEDIA_TYPE_RE = re.compile(r"^[A-Za-z0-9][\w.+-]*/[\w.+-]+(?:\s*;[ -~]*)?$")
-_QUERY_STYLES = frozenset(
-    {"form", "spaceDelimited", "pipeDelimited", "tabDelimited", "deepObject", "json"}
-)
+_QUERY_STYLES = frozenset({"form", "spaceDelimited", "pipeDelimited", "tabDelimited", "deepObject", "json"})
 _PATH_STYLES = frozenset({"simple", "json"})
 #: Percent-decoding rounds a path value is judged through: each proxy or
 #: framework that decodes the path once is one round. A value that still
@@ -363,9 +355,7 @@ def _simple_text(value: Any, *, explode: bool, encode: Callable[[str], str]) -> 
         entries = [(str(k), v) for k, v in value.items() if v is not None]
         if explode:
             return ",".join(f"{encode(k)}={encode(_scalar_text(v))}" for k, v in entries)
-        return ",".join(
-            part for k, v in entries for part in (encode(k), encode(_scalar_text(v)))
-        )
+        return ",".join(part for k, v in entries for part in (encode(k), encode(_scalar_text(v))))
     return encode(_scalar_text(value))
 
 
@@ -418,23 +408,15 @@ def _decodes_to_dot_segment(segment: str) -> bool:
 def _header_value(name: str, value: Any, field_spec: Any) -> str:
     """Encode one header parameter; refuse anything but printable ASCII."""
     style, explode = _field_style(field_spec, "simple")
-    text = (
-        _json_text(value)
-        if style == "json"
-        else _simple_text(value, explode=explode, encode=lambda s: s)
-    )
+    text = _json_text(value) if style == "json" else _simple_text(value, explode=explode, encode=lambda s: s)
     if not _HEADER_VALUE_SAFE_RE.fullmatch(text):
-        raise _SpecValueError(
-            f"Header '{name}' only accepts printable ASCII characters (no line breaks)."
-        )
+        raise _SpecValueError(f"Header '{name}' only accepts printable ASCII characters (no line breaks).")
     return text
 
 
 def _cookie_value(value: Any, field_spec: Any = None) -> str:
     style, _explode = _field_style(field_spec, "form")
-    text = _json_text(value) if style == "json" else _simple_text(
-        value, explode=False, encode=lambda s: s
-    )
+    text = _json_text(value) if style == "json" else _simple_text(value, explode=False, encode=lambda s: s)
     return quote(text, safe=_COOKIE_SAFE_CHARS)
 
 
@@ -563,9 +545,7 @@ def _build_body(mapping: Any, kwargs: dict[str, Any]) -> dict[str, Any]:
     return body
 
 
-def _build_query_params(
-    mapping: Any, kwargs: dict[str, Any]
-) -> dict[str, str | list[str]]:
+def _build_query_params(mapping: Any, kwargs: dict[str, Any]) -> dict[str, str | list[str]]:
     """Build query parameters from mapping spec + tool arguments.
 
     A parameter serialised to several pairs (an exploded array) becomes a list
@@ -590,9 +570,7 @@ def _build_query_params(
             continue
         style, explode = _field_style(field_spec, "form")
         declared_style = isinstance(field_spec, dict) and isinstance(field_spec.get("style"), str)
-        for key, text in _query_pairs(
-            param_name, value, style, explode, declared_style=declared_style
-        ):
+        for key, text in _query_pairs(param_name, value, style, explode, declared_style=declared_style):
             existing = params.get(key)
             if existing is None:
                 params[key] = text
@@ -611,9 +589,7 @@ def _wire_method(raw: Any) -> str:
     return method.upper() if method.upper() in _STANDARD_METHODS else method
 
 
-def _build_querystring(
-    field_spec: Any, kwargs: dict[str, Any]
-) -> tuple[dict[str, str | list[str]], str | None]:
+def _build_querystring(field_spec: Any, kwargs: dict[str, Any]) -> tuple[dict[str, str | list[str]], str | None]:
     """An OpenAPI 3.2 ``querystring`` argument: ``(form fields, raw query)``.
 
     A form (``application/x-www-form-urlencoded``) object becomes one query
@@ -729,9 +705,7 @@ def _file_sources(spec: dict[str, Any]) -> list[tuple[str, str | None]]:
             field_spec = _parse_field_spec(raw_spec)
             if isinstance(field_spec, dict) and field_spec.get("file") is True:
                 declared = field_spec.get("content_type")
-                sources.append(
-                    (field_source(key, field_spec), declared if isinstance(declared, str) else None)
-                )
+                sources.append((field_source(key, field_spec), declared if isinstance(declared, str) else None))
     return sources
 
 
@@ -762,9 +736,7 @@ async def _resolve_upload(
         known = file_context is not None and file_context.get(value.strip()) is not None
         value = {"file_id": value} if known else {"content": value}
     if not isinstance(value, dict):
-        raise _SpecValueError(
-            f"'{argument}' must be a file: an object with file_id or content."
-        )
+        raise _SpecValueError(f"'{argument}' must be a file: an object with file_id or content.")
     file_id = value.get("file_id")
     content = value.get("content")
     filename = _safe_filename(value.get("filename"))
@@ -782,9 +754,7 @@ async def _resolve_upload(
                 f"The file '{file_id.strip()[:120]}' could not be read: {type(exc).__name__}."
             ) from None
         if resolved is None:
-            raise _SpecValueError(
-                f"The file '{file_id.strip()[:120]}' is not available in this conversation."
-            )
+            raise _SpecValueError(f"The file '{file_id.strip()[:120]}' is not available in this conversation.")
         data, stored_name, stored_type = resolved
         filename = filename or _safe_filename(stored_name)
         content_type = content_type or _safe_media_type(stored_type)
@@ -792,8 +762,7 @@ async def _resolve_upload(
         data = content.encode("utf-8")
     else:
         raise _SpecValueError(
-            f"'{argument}' needs file_id (a file available in this conversation) "
-            "or content (the file's text)."
+            f"'{argument}' needs file_id (a file available in this conversation) or content (the file's text)."
         )
     if len(data) > MAX_UPLOAD_BYTES:
         raise _SpecValueError(
@@ -809,9 +778,7 @@ async def _resolve_upload(
     return UploadFile(filename=filename, content=data, content_type=content_type)
 
 
-async def _resolve_file_arguments(
-    spec: dict[str, Any], kwargs: dict[str, Any], file_context: Any
-) -> dict[str, Any]:
+async def _resolve_file_arguments(spec: dict[str, Any], kwargs: dict[str, Any], file_context: Any) -> dict[str, Any]:
     """*kwargs* with each file argument replaced by the :class:`UploadFile` it names (a list for several)."""
     sources = _file_sources(spec)
     if not sources:
@@ -826,9 +793,7 @@ async def _resolve_file_arguments(
             if argument == binary_body:
                 raise _SpecValueError(f"'{argument}' takes one file, not a list.")
             resolved[argument] = [
-                await _resolve_upload(
-                    item, argument=argument, file_context=file_context, default_type=default_type
-                )
+                await _resolve_upload(item, argument=argument, file_context=file_context, default_type=default_type)
                 for item in value
                 if item is not None
             ]
@@ -891,9 +856,7 @@ def _resolve_auth(auth: Any, token: str | None) -> _AuthParts:
     if auth_type == "header":
         header_name = auth.get("header") or "Authorization"
         if not credential_header_allowed(header_name):
-            raise _SpecValueError(
-                f"The credential cannot be sent in the '{str(header_name)[:80]}' header."
-            )
+            raise _SpecValueError(f"The credential cannot be sent in the '{str(header_name)[:80]}' header.")
         prefix = auth.get("prefix")
         if prefix is None:
             prefix = "Bearer"
@@ -1117,20 +1080,12 @@ async def execute_declarative_tool(
             fields, raw_query = _build_querystring(spec["querystring"], kwargs)
             if fields:
                 query_params = {**(query_params or {}), **fields}
-        mapped_headers = _build_mapped_values(
-            spec.get("header_mapping"), kwargs, kind="header"
-        )
-        mapped_cookies = _build_mapped_values(
-            spec.get("cookie_mapping"), kwargs, kind="cookie"
-        )
+        mapped_headers = _build_mapped_values(spec.get("header_mapping"), kwargs, kind="header")
+        mapped_cookies = _build_mapped_values(spec.get("cookie_mapping"), kwargs, kind="cookie")
         headers: dict[str, str] = {
-            name: _header_value(name, value, field_spec)
-            for name, value, field_spec in mapped_headers
+            name: _header_value(name, value, field_spec) for name, value, field_spec in mapped_headers
         }
-        cookies: dict[str, str] = {
-            name: _cookie_value(value, field_spec)
-            for name, value, field_spec in mapped_cookies
-        }
+        cookies: dict[str, str] = {name: _cookie_value(value, field_spec) for name, value, field_spec in mapped_cookies}
         if method not in _BODYLESS_METHODS:
             kwargs = await _resolve_file_arguments(spec, kwargs, file_context)
         body_kwargs, body_content_type = _build_request_body(spec, method, kwargs)
@@ -1150,9 +1105,7 @@ async def execute_declarative_tool(
     # spec is user-supplied (an OpenAPI integration) always configures one.
     if spec_servers_own is None:
         spec_servers_own = not enforce_destination_guard
-    own_server = configured_base_url if configured_base_url is not None else (
-        base_url if spec_servers_own else None
-    )
+    own_server = configured_base_url if configured_base_url is not None else (base_url if spec_servers_own else None)
     foreign_server = not same_origin(base_url, own_server)
     if foreign_server and own_server is None:
         key = spec.get("base_url_key") or "base_url"
@@ -1194,9 +1147,7 @@ async def execute_declarative_tool(
     # A credential sent as the Cookie header itself is kept, first, and no
     # mapped cookie of a name it carries follows it: a server reading the
     # last duplicate would take the caller's value for the credential's.
-    credential_cookie = next(
-        (value for name, value in auth.headers.items() if name.lower() == "cookie"), None
-    )
+    credential_cookie = next((value for name, value in auth.headers.items() if name.lower() == "cookie"), None)
     if credential_cookie:
         held = {part.partition("=")[0].strip() for part in credential_cookie.split(";")}
         cookies = {name: value for name, value in cookies.items() if name not in held}
@@ -1274,9 +1225,7 @@ async def execute_declarative_tool(
                 url,
                 provider_name,
                 action,
-                retry_statuses=(
-                    TRANSIENT_RETRY_STATUSES if method in _RETRYABLE_METHODS else None
-                ),
+                retry_statuses=(TRANSIENT_RETRY_STATUSES if method in _RETRYABLE_METHODS else None),
                 # ``timeout_ms`` bounds the whole call, retries and their waits
                 # included, as it bounded the single request before retries.
                 max_total_seconds=timeout_s,
@@ -1317,7 +1266,8 @@ async def execute_declarative_tool(
     except (json.JSONDecodeError, ValueError):
         # Non-JSON response: the raw text, its head and tail when long, whole
         # when it goes to the sandbox workspace.
-        from app.tools.base import clip_head_and_tail, workspace_ingest_requested
+        from app.tools.base import (clip_head_and_tail,
+                                    workspace_ingest_requested)
 
         text = resp.text
         if not workspace_ingest_requested():
@@ -1404,14 +1354,10 @@ async def _execute_untrusted(
     """
     max_bytes = _untrusted_max_bytes(spec)
     raw = bytearray()
-    direct_options = {
-        name: value for name, value in client_options.items() if name not in ("mounts", "event_hooks")
-    }
+    direct_options = {name: value for name, value in client_options.items() if name not in ("mounts", "event_hooks")}
     try:
         async with (
-            egress_client(
-                timeout=timeout_s, trust_env=False, follow_redirects=False, **direct_options
-            ) as client,
+            egress_client(timeout=timeout_s, trust_env=False, follow_redirects=False, **direct_options) as client,
             client.stream(
                 method,
                 url,
@@ -1457,9 +1403,7 @@ async def _execute_untrusted(
     return wrap_untrusted(output, source=f"{provider_name} (third-party content)")
 
 
-def _build_request_body(
-    spec: dict[str, Any], method: str, kwargs: dict[str, Any]
-) -> tuple[dict[str, Any], str | None]:
+def _build_request_body(spec: dict[str, Any], method: str, kwargs: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
     """``(httpx body kwargs, Content-Type)`` for the request.
 
     ``json`` is always present in the kwargs (``None`` without a body) so the
@@ -1486,10 +1430,7 @@ def _build_request_body(
             # Forward all tool arguments as-is, minus the ones already
             # consumed by URL interpolation.
             path_mapping = _parse_mapping(spec.get("path_mapping")) or {}
-            excluded = {
-                field_source(p, _parse_field_spec(path_mapping.get(p)))
-                for p in spec.get("path_params") or []
-            }
+            excluded = {field_source(p, _parse_field_spec(path_mapping.get(p))) for p in spec.get("path_params") or []}
             body = {k: v for k, v in kwargs.items() if k not in excluded and v is not None}
         elif body_mapping and body_mapping != "none":
             # A mapping whose every field was omitted still sends ``{}``.
@@ -1513,8 +1454,7 @@ def _build_request_body(
         # JSON text sequences (RFC 7464) start each record with RS.
         lead = "\x1e" if encoding == "json-seq" else ""
         lines = "".join(
-            f"{lead}{json.dumps(item, ensure_ascii=False, separators=(',', ':'), default=str)}\n"
-            for item in body
+            f"{lead}{json.dumps(item, ensure_ascii=False, separators=(',', ':'), default=str)}\n" for item in body
         )
         body_kwargs["content"] = lines.encode("utf-8")
         default_type = "application/json-seq" if encoding == "json-seq" else "application/jsonl"
@@ -1525,9 +1465,7 @@ def _build_request_body(
         body_kwargs["content"] = body.content
         return body_kwargs, content_type or body.content_type
     if not isinstance(body, dict):
-        raise _SpecValueError(
-            "The request body must be an object of fields for a form submission."
-        )
+        raise _SpecValueError("The request body must be an object of fields for a form submission.")
     if encoding == "form":
         body_kwargs["data"] = _form_fields(body)
         return body_kwargs, content_type or "application/x-www-form-urlencoded"
@@ -1621,8 +1559,7 @@ def make_invalid_spec_handler(
         return ToolResult(
             tool_call_id="",
             content=(
-                f"Tool '{tool_name}' has an invalid execution spec in its "
-                f"{source}: {'; '.join(errors)}. {remedy}"
+                f"Tool '{tool_name}' has an invalid execution spec in its {source}: {'; '.join(errors)}. {remedy}"
             ),
             is_error=True,
         )
@@ -1659,17 +1596,10 @@ def _validate_mapping_entries(
                 continue
             others = sorted(str(k) for k in field_spec if k != "value")
             if others:
-                errors.append(
-                    f"{prefix}['{key}'] is a constant 'value' and takes no other "
-                    f"key (got {others})."
-                )
+                errors.append(f"{prefix}['{key}'] is a constant 'value' and takes no other key (got {others}).")
             value = field_spec["value"]
-            if constants == "scalar" and (
-                value is None or not isinstance(value, (str, int, float, bool))
-            ):
-                errors.append(
-                    f"{prefix}['{key}'].value must be a string, number or boolean."
-                )
+            if constants == "scalar" and (value is None or not isinstance(value, (str, int, float, bool))):
+                errors.append(f"{prefix}['{key}'].value must be a string, number or boolean.")
             continue
         if isinstance(field_spec, dict):
             source = field_spec.get("from")
@@ -1719,13 +1649,9 @@ def _validate_named_mapping(
         return
     for name in mapping:
         if not isinstance(name, str) or not _HEADER_NAME_RE.fullmatch(name):
-            errors.append(
-                f"{prefix}.{key} name {name!r} must use RFC 9110 token characters only."
-            )
+            errors.append(f"{prefix}.{key} name {name!r} must use RFC 9110 token characters only.")
         elif name.lower() in reserved:
-            errors.append(
-                f"{prefix}.{key} may not set the reserved header '{name}'."
-            )
+            errors.append(f"{prefix}.{key} may not set the reserved header '{name}'.")
     _validate_mapping_entries(mapping, f"{prefix}.{key}", errors, styles=styles)
 
 
@@ -1749,37 +1675,22 @@ def validate_auth_spec(auth: Any, *, prefix: str) -> list[str]:
     if auth_type == "header":
         header_name = auth.get("header")
         header_prefix = auth.get("prefix")
-        if header_name is not None and (
-            not isinstance(header_name, str)
-            or not _HEADER_NAME_RE.fullmatch(header_name)
-        ):
+        if header_name is not None and (not isinstance(header_name, str) or not _HEADER_NAME_RE.fullmatch(header_name)):
             # httpx raises a bare ValueError for invalid header names
             # at request time — reject them upfront instead.
-            errors.append(
-                f"{prefix}.header must be a valid HTTP header "
-                f"name (RFC 9110 token characters only)."
-            )
+            errors.append(f"{prefix}.header must be a valid HTTP header name (RFC 9110 token characters only).")
         elif header_name is not None and not credential_header_allowed(header_name):
-            errors.append(
-                f"{prefix}.header may not be the reserved header '{header_name}'."
-            )
+            errors.append(f"{prefix}.header may not be the reserved header '{header_name}'.")
         if header_prefix is not None and (
-            not isinstance(header_prefix, str)
-            or not _HEADER_VALUE_SAFE_RE.fullmatch(header_prefix)
+            not isinstance(header_prefix, str) or not _HEADER_VALUE_SAFE_RE.fullmatch(header_prefix)
         ):
-            errors.append(
-                f"{prefix}.prefix must be a printable-ASCII "
-                f"string (no control characters)."
-            )
+            errors.append(f"{prefix}.prefix must be a printable-ASCII string (no control characters).")
     for kind, field_name in (("query", "param"), ("cookie", "cookie")):
         if auth_type != kind:
             continue
         name = auth.get(field_name)
         if not isinstance(name, str) or not _HEADER_NAME_RE.fullmatch(name):
-            errors.append(
-                f"{prefix}.{field_name} must be a non-empty name "
-                f"(RFC 9110 token characters only)."
-            )
+            errors.append(f"{prefix}.{field_name} must be a non-empty name (RFC 9110 token characters only).")
     return errors
 
 
@@ -1793,22 +1704,15 @@ def _validate_body(spec: dict[str, Any], method: Any, prefix: str, errors: list[
         # body_mapping would be silently ignored, so reject it upfront.
         if bodyless:
             errors.append(
-                f"{prefix}.body_mapping is not supported for {bodyless} requests "
-                f"(use query_mapping instead)."
+                f"{prefix}.body_mapping is not supported for {bodyless} requests (use query_mapping instead)."
             )
         if isinstance(body_mapping, str):
             if body_mapping not in ("pass_through", "none"):
-                errors.append(
-                    f"{prefix}.body_mapping must be an object, \"pass_through\", or \"none\"."
-                )
+                errors.append(f'{prefix}.body_mapping must be an object, "pass_through", or "none".')
         elif isinstance(body_mapping, dict):
-            _validate_mapping_entries(
-                body_mapping, f"{prefix}.body_mapping", errors, constants="any"
-            )
+            _validate_mapping_entries(body_mapping, f"{prefix}.body_mapping", errors, constants="any")
         else:
-            errors.append(
-                f"{prefix}.body_mapping must be an object, \"pass_through\", or \"none\"."
-            )
+            errors.append(f'{prefix}.body_mapping must be an object, "pass_through", or "none".')
 
     body_from = spec.get("body_from")
     if body_from is not None:
@@ -1840,9 +1744,7 @@ def _validate_body(spec: dict[str, Any], method: Any, prefix: str, errors: list[
             if isinstance(field_spec, dict) and field_spec.get("file") is True
         ]
         if files:
-            errors.append(
-                f"{prefix}.body_mapping file fields {sorted(files)} need body_encoding 'multipart'."
-            )
+            errors.append(f"{prefix}.body_mapping file fields {sorted(files)} need body_encoding 'multipart'.")
 
     # content_type must describe what the encoding actually sends.
     content_type = spec.get("content_type")
@@ -1850,19 +1752,13 @@ def _validate_body(spec: dict[str, Any], method: Any, prefix: str, errors: list[
         return
     if not isinstance(content_type, str) or not _HEADER_VALUE_SAFE_RE.fullmatch(content_type):
         kind = "JSON media type" if encoding == "json" else "media type"
-        errors.append(
-            f"{prefix}.content_type must be a printable-ASCII {kind} (no control characters)."
-        )
+        errors.append(f"{prefix}.content_type must be a printable-ASCII {kind} (no control characters).")
         return
     lowered = content_type.lower()
     if encoding == "json" and "json" not in lowered:
-        errors.append(
-            f"{prefix}.content_type must be a printable-ASCII JSON media type (no control characters)."
-        )
+        errors.append(f"{prefix}.content_type must be a printable-ASCII JSON media type (no control characters).")
     elif encoding == "form" and not lowered.startswith("application/x-www-form-urlencoded"):
-        errors.append(
-            f"{prefix}.content_type must be application/x-www-form-urlencoded for a form body."
-        )
+        errors.append(f"{prefix}.content_type must be application/x-www-form-urlencoded for a form body.")
     elif encoding == "multipart" and not lowered.startswith("multipart/form-data"):
         errors.append(f"{prefix}.content_type must be multipart/form-data for a multipart body.")
     elif encoding == "text" and not lowered.startswith("text/"):
@@ -1885,11 +1781,7 @@ def validate_execution_spec(spec: Any, *, tool_index: int) -> list[str]:
 
     # method — any RFC 9110 token, except the methods never sent
     method = spec.get("method")
-    if (
-        not isinstance(method, str)
-        or not _HEADER_NAME_RE.fullmatch(method)
-        or method.upper() in _REFUSED_METHODS
-    ):
+    if not isinstance(method, str) or not _HEADER_NAME_RE.fullmatch(method) or method.upper() in _REFUSED_METHODS:
         errors.append(
             f"{prefix}.method must be an HTTP method (GET, POST, PUT, PATCH, DELETE, "
             "HEAD, OPTIONS, QUERY or another token), never TRACE or CONNECT."
@@ -1914,10 +1806,7 @@ def validate_execution_spec(spec: Any, *, tool_index: int) -> list[str]:
     # argument that is silently dropped.
     if isinstance(path, str) and (
         path_params is None
-        or (
-            isinstance(path_params, list)
-            and all(isinstance(p, str) and p.strip() for p in path_params)
-        )
+        or (isinstance(path_params, list) and all(isinstance(p, str) and p.strip() for p in path_params))
     ):
         placeholders = set(re.findall(r"\{([^{}/]+)\}", path))
         # Compare the exact declared names — runtime interpolation matches
@@ -1925,16 +1814,10 @@ def validate_execution_spec(spec: Any, *, tool_index: int) -> list[str]:
         declared = set(path_params or [])
         undeclared = placeholders - declared
         if undeclared:
-            errors.append(
-                f"{prefix}.path placeholders must be declared in path_params: "
-                f"{sorted(undeclared)}."
-            )
+            errors.append(f"{prefix}.path placeholders must be declared in path_params: {sorted(undeclared)}.")
         unused = declared - placeholders
         if unused:
-            errors.append(
-                f"{prefix}.path_params entries must appear as {{placeholders}} "
-                f"in path: {sorted(unused)}."
-            )
+            errors.append(f"{prefix}.path_params entries must appear as {{placeholders}} in path: {sorted(unused)}.")
 
     # path_mapping — only for declared path params
     path_mapping = spec.get("path_mapping")
@@ -1944,13 +1827,8 @@ def validate_execution_spec(spec: Any, *, tool_index: int) -> list[str]:
         else:
             unknown = set(path_mapping) - set(path_params or [])
             if unknown:
-                errors.append(
-                    f"{prefix}.path_mapping keys must be declared in path_params: "
-                    f"{sorted(unknown)}."
-                )
-            _validate_mapping_entries(
-                path_mapping, f"{prefix}.path_mapping", errors, styles=_PATH_STYLES
-            )
+                errors.append(f"{prefix}.path_mapping keys must be declared in path_params: {sorted(unknown)}.")
+            _validate_mapping_entries(path_mapping, f"{prefix}.path_mapping", errors, styles=_PATH_STYLES)
 
     _validate_body(spec, method, prefix, errors)
 
@@ -1975,9 +1853,7 @@ def validate_execution_spec(spec: Any, *, tool_index: int) -> list[str]:
         media_type = querystring.get("media_type") if isinstance(querystring, dict) else None
         if not isinstance(source, str) or not source.strip():
             errors.append(f"{prefix}.querystring must be an object naming its argument in 'from'.")
-        if media_type is not None and (
-            not isinstance(media_type, str) or _safe_media_type(media_type) is None
-        ):
+        if media_type is not None and (not isinstance(media_type, str) or _safe_media_type(media_type) is None):
             errors.append(f"{prefix}.querystring.media_type must be a media type.")
 
     _validate_named_mapping(
@@ -1996,9 +1872,7 @@ def validate_execution_spec(spec: Any, *, tool_index: int) -> list[str]:
         errors.extend(validate_auth_spec(auth, prefix=f"{prefix}.auth"))
     # base_url_key
     base_url_key = spec.get("base_url_key")
-    if base_url_key is not None and (
-        not isinstance(base_url_key, str) or not base_url_key.strip()
-    ):
+    if base_url_key is not None and (not isinstance(base_url_key, str) or not base_url_key.strip()):
         errors.append(f"{prefix}.base_url_key must be a non-empty string.")
 
     # server_url — an absolute http(s) URL
@@ -2018,9 +1892,7 @@ def validate_execution_spec(spec: Any, *, tool_index: int) -> list[str]:
             errors.append(f"{prefix}.server_url must be an absolute http(s) URL.")
 
     accept = spec.get("accept")
-    if accept is not None and (
-        not isinstance(accept, str) or not _HEADER_VALUE_SAFE_RE.fullmatch(accept)
-    ):
+    if accept is not None and (not isinstance(accept, str) or not _HEADER_VALUE_SAFE_RE.fullmatch(accept)):
         errors.append(f"{prefix}.accept must be a printable-ASCII media type.")
 
     # response_path
@@ -2046,8 +1918,7 @@ def validate_execution_spec(spec: Any, *, tool_index: int) -> list[str]:
         or not 0 < max_response_bytes <= _MAX_UNTRUSTED_MAX_BYTES
     ):
         errors.append(
-            f"{prefix}.max_response_bytes must be a whole number of bytes, "
-            f"at most {_MAX_UNTRUSTED_MAX_BYTES}."
+            f"{prefix}.max_response_bytes must be a whole number of bytes, at most {_MAX_UNTRUSTED_MAX_BYTES}."
         )
 
     return errors

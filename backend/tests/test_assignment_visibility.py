@@ -19,21 +19,17 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
-from sqlalchemy import select
-from sqlalchemy.dialects import postgresql
-
 from app.api.v1 import helpers
-from app.api.v1.helpers import (
-    assignment_visible_filter,
-    caller_visible_filter,
-    company_wide_visible_filter,
-    get_user_assignment,
-    user_visible_filter,
-)
+from app.api.v1.helpers import (assignment_visible_filter,
+                                caller_visible_filter,
+                                company_wide_visible_filter,
+                                get_user_assignment, user_visible_filter)
 from app.models.agent import Agent
 from app.models.assignment import Assignment
 from app.models.knowledge_base import KnowledgeBase
+from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.dialects import postgresql
 from tests import app_sources
 
 
@@ -488,8 +484,7 @@ _FLAG_TIER_ALLOWED: dict[tuple[str, str], str] = {
         "entries whose owner agent keeps that agent out"
     ),
     ("services/work_item.py", "_narrowed_clause"): (
-        "an agent's narrowing on top of the visible scope: the company-managed "
-        "items whose creator keeps that agent out"
+        "an agent's narrowing on top of the visible scope: the company-managed items whose creator keeps that agent out"
     ),
     ("services/telemetry.py", "refresh_telemetry_data"): "a count",
     ("services/template_container_seed.py", "builtin_container_filter"): "seed",

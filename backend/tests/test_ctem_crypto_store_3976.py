@@ -12,11 +12,10 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.sql.dml import Delete
-
 from app.services import ctem_crypto_inventory as inventory
 from app.services import ctem_crypto_store, ctem_scanner_findings, ctem_signals
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.dml import Delete
 
 ORG = uuid.uuid4()
 HOST = "pay.acme.io"

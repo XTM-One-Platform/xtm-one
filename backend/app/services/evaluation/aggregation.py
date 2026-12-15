@@ -54,27 +54,24 @@ from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 
-from sqlalchemy import ColumnElement, and_, func, or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.evaluation import Evaluation, EvaluationResult, EvaluationRun
 from app.models.evaluation_metric import EvaluationMetric
 from app.services.evaluation.framing import ANOMALY_KIND_CONFIRMATION_SEEKING
 from app.services.evaluation.launch_key import launch_key
-from app.services.evaluation.metric_package import (
-    HIGHER_IS_BETTER,
-    LOWER_IS_BETTER,
-    MACRO_COUNT_KEYS,
-    family_is_valid,
-    is_macro_key,
-    is_performance_key,
-    is_pooled_key,
-    is_quality_key,
-    macro_f1_from_counts,
-    metric_catalog,
-    metric_direction,
-    quality_catalog,
-)
+from app.services.evaluation.metric_package import (HIGHER_IS_BETTER,
+                                                    LOWER_IS_BETTER,
+                                                    MACRO_COUNT_KEYS,
+                                                    family_is_valid,
+                                                    is_macro_key,
+                                                    is_performance_key,
+                                                    is_pooled_key,
+                                                    is_quality_key,
+                                                    macro_f1_from_counts,
+                                                    metric_catalog,
+                                                    metric_direction,
+                                                    quality_catalog)
+from sqlalchemy import ColumnElement, and_, func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -242,9 +239,7 @@ def _reduce_quality(values: list[float], direction: str, penalty_factor: float) 
     subtracting the deviation from a raw ``lower_is_better`` value would reward an
     inconsistent run. On goodness scores the arithmetic matches the judge path.
     """
-    oriented = [
-        v if direction == HIGHER_IS_BETTER else _QUALITY_MAX - v for v in values
-    ]
+    oriented = [v if direction == HIGHER_IS_BETTER else _QUALITY_MAX - v for v in values]
     n = len(oriented)
     mean = sum(oriented) / n
     if n == 1:
@@ -253,9 +248,7 @@ def _reduce_quality(values: list[float], direction: str, penalty_factor: float) 
     return round(max(0.0, min(_SCORE_SCALE, penalised)), 2)
 
 
-def _reduce_performance(
-    values: list[float], direction: str, penalty_factor: float
-) -> float:
+def _reduce_performance(values: list[float], direction: str, penalty_factor: float) -> float:
     """Reduce raw performance measurements in their **native** units.
 
     Not ``_penalized_mean``: its ``[0, 100]`` clamp would flatten a 120-second run and a
@@ -330,15 +323,11 @@ async def aggregate_metrics_by_run(
         )
     ).all()
 
-    grouped: dict[uuid.UUID, dict[str, list[float]]] = {
-        original: {} for original in requested.values()
-    }
+    grouped: dict[uuid.UUID, dict[str, list[float]]] = {original: {} for original in requested.values()}
     counts: dict[uuid.UUID, dict[str, list[tuple[float, float] | None]]] = {
         original: {} for original in requested.values()
     }
-    classes: dict[uuid.UUID, dict[str, list[ClassCounts | None]]] = {
-        original: {} for original in requested.values()
-    }
+    classes: dict[uuid.UUID, dict[str, list[ClassCounts | None]]] = {original: {} for original in requested.values()}
     for run_id, key, value, numerator, denominator, class_counts in rows:
         if value is None:
             continue
@@ -415,9 +404,7 @@ class RunLlmCost:
     entries: int
 
 
-async def run_llm_costs(
-    db: AsyncSession, run_ids: Sequence[uuid.UUID]
-) -> dict[uuid.UUID, RunLlmCost]:
+async def run_llm_costs(db: AsyncSession, run_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, RunLlmCost]:
     """Each run's :data:`LLM_COST_KEY` added up, for the Activity tab's Cost column.
 
     A sum, where Stage 1 would average it. Over the entries that count in headlines
@@ -502,9 +489,7 @@ def add_up_costs(costs: Collection[RunLlmCost]) -> RunLlmCost:
     )
 
 
-def summarize_evaluation_costs(
-    runs: Sequence[CostRun], costs: dict[uuid.UUID, RunLlmCost]
-) -> EvaluationLlmCost:
+def summarize_evaluation_costs(runs: Sequence[CostRun], costs: dict[uuid.UUID, RunLlmCost]) -> EvaluationLlmCost:
     """The total over the finished runs, and the last two batches none of whose runs is
     still going: a batch still running has spent only part of what it will, and read
     against a finished one its trend would always fall."""
@@ -559,9 +544,7 @@ async def evaluation_llm_cost(db: AsyncSession, evaluation_id: uuid.UUID) -> Eva
     return summarize_evaluation_costs(runs, costs)
 
 
-def _pooled_counts(
-    entry_counts: list[tuple[float, float] | None] | None, entries: int
-) -> tuple[float, float] | None:
+def _pooled_counts(entry_counts: list[tuple[float, float] | None] | None, entries: int) -> tuple[float, float] | None:
     """The run's summed numerator and denominator, or ``None`` when an entry lacks its counts."""
     pairs = [c for c in entry_counts or [] if c is not None]
     if not pairs or len(pairs) != entries:
@@ -569,9 +552,7 @@ def _pooled_counts(
     return sum(n for n, _ in pairs), sum(d for _, d in pairs)
 
 
-def _pool(
-    entry_counts: list[tuple[float, float] | None] | None, entries: int, *, quality: bool
-) -> float | None:
+def _pool(entry_counts: list[tuple[float, float] | None] | None, entries: int, *, quality: bool) -> float | None:
     """The run's pooled ratio, or ``None`` when it cannot be stated."""
     totals = _pooled_counts(entry_counts, entries)
     if totals is None:
@@ -589,9 +570,7 @@ def _pool(
 ClassCounts = dict[str, dict[str, int]]
 
 
-def _macro(
-    entry_classes: list[ClassCounts | None] | None, values: list[float]
-) -> float | None:
+def _macro(entry_classes: list[ClassCounts | None] | None, values: list[float]) -> float | None:
     """The run's macro F1, or ``None`` when an entry lacks its classes.
 
     Each class's counts are summed over the entries, then the classes' F1 averaged, each
@@ -673,8 +652,7 @@ def reduce_grouped_metrics(
                 # Not a warning: every run recorded without counts lands here. This
                 # tells the logs why the metric left the headline.
                 logger.debug(
-                    "metric %s has counts for %d of %d entries, or a zero total; "
-                    "it has no run value",
+                    "metric %s has counts for %d of %d entries, or a zero total; it has no run value",
                     key,
                     sum(c is not None for c in entry_counts or []),
                     len(values),
@@ -787,9 +765,7 @@ def normalise_across_runs(
             return dict.fromkeys(values, _SCORE_SCALE)
         span = worst - threshold
         return {
-            rid: _SCORE_SCALE
-            if v <= threshold
-            else round(_SCORE_SCALE * (worst - v) / span, 2)
+            rid: _SCORE_SCALE if v <= threshold else round(_SCORE_SCALE * (worst - v) / span, 2)
             for rid, v in values.items()
         }
 
@@ -842,22 +818,12 @@ def normalise_performance(
     if not per_run_metrics:
         return {}
 
-    key_sets = [
-        keys
-        for keys in (
-            rankable_performance_keys(metrics) for metrics in per_run_metrics.values()
-        )
-        if keys
-    ]
+    key_sets = [keys for keys in (rankable_performance_keys(metrics) for metrics in per_run_metrics.values()) if keys]
     shared: set[str] = set.intersection(*key_sets) if key_sets else set()
 
     normalised: dict[uuid.UUID, dict[str, float]] = {rid: {} for rid in per_run_metrics}
     for key in sorted(shared):
-        per_run = {
-            rid: metrics[key]
-            for rid, metrics in per_run_metrics.items()
-            if key in metrics
-        }
+        per_run = {rid: metrics[key] for rid, metrics in per_run_metrics.items() if key in metrics}
         for run_id, value in normalise_across_runs(per_run, tolerance).items():
             normalised[run_id][key] = value
     return normalised
@@ -947,24 +913,12 @@ def classify_exclusions(
         # No explicit selection: nothing was asked for and missed.
         return []
 
-    family_keys = (
-        {m["key"] for m in metric_catalog(family)}
-        if family and family_is_valid(family)
-        else None
-    )
+    family_keys = {m["key"] for m in metric_catalog(family)} if family and family_is_valid(family) else None
 
     excluded: list[ExcludedMetric] = []
     for key in sorted(set(selection) - available):
-        offenders = [
-            run_id
-            for run_id, statuses in statuses_by_run.items()
-            if statuses.get(key) != "scored"
-        ]
-        observed = {
-            statuses.get(key)
-            for run_id, statuses in statuses_by_run.items()
-            if run_id in offenders
-        }
+        offenders = [run_id for run_id, statuses in statuses_by_run.items() if statuses.get(key) != "scored"]
+        observed = {statuses.get(key) for run_id, statuses in statuses_by_run.items() if run_id in offenders}
         # "Failed" wins a mixed set: if any run could recover the metric by re-running,
         # "not applicable" would tell the author to give up on something reachable.
         if observed & _FAILED_STATUSES:
@@ -979,9 +933,7 @@ def classify_exclusions(
             # Absent from the blob: the metric never reported, which follows an
             # execution error rather than a deliberate skip.
             reason = REASON_FAILED
-        excluded.append(
-            ExcludedMetric(key=key, reason=reason, run_ids=sorted(offenders, key=str))
-        )
+        excluded.append(ExcludedMetric(key=key, reason=reason, run_ids=sorted(offenders, key=str)))
     return excluded
 
 
@@ -1022,9 +974,7 @@ async def load_metric_statuses_by_run(
         )
     ).all()
 
-    statuses_by_run: dict[uuid.UUID, dict[str, str]] = {
-        original: {} for original in requested.values()
-    }
+    statuses_by_run: dict[uuid.UUID, dict[str, str]] = {original: {} for original in requested.values()}
     for run_id, results in rows:
         if not isinstance(results, dict):
             continue
@@ -1066,14 +1016,13 @@ def resolve_default_quality_selection(available: set[str]) -> list[str]:
     scored" reads as *not applicable*. Widening it to ``available`` would put the excluded
     metric back on exactly the runs where it is the only signal.
     """
-    from app.services.evaluation.metric_package.catalog import DEFAULT_QUALITY_KEYS
+    from app.services.evaluation.metric_package.catalog import \
+        DEFAULT_QUALITY_KEYS
 
     return sorted(available & DEFAULT_QUALITY_KEYS)
 
 
-def classify_default_omissions(
-    available: set[str], non_default: frozenset[str] | None = None
-) -> list[ExcludedMetric]:
+def classify_default_omissions(available: set[str], non_default: frozenset[str] | None = None) -> list[ExcludedMetric]:
     """Explain the metrics the DEFAULT selection left out.
 
     The counterpart of :func:`classify_exclusions`, which returns nothing without a
@@ -1094,16 +1043,14 @@ def classify_default_omissions(
     omissions are the available quality metrics outside ``catalog.DEFAULT_QUALITY_KEYS``;
     a key of the other half is never disclosed here.
     """
-    from app.services.evaluation.metric_package.catalog import DEFAULT_QUALITY_KEYS
+    from app.services.evaluation.metric_package.catalog import \
+        DEFAULT_QUALITY_KEYS
 
     if non_default is None:
         omitted = {key for key in available if is_quality_key(key)} - DEFAULT_QUALITY_KEYS
     else:
         omitted = available & non_default
-    return [
-        ExcludedMetric(key=key, reason=REASON_NOT_A_DEFAULT_CONTRIBUTOR, run_ids=[])
-        for key in sorted(omitted)
-    ]
+    return [ExcludedMetric(key=key, reason=REASON_NOT_A_DEFAULT_CONTRIBUTOR, run_ids=[]) for key in sorted(omitted)]
 
 
 def classify_run_level_exclusions(
@@ -1172,9 +1119,7 @@ async def compute_quality_headline(
     if selection and set(selection) - set(metrics):
         statuses = await load_metric_statuses(db, run_id)
         family = evaluation.family if evaluation is not None else None
-        excluded = classify_exclusions(
-            selection, set(metrics), {run_id: statuses}, family
-        )
+        excluded = classify_exclusions(selection, set(metrics), {run_id: statuses}, family)
 
     # An unconfigured selection resolves to the DEFAULT contributors. The
     # disclosure above keys on the stored value, so no choice is attributed to an author
@@ -1194,9 +1139,7 @@ async def compute_quality_headline(
     if entry_metric_results is None:
         return headline
     family = evaluation.family if evaluation is not None else None
-    covered_keys = headline.contributing_keys or (
-        list(selection) if selection else _default_quality_keys(family)
-    )
+    covered_keys = headline.contributing_keys or (list(selection) if selection else _default_quality_keys(family))
     return replace(headline, coverage=entry_coverage(entry_metric_results, covered_keys))
 
 
@@ -1209,9 +1152,7 @@ def _default_quality_keys(family: str | None) -> list[str]:
 NOT_MEASURED = "not_measured"
 
 
-def entry_coverage(
-    entry_metric_results: Sequence[object], keys: Sequence[str]
-) -> EntryCoverage | None:
+def entry_coverage(entry_metric_results: Sequence[object], keys: Sequence[str]) -> EntryCoverage | None:
     """How many entries the mean considers, how many it covers, and why the others are
     left out.
 
@@ -1263,9 +1204,7 @@ def _with_measured_as_scored(
     return merged
 
 
-def _excluded_for_run(
-    excluded: list[ExcludedMetric], metrics: dict[str, AggregatedMetric]
-) -> list[ExcludedMetric]:
+def _excluded_for_run(excluded: list[ExcludedMetric], metrics: dict[str, AggregatedMetric]) -> list[ExcludedMetric]:
     """The exclusions as one run's record states them.
 
     The list is the evaluation's; each run's record says what is true for that run:
@@ -1289,11 +1228,7 @@ def _excluded_for_run(
         elif e.key not in measured:
             for_run.append(e)
         elif e.run_ids:
-            for_run.append(
-                ExcludedMetric(
-                    key=e.key, reason=REASON_MISSING_FROM_OTHER_RUNS, run_ids=e.run_ids
-                )
-            )
+            for_run.append(ExcludedMetric(key=e.key, reason=REASON_MISSING_FROM_OTHER_RUNS, run_ids=e.run_ids))
     return for_run
 
 
@@ -1312,16 +1247,15 @@ async def compute_performance_headlines(
     Runs absent from the returned mapping, and entries whose ``value`` is ``None``, both
     mean *not applicable* — never zero.
     """
-    from app.services.evaluation.metric_package.catalog import NON_DEFAULT_PERFORMANCE_KEYS
+    from app.services.evaluation.metric_package.catalog import \
+        NON_DEFAULT_PERFORMANCE_KEYS
 
     if not run_ids:
         return {}
 
     penalty_factor = evaluation.penalty_factor if evaluation is not None else 0.5
     tolerance = evaluation.performance_tolerance if evaluation is not None else 5.0
-    selection = (
-        evaluation.overall_performance_metrics if evaluation is not None else None
-    )
+    selection = evaluation.overall_performance_metrics if evaluation is not None else None
 
     aggregates_by_run = await aggregate_metrics_by_run(db, run_ids, penalty_factor)
     normalised = normalise_performance(aggregates_by_run, tolerance)
@@ -1337,18 +1271,14 @@ async def compute_performance_headlines(
     # it counts as scored whatever the run's results' blob says (an older result may
     # carry none): the blob then explains only the runs that lack a metric.
     measuring = {
-        run_id: keys
-        for run_id, metrics in aggregates_by_run.items()
-        if (keys := rankable_performance_keys(metrics))
+        run_id: keys for run_id, metrics in aggregates_by_run.items() if (keys := rankable_performance_keys(metrics))
     }
 
     excluded: list[ExcludedMetric] = []
     if selection and set(selection) - usable:
         # Over the runs that measured anything, as below: a run that abstains is
         # disclosed once, at run level, never as lacking a selected metric.
-        statuses_by_run = _with_measured_as_scored(
-            await load_metric_statuses_by_run(db, list(measuring)), measuring
-        )
+        statuses_by_run = _with_measured_as_scored(await load_metric_statuses_by_run(db, list(measuring)), measuring)
         family = evaluation.family if evaluation is not None else None
         excluded = classify_exclusions(selection, usable, statuses_by_run, family)
     elif selection is None:
@@ -1358,18 +1288,14 @@ async def compute_performance_headlines(
         # dropped: a lone run's unranked metrics are covered by the run-level entry,
         # and a metric the default leaves out anyway gets that reason per run, below.
         dropped = {
-            key
-            for key in set().union(*measuring.values())
-            if any(key not in keys for keys in measuring.values())
+            key for key in set().union(*measuring.values()) if any(key not in keys for keys in measuring.values())
         } - NON_DEFAULT_PERFORMANCE_KEYS
         if dropped:
             statuses_by_run = _with_measured_as_scored(
                 await load_metric_statuses_by_run(db, list(measuring)), measuring
             )
             family = evaluation.family if evaluation is not None else None
-            excluded = classify_exclusions(
-                sorted(dropped), usable, statuses_by_run, family
-            )
+            excluded = classify_exclusions(sorted(dropped), usable, statuses_by_run, family)
 
     # Appended AFTER the branch above, which REASSIGNS `excluded`: entries added first
     # would be lost when a selected key is unavailable.
@@ -1378,9 +1304,7 @@ async def compute_performance_headlines(
     # per run below; the two must never be confused (see `combine_headline`).
     if selection is not None and not selection:
         # Concerns every run alike, so it names none.
-        excluded.append(
-            ExcludedMetric(key=RUN_LEVEL_EXCLUSION_KEY, reason=REASON_NO_METRIC_SELECTED)
-        )
+        excluded.append(ExcludedMetric(key=RUN_LEVEL_EXCLUSION_KEY, reason=REASON_NO_METRIC_SELECTED))
 
     headlines: dict[uuid.UUID, HeadlineValue] = {}
     for run_id in run_ids:
@@ -1394,10 +1318,7 @@ async def compute_performance_headlines(
             # out of a run is disclosed on that run, from what it measured.
             effective = sorted(set(run_metrics) - NON_DEFAULT_PERFORMANCE_KEYS)
             run_excluded = (
-                classify_default_omissions(
-                    measuring.get(run_id, set()), NON_DEFAULT_PERFORMANCE_KEYS
-                )
-                + run_excluded
+                classify_default_omissions(measuring.get(run_id, set()), NON_DEFAULT_PERFORMANCE_KEYS) + run_excluded
             )
             if run_metrics and not effective:
                 run_excluded.append(
@@ -1411,9 +1332,7 @@ async def compute_performance_headlines(
             run_metrics,
             effective,
             run_excluded,
-            entry_counts={
-                k: m.entry_count for k, m in aggregates_by_run.get(run_id, {}).items()
-            },
+            entry_counts={k: m.entry_count for k, m in aggregates_by_run.get(run_id, {}).items()},
         )
     return headlines
 

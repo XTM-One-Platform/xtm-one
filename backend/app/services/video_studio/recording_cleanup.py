@@ -35,12 +35,11 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.user import User
 from app.models.video_studio import JOB_PENDING, JOB_RUNNING, VideoTake
 from app.services.video_studio import retention
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 #: The one selector: the caller's recordings no video places.
 SELECT_UNPLACED = "unplaced"

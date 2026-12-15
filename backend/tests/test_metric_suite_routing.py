@@ -8,23 +8,24 @@ missing or broken configuration (PROSE without a `ProseConfig` included) raises.
 from collections.abc import Callable, Mapping
 
 import pytest
-
 from app.evaluation_metrics.core.contracts import JSONValue, MetricStatus
 from app.evaluation_metrics.core.errors import ConfigurationError
-from app.evaluation_metrics.quality.families.classification import classification_dataset
+from app.evaluation_metrics.quality.families.classification import \
+    classification_dataset
 from app.evaluation_metrics.quality.families.prose import ProseConfig
-from app.evaluation_metrics.quality.families.routing import Family, FamilyConfig, run_for_family
+from app.evaluation_metrics.quality.families.routing import (Family,
+                                                             FamilyConfig,
+                                                             run_for_family)
 from app.evaluation_metrics.quality.families.stix_bundle import (
-    stix_entity_scores,
-    stix_relationship_scores,
-)
-from app.evaluation_metrics.quality.families.stix_bundle.alignment import stix_aligned_scores
+    stix_entity_scores, stix_relationship_scores)
+from app.evaluation_metrics.quality.families.stix_bundle.alignment import \
+    stix_aligned_scores
 from app.evaluation_metrics.quality.families.structured_json import (
-    json_field_accuracy,
-    json_schema_validity,
-)
-from app.evaluation_metrics.quality.normalization.policies import ComparisonPolicy
-from app.evaluation_metrics.quality.normalization.prose import ProseNormalizationPolicy
+    json_field_accuracy, json_schema_validity)
+from app.evaluation_metrics.quality.normalization.policies import \
+    ComparisonPolicy
+from app.evaluation_metrics.quality.normalization.prose import \
+    ProseNormalizationPolicy
 from app.evaluation_metrics.quality.results import ScoreResult
 
 
@@ -142,9 +143,7 @@ _LABELS = frozenset({"T1059", "T1566", "T1204"})
             [{"T1059"}, {"T1566"}],
             [{"T1059"}, {"T1204"}],
             FamilyConfig(vocabulary=_LABELS),
-            lambda references, predictions: classification_dataset(
-                references, predictions, _LABELS
-            ),
+            lambda references, predictions: classification_dataset(references, predictions, _LABELS),
             True,
             id="classification",
         ),
@@ -299,9 +298,7 @@ def test_structured_json_scores_identically_across_all_input_shapes() -> None:
 
 def test_stix_bundle_returns_expected_keys() -> None:
     config = FamilyConfig(canonicalizer=_IdentityCanonicalizer())
-    results = run_for_family(
-        _bundle("indicator--1"), _bundle("indicator--1"), Family.STIX_BUNDLE, config
-    )
+    results = run_for_family(_bundle("indicator--1"), _bundle("indicator--1"), Family.STIX_BUNDLE, config)
     assert set(results) == {
         "stix.envelope_validity",
         "stix.semantic_validity",
@@ -316,9 +313,7 @@ def test_stix_bundle_returns_expected_keys() -> None:
 
 def test_stix_bundle_envelope_gate_invalidates_dependents() -> None:
     config = FamilyConfig(canonicalizer=_IdentityCanonicalizer())
-    results = run_for_family(
-        _bundle("indicator--1"), {"objects": []}, Family.STIX_BUNDLE, config
-    )
+    results = run_for_family(_bundle("indicator--1"), {"objects": []}, Family.STIX_BUNDLE, config)
     # The envelope failure and its dependents all score 0 (not `invalid`, which
     # the run aggregate would silently drop).
     assert results["stix.envelope_validity"].status is MetricStatus.scored
@@ -374,8 +369,6 @@ def test_an_unreadable_answer_scores_0_against_a_reference_too_large_to_align() 
 def test_every_result_is_keyed_by_its_own_metadata_key() -> None:
     """Each result's metadata key matches its mapping key."""
     config = FamilyConfig(canonicalizer=_IdentityCanonicalizer())
-    results = run_for_family(
-        _bundle("indicator--1"), _bundle("indicator--1"), Family.STIX_BUNDLE, config
-    )
+    results = run_for_family(_bundle("indicator--1"), _bundle("indicator--1"), Family.STIX_BUNDLE, config)
     for key, result in results.items():
         assert result.metadata.key == key

@@ -16,14 +16,14 @@ import uuid
 from typing import Any, cast
 
 import pytest
-
 from app.models.ctem_case import CtemCaseEvent
 from app.services import ctem_case_loop as loop
 from app.services import ctem_case_owner as owner_of
 from app.services import ctem_ticketing as tk
 from tests.test_ctem_case_owner import Session, _signal
-from tests.test_ctem_ticketing import NOW, SYNC, FakeAdapter, _case
+from tests.test_ctem_ticketing import NOW, SYNC, FakeAdapter
 from tests.test_ctem_ticketing import FakeSession as _FakeSession
+from tests.test_ctem_ticketing import _case
 
 # --- 1. owner basis -------------------------------------------------------------------------
 

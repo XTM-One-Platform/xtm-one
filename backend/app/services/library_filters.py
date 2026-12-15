@@ -22,10 +22,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Literal
 
-from sqlalchemy import or_, select
-
 from app.models.template_container import TemplateContainer
 from app.models.user import User
+from sqlalchemy import or_, select
 
 if TYPE_CHECKING:
     from app.models.presentation import Presentation

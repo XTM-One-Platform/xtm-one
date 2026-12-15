@@ -5,18 +5,11 @@ an answer as external input, and which provider classes declare one.
 """
 
 import pytest
-
-from app.llm.decisions import (
-    DECISION_TIMEOUT_SECONDS,
-    DECISIONS_OPENAI,
-    DECISIONS_SYSTEM_ONE,
-    MAX_CHOICES,
-    ChoiceDecision,
-    DecisionResponseError,
-    DecisionsNotSupportedError,
-    build_choice_request,
-    parse_choice_response,
-)
+from app.llm.decisions import (DECISION_TIMEOUT_SECONDS, DECISIONS_OPENAI,
+                               DECISIONS_SYSTEM_ONE, MAX_CHOICES,
+                               ChoiceDecision, DecisionResponseError,
+                               DecisionsNotSupportedError,
+                               build_choice_request, parse_choice_response)
 
 _CHOICES = {"investigate": "Needs an analyst.", "noise": ""}
 
@@ -81,16 +74,12 @@ def test_openai_request_shape():
 )
 def test_a_request_needs_one_to_255_labels(choices):
     with pytest.raises(ValueError):
-        build_choice_request(
-            DECISIONS_SYSTEM_ONE, model="m", state="s", instructions="q", choices=choices
-        )
+        build_choice_request(DECISIONS_SYSTEM_ONE, model="m", state="s", instructions="q", choices=choices)
 
 
 def test_an_unknown_api_is_refused():
     with pytest.raises(DecisionsNotSupportedError):
-        build_choice_request(
-            "chat", model="m", state="s", instructions="q", choices=_CHOICES
-        )
+        build_choice_request("chat", model="m", state="s", instructions="q", choices=_CHOICES)
 
 
 # ── Responses ────────────────────────────────────────────────────────────────
@@ -125,9 +114,7 @@ _OPENAI_ANSWER = {
 
 
 def test_a_system_one_answer_is_read():
-    assert parse_choice_response(
-        DECISIONS_SYSTEM_ONE, _SYSTEM_ONE_ANSWER, _CHOICES
-    ) == ChoiceDecision(
+    assert parse_choice_response(DECISIONS_SYSTEM_ONE, _SYSTEM_ONE_ANSWER, _CHOICES) == ChoiceDecision(
         choice="investigate",
         confidence=0.85,
         probabilities={"investigate": 0.9, "noise": 0.1},
@@ -137,9 +124,7 @@ def test_a_system_one_answer_is_read():
 
 
 def test_an_openai_answer_is_read():
-    assert parse_choice_response(
-        DECISIONS_OPENAI, _OPENAI_ANSWER, _CHOICES
-    ) == ChoiceDecision(
+    assert parse_choice_response(DECISIONS_OPENAI, _OPENAI_ANSWER, _CHOICES) == ChoiceDecision(
         choice="investigate",
         confidence=0.85,
         probabilities={"investigate": 0.9, "noise": 0.1},
@@ -230,11 +215,7 @@ def test_anything_but_a_decision_among_the_labels_is_refused(api, payload):
 def test_the_decision_providers_and_the_format_each_speaks():
     from app.llm.router import PROVIDER_MAP
 
-    declared = {
-        name: cls.decisions_api
-        for name, cls in PROVIDER_MAP.items()
-        if cls.decisions_api is not None
-    }
+    declared = {name: cls.decisions_api for name, cls in PROVIDER_MAP.items() if cls.decisions_api is not None}
     assert declared == {
         "openai": DECISIONS_OPENAI,
         "custom_openai": DECISIONS_OPENAI,
@@ -254,9 +235,7 @@ class _SpyClient:
         self.calls = []
 
     async def post(self, path, *, cast_to, body, options):
-        self.calls.append(
-            {"path": path, "cast_to": cast_to, "body": body, "options": options}
-        )
+        self.calls.append({"path": path, "cast_to": cast_to, "body": body, "options": options})
         return self.payload
 
 
@@ -289,9 +268,7 @@ async def test_openai_sends_the_decisions_request_on_its_own_client():
     provider = OpenAIProvider(api_key="sk-test")
     spy = _SpyClient(_OPENAI_ANSWER)
     provider.client = spy
-    decision = await provider.decide_choice(
-        model="gpt-6-luna", state="alert", instructions="q", choices=_CHOICES
-    )
+    decision = await provider.decide_choice(model="gpt-6-luna", state="alert", instructions="q", choices=_CHOICES)
     assert decision.choice == "investigate"
     assert [c["path"] for c in spy.calls] == ["/decisions"]
 
@@ -315,9 +292,7 @@ async def test_a_provider_without_a_decisions_api_refuses():
 
     provider = AnthropicProvider(api_key="sk-ant-test")
     with pytest.raises(DecisionsNotSupportedError):
-        await provider.decide_choice(
-            model="claude-sonnet-5", state="s", instructions="q", choices=_CHOICES
-        )
+        await provider.decide_choice(model="claude-sonnet-5", state="s", instructions="q", choices=_CHOICES)
 
 
 def test_the_openai_probe_deadline_fits_in_the_listing_timeout():

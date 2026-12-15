@@ -85,7 +85,8 @@ def carries_red_head(
     if not isinstance(trigger_context, Mapping) or not repo or not head_sha:
         return False
     want = (repo.strip().lower(), head_sha.strip().lower())
-    from app.services.event_run_dedup import DEDUP_KEY_CONTEXT, DUPLICATE_OF_CONTEXT
+    from app.services.event_run_dedup import (DEDUP_KEY_CONTEXT,
+                                              DUPLICATE_OF_CONTEXT)
 
     if trigger_context.get(DUPLICATE_OF_CONTEXT):
         return False  # refused as a duplicate: never ran
@@ -122,10 +123,9 @@ async def live_red_carrier(
     if agent_id is None or not repo or not head_sha:
         return None
     try:
-        from sqlalchemy import select
-
         from app.models.assignment import AssignmentRun
         from app.services.work_item import LIVE_RUN_STATUSES
+        from sqlalchemy import select
 
         since = datetime.now(UTC) - timedelta(seconds=LOOKBACK_SECONDS)
         rows = (

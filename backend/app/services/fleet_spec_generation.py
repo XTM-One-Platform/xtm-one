@@ -41,9 +41,6 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.utils import slugify
 from app.llm.base import ChatMessage
 from app.llm.cut_answers import chat_retrying_a_cut
@@ -51,16 +48,13 @@ from app.models.agent import Agent
 from app.models.fleet import Fleet
 from app.models.user import User
 from app.models.workspace import Workspace
-from app.services.fleet_spec import (
-    FLEET_SPEC_API_VERSION,
-    FLEET_SPEC_KIND,
-    SPEC_HANDOVER_TYPES,
-    FleetSpecError,
-    FleetSpecPlan,
-    apply_fleet_spec,
-    parse_fleet_spec_text,
-    validate_fleet_spec,
-)
+from app.services.fleet_spec import (FLEET_SPEC_API_VERSION, FLEET_SPEC_KIND,
+                                     SPEC_HANDOVER_TYPES, FleetSpecError,
+                                     FleetSpecPlan, apply_fleet_spec,
+                                     parse_fleet_spec_text,
+                                     validate_fleet_spec)
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 #: Output budget of one generated spec; a cut answer is retried once with more.
 GENERATE_MAX_TOKENS = 8192

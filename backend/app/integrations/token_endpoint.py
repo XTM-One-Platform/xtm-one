@@ -51,9 +51,10 @@ import ipaddress
 from urllib.parse import urlsplit
 
 import httpx
-
-from app.core.destination_policy import forbidden_address_reason, is_metadata_address
-from app.core.destination_policy import shorthand_ipv4_address as _shorthand_address
+from app.core.destination_policy import (forbidden_address_reason,
+                                         is_metadata_address)
+from app.core.destination_policy import \
+    shorthand_ipv4_address as _shorthand_address
 from app.core.egress import current_route
 from app.core.security_options import security_option
 
@@ -223,8 +224,7 @@ async def assert_token_endpoint_allowed(url: str) -> None:
         # The class only, never the resolved address: whoever saves a token
         # URL must not learn how internal names resolve.
         return TokenEndpointRefusedError(
-            f"The token URL host {host} {verb} a {why}; this platform does not "
-            f"send OAuth credentials there.{way_out}"
+            f"The token URL host {host} {verb} a {why}; this platform does not send OAuth credentials there.{way_out}"
         )
 
     # Refused in every mode and lifted by no setting, so it is checked before
@@ -239,9 +239,7 @@ async def assert_token_endpoint_allowed(url: str) -> None:
         )
     allow_loopback = _origin(scheme, host, port) in security_option("oauth_token_dev_trusted_origins")
     reasons = [
-        why
-        for ip in ips
-        if (why := forbidden_address_reason(ip, allow_private=True, allow_loopback=allow_loopback))
+        why for ip in ips if (why := forbidden_address_reason(ip, allow_private=True, allow_loopback=allow_loopback))
     ]
     if not reasons:
         return

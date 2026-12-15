@@ -22,14 +22,14 @@ import threading
 import time
 from pathlib import Path
 
-import pytest
-from fastapi import FastAPI
-from fastapi.responses import JSONResponse
-
 import app.main as main_module
+import pytest
 from app.core.base_path import BasePathMiddleware
 from app.core.config import settings
-from app.services.branding import Branding, build_web_manifest, configure_branded_index_html
+from app.services.branding import (Branding, build_web_manifest,
+                                   configure_branded_index_html)
+from fastapi import FastAPI
+from fastapi.responses import JSONResponse
 
 DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 
@@ -166,7 +166,9 @@ def test_the_built_spa_boots_under_the_prefix_with_every_request_under_it(base_p
     monkeypatch.setattr(settings, "base_url", base_url)
     monkeypatch.setattr(settings, "frontend_url", base_url)
 
-    server = uvicorn.Server(uvicorn.Config(_build_app(base_path, base_url), host="127.0.0.1", port=port, log_level="warning"))
+    server = uvicorn.Server(
+        uvicorn.Config(_build_app(base_path, base_url), host="127.0.0.1", port=port, log_level="warning")
+    )
     threading.Thread(target=server.run, daemon=True).start()
     try:
         _wait_port(port)

@@ -10,14 +10,14 @@ reads as before.
 import uuid
 from types import SimpleNamespace
 
-import pytest
-from sqlalchemy.dialects import postgresql
-
 import app.services.work_item as wi_service
+import pytest
 from app.services import coordination_scope
 from app.services.builtin_tools import build_work_item_tools
-from app.services.coordination_scope import CoordinationScope, resolve_coordination_scope
+from app.services.coordination_scope import (CoordinationScope,
+                                             resolve_coordination_scope)
 from app.tools.base import ToolCall
+from sqlalchemy.dialects import postgresql
 
 FLEET = uuid.uuid4()
 WORKSPACE = uuid.uuid4()
@@ -348,10 +348,9 @@ def test_the_operations_shared_state_fleet_filter_is_the_scope_fleet_population(
 
 @pytest.mark.parametrize("value", ["not-a-uuid", "none"])
 def test_the_operations_fleet_filter_refuses_a_malformed_id(value):
-    from fastapi import HTTPException
-
     from app.api.v1 import shared_state as shared_state_api
     from app.api.v1 import work_items as work_items_api
+    from fastapi import HTTPException
 
     for scope in (work_items_api._workspace_scope, shared_state_api._workspace_scope):
         with pytest.raises(HTTPException) as exc:

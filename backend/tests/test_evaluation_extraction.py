@@ -9,13 +9,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-
 from app.core.config import settings
 from app.services.evaluation.extraction import failures as f
 from app.services.evaluation.extraction import spec
 from app.services.evaluation.extraction.engine import apply_extractor
 from app.services.evaluation.extraction.failures import FAILURE_REASONS
-from app.services.evaluation.extraction.limits import ExtractionLimits, current_limits
+from app.services.evaluation.extraction.limits import (ExtractionLimits,
+                                                       current_limits)
 from app.services.evaluation.extraction.sources import resolve_source
 from app.services.evaluation.extraction.spec import OPERATIONS
 from tests.fixtures.extraction import adverse
@@ -282,9 +282,7 @@ def test_blank_labels_are_refused_not_dropped(document: Any) -> None:
     assert outcome.failure.reason == f.LABEL_INVALID
 
 
-@pytest.mark.parametrize(
-    "payload", [adverse.non_string_labels(), adverse.nested_object_labels()]
-)
+@pytest.mark.parametrize("payload", [adverse.non_string_labels(), adverse.nested_object_labels()])
 def test_non_string_labels_are_refused_not_coerced(payload: str) -> None:
     chain = {
         "source": {"kind": "agent_output"},
@@ -320,9 +318,7 @@ def test_canonical_bytes_are_fixed() -> None:
     assert not outcome.failed
     assert outcome.prediction is not None
     # Code-point order: uppercase ASCII, lowercase ASCII, then the Latin-1 range.
-    assert outcome.prediction.encode("utf-8") == (
-        b'["Zebra","apple","\xc3\x84rger","\xc3\x89clair"]'
-    )
+    assert outcome.prediction.encode("utf-8") == (b'["Zebra","apple","\xc3\x84rger","\xc3\x89clair"]')
 
 
 def test_object_output_sorts_keys_recursively_and_keeps_array_order() -> None:
@@ -367,23 +363,17 @@ def test_the_package_is_declarative_and_locale_free() -> None:
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 for alias in node.names:
-                    assert alias.name.split(".")[0] not in banned_modules, (
-                        f"{module.name} imports {alias.name}"
-                    )
+                    assert alias.name.split(".")[0] not in banned_modules, f"{module.name} imports {alias.name}"
             elif isinstance(node, ast.ImportFrom):
                 assert (node.module or "").split(".")[0] not in banned_modules, (
                     f"{module.name} imports from {node.module}"
                 )
             elif isinstance(node, ast.Attribute):
-                assert node.attr not in collation_names, (
-                    f"{module.name} uses {node.attr}"
-                )
+                assert node.attr not in collation_names, f"{module.name} uses {node.attr}"
             elif isinstance(node, ast.Name):
                 assert node.id not in collation_names, f"{module.name} uses {node.id}"
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
-                assert node.func.id not in banned_calls, (
-                    f"{module.name} calls {node.func.id}()"
-                )
+                assert node.func.id not in banned_calls, f"{module.name} calls {node.func.id}()"
 
 
 # --- The canonical string parses back --------------------------------------
@@ -536,9 +526,7 @@ def test_an_unknown_output_kind_fails_instead_of_serialising_as_an_array() -> No
 def test_an_unknown_source_kind_is_a_type_mismatch_not_missing_material() -> None:
     from app.services.evaluation.extraction.sources import resolve_source
 
-    text, failure = resolve_source(
-        {"kind": "tool_call", "tool_name": "x"}, "prose", {"traces": []}
-    )
+    text, failure = resolve_source({"kind": "tool_call", "tool_name": "x"}, "prose", {"traces": []})
     assert text is None
     assert failure is not None
     assert failure.reason == f.TYPE_MISMATCH
@@ -565,7 +553,8 @@ def test_parse_json_bounds_the_top_level_container() -> None:
 
 def test_the_per_run_failure_tally_counts_by_reason() -> None:
     """The run-level log line is built from this tally, one entry at a time."""
-    from app.services.evaluation.extraction.pipeline import tally_extraction_failure
+    from app.services.evaluation.extraction.pipeline import \
+        tally_extraction_failure
 
     counts: dict[str, int] = {}
     tally_extraction_failure({"quality.exact_match": {"score": 1.0}}, counts)
@@ -576,9 +565,7 @@ def test_the_per_run_failure_tally_counts_by_reason() -> None:
     }
     tally_extraction_failure(failed, counts)
     tally_extraction_failure(failed, counts)
-    tally_extraction_failure(
-        {f.EXTRACTION_FAILED_KEY: {"error": {"reason": f.TYPE_MISMATCH}}}, counts
-    )
+    tally_extraction_failure({f.EXTRACTION_FAILED_KEY: {"error": {"reason": f.TYPE_MISMATCH}}}, counts)
     assert counts == {f.SOURCE_NOT_PRESENT: 2, f.TYPE_MISMATCH: 1}
 
 
@@ -708,9 +695,7 @@ def test_a_valid_label_chain_passes() -> None:
 
 
 def test_the_declared_output_kind_must_match_the_chain() -> None:
-    problem = spec.validate_extractor_chain(
-        _extractor([{"op": "parse_json"}, {"op": "object_keys"}], "label_set")
-    )
+    problem = spec.validate_extractor_chain(_extractor([{"op": "parse_json"}, {"op": "object_keys"}], "label_set"))
     assert problem is not None
     assert "output_kind" in problem
 
@@ -811,9 +796,7 @@ _TOOL_SOURCE = {"kind": "tool_output", "tool_name": "extract_ttp"}
         "blank-list",
     ],
 )
-def test_a_malformed_extractor_is_refused_at_authoring_time(
-    extractor: Any, family: str | None, expected: str
-) -> None:
+def test_a_malformed_extractor_is_refused_at_authoring_time(extractor: Any, family: str | None, expected: str) -> None:
     problem = spec.validate_extractor_chain(extractor, family=family)
     assert problem is not None
     assert expected in problem
@@ -859,9 +842,7 @@ def test_operations_boundary() -> None:
     above = [*at, {"op": "flatten"}]
 
     assert spec.validate_extractor_chain(_extractor(below, "array"), limits=limits) is None
-    assert (
-        spec.validate_extractor_chain(_extractor(at, "label_set"), limits=limits) is None
-    )
+    assert spec.validate_extractor_chain(_extractor(at, "label_set"), limits=limits) is None
     problem = spec.validate_extractor_chain(_extractor(above, "label_set"), limits=limits)
     assert problem is not None and "at most 3" in problem
 
@@ -922,9 +903,7 @@ def _resolve(source: dict[str, Any], traces: list[dict[str, Any]]) -> tuple[Any,
 
 
 def test_three_successful_calls_resolve_to_the_last() -> None:
-    payload, failure = _resolve(
-        TOOL_SOURCE, t.three_successful_calls("first", "second", "third")
-    )
+    payload, failure = _resolve(TOOL_SOURCE, t.three_successful_calls("first", "second", "third"))
     assert failure is None
     assert payload == "third"
 
@@ -987,7 +966,8 @@ def test_no_configuration_field_can_change_the_selection() -> None:
     A source carries only ``kind`` and ``tool_name``; any other key is refused at
     save time, so no field can ask for the first call or an unsuccessful one.
     """
-    from app.services.evaluation.extraction.spec import validate_extractor_chain
+    from app.services.evaluation.extraction.spec import \
+        validate_extractor_chain
 
     problem = validate_extractor_chain(
         {
@@ -1006,9 +986,7 @@ def test_no_configuration_field_can_change_the_selection() -> None:
 
 def test_traces_may_be_passed_bare_or_inside_execution_details() -> None:
     bare, _ = resolve_source(TOOL_SOURCE, None, t.one_successful_call("payload"))
-    wrapped, _ = resolve_source(
-        TOOL_SOURCE, None, {"traces": t.one_successful_call("payload")}
-    )
+    wrapped, _ = resolve_source(TOOL_SOURCE, None, {"traces": t.one_successful_call("payload")})
     assert bare == wrapped == "payload"
 
 
@@ -1022,13 +1000,7 @@ def test_traces_may_be_passed_bare_or_inside_execution_details() -> None:
 # than a run.
 
 
-FIXTURE = (
-    Path(__file__).resolve().parents[2]
-    / "frontend"
-    / "tests_e2e"
-    / "fixtures"
-    / "extractor-catalog.json"
-)
+FIXTURE = Path(__file__).resolve().parents[2] / "frontend" / "tests_e2e" / "fixtures" / "extractor-catalog.json"
 
 
 def _catalog() -> dict:
@@ -1045,8 +1017,7 @@ def _catalog() -> dict:
         "output_kinds": list(spec.OUTPUT_KINDS),
         "failure_reasons": sorted(FAILURE_REASONS),
         "supported_output_kinds": {
-            family: sorted(spec.supported_output_kinds(family))
-            for family in ("CLASSIFICATION", "STRUCTURED_JSON")
+            family: sorted(spec.supported_output_kinds(family)) for family in ("CLASSIFICATION", "STRUCTURED_JSON")
         },
         "path_operations": sorted(spec.PATH_OPERATIONS),
     }

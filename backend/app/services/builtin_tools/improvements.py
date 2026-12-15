@@ -48,12 +48,11 @@ import logging
 import uuid
 from typing import Any
 
+from app.tools.base import CallableToolExecutor, ToolDefinition
 from sqlalchemy import cast, select
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.tools.base import CallableToolExecutor, ToolDefinition
 
 logger = logging.getLogger(__name__)
 
@@ -171,12 +170,10 @@ def build_improvement_tools(
     """The proposal functions acting for *user_id* (``None`` in a Platform Health run),
     called by *agent_id* (``None`` on the MCP server: never Platform Health)."""
     from app.api.v1.helpers import get_user_group_ids
-    from app.models.improvement_proposal import (
-        EXPERIMENT_UNMEASURED,
-        PROPOSAL_STATUSES,
-        PROPOSAL_TYPES,
-        ImprovementProposal,
-    )
+    from app.models.improvement_proposal import (EXPERIMENT_UNMEASURED,
+                                                 PROPOSAL_STATUSES,
+                                                 PROPOSAL_TYPES,
+                                                 ImprovementProposal)
     from app.services import improvement_proposals as proposals
     from app.services.health.availability import health_enabled
 

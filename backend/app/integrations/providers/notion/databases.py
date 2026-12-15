@@ -9,30 +9,15 @@ from urllib.parse import quote, unquote
 
 from app.tools.base import ToolDefinition
 
-from ._common import (
-    _BASE_URL,
-    _DATABASE_ROW_PARENT_TYPES,
-    _PAGE_NOT_DATABASE_SENTINEL,
-    _PROVIDER,
-    _QUERY_FULL_CONTENT_THRESHOLD,
-    _QUERY_PREVIEW_THRESHOLD,
-    _READ_PAGE_MAX_CHARS,
-    _RESOLUTION_FAILED_SENTINEL,
-    NotionContext,
-    _block_to_text,
-    _extract_title,
-    _is_page_not_database_400,
-    _parse_json_arg,
-    _resolution_failed_error,
-    format_entity_list,
-    logger,
-)
-from .formatting import (
-    _format_database_schema,
-    _list_empty_properties,
-    _page_row_json,
-    _summarize_properties,
-)
+from ._common import (_BASE_URL, _DATABASE_ROW_PARENT_TYPES,
+                      _PAGE_NOT_DATABASE_SENTINEL, _PROVIDER,
+                      _QUERY_FULL_CONTENT_THRESHOLD, _QUERY_PREVIEW_THRESHOLD,
+                      _READ_PAGE_MAX_CHARS, _RESOLUTION_FAILED_SENTINEL,
+                      NotionContext, _block_to_text, _extract_title,
+                      _is_page_not_database_400, _parse_json_arg,
+                      _resolution_failed_error, format_entity_list, logger)
+from .formatting import (_format_database_schema, _list_empty_properties,
+                         _page_row_json, _summarize_properties)
 
 # What ``query_notion_database`` answers with: text for a reader, rows as data.
 _QUERY_OUTPUT_FORMATS = ("text", "json")
@@ -113,9 +98,7 @@ def _is_filter_properties_invalid_400(raw_resp: Any) -> bool:
         return False
 
 
-def _resolve_filter_properties(
-    requested: list[str], schema_props: dict
-) -> tuple[list[str], list[str]]:
+def _resolve_filter_properties(requested: list[str], schema_props: dict) -> tuple[list[str], list[str]]:
     """``(property ids, unknown entries)`` for a ``filter_properties`` list.
 
     The query takes property IDS; a model names the properties it sees, and
@@ -222,7 +205,7 @@ def _validate_filter_missing_type(filter_dict: dict, path: str = "filter") -> st
             "Notion would reject this with a 400 'should be defined' error. "
             "Call get_notion_database first to see the property types, then add "
             "the correct type key to the filter condition, e.g.: "
-            f'{{\"property\": \"{prop}\", \"TYPE\": {{\"contains\": \"value\"}}}}.'
+            f'{{"property": "{prop}", "TYPE": {{"contains": "value"}}}}.'
         )
 
     return None
@@ -324,9 +307,7 @@ def _build_filter_mismatch_hint(
     # when the original one is invalid for the actual type (e.g. a ``select``
     # guess used ``equals`` but the property is ``multi_select``, which only
     # supports ``contains``).
-    filter_value = _adjust_condition_operators(
-        actual_type, filter_dict.get(filter_type_key)
-    )
+    filter_value = _adjust_condition_operators(actual_type, filter_dict.get(filter_type_key))
     corrected: dict = {"property": canonical_name, actual_type: filter_value}
     corrected_json = json.dumps(corrected)
 
@@ -400,10 +381,8 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
         """
         fmt = str(output_format or "text").strip().lower()
         if fmt not in _QUERY_OUTPUT_FORMATS:
-            return (
-                "Error: output_format must be one of "
-                f"{', '.join(_QUERY_OUTPUT_FORMATS)}, got {output_format!r}."
-            )
+            return f"Error: output_format must be one of {', '.join(_QUERY_OUTPUT_FORMATS)}, got {output_format!r}."
+
         # ``filter_json``/``sorts_json`` may arrive as either a string or
         # a parsed dict/list (handled by ``_parse_json_arg`` below). Use
         # ``json.dumps`` for the log line — it produces a stable,
@@ -430,9 +409,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
         )
         payload: dict = {"page_size": min(count, 100)}
         if filter_json is not None and filter_json != "":
-            parsed_filter, parse_err = _parse_json_arg(
-                filter_json, what="filter_json", expected="object"
-            )
+            parsed_filter, parse_err = _parse_json_arg(filter_json, what="filter_json", expected="object")
             if parse_err:
                 return parse_err
             # Notion's filter must be a JSON object (single condition or a
@@ -454,9 +431,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                 return missing_type_err
             payload["filter"] = parsed_filter
         if sorts_json is not None and sorts_json != "":
-            parsed_sorts, parse_err = _parse_json_arg(
-                sorts_json, what="sorts_json", expected="array"
-            )
+            parsed_sorts, parse_err = _parse_json_arg(sorts_json, what="sorts_json", expected="array")
             if parse_err:
                 return parse_err
             # Notion's sorts must be a JSON array of sort objects. A dict
@@ -506,9 +481,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                 fp_qs = ""
                 if prop_list:
                     # An id from the schema is already percent-encoded: encoded once, never twice.
-                    fp_qs = "?" + "&".join(
-                        f"filter_properties[]={quote(unquote(p), safe='')}" for p in prop_list
-                    )
+                    fp_qs = "?" + "&".join(f"filter_properties[]={quote(unquote(p), safe='')}" for p in prop_list)
 
                 # expected_statuses=set() opts into safe_request's
                 # failed-response contract: without it a non-2xx returns
@@ -584,9 +557,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                     # 'undefined'``), the pre-flight check should have caught
                     # this before the HTTP call, but guard defensively in case
                     # the payload was mutated or the check path was bypassed.
-                    if _is_filter_undefined_type_400(resp) and isinstance(
-                        payload.get("filter"), dict
-                    ):
+                    if _is_filter_undefined_type_400(resp) and isinstance(payload.get("filter"), dict):
                         try:
                             notion_msg = resp.json().get("message", "")
                         except Exception:
@@ -615,13 +586,9 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                             fp_resolved = True
                             schema_props = await _data_source_properties(client, ds_id)
                             if schema_props:
-                                prop_list, unknown = _resolve_filter_properties(
-                                    prop_list, schema_props
-                                )
+                                prop_list, unknown = _resolve_filter_properties(prop_list, schema_props)
                                 if unknown:
-                                    fp_note = _unknown_filter_properties_note(
-                                        unknown, schema_props
-                                    )
+                                    fp_note = _unknown_filter_properties_note(unknown, schema_props)
                                 logger.info(
                                     "query_notion_database: filter_properties for %s "
                                     "resolved to %d property id(s), %d unknown",
@@ -643,9 +610,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                     # On a property-type mismatch (400), fetch the DB schema and
                     # return an actionable corrected-filter error so the agent can
                     # self-correct on its next attempt instead of retrying blindly.
-                    if _is_filter_type_mismatch_400(resp) and isinstance(
-                        payload.get("filter"), dict
-                    ):
+                    if _is_filter_type_mismatch_400(resp) and isinstance(payload.get("filter"), dict):
                         try:
                             notion_msg = resp.json().get("message", "")
                         except Exception:
@@ -657,9 +622,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                             # pinpoint the offending sub-condition, so skip the
                             # extra fetch and return the generic-but-actionable
                             # hint directly.
-                            return _build_filter_mismatch_hint(
-                                payload["filter"], {}, notion_msg
-                            )
+                            return _build_filter_mismatch_hint(payload["filter"], {}, notion_msg)
                         # Fallback hint used whenever the schema is unavailable or
                         # unusable — still names the property and the wrong type
                         # key so the agent never falls back to blind retries.
@@ -683,12 +646,9 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                             return fallback_hint
                         try:
                             schema_props = schema_resp.json().get("properties") or {}
-                            enriched = _build_filter_mismatch_hint(
-                                payload["filter"], schema_props, notion_msg
-                            )
+                            enriched = _build_filter_mismatch_hint(payload["filter"], schema_props, notion_msg)
                             logger.info(
-                                "query_notion_database: enriched type-mismatch "
-                                "error for %s",
+                                "query_notion_database: enriched type-mismatch error for %s",
                                 database_id,
                             )
                             return enriched
@@ -697,8 +657,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                             # hint instead of the raw passthrough error so the
                             # guidance is never lost.
                             logger.debug(
-                                "query_notion_database: failed to build mismatch hint "
-                                "for %s: %r",
+                                "query_notion_database: failed to build mismatch hint for %s: %r",
                                 database_id,
                                 exc,
                             )
@@ -730,12 +689,8 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                 )
 
             if not all_results:
-                logger.info(
-                    "query_notion_database: no entries found in %s", database_id
-                )
-                return "\n\n".join(
-                    part for part in (fp_note, "No entries found in this database.") if part
-                )
+                logger.info("query_notion_database: no entries found in %s", database_id)
+                return "\n\n".join(part for part in (fp_note, "No entries found in this database.") if part)
 
             trimmed = all_results[:count]
             result_count = len(trimmed)
@@ -780,9 +735,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                     if parent.get("type") in _DATABASE_ROW_PARENT_TYPES:
                         props = meta.get("properties", {})
                         resolved = await _resolve_relation_titles(client, props)
-                        prop_detail = _summarize_properties(
-                            props, resolved_relations=resolved
-                        )
+                        prop_detail = _summarize_properties(props, resolved_relations=resolved)
                         empty = _list_empty_properties(props)
                         extra = ""
                         if prop_detail and prop_detail != "No properties":
@@ -795,9 +748,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                         )
                     return (pid, "\n  Content:\n" + content if content else "")
 
-                results_list = await asyncio.gather(
-                    *[_read_full(pid) for pid in page_ids]
-                )
+                results_list = await asyncio.gather(*[_read_full(pid) for pid in page_ids])
                 content_map = dict(results_list)
             elif page_ids and result_count <= _QUERY_PREVIEW_THRESHOLD:
                 # Moderate results → fetch content previews in parallel
@@ -805,9 +756,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                     "query_notion_database: auto-expanding %d pages with previews",
                     len(page_ids),
                 )
-                preview_tasks = {
-                    pid: _fetch_page_preview(client, pid) for pid in page_ids
-                }
+                preview_tasks = {pid: _fetch_page_preview(client, pid) for pid in page_ids}
                 previews = dict(
                     zip(
                         preview_tasks.keys(),
@@ -815,9 +764,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                         strict=True,
                     )
                 )
-                content_map = {
-                    pid: f"\n  Preview: {p}" for pid, p in previews.items() if p
-                }
+                content_map = {pid: f"\n  Preview: {p}" for pid, p in previews.items() if p}
 
             # ── Format output ──────────────────────────────────────────────
             lines = []
@@ -837,11 +784,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                 (
                     "full"
                     if result_count <= _QUERY_FULL_CONTENT_THRESHOLD
-                    else (
-                        "preview"
-                        if result_count <= _QUERY_PREVIEW_THRESHOLD
-                        else "none"
-                    )
+                    else ("preview" if result_count <= _QUERY_PREVIEW_THRESHOLD else "none")
                 ),
             )
             return "\n\n".join([fp_note, *lines] if fp_note else lines)
@@ -922,9 +865,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                 expected_statuses={404},
             )
             if not err:
-                logger.info(
-                    "retrieve_notion_database: resolved as data_source %s", database_id
-                )
+                logger.info("retrieve_notion_database: resolved as data_source %s", database_id)
                 return _format_database_schema(resp.json(), is_data_source=True)
 
             # 2. Try the databases endpoint — also resolves data_source_id from the response
@@ -983,9 +924,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
             # Fallback: format whatever the databases endpoint returned (legacy or partial)
             return _format_database_schema(db, is_data_source=False)
 
-    async def list_notion_templates(
-        database_id: str, name: str = "", count: int = 100
-    ) -> str:
+    async def list_notion_templates(database_id: str, name: str = "", count: int = 100) -> str:
         """List available templates for a Notion database / data source.
 
         ``database_id`` can be a database ID or a data_source ID (auto-resolved).
@@ -1041,9 +980,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
             lines: list[str] = []
             for t in templates:
                 default_tag = " ⭐ (default)" if t.get("is_default") else ""
-                lines.append(
-                    f"• {t.get('name', 'Untitled')}{default_tag}\n  ID: {t['id']}"
-                )
+                lines.append(f"• {t.get('name', 'Untitled')}{default_tag}\n  ID: {t['id']}")
 
             logger.info(
                 "list_notion_templates: found %d template(s) for data_source %s",
@@ -1052,9 +989,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
             )
             return f"Templates ({len(templates)}):\n" + "\n".join(lines)
 
-    async def create_notion_database(
-        parent_page_id: str, title: str, properties_json: str
-    ) -> str:
+    async def create_notion_database(parent_page_id: str, title: str, properties_json: str) -> str:
         """Create a new database under a parent page.
 
         properties_json: JSON object defining columns, e.g.:
@@ -1069,16 +1004,11 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
             parent_page_id,
             title,
         )
-        props, parse_err = _parse_json_arg(
-            properties_json, what="properties_json", expected="object"
-        )
+        props, parse_err = _parse_json_arg(properties_json, what="properties_json", expected="object")
         if parse_err:
             return parse_err
         if not isinstance(props, dict) or not props:
-            return (
-                "Error: properties_json must be a non-empty JSON object "
-                "describing the database columns."
-            )
+            return "Error: properties_json must be a non-empty JSON object describing the database columns."
         async with _client() as client:
             # API 2025-09-03: relation columns must reference the target
             # database's data source — rewrite legacy
@@ -1131,9 +1061,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
             )
             return f"Database created: {db.get('url', '')} (ID: {db['id']})"
 
-    async def update_notion_database(
-        database_id: str, title: str = "", properties_json: str = ""
-    ) -> str:
+    async def update_notion_database(database_id: str, title: str = "", properties_json: str = "") -> str:
         """Update a database title and/or properties (columns).
 
         properties_json: JSON object with property updates.
@@ -1156,9 +1084,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
         async with _client() as client:
             # Property updates go to the data_source endpoint (API 2025-09-03)
             if properties_json:
-                props, parse_err = _parse_json_arg(
-                    properties_json, what="properties_json", expected="object"
-                )
+                props, parse_err = _parse_json_arg(properties_json, what="properties_json", expected="object")
                 if parse_err:
                     return parse_err
                 # Match the validation already present in
@@ -1178,9 +1104,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                 # adding/modifying a relation column via the legacy
                 # {"relation": {"database_id": ...}} shape must resolve the
                 # target's data_source_id first (API 2025-09-03).
-                relation_err = await ctx.normalize_relation_properties(
-                    client, props
-                )
+                relation_err = await ctx.normalize_relation_properties(client, props)
                 if relation_err:
                     return relation_err
 
@@ -1238,9 +1162,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
 
             elif title:
                 # Title-only update goes to the database endpoint
-                payload: dict = {
-                    "title": [{"type": "text", "text": {"content": title}}]
-                }
+                payload: dict = {"title": [{"type": "text", "text": {"content": title}}]}
                 _, err = await safe_request(
                     client,
                     "patch",

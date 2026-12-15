@@ -29,10 +29,9 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
+from app.core.utils import format_exception_message
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.core.utils import format_exception_message
 
 logger = logging.getLogger(__name__)
 
@@ -127,7 +126,8 @@ async def cancel_closed_case_items(db: AsyncSession, *, now: datetime | None = N
 
 async def repair(db: AsyncSession, *, now: datetime | None = None) -> dict[str, int]:
     """The two passes of the repair on *db*; the counts. The caller commits."""
-    from app.services.fleet_health_cards import cancel_orphaned_past_due_cards, publish_after_commit
+    from app.services.fleet_health_cards import (
+        cancel_orphaned_past_due_cards, publish_after_commit)
 
     now = now or datetime.now(UTC)
     cases = await cancel_closed_case_items(db, now=now)

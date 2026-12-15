@@ -20,13 +20,8 @@ import random
 import uuid
 from pathlib import Path
 
-import pytest
-from sqlalchemy import JSON, Text, cast, column, func, select, table, text, update
-from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.exc import DBAPIError
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
+import pytest
 from app.agents.seed import seed_builtin_integrations
 from app.api.v1 import helpers, intents, public_catalog, webhooks
 from app.core.config import settings
@@ -42,8 +37,14 @@ from app.models.user import User
 from app.models.variable import Variable
 from app.models.work_item import WorkItem
 from app.services import integration_notification_auth
-from app.services.builtin_tools.agent_builder import _searchable_trigger_payload
+from app.services.builtin_tools.agent_builder import \
+    _searchable_trigger_payload
 from app.services.variable_resolver import load_variables
+from sqlalchemy import (JSON, Text, cast, column, func, select, table, text,
+                        update)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -177,8 +178,25 @@ _CASTABLE_BUT_FLAGGED = frozenset({"1e10000", "[1e131071]", "[" + "7" * 2000 + "
 
 #: Fragments of a JSON string, each valid on its own, so any sequence of them is valid JSON.
 _FRAGMENTS = [
-    r"\\", r"\ud83d", r"\ude00", r"\ud800", r"\udbff", r"\udc00", r"\udfff", r"\uD83D", r"\uDE00",
-    r"\u0000", r"\u00e9", r"\u0041", r"\n", r"\"", "a", "u", "d", "8", "0",
+    r"\\",
+    r"\ud83d",
+    r"\ude00",
+    r"\ud800",
+    r"\udbff",
+    r"\udc00",
+    r"\udfff",
+    r"\uD83D",
+    r"\uDE00",
+    r"\u0000",
+    r"\u00e9",
+    r"\u0041",
+    r"\n",
+    r"\"",
+    "a",
+    "u",
+    "d",
+    "8",
+    "0",
 ]
 
 
@@ -236,9 +254,19 @@ async def test_the_provider_route_skips_an_unreadable_agent_and_names_it_by_id(c
             await db.flush()
             reached = _assignment(good, GITHUB_ISSUES)
             db.add_all(
-                [reached, _assignment(bound_unreadable, GITHUB_ISSUES), _assignment(elsewhere_unreadable, GITHUB_ISSUES)]
+                [
+                    reached,
+                    _assignment(bound_unreadable, GITHUB_ISSUES),
+                    _assignment(elsewhere_unreadable, GITHUB_ISSUES),
+                ]
             )
-            await _store(db, Agent, bound_unreadable.id, "integration_bindings", f'{{"github": ["x"], "note": {UNREADABLE_NOTE}}}')
+            await _store(
+                db,
+                Agent,
+                bound_unreadable.id,
+                "integration_bindings",
+                f'{{"github": ["x"], "note": {UNREADABLE_NOTE}}}',
+            )
             await _store(db, Agent, elsewhere_unreadable.id, "integration_bindings", f'{{"jira": [{UNREADABLE_NOTE}]}}')
             await db.commit()
 
@@ -273,8 +301,7 @@ async def test_the_webhook_routes_select_exactly_what_the_unguarded_cast_selecte
     pairs = (("github", "g1"), ("jira", "j1"), ("github", "missing"), ("Github", "g1"))
     old_provider = "SELECT id FROM agents WHERE integration_bindings::jsonb ? :provider AND enabled IS true"
     old_integration = (
-        "SELECT id FROM agents WHERE (integration_bindings::jsonb -> :provider) ? :integration_id "
-        "AND enabled IS true"
+        "SELECT id FROM agents WHERE (integration_bindings::jsonb -> :provider) ? :integration_id AND enabled IS true"
     )
     async with _scratch("unparseable_parity") as scratch, scratch.sessions() as db:
         owner = _user("owner")
@@ -373,9 +400,11 @@ async def test_one_unreadable_group_list_does_not_break_visibility_for_everyone(
         await db.commit()
 
         arm = select(Agent.id).where(helpers._shared_group_ids_overlap(Agent, [group]))
-        assert set((await db.execute(arm)).scalars()) == set(
-            (await db.execute(text(old_arm), {"groups": [group]})).scalars()
-        ) == {shared.id, shared_pair.id}
+        assert (
+            set((await db.execute(arm)).scalars())
+            == set((await db.execute(text(old_arm), {"groups": [group]})).scalars())
+            == {shared.id, shared_pair.id}
+        )
 
         unreadable = _agent(owner)
         db.add(unreadable)
@@ -434,6 +463,7 @@ async def test_the_builtin_integrations_seed_survives_an_unreadable_tag_list() -
         owner = _user("owner")
         db.add(owner)
         await db.flush()
+
         def _company(name: str) -> Integration:
             return Integration(
                 provider="github", name=name, auth_type="api_key", is_company_managed=True, user_id=owner.id
@@ -490,9 +520,7 @@ async def test_the_cross_run_payload_search_skips_only_the_rows_it_cannot_parse(
 
         found = set(
             (
-                await db.execute(
-                    select(AssignmentRun.id).where(_searchable_trigger_payload().ilike("%needle%"))
-                )
+                await db.execute(select(AssignmentRun.id).where(_searchable_trigger_payload().ilike("%needle%")))
             ).scalars()
         )
     assert found == {runs["clean"], runs["pair"], runs["escaped"]}
@@ -706,7 +734,9 @@ async def test_the_opencrq_rename_fails_closed_on_a_row_it_cannot_repair(capsys,
             owner = _user("owner")
             db.add(owner)
             await db.flush()
-            bindings = await _agent_with_stored(db, owner, "integration_bindings", f'{{"opengrc": [{UNREADABLE_NOTE}]}}')
+            bindings = await _agent_with_stored(
+                db, owner, "integration_bindings", f'{{"opengrc": [{UNREADABLE_NOTE}]}}'
+            )
             await db.commit()
 
         # An allow list or a binding left under the old name grants less: left, and named.
@@ -829,7 +859,9 @@ async def test_the_migrations_decide_a_number_candidate_by_a_real_cast(capsys) -
             for agent in (band_bound, out_of_range_unbound, out_of_range_bound):
                 await _live_exposure(db, agent, owner)
             # No exposure, nothing to rename: either step may still evaluate it, and must not abort.
-            unexposed = await _agent_with_stored(db, owner, "integration_bindings", '{"github": ["g1"], "n": 1e1000000}')
+            unexposed = await _agent_with_stored(
+                db, owner, "integration_bindings", '{"github": ["g1"], "n": 1e1000000}'
+            )
             await db.commit()
 
         await _migrate_opencrq(scratch, rename)

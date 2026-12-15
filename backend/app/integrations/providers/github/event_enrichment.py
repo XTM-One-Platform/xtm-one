@@ -156,7 +156,8 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.core.egress import egress_client
-from app.integrations.event_enrichment import EnrichmentError, EventEnricher, PermanentEnrichmentError
+from app.integrations.event_enrichment import (EnrichmentError, EventEnricher,
+                                               PermanentEnrichmentError)
 
 from . import _common
 from . import checks as gh_checks

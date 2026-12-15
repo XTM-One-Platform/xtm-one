@@ -15,13 +15,10 @@
 
 from datetime import datetime
 
+from app.api.v1.schemas.vault_references import (VaultSecretStatus,
+                                                 no_vault_reference_validator,
+                                                 vault_reference_validator)
 from pydantic import BaseModel
-
-from app.api.v1.schemas.vault_references import (
-    VaultSecretStatus,
-    no_vault_reference_validator,
-    vault_reference_validator,
-)
 
 
 class SSOOIDCTestRequest(BaseModel):

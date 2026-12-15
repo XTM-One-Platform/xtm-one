@@ -29,21 +29,16 @@ import types
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
-from fastapi.responses import RedirectResponse
-
 from app.api import auth_sso
-from app.api.auth_sso import (
-    SSOUserNotProvisionedError,
-    _get_or_create_sso_user,
-    oidc_callback,
-    saml_acs,
-)
+from app.api.auth_sso import (SSOUserNotProvisionedError,
+                              _get_or_create_sso_user, oidc_callback, saml_acs)
 from app.core.config import settings
 from app.core.email_domains import email_domain_allowed, parse_allowed_domains
 from app.core.sso_helpers import ResolvedSSOConfig
 from app.models.audit_log import AuditLog
 from app.models.user import User
+from fastapi import HTTPException
+from fastapi.responses import RedirectResponse
 
 FRONTEND = "https://app.example.com"
 NOT_PROVISIONED = f"{FRONTEND}/login?sso_error=not_provisioned"
@@ -223,9 +218,7 @@ async def test_a_new_account_outside_the_allowed_domains_is_refused_before_any_r
 async def test_a_new_account_at_an_allowed_domain_is_created(provider):
     db = _FakeDb()
 
-    user = await _get_or_create_sso_user(
-        db, "Carol@CORP.io", "Carol", provider, SUBJECT, allowed_domains=ALLOWED
-    )
+    user = await _get_or_create_sso_user(db, "Carol@CORP.io", "Carol", provider, SUBJECT, allowed_domains=ALLOWED)
 
     assert db.created_users == [user]
     assert (user.sso_provider, user.sso_subject) == (provider, SUBJECT)

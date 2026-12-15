@@ -16,15 +16,14 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 
-import pytest
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 import app.models  # noqa: F401 — registers every mapper
+import pytest
 from app.models.user import User
 from app.models.workset import Workset, WorksetItem
 from app.services.builtin_tools import build_workset_tools
 from app.services.workset import WORKSET_BUSY_MESSAGE, renew_expiry
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -58,7 +57,12 @@ async def _implicit_tools(monkeypatch) -> AsyncIterator[tuple[User, object, asyn
             session.add(user)
             await session.commit()
         _defs, executor = build_workset_tools(
-            None, str(user.id), None, workset_key="agent-parallel", scope="global", implicit=True,
+            None,
+            str(user.id),
+            None,
+            workset_key="agent-parallel",
+            scope="global",
+            implicit=True,
             # Above the 1,501 items the round stores: a count under the default
             # cap would be eviction, not a lost update.
             max_items=5000,
@@ -67,7 +71,8 @@ async def _implicit_tools(monkeypatch) -> AsyncIterator[tuple[User, object, asyn
 
 
 async def _ingest(executor, page: str):
-    from app.tools.base import CallableToolExecutor, CompositeToolExecutor, ToolCall, ToolDefinition, ToolResult
+    from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                                ToolCall, ToolDefinition, ToolResult)
 
     async def _cases(**_):
         return ToolResult(tool_call_id="", content=page)

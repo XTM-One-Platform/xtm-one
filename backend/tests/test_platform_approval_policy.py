@@ -17,18 +17,10 @@ from __future__ import annotations
 import uuid
 
 import pytest
-
-from app.tools.approval import (
-    NUDGE_DECLARED,
-    NUDGE_OBSERVED,
-    POLICY_REQUIRE,
-    POLICY_SKIP,
-    SET_BY_ADMIN,
-    SET_BY_DEFAULT,
-    SET_BY_DEPLOYMENT,
-    platform_capability_nudge,
-    platform_gates_tools,
-)
+from app.tools.approval import (NUDGE_DECLARED, NUDGE_OBSERVED, POLICY_REQUIRE,
+                                POLICY_SKIP, SET_BY_ADMIN, SET_BY_DEFAULT,
+                                SET_BY_DEPLOYMENT, platform_capability_nudge,
+                                platform_gates_tools)
 
 
 def _gates(supports, policy=POLICY_REQUIRE, set_by=SET_BY_DEFAULT) -> bool:
@@ -239,9 +231,7 @@ def test_re_registration_never_touches_the_policy():
     assert "reg.supports_approval_prompts" in update_branch, (
         "the capability must refresh, or gating never self-corrects"
     )
-    assert "approval_policy" not in update_branch, (
-        "a heartbeat must not rewrite the operator's policy"
-    )
+    assert "approval_policy" not in update_branch, "a heartbeat must not rewrite the operator's policy"
 
 
 def test_an_unrecognised_deployment_value_gates():
@@ -300,9 +290,7 @@ class _FakeSession:
         # ``(provider, id)``: a connection's own switch is keyed by the
         # connection, so one owner turning theirs off cannot exempt
         # everybody else's connection of the same provider.
-        self._toggled_off = [
-            p if isinstance(p, tuple) else (p, f"{p}-id") for p in toggled_off
-        ]
+        self._toggled_off = [p if isinstance(p, tuple) else (p, f"{p}-id") for p in toggled_off]
         self._bots_off = [(b,) for b in bots_off]
 
     async def execute(self, stmt):
@@ -328,18 +316,14 @@ async def test_a_platform_set_to_skip_reaches_the_gate():
     """Without this the setting is decorative: the gate would read only the
     per-integration toggle and a platform set to skip would still stop every
     agent that uses it."""
-    exempt = await _exempt(
-        registrations=[("openaev", False, POLICY_SKIP, SET_BY_ADMIN)]
-    )
+    exempt = await _exempt(registrations=[("openaev", False, POLICY_SKIP, SET_BY_ADMIN)])
     assert "integration:openaev" in exempt
 
 
 @pytest.mark.asyncio
 async def test_a_former_product_id_does_not_cover_the_current_key():
     """#5257: a decision stored under ``openbas`` no longer travels to ``openaev``."""
-    exempt = await _exempt(
-        registrations=[("openbas", False, POLICY_SKIP, SET_BY_ADMIN)]
-    )
+    exempt = await _exempt(registrations=[("openbas", False, POLICY_SKIP, SET_BY_ADMIN)])
     assert "integration:openaev" not in exempt
 
 
@@ -401,16 +385,14 @@ async def test_the_older_toggle_is_refused_for_a_governed_provider():
     from app.api.v1 import integrations as integrations_api
     from app.services.hitl_whitelist import platform_approval_by_provider
 
-    session = _FakeSession(
-        registrations=[("openaev", True, POLICY_REQUIRE, SET_BY_ADMIN)]
-    )
+    session = _FakeSession(registrations=[("openaev", True, POLICY_REQUIRE, SET_BY_ADMIN)])
     governed, _exempt = await platform_approval_by_provider(session)
     assert "openaev" in governed
     assert "slack" not in governed
 
-    assert "platform_approval_by_provider" in inspect.getsource(
-        integrations_api.update_integration
-    ), "the toggle must be refused where it is written, not just ignored"
+    assert "platform_approval_by_provider" in inspect.getsource(integrations_api.update_integration), (
+        "the toggle must be refused where it is written, not just ignored"
+    )
 
 
 # --- and it has to reach the operator, truthfully ------------------------
@@ -490,13 +472,11 @@ def test_both_entry_points_resolve_exemptions_the_same_way():
 
     from app.services import assignment_engine, hitl_whitelist
 
-    assert "resolve_exempt_sources" in inspect.getsource(
-        hitl_whitelist.build_approval_gate
-    )
+    assert "resolve_exempt_sources" in inspect.getsource(hitl_whitelist.build_approval_gate)
     assert "resolve_exempt_sources" in inspect.getsource(assignment_engine)
-    assert "Integration.requires_approval" not in inspect.getsource(
-        assignment_engine
-    ), "the inline copy is what drifted; there must be exactly one resolver"
+    assert "Integration.requires_approval" not in inspect.getsource(assignment_engine), (
+        "the inline copy is what drifted; there must be exactly one resolver"
+    )
 
 
 @pytest.mark.asyncio

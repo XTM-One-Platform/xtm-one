@@ -35,11 +35,10 @@ from app.llm.cut_answers import chat_retrying_a_cut
 from app.services.langfuse_tracing import traced_generation
 
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.llm.base import ChatResponse
     from app.models.agent import Agent
     from app.tools.agent_loop import UsageHook
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -101,9 +100,7 @@ async def evaluate_routing_conditions(
         return mandatory_targets[0]
 
     # ── Build classification prompt ───────────────────────────────────
-    options_text = "\n".join(
-        f"  {i + 1}. {cond}" for i, (_, cond) in enumerate(conditioned)
-    )
+    options_text = "\n".join(f"  {i + 1}. {cond}" for i, (_, cond) in enumerate(conditioned))
     none_idx = len(conditioned) + 1
 
     system_prompt = (
@@ -129,9 +126,7 @@ async def evaluate_routing_conditions(
     # The routing model is a bare id, so pass the config the admin picked with
     # it — otherwise the router resolves the owner newest-config-first and the
     # routing decision can run on a different key than was configured.
-    routing_provider_id = (
-        getattr(ps, "routing_provider_id", None) if routing_model_override else None
-    )
+    routing_provider_id = getattr(ps, "routing_provider_id", None) if routing_model_override else None
 
     try:
         llm, resolved_model = await get_llm_for_user(
@@ -205,23 +200,18 @@ async def evaluate_routing_conditions(
 
         # No fallback configured → return first target as safety net.
         logger.warning(
-            "Routing evaluator: no condition matched and no fallback — "
-            "using first mandatory target %s",
+            "Routing evaluator: no condition matched and no fallback — using first mandatory target %s",
             mandatory_targets[0].name,
         )
         return mandatory_targets[0]
 
     except ContextOverflowError as coe:
         logger.warning(
-            "Routing evaluator hit context overflow (~%d tokens vs %d window) "
-            "— falling back to first target",
+            "Routing evaluator hit context overflow (~%d tokens vs %d window) — falling back to first target",
             coe.estimated_tokens,
             coe.context_window,
         )
         return fallback or mandatory_targets[0]
     except Exception as exc:
-        logger.error(
-            "Routing evaluator failed: %s — falling back to first target", format_exception_message(exc)
-        )
+        logger.error("Routing evaluator failed: %s — falling back to first target", format_exception_message(exc))
         return fallback or mandatory_targets[0]
-

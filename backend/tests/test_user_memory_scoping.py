@@ -23,25 +23,20 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-
 from app.models.agent import Agent
 from app.models.assignment import Assignment
 from app.services import user_memory, user_memory_maintenance
 from app.services.content_safety import MEMORY_HEADER
-from app.services.user_memory_entries import (
-    GLOBAL_SCOPE,
-    PERISHABLE_TTL_SECONDS,
-    MemoryEntry,
-    agent_scope,
-    entries_from_raw,
-    keep_history,
-    new_entry,
-    restated,
-    visible_to,
-)
-from scripts.license_headers import without_header
+from app.services.user_memory_entries import (GLOBAL_SCOPE,
+                                              PERISHABLE_TTL_SECONDS,
+                                              MemoryEntry, agent_scope,
+                                              entries_from_raw, keep_history,
+                                              new_entry, restated, visible_to)
 from tests import app_sources
-from tests.memory_redis_double import MemoryRedis, ParkedLLM, summarizer, use_memory_redis
+from tests.memory_redis_double import (MemoryRedis, ParkedLLM, summarizer,
+                                       use_memory_redis)
+
+from scripts.license_headers import without_header
 
 USER_ID = "00000000-0000-4000-8000-000000005299"
 RELEASE_ANNOUNCER = "00000000-0000-4000-8000-0000000000a1"
@@ -523,9 +518,7 @@ class TestConcurrentWrites:
 
         assert user_memory._entries_key(USER_ID) not in redis.data
 
-    async def test_a_deleted_account_recreated_under_its_id_gets_nothing_from_a_stale_consolidation(
-        self, monkeypatch
-    ):
+    async def test_a_deleted_account_recreated_under_its_id_gets_nothing_from_a_stale_consolidation(self, monkeypatch):
         """A platform account comes back under its deterministic id and lifts
         its tombstone: the consolidation that read the deleted profile must
         still write nothing into the new account."""
@@ -809,9 +802,7 @@ class TestSweep:
         assert counts["expired"] == 1
         assert [entry.text for entry in _stored(redis)] == [PROFILE_FACTS[0]]
 
-    async def test_a_free_text_profile_is_split_by_the_model_given_the_agents_the_user_worked_with(
-        self, monkeypatch
-    ):
+    async def test_a_free_text_profile_is_split_by_the_model_given_the_agents_the_user_worked_with(self, monkeypatch):
         redis = MemoryRedis()
         use_memory_redis(monkeypatch, redis)
         await redis.set(user_memory._medium_term_key(USER_ID), PROFILE_2026_10_03)
@@ -959,7 +950,8 @@ def _parroting_announcer(system_prompt: str) -> str:
 
 
 async def _release_announcer_draft() -> str:
-    from app.services.assignment_helpers import _build_system_message, _load_memory_context
+    from app.services.assignment_helpers import (_build_system_message,
+                                                 _load_memory_context)
 
     agent = Agent(
         id=uuid.UUID(RELEASE_ANNOUNCER),

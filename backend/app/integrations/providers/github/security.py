@@ -8,12 +8,12 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 import httpx
-
 from app.core.egress import egress_client
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 from . import _common
-from ._common import _BASE_URL, _PROVIDER, _json_headers, is_permission_error, parse_repo
+from ._common import (_BASE_URL, _PROVIDER, _json_headers, is_permission_error,
+                      parse_repo)
 
 _SOURCE = "integration:github"
 

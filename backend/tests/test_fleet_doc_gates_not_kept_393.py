@@ -12,7 +12,6 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.services import fleet_doc_generation as gen
 from app.services.fleet_autonomy import fleet_gates
 from app.services.fleet_docs import DOC_SECTIONS

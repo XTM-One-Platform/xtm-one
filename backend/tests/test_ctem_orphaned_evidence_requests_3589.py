@@ -13,12 +13,11 @@ from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
 
-from sqlalchemy.dialects import postgresql
-
 from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_store as store
 from app.services import ctem_gate_order
+from sqlalchemy.dialects import postgresql
 from tests.test_ctem_loop_close_cancels_work_3337 import NOW, _case
 
 

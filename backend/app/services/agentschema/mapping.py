@@ -39,16 +39,12 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from app.models.agent_copy import (
-    AGENT_BUNDLE_EXPORT_ONLY_FIELDS,
-    AGENT_BUNDLE_PORTABLE_FIELDS,
-)
-from app.services.agentschema.spec import (
-    AGENTSCHEMA_METADATA_NAMESPACE,
-    AGENTSCHEMA_SPEC_VERSION,
-    AGENTSCHEMA_SUPPORTED_KIND,
-    AgentSchemaError,
-)
+from app.models.agent_copy import (AGENT_BUNDLE_EXPORT_ONLY_FIELDS,
+                                   AGENT_BUNDLE_PORTABLE_FIELDS)
+from app.services.agentschema.spec import (AGENTSCHEMA_METADATA_NAMESPACE,
+                                           AGENTSCHEMA_SPEC_VERSION,
+                                           AGENTSCHEMA_SUPPORTED_KIND,
+                                           AgentSchemaError)
 
 #: Native bundle version the importer emits. Kept in step with the version
 #: ``export_agent`` writes so both formats land on the same import path.
@@ -161,9 +157,7 @@ def _add(
     detail: str,
     disposition: Literal["omitted", "flattened"] = "omitted",
 ) -> None:
-    report.entries.append(
-        PortabilityEntry(key=key, label=label, detail=detail, disposition=disposition)
-    )
+    report.entries.append(PortabilityEntry(key=key, label=label, detail=detail, disposition=disposition))
 
 
 def portability_report(bundle: dict[str, Any]) -> PortabilityReport:
@@ -238,14 +232,9 @@ def portability_report(bundle: dict[str, Any]) -> PortabilityReport:
     # ``integration_providers`` entry at all — so they need naming here in their
     # own right, or a built-in agent exports with no integration warning while
     # losing every tool it has.
-    template_providers = [
-        str(p) for p in (agent.get("integration_template_bindings") or []) if p
-    ]
+    template_providers = [str(p) for p in (agent.get("integration_template_bindings") or []) if p]
     if providers or template_providers:
-        names = sorted(
-            {str(p.get("provider")) for p in providers if p.get("provider")}
-            | set(template_providers)
-        )
+        names = sorted({str(p.get("provider")) for p in providers if p.get("provider")} | set(template_providers))
         _add(
             report,
             "integration_bindings",
@@ -303,9 +292,7 @@ def portability_report(bundle: dict[str, Any]) -> PortabilityReport:
         )
 
     unsupported_builtins = [
-        tool_id
-        for tool_id in (agent.get("builtin_tool_ids") or [])
-        if tool_id not in _BUILTIN_TOOL_KINDS
+        tool_id for tool_id in (agent.get("builtin_tool_ids") or []) if tool_id not in _BUILTIN_TOOL_KINDS
     ]
     if unsupported_builtins:
         _add(
@@ -323,8 +310,7 @@ def portability_report(bundle: dict[str, Any]) -> PortabilityReport:
             report,
             "tool_deny_list",
             "Tool deny list",
-            "AgentSchema declares which tools an agent has, with no way to "
-            "express a deny list layered over them.",
+            "AgentSchema declares which tools an agent has, with no way to express a deny list layered over them.",
         )
     if agent.get("max_iterations") is not None:
         _add(
@@ -432,11 +418,7 @@ def _property_schema_to_json_schema(schema: Any) -> dict[str, Any] | None:
 
     entries: list[tuple[str, dict[str, Any]]] = []
     if isinstance(properties, dict):
-        entries = [
-            (str(name), spec)
-            for name, spec in properties.items()
-            if isinstance(spec, dict)
-        ]
+        entries = [(str(name), spec) for name, spec in properties.items() if isinstance(spec, dict)]
     elif isinstance(properties, list):
         for spec in properties:
             if isinstance(spec, dict) and spec.get("name"):
@@ -499,9 +481,7 @@ def _model_section(agent: dict[str, Any]) -> dict[str, Any]:
     # ``reasoning_effort`` has no first-class ModelOptions field, but the spec
     # declares an ``additionalProperties`` record for exactly this case.
     if agent.get("reasoning_effort"):
-        options["additionalProperties"] = {
-            "reasoning_effort": str(agent["reasoning_effort"])
-        }
+        options["additionalProperties"] = {"reasoning_effort": str(agent["reasoning_effort"])}
     if len(options) > 1:
         model["options"] = options
         model["apiType"] = "chat"
@@ -539,14 +519,11 @@ def _tool_entries(bundle: dict[str, Any]) -> list[dict[str, Any]]:
             "serverName": name,
             "connection": _reference_connection(
                 f"{_MCP_CONNECTION_PREFIX}:{name}",
-                "MCP server credentials are resolved on the importing platform; "
-                "no secrets travel in this document.",
+                "MCP server credentials are resolved on the importing platform; no secrets travel in this document.",
             ),
             # MCP tools are not whitelisted, so a gated agent pauses on each;
             # unset follows a default this document cannot see: "always".
-            "approvalMode": {
-                "kind": "never" if agent.get("approve_tool_calls") is False else "always"
-            },
+            "approvalMode": {"kind": "never" if agent.get("approve_tool_calls") is False else "always"},
         }
         tools.append(entry)
 
@@ -557,8 +534,7 @@ def _tool_entries(bundle: dict[str, Any]) -> list[dict[str, Any]]:
                 "name": name,
                 "kind": "file_search",
                 "description": str(
-                    note.get("description")
-                    or f"XTM One knowledge base '{name}' (retrieval-augmented search)"
+                    note.get("description") or f"XTM One knowledge base '{name}' (retrieval-augmented search)"
                 ),
                 "connection": _reference_connection(
                     _KB_CONNECTION_NAME,
@@ -607,9 +583,7 @@ def _metadata_extras(bundle: dict[str, Any]) -> dict[str, Any]:
             *AGENT_BUNDLE_PORTABLE_FIELDS,
             *AGENT_BUNDLE_EXPORT_ONLY_FIELDS,
         )
-        if key not in _DOCUMENT_OWNED_FIELDS
-        and key in agent
-        and agent[key] not in (None, [], {})
+        if key not in _DOCUMENT_OWNED_FIELDS and key in agent and agent[key] not in (None, [], {})
     }
 
     extras: dict[str, Any] = {
@@ -763,12 +737,8 @@ def agentschema_to_native_bundle(
 
     # An externally authored document may carry an outputSchema without any
     # XTM One output_format; a JSON contract implies JSON output.
-    output_schema = extra_agent.get("output_schema") or _property_schema_to_json_schema(
-        document.get("outputSchema")
-    )
-    output_format = extra_agent.get("output_format") or (
-        "json" if output_schema else "markdown"
-    )
+    output_schema = extra_agent.get("output_schema") or _property_schema_to_json_schema(document.get("outputSchema"))
+    output_format = extra_agent.get("output_format") or ("json" if output_schema else "markdown")
 
     metadata = document.get("metadata")
     tags = extra_agent.get("tags")
@@ -897,9 +867,7 @@ def _tools_to_bundle(
                 {
                     "name": name,
                     "description": description,
-                    "input_schema": _property_schema_to_json_schema(
-                        tool.get("parameters")
-                    ),
+                    "input_schema": _property_schema_to_json_schema(tool.get("parameters")),
                     "js_function": "",
                     "tags": ["agentschema-import"],
                 }
@@ -945,8 +913,7 @@ def _tools_to_bundle(
                     builtin_ids.append(tool_id)
         else:
             warnings.append(
-                f"Tool '{name}' declares kind '{kind}', which XTM One has no "
-                "equivalent for; it was not imported."
+                f"Tool '{name}' declares kind '{kind}', which XTM One has no equivalent for; it was not imported."
             )
 
     return custom_tools, mcp_servers, builtin_ids, warnings

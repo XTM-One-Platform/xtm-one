@@ -14,9 +14,8 @@ from __future__ import annotations
 
 from typing import Any
 
-import pytest
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.services import ctem_primary_assets as pa
 from app.services import ctem_signal_listeners as listeners
 

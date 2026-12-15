@@ -18,7 +18,6 @@ from collections.abc import AsyncIterator
 from unittest.mock import AsyncMock
 
 import pytest
-
 from app.services import browser_tool
 
 pytestmark = pytest.mark.chromium

@@ -2,16 +2,12 @@
 
 from __future__ import annotations
 
-from app.agents.builtin_agents import (
-    _STAGE_ASSIGNMENTS,
-    _STAGE_DEFS,
-    _stage_allowed_tools,
-    _stage_persona,
-    _stage_prompt,
-    _stage_tool_ids,
-)
+from app.agents.builtin_agents import (_STAGE_ASSIGNMENTS, _STAGE_DEFS,
+                                       _stage_allowed_tools, _stage_persona,
+                                       _stage_prompt, _stage_tool_ids)
 from app.services.builtin_tools.inventory_tile import inventory_tool_names
-from app.services.builtin_tools.organization_write import INVENTORY_WRITE_TOOL_NAMES
+from app.services.builtin_tools.organization_write import \
+    INVENTORY_WRITE_TOOL_NAMES
 
 _CTEM_SLUGS = {
     "ctem-assistant",

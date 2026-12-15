@@ -10,8 +10,8 @@ add_openaev_inject_to_scenario; 'update' still sends it only when given.
 from __future__ import annotations
 
 import pytest
-
-from tests.test_openaev_inject_tag_rule_targets_3101 import _create, _OpenAEV, _run
+from tests.test_openaev_inject_tag_rule_targets_3101 import (_create, _OpenAEV,
+                                                             _run)
 
 
 @pytest.mark.asyncio

@@ -13,7 +13,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import assignment_engine as engine
 from app.services import integration_event_filters as filters
 from app.services import quota
@@ -22,9 +21,7 @@ pytestmark = pytest.mark.asyncio
 
 
 def _assignment():
-    return SimpleNamespace(
-        id=uuid.uuid4(), name="PR review", run_as_user_id=None, user_id=uuid.uuid4()
-    )
+    return SimpleNamespace(id=uuid.uuid4(), name="PR review", run_as_user_id=None, user_id=uuid.uuid4())
 
 
 def _agent(*, builtin: bool = False):

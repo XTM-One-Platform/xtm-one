@@ -15,11 +15,11 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.agents.builtin_fleet_docs import BUILTIN_FLEET_STRUCTURED
 from app.agents.fleet_seed import _seed_approval_gates
 from app.services import fleet_doc_generation as gen
-from app.services.fleet_autonomy import AUTONOMY_LEVELS, fleet_gates, gated_tool_rules
+from app.services.fleet_autonomy import (AUTONOMY_LEVELS, fleet_gates,
+                                         gated_tool_rules)
 from app.services.fleet_docs import DOC_SECTIONS, clean_structured
 
 SLUGS = sorted(BUILTIN_FLEET_STRUCTURED)

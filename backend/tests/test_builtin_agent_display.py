@@ -16,7 +16,8 @@ import re
 from pathlib import Path
 
 from app.agents.builtin_agents import BUILTIN_AGENTS
-from app.agents.builtin_fleets import BUILTIN_FLEETS, CTEM_VULN_PRIORITIZATION_FLEET
+from app.agents.builtin_fleets import (BUILTIN_FLEETS,
+                                       CTEM_VULN_PRIORITIZATION_FLEET)
 
 _FRONTEND = Path(__file__).resolve().parents[2] / "frontend" / "src"
 _CONSTANTS = _FRONTEND / "lib" / "constants.ts"
@@ -71,9 +72,7 @@ def _icon_map_keys() -> set[str]:
 
 def test_every_seeded_agent_icon_resolves_in_icon_map():
     keys = _icon_map_keys()
-    missing = sorted(
-        {a.get("icon", "Bot") for a in BUILTIN_AGENTS if a.get("icon", "Bot") not in keys}
-    )
+    missing = sorted({a.get("icon", "Bot") for a in BUILTIN_AGENTS if a.get("icon", "Bot") not in keys})
     assert not missing, f"seeded icons render the Bot fallback: {missing}"
 
 
@@ -104,13 +103,9 @@ def _fleet_node_slugs() -> set[str]:
 def test_seeded_fleet_node_names_fit_the_map_label():
     names = {a["slug"]: a["name"] for a in BUILTIN_AGENTS}
     nodes = {slug for slug in _fleet_node_slugs() if slug in names}
-    long = sorted(
-        names[slug] for slug in nodes - _SLICE_2_EXCEPTIONS if len(names[slug]) > _NAME_BUDGET
-    )
+    long = sorted(names[slug] for slug in nodes - _SLICE_2_EXCEPTIONS if len(names[slug]) > _NAME_BUDGET)
     assert not long, f"fleet graph names over {_NAME_BUDGET} characters (cut on the map): {long}"
-    fitting = sorted(
-        slug for slug in _SLICE_2_EXCEPTIONS if slug in names and len(names[slug]) <= _NAME_BUDGET
-    )
+    fitting = sorted(slug for slug in _SLICE_2_EXCEPTIONS if slug in names and len(names[slug]) <= _NAME_BUDGET)
     assert not fitting, f"slice 2 exceptions that now fit, remove them: {fitting}"
     stale = sorted(_SLICE_2_EXCEPTIONS - nodes)
     assert not stale, f"slice 2 exceptions no longer on a fleet graph: {stale}"
@@ -134,8 +129,6 @@ def test_fleet_members_carry_no_product_prefix():
         "aev-detection-rules-generator",
     }
     prefixed = sorted(
-        a["name"]
-        for a in BUILTIN_AGENTS
-        if re.match(r"(CTEM|AEV|Remediation) ", a["name"]) and a["slug"] not in kept
+        a["name"] for a in BUILTIN_AGENTS if re.match(r"(CTEM|AEV|Remediation) ", a["name"]) and a["slug"] not in kept
     )
     assert not prefixed, f"product prefix on fleet agents: {prefixed}"

@@ -12,22 +12,18 @@ from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
-
 from app.core.config import settings as app_settings
 from app.services.health import settings as health_settings
-from app.services.health.settings import (
-    SPEND_FIELDS,
-    HealthAnalysisSettings,
-    HealthBudgetCaps,
-    HealthModuleAnalystSettings,
-    HealthSettings,
-    SpendLimitsLockedError,
-    apply_spend_lock,
-    changed_spend_fields,
-    describe_spend_limits,
-    save_health_settings,
-    spend_limits_unlocked,
-)
+from app.services.health.settings import (SPEND_FIELDS, HealthAnalysisSettings,
+                                          HealthBudgetCaps,
+                                          HealthModuleAnalystSettings,
+                                          HealthSettings,
+                                          SpendLimitsLockedError,
+                                          apply_spend_lock,
+                                          changed_spend_fields,
+                                          describe_spend_limits,
+                                          save_health_settings,
+                                          spend_limits_unlocked)
 
 
 def _raised() -> HealthSettings:

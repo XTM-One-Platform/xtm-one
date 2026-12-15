@@ -16,13 +16,13 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import app.services.work_item as wi_service
 import httpx
 import pytest
-
-import app.services.work_item as wi_service
 from app.integrations.providers.github import build_tools
 from app.services.company_managed_writes import agent_writer, person_writer
-from app.services.work_item_preflight import finished_under_holder_text, work_item_write_refusal
+from app.services.work_item_preflight import (finished_under_holder_text,
+                                              work_item_write_refusal)
 
 CANCELLER = uuid.uuid4()
 AGENT = agent_writer(is_company_managed=False, agent_id=CANCELLER)

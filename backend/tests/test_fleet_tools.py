@@ -15,7 +15,6 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import pytest
-
 from app.services.builtin_tools import fleets as fleet_tools
 
 TOOLS = {
@@ -91,10 +90,13 @@ def test_the_suite_has_every_tool():
 
 
 def test_the_suite_is_registered_where_every_builtin_is():
-    from app.models.general_assistant_config import DEFAULT_GA_BUILTIN_TOOL_IDS, GENERAL_ASSISTANT_BUILTIN_GROUP_IDS
+    from app.models.general_assistant_config import (
+        DEFAULT_GA_BUILTIN_TOOL_IDS, GENERAL_ASSISTANT_BUILTIN_GROUP_IDS)
     from app.services.builtin_tool_catalog import build_builtin_tool_catalog
-    from app.services.builtin_tool_wiring import sub_suite_functions, sub_suite_group
-    from app.services.builtin_tools.agent_builder import _VALID_BUILTIN_TOOL_IDS
+    from app.services.builtin_tool_wiring import (sub_suite_functions,
+                                                  sub_suite_group)
+    from app.services.builtin_tools.agent_builder import \
+        _VALID_BUILTIN_TOOL_IDS
 
     # A sub-suite of the platform group (``builtin_tool_wiring``), never an id a caller names.
     catalog = build_builtin_tool_catalog(include_disabled=True)
@@ -201,7 +203,9 @@ async def test_ids_are_checked_before_anything_is_read(monkeypatch, session):
     assert answer == ("Unknown autonomy level 'wild': one of full_gates, medium, low, autonomous. Nothing was created.")
     answer = await _call(str(user.id), "create_fleet", name="F", member_agent_ids=["not-an-id"])
     assert answer == "member_agent_ids: `not-an-id` is not an id."
-    answer = await _call(str(user.id), "create_fleet", name="F", connected=[{"agent_id": str(uuid.uuid4()), "context_inclusion": "all"}])
+    answer = await _call(
+        str(user.id), "create_fleet", name="F", connected=[{"agent_id": str(uuid.uuid4()), "context_inclusion": "all"}]
+    )
     assert answer == "context_inclusion is one of none, summary, full."
     member = str(uuid.uuid4())
     answer = await _call(
@@ -379,9 +383,13 @@ async def test_apply_reads_the_spec_from_a_file_of_the_conversation(monkeypatch,
     async def _apply(_db, _user, parsed, _groups, **kw):
         seen.append((parsed, kw["dry_run"]))
         return SimpleNamespace(
-            dry_run=True, applied=False, fleet_id=None, fleet_slug="office",
+            dry_run=True,
+            applied=False,
+            fleet_id=None,
+            fleet_slug="office",
             changes=[{"action": "unchanged", "object": "member", "name": "m0", "detail": ""}],
-            unresolved=[], warnings=[],
+            unresolved=[],
+            warnings=[],
         )
 
     monkeypatch.setattr("app.api.v1.helpers.get_user_group_ids", _groups)
@@ -422,7 +430,11 @@ def test_both_spec_tools_document_the_file_round_trip():
 def _doc_fleet(*, builtin: bool = False, fingerprint: str | None = "old") -> SimpleNamespace:
     documentation = {"sections": {"purpose": "P"}, "version": 3, "fingerprint": fingerprint} if fingerprint else None
     return SimpleNamespace(
-        id=uuid.uuid4(), name="Desk", slug="desk", is_builtin=builtin, is_company_managed=False,
+        id=uuid.uuid4(),
+        name="Desk",
+        slug="desk",
+        is_builtin=builtin,
+        is_company_managed=False,
         documentation=documentation,
     )
 
@@ -587,7 +599,9 @@ async def test_a_refused_generation_saves_nothing(monkeypatch, session):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("stored", "now", "hinted"), [("old", "new", True), ("same", "same", False), (None, "x", False)])
+@pytest.mark.parametrize(
+    ("stored", "now", "hinted"), [("old", "new", True), ("same", "same", False), (None, "x", False)]
+)
 async def test_a_fleet_answer_names_the_tool_when_the_documentation_is_out_of_date(monkeypatch, stored, now, hinted):
     from app.services import fleet_docs
 
@@ -606,9 +620,7 @@ async def test_a_fleet_answer_names_the_tool_when_the_documentation_is_out_of_da
 
 
 def _manageable_fleet_stub(monkeypatch, **attrs) -> SimpleNamespace:
-    fleet = SimpleNamespace(
-        id=uuid.uuid4(), name="F", slug="f", is_company_managed=False, is_builtin=False, **attrs
-    )
+    fleet = SimpleNamespace(id=uuid.uuid4(), name="F", slug="f", is_company_managed=False, is_builtin=False, **attrs)
 
     async def _manageable(_db, _model, _uid, _entity_uuid, **_kw):
         return fleet, None

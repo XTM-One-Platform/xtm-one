@@ -45,15 +45,15 @@ from typing import TYPE_CHECKING, Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from .health_quality import RefusalError, build_group, parse_uuid, untrusted_json
+from .health_quality import (RefusalError, build_group, parse_uuid,
+                             untrusted_json)
 
 logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
+    from app.services.health.access import Reader
     from sqlalchemy import Select
     from sqlalchemy.ext.asyncio import AsyncSession
-
-    from app.services.health.access import Reader
 
 #: Its functions belong to Platform Health's one internal group (#1943).
 MODULES_GROUP_ID = "health_specialists"
@@ -83,10 +83,9 @@ def _may_read(reader: Reader) -> bool:
 
 async def _module_registration(db: AsyncSession, registration_id: uuid.UUID) -> str:
     """The module provider of *registration_id*, refused when it is no module registration."""
-    from sqlalchemy import select
-
     from app.models.platform_registration import PlatformRegistration
     from app.services.health.module_analyst import MODULE_PROVIDERS
+    from sqlalchemy import select
 
     provider = (
         await db.execute(
@@ -110,10 +109,9 @@ def _open_findings_query(module: str, registration: uuid.UUID, limit: int) -> Se
     The order is the engine's severity weight (critical, warning, info), never the
     severity string, so a ``limit`` drops info findings before warnings.
     """
-    from sqlalchemy import case, select
-
     from app.models.health_check import STATUS_OPEN, HealthCheckFinding
     from app.services.health.engine import SEVERITY_WEIGHTS
+    from sqlalchemy import case, select
 
     severity_weight = case(SEVERITY_WEIGHTS, value=HealthCheckFinding.severity, else_=0)
     return (
@@ -129,9 +127,8 @@ def _open_findings_query(module: str, registration: uuid.UUID, limit: int) -> Se
 
 
 async def _list_module_findings(db: AsyncSession, reader: Reader, registration_id: str = "", limit: int = 50) -> str:
-    from sqlalchemy import select
-
     from app.models.health_module_analyst import HealthFindingRecommendation
+    from sqlalchemy import select
 
     if not _may_read(reader):
         raise RefusalError(_NOT_ALLOWED)
@@ -212,17 +209,14 @@ async def _record_finding_recommendation(
     confidence: str = "",
     evidence: list[dict[str, Any]] | None = None,
 ) -> str:
-    from sqlalchemy import select
-
     from app.models.health_check import STATUS_OPEN, HealthCheckFinding
     from app.models.health_cycle import HealthCycleRun
-    from app.models.health_module_analyst import (
-        RECOMMENDATION_CONFIDENCES,
-        RECOMMENDATION_MAX_CHARS,
-        HealthFindingRecommendation,
-    )
+    from app.models.health_module_analyst import (RECOMMENDATION_CONFIDENCES,
+                                                  RECOMMENDATION_MAX_CHARS,
+                                                  HealthFindingRecommendation)
     from app.services.health.access import WRITE_REFUSED
     from app.services.health.module_analyst import MODULE_PROVIDERS
+    from sqlalchemy import select
 
     # Reserved to a module checker's own principal (any of the three roles, section 13.1).
     principal_role = str(getattr(reader.principal, "role", "") or "")
@@ -287,18 +281,14 @@ async def _record_module_check_report(
 ) -> str:
     from datetime import UTC, datetime
 
-    from sqlalchemy import select
-
     from app.models.health_cycle import HealthCycleRun
     from app.models.health_module_analyst import HealthModuleCheckReport
     from app.services.health.access import WRITE_REFUSED
-    from app.services.health.check_reports import (
-        CheckReportError,
-        apply_verdicts,
-        check_logic_version,
-        clean_checks,
-        counts,
-    )
+    from app.services.health.check_reports import (CheckReportError,
+                                                   apply_verdicts,
+                                                   check_logic_version,
+                                                   clean_checks, counts)
+    from sqlalchemy import select
 
     # The module checker's own write, inside its own cycle (section 13.6).
     principal_role = str(getattr(reader.principal, "role", "") or "")
@@ -365,9 +355,12 @@ def _parse_time(value: str) -> Any:
 
 def _definitions() -> list[ToolDefinition]:
     from app.models.health_check import CATEGORIES
-    from app.models.health_module_analyst import CHECK_VERDICTS, RECOMMENDATION_CONFIDENCES, RECOMMENDATION_MAX_CHARS
+    from app.models.health_module_analyst import (CHECK_VERDICTS,
+                                                  RECOMMENDATION_CONFIDENCES,
+                                                  RECOMMENDATION_MAX_CHARS)
     from app.services.builtin_tool_groups import builtin_source
-    from app.services.health.check_reports import MAX_CHECK_EVIDENCE, MAX_CHECKS
+    from app.services.health.check_reports import (MAX_CHECK_EVIDENCE,
+                                                   MAX_CHECKS)
 
     source = builtin_source(MODULES_GROUP_ID)
     return [
@@ -502,12 +495,11 @@ async def _cycle_module_target(
     """``(provider, integration id)`` of the registration the run's own Module Analyst cycle
     investigates; ``None`` for any other run (no cycle, another target type or agent, an
     inactive registration or one without its integration)."""
-    from sqlalchemy import select
-
     from app.models.health_cycle import HealthCycleRun
     from app.models.platform_registration import PlatformRegistration
     from app.services.health.memory_steward_deps import cycle_id_of
     from app.services.health.module_analyst import MODULE_PROVIDERS
+    from sqlalchemy import select
 
     cycle_id = cycle_id_of(trigger_context)
     if cycle_id is None:
@@ -542,7 +534,8 @@ def keep_allow_listed_reads(
 ) -> list[ToolDefinition]:
     """The module tools the analyst sees: allow-listed and read (both locks of section 12.3);
     every other tool of the binding is dropped and a call to it by name refused."""
-    from app.services.health.module_analyst import REFUSAL_REASON, refuse_module_tool
+    from app.services.health.module_analyst import (REFUSAL_REASON,
+                                                    refuse_module_tool)
     from app.services.integration_read_only import withhold_tools
 
     return withhold_tools(
@@ -579,9 +572,12 @@ async def add_module_read_tools(
     if target is None:
         return 0
     provider, integration_id = target
-    from app.services.health.run_as import configured_run_as, reaches_integration, run_as_needed_reason
+    from app.services.health.run_as import (configured_run_as,
+                                            reaches_integration,
+                                            run_as_needed_reason)
     from app.services.integration_read_only import READ_ONLY_CONTEXT_KEY
-    from app.services.integration_tools import BindingBasis, ToolBindings, build_integration_tools
+    from app.services.integration_tools import (BindingBasis, ToolBindings,
+                                                build_integration_tools)
 
     # The reads act as the "Run checks as" user alone (12.3): never the run's user, the
     # service account, the seed owner or an administrator by default.

@@ -6,18 +6,12 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import wait_settings
-from app.tools.wait_policy import (
-    MAXIMUM_TOTAL_WAIT_TIME_CEILING,
-    WaitBudget,
-    WaitPolicy,
-    build_wait_tool_definition,
-    execute_wait,
-    grant_wait,
-    normalize_wait_policy_override,
-    resolve_wait_policy,
-)
+from app.tools.wait_policy import (MAXIMUM_TOTAL_WAIT_TIME_CEILING, WaitBudget,
+                                   WaitPolicy, build_wait_tool_definition,
+                                   execute_wait, grant_wait,
+                                   normalize_wait_policy_override,
+                                   resolve_wait_policy)
 
 PLATFORM = WaitPolicy(per_call_seconds=600, total_seconds=7200)
 

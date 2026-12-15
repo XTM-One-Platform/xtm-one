@@ -23,9 +23,9 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.integrations.providers.microsoft import build_tools
-from app.integrations.providers.microsoft._outlook import _MIN_MESSAGE_ID_LENGTH, _validate_message_id
+from app.integrations.providers.microsoft._outlook import (
+    _MIN_MESSAGE_ID_LENGTH, _validate_message_id)
 from app.tools.base import CallableToolExecutor, ToolCall
 
 # ---------------------------------------------------------------------------
@@ -160,15 +160,11 @@ async def test_email_tools_reject_invalid_ids_without_calling_graph(
     result = await executor.execute_tool(ToolCall(id="c1", name=tool_name, arguments=arguments))
 
     # The guard must fire before any HTTP call
-    assert recorder.calls == [], (
-        f"Graph API was called despite invalid message_id for {tool_name}: {recorder.calls}"
-    )
+    assert recorder.calls == [], f"Graph API was called despite invalid message_id for {tool_name}: {recorder.calls}"
     # Result must be an error-like string (not a crash)
     assert result.is_error, f"expected a guarded rejection for {tool_name}: {result.content}"
     content = str(result.content)
-    assert "error" in content.lower(), (
-        f"Expected error message for {tool_name} with bad ID, got: {content!r}"
-    )
+    assert "error" in content.lower(), f"Expected error message for {tool_name} with bad ID, got: {content!r}"
 
 
 @pytest.mark.asyncio

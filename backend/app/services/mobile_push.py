@@ -39,12 +39,11 @@ from typing import Any
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
+from app.core.utils import format_exception_message
+from app.services.notification_feed import DECISION_KINDS
 from sqlalchemy import event, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.core.utils import format_exception_message
-from app.services.notification_feed import DECISION_KINDS
 
 logger = logging.getLogger(__name__)
 
@@ -312,8 +311,8 @@ async def send_push(
 ) -> PushResult:
     """POST one encrypted push to the subscription's push service."""
     import httpx
-
-    from app.services.web_fetch import guarded_client_options, validate_outbound_url_async
+    from app.services.web_fetch import (guarded_client_options,
+                                        validate_outbound_url_async)
 
     if push_endpoint_problem(subscription.endpoint):
         return PushResult("refused")
@@ -474,9 +473,8 @@ def _after_commit(session) -> None:
 
 async def _enqueue(job: dict[str, str]) -> None:
     try:
-        from saq import Job
-
         from app.worker import queue
+        from saq import Job
 
         await queue.enqueue(
             Job(

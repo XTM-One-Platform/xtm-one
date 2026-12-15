@@ -29,11 +29,10 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
-
 from app.api.v1 import chat as chat_module
 from app.core import config, rate_limit
 from app.services import chat_turn_guard, chat_web_transport
+from fastapi import HTTPException
 
 STEER_TEXT = "actually, filter on subregion instead"
 
@@ -783,9 +782,8 @@ def test_a_steer_body_of_the_wrong_shape_is_refused_before_anything_is_stored(fi
     would iterate per character (one bogus attachment lookup per char) and a
     number would raise mid-handling. The request model refuses both shapes
     (a 422) before the route stores or hands over anything."""
-    from pydantic import ValidationError
-
     from app.api.v1 import chat_web_stream
+    from pydantic import ValidationError
 
     with pytest.raises(ValidationError):
         chat_web_stream.WebChatSteerRequest(conversation_id=str(uuid.uuid4()), **fields)

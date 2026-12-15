@@ -8,14 +8,13 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-
-from app.integrations.oauth import MAX_TOKEN_LIFETIME_SECONDS, apply_oauth_token_expiry
-from app.integrations.oauth_token_grants import _MAX_TTL_SECONDS, parse_token_response
-from app.services.builtin_tools.filtering import (
-    filter_integration_tools,
-    fold_unbound_instance_scopes,
-    instance_scope_key,
-)
+from app.integrations.oauth import (MAX_TOKEN_LIFETIME_SECONDS,
+                                    apply_oauth_token_expiry)
+from app.integrations.oauth_token_grants import (_MAX_TTL_SECONDS,
+                                                 parse_token_response)
+from app.services.builtin_tools.filtering import (filter_integration_tools,
+                                                  fold_unbound_instance_scopes,
+                                                  instance_scope_key)
 from app.services.openapi_import.document import parse_spec_document
 from app.services.openapi_import.operations import analyze_spec
 from app.services.openapi_import.schema import clean_text
@@ -56,9 +55,7 @@ def test_an_oauth_flow_on_plain_http_is_not_offered():
     assert options["oauth:password"].supported
 
 
-@pytest.mark.parametrize(
-    "header", ["Host", "Content-Length", "Transfer-Encoding", "Connection", "Proxy-Authorization"]
-)
+@pytest.mark.parametrize("header", ["Host", "Content-Length", "Transfer-Encoding", "Connection", "Proxy-Authorization"])
 def test_an_api_key_in_a_transport_header_is_not_offered(header):
     options = _options(f"    key: {{type: apiKey, in: header, name: {header}}}\n")
     assert not options["key"].supported
@@ -151,9 +148,7 @@ def test_an_instance_list_restricts_its_integration():
 
 def test_an_imported_instance_scope_keeps_its_restriction():
     """The source install's integration id means nothing here: folded, not dropped."""
-    folded = fold_unbound_instance_scopes(
-        {"openapi@1f0e-source": ["pets_list"], "github": ["list_issues"]}, set()
-    )
+    folded = fold_unbound_instance_scopes({"openapi@1f0e-source": ["pets_list"], "github": ["list_issues"]}, set())
     assert folded == {"openapi": ["pets_list"], "github": ["list_issues"]}
     assert _names(folded) == {"pets_list", "erp_invoices", "erp_orders"}
 

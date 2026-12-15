@@ -14,10 +14,8 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 
-import pytest
-from sqlalchemy import select
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.models import decision_hooks
 from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.models.ctem_signal import CtemSignal
@@ -29,6 +27,7 @@ from app.services import ctem_scope_gate as gate
 from app.services import pir_desk_case_fold as pir
 from app.services import work_item_case_decision_fold as fold
 from app.services.organization import profile as oc
+from sqlalchemy import select
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.work_item_owner import add_owner
 

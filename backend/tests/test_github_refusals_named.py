@@ -16,7 +16,6 @@ from unittest.mock import MagicMock, patch
 
 import httpx
 import pytest
-
 from app.integrations.http import format_http_error
 from app.integrations.providers.github import _common, branches, build_tools
 

@@ -15,15 +15,11 @@ import time
 from pathlib import Path
 
 import pytest
-
 from app.services import consult_watchdog as cw
-from app.services.consult_watchdog import (
-    ConsultBudgetCutError,
-    ConsultCutError,
-    ConsultWatchdog,
-    consult_budget_cut_reason,
-    run_watched,
-)
+from app.services.consult_watchdog import (ConsultBudgetCutError,
+                                           ConsultCutError, ConsultWatchdog,
+                                           consult_budget_cut_reason,
+                                           run_watched)
 from app.tools import agent_loop as al
 from app.tools.base import timing_tool_call
 from app.tools.tool_events import bind_tool_event_sink, reset_tool_event_sink

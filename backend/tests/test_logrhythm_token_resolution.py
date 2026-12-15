@@ -17,9 +17,8 @@ import uuid
 from types import SimpleNamespace
 from typing import Any
 
-import pytest
-
 import app.services.integration_tools as integration_tools
+import pytest
 from app.integrations.http import parse_compound_token
 
 _TOKEN = "lr-api-token-jwt-secret-xyz"
@@ -76,9 +75,7 @@ def _resolve(monkeypatch):
         if extra is None:
             integ = _FakeIntegration(extra_config_enc=None)
         else:
-            monkeypatch.setattr(
-                integration_tools, "decrypt_json", lambda _blob, _e=extra: dict(_e)
-            )
+            monkeypatch.setattr(integration_tools, "decrypt_json", lambda _blob, _e=extra: dict(_e))
 
             async def _reveal_extra(_integ, _e=extra):
                 return dict(_e)

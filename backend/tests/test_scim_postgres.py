@@ -20,13 +20,9 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 
+import app.models  # noqa: F401 - registers every mapper on Base.metadata
 import httpx
 import pytest
-from fastapi import FastAPI
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-
-import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.api import deps
 from app.api.v1 import scim
 from app.core.database import get_db
@@ -36,6 +32,9 @@ from app.models.group import Group, GroupMember
 from app.models.user import User
 from app.models.user_deactivation import UserDeactivation
 from app.services import scim as s
+from fastapi import FastAPI
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

@@ -45,29 +45,18 @@ from types import SimpleNamespace
 from typing import Any
 
 import httpx
-from fastapi import HTTPException
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.utils import format_exception_message
 from app.models.decision import Decision
 from app.services.channel_notices import notice
 from app.services.decision_ask import without_recommended_mark
-from app.services.decision_cards import (
-    _MAX_CONTEXT,
-    _MAX_EFFECT,
-    _MAX_NAME,
-    _MAX_QUESTION,
-    _MAX_TEXT,
-    _SOURCE_NOTICE,
-    DecisionView,
-    _clip,
-    _decides_unshown_calls,
-    _label,
-    _option_label,
-    _page_base,
-    _row_for,
-    load_view,
-)
+from app.services.decision_cards import (_MAX_CONTEXT, _MAX_EFFECT, _MAX_NAME,
+                                         _MAX_QUESTION, _MAX_TEXT,
+                                         _SOURCE_NOTICE, DecisionView, _clip,
+                                         _decides_unshown_calls, _label,
+                                         _option_label, _page_base, _row_for,
+                                         load_view)
+from fastapi import HTTPException
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -550,9 +539,8 @@ async def patch_message(token: str, message_name: str, message: dict[str, Any]) 
 
 async def _sent_cards(db: AsyncSession, decision_id: Any) -> list[dict[str, Any]]:
     """The ``notified`` details of the cards the app posted for *decision_id* (each names its message)."""
-    from sqlalchemy import select
-
     from app.models.decision import DecisionEvent
+    from sqlalchemy import select
 
     rows = (
         (
@@ -625,7 +613,8 @@ async def app_token(*, strict: bool = False) -> str:
 
     *strict*: a configured bot whose token could not be obtained raises :class:`ChatUnavailableError`.
     """
-    from app.channels.google_chat import GoogleChatChannel, _get_googlechat_creds
+    from app.channels.google_chat import (GoogleChatChannel,
+                                          _get_googlechat_creds)
 
     creds = await _get_googlechat_creds()
     if not creds:
@@ -721,9 +710,8 @@ MAX_SEND_ATTEMPTS = 3
 
 async def _attempts(db: AsyncSession, decision_id: Any) -> tuple[bool, int]:
     """Whether a card or link message went out for *decision_id* (or was refused for good), and failed sends."""
-    from sqlalchemy import select
-
     from app.models.decision import DecisionEvent
+    from sqlalchemy import select
 
     rows = (
         (

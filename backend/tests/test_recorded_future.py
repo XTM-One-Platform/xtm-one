@@ -16,18 +16,13 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
-from app.integrations.providers.recorded_future import (
-    alerts,
-    build_rf_headers,
-    build_tools,
-    cases,
-    enrichment,
-    intelligence,
-    management,
-    rf_api_base,
-    search,
-)
+from app.integrations.providers.recorded_future import (alerts,
+                                                        build_rf_headers,
+                                                        build_tools, cases,
+                                                        enrichment,
+                                                        intelligence,
+                                                        management,
+                                                        rf_api_base, search)
 from app.tools.base import CallableToolExecutor, ToolCall
 
 _TOKEN = "https://api.recordedfuture.com||rftoken-123"
@@ -57,9 +52,7 @@ class _Recorder:
         self._router = router
         self.calls: list[dict[str, Any]] = []
 
-    async def __call__(
-        self, _client, method, url, _provider, action, *, expected_statuses=None, **kwargs
-    ):
+    async def __call__(self, _client, method, url, _provider, action, *, expected_statuses=None, **kwargs):
         self.calls.append(
             {
                 "method": method,
@@ -170,9 +163,7 @@ async def test_build_tools_defaults_host_when_base_url_blank(monkeypatch):
     executor = CallableToolExecutor()
     tools = build_tools(token="||rftoken-123", executor=executor)
     assert tools, "blank base_url should fall back to the public host"
-    await executor.execute_tool(
-        ToolCall(id="d1", name="lookup_rf_ip", arguments={"ip": "8.8.8.8"})
-    )
+    await executor.execute_tool(ToolCall(id="d1", name="lookup_rf_ip", arguments={"ip": "8.8.8.8"}))
     assert recorder.calls[0]["url"] == "https://api.recordedfuture.com/v2/ip/8.8.8.8"
 
 
@@ -211,9 +202,7 @@ async def test_lookup_ip_formats_risk_and_intel_card(monkeypatch):
         }
 
     executor, recorder = _build(monkeypatch, router)
-    result = await executor.execute_tool(
-        ToolCall(id="l1", name="lookup_rf_ip", arguments={"ip": "45.207.192.190"})
-    )
+    result = await executor.execute_tool(ToolCall(id="l1", name="lookup_rf_ip", arguments={"ip": "45.207.192.190"}))
     assert not result.is_error
     assert "99/99" in result.content
     assert "Very Malicious" in result.content
@@ -226,12 +215,8 @@ async def test_lookup_ip_formats_risk_and_intel_card(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_lookup_ip_404_returns_no_intelligence(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: ({"message": "not found"}, 404)
-    )
-    result = await executor.execute_tool(
-        ToolCall(id="l2", name="lookup_rf_ip", arguments={"ip": "10.0.0.1"})
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: ({"message": "not found"}, 404))
+    result = await executor.execute_tool(ToolCall(id="l2", name="lookup_rf_ip", arguments={"ip": "10.0.0.1"}))
     assert not result.is_error
     assert "no recorded future intelligence available" in result.content.lower()
     # The lookup opts into seeing the 404 response via expected_statuses.
@@ -292,9 +277,7 @@ async def test_enrich_indicators_builds_grouped_body(monkeypatch):
 @pytest.mark.asyncio
 async def test_enrich_indicators_requires_input(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: {})
-    result = await executor.execute_tool(
-        ToolCall(id="s2", name="enrich_rf_indicators", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="s2", name="enrich_rf_indicators", arguments={}))
     assert "provide at least one indicator" in result.content.lower()
     assert recorder.calls == []
 
@@ -317,11 +300,7 @@ async def test_triage_rejects_invalid_context(monkeypatch):
 async def test_triage_formats_verdict(monkeypatch):
     def router(method, url):
         return {
-            "data": {
-                "results": [
-                    {"entity": {"name": "1.2.3.4", "type": "IpAddress"}, "verdict": True, "score": 90}
-                ]
-            }
+            "data": {"results": [{"entity": {"name": "1.2.3.4", "type": "IpAddress"}, "verdict": True, "score": 90}]}
         }
 
     executor, recorder = _build(monkeypatch, router)
@@ -415,9 +394,7 @@ async def test_search_entities_builds_risk_filter(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_search_entities_clamps_out_of_range_risk_score(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: {"data": {"results": []}, "counts": {"total": 0}}
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: {"data": {"results": []}, "counts": {"total": 0}})
     result = await executor.execute_tool(
         ToolCall(
             id="se_clamp",
@@ -502,9 +479,7 @@ async def test_update_alerts_rejects_bad_status(monkeypatch):
 @pytest.mark.asyncio
 async def test_list_alerts_rejects_bad_status(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: {})
-    result = await executor.execute_tool(
-        ToolCall(id="a3", name="list_rf_alerts", arguments={"status": "Nuke"})
-    )
+    result = await executor.execute_tool(ToolCall(id="a3", name="list_rf_alerts", arguments={"status": "Nuke"}))
     assert "status must be one of" in result.content.lower()
     assert recorder.calls == []
 
@@ -546,9 +521,7 @@ async def test_search_playbook_alerts_filters(monkeypatch):
 async def test_search_playbook_alerts_rejects_bad_statuses(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: {})
     result = await executor.execute_tool(
-        ToolCall(
-            id="p3", name="search_rf_playbook_alerts", arguments={"statuses": "bogus"}
-        )
+        ToolCall(id="p3", name="search_rf_playbook_alerts", arguments={"statuses": "bogus"})
     )
     assert "statuses must be a subset" in result.content.lower()
     assert recorder.calls == []
@@ -578,9 +551,7 @@ async def test_detection_rules_filter_by_type_and_entity(monkeypatch):
     def router(method, url):
         return {
             "total_count": 1,
-            "result": [
-                {"id": "doc:abc", "type": "yara", "title": "Hunt Log4Shell", "rules": []}
-            ],
+            "result": [{"id": "doc:abc", "type": "yara", "title": "Hunt Log4Shell", "rules": []}],
         }
 
     executor, recorder = _build(monkeypatch, router)
@@ -602,9 +573,7 @@ async def test_detection_rules_filter_by_type_and_entity(monkeypatch):
 @pytest.mark.asyncio
 async def test_links_requires_entities(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: {})
-    result = await executor.execute_tool(
-        ToolCall(id="i2", name="search_rf_links", arguments={"entity_ids": ""})
-    )
+    result = await executor.execute_tool(ToolCall(id="i2", name="search_rf_links", arguments={"entity_ids": ""}))
     assert "at least one rf entity id" in result.content.lower()
     assert recorder.calls == []
 
@@ -753,7 +722,8 @@ async def test_leaked_credentials_rejects_invalid_domain_types(monkeypatch):
 
 
 def test_intel_card_url_returns_api_value():
-    from app.integrations.providers.recorded_future._common import intel_card_url
+    from app.integrations.providers.recorded_future._common import \
+        intel_card_url
 
     url = "https://app.recordedfuture.com/live/sc/entity/ip:1.2.3.4"
     assert intel_card_url({"intelCard": url}) == url
@@ -761,7 +731,8 @@ def test_intel_card_url_returns_api_value():
 
 
 def test_intel_card_url_does_not_fabricate_when_absent():
-    from app.integrations.providers.recorded_future._common import intel_card_url
+    from app.integrations.providers.recorded_future._common import \
+        intel_card_url
 
     # No intelCard from the API -> empty string, never a guessed portal URL
     # (the RF portal path scheme is not part of the API contract).
@@ -779,9 +750,7 @@ def test_intel_card_url_does_not_fabricate_when_absent():
 async def test_list_risk_rules_rejects_malware(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: {"data": {"results": []}})
     result = await executor.execute_tool(
-        ToolCall(
-            id="rr1", name="list_rf_risk_rules", arguments={"entity_type": "malware"}
-        )
+        ToolCall(id="rr1", name="list_rf_risk_rules", arguments={"entity_type": "malware"})
     )
     assert result.is_error
     assert "malware" in result.content.lower()
@@ -792,14 +761,10 @@ async def test_list_risk_rules_rejects_malware(monkeypatch):
 @pytest.mark.asyncio
 async def test_list_risk_rules_accepts_ip(monkeypatch):
     def router(method, url):
-        return {
-            "data": {"results": [{"name": "Recent C&C", "criticality": 4, "count": 12}]}
-        }
+        return {"data": {"results": [{"name": "Recent C&C", "criticality": 4, "count": 12}]}}
 
     executor, recorder = _build(monkeypatch, router)
-    result = await executor.execute_tool(
-        ToolCall(id="rr2", name="list_rf_risk_rules", arguments={"entity_type": "ip"})
-    )
+    result = await executor.execute_tool(ToolCall(id="rr2", name="list_rf_risk_rules", arguments={"entity_type": "ip"}))
     assert not result.is_error
     assert "Recent C&C" in result.content
     assert recorder.calls[0]["url"].endswith("/v2/ip/riskrules")
@@ -826,9 +791,7 @@ async def test_lookup_entity_resolves_id(monkeypatch):
         }
 
     executor, recorder = _build(monkeypatch, router)
-    result = await executor.execute_tool(
-        ToolCall(id="el1", name="lookup_rf_entity", arguments={"entity_id": "kvXvR5"})
-    )
+    result = await executor.execute_tool(ToolCall(id="el1", name="lookup_rf_entity", arguments={"entity_id": "kvXvR5"}))
     assert not result.is_error
     assert "Cobalt Strike" in result.content
     assert "CS Beacon" in result.content
@@ -838,9 +801,7 @@ async def test_lookup_entity_resolves_id(monkeypatch):
 @pytest.mark.asyncio
 async def test_lookup_entity_404_is_benign(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: ({"message": "nf"}, 404))
-    result = await executor.execute_tool(
-        ToolCall(id="el2", name="lookup_rf_entity", arguments={"entity_id": "nope"})
-    )
+    result = await executor.execute_tool(ToolCall(id="el2", name="lookup_rf_entity", arguments={"entity_id": "nope"}))
     assert not result.is_error
     assert "no recorded future entity" in result.content.lower()
     assert recorder.calls[0]["expected_statuses"] == {404}
@@ -950,9 +911,7 @@ async def test_search_cases_hydrates_summaries(monkeypatch):
 @pytest.mark.asyncio
 async def test_search_cases_rejects_bad_status(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: {})
-    result = await executor.execute_tool(
-        ToolCall(id="c2", name="search_rf_cases", arguments={"statuses": "Closed"})
-    )
+    result = await executor.execute_tool(ToolCall(id="c2", name="search_rf_cases", arguments={"statuses": "Closed"}))
     assert "statuses must be a subset" in result.content.lower()
     assert recorder.calls == []
 
@@ -993,9 +952,7 @@ async def test_create_case_requires_references_for_reference_alert(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_create_case_builds_context(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: {"data": "task:new-case", "status": {}}
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: {"data": "task:new-case", "status": {}})
     result = await executor.execute_tool(
         ToolCall(
             id="c5",
@@ -1024,18 +981,14 @@ async def test_create_case_builds_context(monkeypatch):
 @pytest.mark.asyncio
 async def test_update_case_requires_a_change(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: {})
-    result = await executor.execute_tool(
-        ToolCall(id="c6", name="update_rf_case", arguments={"case_id": "task:1"})
-    )
+    result = await executor.execute_tool(ToolCall(id="c6", name="update_rf_case", arguments={"case_id": "task:1"}))
     assert "provide at least one" in result.content.lower()
     assert recorder.calls == []
 
 
 @pytest.mark.asyncio
 async def test_update_case_unassign_maps_to_empty_string(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: {"status": {"status_code": "OK"}}
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: {"status": {"status_code": "OK"}})
     result = await executor.execute_tool(
         ToolCall(
             id="c7",
@@ -1058,16 +1011,10 @@ async def test_update_case_unassign_maps_to_empty_string(monkeypatch):
 @pytest.mark.asyncio
 async def test_threat_map_posts_with_filters(monkeypatch):
     def router(method, url):
-        return {
-            "data": [
-                {"id": "abc", "name": "FIN7", "intent": 80, "opportunity": 65}
-            ]
-        }
+        return {"data": [{"id": "abc", "name": "FIN7", "intent": 80, "opportunity": 65}]}
 
     executor, recorder = _build(monkeypatch, router)
-    result = await executor.execute_tool(
-        ToolCall(id="tm1", name="get_rf_threat_map", arguments={"actor_ids": "abc"})
-    )
+    result = await executor.execute_tool(ToolCall(id="tm1", name="get_rf_threat_map", arguments={"actor_ids": "abc"}))
     assert not result.is_error
     assert "FIN7" in result.content
     call = recorder.calls[0]
@@ -1079,16 +1026,10 @@ async def test_threat_map_posts_with_filters(monkeypatch):
 @pytest.mark.asyncio
 async def test_malware_threat_map_scores(monkeypatch):
     def router(method, url):
-        return {
-            "data": [
-                {"id": "m1", "name": "LummaC2", "prevalence": 91, "opportunity": 70}
-            ]
-        }
+        return {"data": [{"id": "m1", "name": "LummaC2", "prevalence": 91, "opportunity": 70}]}
 
     executor, recorder = _build(monkeypatch, router)
-    result = await executor.execute_tool(
-        ToolCall(id="tm2", name="get_rf_malware_threat_map", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="tm2", name="get_rf_malware_threat_map", arguments={}))
     assert not result.is_error
     assert "LummaC2" in result.content
     assert "prevalence 91" in result.content
@@ -1098,9 +1039,7 @@ async def test_malware_threat_map_scores(monkeypatch):
 @pytest.mark.asyncio
 async def test_risk_history_requires_entities(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: {})
-    result = await executor.execute_tool(
-        ToolCall(id="rh1", name="get_rf_risk_history", arguments={"entity_ids": ""})
-    )
+    result = await executor.execute_tool(ToolCall(id="rh1", name="get_rf_risk_history", arguments={"entity_ids": ""}))
     assert "at least one rf entity id" in result.content.lower()
     assert recorder.calls == []
 
@@ -1120,9 +1059,7 @@ async def test_risk_history_formats_changes(monkeypatch):
                         {"score": 97, "added": "2026-05-02T03:25:41Z", "removed": "2026-05-05T03:06:30Z"},
                         {"score": 99, "added": "2026-05-05T03:06:30Z"},
                     ],
-                    "risk_rules": [
-                        {"rule": "Validated C&C Server", "added": "2026-05-02T03:25:41Z"}
-                    ],
+                    "risk_rules": [{"rule": "Validated C&C Server", "added": "2026-05-02T03:25:41Z"}],
                 }
             ]
         }

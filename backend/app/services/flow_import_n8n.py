@@ -78,15 +78,12 @@ from urllib.parse import quote
 
 from app.services import flow_import_n8n_apps as n8n_apps
 from app.services import flow_import_n8n_scripts as n8n_scripts
-from app.services.flow_catalog import (
-    EDGE_KIND_BY_PORT_TYPE,
-    KIND_UNRESOLVED,
-    allowed_edge_kinds,
-    get_node_kind,
-    get_port,
-)
+from app.services.flow_catalog import (EDGE_KIND_BY_PORT_TYPE, KIND_UNRESOLVED,
+                                       allowed_edge_kinds, get_node_kind,
+                                       get_port)
 from app.services.flow_graph import MAX_EDGES, MAX_NODES, ancestors
-from app.services.flow_import import FORMAT_N8N, FlowImportError, sanitize_node_id
+from app.services.flow_import import (FORMAT_N8N, FlowImportError,
+                                      sanitize_node_id)
 
 _BASE = "n8n-nodes-base."
 _LANGCHAIN = "@n8n/n8n-nodes-langchain."
@@ -801,8 +798,7 @@ class _N8nImporter:
                 root = ["payload", "input"]
             else:
                 return None, (
-                    "a flow called by another receives its input as one text, read with "
-                    "{{" + entry + ".payload.input}}"
+                    "a flow called by another receives its input as one text, read with {{" + entry + ".payload.input}}"
                 )
         elif kind == "trigger.manual":
             root = ["payload", *path]
@@ -4013,10 +4009,7 @@ def _default_hint(node_type: str) -> str:
     if short.startswith(("vectorStore", "embeddings", "document", "textSplitter")):
         return "Load these documents into an XTM One knowledge base instead."
     if node_type.startswith(_LANGCHAIN):
-        return (
-            f"No equivalent for the n8n `{short}` node: replace it with an "
-            "agent with the matching tools."
-        )
+        return f"No equivalent for the n8n `{short}` node: replace it with an agent with the matching tools."
     return n8n_apps.outside_catalog_hint(short)
 
 

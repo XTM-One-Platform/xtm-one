@@ -86,7 +86,8 @@ def config_metadata(config: Any) -> dict[str, str]:
 def _current_trace() -> dict | None:
     """The trace the running model call belongs to: its root, never the
     iteration or tool span the agent loop made current around the call."""
-    from app.services.langfuse_tracing import get_current_trace_ctx, trace_root_ctx
+    from app.services.langfuse_tracing import (get_current_trace_ctx,
+                                               trace_root_ctx)
 
     return trace_root_ctx(get_current_trace_ctx())
 
@@ -156,9 +157,7 @@ def record_primary_served(owner: object, primary: Any) -> None:
         if (ctx.get("metadata") or {}).get(TRACE_CONFIG_ID_KEY) != mark[1]:
             return
         config_id, label = _provider_identity(primary)
-        enrich_trace_metadata(
-            ctx, {TRACE_CONFIG_ID_KEY: config_id, TRACE_CONFIG_LABEL_KEY: label}
-        )
+        enrich_trace_metadata(ctx, {TRACE_CONFIG_ID_KEY: config_id, TRACE_CONFIG_LABEL_KEY: label})
     except Exception as exc:  # pragma: no cover - tracing must never break a call
         logger.debug(
             "Could not record the recovered primary on the trace: %s",
@@ -177,7 +176,8 @@ def record_model_downgrade(provider: Any, *, from_model: str | None, to_model: s
     the run started on, as after a failover. Never raises into the run.
     """
     try:
-        from app.services.langfuse_tracing import enrich_trace_metadata, set_trace_model
+        from app.services.langfuse_tracing import (enrich_trace_metadata,
+                                                   set_trace_model)
 
         ctx = _current_trace()
         if not ctx:

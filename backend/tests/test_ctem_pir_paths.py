@@ -8,7 +8,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_platform_sources as sources
 from app.services import opencti_trigger_provisioning as prov
 from app.services.ctem_signal_sources import PIR_PATHS, pir_selection

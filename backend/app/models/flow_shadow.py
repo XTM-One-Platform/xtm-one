@@ -23,20 +23,11 @@ a pair whose run is gone reads as ``incomplete``.
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import (
-    CheckConstraint,
-    DateTime,
-    ForeignKey,
-    Index,
-    Integer,
-    String,
-    UniqueConstraint,
-    text,
-)
+from app.core.database import Base
+from sqlalchemy import (CheckConstraint, DateTime, ForeignKey, Index, Integer,
+                        String, UniqueConstraint, text)
 from sqlalchemy.dialects.postgresql import JSON, UUID
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
 
 SHADOW_PURPOSE_MEASURE = "measure"
 SHADOW_PURPOSE_SWITCH_OVER = "switch_over"

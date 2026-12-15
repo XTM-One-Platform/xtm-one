@@ -22,15 +22,9 @@ from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._client import (
-    DEFAULT_HOST,
-    PROVIDER,
-    DealHubClient,
-    build_dealhub_token,
-    normalize_host,
-    parse_dealhub_token,
-    probe,
-)
+from ._client import (DEFAULT_HOST, PROVIDER, DealHubClient,
+                      build_dealhub_token, normalize_host, parse_dealhub_token,
+                      probe)
 from ._operations import OPERATIONS
 from ._tools import build_operation_tools
 

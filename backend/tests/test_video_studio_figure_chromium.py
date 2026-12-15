@@ -43,12 +43,13 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from PIL import Image
-
 from app.core.config import settings
-from app.services.video_studio import encoder, figures, frame_qc, render, speech_timing, timeline
+from app.services.video_studio import encoder, figures, frame_qc
 from app.services.video_studio import lease as frame_lease
-from app.services.video_studio.spec import QUALITY_PRESETS, parse_video_spec, validate_video_spec
+from app.services.video_studio import render, speech_timing, timeline
+from app.services.video_studio.spec import (QUALITY_PRESETS, parse_video_spec,
+                                            validate_video_spec)
+from PIL import Image
 
 pytestmark = pytest.mark.chromium
 
@@ -60,10 +61,27 @@ VIEWPORT = (1920, 1080)
 ARCH = {
     "type": "architecture",
     "nodes": [
-        {"id": "hub", "label": "XTM Hub", "sublabel": "Entry point", "icon": "globe", "row": 1, "col": 1, "col_span": 3},
+        {
+            "id": "hub",
+            "label": "XTM Hub",
+            "sublabel": "Entry point",
+            "icon": "globe",
+            "row": 1,
+            "col": 1,
+            "col_span": 3,
+        },
         {"id": "cti", "label": "OpenCTI", "icon": "brain", "tone": "info", "row": 2, "col": 1},
         {"id": "aev", "label": "OpenAEV", "icon": "crosshair", "tone": "warning", "row": 2, "col": 3},
-        {"id": "core", "label": "XTM One", "sublabel": "Agentic core", "icon": "sparkles", "shape": "circle", "emphasis": "core", "row": 3, "col": 2},
+        {
+            "id": "core",
+            "label": "XTM One",
+            "sublabel": "Agentic core",
+            "icon": "sparkles",
+            "shape": "circle",
+            "emphasis": "core",
+            "row": 3,
+            "col": 2,
+        },
         {"id": "crq", "label": "OpenCRQ", "icon": "chart-line", "tone": "success", "row": 4, "col": 1},
         {"id": "grc", "label": "OpenGRC", "icon": "shield", "row": 4, "col": 3},
     ],
@@ -78,7 +96,10 @@ ARCH = {
         {"source": "crq", "target": "grc", "label": "Risk"},
     ],
     "zones": [{"label": "XTM Platform", "icon": "layers", "row": 2, "col": 1, "row_span": 3, "col_span": 3}],
-    "legend": [{"label": "Data flow", "marker": "arrow"}, {"label": "Runs on the core", "marker": "line", "tone": "muted"}],
+    "legend": [
+        {"label": "Data flow", "marker": "arrow"},
+        {"label": "Runs on the core", "marker": "line", "tone": "muted"},
+    ],
 }
 NARRATION = (
     "Everything starts at the XTM Hub. OpenCTI gathers the threat data, OpenAEV tests the defences, "
@@ -220,7 +241,9 @@ def _spec(**scene):
     raw = {
         "title": "Figure",
         "format": {"aspect_ratio": "16:9"},
-        "scenes": [{"id": "s05", "type": "figure", "block_spec": ARCH, "duration": LENGTH, "build": "sequence", **scene}],
+        "scenes": [
+            {"id": "s05", "type": "figure", "block_spec": ARCH, "duration": LENGTH, "build": "sequence", **scene}
+        ],
     }
     return parse_video_spec(validate_video_spec(raw))
 
@@ -311,7 +334,9 @@ def test_an_even_build_shows_a_quarter_a_half_then_three_quarters_of_its_nodes(s
 
     async def probe(page):
         described = await page.evaluate("() => window.__xtmFigure.describe()")
-        plan = figures._plan_of(described, scene=spec.scenes[0], length=length, words=None, safe=dict(figures.NO_SAFE_AREA))
+        plan = figures._plan_of(
+            described, scene=spec.scenes[0], length=length, words=None, safe=dict(figures.NO_SAFE_AREA)
+        )
         await page.evaluate("(plan) => window.__xtmFigure.plan(plan)", plan)
         await page.evaluate("(t) => window.__xtmFigure.seek(t)", length)
         boxes = await page.evaluate(
@@ -328,7 +353,10 @@ def test_an_even_build_shows_a_quarter_a_half_then_three_quarters_of_its_nodes(s
     assert shown[0.25] < shown[0.5] < shown[0.75] < _nodes_shown(present, absent, present, boxes) == nodes
     # The zone first, then every node on its own, named by its own lines of text.
     assert len(described["steps"]) == 1 + len(ARCH["nodes"]) == 7
-    assert described["steps"][0]["labels"] == ["XTM Platform"] and described["steps"][1]["labels"] == ["XTM Hub", "Entry point"]
+    assert described["steps"][0]["labels"] == ["XTM Platform"] and described["steps"][1]["labels"] == [
+        "XTM Hub",
+        "Entry point",
+    ]
 
     still = asyncio.run(figures.draw_still(*_source(spec), user=None, viewport=VIEWPORT))
     still_frame = np.asarray(Image.open(io.BytesIO(still)).convert("L"), dtype=np.float32)
@@ -393,7 +421,9 @@ def test_a_built_figure_keeps_moving_to_the_end_of_its_scene(served, tmp_path):
     planned, shown = asyncio.run(_on_page(spec, probe))
     nodes = len(ARCH["nodes"])
     for share in (0.25, 0.5, 0.75):
-        assert abs(shown[share] - nodes * share) <= 1, f"{shown[share]} of {nodes} nodes in at {share:.0%} of the scene: {shown}"
+        assert abs(shown[share] - nodes * share) <= 1, (
+            f"{shown[share]} of {nodes} nodes in at {share:.0%} of the scene: {shown}"
+        )
     assert shown[0.25] < shown[0.5] < shown[0.75] < shown[1.0] == nodes
     # Something moves to the very end: the render screenshots every frame from the first pulse on.
     assert planned["active"][-1][1] == pytest.approx(length)

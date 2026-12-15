@@ -14,20 +14,16 @@ from collections import Counter
 from types import SimpleNamespace
 
 import pytest
-
 from app.services.evaluation.fingerprint import compute_input_fingerprint
-from app.services.evaluation.placebo_arms import (
-    ARM_NO_TARGET,
-    ARM_PLACEBO,
-    ARM_REAL,
-    TargetSources,
-    placebo_seed,
-    plan_comparison,
-    target_sources,
-    write_tool_sources,
-)
+from app.services.evaluation.placebo_arms import (ARM_NO_TARGET, ARM_PLACEBO,
+                                                  ARM_REAL, TargetSources,
+                                                  placebo_seed,
+                                                  plan_comparison,
+                                                  target_sources,
+                                                  write_tool_sources)
 from app.services.evaluation.placebo_runs import control_arm_overrides
-from app.services.evaluation_placebo import PlaceboConfig, PlaceboSource, PlaceboTarget
+from app.services.evaluation_placebo import (PlaceboConfig, PlaceboSource,
+                                             PlaceboTarget)
 
 SKILL_A = str(uuid.uuid4())
 SKILL_B = str(uuid.uuid4())
@@ -62,7 +58,13 @@ def _config(**fields) -> PlaceboConfig:
         ),
     ],
     ids=[
-        "persona", "no-persona", "prompts", "no-prompt", "skills", "no-skill", "one-skill",
+        "persona",
+        "no-persona",
+        "prompts",
+        "no-prompt",
+        "skills",
+        "no-skill",
+        "one-skill",
         "a-skill-the-agent-does-not-have",
     ],
 )
@@ -73,9 +75,7 @@ def test_a_target_takes_what_this_agent_has(target, sources, expected):
 
 
 def test_a_plan_has_one_run_per_arm_and_trial_and_notes_what_an_agent_lacks():
-    config = _config(
-        targets=[{"kind": "persona"}, {"kind": "prompts"}], trials_per_entry=3, include_no_target=True
-    )
+    config = _config(targets=[{"kind": "persona"}, {"kind": "prompts"}], trials_per_entry=3, include_no_target=True)
     agents = [
         ("agent-1", "One", ["m1", "m2"], SOURCES),
         ("agent-2", "Two", ["m1"], TargetSources(persona="Another persona.")),
@@ -111,9 +111,7 @@ def test_runs_come_trial_by_trial_with_arms_in_an_order_the_seed_fixes():
 
 
 def test_without_the_no_target_arm_only_real_and_placebo_run():
-    plan = plan_comparison(
-        _config(include_no_target=False, trials_per_entry=1), [("a", "A", ["m"], SOURCES)], seed="s"
-    )
+    plan = plan_comparison(_config(include_no_target=False, trials_per_entry=1), [("a", "A", ["m"], SOURCES)], seed="s")
 
     assert sorted(run.arm for run in plan.runs) == [ARM_PLACEBO, ARM_REAL]
 

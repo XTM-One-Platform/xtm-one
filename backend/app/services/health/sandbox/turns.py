@@ -31,16 +31,13 @@ import uuid
 from collections.abc import Awaitable, Callable, Sequence
 from typing import Any
 
+from app.services.health.sandbox.replay import (RecordedCall, ReplayIndex,
+                                                load_recorded_calls)
+from app.services.health.sandbox.session import (SandboxReport, SandboxSession,
+                                                 current_sandbox_session,
+                                                 model_simulator,
+                                                 sandbox_session)
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.services.health.sandbox.replay import RecordedCall, ReplayIndex, load_recorded_calls
-from app.services.health.sandbox.session import (
-    SandboxReport,
-    SandboxSession,
-    current_sandbox_session,
-    model_simulator,
-    sandbox_session,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -53,11 +50,9 @@ def recording_consent() -> Callable[[RecordedCall], Awaitable[bool]]:
 
     async def _check(recording: RecordedCall) -> bool:
         from app.core.database import async_session
-        from app.services.health.consent import (
-            ConsentDeniedError,
-            content_readable,
-            require_content_read,
-        )
+        from app.services.health.consent import (ConsentDeniedError,
+                                                 content_readable,
+                                                 require_content_read)
 
         agent_id = uuid.UUID(recording.agent_id) if recording.agent_id else None
         flow_id = uuid.UUID(recording.flow_id) if recording.flow_id else None

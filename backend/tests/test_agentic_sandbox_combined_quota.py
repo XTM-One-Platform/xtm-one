@@ -16,15 +16,10 @@ import uuid
 from unittest.mock import AsyncMock
 
 import pytest
-
 from app.services import quota as quota_module
-from app.services.quota import (
-    QuotaExceededError,
-    _current_period_key,
-    _global_usage_key,
-    _usage_key,
-    check_agentic_quota,
-)
+from app.services.quota import (QuotaExceededError, _current_period_key,
+                                _global_usage_key, _usage_key,
+                                check_agentic_quota)
 
 
 class _FakeRedis:
@@ -268,9 +263,7 @@ async def test_copilot_platform_wide_limit_sums_global_sandbox_usage(monkeypatch
             return {"platform_limit": 10, "period": "monthly"}
         return None
 
-    monkeypatch.setattr(
-        quota_module, "_load_platform_wide_config", fake_load_platform_wide_config
-    )
+    monkeypatch.setattr(quota_module, "_load_platform_wide_config", fake_load_platform_wide_config)
 
     with pytest.raises(QuotaExceededError) as exc:
         await quota_module._check_platform_wide_limit(object(), redis, "agentic")

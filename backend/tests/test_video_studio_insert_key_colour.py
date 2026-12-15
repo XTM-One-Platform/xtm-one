@@ -26,9 +26,9 @@ import dataclasses
 import logging
 
 import numpy as np
+from app.services.video_studio import (insert_checks, render_checks,
+                                       screen_insert, screens)
 from PIL import Image, ImageDraw
-
-from app.services.video_studio import insert_checks, render_checks, screen_insert, screens
 
 W, H = 640, 360
 QUAD = ((0.3, 0.2), (0.7, 0.22), (0.69, 0.7), (0.31, 0.68))
@@ -78,7 +78,10 @@ def test_a_named_key_is_the_colour_its_surface_shows(caplog):
         keyed = screen_insert.keyed_on(_insert(), footage)
     assert keyed.key.rgb is not None and max(abs(a - b) for a, b in zip(keyed.key.rgb, MODEL_GREEN, strict=True)) <= 2
     assert keyed.key.key().rgb == keyed.key.rgb and keyed.key.color == "green"
-    assert "Scene cat-soc: its screen insert 0 keys on #20ff1e: the green its surface shows on its first footage frame" in caplog.text
+    assert (
+        "Scene cat-soc: its screen insert 0 keys on #20ff1e: the green its surface shows on its first footage frame"
+        in caplog.text
+    )
 
 
 def test_a_navy_picture_on_a_model_green_surface_is_drawn_navy():
@@ -147,7 +150,9 @@ def test_a_keyed_inserts_halo_falls_on_the_surface_it_covers_around_its_mark():
     assert lit.any()
     # One colour - the mark's - wherever it glows, and nothing past the bezel (the quad grown by GLOW_REACH).
     assert np.abs(bloom[lit][:, :3] - (15, 188, 255)).max() <= 1
-    gx0, gy0, gx1, gy1 = (v // screen_insert.GLOW_SCALE for v in (QUAD_PX[0][0], QUAD_PX[0][1], QUAD_PX[2][0], QUAD_PX[2][1]))
+    gx0, gy0, gx1, gy1 = (
+        v // screen_insert.GLOW_SCALE for v in (QUAD_PX[0][0], QUAD_PX[0][1], QUAD_PX[2][0], QUAD_PX[2][1])
+    )
     reach = int(screen_insert.GLOW_REACH * (QUAD_PX[1][0] - QUAD_PX[0][0]) / screen_insert.GLOW_SCALE) + 2
     outside = np.ones(lit.shape, dtype=bool)
     outside[max(0, int(gy0) - reach) : int(gy1) + reach + 1, max(0, int(gx0) - reach) : int(gx1) + reach + 1] = False
@@ -167,7 +172,11 @@ def test_a_source_with_no_hue_is_judged_by_the_cast_it_takes():
 
 
 def test_frames_drawn_off_their_source_s_hue_fail_the_scene_with_the_worst_frame():
-    placed = {"insert/cat-soc.0": insert_checks.Placed("insert/cat-soc.0", "cat-soc", "Scene cat-soc: its screen insert 0", 2.0, 6.0, keyed=True)}
+    placed = {
+        "insert/cat-soc.0": insert_checks.Placed(
+            "insert/cat-soc.0", "cat-soc", "Scene cat-soc: its screen insert 0", 2.0, 6.0, keyed=True
+        )
+    }
     frames = {
         str(n): {"covered": 0.0, "logo_visible": None, "hue_rotation": 140.0 if n >= 70 else 1.0, "black_lift": 0.0}
         for n in range(60, 120)
@@ -179,7 +188,11 @@ def test_frames_drawn_off_their_source_s_hue_fail_the_scene_with_the_worst_frame
         }
     }
     [(finding, proof)] = insert_checks.findings(audits, placed, fps=30)
-    assert (finding.kind, finding.severity, finding.scene_id) == (render_checks.INSERT_COLOUR_SHIFT, render_checks.FAIL, "cat-soc")
+    assert (finding.kind, finding.severity, finding.scene_id) == (
+        render_checks.INSERT_COLOUR_SHIFT,
+        render_checks.FAIL,
+        "cat-soc",
+    )
     assert finding.message.startswith(
         "insert colour shift at t=0:03.00: Scene cat-soc: its screen insert 0 is drawn with its hue turned 140 degrees against its source"
     )

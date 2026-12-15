@@ -13,7 +13,6 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-
 from app.agents.builtin_agents import BUILTIN_SKILLS
 from app.agents.seed import seed_matches_platform
 from app.models.ctem_case import REMEDIATION_KINDS

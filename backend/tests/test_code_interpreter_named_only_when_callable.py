@@ -7,10 +7,10 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-
 from app.llm.base import ChatMessage
 from app.services import turn_checkpoint
-from app.services.code_interpreter import callable_builtin_tool_ids, code_interpreter_callable
+from app.services.code_interpreter import (callable_builtin_tool_ids,
+                                           code_interpreter_callable)
 from app.services.turn_checkpoint import ResumedWork, resume_note
 from app.tools.base import ToolCall, ToolDefinition, offering_tools
 

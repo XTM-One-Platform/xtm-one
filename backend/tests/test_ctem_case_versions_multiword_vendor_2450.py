@@ -9,7 +9,6 @@ import uuid
 from typing import Any
 
 import pytest
-
 from app.services import ctem_case_versions as versions
 from app.services.builtin_tools.ctem_read import empty_sections
 
@@ -58,9 +57,8 @@ def test_the_database_filter_covers_every_row_matches_case_accepts() -> None:
 
 
 def test_the_bare_product_key_is_bound_in_the_read() -> None:
-    from sqlalchemy.dialects import postgresql
-
     from app.models.organization_asset import OrganizationAssetSoftware
+    from sqlalchemy.dialects import postgresql
 
     keys = versions.product_keys("Node.js Foundation Node.js")
     clause = versions.product_filter(OrganizationAssetSoftware.product_key, keys)
@@ -132,9 +130,8 @@ def test_one_word_vendors_and_publisher_prefixes_still_match() -> None:
 
 def test_a_language_package_row_stays_out_of_a_product_case() -> None:
     """#2223 is unchanged: the package condition still applies to the wider key set."""
-    from sqlalchemy.dialects import postgresql
-
     from app.models.organization_asset import OrganizationAssetSoftware
+    from sqlalchemy.dialects import postgresql
 
     case_rows = versions.package_case_rows(OrganizationAssetSoftware, uuid.uuid4())
     compiled = case_rows[0].compile(dialect=postgresql.dialect())  # type: ignore[no-untyped-call]

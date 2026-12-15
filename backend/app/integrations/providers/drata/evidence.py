@@ -11,24 +11,13 @@ from urllib.parse import unquote, urlparse
 from app.core.egress import egress_client
 from app.core.utils import format_exception_message
 from app.integrations.file_delivery import untrusted_file_facts
-from app.tools.base import (
-    CallableToolExecutor,
-    FileContext,
-    ToolDefinition,
-    ToolResult,
-)
+from app.tools.base import (CallableToolExecutor, FileContext, ToolDefinition,
+                            ToolResult)
 
 from . import _common
-from ._common import (
-    _PROVIDER,
-    _coerce_int,
-    _evidence_artifact_meta,
-    _evidence_write_summary,
-    _full_name,
-    _int_csv,
-    _render_evidence_file,
-    _resolve_uploaded_evidence_file,
-)
+from ._common import (_PROVIDER, _coerce_int, _evidence_artifact_meta,
+                      _evidence_write_summary, _full_name, _int_csv,
+                      _render_evidence_file, _resolve_uploaded_evidence_file)
 
 logger = logging.getLogger(__name__)
 

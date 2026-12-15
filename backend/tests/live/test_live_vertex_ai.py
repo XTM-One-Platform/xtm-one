@@ -8,7 +8,8 @@ bytes and read back when its shot resumes.
 
 from __future__ import annotations
 
-from tests.live.live_llm_support import build_live_provider, call_api, close_provider, live_marks, model_for
+from tests.live.live_llm_support import (build_live_provider, call_api,
+                                         close_provider, live_marks, model_for)
 
 pytestmark = live_marks("vertex_ai")
 

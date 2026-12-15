@@ -182,7 +182,9 @@ async def sweep_lost_wakes(now: datetime | None = None) -> int:
     return resumed
 
 
-async def _tell_safely(conversation_id: uuid.UUID, user_id: str, claimed: dict[str, list[tuple[str, datetime]]]) -> None:
+async def _tell_safely(
+    conversation_id: uuid.UUID, user_id: str, claimed: dict[str, list[tuple[str, datetime]]]
+) -> None:
     try:
         await _tell(conversation_id, user_id, claimed)
     except Exception as exc:
@@ -198,7 +200,8 @@ async def _outcome(
     claimed: dict[str, list[tuple[str, datetime]]], *, user_id: str, conversation_id: uuid.UUID
 ) -> tuple[str, list]:
     """What ``get_video_jobs`` says of the claimed jobs, for their requester: the text and the files it shows."""
-    from app.services.builtin_tools.video_studio import build_video_studio_tools
+    from app.services.builtin_tools.video_studio import \
+        build_video_studio_tools
     from app.tools.base import ToolCall
 
     _definitions, executor = build_video_studio_tools(user_id=user_id, conversation_id=str(conversation_id))

@@ -29,12 +29,9 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
-from app.core.migration_ddl import (
-    STARTING_HEADS_ATTRIBUTE,
-    applied_before_this_run,
-    run_starting_heads,
-)
+from app.core.migration_ddl import (STARTING_HEADS_ATTRIBUTE,
+                                    applied_before_this_run,
+                                    run_starting_heads)
 
 BACKEND = pathlib.Path(__file__).resolve().parents[1]
 VERSIONS = BACKEND / "alembic" / "versions"
@@ -160,9 +157,7 @@ class TestRevision:
         assert migration.revision in lineage
         # The contract must come after the expand, or it would drop what the
         # expand's own release still reads.
-        ancestors = {
-            rev.revision for rev in script.iterate_revisions(migration.revision, "base")
-        }
+        ancestors = {rev.revision for rev in script.iterate_revisions(migration.revision, "base")}
         assert migration._EXPAND_REVISION in ancestors
         assert migration._LEGACY_REVISION in ancestors
 
@@ -291,9 +286,7 @@ class TestEnvRecordsTheStart:
     def test_the_heads_are_read_before_the_first_migration_runs(self):
         tree = ast.parse((BACKEND / "alembic" / "env.py").read_text(encoding="utf-8"))
         fn = next(
-            node
-            for node in ast.walk(tree)
-            if isinstance(node, ast.FunctionDef) and node.name == "do_run_migrations"
+            node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == "do_run_migrations"
         )
         source = ast.unparse(fn)
         record = "config.attributes[STARTING_HEADS_ATTRIBUTE]"
@@ -342,38 +335,29 @@ def _legacy_state(sync_conn) -> dict:
     present = _LEGACY_COLUMNS & set(user_columns)
     state: dict = {
         "table": inspector.has_table("terms_acceptances"),
-        "columns": {
-            name: (repr(user_columns[name]["type"]), user_columns[name]["nullable"])
-            for name in present
-        },
+        "columns": {name: (repr(user_columns[name]["type"]), user_columns[name]["nullable"]) for name in present},
     }
     if state["table"]:
         state["table_columns"] = {
-            c["name"]: (repr(c["type"]), c["nullable"])
-            for c in inspector.get_columns("terms_acceptances")
+            c["name"]: (repr(c["type"]), c["nullable"]) for c in inspector.get_columns("terms_acceptances")
         }
         state["unique"] = {
-            (uc["name"], tuple(uc["column_names"]))
-            for uc in inspector.get_unique_constraints("terms_acceptances")
+            (uc["name"], tuple(uc["column_names"])) for uc in inspector.get_unique_constraints("terms_acceptances")
         }
         state["indexes"] = {
-            (ix["name"], tuple(ix["column_names"]))
-            for ix in inspector.get_indexes("terms_acceptances")
+            (ix["name"], tuple(ix["column_names"])) for ix in inspector.get_indexes("terms_acceptances")
         }
         state["foreign_keys"] = {
             (fk["referred_table"], tuple(fk["constrained_columns"]), fk["options"].get("ondelete"))
             for fk in inspector.get_foreign_keys("terms_acceptances")
         }
-        state["rows"] = sync_conn.execute(
-            sa.text("SELECT count(*) FROM terms_acceptances")
-        ).scalar_one()
+        state["rows"] = sync_conn.execute(sa.text("SELECT count(*) FROM terms_acceptances")).scalar_one()
     return state
 
 
 async def _seed_legacy_acceptance(sm, engine) -> uuid.UUID:
-    from sqlalchemy import text
-
     from app.models.user import User
+    from sqlalchemy import text
 
     user_id = uuid.uuid4()
     async with sm() as session:
@@ -388,10 +372,7 @@ async def _seed_legacy_acceptance(sm, engine) -> uuid.UUID:
         await session.commit()
     async with engine.begin() as conn:
         await conn.execute(
-            text(
-                "UPDATE users SET tou_accepted_version = '2026-08', "
-                "tou_accepted_at = now() WHERE id = :id"
-            ),
+            text("UPDATE users SET tou_accepted_version = '2026-08', tou_accepted_at = now() WHERE id = :id"),
             {"id": user_id},
         )
         await conn.execute(
@@ -475,9 +456,7 @@ class TestOnPostgres:
             rebuilt = await _state(engine)
             assert rebuilt == as_first_created
             assert rebuilt["foreign_keys"] == {("users", ("user_id",), "CASCADE")}
-            assert rebuilt["unique"] == {
-                ("uq_terms_acceptances_user_version", ("user_id", "tou_version"))
-            }
+            assert rebuilt["unique"] == {("uq_terms_acceptances_user_version", ("user_id", "tou_version"))}
             assert ("ix_terms_acceptances_user_id", ("user_id",)) in rebuilt["indexes"]
             assert all(nullable for _type, nullable in rebuilt["columns"].values())
             assert rebuilt["rows"] == 0
@@ -502,9 +481,7 @@ class TestOnPostgres:
             pytest.param(None, id="no-record-of-the-start"),
         ],
     )
-    async def test_an_upgrade_a_reader_may_still_serve_keeps_it_intact(
-        self, migration, starting_heads
-    ):
+    async def test_an_upgrade_a_reader_may_still_serve_keeps_it_intact(self, migration, starting_heads):
         from tests.test_a2a_hooks_postgres import _temp_database
 
         async with _temp_database() as sm:
@@ -518,14 +495,10 @@ class TestOnPostgres:
 
             assert await _state(engine) == before
             assert before["rows"] == 1
-            accepted = await _scalar(
-                engine, "SELECT tou_accepted_version FROM users WHERE id = :id", id=user_id
-            )
+            accepted = await _scalar(engine, "SELECT tou_accepted_version FROM users WHERE id = :id", id=user_id)
             assert accepted == "2026-08"
 
-    async def test_env_py_records_the_start_and_a_real_upgrade_drops_it(
-        self, migration, monkeypatch
-    ):
+    async def test_env_py_records_the_start_and_a_real_upgrade_drops_it(self, migration, monkeypatch):
         """The path the startup runner takes: ``command.upgrade`` through ``env.py``."""
         from alembic import command
         from app.core import config as config_module
@@ -562,9 +535,7 @@ class TestOnPostgres:
             pytest.param("a7f3run0003", None, True, id="from-1.260820.0"),
         ],
     )
-    async def test_the_startup_runner_upgrading_from_a_release(
-        self, monkeypatch, release_head, interrupt_at, dropped
-    ):
+    async def test_the_startup_runner_upgrading_from_a_release(self, monkeypatch, release_head, interrupt_at, dropped):
         """The production path: a database really at a release's head, upgraded
         by ``migrations._apply_pending_migrations`` through ``env.py``.
 
@@ -573,10 +544,9 @@ class TestOnPostgres:
         the runner retries, as it does in production: the retry starts on a
         resume point while the replicas of the release it began on still serve.
         """
+        from alembic import command
         from alembic.runtime import migration as alembic_migration
         from alembic.script import ScriptDirectory
-
-        from alembic import command
         from app.core import config as config_module
         from app.core import migrations
         from tests.scratch_database import scratch_database
@@ -632,7 +602,5 @@ class TestOnPostgres:
                 assert state["table"] is True
                 assert set(state["columns"]) == _LEGACY_COLUMNS
                 assert state["rows"] == 1
-                accepted = await _scalar(
-                    engine, "SELECT tou_accepted_version FROM users WHERE id = :id", id=user_id
-                )
+                accepted = await _scalar(engine, "SELECT tou_accepted_version FROM users WHERE id = :id", id=user_id)
                 assert accepted == "2026-08"

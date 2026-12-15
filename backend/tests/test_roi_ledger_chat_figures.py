@@ -11,9 +11,9 @@ import uuid
 from datetime import UTC, date, datetime
 
 import pytest
-
 from app.services import roi_figures, roi_ledger
-from app.services.roi_figures import CLASS_AUTOMATION, LedgerFact, Viewer, chat_fact
+from app.services.roi_figures import (CLASS_AUTOMATION, LedgerFact, Viewer,
+                                      chat_fact)
 
 DAY = date(2026, 11, 10)
 NOW = datetime(2026, 11, 15, 12, tzinfo=UTC)

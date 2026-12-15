@@ -14,10 +14,11 @@ from typing import Any
 import httpx
 import openai
 import pytest
-
 from app.llm.base import ChatMessage
-from app.llm.model_capabilities import build_openai_generation_params, omit_temperature
-from app.llm.openai_compat import create_with_effort_retry, create_without_refused_temperature
+from app.llm.model_capabilities import (build_openai_generation_params,
+                                        omit_temperature)
+from app.llm.openai_compat import (create_with_effort_retry,
+                                   create_without_refused_temperature)
 from app.llm.openai_provider import OpenAIProvider
 from app.llm.openai_responses import build_responses_params, responses_chat
 from app.llm.router import FailoverLeg

@@ -30,14 +30,9 @@ Revises: z3906trplan01
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-
 from alembic import op
-from app.core.migration_ddl import (
-    column_exists,
-    create_index_in_place,
-    set_lock_timeout,
-    terminate_lock_holders,
-)
+from app.core.migration_ddl import (column_exists, create_index_in_place,
+                                    set_lock_timeout, terminate_lock_holders)
 
 revision: str = "s3910softeco01"
 # NOT a constant: must always be main's CURRENT head, re-pointed on every rebase

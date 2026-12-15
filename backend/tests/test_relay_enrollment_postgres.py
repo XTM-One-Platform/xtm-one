@@ -11,14 +11,14 @@ import asyncio
 import uuid
 
 import pytest
-from fastapi import HTTPException
-from sqlalchemy import func, select
-
 from app.api.v1.relays import EnrollRequest, enroll_relay
 from app.core.config import settings
 from app.models.relay import Relay, RelayEnrollmentKey, RelayGroup
 from app.models.user import User
-from app.services.relays import generate_relay_enrollment_key, hash_key, key_display_prefix
+from app.services.relays import (generate_relay_enrollment_key, hash_key,
+                                 key_display_prefix)
+from fastapi import HTTPException
+from sqlalchemy import func, select
 from tests.scratch_database import scratch_database
 
 _TABLES = [User.__table__, RelayGroup.__table__, Relay.__table__, RelayEnrollmentKey.__table__]
@@ -62,7 +62,9 @@ async def _enroll(scratch, raw_key: str, machine_id: str) -> int:
 
 async def _relays_in(scratch, group_id: uuid.UUID) -> int:
     async with scratch.sessions() as db:
-        return await db.scalar(select(func.count(Relay.id)).where(Relay.group_id == group_id, Relay.is_active.is_(True)))
+        return await db.scalar(
+            select(func.count(Relay.id)).where(Relay.group_id == group_id, Relay.is_active.is_(True))
+        )
 
 
 @pytest.mark.asyncio

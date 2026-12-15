@@ -35,12 +35,11 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
 from app.services import ctem_cases as rules
 from app.services import ctem_data_context as dc
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 #: The event kind of the data context of a case.
 EVENT_KIND = "data_context"
@@ -60,13 +59,12 @@ async def providers_for(db: AsyncSession, user_id: str) -> list[dc.DataContextPr
     """The data-context providers the caller may read: each Purview integration visible to them."""
     from app.api.v1.helpers import integration_visible_filter
     from app.integrations.providers.purview import PurviewClient
-    from app.integrations.providers.purview.data_context import PurviewDataContext
+    from app.integrations.providers.purview.data_context import \
+        PurviewDataContext
     from app.models.integration import Integration
-    from app.services.integration_tools import (
-        _get_extra_config_value,
-        _get_token,
-        _make_azure_delegated_token_fn,
-    )
+    from app.services.integration_tools import (_get_extra_config_value,
+                                                _get_token,
+                                                _make_azure_delegated_token_fn)
 
     rows = (
         (
@@ -98,10 +96,8 @@ async def providers_for(db: AsyncSession, user_id: str) -> list[dc.DataContextPr
 async def inventory_for(db: AsyncSession, organization_id: uuid.UUID) -> list[dc.InventoryAsset]:
     """The organization's inventory records with their groups and identifiers, as matching reads them."""
     from app.models.organization_asset_record import (
-        OrganizationAssetGroupMember,
-        OrganizationAssetIdentifier,
-        OrganizationAssetRecord,
-    )
+        OrganizationAssetGroupMember, OrganizationAssetIdentifier,
+        OrganizationAssetRecord)
 
     records = (
         await db.execute(
@@ -308,8 +304,10 @@ async def _opencrq_write(
     The write landed whatever follows: a simulation that fails, is slow or answers another
     run leaves the case unpriced (``{}``), never priced on the old figure.
     """
-    from app.integrations.providers.opencrq._common import _resolve_tenant, _trpc
-    from app.services.inventory.opencrq_primary_assets import _opencrq_connection
+    from app.integrations.providers.opencrq._common import (_resolve_tenant,
+                                                            _trpc)
+    from app.services.inventory.opencrq_primary_assets import \
+        _opencrq_connection
 
     connection = await _opencrq_connection(db, user_id)
     if isinstance(connection, str):

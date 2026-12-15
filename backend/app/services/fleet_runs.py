@@ -64,12 +64,12 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import exists, func, or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.utils import format_exception_message
 from app.models.fleet import FLEET_ROLE_MEMBER, Fleet, FleetMember
-from app.services.budget_policy import BudgetOverrides, merge_overrides, parse_overrides
+from app.services.budget_policy import (BudgetOverrides, merge_overrides,
+                                        parse_overrides)
+from sqlalchemy import exists, func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -131,9 +131,7 @@ def builtin_fleet_active_clause() -> Any:
     )
 
 
-async def home_fleet_defaults_of(
-    db: AsyncSession, agent_ids: Iterable[object]
-) -> dict[uuid.UUID, FleetRunDefaults]:
+async def home_fleet_defaults_of(db: AsyncSession, agent_ids: Iterable[object]) -> dict[uuid.UUID, FleetRunDefaults]:
     """The home fleet and its run defaults of each agent that has one, in one query.
 
     A built-in fleet with no enabled assignment on its orchestrator is no
@@ -206,9 +204,7 @@ def active_handover_target_clause() -> Any:
     from app.models.assignment import Assignment
 
     enabled = exists().where(Assignment.agent_id == Agent.id, Assignment.enabled.is_(True))
-    builtin_orchestrator = exists().where(
-        Fleet.orchestrator_agent_id == Agent.id, Fleet.is_builtin.is_(True)
-    )
+    builtin_orchestrator = exists().where(Fleet.orchestrator_agent_id == Agent.id, Fleet.is_builtin.is_(True))
     return or_(~builtin_orchestrator, enabled)
 
 

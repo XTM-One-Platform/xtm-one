@@ -15,7 +15,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.models.ctem_case import CtemCaseEvent
 from app.services import ctem_mobilize_premise as premise
 from app.services import ctem_ticket_behaviors as tb

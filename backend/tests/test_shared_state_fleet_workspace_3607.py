@@ -14,14 +14,13 @@ import uuid
 from types import SimpleNamespace
 from typing import Any, cast
 
-import pytest
-from sqlalchemy.dialects import postgresql
-from sqlalchemy.ext.asyncio import AsyncSession
-
 import app.services.shared_state as shared_state_service
+import pytest
 from app.services.builtin_tools import build_shared_state_tools
 from app.services.company_managed_writes import agent_writer
 from app.tools.base import CallableToolExecutor, ToolCall, ToolResult
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.ext.asyncio import AsyncSession
 
 NO_DB = cast(AsyncSession, None)
 PERSONAL_AGENT = agent_writer(is_company_managed=False)

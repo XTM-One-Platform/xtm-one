@@ -23,15 +23,16 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 
-import pytest
-from sqlalchemy import select, update
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
+import pytest
 from app.models.agent import Agent
-from app.models.assignment import Assignment, AssignmentRun, AssignmentRunConversationNotice
+from app.models.assignment import (Assignment, AssignmentRun,
+                                   AssignmentRunConversationNotice)
 from app.models.user import User
-from app.services import assignment_engine, parent_wake
+from app.services import assignment_engine
 from app.services import assignment_run_wake as wake
+from app.services import parent_wake
+from sqlalchemy import select, update
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = [pytest.mark.integration]
@@ -134,9 +135,7 @@ async def test_the_end_of_a_run_is_told_once_to_its_own_conversation(told) -> No
             await db.commit()
         await wake.mark_told([str(run_id)], elsewhere)
 
-        first, second = await asyncio.gather(
-            wake.wake_owed_conversation(run_id), wake.wake_owed_conversation(run_id)
-        )
+        first, second = await asyncio.gather(wake.wake_owed_conversation(run_id), wake.wake_owed_conversation(run_id))
         assert sorted([first, second]) == [False, True]
         assert len(told) == 1
         call = told[0]
@@ -177,10 +176,14 @@ async def test_a_conversation_already_told_is_not_told_again(told) -> None:
 
         async with scratch.sessions() as db:
             untold = (
-                await db.execute(
-                    select(AssignmentRunConversationNotice).where(AssignmentRunConversationNotice.told_at.is_(None))
+                (
+                    await db.execute(
+                        select(AssignmentRunConversationNotice).where(AssignmentRunConversationNotice.told_at.is_(None))
+                    )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
         assert untold == []
 
 

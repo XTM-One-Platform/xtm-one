@@ -16,16 +16,15 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-import pytest
-from sqlalchemy import select, text
-from sqlalchemy.exc import DBAPIError, OperationalError, ProgrammingError
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-
 import app.models  # noqa: F401 - registers every mapper
+import pytest
 from app.core.database import Base
 from app.models.shared_state import SharedState
 from app.models.user import User
 from app.services.company_managed_writes import agent_writer
+from sqlalchemy import select, text
+from sqlalchemy.exc import DBAPIError, OperationalError, ProgrammingError
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 pytestmark = pytest.mark.integration
 

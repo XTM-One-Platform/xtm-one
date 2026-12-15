@@ -34,14 +34,12 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
+from app.a2a.partner_scope import PartnerPrincipal
 from sqlalchemy import CTE, ColumnElement, func, or_, select
 
-from app.a2a.partner_scope import PartnerPrincipal
-
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.models.assignment import AssignmentRun
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 #: The longest result ``get_run`` shows; ``list_runs`` shows a line of it.
 _RESULT_CAP = 20_000

@@ -11,7 +11,8 @@ import pytest
 
 
 def test_the_mcp_tool_set_registers_the_reads_only():
-    from app.services.builtin_tools.flow_lab import FLOW_LAB_READ_TOOLS, build_flow_lab_tools
+    from app.services.builtin_tools.flow_lab import (FLOW_LAB_READ_TOOLS,
+                                                     build_flow_lab_tools)
 
     read_only, executor = build_flow_lab_tools("", read_only=True)
     assert {d.name for d in read_only} == FLOW_LAB_READ_TOOLS
@@ -35,8 +36,9 @@ async def test_a_person_never_writes_through_the_flow_lab(handler):
 
 async def test_a_sandbox_flow_shadows_only_an_assignment_whose_agent_reaches_what_it_names(monkeypatch):
     from app.services.builtin_tools import flow_lab as tools
-    from app.services.health import consent, flow_shadow
+    from app.services.health import consent
     from app.services.health import flow_lab_access as access
+    from app.services.health import flow_shadow
 
     agent_id, own, foreign = uuid.uuid4(), str(uuid.uuid4()), str(uuid.uuid4())
     assignment = SimpleNamespace(agent_id=agent_id, trigger_config={"owner_agent_id": own})
@@ -107,7 +109,9 @@ def test_a_sandbox_graph_may_only_name_what_its_source_reaches():
         return {"nodes": [{"id": "n", "kind": "integration", "config": {"integration_id": i}} for i in ids]}
 
     assert _reach_refusal(graph(known), {known}) is None
-    assert _reach_refusal(graph(known, foreign), {known}).startswith("Error: the graph names entities its source does not use.")
+    assert _reach_refusal(graph(known, foreign), {known}).startswith(
+        "Error: the graph names entities its source does not use."
+    )
 
 
 async def test_a_turn_s_tools_are_the_concierge_s_only_for_the_calling_agent(monkeypatch):

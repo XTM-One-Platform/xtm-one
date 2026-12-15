@@ -15,7 +15,10 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from app.services.video_studio import render, render_checks
-from tests.test_video_studio_duplicate_logo_overlay_8421 import FPS, _card, _document, _mark, _wordmark
+from tests.test_video_studio_duplicate_logo_overlay_8421 import (FPS, _card,
+                                                                 _document,
+                                                                 _mark,
+                                                                 _wordmark)
 
 
 def _setup(tmp_path: Path) -> tuple[SimpleNamespace, Path]:

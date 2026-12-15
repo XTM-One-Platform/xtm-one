@@ -13,11 +13,11 @@ import asyncio
 import uuid
 
 import pytest
-
 from app.services.builtin_tools import sandbox_workspace as tools_module
 from app.services.sandbox_workspace.manifest import Limits
 from app.services.sandbox_workspace.session import WorkspaceSession
-from app.services.sandbox_workspace.store import MemoryWorkspaceStore, WorkspaceScope
+from app.services.sandbox_workspace.store import (MemoryWorkspaceStore,
+                                                  WorkspaceScope)
 
 
 @pytest.fixture(autouse=True)
@@ -102,7 +102,11 @@ def test_every_workspace_writing_tool_is_counted_and_no_reader_is():
         "sandbox_diff_files",
     }
     assert expected == tools_module.WORKSPACE_WRITE_TOOLS
-    assert not tools_module.WORKSPACE_WRITE_TOOLS & {"sandbox_run_command", "sandbox_start_service", "sandbox_read_file"}
+    assert not tools_module.WORKSPACE_WRITE_TOOLS & {
+        "sandbox_run_command",
+        "sandbox_start_service",
+        "sandbox_read_file",
+    }
 
 
 async def test_the_registered_write_handler_is_counted_while_it_runs():

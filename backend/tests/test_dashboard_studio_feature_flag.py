@@ -26,10 +26,9 @@ from pathlib import Path
 
 import httpx
 import pytest
-from fastapi import HTTPException
-
 from app.core.feature_flags import KNOWN_FEATURE_FLAGS, is_feature_enabled
 from app.services.builtin_tools import agent_builder
+from fastapi import HTTPException
 
 BACKEND = Path(__file__).resolve().parent.parent
 FRONTEND = BACKEND.parent / "frontend"
@@ -141,12 +140,18 @@ async def test_the_catalog_withholds_the_tool_but_the_registry_keeps_it():
 
 def test_the_tool_is_only_built_with_the_flag_on():
     for module, gate in (
-        ("agent_chat.py", 'if "custom_dashboards" in agent_builtin_tool_ids and user_id and is_feature_enabled("DASHBOARD_STUDIO"):'),
+        (
+            "agent_chat.py",
+            'if "custom_dashboards" in agent_builtin_tool_ids and user_id and is_feature_enabled("DASHBOARD_STUDIO"):',
+        ),
         (
             "assignment_engine.py",
             'if "custom_dashboards" in agent_builtin_tool_ids and _run_file_owner_id and is_feature_enabled("DASHBOARD_STUDIO"):',
         ),
-        ("general_chat.py", 'if "custom_dashboards" in ga_builtin_tool_ids and user_id and is_feature_enabled("DASHBOARD_STUDIO"):'),
+        (
+            "general_chat.py",
+            'if "custom_dashboards" in ga_builtin_tool_ids and user_id and is_feature_enabled("DASHBOARD_STUDIO"):',
+        ),
         ("flow_access.py", 'and not (tool_id == "custom_dashboards" and not is_feature_enabled("DASHBOARD_STUDIO"))'),
     ):
         assert _has(_read_backend("app", "services", module), gate), module
@@ -171,7 +176,9 @@ def test_with_the_flag_on_the_agent_builder_names_the_tool(monkeypatch):
 def test_the_frontend_offers_nothing_with_the_flag_off():
     nav = _read_frontend("src", "components", "layout", "nav-model.ts")
     assert _has(nav, 'leaf("/dashboards", "layout-dashboard", "Dashboards", (f) => f.dashboardStudio)')
-    assert _has(_read_frontend("src", "components", "layout", "Sidebar.tsx"), "dashboardStudio: dashboardStudioEnabled,")
+    assert _has(
+        _read_frontend("src", "components", "layout", "Sidebar.tsx"), "dashboardStudio: dashboardStudioEnabled,"
+    )
     # The top bar search resolves the nav with the shared flags (#11201).
     assert "useNavFlags()" in _read_frontend("src", "components", "layout", "GlobalSearch.tsx")
     assert _has(
@@ -195,7 +202,7 @@ def test_the_frontend_offers_nothing_with_the_flag_off():
 
     # The chat draws a dashboard's card only while the studio is on (the panel's marker cards).
     markers = _read_frontend("src", "components", "chat-panel", "markers.tsx")
-    assert _has(markers, 'card = flags.dashboardStudio ? <CustomDashboardCard dashboardId={id} /> : null;')
+    assert _has(markers, "card = flags.dashboardStudio ? <CustomDashboardCard dashboardId={id} /> : null;")
     for host in ("XtmChatPanel.tsx", "InlineFileContent.tsx"):
         assert _has(_read_frontend("src", "components", "chat-panel", host), 'useFeatureFlag("DASHBOARD_STUDIO")'), host
     work = _read_frontend("src", "pages", "Work.tsx")

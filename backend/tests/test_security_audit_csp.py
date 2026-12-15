@@ -17,11 +17,10 @@ import logging
 import time
 from datetime import date
 
-import pytest
-
 import app.core.csp as csp
 import app.services.csp_reports as csp_reports
 import app.services.registered_platform_origins as registered_platform_origins
+import pytest
 from app.api.v1 import security_audit
 from app.core import security_controls
 from app.core.registration_token import PUBLISHED_DEFAULT_REGISTRATION_TOKEN
@@ -289,7 +288,9 @@ async def test_with_no_embedder_named_only_the_platform_itself_may_frame(monkeyp
         ),
     ],
 )
-async def test_registered_platforms_are_named_only_behind_a_chosen_registration_token(monkeypatch, mode, token, framers):
+async def test_registered_platforms_are_named_only_behind_a_chosen_registration_token(
+    monkeypatch, mode, token, framers
+):
     finding = _framing(await _audit(monkeypatch, mode=mode, ancestors=["https://portal.example.com"], token=token))
     assert f"the web application may be framed only by {framers}" in finding.description
 

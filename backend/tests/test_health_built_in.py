@@ -12,14 +12,13 @@ from __future__ import annotations
 import uuid
 
 import pytest
-from sqlalchemy import select
-
 from app.api.v1.helpers import user_visible_filter
 from app.core.config import settings
 from app.models.agent import Agent
 from app.models.user import User
 from app.services.builtin_tool_groups import BUILTIN_TOOL_GROUPS
 from app.tools.base import CompositeToolExecutor
+from sqlalchemy import select
 
 _CONCIERGE_GROUPS = {group.id for group in BUILTIN_TOOL_GROUPS if group.gate == "health"}
 

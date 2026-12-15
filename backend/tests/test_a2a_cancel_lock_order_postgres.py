@@ -25,17 +25,17 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
-import pytest
-from sqlalchemy import select, text
-from sqlalchemy.sql.dml import UpdateBase
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.a2a import tasks as task_svc
 from app.models.a2a import A2AContext, A2AExposure, A2ATask
 from app.models.agent import Agent
 from app.models.assignment import AssignmentRun
 from app.models.user import User
-from tests.scratch_database import ALL_TABLES, ScratchDatabase, scratch_database
+from sqlalchemy import select, text
+from sqlalchemy.sql.dml import UpdateBase
+from tests.scratch_database import (ALL_TABLES, ScratchDatabase,
+                                    scratch_database)
 
 pytestmark = pytest.mark.integration
 

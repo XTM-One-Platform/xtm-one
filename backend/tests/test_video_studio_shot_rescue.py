@@ -33,29 +33,16 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from PIL import Image, ImageDraw, ImageFilter, ImageOps
-
 from app.llm.video import VideoResult
-from app.models.video_studio import JOB_FAILED, JOB_PENDING, JOB_READY, VideoClip
-from app.services.video_studio import (
-    assets,
-    clips,
-    compositor,
-    content_drift,
-    encoder,
-    frame_qc,
-    insert_tracking,
-    jobs,
-    logos,
-    render,
-    runners,
-    screen_insert,
-    screens,
-    stabilise,
-    text_drift,
-    timeline,
-    tracking,
-)
+from app.models.video_studio import (JOB_FAILED, JOB_PENDING, JOB_READY,
+                                     VideoClip)
+from app.services.video_studio import (assets, clips, compositor,
+                                       content_drift, encoder, frame_qc,
+                                       insert_tracking, jobs, logos, render,
+                                       runners, screen_insert, screens,
+                                       stabilise, text_drift, timeline,
+                                       tracking)
+from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
 FFMPEG = pytest.mark.skipif(not encoder.encoder_available(), reason="ffmpeg is not installed")
 USER = SimpleNamespace(id=uuid.UUID("00000000-0000-0000-0000-00000000c064"), role="user")
@@ -189,7 +176,9 @@ def test_a_drifting_take_is_locked_to_its_first_frame(tmp_path):
     # Each frame's homography against frame 0 is the camera's own motion.
     corners = np.array([[0, 0], [SIZE[0], 0], [SIZE[0], SIZE[1]], [0, SIZE[1]]], float)
     for index in (5, 20, len(frames) - 1):
-        error = np.abs(tracking.project(homographies[index], corners) - tracking.project(_truth(boxes[0], boxes[index]), corners))
+        error = np.abs(
+            tracking.project(homographies[index], corners) - tracking.project(_truth(boxes[0], boxes[index]), corners)
+        )
         assert error.max() < 1.5, (index, error.max())
     out = str(tmp_path / "steady.mp4")
     result = asyncio.run(stabilise.stabilise(raw, out))
@@ -266,7 +255,12 @@ def take(monkeypatch, tmp_path):
         provider="gemini",
         model="veo-3.1-generate-preview",
         prompt="The booth at dusk",
-        params={"provider_id": str(uuid.uuid4()), "duration_seconds": 8, "reference_file_id": START, "content_check": False},
+        params={
+            "provider_id": str(uuid.uuid4()),
+            "duration_seconds": 8,
+            "reference_file_id": START,
+            "content_check": False,
+        },
         status=JOB_PENDING,
     )
     world = SimpleNamespace(row=row, video=b"", start=b"", files={}, deleted=[], logo=b"")
@@ -426,7 +420,9 @@ def _crossing(count: int = 36, *, pan: float = 0.0, step: float = 18.0, start: f
     """
     world = _world((2400, 1000))
     subject = ImageOps.invert(
-        _shoot(_world(seed=17), (300.0, 200.0, 300.0 + _SUBJECT[0] * 1.6, 200.0 + _SUBJECT[1] * 1.6)).crop((0, 0, *_SUBJECT))
+        _shoot(_world(seed=17), (300.0, 200.0, 300.0 + _SUBJECT[0] * 1.6, 200.0 + _SUBJECT[1] * 1.6)).crop(
+            (0, 0, *_SUBJECT)
+        )
     )
     # A level pan: frame 0 shows 1100 x 619 px of the world, each next one moves right by a share of that width.
     span, per_frame = 1100.0, pan * 1100.0 / max(count - 1, 1)
@@ -492,7 +488,9 @@ def test_a_pan_with_a_crossing_subject_fails_on_its_camera_not_on_its_frame(take
     qc = row.params[frame_qc.QC_KEY]
     camera = qc[frame_qc.CAMERA_MOTION]
     assert 0.5 < camera < 0.7, camera
-    assert row.status == JOB_FAILED and row.error.startswith(f"camera moved: its camera moved {camera:.2f} of the frame")
+    assert row.status == JOB_FAILED and row.error.startswith(
+        f"camera moved: its camera moved {camera:.2f} of the frame"
+    )
     assert f"the whole frame changed {qc[frame_qc.FRAME_CHANGE]:.2f}" in row.error
 
 
@@ -501,7 +499,9 @@ def test_the_camera_gate_reads_the_background_first_and_the_frame_when_the_camer
     assert frame_qc.camera_motion({"motion_ssim": 0.09}) == 0.91
     assert frame_qc.motion_reason(0.91, 0.5).startswith("camera moved: its last frame changed 0.91 from its first")
     reason = frame_qc.motion_reason(0.62, 0.5, change=0.94)
-    assert reason.startswith("camera moved: its camera moved 0.62 of the frame") and "whole frame changed 0.94" in reason
+    assert (
+        reason.startswith("camera moved: its camera moved 0.62 of the frame") and "whole frame changed 0.94" in reason
+    )
     assert stabilise.recorded_camera({"applied": True, "camera_motion": 0.2, "residual_camera_motion": 0.01}) == 0.01
     assert stabilise.recorded_camera({"applied": False, "camera_motion": 0.2}) == 0.2
     assert stabilise.recorded_camera({"applied": False, "reason": "lost"}) is None
@@ -549,7 +549,9 @@ def test_a_tracked_quad_follows_the_surface_a_moving_camera_carries(tmp_path):
     footage = _encode(tmp_path, [_shoot(room, box) for box in boxes])
     first = 6
     followed = asyncio.run(
-        insert_tracking.track(footage, _quad_in(boxes[first]).tolist(), first=first, last=27, what="Scene demo: its screen insert 0")
+        insert_tracking.track(
+            footage, _quad_in(boxes[first]).tolist(), first=first, last=27, what="Scene demo: its screen insert 0"
+        )
     )
     assert (followed.first, followed.last) == (first, 27)
     for frame in (first, 15, 27):
@@ -571,7 +573,12 @@ def test_a_held_insert_is_followed_back_from_the_frame_its_quad_is_given_on(tmp_
     first = 9
     [followed] = asyncio.run(
         insert_tracking.track_all(
-            footage, [insert_tracking.Asked(_quad_in(boxes[first]).tolist(), first, 27, "Scene demo: its screen insert 0", since=0)]
+            footage,
+            [
+                insert_tracking.Asked(
+                    _quad_in(boxes[first]).tolist(), first, 27, "Scene demo: its screen insert 0", since=0
+                )
+            ],
         )
     )
     assert (followed.first, followed.last) == (0, 27)
@@ -583,7 +590,11 @@ def test_a_held_insert_is_followed_back_from_the_frame_its_quad_is_given_on(tmp_
     [held] = asyncio.run(
         insert_tracking.track_all(
             _encode(tmp_path, frames, name="lost.mp4"),
-            [insert_tracking.Asked(_quad_in(boxes[first]).tolist(), first, 27, "Scene demo: its screen insert 0", since=0)],
+            [
+                insert_tracking.Asked(
+                    _quad_in(boxes[first]).tolist(), first, 27, "Scene demo: its screen insert 0", since=0
+                )
+            ],
         )
     )
     assert (held.first, held.last, held.held_before) == (0, 27, 4)
@@ -597,7 +608,11 @@ def test_a_held_insert_is_followed_back_from_the_frame_its_quad_is_given_on(tmp_
         asyncio.run(
             insert_tracking.track_all(
                 _encode(tmp_path, gone, name="gone.mp4"),
-                [insert_tracking.Asked(_quad_in(boxes[first]).tolist(), first, 27, "Scene demo: its screen insert 0", since=0)],
+                [
+                    insert_tracking.Asked(
+                        _quad_in(boxes[first]).tolist(), first, 27, "Scene demo: its screen insert 0", since=0
+                    )
+                ],
             )
         )
     assert lost.value.frame == 20 and "cut the insert short (duration)" in str(lost.value)
@@ -626,9 +641,15 @@ def test_a_surface_lost_fails_loudly_with_its_frame(tmp_path):
     frames = [_shoot(room, box) for box in boxes[:12]] + [_shoot(_world(seed=41), box) for box in boxes[12:]]
     footage = _encode(tmp_path, frames)
     with pytest.raises(insert_tracking.InsertTrackLostError) as lost:
-        asyncio.run(insert_tracking.track(footage, _quad_in(boxes[0]).tolist(), first=0, last=23, what="Scene demo: its screen insert 0"))
+        asyncio.run(
+            insert_tracking.track(
+                footage, _quad_in(boxes[0]).tolist(), first=0, last=23, what="Scene demo: its screen insert 0"
+            )
+        )
     assert lost.value.frame == 12 and lost.value.seconds == pytest.approx(0.5)
-    assert str(lost.value).startswith("Scene demo: its screen insert 0: surface lost at t=0.50 s of its scene (footage frame 12, 0.50 s)")
+    assert str(lost.value).startswith(
+        "Scene demo: its screen insert 0: surface lost at t=0.50 s of its scene (footage frame 12, 0.50 s)"
+    )
     # The frame it was lost on goes with the failure: the footage there, the last quad found drawn on it.
     shown = Image.open(io.BytesIO(lost.value.frame_png))
     assert shown.format == "JPEG" and shown.size == SIZE
@@ -636,7 +657,8 @@ def test_a_surface_lost_fails_loudly_with_its_frame(tmp_path):
 
 def test_a_tracked_insert_is_drawn_into_its_quad_on_the_footage_frame_shown():
     quads = tuple(
-        tuple((x + 0.01 * i, y + 0.005 * i) for x, y in ((0.3, 0.3), (0.6, 0.3), (0.6, 0.6), (0.3, 0.6))) for i in range(11)
+        tuple((x + 0.01 * i, y + 0.005 * i) for x, y in ((0.3, 0.3), (0.6, 0.3), (0.6, 0.6), (0.3, 0.6)))
+        for i in range(11)
     )
     xs, ys = [x for q in quads for x, _y in q], [y for q in quads for _x, y in q]
     followed = insert_tracking.InsertTrack(5, quads, (min(xs), min(ys), max(xs), max(ys)))
@@ -682,7 +704,14 @@ def test_the_render_follows_a_tracked_insert_and_tells_the_page_its_frames(tmp_p
                     "type": "clip",
                     "clip_id": "00000000-0000-0000-0000-00000000c0aa",
                     "overlays": [
-                        {"type": "screen_insert", "source": {"file_id": LOGO_FILE}, "quad": quad, "track": True, "start": 0.25, "duration": 0.5}
+                        {
+                            "type": "screen_insert",
+                            "source": {"file_id": LOGO_FILE},
+                            "quad": quad,
+                            "track": True,
+                            "start": 0.25,
+                            "duration": 0.5,
+                        }
                     ],
                 }
             ],
@@ -690,7 +719,17 @@ def test_the_render_follows_a_tracked_insert_and_tells_the_page_its_frames(tmp_p
     )
     key = timeline.insert_key("demo", 0)
     payload = {"src": key, "quad": quad, "t0": 0.25, "t1": 0.75}
-    document = {"scenes": [{"id": "demo", "type": "clip", "src": "clip/demo", "time_map": [[0.0, 0.25], [2.0, 2.25]], "inserts": [payload]}]}
+    document = {
+        "scenes": [
+            {
+                "id": "demo",
+                "type": "clip",
+                "src": "clip/demo",
+                "time_map": [[0.0, 0.25], [2.0, 2.25]],
+                "inserts": [payload],
+            }
+        ]
+    }
     media = render._Media()
     media.assets.sources["clip/demo"] = compositor.FrameSource(footage, float(FPS))
     media.assets.inserts[key] = screen_insert.InsertSource("p.png", "image", tuple(map(tuple, quad)))
@@ -713,7 +752,9 @@ def test_the_render_follows_a_tracked_insert_and_tells_the_page_its_frames(tmp_p
     with pytest.raises(insert_tracking.InsertTrackLostError) as lost:
         asyncio.run(render._track_inserts(spec, document, media))
     # Said in the scene's time (its footage plays from 0.25 s): footage frame 16 (0.67 s) is 0.42 s into the scene.
-    assert str(lost.value).startswith("Scene demo: its screen insert 0: surface lost at t=0.42 s of its scene (footage frame 16, 0.67 s)")
+    assert str(lost.value).startswith(
+        "Scene demo: its screen insert 0: surface lost at t=0.42 s of its scene (footage frame 16, 0.67 s)"
+    )
     assert lost.value.scene_id == "demo" and lost.value.scene_seconds == pytest.approx(0.4167, abs=1e-3)
 
 
@@ -727,18 +768,47 @@ def test_the_inserts_on_one_footage_are_followed_in_one_decode(tmp_path, monkeyp
     # The scene plays its shot from 0.25 s: one insert comes in on footage frame 12 (0.5 s), the next on frame 19 (0.8 s).
     quads = [[[round(x, 4), round(y, 4)] for x, y in _quad_in(boxes[frame])] for frame in (12, 19)]
     overlays = [
-        {"type": "screen_insert", "source": {"file_id": LOGO_FILE}, "quad": quads[0], "track": True, "start": 0.25, "duration": 0.3},
-        {"type": "screen_insert", "source": {"file_id": LOGO_FILE}, "quad": quads[1], "track": True, "start": 0.55, "duration": 0.3},
+        {
+            "type": "screen_insert",
+            "source": {"file_id": LOGO_FILE},
+            "quad": quads[0],
+            "track": True,
+            "start": 0.25,
+            "duration": 0.3,
+        },
+        {
+            "type": "screen_insert",
+            "source": {"file_id": LOGO_FILE},
+            "quad": quads[1],
+            "track": True,
+            "start": 0.55,
+            "duration": 0.3,
+        },
     ]
     spec = parse_video_spec(
-        {"title": "T", "scenes": [{"id": "demo", "type": "clip", "clip_id": "00000000-0000-0000-0000-00000000c0aa", "overlays": overlays}]}
+        {
+            "title": "T",
+            "scenes": [
+                {"id": "demo", "type": "clip", "clip_id": "00000000-0000-0000-0000-00000000c0aa", "overlays": overlays}
+            ],
+        }
     )
     keys = [timeline.insert_key("demo", n) for n in range(2)]
     payloads = [
         {"src": keys[0], "quad": quads[0], "t0": 0.25, "t1": 0.55},
         {"src": keys[1], "quad": quads[1], "t0": 0.55, "t1": 0.85},
     ]
-    document = {"scenes": [{"id": "demo", "type": "clip", "src": "clip/demo", "time_map": [[0.0, 0.25], [2.0, 2.25]], "inserts": payloads}]}
+    document = {
+        "scenes": [
+            {
+                "id": "demo",
+                "type": "clip",
+                "src": "clip/demo",
+                "time_map": [[0.0, 0.25], [2.0, 2.25]],
+                "inserts": payloads,
+            }
+        ]
+    }
     media = render._Media()
     media.assets.sources["clip/demo"] = compositor.FrameSource(footage, float(FPS))
     for key, quad in zip(keys, quads, strict=True):
@@ -789,12 +859,20 @@ def test_a_tracked_insert_over_a_picture_stays_where_it_is_given():
     )
     key = timeline.insert_key("s", 0)
     payload = {"src": key, "quad": [], "t0": 0.0, "t1": 1.0}
-    document = {"scenes": [{"id": "s", "type": "statement", "backdrop": {"src": "backdrop/s", "kind": "image"}, "inserts": [payload]}]}
+    document = {
+        "scenes": [
+            {"id": "s", "type": "statement", "backdrop": {"src": "backdrop/s", "kind": "image"}, "inserts": [payload]}
+        ]
+    }
     media = render._Media()
-    media.assets.inserts[key] = screen_insert.InsertSource("p.png", "image", ((0.2, 0.2), (0.5, 0.2), (0.5, 0.5), (0.2, 0.5)))
+    media.assets.inserts[key] = screen_insert.InsertSource(
+        "p.png", "image", ((0.2, 0.2), (0.5, 0.2), (0.5, 0.5), (0.2, 0.5))
+    )
     asyncio.run(render._track_inserts(spec, document, media))
     assert "track" not in payload and media.assets.inserts[key].track is None
-    assert media.notes == ["Scene s: its screen insert 0 stays where its quad is: a picture behind it has no footage to follow."]
+    assert media.notes == [
+        "Scene s: its screen insert 0 stays where its quad is: a picture behind it has no footage to follow."
+    ]
 
 
 # ── 2b. Inserts on a stabilised shot, and walls of panes ──────────
@@ -851,17 +929,42 @@ def test_two_screen_inserts_on_a_stabilised_shot_stay_inside_the_frame_on_every_
     from app.services.video_studio.spec import parse_video_spec
 
     raw, steady, record, boxes = _steadied(tmp_path)
-    quads = [[[round(x, 4), round(y, 4)] for x, y in _on_stabilised(s, boxes[0], record["crop"])] for s in (_SCREEN, _SCREEN_B)]
+    quads = [
+        [[round(x, 4), round(y, 4)] for x, y in _on_stabilised(s, boxes[0], record["crop"])]
+        for s in (_SCREEN, _SCREEN_B)
+    ]
     overlays = [
-        {"type": "screen_insert", "source": {"file_id": LOGO_FILE}, "quad": quad, "track": True, "start": 0.0, "duration": 1.0}
+        {
+            "type": "screen_insert",
+            "source": {"file_id": LOGO_FILE},
+            "quad": quad,
+            "track": True,
+            "start": 0.0,
+            "duration": 1.0,
+        }
         for quad in quads
     ]
     spec = parse_video_spec(
-        {"title": "T", "scenes": [{"id": "demo", "type": "clip", "clip_id": "00000000-0000-0000-0000-00000000c0aa", "overlays": overlays}]}
+        {
+            "title": "T",
+            "scenes": [
+                {"id": "demo", "type": "clip", "clip_id": "00000000-0000-0000-0000-00000000c0aa", "overlays": overlays}
+            ],
+        }
     )
     keys = [timeline.insert_key("demo", n) for n in range(2)]
     payloads = [{"src": key, "quad": quad, "t0": 0.0, "t1": 1.0} for key, quad in zip(keys, quads, strict=True)]
-    document = {"scenes": [{"id": "demo", "type": "clip", "src": "clip/demo", "time_map": [[0.0, 0.0], [2.0, 2.0]], "inserts": payloads}]}
+    document = {
+        "scenes": [
+            {
+                "id": "demo",
+                "type": "clip",
+                "src": "clip/demo",
+                "time_map": [[0.0, 0.0], [2.0, 2.0]],
+                "inserts": payloads,
+            }
+        ]
+    }
     media = render._Media()
     media.assets.sources["clip/demo"] = compositor.FrameSource(steady, float(FPS))
     media.steadied[steady] = (raw, record[stabilise.MAPS], record["kept_share"])
@@ -892,14 +995,20 @@ def test_two_screen_inserts_on_a_stabilised_shot_stay_inside_the_frame_on_every_
 def test_an_insert_the_stabilised_crop_cuts_fails_as_screen_cropped(tmp_path):
     raw, _steady, record, _boxes = _steadied(tmp_path)
     # A quad past the left edge of the stabilised frame: the crop cut what it points at, the raw take shows it.
-    asked = insert_tracking.Asked([[-0.03, 0.3], [0.25, 0.3], [0.25, 0.55], [-0.03, 0.55]], 12, 20, "Scene demo: its screen insert 0")
+    asked = insert_tracking.Asked(
+        [[-0.03, 0.3], [0.25, 0.3], [0.25, 0.55], [-0.03, 0.55]], 12, 20, "Scene demo: its screen insert 0"
+    )
     with pytest.raises(insert_tracking.ScreenCroppedError) as cropped:
         asyncio.run(
-            insert_tracking.track_stabilised(raw, record[stabilise.MAPS], [asked], fps=FPS, kept_share=record["kept_share"])
+            insert_tracking.track_stabilised(
+                raw, record[stabilise.MAPS], [asked], fps=FPS, kept_share=record["kept_share"]
+            )
         )
     assert cropped.value.frame == 12 and isinstance(cropped.value, insert_tracking.InsertTrackLostError)
     message = str(cropped.value)
-    assert message.startswith("Scene demo: its screen insert 0: screen cropped at frame 12 of its footage (0.50 s): its top left")
+    assert message.startswith(
+        "Scene demo: its screen insert 0: screen cropped at frame 12 of its footage (0.50 s): its top left"
+    )
     assert "the stabilised shot's crop cuts into it" in message and "stabilise: false" in message
 
 
@@ -942,11 +1051,28 @@ def test_a_wall_is_followed_once_and_its_panes_move_with_it(tmp_path):
         "duration": 0.5,
     }
     spec = parse_video_spec(
-        {"title": "T", "scenes": [{"id": "demo", "type": "clip", "clip_id": "00000000-0000-0000-0000-00000000c0aa", "overlays": [wall]}]}
+        {
+            "title": "T",
+            "scenes": [
+                {"id": "demo", "type": "clip", "clip_id": "00000000-0000-0000-0000-00000000c0aa", "overlays": [wall]}
+            ],
+        }
     )
     parts = timeline.insert_sources(spec)
-    payloads = [{"src": key, "quad": [list(p) for p in part.quad], "t0": 0.25, "t1": 0.75} for key, part in parts.items()]
-    document = {"scenes": [{"id": "demo", "type": "clip", "src": "clip/demo", "time_map": [[0.0, 0.25], [2.0, 2.25]], "inserts": payloads}]}
+    payloads = [
+        {"src": key, "quad": [list(p) for p in part.quad], "t0": 0.25, "t1": 0.75} for key, part in parts.items()
+    ]
+    document = {
+        "scenes": [
+            {
+                "id": "demo",
+                "type": "clip",
+                "src": "clip/demo",
+                "time_map": [[0.0, 0.25], [2.0, 2.25]],
+                "inserts": payloads,
+            }
+        ]
+    }
     media = render._Media()
     media.assets.sources["clip/demo"] = compositor.FrameSource(footage, float(FPS))
     for key, part in parts.items():
@@ -975,7 +1101,12 @@ def test_track_is_a_field_of_a_screen_insert_only():
     from app.services.video_studio.spec import Overlay
 
     insert = Overlay.model_validate(
-        {"type": "screen_insert", "source": {"file_id": LOGO_FILE}, "quad": [[0.2, 0.2], [0.5, 0.2], [0.5, 0.5], [0.2, 0.5]], "track": True}
+        {
+            "type": "screen_insert",
+            "source": {"file_id": LOGO_FILE},
+            "quad": [[0.2, 0.2], [0.5, 0.2], [0.5, 0.5], [0.2, 0.5]],
+            "track": True,
+        }
     )
     assert insert.track is True
     assert Overlay.model_validate({"type": "callout", "text": "Hi", "track": True}).track is None
@@ -1017,9 +1148,7 @@ def _logo_frames(count: int, *, cut_at: int | None = None) -> tuple[list[Image.I
     """The model's frames (its logo garbled), the frames with the real logo, and what each shows."""
     boxes = [_box(i, pan=1.2, zoom=0.002) for i in range(count)]
     garbled, clean = _wall(_garbled(_logo())), _wall(_logo())
-    made = [
-        _shoot(garbled if cut_at is None or i < cut_at else _world(seed=50), box) for i, box in enumerate(boxes)
-    ]
+    made = [_shoot(garbled if cut_at is None or i < cut_at else _world(seed=50), box) for i, box in enumerate(boxes)]
     return made, [_shoot(clean, box) for box in boxes], boxes
 
 
@@ -1027,7 +1156,12 @@ def _logo_box(box: tuple[float, ...]) -> tuple[int, int, int, int]:
     x0, y0, x1, y1 = box
     sx, sy = SIZE[0] / (x1 - x0), SIZE[1] / (y1 - y0)
     lx0, ly0, lx1, ly1 = _LOGO_AT
-    return (round((lx0 - x0) * sx) + 2, round((ly0 - y0) * sy) + 2, round((lx1 - x0) * sx) - 2, round((ly1 - y0) * sy) - 2)
+    return (
+        round((lx0 - x0) * sx) + 2,
+        round((ly0 - y0) * sy) + 2,
+        round((lx1 - x0) * sx) - 2,
+        round((ly1 - y0) * sy) - 2,
+    )
 
 
 def test_a_logo_is_found_where_the_start_frame_shows_it_and_nowhere_else():
@@ -1079,8 +1213,12 @@ def test_a_garbled_logo_is_drawn_back_with_its_own_pixels_through_a_drifting_sho
 def test_a_logo_the_shot_cuts_away_from_is_lost(tmp_path):
     made, clean, _boxes = _logo_frames(20, cut_at=9)
     video = _encode(tmp_path, made)
-    with pytest.raises(logos.LogoLostError, match=r"^logo lost: the brand logo at t=0\.38 s \(frame 9\) of the shot: only \d+ points") as lost:
-        asyncio.run(logos.composite(video, str(tmp_path / "logo.mp4"), [logos.Logo(_logo(), "the brand logo")], clean[0]))
+    with pytest.raises(
+        logos.LogoLostError, match=r"^logo lost: the brand logo at t=0\.38 s \(frame 9\) of the shot: only \d+ points"
+    ) as lost:
+        asyncio.run(
+            logos.composite(video, str(tmp_path / "logo.mp4"), [logos.Logo(_logo(), "the brand logo")], clean[0])
+        )
     # The frame it was lost in goes with the failure.
     assert lost.value.frame == 9 and Image.open(io.BytesIO(lost.value.frame_jpeg)).size == SIZE
 
@@ -1120,7 +1258,9 @@ def test_a_logo_covered_even_for_a_moment_is_lost_never_bridged(tmp_path):
     # A hand in front of it for 4 frames (0.17 s): the take fails at the first, with that frame - a logo is never
     # drawn over the hand where the take does not show it.
     video = _encode(tmp_path, _covered(made, boxes, range(10, 14)), "brief.mp4")
-    with pytest.raises(logos.LogoLostError, match=r"^logo lost: the brand logo at t=0\.42 s \(frame 10\) of the shot") as lost:
+    with pytest.raises(
+        logos.LogoLostError, match=r"^logo lost: the brand logo at t=0\.42 s \(frame 10\) of the shot"
+    ) as lost:
         asyncio.run(logos.composite(video, str(tmp_path / "brief-logo.mp4"), [brand], clean[0]))
     assert lost.value.frame == 10 and lost.value.frame_jpeg.startswith(b"\xff\xd8")
 
@@ -1133,7 +1273,9 @@ def test_a_logo_not_in_the_start_frame_stays_named_in_the_prompt(tmp_path):
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(encoder, "probe", probe)
-        done = asyncio.run(logos.composite("v.mp4", str(tmp_path / "o.mp4"), [logos.Logo(_logo(), "the brand logo")], empty))
+        done = asyncio.run(
+            logos.composite("v.mp4", str(tmp_path / "o.mp4"), [logos.Logo(_logo(), "the brand logo")], empty)
+        )
     assert done.drawn == [] and done.notes[0].startswith("The brand logo was not found in the start frame")
 
 
@@ -1157,7 +1299,10 @@ def test_a_logo_on_a_model_without_references_is_composited():
     assert clips.ingredient_path(_None(), "m", 1, start_frame=False, logos=True) == clips.PATH_PROMPT
     assert clips.ingredient_path(_Three(), "m", 1, start_frame=True, logos=True) == clips.PATH_NATIVE
     params = {
-        clips.INGREDIENTS: [{"file_id": LOGO_FILE, "role": "logo", "label": "the brand logo"}, {"file_id": START, "role": "product"}],
+        clips.INGREDIENTS: [
+            {"file_id": LOGO_FILE, "role": "logo", "label": "the brand logo"},
+            {"file_id": START, "role": "product"},
+        ],
         clips.INGREDIENTS_PATH: clips.PATH_COMPOSITED,
     }
     assert [item.name for item in clips.composited_logos(params)] == ["the brand logo"]
@@ -1174,11 +1319,12 @@ def test_a_logo_may_say_where_it_is_and_nothing_else_may():
     with pytest.raises(clips.ClipError, match=r"ingredients\.0\.quad is the logo's four corners"):
         clips.parse_ingredients([{"file_id": LOGO_FILE, "role": "logo", "quad": [[0, 0], [1, 1]]}])
     with pytest.raises(clips.ClipError, match=r"ingredients\.0\.quad: the quad's corners must go"):
-        clips.parse_ingredients([{"file_id": LOGO_FILE, "role": "logo", "quad": [[0.6, 0.4], [0.4, 0.4], [0.6, 0.6], [0.4, 0.6]]}])
+        clips.parse_ingredients(
+            [{"file_id": LOGO_FILE, "role": "logo", "quad": [[0.6, 0.4], [0.4, 0.4], [0.6, 0.6], [0.4, 0.6]]}]
+        )
     # The editor's body says the shape itself: four corners of two numbers each.
-    from pydantic import ValidationError
-
     from app.api.v1.schemas.video_studio import ClipIngredient
+    from pydantic import ValidationError
 
     assert ClipIngredient(file_id=LOGO_FILE, role="logo", quad=square).quad == square
     for wrong in ([[1, 2, 3]] * 4, [[0.4], [0.6], [0.6], [0.4]], [[0.4, 0.4]] * 3):
@@ -1208,7 +1354,9 @@ def test_run_clip_composites_the_logo_and_reports_its_path(take, tmp_path):
     x0, y0, x1, y1 = _logo_box(boxes[10])
     assert np.abs(drawn[10][y0:y1, x0:x1] - np.asarray(clean[10], dtype=np.float32)[y0:y1, x0:x1]).mean() < 18
     assert any(note.startswith("The brand logo drawn with its own pixels") for note in row.params["notes"])
-    assert clips.reference_note(row.params).startswith("Ingredients (the brand logo) named in the prompt, the logo drawn back")
+    assert clips.reference_note(row.params).startswith(
+        "Ingredients (the brand logo) named in the prompt, the logo drawn back"
+    )
 
 
 @FFMPEG
@@ -1225,7 +1373,11 @@ def test_run_clip_fails_a_take_that_loses_its_logo_and_keeps_it(take, tmp_path):
     assert row.status == JOB_FAILED and row.error.startswith("logo lost: the logo at t=0.38 s (frame 9) of the shot")
     assert row.file_id is not None and str(row.file_id) not in take.deleted
     # The frame it was lost in is a file of the take, named by the failure, deleted with the take's frames.
-    lost = next(qc for qc in [row.params.get(frame_qc.QC_KEY), *(a.get("frame_qc") for a in row.params.get(clips.ATTEMPTS) or [])] if qc)
+    lost = next(
+        qc
+        for qc in [row.params.get(frame_qc.QC_KEY), *(a.get("frame_qc") for a in row.params.get(clips.ATTEMPTS) or [])]
+        if qc
+    )
     frame_id = lost[frame_qc.LOST_FRAME]
     assert row.error.endswith(f"(frame: file `{frame_id}`)") and take.files[frame_id].startswith(b"\xff\xd8")
     assert frame_id in frame_qc.frame_file_ids({frame_qc.QC_KEY: lost})

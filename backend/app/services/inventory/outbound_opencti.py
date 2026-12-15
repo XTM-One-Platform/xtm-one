@@ -52,10 +52,9 @@ from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.services.inventory.outbound import OutboundPlan, outbound_row_matches
 from app.services.organization.profile import OrganizationProfile
+from sqlalchemy.ext.asyncio import AsyncSession
 
 if TYPE_CHECKING:
     from app.services.organization.opencti import Gql
@@ -589,11 +588,10 @@ def finding_pages(
     start: Any = None,
 ) -> Any:
     """The open vulnerabilities the push's filters keep, :data:`FINDINGS_PAGE` at a time from *start* (#5592)."""
-    from sqlalchemy import and_, or_, select
-
     from app.models.exposure_finding import ExposureFinding
     from app.services.exposure_distribution import FindingPager
     from app.services.exposure_findings import count_after, filter_clauses
+    from sqlalchemy import and_, or_, select
 
     f = ExposureFinding
     flt = finding_filter(filters)
@@ -656,7 +654,8 @@ def _ids_filter(ids: list[str]) -> dict[str, Any]:
 
 
 async def _taxonomy(gql: Any) -> tuple[bool, str | None]:
-    from app.services.inventory.platform_import import _OCTI_SYSTEM_PROBE, opencti_lacks_system_taxonomy
+    from app.services.inventory.platform_import import (
+        _OCTI_SYSTEM_PROBE, opencti_lacks_system_taxonomy)
 
     _, err = await gql(_OCTI_SYSTEM_PROBE, None)
     if not err:
@@ -700,9 +699,9 @@ async def _installations(
     Only the installations of the assets in *selected* (``selected_asset_names``) are read, in
     batches of :data:`INSTALLATION_NAME_BATCH` names, whatever the estate's size (#3923).
     """
+    from app.models.organization_asset import (OrganizationAsset,
+                                               OrganizationAssetSoftware)
     from sqlalchemy import func, select
-
-    from app.models.organization_asset import OrganizationAsset, OrganizationAssetSoftware
 
     if organization_id is None or not selected:
         return {}, 0

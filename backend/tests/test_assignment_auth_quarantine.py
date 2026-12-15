@@ -25,25 +25,15 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-
 from app.core.config import settings
 from app.services.assignment_engine import (
-    _ASSIGNMENT_AUTH_FAIL_KEY_PREFIX,
-    _ASSIGNMENT_AUTH_REPORT_FAIL_KEY_PREFIX,
-    _ASSIGNMENT_AUTH_REPORT_INCR_LUA,
-    _auth_failure_kind,
-    _auth_notice_key,
-    _auth_report_key,
-    _claim_auth_failure_notice,
-    _handle_assignment_auth_failure,
-    _identity_ran_recently,
-    _messages_contain_auth_failure,
-    _record_assignment_auth_failure,
-    _record_assignment_auth_report_failure,
-    _report_unquarantined_auth_failure,
-    _reset_assignment_auth_failures,
-    _track_assignment_auth_failures,
-)
+    _ASSIGNMENT_AUTH_FAIL_KEY_PREFIX, _ASSIGNMENT_AUTH_REPORT_FAIL_KEY_PREFIX,
+    _ASSIGNMENT_AUTH_REPORT_INCR_LUA, _auth_failure_kind, _auth_notice_key,
+    _auth_report_key, _claim_auth_failure_notice,
+    _handle_assignment_auth_failure, _identity_ran_recently,
+    _messages_contain_auth_failure, _record_assignment_auth_failure,
+    _record_assignment_auth_report_failure, _report_unquarantined_auth_failure,
+    _reset_assignment_auth_failures, _track_assignment_auth_failures)
 
 # ---------------------------------------------------------------------------
 # Helpers / stubs
@@ -125,9 +115,7 @@ def test_tool_message_unauthorized_keyword_returns_true():
 def test_only_assistant_message_with_auth_text_returns_false():
     """Auth error text in an assistant (non-tool) message must NOT trigger."""
     msgs = [
-        _assistant_msg(
-            "The tool returned: authentication failed. Please re-authorize."
-        ),
+        _assistant_msg("The tool returned: authentication failed. Please re-authorize."),
     ]
     assert _messages_contain_auth_failure(msgs) is False
 
@@ -420,9 +408,7 @@ async def test_handle_quarantine_no_owner_broadcasts_company_only():
     publish_channels = [str(c) for c in fake_redis.publish.call_args_list]
     assert any("activity:company" in ch for ch in publish_channels)
     # No personal channel (user_id is None).
-    assert not any(
-        "activity:" in ch and "company" not in ch for ch in publish_channels
-    )
+    assert not any("activity:" in ch and "company" not in ch for ch in publish_channels)
     # No Activity row was added (no owner to notify personally).
     db.add.assert_not_called()
 
@@ -641,10 +627,7 @@ async def test_report_unquarantined_writes_a_distinct_activity():
             assignment=assignment,
             agent=agent,
             run_id="run-webhook-1",
-            reason=(
-                "only scheduled runs are auto-paused; this one was triggered "
-                "by 'webhook'"
-            ),
+            reason=("only scheduled runs are auto-paused; this one was triggered by 'webhook'"),
         )
 
     db.add.assert_called_once()
@@ -654,9 +637,7 @@ async def test_report_unquarantined_writes_a_distinct_activity():
     assert "NOT been paused" in added.summary
     assert "re-authorize" in added.summary.lower()
     # Private assignment: the SSE toast never reaches the company channel.
-    assert [c.args[0] for c in fake_redis.publish.call_args_list] == [
-        f"activity:{assignment.user_id}"
-    ]
+    assert [c.args[0] for c in fake_redis.publish.call_args_list] == [f"activity:{assignment.user_id}"]
 
 
 @pytest.mark.asyncio
@@ -729,13 +710,9 @@ async def test_a_second_episode_is_reported_after_recovery():
     db = _make_mock_db()
 
     with patch("app.core.redis.redis_client", new=_fake_redis_client):
-        await _report_unquarantined_auth_failure(
-            db, assignment=assignment, agent=agent, run_id="r1", reason="webhook"
-        )
+        await _report_unquarantined_auth_failure(db, assignment=assignment, agent=agent, run_id="r1", reason="webhook")
         await _reset_assignment_auth_failures(str(assignment.id))
-        await _report_unquarantined_auth_failure(
-            db, assignment=assignment, agent=agent, run_id="r2", reason="webhook"
-        )
+        await _report_unquarantined_auth_failure(db, assignment=assignment, agent=agent, run_id="r2", reason="webhook")
 
     assert db.add.call_count == 2
 
@@ -782,9 +759,7 @@ async def test_an_undelivered_notice_gives_its_claim_back():
     db.flush = AsyncMock(side_effect=RuntimeError("FK violation: user is gone"))
 
     with patch("app.core.redis.redis_client", new=_fake_redis_client):
-        await _report_unquarantined_auth_failure(
-            db, assignment=assignment, agent=agent, run_id="r1", reason="webhook"
-        )
+        await _report_unquarantined_auth_failure(db, assignment=assignment, agent=agent, run_id="r1", reason="webhook")
 
     # Claim taken, then handed back — nothing was stored and nothing published.
     assert _auth_notice_key(str(assignment.id), "report") not in store
@@ -872,9 +847,7 @@ async def test_gate_webhook_run_notifies_without_pausing(monkeypatch):
 async def test_gate_quarantine_exempt_assignment_is_still_reported(monkeypatch):
     """Exempt from being PAUSED never meant exempt from being reported."""
     monkeypatch.setattr(settings, "assignment_auth_fail_quarantine_threshold", 3)
-    run, assignment, agent, db = _make_gate_fixtures(
-        trigger_type="schedule", is_builtin=True
-    )
+    run, assignment, agent, db = _make_gate_fixtures(trigger_type="schedule", is_builtin=True)
 
     with (
         patch(
@@ -1004,9 +977,7 @@ async def test_gate_schedule_fanout_also_counts(monkeypatch):
 async def test_gate_disabled_assignment_untouched(monkeypatch):
     """An already-disabled assignment is never tracked."""
     monkeypatch.setattr(settings, "assignment_auth_fail_quarantine_threshold", 3)
-    run, assignment, agent, db = _make_gate_fixtures(
-        trigger_type="schedule", enabled=False
-    )
+    run, assignment, agent, db = _make_gate_fixtures(trigger_type="schedule", enabled=False)
 
     with (
         patch(
@@ -1071,9 +1042,7 @@ async def test_gate_builtin_assignment_never_quarantined(monkeypatch):
     "Assignment is disabled".
     """
     monkeypatch.setattr(settings, "assignment_auth_fail_quarantine_threshold", 3)
-    run, assignment, agent, db = _make_gate_fixtures(
-        trigger_type="schedule_fanout", is_builtin=True
-    )
+    run, assignment, agent, db = _make_gate_fixtures(trigger_type="schedule_fanout", is_builtin=True)
 
     with (
         patch(
@@ -1180,9 +1149,7 @@ async def test_gate_user_owned_fanout_flag_still_quarantined(monkeypatch):
 async def test_gate_clean_run_on_exempt_assignment_still_resets(monkeypatch):
     """A clean run resets the counter even on an exempt assignment."""
     monkeypatch.setattr(settings, "assignment_auth_fail_quarantine_threshold", 3)
-    run, assignment, agent, db = _make_gate_fixtures(
-        trigger_type="schedule_fanout", is_builtin=True
-    )
+    run, assignment, agent, db = _make_gate_fixtures(trigger_type="schedule_fanout", is_builtin=True)
 
     with patch(
         "app.services.assignment_engine._reset_assignment_auth_failures",
@@ -1249,17 +1216,11 @@ async def test_record_report_failure_uses_its_own_key():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "trigger_type,is_builtin", [("webhook", False), ("manual", False), ("schedule", True)]
-)
-async def test_gate_single_report_only_failure_notifies_nobody(
-    monkeypatch, trigger_type, is_builtin
-):
+@pytest.mark.parametrize("trigger_type,is_builtin", [("webhook", False), ("manual", False), ("schedule", True)])
+async def test_gate_single_report_only_failure_notifies_nobody(monkeypatch, trigger_type, is_builtin):
     """One auth-shaped failure on a run that is never paused tells nobody."""
     monkeypatch.setattr(settings, "assignment_auth_fail_quarantine_threshold", 3)
-    run, assignment, agent, db = _make_gate_fixtures(
-        trigger_type=trigger_type, is_builtin=is_builtin
-    )
+    run, assignment, agent, db = _make_gate_fixtures(trigger_type=trigger_type, is_builtin=is_builtin)
 
     with (
         patch(
@@ -1332,10 +1293,7 @@ def test_a_success_mentioning_auth_is_not_an_auth_failure_run():
     """A healthy CTI digest that reads a report about unauthorized access must
     not count toward a pause."""
     messages = [
-        _tool_msg(
-            "Report: APT29 gained unauthorized access to the domain controller "
-            "via a phishing lure."
-        ),
+        _tool_msg("Report: APT29 gained unauthorized access to the domain controller via a phishing lure."),
         _tool_msg("Created issue #401: Fix login redirect"),
         _tool_msg("Found 2 issues:\n- #12 Permission denied when saving\n- #13 Dark mode"),
     ]
@@ -1380,7 +1338,8 @@ def test_a_run_with_both_failure_kinds_names_both_remedies():
 
 
 def test_an_opencti_missing_capability_is_a_permission_failure():
-    from app.integrations.providers.opencti._common import _describe_graphql_failure
+    from app.integrations.providers.opencti._common import \
+        _describe_graphql_failure
 
     message = _describe_graphql_failure(
         [{"message": "You are not allowed to do this.", "extensions": {"code": "FORBIDDEN_ACCESS"}}],
@@ -1531,17 +1490,15 @@ async def test_report_notice_is_dropped_when_the_claim_cannot_be_checked():
 
 def _formatted_http_error(status: int, body: dict, provider: str, action: str) -> str:
     import httpx
-
     from app.integrations.http import format_http_error
 
-    response = httpx.Response(
-        status, request=httpx.Request("GET", "https://api.example.test/x"), json=body
-    )
+    response = httpx.Response(status, request=httpx.Request("GET", "https://api.example.test/x"), json=body)
     return format_http_error(response, provider, action)
 
 
 def _opencti_forbidden() -> str:
-    from app.integrations.providers.opencti._common import _describe_graphql_failure
+    from app.integrations.providers.opencti._common import \
+        _describe_graphql_failure
 
     return _describe_graphql_failure(
         [{"message": "You are not allowed to do this.", "extensions": {"code": "FORBIDDEN_ACCESS"}}],
@@ -1552,50 +1509,32 @@ def _opencti_forbidden() -> str:
 
 
 _REAL_AUTH_FAILURES = {
-    "error_prefixed_text": (
-        "Error: Notion authentication failed - the token may be expired or revoked."
-    ),
-    "format_http_error_401": _formatted_http_error(
-        401, {"message": "Bad credentials"}, "GitHub", "list repos"
-    ),
+    "error_prefixed_text": ("Error: Notion authentication failed - the token may be expired or revoked."),
+    "format_http_error_401": _formatted_http_error(401, {"message": "Bad credentials"}, "GitHub", "list repos"),
     "format_http_error_403": _formatted_http_error(
         403, {"message": "Resource not accessible by integration"}, "GitHub", "list repos"
     ),
     "integration_executor_raised": (
-        "Error executing tool 'get_issue': Client error '401 Unauthorized' for url "
-        "'https://api.example.test/x'"
+        "Error executing tool 'get_issue': Client error '401 Unauthorized' for url 'https://api.example.test/x'"
     ),
     "agent_loop_raised": "Error executing tool: Unauthorized: token revoked",
     "mcp_raised": (
-        "Tool 'search' failed with error: 401 Unauthorized\n\n"
-        "Detected an authentication/permission failure."
+        "Tool 'search' failed with error: 401 Unauthorized\n\nDetected an authentication/permission failure."
     ),
     "mcp_is_error_axios": "Request failed with status code 401",
-    "mcp_is_error_status_line": (
-        "Jira API returned 401 Unauthorized for GET /rest/api/3/search"
-    ),
+    "mcp_is_error_status_line": ("Jira API returned 401 Unauthorized for GET /rest/api/3/search"),
     "mcp_is_error_github": (
-        "failed to get issue: GET https://api.github.com/repos/o/r/issues/1: "
-        "401 Bad credentials []"
+        "failed to get issue: GET https://api.github.com/repos/o/r/issues/1: 401 Bad credentials []"
     ),
-    "json_github": (
-        '{"message": "Bad credentials", "documentation_url": "https://docs.github.com/rest"}'
-    ),
-    "json_notion": (
-        '{"object": "error", "status": 401, "code": "unauthorized", '
-        '"message": "API token is invalid."}'
-    ),
-    "json_jira": (
-        '{"message": "Client must be authenticated to access this resource.", '
-        '"status-code": 401}'
-    ),
+    "json_github": ('{"message": "Bad credentials", "documentation_url": "https://docs.github.com/rest"}'),
+    "json_notion": ('{"object": "error", "status": 401, "code": "unauthorized", "message": "API token is invalid."}'),
+    "json_jira": ('{"message": "Client must be authenticated to access this resource.", "status-code": 401}'),
     "json_google": (
         '{"error": {"code": 401, "message": "Request had invalid authentication '
         'credentials.", "status": "UNAUTHENTICATED"}}'
     ),
     "graphql_errors": (
-        '{"errors": [{"message": "Unauthorized", "extensions": '
-        '{"code": "UNAUTHENTICATED"}}], "data": null}'
+        '{"errors": [{"message": "Unauthorized", "extensions": {"code": "UNAUTHENTICATED"}}], "data": null}'
     ),
     "opencti_forbidden_access": _opencti_forbidden(),
     "http_status_line": "HTTP 401 Unauthorized",
@@ -1603,10 +1542,7 @@ _REAL_AUTH_FAILURES = {
 }
 
 _SUCCESSES_MENTIONING_AUTH = {
-    "threat_report": (
-        "Report: APT29 gained unauthorized access to the domain controller "
-        "via a phishing lure."
-    ),
+    "threat_report": ("Report: APT29 gained unauthorized access to the domain controller via a phishing lure."),
     "issue_list": "Found 2 issues:\n- #12 Permission denied when saving\n- #13 Dark mode",
     "echoed_title": "Issue created: SEC-12 \u2014 Login failed (401) for SSO users",
     "json_success_detail": '{"detail": "Alert \'Unauthorized sign-in\' acknowledged"}',
@@ -1616,9 +1552,7 @@ _SUCCESSES_MENTIONING_AUTH = {
 }
 
 
-@pytest.mark.parametrize(
-    "content", list(_REAL_AUTH_FAILURES.values()), ids=list(_REAL_AUTH_FAILURES)
-)
+@pytest.mark.parametrize("content", list(_REAL_AUTH_FAILURES.values()), ids=list(_REAL_AUTH_FAILURES))
 def test_every_real_failure_main_counted_still_counts(content):
     from app.tools.base import is_auth_or_permission_error
 
@@ -1626,9 +1560,7 @@ def test_every_real_failure_main_counted_still_counts(content):
     assert _messages_contain_auth_failure([_tool_msg(content)]) is True
 
 
-@pytest.mark.parametrize(
-    "content", list(_SUCCESSES_MENTIONING_AUTH.values()), ids=list(_SUCCESSES_MENTIONING_AUTH)
-)
+@pytest.mark.parametrize("content", list(_SUCCESSES_MENTIONING_AUTH.values()), ids=list(_SUCCESSES_MENTIONING_AUTH))
 def test_a_success_that_mentions_auth_no_longer_counts(content):
     assert _messages_contain_auth_failure([_tool_msg(content)]) is False
 

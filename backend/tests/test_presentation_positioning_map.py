@@ -9,16 +9,12 @@ renderer's attributes. Every fixture is synthetic, its vendors fictional.
 from __future__ import annotations
 
 import pytest
-
 from app.services.presentation_export import LAYOUT_AUDIT_JS
 from app.services.presentation_layout import findings_from_observations
-from app.services.presentation_spec import (
-    MAX_POSITIONING_MAP_CALLOUTS,
-    MAX_POSITIONING_MAP_NOTE_CHARS,
-    PresentationSpecError,
-    logo_file_ids,
-    validate_spec,
-)
+from app.services.presentation_spec import (MAX_POSITIONING_MAP_CALLOUTS,
+                                            MAX_POSITIONING_MAP_NOTE_CHARS,
+                                            PresentationSpecError,
+                                            logo_file_ids, validate_spec)
 
 
 def _map(**extra) -> dict:

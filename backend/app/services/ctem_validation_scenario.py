@@ -1328,7 +1328,8 @@ def _with_outcome(effect: str, suffix: str) -> str:
     sentence fits (a single long sentence), the effect keeps a word-boundary
     prefix, marked, rather than leaving the outcome alone on the card.
     """
-    from app.services.decision_ask import CUT_MARK, MAX_EFFECT_CHARS, fit, fit_sentences
+    from app.services.decision_ask import (CUT_MARK, MAX_EFFECT_CHARS, fit,
+                                           fit_sentences)
 
     effect = effect.strip()
     if effect.endswith(CUT_MARK):
@@ -1351,7 +1352,8 @@ def _reconciled(effect: str, outcome: str) -> tuple[str, bool]:
     the card never says both and never loses what the option does; the outcome sentence is
     then written once.
     """
-    from app.services.ctem_control_measurement import clause_outcome, clauses, without_claim
+    from app.services.ctem_control_measurement import (clause_outcome, clauses,
+                                                       without_claim)
 
     kept, states = [], False
     for clause in clauses(effect):
@@ -1476,7 +1478,8 @@ def _guarded_effect(steps: list[dict[str, str]], effect: str) -> str:
     then is the closing sentence shortened to its shortest form. A text that fits is the warning then the
     effect, as before.
     """
-    from app.services.decision_ask import CUT_MARK, MAX_EFFECT_CHARS, fit, fit_sentences
+    from app.services.decision_ask import (CUT_MARK, MAX_EFFECT_CHARS, fit,
+                                           fit_sentences)
 
     warnings = [
         f"Confirm: {_unsafe_phrase(steps, named)}, run unless this option replaces them."
@@ -1616,8 +1619,7 @@ def _patch_options(
     given = [
         o
         for o in (ask.get("options") or [])
-        if isinstance(o, Mapping)
-        and (o.get("label"), o.get("effect")) not in standard
+        if isinstance(o, Mapping) and (o.get("label"), o.get("effect")) not in standard
     ]
     # #4817, #5322: every agent option stays, its launches included, partial or not playable alike.
     given = _agent_given(given)[:MAX_OPTIONS]

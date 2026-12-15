@@ -44,7 +44,9 @@ from typing import Any
 
 from app.services.sandbox_workspace.checks import RUNS_DIR
 from app.services.sandbox_workspace.gitignore import GitIgnore
-from app.services.sandbox_workspace.paths import WorkspacePathError, is_bytecode_cache, is_under, normalize
+from app.services.sandbox_workspace.paths import (WorkspacePathError,
+                                                  is_bytecode_cache, is_under,
+                                                  normalize)
 from app.services.sandbox_workspace.reading import decode, is_text
 
 #: The record's file name, under the checkout's directory. It has no extension on purpose: a formatter's
@@ -811,7 +813,9 @@ def status_lines(changes: CheckoutChanges) -> list[str]:
     return [f"{mark} {path}" for path, mark in marked(changes)]
 
 
-def format_status(record: CheckoutRecord, changes: CheckoutChanges, *, shown_as: str, limit: int = MAX_STATUS_LINES) -> str:
+def format_status(
+    record: CheckoutRecord, changes: CheckoutChanges, *, shown_as: str, limit: int = MAX_STATUS_LINES
+) -> str:
     """What ``sandbox_checkout_status`` answers: the origin, the counts, one line per file, bounded."""
     unmatched = f" Nothing changed under {', '.join(changes.unmatched)}." if changes.unmatched else ""
     untracked = changes.untracked_note(record.path) + changes.ignored_note() + changes.leftover_note(record.path)
@@ -821,7 +825,7 @@ def format_status(record: CheckoutRecord, changes: CheckoutChanges, *, shown_as:
     head = (
         f"{shown_as}/: checkout of {origin(record)}; {changes.count} file(s) changed: "
         f"{len(changes.modified)} modified, {len(changes.added)} added, {len(changes.removed)} removed."
-        f"{unmatched} create_github_commit(from_checkout=\"{record.path}\") commits exactly these.{untracked}"
+        f'{unmatched} create_github_commit(from_checkout="{record.path}") commits exactly these.{untracked}'
     )
     body = lines[:limit]
     if len(lines) > limit:

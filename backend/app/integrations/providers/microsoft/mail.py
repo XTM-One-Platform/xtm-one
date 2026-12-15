@@ -13,105 +13,62 @@ from typing import Any
 from urllib.parse import quote as _url_encode
 from urllib.parse import unquote as _url_decode
 
-from app.integrations.file_content import (
-    cut_inline,
-    keep_file,
-    kept_file_line,
-    kilobytes,
-    readable_text,
-    rest_of_file_hint,
-)
-from app.integrations.http import TRANSIENT_RETRY_STATUSES, AutoRefreshClient, format_entity_list
+from app.integrations.file_content import (cut_inline, keep_file,
+                                           kept_file_line, kilobytes,
+                                           readable_text, rest_of_file_hint)
+from app.integrations.http import (TRANSIENT_RETRY_STATUSES, AutoRefreshClient,
+                                   format_entity_list)
 from app.services import mail_send_guard
-from app.services.agent_posts import (
-    graph_recipient_addresses,
-    record_mail_draft,
-    record_mail_send,
-)
-from app.services.email_html import (
-    build_graph_email_body,
-    close_before_signature,
-    markdown_to_email_html,
-    starts_as_html_markup,
-)
-from app.services.email_signatures import (
-    NO_SIGNATURE_INTEGRATION,
-    MailSigner,
-    append_to_body,
-    register_email_sender,
-    signature_text,
-)
-from app.tools.base import CallableToolExecutor, FileContext, SendGuard, ToolDefinition, ToolResult, WriteReadBack
+from app.services.agent_posts import (graph_recipient_addresses,
+                                      record_mail_draft, record_mail_send)
+from app.services.email_html import (build_graph_email_body,
+                                     close_before_signature,
+                                     markdown_to_email_html,
+                                     starts_as_html_markup)
+from app.services.email_signatures import (NO_SIGNATURE_INTEGRATION,
+                                           MailSigner, append_to_body,
+                                           register_email_sender,
+                                           signature_text)
+from app.tools.base import (CallableToolExecutor, FileContext, SendGuard,
+                            ToolDefinition, ToolResult, WriteReadBack)
 
 from . import _send_confirm as send_confirm
 from . import _signature_images as _sig_images
-from ._attachment_dedupe import duplicates_line, remove_duplicate_file_attachments, removed_note
+from ._attachment_dedupe import (duplicates_line,
+                                 remove_duplicate_file_attachments,
+                                 removed_note)
 from ._body_window import format_body_window
-from ._common import (
-    _BASE_URL,
-    _MS_MAX_FILE_BYTES,
-    _PROVIDER,
-    MicrosoftContext,
-    _strip_html,
-)
+from ._common import (_BASE_URL, _MS_MAX_FILE_BYTES, _PROVIDER,
+                      MicrosoftContext, _strip_html)
 from ._draft_body import PREFER_HTML_BODY, html_draft_body
 from ._internet_headers import format_internet_headers, header_section
 from ._mail_folders import FolderDirectory, render_folders
-from ._mail_window import next_page_token, page_params, pages_line, received_filter
+from ._mail_window import (next_page_token, page_params, pages_line,
+                           received_filter)
 from ._message_type import PLAIN_MESSAGE, message_type
-from ._outlook import (
-    _ATTACHMENT_FILE_IDS_PROPERTY,
-    _attach_files,
-    _body_links,
-    _build_email_search_query,
-    _calendar_url,
-    _clean_message_id,
-    _extract_signature_block,
-    _format_outlook_attachments,
-    _list_outlook_attachments,
-    _resolve_attachment_files,
-    _validate_message_id,
-    sent_mail_signature,
-    settle_message_attachments,
-    signature_block,
-)
-from ._platform_sent import (
-    PLATFORM_SENT_EXPAND,
-    PLATFORM_SENT_STATE,
-    is_platform_sent,
-    platform_sent_header,
-    stamp_platform_sent,
-)
+from ._outlook import (_ATTACHMENT_FILE_IDS_PROPERTY, _attach_files,
+                       _body_links, _build_email_search_query, _calendar_url,
+                       _clean_message_id, _extract_signature_block,
+                       _format_outlook_attachments, _list_outlook_attachments,
+                       _resolve_attachment_files, _validate_message_id,
+                       sent_mail_signature, settle_message_attachments,
+                       signature_block)
+from ._platform_sent import (PLATFORM_SENT_EXPAND, PLATFORM_SENT_STATE,
+                             is_platform_sent, platform_sent_header,
+                             stamp_platform_sent)
 from ._raw_markup import raw_markup_report
-from ._signature_images import (
-    cid_references,
-    dangling_mime_cids,
-    drop_unreferenced_inline_images,
-    embed_signature_images,
-    inline_signature_images,
-    remote_images,
-    strip_images,
-    unresolved_cids,
-)
-from ._thread_reply import (
-    drop_forward_header,
-    forward_thread_headers,
-    forwarded_header,
-    graph_recipients,
-    held_thread,
-    is_forward,
-    latest_message,
-    message_time,
-    own_reply_recipients,
-    parse_addresses,
-    reply_subject,
-    same_domain,
-    sender_address,
-    thread_recipients,
-    with_extra_headers,
-    with_recipient_headers,
-    with_thread_headers,
-)
+from ._signature_images import (cid_references, dangling_mime_cids,
+                                drop_unreferenced_inline_images,
+                                embed_signature_images,
+                                inline_signature_images, remote_images,
+                                strip_images, unresolved_cids)
+from ._thread_reply import (drop_forward_header, forward_thread_headers,
+                            forwarded_header, graph_recipients, held_thread,
+                            is_forward, latest_message, message_time,
+                            own_reply_recipients, parse_addresses,
+                            reply_subject, same_domain, sender_address,
+                            thread_recipients, with_extra_headers,
+                            with_recipient_headers, with_thread_headers)
 
 logger = logging.getLogger(__name__)
 
@@ -121,6 +78,7 @@ _REPLY_CONTENT_TYPES = ("text", "html", "markdown")
 def _RECIPIENTS_PROPERTY(what: str) -> dict[str, str]:  # noqa: N802 - reads as the other property constants
     """A comma-separated recipients property of a mail tool's schema."""
     return {"type": "string", "description": f"{what}: comma-separated email addresses (optional)."}
+
 
 #: The escape of the send guard, on every tool that sends.
 _FORCE_DUPLICATE_PROPERTY = {
@@ -208,7 +166,9 @@ def _sign_draft_body(html: str, signature: str) -> str:
 #: A quoted history an agent wrote into a new email's body: Outlook's
 #: underscore separator, an "Original Message" line, or a "From:" header line
 #: followed by a "Sent:" / "Date:" / "To:" / "Subject:" one.
-_QUOTE_HEADER = r"(?:From|De)\s*:\s*(?:<[^>]*>|[^<\n]){1,300}?(?:<[^>]*>|\s)*(?:Sent|Date|Envoyé|To|À|Subject|Objet)\s*:"
+_QUOTE_HEADER = (
+    r"(?:From|De)\s*:\s*(?:<[^>]*>|[^<\n]){1,300}?(?:<[^>]*>|\s)*(?:Sent|Date|Envoyé|To|À|Subject|Objet)\s*:"
+)
 _TEXT_QUOTE = re.compile(
     # A tag that opens the quote: a blockquote, or the rule Markdown makes of
     # an underscore line, followed by a "From:" header.
@@ -1164,11 +1124,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
             if not name.lower().endswith(extension):
                 name = f"{name}{extension}"
         else:
-            mime = (
-                meta.get("contentType")
-                or mimetypes.guess_type(name)[0]
-                or "application/octet-stream"
-            )
+            mime = meta.get("contentType") or mimetypes.guess_type(name)[0] or "application/octet-stream"
 
         file_ref = await keep_file(persist_file_fn, file_context, name, data, mime)
         text, limit, reason = await readable_text(data, name, mime)
@@ -1287,8 +1243,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
             attachments_block = ""
             if m.get("hasAttachments") or "cid:" in (raw_body or ""):
                 attachments, att_err = await _list_outlook_attachments(
-                    ctx,
-                    client, f"{_BASE_URL}/me/messages/{message_id}"
+                    ctx, client, f"{_BASE_URL}/me/messages/{message_id}"
                 )
                 if att_err:
                     attachments_block = f"Attachments: could not be listed ({att_err})\n"
@@ -1308,11 +1263,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
             kind = await _meeting_kind(client, message_id, m)
             web_link = m.get("webLink") or ""
             links = _body_links(raw_body)
-            links_block = (
-                "Links in the body:\n" + "\n".join(f"- {url}" for url in links) + "\n"
-                if links
-                else ""
-            )
+            links_block = "Links in the body:\n" + "\n".join(f"- {url}" for url in links) + "\n" if links else ""
             return (
                 f"{tags}\n"
                 f"ID: {m.get('id', '')}\n"
@@ -1353,7 +1304,11 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         """The raw part of ``get_microsoft_email(include_raw=True)``: markup summary, attachment details, HTML window."""
         url = f"{_BASE_URL}/me/messages/{message_id}/attachments"
         resp, err = await _throttled_request(
-            client, "get", url, _PROVIDER, "list attachment details",
+            client,
+            "get",
+            url,
+            _PROVIDER,
+            "list attachment details",
             params={"$select": "id,name,contentType,size,isInline,lastModifiedDateTime"},
         )
         listed = [] if err or resp is None else (resp.json() or {}).get("value", [])
@@ -1366,7 +1321,10 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 # $select on the attachment base type cannot name (the read failed
                 # and the report said "content id none" on every image).
                 one, one_err = await _throttled_request(
-                    client, "get", f"{url}/{_url_encode(str(att['id']), safe='')}", _PROVIDER,
+                    client,
+                    "get",
+                    f"{url}/{_url_encode(str(att['id']), safe='')}",
+                    _PROVIDER,
                     "read attachment content id",
                 )
                 if not one_err and one is not None:
@@ -1730,8 +1688,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         kind = str(content_type or "text").strip().lower()
         if kind not in _REPLY_CONTENT_TYPES:
             return "", (
-                f"Error: content_type must be 'text', 'html' or 'markdown', not {content_type!r}. "
-                "No draft was created."
+                f"Error: content_type must be 'text', 'html' or 'markdown', not {content_type!r}. No draft was created."
             )
         files, err = await _resolve_attachment_files(attachment_file_ids, file_context)
         if err:
@@ -1833,9 +1790,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
             attached_note += image_note
 
             to_recipients = draft.get("toRecipients", [])
-            to_str = ", ".join(
-                r.get("emailAddress", {}).get("address", "") for r in to_recipients[:3]
-            )
+            to_str = ", ".join(r.get("emailAddress", {}).get("address", "") for r in to_recipients[:3])
             literal_note = (
                 "\nWarning: body looks like HTML but content_type=text; its tags are sent "
                 "literally and show as text in the draft. Pass content_type='html' to render it."
@@ -1864,8 +1819,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         so_far = ", ".join(attached) if attached else "none"
         status = "The email was NOT sent: its draft" if sent else "The draft"
         return (
-            f"{err}\n{status} (Draft ID: {draft_id}) is in the Drafts folder with "
-            f"these attachments so far: {so_far}."
+            f"{err}\n{status} (Draft ID: {draft_id}) is in the Drafts folder with these attachments so far: {so_far}."
         )
 
     async def _settle_send(
@@ -1965,9 +1919,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 # shared normalizer converts Markdown/plain text -> sanitized
                 # HTML (and passes existing HTML through). See services/email_html.
                 "body": signed,
-                "toRecipients": [
-                    {"emailAddress": {"address": addr}} for addr in to_list
-                ],
+                "toRecipients": [{"emailAddress": {"address": addr}} for addr in to_list],
                 "importance": importance,
             },
             "saveToSentItems": True,
@@ -1977,14 +1929,10 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
             payload["message"]["attachments"] = signature_images
         if cc:
             cc_list = [a.strip() for a in cc.split(",") if a.strip()]
-            payload["message"]["ccRecipients"] = [
-                {"emailAddress": {"address": addr}} for addr in cc_list
-            ]
+            payload["message"]["ccRecipients"] = [{"emailAddress": {"address": addr}} for addr in cc_list]
         if bcc:
             bcc_list = [a.strip() for a in bcc.split(",") if a.strip()]
-            payload["message"]["bccRecipients"] = [
-                {"emailAddress": {"address": addr}} for addr in bcc_list
-            ]
+            payload["message"]["bccRecipients"] = [{"emailAddress": {"address": addr}} for addr in bcc_list]
 
         recipients = graph_recipient_addresses(payload["message"])
         async with _client() as client:
@@ -2164,14 +2112,10 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
             payload["attachments"] = signature_images
         if cc:
             cc_list = [a.strip() for a in cc.split(",") if a.strip()]
-            payload["ccRecipients"] = [
-                {"emailAddress": {"address": addr}} for addr in cc_list
-            ]
+            payload["ccRecipients"] = [{"emailAddress": {"address": addr}} for addr in cc_list]
         if bcc:
             bcc_list = [a.strip() for a in bcc.split(",") if a.strip()]
-            payload["bccRecipients"] = [
-                {"emailAddress": {"address": addr}} for addr in bcc_list
-            ]
+            payload["bccRecipients"] = [{"emailAddress": {"address": addr}} for addr in bcc_list]
 
         async with _client() as client:
             resp, err = await _throttled_request(
@@ -2330,8 +2274,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
             "send_microsoft_draft",
             field_name="draft_id",
             recovery_hint=(
-                "Use create_microsoft_draft_email or create_microsoft_draft_reply "
-                "and pass the Draft ID they return"
+                "Use create_microsoft_draft_email or create_microsoft_draft_reply and pass the Draft ID they return"
             ),
         ):
             return err
@@ -2580,7 +2523,10 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 if signature:
                     inject = close_before_signature(inject) + signature + "\r\n"
             patch: dict[str, object] = {
-                "body": {"contentType": "HTML", "content": _inject_above_quote(existing, inject) if inject else existing},
+                "body": {
+                    "contentType": "HTML",
+                    "content": _inject_above_quote(existing, inject) if inject else existing,
+                },
                 "toRecipients": graph_recipients(recipients_to),
             }
             stamp_platform_sent(patch)
@@ -2684,9 +2630,9 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
             thread_to, thread_cc = own_reply_recipients(meta, own_address=own)
         else:
             thread_to = [sender] if sender and sender.lower() != own.lower() else []
-            others = graph_recipient_addresses({"toRecipients": meta.get("toRecipients") or []}) + graph_recipient_addresses(
-                {"ccRecipients": meta.get("ccRecipients") or []}
-            )
+            others = graph_recipient_addresses(
+                {"toRecipients": meta.get("toRecipients") or []}
+            ) + graph_recipient_addresses({"ccRecipients": meta.get("ccRecipients") or []})
             thread_cc = [a for a in others if a.lower() not in {own.lower(), *(t.lower() for t in thread_to)}]
         final_to = parse_addresses(to) or thread_to
         if not final_to:
@@ -2781,8 +2727,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
 
     # What the model reads is what this session does.
     reply_signature_from = (
-        f"read from {signer.plan.source()} (the person's current signature), "
-        "else extracted from recent sent emails"
+        f"read from {signer.plan.source()} (the person's current signature), else extracted from recent sent emails"
         if signer.signs
         else "extracted from recent sent emails"
     )

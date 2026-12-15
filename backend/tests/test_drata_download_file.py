@@ -12,17 +12,13 @@ file / evidence artifact / vendor-user-risk document can be re-used elsewhere
 from __future__ import annotations
 
 import pytest
-
 from app.integrations.providers import drata
 from app.integrations.providers.drata import _common as drata_common
 from app.tools.base import CallableToolExecutor, ToolCall
 from tests.integration_file_fakes import fenced_and_open
 
 _TOKEN = "https://public-api.drata.com/public/v2||test-token"
-_SIGNED = (
-    "https://drata-prod-uploads.s3.us-east-1.amazonaws.com/evidence/policy.pdf"
-    "?X-Amz-Signature=abc123"
-)
+_SIGNED = "https://drata-prod-uploads.s3.us-east-1.amazonaws.com/evidence/policy.pdf?X-Amz-Signature=abc123"
 
 
 class _BytesResp:
@@ -38,9 +34,7 @@ class _BytesResp:
 def _patch_bytes(monkeypatch, content: bytes, content_type: str = "application/pdf"):
     calls: list[dict] = []
 
-    async def _fake_safe_request(
-        client, method, url, provider, action, *, expected_statuses=None, **kwargs
-    ):
+    async def _fake_safe_request(client, method, url, provider, action, *, expected_statuses=None, **kwargs):
         calls.append({"method": method, "url": url})
         return _BytesResp(content, content_type), None
 
@@ -90,9 +84,7 @@ async def test_download_drata_file_fetches_bytes_into_file_id(monkeypatch):
 async def test_download_drata_file_filename_override(monkeypatch):
     _patch_bytes(monkeypatch, b"bytes", "image/png")
     executor = _build()
-    result = await _call(
-        executor, "download_drata_file", {"url": _SIGNED, "filename": "renamed.png"}
-    )
+    result = await _call(executor, "download_drata_file", {"url": _SIGNED, "filename": "renamed.png"})
     assert not result.is_error, result.content
     assert result.files[0].filename == "renamed.png"
 

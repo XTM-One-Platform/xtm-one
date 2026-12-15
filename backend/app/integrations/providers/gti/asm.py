@@ -29,14 +29,7 @@ from urllib.parse import quote
 from app.integrations.http import format_pagination_hint, safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._common import (
-    _PROVIDER,
-    _SOURCE,
-    as_int,
-    clamp,
-    client,
-    trunc,
-)
+from ._common import _PROVIDER, _SOURCE, as_int, clamp, client, trunc
 
 _ISSUE_STATUSES = (
     "open_new",
@@ -78,9 +71,7 @@ def _next_token(payload: Any) -> str | None:
     return None
 
 
-def register(
-    api: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     """Register ASM tools and return their definitions.
 
     ``api`` is the ASM base (``.../api/v3/asm``).
@@ -102,10 +93,7 @@ def register(
                 "list_gti_asm_projects first."
             )
         if not project_id.isdigit():
-            return (
-                "Error: project_id must be the numeric id from "
-                "list_gti_asm_projects."
-            )
+            return "Error: project_id must be the numeric id from list_gti_asm_projects."
         return {**headers, "PROJECT-ID": project_id}
 
     async def list_gti_asm_projects() -> str:
@@ -124,10 +112,7 @@ def register(
             payload = resp.json() or {}
         projects = _result_list(payload)
         if not projects:
-            return (
-                "No ASM projects found - Attack Surface Management may not "
-                "be enabled for this Google TI license."
-            )
+            return "No ASM projects found - Attack Surface Management may not be enabled for this Google TI license."
         lines = [f"ASM projects ({len(projects)}):"]
         for project in projects:
             bits = []
@@ -139,13 +124,9 @@ def register(
                 bits.append(trunc(org, 60))
             suffix = f" [{', '.join(bits)}]" if bits else ""
             lines.append(
-                f"  {trunc(project.get('name'), 100) or '?'}{suffix} "
-                f"(id: {trunc(project.get('id'), 20) or '?'})"
+                f"  {trunc(project.get('name'), 100) or '?'}{suffix} (id: {trunc(project.get('id'), 20) or '?'})"
             )
-        lines.append(
-            "Pass a project id as project_id - it is required to scope every "
-            "entity/issue/technology call."
-        )
+        lines.append("Pass a project id as project_id - it is required to scope every entity/issue/technology call.")
         return "\n".join(lines)
 
     def _format_entity(entity: dict[str, Any]) -> str:
@@ -253,10 +234,7 @@ def register(
             lines.append(f"Open issues: {as_int(issues)}")
         technologies = entity.get("technologies")
         if isinstance(technologies, list) and technologies:
-            names = ", ".join(
-                trunc(t.get("name") if isinstance(t, dict) else t, 40)
-                for t in technologies[:10]
-            )
+            names = ", ".join(trunc(t.get("name") if isinstance(t, dict) else t, 40) for t in technologies[:10])
             lines.append(f"Technologies: {trunc(names, 300)}")
         return "\n".join(lines)
 
@@ -358,9 +336,7 @@ def register(
             lines.append(f"Severity: {as_int(severity)}/5 (1 = critical, 5 = info)")
         return "\n".join(lines)
 
-    async def set_gti_asm_issue_status(
-        issue_id: str, status: str, project_id: str = ""
-    ) -> str:
+    async def set_gti_asm_issue_status(issue_id: str, status: str, project_id: str = "") -> str:
         """Set the triage status of an attack-surface issue."""
         scoped = _project_headers(project_id)
         if isinstance(scoped, str):
@@ -540,10 +516,7 @@ def register(
                 "properties": {
                     "search_string": {
                         "type": "string",
-                        "description": (
-                            "Search keywords, e.g. 'severity_lte:2 "
-                            "status_new:open' (empty = all issues)"
-                        ),
+                        "description": ("Search keywords, e.g. 'severity_lte:2 status_new:open' (empty = all issues)"),
                     },
                     "project_id": {
                         "type": "string",

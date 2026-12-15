@@ -4,13 +4,12 @@ import json
 import uuid
 from types import SimpleNamespace
 
-import pytest
-from fastapi import HTTPException
-
 import app.services.builtin_tools.traces as traces_module
 import app.services.tracing.payload_offload as payload_offload
+import pytest
 from app.services.trace_switches import TraceSwitches, publish_trace_switches
 from app.tools.base import ToolCall
+from fastapi import HTTPException
 
 
 class _FakeSessionCtx:
@@ -106,9 +105,7 @@ async def test_listing_tool_schemas_default_to_including_spans():
         user_id=str(uuid.uuid4()),
         agent_id=str(uuid.uuid4()),
     )
-    listing_defs = [
-        d for d in defs if d.name != traces_module.TRACE_PAYLOAD_TOOL_NAME
-    ]
+    listing_defs = [d for d in defs if d.name != traces_module.TRACE_PAYLOAD_TOOL_NAME]
     assert listing_defs
     for definition in listing_defs:
         include_spans = definition.input_schema["properties"]["include_spans"]
@@ -214,9 +211,7 @@ def test_run_rollup_counts_iterations_tools_errors_and_tokens():
     assert largest[0]["tool"] == "get_github_file"
     assert largest[0]["result_chars"] == 9000
     assert largest[0]["span_id"] == str(spans[6].id)
-    assert [r["result_chars"] for r in largest] == sorted(
-        (r["result_chars"] for r in largest), reverse=True
-    )
+    assert [r["result_chars"] for r in largest] == sorted((r["result_chars"] for r in largest), reverse=True)
 
 
 def test_run_rollup_counts_an_offloaded_result_by_its_stored_size():
@@ -257,9 +252,7 @@ def test_run_rollup_falls_back_to_trace_totals_and_model_calls():
 
 
 def test_run_rollup_caps_the_largest_results():
-    spans = [
-        _fake_span(type="TOOL", name=f"t{i}", output="x" * (i + 1)) for i in range(12)
-    ]
+    spans = [_fake_span(type="TOOL", name=f"t{i}", output="x" * (i + 1)) for i in range(12)]
     rollup = traces_module._run_rollup(_rollup_trace(), spans)
     assert len(rollup["largest_tool_results"]) == traces_module._ROLLUP_LARGEST_RESULTS
     assert rollup["largest_tool_results"][0]["tool"] == "t11"
@@ -281,10 +274,7 @@ def _sum_preview_chars(summaries) -> int:
 
 def _summarize_spans(count: int, total: int):
     budget = traces_module._PreviewBudget(total=total)
-    spans = [
-        _fake_span(output={"result": "x" * 5000}, input={"messages": "y" * 5000})
-        for _ in range(count)
-    ]
+    spans = [_fake_span(output={"result": "x" * 5000}, input={"messages": "y" * 5000}) for _ in range(count)]
     return [traces_module._span_summary(span, budget) for span in spans], budget
 
 
@@ -323,9 +313,7 @@ async def test_inspect_my_traces_requires_authenticated_user():
         user_id="anonymous",
         agent_id=str(uuid.uuid4()),
     )
-    result = await executor.execute_tool(
-        ToolCall(id="1", name="inspect_my_traces", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="1", name="inspect_my_traces", arguments={}))
     assert result.is_error is True
     assert "requires an authenticated user context" in result.content
 
@@ -547,9 +535,7 @@ async def test_get_trace_payload_returns_the_untruncated_value(monkeypatch):
     span = _fake_span(output={"content": full_text})
     _install_payload_fixtures(monkeypatch, trace=trace, span=span)
 
-    _defs, executor = traces_module.build_trace_tools(
-        db=object(), user_id=str(uuid.uuid4()), agent_id=agent_id
-    )
+    _defs, executor = traces_module.build_trace_tools(db=object(), user_id=str(uuid.uuid4()), agent_id=agent_id)
     result = await _call_payload_tool(
         executor,
         trace_id=str(trace.id),
@@ -571,16 +557,10 @@ async def test_get_trace_payload_pages_through_a_large_value(monkeypatch):
     trace = _fake_trace(agent_id, output="a" * 60_000)
     _install_payload_fixtures(monkeypatch, trace=trace)
 
-    _defs, executor = traces_module.build_trace_tools(
-        db=object(), user_id=str(uuid.uuid4()), agent_id=agent_id
-    )
+    _defs, executor = traces_module.build_trace_tools(db=object(), user_id=str(uuid.uuid4()), agent_id=agent_id)
 
     first = json.loads(
-        (
-            await _call_payload_tool(
-                executor, trace_id=str(trace.id), field="output", max_chars=20_000
-            )
-        ).content
+        (await _call_payload_tool(executor, trace_id=str(trace.id), field="output", max_chars=20_000)).content
     )
     assert first["total_chars"] == 60_000
     assert first["returned_chars"] == 20_000
@@ -660,12 +640,8 @@ async def test_get_trace_payload_rejects_an_unknown_field(monkeypatch):
     trace = _fake_trace(agent_id)
     _install_payload_fixtures(monkeypatch, trace=trace)
 
-    _defs, executor = traces_module.build_trace_tools(
-        db=object(), user_id=str(uuid.uuid4()), agent_id=agent_id
-    )
-    result = await _call_payload_tool(
-        executor, trace_id=str(trace.id), field="system_prompt"
-    )
+    _defs, executor = traces_module.build_trace_tools(db=object(), user_id=str(uuid.uuid4()), agent_id=agent_id)
+    result = await _call_payload_tool(executor, trace_id=str(trace.id), field="system_prompt")
 
     assert result.is_error is True
     assert "field must be one of" in result.content
@@ -678,12 +654,8 @@ async def test_get_trace_payload_accepts_the_synthetic_root_span_id(monkeypatch)
     trace = _fake_trace(agent_id, output="trace level output")
     _install_payload_fixtures(monkeypatch, trace=trace)
 
-    _defs, executor = traces_module.build_trace_tools(
-        db=object(), user_id=str(uuid.uuid4()), agent_id=agent_id
-    )
-    result = await _call_payload_tool(
-        executor, trace_id=str(trace.id), span_id=f"t-{trace.id}", field="output"
-    )
+    _defs, executor = traces_module.build_trace_tools(db=object(), user_id=str(uuid.uuid4()), agent_id=agent_id)
+    result = await _call_payload_tool(executor, trace_id=str(trace.id), span_id=f"t-{trace.id}", field="output")
 
     assert result.is_error is False
     page = json.loads(result.content)
@@ -709,9 +681,7 @@ async def test_get_trace_payload_reports_a_payload_that_was_never_stored(monkeyp
     )
     _install_payload_fixtures(monkeypatch, trace=trace)
 
-    _defs, executor = traces_module.build_trace_tools(
-        db=object(), user_id=str(uuid.uuid4()), agent_id=agent_id
-    )
+    _defs, executor = traces_module.build_trace_tools(db=object(), user_id=str(uuid.uuid4()), agent_id=agent_id)
     result = await _call_payload_tool(executor, trace_id=str(trace.id), field="output")
 
     assert result.is_error is False
@@ -740,9 +710,7 @@ async def test_get_trace_payload_says_a_null_payload_was_not_stored_while_payloa
     _install_payload_fixtures(monkeypatch, trace=trace)
     publish_trace_switches(switches)
 
-    _defs, executor = traces_module.build_trace_tools(
-        db=object(), user_id=str(uuid.uuid4()), agent_id=agent_id
-    )
+    _defs, executor = traces_module.build_trace_tools(db=object(), user_id=str(uuid.uuid4()), agent_id=agent_id)
     page = json.loads((await _call_payload_tool(executor, trace_id=str(trace.id), field=field)).content)
 
     assert page["content"] is None
@@ -798,12 +766,8 @@ async def test_get_trace_payload_requires_a_span_for_tool_arguments(monkeypatch)
     trace = _fake_trace(agent_id)
     _install_payload_fixtures(monkeypatch, trace=trace)
 
-    _defs, executor = traces_module.build_trace_tools(
-        db=object(), user_id=str(uuid.uuid4()), agent_id=agent_id
-    )
-    result = await _call_payload_tool(
-        executor, trace_id=str(trace.id), field="tool_arguments"
-    )
+    _defs, executor = traces_module.build_trace_tools(db=object(), user_id=str(uuid.uuid4()), agent_id=agent_id)
+    result = await _call_payload_tool(executor, trace_id=str(trace.id), field="tool_arguments")
 
     assert result.is_error is True
     assert "pass the span_id" in result.content
@@ -874,12 +838,8 @@ async def test_get_trace_payload_treats_a_null_offset_as_the_start(monkeypatch):
     trace = _fake_trace(agent_id, output="x" * 100)
     _install_payload_fixtures(monkeypatch, trace=trace)
 
-    _defs, executor = traces_module.build_trace_tools(
-        db=object(), user_id=str(uuid.uuid4()), agent_id=agent_id
-    )
-    result = await _call_payload_tool(
-        executor, trace_id=str(trace.id), field="output", offset=None, max_chars=None
-    )
+    _defs, executor = traces_module.build_trace_tools(db=object(), user_id=str(uuid.uuid4()), agent_id=agent_id)
+    result = await _call_payload_tool(executor, trace_id=str(trace.id), field="output", offset=None, max_chars=None)
 
     assert result.is_error is False
     page = json.loads(result.content)
@@ -908,9 +868,7 @@ async def test_get_trace_payload_rejects_a_bad_offset_before_any_side_effect(mon
         # A cross-agent read, so a successful call *would* audit.
         supervision_target_agent_ids=[target_agent_id],
     )
-    result = await _call_payload_tool(
-        executor, trace_id=str(trace.id), field="output", offset="halfway"
-    )
+    result = await _call_payload_tool(executor, trace_id=str(trace.id), field="output", offset="halfway")
 
     assert result.is_error is True
     assert "offset and max_chars must be integers" in result.content
@@ -934,9 +892,7 @@ async def test_a_previews_truncation_count_is_an_offset_into_the_paged_text(monk
     assert truncated is True
     shown = preview.split("… [truncated")[0]
 
-    _defs, executor = traces_module.build_trace_tools(
-        db=object(), user_id=str(uuid.uuid4()), agent_id=agent_id
-    )
+    _defs, executor = traces_module.build_trace_tools(db=object(), user_id=str(uuid.uuid4()), agent_id=agent_id)
     page = json.loads(
         (
             await _call_payload_tool(
@@ -980,9 +936,7 @@ async def test_paging_an_offloaded_payload_downloads_it_once(monkeypatch):
 
     monkeypatch.setattr(traces_module, "resolve_payload", _fake_resolve)
 
-    _defs, executor = traces_module.build_trace_tools(
-        db=object(), user_id=str(uuid.uuid4()), agent_id=agent_id
-    )
+    _defs, executor = traces_module.build_trace_tools(db=object(), user_id=str(uuid.uuid4()), agent_id=agent_id)
 
     offset = 0
     pages = 0
@@ -1008,9 +962,7 @@ async def test_paging_an_offloaded_payload_downloads_it_once(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_get_trace_payload_requires_an_authenticated_user():
-    _defs, executor = traces_module.build_trace_tools(
-        db=object(), user_id="anonymous", agent_id=str(uuid.uuid4())
-    )
+    _defs, executor = traces_module.build_trace_tools(db=object(), user_id="anonymous", agent_id=str(uuid.uuid4()))
     result = await _call_payload_tool(executor, trace_id=str(uuid.uuid4()))
 
     assert result.is_error is True
@@ -1037,15 +989,11 @@ async def test_inspect_agent_traces_without_target_covers_every_agent_for_an_adm
     monkeypatch,
 ):
     fake_db = _FakeDBSession()
-    monkeypatch.setattr(
-        traces_module, "async_session", _fake_async_session_factory(fake_db)
-    )
+    monkeypatch.setattr(traces_module, "async_session", _fake_async_session_factory(fake_db))
     captured: dict = {}
 
     async def _fake_user_context(_db, _uid):
-        return SimpleNamespace(
-            id=uuid.uuid4(), email="admin@example.com", is_admin=True
-        ), []
+        return SimpleNamespace(id=uuid.uuid4(), email="admin@example.com", is_admin=True), []
 
     async def _fake_fetch(_db, **kwargs):
         captured.update(kwargs)
@@ -1058,9 +1006,7 @@ async def test_inspect_agent_traces_without_target_covers_every_agent_for_an_adm
         db=object(), user_id=str(uuid.uuid4()), agent_id=str(uuid.uuid4())
     )
 
-    result = await executor.execute_tool(
-        ToolCall(id="10", name="inspect_agent_traces", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="10", name="inspect_agent_traces", arguments={}))
 
     assert result.is_error is False
     # ``None`` is "no agent filter" — every trace the caller can see, which for
@@ -1073,16 +1019,12 @@ async def test_inspect_agent_traces_without_target_stays_inside_the_allowlist(
     monkeypatch,
 ):
     fake_db = _FakeDBSession()
-    monkeypatch.setattr(
-        traces_module, "async_session", _fake_async_session_factory(fake_db)
-    )
+    monkeypatch.setattr(traces_module, "async_session", _fake_async_session_factory(fake_db))
     first, second = sorted([str(uuid.uuid4()), str(uuid.uuid4())])
     captured: dict = {}
 
     async def _fake_user_context(_db, _uid):
-        return SimpleNamespace(
-            id=uuid.uuid4(), email="supervisor@example.com", is_admin=False
-        ), []
+        return SimpleNamespace(id=uuid.uuid4(), email="supervisor@example.com", is_admin=False), []
 
     async def _fake_fetch(_db, **kwargs):
         captured.update(kwargs)
@@ -1098,9 +1040,7 @@ async def test_inspect_agent_traces_without_target_stays_inside_the_allowlist(
         supervision_target_agent_ids=[second, first],
     )
 
-    result = await executor.execute_tool(
-        ToolCall(id="11", name="inspect_agent_traces", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="11", name="inspect_agent_traces", arguments={}))
 
     assert result.is_error is False
     # Widening to "everything visible" would hand a non-admin traces its
@@ -1113,14 +1053,10 @@ async def test_inspect_agent_traces_without_target_refused_without_a_grant(
     monkeypatch,
 ):
     fake_db = _FakeDBSession()
-    monkeypatch.setattr(
-        traces_module, "async_session", _fake_async_session_factory(fake_db)
-    )
+    monkeypatch.setattr(traces_module, "async_session", _fake_async_session_factory(fake_db))
 
     async def _fake_user_context(_db, _uid):
-        return SimpleNamespace(
-            id=uuid.uuid4(), email="plain@example.com", is_admin=False
-        ), []
+        return SimpleNamespace(id=uuid.uuid4(), email="plain@example.com", is_admin=False), []
 
     async def _fake_fetch(_db, **_kwargs):  # pragma: no cover - must not run
         raise AssertionError("traces were listed without a supervision grant")
@@ -1135,9 +1071,7 @@ async def test_inspect_agent_traces_without_target_refused_without_a_grant(
         supervision_target_agent_ids=[],
     )
 
-    result = await executor.execute_tool(
-        ToolCall(id="12", name="inspect_agent_traces", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="12", name="inspect_agent_traces", arguments={}))
 
     assert "admin privileges" in result.content
 
@@ -1145,13 +1079,9 @@ async def test_inspect_agent_traces_without_target_refused_without_a_grant(
 @pytest.mark.asyncio
 async def test_inspect_my_traces_refuses_without_a_calling_agent():
     """``/mcp/xtm`` builds these tools with no agent behind the call."""
-    _defs, executor = traces_module.build_trace_tools(
-        db=object(), user_id=str(uuid.uuid4()), agent_id=None
-    )
+    _defs, executor = traces_module.build_trace_tools(db=object(), user_id=str(uuid.uuid4()), agent_id=None)
 
-    result = await executor.execute_tool(
-        ToolCall(id="13", name="inspect_my_traces", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="13", name="inspect_my_traces", arguments={}))
 
     assert "only available inside an agent run" in result.content
 
@@ -1164,19 +1094,10 @@ def test_a_supervision_refusal_cannot_be_mistaken_for_a_wide_scope():
     check it would have widened to exactly that.
     """
     with pytest.raises(traces_module.SupervisionDeniedError):
-        traces_module._supervision_scope(
-            admin_bypass=False, target_uuid=None, supervision_allowlist=set()
-        )
+        traces_module._supervision_scope(admin_bypass=False, target_uuid=None, supervision_allowlist=set())
     with pytest.raises(traces_module.SupervisionDeniedError):
-        traces_module._supervision_scope(
-            admin_bypass=False, target_uuid=str(uuid.uuid4()), supervision_allowlist=set()
-        )
-    assert (
-        traces_module._supervision_scope(
-            admin_bypass=True, target_uuid=None, supervision_allowlist=set()
-        )
-        is None
-    )
+        traces_module._supervision_scope(admin_bypass=False, target_uuid=str(uuid.uuid4()), supervision_allowlist=set())
+    assert traces_module._supervision_scope(admin_bypass=True, target_uuid=None, supervision_allowlist=set()) is None
 
 
 # --- the inspect_traces audit trail ---------------------------------
@@ -1745,8 +1666,7 @@ async def _list_window(monkeypatch, store, **window):
 
 def _ninety_tool_spans():
     return [
-        _fake_span(name=f"tool_{i % 7}", output="r" * (500 + i), tool_arguments={"path": "p" * 300})
-        for i in range(90)
+        _fake_span(name=f"tool_{i % 7}", output="r" * (500 + i), tool_arguments={"path": "p" * 300}) for i in range(90)
     ]
 
 
@@ -1890,9 +1810,7 @@ def test_a_short_status_message_is_kept_whole():
 @pytest.mark.asyncio
 async def test_rollup_only_of_a_run_of_many_tools_stays_under_6k(monkeypatch):
     me = str(uuid.uuid4())
-    spans = [
-        _fake_span(name=f"a_rather_long_builtin_tool_name_{i}", output="r" * (100 + i)) for i in range(40)
-    ]
+    spans = [_fake_span(name=f"a_rather_long_builtin_tool_name_{i}", output="r" * (100 + i)) for i in range(40)]
     store = _SpansStore([_stored_trace(me)], spans)
 
     raw = await _list_window(monkeypatch, store, include_spans=False, rollup_only=True)
@@ -1919,6 +1837,8 @@ def test_both_listing_tools_declare_the_span_window():
             assert props["max_spans"]["default"] == traces_module._DEFAULT_MAX_SPANS
             assert props["span_offset"]["default"] == 0
             assert props["rollup_only"]["default"] is False
+
+
 # --- Platform Health ---------------------------------------------------------
 
 
@@ -1927,8 +1847,10 @@ def as_concierge(monkeypatch, request):
     """The work acts as Platform Health (flag on), through a fleet agent an admin
     owns; or it is a sandbox copy's turn with no principal (an evaluation case
     of an admin-owned agent's copy, which keeps that agent's supervision list)."""
-    from app.services.health.identity import HealthPrincipal, acting_as_health_principal
-    from app.services.health.sandbox.session import SandboxSession, sandbox_session
+    from app.services.health.identity import (HealthPrincipal,
+                                              acting_as_health_principal)
+    from app.services.health.sandbox.session import (SandboxSession,
+                                                     sandbox_session)
 
     if request.param == "sandbox_turn":
         with sandbox_session(SandboxSession(mode="sandbox")):

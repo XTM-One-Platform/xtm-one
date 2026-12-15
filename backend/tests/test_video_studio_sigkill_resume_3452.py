@@ -24,7 +24,6 @@ import sys
 from pathlib import Path
 
 import pytest
-
 from app.services.video_studio import compositor, encoder
 
 BACKEND = Path(__file__).resolve().parents[1]

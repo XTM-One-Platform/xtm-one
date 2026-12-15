@@ -21,7 +21,8 @@ Create Date: 2026-11-25 17:10:00.000000
 from collections.abc import Sequence
 
 from alembic import op
-from app.core.migration_ddl import create_index_in_place, set_lock_timeout, terminate_lock_holders
+from app.core.migration_ddl import (create_index_in_place, set_lock_timeout,
+                                    terminate_lock_holders)
 
 revision: str = "m2289mergedfrom1"
 # NOT a constant: must always be main's CURRENT head, re-pointed on every rebase

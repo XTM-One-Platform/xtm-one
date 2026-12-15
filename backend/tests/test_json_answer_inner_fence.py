@@ -12,17 +12,13 @@ from __future__ import annotations
 import json
 
 import pytest
-
-from app.services.structured_output import (
-    OUTPUT_INVALID_STOP_REASON,
-    SCHEMA_VIOLATION_STOP_REASON,
-    deliver_json_answer_checked,
-    deliver_json_answer_with_contract,
-    emit_bare_json,
-    extract_json_text,
-    lossy_repair_error,
-    schema_violation_note,
-)
+from app.services.structured_output import (OUTPUT_INVALID_STOP_REASON,
+                                            SCHEMA_VIOLATION_STOP_REASON,
+                                            deliver_json_answer_checked,
+                                            deliver_json_answer_with_contract,
+                                            emit_bare_json, extract_json_text,
+                                            lossy_repair_error,
+                                            schema_violation_note)
 
 _RULES = {
     "rules": [

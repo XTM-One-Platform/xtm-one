@@ -309,7 +309,8 @@ async def resolve_targets(
     gql: Gql, organizations: list[Any], profiles: dict[str, Any]
 ) -> tuple[list[TrackedTarget], PirSyncReport]:
     """Each linked tracked organization with its sector and region entities; the rest reported."""
-    from app.services.opencti_trigger_provisioning import _resolve_country_ids, _resolve_sector_ids
+    from app.services.opencti_trigger_provisioning import (
+        _resolve_country_ids, _resolve_sector_ids)
 
     report = PirSyncReport()
     targets: list[TrackedTarget] = []
@@ -379,12 +380,11 @@ async def reconcile_pirs(
 
 async def opencti_gql(db: AsyncSession, user_id: str) -> Gql | str:
     """A GraphQL caller on the company-managed OpenCTI with a token for *user_id*, or why not."""
-    from sqlalchemy import select
-
     from app.api.v1.helpers import integration_visible_filter
     from app.integrations.providers.opencti._common import _client, _graphql
     from app.models.integration import Integration
     from app.services.integration_tools import _get_token, run_as_headers
+    from sqlalchemy import select
 
     integration = (
         (
@@ -405,7 +405,8 @@ async def opencti_gql(db: AsyncSession, user_id: str) -> Gql | str:
     )
     if integration is None:
         return "no company-managed OpenCTI integration is registered"
-    from app.services.module_identity import platform_is_registered, service_account_refusal
+    from app.services.module_identity import (platform_is_registered,
+                                              service_account_refusal)
 
     registered = await platform_is_registered(db, "opencti")
     if (refusal := service_account_refusal("opencti", integration, user_id, registered=registered)) is not None:

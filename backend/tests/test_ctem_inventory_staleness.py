@@ -9,7 +9,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_inventory_staleness as staleness
 from app.services import ctem_signal_sources as sources
 from app.services import ctem_signals

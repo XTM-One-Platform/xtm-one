@@ -16,15 +16,16 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
+import app.services.work_item as wi_service
 import pytest
+from app.services import scheduled_work_items as swi
+from app.services.builtin_tools import (apply_tool_deny_list,
+                                        build_scheduling_tools)
+from app.services.builtin_tools.scheduling import (SCHEDULING_TOOL_NAMES,
+                                                   refuse_core_tool_denials)
+from app.services.company_managed_writes import agent_writer
 from pydantic import ValidationError
 from sqlalchemy.dialects import postgresql
-
-import app.services.work_item as wi_service
-from app.services import scheduled_work_items as swi
-from app.services.builtin_tools import apply_tool_deny_list, build_scheduling_tools
-from app.services.builtin_tools.scheduling import SCHEDULING_TOOL_NAMES, refuse_core_tool_denials
-from app.services.company_managed_writes import agent_writer
 from tests import app_sources
 
 APP_DIR = Path(__file__).resolve().parents[1] / "app"
@@ -119,12 +120,8 @@ def test_dst_the_offset_written_decides_the_instant():
     after = swi.parse_due_at("2026-10-25T09:00:00+01:00", tz_name=PARIS, now=NOW)
     assert before.at == datetime(2026, 10, 24, 7, 0, tzinfo=UTC)
     assert after.at == datetime(2026, 10, 25, 8, 0, tzinfo=UTC)
-    assert swi.describe_time(before.at, PARIS) == (
-        "Sat 24 Oct 2026 09:00 Europe/Paris (CEST, UTC+02:00) = 07:00 UTC"
-    )
-    assert swi.describe_time(after.at, PARIS) == (
-        "Sun 25 Oct 2026 09:00 Europe/Paris (CET, UTC+01:00) = 08:00 UTC"
-    )
+    assert swi.describe_time(before.at, PARIS) == ("Sat 24 Oct 2026 09:00 Europe/Paris (CEST, UTC+02:00) = 07:00 UTC")
+    assert swi.describe_time(after.at, PARIS) == ("Sun 25 Oct 2026 09:00 Europe/Paris (CET, UTC+01:00) = 08:00 UTC")
     assert swi.offset_note(before.given, PARIS) is None
     assert swi.offset_note(after.given, PARIS) is None
 
@@ -154,9 +151,7 @@ def test_dst_a_wall_time_the_spring_change_skips_does_not_exist():
 
 
 def test_without_a_time_zone_times_are_said_in_utc():
-    assert swi.describe_time(datetime(2026, 10, 25, 8, 0, tzinfo=UTC), None) == (
-        "Sun 25 Oct 2026 08:00 UTC"
-    )
+    assert swi.describe_time(datetime(2026, 10, 25, 8, 0, tzinfo=UTC), None) == ("Sun 25 Oct 2026 08:00 UTC")
 
 
 # ── The action ───────────────────────────────────────────────────────────────
@@ -164,9 +159,7 @@ def test_without_a_time_zone_times_are_said_in_utc():
 
 def test_an_exact_action_keeps_its_arguments_as_given():
     body = "Bonjour <at>EMT</at>,\n\nLe point de 9h est maintenu. \u2014 Samuel"
-    action = swi.build_action(
-        "exact", tool="send_teams_channel_message", arguments={"message": body}
-    )
+    action = swi.build_action("exact", tool="send_teams_channel_message", arguments={"message": body})
     assert action == {
         "mode": "exact",
         "tool": "send_teams_channel_message",
@@ -197,9 +190,7 @@ def test_an_invalid_action_is_refused(mode, kwargs, match):
 def test_the_preview_is_the_longest_text_or_the_prompt():
     action = swi.action_of(_scheduled().payload)
     assert swi.action_preview(action) == "Test <at>EMT</at>"
-    assert swi.action_preview({"mode": "instruction", "prompt": "Summarise  the\nweek"}) == (
-        "Summarise the week"
-    )
+    assert swi.action_preview({"mode": "instruction", "prompt": "Summarise  the\nweek"}) == ("Summarise the week")
 
 
 def test_the_preview_is_capped_on_the_server_with_an_ellipsis():
@@ -277,9 +268,7 @@ def test_a_scheduled_item_past_its_time_is_never_stale():
 
 
 def test_the_stale_count_leaves_scheduled_items_out():
-    sql = str(
-        wi_service._stale_sql_clause(datetime.now(UTC)).compile(dialect=postgresql.dialect())
-    ).lower()
+    sql = str(wi_service._stale_sql_clause(datetime.now(UTC)).compile(dialect=postgresql.dialect())).lower()
     assert "action_mode is null" in sql
 
 
@@ -291,7 +280,8 @@ def test_the_markers_are_appended_once():
 
 
 def test_the_marker_matches_the_channel_pattern():
-    from app.channels.base import _WORKITEM_MARKER_RE, strip_artifact_markers, strip_channel_work_item_markers
+    from app.channels.base import (_WORKITEM_MARKER_RE, strip_artifact_markers,
+                                   strip_channel_work_item_markers)
 
     item_id = uuid.uuid4()
     text = f"Done.\n\n{swi.marker(item_id)}"
@@ -336,10 +326,8 @@ def test_a_deny_list_naming_a_scheduling_tool_is_refused():
 
 def test_a_deny_list_is_normalized_and_bounded_alike_for_every_writer():
     from app.services.builtin_tools.scheduling import (
-        MAX_TOOL_DENY_LIST_ENTRIES,
-        MAX_TOOL_DENY_LIST_NAME_LENGTH,
-        normalize_tool_deny_list,
-    )
+        MAX_TOOL_DENY_LIST_ENTRIES, MAX_TOOL_DENY_LIST_NAME_LENGTH,
+        normalize_tool_deny_list)
 
     assert normalize_tool_deny_list(None) is None
     assert normalize_tool_deny_list([]) == []
@@ -352,9 +340,7 @@ def test_a_deny_list_is_normalized_and_bounded_alike_for_every_writer():
     assert normalize_tool_deny_list(names) == names
     with pytest.raises(ValueError, match="at most 500 tool names"):
         normalize_tool_deny_list([*names, "one_more"])
-    assert normalize_tool_deny_list(["x" * MAX_TOOL_DENY_LIST_NAME_LENGTH]) == [
-        "x" * MAX_TOOL_DENY_LIST_NAME_LENGTH
-    ]
+    assert normalize_tool_deny_list(["x" * MAX_TOOL_DENY_LIST_NAME_LENGTH]) == ["x" * MAX_TOOL_DENY_LIST_NAME_LENGTH]
     with pytest.raises(ValueError, match="at most 256 characters"):
         normalize_tool_deny_list(["x" * (MAX_TOOL_DENY_LIST_NAME_LENGTH + 1)])
     with pytest.raises(ValueError, match="cannot be denied"):
@@ -380,8 +366,7 @@ def test_chat_offers_the_tools_whatever_the_built_in_selection():
     guards = []
     for node in ast.walk(tree):
         if isinstance(node, ast.If) and any(
-            isinstance(child, ast.Call)
-            and getattr(child.func, "id", None) == "build_scheduling_tools"
+            isinstance(child, ast.Call) and getattr(child.func, "id", None) == "build_scheduling_tools"
             for child in ast.walk(node)
             if child is not node.test
         ):
@@ -523,7 +508,12 @@ async def _schedule_capturing_action(monkeypatch, *, caller_is_person=None, **ca
 
     async def _create(**kwargs):
         captured.update(kwargs["action"])
-        return {"id": str(uuid.uuid4()), "title": kwargs["title"], "due_at": kwargs["due"].at.isoformat(), "scheduled": {}}
+        return {
+            "id": str(uuid.uuid4()),
+            "title": kwargs["title"],
+            "due_at": kwargs["due"].at.isoformat(),
+            "scheduled": {},
+        }
 
     monkeypatch.setattr("app.services.builtin_tools.scheduling._timezone", _no_tz)
     monkeypatch.setattr(swi, "create_scheduled_work_item", _create)

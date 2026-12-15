@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import pytest
-
 from app.services import evaluation_comparison as comparison
 
 

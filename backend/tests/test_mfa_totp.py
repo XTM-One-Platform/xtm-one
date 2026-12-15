@@ -28,14 +28,13 @@ from types import SimpleNamespace
 import jwt
 import pyotp
 import pytest
-from fastapi import FastAPI, HTTPException
-from fastapi.testclient import TestClient
-
 from app.api import deps
 from app.api.v1 import auth as auth_api
 from app.core.config import settings
 from app.core.database import get_db
 from app.services import mfa
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
 
 # ---------------------------------------------------------------------------
 # Service: TOTP verification
@@ -43,9 +42,7 @@ from app.services import mfa
 
 
 def _code_for(secret: str, step: int) -> str:
-    return pyotp.TOTP(
-        secret, digits=mfa.TOTP_DIGITS, interval=mfa.TOTP_PERIOD_SECONDS
-    ).generate_otp(step)
+    return pyotp.TOTP(secret, digits=mfa.TOTP_DIGITS, interval=mfa.TOTP_PERIOD_SECONDS).generate_otp(step)
 
 
 def test_verify_totp_accepts_current_code_and_reports_its_step():
@@ -388,9 +385,7 @@ async def test_a_challenge_token_cannot_authenticate_the_api():
     from fastapi import HTTPException
     from fastapi.security import HTTPAuthorizationCredentials
 
-    credentials = HTTPAuthorizationCredentials(
-        scheme="Bearer", credentials=mfa.create_challenge_token(uuid.uuid4())
-    )
+    credentials = HTTPAuthorizationCredentials(scheme="Bearer", credentials=mfa.create_challenge_token(uuid.uuid4()))
     with pytest.raises(HTTPException) as exc:
         await deps.get_current_user_ungated(credentials=credentials, db=object())
     assert exc.value.status_code == 401
@@ -520,9 +515,7 @@ def test_login_withholds_the_session_when_mfa_is_enabled(client, monkeypatch):
 
     monkeypatch.setattr(auth_api, "verify_password_async", _ok)
 
-    resp = _mount(client, user).post(
-        "/api/v1/auth/login", json={"email": user.email, "password": "pw"}
-    )
+    resp = _mount(client, user).post("/api/v1/auth/login", json={"email": user.email, "password": "pw"})
 
     assert resp.status_code == 200
     body = resp.json()
@@ -541,9 +534,7 @@ def test_login_is_unchanged_for_accounts_without_mfa(client, monkeypatch):
 
     monkeypatch.setattr(auth_api, "verify_password_async", _ok)
 
-    resp = _mount(client, user).post(
-        "/api/v1/auth/login", json={"email": user.email, "password": "pw"}
-    )
+    resp = _mount(client, user).post("/api/v1/auth/login", json={"email": user.email, "password": "pw"})
 
     assert resp.status_code == 200
     body = resp.json()
@@ -551,9 +542,7 @@ def test_login_is_unchanged_for_accounts_without_mfa(client, monkeypatch):
     assert body["mfa_required"] is False
 
 
-def test_login_does_not_challenge_an_account_flagged_without_a_secret(
-    client, monkeypatch
-):
+def test_login_does_not_challenge_an_account_flagged_without_a_secret(client, monkeypatch):
     """A flag with no secret would be an unanswerable challenge — a lockout."""
     user = _fake_user(mfa_enabled=True, mfa_secret=None)
 
@@ -562,9 +551,7 @@ def test_login_does_not_challenge_an_account_flagged_without_a_secret(
 
     monkeypatch.setattr(auth_api, "verify_password_async", _ok)
 
-    body = _mount(client, user).post(
-        "/api/v1/auth/login", json={"email": user.email, "password": "pw"}
-    ).json()
+    body = _mount(client, user).post("/api/v1/auth/login", json={"email": user.email, "password": "pw"}).json()
 
     assert body["mfa_required"] is False
     assert body["access_token"]
@@ -691,9 +678,7 @@ def test_mfa_verify_accepts_a_recovery_code_and_burns_it(client):
         json={"mfa_token": mfa.create_challenge_token(user.id), "code": plaintext[0]},
     )
     assert first.status_code == 200
-    assert mfa.count_unused_recovery_codes(user.mfa_recovery_codes) == (
-        mfa.RECOVERY_CODE_COUNT - 1
-    )
+    assert mfa.count_unused_recovery_codes(user.mfa_recovery_codes) == (mfa.RECOVERY_CODE_COUNT - 1)
 
     replayed = test_client.post(
         "/api/v1/auth/mfa/verify",
@@ -779,9 +764,7 @@ def test_mfa_enable_activates_and_issues_recovery_codes(client):
     secret = mfa.generate_secret()
     user = _fake_user(mfa_secret=mfa.encrypt_secret(secret))
 
-    resp = _mount(client, user).post(
-        "/api/v1/auth/mfa/enable", json={"code": _code_for(secret, mfa.current_step())}
-    )
+    resp = _mount(client, user).post("/api/v1/auth/mfa/enable", json={"code": _code_for(secret, mfa.current_step())})
 
     assert resp.status_code == 200
     assert len(resp.json()["recovery_codes"]) == mfa.RECOVERY_CODE_COUNT
@@ -795,9 +778,7 @@ def test_mfa_enable_refuses_a_recovery_code_as_proof_of_enrollment(client):
     plaintext, stored = mfa.generate_recovery_codes()
     user = _fake_user(mfa_secret=mfa.encrypt_secret(secret), mfa_recovery_codes=stored)
 
-    resp = _mount(client, user).post(
-        "/api/v1/auth/mfa/enable", json={"code": plaintext[0]}
-    )
+    resp = _mount(client, user).post("/api/v1/auth/mfa/enable", json={"code": plaintext[0]})
 
     assert resp.status_code == 401
     assert user.mfa_enabled is False
@@ -828,9 +809,7 @@ def test_mfa_disable_clears_every_trace(client, monkeypatch):
     assert user.mfa_recovery_codes is None
 
 
-def test_mfa_disable_rejects_a_wrong_password_before_touching_the_code(
-    client, monkeypatch
-):
+def test_mfa_disable_rejects_a_wrong_password_before_touching_the_code(client, monkeypatch):
     secret = mfa.generate_secret()
     user = _fake_user(mfa_enabled=True, mfa_secret=mfa.encrypt_secret(secret))
 
@@ -907,14 +886,10 @@ def _reset_client(client, user, monkeypatch, *, token_payload):
     return _mount(client, user)
 
 
-def test_password_reset_withholds_the_session_when_mfa_is_enabled(
-    client, monkeypatch
-):
+def test_password_reset_withholds_the_session_when_mfa_is_enabled(client, monkeypatch):
     secret = mfa.generate_secret()
     user = _fake_user(mfa_enabled=True, mfa_secret=mfa.encrypt_secret(secret))
-    test_client = _reset_client(
-        client, user, monkeypatch, token_payload={"user_id": str(user.id)}
-    )
+    test_client = _reset_client(client, user, monkeypatch, token_payload={"user_id": str(user.id)})
 
     resp = test_client.post(
         "/api/v1/auth/reset-password",
@@ -932,9 +907,7 @@ def test_password_reset_withholds_the_session_when_mfa_is_enabled(
 
 def test_password_reset_still_signs_in_accounts_without_mfa(client, monkeypatch):
     user = _fake_user()
-    test_client = _reset_client(
-        client, user, monkeypatch, token_payload={"user_id": str(user.id)}
-    )
+    test_client = _reset_client(client, user, monkeypatch, token_payload={"user_id": str(user.id)})
 
     body = test_client.post(
         "/api/v1/auth/reset-password",
@@ -945,9 +918,7 @@ def test_password_reset_still_signs_in_accounts_without_mfa(client, monkeypatch)
     assert body["mfa_required"] is False
 
 
-def test_the_reset_challenge_survives_the_password_change_it_just_made(
-    client, monkeypatch
-):
+def test_the_reset_challenge_survives_the_password_change_it_just_made(client, monkeypatch):
     """``mfa_verify`` rejects challenges older than ``password_changed_at``.
 
     The reset sets that timestamp moments before minting the challenge, so an
@@ -956,9 +927,7 @@ def test_the_reset_challenge_survives_the_password_change_it_just_made(
     """
     secret = mfa.generate_secret()
     user = _fake_user(mfa_enabled=True, mfa_secret=mfa.encrypt_secret(secret))
-    test_client = _reset_client(
-        client, user, monkeypatch, token_payload={"user_id": str(user.id)}
-    )
+    test_client = _reset_client(client, user, monkeypatch, token_payload={"user_id": str(user.id)})
 
     challenge = test_client.post(
         "/api/v1/auth/reset-password",
@@ -1005,9 +974,7 @@ def _captured_audits(monkeypatch):
         ("recovery-codes", "update"),
     ],
 )
-def test_failed_verification_is_attributed_to_the_calling_flow(
-    client, monkeypatch, context, expected_action
-):
+def test_failed_verification_is_attributed_to_the_calling_flow(client, monkeypatch, context, expected_action):
     entries = _captured_audits(monkeypatch)
     secret = mfa.generate_secret()
     user = _fake_user(mfa_enabled=True, mfa_secret=mfa.encrypt_secret(secret))
@@ -1016,11 +983,7 @@ def test_failed_verification_is_attributed_to_the_calling_flow(
     # Its own type for the callers that tell it apart, still the
     # same 401 for the JSON routes.
     with pytest.raises(auth_api.MfaInvalidCodeError) as exc:
-        asyncio.run(
-            auth_api._verify_second_factor(
-                db, user, _a_wrong_code(secret), request=None, context=context
-            )
-        )
+        asyncio.run(auth_api._verify_second_factor(db, user, _a_wrong_code(secret), request=None, context=context))
     assert isinstance(exc.value, HTTPException)
     assert exc.value.status_code == 401
     assert exc.value.detail == "Invalid verification code. Please try again."
@@ -1036,9 +999,7 @@ def test_failed_verification_is_attributed_to_the_calling_flow(
     ("context", "expected_action"),
     [("login", "login"), ("disable", "disable")],
 )
-def test_recovery_code_use_is_attributed_to_the_calling_flow(
-    client, monkeypatch, context, expected_action
-):
+def test_recovery_code_use_is_attributed_to_the_calling_flow(client, monkeypatch, context, expected_action):
     entries = _captured_audits(monkeypatch)
     secret = mfa.generate_secret()
     plaintext, stored = mfa.generate_recovery_codes()
@@ -1049,11 +1010,7 @@ def test_recovery_code_use_is_attributed_to_the_calling_flow(
     )
     db = _FakeDb(user)
 
-    kind = asyncio.run(
-        auth_api._verify_second_factor(
-            db, user, plaintext[0], request=None, context=context
-        )
-    )
+    kind = asyncio.run(auth_api._verify_second_factor(db, user, plaintext[0], request=None, context=context))
 
     assert kind == "recovery"
     used = [e for e in entries if e["entity_type"] == "mfa"]
@@ -1061,9 +1018,7 @@ def test_recovery_code_use_is_attributed_to_the_calling_flow(
 
 
 @pytest.mark.parametrize("enabled_at_verify", [True, False])
-def test_mfa_verify_audits_the_second_factor_only_when_one_was_checked(
-    client, monkeypatch, enabled_at_verify
-):
+def test_mfa_verify_audits_the_second_factor_only_when_one_was_checked(client, monkeypatch, enabled_at_verify):
     """Two-factor turned off while the challenge was in flight completes the
     login on the first factor alone: the audit must not claim ``mfa``."""
     entries = _captured_audits(monkeypatch)
@@ -1086,9 +1041,7 @@ def test_mfa_verify_audits_the_second_factor_only_when_one_was_checked(
     assert [e["details"]["mfa"] for e in logins] == [enabled_at_verify]
 
 
-def test_an_unknown_context_falls_back_to_login_rather_than_crashing(
-    client, monkeypatch
-):
+def test_an_unknown_context_falls_back_to_login_rather_than_crashing(client, monkeypatch):
     """A future caller that forgets to register its context must still audit."""
     entries = _captured_audits(monkeypatch)
     user = _fake_user(mfa_enabled=True, mfa_secret=mfa.encrypt_secret("A" * 16))
@@ -1228,9 +1181,7 @@ def test_sso_audit_does_not_claim_a_completed_login_while_the_factor_is_pending(
     from app.api import auth_sso
 
     secret = mfa.generate_secret()
-    enrolled = _fake_user(
-        sso_provider="oidc", mfa_enabled=True, mfa_secret=mfa.encrypt_secret(secret)
-    )
+    enrolled = _fake_user(sso_provider="oidc", mfa_enabled=True, mfa_secret=mfa.encrypt_secret(secret))
     plain = _fake_user(sso_provider="oidc")
 
     assert "awaiting second factor" in auth_sso._login_audit_summary(enrolled, "OIDC")

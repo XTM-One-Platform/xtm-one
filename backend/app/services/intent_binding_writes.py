@@ -25,16 +25,14 @@ import uuid
 from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING, NamedTuple
 
+from app.models.intent import IntentBinding
 from sqlalchemy import ColumnElement, case, func, or_, select, text
 
-from app.models.intent import IntentBinding
-
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.models.agent import Agent
     from app.models.intent import Intent
     from app.models.user import User
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 PRIVATE_AGENT_GLOBAL_BINDING = (
     "Cannot create a global intent binding to a private agent. "

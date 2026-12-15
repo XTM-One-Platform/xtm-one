@@ -20,14 +20,13 @@ from types import SimpleNamespace
 
 import pytest
 import uvicorn
+from app.services import token_refresh
+from app.services.mcp_oauth_tokens import StoredMCPOAuthToken
+from app.services.token_refresh import MCPAccessToken
 from mcp import ClientSession
 from mcp.client.sse import sse_client
 from mcp.client.streamable_http import streamablehttp_client
 from mcp.server.fastmcp import FastMCP
-
-from app.services import token_refresh
-from app.services.mcp_oauth_tokens import StoredMCPOAuthToken
-from app.services.token_refresh import MCPAccessToken
 
 SERVER_ID = "6b1f1c1e-4d7a-4c55-9e0f-5168e2e00001"
 

@@ -15,12 +15,9 @@ import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-import pytest
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 import app.main as app_main  # its import resets the root log handlers: never inside a test using caplog
 import app.models  # noqa: F401 - registers every mapper
+import pytest
 from app.api.v1.platform_settings_helpers import get_platform_settings
 from app.core.config import settings
 from app.core.security import encrypt_value
@@ -29,6 +26,8 @@ from app.llm.router import VIDEO_DEFAULTS
 from app.models.llm_config import LLMProviderConfig
 from app.models.user import User
 from app.services.flow_classifier import decision_provider_types
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

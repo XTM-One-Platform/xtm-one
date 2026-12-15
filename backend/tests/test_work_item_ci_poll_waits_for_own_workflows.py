@@ -16,7 +16,6 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 import pytest
-
 from app.integrations.providers.github import reference_state as rs
 
 REPO = "acme/widget"

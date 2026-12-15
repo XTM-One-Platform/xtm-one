@@ -15,35 +15,23 @@ import uuid
 import zipfile
 from types import SimpleNamespace
 
-import pytest
-from fastapi import HTTPException, UploadFile
-from sqlalchemy import select
-
 import app.models  # noqa: F401 - register model metadata
+import pytest
 from app.api.v1 import evaluations as evaluations_api
-from app.api.v1.schemas.evaluation import (
-    CreateEvaluationRequest,
-    UpdateEvaluationRequest,
-)
+from app.api.v1.schemas.evaluation import (CreateEvaluationRequest,
+                                           UpdateEvaluationRequest)
 from app.models.agent import Agent
 from app.models.dataset import Dataset, DatasetEntry, EvaluationDataset
-from app.models.evaluation import (
-    Evaluation,
-    EvaluationAgent,
-    EvaluationResult,
-    EvaluationRun,
-)
+from app.models.evaluation import (Evaluation, EvaluationAgent,
+                                   EvaluationResult, EvaluationRun)
 from app.models.evaluation_metric import EvaluationMetric
 from app.models.user import User
-from tests.evaluation_database import (
-    _admin,
-    _make_db,
-    _make_db_full,
-    _stub_audit_and_groups,  # noqa: F401 - autouse fixture
-)
-from tests.evaluation_helpers import (
-    HeadlinesFake,
-)
+from fastapi import HTTPException, UploadFile
+from sqlalchemy import select
+from tests.evaluation_database import \
+    _stub_audit_and_groups  # noqa: F401 - autouse fixture
+from tests.evaluation_database import _admin, _make_db, _make_db_full
+from tests.evaluation_helpers import HeadlinesFake
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -56,7 +44,16 @@ pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
 
 _ROUND_TRIP_CHAIN = {
-    "calls": [{"kind": "model", "name": "llm_call", "model": "m", "duration_ms": 5.0, "outcome": "success", "usage": {"input": 10, "output": 2, "total": 12}}],
+    "calls": [
+        {
+            "kind": "model",
+            "name": "llm_call",
+            "model": "m",
+            "duration_ms": 5.0,
+            "outcome": "success",
+            "usage": {"input": 10, "output": 2, "total": 12},
+        }
+    ],
     "usage_by_model": [{"model": "m", "usage": {"input": 10, "output": 2, "total": 12}}],
     "retries": 0,
     "complete": True,
@@ -70,9 +67,7 @@ _BUNDLE = '{"type": "bundle", "id": "bundle--1", "objects": []}'
 async def _export_fixture(sm):
     """One evaluation, one run, three results: valid, judge-failed, anomalous."""
     async with sm() as s:
-        admin = (
-            await s.execute(select(User).where(User.email == "a@x.io"))
-        ).scalar_one_or_none() or await _admin(s)
+        admin = (await s.execute(select(User).where(User.email == "a@x.io"))).scalar_one_or_none() or await _admin(s)
         evaluation = Evaluation(
             name=f"E-{uuid.uuid4().hex[:8]}",
             family="STIX_BUNDLE",
@@ -87,10 +82,7 @@ async def _export_fixture(sm):
         await s.flush()
         s.add(EvaluationAgent(evaluation_id=evaluation.id, agent_id=agent.id))
         s.add(EvaluationDataset(evaluation_id=evaluation.id, dataset_id=ds.id))
-        entries = [
-            DatasetEntry(dataset_id=ds.id, position=i, expected_answer=_BUNDLE)
-            for i in range(3)
-        ]
+        entries = [DatasetEntry(dataset_id=ds.id, position=i, expected_answer=_BUNDLE) for i in range(3)]
         s.add_all(entries)
         await s.flush()
         run = EvaluationRun(
@@ -119,27 +111,40 @@ async def _export_fixture(sm):
             # The chain ledger the performance metrics were scored from.
             "chain": _ROUND_TRIP_CHAIN,
         }
-        s.add_all([
-            EvaluationResult(
-                run_id=run.id, entry_id=entries[0].id, agent_output="ok",
-                score=90, sub_scores={}, execution_details=dict(details),
-                # REUSED: this run did not execute the prediction, so Run Duration
-                # is the judge time alone. Lost in the round trip, the
-                # imported row would claim agent work.
-                is_reused=True,
-            ),
-            EvaluationResult(
-                run_id=run.id, entry_id=entries[1].id, agent_output="junk",
-                score=0, sub_scores={}, is_judge_failure=True,
-                execution_details=dict(details),
-            ),
-            EvaluationResult(
-                run_id=run.id, entry_id=entries[2].id, agent_output="Error: 503",
-                score=0, sub_scores={},
-                execution_anomaly_kind="transient_error",
-                execution_details=dict(details),
-            ),
-        ])
+        s.add_all(
+            [
+                EvaluationResult(
+                    run_id=run.id,
+                    entry_id=entries[0].id,
+                    agent_output="ok",
+                    score=90,
+                    sub_scores={},
+                    execution_details=dict(details),
+                    # REUSED: this run did not execute the prediction, so Run Duration
+                    # is the judge time alone. Lost in the round trip, the
+                    # imported row would claim agent work.
+                    is_reused=True,
+                ),
+                EvaluationResult(
+                    run_id=run.id,
+                    entry_id=entries[1].id,
+                    agent_output="junk",
+                    score=0,
+                    sub_scores={},
+                    is_judge_failure=True,
+                    execution_details=dict(details),
+                ),
+                EvaluationResult(
+                    run_id=run.id,
+                    entry_id=entries[2].id,
+                    agent_output="Error: 503",
+                    score=0,
+                    sub_scores={},
+                    execution_anomaly_kind="transient_error",
+                    execution_details=dict(details),
+                ),
+            ]
+        )
         await s.commit()
         return evaluation.id, admin.id
 
@@ -167,25 +172,27 @@ def _asgi_request():
 
 
 async def _round_trip(
-    sm, monkeypatch, *, strip_classification=False, strip_provenance=False,
-    corrupt_details=False, lie_about_reuse=False, oversized_metric_key=False,
-    non_finite_details=False, strip_prompt_guards=False,
+    sm,
+    monkeypatch,
+    *,
+    strip_classification=False,
+    strip_provenance=False,
+    corrupt_details=False,
+    lie_about_reuse=False,
+    oversized_metric_key=False,
+    non_finite_details=False,
+    strip_prompt_guards=False,
 ):
     """Export the fixture evaluation and import it back, returning the new rows."""
     import app.api.v1.agents as agents_api
-    from app.api.v1.evaluations import (
-        _streaming_response_to_bytes,
-        export_evaluation,
-        import_evaluation,
-    )
+    from app.api.v1.evaluations import (_streaming_response_to_bytes,
+                                        export_evaluation, import_evaluation)
 
     async def _stub_export_agent(*_a, **_k):
         # Shaped for ``ImportAgentRequest`` so the import half accepts it; a real
         # agent export would need a Request unrelated to the RESULT rows.
         return SimpleNamespace(
-            body=json.dumps(
-                {"version": 3, "export_type": "agent", "agent": {"name": "stub"}}
-            ).encode()
+            body=json.dumps({"version": 3, "export_type": "agent", "agent": {"name": "stub"}}).encode()
         )
 
     monkeypatch.setattr(agents_api, "export_agent", _stub_export_agent)
@@ -193,9 +200,7 @@ async def _round_trip(
     evaluation_id, admin_id = await _export_fixture(sm)
     async with sm() as s:
         actor = await s.get(User, admin_id)
-        response = await export_evaluation(
-            evaluation_id=str(evaluation_id), request=_asgi_request(), user=actor, db=s
-        )
+        response = await export_evaluation(evaluation_id=str(evaluation_id), request=_asgi_request(), user=actor, db=s)
         zip_bytes = await _streaming_response_to_bytes(response)
 
     if non_finite_details:
@@ -239,9 +244,10 @@ async def _round_trip(
                         if result.get("agent_output") != "junk":
                             continue
                         details = result.get("execution_details") or {}
-                        details.setdefault("metric_results", {})[
-                            "pkg." + "x" * 200
-                        ] = {"status": "scored", "value": 1.0}
+                        details.setdefault("metric_results", {})["pkg." + "x" * 200] = {
+                            "status": "scored",
+                            "value": 1.0,
+                        }
                         result["execution_details"] = details
                     data = json.dumps(payload).encode()
                 out.writestr(name, data)
@@ -353,16 +359,18 @@ async def _round_trip(
 
     async with sm() as s:
         rows = (
-            await s.execute(
-                select(EvaluationResult).where(
-                    EvaluationResult.run_id.in_(
-                        select(EvaluationRun.id).where(
-                            EvaluationRun.evaluation_id != evaluation_id
+            (
+                await s.execute(
+                    select(EvaluationResult).where(
+                        EvaluationResult.run_id.in_(
+                            select(EvaluationRun.id).where(EvaluationRun.evaluation_id != evaluation_id)
                         )
                     )
                 )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
     return {r.agent_output: r for r in rows}
 
 
@@ -459,9 +467,7 @@ async def test_a_package_written_before_the_fields_still_imports(monkeypatch):
 async def _replay_fixture(sm, *, prior_failure=False, execution_details=None):
     """One completed run with one scored result, ready to be re-judged."""
     async with sm() as s:
-        admin = (
-            await s.execute(select(User).where(User.email == "a@x.io"))
-        ).scalar_one_or_none() or await _admin(s)
+        admin = (await s.execute(select(User).where(User.email == "a@x.io"))).scalar_one_or_none() or await _admin(s)
         evaluation = Evaluation(name=f"E-{uuid.uuid4().hex[:8]}", family="STIX_BUNDLE")
         s.add(evaluation)
         await s.flush()
@@ -511,9 +517,7 @@ async def _replay_fixture(sm, *, prior_failure=False, execution_details=None):
         "missing_key_is_excluded",
     ],
 )
-async def test_a_replay_persists_the_judges_verdict_on_itself(
-    monkeypatch, prior_failure, verdict, excluded
-):
+async def test_a_replay_persists_the_judges_verdict_on_itself(monkeypatch, prior_failure, verdict, excluded):
     """A replay persists the judge's verdict on the result it re-judges.
 
     The endpoint recomputes the headline that reads this flag. Both directions
@@ -527,9 +531,7 @@ async def test_a_replay_persists_the_judges_verdict_on_itself(
 
     sm, cleanup = await _make_db()
     try:
-        run_id, result_id, admin_id = await _replay_fixture(
-            sm, prior_failure=prior_failure
-        )
+        run_id, result_id, admin_id = await _replay_fixture(sm, prior_failure=prior_failure)
 
         async def _judge(*_a, **_k):
             data = {
@@ -586,17 +588,13 @@ async def test_a_replay_persists_the_judges_verdict_on_itself(
         ),
     ],
 )
-async def test_a_replay_judges_against_the_tools_stored_with_the_result(
-    monkeypatch, execution_details, expected
-):
+async def test_a_replay_judges_against_the_tools_stored_with_the_result(monkeypatch, execution_details, expected):
     """A replay gives the judge the tool list stored with the result."""
     from app.api.v1.evaluations import replay_judge_result
 
     sm, cleanup = await _make_db()
     try:
-        run_id, result_id, admin_id = await _replay_fixture(
-            sm, execution_details=execution_details
-        )
+        run_id, result_id, admin_id = await _replay_fixture(sm, execution_details=execution_details)
         seen: dict = {}
 
         async def _judge(*_a, **kwargs):
@@ -639,9 +637,7 @@ async def _metric_rows(sm, result_id):
     async with sm() as s:
         rows = (
             await s.execute(
-                select(EvaluationMetric.key, EvaluationMetric.value).where(
-                    EvaluationMetric.result_id == result_id
-                )
+                select(EvaluationMetric.key, EvaluationMetric.value).where(EvaluationMetric.result_id == result_id)
             )
         ).all()
     return {key: value for key, value in rows}
@@ -682,12 +678,9 @@ async def test_a_reused_results_run_duration_is_the_judge_time(monkeypatch):
         fresh = await _metric_rows(sm, imported["junk"].id)
 
         assert reused["run_duration_seconds"] == 2.0, (
-            "the reused result's Run Duration came back as the total elapsed "
-            "time, claiming agent work no run performed"
+            "the reused result's Run Duration came back as the total elapsed time, claiming agent work no run performed"
         )
-        assert fresh["run_duration_seconds"] == 9.0, (
-            "a freshly executed result must still measure the whole execution"
-        )
+        assert fresh["run_duration_seconds"] == 9.0, "a freshly executed result must still measure the whole execution"
     finally:
         await cleanup()
 
@@ -797,9 +790,7 @@ async def test_a_rejected_metric_row_does_not_roll_back_the_import(monkeypatch):
     try:
         imported = await _round_trip(sm, monkeypatch, oversized_metric_key=True)
 
-        assert imported, (
-            "a metric row the column could not hold took the whole import with it"
-        )
+        assert imported, "a metric row the column could not hold took the whole import with it"
         # The package's substance is intact: flushed before the savepoint.
         assert imported["ok"].is_reused is True
         assert imported["junk"].is_judge_failure is True
@@ -826,9 +817,7 @@ async def test_an_unstorable_metric_key_costs_only_itself(monkeypatch):
         offending = await _metric_rows(sm, imported["junk"].id)
         assert offending["stix.envelope_validity"] == 90.0
         assert offending["judge_seconds"] == 2.0
-        assert not any(len(key) > 100 for key in offending), (
-            "a key the column cannot hold reached the table"
-        )
+        assert not any(len(key) > 100 for key in offending), "a key the column cannot hold reached the table"
 
         # The other results keep theirs: this fails if the run rolls back as a unit.
         clean = await _metric_rows(sm, imported["ok"].id)
@@ -893,19 +882,28 @@ async def test_a_run_reads_the_mode_it_recorded_and_its_fallbacks_never_the_eval
             await s.flush()
 
             ran = EvaluationResult(
-                run_id=legacy.id, agent_output="a", score=1.0,
+                run_id=legacy.id,
+                agent_output="a",
+                score=1.0,
                 execution_details={"execution_mode": "full_loop"},
             )
             fallback = EvaluationResult(
-                run_id=legacy.id, agent_output="b", score=1.0,
+                run_id=legacy.id,
+                agent_output="b",
+                score=1.0,
                 execution_details={"execution_mode": "llm_only_fallback"},
             )
             s.add_all([ran, fallback])
             await s.commit()
 
             listed = await evaluations_api.list_runs(
-                evaluation_id=str(evaluation.id), agent_id=None, model_id=None,
-                limit=20, offset=0, user=admin, db=s,
+                evaluation_id=str(evaluation.id),
+                agent_id=None,
+                model_id=None,
+                limit=20,
+                offset=0,
+                user=admin,
+                db=s,
             )
             modes = {r["id"]: (r["execution_mode"], r["fallback_entries"]) for r in listed}
             assert modes == {
@@ -1017,7 +1015,8 @@ async def test_a_copy_keeps_its_sources_mode_and_runs_an_unknown_one_as_llm_only
 
 async def test_an_evaluation_holding_an_unknown_mode_exports_as_llm_only_and_imports():
     """The export writes what the evaluation runs, so its own package is never a 422."""
-    from app.api.v1.evaluations import _streaming_response_to_bytes, export_evaluation, import_evaluation
+    from app.api.v1.evaluations import (_streaming_response_to_bytes,
+                                        export_evaluation, import_evaluation)
 
     sm, cleanup = await _make_db()
     try:
@@ -1027,7 +1026,9 @@ async def test_an_evaluation_holding_an_unknown_mode_exports_as_llm_only_and_imp
             s.add(evaluation)
             await s.commit()
 
-            response = await export_evaluation(evaluation_id=str(evaluation.id), request=_asgi_request(), user=admin, db=s)
+            response = await export_evaluation(
+                evaluation_id=str(evaluation.id), request=_asgi_request(), user=admin, db=s
+            )
             package = await _streaming_response_to_bytes(response)
             exported = json.loads(zipfile.ZipFile(io.BytesIO(package)).read("evaluation.json"))
             assert exported["evaluation"]["execution_mode"] == "llm_only"
@@ -1109,8 +1110,13 @@ async def test_a_run_serves_the_setting_it_recorded(field):
             await s.commit()
 
             listed = await evaluations_api.list_runs(
-                evaluation_id=str(evaluation.id), agent_id=None, model_id=None,
-                limit=20, offset=0, user=admin, db=s,
+                evaluation_id=str(evaluation.id),
+                agent_id=None,
+                model_id=None,
+                limit=20,
+                offset=0,
+                user=admin,
+                db=s,
             )
             served = {r["id"]: r[field] for r in listed}
             assert served == {str(run.id): recorded for recorded, run in runs.items()}
@@ -1166,13 +1172,9 @@ async def test_the_resume_secret_is_stored_encrypted_and_never_served_nor_export
     """The secret that signs the callbacks is a credential: encrypted at rest,
     masked in responses, kept by an update that does not send it, left out of
     the package, and an import brings none."""
-    from app.api.v1.evaluations import (
-        _streaming_response_to_bytes,
-        create_evaluation,
-        export_evaluation,
-        import_evaluation,
-        update_evaluation,
-    )
+    from app.api.v1.evaluations import (_streaming_response_to_bytes,
+                                        create_evaluation, export_evaluation,
+                                        import_evaluation, update_evaluation)
     from app.services.evaluation.resume_secret import resume_secret
 
     secret = "resume-secret-5519"
@@ -1260,13 +1262,13 @@ async def test_the_resume_secret_is_stored_encrypted_and_never_served_nor_export
 def test_a_secret_stored_in_clear_is_neither_served_nor_exported():
     """An older row holds the secret in clear until the migration
     encrypts it: no response or package carries it meanwhile."""
-    from app.services.evaluation.resume_secret import served_trigger_config, without_resume_secret
+    from app.services.evaluation.resume_secret import (served_trigger_config,
+                                                       without_resume_secret)
 
     legacy = {"await_callback": True, "resume_secret": "legacy-clear"}
 
     assert served_trigger_config(legacy) == {"await_callback": True}
     assert without_resume_secret(legacy) == {"await_callback": True}
-
 
 
 # ── An import is complete and atomic ─────────────────────────────────
@@ -1328,8 +1330,7 @@ def _headlines(run: EvaluationRun) -> dict:
     are the instance's own."""
     details = dict(run.headline_details or {})
     details["performance_excluded"] = [
-        {k: v for k, v in excluded.items() if k != "run_ids"}
-        for excluded in details.get("performance_excluded") or []
+        {k: v for k, v in excluded.items() if k != "run_ids"} for excluded in details.get("performance_excluded") or []
     ]
     return {
         "score": run.score,
@@ -1358,10 +1359,9 @@ async def test_an_imported_run_shows_the_headlines_of_its_source(monkeypatch, en
     metric rows, as a run's completion does (FR-116), with each run's scorer snapshot.
     A result whose entry was deleted still counts on the source, so it is exported and
     imported without an entry."""
-    from sqlalchemy import delete
-
     from app.services.evaluation.metrics import log_result_metrics
     from app.services.evaluation_engine import _compute_run_headlines
+    from sqlalchemy import delete
 
     _stub_agent_export(monkeypatch)
     sm, cleanup = await _make_db()
@@ -1385,8 +1385,8 @@ async def test_an_imported_run_shows_the_headlines_of_its_source(monkeypatch, en
             s.add(judge_off)
             await s.flush()
             for result in (
-                await s.execute(select(EvaluationResult).where(EvaluationResult.run_id == judged.id))
-            ).scalars().all():
+                (await s.execute(select(EvaluationResult).where(EvaluationResult.run_id == judged.id))).scalars().all()
+            ):
                 s.add(
                     EvaluationResult(
                         run_id=judge_off.id,
@@ -1400,10 +1400,14 @@ async def test_an_imported_run_shows_the_headlines_of_its_source(monkeypatch, en
                 result.execution_details = _measured(result.execution_details, 2.0)
             await s.flush()
             for result in (
-                await s.execute(
-                    select(EvaluationResult).join(EvaluationRun).where(EvaluationRun.evaluation_id == evaluation_id)
+                (
+                    await s.execute(
+                        select(EvaluationResult).join(EvaluationRun).where(EvaluationRun.evaluation_id == evaluation_id)
+                    )
                 )
-            ).scalars().all():
+                .scalars()
+                .all()
+            ):
                 await log_result_metrics(
                     s,
                     result_id=result.id,
@@ -1434,15 +1438,21 @@ async def test_an_imported_run_shows_the_headlines_of_its_source(monkeypatch, en
 
         async with sm() as s:
             imported_runs = (
-                await s.execute(select(EvaluationRun).where(EvaluationRun.evaluation_id == imported_id))
-            ).scalars().all()
+                (await s.execute(select(EvaluationRun).where(EvaluationRun.evaluation_id == imported_id)))
+                .scalars()
+                .all()
+            )
             without_entry = (
-                await s.execute(
-                    select(EvaluationResult.agent_output)
-                    .join(EvaluationRun)
-                    .where(EvaluationRun.evaluation_id == imported_id, EvaluationResult.entry_id.is_(None))
+                (
+                    await s.execute(
+                        select(EvaluationResult.agent_output)
+                        .join(EvaluationRun)
+                        .where(EvaluationRun.evaluation_id == imported_id, EvaluationResult.entry_id.is_(None))
+                    )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
         assert {run.model_id: _headlines(run) for run in imported_runs} == source
         assert sorted(without_entry) == (["ok", "ok"] if entry_deleted else [])
         assert source["m"]["score"] is not None
@@ -1872,9 +1882,7 @@ def _set(path: str, value):
         (_evaluation_json(_set("dependencies.datasets.0.position", 1.5)), "dependencies.datasets.0.position"),
         (_evaluation_json(_set("dependencies.agents.0.index", -1)), "dependencies.agents.0.index"),
         (
-            _evaluation_json(
-                lambda d: d["dependencies"]["datasets"].append(dict(d["dependencies"]["datasets"][0]))
-            ),
+            _evaluation_json(lambda d: d["dependencies"]["datasets"].append(dict(d["dependencies"]["datasets"][0]))),
             "datasets: index 0 is used twice",
         ),
         (
@@ -1894,7 +1902,10 @@ def _set(path: str, value):
         (_evaluation_json(_set("evaluation_runs.0.duration_seconds", "slow")), "evaluation_runs.0.duration_seconds"),
         (_evaluation_json(_set("evaluation_runs.0.model_id", "m" * 101)), "evaluation_runs.0.model_id"),
         (_evaluation_json(_set("evaluation_runs.0.trigger_reason", ["manual"])), "evaluation_runs.0.trigger_reason"),
-        (_evaluation_json(_set("evaluation_runs.0.persona_version_number", "v2")), "evaluation_runs.0.persona_version_number"),
+        (
+            _evaluation_json(_set("evaluation_runs.0.persona_version_number", "v2")),
+            "evaluation_runs.0.persona_version_number",
+        ),
         (_evaluation_json(_set("evaluation_runs.0.prompt_versions", ["p"])), "evaluation_runs.0.prompt_versions"),
         (_evaluation_json(_set("evaluation_runs.0.scorer_selection", "judge")), "evaluation_runs.0.scorer_selection"),
         (_evaluation_json(_set("evaluation_runs.0.error", "\ud800")), "evaluation_runs.0.error"),
@@ -1957,9 +1968,7 @@ async def test_an_import_keeps_which_runs_were_launched_together(monkeypatch):
             ]
 
         package = await _package_of(sm, evaluation_id, admin_id)
-        imported_ids = [
-            await _import_package(sm, admin_id, _evaluation_json(_launches)(package)) for _ in range(2)
-        ]
+        imported_ids = [await _import_package(sm, admin_id, _evaluation_json(_launches)(package)) for _ in range(2)]
 
         async with sm() as s:
             rows = (
@@ -2004,8 +2013,10 @@ async def test_a_run_names_its_agent_by_the_agents_index(monkeypatch):
 
         async with sm() as s:
             (agent_id,) = (
-                await s.execute(select(EvaluationAgent.agent_id).where(EvaluationAgent.evaluation_id == imported_id))
-            ).scalars().all()
+                (await s.execute(select(EvaluationAgent.agent_id).where(EvaluationAgent.evaluation_id == imported_id)))
+                .scalars()
+                .all()
+            )
             runs = (
                 await s.execute(
                     select(EvaluationRun.model_id, EvaluationRun.agent_id).where(
@@ -2166,4 +2177,3 @@ async def test_a_package_past_its_limits_is_a_413(monkeypatch, limit):
         assert await _row_counts(sm) == before
     finally:
         await cleanup()
-

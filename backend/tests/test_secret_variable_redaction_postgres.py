@@ -12,12 +12,12 @@ import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import pytest
-from sqlalchemy import select, text, update
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
-from app.core.redaction import SECRET_MARKER_RE, known_secrets_scope, remember_secret_value
+import pytest
+from app.core.redaction import (SECRET_MARKER_RE, known_secrets_scope,
+                                remember_secret_value)
 from app.core.security import encrypt_value
+from sqlalchemy import select, text, update
 from tests.agentic_gate_stub import stub_agentic_gate
 from tests.scratch_database import ALL_TABLES, scratch_database
 
@@ -254,18 +254,20 @@ async def test_a_paused_run_stores_markers_and_resumes_with_the_value(monkeypatc
 
 async def test_a_batched_core_insert_stores_markers_in_every_row():
     """asyncpg sends ``insert(...).returning(...)`` of several rows as one statement with flat parameters."""
-    from sqlalchemy import insert
-
     from app.models.activity import Activity
     from app.models.user import User
+    from sqlalchemy import insert
 
     variable_id = uuid.uuid4()
     async with scratch_database(
         "secretvarbatch", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True
     ) as db:
         owner = User(
-            id=uuid.uuid4(), email=f"owner-{uuid.uuid4().hex[:8]}@example.com", hashed_password="x",
-            full_name="Owner", role="user",
+            id=uuid.uuid4(),
+            email=f"owner-{uuid.uuid4().hex[:8]}@example.com",
+            hashed_password="x",
+            full_name="Owner",
+            role="user",
         )
         async with db.sessions() as seed:
             seed.add(owner)
@@ -276,7 +278,12 @@ async def test_a_batched_core_insert_stores_markers_in_every_row():
                 await core.execute(
                     insert(Activity).returning(Activity.id),
                     [
-                        {"user_id": owner.id, "activity_type": "notice", "title": "Run", "summary": f"echoed {SECRET} {n}"}
+                        {
+                            "user_id": owner.id,
+                            "activity_type": "notice",
+                            "title": "Run",
+                            "summary": f"echoed {SECRET} {n}",
+                        }
                         for n in range(3)
                     ],
                 )

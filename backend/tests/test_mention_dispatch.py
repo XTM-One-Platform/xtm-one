@@ -15,34 +15,26 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from fastapi import HTTPException
-
 from app.llm.base import ChatMessage
 from app.services import mention_dispatch
-from app.services.mention_dispatch import (
-    ANSWERED_BY_KEY,
-    MAX_MENTIONED_AGENTS,
-    MENTION_FAILED_KEY,
-    FoldedMentions,
-    MentionReply,
-    MentionTarget,
-    TurnMetering,
-    TurnRefusedError,
-    answer_folded_mentions,
-    answered_by_name,
-    attributed_reply,
-    build_mention_history,
-    dispatch_mentions,
-    folded_mention_history,
-    folded_mention_ids,
-    folded_mentions,
-    history_label,
-    parse_mentioned_agent_ids,
-    quota_refused,
-    resolve_mention_targets,
-    turn_lineup,
-)
+from app.services.mention_dispatch import (ANSWERED_BY_KEY,
+                                           MAX_MENTIONED_AGENTS,
+                                           MENTION_FAILED_KEY, FoldedMentions,
+                                           MentionReply, MentionTarget,
+                                           TurnMetering, TurnRefusedError,
+                                           answer_folded_mentions,
+                                           answered_by_name, attributed_reply,
+                                           build_mention_history,
+                                           dispatch_mentions,
+                                           folded_mention_history,
+                                           folded_mention_ids, folded_mentions,
+                                           history_label,
+                                           parse_mentioned_agent_ids,
+                                           quota_refused,
+                                           resolve_mention_targets,
+                                           turn_lineup)
 from app.tools.agent_loop import _CANCELLED_MESSAGE
+from fastapi import HTTPException
 
 A, B, C, D = (str(uuid.uuid4()) for _ in range(4))
 
@@ -98,9 +90,7 @@ async def _resolve(raw_ids, agents: dict, *, licensed=True, answering=None, role
         patch("app.api.v1.helpers.get_user_group_ids", AsyncMock(return_value=[])),
         patch("app.api.v1.platform.is_agentic_ai_licensed", AsyncMock(return_value=licensed)),
     ):
-        return await resolve_mention_targets(
-            db, user_id=uuid.uuid4(), raw_ids=raw_ids, answering_agent_id=answering
-        )
+        return await resolve_mention_targets(db, user_id=uuid.uuid4(), raw_ids=raw_ids, answering_agent_id=answering)
 
 
 @pytest.mark.asyncio
@@ -659,7 +649,8 @@ async def test_an_exhausted_budget_before_an_agent_starts_names_it_and_the_rest(
 
 
 def test_the_budget_is_one_chat_loop_floor():
-    from app.models.general_assistant_config import CHAT_MIN_LOOP_TIMEOUT_SECONDS
+    from app.models.general_assistant_config import \
+        CHAT_MIN_LOOP_TIMEOUT_SECONDS
 
     assert mention_dispatch.DISPATCH_BUDGET_SECONDS == CHAT_MIN_LOOP_TIMEOUT_SECONDS
 
@@ -832,8 +823,7 @@ def _enclosing_functions(tree: ast.AST, call: ast.Call) -> list[ast.AST]:
     return [
         node
         for node in ast.walk(tree)
-        if isinstance(node, ast.AsyncFunctionDef | ast.FunctionDef)
-        and any(child is call for child in ast.walk(node))
+        if isinstance(node, ast.AsyncFunctionDef | ast.FunctionDef) and any(child is call for child in ast.walk(node))
     ]
 
 
@@ -842,9 +832,7 @@ def test_every_mentioned_agent_run_is_charged_its_own_action_and_cannot_transfer
     calls = [
         node
         for node in ast.walk(tree)
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Name)
-        and node.func.id == "_run_mentioned_agent"
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "_run_mentioned_agent"
     ]
     assert len(calls) == 2, "one mentioned-agent run in the WebSocket turn, one in the REST turn"
     for call in calls:
@@ -988,9 +976,7 @@ def test_a_message_response_carries_its_attribution():
             llm_trace_id=None,
         )
 
-    attributed = _build_message_response(
-        message(MentionReply(_target(B, "Beta"), "x", failed=True).metadata())
-    )
+    attributed = _build_message_response(message(MentionReply(_target(B, "Beta"), "x", failed=True).metadata()))
     assert attributed.answered_by == {"agent_id": B, "agent_name": "Beta", "agent_icon": "Bot"}
     assert attributed.mention_failed is True
 

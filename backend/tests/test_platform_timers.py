@@ -7,24 +7,15 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-
-from app.models.platform_timer import (
-    TIMER_ARMED,
-    TIMER_FIRED,
-    TIMER_FIRED_UNHEARD,
-    TIMER_SKIPPED,
-    TIMER_STATES,
-    PlatformTimer,
-)
+from app.models.platform_timer import (TIMER_ARMED, TIMER_FIRED,
+                                       TIMER_FIRED_UNHEARD, TIMER_SKIPPED,
+                                       TIMER_STATES, PlatformTimer)
 from app.services import platform_events, platform_timers
-from app.services.builtin_tools.timers import TIMER_TOOL_NAMES, build_timer_tools
-from app.services.platform_timers import (
-    TIMER_DUE_EVENT,
-    TimerError,
-    check_payload,
-    parse_due,
-    timer_due_data,
-)
+from app.services.builtin_tools.timers import (TIMER_TOOL_NAMES,
+                                               build_timer_tools)
+from app.services.platform_timers import (TIMER_DUE_EVENT, TimerError,
+                                          check_payload, parse_due,
+                                          timer_due_data)
 
 _NOW = datetime(2026, 11, 5, 12, 0, tzinfo=UTC)
 

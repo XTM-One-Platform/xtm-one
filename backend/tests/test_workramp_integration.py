@@ -16,24 +16,23 @@ from urllib.parse import parse_qs
 
 import httpx
 import pytest
-from fastapi import HTTPException
-from starlette.datastructures import Headers, QueryParams
-
 from app.api.v1 import webhooks as webhook_routes
 from app.api.v1.integration_catalog import PROVIDER_CATALOG, build_dummy_token
 from app.integrations.providers import workramp
 from app.integrations.providers.workramp import _client, _tools
-from app.integrations.providers.workramp._client import build_workramp_token, parse_workramp_token
-from app.integrations.providers.workramp.webhooks import (
-    EVENT_TYPES,
-    TRIGGER_EVENTS,
-    is_delivery,
-    token_matches,
-    trigger_event,
-)
-from app.services.integration_read_only import integration_tool_access, withhold_write_tools
+from app.integrations.providers.workramp._client import (build_workramp_token,
+                                                         parse_workramp_token)
+from app.integrations.providers.workramp.webhooks import (EVENT_TYPES,
+                                                          TRIGGER_EVENTS,
+                                                          is_delivery,
+                                                          token_matches,
+                                                          trigger_event)
+from app.services.integration_read_only import (integration_tool_access,
+                                                withhold_write_tools)
 from app.services.integration_tools import PROVIDER_TOOLS
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from fastapi import HTTPException
+from starlette.datastructures import Headers, QueryParams
 
 US = "https://app.workramp.com"
 TOKEN = build_workramp_token(US, "acad-1", "wr-secret-token")

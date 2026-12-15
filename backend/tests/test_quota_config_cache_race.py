@@ -25,7 +25,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import quota
 
 _OLD = {"default": 10, "period": "monthly"}

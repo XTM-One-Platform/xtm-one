@@ -35,16 +35,10 @@ from collections.abc import Sequence
 from typing import Any
 
 from app.models.investigation import Investigation, InvestigationStep
-from app.services.investigation_events import (
-    executive_summary_payload,
-    goal_plan_payload,
-    step_payload,
-)
-from app.services.investigation_state import (
-    RunSummary,
-    duration_seconds,
-    summarize,
-)
+from app.services.investigation_events import (executive_summary_payload,
+                                               goal_plan_payload, step_payload)
+from app.services.investigation_state import (RunSummary, duration_seconds,
+                                              summarize)
 
 
 def serialize_investigation(
@@ -108,11 +102,7 @@ def serialize_investigation(
         "status": investigation.status,
         "end_reason": investigation.end_reason,
         "end_reason_code": investigation.end_reason_code,
-        "end_reason_params": (
-            dict(investigation.end_reason_params or {})
-            if investigation.end_reason_params
-            else None
-        ),
+        "end_reason_params": (dict(investigation.end_reason_params or {}) if investigation.end_reason_params else None),
         "leads_dropped": investigation.leads_dropped or 0,
         "max_iterations": investigation.max_iterations,
         "report": investigation.report,
@@ -130,9 +120,7 @@ def serialize_investigation(
         # block needs it to say "continuing an earlier run" rather than
         # presenting a partial plan as a fresh one.
         "continues_investigation_id": (
-            str(investigation.continues_investigation_id)
-            if investigation.continues_investigation_id
-            else None
+            str(investigation.continues_investigation_id) if investigation.continues_investigation_id else None
         ),
         "conversation_id": (str(investigation.conversation_id) if investigation.conversation_id else None),
         "assignment_run_id": (str(investigation.assignment_run_id) if investigation.assignment_run_id else None),

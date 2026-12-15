@@ -45,38 +45,26 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import and_, func, or_, select, update
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.config import settings
 from app.core.database import async_session
 from app.llm.video import STATE_RATE_LIMITED, STATE_UNAVAILABLE
 from app.models.orchestration import OrchestrationExecution
-from app.models.video_studio import (
-    JOB_CANCELLED,
-    JOB_FAILED,
-    JOB_PENDING,
-    JOB_READY,
-    JOB_RUNNING,
-    JOB_TERMINAL_STATUSES,
-    VideoClip,
-    VideoMusic,
-    VideoRender,
-    VideoTake,
-)
-from app.services.orchestration_engine import OWNER_GONE_STATE, LeaseHeartbeat, lease_heartbeat
+from app.models.video_studio import (JOB_CANCELLED, JOB_FAILED, JOB_PENDING,
+                                     JOB_READY, JOB_RUNNING,
+                                     JOB_TERMINAL_STATUSES, VideoClip,
+                                     VideoMusic, VideoRender, VideoTake)
+from app.services.orchestration_engine import (OWNER_GONE_STATE,
+                                               LeaseHeartbeat, lease_heartbeat)
 from app.services.video_studio import frame_qc, provider_waits, retention
-from app.services.video_studio.clips import (
-    end_attempt,
-    failed_regeneration,
-    fallback_state,
-    keeps_take,
-    regeneration_reason,
-    regeneration_state,
-    start_frame_file_id,
-    take_params,
-)
-from app.services.video_studio.provider_cooling import HELD_BY_PROVIDER, held_line
+from app.services.video_studio.clips import (end_attempt, failed_regeneration,
+                                             fallback_state, keeps_take,
+                                             regeneration_reason,
+                                             regeneration_state,
+                                             start_frame_file_id, take_params)
+from app.services.video_studio.provider_cooling import (HELD_BY_PROVIDER,
+                                                        held_line)
+from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 TAKE_ADAPTER = "video_take"
 RENDER_ADAPTER = "video_render"
@@ -629,7 +617,8 @@ async def reclaim_leaseless_renders(*, now: datetime | None = None, limit: int =
     """
     from app.services import orchestration_engine as engine
     from app.services.orchestration_adapters import register_builtin_adapters
-    from app.services.orchestration_reconciler import attempt_bound_of, run_dead_letter
+    from app.services.orchestration_reconciler import (attempt_bound_of,
+                                                       run_dead_letter)
 
     register_builtin_adapters()
     now = now or datetime.now(UTC)
@@ -740,7 +729,11 @@ def lane_counts(lane: str, running: list[tuple]) -> tuple[int, int]:
     """``(the jobs holding a slot of lane *lane*, the scene previews running on a lane of their own)`` among
     *running* - ``(adapter, lease owner, lent slot)`` of the renders and previews being made (:func:`holds_slot_of`)."""
     held = sum(1 for adapter, _owner, slot, *_ in running if holds_slot_of(lane, adapter, slot))
-    apart = sum(1 for adapter, _owner, slot, *_ in running if adapter == PREVIEW_ADAPTER and not holds_slot_of(lane, adapter, slot))
+    apart = sum(
+        1
+        for adapter, _owner, slot, *_ in running
+        if adapter == PREVIEW_ADAPTER and not holds_slot_of(lane, adapter, slot)
+    )
     return held, apart
 
 
@@ -771,7 +764,10 @@ async def _mark_lane_held(db: AsyncSession, execution: Any, now: datetime) -> No
             OrchestrationExecution.state == "pending",
             OrchestrationExecution.updated_at == execution.updated_at,
         )
-        .values(payload={**(execution.payload or {}), LANE_HELD_KEY: now.isoformat()}, updated_at=OrchestrationExecution.updated_at)
+        .values(
+            payload={**(execution.payload or {}), LANE_HELD_KEY: now.isoformat()},
+            updated_at=OrchestrationExecution.updated_at,
+        )
         .execution_options(synchronize_session=False)
     )
 
@@ -870,7 +866,8 @@ async def enqueue_again(db: AsyncSession, row: VideoRender, *, owed_to: uuid.UUI
     segments kept beside it (``render_segments``). A render whose execution is
     gone gets a new one, queued like any other.
     """
-    from app.services.orchestration_engine import head_of_queue, reset_execution
+    from app.services.orchestration_engine import (head_of_queue,
+                                                   reset_execution)
 
     row.owed_conversation_id = owed_to
     execution = None
@@ -910,12 +907,16 @@ async def jobs_in_flight(user_id: object) -> dict[str, list[str]]:
     async with async_session() as db:
         for kind, model in _MODELS.items():
             ids = (
-                await db.execute(
-                    select(model.id)
-                    .where(model.user_id == user_id, model.status.in_((JOB_PENDING, JOB_RUNNING)))
-                    .order_by(model.created_at)
+                (
+                    await db.execute(
+                        select(model.id)
+                        .where(model.user_id == user_id, model.status.in_((JOB_PENDING, JOB_RUNNING)))
+                        .order_by(model.created_at)
+                    )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             if ids:
                 found[kind] = [str(job_id) for job_id in ids]
     return found
@@ -957,7 +958,8 @@ async def resolve_job_ids(db: AsyncSession, asked: Mapping[str, list[Any]], user
     not found. Any other value is not found too, never dropped in silence.
     """
     from app.core.utils import safe_uuid
-    from app.services.builtin_tools.id_prefix import ambiguous_text, id_prefix, ids_by_prefix
+    from app.services.builtin_tools.id_prefix import (ambiguous_text,
+                                                      id_prefix, ids_by_prefix)
 
     ids: dict[str, list[str]] = {kind: [] for kind in asked}
     resolved: dict[str, str] = {}
@@ -1511,7 +1513,9 @@ async def queue_place(kind: str, row: Any, *, db: AsyncSession | None = None) ->
     else on a session of its own.
     """
     resuming = OrchestrationExecution.adapter_state.in_(RESUMING_STATES)
-    waiting = or_(OrchestrationExecution.adapter_state.is_(None), OrchestrationExecution.adapter_state.not_in(RESUMING_STATES))
+    waiting = or_(
+        OrchestrationExecution.adapter_state.is_(None), OrchestrationExecution.adapter_state.not_in(RESUMING_STATES)
+    )
 
     noticed: list[str] = []
 
@@ -1611,8 +1615,10 @@ async def _executions(execution_ids: list[uuid.UUID]) -> dict[uuid.UUID, Orchest
         return {}
     async with async_session() as db:
         rows = (
-            await db.execute(select(OrchestrationExecution).where(OrchestrationExecution.id.in_(execution_ids)))
-        ).scalars().all()
+            (await db.execute(select(OrchestrationExecution).where(OrchestrationExecution.id.in_(execution_ids))))
+            .scalars()
+            .all()
+        )
     return {row.id: row for row in rows}
 
 

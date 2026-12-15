@@ -24,18 +24,14 @@ from collections.abc import Iterator
 from types import ModuleType, SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
-
-from app.api.v1.settings import (
-    _env_managed_ga_fields,
-    _serialize_platform_settings,
-)
+from app.api.v1.settings import (_env_managed_ga_fields,
+                                 _serialize_platform_settings)
 from app.core.config import Settings
 from app.core.config import settings as app_settings
 from app.llm.env_models import models_env_locked
-from app.services.llm_provider_management import (
-    ensure_llm_provider_management_allowed,
-)
+from app.services.llm_provider_management import \
+    ensure_llm_provider_management_allowed
+from fastapi import HTTPException
 
 # Every DEFAULT_* attribute that feeds the locked-field computation, so a value
 # from the developer's own .env cannot make an assertion flaky.
@@ -94,9 +90,7 @@ def test_byollm_is_off_by_default():
 def test_provider_models_admin_curated_resolves_both_flags(editable, byollm, curated):
     """Either way of opting in curates the catalog; neither cancels the other."""
     assert (
-        Settings(
-            llm_provider_models_editable=editable, byollm_activated=byollm
-        ).provider_models_admin_curated
+        Settings(llm_provider_models_editable=editable, byollm_activated=byollm).provider_models_admin_curated
         is curated
     )
 
@@ -113,12 +107,7 @@ def test_provider_models_admin_curated_resolves_both_flags(editable, byollm, cur
     ],
 )
 def test_provider_management_env_only_lets_byollm_win(env_only, byollm, blocked):
-    assert (
-        Settings(
-            models_env_providing_only=env_only, byollm_activated=byollm
-        ).provider_management_env_only
-        is blocked
-    )
+    assert Settings(models_env_providing_only=env_only, byollm_activated=byollm).provider_management_env_only is blocked
 
 
 # ---------------------------------------------------------------------------
@@ -165,9 +154,7 @@ def _byollm_settings(**overrides):
         "builtin_embedding_server_model": "",
     }
     base.update(overrides)
-    base["provider_models_admin_curated"] = (
-        base["llm_provider_models_editable"] or base["byollm_activated"]
-    )
+    base["provider_models_admin_curated"] = base["llm_provider_models_editable"] or base["byollm_activated"]
     return SimpleNamespace(**base)
 
 

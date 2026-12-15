@@ -26,21 +26,14 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
 from app.llm.base import ChatMessage, FileRef
 from app.models.assignment import AssignmentRun
 from app.models.file_attachment import FileAttachment
 from app.models.user import User
-from app.services.assignment_engine import (
-    load_authorized_trigger_files,
-    load_run_generated_files,
-)
-from app.tools.base import (
-    FILE_SECTION_HEADER,
-    FileContext,
-    inlined_user_message_file_ids,
-    strip_file_section,
-)
+from app.services.assignment_engine import (load_authorized_trigger_files,
+                                            load_run_generated_files)
+from app.tools.base import (FILE_SECTION_HEADER, FileContext,
+                            inlined_user_message_file_ids, strip_file_section)
 
 
 class _Result:

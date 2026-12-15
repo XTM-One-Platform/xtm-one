@@ -29,39 +29,31 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from anthropic.types import (
-    InputJSONDelta,
-    Message,
-    MessageDeltaUsage,
-    RawContentBlockDeltaEvent,
-    RawContentBlockStartEvent,
-    RawContentBlockStopEvent,
-    RawMessageDeltaEvent,
-    RawMessageStartEvent,
-    RawMessageStopEvent,
-    TextBlock,
-    TextDelta,
-    ToolUseBlock,
-    Usage,
-)
+from anthropic.types import (InputJSONDelta, Message, MessageDeltaUsage,
+                             RawContentBlockDeltaEvent,
+                             RawContentBlockStartEvent,
+                             RawContentBlockStopEvent, RawMessageDeltaEvent,
+                             RawMessageStartEvent, RawMessageStopEvent,
+                             TextBlock, TextDelta, ToolUseBlock, Usage)
 from anthropic.types.raw_message_delta_event import Delta
-from google.genai import types as genai_types
-from openai.types.chat import ChatCompletionChunk
-from openai.types.chat.chat_completion_chunk import Choice, ChoiceDelta
-from openai.types.completion_usage import CompletionUsage
-
 from app.llm.anthropic_provider import AnthropicProvider
 from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse
 from app.llm.bedrock_provider import BedrockProvider, _usage_from_bedrock
 from app.llm.gemini_provider import GeminiProvider, _usage_from_gemini_metadata
-from app.llm.openai_compat import OpenAICompatibleProvider, extract_openai_usage
+from app.llm.openai_compat import (OpenAICompatibleProvider,
+                                   extract_openai_usage)
 from app.llm.openai_provider import OpenAIProvider
 from app.services import langfuse_tracing as lft
 from app.services.tracing.cost_calculator import ModelPrice, calculate_costs
 from app.services.tracing.local_sink import LocalPGSink
 from app.tools import agent_loop as al
-from app.tools.base import CallableToolExecutor, CompositeToolExecutor, ToolDefinition
+from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                            ToolDefinition)
 from app.tools.run_budget import RunBudget, count_usage_tokens
+from google.genai import types as genai_types
+from openai.types.chat import ChatCompletionChunk
+from openai.types.chat.chat_completion_chunk import Choice, ChoiceDelta
+from openai.types.completion_usage import CompletionUsage
 
 ANTHROPIC_MODEL = "claude-sonnet-4-6"
 GEMINI_MODEL = "gemini-2.5-flash"
@@ -192,9 +184,7 @@ def _bedrock(*streams: list) -> BedrockProvider:
 def _openai(*streams: list) -> OpenAIProvider:
     provider = OpenAIProvider(api_key="sk-test")
     create = AsyncMock(side_effect=[_AsyncScript(items) for items in streams])
-    provider.client = SimpleNamespace(
-        chat=SimpleNamespace(completions=SimpleNamespace(create=create))
-    )
+    provider.client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
     return provider
 
 
@@ -203,9 +193,7 @@ def _compat(*streams: list) -> OpenAICompatibleProvider:
     a ``chat_stream`` of its own, the shared consumer for tool calls."""
     provider = OpenAICompatibleProvider(api_key="sk-test")
     create = AsyncMock(side_effect=[_AsyncScript(items) for items in streams])
-    provider.client = SimpleNamespace(
-        chat=SimpleNamespace(completions=SimpleNamespace(create=create))
-    )
+    provider.client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
     return provider
 
 
@@ -235,14 +223,10 @@ def _a_start(input_tokens: int, *, cache_read: int = 0, cache_write: int = 0):
 
 def _a_text(*texts: str) -> list:
     events: list = [
-        RawContentBlockStartEvent(
-            type="content_block_start", index=0, content_block=TextBlock(type="text", text="")
-        )
+        RawContentBlockStartEvent(type="content_block_start", index=0, content_block=TextBlock(type="text", text=""))
     ]
     events += [
-        RawContentBlockDeltaEvent(
-            type="content_block_delta", index=0, delta=TextDelta(type="text_delta", text=text)
-        )
+        RawContentBlockDeltaEvent(type="content_block_delta", index=0, delta=TextDelta(type="text_delta", text=text))
         for text in texts
     ]
     events.append(RawContentBlockStopEvent(type="content_block_stop", index=0))
@@ -298,9 +282,7 @@ def _a_opening() -> RawMessageStartEvent:
 def _g_chunk(text: str, *, prompt: int, candidates: int):
     return genai_types.GenerateContentResponse(
         candidates=[
-            genai_types.Candidate(
-                content=genai_types.Content(role="model", parts=[genai_types.Part(text=text)])
-            )
+            genai_types.Candidate(content=genai_types.Content(role="model", parts=[genai_types.Part(text=text)]))
         ],
         usage_metadata=genai_types.GenerateContentResponseUsageMetadata(
             prompt_token_count=prompt,
@@ -364,9 +346,7 @@ def _o_usage(prompt: int, completion: int) -> ChatCompletionChunk:
         created=0,
         model=OPENAI_MODEL,
         choices=[],
-        usage=CompletionUsage(
-            prompt_tokens=prompt, completion_tokens=completion, total_tokens=prompt + completion
-        ),
+        usage=CompletionUsage(prompt_tokens=prompt, completion_tokens=completion, total_tokens=prompt + completion),
     )
 
 
@@ -476,9 +456,7 @@ async def _flush_through_sink(root: dict, response: ChatResponse | None):
         patch("app.services.tracing.local_sink.resolve_model_price", price),
         patch("app.services.tracing.local_sink.resolve_model_price_any", price),
     ):
-        await LocalPGSink(session_factory=lambda: None)._flush_trace_with_session(
-            session, trace, spans
-        )
+        await LocalPGSink(session_factory=lambda: None)._flush_trace_with_session(session, trace, spans)
     trace_row = session.added[0]
     generations = [row for row in session.added_all if row.type == "GENERATION"]
     return trace_row, generations
@@ -517,8 +495,13 @@ async def test_anthropic_cancel_after_message_start_records_the_reported_input()
     budget, root = _budget(), _root_trace_ctx()
 
     response = await _run_loop(
-        llm, root, tools=tools, executor=executor, on_token=_on_token,
-        cancel_event=cancel, budget=budget,
+        llm,
+        root,
+        tools=tools,
+        executor=executor,
+        on_token=_on_token,
+        cancel_event=cancel,
+        budget=budget,
     )
 
     assert response.stop_reason == "cancelled"
@@ -530,9 +513,7 @@ async def test_anthropic_cancel_after_message_start_records_the_reported_input()
     assert generations[0].level == "ERROR"
     _assert_span_carries(generations[0], A_START_USAGE)
     assert trace_row.input_tokens == lft._normalize_usage(A_START_USAGE)["input"]
-    assert trace_row.total_cost == calculate_costs(
-        lft._normalize_usage(A_START_USAGE), _price()
-    )["total_cost"]
+    assert trace_row.total_cost == calculate_costs(lft._normalize_usage(A_START_USAGE), _price())["total_cost"]
 
 
 @pytest.mark.asyncio
@@ -545,14 +526,16 @@ async def test_anthropic_cancel_after_text_deltas_never_estimates_output():
         if chunk == "two ":
             cancel.set()
 
-    llm = _anthropic(
-        [_a_opening(), *_a_text("One ", "two ", "three ", "four"), HANG]
-    )
+    llm = _anthropic([_a_opening(), *_a_text("One ", "two ", "three ", "four"), HANG])
     budget, root = _budget(), _root_trace_ctx()
 
     response = await _run_loop(
-        llm, root, tools=None, on_token=_stop_on_second_chunk,
-        cancel_event=cancel, budget=budget,
+        llm,
+        root,
+        tools=None,
+        on_token=_stop_on_second_chunk,
+        cancel_event=cancel,
+        budget=budget,
     )
 
     assert response.stop_reason == "cancelled"
@@ -569,14 +552,10 @@ async def test_anthropic_task_cancel_after_message_delta_records_the_cumulative_
     cancellation still propagates, and the output ``message_delta`` reported
     rides with the input on the span and the budget."""
     parked = asyncio.Event()
-    llm = _anthropic(
-        [_a_opening(), *_a_text("Hello"), _a_delta(57), _Do(parked.set), HANG]
-    )
+    llm = _anthropic([_a_opening(), *_a_text("Hello"), _a_delta(57), _Do(parked.set), HANG])
     budget, root = _budget(), _root_trace_ctx()
 
-    run = asyncio.ensure_future(
-        _run_loop(llm, root, tools=None, on_token=_on_token, budget=budget)
-    )
+    run = asyncio.ensure_future(_run_loop(llm, root, tools=None, on_token=_on_token, budget=budget))
     await asyncio.wait_for(parked.wait(), timeout=5)
     run.cancel()
     with pytest.raises(asyncio.CancelledError):
@@ -607,16 +586,20 @@ async def test_anthropic_timeout_records_the_aborted_attempt_and_the_retry():
         patch.object(al, "_LLM_TIMEOUT_RETRY_BACKOFF_SECS", 0.01),
     ):
         response = await _run_loop(
-            llm, root, tools=tools, executor=executor, on_token=_on_token,
-            budget=budget, wall_clock_deadline=time.monotonic() + 120,
+            llm,
+            root,
+            tools=tools,
+            executor=executor,
+            on_token=_on_token,
+            budget=budget,
+            wall_clock_deadline=time.monotonic() + 120,
         )
 
     assert response.content == "Done."
     final = {"input_tokens": 1_500, "output_tokens": 40}
     assert budget.spent_tokens == count_usage_tokens(A_START_USAGE) + count_usage_tokens(final)
     assert budget.spent_cost_usd == (
-        calculate_costs(A_START_USAGE, _price())["total_cost"]
-        + calculate_costs(final, _price())["total_cost"]
+        calculate_costs(A_START_USAGE, _price())["total_cost"] + calculate_costs(final, _price())["total_cost"]
     )
     _trace_row, generations = await _flush_through_sink(root, response)
     assert len(generations) == 2
@@ -641,8 +624,14 @@ async def test_gemini_cancel_after_two_cumulative_chunks_records_the_latest_coun
     budget, root = _budget(), _root_trace_ctx()
 
     response = await _run_loop(
-        llm, root, tools=tools, executor=executor, on_token=_on_token,
-        model=GEMINI_MODEL, cancel_event=cancel, budget=budget,
+        llm,
+        root,
+        tools=tools,
+        executor=executor,
+        on_token=_on_token,
+        model=GEMINI_MODEL,
+        cancel_event=cancel,
+        budget=budget,
     )
 
     # Cumulative counts: the second chunk's, never the two added together.
@@ -681,8 +670,14 @@ async def test_bedrock_cancel_before_metadata_records_nothing():
 
     try:
         response = await _run_loop(
-            llm, root, tools=tools, executor=executor, on_token=_on_token,
-            model=BEDROCK_MODEL, cancel_event=cancel, budget=budget,
+            llm,
+            root,
+            tools=tools,
+            executor=executor,
+            on_token=_on_token,
+            model=BEDROCK_MODEL,
+            cancel_event=cancel,
+            budget=budget,
         )
     finally:
         gate.opened.set()
@@ -699,9 +694,7 @@ async def test_bedrock_cancel_before_metadata_records_nothing():
 
 @pytest.mark.asyncio
 async def test_bedrock_abort_after_metadata_records_it():
-    llm = _bedrock(
-        [*_b_text("Hi"), _b_stop(), _b_metadata(900, 30), ConnectionError("reset by peer")]
-    )
+    llm = _bedrock([*_b_text("Hi"), _b_stop(), _b_metadata(900, 30), ConnectionError("reset by peer")])
     tools, executor, _ran = _lookup_tools()
     budget, root = _budget(), _root_trace_ctx()
 
@@ -738,15 +731,19 @@ async def test_bedrock_abort_after_metadata_records_it():
 @pytest.mark.asyncio
 async def test_openai_cancel_before_the_usage_chunk_records_nothing():
     cancel = asyncio.Event()
-    llm = _openai(
-        [_o_chunk("Hi"), _o_chunk(" there", finish_reason="stop"), _Do(cancel.set), HANG]
-    )
+    llm = _openai([_o_chunk("Hi"), _o_chunk(" there", finish_reason="stop"), _Do(cancel.set), HANG])
     tools, executor, _ran = _lookup_tools()
     budget, root = _budget(), _root_trace_ctx()
 
     response = await _run_loop(
-        llm, root, tools=tools, executor=executor, on_token=_on_token,
-        model=OPENAI_MODEL, cancel_event=cancel, budget=budget,
+        llm,
+        root,
+        tools=tools,
+        executor=executor,
+        on_token=_on_token,
+        model=OPENAI_MODEL,
+        cancel_event=cancel,
+        budget=budget,
     )
 
     assert response.stop_reason == "cancelled"
@@ -803,9 +800,7 @@ async def test_openai_abort_after_the_usage_chunk_records_it():
 def _normal_end_cases() -> list:
     return [
         pytest.param(
-            lambda: _anthropic(
-                [_a_opening(), *_a_text("All done."), _a_delta(40), _a_stop()]
-            ),
+            lambda: _anthropic([_a_opening(), *_a_text("All done."), _a_delta(40), _a_stop()]),
             ANTHROPIC_MODEL,
             {**A_START_USAGE, "output_tokens": 40},
             id="anthropic",
@@ -828,9 +823,7 @@ def _normal_end_cases() -> list:
             id="bedrock",
         ),
         pytest.param(
-            lambda: _openai(
-                [_o_chunk("All done.", finish_reason="stop"), _o_usage(800, 20)]
-            ),
+            lambda: _openai([_o_chunk("All done.", finish_reason="stop"), _o_usage(800, 20)]),
             OPENAI_MODEL,
             {"prompt_tokens": 800, "completion_tokens": 20, "total_tokens": 820},
             id="openai",
@@ -840,15 +833,18 @@ def _normal_end_cases() -> list:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("make_llm", "model", "final_usage"), _normal_end_cases())
-async def test_a_normally_ended_stream_is_recorded_once_and_unchanged(
-    make_llm, model, final_usage
-):
+async def test_a_normally_ended_stream_is_recorded_once_and_unchanged(make_llm, model, final_usage):
     tools, executor, _ran = _lookup_tools()
     budget, root = _budget(), _root_trace_ctx()
 
     response = await _run_loop(
-        make_llm(), root, tools=tools, executor=executor, on_token=_on_token,
-        model=model, budget=budget,
+        make_llm(),
+        root,
+        tools=tools,
+        executor=executor,
+        on_token=_on_token,
+        model=model,
+        budget=budget,
     )
 
     assert response.content == "All done."
@@ -917,14 +913,10 @@ def _text_normal_end_cases() -> list:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("make_llm", "model", "final_usage"), _text_normal_end_cases())
-async def test_every_provider_records_a_normally_ended_text_stream_once_and_unchanged(
-    make_llm, model, final_usage
-):
+async def test_every_provider_records_a_normally_ended_text_stream_once_and_unchanged(make_llm, model, final_usage):
     budget, root = _budget(), _root_trace_ctx()
 
-    response = await _run_loop(
-        make_llm(), root, tools=None, on_token=_on_token, model=model, budget=budget
-    )
+    response = await _run_loop(make_llm(), root, tools=None, on_token=_on_token, model=model, budget=budget)
 
     assert response.content == "All done."
     assert response.usage == final_usage
@@ -962,9 +954,7 @@ def _text_cut_after_usage_cases() -> list:
             id="gemini",
         ),
         pytest.param(
-            lambda: _bedrock(
-                [*_b_text("Hi"), _b_stop(), _b_metadata(900, 30), ConnectionError("reset by peer")]
-            ),
+            lambda: _bedrock([*_b_text("Hi"), _b_stop(), _b_metadata(900, 30), ConnectionError("reset by peer")]),
             BEDROCK_MODEL,
             _usage_from_bedrock({"inputTokens": 900, "outputTokens": 30}),
             id="bedrock",
@@ -992,9 +982,7 @@ async def test_a_text_stream_failing_after_its_usage_records_it_once(make_llm, m
     budget, root = _budget(), _root_trace_ctx()
 
     with pytest.raises(ConnectionError):
-        await _run_loop(
-            make_llm(), root, tools=None, on_token=_on_token, model=model, budget=budget
-        )
+        await _run_loop(make_llm(), root, tools=None, on_token=_on_token, model=model, budget=budget)
 
     _assert_budget_debited(budget, reported)
     _trace_row, generations = await _flush_through_sink(root, None)
@@ -1023,9 +1011,7 @@ async def test_a_text_stream_failing_before_its_usage_records_nothing(make_llm, 
     budget, root = _budget(), _root_trace_ctx()
 
     with pytest.raises(ConnectionError):
-        await _run_loop(
-            make_llm(), root, tools=None, on_token=_on_token, model=model, budget=budget
-        )
+        await _run_loop(make_llm(), root, tools=None, on_token=_on_token, model=model, budget=budget)
 
     assert budget.spent_tokens == 0
     _trace_row, generations = await _flush_through_sink(root, None)
@@ -1057,8 +1043,13 @@ async def test_a_cancel_right_after_the_end_usage_is_not_counted_twice(tail):
     budget, root = _budget(), _root_trace_ctx()
 
     response = await _run_loop(
-        llm, root, tools=tools, executor=executor, on_token=_on_token,
-        cancel_event=cancel, budget=budget,
+        llm,
+        root,
+        tools=tools,
+        executor=executor,
+        on_token=_on_token,
+        cancel_event=cancel,
+        budget=budget,
     )
 
     final = {**A_START_USAGE, "output_tokens": 40}
@@ -1089,8 +1080,13 @@ async def test_a_cancel_after_a_completed_call_keeps_its_usage_once():
     budget, root = _budget(), _root_trace_ctx()
 
     response = await _run_loop(
-        llm, root, tools=tools, executor=composite, on_token=_on_token,
-        cancel_event=cancel, budget=budget,
+        llm,
+        root,
+        tools=tools,
+        executor=composite,
+        on_token=_on_token,
+        cancel_event=cancel,
+        budget=budget,
     )
 
     completed = {**A_START_USAGE, "output_tokens": 25}
@@ -1156,9 +1152,7 @@ async def test_an_aborted_continuation_records_what_its_stream_reported_once():
 
     llm = _anthropic([_a_start(2_000), *_a_text("more ", "text"), HANG])
     merged: list[dict] = []
-    truncated = ChatResponse(
-        content="Part one", model=ANTHROPIC_MODEL, stop_reason="max_tokens"
-    )
+    truncated = ChatResponse(content="Part one", model=ANTHROPIC_MODEL, stop_reason="max_tokens")
 
     with pytest.raises(al._CancelledMidCallError):
         await al._continue_truncated_response(
@@ -1199,8 +1193,12 @@ async def test_an_aborted_forced_answer_records_what_its_stream_reported_once():
     budget, root = _budget(), _root_trace_ctx()
 
     response = await _run_loop(
-        llm, root, tools=None, on_token=_stop_on_the_synthesis,
-        cancel_event=cancel, budget=budget,
+        llm,
+        root,
+        tools=None,
+        on_token=_stop_on_the_synthesis,
+        cancel_event=cancel,
+        budget=budget,
     )
 
     calls = (
@@ -1211,9 +1209,7 @@ async def test_an_aborted_forced_answer_records_what_its_stream_reported_once():
     assert response.stop_reason == "cancelled"
     assert response.usage == {"input_tokens": 3_300, "output_tokens": 6}
     assert budget.spent_tokens == sum(count_usage_tokens(usage) for usage in calls)
-    assert budget.spent_cost_usd == sum(
-        calculate_costs(usage, _price())["total_cost"] for usage in calls
-    )
+    assert budget.spent_cost_usd == sum(calculate_costs(usage, _price())["total_cost"] for usage in calls)
     trace_row, _generations = await _flush_through_sink(root, response)
     assert trace_row.input_tokens == 3_300
 
@@ -1309,9 +1305,7 @@ async def test_the_non_streaming_fallback_reports_the_usage_it_received():
 
         async def chat(self, messages, model=None, **kwargs):
             assert "usage_sink" not in kwargs
-            return ChatResponse(
-                content="answer", model="m", usage={"input_tokens": 30, "output_tokens": 4}
-            )
+            return ChatResponse(content="answer", model="m", usage={"input_tokens": 30, "output_tokens": 4})
 
         async def embed(self, text, model=None):
             return [0.0]
@@ -1336,9 +1330,7 @@ def test_an_error_close_keeps_the_usage_it_is_given_and_only_that():
     with_usage = lft.start_llm_generation(iter_ctx, model="test-model")
     without_usage = lft.start_llm_generation(iter_ctx, model="test-model")
 
-    lft.end_generation(
-        with_usage, error=asyncio.CancelledError(), usage={"input_tokens": 5, "output_tokens": 2}
-    )
+    lft.end_generation(with_usage, error=asyncio.CancelledError(), usage={"input_tokens": 5, "output_tokens": 2})
     lft.end_generation(without_usage, error=asyncio.CancelledError())
 
     first, second = root["local_spans"]
@@ -1385,9 +1377,7 @@ def test_an_error_end_of_the_root_trace_keeps_the_usage_it_is_given_and_only_tha
         lft.end_trace(root, error="The client disconnected", usage=usage)
 
     rollups = [
-        update["metadata"]["total_usage"]
-        for update in span.updates
-        if "total_usage" in (update.get("metadata") or {})
+        update["metadata"]["total_usage"] for update in span.updates if "total_usage" in (update.get("metadata") or {})
     ]
     trace, _spans = submit.call_args.args
     assert span.ended

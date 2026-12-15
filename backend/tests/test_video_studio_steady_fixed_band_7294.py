@@ -22,10 +22,12 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-
 from app.services.video_studio import capture_rate, scroll_pacing
-from tests.test_video_studio_paced_bands_7033 import RATIO, S_END, S_START, _decoded, _offset, _page
-from tests.test_video_studio_sticky_bands_7098 import BAR_CSS, WIDTH, _bar, _keyframes, _take, _view_bar
+from tests.test_video_studio_paced_bands_7033 import (RATIO, S_END, S_START,
+                                                      _decoded, _offset, _page)
+from tests.test_video_studio_sticky_bands_7098 import (BAR_CSS, WIDTH, _bar,
+                                                       _keyframes, _take,
+                                                       _view_bar)
 
 KWARGS = {"ratio": 1.0, "top": 0, "left": 0, "right": WIDTH}
 STILL_BOX = (0.0, 0.0, float(WIDTH), 60.0, "fixed")
@@ -91,7 +93,9 @@ def _bar_frames(tmp_path, monkeypatch, *, steady: bool):
     box = [0, 0, 800, BAR_CSS, "fixed"]
     # The bar repainted lighter once the scroll settled (a badge): no keyframe-wide still band strips it, the bar is a
     # band of the moving part as on a live page.
-    frames, events = _take(tmp_path, lambda offset, t: _view_bar(page, offset, shade=12 if t > 3.2 else 0), fixed=[box, box])
+    frames, events = _take(
+        tmp_path, lambda offset, t: _view_bar(page, offset, shade=12 if t > 3.2 else 0), fixed=[box, box]
+    )
     monkeypatch.setattr(scroll_pacing, "pinned_bands", _missing(scroll_pacing.pinned_bands, (3, 4, 5)))
     if not steady:
         monkeypatch.setattr(scroll_pacing, "steady_bands", lambda *args, **kwargs: [])
@@ -122,7 +126,7 @@ def test_a_fixed_bar_missed_on_three_keyframes_in_a_row_never_moves_nor_blinks(t
     assert top <= 2 and abs(height - BAR_CSS) <= 3, scroll["pinned"]
     # Never a second copy of the bar under it: no row below the bar painted the bar's own flat colour across.
     bar = BAR_CSS * RATIO
-    for t, name in paced.frames[:: 4]:
+    for t, name in paced.frames[::4]:
         below = _decoded(tmp_path / name)[bar:]
         like_bar = (np.abs(below - np.array([20, 26, 44])).max(axis=2) < 6).mean(axis=1) > 0.9
         assert like_bar.sum() < 4, f"a copy of the bar at {t:.3f} s"
@@ -136,12 +140,22 @@ def test_without_the_steady_rows_the_same_take_draws_the_bar_off_its_place(tmp_p
 # ── a page settling on a step that holds it ─────────────────────────────
 
 SETTLING = {"t": [10.0, 12.0], "frames": 60, "synthesised": 52, "share": 0.867, "fps": 30, "step": 4, "settling": True}
-MOVING = {"t": [3.0, 4.5], "frames": 45, "synthesised": 33, "share": 0.733, "fps": 30, "step": 1, "canvas": "canvas#graph"}
+MOVING = {
+    "t": [3.0, 4.5],
+    "frames": 45,
+    "synthesised": 33,
+    "share": 0.733,
+    "fps": 30,
+    "step": 1,
+    "canvas": "canvas#graph",
+}
 
 
 def test_a_settling_stretch_is_said_advisory_never_motion_that_will_step():
     notes = capture_rate.motion_notes({"stepping": [SETTLING]})
-    assert notes == ["Settling (advisory) at step 4 (the page drew on 2.0 s on a step that holds it): nothing to record again."]
+    assert notes == [
+        "Settling (advisory) at step 4 (the page drew on 2.0 s on a step that holds it): nothing to record again."
+    ]
     assert not any("will step" in note for note in notes)
     both = capture_rate.motion_notes({"stepping": [MOVING, SETTLING]})
     assert both[0].startswith("Stepping motion at step 1") and both[0].endswith("its motion will step.")

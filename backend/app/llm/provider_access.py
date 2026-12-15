@@ -62,14 +62,12 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from app.models.group import GroupMember
 from sqlalchemy import select
 
-from app.models.group import GroupMember
-
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.models.llm_config import LLMProviderConfig
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 
 NO_USABLE_PROVIDER_MESSAGE = (
@@ -344,9 +342,7 @@ async def ensure_not_excluded(db: AsyncSession, config: Any, capability: str, us
     """
     if config is None:
         return
-    audience = await load_provider_audience(
-        db, user_id, with_groups=bool(getattr(config, "excluded_group_ids", None))
-    )
+    audience = await load_provider_audience(db, user_id, with_groups=bool(getattr(config, "excluded_group_ids", None)))
     if audience.ai_disabled:
         raise ProviderNotUsableError(ai_disabled_message())
     if has_exclusions(config) and is_excluded(config, audience):
@@ -422,9 +418,7 @@ class ProviderRouting:
         if self.audience.ai_disabled:
             return ai_disabled_message()
         excluded_only = all(
-            self.is_withheld(c.id) and canonical_id(c.id) in self.excluded_ids
-            for c in self.configs
-            if _lists(c, model)
+            self.is_withheld(c.id) and canonical_id(c.id) in self.excluded_ids for c in self.configs if _lists(c, model)
         )
         template = EXCLUDED_MODEL_MESSAGE if excluded_only else RESERVED_MODEL_MESSAGE
         return template.format(model=model)
@@ -588,9 +582,7 @@ async def _missing_ids(db: AsyncSession, model: Any, ids: list[str]) -> list[str
     if not ids:
         return []
     rows = await db.execute(
-        select(model.id)
-        .where(model.id.in_([uuid.UUID(i) for i in ids]))
-        .with_for_update(read=True, key_share=True)
+        select(model.id).where(model.id.in_([uuid.UUID(i) for i in ids])).with_for_update(read=True, key_share=True)
     )
     found = {str(i) for i in rows.scalars().all()}
     return [i for i in ids if i not in found]

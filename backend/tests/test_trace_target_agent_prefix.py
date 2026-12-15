@@ -11,9 +11,8 @@ from __future__ import annotations
 import uuid
 from types import SimpleNamespace
 
-import pytest
-
 import app.services.builtin_tools.traces as traces_module
+import pytest
 from app.tools.base import ToolCall
 
 

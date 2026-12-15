@@ -14,10 +14,10 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-from sqlalchemy.dialects import postgresql
-
 from app.models.video_studio import JOB_FAILED, JOB_READY, VideoRender
-from app.services.video_studio import jobs, projects, render_process, render_segments
+from app.services.video_studio import (jobs, projects, render_process,
+                                       render_segments)
+from sqlalchemy.dialects import postgresql
 
 POST_FRAME_STAGES = (
     "Preparing the music",

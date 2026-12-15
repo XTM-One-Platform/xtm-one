@@ -17,12 +17,12 @@ are queued fakes.
 import uuid
 from typing import Any
 
+import app.services.work_item as wi_service
 import pytest
+from app.services.company_managed_writes import (CompanyManagedWriter,
+                                                 agent_writer)
 from sqlalchemy import false, literal_column
 from sqlalchemy.dialects import postgresql
-
-import app.services.work_item as wi_service
-from app.services.company_managed_writes import CompanyManagedWriter, agent_writer
 
 CM_AGENT = agent_writer(is_company_managed=True, agent_id=uuid.uuid4())
 

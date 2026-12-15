@@ -8,17 +8,11 @@ were kept past the cap. A policy without it keeps the roll by age and warns.
 
 import uuid
 
-import pytest
-
 import app.services.shared_state as shared_state_service
-from app.services.shared_state import (
-    apply_list_ops,
-    retention_protect,
-    retention_shape,
-    retention_usage,
-    roll_lists,
-    value_size,
-)
+import pytest
+from app.services.shared_state import (apply_list_ops, retention_protect,
+                                       retention_shape, retention_usage,
+                                       roll_lists, value_size)
 from tests.test_shared_state_list_ops import COMPANY_AGENT, _Session, _state
 
 TERMINAL = {"state": {"in": ["merged", "closed"]}}

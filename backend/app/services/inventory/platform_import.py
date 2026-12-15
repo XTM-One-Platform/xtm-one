@@ -37,23 +37,17 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any, Literal
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.utils import format_exception_message
 from app.services.inventory.connectors.microsoft import os_family
-from app.services.organization.profile import (
-    ASSET_CRITICALITIES,
-    ASSET_ENVIRONMENTS,
-    ASSET_SUBCATEGORIES,
-    ASSET_TAXONOMY,
-    INTERNET_FACING,
-    LEGACY_ASSET_TYPES,
-    AssetEntry,
-    AssetGroupEntry,
-    OrganizationProfile,
-    PrimaryAsset,
-    SoftwareEntry,
-)
+from app.services.organization.profile import (ASSET_CRITICALITIES,
+                                               ASSET_ENVIRONMENTS,
+                                               ASSET_SUBCATEGORIES,
+                                               ASSET_TAXONOMY, INTERNET_FACING,
+                                               LEGACY_ASSET_TYPES, AssetEntry,
+                                               AssetGroupEntry,
+                                               OrganizationProfile,
+                                               PrimaryAsset, SoftwareEntry)
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -1210,7 +1204,8 @@ def opencti_filter_group(filters: dict[str, Any]) -> dict[str, Any] | None:
 async def source_statuses(db: AsyncSession, *, user_id: uuid.UUID) -> dict[str, SourceStatus]:
     """Whether each platform is connected for this administrator (no platform is assumed installed)."""
     from app.services.ctem_metrics_collector import _user_creds
-    from app.services.inventory.opencrq_primary_assets import _opencrq_connection
+    from app.services.inventory.opencrq_primary_assets import \
+        _opencrq_connection
 
     statuses: dict[str, SourceStatus] = {}
     for source in ("openaev", "opencti"):
@@ -1640,7 +1635,8 @@ async def _read_opencti(
 ) -> ReadResult:
     from app.integrations.providers.opencti._common import _client, _graphql
     from app.services.ctem_metrics_collector import _user_creds
-    from app.services.organization.opencti_pirs import opencti_pirs, read_all_pirs
+    from app.services.organization.opencti_pirs import (opencti_pirs,
+                                                        read_all_pirs)
 
     creds = await _user_creds(db, user_id, "opencti")
     if creds is None:
@@ -1686,9 +1682,8 @@ async def _read_opencti(
 
 async def pushed_primary_asset_ids(db: AsyncSession) -> set[str]:
     """The OpenCRQ primary assets the outbound primary-asset syncs created (#5263): XTM One's, never imported."""
-    from sqlalchemy import select
-
     from app.models.organization_profile import OrganizationContextSync
+    from sqlalchemy import select
 
     rows = await db.execute(
         select(OrganizationContextSync.outbound_ids).where(
@@ -1709,7 +1704,8 @@ async def _read_opencrq(db: AsyncSession, user_id: str, filters: dict[str, Any])
     (the wrong layer, before #1591) are removed by the import.
     """
     from app.integrations.providers.opencrq._common import _resolve_tenant
-    from app.services.inventory.opencrq_primary_assets import _list_assets, _list_primary_assets, _opencrq_connection
+    from app.services.inventory.opencrq_primary_assets import (
+        _list_assets, _list_primary_assets, _opencrq_connection)
 
     connection = await _opencrq_connection(db, user_id)
     if isinstance(connection, str):
@@ -2020,7 +2016,8 @@ async def _read_opencrq_assets(db: AsyncSession, user_id: str, filters: dict[str
     """OpenCRQ SUPPORTING assets as inventory asset rows (#4193): their criticality, exposure and identity keys."""
     from app.integrations.providers.opencrq._common import _resolve_tenant
     from app.services.inventory.connectors import opencrq_assets as crq_assets
-    from app.services.inventory.opencrq_primary_assets import _opencrq_connection
+    from app.services.inventory.opencrq_primary_assets import \
+        _opencrq_connection
 
     connection = await _opencrq_connection(db, user_id)
     if isinstance(connection, str):
@@ -2379,8 +2376,10 @@ OPENCRQ_PRIMARY_ASSET_TARGETS: dict[str, tuple[str, str]] = {
 async def _opencrq_options(db: AsyncSession, user_id: str, *, targets: bool = False) -> FilterOptions:
     """OpenCRQ's levels and tenants; with *targets*, the organizations and business value categories of
     the default tenant a primary-asset push writes into (#5263), unavailable when the tenant is not one."""
-    from app.integrations.providers.opencrq._common import _resolve_tenant, _trpc
-    from app.services.inventory.opencrq_primary_assets import _opencrq_connection
+    from app.integrations.providers.opencrq._common import (_resolve_tenant,
+                                                            _trpc)
+    from app.services.inventory.opencrq_primary_assets import \
+        _opencrq_connection
 
     result = FilterOptions(options={"min_criticality": [_option(level) for level in OPENCRQ_LEVELS]})
     connection = await _opencrq_connection(db, user_id)

@@ -12,11 +12,13 @@ import json
 from typing import Any
 
 import pytest
-
-from app.integrations.providers.microsoft._cards import MAX_CARD_BYTES, build_chat_message, message_bytes
+from app.integrations.providers.microsoft._cards import (MAX_CARD_BYTES,
+                                                         build_chat_message,
+                                                         message_bytes)
 from app.integrations.providers.microsoft._teams import _teams_card_lines
 from app.integrations.providers.teams_bot import _card_must_stay_card
-from app.services.agent_accounts.providers.microsoft_teams import MicrosoftTeamsProvider
+from app.services.agent_accounts.providers.microsoft_teams import \
+    MicrosoftTeamsProvider
 
 GIF = "https://media2.giphy.com/media/abc/giphy-downsized.gif?cid=x&rid=y"
 ELSEWHERE = "https://tracker.example/pixel.gif?q=secret"

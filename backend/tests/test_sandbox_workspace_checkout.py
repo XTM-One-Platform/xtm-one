@@ -15,22 +15,17 @@ import hashlib
 from dataclasses import dataclass
 
 import pytest
-
-from app.services.sandbox_workspace.checkout import (
-    RECORD_NAME,
-    RECORD_VERSION,
-    CheckoutRecord,
-    CheckoutRecordError,
-    RecordedFile,
-    advance,
-    advance_files,
-    build_record,
-    changes_since,
-    clamp_diff_context,
-    file_diff,
-    format_status,
-    status_lines,
-)
+from app.services.sandbox_workspace.checkout import (RECORD_NAME,
+                                                     RECORD_VERSION,
+                                                     CheckoutRecord,
+                                                     CheckoutRecordError,
+                                                     RecordedFile, advance,
+                                                     advance_files,
+                                                     build_record,
+                                                     changes_since,
+                                                     clamp_diff_context,
+                                                     file_diff, format_status,
+                                                     status_lines)
 
 
 @dataclass(frozen=True)
@@ -197,7 +192,8 @@ def test_an_out_of_scope_edit_is_named_against_the_baseline_through_every_record
 
 def test_a_file_an_earlier_tree_left_outside_the_record_is_named_as_a_leftover() -> None:
     """A file outside the record, untouched since a wider tree wrote it, is not at the record's commit: named, never a change."""
-    from app.services.sandbox_workspace.checkout import format_status, outside_baseline
+    from app.services.sandbox_workspace.checkout import (format_status,
+                                                         outside_baseline)
 
     before = {"base/README.md": _Entry(_sha(b"# old\n")), "base/ci-requirements.txt": _Entry(_sha(b"black\n"))}
     record = build_record(
@@ -332,7 +328,9 @@ def test_status_lists_one_line_per_change_sorted_by_path() -> None:
 def test_status_says_clean_and_bounds_its_lines() -> None:
     record = _record()
     clean = format_status(record, changes_since(record, _manifest(record)), shown_as="workspace/base")
-    assert clean == "workspace/base/ is clean: nothing changed since its checkout of acme/widgets@main (commit 0123abcd)."
+    assert (
+        clean == "workspace/base/ is clean: nothing changed since its checkout of acme/widgets@main (commit 0123abcd)."
+    )
     many = _manifest(record, {f"src/n{i:02}.py": b"x\n" for i in range(5)})
     text = format_status(record, changes_since(record, many), shown_as="workspace/base", limit=2)
     assert text.splitlines()[1:] == ["A src/n00.py", "A src/n01.py", "[3 more file(s) not listed: narrow with paths]"]
@@ -400,7 +398,9 @@ def test_a_file_committed_outside_the_sub_paths_is_tracked_from_then_on() -> Non
     record = _record()
     entries = _manifest(record)
     entries["base/tests/test_a.py"] = _Entry(_sha(b"def test(): ...\n"))
-    moved = advance(record, commit="fedc9876", ref="feat/x", written={"tests/test_a.py": b"def test(): ...\n"}, removed=[])
+    moved = advance(
+        record, commit="fedc9876", ref="feat/x", written={"tests/test_a.py": b"def test(): ...\n"}, removed=[]
+    )
     assert moved.tracks("tests/test_a.py") and not moved.covers("tests/test_a.py")
     assert changes_since(moved, entries).empty
     # Its next edit is a change without naming it in paths; removing it is one too.

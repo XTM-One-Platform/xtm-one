@@ -10,7 +10,6 @@ admin-chosen human. These pin that A2A follows it.
 import uuid
 
 import pytest
-
 from app.a2a import exposure as expo
 
 

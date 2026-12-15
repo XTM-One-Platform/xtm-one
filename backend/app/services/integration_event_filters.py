@@ -242,9 +242,11 @@ def _mail_reason(payload: Mapping[str, Any], filter_config: Mapping[str, Any], m
         cc_me = bool(set(addresses_of(signals.get("cc", payload.get("cc")))) & mailbox)
         wanted_to, wanted_cc = bool(filter_config.get("to_me")), bool(filter_config.get("cc_me"))
         if not ((wanted_to and to_me) or (wanted_cc and cc_me)):
-            return "the mailbox is not a " + " or ".join(
-                kind for kind, wanted in (("To", wanted_to), ("Cc", wanted_cc)) if wanted
-            ) + " recipient"
+            return (
+                "the mailbox is not a "
+                + " or ".join(kind for kind, wanted in (("To", wanted_to), ("Cc", wanted_cc)) if wanted)
+                + " recipient"
+            )
     subjects = _strings(filter_config.get("subject_contains"))
     if subjects:
         subject = str(payload.get("subject") or "").casefold()
@@ -318,9 +320,7 @@ _READ_SIDE_KEYS = frozenset({"scope", "channels"})
 _MISSING = object()
 
 #: The operators of an operator object.
-FILTER_OPERATORS = frozenset(
-    {"eq", "ne", "in", "not_in", "starts_with", "ends_with", "contains", "matches", "exists"}
-)
+FILTER_OPERATORS = frozenset({"eq", "ne", "in", "not_in", "starts_with", "ends_with", "contains", "matches", "exists"})
 #: The combinators a filter takes at its top level and inside another one.
 FILTER_COMBINATORS = frozenset({"all", "any", "not"})
 #: The operators that hold on an event without the field.
@@ -419,8 +419,7 @@ def _value_matches(actual: Any, expected: Any) -> bool:
         return _operators_reason("", actual, expected) is None
     if isinstance(expected, Mapping):
         return isinstance(actual, Mapping) and all(
-            _value_matches(_payload_value(actual, str(key)), value)
-            for key, value in expected.items()
+            _value_matches(_payload_value(actual, str(key)), value) for key, value in expected.items()
         )
     if isinstance(expected, list):
         # A scalar option compares directly: a bare None option must not match
@@ -447,7 +446,7 @@ def _anchored(pattern: str) -> str | None:
     # A leading global flag group (``(?i)``) must stay at the very start.
     flags = _LEADING_GLOBAL_FLAGS.match(pattern)
     head = flags.group(0) if flags else ""
-    anchored = rf"{head}\A(?:{pattern[len(head):]})\Z"
+    anchored = rf"{head}\A(?:{pattern[len(head) :]})\Z"
     try:
         re.compile(anchored)
     except re.error:
@@ -478,7 +477,8 @@ def _fullmatch(pattern: Any, actual: Any) -> bool:
     # The repository's one bounded engine (``schema_guard.bounded_search``):
     # a pattern with no verdict in time, or one the engines could read
     # differently, is not a match (the event is dropped).
-    from app.services.schema_guard import REGEX_ERROR, PatternUnjudgedError, bounded_search
+    from app.services.schema_guard import (REGEX_ERROR, PatternUnjudgedError,
+                                           bounded_search)
 
     refused: tuple[type[BaseException], ...] = (re.error,) + (
         REGEX_ERROR if isinstance(REGEX_ERROR, tuple) else (REGEX_ERROR,)
@@ -516,9 +516,7 @@ def _operator_holds(op: str, actual: Any, operand: Any) -> bool:
     if op == "not_in":
         return all(actual != option for option in _options(operand))
     if op == "starts_with":
-        return isinstance(actual, str) and any(
-            isinstance(o, str) and actual.startswith(o) for o in _options(operand)
-        )
+        return isinstance(actual, str) and any(isinstance(o, str) and actual.startswith(o) for o in _options(operand))
     if op == "ends_with":
         return isinstance(actual, str) and any(isinstance(o, str) and actual.endswith(o) for o in _options(operand))
     if op == "contains":
@@ -712,7 +710,11 @@ def plain_filter_reason(event: str, payload: Mapping[str, Any], filter_config: A
         or event in ("calendar_event_changed", TODO_EVENT)
     ):
         return None
-    if not isinstance(filter_config, Mapping) or not isinstance(payload, Mapping) or not needs_enrichment(filter_config):
+    if (
+        not isinstance(filter_config, Mapping)
+        or not isinstance(payload, Mapping)
+        or not needs_enrichment(filter_config)
+    ):
         return None
     plain = {key: value for key, value in filter_config.items() if not needs_enrichment({key: value})}
     if not plain:
@@ -741,8 +743,7 @@ def _operand_error(key: str, op: str, operand: Any) -> str | None:
                 return f"{where}: a pattern holds at most {MAX_PATTERN_CHARS} characters."
             if _NESTED_QUANTIFIER.search(_without_character_classes(pattern)):
                 return (
-                    f"{where}: a repeated group holding a repetition or an alternation "
-                    "('(a+)+', '(a|aa)+') is refused."
+                    f"{where}: a repeated group holding a repetition or an alternation ('(a+)+', '(a|aa)+') is refused."
                 )
             try:
                 re.compile(pattern)
@@ -953,7 +954,11 @@ def event_filter_reason(
         if reason is not None:
             return reason
         statuses = {s.casefold() for s in _strings(filter_config.get("flag_status"))}
-        if event == "email_flag_changed" and statuses and str(payload.get("flag_status") or "").casefold() not in statuses:
+        if (
+            event == "email_flag_changed"
+            and statuses
+            and str(payload.get("flag_status") or "").casefold() not in statuses
+        ):
             return "flag status is not in flag_status"
         return None
     if event in TEAMS_EVENTS:
@@ -962,18 +967,21 @@ def event_filter_reason(
         return _docusign_reason(event, payload, filter_config)
     if payload.get("provider") == "dealhub":
         from app.services.dealhub_events import EVENTS as DEALHUB_EVENTS
-        from app.services.dealhub_events import filter_reason as dealhub_filter_reason
+        from app.services.dealhub_events import \
+            filter_reason as dealhub_filter_reason
 
         if event in DEALHUB_EVENTS:
             return dealhub_filter_reason(payload, filter_config)
     if payload.get("provider") == "defender":
         from app.services.defender_stream import EVENTS as DEFENDER_EVENTS
-        from app.services.defender_stream import filter_reason as defender_filter_reason
+        from app.services.defender_stream import \
+            filter_reason as defender_filter_reason
 
         if event in DEFENDER_EVENTS:
             return defender_filter_reason(payload, filter_config)
     if event in JIRA_EVENTS and payload.get("provider") == "jira":
-        from app.services.jira_events import filter_reason as jira_filter_reason
+        from app.services.jira_events import \
+            filter_reason as jira_filter_reason
 
         signals = payload.get(FILTER_SIGNALS_KEY)
         signals = signals if isinstance(signals, Mapping) else {}
@@ -981,20 +989,24 @@ def event_filter_reason(
             payload, filter_config, self_account_id=str(signals.get("jira_self_account_id") or "")
         )
     if payload.get("provider") == "odoo":
-        from app.integrations.providers.odoo.events import EVENTS as ODOO_EVENTS
-        from app.integrations.providers.odoo.events import filter_reason as odoo_filter_reason
+        from app.integrations.providers.odoo.events import \
+            EVENTS as ODOO_EVENTS
+        from app.integrations.providers.odoo.events import \
+            filter_reason as odoo_filter_reason
 
         if event in ODOO_EVENTS:
             return odoo_filter_reason(payload, filter_config)
     if payload.get("provider") == "pennylane":
         from app.services.pennylane_events import EVENTS as PENNYLANE_EVENTS
-        from app.services.pennylane_events import filter_reason as pennylane_filter_reason
+        from app.services.pennylane_events import \
+            filter_reason as pennylane_filter_reason
 
         if event in PENNYLANE_EVENTS:
             return pennylane_filter_reason(payload, filter_config)
     if payload.get("provider") == "netsuite":
         from app.services.netsuite_events import EVENTS as NETSUITE_EVENTS
-        from app.services.netsuite_events import filter_reason as netsuite_filter_reason
+        from app.services.netsuite_events import \
+            filter_reason as netsuite_filter_reason
 
         if event in NETSUITE_EVENTS:
             return netsuite_filter_reason(payload, filter_config)
@@ -1081,10 +1093,9 @@ async def record_filtered_events(assignment_id: Any, count: int) -> None:
     """Add *count* to the assignment's filtered-events counter (best effort)."""
     if count <= 0:
         return
-    from sqlalchemy import func, update
-
     from app.core.database import async_session
     from app.models.assignment import Assignment
+    from sqlalchemy import func, update
 
     try:
         async with async_session() as db:

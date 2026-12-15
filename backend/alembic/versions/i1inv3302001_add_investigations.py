@@ -29,10 +29,9 @@ Create Date: 2026-09-03 10:00:00.000000
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-from sqlalchemy.dialects import postgresql
-
 from alembic import op
 from app.core.migration_ddl import set_lock_timeout
+from sqlalchemy.dialects import postgresql
 
 revision: str = "i1inv3302001"
 # Chained behind the workspace stack, not beside it: one line, one

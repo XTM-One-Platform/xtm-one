@@ -6,7 +6,6 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-
 from app.services.video_studio import perceptual, quality, voice
 
 RATE = 24000

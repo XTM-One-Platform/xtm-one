@@ -20,20 +20,20 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
+import app.models  # noqa: F401 - registers every mapper on Base.metadata
 import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
-from fastapi import HTTPException
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-
-import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.api.v1 import organization_profile as api
 from app.models.organization import Organization
 from app.models.organization_asset_record import OrganizationAssetRecord
-from app.models.organization_profile import OrganizationContextSync, OrganizationProfileRecord
+from app.models.organization_profile import (OrganizationContextSync,
+                                             OrganizationProfileRecord)
 from app.models.user import User
 from app.services.inventory import asset_records as records
+from fastapi import HTTPException
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

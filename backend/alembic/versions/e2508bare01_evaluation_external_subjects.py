@@ -25,13 +25,9 @@ Create Date: 2026-11-26 12:00:00.000000
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-
 from alembic import op
-from app.core.migration_ddl import (
-    create_index_in_place,
-    set_lock_timeout,
-    terminate_lock_holders,
-)
+from app.core.migration_ddl import (create_index_in_place, set_lock_timeout,
+                                    terminate_lock_holders)
 
 revision: str = "e2508bare01"
 down_revision: str | Sequence[str] | None = "d2878decdeleg1"
@@ -48,8 +44,7 @@ def _has_table(conn, table: str) -> bool:
     return bool(
         conn.execute(
             sa.text(
-                "SELECT 1 FROM information_schema.tables "
-                "WHERE table_schema = current_schema() AND table_name = :t"
+                "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = :t"
             ),
             {"t": table},
         ).scalar()
@@ -70,16 +65,12 @@ def _has_column(conn, table: str, column: str) -> bool:
 
 
 def _has_constraint(conn, name: str) -> bool:
-    return bool(
-        conn.execute(sa.text("SELECT 1 FROM pg_constraint WHERE conname = :n"), {"n": name}).scalar()
-    )
+    return bool(conn.execute(sa.text("SELECT 1 FROM pg_constraint WHERE conname = :n"), {"n": name}).scalar())
 
 
 def _constraint_validated(conn, name: str) -> bool:
     return bool(
-        conn.execute(
-            sa.text("SELECT convalidated FROM pg_constraint WHERE conname = :n"), {"n": name}
-        ).scalar()
+        conn.execute(sa.text("SELECT convalidated FROM pg_constraint WHERE conname = :n"), {"n": name}).scalar()
     )
 
 

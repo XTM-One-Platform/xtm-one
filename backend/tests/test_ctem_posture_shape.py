@@ -12,11 +12,10 @@ import json
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
-from fastapi import Response
-
 from app.api.v1 import ctem_metrics
 from app.services.ctem_scoring import STAGE_KEYS
 from app.services.ctem_verticals import CTEM_VERTICALS
+from fastapi import Response
 
 # The viz keys each shape draws, per stage. A change to what ``_stage_viz``
 # returns is a change of shape: bump ``_POSTURE_SHAPE`` and add its line here,

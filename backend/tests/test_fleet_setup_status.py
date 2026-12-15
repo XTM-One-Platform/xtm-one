@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import pytest
-
 from app.services import fleet_setup_status as s
 from app.services.fleet_setup_status import STEPS
 

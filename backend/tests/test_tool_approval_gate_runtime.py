@@ -17,15 +17,9 @@ mocked one — the whole risk here is a dispatch path that bypasses the check.
 from __future__ import annotations
 
 import pytest
-
 from app.tools.approval import evaluate_gate, fingerprint
-from app.tools.base import (
-    CallableToolExecutor,
-    CompositeToolExecutor,
-    HumanInputRequestedError,
-    ToolCall,
-    ToolDefinition,
-)
+from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                            HumanInputRequestedError, ToolCall, ToolDefinition)
 
 SCHEMA = {"type": "object", "properties": {"target": {"type": "string"}}}
 executed: list[str] = []
@@ -93,9 +87,7 @@ async def test_whitelisted_tool_executes_without_pausing():
     composite = _make_composite("search_entities")
     _install_gate(composite, whitelist=frozenset({"search_entities"}))
 
-    result = await composite.execute_tool(
-        ToolCall(id="c1", name="search_entities", arguments={})
-    )
+    result = await composite.execute_tool(ToolCall(id="c1", name="search_entities", arguments={}))
 
     assert executed == ["search_entities"]
     assert result.is_error is False
@@ -108,9 +100,7 @@ async def test_mixed_run_gates_only_the_non_whitelisted_tool():
 
     await composite.execute_tool(ToolCall(id="c1", name="search_entities", arguments={}))
     with pytest.raises(HumanInputRequestedError):
-        await composite.execute_tool(
-            ToolCall(id="c2", name="delete_entity", arguments={})
-        )
+        await composite.execute_tool(ToolCall(id="c2", name="delete_entity", arguments={}))
 
     assert executed == ["search_entities"]
 
@@ -126,9 +116,7 @@ async def test_aliased_name_cannot_route_around_the_gate():
     _install_gate(composite, whitelist=frozenset())
 
     with pytest.raises(HumanInputRequestedError):
-        await composite.execute_tool(
-            ToolCall(id="c1", name="entity_delete", arguments={})
-        )
+        await composite.execute_tool(ToolCall(id="c1", name="entity_delete", arguments={}))
 
     assert executed == []
 
@@ -157,9 +145,7 @@ async def test_no_gate_installed_means_no_gating():
     """Paths that have not opted in are unaffected."""
     composite = _make_composite("delete_entity")
 
-    result = await composite.execute_tool(
-        ToolCall(id="c1", name="delete_entity", arguments={})
-    )
+    result = await composite.execute_tool(ToolCall(id="c1", name="delete_entity", arguments={}))
 
     assert executed == ["delete_entity"]
     assert result.is_error is False
@@ -170,9 +156,7 @@ async def test_unknown_tool_still_reports_not_found_rather_than_gating():
     composite = _make_composite("delete_entity")
     _install_gate(composite, whitelist=frozenset())
 
-    result = await composite.execute_tool(
-        ToolCall(id="c1", name="totally_unknown_tool", arguments={})
-    )
+    result = await composite.execute_tool(ToolCall(id="c1", name="totally_unknown_tool", arguments={}))
 
     assert result.is_error is True
     assert "No executor registered" in result.content

@@ -18,10 +18,11 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
-
 from app.services.video_studio import scroll_pacing
-from tests.test_video_studio_canvas_zoom_6430 import BOX_CSS, FPS, RATIO, TOOLBAR_CSS, _take, _world
+from PIL import Image
+from tests.test_video_studio_canvas_zoom_6430 import (BOX_CSS, FPS, RATIO,
+                                                      TOOLBAR_CSS, _take,
+                                                      _world)
 
 
 def test_zoom_sources_leave_out_a_keyframe_painted_far_from_the_span():

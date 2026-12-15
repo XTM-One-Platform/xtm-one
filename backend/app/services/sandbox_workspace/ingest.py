@@ -44,9 +44,12 @@ import posixpath
 
 from app.core.utils import format_exception_message
 from app.services.sandbox_workspace import metrics
-from app.services.sandbox_workspace.manifest import QuotaExceededError, format_size
-from app.services.sandbox_workspace.paths import WorkspacePathError, display, normalize
-from app.services.sandbox_workspace.session import WorkspaceSession, WorkspaceUnavailableError
+from app.services.sandbox_workspace.manifest import (QuotaExceededError,
+                                                     format_size)
+from app.services.sandbox_workspace.paths import (WorkspacePathError, display,
+                                                  normalize)
+from app.services.sandbox_workspace.session import (WorkspaceSession,
+                                                    WorkspaceUnavailableError)
 from app.tools.base import FileContext, ToolCall, ToolResult
 
 logger = logging.getLogger(__name__)
@@ -63,7 +66,8 @@ def _document_name(ref: object, target: str) -> str | None:
     Its own name, else the target path, else the extension of its declared
     type (a response named after a URL without one).
     """
-    from app.integrations.file_content import DOCUMENT_EXTENSIONS, DOCUMENT_MIME_EXTENSIONS
+    from app.integrations.file_content import (DOCUMENT_EXTENSIONS,
+                                               DOCUMENT_MIME_EXTENSIONS)
 
     name = posixpath.basename(str(getattr(ref, "filename", "") or "").replace("\\", "/"))
     for candidate in (name, posixpath.basename(target)):
@@ -205,7 +209,8 @@ async def drop_stored_copies(file_ids: set[str]) -> int:
     import uuid
 
     from app.core.database import async_session
-    from app.services.file_cleanup import delete_file_attachment_rows, purge_storage_objects
+    from app.services.file_cleanup import (delete_file_attachment_rows,
+                                           purge_storage_objects)
 
     ids = []
     for raw in file_ids:
@@ -329,13 +334,10 @@ class WorkspaceIngestor:
         directory holds no record the platform reads.
         """
         from app.services.sandbox_workspace.checkout import (
-            RECORD_NAME,
-            CheckoutRecord,
-            CheckoutRecordError,
-            changes_since,
-            read_record_bytes,
-        )
-        from app.services.sandbox_workspace.gitignore import GitIgnore, gitignore_paths
+            RECORD_NAME, CheckoutRecord, CheckoutRecordError, changes_since,
+            read_record_bytes)
+        from app.services.sandbox_workspace.gitignore import (GitIgnore,
+                                                              gitignore_paths)
 
         if not self.session.available:
             raise ValueError(f"{self.session.unavailable_reason}.")
@@ -398,7 +400,9 @@ class WorkspaceIngestor:
         commit is made whatever happens to the record, so a failure is said,
         not thrown.
         """
-        from app.services.sandbox_workspace.checkout import CheckoutRecord, advance, origin, write_record
+        from app.services.sandbox_workspace.checkout import (CheckoutRecord,
+                                                             advance, origin,
+                                                             write_record)
 
         if not isinstance(record, CheckoutRecord):
             return ""
@@ -435,7 +439,9 @@ class WorkspaceIngestor:
         ``from_checkout`` adopts the landed commit. Never raises: the commit
         goes on without the note.
         """
-        from app.services.sandbox_workspace.checkout import CheckoutRecord, with_pending, write_record
+        from app.services.sandbox_workspace.checkout import (CheckoutRecord,
+                                                             with_pending,
+                                                             write_record)
 
         if not isinstance(record, CheckoutRecord) or not self.session.available:
             return False
@@ -452,7 +458,10 @@ class WorkspaceIngestor:
 
         Returns the sentence for the result, ``""`` when the record was not moved. Never raises.
         """
-        from app.services.sandbox_workspace.checkout import CheckoutRecord, adopt_pending, origin, write_record
+        from app.services.sandbox_workspace.checkout import (CheckoutRecord,
+                                                             adopt_pending,
+                                                             origin,
+                                                             write_record)
 
         if not isinstance(record, CheckoutRecord) or not self.session.available:
             return ""
@@ -476,7 +485,8 @@ class WorkspaceIngestor:
         Raises what the session raises; a missing or unreadable record is no
         record.
         """
-        from app.services.sandbox_workspace.checkout import CheckoutRecord, CheckoutRecordError, read_record_bytes
+        from app.services.sandbox_workspace.checkout import (
+            CheckoutRecord, CheckoutRecordError, read_record_bytes)
 
         cache: dict[str, CheckoutRecord | None] = {}
         found: dict[str, object] = {}
@@ -517,7 +527,10 @@ class WorkspaceIngestor:
         written. *committed* names every path the commit wrote or deleted
         (the written ones when not given). Never raises: the commit is made.
         """
-        from app.services.sandbox_workspace.checkout import CheckoutRecord, advance_files, origin, write_record
+        from app.services.sandbox_workspace.checkout import (CheckoutRecord,
+                                                             advance_files,
+                                                             origin,
+                                                             write_record)
 
         if not self.session.available or not written:
             return ""
@@ -634,7 +647,9 @@ class WorkspaceIngestor:
                 files=result.files,
             )
         except Exception as exc:
-            logger.warning("Writing %s's content to the sandbox workspace failed: %s", call.name, format_exception_message(exc))
+            logger.warning(
+                "Writing %s's content to the sandbox workspace failed: %s", call.name, format_exception_message(exc)
+            )
             metrics.operation("ingest", "failed")
             await _drop(captured, files, file_context)
             return ToolResult(
@@ -654,7 +669,9 @@ class WorkspaceIngestor:
             for p, size in written[:_MAX_LISTED_FILES]
         ]
         if len(written) > _MAX_LISTED_FILES:
-            lines.append(f"- ... and {len(written) - _MAX_LISTED_FILES} more file(s): sandbox_list_files {display(rel)}")
+            lines.append(
+                f"- ... and {len(written) - _MAX_LISTED_FILES} more file(s): sandbox_list_files {display(rel)}"
+            )
         content = "\n".join(
             [
                 f"Written to the sandbox workspace instead of returned ({call.name}):",

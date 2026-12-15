@@ -10,14 +10,13 @@ from typing import Any
 
 import httpx
 import pytest
-from fastapi import FastAPI, Request
-
 from app.api.deps import get_current_user
 from app.api.v1 import ctem_signals as api_module
 from app.core.config import settings
 from app.core.database import get_db
 from app.services import ctem_signal_purge as purge
 from app.services import ctem_signals
+from fastapi import FastAPI, Request
 
 ADMIN = "00000000-0000-4000-8000-000000000001"
 OPERATOR = "00000000-0000-4000-8000-000000000002"
@@ -424,10 +423,9 @@ async def test_an_admin_reads_the_live_counts(client: httpx.AsyncClient) -> None
 
 def test_the_pinned_signals_filter_is_uncorrelated() -> None:
     """#3164: the hand-made cases and their members are read once (``IN``), never per signal (``EXISTS``)."""
+    from app.models.ctem_signal import CtemSignal
     from sqlalchemy import func, select
     from sqlalchemy.dialects import postgresql
-
-    from app.models.ctem_signal import CtemSignal
 
     sql = str(
         select(func.count())

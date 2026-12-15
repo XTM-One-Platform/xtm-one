@@ -8,10 +8,8 @@ and the loop orchestrator that runs the sweep is offered that tool.
 from __future__ import annotations
 
 from app.agents import builtin_agents as ba
-from app.services.builtin_tools.ctem_signals import (
-    CTEM_SIGNAL_AGENT_SLUGS,
-    CTEM_SIGNAL_TOOL_NAMES,
-)
+from app.services.builtin_tools.ctem_signals import (CTEM_SIGNAL_AGENT_SLUGS,
+                                                     CTEM_SIGNAL_TOOL_NAMES)
 
 
 def _sweep() -> dict:

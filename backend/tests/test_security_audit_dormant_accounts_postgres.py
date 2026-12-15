@@ -15,11 +15,8 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime, timedelta
 
-import pytest
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
+import pytest
 from app.api.v1 import security_audit
 from app.models.activity import Activity
 from app.models.agent import Agent
@@ -28,6 +25,8 @@ from app.models.audit_log import AuditLog
 from app.models.flow import FLOW_STATUS_ACTIVE, FLOW_STATUS_DRAFT, Flow
 from app.models.user import User
 from app.services import security_audit_notifications as notifications
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

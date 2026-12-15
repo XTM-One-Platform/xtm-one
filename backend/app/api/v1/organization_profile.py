@@ -19,17 +19,17 @@ import uuid
 from datetime import datetime
 from typing import Any, Literal
 
-from fastapi import APIRouter, Body, Depends, File, Form, Header, HTTPException, Query, Response, UploadFile
-from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import get_current_user, require_admin
 from app.core.database import get_db
 from app.models.organization_profile import OrganizationProfileRecord
 from app.models.user import User
 from app.services.organization import profile as org_context
 from app.services.organizations import get_primary as get_primary_organization
+from fastapi import (APIRouter, Body, Depends, File, Form, Header,
+                     HTTPException, Query, Response, UploadFile)
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 router = APIRouter()
 
@@ -189,7 +189,8 @@ class OrganizationContextInjection(BaseModel):
 
 async def _injection(db: AsyncSession) -> OrganizationContextInjection:
     from app.services.organization.categories import available_names
-    from app.services.organization.injection import platform_categories, platform_enabled
+    from app.services.organization.injection import (platform_categories,
+                                                     platform_enabled)
 
     return OrganizationContextInjection(
         enabled=await platform_enabled(db),
@@ -217,7 +218,8 @@ async def save_organization_context_injection(
     """Turn the organization summary on or off for every agent that inherits (administrators, audited)."""
     from app.api.v1.platform_settings_helpers import get_platform_settings
     from app.services.audit import log_audit
-    from app.services.organization.categories import checked_for_api, normalize_categories
+    from app.services.organization.categories import (checked_for_api,
+                                                      normalize_categories)
 
     settings_row = await get_platform_settings(db)
     categories = checked_for_api(body.categories) if body.categories is not None else None
@@ -313,9 +315,11 @@ async def _evidence_health_run_as_problem(
     if not run_as:
         return None
     before = (stored or {}).get("evidence_health") or {}
-    if isinstance(before, dict) and (before.get("run_as_user_id") or "").strip() == run_as and (
-        before.get("integration") or ""
-    ).strip() == (settings.integration or "").strip():
+    if (
+        isinstance(before, dict)
+        and (before.get("run_as_user_id") or "").strip() == run_as
+        and (before.get("integration") or "").strip() == (settings.integration or "").strip()
+    ):
         return None
     integration = (settings.integration or "").strip()
     if not integration:
@@ -540,7 +544,6 @@ async def save_organization_context(
     return await _with_threshold_rescope(answer, row, before)
 
 
-
 class EnterpriseKnowledgeLink(BaseModel):
     knowledge_base_id: str
     label: str
@@ -559,7 +562,8 @@ async def list_enterprise_knowledge(
     A knowledge base the caller cannot read is named by the label saved with
     the link, never by its own name.
     """
-    from app.services.organization.enterprise_knowledge import linked_knowledge_bases
+    from app.services.organization.enterprise_knowledge import \
+        linked_knowledge_bases
 
     row = await org_context.current_version(db)
     profile = org_context.parse_profile(org_context.profile_json(row))
@@ -882,7 +886,8 @@ async def read_software_facets(
     _user: User = Depends(get_current_user),
 ) -> dict[str, list[dict[str, Any]]]:
     """Each value the software list filters on with its software count, given the search and the other filters (#5261)."""
-    from app.services.inventory.software_store import FACET_FIELDS, software_facets
+    from app.services.inventory.software_store import (FACET_FIELDS,
+                                                       software_facets)
 
     org = await _built_store(db)
     if org is None:
@@ -1016,7 +1021,8 @@ async def create_organization_software(
     admin: User = Depends(require_admin),
 ) -> dict[str, Any]:
     """Type a software by hand (administrators, audited); 409 when the vendor and product exist, 422 a bad CPE or type."""
-    from app.services.inventory.software_store import SoftwareError, create_software
+    from app.services.inventory.software_store import (SoftwareError,
+                                                       create_software)
 
     org = await _built_store(db)
     if org is None:
@@ -1057,7 +1063,8 @@ async def update_organization_software(
     admin: User = Depends(require_admin),
 ) -> dict[str, Any]:
     """Change a software (administrators, audited); a synced one takes its CPE override only (422 otherwise)."""
-    from app.services.inventory.software_store import SoftwareError, update_software
+    from app.services.inventory.software_store import (SoftwareError,
+                                                       update_software)
 
     org = await _built_store(db)
     if org is None:
@@ -1083,7 +1090,8 @@ async def delete_organization_software(
 ) -> None:
     """Delete a hand-typed software and its hand attachments (administrators, audited); 422 for a synced one."""
     from app.services.inventory.asset_store import rebuild_from_profile
-    from app.services.inventory.software_store import SoftwareError, delete_software
+    from app.services.inventory.software_store import (SoftwareError,
+                                                       delete_software)
 
     org = await _built_store(db)
     if org is None:
@@ -1115,7 +1123,8 @@ async def attach_organization_software(
 ) -> dict[str, Any]:
     """Attach a hand-typed software to an asset at a version (administrators, audited); kept across rebuilds."""
     from app.services.inventory.asset_store import rebuild_from_profile
-    from app.services.inventory.software_store import SoftwareError, attach_software
+    from app.services.inventory.software_store import (SoftwareError,
+                                                       attach_software)
 
     org = await _built_store(db)
     if org is None:
@@ -1151,7 +1160,8 @@ async def detach_organization_software(
 ) -> None:
     """Remove a hand attachment from an asset (every version when ``version`` is empty; administrators, audited)."""
     from app.services.inventory.asset_store import rebuild_from_profile
-    from app.services.inventory.software_store import SoftwareError, detach_software
+    from app.services.inventory.software_store import (SoftwareError,
+                                                       detach_software)
 
     org = await _built_store(db)
     if org is None:
@@ -1235,7 +1245,9 @@ async def record_asset_decision(
 ) -> dict[str, Any]:
     """Merge source records into one asset, or keep two apart (administrators, audited)."""
     from app.services.audit import log_audit
-    from app.services.inventory.asset_store import DecisionError, decision_dict, record_decision
+    from app.services.inventory.asset_store import (DecisionError,
+                                                    decision_dict,
+                                                    record_decision)
 
     org = await _built_store(db)
     if org is None:
@@ -1342,7 +1354,8 @@ class AssetChangesRestoreRequest(BaseModel):
 
 
 def _record_http_error(exc: Exception) -> HTTPException:
-    from app.services.inventory.asset_records import RecordNotFoundError, StaleRowError
+    from app.services.inventory.asset_records import (RecordNotFoundError,
+                                                      StaleRowError)
 
     if isinstance(exc, RecordNotFoundError):
         return HTTPException(status_code=404, detail=str(exc))
@@ -1754,10 +1767,9 @@ async def list_asset_findings(
 
     ``state`` narrows the page and its ``total``; ``counts`` (open, fixed) stay those of the whole asset.
     """
-    from sqlalchemy import select
-
     from app.models.organization_asset import OrganizationAsset
     from app.services import exposure_finding_assets
+    from sqlalchemy import select
 
     await _findings_reader(db, user)
     org = await _built_store(db)
@@ -1880,7 +1892,8 @@ async def get_primary_asset(
     are filtered on; ``sort`` is ``name`` or ``criticality``, ``direction``
     ``asc`` or ``desc``. 404 when no primary asset of the profile has that name.
     """
-    from app.services.ctem_primary_assets import SUPPORTERS_SORTS, primary_asset_supporters
+    from app.services.ctem_primary_assets import (SUPPORTERS_SORTS,
+                                                  primary_asset_supporters)
 
     if sort not in SUPPORTERS_SORTS:
         raise HTTPException(status_code=422, detail=f"sort must be one of {', '.join(SUPPORTERS_SORTS)}")
@@ -2256,9 +2269,8 @@ async def set_canonical_asset_owner(
     The inventory knows an asset by its id, the owner row by its canonical key: this resolves one to the
     other and writes through the same path as ``PUT /owners/asset/{key}``.
     """
-    from sqlalchemy import select
-
     from app.models.organization_asset import OrganizationAsset
+    from sqlalchemy import select
 
     org = await _write_org(db)
     key = (
@@ -2336,7 +2348,9 @@ async def get_canonical_asset(
     (an OpenCRQ record needs its tenant too, #4659).
     """
     from app.services.ctem_crypto_store import components_for_asset
-    from app.services.inventory.asset_links import has_source, module_bases, opencrq_tenant, with_record_urls
+    from app.services.inventory.asset_links import (has_source, module_bases,
+                                                    opencrq_tenant,
+                                                    with_record_urls)
     from app.services.inventory.asset_store import get_asset
 
     org = await _built_store(db)
@@ -2408,7 +2422,8 @@ async def list_organization_pirs(
     not connected or without PIRs answers an empty list and the reason, and
     the form keeps the ids typed by hand.
     """
-    from app.services.organization.opencti_pirs import backfill_pir_names, list_pirs
+    from app.services.organization.opencti_pirs import (backfill_pir_names,
+                                                        list_pirs)
 
     pirs, unavailable, opencti_url = await list_pirs(db, user_id=admin.id)
     if pirs:
@@ -3209,9 +3224,7 @@ async def delete_organization_sync(
         await db.commit()
     except IntegrityError:
         await db.rollback()
-        raise HTTPException(
-            status_code=409, detail="Another save came in at the same time. Delete it again."
-        ) from None
+        raise HTTPException(status_code=409, detail="Another save came in at the same time. Delete it again.") from None
 
 
 #: How the audit summary names what became of a deleted sync's rows.

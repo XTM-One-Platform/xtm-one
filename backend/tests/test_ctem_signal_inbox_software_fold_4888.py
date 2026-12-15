@@ -17,7 +17,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_signal_inbox as inbox
 from app.services import ctem_signal_listeners as listeners
 from app.services import ctem_signals as signals

@@ -36,22 +36,11 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import (
-    Boolean,
-    CheckConstraint,
-    DateTime,
-    Float,
-    ForeignKey,
-    Index,
-    String,
-    Text,
-    UniqueConstraint,
-    text,
-)
+from app.core.database import Base
+from sqlalchemy import (Boolean, CheckConstraint, DateTime, Float, ForeignKey,
+                        Index, String, Text, UniqueConstraint, text)
 from sqlalchemy.dialects.postgresql import JSON, UUID
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
 
 #: The statuses of a case, in lifecycle (board) order (#1503). The loop moves a case through
 #: them itself (``services/ctem_case_status.py``): ``new`` (opened, triage not started),
@@ -226,9 +215,7 @@ class CtemCase(Base):
 
 class CtemCaseIssue(Base):
     __tablename__ = "ctem_case_issues"
-    __table_args__ = (
-        UniqueConstraint("case_id", "source", "external_id", name="uq_ctem_case_issues_member"),
-    )
+    __table_args__ = (UniqueConstraint("case_id", "source", "external_id", name="uq_ctem_case_issues_member"),)
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     case_id: Mapped[uuid.UUID] = mapped_column(

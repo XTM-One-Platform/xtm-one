@@ -10,9 +10,7 @@ from app.agents.builtin_agents import BUILTIN_AGENTS
 
 def test_no_builtin_agent_name_has_an_em_or_en_dash():
     dashes = ("\u2014", "\u2013")
-    offenders = [
-        a["name"] for a in BUILTIN_AGENTS if any(d in a["name"] for d in dashes)
-    ]
+    offenders = [a["name"] for a in BUILTIN_AGENTS if any(d in a["name"] for d in dashes)]
     assert offenders == []
 
 

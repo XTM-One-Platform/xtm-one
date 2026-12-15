@@ -7,18 +7,11 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import fleet_about
-from app.services.fleet_about import (
-    CONFIRMATION_DAYS,
-    MANUAL_PREFIX,
-    MET,
-    TO_CONFIRM,
-    confirmation_state,
-    live_prerequisites,
-    manual_key,
-    set_prerequisite_confirmation,
-)
+from app.services.fleet_about import (CONFIRMATION_DAYS, MANUAL_PREFIX, MET,
+                                      TO_CONFIRM, confirmation_state,
+                                      live_prerequisites, manual_key,
+                                      set_prerequisite_confirmation)
 
 NOW = datetime(2026, 11, 9, 19, 0, tzinfo=UTC)
 LABEL = "Data processing agreement signed"
@@ -155,7 +148,8 @@ async def test_a_check_the_fleet_does_not_show_is_refused(fleet):
 
 
 def test_a_built_in_fleet_takes_a_confirmation_and_nothing_else():
-    from app.services.fleets import FleetActionRefusedError, ensure_builtin_fleet_writable
+    from app.services.fleets import (FleetActionRefusedError,
+                                     ensure_builtin_fleet_writable)
 
     builtin = SimpleNamespace(is_builtin=True)
     ensure_builtin_fleet_writable(builtin, {"prerequisite_confirmations"})

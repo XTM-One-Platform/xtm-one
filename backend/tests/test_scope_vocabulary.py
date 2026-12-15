@@ -16,15 +16,10 @@ coordination scope a one-line change that cannot leak onto an event node.
 
 from __future__ import annotations
 
-from app.core.scopes import (
-    COORDINATION_SCOPE_DEFAULT,
-    COORDINATION_SCOPE_OPTIONS,
-    COORDINATION_SCOPES,
-    EVENT_SCOPE_OPTIONS,
-    EVENT_SCOPES,
-    SUBSCRIPTION_SCOPE_OPTIONS,
-    SUBSCRIPTION_SCOPES,
-)
+from app.core.scopes import (COORDINATION_SCOPE_DEFAULT,
+                             COORDINATION_SCOPE_OPTIONS, COORDINATION_SCOPES,
+                             EVENT_SCOPE_OPTIONS, EVENT_SCOPES,
+                             SUBSCRIPTION_SCOPE_OPTIONS, SUBSCRIPTION_SCOPES)
 from app.models.workset import WORKSET_DEFAULT_SCOPE, WORKSET_SCOPES
 from app.services import platform_events
 from app.services.flow_catalog import NODE_KINDS_BY_ID
@@ -92,15 +87,11 @@ def test_the_two_families_stay_separate() -> None:
     for kind in EVENT_NODES:
         offered = set(_values(_scope_field(kind).options))
         assert not (offered & extra_coordination), (
-            f"{kind} offers a coordination-only scope: "
-            f"{sorted(offered & extra_coordination)}"
+            f"{kind} offers a coordination-only scope: {sorted(offered & extra_coordination)}"
         )
     for kind in COORDINATION_NODES:
         offered = set(_values(_scope_field(kind).options))
-        assert not (offered & extra_event), (
-            f"{kind} offers an event-only scope: "
-            f"{sorted(offered & extra_event)}"
-        )
+        assert not (offered & extra_event), f"{kind} offers an event-only scope: {sorted(offered & extra_event)}"
 
 
 def test_every_scope_default_is_offered() -> None:

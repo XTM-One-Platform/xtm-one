@@ -14,7 +14,6 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-
 from app.services.inventory import platform_import as imp
 from app.services.inventory import sync as osync
 from app.services.organization import profile as oc

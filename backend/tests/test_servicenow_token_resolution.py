@@ -14,9 +14,8 @@ import uuid
 from types import SimpleNamespace
 from typing import Any
 
-import pytest
-
 import app.services.integration_tools as integration_tools
+import pytest
 from app.integrations.http import parse_compound_token
 
 _PASSWORD = "sn-secret-password-xyz"
@@ -66,16 +65,12 @@ def _resolve(monkeypatch):
 
     monkeypatch.setattr(integration_tools, "_try_inline_refresh", _no_refresh)
 
-    async def _runner(
-        extra: dict[str, Any] | None, *, has_api_key: bool = True
-    ) -> str | None:
+    async def _runner(extra: dict[str, Any] | None, *, has_api_key: bool = True) -> str | None:
         api_key_enc = b"blob" if has_api_key else None
         if extra is None:
             integ = _FakeIntegration(extra_config_enc=None, api_key_enc=api_key_enc)
         else:
-            monkeypatch.setattr(
-                integration_tools, "decrypt_json", lambda _blob, _e=extra: dict(_e)
-            )
+            monkeypatch.setattr(integration_tools, "decrypt_json", lambda _blob, _e=extra: dict(_e))
             # extra_config is read through the vault resolver (#6080), which decrypts in app.core.security.
             monkeypatch.setattr("app.core.security.decrypt_json", integration_tools.decrypt_json)
             integ = _FakeIntegration(extra_config_enc=b"blob", api_key_enc=api_key_enc)
@@ -91,9 +86,7 @@ def _resolve(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_full_credentials_returns_compound(_resolve):
-    token = await _resolve(
-        {"base_url": "https://acme.service-now.com/", "username": "svc"}
-    )
+    token = await _resolve({"base_url": "https://acme.service-now.com/", "username": "svc"})
     # Trailing slash stripped; segments are base_url||username||password.
     assert token == f"https://acme.service-now.com||svc||{_PASSWORD}"
     base_url, username, password = parse_compound_token(token, 3)

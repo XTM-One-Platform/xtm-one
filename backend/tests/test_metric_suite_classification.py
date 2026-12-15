@@ -3,18 +3,14 @@ label-vocabulary gate, and the golden fixture dataset.
 """
 
 import pytest
-
 from app.evaluation_metrics.core.contracts import MetricDirection, MetricStatus
 from app.evaluation_metrics.core.errors import ConfigurationError
-from app.evaluation_metrics.quality.families.classification.dataset import (
-    classification_dataset,
-)
-from app.evaluation_metrics.quality.families.classification.vocabulary import (
-    label_vocabulary_validity,
-)
-from app.evaluation_metrics.quality.primitives.empty_answer import (
-    prf_with_empty_answer,
-)
+from app.evaluation_metrics.quality.families.classification.dataset import \
+    classification_dataset
+from app.evaluation_metrics.quality.families.classification.vocabulary import \
+    label_vocabulary_validity
+from app.evaluation_metrics.quality.primitives.empty_answer import \
+    prf_with_empty_answer
 from app.evaluation_metrics.quality.primitives.prf import precision_recall_f1
 
 # ── dataset level: micro/macro P/R/F1, samples F1, subset accuracy ──
@@ -26,9 +22,7 @@ _PREDICTIONS = [frozenset({"a", "b"}), frozenset({"b"}), frozenset({"c", "d"})]
 
 def test_length_mismatch_raises_configuration_error() -> None:
     with pytest.raises(ConfigurationError):
-        classification_dataset(
-            [frozenset({"a"})], [frozenset({"a"}), frozenset({"b"})], _VOCAB
-        )
+        classification_dataset([frozenset({"a"})], [frozenset({"a"}), frozenset({"b"})], _VOCAB)
 
 
 def test_micro_prf() -> None:
@@ -84,9 +78,7 @@ _ONE_ENTRY_CASES = [
 @pytest.mark.parametrize(("reference", "prediction"), _ONE_ENTRY_CASES)
 def test_on_one_entry_the_pooled_and_the_per_entry_f1_are_the_same(reference, prediction) -> None:
     results = classification_dataset([reference], [prediction], _VOCAB)
-    assert results["classification.samples_f1"].value == pytest.approx(
-        results["classification.micro_prf"].value
-    )
+    assert results["classification.samples_f1"].value == pytest.approx(results["classification.micro_prf"].value)
 
 
 def test_on_one_entry_the_per_label_f1_is_the_share_of_labels_found() -> None:
@@ -99,10 +91,7 @@ def test_on_one_entry_the_per_label_f1_is_the_share_of_labels_found() -> None:
 def test_an_entry_shows_one_label_f1() -> None:
     """The pooled F1 is the entry's "Label F1"; the other two F1s stay at run level."""
     results = classification_dataset(_REFERENCES, _PREDICTIONS, _VOCAB)
-    views = {
-        key: (result.metadata.shown_on_entry, result.metadata.entry_label)
-        for key, result in results.items()
-    }
+    views = {key: (result.metadata.shown_on_entry, result.metadata.entry_label) for key, result in results.items()}
     assert views == {
         "classification.micro_prf": (True, "Label F1"),
         "classification.macro_prf": (False, None),
@@ -150,9 +139,7 @@ def test_samples_f1_credits_an_empty_example_inside_a_larger_dataset() -> None:
     """``samples_f1`` averages per-example F1, so an empty-vs-empty example contributes
     100, not a 0.0 that drags the average down.
     """
-    values = _values(
-        [frozenset(), frozenset({"a"})], [frozenset(), frozenset({"a"})]
-    )
+    values = _values([frozenset(), frozenset({"a"})], [frozenset(), frozenset({"a"})])
     assert values["classification.samples_f1"] == 100.0
 
     half = _values([frozenset(), frozenset({"a"})], [frozenset(), frozenset()])
@@ -191,7 +178,7 @@ _AGREEING_KEYS = (
 
 
 def test_no_examples_is_not_a_perfect_answer() -> None:
-    """"Nothing was scored" must not read as "everything scored perfectly".
+    """ "Nothing was scored" must not read as "everything scored perfectly".
 
     An empty dataset is not an empty ANSWER, which is correct: all four metrics are
     skipped. Unreachable from the platform (``_shape_inputs`` hands over one entry per

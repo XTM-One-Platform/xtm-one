@@ -19,17 +19,17 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
 from app.api import deps
 from app.api.v1 import helpers
 from app.api.v1 import video_studio as video_studio_api
 from app.core.database import get_db
 from app.models.presentation import Presentation
-from app.models.video_studio import JOB_PENDING, JOB_READY, VideoClip, VideoMusic, VideoProject, VideoTake
+from app.models.video_studio import (JOB_PENDING, JOB_READY, VideoClip,
+                                     VideoMusic, VideoProject, VideoTake)
 from app.services.video_studio import library, preview, projects, templates
 from app.services.video_studio.spec import VideoSpecError
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 GONE_TAKE = "00000000-0000-0000-0000-00000000a001"
 PENDING_TAKE = "00000000-0000-0000-0000-00000000a002"
@@ -349,7 +349,13 @@ def test_a_recording_a_repair_is_made_from_is_refused_even_forced(_delete_client
     """A queued or running repair needs its source; force=true does not lift that refusal."""
     env = _delete_client
     row = env.rows["take"]
-    env.state["refusal"] = {"code": "media_in_use", "message": "repair", "videos": [], "others": 0, "force_allowed": False}
+    env.state["refusal"] = {
+        "code": "media_in_use",
+        "message": "repair",
+        "videos": [],
+        "others": 0,
+        "force_allowed": False,
+    }
     forced = env.client.delete(f"/api/v1/video-studio/takes/{row.id}", params={"force": "true"})
     assert forced.status_code == 409 and forced.json()["detail"]["force_allowed"] is False
     assert env.db.deleted == [] and not env.db.committed and env.audits == [] and env.removed == []

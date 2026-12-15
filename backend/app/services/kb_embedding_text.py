@@ -91,11 +91,58 @@ _ANY_TAG_RE = re.compile(r"<[a-zA-Z][a-zA-Z0-9-]*(?:\s[^<>]*)?/?>")
 #: reads as source text, HTML itself excepted (a test keeps the two aligned).
 _NOT_HTML_EXTENSIONS = frozenset(
     {
-        "json", "jsonl", "ndjson", "geojson", "jsonld", "csv", "tsv", "md", "markdown", "mdx",
-        "txt", "text", "rst", "xml", "svg", "py", "js", "mjs", "cjs", "ts", "tsx", "jsx",
-        "yaml", "yml", "toml", "ini", "cfg", "conf", "env", "log", "sh", "bash", "ps1",
-        "bat", "sql", "css", "scss", "less", "yar", "yara", "rules", "sigma", "stix", "tex",
-        "rtf", "srt", "vtt", "ics", "eml", "mbox", "gitignore", "dockerfile",
+        "json",
+        "jsonl",
+        "ndjson",
+        "geojson",
+        "jsonld",
+        "csv",
+        "tsv",
+        "md",
+        "markdown",
+        "mdx",
+        "txt",
+        "text",
+        "rst",
+        "xml",
+        "svg",
+        "py",
+        "js",
+        "mjs",
+        "cjs",
+        "ts",
+        "tsx",
+        "jsx",
+        "yaml",
+        "yml",
+        "toml",
+        "ini",
+        "cfg",
+        "conf",
+        "env",
+        "log",
+        "sh",
+        "bash",
+        "ps1",
+        "bat",
+        "sql",
+        "css",
+        "scss",
+        "less",
+        "yar",
+        "yara",
+        "rules",
+        "sigma",
+        "stix",
+        "tex",
+        "rtf",
+        "srt",
+        "vtt",
+        "ics",
+        "eml",
+        "mbox",
+        "gitignore",
+        "dockerfile",
     }
 )
 
@@ -181,9 +228,7 @@ def renders_html(content: str, filename: str | None, html_ingestion: str | None)
     The file name is part of the answer (a fragment in a ``.html`` file, a
     JSON or Markdown file quoting HTML), so a rename can change it.
     """
-    return normalize_html_ingestion(html_ingestion) == HTML_INGESTION_RENDERED and is_html_document(
-        content, filename
-    )
+    return normalize_html_ingestion(html_ingestion) == HTML_INGESTION_RENDERED and is_html_document(content, filename)
 
 
 def _indexed_page(doc: HtmlExtraction) -> str:
@@ -200,12 +245,12 @@ def _indexed_page(doc: HtmlExtraction) -> str:
     block's escape can parse to half a UTF-16 pair, which the embedding call
     and the insert of the chunk both refuse.
     """
-    from app.services.attachment_extract import JSON_BLOCK_SUMMARY_MAX_CHARS, _encodable, summarize_json
+    from app.services.attachment_extract import (JSON_BLOCK_SUMMARY_MAX_CHARS,
+                                                 _encodable, summarize_json)
 
     parts = [f"# {doc.title}"] if doc.title else []
     data = [
-        f"### {block.label}\n"
-        + summarize_json(block.data, max_chars=JSON_BLOCK_SUMMARY_MAX_CHARS, query_hint=False)
+        f"### {block.label}\n" + summarize_json(block.data, max_chars=JSON_BLOCK_SUMMARY_MAX_CHARS, query_hint=False)
         for block in doc.json_blocks
         if block.error is None
     ]
@@ -245,7 +290,8 @@ def _with_figures(content: str, figures: object) -> EmbeddingText | None:
     """*content* with its figure descriptions, when *figures* has some for it."""
     if figures is None:
         return None
-    from app.services.kb_figures import activity_note, apply_figure_reading, content_digest, figure_state
+    from app.services.kb_figures import (activity_note, apply_figure_reading,
+                                         content_digest, figure_state)
 
     digest = content_digest(content)  # once: a large document is hashed once
     if figure_state(figures, content, digest=digest)[0] is None:
@@ -279,7 +325,8 @@ def resolve_embedding_text(
         return EmbeddingText(content)
     if _read_in_part(content):
         return EmbeddingText(content, _PARTIAL_NOTE)
-    from app.services.attachment_extract import _cache_get, _cache_put, extract_html_document
+    from app.services.attachment_extract import (_cache_get, _cache_put,
+                                                 extract_html_document)
 
     key = _memo_key(content)
     page = _cache_get(key)

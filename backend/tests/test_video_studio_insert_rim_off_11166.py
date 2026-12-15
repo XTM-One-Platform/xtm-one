@@ -15,8 +15,8 @@ the key reads clear keeps the key's colour, the clamp turns it grey, and that ba
 from __future__ import annotations
 
 import numpy as np
-
-from app.services.video_studio import insert_checks, render_checks, screen_insert, screens
+from app.services.video_studio import (insert_checks, render_checks,
+                                       screen_insert, screens)
 
 FPS = 24.0
 KEY = "insert/demo-cat-walk.0"

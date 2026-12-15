@@ -8,18 +8,15 @@ from pathlib import Path
 
 import httpx
 import pytest
-
 from app.services.openapi_import import document as document_mod
-from app.services.openapi_import.document import (
-    MAX_SPEC_BYTES,
-    OpenAPIImportError,
-    detect_spec_version,
-    fetch_spec_document,
-    load_spec_source,
-    normalize_spec_url,
-    parse_spec_document,
-    parse_spec_text,
-)
+from app.services.openapi_import.document import (MAX_SPEC_BYTES,
+                                                  OpenAPIImportError,
+                                                  detect_spec_version,
+                                                  fetch_spec_document,
+                                                  load_spec_source,
+                                                  normalize_spec_url,
+                                                  parse_spec_document,
+                                                  parse_spec_text)
 from app.services.web_fetch import DestinationUnresolvedError, FetchedBytes
 
 FIXTURES = Path(__file__).parent / "openapi_fixtures"

@@ -22,18 +22,9 @@ from urllib.parse import quote
 from app.integrations.http import format_entity_list, safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._common import (
-    _PROVIDER,
-    _SOURCE,
-    DEFAULT_FIELDS,
-    ENTITY_TYPES,
-    RISK_RULE_ENTITY_TYPES,
-    clamp,
-    client,
-    csv_list,
-    risk_emoji,
-    trunc,
-)
+from ._common import (_PROVIDER, _SOURCE, DEFAULT_FIELDS, ENTITY_TYPES,
+                      RISK_RULE_ENTITY_TYPES, clamp, client, csv_list,
+                      risk_emoji, trunc)
 
 _ORDER_BY = frozenset(
     {
@@ -49,9 +40,7 @@ _ORDER_BY = frozenset(
 )
 
 
-def register(
-    api: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     """Register search + resolution tools and return their definitions."""
 
     def _fmt_search_hit(item: dict[str, Any]) -> str:
@@ -64,10 +53,7 @@ def register(
             risk_part = f" - {risk_emoji(label)} {score}/99"
             if label:
                 risk_part += f" ({label})"
-        return (
-            f"  {entity.get('name', '?')} ({entity.get('type', '?')}){risk_part}"
-            f"\n    id: {entity.get('id', '?')}"
-        )
+        return f"  {entity.get('name', '?')} ({entity.get('type', '?')}){risk_part}\n    id: {entity.get('id', '?')}"
 
     async def search_rf_entities(
         entity_type: str,
@@ -187,9 +173,7 @@ def register(
             empty_msg=f"No risk rules returned for {entity_type}.",
         )
 
-    async def resolve_rf_entity(
-        name: str, entity_types: str = "", limit: int = 10
-    ) -> str:
+    async def resolve_rf_entity(name: str, entity_types: str = "", limit: int = 10) -> str:
         """Resolve a name/alias to Recorded Future entity ids via fuzzy matching.
 
         Use this when you have a human-readable name (a malware family like
@@ -361,10 +345,7 @@ def register(
                     },
                     "entity_types": {
                         "type": "string",
-                        "description": (
-                            "Optional comma-separated RF entity types, e.g. "
-                            "'Malware,CyberVulnerability'"
-                        ),
+                        "description": ("Optional comma-separated RF entity types, e.g. 'Malware,CyberVulnerability'"),
                     },
                     "limit": {"type": "integer", "default": 10},
                 },

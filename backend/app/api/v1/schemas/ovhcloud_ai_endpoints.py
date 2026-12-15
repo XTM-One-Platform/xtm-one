@@ -10,9 +10,8 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel
-
 from app.api.v1.schemas.integration_llm_feed import FeedStatus
+from pydantic import BaseModel
 
 
 class ConsoleError(BaseModel):

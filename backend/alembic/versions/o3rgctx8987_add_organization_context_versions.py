@@ -18,10 +18,9 @@ Create Date: 2026-11-05 18:00:00.000000
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-from sqlalchemy.dialects import postgresql
-
 from alembic import op
 from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
+from sqlalchemy.dialects import postgresql
 
 revision: str = "o3rgctx8987"
 # NOT a constant: must always be main's CURRENT head, re-pointed on every rebase
@@ -63,9 +62,7 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("now()")),
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("version", name="organization_context_versions_version_key"),
-        sa.CheckConstraint(
-            "source IN ('form', 'draft', 'api')", name="ck_organization_context_versions_source_valid"
-        ),
+        sa.CheckConstraint("source IN ('form', 'draft', 'api')", name="ck_organization_context_versions_source_valid"),
         if_not_exists=True,
     )
 

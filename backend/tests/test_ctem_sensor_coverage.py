@@ -9,7 +9,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_sensor_coverage as coverage
 from app.services import ctem_signal_sources as sources
 from app.services.organization.profile import SignalSourcesSettings
@@ -151,7 +150,8 @@ async def test_no_edr_source_means_no_blind_spot(monkeypatch: pytest.MonkeyPatch
 
 
 async def test_each_blind_spot_is_recorded_once_on_path_12(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals
+    from app.services import (ctem_case_loop, ctem_scope_gate_store,
+                              ctem_signals)
 
     covered, bare = uuid.uuid4(), uuid.uuid4()
     pages = [[_record("lap-06", asset_id=covered), _record("lap-07", asset_id=bare)]]

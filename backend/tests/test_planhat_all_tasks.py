@@ -23,9 +23,8 @@ from __future__ import annotations
 from typing import Any
 from unittest.mock import AsyncMock
 
-import pytest
-
 import app.integrations.providers.planhat as planhat_mod
+import pytest
 from app.tools.base import CallableToolExecutor, ToolCall
 
 # ---------------------------------------------------------------------------

@@ -6,18 +6,14 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.core import database
 from app.services import skill_versioning
 from app.services.builtin_tools.agent_builder import build_agent_builder_tool
-from app.services.skill_edits import (
-    SkillEditError,
-    format_outline,
-    new_skill_content,
-    partial_text_update,
-    resolve_section,
-)
-from tests.test_agent_builder_crud_tools import _call, _session_factory, _stub_manageable_gate
+from app.services.skill_edits import (SkillEditError, format_outline,
+                                      new_skill_content, partial_text_update,
+                                      resolve_section)
+from tests.test_agent_builder_crud_tools import (_call, _session_factory,
+                                                 _stub_manageable_gate)
 
 SKILL = (
     "# Skill\n\nIntro.\n\n"
@@ -124,8 +120,16 @@ def test_a_shrinking_replace_needs_confirm_shrink():
 
 def _skill(content: str) -> SimpleNamespace:
     return SimpleNamespace(
-        id=uuid.uuid4(), name="Skill", url=None, content=content, description="d",
-        compatibility=None, tags=[], enabled=True, is_company_managed=False, user_id=None,
+        id=uuid.uuid4(),
+        name="Skill",
+        url=None,
+        content=content,
+        description="d",
+        compatibility=None,
+        tags=[],
+        enabled=True,
+        is_company_managed=False,
+        user_id=None,
     )
 
 
@@ -165,8 +169,12 @@ async def test_update_skill_replace_section_writes_a_version(monkeypatch, versio
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
 
     result = await _call(
-        executor, "update_skill", skill_id=str(skill.id), mode="replace_section",
-        section="1. Identity", content="## 1. Identity\n\nAct as the desk.\n",
+        executor,
+        "update_skill",
+        skill_id=str(skill.id),
+        mode="replace_section",
+        section="1. Identity",
+        content="## 1. Identity\n\nAct as the desk.\n",
     )
 
     assert not result.is_error, result.content
@@ -185,7 +193,10 @@ async def test_update_skill_edit_refuses_a_non_unique_find(monkeypatch, versions
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
 
     result = await _call(
-        executor, "update_skill", skill_id=str(skill.id), mode="edit",
+        executor,
+        "update_skill",
+        skill_id=str(skill.id),
+        mode="edit",
         edits=[{"find": "Filler line", "replace": "x"}],
     )
 
@@ -197,8 +208,12 @@ async def test_update_skill_edit_refuses_a_non_unique_find(monkeypatch, versions
 async def test_update_skill_refuses_url_with_a_partial_mode(monkeypatch):
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
     result = await _call(
-        executor, "update_skill", skill_id=str(uuid.uuid4()), mode="append",
-        url="https://example.com/SKILL.md", content="## X",
+        executor,
+        "update_skill",
+        skill_id=str(uuid.uuid4()),
+        mode="append",
+        url="https://example.com/SKILL.md",
+        content="## X",
     )
     assert "accepted with mode 'replace' only" in result.content
 

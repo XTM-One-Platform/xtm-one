@@ -153,7 +153,8 @@ async def complete(
     A delivery that already names a rule, CVE, package or file, or names no issue id, is returned as
     it is, and so is one whose detail could not be read.
     """
-    from app.services.ctem_signal_listeners import _aikido_bodies, aikido_issue_id
+    from app.services.ctem_signal_listeners import (_aikido_bodies,
+                                                    aikido_issue_id)
 
     try:
         bodies = _aikido_bodies(payload)

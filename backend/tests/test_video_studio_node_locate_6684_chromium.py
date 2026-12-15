@@ -28,7 +28,6 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 import pytest
-
 from app.services import web_fetch
 from app.services.browser_profiles import browser
 from app.services.browser_profiles.browser import TargetPolicy
@@ -221,9 +220,15 @@ async def test_a_node_read_by_ocr_is_clicked_with_no_hook_on_the_page(site, pixe
     assert click["ok"] and click["target"] == {"node": "Paris"}
     located = click["located"]
     assert located["by"] == "ocr", located
-    assert located["identity"] == {"entry": "City Paris, 2 relationships", "match": "exact", "list": "Elements of the graph"}
+    assert located["identity"] == {
+        "entry": "City Paris, 2 relationships",
+        "match": "exact",
+        "list": "Elements of the graph",
+    }
     assert located["ocr"]["text"] == "Paris" and located["ocr"]["match"] == "exact"
-    assert located["said"].startswith("label read in the list 'Elements of the graph' (exact), its box read on the canvas by OCR")
+    assert located["said"].startswith(
+        "label read in the list 'Elements of the graph' (exact), its box read on the canvas by OCR"
+    )
     # The label is about 11 px tall: the node 1.2 label heights above its centre, inside the circle of radius 16.
     assert 8 <= located["ocr"]["label_px"] <= 16
     [clicked] = _hits("click")
@@ -258,7 +263,10 @@ async def test_a_label_in_no_list_and_on_no_canvas_fails_naming_the_closest_and_
         with pytest.raises(capture.StepFailedError) as failed:
             await _record(site, workdir, [{"action": "click", "node": {"label": "Pariss"}, "timeout": 1}])
         message = str(failed.value)
-        assert "no node labelled 'Pariss' on the graph: the list 'Elements of the graph' mirroring it for screen " in message
+        assert (
+            "no node labelled 'Pariss' on the graph: the list 'Elements of the graph' mirroring it for screen "
+            in message
+        )
         assert 'Closest on the page then: "City Paris" (node)' in message
         [(name, said)] = failed.value.attached
         assert (Path(workdir) / name).stat().st_size > 1000 and said.startswith("step 0: the canvas read for")
@@ -279,7 +287,9 @@ async def test_a_label_on_no_canvas_and_with_no_list_says_both_are_missing(site)
 async def test_a_page_with_no_list_still_finds_a_painted_label_by_ocr(site):
     with tempfile.TemporaryDirectory() as workdir:
         result = await _record(
-            site + "?list=0", workdir, [{"action": "wait", "seconds": 0.2}, {"action": "click", "node": {"label": "Berlin"}}]
+            site + "?list=0",
+            workdir,
+            [{"action": "wait", "seconds": 0.2}, {"action": "click", "node": {"label": "Berlin"}}],
         )
     await _settled_log()
     located = result.events[1]["located"]
@@ -290,7 +300,9 @@ async def test_a_page_with_no_list_still_finds_a_painted_label_by_ocr(site):
 
 async def test_a_node_in_the_list_the_canvas_does_not_draw_fails_at_the_highlight(site):
     with tempfile.TemporaryDirectory() as workdir, pytest.raises(capture.StepFailedError) as failed:
-        await _record(site, workdir, [{"action": "wait", "seconds": 0.2}, {"action": "click", "node": {"label": "Oslo"}}])
+        await _record(
+            site, workdir, [{"action": "wait", "seconds": 0.2}, {"action": "click", "node": {"label": "Oslo"}}]
+        )
     message = str(failed.value)
     assert (
         "node not located on the canvas (label read in the list 'Elements of the graph', no box by OCR, no highlight "
@@ -343,7 +355,11 @@ async def test_a_pan_between_two_steps_reads_the_node_again_where_it_moved(site)
             [
                 {"action": "wait", "seconds": 0.2},
                 {"action": "click", "node": {"label": "Vienna"}},
-                {"action": "drag", "at": {"x": 0.05, "y": 0.95, "in": "#graph"}, "to": {"x": 0.15, "y": 0.85, "in": "#graph"}},
+                {
+                    "action": "drag",
+                    "at": {"x": 0.05, "y": 0.95, "in": "#graph"},
+                    "to": {"x": 0.15, "y": 0.85, "in": "#graph"},
+                },
                 {"action": "click", "node": {"label": "Vienna"}},
             ],
         )

@@ -15,10 +15,11 @@ from types import SimpleNamespace
 import httpx
 import pytest
 import sqlalchemy as sa
-
 from app.core.config import settings
-from app.main import application  # imported here: which routes are published is decided at import
-from app.services.evaluation.availability import DISABLED_DETAIL, evaluation_enabled
+from app.main import \
+    application  # imported here: which routes are published is decided at import
+from app.services.evaluation.availability import (DISABLED_DETAIL,
+                                                  evaluation_enabled)
 
 FLAG = "EVALUATION"
 EVALUATION_TOOLS = {
@@ -213,7 +214,8 @@ def test_admin_objects_offers_the_evaluation_types_only_while_on(monkeypatch):
 
 async def _execute(db, payload: dict, execution_id: uuid.UUID):
     from app.services.orchestration_adapters import AdapterContext
-    from app.services.orchestration_adapters.evaluation import EvaluationAdapter
+    from app.services.orchestration_adapters.evaluation import \
+        EvaluationAdapter
 
     # What the adapter reads of a queued execution.
     queued = SimpleNamespace(id=execution_id, payload=payload, adapter_state=None)
@@ -422,7 +424,8 @@ def test_with_evaluation_on_the_routes_are_published():
 )
 def test_the_flags_in_effect_hold_evaluation_only_where_it_runs(monkeypatch, mode, served):
     """What ``/auth/config`` serves and the startup logs print: ``*`` in ``ai_disabled`` mode is not evaluation."""
-    from app.core.feature_flags import is_feature_enabled, resolve_enabled_feature_flags
+    from app.core.feature_flags import (is_feature_enabled,
+                                        resolve_enabled_feature_flags)
 
     monkeypatch.setattr(settings, "platform_mode", mode)
     monkeypatch.setattr(settings, "enabled_features", "*")

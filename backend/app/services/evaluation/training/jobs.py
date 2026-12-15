@@ -27,46 +27,36 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.config import settings
 from app.core.utils import fit_copy_name
 from app.models.dataset import Dataset
 from app.models.evaluation import EvaluationRun
 from app.models.runner import Runner, RunnerCommand
-from app.models.training import (
-    TRAINING_ACTIVE_STATUSES,
-    TRAINING_TERMINAL_STATUSES,
-    TrainingComponent,
-    TrainingJob,
-    TrainingJobMetric,
-)
+from app.models.training import (TRAINING_ACTIVE_STATUSES,
+                                 TRAINING_TERMINAL_STATUSES, TrainingComponent,
+                                 TrainingJob, TrainingJobMetric)
 from app.services.evaluation.training import held_out
 from app.services.evaluation.training.component import can_start_jobs, dispatch
-from app.services.evaluation.training.config import (
-    TrainingConfigError,
-    check_acceptance_verdict,
-    check_adapter,
-    check_base_model,
-    check_method,
-    check_plan_text,
-    check_planned_start,
-    check_priority,
-    check_scheduler,
-    check_target_modules,
-    check_target_parameters,
-    resolve_hyperparameters,
-    trainer_config,
-)
-from app.services.evaluation.training.data import (
-    DEFAULT_DPO_MAX_SCORE,
-    TrainingDataError,
-    build_rows,
-    freeze_split,
-    rows_kind,
-)
+from app.services.evaluation.training.config import (TrainingConfigError,
+                                                     check_acceptance_verdict,
+                                                     check_adapter,
+                                                     check_base_model,
+                                                     check_method,
+                                                     check_plan_text,
+                                                     check_planned_start,
+                                                     check_priority,
+                                                     check_scheduler,
+                                                     check_target_modules,
+                                                     check_target_parameters,
+                                                     resolve_hyperparameters,
+                                                     trainer_config)
+from app.services.evaluation.training.data import (DEFAULT_DPO_MAX_SCORE,
+                                                   TrainingDataError,
+                                                   build_rows, freeze_split,
+                                                   rows_kind)
 from app.services.runners import is_runner_online
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -83,8 +73,13 @@ _METRIC_KINDS = {"train", "eval", "summary"}
 # its size and base model, and what it trains (``moe_lora_3d``: LoRA on fused
 # MoE expert weights, served with vLLM's 3D MoE LoRA format).
 _ARTIFACT_FIELDS = (
-    "kind", "path", "size_bytes", "base_model",
-    "lora_target_modules", "lora_target_parameters", "moe_lora_3d",
+    "kind",
+    "path",
+    "size_bytes",
+    "base_model",
+    "lora_target_modules",
+    "lora_target_parameters",
+    "moe_lora_3d",
 )
 _PROGRESS_FIELDS = (
     "step",
@@ -113,8 +108,15 @@ class TrainingNotFoundError(LookupError):
 #: The settings a draft only may change (the rest of a job: name, description and plan, always).
 DRAFT_ONLY_FIELDS = frozenset(
     {
-        "base_model", "adapter", "lr_scheduler_type", "lora_target_modules", "lora_target_parameters",
-        "trust_remote_code", "hyperparameters", "runner_id", "evaluation_id",
+        "base_model",
+        "adapter",
+        "lr_scheduler_type",
+        "lora_target_modules",
+        "lora_target_parameters",
+        "trust_remote_code",
+        "hyperparameters",
+        "runner_id",
+        "evaluation_id",
     }
 )
 #: The plan's fields: they change while the job is not delivered.
@@ -348,12 +350,31 @@ def duplicate_job(source: TrainingJob, user_id: Any) -> TrainingJob:
         **{
             field: getattr(source, field)
             for field in (
-                "method", "base_model", "adapter", "lr_scheduler_type", "lora_target_modules",
-                "lora_target_parameters", "trust_remote_code",
-                "hyperparameters", "system_prompt", "dataset_id", "dataset_version", "dataset_family",
-                "source_run_id", "dpo_max_score", "eval_ratio", "split_seed", "train_entry_ids",
-                "eval_entry_ids", "trajectory_ids", "train_rows", "eval_rows", "runner_id",
-                "objective", "priority", "acceptance_verdict",
+                "method",
+                "base_model",
+                "adapter",
+                "lr_scheduler_type",
+                "lora_target_modules",
+                "lora_target_parameters",
+                "trust_remote_code",
+                "hyperparameters",
+                "system_prompt",
+                "dataset_id",
+                "dataset_version",
+                "dataset_family",
+                "source_run_id",
+                "dpo_max_score",
+                "eval_ratio",
+                "split_seed",
+                "train_entry_ids",
+                "eval_entry_ids",
+                "trajectory_ids",
+                "train_rows",
+                "eval_rows",
+                "runner_id",
+                "objective",
+                "priority",
+                "acceptance_verdict",
             )
         },
     )
@@ -570,10 +591,16 @@ async def stale_job_sweep(now: datetime | None = None) -> int:
     failed: list[tuple[TrainingJob, str]] = []
     async with async_session() as db:
         jobs = (
-            await db.execute(
-                select(TrainingJob).where(TrainingJob.status.in_(TRAINING_ACTIVE_STATUSES)).with_for_update(skip_locked=True)
+            (
+                await db.execute(
+                    select(TrainingJob)
+                    .where(TrainingJob.status.in_(TRAINING_ACTIVE_STATUSES))
+                    .with_for_update(skip_locked=True)
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         for job in jobs:
             previous = job.status
             if await reconcile(db, job, now):

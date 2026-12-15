@@ -12,7 +12,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.api.v1 import public_chat
 
 pytestmark = pytest.mark.asyncio

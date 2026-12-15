@@ -24,55 +24,49 @@ from typing import Any
 from urllib.parse import urlencode
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import RedirectResponse
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm.attributes import flag_modified
-
-from app.api.v1.integration_catalog import (
-    PROVIDER_CATALOG,
-    integration_owns_oauth_scopes,
-)
+from app.api.v1.integration_catalog import (PROVIDER_CATALOG,
+                                            integration_owns_oauth_scopes)
 from app.core.config import settings
 from app.core.database import get_db, release_db_connection_before_loop
 from app.core.egress import egress_client, egress_route
 from app.core.rate_limit import enforce_rate_limit
 from app.core.security import decrypt_json, decrypt_value, encrypt_value
 from app.core.utils import format_exception_message
-from app.integrations.granted_scopes import missing_scopes, record_granted_scopes, split_scopes
-from app.integrations.oauth import (
-    apply_mcp_token_expiry,
-    apply_oauth_token_expiry,
-    exchange_code_for_tokens_with_integration,
-    exchange_code_for_tokens_with_mcp_server,
-    get_state_data,
-)
+from app.integrations.granted_scopes import (missing_scopes,
+                                             record_granted_scopes,
+                                             split_scopes)
+from app.integrations.oauth import (apply_mcp_token_expiry,
+                                    apply_oauth_token_expiry,
+                                    exchange_code_for_tokens_with_integration,
+                                    exchange_code_for_tokens_with_mcp_server,
+                                    get_state_data)
 from app.integrations.providers.github import GITHUB_API
-from app.integrations.service_token_exchange import oauth_exchange_spec, redeem_code
+from app.integrations.service_token_exchange import (oauth_exchange_spec,
+                                                     redeem_code)
 from app.models.integration import Integration
 from app.models.mcp_server import MCPServer
 from app.models.oauth_default import OAuthDefault
 from app.models.user import User
 from app.services.audit import log_audit, log_system_audit
-from app.services.integration_credentials import (
-    is_shared_integration,
-    normalize_acting_user_id,
-)
+from app.services.integration_credentials import (is_shared_integration,
+                                                  normalize_acting_user_id)
 from app.services.integration_state import INTEGRATION_CONNECTED
-from app.services.integration_user_credentials import (
-    USER_CREDENTIAL_STATE,
-    account_extra,
-    holder_ref,
-    is_per_user,
-    is_user_credential,
-    may_connect_own_account,
-    save_account_extra,
-    store_tokens,
-    upsert_user_credential,
-)
-from app.services.relays import integration_egress_route, mcp_server_egress_route
+from app.services.integration_user_credentials import (USER_CREDENTIAL_STATE,
+                                                       account_extra,
+                                                       holder_ref, is_per_user,
+                                                       is_user_credential,
+                                                       may_connect_own_account,
+                                                       save_account_extra,
+                                                       store_tokens,
+                                                       upsert_user_credential)
+from app.services.relays import (integration_egress_route,
+                                 mcp_server_egress_route)
 from app.services.vault import SecretUnavailableError, reveal_field
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import RedirectResponse
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import flag_modified
 
 logger = logging.getLogger(__name__)
 
@@ -109,9 +103,7 @@ def _save_extra(integration: Any, extra: dict) -> None:
     integration.extra_config_enc = encrypt_value(json.dumps(extra))
 
 
-async def _record_credential_owner(
-    db: AsyncSession, integration: Integration, authorizing_user_id: str | None
-) -> bool:
+async def _record_credential_owner(db: AsyncSession, integration: Integration, authorizing_user_id: str | None) -> bool:
     """Make the integration's owner the user whose token is about to be stored.
 
     The personal OAuth token rule (``integration_credentials``) trusts
@@ -182,9 +174,9 @@ async def store_authorized_tokens(
     # Whose credential the row holds until now: whoever connected a token an
     # owner transfer kept, else the owner. Nobody recorded (an
     # owner-less company-managed row) says nothing, and keeps main's behaviour.
-    previous_holder = normalize_acting_user_id(
-        integration.oauth_token_owner_id
-    ) or normalize_acting_user_id(integration.user_id)
+    previous_holder = normalize_acting_user_id(integration.oauth_token_owner_id) or normalize_acting_user_id(
+        integration.user_id
+    )
     held_by_someone_else = previous_holder not in (
         None,
         normalize_acting_user_id(authorizing_user_id),
@@ -202,9 +194,7 @@ async def store_authorized_tokens(
         integration.refresh_token_enc = None
 
 
-async def mark_authorized(
-    db: AsyncSession, integration: Integration, authorizing_user_id: str | None
-) -> None:
+async def mark_authorized(db: AsyncSession, integration: Integration, authorizing_user_id: str | None) -> None:
     """Record the sign-in's share consent and the connected status (before the commit)."""
     await acknowledge_share_on_authorize(db, integration, authorizing_user_id)
     integration.status = "connected"
@@ -307,9 +297,7 @@ async def _complete_integration_callback(
                 redirect_uri=f"{settings.base_url}/api/oauth/callback",
             )
         else:
-            tokens = await exchange_code_for_tokens_with_integration(
-                integration, code, code_verifier=code_verifier
-            )
+            tokens = await exchange_code_for_tokens_with_integration(integration, code, code_verifier=code_verifier)
     except Exception as exc:
         error_msg = str(exc)
         logger.warning(
@@ -330,9 +318,7 @@ async def _complete_integration_callback(
         refresh_token = tokens.get("refresh_token")
 
     if not access_token:
-        raise HTTPException(
-            status_code=400, detail="No access token in provider response"
-        )
+        raise HTTPException(status_code=400, detail="No access token in provider response")
 
     target: Any
     if own_account:
@@ -341,9 +327,7 @@ async def _complete_integration_callback(
         store_tokens(target, access_token=access_token, refresh_token=refresh_token)
     else:
         installations_seen = await _installations_seen_on_connect(db, integration, provider, access_token)
-        await store_authorized_tokens(
-            db, integration, user_id, access_token=access_token, refresh_token=refresh_token
-        )
+        await store_authorized_tokens(db, integration, user_id, access_token=access_token, refresh_token=refresh_token)
         target = integration
 
     # Force-sync scopes to the catalog definition (single source of truth).
@@ -400,12 +384,8 @@ async def _complete_integration_callback(
                         organizations = []
                         for e in elements:
                             org_urn = e.get("organization", "")
-                            org_id = (
-                                org_urn.split(":")[-1] if ":" in org_urn else org_urn
-                            )
-                            organizations.append(
-                                {"id": org_id, "role": e.get("role", "")}
-                            )
+                            org_id = org_urn.split(":")[-1] if ":" in org_urn else org_urn
+                            organizations.append({"id": org_id, "role": e.get("role", "")})
                         extra["organizations"] = organizations
                         if organizations:
                             extra["organization_id"] = organizations[0]["id"]
@@ -515,13 +495,15 @@ async def _complete_integration_callback(
         await mark_authorized(db, integration, user_id)
     await db.commit()
 
-    from app.services.token_refresh import clear_refresh_cooldown, refresh_cooldown_key
+    from app.services.token_refresh import (clear_refresh_cooldown,
+                                            refresh_cooldown_key)
 
     await clear_refresh_cooldown(refresh_cooldown_key(holder_ref(target)))
     if provider in ("defender", "sentinel", "purview"):
         # A new grant (often right after an admin consent): the per-audience
         # tokens redeemed from the old one lack its permissions (#2386).
-        from app.services.integration_tools import forget_azure_delegated_tokens
+        from app.services.integration_tools import \
+            forget_azure_delegated_tokens
 
         await forget_azure_delegated_tokens(holder_ref(target))
 
@@ -582,9 +564,7 @@ def _integration_page_redirect(integration: Integration, **query: str) -> Redire
     return RedirectResponse(url=f"{frontend_url}/integrations/{uuid.UUID(str(integration.id))}?{urlencode(query)}")
 
 
-async def acknowledge_share_on_authorize(
-    db: AsyncSession, integration: Integration, authorizer_id: str | None
-) -> None:
+async def acknowledge_share_on_authorize(db: AsyncSession, integration: Integration, authorizer_id: str | None) -> None:
     """Record consent when a shared OAuth integration is authorized by its owner.
 
     Connecting an integration that is already shared (group, per-user grant,
@@ -596,11 +576,7 @@ async def acknowledge_share_on_authorize(
     its owner chose that its account is never lent, and re-authorizing does
     not change that choice.
     """
-    if (
-        integration.auth_type != "oauth"
-        or integration.oauth_share_acknowledged
-        or is_per_user(integration)
-    ):
+    if integration.auth_type != "oauth" or integration.oauth_share_acknowledged or is_per_user(integration):
         return
     if not is_shared_integration(integration):
         return
@@ -642,9 +618,7 @@ async def _handle_github_app_install(
 
     if not _GITHUB_INSTALLATION_ID.fullmatch(installation_id):
         logger.warning("GitHub App install callback with a malformed installation id: nothing recorded")
-        return RedirectResponse(
-            url=f"{settings.frontend_url}/integrations?github_installed=true"
-        )
+        return RedirectResponse(url=f"{settings.frontend_url}/integrations?github_installed=true")
 
     # Each accepted callback asks GitHub once per candidate integration. The
     # installation bucket is keyed on the id checked numeric just above.
@@ -669,9 +643,7 @@ async def _handle_github_app_install(
     client_id: str | None = None
     client_secret: str = ""
 
-    default_result = await db.execute(
-        select(OAuthDefault).where(OAuthDefault.provider == "github")
-    )
+    default_result = await db.execute(select(OAuthDefault).where(OAuthDefault.provider == "github"))
     oauth_default = default_result.scalar_one_or_none()
     if oauth_default:
         client_id = decrypt_value(oauth_default.client_id_enc)
@@ -685,9 +657,7 @@ async def _handle_github_app_install(
                 "cannot be read from its vault (%s)",
                 exc,
             )
-            return RedirectResponse(
-                url=f"{settings.frontend_url}/integrations?error=github_token_exchange_failed"
-            )
+            return RedirectResponse(url=f"{settings.frontend_url}/integrations?error=github_token_exchange_failed")
 
     if not client_id:
         result = await db.execute(
@@ -704,12 +674,8 @@ async def _handle_github_app_install(
             client_secret = await reveal_field(any_gh, "client_secret_enc") or ""
 
     if not client_id:
-        logger.warning(
-            "GitHub App install callback but no GitHub integration with OAuth credentials found"
-        )
-        return RedirectResponse(
-            url=f"{settings.frontend_url}/integrations?error=no_github_credentials"
-        )
+        logger.warning("GitHub App install callback but no GitHub integration with OAuth credentials found")
+        return RedirectResponse(url=f"{settings.frontend_url}/integrations?error=no_github_credentials")
 
     # Only GitHub is asked until the candidates are read: no pooled
     # connection is held across the exchange and the proof below.
@@ -736,17 +702,13 @@ async def _handle_github_app_install(
             tokens = resp.json()
     except Exception as exc:
         logger.error("Failed to exchange GitHub App install code: %s", format_exception_message(exc))
-        return RedirectResponse(
-            url=f"{settings.frontend_url}/integrations?error=github_token_exchange_failed"
-        )
+        return RedirectResponse(url=f"{settings.frontend_url}/integrations?error=github_token_exchange_failed")
 
     access_token = tokens.get("access_token", "")
     if not access_token:
         error = tokens.get("error_description") or tokens.get("error", "unknown")
         logger.warning("GitHub App install: no access_token in response: %s", error)
-        return RedirectResponse(
-            url=f"{settings.frontend_url}/integrations?error=github_no_token"
-        )
+        return RedirectResponse(url=f"{settings.frontend_url}/integrations?error=github_no_token")
 
     # 3. What the installer's own token proves -----------------
     #    No state names the XTM One user or the integration: GitHub's answers
@@ -763,9 +725,7 @@ async def _handle_github_app_install(
             installation_id,
             "whose account it is" if installer_account is None else "this installation",
         )
-        return RedirectResponse(
-            url=f"{settings.frontend_url}/integrations?github_installed=true"
-        )
+        return RedirectResponse(url=f"{settings.frontend_url}/integrations?github_installed=true")
 
     # 4. Record it on the installer's own integrations ------------------
     proven = await _installer_integrations(db, client_id, installer_account, deadline)
@@ -783,9 +743,7 @@ async def _handle_github_app_install(
             installation_id,
         )
         await db.rollback()
-        return RedirectResponse(
-            url=f"{settings.frontend_url}/integrations?github_installed=true"
-        )
+        return RedirectResponse(url=f"{settings.frontend_url}/integrations?github_installed=true")
     await db.commit()
 
     logger.info(
@@ -932,7 +890,8 @@ def _lists_installations_on_connect(integration: Integration, provider: str) -> 
     what its own token sees, not by a record). With the option off
     nothing is asked and nothing changes.
     """
-    from app.services.integration_notification_auth import admin_app_scoping_required
+    from app.services.integration_notification_auth import \
+        admin_app_scoping_required
 
     return (
         provider == "github"
@@ -1012,9 +971,7 @@ def _records_installations(extra: object) -> bool:
     if not isinstance(extra, dict):
         return False
     installations = extra.get("installations")
-    return bool(extra.get("installation_id")) or (
-        isinstance(installations, list) and bool(installations)
-    )
+    return bool(extra.get("installation_id")) or (isinstance(installations, list) and bool(installations))
 
 
 def _may_record_on(integration: Integration, client_id: str) -> bool:
@@ -1107,8 +1064,7 @@ async def _prove_accounts(
         # Their clients close before the rows are read again.
         await asyncio.gather(*pending, return_exceptions=True)
         logger.warning(
-            "GitHub App install: %d integration account(s) could not be read in time; "
-            "they are not updated",
+            "GitHub App install: %d integration account(s) could not be read in time; they are not updated",
             len(pending),
         )
     proven: list[tuple[Integration, str]] = []
@@ -1241,9 +1197,7 @@ async def _install_audit_anchor(db: AsyncSession, integration: Integration) -> u
     if holder is not None:
         return holder
     return (
-        await db.execute(
-            select(User.id).where(User.role == "admin").order_by(User.created_at, User.id).limit(1)
-        )
+        await db.execute(select(User.id).where(User.role == "admin").order_by(User.created_at, User.id).limit(1))
     ).scalar_one_or_none()
 
 
@@ -1292,9 +1246,7 @@ def _record_installation(target: Integration, install_entry: dict[str, str]) -> 
     # Migrate legacy single installation_id to array
     if not installations and extra.get("installation_id"):
         installations.append({"id": extra.pop("installation_id")})
-    installations = [
-        i for i in installations if str(i.get("id")) != str(install_entry["id"])
-    ]
+    installations = [i for i in installations if str(i.get("id")) != str(install_entry["id"])]
     installations.append(install_entry)
     extra["installations"] = installations
     extra.pop("installation_id", None)  # Remove legacy field
@@ -1372,21 +1324,15 @@ async def _handle_mcp_server_callback(
             from app.services.mcp_oauth_discovery import forget_dynamic_client
 
             await forget_dynamic_client(db, mcp_server)
-        return RedirectResponse(
-            url=f"{frontend_url}/mcp-servers/{entity_id}?error=token_exchange_failed"
-        )
+        return RedirectResponse(url=f"{frontend_url}/mcp-servers/{entity_id}?error=token_exchange_failed")
 
     access_token = tokens.get("access_token", "")
     refresh_token = tokens.get("refresh_token")
     scope = tokens.get("scope", "")
 
     if not access_token:
-        logger.warning(
-            "MCP server %s OAuth callback returned no access token", entity_id
-        )
-        return RedirectResponse(
-            url=f"{frontend_url}/mcp-servers/{entity_id}?error=no_access_token"
-        )
+        logger.warning("MCP server %s OAuth callback returned no access token", entity_id)
+        return RedirectResponse(url=f"{frontend_url}/mcp-servers/{entity_id}?error=no_access_token")
 
     mcp_server.access_token_enc = encrypt_value(access_token)
     if refresh_token:
@@ -1403,15 +1349,14 @@ async def _handle_mcp_server_callback(
     # the tool catalog below can always be rebuilt with one click.
     await db.commit()
 
-    from app.services.token_refresh import clear_refresh_cooldown, mcp_refresh_cooldown_key
+    from app.services.token_refresh import (clear_refresh_cooldown,
+                                            mcp_refresh_cooldown_key)
 
     await clear_refresh_cooldown(mcp_refresh_cooldown_key(mcp_server.id))
 
     await _discover_tools_after_authorization(db, mcp_server)
 
-    return RedirectResponse(
-        url=f"{frontend_url}/mcp-servers/{entity_id}?connected=true"
-    )
+    return RedirectResponse(url=f"{frontend_url}/mcp-servers/{entity_id}?connected=true")
 
 
 async def _handle_mcp_user_credential_callback(
@@ -1430,8 +1375,10 @@ async def _handle_mcp_user_credential_callback(
     from app.api.v1.helpers import get_user_group_ids, user_visible_filter
     from app.integrations.oauth import apply_mcp_token_expiry
     from app.models.mcp_server_user_credential import MCPServerUserCredential
-    from app.services.mcp_user_credentials import is_per_user, mcp_holder_key, user_credential
-    from app.services.token_refresh import clear_refresh_cooldown, mcp_refresh_cooldown_key
+    from app.services.mcp_user_credentials import (is_per_user, mcp_holder_key,
+                                                   user_credential)
+    from app.services.token_refresh import (clear_refresh_cooldown,
+                                            mcp_refresh_cooldown_key)
 
     entity_id = state_data["entity_id"]
     try:
@@ -1512,9 +1459,7 @@ async def _handle_mcp_user_credential_callback(
 _POST_AUTH_DISCOVERY_TIMEOUT_SECS = 20
 
 
-async def _discover_tools_after_authorization(
-    db: AsyncSession, mcp_server: MCPServer
-) -> None:
+async def _discover_tools_after_authorization(db: AsyncSession, mcp_server: MCPServer) -> None:
     """Populate the tool catalog now that a token exists — best effort.
 
     Without this the flow ends on a freshly connected server showing no tools

@@ -17,10 +17,9 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
-
 from app.api.v1 import public_chat
 from app.api.v1.public_chat import WIDGET_FILE_NOT_FOUND
+from fastapi import HTTPException
 from tests.test_public_chat_mcp_files import _RowSession
 
 
@@ -57,9 +56,7 @@ async def test_a_malformed_id_gets_the_unknown_file_answer(rate_limits, session_
 async def test_an_image_the_session_does_not_have_gets_the_unknown_file_answer(monkeypatch, rate_limits):
     _serve(monkeypatch, None)
     with pytest.raises(HTTPException) as refused:
-        await public_chat.download_session_image(
-            "tok", str(uuid.uuid4()), str(uuid.uuid4()), request=SimpleNamespace()
-        )
+        await public_chat.download_session_image("tok", str(uuid.uuid4()), str(uuid.uuid4()), request=SimpleNamespace())
     assert (refused.value.status_code, refused.value.detail) == (404, WIDGET_FILE_NOT_FOUND)
 
 
@@ -91,9 +88,7 @@ async def test_an_image_row_a_browser_would_not_paint_is_never_served(monkeypatc
     the platform origin, never an image of an answer."""
     _serve(monkeypatch, SimpleNamespace(id=uuid.uuid4(), image_data=b"<svg/>", content_type=content_type))
     with pytest.raises(HTTPException) as refused:
-        await public_chat.download_session_image(
-            "tok", str(uuid.uuid4()), str(uuid.uuid4()), request=SimpleNamespace()
-        )
+        await public_chat.download_session_image("tok", str(uuid.uuid4()), str(uuid.uuid4()), request=SimpleNamespace())
     assert (refused.value.status_code, refused.value.detail) == (404, WIDGET_FILE_NOT_FOUND)
 
 
@@ -107,9 +102,7 @@ def test_the_session_image_route_answers_through_the_helper_without_storing():
 
 def test_the_widget_asks_the_session_routes_for_the_platform_media():
     """Tripwire: the addresses render-core maps land on the two session routes."""
-    paths = {
-        route.endpoint: route.path for route in public_chat.router.routes if getattr(route, "endpoint", None)
-    }
+    paths = {route.endpoint: route.path for route in public_chat.router.routes if getattr(route, "endpoint", None)}
     assert paths[public_chat.download_session_file] == "/chat/{web_token}/sessions/{session_id}/files/{file_id}"
     assert paths[public_chat.download_session_image] == "/chat/{web_token}/sessions/{session_id}/images/{image_id}"
 

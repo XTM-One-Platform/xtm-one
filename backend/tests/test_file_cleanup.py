@@ -15,10 +15,9 @@ import logging
 import uuid
 from types import SimpleNamespace
 
+from app.services import file_cleanup
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.sql import Delete
-
-from app.services import file_cleanup
 
 
 def _sql(statement) -> str:

@@ -23,12 +23,13 @@ from urllib.parse import quote
 
 import httpx
 import pytest
-
 from app.integrations.providers import microsoft as ms
 from app.integrations.providers.microsoft import build_tools
-from app.integrations.providers.microsoft import transcripts as transcripts_module
+from app.integrations.providers.microsoft import \
+    transcripts as transcripts_module
 from app.integrations.providers.microsoft._drive import _encode_share_id
-from app.integrations.providers.microsoft.transcripts import _graph_failure, _recording_file
+from app.integrations.providers.microsoft.transcripts import (_graph_failure,
+                                                              _recording_file)
 from app.tools.base import CallableToolExecutor, ToolCall
 
 _MEETING_ID = "organizer-oid_19:meeting_abc123@thread.v2"
@@ -173,7 +174,10 @@ _RECORDING = {
 }
 _WEEKLY = _video("ITEM-WEEKLY", _RECORDING_NAME, "2026-10-20T09:00:05Z", "2026-10-20T10:01:12Z")
 _LAST_WEEK = _video(
-    "ITEM-LAST-WEEK", "Weekly sync-20261013_090001-Meeting Recording.mp4", "2026-10-13T09:00:04Z", "2026-10-13T10:00:30Z"
+    "ITEM-LAST-WEEK",
+    "Weekly sync-20261013_090001-Meeting Recording.mp4",
+    "2026-10-13T09:00:04Z",
+    "2026-10-13T10:00:30Z",
 )
 _NOTES = {
     "id": "ITEM-NOTES",
@@ -189,7 +193,9 @@ _MEDIA_URL = f"https://{_ONEDRIVE_HOST}/_api/v2.1/drives/{_ONEDRIVE_DRIVE}/items
 def _fallback_routes(transcripts: _Resp | None, *, folder: list[dict] | None = None) -> dict[str, _Resp]:
     routes = {
         "/recordings": _Resp(200, {"value": [_RECORDING]}),
-        "/special/recordings/children": _Resp(200, {"value": folder if folder is not None else [_LAST_WEEK, _NOTES, _WEEKLY]}),
+        "/special/recordings/children": _Resp(
+            200, {"value": folder if folder is not None else [_LAST_WEEK, _NOTES, _WEEKLY]}
+        ),
     }
     if transcripts is not None:
         routes["/transcripts"] = transcripts
@@ -205,7 +211,12 @@ def _assert_no_video_download(graph: _Graph, sharepoint: _SharePoint) -> None:
 
 
 def test_graph_failure_names_status_code_inner_code_and_message():
-    resp = _Resp(403, _graph_error("Forbidden", "  Graph API access\n to transcripts is disabled.  ", inner="GraphAccessToTranscriptsDisabled"))
+    resp = _Resp(
+        403,
+        _graph_error(
+            "Forbidden", "  Graph API access\n to transcripts is disabled.  ", inner="GraphAccessToTranscriptsDisabled"
+        ),
+    )
     assert _graph_failure(resp) == (
         'HTTP 403, Forbidden (GraphAccessToTranscriptsDisabled), "Graph API access to transcripts is disabled."'
     )
@@ -221,7 +232,13 @@ def test_graph_failure_reads_the_sharepoint_rest_message_and_a_body_that_is_not_
 
 @pytest.mark.asyncio
 async def test_list_transcripts_403_is_a_permission_refusal_with_graph_message(monkeypatch):
-    graph = _Graph({"/transcripts": _Resp(403, _graph_error("Forbidden", _TRANSCRIPTS_DISABLED, inner="GraphAccessToTranscriptsDisabled"))})
+    graph = _Graph(
+        {
+            "/transcripts": _Resp(
+                403, _graph_error("Forbidden", _TRANSCRIPTS_DISABLED, inner="GraphAccessToTranscriptsDisabled")
+            )
+        }
+    )
     result = await _run(monkeypatch, graph, "list_microsoft_meeting_transcripts", {"meeting_id": _MEETING_ID})
     assert result.is_error
     assert result.content.startswith(
@@ -250,7 +267,9 @@ async def test_list_transcripts_404_is_no_transcript_exposed_with_graph_message(
 
 @pytest.mark.asyncio
 async def test_list_transcripts_200_is_unchanged(monkeypatch):
-    graph = _Graph({"/transcripts": _Resp(200, {"value": [{"id": "T1", "createdDateTime": "2026-10-20T10:02:00.123Z"}]})})
+    graph = _Graph(
+        {"/transcripts": _Resp(200, {"value": [{"id": "T1", "createdDateTime": "2026-10-20T10:02:00.123Z"}]})}
+    )
     result = await _run(monkeypatch, graph, "list_microsoft_meeting_transcripts", {"meeting_id": _MEETING_ID})
     assert result.content == "Found 1 transcript(s):\n\nTranscript ID: T1\n  Created: 2026-10-20 10:02:00"
 
@@ -271,13 +290,19 @@ def _calendar_event(thread: str, subject: str) -> dict:
 
 @pytest.mark.asyncio
 async def test_recent_transcripts_counts_refusals_apart_from_missing_transcripts(monkeypatch):
-    events = [_calendar_event("a", "Refused"), _calendar_event("b", "Not transcribed"), _calendar_event("c", "Transcribed")]
+    events = [
+        _calendar_event("a", "Refused"),
+        _calendar_event("b", "Not transcribed"),
+        _calendar_event("c", "Transcribed"),
+    ]
     graph = _Graph(
         {
             "/me/calendarView": _Resp(200, {"value": events}),
             "meeting_a@thread.v2/transcripts": _Resp(403, _graph_error("Forbidden", "Missing scope permissions.")),
             "meeting_b@thread.v2/transcripts": _Resp(404, _graph_error("NotFound", _NOT_FOUND)),
-            "meeting_c@thread.v2/transcripts": _Resp(200, {"value": [{"id": "T-C", "createdDateTime": "2026-10-20T10:00:00Z"}]}),
+            "meeting_c@thread.v2/transcripts": _Resp(
+                200, {"value": [{"id": "T-C", "createdDateTime": "2026-10-20T10:00:00Z"}]}
+            ),
         }
     )
     result = await _run(monkeypatch, graph, "list_microsoft_recent_transcripts", {})
@@ -512,11 +537,22 @@ async def test_recording_transcript_from_a_meeting_id(monkeypatch):
 @pytest.mark.asyncio
 async def test_recording_transcript_refuses_a_folder(monkeypatch):
     share_id = _encode_share_id(_SHARE_URL)
-    folder = {"id": "RECORDINGS", "name": "Recordings", "folder": {"childCount": 3}, "webUrl": "https://x", "parentReference": {"driveId": _ONEDRIVE_DRIVE}}
+    folder = {
+        "id": "RECORDINGS",
+        "name": "Recordings",
+        "folder": {"childCount": 3},
+        "webUrl": "https://x",
+        "parentReference": {"driveId": _ONEDRIVE_DRIVE},
+    }
     graph = _Graph({f"/shares/{share_id}/driveItem": _Resp(200, folder)})
     sharepoint, tokens = _SharePoint(), _Tokens()
     result = await _run(
-        monkeypatch, graph, "get_microsoft_recording_transcript", {"url": _SHARE_URL}, sharepoint=sharepoint, tokens=tokens
+        monkeypatch,
+        graph,
+        "get_microsoft_recording_transcript",
+        {"url": _SHARE_URL},
+        sharepoint=sharepoint,
+        tokens=tokens,
     )
     assert result.is_error
     assert result.content.startswith("Error: 'Recordings' is a folder, not a recording")
@@ -542,8 +578,12 @@ async def test_recording_transcript_takes_one_of_url_or_meeting_id(monkeypatch, 
 async def test_recording_transcript_reports_the_sharepoint_answer(monkeypatch):
     share_id = _encode_share_id(_SHARE_URL)
     graph = _Graph({f"/shares/{share_id}/driveItem": _Resp(200, _WEEKLY)})
-    sharepoint = _SharePoint(lookup=_Resp(404, {"error": {"code": "itemNotFound", "message": "The media has no transcript."}}))
-    result = await _run(monkeypatch, graph, "get_microsoft_recording_transcript", {"url": _SHARE_URL}, sharepoint=sharepoint)
+    sharepoint = _SharePoint(
+        lookup=_Resp(404, {"error": {"code": "itemNotFound", "message": "The media has no transcript."}})
+    )
+    result = await _run(
+        monkeypatch, graph, "get_microsoft_recording_transcript", {"url": _SHARE_URL}, sharepoint=sharepoint
+    )
     assert result.content == (
         f"No transcript could be read from '{_RECORDING_NAME}': SharePoint transcript lookup returned "
         'HTTP 404, itemNotFound, "The media has no transcript." (the recording may have no transcript).'
@@ -575,14 +615,20 @@ async def test_recording_transcript_without_a_onedrive_token_names_the_host(monk
 async def test_channel_meeting_transcript_reads_the_channel_recording_as_before(monkeypatch):
     team_host = "contoso.sharepoint.com"
     recording = _video(
-        "ITEM-CHANNEL", "Ops review-20261020_140000-Meeting Recording.mp4", "2026-10-20T14:00:00Z", "2026-10-20T15:02:00Z", host=team_host
+        "ITEM-CHANNEL",
+        "Ops review-20261020_140000-Meeting Recording.mp4",
+        "2026-10-20T14:00:00Z",
+        "2026-10-20T15:02:00Z",
+        host=team_host,
     )
     del recording["parentReference"]  # the folder's drive is used then
     graph = _Graph(
         {
             "/me/joinedTeams": _Resp(200, {"value": [{"id": "TEAM1", "displayName": "Security"}]}),
             "/teams/TEAM1/channels": _Resp(200, {"value": [{"id": "CHAN1", "displayName": "Ops"}]}),
-            "/teams/TEAM1/channels/CHAN1/filesFolder": _Resp(200, {"id": "FOLDER1", "parentReference": {"driveId": "b!team-drive"}}),
+            "/teams/TEAM1/channels/CHAN1/filesFolder": _Resp(
+                200, {"id": "FOLDER1", "parentReference": {"driveId": "b!team-drive"}}
+            ),
             "/items/FOLDER1/children": _Resp(
                 200, {"value": [{"id": "RECFOLDER", "name": "Recordings", "folder": {"childCount": 1}}]}
             ),
@@ -603,7 +649,10 @@ async def test_channel_meeting_transcript_reads_the_channel_recording_as_before(
         f"Recording: {recording['webUrl']}\n{_SPEAKER_LINES}"
     )
     assert tokens.hosts == [team_host]
-    assert sharepoint.requests[0][0] == f"https://{team_host}/_api/v2.1/drives/b!team-drive/items/ITEM-CHANNEL/media/transcripts"
+    assert (
+        sharepoint.requests[0][0]
+        == f"https://{team_host}/_api/v2.1/drives/b!team-drive/items/ITEM-CHANNEL/media/transcripts"
+    )
 
 
 # ── The OneDrive host token ──────────────────────────────────────────────

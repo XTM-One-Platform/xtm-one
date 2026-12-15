@@ -13,14 +13,13 @@ import uuid
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-from sqlalchemy.exc import IntegrityError
-
 from app.api import deps
 from app.api.v1 import feedback_criteria as criteria_api
 from app.core.database import get_db
 from app.models.feedback_criterion import FeedbackCriterion
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from sqlalchemy.exc import IntegrityError
 
 
 class _Scalars:
@@ -274,7 +273,9 @@ def test_an_admin_updates_a_criterion(monkeypatch):
     fake_db = _FakeDb([criterion])
     client = _client(fake_db, _user(admin=True), monkeypatch)
 
-    resp = client.put(f"{URL}/{criterion.id}", json={"name": "Correctness", "max_value": 10, "description": " Is it right? "})
+    resp = client.put(
+        f"{URL}/{criterion.id}", json={"name": "Correctness", "max_value": 10, "description": " Is it right? "}
+    )
 
     assert resp.status_code == 200, resp.text
     body = resp.json()

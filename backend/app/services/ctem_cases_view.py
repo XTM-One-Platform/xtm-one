@@ -40,14 +40,14 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 
-from sqlalchemy import select
-
-from app.models.ctem_case import CLOSED_STATES, CtemCase, CtemCaseEvent, CtemCaseIssue
+from app.models.ctem_case import (CLOSED_STATES, CtemCase, CtemCaseEvent,
+                                  CtemCaseIssue)
 from app.models.ctem_signal import CtemSignal
 from app.models.user import User
 from app.services import ctem_case_audit as audit
 from app.services import ctem_cases as rules
 from app.services import ctem_version_match as version_match
+from sqlalchemy import select
 
 logger = logging.getLogger(__name__)
 
@@ -495,7 +495,8 @@ def _pivot_id(signal: Any, evidence: dict[str, Any]) -> str | None:
 
 def signal_detail(signal: Any) -> dict[str, Any]:
     """What a signal member is, as a case row names it (#1936): never its id as a label."""
-    from app.services.ctem_signals import finding_ref_id, provider_name, signal_path_label
+    from app.services.ctem_signals import (finding_ref_id, provider_name,
+                                           signal_path_label)
 
     # What the row's "Open in <Module>" pivot needs (#1357): the source's own id of the object, and
     # the link to it the delivery carried (OpenCRQ, OpenCTI: link; OpenAEV: platform_url), http(s) only.
@@ -1581,7 +1582,8 @@ def _clean_read(read: dict[str, Any] | None) -> dict[str, Any] | None:
     """An agent read as the header draws it (#5284): what and agent with no id or internal step."""
     if read is None:
         return None
-    from app.services.ctem_case_header_text import clean_header_text, header_text
+    from app.services.ctem_case_header_text import (clean_header_text,
+                                                    header_text)
 
     return {**read, "what": header_text(read.get("what")), "agent": clean_header_text(read.get("agent")) or None}
 
@@ -2109,8 +2111,14 @@ def pir_quality(pir: Any) -> dict[str, Any]:
     ``missing`` lists ``question``, ``owner`` and ``review_cadence`` when the organization left them
     empty: an input-quality flag the panel shows, never a change to the PIR. Pure.
     """
-    missing = [name for name in ("question", "owner", "review_cadence") if not str(getattr(pir, name, "") or "").strip()]
-    return {"id": str(getattr(pir, "pir_id", "") or ""), "name": str(getattr(pir, "name", "") or ""), "missing": missing}
+    missing = [
+        name for name in ("question", "owner", "review_cadence") if not str(getattr(pir, name, "") or "").strip()
+    ]
+    return {
+        "id": str(getattr(pir, "pir_id", "") or ""),
+        "name": str(getattr(pir, "name", "") or ""),
+        "missing": missing,
+    }
 
 
 async def with_scoping_pir(db: Any, body: dict[str, Any]) -> None:
@@ -2125,9 +2133,8 @@ async def with_scoping_pir(db: Any, body: dict[str, Any]) -> None:
     pir_id = relevance.get("pir_id") if isinstance(relevance, dict) else None
     if not pir_id:
         return
-    from sqlalchemy import select
-
     from app.models.organization_pir import OrganizationPir
+    from sqlalchemy import select
 
     row = (await db.execute(select(OrganizationPir).where(OrganizationPir.pir_id == pir_id).limit(1))).scalars().first()
     if row is not None:

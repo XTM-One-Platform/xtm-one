@@ -16,7 +16,6 @@ from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import pytest
-
 from app.api.v1.integration_catalog import PROVIDER_CATALOG
 from app.services import fleet_capability_slots as slots
 from app.services import fleet_runs

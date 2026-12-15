@@ -115,12 +115,9 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from app.core.scopes import (
-    ASSIGNMENT_SUBSCRIPTION_SCOPES,
-    SUBSCRIPTION_SCOPE_ALL,
-    SUBSCRIPTION_SCOPE_FLEET,
-    SUBSCRIPTION_SCOPE_OWN,
-)
+from app.core.scopes import (ASSIGNMENT_SUBSCRIPTION_SCOPES,
+                             SUBSCRIPTION_SCOPE_ALL, SUBSCRIPTION_SCOPE_FLEET,
+                             SUBSCRIPTION_SCOPE_OWN)
 from app.core.utils import format_exception_message, safe_uuid
 
 logger = logging.getLogger(__name__)
@@ -1620,11 +1617,10 @@ def live_note(name: str, payload: Mapping[str, Any], run_id: object, now: dateti
 
 async def _subscriptions(db: Any, name: str) -> list[tuple[Subscription, Any, Any]]:
     """Every enabled ``platform_event`` assignment subscribed to *name*, with its row and agent."""
-    from sqlalchemy import select
-
     from app.models.agent import Agent
     from app.models.assignment import Assignment
     from app.models.user import User
+    from sqlalchemy import select
 
     rows = (
         await db.execute(
@@ -1689,9 +1685,8 @@ async def _fleet_members(db: Any, agent_ids: set[uuid.UUID]) -> dict[uuid.UUID, 
     """
     if not agent_ids:
         return {}
-    from sqlalchemy import select
-
     from app.models.fleet import FLEET_ROLE_MEMBER, FleetMember
+    from sqlalchemy import select
 
     homes = (
         await db.execute(
@@ -1727,20 +1722,17 @@ async def _note_live_holder(
     fired mark) that must land with the note or with the run, so nothing is
     rolled back here; the note's commit commits it too.
     """
-    from sqlalchemy import select
-
     from app.models.assignment import AssignmentRun
     from app.models.work_item import WorkItem
     from app.services.assignment_engine import ACTIVE_RUN_STATUSES
+    from sqlalchemy import select
 
     if payload.get("object_type") != "work_item":
         return None
     item_id = safe_uuid(payload.get("object_id"))
     if item_id is None:
         return None
-    item = (
-        await db.execute(select(WorkItem).where(WorkItem.id == item_id).with_for_update())
-    ).scalar_one_or_none()
+    item = (await db.execute(select(WorkItem).where(WorkItem.id == item_id).with_for_update())).scalar_one_or_none()
     holder_id = item.claimed_by_run_id if item is not None else None
     # The holder itself, whichever of the assignment's live runs it is.
     live = (
@@ -1794,10 +1786,9 @@ async def _lock_current(
     case) then never queues every delivery on one row lock. A row read that way
     which turned into a one-off watch since the snapshot is read again locked.
     """
-    from sqlalchemy import select
-
     from app.models.assignment import Assignment
     from app.services.integration_event_filters import payload_filter_reason
+    from sqlalchemy import select
 
     query = select(Assignment).where(Assignment.id == assignment_id)
     row = (await db.execute(query if not lock else query.with_for_update())).scalar_one_or_none()
@@ -1833,7 +1824,8 @@ async def _lock_current(
 async def _deliver(name: str, payload: Mapping[str, Any], sub: Subscription, assignment: Any, agent: Any) -> str:
     """Start (or note, or queue) one subscriber; what happened."""
     from app.core.database import async_session
-    from app.services.assignment_engine import duplicate_event_run, trigger_or_queue_assignment
+    from app.services.assignment_engine import (duplicate_event_run,
+                                                trigger_or_queue_assignment)
 
     async with async_session() as db:
         # Dedupe first: an event a run already took is never noted or run again.
@@ -1907,7 +1899,8 @@ def delivery_overflow(name: str) -> str:
 
 async def _record_queue_full(assignment_id: object) -> None:
     """Count one delivery dropped at the queue limit on its assignment, summarised (best effort)."""
-    from app.services.integration_event_filters import record_filter_reasons, record_filtered_events
+    from app.services.integration_event_filters import (record_filter_reasons,
+                                                        record_filtered_events)
 
     try:
         await record_filtered_events(assignment_id, 1)
@@ -2000,8 +1993,10 @@ async def _dispatch_assignments(
         if name.startswith("run.") and payload.get("assignment_id") == str(sub.assignment_id):
             continue
         # Never wake the run that raised the event about itself.
-        if payload.get("actor_agent_id") and payload.get("actor_agent_id") == str(sub.agent_id) and (
-            getattr(assignment, "ignore_self_triggered_events", False)
+        if (
+            payload.get("actor_agent_id")
+            and payload.get("actor_agent_id") == str(sub.agent_id)
+            and (getattr(assignment, "ignore_self_triggered_events", False))
         ):
             continue
         try:

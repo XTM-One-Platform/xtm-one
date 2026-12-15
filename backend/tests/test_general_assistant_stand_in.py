@@ -16,19 +16,17 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from fastapi import BackgroundTasks, HTTPException
-from sqlalchemy.dialects import postgresql
-
 from app.api.v1 import chat as chat_api
 from app.api.v1.schemas.settings import GeneralAssistantConfigRequest
 from app.api.v1.settings import update_general_assistant_config
 from app.channels.base import ChannelType, InboundMessage
 from app.models.general_assistant_config import (
-    DEFAULT_GA_BUILTIN_TOOL_IDS,
-    GENERAL_ASSISTANT_BUILTIN_GROUP_IDS,
-)
+    DEFAULT_GA_BUILTIN_TOOL_IDS, GENERAL_ASSISTANT_BUILTIN_GROUP_IDS)
 from app.services import general_assistant_link
-from app.services.general_assistant_link import general_assistant_stand_in, stand_in_refusal
+from app.services.general_assistant_link import (general_assistant_stand_in,
+                                                 stand_in_refusal)
+from fastapi import BackgroundTasks, HTTPException
+from sqlalchemy.dialects import postgresql
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 
@@ -354,7 +352,11 @@ async def test_a_page_of_conversations_reads_the_link_once_and_asks_no_owner(mon
         return SimpleNamespace(id=uuid.uuid4(), channel=channel, user_id=user_id, agent_id=agent_id)
 
     owners = [uuid.uuid4() for _ in range(3)]
-    slack, teams, web = conv("slack", user_id=owners[0]), conv("teams", user_id=owners[1]), conv("web", user_id=owners[2])
+    slack, teams, web = (
+        conv("slack", user_id=owners[0]),
+        conv("teams", user_id=owners[1]),
+        conv("web", user_id=owners[2]),
+    )
     bound = conv("slack", user_id=owners[2], agent_id=uuid.uuid4())
     anonymous = conv("slack")
 

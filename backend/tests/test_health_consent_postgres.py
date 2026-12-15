@@ -12,19 +12,19 @@ from __future__ import annotations
 
 import uuid
 
+import app.models  # noqa: F401 - registers every table on Base.metadata
 import pytest
 import sqlalchemy as sa
-from sqlalchemy import select
-from sqlalchemy.dialects.postgresql import UUID as PG_UUID
-
-import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.models.agent import Agent
 from app.models.audit_log import AuditLog
 from app.models.flow import Flow
 from app.models.user import User
 from app.services.health import consent
 from app.services.health.consent import ConsentDeniedError
-from app.services.health.identity import acting_as_health_principal, health_principal_for
+from app.services.health.identity import (acting_as_health_principal,
+                                          health_principal_for)
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from tests.health_support import World, configure, health_database, make_agent
 
 pytestmark = pytest.mark.integration
@@ -135,12 +135,16 @@ async def test_an_audited_read_names_the_concierge_and_a_refused_one_writes_noth
             await db.commit()
             assert str(denied.value) == consent.DENIED_MESSAGE
             rows = (
-                await db.execute(
-                    select(AuditLog)
-                    .where(AuditLog.action == "concierge_content_read")
-                    .order_by(AuditLog.entity_type)
+                (
+                    await db.execute(
+                        select(AuditLog)
+                        .where(AuditLog.action == "concierge_content_read")
+                        .order_by(AuditLog.entity_type)
+                    )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
         assert [(r.user_email, r.entity_type, r.user_id) for r in rows] == [
             ("system:concierge", "memory", world.owner.id),
             ("system:concierge", "trace", world.reader.id),
@@ -148,4 +152,3 @@ async def test_an_audited_read_names_the_concierge_and_a_refused_one_writes_noth
         assert rows[1].entity_id == trace_id
         assert rows[1].details["via_agent_id"] == str(world.fleet.id)
         assert rows[0].details["ref"] == "lane:agent"
-

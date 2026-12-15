@@ -12,16 +12,11 @@ from typing import Any
 from urllib.parse import parse_qsl, urlencode
 
 import pytest
-
 from app.integrations.providers import microsoft as ms
 from app.integrations.providers.microsoft import build_tools
 from app.integrations.providers.microsoft._mail_window import (
-    next_page_token,
-    page_params,
-    pages_line,
-    received_filter,
-    received_instant,
-)
+    next_page_token, page_params, pages_line, received_filter,
+    received_instant)
 from app.services.integration_tools import _SafeIntegrationExecutor
 from app.tools.base import ToolCall
 

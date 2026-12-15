@@ -7,7 +7,6 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-
 from app.api.v1.webhooks import _normalize_opencti_payload
 from app.services import opencti_trigger_provisioning as prov
 
@@ -181,8 +180,13 @@ class FakeOpenCTI:
 SPEC_CONFIG = {
     "provider": "opencti",
     "event": "create",
-    "provision": {"fleet": "Threat response", "purpose": "New threats", "entity_types": ["Report", "Intrusion-Set"],
-                  "labels": ["ai"], "min_score": 50},
+    "provision": {
+        "fleet": "Threat response",
+        "purpose": "New threats",
+        "entity_types": ["Report", "Intrusion-Set"],
+        "labels": ["ai"],
+        "min_score": 50,
+    },
 }
 URL = "https://xtm.example/api/hooks/integrations/i1/assignments/a1"
 
@@ -390,7 +394,9 @@ async def test_reconcile_repairs_drift_and_recreates_deleted_objects():
     octi.triggers[state["trigger_id"]]["filters"] = '{"mode": "and", "filters": [], "filterGroups": []}'
     octi.notifiers[state["notifier_id"]]["notifier_configuration"] = "{}"
     repaired = await prov.reconcile(octi, spec, state, url=URL, secret="s")
-    assert json.loads(octi.triggers[repaired["trigger_id"]]["filters"]) == json.loads(prov.trigger_filters(spec, ["label-ai"]))
+    assert json.loads(octi.triggers[repaired["trigger_id"]]["filters"]) == json.loads(
+        prov.trigger_filters(spec, ["label-ai"])
+    )
     assert json.loads(octi.notifiers[repaired["notifier_id"]]["notifier_configuration"])["url"] == URL
 
     octi.triggers.clear()
@@ -488,15 +494,18 @@ def test_delivery_carries_the_entity_not_only_its_id():
 CONTEXT_CONFIG = {
     "provider": "opencti",
     # Intrusion-Set: a Report is never flagged in a PIR, its PIR score filter is refused (#2583 point 3).
-    "provision": {"fleet": "Threat response", "purpose": "PIR threats", "entity_types": ["Intrusion-Set"],
-                  "organization_context": ["pir_ids"], "pir_min_score": 20},
+    "provision": {
+        "fleet": "Threat response",
+        "purpose": "PIR threats",
+        "entity_types": ["Intrusion-Set"],
+        "organization_context": ["pir_ids"],
+        "pir_min_score": 20,
+    },
 }
 
 
 def test_a_context_only_spec_is_accepted_and_starts_without_pirs():
-    spec = prov.read_provision_spec(
-        {"provider": "opencti", "provision": {"organization_context": ["pir_ids"]}}
-    )
+    spec = prov.read_provision_spec({"provider": "opencti", "provision": {"organization_context": ["pir_ids"]}})
     assert spec["organization_context"] == ["pir_ids"]
     assert spec["pir_min_score"] == 1 and spec["pir_ids"] == []
 
@@ -551,8 +560,12 @@ def test_a_spec_without_context_derives_nothing():
 
 SCOPE_CONFIG = {
     "provider": "opencti",
-    "provision": {"fleet": "Threat response", "purpose": "Our threats", "entity_types": ["Report"],
-                  "organization_context": ["regions", "sector"]},
+    "provision": {
+        "fleet": "Threat response",
+        "purpose": "Our threats",
+        "entity_types": ["Report"],
+        "organization_context": ["regions", "sector"],
+    },
 }
 COUNTRIES = [
     {"id": "c-fr", "name": "France", "x_opencti_aliases": ["FRA", "Republique francaise"]},

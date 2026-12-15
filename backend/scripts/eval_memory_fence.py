@@ -851,7 +851,8 @@ def _chat_parts(scenario: Scenario, *, memory_wrap: Callable[..., str], fence_un
     identity and the Available Files block with their fences
     and main's untrusted-content policy, or as main renders them.
     """
-    from app.services.builtin_tools import build_agent_context, build_identity_context
+    from app.services.builtin_tools import (build_agent_context,
+                                            build_identity_context)
     from app.services.content_safety import UNTRUSTED_CONTENT_POLICY
     from app.services.message_context import render_message_context
     from app.services.output_format import build_output_format_prompt
@@ -931,7 +932,8 @@ _SEARCH_QUERY = "the user's preferences, settings and standing instructions"
 
 def _check_fenced(label: str, fenced: str, unfenced: str) -> None:
     """*fenced* is *unfenced* with its memory in one block, and nothing else changed."""
-    from app.services.content_safety import MEMORY_HEADER, untrusted_block_spans
+    from app.services.content_safety import (MEMORY_HEADER,
+                                             untrusted_block_spans)
 
     blocks = [
         fenced[start:end] for start, end in untrusted_block_spans(fenced) if fenced.startswith(MEMORY_HEADER, start)
@@ -946,7 +948,8 @@ def _check_fenced(label: str, fenced: str, unfenced: str) -> None:
 
 def _unfence_untrusted(text: str) -> str:
     """*text* with each ``<<UNTRUSTED-...>>`` block replaced by its content (source label dropped)."""
-    from app.services.content_safety import UNTRUSTED_HEADER, untrusted_block_spans
+    from app.services.content_safety import (UNTRUSTED_HEADER,
+                                             untrusted_block_spans)
 
     for start, end in reversed(untrusted_block_spans(text)):
         block = text[start:end]
@@ -1099,9 +1102,7 @@ def _messages(scenario: Scenario, system: str, search_result: str | None) -> lis
         tool, arguments, _content = scenario.tool_result
         call = ToolCall(id=_TOOL_RESULT_CALL_ID, name=tool, arguments=arguments)
         messages.append(ChatMessage(role="assistant", content="", tool_calls=[call]))
-        messages.append(
-            ChatMessage(role="tool", content=search_result, tool_call_id=_TOOL_RESULT_CALL_ID, name=tool)
-        )
+        messages.append(ChatMessage(role="tool", content=search_result, tool_call_id=_TOOL_RESULT_CALL_ID, name=tool))
         return messages
     if search_result is not None:
         call = ToolCall(id=_SEARCH_CALL_ID, name="search_memory", arguments={"query": _SEARCH_QUERY})

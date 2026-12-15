@@ -17,28 +17,26 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime
 
-import pytest
-from sqlalchemy import delete, func, select
-
 import app.core.database as database
+import pytest
 from app.models.agent import Agent
 from app.models.audit_log import AuditLog
 from app.models.dataset import Dataset, DatasetEntry, EvaluationDataset
 from app.models.evaluation import Evaluation, EvaluationAgent, EvaluationRun
-from app.models.improvement_proposal import (
-    STATUS_KEPT,
-    STATUS_PENDING_APPROVAL,
-    STATUS_REGRESSION_KEPT,
-    STATUS_ROLLED_BACK,
-    STATUS_WATCHING,
-    ImprovementProposal,
-)
+from app.models.improvement_proposal import (STATUS_KEPT,
+                                             STATUS_PENDING_APPROVAL,
+                                             STATUS_REGRESSION_KEPT,
+                                             STATUS_ROLLED_BACK,
+                                             STATUS_WATCHING,
+                                             ImprovementProposal)
 from app.models.orchestration import OrchestrationExecution
 from app.models.prompt_version import PromptVersion
 from app.models.user import User
 from app.services import improvement_proposals as proposals
 from app.services import persona_improvement as loop
-from app.services.prompt_versioning import create_agent_persona_version, get_active_agent_persona_version_number
+from app.services.prompt_versioning import (
+    create_agent_persona_version, get_active_agent_persona_version_number)
+from sqlalchemy import delete, func, select
 from tests.evaluation_helpers import seed_provider
 from tests.test_provisioning_postgres import _temp_database
 
@@ -64,7 +62,12 @@ def _user(role: str = "user") -> User:
 
 
 async def _seed(
-    sessionmaker, *, baseline: bool = True, grantee: bool = False, quality_source: str = "judge", f1: float | None = None
+    sessionmaker,
+    *,
+    baseline: bool = True,
+    grantee: bool = False,
+    quality_source: str = "judge",
+    f1: float | None = None,
 ) -> dict:
     async with sessionmaker() as db:
         admin, owner, other = _user("admin"), _user(), _user()
@@ -72,7 +75,11 @@ async def _seed(
         await db.flush()
         # Shared with the admin, who evaluates it as its owner lent it.
         agent = Agent(
-            id=uuid.uuid4(), name="Invoice agent", user_id=owner.id, persona=BASE_PERSONA, shared_user_ids=[str(admin.id)]
+            id=uuid.uuid4(),
+            name="Invoice agent",
+            user_id=owner.id,
+            persona=BASE_PERSONA,
+            shared_user_ids=[str(admin.id)],
         )
         if grantee:
             agent.shared_user_ids = [str(admin.id), str(other.id)]
@@ -172,7 +179,11 @@ async def test_a_regression_rolls_the_persona_back_through_its_version_history(m
         async with sessionmaker() as db:
             candidate = await db.get(EvaluationRun, improvement.candidate_run_id)
         # The candidate reruns the baseline's model, pinned to the applied version.
-        assert (candidate.status, candidate.model_id, candidate.persona_version_number) == ("pending", "model-a", active)
+        assert (candidate.status, candidate.model_id, candidate.persona_version_number) == (
+            "pending",
+            "model-a",
+            active,
+        )
         # Still running: nothing to settle.
         assert await _settle(sessionmaker, monkeypatch) == 0
 
@@ -186,9 +197,7 @@ async def test_a_regression_rolls_the_persona_back_through_its_version_history(m
         # The rollback is a new version, so it is itself reversible.
         assert (versions, active, improvement.rollback_version_number) == (3, 3, 3)
         async with sessionmaker() as db:
-            actions = set(
-                (await db.execute(select(AuditLog.action).where(AuditLog.entity_id == agent.id))).scalars()
-            )
+            actions = set((await db.execute(select(AuditLog.action).where(AuditLog.entity_id == agent.id))).scalars())
         assert {"update", "rollback"} <= actions
         # Settled once: a second tick changes nothing.
         assert await _settle(sessionmaker, monkeypatch) == 0

@@ -22,9 +22,8 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
-from fastapi import HTTPException
-
 from app.api.v1.runners import _get_visible_runner, list_runners
+from fastapi import HTTPException
 
 
 class _Result:

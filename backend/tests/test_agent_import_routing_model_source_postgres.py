@@ -9,9 +9,8 @@ the source is cleared. Through both import routes, against a real PostgreSQL
 from __future__ import annotations
 
 import pytest
-from sqlalchemy import select
-
 from app.models.agent import Agent
+from sqlalchemy import select
 from tests.test_agent_import_null_fields_postgres import _ROUTES, _user
 from tests.test_provisioning_postgres import _temp_database
 

@@ -23,7 +23,6 @@ import uuid
 import httpx
 import pytest
 import redis.asyncio as redis_asyncio
-
 from app.services import relay_transport as rt
 from app.services import relays
 
@@ -164,9 +163,7 @@ async def test_a_request_goes_through_the_relay_that_claims_it(bus):
 
     async def serve():
         (opened,) = await relay.claim()
-        await relay.respond(
-            opened.sid, 201, [("Content-Type", "application/json")], [b'{"ok":', b"true}"]
-        )
+        await relay.respond(opened.sid, 201, [("Content-Type", "application/json")], [b'{"ok":', b"true}"])
         return opened
 
     server = asyncio.create_task(serve())

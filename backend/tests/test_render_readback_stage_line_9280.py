@@ -15,7 +15,9 @@ from __future__ import annotations
 import asyncio
 
 from app.services.video_studio import render
-from app.services.video_studio.render import DUPLICATE_LOGO_STAGE, READBACK_SAY_SECONDS, ReadbackWhere, reading_back
+from app.services.video_studio.render import (DUPLICATE_LOGO_STAGE,
+                                              READBACK_SAY_SECONDS,
+                                              ReadbackWhere, reading_back)
 
 
 def test_a_step_after_the_presence_frames_drops_the_eta_and_says_how_long_it_runs():

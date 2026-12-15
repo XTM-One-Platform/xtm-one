@@ -36,12 +36,11 @@ from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import Any, Literal
 
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.ctem_signal import CtemSignal
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_signals as signals
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -291,7 +290,8 @@ async def read_scenarios(
     if user_id is None:
         return gate.ScenarioIndex(note="OpenCRQ not read: re-evaluate the signal to read its recorder's risk scenarios")
     try:
-        from app.services.inventory.opencrq_primary_assets import _opencrq_connection
+        from app.services.inventory.opencrq_primary_assets import \
+            _opencrq_connection
 
         connection = await _opencrq_connection(db, str(user_id))
         if isinstance(connection, str):
@@ -316,7 +316,8 @@ SCENARIOS_TIMED_OUT = "OpenCRQ not read: the read timed out"
 
 async def _scenario_index(base_url: str, headers: dict[str, str]) -> gate.ScenarioIndex:
     """The OpenCRQ calls of :func:`read_scenarios`, once its connection is resolved; never raises."""
-    from app.integrations.providers.opencrq._common import _resolve_tenant, _trpc
+    from app.integrations.providers.opencrq._common import (_resolve_tenant,
+                                                            _trpc)
 
     try:
         tenant, err = await _resolve_tenant(base_url, headers, "")
@@ -1314,9 +1315,11 @@ async def read_opencrq_scores(
     if user_id is None:
         return (None, None), "OpenCRQ not read: no reader"
     try:
-        from app.integrations.providers.opencrq._common import _resolve_tenant, _trpc
+        from app.integrations.providers.opencrq._common import (
+            _resolve_tenant, _trpc)
         from app.services.ctem_cve_software import MAX_CVES, read_timeout
-        from app.services.inventory.opencrq_primary_assets import _opencrq_connection
+        from app.services.inventory.opencrq_primary_assets import \
+            _opencrq_connection
 
         timeout = read_timeout()
         if timeout is None:
@@ -1443,12 +1446,12 @@ async def _evidence_inventory_rows(
     #5387 review: also the records *macs* (normalised, a ``mac`` identifier) or *references* (the record's
     external id) identify, the identity evidence the gate matches in-profile (#3509).
     """
-    from sqlalchemy import or_, tuple_
-
-    from app.models.organization_asset_record import OrganizationAssetIdentifier, OrganizationAssetRecord
+    from app.models.organization_asset_record import (
+        OrganizationAssetIdentifier, OrganizationAssetRecord)
     from app.services.inventory.asset_identity import normalize_identifier
     from app.services.inventory.asset_records import record_row
     from app.services.organization.profile import AssetEntry
+    from sqlalchemy import or_, tuple_
 
     names = list(dict.fromkeys(k for k in (" ".join(str(v).split()).casefold()[:200] for v in values) if k))
     pairs = list(
@@ -2444,9 +2447,8 @@ async def recheck_parked(
     days; 0, the default every production caller passes since #4282, takes every parked
     signal whatever its age, so a CVE parked for months is placed once its product is added.
     """
-    from sqlalchemy import and_, or_
-
     from app.models.organization_profile import OrganizationProfileRecord
+    from sqlalchemy import and_, or_
 
     at = now or datetime.now(UTC)
     rules = [
@@ -2701,9 +2703,8 @@ def session_unusable(exc: BaseException) -> bool:
     pool timeout, a failed connect, a lost-connection SQLSTATE). Such an error is never a row's own: the
     batch stops and its caller rolls the session back before any further use.
     """
-    from sqlalchemy.exc import PendingRollbackError
-
     from app.core.db_availability import is_transient_database_error
+    from sqlalchemy.exc import PendingRollbackError
 
     return isinstance(exc, PendingRollbackError) or is_transient_database_error(exc)
 
@@ -3336,11 +3337,7 @@ async def add_to_inventory(
         data["owned_domains"] = list(data.get("owned_domains") or []) + added["domains"]
         updated = org_context.parse_profile(data)
         basis = f"added from the CTEM Signals page by {actor}"[:500]
-        touched = [
-            f
-            for f, key in (("assets_exposure", "assets"), ("owned_domains", "domains"))
-            if added[key]
-        ]
+        touched = [f for f, key in (("assets_exposure", "assets"), ("owned_domains", "domains")) if added[key]]
         saved = await org_context.save_version(
             db,
             updated,

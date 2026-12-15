@@ -12,14 +12,12 @@ import inspect
 from types import SimpleNamespace
 
 import pytest
-
-from app.api.v1.schemas.agent import AgentResponse, CreateAgentRequest, UpdateAgentRequest
-from app.models.agent_copy import (
-    AGENT_BUNDLE_PORTABLE_FIELDS,
-    AGENT_CATALOG_CLONE_FIELDS,
-    AGENT_COPY_FIELDS,
-    PUBLIC_DOWNLOAD_AGENT_FIELDS,
-)
+from app.api.v1.schemas.agent import (AgentResponse, CreateAgentRequest,
+                                      UpdateAgentRequest)
+from app.models.agent_copy import (AGENT_BUNDLE_PORTABLE_FIELDS,
+                                   AGENT_CATALOG_CLONE_FIELDS,
+                                   AGENT_COPY_FIELDS,
+                                   PUBLIC_DOWNLOAD_AGENT_FIELDS)
 from app.services import agent_chat
 from app.services.builtin_tools import self_fanout_enabled
 from tests import test_handover_reachable_peers as harness

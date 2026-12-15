@@ -15,12 +15,11 @@ from urllib.parse import urlsplit, urlunsplit
 
 import pytest
 import redis.asyncio as redis_asyncio
-from redis.exceptions import ResponseError
-from saq.job import Status
-
 from app.core import queue as queue_module
 from app.core.redis import close_pubsub, open_pubsub
 from app.core.redis_key_prefix import prefixed_client_class
+from redis.exceptions import ResponseError
+from saq.job import Status
 
 pytestmark = pytest.mark.integration
 
@@ -41,8 +40,16 @@ async def restricted(monkeypatch):
     prefix, user, password = f"test-{token}:", f"test-{token}", uuid.uuid4().hex
     try:
         await admin.execute_command(
-            "ACL", "SETUSER", user, "on", f">{password}", "resetkeys", "resetchannels",
-            f"~{prefix}*", f"&{prefix}*", "+@all",
+            "ACL",
+            "SETUSER",
+            user,
+            "on",
+            f">{password}",
+            "resetkeys",
+            "resetchannels",
+            f"~{prefix}*",
+            f"&{prefix}*",
+            "+@all",
         )
     except ResponseError as exc:  # pragma: no cover - environment dependent
         await admin.aclose()

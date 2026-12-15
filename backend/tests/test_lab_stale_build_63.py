@@ -13,8 +13,8 @@ import sys
 import types
 
 import pytest
-
-from tests.test_lab_seed_declarations import CHECKS, LAB, _lab_namespace, _lab_source, _services
+from tests.test_lab_seed_declarations import (CHECKS, LAB, _lab_namespace,
+                                              _lab_source, _services)
 
 pytestmark = pytest.mark.skipif(not CHECKS.is_file() or not LAB.is_file(), reason="no .xtm-one next to the backend")
 

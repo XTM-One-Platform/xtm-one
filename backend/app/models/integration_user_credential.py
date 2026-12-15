@@ -10,20 +10,18 @@ import json
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import DateTime, ForeignKey, Index, String, Text, UniqueConstraint, text
-from sqlalchemy.dialects.postgresql import UUID
-from sqlalchemy.orm import Mapped, mapped_column, relationship
-
 from app.core.database import Base
 from app.models.integration import Integration
+from sqlalchemy import (DateTime, ForeignKey, Index, String, Text,
+                        UniqueConstraint, text)
+from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 
 class IntegrationUserCredential(Base):
     __tablename__ = "integration_user_credentials"
     __table_args__ = (
-        UniqueConstraint(
-            "integration_id", "user_id", name="uq_integration_user_credentials_integration_user"
-        ),
+        UniqueConstraint("integration_id", "user_id", name="uq_integration_user_credentials_integration_user"),
         Index("ix_integration_user_credentials_user_id", "user_id"),
         # The refresh sweep, as ``ix_integrations_status_auth_type_token_expires``.
         Index(
@@ -60,9 +58,7 @@ class IntegrationUserCredential(Base):
     # ``connected`` / ``error`` / ``reauthorize``, as ``Integration.status``.
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="connected")
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),
@@ -84,7 +80,8 @@ class IntegrationUserCredential(Base):
         it, and the merge would otherwise decrypt and re-encrypt on each read.
         """
         from app.core.security import decrypt_json, encrypt_value
-        from app.services.integration_user_credentials import configuration_extra
+        from app.services.integration_user_credentials import \
+            configuration_extra
 
         base = self.integration.extra_config_enc
         if not base and not self.account_config_enc:

@@ -17,19 +17,19 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+import app.models  # noqa: F401 - registers every mapper on Base.metadata
 import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
-from sqlalchemy import select, text
-
-import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.group import Group
 from app.models.organization import Organization
 from app.models.organization_asset import OrganizationAsset
 from app.models.organization_asset_owner import OrganizationAssetOwner
-from app.models.organization_asset_record import OrganizationAssetGroup, OrganizationAssetRecord
+from app.models.organization_asset_record import (OrganizationAssetGroup,
+                                                  OrganizationAssetRecord)
 from app.models.user import User
 from app.services.inventory import asset_owners as owners
+from sqlalchemy import select, text
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

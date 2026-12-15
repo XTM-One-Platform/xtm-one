@@ -25,7 +25,8 @@ from __future__ import annotations
 
 import copy
 
-from app.services.dashboard_grid import fill_layouts, layout_from_platform, layout_to_platform, width_of
+from app.services.dashboard_grid import (fill_layouts, layout_from_platform,
+                                         layout_to_platform, width_of)
 
 
 def reading_order(positions: list[tuple[object, object]]) -> list[int]:

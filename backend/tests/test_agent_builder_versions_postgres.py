@@ -12,25 +12,23 @@ from __future__ import annotations
 
 import uuid
 
-import pytest
-from fastapi import Request
-from sqlalchemy import select
-
 import app.services.builtin_tools as builtin_tools_module
+import pytest
 from app.models.agent import Agent
 from app.models.agent_config_version import AgentConfigVersion
 from app.models.agent_template import AgentTemplate
 from app.models.audit_log import AuditLog
 from app.models.prompt_version import PromptVersion
 from app.models.user import User
-from app.services.agent_config_versioning import (
-    BASELINE_COMMIT_MESSAGE,
-    INITIAL_COMMIT_MESSAGE,
-    record_agent_version_changes,
-    versioned_agent_values,
-)
-from app.services.builtin_tools.agent_builder import BUILDER_EDIT_COMMIT_MESSAGE
+from app.services.agent_config_versioning import (BASELINE_COMMIT_MESSAGE,
+                                                  INITIAL_COMMIT_MESSAGE,
+                                                  record_agent_version_changes,
+                                                  versioned_agent_values)
+from app.services.builtin_tools.agent_builder import \
+    BUILDER_EDIT_COMMIT_MESSAGE
 from app.tools.base import ToolCall
+from fastapi import Request
+from sqlalchemy import select
 from tests.test_provisioning_postgres import _temp_database
 
 pytestmark = pytest.mark.integration
@@ -59,43 +57,47 @@ async def _agent(sessionmaker, user: User, **fields) -> uuid.UUID:
 
 async def _builder(user_id: uuid.UUID, name: str, arguments: dict) -> str:
     _, executor = builtin_tools_module.build_agent_builder_tool(None, str(user_id))
-    result = await executor.execute_tool(
-        ToolCall(id=str(uuid.uuid4()), name=name, arguments=arguments)
-    )
+    result = await executor.execute_tool(ToolCall(id=str(uuid.uuid4()), name=name, arguments=arguments))
     return result.content
 
 
 async def _only_agent_id(sessionmaker, user: User) -> uuid.UUID:
     async with sessionmaker() as session:
-        return (
-            await session.execute(select(Agent.id).where(Agent.user_id == user.id))
-        ).scalar_one()
+        return (await session.execute(select(Agent.id).where(Agent.user_id == user.id))).scalar_one()
 
 
 async def _persona_versions(sessionmaker, agent_id) -> list[tuple[int, str, str | None, bool]]:
     async with sessionmaker() as session:
         rows = (
-            await session.execute(
-                select(PromptVersion)
-                .where(PromptVersion.agent_id == agent_id)
-                .order_by(PromptVersion.version_number)
+            (
+                await session.execute(
+                    select(PromptVersion)
+                    .where(PromptVersion.agent_id == agent_id)
+                    .order_by(PromptVersion.version_number)
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
     return [(r.version_number, r.content, r.commit_message, r.author_id is not None) for r in rows]
 
 
 async def _config_versions(sessionmaker, agent_id, field_name) -> list[tuple[int, object, str | None]]:
     async with sessionmaker() as session:
         rows = (
-            await session.execute(
-                select(AgentConfigVersion)
-                .where(
-                    AgentConfigVersion.agent_id == agent_id,
-                    AgentConfigVersion.field_name == field_name,
+            (
+                await session.execute(
+                    select(AgentConfigVersion)
+                    .where(
+                        AgentConfigVersion.agent_id == agent_id,
+                        AgentConfigVersion.field_name == field_name,
+                    )
+                    .order_by(AgentConfigVersion.version_number)
                 )
-                .order_by(AgentConfigVersion.version_number)
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
     return [(r.version_number, r.value_json, r.commit_message) for r in rows]
 
 
@@ -112,12 +114,8 @@ async def test_create_agent_seeds_the_initial_version():
 
         agent_id = await _only_agent_id(sessionmaker, user)
         assert "Weekly builder" in content
-        assert await _persona_versions(sessionmaker, agent_id) == [
-            (1, "You build groupings.", "Initial version", True)
-        ]
-        assert await _config_versions(sessionmaker, agent_id, "max_iterations") == [
-            (1, 40, "Initial version")
-        ]
+        assert await _persona_versions(sessionmaker, agent_id) == [(1, "You build groupings.", "Initial version", True)]
+        assert await _config_versions(sessionmaker, agent_id, "max_iterations") == [(1, 40, "Initial version")]
 
 
 @pytest.mark.asyncio
@@ -134,9 +132,7 @@ async def test_update_agent_versions_what_it_changes_and_keeps_what_it_replaced(
             {"agent_id": str(agent_id), "persona": "Second prompt.", "max_iterations": "100"},
         )
         assert "updated:" in content
-        await _builder(
-            user.id, "update_agent", {"agent_id": str(agent_id), "persona": "Third prompt."}
-        )
+        await _builder(user.id, "update_agent", {"agent_id": str(agent_id), "persona": "Third prompt."})
 
         assert await _persona_versions(sessionmaker, agent_id) == [
             (1, "First prompt.", BASELINE_COMMIT_MESSAGE, False),
@@ -202,20 +198,22 @@ _TRACKED_EDITS = [
 async def _agent_audit_details(sessionmaker, agent_id) -> list[dict]:
     async with sessionmaker() as session:
         rows = (
-            await session.execute(
-                select(AuditLog)
-                .where(AuditLog.entity_id == agent_id, AuditLog.action == "update")
-                .order_by(AuditLog.created_at)
+            (
+                await session.execute(
+                    select(AuditLog)
+                    .where(AuditLog.entity_id == agent_id, AuditLog.action == "update")
+                    .order_by(AuditLog.created_at)
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
     return [r.details for r in rows]
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("field", "initial", "argument", "stored", "clear"), _TRACKED_EDITS)
-async def test_update_agent_versions_every_tracked_field_and_its_clear(
-    field, initial, argument, stored, clear
-):
+async def test_update_agent_versions_every_tracked_field_and_its_clear(field, initial, argument, stored, clear):
     """Each field is versioned under its own name, whatever label the tool
     prints, and a clear leaves a ``None`` marker as the REST reset does."""
     async with _temp_database(f"abv_field_{field[:6]}") as sessionmaker:
@@ -301,9 +299,7 @@ async def test_create_agent_labels_what_it_configures_as_the_initial_version():
         assert await _config_versions(sessionmaker, agent_id, "guardrails") == [
             (1, "Stay in scope.", INITIAL_COMMIT_MESSAGE)
         ]
-        assert await _config_versions(sessionmaker, agent_id, "temperature") == [
-            (1, 0.4, INITIAL_COMMIT_MESSAGE)
-        ]
+        assert await _config_versions(sessionmaker, agent_id, "temperature") == [(1, 0.4, INITIAL_COMMIT_MESSAGE)]
         # The creation is its audit entry; configuring it is not a later edit.
         assert await _agent_audit_details(sessionmaker, agent_id) == []
 
@@ -358,18 +354,12 @@ _SEEDED = {
 async def test_clone_agent_seeds_the_initial_version():
     async with _temp_database("abv_clone") as sessionmaker:
         user = await _user(sessionmaker)
-        source_id = await _agent(
-            sessionmaker, user, persona="You triage alerts.", temperature=0.2, max_iterations=30
-        )
+        source_id = await _agent(sessionmaker, user, persona="You triage alerts.", temperature=0.2, max_iterations=30)
 
-        content = await _builder(
-            user.id, "clone_agent", {"source_agent_id": str(source_id), "name": "Triage copy"}
-        )
+        content = await _builder(user.id, "clone_agent", {"source_agent_id": str(source_id), "name": "Triage copy"})
 
         async with sessionmaker() as session:
-            clone_id = (
-                await session.execute(select(Agent.id).where(Agent.name == "Triage copy"))
-            ).scalar_one()
+            clone_id = (await session.execute(select(Agent.id).where(Agent.name == "Triage copy"))).scalar_one()
         assert "Triage copy" in content
         assert await _versions_of_new_agent(sessionmaker, clone_id) == _SEEDED
 
@@ -384,9 +374,7 @@ async def test_the_rest_duplicate_seeds_the_initial_version():
 
     async with _temp_database("abv_duplicate") as sessionmaker:
         user = await _user(sessionmaker)
-        source_id = await _agent(
-            sessionmaker, user, persona="You triage alerts.", temperature=0.2, max_iterations=30
-        )
+        source_id = await _agent(sessionmaker, user, persona="You triage alerts.", temperature=0.2, max_iterations=30)
 
         async with sessionmaker() as session:
             response = await agents_api.duplicate_agent(
@@ -453,9 +441,7 @@ async def test_the_rest_update_records_a_baseline_then_the_change():
         user = await _user(sessionmaker)
         agent_id = await _agent(sessionmaker, user, persona="First prompt.", max_iterations=20)
 
-        await _rest_update(
-            sessionmaker, user, agent_id, persona="Second prompt.", commit_message="Tighter scope"
-        )
+        await _rest_update(sessionmaker, user, agent_id, persona="Second prompt.", commit_message="Tighter scope")
         await _rest_update(sessionmaker, user, agent_id, max_iterations=None)
 
         assert await _persona_versions(sessionmaker, agent_id) == [

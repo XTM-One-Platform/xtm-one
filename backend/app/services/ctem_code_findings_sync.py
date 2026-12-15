@@ -100,8 +100,11 @@ async def sync_provider(
     """Read every connected integration of *provider* (*only*: that one integration, #5342) and record its
     findings; the counts. Commits."""
     from app.models.integration import Integration
-    from app.services import ctem_code_findings, exposure_finding_inventory, exposure_findings
-    from app.services.ctem_signal_sources import excluded_integrations, integration_excluded, platform_connected_ids
+    from app.services import (ctem_code_findings, exposure_finding_inventory,
+                              exposure_findings)
+    from app.services.ctem_signal_sources import (excluded_integrations,
+                                                  integration_excluded,
+                                                  platform_connected_ids)
     from app.services.integration_tools import _get_token
     from app.services.inventory.connectors.code import token_api
 
@@ -287,7 +290,9 @@ async def start_read_now(db: AsyncSession, integration_id: uuid.UUID, *, trigger
     """
     from app.models.integration import Integration
     from app.services import exposure_findings
-    from app.services.ctem_signal_sources import excluded_integrations, integration_excluded, platform_connected_ids
+    from app.services.ctem_signal_sources import (excluded_integrations,
+                                                  integration_excluded,
+                                                  platform_connected_ids)
     from app.services.organizations import get_primary
 
     integration = await db.get(Integration, integration_id)

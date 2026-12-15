@@ -44,23 +44,17 @@ from __future__ import annotations
 import uuid
 from collections.abc import Sequence
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.config import settings
-from app.services.agent_failure_pool import (
-    PLATFORM_QUOTA_RESET_KIND,
-    POOL_RECHARGE_KIND,
-    SupportCode,
-    SupportCodeError,
-    apply_pool_recharge,
-    burn_support_code,
-    verify_support_code,
-)
-from app.services.quota import (
-    PLATFORM_RESETTABLE_PERIODS,
-    PLATFORM_RESETTABLE_QUOTA_TYPES,
-    reset_platform_quota_usage,
-)
+from app.services.agent_failure_pool import (PLATFORM_QUOTA_RESET_KIND,
+                                             POOL_RECHARGE_KIND, SupportCode,
+                                             SupportCodeError,
+                                             apply_pool_recharge,
+                                             burn_support_code,
+                                             verify_support_code)
+from app.services.quota import (PLATFORM_RESETTABLE_PERIODS,
+                                PLATFORM_RESETTABLE_QUOTA_TYPES,
+                                reset_platform_quota_usage)
+from sqlalchemy.ext.asyncio import AsyncSession
 
 #: Every kind ``redeem_support_code`` applies.
 SUPPORTED_KINDS = (POOL_RECHARGE_KIND, PLATFORM_QUOTA_RESET_KIND)
@@ -75,19 +69,13 @@ _SCOPE_REFUSAL = (
 )
 
 
-def _scope_claim(
-    claims: object, name: str, allowed: Sequence[str], default: Sequence[str]
-) -> tuple[str, ...]:
+def _scope_claim(claims: object, name: str, allowed: Sequence[str], default: Sequence[str]) -> tuple[str, ...]:
     """One scope claim of a reset code, in *allowed*'s order; refused unless
     absent or a non-empty list of names from *allowed*."""
     raw = claims.get(name) if isinstance(claims, dict) else None
     if raw is None:
         return tuple(default)
-    if (
-        not isinstance(raw, list)
-        or not raw
-        or not all(isinstance(item, str) and item in allowed for item in raw)
-    ):
+    if not isinstance(raw, list) or not raw or not all(isinstance(item, str) and item in allowed for item in raw):
         raise SupportCodeError(_SCOPE_REFUSAL)
     named = set(raw)
     return tuple(item for item in allowed if item in named)
@@ -106,9 +94,7 @@ def platform_quota_reset_scope(
             PLATFORM_RESETTABLE_QUOTA_TYPES,
             DEFAULT_RESET_QUOTA_TYPES,
         ),
-        _scope_claim(
-            claims, "periods", PLATFORM_RESETTABLE_PERIODS, DEFAULT_RESET_PERIODS
-        ),
+        _scope_claim(claims, "periods", PLATFORM_RESETTABLE_PERIODS, DEFAULT_RESET_PERIODS),
     )
 
 
@@ -190,9 +176,7 @@ async def redeem_support_code(
     redeemed_by_user_id: uuid.UUID | None,
 ) -> dict:
     """``verify_redeemable_code`` then ``apply_support_code``."""
-    return await apply_support_code(
-        db, verify_redeemable_code(code), redeemed_by_user_id
-    )
+    return await apply_support_code(db, verify_redeemable_code(code), redeemed_by_user_id)
 
 
 __all__ = [

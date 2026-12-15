@@ -13,9 +13,9 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
-
 from app.integrations.providers.jira import build_tools
-from app.integrations.providers.jira._common import format_field_value, format_issue
+from app.integrations.providers.jira._common import (format_field_value,
+                                                     format_issue)
 from app.services.integration_tools import _SafeIntegrationExecutor
 from app.tools.base import ToolCall
 

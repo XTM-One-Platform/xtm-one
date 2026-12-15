@@ -57,9 +57,6 @@ from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, NoReturn
 
-from fastapi import HTTPException, Request, status
-from sqlalchemy import select
-
 from app.core.config import settings
 from app.core.rate_limit import enforce_rate_limit
 from app.core.redis import redis_client
@@ -68,6 +65,8 @@ from app.core.security_options import security_option
 from app.core.utils import format_exception_message
 from app.models.api_key import UserApiKey
 from app.models.user import User
+from fastapi import HTTPException, Request, status
+from sqlalchemy import select
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -125,8 +124,7 @@ EXPIRED_KEY_DETAIL = "API key expired"
 DISABLED_OWNER_DETAIL = "User account disabled"
 AGENT_RESTRICTED_DETAIL = "This API key is restricted to selected agents."
 QUOTA_UNAVAILABLE_DETAIL = (
-    "Unable to verify this API key's quota because the quota store is unavailable. "
-    "Please try again later."
+    "Unable to verify this API key's quota because the quota store is unavailable. Please try again later."
 )
 
 #: The REST routes an agent-restricted key may reach, as FastAPI route templates.
@@ -392,9 +390,7 @@ async def _enforce_key_rate_limit(principal: ApiKeyPrincipal, request: Request |
     if not limit or limit <= 0:
         return
     try:
-        await enforce_rate_limit(
-            request, RATE_LIMIT_NAME, limit=limit, window_seconds=60, bucket=str(principal.key_id)
-        )
+        await enforce_rate_limit(request, RATE_LIMIT_NAME, limit=limit, window_seconds=60, bucket=str(principal.key_id))
     except HTTPException as exc:
         if exc.status_code != status.HTTP_429_TOO_MANY_REQUESTS:
             raise
@@ -434,7 +430,8 @@ return current
 
 async def _charge_key_quota(principal: ApiKeyPrincipal) -> None:
     """Count one request against the key's quota; 429 once it is reached, never past it."""
-    from app.services.quota import quota_fail_closed, seconds_until_period_reset
+    from app.services.quota import (quota_fail_closed,
+                                    seconds_until_period_reset)
 
     limit, period = principal.quota_limit, principal.quota_period
     if not limit or limit <= 0 or period not in QUOTA_PERIODS:
@@ -660,10 +657,7 @@ def require_within_caller_key(
         (caller.surfaces is not None and (surfaces is None or not set(surfaces) <= caller.surfaces))
         or (caller.read_only and not read_only)
         or (caller.agent_ids is not None and (agent_ids is None or not set(agent_ids) <= caller.agent_ids))
-        or (
-            caller.expires_at is not None
-            and (expires_at is None or _aware(expires_at) > caller.expires_at)
-        )
+        or (caller.expires_at is not None and (expires_at is None or _aware(expires_at) > caller.expires_at))
         or (
             caller.rate_limit_per_minute is not None
             and (rate_limit_per_minute is None or rate_limit_per_minute > caller.rate_limit_per_minute)

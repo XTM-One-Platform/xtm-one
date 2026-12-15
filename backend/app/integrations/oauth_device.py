@@ -38,18 +38,15 @@ from datetime import UTC, datetime
 from typing import Any
 
 import httpx
-
 from app.core.egress import egress_client
 from app.core.redis import redis_client
-from app.integrations.oauth_token_grants import (
-    TokenGrantError,
-    check_bearer,
-    describe_failure,
-    post_with_client_auth,
-    response_payload,
-)
+from app.integrations.oauth_token_grants import (TokenGrantError, check_bearer,
+                                                 describe_failure,
+                                                 post_with_client_auth,
+                                                 response_payload)
 from app.services.openapi_import.security import DEVICE_CODE_GRANT
-from app.services.web_fetch import guarded_client_options, validate_outbound_url_async
+from app.services.web_fetch import (guarded_client_options,
+                                    validate_outbound_url_async)
 
 logger = logging.getLogger(__name__)
 
@@ -224,9 +221,7 @@ async def _register_flow(payload: dict[str, Any], bound: dict[str, Any]) -> Devi
     device_code = payload.get("device_code")
     user_code = payload.get("user_code")
     # "verification_url" is what some providers (Google) send.
-    verification_uri = _http_url(payload.get("verification_uri")) or _http_url(
-        payload.get("verification_url")
-    )
+    verification_uri = _http_url(payload.get("verification_uri")) or _http_url(payload.get("verification_url"))
     if not isinstance(device_code, str) or not device_code or not isinstance(user_code, str) or not user_code:
         raise TokenGrantError("the device authorization endpoint returned no device or user code")
     if verification_uri is None:
@@ -274,11 +269,7 @@ async def poll_device_authorization(
     key = _KEY.format(flow_id)
     raw = await redis.get(key)
     state = json.loads(raw) if raw else None
-    if (
-        not isinstance(state, dict)
-        or state.get("user_id") != user_id
-        or state.get("integration_id") != integration_id
-    ):
+    if not isinstance(state, dict) or state.get("user_id") != user_id or state.get("integration_id") != integration_id:
         return DevicePollResult(STATUS_EXPIRED, message="The sign-in code expired. Start again.")
     if state.get("token_url") != token_url or state.get("client_id") != client_id:
         await redis.delete(key)

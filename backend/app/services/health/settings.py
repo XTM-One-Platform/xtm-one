@@ -29,12 +29,12 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Literal
 
+from app.models.user import User
 from fastapi import Request
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import (BaseModel, ConfigDict, Field, ValidationError,
+                      field_validator)
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.user import User
 
 logger = logging.getLogger(__name__)
 

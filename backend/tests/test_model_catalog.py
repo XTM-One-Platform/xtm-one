@@ -15,7 +15,6 @@ from typing import Any
 
 import httpx
 import pytest
-
 from app.llm import model_catalog, model_limits, router
 
 _MAP = {
@@ -384,9 +383,8 @@ async def test_sync_now_reads_the_file_syncs_its_prices_and_audits(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_sync_now_answers_400_with_why_the_file_could_not_be_read(monkeypatch):
-    from fastapi import HTTPException
-
     from app.api.v1 import settings as settings_api
+    from fastapi import HTTPException
 
     async def _sync(db, *, url=None):
         raise model_catalog.ModelCatalogSourceError("GitHub has no file at x (404).")

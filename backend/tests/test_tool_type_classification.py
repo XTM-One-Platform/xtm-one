@@ -11,14 +11,11 @@ are presented as "write", never as "read".
 """
 
 import pytest
-
 from app.api.v1.integration_catalog import build_provider_tools
 from app.services.hitl_whitelist_platform import HAND_GATED
-from app.services.tool_classification import (
-    READ_OVERRIDES,
-    classify_tool_name,
-    infer_tool_type,
-)
+from app.services.tool_classification import (READ_OVERRIDES,
+                                              classify_tool_name,
+                                              infer_tool_type)
 
 # Tools explicitly reported as misclassified plus a sample of mutating/privileged
 # tools that the old heuristic classified as "read".
@@ -84,9 +81,7 @@ READ_TOOLS = [
 
 
 def test_mutating_tools_are_classified_write():
-    misclassified = [
-        name for name in MISCLASSIFIED_WRITE_TOOLS if infer_tool_type(name) != "write"
-    ]
+    misclassified = [name for name in MISCLASSIFIED_WRITE_TOOLS if infer_tool_type(name) != "write"]
     assert not misclassified, f"mutating tools presented as read: {misclassified}"
 
 

@@ -18,7 +18,6 @@ No database required — ``command.upgrade`` is monkeypatched.
 from unittest.mock import patch
 
 import pytest
-
 from app.core import migrations as mig
 
 
@@ -71,9 +70,7 @@ async def test_retries_lock_timeout_by_message_probe():
 
 @pytest.mark.asyncio
 async def test_non_lock_error_fails_immediately():
-    upgrade, calls = _make_upgrade_stub(
-        99, lambda: ValueError("relation does not exist")
-    )
+    upgrade, calls = _make_upgrade_stub(99, lambda: ValueError("relation does not exist"))
     with (
         patch.object(mig.command, "upgrade", side_effect=upgrade),
         pytest.raises(RuntimeError, match="refusing to start"),

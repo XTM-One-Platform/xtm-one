@@ -31,15 +31,12 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.integrations.http import RefreshableHeaders
 from app.integrations.providers.opencti import _common as opencti_common
-from app.integrations.providers.opencti.capabilities import (
-    _ROOT_FIELD_TABLE,
-    attach_probe,
-    query_requirement,
-    root_fields,
-)
+from app.integrations.providers.opencti.capabilities import (_ROOT_FIELD_TABLE,
+                                                             attach_probe,
+                                                             query_requirement,
+                                                             root_fields)
 from app.services import ctem_metrics_collector as collector
 from app.services import module_identity
 

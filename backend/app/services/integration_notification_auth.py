@@ -38,25 +38,20 @@ import secrets
 import time
 from dataclasses import dataclass
 
-from redis.asyncio import Redis
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.database import async_session
 from app.core.log_once import fingerprint, log_once_soon
-from app.core.security import (
-    UnusableSecretError,
-    configured_secret,
-    decrypt_value,
-    encrypt_value,
-    timing_safe_str_eq,
-    verify_slack_signature,
-)
+from app.core.security import (UnusableSecretError, configured_secret,
+                               decrypt_value, encrypt_value,
+                               timing_safe_str_eq, verify_slack_signature)
 from app.core.security_options import security_option, where_to_set
 from app.core.utils import format_exception_message, is_valid_uuid
 from app.models.integration import Integration
 from app.models.oauth_default import OAuthDefault
-from app.services.integration_state import UNREADABLE_ADMIN_CLIENT_ID, uses_admin_oauth_app
+from app.services.integration_state import (UNREADABLE_ADMIN_CLIENT_ID,
+                                            uses_admin_oauth_app)
+from redis.asyncio import Redis
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -151,9 +146,7 @@ def warn_unverified_provider_delivery(provider: str, reason: str, count: int) ->
     if count <= 0:
         return
     hint = (
-        "To keep such deliveries from reaching any assignment, "
-        + where_to_set(VERIFICATION_OPTION, "true")
-        + "."
+        "To keep such deliveries from reaching any assignment, " + where_to_set(VERIFICATION_OPTION, "true") + "."
         if reason == NO_OAUTH_DEFAULT
         else "The Security Audit (Settings > Access and security) says how to verify or block them."
     )
@@ -213,9 +206,7 @@ class SlackSigningSecrets:
     @property
     def unverifiable(self) -> tuple[str, ...]:
         """The Slack integrations holding no usable signing secret, which no delivery can prove."""
-        return tuple(
-            iid for iid in (*self.unknown, *self.unusable, *self.unreadable) if iid != OAUTH_DEFAULT_LABEL
-        )
+        return tuple(iid for iid in (*self.unknown, *self.unusable, *self.unreadable) if iid != OAUTH_DEFAULT_LABEL)
 
 
 class _UnreadableConfigError(Exception):
@@ -253,9 +244,7 @@ async def load_slack_signing_secrets(db: AsyncSession) -> SlackSigningSecrets:
     default_client_id: object = None
     default_row = (
         await db.execute(
-            select(OAuthDefault.client_id_enc, OAuthDefault.extra_config_enc).where(
-                OAuthDefault.provider == "slack"
-            )
+            select(OAuthDefault.client_id_enc, OAuthDefault.extra_config_enc).where(OAuthDefault.provider == "slack")
         )
     ).first()
     if default_row is not None:

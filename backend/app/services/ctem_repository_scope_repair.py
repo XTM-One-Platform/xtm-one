@@ -23,11 +23,10 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.ctem_signal import CtemSignal
 from app.services import ctem_scope_gate as gate
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -166,7 +165,9 @@ async def run_repair(
 ) -> dict[str, Any]:
     """:func:`repair_repository_scope` reading ``GET /repos/{owner/name}`` with the administrator's credential."""
     from app.core.egress import egress_client
-    from app.integrations.providers.github._common import _BASE_URL, _PROVIDER, _headers, safe_request
+    from app.integrations.providers.github._common import (_BASE_URL,
+                                                           _PROVIDER, _headers,
+                                                           safe_request)
 
     token = await github_token(sessions, actor_id)
     if not token:

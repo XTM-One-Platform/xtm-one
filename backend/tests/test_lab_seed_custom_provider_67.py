@@ -32,9 +32,7 @@ def _source(name: str) -> str:
 
 def test_the_bundle_passes_the_real_import_parser(monkeypatch):
     from app.services.integration_bundle_manager import (
-        normalize_custom_provider_slug,
-        parse_integration_bundle_zip,
-    )
+        normalize_custom_provider_slug, parse_integration_bundle_zip)
 
     lab = _lab(monkeypatch)
     parsed = parse_integration_bundle_zip(lab.lab_custom_provider_bundle())

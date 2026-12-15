@@ -16,15 +16,15 @@ from decimal import Decimal
 from unittest.mock import patch
 
 import pytest
-from google.genai import types as genai_types
-
 from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse
 from app.llm.gemini_provider import _usage_from_gemini_metadata
 from app.services import langfuse_tracing as lft
 from app.services.tracing.cost_calculator import ModelPrice, calculate_costs
 from app.tools import agent_loop as al
-from app.tools.base import CallableToolExecutor, CompositeToolExecutor, ToolCall, ToolDefinition
+from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                            ToolCall, ToolDefinition)
 from app.tools.run_budget import RunBudget
+from google.genai import types as genai_types
 
 
 def _price() -> ModelPrice:

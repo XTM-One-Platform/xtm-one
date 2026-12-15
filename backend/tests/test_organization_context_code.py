@@ -8,7 +8,6 @@ import asyncio
 from typing import Any
 
 import pytest
-
 from app.services.inventory import asset_identity as ident
 from app.services.inventory.connectors import code
 from app.services.organization.profile import AssetEntry

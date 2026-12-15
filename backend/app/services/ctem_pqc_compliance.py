@@ -307,10 +307,9 @@ def build(
 
 
 async def _readiness_signals(db: Any, organization_id: uuid.UUID, recorded_by: str | None) -> list[Any]:
-    from sqlalchemy import select
-
     from app.models.ctem_signal import CtemSignal
     from app.services import ctem_signals
+    from sqlalchemy import select
 
     statement = (
         select(CtemSignal)
@@ -329,9 +328,8 @@ async def _readiness_signals(db: Any, organization_id: uuid.UUID, recorded_by: s
 
 
 async def _measured_signals(db: Any, organization_id: uuid.UUID, recorded_by: str | None) -> list[Any]:
-    from sqlalchemy import Text, cast, select
-
     from app.models.ctem_signal import CtemSignal
+    from sqlalchemy import Text, cast, select
 
     statement = (
         select(CtemSignal)
@@ -374,9 +372,8 @@ async def read(
     db: Any, organization_id: uuid.UUID, *, recorded_by: str | None, now: datetime | None = None
 ) -> dict[str, Any]:
     """The compliance view of an organization, with the groups and verdicts behind it."""
-    from sqlalchemy import select
-
     from app.models.ctem_case import CtemCase
+    from sqlalchemy import select
 
     now = now or datetime.now(UTC)
     groups: dict[str, GroupState] = {}
@@ -517,10 +514,9 @@ def risk_reason(risk: Mapping[str, Any]) -> str:
 
 
 async def _risk_organizations(db: Any) -> list[uuid.UUID]:
-    from sqlalchemy import select
-
     from app.models.ctem_signal import CtemSignal
     from app.services import ctem_signals
+    from sqlalchemy import select
 
     statement = (
         select(CtemSignal.organization_id)
@@ -542,10 +538,9 @@ async def sweep_deadline_risks(db: Any, *, events: Any = None, now: datetime | N
     :data:`CASE_DEADLINE_AT_RISK`, whose id is one per case, requirement and status: the event
     already written on the case is read first, so a replayed sweep raises nothing. No model call.
     """
-    from sqlalchemy import select
-
     from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
     from app.services.ctem_case_loop import _event, _event_id, case_data
+    from sqlalchemy import select
 
     now = now or datetime.now(UTC)
     raised = 0

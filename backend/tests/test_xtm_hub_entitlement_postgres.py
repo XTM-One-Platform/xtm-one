@@ -20,13 +20,12 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 import pytest
-from sqlalchemy import func, select
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 from app.api.auth_sso import _record_refusal
 from app.models.audit_log import AuditLog
 from app.models.user import User
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import scratch_database
 
 pytestmark = pytest.mark.integration
@@ -70,11 +69,7 @@ async def test_a_refusal_for_an_existing_account_is_durable_and_queryable():
             await session.commit()
 
         async with sessionmaker() as session:
-            rows = (
-                await session.execute(
-                    select(AuditLog).where(AuditLog.action.like("%refus%"))
-                )
-            ).scalars().all()
+            rows = (await session.execute(select(AuditLog).where(AuditLog.action.like("%refus%")))).scalars().all()
 
     assert len(rows) == 1
     assert rows[0].user_email == "person@example.com"

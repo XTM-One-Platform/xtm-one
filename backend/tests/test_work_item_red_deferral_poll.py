@@ -13,7 +13,6 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-
 from app.integrations.providers.github.reference_state import head_ci_decision
 from app.services import work_item as wi_service
 from app.services import work_item_pull_requests as wipr

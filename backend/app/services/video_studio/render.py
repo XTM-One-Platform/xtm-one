@@ -110,79 +110,39 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import select
-
 from app.core.config import settings
 from app.core.database import async_session
 from app.core.utils import format_exception_message, safe_uuid
 from app.llm import media_fallback
 from app.llm.identity import bind_llm_caller
 from app.models.user import User
-from app.models.video_studio import (
-    JOB_CANCELLED,
-    JOB_FAILED,
-    JOB_READY,
-    JOB_RUNNING,
-    JOB_TERMINAL_STATUSES,
-    VideoClip,
-    VideoProject,
-    VideoRender,
-    VideoTake,
-)
+from app.models.video_studio import (JOB_CANCELLED, JOB_FAILED, JOB_READY,
+                                     JOB_RUNNING, JOB_TERMINAL_STATUSES,
+                                     VideoClip, VideoProject, VideoRender,
+                                     VideoTake)
 from app.services.orchestration_engine import LeaseLostError
-from app.services.video_studio import (
-    assets,
-    audio_qc,
-    beats,
-    compositor,
-    cpu_lanes,
-    cut_blend,
-    encoder,
-    figures,
-    frame_freeze,
-    frame_qc,
-    insert_bezels,
-    insert_checks,
-    insert_tracking,
-    jobs,
-    kept_regions,
-    logos,
-    motion_design,
-    music_level,
-    narration_cues,
-    render_cache,
-    render_checks,
-    render_pace,
-    render_retention,
-    render_retry,
-    render_segments,
-    resources,
-    retention,
-    reuse_index,
-    stabilise,
-    stitch,
-    templates,
-    text_backfill,
-    themes,
-    timeline,
-    voice,
-    voice_check,
-    voice_recheck,
-)
+from app.services.video_studio import (assets, audio_qc, beats, compositor,
+                                       cpu_lanes, cut_blend, encoder, figures,
+                                       frame_freeze, frame_qc, insert_bezels,
+                                       insert_checks, insert_tracking, jobs,
+                                       kept_regions, logos, motion_design)
 from app.services.video_studio import music as music_tracks
+from app.services.video_studio import (music_level, narration_cues,
+                                       render_cache, render_checks,
+                                       render_pace, render_retention,
+                                       render_retry, render_segments,
+                                       resources, retention, reuse_index,
+                                       stabilise, stitch, templates,
+                                       text_backfill, themes, timeline, voice,
+                                       voice_check, voice_recheck)
 from app.services.video_studio.frame_owners import FrameOwners
 from app.services.video_studio.render_checks import clock
 from app.services.video_studio.runners import JobOutcome, _slug
-from app.services.video_studio.spec import (
-    PREVIEW_QUALITIES,
-    QUALITY_PRESETS,
-    VideoSpec,
-    asset_refs,
-    design_size,
-    output_size,
-    parse_video_spec,
-    recorded_ratio,
-)
+from app.services.video_studio.spec import (PREVIEW_QUALITIES, QUALITY_PRESETS,
+                                            VideoSpec, asset_refs, design_size,
+                                            output_size, parse_video_spec,
+                                            recorded_ratio)
+from sqlalchemy import select
 
 logger = logging.getLogger(__name__)
 
@@ -1135,14 +1095,10 @@ async def _gather_inserts(media: _Media, spec, refs: dict, workdir: Path) -> Non
     (:func:`_take_file`), in a scene's own preview and a neighbour's alike; a
     source gone fails the render, naming its scene.
     """
-    from app.services.video_studio.screen_insert import (
-        Despill,
-        InsertSource,
-        KeySpec,
-        SvgNotDrawnError,
-        Zoom,
-        svg_to_png,
-    )
+    from app.services.video_studio.screen_insert import (Despill, InsertSource,
+                                                         KeySpec,
+                                                         SvgNotDrawnError,
+                                                         Zoom, svg_to_png)
 
     media.plan.inserts_gathered = True
     sources = timeline.insert_sources(spec)
@@ -2813,7 +2769,9 @@ async def check_render(
         except (LeaseLostError, compositor.RenderCancelledError):
             raise
         except Exception as exc:  # a gate that cannot run is said, never a failed preview
-            logger.warning("Render-rate static flicker check of %s failed: %s", final_path, format_exception_message(exc))
+            logger.warning(
+                "Render-rate static flicker check of %s failed: %s", final_path, format_exception_message(exc)
+            )
             checks.notes.append(
                 f"The take frames were not watched for flicker at the render's {render_fps:g} fps "
                 f"({format_exception_message(exc)[:160]})."
@@ -3232,9 +3190,9 @@ async def _brand_mark_pictures(images: dict[str, str]) -> tuple[dict, list[str]]
     (``screen_insert.svg_to_png``): PIL never opens an SVG. A mark the rasteriser draws nothing of, or a file PIL
     cannot read, is left out with a note naming it; the check runs on the others.
     """
+    from app.services.video_studio.screen_insert import (SvgNotDrawnError,
+                                                         svg_to_png)
     from PIL import Image
-
-    from app.services.video_studio.screen_insert import SvgNotDrawnError, svg_to_png
 
     marks: dict = {}
     notes: list[str] = []
@@ -4892,7 +4850,8 @@ async def _run_render(
         # what the pre-flight read earlier. A scene preview's ceiling and pages are its own: its
         # admission's, one page once that ceiling stopped it on more, which its answer says.
         from app.services.video_studio import render_preflight
-        from app.services.video_studio.render_process import memory_ceiling, preview_memory_ceiling
+        from app.services.video_studio.render_process import (
+            memory_ceiling, preview_memory_ceiling)
 
         drawn_inserts = render_preflight.InsertLoad.of(plan.document)
         # A whole render run again after its memory ceiling: on fewer pages of the worker's own CPUs.
@@ -4957,7 +4916,8 @@ async def _run_render(
                 # preview says it too, with its time to drawing again by stage, so a deploy's relaunches read by
                 # stage without waiting for a whole render; its frames drawn again stay a whole render's figure (#3452).
                 resumed_said = True
-                from app.services.video_studio.render_process import record_resumed_from
+                from app.services.video_studio.render_process import \
+                    record_resumed_from
 
                 # Where the attempt's time to its first frame went: each stage it ran again, and the rest
                 # (plans, segments restored, digest) as one figure, so a slow relaunch reads by stage (#3452).

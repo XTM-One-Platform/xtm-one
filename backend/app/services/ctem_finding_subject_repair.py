@@ -42,12 +42,11 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select, text
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.utils import format_exception_message
 from app.models.ctem_case import CtemCase
 from app.models.ctem_signal import CtemSignal
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -130,7 +129,8 @@ async def read_location_names(evidence: dict[str, Any], finding_id: str) -> list
     """
     from app.integrations.providers.openaev._common import parse_finding
     from app.services.ctem_openaev_events import GONE, read_asset_facts
-    from app.services.ctem_openaev_finding_relabel import _integration_of, _read
+    from app.services.ctem_openaev_finding_relabel import (_integration_of,
+                                                           _read)
 
     integration_id = _integration_of(evidence)
     if not integration_id:

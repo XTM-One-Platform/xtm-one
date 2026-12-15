@@ -10,12 +10,12 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services.video_studio import deletion
 
 
 def test_the_tool_is_in_the_video_studio_suite_and_says_when_to_use_it():
-    from app.services.builtin_tools.video_studio import build_video_studio_tools
+    from app.services.builtin_tools.video_studio import \
+        build_video_studio_tools
 
     definitions, executor = build_video_studio_tools(user_id="")
     tool = next(d for d in definitions if d.name == "delete_video")

@@ -10,13 +10,10 @@ real HTTP).
 from typing import Any
 
 import pytest
-
 from app.integrations.providers.opencti import build_tools
 from app.integrations.providers.opencti import knowledge as knowledge_mod
-from app.integrations.providers.opencti._common import (
-    _RELATIONSHIP_FIELDS,
-    _format_relationship,
-)
+from app.integrations.providers.opencti._common import (_RELATIONSHIP_FIELDS,
+                                                        _format_relationship)
 from app.tools.base import CallableToolExecutor, ToolCall
 
 TOKEN = "https://demo.opencti.io||test-token"

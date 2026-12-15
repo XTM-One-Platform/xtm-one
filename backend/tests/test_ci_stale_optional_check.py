@@ -17,7 +17,8 @@ from typing import Any
 from app.integrations.providers.github import checks as gh_checks
 from app.integrations.providers.github import event_enrichment as gh_enrichment
 from app.integrations.providers.github import pr_states
-from app.integrations.providers.github.reference_state import head_ci_decision, held_by_stale_only
+from app.integrations.providers.github.reference_state import (
+    head_ci_decision, held_by_stale_only)
 from app.services import work_item_pull_requests as wipr
 
 NOW = datetime(2026, 11, 18, 18, 50, tzinfo=UTC)

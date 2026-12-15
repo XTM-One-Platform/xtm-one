@@ -6,20 +6,14 @@ import asyncio
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy.dialects import postgresql
-
 from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse
 from app.services import turn_checkpoint
-from app.services.turn_checkpoint import (
-    ResumedWork,
-    TurnCheckpoint,
-    bounded,
-    completed_work,
-    in_flight_calls,
-    load_resumable,
-)
+from app.services.turn_checkpoint import (ResumedWork, TurnCheckpoint, bounded,
+                                          completed_work, in_flight_calls,
+                                          load_resumable)
 from app.tools.agent_loop import run_agent_loop
 from app.tools.base import ToolCall, ToolDefinition, ToolResult
+from sqlalchemy.dialects import postgresql
 
 CONV = uuid.uuid4()
 
@@ -211,9 +205,7 @@ async def test_a_malformed_checkpoint_resumes_what_is_sound_in_it():
     ]
     resumed = await load_resumable(_ReadDb((stored, None, now)), CONV, now=now)
     assert resumed.entries == sound
-    assert (await load_resumable(_ReadDb(({"x": 1}, None, now)), CONV, now=now)) == (
-        ResumedWork(found=True)
-    )
+    assert (await load_resumable(_ReadDb(({"x": 1}, None, now)), CONV, now=now)) == (ResumedWork(found=True))
 
 
 async def test_an_unreadable_checkpoint_costs_the_resume_only():

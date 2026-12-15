@@ -14,21 +14,15 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
-from app.agents.builtin_agents import (
-    ADMIN_OPT_IN_BUILTIN_ASSIGNMENTS,
-    BUILTIN_AGENTS,
-    BUILTIN_ASSIGNMENTS,
-    CTEM_HUNT_ASKS,
-    CTEM_HUNT_CREATOR,
-    FLEET_OPT_IN_ASSIGNMENTS,
-)
+from app.agents.builtin_agents import (ADMIN_OPT_IN_BUILTIN_ASSIGNMENTS,
+                                       BUILTIN_AGENTS, BUILTIN_ASSIGNMENTS,
+                                       CTEM_HUNT_ASKS, CTEM_HUNT_CREATOR,
+                                       FLEET_OPT_IN_ASSIGNMENTS)
 from app.agents.builtin_fleets import BUILTIN_FLEETS, CTEM_LOOP_SLUG
-from app.services.consult_watchdog import (
-    DURABLE_CONSULT_PRIORITY,
-    durable_consult_key,
-    no_inbox_cut_answer,
-    peer_inbox_takes,
-)
+from app.services.consult_watchdog import (DURABLE_CONSULT_PRIORITY,
+                                           durable_consult_key,
+                                           no_inbox_cut_answer,
+                                           peer_inbox_takes)
 from app.services.fleet_views import is_fleet_automation
 
 _ANALYST = "ctem-threat-relevance-analyst"

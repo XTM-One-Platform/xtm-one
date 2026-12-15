@@ -23,19 +23,14 @@ from __future__ import annotations
 import ast
 
 import pytest
+from app.services.skill_package_manager import (parse_skill_markdown,
+                                                rewrite_frontmatter_name,
+                                                validate_frontmatter_warnings)
+from app.services.skill_source import (SKILL_CONTENT_MAX_BYTES,
+                                       frontmatter_bounds,
+                                       parse_skill_frontmatter,
+                                       split_skill_frontmatter)
 from fastapi import HTTPException
-
-from app.services.skill_package_manager import (
-    parse_skill_markdown,
-    rewrite_frontmatter_name,
-    validate_frontmatter_warnings,
-)
-from app.services.skill_source import (
-    SKILL_CONTENT_MAX_BYTES,
-    frontmatter_bounds,
-    parse_skill_frontmatter,
-    split_skill_frontmatter,
-)
 from tests import app_sources
 
 _SKILL = (

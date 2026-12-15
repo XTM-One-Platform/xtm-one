@@ -18,7 +18,6 @@ import asyncio
 import json
 
 import pytest
-
 from app.services import chat_turn_guard as guard
 
 
@@ -263,9 +262,9 @@ def test_the_embedded_surface_can_be_asked_what_it_is_waiting_on():
     from app.api.v1.platform import router
 
     paths = {getattr(r, "path", "") for r in router.routes}
-    assert (
-        "/chat/conversations/{conversation_id}/pending-approvals" in paths
-    ), "a reloaded widget needs somewhere to rediscover a pause"
+    assert "/chat/conversations/{conversation_id}/pending-approvals" in paths, (
+        "a reloaded widget needs somewhere to rediscover a pause"
+    )
 
 
 @pytest.mark.asyncio
@@ -403,9 +402,7 @@ def test_the_recovery_read_reports_whether_the_turn_is_still_going():
 
     source = inspect.getsource(platform.get_platform_chat_pending_approvals)
     assert '"turn"' in source
-    assert "_steer_active_key" in source, (
-        "reuse the marker that is already maintained rather than inventing one"
-    )
+    assert "_steer_active_key" in source, "reuse the marker that is already maintained rather than inventing one"
 
 
 # --- The guard is only a guard where the caller supplies presence ----------

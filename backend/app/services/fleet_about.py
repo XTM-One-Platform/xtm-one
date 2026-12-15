@@ -51,10 +51,9 @@ PROFILE_CHECK_FIELDS: dict[str, str] = {
 AI_TARGETS_CHECK = "profile:ai_targets"
 
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.models.fleet import Fleet
     from app.models.user import User
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 
 @dataclass
@@ -119,7 +118,9 @@ async def evaluate_prerequisites(
     if not prerequisites:
         return []
     from app.api.v1.helpers import get_user_group_ids
-    from app.services.organization.profile import current_version, hydrated_profile, parse_profile
+    from app.services.organization.profile import (current_version,
+                                                   hydrated_profile,
+                                                   parse_profile)
 
     if group_ids is None:
         group_ids = await get_user_group_ids(db, user.id)
@@ -553,7 +554,9 @@ async def live_prerequisites(
     from app.models.knowledge_base import KnowledgeBase
     from app.models.mcp_server import MCPServer
     from app.models.user import User as UserModel
-    from app.services.fleet_views import HEALTH_SETTINGS_ROUTE, fleet_automation_counts, home_member_ids
+    from app.services.fleet_views import (HEALTH_SETTINGS_ROUTE,
+                                          fleet_automation_counts,
+                                          home_member_ids)
     from app.services.fleets import fleet_members
     from app.services.health.read_only import is_health_fleet
 

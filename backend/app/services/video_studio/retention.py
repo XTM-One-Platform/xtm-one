@@ -66,22 +66,16 @@ from collections.abc import Generator, Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Text, and_, case, cast, func, literal, null, or_, select, update
+from app.core.config import settings
+from app.models.video_studio import (JOB_CANCELLED, JOB_FAILED, JOB_READY,
+                                     JOB_TERMINAL_STATUSES, VideoClip,
+                                     VideoProject, VideoRender, VideoTake)
+from app.services.video_studio.spec import (ASSET_REFS_VERSION, asset_ref,
+                                            asset_refs, referenced_ids)
+from sqlalchemy import (Text, and_, case, cast, func, literal, null, or_,
+                        select, update)
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.core.config import settings
-from app.models.video_studio import (
-    JOB_CANCELLED,
-    JOB_FAILED,
-    JOB_READY,
-    JOB_TERMINAL_STATUSES,
-    VideoClip,
-    VideoProject,
-    VideoRender,
-    VideoTake,
-)
-from app.services.video_studio.spec import ASSET_REFS_VERSION, asset_ref, asset_refs, referenced_ids
 
 logger = logging.getLogger(__name__)
 
@@ -211,11 +205,7 @@ def pinning_renders(rows: Iterable[tuple], current_render_id: object = None) -> 
         if best is None or (row[2] or floor, str(row[0])) > (best[2] or floor, str(best[0])):
             newest[row[1]] = row
     latest = {str(row[0]) for row in newest.values()}
-    return [
-        row[4]
-        for row in rows
-        if row[4] and (str(row[0]) == current or str(row[0]) in latest or bool(row[3]))
-    ]
+    return [row[4] for row in rows if row[4] and (str(row[0]) == current or str(row[0]) in latest or bool(row[3]))]
 
 
 def _indexing(spec: dict, project_id: object, current_render_id: object = None) -> _Indexing:

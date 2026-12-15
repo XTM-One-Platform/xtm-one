@@ -33,19 +33,10 @@ from app.integrations.file_delivery import deliver_file
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
 
 from . import _reports as rep
-from ._client import READ_METHODS, SOURCE, OdooClient, OdooCredential, OdooError
-from ._render import (
-    clamp,
-    id_list,
-    m2o,
-    offset_of,
-    page_note,
-    parse_domain,
-    parse_values,
-    render,
-    str_list,
-    to_date,
-)
+from ._client import (READ_METHODS, SOURCE, OdooClient, OdooCredential,
+                      OdooError)
+from ._render import (clamp, id_list, m2o, offset_of, page_note, parse_domain,
+                      parse_values, render, str_list, to_date)
 
 SENSITIVE = "SENSITIVE (a person approves each call): "
 

@@ -12,7 +12,6 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
-
 from app.services import fleet_run_budget as budget_mod
 
 _NOW = datetime(2026, 11, 23, 13, 0, tzinfo=UTC)

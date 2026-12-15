@@ -37,71 +37,42 @@ from pathlib import PurePosixPath
 from typing import Annotated, Any
 
 import httpx
-from fastapi import (
-    APIRouter,
-    Depends,
-    File,
-    Form,
-    HTTPException,
-    Path,
-    Query,
-    Request,
-    Response,
-    UploadFile,
-    status,
-)
-from fastapi.responses import JSONResponse, StreamingResponse
-from sqlalchemy import Text, cast, delete, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.api.deps import get_current_user, require_agentic_ai, require_ai_enabled
-from app.api.v1.helpers import (
-    ENTITY_LIST_SCOPE_DESCRIPTION,
-    EntityListScope,
-    apply_group_share_fields,
-    apply_owner_transfer,
-    apply_user_share_fields,
-    can_manage,
-    enqueue_document_processing,
-    get_manageable_entity,
-    get_user_group_ids,
-    get_user_integration,
-    handle_company_managed_toggle,
-    list_scope_admin_bypass,
-    normalize_group_grants,
-    parse_path_id,
-    require_admin_for_company_managed,
-    resolve_owner_names,
-    user_visible_filter,
-    user_visible_query,
-    wants_access_restriction,
-)
-from app.api.v1.schemas.agent_skill import (
-    AgentSkillCreate,
-    AgentSkillResponse,
-    AgentSkillUpdate,
-    BulkSkillCandidateResponse,
-    BulkSkillImportOutcome,
-    IgnoredArchiveEntryResponse,
-    SkillBulkImportResponse,
-    SkillBulkPackageValidationResponse,
-    SkillFork,
-    SkillForkResponse,
-    SkillLicenseResponse,
-    SkillPackageBindingsResponse,
-    SkillPackageValidationResponse,
-    SkillTier3ToolLinkResponse,
-)
-from app.api.v1.schemas.versioning import (
-    RollbackRequest,
-    VersionDetailResponse,
-    VersionDiffResponse,
-    VersionListItemResponse,
-    VersionListResponse,
-)
+from app.api.deps import (get_current_user, require_agentic_ai,
+                          require_ai_enabled)
+from app.api.v1.helpers import (ENTITY_LIST_SCOPE_DESCRIPTION, EntityListScope,
+                                apply_group_share_fields, apply_owner_transfer,
+                                apply_user_share_fields, can_manage,
+                                enqueue_document_processing,
+                                get_manageable_entity, get_user_group_ids,
+                                get_user_integration,
+                                handle_company_managed_toggle,
+                                list_scope_admin_bypass,
+                                normalize_group_grants, parse_path_id,
+                                require_admin_for_company_managed,
+                                resolve_owner_names, user_visible_filter,
+                                user_visible_query, wants_access_restriction)
+from app.api.v1.schemas.agent_skill import (AgentSkillCreate,
+                                            AgentSkillResponse,
+                                            AgentSkillUpdate,
+                                            BulkSkillCandidateResponse,
+                                            BulkSkillImportOutcome,
+                                            IgnoredArchiveEntryResponse,
+                                            SkillBulkImportResponse,
+                                            SkillBulkPackageValidationResponse,
+                                            SkillFork, SkillForkResponse,
+                                            SkillLicenseResponse,
+                                            SkillPackageBindingsResponse,
+                                            SkillPackageValidationResponse,
+                                            SkillTier3ToolLinkResponse)
+from app.api.v1.schemas.versioning import (RollbackRequest,
+                                           VersionDetailResponse,
+                                           VersionDiffResponse,
+                                           VersionListItemResponse,
+                                           VersionListResponse)
 from app.api.v1.versioning_helpers import to_version_detail, to_version_item
 from app.core.database import get_db
-from app.core.utils import build_content_disposition, fit_copy_name, text_column_error
+from app.core.utils import (build_content_disposition, fit_copy_name,
+                            text_column_error)
 from app.models.agent import Agent
 from app.models.agent_skill import AgentSkill, is_internal_skill
 from app.models.agent_skill_package_origin import AgentSkillPackageOrigin
@@ -114,49 +85,38 @@ from app.services.audit import log_audit
 from app.services.builtin_tools.skills import is_licence_file
 from app.services.custom_tool_versioning import record_custom_tool_version
 from app.services.integration_credentials import (
-    canonical_integration_ids,
-    require_oauth_credentials_usable,
-)
-from app.services.kb_helpers import (
-    cancel_document_jobs_after_commit,
-    source_type_for_filename,
-)
-from app.services.skill_package_bindings import (
-    reconcile_agent_skill_package_bindings,
-)
-from app.services.skill_package_manager import (
-    ParsedSkillPackage,
-    SkillPackageResource,
-    SkillPackageVersion,
-    build_skill_package_zip,
-    complete_package_frontmatter,
-    derive_package_root_name,
-    parse_skill_bulk_package_zip,
-    parse_skill_import_upload,
-    parse_skill_markdown,
-    rewrite_frontmatter_name,
-    sha256_hex,
-    validate_frontmatter_warnings,
-)
-from app.services.skill_source import (
-    GITHUB_SKILL_PROVIDER,
-    SKILL_CONTENT_MAX_BYTES,
-    SkillCredential,
-    SkillCredentialError,
-    fetch_skill_content,
-    parse_skill_frontmatter,
-    resolve_skill_credential,
-)
+    canonical_integration_ids, require_oauth_credentials_usable)
+from app.services.kb_helpers import (cancel_document_jobs_after_commit,
+                                     source_type_for_filename)
+from app.services.skill_package_bindings import \
+    reconcile_agent_skill_package_bindings
+from app.services.skill_package_manager import (ParsedSkillPackage,
+                                                SkillPackageResource,
+                                                SkillPackageVersion,
+                                                build_skill_package_zip,
+                                                complete_package_frontmatter,
+                                                derive_package_root_name,
+                                                parse_skill_bulk_package_zip,
+                                                parse_skill_import_upload,
+                                                parse_skill_markdown,
+                                                rewrite_frontmatter_name,
+                                                sha256_hex,
+                                                validate_frontmatter_warnings)
+from app.services.skill_source import (GITHUB_SKILL_PROVIDER,
+                                       SKILL_CONTENT_MAX_BYTES,
+                                       SkillCredential, SkillCredentialError,
+                                       fetch_skill_content,
+                                       parse_skill_frontmatter,
+                                       resolve_skill_credential)
 from app.services.skill_versioning import (
-    build_version_diff,
-    get_active_skill_version_number,
-    get_skill_version,
-    is_skill_version_pinned_by_evaluation_runs,
-    list_skill_versions,
-    resolve_author_names,
-    rollback_skill_to_version,
-    version_skill_if_changed,
-)
+    build_version_diff, get_active_skill_version_number, get_skill_version,
+    is_skill_version_pinned_by_evaluation_runs, list_skill_versions,
+    resolve_author_names, rollback_skill_to_version, version_skill_if_changed)
+from fastapi import (APIRouter, Depends, File, Form, HTTPException, Path,
+                     Query, Request, Response, UploadFile, status)
+from fastapi.responses import JSONResponse, StreamingResponse
+from sqlalchemy import Text, cast, delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -262,9 +222,7 @@ async def _resolve_source_credential(
 # ---------------------------------------------------------------------------
 
 
-def _to_response(
-    skill: AgentSkill, *, can_manage: bool, owner_name: str | None = None
-) -> AgentSkillResponse:
+def _to_response(skill: AgentSkill, *, can_manage: bool, owner_name: str | None = None) -> AgentSkillResponse:
     # The export fills a missing frontmatter name/description from the skill's
     # own properties, so readiness is judged with them as the fallback.
     fm_warnings = validate_frontmatter_warnings(
@@ -284,9 +242,7 @@ def _to_response(
         content=skill.content,
         fetched_at=skill.fetched_at.isoformat() if skill.fetched_at else None,
         refresh_failure_count=skill.refresh_failure_count or 0,
-        source_integration_id=(
-            str(skill.source_integration_id) if skill.source_integration_id else None
-        ),
+        source_integration_id=(str(skill.source_integration_id) if skill.source_integration_id else None),
         source_ref=skill.source_ref,
         auth_failure_count=skill.auth_failure_count or 0,
         tags=skill.tags or [],
@@ -309,9 +265,7 @@ def _to_response(
     )
 
 
-async def _list_skill_resources(
-    db: AsyncSession, *, skill_id
-) -> list[AgentSkillResource]:
+async def _list_skill_resources(db: AsyncSession, *, skill_id) -> list[AgentSkillResource]:
     result = await db.execute(
         select(AgentSkillResource)
         .where(AgentSkillResource.skill_id == skill_id)
@@ -326,9 +280,7 @@ async def _replace_skill_resources(
     skill_id,
     resources: list[SkillPackageResource],
 ) -> None:
-    await db.execute(
-        delete(AgentSkillResource).where(AgentSkillResource.skill_id == skill_id)
-    )
+    await db.execute(delete(AgentSkillResource).where(AgentSkillResource.skill_id == skill_id))
     for resource in resources:
         content_type = mimetypes.guess_type(resource.path)[0]
         db.add(
@@ -377,11 +329,7 @@ async def _replace_skill_package_origins(
     skill_id: uuid.UUID,
     resolved_manifest: dict,
 ) -> None:
-    await db.execute(
-        delete(AgentSkillPackageOrigin).where(
-            AgentSkillPackageOrigin.skill_id == skill_id
-        )
-    )
+    await db.execute(delete(AgentSkillPackageOrigin).where(AgentSkillPackageOrigin.skill_id == skill_id))
 
     for entry in resolved_manifest.get("scripts", []):
         tool = entry.get("tool") if isinstance(entry, dict) else None
@@ -402,12 +350,8 @@ async def _replace_skill_package_origins(
         kb_meta = entry.get("knowledge_base") if isinstance(entry, dict) else None
         doc_meta = entry.get("document") if isinstance(entry, dict) else None
         path = entry.get("path") if isinstance(entry, dict) else None
-        knowledge_base_id = (
-            kb_meta.get("knowledge_base_id") if isinstance(kb_meta, dict) else None
-        )
-        knowledge_document_id = (
-            doc_meta.get("document_id") if isinstance(doc_meta, dict) else None
-        )
+        knowledge_base_id = kb_meta.get("knowledge_base_id") if isinstance(kb_meta, dict) else None
+        knowledge_document_id = doc_meta.get("document_id") if isinstance(doc_meta, dict) else None
         if (
             not isinstance(path, str)
             or not isinstance(knowledge_base_id, str)
@@ -439,9 +383,7 @@ async def _resolve_import_name(
     candidate = fit_copy_name(preferred_name, column, suffix="-imported")
     idx = 2
     while True:
-        exists = await db.execute(
-            select(AgentSkill.id).where(AgentSkill.name == candidate).limit(1)
-        )
+        exists = await db.execute(select(AgentSkill.id).where(AgentSkill.name == candidate).limit(1))
         if exists.scalar_one_or_none() is None:
             return candidate
         candidate = fit_copy_name(preferred_name, column, suffix=f"-imported-{idx}")
@@ -461,9 +403,7 @@ async def _resolve_unique_name(
         exists = await db.execute(select(model_cls.id).where(model_cls.name == candidate).limit(1))
         if exists.scalar_one_or_none() is None:
             return candidate
-        candidate = fit_copy_name(
-            name.strip(), model_cls.__table__.c.name, suffix=f"-imported-{idx}"
-        )
+        candidate = fit_copy_name(name.strip(), model_cls.__table__.c.name, suffix=f"-imported-{idx}")
         idx += 1
 
 
@@ -506,18 +446,12 @@ def _frontmatter_name(meta: dict[str, str]) -> str | None:
     one too long for the column was a 500 on the write, never a shorter name.
     """
     name = meta.get("name") or None
-    if name and (
-        error := text_column_error(
-            AgentSkill.__table__.c.name, name, field="The SKILL.md frontmatter name"
-        )
-    ):
+    if name and (error := text_column_error(AgentSkill.__table__.c.name, name, field="The SKILL.md frontmatter name")):
         raise HTTPException(status_code=400, detail=error)
     return name
 
 
-def _manifest_str(
-    value: object, *, fallback: str, field: str, path: str, column: Any = None
-) -> str:
+def _manifest_str(value: object, *, fallback: str, field: str, path: str, column: Any = None) -> str:
     """Coerce an optional manifest string field, rejecting non-string values.
 
     A malformed ``assets/xtm-resource-map.json`` (e.g. ``{"name": 123}``)
@@ -532,9 +466,7 @@ def _manifest_str(
     if not isinstance(value, str):
         raise HTTPException(
             status_code=400,
-            detail=(
-                f"Invalid {_RESOURCE_MAP_PATH}: `{field}` must be a string for {path}."
-            ),
+            detail=(f"Invalid {_RESOURCE_MAP_PATH}: `{field}` must be a string for {path}."),
         )
     text = value.strip()
     if column is not None and (error := text_column_error(column, text, field=f"`{field}`")):
@@ -591,11 +523,7 @@ def _build_python_project_tool_code(
             ),
         )
     archive_b64 = base64.b64encode(archive_bytes).decode("ascii")
-    entry_module = (
-        entrypoint_path[:-3].replace("/", ".")
-        if entrypoint_path.endswith(".py")
-        else ""
-    )
+    entry_module = entrypoint_path[:-3].replace("/", ".") if entrypoint_path.endswith(".py") else ""
     return (
         "import base64\n"
         "import io\n"
@@ -706,14 +634,9 @@ def _normalize_resource_mappings(
 
     # Scripts mapping
     script_paths = sorted(p for p in available_paths if p.startswith("scripts/"))
-    python_script_paths = [
-        path
-        for path in script_paths
-        if PurePosixPath(path).suffix.lower() == ".py"
-    ]
+    python_script_paths = [path for path in script_paths if PurePosixPath(path).suffix.lower() == ".py"]
     has_python_project = (
-        any(PurePosixPath(path).name == "__init__.py" for path in python_script_paths)
-        and len(python_script_paths) > 1
+        any(PurePosixPath(path).name == "__init__.py" for path in python_script_paths) and len(python_script_paths) > 1
     )
 
     raw_scripts = []
@@ -744,9 +667,7 @@ def _normalize_resource_mappings(
 
             resolved_candidates = executable_candidates or candidate_entrypoints
             if resolved_candidates:
-                default_entrypoint = _select_default_python_entrypoint(
-                    resolved_candidates
-                )
+                default_entrypoint = _select_default_python_entrypoint(resolved_candidates)
                 inferred_script_paths.append(default_entrypoint)
                 if len(resolved_candidates) > 1:
                     warnings.append(
@@ -767,10 +688,7 @@ def _normalize_resource_mappings(
                     skipped_script_paths.append(path)
         raw_scripts = [{"path": p} for p in inferred_script_paths]
         if skipped_script_paths:
-            warnings.append(
-                "Skipped non-executable script resources: "
-                + ", ".join(skipped_script_paths)
-            )
+            warnings.append("Skipped non-executable script resources: " + ", ".join(skipped_script_paths))
 
     mapped_script_paths: set[str] = set()
     for entry in raw_scripts:
@@ -797,9 +715,7 @@ def _normalize_resource_mappings(
             language = "javascript" if ext in {".js", ".mjs", ".cjs"} else "python" if ext == ".py" else None
         if language is None:
             if not scripts_explicit:
-                warnings.append(
-                    f"Skipped script mapping for unsupported file extension: {path}"
-                )
+                warnings.append(f"Skipped script mapping for unsupported file extension: {path}")
                 continue
             raise HTTPException(
                 status_code=400,
@@ -822,8 +738,7 @@ def _normalize_resource_mappings(
             raise HTTPException(
                 status_code=400,
                 detail=(
-                    f"Invalid {_RESOURCE_MAP_PATH}: tool.workspace_mode must be "
-                    f"'single_file' or 'project' for {path}."
+                    f"Invalid {_RESOURCE_MAP_PATH}: tool.workspace_mode must be 'single_file' or 'project' for {path}."
                 ),
             )
         if language == "python":
@@ -858,22 +773,12 @@ def _normalize_resource_mappings(
 
     # Ensure scripts not explicitly listed still get a mapping by default.
     if not scripts_explicit and not has_python_project:
-        for path in sorted(
-            p
-            for p in available_paths
-            if p.startswith("scripts/") and p not in mapped_script_paths
-        ):
+        for path in sorted(p for p in available_paths if p.startswith("scripts/") and p not in mapped_script_paths):
             ext = PurePosixPath(path).suffix.lower()
-            language = (
-                "javascript"
-                if ext in {".js", ".mjs", ".cjs"}
-                else "python" if ext == ".py" else None
-            )
+            language = "javascript" if ext in {".js", ".mjs", ".cjs"} else "python" if ext == ".py" else None
             if language is None:
                 continue
-            workspace_mode = (
-                "project" if language == "python" and has_python_project else "single_file"
-            )
+            workspace_mode = "project" if language == "python" and has_python_project else "single_file"
             normalized["scripts"].append(
                 {
                     "path": path,
@@ -900,11 +805,7 @@ def _normalize_resource_mappings(
     else:
         inferred_reference_paths: list[str] = []
         skipped_reference_paths: list[str] = []
-        for path in sorted(
-            p
-            for p in available_paths
-            if p.startswith("references/") or p.startswith("reference/")
-        ):
+        for path in sorted(p for p in available_paths if p.startswith("references/") or p.startswith("reference/")):
             ext = PurePosixPath(path).suffix.lower()
             if ext in _AUTO_REFERENCE_TEXT_EXTENSIONS:
                 inferred_reference_paths.append(path)
@@ -972,8 +873,7 @@ def _normalize_resource_mappings(
     for path in sorted(
         p
         for p in available_paths
-        if (p.startswith("references/") or p.startswith("reference/"))
-        and p not in mapped_reference_paths
+        if (p.startswith("references/") or p.startswith("reference/")) and p not in mapped_reference_paths
     ):
         if references_explicit:
             continue
@@ -1023,11 +923,7 @@ def _missing_builtin_ids(manifest: dict) -> list[str]:
     a package that validates can never fail import on missing built-ins.
     """
     available_builtin_ids = _build_builtin_id_set()
-    return sorted(
-        entry["id"]
-        for entry in manifest.get("builtins", [])
-        if entry["id"] not in available_builtin_ids
-    )
+    return sorted(entry["id"] for entry in manifest.get("builtins", []) if entry["id"] not in available_builtin_ids)
 
 
 async def _materialize_mapped_resources(
@@ -1046,10 +942,7 @@ async def _materialize_mapped_resources(
     if missing_builtin_ids:
         raise HTTPException(
             status_code=400,
-            detail=(
-                "Skill package requires unavailable built-in tool IDs: "
-                + ", ".join(missing_builtin_ids)
-            ),
+            detail=("Skill package requires unavailable built-in tool IDs: " + ", ".join(missing_builtin_ids)),
         )
 
     resolved: dict = {
@@ -1061,20 +954,14 @@ async def _materialize_mapped_resources(
     queued_document_ids: list[str] = []
 
     # Scripts -> Custom Tools (as_new collision behavior by default)
-    script_workspace_resources = [
-        resource for resource in resources if resource.path.startswith("scripts/")
-    ]
+    script_workspace_resources = [resource for resource in resources if resource.path.startswith("scripts/")]
     for entry in manifest.get("scripts", []):
         path = entry["path"]
         resource = _find_resource_by_path(resources, path=path)
         if resource is None:
             raise HTTPException(status_code=400, detail=f"Mapped script file not found: {path}")
         tool_meta = entry["tool"]
-        workspace_mode = (
-            tool_meta.get("workspace_mode")
-            if isinstance(tool_meta, dict)
-            else None
-        ) or "single_file"
+        workspace_mode = (tool_meta.get("workspace_mode") if isinstance(tool_meta, dict) else None) or "single_file"
         if tool_meta.get("language") == "python" and workspace_mode == "project":
             code = _build_python_project_tool_code(
                 entrypoint_path=path,
@@ -1220,18 +1107,14 @@ async def _auto_link_mapped_resources_to_agents(
     persisted already (the reconciliation reads them).
     """
     skill_id = str(skill.id)
-    has_mapped_resources = bool(
-        resolved_manifest.get("scripts") or resolved_manifest.get("references")
-    )
+    has_mapped_resources = bool(resolved_manifest.get("scripts") or resolved_manifest.get("references"))
     if not has_mapped_resources:
         return []
 
     # Only agents that reference this skill matter; pre-filter with a text
     # ``contains`` instead of scanning every agent (exact check below stays
     # authoritative).
-    result = await db.execute(
-        select(Agent).where(cast(Agent.skill_ids, Text).contains(skill_id))
-    )
+    result = await db.execute(select(Agent).where(cast(Agent.skill_ids, Text).contains(skill_id)))
     linked_agent_ids: list[str] = []
     for agent in result.scalars().all():
         if skill_id not in (agent.skill_ids or []):
@@ -1267,23 +1150,13 @@ async def _cleanup_package_origin_entities(
     documents that still exist.
     """
     origins_result = await db.execute(
-        select(AgentSkillPackageOrigin).where(
-            AgentSkillPackageOrigin.skill_id == skill_id
-        )
+        select(AgentSkillPackageOrigin).where(AgentSkillPackageOrigin.skill_id == skill_id)
     )
     origins = origins_result.scalars().all()
 
-    package_custom_tool_ids = {
-        origin.custom_tool_id for origin in origins if origin.custom_tool_id is not None
-    }
-    package_kb_ids = {
-        origin.knowledge_base_id for origin in origins if origin.knowledge_base_id is not None
-    }
-    package_doc_ids = {
-        origin.knowledge_document_id
-        for origin in origins
-        if origin.knowledge_document_id is not None
-    }
+    package_custom_tool_ids = {origin.custom_tool_id for origin in origins if origin.custom_tool_id is not None}
+    package_kb_ids = {origin.knowledge_base_id for origin in origins if origin.knowledge_base_id is not None}
+    package_doc_ids = {origin.knowledge_document_id for origin in origins if origin.knowledge_document_id is not None}
 
     package_custom_tool_id_strs = {str(tool_id) for tool_id in package_custom_tool_ids}
     package_kb_id_strs = {str(kb_id) for kb_id in package_kb_ids}
@@ -1300,9 +1173,7 @@ async def _cleanup_package_origin_entities(
             changed = False
             if agent.custom_tool_ids:
                 filtered_custom_ids = [
-                    value
-                    for value in agent.custom_tool_ids
-                    if value not in package_custom_tool_id_strs
+                    value for value in agent.custom_tool_ids if value not in package_custom_tool_id_strs
                 ]
                 removed_custom = len(agent.custom_tool_ids) - len(filtered_custom_ids)
                 if removed_custom:
@@ -1310,9 +1181,7 @@ async def _cleanup_package_origin_entities(
                     agent.custom_tool_ids = filtered_custom_ids
                     changed = True
             if agent.knowledge_base_ids:
-                filtered_kb_ids = [
-                    value for value in agent.knowledge_base_ids if value not in package_kb_id_strs
-                ]
+                filtered_kb_ids = [value for value in agent.knowledge_base_ids if value not in package_kb_id_strs]
                 removed_kbs = len(agent.knowledge_base_ids) - len(filtered_kb_ids)
                 if removed_kbs:
                     removed_kb_bindings += removed_kbs
@@ -1321,16 +1190,10 @@ async def _cleanup_package_origin_entities(
             if changed:
                 modified_agent_count += 1
 
-    await db.execute(
-        delete(AgentSkillPackageOrigin).where(
-            AgentSkillPackageOrigin.skill_id == skill_id
-        )
-    )
+    await db.execute(delete(AgentSkillPackageOrigin).where(AgentSkillPackageOrigin.skill_id == skill_id))
 
     if package_doc_ids:
-        await db.execute(
-            delete(KnowledgeDocument).where(KnowledgeDocument.id.in_(package_doc_ids))
-        )
+        await db.execute(delete(KnowledgeDocument).where(KnowledgeDocument.id.in_(package_doc_ids)))
         cancel_document_jobs_after_commit(db, package_doc_ids)
     if package_kb_ids:
         await db.execute(delete(KnowledgeBase).where(KnowledgeBase.id.in_(package_kb_ids)))
@@ -1367,9 +1230,7 @@ async def list_skills(
     """
     user_group_ids = await get_user_group_ids(db, user.id)
     result = await db.execute(
-        user_visible_query(
-            AgentSkill, user.id, user_group_ids, is_admin=list_scope_admin_bypass(scope, user)
-        )
+        user_visible_query(AgentSkill, user.id, user_group_ids, is_admin=list_scope_admin_bypass(scope, user))
     )
     skills = result.scalars().all()
     if scope == "visible":
@@ -1405,9 +1266,7 @@ async def list_skill_package_bindings(
     user_group_ids = await get_user_group_ids(db, user.id)
     skill_rows = await db.execute(
         select(AgentSkill.id, AgentSkill.name).where(
-            user_visible_filter(
-                AgentSkill, user.id, user_group_ids, is_admin=user.is_admin
-            )
+            user_visible_filter(AgentSkill, user.id, user_group_ids, is_admin=user.is_admin)
         )
     )
     skill_names = {row[0]: row[1] for row in skill_rows.all()}
@@ -1425,9 +1284,7 @@ async def list_skill_package_bindings(
             .join(model, model.id == column)
             .where(
                 AgentSkillPackageOrigin.skill_id.in_(skill_names.keys()),
-                user_visible_filter(
-                    model, user.id, user_group_ids, is_admin=user.is_admin
-                ),
+                user_visible_filter(model, user.id, user_group_ids, is_admin=user.is_admin),
             )
         )
         for skill_id, entity_id in rows.all():
@@ -1472,9 +1329,7 @@ async def create_skill(
     At least one of ``url`` or ``content`` must be provided.
     Explicit values in the request body override auto-detected frontmatter.
     """
-    require_admin_for_company_managed(
-        body, user, "Only admins can create company-managed skills"
-    )
+    require_admin_for_company_managed(body, user, "Only admins can create company-managed skills")
 
     if not body.url and not body.content:
         raise HTTPException(
@@ -1485,9 +1340,7 @@ async def create_skill(
     # Validated (and the credential proven readable) before anything is
     # persisted, so an auth problem surfaces here rather than on the next
     # hourly refresh.
-    credential = await _resolve_source_credential(
-        db, user, body.source_integration_id, body.url
-    )
+    credential = await _resolve_source_credential(db, user, body.source_integration_id, body.url)
 
     raw_content: str | None = None
     meta: dict[str, str] = {}
@@ -1495,9 +1348,7 @@ async def create_skill(
     if body.url:
         # URL mode — fetch content from remote
         try:
-            raw_content, meta = await fetch_skill_content(
-                body.url, credential=credential, source_ref=body.source_ref
-            )
+            raw_content, meta = await fetch_skill_content(body.url, credential=credential, source_ref=body.source_ref)
         except HTTPException:
             raise
         except httpx.HTTPStatusError as exc:
@@ -1549,9 +1400,7 @@ async def create_skill(
     await apply_user_share_fields(db, skill, body, partial=False)
     db.add(skill)
     await db.flush()
-    await version_skill_if_changed(
-        db, skill, author_id=user.id, commit_message="Initial version"
-    )
+    await version_skill_if_changed(db, skill, author_id=user.id, commit_message="Initial version")
 
     await log_audit(
         db,
@@ -1563,9 +1412,7 @@ async def create_skill(
         summary=f"Created skill '{skill.name}'",
         details={
             "url": skill.url,
-            "source_integration_id": (
-                str(skill.source_integration_id) if skill.source_integration_id else None
-            ),
+            "source_integration_id": (str(skill.source_integration_id) if skill.source_integration_id else None),
             "source_ref": skill.source_ref,
             "is_company_managed": skill.is_company_managed,
             "tags": skill.tags or [],
@@ -1576,14 +1423,10 @@ async def create_skill(
     )
     await db.commit()
     await db.refresh(skill)
-    return _to_response(
-        skill, can_manage=can_manage(user, skill), owner_name=user.full_name
-    )
+    return _to_response(skill, can_manage=can_manage(user, skill), owner_name=user.full_name)
 
 
-@router.post(
-    "/upload", response_model=AgentSkillResponse, status_code=status.HTTP_201_CREATED
-)
+@router.post("/upload", response_model=AgentSkillResponse, status_code=status.HTTP_201_CREATED)
 async def upload_skill(
     request: Request,
     file: UploadFile = File(...),
@@ -1623,9 +1466,7 @@ async def upload_skill(
     meta, _ = parse_skill_frontmatter(raw_content)
 
     # Derive name from frontmatter or filename
-    name = _frontmatter_name(meta) or fit_copy_name(
-        file.filename.rsplit(".", 1)[0], AgentSkill.__table__.c.name
-    )
+    name = _frontmatter_name(meta) or fit_copy_name(file.filename.rsplit(".", 1)[0], AgentSkill.__table__.c.name)
     description = meta.get("description")
     compatibility = meta.get("compatibility")
 
@@ -1644,9 +1485,7 @@ async def upload_skill(
     )
     db.add(skill)
     await db.flush()
-    await version_skill_if_changed(
-        db, skill, author_id=user.id, commit_message="Initial version"
-    )
+    await version_skill_if_changed(db, skill, author_id=user.id, commit_message="Initial version")
 
     await log_audit(
         db,
@@ -1667,9 +1506,7 @@ async def upload_skill(
     )
     await db.commit()
     await db.refresh(skill)
-    return _to_response(
-        skill, can_manage=can_manage(user, skill), owner_name=user.full_name
-    )
+    return _to_response(skill, can_manage=can_manage(user, skill), owner_name=user.full_name)
 
 
 @router.get("/{skill_id}", response_model=AgentSkillResponse)
@@ -1684,9 +1521,7 @@ async def get_skill(
     result = await db.execute(
         select(AgentSkill).where(
             AgentSkill.id == uid,
-            user_visible_filter(
-                AgentSkill, user.id, user_group_ids, is_admin=user.is_admin
-            ),
+            user_visible_filter(AgentSkill, user.id, user_group_ids, is_admin=user.is_admin),
         )
     )
     skill = result.scalar_one_or_none()
@@ -1694,9 +1529,7 @@ async def get_skill(
         raise HTTPException(status_code=404, detail="Skill not found")
     owner_name = None
     if skill.user_id:
-        owner_row = await db.execute(
-            select(User.full_name).where(User.id == skill.user_id)
-        )
+        owner_row = await db.execute(select(User.full_name).where(User.id == skill.user_id))
         owner_name = owner_row.scalar_one_or_none()
     return _to_response(
         skill,
@@ -1738,7 +1571,12 @@ async def fork_skill_endpoint(
     fleet = None
     if body.repoint_fleet_id:
         fleet = await get_manageable_entity(
-            db, Fleet, user, body.repoint_fleet_id, action="repoint skills in", entity_label="Fleet",
+            db,
+            Fleet,
+            user,
+            body.repoint_fleet_id,
+            action="repoint skills in",
+            entity_label="Fleet",
             user_group_ids=user_group_ids,
         )
     try:
@@ -1792,9 +1630,7 @@ async def get_skill_license(
         await db.execute(
             select(AgentSkill).where(
                 AgentSkill.id == uid,
-                user_visible_filter(
-                    AgentSkill, user.id, user_group_ids, is_admin=user.is_admin
-                ),
+                user_visible_filter(AgentSkill, user.id, user_group_ids, is_admin=user.is_admin),
             )
         )
     ).scalar_one_or_none()
@@ -1829,9 +1665,7 @@ async def get_skill_versions(
     result = await db.execute(
         select(AgentSkill).where(
             AgentSkill.id == uid,
-            user_visible_filter(
-                AgentSkill, user.id, user_group_ids, is_admin=user.is_admin
-            ),
+            user_visible_filter(AgentSkill, user.id, user_group_ids, is_admin=user.is_admin),
         )
     )
     skill = result.scalar_one_or_none()
@@ -1850,13 +1684,8 @@ async def get_skill_versions(
         items=[
             to_version_item(
                 version,
-                author_name=(
-                    names.get(str(version.author_id)) if version.author_id else None
-                ),
-                is_active=(
-                    active_version_number is not None
-                    and version.version_number == active_version_number
-                ),
+                author_name=(names.get(str(version.author_id)) if version.author_id else None),
+                is_active=(active_version_number is not None and version.version_number == active_version_number),
             )
             for version in versions
         ],
@@ -1878,9 +1707,7 @@ async def diff_skill_versions(
     result = await db.execute(
         select(AgentSkill).where(
             AgentSkill.id == uid,
-            user_visible_filter(
-                AgentSkill, user.id, user_group_ids, is_admin=user.is_admin
-            ),
+            user_visible_filter(AgentSkill, user.id, user_group_ids, is_admin=user.is_admin),
         )
     )
     skill = result.scalar_one_or_none()
@@ -1902,9 +1729,7 @@ async def diff_skill_versions(
     )
 
 
-@router.get(
-    "/{skill_id}/versions/{version_number}", response_model=VersionDetailResponse
-)
+@router.get("/{skill_id}/versions/{version_number}", response_model=VersionDetailResponse)
 async def get_skill_version_detail(
     skill_id: str,
     version_number: Annotated[int, Path(ge=1)],
@@ -1917,9 +1742,7 @@ async def get_skill_version_detail(
     result = await db.execute(
         select(AgentSkill).where(
             AgentSkill.id == uid,
-            user_visible_filter(
-                AgentSkill, user.id, user_group_ids, is_admin=user.is_admin
-            ),
+            user_visible_filter(AgentSkill, user.id, user_group_ids, is_admin=user.is_admin),
         )
     )
     skill = result.scalar_one_or_none()
@@ -1938,10 +1761,7 @@ async def get_skill_version_detail(
     return to_version_detail(
         version,
         author_name=names.get(str(version.author_id)) if version.author_id else None,
-        is_active=(
-            active_version_number is not None
-            and version.version_number == active_version_number
-        ),
+        is_active=(active_version_number is not None and version.version_number == active_version_number),
     )
 
 
@@ -1959,9 +1779,7 @@ async def rollback_skill_version(
     _ai_gate: None = Depends(require_ai_enabled),
 ):
     """Rollback skill content to a previous version as a new head version."""
-    skill = await get_manageable_entity(
-        db, AgentSkill, user, skill_id, action="edit", entity_label="skill"
-    )
+    skill = await get_manageable_entity(db, AgentSkill, user, skill_id, action="edit", entity_label="skill")
     target = await get_skill_version(
         db,
         skill_id=skill.id,
@@ -1997,11 +1815,7 @@ async def rollback_skill_version(
     names = await resolve_author_names(db, [active_version])
     return to_version_detail(
         active_version,
-        author_name=(
-            names.get(str(active_version.author_id))
-            if active_version.author_id
-            else None
-        ),
+        author_name=(names.get(str(active_version.author_id)) if active_version.author_id else None),
         is_active=True,
     )
 
@@ -2023,9 +1837,7 @@ async def delete_skill_version(
     result = await db.execute(
         select(AgentSkill).where(
             AgentSkill.id == uid,
-            user_visible_filter(
-                AgentSkill, user.id, user_group_ids, is_admin=user.is_admin
-            ),
+            user_visible_filter(AgentSkill, user.id, user_group_ids, is_admin=user.is_admin),
         )
     )
     skill = result.scalar_one_or_none()
@@ -2064,9 +1876,7 @@ async def delete_skill_version(
     await db.commit()
 
 
-@router.post(
-    "/{skill_id}/versions/{version_number}/lock", response_model=VersionListItemResponse
-)
+@router.post("/{skill_id}/versions/{version_number}/lock", response_model=VersionListItemResponse)
 async def lock_skill_version(
     skill_id: str,
     version_number: Annotated[int, Path(ge=1)],
@@ -2083,9 +1893,7 @@ async def lock_skill_version(
     result = await db.execute(
         select(AgentSkill).where(
             AgentSkill.id == uid,
-            user_visible_filter(
-                AgentSkill, user.id, user_group_ids, is_admin=user.is_admin
-            ),
+            user_visible_filter(AgentSkill, user.id, user_group_ids, is_admin=user.is_admin),
         )
     )
     skill = result.scalar_one_or_none()
@@ -2113,10 +1921,7 @@ async def lock_skill_version(
     return to_version_item(
         version,
         author_name=names.get(str(version.author_id)) if version.author_id else None,
-        is_active=(
-            active_version_number is not None
-            and version.version_number == active_version_number
-        ),
+        is_active=(active_version_number is not None and version.version_number == active_version_number),
     )
 
 
@@ -2140,9 +1945,7 @@ async def unlock_skill_version(
     result = await db.execute(
         select(AgentSkill).where(
             AgentSkill.id == uid,
-            user_visible_filter(
-                AgentSkill, user.id, user_group_ids, is_admin=user.is_admin
-            ),
+            user_visible_filter(AgentSkill, user.id, user_group_ids, is_admin=user.is_admin),
         )
     )
     skill = result.scalar_one_or_none()
@@ -2170,10 +1973,7 @@ async def unlock_skill_version(
     return to_version_item(
         version,
         author_name=names.get(str(version.author_id)) if version.author_id else None,
-        is_active=(
-            active_version_number is not None
-            and version.version_number == active_version_number
-        ),
+        is_active=(active_version_number is not None and version.version_number == active_version_number),
     )
 
 
@@ -2189,9 +1989,7 @@ async def list_skill_tier3_tools(
     skill_result = await db.execute(
         select(AgentSkill.id).where(
             AgentSkill.id == uid,
-            user_visible_filter(
-                AgentSkill, user.id, user_group_ids, is_admin=user.is_admin
-            ),
+            user_visible_filter(AgentSkill, user.id, user_group_ids, is_admin=user.is_admin),
         )
     )
     if skill_result.scalar_one_or_none() is None:
@@ -2211,9 +2009,7 @@ async def list_skill_tier3_tools(
         .where(
             AgentSkillPackageOrigin.skill_id == uid,
             AgentSkillPackageOrigin.resource_kind == "script",
-            user_visible_filter(
-                CustomTool, user.id, user_group_ids, is_admin=user.is_admin
-            ),
+            user_visible_filter(CustomTool, user.id, user_group_ids, is_admin=user.is_admin),
         )
         .order_by(CustomTool.name.asc(), AgentSkillPackageOrigin.resource_path.asc())
     )
@@ -2259,13 +2055,11 @@ async def update_skill(
         user_group_ids=user_group_ids,
     )
 
-    from app.services.builtin_overrides import (
-        OverrideError,
-        builtin_skill_locked_fields,
-        builtin_skill_refusal,
-        is_builtin_skill,
-        normalize_skill_notes,
-    )
+    from app.services.builtin_overrides import (OverrideError,
+                                                builtin_skill_locked_fields,
+                                                builtin_skill_refusal,
+                                                is_builtin_skill,
+                                                normalize_skill_notes)
 
     if "customer_notes" in body.model_fields_set and not is_builtin_skill(skill):
         raise HTTPException(
@@ -2306,9 +2100,7 @@ async def update_skill(
     # keeps the stored value, an explicit value (including ``null`` for the
     # integration) replaces it.
     effective_url = body.url if body.url is not None else skill.url
-    stored_integration_id = (
-        str(skill.source_integration_id) if skill.source_integration_id else None
-    )
+    stored_integration_id = str(skill.source_integration_id) if skill.source_integration_id else None
     stored_ref = skill.source_ref
 
     # Detaching (an explicit ``source_integration_id: null``) is a pure
@@ -2319,10 +2111,7 @@ async def update_skill(
     # scheduled refresh then fails on its own merits and follows the normal
     # quarantine path, which is the correct outcome for a skill now
     # pointing at a URL nobody can read.
-    detaching_credential = (
-        "source_integration_id" in body.model_fields_set
-        and body.source_integration_id is None
-    )
+    detaching_credential = "source_integration_id" in body.model_fields_set and body.source_integration_id is None
 
     if detaching_credential:
         effective_integration_id: str | None = None
@@ -2330,25 +2119,15 @@ async def update_skill(
         effective_ref: str | None = None
     else:
         effective_integration_id = (
-            body.source_integration_id
-            if "source_integration_id" in body.model_fields_set
-            else stored_integration_id
+            body.source_integration_id if "source_integration_id" in body.model_fields_set else stored_integration_id
         )
-        effective_ref = (
-            (body.source_ref or None)
-            if "source_ref" in body.model_fields_set
-            else stored_ref
-        )
+        effective_ref = (body.source_ref or None) if "source_ref" in body.model_fields_set else stored_ref
 
     url_changed = body.url is not None and body.url != skill.url
-    source_binding_changed = (
-        effective_integration_id != stored_integration_id or effective_ref != stored_ref
-    )
+    source_binding_changed = effective_integration_id != stored_integration_id or effective_ref != stored_ref
     # A detach on its own never re-fetches; combined with a URL change it does,
     # because the new URL still has to be read (anonymously) to be cached.
-    needs_refetch = bool(effective_url) and (
-        url_changed or (source_binding_changed and not detaching_credential)
-    )
+    needs_refetch = bool(effective_url) and (url_changed or (source_binding_changed and not detaching_credential))
 
     if effective_integration_id and not effective_url:
         raise HTTPException(
@@ -2401,9 +2180,7 @@ async def update_skill(
         skill.url = effective_url
         skill.content = raw_content
         skill.fetched_at = datetime.now(UTC)
-        skill.source_integration_id = (
-            credential.integration_id if credential else None
-        )
+        skill.source_integration_id = credential.integration_id if credential else None
         # See create_skill: a ref override is meaningless without a credential.
         skill.source_ref = effective_ref if credential else None
         # A new URL or credential means the old failure counters are stale —
@@ -2503,9 +2280,7 @@ async def update_skill(
             )
         skill.is_public_catalog = body.is_public_catalog
 
-    created_version = await version_skill_if_changed(
-        db, skill, author_id=user.id, commit_message=body.commit_message
-    )
+    created_version = await version_skill_if_changed(db, skill, author_id=user.id, commit_message=body.commit_message)
 
     await log_audit(
         db,
@@ -2517,9 +2292,7 @@ async def update_skill(
         summary=f"Updated skill '{skill.name}'",
         details={
             "url": skill.url,
-            "source_integration_id": (
-                str(skill.source_integration_id) if skill.source_integration_id else None
-            ),
+            "source_integration_id": (str(skill.source_integration_id) if skill.source_integration_id else None),
             "source_ref": skill.source_ref,
             "is_company_managed": skill.is_company_managed,
             "tags": skill.tags or [],
@@ -2533,9 +2306,7 @@ async def update_skill(
     await db.refresh(skill)
     owner_name = None
     if skill.user_id:
-        owner_row = await db.execute(
-            select(User.full_name).where(User.id == skill.user_id)
-        )
+        owner_row = await db.execute(select(User.full_name).where(User.id == skill.user_id))
         owner_name = owner_row.scalar_one_or_none()
     return _to_response(
         skill,
@@ -2553,9 +2324,7 @@ async def delete_skill(
     _ai_gate: None = Depends(require_ai_enabled),
 ):
     """Delete a skill (creator or admin only)."""
-    skill = await get_manageable_entity(
-        db, AgentSkill, user, skill_id, action="delete", entity_label="skill"
-    )
+    skill = await get_manageable_entity(db, AgentSkill, user, skill_id, action="delete", entity_label="skill")
     if not user.is_admin and skill.user_id != user.id:
         raise HTTPException(
             status_code=403,
@@ -2572,9 +2341,7 @@ async def delete_skill(
     agents_result = await db.execute(select(Agent))
     agents = agents_result.scalars().all()
 
-    cleanup_stats = await _cleanup_package_origin_entities(
-        db, skill_id=skill.id, agents=agents
-    )
+    cleanup_stats = await _cleanup_package_origin_entities(db, skill_id=skill.id, agents=agents)
 
     # Purge stale references from all agents' skill_ids. This is deliberately
     # NOT folded into ``_cleanup_package_origin_entities`` because that helper is
@@ -2631,9 +2398,7 @@ async def export_skill(
     result = await db.execute(
         select(AgentSkill).where(
             AgentSkill.id == uid,
-            user_visible_filter(
-                AgentSkill, user.id, user_group_ids, is_admin=user.is_admin
-            ),
+            user_visible_filter(AgentSkill, user.id, user_group_ids, is_admin=user.is_admin),
         )
     )
     skill = result.scalar_one_or_none()
@@ -2658,17 +2423,11 @@ async def export_skill(
         safe_name = skill.name.lower().replace(" ", "-")
         return JSONResponse(
             content=bundle,
-            headers={
-                "Content-Disposition": build_content_disposition(
-                    f"skill-{safe_name}.json"
-                )
-            },
+            headers={"Content-Disposition": build_content_disposition(f"skill-{safe_name}.json")},
         )
 
     if format != "zip":
-        raise HTTPException(
-            status_code=422, detail="Unsupported export format. Use `zip` or `json`."
-        )
+        raise HTTPException(status_code=422, detail="Unsupported export format. Use `zip` or `json`.")
 
     if not skill.content:
         raise HTTPException(
@@ -2681,9 +2440,7 @@ async def export_skill(
     # complete it here. Then validate with the same parser the import uses so
     # the export can never produce a ZIP that immediately fails
     # /skills/validate-package or re-import.
-    export_content = complete_package_frontmatter(
-        skill.content, name=skill.name, description=skill.description
-    )
+    export_content = complete_package_frontmatter(skill.content, name=skill.name, description=skill.description)
     try:
         parse_skill_markdown(export_content.encode("utf-8"))
     except ValueError as err:
@@ -2696,19 +2453,13 @@ async def export_skill(
         ) from err
 
     resource_rows = await _list_skill_resources(db, skill_id=skill.id)
-    resources = [
-        SkillPackageResource(path=row.path, content=row.content) for row in resource_rows
-    ]
-    export_manifest, _ = _normalize_resource_mappings(
-        skill_name=skill.name, resources=resources
-    )
+    resources = [SkillPackageResource(path=row.path, content=row.content) for row in resource_rows]
+    export_manifest, _ = _normalize_resource_mappings(skill_name=skill.name, resources=resources)
     # Also reflect currently linked built-ins from agents using this skill.
     # Pre-filter by a text ``contains`` so only agents referencing this skill
     # are loaded (exact check below stays authoritative).
     skill_id_str = str(skill.id)
-    agents_result = await db.execute(
-        select(Agent).where(cast(Agent.skill_ids, Text).contains(skill_id_str))
-    )
+    agents_result = await db.execute(select(Agent).where(cast(Agent.skill_ids, Text).contains(skill_id_str)))
     linked_builtin_ids: set[str] = set()
     for agent in agents_result.scalars().all():
         if skill_id_str in (agent.skill_ids or []):
@@ -2722,9 +2473,7 @@ async def export_skill(
     resources = _merge_manifest_resource(resources, manifest=export_manifest)
 
     versions_result = await db.execute(
-        select(SkillVersion)
-        .where(SkillVersion.skill_id == skill.id)
-        .order_by(SkillVersion.version_number.asc())
+        select(SkillVersion).where(SkillVersion.skill_id == skill.id).order_by(SkillVersion.version_number.asc())
     )
     versions = [
         SkillPackageVersion(
@@ -2766,11 +2515,7 @@ async def export_skill(
     return StreamingResponse(
         io.BytesIO(package_bytes),
         media_type="application/zip",
-        headers={
-            "Content-Disposition": build_content_disposition(
-                f"skill-{package_root_name}.zip"
-            )
-        },
+        headers={"Content-Disposition": build_content_disposition(f"skill-{package_root_name}.zip")},
     )
 
 
@@ -2797,10 +2542,7 @@ async def validate_skill_package(
     if missing_builtins:
         return SkillPackageValidationResponse(
             valid=False,
-            errors=[
-                "Skill package requires unavailable built-in tool IDs: "
-                + ", ".join(missing_builtins)
-            ],
+            errors=["Skill package requires unavailable built-in tool IDs: " + ", ".join(missing_builtins)],
             detected_name=parsed.name,
             detected_description=parsed.description,
             detected_compatibility=parsed.compatibility,
@@ -2835,9 +2577,7 @@ async def _visible_skill_names(db: AsyncSession, user: User) -> set[str]:
     """
     user_group_ids = await get_user_group_ids(db, user.id)
     rows = await db.execute(
-        select(AgentSkill.name).where(
-            user_visible_filter(AgentSkill, user.id, user_group_ids, is_admin=user.is_admin)
-        )
+        select(AgentSkill.name).where(user_visible_filter(AgentSkill, user.id, user_group_ids, is_admin=user.is_admin))
     )
     return set(rows.scalars().all())
 
@@ -2885,8 +2625,7 @@ async def validate_skill_bulk_package(
                 missing_builtins = _missing_builtin_ids(manifest)
                 if missing_builtins:
                     errors.append(
-                        "Skill package requires unavailable built-in tool IDs: "
-                        + ", ".join(missing_builtins)
+                        "Skill package requires unavailable built-in tool IDs: " + ", ".join(missing_builtins)
                     )
         candidates.append(
             BulkSkillCandidateResponse(
@@ -2906,10 +2645,7 @@ async def validate_skill_bulk_package(
     return SkillBulkPackageValidationResponse(
         valid=True,
         skills=candidates,
-        ignored=[
-            IgnoredArchiveEntryResponse(path=item.path, reason=item.reason)
-            for item in parsed.ignored
-        ],
+        ignored=[IgnoredArchiveEntryResponse(path=item.path, reason=item.reason) for item in parsed.ignored],
         skill_count=len(candidates),
         importable_count=sum(1 for candidate in candidates if candidate.importable),
         ignored_count=len(parsed.ignored),
@@ -2939,11 +2675,10 @@ async def _apply_package_import(
     if user_group_ids is None:
         user_group_ids = await get_user_group_ids(db, user.id)
     existing_result = await db.execute(
-        select(AgentSkill).where(
+        select(AgentSkill)
+        .where(
             AgentSkill.name == parsed.name,
-            user_visible_filter(
-                AgentSkill, user.id, user_group_ids, is_admin=user.is_admin
-            ),
+            user_visible_filter(AgentSkill, user.id, user_group_ids, is_admin=user.is_admin),
         )
         .order_by(AgentSkill.updated_at.desc(), AgentSkill.id.desc())
     )
@@ -2954,10 +2689,7 @@ async def _apply_package_import(
     if existing_skill and on_collision == "cancel":
         raise HTTPException(
             status_code=409,
-            detail=(
-                f"A skill named '{parsed.name}' already exists. "
-                "Use on_collision=replace or on_collision=as_new."
-            ),
+            detail=(f"A skill named '{parsed.name}' already exists. Use on_collision=replace or on_collision=as_new."),
         )
 
     replaced_cleanup_stats: dict | None = None
@@ -2975,31 +2707,23 @@ async def _apply_package_import(
         # skills are managed by seeding and must not be overwritten by
         # importing a package that collides on their name.
         if target_skill.tags and "builtin" in target_skill.tags:
-            raise HTTPException(
-                status_code=403, detail="Built-in skills cannot be replaced"
-            )
+            raise HTTPException(status_code=403, detail="Built-in skills cannot be replaced")
     else:
         if existing_skill and on_collision == "as_new":
             if new_name:
                 effective_name = new_name
             else:
-                effective_name = await _resolve_import_name(
-                    db, preferred_name=parsed.name
-                )
+                effective_name = await _resolve_import_name(db, preferred_name=parsed.name)
             if effective_name != parsed.name:
                 # Keep the stored SKILL.md (and the version head, which
                 # export validation requires to match the root content)
                 # consistent with the renamed skill — exports derive the
                 # package root from the frontmatter name, so a stale value
                 # would collide with the ORIGINAL skill on re-import.
-                parsed.root_content = rewrite_frontmatter_name(
-                    parsed.root_content, effective_name
-                )
+                parsed.root_content = rewrite_frontmatter_name(parsed.root_content, effective_name)
                 if parsed.versions:
                     head_version = max(parsed.versions, key=lambda v: v.number)
-                    head_version.content = rewrite_frontmatter_name(
-                        head_version.content, effective_name
-                    )
+                    head_version.content = rewrite_frontmatter_name(head_version.content, effective_name)
         target_skill = AgentSkill(
             user_id=user.id,
             url=None,
@@ -3038,10 +2762,7 @@ async def _apply_package_import(
     if early_missing_builtins:
         raise HTTPException(
             status_code=400,
-            detail=(
-                "Skill package requires unavailable built-in tool IDs: "
-                + ", ".join(early_missing_builtins)
-            ),
+            detail=("Skill package requires unavailable built-in tool IDs: " + ", ".join(early_missing_builtins)),
         )
 
     if not created and on_collision == "replace":
@@ -3050,9 +2771,7 @@ async def _apply_package_import(
         # bindings (the new import re-materializes and re-links below).
         # All of this is transactional — a later failure rolls it back; the
         # non-transactional job cancellation happens after the commit.
-        replaced_cleanup_stats = await _cleanup_package_origin_entities(
-            db, skill_id=target_skill.id
-        )
+        replaced_cleanup_stats = await _cleanup_package_origin_entities(db, skill_id=target_skill.id)
 
     resolved_manifest, queued_document_ids = await _materialize_mapped_resources(
         db,
@@ -3090,9 +2809,7 @@ async def _apply_package_import(
     if created:
         _insert_package_versions(db, skill_id=target_skill.id, versions=parsed.versions)
         await db.flush()
-    await version_skill_if_changed(
-        db, target_skill, author_id=user.id, commit_message="Imported from skill package"
-    )
+    await version_skill_if_changed(db, target_skill, author_id=user.id, commit_message="Imported from skill package")
 
     await log_audit(
         db,
@@ -3153,9 +2870,7 @@ async def import_skill_package(
     # A blank/whitespace-only new_name is treated as absent so an as_new
     # import can never create a skill with an empty name.
     new_name = (new_name or "").strip() or None
-    if new_name and (
-        error := text_column_error(AgentSkill.__table__.c.name, new_name, field="new_name")
-    ):
+    if new_name and (error := text_column_error(AgentSkill.__table__.c.name, new_name, field="new_name")):
         raise HTTPException(status_code=422, detail=error)
 
     raw = await file.read()
@@ -3184,9 +2899,7 @@ async def import_skill_package(
     await db.refresh(target_skill)
     owner_name = None
     if target_skill.user_id:
-        owner_row = await db.execute(
-            select(User.full_name).where(User.id == target_skill.user_id)
-        )
+        owner_row = await db.execute(select(User.full_name).where(User.id == target_skill.user_id))
         owner_name = owner_row.scalar_one_or_none()
     return _to_response(
         target_skill,
@@ -3240,9 +2953,7 @@ async def import_skill_bulk_package(
         )
     selection = _parse_json_form_field(selected_paths, field="selected_paths", expected=list)
     selected = {str(path) for path in selection} if selection is not None else None
-    overrides_raw = _parse_json_form_field(
-        collision_overrides, field="collision_overrides", expected=dict
-    )
+    overrides_raw = _parse_json_form_field(collision_overrides, field="collision_overrides", expected=dict)
     overrides: dict[str, str] = {}
     for path, policy in (overrides_raw or {}).items():
         if policy not in policies:
@@ -3264,10 +2975,7 @@ async def import_skill_bulk_package(
         if unknown:
             raise HTTPException(
                 status_code=422,
-                detail=(
-                    "Selected paths are not skills of this archive: "
-                    + ", ".join(unknown[:5])
-                ),
+                detail=("Selected paths are not skills of this archive: " + ", ".join(unknown[:5])),
             )
 
     results: list[BulkSkillImportOutcome] = []
@@ -3396,7 +3104,6 @@ async def refresh_skill(
             detail="This skill has no URL — content was provided directly and cannot be refreshed from a remote source.",
         )
 
-
     # The bound credential is used directly, without re-checking that *this*
     # caller can see the integration: the binding was already authorised when
     # it was attached, the scheduler refreshes with it unattended anyway, and
@@ -3408,9 +3115,7 @@ async def refresh_skill(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     try:
-        raw_content, meta = await fetch_skill_content(
-            skill.url, credential=credential, source_ref=skill.source_ref
-        )
+        raw_content, meta = await fetch_skill_content(skill.url, credential=credential, source_ref=skill.source_ref)
     except HTTPException:
         raise
     except Exception as exc:
@@ -3435,17 +3140,13 @@ async def refresh_skill(
     if meta.get("license"):
         skill.license = meta["license"]
 
-    await version_skill_if_changed(
-        db, skill, author_id=user.id, commit_message="Refreshed from URL"
-    )
+    await version_skill_if_changed(db, skill, author_id=user.id, commit_message="Refreshed from URL")
 
     await db.commit()
     await db.refresh(skill)
     owner_name = None
     if skill.user_id:
-        owner_row = await db.execute(
-            select(User.full_name).where(User.id == skill.user_id)
-        )
+        owner_row = await db.execute(select(User.full_name).where(User.id == skill.user_id))
         owner_name = owner_row.scalar_one_or_none()
     return _to_response(
         skill,

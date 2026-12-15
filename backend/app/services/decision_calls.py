@@ -40,18 +40,10 @@ import json
 import uuid
 from typing import TYPE_CHECKING, Any
 
-from app.llm.decisions import (
-    MAX_CHOICES,
-    MAX_QUESTIONS,
-    MAX_SCORE_LEVELS,
-    QUESTION_CHOICE,
-    QUESTION_PREDICATE,
-    QUESTION_SCORE,
-    QUESTION_TYPES,
-    DecisionQuestion,
-    DecisionResult,
-    DecisionState,
-)
+from app.llm.decisions import (MAX_CHOICES, MAX_QUESTIONS, MAX_SCORE_LEVELS,
+                               QUESTION_CHOICE, QUESTION_PREDICATE,
+                               QUESTION_SCORE, QUESTION_TYPES,
+                               DecisionQuestion, DecisionResult, DecisionState)
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession

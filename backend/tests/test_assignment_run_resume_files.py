@@ -16,7 +16,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.llm.base import ChatMessage, FileRef
 from app.models.file_attachment import FileAttachment
 from app.services import assignment_engine, assignment_run_resume
@@ -159,7 +158,9 @@ async def test_a_purged_file_stays_unreadable_and_a_failed_lookup_costs_only_the
     run = SimpleNamespace(id=uuid.uuid4(), user_id=user_id)
     history = _round("a", "save_video_frames", f"Sheet {uuid.uuid4()}")
 
-    assert await assignment_run_resume.replayed_files(_FilesDB([]), run, history, exclude_ids=set(), user_id=user_id) == []
+    assert (
+        await assignment_run_resume.replayed_files(_FilesDB([]), run, history, exclude_ids=set(), user_id=user_id) == []
+    )
 
     class _Broken:
         async def execute(self, statement):
@@ -174,7 +175,9 @@ async def test_no_id_in_the_replay_or_only_trigger_files_means_no_query():
     trigger = str(uuid.uuid4())
     db = _FilesDB([])
 
-    assert await assignment_run_resume.replayed_files(db, run, _round("a", "web_fetch", "no ids"), exclude_ids=set()) == []
+    assert (
+        await assignment_run_resume.replayed_files(db, run, _round("a", "web_fetch", "no ids"), exclude_ids=set()) == []
+    )
     assert (
         await assignment_run_resume.replayed_files(
             db, run, _round("b", "read_file_content", f"read {trigger}"), exclude_ids={trigger}

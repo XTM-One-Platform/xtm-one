@@ -5,24 +5,21 @@ from __future__ import annotations
 import base64
 
 import pytest
-from fastapi import HTTPException
-
-from app.api.v1.integration_catalog import build_dummy_token, build_tools_for_provider
+from app.api.v1.integration_catalog import (build_dummy_token,
+                                            build_tools_for_provider)
 from app.integrations.providers import whatsapp, whatsapp_gateway
-from app.integrations.providers.whatsapp_gateway import (
-    GATEWAY_ONLY_TOOLS,
-    WHAPI_BASE_URL,
-    WhapiClient,
-    chat_id,
-    gateway_token,
-    pace_send,
-    parse_gateway_token,
-    poll_payload,
-    poll_tally,
-    typing_seconds,
-)
+from app.integrations.providers.whatsapp_gateway import (GATEWAY_ONLY_TOOLS,
+                                                         WHAPI_BASE_URL,
+                                                         WhapiClient, chat_id,
+                                                         gateway_token,
+                                                         pace_send,
+                                                         parse_gateway_token,
+                                                         poll_payload,
+                                                         poll_tally,
+                                                         typing_seconds)
 from app.services.integration_read_only import integration_tool_access
 from app.services.integration_tools import _SafeIntegrationExecutor
+from fastapi import HTTPException
 
 _TOKEN = gateway_token("whapi", "", "channel-token")
 _GROUP = "120363025555555555@g.us"

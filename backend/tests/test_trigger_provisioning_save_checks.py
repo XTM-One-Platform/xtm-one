@@ -9,10 +9,10 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.core.security import decrypt_json, encrypt_value
 from app.services import opencti_trigger_provisioning as prov
-from app.services.trigger_provisioning import provision_spec_error, receiver_secret
+from app.services.trigger_provisioning import (provision_spec_error,
+                                               receiver_secret)
 
 PIR_CONFIG: dict[str, Any] = {
     "provider": "opencti",

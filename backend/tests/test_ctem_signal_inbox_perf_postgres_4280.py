@@ -32,11 +32,10 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-from sqlalchemy import Table, func, select, text
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-
 from app.models.ctem_signal_inbox import CtemSignalInbox
 from app.services import ctem_signal_inbox as inbox
+from sqlalchemy import Table, func, select, text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from tests.scratch_database import scratch_database
 
 pytestmark = pytest.mark.integration

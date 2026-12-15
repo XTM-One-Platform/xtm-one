@@ -14,10 +14,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from sqlalchemy.dialects import postgresql
-
 from app.api.v1 import knowledge_bases as kb_mod
-from app.services.kb_document_errors import EMBEDDING_FAILED_EVENT, public_activity_details
+from app.services.kb_document_errors import (EMBEDDING_FAILED_EVENT,
+                                             public_activity_details)
+from sqlalchemy.dialects import postgresql
 from tests.test_knowledge_bases_list import _fake_kb
 
 # What a failed sync stores: the HTTP client's message, with the request URL.

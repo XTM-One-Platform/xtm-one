@@ -12,10 +12,8 @@ budget into the system message.  These tests pin both:
   three truncation-recovery surfaces stay consistent.
 """
 
-from app.tools.agent_loop import (
-    _build_truncated_tool_call_retry,
-    _build_wind_down_nudge,
-)
+from app.tools.agent_loop import (_build_truncated_tool_call_retry,
+                                  _build_wind_down_nudge)
 
 
 def test_wind_down_nudge_includes_remaining_budget_and_completion_guidance():

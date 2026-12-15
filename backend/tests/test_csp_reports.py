@@ -18,31 +18,22 @@ import json
 import logging
 from datetime import UTC, date, datetime, timedelta, timezone
 
-import pytest
-from fastapi import FastAPI
-from starlette.testclient import TestClient
-
 import app.core.rate_limit as rate_limit
 import app.services.csp_reports as csp_reports
+import pytest
 from app.api.v1.csp_reports import router as csp_report_router
 from app.core.base_path import BasePathMiddleware
 from app.core.config import settings
 from app.core.csp import CSP_REPORT_PATH
-from app.services.csp_reports import (
-    KNOWN_DIRECTIVES,
-    MAX_REPORT_BODY_BYTES,
-    MAX_REPORTS_PER_REQUEST,
-    RecentViolations,
-    Violation,
-    ViolationLog,
-    count_violations,
-    parse_reports,
-    recent_violations,
-    scrub_blocked,
-    scrub_document,
-    scrub_source,
-    violation_counter_key,
-)
+from app.services.csp_reports import (KNOWN_DIRECTIVES, MAX_REPORT_BODY_BYTES,
+                                      MAX_REPORTS_PER_REQUEST,
+                                      RecentViolations, Violation,
+                                      ViolationLog, count_violations,
+                                      parse_reports, recent_violations,
+                                      scrub_blocked, scrub_document,
+                                      scrub_source, violation_counter_key)
+from fastapi import FastAPI
+from starlette.testclient import TestClient
 
 SIGNED = "https://xtm.example.com/api/v1/chat/files/42/public?token=SECRET-TOKEN#frag"
 EIGHT_DAYS = 8 * 24 * 60 * 60
@@ -609,7 +600,9 @@ def test_is_rate_limited_per_client(fake_redis, violation_log):
 
 
 @pytest.mark.parametrize(("fail_mode", "status_code"), [("open", 204), ("closed", 503)])
-def test_a_redis_outage_writes_no_rate_limit_line_per_report(violation_log, monkeypatch, caplog, fail_mode, status_code):
+def test_a_redis_outage_writes_no_rate_limit_line_per_report(
+    violation_log, monkeypatch, caplog, fail_mode, status_code
+):
     """Browsers send reports on their own, from every page: while Redis is down
     the rate limit cannot count them, and one warning with a traceback per
     report would flood the log. The outage is said once, by the counters."""

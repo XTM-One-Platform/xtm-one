@@ -20,11 +20,10 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
+from app.core.database import Base
 from sqlalchemy import Boolean, DateTime, Index, Integer, String, text
 from sqlalchemy.dialects.postgresql import JSON, UUID
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
 
 #: #4973: the deliveries that are not the bulk kind of an intelligence import (OpenCTI ``create``, about
 #: 290k relationship creates of an NVD import on ctem.one): every OpenAEV delivery and every other OpenCTI

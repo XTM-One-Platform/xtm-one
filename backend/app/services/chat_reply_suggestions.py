@@ -87,7 +87,7 @@ _SYSTEM_PROMPT = (
     "a request the agent can act on. Never a thanks, a greeting, an evaluation "
     "of the answer, an approval or confirmation of an action, or a question "
     "about the agent itself.\n"
-    'Use an empty string when the next step is not obvious, when the answer '
+    "Use an empty string when the next step is not obvious, when the answer "
     "asks the user for information only they have, or when the exchange is "
     "about something sensitive."
 )
@@ -191,7 +191,8 @@ def parse_suggestion(raw: str | None, *, user_text: str = "") -> str | None:
     is blank, spans several lines, is longer than one short message, or repeats
     the user's last message. Read as written, never type-coerced.
     """
-    from app.services.structured_output import extract_json_text, repair_json_text
+    from app.services.structured_output import (extract_json_text,
+                                                repair_json_text)
 
     if not raw or not raw.strip():
         return None
@@ -309,10 +310,9 @@ async def _agent_digest(db, agent_id: uuid.UUID | str | None) -> tuple[str | Non
 
 async def is_latest_message(db, conversation_id: uuid.UUID | str, message_id: uuid.UUID | str) -> bool:
     """Whether *message_id* is still the conversation's newest message."""
-    from sqlalchemy import select
-
     from app.models.chat import Message
     from app.services.chat_messages import message_order_desc
+    from sqlalchemy import select
 
     cid = conversation_id if isinstance(conversation_id, uuid.UUID) else uuid.UUID(str(conversation_id))
     newest = (

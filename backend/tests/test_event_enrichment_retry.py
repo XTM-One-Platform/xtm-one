@@ -13,9 +13,9 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.api.v1 import webhooks
-from app.integrations.event_enrichment import PermanentEnrichmentError, event_enricher
+from app.integrations.event_enrichment import (PermanentEnrichmentError,
+                                               event_enricher)
 from app.integrations.providers.github import event_enrichment as gh_enrichment
 from app.services import event_enrichment
 from app.services import event_enrichment_retry as retry
@@ -192,7 +192,12 @@ async def test_the_receiver_defers_a_completion_it_could_not_judge(monkeypatch, 
     assert len(fake_redis.z[retry.PENDING_KEY]) == 1
     # Without an assignment id (a caller that cannot defer) the drop stands, named.
     reason = await webhooks._assignment_filter_reason(
-        None, "github", "workflow_run.completed", _completion(), event="workflow_run", trigger_config=_CONFIG,
+        None,
+        "github",
+        "workflow_run.completed",
+        _completion(),
+        event="workflow_run",
+        trigger_config=_CONFIG,
         agent=_AGENT,
     )
     assert reason is not None and "could not be read" in reason
@@ -205,8 +210,14 @@ async def test_a_filter_miss_is_never_deferred(monkeypatch, fake_redis):
 
     _patch_enrichment(monkeypatch, _pending)
     reason = await webhooks._assignment_filter_reason(
-        None, "github", "workflow_run.completed", _completion(), event="workflow_run", trigger_config=_CONFIG,
-        agent=_AGENT, assignment_id=str(uuid.uuid4()),
+        None,
+        "github",
+        "workflow_run.completed",
+        _completion(),
+        event="workflow_run",
+        trigger_config=_CONFIG,
+        agent=_AGENT,
+        assignment_id=str(uuid.uuid4()),
     )
     assert reason == "enriched.head.checks.all_green does not match the filter"
     assert not fake_redis.z.get(retry.PENDING_KEY)
@@ -216,20 +227,29 @@ async def test_a_filter_miss_is_never_deferred(monkeypatch, fake_redis):
 async def test_defer_is_bounded_and_one_entry_per_delivery(fake_redis):
     aid = uuid.uuid4()
     payload = _completion()
-    assert await retry.defer(assignment_id=aid, provider="github", event_key="workflow_run.completed",
-                             payload=payload, reason="r")
-    assert await retry.defer(assignment_id=aid, provider="github", event_key="workflow_run.completed",
-                             payload=payload, reason="r")
+    assert await retry.defer(
+        assignment_id=aid, provider="github", event_key="workflow_run.completed", payload=payload, reason="r"
+    )
+    assert await retry.defer(
+        assignment_id=aid, provider="github", event_key="workflow_run.completed", payload=payload, reason="r"
+    )
     assert len(fake_redis.z[retry.PENDING_KEY]) == 1
-    assert not await retry.defer(assignment_id=aid, provider="github", event_key="workflow_run.completed",
-                                 payload=payload, reason="r", attempt=retry.MAX_ATTEMPTS)
+    assert not await retry.defer(
+        assignment_id=aid,
+        provider="github",
+        event_key="workflow_run.completed",
+        payload=payload,
+        reason="r",
+        attempt=retry.MAX_ATTEMPTS,
+    )
 
 
 @pytest.mark.asyncio
 async def test_claim_takes_only_due_entries_once(fake_redis):
     aid = uuid.uuid4()
-    await retry.defer(assignment_id=aid, provider="github", event_key="workflow_run.completed",
-                      payload=_completion(), reason="r")
+    await retry.defer(
+        assignment_id=aid, provider="github", event_key="workflow_run.completed", payload=_completion(), reason="r"
+    )
     assert await retry._claim_due() == []  # not due yet
     member = next(iter(fake_redis.z[retry.PENDING_KEY]))
     fake_redis.z[retry.PENDING_KEY][member] = time.time() - 1
@@ -339,4 +359,3 @@ async def test_a_disabled_or_edited_assignment_takes_no_deferred_delivery(monkey
         id=aid, agent_id=uuid.uuid4(), trigger_type="integration_event", trigger_config={**_CONFIG, "provider": "slack"}
     )
     assert await retry._evaluate(_Db(other, _AGENT), _entry(aid)) is None
-

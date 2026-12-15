@@ -11,23 +11,15 @@ from __future__ import annotations
 import uuid
 
 import pytest
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.ctem_case import CtemCase
 from app.models.ctem_signal import CtemSignal
 from app.services import ctem_case_loop as loop
 from app.services import ctem_cases as rules
 from app.services import ctem_scope_gate_store as scope_gate
 from app.services.ctem_cases_store import update_case
+from sqlalchemy.ext.asyncio import AsyncSession
 from tests.test_ctem_coverage_rollup_5587 import (  # noqa: F401 - _quiet is a fixture
-    NOW,
-    _database,
-    _open_cases,
-    _org,
-    _per_device_case,
-    _quiet,
-    _signal,
-)
+    NOW, _database, _open_cases, _org, _per_device_case, _quiet, _signal)
 
 
 async def _waiting(

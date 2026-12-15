@@ -13,7 +13,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
-
 from app.services import sub_agent
 
 
@@ -55,9 +54,7 @@ async def test_cascade_cancels_linked_pending_and_running_tasks():
     db = _FakeDB([pending, running])
 
     with patch.object(sub_agent, "_update_task_delegation", new=AsyncMock()):
-        cancelled = await sub_agent.mark_sub_agent_tasks_cancelled_for_runs(
-            db, [run_id]
-        )
+        cancelled = await sub_agent.mark_sub_agent_tasks_cancelled_for_runs(db, [run_id])
 
     assert cancelled == 2
     assert pending.status == "cancelled"
@@ -110,9 +107,7 @@ async def test_cascade_batches_and_dedups_across_queries(monkeypatch):
     db = _FakeDB([task])  # the same task is returned for every batch query
 
     with patch.object(sub_agent, "_update_task_delegation", new=AsyncMock()):
-        cancelled = await sub_agent.mark_sub_agent_tasks_cancelled_for_runs(
-            db, run_ids
-        )
+        cancelled = await sub_agent.mark_sub_agent_tasks_cancelled_for_runs(db, run_ids)
 
     assert cancelled == 1  # deduped across the two per-batch queries
     assert task.status == "cancelled"
@@ -183,9 +178,7 @@ async def test_recover_orphaned_sub_agent_tasks():
     grace = sub_agent._ORPHAN_TASK_GRACE_SECONDS
 
     dead = _orphan_task(status="running", created_at=now)  # exec dead_letter -> fail
-    none_old = _orphan_task(
-        status="pending", created_at=now - timedelta(seconds=grace + 60)
-    )  # no exec, aged -> fail
+    none_old = _orphan_task(status="pending", created_at=now - timedelta(seconds=grace + 60))  # no exec, aged -> fail
     live = _orphan_task(status="running", created_at=now)  # exec running -> skip
     none_young = _orphan_task(status="pending", created_at=now)  # no exec, young -> skip
     done = _orphan_task(status="running", created_at=now)  # exec completed -> skip
@@ -197,10 +190,12 @@ async def test_recover_orphaned_sub_agent_tasks():
         (f"sub_agent_task:{done.id}", "completed"),
         # none_old / none_young have no execution row -> absent from the map
     ]
-    db = _QueueDB([
-        _QueueResult(scalars_all=candidates),
-        _QueueResult(rows=state_rows),
-    ])
+    db = _QueueDB(
+        [
+            _QueueResult(scalars_all=candidates),
+            _QueueResult(rows=state_rows),
+        ]
+    )
 
     with patch.object(sub_agent, "_update_task_delegation", new=AsyncMock()):
         recovered = await sub_agent.recover_orphaned_sub_agent_tasks(db)
@@ -299,10 +294,12 @@ async def test_a_dead_lettered_execution_reason_names_the_execution_and_the_run(
     task = _orphan_task(status="running", created_at=datetime.now(UTC))
     task.metadata_json = {"assignment_run_id": "run-abc"}
     exec_id = uuid.uuid4()
-    db = _QueueDB([
-        _QueueResult(scalars_all=[task]),
-        _QueueResult(rows=[(f"sub_agent_task:{task.id}", "dead_letter", exec_id, None)]),
-    ])
+    db = _QueueDB(
+        [
+            _QueueResult(scalars_all=[task]),
+            _QueueResult(rows=[(f"sub_agent_task:{task.id}", "dead_letter", exec_id, None)]),
+        ]
+    )
 
     with (
         patch.object(sub_agent, "_update_task_delegation", new=AsyncMock()),

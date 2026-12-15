@@ -14,7 +14,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.a2a.client import callbacks
 
 pytestmark = pytest.mark.asyncio
@@ -46,31 +45,23 @@ class TestWhetherAPartnerCanReachUs:
     async def test_an_operator_saying_no_settles_it(self, monkeypatch):
         """Registering tells a partner where this deployment lives, which in an
         outbound-only relationship it would otherwise never learn."""
-        monkeypatch.setattr(
-            callbacks.app_settings, "a2a_client_callbacks_reachable", False
-        )
+        monkeypatch.setattr(callbacks.app_settings, "a2a_client_callbacks_reachable", False)
         assert await callbacks.deployment_is_reachable() is False
 
     async def test_an_operator_saying_yes_settles_it_too(self, monkeypatch):
-        monkeypatch.setattr(
-            callbacks.app_settings, "a2a_client_callbacks_reachable", True
-        )
+        monkeypatch.setattr(callbacks.app_settings, "a2a_client_callbacks_reachable", True)
         monkeypatch.setattr(callbacks.app_settings, "base_url", "http://127.0.0.1:8100")
         assert await callbacks.deployment_is_reachable() is True
 
     async def test_a_loopback_address_is_not_reachable(self, monkeypatch):
         """Unset, the configured address decides — and one the destination
         guard would refuse to SEND to is one no partner can reach either."""
-        monkeypatch.setattr(
-            callbacks.app_settings, "a2a_client_callbacks_reachable", None
-        )
+        monkeypatch.setattr(callbacks.app_settings, "a2a_client_callbacks_reachable", None)
         monkeypatch.setattr(callbacks.app_settings, "base_url", "http://127.0.0.1:8100")
         assert await callbacks.deployment_is_reachable() is False
 
     async def test_a_public_address_is_reachable(self, monkeypatch):
-        monkeypatch.setattr(
-            callbacks.app_settings, "a2a_client_callbacks_reachable", None
-        )
+        monkeypatch.setattr(callbacks.app_settings, "a2a_client_callbacks_reachable", None)
         monkeypatch.setattr(callbacks.app_settings, "base_url", "https://copilot.example")
 
         async def _allowed(_url, **_kw):
@@ -82,9 +73,7 @@ class TestWhetherAPartnerCanReachUs:
     async def test_a_callback_address_names_a_reachable_one(self, monkeypatch):
         """Naming an address a partner should reach asserts that it can, so a
         deployment whose ``base_url`` reads as private needs nothing further."""
-        monkeypatch.setattr(
-            callbacks.app_settings, "a2a_client_callbacks_reachable", None
-        )
+        monkeypatch.setattr(callbacks.app_settings, "a2a_client_callbacks_reachable", None)
         monkeypatch.setattr(callbacks.app_settings, "base_url", "http://127.0.0.1:8100")
         monkeypatch.setattr(
             callbacks.app_settings,
@@ -96,9 +85,7 @@ class TestWhetherAPartnerCanReachUs:
     async def test_a_refusal_beats_a_callback_address(self, monkeypatch):
         """The refusal withholds this deployment's whereabouts; an address to
         disclose them at cannot overrule it."""
-        monkeypatch.setattr(
-            callbacks.app_settings, "a2a_client_callbacks_reachable", False
-        )
+        monkeypatch.setattr(callbacks.app_settings, "a2a_client_callbacks_reachable", False)
         monkeypatch.setattr(
             callbacks.app_settings,
             "a2a_client_callback_base_url",
@@ -128,6 +115,7 @@ class TestAuthenticatingACallback:
     def test_an_unreadable_secret_refuses(self, monkeypatch):
         """A rotated encryption key fails closed rather than letting a callback
         through — the same choice the sending half makes."""
+
         def _boom(_c):
             raise ValueError("key rotated")
 
@@ -140,9 +128,7 @@ class TestAuthenticatingACallback:
         because on a ``str`` it raises for a non-ASCII value."""
         import inspect
 
-        assert "timing_safe_str_eq(" in inspect.getsource(
-            callbacks.presented_secret_matches
-        )
+        assert "timing_safe_str_eq(" in inspect.getsource(callbacks.presented_secret_matches)
 
     @pytest.mark.parametrize("presented", ["caf\xe9", "caf\xc3\xa9", "\ud800", "\U0001f600"])
     def test_a_value_no_minted_secret_could_be_is_a_mismatch_not_an_error(self, presented):
@@ -203,6 +189,7 @@ class TestActingOnceAndOnlyOnce:
         underneath regardless. It records that the partner called — the
         holder of the claim collects on release — and does nothing else: no
         read of the partner's task, and no caller resumed."""
+
         async def _lost(_db, _row):
             return False
 
@@ -223,9 +210,7 @@ class TestActingOnceAndOnlyOnce:
             async def commit(self):
                 return None
 
-        await callbacks.on_partner_finished(
-            _Db(), _row(), mechanism="called_back"
-        )
+        await callbacks.on_partner_finished(_Db(), _row(), mechanism="called_back")
         assert len(writes) == 1, "the stamp, and nothing else"
         assert "callback_seen_at" in writes[0]
 
@@ -238,9 +223,7 @@ class TestTheFloorBeneathIt:
 
         assert "outcome.is_(None)" in inspect.getsource(sweep.collect_overdue)
 
-    async def test_the_floor_and_the_claim_agree_on_when_one_has_lapsed(
-        self, monkeypatch
-    ):
+    async def test_the_floor_and_the_claim_agree_on_when_one_has_lapsed(self, monkeypatch):
         """They must, or the floor hands a row to a caller whose claim then
         fails — and the row is skipped by both, forever. Asserted by the shared
         condition being what each one asks: two copies of this rule is how it
@@ -265,9 +248,7 @@ class TestTheFloorBeneathIt:
     async def test_the_receiver_records_that_it_was_called(self):
         import inspect
 
-        assert "mechanism=MECHANISM_CALLED_BACK" in inspect.getsource(
-            callbacks.spawn_partner_finished
-        )
+        assert "mechanism=MECHANISM_CALLED_BACK" in inspect.getsource(callbacks.spawn_partner_finished)
 
     def test_the_mechanism_has_no_default(self):
         """Both callers state it, so a third has to decide rather than inherit
@@ -291,10 +272,7 @@ class TestTheFloorBeneathIt:
         from datetime import UTC, datetime
 
         elapsed = (datetime.now(UTC) - callbacks.claim_cutoff()).total_seconds()
-        assert (
-            abs(elapsed - callbacks.app_settings.a2a_client_delegation_ceiling_seconds)
-            < 5
-        )
+        assert abs(elapsed - callbacks.app_settings.a2a_client_delegation_ceiling_seconds) < 5
 
     async def test_it_waits_out_the_floor_interval(self):
         import inspect
@@ -329,9 +307,7 @@ class TestResumingTheCaller:
         src = inspect.getsource(callbacks._resume_caller)
         assert "schedule_partner_wake" in src
 
-    async def test_a_partner_that_is_not_actually_finished_resumes_nothing(
-        self, monkeypatch
-    ):
+    async def test_a_partner_that_is_not_actually_finished_resumes_nothing(self, monkeypatch):
         """The body said done; the task says otherwise. Believe the task."""
         import inspect
 
@@ -480,9 +456,7 @@ class TestTheCallbackIsRegisteredInThePartnersOwnSpelling:
     """
 
     def _configuration(self, wire_cls, version):
-        wire = wire_cls(
-            endpoint="https://partner.example/rpc", version=version, headers={}
-        )
+        wire = wire_cls(endpoint="https://partner.example/rpc", version=version, headers={})
         wire.push_config = {"url": "https://us.example/cb", "token": "t"}
         return wire.configuration() or {}
 
@@ -497,9 +471,7 @@ class TestTheCallbackIsRegisteredInThePartnersOwnSpelling:
 
 
 class TestADelegationWhosePartnerIsGoneConcludes:
-    async def test_a_missing_target_is_concluded_not_left_outstanding(
-        self, monkeypatch
-    ):
+    async def test_a_missing_target_is_concluded_not_left_outstanding(self, monkeypatch):
         """``sync_targets`` deletes a target the partner stopped listing and
         ``target_id`` is SET NULL, so the row outlives what it was collected
         through. Left outstanding it is re-claimed and re-abandoned every
@@ -512,9 +484,7 @@ class TestADelegationWhosePartnerIsGoneConcludes:
         missing = src.index("integration is None or target is None")
         assert "_conclude_unreachable" in src[missing:]
         # And the caller is woken rather than left parked on it.
-        assert "_resume_caller" in inspect.getsource(
-            callback_svc._conclude_unreachable
-        )
+        assert "_resume_caller" in inspect.getsource(callback_svc._conclude_unreachable)
 
     def test_the_reachability_check_catches_what_it_says(self):
         """``except (DestinationRefusedError, Exception)`` reads as a narrowed
@@ -678,9 +648,7 @@ class TestAnOutstandingRowIsNotImmortal:
     async def test_a_partner_silent_past_the_bound_is_concluded(self, monkeypatch):
         from app.core.config import settings
 
-        asked, concluded, row = await self._floor(
-            monkeypatch, settings.a2a_client_delegation_abandoned_seconds + 60
-        )
+        asked, concluded, row = await self._floor(monkeypatch, settings.a2a_client_delegation_abandoned_seconds + 60)
         assert concluded == [row.id], "a row this old is gone, not still running"
         assert asked == [], "and there is nothing left to ask"
 
@@ -688,17 +656,13 @@ class TestAnOutstandingRowIsNotImmortal:
         asked, concluded, _row = await self._floor(monkeypatch, 60)
         assert asked and concluded == []
 
-    async def test_a_partner_merely_slower_than_one_attempt_is_not(
-        self, monkeypatch
-    ):
+    async def test_a_partner_merely_slower_than_one_attempt_is_not(self, monkeypatch):
         """Several whole attempt-ceilings of silence is a partner running a
         long job, not a partner that is gone — the hand-back and the callback
         exist for exactly that. The floor keeps asking it."""
         from app.core.config import settings
 
-        asked, concluded, _row = await self._floor(
-            monkeypatch, settings.a2a_client_delegation_ceiling_seconds * 10
-        )
+        asked, concluded, _row = await self._floor(monkeypatch, settings.a2a_client_delegation_ceiling_seconds * 10)
         assert asked and concluded == []
 
 
@@ -783,9 +747,7 @@ class TestTheReleaseIsVisibleToTheCollectThatActsOnIt:
 
         # What `claim` would evaluate, from a session that never saw the
         # caller's transaction.
-        assert stored["callback_claimed_at"] is None, (
-            "a collect claiming next has to find the claim free"
-        )
+        assert stored["callback_claimed_at"] is None, "a collect claiming next has to find the claim free"
 
 
 class TestAStampedCallbackTakesOverIfTheClaimFreesUp:
@@ -825,9 +787,7 @@ class TestAStampedCallbackTakesOverIfTheClaimFreesUp:
             async def commit(self):
                 return None
 
-        await callbacks.on_partner_finished(
-            _Db(), _row(), mechanism="called_back"
-        )
+        await callbacks.on_partner_finished(_Db(), _row(), mechanism="called_back")
         return tries, collected
 
     async def test_it_claims_again_after_stamping(self, monkeypatch):
@@ -888,10 +848,9 @@ class TestTheAbandonmentBoundIsNotOneAttemptsCeiling:
     def test_its_default_outlasts_a_task_this_platform_would_serve(self):
         from app.core.config import settings
 
-        assert (
-            settings.a2a_client_delegation_abandoned_seconds
-            >= settings.a2a_task_max_lifetime_seconds
-        ), "we would end a delegation before our own inbound half gave up"
+        assert settings.a2a_client_delegation_abandoned_seconds >= settings.a2a_task_max_lifetime_seconds, (
+            "we would end a delegation before our own inbound half gave up"
+        )
 
 
 class TestATalkativePartnerIsBoundedToo:
@@ -916,8 +875,7 @@ class TestATalkativePartnerIsBoundedToo:
 
         src = inspect.getsource(delegation_mod._record_outstanding)
         assert "reopened_at" not in src, (
-            "an ordinary poll now restarts the bound, so a chatty partner is "
-            "never ended and its caller waits forever"
+            "an ordinary poll now restarts the bound, so a chatty partner is never ended and its caller waits forever"
         )
 
     def test_the_words_say_what_is_measured(self):
@@ -934,19 +892,11 @@ class TestATalkativePartnerIsBoundedToo:
 
         cutoff = _flat(inspect.getdoc(callback_svc.abandoned_cutoff))
         assert "without reaching a terminal state" in cutoff
-        assert "answers every floor collect" in cutoff, (
-            "the case the old wording got wrong is the one worth naming"
-        )
-        assert "presum" not in cutoff, (
-            "presuming a partner GONE is the silence framing again"
-        )
-        assert "without concluding" in _flat(
-            inspect.getdoc(callback_svc.conclude_abandoned)
-        )
+        assert "answers every floor collect" in cutoff, "the case the old wording got wrong is the one worth naming"
+        assert "presum" not in cutoff, "presuming a partner GONE is the silence framing again"
+        assert "without concluding" in _flat(inspect.getdoc(callback_svc.conclude_abandoned))
         floor = _flat(inspect.getsource(sweep.collect_overdue))
-        assert "last time this side heard anything" not in floor, (
-            "the one that was outright false"
-        )
+        assert "last time this side heard anything" not in floor, "the one that was outright false"
         assert "last started being outstanding" in floor
 
 
@@ -971,9 +921,7 @@ class TestALatePartnerMayContradictAnAbandonment:
         from app.models.a2a import OUTCOME_TIMEOUT
 
         gave_up = datetime.now(UTC)
-        row = _row(
-            outcome=OUTCOME_TIMEOUT, abandoned_at=gave_up, terminal_at=gave_up
-        )
+        row = _row(outcome=OUTCOME_TIMEOUT, abandoned_at=gave_up, terminal_at=gave_up)
         order: list = []
 
         async def _claim(_db, _row):
@@ -1011,13 +959,9 @@ class TestALatePartnerMayContradictAnAbandonment:
             async def commit(self):
                 return None
 
-        await callback_svc.on_partner_finished(
-            _Db(), row, mechanism="called_back"
-        )
+        await callback_svc.on_partner_finished(_Db(), row, mechanism="called_back")
         assert "reopen" in order, "the row was collected while still concluded"
-        assert order.index("claim") < order.index("reopen") < order.index(
-            "delegate"
-        ), f"wrong order: {order}"
+        assert order.index("claim") < order.index("reopen") < order.index("delegate"), f"wrong order: {order}"
 
 
 class TestTheDrainDoesNotHoldShutdownOpen:
@@ -1078,9 +1022,7 @@ class TestTheFloorArbitratesByWriting:
 
         return _Db(), resumed
 
-    async def test_the_replica_that_loses_the_write_resumes_nothing(
-        self, monkeypatch
-    ):
+    async def test_the_replica_that_loses_the_write_resumes_nothing(self, monkeypatch):
         db, resumed = self._db(0)
 
         async def _resume(*_a, **_k):
@@ -1129,9 +1071,7 @@ class TestAReopenedRowIsNotImmediatelyReabandoned:
         from app.a2a.client import sweep
         from app.core.config import settings
 
-        old = datetime.now(UTC) - timedelta(
-            seconds=settings.a2a_client_delegation_abandoned_seconds + 3600
-        )
+        old = datetime.now(UTC) - timedelta(seconds=settings.a2a_client_delegation_abandoned_seconds + 3600)
         row = _row(
             submitted_at=old,
             reopened_at=datetime.now(UTC),
@@ -1156,14 +1096,10 @@ class TestAReopenedRowIsNotImmediatelyReabandoned:
 
         class _Db:
             async def execute(self, _stmt):
-                return SimpleNamespace(
-                    scalars=lambda: SimpleNamespace(all=lambda: [row])
-                )
+                return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: [row]))
 
         await sweep.collect_overdue(_Db())
-        assert concluded == [], (
-            "a partner that called back seconds ago was declared gone"
-        )
+        assert concluded == [], "a partner that called back seconds ago was declared gone"
         assert asked == [1], "and the floor should simply ask it again"
 
     async def test_the_reopen_restarts_the_clock(self, monkeypatch):
@@ -1211,9 +1147,7 @@ class TestAReopenedRowIsNotImmediatelyReabandoned:
             async def commit(self):
                 return None
 
-        await callback_svc.on_partner_finished(
-            _Db(), row, mechanism="called_back"
-        )
+        await callback_svc.on_partner_finished(_Db(), row, mechanism="called_back")
         assert stamped, "re-opened with the same age it was abandoned at"
 
     async def test_it_will_not_reopen_something_else(self, monkeypatch):
@@ -1266,9 +1200,7 @@ class TestTheReopenActsOnItsOwnGuard:
         from app.models.a2a import OUTCOME_TIMEOUT
 
         when = datetime.now(UTC)
-        row = _row(
-            outcome=OUTCOME_TIMEOUT, abandoned_at=when, terminal_at=when
-        )
+        row = _row(outcome=OUTCOME_TIMEOUT, abandoned_at=when, terminal_at=when)
         collected: list = []
 
         async def _claim(_db, _row):
@@ -1301,17 +1233,11 @@ class TestTheReopenActsOnItsOwnGuard:
             async def commit(self):
                 return None
 
-        await callback_svc.on_partner_finished(
-            _Db(), row, mechanism="called_back"
-        )
+        await callback_svc.on_partner_finished(_Db(), row, mechanism="called_back")
         return collected
 
-    async def test_a_reopen_that_matched_nothing_collects_nothing(
-        self, monkeypatch
-    ):
-        assert await self._drive(monkeypatch, 0) == [], (
-            "somebody decided in the meantime and this collected anyway"
-        )
+    async def test_a_reopen_that_matched_nothing_collects_nothing(self, monkeypatch):
+        assert await self._drive(monkeypatch, 0) == [], "somebody decided in the meantime and this collected anyway"
 
     async def test_a_reopen_that_won_carries_on(self, monkeypatch):
         assert await self._drive(monkeypatch, 1) == [1]
@@ -1387,9 +1313,7 @@ class TestTheFloorDefersToALiveCollect:
     condition is in the statement rather than in a SELECT taken minutes ago.
     """
 
-    async def test_the_claim_is_part_of_the_statement_not_of_the_select(
-        self, monkeypatch
-    ):
+    async def test_the_claim_is_part_of_the_statement_not_of_the_select(self, monkeypatch):
         from app.a2a.client import callbacks as callback_svc
 
         conditions: list = []

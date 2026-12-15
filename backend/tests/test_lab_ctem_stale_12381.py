@@ -133,10 +133,11 @@ def test_the_stale_posture_is_cached_past_the_soft_ttl_until_a_force_sync(monkey
 
 
 def test_the_stub_completes_a_briefing_and_every_stage_assessment_in_the_analysts_schema():
-    from jsonschema import validate
-
-    from app.agents.builtin_agents import _EXPOSURE_BRIEFING_SCHEMA, _STAGE_AGENTS, _STAGE_ASSESSMENT_SCHEMA
+    from app.agents.builtin_agents import (_EXPOSURE_BRIEFING_SCHEMA,
+                                           _STAGE_AGENTS,
+                                           _STAGE_ASSESSMENT_SCHEMA)
     from app.api.v1 import ctem_metrics
+    from jsonschema import validate
 
     stub = _stub({"LAB_CTEM_STALE": "on"})
     briefing = json.loads(stub["ctem_artifact_answer"](_request("You are the Exposure Briefing Analyst for XTM One")))

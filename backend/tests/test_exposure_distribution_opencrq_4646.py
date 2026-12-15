@@ -8,7 +8,6 @@ import uuid
 from typing import Any
 
 import pytest
-
 from app.services import exposure_distribution_opencrq as ev
 
 ORG = uuid.UUID("00000000-0000-4000-8000-000000000001")
@@ -182,9 +181,7 @@ async def test_a_run_above_the_old_50k_cap_pushes_every_finding_and_withdraws_a_
 ) -> None:
     """#5533: the read has no page cap, so 50,001 findings all go and the one gone from the read is withdrawn."""
     findings = [finding(f"f{i}") for i in range(50_001)]
-    plan, _ids, calls = await _run(
-        monkeypatch, [], previous={"ev:dependabot:fixed": "a-repo"}, findings=findings
-    )
+    plan, _ids, calls = await _run(monkeypatch, [], previous={"ev:dependabot:fixed": "a-repo"}, findings=findings)
     assert plan.summary()["push"] == 50_001 and plan.complete and plan.waiting == 0
     # #5592: the run holds a sample of what it pushed, never the 50,001 findings.
     assert len(plan.push) <= 20

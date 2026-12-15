@@ -1,5 +1,4 @@
 import pytest
-
 from app.tools.mcp_client import _resolve_stdio_command
 
 
@@ -131,12 +130,8 @@ def test_resolve_stdio_command_raises_with_path_message_for_bare_command(
         _resolve_stdio_command("missing-bin", ["--flag"])
 
     msg = str(exc_info.value)
-    assert "was not found in PATH" in msg, (
-        f"bare-command failure must produce the PATH-oriented message; got {msg!r}"
-    )
-    assert "executable bit" not in msg, (
-        f"bare-command failure must NOT produce the explicit-path message; got {msg!r}"
-    )
+    assert "was not found in PATH" in msg, f"bare-command failure must produce the PATH-oriented message; got {msg!r}"
+    assert "executable bit" not in msg, f"bare-command failure must NOT produce the explicit-path message; got {msg!r}"
 
 
 def test_resolve_stdio_command_raises_with_explicit_path_message_for_absolute(
@@ -150,18 +145,14 @@ def test_resolve_stdio_command_raises_with_explicit_path_message_for_absolute(
     """
     monkeypatch.setattr("app.tools.mcp_client.shutil.which", lambda _: None)
 
-    with pytest.raises(
-        FileNotFoundError, match="/opt/missing/server"
-    ) as exc_info:
+    with pytest.raises(FileNotFoundError, match="/opt/missing/server") as exc_info:
         _resolve_stdio_command("/opt/missing/server", ["--flag"])
 
     msg = str(exc_info.value)
     assert "does not exist or is not executable" in msg, (
         f"explicit-path failure must produce the path-oriented message; got {msg!r}"
     )
-    assert "was not found in PATH" not in msg, (
-        f"explicit-path failure must NOT mention PATH; got {msg!r}"
-    )
+    assert "was not found in PATH" not in msg, f"explicit-path failure must NOT mention PATH; got {msg!r}"
 
 
 def test_resolve_stdio_command_raises_with_explicit_path_message_for_relative(
@@ -173,9 +164,7 @@ def test_resolve_stdio_command_raises_with_explicit_path_message_for_relative(
     """
     monkeypatch.setattr("app.tools.mcp_client.shutil.which", lambda _: None)
 
-    with pytest.raises(
-        FileNotFoundError, match=r"\./bin/server"
-    ) as exc_info:
+    with pytest.raises(FileNotFoundError, match=r"\./bin/server") as exc_info:
         _resolve_stdio_command("./bin/server", [])
 
     msg = str(exc_info.value)

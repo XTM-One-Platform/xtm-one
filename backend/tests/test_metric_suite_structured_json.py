@@ -9,32 +9,22 @@ import json
 from types import SimpleNamespace
 
 import pytest
-
-from app.evaluation_metrics.core.contracts import JSONValue, MetricDirection, MetricStatus
+from app.evaluation_metrics.core.contracts import (JSONValue, MetricDirection,
+                                                   MetricStatus)
 from app.evaluation_metrics.core.errors import ConfigurationError
-from app.evaluation_metrics.quality.families.routing import (
-    Family,
-    FamilyConfig,
-    run_for_family,
-)
+from app.evaluation_metrics.quality.families.routing import (Family,
+                                                             FamilyConfig,
+                                                             run_for_family)
 from app.evaluation_metrics.quality.families.structured_json.field_accuracy import (
-    MAX_FIELD_DEPTH,
-    json_field_accuracy,
-)
+    MAX_FIELD_DEPTH, json_field_accuracy)
 from app.evaluation_metrics.quality.families.structured_json.pairing import (
-    MAX_ENTRY_PRODUCT,
-    MAX_PAIRS_SCORED,
-    pair_entries,
-)
-from app.evaluation_metrics.quality.families.structured_json.validity import (
-    json_schema_validity,
-)
-from app.evaluation_metrics.quality.normalization.policies import ComparisonPolicy
+    MAX_ENTRY_PRODUCT, MAX_PAIRS_SCORED, pair_entries)
+from app.evaluation_metrics.quality.families.structured_json.validity import \
+    json_schema_validity
+from app.evaluation_metrics.quality.normalization.policies import \
+    ComparisonPolicy
 from app.services.evaluation.metric_package.quality_adapter import (
-    PROSE_NORMALIZATION_POLICY,
-    build_quality_config,
-    run_quality,
-)
+    PROSE_NORMALIZATION_POLICY, build_quality_config, run_quality)
 
 # ── list-entry pairing ──
 # Entries are paired for the most credit, so the order the model emitted them in
@@ -134,6 +124,7 @@ def test_an_ignored_path_follows_its_reference_entry(entries: list) -> None:
 # Missing/extra/incorrect field diagnostics, the opt-in relaxations, and RFC 6901 pointer
 # escaping in both reported and policy paths.
 
+
 def test_exact_match_is_100() -> None:
     obj = {"name": "alpha", "score": 90, "tags": ["a", "b"]}
     result = json_field_accuracy(obj, dict(obj), ComparisonPolicy())
@@ -180,9 +171,7 @@ def test_array_set_semantics_ignores_order() -> None:
     strict = json_field_accuracy(reference, prediction, ComparisonPolicy())
     # positional: both indexes differ -> 0.0
     assert strict.value == 0.0
-    as_set = json_field_accuracy(
-        reference, prediction, ComparisonPolicy(array_semantics={"/tags": "set"})
-    )
+    as_set = json_field_accuracy(reference, prediction, ComparisonPolicy(array_semantics={"/tags": "set"}))
     assert as_set.value == 100.0
 
 
@@ -191,9 +180,7 @@ def test_type_coercion_opt_in() -> None:
     prediction = {"score": "90"}
     strict = json_field_accuracy(reference, prediction, ComparisonPolicy())
     assert strict.detail["incorrect"] == ("/score",)
-    coerced = json_field_accuracy(
-        reference, prediction, ComparisonPolicy(type_coercion={"/score": True})
-    )
+    coerced = json_field_accuracy(reference, prediction, ComparisonPolicy(type_coercion={"/score": True}))
     assert coerced.value == 100.0
 
 
@@ -238,7 +225,8 @@ def test_a_partial_field_score_can_round_to_a_perfect_hundred() -> None:
     rounds to whole percent must clamp or it prints "100%" beside "Incorrect". A
     200-token summary missing one token is the input that needs the clamp.
     """
-    from app.evaluation_metrics.quality.normalization.prose import ProseNormalizationPolicy
+    from app.evaluation_metrics.quality.normalization.prose import \
+        ProseNormalizationPolicy
 
     words = [f"w{i}" for i in range(200)]
     reference = {"summary": " ".join(words)}
@@ -374,9 +362,7 @@ def test_a_paraphrase_earns_partial_credit_once() -> None:
     """`/headline` earns 70.6 from `prose_token_prf` (`email.` matches `email`),
     charged once, never as both a false positive and a false negative; the omitted `/note`
     is a miss: 56.9."""
-    result = json_field_accuracy(
-        SC001_REFERENCE, SC001_PREDICTION, POLICY, SC001_SCHEMA
-    )
+    result = json_field_accuracy(SC001_REFERENCE, SC001_PREDICTION, POLICY, SC001_SCHEMA)
     assert result.status is MetricStatus.scored
     assert round(result.value, 4) == 56.8627
     assert result.detail["missing"] == ("/note",)
@@ -390,9 +376,7 @@ def test_a_paraphrase_earns_partial_credit_once() -> None:
 
 def test_a_single_wrong_field_is_penalised_exactly_once() -> None:
     """A present but wrong field counts once: two of four fields correct is 50.0."""
-    result = json_field_accuracy(
-        DOUBLE_COUNT_REFERENCE, DOUBLE_COUNT_PREDICTION, POLICY, DOUBLE_COUNT_SCHEMA
-    )
+    result = json_field_accuracy(DOUBLE_COUNT_REFERENCE, DOUBLE_COUNT_PREDICTION, POLICY, DOUBLE_COUNT_SCHEMA)
     assert result.value == 50.0
     assert result.detail["incorrect"] == ("/severity",)
     assert result.detail["missing"] == ("/note",)
@@ -417,9 +401,7 @@ def test_an_omitted_field_is_a_miss_required_or_not() -> None:
 
 def test_reordered_complete_label_set_scores_full_marks() -> None:
     """Every expected label returned in another order scores 100."""
-    result = json_field_accuracy(
-        LABELS_REFERENCE, LABELS_REORDERED, POLICY, LABELS_SCHEMA
-    )
+    result = json_field_accuracy(LABELS_REFERENCE, LABELS_REORDERED, POLICY, LABELS_SCHEMA)
     assert result.value == 100.0
 
 
@@ -443,9 +425,7 @@ def test_enum_set_ignores_a_positional_declaration() -> None:
 
 def test_two_of_three_labels_earns_partial_credit() -> None:
     """Two of three labels earn partial credit by set F1 (66.7), credited by membership, not position."""
-    result = json_field_accuracy(
-        LABELS_REFERENCE, LABELS_TWO_OF_THREE, POLICY, LABELS_SCHEMA
-    )
+    result = json_field_accuracy(LABELS_REFERENCE, LABELS_TWO_OF_THREE, POLICY, LABELS_SCHEMA)
     assert 0.0 < result.value < 100.0
     assert round(result.value, 4) == 66.6667
 
@@ -459,9 +439,7 @@ def test_findings_list_is_paired_then_scored_field_by_field() -> None:
     Positional comparison would demand the same order and `set` byte-identical objects,
     so only pairing reaches the fields inside the array.
     """
-    result = json_field_accuracy(
-        FINDINGS_REFERENCE, FINDINGS_PREDICTION, POLICY, FINDINGS_SCHEMA
-    )
+    result = json_field_accuracy(FINDINGS_REFERENCE, FINDINGS_PREDICTION, POLICY, FINDINGS_SCHEMA)
     assert result.value > 50.0
     assert round(result.value, 4) == 88.0952
 
@@ -541,10 +519,7 @@ def test_breakdown_is_exhaustive_and_mutually_exclusive() -> None:
         _PARTITION_SCHEMA,
     )
     detail = dict(result.detail)
-    buckets = {
-        name: set(detail[name])
-        for name in ("missing", "extra", "incorrect", "correct", "excluded")
-    }
+    buckets = {name: set(detail[name]) for name in ("missing", "extra", "incorrect", "correct", "excluded")}
 
     pointers = [entry["pointer"] for entry in detail["per_field"]]
     assert len(pointers) == len(set(pointers)), "a pointer is reported twice"
@@ -719,9 +694,7 @@ def test_a_too_deep_answer_keeps_its_validity_score_through_run_quality() -> Non
     """Through the platform's seam: the entry is not failed, ``json.schema_validity`` is
     still scored, and the field metric is skipped with its reason."""
     schema = {"type": "object", "properties": {"a": {"type": "object"}, "b": {"type": "string"}}}
-    config = build_quality_config(
-        "STRUCTURED_JSON", SimpleNamespace(default_output_schema=schema), []
-    )
+    config = build_quality_config("STRUCTURED_JSON", SimpleNamespace(default_output_schema=schema), [])
     outcomes = {
         outcome.key: outcome
         for outcome in run_quality(
@@ -802,9 +775,7 @@ def test_a_resource_address_must_be_well_formed_and_name_the_reference(
     reference_url: str, prediction_url: str, expected: float
 ) -> None:
     """The well-formedness gate applies first; then only representational differences fold."""
-    result = json_field_accuracy(
-        {"url": reference_url}, {"url": prediction_url}, POLICY, _URI_SCHEMA
-    )
+    result = json_field_accuracy({"url": reference_url}, {"url": prediction_url}, POLICY, _URI_SCHEMA)
 
     assert result.value == expected
 
@@ -972,9 +943,7 @@ def test_an_unpaired_entry_counts_the_fields_of_its_own_shape() -> None:
         pytest.param(lambda a: a["filters"][1].update(operator="gte"), id="wrong_operator"),
         pytest.param(lambda a: a["filters"].pop(0), id="missing_entry"),
         pytest.param(lambda a: a.update(mode="or"), id="wrong_mode"),
-        pytest.param(
-            lambda a: a["filters"][2]["values"][1]["values"].append("Spain"), id="extra_value"
-        ),
+        pytest.param(lambda a: a["filters"][2]["values"][1]["values"].append("Spain"), id="extra_value"),
     ],
 )
 def test_a_schema_declared_through_ref_scores_as_the_same_schema_inlined(change) -> None:
@@ -1061,10 +1030,25 @@ def test_shapes_worded_differently_still_share_a_property() -> None:
     branch declares alike, whatever each says about them."""
     schema = {
         "type": "object",
-        "properties": {"items": {"type": "array", "items": {"anyOf": [
-            {"type": "object", "properties": {"tags": {"type": "array", "items": {"type": "string"}, "description": "First."}}},
-            {"type": "object", "properties": {"tags": {"type": "array", "items": {"type": "string"}, "title": "Tags"}}},
-        ]}}},
+        "properties": {
+            "items": {
+                "type": "array",
+                "items": {
+                    "anyOf": [
+                        {
+                            "type": "object",
+                            "properties": {
+                                "tags": {"type": "array", "items": {"type": "string"}, "description": "First."}
+                            },
+                        },
+                        {
+                            "type": "object",
+                            "properties": {"tags": {"type": "array", "items": {"type": "string"}, "title": "Tags"}},
+                        },
+                    ]
+                },
+            }
+        },
     }
     reference = {"items": [{"tags": ["a", "b"]}]}
 
@@ -1080,7 +1064,10 @@ def test_an_object_field_of_several_shapes_is_scored_under_its_values_shape() ->
         "type": "object",
         "properties": {"one": shapes, "many": {"type": "array", "items": shapes}},
         "$defs": {
-            "A": {"type": "object", "properties": {"kind": {"const": "a"}, "tags": {"type": "array", "items": {"type": "string"}}}},
+            "A": {
+                "type": "object",
+                "properties": {"kind": {"const": "a"}, "tags": {"type": "array", "items": {"type": "string"}}},
+            },
             "B": {"type": "object", "properties": {"kind": {"const": "b"}, "size": {"type": "integer"}}},
         },
     }

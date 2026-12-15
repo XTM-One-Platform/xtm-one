@@ -18,7 +18,6 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-
 from app.integrations.http import PLATFORM_USER_AGENT
 
 _BACKEND_DIR = Path(__file__).resolve().parents[1]
@@ -92,7 +91,8 @@ def test_web_fetch_reexports_the_one_definition_and_it_says_how_to_reach_the_ope
 
 
 def test_the_keyless_public_api_providers_announce_the_platform_user_agent():
-    from app.integrations.providers.ransomware_live import build_ransomlive_headers
+    from app.integrations.providers.ransomware_live import \
+        build_ransomlive_headers
     from app.integrations.providers.vuln_intel import build_vulnintel_headers
 
     assert build_vulnintel_headers(None)["User-Agent"] == PLATFORM_USER_AGENT

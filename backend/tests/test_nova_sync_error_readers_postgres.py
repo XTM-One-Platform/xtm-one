@@ -12,16 +12,15 @@ from __future__ import annotations
 
 import uuid
 
-import pytest
-from fastapi import HTTPException
-
 import app.integrations.providers.nova  # registers the Nova probe
 import app.models  # noqa: F401 - registers every table on Base.metadata
+import pytest
 from app.api.v1 import integrations as integrations_mod
 from app.api.v1 import nova_rules as nova_rules_mod
 from app.models.integration import Integration
 from app.models.nova_rule_source import NovaRuleSource
 from app.models.user import User
+from fastapi import HTTPException
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

@@ -20,13 +20,12 @@ import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from fastapi import HTTPException
-from sqlalchemy import ColumnElement, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.utils import safe_uuid
 from app.models.group import Group, GroupManager, GroupMember
 from app.models.user import User
+from fastapi import HTTPException
+from sqlalchemy import ColumnElement, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 #: Why a non-admin is refused a group's usage.
 NOT_A_MANAGER_DETAIL = "You can only read the usage of the groups you manage."

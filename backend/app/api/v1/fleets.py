@@ -56,201 +56,141 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.api.deps import get_current_user, require_agentic_ai, require_agentic_ai_licensed
-from app.api.v1.helpers import (
-    ENTITY_LIST_SCOPE_DESCRIPTION,
-    EntityListScope,
-    apply_group_share_fields,
-    apply_owner_transfer,
-    apply_user_share_fields,
-    assert_budget_within_ceiling,
-    can_manage,
-    can_transfer_ownership,
-    get_manageable_entity,
-    get_user_agent,
-    get_user_group_ids,
-    handle_company_managed_toggle,
-    list_scope_admin_bypass,
-    parse_path_id,
-    parse_uuid,
-    require_admin_for_company_managed,
-    resolve_owner_names,
-    run_visible_filter,
-    user_visible_filter,
-    user_visible_query,
-    wants_access_restriction,
-)
-from app.api.v1.schemas.fleet import (
-    AgentConnectedFleet,
-    AgentFleetsResponse,
-    AgentHomeFleet,
-    CaseRunEntry,
-    CaseRunsResponse,
-    FleetActivityResponse,
-    FleetAgentCostEntry,
-    FleetApprovalGatesResponse,
-    FleetApprovalGatesUpdateRequest,
-    FleetAutomationsResponse,
-    FleetAutonomyApplyRequest,
-    FleetBoundaryViolationResponse,
-    FleetBulkAction,
-    FleetBulkOutcome,
-    FleetBulkResponse,
-    FleetCapabilitySlotsResponse,
-    FleetCapabilityTypeSet,
-    FleetCardResponse,
-    FleetCaseOwnershipRequest,
-    FleetControlResponse,
-    FleetCostResponse,
-    FleetCreate,
-    FleetDocFindingsDismissRequest,
-    FleetDocFindingsRestoreRequest,
-    FleetDocumentationHistoryResponse,
-    FleetDocumentationRegenerateRequest,
-    FleetDocumentationResponse,
-    FleetDocumentationRestoreRequest,
-    FleetDocumentationVersion,
-    FleetEnableEstimateResponse,
-    FleetEnableItemResponse,
-    FleetEnableRequest,
-    FleetEnableResponse,
-    FleetExposureUpdate,
-    FleetFlowEdge,
-    FleetFlowNode,
-    FleetFlowResponse,
-    FleetFork,
-    FleetForkResponse,
-    FleetGraphEdge,
-    FleetGraphNode,
-    FleetGraphResponse,
-    FleetHealthResponse,
-    FleetHealthStartsResponse,
-    FleetHierarchyNode,
-    FleetInstructionsPositionRequest,
-    FleetLivePrerequisite,
-    FleetMemberCreate,
-    FleetMemberHealthResponse,
-    FleetMemberInstructionDraftRequest,
-    FleetMemberInstructionDraftResponse,
-    FleetMemberMove,
-    FleetMemberResponse,
-    FleetMembersBulkUpdate,
-    FleetMemberSlots,
-    FleetMemberUpdate,
-    FleetOrganizationRunEstimate,
-    FleetPrerequisiteConfirmRequest,
-    FleetPrerequisiteState,
-    FleetResetRequest,
-    FleetResetResponse,
-    FleetResponse,
-    FleetRunBudget,
-    FleetRunEntry,
-    FleetRunEstimateResponse,
-    FleetRunStatsResponse,
-    FleetSetupStatusResponse,
-    FleetSetupStep,
-    FleetSetupStepRequest,
-    FleetSetupStepsResponse,
-    FleetSharedStateHygieneResponse,
-    FleetSlotBind,
-    FleetSlotSet,
-    FleetSourceChange,
-    FleetSourceChangesResponse,
-    FleetSpecApply,
-    FleetSpecGenerate,
-    FleetSpecGenerateResponse,
-    FleetSpecPlanResponse,
-    FleetTransfer,
-    FleetTransferResponse,
-    FleetUpdate,
-)
+from app.api.deps import (get_current_user, require_agentic_ai,
+                          require_agentic_ai_licensed)
+from app.api.v1.helpers import (ENTITY_LIST_SCOPE_DESCRIPTION, EntityListScope,
+                                apply_group_share_fields, apply_owner_transfer,
+                                apply_user_share_fields,
+                                assert_budget_within_ceiling, can_manage,
+                                can_transfer_ownership, get_manageable_entity,
+                                get_user_agent, get_user_group_ids,
+                                handle_company_managed_toggle,
+                                list_scope_admin_bypass, parse_path_id,
+                                parse_uuid, require_admin_for_company_managed,
+                                resolve_owner_names, run_visible_filter,
+                                user_visible_filter, user_visible_query,
+                                wants_access_restriction)
+from app.api.v1.schemas.fleet import (AgentConnectedFleet, AgentFleetsResponse,
+                                      AgentHomeFleet, CaseRunEntry,
+                                      CaseRunsResponse, FleetActivityResponse,
+                                      FleetAgentCostEntry,
+                                      FleetApprovalGatesResponse,
+                                      FleetApprovalGatesUpdateRequest,
+                                      FleetAutomationsResponse,
+                                      FleetAutonomyApplyRequest,
+                                      FleetBoundaryViolationResponse,
+                                      FleetBulkAction, FleetBulkOutcome,
+                                      FleetBulkResponse,
+                                      FleetCapabilitySlotsResponse,
+                                      FleetCapabilityTypeSet,
+                                      FleetCardResponse,
+                                      FleetCaseOwnershipRequest,
+                                      FleetControlResponse, FleetCostResponse,
+                                      FleetCreate,
+                                      FleetDocFindingsDismissRequest,
+                                      FleetDocFindingsRestoreRequest,
+                                      FleetDocumentationHistoryResponse,
+                                      FleetDocumentationRegenerateRequest,
+                                      FleetDocumentationResponse,
+                                      FleetDocumentationRestoreRequest,
+                                      FleetDocumentationVersion,
+                                      FleetEnableEstimateResponse,
+                                      FleetEnableItemResponse,
+                                      FleetEnableRequest, FleetEnableResponse,
+                                      FleetExposureUpdate, FleetFlowEdge,
+                                      FleetFlowNode, FleetFlowResponse,
+                                      FleetFork, FleetForkResponse,
+                                      FleetGraphEdge, FleetGraphNode,
+                                      FleetGraphResponse, FleetHealthResponse,
+                                      FleetHealthStartsResponse,
+                                      FleetHierarchyNode,
+                                      FleetInstructionsPositionRequest,
+                                      FleetLivePrerequisite, FleetMemberCreate,
+                                      FleetMemberHealthResponse,
+                                      FleetMemberInstructionDraftRequest,
+                                      FleetMemberInstructionDraftResponse,
+                                      FleetMemberMove, FleetMemberResponse,
+                                      FleetMembersBulkUpdate, FleetMemberSlots,
+                                      FleetMemberUpdate,
+                                      FleetOrganizationRunEstimate,
+                                      FleetPrerequisiteConfirmRequest,
+                                      FleetPrerequisiteState,
+                                      FleetResetRequest, FleetResetResponse,
+                                      FleetResponse, FleetRunBudget,
+                                      FleetRunEntry, FleetRunEstimateResponse,
+                                      FleetRunStatsResponse,
+                                      FleetSetupStatusResponse, FleetSetupStep,
+                                      FleetSetupStepRequest,
+                                      FleetSetupStepsResponse,
+                                      FleetSharedStateHygieneResponse,
+                                      FleetSlotBind, FleetSlotSet,
+                                      FleetSourceChange,
+                                      FleetSourceChangesResponse,
+                                      FleetSpecApply, FleetSpecGenerate,
+                                      FleetSpecGenerateResponse,
+                                      FleetSpecPlanResponse, FleetTransfer,
+                                      FleetTransferResponse, FleetUpdate)
 from app.core.database import get_db
 from app.core.utils import safe_uuid
 from app.models.agent import Agent
-from app.models.fleet import FLEET_DEFAULT_ICON, FLEET_ROLE_CONNECTED, FLEET_ROLE_MEMBER, Fleet, FleetMember
+from app.models.fleet import (FLEET_DEFAULT_ICON, FLEET_ROLE_CONNECTED,
+                              FLEET_ROLE_MEMBER, Fleet, FleetMember)
 from app.models.general_assistant_config import clamp_max_iterations
 from app.models.user import User
 from app.models.workspace import Workspace
 from app.services.audit import log_audit
 from app.services.capabilities import require_capability
 from app.services.delegation import list_delegations
-from app.services.fleet_autonomy import (
-    effective_level,
-    ensure_level_change_allowed,
-    fleet_gates,
-    gate_catalog,
-    normalize_level,
-    with_live_step_gates,
-)
-from app.services.fleet_control import (
-    enable_fleet,
-    estimate_fleet_enable,
-    fleet_control_audit_details,
-    pausable_count,
-    pause_fleet,
-    plan_fleet_enable,
-    resumable_count,
-    resume_fleet,
-    unset_fleet,
-)
-from app.services.fleet_doc_on_create import (
-    GENERATION_FAILED,
-    claim_generation,
-    generation_running,
-    generation_state,
-    release_generation,
-    schedule_documentation_on_create,
-    schedule_pending_sections,
-)
+from app.services.fleet_autonomy import (effective_level,
+                                         ensure_level_change_allowed,
+                                         fleet_gates, gate_catalog,
+                                         normalize_level, with_live_step_gates)
+from app.services.fleet_control import (enable_fleet, estimate_fleet_enable,
+                                        fleet_control_audit_details,
+                                        pausable_count, pause_fleet,
+                                        plan_fleet_enable, resumable_count,
+                                        resume_fleet, unset_fleet)
+from app.services.fleet_doc_on_create import (GENERATION_FAILED,
+                                              claim_generation,
+                                              generation_running,
+                                              generation_state,
+                                              release_generation,
+                                              schedule_documentation_on_create,
+                                              schedule_pending_sections)
 from app.services.fleet_flow import build_fleet_flow
-from app.services.fleet_reset import RESET_CONFIRM_MISMATCH, reset_builtin_fleet
+from app.services.fleet_reset import (RESET_CONFIRM_MISMATCH,
+                                      reset_builtin_fleet)
 from app.services.fleet_runs import fleet_cost
-from app.services.fleet_views import (
-    HealthFleetStarts,
-    build_fleet_graph,
-    build_fleet_health,
-    case_runs,
-    fleet_automation_counts,
-    fleet_card_facts,
-    fleet_reset_at,
-    fleet_run_stats,
-    fleet_tree,
-    home_member_ids,
-    recent_runs,
-    runs_since_reset,
-)
-from app.services.fleets import (
-    MAX_SCOPE_ORGANIZATIONS,
-    FleetActionRefusedError,
-    add_connected,
-    add_home_member,
-    build_fleet_card,
-    bulk_update_members,
-    check_scope_organizations,
-    create_fleet,
-    effective_member_settings,
-    ensure_builtin_fleet_writable,
-    ensure_workspace_can_host,
-    exposed_agent_ids,
-    fleet_boundary_violations,
-    fleet_members,
-    move_member,
-    normalize_accepted_handover_types,
-    remove_member,
-    resolve_organization_scope,
-    set_exposed_agents,
-    set_fleet_health_check,
-    set_member_defaults,
-    set_orchestrator,
-    unique_fleet_slug,
-    update_member,
-)
-from app.services.health.read_only import HEALTH_READ_ONLY_REFUSAL, is_health_fleet
-from app.services.workspaces import create_workspace, lock_workspace_for_hosting
+from app.services.fleet_views import (HealthFleetStarts, build_fleet_graph,
+                                      build_fleet_health, case_runs,
+                                      fleet_automation_counts,
+                                      fleet_card_facts, fleet_reset_at,
+                                      fleet_run_stats, fleet_tree,
+                                      home_member_ids, recent_runs,
+                                      runs_since_reset)
+from app.services.fleets import (MAX_SCOPE_ORGANIZATIONS,
+                                 FleetActionRefusedError, add_connected,
+                                 add_home_member, build_fleet_card,
+                                 bulk_update_members,
+                                 check_scope_organizations, create_fleet,
+                                 effective_member_settings,
+                                 ensure_builtin_fleet_writable,
+                                 ensure_workspace_can_host, exposed_agent_ids,
+                                 fleet_boundary_violations, fleet_members,
+                                 move_member,
+                                 normalize_accepted_handover_types,
+                                 remove_member, resolve_organization_scope,
+                                 set_exposed_agents, set_fleet_health_check,
+                                 set_member_defaults, set_orchestrator,
+                                 unique_fleet_slug, update_member)
+from app.services.health.read_only import (HEALTH_READ_ONLY_REFUSAL,
+                                           is_health_fleet)
+from app.services.workspaces import (create_workspace,
+                                     lock_workspace_for_hosting)
+from fastapi import (APIRouter, Depends, HTTPException, Query, Request,
+                     Response, status)
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 if TYPE_CHECKING:
     from app.services.fleet_datasheet import ValueFigures
@@ -973,7 +913,8 @@ async def _managed_capabilities(db: AsyncSession) -> dict[str, Any]:
 
 async def _refuse_managed(db: AsyncSession, capability: str) -> None:
     """409 on a hand write to a capability the ticketing targets manage (#5153)."""
-    from app.services.fleet_capability_slots import SlotBindingRefusedError, check_not_managed
+    from app.services.fleet_capability_slots import (SlotBindingRefusedError,
+                                                     check_not_managed)
 
     try:
         check_not_managed(capability, await _managed_capabilities(db))
@@ -1020,14 +961,11 @@ def _slot_model(state: Any) -> Any:
 
 def _type_models(members: list[FleetMemberSlots], connected: list[Any]) -> list[Any]:
     """The member slots grouped by capability (#1201): one row per type."""
-    from app.api.v1.schemas.fleet import FleetCapabilityType, FleetCapabilityTypeMember
-    from app.services.fleet_capability_slots import (
-        BUILTIN_OPTIONS,
-        IntegrationRef,
-        SlotState,
-        TypeMember,
-        type_states,
-    )
+    from app.api.v1.schemas.fleet import (FleetCapabilityType,
+                                          FleetCapabilityTypeMember)
+    from app.services.fleet_capability_slots import (BUILTIN_OPTIONS,
+                                                     IntegrationRef, SlotState,
+                                                     TypeMember, type_states)
 
     by_id = {i.integration_id: i for i in connected}
 
@@ -1245,7 +1183,8 @@ async def bind_fleet_member_slot(
     is the customer layer, kept by every seed run.
     """
     from app.api.v1.integration_catalog import PROVIDER_CATALOG
-    from app.services.fleet_capability_slots import SlotBindingRefusedError, bindings_with
+    from app.services.fleet_capability_slots import (SlotBindingRefusedError,
+                                                     bindings_with)
 
     user_group_ids = await get_user_group_ids(db, user.id)
     row, agent = await _slot_member_agent(db, user, user_group_ids, fleet_id, member_id)
@@ -1288,7 +1227,8 @@ async def unbind_fleet_member_slot(
 ) -> FleetMemberSlots:
     """Unbind an integration from a member's capability slot (#914 slice 2)."""
     from app.api.v1.integration_catalog import PROVIDER_CATALOG
-    from app.services.fleet_capability_slots import SlotBindingRefusedError, bindings_without
+    from app.services.fleet_capability_slots import (SlotBindingRefusedError,
+                                                     bindings_without)
 
     user_group_ids = await get_user_group_ids(db, user.id)
     row, agent = await _slot_member_agent(db, user, user_group_ids, fleet_id, member_id)
@@ -1313,12 +1253,9 @@ def _apply_slot_read_only(agent: Agent, capability: str, before: Any, after: Any
     Only a capability declared ``read_only_by_default`` (Device management)
     moves the mark; a binding already held keeps the operator's choice.
     """
-    from app.services.fleet_capability_slots import (
-        IntegrationRef,
-        bound_ids,
-        read_only_after_bind,
-        read_only_after_unbind,
-    )
+    from app.services.fleet_capability_slots import (IntegrationRef, bound_ids,
+                                                     read_only_after_bind,
+                                                     read_only_after_unbind)
 
     old, new = bound_ids(before), bound_ids(after)
     added = [
@@ -1361,7 +1298,8 @@ async def set_fleet_member_slot(
     provider's binding is kept. Same checks as a one-click bind.
     """
     from app.api.v1.integration_catalog import PROVIDER_CATALOG
-    from app.services.fleet_capability_slots import SlotBindingRefusedError, bindings_set
+    from app.services.fleet_capability_slots import (SlotBindingRefusedError,
+                                                     bindings_set)
 
     user_group_ids = await get_user_group_ids(db, user.id)
     row, agent = await _slot_member_agent(db, user, user_group_ids, fleet_id, member_id)
@@ -1408,12 +1346,10 @@ async def set_fleet_capability(
     only it active.
     """
     from app.api.v1.integration_catalog import PROVIDER_CATALOG
-    from app.services.fleet_capability_slots import (
-        CAPABILITIES,
-        SlotBindingRefusedError,
-        bindings_set,
-        members_to_write,
-    )
+    from app.services.fleet_capability_slots import (CAPABILITIES,
+                                                     SlotBindingRefusedError,
+                                                     bindings_set,
+                                                     members_to_write)
 
     if capability not in CAPABILITIES:
         raise HTTPException(status_code=422, detail=f"Unknown capability '{capability}'.")
@@ -1469,7 +1405,8 @@ async def draft_member_instruction_endpoint(
 
     Review it in the editor, then save it with ``PATCH /fleets/{id}/members/{member_id}``.
     """
-    from app.services.fleet_instruction_draft import InstructionDraftError, draft_member_instruction
+    from app.services.fleet_instruction_draft import (InstructionDraftError,
+                                                      draft_member_instruction)
 
     fleet = await _manageable_fleet(db, user, fleet_id)
     member_uuid = parse_path_id(member_id, not_found_detail="Fleet member not found")
@@ -1816,7 +1753,8 @@ async def fleet_source_changes_endpoint(
 
 
 async def _documentation_response(db: AsyncSession, user: User, fleet: Fleet) -> FleetDocumentationResponse:
-    from app.services.fleet_about import evaluate_prerequisites, live_prerequisites
+    from app.services.fleet_about import (evaluate_prerequisites,
+                                          live_prerequisites)
     from app.services.fleet_docs import DOC_SECTIONS, documentation_view
 
     group_ids = await get_user_group_ids(db, user.id)
@@ -1896,7 +1834,8 @@ async def regenerate_fleet_documentation_endpoint(
     a second tab or a page opened again reads ``generating``; a click while one
     runs starts no second one and answers the documentation with ``generating``.
     """
-    from app.services.fleet_doc_generation import FleetDocDraftError, check_section, regenerate_fleet_documentation
+    from app.services.fleet_doc_generation import (
+        FleetDocDraftError, check_section, regenerate_fleet_documentation)
     from app.services.fleet_docs import refuse_builtin_rewrite
 
     fleet = await _manageable_fleet(db, user, fleet_id)
@@ -1992,7 +1931,8 @@ async def _approval_gates_response(db: AsyncSession, user: User, fleet: Fleet) -
     the runs read (``fleet_gate_proposals.fleet_effective_gates``).
     """
     from app.services.fleet_autonomy import customer_gates_of, effective_gates
-    from app.services.fleet_gate_proposals import existing_approvals, fleet_configuration
+    from app.services.fleet_gate_proposals import (existing_approvals,
+                                                   fleet_configuration)
 
     config = await fleet_configuration(db, fleet.id)
     proposals = config.proposals()
@@ -2065,7 +2005,8 @@ async def apply_fleet_autonomy_endpoint(
     On a custom fleet it turns the computed catalog on. One audit row
     ``autonomy_level_change`` with the level and pins before and after.
     """
-    from app.services.fleet_autonomy import PIN_RUN_REFUSAL, clean_pins, pins_lower_approval
+    from app.services.fleet_autonomy import (PIN_RUN_REFUSAL, clean_pins,
+                                             pins_lower_approval)
 
     fleet = await _manageable_fleet(db, user, fleet_id)
     fields = {"autonomy_level"} if body.pins is None else {"autonomy_level", "approval_pins"}
@@ -2136,7 +2077,8 @@ async def set_fleet_instructions_position_endpoint(
     administrator only (403); lowering is open. A built-in fleet is refused
     like any field outside its writable set.
     """
-    from app.services.fleet_autonomy import ensure_instructions_change_allowed, normalize_instructions_position
+    from app.services.fleet_autonomy import (
+        ensure_instructions_change_allowed, normalize_instructions_position)
 
     fleet = await _manageable_fleet(db, user, fleet_id)
     _ensure_writable(fleet, {"instructions_position"})
@@ -2377,12 +2319,11 @@ async def apply_fleet_practice_suggestion_endpoint(
     suggestion of the fleet as configured now; 403 when the reader may not edit that member.
     """
     from app.api.v1.helpers import writable_agent_error
-    from app.services.agent_config_versioning import record_agent_version_changes, versioned_agent_values
-    from app.services.fleet_practice_suggestions import (
-        KNOWLEDGE_KINDS,
-        apply_back_consult,
-        practice_suggestions,
-    )
+    from app.services.agent_config_versioning import (
+        record_agent_version_changes, versioned_agent_values)
+    from app.services.fleet_practice_suggestions import (KNOWLEDGE_KINDS,
+                                                         apply_back_consult,
+                                                         practice_suggestions)
 
     fleet = await _manageable_fleet(db, user, fleet_id)
     wanted = finding_id[:40]
@@ -2433,9 +2374,12 @@ async def _apply_knowledge_suggestion(
     before: dict[str, Any],
 ) -> None:
     """Apply a knowledge suggestion (#11972) to *member*: a write grant, or a read-only binding."""
-    from app.services.agent_bindings import validate_company_managed_bindings, validate_personal_agent_bindings
-    from app.services.agent_config_versioning import record_agent_version_changes
-    from app.services.fleet_practice_suggestions import apply_knowledge_suggestion
+    from app.services.agent_bindings import (validate_company_managed_bindings,
+                                             validate_personal_agent_bindings)
+    from app.services.agent_config_versioning import \
+        record_agent_version_changes
+    from app.services.fleet_practice_suggestions import \
+        apply_knowledge_suggestion
 
     kb_id = str(match.get("knowledge_base_id") or "")
     kind = match["kind"]
@@ -2580,26 +2524,23 @@ async def export_fleet_datasheet_endpoint(
     The value figures (#9836 R6d) are the fleet's ROI report over 30 days, the
     same read as ``GET /roi?scope=fleet&id=``, which opens to whoever sees the fleet.
     """
-    from fastapi.responses import Response
-
     from app.core.config import settings
     from app.core.database import release_db_connection_before_loop
     from app.core.utils import build_content_disposition
     from app.services.branding import branding_defaults, get_branding
     from app.services.fleet_about import evaluate_prerequisites
-    from app.services.fleet_datasheet import (
-        GraphNode,
-        PrerequisiteLine,
-        build_datasheet_html,
-        datasheet_author,
-        datasheet_filename,
-        datasheet_status,
-    )
-    from app.services.fleet_doc_generation import names_of_bindings, tool_use_facts
+    from app.services.fleet_datasheet import (GraphNode, PrerequisiteLine,
+                                              build_datasheet_html,
+                                              datasheet_author,
+                                              datasheet_filename,
+                                              datasheet_status)
+    from app.services.fleet_doc_generation import (names_of_bindings,
+                                                   tool_use_facts)
     from app.services.fleet_docs import documentation_view
     from app.services.fleet_views import fleet_automation_counts, fleet_tree
     from app.services.pdf_render import render_document_to_pdf
     from app.services.presentation_export import enforce_export_rate_limit
+    from fastapi.responses import Response
 
     group_ids = await get_user_group_ids(db, user.id)
     fleet = await _visible_fleet(db, user, fleet_id, group_ids)
@@ -2723,7 +2664,8 @@ async def apply_fleet_spec_endpoint(
     _gate: None = Depends(require_agentic_ai),
 ):
     """Apply a fleet spec, idempotent by fleet slug and member key; ``dry_run`` by default."""
-    from app.services.fleet_spec import FleetSpecError, apply_fleet_spec, parse_fleet_spec_text
+    from app.services.fleet_spec import (FleetSpecError, apply_fleet_spec,
+                                         parse_fleet_spec_text)
 
     try:
         if body.spec is not None:
@@ -3189,7 +3131,8 @@ async def catch_up_after_change(fleet: Fleet, before: list[Any] | None = None) -
     *before* (:func:`case_owners_before`) raises ``ctem_case.owner_changed`` for each open case
     whose owning fleet the change switched (#4053).
     """
-    from app.services.ctem_case_routing import catch_up_after_change as catch_up
+    from app.services.ctem_case_routing import \
+        catch_up_after_change as catch_up
 
     return await catch_up(fleet, before=before)
 
@@ -3937,9 +3880,12 @@ async def get_ctem_loop_setup_status(
     from app.models.platform_registration import PlatformRegistration
     from app.services import ctem_cases_view as view_of
     from app.services import fleet_setup_status as status_mod
-    from app.services.fleet_autonomy import effective_gates, effective_level, gate_waits
+    from app.services.fleet_autonomy import (effective_gates, effective_level,
+                                             gate_waits)
     from app.services.fleet_views import opt_in_state
-    from app.services.organization.profile import current_version, settings_profile, software_count
+    from app.services.organization.profile import (current_version,
+                                                   settings_profile,
+                                                   software_count)
 
     if not (user.is_admin and app_settings.is_xtm_one):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin privileges required")
@@ -4008,7 +3954,11 @@ async def get_ctem_loop_setup_status(
             waiting_gates=tuple(str(g.get("key") or "") for g in gates if gate_waits(level, g)),
         )
     result = status_mod.setup_status(
-        recorded=status_mod.steps_of(row.setup_prompt_progress), profile=profile_facts, modules=modules, slots=slots, fleet=fleet_facts
+        recorded=status_mod.steps_of(row.setup_prompt_progress),
+        profile=profile_facts,
+        modules=modules,
+        slots=slots,
+        fleet=fleet_facts,
     )
     response.headers["Server-Timing"] = view_of.server_timing(phases)
     return FleetSetupStatusResponse(
@@ -4039,7 +3989,9 @@ async def record_ctem_loop_setup_step(
     row = await get_platform_settings(db)
     row.setup_prompt_progress = status_mod.record_step(row.setup_prompt_progress, step=body.step, state=body.state)
     await db.commit()
-    return FleetSetupStepsResponse(version=status_mod.SETUP_VERSION, steps=status_mod.steps_of(row.setup_prompt_progress))
+    return FleetSetupStepsResponse(
+        version=status_mod.SETUP_VERSION, steps=status_mod.steps_of(row.setup_prompt_progress)
+    )
 
 
 @router.delete("/setup/ctem-loop/steps", response_model=FleetSetupStepsResponse)

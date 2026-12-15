@@ -13,10 +13,9 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.services.health import check_reports, cycles, digest
 from app.services.health.check_reports import weekly_module_summary
+from sqlalchemy.ext.asyncio import AsyncSession
 
 UNTIL = datetime(2026, 11, 22, 12, 0, tzinfo=UTC)
 SINCE = UNTIL - timedelta(days=7)

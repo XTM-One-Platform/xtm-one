@@ -17,16 +17,13 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from app.integrations.providers.github.scope import (
-    GITHUB_REPOSITORY_SCOPE_KEY as REPO,
-)
+from app.integrations.providers.github.scope import \
+    GITHUB_REPOSITORY_SCOPE_KEY as REPO
 from app.integrations.providers.github.scope import repo_scope_from_bindings
-from app.services.element_scope import (
-    agent_run_scope,
-    assignment_element_scope,
-    narrow_element_scope,
-    selected_elements,
-)
+from app.services.element_scope import (agent_run_scope,
+                                        assignment_element_scope,
+                                        narrow_element_scope,
+                                        selected_elements)
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 
@@ -309,7 +306,12 @@ async def test_a_pipeline_stage_tool_is_built_under_the_run_scope():
     with patch("app.services.integration_tools.build_integration_tools", new=_recording_builder(seen)):
         loaded = await _load_pipeline_tool_standalone(
             db,
-            {"source": "integration", "provider": "github", "tool_name": "get_github_file", "integration_id": str(integration.id)},
+            {
+                "source": "integration",
+                "provider": "github",
+                "tool_name": "get_github_file",
+                "integration_id": str(integration.id),
+            },
             str(owner),
             agent,
             None,
@@ -321,11 +323,8 @@ async def test_a_pipeline_stage_tool_is_built_under_the_run_scope():
 
 async def test_the_public_widget_is_built_under_the_agent_scope(monkeypatch):
     from app.api.v1.public_chat import _run_public_agent_chat
-    from tests.test_public_chat_hardening import (
-        _FakeDB,
-        _make_public_agent,
-        _patch_chat_pipeline,
-    )
+    from tests.test_public_chat_hardening import (_FakeDB, _make_public_agent,
+                                                  _patch_chat_pipeline)
 
     _patch_chat_pipeline(monkeypatch, integration_tools=[])
     seen: list[dict] = []
@@ -384,7 +383,8 @@ def test_an_assignment_run_hands_over_under_its_merged_scope():
 def test_the_scope_lines_read_their_labels_and_identifiers_from_the_catalog():
     """No vendor in the generic prompt builder: the provider's catalog entry names the
     element type and the metadata that identifies an element to its tools."""
-    from app.services.builtin_tools.prompting import format_element_bindings_prompt
+    from app.services.builtin_tools.prompting import \
+        format_element_bindings_prompt
 
     prompt = format_element_bindings_prompt(
         {

@@ -20,13 +20,13 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
-
 from app.api.v1 import chat as chat_module
 from app.api.v1 import webhooks as webhooks_module
 from app.core import config, rate_limit
+from fastapi import HTTPException
 
-from .test_chat_web_steering import _patch_general_chat, _send, fake_rl, ws_env  # noqa: F401
+from .test_chat_web_steering import (_patch_general_chat, _send,  # noqa: F401
+                                     fake_rl, ws_env)
 
 # ── Fake Redis ───────────────────────────────────────────────────────────
 
@@ -66,9 +66,7 @@ def fake_redis(monkeypatch):
 
 async def test_enforce_rate_limit_uses_explicit_bucket(fake_redis):
     """An explicit bucket must key the counter (no Request needed)."""
-    await rate_limit.enforce_rate_limit(
-        None, "chat-send", limit=5, window_seconds=60, bucket="user-123"
-    )
+    await rate_limit.enforce_rate_limit(None, "chat-send", limit=5, window_seconds=60, bucket="user-123")
     assert fake_redis.store == {"rl:chat-send:user-123": 1}
 
 
@@ -87,9 +85,7 @@ async def test_a_cost_spends_a_budget_of_units_and_the_crossing_request_is_refus
 
 async def test_enforce_rate_limit_requires_request_or_bucket(fake_redis):
     with pytest.raises(ValueError):
-        await rate_limit.enforce_rate_limit(
-            None, "chat-send", limit=5, window_seconds=60
-        )
+        await rate_limit.enforce_rate_limit(None, "chat-send", limit=5, window_seconds=60)
 
 
 # ── Retry-After on 429 ───────────────────────────────────────────
@@ -104,9 +100,7 @@ async def test_429_carries_retry_after_from_the_window_ttl(fake_redis):
     fake_redis.ttls[key] = 17
 
     with pytest.raises(HTTPException) as exc:
-        await rate_limit.enforce_rate_limit(
-            None, "webhook-assignment", limit=60, window_seconds=60, bucket="target-1"
-        )
+        await rate_limit.enforce_rate_limit(None, "webhook-assignment", limit=60, window_seconds=60, bucket="target-1")
 
     assert exc.value.status_code == 429
     assert exc.value.headers["Retry-After"] == "17"
@@ -119,9 +113,7 @@ async def test_retry_after_falls_back_to_the_full_window(fake_redis):
     fake_redis.store[key] = 60
 
     with pytest.raises(HTTPException) as exc:
-        await rate_limit.enforce_rate_limit(
-            None, "webhook-assignment", limit=60, window_seconds=60, bucket="target-2"
-        )
+        await rate_limit.enforce_rate_limit(None, "webhook-assignment", limit=60, window_seconds=60, bucket="target-2")
 
     assert exc.value.headers["Retry-After"] == "60"
 
@@ -137,9 +129,7 @@ async def test_retry_after_survives_a_redis_failure(monkeypatch, fake_redis):
     fake_redis.store["rl:webhook-assignment:target-3"] = 60
 
     with pytest.raises(HTTPException) as exc:
-        await rate_limit.enforce_rate_limit(
-            None, "webhook-assignment", limit=60, window_seconds=60, bucket="target-3"
-        )
+        await rate_limit.enforce_rate_limit(None, "webhook-assignment", limit=60, window_seconds=60, bucket="target-3")
 
     assert exc.value.status_code == 429
     assert exc.value.headers["Retry-After"] == "60"
@@ -244,9 +234,7 @@ async def test_chat_send_under_limit_starts_processing(monkeypatch, ws_env):  # 
 
     conn = await _send(ws_env, {"content": "hello"})
 
-    assert any(m.get("type") == "thinking" for m in conn.sent), (
-        "an under-limit message must reach agent processing"
-    )
+    assert any(m.get("type") == "thinking" for m in conn.sent), "an under-limit message must reach agent processing"
     assert ws_env.fake_rl.store[f"rl:chat-send:{ws_env.user_id}"] == 1
 
 
@@ -269,14 +257,10 @@ class _WebhookRequest:
 
 async def test_direct_assignment_webhook_over_limit_returns_429(fake_redis):
     assignment_id = str(uuid.uuid4())
-    fake_redis.store[f"rl:webhook-assignment:{assignment_id}"] = (
-        webhooks_module._webhook_requests_per_minute()
-    )
+    fake_redis.store[f"rl:webhook-assignment:{assignment_id}"] = webhooks_module._webhook_requests_per_minute()
 
     with pytest.raises(HTTPException) as exc:
-        await webhooks_module.receive_direct_assignment_webhook(
-            assignment_id, _WebhookRequest()
-        )
+        await webhooks_module.receive_direct_assignment_webhook(assignment_id, _WebhookRequest())
     assert exc.value.status_code == 429
 
 
@@ -287,22 +271,16 @@ async def test_direct_assignment_webhook_under_limit_passes(fake_redis):
     assignment_id = str(uuid.uuid4())
 
     with pytest.raises(_BodySentinelError):
-        await webhooks_module.receive_direct_assignment_webhook(
-            assignment_id, _WebhookRequest()
-        )
+        await webhooks_module.receive_direct_assignment_webhook(assignment_id, _WebhookRequest())
     assert fake_redis.store[f"rl:webhook-assignment:{assignment_id}"] == 1
 
 
 async def test_integration_assignment_webhook_over_limit_returns_429(fake_redis):
     assignment_id = str(uuid.uuid4())
-    fake_redis.store[f"rl:webhook-assignment:{assignment_id}"] = (
-        webhooks_module._webhook_requests_per_minute()
-    )
+    fake_redis.store[f"rl:webhook-assignment:{assignment_id}"] = webhooks_module._webhook_requests_per_minute()
 
     with pytest.raises(HTTPException) as exc:
-        await webhooks_module.receive_assignment_webhook(
-            str(uuid.uuid4()), assignment_id, _WebhookRequest()
-        )
+        await webhooks_module.receive_assignment_webhook(str(uuid.uuid4()), assignment_id, _WebhookRequest())
     assert exc.value.status_code == 429
 
 
@@ -312,9 +290,7 @@ async def test_direct_assignment_webhook_bucket_is_uuid_canonical(fake_redis):
     must land in ONE canonical bucket, otherwise a sender evades the
     per-assignment throttle by varying the formatting of the same ID."""
     assignment_id = str(uuid.uuid4())
-    fake_redis.store[f"rl:webhook-assignment:{assignment_id}"] = (
-        webhooks_module._webhook_requests_per_minute()
-    )
+    fake_redis.store[f"rl:webhook-assignment:{assignment_id}"] = webhooks_module._webhook_requests_per_minute()
 
     for variant in (
         assignment_id.upper(),
@@ -322,12 +298,8 @@ async def test_direct_assignment_webhook_bucket_is_uuid_canonical(fake_redis):
         "{" + assignment_id + "}",
     ):
         with pytest.raises(HTTPException) as exc:
-            await webhooks_module.receive_direct_assignment_webhook(
-                variant, _WebhookRequest()
-            )
-        assert exc.value.status_code == 429, (
-            f"variant {variant!r} must hit the saturated canonical bucket"
-        )
+            await webhooks_module.receive_direct_assignment_webhook(variant, _WebhookRequest())
+        assert exc.value.status_code == 429, f"variant {variant!r} must hit the saturated canonical bucket"
 
     # No variant may have created a second bucket for the same assignment.
     assert list(fake_redis.store) == [f"rl:webhook-assignment:{assignment_id}"]
@@ -335,14 +307,10 @@ async def test_direct_assignment_webhook_bucket_is_uuid_canonical(fake_redis):
 
 async def test_integration_assignment_webhook_bucket_is_uuid_canonical(fake_redis):
     assignment_id = str(uuid.uuid4())
-    fake_redis.store[f"rl:webhook-assignment:{assignment_id}"] = (
-        webhooks_module._webhook_requests_per_minute()
-    )
+    fake_redis.store[f"rl:webhook-assignment:{assignment_id}"] = webhooks_module._webhook_requests_per_minute()
 
     with pytest.raises(HTTPException) as exc:
-        await webhooks_module.receive_assignment_webhook(
-            str(uuid.uuid4()), assignment_id.upper(), _WebhookRequest()
-        )
+        await webhooks_module.receive_assignment_webhook(str(uuid.uuid4()), assignment_id.upper(), _WebhookRequest())
     assert exc.value.status_code == 429
     assert list(fake_redis.store) == [f"rl:webhook-assignment:{assignment_id}"]
 

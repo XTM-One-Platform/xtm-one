@@ -31,40 +31,32 @@ import uuid
 from pathlib import Path
 
 import pytest
-
 from app.services import presentation_chrome as pc
 from app.services import presentation_patch, presentation_spec
-from app.services.presentation_chrome import (
-    BUILTIN_PLACEHOLDERS,
-    MAX_CHROME_VARIABLES,
-    MAX_DECK_FIELDS,
-    MAX_FIELD_VALUE_CHARS,
-    MAX_PATTERN_CHARS,
-    ChromeVariable,
-    RenderedChrome,
-    TemplateChrome,
-    describe_template_chrome,
-    footer_status_line,
-    normalize_template_chrome,
-    render_chrome,
-    render_chrome_pattern,
-    template_chrome,
-    template_chrome_redraws,
-)
-from app.services.presentation_patch import LAYOUT_DECK_FIELDS, PresentationPatchError, apply_operations
-from app.services.presentation_spec import MAX_LABEL_CHARS, PresentationSpecError, validate_spec
-from tests.test_presentation_patch import (
-    _build_tools,
-    _deck,
-    _deck_lookup,
-    _existing_row,
-    _FakeSession,
-    _patch_session,
-    _Result,
-    _run_tool,
-    _template_lookup,
-    _template_row,
-)
+from app.services.presentation_chrome import (BUILTIN_PLACEHOLDERS,
+                                              MAX_CHROME_VARIABLES,
+                                              MAX_DECK_FIELDS,
+                                              MAX_FIELD_VALUE_CHARS,
+                                              MAX_PATTERN_CHARS,
+                                              ChromeVariable, RenderedChrome,
+                                              TemplateChrome,
+                                              describe_template_chrome,
+                                              footer_status_line,
+                                              normalize_template_chrome,
+                                              render_chrome,
+                                              render_chrome_pattern,
+                                              template_chrome,
+                                              template_chrome_redraws)
+from app.services.presentation_patch import (LAYOUT_DECK_FIELDS,
+                                             PresentationPatchError,
+                                             apply_operations)
+from app.services.presentation_spec import (MAX_LABEL_CHARS,
+                                            PresentationSpecError,
+                                            validate_spec)
+from tests.test_presentation_patch import (_build_tools, _deck, _deck_lookup,
+                                           _existing_row, _FakeSession,
+                                           _patch_session, _Result, _run_tool,
+                                           _template_lookup, _template_row)
 
 FRONTEND_ROOT = Path(__file__).resolve().parents[2] / "frontend"
 PRESENTATION_DIR = FRONTEND_ROOT / "src" / "components" / "presentation"
@@ -99,7 +91,11 @@ BRAND_CHROME = {
     "footer": "{{event}} - {{title}} - {{classification}}",
     "header": None,
     "variables": [
-        {"key": "classification", "label": "Classification", "hint": "Who may read this deck: Public, Internal, Confidential..."}
+        {
+            "key": "classification",
+            "label": "Classification",
+            "hint": "Who may read this deck: Public, Internal, Confidential...",
+        }
     ],
 }
 
@@ -127,7 +123,11 @@ def _chrome(**overrides) -> TemplateChrome:
     ("pattern", "values", "expected"),
     [
         # Every placeholder filled: the pattern as written.
-        ("{{event}} - {{title}} - {{classification}}", {"event": "FIC 2026", "title": "Roadmap", "classification": "Internal"}, "FIC 2026 - Roadmap - Internal"),
+        (
+            "{{event}} - {{title}} - {{classification}}",
+            {"event": "FIC 2026", "title": "Roadmap", "classification": "Internal"},
+            "FIC 2026 - Roadmap - Internal",
+        ),
         # An empty placeholder collapses WITH the separator next to it - at
         # the start, in the middle, at the end.
         ("{{a}} - {{b}} - {{c}}", {"a": "a", "b": "", "c": "c"}, "a - c"),
@@ -192,7 +192,12 @@ def test_normalize_accepts_the_brand_declaration_in_canonical_form():
         {
             "footer": "  {{event}} - {{title}} - {{classification}}  ",
             "variables": [
-                {"key": " Classification ", "label": " Classification ", "default": " Internal ", "hint": "Who may read it"}
+                {
+                    "key": " Classification ",
+                    "label": " Classification ",
+                    "default": " Internal ",
+                    "hint": "Who may read it",
+                }
             ],
         }
     )
@@ -200,10 +205,14 @@ def test_normalize_accepts_the_brand_declaration_in_canonical_form():
     assert canonical == {
         "footer": "{{event}} - {{title}} - {{classification}}",
         "header": None,
-        "variables": [{"key": "classification", "label": "Classification", "hint": "Who may read it", "default": "Internal"}],
+        "variables": [
+            {"key": "classification", "label": "Classification", "hint": "Who may read it", "default": "Internal"}
+        ],
     }
     read = template_chrome({"chrome": canonical})
-    assert read is not None and read.uses("classification") and read.placeholders == ("event", "title", "classification")
+    assert (
+        read is not None and read.uses("classification") and read.placeholders == ("event", "title", "classification")
+    )
     # A placeholder is spelled exactly as the key is declared: ``{{Classification}}``
     # would render as nothing on every slide, so it is reported, not stored.
     canonical, problems = normalize_template_chrome({**BRAND_CHROME, "footer": "{{event}} - {{Classification}}"})
@@ -229,13 +238,22 @@ def test_normalize_accepts_a_header_only_declaration_and_an_empty_one():
         ({"footer": "{{ti tle}}"}, "not placeholders: {{ti tle}}"),
         ({"footer": "{{title}} - {{customer}}"}, "no variable declares: {{customer}}"),
         ({"footer": "{{Title}}"}, "no variable declares: {{Title}}"),
-        ({"footer": "{{title}}", "variables": [{"key": "customer", "label": "Customer"}]}, "no footer or header pattern uses"),
+        (
+            {"footer": "{{title}}", "variables": [{"key": "customer", "label": "Customer"}]},
+            "no footer or header pattern uses",
+        ),
         ({"variables": [{"key": "customer", "label": "Customer"}]}, "no footer or header pattern to fill"),
         ({"footer": "{{x_y}}", "variables": [{"key": "x-y", "label": "X"}]}, "not a valid key"),
         ({"footer": "{{title}}", "variables": [{"key": "title", "label": "Title"}]}, "built-in placeholder"),
-        ({"footer": "{{a}}", "variables": [{"key": "a", "label": "A"}, {"key": "a", "label": "A again"}]}, "declared twice"),
+        (
+            {"footer": "{{a}}", "variables": [{"key": "a", "label": "A"}, {"key": "a", "label": "A again"}]},
+            "declared twice",
+        ),
         ({"footer": "{{a}}", "variables": [{"key": "a"}]}, "label is required"),
-        ({"footer": "{{a}}", "variables": [{"key": "a", "label": "A", "extra": 1}]}, "keys the renderer does not read: extra"),
+        (
+            {"footer": "{{a}}", "variables": [{"key": "a", "label": "A", "extra": 1}]},
+            "keys the renderer does not read: extra",
+        ),
         ({"footer": "{{a}}", "variables": "a"}, "variables must be a list"),
         ({"footer": "{{a}}", "variables": [{"key": "a", "label": "A", "hint": "h" * 200}]}, "hint is over"),
         ({"footer": "{{a}}", "variables": [{"key": "a", "label": "A", "default": 3}]}, "default must be a string"),
@@ -382,8 +400,14 @@ def test_the_agent_reads_the_emblem_back_and_it_validates_like_the_watermark():
 def test_footer_right_and_the_emblem_placement_validate_and_read_back():
     """``footer_right`` may read {{page}} and {{year}} (only it may),
     ``emblem_size`` is 24..96 px, ``emblem_align`` is margin or title."""
-    declared = {**BRAND_CHROME, "footer_right": "{{page}} · © {{year}} Acme", "emblem": True,
-                "emblem_size": 48, "emblem_align": "title", "emblem_ink": "accent"}
+    declared = {
+        **BRAND_CHROME,
+        "footer_right": "{{page}} · © {{year}} Acme",
+        "emblem": True,
+        "emblem_size": 48,
+        "emblem_align": "title",
+        "emblem_ink": "accent",
+    }
     canonical, problems = normalize_template_chrome(declared)
     assert problems == [] and canonical == declared
     read = template_chrome({"chrome": declared})
@@ -394,8 +418,13 @@ def test_footer_right_and_the_emblem_placement_validate_and_read_back():
     # Only the right footer reads the per-slide placeholders.
     canonical, problems = normalize_template_chrome({**BRAND_CHROME, "footer": "{{title}} {{page}}"})
     assert canonical is None and any("only footer_right may use it" in p for p in problems)
-    for bad in ({"emblem_size": 12}, {"emblem_size": True}, {"emblem_size": "48"}, {"emblem_align": "left"},
-                {"emblem_ink": "blue"}):
+    for bad in (
+        {"emblem_size": 12},
+        {"emblem_size": True},
+        {"emblem_size": "48"},
+        {"emblem_align": "left"},
+        {"emblem_ink": "blue"},
+    ):
         canonical, problems = normalize_template_chrome({**BRAND_CHROME, "emblem": True, **bad})
         assert canonical is None and problems, bad
         lenient = template_chrome({"chrome": {**BRAND_CHROME, "emblem": True, **bad}})
@@ -412,7 +441,8 @@ def test_the_thread_deck_signs_every_slide_with_its_edition_and_draws_the_emblem
     """The THREAD deck's footer opens with the conference edition - a declared
     variable WITH a default, so a deck nobody configured still reads "THREAD
     2026" - and its mark is the corner emblem, not a faint watermark."""
-    from app.services.template_container_seed import BUILTIN_TEMPLATE_CONTAINERS
+    from app.services.template_container_seed import \
+        BUILTIN_TEMPLATE_CONTAINERS
 
     thread = next(c for c in BUILTIN_TEMPLATE_CONTAINERS if c["slug"] == "thread-brand")
     canonical, problems = normalize_template_chrome(thread["extra_metadata"]["chrome"])
@@ -428,7 +458,8 @@ def test_the_thread_deck_signs_every_slide_with_its_edition_and_draws_the_emblem
 
 
 def test_the_seeded_brand_decks_declare_the_footer_and_it_validates():
-    from app.services.template_container_seed import BUILTIN_TEMPLATE_CONTAINERS
+    from app.services.template_container_seed import \
+        BUILTIN_TEMPLATE_CONTAINERS
 
     decks = {c["slug"]: c for c in BUILTIN_TEMPLATE_CONTAINERS if c["kind"] == "presentation"}
     assert {"filigran-brand", "thread-brand", "xtm-one-brand"} <= set(decks)
@@ -567,7 +598,9 @@ def test_update_deck_merges_chrome_fields_key_by_key():
     # A malformed key, or a chrome that is not an object, still fails the
     # re-validation every patched spec goes through, with the field named.
     with pytest.raises(PresentationSpecError, match="chrome"):
-        validate_spec(apply_operations(patched, [{"op": "update_deck", "fields": {"chrome": {"fields": {"bad key": "v"}}}}]).spec)
+        validate_spec(
+            apply_operations(patched, [{"op": "update_deck", "fields": {"chrome": {"fields": {"bad key": "v"}}}}]).spec
+        )
     with pytest.raises(PresentationSpecError, match="chrome"):
         validate_spec(apply_operations(patched, [{"op": "update_deck", "fields": {"chrome": "Confidential"}}]).spec)
     with pytest.raises(PresentationPatchError, match="fields"):
@@ -691,17 +724,26 @@ def test_the_deck_chrome_draws_the_footer_and_header_as_plain_text():
 def test_footer_status_line_says_what_the_footer_reads_and_how_to_change_it():
     spec = {"title": "Roadmap", "slides": [], "chrome": {"fields": {"classification": "Confidential", "stray": "x"}}}
     line = footer_status_line(spec, _chrome())
-    assert line.startswith('Footer: reads "Roadmap - Confidential" - template pattern "{{event}} - {{title}} - {{classification}}".')
+    assert line.startswith(
+        'Footer: reads "Roadmap - Confidential" - template pattern "{{event}} - {{title}} - {{classification}}".'
+    )
     assert '{{event}}=empty, {{title}}="Roadmap", {{classification}}="Confidential"' in line
     assert "chrome.fields.classification (Classification)" in line and "never by editing slides" in line
     # A value the template never declared is named, so the agent stops sending it.
     assert "Ignored chrome.fields (not declared by the template): stray" in line
     # A hidden footer is said to be hidden - nothing to read.
-    assert footer_status_line({**spec, "chrome": {"show_footer": False}}, _chrome()) == "Footer: hidden (chrome.show_footer is false)."
+    assert (
+        footer_status_line({**spec, "chrome": {"show_footer": False}}, _chrome())
+        == "Footer: hidden (chrome.show_footer is false)."
+    )
     # A free deck keeps today's footer: event label + footer text.
     free = {"title": "Roadmap", "slides": [], "chrome": {"event_label": "FIC 2026", "footer_text": "Filigran"}}
-    assert footer_status_line(free, None).startswith('Footer: reads "FIC 2026 \u00b7 Filigran" - from chrome.event_label and chrome.footer_text')
-    assert footer_status_line({"title": "Roadmap", "slides": []}, None).startswith("Footer: empty - set chrome.event_label")
+    assert footer_status_line(free, None).startswith(
+        'Footer: reads "FIC 2026 \u00b7 Filigran" - from chrome.event_label and chrome.footer_text'
+    )
+    assert footer_status_line({"title": "Roadmap", "slides": []}, None).startswith(
+        "Footer: empty - set chrome.event_label"
+    )
     # A header pattern is read back next to the footer.
     both = footer_status_line(spec, _chrome(header="{{title}}"))
     assert 'Header: reads "Roadmap"' in both
@@ -788,7 +830,9 @@ def test_an_edit_that_changes_which_subtitle_opens_the_deck_redraws_a_subtitle_h
     header = {"footer": None, "header": "{{subtitle}}", "variables": []}
     existing = _deck_with_a_second_title_slide()
     row = _template_row(template_id, name="Subtitle Header", extra_metadata={"chrome": header})
-    _patch_session(monkeypatch, _FakeSession(results=[*_deck_lookup(existing), *_save_probes(), *_template_lookup(row)]))
+    _patch_session(
+        monkeypatch, _FakeSession(results=[*_deck_lookup(existing), *_save_probes(), *_template_lookup(row)])
+    )
     result = _run_tool(executor, "edit_presentation", {"presentation_id": str(existing.id), "operations": [operation]})
     assert not result.is_error, result.content
     assert existing.revision == 2
@@ -814,7 +858,9 @@ def test_an_edit_that_changes_which_subtitle_opens_the_deck_redraws_a_subtitle_h
     renders.clear()
     existing = _deck_with_a_second_title_slide()
     row = _template_row(template_id, name="Filigran Brand Deck", extra_metadata={"chrome": BRAND_CHROME})
-    _patch_session(monkeypatch, _FakeSession(results=[*_deck_lookup(existing), *_save_probes(), *_template_lookup(row)]))
+    _patch_session(
+        monkeypatch, _FakeSession(results=[*_deck_lookup(existing), *_save_probes(), *_template_lookup(row)])
+    )
     result = _run_tool(executor, "edit_presentation", {"presentation_id": str(existing.id), "operations": [operation]})
     assert not result.is_error, result.content
     assert "Footer:" not in result.content, result.content
@@ -827,7 +873,7 @@ def test_an_edit_that_changes_which_subtitle_opens_the_deck_redraws_a_subtitle_h
 
 
 def test_edit_presentation_sets_one_footer_variable_and_reads_the_footer_back(monkeypatch):
-    """"Mark the deck Confidential" is ONE ``chrome.fields`` value on a deck
+    """ "Mark the deck Confidential" is ONE ``chrome.fields`` value on a deck
     dressed by the brand template: no slide is rewritten, the account says
     what the footer now reads, and - chrome being drawn on every slide - the
     layout check covers the whole deck."""
@@ -900,7 +946,9 @@ def test_a_rename_redraws_the_deck_only_when_the_template_footer_shows_the_title
     # The brand footer reads the title: the rename is drawn on every slide.
     existing = _existing_row(user_id, template_container_id=template_id)
     row = _template_row(template_id, name="Filigran Brand Deck", extra_metadata={"chrome": BRAND_CHROME})
-    _patch_session(monkeypatch, _FakeSession(results=[*_deck_lookup(existing), *_save_probes(), *_template_lookup(row)]))
+    _patch_session(
+        monkeypatch, _FakeSession(results=[*_deck_lookup(existing), *_save_probes(), *_template_lookup(row)])
+    )
     result = _run_tool(executor, "edit_presentation", {"presentation_id": str(existing.id), "operations": [rename]})
     assert not result.is_error, result.content
     assert renders == [1]
@@ -913,7 +961,9 @@ def test_a_rename_redraws_the_deck_only_when_the_template_footer_shows_the_title
     existing = _existing_row(user_id, template_container_id=template_id)
     fixed = {"footer": "{{event}} - {{classification}}", "variables": BRAND_CHROME["variables"]}
     row = _template_row(template_id, name="Fixed Footer", extra_metadata={"chrome": fixed})
-    _patch_session(monkeypatch, _FakeSession(results=[*_deck_lookup(existing), *_save_probes(), *_template_lookup(row)]))
+    _patch_session(
+        monkeypatch, _FakeSession(results=[*_deck_lookup(existing), *_save_probes(), *_template_lookup(row)])
+    )
     result = _run_tool(executor, "edit_presentation", {"presentation_id": str(existing.id), "operations": [rename]})
     assert not result.is_error, result.content
     assert renders == []
@@ -942,7 +992,9 @@ def test_get_presentation_reads_the_footer_back_with_the_template(monkeypatch):
     existing = _existing_row(user_id, spec, template_container_id=template_id)
     row = _template_row(template_id, name="Filigran Brand Deck", extra_metadata={"chrome": BRAND_CHROME})
     # The deck lookup, the open comments (none), then the template facts.
-    _patch_session(monkeypatch, _FakeSession(results=[*_deck_lookup(existing), _Result(rows=[]), *_template_lookup(row)]))
+    _patch_session(
+        monkeypatch, _FakeSession(results=[*_deck_lookup(existing), _Result(rows=[]), *_template_lookup(row)])
+    )
     _defs, executor = _build_tools(str(user_id))
     text = _run_tool(executor, "get_presentation", {"presentation_id": str(existing.id)}).content
     assert 'Footer: reads "FIC 2026 - Quarterly review - Confidential"' in text
@@ -964,7 +1016,8 @@ def test_the_tool_schema_tells_the_agent_the_footer_is_a_deck_setting():
 
 
 def test_serialize_presentation_carries_the_template_chrome_live():
-    from app.services.presentations import TemplatePalette, serialize_presentation
+    from app.services.presentations import (TemplatePalette,
+                                            serialize_presentation)
 
     user_id = uuid.uuid4()
     existing = _existing_row(user_id)
@@ -1008,7 +1061,8 @@ def test_the_template_chrome_follows_the_readers_visibility_of_the_template():
     is no second load that could fall behind that gate."""
     import asyncio
 
-    from app.services.presentations import resolve_template_palette, serialize_presentation
+    from app.services.presentations import (resolve_template_palette,
+                                            serialize_presentation)
 
     owner = uuid.uuid4()
     template_id = uuid.uuid4()
@@ -1044,14 +1098,15 @@ def test_the_rest_patch_replaces_the_chrome_wholesale_while_update_deck_merges_i
     on either path."""
     import asyncio
 
-    from fastapi import HTTPException
-
     from app.api.v1 import presentations as api
     from app.api.v1.schemas.presentation import PresentationUpdate
+    from fastapi import HTTPException
     from tests.test_presentations import _noop_refresh, _rest_user
 
     owner = uuid.uuid4()
-    spec = validate_spec({**_deck(), "chrome": {"event_label": "FIC 2026", "fields": {"classification": "Confidential"}}})
+    spec = validate_spec(
+        {**_deck(), "chrome": {"event_label": "FIC 2026", "fields": {"classification": "Confidential"}}}
+    )
     deck = _existing_row(owner, copy.deepcopy(spec))
     user = _rest_user(owner)
 
@@ -1060,7 +1115,12 @@ def test_the_rest_patch_replaces_the_chrome_wholesale_while_update_deck_merges_i
 
     # Stale revision: 409, the chrome untouched.
     with pytest.raises(HTTPException) as exc:
-        asyncio.run(_patch(PresentationUpdate(chrome={"fields": {"customer": "ACME"}}, expected_revision=7), _FakeSession(results=_deck_lookup(deck))))
+        asyncio.run(
+            _patch(
+                PresentationUpdate(chrome={"fields": {"customer": "ACME"}}, expected_revision=7),
+                _FakeSession(results=_deck_lookup(deck)),
+            )
+        )
     assert exc.value.status_code == 409
     assert deck.spec["chrome"]["fields"] == {"classification": "Confidential"}
     assert deck.spec["chrome"]["event_label"] == "FIC 2026"

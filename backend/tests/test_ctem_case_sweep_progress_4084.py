@@ -21,7 +21,6 @@ import time
 from typing import Any
 
 import pytest
-
 from app.services import ctem_background_passes as passes
 from app.services import ctem_case_loop as loop
 from tests.test_ctem_pass_deadlines_4063 import _Db, _Redis, _steps
@@ -52,7 +51,8 @@ def redis(monkeypatch: pytest.MonkeyPatch) -> _Redis:
 def world(monkeypatch: pytest.MonkeyPatch, redis: _Redis) -> dict[str, Any]:
     """``_case_sweep`` with a recheck that ignores its deadline and spends the whole pass budget."""
     from app.core import database
-    from app.services import coordination_retention, ctem_case_routing, ctem_scope_gate_store
+    from app.services import (coordination_retention, ctem_case_routing,
+                              ctem_scope_gate_store)
 
     state: dict[str, Any] = {"ran": [], "recheck_deadlines": [], "released": 0}
 
@@ -184,7 +184,8 @@ async def test_a_complete_sweep_counts_every_step(monkeypatch: pytest.MonkeyPatc
 async def test_a_complete_sweep_with_nothing_to_do_is_still_logged(
     monkeypatch: pytest.MonkeyPatch, world: dict[str, Any], caplog: Any
 ) -> None:
-    from app.services import ctem_cases_store, ctem_decision_groups, ctem_retest_launches
+    from app.services import (ctem_cases_store, ctem_decision_groups,
+                              ctem_retest_launches)
 
     async def idle(*_a: Any, **_k: Any) -> dict[str, int]:
         return {"opened": 0, "steps_done": len(loop.SWEEP_STEPS)}

@@ -116,7 +116,8 @@ async def create_agent_copy(
     source_trace_ids: list[uuid.UUID],
 ) -> tuple[uuid.UUID, uuid.UUID]:
     """A hidden copy of *agent_id* (``persona`` replaced when given): ``(copy id, copy agent id)``."""
-    from app.services.health.sandbox.copies import SandboxOverrides, create_sandbox_copy
+    from app.services.health.sandbox.copies import (SandboxOverrides,
+                                                    create_sandbox_copy)
 
     copy = await create_sandbox_copy(
         db,
@@ -161,7 +162,8 @@ async def build_dataset(
     max_entries: int,
 ) -> DatasetBuilt:
     """A Platform Health dataset of *target*'s consented production cases; ``entries`` 0 when none could be built."""
-    from app.services.health.datasets import DatasetBuildError, build_dataset_from_traces
+    from app.services.health.datasets import (DatasetBuildError,
+                                              build_dataset_from_traces)
 
     try:
         built = await build_dataset_from_traces(
@@ -187,12 +189,12 @@ async def launch(
     ``(evaluation, baseline runs, variant runs)``. Level 4 commits the launch and
     holds *tokens* / *cost_usd* on *cycle_id* until it charges what the runs
     spent; ``BudgetUnavailableError`` when level 1 refuses."""
-    from sqlalchemy import select
-
     from app.models.evaluation import EvaluationRun
     from app.services.evaluation.launch import LaunchRefusedError
     from app.services.health.budget import BudgetRefusedError
-    from app.services.health.evaluations import HealthEvaluationError, launch_health_evaluation
+    from app.services.health.evaluations import (HealthEvaluationError,
+                                                 launch_health_evaluation)
+    from sqlalchemy import select
 
     if (baseline.overrides or variant.overrides) and not SUBJECT_OVERLAYS_AVAILABLE:
         raise EvaluationUnavailableError("per-arm overlay")
@@ -227,10 +229,9 @@ async def compare(
     db: AsyncSession, *, baseline_run_ids: list[uuid.UUID], variant_run_ids: list[uuid.UUID]
 ) -> RunsCompared:
     """Level 4's comparison of the two arms' runs once both ended (one run per arm: one model each)."""
-    from sqlalchemy import select
-
     from app.models.evaluation import EvaluationRun
     from app.services.health.evaluations import compare_health_runs
+    from sqlalchemy import select
 
     if not baseline_run_ids or not variant_run_ids:
         raise EvaluationUnavailableError("an arm has no run")

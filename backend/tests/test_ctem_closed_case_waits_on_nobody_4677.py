@@ -14,7 +14,6 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-
 from app.models.ctem_case import CLOSED_STATES, CtemCase, CtemCaseEvent
 from app.services import ctem_case_audit as audit
 from app.services import ctem_cases_store as store

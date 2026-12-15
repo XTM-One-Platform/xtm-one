@@ -19,12 +19,12 @@ recorded" and "made no calls" support different conclusions.
 
 from collections.abc import Mapping
 
-from app.evaluation_metrics.core.contracts import MetricDirection, MetricRollup, MetricStatus
-from app.evaluation_metrics.performance.results import (
-    PerformanceMetadata,
-    PerformanceResult,
-)
-from app.evaluation_metrics.performance.telemetry import CallKind, ExecutionTelemetry
+from app.evaluation_metrics.core.contracts import (MetricDirection,
+                                                   MetricRollup, MetricStatus)
+from app.evaluation_metrics.performance.results import (PerformanceMetadata,
+                                                        PerformanceResult)
+from app.evaluation_metrics.performance.telemetry import (CallKind,
+                                                          ExecutionTelemetry)
 from app.evaluation_metrics.performance.units import MetricUnit
 
 
@@ -40,20 +40,12 @@ def _count_metadata(key: str, label: str, measure: str) -> PerformanceMetadata:
     )
 
 
-MODEL_CALL_COUNT_META = _count_metadata(
-    "performance.counts.model_calls", "Model Calls", "model_calls"
-)
-TOOL_CALL_COUNT_META = _count_metadata(
-    "performance.counts.tool_calls", "Tool Calls", "tool_calls"
-)
-RETRY_COUNT_META = _count_metadata(
-    "performance.counts.retries", "Retries", "retries"
-)
+MODEL_CALL_COUNT_META = _count_metadata("performance.counts.model_calls", "Model Calls", "model_calls")
+TOOL_CALL_COUNT_META = _count_metadata("performance.counts.tool_calls", "Tool Calls", "tool_calls")
+RETRY_COUNT_META = _count_metadata("performance.counts.retries", "Retries", "retries")
 
 
-def _count(
-    telemetry: ExecutionTelemetry, kind: CallKind, metadata: PerformanceMetadata
-) -> PerformanceResult:
+def _count(telemetry: ExecutionTelemetry, kind: CallKind, metadata: PerformanceMetadata) -> PerformanceResult:
     calls = telemetry.agent_calls(kind)
     if calls is None:
         return PerformanceResult(
@@ -62,9 +54,7 @@ def _count(
             detail={"reason": "calls_not_captured"},
             metadata=metadata,
         )
-    return PerformanceResult(
-        status=MetricStatus.scored, value=float(len(calls)), metadata=metadata
-    )
+    return PerformanceResult(status=MetricStatus.scored, value=float(len(calls)), metadata=metadata)
 
 
 def _tool_call_count(telemetry: ExecutionTelemetry) -> PerformanceResult:
@@ -100,9 +90,7 @@ def call_counts(telemetry: ExecutionTelemetry) -> Mapping[str, PerformanceResult
         breakdown.
     """
     return {
-        MODEL_CALL_COUNT_META.key: _count(
-            telemetry, CallKind.model, MODEL_CALL_COUNT_META
-        ),
+        MODEL_CALL_COUNT_META.key: _count(telemetry, CallKind.model, MODEL_CALL_COUNT_META),
         TOOL_CALL_COUNT_META.key: _tool_call_count(telemetry),
     }
 

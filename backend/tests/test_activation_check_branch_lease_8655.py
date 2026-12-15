@@ -16,17 +16,12 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import assignment_engine
 from app.services.assignment_activation_check import (
-    UnresolvedPlaceholderError,
-    condition_met,
-    parse_activation_check,
-    resolved_arguments,
-    run_activation_check,
-    skip_summary,
-)
-from app.tools.base import CallableToolExecutor, CompositeToolExecutor, ToolDefinition, ToolResult
+    UnresolvedPlaceholderError, condition_met, parse_activation_check,
+    resolved_arguments, run_activation_check, skip_summary)
+from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                            ToolDefinition, ToolResult)
 
 LEASE_CHECK = {
     "tool": "get_shared_state",

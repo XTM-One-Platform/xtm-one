@@ -16,18 +16,14 @@ import dataclasses
 
 import httpx
 import pytest
-
 from app.models.investigation import DETAIL_CODE_PARAMS
 from app.services import investigation_packs as packs
 from app.services import investigation_queriers as queriers
-from app.services.investigation_packs import (
-    DISINFO_INFRASTRUCTURE_SLUG,
-    NEWS_OUTLET_KEYWORDS,
-    SourceDefinition,
-    disinfo_infrastructure_pack,
-    plan_for,
-    recommend_packs,
-)
+from app.services.investigation_packs import (DISINFO_INFRASTRUCTURE_SLUG,
+                                              NEWS_OUTLET_KEYWORDS,
+                                              SourceDefinition,
+                                              disinfo_infrastructure_pack,
+                                              plan_for, recommend_packs)
 from app.services.investigation_report import is_quotable
 from app.services.web_fetch import FetchResult
 
@@ -65,9 +61,7 @@ def test_a_url_reaches_the_same_sources_through_its_host():
         "VirusTotal passive DNS",
     ]
     fingerprint = _source(pack, "Site fingerprint")
-    assert fingerprint.fingerprint_url("https://yerevandaily.am/1489-2/") == (
-        "https://yerevandaily.am/"
-    )
+    assert fingerprint.fingerprint_url("https://yerevandaily.am/1489-2/") == ("https://yerevandaily.am/")
     passive = _source(pack, "VirusTotal passive DNS")
     assert passive.query_value("https://yerevandaily.am/1489-2/") == "yerevandaily.am"
 
@@ -127,17 +121,13 @@ def test_the_pack_is_never_chosen_for_the_analyst():
     assert pack.auto_select is False
     assert DISINFO_INFRASTRUCTURE_SLUG not in packs.BUILTIN_PACKS
     for subject_type in ("domain", "url", "ip"):
-        assert DISINFO_INFRASTRUCTURE_SLUG not in {
-            p.slug for p in recommend_packs(subject_type)
-        }
+        assert DISINFO_INFRASTRUCTURE_SLUG not in {p.slug for p in recommend_packs(subject_type)}
     assert "fetches the sites themselves" in pack.description
 
 
 def test_lookups_shared_with_the_general_pack_are_planned_once():
     pack = disinfo_infrastructure_pack(VT)
-    _planned, executable = plan_for(
-        [pack, packs.WEB_GENERAL], "domain", "yerevandaily.am"
-    )
+    _planned, executable = plan_for([pack, packs.WEB_GENERAL], "domain", "yerevandaily.am")
     names = [source.name for _slug, source in executable]
     assert names.count("RDAP registration (domain)") == 1
     assert names.count("Certificate Transparency (crt.sh)") == 1
@@ -183,11 +173,15 @@ def test_the_newsroom_words_keep_the_names_that_read_like_a_newsroom(host, kept)
 
 def test_two_fingerprints_of_one_set_are_one_source():
     a = SourceDefinition(
-        name="A", subject_types=("domain",), kind="site_fingerprint",
+        name="A",
+        subject_types=("domain",),
+        kind="site_fingerprint",
         fingerprint_set="wordpress-media-network",
     )
     b = SourceDefinition(
-        name="B", subject_types=("domain",), kind="site_fingerprint",
+        name="B",
+        subject_types=("domain",),
+        kind="site_fingerprint",
         fingerprint_set="wordpress-media-network",
     )
     assert a.identity() == b.identity()
@@ -245,8 +239,14 @@ _HOSTINGER = {
 def _page(body: str = _PAGE, headers: dict | None = None, url: str = "https://yerevandaily.am/") -> FetchResult:
     raw = body.encode()
     return FetchResult(
-        url=url, title=None, text="", content_type="text/html", status_code=200,
-        char_count=0, body=raw, headers=dict(_HOSTINGER if headers is None else headers),
+        url=url,
+        title=None,
+        text="",
+        content_type="text/html",
+        status_code=200,
+        char_count=0,
+        body=raw,
+        headers=dict(_HOSTINGER if headers is None else headers),
     )
 
 
@@ -261,9 +261,7 @@ async def _fingerprint(monkeypatch, result=None, *, raises=None, subject="yereva
 
     monkeypatch.setattr(queriers, "fetch_and_extract", _fetch)
     source = _source(disinfo_infrastructure_pack(None), "Site fingerprint")
-    outcome = await queriers.make_site_fingerprint_querier()(
-        source, subject, source.describe(subject)
-    )
+    outcome = await queriers.make_site_fingerprint_querier()(source, subject, source.describe(subject))
     return outcome, requested
 
 
@@ -329,9 +327,7 @@ async def test_a_page_too_large_to_test_whole_is_degraded(monkeypatch):
 @pytest.mark.asyncio
 async def test_a_site_that_is_gone_fails_like_any_page(monkeypatch):
     request = httpx.Request("GET", "https://yerevandaily.am/")
-    gone = httpx.HTTPStatusError(
-        "HTTP 404", request=request, response=httpx.Response(404, request=request)
-    )
+    gone = httpx.HTTPStatusError("HTTP 404", request=request, response=httpx.Response(404, request=request))
     outcome, _ = await _fingerprint(monkeypatch, raises=gone)
     assert outcome.error_type == "not_found"
     assert outcome.detail_code == "source.http_status"
@@ -499,9 +495,7 @@ async def _no_key(_integration_id, _user_id):
 
 async def _passive(name: str, subject: str, client_factory, key_loader=_key):
     source = _source(disinfo_infrastructure_pack(VT), name)
-    querier = queriers.make_passive_dns_querier(
-        user_id="u", key_loader=key_loader, client_factory=client_factory
-    )
+    querier = queriers.make_passive_dns_querier(user_id="u", key_loader=key_loader, client_factory=client_factory)
     return await querier(source, subject, source.describe(subject))
 
 
@@ -543,9 +537,7 @@ async def test_an_ip_keeps_the_newsroom_names_and_counts_the_rest():
         ],
         "meta": {"cursor": "next-page"},
     }
-    outcome = await _passive(
-        "VirusTotal co-hosted news domains", "91.239.146.131", _vt(payload=payload, seen=seen)
-    )
+    outcome = await _passive("VirusTotal co-hosted news domains", "91.239.146.131", _vt(payload=payload, seen=seen))
     assert seen[0].url.path == "/api/v3/ip_addresses/91.239.146.131/resolutions"
     assert [e.label for e in outcome.evidence] == [
         "haynewsnow.com",
@@ -559,9 +551,7 @@ async def test_an_ip_keeps_the_newsroom_names_and_counts_the_rest():
     assert outcome.detail_code == "source.passive_dns_filtered_more"
     assert outcome.detail_params == {"kept": 4, "fetched": 5}
     assert set(outcome.detail_params) == DETAIL_CODE_PARAMS[outcome.detail_code]
-    assert outcome.detail == (
-        "4 of 5 resolved sites match the keywords; VirusTotal holds more that were not read"
-    )
+    assert outcome.detail == ("4 of 5 resolved sites match the keywords; VirusTotal holds more that were not read")
     assert outcome.partial is True
 
 
@@ -586,9 +576,7 @@ async def test_no_resolution_is_empty_not_an_error():
 @pytest.mark.asyncio
 async def test_without_a_key_the_caller_may_use_nothing_is_called():
     seen: list[httpx.Request] = []
-    outcome = await _passive(
-        "VirusTotal passive DNS", "yerevandaily.am", _vt(seen=seen), key_loader=_no_key
-    )
+    outcome = await _passive("VirusTotal passive DNS", "yerevandaily.am", _vt(seen=seen), key_loader=_no_key)
     assert seen == []
     assert outcome.error_type == "not_found"
     assert outcome.detail_code == "source.vt_unavailable"
@@ -606,9 +594,7 @@ async def test_no_caller_means_no_key():
     [(401, "auth_error"), (403, "auth_error"), (404, "not_found"), (429, "rate_limited"), (503, "unreachable")],
 )
 async def test_virustotal_failures_map_onto_the_taxonomy(status, expected):
-    outcome = await _passive(
-        "VirusTotal passive DNS", "yerevandaily.am", _vt(status, {"error": {"code": "X"}})
-    )
+    outcome = await _passive("VirusTotal passive DNS", "yerevandaily.am", _vt(status, {"error": {"code": "X"}}))
     assert outcome.error_type == expected
     assert outcome.detail_code == "source.http_status"
 
@@ -775,15 +761,89 @@ async def test_a_sites_panel_host_names_are_one_finding():
 
 def test_the_newsroom_words_keep_most_of_the_reports_domains():
     """Pinned so a change to the words says what it costs in coverage."""
-    report = ["armenianview.am", "haypressinfo.com", "reportarmenia.am", "lratvakanaliq.am", "haynewsnow.com", "armbreaking.com", "lernashkharh.am", "tavushmedia.com", "geghamalerner.am", "armarz.am", "hayapaga.am", "yerkir24.am", "yerevandailynews.am", "armcomment.am", "armtrend.am", "hayhotnews.com", "hayinstant.com", "hayreniknews.am", "mamulservice.am", "hayresearch.am", "teghekatu24.am", "yerevandaily.am", "armlive24.com", "armenianpress.am", "arevmedia.am", "armenianjournal.am", "armenianews24.am", "armreporter.am", "lur360.com", "karevorimasin.am", "hayvoice.am", "zhamarzham.am", "lureriashkharh.am", "zrutsakits.am", "armword.am", "nshanaket.am", "azdar.am", "shiraktesutyun.am", "lratu.com", "24arm.am", "armdailynews.com", "armenianway.am", "hayinfo.am", "hayobserver.com", "khosnak.am", "noymedia.am", "yerevanpress.am", "yerevantimes.am", "presse-alerte.fr", "journalnational.fr", "le-principal-hebdomadaire.fr", "france-reportage.fr", "lyonnais-express.fr", "prisonnierdumacronisme.fr", "lire-lhebdo.fr", "marseillematch.fr", "enpleinessorfr.com", "visiondumonde.net", "lobservateurdujour.fr", "lechiquier24.fr", "republiquelibre.fr", "paris-today.fr", "figaroquotidien.com", "journaldujour.net", "lespartisans.net"]
-    idn = ["լրաբեր.հայ", "այսօր.հայ", "տեսակետ.հայ", "թարմլուրեր.հայ", "հայլրատվություն.հայ",
-           "հայաշխարհ.հայ", "հայմեդիա.հայ", "հայօր.հայ"]
+    report = [
+        "armenianview.am",
+        "haypressinfo.com",
+        "reportarmenia.am",
+        "lratvakanaliq.am",
+        "haynewsnow.com",
+        "armbreaking.com",
+        "lernashkharh.am",
+        "tavushmedia.com",
+        "geghamalerner.am",
+        "armarz.am",
+        "hayapaga.am",
+        "yerkir24.am",
+        "yerevandailynews.am",
+        "armcomment.am",
+        "armtrend.am",
+        "hayhotnews.com",
+        "hayinstant.com",
+        "hayreniknews.am",
+        "mamulservice.am",
+        "hayresearch.am",
+        "teghekatu24.am",
+        "yerevandaily.am",
+        "armlive24.com",
+        "armenianpress.am",
+        "arevmedia.am",
+        "armenianjournal.am",
+        "armenianews24.am",
+        "armreporter.am",
+        "lur360.com",
+        "karevorimasin.am",
+        "hayvoice.am",
+        "zhamarzham.am",
+        "lureriashkharh.am",
+        "zrutsakits.am",
+        "armword.am",
+        "nshanaket.am",
+        "azdar.am",
+        "shiraktesutyun.am",
+        "lratu.com",
+        "24arm.am",
+        "armdailynews.com",
+        "armenianway.am",
+        "hayinfo.am",
+        "hayobserver.com",
+        "khosnak.am",
+        "noymedia.am",
+        "yerevanpress.am",
+        "yerevantimes.am",
+        "presse-alerte.fr",
+        "journalnational.fr",
+        "le-principal-hebdomadaire.fr",
+        "france-reportage.fr",
+        "lyonnais-express.fr",
+        "prisonnierdumacronisme.fr",
+        "lire-lhebdo.fr",
+        "marseillematch.fr",
+        "enpleinessorfr.com",
+        "visiondumonde.net",
+        "lobservateurdujour.fr",
+        "lechiquier24.fr",
+        "republiquelibre.fr",
+        "paris-today.fr",
+        "figaroquotidien.com",
+        "journaldujour.net",
+        "lespartisans.net",
+    ]
+    idn = [
+        "լրաբեր.հայ",
+        "այսօր.հայ",
+        "տեսակետ.հայ",
+        "թարմլուրեր.հայ",
+        "հայլրատվություն.հայ",
+        "հայաշխարհ.հայ",
+        "հայմեդիա.հայ",
+        "հայօր.հայ",
+    ]
     hosts = report + [name.encode("idna").decode() for name in idn]
     assert len(hosts) == 73
     assert sum(NEWS_OUTLET_KEYWORDS.matches(h) for h in hosts) == 56
     # The pivot's point in the demo: every France-campaign domain of the
     # report survives the triage on the IP it shares with the network.
-    french = report[report.index("presse-alerte.fr"):]
+    french = report[report.index("presse-alerte.fr") :]
     assert len(french) == 17
     assert [h for h in french if not NEWS_OUTLET_KEYWORDS.matches(h)] == []
 
@@ -867,9 +927,7 @@ async def test_a_site_that_trickles_its_page_past_the_deadline_is_a_timeout(monk
 @pytest.mark.asyncio
 async def test_the_deadline_covers_the_http_fallback_too(monkeypatch):
     requested: list[str] = []
-    monkeypatch.setattr(
-        queriers, "fetch_and_extract", _trickle(requested, {"https": httpx.ConnectError("refused")})
-    )
+    monkeypatch.setattr(queriers, "fetch_and_extract", _trickle(requested, {"https": httpx.ConnectError("refused")}))
     source = _source(disinfo_infrastructure_pack(None), "Site fingerprint")
     querier = queriers.make_site_fingerprint_querier(deadline=0.05)
     outcome = await querier(source, "yerevandaily.am", source.describe("yerevandaily.am"))
@@ -897,9 +955,7 @@ def _slow_vt(pages: dict, *, seen: list, slow_on: str):
 
 
 async def _passive_with(source: SourceDefinition, subject: str, client_factory, **options):
-    querier = queriers.make_passive_dns_querier(
-        user_id="u", key_loader=_key, client_factory=client_factory, **options
-    )
+    querier = queriers.make_passive_dns_querier(user_id="u", key_loader=_key, client_factory=client_factory, **options)
     return await querier(source, subject, source.describe(subject))
 
 
@@ -908,9 +964,7 @@ async def test_a_paging_read_the_deadline_cuts_keeps_its_pages_and_says_more_exi
     seen: list[httpx.Request] = []
     pages = {"": _vt_page(["hayinfo.am"], "p2")}
     source = _source(disinfo_infrastructure_pack(VT), "VirusTotal co-hosted news domains")
-    outcome = await _passive_with(
-        source, "2.56.204.6", _slow_vt(pages, seen=seen, slow_on="p2"), deadline=0.05
-    )
+    outcome = await _passive_with(source, "2.56.204.6", _slow_vt(pages, seen=seen, slow_on="p2"), deadline=0.05)
     assert [r.url.params.get("cursor") for r in seen] == [None, "p2"]
     assert outcome.error_type is None
     assert [e.label for e in outcome.evidence] == ["hayinfo.am"]
@@ -1019,9 +1073,7 @@ async def test_a_short_retry_after_between_pages_is_waited_out():
     seen: list[httpx.Request] = []
     pages = {"": _vt_page(["hayinfo.am"], "p2"), "p2": _vt_page(["lur360.com"], None)}
     source = _source(disinfo_infrastructure_pack(VT), "VirusTotal co-hosted news domains")
-    outcome = await _passive_with(
-        source, "2.56.204.6", _limited_vt(pages, seen=seen, retry_after="0", on="p2")
-    )
+    outcome = await _passive_with(source, "2.56.204.6", _limited_vt(pages, seen=seen, retry_after="0", on="p2"))
     assert [r.url.params.get("cursor") for r in seen] == [None, "p2", "p2"]
     assert [e.label for e in outcome.evidence] == ["hayinfo.am", "lur360.com"]
     assert outcome.partial is False
@@ -1034,9 +1086,7 @@ async def test_a_long_retry_after_keeps_what_was_read():
     seen: list[httpx.Request] = []
     pages = {"": _vt_page(["hayinfo.am"], "p2"), "p2": _vt_page(["lur360.com"], None)}
     source = _source(disinfo_infrastructure_pack(VT), "VirusTotal co-hosted news domains")
-    outcome = await _passive_with(
-        source, "2.56.204.6", _limited_vt(pages, seen=seen, retry_after="60", on="p2")
-    )
+    outcome = await _passive_with(source, "2.56.204.6", _limited_vt(pages, seen=seen, retry_after="60", on="p2"))
     assert [r.url.params.get("cursor") for r in seen] == [None, "p2"]
     assert [e.label for e in outcome.evidence] == ["hayinfo.am"]
     assert outcome.partial is True

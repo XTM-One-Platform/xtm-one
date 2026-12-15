@@ -19,14 +19,9 @@ import logging
 from unittest.mock import patch
 
 from app.services.langfuse_tracing import (
-    _install_langfuse_bad_request_filter,
-    _LangfuseBadRequestFilter,
-    _sanitize_for_langfuse,
-    _strip_null_bytes,
-    end_span,
-    end_trace,
-    make_retry_attempt_observer,
-)
+    _install_langfuse_bad_request_filter, _LangfuseBadRequestFilter,
+    _sanitize_for_langfuse, _strip_null_bytes, end_span, end_trace,
+    make_retry_attempt_observer)
 
 # ---------------------------------------------------------------------------
 # _strip_null_bytes
@@ -274,9 +269,7 @@ class TestEndTraceSanitization:
         with patch("app.services.tracing.dispatcher.submit_trace_for_flush"):
             end_trace(ctx, error="boom\u0000!")
         assert span.trace_io[0]["output"] == "ERROR: boom!"
-        status_messages = [
-            u["status_message"] for u in span.updates if "status_message" in u
-        ]
+        status_messages = [u["status_message"] for u in span.updates if "status_message" in u]
         assert status_messages == ["boom!"]
 
 
@@ -287,9 +280,7 @@ class TestEndSpanErrorSanitization:
         span = _FakeSpan()
         ctx = {"trace": span, "generation": None, "parent_ctx": None}
         end_span(ctx, error="HTTP 502: bad\u0000gateway body")
-        status_messages = [
-            u["status_message"] for u in span.updates if "status_message" in u
-        ]
+        status_messages = [u["status_message"] for u in span.updates if "status_message" in u]
         assert status_messages == ["HTTP 502: badgateway body"]
 
 
@@ -417,6 +408,5 @@ class TestInstallLangfuseBadRequestFilter:
         sdk_logger = logging.getLogger("langfuse")
         installed = [f for f in sdk_logger.filters if isinstance(f, _LangfuseBadRequestFilter)]
         assert installed, (
-            "_LangfuseBadRequestFilter must be installed at module load time "
-            "so it intercepts early SDK errors"
+            "_LangfuseBadRequestFilter must be installed at module load time so it intercepts early SDK errors"
         )

@@ -12,9 +12,8 @@ from __future__ import annotations
 import inspect
 
 import pytest
-from fastapi import HTTPException
-
 from app.services import persistent_memory as pm
+from fastapi import HTTPException
 
 # ── The target-free guard ────────────────────────────────────────────────────
 
@@ -175,9 +174,7 @@ def test_skip_fork_is_enforced_in_persist_memory_before_insert():
 
     assert "tradecraft_skip_fork_reason(content)" in before_lock
     assert "tradecraft_skip_fork_reason(content)" in after_lock
-    assert after_lock.index("tradecraft_skip_fork_reason(content)") < after_lock.index(
-        "db.add(entry)"
-    )
+    assert after_lock.index("tradecraft_skip_fork_reason(content)") < after_lock.index("db.add(entry)")
 
 
 # ── Enforcement lives in persist_memory, not in the tool layer ───────────────
@@ -196,9 +193,7 @@ def test_run_context_is_required_at_the_write_funnel_not_just_the_tool():
     assert "in_tradecraft_run_context()" in src
     assert "TradecraftNotAuthorizedError" in src
     # Authorization before the content is validated or persisted.
-    assert src.index("in_tradecraft_run_context()") < src.index(
-        "tradecraft_leak_reason("
-    )
+    assert src.index("in_tradecraft_run_context()") < src.index("tradecraft_leak_reason(")
 
 
 def test_unauthorized_refusal_is_actionable():
@@ -221,9 +216,7 @@ async def test_tradecraft_write_outside_a_run_is_refused_by_the_funnel():
 
     assert not pm.in_tradecraft_run_context()
 
-    _defs, executor = build_memory_store_tool(
-        "agent-1", "user-1", source="chat", allow_tradecraft=True
-    )
+    _defs, executor = build_memory_store_tool("agent-1", "user-1", source="chat", allow_tradecraft=True)
     result = await executor.execute_tool(
         ToolCall(
             id="call-1",
@@ -333,13 +326,9 @@ def test_only_designated_builtin_agents_may_write_tradecraft():
     """
     from app.services.builtin_tools import is_tradecraft_writer_agent
 
-    assert is_tradecraft_writer_agent(
-        "openaev-attack-path-orchestrator", is_builtin=True
-    )
+    assert is_tradecraft_writer_agent("openaev-attack-path-orchestrator", is_builtin=True)
     # A user-created agent cannot claim the slug: the builtin flag is required.
-    assert not is_tradecraft_writer_agent(
-        "openaev-attack-path-orchestrator", is_builtin=False
-    )
+    assert not is_tradecraft_writer_agent("openaev-attack-path-orchestrator", is_builtin=False)
     assert not is_tradecraft_writer_agent("openaev-payload-creator", is_builtin=True)
     assert not is_tradecraft_writer_agent("some-user-agent", is_builtin=True)
     assert not is_tradecraft_writer_agent(None, is_builtin=True)
@@ -554,9 +543,7 @@ async def test_a_named_generation_agent_resolves_even_when_disable_chat():
     agent = _FakeAgent("aev-phishing-landing-page-generator")
     session = _CapturingSession(agent=agent)
 
-    resolved = await platform._resolve_platform_agent(
-        session, "aev-phishing-landing-page-generator"
-    )
+    resolved = await platform._resolve_platform_agent(session, "aev-phishing-landing-page-generator")
 
     assert resolved is agent
     # Exactly one query - the slug lookup - and it does NOT exclude disable_chat.
@@ -576,9 +563,7 @@ async def test_a_named_slug_that_misses_is_a_404_never_a_substitution():
 
     session = _CapturingSession(agent=None)
     with pytest.raises(HTTPException):
-        await platform._resolve_platform_agent(
-            session, "aev-phishing-landing-page-generator"
-        )
+        await platform._resolve_platform_agent(session, "aev-phishing-landing-page-generator")
 
     assert len(session.statements) == 1
 
@@ -610,9 +595,7 @@ async def test_the_orchestrator_stays_resolvable_for_its_own_run_endpoints():
     from app.api.v1 import platform
 
     session = _CapturingSession(agent=object())
-    await platform._resolve_orchestrator_agent(
-        session, "openaev-attack-path-orchestrator"
-    )
+    await platform._resolve_orchestrator_agent(session, "openaev-attack-path-orchestrator")
 
     assert not _filters_on_disable_chat(session.statements[0])
     # One statement only: an exact match, never a fallback.
@@ -684,9 +667,7 @@ def test_single_label_hosts_are_refused_when_the_run_declares_them():
     """
     token = pm.set_tradecraft_run_context(["dc01", "DESKTOP-1"])
     try:
-        assert pm.tradecraft_leak_reason("dc01 is vulnerable to the relay") == (
-            "a target from the current run's scope"
-        )
+        assert pm.tradecraft_leak_reason("dc01 is vulnerable to the relay") == ("a target from the current run's scope")
         # Case-insensitive, and matched on a boundary rather than as a substring.
         assert pm.tradecraft_leak_reason("desktop-1 fell over") is not None
         # A lesson that merely shares a fragment is still fine.
@@ -942,12 +923,8 @@ def test_an_in_flight_write_is_revalidated_against_the_current_perimeter():
     assert "tradecraft_leak_reason(content)" in after_lock
     assert "tradecraft_skip_fork_reason(content)" in after_lock
     # Re-validated BEFORE the row is created, not merely before the commit.
-    assert after_lock.index("tradecraft_leak_reason(content)") < after_lock.index(
-        "db.add(entry)"
-    )
-    assert after_lock.index("tradecraft_skip_fork_reason(content)") < after_lock.index(
-        "db.add(entry)"
-    )
+    assert after_lock.index("tradecraft_leak_reason(content)") < after_lock.index("db.add(entry)")
+    assert after_lock.index("tradecraft_skip_fork_reason(content)") < after_lock.index("db.add(entry)")
 
 
 def test_suspend_and_resume_are_visible_across_tasks():
@@ -979,9 +956,7 @@ def test_scope_view_harvest_is_shared_with_the_scope_tools():
     """One definition of "what counts as a target" for seeding and for mid-cycle sync."""
     from app.services.autonomous_pentest import scope_view_identifiers
 
-    names = scope_view_identifiers(
-        {"allowlist": [{"name": "dc01"}], "denylist": [{"name": "payroll-srv"}]}
-    )
+    names = scope_view_identifiers({"allowlist": [{"name": "dc01"}], "denylist": [{"name": "payroll-srv"}]})
 
     assert names == {"dc01", "payroll-srv"}
     # Tolerates the shapes a failed or malformed read produces.
@@ -1135,9 +1110,7 @@ def test_scope_harvest_reads_the_key_the_run_payload_actually_carries():
     """
     from app.services.autonomous_pentest import _run_target_identifiers
 
-    names = _run_target_identifiers(
-        {"scope": [{"type": "MANUAL", "id": "dc01"}]}, live_scope=None
-    )
+    names = _run_target_identifiers({"scope": [{"type": "MANUAL", "id": "dc01"}]}, live_scope=None)
 
     assert "dc01" in names
 
@@ -1202,9 +1175,7 @@ def test_heartbeat_resyncs_scope_into_the_guard_out_of_band():
     cycle_src = inspect.getsource(ap.run_autonomous_cycle)
     # Context established BEFORE the heartbeat task is created, so the task shares
     # the same target-set object and can extend it in place.
-    assert cycle_src.index("set_tradecraft_run_context(") < cycle_src.index(
-        "_heartbeat_loop("
-    )
+    assert cycle_src.index("set_tradecraft_run_context(") < cycle_src.index("_heartbeat_loop(")
     # ...and only when a context actually exists (a fail-closed cycle syncs nothing).
     assert "sync_tradecraft=tradecraft_token is not None" in cycle_src
 

@@ -14,25 +14,19 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-
 from app.api.v1 import security_audit
 from app.api.v1.nova_rules import _to_response, nova_engine_status
 from app.models.embedding import EMBEDDING_DIMENSIONS
 from app.services import nova_calibration, nova_engine
-from app.services.nova_calibration import (
-    CALIBRATIONS,
-    REFERENCE,
-    REFERENCE_BASELINE,
-    REFERENCE_MODEL,
-    REFERENCE_SPAN,
-    calibrate_score,
-    calibration_set_version,
-    calibration_status,
-    derive_calibration,
-    is_calibrated,
-    load_calibration_set,
-)
-from app.services.nova_guard import NovaRuleError, has_semantic_patterns, parse_rule
+from app.services.nova_calibration import (CALIBRATIONS, REFERENCE,
+                                           REFERENCE_BASELINE, REFERENCE_MODEL,
+                                           REFERENCE_SPAN, calibrate_score,
+                                           calibration_set_version,
+                                           calibration_status,
+                                           derive_calibration, is_calibrated,
+                                           load_calibration_set)
+from app.services.nova_guard import (NovaRuleError, has_semantic_patterns,
+                                     parse_rule)
 
 #: The labelled set's content, pinned to its version: a change to the texts is
 #: a new version, and every shipped entry must then be measured again.
@@ -399,18 +393,15 @@ async def test_an_override_saved_for_another_provider_is_not_sent_to_this_one(mo
     _scoring_env(monkeypatch, provider, provider_id="cfg-now")
     rule = SimpleNamespace(semantics={"$s": _Pattern("pattern")})
 
-    await nova_engine._precompute_semantics(
-        None, "prompt", [rule], "mistral-embed", semantic_provider_id="cfg-before"
-    )
+    await nova_engine._precompute_semantics(None, "prompt", [rule], "mistral-embed", semantic_provider_id="cfg-before")
 
     assert set(provider.asked) == {"embed-1"}
 
 
 @pytest.mark.asyncio
 async def test_saving_an_override_checks_the_platform_provider_embeds_with_it(monkeypatch):
-    from fastapi import HTTPException
-
     from app.api.v1.nova_rules import _semantic_override_provider
+    from fastapi import HTTPException
 
     _scoring_env(monkeypatch, _PickyProvider({"text-embedding-3-large"}), provider_id="cfg-9")
     assert await _semantic_override_provider(None, "text-embedding-3-large") == "cfg-9"
@@ -439,9 +430,8 @@ async def test_saving_an_override_checks_the_platform_provider_embeds_with_it(mo
 
 @pytest.mark.asyncio
 async def test_a_provider_failure_during_the_check_is_not_called_an_invalid_model(monkeypatch):
-    from fastapi import HTTPException
-
     from app.api.v1.nova_rules import _semantic_override_provider
+    from fastapi import HTTPException
 
     class _Down(_Provider):
         async def embed(self, text, model=None):
@@ -491,9 +481,7 @@ async def test_the_scoring_carries_the_length_the_provider_asks_for(monkeypatch,
 
 
 _SEMANTIC_RULE = (
-    'rule Semantic { meta: category = "Test"\n'
-    '  semantics: $s = "a pattern" (0.4)\n'
-    "  condition: semantics.$s }"
+    'rule Semantic { meta: category = "Test"\n  semantics: $s = "a pattern" (0.4)\n  condition: semantics.$s }'
 )
 _KEYWORD_RULE = 'rule Keyword { meta: category = "Test"\n  keywords: $k = "placeholder"\n  condition: keywords.$k }'
 
@@ -534,7 +522,9 @@ def test_a_rule_says_whether_it_has_semantics():
         (None, False, None, None),
     ],
 )
-async def test_the_engine_status_reports_the_scoring_models_calibration(monkeypatch, model, calibrated, ignored, reason):
+async def test_the_engine_status_reports_the_scoring_models_calibration(
+    monkeypatch, model, calibrated, ignored, reason
+):
     async def _models(_db):
         return nova_engine.NovaModels()
 

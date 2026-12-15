@@ -14,20 +14,19 @@ from typing import Any, cast
 
 import httpx
 import pytest
-
 from app.api.v1.integration_catalog import PROVIDER_CATALOG, build_dummy_token
 from app.integrations import http as http_mod
 from app.integrations.providers import airwallex
 from app.integrations.providers.airwallex import _client, _tools
-from app.integrations.providers.airwallex._client import build_airwallex_token, parse_airwallex_token
-from app.integrations.providers.airwallex.webhooks import (
-    EVENT_TYPES,
-    TRIGGER_EVENTS,
-    is_delivery,
-    trigger_event,
-    verify_signature,
-)
-from app.services.integration_read_only import integration_tool_access, withhold_write_tools
+from app.integrations.providers.airwallex._client import (
+    build_airwallex_token, parse_airwallex_token)
+from app.integrations.providers.airwallex.webhooks import (EVENT_TYPES,
+                                                           TRIGGER_EVENTS,
+                                                           is_delivery,
+                                                           trigger_event,
+                                                           verify_signature)
+from app.services.integration_read_only import (integration_tool_access,
+                                                withhold_write_tools)
 from app.services.integration_tools import PROVIDER_TOOLS
 from app.tools.base import CallableToolExecutor, ToolDefinition
 

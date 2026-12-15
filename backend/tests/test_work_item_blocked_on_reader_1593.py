@@ -13,11 +13,11 @@ import uuid
 from types import SimpleNamespace
 from typing import Any
 
-import pytest
-from sqlalchemy.dialects import postgresql
-
 import app.services.work_item as wi_service
-from app.services.company_managed_writes import CompanyManagedWriter, agent_writer, person_writer
+import pytest
+from app.services.company_managed_writes import (CompanyManagedWriter,
+                                                 agent_writer, person_writer)
+from sqlalchemy.dialects import postgresql
 
 AGENT = uuid.uuid4()
 CM_AGENT = agent_writer(is_company_managed=True, agent_id=AGENT)

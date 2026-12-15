@@ -13,7 +13,6 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import fleet_docs
 from app.services import fleet_practice_suggestions as practice
 

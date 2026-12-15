@@ -23,28 +23,26 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from typing import Any
 
-import pytest
-
 import app.services.builtin_tools as builtin_tools_module
+import pytest
 from app.api.v1 import public_catalog as public_catalog_api
 from app.api.v1 import public_chat
 from app.models.agent import Agent
-from app.services import agent_chat, assignment_engine, evaluation_engine, sub_agent, vector
-from app.services.builtin_tools import build_agent_builder_tool, build_sub_agent_tools
+from app.services import (agent_chat, assignment_engine, evaluation_engine,
+                          sub_agent, vector)
+from app.services.builtin_tools import (build_agent_builder_tool,
+                                        build_sub_agent_tools)
 from app.services.builtin_tools.agent_builder import (
-    UPDATE_AGENT_ONLY_FIELDS,
-    _parse_group_sharing_args,
-)
-from app.services.builtin_tools.handover import owned_target_resolver, resolve_owned_delegation_target
-from app.services.integration_read_only import (
-    READ_ONLY_CONTEXT_KEY,
-    carried_read_only,
-    integration_tool_access,
-    parse_integration_read_only,
-    read_only_integration_ids,
-    unbound_read_only_entries,
-    withhold_write_tools,
-)
+    UPDATE_AGENT_ONLY_FIELDS, _parse_group_sharing_args)
+from app.services.builtin_tools.handover import (
+    owned_target_resolver, resolve_owned_delegation_target)
+from app.services.integration_read_only import (READ_ONLY_CONTEXT_KEY,
+                                                carried_read_only,
+                                                integration_tool_access,
+                                                parse_integration_read_only,
+                                                read_only_integration_ids,
+                                                unbound_read_only_entries,
+                                                withhold_write_tools)
 from app.tools.base import CallableToolExecutor, ToolCall, ToolDefinition
 
 LINKEDIN_A, LINKEDIN_B = str(uuid.uuid4()), str(uuid.uuid4())
@@ -144,9 +142,7 @@ def test_only_bound_integrations_are_read_only():
         integration_read_only={"linkedin": [LINKEDIN_A], "planhat": [PLANHAT]},
     )
     assert read_only_integration_ids(agent) == {LINKEDIN_A}
-    assert unbound_read_only_entries(agent.integration_read_only, agent.integration_bindings) == [
-        f"planhat:{PLANHAT}"
-    ]
+    assert unbound_read_only_entries(agent.integration_read_only, agent.integration_bindings) == [f"planhat:{PLANHAT}"]
 
 
 def test_a_catalog_clone_carries_the_read_only_mark_onto_the_installers_choice():
@@ -206,7 +202,8 @@ _WRITE_VERBS = {"create", "update", "delete", "send", "post", "transition", "upl
 def test_every_tool_of_the_provider_registry_is_read_or_write():
     """The one classifier names every integration tool's access, and agrees
     with the catalog badge; a name made of a write verb is never a read."""
-    from app.api.v1.integration_catalog import build_dummy_token, build_provider_tools
+    from app.api.v1.integration_catalog import (build_dummy_token,
+                                                build_provider_tools)
     from app.services.integration_tools import PROVIDER_TOOLS
     from app.services.tool_classification import READ_VERBS
     from app.tools.base import CallableToolExecutor
@@ -227,9 +224,7 @@ def test_every_tool_of_the_provider_registry_is_read_or_write():
             assert access in ("read", "write")
             assert access == tool.tool_type, (provider, tool.name)
             tokens = tool.name.lower().split("_")
-            if tokens[0] in _WRITE_VERBS or (
-                tokens[0] not in READ_VERBS and _WRITE_VERBS & set(tokens)
-            ):
+            if tokens[0] in _WRITE_VERBS or (tokens[0] not in READ_VERBS and _WRITE_VERBS & set(tokens)):
                 assert access == "write", (provider, tool.name)
 
 
@@ -466,9 +461,7 @@ async def test_a_builder_agent_delegates_to_an_agent_it_just_created(monkeypatch
 @pytest.mark.asyncio
 async def test_an_owned_peer_of_another_type_is_still_refused(monkeypatch):
     owned = _owned()
-    (_definitions, executor), created = _spawn_tools(
-        monkeypatch, owned, handover_type_map={str(owned.id): "consult"}
-    )
+    (_definitions, executor), created = _spawn_tools(monkeypatch, owned, handover_type_map={str(owned.id): "consult"})
 
     result = await executor.execute_tool(
         ToolCall(id="1", name="spawn_background_task", arguments={"agent_id": owned.slug, "task": "Brief me."})
@@ -892,7 +885,8 @@ async def test_run_agent_once_caps_the_files_of_one_message(monkeypatch):
 
 def test_task_turn_file_refs_names_the_held_files_in_order():
     from app.llm.base import FileRef
-    from app.services.sub_agent_files import TURN_FILE_IDS_KEY, task_turn_file_refs
+    from app.services.sub_agent_files import (TURN_FILE_IDS_KEY,
+                                              task_turn_file_refs)
     from app.tools.base import FileContext
 
     a, b, c = (str(uuid.uuid4()) for _ in range(3))

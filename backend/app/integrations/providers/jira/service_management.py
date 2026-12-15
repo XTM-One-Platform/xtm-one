@@ -13,18 +13,12 @@ from typing import Any
 
 from app.integrations.file_delivery import read_pipe_file, uploaded_file_answer
 from app.services.content_safety import single_line
-from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.base import (CallableToolExecutor, FileContext, ToolDefinition,
+                            ToolResult)
 
-from ._common import (
-    _SOURCE,
-    body_text,
-    clamp,
-    comment_body,
-    jsm,
-    truncate,
-    truncate_body,
-)
+from ._common import _SOURCE, body_text, clamp, comment_body
 from ._common import jira_request as _request
+from ._common import jsm, truncate, truncate_body
 
 _REQUEST_STATUS = ("OPEN_REQUESTS", "CLOSED_REQUESTS", "ALL_REQUESTS")
 
@@ -104,9 +98,7 @@ def _answered_approval(issue_key: str, approval_id: str, decision: str, resp: An
     return "\n".join(lines)
 
 
-def register(
-    base: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(base: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     api = jsm(base)
 
     async def list_jira_service_desks(count: int = 50) -> str:
@@ -125,10 +117,7 @@ def register(
             return "No service desks found."
         lines = [f"Service desks ({len(desks)}):"]
         for d in desks:
-            lines.append(
-                f"  #{d.get('id', '?')} {d.get('projectName', '?')} "
-                f"(key: {d.get('projectKey', '?')})"
-            )
+            lines.append(f"  #{d.get('id', '?')} {d.get('projectName', '?')} (key: {d.get('projectKey', '?')})")
         return "\n".join(lines)
 
     async def list_jira_request_types(service_desk_id: int, count: int = 50) -> str:
@@ -147,15 +136,10 @@ def register(
             return f"No request types for service desk {service_desk_id}."
         lines = [f"Request types for service desk {service_desk_id} ({len(types)}):"]
         for t in types:
-            lines.append(
-                f"  #{t.get('id', '?')} {t.get('name', '?')} - "
-                f"{truncate(t.get('description') or '', 100)}"
-            )
+            lines.append(f"  #{t.get('id', '?')} {t.get('name', '?')} - {truncate(t.get('description') or '', 100)}")
         return "\n".join(lines)
 
-    async def get_jira_request_type_fields(
-        service_desk_id: int, request_type_id: int
-    ) -> str:
+    async def get_jira_request_type_fields(service_desk_id: int, request_type_id: int) -> str:
         """Discover the fields (incl. custom + required + allowed values) for creating a JSM request.
 
         The JSM analogue of get_jira_create_fields - use it to learn the
@@ -213,9 +197,7 @@ def register(
         }
         if reporter_account_id:
             payload["raiseOnBehalfOf"] = reporter_account_id
-        resp, err = await _request(
-            "post", f"{api}/request", "create service request", headers=headers, json=payload
-        )
+        resp, err = await _request("post", f"{api}/request", "create service request", headers=headers, json=payload)
         if err:
             return err
         req = resp.json()
@@ -241,9 +223,7 @@ def register(
             params["requestStatus"] = request_status
         if search_term:
             params["searchTerm"] = search_term
-        resp, err = await _request(
-            "get", f"{api}/request", "list service requests", headers=headers, params=params
-        )
+        resp, err = await _request("get", f"{api}/request", "list service requests", headers=headers, params=params)
         if err:
             return err
         requests = resp.json().get("values", [])
@@ -258,9 +238,7 @@ def register(
                 if fv.get("fieldId") == "summary":
                     summary = fv.get("value", "")
                     break
-            lines.append(
-                f"  {r.get('issueKey', '?')} [{status}] {summary} (reporter: {reporter})"
-            )
+            lines.append(f"  {r.get('issueKey', '?')} [{status}] {summary} (reporter: {reporter})")
         return "\n".join(lines)
 
     async def get_jira_service_request(issue_key: str) -> str:
@@ -289,11 +267,7 @@ def register(
             # Rich text (the request description, an ADF document) is a body,
             # not a short field value: give it the body cap.
             is_body = fv.get("fieldId") == "description" or isinstance(value, dict)
-            rendered = (
-                (truncate_body(body_text(value)) if is_body else truncate(body_text(value)))
-                if value
-                else ""
-            )
+            rendered = (truncate_body(body_text(value)) if is_body else truncate(body_text(value))) if value else ""
             if rendered:
                 lines.append(f"  {label}: {rendered}")
         comment_data = req.get("comment") or {}
@@ -333,9 +307,7 @@ def register(
                 return ToolResult(tool_call_id="", content=piped, is_error=True)
             data, filename, mime_type = piped
             files.append((file_id, data, filename, mime_type))
-        resp, err = await _request(
-            "get", f"{api}/request/{issue_key}", f"read request {issue_key}", headers=headers
-        )
+        resp, err = await _request("get", f"{api}/request/{issue_key}", f"read request {issue_key}", headers=headers)
         if err:
             return err
         desk_id = str((resp.json() or {}).get("serviceDeskId") or "").strip()
@@ -354,7 +326,11 @@ def register(
             if err:
                 return f"{err}\nNothing was attached to {issue_key} and no comment was added."
             temporary = (resp.json() or {}).get("temporaryAttachments") or []
-            temp_id = str(temporary[0].get("temporaryAttachmentId") or "") if temporary and isinstance(temporary[0], dict) else ""
+            temp_id = (
+                str(temporary[0].get("temporaryAttachmentId") or "")
+                if temporary and isinstance(temporary[0], dict)
+                else ""
+            )
             if not temp_id:
                 return (
                     f"Error: Jira returned no temporary attachment id for file {file_id}; "
@@ -376,7 +352,9 @@ def register(
             return f"{err}\nNo comment was added to {issue_key}."
         created = resp.json() or {}
         comment_id = (created.get("comment") or {}).get("id") if isinstance(created.get("comment"), dict) else None
-        raw_values = (created.get("attachments") or {}).get("values") if isinstance(created.get("attachments"), dict) else None
+        raw_values = (
+            (created.get("attachments") or {}).get("values") if isinstance(created.get("attachments"), dict) else None
+        )
         values = [a for a in raw_values or [] if isinstance(a, dict)]
         visibility = "public" if is_public else "internal"
         shared = ", ".join(f"file {fid}" for fid, *_ in files)
@@ -426,9 +404,7 @@ def register(
             return err
         return f"Comment added to request {issue_key} ({'public' if is_public else 'internal'})."
 
-    async def transition_jira_service_request(
-        issue_key: str, transition_id: str = "", comment: str = ""
-    ) -> str:
+    async def transition_jira_service_request(issue_key: str, transition_id: str = "", comment: str = "") -> str:
         """List or perform customer transitions on a JSM request.
 
         Without transition_id, lists the available customer transitions. With
@@ -492,9 +468,7 @@ def register(
             people = resp.json().get("values", [])
             if not people:
                 return f"{issue_key} has no participants."
-            names = [
-                f"{p.get('displayName', '?')} ({p.get('accountId', '?')})" for p in people
-            ]
+            names = [f"{p.get('displayName', '?')} ({p.get('accountId', '?')})" for p in people]
             return f"Participants of {issue_key}: " + ", ".join(names)
         if action in ("add_participants", "remove_participants"):
             ids = _account_ids(account_ids)
@@ -569,9 +543,7 @@ def register(
             "remove_participants, sla, list_approvals, answer_approval."
         )
 
-    async def list_jira_service_desk_queues(
-        service_desk_id: int, queue_id: int = 0, count: int = 30
-    ) -> str:
+    async def list_jira_service_desk_queues(service_desk_id: int, queue_id: int = 0, count: int = 30) -> str:
         """List a service desk's queues, or the issues in a specific queue (queue_id)."""
         if queue_id:
             resp, err = await _request(
@@ -590,9 +562,7 @@ def register(
             for issue in issues:
                 fields = issue.get("fields") or {}
                 status = (fields.get("status") or {}).get("name", "?")
-                lines.append(
-                    f"  {issue.get('key', '?')} [{status}] {fields.get('summary', '?')}"
-                )
+                lines.append(f"  {issue.get('key', '?')} [{status}] {fields.get('summary', '?')}")
             return "\n".join(lines)
         resp, err = await _request(
             "get",
@@ -608,10 +578,7 @@ def register(
             return f"No queues for service desk {service_desk_id}."
         lines = [f"Queues for service desk {service_desk_id} ({len(queues)}):"]
         for q in queues:
-            lines.append(
-                f"  #{q.get('id', '?')} {q.get('name', '?')} "
-                f"({q.get('issueCount', '?')} issues)"
-            )
+            lines.append(f"  #{q.get('id', '?')} {q.get('name', '?')} ({q.get('issueCount', '?')} issues)")
         lines.append("\nTip: pass queue_id to list the issues in a queue.")
         return "\n".join(lines)
 
@@ -683,9 +650,7 @@ def register(
             users = resp.json().get("values", [])
             if not users:
                 return f"Organization {organization_id} has no users."
-            names = [
-                f"{u.get('displayName', '?')} ({u.get('accountId', '?')})" for u in users
-            ]
+            names = [f"{u.get('displayName', '?')} ({u.get('accountId', '?')})" for u in users]
             return f"Users in organization {organization_id}: " + ", ".join(names)
         if action in ("add_users", "remove_users"):
             if not organization_id:
@@ -705,14 +670,9 @@ def register(
                 return err
             verb = "Added" if action == "add_users" else "Removed"
             return f"{verb} {len(ids)} user(s) on organization {organization_id}."
-        return (
-            f"Unknown action '{action}'. Valid: list, create, delete, list_users, "
-            "add_users, remove_users."
-        )
+        return f"Unknown action '{action}'. Valid: list, create, delete, list_users, add_users, remove_users."
 
-    async def list_jira_kb_articles(
-        service_desk_id: int, query: str = "", count: int = 20
-    ) -> str:
+    async def list_jira_kb_articles(service_desk_id: int, query: str = "", count: int = 20) -> str:
         """Search the knowledge base articles linked to a service desk."""
         params: dict[str, Any] = {"limit": clamp(count, 20, 100)}
         if query:
@@ -743,12 +703,8 @@ def register(
     executor.register("create_jira_service_request", create_jira_service_request)
     executor.register("list_jira_service_requests", list_jira_service_requests)
     executor.register("get_jira_service_request", get_jira_service_request)
-    executor.register(
-        "add_jira_service_request_comment", add_jira_service_request_comment
-    )
-    executor.register(
-        "transition_jira_service_request", transition_jira_service_request
-    )
+    executor.register("add_jira_service_request_comment", add_jira_service_request_comment)
+    executor.register("transition_jira_service_request", transition_jira_service_request)
     executor.register("manage_jira_service_request", manage_jira_service_request)
     executor.register("list_jira_service_desk_queues", list_jira_service_desk_queues)
     executor.register("manage_jira_organization", manage_jira_organization)
@@ -817,7 +773,11 @@ def register(
                     "request_type_id": {"type": "integer", "description": "Request type id"},
                     "summary": {"type": "string", "description": "Request summary"},
                     "description": {"type": "string", "description": "Request description", "default": ""},
-                    "reporter_account_id": {"type": "string", "description": "Raise on behalf of this customer", "default": ""},
+                    "reporter_account_id": {
+                        "type": "string",
+                        "description": "Raise on behalf of this customer",
+                        "default": "",
+                    },
                     "request_field_values": {
                         "type": "object",
                         "description": "Map of {fieldId: value} for extra/custom request fields",
@@ -935,9 +895,18 @@ def register(
                         ],
                     },
                     "issue_key": {"type": "string", "description": "Request issue key"},
-                    "account_ids": {"type": "array", "items": {"type": "string"}, "description": "Account ids (participants)"},
+                    "account_ids": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Account ids (participants)",
+                    },
                     "approval_id": {"type": "string", "description": "Approval id (answer_approval)", "default": ""},
-                    "decision": {"type": "string", "enum": ["approve", "decline", ""], "description": "Approval decision", "default": ""},
+                    "decision": {
+                        "type": "string",
+                        "enum": ["approve", "decline", ""],
+                        "description": "Approval decision",
+                        "default": "",
+                    },
                 },
                 "required": ["action", "issue_key"],
             },
@@ -975,7 +944,11 @@ def register(
                     },
                     "organization_id": {"type": "integer", "description": "Organization id", "default": 0},
                     "name": {"type": "string", "description": "Organization name (create)", "default": ""},
-                    "account_ids": {"type": "array", "items": {"type": "string"}, "description": "Account ids (add/remove users)"},
+                    "account_ids": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Account ids (add/remove users)",
+                    },
                     "count": {"type": "integer", "description": "Max items (max 100)", "default": 50},
                 },
                 "required": ["action"],

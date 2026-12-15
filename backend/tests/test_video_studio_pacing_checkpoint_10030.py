@@ -14,7 +14,8 @@ import asyncio
 import copy
 import uuid
 
-from app.services.video_studio import jobs, pacing_checkpoint, runners, scroll_pacing
+from app.services.video_studio import (jobs, pacing_checkpoint, runners,
+                                       scroll_pacing)
 from tests.test_video_studio_scroll_pacing_6408 import RATIO, _page, _take
 
 

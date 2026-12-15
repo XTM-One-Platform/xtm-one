@@ -1,15 +1,12 @@
 """The effective assignment timeout is shown, and a run it stopped says so (#1695)."""
 
 import pytest
-
 from app.services import assignment_engine
-from app.services.assignment_engine import (
-    AssignmentTimeoutError,
-    DeadlineCutTimeoutError,
-    _apply_iteration_timeout_floor,
-    _loop_timeout_error,
-    describe_effective_timeout,
-)
+from app.services.assignment_engine import (AssignmentTimeoutError,
+                                            DeadlineCutTimeoutError,
+                                            _apply_iteration_timeout_floor,
+                                            _loop_timeout_error,
+                                            describe_effective_timeout)
 
 
 def test_the_iteration_floor_is_named_with_its_value() -> None:

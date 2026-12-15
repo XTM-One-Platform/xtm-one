@@ -38,12 +38,11 @@ import time
 from datetime import UTC, datetime
 from typing import Any
 
+from app.models.ctem_signal import CtemSignal
+from app.models.user import User
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
-
-from app.models.ctem_signal import CtemSignal
-from app.models.user import User
 
 logger = logging.getLogger(__name__)
 

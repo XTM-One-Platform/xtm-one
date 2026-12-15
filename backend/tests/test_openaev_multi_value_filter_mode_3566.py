@@ -16,14 +16,9 @@ from unittest.mock import patch
 
 import httpx
 import pytest
-
 from app.integrations.providers.openaev._common import (
-    _headers,
-    _normalize_filter_group,
-    _search_body,
-    _validate_filter_group,
-    describe_filter_group,
-)
+    _headers, _normalize_filter_group, _search_body, _validate_filter_group,
+    describe_filter_group)
 from app.integrations.providers.openaev.core import register_core
 from app.tools.base import CallableToolExecutor, ToolCall
 

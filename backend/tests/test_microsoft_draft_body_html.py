@@ -12,16 +12,13 @@ from __future__ import annotations
 
 from typing import Any
 
-import pytest
-
 import app.integrations.providers.microsoft as ms
+import pytest
 from app.integrations.providers.microsoft import mail
 from app.integrations.providers.microsoft._draft_body import (
-    HTML_BODY_PREFERENCE,
-    html_draft_body,
-    text_body_as_html,
-)
-from app.integrations.providers.microsoft._thread_reply import drop_forward_header
+    HTML_BODY_PREFERENCE, html_draft_body, text_body_as_html)
+from app.integrations.providers.microsoft._thread_reply import \
+    drop_forward_header
 from app.services.email_html import DEFAULT_COMPOSE_STYLE
 from app.tools.base import CallableToolExecutor, ToolCall
 

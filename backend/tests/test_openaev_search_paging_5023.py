@@ -24,9 +24,10 @@ from unittest.mock import patch
 
 import httpx
 import pytest
-
 from app.integrations.providers.openaev import assets as assets_mod
-from app.integrations.providers.openaev._common import ASSET_GROUP_SORT_KEYS, ASSET_SORT_KEYS, _headers, _search_body
+from app.integrations.providers.openaev._common import (ASSET_GROUP_SORT_KEYS,
+                                                        ASSET_SORT_KEYS,
+                                                        _headers, _search_body)
 from app.integrations.providers.openaev.core import register_core
 from app.tools.base import CallableToolExecutor, ToolCall
 

@@ -8,16 +8,13 @@ newest notes (the head) and the brief (the tail), the total and the offset
 
 from types import SimpleNamespace
 
-import pytest
-
 import app.services.autonomous as autonomous_mod
 import app.services.work_item as wi_service
-from app.services.work_item import (
-    TRIGGER_CLAIM_NOTES_KEPT,
-    TRIGGER_DESCRIPTION_HEAD_CHARS,
-    TRIGGER_DESCRIPTION_TAIL_CHARS,
-    bounded_trigger_item,
-)
+import pytest
+from app.services.work_item import (TRIGGER_CLAIM_NOTES_KEPT,
+                                    TRIGGER_DESCRIPTION_HEAD_CHARS,
+                                    TRIGGER_DESCRIPTION_TAIL_CHARS,
+                                    bounded_trigger_item)
 
 
 def _long_description() -> str:

@@ -18,12 +18,12 @@ from email import message_from_bytes
 from types import SimpleNamespace
 from typing import Any
 
-import pytest
-
 import app.integrations.providers.microsoft as ms
+import pytest
 from app.integrations.providers import google
 from app.integrations.providers.microsoft import mail
-from app.integrations.providers.microsoft._thread_reply import latest_message, own_reply_recipients
+from app.integrations.providers.microsoft._thread_reply import (
+    latest_message, own_reply_recipients)
 from app.tools.base import CallableToolExecutor, ToolCall
 
 OWN = "office@example.com"

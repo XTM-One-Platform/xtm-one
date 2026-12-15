@@ -14,17 +14,15 @@ from typing import Any
 
 import httpx
 import pytest
-
 from app.integrations.http import format_http_error
 from app.integrations.providers.openaev import _common as openaev_common
 from app.integrations.providers.openaev import build_tools, health_reads
-from app.services.integration_auth_guard import (
-    AuthGuardedExecutor,
-    IntegrationAuthGuard,
-    auth_failure_status,
-    auth_failures_line,
-)
-from app.tools.base import CallableToolExecutor, ToolCall, is_auth_failure_result, looks_like_tool_error
+from app.services.integration_auth_guard import (AuthGuardedExecutor,
+                                                 IntegrationAuthGuard,
+                                                 auth_failure_status,
+                                                 auth_failures_line)
+from app.tools.base import (CallableToolExecutor, ToolCall,
+                            is_auth_failure_result, looks_like_tool_error)
 
 TOKEN = "https://demo.openaev.io||test-token"
 

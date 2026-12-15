@@ -19,12 +19,9 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
+import app.models  # noqa: F401 - registers every table on Base.metadata
 import httpx
 import pytest
-from fastapi import FastAPI, Request
-from sqlalchemy import select
-
-import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.api import deps
 from app.api.v1 import app_lock as app_lock_api
 from app.api.v1 import auth, desktop_login, mobile_devices
@@ -35,6 +32,8 @@ from app.models.audit_log import AuditLog
 from app.models.user import User
 from app.services import app_lock, mobile_push
 from app.services.notification_feed import NotificationItem
+from fastapi import FastAPI, Request
+from sqlalchemy import select
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.test_mobile_devices_postgres import _subscription
 
@@ -161,9 +160,7 @@ async def test_five_wrong_pins_end_the_phone_session_and_nothing_else(no_limits,
         async with scratch.sessions() as db:
             row = await db.get(AppLockSession, PHONE["x-sid"])
             assert (row.ended, row.failed_attempts) == (True, 5)
-            ended = (
-                (await db.execute(select(AuditLog).where(AuditLog.action == "session_ended"))).scalars().all()
-            )
+            ended = (await db.execute(select(AuditLog).where(AuditLog.action == "session_ended"))).scalars().all()
             assert len(ended) == 2
             assert {(e.entity_type, e.user_id) for e in ended} == {("app_lock", owner.id)}
 
@@ -179,7 +176,10 @@ async def test_the_policy_makes_the_phone_choose_a_pin_and_keeps_it_on(no_limits
         assert (await client.get("/api/v1/mobile-devices", headers=COMPUTER)).status_code == 200
 
         weak = await client.put("/api/v1/app-lock/pin", json={"pin": "123456"}, headers=PHONE)
-        assert (weak.status_code, weak.json()["detail"]) == (422, "Choose a PIN that is not a run of consecutive digits.")
+        assert (weak.status_code, weak.json()["detail"]) == (
+            422,
+            "Choose a PIN that is not a run of consecutive digits.",
+        )
         chosen = await client.put("/api/v1/app-lock/pin", json={"pin": PIN}, headers=PHONE)
         assert (chosen.status_code, chosen.json()["locked"], chosen.json()["setup_required"]) == (200, False, False)
         assert (await client.get("/api/v1/mobile-devices", headers=PHONE)).status_code == 200
@@ -207,12 +207,8 @@ async def test_a_phone_needs_the_current_pin_and_a_computer_resets_it(no_limits,
         reset = await client.put("/api/v1/app-lock/pin", json={"pin": "246813"}, headers=COMPUTER)
         assert reset.status_code == 200
         await client.post("/api/v1/app-lock/lock", headers=PHONE)
-        assert (
-            await client.post("/api/v1/app-lock/unlock", json={"pin": "735190"}, headers=PHONE)
-        ).status_code == 403
-        assert (
-            await client.post("/api/v1/app-lock/unlock", json={"pin": "246813"}, headers=PHONE)
-        ).status_code == 200
+        assert (await client.post("/api/v1/app-lock/unlock", json={"pin": "735190"}, headers=PHONE)).status_code == 403
+        assert (await client.post("/api/v1/app-lock/unlock", json={"pin": "246813"}, headers=PHONE)).status_code == 200
 
         # Turned off from the computer: the phone answers even locked.
         off = await client.patch("/api/v1/app-lock", json={"enabled": False}, headers=COMPUTER)
@@ -280,11 +276,10 @@ async def test_the_current_pin_is_checked_under_the_unlock_budget(policy, monkey
 async def test_a_locked_phone_approves_no_mcp_client(no_limits, policy, monkeypatch) -> None:
     """The MCP consent page reads the session the browser holds: on a phone locked behind its PIN it grants
     nothing (the client's token would outlive the lock), and once unlocked it does."""
-    from fastapi import HTTPException
-
     from app.api.v1 import mcp_oauth
     from app.core import security, sessions
     from app.models.oauth_client import OAuthClient
+    from fastapi import HTTPException
 
     codes: list[str] = []
     redirect = "https://localhost:8723/callback"
@@ -315,7 +310,9 @@ async def test_a_locked_phone_approves_no_mcp_client(no_limits, policy, monkeypa
         monkeypatch.setattr(sessions, "verify_session", _session)
         monkeypatch.setattr(mcp_oauth, "_store_auth_code", _store)
         monkeypatch.setattr(mcp_oauth, "log_audit", _audit)
-        request = SimpleNamespace(headers={"Authorization": "Bearer tok"}, client=SimpleNamespace(host="127.0.0.1"), json=_json)
+        request = SimpleNamespace(
+            headers={"Authorization": "Bearer tok"}, client=SimpleNamespace(host="127.0.0.1"), json=_json
+        )
 
         async with scratch.sessions() as db:
             with pytest.raises(HTTPException) as refused:
@@ -366,7 +363,13 @@ async def test_while_the_pin_applies_a_push_carries_nothing(no_limits, policy, m
         return [{"action": "approve", "title": "Approve", "token": "t" * 43}]
 
     item = NotificationItem(
-        id="run:1", kind="hitl", created_at="", route="/runs/1", title="Delete the tenant?", summary="Secret", run_id="1"
+        id="run:1",
+        kind="hitl",
+        created_at="",
+        route="/runs/1",
+        title="Delete the tenant?",
+        summary="Secret",
+        run_id="1",
     )
     async with _world() as (scratch, owner), _client(scratch.sessions, owner) as client:
         linked = await client.post(

@@ -29,7 +29,8 @@ from __future__ import annotations
 from typing import Final
 
 from app.services.evaluation.metric_package import registry as _registry_module
-from app.services.evaluation.metric_package.registry import FAMILY_MODULES, VALID_DIRECTIONS
+from app.services.evaluation.metric_package.registry import (FAMILY_MODULES,
+                                                             VALID_DIRECTIONS)
 
 # The quality metrics that compose Overall Quality when an evaluation's quality selection is
 # unconfigured: one or a few per family, the measures of the answer itself.
@@ -101,14 +102,13 @@ def performance_catalog() -> list[dict]:
     metric cannot be normalised; offering it would compose a headline that silently
     excludes it.
     """
-    from app.services.evaluation.metric_package.directions import performance_directions
+    from app.services.evaluation.metric_package.directions import \
+        performance_directions
     from app.services.evaluation.metric_package.units import performance_units
 
     units = performance_units()
     # The package's own label, as on the quality half, never one spelled from the key.
-    labels = {
-        d.key: d.label for d in _registry_module.registry().definitions if d.half == "performance"
-    }
+    labels = {d.key: d.label for d in _registry_module.registry().definitions if d.half == "performance"}
     return [
         {
             "key": key,

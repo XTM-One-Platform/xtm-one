@@ -12,12 +12,11 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from fastapi.testclient import TestClient
-
 from app.api import deps
 from app.core import feature_flags
 from app.core.database import get_db
 from app.main import application
+from fastapi.testclient import TestClient
 
 STEP = {"key": "check", "label": "Check OpenCTI", "sources": [{"kind": "opencti"}]}
 
@@ -56,9 +55,16 @@ def _pack(**overrides) -> dict:
 def test_the_routes_are_behind_the_deep_investigation_flag(client, monkeypatch):
     monkeypatch.setattr(feature_flags, "is_feature_enabled", lambda _flag: False)
     for method, path in (
-        ("get", ""), ("post", ""), ("get", "/builtin"), ("get", "/catalog"), ("post", "/preview"), ("post", "/assist")
+        ("get", ""),
+        ("post", ""),
+        ("get", "/builtin"),
+        ("get", "/catalog"),
+        ("post", "/preview"),
+        ("post", "/assist"),
     ):
-        response = getattr(client, method)(f"/api/v1/investigation-packs{path}", **({"json": _pack()} if method == "post" else {}))
+        response = getattr(client, method)(
+            f"/api/v1/investigation-packs{path}", **({"json": _pack()} if method == "post" else {})
+        )
         assert response.status_code == 403, (method, path)
         assert response.json()["detail"] == "Feature 'DEEP_INVESTIGATION' is disabled on this platform."
 
@@ -72,7 +78,9 @@ def test_the_routes_are_behind_the_deep_investigation_flag(client, monkeypatch):
         _pack(definition={"steps": [{**STEP, "label": "Check‮evil"}]}),
         _pack(definition={"steps": [{**STEP, "sources": [{"kind": "opencti", "name": "a​b"}]}]}),
         _pack(definition={"steps": [{**STEP, "sources": [{"kind": "nonsense"}]}]}),
-        _pack(definition={"steps": [{**STEP, "sources": [{"kind": "web_search", "search_prompt": "{value} {other}"}]}]}),
+        _pack(
+            definition={"steps": [{**STEP, "sources": [{"kind": "web_search", "search_prompt": "{value} {other}"}]}]}
+        ),
         _pack(subject_types=["hash"], definition={"steps": [{**STEP, "sources": [{"kind": "site_fingerprint"}]}]}),
         _pack(name="Line\nbreak"),
         _pack(max_iterations=0),

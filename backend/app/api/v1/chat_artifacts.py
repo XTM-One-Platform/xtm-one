@@ -31,17 +31,16 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import get_current_user, require_chat_enabled
 from app.core.database import get_db
 from app.core.utils import safe_uuid
 from app.models.user import User
 from app.services.share_principals import SharingChange
 from app.tools.artifact_stream import ARTIFACT_MAX_CHARS, artifact_language
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import BaseModel
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 router = APIRouter()
 
@@ -309,8 +308,11 @@ async def update_artifact_sharing(
     """
     from app.models.chat_artifact_share import ChatArtifactShare
     from app.services.audit import log_audit
-    from app.services.presentation_sharing import SHARING_FIELDS, apply_sharing, lock_for_sharing
-    from app.services.share_principals import Principal, grant_snapshot, grants_audit
+    from app.services.presentation_sharing import (SHARING_FIELDS,
+                                                   apply_sharing,
+                                                   lock_for_sharing)
+    from app.services.share_principals import (Principal, grant_snapshot,
+                                               grants_audit)
 
     file_att = await _readable_artifact(db, file_id, user)
     if not await may_share_artifact(db, file_att, user):
@@ -396,7 +398,8 @@ async def open_artifact_in_chat(
     """
     from app.models.chat import Conversation
     from app.services.builtin_tools._shared import _persist_generated_file
-    from app.services.file_storage import FileNotFoundInStorageError, file_storage
+    from app.services.file_storage import (FileNotFoundInStorageError,
+                                           file_storage)
     from app.services.general_assistant_link import general_assistant_stand_in
 
     filename, raw, file_att = await _artifact_source(db, body, user)
@@ -437,9 +440,7 @@ async def open_artifact_in_chat(
         assignment_run_id=None,
         source=PERSON_REVISION_SOURCE,
     )
-    return ArtifactChatResponse(
-        conversation_id=str(conv.id), file_id=str(saved.id), filename=filename, created=True
-    )
+    return ArtifactChatResponse(conversation_id=str(conv.id), file_id=str(saved.id), filename=filename, created=True)
 
 
 @router.get("/artifacts/frame", include_in_schema=False)
@@ -469,7 +470,8 @@ async def list_shared_artifacts(
     caller's own artifacts are left out (they are in their conversations),
     and so is a share whose artifact has no readable version left.
     """
-    from app.api.v1.helpers import get_effective_permission, get_user_group_ids, user_visible_filter
+    from app.api.v1.helpers import (get_effective_permission,
+                                    get_user_group_ids, user_visible_filter)
     from app.models.chat_artifact_share import ChatArtifactShare
     from app.models.file_attachment import FileAttachment
 

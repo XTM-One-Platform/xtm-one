@@ -15,7 +15,6 @@ import uuid
 from typing import Any
 
 import pytest
-
 from app.services import ctem_case_assets as case_assets
 from app.services import ctem_cases_view as view_of
 

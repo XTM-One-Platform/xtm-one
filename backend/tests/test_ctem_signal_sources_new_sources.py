@@ -9,7 +9,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.agents.builtin_agents import CTEM_OPENAEV_LOOP_EVENTS
 from app.services import ctem_signal_listeners as listeners
 from app.services import ctem_signal_sources as sources

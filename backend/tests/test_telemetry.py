@@ -10,9 +10,8 @@ import logging
 import sys
 from types import SimpleNamespace
 
-import pytest
-
 import app.services.telemetry as telemetry
+import pytest
 from app.models.user import User
 
 
@@ -56,19 +55,11 @@ async def test_scalar_count_coerces_null_to_zero():
 
 
 async def test_filtered_count_returns_none_on_error():
-    assert (
-        await telemetry._filtered_count(
-            _RaisingSession(), User, User.is_active.is_(True)
-        )
-        is None
-    )
+    assert await telemetry._filtered_count(_RaisingSession(), User, User.is_active.is_(True)) is None
 
 
 async def test_filtered_count_returns_int_on_success():
-    assert (
-        await telemetry._filtered_count(_OkSession(3), User, User.is_active.is_(True))
-        == 3
-    )
+    assert await telemetry._filtered_count(_OkSession(3), User, User.is_active.is_(True)) == 3
 
 
 def test_apply_preserves_previous_value_on_none():
@@ -107,12 +98,7 @@ def test_register_gauges_collects_all_metrics():
     telemetry._register_gauges(meter, telemetry._state)
 
     data = reader.get_metrics_data()
-    names = [
-        m.name
-        for rm in data.resource_metrics
-        for sm in rm.scope_metrics
-        for m in sm.metrics
-    ]
+    names = [m.name for rm in data.resource_metrics for sm in rm.scope_metrics for m in sm.metrics]
     # All single-value gauges + the LLM-by-type and platform_info gauges.
     assert len(names) >= 23
     assert any("platform_info" in n for n in names)
@@ -124,12 +110,7 @@ def test_register_gauges_collects_all_metrics():
 def _collect_metrics(reader):
     """Flatten an InMemoryMetricReader read into ``{name: metric}``."""
     data = reader.get_metrics_data()
-    return {
-        m.name: m
-        for rm in data.resource_metrics
-        for sm in rm.scope_metrics
-        for m in sm.metrics
-    }
+    return {m.name: m for rm in data.resource_metrics for sm in rm.scope_metrics for m in sm.metrics}
 
 
 def test_register_gauges_exports_llm_analytics():
@@ -167,15 +148,9 @@ def test_register_gauges_exports_llm_analytics():
     # A None average emits no observation at all.
     assert f"{prefix}llm_avg_feedback" not in metrics
 
-    cost_points = {
-        dict(p.attributes)["date"]: p.value
-        for p in _points("llm_total_cost_by_day")
-    }
+    cost_points = {dict(p.attributes)["date"]: p.value for p in _points("llm_total_cost_by_day")}
     assert cost_points == {"2026-07-01": pytest.approx(1.5), "2026-07-02": pytest.approx(2.25)}
-    token_points = {
-        dict(p.attributes)["date"]: p.value
-        for p in _points("llm_total_tokens_by_day")
-    }
+    token_points = {dict(p.attributes)["date"]: p.value for p in _points("llm_total_tokens_by_day")}
     assert token_points == {"2026-07-01": 100, "2026-07-02": 250}
 
     info_attrs = dict(_points("platform_info")[0].attributes)
@@ -206,14 +181,12 @@ def test_register_gauges_exports_provider_breakdowns():
     prefix = telemetry._PREFIX
 
     integration_points = {
-        dict(p.attributes)["provider"]: p.value
-        for p in metrics[f"{prefix}integrations_by_provider"].data.data_points
+        dict(p.attributes)["provider"]: p.value for p in metrics[f"{prefix}integrations_by_provider"].data.data_points
     }
     assert integration_points == {"github": 3, "opencti": 1}
 
     bot_points = {
-        dict(p.attributes)["provider"]: p.value
-        for p in metrics[f"{prefix}channel_bots_by_provider"].data.data_points
+        dict(p.attributes)["provider"]: p.value for p in metrics[f"{prefix}channel_bots_by_provider"].data.data_points
     }
     assert bot_points == {"slack_bot": 2}
     provider.shutdown()
@@ -502,9 +475,7 @@ async def test_refresh_activity_by_day_commits_snapshot():
         SimpleNamespace(day=date(2026, 7, 2), row_count=41),
     ]
 
-    await telemetry._refresh_activity_by_day(
-        _ActivitySession(run_rows, conversation_rows, message_rows)
-    )
+    await telemetry._refresh_activity_by_day(_ActivitySession(run_rows, conversation_rows, message_rows))
 
     assert telemetry._state.assignment_runs_by_day == {
         "2026-07-01": 4,
@@ -593,10 +564,7 @@ def test_register_gauges_exports_activity_by_day():
     prefix = telemetry._PREFIX
 
     def _day_points(name):
-        return {
-            dict(p.attributes)["date"]: p.value
-            for p in metrics[f"{prefix}{name}"].data.data_points
-        }
+        return {dict(p.attributes)["date"]: p.value for p in metrics[f"{prefix}{name}"].data.data_points}
 
     assert _day_points("assignment_runs_by_day") == {"2026-07-01": 4, "2026-07-02": 9}
     assert _day_points("conversations_by_day") == {"2026-07-02": 3}
@@ -635,8 +603,12 @@ async def test_refresh_assignments_ran_by_month_classifies_each_origin(monkeypat
     _freeze_month_starts(monkeypatch)
     run_rows = [
         SimpleNamespace(month="2026-11", assignment_id=1, name="Daily digest", is_builtin=True, template_slug=None),
-        SimpleNamespace(month="2026-11", assignment_id=2, name="Triage inbox", is_builtin=False, template_slug="email-triage"),
-        SimpleNamespace(month="2026-11", assignment_id=3, name="My own flow", is_builtin=False, template_slug="email-triage"),
+        SimpleNamespace(
+            month="2026-11", assignment_id=2, name="Triage inbox", is_builtin=False, template_slug="email-triage"
+        ),
+        SimpleNamespace(
+            month="2026-11", assignment_id=3, name="My own flow", is_builtin=False, template_slug="email-triage"
+        ),
         SimpleNamespace(month="2026-11", assignment_id=4, name="Hand written", is_builtin=False, template_slug=None),
         SimpleNamespace(month="2026-10", assignment_id=4, name="Hand written", is_builtin=False, template_slug=None),
     ]
@@ -667,11 +639,7 @@ async def test_refresh_assignments_ran_by_month_is_bounded_and_distinct(monkeypa
     await telemetry._refresh_assignments_ran_by_month(session)
 
     assert len(session.statements) == 1
-    sql = str(
-        session.statements[0].compile(
-            dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
-        )
-    )
+    sql = str(session.statements[0].compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))
     assert "assignment_runs.created_at >= '2026-10-01" in sql
     assert "timezone('UTC'" in sql
     assert "GROUP BY" in sql
@@ -758,8 +726,7 @@ def test_register_gauges_exports_agentic_executions():
     assert total_points[0].value == 8421
 
     day_points = {
-        dict(p.attributes)["date"]: p.value
-        for p in metrics[f"{prefix}agentic_executions_by_day"].data.data_points
+        dict(p.attributes)["date"]: p.value for p in metrics[f"{prefix}agentic_executions_by_day"].data.data_points
     }
     assert day_points == {"2026-07-01": 118, "2026-07-02": 96}
     provider.shutdown()
@@ -801,10 +768,7 @@ def test_register_gauges_exports_login_metrics():
     total_points = list(metrics[f"{prefix}user_login_count"].data.data_points)
     assert total_points[0].value == 347
 
-    day_points = {
-        dict(p.attributes)["date"]: p.value
-        for p in metrics[f"{prefix}logins_by_day"].data.data_points
-    }
+    day_points = {dict(p.attributes)["date"]: p.value for p in metrics[f"{prefix}logins_by_day"].data.data_points}
     assert day_points == {"2026-07-01": 12, "2026-07-02": 5}
     provider.shutdown()
 
@@ -815,17 +779,12 @@ def test_otlp_exporter_accepts_class_keyed_delta_temporality():
     ``opentelemetry.sdk.metrics`` — confirm both the imports resolve and the
     class-keyed DELTA map is accepted and applied by the pinned SDK.
     """
-    from opentelemetry.exporter.otlp.proto.http.metric_exporter import (
-        OTLPMetricExporter,
-    )
-    from opentelemetry.sdk.metrics import (
-        Counter,
-        Histogram,
-        ObservableCounter,
-        ObservableGauge,
-        ObservableUpDownCounter,
-        UpDownCounter,
-    )
+    from opentelemetry.exporter.otlp.proto.http.metric_exporter import \
+        OTLPMetricExporter
+    from opentelemetry.sdk.metrics import (Counter, Histogram,
+                                           ObservableCounter, ObservableGauge,
+                                           ObservableUpDownCounter,
+                                           UpDownCounter)
     from opentelemetry.sdk.metrics.export import AggregationTemporality
 
     delta = AggregationTemporality.DELTA
@@ -1123,7 +1082,8 @@ class _CapturingExporter:
     """
 
     def __new__(cls, outcome: str = "success"):
-        from opentelemetry.sdk.metrics.export import MetricExporter, MetricExportResult
+        from opentelemetry.sdk.metrics.export import (MetricExporter,
+                                                      MetricExportResult)
 
         class Capture(MetricExporter):
             def __init__(self):

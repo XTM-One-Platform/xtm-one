@@ -20,13 +20,13 @@ from datetime import UTC, datetime
 from typing import Any
 
 import sqlalchemy as sa
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Text, event
+from app.core.database import Base
+from app.models.visibility import VisibilityColumns
+from sqlalchemy import (DateTime, ForeignKey, Index, Integer, String, Text,
+                        event)
 from sqlalchemy.dialects.postgresql import JSON, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.orm.attributes import set_committed_value
-
-from app.core.database import Base
-from app.models.visibility import VisibilityColumns
 
 #: Where a pack came from.
 PACK_ORIGINS: tuple[str, ...] = ("upload", "opencti", "openaev", "dashboard", "builtin")
@@ -75,7 +75,9 @@ def _read_stored_widgets(target: Any) -> None:
     if (isinstance(meta, dict) and meta.get("grid") == GRID_UNIT) or not isinstance(widgets, list):
         return
     if any(isinstance(w, dict) and "layout" in w for w in widgets):
-        read = [{**w, "layout": legacy_layout(w["layout"])} if isinstance(w, dict) and "layout" in w else w for w in widgets]
+        read = [
+            {**w, "layout": legacy_layout(w["layout"])} if isinstance(w, dict) and "layout" in w else w for w in widgets
+        ]
         set_committed_value(target, "widgets", read)
 
 

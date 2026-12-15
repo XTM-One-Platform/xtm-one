@@ -15,10 +15,10 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, patch
 
 import pytest
-
 from app.models.agent import Agent
 from app.models.agent_memory_entry import AgentMemoryEntry
-from app.services.assignment_helpers import _MAX_ASSIGNMENT_MEMORY_CHARS, _load_memory_context
+from app.services.assignment_helpers import (_MAX_ASSIGNMENT_MEMORY_CHARS,
+                                             _load_memory_context)
 from app.services.persistent_memory import format_persistent_context
 
 _HEADER = "── Persistent Knowledge (durable facts & learned patterns) ──"
@@ -67,9 +67,7 @@ def test_over_budget_the_block_keeps_whole_entries_in_priority_order():
     second = _entry(_bullets("bravo", 40), age_minutes=1)
     third = _entry(_bullets("delta", 40), age_minutes=100)
     line = len("• [fact] ") + len(first.content)
-    widest_notice = len(
-        "[...3 more persistent memory entries left out to fit the prompt budget...]"
-    )
+    widest_notice = len("[...3 more persistent memory entries left out to fit the prompt budget...]")
     budget = len(_HEADER) + 2 * (1 + line) + 1 + widest_notice
 
     block = format_persistent_context([first, second, third], max_chars=budget)
@@ -80,9 +78,7 @@ def test_over_budget_the_block_keeps_whole_entries_in_priority_order():
     assert "delta bullet" not in block
     # Kept in priority order, rendered oldest first.
     assert block.index("alpha bullet") < block.index("bravo bullet")
-    assert block.endswith(
-        "[...1 more persistent memory entry left out to fit the prompt budget...]"
-    )
+    assert block.endswith("[...1 more persistent memory entry left out to fit the prompt budget...]")
 
 
 def test_an_entry_too_large_for_the_room_left_is_skipped_for_a_smaller_one():

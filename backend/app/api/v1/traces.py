@@ -27,30 +27,17 @@ from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
-from pydantic import BaseModel, Field
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import get_current_user, require_admin
-from app.api.v1.helpers import can_view_agent_chats, get_user_group_ids, parse_path_id, parse_uuid
-from app.api.v1.schemas.traces import (
-    LLMScore as LLMScoreSchema,
-)
-from app.api.v1.schemas.traces import (
-    LLMSpan as LLMSpanSchema,
-)
-from app.api.v1.schemas.traces import (
-    LLMTrace as LLMTraceSchema,
-)
+from app.api.v1.helpers import (can_view_agent_chats, get_user_group_ids,
+                                parse_path_id, parse_uuid)
+from app.api.v1.schemas.traces import LLMScore as LLMScoreSchema
+from app.api.v1.schemas.traces import LLMSpan as LLMSpanSchema
+from app.api.v1.schemas.traces import LLMTrace as LLMTraceSchema
 from app.core.database import async_session, get_db
 from app.core.redis import redis_client
-from app.core.utils import (
-    build_content_disposition,
-    coerce_tool_arguments_object,
-    format_exception_message,
-    safe_uuid,
-)
+from app.core.utils import (build_content_disposition,
+                            coerce_tool_arguments_object,
+                            format_exception_message, safe_uuid)
 from app.models.activity import Activity
 from app.models.agent import Agent
 from app.models.chat import Conversation, Message
@@ -59,59 +46,48 @@ from app.models.llm_trace import LLMSpan, LLMTrace
 from app.models.quota import QuotaUsage
 from app.models.user import User
 from app.services.audit import log_audit
-from app.services.failure_causes import (
-    FAILURE_CAUSE_VALUES,
-    UNRECORDED_FAILURE_CAUSE,
-)
+from app.services.failure_causes import (FAILURE_CAUSE_VALUES,
+                                         UNRECORDED_FAILURE_CAUSE)
 from app.services.group_managers import NO_MEMBER_ID, TeamScope, team_scope
 from app.services.trace_storage import aggregate_daily_stats
-from app.services.tracing.media_offload import (
-    find_media_reference,
-    resolve_media,
-)
-from app.services.tracing.payload_offload import (
-    build_display_preview,
-    delete_trace_objects,
-    is_offload_envelope,
-    payload_meta,
-    payload_size_bytes,
-    resolve_payload,
-)
-from app.services.tracing.prompt_chain import (
-    REGISTRY_KEY,
-    is_format2,
-    rebuild_inputs,
-    rebuild_stored_span,
-    resolve_stored,
-)
-from app.services.tracing.read_store import (
-    ANALYTICS_ERRORS_DEFAULT_LIMIT,
-    ANALYTICS_ERRORS_MAX_LIMIT,
-    ANALYTICS_PERIOD_PATTERN,
-    DEFAULT_SORT_DIR,
-    DEFAULT_TRACE_SESSION_SORT,
-    DEFAULT_TRACE_SORT,
-    TRACE_LIST_MAX_OFFSET,
-    TRACE_SESSION_SORT_FIELDS,
-    TRACE_SORT_FIELDS,
-    TraceReadStore,
-    agent_owners,
-    agent_row_access,
-    build_stats_filters,
-    build_trace_filters,
-    resolve_date_range,
-    session_conversation_titles,
-    session_user_emails,
-    use_daily_stats,
-)
-from app.services.tracing.read_store import (
-    trace_visible_query as store_trace_visible_query,
-)
-from app.services.tracing.store import (
-    build_trace_read_store,
-    ensure_trace_read_provider_supported,
-)
+from app.services.tracing.media_offload import (find_media_reference,
+                                                resolve_media)
+from app.services.tracing.payload_offload import (build_display_preview,
+                                                  delete_trace_objects,
+                                                  is_offload_envelope,
+                                                  payload_meta,
+                                                  payload_size_bytes,
+                                                  resolve_payload)
+from app.services.tracing.prompt_chain import (REGISTRY_KEY, is_format2,
+                                               rebuild_inputs,
+                                               rebuild_stored_span,
+                                               resolve_stored)
+from app.services.tracing.read_store import (ANALYTICS_ERRORS_DEFAULT_LIMIT,
+                                             ANALYTICS_ERRORS_MAX_LIMIT,
+                                             ANALYTICS_PERIOD_PATTERN,
+                                             DEFAULT_SORT_DIR,
+                                             DEFAULT_TRACE_SESSION_SORT,
+                                             DEFAULT_TRACE_SORT,
+                                             TRACE_LIST_MAX_OFFSET,
+                                             TRACE_SESSION_SORT_FIELDS,
+                                             TRACE_SORT_FIELDS, TraceReadStore,
+                                             agent_owners, agent_row_access,
+                                             build_stats_filters,
+                                             build_trace_filters,
+                                             resolve_date_range,
+                                             session_conversation_titles,
+                                             session_user_emails)
+from app.services.tracing.read_store import \
+    trace_visible_query as store_trace_visible_query
+from app.services.tracing.read_store import use_daily_stats
+from app.services.tracing.store import (build_trace_read_store,
+                                        ensure_trace_read_provider_supported)
 from app.services.tracing.usage_breakdown import usage_by_group, usage_by_user
+from fastapi import (APIRouter, Depends, HTTPException, Query, Request,
+                     Response, status)
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 
 def require_trace_read_store():
@@ -483,9 +459,7 @@ async def _load_quota_message_metrics(
     message_count_result = await db.execute(message_stmt)
     quota_consumed = int(quota_consumed_result.scalar_one_or_none() or 0)
     message_count = int(message_count_result.scalar_one_or_none() or 0)
-    avg_quota_per_message = (
-        (quota_consumed / message_count) if message_count > 0 else None
-    )
+    avg_quota_per_message = (quota_consumed / message_count) if message_count > 0 else None
     return quota_consumed, message_count, avg_quota_per_message
 
 
@@ -1196,9 +1170,7 @@ async def _run_analytics_refresh_background(user_id: str) -> None:
                     db=db,
                     user_id=requester_id,
                     title="LLM analytics refresh failed",
-                    summary=(
-                        "Recalculation failed. Please retry and check backend logs if the issue persists."
-                    ),
+                    summary=("Recalculation failed. Please retry and check backend logs if the issue persists."),
                     status_value="failed",
                 )
         except Exception:
@@ -1390,7 +1362,9 @@ async def analytics_cost_by_agent(
     # The caller's own rights, not the usage reader a manager's read takes.
     access = await agent_row_access(db, agent_ids, user=user, user_group_ids=read.user_group_ids)
     return CostByAgentResponse(
-        items=[_cost_by_agent_item(item, owners.get(item["agent_id"], {}), access.get(item["agent_id"])) for item in items]
+        items=[
+            _cost_by_agent_item(item, owners.get(item["agent_id"], {}), access.get(item["agent_id"])) for item in items
+        ]
     )
 
 
@@ -1411,9 +1385,7 @@ def _cost_by_agent_item(item: dict[str, Any], owner: dict[str, Any], access: dic
 
 
 #: Why a per-user or per-group read is refused: it is a governance view.
-PEOPLE_BREAKDOWN_DETAIL = (
-    "Per-user and per-group usage is reserved to administrators and to the managers of a group."
-)
+PEOPLE_BREAKDOWN_DETAIL = "Per-user and per-group usage is reserved to administrators and to the managers of a group."
 
 
 async def _usage_rows_by_user(
@@ -2282,9 +2254,7 @@ async def get_span_payload(
             raw,
             trace.input,
             str(span.id),
-            lambda: trace_store.get_generation_inputs(
-                db, user=user, user_group_ids=user_group_ids, trace_id=trace.id
-            ),
+            lambda: trace_store.get_generation_inputs(db, user=user, user_group_ids=user_group_ids, trace_id=trace.id),
         )
         offloaded = is_offload_envelope(raw)
         if rebuilt is not None:

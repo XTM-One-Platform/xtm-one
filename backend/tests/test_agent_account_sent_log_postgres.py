@@ -11,18 +11,18 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime, timedelta
 
-import pytest
-from sqlalchemy import select
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
+import pytest
 from app.core.security import encrypt_value
 from app.models.agent import Agent
-from app.models.agent_account import AgentAccount, AgentAccountDecision, AgentAccountReply
+from app.models.agent_account import (AgentAccount, AgentAccountDecision,
+                                      AgentAccountReply)
 from app.models.integration import Integration
 from app.models.user import User
 from app.services.agent_accounts import activity, sent_log
 from app.services.agent_accounts.events import AccountEvent
 from app.services.agent_accounts.rules import Decision
+from sqlalchemy import select
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -47,15 +47,25 @@ async def _account(db) -> AgentAccount:
     db.add(owner)
     await db.flush()
     integration = Integration(
-        user_id=owner.id, provider="microsoft", auth_type="oauth", name="ms", status="connected",
+        user_id=owner.id,
+        provider="microsoft",
+        auth_type="oauth",
+        name="ms",
+        status="connected",
         access_token_enc=encrypt_value("t"),
     )
     agent = Agent(name="Helper", slug=f"h-{uuid.uuid4().hex[:8]}", user_id=owner.id)
     db.add_all([integration, agent])
     await db.flush()
     account = AgentAccount(
-        user_id=owner.id, name="My digital twin", provider="microsoft_teams", integration_id=integration.id,
-        agent_id=agent.id, mode="on_behalf", rules=[], account_external_id=f"me-{uuid.uuid4().hex[:6]}",
+        user_id=owner.id,
+        name="My digital twin",
+        provider="microsoft_teams",
+        integration_id=integration.id,
+        agent_id=agent.id,
+        mode="on_behalf",
+        rules=[],
+        account_external_id=f"me-{uuid.uuid4().hex[:6]}",
     )
     db.add(account)
     await db.commit()
@@ -64,16 +74,31 @@ async def _account(db) -> AgentAccount:
 
 async def _rule_reply(db, account: AgentAccount) -> None:
     reply = AgentAccountReply(
-        account_id=account.id, user_id=account.user_id, status="sent", conversation_type="direct",
-        conversation_id="chat-alice", thread_id="chat-alice", message_id="m-in", sender_name="Alice",
-        inbound_text="Can you share the board deck?", draft_text="Here it is.", sent_text="Here it is.",
+        account_id=account.id,
+        user_id=account.user_id,
+        status="sent",
+        conversation_type="direct",
+        conversation_id="chat-alice",
+        thread_id="chat-alice",
+        message_id="m-in",
+        sender_name="Alice",
+        inbound_text="Can you share the board deck?",
+        draft_text="Here it is.",
+        sent_text="Here it is.",
     )
     db.add(reply)
     await db.commit()
     event = AccountEvent(
-        provider="microsoft_teams", conversation_type="direct", conversation_id="chat-alice", thread_id="chat-alice",
-        message_id="m-in", sender_id="alice-id", sender_name="Alice", text="Can you share the board deck?",
-        created_at=datetime.now(UTC) - timedelta(minutes=5), mentions_account=False,
+        provider="microsoft_teams",
+        conversation_type="direct",
+        conversation_id="chat-alice",
+        thread_id="chat-alice",
+        message_id="m-in",
+        sender_id="alice-id",
+        sender_name="Alice",
+        text="Can you share the board deck?",
+        created_at=datetime.now(UTC) - timedelta(minutes=5),
+        mentions_account=False,
     )
     answer = Decision(True, "respond", rule_id="direct", rule_name="Direct messages", addressed=True)
     await activity.record_decision(str(account.id), event, answer, "sent", reply_id=reply.id)
@@ -140,7 +165,12 @@ async def test_a_failed_send_is_a_failed_entry(sessions):
             failed, _ = await activity.list_decisions(
                 db, account.id, activity.DecisionFilters(group="failed"), limit=10, offset=0
             )
-        assert (reply.kind, reply.status, reply.sent_text, reply.error) == ("proactive", "failed", None, "404 Not Found")
+        assert (reply.kind, reply.status, reply.sent_text, reply.error) == (
+            "proactive",
+            "failed",
+            None,
+            "404 Not Found",
+        )
         assert (row.kind, row.outcome, row.reply_id) == ("proactive", "failed", reply.id)
         assert [entry["decision"].id for entry in failed] == [row.id]
 
@@ -151,15 +181,24 @@ async def test_a_disabled_account_on_the_same_integration_never_reads_the_send(s
         async with scratch.sessions() as db:
             account = await _account(db)
             disabled = AgentAccount(
-                user_id=account.user_id, name="Old twin", provider="microsoft_teams",
-                integration_id=account.integration_id, agent_id=account.agent_id, mode="on_behalf", rules=[],
-                account_external_id=f"old-{uuid.uuid4().hex[:6]}", enabled=False,
+                user_id=account.user_id,
+                name="Old twin",
+                provider="microsoft_teams",
+                integration_id=account.integration_id,
+                agent_id=account.agent_id,
+                mode="on_behalf",
+                rules=[],
+                account_external_id=f"old-{uuid.uuid4().hex[:6]}",
+                enabled=False,
             )
             db.add(disabled)
             await db.commit()
         written = await sent_log.record_proactive_send(
-            str(account.integration_id), provider="microsoft_teams", tool="send_microsoft_chat_message",
-            conversation_id="chat-1", text="Hi",
+            str(account.integration_id),
+            provider="microsoft_teams",
+            tool="send_microsoft_chat_message",
+            conversation_id="chat-1",
+            text="Hi",
         )
         assert written == 1
         async with scratch.sessions() as db:
@@ -175,15 +214,21 @@ async def test_only_the_accounts_of_the_integration_and_provider_log_the_send(se
         # An Outlook send through the same integration is not a Teams account's message.
         assert (
             await sent_log.record_proactive_send(
-                str(account.integration_id), provider="microsoft_outlook", tool="send_email",
-                conversation_id="mail-1", text="Hi",
+                str(account.integration_id),
+                provider="microsoft_outlook",
+                tool="send_email",
+                conversation_id="mail-1",
+                text="Hi",
             )
             == 0
         )
         assert (
             await sent_log.record_proactive_send(
-                str(uuid.uuid4()), provider="microsoft_teams", tool="send_microsoft_chat_message",
-                conversation_id="chat-1", text="Hi",
+                str(uuid.uuid4()),
+                provider="microsoft_teams",
+                tool="send_microsoft_chat_message",
+                conversation_id="chat-1",
+                text="Hi",
             )
             == 0
         )

@@ -14,18 +14,17 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import app.models  # noqa: F401 - registers every table on Base.metadata
 import httpx
 import pytest
-from fastapi import FastAPI
-from sqlalchemy import select
-
-import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.api import deps
 from app.api.v1 import fleet_member_presets as presets_api
 from app.core.database import get_db
 from app.models.fleet import FleetMemberPreset
 from app.models.user import User
 from app.services.fleet_member_presets import BUILTIN_PRESETS
+from fastapi import FastAPI
+from sqlalchemy import select
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

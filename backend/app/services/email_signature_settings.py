@@ -33,17 +33,13 @@ import uuid
 from collections.abc import Iterable, Mapping
 from typing import Any
 
+from app.core.utils import safe_uuid
+from app.services.email_signatures import (OFF_BY_BINDING, OFF_BY_INTEGRATION,
+                                           SignaturePlan,
+                                           email_sender_providers,
+                                           signature_providers)
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.core.utils import safe_uuid
-from app.services.email_signatures import (
-    OFF_BY_BINDING,
-    OFF_BY_INTEGRATION,
-    SignaturePlan,
-    email_sender_providers,
-    signature_providers,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -284,9 +280,7 @@ async def plan_signatures(
     for iid, row in sending.items():
         mode = entries.get(iid, {}).get("signature_mode", "inherit")
         if mode == "off" or (mode == "inherit" and getattr(row, "signature_enabled", True) is False):
-            plans[iid] = SignaturePlan(
-                enabled=False, off_by=OFF_BY_BINDING if mode == "off" else OFF_BY_INTEGRATION
-            )
+            plans[iid] = SignaturePlan(enabled=False, off_by=OFF_BY_BINDING if mode == "off" else OFF_BY_INTEGRATION)
             continue
         if iid in chosen_by:
             chosen = chosen_by[iid]

@@ -21,11 +21,10 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
-import pytest
-from fastapi import HTTPException
-
 import app.services.builtin_tools.traces as traces_module
+import pytest
 from app.tools.base import ToolCall
+from fastapi import HTTPException
 
 pytestmark = pytest.mark.asyncio
 
@@ -98,7 +97,8 @@ def _ownerless(*, case: str | None = "sandbox", evaluation: bool = True):
     """An evaluation with no owning user (*evaluation*), its turn bound to a
     sandbox session of mode *case* (``None``: no session)."""
     from app.api.v1 import helpers
-    from app.services.health.sandbox.session import SandboxSession, sandbox_session
+    from app.services.health.sandbox.session import (SandboxSession,
+                                                     sandbox_session)
 
     with contextlib.ExitStack() as stack:
         if evaluation:
@@ -149,9 +149,7 @@ async def test_no_other_work_without_a_person_gets_a_carried_suite():
 
     @helpers.company_managed_run_scoped
     async def _company_run():
-        helpers.mark_company_managed_run(
-            SimpleNamespace(is_company_managed=True), SimpleNamespace(user_id=None)
-        )
+        helpers.mark_company_managed_run(SimpleNamespace(is_company_managed=True), SimpleNamespace(user_id=None))
         assert helpers.in_company_managed_run()
         return await _turn(None, agent, ["inspect_my_traces"])
 

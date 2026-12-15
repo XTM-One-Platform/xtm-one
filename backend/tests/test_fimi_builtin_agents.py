@@ -24,12 +24,8 @@ from __future__ import annotations
 
 import jsonschema
 import pytest
-
-from app.agents.builtin_agents import (
-    BUILTIN_AGENTS,
-    BUILTIN_KNOWLEDGE_BASES,
-    BUILTIN_SKILLS,
-)
+from app.agents.builtin_agents import (BUILTIN_AGENTS, BUILTIN_KNOWLEDGE_BASES,
+                                       BUILTIN_SKILLS)
 from app.agents.seed import SEED_DATA_DIR, _resolve_seed_content
 
 _ANALYST_SLUG = "fimi-analyst"
@@ -49,9 +45,7 @@ def _kb(slug: str) -> dict:
     for kb in BUILTIN_KNOWLEDGE_BASES:
         if kb.get("slug") == slug:
             return kb
-    raise AssertionError(
-        f"built-in knowledge base {slug!r} not found in BUILTIN_KNOWLEDGE_BASES"
-    )
+    raise AssertionError(f"built-in knowledge base {slug!r} not found in BUILTIN_KNOWLEDGE_BASES")
 
 
 @pytest.fixture(scope="module")
@@ -66,13 +60,8 @@ def transformer() -> dict:
 
 class TestFimiAnalyst:
     def test_persona_resolves_from_seed_data(self, analyst):
-        persona = _resolve_seed_content(
-            "agent_persona", analyst.get("persona", _ANALYST_SLUG)
-        )
-        assert persona, (
-            f"{_ANALYST_SLUG} persona must resolve to a seed file under "
-            "seed_data/agent_persona/"
-        )
+        persona = _resolve_seed_content("agent_persona", analyst.get("persona", _ANALYST_SLUG))
+        assert persona, f"{_ANALYST_SLUG} persona must resolve to a seed file under seed_data/agent_persona/"
         assert "VIGINUM" in persona
 
     def test_all_memory_tiers_disabled(self, analyst):
@@ -116,16 +105,12 @@ class TestFimiAnalyst:
     def test_reachable_from_the_opencti_assistant(self):
         opencti_assistant = _agent("opencti-assistant")
         assert _ANALYST_SLUG in opencti_assistant["handover_agent_slugs"]
-        assert (
-            opencti_assistant["handover_type_slugs"][_ANALYST_SLUG] == "transfer"
-        )
+        assert opencti_assistant["handover_type_slugs"][_ANALYST_SLUG] == "transfer"
 
 
 class TestFimiStixTransformer:
     def test_persona_resolves_from_seed_data(self, transformer):
-        persona = _resolve_seed_content(
-            "agent_persona", transformer.get("persona", _TRANSFORMER_SLUG)
-        )
+        persona = _resolve_seed_content("agent_persona", transformer.get("persona", _TRANSFORMER_SLUG))
         assert persona
         # The disinformation specialization is the reason this agent exists
         # next to the generic transformer.
@@ -139,8 +124,7 @@ class TestFimiStixTransformer:
             "memory_user_enabled",
         ):
             assert transformer.get(field) is False, (
-                f"{_TRANSFORMER_SLUG} must disable {field}: it is a stateless "
-                "playbook step"
+                f"{_TRANSFORMER_SLUG} must disable {field}: it is a stateless playbook step"
             )
 
     def test_emits_json_and_validates_bundles(self, transformer):
@@ -149,9 +133,7 @@ class TestFimiStixTransformer:
         kept = (transformer.get("builtin_allowed_tools") or {}).get("cti")
         assert kept is None or "stix_bundle_validator" in kept
 
-    def test_output_schema_accepts_a_disinformation_analysis_bundle(
-        self, transformer
-    ):
+    def test_output_schema_accepts_a_disinformation_analysis_bundle(self, transformer):
         """The persona's required output objects must pass the output schema.
 
         Mirrors the "Required Output Objects" section of the persona: a
@@ -252,19 +234,14 @@ class TestFimiStixTransformer:
         }
 
         errors = sorted(
-            jsonschema.Draft202012Validator(
-                transformer["output_schema"]
-            ).iter_errors(bundle),
+            jsonschema.Draft202012Validator(transformer["output_schema"]).iter_errors(bundle),
             key=lambda err: list(err.absolute_path),
         )
         assert not errors, (
             "the FIMI transformer's own required output objects must validate "
             "against its output schema; rejected: "
             + "; ".join(
-                f"objects[{err.absolute_path[1]}]"
-                if len(err.absolute_path) > 1
-                else "(root)"
-                for err in errors
+                f"objects[{err.absolute_path[1]}]" if len(err.absolute_path) > 1 else "(root)" for err in errors
             )
         )
 
@@ -280,11 +257,7 @@ class TestFimiStixTransformer:
         )
 
     def test_shares_the_stix_construction_skill(self, transformer):
-        skill = next(
-            s
-            for s in BUILTIN_SKILLS
-            if s["slug"] == "opencti-stix-bundle-construction"
-        )
+        skill = next(s for s in BUILTIN_SKILLS if s["slug"] == "opencti-stix-bundle-construction")
         assert _TRANSFORMER_SLUG in skill["bind_to_agent_slugs"], (
             "the FIMI transformer relies on the shared skill's object-level "
             "STIX rules and on its transformation-mode container override to "
@@ -328,9 +301,7 @@ class TestViginumDoctrineKnowledgeBase:
             "confidence",
             "TLP",
         ):
-            assert expected.lower() in corpus.lower(), (
-                f"the doctrine corpus is missing {expected!r}"
-            )
+            assert expected.lower() in corpus.lower(), f"the doctrine corpus is missing {expected!r}"
 
     def test_bound_to_both_fimi_agents(self):
         bound = set(_kb(_DOCTRINE_KB_SLUG)["bind_to_agent_slugs"])
@@ -352,9 +323,7 @@ class TestViginumDoctrineKnowledgeBase:
         persona = _resolve_seed_content("agent_persona", _ANALYST_SLUG) or ""
         kb = _kb(_DOCTRINE_KB_SLUG)
         folder = SEED_DATA_DIR / "knowledge_base" / kb["knowledge_base_seed"]
-        corpus = "\n".join(
-            p.read_text(encoding="utf-8") for p in folder.iterdir() if p.is_file()
-        )
+        corpus = "\n".join(p.read_text(encoding="utf-8") for p in folder.iterdir() if p.is_file())
 
         def _relationship_rows(text: str) -> set[tuple[str, str, str]]:
             """Rows of the ``Source | Relationship | Target`` tables only.
@@ -425,9 +394,7 @@ class TestViginumPublicationsKnowledgeBase:
         for doc in docs:
             head = doc.read_text(encoding="utf-8").splitlines()[:8]
             source = [line for line in head if line.startswith("Source :")]
-            if len(source) != 1 or not (
-                "SGDSN" in source[0] and "https://" in source[0]
-            ):
+            if len(source) != 1 or not ("SGDSN" in source[0] and "https://" in source[0]):
                 unsourced.append(doc.name)
         assert unsourced == []
 

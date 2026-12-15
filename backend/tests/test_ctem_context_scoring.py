@@ -2,15 +2,13 @@
 
 from __future__ import annotations
 
-from app.services.ctem_context_scoring import (
-    CONTEXT_FIELDS,
-    STAGE_CONTEXT_FIELDS,
-    context_state,
-    qualitative_stage_score,
-    stage_coverage,
-    tailored_kev_score,
-    with_context_scores,
-)
+from app.services.ctem_context_scoring import (CONTEXT_FIELDS,
+                                               STAGE_CONTEXT_FIELDS,
+                                               context_state,
+                                               qualitative_stage_score,
+                                               stage_coverage,
+                                               tailored_kev_score,
+                                               with_context_scores)
 
 
 def _payload() -> dict:

@@ -139,7 +139,6 @@ def public_receiver_url(base_url: str, integration_id: str) -> str | None:
 def verify_delivery(authorization: str | None, client_secret: str) -> bool:
     """The delivery's bearer JWT is signed (HS256) with the OAuth client secret and not expired."""
     import jwt
-
     from app.core.security import JWT_CLOCK_SKEW_LEEWAY
 
     if not client_secret or not authorization:
@@ -283,9 +282,12 @@ def _iso_expiry(value: Any, now: datetime) -> str:
 
 async def _connection(db: Any, assignment: Any, agent: Any) -> tuple[Call, str, str] | str:
     """``(call, integration_id, self_account_id)`` or the reason it cannot be built."""
-    from app.integrations.providers.jira._common import api3, jira_headers, jira_request, parse_jira_token
+    from app.integrations.providers.jira._common import (api3, jira_headers,
+                                                         jira_request,
+                                                         parse_jira_token)
     from app.models.integration import Integration
-    from app.services.fleet_run_as import NO_RUN_AS_REASON, provisioning_user_id
+    from app.services.fleet_run_as import (NO_RUN_AS_REASON,
+                                           provisioning_user_id)
     from app.services.integration_tools import _get_token
     from app.services.trigger_integration_access import trigger_integration_id
 
@@ -327,9 +329,7 @@ def _with_state(config: dict[str, Any], state: dict[str, Any] | None) -> dict[st
     return updated
 
 
-async def provision_one(
-    db: Any, assignment: Any, agent: Any, *, now: datetime | None = None
-) -> dict[str, Any] | None:
+async def provision_one(db: Any, assignment: Any, agent: Any, *, now: datetime | None = None) -> dict[str, Any] | None:
     """Reconcile one assignment's webhook; writes and returns its new state (``None`` = nothing held)."""
     from app.core.config import settings
 
@@ -406,10 +406,9 @@ async def deprovision(db: Any, assignment: Any) -> None:
 
 async def maintain(db: Any, *, now: datetime | None = None) -> int:
     """Scheduler pass: reconcile every due Jira assignment; returns how many changed."""
-    from sqlalchemy import select
-
     from app.models.agent import Agent
     from app.models.assignment import Assignment
+    from sqlalchemy import select
 
     now = now or datetime.now(UTC)
     rows = (
@@ -478,22 +477,19 @@ async def dispatch_delivery(integration_id: str, payload: Any) -> dict[str, Any]
     search on the issue (:func:`jql_matches`): no match counts the events as
     filtered; a check that fails leaves the change to the poll, which applies it.
     """
-    from fastapi import HTTPException
-
     from app.core.database import async_session
     from app.core.redis import redis_client
     from app.services.agentic_gate import refusal_code
     from app.services.assignment_engine import trigger_or_queue_assignment
     from app.services.assignment_pause import AssignmentOwnerDeactivatedError
     from app.services.docusign_connect import provider_assignments
-    from app.services.integration_event_filters import (
-        FILTER_SIGNALS_KEY,
-        event_filter_reason,
-        record_filtered_events,
-        trigger_filter,
-        without_filter_signals,
-    )
+    from app.services.integration_event_filters import (FILTER_SIGNALS_KEY,
+                                                        event_filter_reason,
+                                                        record_filtered_events,
+                                                        trigger_filter,
+                                                        without_filter_signals)
     from app.services.slack_events import claim_seen, release_seen
+    from fastapi import HTTPException
 
     if not isinstance(payload, Mapping) or not isinstance(payload.get("issue"), Mapping):
         return {"status": "ignored", "reason": "not a Jira issue webhook delivery", "triggered": [], "count": 0}

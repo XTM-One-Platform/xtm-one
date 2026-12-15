@@ -7,18 +7,12 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-
 from app.agents import builtin_agents as ba
 from app.services.builtin_tools.work_items import _BLOCKED_WHY_SCHEMA
-from app.services.decision_ask import (
-    CUT_MARK,
-    MAX_CONTEXT_CHARS,
-    MAX_EFFECT_CHARS,
-    MAX_LABEL_CHARS,
-    MAX_QUESTION_CHARS,
-    cut_warnings,
-    normalize_ask,
-)
+from app.services.decision_ask import (CUT_MARK, MAX_CONTEXT_CHARS,
+                                       MAX_EFFECT_CHARS, MAX_LABEL_CHARS,
+                                       MAX_QUESTION_CHARS, cut_warnings,
+                                       normalize_ask)
 
 _PERSONAS = Path(ba.__file__).parent / "seed_data" / "agent_persona"
 _ORCHESTRATORS = ("ctem-threat-response-orchestrator.md", "ctem-vuln-prioritization-orchestrator.md")

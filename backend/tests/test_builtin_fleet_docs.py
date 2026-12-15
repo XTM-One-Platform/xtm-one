@@ -5,10 +5,11 @@ from __future__ import annotations
 import re
 
 import pytest
-
-from app.agents.builtin_fleet_docs import BUILTIN_FLEET_DOCS, builtin_fleet_documentation
+from app.agents.builtin_fleet_docs import (BUILTIN_FLEET_DOCS,
+                                           builtin_fleet_documentation)
 from app.agents.builtin_fleets import BUILTIN_FLEETS
-from app.services.fleet_docs import DOC_SECTIONS, RETIRED_SECTIONS, SECTION_MAX_CHARS, clean_sections
+from app.services.fleet_docs import (DOC_SECTIONS, RETIRED_SECTIONS,
+                                     SECTION_MAX_CHARS, clean_sections)
 
 _SLUGS = [f["slug"] for f in BUILTIN_FLEETS]
 
@@ -121,7 +122,8 @@ def test_the_steps_flagged_at_low_are_the_steps_whose_gate_waits(slug: str) -> N
 def test_a_step_badge_follows_the_level_and_the_pins_of_the_fleet():
     """#1074: a level or a pin that moves a gate moves the badge of the step that names it."""
     from app.agents.builtin_fleet_docs import BUILTIN_FLEET_STRUCTURED
-    from app.services.fleet_autonomy import PIN_RUN, gate_catalog, with_live_step_gates
+    from app.services.fleet_autonomy import (PIN_RUN, gate_catalog,
+                                             with_live_step_gates)
 
     parts = BUILTIN_FLEET_STRUCTURED["ctem-vuln-prioritization"]
 
@@ -165,7 +167,8 @@ _PROFILE_ROUTES = {
 
 
 def test_a_profile_prerequisite_opens_the_tab_and_card_of_its_field_never_the_bare_profile():
-    from app.agents.builtin_fleet_docs import BUILTIN_FLEET_STRUCTURED, profile_fix_route
+    from app.agents.builtin_fleet_docs import (BUILTIN_FLEET_STRUCTURED,
+                                               profile_fix_route)
     from app.services.fleet_docs import clean_structured
 
     seen = set()

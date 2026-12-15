@@ -15,17 +15,14 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import scheduled_work_items as swi
 from app.services.builtin_tools import build_scheduling_tools
 from app.services.sandbox_workspace.manifest import Limits
 from app.services.sandbox_workspace.session import WorkspaceSession
-from app.services.sandbox_workspace.store import (
-    MemoryWorkspaceStore,
-    WorkspaceScope,
-    inherited_conversation,
-    inherited_conversation_id,
-)
+from app.services.sandbox_workspace.store import (MemoryWorkspaceStore,
+                                                  WorkspaceScope,
+                                                  inherited_conversation,
+                                                  inherited_conversation_id)
 
 APP_DIR = Path(__file__).resolve().parents[1] / "app"
 
@@ -96,7 +93,8 @@ async def test_the_one_off_reads_what_the_chat_wrote_and_the_chat_reads_what_it_
 
 @pytest.mark.asyncio
 async def test_another_persons_conversation_is_still_refused():
-    from app.services.sandbox_workspace.session import WorkspaceUnavailableError
+    from app.services.sandbox_workspace.session import \
+        WorkspaceUnavailableError
 
     store = MemoryWorkspaceStore()
     owner, other, conversation = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
@@ -120,7 +118,12 @@ async def _schedule(monkeypatch, *, conversation_id=None, prompt="Record the dem
 
     async def _create(**kwargs):
         captured.update(kwargs)
-        return {"id": str(uuid.uuid4()), "title": kwargs["title"], "due_at": kwargs["due"].at.isoformat(), "scheduled": {}}
+        return {
+            "id": str(uuid.uuid4()),
+            "title": kwargs["title"],
+            "due_at": kwargs["due"].at.isoformat(),
+            "scheduled": {},
+        }
 
     monkeypatch.setattr("app.services.builtin_tools.scheduling._timezone", _no_tz)
     monkeypatch.setattr(swi, "create_scheduled_work_item", _create)

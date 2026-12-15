@@ -19,7 +19,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
 from app.services.video_studio import content_drift, encoder
 
 PROMPT = "five cats, each a different colour: ginger, grey, white, black, tabby, on a sofa"
@@ -29,13 +28,17 @@ VARIANTS = ["ginger", "grey", "white", "black", "tabby"]
 @pytest.fixture
 def reader(monkeypatch):
     """A chat model answering the prompt reading with *world.subjects* and the frames reading with *world.frames*."""
-    world = SimpleNamespace(calls=[], subjects=[{"name": "cats", "kind": "cat", "count": 5, "variants": VARIANTS}], frames={})
+    world = SimpleNamespace(
+        calls=[], subjects=[{"name": "cats", "kind": "cat", "count": 5, "variants": VARIANTS}], frames={}
+    )
 
     class _Llm:
         async def chat(self, messages, model=None, temperature=None, max_tokens=None):
             world.calls.append(messages[0].content)
             if not messages[0].files:
-                return SimpleNamespace(content=json.dumps({"subjects": world.subjects, "camera": "locked", "camera_terms": []}))
+                return SimpleNamespace(
+                    content=json.dumps({"subjects": world.subjects, "camera": "locked", "camera_terms": []})
+                )
             return SimpleNamespace(content=json.dumps({"frames": world.frames}))
 
     @asynccontextmanager
@@ -54,16 +57,39 @@ def reader(monkeypatch):
     return world
 
 
-def _seen(name: str = "cats", *, count: int = 5, identical: bool = False, kind_matches: bool = True, seen_as: str = "", excluded=()) -> dict:
+def _seen(
+    name: str = "cats",
+    *,
+    count: int = 5,
+    identical: bool = False,
+    kind_matches: bool = True,
+    seen_as: str = "",
+    excluded=(),
+) -> dict:
     """The frames reading: the subject on all three frames, *count* of it, *identical* or not."""
-    subject = {"name": name, "present": True, "kind_matches": kind_matches, "seen_as": seen_as, "replaced_by": "", "count": count, "identical": identical, "anomalies": []}
+    subject = {
+        "name": name,
+        "present": True,
+        "kind_matches": kind_matches,
+        "seen_as": seen_as,
+        "replaced_by": "",
+        "count": count,
+        "identical": identical,
+        "anomalies": [],
+    }
     return {frame: {"subjects": [subject], "excluded_seen": list(excluded)} for frame in content_drift.FRAMES}
 
 
 def _check(tmp_path, *, negative: str | None = None, params: dict | None = None) -> content_drift.ContentCheck:
     return asyncio.run(
         content_drift.check(
-            "u", prompt=PROMPT, negative_prompt=negative, video_path="shot.mp4", duration=8.0, workdir=str(tmp_path), params=params if params is not None else {}
+            "u",
+            prompt=PROMPT,
+            negative_prompt=negative,
+            video_path="shot.mp4",
+            duration=8.0,
+            workdir=str(tmp_path),
+            params=params if params is not None else {},
         )
     )
 
@@ -87,7 +113,9 @@ def test_two_identical_cats_fail(reader, tmp_path):
     failing = verdict.failing()
     # On each frame read that shows them.
     assert [f.frame for f in failing] == list(content_drift.FRAMES)
-    assert {(f.severity, f.what) for f in failing} == {(content_drift.MAJOR, "cats: two or more look identical, where each is a different one")}
+    assert {(f.severity, f.what) for f in failing} == {
+        (content_drift.MAJOR, "cats: two or more look identical, where each is a different one")
+    }
     assert "content drift" in verdict.reason()
 
 
@@ -129,6 +157,16 @@ def test_variants_read_one_by_one_are_grouped_by_their_kind_and_no_missing_one_i
 def test_subjects_of_different_kinds_stay_apart_and_one_never_shown_still_fails():
     subjects = content_drift.grouped([content_drift.Subject("a cat", "cat"), content_drift.Subject("a dog", "dog")])
     assert [s.name for s in subjects] == ["a cat", "a dog"] and not any(s.several for s in subjects)
-    answer = {"frames": {frame: {"subjects": [{"name": "a cat", "present": True, "kind_matches": True}, {"name": "a dog", "present": False}]} for frame in content_drift.FRAMES}}
+    answer = {
+        "frames": {
+            frame: {
+                "subjects": [
+                    {"name": "a cat", "present": True, "kind_matches": True},
+                    {"name": "a dog", "present": False},
+                ]
+            }
+            for frame in content_drift.FRAMES
+        }
+    }
     [finding] = content_drift.drifted(subjects, [], answer)
     assert finding.what == "a dog never shows"

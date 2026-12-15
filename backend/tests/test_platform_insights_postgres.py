@@ -17,10 +17,8 @@ from collections import defaultdict
 from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime, timedelta
 
-import pytest
-from sqlalchemy import func, select, text
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.core.database import Base
 from app.models.agent import Agent
 from app.models.ai_adoption_metric import AiAdoptionMetric
@@ -29,6 +27,7 @@ from app.models.group import Group, GroupMember
 from app.models.platform_build import PlatformBuild
 from app.models.presentation import Presentation
 from app.models.user import User
+from sqlalchemy import func, select, text
 from tests.scratch_database import scratch_database
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
@@ -99,7 +98,10 @@ async def _platform():
                     GroupMember(group_id=sales.id, user_id=people["carol"].id),
                 ]
             )
-            agents = {key: Agent(name=f"Agent {key.upper()}", user_id=people[owner].id) for key, owner in (("a", "admin"), ("b", "alice"))}
+            agents = {
+                key: Agent(name=f"Agent {key.upper()}", user_id=people[owner].id)
+                for key, owner in (("a", "admin"), ("b", "alice"))
+            }
             session.add_all(agents.values())
             await session.flush()
             agents = {key: agent.id for key, agent in agents.items()}
@@ -232,7 +234,9 @@ async def test_analytics_totals_and_breakdowns_equal_the_dashboard_endpoints():
         assert by_user["unattributed"]["total_cost"] == pytest.approx(_expected_cost(None))
 
         by_group = await _call(admin, "query_platform_analytics", metric="cost", group_by="group", period="90d")
-        groups_view = await traces_api.analytics_cost_by_group(filters=filters, user=admin, db=session, trace_store=store)
+        groups_view = await traces_api.analytics_cost_by_group(
+            filters=filters, user=admin, db=session, trace_store=store
+        )
         assert {row["dimension"]: row["value"] for row in by_group["rows"]} == {
             item.group_name: pytest.approx(item.total_cost) for item in groups_view.items
         }
@@ -241,7 +245,9 @@ async def test_analytics_totals_and_breakdowns_equal_the_dashboard_endpoints():
         assert any("NOW" in caveat for caveat in by_group["caveats"])
 
         by_agent = await _call(admin, "query_platform_analytics", metric="cost", group_by="agent", period="90d")
-        agents_view = await traces_api.analytics_cost_by_agent(filters=filters, user=admin, db=session, trace_store=store)
+        agents_view = await traces_api.analytics_cost_by_agent(
+            filters=filters, user=admin, db=session, trace_store=store
+        )
         # The dashboard's agent table leaves the usage with no agent out; here it is a row, so the rows add up.
         assert {row["dimension_id"]: row["value"] for row in by_agent["rows"] if row["dimension_id"]} == {
             item.agent_id: pytest.approx(item.total_cost) for item in agents_view.items
@@ -252,13 +258,17 @@ async def test_analytics_totals_and_breakdowns_equal_the_dashboard_endpoints():
         ]
 
         by_model = await _call(admin, "query_platform_analytics", metric="traces", group_by="model", period="90d")
-        models_view = await traces_api.analytics_cost_by_model(filters=filters, user=admin, db=session, trace_store=store)
+        models_view = await traces_api.analytics_cost_by_model(
+            filters=filters, user=admin, db=session, trace_store=store
+        )
         assert {row["dimension"]: row["value"] for row in by_model["rows"]} == {
             item.model: item.trace_count for item in models_view.items
         }
 
         by_day = await _call(admin, "query_platform_analytics", metric="cost", group_by="day", period="90d")
-        over_time = await traces_api.analytics_cost_over_time(filters=filters, user=admin, db=session, trace_store=store)
+        over_time = await traces_api.analytics_cost_over_time(
+            filters=filters, user=admin, db=session, trace_store=store
+        )
         per_day: dict[str, float] = defaultdict(float)
         for point in over_time.series:
             per_day[point.date] += point.cost
@@ -387,7 +397,10 @@ async def test_objects_are_counted_per_week_and_filtered_by_group():
         assert all(row["dimension"] == "presentation" for row in weekly["rows"])
 
         success = await _call(
-            people["admin"], "query_platform_objects", object_types=["presentation"], group_id=["Customer Success"],
+            people["admin"],
+            "query_platform_objects",
+            object_types=["presentation"],
+            group_id=["Customer Success"],
             count_only=True,
         )
         assert success["counts_by_type"] == {"presentation": sum(1 for o, _ in DECKS if o in {"alice", "bob"})}
@@ -512,7 +525,9 @@ async def test_a_build_is_released_once_its_rollout_completes_never_at_first_boo
     """#2214: the release event waits for the build to settle as the newest one; a build superseded before it
     settled never raises it, and the next release names the last released build as the one before it."""
     from app.core.config import settings
-    from app.services.platform_builds import DRAIN_GRACE, _upsert_running_build, release_event_id
+    from app.services.platform_builds import (DRAIN_GRACE,
+                                              _upsert_running_build,
+                                              release_event_id)
 
     async with _platform() as (sessions, _people, _groups), sessions() as session:
         start = NOW  # never a fixed date: the fixture's builds are seeded relative to NOW
@@ -559,7 +574,9 @@ async def test_a_build_serving_alone_is_released_while_an_older_build_is_still_s
     """#3970: an older process touching its row every 45 s, or re-recording its build after the newer one booted,
     never keeps the build that serves unreleased; the next release lists the build it skipped."""
     from app.core.config import settings
-    from app.services.platform_builds import DRAIN_GRACE, RELEASE_SETTLE_LIMIT, _upsert_running_build
+    from app.services.platform_builds import (DRAIN_GRACE,
+                                              RELEASE_SETTLE_LIMIT,
+                                              _upsert_running_build)
 
     async with _platform() as (sessions, _people, _groups), sessions() as session:
         start = NOW  # never a fixed date: the fixture's builds are seeded relative to NOW
@@ -628,7 +645,8 @@ async def test_a_newer_build_booted_after_the_running_one_still_holds_its_releas
     """#3970 keeps #2214: a build first recorded after the running one is newer, and the running one is never
     released past the settle limit while it is."""
     from app.core.config import settings
-    from app.services.platform_builds import RELEASE_SETTLE_LIMIT, _upsert_running_build
+    from app.services.platform_builds import (RELEASE_SETTLE_LIMIT,
+                                              _upsert_running_build)
 
     async with _platform() as (sessions, _people, _groups), sessions() as session:
         start = NOW  # never a fixed date: the fixture's builds are seeded relative to NOW
@@ -755,7 +773,9 @@ async def test_a_newest_build_is_released_at_the_settle_limit_beside_its_parent_
     """#5006: the same rollout with B1 still answering past the settle limit: B2 is released with
     rollout_complete false and B1 in still_seen_builds, then one follow-up once B1 is gone."""
     from app.core.config import settings
-    from app.services.platform_builds import DRAIN_GRACE, RELEASE_SETTLE_LIMIT, _upsert_running_build
+    from app.services.platform_builds import (DRAIN_GRACE,
+                                              RELEASE_SETTLE_LIMIT,
+                                              _upsert_running_build)
 
     _order_known(monkeypatch, {("c1c1c1c1", "c2c2c2c2"): True})
     async with _platform() as (sessions, _people, _groups), sessions() as session:
@@ -804,7 +824,8 @@ async def test_a_build_first_recorded_later_of_unknown_order_still_holds_the_rel
     import logging
 
     from app.core.config import settings
-    from app.services.platform_builds import RELEASE_SETTLE_LIMIT, _upsert_running_build
+    from app.services.platform_builds import (RELEASE_SETTLE_LIMIT,
+                                              _upsert_running_build)
 
     _order_known(monkeypatch, {("d2d2d2d2", "d1d1d1d1"): False})
     async with _platform() as (sessions, _people, _groups), sessions() as session:
@@ -889,9 +910,7 @@ async def test_an_audit_log_read_is_audited_once_per_window(monkeypatch):
         await _call(admin, "query_audit_log", action=["delete"])
         await _call(admin, "query_audit_log", action=["create"])
         async with sessions() as session:
-            reads = await session.scalar(
-                select(func.count(AuditLog.id)).where(AuditLog.action == "inspect_audit_log")
-            )
+            reads = await session.scalar(select(func.count(AuditLog.id)).where(AuditLog.action == "inspect_audit_log"))
         assert reads == 2
         too_many = await _call(admin, "query_audit_log", limit=1000)
         assert len(too_many["entries"]) <= 200

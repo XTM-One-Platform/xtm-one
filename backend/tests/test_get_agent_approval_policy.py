@@ -12,17 +12,12 @@ import uuid
 from types import SimpleNamespace
 from typing import Any, cast
 
-import pytest
-
 import app.services.hitl_whitelist as hitl
-from app.services.agent_approval_policy import (
-    MAX_NAMED_RULES,
-    UNREADABLE,
-    approval_policy_lines,
-    effective_label,
-    own_setting_label,
-    rules_label,
-)
+import pytest
+from app.services.agent_approval_policy import (MAX_NAMED_RULES, UNREADABLE,
+                                                approval_policy_lines,
+                                                effective_label,
+                                                own_setting_label, rules_label)
 
 
 def test_own_setting_names_the_switch_and_the_default_it_follows() -> None:

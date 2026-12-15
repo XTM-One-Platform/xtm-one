@@ -30,14 +30,15 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import String, and_, cast, delete, func, or_, select, update
-from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.ctem_added_source import ADDED_SOURCE_ORIGINS, CtemAddedSource
 from app.models.ctem_signal_route import ALL_INTEGRATIONS, CtemSignalRoute
 from app.services.ctem_signal_routes import NO_INTEGRATION_PROVIDERS
-from app.services.ctem_signal_sources import INVENTORY_PASS, OAUTH_DEFAULT_INTEGRATION, PATH_SOURCES
+from app.services.ctem_signal_sources import (INVENTORY_PASS,
+                                              OAUTH_DEFAULT_INTEGRATION,
+                                              PATH_SOURCES)
+from sqlalchemy import String, and_, cast, delete, func, or_, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession
 
 #: The provider of a custom webhook source (``ctem_webhook_sources.PROVIDER``).
 WEBHOOK_PROVIDER = "webhook"
@@ -298,7 +299,18 @@ async def load_sources(db: AsyncSession, organization_id: uuid.UUID) -> dict[Sou
 #: The states a row of the Sources tab shows, in the order they sort.
 SOURCE_STATES = ("reading", "paused", "error", "not_connected", "pass_not_set_up", "unrouted")
 #: The columns :func:`list_sources` sorts on.
-SORT_KEYS = ("name", "kinds", "paths", "signals", "last_signal", "findings", "last_seen", "last_read", "state", "created")
+SORT_KEYS = (
+    "name",
+    "kinds",
+    "paths",
+    "signals",
+    "last_signal",
+    "findings",
+    "last_seen",
+    "last_read",
+    "state",
+    "created",
+)
 
 
 def source_state(paused: bool, status: str, routed: bool = True, pass_set_up: bool = True) -> str:
@@ -347,7 +359,8 @@ def pass_runs_on(
     evidence health pass on the one ``resolve_pass`` picks). Pure.
     """
     from app.services import ctem_evidence_health as evidence_health
-    from app.services.ctem_signal_sources import ATTACK_SURFACE_PROVIDERS, EVIDENCE_HEALTH_PROVIDERS
+    from app.services.ctem_signal_sources import (ATTACK_SURFACE_PROVIDERS,
+                                                  EVIDENCE_HEALTH_PROVIDERS)
 
     out: dict[str, set[str]] = {}
     surface = profile.attack_surface
@@ -363,11 +376,9 @@ def pass_runs_on(
 
 async def _pass_runs_on(db: AsyncSession, organization_id: uuid.UUID) -> dict[str, set[str]]:
     from app.services import ctem_evidence_health as evidence_health
-    from app.services.ctem_signal_sources import (
-        ATTACK_SURFACE_PROVIDERS,
-        EVIDENCE_HEALTH_PROVIDERS,
-        platform_connected_ids,
-    )
+    from app.services.ctem_signal_sources import (ATTACK_SURFACE_PROVIDERS,
+                                                  EVIDENCE_HEALTH_PROVIDERS,
+                                                  platform_connected_ids)
     from app.services.organization import profile as org_context
 
     platform = await platform_connected_ids(db, ATTACK_SURFACE_PROVIDERS + EVIDENCE_HEALTH_PROVIDERS)
@@ -552,7 +563,8 @@ async def list_sources(
         runs_on = None
     counts = await intake_counts(db, organization_id)
     # #5598: the signals of each source, on the Overview's definition, so the table, the tiles and Top sources add up.
-    from app.services.ctem_signals import activity_by_integration, attribute_signals
+    from app.services.ctem_signals import (activity_by_integration,
+                                           attribute_signals)
 
     if signals_since is None:
         today = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
@@ -577,7 +589,9 @@ async def list_sources(
     signals_of = attribute_signals([(p, i or "") for p, i in every], delivered)
     # #5219: what the source's findings reader did last, so a row never reads "0, no error" when nothing ran.
     runs = await last_runs(db)
-    from app.services.exposure_finding_inventory import MATCH_ONLY, STATE_KEY, modes, reader_providers
+    from app.services.exposure_finding_inventory import (MATCH_ONLY, STATE_KEY,
+                                                         modes,
+                                                         reader_providers)
 
     options = await modes(db)
     readers = reader_providers()

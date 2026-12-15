@@ -15,12 +15,11 @@ nobody once that endpoint no longer exists.
 import uuid
 from contextlib import nullcontext
 
-from sqlalchemy import inspect as sa_inspect
-
 from app.a2a import hooks
 from app.a2a import notifications as notif
 from app.models.activity import Activity
 from app.models.agent import Agent
+from sqlalchemy import inspect as sa_inspect
 from tests.a2a_session_doubles import TxnSurface
 
 
@@ -100,20 +99,14 @@ def _bind(agent_id=None, owner_id=None, provider="oauth_a2a", integration_id=Non
 
 
 def _activities(session):
-    return [
-        obj
-        for obj in session.added
-        if getattr(obj, "activity_type", None) == notif.ACTIVITY_EXPOSED
-    ]
+    return [obj for obj in session.added if getattr(obj, "activity_type", None) == notif.ACTIVITY_EXPOSED]
 
 
 def test_binding_an_a2a_integration_notifies_the_owner():
     owner_id, agent_id = uuid.uuid4(), uuid.uuid4()
     integration_id = uuid.uuid4()
     session = _Session(inbound_ids=[integration_id])
-    hooks._sync_implicit_exposure(
-        session, _bind(agent_id, owner_id, integration_id=integration_id)
-    )
+    hooks._sync_implicit_exposure(session, _bind(agent_id, owner_id, integration_id=integration_id))
 
     entries = _activities(session)
     assert len(entries) == 1

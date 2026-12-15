@@ -10,17 +10,10 @@ read is refused with its reason.
 from __future__ import annotations
 
 import pytest
-
 from app.services.dashboard_definition import upgrade, validate_definition
-from app.services.dashboard_native import (
-    EXTENSION,
-    NativeFormatError,
-    from_native,
-    is_native,
-    to_native,
-    validate_native,
-    variable_id,
-)
+from app.services.dashboard_native import (EXTENSION, NativeFormatError,
+                                           from_native, is_native, to_native,
+                                           validate_native, variable_id)
 
 INTEGRATION = "11111111-1111-4111-8111-111111111111"
 AEV_INTEGRATION = "22222222-2222-4222-8222-222222222222"
@@ -126,7 +119,12 @@ def test_a_definition_comes_back_from_its_manifest_as_it_was(definition):
 def test_platform_widgets_are_stored_in_their_platform_s_shape(definition):
     widgets = to_native(definition)["widgets"]
     reports = widgets["reports"]
-    assert {k: v for k, v in reports.items() if k not in ("id", "layout")}.keys() == {"type", "perspective", "dataSelection", "parameters"}
+    assert {k: v for k, v in reports.items() if k not in ("id", "layout")}.keys() == {
+        "type",
+        "perspective",
+        "dataSelection",
+        "parameters",
+    }
     assert reports["type"] == "vertical-bar" and reports["id"] == "reports"
     assert set(reports["layout"]) == {"i", "x", "y", "w", "h", "moved", "static"}
     # Two visualizations of one OpenCTI widget: two OpenCTI widgets, one data source in the extension.
@@ -198,7 +196,9 @@ def test_a_dashboard_stored_before_reads_its_places_in_opencti_rows():
     # Version 1: a placed widget is converted, one it never placed is placed in today's rows.
     v1 = {"title": "T", "widgets": [{"kind": "text", "id": "a", "body": "a", "layout": {"x": 0, "y": 0, "w": 6, "h": 8}},
                                     {"kind": "text", "id": "b", "body": "b", "width": "half"}]}  # fmt: skip
-    places = [e["position"] for e in from_native(current_form(v1))["layout"]["layoutDefinitions"]["layout_1"]["structure"]]
+    places = [
+        e["position"] for e in from_native(current_form(v1))["layout"]["layoutDefinitions"]["layout_1"]["structure"]
+    ]
     # (an unplaced widget goes below the placed ones)
     assert places == [{"x": 0, "y": 0, "w": 6, "h": 4}, {"x": 0, "y": 4, "w": 6, "h": 2}]
 
@@ -228,7 +228,14 @@ def test_an_opencti_export_holds_the_inputs_its_widgets_read_as_variables(defini
     manifest = json.loads(base64.b64decode(export["configuration"]["manifest"]))
     sector = variable_id("in_sector")
     assert manifest["variables"] == [
-        {"id": sector, "name": "sector", "type": "entity", "restriction": {"mode": "none"}, "defaultValue": None, "entityTypes": ["Sector"]}
+        {
+            "id": sector,
+            "name": "sector",
+            "type": "entity",
+            "restriction": {"mode": "none"},
+            "defaultValue": None,
+            "entityTypes": ["Sector"],
+        }
     ]
     reports = [w for w in manifest["widgets"].values() if w["type"] == "vertical-bar"]
     assert reports and reports[0]["dataSelection"][0]["filters"]["filters"][1]["values"] == [f"$var:{sector}"]
@@ -250,7 +257,14 @@ def test_an_opencti_dashboard_s_variables_are_read_on_import():
     manifest = {
         "config": {},
         "variables": [
-            {"id": "v-1", "name": "Sector", "type": "entity", "entityTypes": ["Sector"], "restriction": {"mode": "none"}, "defaultValue": None},
+            {
+                "id": "v-1",
+                "name": "Sector",
+                "type": "entity",
+                "entityTypes": ["Sector"],
+                "restriction": {"mode": "none"},
+                "defaultValue": None,
+            },
             {"id": "v-2", "name": "Name", "type": "text", "restriction": {"mode": "none"}, "defaultValue": None},
         ],
         "widgets": {"w1": widget, "w2": text_widget},
@@ -258,7 +272,9 @@ def test_an_opencti_dashboard_s_variables_are_read_on_import():
     document = {"openCTI_version": "7.0.0", "type": "dashboard",
                 "configuration": {"name": "Imported", "manifest": base64.b64encode(json.dumps(manifest).encode()).decode()}}  # fmt: skip
     parsed = parse_export_document(document)
-    assert [(i["id"], i["token"], i["options"]["entityTypes"]) for i in parsed.inputs] == [("input_sector", "sector", ["Sector"])]
+    assert [(i["id"], i["token"], i["options"]["entityTypes"]) for i in parsed.inputs] == [
+        ("input_sector", "sector", ["Sector"])
+    ]
     [kept] = parsed.widgets
     assert kept["native"]["dataSelection"][0]["filters"]["filters"][1]["values"] == ["$sector$"]
     assert any("By name" in note and "left out" in note for note in parsed.report.notes)

@@ -34,9 +34,6 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import and_, case, false, func, literal, or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.agent import Agent
 from app.models.agent_skill import AgentSkill
 from app.models.assignment import Assignment
@@ -57,6 +54,8 @@ from app.models.template_container import TemplateContainer
 from app.models.user import User
 from app.models.video_studio import VideoProject
 from app.models.work_item import WorkItem
+from sqlalchemy import and_, case, false, func, literal, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 #: Longest term accepted; a search box, not a document.
 MAX_QUERY_LENGTH = 200

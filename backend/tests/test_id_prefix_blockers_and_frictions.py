@@ -13,11 +13,11 @@ import uuid
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
-import pytest
-
 import app.services.work_item as wi_service
+import pytest
 from app.services import frictions
-from app.services.builtin_tools import build_friction_tools, build_work_item_tools
+from app.services.builtin_tools import (build_friction_tools,
+                                        build_work_item_tools)
 from app.services.builtin_tools import id_prefix as id_prefix_module
 from app.tools.base import ToolCall
 

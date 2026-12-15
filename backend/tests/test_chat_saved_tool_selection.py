@@ -17,13 +17,10 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import chat_selection
-from app.services.chat_saved_tool_selection import (
-    persist_tool_selection,
-    saved_tool_selection,
-    session_tool_kwargs,
-)
+from app.services.chat_saved_tool_selection import (persist_tool_selection,
+                                                    saved_tool_selection,
+                                                    session_tool_kwargs)
 from app.services.chat_selection import _known_ids, usable_saved_selection
 
 ANALYST = uuid.uuid4()

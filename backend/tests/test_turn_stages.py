@@ -8,12 +8,13 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 import pytest
-
 from app.services import langfuse_tracing
-from app.services.langfuse_tracing import end_generation, mark_first_output, start_llm_generation
+from app.services.langfuse_tracing import (end_generation, mark_first_output,
+                                           start_llm_generation)
 from app.services.tracing import turn_stages
 from app.services.tracing.run_rollup import rollup_percentiles
-from app.services.tracing.turn_stages import FIRST_REQUEST_STAGE, MAX_STAGES, TurnStages
+from app.services.tracing.turn_stages import (FIRST_REQUEST_STAGE, MAX_STAGES,
+                                              TurnStages)
 
 
 class _Clock:

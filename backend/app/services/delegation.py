@@ -24,11 +24,10 @@ import logging
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.agent_delegation import AgentDelegation
 from app.services.sub_agent_result_text import stored_answer
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -71,9 +70,7 @@ async def log_delegation(
         error=(error[:5_000] if error else None),
         duration_ms=duration_ms,
         metadata_json=metadata or {},
-        started_at=(
-            datetime.now(UTC) if status in ("running", "completed", "failed") else None
-        ),
+        started_at=(datetime.now(UTC) if status in ("running", "completed", "failed") else None),
         completed_at=datetime.now(UTC) if status in ("completed", "failed") else None,
     )
     db.add(delegation)
@@ -115,8 +112,7 @@ async def update_delegation(
         .where(
             AgentDelegation.type == "background_task",
             AgentDelegation.status.in_(("pending", "running")),
-            AgentDelegation.metadata_json["sub_agent_task_id"].astext
-            == str(sub_agent_task_id),
+            AgentDelegation.metadata_json["sub_agent_task_id"].astext == str(sub_agent_task_id),
         )
         .order_by(AgentDelegation.created_at.desc())
         .limit(1)
@@ -190,21 +186,15 @@ async def list_delegations(
             )
         )
     if parent_agent_id:
-        query = query.where(
-            AgentDelegation.parent_agent_id == uuid.UUID(parent_agent_id)
-        )
+        query = query.where(AgentDelegation.parent_agent_id == uuid.UUID(parent_agent_id))
     if target_agent_id:
-        query = query.where(
-            AgentDelegation.target_agent_id == uuid.UUID(target_agent_id)
-        )
+        query = query.where(AgentDelegation.target_agent_id == uuid.UUID(target_agent_id))
     if delegation_type:
         query = query.where(AgentDelegation.type == delegation_type)
     if status:
         query = query.where(AgentDelegation.status == status)
     if conversation_id:
-        query = query.where(
-            AgentDelegation.conversation_id == uuid.UUID(conversation_id)
-        )
+        query = query.where(AgentDelegation.conversation_id == uuid.UUID(conversation_id))
 
     query = query.order_by(AgentDelegation.created_at.desc()).limit(limit)
     result = await db.execute(query)
@@ -219,9 +209,7 @@ async def get_delegation(
     user_id: str | None = None,
 ) -> dict | None:
     """Get a single delegation by ID."""
-    query = select(AgentDelegation).where(
-        AgentDelegation.id == uuid.UUID(delegation_id)
-    )
+    query = select(AgentDelegation).where(AgentDelegation.id == uuid.UUID(delegation_id))
     if user_id:
         query = query.where(AgentDelegation.user_id == uuid.UUID(user_id))
     result = await db.execute(query)

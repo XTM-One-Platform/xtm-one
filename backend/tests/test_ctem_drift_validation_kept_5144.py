@@ -20,11 +20,8 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
-import pytest
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
@@ -35,6 +32,8 @@ from app.services import ctem_case_drift_declared as drift
 from app.services import ctem_drift_validation_reopen as reopen
 from app.services.inventory import asset_identity as identity
 from app.services.inventory import asset_store as store
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 NOW = datetime(2026, 12, 12, 6, 30, tzinfo=UTC)
 SEEN = NOW - timedelta(hours=1)

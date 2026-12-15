@@ -51,9 +51,8 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from sqlalchemy import ColumnElement, select
-
 from app.core.utils import format_exception_message, safe_uuid
+from sqlalchemy import ColumnElement, select
 
 if TYPE_CHECKING:
     from app.llm.base import FileRef
@@ -118,13 +117,17 @@ async def _stored_rows(ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, object]:
         return {}
     async with async_session() as db:
         rows = (
-            await db.execute(
-                select(FileAttachment).where(
-                    FileAttachment.id.in_(wanted),
-                    FileAttachment.template_container_id.is_(None),
+            (
+                await db.execute(
+                    select(FileAttachment).where(
+                        FileAttachment.id.in_(wanted),
+                        FileAttachment.template_container_id.is_(None),
+                    )
                 )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
     return {row.id: row for row in rows}
 
 
@@ -164,11 +167,10 @@ def _mine_clause(owner: uuid.UUID) -> ColumnElement[bool]:
     """A ``file_attachments`` row *owner* owns: the Files page's "Mine" predicate
     (uploaded by the user, in one of the user's conversations, or produced by one of
     the user's runs), every term NULL-guarded."""
-    from sqlalchemy import and_, or_
-
     from app.models.assignment import AssignmentRun
     from app.models.chat import Conversation
     from app.models.file_attachment import FileAttachment
+    from sqlalchemy import and_, or_
 
     return or_(
         and_(FileAttachment.user_id.is_not(None), FileAttachment.user_id == owner),
@@ -311,11 +313,9 @@ async def resolve_attachable_files(
     user and a malformed id are refused. Duplicates collapse.
     """
     from app.llm.base import FileRef
-    from app.services.builtin_tools._shared import (
-        _file_handle_key,
-        load_scoped_file_ref,
-        resolve_file_ref,
-    )
+    from app.services.builtin_tools._shared import (_file_handle_key,
+                                                    load_scoped_file_ref,
+                                                    resolve_file_ref)
 
     wanted = [str(raw).strip() for raw in file_ids if str(raw or "").strip()]
     found: list[tuple[str, uuid.UUID | None]] = []
@@ -446,7 +446,9 @@ async def resolve_readable_attachment(
     """
     from app.llm.base import FileRef
     from app.services.builtin_tools._shared import _file_handle_key
-    from app.services.builtin_tools.id_prefix import MAX_CANDIDATES, ambiguous_text, id_prefix
+    from app.services.builtin_tools.id_prefix import (MAX_CANDIDATES,
+                                                      ambiguous_text,
+                                                      id_prefix)
 
     if not agent_id or not user_id or not isinstance(file_id, str):
         return None, None

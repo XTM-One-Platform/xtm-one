@@ -19,32 +19,28 @@ from collections import Counter
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
+import app.models  # noqa: F401 - registers every table on Base.metadata
 import httpx
 import pytest
-from fastapi import FastAPI
-from sqlalchemy import func, select
-
-import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.api import deps
 from app.api.v1 import evaluations as evaluations_api
 from app.core.database import get_db
 from app.models.agent import Agent
 from app.models.agent_skill import AgentSkill
 from app.models.dataset import Dataset, DatasetEntry, EvaluationDataset
-from app.models.evaluation import (
-    Evaluation,
-    EvaluationAgent,
-    EvaluationPlaceboComparison,
-    EvaluationResult,
-    EvaluationRun,
-)
+from app.models.evaluation import (Evaluation, EvaluationAgent,
+                                   EvaluationPlaceboComparison,
+                                   EvaluationResult, EvaluationRun)
 from app.models.prompt import Prompt
 from app.models.user import User
 from app.services import evaluation_engine as ee
 from app.services.evaluation import placebo_launch, placebo_runs
-from app.services.evaluation.placebo_arms import ARM_NO_TARGET, ARM_PLACEBO, ARM_REAL
+from app.services.evaluation.placebo_arms import (ARM_NO_TARGET, ARM_PLACEBO,
+                                                  ARM_REAL)
 from app.services.evaluation.resume_secret import stored_trigger_config
 from app.services.evaluation_placebo import LengthMeasurer
+from fastapi import FastAPI
+from sqlalchemy import func, select
 from tests.evaluation_helpers import seed_provider
 from tests.scratch_database import ALL_TABLES, scratch_database
 
@@ -66,8 +62,12 @@ async def _seed(sessions, *, config: dict | None, entries: int = 2, **evaluation
         db.add(admin)
         await db.flush()
         await seed_provider(db, [MODEL])
-        prompt = Prompt(user_id=admin.id, name="Style guide", description="How answers read.", content="Write short paragraphs.")
-        skill = AgentSkill(user_id=admin.id, name="Triage", description="Sort the alerts.", content="Sort by severity first.")
+        prompt = Prompt(
+            user_id=admin.id, name="Style guide", description="How answers read.", content="Write short paragraphs."
+        )
+        skill = AgentSkill(
+            user_id=admin.id, name="Triage", description="Sort the alerts.", content="Sort by severity first."
+        )
         db.add_all([prompt, skill])
         await db.flush()
         agent_fields = evaluation_fields.pop("agent_fields", {})
@@ -183,11 +183,15 @@ async def test_a_placebo_trigger_creates_one_run_per_arm_and_trial_owned_by_one_
     assert {run.status for run in runs} == {"pending"}
     assert reuse == {"off"}
     assert comparison.status == "running"
-    assert comparison.config == ALL_TARGETS | {"include_no_target": True, "custom_text": None, "targets": [
-        {"kind": "persona", "skill_id": None},
-        {"kind": "prompts", "skill_id": None},
-        {"kind": "skills", "skill_id": None},
-    ]}
+    assert comparison.config == ALL_TARGETS | {
+        "include_no_target": True,
+        "custom_text": None,
+        "targets": [
+            {"kind": "persona", "skill_id": None},
+            {"kind": "prompts", "skill_id": None},
+            {"kind": "skills", "skill_id": None},
+        ],
+    }
 
 
 @pytest.mark.parametrize(
@@ -341,8 +345,11 @@ async def test_an_export_leaves_a_comparison_s_runs_out():
             db.add(comparison)
             await db.flush()
             common = {
-                "evaluation_id": seeded.evaluation_id, "agent_id": seeded.agent_id, "model_id": MODEL,
-                "trigger_reason": "manual", "status": "completed",
+                "evaluation_id": seeded.evaluation_id,
+                "agent_id": seeded.agent_id,
+                "model_id": MODEL,
+                "trigger_reason": "manual",
+                "status": "completed",
             }
             plain = EvaluationRun(**common)
             db.add(plain)
@@ -393,7 +400,12 @@ def _stub_runs(monkeypatch) -> SimpleNamespace:
                 sorted(kwargs.items(), key=lambda item: item[0]),
             )
         )
-        return {"score": 70.0, "sub_scores": {k: 70 for k in ee.SUB_SCORE_WEIGHTS}, "evaluator_reasoning": "ok", "is_judge_failure": False}
+        return {
+            "score": 70.0,
+            "sub_scores": {k: 70 for k in ee.SUB_SCORE_WEIGHTS},
+            "evaluator_reasoning": "ok",
+            "is_judge_failure": False,
+        }
 
     async def _quarter_tokens(text: str) -> int:
         return -(-len(text) // 4)
@@ -448,9 +460,7 @@ async def test_each_arm_runs_every_entry_once_per_trial_with_its_own_target_and_
 
     by_run = {run.id: run for run in runs}
     overrides_by_arm: dict[tuple[str, str | None], list[dict]] = {}
-    for run, (_, overrides) in zip(
-        [r for r in runs for _ in range(2)], calls.agent, strict=True
-    ):
+    for run, (_, overrides) in zip([r for r in runs for _ in range(2)], calls.agent, strict=True):
         key = (run.arm, (run.placebo_target or {}).get("kind"))
         overrides_by_arm.setdefault(key, []).append(overrides)
     assert set(by_run) == {run.id for run in runs}
@@ -464,8 +474,13 @@ async def test_each_arm_runs_every_entry_once_per_trial_with_its_own_target_and_
     assert {o["persona"] for o in overrides_by_arm[(ARM_NO_TARGET, "persona")]} == {""}
     assert {o["prompt_fragment"] for o in overrides_by_arm[(ARM_NO_TARGET, "prompts")]} == {""}
     placebo_prompts = overrides_by_arm[(ARM_PLACEBO, "prompts")]
-    assert all("Style guide" not in o["prompt_fragment"] and "Attached Prompts" in o["prompt_fragment"] for o in placebo_prompts)
-    assert {tuple(o["skill_ids_removed"]) for o in overrides_by_arm[(ARM_NO_TARGET, "skills")]} == {(str(seeded.skill_id),)}
+    assert all(
+        "Style guide" not in o["prompt_fragment"] and "Attached Prompts" in o["prompt_fragment"]
+        for o in placebo_prompts
+    )
+    assert {tuple(o["skill_ids_removed"]) for o in overrides_by_arm[(ARM_NO_TARGET, "skills")]} == {
+        (str(seeded.skill_id),)
+    }
     substitutes = [o["skill_substitutes"][str(seeded.skill_id)] for o in overrides_by_arm[(ARM_PLACEBO, "skills")]]
     assert {s.name for s in substitutes} != {"Triage"} and len({s.content for s in substitutes}) == 1
 
@@ -500,8 +515,11 @@ async def test_comparison_runs_stay_out_of_the_performance_basis(monkeypatch):
         seeded = await _seed(scratch.sessions, config={"targets": [{"kind": "persona"}], "trials_per_entry": 1})
         async with scratch.sessions() as db:
             plain = EvaluationRun(
-                evaluation_id=seeded.evaluation_id, agent_id=seeded.agent_id, model_id=MODEL,
-                trigger_reason="manual", status="completed",
+                evaluation_id=seeded.evaluation_id,
+                agent_id=seeded.agent_id,
+                model_id=MODEL,
+                trigger_reason="manual",
+                status="completed",
             )
             db.add(plain)
             await db.commit()
@@ -538,8 +556,11 @@ async def test_comparison_runs_stay_out_of_the_chart():
             db.add(comparison)
             await db.flush()
             common = {
-                "evaluation_id": seeded.evaluation_id, "agent_id": seeded.agent_id, "model_id": MODEL,
-                "trigger_reason": "manual", "status": "completed",
+                "evaluation_id": seeded.evaluation_id,
+                "agent_id": seeded.agent_id,
+                "model_id": MODEL,
+                "trigger_reason": "manual",
+                "status": "completed",
             }
             db.add(EvaluationRun(**common, quality_score=50.0))
             db.add(EvaluationRun(**common, quality_score=99.0, arm=ARM_PLACEBO, placebo_comparison_id=comparison.id))

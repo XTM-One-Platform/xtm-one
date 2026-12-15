@@ -5,7 +5,8 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 from app.services.builtin_tools.fleets import generation_text
-from app.services.fleet_doc_on_create import GENERATING_TTL_SECONDS, DocGeneration
+from app.services.fleet_doc_on_create import (GENERATING_TTL_SECONDS,
+                                              DocGeneration)
 
 
 def test_no_generation_says_nothing() -> None:

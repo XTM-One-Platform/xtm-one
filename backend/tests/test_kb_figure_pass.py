@@ -11,9 +11,9 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import kb_figure_pass, kb_figures
-from tests.kb_figure_pdfs import DRAWING_PAGE, FIGURE_PAGE, SCANNED_PAGE, TEXT_PAGE, build_pdf, pdf_and_text
+from tests.kb_figure_pdfs import (DRAWING_PAGE, FIGURE_PAGE, SCANNED_PAGE,
+                                  TEXT_PAGE, build_pdf, pdf_and_text)
 
 # ---------------------------------------------------------------------------
 # The pass
@@ -54,7 +54,8 @@ class _Vision:
 @pytest.fixture
 def stored(monkeypatch):
     """Object storage over a dict, recording deletions."""
-    from app.services.file_storage import FileNotFoundInStorageError, file_storage
+    from app.services.file_storage import (FileNotFoundInStorageError,
+                                           file_storage)
 
     objects: dict[str, bytes] = {}
     deleted: list[str] = []
@@ -211,8 +212,7 @@ async def test_the_cap_is_a_final_partial_reading_that_drops_the_pdf(monkeypatch
     assert len(vision.calls) == 2
     assert reading["status"] == kb_figures.STATUS_PARTIAL
     assert reading["note"] == (
-        "Figures were described on at most 2 of the 3 pages that carry them; "
-        "the other pages are indexed as text only."
+        "Figures were described on at most 2 of the 3 pages that carry them; the other pages are indexed as text only."
     )
     assert reading["source"] is None and reading["retry"] is False
 

@@ -15,10 +15,9 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any
 
-from sqlalchemy.dialects import postgresql
-
 from app.models.ctem_signal_inbox import OTHER_KINDS_WHERE, CtemSignalInbox
 from app.services import ctem_signal_inbox as inbox
+from sqlalchemy.dialects import postgresql
 
 
 def _sql(statement: Any) -> str:

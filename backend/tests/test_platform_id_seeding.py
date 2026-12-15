@@ -15,16 +15,13 @@ import uuid
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from pydantic import ValidationError
-
-from app.api.v1.platform_settings_helpers import (
-    configured_platform_id,
-    get_platform_settings,
-    reconcile_platform_id,
-)
+from app.api.v1.platform_settings_helpers import (configured_platform_id,
+                                                  get_platform_settings,
+                                                  reconcile_platform_id)
 from app.core import config
 from app.core.config import settings as app_settings
 from app.models.platform_settings import PlatformSettings
+from pydantic import ValidationError
 
 FORCED = "1f6e86b2-33fc-48b3-9a66-f2b93166739d"
 

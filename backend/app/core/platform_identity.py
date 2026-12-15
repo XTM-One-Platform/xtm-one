@@ -43,13 +43,12 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 from urllib.parse import quote, urlsplit
 
-from sqlalchemy import case, func, or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.url_identity import redact_url, same_url_identity, url_identity
 from app.core.utils import format_exception_message
 from app.models.platform_procedure_manifest import PlatformProcedureManifest
 from app.models.platform_registration import PlatformRegistration
+from sqlalchemy import case, func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 if TYPE_CHECKING:
     from app.integrations.providers.opencrq.procedure_manifest import Manifest
@@ -369,7 +368,8 @@ async def registered_procedure_manifest(db: AsyncSession, platform: RegisteredPl
     found by its identifier, the one :func:`platform_for_integration` returned. The stored
     document is read and built only when no manifest is cached for its fingerprint.
     """
-    from app.integrations.providers.opencrq.procedure_manifest import stored_manifest
+    from app.integrations.providers.opencrq.procedure_manifest import \
+        stored_manifest
 
     on_fingerprint = (
         PlatformRegistration.platform_identifier == platform.platform_identifier,

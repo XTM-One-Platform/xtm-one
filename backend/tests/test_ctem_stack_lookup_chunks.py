@@ -14,7 +14,6 @@ import asyncio
 from typing import Any, cast
 
 import pytest
-
 from app.services import ctem_cases_source as source
 from app.services import ctem_metrics_collector as collector
 

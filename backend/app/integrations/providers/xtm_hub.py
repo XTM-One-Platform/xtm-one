@@ -69,22 +69,18 @@ from typing import Any
 from urllib.parse import quote, urlsplit
 
 import httpx
-
 from app.core.config import settings
 from app.core.egress import egress_client
 from app.core.log_once import log_once_soon
 from app.integrations.base import BaseIntegration, OAuthDefaults
-from app.integrations.file_delivery import (
-    deliver_file,
-    fetch_file,
-    file_content_type,
-    read_pipe_file,
-    with_extension,
-)
+from app.integrations.file_delivery import (deliver_file, fetch_file,
+                                            file_content_type, read_pipe_file,
+                                            with_extension)
 from app.integrations.http import PLATFORM_USER_AGENT, parse_compound_token
 from app.integrations.providers.xtm_hub_api import build_api_tools
 from app.services.content_safety import wrap_untrusted
-from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.base import (CallableToolExecutor, FileContext, ToolDefinition,
+                            ToolResult)
 
 logger = logging.getLogger(__name__)
 
@@ -116,8 +112,7 @@ CATALOGS: dict[str, tuple[str, str]] = {
     "opencti-custom-views": ("OpenCTI custom views", "opencti"),
     "opencti-playbooks": ("OpenCTI playbooks", "opencti"),
     "opencti-integrations": (
-        "OpenCTI integrations: connectors, CSV / TAXII / RSS feeds, live streams "
-        "and third-party integrations",
+        "OpenCTI integrations: connectors, CSV / TAXII / RSS feeds, live streams and third-party integrations",
         "opencti",
     ),
     "openaev-scenarios": ("OpenAEV scenarios", "openaev"),
@@ -140,9 +135,7 @@ _TYPES: dict[str, tuple[str, str]] = {
     "ThirdPartyIntegration": ("Third-party integration", _INTEGRATIONS_CATALOG),
 }
 
-_INTEGRATION_TYPES = frozenset(
-    {"connector", "csv_feed", "taxii_feed", "rss_feed", "stream", "third_party_integration"}
-)
+_INTEGRATION_TYPES = frozenset({"connector", "csv_feed", "taxii_feed", "rss_feed", "stream", "third_party_integration"})
 _LICENSE_TYPES = {"commercial": "Commercial", "free": "Free"}
 #: order_by -> (Hub ordering, direction).
 _ORDERINGS = {
@@ -212,10 +205,7 @@ _INSECURE_HUB_KEY_URL = (
     "Error: an XTM Hub API token is only sent over HTTPS, or to an XTM Hub on "
     "this machine. Set the integration's XTM Hub URL to its https:// address."
 )
-_NO_API_TOKENS = (
-    "Error: this XTM Hub does not accept API tokens yet; only its public "
-    "catalog is available."
-)
+_NO_API_TOKENS = "Error: this XTM Hub does not accept API tokens yet; only its public catalog is available."
 
 #: A personal API token as the Hub mints it: ``xhp_`` and 32 random bytes.
 _API_TOKEN_RE = re.compile(r"^xhp_[A-Za-z0-9_-]{43}$")
@@ -569,9 +559,7 @@ def api_token_of(token_part: str) -> tuple[str | None, str | None]:
 
 def resource_page_url(base_url: str, catalog: str, slug: str) -> str:
     """The Hub page of one resource, each segment percent-encoded."""
-    return (
-        f"{base_url}{_RESOURCE_PAGE_PATH}/{quote(catalog, safe='')}/{quote(slug, safe='')}"
-    )
+    return f"{base_url}{_RESOURCE_PAGE_PATH}/{quote(catalog, safe='')}/{quote(slug, safe='')}"
 
 
 def _one_line(value: Any, limit: int = _MAX_SHORT_TEXT) -> str:
@@ -665,12 +653,8 @@ async def xtm_hub_graphql(
     raw = bytearray()
     try:
         async with (
-            egress_client(
-                timeout=_TIMEOUT_SECONDS, trust_env=False, follow_redirects=False
-            ) as client,
-            client.stream(
-                "POST", f"{base_url}{_GRAPHQL_PATH}", headers=headers, **body
-            ) as resp,
+            egress_client(timeout=_TIMEOUT_SECONDS, trust_env=False, follow_redirects=False) as client,
+            client.stream("POST", f"{base_url}{_GRAPHQL_PATH}", headers=headers, **body) as resp,
         ):
             status = resp.status_code
             if status == 429 or status >= 500:
@@ -724,9 +708,7 @@ async def xtm_hub_graphql(
         return None, _NOT_A_HUB
     errors = body.get("errors")
     if isinstance(errors, list) and errors:
-        messages = [
-            str(e.get("message") or "") for e in errors[:3] if isinstance(e, dict)
-        ]
+        messages = [str(e.get("message") or "") for e in errors[:3] if isinstance(e, dict)]
         _log_failure(action, "GraphQL errors: " + "; ".join(messages))
         codes = _error_codes(errors)
         if api_token is not None and "READ_ONLY_API_TOKEN" in codes:
@@ -822,9 +804,7 @@ def _uploader(node: dict[str, Any]) -> str:
     org_name = _one_line(org.get("name"), 80) if isinstance(org, dict) else ""
     person = ""
     if isinstance(user, dict):
-        person = _one_line(
-            " ".join(p for p in (user.get("first_name"), user.get("last_name")) if p), 80
-        )
+        person = _one_line(" ".join(p for p in (user.get("first_name"), user.get("last_name")) if p), 80)
     if org_name and person:
         return f"{person} ({org_name})"
     return org_name or person
@@ -856,9 +836,7 @@ def _summary_lines(node: dict[str, Any], base_url: str) -> list[str]:
     if isinstance(entity_types, list) and entity_types:
         facts.append("entity types " + ", ".join(_one_line(t, 60) for t in entity_types[:8]))
     use_cases = [
-        _one_line(u.get("name"), 60)
-        for u in node.get("use_cases") or []
-        if isinstance(u, dict) and u.get("name")
+        _one_line(u.get("name"), 60) for u in node.get("use_cases") or [] if isinstance(u, dict) and u.get("name")
     ]
     if use_cases:
         facts.append("use cases " + ", ".join(use_cases[:6]))
@@ -953,9 +931,7 @@ class XtmHubIntegration(BaseIntegration):
     def get_oauth_defaults(self) -> OAuthDefaults | None:
         return None
 
-    async def describe_connectivity(
-        self, raw_base_url: str | None, token: str = ""
-    ) -> tuple[bool, str]:
+    async def describe_connectivity(self, raw_base_url: str | None, token: str = "") -> tuple[bool, str]:
         """``(ok, message)`` for the Test button.
 
         Asks the Hub for its catalogs, and with an API token whom it acts as.
@@ -1000,9 +976,7 @@ class XtmHubIntegration(BaseIntegration):
         if err or myself is None:
             return {}
         me = myself["me"]
-        name = " ".join(
-            _one_line(me.get(key), 80) for key in ("first_name", "last_name") if me.get(key)
-        )
+        name = " ".join(_one_line(me.get(key), 80) for key in ("first_name", "last_name") if me.get(key))
         return {"email": _one_line(me.get("email"), 200), "name": name}
 
 
@@ -1023,9 +997,7 @@ async def _token_support_error(base_url: str) -> str | None:
     return None
 
 
-async def _myself(
-    base_url: str, api_token: str
-) -> tuple[dict[str, dict[str, Any]] | None, str | None]:
+async def _myself(base_url: str, api_token: str) -> tuple[dict[str, dict[str, Any]] | None, str | None]:
     """``_read_myself`` once the Hub says it accepts API tokens."""
     err = await _token_support_error(base_url)
     if err:
@@ -1033,13 +1005,9 @@ async def _myself(
     return await _read_myself(base_url, api_token)
 
 
-async def _read_myself(
-    base_url: str, api_token: str
-) -> tuple[dict[str, dict[str, Any]] | None, str | None]:
+async def _read_myself(base_url: str, api_token: str) -> tuple[dict[str, dict[str, Any]] | None, str | None]:
     """``({"token": ..., "me": ...}, None)`` for the token's own account."""
-    data, err = await xtm_hub_graphql(
-        base_url, MYSELF_QUERY, {}, "read the token's user", api_token=api_token
-    )
+    data, err = await xtm_hub_graphql(base_url, MYSELF_QUERY, {}, "read the token's user", api_token=api_token)
     if err:
         return None, err
     token, me = (data or {}).get("currentApiToken"), (data or {}).get("me")
@@ -1067,8 +1035,7 @@ async def _whoami(base_url: str, api_token: str) -> tuple[str, str | None]:
     expires = _one_line(token.get("expires_at"), 40)[:10]
     return (
         f"the API token acts as {_one_line(me.get('email'), 200)} in "
-        f"{organization}, {_scope_label(token.get('scope'))}"
-        + (f", until {expires}" if expires else "")
+        f"{organization}, {_scope_label(token.get('scope'))}" + (f", until {expires}" if expires else "")
     ), None
 
 
@@ -1100,9 +1067,7 @@ async def hub_api_token(base_url: str, token_part: str) -> tuple[str, str | None
 
 async def find_publishable_library(base_url: str, api_token: str, kind: str) -> tuple[str | None, str | None]:
     """The id of the first library of *kind* the token's user may publish to (UPLOAD), or an error."""
-    data, err = await xtm_hub_graphql(
-        base_url, LIBRARIES_QUERY, {"first": 100}, "list libraries", api_token=api_token
-    )
+    data, err = await xtm_hub_graphql(base_url, LIBRARIES_QUERY, {"first": 100}, "list libraries", api_token=api_token)
     if err:
         return None, err
     edges = ((data or {}).get("serviceInstances") or {}).get("edges") or []
@@ -1198,9 +1163,7 @@ async def publish_hub_resource(
         return None, "Error: a custom view needs entity_types, the entity types it applies to."
     if kind != _VIEWS_LIBRARY and types:
         return None, "Error: entity_types applies to custom views only."
-    data, err = await xtm_hub_graphql(
-        base_url, UPLOADER_QUERY, {}, "read the token's user", api_token=api_token
-    )
+    data, err = await xtm_hub_graphql(base_url, UPLOADER_QUERY, {}, "read the token's user", api_token=api_token)
     if err:
         return None, err
     me = (data or {}).get("me")
@@ -1230,7 +1193,11 @@ async def publish_hub_resource(
     data, err = await xtm_hub_graphql(
         base_url,
         PUBLISH_MUTATION,
-        {"sid": library_id, "input": document_input, "metadata": [{"key": "product_version", "value": product_version}]},
+        {
+            "sid": library_id,
+            "input": document_input,
+            "metadata": [{"key": "product_version", "value": product_version}],
+        },
         "publish a resource",
         api_token=api_token,
         upload=("sourceDocument", filename or f"{slug}.json", file_bytes, content_type),
@@ -1251,9 +1218,7 @@ async def publish_hub_resource(
 # ---------------------------------------------------------------------------
 
 
-def build_tools(
-    token: str, executor: CallableToolExecutor, **_kwargs: Any
-) -> list[ToolDefinition]:
+def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> list[ToolDefinition]:
     """Build the XTM Hub tools from ``base_url||api_token`` (or ``||__no_auth__``).
 
     The tool set is the same either way: a tool that needs the token says so.
@@ -1309,11 +1274,7 @@ def build_tools(
             return "all", None
         if catalog in CATALOGS:
             return catalog, None
-        return "", (
-            f"Error: catalog must be one of {', '.join(CATALOGS)}"
-            + (" or 'all'" if allow_all else "")
-            + "."
-        )
+        return "", (f"Error: catalog must be one of {', '.join(CATALOGS)}" + (" or 'all'" if allow_all else "") + ".")
 
     # ── 1. Catalogs ────────────────────────────────────────────────────────
 
@@ -1333,9 +1294,7 @@ def build_tools(
         missing = [slug for slug in CATALOGS if slug not in ids]
         if missing:
             lines.append(f"Not published by this hub: {', '.join(missing)}.")
-        lines.append(
-            "Pass a catalog slug to search_xtm_hub_resources, or catalog='all'."
-        )
+        lines.append("Pass a catalog slug to search_xtm_hub_resources, or catalog='all'.")
         return "\n".join(lines)
 
     # ── 2. Search ──────────────────────────────────────────────────────────
@@ -1359,36 +1318,23 @@ def build_tools(
         }
         used = [name for name, value in integration_only.items() if value]
         if used and catalog != _INTEGRATIONS_CATALOG:
-            return None, (
-                f"Error: {', '.join(used)} only apply to catalog "
-                f"'{_INTEGRATIONS_CATALOG}'."
-            )
+            return None, (f"Error: {', '.join(used)} only apply to catalog '{_INTEGRATIONS_CATALOG}'.")
         if entity_types and catalog != _CUSTOM_VIEWS_CATALOG:
-            return None, (
-                f"Error: entity_types only applies to catalog '{_CUSTOM_VIEWS_CATALOG}'."
-            )
+            return None, (f"Error: entity_types only applies to catalog '{_CUSTOM_VIEWS_CATALOG}'.")
         leaves: list[tuple[str, list[str]]] = []
         if use_case_ids:
             bad = [u for u in use_case_ids if not _ID_RE.match(u)]
             if bad:
-                return None, (
-                    "Error: use_case_ids takes the ids list_xtm_hub_use_cases returns, "
-                    "comma-separated."
-                )
+                return None, ("Error: use_case_ids takes the ids list_xtm_hub_use_cases returns, comma-separated.")
             leaves.append(("label", use_case_ids[:20]))
         if compatible_with_version:
             version = compatible_with_version.strip().lstrip("vV")
             if not _VERSION_RE.match(version):
-                return None, (
-                    "Error: compatible_with_version must be a version like 6.8 or 6.8.3."
-                )
+                return None, ("Error: compatible_with_version must be a version like 6.8 or 6.8.3.")
             leaves.append(("product_version", [version]))
         if integration_type:
             if integration_type not in _INTEGRATION_TYPES:
-                return None, (
-                    "Error: integration_type must be one of "
-                    f"{', '.join(sorted(_INTEGRATION_TYPES))}."
-                )
+                return None, (f"Error: integration_type must be one of {', '.join(sorted(_INTEGRATION_TYPES))}.")
             leaves.append(("integration_type", [integration_type]))
         if verified_only:
             leaves.append(("verified", ["true"]))
@@ -1428,9 +1374,7 @@ def build_tools(
             "search": search or None,
             "filters": filters,
         }
-        data, err = await xtm_hub_graphql(
-            base_url, SEARCH_QUERY, variables, f"search {catalog}"
-        )
+        data, err = await xtm_hub_graphql(base_url, SEARCH_QUERY, variables, f"search {catalog}")
         if err:
             return None, err
         connection = (data or {}).get("publicDocuments")
@@ -1517,8 +1461,7 @@ def build_tools(
             if not nodes:
                 return f"No {label} matched on XTM Hub ({base_url})."
             header = (
-                f"{len(nodes)} of {total if isinstance(total, int) else '?'} {label} "
-                f"matched on XTM Hub ({base_url}):"
+                f"{len(nodes)} of {total if isinstance(total, int) else '?'} {label} matched on XTM Hub ({base_url}):"
             )
             page = connection.get("pageInfo") or {}
             cursor = page.get("endCursor") if isinstance(page, dict) else None
@@ -1569,14 +1512,11 @@ def build_tools(
             total = connection.get("totalCount")
             sections.append(
                 f"## {CATALOGS[target][0]} ({target}): {len(nodes)} of "
-                f"{total if isinstance(total, int) else '?'}\n"
-                + _render_list(nodes, base_url)
+                f"{total if isinstance(total, int) else '?'}\n" + _render_list(nodes, base_url)
             )
         if failed and len(failed) == len(targets):
             return results[0][1] or _NOT_A_HUB
-        notes = (
-            f"\nNot searched (XTM Hub error, retry): {', '.join(failed)}." if failed else ""
-        )
+        notes = f"\nNot searched (XTM Hub error, retry): {', '.join(failed)}." if failed else ""
         if not sections:
             return f"Nothing matched in the XTM Hub catalogs ({base_url}).{notes}"
         return (
@@ -1605,9 +1545,13 @@ def build_tools(
         if err:
             return "", "", err
         if not _SLUG_RE.match(value):
-            return "", "", (
-                "Error: slug must be a resource slug (as search_xtm_hub_resources "
-                "returns it) or an XTM Hub resource link."
+            return (
+                "",
+                "",
+                (
+                    "Error: slug must be a resource slug (as search_xtm_hub_resources "
+                    "returns it) or an XTM Hub resource link."
+                ),
             )
         return catalog_slug, value, None
 
@@ -1668,9 +1612,7 @@ def build_tools(
 
     # ── 4. Featured ────────────────────────────────────────────────────────
 
-    async def list_xtm_hub_featured_resources(
-        ranking: str = "newest", product: str = "", limit: int = 10
-    ) -> str:
+    async def list_xtm_hub_featured_resources(ranking: str = "newest", product: str = "", limit: int = 10) -> str:
         """Newest or most deployed XTM Hub resources."""
         ranking_key = str(ranking or "").strip().lower()
         if ranking_key not in ("newest", "most_deployed"):
@@ -1702,16 +1644,13 @@ def build_tools(
         scope = {"opencti": " for OpenCTI", "openaev": " for OpenAEV"}.get(product_key, "")
         if not nodes:
             return f"XTM Hub ({base_url}) lists no {what} resources{scope}."
-        return (
-            f"The {len(nodes)} {what} XTM Hub resources{scope} ({base_url}):\n"
-            + _quarantine(_render_list(nodes, base_url))
+        return f"The {len(nodes)} {what} XTM Hub resources{scope} ({base_url}):\n" + _quarantine(
+            _render_list(nodes, base_url)
         )
 
     # ── 5. Use cases ───────────────────────────────────────────────────────
 
-    async def list_xtm_hub_use_cases(
-        product: str = "", search: str = "", limit: int = 50, after: str = ""
-    ) -> str:
+    async def list_xtm_hub_use_cases(product: str = "", search: str = "", limit: int = 50, after: str = "") -> str:
         """The use cases XTM Hub resources are tagged with."""
         product_key = str(product or "").strip().lower()
         if product_key and product_key not in _PRODUCTS:
@@ -1744,11 +1683,7 @@ def build_tools(
         lines = []
         for row in rows:
             products = row.get("product")
-            for_products = (
-                ", ".join(_one_line(p, 20) for p in products if p)
-                if isinstance(products, list)
-                else ""
-            )
+            for_products = ", ".join(_one_line(p, 20) for p in products if p) if isinstance(products, list) else ""
             lines.append(
                 f"- {_one_line(row.get('name'), 80)} - id: {_one_line(row.get('id'), 200)}"
                 + (f" ({for_products})" if for_products else "")
@@ -1784,15 +1719,12 @@ def build_tools(
         if err or myself is None:
             return err or _NOT_A_HUB
         token, me = myself["token"], myself["me"]
-        name = " ".join(
-            _one_line(me.get(key), 80) for key in ("first_name", "last_name") if me.get(key)
-        )
+        name = " ".join(_one_line(me.get(key), 80) for key in ("first_name", "last_name") if me.get(key))
         lines = [
             f"User: {_one_line(me.get('email'), 200)}" + (f" ({name})" if name else ""),
             f"Organization: {_one_line(token.get('organization_name'), 120) or '?'}",
             f"Access: {_scope_label(token.get('scope'))}",
-            f"Token: {_one_line(token.get('name'), 100)}, expires "
-            f"{_one_line(token.get('expires_at'), 40)[:10] or '?'}",
+            f"Token: {_one_line(token.get('name'), 100)}, expires {_one_line(token.get('expires_at'), 40)[:10] or '?'}",
         ]
         return f"XTM Hub API token on {base_url}:\n" + _quarantine("\n".join(lines))
 
@@ -1821,11 +1753,7 @@ def build_tools(
                 continue
             count += 1
             definition = row.get("service_definition")
-            kind = (
-                _one_line(definition.get("identifier"), 60)
-                if isinstance(definition, dict)
-                else ""
-            )
+            kind = _one_line(definition.get("identifier"), 60) if isinstance(definition, dict) else ""
             facts = ["public" if row.get("public") else "private"]
             if row.get("organization_subscribed") is True:
                 facts.append("subscribed")
@@ -1897,23 +1825,14 @@ def build_tools(
         page = connection.get("pageInfo") or {}
         cursor = page.get("endCursor") if isinstance(page, dict) else None
         hint = ""
-        if (
-            isinstance(page, dict)
-            and page.get("hasNextPage")
-            and isinstance(cursor, str)
-            and _CURSOR_RE.match(cursor)
-        ):
+        if isinstance(page, dict) and page.get("hasNextPage") and isinstance(cursor, str) and _CURSOR_RE.match(cursor):
             hint = f'\n[More resources may be available - pass after="{cursor}"]'
         if not active:
             return f"No published resource matched in this library ({base_url}).{hint}"
         lines: list[str] = []
         for row in active:
             # The public catalog page of a type is no page of a private library.
-            lines.extend(
-                line
-                for line in _summary_lines(row, base_url)
-                if not line.startswith("  Hub page:")
-            )
+            lines.extend(line for line in _summary_lines(row, base_url) if not line.startswith("  Hub page:"))
             did = row.get("id")
             if isinstance(did, str) and _ID_RE.match(did):
                 lines.append(f"  resource id: {did}")
@@ -1928,9 +1847,7 @@ def build_tools(
             + "\ndownload_xtm_hub_resource(library_id, resource_id) stores one as a file."
         )
 
-    async def list_xtm_hub_registered_platforms(
-        identifier: str = "", only_active: bool = False
-    ) -> str:
+    async def list_xtm_hub_registered_platforms(identifier: str = "", only_active: bool = False) -> str:
         """The platforms registered with the Hub in the token's organization."""
         kind = str(identifier or "").strip().lower()
         if kind and kind not in _PLATFORM_IDENTIFIERS:
@@ -1956,9 +1873,7 @@ def build_tools(
             if not isinstance(row, dict):
                 continue
             facts = [
-                _one_line(row.get(key), 40)
-                for key in ("identifier", "version", "contract", "status")
-                if row.get(key)
+                _one_line(row.get(key), 40) for key in ("identifier", "version", "contract", "status") if row.get(key)
             ]
             checked = _one_line(row.get("last_connectivity_check"), 40)[:10]
             if checked:
@@ -1969,9 +1884,8 @@ def build_tools(
             )
         if not lines:
             return f"No platform is registered in the token's organization ({base_url})."
-        return (
-            f"{len(lines)} platforms registered with the XTM Hub in the token's "
-            "organization:\n" + _quarantine("\n".join(lines))
+        return f"{len(lines)} platforms registered with the XTM Hub in the token's organization:\n" + _quarantine(
+            "\n".join(lines)
         )
 
     async def download_xtm_hub_resource(library_id: str, resource_id: str) -> str | ToolResult:
@@ -1979,10 +1893,7 @@ def build_tools(
         sid = str(library_id or "").strip()
         did = str(resource_id or "").strip()
         if not _ID_RE.match(sid) or not _ID_RE.match(did):
-            return (
-                "Error: pass the library id and the resource id search_xtm_hub_library "
-                "returned."
-            )
+            return "Error: pass the library id and the resource id search_xtm_hub_library returned."
         token_value, err = await _authed()
         if err:
             return err
@@ -2005,9 +1916,7 @@ def build_tools(
         url = f"{base_url}{_DOWNLOAD_PATH}/{quote(sid, safe='')}/{quote(did, safe='')}?attach=1"
         # The Hub streams the file itself: a redirect is an error, never
         # followed with the token on it.
-        async with egress_client(
-            timeout=60, trust_env=False, follow_redirects=False
-        ) as client:
+        async with egress_client(timeout=60, trust_env=False, follow_redirects=False) as client:
             fetched = await fetch_file(
                 client,
                 "get",
@@ -2028,10 +1937,7 @@ def build_tools(
             if status == 401:
                 return _HUB_KEY_REFUSED
             if getattr(fetched, "too_large", False):
-                return (
-                    f"Error: the resource is over the {_MAX_DOWNLOAD_BYTES // 1024 // 1024} MB "
-                    "download limit."
-                )
+                return f"Error: the resource is over the {_MAX_DOWNLOAD_BYTES // 1024 // 1024} MB download limit."
             if status == 429 or (isinstance(status, int) and status >= 500):
                 return _UNAVAILABLE
             if status is None:
@@ -2078,19 +1984,13 @@ def build_tools(
             )
         short = _one_line(short_description, _MAX_PUBLISH_SHORT_DESCRIPTION + 1)
         if not short or len(short) > _MAX_PUBLISH_SHORT_DESCRIPTION:
-            return (
-                "Error: short_description is required, at most "
-                f"{_MAX_PUBLISH_SHORT_DESCRIPTION} characters."
-            )
+            return f"Error: short_description is required, at most {_MAX_PUBLISH_SHORT_DESCRIPTION} characters."
         meta = _one_line(meta_description, _MAX_PUBLISH_SHORT_DESCRIPTION + 1)
         if len(meta) > _MAX_PUBLISH_SHORT_DESCRIPTION:
             return f"Error: meta_description is one line, at most {_MAX_PUBLISH_SHORT_DESCRIPTION} characters."
         long_text = str(description or "").strip()
         if not long_text or len(long_text) > _MAX_PUBLISH_DESCRIPTION:
-            return (
-                "Error: description is required, at most "
-                f"{_MAX_PUBLISH_DESCRIPTION} characters."
-            )
+            return f"Error: description is required, at most {_MAX_PUBLISH_DESCRIPTION} characters."
         version = str(product_version or "").strip()
         if not _VERSION_RE.match(version):
             return "Error: product_version is the module version it was made for, e.g. 6.8.0."
@@ -2103,9 +2003,7 @@ def build_tools(
         token_value, err = await _authed()
         if err:
             return err
-        piped = await read_pipe_file(
-            file_context, file_id, max_bytes=_MAX_UPLOAD_BYTES, target="the XTM Hub"
-        )
+        piped = await read_pipe_file(file_context, file_id, max_bytes=_MAX_UPLOAD_BYTES, target="the XTM Hub")
         if isinstance(piped, str):
             return piped
         file_bytes, filename, content_type = piped
@@ -2211,10 +2109,7 @@ def build_tools(
                     },
                     "compatible_with_version": {
                         "type": "string",
-                        "description": (
-                            "Only resources that run on this OpenCTI / OpenAEV "
-                            "version, e.g. 6.8"
-                        ),
+                        "description": ("Only resources that run on this OpenCTI / OpenAEV version, e.g. 6.8"),
                         "default": "",
                     },
                     "integration_type": {
@@ -2231,8 +2126,7 @@ def build_tools(
                     "deployable_only": {
                         "type": "boolean",
                         "description": (
-                            "opencti-integrations only: connectors the OpenCTI "
-                            "connector manager can deploy"
+                            "opencti-integrations only: connectors the OpenCTI connector manager can deploy"
                         ),
                         "default": False,
                     },
@@ -2245,8 +2139,7 @@ def build_tools(
                     "entity_types": {
                         "type": "string",
                         "description": (
-                            "opencti-custom-views only: comma-separated entity "
-                            "types, e.g. Threat-Actor-Group,Malware"
+                            "opencti-custom-views only: comma-separated entity types, e.g. Threat-Actor-Group,Malware"
                         ),
                         "default": "",
                     },
@@ -2259,8 +2152,7 @@ def build_tools(
                     "limit": {
                         "type": "integer",
                         "description": (
-                            f"Results (max {_MAX_LIMIT}; with catalog 'all', max "
-                            f"{_MAX_PER_CATALOG} per catalog)"
+                            f"Results (max {_MAX_LIMIT}; with catalog 'all', max {_MAX_PER_CATALOG} per catalog)"
                         ),
                         "default": 20,
                     },

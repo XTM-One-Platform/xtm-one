@@ -20,7 +20,6 @@ import shutil
 import subprocess
 
 import pytest
-
 from app.services.video_studio import compositor, encoder
 from app.services.video_studio.spec import QUALITY_PRESETS
 
@@ -31,7 +30,12 @@ def test_the_segments_are_planned_over_the_whole_range_and_the_finished_ones_kep
     kept = [(0, 300), (300, 350), (350, 650)]
     assert compositor.plan_segments(0, 700, 300, kept) == [(0, 300), (300, 350), (350, 650), (650, 700)]
     # A gap between two kept segments is cut from its start; overlapping ones are skipped, the first kept.
-    assert compositor.plan_segments(0, 700, 300, [(100, 200), (150, 400)]) == [(0, 100), (100, 200), (200, 500), (500, 700)]
+    assert compositor.plan_segments(0, 700, 300, [(100, 200), (150, 400)]) == [
+        (0, 100),
+        (100, 200),
+        (200, 500),
+        (500, 700),
+    ]
     # Outside the range (another window): ignored.
     assert compositor.plan_segments(100, 400, 300, [(0, 300)]) == [(100, 400)]
 
@@ -73,7 +77,19 @@ async def test_the_first_failure_stops_the_other_pages_and_is_raised_as_is():
 def _frames(video: str) -> list[str]:
     """The md5 of each decoded frame of *video*."""
     out = subprocess.run(  # noqa: S603
-        [shutil.which("ffmpeg") or "ffmpeg", "-hide_banner", "-loglevel", "error", "-i", video, "-map", "0:v", "-f", "framemd5", "-"],
+        [
+            shutil.which("ffmpeg") or "ffmpeg",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-i",
+            video,
+            "-map",
+            "0:v",
+            "-f",
+            "framemd5",
+            "-",
+        ],
         check=True,
         capture_output=True,
         text=True,

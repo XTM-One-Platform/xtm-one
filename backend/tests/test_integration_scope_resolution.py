@@ -14,7 +14,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services.integration_tools import resolve_integration_by_scope
 
 
@@ -47,9 +46,7 @@ async def test_resolve_falls_back_to_company_managed_when_no_private():
     company1 = _integ(is_company_managed=True)
     company2 = _integ(is_company_managed=True)
 
-    result = await resolve_integration_by_scope(
-        None, "opencti", [company1, company2], None, acting_user_id=None
-    )
+    result = await resolve_integration_by_scope(None, "opencti", [company1, company2], None, acting_user_id=None)
     assert result is company1
 
 
@@ -57,7 +54,5 @@ async def test_resolve_falls_back_to_company_managed_when_no_private():
 async def test_resolve_single_candidate_short_circuits():
     """A single company-wide candidate is returned, even with no acting user."""
     company = _integ(is_company_managed=True)
-    result = await resolve_integration_by_scope(
-        None, "opencti", [company], None, acting_user_id=None
-    )
+    result = await resolve_integration_by_scope(None, "opencti", [company], None, acting_user_id=None)
     assert result is company

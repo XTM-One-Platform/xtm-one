@@ -66,24 +66,18 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from app.services.video_studio import (compositor, encoder, insert_bezels,
+                                       insert_builds, insert_checks,
+                                       render_checks, render_ranges,
+                                       screen_insert, screens, surface_refine,
+                                       timeline)
+from app.services.video_studio.render_checks import (INSERT_FLATNESS,
+                                                     INSERT_HALO,
+                                                     INSERT_RESIDUAL_KEY)
+from app.services.video_studio.screen_insert import (Footage, InsertSource,
+                                                     KeySpec)
 from PIL import Image, ImageDraw, ImageFilter
 from scipy import ndimage
-
-from app.services.video_studio import (
-    compositor,
-    encoder,
-    insert_bezels,
-    insert_builds,
-    insert_checks,
-    render_checks,
-    render_ranges,
-    screen_insert,
-    screens,
-    surface_refine,
-    timeline,
-)
-from app.services.video_studio.render_checks import INSERT_FLATNESS, INSERT_HALO, INSERT_RESIDUAL_KEY
-from app.services.video_studio.screen_insert import Footage, InsertSource, KeySpec
 
 W, H = 960, 540
 FPS = 24.0
@@ -110,6 +104,7 @@ def _wall(seed: int, width: int = W, height: int = H) -> Image.Image:
 
 #: The far side of a panel the model painted unevenly: its green leaning to cyan.
 CYAN_LEAN = (25, 215, 150)
+
 
 def _blurred(picture: Image.Image, seed: int) -> np.ndarray:
     """*picture* through a lens and an encoder: blurred, with noise."""
@@ -184,7 +179,12 @@ def _insert(quad_px: np.ndarray, *, tolerance: float = 0.4, feather: float = 3.0
 
 
 def _drawn(
-    insert: InsertSource, frames: list[np.ndarray], picture: Image.Image, size: tuple[int, int] = (W, H), *, evidence: bool = False
+    insert: InsertSource,
+    frames: list[np.ndarray],
+    picture: Image.Image,
+    size: tuple[int, int] = (W, H),
+    *,
+    evidence: bool = False,
 ) -> list:
     """Each frame of a static keyed insert as the frame server draws it: its fill and its surface read once."""
     insert = screen_insert.keyed_on(insert, frames[0])
@@ -194,7 +194,16 @@ def _drawn(
     state = screen_insert.Matting()
     return [
         screen_insert.compose(
-            insert, picture, size, n, footage=frame, surface=surface, fill=fill, state=state, window_frame=n, evidence=evidence
+            insert,
+            picture,
+            size,
+            n,
+            footage=frame,
+            surface=surface,
+            fill=fill,
+            state=state,
+            window_frame=n,
+            evidence=evidence,
         )
         for n, frame in enumerate(frames)
     ]
@@ -240,7 +249,9 @@ def test_f1_a_flat_panel_at_35_degrees_of_yaw_passes_its_angle_said_by_design():
     # At save: flat, seen at an angle - never insert_flatness - said in a note.
     bezel = surface_refine.measure_bezel(frames[0], given=_quad(YAWED))
     assert bezel is not None and bezel.flatness.flat and bezel.flatness.error == 0.0
-    assert bezel.flatness.angle == pytest.approx(0.25, abs=0.02) and bezel.flatness.angle_words().startswith("left side 2")
+    assert bezel.flatness.angle == pytest.approx(0.25, abs=0.02) and bezel.flatness.angle_words().startswith(
+        "left side 2"
+    )
     measured = insert_bezels.Measured("s1", 0, ("clip", "c1"), "f", 0, 0.0, _quad(YAWED), bezel, "d")
     assert insert_bezels.findings([measured]) == []
     # Said in degrees: its yaw read through the lens the angle assumes, not the panel's own.
@@ -278,7 +289,9 @@ def test_f2_a_cylindrical_panel_bowing_8_percent_fails_on_its_flatness_alone():
     assert bezel.flatness.words().startswith(("its top edge bows", "its bottom edge bows"))
     measured = insert_bezels.Measured("s1", 0, ("clip", "c1"), "f", 0, 0.0, None, bezel, "d")
     [(scene_id, kind, words, shot)] = insert_bezels.findings([measured])
-    assert (scene_id, kind, shot) == ("s1", "insert_flatness", "c1") and words.startswith("Regenerate the shot `c1` with a flat screen")
+    assert (scene_id, kind, shot) == ("s1", "insert_flatness", "c1") and words.startswith(
+        "Regenerate the shot `c1` with a flat screen"
+    )
     # On the frames drawn: the one finding, the key left past its curved edges folded into it.
     frames = [_cylinder(21 + n) for n in range(FRAMES)]
     quad = tuple((float(x) / 1280, float(y) / 720) for x, y in CHORDS)
@@ -378,12 +391,16 @@ CLIP = "00000000-0000-0000-0000-00000000d279"
 
 def _dolly(**scene) -> tuple:
     from app.services.video_studio import quality, timeline
-    from app.services.video_studio.spec import authored_spec, parse_video_spec, validate_video_spec
+    from app.services.video_studio.spec import (authored_spec,
+                                                parse_video_spec,
+                                                validate_video_spec)
 
     raw = {"title": "Dolly", "freestyle": True, "scenes": [{"id": "d1", "type": "clip", "clip_id": CLIP, **scene}]}
     spec = parse_video_spec(validate_video_spec(raw))
     document = timeline.estimate_plan(spec, {}, {"d1": timeline.ClipMedia(4.0, 1920, 1080, 24.0, 96)}).document
-    facts = quality.ContentFacts(shots={CLIP: quality.ShotFacts("Dolly in", "ready", width=1920, height=1080, camera="locked", motion_ssim=0.3)})
+    facts = quality.ContentFacts(
+        shots={CLIP: quality.ShotFacts("Dolly in", "ready", width=1920, height=1080, camera="locked", motion_ssim=0.3)}
+    )
     return spec, document, facts, authored_spec(raw)
 
 
@@ -433,7 +450,9 @@ def test_f8_a_key_at_tolerance_0_4_and_at_0_88_is_drawn_anew_and_both_pass():
     assert keyed[0.4].matte_tolerance() < keyed[0.88].matte_tolerance()
     # The segments drawn at one are never the other's: the key is a part of the digest the frame server keeps them by.
     parts = {
-        tolerance: compositor.drawing_inputs({"scenes": []}, None, (W, H), (0, FRAMES), compositor.CompositorAssets(inserts={KEY: insert}))
+        tolerance: compositor.drawing_inputs(
+            {"scenes": []}, None, (W, H), (0, FRAMES), compositor.CompositorAssets(inserts={KEY: insert})
+        )
         for tolerance, insert in ((0.4, narrow), (0.88, wide))
     }
     assert parts[0.4][f"insert {KEY}"] != parts[0.88][f"insert {KEY}"]
@@ -446,7 +465,9 @@ def test_every_field_an_insert_is_drawn_by_moves_its_segments_digest():
 
     def digest(insert: InsertSource, placed: dict = payload) -> str:
         document = {"scenes": [{"id": "s1", "inserts": [placed]}]}
-        return compositor.drawing_inputs(document, None, (W, H), (0, 48), compositor.CompositorAssets(inserts={KEY: insert}))[f"insert {KEY}"]
+        return compositor.drawing_inputs(
+            document, None, (W, H), (0, 48), compositor.CompositorAssets(inserts={KEY: insert})
+        )[f"insert {KEY}"]
 
     first = digest(base)
     changed = {
@@ -457,7 +478,9 @@ def test_every_field_an_insert_is_drawn_by_moves_its_segments_digest():
         "glow": dataclasses.replace(base, glow=0.3),
         "source": dataclasses.replace(base, path="q.png"),
         # Followed frame by frame: its track's quads are what it is drawn into.
-        "track": dataclasses.replace(base, track=SimpleNamespace(first=0, quads=[[list(p) for p in _quad(SCREEN)]], box=(0.2, 0.1, 0.8, 0.9))),
+        "track": dataclasses.replace(
+            base, track=SimpleNamespace(first=0, quads=[[list(p) for p in _quad(SCREEN)]], box=(0.2, 0.1, 0.8, 0.9))
+        ),
         # Its edge despill: its width, its strength, on or off.
         "despill width": dataclasses.replace(base, despill=screen_insert.Despill(width_px=4.0)),
         "despill off": dataclasses.replace(base, despill=screen_insert.Despill(edge=False)),
@@ -480,7 +503,11 @@ def _placed(**fields) -> dict:
 def test_a_halo_needs_five_frames_past_its_share():
     def halo_on(count: int) -> list:
         frames = {str(n): {"halo": 0.08 if n < count else 0.01} for n in range(10)}
-        return [f for f, _p in insert_checks.findings({KEY: {"frames": frames, "evidence": {}}}, _placed(), fps=FPS) if f.kind == INSERT_HALO]
+        return [
+            f
+            for f, _p in insert_checks.findings({KEY: {"frames": frames, "evidence": {}}}, _placed(), fps=FPS)
+            if f.kind == INSERT_HALO
+        ]
 
     assert halo_on(insert_checks.HALO_MIN_FRAMES - 1) == []
     [halo] = halo_on(insert_checks.HALO_MIN_FRAMES)
@@ -489,13 +516,29 @@ def test_a_halo_needs_five_frames_past_its_share():
 
 def test_a_colour_shift_no_light_moved_says_not_a_setting():
     settings = {"color": "green", "tolerance": 0.4, "feather": 3.0}
-    frames = {str(n): {"black_lift": 0.055, "luma_shift": 0.02, "contrast": 0.7, "cast": 1.0, "coverage": 1.0} for n in range(6)}
+    frames = {
+        str(n): {"black_lift": 0.055, "luma_shift": 0.02, "contrast": 0.7, "cast": 1.0, "coverage": 1.0}
+        for n in range(6)
+    }
     earlier = [
-        {"key_settings": settings, "light": 0.08, "rest": "r", "measures": {"colour": round(0.055 / screen_insert.MAX_BLACK_LIFT, 3)}, "render_id": "p1"}
+        {
+            "key_settings": settings,
+            "light": 0.08,
+            "rest": "r",
+            "measures": {"colour": round(0.055 / screen_insert.MAX_BLACK_LIFT, 3)},
+            "render_id": "p1",
+        }
     ]
     placed = _placed(light=0.15, keyed=True, key_settings=settings, drawn="r")
-    [finding] = [f for f, _p in insert_checks.findings({KEY: {"frames": frames, "evidence": {}}}, placed, fps=FPS, earlier={KEY: earlier})]
-    assert "not a setting: source content - the source's own translucent pixels drawn over the footage" in finding.message
+    [finding] = [
+        f
+        for f, _p in insert_checks.findings(
+            {KEY: {"frames": frames, "evidence": {}}}, placed, fps=FPS, earlier={KEY: earlier}
+        )
+    ]
+    assert (
+        "not a setting: source content - the source's own translucent pixels drawn over the footage" in finding.message
+    )
     assert "lower its light" not in finding.message and finding.data["unchanged"]["render_id"] == "p1"
     # Without that drawing, its light is the advice.
     [plain] = [f for f, _p in insert_checks.findings({KEY: {"frames": frames, "evidence": {}}}, placed, fps=FPS)]
@@ -503,17 +546,30 @@ def test_a_colour_shift_no_light_moved_says_not_a_setting():
 
 
 def test_a_halo_and_a_flicker_no_key_setting_moved_say_not_a_setting():
-    settings, before = {"color": "green", "tolerance": 0.88, "feather": 9.0}, {"color": "green", "tolerance": 0.4, "feather": 3.0}
+    settings, before = (
+        {"color": "green", "tolerance": 0.88, "feather": 9.0},
+        {"color": "green", "tolerance": 0.4, "feather": 3.0},
+    )
     halo = {str(n): {"halo": 0.081, "halo_hue": 300.0} for n in range(6)}
     flicker = {str(n): {"coverage": 1.0 if n % 2 else 0.95, "luma": 100.0, "source_luma": 100.0} for n in range(7)}
     earlier = [{"key_settings": before, "light": 0.15, "measures": {"halo": 0.081, "flicker": 5.0}, "render_id": "p2"}]
     placed = _placed(light=0.15, keyed=True, key_settings=settings)
-    found = {f.kind: f for f, _p in insert_checks.findings({KEY: {"frames": {**halo}, "evidence": {}}}, placed, fps=FPS, earlier={KEY: earlier})}
+    found = {
+        f.kind: f
+        for f, _p in insert_checks.findings(
+            {KEY: {"frames": {**halo}, "evidence": {}}}, placed, fps=FPS, earlier={KEY: earlier}
+        )
+    }
     said = "not a setting: the foreground's own colour (magenta) - declare it with insert.despill.own_hues or accept"
     assert found[INSERT_HALO].message.count(said) == 1, found[INSERT_HALO].message
     assert found[INSERT_HALO].data["action"]["kind"] == insert_checks.DECLARE_OWN_HUES
     assert "widen the key's feather" not in found[INSERT_HALO].message
-    found = {f.kind: f for f, _p in insert_checks.findings({KEY: {"frames": flicker, "evidence": {}}}, placed, fps=FPS, earlier={KEY: earlier})}
+    found = {
+        f.kind: f
+        for f, _p in insert_checks.findings(
+            {KEY: {"frames": flicker, "evidence": {}}}, placed, fps=FPS, earlier={KEY: earlier}
+        )
+    }
     flickered = found[render_checks.INSERT_FLICKER]
     assert "not a setting: foreground - the footage under the insert changes from frame to frame" in flickered.message
     assert "widen the key's tolerance" not in flickered.message
@@ -535,18 +591,30 @@ def test_a_curved_surface_on_the_frames_drawn_folds_the_findings_that_follow_fro
     assert [f.kind for f in found] == [INSERT_FLATNESS]
     assert found[0].data["follows"] == [render_checks.INSERT_ALIGNMENT, INSERT_RESIDUAL_KEY]
     # The same bow most of its points deny is a content line of the screen: no flatness, the others as they are.
-    denied = {str(n): {**curved, "edge_inliers": [0.95, 1.0, 0.95, 1.0], "edge_residuals": [0.001, 0.0, 0.001, 0.0]} for n in range(8)}
+    denied = {
+        str(n): {**curved, "edge_inliers": [0.95, 1.0, 0.95, 1.0], "edge_residuals": [0.001, 0.0, 0.001, 0.0]}
+        for n in range(8)
+    }
     kinds = {f.kind for f, _p in insert_checks.findings({KEY: {"frames": denied, "evidence": {}}}, _placed(), fps=FPS)}
     assert kinds == {render_checks.INSERT_ALIGNMENT, INSERT_RESIDUAL_KEY}
     # One weak signal alone never confirms a bow: a low inlier share with the points on one straight line - a
     # silhouette crossing a straight edge - is no curvature, nor is a bow under 5% whatever its points say.
-    silhouette = {str(n): {**curved, "edge_inliers": [0.4, 1.0, 0.4, 1.0], "edge_residuals": [0.002, 0.0, 0.002, 0.0]} for n in range(8)}
-    assert INSERT_FLATNESS not in {f.kind for f, _p in insert_checks.findings({KEY: {"frames": silhouette, "evidence": {}}}, _placed(), fps=FPS)}
+    silhouette = {
+        str(n): {**curved, "edge_inliers": [0.4, 1.0, 0.4, 1.0], "edge_residuals": [0.002, 0.0, 0.002, 0.0]}
+        for n in range(8)
+    }
+    assert INSERT_FLATNESS not in {
+        f.kind for f, _p in insert_checks.findings({KEY: {"frames": silhouette, "evidence": {}}}, _placed(), fps=FPS)
+    }
     shallow = {str(n): {**curved, "edge_bows": [0.045, 0.0, 0.045, 0.0]} for n in range(8)}
-    assert INSERT_FLATNESS not in {f.kind for f, _p in insert_checks.findings({KEY: {"frames": shallow, "evidence": {}}}, _placed(), fps=FPS)}
+    assert INSERT_FLATNESS not in {
+        f.kind for f, _p in insert_checks.findings({KEY: {"frames": shallow, "evidence": {}}}, _placed(), fps=FPS)
+    }
     # Four frames in a row are no surface: five are.
     brief = {str(n): dict(curved) if n < 4 else {**curved, "edge_bows": [0.0] * 4} for n in range(8)}
-    assert INSERT_FLATNESS not in {f.kind for f, _p in insert_checks.findings({KEY: {"frames": brief, "evidence": {}}}, _placed(), fps=FPS)}
+    assert INSERT_FLATNESS not in {
+        f.kind for f, _p in insert_checks.findings({KEY: {"frames": brief, "evidence": {}}}, _placed(), fps=FPS)
+    }
 
 
 # ── F9 / F10: a round object in front of one edge ─────────────────────────
@@ -571,7 +639,9 @@ def _occluded(seed: int, centre: tuple[float, float] = (895, 345), radius: float
     return _blurred(picture, seed)
 
 
-def _measured_save(frame: np.ndarray, quad_px: np.ndarray | None, size: tuple[int, int] = (W, H)) -> surface_refine.Bezel:
+def _measured_save(
+    frame: np.ndarray, quad_px: np.ndarray | None, size: tuple[int, int] = (W, H)
+) -> surface_refine.Bezel:
     """The save's measure of *frame* (``insert_bezels``): keyed as the insert keys, its quad the one given (``None``:
     left to the footage)."""
     key = KeySpec("green", 0.4, 3.0)
@@ -599,8 +669,13 @@ def test_f9_a_flat_panel_with_a_ball_over_most_of_one_edge_passes_that_edge_most
     assert bezel.flatness.visible[1] < surface_refine.MIN_EDGE_VISIBLE and bezel.flatness.bows[1] is None
     measured = insert_bezels.Measured("s1", 0, ("clip", "c1"), "f", 0, 0.0, _quad(SCREEN), bezel, "d")
     assert insert_bezels.findings([measured]) == []
-    assert re.search(r"has its right edge mostly covered \(\d+% visible\) on frame 0 .*: its bow is not judged there", insert_bezels.covered_note(measured))
-    assert insert_bezels.verdicts([measured], 4)["insert/s1.0"] == [{"stage": "save", "id": "revision 4", "gates": {"flatness": True, "alignment": True}}]
+    assert re.search(
+        r"has its right edge mostly covered \(\d+% visible\) on frame 0 .*: its bow is not judged there",
+        insert_bezels.covered_note(measured),
+    )
+    assert insert_bezels.verdicts([measured], 4)["insert/s1.0"] == [
+        {"stage": "save", "id": "revision 4", "gates": {"flatness": True, "alignment": True}}
+    ]
     # Drawn: nothing found, the edge said as covered on every frame; the ball stays in front of the insert.
     insert = _insert(SCREEN)
     layers = _drawn(insert, frames, _screenshot())
@@ -646,7 +721,10 @@ def test_f10_a_cylindrical_panel_with_the_same_ball_fails_its_flatness_on_the_ed
     assert [f.kind for f in found] == [INSERT_FLATNESS], [f.message for f in found]
     [flat] = found
     # Said with the three readings that confirm it, on an edge fully visible, the covered edge named and not judged.
-    assert re.search(r"its (top|bottom) edge bows \d+% of its length: 100% of it visible, \d+% of its points on one line", flat.message)
+    assert re.search(
+        r"its (top|bottom) edge bows \d+% of its length: 100% of it visible, \d+% of its points on one line",
+        flat.message,
+    )
     assert "right edge mostly covered" in flat.message and flat.data["covered"] == ["right"]
     assert flat.data["action"]["kind"] == insert_checks.REGENERATE_FLAT and flat.data["gate"] == "flatness"
     assert flat.data["value"] > flat.data["threshold"] == surface_refine.FLAT_MAX_SHARE
@@ -681,15 +759,27 @@ def _f11_drawn(frames: list[np.ndarray], size: tuple[int, int]) -> tuple[list, d
     server scales the footage to the render's size)."""
     quad = tuple((float(x) / 1920, float(y) / 1080) for x, y in F11_SCREEN)
     insert = InsertSource(
-        "p.png", "image", quad, key=KeySpec("green", 0.4, 3.0), footage=Footage("f", "video", FPS, "clip/s1"),
-        box=tuple(screen_insert.grown_box(quad, 16 / 9)), label=LABEL,
+        "p.png",
+        "image",
+        quad,
+        key=KeySpec("green", 0.4, 3.0),
+        footage=Footage("f", "video", FPS, "clip/s1"),
+        box=tuple(screen_insert.grown_box(quad, 16 / 9)),
+        label=LABEL,
     )
-    scaled = [frame if frame.shape[1] == size[0] else np.asarray(Image.fromarray(frame).resize(size, Image.Resampling.BICUBIC)) for frame in frames]
+    scaled = [
+        frame
+        if frame.shape[1] == size[0]
+        else np.asarray(Image.fromarray(frame).resize(size, Image.Resampling.BICUBIC))
+        for frame in frames
+    ]
     return _gate(_drawn(insert, scaled, _screenshot(size=(1800, 840)), size), insert)
 
 
 @pytest.mark.parametrize("curved", [False, True])
-def test_f11_one_shot_measured_at_save_at_a_1080p_preview_and_at_a_2160p_render_gives_one_verdict(curved, monkeypatch, tmp_path):
+def test_f11_one_shot_measured_at_save_at_a_1080p_preview_and_at_a_2160p_render_gives_one_verdict(
+    curved, monkeypatch, tmp_path
+):
     frames = [_f11_shot(110 + n, curved=curved) for n in range(F11_FRAMES)]
     saved = _measured_save(frames[0], None, (1920, 1080))
     measured = insert_bezels.Measured("s1", 0, ("clip", "c1"), "f", 0, 0.0, None, saved, "d")
@@ -701,7 +791,13 @@ def test_f11_one_shot_measured_at_save_at_a_1080p_preview_and_at_a_2160p_render_
     # The flatness: one verdict at all four stages - the shot's own lint, the save, the preview and the
     # render - its thresholds shares of the edge and of the frame, the points' agreement read in proportion to the
     # frame.
-    assert linted is saved.flatness.flat is preview["verdicts"]["flatness"] is render["verdicts"]["flatness"] is (not curved)
+    assert (
+        linted
+        is saved.flatness.flat
+        is preview["verdicts"]["flatness"]
+        is render["verdicts"]["flatness"]
+        is (not curved)
+    )
     # Every gate the preview and the render measured concludes the same, and so do their findings.
     assert preview["verdicts"] == render["verdicts"], (preview["verdicts"], render["verdicts"])
     assert [f.kind for f in preview_found] == [f.kind for f in render_found] == ([INSERT_FLATNESS] if curved else [])
@@ -722,7 +818,12 @@ def _dashboard(text_px: int) -> Image.Image:
     words = ["Detection rules updated", "Threat actors linked", "Indicators of compromise", "Last seen today"]
     for row in range(12):
         for col in range(3):
-            draw.text((60 + col * 500, 120 + row * 48), words[(row + col) % 4], fill=(40, 44, 52), font=ImageFont.load_default(size=text_px))
+            draw.text(
+                (60 + col * 500, 120 + row * 48),
+                words[(row + col) % 4],
+                fill=(40, 44, 52),
+                font=ImageFont.load_default(size=text_px),
+            )
     return picture
 
 
@@ -739,10 +840,23 @@ def test_f12_a_source_ui_whose_text_reads_4_px_on_the_1080p_frame_is_a_finding_n
     raw = {
         "title": "Dashboard",
         "freestyle": True,
-        "scenes": [{"id": "s1", "type": "clip", "clip_id": clip_id, "overlays": [{"type": "screen_insert", "quad": quad, "source": {"file_id": file_id}, "duration": 5}]}],
+        "scenes": [
+            {
+                "id": "s1",
+                "type": "clip",
+                "clip_id": clip_id,
+                "overlays": [{"type": "screen_insert", "quad": quad, "source": {"file_id": file_id}, "duration": 5}],
+            }
+        ],
     }
     spec = parse_video_spec(raw)
-    [item] = insert_legibility.judge(spec, {("file", file_id): text}, sources={("file", file_id): (1600, 900)}, footage={"s1": (1920, 1080)}, pixel_ratios={})
+    [item] = insert_legibility.judge(
+        spec,
+        {("file", file_id): text},
+        sources={("file", file_id): (1600, 900)},
+        footage={"s1": (1920, 1080)},
+        pixel_ratios={},
+    )
     assert 3.0 <= item.drawn_text <= 5.0 and item.illegible
     [(_scene, words, severity, _surface)] = insert_legibility.findings([item])
     # What brings it to 12 px and keeps its layout: a larger surface or a push - never a narrower capture of a
@@ -750,8 +864,12 @@ def test_f12_a_source_ui_whose_text_reads_4_px_on_the_1080p_frame_is_a_finding_n
     assert severity == "dense" and "of the 1080p frame's width (" in words and "push in on it with zoom" in words
     assert "viewport" not in words
     # A finding the render waits for, said with the save's other content findings.
-    document = timeline.plan(spec, timeline.PlanMedia(clips={"s1": timeline.ClipMedia(8.0, 1920, 1080, 24.0, 192)}), fps=30, theme={}).document
-    facts = quality.ContentFacts(shots={clip_id: quality.ShotFacts("Desk", JOB_READY, width=1920, height=1080)}, legibility=[item])
+    document = timeline.plan(
+        spec, timeline.PlanMedia(clips={"s1": timeline.ClipMedia(8.0, 1920, 1080, 24.0, 192)}), fps=30, theme={}
+    ).document
+    facts = quality.ContentFacts(
+        shots={clip_id: quality.ShotFacts("Desk", JOB_READY, width=1920, height=1080)}, legibility=[item]
+    )
     [legible] = [f for f in quality.content_findings(spec, document, facts, None) if f.kind == "insert_legibility"]
     assert legible.severity in render_checks.BLOCKING_SEVERITIES and "push in on it with zoom" in legible.message
 
@@ -761,18 +879,28 @@ def test_f12_a_source_ui_whose_text_reads_4_px_on_the_1080p_frame_is_a_finding_n
 
 def test_f13_a_shot_whose_regeneration_failed_is_said_once_as_advice_and_never_holds_the_render():
     from app.services.video_studio import quality, timeline
-    from app.services.video_studio.spec import authored_spec, parse_video_spec, validate_video_spec
+    from app.services.video_studio.spec import (authored_spec,
+                                                parse_video_spec,
+                                                validate_video_spec)
 
-    raw = {"title": "Retake", "freestyle": True, "scenes": [{"id": "r1", "type": "clip", "clip_id": CLIP}, {"id": "r2", "type": "clip", "clip_id": CLIP}]}
+    raw = {
+        "title": "Retake",
+        "freestyle": True,
+        "scenes": [{"id": "r1", "type": "clip", "clip_id": CLIP}, {"id": "r2", "type": "clip", "clip_id": CLIP}],
+    }
     spec = parse_video_spec(validate_video_spec(raw))
     media = {sid: timeline.ClipMedia(4.0, 1920, 1080, 24.0, 96) for sid in ("r1", "r2")}
     document = timeline.estimate_plan(spec, {}, media).document
-    shot = quality.ShotFacts("Desk", "ready", width=1920, height=1080, regeneration_failed="the provider timed out.", playing="file-take-1")
+    shot = quality.ShotFacts(
+        "Desk", "ready", width=1920, height=1080, regeneration_failed="the provider timed out.", playing="file-take-1"
+    )
     found = quality.content_findings(spec, document, quality.ContentFacts(shots={CLIP: shot}), authored_spec(raw))
     # Shown in two scenes, said once, naming the take that plays; advice only.
     [said] = [f for f in found if f.kind == "shot_state"]
     assert said.severity == "advisory" and said.scene_id == "r1" and said.clip_id == CLIP
-    assert "last regeneration failed: the provider timed out, the previous take (file `file-take-1`) plays" in said.message
+    assert (
+        "last regeneration failed: the provider timed out, the previous take (file `file-take-1`) plays" in said.message
+    )
     assert not [f for f in found if f.severity in render_checks.BLOCKING_SEVERITIES]
 
 
@@ -801,7 +929,9 @@ def test_f14_a_hand_crossing_a_dark_ui_area_leaves_no_halo_and_its_colours_pass(
     found, report = _gate(layers, insert)
     assert found == [], [f.message for f in found]
     crossed = [layer.audit for layer in layers[1:]]
-    assert all(0.04 < audit.foreground_share < screen_insert.COLOUR_MAX_FOREGROUND for audit in crossed), [a.foreground_share for a in crossed]
+    assert all(0.04 < audit.foreground_share < screen_insert.COLOUR_MAX_FOREGROUND for audit in crossed), [
+        a.foreground_share for a in crossed
+    ]
     # Its edge measured over the UI's own dark pixels: no key hue on it.
     assert report["halo"] is not None and report["halo"] <= screen_insert.MAX_HALO_SHARE and report["halo_edge"] > 50
     # The colours compared clear of the hand, on every frame, and within their thresholds.
@@ -839,9 +969,20 @@ def test_a_render_finding_that_the_save_or_a_preview_of_the_same_shot_passed_dis
         [(finding, _proof)] = insert_checks.findings(audits, _placed(), fps=FPS, passed=before)
         assert finding.severity == render_checks.FAIL and "disagrees" not in finding.data
     # A preview of the scene as it is now keeps what each gate concluded; a render of it is held to it.
-    [report] = insert_checks.reports({KEY: {"frames": {str(n): {**curved, "edge_bows": [0.0] * 4} for n in range(8)}, "evidence": {}}}, _placed(), fps=FPS)
+    [report] = insert_checks.reports(
+        {KEY: {"frames": {str(n): {**curved, "edge_bows": [0.0] * 4} for n in range(8)}, "evidence": {}}},
+        _placed(),
+        fps=FPS,
+    )
     assert report["verdicts"]["flatness"] is True
-    previews = render_checks.record_seen(None, {"s1": "digest-now"}, "p9", checks=render_checks.Checks(inserts=[report]).as_dict(), revision=3, stage="preview")
+    previews = render_checks.record_seen(
+        None,
+        {"s1": "digest-now"},
+        "p9",
+        checks=render_checks.Checks(inserts=[report]).as_dict(),
+        revision=3,
+        stage="preview",
+    )
     passed = render_checks.insert_verdicts(previews, {"s1": "digest-now"})
     assert passed[KEY] == [{"stage": "preview", "id": "p9", "revision": 3, "gates": report["verdicts"]}]
     [(finding, _proof)] = insert_checks.findings(audits, _placed(), fps=FPS, passed=passed)
@@ -911,7 +1052,10 @@ def test_a_render_finding_the_shots_own_lint_passed_on_the_take_that_plays_disag
 
     params = {frame_qc.QC_KEY: {frame_qc.SURFACE: _surface_record(False, "file-1")}}
     assert insert_bezels.shot_verdict(params, "file-1") is True
-    assert insert_bezels.shot_verdict({frame_qc.QC_KEY: {frame_qc.SURFACE: _surface_record(True, "file-1")}}, "file-1") is False
+    assert (
+        insert_bezels.shot_verdict({frame_qc.QC_KEY: {frame_qc.SURFACE: _surface_record(True, "file-1")}}, "file-1")
+        is False
+    )
     # Another file plays - a take a later step drew over, an earlier take - or nothing was measured: no evidence.
     assert insert_bezels.shot_verdict(params, "file-2") is None
     assert insert_bezels.shot_verdict({}, "file-1") is None
@@ -982,14 +1126,18 @@ def _furry(seed: int, *, subject: bool, shift: float = 0.0, scale: float = 1.0, 
         tint = (np.clip((reach + 1.0 - ndimage.distance_transform_edt(mask)) / reach, 0.0, 1.0) * EDGE_TINT)[..., None]
         colour = np.array(FUR, dtype=np.float32) * (1.0 - tint) + np.array(MATTE_KEY, dtype=np.float32) * tint
         pixels = np.where(mask[..., None], colour, pixels)
-    out = np.asarray(Image.fromarray(np.clip(pixels, 0, 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(scale))).astype(np.float32)
+    out = np.asarray(
+        Image.fromarray(np.clip(pixels, 0, 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(scale))
+    ).astype(np.float32)
     out += np.random.default_rng(seed + 1000).normal(0.0, 3.0, out.shape).astype(np.float32)
     return np.clip(out, 0, 255).astype(np.uint8)
 
 
 def _furry_frames(**kwargs) -> list[np.ndarray]:
     """The panel alone on the insert's first frame, then the subject in front of it, moving 2 px a frame."""
-    return [_furry(150, subject=False, **kwargs)] + [_furry(150 + n, subject=True, shift=2.0 * n, **kwargs) for n in range(1, FRAMES + 2)]
+    return [_furry(150, subject=False, **kwargs)] + [
+        _furry(150 + n, subject=True, shift=2.0 * n, **kwargs) for n in range(1, FRAMES + 2)
+    ]
 
 
 def _shown(layer, frame: np.ndarray) -> np.ndarray:
@@ -1031,17 +1179,23 @@ def test_f15_a_furry_subject_whose_edge_holds_a_fifth_of_a_matte_key_leaves_no_h
     assert all(audit.halo is not None and audit.halo < 0.02 for audit in crossed), [a.halo for a in crossed]
     assert report["halo"] < 0.02 and report["halo_edge"] > 200
     # What the edge despill corrected, frame by frame, and in the insert's report.
-    assert all(audit.edge_spill is not None and audit.edge_spill > 0.05 for audit in crossed), [a.edge_spill for a in crossed]
+    assert all(audit.edge_spill is not None and audit.edge_spill > 0.05 for audit in crossed), [
+        a.edge_spill for a in crossed
+    ]
     spill = report["edge_spill"]
     assert (spill["edge"], spill["width_px"], spill["strength"]) == (True, screen_insert.EDGE_SPILL_PX, 1.0)
     assert spill["frames"] == spill["frames_read"] == len(crossed) and spill["max"] >= spill["mean"] > 0.05
     lines = [m.line() for m in insert_checks.classify(report)]
-    assert any(line.startswith("by design (key green): edge despill (width 2 px) corrected up to ") for line in lines), lines
+    assert any(
+        line.startswith("by design (key green): edge despill (width 2 px) corrected up to ") for line in lines
+    ), lines
     # The subject's interior keeps the footage's own colours: delta E under 1.
     for n, layer in enumerate(layers[1:], start=1):
         interior = _interior(layer, n)
         x0, y0, x1, y1 = layer.warped.box
-        delta = np.linalg.norm(_lab(_shown(layer, frames[n])[interior]) - _lab(frames[n][y0:y1, x0:x1][interior]), axis=-1)
+        delta = np.linalg.norm(
+            _lab(_shown(layer, frames[n])[interior]) - _lab(frames[n][y0:y1, x0:x1][interior]), axis=-1
+        )
         assert interior.sum() > 2000 and delta.max() < 1.0, (n, float(delta.max()))
 
 
@@ -1066,10 +1220,16 @@ def test_f16_f15_with_its_edge_despill_off_fails_its_halo_saying_the_edge_spill_
     found, report = _gate(layers, insert)
     [halo] = [f for f in found if f.kind == INSERT_HALO]
     assert report["halo"] > screen_insert.MAX_HALO_SHARE
-    said = re.search(r": edge spill (\d+\.\d)% with the edge despill off \(despill\.edge: false\) on the foreground's edge \(\d+ px long\)", halo.message)
+    said = re.search(
+        r": edge spill (\d+\.\d)% with the edge despill off \(despill\.edge: false\) on the foreground's edge \(\d+ px long\)",
+        halo.message,
+    )
     assert said is not None, halo.message
     assert halo.data["action"]["kind"] == insert_checks.WIDEN_DESPILL
-    assert halo.data["action"]["text"] == "turn the edge despill on (despill: {edge: true}) before generating the shot again"
+    assert (
+        halo.data["action"]["text"]
+        == "turn the edge despill on (despill: {edge: true}) before generating the shot again"
+    )
     assert halo.data["despill"] == {"edge": False, "width_px": screen_insert.EDGE_SPILL_PX, "strength": 1.0}
     # Nothing corrected, said so.
     assert all(layer.audit.edge_spill is None for layer in layers) and report["edge_spill"]["edge"] is False
@@ -1079,12 +1239,19 @@ def test_f16_f15_with_its_edge_despill_off_fails_its_halo_saying_the_edge_spill_
     crop = layers[worst].halo_crop
     assert crop is not None and min(crop.size) >= screen_insert.HALO_CROP_MIN_PX
     key = screen_insert.keyed_on(insert, frames[0]).key.key()
-    assert screen_insert._hue_outliers(screen_insert._hsv(np.asarray(crop, dtype=np.float32)), key, complement=False).mean() > 0.01
+    assert (
+        screen_insert._hue_outliers(
+            screen_insert._hsv(np.asarray(crop, dtype=np.float32)), key, complement=False
+        ).mean()
+        > 0.01
+    )
     # The edge treatment never reaches the interior: F15 draws it as this does.
     treated = _drawn(_insert(SCREEN), frames, _screenshot())
     for n in range(1, len(frames)):
         interior = _interior(layers[n], n)
-        assert np.array_equal(np.asarray(layers[n].warped.image)[interior], np.asarray(treated[n].warped.image)[interior]), n
+        assert np.array_equal(
+            np.asarray(layers[n].warped.image)[interior], np.asarray(treated[n].warped.image)[interior]
+        ), n
 
 
 # ── F17: the insert's light on the subject's edge ─────────────────────────
@@ -1126,16 +1293,24 @@ def test_f17_a_1080p_drawing_wraps_the_insert_s_light_on_the_subject_s_edge_alon
     surface = screen_insert.Surface.of(frames[0], quad_px)
     inside = screen_insert._coverage(fill.drawn_px, fill.box) > 0.5
     last = len(frames) - 1
-    window = [surface.visible(frames[n], quad_px, fill.box, insert.key.feather, full=False)[0] for n in range(last - 2, last + 1)]
+    window = [
+        surface.visible(frames[n], quad_px, fill.box, insert.key.feather, full=False)[0]
+        for n in range(last - 2, last + 1)
+    ]
     front = np.minimum(np.sort(np.stack(window), axis=0)[1], window[-1]) < 0.5
     x0, y0, x1, y1 = fill.box
     # Less the pockets of the key the frame's own matte reads inside it: the insert is drawn there.
-    raw = screens.key_matte(frames[last][y0:y1, x0:x1].astype(np.float32), insert.key.key(), insert.key.matte_tolerance())
+    raw = screens.key_matte(
+        frames[last][y0:y1, x0:x1].astype(np.float32), insert.key.key(), insert.key.matte_tolerance()
+    )
     reach = max(1, int(np.ceil(insert.key.feather * size[1] / 1080.0)))
     _visible, front = screen_insert.key_out_pockets(np.zeros(front.shape, dtype=np.float32), front, inside, raw, reach)
     depth = ndimage.distance_transform_edt(~(inside & ~front))
     band = front & inside & (depth <= screen_insert.LIGHT_WRAP_PX)
-    moved = np.abs(np.asarray(wrapped[last].warped.image, dtype=np.float32) - np.asarray(plain[last].warped.image, dtype=np.float32))
+    moved = np.abs(
+        np.asarray(wrapped[last].warped.image, dtype=np.float32)
+        - np.asarray(plain[last].warped.image, dtype=np.float32)
+    )
     moved = moved[..., :3].max(axis=-1) > 1.0
     # On the subject's edge, 2 px deep from the insert at most, all along it, and nowhere else - but where the frame's own
     # key reads the key whole: the key's residue the occlusion holds in front, drawn as the insert itself.
@@ -1153,7 +1328,10 @@ SETTINGS = {"color": "green", "tolerance": 0.4, "feather": 3.0}
 
 def _halo_frames(value: float = 0.075) -> dict:
     frames = {str(n): {"halo": value, "halo_edge": 350} for n in range(6)}
-    evidence = {"halo": [{"badness": value, "frame": 2, "path": "f.jpg"}], "halo_crop": [{"badness": value, "frame": 2, "path": "h.png"}]}
+    evidence = {
+        "halo": [{"badness": value, "frame": 2, "path": "f.jpg"}],
+        "halo_crop": [{"badness": value, "frame": 2, "path": "h.png"}],
+    }
     return {KEY: {"frames": frames, "evidence": evidence}}
 
 
@@ -1165,7 +1343,10 @@ def test_a_halo_after_the_despill_says_its_width_and_its_crop_and_advises_wideni
     placed = _placed(keyed=True, key_settings=SETTINGS, despill=_despilled())
     [(halo, proof)] = insert_checks.findings(_halo_frames(), placed, fps=FPS)
     assert proof == "f.jpg"
-    assert "Scene s1: its screen insert 0: edge spill 7.5% after despill width 2 px on the foreground's edge (350 px long)" in halo.message
+    assert (
+        "Scene s1: its screen insert 0: edge spill 7.5% after despill width 2 px on the foreground's edge (350 px long)"
+        in halo.message
+    )
     assert "its worst stretch kept at 100%" in halo.message
     assert halo.data["action"] == {
         "kind": insert_checks.WIDEN_DESPILL,
@@ -1176,27 +1357,49 @@ def test_a_halo_after_the_despill_says_its_width_and_its_crop_and_advises_wideni
     assert report["halo_crop"] == {"frame": 2, "at": round(2 / FPS, 3), "path": "h.png"}
     report["halo_crop"]["file_id"] = "file-halo"
     lines = [m.line() for m in insert_checks.classify(report, {INSERT_HALO})]
-    assert "finding (insert_halo): halo 7.5% of the foreground's edge (350 px long), after despill width 2 px; its worst stretch at 100%: file `file-halo`" in lines
+    assert (
+        "finding (insert_halo): halo 7.5% of the foreground's edge (350 px long), after despill width 2 px; its worst stretch at 100%: file `file-halo`"
+        in lines
+    )
     assert "file-halo" in render_checks.insert_crop_ids(render_checks.Checks(inserts=[report]).as_dict())
     # A weakened despill is raised to its full strength; at its widest, the despill is no longer the advice.
     weak = _placed(keyed=True, key_settings=SETTINGS, despill=_despilled(strength=0.5))
     [(halo, _proof)] = insert_checks.findings(_halo_frames(), weak, fps=FPS)
-    assert "after despill width 2 px at strength 0.5" in halo.message and "its strength to 1" in halo.data["action"]["text"]
+    assert (
+        "after despill width 2 px at strength 0.5" in halo.message
+        and "its strength to 1" in halo.data["action"]["text"]
+    )
     widest = _placed(keyed=True, key_settings=SETTINGS, despill=_despilled(width_px=16.0))
     [(halo, _proof)] = insert_checks.findings(_halo_frames(), widest, fps=FPS)
-    assert halo.data["action"]["kind"] == insert_checks.REGENERATE_SHOT and "despill.width_px" not in halo.data["action"]["text"]
+    assert (
+        halo.data["action"]["kind"] == insert_checks.REGENERATE_SHOT
+        and "despill.width_px" not in halo.data["action"]["text"]
+    )
 
 
 def test_a_drawing_at_another_despill_that_left_the_same_halo_says_not_a_setting():
     placed = _placed(keyed=True, key_settings=SETTINGS, light=0.15, despill=_despilled())
-    wider = [{"key_settings": SETTINGS, "light": 0.15, "despill": _despilled(width_px=6.0), "measures": {"halo": 0.075}, "render_id": "p3"}]
+    wider = [
+        {
+            "key_settings": SETTINGS,
+            "light": 0.15,
+            "despill": _despilled(width_px=6.0),
+            "measures": {"halo": 0.075},
+            "render_id": "p3",
+        }
+    ]
     [(halo, _proof)] = insert_checks.findings(_halo_frames(), placed, fps=FPS, earlier={KEY: wider})
     # No setting moves it: the foreground's own colour, which the author declares or accepts.
     assert halo.data["action"]["kind"] == insert_checks.DECLARE_OWN_HUES
-    assert "not a setting: the foreground's own colour - declare it with insert.despill.own_hues or accept" in halo.message
+    assert (
+        "not a setting: the foreground's own colour - declare it with insert.despill.own_hues or accept" in halo.message
+    )
     assert "despill width 2 strength 1" in halo.message and "despill width 6 strength 1" in halo.message
     # A drawing at the same key, light and despill is no evidence - nor one kept before the despill, drawn at its default.
-    for same in ({**wider[0], "despill": _despilled()}, {key: value for key, value in wider[0].items() if key != "despill"}):
+    for same in (
+        {**wider[0], "despill": _despilled()},
+        {key: value for key, value in wider[0].items() if key != "despill"},
+    ):
         [(halo, _proof)] = insert_checks.findings(_halo_frames(), placed, fps=FPS, earlier={KEY: [same]})
         assert halo.data["action"]["kind"] == insert_checks.WIDEN_DESPILL and "unchanged" not in halo.data
     # The scene's drawing keeps the despill it was measured at.
@@ -1208,34 +1411,64 @@ def test_a_drawing_at_another_despill_that_left_the_same_halo_says_not_a_setting
 def test_the_save_says_the_edge_spill_a_preview_will_read_before_any_preview():
     frame = _furry(152, subject=True, shift=4.0)
     key = KeySpec("green", 0.4, 3.0)
-    measured = surface_refine.measure_bezel(frame, key.key(), key.matte_tolerance(), given=_quad(SCREEN), feather=key.feather)
+    measured = surface_refine.measure_bezel(
+        frame, key.key(), key.matte_tolerance(), given=_quad(SCREEN), feather=key.feather
+    )
     assert measured is not None and measured.spill is not None
-    assert measured.spill.share > insert_bezels.SPILL_NOTE_SHARE and measured.spill.after is not None and measured.spill.after < 0.02
+    assert (
+        measured.spill.share > insert_bezels.SPILL_NOTE_SHARE
+        and measured.spill.after is not None
+        and measured.spill.after < 0.02
+    )
     # Kept with the measure and read back.
     assert surface_refine.Bezel.from_dict(json.loads(json.dumps(measured.as_dict()))).spill == measured.spill
     item = insert_bezels.Measured("s1", 0, ("clip", CLIP), "file-1", 0, 0.0, _quad(SCREEN), measured, "d")
     note = insert_bezels.spill_note(item)
-    assert note is not None and note.startswith("Scene s1: what stands in front of the surface under its screen insert 0 carries the key's hue on ")
-    assert re.search(r"of its edge \(\d+ px\) on frame 0 \(0\.00 s\) of its footage: expected edge spill; the edge despill \(width 2 px\) leaves \d\.\d% of it\.$", note), note
-    assert note in insert_bezels.resolve({"scenes": [{"id": "s1", "overlays": [{"type": "screen_insert"}]}]}, [item]).notes
+    assert note is not None and note.startswith(
+        "Scene s1: what stands in front of the surface under its screen insert 0 carries the key's hue on "
+    )
+    assert re.search(
+        r"of its edge \(\d+ px\) on frame 0 \(0\.00 s\) of its footage: expected edge spill; the edge despill \(width 2 px\) leaves \d\.\d% of it\.$",
+        note,
+    ), note
+    assert (
+        note in insert_bezels.resolve({"scenes": [{"id": "s1", "overlays": [{"type": "screen_insert"}]}]}, [item]).notes
+    )
     # Its despill off, the save says the halo gate reads that edge as it is.
     off = surface_refine.measure_bezel(
-        frame, key.key(), key.matte_tolerance(), given=_quad(SCREEN), feather=key.feather, despill=screen_insert.Despill(edge=False)
+        frame,
+        key.key(),
+        key.matte_tolerance(),
+        given=_quad(SCREEN),
+        feather=key.feather,
+        despill=screen_insert.Despill(edge=False),
     )
     assert off.spill.after is None and off.spill.share == measured.spill.share
-    assert "which the edge despill is off for (despill.edge: false)" in insert_bezels.spill_note(dataclasses.replace(item, bezel=off))
+    assert "which the edge despill is off for (despill.edge: false)" in insert_bezels.spill_note(
+        dataclasses.replace(item, bezel=off)
+    )
     # Nothing in front: nothing to say; no key: no matte to read it on.
-    clear = surface_refine.measure_bezel(_furry(150, subject=False), key.key(), key.matte_tolerance(), given=_quad(SCREEN), feather=key.feather)
+    clear = surface_refine.measure_bezel(
+        _furry(150, subject=False), key.key(), key.matte_tolerance(), given=_quad(SCREEN), feather=key.feather
+    )
     assert clear.spill is None and insert_bezels.spill_note(dataclasses.replace(item, bezel=clear)) is None
     assert surface_refine.measure_bezel(frame, given=_quad(SCREEN)).spill is None
     # The measure is kept by the despill it read.
-    assert insert_bezels._digest("f", 0.0, None, key) != insert_bezels._digest("f", 0.0, None, key, _despilled(width_px=6.0))
+    assert insert_bezels._digest("f", 0.0, None, key) != insert_bezels._digest(
+        "f", 0.0, None, key, _despilled(width_px=6.0)
+    )
 
 
 def test_the_despill_travels_from_the_spec_to_every_drawing_of_the_insert():
-    from app.services.video_studio.spec import MAX_INSERT_DESPILL_WIDTH, Overlay
+    from app.services.video_studio.spec import (MAX_INSERT_DESPILL_WIDTH,
+                                                Overlay)
 
-    base = {"type": "screen_insert", "source": {"asset": "logo"}, "quad": [list(p) for p in _quad(SCREEN)], "key": {"color": "green"}}
+    base = {
+        "type": "screen_insert",
+        "source": {"asset": "logo"},
+        "quad": [list(p) for p in _quad(SCREEN)],
+        "key": {"color": "green"},
+    }
     overlay = Overlay.model_validate(base)
     assert overlay.despill is None and timeline.insert_despill(overlay) is None
     assert screen_insert.Despill.of(timeline.insert_despill(overlay)) == screen_insert.Despill()
@@ -1245,10 +1478,16 @@ def test_the_despill_travels_from_the_spec_to_every_drawing_of_the_insert():
         with pytest.raises(ValueError):
             Overlay.model_validate({**base, "despill": wrong})
     # A text overlay takes none: the field is dropped with the insert's other fields.
-    assert "despill" not in Overlay.model_validate({"type": "callout", "text": "x", "despill": {"edge": False}}).model_dump(exclude_none=True)
+    assert "despill" not in Overlay.model_validate(
+        {"type": "callout", "text": "x", "despill": {"edge": False}}
+    ).model_dump(exclude_none=True)
     # A range's worker reads it back with the insert.
     insert = dataclasses.replace(_insert(SCREEN), despill=screen_insert.Despill(edge=False, width_px=6.0))
-    published = json.loads(json.dumps(render_ranges._manifest(compositor.CompositorAssets(inserts={KEY: insert}), lambda path: path), default=str))
+    published = json.loads(
+        json.dumps(
+            render_ranges._manifest(compositor.CompositorAssets(inserts={KEY: insert}), lambda path: path), default=str
+        )
+    )
     assert screen_insert.Despill.of(published["inserts"][KEY]["despill"]) == insert.despill
     # The editor's build is drawn again when it changes, and keeps its digest while it names none.
     build = insert_builds.InsertBuild(KEY, "s1", "f", "s", "image", _quad(SCREEN), 0.0, 2.0, ())
@@ -1256,7 +1495,9 @@ def test_the_despill_travels_from_the_spec_to_every_drawing_of_the_insert():
     assert build.digest() == dataclasses.replace(build, despill=timeline.insert_despill(overlay)).digest()
     # What its findings are held to apart from its key, light and despill.
     part = SimpleNamespace(overlay=overlay, kind="asset", ref="logo", quad=_quad(SCREEN), pane=None)
-    assert insert_checks.rest_digest(part) == insert_checks.rest_digest(SimpleNamespace(**{**vars(part), "overlay": named}))
+    assert insert_checks.rest_digest(part) == insert_checks.rest_digest(
+        SimpleNamespace(**{**vars(part), "overlay": named})
+    )
 
 
 # ── The subject's own colour on its edge ───────────────────────────
@@ -1315,14 +1556,19 @@ def _keyed_frames(insert: InsertSource, frames: list[np.ndarray], picture: Image
     the quad alone - of a muzzle crossing it, its tip."""
     insert = screen_insert.keyed_on(insert, frames[0])
     state = screen_insert.Matting()
-    return [screen_insert.compose(insert, picture, (W, H), n, footage=frame, state=state, window_frame=n) for n, frame in enumerate(frames)]
+    return [
+        screen_insert.compose(insert, picture, (W, H), n, footage=frame, state=state, window_frame=n)
+        for n, frame in enumerate(frames)
+    ]
 
 
 def _read_subject(insert: InsertSource, frames: list[np.ndarray]) -> screen_insert.Subject | None:
     """What the save reads of what stands in front over the clip (``compositor.read_subject``), on these frames."""
     keyed = insert.key
     readings = [(frame, insert.quad, insert.box) for frame in frames]
-    return screen_insert.subject_of(readings, keyed.key(), keyed.matte_tolerance(), feather=keyed.feather, still=insert.track is None)
+    return screen_insert.subject_of(
+        readings, keyed.key(), keyed.matte_tolerance(), feather=keyed.feather, still=insert.track is None
+    )
 
 
 # ── F18: a pink muzzle crossing the panel by its tip ──────────────────────
@@ -1338,10 +1584,14 @@ def test_f18_a_pink_nosed_subject_crossing_the_panel_by_its_tip_passes_its_halo_
     share, hue = subject.near(_hue(key.rgb) + 180.0)
     assert share >= screen_insert.OWN_HUE_MIN_SHARE and subject.owns(np.array([hue]))[0], (share, hue)
     assert subject.near(_hue(key.rgb))[0] < screen_insert.OWN_HUE_MIN_SHARE, "the panel's green is never the subject's"
-    item = insert_bezels.Measured("s1", 0, ("clip", CLIP), "file-1", 0, 0.0, _quad(SCREEN), None, "d", subject, round(_hue(key.rgb), 1))
+    item = insert_bezels.Measured(
+        "s1", 0, ("clip", CLIP), "file-1", 0, 0.0, _quad(SCREEN), None, "d", subject, round(_hue(key.rgb), 1)
+    )
     note = insert_bezels.subject_note(item)
     assert note is not None and " - the key's complement - on " in note and "the halo gate never counts" in note, note
-    assert note in insert_bezels.resolve({"scenes": [{"id": "s1", "overlays": [{"type": "screen_insert"}]}]}, [item]).notes
+    assert (
+        note in insert_bezels.resolve({"scenes": [{"id": "s1", "overlays": [{"type": "screen_insert"}]}]}, [item]).notes
+    )
     # Drawn frame by frame - its tip all the quad holds of it, the frames a per-pixel share of its interior failed at
     # 7-26% -: no halo, the muzzle's pink left out of the edge, said frame by frame and in the report.
     insert = dataclasses.replace(insert, subject=subject)
@@ -1350,14 +1600,18 @@ def test_f18_a_pink_nosed_subject_crossing_the_panel_by_its_tip_passes_its_halo_
     assert INSERT_HALO not in {f.kind for f in found}, [f.message for f in found]
     crossed = [layer.audit for layer in layers[10:] if layer.audit.halo_own is not None]
     assert len(crossed) >= insert_checks.MIN_FAILING_FRAMES, [layer.audit.halo_edge for layer in layers]
-    assert all(audit.halo is None or audit.halo <= screen_insert.MAX_HALO_SHARE for audit in crossed), [a.halo for a in crossed]
+    assert all(audit.halo is None or audit.halo <= screen_insert.MAX_HALO_SHARE for audit in crossed), [
+        a.halo for a in crossed
+    ]
     assert max(audit.halo_own for audit in crossed) > 0.2 and all(not audit.halo_clamped for audit in crossed)
     assert report["halo_parts"]["own"] > 0.2 and report["halo_parts"]["clamped"] == 0.0
     # Its pink is never despilled off the edge as the key's spill: the tip shows it as the footage does.
     last, frame = layers[-1], frames[-1]
     x0, y0, x1, y1 = last.warped.box
     inside = screen_insert._coverage(SCREEN, last.warped.box) > 0.5
-    pink = inside & screen_insert._hue_outliers(screen_insert._hsv(frame[y0:y1, x0:x1].astype(np.float32)), key, complement=True)
+    pink = inside & screen_insert._hue_outliers(
+        screen_insert._hsv(frame[y0:y1, x0:x1].astype(np.float32)), key, complement=True
+    )
     kept = screen_insert._hue_outliers(screen_insert._hsv(_shown(last, frame)), key, complement=True)
     assert pink.sum() > 100 and (kept & pink).sum() >= 0.9 * pink.sum(), (int(pink.sum()), int((kept & pink).sum()))
 
@@ -1395,7 +1649,9 @@ def _fringed(seed: int, *, rise: float | None) -> np.ndarray:
 
 
 def test_f19_a_grey_subject_with_a_real_3_px_green_fringe_fails_its_halo():
-    frames = [_fringed(200 + n, rise=None) for n in range(6)] + [_fringed(206 + n, rise=50.0 + 6.0 * n) for n in range(6)]
+    frames = [_fringed(200 + n, rise=None) for n in range(6)] + [
+        _fringed(206 + n, rise=50.0 + 6.0 * n) for n in range(6)
+    ]
     insert = screen_insert.keyed_on(_insert(SCREEN), frames[0])
     key, tolerance, scale = insert.key.key(), insert.key.matte_tolerance(), H / 1080.0
     # Over the clip, the subject is grey: its edge - where the fringe is - is never read as its colour.
@@ -1415,10 +1671,20 @@ def test_f19_a_grey_subject_with_a_real_3_px_green_fringe_fails_its_halo():
         seen[inside & ~front] = UI_DARK
         edge = screen_insert.edge_of(region, front, key, reach, subject=subject)
         read = screen_insert._halo_share(screen_insert._hsv(seen), front, inside, key, scale, own=edge)
-        audits[str(n)] = {"halo": read.share, "halo_own": read.own, "halo_edge": read.edge, "halo_clamped": read.clamped, "halo_hue": read.hue}
+        audits[str(n)] = {
+            "halo": read.share,
+            "halo_own": read.own,
+            "halo_edge": read.edge,
+            "halo_clamped": read.clamped,
+            "halo_hue": read.hue,
+        }
     assert all(audit["halo"] > screen_insert.MAX_HALO_SHARE for audit in audits.values()), audits
-    assert all(not audit["halo_clamped"] for audit in audits.values()), "nothing the clamp touched: the footage's own fringe"
-    [(halo, _proof)] = insert_checks.findings({KEY: {"frames": audits, "evidence": {}}}, _placed(keyed=True, key_settings=SETTINGS), fps=FPS)
+    assert all(not audit["halo_clamped"] for audit in audits.values()), (
+        "nothing the clamp touched: the footage's own fringe"
+    )
+    [(halo, _proof)] = insert_checks.findings(
+        {KEY: {"frames": audits, "evidence": {}}}, _placed(keyed=True, key_settings=SETTINGS), fps=FPS
+    )
     assert halo.kind == INSERT_HALO and halo.data["parts"]["hue"] == "green", halo.data
 
 
@@ -1449,7 +1715,9 @@ def test_f20_a_subject_in_a_magenta_jacket_with_no_clamp_on_it_passes_its_halo()
     assert len(crossed) >= insert_checks.MIN_FAILING_FRAMES
     # The jacket's magenta on its edge is the footage's, untouched by the clamp: left out, said, never counted. Read on
     # the frame's own edge, never a frame behind it, the edge holds it on fewer of its pixels.
-    assert all(audit.halo <= screen_insert.MAX_HALO_SHARE and not audit.halo_clamped for audit in crossed), [(a.halo, a.halo_clamped) for a in crossed]
+    assert all(audit.halo <= screen_insert.MAX_HALO_SHARE and not audit.halo_clamped for audit in crossed), [
+        (a.halo, a.halo_clamped) for a in crossed
+    ]
     assert any(audit.halo_own > 0.0 for audit in crossed) and report["halo_parts"]["own"] > 0.0
 
 
@@ -1505,20 +1773,37 @@ def test_f21_an_inverting_clamp_on_a_tenth_of_the_jacket_s_edge_fails_its_halo_n
         seen[inside & ~front & ~(band & stretch)] = UI_DARK
         edge = screen_insert.edge_of(region, front, key, reach, drawn=drawn, subject=subject)
         read = screen_insert._halo_share(screen_insert._hsv(seen), front, inside, key, scale, own=edge)
-        audits[str(n)] = {"halo": read.share, "halo_own": read.own, "halo_edge": read.edge, "halo_clamped": read.clamped, "halo_hue": read.hue}
+        audits[str(n)] = {
+            "halo": read.share,
+            "halo_own": read.own,
+            "halo_edge": read.edge,
+            "halo_clamped": read.clamped,
+            "halo_hue": read.hue,
+        }
     # Counted where the clamp touched the edge alone - never on the jacket's own magenta beside it, which it holds
     # over its clip and which is left out.
     assert subject is not None and subject.owns(np.array([_hue(JACKET)]))[0]
-    assert all(audit["halo"] > screen_insert.MAX_HALO_SHARE and audit["halo_clamped"] == audit["halo"] for audit in audits.values()), audits
+    assert all(
+        audit["halo"] > screen_insert.MAX_HALO_SHARE and audit["halo_clamped"] == audit["halo"]
+        for audit in audits.values()
+    ), audits
     assert all(audit["halo_own"] > 0.2 for audit in audits.values())
     placed = _placed(keyed=True, key_settings=SETTINGS, despill=_despilled(edge=False))
     [(halo, _proof)] = insert_checks.findings({KEY: {"frames": audits, "evidence": {}}}, placed, fps=FPS)
-    assert halo.kind == INSERT_HALO and "of the edge is counted where the compositor's clamp touched it" in halo.message, halo.message
+    assert (
+        halo.kind == INSERT_HALO and "of the edge is counted where the compositor's clamp touched it" in halo.message
+    ), halo.message
     assert halo.data["parts"]["clamped"] > screen_insert.MAX_HALO_SHARE and halo.data["parts"]["hue"] == "magenta"
-    assert halo.data["action"]["kind"] == insert_checks.WIDEN_DESPILL and "despill: {edge: true}" in halo.data["action"]["text"]
+    assert (
+        halo.data["action"]["kind"] == insert_checks.WIDEN_DESPILL
+        and "despill: {edge: true}" in halo.data["action"]["text"]
+    )
     [report] = insert_checks.reports({KEY: {"frames": audits, "evidence": {}}}, placed, fps=FPS)
     lines = [m.line() for m in insert_checks.classify(report, {INSERT_HALO})]
-    assert any("counted where the clamp touched it" in line and "the subject's own colour, not counted" in line for line in lines), lines
+    assert any(
+        "counted where the clamp touched it" in line and "the subject's own colour, not counted" in line
+        for line in lines
+    ), lines
 
 
 def test_f21_the_compositor_s_own_clamp_mask_reaches_the_gate_and_the_edge_despill_takes_what_it_made(monkeypatch):
@@ -1528,9 +1813,9 @@ def test_f21_the_compositor_s_own_clamp_mask_reaches_the_gate_and_the_edge_despi
     # The edge despill off: what the clamp made reaches the frame, counted as the clamp's and nothing else.
     layers = _drawn(dataclasses.replace(insert, despill=screen_insert.Despill(edge=False)), frames, _screenshot())
     counted = [layer.audit for layer in layers[1:] if layer.audit.halo]
-    assert len(counted) >= insert_checks.MIN_FAILING_FRAMES and all(audit.halo_clamped == audit.halo for audit in counted), [
-        (layer.audit.halo, layer.audit.halo_clamped) for layer in layers
-    ]
+    assert len(counted) >= insert_checks.MIN_FAILING_FRAMES and all(
+        audit.halo_clamped == audit.halo for audit in counted
+    ), [(layer.audit.halo, layer.audit.halo_clamped) for layer in layers]
     assert all(screen_insert.hue_name(audit.halo_hue) == "magenta" for audit in counted)
     # On: the edge despill recolours what the clamp made from the jacket beside it, and the gate agrees.
     treated = _drawn(insert, frames, _screenshot())
@@ -1543,10 +1828,20 @@ def test_f21_the_compositor_s_own_clamp_mask_reaches_the_gate_and_the_edge_despi
 def test_own_hues_travel_from_the_spec_to_every_drawing_and_cover_their_span_of_the_wheel():
     from app.services.video_studio.spec import Overlay
 
-    base = {"type": "screen_insert", "source": {"asset": "logo"}, "quad": [list(p) for p in _quad(SCREEN)], "key": {"color": "green"}}
+    base = {
+        "type": "screen_insert",
+        "source": {"asset": "logo"},
+        "quad": [list(p) for p in _quad(SCREEN)],
+        "key": {"color": "green"},
+    }
     overlay = Overlay.model_validate({**base, "despill": {"own_hues": ["Magenta", "#E8A0B0", "magenta"]}})
     assert overlay.despill.own_hues == ["magenta", "#e8a0b0"]
-    assert timeline.insert_despill(overlay) == {"edge": True, "width_px": 2.0, "strength": 1.0, "own_hues": ["magenta", "#e8a0b0"]}
+    assert timeline.insert_despill(overlay) == {
+        "edge": True,
+        "width_px": 2.0,
+        "strength": 1.0,
+        "own_hues": ["magenta", "#e8a0b0"],
+    }
     for wrong in (["pinkish"], ["#e8a0b"], ["red"] * 9):
         with pytest.raises(ValueError):
             Overlay.model_validate({**base, "despill": {"own_hues": wrong}})
@@ -1555,13 +1850,24 @@ def test_own_hues_travel_from_the_spec_to_every_drawing_and_cover_their_span_of_
     # A name covers its span of the wheel, a colour its hue 15 degrees either side - across 0 too.
     covered = screen_insert.in_spans(np.array([300.0, 344.0, 346.0, 340.0, 355.0, 20.0]), despill.spans())
     assert covered.tolist() == [True, True, True, True, True, False]
-    assert screen_insert.in_spans(np.array([5.0, 350.0, 30.0]), screen_insert.own_hue_spans(["#ff0010"])).tolist() == [True, True, False]
+    assert screen_insert.in_spans(np.array([5.0, 350.0, 30.0]), screen_insert.own_hue_spans(["#ff0010"])).tolist() == [
+        True,
+        True,
+        False,
+    ]
     # No own hue: the despill's record, and every digest, as before.
-    assert "own_hues" not in screen_insert.Despill().as_dict() and screen_insert.Despill.of({"edge": True}) == screen_insert.Despill()
+    assert (
+        "own_hues" not in screen_insert.Despill().as_dict()
+        and screen_insert.Despill.of({"edge": True}) == screen_insert.Despill()
+    )
     # The insert's subject and its own hues reach a range's worker and move the segments' digest.
     subject = screen_insert.Subject((0.0,) * 30 + (0.05,) + (0.0,) * 5, 4000, 6)
     insert = dataclasses.replace(_insert(SCREEN), despill=despill, subject=subject)
-    published = json.loads(json.dumps(render_ranges._manifest(compositor.CompositorAssets(inserts={KEY: insert}), lambda path: path), default=str))
+    published = json.loads(
+        json.dumps(
+            render_ranges._manifest(compositor.CompositorAssets(inserts={KEY: insert}), lambda path: path), default=str
+        )
+    )
     assert screen_insert.Despill.of(published["inserts"][KEY]["despill"]) == despill
     assert screen_insert.Subject.from_dict(published["inserts"][KEY]["subject"]) == subject
     plain = compositor._insert_inputs(_insert(SCREEN), compositor.CompositorAssets(), [])
@@ -1586,7 +1892,9 @@ def test_a_declared_own_hue_is_never_counted_even_where_the_clamp_made_it():
     jacket = screen_insert.Subject(tuple(0.4 if index == 30 else 0.0 for index in range(36)), 9000, 8)
     held = screen_insert.edge_of(region, front, key, 3.0, drawn=drawn, subject=jacket)
     assert screen_insert._halo_share(hsv, front, inside, key, 1.0, own=held).share > screen_insert.MAX_HALO_SHARE
-    declared = screen_insert.edge_of(region, front, key, 3.0, drawn=drawn, declared=screen_insert.own_hue_spans(["magenta"]))
+    declared = screen_insert.edge_of(
+        region, front, key, 3.0, drawn=drawn, declared=screen_insert.own_hue_spans(["magenta"])
+    )
     read = screen_insert._halo_share(hsv, front, inside, key, 1.0, own=declared)
     assert read.share is not None and read.share <= screen_insert.MAX_HALO_SHARE and read.own > 0.2
 
@@ -1603,18 +1911,34 @@ def test_the_subject_is_read_off_the_footage_file_as_off_its_frames(tmp_path):
         Image.fromarray(frame).save(workdir / f"f{index:03d}.png")
         names.append((index / FPS, f"f{index:03d}.png"))
     path = str(tmp_path / "shot.mp4")
-    asyncio.run(encoder.frames_to_mezzanine(names, end_time=len(frames) / FPS, out_path=path, fps=FPS, crf=12, preset="ultrafast", workdir=str(workdir)))
+    asyncio.run(
+        encoder.frames_to_mezzanine(
+            names, end_time=len(frames) / FPS, out_path=path, fps=FPS, crf=12, preset="ultrafast", workdir=str(workdir)
+        )
+    )
     insert = dataclasses.replace(_insert(SCREEN), footage=Footage(path, "video", FPS), first_frame=0)
     read = asyncio.run(compositor.read_subject(insert, len(frames) - 1))
     key = screen_insert.keyed_on(_insert(SCREEN), frames[0]).key.key()
     assert read is not None and read.frames >= 5
-    assert read.near(_hue(key.rgb) + 180.0)[0] >= screen_insert.OWN_HUE_MIN_SHARE and read.near(_hue(key.rgb))[0] < screen_insert.OWN_HUE_MIN_SHARE
+    assert (
+        read.near(_hue(key.rgb) + 180.0)[0] >= screen_insert.OWN_HUE_MIN_SHARE
+        and read.near(_hue(key.rgb))[0] < screen_insert.OWN_HUE_MIN_SHARE
+    )
     # The save's own call: the key read on the frame it comes in on, its hue kept with the reading.
-    subject, key_hue = asyncio.run(insert_bezels._subject(path, frames[0], _quad(SCREEN), KeySpec("green", 0.4, 3.0), 0.0, (len(frames) - 1) / FPS, FPS, label=LABEL))
+    subject, key_hue = asyncio.run(
+        insert_bezels._subject(
+            path, frames[0], _quad(SCREEN), KeySpec("green", 0.4, 3.0), 0.0, (len(frames) - 1) / FPS, FPS, label=LABEL
+        )
+    )
     assert subject is not None and abs(key_hue - _hue(key.rgb)) < 2.0
     # Nothing keyed, or no video: nothing read.
     assert asyncio.run(compositor.read_subject(dataclasses.replace(insert, key=None), len(frames) - 1)) is None
-    assert asyncio.run(compositor.read_subject(dataclasses.replace(insert, footage=Footage(path, "image")), len(frames) - 1)) is None
+    assert (
+        asyncio.run(
+            compositor.read_subject(dataclasses.replace(insert, footage=Footage(path, "image")), len(frames) - 1)
+        )
+        is None
+    )
 
 
 def test_the_save_reads_the_subject_once_by_its_clip_and_the_render_takes_it_for_every_pane():
@@ -1623,7 +1947,9 @@ def test_the_save_reads_the_subject_once_by_its_clip_and_the_render_takes_it_for
     assert insert_bezels.subjects([item, dataclasses.replace(item, index=3, subject=None)]) == {"insert/s1.2": subject}
     # Kept by the clip's span it was read over: a longer insert reads it again.
     key = KeySpec("green", 0.4, 3.0)
-    assert insert_bezels._digest("f", 0.0, None, key, until=2.0) != insert_bezels._digest("f", 0.0, None, key, until=3.0)
+    assert insert_bezels._digest("f", 0.0, None, key, until=2.0) != insert_bezels._digest(
+        "f", 0.0, None, key, until=3.0
+    )
     # Nothing of the key's hue nor its complement: nothing to say.
     assert insert_bezels.subject_note(item) is None
     from app.services.video_studio import render

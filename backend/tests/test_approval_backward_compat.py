@@ -17,9 +17,8 @@ from __future__ import annotations
 
 import inspect
 
-import pytest
-
 import app.services.assignment_engine as engine
+import pytest
 from app.api.v1.schemas import assignment as schemas
 from app.api.v1.schemas.assignment import RespondToHumanInputRequest
 
@@ -55,8 +54,7 @@ def test_free_text_injection_is_the_fallback_branch():
     assert decisions_at != -1, "structured-decision branch missing"
     assert free_text_at != -1, "free-text injection missing"
     assert decisions_at < free_text_at, (
-        "free-text injection should sit in the else branch, after the "
-        "structured-decision check"
+        "free-text injection should sit in the else branch, after the structured-decision check"
     )
 
 
@@ -89,9 +87,7 @@ def test_respond_schema_still_accepts_a_bare_response():
 
 
 def test_respond_schema_accepts_decisions_without_a_response():
-    body = RespondToHumanInputRequest(
-        decisions=[{"tool_call_id": "c1", "decision": "approve"}]
-    )
+    body = RespondToHumanInputRequest(decisions=[{"tool_call_id": "c1", "decision": "approve"}])
 
     assert body.response is None
     assert body.decisions[0].tool_call_id == "c1"
@@ -137,6 +133,5 @@ def test_human_input_requested_error_keeps_its_original_signature():
     assert error.tool_call_id == "tc-1"
     assert error.conversation == []
     assert error.proposals is None, (
-        "proposals must default to None so a classic pause is distinguishable "
-        "from a gated one"
+        "proposals must default to None so a classic pause is distinguishable from a gated one"
     )

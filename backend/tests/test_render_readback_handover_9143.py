@@ -14,10 +14,11 @@ Synthetic fixtures only: the fake decoder of ``test_render_presence_resume_8958`
 from __future__ import annotations
 
 import pytest
-
 from app.services.video_studio import insert_checks, render_process
-from app.services.video_studio.render import READBACK_PACE_MIN_FRAMES, ReadbackWhere
-from tests.test_render_presence_resume_8958 import _run, _setup, _verdict, decoder  # noqa: F401  (the fixture)
+from app.services.video_studio.render import (READBACK_PACE_MIN_FRAMES,
+                                              ReadbackWhere)
+from tests.test_render_presence_resume_8958 import (  # noqa: F401  (the fixture)
+    _run, _setup, _verdict, decoder)
 
 
 async def _gate(document, audits, placed, *, workdir, place, handing_over=None, resumed=None):

@@ -74,10 +74,9 @@ async def attribute(db: Any, client_id: str) -> tuple[Any, str] | None:
     current one of its credential (the secret did not match) or one its
     rotation retired.
     """
-    from sqlalchemy import select
-
     from app.models.a2a import DIRECTION_INBOUND, A2AIntegrationSettings
     from app.models.oauth_client import OAuthClient
+    from sqlalchemy import select
 
     client = (await db.execute(select(OAuthClient).where(OAuthClient.client_id == client_id))).scalar_one_or_none()
     integration_id = getattr(client, "a2a_integration_id", None) if client is not None else None
@@ -115,9 +114,8 @@ async def record_refusal(
     Its own session and commit: the token request that was refused writes
     nothing else, and a failure here must never change its answer.
     """
-    from sqlalchemy import update
-
     from app.models.a2a import DIRECTION_INBOUND, A2AIntegrationSettings
+    from sqlalchemy import update
 
     factory = session_factory or _session_factory()
     try:

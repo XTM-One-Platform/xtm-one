@@ -14,10 +14,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
-from sqlalchemy import select
-from sqlalchemy.dialects import postgresql
-
 from app.api.v1 import worksets as worksets_api
 from app.api.v1.chat import _task_scope_from_vis
 from app.api.v1.helpers import resolve_list_ownership
@@ -27,6 +23,9 @@ from app.models.workset import Workset
 from app.services import shared_state as shared_state_service
 from app.services import work_item as work_item_service
 from app.services.ownership_scope import ownership_clause
+from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.dialects import postgresql
 
 
 def _sql(model, clause) -> str:
@@ -76,12 +75,8 @@ def test_shared_only_excludes_company_managed_rows():
 
 
 def test_a_resource_without_a_company_flag_has_an_empty_company():
-    company = ownership_clause(
-        "company", user_uuid=uuid.uuid4(), user_column=WorkItem.user_id, agent_columns=()
-    )
-    shared = ownership_clause(
-        "shared_only", user_uuid=uuid.uuid4(), user_column=WorkItem.user_id, agent_columns=()
-    )
+    company = ownership_clause("company", user_uuid=uuid.uuid4(), user_column=WorkItem.user_id, agent_columns=())
+    shared = ownership_clause("shared_only", user_uuid=uuid.uuid4(), user_column=WorkItem.user_id, agent_columns=())
     assert "false" in _sql(WorkItem, company)
     assert "is_company_managed" not in _sql(WorkItem, shared)
 

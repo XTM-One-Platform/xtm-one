@@ -25,10 +25,11 @@ import wave
 
 import numpy as np
 import pytest
-
 from app.llm.transcription import TranscribedWord, Transcript
-from app.services.video_studio import audio_qc, compositor, encoder, render, score, timeline, voice, voice_check
-from app.services.video_studio.spec import QUALITY_PRESETS, parse_video_spec, validate_video_spec
+from app.services.video_studio import (audio_qc, compositor, encoder, render,
+                                       score, timeline, voice, voice_check)
+from app.services.video_studio.spec import (QUALITY_PRESETS, parse_video_spec,
+                                            validate_video_spec)
 from app.services.video_studio.speech_timing import read_wav
 from app.services.video_studio.themes import build_theme
 from app.services.video_studio.voice_check import PASSED, SpokenSegment
@@ -145,7 +146,9 @@ async def _render(tmp_path, extend_mode: str, *, heard_back: bool = False):
 
     spec = _spec(extend_mode)
     clip = tmp_path / "clip.mp4"
-    await encoder.ffmpeg(["-f", "lavfi", "-i", "testsrc2=size=640x360:rate=24", "-t", "2", "-pix_fmt", "yuv420p", str(clip)])
+    await encoder.ffmpeg(
+        ["-f", "lavfi", "-i", "testsrc2=size=640x360:rate=24", "-t", "2", "-pix_fmt", "yuv420p", str(clip)]
+    )
     info = await encoder.probe(str(clip))
     media = render._Media()
     media.plan.clips["shot"] = timeline.ClipMedia(

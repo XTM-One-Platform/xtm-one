@@ -40,13 +40,12 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 import urllib3
-from minio import Minio
-from minio.credentials import IamAwsProvider
-from minio.error import S3Error
-
 from app.core.cancellation import run_cleanup_to_completion
 from app.core.config import settings
 from app.core.utils import format_exception_message
+from minio import Minio
+from minio.credentials import IamAwsProvider
+from minio.error import S3Error
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -101,6 +100,7 @@ def _is_missing_object_error(exc: S3Error) -> bool:
     """Return whether an S3 error maps to a missing object/bucket key."""
     return (exc.code or "").lower() in _MISSING_OBJECT_S3_CODES
 
+
 # ---------------------------------------------------------------------------
 # MIME type helpers
 # ---------------------------------------------------------------------------
@@ -139,11 +139,11 @@ MIME_TYPES: dict[str, str] = {
     # download endpoint can serve them with a meaningful Content-Type
     # instead of the legacy ``application/octet-stream`` fallback that
     # forced the browser to "guess" how to handle the file.
-    "yar": "text/plain",          # YARA rule
-    "yara": "text/plain",         # YARA rule
+    "yar": "text/plain",  # YARA rule
+    "yara": "text/plain",  # YARA rule
     "sigma": "application/yaml",  # Sigma rule (YAML-based)
-    "stix": "application/json",   # STIX bundle (JSON-based)
-    "snort": "text/plain",        # Snort/Suricata rule
+    "stix": "application/json",  # STIX bundle (JSON-based)
+    "snort": "text/plain",  # Snort/Suricata rule
     "rule": "text/plain",
     "rules": "text/plain",
     "ioc": "application/json",
@@ -494,9 +494,8 @@ class FileStorageService:
         is left is logged. A store without the bulk API (``NotImplemented``)
         gets one delete per key.
         """
-        from minio.deleteobjects import DeleteObject
-
         from app.llm.attachment_cache import forget_stored_object
+        from minio.deleteobjects import DeleteObject
 
         names = list(dict.fromkeys(name for name in object_names if name))
         removed = 0
@@ -531,9 +530,13 @@ class FileStorageService:
                     chunk[0],
                 )
                 return removed
-            refused = [error for error in errors if (getattr(error, "code", "") or "").lower() not in _MISSING_OBJECT_S3_CODES]
+            refused = [
+                error for error in errors if (getattr(error, "code", "") or "").lower() not in _MISSING_OBJECT_S3_CODES
+            ]
             for error in refused[:5]:
-                logger.error("S3 delete failed for %s: %s", getattr(error, "name", "?"), getattr(error, "message", error))
+                logger.error(
+                    "S3 delete failed for %s: %s", getattr(error, "name", "?"), getattr(error, "message", error)
+                )
             removed += len(chunk) - len(refused)
         return removed
 
@@ -564,9 +567,7 @@ class FileStorageService:
         def _sync_list() -> list[str]:
             return [
                 obj.object_name
-                for obj in self.client.list_objects(
-                    self._bucket, prefix=prefix, recursive=recursive
-                )
+                for obj in self.client.list_objects(self._bucket, prefix=prefix, recursive=recursive)
                 if obj.object_name
             ]
 
@@ -633,9 +634,7 @@ class FileStorageService:
             return {
                 "size": s.size,
                 "content_type": s.content_type,
-                "last_modified": (
-                    s.last_modified.isoformat() if s.last_modified else None
-                ),
+                "last_modified": (s.last_modified.isoformat() if s.last_modified else None),
                 "etag": s.etag,
             }
 

@@ -13,8 +13,8 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
-
-from app.services.video_studio import capture_rate, take_script, take_state, worker_class
+from app.services.video_studio import (capture_rate, take_script, take_state,
+                                       worker_class)
 
 
 @pytest.mark.parametrize(
@@ -56,7 +56,8 @@ def test_a_take_asking_for_a_class_is_claimed_only_by_that_class():
 
 
 def test_the_adapter_deals_by_its_worker_class(monkeypatch):
-    from app.services.orchestration_adapters.video_studio import VideoTakeAdapter
+    from app.services.orchestration_adapters.video_studio import \
+        VideoTakeAdapter
 
     free, l4, v100s = _execution(), _execution("l4"), _execution("v100s")
     monkeypatch.setattr(capture_rate, "worker_record", lambda: {"class": "v100s", "gpu": "V100S"})
@@ -66,7 +67,8 @@ def test_the_adapter_deals_by_its_worker_class(monkeypatch):
 
 
 def test_the_adapter_presence_says_its_class(monkeypatch):
-    from app.services.orchestration_adapters.video_studio import VideoTakeAdapter
+    from app.services.orchestration_adapters.video_studio import \
+        VideoTakeAdapter
 
     monkeypatch.setattr(capture_rate, "lane_gl", lambda: None)
     monkeypatch.setattr(capture_rate, "worker_record", lambda: {"class": "l4", "gpu": "L4"})

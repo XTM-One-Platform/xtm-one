@@ -7,7 +7,6 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
-
 from app.integrations.providers.microsoft import build_tools
 from app.tools.base import CallableToolExecutor, ToolCall
 
@@ -242,8 +241,7 @@ async def test_list_microsoft_channel_messages_disables_replies_when_threads_zer
 
     assert not result.is_error
     assert reply_calls == [], (
-        "max_reply_threads=0 must short-circuit the entire reply "
-        f"fetch path; observed {reply_calls!r}"
+        f"max_reply_threads=0 must short-circuit the entire reply fetch path; observed {reply_calls!r}"
     )
 
 
@@ -331,8 +329,7 @@ async def test_list_microsoft_channel_messages_count_budget_is_roots_only(
     # Header reports the split: 2 roots + N replies (replies appear in
     # the body and the summary line).
     assert "Found 2 root message(s)" in body, (
-        f"count=2 must yield exactly 2 root messages in the header; "
-        f"body was {body!r}"
+        f"count=2 must yield exactly 2 root messages in the header; body was {body!r}"
     )
     assert "6 reply(ies)" in body, (
         f"both selected roots should each surface 3 replies (=6 total) "
@@ -379,9 +376,7 @@ async def test_list_microsoft_channel_messages_parallelises_reply_fetches(
         if "/replies" in url:
             fetch_started_count += 1
             total_fetches += 1
-            max_concurrent_observed = max(
-                max_concurrent_observed, fetch_started_count
-            )
+            max_concurrent_observed = max(max_concurrent_observed, fetch_started_count)
             try:
                 await asyncio.sleep(0.05)
                 return _StubResponse({"value": []}), None
@@ -410,9 +405,7 @@ async def test_list_microsoft_channel_messages_parallelises_reply_fetches(
 
     assert not result.is_error
     # Sanity check: all 10 reply fetches happened.
-    assert total_fetches == 10, (
-        f"expected all 10 reply fetches to run; observed {total_fetches}"
-    )
+    assert total_fetches == 10, f"expected all 10 reply fetches to run; observed {total_fetches}"
     # Concurrency is asserted deterministically via the observed overlap
     # instead of wall-clock time (a timing bound is flaky under full-suite
     # load on slow runners): a sequential regression that drops the
@@ -438,6 +431,7 @@ async def test_list_microsoft_channel_messages_parallelises_reply_fetches(
 # Regression tests for placeholder teamId/channelId
 # ---------------------------------------------------------------------------
 
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "team_id,channel_id",
@@ -460,9 +454,7 @@ async def test_list_microsoft_channel_messages_parallelises_reply_fetches(
         ("team-1", "<channel_id>"),
     ],
 )
-async def test_list_microsoft_channel_messages_rejects_placeholder_ids(
-    monkeypatch, team_id, channel_id
-):
+async def test_list_microsoft_channel_messages_rejects_placeholder_ids(monkeypatch, team_id, channel_id):
     """list_microsoft_channel_messages must fail fast with a clear error message
     when team_id or channel_id is a placeholder string rather than a real
     Microsoft Teams identifier (a team GUID / a "19:...@thread.tacv2" channel
@@ -513,9 +505,7 @@ async def test_list_microsoft_channel_messages_rejects_placeholder_ids(
         ("team-1", ""),
     ],
 )
-async def test_send_microsoft_channel_message_rejects_placeholder_ids(
-    monkeypatch, team_id, channel_id
-):
+async def test_send_microsoft_channel_message_rejects_placeholder_ids(monkeypatch, team_id, channel_id):
     """send_microsoft_channel_message must reject placeholder team/channel IDs
     without making a Graph API call."""
     http_calls: list[str] = []
@@ -552,9 +542,7 @@ async def test_send_microsoft_channel_message_rejects_placeholder_ids(
         ("{{team_id}}", "channel-1"),
     ],
 )
-async def test_send_microsoft_channel_file_rejects_placeholder_ids(
-    monkeypatch, team_id, channel_id
-):
+async def test_send_microsoft_channel_file_rejects_placeholder_ids(monkeypatch, team_id, channel_id):
     """send_microsoft_channel_file addresses /teams/{id}/channels/{id}/filesFolder
     with the same IDs, so it must be guarded like the other channel tools —
     without resolving the platform file or making any Graph call."""
@@ -641,9 +629,7 @@ async def test_update_microsoft_channel_message_patches_graph(monkeypatch):
     async def fake_safe_request(_client, method, url, _provider, _op, **kwargs):
         calls.append((method, url, kwargs.get("json")))
         return (
-            _StubResponse(
-                {"id": "msg-9", "lastModifiedDateTime": "2026-08-31T16:42:00Z"}
-            ),
+            _StubResponse({"id": "msg-9", "lastModifiedDateTime": "2026-08-31T16:42:00Z"}),
             None,
         )
 
@@ -673,8 +659,7 @@ async def test_update_microsoft_channel_message_patches_graph(monkeypatch):
     method, url, payload = patches[0]
     assert method == "patch"
     assert url.endswith(
-        "/teams/3f2504e0-4f89-11d3-9a0c-0305e82c3301"
-        "/channels/19:generalchannel@thread.tacv2/messages/1746034567890"
+        "/teams/3f2504e0-4f89-11d3-9a0c-0305e82c3301/channels/19:generalchannel@thread.tacv2/messages/1746034567890"
     )
     assert payload is not None
     assert payload["body"]["contentType"] == "html"
@@ -714,9 +699,7 @@ async def test_update_microsoft_channel_reply_uses_replies_path(monkeypatch):
         )
     )
 
-    assert calls[0].endswith(
-        "/messages/1746034567890/replies/1746034567891"
-    )
+    assert calls[0].endswith("/messages/1746034567890/replies/1746034567891")
 
 
 @pytest.mark.asyncio
@@ -748,10 +731,7 @@ async def test_update_microsoft_chat_message_patches_graph(monkeypatch):
 
     method, url = calls[0]
     assert method == "patch"
-    assert url.endswith(
-        "/chats/19:1f2e3d4c5b6a79880716253443526170@thread.v2"
-        "/messages/1746034567890"
-    )
+    assert url.endswith("/chats/19:1f2e3d4c5b6a79880716253443526170@thread.v2/messages/1746034567890")
     assert "Chat message updated" in result.content
 
 
@@ -760,9 +740,7 @@ async def test_update_microsoft_chat_message_patches_graph(monkeypatch):
     "message_id",
     ["", "n/a", "message_id", "{{message_id}}"],
 )
-async def test_update_microsoft_channel_message_rejects_placeholder_ids(
-    monkeypatch, message_id
-):
+async def test_update_microsoft_channel_message_rejects_placeholder_ids(monkeypatch, message_id):
     http_calls: list[str] = []
 
     async def fake_safe_request(_client, _method, url, _provider, _op, **_kwargs):

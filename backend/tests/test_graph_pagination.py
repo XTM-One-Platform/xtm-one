@@ -1,12 +1,9 @@
 import logging
 
 import pytest
-
-from app.api.v1.graph_pagination import (
-    _extract_error_detail,
-    _is_top_not_allowed_error,
-    paginate_graph_collection,
-)
+from app.api.v1.graph_pagination import (_extract_error_detail,
+                                         _is_top_not_allowed_error,
+                                         paginate_graph_collection)
 
 
 class MockGraphResponse:
@@ -31,13 +28,7 @@ class MockGraphClient:
 
 @pytest.mark.asyncio
 async def test_paginate_graph_collection_supports_extra_first_page_params():
-    client = MockGraphClient(
-        {
-            "https://graph.microsoft.com/v1.0/me/joinedTeams": MockGraphResponse(
-                200, {"value": []}
-            )
-        }
-    )
+    client = MockGraphClient({"https://graph.microsoft.com/v1.0/me/joinedTeams": MockGraphResponse(200, {"value": []})})
 
     await paginate_graph_collection(
         client,
@@ -60,11 +51,7 @@ async def test_paginate_graph_collection_supports_extra_first_page_params():
 @pytest.mark.asyncio
 async def test_paginate_graph_collection_returns_empty_and_logs_on_error(caplog):
     client = MockGraphClient(
-        {
-            "https://graph.microsoft.com/v1.0/me/joinedTeams": MockGraphResponse(
-                403, {}, "forbidden"
-            )
-        }
+        {"https://graph.microsoft.com/v1.0/me/joinedTeams": MockGraphResponse(403, {}, "forbidden")}
     )
 
     with caplog.at_level(logging.WARNING):
@@ -174,9 +161,7 @@ async def test_paginate_graph_collection_no_extra_params_keeps_select_top_only()
     ``extra_params``: the first-page params dict must still contain
     *exactly* ``$select`` + ``$top``, nothing else.
     """
-    client = _SequencedGraphClient(
-        responses=[MockGraphResponse(200, {"value": [{"id": "only"}]})]
-    )
+    client = _SequencedGraphClient(responses=[MockGraphResponse(200, {"value": [{"id": "only"}]})])
 
     await paginate_graph_collection(
         client,  # type: ignore[arg-type]
@@ -286,8 +271,7 @@ async def test_paginate_graph_collection_truncates_at_max_pages(caplog):
         ("Query option 'Top' is not allowed.", True),
         ("query option 'top' is not allowed", True),  # case-insensitive
         (
-            "The query specified in the URI is not valid. "
-            "Query option 'Top' is not allowed.",
+            "The query specified in the URI is not valid. Query option 'Top' is not allowed.",
             True,
         ),
         ("Insufficient privileges to complete the operation.", False),
@@ -306,9 +290,7 @@ def test_extract_error_detail_always_returns_str():
     non-string.
     """
     # Explicit null message → fall back to the truncated raw body.
-    null_msg = MockGraphResponse(
-        400, {"error": {"message": None}}, text="raw body"
-    )
+    null_msg = MockGraphResponse(400, {"error": {"message": None}}, text="raw body")
     assert _extract_error_detail(null_msg) == "raw body"
     # Absent message key → same fallback.
     no_msg = MockGraphResponse(400, {"error": {}}, text="raw body")
@@ -319,9 +301,7 @@ def test_extract_error_detail_always_returns_str():
     assert isinstance(detail, str) and detail == "123"
     # Normal string message → returned unchanged and still routed by the
     # $top matcher.
-    str_msg = MockGraphResponse(
-        400, {"error": {"message": "Query option 'Top' is not allowed."}}
-    )
+    str_msg = MockGraphResponse(400, {"error": {"message": "Query option 'Top' is not allowed."}})
     extracted = _extract_error_detail(str_msg)
     assert extracted == "Query option 'Top' is not allowed."
     assert _is_top_not_allowed_error(extracted) is True
@@ -340,10 +320,7 @@ async def test_paginate_graph_collection_retries_without_top_on_400(caplog):
                 400,
                 {
                     "error": {
-                        "message": (
-                            "The query specified in the URI is not valid. "
-                            "Query option 'Top' is not allowed."
-                        )
+                        "message": ("The query specified in the URI is not valid. Query option 'Top' is not allowed.")
                     }
                 },
                 text="bad request",
@@ -372,11 +349,7 @@ async def test_paginate_graph_collection_retries_without_top_on_400(caplog):
     assert client.calls[0]["params"]["$top"] == 200
     assert "$top" not in client.calls[1]["params"]
     # The retry decision is observable.
-    assert any(
-        "retrying without it" in r.getMessage()
-        for r in caplog.records
-        if r.levelno == logging.INFO
-    )
+    assert any("retrying without it" in r.getMessage() for r in caplog.records if r.levelno == logging.INFO)
 
 
 @pytest.mark.asyncio

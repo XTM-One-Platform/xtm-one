@@ -51,9 +51,9 @@ from datetime import UTC, datetime
 from typing import Any
 
 import sqlalchemy as sa
+from app.models.decision_hooks import (flow_opening, open_flow_park,
+                                       run_opening, work_item_opening)
 from sqlalchemy.engine import Connection
-
-from app.models.decision_hooks import flow_opening, open_flow_park, run_opening, work_item_opening
 
 logger = logging.getLogger(__name__)
 

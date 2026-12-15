@@ -4,20 +4,16 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.agents.builtin_agents import (
-    BUILTIN_ASSIGNMENTS,
-    CTEM_CASE_ASSIGNMENT_NAME,
-    CTEM_CASE_LISTENER_CONCURRENCY,
-    CTEM_CASE_ORDERING_KEY,
-    CTEM_LOOP_REMINDER,
-)
-from app.services.assignment_dispatch import (
-    ORDERING_KEY_CONTEXT,
-    assignment_concurrency_cap,
-    resolve_ordering_key,
-    seeded_trigger_config,
-    with_ordering_key,
-)
+from app.agents.builtin_agents import (BUILTIN_ASSIGNMENTS,
+                                       CTEM_CASE_ASSIGNMENT_NAME,
+                                       CTEM_CASE_LISTENER_CONCURRENCY,
+                                       CTEM_CASE_ORDERING_KEY,
+                                       CTEM_LOOP_REMINDER)
+from app.services.assignment_dispatch import (ORDERING_KEY_CONTEXT,
+                                              assignment_concurrency_cap,
+                                              resolve_ordering_key,
+                                              seeded_trigger_config,
+                                              with_ordering_key)
 
 
 def _seeded(name: str) -> list[dict[str, Any]]:

@@ -14,12 +14,11 @@ import uuid
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
-from sqlalchemy import select
-from sqlalchemy.dialects import postgresql
-
 from app.api.v1 import roi as roi_api
 from app.models.roi import RoiRunRecord
 from app.services import roi, roi_records
+from sqlalchemy import select
+from sqlalchemy.dialects import postgresql
 
 
 def _sql(query) -> str:

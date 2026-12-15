@@ -16,7 +16,6 @@ import uuid
 from datetime import UTC, datetime
 
 import pytest
-
 from app.integrations import reference_state
 from app.integrations.providers.github.reference_state import closing_event
 from app.integrations.pull_request_events import PullRequestEvent

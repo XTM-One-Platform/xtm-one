@@ -9,11 +9,9 @@ from __future__ import annotations
 
 import json
 
-from app.integrations.providers.openaev._common import (
-    _fmt_arsenal_action,
-    _fmt_contract_fields,
-    _fmt_injector_contract,
-)
+from app.integrations.providers.openaev._common import (_fmt_arsenal_action,
+                                                        _fmt_contract_fields,
+                                                        _fmt_injector_contract)
 
 _NMAP_CONTENT = {
     "contract_id": "0b7f3674-ac5d-4b95-b749-6665e74a211f",

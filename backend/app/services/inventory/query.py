@@ -31,28 +31,24 @@ from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import String, case, cast, func, or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.inventory_primary_assets import InventoryPrimaryAsset
-from app.models.organization_asset import (
-    OrganizationAsset,
-    OrganizationAssetSoftware,
-    OrganizationAssetSource,
-    OrganizationSoftware,
-    OrganizationSoftwareDependency,
-    OrganizationSoftwareVersion,
-)
-from app.models.organization_asset_record import (
-    OrganizationAssetGroup,
-    OrganizationAssetGroupMember,
-    OrganizationAssetRecord,
-    OrganizationPrimaryAssetLink,
-)
-from app.services.ctem_case_versions import PACKAGE_ID, keys_match, publisher_key
+from app.models.organization_asset import (OrganizationAsset,
+                                           OrganizationAssetSoftware,
+                                           OrganizationAssetSource,
+                                           OrganizationSoftware,
+                                           OrganizationSoftwareDependency,
+                                           OrganizationSoftwareVersion)
+from app.models.organization_asset_record import (OrganizationAssetGroup,
+                                                  OrganizationAssetGroupMember,
+                                                  OrganizationAssetRecord,
+                                                  OrganizationPrimaryAssetLink)
+from app.services.ctem_case_versions import (PACKAGE_ID, keys_match,
+                                             publisher_key)
 from app.services.ctem_fixed_version import compare_versions
 from app.services.inventory import asset_store as store
 from app.services.inventory import software_store
+from sqlalchemy import String, case, cast, func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 #: Rows one page answers by default and at most.
 DEFAULT_PAGE = 50
@@ -559,7 +555,8 @@ MAX_SOFTWARE_CANDIDATES = 20
 
 def _software_ref(text: str) -> tuple[str, str | None]:
     """``(name, ecosystem)`` of a software reference: ``npm:tar`` and ``pkg:npm/tar@7`` name an ecosystem (#3910)."""
-    from app.services.ctem_product_identity import ECOSYSTEM_TARGETS, purl_fields
+    from app.services.ctem_product_identity import (ECOSYSTEM_TARGETS,
+                                                    purl_fields)
 
     if text.lower().startswith("pkg:"):
         fields = purl_fields(text)

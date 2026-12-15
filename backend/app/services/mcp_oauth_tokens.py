@@ -47,7 +47,6 @@ from collections.abc import AsyncGenerator, Generator
 from datetime import datetime
 
 import httpx
-
 from app.core.utils import format_exception_message
 
 logger = logging.getLogger(__name__)

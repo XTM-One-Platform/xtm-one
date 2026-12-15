@@ -13,7 +13,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.api.v1 import webhooks
 from app.integrations.event_enrichment import event_enricher
 from app.services import event_enrichment

@@ -53,10 +53,6 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Literal
 
-from sqlalchemy import delete, func, select, update
-from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.config import settings
 from app.core.database import async_session
 from app.core.log_once import fingerprint, log_once
@@ -66,13 +62,14 @@ from app.core.utils import format_exception_message
 from app.core.xtm_hub_key import PLATFORM_IDENTIFIER
 from app.integrations.providers import xtm_hub as hub
 from app.models.user import User
-from app.models.xtm_hub_registration import (
-    SINGLETON_ID,
-    STATUS_LOST_CONNECTIVITY,
-    STATUS_NEEDS_REREGISTRATION,
-    STATUS_REGISTERED,
-    XtmHubRegistration,
-)
+from app.models.xtm_hub_registration import (SINGLETON_ID,
+                                             STATUS_LOST_CONNECTIVITY,
+                                             STATUS_NEEDS_REREGISTRATION,
+                                             STATUS_REGISTERED,
+                                             XtmHubRegistration)
+from sqlalchemy import delete, func, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -332,9 +329,7 @@ async def register(
     """
     bound_url = registration_hub_url(hub_url)
     if not bound_url:
-        raise RegistrationRefusedError(
-            "The XTM Hub URL must be an https URL (http only for a Hub on this machine)."
-        )
+        raise RegistrationRefusedError("The XTM Hub URL must be an https URL (http only for a Hub on this machine).")
     platform_id = await current_platform_id(db)
     answer = await check_registration(bound_url, platform_id, token, await registration_contract(db))
     if answer.result == "unreachable":
@@ -703,9 +698,7 @@ async def heartbeat() -> str | None:
         return new_status
 
 
-async def _audit_transition(
-    db: AsyncSession, snapshot: _Snapshot, new_status: str | None, outcome: str
-) -> None:
+async def _audit_transition(db: AsyncSession, snapshot: _Snapshot, new_status: str | None, outcome: str) -> None:
     from app.services.audit import log_system_audit
 
     anchor = (

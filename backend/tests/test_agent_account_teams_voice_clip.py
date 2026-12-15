@@ -13,7 +13,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.integrations.providers.microsoft import _teams
 from app.llm import transcription
 from app.llm.transcription import Transcript

@@ -33,25 +33,27 @@ import logging
 import uuid
 from typing import TYPE_CHECKING
 
-from sqlalchemy import select
-
 from app.api.v1.helpers import can_manage
 from app.models.agent import Agent
 from app.models.agent_skill import AgentSkill
-from app.models.improvement_proposal import STATUS_WATCHING, TARGET_SKILL, TYPE_SKILL, ImprovementProposal
+from app.models.improvement_proposal import (STATUS_WATCHING, TARGET_SKILL,
+                                             TYPE_SKILL, ImprovementProposal)
 from app.models.user import User
 from app.services.audit import log_audit, log_system_audit
-from app.services.improvement_proposals.candidate import baseline_of, baseline_subject, queue_candidate
-from app.services.improvement_proposals.lifecycle import (
-    AUDIT_ENTITY,
-    SYSTEM_ACTOR,
-    ProposalError,
-    ProposalSpec,
-    existing_user_id,
-)
-from app.services.improvement_proposals.registry import Applied, TargetInfo, locked, register_proposal_type
+from app.services.improvement_proposals.candidate import (baseline_of,
+                                                          baseline_subject,
+                                                          queue_candidate)
+from app.services.improvement_proposals.lifecycle import (AUDIT_ENTITY,
+                                                          SYSTEM_ACTOR,
+                                                          ProposalError,
+                                                          ProposalSpec,
+                                                          existing_user_id)
+from app.services.improvement_proposals.registry import (
+    Applied, TargetInfo, locked, register_proposal_type)
 from app.services.improvement_proposals.text_change import check_text_change
-from app.services.skill_versioning import create_skill_version, get_active_skill_version_number
+from app.services.skill_versioning import (create_skill_version,
+                                           get_active_skill_version_number)
+from sqlalchemy import select
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession

@@ -36,7 +36,6 @@ from typing import Any
 from urllib.parse import parse_qs, quote, urlparse
 
 import httpx
-
 from app.core.egress import egress_client
 
 _PROVIDER = "Google Threat Intelligence"
@@ -156,11 +155,7 @@ def ts(value: Any) -> str:
 
 def csv_list(value: str) -> list[str]:
     """Split a comma/newline-separated string into trimmed, non-empty items."""
-    return [
-        item.strip()
-        for item in re.split(r"[,\n]", value or "")
-        if item.strip()
-    ]
+    return [item.strip() for item in re.split(r"[,\n]", value or "") if item.strip()]
 
 
 def url_identifier(url_or_id: str) -> str:
@@ -296,10 +291,7 @@ def format_gti_assessment(attrs: dict[str, Any]) -> list[str]:
     """
     assessment = attrs.get("gti_assessment")
     if not isinstance(assessment, dict) or not assessment:
-        return [
-            "Google TI assessment: not available for this key/object "
-            "(license-dependent)."
-        ]
+        return ["Google TI assessment: not available for this key/object (license-dependent)."]
     lines: list[str] = []
     verdict = assessment.get("verdict")
     verdict_value = verdict.get("value") if isinstance(verdict, dict) else verdict

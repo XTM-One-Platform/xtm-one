@@ -8,7 +8,6 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
-
 from app.services import ctem_case_loop as loop
 from app.services import ctem_cases as rules
 from app.services.ctem_source_signals import signal_of

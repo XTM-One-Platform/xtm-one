@@ -16,24 +16,19 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-
 from app.core.config import settings
 from app.services import orchestration_engine, worker_presence
-from app.services.background_checkpoint import (
-    MAX_GRACEFUL_RESUMES,
-    MAX_GRACEFUL_STREAK,
-    MAX_RESUMES,
-    RESUME_CAP_REACHED,
-    ROLLOUT_KILL_KEY,
-    graceful_streak,
-    handed_back,
-    next_graceful_streak,
-    note_resume,
-    record_resume,
-    resume_counts,
-    resume_refused,
-)
-from app.services.orchestration_adapters.sub_agent import _killed_by_rollout, _taken_back_on_its_word
+from app.services.background_checkpoint import (MAX_GRACEFUL_RESUMES,
+                                                MAX_GRACEFUL_STREAK,
+                                                MAX_RESUMES,
+                                                RESUME_CAP_REACHED,
+                                                ROLLOUT_KILL_KEY,
+                                                graceful_streak, handed_back,
+                                                next_graceful_streak,
+                                                note_resume, record_resume,
+                                                resume_counts, resume_refused)
+from app.services.orchestration_adapters.sub_agent import (
+    _killed_by_rollout, _taken_back_on_its_word)
 from app.services.orchestration_engine import _take_back
 
 OLD, NEW = "1.0.0-old", "1.0.1-new"

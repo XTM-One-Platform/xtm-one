@@ -37,7 +37,8 @@ def withhold_evaluation_tools(catalog: dict[str, list[dict]]) -> dict[str, list[
     from app.core.security_options import security_option
     from app.services.builtin_tools.evaluations import EVALUATION_TOOL_NAMES
     from app.services.evaluation.availability import evaluation_enabled
-    from app.services.evaluation.github_dataset_tools import GITHUB_CONVERSION_TOOL_NAMES
+    from app.services.evaluation.github_dataset_tools import \
+        GITHUB_CONVERSION_TOOL_NAMES
 
     withheld: frozenset[str] = frozenset()
     if not evaluation_enabled():
@@ -145,12 +146,10 @@ def build_builtin_tool_member_catalog(*, include_disabled: bool = False) -> dict
     EXISTS, otherwise a call into a disabled suite is mistaken for a typo of
     an unrelated offered tool.
     """
-    from app.services.builtin_tools import (
-        build_browser_tool,
-        build_code_interpreter_tool,
-        build_generate_file_tool,
-        build_web_fetch_tool,
-    )
+    from app.services.builtin_tools import (build_browser_tool,
+                                            build_code_interpreter_tool,
+                                            build_generate_file_tool,
+                                            build_web_fetch_tool)
 
     catalog: dict[str, list[dict]] = {}
 
@@ -171,8 +170,7 @@ def build_builtin_tool_member_catalog(*, include_disabled: bool = False) -> dict
         {
             "name": "generate_image",
             "description": (
-                "Generate an image from a text description using AI. "
-                "Returns the generated image to the user."
+                "Generate an image from a text description using AI. Returns the generated image to the user."
             ),
             "input_schema": {
                 "type": "object",
@@ -280,7 +278,8 @@ def build_builtin_tool_member_catalog(*, include_disabled: bool = False) -> dict
 
     # CTEM signal and case tools on any agent (#1748), from the real builder (#2443).
     # Two tiles by domain (#5222): signals, and ctem (cases).
-    from app.services.builtin_tools import CTEM_GROUP, SIGNALS_GROUP, build_ctem_group_tools
+    from app.services.builtin_tools import (CTEM_GROUP, SIGNALS_GROUP,
+                                            build_ctem_group_tools)
 
     for tile in (SIGNALS_GROUP, CTEM_GROUP):
         tile_defs, _ = build_ctem_group_tools(tile, user_id="", agent_id="")
@@ -290,15 +289,15 @@ def build_builtin_tool_member_catalog(*, include_disabled: bool = False) -> dict
     # diagnosis and experiments (#8259), Flow Lab (#8260), module checks (#101 S14),
     # sandbox (#8255), evaluation (#8257) and improvement proposals (#8256). Every
     # call opens its own session and applies its own access rule.
-    from app.services.builtin_tools import (
-        build_flow_lab_tools,
-        build_health_diagnosis_tools,
-        build_health_experiment_tools,
-        build_memory_steward_tools,
-    )
-    from app.services.builtin_tools.health_modules import build_health_module_tools
+    from app.services.builtin_tools import (build_flow_lab_tools,
+                                            build_health_diagnosis_tools,
+                                            build_health_experiment_tools,
+                                            build_memory_steward_tools)
+    from app.services.builtin_tools.health_modules import \
+        build_health_module_tools
     from app.services.builtin_tools.improvements import build_improvement_tools
-    from app.services.health.evaluation_tools import build_health_evaluation_tools
+    from app.services.health.evaluation_tools import \
+        build_health_evaluation_tools
     from app.services.health.sandbox.tools import build_sandbox_tools
 
     catalog["health_specialists"] = _extract(
@@ -326,7 +325,8 @@ def build_builtin_tool_member_catalog(*, include_disabled: bool = False) -> dict
     catalog["roi"] = _extract(build_roi_tools("")[0])
 
     # Platform Health orchestrator (#8261): every call opens its own session.
-    from app.services.builtin_tools.health_orchestrator import build_health_orchestrator_tools
+    from app.services.builtin_tools.health_orchestrator import \
+        build_health_orchestrator_tools
 
     co_defs, _ = build_health_orchestrator_tools("")
     catalog["health_orchestrator"] = _extract(co_defs)
@@ -459,7 +459,8 @@ def build_builtin_tool_member_catalog(*, include_disabled: bool = False) -> dict
     # single-source-of-truth pattern as fimi_analytics — so the catalog can
     # never drift from the runtime ToolDefinitions. Both builders discard the
     # ``db`` handle at build time, so dummy parameters are safe here.
-    from app.services.builtin_tools import build_evaluation_tools, build_trace_tools
+    from app.services.builtin_tools import (build_evaluation_tools,
+                                            build_trace_tools)
 
     trace_defs, _ = build_trace_tools(
         db=None,  # type: ignore[arg-type]

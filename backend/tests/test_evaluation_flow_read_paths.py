@@ -11,12 +11,9 @@ from __future__ import annotations
 import contextlib
 import uuid
 
+import app.models  # noqa: F401 - register model metadata
 import httpx
 import pytest
-from fastapi import FastAPI
-from sqlalchemy import select
-
-import app.models  # noqa: F401 - register model metadata
 from app.api import deps
 from app.api.v1 import evaluations as evaluations_api
 from app.core.config import settings
@@ -26,6 +23,8 @@ from app.models.agent import Agent
 from app.models.evaluation import Evaluation, EvaluationAgent, EvaluationRun
 from app.models.flow import Flow
 from app.models.user import User
+from fastapi import FastAPI
+from sqlalchemy import select
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

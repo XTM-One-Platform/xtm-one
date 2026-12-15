@@ -9,7 +9,6 @@ module-level ``_request`` helper.
 from __future__ import annotations
 
 import pytest
-
 from app.integrations.providers import openai as openai_integration
 from app.integrations.providers.openai import build_tools
 from app.tools.base import CallableToolExecutor
@@ -27,9 +26,7 @@ def _patch(monkeypatch, *, data: dict | None = None, err: str | None = None) -> 
     captured: dict = {}
 
     async def _fake(api_key, method, path, action, *, json=None, params=None, client=None):
-        captured.update(
-            api_key=api_key, method=method, path=path, action=action, json=json
-        )
+        captured.update(api_key=api_key, method=method, path=path, action=action, json=json)
         return data, err
 
     monkeypatch.setattr(openai_integration, "_request", _fake)
@@ -54,9 +51,7 @@ def _chat(text: str, model: str = "gpt-4o") -> dict:
 @pytest.mark.asyncio
 async def test_query_uses_max_tokens_and_temperature_for_standard_model(monkeypatch):
     captured = _patch(monkeypatch, data=_chat("Hello back"))
-    out = await _handlers()["query_openai"](
-        prompt="Hi", system_prompt="be nice", temperature=0.5, max_tokens=300
-    )
+    out = await _handlers()["query_openai"](prompt="Hi", system_prompt="be nice", temperature=0.5, max_tokens=300)
     assert "Hello back" in out
     assert "model=gpt-4o" in out
     body = captured["json"]
@@ -91,9 +86,7 @@ async def test_chatgpt_model_keeps_temperature_with_completion_tokens(monkeypatc
     # chatgpt-4o-latest needs max_completion_tokens but still accepts a custom
     # temperature, so the two concerns must stay decoupled.
     captured = _patch(monkeypatch, data=_chat("ok", model="chatgpt-4o-latest"))
-    await _handlers()["query_openai"](
-        prompt="Hi", model="chatgpt-4o-latest", temperature=0.5
-    )
+    await _handlers()["query_openai"](prompt="Hi", model="chatgpt-4o-latest", temperature=0.5)
     body = captured["json"]
     assert body["max_completion_tokens"] == 1024
     assert "max_tokens" not in body
@@ -168,9 +161,7 @@ async def test_compare_requires_models(monkeypatch):
     _no_call(monkeypatch)
     # 'models' omitted entirely: defaults to None and coerces to [], so the
     # handler returns the friendly error instead of raising a TypeError.
-    assert "at least one model" in (
-        await _handlers()["compare_openai_models"](prompt="hi")
-    ).lower()
+    assert "at least one model" in (await _handlers()["compare_openai_models"](prompt="hi")).lower()
     # An explicit empty list is rejected the same way.
     out = await _handlers()["compare_openai_models"](prompt="hi", models=[])
     assert "at least one model" in out.lower()
@@ -188,9 +179,7 @@ async def test_compare_uses_constant_action_for_logging(monkeypatch):
         return _chat("ok", model=json["model"]), None
 
     monkeypatch.setattr(openai_integration, "_request", _fake)
-    out = await _handlers()["compare_openai_models"](
-        prompt="hi", models=["gpt-4o", "evil\nINJECTED LOG LINE"]
-    )
+    out = await _handlers()["compare_openai_models"](prompt="hi", models=["gpt-4o", "evil\nINJECTED LOG LINE"])
     assert actions == ["query the model", "query the model"]
     assert "gpt-4o" in out  # model id stays attached to its output block
 

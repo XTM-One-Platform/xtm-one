@@ -46,15 +46,16 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Final, Literal
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.agent import Agent
 from app.models.assignment import Assignment
 from app.models.fleet import Fleet, FleetMember
-from app.services.assignment_pause import clear_pause_provenance, is_emergency_stopped
-from app.services.builtin_tool_groups import HEALTH_ORCHESTRATOR_GROUP, HEALTH_SPECIALISTS_GROUP
+from app.services.assignment_pause import (clear_pause_provenance,
+                                           is_emergency_stopped)
+from app.services.builtin_tool_groups import (HEALTH_ORCHESTRATOR_GROUP,
+                                              HEALTH_SPECIALISTS_GROUP)
 from app.services.health.availability import health_enabled
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -375,7 +376,8 @@ async def _skill_ids_by_slug(db: AsyncSession, slugs: set[str]) -> dict[str, str
 
 async def _create_agent(db: AsyncSession, spec: FleetAgentSpec, owner_id: uuid.UUID | None, name: str) -> Agent:
     from app.agents.seed import _resolve_seed_content
-    from app.services.agent_config_versioning import seed_initial_agent_versions
+    from app.services.agent_config_versioning import \
+        seed_initial_agent_versions
 
     agent = Agent(
         user_id=owner_id,
@@ -407,10 +409,10 @@ async def _sync_agent(db: AsyncSession, agent: Agent, spec: FleetAgentSpec, name
     The handovers and skills are written by :func:`seed_health_fleet`, which
     knows the other rows' ids.
     """
-    from sqlalchemy.orm.attributes import flag_modified
-
     from app.agents.seed import _resolve_seed_content
-    from app.services.agent_config_versioning import record_agent_version_changes, versioned_agent_values
+    from app.services.agent_config_versioning import (
+        record_agent_version_changes, versioned_agent_values)
+    from sqlalchemy.orm.attributes import flag_modified
 
     before = versioned_agent_values(agent)
     agent.is_builtin = True
@@ -485,7 +487,8 @@ async def _ensure_assignment(db: AsyncSession, spec: FleetAssignmentSpec, agent:
 async def _ensure_fleet(db: AsyncSession, agents: dict[str, Agent], owner_id: uuid.UUID | None, name: str) -> Fleet:
     """The company-managed fleet the orchestrator leads, created once, missing members added."""
     from app.models.workspace import Workspace
-    from app.services.fleets import add_home_member, create_fleet, home_fleets_of, set_orchestrator
+    from app.services.fleets import (add_home_member, create_fleet,
+                                     home_fleets_of, set_orchestrator)
     from app.services.workspaces import create_workspace
 
     orchestrator = agents[ORCHESTRATOR_SLUG]
@@ -540,7 +543,8 @@ async def _ensure_fleet(db: AsyncSession, agents: dict[str, Agent], owner_id: uu
 
     await drop_fleet_health_check(db, orchestrator.id)
     # Its About page (#974): written at seed and rewritten when the shipped text changes.
-    from app.agents.builtin_fleet_docs import PLATFORM_HEALTH_DOC, PLATFORM_HEALTH_STRUCTURED
+    from app.agents.builtin_fleet_docs import (PLATFORM_HEALTH_DOC,
+                                               PLATFORM_HEALTH_STRUCTURED)
     from app.services.fleet_docs import seed_documentation
 
     await db.flush()
@@ -646,9 +650,7 @@ async def fleet_agent_ids(db: AsyncSession) -> list[uuid.UUID]:
     return list(
         (
             await db.execute(
-                select(Agent.id).where(
-                    Agent.health_role.in_(sorted(HEALTH_ROLES)), Agent.is_company_managed.is_(True)
-                )
+                select(Agent.id).where(Agent.health_role.in_(sorted(HEALTH_ROLES)), Agent.is_company_managed.is_(True))
             )
         ).scalars()
     )

@@ -53,24 +53,16 @@ from typing import Any
 from urllib.parse import quote, urlencode
 
 from app.core.egress import egress_client
-from app.integrations.file_delivery import (
-    PersistFileFn,
-    deliver_file,
-    link_lines,
-    uploaded_file_answer,
-    with_extension,
-)
-from app.integrations.http import (
-    app_token_cache_key,
-    format_entity_list,
-    format_pagination_hint,
-    get_cached_app_token,
-    parse_compound_token,
-    safe_request,
-    set_cached_app_token,
-)
+from app.integrations.file_delivery import (PersistFileFn, deliver_file,
+                                            link_lines, uploaded_file_answer,
+                                            with_extension)
+from app.integrations.http import (app_token_cache_key, format_entity_list,
+                                   format_pagination_hint,
+                                   get_cached_app_token, parse_compound_token,
+                                   safe_request, set_cached_app_token)
 from app.integrations.providers.social_media import fetch_public_media
-from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.base import (CallableToolExecutor, FileContext, ToolDefinition,
+                            ToolResult)
 
 _PROVIDER = "Doppel"
 _DEFAULT_TIMEOUT = 30
@@ -300,30 +292,23 @@ async def request_doppel_v2_token(
             data = {}
         token = data.get("access_token") if isinstance(data, dict) else None
         if not token or not isinstance(token, str):
-            return None, 0, (
-                "Error: Doppel token endpoint returned no access_token. "
-                "Check the V2 Client ID and Client Secret."
+            return (
+                None,
+                0,
+                ("Error: Doppel token endpoint returned no access_token. Check the V2 Client ID and Client Secret."),
             )
         expires_in = data.get("expires_in")
-        ttl = (
-            expires_in
-            if isinstance(expires_in, int) and expires_in > 0
-            else _V2_TOKEN_FALLBACK_TTL
-        )
+        ttl = expires_in if isinstance(expires_in, int) and expires_in > 0 else _V2_TOKEN_FALLBACK_TTL
         return token, ttl, None
 
 
-async def validate_doppel_v2_connection(
-    base_url: str, client_id: str, client_secret: str
-) -> tuple[bool, str]:
+async def validate_doppel_v2_connection(base_url: str, client_id: str, client_secret: str) -> tuple[bool, str]:
     """Validate V2 client credentials: token exchange + a 1-record alerts read.
 
     Used by the connectivity test so the UI "Test Connection" button shares
     the runtime token-exchange path (including its error guidance).
     """
-    token, _ttl, err = await request_doppel_v2_token(
-        base_url, client_id, client_secret
-    )
+    token, _ttl, err = await request_doppel_v2_token(base_url, client_id, client_secret)
     if err or not token:
         return False, err or "Error: could not obtain a Doppel V2 access token."
     url = f"{doppel_api_base(base_url)}/v2/alerts?page_size=1"
@@ -419,9 +404,7 @@ def _data_count(resp: Any) -> int | None:
     return None
 
 
-def _offset_hint(
-    rows: list, limit: int, offset: int, total: int | None = None
-) -> str:
+def _offset_hint(rows: list, limit: int, offset: int, total: int | None = None) -> str:
     """Offset pagination hint when more results remain.
 
     When the envelope's ``count`` total is available it is authoritative:
@@ -431,9 +414,7 @@ def _offset_hint(
     """
     if total is not None:
         if offset + len(rows) < total:
-            return format_pagination_hint(
-                str(offset + len(rows)), param_name="offset"
-            )
+            return format_pagination_hint(str(offset + len(rows)), param_name="offset")
         return ""
     if len(rows) >= limit:
         return format_pagination_hint(str(offset + limit), param_name="offset")
@@ -460,9 +441,7 @@ def _alert_tags(alert: dict) -> str:
     tags = alert.get("tags")
     if not isinstance(tags, list):
         return ""
-    names = [
-        t.get("name", "") if isinstance(t, dict) else str(t) for t in tags if t
-    ]
+    names = [t.get("name", "") if isinstance(t, dict) else str(t) for t in tags if t]
     return ", ".join(n for n in names if n)
 
 
@@ -508,10 +487,7 @@ def _format_alert_detail(alert: dict) -> str:
             f"Platform: {alert.get('platform', 'N/A')} | "
             f"Source: {alert.get('source', 'N/A')}"
         ),
-        (
-            f"Uploaded by: {alert.get('uploaded_by', 'N/A')} | "
-            f"Assignee: {alert.get('assignee') or 'None'}"
-        ),
+        (f"Uploaded by: {alert.get('uploaded_by', 'N/A')} | Assignee: {alert.get('assignee') or 'None'}"),
         (
             f"Created: {_dt(alert.get('created_at'))} | "
             f"Last activity: "
@@ -530,9 +506,7 @@ def _format_alert_detail(alert: dict) -> str:
         lines.append("Entity content:")
         for key, value in list(entity_content.items())[:5]:
             if isinstance(value, dict):
-                fields = ", ".join(
-                    f"{k}={v}" for k, v in list(value.items())[:8] if v
-                )
+                fields = ", ".join(f"{k}={v}" for k, v in list(value.items())[:8] if v)
                 lines.append(f"  {key}: {_trunc(fields, 300)}")
             else:
                 lines.append(f"  {key}: {_trunc(value, 200)}")
@@ -548,9 +522,7 @@ def _format_alert_detail(alert: dict) -> str:
                 )
                 justification = _queue_justification(entry)
                 if justification:
-                    lines.append(
-                        f"    Justification: {_trunc(justification, 300)}"
-                    )
+                    lines.append(f"    Justification: {_trunc(justification, 300)}")
     if alert.get("screenshot_url"):
         lines.append(
             f"Screenshot URL (signed, expires in 1 hour): {alert['screenshot_url']}\n"
@@ -584,8 +556,8 @@ def build_tools(
     (injected by ``integration_tools``) stores an alert screenshot as a file
     of the run.
     """
-    base_url, api_key, user_api_key, organization_code, client_id, client_secret = (
-        parse_compound_token(token, 6, greedy_last=True)
+    base_url, api_key, user_api_key, organization_code, client_id, client_secret = parse_compound_token(
+        token, 6, greedy_last=True
     )
     api = doppel_api_base(base_url)
     api_key = (api_key or "").strip()
@@ -594,9 +566,7 @@ def build_tools(
     use_v2 = bool(client_id and client_secret)
     api_version = "v2" if use_v2 else "v1"
     v1_headers = build_doppel_headers(api_key, user_api_key, organization_code)
-    token_cache_key = app_token_cache_key(
-        "doppel", api, client_id, client_secret
-    )
+    token_cache_key = app_token_cache_key("doppel", api, client_id, client_secret)
 
     async def _headers() -> tuple[dict[str, str] | None, str | None]:
         """Resolve the per-request auth headers for the active API version."""
@@ -606,9 +576,7 @@ def build_tools(
         if cached:
             access = cached
         else:
-            access, ttl, err = await request_doppel_v2_token(
-                api, client_id, client_secret
-            )
+            access, ttl, err = await request_doppel_v2_token(api, client_id, client_secret)
             if err or not access:
                 return None, err or "Error: could not obtain a Doppel V2 token."
             set_cached_app_token(token_cache_key, access, ttl)
@@ -662,11 +630,7 @@ def build_tools(
                 expected_statuses=expected_statuses,
             )
             status = resp.status_code if resp is not None else 0
-            if err and (
-                resp is None
-                or expected_statuses is None
-                or status not in expected_statuses
-            ):
+            if err and (resp is None or expected_statuses is None or status not in expected_statuses):
                 return None, err, status
             if resp is None or resp.status_code == 204 or not resp.content:
                 return {}, None, status
@@ -694,25 +658,13 @@ def build_tools(
     ) -> str:
         """List Doppel alerts with filtering, sorting, and pagination."""
         if queue_state and queue_state not in _QUEUE_STATES:
-            return (
-                f"Error: queue_state must be one of "
-                f"{', '.join(_QUEUE_STATES)} (got '{queue_state}')."
-            )
+            return f"Error: queue_state must be one of {', '.join(_QUEUE_STATES)} (got '{queue_state}')."
         if product and product not in _PRODUCTS:
-            return (
-                f"Error: product must be one of {', '.join(_PRODUCTS)} "
-                f"(got '{product}')."
-            )
+            return f"Error: product must be one of {', '.join(_PRODUCTS)} (got '{product}')."
         if sort_type and sort_type not in _SORT_TYPES:
-            return (
-                f"Error: sort_type must be one of {', '.join(_SORT_TYPES)} "
-                f"(got '{sort_type}')."
-            )
+            return f"Error: sort_type must be one of {', '.join(_SORT_TYPES)} (got '{sort_type}')."
         if sort_order and sort_order not in ("asc", "desc"):
-            return (
-                f"Error: sort_order must be 'asc' or 'desc' "
-                f"(got '{sort_order}')."
-            )
+            return f"Error: sort_order must be 'asc' or 'desc' (got '{sort_order}')."
         # The API requires sort_type and sort_order together.
         if bool(sort_type) != bool(sort_order):
             return (
@@ -782,9 +734,7 @@ def build_tools(
             return f"Alert {alert_id or entity} not found."
         return _format_alert_detail(resp)
 
-    async def download_doppel_alert_screenshot(
-        alert_id: str = "", entity: str = ""
-    ) -> str | ToolResult:
+    async def download_doppel_alert_screenshot(alert_id: str = "", entity: str = "") -> str | ToolResult:
         """Store the screenshot of a Doppel alert as a file of the run."""
         alert_id = (alert_id or "").strip()
         entity = (entity or "").strip()
@@ -813,9 +763,7 @@ def build_tools(
         links = [web_link, ("Screenshot URL (signed, expires in 1 hour)", shot)]
         # The screenshot URL is signed: fetched without the Doppel credentials,
         # every hop - redirects included - under the outbound URL policy.
-        fetched = await fetch_public_media(
-            shot, source=_PROVIDER, max_bytes=_FILE_MAX_BYTES, what="screenshot"
-        )
+        fetched = await fetch_public_media(shot, source=_PROVIDER, max_bytes=_FILE_MAX_BYTES, what="screenshot")
         if isinstance(fetched, str):
             return "\n".join([fetched, *link_lines([web_link])])
         content_type = sniff_raster_type(fetched.data)
@@ -876,10 +824,8 @@ def build_tools(
         link = resp.get("doppel_link", "")
         message = resp.get("message", "")
         if status == 409:
-            return (
-                f"Alert for {entity} already exists with a different brand "
-                f"(id: {alert_id})."
-                + (f" {message}" if message else "")
+            return f"Alert for {entity} already exists with a different brand (id: {alert_id})." + (
+                f" {message}" if message else ""
             )
         if status == 200:
             return (
@@ -887,10 +833,8 @@ def build_tools(
                 + (f" Link: {link}" if link else "")
                 + (f" {message}" if message else "")
             )
-        return (
-            f"Alert created for {entity} (id: {alert_id}). It will now go "
-            f"through Doppel's triage workflow."
-            + (f" Link: {link}" if link else "")
+        return f"Alert created for {entity} (id: {alert_id}). It will now go through Doppel's triage workflow." + (
+            f" Link: {link}" if link else ""
         )
 
     async def update_doppel_alert(
@@ -918,25 +862,14 @@ def build_tools(
                 "or 'entity' (the alerted URL, phone number, or email)."
             )
         if queue_state and queue_state not in _QUEUE_STATES:
-            return (
-                f"Error: queue_state must be one of "
-                f"{', '.join(_QUEUE_STATES)} (got '{queue_state}')."
-            )
+            return f"Error: queue_state must be one of {', '.join(_QUEUE_STATES)} (got '{queue_state}')."
         if entity_state and entity_state not in _ENTITY_STATES:
-            return (
-                f"Error: entity_state must be one of "
-                f"{', '.join(_ENTITY_STATES)} (got '{entity_state}')."
-            )
+            return f"Error: entity_state must be one of {', '.join(_ENTITY_STATES)} (got '{entity_state}')."
         if tag_action and tag_action not in _TAG_ACTIONS:
-            return (
-                f"Error: tag_action must be one of {', '.join(_TAG_ACTIONS)} "
-                f"(got '{tag_action}')."
-            )
+            return f"Error: tag_action must be one of {', '.join(_TAG_ACTIONS)} (got '{tag_action}')."
         # The API requires tag_action and tag_name together.
         if bool(tag_action) != bool(tag_name):
-            return (
-                "Error: tag_action and tag_name must be provided together."
-            )
+            return "Error: tag_action and tag_name must be provided together."
         body: dict[str, Any] = {}
         if queue_state:
             body["queue_state"] = queue_state
@@ -987,10 +920,7 @@ def build_tools(
                 "or 'entity' (the alerted URL, phone number, or email)."
             )
         if action not in _FILE_ACTIONS:
-            return (
-                f"Error: action must be one of {', '.join(_FILE_ACTIONS)} "
-                f"(got '{action}')."
-            )
+            return f"Error: action must be one of {', '.join(_FILE_ACTIONS)} (got '{action}')."
         if action == "delete":
             if not file_name:
                 return (
@@ -1014,15 +944,9 @@ def build_tools(
                 try:
                     resolved = await file_context.resolve_upload(file_id)
                 except Exception as exc:  # pragma: no cover - defensive
-                    return (
-                        f"Error: could not read attached file "
-                        f"{_trunc(file_id, 120)}: {_trunc(exc, 200)}"
-                    )
+                    return f"Error: could not read attached file {_trunc(file_id, 120)}: {_trunc(exc, 200)}"
                 if not resolved:
-                    return (
-                        f"Error: file '{_trunc(file_id, 120)}' is not "
-                        f"available in this conversation."
-                    )
+                    return f"Error: file '{_trunc(file_id, 120)}' is not available in this conversation."
                 data, attached_name, _mime = resolved
                 file_name = file_name or (attached_name or "").strip()
             else:
@@ -1071,11 +995,7 @@ def build_tools(
         if isinstance(file_results, list) and file_results:
             for r in file_results:
                 if isinstance(r, dict):
-                    detail = " | ".join(
-                        f"{k}: {_trunc(v, 200)}"
-                        for k, v in list(r.items())[:6]
-                        if v not in (None, "")
-                    )
+                    detail = " | ".join(f"{k}: {_trunc(v, 200)}" for k, v in list(r.items())[:6] if v not in (None, ""))
                     if detail:
                         details.append(detail)
         if action == "upload":
@@ -1130,9 +1050,7 @@ def build_tools(
         assoc = [u.strip() for u in (associated_urls or "").split(",") if u.strip()]
         if assoc:
             body["associated_urls"] = assoc
-        resp, err, _ = await _api(
-            "post", "/scan", f"submit scan for {url}", json_body=body
-        )
+        resp, err, _ = await _api("post", "/scan", f"submit scan for {url}", json_body=body)
         if err:
             return err
         scan_id = resp.get("scan_id") if isinstance(resp, dict) else None
@@ -1160,10 +1078,7 @@ def build_tools(
         if err:
             return err
         if status == 404:
-            return (
-                f"Scan {scan_id} not found. Check the scan_id returned by "
-                f"scan_doppel_url."
-            )
+            return f"Scan {scan_id} not found. Check the scan_id returned by scan_doppel_url."
         resp = resp if isinstance(resp, dict) else {}
         status = resp.get("status", "UNKNOWN")
         lines = [
@@ -1172,10 +1087,7 @@ def build_tools(
         ]
         results = resp.get("results")
         if status == "PENDING":
-            lines.append(
-                "The scan is still running - poll get_doppel_scan_result "
-                "again in a moment."
-            )
+            lines.append("The scan is still running - poll get_doppel_scan_result again in a moment.")
         elif isinstance(results, list) and results:
             for r in results:
                 if not isinstance(r, dict):
@@ -1187,9 +1099,7 @@ def build_tools(
                 )
                 scan_data = r.get("scan_data")
                 if isinstance(scan_data, dict) and scan_data:
-                    fields = ", ".join(
-                        f"{k}={v}" for k, v in list(scan_data.items())[:8] if v
-                    )
+                    fields = ", ".join(f"{k}={v}" for k, v in list(scan_data.items())[:8] if v)
                     lines.append(f"    Data: {_trunc(fields, 300)}")
         else:
             lines.append("No results returned.")
@@ -1207,10 +1117,7 @@ def build_tools(
     ) -> str:
         """List the organization's active Doppel brands."""
         if brand_type and brand_type not in _BRAND_TYPES:
-            return (
-                f"Error: brand_type must be one of {', '.join(_BRAND_TYPES)} "
-                f"(got '{brand_type}')."
-            )
+            return f"Error: brand_type must be one of {', '.join(_BRAND_TYPES)} (got '{brand_type}')."
         params: dict[str, Any] = {
             "brand_type": brand_type,
             "name": name,
@@ -1232,9 +1139,7 @@ def build_tools(
         rows = _data_rows(resp)
         count = _data_count(resp)
         body = format_entity_list(rows, _fmt, noun="brand", total=count)
-        return body + _offset_hint(
-            rows, params["limit"], params["offset"], total=count
-        )
+        return body + _offset_hint(rows, params["limit"], params["offset"], total=count)
 
     async def delete_doppel_brand(brand_id: str = "") -> str:
         """Delete (archive) a Doppel brand by its UUID."""
@@ -1260,14 +1165,9 @@ def build_tools(
 
     def _format_asset(a: dict) -> str:
         brand_ids = a.get("brand_ids")
-        brands = (
-            ", ".join(str(b) for b in brand_ids)
-            if isinstance(brand_ids, list)
-            else "N/A"
-        )
+        brands = ", ".join(str(b) for b in brand_ids) if isinstance(brand_ids, list) else "N/A"
         lines = [
-            f"  {_trunc(a.get('asset_value'), 120) or '?'} "
-            f"[{a.get('platform', 'N/A')}]",
+            f"  {_trunc(a.get('asset_value'), 120) or '?'} [{a.get('platform', 'N/A')}]",
             (
                 f"    id: {a.get('id', '?')} | "
                 f"Created: {_dt(a.get('created_at'))} | "
@@ -1286,10 +1186,7 @@ def build_tools(
     ) -> str:
         """List the organization's Doppel protected assets."""
         if platform_name and platform_name not in _ASSET_PLATFORMS:
-            return (
-                f"Error: platform_name must be one of "
-                f"{', '.join(_ASSET_PLATFORMS)} (got '{platform_name}')."
-            )
+            return f"Error: platform_name must be one of {', '.join(_ASSET_PLATFORMS)} (got '{platform_name}')."
         params: dict[str, Any] = {
             "platform_name": platform_name,
             "brand_ids": brand_ids,
@@ -1297,19 +1194,13 @@ def build_tools(
             "limit": _clamp_limit(limit),
             "offset": _clamp_offset(offset),
         }
-        resp, err, _ = await _api(
-            "get", "/protected-assets", "list protected assets", params=params
-        )
+        resp, err, _ = await _api("get", "/protected-assets", "list protected assets", params=params)
         if err:
             return err
         rows = _data_rows(resp)
         count = _data_count(resp)
-        body = format_entity_list(
-            rows, _format_asset, noun="protected asset", total=count
-        )
-        return body + _offset_hint(
-            rows, params["limit"], params["offset"], total=count
-        )
+        body = format_entity_list(rows, _format_asset, noun="protected asset", total=count)
+        return body + _offset_hint(rows, params["limit"], params["offset"], total=count)
 
     async def create_doppel_protected_asset(
         asset_value: str = "",
@@ -1320,15 +1211,9 @@ def build_tools(
             return "Error: 'asset_value' (a URL, handle, or identifier) is required."
         ids = [b.strip() for b in (brand_ids or "").split(",") if b.strip()]
         if not ids:
-            return (
-                "Error: 'brand_ids' (comma-separated brand UUIDs from "
-                "list_doppel_brands) is required."
-            )
+            return "Error: 'brand_ids' (comma-separated brand UUIDs from list_doppel_brands) is required."
         if len(ids) > _MAX_BRAND_IDS:
-            return (
-                f"Error: 'brand_ids' accepts at most {_MAX_BRAND_IDS} brand "
-                f"UUIDs (got {len(ids)})."
-            )
+            return f"Error: 'brand_ids' accepts at most {_MAX_BRAND_IDS} brand UUIDs (got {len(ids)})."
         resp, err, _ = await _api(
             "post",
             "/protected-asset",
@@ -1358,10 +1243,7 @@ def build_tools(
         )
         if err:
             return err
-        return (
-            f"Protected asset {asset_id} deleted. It will no longer suppress "
-            f"alerts for matching content."
-        )
+        return f"Protected asset {asset_id} deleted. It will no longer suppress alerts for matching content."
 
     # ══════════════════════════════════════════════════════════════════════
     # HUMAN RISK MANAGEMENT (phishing simulations)
@@ -1390,15 +1272,9 @@ def build_tools(
     ) -> str:
         """List Doppel HRM phishing-simulation campaigns."""
         if sort_by and sort_by not in _HRM_CAMPAIGN_SORT_FIELDS:
-            return (
-                f"Error: sort_by must be one of "
-                f"{', '.join(_HRM_CAMPAIGN_SORT_FIELDS)} (got '{sort_by}')."
-            )
+            return f"Error: sort_by must be one of {', '.join(_HRM_CAMPAIGN_SORT_FIELDS)} (got '{sort_by}')."
         if sort_order and sort_order not in ("asc", "desc"):
-            return (
-                f"Error: sort_order must be 'asc' or 'desc' "
-                f"(got '{sort_order}')."
-            )
+            return f"Error: sort_order must be 'asc' or 'desc' (got '{sort_order}')."
         params: dict[str, Any] = {
             "status": status,
             "campaign_type": campaign_type,
@@ -1411,19 +1287,13 @@ def build_tools(
         }
         if is_test:
             params["is_test"] = "true"
-        resp, err, _ = await _api(
-            "get", "/hrm/campaigns", "list HRM campaigns", params=params
-        )
+        resp, err, _ = await _api("get", "/hrm/campaigns", "list HRM campaigns", params=params)
         if err:
             return err
         rows = _data_rows(resp)
         count = _data_count(resp)
-        body = format_entity_list(
-            rows, _format_campaign, noun="campaign", total=count
-        )
-        return body + _offset_hint(
-            rows, params["limit"], params["offset"], total=count
-        )
+        body = format_entity_list(rows, _format_campaign, noun="campaign", total=count)
+        return body + _offset_hint(rows, params["limit"], params["offset"], total=count)
 
     async def get_doppel_hrm_campaign(campaign_id: str = "") -> str:
         """Get one Doppel HRM phishing-simulation campaign by ID."""
@@ -1472,10 +1342,7 @@ def build_tools(
     ) -> str:
         """List Doppel HRM phishing-simulation user events."""
         if sort_order and sort_order not in ("asc", "desc"):
-            return (
-                f"Error: sort_order must be 'asc' or 'desc' "
-                f"(got '{sort_order}')."
-            )
+            return f"Error: sort_order must be 'asc' or 'desc' (got '{sort_order}')."
         params: dict[str, Any] = {
             "campaign_id": campaign_id,
             "action": action,
@@ -1489,19 +1356,14 @@ def build_tools(
             "limit": _clamp_limit(limit),
             "offset": _clamp_offset(offset),
         }
-        resp, err, _ = await _api(
-            "get", "/hrm/events", "list HRM events", params=params
-        )
+        resp, err, _ = await _api("get", "/hrm/events", "list HRM events", params=params)
         if err:
             return err
 
         def _fmt(e: dict) -> str:
-            user = (
-                f"{e.get('user_first_name', '')} {e.get('user_last_name', '')}"
-            ).strip() or e.get("user_email", "?")
+            user = (f"{e.get('user_first_name', '')} {e.get('user_last_name', '')}").strip() or e.get("user_email", "?")
             lines = [
-                f"  {e.get('action', '?')} by {user} "
-                f"({e.get('user_email', 'N/A')})",
+                f"  {e.get('action', '?')} by {user} ({e.get('user_email', 'N/A')})",
                 (
                     f"    id: {e.get('id', '?')} | "
                     f"Campaign: {e.get('campaign_id', 'N/A')} | "
@@ -1514,9 +1376,7 @@ def build_tools(
                     f"Dept: {e['department']}" if e.get("department") else "",
                     f"Country: {e['country']}" if e.get("country") else "",
                     f"Device: {e['device_type']}" if e.get("device_type") else "",
-                    f"Manager: {e['manager_email']}"
-                    if e.get("manager_email")
-                    else "",
+                    f"Manager: {e['manager_email']}" if e.get("manager_email") else "",
                 )
                 if part
             )
@@ -1527,9 +1387,7 @@ def build_tools(
         rows = _data_rows(resp)
         count = _data_count(resp)
         body = format_entity_list(rows, _fmt, noun="event", total=count)
-        return body + _offset_hint(
-            rows, params["limit"], params["offset"], total=count
-        )
+        return body + _offset_hint(rows, params["limit"], params["offset"], total=count)
 
     # ══════════════════════════════════════════════════════════════════════
     # REGISTER ALL TOOLS
@@ -1546,15 +1404,9 @@ def build_tools(
     executor.register("get_doppel_scan_result", get_doppel_scan_result)
     executor.register("list_doppel_brands", list_doppel_brands)
     executor.register("delete_doppel_brand", delete_doppel_brand)
-    executor.register(
-        "list_doppel_protected_assets", list_doppel_protected_assets
-    )
-    executor.register(
-        "create_doppel_protected_asset", create_doppel_protected_asset
-    )
-    executor.register(
-        "delete_doppel_protected_asset", delete_doppel_protected_asset
-    )
+    executor.register("list_doppel_protected_assets", list_doppel_protected_assets)
+    executor.register("create_doppel_protected_asset", create_doppel_protected_asset)
+    executor.register("delete_doppel_protected_asset", delete_doppel_protected_asset)
     executor.register("list_doppel_hrm_campaigns", list_doppel_hrm_campaigns)
     executor.register("get_doppel_hrm_campaign", get_doppel_hrm_campaign)
     executor.register("list_doppel_hrm_events", list_doppel_hrm_events)
@@ -1585,10 +1437,7 @@ def build_tools(
                     "queue_state": {
                         "type": "string",
                         "enum": list(_QUEUE_STATES),
-                        "description": (
-                            "Workflow queue filter (taken_down = Resolved in "
-                            "Doppel Vision)"
-                        ),
+                        "description": ("Workflow queue filter (taken_down = Resolved in Doppel Vision)"),
                     },
                     "product": {
                         "type": "string",
@@ -1605,10 +1454,7 @@ def build_tools(
                     },
                     "last_activity_since": {
                         "type": "string",
-                        "description": (
-                            "Only alerts with activity at or after this ISO "
-                            "8601 date-time"
-                        ),
+                        "description": ("Only alerts with activity at or after this ISO 8601 date-time"),
                     },
                     "tags": {
                         "type": "string",
@@ -1618,17 +1464,13 @@ def build_tools(
                         "type": "string",
                         "enum": list(_SORT_TYPES),
                         "description": (
-                            "Sort field; must be provided together with "
-                            "sort_order (default: date_sourced)"
+                            "Sort field; must be provided together with sort_order (default: date_sourced)"
                         ),
                     },
                     "sort_order": {
                         "type": "string",
                         "enum": ["asc", "desc"],
-                        "description": (
-                            "Sort direction; must be provided together with "
-                            "sort_type (default: desc)"
-                        ),
+                        "description": ("Sort direction; must be provided together with sort_type (default: desc)"),
                     },
                     "page": {
                         "type": "integer",
@@ -1667,10 +1509,7 @@ def build_tools(
                     },
                     "entity": {
                         "type": "string",
-                        "description": (
-                            "The alerted URL, phone number, or email "
-                            "(mutually exclusive with alert_id)"
-                        ),
+                        "description": ("The alerted URL, phone number, or email (mutually exclusive with alert_id)"),
                     },
                 },
                 "required": [],
@@ -1737,8 +1576,7 @@ def build_tools(
                     "source": {
                         "type": "string",
                         "description": (
-                            "Custom API source identifier configured in "
-                            "Doppel Vision organization settings"
+                            "Custom API source identifier configured in Doppel Vision organization settings"
                         ),
                     },
                 },
@@ -1769,10 +1607,7 @@ def build_tools(
                     },
                     "entity": {
                         "type": "string",
-                        "description": (
-                            "The alerted URL, phone number, or email "
-                            "(mutually exclusive with alert_id)"
-                        ),
+                        "description": ("The alerted URL, phone number, or email (mutually exclusive with alert_id)"),
                     },
                     "queue_state": {
                         "type": "string",
@@ -1832,10 +1667,7 @@ def build_tools(
                     },
                     "entity": {
                         "type": "string",
-                        "description": (
-                            "The alerted URL, phone number, or email "
-                            "(mutually exclusive with alert_id)"
-                        ),
+                        "description": ("The alerted URL, phone number, or email (mutually exclusive with alert_id)"),
                     },
                     "action": {
                         "type": "string",
@@ -1861,10 +1693,7 @@ def build_tools(
                     },
                     "content_text": {
                         "type": "string",
-                        "description": (
-                            "Text evidence to upload as a file (mutually "
-                            "exclusive with file_id)"
-                        ),
+                        "description": ("Text evidence to upload as a file (mutually exclusive with file_id)"),
                     },
                 },
                 "required": ["action"],
@@ -1888,10 +1717,7 @@ def build_tools(
                 "properties": {
                     "referrer_url": {
                         "type": "string",
-                        "description": (
-                            "The referrer URL to analyze (must not be one of "
-                            "your protected assets)"
-                        ),
+                        "description": ("The referrer URL to analyze (must not be one of your protected assets)"),
                     },
                     "destination_url": {
                         "type": "string",
@@ -1924,10 +1750,7 @@ def build_tools(
                     },
                     "associated_urls": {
                         "type": "string",
-                        "description": (
-                            "Comma-separated URLs associated with the main "
-                            "URL (optional)"
-                        ),
+                        "description": ("Comma-separated URLs associated with the main URL (optional)"),
                     },
                 },
                 "required": ["url"],
@@ -2046,10 +1869,7 @@ def build_tools(
                     },
                     "brand_names": {
                         "type": "string",
-                        "description": (
-                            "Comma-separated brand names (case-insensitive, "
-                            "max 100)"
-                        ),
+                        "description": ("Comma-separated brand names (case-insensitive, max 100)"),
                     },
                     "limit": {
                         "type": "integer",
@@ -2083,16 +1903,11 @@ def build_tools(
                 "properties": {
                     "asset_value": {
                         "type": "string",
-                        "description": (
-                            "The asset value, e.g. "
-                            "https://linkedin.com/company/example"
-                        ),
+                        "description": ("The asset value, e.g. https://linkedin.com/company/example"),
                     },
                     "brand_ids": {
                         "type": "string",
-                        "description": (
-                            "Comma-separated brand UUIDs to associate (1-100)"
-                        ),
+                        "description": ("Comma-separated brand UUIDs to associate (1-100)"),
                     },
                 },
                 "required": ["asset_value", "brand_ids"],
@@ -2227,10 +2042,7 @@ def build_tools(
                     },
                     "action": {
                         "type": "string",
-                        "description": (
-                            "Event type, e.g. email_opened, link_visited, "
-                            "data_submitted, email_reported"
-                        ),
+                        "description": ("Event type, e.g. email_opened, link_visited, data_submitted, email_reported"),
                     },
                     "sim_user_id": {
                         "type": "string",

@@ -38,13 +38,15 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
+from app.core.security import hash_token
+from app.models.presentation import (Presentation, PresentationPoll,
+                                     PresentationPollVote)
+from app.services.presentation_spec import (DEFAULT_POLL_REVEAL_SECONDS,
+                                            DEFAULT_POLL_REVEAL_VOTES,
+                                            poll_blocks)
 from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.core.security import hash_token
-from app.models.presentation import Presentation, PresentationPoll, PresentationPollVote
-from app.services.presentation_spec import DEFAULT_POLL_REVEAL_SECONDS, DEFAULT_POLL_REVEAL_VOTES, poll_blocks
 
 #: The audience page route (the SPA serves it; ``/v`` is a reserved root segment).
 POLL_ROUTE = "/v"
@@ -60,8 +62,25 @@ RATING_SCALE = (1, 2, 3, 4, 5)
 #: Kept short and generic; an operator who wants more extends it here.
 BLOCKED_WORDS: frozenset[str] = frozenset(
     {
-        "fuck", "fucking", "shit", "bitch", "cunt", "dick", "pussy", "asshole", "bastard", "whore", "slut",
-        "merde", "putain", "connard", "salope", "encule", "pute", "con", "nique",
+        "fuck",
+        "fucking",
+        "shit",
+        "bitch",
+        "cunt",
+        "dick",
+        "pussy",
+        "asshole",
+        "bastard",
+        "whore",
+        "slut",
+        "merde",
+        "putain",
+        "connard",
+        "salope",
+        "encule",
+        "pute",
+        "con",
+        "nique",
     }
 )
 _WORD_RE = re.compile(r"[^\w\-' ]+", re.UNICODE)
@@ -208,7 +227,11 @@ def clean_words(raw: str, max_words: int) -> list[str]:
 def _vote_values(question: dict[str, Any], answer: Any) -> list[str]:
     kind = question.get("kind", "choice")
     if kind in ("choice", "quiz"):
-        if not isinstance(answer, int) or isinstance(answer, bool) or not 0 <= answer < len(question.get("options") or []):
+        if (
+            not isinstance(answer, int)
+            or isinstance(answer, bool)
+            or not 0 <= answer < len(question.get("options") or [])
+        ):
             raise PollError("invalid", "Pick one of the options.")
         return [str(answer)]
     if kind == "rating":
@@ -253,7 +276,9 @@ async def cast_vote(db: AsyncSession, ctx: PollContext, *, question_key: str, vo
             raise PollError("full", "This poll has reached its number of voters.")
     stmt = (
         pg_insert(PresentationPollVote)
-        .values(id=uuid.uuid4(), poll_id=poll.id, question_key=question_key, voter_hash=voter_hash, value=values[0][:200])
+        .values(
+            id=uuid.uuid4(), poll_id=poll.id, question_key=question_key, voter_hash=voter_hash, value=values[0][:200]
+        )
         .on_conflict_do_nothing(constraint="uq_presentation_poll_votes_voter")
         .returning(PresentationPollVote.id)
     )
@@ -341,7 +366,9 @@ def _question_results(question: dict[str, Any], values: list[str]) -> dict[str, 
     return result
 
 
-async def poll_state(db: AsyncSession, poll: PresentationPoll, block: dict[str, Any], *, audience: bool) -> dict[str, Any]:
+async def poll_state(
+    db: AsyncSession, poll: PresentationPoll, block: dict[str, Any], *, audience: bool
+) -> dict[str, Any]:
     """What the slide (``audience=False``) or the audience page (``True``) is told about a poll.
 
     The audience gets the open question (every question of a ``layout: "all"``
@@ -356,9 +383,14 @@ async def poll_state(db: AsyncSession, poll: PresentationPoll, block: dict[str, 
     revealed = reveal != "never" and (poll.revealed or reveal == "live")
     values = await _counts(db, poll.id)
     first_votes = await _first_votes(db, poll.id) if reveal == "after_seconds" else {}
-    voters = len({v for v in (await db.execute(
-        select(PresentationPollVote.voter_hash).where(PresentationPollVote.poll_id == poll.id)
-    )).scalars()})
+    voters = len(
+        {
+            v
+            for v in (
+                await db.execute(select(PresentationPollVote.voter_hash).where(PresentationPollVote.poll_id == poll.id))
+            ).scalars()
+        }
+    )
     show = block.get("show_results", "live") == "live" or poll.locked
     questions = []
     for question in block.get("questions") or []:
@@ -380,9 +412,7 @@ async def poll_state(db: AsyncSession, poll: PresentationPoll, block: dict[str, 
             entry["revealed"] = shown
             if reveal in ("after_votes", "after_seconds"):
                 # The condition alone (UX round 1 B1 of #10417): once met, the controls offer no Reveal or Hide.
-                entry["condition_met"] = question_revealed(
-                    block, flag=False, votes=votes, first_vote_at=first_vote_at
-                )
+                entry["condition_met"] = question_revealed(block, flag=False, votes=votes, first_vote_at=first_vote_at)
             if shown or not audience:
                 entry["correct"] = question.get("correct")
         if not audience or show:

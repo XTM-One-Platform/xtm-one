@@ -18,7 +18,6 @@ from __future__ import annotations
 import math
 
 import numpy as np
-
 from app.services.video_studio import capture, scroll_pacing
 
 SHAPE = (240, 320)
@@ -117,5 +116,7 @@ def test_the_boxes_are_read_with_every_element_taking_the_pointer():
     # element but the canvases taking the pointer, the rule removed in the same task whatever happens.
     script = capture._CANVAS_AT_JS
     assert ":not(canvas) { pointer-events: auto !important; }" in script
-    assert script.index("appendChild(every)") < script.index("elementsFromPoint(px, py)") < script.index("every.remove()")
+    assert (
+        script.index("appendChild(every)") < script.index("elementsFromPoint(px, py)") < script.index("every.remove()")
+    )
     assert "finally" in script

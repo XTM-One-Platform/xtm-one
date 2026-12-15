@@ -38,11 +38,11 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, Float, ForeignKey, Index, String, UniqueConstraint
+from app.core.database import Base
+from sqlalchemy import (Boolean, CheckConstraint, DateTime, Float, ForeignKey,
+                        Index, String, UniqueConstraint)
 from sqlalchemy.dialects.postgresql import JSON, UUID
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
 
 #: What a finding is.
 FINDING_KINDS: tuple[str, ...] = ("vulnerability", "code_flaw", "secret", "misconfiguration", "exposure")

@@ -14,7 +14,6 @@ from typing import Any
 
 import httpx
 import pytest
-
 from app.integrations.providers import defender as df
 from app.integrations.providers.defender import build_tools
 from app.tools.base import CallableToolExecutor, ToolCall

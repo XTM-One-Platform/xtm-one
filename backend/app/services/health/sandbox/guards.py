@@ -29,7 +29,8 @@ import uuid
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from app.services.health.sandbox.side_effects import tool_call_effect, vouched_source
+from app.services.health.sandbox.side_effects import (tool_call_effect,
+                                                      vouched_source)
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
 
 logger = logging.getLogger(__name__)
@@ -94,9 +95,8 @@ async def production_flow_refusal(db: Any, flow_id: Any) -> str | None:
     for a sandbox flow)."""
     if not in_health_run():
         return None
-    from sqlalchemy import select
-
     from app.models.flow import Flow
+    from sqlalchemy import select
 
     try:
         parsed = uuid.UUID(str(flow_id))

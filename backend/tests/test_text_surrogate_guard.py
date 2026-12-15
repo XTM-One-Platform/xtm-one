@@ -12,11 +12,10 @@ the flushed object is kept in step. The PostgreSQL behaviour is pinned in
 import uuid
 
 import pytest
-from sqlalchemy import String, create_engine, text
-from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
-
 from app.core.database import strip_null_bytes_from_parameters
 from app.core.utils import storable_text
+from sqlalchemy import String, create_engine, text
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
 EMOJI = "\U0001f600"
 

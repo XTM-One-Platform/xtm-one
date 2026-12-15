@@ -11,22 +11,13 @@ from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._common import (
-    _MAX_BODY_CHARS,
-    _SOURCE,
-    build_encoded_query,
-    disp,
-    field_lines,
-    get_record,
-    list_table,
-    record_url,
-    truncate,
-)
+from ._common import (_MAX_BODY_CHARS, _SOURCE, build_encoded_query, disp,
+                      field_lines, get_record, list_table, record_url,
+                      truncate)
 
 _TABLE = "kb_knowledge"
 _LIST_FIELDS = (
-    "number,short_description,kb_knowledge_base,kb_category,workflow_state,"
-    "sys_view_count,sys_updated_on,sys_id"
+    "number,short_description,kb_knowledge_base,kb_category,workflow_state,sys_view_count,sys_updated_on,sys_id"
 )
 # Article bodies are HTML; strip tags for a readable plain-text rendering.
 _TAG_RE = re.compile(r"<[^>]+>")
@@ -74,9 +65,7 @@ def _detail_formatter(base: str) -> Any:
     return _format
 
 
-def register(
-    base: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(base: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     detail = _detail_formatter(base)
 
     async def search_servicenow_knowledge(
@@ -99,9 +88,7 @@ def register(
         if published_only:
             clauses.append("workflow_state=published")
         base_query = "^".join(clauses)
-        encoded = build_encoded_query(
-            {}, raw_query=query, order_by="sys_view_count"
-        )
+        encoded = build_encoded_query({}, raw_query=query, order_by="sys_view_count")
         full = "^".join(c for c in (base_query, encoded) if c)
         return await list_table(
             base,
@@ -118,14 +105,10 @@ def register(
 
     async def get_servicenow_knowledge_article(article: str) -> str:
         """Get a knowledge article's full text by number (KB...) or sys_id."""
-        return await get_record(
-            base, headers, _TABLE, article, f"get article {article}", detail
-        )
+        return await get_record(base, headers, _TABLE, article, f"get article {article}", detail)
 
     executor.register("search_servicenow_knowledge", search_servicenow_knowledge)
-    executor.register(
-        "get_servicenow_knowledge_article", get_servicenow_knowledge_article
-    )
+    executor.register("get_servicenow_knowledge_article", get_servicenow_knowledge_article)
 
     return [
         ToolDefinition(
@@ -153,14 +136,11 @@ def register(
         ToolDefinition(
             name="get_servicenow_knowledge_article",
             description=(
-                "Get a knowledge article's full text (HTML stripped to plain text) "
-                "by number (KB...) or sys_id."
+                "Get a knowledge article's full text (HTML stripped to plain text) by number (KB...) or sys_id."
             ),
             input_schema={
                 "type": "object",
-                "properties": {
-                    "article": {"type": "string", "description": "KB number or sys_id"}
-                },
+                "properties": {"article": {"type": "string", "description": "KB number or sys_id"}},
                 "required": ["article"],
             },
             source=_SOURCE,

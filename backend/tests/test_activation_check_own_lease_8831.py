@@ -19,10 +19,11 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import assignment_engine
-from app.services.assignment_activation_check import run_activation_check, without_own_hold
-from app.tools.base import CallableToolExecutor, CompositeToolExecutor, ToolDefinition, ToolResult
+from app.services.assignment_activation_check import (run_activation_check,
+                                                      without_own_hold)
+from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                            ToolDefinition, ToolResult)
 
 LEASE_CHECK = {
     "tool": "get_shared_state",

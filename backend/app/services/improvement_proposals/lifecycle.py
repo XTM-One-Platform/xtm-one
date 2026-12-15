@@ -42,44 +42,36 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import and_, or_, select
-
 from app.api.v1.helpers import can_manage, can_manage_as, get_user_group_ids
 from app.core.utils import format_exception_message
 from app.models.evaluation import EvaluationRun
-from app.models.improvement_proposal import (
-    EXPERIMENT_VERDICTS,
-    OPEN_STATUSES,
-    STATUS_APPLYING,
-    STATUS_FAILED,
-    STATUS_KEPT,
-    STATUS_PENDING_APPROVAL,
-    STATUS_REGRESSION_KEPT,
-    STATUS_REJECTED,
-    STATUS_ROLLED_BACK,
-    STATUS_SHADOW,
-    STATUS_WATCHING,
-    TARGET_OF,
-    TYPE_NEW_FLOW,
-    ImprovementProposal,
-)
+from app.models.improvement_proposal import (EXPERIMENT_VERDICTS,
+                                             OPEN_STATUSES, STATUS_APPLYING,
+                                             STATUS_FAILED, STATUS_KEPT,
+                                             STATUS_PENDING_APPROVAL,
+                                             STATUS_REGRESSION_KEPT,
+                                             STATUS_REJECTED,
+                                             STATUS_ROLLED_BACK, STATUS_SHADOW,
+                                             STATUS_WATCHING, TARGET_OF,
+                                             TYPE_NEW_FLOW,
+                                             ImprovementProposal)
 from app.services.audit import log_audit, log_system_audit
-from app.services.evaluation_comparison import NOISE_MARGIN_POINTS, compare_metric
+from app.services.evaluation_comparison import (NOISE_MARGIN_POINTS,
+                                                compare_metric)
 from app.services.health.availability import health_enabled
-from app.services.improvement_proposals.dedup import dedup_key, evidence_fingerprint
-from app.services.improvement_proposals.registry import (
-    ProposalHandler,
-    handler_for,
-    live_watched_types,
-    live_watcher_for,
-    self_watched_types,
-)
+from app.services.improvement_proposals.dedup import (dedup_key,
+                                                      evidence_fingerprint)
+from app.services.improvement_proposals.registry import (ProposalHandler,
+                                                         handler_for,
+                                                         live_watched_types,
+                                                         live_watcher_for,
+                                                         self_watched_types)
+from sqlalchemy import and_, or_, select
 
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.models.agent import Agent
     from app.models.user import User
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -92,7 +84,9 @@ _MAX_REFS = 200
 
 #: Where each status may go next; a terminal status stamps ``settled_at``.
 _TRANSITIONS: dict[str, frozenset[str]] = {
-    STATUS_PENDING_APPROVAL: frozenset({STATUS_REJECTED, STATUS_APPLYING, STATUS_SHADOW, STATUS_WATCHING, STATUS_FAILED}),
+    STATUS_PENDING_APPROVAL: frozenset(
+        {STATUS_REJECTED, STATUS_APPLYING, STATUS_SHADOW, STATUS_WATCHING, STATUS_FAILED}
+    ),
     STATUS_APPLYING: frozenset({STATUS_SHADOW, STATUS_WATCHING, STATUS_FAILED}),
     STATUS_SHADOW: frozenset({STATUS_WATCHING, STATUS_ROLLED_BACK, STATUS_FAILED}),
     STATUS_WATCHING: frozenset({STATUS_KEPT, STATUS_ROLLED_BACK, STATUS_REGRESSION_KEPT, STATUS_FAILED}),
@@ -169,9 +163,8 @@ def any_surface_enabled() -> bool:
 
 def surface_filter() -> Any:
     """``surface_enabled`` as a query predicate."""
-    from sqlalchemy import false, true
-
     from app.services.evaluation.availability import evaluation_enabled
+    from sqlalchemy import false, true
 
     return or_(
         and_(ImprovementProposal.author_agent_id.is_(None), true() if evaluation_enabled() else false()),
@@ -208,9 +201,7 @@ def _refs(refs: list[dict[str, Any]]) -> list[dict[str, str]]:
 # ---------------------------------------------------------------------------
 
 
-def approval_error(
-    handler: ProposalHandler, target: Any, user: User, user_group_ids: list[str] | None
-) -> str | None:
+def approval_error(handler: ProposalHandler, target: Any, user: User, user_group_ids: list[str] | None) -> str | None:
     """Why *user* may not approve or reject a change of *target*, or ``None`` (B11).
 
     The gate of a manual edit of the target, and one more rule for a target
@@ -264,9 +255,7 @@ def _unseen(proposal: ImprovementProposal) -> bool:
     )
 
 
-async def blocking_proposal_on(
-    db: AsyncSession, target_type: str, target_id: uuid.UUID
-) -> ImprovementProposal | None:
+async def blocking_proposal_on(db: AsyncSession, target_type: str, target_id: uuid.UUID) -> ImprovementProposal | None:
     """The open change that keeps a person from asking for another one: not one
     waiting unseen, which their request withdraws (``file_proposal``)."""
     proposal = await open_proposal_on(db, target_type, target_id)
@@ -305,9 +294,7 @@ async def file_proposal(
         raise ValueError("A proposal has one author: an agent or a person.")
     handler = _handler(spec.proposal_type)
     if author_agent is not None and spec.experiment_verdict not in EXPERIMENT_VERDICTS:
-        raise ProposalError(
-            422, "A proposal states its experiment's verdict, or that it is unmeasured."
-        )
+        raise ProposalError(422, "A proposal states its experiment's verdict, or that it is unmeasured.")
     target = await handler.load_target(db, spec.target_id, lock=False)
     if target is None:
         raise ProposalError(404, f"{handler.target_type.capitalize()} not found.")
@@ -471,9 +458,7 @@ async def approve(db: AsyncSession, *, user: User, proposal_id: uuid.UUID) -> Im
     return proposal
 
 
-async def reject(
-    db: AsyncSession, *, user: User, proposal_id: uuid.UUID, reason: str | None
-) -> ImprovementProposal:
+async def reject(db: AsyncSession, *, user: User, proposal_id: uuid.UUID, reason: str | None) -> ImprovementProposal:
     """Turn a change down; the target never changed (the caller commits)."""
     proposal, handler, target = await _decidable(db, user, proposal_id)
     proposal.status = STATUS_REJECTED
@@ -555,9 +540,7 @@ async def _regress(
         )
 
 
-async def settle(
-    db: AsyncSession, proposal: ImprovementProposal, *, now: datetime | None = None
-) -> SettleResult:
+async def settle(db: AsyncSession, proposal: ImprovementProposal, *, now: datetime | None = None) -> SettleResult:
     """Read the watch of a ``watching`` proposal and end it if it is over (the caller commits)."""
     unchanged = SettleResult(False, proposal.status)
     handler = handler_for(proposal.proposal_type)
@@ -707,4 +690,3 @@ async def settle_open_proposals(*, limit: int = _SETTLE_BATCH) -> int:
                     exc_info=True,
                 )
     return settled
-

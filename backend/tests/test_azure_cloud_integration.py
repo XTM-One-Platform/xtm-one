@@ -11,8 +11,8 @@ from typing import Any
 
 import httpx
 import pytest
-
-from app.api.v1.integration_catalog import PROVIDER_CATALOG, build_tools_for_provider
+from app.api.v1.integration_catalog import (PROVIDER_CATALOG,
+                                            build_tools_for_provider)
 from app.integrations.providers import azure_cloud as azure
 from app.services.integration_tools import PROVIDER_TOOLS
 from app.tools.base import CallableToolExecutor, ToolCall

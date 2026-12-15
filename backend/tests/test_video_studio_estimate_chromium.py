@@ -33,9 +33,10 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
 from app.services.builtin_tools.html_render import font_face_css
-from app.services.video_studio import compositor, frame_freeze, render_history, render_preflight, resources
+from app.services.video_studio import (compositor, frame_freeze,
+                                       render_history, render_preflight,
+                                       resources)
 from app.services.video_studio.spec import QUALITY_PRESETS
 from tests import video_studio_render_fixture as fixture
 
@@ -104,7 +105,15 @@ async def _render(made: fixture.Fixture, workdir: Path) -> dict:
             seconds=drawn - inserted,
             kinds=tracker.kinds(),
             scenes=tracker.scenes(),
-            stages={"media": 0.0, "inserts": inserted - began, "frames": drawn - inserted, "checks": checked - drawn, "audio": 0.0, "mux": 0.0, "store": 0.0},
+            stages={
+                "media": 0.0,
+                "inserts": inserted - began,
+                "frames": drawn - inserted,
+                "checks": checked - drawn,
+                "audio": 0.0,
+                "mux": 0.0,
+                "store": 0.0,
+            },
             total_seconds=checked - began,
             insert_seconds=sum(b - a for a, b in render_preflight.FrameKinds.of(document).inserts),
             encoder_threads=tracker.encoder_threads,
@@ -167,9 +176,17 @@ async def test_a_render_takes_within_20_percent_of_its_estimate_made_from_an_ear
     )
     # What a per-frame average of the first render would have said of the second, for the report.
     average = render_preflight.estimate(
-        frames=int(document["frames"]), size=(1280, 720), quality=QUALITY, pages=PAGES, cpus=resources.cpu_budget(), rate=rates, max_ranges=1
+        frames=int(document["frames"]),
+        size=(1280, 720),
+        quality=QUALITY,
+        pages=PAGES,
+        cpus=resources.cpu_budget(),
+        rate=rates,
+        max_ranges=1,
     )
-    runs = render_preflight.page_run_seconds(kinds, rates, size=(1280, 720), quality=QUALITY, pages=PAGES, cpus=resources.cpu_budget())
+    runs = render_preflight.page_run_seconds(
+        kinds, rates, size=(1280, 720), quality=QUALITY, pages=PAGES, cpus=resources.cpu_budget()
+    )
     drawn = await _render(second, second_dir)
     took = drawn["took"]
     report = (

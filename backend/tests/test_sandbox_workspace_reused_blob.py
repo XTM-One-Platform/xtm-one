@@ -14,10 +14,11 @@ import uuid
 from typing import Any
 
 import pytest
-
 from app.services.sandbox_workspace.manifest import CommitPlan, Limits
 from app.services.sandbox_workspace.session import WorkspaceSession
-from app.services.sandbox_workspace.store import BlobReleasedError, MemoryWorkspaceStore, WorkspaceScope
+from app.services.sandbox_workspace.store import (BlobReleasedError,
+                                                  MemoryWorkspaceStore,
+                                                  WorkspaceScope)
 
 MB = 1024 * 1024
 

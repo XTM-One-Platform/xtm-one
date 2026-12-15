@@ -37,14 +37,13 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
-from sqlalchemy import select
-
 from app.core.database import async_session
 from app.core.redis import redis_client
 from app.core.utils import format_exception_message
 from app.models.user import User
 from app.services import security_audit_finding_states as finding_states
 from app.services.notify import notify_web_user
+from sqlalchemy import select
 
 if TYPE_CHECKING:
     from app.api.v1.security_audit import AuditFinding

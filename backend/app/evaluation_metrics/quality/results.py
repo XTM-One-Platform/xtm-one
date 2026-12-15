@@ -24,20 +24,16 @@ guarantees identical bytes.
 import json
 from typing import Self
 
+from app.evaluation_metrics.core.contracts import (MACRO_CLASSES,
+                                                   POOLED_DENOMINATOR,
+                                                   POOLED_NUMERATOR, JSONValue,
+                                                   MetricDirection,
+                                                   MetricError, MetricRollup,
+                                                   MetricStatus,
+                                                   check_rollup_counts)
+from app.evaluation_metrics.core.serialization import (FrozenMapping,
+                                                       _empty_mapping)
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-
-from app.evaluation_metrics.core.contracts import (
-    MACRO_CLASSES,
-    POOLED_DENOMINATOR,
-    POOLED_NUMERATOR,
-    JSONValue,
-    MetricDirection,
-    MetricError,
-    MetricRollup,
-    MetricStatus,
-    check_rollup_counts,
-)
-from app.evaluation_metrics.core.serialization import FrozenMapping, _empty_mapping
 
 
 class MetricMetadata(BaseModel):
@@ -100,9 +96,7 @@ class ScoreResult(BaseModel):
         elif status is MetricStatus.unavailable:
             if value is not None:
                 raise ValueError("unavailable result requires value is None")
-        check_rollup_counts(
-            self.metadata.rollup, status is MetricStatus.scored, value, self.detail, scale=100.0
-        )
+        check_rollup_counts(self.metadata.rollup, status is MetricStatus.scored, value, self.detail, scale=100.0)
         return self
 
     def to_dict(self) -> dict[str, JSONValue]:

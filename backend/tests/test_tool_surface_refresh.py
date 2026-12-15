@@ -5,17 +5,11 @@ from __future__ import annotations
 from collections.abc import Callable
 
 import pytest
-
-from app.services.tool_surface_refresh import IntegrationSurfaceRefresher, integration_tool_names
-from app.tools.base import (
-    CompositeToolExecutor,
-    FileContext,
-    ScopedToolExecutor,
-    ToolCall,
-    ToolDefinition,
-    ToolExecutor,
-    ToolResult,
-)
+from app.services.tool_surface_refresh import (IntegrationSurfaceRefresher,
+                                               integration_tool_names)
+from app.tools.base import (CompositeToolExecutor, FileContext,
+                            ScopedToolExecutor, ToolCall, ToolDefinition,
+                            ToolExecutor, ToolResult)
 
 
 def _tool(name: str, source: str = "builtin") -> ToolDefinition:

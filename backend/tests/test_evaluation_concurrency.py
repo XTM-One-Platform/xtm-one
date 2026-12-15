@@ -9,7 +9,6 @@ caps the number of runs in flight so the provider stays busy without thrashing.
 import asyncio
 
 import pytest
-
 from app.services.evaluation_engine import _gather_runs_bounded
 
 
@@ -128,9 +127,7 @@ async def test_concurrent_batch_completions_converge_on_one_basis():
                 r.model_id: r.performance_score
                 for r in (
                     await session.execute(
-                        EvaluationRun.__table__.select().where(
-                            EvaluationRun.evaluation_id == evaluation_id
-                        )
+                        EvaluationRun.__table__.select().where(EvaluationRun.evaluation_id == evaluation_id)
                     )
                 ).all()
             }
@@ -144,9 +141,7 @@ async def test_concurrent_batch_completions_converge_on_one_basis():
                 r.model_id: r.performance_score
                 for r in (
                     await session.execute(
-                        EvaluationRun.__table__.select().where(
-                            EvaluationRun.evaluation_id == evaluation_id
-                        )
+                        EvaluationRun.__table__.select().where(EvaluationRun.evaluation_id == evaluation_id)
                     )
                 ).all()
             }
@@ -180,9 +175,8 @@ async def test_recovery_recomputes_every_stranded_run_in_one_pass(monkeypatch):
     from app.models.agent import Agent
     from app.models.evaluation import Evaluation, EvaluationRun
     from app.services.evaluation_engine import _compute_run_headlines
-    from app.services.orchestration_adapters.evaluation import (
-        _recover_stranded_headlines,
-    )
+    from app.services.orchestration_adapters.evaluation import \
+        _recover_stranded_headlines
     from tests.test_evaluation_aggregation import _make_db, _seed_perf_run
 
     sessionmaker, cleanup = await _make_db()
@@ -206,9 +200,7 @@ async def test_recovery_recomputes_every_stranded_run_in_one_pass(monkeypatch):
         # Give the sibling its headlines up front, as a normal completion
         # would — this is the run recovery must leave alone.
         async with sessionmaker() as session:
-            await _compute_run_headlines(
-                session, evaluation_id, batch_run_ids=[str(healthy_id)]
-            )
+            await _compute_run_headlines(session, evaluation_id, batch_run_ids=[str(healthy_id)])
             await session.commit()
             healthy_before = (await session.get(EvaluationRun, healthy_id)).headline_details
 
@@ -267,9 +259,8 @@ async def test_recovery_catches_a_partially_stranded_run(monkeypatch):
     from app.models.agent import Agent
     from app.models.evaluation import Evaluation, EvaluationRun
     from app.services.evaluation_engine import _compute_run_headlines
-    from app.services.orchestration_adapters.evaluation import (
-        _recover_stranded_headlines,
-    )
+    from app.services.orchestration_adapters.evaluation import \
+        _recover_stranded_headlines
     from tests.test_evaluation_aggregation import _make_db, _seed_perf_run
 
     sessionmaker, cleanup = await _make_db()
@@ -293,9 +284,7 @@ async def test_recovery_catches_a_partially_stranded_run(monkeypatch):
         # `stranded` — which is exactly what leaves `stranded` with a
         # non-NULL `headline_details` missing `quality_metric_keys`.
         async with sessionmaker() as session:
-            await _compute_run_headlines(
-                session, evaluation_id, batch_run_ids=[str(sibling_id)]
-            )
+            await _compute_run_headlines(session, evaluation_id, batch_run_ids=[str(sibling_id)])
             await session.commit()
             partially_stranded = await session.get(EvaluationRun, stranded_id)
             assert partially_stranded.headline_details is not None
@@ -318,9 +307,8 @@ async def test_recovery_never_touches_another_evaluations_runs(monkeypatch):
     """Recovery for one evaluation must never read or modify another."""
     from app.models.agent import Agent
     from app.models.evaluation import Evaluation, EvaluationRun
-    from app.services.orchestration_adapters.evaluation import (
-        _recover_stranded_headlines,
-    )
+    from app.services.orchestration_adapters.evaluation import \
+        _recover_stranded_headlines
     from tests.test_evaluation_aggregation import _make_db, _seed_perf_run
 
     sessionmaker, cleanup = await _make_db()
@@ -356,9 +344,8 @@ async def test_recovery_leaves_a_legitimately_blank_run_untouched(monkeypatch):
     from app.models.agent import Agent
     from app.models.evaluation import Evaluation, EvaluationRun
     from app.services.evaluation_engine import _compute_run_headlines
-    from app.services.orchestration_adapters.evaluation import (
-        _recover_stranded_headlines,
-    )
+    from app.services.orchestration_adapters.evaluation import \
+        _recover_stranded_headlines
     from tests.test_evaluation_aggregation import _make_db, _seed_perf_run
 
     sessionmaker, cleanup = await _make_db()
@@ -394,10 +381,10 @@ async def test_recovery_leaves_a_legitimately_blank_run_untouched(monkeypatch):
 async def test_recovery_is_idempotent_across_repeated_interruptions(monkeypatch):
     """A zero-results run recovered once must not be reselected on a later pass."""
     from app.models.evaluation import EvaluationRun as _Run
-    from app.services.orchestration_adapters.evaluation import (
-        _recover_stranded_headlines,
-    )
-    from tests.test_evaluation_aggregation import _make_db, _seed_performance_runs
+    from app.services.orchestration_adapters.evaluation import \
+        _recover_stranded_headlines
+    from tests.test_evaluation_aggregation import (_make_db,
+                                                   _seed_performance_runs)
 
     sessionmaker, cleanup = await _make_db()
     try:
@@ -438,9 +425,8 @@ async def test_recovery_degrades_gracefully_with_no_comparison_basis(monkeypatch
     from app.models.agent import Agent
     from app.models.evaluation import Evaluation
     from app.models.evaluation import EvaluationRun as _Run
-    from app.services.orchestration_adapters.evaluation import (
-        _recover_stranded_headlines,
-    )
+    from app.services.orchestration_adapters.evaluation import \
+        _recover_stranded_headlines
     from tests.test_evaluation_aggregation import _make_db, _seed_perf_run
 
     sessionmaker, cleanup = await _make_db()

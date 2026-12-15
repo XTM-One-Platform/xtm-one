@@ -32,10 +32,8 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from app.services.agentschema.spec import (
-    AGENTSCHEMA_KNOWN_KINDS,
-    AgentSchemaError,
-)
+from app.services.agentschema.spec import (AGENTSCHEMA_KNOWN_KINDS,
+                                           AgentSchemaError)
 
 #: Wire values for the detected/requested format. Used by the export ``format``
 #: query parameter, the import response, audit-log details and telemetry, so
@@ -125,10 +123,7 @@ def validate_native_bundle(data: dict[str, Any]) -> list[str]:
 
     version = data.get("version")
     if not isinstance(version, int):
-        problems.append(
-            f"version: expected one of {SUPPORTED_NATIVE_VERSIONS}, got "
-            f"{version!r}."
-        )
+        problems.append(f"version: expected one of {SUPPORTED_NATIVE_VERSIONS}, got {version!r}.")
     elif version not in SUPPORTED_NATIVE_VERSIONS:
         problems.append(
             f"version: unsupported export version {version} (this platform reads "
@@ -137,16 +132,11 @@ def validate_native_bundle(data: dict[str, Any]) -> list[str]:
 
     export_type = data.get("export_type", "agent")
     if export_type != "agent":
-        problems.append(
-            f"export_type: unsupported export type {export_type!r} (expected 'agent')."
-        )
+        problems.append(f"export_type: unsupported export type {export_type!r} (expected 'agent').")
 
     agent = data.get("agent")
     if not isinstance(agent, dict):
-        problems.append(
-            f"agent: expected an object describing the agent, got "
-            f"{type(agent).__name__}."
-        )
+        problems.append(f"agent: expected an object describing the agent, got {type(agent).__name__}.")
     elif not str(agent.get("name") or "").strip():
         problems.append("agent/name: an agent name is required.")
 
@@ -165,8 +155,7 @@ def validate_native_bundle(data: dict[str, Any]) -> list[str]:
 
     if problems:
         raise AgentSchemaError(
-            "This file was detected as an XTM One agent bundle but it is not "
-            "valid:",
+            "This file was detected as an XTM One agent bundle but it is not valid:",
             problems,
         )
     notes: list[str] = []

@@ -25,7 +25,6 @@ import contextlib
 from types import SimpleNamespace
 
 import pytest
-
 from app.services.video_studio import preview_picture
 
 

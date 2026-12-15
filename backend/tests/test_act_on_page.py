@@ -9,7 +9,6 @@ import json
 import re
 
 import pytest
-
 from app.services.builtin_tools import page_actions as pa
 
 REPORTS = '# Dashboard — /dashboard\n[e1] link "Analyses"\n[e2] link "Reports"\n[e3] searchbox "Search"'
@@ -35,8 +34,18 @@ class _Page:
 
 @pytest.fixture
 def harness(monkeypatch):
-    state: dict = {"page": None, "picks": [], "questions": [], "events": [], "pending": None, "context": None,
-                   "gate": "moves", "gates": [], "reached": [], "claims": {}}
+    state: dict = {
+        "page": None,
+        "picks": [],
+        "questions": [],
+        "events": [],
+        "pending": None,
+        "context": None,
+        "gate": "moves",
+        "gates": [],
+        "reached": [],
+        "claims": {},
+    }
 
     async def _set_pending(_conv, action_id):
         state["pending"] = action_id
@@ -111,6 +120,7 @@ def harness(monkeypatch):
     monkeypatch.setattr("app.services.chat_turn_guard.clear_pending_page_action", _clear)
     monkeypatch.setattr("app.services.chat_turn_guard.await_page_action_result", _await)
     monkeypatch.setattr("app.tools.tool_events.emit_tool_event", _emit)
+
     async def _context(_db, **_kw):
         return state["context"]
 
@@ -171,9 +181,16 @@ async def test_a_closed_menu_can_be_opened_then_its_item_clicked(harness):
     # OpenCTI's sections list their pages only in a menu that opens on hover.
     closed = '# Home — /dashboard\n[e1] link "Analyses" (menu) -> /dashboard/analyses'
     opened = closed.replace("(menu)", "(expanded)") + '\n[e2] menuitem "Groupements" -> /dashboard/analyses/groupings'
-    page = _Page(closed, opened, '# Groupings — /dashboard/analyses/groupings\n[e1] link "Analyses" (menu) -> /dashboard/analyses')
+    page = _Page(
+        closed,
+        opened,
+        '# Groupings — /dashboard/analyses/groupings\n[e1] link "Analyses" (menu) -> /dashboard/analyses',
+    )
     await _run(harness, page, ["open:e1", "click:e2", "done"])
-    assert harness["questions"][0]["choices"]["open:e1"] == 'open the menu of link "Analyses" (menu) -> /dashboard/analyses'
+    assert (
+        harness["questions"][0]["choices"]["open:e1"]
+        == 'open the menu of link "Analyses" (menu) -> /dashboard/analyses'
+    )
     assert "open:e2" not in harness["questions"][1]["choices"]
     assert page.frames[1:] == [{"type": "open", "ref": "e1"}, {"type": "click", "ref": "e2"}]
 
@@ -310,6 +327,7 @@ async def test_a_large_page_is_asked_in_groups_then_among_the_picks(harness):
 @pytest.mark.asyncio
 async def test_picks_that_do_not_fit_one_question_are_grouped_again(harness, monkeypatch):
     monkeypatch.setattr(pa, "MAX_CONSIDERED_OPTIONS", 1000)
+
     # Every group answers, so 300 options leave 20 picks: one question more
     # than the closing round can hold.
     def pick(choices):
@@ -354,6 +372,7 @@ async def test_a_long_page_is_cut_for_the_decision_model(harness):
 async def test_each_question_fits_the_decision_models_context(harness):
     harness["context"] = 2048
     long = _links(120, name="Intrusion set number {i} with a long name")
+
     def pick(choices):
         if pa.NOT_YET in choices:
             return pa.NOT_YET
@@ -435,9 +454,7 @@ async def test_a_moves_verdict_at_the_minimum_confidence_lets_the_click_through(
 
 
 def test_a_call_with_submit_always_asks_a_person():
-    defs, _ = pa.build_page_action_tools(
-        None, user_id="u1", conversation_id="c1", model="clef-flash", provider_id=None
-    )
+    defs, _ = pa.build_page_action_tools(None, user_id="u1", conversation_id="c1", model="clef-flash", provider_id=None)
     assert defs[0].always_ask_argument == "submit"
     assert defs[0].input_schema["properties"]["submit"]["type"] == "boolean"
 

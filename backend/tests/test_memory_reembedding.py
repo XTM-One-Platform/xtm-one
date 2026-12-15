@@ -22,7 +22,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
-
 from app.models.agent_memory_entry import AgentMemoryEntry
 from app.services import persistent_memory
 
@@ -560,9 +559,7 @@ def test_stale_embedding_clause_skips_dimension_mismatch_when_unset():
     flagged stale just because their dimension differs from a default."""
     with_dims = _compiled(persistent_memory._stale_embedding_clause("m", 1536))
     without_dims = _compiled(persistent_memory._stale_embedding_clause("m", None))
-    assert with_dims.count("embedding_dimensions") > without_dims.count(
-        "embedding_dimensions"
-    )
+    assert with_dims.count("embedding_dimensions") > without_dims.count("embedding_dimensions")
 
 
 # ---------------------------------------------------------------------------
@@ -665,9 +662,7 @@ def _update_entry_fixtures():
     user = SimpleNamespace(id=uuid.uuid4(), role="user", is_admin=False)
     # The user owns the agent (``user_id == user.id``) so the per-user
     # memory scope filter (MEM-1, merged from main) grants full visibility.
-    agent = SimpleNamespace(
-        id=agent_uuid, user_id=user.id, is_company_managed=False, name="A"
-    )
+    agent = SimpleNamespace(id=agent_uuid, user_id=user.id, is_company_managed=False, name="A")
     entry = AgentMemoryEntry(
         id=uuid.uuid4(),
         agent_id=agent_uuid,
@@ -700,7 +695,12 @@ async def test_update_memory_entry_stamps_provenance_on_success():
         ),
     ):
         await api.update_memory_entry(
-            AGENT_ID, str(entry.id), body, None, user=user, db=db  # type: ignore[arg-type]
+            AGENT_ID,
+            str(entry.id),
+            body,
+            None,
+            user=user,
+            db=db,  # type: ignore[arg-type]
         )
 
     assert entry.content == "new content"
@@ -729,7 +729,12 @@ async def test_update_memory_entry_nulls_provenance_on_embed_failure():
         ),
     ):
         await api.update_memory_entry(
-            AGENT_ID, str(entry.id), body, None, user=user, db=db  # type: ignore[arg-type]
+            AGENT_ID,
+            str(entry.id),
+            body,
+            None,
+            user=user,
+            db=db,  # type: ignore[arg-type]
         )
 
     assert entry.content == "new content"
@@ -760,7 +765,12 @@ async def test_update_memory_entry_strips_null_bytes():
         ),
     ):
         await api.update_memory_entry(
-            AGENT_ID, str(entry.id), body, None, user=user, db=db  # type: ignore[arg-type]
+            AGENT_ID,
+            str(entry.id),
+            body,
+            None,
+            user=user,
+            db=db,  # type: ignore[arg-type]
         )
 
     assert entry.content == "new content"

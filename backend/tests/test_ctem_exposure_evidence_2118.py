@@ -11,7 +11,6 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
-
 from app.api.v1.ctem_cases import CaseValidation
 from app.models.ctem_case import CtemCase
 from app.services import ctem_case_loop as loop

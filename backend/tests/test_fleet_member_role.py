@@ -17,7 +17,6 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import pytest
-
 from app.models.fleet import FLEET_ROLE_MEMBER
 from app.services import fleet_doc_generation as gen
 from app.services.builtin_tools import fleets as fleet_tools

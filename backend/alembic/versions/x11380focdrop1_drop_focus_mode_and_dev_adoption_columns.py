@@ -50,14 +50,10 @@ import logging
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-
 from alembic import op
-from app.core.migration_ddl import (
-    applied_before_this_run,
-    run_starting_heads,
-    set_lock_timeout,
-    terminate_lock_holders,
-)
+from app.core.migration_ddl import (applied_before_this_run,
+                                    run_starting_heads, set_lock_timeout,
+                                    terminate_lock_holders)
 
 # revision identifiers, used by Alembic.
 revision: str = "x11380focdrop1"

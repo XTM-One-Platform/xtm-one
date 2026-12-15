@@ -17,8 +17,8 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-
-from app.core.utils import next_cron_run, schedule_base, validate_schedule_trigger_config
+from app.core.utils import (next_cron_run, schedule_base,
+                            validate_schedule_trigger_config)
 from app.services import autonomous
 
 

@@ -7,10 +7,12 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-
 from app.services.agent_accounts import providers
 from app.services.agent_accounts.events import AccountEvent
-from app.services.agent_accounts.providers import InboundNotification, ProviderError, ProviderSession, get_provider
+from app.services.agent_accounts.providers import (InboundNotification,
+                                                   ProviderError,
+                                                   ProviderSession,
+                                                   get_provider)
 from app.services.agent_accounts.providers import microsoft_graph as graph
 from app.services.agent_accounts.providers import microsoft_teams as teams
 from app.services.agent_accounts.rules import ChannelTarget, ListeningPlan
@@ -55,14 +57,27 @@ def _session() -> ProviderSession:
     return ProviderSession(token="token", account_external_id=ME)
 
 
-def _message(msg_id: str, *, author: str = "alice-id", name: str = "Alice", text: str = "Hello",
-             mentions: list[str] | None = None, reply_to: str | None = None, minutes: int = 0, app: bool = False):
-    sender = {"application": {"id": "bot", "displayName": "Bot"}} if app else {"user": {"id": author, "displayName": name}}
+def _message(
+    msg_id: str,
+    *,
+    author: str = "alice-id",
+    name: str = "Alice",
+    text: str = "Hello",
+    mentions: list[str] | None = None,
+    reply_to: str | None = None,
+    minutes: int = 0,
+    app: bool = False,
+):
+    sender = (
+        {"application": {"id": "bot", "displayName": "Bot"}} if app else {"user": {"id": author, "displayName": name}}
+    )
     return {
         "id": msg_id,
         "messageType": "message",
         "replyToId": reply_to,
-        "createdDateTime": (datetime(2026, 10, 6, 9, 0, tzinfo=UTC) + timedelta(minutes=minutes)).isoformat().replace("+00:00", "Z"),
+        "createdDateTime": (datetime(2026, 10, 6, 9, 0, tzinfo=UTC) + timedelta(minutes=minutes))
+        .isoformat()
+        .replace("+00:00", "Z"),
         "from": sender,
         "body": {"contentType": "html", "content": f"<p>{text}</p>"},
         "mentions": [{"mentioned": {"user": {"id": m}}} for m in (mentions or [])],
@@ -82,14 +97,24 @@ def test_the_graph_validation_handshake_is_echoed():
 def test_notifications_are_parsed_and_malformed_ones_refused():
     provider = teams.MicrosoftTeamsProvider()
     body = json.dumps(
-        {"value": [
-            {"subscriptionId": "s1", "clientState": "c1", "resource": "chats('19:a')/messages('1')", "changeType": "created"},
-            {"subscriptionId": "s2", "clientState": "c2", "lifecycleEvent": "reauthorizationRequired"},
-            {"subscriptionId": "s3"},
-        ]}
+        {
+            "value": [
+                {
+                    "subscriptionId": "s1",
+                    "clientState": "c1",
+                    "resource": "chats('19:a')/messages('1')",
+                    "changeType": "created",
+                },
+                {"subscriptionId": "s2", "clientState": "c2", "lifecycleEvent": "reauthorizationRequired"},
+                {"subscriptionId": "s3"},
+            ]
+        }
     ).encode()
     entries = provider.parse_notifications(body)
-    assert [(e.subscription_id, e.lifecycle_event) for e in entries] == [("s1", None), ("s2", "reauthorizationRequired")]
+    assert [(e.subscription_id, e.lifecycle_event) for e in entries] == [
+        ("s1", None),
+        ("s2", "reauthorizationRequired"),
+    ]
     for bad in (b"[]", b"{}", b'{"value": ["x"]}', b"not json"):
         with pytest.raises(ValueError):
             provider.parse_notifications(bad)
@@ -104,10 +129,16 @@ async def test_a_chat_notification_becomes_an_event_read_back_with_the_accounts_
             ("GET", f"{GRAPH}/users/alice-id"): {"mail": "alice@example.com"},
         },
     )
-    entry = InboundNotification("s1", "c1", None, {"resource": "chats('19:a@thread.v2')/messages('1')", "changeType": "created"})
+    entry = InboundNotification(
+        "s1", "c1", None, {"resource": "chats('19:a@thread.v2')/messages('1')", "changeType": "created"}
+    )
     event = await provider.event_from_notification(_session(), entry)
     assert event is not None
-    assert (event.conversation_type, event.conversation_id, event.thread_id) == ("group", "19:a@thread.v2", "19:a@thread.v2")
+    assert (event.conversation_type, event.conversation_id, event.thread_id) == (
+        "group",
+        "19:a@thread.v2",
+        "19:a@thread.v2",
+    )
     assert event.mentions_account and not event.from_account and not event.from_application
     assert event.sender_email == "alice@example.com" and event.text == "Hello"
     assert event.route == {"kind": "chat", "chat_id": "19:a@thread.v2"}
@@ -115,7 +146,9 @@ async def test_a_chat_notification_becomes_an_event_read_back_with_the_accounts_
 
 
 async def test_the_sender_is_known_by_their_mail_address_and_their_sign_in_name(monkeypatch):
-    replies = iter([ProviderError("throttled"), {"mail": "alice@example.com", "userPrincipalName": "Alice.Smith@corp.example"}])
+    replies = iter(
+        [ProviderError("throttled"), {"mail": "alice@example.com", "userPrincipalName": "Alice.Smith@corp.example"}]
+    )
 
     def _user(_params, _payload):
         reply = next(replies)
@@ -151,8 +184,12 @@ async def test_the_accounts_own_message_and_an_apps_message_are_flagged(monkeypa
             ("GET", f"{GRAPH}/chats/c1"): {"chatType": "oneOnOne"},
         },
     )
-    own = await provider.event_from_notification(_session(), InboundNotification("s", "c", None, {"resource": "chats('c1')/messages('1')"}))
-    app = await provider.event_from_notification(_session(), InboundNotification("s", "c", None, {"resource": "chats('c1')/messages('2')"}))
+    own = await provider.event_from_notification(
+        _session(), InboundNotification("s", "c", None, {"resource": "chats('c1')/messages('1')"})
+    )
+    app = await provider.event_from_notification(
+        _session(), InboundNotification("s", "c", None, {"resource": "chats('c1')/messages('2')"})
+    )
     assert own.from_account and own.conversation_type == "direct"
     assert app.from_application
 
@@ -169,9 +206,13 @@ async def test_a_channel_reply_takes_its_thread_from_graph_never_from_the_notifi
             ("GET", f"{GRAPH}/users/alice-id"): {"mail": "a@x"},
         },
     )
-    forged = InboundNotification("s", "c", None, {"resource": "teams('t1')/channels('ch1')/messages('root')/replies('r1')"})
+    forged = InboundNotification(
+        "s", "c", None, {"resource": "teams('t1')/channels('ch1')/messages('root')/replies('r1')"}
+    )
     assert await provider.event_from_notification(_session(), forged) is None
-    real = InboundNotification("s", "c", None, {"resource": "teams('t1')/channels('ch1')/messages('root')/replies('r2')"})
+    real = InboundNotification(
+        "s", "c", None, {"resource": "teams('t1')/channels('ch1')/messages('root')/replies('r2')"}
+    )
     event = await provider.event_from_notification(_session(), real)
     assert event.conversation_type == "channel" and event.thread_id == "ch1:root"
     assert event.conversation_name == "Ops > Incidents"
@@ -191,7 +232,9 @@ async def test_the_subscriptions_follow_the_listening_plan(monkeypatch):
         monkeypatch,
         {
             ("GET", f"{GRAPH}/me/joinedTeams"): {"value": [{"id": "t1", "displayName": "Ops"}]},
-            ("GET", f"{GRAPH}/teams/t1/channels"): {"value": [{"id": "ch1", "displayName": "A"}, {"id": "ch2", "displayName": "B"}]},
+            ("GET", f"{GRAPH}/teams/t1/channels"): {
+                "value": [{"id": "ch1", "displayName": "A"}, {"id": "ch2", "displayName": "B"}]
+            },
         },
     )
     plan = ListeningPlan(
@@ -225,9 +268,12 @@ async def test_every_channel_the_rules_cover_but_no_subscription_hears_is_named_
     provider, _ = _provider(
         monkeypatch,
         {
-            ("GET", f"{GRAPH}/me/joinedTeams"): {"value": [
-                {"id": "t1", "displayName": "Filigran"}, {"id": "t2", "displayName": "Locked"},
-            ]},
+            ("GET", f"{GRAPH}/me/joinedTeams"): {
+                "value": [
+                    {"id": "t1", "displayName": "Filigran"},
+                    {"id": "t2", "displayName": "Locked"},
+                ]
+            },
             ("GET", f"{GRAPH}/teams/t1/channels"): {"value": channels},
             ("GET", f"{GRAPH}/teams/t2/channels"): _refused,
         },
@@ -246,7 +292,10 @@ async def test_every_channel_the_rules_cover_but_no_subscription_hears_is_named_
     assert "first 50 channels" in unheard[1].detail and "refused to list" in unheard[3].detail
     # The same reasons as codes the frontend words in the viewer's language.
     assert [u.note for u in unheard] == [
-        "channel_without_team", "past_channel_cap", "past_channel_cap", "team_channels_unlisted",
+        "channel_without_team",
+        "past_channel_cap",
+        "past_channel_cap",
+        "team_channels_unlisted",
     ]
     assert unheard[1].note_values == {"limit": teams.MAX_DISCOVERED_CHANNELS}
     # The subscriptions alone are the same list.
@@ -259,11 +308,13 @@ async def test_a_reply_to_a_root_post_is_read_in_its_thread_and_routed_back_to_i
     provider, _ = _provider(
         monkeypatch,
         {
-            ("GET", f"{base}/replies"): {"value": [
-                _message("1793615178741", reply_to="1792649781277", text="one more", minutes=86),
-                _message("1793615154387", reply_to="1792649781277", text="follow-up", minutes=85),
-                _message("1793614978045", author=ME, name="Me", reply_to="1792649781277", text="owner", minutes=82),
-            ]},
+            ("GET", f"{base}/replies"): {
+                "value": [
+                    _message("1793615178741", reply_to="1792649781277", text="one more", minutes=86),
+                    _message("1793615154387", reply_to="1792649781277", text="follow-up", minutes=85),
+                    _message("1793614978045", author=ME, name="Me", reply_to="1792649781277", text="owner", minutes=82),
+                ]
+            },
             ("GET", f"{GRAPH}/teams/t1"): {"displayName": "Filigran"},
             ("GET", f"{GRAPH}/teams/t1/channels/ch1"): {"displayName": "AI for Enterprise"},
             ("GET", f"{GRAPH}/users/alice-id"): {"mail": "a@x"},
@@ -291,7 +342,14 @@ class _Response:
 
 @pytest.mark.parametrize(
     ("status", "kind"),
-    [(401, "reauthorize"), (403, "refused"), (404, "not_found"), (429, "throttled"), (503, "unavailable"), (400, "error")],
+    [
+        (401, "reauthorize"),
+        (403, "refused"),
+        (404, "not_found"),
+        (429, "throttled"),
+        (503, "unavailable"),
+        (400, "error"),
+    ],
 )
 def test_a_graph_failure_says_what_can_be_done_from_its_status_and_keeps_graphs_words(status, kind):
     words = "Operation: Create; Exception: [Status Code: Forbidden; Reason: anything]"
@@ -304,7 +362,9 @@ def test_a_graph_failure_says_what_can_be_done_from_its_status_and_keeps_graphs_
 def test_a_conversation_is_one_slot_whatever_filter_or_spelling_its_resource_has():
     provider = teams.MicrosoftTeamsProvider()
     mention = f"/teams/T1/channels/19:A@thread.tacv2/messages?$filter=mentions/any(u: u/mentioned/user/id eq '{ME}')"
-    assert provider.subscription_slot(mention) == provider.subscription_slot("teams/t1/channels/19:a@thread.tacv2/messages")
+    assert provider.subscription_slot(mention) == provider.subscription_slot(
+        "teams/t1/channels/19:a@thread.tacv2/messages"
+    )
     assert provider.subscription_slot(mention) != provider.subscription_slot("/teams/t1/channels/other/messages")
 
 
@@ -313,12 +373,14 @@ async def test_a_followed_thread_brings_its_new_replies_oldest_first(monkeypatch
     provider, fake = _provider(
         monkeypatch,
         {
-            ("GET", f"{base}/replies"): {"value": [
-                _message("r3", reply_to="root", text="and now?", minutes=30),
-                _message("r2", reply_to="root", text="thanks", minutes=20),
-                _message("r1", reply_to="root", text="before the answer", minutes=5),
-                _message("x", reply_to="elsewhere", minutes=25),
-            ]},
+            ("GET", f"{base}/replies"): {
+                "value": [
+                    _message("r3", reply_to="root", text="and now?", minutes=30),
+                    _message("r2", reply_to="root", text="thanks", minutes=20),
+                    _message("r1", reply_to="root", text="before the answer", minutes=5),
+                    _message("x", reply_to="elsewhere", minutes=25),
+                ]
+            },
             ("GET", f"{GRAPH}/teams/t1"): {"displayName": "Ops"},
             ("GET", f"{GRAPH}/teams/t1/channels/ch1"): {"displayName": "Incidents"},
             ("GET", f"{GRAPH}/users/alice-id"): {"mail": "a@x"},
@@ -328,7 +390,8 @@ async def test_a_followed_thread_brings_its_new_replies_oldest_first(monkeypatch
     since = datetime(2026, 10, 6, 9, 10, tzinfo=UTC)
     events = await provider.thread_messages_since(_session(), route, since)
     assert [(e.message_id, e.thread_id, e.conversation_type) for e in events] == [
-        ("r2", "ch1:root", "channel"), ("r3", "ch1:root", "channel"),
+        ("r2", "ch1:root", "channel"),
+        ("r3", "ch1:root", "channel"),
     ]
     assert events[0].route == route and events[0].conversation_name == "Ops > Incidents"
     assert await provider.thread_messages_since(_session(), {"kind": "chat", "chat_id": "c1"}, since) == []
@@ -339,8 +402,11 @@ async def test_a_subscription_needs_an_https_address(monkeypatch):
     provider, fake = _provider(monkeypatch, {})
     with pytest.raises(ProviderError, match="HTTPS"):
         await provider.create_subscription(
-            _session(), "/users/x/chats/getAllMessages",
-            notification_url="http://localhost/x", lifecycle_url="http://localhost/x", client_state="s",
+            _session(),
+            "/users/x/chats/getAllMessages",
+            notification_url="http://localhost/x",
+            lifecycle_url="http://localhost/x",
+            client_state="s",
         )
     assert fake.calls == []
 
@@ -350,8 +416,11 @@ async def test_a_subscription_is_created_with_a_lifecycle_url_and_no_resource_da
         monkeypatch, {("POST", f"{GRAPH}/subscriptions"): {"id": "sub-1", "expirationDateTime": "2026-10-09T09:00:00Z"}}
     )
     created = await provider.create_subscription(
-        _session(), "/users/x/chats/getAllMessages",
-        notification_url="https://p/x", lifecycle_url="https://p/x?lifecycle=1", client_state="secret",
+        _session(),
+        "/users/x/chats/getAllMessages",
+        notification_url="https://p/x",
+        lifecycle_url="https://p/x?lifecycle=1",
+        client_state="secret",
     )
     assert created.external_id == "sub-1"
     payload = fake.calls[0][3]
@@ -369,9 +438,12 @@ async def test_a_reply_goes_to_the_chat_or_the_channel_thread(monkeypatch):
         },
     )
     assert await provider.send_reply(_session(), {"kind": "chat", "chat_id": "c1"}, "**Hi**") == "new-1"
-    assert await provider.send_reply(
-        _session(), {"kind": "channel", "team_id": "t1", "channel_id": "ch1", "root_id": "root"}, "Hi"
-    ) == "new-2"
+    assert (
+        await provider.send_reply(
+            _session(), {"kind": "channel", "team_id": "t1", "channel_id": "ch1", "root_id": "root"}, "Hi"
+        )
+        == "new-2"
+    )
     body = fake.calls[0][3]["body"]
     assert body["contentType"] == "html" and "<strong>Hi</strong>" in body["content"]
 
@@ -382,9 +454,7 @@ CHAT_ITEM = f"{GRAPH}/me/drive/items/item-1"
 
 
 def test_file_markers_are_split_from_the_text_each_id_once():
-    text, ids = providers.split_file_markers(
-        f"Here is the report.\n\n[[FILE:{FILE_ID.upper()}]]\n[[file:{FILE_ID}]]"
-    )
+    text, ids = providers.split_file_markers(f"Here is the report.\n\n[[FILE:{FILE_ID.upper()}]]\n[[file:{FILE_ID}]]")
     assert text == "Here is the report."
     assert ids == [FILE_ID]
     assert providers.split_file_markers("No file") == ("No file", [])
@@ -405,14 +475,16 @@ def test_a_reference_attachment_needs_the_etag_guid_and_a_url():
 def _chat_file_routes(granted: list[str]) -> dict:
     return {
         ("GET", CHAT_ITEM): {"id": "item-1", "name": "r.pdf", "eTag": ETAG, "webDavUrl": "https://x/dav/r.pdf"},
-        ("GET", f"{GRAPH}/chats/c1/members"): {"value": [
-            {"userId": ME, "displayName": "Agent"},
-            {"userId": "alice-id", "displayName": "Alice", "email": "alice@contoso.com"},
-        ]},
+        ("GET", f"{GRAPH}/chats/c1/members"): {
+            "value": [
+                {"userId": ME, "displayName": "Agent"},
+                {"userId": "alice-id", "displayName": "Alice", "email": "alice@contoso.com"},
+            ]
+        },
         ("POST", f"{CHAT_ITEM}/invite"): {"value": []},
-        ("GET", f"{CHAT_ITEM}/permissions"): {"value": [
-            {"roles": ["read"], "grantedToV2": {"user": {"id": uid}}} for uid in granted
-        ]},
+        ("GET", f"{CHAT_ITEM}/permissions"): {
+            "value": [{"roles": ["read"], "grantedToV2": {"user": {"id": uid}}} for uid in granted]
+        },
         ("POST", f"{GRAPH}/chats/c1/messages"): {"id": "new-1"},
     }
 
@@ -471,11 +543,17 @@ async def test_a_reply_file_that_cannot_be_uploaded_or_read_is_named(monkeypatch
 
 async def test_a_channel_reply_file_goes_to_the_channel_files_folder(monkeypatch):
     item = f"{GRAPH}/drives/d1/items/item-1"
-    provider, fake = _provider(monkeypatch, {
-        ("GET", f"{GRAPH}/teams/t1/channels/ch1/filesFolder"): {"id": "folder-1", "parentReference": {"driveId": "d1"}},
-        ("GET", item): {"id": "item-1", "name": "r.pdf", "eTag": ETAG, "webUrl": "https://x/r.pdf"},
-        ("POST", f"{GRAPH}/teams/t1/channels/ch1/messages/root/replies"): {"id": "new-2"},
-    })
+    provider, fake = _provider(
+        monkeypatch,
+        {
+            ("GET", f"{GRAPH}/teams/t1/channels/ch1/filesFolder"): {
+                "id": "folder-1",
+                "parentReference": {"driveId": "d1"},
+            },
+            ("GET", item): {"id": "item-1", "name": "r.pdf", "eTag": ETAG, "webUrl": "https://x/r.pdf"},
+            ("POST", f"{GRAPH}/teams/t1/channels/ch1/messages/root/replies"): {"id": "new-2"},
+        },
+    )
     puts = _uploads(monkeypatch, provider)
     file = providers.ReplyFile(name="r.pdf", content_type="application/pdf", data=b"%PDF")
     route = {"kind": "channel", "team_id": "t1", "channel_id": "ch1", "root_id": "root"}
@@ -548,18 +626,27 @@ async def test_the_context_is_the_thread_before_the_message_oldest_first(monkeyp
     provider, _ = _provider(
         monkeypatch,
         {
-            ("GET", f"{GRAPH}/chats/c1/messages"): {"value": [
-                _message("3", text="later", minutes=10),
-                _message("2", author=ME, name="Sam", text="mine", minutes=2),
-                _message("1", text="first", minutes=1),
-                {"id": "x", "messageType": "systemEventMessage", "createdDateTime": "2026-10-06T09:00:00Z"},
-            ]},
+            ("GET", f"{GRAPH}/chats/c1/messages"): {
+                "value": [
+                    _message("3", text="later", minutes=10),
+                    _message("2", author=ME, name="Sam", text="mine", minutes=2),
+                    _message("1", text="first", minutes=1),
+                    {"id": "x", "messageType": "systemEventMessage", "createdDateTime": "2026-10-06T09:00:00Z"},
+                ]
+            },
         },
     )
     event = AccountEvent(
-        provider="microsoft_teams", conversation_type="direct", conversation_id="c1", thread_id="c1",
-        message_id="9", sender_id="alice-id", sender_name="Alice", text="now",
-        created_at=datetime(2026, 10, 6, 9, 5, tzinfo=UTC), route={"kind": "chat", "chat_id": "c1"},
+        provider="microsoft_teams",
+        conversation_type="direct",
+        conversation_id="c1",
+        thread_id="c1",
+        message_id="9",
+        sender_id="alice-id",
+        sender_name="Alice",
+        text="now",
+        created_at=datetime(2026, 10, 6, 9, 5, tzinfo=UTC),
+        route={"kind": "chat", "chat_id": "c1"},
     )
     context = await provider.fetch_context(_session(), event, 10)
     assert [(m.text, m.from_account) for m in context] == [("first", False), ("mine", True)]
@@ -571,8 +658,12 @@ def _with_files(msg: dict, *, chat_id: str = "19:a@thread.v2") -> dict:
     hosted = f"{GRAPH}/chats/{chat_id}/messages/{msg['id']}/hostedContents/aWQ9eF8wLXd1cy1kMTA=/$value"
     msg["body"] = {"contentType": "html", "content": f'<p>What does this show?</p><img src="{hosted}">'}
     msg["attachments"] = [
-        {"id": "a1", "contentType": "reference", "name": "plan.pdf",
-         "contentUrl": "https://contoso.sharepoint.com/sites/x/Shared%20Documents/plan.pdf"},
+        {
+            "id": "a1",
+            "contentType": "reference",
+            "name": "plan.pdf",
+            "contentUrl": "https://contoso.sharepoint.com/sites/x/Shared%20Documents/plan.pdf",
+        },
         {"id": "a2", "contentType": "application/vnd.microsoft.card.adaptive", "content": "{}"},
     ]
     return msg
@@ -594,9 +685,7 @@ async def test_a_shared_file_and_a_pasted_image_ride_on_the_event(monkeypatch):
     shared, pasted = event.attachments
     assert shared.name == "plan.pdf" and shared.content_type == "application/pdf"
     assert shared.url.startswith(f"{GRAPH}/shares/u!") and shared.url.endswith("/driveItem/content")
-    assert pasted.url == (
-        f"{GRAPH}/chats/19:a@thread.v2/messages/1/hostedContents/aWQ9eF8wLXd1cy1kMTA%3D/$value"
-    )
+    assert pasted.url == (f"{GRAPH}/chats/19:a@thread.v2/messages/1/hostedContents/aWQ9eF8wLXd1cy1kMTA%3D/$value")
     assert pasted.name.startswith("teams-image-") and pasted.content_type == "application/octet-stream"
     # The event survives the grace period's round trip through Redis.
     assert AccountEvent.from_dict(json.loads(json.dumps(event.to_dict()))).attachments == event.attachments
@@ -721,10 +810,20 @@ async def test_a_poll_starts_now_and_then_reads_what_is_newer(monkeypatch):
     provider, _ = _provider(
         monkeypatch,
         {
-            ("GET", f"{GRAPH}/me/chats"): {"value": [
-                {"id": "c1", "chatType": "oneOnOne", "lastMessagePreview": {"createdDateTime": "2026-10-06T09:10:00Z"}},
-                {"id": "c2", "chatType": "group", "lastMessagePreview": {"createdDateTime": "2026-10-06T08:00:00Z"}},
-            ]},
+            ("GET", f"{GRAPH}/me/chats"): {
+                "value": [
+                    {
+                        "id": "c1",
+                        "chatType": "oneOnOne",
+                        "lastMessagePreview": {"createdDateTime": "2026-10-06T09:10:00Z"},
+                    },
+                    {
+                        "id": "c2",
+                        "chatType": "group",
+                        "lastMessagePreview": {"createdDateTime": "2026-10-06T08:00:00Z"},
+                    },
+                ]
+            },
             ("GET", f"{GRAPH}/chats/c1/messages"): {"value": [_message("5", minutes=10), _message("4", minutes=-30)]},
             ("GET", f"{GRAPH}/users/alice-id"): {"mail": "a@x"},
         },

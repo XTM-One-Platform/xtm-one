@@ -8,12 +8,11 @@ an error it waits out, with the advisory lock released.
 from __future__ import annotations
 
 import pytest
-from sqlalchemy import exc as sa_exc
-from sqlalchemy import text
-
 from app.core import migrations
 from app.core.db_availability import is_transient_database_error
 from app.core.startup_locks import BOOTSTRAP_LOCK_ID
+from sqlalchemy import exc as sa_exc
+from sqlalchemy import text
 from tests.scratch_database import scratch_database
 
 pytestmark = pytest.mark.integration
@@ -59,7 +58,8 @@ async def test_a_missing_alembic_version_table_reads_as_undefined_table():
 
 async def test_a_read_only_primary_is_named_by_its_sqlstate():
     """``DATABASE_URL`` on a replica: the readiness label must say so, not ``DBAPIError``."""
-    from app.core.db_availability import is_transient_database_error, outage_label
+    from app.core.db_availability import (is_transient_database_error,
+                                          outage_label)
 
     async with (
         scratch_database("read_only", tables=(), bind_app_sessions=False) as db,

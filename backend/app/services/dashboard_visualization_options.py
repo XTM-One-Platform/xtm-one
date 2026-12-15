@@ -37,10 +37,10 @@ from __future__ import annotations
 import re
 from typing import Annotated, Any, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError
-from pydantic.alias_generators import to_camel
-
 from app.services.custom_dashboard_spec import Action
+from pydantic import (AfterValidator, BaseModel, ConfigDict, Field,
+                      ValidationError)
+from pydantic.alias_generators import to_camel
 
 #: An expression's grammar limits (``dynamic-options.ts``).
 MAX_EXPRESSION_CHARS = 500
@@ -156,7 +156,8 @@ def _static_color(value: str) -> str:
 
 
 def _icon(value: str) -> str:
-    from app.services.presentation_icons import normalize_icon_name, suggest_icon_names
+    from app.services.presentation_icons import (normalize_icon_name,
+                                                 suggest_icon_names)
 
     name = normalize_icon_name(value)
     if name is None:
@@ -170,9 +171,18 @@ Color = Annotated[str, Field(max_length=MAX_EXPRESSION_CHARS), AfterValidator(_c
 StaticColor = Annotated[str, Field(max_length=7), AfterValidator(_static_color)]
 Expression = Annotated[str, Field(max_length=MAX_EXPRESSION_CHARS), AfterValidator(check_expression)]
 #: One value: a number, a text, or an expression giving it.
-ValueOption = float | Annotated[str, Field(max_length=MAX_EXPRESSION_CHARS), AfterValidator(lambda v: check_expression(v) if is_expression(v) else v)]
+ValueOption = (
+    float
+    | Annotated[
+        str,
+        Field(max_length=MAX_EXPRESSION_CHARS),
+        AfterValidator(lambda v: check_expression(v) if is_expression(v) else v),
+    ]
+)
 #: A list of values, or an expression giving one.
-ValuesOption = Expression | Annotated[list[float | Annotated[str, Field(max_length=200)] | None], Field(max_length=1000)]
+ValuesOption = (
+    Expression | Annotated[list[float | Annotated[str, Field(max_length=200)] | None], Field(max_length=1000)]
+)
 #: Colours, one per point: a list, or an expression giving one.
 ColorsOption = Expression | Annotated[list[StaticColor], Field(max_length=1000)]
 FieldName = Annotated[str, Field(min_length=1, max_length=120)]
@@ -185,7 +195,9 @@ AxisTitle = Annotated[str, Field(max_length=80)]
 class TrellisOptions(BaseModel):
     """A chart split into small multiples (``viz/trellis.ts``): one panel per value of a field."""
 
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, alias_generator=to_camel, populate_by_name=True)
+    model_config = ConfigDict(
+        extra="forbid", str_strip_whitespace=True, alias_generator=to_camel, populate_by_name=True
+    )
 
     enabled: bool = True
     split_by: Annotated[str, Field(min_length=1, max_length=100)]
@@ -197,7 +209,9 @@ class TrellisOptions(BaseModel):
 class _Options(BaseModel):
     """Every data visualization's options: their camelCase names, nothing else."""
 
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, alias_generator=to_camel, populate_by_name=True)
+    model_config = ConfigDict(
+        extra="forbid", str_strip_whitespace=True, alias_generator=to_camel, populate_by_name=True
+    )
 
     #: The widget's control (an upgraded widget's ``link``).
     link: Action | None = None
@@ -616,7 +630,9 @@ def validate_options(viz_type: str, options: dict[str, Any]) -> dict[str, Any]:
     except ValidationError as exc:
         problems = []
         for err in exc.errors()[:10]:
-            where = ".".join(str(part) for part in err["loc"] if not str(part).startswith(("function-", "tagged-union")))
+            where = ".".join(
+                str(part) for part in err["loc"] if not str(part).startswith(("function-", "tagged-union"))
+            )
             message = str(err.get("msg", "invalid value")).removeprefix("Value error, ")
             problems.append(f"options.{where}: {message}" if where else f"options: {message}")
         raise ValueError("; ".join(problems)) from None

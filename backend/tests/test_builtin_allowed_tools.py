@@ -11,18 +11,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import pytest
-
-from app.models.agent_copy import (
-    AGENT_BUNDLE_PORTABLE_FIELDS,
-    AGENT_COPY_FIELDS,
-    ASSIGNMENT_COPY_FIELDS,
-)
+from app.models.agent_copy import (AGENT_BUNDLE_PORTABLE_FIELDS,
+                                   AGENT_COPY_FIELDS, ASSIGNMENT_COPY_FIELDS)
 from app.services import builtin_allowed_tools as bat
-from app.services.builtin_tools import (
-    apply_tool_deny_list,
-    filter_builtin_tools,
-    merge_tool_allow_lists,
-)
+from app.services.builtin_tools import (apply_tool_deny_list,
+                                        filter_builtin_tools,
+                                        merge_tool_allow_lists)
 
 
 @dataclass

@@ -51,18 +51,15 @@ from typing import Any
 from urllib.parse import unquote, urldefrag, urljoin, urlparse
 
 import httpx
-
 from app.core.archive_reading import ArchiveBudget, ArchiveTooLargeError
 from app.core.parse_offload import run_parse
-from app.services.openapi_import.document import (
-    MAX_SPEC_BYTES,
-    SPEC_ACCEPT_HEADER,
-    OpenAPIImportError,
-    SpecDocument,
-    decode_spec_bytes,
-    parse_spec_document,
-    parse_spec_text,
-)
+from app.services.openapi_import.document import (MAX_SPEC_BYTES,
+                                                  SPEC_ACCEPT_HEADER,
+                                                  OpenAPIImportError,
+                                                  SpecDocument,
+                                                  decode_spec_bytes,
+                                                  parse_spec_document,
+                                                  parse_spec_text)
 
 logger = logging.getLogger(__name__)
 
@@ -137,7 +134,7 @@ class SpecArchive:
         """The member *url* points at, when it is inside the archive."""
         if not url.startswith(ARCHIVE_ORIGIN):
             return None
-        return posixpath.normpath(unquote(url[len(ARCHIVE_ORIGIN):]))
+        return posixpath.normpath(unquote(url[len(ARCHIVE_ORIGIN) :]))
 
 
 def _safe_member(name: str) -> str | None:
@@ -165,9 +162,7 @@ def read_spec_archive(raw: bytes) -> SpecArchive:
     preferring conventional names (``openapi.yaml``, ``swagger.json``…).
     """
     if len(raw) > MAX_ARCHIVE_BYTES:
-        raise OpenAPIImportError(
-            f"The archive exceeds the maximum size of {MAX_ARCHIVE_BYTES // (1024 * 1024)} MB."
-        )
+        raise OpenAPIImportError(f"The archive exceeds the maximum size of {MAX_ARCHIVE_BYTES // (1024 * 1024)} MB.")
     try:
         archive = zipfile.ZipFile(io.BytesIO(raw))
     except zipfile.BadZipFile:
@@ -206,9 +201,7 @@ def read_spec_archive(raw: bytes) -> SpecArchive:
 def _archive_root(files: dict[str, bytes]) -> str:
     candidates = [path for path, content in files.items() if _ROOT_HINT_RE.search(content[:65536])]
     if not candidates:
-        raise OpenAPIImportError(
-            "No document in the archive has 'openapi' or 'swagger' at its root."
-        )
+        raise OpenAPIImportError("No document in the archive has 'openapi' or 'swagger' at its root.")
 
     def rank(path: str) -> tuple[int, int, str]:
         stem = posixpath.splitext(posixpath.basename(path))[0].lower()
@@ -332,7 +325,7 @@ def _directory(url: str) -> str:
 
 
 def _display(url: str) -> str:
-    return url[len(ARCHIVE_ORIGIN):] if url.startswith(ARCHIVE_ORIGIN) else url
+    return url[len(ARCHIVE_ORIGIN) :] if url.startswith(ARCHIVE_ORIGIN) else url
 
 
 async def _load(run: _Run, url: str, key: str) -> _Document:
@@ -342,8 +335,8 @@ async def _load(run: _Run, url: str, key: str) -> _Document:
     path = archive.path(url) if archive else None
     if archive is not None and path is None:
         for published, inside in run.mounts:
-            if url.startswith(published) and archive.path(inside + url[len(published):]) in archive.files:
-                path = archive.path(inside + url[len(published):])
+            if url.startswith(published) and archive.path(inside + url[len(published) :]) in archive.files:
+                path = archive.path(inside + url[len(published) :])
                 break
     if path is not None:
         raw = archive.files.get(path)  # type: ignore[union-attr]
@@ -406,7 +399,8 @@ def _index_self(archive: SpecArchive) -> dict[str, str]:
 
 
 async def _fetch(url: str) -> tuple[bytes, str]:
-    from app.services.web_fetch import DestinationUnresolvedError, fetch_url_bytes
+    from app.services.web_fetch import (DestinationUnresolvedError,
+                                        fetch_url_bytes)
 
     try:
         fetched = await fetch_url_bytes(
@@ -539,7 +533,9 @@ def _warnings(run: _Run, has_location: bool) -> list[str]:
     if len(run.failures) > _MAX_ISSUES_LISTED:
         warnings.append(f"{len(run.failures) - _MAX_ISSUES_LISTED} more referenced document(s) could not be loaded.")
     if run.unreachable:
-        listed = ", ".join(run.unreachable[:_MAX_ISSUES_LISTED]) + ("…" if len(run.unreachable) > _MAX_ISSUES_LISTED else "")
+        listed = ", ".join(run.unreachable[:_MAX_ISSUES_LISTED]) + (
+            "…" if len(run.unreachable) > _MAX_ISSUES_LISTED else ""
+        )
         if has_location:
             warnings.append(f"{len(run.unreachable)} reference(s) could not be resolved: {listed}.")
         else:

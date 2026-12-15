@@ -17,11 +17,11 @@ from datetime import date, timedelta
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
-
 from app.api.v1 import roi as roi_api
 from app.services import roi, roi_access, roi_report
-from app.services.roi_figures import CLASS_AUTOMATION, LedgerFact, Viewer, compute, compute_subjects, run_fact
+from app.services.roi_figures import (CLASS_AUTOMATION, LedgerFact, Viewer,
+                                      compute, compute_subjects, run_fact)
+from fastapi import HTTPException
 
 A1, A2, A3, A4 = uuid.uuid4(), uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
 F1, F2 = uuid.uuid4(), uuid.uuid4()

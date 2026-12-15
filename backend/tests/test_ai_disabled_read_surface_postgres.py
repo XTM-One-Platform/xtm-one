@@ -22,18 +22,17 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-import pytest
-from fastapi import HTTPException
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
+import pytest
 from app.models.agent import Agent
 from app.models.flow import Flow
 from app.models.knowledge_base import KnowledgeBase
 from app.models.platform_settings import PlatformSettings
 from app.models.user import User
 from app.services import ai_state
+from fastapi import HTTPException
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -42,9 +41,7 @@ pytestmark = pytest.mark.integration
 @asynccontextmanager
 async def _temp_database(prefix: str) -> AsyncIterator[async_sessionmaker]:
     """Isolated database with the full schema, dropped on exit."""
-    async with scratch_database(
-        prefix, tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True
-    ) as db:
+    async with scratch_database(prefix, tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True) as db:
         yield db.sessions
 
 
@@ -75,12 +72,7 @@ async def _seed_ai_data(session: async_sessionmaker) -> dict[str, int]:
                 for i in range(3)
             ]
         )
-        db.add_all(
-            [
-                KnowledgeBase(name=f"kb-{i}", user_id=owner.id)
-                for i in range(2)
-            ]
-        )
+        db.add_all([KnowledgeBase(name=f"kb-{i}", user_id=owner.id) for i in range(2)])
         # One AI-bearing flow and one deterministic one, so the no-loss check
         # covers both sides of the US5 classification.
         db.add(
@@ -94,9 +86,7 @@ async def _seed_ai_data(session: async_sessionmaker) -> dict[str, int]:
             Flow(
                 name="deterministic-flow",
                 user_id=owner.id,
-                graph={
-                    "nodes": [{"id": "n0", "kind": "action.notify", "config": {}}]
-                },
+                graph={"nodes": [{"id": "n0", "kind": "action.notify", "config": {}}]},
             )
         )
         db.add(PlatformSettings())
@@ -104,30 +94,18 @@ async def _seed_ai_data(session: async_sessionmaker) -> dict[str, int]:
 
     async with session() as db:
         return {
-            "agents": (
-                await db.execute(select(func.count()).select_from(Agent))
-            ).scalar_one(),
-            "knowledge_bases": (
-                await db.execute(select(func.count()).select_from(KnowledgeBase))
-            ).scalar_one(),
-            "flows": (
-                await db.execute(select(func.count()).select_from(Flow))
-            ).scalar_one(),
+            "agents": (await db.execute(select(func.count()).select_from(Agent))).scalar_one(),
+            "knowledge_bases": (await db.execute(select(func.count()).select_from(KnowledgeBase))).scalar_one(),
+            "flows": (await db.execute(select(func.count()).select_from(Flow))).scalar_one(),
         }
 
 
 async def _counts(session: async_sessionmaker) -> dict[str, int]:
     async with session() as db:
         return {
-            "agents": (
-                await db.execute(select(func.count()).select_from(Agent))
-            ).scalar_one(),
-            "knowledge_bases": (
-                await db.execute(select(func.count()).select_from(KnowledgeBase))
-            ).scalar_one(),
-            "flows": (
-                await db.execute(select(func.count()).select_from(Flow))
-            ).scalar_one(),
+            "agents": (await db.execute(select(func.count()).select_from(Agent))).scalar_one(),
+            "knowledge_bases": (await db.execute(select(func.count()).select_from(KnowledgeBase))).scalar_one(),
+            "flows": (await db.execute(select(func.count()).select_from(Flow))).scalar_one(),
         }
 
 

@@ -23,12 +23,13 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.core.config import settings
 from app.services import orchestration_reconciler, worker_presence
 from app.services.orchestration_adapters import video_studio as adapters
 from app.services.video_studio import jobs, render_process, runners
-from tests.test_video_studio_render_handover import _child, _execution, _noop, adapter, attempt  # noqa: F401
+from tests.test_video_studio_render_handover import (_child,  # noqa: F401
+                                                     _execution, _noop,
+                                                     adapter, attempt)
 
 
 @pytest.fixture
@@ -172,7 +173,9 @@ def test_relaunches_over_fewer_builds_say_so():
     twice = [*one_per_build, {"progress": 25, "version": "b2"}]
     assert render_process.relaunch_line(twice).startswith("Relaunched on another worker 3 times (over 2 builds): ")
     # Older rows name no build: said as before.
-    assert render_process.relaunch_line([{"progress": 5}, {"progress": 6}]).startswith("Relaunched on another worker 2 times: ")
+    assert render_process.relaunch_line([{"progress": 5}, {"progress": 6}]).startswith(
+        "Relaunched on another worker 2 times: "
+    )
 
 
 async def test_the_supervisor_hands_an_attempt_on_and_stops_one_whose_slot_is_asked_back():

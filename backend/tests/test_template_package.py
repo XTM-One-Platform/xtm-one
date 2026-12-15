@@ -27,24 +27,16 @@ import uuid
 import zipfile
 
 import pytest
-
-from app.services.template_package import (
-    ASSET_DIR,
-    EXPORTED_FIELDS,
-    MANIFEST_NAME,
-    MAX_ARCHIVE_ENTRIES,
-    MAX_MANIFEST_BYTES,
-    MAX_PACKAGE_BYTES,
-    PACKAGE_EXPORT_TYPE,
-    PACKAGE_VERSION,
-    PackagedAsset,
-    TemplatePackageError,
-    build_manifest,
-    build_package_zip,
-    parse_bundle,
-    parse_package,
-    remap_asset_ids,
-)
+from app.services.template_package import (ASSET_DIR, EXPORTED_FIELDS,
+                                           MANIFEST_NAME, MAX_ARCHIVE_ENTRIES,
+                                           MAX_MANIFEST_BYTES,
+                                           MAX_PACKAGE_BYTES,
+                                           PACKAGE_EXPORT_TYPE,
+                                           PACKAGE_VERSION, PackagedAsset,
+                                           TemplatePackageError,
+                                           build_manifest, build_package_zip,
+                                           parse_bundle, parse_package,
+                                           remap_asset_ids)
 from tests.archive_helpers import corrupt_member
 
 LOGO_ID = "11111111-1111-1111-1111-111111111111"
@@ -62,9 +54,7 @@ def _container(**overrides) -> dict:
         "aspect_ratio": "16:9",
         # A layout referencing an asset by id — the thing that breaks on import
         # unless ids are remapped.
-        "layouts": [
-            {"id": "title", "name": "Title", "background_image_file_id": LOGO_ID}
-        ],
+        "layouts": [{"id": "title", "name": "Title", "background_image_file_id": LOGO_ID}],
         "extra_metadata": {"deck_defaults": {"logo_file_id": LOGO_ID}},
     }
     base.update(overrides)
@@ -153,17 +143,13 @@ def test_assets_with_the_same_filename_do_not_collide_in_the_archive():
 # ── Tenancy never travels ────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize(
-    "field", ["user_id", "is_company_managed", "shared_group_ids", "lookup_count"]
-)
+@pytest.mark.parametrize("field", ["user_id", "is_company_managed", "shared_group_ids", "lookup_count"])
 def test_tenancy_and_stats_are_not_exported(field):
     """These describe the exporting deployment, not the design. Carrying
     ``is_company_managed`` would let an import claim an org-wide visibility that
     publishing a template is supposed to require a human action for."""
     assert field not in EXPORTED_FIELDS
-    manifest = build_manifest(
-        _container(**{field: "smuggled"}), []
-    )
+    manifest = build_manifest(_container(**{field: "smuggled"}), [])
     assert field not in manifest[PACKAGE_EXPORT_TYPE]
 
 
@@ -184,12 +170,8 @@ def test_remap_rewrites_asset_references_in_nested_json():
     mapping = {LOGO_ID: "new-logo", FONT_ID: "new-font"}
     layouts = [{"id": "title", "background_image_file_id": LOGO_ID}]
     extra = {"deck_defaults": {"logo_file_id": LOGO_ID, "fonts": [FONT_ID]}}
-    assert remap_asset_ids(layouts, mapping) == [
-        {"id": "title", "background_image_file_id": "new-logo"}
-    ]
-    assert remap_asset_ids(extra, mapping) == {
-        "deck_defaults": {"logo_file_id": "new-logo", "fonts": ["new-font"]}
-    }
+    assert remap_asset_ids(layouts, mapping) == [{"id": "title", "background_image_file_id": "new-logo"}]
+    assert remap_asset_ids(extra, mapping) == {"deck_defaults": {"logo_file_id": "new-logo", "fonts": ["new-font"]}}
 
 
 def test_remap_only_replaces_whole_values_never_substrings():
@@ -412,9 +394,7 @@ def _persist(
     from app.services.template_package import TemplatePackage
 
     session = session if session is not None else _ImportSession()
-    user = SimpleNamespace(
-        id=uuid.uuid4(), email="importer@example.com", full_name="Importer", is_admin=False
-    )
+    user = SimpleNamespace(id=uuid.uuid4(), email="importer@example.com", full_name="Importer", is_admin=False)
     row = asyncio.run(
         api._persist_imported_package(
             session,  # type: ignore[arg-type]
@@ -432,16 +412,13 @@ def test_import_refuses_a_retired_kind_by_name_instead_of_coercing_it(kind):
     template, silently. It is now refused like a REST create is - the one
     ``kind_problem`` sentence, naming the kind - and nothing is written, so the
     exporter edits one field instead of receiving a template they never asked for."""
-    from fastapi import HTTPException
-
     from app.services.template_containers import kind_problem
+    from fastapi import HTTPException
 
     with pytest.raises(HTTPException) as excinfo:
         _persist(_container(kind=kind, layouts=[], extra_metadata={}))
     assert excinfo.value.status_code == 422
-    assert excinfo.value.detail == (
-        "The package was NOT imported. Fix the export and try again: " + kind_problem(kind)
-    )
+    assert excinfo.value.detail == ("The package was NOT imported. Fix the export and try again: " + kind_problem(kind))
     assert repr(kind) in excinfo.value.detail
     assert "presentation, report" in excinfo.value.detail
 
@@ -545,7 +522,7 @@ def test_duplicate_copies_a_retired_kind_as_a_presentation_template_and_records_
     # The strict pipeline itself never coerces: the fallback is gone from it.
     persist = inspect.getsource(api._persist_imported_package)
     assert "or PRESENTATION_KIND" not in persist
-    assert "kind_problem(data.get(\"kind\"))" in persist
+    assert 'kind_problem(data.get("kind"))' in persist
 
 
 def _duplicate(monkeypatch, source_kind: str, session: _ImportSession | None = None, **metadata):
@@ -688,13 +665,11 @@ def test_coerce_metadata_to_kind_revalidates_clean_whatever_it_is_handed():
     fields of the wrong JSON type included - the coerced metadata passes the four
     validators of its new kind without a problem, so the strict pipeline stores
     it as is."""
-    from app.services.template_containers import (
-        coerce_metadata_to_kind,
-        validate_layouts,
-        validate_supported_schemes,
-        validate_theme_config,
-        validate_theme_variants,
-    )
+    from app.services.template_containers import (coerce_metadata_to_kind,
+                                                  validate_layouts,
+                                                  validate_supported_schemes,
+                                                  validate_theme_config,
+                                                  validate_theme_variants)
 
     hostile = {
         "kind": "asset-library",
@@ -726,17 +701,13 @@ def test_coerce_metadata_to_kind_records_a_non_object_extra_metadata_it_cannot_c
     over it. ``None`` is simply absent and records nothing."""
     from app.services.template_containers import coerce_metadata_to_kind
 
-    coerced, dropped = coerce_metadata_to_kind(
-        {"kind": "asset-library", "extra_metadata": value}, kind="presentation"
-    )
+    coerced, dropped = coerce_metadata_to_kind({"kind": "asset-library", "extra_metadata": value}, kind="presentation")
     assert coerced["extra_metadata"] == {}
     assert len(dropped) == 1
     assert dropped[0].startswith("extra_metadata must be a JSON object")
     assert f"got {type(value).__name__}" in dropped[0]
 
-    coerced, dropped = coerce_metadata_to_kind(
-        {"kind": "asset-library", "extra_metadata": None}, kind="presentation"
-    )
+    coerced, dropped = coerce_metadata_to_kind({"kind": "asset-library", "extra_metadata": None}, kind="presentation")
     assert coerced["extra_metadata"] == {} and dropped == []
 
 
@@ -885,7 +856,8 @@ def test_a_duplicate_of_a_builtin_describes_itself_not_the_builtin():
     import inspect
 
     from app.api.v1 import template_containers as api
-    from app.services.template_container_seed import BUILTIN_TEMPLATE_CONTAINERS
+    from app.services.template_container_seed import \
+        BUILTIN_TEMPLATE_CONTAINERS
     from app.services.template_containers import derived_description
 
     for seed in BUILTIN_TEMPLATE_CONTAINERS:
@@ -935,11 +907,7 @@ def test_the_real_dev_fixture_is_an_importable_package():
     something the importer rejects, this fails."""
     import pathlib
 
-    root = (
-        pathlib.Path(__file__).resolve().parents[2]
-        / "dev-docs"
-        / "presentation-template-package"
-    )
+    root = pathlib.Path(__file__).resolve().parents[2] / "dev-docs" / "presentation-template-package"
     if not root.is_dir():  # pragma: no cover - fixture removed
         pytest.skip("dev-docs fixture not present in this checkout")
 
@@ -963,9 +931,7 @@ def test_the_real_dev_fixture_is_an_importable_package():
     # "import it and it works" promise is hollow.
     from app.services.template_containers import validate_layouts
 
-    _layouts, problems = validate_layouts(
-        package.container["layouts"], kind=package.container["kind"]
-    )
+    _layouts, problems = validate_layouts(package.container["layouts"], kind=package.container["kind"])
     assert problems == []
 
 
@@ -1011,9 +977,7 @@ def test_duplicate_extensionless_names_suffix_from_the_original_base():
     ]
     raw = build_package_zip(_container(), assets)
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
-        names = sorted(
-            n[len(ASSET_DIR) :] for n in archive.namelist() if n.startswith(ASSET_DIR)
-        )
+        names = sorted(n[len(ASSET_DIR) :] for n in archive.namelist() if n.startswith(ASSET_DIR))
     assert names == ["logo", "logo-2", "logo-3", "logo-4"]
 
 
@@ -1024,9 +988,7 @@ def test_duplicate_names_with_an_extension_keep_it():
         PackagedAsset(filename="logo.svg", data=b"c"),
     ]
     with zipfile.ZipFile(io.BytesIO(build_package_zip(_container(), assets))) as archive:
-        names = sorted(
-            n[len(ASSET_DIR) :] for n in archive.namelist() if n.startswith(ASSET_DIR)
-        )
+        names = sorted(n[len(ASSET_DIR) :] for n in archive.namelist() if n.startswith(ASSET_DIR))
     assert names == ["logo-2.svg", "logo-3.svg", "logo.svg"]
 
 

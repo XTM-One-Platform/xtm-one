@@ -7,9 +7,9 @@ import ast
 from pathlib import Path
 
 import pytest
-
 from app.services.health import engine
-from app.services.health.engine import Check, finding_key, register_check, score_from_counts
+from app.services.health.engine import (Check, finding_key, register_check,
+                                        score_from_counts)
 
 ENGINE_SOURCE = Path(engine.__file__).read_text(encoding="utf-8")
 

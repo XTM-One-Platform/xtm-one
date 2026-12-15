@@ -34,10 +34,7 @@ from urllib.parse import quote
 
 from app.core.egress import egress_client
 from app.integrations.base import BaseIntegration, OAuthDefaults
-from app.integrations.http import (
-    DEFAULT_TIMEOUT,
-    safe_request,
-)
+from app.integrations.http import DEFAULT_TIMEOUT, safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 _PROVIDER = "Shodan"
@@ -214,9 +211,7 @@ class ShodanIntegration(BaseIntegration):
 # ---------------------------------------------------------------------------
 
 
-def build_tools(
-    token: str, executor: CallableToolExecutor, **_kwargs: Any
-) -> list[ToolDefinition]:
+def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> list[ToolDefinition]:
     """Build Shodan integration tools.
 
     ``token`` is the Shodan API key, sent as the ``key`` query parameter on
@@ -255,9 +250,7 @@ def build_tools(
         # here (a surrounding one would be unreachable and could re-surface raw
         # exception text).
         async with egress_client(timeout=DEFAULT_TIMEOUT) as client:
-            resp, err = await safe_request(
-                client, method, f"{_BASE_URL}{path}", _PROVIDER, action, **kwargs
-            )
+            resp, err = await safe_request(client, method, f"{_BASE_URL}{path}", _PROVIDER, action, **kwargs)
         if err:
             return None, err
         if resp is None:
@@ -271,25 +264,18 @@ def build_tools(
             # crash the caller with an opaque AttributeError.
             if allow_text:
                 return (resp.text or "").strip(), None
-            return None, (
-                f"Error: {_PROVIDER} returned an unexpected non-JSON response "
-                f"while trying to {action}."
-            )
+            return None, (f"Error: {_PROVIDER} returned an unexpected non-JSON response while trying to {action}.")
 
     # ── Search & host intelligence ─────────────────────────────────────────
 
-    async def get_shodan_host_info(
-        ip: str, history: bool = False, minify: bool = False
-    ) -> str:
+    async def get_shodan_host_info(ip: str, history: bool = False, minify: bool = False) -> str:
         """Return all services Shodan has indexed for a single IP address."""
         params: dict[str, Any] = {}
         if history:
             params["history"] = "true"
         if minify:
             params["minify"] = "true"
-        data, err = await _request(
-            "get", f"/shodan/host/{_seg(ip)}", f"get host info for {ip}", params=params
-        )
+        data, err = await _request("get", f"/shodan/host/{_seg(ip)}", f"get host info for {ip}", params=params)
         if err:
             return err
         ports = data.get("ports") or []
@@ -335,9 +321,7 @@ def build_tools(
             params["minify"] = "true" if minify else "false"
         if facets:
             params["facets"] = facets
-        data, err = await _request(
-            "get", "/shodan/host/search", f"search hosts for '{query}'", params=params
-        )
+        data, err = await _request("get", "/shodan/host/search", f"search hosts for '{query}'", params=params)
         if err:
             return err
         matches = data.get("matches") or []
@@ -345,10 +329,7 @@ def build_tools(
         if not matches:
             return f"No hosts found for '{query}' (total matches: {total})."
         blocks = [_format_match(m) for m in matches[:_MAX_ITEMS]]
-        out = (
-            f"Found {total} hosts for '{query}' (page {page}, showing {len(blocks)}):\n\n"
-            + "\n\n".join(blocks)
-        )
+        out = f"Found {total} hosts for '{query}' (page {page}, showing {len(blocks)}):\n\n" + "\n\n".join(blocks)
         out += _format_facets(data.get("facets") or {})
         # Shodan returns up to 100 matches per page; we cap the display at
         # ``_MAX_ITEMS`` so a single page can't flood the agent context. Those
@@ -363,7 +344,7 @@ def build_tools(
             )
         shown = (page - 1) * 100 + len(matches)
         if total > shown:
-            out += f'\n\n[More results available - pass page={page + 1}]'
+            out += f"\n\n[More results available - pass page={page + 1}]"
         return out
 
     async def count_shodan_hosts(query: str, facets: str = "") -> str:
@@ -371,9 +352,7 @@ def build_tools(
         params: dict[str, Any] = {"query": query}
         if facets:
             params["facets"] = facets
-        data, err = await _request(
-            "get", "/shodan/host/count", f"count hosts for '{query}'", params=params
-        )
+        data, err = await _request("get", "/shodan/host/count", f"count hosts for '{query}'", params=params)
         if err:
             return err
         total = data.get("total", 0)
@@ -383,9 +362,7 @@ def build_tools(
 
     async def list_shodan_search_facets() -> str:
         """List the facet properties usable to summarise search results."""
-        data, err = await _request(
-            "get", "/shodan/host/search/facets", "list search facets"
-        )
+        data, err = await _request("get", "/shodan/host/search/facets", "list search facets")
         if err:
             return err
         facets = data if isinstance(data, list) else []
@@ -393,9 +370,7 @@ def build_tools(
 
     async def list_shodan_search_filters() -> str:
         """List the search filters usable in Shodan query strings (e.g. port, country, org)."""
-        data, err = await _request(
-            "get", "/shodan/host/search/filters", "list search filters"
-        )
+        data, err = await _request("get", "/shodan/host/search/filters", "list search filters")
         if err:
             return err
         filters = data if isinstance(data, list) else []
@@ -443,9 +418,7 @@ def build_tools(
         """Request Shodan to crawl one or more IPs/netblocks. Consumes scan credits (paid plans)."""
         if not ips.strip():
             return "Error: provide at least one IP or CIDR netblock to scan."
-        data, err = await _request(
-            "post", "/shodan/scan", f"request scan of {ips}", data={"ips": ips}
-        )
+        data, err = await _request("post", "/shodan/scan", f"request scan of {ips}", data={"ips": ips})
         if err:
             return err
         return (
@@ -457,9 +430,7 @@ def build_tools(
     async def list_shodan_scans(page: int = 1) -> str:
         """List the on-demand scans created on the account."""
         page = max(page, 1)
-        data, err = await _request(
-            "get", "/shodan/scans", "list scans", params={"page": page}
-        )
+        data, err = await _request("get", "/shodan/scans", "list scans", params={"page": page})
         if err:
             return err
         matches = data.get("matches") or []
@@ -474,9 +445,7 @@ def build_tools(
 
     async def get_shodan_scan_status(scan_id: str) -> str:
         """Check the progress of a submitted scan (SUBMITTING, QUEUE, PROCESSING, DONE)."""
-        data, err = await _request(
-            "get", f"/shodan/scan/{_seg(scan_id)}", f"get scan status {scan_id}"
-        )
+        data, err = await _request("get", f"/shodan/scan/{_seg(scan_id)}", f"get scan status {scan_id}")
         if err:
             return err
         return (
@@ -498,17 +467,12 @@ def build_tools(
         for a in alerts[:_MAX_ITEMS]:
             ips = ", ".join((a.get("filters") or {}).get("ip") or [])
             triggers = ", ".join((a.get("triggers") or {}).keys())
-            lines.append(
-                f"- {a.get('id')}: {a.get('name')} [{ips}]"
-                + (f" triggers: {triggers}" if triggers else "")
-            )
+            lines.append(f"- {a.get('id')}: {a.get('name')} [{ips}]" + (f" triggers: {triggers}" if triggers else ""))
         return f"Found {len(alerts)} alerts:\n" + "\n".join(lines)
 
     async def get_shodan_alert(alert_id: str) -> str:
         """Get the full configuration of a single network alert."""
-        data, err = await _request(
-            "get", f"/shodan/alert/{_seg(alert_id)}/info", f"get alert {alert_id}"
-        )
+        data, err = await _request("get", f"/shodan/alert/{_seg(alert_id)}/info", f"get alert {alert_id}")
         if err:
             return err
         ips = ", ".join((data.get("filters") or {}).get("ip") or [])
@@ -527,9 +491,7 @@ def build_tools(
         if not name.strip() or not ip_list:
             return "Error: provide a name and at least one IP/netblock."
         body = {"name": name, "filters": {"ip": ip_list}, "expires": expires}
-        data, err = await _request(
-            "post", "/shodan/alert", f"create alert '{name}'", json_body=body
-        )
+        data, err = await _request("post", "/shodan/alert", f"create alert '{name}'", json_body=body)
         if err:
             return err
         return (
@@ -555,25 +517,18 @@ def build_tools(
 
     async def delete_shodan_alert(alert_id: str) -> str:
         """Permanently delete a network alert. This cannot be undone."""
-        _data, err = await _request(
-            "delete", f"/shodan/alert/{_seg(alert_id)}", f"delete alert {alert_id}"
-        )
+        _data, err = await _request("delete", f"/shodan/alert/{_seg(alert_id)}", f"delete alert {alert_id}")
         if err:
             return err
         return f"Deleted alert {alert_id}."
 
     async def list_shodan_alert_triggers() -> str:
         """List trigger types that can be enabled on network alerts (e.g. malware, vulnerable)."""
-        data, err = await _request(
-            "get", "/shodan/alert/triggers", "list alert triggers"
-        )
+        data, err = await _request("get", "/shodan/alert/triggers", "list alert triggers")
         if err:
             return err
         triggers = data if isinstance(data, list) else []
-        lines = [
-            f"- {t.get('name')}: {t.get('description')} (rule: {t.get('rule')})"
-            for t in triggers[:_MAX_ITEMS]
-        ]
+        lines = [f"- {t.get('name')}: {t.get('description')} (rule: {t.get('rule')})" for t in triggers[:_MAX_ITEMS]]
         return f"Available alert triggers ({len(triggers)}):\n" + "\n".join(lines)
 
     async def manage_shodan_alert_trigger(
@@ -616,14 +571,9 @@ def build_tools(
             if not notifier_id:
                 return "Error: 'notifier_id' is required for add_notifier/remove_notifier."
             verb = "put" if action == "add_notifier" else "delete"
-            _, err = await _request(
-                verb, f"{base}/notifier/{_seg(notifier_id)}", f"{action}"
-            )
+            _, err = await _request(verb, f"{base}/notifier/{_seg(notifier_id)}", f"{action}")
             return err or f"{action.replace('_', ' ').title()} {notifier_id} on alert {alert_id}."
-        return (
-            "Error: unknown action. Use enable, disable, ignore, unignore, "
-            "add_notifier, or remove_notifier."
-        )
+        return "Error: unknown action. Use enable, disable, ignore, unignore, add_notifier, or remove_notifier."
 
     # ── Notifiers ──────────────────────────────────────────────────────────
 
@@ -636,16 +586,13 @@ def build_tools(
         if not matches:
             return "No notifiers configured."
         lines = [
-            f"- {n.get('id')}: {n.get('provider')} ({json.dumps(n.get('args') or {})})"
-            for n in matches[:_MAX_ITEMS]
+            f"- {n.get('id')}: {n.get('provider')} ({json.dumps(n.get('args') or {})})" for n in matches[:_MAX_ITEMS]
         ]
         return f"Found {data.get('total', len(matches))} notifiers:\n" + "\n".join(lines)
 
     async def list_shodan_notifier_providers() -> str:
         """List available notifier provider types and their required arguments."""
-        data, err = await _request(
-            "get", "/notifier/provider", "list notifier providers"
-        )
+        data, err = await _request("get", "/notifier/provider", "list notifier providers")
         if err:
             return err
         if not isinstance(data, dict):
@@ -693,9 +640,7 @@ def build_tools(
         if action == "get":
             if not notifier_id:
                 return "Error: 'notifier_id' is required for get."
-            data, err = await _request(
-                "get", f"/notifier/{_seg(notifier_id)}", f"get notifier {notifier_id}"
-            )
+            data, err = await _request("get", f"/notifier/{_seg(notifier_id)}", f"get notifier {notifier_id}")
             if err:
                 return err
             return (
@@ -706,9 +651,7 @@ def build_tools(
             if not provider:
                 return "Error: 'provider' is required for create."
             form = {"provider": provider, "description": description, **parsed_args}
-            data, err = await _request(
-                "post", "/notifier", f"create {provider} notifier", data=form
-            )
+            data, err = await _request("post", "/notifier", f"create {provider} notifier", data=form)
             if err:
                 return err
             return f"Created notifier {data.get('id')} (provider: {provider})."
@@ -716,30 +659,21 @@ def build_tools(
             if not notifier_id:
                 return "Error: 'notifier_id' is required for update."
             if not parsed_args:
-                return (
-                    "Error: 'args' (a non-empty JSON object of the fields to "
-                    "change) is required for update."
-                )
-            data, err = await _request(
-                "put", f"/notifier/{_seg(notifier_id)}", "update notifier", data=parsed_args
-            )
+                return "Error: 'args' (a non-empty JSON object of the fields to change) is required for update."
+            data, err = await _request("put", f"/notifier/{_seg(notifier_id)}", "update notifier", data=parsed_args)
             if err:
                 return err
             return f"Updated notifier {notifier_id}."
         if action == "delete":
             if not notifier_id:
                 return "Error: 'notifier_id' is required for delete."
-            _, err = await _request(
-                "delete", f"/notifier/{_seg(notifier_id)}", "delete notifier"
-            )
+            _, err = await _request("delete", f"/notifier/{_seg(notifier_id)}", "delete notifier")
             return err or f"Deleted notifier {notifier_id}."
         return "Error: unknown action. Use get, create, update, or delete."
 
     # ── Directory of saved queries ─────────────────────────────────────────
 
-    async def search_shodan_query_directory(
-        query: str = "", page: int = 1, sort: str = "", order: str = ""
-    ) -> str:
+    async def search_shodan_query_directory(query: str = "", page: int = 1, sort: str = "", order: str = "") -> str:
         """Search the community directory of saved Shodan search queries."""
         if query:
             path, params = "/shodan/query/search", {"query": query, "page": max(page, 1)}
@@ -755,17 +689,12 @@ def build_tools(
         matches = data.get("matches") or []
         if not matches:
             return "No saved queries found."
-        lines = [
-            f"- {m.get('title')} (votes: {m.get('votes')}): {m.get('query')}"
-            for m in matches[:_MAX_ITEMS]
-        ]
+        lines = [f"- {m.get('title')} (votes: {m.get('votes')}): {m.get('query')}" for m in matches[:_MAX_ITEMS]]
         return f"Found {data.get('total', len(matches))} saved queries:\n" + "\n".join(lines)
 
     async def list_shodan_query_tags(size: int = 10) -> str:
         """List the most popular tags for saved search queries."""
-        data, err = await _request(
-            "get", "/shodan/query/tags", "list query tags", params={"size": size}
-        )
+        data, err = await _request("get", "/shodan/query/tags", "list query tags", params={"size": size})
         if err:
             return err
         matches = data.get("matches") or []
@@ -776,9 +705,7 @@ def build_tools(
 
     async def resolve_shodan_dns(hostnames: str) -> str:
         """Resolve a comma-separated list of hostnames to IP addresses."""
-        data, err = await _request(
-            "get", "/dns/resolve", "resolve hostnames", params={"hostnames": hostnames}
-        )
+        data, err = await _request("get", "/dns/resolve", "resolve hostnames", params={"hostnames": hostnames})
         if err:
             return err
         if not isinstance(data, dict) or not data:
@@ -787,9 +714,7 @@ def build_tools(
 
     async def reverse_shodan_dns(ips: str) -> str:
         """Reverse-resolve a comma-separated list of IPs to hostnames."""
-        data, err = await _request(
-            "get", "/dns/reverse", "reverse resolve IPs", params={"ips": ips}
-        )
+        data, err = await _request("get", "/dns/reverse", "reverse resolve IPs", params={"ips": ips})
         if err:
             return err
         if not isinstance(data, dict) or not data:
@@ -830,10 +755,7 @@ def build_tools(
             # Every record of the page is printed: Shodan pages /dns/domain by
             # 100, and a record cut here would be reachable by no page.
             out.append(f"\nDNS records ({len(records)} on page {page}):")
-            out.extend(
-                f"- {r.get('subdomain') or '@'} {r.get('type')} -> {r.get('value')}"
-                for r in records
-            )
+            out.extend(f"- {r.get('subdomain') or '@'} {r.get('type')} -> {r.get('value')}" for r in records)
         if data.get("more"):
             out.append(f"\n[More records available - pass page={page + 1}]")
         return "\n".join(out)
@@ -868,9 +790,7 @@ def build_tools(
         """Return the current external IP address as seen from the Internet."""
         # /tools/myip is the one Shodan endpoint that may answer with a bare
         # text body instead of JSON.
-        data, err = await _request(
-            "get", "/tools/myip", "get external IP", allow_text=True
-        )
+        data, err = await _request("get", "/tools/myip", "get external IP", allow_text=True)
         if err:
             return err
         return f"External IP: {data}"
@@ -890,9 +810,7 @@ def build_tools(
             f"  Members: {members or 'none'}"
         )
 
-    async def manage_shodan_org_member(
-        action: str, user: str, notify: bool = False
-    ) -> str:
+    async def manage_shodan_org_member(action: str, user: str, notify: bool = False) -> str:
         """Add or remove an organization member (Enterprise).
 
         Actions:
@@ -904,14 +822,10 @@ def build_tools(
             return "Error: 'user' (username or email) is required."
         if action == "add":
             params = {"notify": "true"} if notify else None
-            _data, err = await _request(
-                "put", f"/org/member/{_seg(user)}", f"add org member {user}", params=params
-            )
+            _data, err = await _request("put", f"/org/member/{_seg(user)}", f"add org member {user}", params=params)
             return err or f"Added {user} to the organization."
         if action == "remove":
-            _data, err = await _request(
-                "delete", f"/org/member/{_seg(user)}", f"remove org member {user}"
-            )
+            _data, err = await _request("delete", f"/org/member/{_seg(user)}", f"remove org member {user}")
             return err or f"Removed {user} from the organization."
         return "Error: unknown action. Use add or remove."
 
@@ -953,9 +867,7 @@ def build_tools(
     for _name, _fn in _handlers.items():
         executor.register(_name, _fn)
 
-    def _tool(
-        name: str, description: str, schema: dict[str, Any], priority: int = 0
-    ) -> ToolDefinition:
+    def _tool(name: str, description: str, schema: dict[str, Any], priority: int = 0) -> ToolDefinition:
         return ToolDefinition(
             name=name,
             description=description,
@@ -984,7 +896,11 @@ def build_tools(
                 {
                     "ip": {**_str, "description": "IP address to look up, e.g. 8.8.8.8"},
                     "history": {**_bool, "description": "Include historical banners (default false)", "default": False},
-                    "minify": {**_bool, "description": "Only ports + host summary, no banners (default false)", "default": False},
+                    "minify": {
+                        **_bool,
+                        "description": "Only ports + host summary, no banners (default false)",
+                        "default": False,
+                    },
                 },
                 ["ip"],
             ),
@@ -999,7 +915,10 @@ def build_tools(
             _obj(
                 {
                     "query": {**_str, "description": "Shodan search query with optional filter:value terms"},
-                    "facets": {**_str, "description": "Comma-separated facet properties for a summary breakdown, e.g. 'country,org'"},
+                    "facets": {
+                        **_str,
+                        "description": "Comma-separated facet properties for a summary breakdown, e.g. 'country,org'",
+                    },
                     "page": {**_int, "description": "Result page, 100 per page (default 1)", "default": 1},
                     "minify": {
                         **_bool,
@@ -1068,14 +987,12 @@ def build_tools(
         ),
         _tool(
             "list_shodan_alerts",
-            "List all network monitoring alerts on the account (IP ranges being watched "
-            "and their enabled triggers).",
+            "List all network monitoring alerts on the account (IP ranges being watched and their enabled triggers).",
             _obj({}),
         ),
         _tool(
             "get_shodan_alert",
-            "Get the full configuration of a single network alert (monitored IPs, "
-            "triggers, expiry).",
+            "Get the full configuration of a single network alert (monitored IPs, triggers, expiry).",
             _obj({"alert_id": {**_str, "description": "Alert ID"}}, ["alert_id"]),
         ),
         _tool(
@@ -1104,8 +1021,16 @@ def build_tools(
                 {
                     "query": {**_str, "description": "Keyword to search the query directory (optional)"},
                     "page": {**_int, "description": "Result page, 10 per page (default 1)", "default": 1},
-                    "sort": {**_str, "description": "Sort by 'votes' or 'timestamp' (only when query is empty)", "enum": ["votes", "timestamp"]},
-                    "order": {**_str, "description": "'asc' or 'desc' (only when query is empty)", "enum": ["asc", "desc"]},
+                    "sort": {
+                        **_str,
+                        "description": "Sort by 'votes' or 'timestamp' (only when query is empty)",
+                        "enum": ["votes", "timestamp"],
+                    },
+                    "order": {
+                        **_str,
+                        "description": "'asc' or 'desc' (only when query is empty)",
+                        "enum": ["asc", "desc"],
+                    },
                 }
             ),
         ),
@@ -1117,7 +1042,10 @@ def build_tools(
         _tool(
             "resolve_shodan_dns",
             "Resolve one or more hostnames to IP addresses (comma-separated).",
-            _obj({"hostnames": {**_str, "description": "Comma-separated hostnames, e.g. 'google.com,bing.com'"}}, ["hostnames"]),
+            _obj(
+                {"hostnames": {**_str, "description": "Comma-separated hostnames, e.g. 'google.com,bing.com'"}},
+                ["hostnames"],
+            ),
         ),
         _tool(
             "reverse_shodan_dns",
@@ -1131,8 +1059,16 @@ def build_tools(
             _obj(
                 {
                     "domain": {**_str, "description": "Domain name, e.g. 'cnn.com'"},
-                    "history": {**_bool, "description": "Include historical DNS data (default false)", "default": False},
-                    "type": {**_str, "description": "Filter by DNS record type", "enum": ["A", "AAAA", "CNAME", "NS", "SOA", "MX", "TXT"]},
+                    "history": {
+                        **_bool,
+                        "description": "Include historical DNS data (default false)",
+                        "default": False,
+                    },
+                    "type": {
+                        **_str,
+                        "description": "Filter by DNS record type",
+                        "enum": ["A", "AAAA", "CNAME", "NS", "SOA", "MX", "TXT"],
+                    },
                     "page": {**_int, "description": "DNS record page, 100 per page (default 1)", "default": 1},
                     "subdomain_offset": {
                         **_int,
@@ -1145,8 +1081,7 @@ def build_tools(
         ),
         _tool(
             "get_shodan_account_profile",
-            "Get the Shodan account profile (display name, membership, credits) linked "
-            "to the configured API key.",
+            "Get the Shodan account profile (display name, membership, credits) linked to the configured API key.",
             _obj({}),
         ),
         _tool(
@@ -1172,7 +1107,10 @@ def build_tools(
             "Request Shodan to crawl one or more IPs/netblocks on demand. Consumes scan "
             "credits (1 per IP) and requires a paid plan. Returns a scan ID to poll with "
             "get_shodan_scan_status.",
-            _obj({"ips": {**_str, "description": "Comma-separated IPs or CIDR netblocks, e.g. '8.8.8.8,1.1.1.0/24'"}}, ["ips"]),
+            _obj(
+                {"ips": {**_str, "description": "Comma-separated IPs or CIDR netblocks, e.g. '8.8.8.8,1.1.1.0/24'"}},
+                ["ips"],
+            ),
             priority=1,
         ),
         _tool(
@@ -1183,7 +1121,11 @@ def build_tools(
                 {
                     "name": {**_str, "description": "Human-readable alert name"},
                     "ips": {**_str, "description": "Comma-separated IPs or CIDR netblocks to monitor"},
-                    "expires": {**_int, "description": "Seconds until the alert expires (0 = never, default)", "default": 0},
+                    "expires": {
+                        **_int,
+                        "description": "Seconds until the alert expires (0 = never, default)",
+                        "default": 0,
+                    },
                 },
                 ["name", "ips"],
             ),
@@ -1210,8 +1152,15 @@ def build_tools(
             _obj(
                 {
                     "alert_id": {**_str, "description": "Alert ID"},
-                    "action": {**_str, "description": "enable, disable, ignore, unignore, add_notifier, or remove_notifier", "enum": ["enable", "disable", "ignore", "unignore", "add_notifier", "remove_notifier"]},
-                    "trigger": {**_str, "description": "Trigger name(s), comma-separated - required for enable/disable/ignore/unignore"},
+                    "action": {
+                        **_str,
+                        "description": "enable, disable, ignore, unignore, add_notifier, or remove_notifier",
+                        "enum": ["enable", "disable", "ignore", "unignore", "add_notifier", "remove_notifier"],
+                    },
+                    "trigger": {
+                        **_str,
+                        "description": "Trigger name(s), comma-separated - required for enable/disable/ignore/unignore",
+                    },
                     "service": {**_str, "description": "Service 'ip:port' for ignore/unignore"},
                     "notifier_id": {**_str, "description": "Notifier ID for add_notifier/remove_notifier"},
                 },
@@ -1225,14 +1174,25 @@ def build_tools(
             "action=create makes one (needs provider; args are provider-specific and "
             "only required by some providers); action=update changes its args; "
             "action=delete permanently removes it. args is a dict/JSON object of "
-            "provider-specific parameters (e.g. {\"to\": \"me@example.com\"} for email).",
+            'provider-specific parameters (e.g. {"to": "me@example.com"} for email).',
             _obj(
                 {
-                    "action": {**_str, "description": "get, create, update, or delete", "enum": ["get", "create", "update", "delete"]},
+                    "action": {
+                        **_str,
+                        "description": "get, create, update, or delete",
+                        "enum": ["get", "create", "update", "delete"],
+                    },
                     "notifier_id": {**_str, "description": "Notifier ID (get/update/delete)"},
-                    "provider": {**_str, "description": "Provider name for create (email, slack, webhook, telegram, ...)"},
+                    "provider": {
+                        **_str,
+                        "description": "Provider name for create (email, slack, webhook, telegram, ...)",
+                    },
                     "description": {**_str, "description": "Description for the notifier (create)"},
-                    "args": {"type": "object", "description": "Provider-specific arguments, e.g. {\"to\": \"me@example.com\"}", "additionalProperties": True},
+                    "args": {
+                        "type": "object",
+                        "description": 'Provider-specific arguments, e.g. {"to": "me@example.com"}',
+                        "additionalProperties": True,
+                    },
                 },
                 ["action"],
             ),

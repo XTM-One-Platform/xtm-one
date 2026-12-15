@@ -13,21 +13,15 @@ import uuid
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-
-from app.services.work_item_preflight import (
-    finished_item_text,
-    finished_work_item_answer,
-    held_by_another_run,
-    held_item_text,
-    named_work_item_id,
-)
+from app.services.work_item_preflight import (finished_item_text,
+                                              finished_work_item_answer,
+                                              held_by_another_run,
+                                              held_item_text,
+                                              named_work_item_id)
 from tests.agentic_gate_stub import stub_agentic_gate
-from tests.test_sub_agent_result_files import (
-    _exec_db,
-    _FakeSessionCM,
-    _incremental_writer,
-    _task_and_agent,
-)
+from tests.test_sub_agent_result_files import (_exec_db, _FakeSessionCM,
+                                               _incremental_writer,
+                                               _task_and_agent)
 
 ITEM = "2f9cb40d-35c6-48bf-93c7-0e1842b42750"
 OTHER = "6859b613-ca6b-4f1d-b6b1-96ebb7d71e0e"
@@ -296,14 +290,10 @@ async def test_an_item_held_by_another_live_run_gives_the_answer():
 async def test_the_holding_run_and_an_ended_holder_let_the_task_run():
     with patch("app.services.work_item.get_work_item", new=AsyncMock(return_value=_held())):
         assert (
-            await finished_work_item_answer(
-                f"work_item_id: {ITEM}", user_id="u-1", own_run_ids=(None, INBOX_RUN)
-            )
+            await finished_work_item_answer(f"work_item_id: {ITEM}", user_id="u-1", own_run_ids=(None, INBOX_RUN))
             is None
         )
-    with patch(
-        "app.services.work_item.get_work_item", new=AsyncMock(return_value=_held(alive=False))
-    ):
+    with patch("app.services.work_item.get_work_item", new=AsyncMock(return_value=_held(alive=False))):
         assert await finished_work_item_answer(f"work_item_id: {ITEM}", user_id="u-1") is None
 
 

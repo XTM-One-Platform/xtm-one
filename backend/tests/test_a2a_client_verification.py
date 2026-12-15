@@ -14,24 +14,13 @@ from __future__ import annotations
 
 import httpx
 import pytest
-
 from app.a2a.client import verification
-from app.models.a2a import (
-    SIGNATURE_UNSIGNED,
-    SIGNATURE_VERIFIED,
-    USABILITY_UNUSABLE,
-    USABILITY_USABLE,
-)
-from tests.a2a_client_stubs import (
-    GOOD_CARD,
-    StubPartner,
-    card_with,
-    card_without,
-    legacy_only_partner,
-    no_common_version_partner,
-    off_origin_partner,
-    signed_card,
-)
+from app.models.a2a import (SIGNATURE_UNSIGNED, SIGNATURE_VERIFIED,
+                            USABILITY_UNUSABLE, USABILITY_USABLE)
+from tests.a2a_client_stubs import (GOOD_CARD, StubPartner, card_with,
+                                    card_without, legacy_only_partner,
+                                    no_common_version_partner,
+                                    off_origin_partner, signed_card)
 
 CARD_URL = "https://partner.example/agents/triage/card.json"
 
@@ -42,9 +31,7 @@ async def _verify(partner: StubPartner, *, card_url: str = CARD_URL, **kw):
         # there is no real host to resolve. The literal-address checks are
         # NOT skipped by this — they run either way — and the resolution path
         # has its own coverage in ``test_a2a_client_destinations.py``.
-        return await verification.verify_card(
-            card_url=card_url, http_client=client, resolve_dns=False, **kw
-        )
+        return await verification.verify_card(card_url=card_url, http_client=client, resolve_dns=False, **kw)
 
 
 class TestGoodCard:
@@ -105,9 +92,7 @@ class TestDefectiveCards:
 
     @pytest.mark.asyncio
     async def test_a_destination_the_guard_forbids(self):
-        verdict = await _verify(
-            StubPartner(), card_url="https://169.254.169.254/card.json"
-        )
+        verdict = await _verify(StubPartner(), card_url="https://169.254.169.254/card.json")
         assert verdict.unusable_reason == "destination_not_permitted"
 
     @pytest.mark.asyncio
@@ -229,15 +214,11 @@ class TestSignatures:
 
         def handler(request: httpx.Request) -> httpx.Response:
             if request.url.path.endswith("jwks.json"):
-                return httpx.Response(
-                    200, stream=stream, headers={"content-type": "application/json"}
-                )
+                return httpx.Response(200, stream=stream, headers={"content-type": "application/json"})
             return httpx.Response(200, json=card)
 
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-            verdict = await verification.verify_card(
-                card_url=CARD_URL, http_client=client, resolve_dns=False
-            )
+            verdict = await verification.verify_card(card_url=CARD_URL, http_client=client, resolve_dns=False)
         cap_in_chunks = verification._JWKS_MAX_BYTES // 1024
         assert stream.pulled <= cap_in_chunks + 2, stream.pulled
         # No keys means nothing to check against: unsigned, and still usable.
@@ -264,9 +245,7 @@ class TestSignatures:
             return httpx.Response(200, json=card)
 
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-            verdict = await verification.verify_card(
-                card_url=CARD_URL, http_client=client, resolve_dns=False
-            )
+            verdict = await verification.verify_card(card_url=CARD_URL, http_client=client, resolve_dns=False)
         assert pulled["n"] == 0
         assert verdict.signature_state == SIGNATURE_UNSIGNED
 
@@ -276,9 +255,7 @@ class TestSignatures:
         and skipping it reports every card unsigned rather than failing."""
         import inspect
 
-        assert "verify_signature" not in inspect.signature(
-            verification.verify_card
-        ).parameters
+        assert "verify_signature" not in inspect.signature(verification.verify_card).parameters
 
 
 class TestTolerance:
@@ -317,9 +294,7 @@ class TestFingerprint:
         # Suspending delegation because a partner reworded its description
         # would train an operator to click "accept" without reading.
         base = (await _verify(StubPartner())).fingerprint
-        cosmetic = (
-            await _verify(StubPartner(card=card_with(description="Reworded.")))
-        ).fingerprint
+        cosmetic = (await _verify(StubPartner(card=card_with(description="Reworded.")))).fingerprint
         assert cosmetic == base
 
     @pytest.mark.asyncio

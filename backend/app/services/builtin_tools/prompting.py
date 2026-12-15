@@ -58,9 +58,7 @@ def format_datetime_prompt(user_timezone: str | None = None) -> str:
     now = datetime.now(UTC)
     # The marker opens the volatile tail a prompt-caching provider leaves out
     # of its cached system prefix (``app.llm.system_prompt_split``).
-    utc_line = (
-        f"{SYSTEM_VOLATILE_TAIL_MARKER}{now.strftime('%A, %B %d, %Y at %H:%M UTC')}"
-    )
+    utc_line = f"{SYSTEM_VOLATILE_TAIL_MARKER}{now.strftime('%A, %B %d, %Y at %H:%M UTC')}"
 
     if user_timezone:
         try:
@@ -128,7 +126,8 @@ def format_ctem_vertical_line(vertical: str | None) -> str | None:
     from app.core.config import settings
 
     if settings.is_xtm_one:
-        from app.services.ctem_verticals import VERTICAL_LABELS, normalize_vertical
+        from app.services.ctem_verticals import (VERTICAL_LABELS,
+                                                 normalize_vertical)
 
         v = normalize_vertical(vertical)
         return f"\nActive CTEM vertical: {v} ({VERTICAL_LABELS.get(v, v)})."
@@ -324,9 +323,7 @@ def format_element_bindings_prompt(element_bindings: dict) -> str:
             element_lines.append(line)
     if not element_lines:
         return ""
-    return "\nScope(s) (focus your work on these specific resources):\n" + "\n".join(
-        element_lines
-    )
+    return "\nScope(s) (focus your work on these specific resources):\n" + "\n".join(element_lines)
 
 
 # ── Prompt loading ────────────────────────────────────────────────────────────
@@ -341,9 +338,8 @@ async def load_attached_prompts(db: AsyncSession, prompt_ids: list | None) -> li
     if not prompt_ids:
         return []
 
-    from sqlalchemy import select
-
     from app.models.prompt import Prompt as PromptModel
+    from sqlalchemy import select
 
     # Convert prompt IDs to UUIDs
     uuids = []
@@ -416,10 +412,7 @@ def serialize_messages(messages: list) -> list[dict]:
     for m in messages:
         msg: dict = {"role": m.role, "content": m.content}
         if m.tool_calls:
-            msg["tool_calls"] = [
-                {"id": tc.id, "name": tc.name, "arguments": tc.arguments}
-                for tc in m.tool_calls
-            ]
+            msg["tool_calls"] = [{"id": tc.id, "name": tc.name, "arguments": tc.arguments} for tc in m.tool_calls]
         if m.tool_call_id:
             msg["tool_call_id"] = m.tool_call_id
         if m.name:

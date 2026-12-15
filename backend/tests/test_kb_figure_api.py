@@ -10,7 +10,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import kb_figures
 from tests.kb_figure_pdfs import reading_for
 
@@ -23,11 +22,9 @@ NOTE = "Figures could not be described on 1 of 2 page(s) (a reason); those pages
 
 
 def test_the_api_defaults_the_setting_to_off():
-    from app.api.v1.schemas.knowledge_base import (
-        CreateKnowledgeBaseRequest,
-        KBExportKnowledgeBase,
-        KnowledgeBaseResponse,
-    )
+    from app.api.v1.schemas.knowledge_base import (CreateKnowledgeBaseRequest,
+                                                   KBExportKnowledgeBase,
+                                                   KnowledgeBaseResponse)
 
     assert CreateKnowledgeBaseRequest(name="x").describe_figures is False
     assert KBExportKnowledgeBase(name="x").describe_figures is False
@@ -168,9 +165,8 @@ def test_an_exported_reading_imports_as_the_same_embedded_text():
 
 
 def test_an_imported_reading_is_bounded_cleaned_and_noted_by_the_platform():
-    from pydantic import ValidationError
-
     from app.api.v1.schemas.knowledge_base import KBExportDocument
+    from pydantic import ValidationError
 
     content = "Short."
     entry = KBExportDocument(

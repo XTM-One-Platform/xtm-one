@@ -11,19 +11,16 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
-
 from app.services import assignment_dispatch
 from app.services import assignment_engine as ae
 from app.services import chat_turn_coalescing as coalescing
 from app.services.event_poller import teams_chat_payload, teams_reply_payload
-from tests.test_assignment_delivery_queue import (
-    _ai_enabled,  # noqa: F401 - the autouse fixture of the delivery-queue suite
-    _build_agent,
-    _build_assignment,
-    _FakeSession,
-    _patch_engine,
-    _patch_slots,
-)
+from tests.test_assignment_delivery_queue import \
+    _ai_enabled  # noqa: F401 - the autouse fixture of the delivery-queue suite
+from tests.test_assignment_delivery_queue import (_build_agent,
+                                                  _build_assignment,
+                                                  _FakeSession, _patch_engine,
+                                                  _patch_slots)
 
 CHAT_CONTEXT = {"type": "integration_event", "provider": "microsoft", "event": "new_teams_chat_message"}
 

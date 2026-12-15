@@ -57,10 +57,13 @@ from app.services.sandbox_workspace import structured
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 from . import _common, rebase_state
-from ._common import _BASE_URL, _PROVIDER, _coerce_str, _enc, _json_headers, parse_repo
-from .contents import _GIT_OBJECT_ID_RE, _MAX_COMMIT_CONTENT_BYTES, _MODE_FILE, _branch_name_error, _json_object
+from ._common import (_BASE_URL, _PROVIDER, _coerce_str, _enc, _json_headers,
+                      parse_repo)
+from .contents import (_GIT_OBJECT_ID_RE, _MAX_COMMIT_CONTENT_BYTES,
+                       _MODE_FILE, _branch_name_error, _json_object)
 from .merge_hunks import PathMerge, describe_conflicts, merge_path
-from .merge_resolution import _Entry, _Lost, _read_blob, _read_side, _restore_head, _Side, _signed_commit
+from .merge_resolution import (_Entry, _Lost, _read_blob, _read_side,
+                               _restore_head, _Side, _signed_commit)
 from .rebase_state import RebaseState, merge_resolutions, state_key
 
 _SOURCE = "integration:github"

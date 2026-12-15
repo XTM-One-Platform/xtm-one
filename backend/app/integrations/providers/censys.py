@@ -23,13 +23,9 @@ from urllib.parse import quote
 
 from app.core.egress import egress_client
 from app.integrations.base import BaseIntegration, OAuthDefaults
-from app.integrations.http import (
-    DEFAULT_TIMEOUT,
-    PLATFORM_USER_AGENT,
-    TRANSIENT_RETRY_STATUSES,
-    parse_compound_token,
-    safe_request,
-)
+from app.integrations.http import (DEFAULT_TIMEOUT, PLATFORM_USER_AGENT,
+                                   TRANSIENT_RETRY_STATUSES,
+                                   parse_compound_token, safe_request)
 from app.services.ctem_surface_crypto import censys_key, from_censys, obj
 from app.tools.base import CallableToolExecutor, ToolDefinition
 

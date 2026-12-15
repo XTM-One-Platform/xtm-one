@@ -12,8 +12,9 @@ import asyncio
 import time
 from types import SimpleNamespace
 
-from app.services.video_studio import preview, projects, render_checks, timeline
+from app.services.video_studio import preview, projects, render_checks
 from app.services.video_studio import spec as spec_module
+from app.services.video_studio import timeline
 
 
 def test_an_overlap_past_100_ms_is_a_reason_naming_both_scenes():

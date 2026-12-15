@@ -15,7 +15,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_cases_store as store
 from app.services import ctem_cases_view as view_of
 from app.services.inventory import asset_store
@@ -100,7 +99,8 @@ def test_an_id_prefix_is_eight_hex_characters_or_more() -> None:
 
 @pytest.mark.integration
 async def test_an_asset_is_found_by_its_id_or_id_prefix() -> None:
-    from tests.test_organization_asset_store_postgres import _database, _org, _save
+    from tests.test_organization_asset_store_postgres import (_database, _org,
+                                                              _save)
 
     host = {"name": "laptop-07", "category": "host", "source": "intune", "external_id": "d-7", "serial": "SN-007"}
     async with _database() as sessions, sessions() as session:

@@ -21,8 +21,6 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-from fastapi import HTTPException
-
 from app.a2a.client import destinations as a2a_destinations
 from app.api.v1 import helpers as api_helpers
 from app.api.v1 import integrations as integrations_api
@@ -31,11 +29,10 @@ from app.core import config
 from app.core.destination_policy import forbidden_address_reason
 from app.core.security import encrypt_value
 from app.integrations import oauth, token_endpoint
-from app.integrations.token_endpoint import (
-    TokenEndpointRefusedError,
-    assert_token_endpoint_allowed,
-)
+from app.integrations.token_endpoint import (TokenEndpointRefusedError,
+                                             assert_token_endpoint_allowed)
 from app.services import integration_tools, token_refresh
+from fastapi import HTTPException
 
 LOOPBACK_URL = "https://127.0.0.1/oauth/token"
 
@@ -151,9 +148,7 @@ async def test_an_unresolvable_name_is_left_to_the_request(monkeypatch, trusted)
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "url", ["ftp://idp.example/token", "https:///token", "not a url", "http://[::1"]
-)
+@pytest.mark.parametrize("url", ["ftp://idp.example/token", "https:///token", "not a url", "http://[::1"])
 async def test_a_url_without_an_http_scheme_and_host_is_refused(url, trusted):
     with pytest.raises(TokenEndpointRefusedError):
         await assert_token_endpoint_allowed(url)
@@ -241,6 +236,7 @@ async def test_another_scheme_is_told_the_schemes_strict_mode_accepts(url, trust
     # No setting accepts it, so none is offered.
     with pytest.raises(TokenEndpointRefusedError, match=r"^The token URL must be an http or https URL\.$"):
         await assert_token_endpoint_allowed(url)
+
 
 @pytest.mark.asyncio
 async def test_a_ws_url_is_refused_even_when_its_name_does_not_resolve(monkeypatch, trusted):
@@ -370,9 +366,7 @@ async def test_scheduled_integration_refresh_is_refused_with_the_long_cooldown(m
     assert await token_refresh._do_refresh_integration(integration, http) is False
     assert integration.status == "error"
     http.post.assert_not_awaited()
-    redis.set.assert_awaited_once_with(
-        "token_refresh_cooldown:i-1", "1", ex=token_refresh._AUTH_FAIL_COOLDOWN
-    )
+    redis.set.assert_awaited_once_with("token_refresh_cooldown:i-1", "1", ex=token_refresh._AUTH_FAIL_COOLDOWN)
 
 
 @pytest.mark.asyncio
@@ -395,9 +389,7 @@ async def test_scheduled_mcp_refresh_is_refused_with_the_long_cooldown(monkeypat
     assert await token_refresh._do_refresh_mcp(server, http) is False
     assert server.oauth_status == "error"
     http.post.assert_not_awaited()
-    redis.set.assert_awaited_once_with(
-        "token_refresh_cooldown:mcp:m-1", "1", ex=token_refresh._AUTH_FAIL_COOLDOWN
-    )
+    redis.set.assert_awaited_once_with("token_refresh_cooldown:mcp:m-1", "1", ex=token_refresh._AUTH_FAIL_COOLDOWN)
 
 
 def _refused_row(path: str) -> SimpleNamespace:
@@ -443,9 +435,7 @@ async def test_a_refused_token_url_backs_off_only_after_the_row_locked_check(mon
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("path", ["integration", "mcp"])
-async def test_a_refused_token_url_check_about_replaced_tokens_leaves_the_new_grant_alone(
-    monkeypatch, trusted, path
-):
+async def test_a_refused_token_url_check_about_replaced_tokens_leaves_the_new_grant_alone(monkeypatch, trusted, path):
     """A re-authorization committed while the old URL was being checked: no back-off, no error."""
     redis = _Redis()
     monkeypatch.setattr(token_refresh, "redis_client", AsyncMock(return_value=redis))
@@ -484,9 +474,7 @@ async def test_inline_refresh_is_refused_before_sending(monkeypatch, trusted):
 
 
 def test_the_tenant_id_stays_inside_one_path_segment():
-    url = oauth.substitute_tenant(
-        "https://login.microsoftonline.com/common/oauth2/v2.0/token", "a/b?c#d"
-    )
+    url = oauth.substitute_tenant("https://login.microsoftonline.com/common/oauth2/v2.0/token", "a/b?c#d")
     assert url == "https://login.microsoftonline.com/a%2Fb%3Fc%23d/oauth2/v2.0/token"
 
 

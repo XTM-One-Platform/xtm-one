@@ -111,13 +111,9 @@ _COMMIT_CHOICES = {
     MOVES: "it only navigates, opens, selects, expands or moves to another step",
 }
 _COMMIT_INSTRUCTIONS = (
-    "Would this action save, create, send, submit or delete something, or does "
-    "it only move through the page?"
+    "Would this action save, create, send, submit or delete something, or does it only move through the page?"
 )
-_INSTRUCTIONS = (
-    "Which action brings the page closer to the goal? Choose impossible if no "
-    "action helps."
-)
+_INSTRUCTIONS = "Which action brings the page closer to the goal? Choose impossible if no action helps."
 # Asked before each step, on its own: offered as one more option beside the
 # page's actions, `done` lost to the next step button page after page ("click
 # Step 4" went on to Steps 5 and 6), where asked alone it was answered once the
@@ -127,10 +123,7 @@ _REACHED_CHOICES = {
     NOT_YET: "something the goal asks for is still left to do",
 }
 _REACHED_INSTRUCTIONS = "Is the goal reached, given what was done so far and the page as it is now?"
-_GROUP_INSTRUCTIONS = (
-    "Which action brings the page closer to the goal? Choose none if no "
-    "action in this list helps."
-)
+_GROUP_INSTRUCTIONS = "Which action brings the page closer to the goal? Choose none if no action in this list helps."
 
 _LINE = re.compile(r'^\[(e\d+)\]\s+((\S+)\s+"((?:[^"\\]|\\.)*)"(?:\s+\(([^)]*)\))?.*)$')
 _HEADER = re.compile(r"^# (.*) — (\S*)$")
@@ -302,14 +295,13 @@ def build_page_action_tools(
     provider_id: uuid.UUID | None,
 ) -> tuple[list[ToolDefinition], CallableToolExecutor]:
     """``act_on_page`` for one embedded-chat turn."""
-    from app.services.chat_turn_guard import (
-        await_page_action_result,
-        claim_page_action_run,
-        clear_pending_page_action,
-        release_page_action_run,
-        set_pending_page_action,
-    )
-    from app.services.flow_classifier import ClassifierError, classify, decision_context_window
+    from app.services.chat_turn_guard import (await_page_action_result,
+                                              claim_page_action_run,
+                                              clear_pending_page_action,
+                                              release_page_action_run,
+                                              set_pending_page_action)
+    from app.services.flow_classifier import (ClassifierError, classify,
+                                              decision_context_window)
     from app.tools.tool_events import emit_tool_event
 
     async def _send(action: dict) -> dict | None:
@@ -322,9 +314,7 @@ def build_page_action_tools(
             action=action,
         )
         try:
-            return await await_page_action_result(
-                conversation_id, action_id, timeout=PAGE_WAIT_SECONDS
-            )
+            return await await_page_action_result(conversation_id, action_id, timeout=PAGE_WAIT_SECONDS)
         finally:
             # Shielded: a cancelled turn must still drop the wait, or the next
             # answer would be accepted for an action nobody is waiting on.
@@ -382,7 +372,10 @@ def build_page_action_tools(
         claim = uuid.uuid4().hex
         if not await claim_page_action_run(conversation_id, claim, ttl_seconds=RUN_CLAIM_SECONDS):
             return build_result(
-                "failed", steps, None, truncated=False,
+                "failed",
+                steps,
+                None,
+                truncated=False,
                 error="another page action is already running on this page; call again once it has ended",
             )
         try:
@@ -392,9 +385,7 @@ def build_page_action_tools(
 
     async def _run(goal: str, text: str | None, path: str | None, submit: bool) -> ToolResult:
         steps: list[dict] = []
-        context_tokens = await decision_context_window(
-            db, provider_id=provider_id, model=model, user_id=user_id
-        )
+        context_tokens = await decision_context_window(db, provider_id=provider_id, model=model, user_id=user_id)
         deadline = _now() + RUN_DEADLINE_SECONDS
         truncated = False
         typed: set[str] = set()
@@ -436,7 +427,10 @@ def build_page_action_tools(
                 truncated = truncated or cut
             except ClassifierError as exc:
                 return build_result(
-                    "failed", steps, snapshot, truncated=truncated,
+                    "failed",
+                    steps,
+                    snapshot,
+                    truncated=truncated,
                     error=f"decision model {model} failed: {exc}",
                 )
             if pick == OUT_OF_TIME:
@@ -445,7 +439,10 @@ def build_page_action_tools(
                 return build_result("cannot_reach", steps, snapshot, truncated=truncated)
             if pick not in options:
                 return build_result(
-                    "failed", steps, snapshot, truncated=truncated,
+                    "failed",
+                    steps,
+                    snapshot,
+                    truncated=truncated,
                     error=f"decision model {model} answered an action it was not offered",
                 )
             if (pick, snapshot.digest) in tried:
@@ -467,15 +464,23 @@ def build_page_action_tools(
                 try:
                     verdict, verdict_confidence, cut = await _choose(
                         partial(
-                            question_state, goal, pending_text, snapshot, context_tokens,
-                            done=done, action=options[pick],
+                            question_state,
+                            goal,
+                            pending_text,
+                            snapshot,
+                            context_tokens,
+                            done=done,
+                            action=options[pick],
                         ),
                         _COMMIT_CHOICES,
                         _COMMIT_INSTRUCTIONS,
                     )
                 except ClassifierError as exc:
                     return build_result(
-                        "failed", steps, snapshot, truncated=truncated,
+                        "failed",
+                        steps,
+                        snapshot,
+                        truncated=truncated,
                         error=f"decision model {model} failed: {exc}",
                     )
                 truncated = truncated or cut
@@ -493,7 +498,9 @@ def build_page_action_tools(
                 return build_result("failed", steps, snapshot, truncated=truncated, error="the page did not answer")
             steps.append({"action": verb, "target": f'{role} "{name}"', "ok": bool(answer.get("ok"))})
             tried[(pick, snapshot.digest)] = bool(answer.get("ok"))
-            snapshot = parse_snapshot(answer.get("snapshot", ""), url=answer.get("url", ""), title=answer.get("title", ""))
+            snapshot = parse_snapshot(
+                answer.get("snapshot", ""), url=answer.get("url", ""), title=answer.get("title", "")
+            )
 
     executor = CallableToolExecutor()
     executor.register(ACT_ON_PAGE_TOOL, _act_on_page)

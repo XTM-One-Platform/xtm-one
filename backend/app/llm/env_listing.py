@@ -112,7 +112,8 @@ def catalogs_to_follow(providers: list[tuple[str, str]], rows: Iterable[Any], mo
 
 async def list_models_for_seed(provider_name: str, api_key: str) -> SeedListing | None:
     """The chat models *provider_name* lists, or ``None`` when it cannot answer."""
-    from app.llm.router import PROVIDER_MAP, is_chat_capable_model, provider_instance
+    from app.llm.router import (PROVIDER_MAP, is_chat_capable_model,
+                                provider_instance)
     from app.services.vault import resolve_secret_text
 
     provider = None

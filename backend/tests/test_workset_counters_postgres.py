@@ -15,14 +15,13 @@ import pathlib
 import uuid
 from types import ModuleType
 
-import pytest
-from sqlalchemy import func, select, update
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-
 import app.models  # noqa: F401 — registers every mapper on Base.metadata
+import pytest
 from app.models.user import User
 from app.models.workset import Workset, WorksetItem
 from app.services.workset import AddOutcome, add_item, resolve_workset
+from sqlalchemy import func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

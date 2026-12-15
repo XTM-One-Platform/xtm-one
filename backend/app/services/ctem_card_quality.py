@@ -144,7 +144,8 @@ def _check_labels(ask: Mapping[str, Any]) -> None:
 
 def _platform_leads() -> tuple[str, ...]:
     """How the lines the platform writes on a gate card begin (version match, proofs, assets, measurement)."""
-    from app.services import ctem_case_assets, ctem_control_measurement, ctem_validation_scenario
+    from app.services import (ctem_case_assets, ctem_control_measurement,
+                              ctem_validation_scenario)
     from app.services import ctem_version_match as vm
 
     return (

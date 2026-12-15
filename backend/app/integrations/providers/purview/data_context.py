@@ -20,7 +20,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.services.ctem_data_context import DataContextRead, DataLabel, DataStore
+from app.services.ctem_data_context import (DataContextRead, DataLabel,
+                                            DataStore)
 
 from ._common import PurviewClient, safe_json
 

@@ -12,7 +12,6 @@ import asyncio
 from typing import Any
 
 import pytest
-
 from app.services import ctem_code_findings_sync as sync
 from app.services.inventory.connectors import code
 

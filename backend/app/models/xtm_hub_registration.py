@@ -18,11 +18,10 @@ overwrite or delete it (compare-and-set).
 import uuid
 from datetime import UTC, datetime
 
+from app.core.database import Base
 from sqlalchemy import CheckConstraint, DateTime, Integer, String, Text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
 
 #: The registration is fine.
 STATUS_REGISTERED = "registered"
@@ -46,9 +45,7 @@ SINGLETON_ID = 1
 
 class XtmHubRegistration(Base):
     __tablename__ = "xtm_hub_registrations"
-    __table_args__ = (
-        CheckConstraint(f"id = {SINGLETON_ID}", name="ck_xtm_hub_registrations_singleton"),
-    )
+    __table_args__ = (CheckConstraint(f"id = {SINGLETON_ID}", name="ck_xtm_hub_registrations_singleton"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, default=SINGLETON_ID)
     hub_url: Mapped[str] = mapped_column(Text, nullable=False)

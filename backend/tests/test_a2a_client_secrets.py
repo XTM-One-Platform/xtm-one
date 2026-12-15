@@ -18,7 +18,6 @@ import uuid
 
 import httpx
 import pytest
-
 from app.a2a.client import credentials, verification
 from app.a2a.client.credentials import CredentialError
 from app.models.a2a import USABILITY_UNUSABLE
@@ -89,8 +88,7 @@ class TestTheStoredKeyIsNotReadableBack:
                 if key in choices:
                     continue
                 if any(
-                    token in key.lower()
-                    for token in ("json", "credential", "private", "pem", "passphrase")
+                    token in key.lower() for token in ("json", "credential", "private", "pem", "passphrase")
                 ) and not _is_sensitive_setting_name(key):
                     missed.append(f"{provider}.{key}")
         assert not missed, f"credential-bearing fields returned unredacted: {missed}"
@@ -173,9 +171,7 @@ class TestCredentialErrorsCarryNoCredential:
         # into a message that is rendered and audited.
         from types import SimpleNamespace
 
-        integration = SimpleNamespace(
-            id=uuid.uuid4(), extra_config_enc="gAAAAA-not-really-fernet"
-        )
+        integration = SimpleNamespace(id=uuid.uuid4(), extra_config_enc="gAAAAA-not-really-fernet")
         assert await credentials._config(integration) == {}
 
 

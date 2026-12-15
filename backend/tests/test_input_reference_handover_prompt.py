@@ -14,15 +14,11 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services.builtin_tools import format_handover_context_prompt
-from app.tools.session_input import (
-    INPUT_INLINE_MAX_CHARS,
-    INPUT_MOUNT_NAME,
-    PROMPT_TASK_TEXT_MAX_CHARS,
-    detach_input_document,
-    prompt_safe_task_text,
-)
+from app.tools.session_input import (INPUT_INLINE_MAX_CHARS, INPUT_MOUNT_NAME,
+                                     PROMPT_TASK_TEXT_MAX_CHARS,
+                                     detach_input_document,
+                                     prompt_safe_task_text)
 
 _INSTRUCTIONS = "Add the label phishing to the report.\n--- STIX BUNDLE ---\n"
 

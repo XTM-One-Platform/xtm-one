@@ -10,7 +10,6 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.api.v1.integration_catalog import PROVIDER_CATALOG
 from app.integrations.providers import cloudflare
 from app.services import ctem_crypto_sync, integration_tools

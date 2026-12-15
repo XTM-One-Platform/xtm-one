@@ -22,15 +22,17 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from sqlalchemy.dialects import postgresql
-
-from app.services import ctem_attack_surface, ctem_evidence_health, ctem_inventory_staleness
+from app.services import (ctem_attack_surface, ctem_evidence_health,
+                          ctem_inventory_staleness)
 from app.services import ctem_signal_sources as sources
 from app.services import ctem_signals as signals
 from app.services.builtin_tools import ctem_admin
-from app.services.builtin_tools.ctem_admin import CTEM_ADMIN_TOOL_NAMES, PASS_OUTCOMES_TOOL, build_ctem_admin_tools
+from app.services.builtin_tools.ctem_admin import (CTEM_ADMIN_TOOL_NAMES,
+                                                   PASS_OUTCOMES_TOOL,
+                                                   build_ctem_admin_tools)
 from app.services.builtin_tools.ctem_signals import signal_sources_report
 from app.services.inventory import query as q
+from sqlalchemy.dialects import postgresql
 
 ORG = uuid.uuid4()
 _DIALECT = postgresql.dialect()  # type: ignore[no-untyped-call]
@@ -177,12 +179,11 @@ class _RowsDb:
 
 
 async def test_the_tool_answers_a_read_cut_mid_run_as_the_interrupted_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    from sqlalchemy import true
-
     from app.api.v1 import helpers
     from app.core import database
     from app.services import exposure_findings, organizations
     from app.services.builtin_tools.ctem_signals import build_ctem_signal_tools
+    from sqlalchemy import true
 
     user = SimpleNamespace(id=uuid.uuid4(), is_admin=True)
     iid = uuid.uuid4()

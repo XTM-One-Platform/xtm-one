@@ -11,9 +11,9 @@
 from __future__ import annotations
 
 import numpy as np
+from app.services.video_studio import (insert_checks, logos, render_checks,
+                                       screen_insert)
 from PIL import Image, ImageDraw, ImageFont
-
-from app.services.video_studio import insert_checks, logos, render_checks, screen_insert
 
 DESIGN_H = 1080
 
@@ -37,7 +37,9 @@ def _ring() -> Image.Image:
 def _statement(watermark: Image.Image) -> Image.Image:
     """A 720p statement over footage: textured footage dimmed, white lettering, the watermark bottom-right."""
     rng = np.random.default_rng(3)
-    frame = Image.fromarray(np.clip(rng.normal(110, 30, (720, 1280, 3)), 0, 255).astype(np.uint8), "RGB").convert("RGBA")
+    frame = Image.fromarray(np.clip(rng.normal(110, 30, (720, 1280, 3)), 0, 255).astype(np.uint8), "RGB").convert(
+        "RGBA"
+    )
     frame = Image.alpha_composite(frame, Image.new("RGBA", frame.size, (0, 0, 0, 150)))
     pen = ImageDraw.Draw(frame)
     pen.text((140, 260), "Threat intel at scale", fill=(255, 255, 255, 255), font=ImageFont.load_default(size=96))
@@ -104,7 +106,9 @@ def test_matte_gates_on_sure_masks_keep_blocking():
 def _checks() -> render_checks.Checks:
     return render_checks.Checks(
         findings=[
-            render_checks.Finding(render_checks.INSERT_MATTE_HALO, 7.12, 9.0, "s2", "halo", data={"insert": "insert/s2.0"}),
+            render_checks.Finding(
+                render_checks.INSERT_MATTE_HALO, 7.12, 9.0, "s2", "halo", data={"insert": "insert/s2.0"}
+            ),
             render_checks.Finding(render_checks.DUPLICATE_LOGO, 20.395, None, "s4", "brand mark in 3 places"),
         ]
     )
@@ -145,7 +149,16 @@ def test_a_redrawn_insert_or_another_drawing_release_keeps_blocking():
 
 
 def test_a_previous_render_that_failed_a_picture_gate_settles_nothing():
-    failed = {"kind": render_checks.DUPLICATE_LOGO, "severity": render_checks.FAIL, "at": 1.0, "scene_id": "s4", "message": "m"}
+    failed = {
+        "kind": render_checks.DUPLICATE_LOGO,
+        "severity": render_checks.FAIL,
+        "at": 1.0,
+        "scene_id": "s4",
+        "message": "m",
+    }
     checks = _checks()
-    assert render_checks.settle_new_gates(checks, _earlier(findings=[failed]), whole=dict(WHOLE), release=dict(RELEASE)) == []
+    assert (
+        render_checks.settle_new_gates(checks, _earlier(findings=[failed]), whole=dict(WHOLE), release=dict(RELEASE))
+        == []
+    )
     assert checks.failed

@@ -58,18 +58,11 @@ from typing import Any
 from urllib.parse import urlencode
 
 import httpx
-
 from app.core.egress import egress_client
-from app.integrations.aws_sigv4 import (
-    build_canonical_querystring,
-    encode_path,
-    sign_request,
-)
-from app.integrations.http import (
-    format_entity_list,
-    parse_compound_token,
-    safe_request,
-)
+from app.integrations.aws_sigv4 import (build_canonical_querystring,
+                                        encode_path, sign_request)
+from app.integrations.http import (format_entity_list, parse_compound_token,
+                                   safe_request)
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 logger = logging.getLogger(__name__)
@@ -208,9 +201,7 @@ async def _signed_request(
         )
 
 
-async def validate_connection(
-    region: str, access_key_id: str, secret_access_key: str
-) -> tuple[bool, str]:
+async def validate_connection(region: str, access_key_id: str, secret_access_key: str) -> tuple[bool, str]:
     """Verify AWS credentials by calling STS GetCallerIdentity.
 
     Returns ``(ok, message)``. GetCallerIdentity requires no IAM permissions,
@@ -233,16 +224,9 @@ async def validate_connection(
         timeout=15,
     )
     if err or resp is None:
-        return False, (
-            err
-            or "Authentication failed — check the access key, secret, and region."
-        )
+        return False, (err or "Authentication failed — check the access key, secret, and region.")
     try:
-        result = (
-            resp.json()
-            .get("GetCallerIdentityResponse", {})
-            .get("GetCallerIdentityResult", {})
-        )
+        result = resp.json().get("GetCallerIdentityResponse", {}).get("GetCallerIdentityResult", {})
     except Exception:
         result = {}
     account = result.get("Account")
@@ -460,9 +444,7 @@ def build_tools(
                 "misconfigured endpoint may be intercepting the request."
             )
 
-    async def _cloudtrail(
-        target: str, action: str, body: dict[str, Any]
-    ) -> tuple[dict | None, str | None]:
+    async def _cloudtrail(target: str, action: str, body: dict[str, Any]) -> tuple[dict | None, str | None]:
         """CloudTrail JSON 1.1 RPC helper (``X-Amz-Target`` dispatch)."""
         return await _api(
             "post",
@@ -481,9 +463,7 @@ def build_tools(
             return detector_id, None
         if "detector" in detector_cache:
             return detector_cache["detector"], None
-        data, err = await _api(
-            "get", "guardduty", "/detector", "list detectors"
-        )
+        data, err = await _api("get", "guardduty", "/detector", "list detectors")
         if err:
             return "", err
         ids = data.get("detectorIds") or data.get("DetectorIds") or []
@@ -529,9 +509,7 @@ def build_tools(
         """Get the AWS account ID and IAM principal the integration acts as."""
         if not access_key_id or not secret_access_key:
             return _AUTH_ERROR
-        _ok, message = await validate_connection(
-            region, access_key_id, secret_access_key
-        )
+        _ok, message = await validate_connection(region, access_key_id, secret_access_key)
         return message
 
     # ══════════════════════════════════════════════════════════════════════
@@ -545,10 +523,7 @@ def build_tools(
             return err
         ids = data.get("detectorIds") or data.get("DetectorIds") or []
         if not ids:
-            return (
-                f"No GuardDuty detector found in region {region}. GuardDuty is "
-                "not enabled here."
-            )
+            return f"No GuardDuty detector found in region {region}. GuardDuty is not enabled here."
         lines = [f"Found {len(ids)} GuardDuty detector(s) in {region}:"]
         for det_id in ids:
             detail, derr = await _api(
@@ -587,9 +562,7 @@ def build_tools(
             "maxResults": min(max(_to_int(limit, 25), 1), 50),
             "sortCriteria": {"attributeName": "severity", "orderBy": "DESC"},
         }
-        criteria = _guardduty_criteria(
-            min_severity, finding_type, archived, updated_after
-        )
+        criteria = _guardduty_criteria(min_severity, finding_type, archived, updated_after)
         if criteria:
             body["findingCriteria"] = criteria
         if next_token:
@@ -623,18 +596,14 @@ def build_tools(
             # Refine the integer-floor server-side filter for fractional
             # thresholds (see _guardduty_criteria).
             findings = [f for f in findings if _severity_value(f) >= min_severity]
-        out = format_entity_list(
-            findings, _format_guardduty_finding, noun="GuardDuty finding"
-        )
+        out = format_entity_list(findings, _format_guardduty_finding, noun="GuardDuty finding")
         out += f"\n(detector: {det_id})"
         if data.get("nextToken") or data.get("NextToken"):
             token_val = data.get("nextToken") or data.get("NextToken")
             out += f'\n[More results — pass next_token="{token_val}"]'
         return out
 
-    async def get_guardduty_finding(
-        finding_ids: str, detector_id: str = ""
-    ) -> str:
+    async def get_guardduty_finding(finding_ids: str, detector_id: str = "") -> str:
         """Get the full details of one or more GuardDuty findings by ID."""
         ids = _split_ids(finding_ids)
         if not ids:
@@ -694,9 +663,7 @@ def build_tools(
         if err:
             return err
         body: dict[str, Any] = {"findingStatisticTypes": ["COUNT_BY_SEVERITY"]}
-        criteria = _guardduty_criteria(
-            min_severity, finding_type, archived, updated_after
-        )
+        criteria = _guardduty_criteria(min_severity, finding_type, archived, updated_after)
         if criteria:
             body["findingCriteria"] = criteria
         data, err = await _api(
@@ -709,9 +676,7 @@ def build_tools(
         if err:
             return err
         stats = data.get("findingStatistics") or data.get("FindingStatistics") or {}
-        by_severity = (
-            stats.get("countBySeverity") or stats.get("CountBySeverity") or {}
-        )
+        by_severity = stats.get("countBySeverity") or stats.get("CountBySeverity") or {}
         if min_severity and min_severity != int(min_severity):
             # Refine the integer-floor server-side filter for fractional
             # thresholds (see _guardduty_criteria). Keys the service returns
@@ -721,15 +686,12 @@ def build_tools(
                     return float(key) >= min_severity
                 except (TypeError, ValueError):
                     return True  # keep unparseable buckets visible
-            by_severity = {
-                k: v for k, v in by_severity.items() if _key_at_least(k)
-            }
+
+            by_severity = {k: v for k, v in by_severity.items() if _key_at_least(k)}
         if not by_severity:
             return "No GuardDuty findings match the given filters."
         total = sum(by_severity.values())
-        lines = [
-            f"GuardDuty findings by severity (detector {det_id}, total {total}):"
-        ]
+        lines = [f"GuardDuty findings by severity (detector {det_id}, total {total}):"]
 
         def _numeric_sort_key(key: str) -> float:
             # Unparseable bucket keys are deliberately kept visible (see
@@ -740,14 +702,10 @@ def build_tools(
                 return float("-inf")
 
         for sev in sorted(by_severity, key=_numeric_sort_key, reverse=True):
-            lines.append(
-                f"  severity {sev} ({_gd_severity_label(sev)}): {by_severity[sev]}"
-            )
+            lines.append(f"  severity {sev} ({_gd_severity_label(sev)}): {by_severity[sev]}")
         return "\n".join(lines)
 
-    async def archive_guardduty_findings(
-        finding_ids: str, detector_id: str = ""
-    ) -> str:
+    async def archive_guardduty_findings(finding_ids: str, detector_id: str = "") -> str:
         """Archive GuardDuty findings (mark as triaged / not actionable)."""
         ids = _split_ids(finding_ids)
         if not ids:
@@ -768,9 +726,7 @@ def build_tools(
             return err
         return f"Archived {len(ids)} GuardDuty finding(s) on detector {det_id}."
 
-    async def unarchive_guardduty_findings(
-        finding_ids: str, detector_id: str = ""
-    ) -> str:
+    async def unarchive_guardduty_findings(finding_ids: str, detector_id: str = "") -> str:
         """Unarchive GuardDuty findings (reopen for investigation)."""
         ids = _split_ids(finding_ids)
         if not ids:
@@ -797,9 +753,7 @@ def build_tools(
 
     async def get_securityhub_summary() -> str:
         """Get the Security Hub status and the enabled security standards."""
-        hub, err = await _api(
-            "get", "securityhub", "/accounts", "describe hub"
-        )
+        hub, err = await _api("get", "securityhub", "/accounts", "describe hub")
         if err:
             return err
         lines = [
@@ -845,34 +799,20 @@ def build_tools(
         if finding_id:
             filters["Id"] = [{"Value": finding_id, "Comparison": "EQUALS"}]
         if severity_label:
-            filters["SeverityLabel"] = [
-                {"Value": severity_label.strip().upper(), "Comparison": "EQUALS"}
-            ]
+            filters["SeverityLabel"] = [{"Value": severity_label.strip().upper(), "Comparison": "EQUALS"}]
         if workflow_status:
-            filters["WorkflowStatus"] = [
-                {"Value": workflow_status.strip().upper(), "Comparison": "EQUALS"}
-            ]
+            filters["WorkflowStatus"] = [{"Value": workflow_status.strip().upper(), "Comparison": "EQUALS"}]
         if record_state:
-            filters["RecordState"] = [
-                {"Value": record_state.strip().upper(), "Comparison": "EQUALS"}
-            ]
+            filters["RecordState"] = [{"Value": record_state.strip().upper(), "Comparison": "EQUALS"}]
         if product_name:
-            filters["ProductName"] = [
-                {"Value": product_name.strip(), "Comparison": "EQUALS"}
-            ]
+            filters["ProductName"] = [{"Value": product_name.strip(), "Comparison": "EQUALS"}]
         if resource_id:
-            filters["ResourceId"] = [
-                {"Value": resource_id.strip(), "Comparison": "EQUALS"}
-            ]
+            filters["ResourceId"] = [{"Value": resource_id.strip(), "Comparison": "EQUALS"}]
         if title_contains:
-            filters["Title"] = [
-                {"Value": title_contains.strip(), "Comparison": "CONTAINS"}
-            ]
+            filters["Title"] = [{"Value": title_contains.strip(), "Comparison": "CONTAINS"}]
         updated = (updated_after or "").strip()
         if updated:
-            filters["UpdatedAt"] = [
-                {"Start": updated, "End": datetime.now(UTC).isoformat()}
-            ]
+            filters["UpdatedAt"] = [{"Start": updated, "End": datetime.now(UTC).isoformat()}]
         return filters
 
     async def get_securityhub_findings(
@@ -902,15 +842,11 @@ def build_tools(
         }
         if next_token:
             body["NextToken"] = next_token
-        data, err = await _api(
-            "post", "securityhub", "/findings", "get findings", body=body
-        )
+        data, err = await _api("post", "securityhub", "/findings", "get findings", body=body)
         if err:
             return err
         findings = data.get("Findings") or []
-        out = format_entity_list(
-            findings, _format_securityhub_finding, noun="Security Hub finding"
-        )
+        out = format_entity_list(findings, _format_securityhub_finding, noun="Security Hub finding")
         if data.get("NextToken"):
             out += f'\n[More results — pass next_token="{data["NextToken"]}"]'
         return out
@@ -920,14 +856,10 @@ def build_tools(
         if not finding_id:
             return "Error: finding_id is required."
         body: dict[str, Any] = {
-            "Filters": _securityhub_filters(
-                record_state="", finding_id=finding_id.strip()
-            ),
+            "Filters": _securityhub_filters(record_state="", finding_id=finding_id.strip()),
             "MaxResults": 1,
         }
-        data, err = await _api(
-            "post", "securityhub", "/findings", "get finding", body=body
-        )
+        data, err = await _api("post", "securityhub", "/findings", "get finding", body=body)
         if err:
             return err
         findings = data.get("Findings") or []
@@ -957,8 +889,7 @@ def build_tools(
             lines.append(f"Resource: {r.get('Type', '?')} — {r.get('Id', '?')}")
         if remediation.get("Text") or remediation.get("Url"):
             lines.append(
-                f"Remediation: {_trunc(remediation.get('Text', ''), 300)} "
-                f"{remediation.get('Url', '')}".strip()
+                f"Remediation: {_trunc(remediation.get('Text', ''), 300)} {remediation.get('Url', '')}".strip()
             )
         note = f.get("Note") or {}
         if note.get("Text"):
@@ -968,9 +899,7 @@ def build_tools(
             )
         return "\n".join(lines)
 
-    async def list_securityhub_insights(
-        insight_arns: str = "", limit: int = 25, next_token: str = ""
-    ) -> str:
+    async def list_securityhub_insights(insight_arns: str = "", limit: int = 25, next_token: str = "") -> str:
         """List Security Hub insights (grouped views over findings)."""
         body: dict[str, Any] = {"MaxResults": min(max(_to_int(limit, 25), 1), 100)}
         arns = _split_ids(insight_arns)
@@ -978,9 +907,7 @@ def build_tools(
             body["InsightArns"] = arns
         if next_token:
             body["NextToken"] = next_token
-        data, err = await _api(
-            "post", "securityhub", "/insights/get", "get insights", body=body
-        )
+        data, err = await _api("post", "securityhub", "/insights/get", "get insights", body=body)
         if err:
             return err
         insights = data.get("Insights") or []
@@ -1010,13 +937,9 @@ def build_tools(
             return err
         results = data.get("InsightResults") or {}
         values = results.get("ResultValues") or []
-        lines = [
-            f"Insight results (grouped by {results.get('GroupByAttribute', '?')}):"
-        ]
+        lines = [f"Insight results (grouped by {results.get('GroupByAttribute', '?')}):"]
         for v in values[:50]:
-            lines.append(
-                f"  {v.get('GroupByAttributeValue', '?')}: {v.get('Count', 0)}"
-            )
+            lines.append(f"  {v.get('GroupByAttributeValue', '?')}: {v.get('Count', 0)}")
         if not values:
             lines.append("  (no matching findings)")
         return "\n".join(lines)
@@ -1029,9 +952,7 @@ def build_tools(
         """Update the workflow status (and optional note) of Security Hub findings."""
         status = (workflow_status or "").strip().upper()
         if status not in _WORKFLOW_STATUSES:
-            return (
-                f"Error: workflow_status must be one of {', '.join(_WORKFLOW_STATUSES)}."
-            )
+            return f"Error: workflow_status must be one of {', '.join(_WORKFLOW_STATUSES)}."
         identifiers: list[dict[str, str]] = []
         for f in findings or []:
             if not isinstance(f, dict):
@@ -1042,8 +963,7 @@ def build_tools(
                 identifiers.append({"Id": fid, "ProductArn": arn})
         if not identifiers:
             return (
-                "Error: provide at least one finding with both 'id' and "
-                "'product_arn' (from get_securityhub_findings)."
+                "Error: provide at least one finding with both 'id' and 'product_arn' (from get_securityhub_findings)."
             )
         if len(identifiers) > 100:
             return "Error: at most 100 findings can be updated per call."
@@ -1064,10 +984,7 @@ def build_tools(
             return err
         processed = data.get("ProcessedFindings") or []
         unprocessed = data.get("UnprocessedFindings") or []
-        summary = (
-            f"Workflow set to {status} on {len(processed)}/{len(identifiers)} "
-            "finding(s)."
-        )
+        summary = f"Workflow set to {status} on {len(processed)}/{len(identifiers)} finding(s)."
         if unprocessed:
             failures = [
                 f"{u.get('FindingIdentifier', {}).get('Id', '?')}: "
@@ -1093,15 +1010,11 @@ def build_tools(
         body: dict[str, Any] = {"MaxResults": min(max(_to_int(limit, 25), 1), 50)}
         key = (attribute_key or "").strip()
         if key and key not in _LOOKUP_ATTRIBUTE_KEYS:
-            return (
-                f"Error: attribute_key must be one of {', '.join(_LOOKUP_ATTRIBUTE_KEYS)}."
-            )
+            return f"Error: attribute_key must be one of {', '.join(_LOOKUP_ATTRIBUTE_KEYS)}."
         if key and not (attribute_value or "").strip():
             return "Error: attribute_value is required when attribute_key is set."
         if key:
-            body["LookupAttributes"] = [
-                {"AttributeKey": key, "AttributeValue": attribute_value.strip()}
-            ]
+            body["LookupAttributes"] = [{"AttributeKey": key, "AttributeValue": attribute_value.strip()}]
         start = _to_epoch(start_time)
         if start:
             body["StartTime"] = start
@@ -1121,9 +1034,7 @@ def build_tools(
                 detail = _json.loads(e.get("CloudTrailEvent") or "{}")
             error_code = detail.get("errorCode", "")
             resources = e.get("Resources") or []
-            resource_str = ", ".join(
-                _trunc(r.get("ResourceName", "?"), 80) for r in resources[:2]
-            )
+            resource_str = ", ".join(_trunc(r.get("ResourceName", "?"), 80) for r in resources[:2])
             epoch = e.get("EventTime")
             when = (
                 datetime.fromtimestamp(epoch, tz=UTC).isoformat()[:19]
@@ -1368,12 +1279,8 @@ def build_tools(
     executor.register("get_securityhub_findings", get_securityhub_findings)
     executor.register("get_securityhub_finding", get_securityhub_finding)
     executor.register("list_securityhub_insights", list_securityhub_insights)
-    executor.register(
-        "get_securityhub_insight_results", get_securityhub_insight_results
-    )
-    executor.register(
-        "update_securityhub_findings_workflow", update_securityhub_findings_workflow
-    )
+    executor.register("get_securityhub_insight_results", get_securityhub_insight_results)
+    executor.register("update_securityhub_findings_workflow", update_securityhub_findings_workflow)
     executor.register("lookup_cloudtrail_events", lookup_cloudtrail_events)
     executor.register("isolate_aws_ec2_instance", isolate_aws_ec2_instance)
     executor.register("release_aws_ec2_instance_isolation", release_aws_ec2_instance_isolation)
@@ -1386,10 +1293,7 @@ def build_tools(
     _str = {"type": "string"}
     _detector = {
         "type": "string",
-        "description": (
-            "GuardDuty detector ID (optional — auto-discovered via "
-            "ListDetectors when omitted)"
-        ),
+        "description": ("GuardDuty detector ID (optional — auto-discovered via ListDetectors when omitted)"),
     }
     return [
         # ── 0. Account context ────────────────────────────────────────────
@@ -1449,16 +1353,14 @@ def build_tools(
                         "type": "string",
                         "enum": ["false", "true", "all"],
                         "description": (
-                            "'false' = active findings only (default), 'true' = "
-                            "archived only, 'all' = both"
+                            "'false' = active findings only (default), 'true' = archived only, 'all' = both"
                         ),
                         "default": "false",
                     },
                     "updated_after": {
                         "type": "string",
                         "description": (
-                            "Only findings updated after this ISO-8601 timestamp "
-                            "(e.g. '2026-07-01T00:00:00Z')"
+                            "Only findings updated after this ISO-8601 timestamp (e.g. '2026-07-01T00:00:00Z')"
                         ),
                     },
                     "limit": {"type": "integer", "default": 25, "description": "Max results (1-50)"},

@@ -24,11 +24,6 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import get_current_user, require_admin
 from app.api.v1 import organization_profile as profile_api
 from app.core.database import get_db
@@ -36,6 +31,10 @@ from app.models.user import User
 from app.services import domain_settings as ds
 from app.services.organization import profile as org_context
 from app.services.organizations import get_primary as get_primary_organization
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 signals_router = APIRouter()
 exposure_policy_router = APIRouter()

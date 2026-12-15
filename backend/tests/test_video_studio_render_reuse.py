@@ -22,8 +22,8 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-
-from app.models.video_studio import JOB_FAILED, JOB_PENDING, JOB_RUNNING, VideoRender
+from app.models.video_studio import (JOB_FAILED, JOB_PENDING, JOB_RUNNING,
+                                     VideoRender)
 from app.services.video_studio import jobs, projects, render_checks
 
 USER = SimpleNamespace(id=uuid.UUID("00000000-0000-0000-0000-0000000061b1"), role="user", email="maker@example.com")
@@ -267,7 +267,9 @@ def test_a_queue_place_is_read_on_the_starts_own_session(monkeypatch):
 
     def execution(seconds: int) -> SimpleNamespace:
         at = now + timedelta(seconds=seconds)
-        return SimpleNamespace(id=uuid.uuid4(), adapter=jobs.PREVIEW_ADAPTER, adapter_state=None, payload={}, run_at=at, created_at=at)
+        return SimpleNamespace(
+            id=uuid.uuid4(), adapter=jobs.PREVIEW_ADAPTER, adapter_state=None, payload={}, run_at=at, created_at=at
+        )
 
     first, second, making, own = execution(0), execution(1), execution(-60), execution(2)
     theirs, mine = uuid.uuid4(), uuid.uuid4()
@@ -345,7 +347,9 @@ def test_a_scene_previews_poster_is_its_first_settled_frame(monkeypatch):
     from app.api.v1.schemas.video_studio import MediaTokenRequest
 
     first, middle, last = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
-    preview = VideoRender(id=uuid.uuid4(), scene_id="hook", file_id=uuid.uuid4(), frame_file_ids=[str(first), str(middle), str(last)])
+    preview = VideoRender(
+        id=uuid.uuid4(), scene_id="hook", file_id=uuid.uuid4(), frame_file_ids=[str(first), str(middle), str(last)]
+    )
     poster = uuid.uuid4()
     whole = VideoRender(id=uuid.uuid4(), file_id=uuid.uuid4(), poster_file_id=poster)
     rendered = {"render": preview}

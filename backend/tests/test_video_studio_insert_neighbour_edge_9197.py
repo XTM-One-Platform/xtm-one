@@ -14,10 +14,10 @@ every gate read 0 and no key, feather or despill setting moved it.
 from __future__ import annotations
 
 import numpy as np
-from PIL import Image, ImageDraw
-
 from app.services.video_studio import screen_insert, screens
-from app.services.video_studio.screen_insert import Footage, InsertSource, KeySpec
+from app.services.video_studio.screen_insert import (Footage, InsertSource,
+                                                     KeySpec)
+from PIL import Image, ImageDraw
 
 W, H = 1920, 1080
 GREEN = (0, 252, 0)

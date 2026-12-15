@@ -12,9 +12,8 @@ import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import pytest
-
 import app.integrations.providers.nova  # noqa: F401 - registers the Nova probe
+import pytest
 from app.api.v1 import integrations as integrations_mod
 from app.models.integration import Integration
 

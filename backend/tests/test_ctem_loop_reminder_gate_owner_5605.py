@@ -21,14 +21,13 @@ No database: SQL is compiled and read, sessions are queued fakes.
 import uuid
 from types import SimpleNamespace
 
-import pytest
-from sqlalchemy import select
-from sqlalchemy.dialects import postgresql
-
 import app.agents.builtin_agents as ba
 import app.services.work_item as wi_service
+import pytest
 from app.services.builtin_tools.work_items import _full_item_text
 from app.services.company_managed_writes import agent_writer
+from sqlalchemy import select
+from sqlalchemy.dialects import postgresql
 
 AGENT = uuid.uuid4()
 CM_AGENT = agent_writer(is_company_managed=True, agent_id=AGENT)

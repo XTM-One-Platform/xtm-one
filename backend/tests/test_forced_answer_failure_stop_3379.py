@@ -15,29 +15,20 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-
 from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse
 from app.services import sub_agent
 from app.services.platform_events import run_data
 from app.services.sub_agent import delegated_run_stop_reason
-from app.tools.agent_loop import (
-    _FORCED_FINAL_ANSWER,
-    DEADLINE_STOP_REASON,
-    FORCED_ANSWER_ERROR_MESSAGE,
-    FORCED_ANSWER_TIMEOUT_MESSAGE,
-    UNFINISHED_STOP_REASONS,
-    _forced_failure_stop,
-    run_agent_loop,
-    unfinished_stop_reason,
-)
-from app.tools.base import CallableToolExecutor, CompositeToolExecutor, ToolDefinition
+from app.tools.agent_loop import (_FORCED_FINAL_ANSWER, DEADLINE_STOP_REASON,
+                                  FORCED_ANSWER_ERROR_MESSAGE,
+                                  FORCED_ANSWER_TIMEOUT_MESSAGE,
+                                  UNFINISHED_STOP_REASONS,
+                                  _forced_failure_stop, run_agent_loop,
+                                  unfinished_stop_reason)
+from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                            ToolDefinition)
 from tests.test_run_ledger import (  # noqa: F401 - the fixture is used by name
-    _LEDGER,
-    _agentic_ai_available,
-    _db,
-    _FakeSessionCM,
-    _task_and_agent,
-)
+    _LEDGER, _agentic_ai_available, _db, _FakeSessionCM, _task_and_agent)
 
 # --- The loop: a forced answer whose call failed ends unfinished ----------
 

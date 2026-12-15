@@ -19,10 +19,10 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from decimal import Decimal
 
-from sqlalchemy import BigInteger, CheckConstraint, DateTime, Numeric, String, Text, func
-from sqlalchemy.orm import Mapped, mapped_column
-
 from app.core.database import Base
+from sqlalchemy import (BigInteger, CheckConstraint, DateTime, Numeric, String,
+                        Text, func)
+from sqlalchemy.orm import Mapped, mapped_column
 
 #: Dollars to the micro-dollar, like ``llm_traces.total_cost``.
 _COST = Numeric(16, 6)

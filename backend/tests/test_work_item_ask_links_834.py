@@ -9,15 +9,9 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import work_item_ask_backfill as backfill
-from app.services.work_item_ask import (
-    MAX_LINKS,
-    ask_lines,
-    normalize_ask,
-    source_links,
-    with_source_links,
-)
+from app.services.work_item_ask import (MAX_LINKS, ask_lines, normalize_ask,
+                                        source_links, with_source_links)
 
 JIRA = "https://filigran.atlassian.net/browse/FIN-798"
 CARD = {

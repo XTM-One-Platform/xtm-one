@@ -14,7 +14,6 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
-
 from app.api.v1.schemas.browser_profiles import BrowserProfileWrite
 from app.models.browser_profile import BrowserProfile
 from app.services.browser_profiles import profiles
@@ -134,7 +133,8 @@ def test_the_write_body_takes_apps_and_refuses_an_unknown_key() -> None:
 
 
 def test_the_tools_declare_apps_the_url_lookup_and_the_delete() -> None:
-    from app.services.builtin_tools.video_studio import build_video_studio_tools
+    from app.services.builtin_tools.video_studio import \
+        build_video_studio_tools
 
     definitions, executor = build_video_studio_tools(user_id="")
     by_name = {d.name: d for d in definitions}

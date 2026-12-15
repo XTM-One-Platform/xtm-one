@@ -22,7 +22,8 @@ from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._common import _api, _inject_row_executed, _inject_row_state, _search_body
+from ._common import (_api, _inject_row_executed, _inject_row_state,
+                      _search_body)
 
 logger = logging.getLogger(__name__)
 

@@ -9,7 +9,6 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
-
 from app.integrations.providers.jira import build_tools
 from app.services.integration_tools import _SafeIntegrationExecutor
 from app.tools.base import ToolCall
@@ -80,9 +79,7 @@ async def test_search_jira_issues_rejects_empty_inputs():
     executor = _SafeIntegrationExecutor()
     build_tools("cloud-id||token", executor)
 
-    result = await executor.execute_tool(
-        ToolCall(id="call-3", name="search_jira_issues", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="call-3", name="search_jira_issues", arguments={}))
 
     assert result.is_error
     assert "Missing JQL query" in result.content

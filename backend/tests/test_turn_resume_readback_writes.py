@@ -15,17 +15,13 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
-from app.integrations.providers.github.landed import (
-    branch_key,
-    comment_key,
-    comment_match,
-    issue_key,
-    pull_key,
-    pull_match,
-)
+from app.integrations.providers.github.landed import (branch_key, comment_key,
+                                                      comment_match, issue_key,
+                                                      pull_key, pull_match)
 from app.llm.base import ChatMessage
 from app.services import turn_checkpoint
-from app.services.turn_checkpoint import ResumedWork, in_flight_calls, landed_note_lines, resume_note
+from app.services.turn_checkpoint import (ResumedWork, in_flight_calls,
+                                          landed_note_lines, resume_note)
 from app.tools.agent_loop import run_agent_loop
 from app.tools.base import ToolDefinition, ToolResult, landed_key_of
 from tests.test_turn_resume_in_flight_repeat import _round, _Script
@@ -171,9 +167,12 @@ def test_the_note_names_the_read_back_before_its_clock_sentence():
 
 
 def test_the_github_writes_declare_their_probe_and_key():
-    from app.integrations.providers.github.branches import register as register_branches
-    from app.integrations.providers.github.issues import register as register_issues
-    from app.integrations.providers.github.pulls import register as register_pulls
+    from app.integrations.providers.github.branches import \
+        register as register_branches
+    from app.integrations.providers.github.issues import \
+        register as register_issues
+    from app.integrations.providers.github.pulls import \
+        register as register_pulls
     from app.tools.base import CallableToolExecutor
 
     tools = {

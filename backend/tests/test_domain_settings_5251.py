@@ -9,7 +9,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.models.domain_settings import DOMAIN_SETTINGS_MODELS
 from app.services import domain_settings as ds
 from app.services.organization import profile as oc
@@ -150,9 +149,8 @@ def test_each_domain_has_its_own_settings_path():
 
 
 async def test_a_save_naming_a_field_of_another_domain_is_refused():
-    from fastapi import HTTPException
-
     from app.api.v1 import domain_settings as api
+    from fastapi import HTTPException
 
     body = api.SaveDomainSettingsRequest(settings={"owned_domains": ["acme.io"], "posture_target": 80})
     with pytest.raises(HTTPException) as refused:

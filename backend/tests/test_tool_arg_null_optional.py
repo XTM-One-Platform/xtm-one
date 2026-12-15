@@ -16,7 +16,6 @@ import uuid
 from typing import Any
 
 import pytest
-
 from app.services.builtin_tools.ctem_cases import build_ctem_case_tools
 from app.services.builtin_tools.memory import build_memory_search_tool
 from app.tools.agent_loop import coerce_tool_arguments, validate_tool_arguments

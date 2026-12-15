@@ -19,16 +19,15 @@ from datetime import timedelta
 from types import ModuleType
 from typing import Any
 
-import pytest
-from sqlalchemy import select, update
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-
 import app.models  # noqa: F401 - every table, for ALL_TABLES
+import pytest
 from app.models.agent import Agent
 from app.models.shared_state import SharedState
 from app.models.user import User
 from app.services import shared_state as shared_state_service
 from app.services.company_managed_writes import agent_writer
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

@@ -96,7 +96,8 @@ def test_same_gate_matches_an_answer_on_the_option_not_on_who_answered() -> None
 
 
 def test_the_gate_answered_prompt_does_not_rewrite_a_recorded_answer() -> None:
-    from app.agents.builtin_agents import CTEM_F1_ASSIGNMENTS, CTEM_F2_GATE_ASSIGNMENT
+    from app.agents.builtin_agents import (CTEM_F1_ASSIGNMENTS,
+                                           CTEM_F2_GATE_ASSIGNMENT)
 
     prompts = [CTEM_F2_GATE_ASSIGNMENT["prompt"]]
     prompts += [a["prompt"] for a in CTEM_F1_ASSIGNMENTS if a["name"] == "Gate answered"]

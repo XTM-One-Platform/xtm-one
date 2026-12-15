@@ -20,9 +20,9 @@ What is proven, without a worker or a database:
 from __future__ import annotations
 
 import pytest
-
 from app.services.video_studio import insert_bezels, screens, surface_refine
-from app.services.video_studio.spec import parse_video_spec, validate_video_spec
+from app.services.video_studio.spec import (parse_video_spec,
+                                            validate_video_spec)
 
 CLIP = "00000000-0000-0000-0000-000000010896"
 GREEN = (0, 177, 64)

@@ -35,9 +35,9 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-
 from alembic import op
-from app.core.migration_ddl import create_index_in_place, set_lock_timeout, terminate_lock_holders
+from app.core.migration_ddl import (create_index_in_place, set_lock_timeout,
+                                    terminate_lock_holders)
 
 revision: str = "d3shr6591003"
 down_revision: str | None = "d2hom6591002"

@@ -44,9 +44,7 @@ class TestBackfillShape:
         # what it meant on the day it ran: importing the constant would let a
         # later edit change what THIS revision did to a database it already
         # touched. The same reasoning governs ``a2a2intmodel1``'s predicate.
-        m = re.search(
-            r"_INBOUND_PROVIDERS_AT_THIS_REVISION\s*=\s*\(([^)]*)\)", source
-        )
+        m = re.search(r"_INBOUND_PROVIDERS_AT_THIS_REVISION\s*=\s*\(([^)]*)\)", source)
         assert m, "the provider list must stay a literal in the revision"
         assert "oauth_a2a" in m.group(1)
         assert "entra_a2a" in m.group(1)
@@ -81,9 +79,7 @@ class TestBackfillShape:
         # references the target it was sent to.
         for table in ("_DELEGATIONS", "_TARGETS", "_SETTINGS"):
             assert f"op.drop_table({table})" in source
-        assert source.index("op.drop_table(_DELEGATIONS)") < source.index(
-            "op.drop_table(_TARGETS)"
-        )
+        assert source.index("op.drop_table(_DELEGATIONS)") < source.index("op.drop_table(_TARGETS)")
 
 
 class TestRevisionChain:
@@ -102,7 +98,6 @@ class TestRevisionChain:
         maintenance and fails the moment the fork appears.
         """
         from alembic.script import ScriptDirectory
-
         from app.core.migrations import _build_alembic_config
 
         script = ScriptDirectory.from_config(_build_alembic_config())
@@ -130,7 +125,7 @@ class TestRevisionChain:
         # a2a1srv0001 and a2a2intmodel1 are merged history and must never be
         # edited; new work chains on top of whatever the head is.
         assert 'revision: str = "a2a3outbound1"' in source
-        assert 'down_revision' in source
+        assert "down_revision" in source
 
     def test_the_settings_row_carries_direction_and_nothing_per_card(self, source):
         """Per-card state lives on the targets table, direction on settings.
@@ -175,11 +170,10 @@ class TestItRunsOnAnExistingInstall:
 
     @pytest.mark.asyncio
     async def test_a_legacy_inbound_integration_is_stamped_when_the_tables_already_exist(self):
-        from sqlalchemy import select
-
         from app.models.a2a import DIRECTION_INBOUND, A2AIntegrationSettings
         from app.models.integration import Integration
         from app.models.user import User
+        from sqlalchemy import select
         from tests.test_a2a_hooks_postgres import _temp_database
 
         # ``_temp_database`` has already run ``create_all`` — the tables exist.
@@ -211,9 +205,7 @@ class TestItRunsOnAnExistingInstall:
 
             async with sm() as session:
                 rows = (await session.execute(select(A2AIntegrationSettings))).scalars().all()
-                assert [(r.integration_id, r.direction) for r in rows] == [
-                    (legacy_id, DIRECTION_INBOUND)
-                ]
+                assert [(r.integration_id, r.direction) for r in rows] == [(legacy_id, DIRECTION_INBOUND)]
 
             # Idempotent: a re-run stamps nothing twice.
             async with engine.begin() as conn:

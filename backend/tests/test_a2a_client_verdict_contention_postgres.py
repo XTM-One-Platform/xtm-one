@@ -16,18 +16,13 @@ import time
 import uuid
 
 import pytest
-from sqlalchemy import select
-
 from app.a2a.client.verification import Verdict
 from app.a2a.providers import create_settings, sync_targets
-from app.models.a2a import (
-    DIRECTION_OUTBOUND,
-    SIGNATURE_UNSIGNED,
-    USABILITY_USABLE,
-    A2AClientTarget,
-)
+from app.models.a2a import (DIRECTION_OUTBOUND, SIGNATURE_UNSIGNED,
+                            USABILITY_USABLE, A2AClientTarget)
 from app.models.integration import Integration
 from app.models.user import User
+from sqlalchemy import select
 from tests.test_a2a_hooks_postgres import _temp_database
 
 

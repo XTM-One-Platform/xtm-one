@@ -17,8 +17,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-
-from app.llm.base import AGENT_CHECK_FILE_SOURCE, FileRef, is_working_file_source
+from app.llm.base import (AGENT_CHECK_FILE_SOURCE, FileRef,
+                          is_working_file_source)
 from app.tools.base import FileContext
 
 
@@ -168,7 +168,8 @@ def test_the_video_studio_pictures_are_stored_as_check_files():
 
 
 def test_save_video_frame_offers_deliver_for_a_frame_the_person_asked_for():
-    from app.services.builtin_tools.video_studio import build_video_studio_tools
+    from app.services.builtin_tools.video_studio import \
+        build_video_studio_tools
 
     definitions, _executor = build_video_studio_tools(user_id="")
     tool = next(d for d in definitions if d.name == "save_video_frame")

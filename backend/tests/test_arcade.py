@@ -21,15 +21,14 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
 from app.api import deps
 from app.api.v1 import arcade as arcade_api
 from app.core import rate_limit
 from app.core.config import settings
 from app.core.database import get_db
 from app.services import arcade
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 FRONTEND_ENGINE = Path(__file__).resolve().parents[2] / "frontend" / "src" / "components" / "arcade" / "engine"
 
@@ -58,13 +57,21 @@ def test_a_plausible_run_is_accepted():
     arcade.validate_run(_run(), server_elapsed_seconds=100)
     # A long, strong run: wave 12, a boss, 60k points in 10 minutes.
     arcade.validate_run(
-        _run(score=60_000, wave=12, kills=700, shots=1200, hits=900, bosses=2, max_combo=80,
-             ufo_kills=20, duration_ms=600_000),
+        _run(
+            score=60_000,
+            wave=12,
+            kills=700,
+            shots=1200,
+            hits=900,
+            bosses=2,
+            max_combo=80,
+            ufo_kills=20,
+            duration_ms=600_000,
+        ),
         server_elapsed_seconds=640,
     )
     # A short game that ended on a lucky saucer still fits the allowance.
-    arcade.validate_run(_run(score=1_300, wave=1, kills=40, duration_ms=8_000, ufo_kills=1),
-                        server_elapsed_seconds=10)
+    arcade.validate_run(_run(score=1_300, wave=1, kills=40, duration_ms=8_000, ufo_kills=1), server_elapsed_seconds=10)
 
 
 @pytest.mark.parametrize(
@@ -766,9 +773,7 @@ def test_other_players_are_known_by_their_callsign_alone(fake_redis):
     asyncio.run(arcade.heartbeat_live(player, callsign="ALO", score=10, wave=1, hidden=False))
     entry = json.loads(fake_redis.hashes[arcade.LIVE_KEY][str(player)])
     assert not identifying & set(entry)
-    assert asyncio.run(arcade.list_live(viewer)) == [
-        {"callsign": "ALO", "score": 10, "wave": 1, "is_self": False}
-    ]
+    assert asyncio.run(arcade.list_live(viewer)) == [{"callsign": "ALO", "score": 10, "wave": 1, "is_self": False}]
 
 
 def test_the_auth_config_tells_the_frontend_whether_the_arcade_is_on():
@@ -955,7 +960,13 @@ def test_every_place_the_game_scores_is_one_the_ceiling_counts():
     # ...and nothing else writes it, whatever the spelling (`=`, `-=`, `++`).
     assert len(_writes(source, "score")) == 2
     # The values the ceiling reads from rules.ts are the ones the game plays with.
-    for name in ("UFO_DUCK_POINTS", "UFO_PI_POINTS", "PAYLOAD_INTERVAL_MS", "OVERFLOW_SPLIT_THRESHOLDS", "MINIONS_PER_SPLIT"):
+    for name in (
+        "UFO_DUCK_POINTS",
+        "UFO_PI_POINTS",
+        "PAYLOAD_INTERVAL_MS",
+        "OVERFLOW_SPLIT_THRESHOLDS",
+        "MINIONS_PER_SPLIT",
+    ):
         assert re.search(rf"\b{name}\b", source), f"game.ts no longer uses {name}"
 
 
@@ -970,7 +981,9 @@ def test_the_crater_cap_covers_every_hit_an_element_takes_before_it_crumbles():
     game = (FRONTEND_ENGINE / "game.ts").read_text(encoding="utf-8")
     # Every hit's damage is a literal (or Infinity, which crumbles at once): the
     # gentlest one is only readable that way.
-    assert not re.search(r"[{,]\s*damage: (?!Infinity\b)[A-Za-z_]", game), "a hit damage is no longer a literal in game.ts"
+    assert not re.search(r"[{,]\s*damage: (?!Infinity\b)[A-Za-z_]", game), (
+        "a hit damage is no longer a literal in game.ts"
+    )
     hits = [float(v) for v in re.findall(r"[{,]\s*damage: ([0-9]*\.?[0-9]+)", game)]
     assert hits, "no hit damage found in game.ts"
     assert math.ceil(float(hit_points.group(1)) / min(hits)) <= arcade.CRATER_HITS_PER_ELEMENT

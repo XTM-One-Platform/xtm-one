@@ -17,14 +17,14 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-
 from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.services import ctem_case_loop as loop
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_store as store
 from app.services import ctem_decision_retarget as retarget
 from app.services import ctem_gate_order as order
-from tests.test_ctem_case_upgrade_family_3197 import _db, _opening_on, _Session, _signal  # noqa: F401 (fixture)
+from tests.test_ctem_case_upgrade_family_3197 import (  # noqa: F401 (fixture)
+    _db, _opening_on, _Session, _signal)
 
 NOW = datetime(2026, 12, 2, 17, 0, tzinfo=UTC)
 

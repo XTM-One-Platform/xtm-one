@@ -34,25 +34,15 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-
 from app.models.user import User
-from app.models.video_studio import JOB_FAILED, JOB_PENDING, JOB_READY, VideoProject, VideoRender
-from app.services.video_studio import (
-    assets,
-    compositor,
-    encoder,
-    jobs,
-    lexicon_store,
-    projects,
-    quality,
-    render,
-    render_checks,
-    render_retention,
-    stitch,
-    voice,
-    voice_check,
-)
-from app.services.video_studio.render_checks import FAIL, FROZEN, STUTTER, WARN, Checks, Finding
+from app.models.video_studio import (JOB_FAILED, JOB_PENDING, JOB_READY,
+                                     VideoProject, VideoRender)
+from app.services.video_studio import (assets, compositor, encoder, jobs,
+                                       lexicon_store, projects, quality,
+                                       render, render_checks, render_retention,
+                                       stitch, voice, voice_check)
+from app.services.video_studio.render_checks import (FAIL, FROZEN, STUTTER,
+                                                     WARN, Checks, Finding)
 from app.services.video_studio.spec import validate_video_spec
 
 CLIP = "00000000-0000-0000-0000-00000000c1c1"
@@ -112,7 +102,9 @@ def test_a_scenes_digest_follows_what_it_shows_and_says():
     assert base["open"] != _digests(_effective(narration="Something else."))["open"]
     # The voice-over is heard again by every render's narration check, never by drawing the scene again.
     assert base == _digests(_effective(voice_name="cedar"))
-    assert base == _digests(_effective(voiceover={"voice": "marin", "pronunciations": [{"text": "alert", "say": "a-lert"}]}))
+    assert base == _digests(
+        _effective(voiceover={"voice": "marin", "pronunciations": [{"text": "alert", "say": "a-lert"}]})
+    )
     # The video's look decides every scene.
     assert base["claim"] != _digests(_effective(captions={"enabled": False}))["claim"]
     # The shot generated again in place: same id, another take - another digest, for it and its neighbour.
@@ -136,9 +128,10 @@ def test_a_lexicon_entry_shown_in_the_captions_changes_the_scenes_whose_captions
     assert _digests(_effective(voiceover=captioned("WARNING")))["open"] != shown["open"]
     # A term the narration does not write changes nothing; with the captions off, nothing shows it.
     assert _digests(_effective(voiceover=captioned("FLEET", "fleet"))) == base
-    assert _digests(_effective(voiceover=captioned("ALERT"), captions={"enabled": False}))["open"] == _digests(
-        _effective(captions={"enabled": False})
-    )["open"]
+    assert (
+        _digests(_effective(voiceover=captioned("ALERT"), captions={"enabled": False}))["open"]
+        == _digests(_effective(captions={"enabled": False}))["open"]
+    )
     # The platform's entries count as the video's: the lexicon the render shows is the one given.
     platform = lex.merge([{"text": "alert", "say": "ALERT", "apply_to": "captions"}], ())
     assert asyncio.run(render_checks.scene_digests(_Media(), _effective(), platform))["open"] == shown["open"]
@@ -186,7 +179,10 @@ def _fallback(scene: str = "open") -> voice_check.SpokenSegment:
         voice_check.Attempt("Ash", "closest", f"/{scene}-3.wav", 2.5, voice_check.TranscriptCheck(0.0, "ok")),
     ]
     change = voice_check.VoiceChange(
-        "Fable", "Ash", "18% of its words differ from the narration", "the voice of the same speech model sharing the most with Fable (british, male)"
+        "Fable",
+        "Ash",
+        "18% of its words differ from the narration",
+        "the voice of the same speech model sharing the most with Fable (british, male)",
     )
     return voice_check.SpokenSegment(
         scene, f"/{scene}-3.wav", 2.5, voice_check.PASSED, attempts, True, reason="18% off", voice_change=change
@@ -197,11 +193,18 @@ def test_a_narration_another_voice_said_is_a_failure_naming_the_voice_and_why():
     """Another voice mid-film is heard by the audience - a failure like a narration that failed,
     naming the voice, why and what to change."""
     media = render._Media()
-    passed = voice_check.SpokenSegment("claim", "/claim.wav", 2.0, voice_check.PASSED, [voice_check.Attempt("fable", "same", "/claim.wav")])
+    passed = voice_check.SpokenSegment(
+        "claim", "/claim.wav", 2.0, voice_check.PASSED, [voice_check.Attempt("fable", "same", "/claim.wav")]
+    )
     media.spoken = [_fallback(), passed]
     plan = SimpleNamespace(narration_starts={"open": 0.5, "claim": 3.0})
     (finding,) = render._voice_findings(media, plan)
-    assert (finding.kind, finding.severity, finding.scene_id, finding.at) == (render_checks.VOICE_FALLBACK, FAIL, "open", 0.5)
+    assert (finding.kind, finding.severity, finding.scene_id, finding.at) == (
+        render_checks.VOICE_FALLBACK,
+        FAIL,
+        "open",
+        0.5,
+    )
     assert finding.message.startswith(
         "its narration is spoken by Ash, not the video's voice Fable: Fable failed its transcript check (18% of its words "
         "differ from the narration); Ash is the voice of the same speech model sharing the most with Fable (british, male)"
@@ -218,7 +221,10 @@ def test_a_narration_another_voice_said_is_a_failure_naming_the_voice_and_why():
     ) in text
     assert "- [FAIL] 0:00.50-0:03.00 scene `open` (voice_fallback): its narration is spoken by Ash" in text
     # The fix it names: reword, a pronunciation entry, or that voice made the video's.
-    assert "reword the narration or add a pronunciation entry" in finding.message and "make Ash the video's voice" in finding.message
+    assert (
+        "reword the narration or add a pronunciation entry" in finding.message
+        and "make Ash the video's voice" in finding.message
+    )
     # In the preview of its neighbour, heard in the transition: the neighbour's warning, never the preview's failure.
     (neighbour,) = render._voice_findings(media, plan, offset=2.5, span=(2.5, 4.0), scene_id="claim")
     assert (neighbour.kind, neighbour.severity) == (render_checks.VOICE_FALLBACK, WARN)
@@ -375,7 +381,9 @@ def test_a_voice_over_edit_never_asks_to_preview_the_scenes_again(speaking):
     edited = _effective(voiceover={"voice": "cedar", "pronunciations": [{"text": "alert", "say": "a-lert"}]})
     assert _gate(_Rows(), edited, project=_project(seen)) == []
     speaking.append(("open", {"status": "failed", "reason": "brand term mispronounced: alert heard as 'a lot'"}))
-    assert [(r.code, r.scene_id) for r in _gate(_Rows(), edited, project=_project(seen))] == [("narration_failed", "open")]
+    assert [(r.code, r.scene_id) for r in _gate(_Rows(), edited, project=_project(seen))] == [
+        ("narration_failed", "open")
+    ]
 
 
 # ── Starting a render ─────────────────────────────────────────────────────
@@ -437,7 +445,9 @@ def test_a_forced_render_records_logs_and_audits_its_override(starting, caplog):
         started = asyncio.run(projects.start_render(db, PROJECT, USER, quality="high", force=True, via_agent=True))
     override = started.render.gate_override
     assert override["by"] == str(USER.id) and override["via"] == "agent"
-    assert override["reasons"] == [{"code": "open_findings", "message": "render x left 1 finding(s) open", "scene_id": None}]
+    assert override["reasons"] == [
+        {"code": "open_findings", "message": "render x left 1 finding(s) open", "scene_id": None}
+    ]
     assert "forced past its quality gate" in caplog.text
     details = starting.audits[0]["details"]
     assert details["forced"] is True and details["gate_reasons"] == override["reasons"]
@@ -453,7 +463,8 @@ def test_force_with_nothing_to_refuse_records_no_override(starting, caplog):
 
 
 def test_the_tool_words_the_refusal_and_passes_force(monkeypatch):
-    from app.services.builtin_tools.video_studio import build_video_studio_tools
+    from app.services.builtin_tools.video_studio import \
+        build_video_studio_tools
     from app.tools.base import ToolCall
 
     project = SimpleNamespace(id=uuid.uuid4(), title="Gate", revision=2)
@@ -467,7 +478,9 @@ def test_the_tool_words_the_refusal_and_passes_force(monkeypatch):
 
     async def start(_db, _project, _user, **kwargs):
         seen.update(kwargs)
-        raise render_checks.RenderGateError([render_checks.GateReason("narration_failed", "scene open's narration failed")])
+        raise render_checks.RenderGateError(
+            [render_checks.GateReason("narration_failed", "scene open's narration failed")]
+        )
 
     class _Session:
         async def __aenter__(self):
@@ -487,15 +500,18 @@ def test_the_tool_words_the_refusal_and_passes_force(monkeypatch):
     call = ToolCall(id="r1", name="render_video", arguments={"video_id": str(project.id), "force": True})
     result = asyncio.run(executor.execute_tool(call))
     assert seen["force"] is True
-    assert result.is_error and "quality gate refused it" in result.content and "- scene open's narration failed" in result.content
+    assert (
+        result.is_error
+        and "quality gate refused it" in result.content
+        and "- scene open's narration failed" in result.content
+    )
     assert "render_video(force: true)" in result.content
 
 
 def test_the_route_answers_409_with_the_reasons(monkeypatch):
-    from fastapi import HTTPException
-
     from app.api.v1 import video_studio as api
     from app.api.v1.schemas.video_studio import RenderRequest
+    from fastapi import HTTPException
 
     async def manageable(*_args, **_kwargs):
         return PROJECT
@@ -507,10 +523,14 @@ def test_the_route_answers_409_with_the_reasons(monkeypatch):
     monkeypatch.setattr(api, "_manageable_project", manageable)
     monkeypatch.setattr(projects, "start_render", start)
     with pytest.raises(HTTPException) as refused:
-        asyncio.run(api.create_render(str(PROJECT.id), RenderRequest(quality="high"), user=USER, db=None, _ai_gate=None))
+        asyncio.run(
+            api.create_render(str(PROJECT.id), RenderRequest(quality="high"), user=USER, db=None, _ai_gate=None)
+        )
     assert refused.value.status_code == 409
     detail = refused.value.detail
-    assert detail["code"] == "render_gate" and detail["reasons"] == [{"code": "scene_changed", "message": "scene open changed", "scene_id": "open"}]
+    assert detail["code"] == "render_gate" and detail["reasons"] == [
+        {"code": "scene_changed", "message": "scene open changed", "scene_id": "open"}
+    ]
 
 
 # ── A whole render and its checks ─────────────────────────────────────────
@@ -525,7 +545,14 @@ def whole(monkeypatch, tmp_path):
     project = VideoProject(id=uuid.uuid4(), title="Gate", spec=effective, revision=3, latest_render_id=current)
     row = VideoRender(id=uuid.uuid4(), project_id=project.id, user_id=maker.id, status=JOB_PENDING, quality="high")
     world = SimpleNamespace(
-        row=row, project=project, current=current, drawn=False, checks=Checks(), media=render._Media(), marks=[], effective=effective
+        row=row,
+        project=project,
+        current=current,
+        drawn=False,
+        checks=Checks(),
+        media=render._Media(),
+        marks=[],
+        effective=effective,
     )
 
     class _Db:
@@ -605,7 +632,9 @@ def whole(monkeypatch, tmp_path):
 
 
 def test_a_render_that_fails_its_audio_check_is_failed_with_its_mp4_kept(whole):
-    whole.checks = Checks(audio={"status": "failed"}, findings=[Finding(STUTTER, 3.25, 3.6, "open", "the same 120 ms ...", FAIL)])
+    whole.checks = Checks(
+        audio={"status": "failed"}, findings=[Finding(STUTTER, 3.25, 3.6, "open", "the same 120 ms ...", FAIL)]
+    )
     asyncio.run(render.run_render(str(whole.row.id), workdir=whole.workdir))
     row = whole.row
     assert row.status == JOB_FAILED and row.file_id is not None
@@ -622,7 +651,9 @@ def test_a_frozen_picture_alone_leaves_the_render_ready_with_its_finding(whole):
     assert whole.row.checks["findings"][0]["kind"] == "frozen"
     # A ready render records every scene it drew, as they were when it started.
     seen = whole.project.scene_previews
-    assert set(seen) == {"open", "claim", "shot"} and {entry["render_id"] for entry in seen.values()} == {str(whole.row.id)}
+    assert set(seen) == {"open", "claim", "shot"} and {entry["render_id"] for entry in seen.values()} == {
+        str(whole.row.id)
+    }
 
 
 def test_a_render_records_the_frames_it_kept_beside_those_it_drew(whole, monkeypatch):
@@ -652,14 +683,22 @@ def test_a_forced_render_keeps_its_findings_and_is_ready(whole):
 def test_a_narration_failing_every_attempt_stops_the_render_before_its_frames(whole):
     whole.media.spoken = [
         voice_check.SpokenSegment(
-            "open", None, None, voice_check.FAILED, [voice_check.Attempt("marin", "same", None, error="refused")], reason="it could not be spoken"
+            "open",
+            None,
+            None,
+            voice_check.FAILED,
+            [voice_check.Attempt("marin", "same", None, error="refused")],
+            reason="it could not be spoken",
         )
     ]
     asyncio.run(render.run_render(str(whole.row.id), workdir=whole.workdir))
     assert whole.drawn is False
     failed = next(m for m in whole.marks if m.get("status") == JOB_FAILED)
     assert "stopped before drawing its frames" in failed["error"]
-    assert failed["checks"]["findings"][0]["kind"] == "voice_segment" and failed["checks"]["findings"][0]["scene_id"] == "open"
+    assert (
+        failed["checks"]["findings"][0]["kind"] == "voice_segment"
+        and failed["checks"]["findings"][0]["scene_id"] == "open"
+    )
 
 
 def test_a_narration_another_voice_said_stops_the_render_before_its_frames_unless_forced(whole):
@@ -684,7 +723,14 @@ def test_the_stem_is_built_from_the_plans_narration_starts(tmp_path):
     path = tmp_path / "v.wav"
     pcm = (np.full(4800, 0.1) * 32767).astype("<i2").tobytes()
     header = b"RIFF" + struct.pack("<I", 36 + len(pcm)) + b"WAVE"
-    path.write_bytes(header + b"fmt " + struct.pack("<IHHIIHH", 16, 1, 1, 48000, 96000, 2, 16) + b"data" + struct.pack("<I", len(pcm)) + pcm)
+    path.write_bytes(
+        header
+        + b"fmt "
+        + struct.pack("<IHHIIHH", 16, 1, 1, 48000, 96000, 2, 16)
+        + b"data"
+        + struct.pack("<I", len(pcm))
+        + pcm
+    )
     stem = asyncio.run(render.build_stem(plan, {"open": str(path), "orphan": str(path)}, tmp_path))
     assert isinstance(stem, stitch.Stem) and [p.scene_id for p in stem.placements] == ["open"]
     assert stem.placements[0].first == round(0.35 * 48000)
@@ -693,7 +739,14 @@ def test_the_stem_is_built_from_the_plans_narration_starts(tmp_path):
 def _voice(path, seconds):
     pcm = (np.full(round(seconds * 48000), 0.1) * 32767).astype("<i2").tobytes()
     header = b"RIFF" + struct.pack("<I", 36 + len(pcm)) + b"WAVE"
-    path.write_bytes(header + b"fmt " + struct.pack("<IHHIIHH", 16, 1, 1, 48000, 96000, 2, 16) + b"data" + struct.pack("<I", len(pcm)) + pcm)
+    path.write_bytes(
+        header
+        + b"fmt "
+        + struct.pack("<IHHIIHH", 16, 1, 1, 48000, 96000, 2, 16)
+        + b"data"
+        + struct.pack("<I", len(pcm))
+        + pcm
+    )
     return str(path)
 
 
@@ -758,8 +811,14 @@ def test_a_finding_code_survives_the_store_and_a_reworded_message_drops_it():
     """The code and params are stored and read back; a finding reworded for a neighbour scene keeps its
     English words alone, so the editor never shows the bare finding's translation for them."""
     finding = render_checks.Finding(
-        "frozen", 1.0, 2.5, "s02", "the picture is frozen for 1.5 s", render_checks.FAIL,
-        code="frozen", params={"seconds": 1.5, "start": "0:01.00", "end": "0:02.50"},
+        "frozen",
+        1.0,
+        2.5,
+        "s02",
+        "the picture is frozen for 1.5 s",
+        render_checks.FAIL,
+        code="frozen",
+        params={"seconds": 1.5, "start": "0:01.00", "end": "0:02.50"},
     )
     stored = finding.as_dict()
     # A number, so the editor formats the decimal in the reader's locale ("1,5 s" in fr and es).

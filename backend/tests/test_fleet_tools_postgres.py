@@ -21,15 +21,14 @@ from __future__ import annotations
 import uuid
 from contextlib import asynccontextmanager
 
-import pytest
-from sqlalchemy import func, select
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
+import pytest
 from app.models.agent import Agent
 from app.models.fleet import FLEET_ROLE_MEMBER, Fleet, FleetMember
 from app.models.group import Group, GroupMember
 from app.models.user import User
 from app.services.builtin_tools.fleets import build_fleet_tools
+from sqlalchemy import func, select
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -37,9 +36,10 @@ pytestmark = pytest.mark.integration
 
 @asynccontextmanager
 async def _database():
-    async with scratch_database(
-        "fleettools", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True
-    ) as db, db.sessions() as session:
+    async with (
+        scratch_database("fleettools", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True) as db,
+        db.sessions() as session,
+    ):
         yield session
 
 
@@ -98,10 +98,16 @@ async def test_own_a_fleet_is_created_with_its_members_and_answers_its_page() ->
         assert f"/fleets/{fleet.id}" in answer
         assert fleet.orchestrator_agent_id == ea.id
         homes = (
-            await session.execute(
-                select(FleetMember.agent_id).where(FleetMember.fleet_id == fleet.id, FleetMember.role == FLEET_ROLE_MEMBER)
+            (
+                await session.execute(
+                    select(FleetMember.agent_id).where(
+                        FleetMember.fleet_id == fleet.id, FleetMember.role == FLEET_ROLE_MEMBER
+                    )
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         assert set(homes) == {ea.id, dev.id}
 
         listed = await _call(alice, "list_fleets")
@@ -200,12 +206,16 @@ async def test_the_autonomy_level_is_lowered_and_audited_as_the_page_does() -> N
         fleet = await _fleet_named(session, "Level fleet")
         assert fleet is not None and fleet.autonomy_level == "full_gates"
         rows = (
-            await session.execute(
-                select(AuditLog.details).where(
-                    AuditLog.entity_id == fleet.id, AuditLog.action == "autonomy_level_change"
+            (
+                await session.execute(
+                    select(AuditLog.details).where(
+                        AuditLog.entity_id == fleet.id, AuditLog.action == "autonomy_level_change"
+                    )
                 )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         assert len(rows) == 1 and rows[0]["from"] == "medium" and rows[0]["to"] == "full_gates"
         assert rows[0]["via"] == "agent"
 
@@ -231,7 +241,9 @@ async def test_an_administrators_agent_sets_the_instructions_position_unannounce
         assert "Unknown instructions position" in await _call(
             admin, "update_fleet", fleet_id=str(fleet.id), instructions_position="somewhere"
         )
-        assert "updated" in await _call(admin, "update_fleet", fleet_id=str(fleet.id), instructions_position="medium_low")
+        assert "updated" in await _call(
+            admin, "update_fleet", fleet_id=str(fleet.id), instructions_position="medium_low"
+        )
         session.expire_all()
         await session.refresh(admin)
         fleet = await _fleet_named(session, "Office fleet")
@@ -253,12 +265,16 @@ async def test_an_administrators_agent_sets_the_instructions_position_unannounce
         assert fleet is not None and fleet.instructions_position is None and not fleet.instructions_position_announced
 
         rows = (
-            await session.execute(
-                select(AuditLog.details)
-                .where(AuditLog.entity_id == fleet_id, AuditLog.action == "instructions_position_change")
-                .order_by(AuditLog.created_at)
+            (
+                await session.execute(
+                    select(AuditLog.details)
+                    .where(AuditLog.entity_id == fleet_id, AuditLog.action == "instructions_position_change")
+                    .order_by(AuditLog.created_at)
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         assert [(r["from"], r["to"], r["announced"], r["via"]) for r in rows] == [
             (None, "medium_low", False, "agent"),
             ("medium_low", "low", True, "agent"),
@@ -278,7 +294,10 @@ async def test_members_and_exposure_are_replaced_through_the_service_rules() -> 
         assert fleet is not None
 
         answer = await _call(
-            alice, "set_fleet_members", fleet_id=str(fleet.id), member_agent_ids=[str(ea.id), str(dev.id)],
+            alice,
+            "set_fleet_members",
+            fleet_id=str(fleet.id),
+            member_agent_ids=[str(ea.id), str(dev.id)],
             connected=[{"agent_id": str(ux.id), "context_inclusion": "summary"}],
         )
         assert "Home members (2)" in answer and "Connected (1)" in answer
@@ -365,7 +384,10 @@ async def test_a_member_s_parent_is_set_read_back_reset_and_refused_through_the_
         outsider = await _agent(session, alice, "Outsider")
         await session.commit()
         await _call(
-            alice, "create_fleet", name="Office", orchestrator_agent_id=str(ea.id),
+            alice,
+            "create_fleet",
+            name="Office",
+            orchestrator_agent_id=str(ea.id),
             member_agent_ids=[str(dev.id), str(ux.id)],
         )
         fleet = await _fleet_named(session, "Office")
@@ -373,8 +395,9 @@ async def test_a_member_s_parent_is_set_read_back_reset_and_refused_through_the_
         fid = str(fleet.id)
 
         # Set: Dev reports to the orchestrator; get_fleet reads it back.
-        answer = await _call(alice, "set_fleet_member_parent", fleet_id=fid, agent_id=str(dev.id),
-                             parent_agent_id=str(ea.id))
+        answer = await _call(
+            alice, "set_fleet_member_parent", fleet_id=fid, agent_id=str(dev.id), parent_agent_id=str(ea.id)
+        )
         assert "member parent set" in answer
         ea_member = await _member_id(session, fleet, ea)
         assert await _parent_of(session, fleet, dev) == ea_member
@@ -387,20 +410,24 @@ async def test_a_member_s_parent_is_set_read_back_reset_and_refused_through_the_
 
         # UX under Dev, then Dev under UX would loop: refused, nothing written.
         await _call(alice, "set_fleet_member_parent", fleet_id=fid, agent_id=str(ux.id), parent_agent_id=str(dev.id))
-        loop = await _call(alice, "set_fleet_member_parent", fleet_id=fid, agent_id=str(dev.id),
-                           parent_agent_id=str(ux.id))
+        loop = await _call(
+            alice, "set_fleet_member_parent", fleet_id=fid, agent_id=str(dev.id), parent_agent_id=str(ux.id)
+        )
         assert "would loop" in loop and "Nothing was saved" in loop
         assert await _parent_of(session, fleet, dev) == ea_member
 
         # Itself, a parent outside the fleet, the orchestrator as a child: refused.
-        itself = await _call(alice, "set_fleet_member_parent", fleet_id=fid, agent_id=str(dev.id),
-                             parent_agent_id=str(dev.id))
+        itself = await _call(
+            alice, "set_fleet_member_parent", fleet_id=fid, agent_id=str(dev.id), parent_agent_id=str(dev.id)
+        )
         assert "cannot report to itself" in itself and "Nothing was saved" in itself
-        foreign = await _call(alice, "set_fleet_member_parent", fleet_id=fid, agent_id=str(dev.id),
-                              parent_agent_id=str(outsider.id))
+        foreign = await _call(
+            alice, "set_fleet_member_parent", fleet_id=fid, agent_id=str(dev.id), parent_agent_id=str(outsider.id)
+        )
         assert "is not a home member of this fleet" in foreign and "Nothing was saved" in foreign
-        root = await _call(alice, "set_fleet_member_parent", fleet_id=fid, agent_id=str(ea.id),
-                           parent_agent_id=str(dev.id))
+        root = await _call(
+            alice, "set_fleet_member_parent", fleet_id=fid, agent_id=str(ea.id), parent_agent_id=str(dev.id)
+        )
         assert "orchestrator is the root" in root
         assert await _parent_of(session, fleet, ea) is None
         assert await _parent_of(session, fleet, dev) == ea_member
@@ -412,8 +439,9 @@ async def test_a_member_s_parent_is_set_read_back_reset_and_refused_through_the_
         # A stranger cannot move a member of Alice's fleet.
         bob = await _user(session, "bob")
         await session.commit()
-        refused = await _call(bob, "set_fleet_member_parent", fleet_id=fid, agent_id=str(dev.id),
-                              parent_agent_id=str(ea.id))
+        refused = await _call(
+            bob, "set_fleet_member_parent", fleet_id=fid, agent_id=str(dev.id), parent_agent_id=str(ea.id)
+        )
         assert "not found or you don't have access" in refused
         assert await _parent_of(session, fleet, dev) is None
 

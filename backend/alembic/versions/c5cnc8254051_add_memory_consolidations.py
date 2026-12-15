@@ -25,10 +25,9 @@ Create Date: 2026-11-03 21:00:00.000000
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-from sqlalchemy.dialects import postgresql
-
 from alembic import op
 from app.core.migration_ddl import set_lock_timeout
+from sqlalchemy.dialects import postgresql
 
 revision: str = "c5cnc8254051"
 # The last migration of the nearest lower Concierge level, else main's head;
@@ -42,8 +41,7 @@ def _has_table(conn, name: str) -> bool:
     return bool(
         conn.execute(
             sa.text(
-                "SELECT 1 FROM information_schema.tables "
-                "WHERE table_schema = current_schema() AND table_name = :n"
+                "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = :n"
             ),
             {"n": name},
         ).scalar()
@@ -127,13 +125,8 @@ def upgrade() -> None:
                 server_default=sa.text("now()"),
             ),
         )
-        op.create_index(
-            "ix_memory_lane_checkpoints_agent_id", "memory_lane_checkpoints", ["agent_id"]
-        )
-        op.create_index(
-            "ix_memory_lane_checkpoints_user_id", "memory_lane_checkpoints", ["user_id"]
-        )
-
+        op.create_index("ix_memory_lane_checkpoints_agent_id", "memory_lane_checkpoints", ["agent_id"])
+        op.create_index("ix_memory_lane_checkpoints_user_id", "memory_lane_checkpoints", ["user_id"])
 
     if not _has_table(conn, "memory_consolidation_tombstones"):
         set_lock_timeout(conn)

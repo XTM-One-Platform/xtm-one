@@ -14,12 +14,14 @@ from collections.abc import Callable
 from types import SimpleNamespace
 
 import pytest
-
 from app.agents.builtin_fleet_docs import BUILTIN_FLEET_STRUCTURED
-from app.agents.fleet_seed import SEED_AUDIT_ACTOR, SEED_DEFAULT_AUDIT_ACTION, SEEDED_FLEET_AUTONOMY_LEVEL
+from app.agents.fleet_seed import (SEED_AUDIT_ACTOR, SEED_DEFAULT_AUDIT_ACTION,
+                                   SEEDED_FLEET_AUTONOMY_LEVEL)
 from app.models.fleet import Fleet
 from app.services import fleet_autonomy
-from app.services.fleet_autonomy import AUTONOMY_LEVELS, DEFAULT_AUTONOMY_LEVEL, gate_catalog, gated_tool_rules
+from app.services.fleet_autonomy import (AUTONOMY_LEVELS,
+                                         DEFAULT_AUTONOMY_LEVEL, gate_catalog,
+                                         gated_tool_rules)
 from app.tools.base import HumanInputRequestedError
 
 _CTEM = sorted(BUILTIN_FLEET_STRUCTURED)

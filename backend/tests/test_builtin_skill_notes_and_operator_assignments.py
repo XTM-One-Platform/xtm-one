@@ -13,8 +13,8 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
-from app.agents.builtin_agents import BUILTIN_ASSIGNMENTS, builtin_assignment_write_allowed
+from app.agents.builtin_agents import (BUILTIN_ASSIGNMENTS,
+                                       builtin_assignment_write_allowed)
 from app.api.v1.helpers import writable_agent_error, writable_assignment_error
 from app.models.agent_skill import AgentSkill
 from app.models.assignment import Assignment

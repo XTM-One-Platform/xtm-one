@@ -22,9 +22,8 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
-
 from app.api.v1.schemas.agent import AgentBudgetConfig
+from pydantic import BaseModel, Field
 
 ContextInclusion = Literal["none", "summary", "full"]
 FleetHandoverType = Literal["consult", "delegate", "transfer"]
@@ -1212,8 +1211,7 @@ class FleetInstructionsPositionRequest(BaseModel):
     """Set where a fleet's instructions put it (#10168); ``None`` clears it."""
 
     position: (
-        Literal["full_gates", "full_gates_medium", "medium", "medium_low", "low", "low_autonomous", "autonomous"]
-        | None
+        Literal["full_gates", "full_gates_medium", "medium", "medium_low", "low", "low_autonomous", "autonomous"] | None
     )
     #: Tell the members (one line in their run prompt). ``False`` records an
     #: initial reading of how the fleet runs today, display only (B2-I rule 4).

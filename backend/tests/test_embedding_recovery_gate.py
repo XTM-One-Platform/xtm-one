@@ -30,7 +30,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-
 from app.models.knowledge_base import KnowledgeDocument
 from app.services import autonomous, kb_helpers
 

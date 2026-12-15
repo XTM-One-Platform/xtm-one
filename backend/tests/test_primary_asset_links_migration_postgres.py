@@ -22,9 +22,8 @@ import pytest
 import sqlalchemy as sa
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
-from sqlalchemy import text
-
 from app.models.organization_asset_record import OrganizationPrimaryAssetLink
+from sqlalchemy import text
 from tests.scratch_database import scratch_database
 
 pytestmark = pytest.mark.integration

@@ -39,17 +39,13 @@ from datetime import UTC, datetime
 from typing import Any
 
 import httpx
-
 from app.core.egress import egress_client
-from app.integrations.connectivity import ProbeContext, ProbeResult, register_connectivity
-from app.integrations.http import (
-    TRANSIENT_RETRY_STATUSES,
-    bearer_auth_headers,
-    clip_text,
-    operator_base_url,
-    parse_compound_token,
-    safe_request,
-)
+from app.integrations.connectivity import (ProbeContext, ProbeResult,
+                                           register_connectivity)
+from app.integrations.http import (TRANSIENT_RETRY_STATUSES,
+                                   bearer_auth_headers, clip_text,
+                                   operator_base_url, parse_compound_token,
+                                   safe_request)
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 PROVIDER = "kubernetes"

@@ -18,7 +18,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.agents import builtin_agents as ba
 from app.services import ctem_signals as signals
 from app.services import platform_events as pe
@@ -133,9 +132,8 @@ def test_no_persona_or_prompt_hard_codes_the_relevance_bar() -> None:
 
 
 def test_the_policy_relevance_bar_defaults_to_50_and_is_bounded() -> None:
-    from pydantic import ValidationError
-
     from app.services.organization import profile as org_context
+    from pydantic import ValidationError
 
     assert org_context.PrioritizationPolicy().relevance_min_score_threat == 50 == ba.CTEM_RELEVANCE_MIN_SCORE
     assert org_context.PrioritizationPolicy(relevance_min_score_threat=40).relevance_min_score_threat == 40
@@ -146,7 +144,8 @@ def test_the_policy_relevance_bar_defaults_to_50_and_is_bounded() -> None:
 
 
 def test_a_lower_policy_bar_changes_the_outcome_without_a_persona_edit() -> None:
-    from app.services.builtin_tools.ctem_relevance import correct_relevance_answer
+    from app.services.builtin_tools.ctem_relevance import \
+        correct_relevance_answer
 
     # Weighted total 49: not relevant at the default bar, relevant at a policy bar of 40.
     factors = {"sector": 40, "region": 40, "software": 50, "primary_assets": 60, "pir": 40, "activity": 60}
@@ -252,7 +251,8 @@ def test_the_weighted_score_of_the_observed_factors_is_58() -> None:
 
 
 def test_a_wrong_submitted_score_is_corrected(caplog: pytest.LogCaptureFixture) -> None:
-    from app.services.builtin_tools.ctem_relevance import correct_relevance_answer
+    from app.services.builtin_tools.ctem_relevance import \
+        correct_relevance_answer
 
     out = json.loads(correct_relevance_answer(_answer(56, True, _OBSERVED)))
     assert out["threats"][0]["score"] == 58 and out["threats"][0]["relevant"] is True
@@ -260,7 +260,8 @@ def test_a_wrong_submitted_score_is_corrected(caplog: pytest.LogCaptureFixture) 
 
 
 def test_a_right_answer_is_returned_untouched() -> None:
-    from app.services.builtin_tools.ctem_relevance import correct_relevance_answer
+    from app.services.builtin_tools.ctem_relevance import \
+        correct_relevance_answer
 
     content = _answer(58, True, _OBSERVED)
     assert correct_relevance_answer(content) is content
@@ -269,7 +270,8 @@ def test_a_right_answer_is_returned_untouched() -> None:
 
 
 def test_a_score_over_the_bar_by_a_slip_ends_not_relevant() -> None:
-    from app.services.builtin_tools.ctem_relevance import correct_relevance_answer
+    from app.services.builtin_tools.ctem_relevance import \
+        correct_relevance_answer
 
     # 0.15*40 + 0.10*40 + 0.30*50 + 0.20*60 + 0.15*40 + 0.10*60 = 49
     factors = {"sector": 40, "region": 40, "software": 50, "primary_assets": 60, "pir": 40, "activity": 60}
@@ -278,7 +280,8 @@ def test_a_score_over_the_bar_by_a_slip_ends_not_relevant() -> None:
 
 
 def test_a_threat_relevant_by_the_pir_floor_stays_relevant() -> None:
-    from app.services.builtin_tools.ctem_relevance import correct_relevance_answer
+    from app.services.builtin_tools.ctem_relevance import \
+        correct_relevance_answer
 
     # The analyst called it relevant under the bar: the PIR floor rule did, and it holds.
     factors = {"sector": 0, "region": 0, "software": 0, "primary_assets": 0, "pir": 90, "activity": 50}
@@ -289,7 +292,8 @@ def test_a_threat_relevant_by_the_pir_floor_stays_relevant() -> None:
 @pytest.mark.asyncio
 async def test_the_finalize_tool_answers_the_corrected_json(monkeypatch) -> None:
     from app.services.builtin_tools import ctem_relevance
-    from app.services.builtin_tools.ctem_relevance import TOOL_NAME, build_ctem_relevance_score_tool
+    from app.services.builtin_tools.ctem_relevance import (
+        TOOL_NAME, build_ctem_relevance_score_tool)
     from app.tools.base import ToolCall
 
     async def _bar() -> int:
@@ -340,7 +344,8 @@ def _kev_answer(*, known_exploited: bool, exposure_confirmed: bool, applicable: 
 
 
 def test_a_known_exploited_cve_with_a_confirmed_exposure_stays_relevant_at_44() -> None:
-    from app.services.builtin_tools.ctem_relevance import correct_relevance_answer
+    from app.services.builtin_tools.ctem_relevance import \
+        correct_relevance_answer
 
     out = json.loads(correct_relevance_answer(_kev_answer(known_exploited=True, exposure_confirmed=True), 50))
     threat = out["threats"][0]
@@ -352,7 +357,8 @@ def test_a_known_exploited_cve_with_a_confirmed_exposure_stays_relevant_at_44() 
 
 @pytest.mark.parametrize(("known_exploited", "exposure_confirmed"), [(False, True), (True, False), (False, False)])
 def test_without_both_signals_the_score_rule_alone_decides(known_exploited: bool, exposure_confirmed: bool) -> None:
-    from app.services.builtin_tools.ctem_relevance import correct_relevance_answer
+    from app.services.builtin_tools.ctem_relevance import \
+        correct_relevance_answer
 
     content = _kev_answer(known_exploited=known_exploited, exposure_confirmed=exposure_confirmed)
     out = json.loads(correct_relevance_answer(content, 50))
@@ -362,7 +368,8 @@ def test_without_both_signals_the_score_rule_alone_decides(known_exploited: bool
 
 
 def test_a_kev_claimed_relevant_by_the_analyst_is_returned_untouched_over_the_bar() -> None:
-    from app.services.builtin_tools.ctem_relevance import correct_relevance_answer
+    from app.services.builtin_tools.ctem_relevance import \
+        correct_relevance_answer
 
     threat = json.loads(_answer(58, True, _OBSERVED))["threats"][0]
     threat.update(known_exploited=True, exposure_confirmed=True)
@@ -384,7 +391,8 @@ def test_a_not_applicable_sector_and_region_leave_the_weighted_sum() -> None:
 
 
 def test_the_renormalised_score_lifts_the_untargeted_kev_case_over_the_bar() -> None:
-    from app.services.builtin_tools.ctem_relevance import correct_relevance_answer
+    from app.services.builtin_tools.ctem_relevance import \
+        correct_relevance_answer
 
     content = _kev_answer(known_exploited=False, exposure_confirmed=True, applicable=False)
     threat = json.loads(correct_relevance_answer(content, 50))["threats"][0]
@@ -393,7 +401,8 @@ def test_the_renormalised_score_lifts_the_untargeted_kev_case_over_the_bar() -> 
 
 
 def test_a_non_kev_untargeted_cve_stays_under_the_bar_after_renormalisation() -> None:
-    from app.services.builtin_tools.ctem_relevance import correct_relevance_answer
+    from app.services.builtin_tools.ctem_relevance import \
+        correct_relevance_answer
 
     factors = {"sector": 0, "region": 0, "software": 50, "primary_assets": 20, "pir": 0, "activity": 30}
     threat = json.loads(_answer(25, False, factors))["threats"][0]
@@ -432,7 +441,8 @@ def _untargeted(score: int, factors: dict[str, int], *, known_exploited: bool = 
 
 
 def test_a_not_relevant_threat_no_unread_fact_can_lift_is_settled() -> None:
-    from app.services.builtin_tools.ctem_relevance import correct_relevance_answer
+    from app.services.builtin_tools.ctem_relevance import \
+        correct_relevance_answer
 
     out = json.loads(correct_relevance_answer(_untargeted(13, _DEV_DEP_FACTORS), 50))["threats"][0]
     # (30*30 + 20*20 + 0*15 + 10*10) / 75 = 18.67, 19; software at 100: 3500 / 75 = 46.67, 47 < 50.
@@ -441,7 +451,8 @@ def test_a_not_relevant_threat_no_unread_fact_can_lift_is_settled() -> None:
 
 
 def test_a_not_relevant_threat_a_confirmed_exposure_could_lift_is_not_settled() -> None:
-    from app.services.builtin_tools.ctem_relevance import correct_relevance_answer
+    from app.services.builtin_tools.ctem_relevance import \
+        correct_relevance_answer
 
     factors = {"sector": 40, "region": 40, "software": 20, "primary_assets": 60, "pir": 40, "activity": 60}
     out = json.loads(correct_relevance_answer(_answer(40, False, factors), 50))["threats"][0]
@@ -451,7 +462,8 @@ def test_a_not_relevant_threat_a_confirmed_exposure_could_lift_is_not_settled() 
 
 
 def test_a_known_exploited_threat_without_exposure_reads_is_never_settled_under_the_bar() -> None:
-    from app.services.builtin_tools.ctem_relevance import correct_relevance_answer
+    from app.services.builtin_tools.ctem_relevance import \
+        correct_relevance_answer
 
     out = json.loads(correct_relevance_answer(_untargeted(19, _DEV_DEP_FACTORS, known_exploited=True), 50))
     assert out["threats"][0]["below_bar_settled"] is False
@@ -467,7 +479,8 @@ _CLEAN_READS = [
 
 
 def _kev_below_bar(reads: list[dict[str, Any]] | None) -> dict[str, Any]:
-    from app.services.builtin_tools.ctem_relevance import correct_relevance_answer
+    from app.services.builtin_tools.ctem_relevance import \
+        correct_relevance_answer
 
     threat = json.loads(_answer(40, False, _KEV_40_FACTORS))["threats"][0]
     threat.update(known_exploited=True, exposure_confirmed=False)
@@ -529,14 +542,16 @@ def test_a_clean_settle_with_no_unread_kind_adds_no_coverage_sentence() -> None:
 
 
 def test_the_literal_reading_holds_every_unreadable_class() -> None:
-    from app.services.builtin_tools.ctem_relevance import UNREAD_LITERAL, exposure_reads_clean
+    from app.services.builtin_tools.ctem_relevance import (
+        UNREAD_LITERAL, exposure_reads_clean)
 
     unread = {"product": "ESXi", "source": "inventory", "result": "unreadable", "pointer": None}
     assert exposure_reads_clean({"exposure_reads": [_CLEAN_READS[0], unread, _CLEAN_READS[2]]}, UNREAD_LITERAL) is False
 
 
 def test_an_unreadable_class_under_the_narrow_reading_holds_only_with_a_pointer() -> None:
-    from app.services.builtin_tools.ctem_relevance import UNREAD_NARROW, exposure_reads_clean
+    from app.services.builtin_tools.ctem_relevance import (
+        UNREAD_NARROW, exposure_reads_clean)
 
     unread = {"product": "ESXi", "source": "inventory", "result": "unreadable", "pointer": None}
     threat = {"exposure_reads": [_CLEAN_READS[0], unread, _CLEAN_READS[2]]}
@@ -546,7 +561,8 @@ def test_an_unreadable_class_under_the_narrow_reading_holds_only_with_a_pointer(
 
 
 def test_a_known_exploited_threat_with_a_confirmed_exposure_keeps_the_floor_whatever_its_other_reads() -> None:
-    from app.services.builtin_tools.ctem_relevance import correct_relevance_answer
+    from app.services.builtin_tools.ctem_relevance import \
+        correct_relevance_answer
 
     threat = json.loads(_answer(40, False, _KEV_40_FACTORS))["threats"][0]
     reads = [dict(r) for r in _CLEAN_READS]
@@ -582,7 +598,8 @@ def test_the_analyst_records_its_exposure_reads_and_the_orchestrator_requires_th
 
 
 def test_a_relevant_threat_carries_no_settled_flag() -> None:
-    from app.services.builtin_tools.ctem_relevance import correct_relevance_answer, settled_below_bar
+    from app.services.builtin_tools.ctem_relevance import (
+        correct_relevance_answer, settled_below_bar)
 
     threat = json.loads(_answer(58, True, _OBSERVED))["threats"][0]
     threat["below_bar_settled"] = True
@@ -613,7 +630,8 @@ def test_the_loop_routes_a_relevant_unconfirmed_threat_to_a_version_check():
 
 # #5252: the finalize step states its corrections in the verdict, so the fields and `reason` never contradict.
 def test_a_known_exploited_threat_claimed_settled_states_the_correction_in_its_reason() -> None:
-    from app.services.builtin_tools.ctem_relevance import correct_relevance_answer
+    from app.services.builtin_tools.ctem_relevance import \
+        correct_relevance_answer
 
     threat = json.loads(_untargeted(19, _DEV_DEP_FACTORS, known_exploited=True))["threats"][0]
     threat["score"] = 28
@@ -626,7 +644,8 @@ def test_a_known_exploited_threat_claimed_settled_states_the_correction_in_its_r
 
 
 def test_a_settled_claim_in_the_reason_alone_is_corrected_too() -> None:
-    from app.services.builtin_tools.ctem_relevance import correct_relevance_answer
+    from app.services.builtin_tools.ctem_relevance import \
+        correct_relevance_answer
 
     threat = json.loads(_untargeted(19, _DEV_DEP_FACTORS, known_exploited=True))["threats"][0]
     threat["reason"] = "Under the bar, settled: nothing unread could lift it."
@@ -636,7 +655,8 @@ def test_a_settled_claim_in_the_reason_alone_is_corrected_too() -> None:
 
 
 def test_the_exploitation_floor_states_the_flip_to_relevant() -> None:
-    from app.services.builtin_tools.ctem_relevance import correct_relevance_answer
+    from app.services.builtin_tools.ctem_relevance import \
+        correct_relevance_answer
 
     threat = json.loads(_kev_answer(known_exploited=True, exposure_confirmed=True))["threats"][0]
     threat["reason"] = "Not relevant, score 44 against a bar of 50."
@@ -650,7 +670,8 @@ def test_the_exploitation_floor_states_the_flip_to_relevant() -> None:
 
 # #5381: the exposure reads are checked against exposure_confirmed and against the run's tool calls.
 def _kev_floor(reads: list[dict[str, Any]], *, confirmed: bool = True, calls: list[str] | None = None) -> Any:
-    from app.services.builtin_tools.ctem_relevance import correct_relevance_answer
+    from app.services.builtin_tools.ctem_relevance import \
+        correct_relevance_answer
 
     threat = json.loads(_answer(40, False, _KEV_40_FACTORS))["threats"][0]
     threat.update(known_exploited=True, exposure_confirmed=confirmed, exposure_reads=reads)
@@ -674,7 +695,8 @@ def test_a_confirmed_exposure_no_read_confirms_is_flagged_and_the_floor_does_not
 
 
 def test_a_confirmed_exposure_a_confirmed_read_backs_passes_unchanged() -> None:
-    from app.services.builtin_tools.ctem_relevance import correct_relevance_answer, override_reason
+    from app.services.builtin_tools.ctem_relevance import (
+        correct_relevance_answer, override_reason)
 
     threat = json.loads(_answer(40, False, _KEV_40_FACTORS))["threats"][0]
     reads = [
@@ -740,7 +762,8 @@ def test_unknown_calls_downgrade_nothing() -> None:
 
 
 def test_one_inventory_call_backs_one_read_across_every_threat() -> None:
-    from app.services.builtin_tools.ctem_relevance import correct_relevance_answer
+    from app.services.builtin_tools.ctem_relevance import \
+        correct_relevance_answer
 
     threats = []
     for _ in range(2):
@@ -804,7 +827,8 @@ def test_the_turn_call_names_take_the_larger_count_of_log_and_ledger(monkeypatch
 
 
 def test_a_platform_written_settled_flag_alone_leaves_the_reason_as_written() -> None:
-    from app.services.builtin_tools.ctem_relevance import correct_relevance_answer
+    from app.services.builtin_tools.ctem_relevance import \
+        correct_relevance_answer
 
     out = json.loads(correct_relevance_answer(_untargeted(13, _DEV_DEP_FACTORS), 50))["threats"][0]
     # The normal finalize writes below_bar_settled over a null: nothing contradicts it, nothing is appended.

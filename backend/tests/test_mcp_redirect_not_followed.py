@@ -23,9 +23,8 @@ from contextlib import asynccontextmanager
 import httpx
 import pytest
 import uvicorn
-from mcp.server.fastmcp import FastMCP
-
 from app.tools import mcp_client
+from mcp.server.fastmcp import FastMCP
 
 _SECRET = "s3cr3t-value"
 

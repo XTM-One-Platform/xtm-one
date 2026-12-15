@@ -8,7 +8,8 @@ from typing import Any
 
 from app.models.decision_hooks import deadline_of, work_item_transition
 from app.services import work_item as wi
-from app.services.decision_ask import ask_lines, ask_with_due_deadline, normalize_ask
+from app.services.decision_ask import (ask_lines, ask_with_due_deadline,
+                                       normalize_ask)
 
 SLA = datetime(2026, 11, 29, 12, 0, tzinfo=UTC)
 

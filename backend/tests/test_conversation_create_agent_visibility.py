@@ -15,11 +15,10 @@ import contextlib
 import uuid
 from types import SimpleNamespace
 
-import pytest
-from fastapi import HTTPException
-
 import app.api.v1.helpers as helpers_module
+import pytest
 from app.api.v1 import chat as chat_api
+from fastapi import HTTPException
 
 
 class _FakeDB:
@@ -43,6 +42,7 @@ def _user():
 @pytest.mark.asyncio
 async def test_invisible_agent_returns_404(monkeypatch):
     """A non-visible agent UUID must yield 404 — not start a conversation."""
+
     async def _get_user_group_ids(_db, _uid):
         return []
 

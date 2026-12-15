@@ -28,18 +28,14 @@ def test_custom_openai_embed_uses_requested_model():
     class FakeEmbeddings:
         async def create(self, *, input: str, model: str, dimensions: int | None = None):
             calls.append({"input": input, "model": model, "dimensions": dimensions})
-            return SimpleNamespace(
-                data=[SimpleNamespace(embedding=fake_vector)]
-            )
+            return SimpleNamespace(data=[SimpleNamespace(embedding=fake_vector)])
 
     provider.client = cast(
         Any,
         SimpleNamespace(embeddings=FakeEmbeddings(), api_key="dummy"),
     )
 
-    vector = asyncio.run(
-        provider.embed("hello from test", model="text-embedding-nomic-embed-text-v1.5")
-    )
+    vector = asyncio.run(provider.embed("hello from test", model="text-embedding-nomic-embed-text-v1.5"))
 
     assert vector == fake_vector
     assert len(vector) == EMBEDDING_DIMENSIONS
@@ -72,9 +68,7 @@ def test_custom_openai_embed_falls_back_when_dimensions_rejected():
         SimpleNamespace(embeddings=FakeEmbeddingsRejectsDimensions(), api_key="dummy"),
     )
 
-    vector = asyncio.run(
-        provider.embed("hello fallback", model="old-embed-model")
-    )
+    vector = asyncio.run(provider.embed("hello fallback", model="old-embed-model"))
 
     assert vector == fake_vector
     assert call_count == 2, "Expected first call with dimensions, then retry without"
@@ -109,9 +103,7 @@ def test_custom_openai_embed_rejects_wrong_dimensions():
     )
 
     try:
-        asyncio.run(
-            provider.embed("hello", model="small-model")
-        )
+        asyncio.run(provider.embed("hello", model="small-model"))
     except ValueError as exc:
         msg = str(exc)
         assert "3" in msg  # returned 3 dims
@@ -153,9 +145,7 @@ def test_custom_openai_probe_supported_dimensions_picks_first_success():
                 raise Exception("unsupported dimensions")
             if dimensions is None:
                 raise Exception("dimensions is required in this test path")
-            return SimpleNamespace(
-                data=[SimpleNamespace(embedding=[0.1] * dimensions)]
-            )
+            return SimpleNamespace(data=[SimpleNamespace(embedding=[0.1] * dimensions)])
 
     provider.client = cast(
         Any,
@@ -177,7 +167,8 @@ def test_custom_openai_probe_supported_dimensions_picks_first_success():
 
 
 def test_custom_openai_probe_supported_dimensions_falls_back_without_dimensions():
-    from app.models.embedding import ALLOWED_EMBEDDING_DIMENSIONS, EMBEDDING_DIMENSIONS
+    from app.models.embedding import (ALLOWED_EMBEDDING_DIMENSIONS,
+                                      EMBEDDING_DIMENSIONS)
 
     provider = CustomOpenAIProvider(api_key="dummy||http://localhost:1234")
     calls: list[int | None] = []
@@ -187,9 +178,7 @@ def test_custom_openai_probe_supported_dimensions_falls_back_without_dimensions(
             calls.append(dimensions)
             if dimensions is not None:
                 raise Exception("unknown parameter: dimensions")
-            return SimpleNamespace(
-                data=[SimpleNamespace(embedding=[0.1] * EMBEDDING_DIMENSIONS)]
-            )
+            return SimpleNamespace(data=[SimpleNamespace(embedding=[0.1] * EMBEDDING_DIMENSIONS)])
 
     provider.client = cast(
         Any,

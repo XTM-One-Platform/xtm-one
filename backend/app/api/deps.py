@@ -8,45 +8,29 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import NoReturn
 
 import jwt
+from app.core.config import settings
+from app.core.database import get_db
+from app.core.security import (check_password_policy, decode_access_token,
+                               is_confined_token, is_expired_session_token)
+from app.core.security_options import security_option
+from app.core.sessions import (REASON_LIFETIME, SessionEndedError,
+                               SessionEndReason, session_ended_detail,
+                               verify_session)
+from app.core.utils import (client_address, client_address_is_forwarded,
+                            format_exception_message, forwarded_proto_claim,
+                            is_secure_transport)
+from app.llm.provider_access import bind_acting_user
+from app.models.user import User
+from app.services.agentic_gate import (refuse_ai_disabled,
+                                       refuse_ai_disabled_for_group)
+from app.services.api_key_access import (ApiKeySurface, enforce_rest_scope,
+                                         looks_like_api_key, principal_of,
+                                         resolve_api_key)
 from fastapi import Depends, HTTPException, Request, Response, status
 from fastapi.routing import APIRoute
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.core.config import settings
-from app.core.database import get_db
-from app.core.security import (
-    check_password_policy,
-    decode_access_token,
-    is_confined_token,
-    is_expired_session_token,
-)
-from app.core.security_options import security_option
-from app.core.sessions import (
-    REASON_LIFETIME,
-    SessionEndedError,
-    SessionEndReason,
-    session_ended_detail,
-    verify_session,
-)
-from app.core.utils import (
-    client_address,
-    client_address_is_forwarded,
-    format_exception_message,
-    forwarded_proto_claim,
-    is_secure_transport,
-)
-from app.llm.provider_access import bind_acting_user
-from app.models.user import User
-from app.services.agentic_gate import refuse_ai_disabled, refuse_ai_disabled_for_group
-from app.services.api_key_access import (
-    ApiKeySurface,
-    enforce_rest_scope,
-    looks_like_api_key,
-    principal_of,
-    resolve_api_key,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -57,8 +41,7 @@ bearer_scheme = HTTPBearer()
 # it already does for "Enterprise license required". Changing the wording is a
 # contract change — update both sides together.
 TERMS_OF_USE_REQUIRED_DETAIL = (
-    "Terms of Use acceptance required. Accept the current Terms of Use to "
-    "continue using this platform."
+    "Terms of Use acceptance required. Accept the current Terms of Use to continue using this platform."
 )
 #: The machine ``code`` beside it, for clients that branch rather than sniff.
 TERMS_OF_USE_REQUIRED_CODE = "terms_required"
@@ -73,9 +56,7 @@ class CodedHTTPException(HTTPException):
     ``detail`` clients already read.
     """
 
-    def __init__(
-        self, status_code: int, detail: str, *, code: str, headers: dict[str, str] | None = None
-    ) -> None:
+    def __init__(self, status_code: int, detail: str, *, code: str, headers: dict[str, str] | None = None) -> None:
         super().__init__(status_code=status_code, detail=detail, headers=headers)
         self.code = code
 
@@ -207,9 +188,7 @@ def _active_platform_user(user: User) -> User:
     account cannot authenticate, so this branch must refuse it too.
     """
     if not user.is_active:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found"
-        )
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
     return user
 
 
@@ -306,9 +285,7 @@ async def _resolve_trusted_platform_jwt(token: str, db: AsyncSession) -> User | 
     # pass to ``User(...)`` below preserves the lowercase-on-write
     # invariant for newly auto-created accounts.
     normalized_email = email.strip().lower()
-    result = await db.execute(
-        select(User).where(func.lower(User.email) == normalized_email)
-    )
+    result = await db.execute(select(User).where(func.lower(User.email) == normalized_email))
     user = result.scalar_one_or_none()
 
     if user:
@@ -367,9 +344,7 @@ async def _resolve_trusted_platform_jwt(token: str, db: AsyncSession) -> User | 
     await db.commit()
     if deletion is not None and getattr(inserted, "rowcount", 0) == 1:
         await _lift_memory_tombstone(new_user_id, deletion)
-    result = await db.execute(
-        select(User).where(func.lower(User.email) == normalized_email)
-    )
+    result = await db.execute(select(User).where(func.lower(User.email) == normalized_email))
     return _tag_issuing_platform(_active_platform_user(result.scalar_one()), payload)
 
 
@@ -445,13 +420,9 @@ async def resolve_session_jwt(token: str, db: AsyncSession) -> User:
     except jwt.ExpiredSignatureError as exc:
         if is_expired_session_token(token):
             raise session_ended_error(REASON_LIFETIME) from exc
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token"
-        ) from exc
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token") from exc
     except Exception as exc:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token"
-        ) from exc
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token") from exc
 
     # Confined tokens are NOT sessions. The MFA challenge token
     # (``scope``) and the resource tokens the authorization server mints
@@ -462,9 +433,7 @@ async def resolve_session_jwt(token: str, db: AsyncSession) -> User:
     # ``"scope": ""`` (or any falsy value) is rejected too, and any future
     # confined token kind is closed by default.
     if is_confined_token(payload):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token"
-        )
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
 
     try:
         web_session = await verify_session(payload, token)
@@ -474,9 +443,7 @@ async def resolve_session_jwt(token: str, db: AsyncSession) -> User:
     result = await db.execute(select(User).where(User.id == user_id))
     user = result.scalar_one_or_none()
     if user is None or not user.is_active:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found"
-        )
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
     # Reject tokens issued before the user's last password change, so changing
     # or resetting a password invalidates older sessions.
     if user.password_changed_at is not None:
@@ -705,9 +672,7 @@ AI_DISABLED_DETAIL = "AI is disabled on this deployment."
 #: What a person is told when the AI service cannot answer for now: a provider
 #: outage in chat, or a channel direct message while whether agentic AI may
 #: run could not be read.
-AI_TEMPORARILY_UNAVAILABLE_DETAIL = (
-    "The AI service is temporarily unavailable. Please try again in a few moments."
-)
+AI_TEMPORARILY_UNAVAILABLE_DETAIL = "The AI service is temporarily unavailable. Please try again in a few moments."
 
 
 async def refuse_if_group_ai_disabled(db: AsyncSession) -> None:
@@ -929,7 +894,8 @@ async def require_chat_enabled(db: AsyncSession = Depends(get_db)) -> None:
 
     # Roles (#4093): chatting needs chat.use, for the person the request acts for.
     from app.llm.provider_access import acting_user_id
-    from app.services.capabilities import capabilities_of_user_id, refusal_message
+    from app.services.capabilities import (capabilities_of_user_id,
+                                           refusal_message)
 
     person = acting_user_id()
     if person is not None and "chat.use" not in await capabilities_of_user_id(db, person):

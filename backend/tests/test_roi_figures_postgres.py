@@ -13,13 +13,12 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
-import pytest
-from sqlalchemy.ext.asyncio import AsyncSession
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
+import pytest
 from app.models.llm_trace import LLMTrace
 from app.models.roi import RoiCostFact, RoiRunRecord
 from app.services import roi_figures, roi_ledger
+from sqlalchemy.ext.asyncio import AsyncSession
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

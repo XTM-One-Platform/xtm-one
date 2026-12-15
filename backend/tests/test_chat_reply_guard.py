@@ -12,9 +12,9 @@ import json
 import uuid
 
 import pytest
-
 from app.services import chat_reply_guard
-from app.services.teams_chat_posts import chat_conversation_key, thread_conversation_key
+from app.services.teams_chat_posts import (chat_conversation_key,
+                                           thread_conversation_key)
 
 ASSIGNMENT = str(uuid.uuid4())
 RUN_A, RUN_B = str(uuid.uuid4()), str(uuid.uuid4())
@@ -181,7 +181,8 @@ async def test_claims_are_scoped_to_the_assignment(redis):
 
 
 def test_teams_conversation_keys_match_the_payload_builders():
-    from app.services.event_poller import teams_chat_payload, teams_reply_payload
+    from app.services.event_poller import (teams_chat_payload,
+                                           teams_reply_payload)
 
     chat = teams_chat_payload({"id": "m1", "body": {"content": "x"}}, chat_id=CHAT)
     assert chat["conversation_key"] == KEY

@@ -53,14 +53,11 @@ class DocumentErrorCode(StrEnum):
 
 NO_CONTENT_MESSAGE = "No content to process"
 KNOWLEDGE_BASE_NOT_FOUND_MESSAGE = "Knowledge base not found"
-NO_CHUNKS_MESSAGE = (
-    "Document contains no extractable text; no chunks were produced during preprocessing"
-)
+NO_CHUNKS_MESSAGE = "Document contains no extractable text; no chunks were produced during preprocessing"
 NO_VALID_CHUNKS_MESSAGE = "Document contains no extractable text after filtering short chunks"
 NO_VECTORS_MESSAGE = "Embedding provider returned no vectors; document could not be embedded"
 EMBEDDING_NOT_CONFIGURED_MESSAGE = (
-    "No embedding model is configured. Set one in Settings > AI and models > Models, then "
-    "re-embed this document."
+    "No embedding model is configured. Set one in Settings > AI and models > Models, then re-embed this document."
 )
 # The embedding provider excludes the person the document is embedded for
 # (``provider_access``): final, no automatic retry.
@@ -74,13 +71,10 @@ EMBEDDING_NOT_AVAILABLE_MESSAGE = (
 # none when auto-retry is off or the document's attempts are spent, and the
 # schedule is served on its own (``next_auto_retry_at``).
 EMBEDDING_PROVIDER_ERROR_MESSAGE = (
-    "The embedding provider could not embed this document. Check the embedding "
-    "model settings if the error persists."
+    "The embedding provider could not embed this document. Check the embedding model settings if the error persists."
 )
 TIMEOUT_MESSAGE = "Embedding this document timed out. Re-embed it if the error persists."
-INTERNAL_ERROR_MESSAGE = (
-    "Internal error while processing this document. The server logs have the details."
-)
+INTERNAL_ERROR_MESSAGE = "Internal error while processing this document. The server logs have the details."
 
 _EXACT_MESSAGES: dict[str, DocumentErrorCode] = {
     NO_CONTENT_MESSAGE: DocumentErrorCode.NO_CONTENT,
@@ -136,18 +130,14 @@ _DIMENSION_MISMATCH_RE = re.compile(
     r"(?P<produced>[0-9]+(?:, [0-9]+)*)-dimension vector\(s\) but the "
     r"platform is configured for (?P<expected>[0-9]{1,9}) dimensions\."
 )
-_WORKER_TIMEOUT_RE = re.compile(
-    rf"^{re.escape(WORKER_TIMEOUT_OPENING)}(?P<seconds>[0-9]{{1,9}})s\b"
-)
+_WORKER_TIMEOUT_RE = re.compile(rf"^{re.escape(WORKER_TIMEOUT_OPENING)}(?P<seconds>[0-9]{{1,9}})s\b")
 _DIMENSION_MISMATCH_TEMPLATE = (
     DIMENSION_MISMATCH_OPENING + "{model}' produced {produced}-dimension vector(s) but the "
     "platform is configured for {expected} dimensions. Re-embedding cannot reconcile this - "
     "update Settings > AI and models > Models > Vector Dimensions to match the model, or pick a model that "
     "outputs {expected} dimensions."
 )
-_WORKER_TIMEOUT_TEMPLATE = (
-    WORKER_TIMEOUT_OPENING + "{seconds}s - re-enqueued by the stuck-document sweeper."
-)
+_WORKER_TIMEOUT_TEMPLATE = WORKER_TIMEOUT_OPENING + "{seconds}s - re-enqueued by the stuck-document sweeper."
 
 #: The two valued sentences for a SQL search that must match them as served:
 #: ``(PostgreSQL pattern, template, integer fields)``. Each pattern captures
@@ -174,9 +164,7 @@ def dimension_mismatch_message(model: str | None, produced: str, expected: int) 
     # The model name is cleaned the way the read side parses it back, so the
     # sentence written here is always the one served.
     model_name = _MODEL_NAME_UNSAFE_RE.sub("", str(model))[:_MODEL_NAME_MAX_CHARS]
-    return _DIMENSION_MISMATCH_TEMPLATE.format(
-        model=model_name, produced=produced, expected=expected
-    )
+    return _DIMENSION_MISMATCH_TEMPLATE.format(model=model_name, produced=produced, expected=expected)
 
 
 def worker_timeout_message(seconds: int) -> str:
@@ -265,9 +253,7 @@ def classify_document_exception(exc: BaseException) -> tuple[DocumentErrorCode, 
     fields it carries: its message is never stored or served. Never raises -
     it runs inside the handlers that record the failure.
     """
-    if type(exc).__name__ == "EmbeddingConfigurationError" and _defined_under(
-        exc, ("app.llm",)
-    ):
+    if type(exc).__name__ == "EmbeddingConfigurationError" and _defined_under(exc, ("app.llm",)):
         return DocumentErrorCode.EMBEDDING_NOT_CONFIGURED, EMBEDDING_NOT_CONFIGURED_MESSAGE
     if isinstance(exc, TimeoutError):
         return DocumentErrorCode.TIMEOUT, TIMEOUT_MESSAGE

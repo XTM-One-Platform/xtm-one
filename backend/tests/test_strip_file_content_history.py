@@ -26,9 +26,7 @@ def _ref(file_id: str = "aaa-111") -> FileRef:
     return FileRef(
         file_id=file_id,
         filename="report.xlsx",
-        content_type=(
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-        ),
+        content_type=("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
         size=44_200,
         s3_object_name=f"s3/{file_id}",
     )

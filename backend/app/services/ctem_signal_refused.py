@@ -160,7 +160,8 @@ def _input(raw: dict[str, Any]) -> Any:
 
 
 async def _record_one(sessions: Any, entry: dict[str, Any]) -> None:
-    from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals
+    from app.services import (ctem_case_loop, ctem_scope_gate_store,
+                              ctem_signals)
     from app.services.ctem_loop_stream import publish_signal_update
 
     async with sessions() as db:

@@ -28,27 +28,18 @@ import asyncio
 import logging
 from dataclasses import asdict, dataclass
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.utils import format_exception_message
 from app.models.agent import Agent
 from app.models.evaluation import EvaluationPlaceboComparison, EvaluationRun
-from app.services.evaluation.placebo_arms import (
-    ARM_NO_TARGET,
-    TargetSources,
-    placebo_seed,
-    target_sources,
-)
-from app.services.evaluation_placebo import (
-    CHARACTER_MEASURER,
-    LengthMeasurer,
-    PlaceboLeakError,
-    PlaceboSource,
-    PlaceboTarget,
-    build_placebo,
-)
+from app.services.evaluation.placebo_arms import (ARM_NO_TARGET, TargetSources,
+                                                  placebo_seed, target_sources)
+from app.services.evaluation_placebo import (CHARACTER_MEASURER,
+                                             LengthMeasurer, PlaceboLeakError,
+                                             PlaceboSource, PlaceboTarget,
+                                             build_placebo)
 from app.services.tracing.cost_calculator import input_output_tokens
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -148,7 +139,8 @@ async def _skill_sources(
     db: AsyncSession, agent: Agent, *, user_id: str | None, skill_versions: dict | None
 ) -> tuple[PlaceboSource, ...]:
     """The agent's skills as its run's catalog and ``load_skill`` resolve them."""
-    from app.services.builtin_tools import build_skill_access_context, resolve_agent_skills
+    from app.services.builtin_tools import (build_skill_access_context,
+                                            resolve_agent_skills)
 
     access = await build_skill_access_context(db, agent.user_id, fallback_user_id=user_id)
     skills = await resolve_agent_skills(
@@ -318,7 +310,8 @@ def control_arm_overrides(run: EvaluationRun, agent: Agent, snapshot: dict | Non
     target's place, through the same mechanism.
     """
     from app.services.builtin_tools import SkillSubstitute
-    from app.services.evaluation_engine import _build_versioned_prompts_fragment
+    from app.services.evaluation_engine import \
+        _build_versioned_prompts_fragment
 
     target = PlaceboTarget.model_validate(run.placebo_target)
     if run.arm == ARM_NO_TARGET:

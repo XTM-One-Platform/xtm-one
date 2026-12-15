@@ -15,7 +15,6 @@ import json
 import tarfile
 
 import pytest
-
 from tests.test_lab_seed_declarations import CHECKS, LAB, _services
 
 SCRIPT = LAB.parent / "xtm_hub_pr_head.py"

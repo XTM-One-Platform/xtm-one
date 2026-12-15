@@ -12,8 +12,8 @@ import contextlib
 import json
 
 import pytest
-
-from app.services.builtin_tools.memory_steward import build_memory_steward_tools
+from app.services.builtin_tools.memory_steward import \
+    build_memory_steward_tools
 from app.services.health import identity
 from app.tools.base import ToolCall
 from tests.memory_steward_pass_world import pass_world, seed_owner_lane
@@ -62,7 +62,9 @@ async def test_a_concierge_run_lists_passes_and_counts_without_content(monkeypat
             lanes = await _call(executor, "list_memory_lanes")
             applied = await _call(executor, "consolidate_memory_lane", **lane)
             unchanged = await _call(executor, "consolidate_memory_lane", **lane)
-            refused = await _call(executor, "consolidate_memory_lane", agent_id=str(world.agent), user_id=str(world.other))
+            refused = await _call(
+                executor, "consolidate_memory_lane", agent_id=str(world.agent), user_id=str(world.other)
+            )
             malformed = await _call(executor, "consolidate_memory_lane", agent_id="not-a-uuid")
             counts = await _call(executor, "list_memory_consolidations")
 

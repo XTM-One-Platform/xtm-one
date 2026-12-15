@@ -27,11 +27,10 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
+from app.core.database import Base
 from sqlalchemy import DateTime, ForeignKey, Index, Integer, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
 
 
 def _now() -> datetime:

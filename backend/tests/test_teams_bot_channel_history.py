@@ -11,7 +11,6 @@ from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
-
 from app.integrations.providers import teams_bot
 from app.integrations.providers.microsoft import GRAPH_API
 from app.tools.base import CallableToolExecutor

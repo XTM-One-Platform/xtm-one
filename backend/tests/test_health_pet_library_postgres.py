@@ -15,13 +15,9 @@ import zipfile
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import app.models  # noqa: F401 - registers every table on Base.metadata
 import httpx
 import pytest
-from fastapi import FastAPI
-from PIL import Image
-from sqlalchemy import func, select
-
-import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.api import deps
 from app.api.v1 import platform_health_companion as routes
 from app.core.config import settings
@@ -29,6 +25,9 @@ from app.core.database import get_db
 from app.models.audit_log import AuditLog
 from app.models.health_pet import HealthPet
 from app.models.user import User
+from fastapi import FastAPI
+from PIL import Image
+from sqlalchemy import func, select
 from tests.health_support import World, health_database
 
 pytestmark = pytest.mark.integration

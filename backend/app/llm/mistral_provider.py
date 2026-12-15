@@ -11,7 +11,6 @@ Supports tool calling, streaming, and embeddings.
 from __future__ import annotations
 
 import openai
-
 from app.llm.openai_compat import OpenAICompatibleProvider
 
 # The Mistral catalog also lists embedding, moderation, OCR, transcription and

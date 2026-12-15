@@ -8,12 +8,10 @@ from pathlib import Path
 
 from app.agents.builtin_agents import BUILTIN_AGENTS
 from app.models.general_assistant_config import (
-    ADMIN_ONLY_GA_BUILTIN_TOOL_IDS,
-    DEFAULT_GA_BUILTIN_TOOL_IDS,
-    GENERAL_ASSISTANT_BUILTIN_GROUP_IDS,
-    general_assistant_turn_tools,
-)
-from app.services.builtin_tool_wiring import PLATFORM_ADMIN_FUNCTIONS, caller_may_run
+    ADMIN_ONLY_GA_BUILTIN_TOOL_IDS, DEFAULT_GA_BUILTIN_TOOL_IDS,
+    GENERAL_ASSISTANT_BUILTIN_GROUP_IDS, general_assistant_turn_tools)
+from app.services.builtin_tool_wiring import (PLATFORM_ADMIN_FUNCTIONS,
+                                              caller_may_run)
 
 #: The default set as groups (the consolidation assessment, section 8, with
 #: Sam's decision 2: the platform group stays on by default).
@@ -37,7 +35,9 @@ def _ctem():
 
 
 def _migration():
-    path = Path(__file__).resolve().parents[1] / "alembic" / "versions" / "q8317gadflt_add_sandbox_and_cti_to_ga_tools.py"
+    path = (
+        Path(__file__).resolve().parents[1] / "alembic" / "versions" / "q8317gadflt_add_sandbox_and_cti_to_ga_tools.py"
+    )
     spec = importlib.util.spec_from_file_location("q8317gadflt", path)
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)
@@ -107,7 +107,12 @@ def test_the_migration_revises_the_previous_head():
 
 
 def _dashboards_migration():
-    path = Path(__file__).resolve().parents[1] / "alembic" / "versions" / "s1925gadash01_add_custom_dashboards_to_ga_tools.py"
+    path = (
+        Path(__file__).resolve().parents[1]
+        / "alembic"
+        / "versions"
+        / "s1925gadash01_add_custom_dashboards_to_ga_tools.py"
+    )
     spec = importlib.util.spec_from_file_location("s1925gadash01", path)
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)

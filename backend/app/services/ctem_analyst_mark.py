@@ -115,12 +115,11 @@ def resolution_entry(question: str | None, label: str, approved: list[str], now:
 
 async def resume_marked(db: Any, grouping_ids: set[str], label: str, *, now: datetime | None = None) -> list[str]:
     """Approve the coverage requests waiting on the marked Grouping and resume their runs; the run ids."""
-    from sqlalchemy import select
-
     from app.models.assignment import AssignmentRun
     from app.models.decision_hooks import answer_surface
     from app.services.assignment_engine import resume_assignment_run
     from app.services.push_action_tokens import void_run_tokens
+    from sqlalchemy import select
 
     now = now or datetime.now(UTC)
     rows = (
@@ -142,7 +141,9 @@ async def resume_marked(db: Any, grouping_ids: set[str], label: str, *, now: dat
         # The row lock of every answer path: a person answering the same pause
         # at the same moment is serialised, and the second answer finds it decided.
         run = (
-            await db.execute(select(AssignmentRun).where(AssignmentRun.id == candidate.id).with_for_update(key_share=True))
+            await db.execute(
+                select(AssignmentRun).where(AssignmentRun.id == candidate.id).with_for_update(key_share=True)
+            )
         ).scalar_one_or_none()
         if run is None or run.status != "awaiting_human" or run.approval_decisions:
             continue

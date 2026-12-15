@@ -12,9 +12,8 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
-import pytest
-
 import app.services.work_item as wi_service
+import pytest
 from app.services.company_managed_writes import agent_writer
 
 AGENT = agent_writer(is_company_managed=False)
@@ -112,9 +111,7 @@ def world(monkeypatch):
         monkeypatch.setattr(wi_service, "_publish", _publish)
         monkeypatch.setattr(wi_service, "get_work_item", _passthrough)
         monkeypatch.setattr(wi_service, "update_events", lambda it, **kw: [])
-        monkeypatch.setattr(
-            "app.services.work_item_fleet_impact.note_impact_routed", _routed
-        )
+        monkeypatch.setattr("app.services.work_item_fleet_impact.note_impact_routed", _routed)
         return session
 
     return _make
@@ -131,8 +128,11 @@ async def test_a_run_cannot_complete_an_item_a_live_run_of_another_holds(world):
 
     with pytest.raises(ValueError, match=f"held by run {held_by}"):
         await wi_service.complete_work_item(
-            str(item.id), user_id=str(item.user_id), result="stood down",
-            writer=AGENT, writer_run_ids=(uuid.uuid4(),),
+            str(item.id),
+            user_id=str(item.user_id),
+            result="stood down",
+            writer=AGENT,
+            writer_run_ids=(uuid.uuid4(),),
         )
     assert item.status == "in_progress" and item.result is None
     assert not session.committed
@@ -144,16 +144,17 @@ async def test_a_run_cannot_complete_an_item_a_live_run_of_another_holds(world):
     [(True, "running", "own"), (False, "completed", "other"), (False, None, "other"), (False, "running", None)],
     ids=["its-own-run", "holder-ended", "holder-purged", "a-person"],
 )
-async def test_completion_goes_through_for_the_holder_an_ended_holder_or_a_person(
-    world, own, holder_status, run_ids
-):
+async def test_completion_goes_through_for_the_holder_an_ended_holder_or_a_person(world, own, holder_status, run_ids):
     item = _item()
     world(item, holder_status)
     writer_runs = {"own": (item.claimed_by_run_id,), "other": (uuid.uuid4(),), None: None}[run_ids]
 
     await wi_service.complete_work_item(
-        str(item.id), user_id=str(item.user_id), result="landed",
-        writer=AGENT, writer_run_ids=writer_runs,
+        str(item.id),
+        user_id=str(item.user_id),
+        result="landed",
+        writer=AGENT,
+        writer_run_ids=writer_runs,
     )
     assert item.status == "done" and item.result == "landed"
 
@@ -167,8 +168,11 @@ async def test_the_inbox_end_of_a_stand_down_run_keeps_the_holders_item(world):
     session = world(item, "running")
 
     out = await wi_service.settle_inbox_work_item(
-        str(item.id), user_id=str(item.user_id), result="Stood down.",
-        writer=AGENT, run_id=uuid.uuid4(),
+        str(item.id),
+        user_id=str(item.user_id),
+        result="Stood down.",
+        writer=AGENT,
+        run_id=uuid.uuid4(),
     )
     assert out == "kept"
     assert item.status == "in_progress" and item.result is None
@@ -183,7 +187,10 @@ async def test_the_inbox_end_of_the_holder_or_after_it_settles(world, holder_sta
     run_id = item.claimed_by_run_id if holder_status == "running" else uuid.uuid4()
 
     out = await wi_service.settle_inbox_work_item(
-        str(item.id), user_id=str(item.user_id), result="Run summary.",
-        writer=AGENT, run_id=run_id,
+        str(item.id),
+        user_id=str(item.user_id),
+        result="Run summary.",
+        writer=AGENT,
+        run_id=run_id,
     )
     assert out == "completed" and item.status == "done"

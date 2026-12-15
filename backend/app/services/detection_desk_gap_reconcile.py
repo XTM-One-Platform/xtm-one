@@ -82,21 +82,16 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
+from app.agents.openaev_detection_desk import (ABANDONED_GAPS,
+                                               ABANDONED_KEEP_LAST,
+                                               CONFIGURATION_PREFIX,
+                                               GAP_KEY_SHAPE, OPEN_GAPS)
+from app.agents.openaev_detection_desk import REMEDIATION_PREFIX as GAP_PREFIX
+from app.agents.openaev_detection_desk import (RETEST_UNAVAILABLE, ROOT_CAUSES,
+                                               STATE_KEY)
+from app.core.utils import format_exception_message
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.agents.openaev_detection_desk import (
-    ABANDONED_GAPS,
-    ABANDONED_KEEP_LAST,
-    CONFIGURATION_PREFIX,
-    GAP_KEY_SHAPE,
-    OPEN_GAPS,
-    RETEST_UNAVAILABLE,
-    ROOT_CAUSES,
-    STATE_KEY,
-)
-from app.agents.openaev_detection_desk import REMEDIATION_PREFIX as GAP_PREFIX
-from app.core.utils import format_exception_message
 
 logger = logging.getLogger(__name__)
 

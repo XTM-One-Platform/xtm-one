@@ -3,20 +3,15 @@
 import json
 
 import pytest
-
 from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse
 from app.services.builtin_tools import build_stix_bundle_validator_tool
 from app.services.sandbox_workspace.paths import WorkspacePathError, normalize
 from app.tools import agent_loop as al
-from app.tools.base import (
-    WORKSPACE_REFERENCE_MAX_BYTES,
-    WORKSPACE_REFERENCE_MAX_PATH_CHARS,
-    CompositeToolExecutor,
-    ToolCall,
-    ToolDefinition,
-    resolve_workspace_references,
-    workspace_reference_keys,
-)
+from app.tools.base import (WORKSPACE_REFERENCE_MAX_BYTES,
+                            WORKSPACE_REFERENCE_MAX_PATH_CHARS,
+                            CompositeToolExecutor, ToolCall, ToolDefinition,
+                            resolve_workspace_references,
+                            workspace_reference_keys)
 
 _REPORT_ID = "report--8e2e2d2b-17d4-4cbf-938f-98ee46b3cd3f"
 _IDENTITY_ID = "identity--f431f809-377b-45e0-aa1c-6a4751cae5ff"

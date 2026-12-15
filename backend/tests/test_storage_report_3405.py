@@ -87,7 +87,8 @@ class _Redis:
 
 
 def test_a_report_is_a_durable_execution_under_a_run_id(monkeypatch: Any) -> None:
-    from app.services.orchestration_adapters.storage_report import StorageReportAdapter
+    from app.services.orchestration_adapters.storage_report import \
+        StorageReportAdapter
 
     redis = _Redis()
     queued: list[dict[str, Any]] = []

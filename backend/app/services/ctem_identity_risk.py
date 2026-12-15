@@ -29,9 +29,8 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.services.ctem_code_findings import FindingSpec
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -243,7 +242,9 @@ async def sync_entra(db: AsyncSession, organization_id: uuid.UUID) -> dict[str, 
     """Read every connected Entra ID integration not taken off ``entra:sync`` and record its accounts."""
     from app.models.integration import Integration
     from app.services import ctem_code_findings
-    from app.services.ctem_signal_sources import excluded_integrations, integration_excluded, platform_connected_ids
+    from app.services.ctem_signal_sources import (excluded_integrations,
+                                                  integration_excluded,
+                                                  platform_connected_ids)
     from app.services.integration_tools import _get_token
 
     counts = {"recorded": 0, "closed": 0, "failed": 0}
@@ -277,7 +278,10 @@ async def sync_entra(db: AsyncSession, organization_id: uuid.UUID) -> dict[str, 
 async def source_off() -> bool:
     """Whether ``entra:sync`` is off on path 10 (default off: until an administrator includes it)."""
     from app.core.database import async_session
-    from app.services.ctem_signal_sources import cached_exclusions, excluded_sources, is_excluded, remember_exclusions
+    from app.services.ctem_signal_sources import (cached_exclusions,
+                                                  excluded_sources,
+                                                  is_excluded,
+                                                  remember_exclusions)
     from app.services.organizations import get_primary
 
     cached = cached_exclusions()

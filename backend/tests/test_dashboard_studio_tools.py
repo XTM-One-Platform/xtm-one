@@ -11,10 +11,11 @@ from __future__ import annotations
 import json
 
 import pytest
-
 from app.services.dashboard_definition import DATA_TYPES, visualization_catalog
-from app.services.dashboard_platform import PLATFORM_SOURCES, NativeError, check_native, describe_widget
-from app.services.dashboard_visualization_options import OPTIONS_BY_TYPE, option_names
+from app.services.dashboard_platform import (PLATFORM_SOURCES, NativeError,
+                                             check_native, describe_widget)
+from app.services.dashboard_visualization_options import (OPTIONS_BY_TYPE,
+                                                          option_names)
 
 
 def _all_types() -> list[tuple[str, str]]:
@@ -65,7 +66,14 @@ def studio_tools(dashboard_studio_enabled):
 
 def test_the_studio_offers_the_discovery_tools(studio_tools):
     names, _call = studio_tools
-    assert {"dashboard_catalog", "describe_platform_widget", "lookup_platform_values", "preview_source", "add_widget", "check_dashboard"} <= names
+    assert {
+        "dashboard_catalog",
+        "describe_platform_widget",
+        "lookup_platform_values",
+        "preview_source",
+        "add_widget",
+        "check_dashboard",
+    } <= names
 
 
 async def test_the_catalog_and_the_description_answer_the_agent(studio_tools):
@@ -83,10 +91,15 @@ async def test_the_catalog_and_the_description_answer_the_agent(studio_tools):
 
 async def test_a_source_is_read_before_it_is_saved(studio_tools):
     _names, call = studio_tools
-    number = await call("preview_source", {"source": {"type": "static", "options": {"shape": "number", "data": {"value": 42}}}})
+    number = await call(
+        "preview_source", {"source": {"type": "static", "options": {"shape": "number", "data": {"value": 42}}}}
+    )
     assert not number.is_error and number.content.startswith("The source reads ok (number)")
     assert "42" in number.content
-    empty = await call("preview_source", {"source": {"type": "static", "options": {"shape": "rows", "data": {"columns": ["a"], "rows": []}}}})
+    empty = await call(
+        "preview_source",
+        {"source": {"type": "static", "options": {"shape": "rows", "data": {"columns": ["a"], "rows": []}}}},
+    )
     assert "empty (rows)" in empty.content
     invalid = await call("preview_source", {"source": {"type": "static", "options": {"shape": "nothing"}}})
     assert invalid.is_error and "invalid at" in invalid.content
@@ -119,9 +132,17 @@ async def test_the_data_the_user_reads_is_found_with_its_ids(studio_tools, monke
     from app.services import dashboard_sources
 
     kb = SimpleNamespace(id=uuid.UUID("33333333-3333-4333-8333-333333333333"), name="Findings")
-    doc = SimpleNamespace(id=uuid.UUID("44444444-4444-4444-8444-444444444444"), filename="findings.csv", source_type="csv", status="ready")
-    integration = SimpleNamespace(id=uuid.UUID("55555555-5555-4555-8555-555555555555"), name="Ransomware.live", provider="ransomware_live")
-    tool = SimpleNamespace(name="list_recent_victims", description="Recent victims.", input_schema={"properties": {"limit": {"type": "integer"}}})
+    doc = SimpleNamespace(
+        id=uuid.UUID("44444444-4444-4444-8444-444444444444"), filename="findings.csv", source_type="csv", status="ready"
+    )
+    integration = SimpleNamespace(
+        id=uuid.UUID("55555555-5555-4555-8555-555555555555"), name="Ransomware.live", provider="ransomware_live"
+    )
+    tool = SimpleNamespace(
+        name="list_recent_victims",
+        description="Recent victims.",
+        input_schema={"properties": {"limit": {"type": "integer"}}},
+    )
 
     async def _documents(_db, _user, knowledge_base_id=None):
         return [(kb, doc)]
@@ -149,7 +170,8 @@ async def test_the_data_the_user_reads_is_found_with_its_ids(studio_tools, monke
 
 async def test_a_step_that_does_not_apply_says_why_to_the_agent():
     """The pipeline's own reason reaches the agent writing the step, not only the log."""
-    from app.services.builtin_tools.custom_dashboard_studio import describe_read
+    from app.services.builtin_tools.custom_dashboard_studio import \
+        describe_read
 
     line = describe_read({"status": "error", "code": "invalid_result", "detail": "eval: '>' is not allowed"})
     assert line.startswith("error invalid_result (") and "eval: '>' is not allowed" in line
@@ -171,8 +193,14 @@ async def test_a_step_that_does_not_apply_says_why_to_the_agent():
 
 async def test_a_derived_source_is_previewed_on_a_parent_not_saved_yet(studio_tools):
     _names, call = studio_tools
-    parent = {"type": "static", "options": {"shape": "rows", "data": {"columns": [{"key": "n"}], "rows": [{"n": 2}, {"n": 3}]}}}
-    derived = {"type": "derived", "options": {"extends": "base", "steps": [{"op": "stats", "agg": "sum", "field": "n"}]}}
+    parent = {
+        "type": "static",
+        "options": {"shape": "rows", "data": {"columns": [{"key": "n"}], "rows": [{"n": 2}, {"n": 3}]}},
+    }
+    derived = {
+        "type": "derived",
+        "options": {"extends": "base", "steps": [{"op": "stats", "agg": "sum", "field": "n"}]},
+    }
     read = await call("preview_source", {"source": derived, "sources": {"base": parent}})
     assert not read.is_error and read.content.startswith("The source reads ok (number)") and "5" in read.content
     refused = await call("preview_source", {"source": derived, "sources": {"base": {"type": "static"}}})
@@ -180,14 +208,17 @@ async def test_a_derived_source_is_previewed_on_a_parent_not_saved_yet(studio_to
 
 
 async def test_previews_without_a_widget_are_paced(studio_tools):
-    from app.services.builtin_tools.custom_dashboard_studio import PREVIEW_LIMIT, PREVIEWS_BEFORE_A_WIDGET
+    from app.services.builtin_tools.custom_dashboard_studio import (
+        PREVIEW_LIMIT, PREVIEWS_BEFORE_A_WIDGET)
 
     _names, call = studio_tools
     source = {"type": "static", "options": {"shape": "number", "data": {"value": 1}}}
     answers = [await call("preview_source", {"source": source}) for _ in range(PREVIEWS_BEFORE_A_WIDGET)]
     assert all("no widget added" not in a.content for a in answers[:-1])
     assert f"{PREVIEWS_BEFORE_A_WIDGET} sources previewed and no widget added since" in answers[-1].content
-    more = [await call("preview_source", {"source": source}) for _ in range(PREVIEW_LIMIT - PREVIEWS_BEFORE_A_WIDGET + 1)]
+    more = [
+        await call("preview_source", {"source": source}) for _ in range(PREVIEW_LIMIT - PREVIEWS_BEFORE_A_WIDGET + 1)
+    ]
     assert not any(a.is_error for a in more[:-1])
     assert more[-1].is_error and "no more previews until one is" in more[-1].content
 
@@ -197,7 +228,11 @@ def test_a_platform_part_the_platform_does_not_read_is_told():
     94 of one intrusion set: the read looked right. It is kept as written, and told."""
     from app.services.builtin_tools.custom_dashboard_studio import unread_parts
 
-    uses = {"mode": "and", "filters": [{"key": ["fromId"], "values": ["x"], "operator": "eq", "mode": "or"}], "filterGroups": []}
+    uses = {
+        "mode": "and",
+        "filters": [{"key": ["fromId"], "values": ["x"], "operator": "eq", "mode": "or"}],
+        "filterGroups": [],
+    }
 
     def source(perspective: str) -> dict:
         selection = {"perspective": perspective, "attribute": "kill-chain-phase.internal_id", "dynamicFrom": uses}
@@ -250,21 +285,39 @@ async def test_a_table_in_a_tile_narrower_than_its_columns_is_told():
     closure["_read"].cell_contents = _read
     answer = await check(dashboard_id=str(uuid.uuid4()))
     assert "2 visualizations draw data, 1 need attention" in answer.content
-    assert "- cramped [xtm.list <- wide]: ok (rows, 9 columns, 1 rows); cramped: 9 columns in 4 grid columns" in answer.content
+    assert (
+        "- cramped [xtm.list <- wide]: ok (rows, 9 columns, 1 rows); cramped: 9 columns in 4 grid columns"
+        in answer.content
+    )
     assert "roomy [xtm.table <- narrow]: ok (rows, 9 columns, 1 rows)\n" in answer.content + "\n"
 
     # A platform source its platform reads only in part, checked at the end: told there too, not only on a preview.
-    uses = {"mode": "and", "filters": [{"key": ["fromId"], "values": ["x"], "operator": "eq", "mode": "or"}], "filterGroups": []}
-    native = {"type": "horizontal-bar", "perspective": "entities", "dataSelection": [{"perspective": "entities", "dynamicFrom": uses}]}
-    definition["dataSources"]["narrow"] = {"type": "platform", "options": {"source": "opencti", "integration_id": "i", "native": native}}
+    uses = {
+        "mode": "and",
+        "filters": [{"key": ["fromId"], "values": ["x"], "operator": "eq", "mode": "or"}],
+        "filterGroups": [],
+    }
+    native = {
+        "type": "horizontal-bar",
+        "perspective": "entities",
+        "dataSelection": [{"perspective": "entities", "dynamicFrom": uses}],
+    }
+    definition["dataSources"]["narrow"] = {
+        "type": "platform",
+        "options": {"source": "opencti", "integration_id": "i", "native": native},
+    }
     answer = await check(dashboard_id=str(uuid.uuid4()))
     assert "2 need attention" in answer.content
-    assert "roomy [xtm.table <- narrow]: ok (rows, 9 columns, 1 rows); misread: The platform does not read: dataSelection[0].dynamicFrom" in answer.content
+    assert (
+        "roomy [xtm.table <- narrow]: ok (rows, 9 columns, 1 rows); misread: The platform does not read: dataSelection[0].dynamicFrom"
+        in answer.content
+    )
 
 
 def test_a_dropdown_whose_rows_give_one_value_is_told():
     """A dropdown of 189 intrusion sets read from a list offered one choice: the list's first column, its type."""
-    from app.services.builtin_tools.custom_dashboard_studio import describe_choices
+    from app.services.builtin_tools.custom_dashboard_studio import \
+        describe_choices
 
     rows = {
         "columns": [{"key": "entity_type"}, {"key": "name"}],
@@ -325,7 +378,7 @@ async def test_the_studio_reads_a_source_with_the_inputs_at_their_defaults(monke
 
 
 async def test_a_capture_that_fails_says_why():
-    """"The headless browser is unavailable" was said of every failure: the agent waited for a browser that was up,
+    """ "The headless browser is unavailable" was said of every failure: the agent waited for a browser that was up,
     while the page had not finished rendering."""
     import uuid
     from types import SimpleNamespace
@@ -343,7 +396,12 @@ async def test_a_capture_that_fails_says_why():
     closure = dict(zip(check.__code__.co_freevars, check.__closure__ or (), strict=True))
 
     async def _working(_dashboard_id, *, need="read"):
-        return SimpleNamespace(revision=1), {"title": "T", "dataSources": {}, "visualizations": {}, "layout": {"layoutDefinitions": {}}}
+        return SimpleNamespace(revision=1), {
+            "title": "T",
+            "dataSources": {},
+            "visualizations": {},
+            "layout": {"layoutDefinitions": {}},
+        }
 
     async def _capture(*_a):
         raise RuntimeError("The dashboard did not finish rendering in time.")

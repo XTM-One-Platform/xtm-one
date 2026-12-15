@@ -36,11 +36,14 @@ import logging
 from collections.abc import Awaitable, Callable
 from typing import Any, Final
 
-from app.tools.base import HITL_APPROVAL_KEYWORD, CallableToolExecutor, ToolDefinition
+from app.tools.base import (HITL_APPROVAL_KEYWORD, CallableToolExecutor,
+                            ToolDefinition)
 
 from ._common import _client, _graphql
-from .knowledge import _LABEL_BY_NAME_QUERY, _LABEL_BY_VALUE_QUERY, _LABEL_ID_RE, _label_identity, _match_label
-from .markings import ORDERED_MARKING_TYPES, fetch_markings, ordered_raise, resolve_markings
+from .knowledge import (_LABEL_BY_NAME_QUERY, _LABEL_BY_VALUE_QUERY,
+                        _LABEL_ID_RE, _label_identity, _match_label)
+from .markings import (ORDERED_MARKING_TYPES, fetch_markings, ordered_raise,
+                       resolve_markings)
 from .workflow import describe_resolution, resolve_status_names
 
 logger = logging.getLogger(__name__)

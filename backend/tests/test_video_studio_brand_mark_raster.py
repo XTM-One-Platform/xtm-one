@@ -32,12 +32,13 @@ from types import SimpleNamespace
 import defusedxml.ElementTree as DefusedET
 import numpy as np
 import pytest
-from PIL import Image, ImageColor
-
 from app.core import worker_process
 from app.services import svg_raster, template_asset_seed
-from app.services.video_studio import insert_checks, render, render_checks, screen_insert, timeline
-from app.services.video_studio.spec import parse_video_spec, validate_video_spec
+from app.services.video_studio import (insert_checks, render, render_checks,
+                                       screen_insert, timeline)
+from app.services.video_studio.spec import (parse_video_spec,
+                                            validate_video_spec)
+from PIL import Image, ImageColor
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 MARK_ROLES = ("logo", "logo_light", "logo_mark")
@@ -49,7 +50,9 @@ _SHAPES = frozenset({"path", "rect", "circle", "ellipse", "polygon", "polyline",
 def _brand_marks() -> list[tuple[str, template_asset_seed.SeedAsset]]:
     found = []
     for slug, seeded in sorted(template_asset_seed.merge_manifests(template_asset_seed.load_brand_manifests()).items()):
-        found += [(slug, asset) for asset in seeded if asset.role in MARK_ROLES and asset.content_type.startswith("image/svg")]
+        found += [
+            (slug, asset) for asset in seeded if asset.role in MARK_ROLES and asset.content_type.startswith("image/svg")
+        ]
     return found
 
 
@@ -79,7 +82,9 @@ def _ink(data: bytes) -> set[tuple[int, int, int]]:
 
 def test_every_built_in_template_seeds_svg_brand_marks():
     assert {asset.role for _slug, asset in BRAND_MARKS} == set(MARK_ROLES)
-    assert {"filigran-brand-film", "filigran-video", "xtm-one-video", "thread-video"} <= {slug for slug, _a in BRAND_MARKS}
+    assert {"filigran-brand-film", "filigran-video", "xtm-one-video", "thread-video"} <= {
+        slug for slug, _a in BRAND_MARKS
+    }
 
 
 @pytest.mark.parametrize(("slug", "asset"), BRAND_MARKS, ids=[f"{slug}-{asset.role}" for slug, asset in BRAND_MARKS])
@@ -106,7 +111,9 @@ def test_a_brand_mark_draws_as_an_insert_to_its_own_ink_on_transparency(slug, as
 def test_a_worker_spawned_under_a_heavy_main_still_draws_the_logo(tmp_path):
     """A ``__main__`` mapping its budget but 64 MiB before the worker starts: a fixed cap left the render nothing."""
     logo = tmp_path / "filigran-logo.svg"
-    logo.write_bytes(next(asset.data for slug, asset in BRAND_MARKS if slug == "filigran-brand-film" and asset.role == "logo"))
+    logo.write_bytes(
+        next(asset.data for slug, asset in BRAND_MARKS if slug == "filigran-brand-film" and asset.role == "logo")
+    )
     ran = subprocess.run(  # noqa: S603
         [sys.executable, str(BACKEND_ROOT / "tests" / "svg_raster_heavy_main.py"), str(logo)],
         capture_output=True,
@@ -140,10 +147,16 @@ def test_the_rasteriser_says_why_it_drew_nothing_and_svg_to_png_logs_and_raises_
     assert asyncio.run(svg_raster.render_svg_async(b"<svg", box=64)).reason.startswith("it could not be read:")
     source = tmp_path / "logo.svg"
     source.write_bytes(b"<html/>")
-    with caplog.at_level("WARNING", logger=screen_insert.__name__), pytest.raises(screen_insert.SvgNotDrawnError) as refused:
+    with (
+        caplog.at_level("WARNING", logger=screen_insert.__name__),
+        pytest.raises(screen_insert.SvgNotDrawnError) as refused,
+    ):
         asyncio.run(screen_insert.svg_to_png(str(source), "Scene cat-cape: its screen insert 0"))
     assert str(refused.value) == "its root is not <svg>"
-    assert "Scene cat-cape: its screen insert 0: its SVG (logo.svg, 7 bytes) was not drawn: its root is not <svg>" in caplog.text
+    assert (
+        "Scene cat-cape: its screen insert 0: its SVG (logo.svg, 7 bytes) was not drawn: its root is not <svg>"
+        in caplog.text
+    )
 
 
 def test_a_worker_that_dies_rendering_says_so(monkeypatch):
@@ -152,7 +165,9 @@ def test_a_worker_that_dies_rendering_says_so(monkeypatch):
 
     svg_raster.clear_svg_raster_cache()
     monkeypatch.setattr(svg_raster, "_in_worker", died)
-    rendered = asyncio.run(svg_raster.render_svg_async(b'<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>', box=64))
+    rendered = asyncio.run(
+        svg_raster.render_svg_async(b'<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>', box=64)
+    )
     assert rendered == svg_raster.SvgRender(None, "the SVG raster worker died during its render")
     # A death says something about the moment, not the bytes: never cached.
     assert len(svg_raster._render_cache) == 0
@@ -179,9 +194,15 @@ def test_the_logo_is_drawn_on_a_model_green_billboard_by_the_render_with_its_own
         room.save(frames / f"f{index:02d}.png")
     footage = str(tmp_path / "billboard.mp4")
     names = [(index / 15, f"f{index:02d}.png") for index in range(15)]
-    asyncio.run(encoder.frames_to_mezzanine(names, end_time=1.0, out_path=footage, fps=15, crf=12, preset="ultrafast", workdir=str(frames)))
+    asyncio.run(
+        encoder.frames_to_mezzanine(
+            names, end_time=1.0, out_path=footage, fps=15, crf=12, preset="ultrafast", workdir=str(frames)
+        )
+    )
     logo = tmp_path / "filigran-logo.svg"
-    logo.write_bytes(next(asset.data for slug, asset in BRAND_MARKS if slug == "filigran-brand-film" and asset.role == "logo"))
+    logo.write_bytes(
+        next(asset.data for slug, asset in BRAND_MARKS if slug == "filigran-brand-film" and asset.role == "logo")
+    )
     drawn = asyncio.run(screen_insert.svg_to_png(str(logo), "Scene cat-cape: its screen insert 0"))
     key = "insert/cat-cape.0"
     # The box the page and the driver place every frame on, as ``render._matte_inserts`` sets it.
@@ -199,7 +220,9 @@ def test_the_logo_is_drawn_on_a_model_green_billboard_by_the_render_with_its_own
         box=tuple(box),
     )
     insert = screen_insert.keyed_on(insert, np.asarray(room))
-    assets = compositor.CompositorAssets(sources={"clip/cat-cape": compositor.FrameSource(footage, 15.0)}, inserts={key: insert})
+    assets = compositor.CompositorAssets(
+        sources={"clip/cat-cape": compositor.FrameSource(footage, 15.0)}, inserts={key: insert}
+    )
     payload = {
         "src": key,
         "kind": "image",
@@ -309,13 +332,17 @@ def _spec(start: float = 1.0):
 
 
 def _document(spec) -> dict:
-    return {"scenes": [{"id": "intro", "start": 0.0, "duration": 3.0}, {"id": "cat-cape", "start": 3.0, "duration": 6.0}]}
+    return {
+        "scenes": [{"id": "intro", "start": 0.0, "duration": 3.0}, {"id": "cat-cape", "start": 3.0, "duration": 6.0}]
+    }
 
 
 def test_an_insert_left_out_is_a_failing_finding_of_its_scene_at_its_time():
     spec = _spec()
     key = timeline.insert_key("cat-cape", 0)
-    found = insert_checks.missing({key: "its SVG was not drawn: its root is not <svg>"}, timeline.insert_sources(spec), _document(spec))
+    found = insert_checks.missing(
+        {key: "its SVG was not drawn: its root is not <svg>"}, timeline.insert_sources(spec), _document(spec)
+    )
     assert [(f.kind, f.severity, f.scene_id, f.at, f.end) for f in found] == [
         (render_checks.INSERT_MISSING, render_checks.FAIL, "cat-cape", 4.0, 6.0)
     ]
@@ -323,7 +350,9 @@ def test_an_insert_left_out_is_a_failing_finding_of_its_scene_at_its_time():
     assert found[0].message.endswith("instead of the template's logo") and found[0].data["asset"] == "logo"
     assert render_checks.INSERT_MISSING in render_checks.PICTURE_KINDS
     # A preview's window: timed from its start, and one that does not reach the insert is not this preview's.
-    windowed = insert_checks.missing({key: "x"}, timeline.insert_sources(spec), _document(spec), offset=2.5, span=(2.5, 4.0))
+    windowed = insert_checks.missing(
+        {key: "x"}, timeline.insert_sources(spec), _document(spec), offset=2.5, span=(2.5, 4.0)
+    )
     assert [(f.at, f.end) for f in windowed] == [(1.5, 3.5)]
     assert insert_checks.missing({key: "x"}, timeline.insert_sources(spec), _document(spec), span=(0.0, 3.5)) == []
 
@@ -387,7 +416,9 @@ def test_a_mark_the_template_has_no_file_for_is_recorded_missing_never_another_m
         )
     )
     found = asyncio.run(
-        render._read_references(spec, SimpleNamespace(id=uuid.uuid4(), role="user"), "00000000-0000-0000-0000-00000000cccc")
+        render._read_references(
+            spec, SimpleNamespace(id=uuid.uuid4(), role="user"), "00000000-0000-0000-0000-00000000cccc"
+        )
     )
     key = timeline.insert_key("cat-cape", 0)
     assert key not in found["insert_files"], "the bare mark never stands for the logo"

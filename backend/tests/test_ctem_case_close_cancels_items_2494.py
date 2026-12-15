@@ -14,17 +14,17 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.models.agent import Agent
 from app.models.ctem_case import CtemCase
 from app.models.organization import Organization
-from app.models.platform_timer import TIMER_ARMED, TIMER_CANCELLED, PlatformTimer
+from app.models.platform_timer import (TIMER_ARMED, TIMER_CANCELLED,
+                                       PlatformTimer)
 from app.models.user import User
 from app.models.work_item import WorkItem
 from app.services import ctem_cases_store as store
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 pytestmark = pytest.mark.integration
 

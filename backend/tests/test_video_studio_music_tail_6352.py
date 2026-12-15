@@ -23,14 +23,17 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-
 from app.llm import elevenlabs_provider
 from app.llm.elevenlabs_provider import ElevenLabsProvider
 from app.llm.music import MusicReference, MusicRequest, MusicResult
-from app.models.video_studio import JOB_FAILED, JOB_PENDING, JOB_READY, VideoMusic
-from app.services.video_studio import encoder, jobs, music_level, quality, render, render_answer, render_checks, runners
+from app.models.video_studio import (JOB_FAILED, JOB_PENDING, JOB_READY,
+                                     VideoMusic)
+from app.services.video_studio import encoder, jobs
 from app.services.video_studio import music as music_tracks
-from app.services.video_studio.spec import Music, parse_video_spec, validate_video_spec
+from app.services.video_studio import (music_level, quality, render,
+                                       render_answer, render_checks, runners)
+from app.services.video_studio.spec import (Music, parse_video_spec,
+                                            validate_video_spec)
 
 needs_ffmpeg = pytest.mark.skipif(not encoder.encoder_available(), reason="ffmpeg is not installed here")
 
@@ -184,7 +187,9 @@ def test_a_warning_alone_never_sets_the_verdict_to_blocked():
     assert blocked.status == render_answer.BLOCKED
     assert blocked.verdict().startswith("Verdict: blocked - 2 findings (1 blocking, 1 warning).")
     # A render that ended with only a warning to say still blocks, on why it ended.
-    ended = render_answer.of_render(SimpleNamespace(status=JOB_FAILED, error="killed"), render_checks.Checks(findings=[warning]).as_dict())
+    ended = render_answer.of_render(
+        SimpleNamespace(status=JOB_FAILED, error="killed"), render_checks.Checks(findings=[warning]).as_dict()
+    )
     assert ended.status == render_answer.BLOCKED and ended.findings[0]["kind"] == render_answer.RENDER_FAILED
 
 
@@ -220,7 +225,11 @@ async def test_a_save_of_a_video_outgrown_by_two_and_a_half_seconds_carries_the_
     row = SimpleNamespace(status=JOB_READY, duration_ms=144_000, params={})
     facts = await quality.content_facts(_Rows({(VideoMusic, track_id): row}), spec, SimpleNamespace(id=USER_ID))
     assert (facts.music_seconds, facts.music_composing) == (144.0, False)
-    found = [f for f in quality.content_findings(spec, _closing_document(146.5, 6.0), facts, None) if f.kind == "music_outgrown"]
+    found = [
+        f
+        for f in quality.content_findings(spec, _closing_document(146.5, 6.0), facts, None)
+        if f.kind == "music_outgrown"
+    ]
     [warning] = found
     # On the scene where the track loops: 144 s falls in the outro.
     assert (warning.severity, warning.scene_id, warning.group) == ("advisory", "close", "content")
@@ -229,7 +238,11 @@ async def test_a_save_of_a_video_outgrown_by_two_and_a_half_seconds_carries_the_
     said = quality.format_quality_report(quality.QualityReport(scene_count=3, findings=found))
     assert "(advisory): track 144 s under a 146.5 s video: refit or accept the loop" in said
     # Within 2 s it loops unsaid by the check; the save's note says it.
-    assert not [f for f in quality.content_findings(spec, _closing_document(145.5, 6.0), facts, None) if f.kind == "music_outgrown"]
+    assert not [
+        f
+        for f in quality.content_findings(spec, _closing_document(145.5, 6.0), facts, None)
+        if f.kind == "music_outgrown"
+    ]
     note = await music_tracks.length_note(_Rows({(VideoMusic, track_id): row}), spec.music, 145.5)
     assert note.startswith("Music loops at 144 s of 146 s")
     # The note leaves the outgrown track to the check: said once.
@@ -237,7 +250,11 @@ async def test_a_save_of_a_video_outgrown_by_two_and_a_half_seconds_carries_the_
     # A track still composed at that length says so.
     composing = SimpleNamespace(status=JOB_PENDING, duration_ms=None, params={"duration_seconds": 144})
     facts = await quality.content_facts(_Rows({(VideoMusic, track_id): composing}), spec, SimpleNamespace(id=USER_ID))
-    [warning] = [f for f in quality.content_findings(spec, _closing_document(146.5, 6.0), facts, None) if f.kind == "music_outgrown"]
+    [warning] = [
+        f
+        for f in quality.content_findings(spec, _closing_document(146.5, 6.0), facts, None)
+        if f.kind == "music_outgrown"
+    ]
     assert warning.message.startswith("track 144 s (being composed at that length) under a 146.5 s video")
 
 
@@ -294,7 +311,11 @@ def _music_providers(monkeypatch, *, listed: list[dict]) -> list[tuple]:
 
     async def resolve(_db, _user_id, *, model=None, provider_id=None, **_kwargs):
         resolved.append((model, provider_id))
-        return _Composer(), model or "lyria-3.5", SimpleNamespace(id=provider_id or "p-lyria", provider="x", display_name="X")
+        return (
+            _Composer(),
+            model or "lyria-3.5",
+            SimpleNamespace(id=provider_id or "p-lyria", provider="x", display_name="X"),
+        )
 
     async def listed_models(_db, *, user_id):
         return listed
@@ -309,7 +330,9 @@ def _music_providers(monkeypatch, *, listed: list[dict]) -> list[tuple]:
 
 
 def test_an_extended_refit_keeps_the_take_and_composes_on_a_model_that_continues_it(monkeypatch):
-    resolved = _music_providers(monkeypatch, listed=[{"model": "music_v2_5", "provider_id": "p-eleven", "continues": True}])
+    resolved = _music_providers(
+        monkeypatch, listed=[{"model": "music_v2_5", "provider_id": "p-eleven", "continues": True}]
+    )
     row = _take()
     user = SimpleNamespace(id=USER_ID)
     asyncio.run(music_tracks.restart_music(_Locked(), user, row, refit=True, extend=True, duration_seconds=155))
@@ -322,11 +345,18 @@ def test_an_extended_refit_keeps_the_take_and_composes_on_a_model_that_continues
     }
     assert music_tracks.REPLACED_MEDIA not in row.params
     assert resolved == [("lyria-3.5", "p-lyria"), ("music_v2_5", "p-eleven")]
-    assert (row.model, row.status, row.file_id, row.params["duration_seconds"]) == ("music_v2_5", JOB_PENDING, None, 155)
+    assert (row.model, row.status, row.file_id, row.params["duration_seconds"]) == (
+        "music_v2_5",
+        JOB_PENDING,
+        None,
+        155,
+    )
     # Asked for a model that does not continue a clip: refused, never swapped.
     with pytest.raises(music_tracks.MusicError, match="does not continue a clip"):
         asyncio.run(
-            music_tracks.restart_music(_Locked(), user, _take(), refit=True, extend=True, duration_seconds=155, model="lyria-3.5")
+            music_tracks.restart_music(
+                _Locked(), user, _take(), refit=True, extend=True, duration_seconds=155, model="lyria-3.5"
+            )
         )
     # No model continues one: refused, the take as it was.
     _music_providers(monkeypatch, listed=[{"model": "lyria-3.5", "provider_id": "p-lyria", "continues": False}])
@@ -345,12 +375,19 @@ def test_an_extension_needs_a_refit_and_a_take_to_keep(monkeypatch):
         asyncio.run(music_tracks.restart_music(_Locked(), user, _take(), refit=True, extend=True, duration_seconds=140))
     with pytest.raises(music_tracks.MusicError, match="too short to keep"):
         asyncio.run(
-            music_tracks.restart_music(_Locked(), user, _take(duration_ms=30_000), refit=True, extend=True, duration_seconds=60)
+            music_tracks.restart_music(
+                _Locked(), user, _take(duration_ms=30_000), refit=True, extend=True, duration_seconds=60
+            )
         )
     with pytest.raises(music_tracks.MusicError, match="Only a ready take"):
         asyncio.run(
             music_tracks.restart_music(
-                _Locked(), user, _take(status=JOB_FAILED, file_id=None, duration_ms=None), refit=True, extend=True, duration_seconds=155
+                _Locked(),
+                user,
+                _take(status=JOB_FAILED, file_id=None, duration_ms=None),
+                refit=True,
+                extend=True,
+                duration_seconds=155,
             )
         )
 
@@ -378,11 +415,29 @@ async def test_a_refit_with_extend_keeps_the_first_120_s_of_the_take_bit_identic
     """The issue's third test: a 144 s take extended to 155 s keeps its first 120 s sample for sample."""
     take = str(tmp_path / "take.wav")
     await encoder.ffmpeg(
-        ["-f", "lavfi", "-i", "aevalsrc='0.3*sin(2*PI*261.6*t)*(0.6+0.4*sin(2*PI*0.1*t))':s=16000:d=144", "-c:a", "pcm_s16le", take]
+        [
+            "-f",
+            "lavfi",
+            "-i",
+            "aevalsrc='0.3*sin(2*PI*261.6*t)*(0.6+0.4*sin(2*PI*0.1*t))':s=16000:d=144",
+            "-c:a",
+            "pcm_s16le",
+            take,
+        ]
     )
     answer = tmp_path / "answer.wav"
     await encoder.ffmpeg(
-        ["-f", "lavfi", "-i", "aevalsrc='if(lt(t,30),0,0.2*sin(2*PI*329.6*t))':s=22050:d=65", "-ac", "2", "-c:a", "pcm_s16le", str(answer)]
+        [
+            "-f",
+            "lavfi",
+            "-i",
+            "aevalsrc='if(lt(t,30),0,0.2*sin(2*PI*329.6*t))':s=22050:d=65",
+            "-ac",
+            "2",
+            "-c:a",
+            "pcm_s16le",
+            str(answer),
+        ]
     )
     provider = _Continuer(answer.read_bytes())
     request = music_tracks.build_request(model="music_v2_5", prompt="A warm synth bed", duration_seconds=155 - 120)
@@ -594,7 +649,9 @@ def test_generate_music_extends_the_take_in_a_refit_and_says_what_it_keeps(monke
     monkeypatch.setattr(jobs, "wait_for", waited)
     _definitions, executor = tool.build_video_studio_tools(None, str(USER_ID), None)
     alone = asyncio.run(
-        executor.execute_tool(ToolCall(id="m0", name="generate_music", arguments={"video_id": str(project.id), "extend": True}))
+        executor.execute_tool(
+            ToolCall(id="m0", name="generate_music", arguments={"video_id": str(project.id), "extend": True})
+        )
     )
     assert alone.is_error and "goes with refit: true" in alone.content and not asked
     arguments = {"video_id": str(project.id), "refit": True, "extend": True}
@@ -653,7 +710,10 @@ def test_eleven_music_uploads_the_clip_and_says_where_its_continuation_starts(mo
 
     monkeypatch.setattr(httpx, "AsyncClient", client)
     request = MusicRequest(
-        model="music_v2_5", prompt="Bed", duration_seconds=35, continue_from=MusicReference(b"RIFF-clip", "audio/wav", 30.0)
+        model="music_v2_5",
+        prompt="Bed",
+        duration_seconds=35,
+        continue_from=MusicReference(b"RIFF-clip", "audio/wav", 30.0),
     )
     made = asyncio.run(ElevenLabsProvider(api_key="k").generate_music(request))
     assert (made.audio, made.mime, made.continues_at) == (b"ID3-music", "audio/mpeg", 30.0)
@@ -661,7 +721,10 @@ def test_eleven_music_uploads_the_clip_and_says_where_its_continuation_starts(mo
     assert upload == "/v1/music/upload" and b"RIFF-clip" in sent and b'filename="continue-from.wav"' in sent
     composed = json.loads(body)
     assert compose == "/v1/music" and composed["model_id"] == "music_v2_5"
-    assert composed["composition_plan"]["chunks"][0] == {"song_id": "song-1", "range": {"start_ms": 0, "end_ms": 30_000}}
+    assert composed["composition_plan"]["chunks"][0] == {
+        "song_id": "song-1",
+        "range": {"start_ms": 0, "end_ms": 30_000},
+    }
     # A model whose plans take no clip is refused before anything is uploaded.
     with pytest.raises(Exception, match="does not continue a clip"):
         asyncio.run(

@@ -9,9 +9,9 @@ already judged its own trim; it is pinned here with a ``trim_start`` too.
 from __future__ import annotations
 
 import pytest
-
 from app.services.video_studio import quality, timeline
-from app.services.video_studio.spec import parse_video_spec, validate_video_spec
+from app.services.video_studio.spec import (parse_video_spec,
+                                            validate_video_spec)
 
 TAKE = "91be7803-0000-4000-8000-000000010113"
 QUAD = [[0.2, 0.2], [0.8, 0.2], [0.8, 0.8], [0.2, 0.8]]

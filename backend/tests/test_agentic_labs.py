@@ -21,13 +21,14 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-
 from app.core.config import settings
 from app.core.feature_flags import KNOWN_FEATURE_FLAGS, is_feature_enabled
-from app.services.sandbox_workspace import checks, kube, labs, preview, services
+from app.services.sandbox_workspace import (checks, kube, labs, preview,
+                                            services)
 from app.services.sandbox_workspace.manifest import Limits
 from app.services.sandbox_workspace.session import WorkspaceSession
-from app.services.sandbox_workspace.store import MemoryWorkspaceStore, WorkspaceScope
+from app.services.sandbox_workspace.store import (MemoryWorkspaceStore,
+                                                  WorkspaceScope)
 
 SERVICES = """
 [service.db]
@@ -100,7 +101,9 @@ async def _resolved(workspace: WorkspaceSession) -> services.ResolvedService:
 
 def _workspace() -> WorkspaceSession:
     scope = WorkspaceScope(user_id=uuid.UUID(int=7), conversation_id=uuid.uuid4())
-    return WorkspaceSession(scope, store=MemoryWorkspaceStore(), limits=Limits(quota_bytes=8 * 1024 * 1024, max_files=200))
+    return WorkspaceSession(
+        scope, store=MemoryWorkspaceStore(), limits=Limits(quota_bytes=8 * 1024 * 1024, max_files=200)
+    )
 
 
 @pytest.fixture
@@ -233,7 +236,8 @@ class _Kube:
                 "phase": "Running",
                 "podIP": "10.42.0.9",
                 "containerStatuses": [
-                    {"name": c["name"], "ready": False, "state": {"running": {}}} for c in manifest["spec"]["containers"]
+                    {"name": c["name"], "ready": False, "state": {"running": {}}}
+                    for c in manifest["spec"]["containers"]
                 ],
             },
         }
@@ -275,7 +279,9 @@ class _Kube:
                 status["ready"] = True
         if stdin is None and self.command_exit is not None:
             return kube.ExecResult(exit_code=self.command_exit, stdout=b"", stderr=b"")
-        return kube.ExecResult(exit_code=self.exec_exit, stdout=b"ok", stderr=b"" if self.exec_exit == 0 else b"tar: broken")
+        return kube.ExecResult(
+            exit_code=self.exec_exit, stdout=b"ok", stderr=b"" if self.exec_exit == 0 else b"tar: broken"
+        )
 
 
 class _Redis:
@@ -538,7 +544,8 @@ def test_the_supervisor_marks_each_rerun_in_the_container_output() -> None:
 
 
 def test_a_service_states_its_restart_target_in_seconds() -> None:
-    from app.services.sandbox_workspace.checks import ChecksError, load_services
+    from app.services.sandbox_workspace.checks import (ChecksError,
+                                                       load_services)
 
     specs = load_services(
         '[service.a]\nargv = ["x"]\nport = 1\nrestart_target = 120\n[service.b]\nargv = ["y"]\nport = 2\n'
@@ -812,7 +819,11 @@ async def test_a_lab_that_never_answers_says_where_to_read_its_logs(redis, monke
     fake.never_ready = True
     clock = iter(range(0, 10_000, 50))
     outcome = await labs.start_lab(
-        await _resolved(workspace), workspace=workspace, client=fake, sleep=_no_sleep, clock=lambda: float(next(clock)),
+        await _resolved(workspace),
+        workspace=workspace,
+        client=fake,
+        sleep=_no_sleep,
+        clock=lambda: float(next(clock)),
         answer_seconds=float("inf"),
     )
     assert not outcome.ready and not outcome.starting and "not ready after" in outcome.text
@@ -831,7 +842,11 @@ async def test_a_lab_whose_readiness_outlives_the_answer_budget_is_answered_star
     fake.never_ready = True
     clock = iter(range(0, 10_000, 10))
     outcome = await labs.start_lab(
-        await _resolved(workspace), workspace=workspace, client=fake, sleep=_no_sleep, clock=lambda: float(next(clock)),
+        await _resolved(workspace),
+        workspace=workspace,
+        client=fake,
+        sleep=_no_sleep,
+        clock=lambda: float(next(clock)),
         answer_seconds=60,
     )
     assert outcome.starting and not outcome.ready and not outcome.refused, outcome.text
@@ -855,11 +870,17 @@ async def test_a_second_start_of_a_lab_still_starting_follows_it_and_creates_no_
     workspace = _workspace()
     fake = _Kube()
     fake.never_ready = True
-    first = await labs.start_lab(await _resolved(workspace), workspace=workspace, client=fake, sleep=_no_sleep, background=True)
+    first = await labs.start_lab(
+        await _resolved(workspace), workspace=workspace, client=fake, sleep=_no_sleep, background=True
+    )
     assert first.starting and first.service_id in fake.pods, first.text
     clock = iter(range(0, 10_000, 10))
     again = await labs.start_lab(
-        await _resolved(workspace), workspace=workspace, client=fake, sleep=_no_sleep, clock=lambda: float(next(clock)),
+        await _resolved(workspace),
+        workspace=workspace,
+        client=fake,
+        sleep=_no_sleep,
+        clock=lambda: float(next(clock)),
         answer_seconds=30,
     )
     assert again.starting and again.service_id == first.service_id and "already starting" in again.text, again.text
@@ -871,7 +892,9 @@ async def test_a_background_start_answers_once_the_checkout_is_in_without_waitin
     workspace = _workspace()
     fake = _Kube()
     fake.never_ready = True
-    outcome = await labs.start_lab(await _resolved(workspace), workspace=workspace, client=fake, sleep=_no_sleep, background=True)
+    outcome = await labs.start_lab(
+        await _resolved(workspace), workspace=workspace, client=fake, sleep=_no_sleep, background=True
+    )
     assert outcome.starting and outcome.service_id in fake.pods, outcome.text
     held = (await labs.find(workspace, "co:lab"))[1]
     assert held["files"] == 2 and "ready_seconds" not in held
@@ -884,7 +907,9 @@ async def test_the_status_names_a_service_that_exited_with_its_code(redis):
     workspace = _workspace()
     fake = _Kube()
     fake.never_ready = True
-    outcome = await labs.start_lab(await _resolved(workspace), workspace=workspace, client=fake, sleep=_no_sleep, background=True)
+    outcome = await labs.start_lab(
+        await _resolved(workspace), workspace=workspace, client=fake, sleep=_no_sleep, background=True
+    )
     for status in fake.pods[outcome.service_id]["status"]["containerStatuses"]:
         if status["name"] == "svc-db":
             status["ready"] = True
@@ -936,7 +961,9 @@ async def test_a_lab_with_ready_log_is_ready_only_once_its_container_log_holds_i
         return "[lab 29.1s] frontend ready\n"
 
     fake.logs = logs  # type: ignore[method-assign]
-    outcome = await labs.start_lab(await _resolved_with_ready_log(workspace), workspace=workspace, client=fake, sleep=_no_sleep)
+    outcome = await labs.start_lab(
+        await _resolved_with_ready_log(workspace), workspace=workspace, client=fake, sleep=_no_sleep
+    )
     assert outcome.ready, outcome.text
     # Only the service that declares it is read; the database declares none.
     assert reads == ["svc-lab", "svc-lab", "svc-lab"]
@@ -948,8 +975,12 @@ async def test_a_lab_that_never_logs_its_ready_log_is_not_ready_and_kept_for_its
     fake = _Kube()
     clock = iter(range(0, 100_000, 50))
     outcome = await labs.start_lab(
-        await _resolved_with_ready_log(workspace), workspace=workspace, client=fake, sleep=_no_sleep,
-        clock=lambda: float(next(clock)), answer_seconds=float("inf"),
+        await _resolved_with_ready_log(workspace),
+        workspace=workspace,
+        client=fake,
+        sleep=_no_sleep,
+        clock=lambda: float(next(clock)),
+        answer_seconds=float("inf"),
     )
     assert not outcome.ready and "did not log 'lab up: '" in outcome.text and "sandbox_service_logs" in outcome.text
     assert outcome.service_id in fake.pods
@@ -977,7 +1008,10 @@ async def test_a_lab_that_exits_while_its_ready_log_is_awaited_is_answered_at_on
 
     fake.logs = logs  # type: ignore[method-assign]
     outcome = await labs.start_lab(
-        await _resolved_with_ready_log(workspace), workspace=workspace, client=fake, sleep=_no_sleep,
+        await _resolved_with_ready_log(workspace),
+        workspace=workspace,
+        client=fake,
+        sleep=_no_sleep,
         clock=lambda: float(next(ticks)),
     )
     assert not outcome.ready and "lab exited with code 1 (Error)" in outcome.text, outcome.text
@@ -1020,7 +1054,9 @@ async def test_a_second_start_of_a_lab_still_seeding_waits_for_its_ready_log(red
     fake = _Kube()
     fake.never_ready = True
     clock = iter(range(0, 100_000, 50))
-    first = await labs.start_lab(resolved, workspace=workspace, client=fake, sleep=_no_sleep, clock=lambda: float(next(clock)))
+    first = await labs.start_lab(
+        resolved, workspace=workspace, client=fake, sleep=_no_sleep, clock=lambda: float(next(clock))
+    )
     assert not first.ready
     for status in fake.pods[first.service_id]["status"]["containerStatuses"]:
         status["ready"] = True
@@ -1050,11 +1086,17 @@ async def test_a_second_start_of_a_lab_that_never_logs_its_ready_log_is_not_read
     fake = _Kube()
     fake.never_ready = True
     clock = iter(range(0, 100_000, 50))
-    first = await labs.start_lab(resolved, workspace=workspace, client=fake, sleep=_no_sleep, clock=lambda: float(next(clock)))
+    first = await labs.start_lab(
+        resolved, workspace=workspace, client=fake, sleep=_no_sleep, clock=lambda: float(next(clock))
+    )
     for status in fake.pods[first.service_id]["status"]["containerStatuses"]:
         status["ready"] = True
     again = await labs.start_lab(
-        resolved, workspace=workspace, client=fake, sleep=_no_sleep, clock=lambda: float(next(clock)),
+        resolved,
+        workspace=workspace,
+        client=fake,
+        sleep=_no_sleep,
+        clock=lambda: float(next(clock)),
         answer_seconds=float("inf"),
     )
     assert not again.ready and "did not log 'lab up: '" in again.text and again.service_id == first.service_id
@@ -1068,7 +1110,9 @@ async def test_a_lab_ready_after_a_timed_out_start_is_adopted_not_a_key_error(re
     fake = _Kube()
     fake.never_ready = True
     clock = iter(range(0, 10_000, 50))
-    first = await labs.start_lab(resolved, workspace=workspace, client=fake, sleep=_no_sleep, clock=lambda: float(next(clock)))
+    first = await labs.start_lab(
+        resolved, workspace=workspace, client=fake, sleep=_no_sleep, clock=lambda: float(next(clock))
+    )
     assert not first.ready
     held = (await workspace.record(create=False)).kernel_state["labs"]["co:lab"]
     assert "pod_ip" not in held and "preview_url" not in held  # the partial record a timed-out start keeps
@@ -1090,7 +1134,9 @@ async def test_a_partial_lab_from_another_declaration_is_replaced_not_adopted(re
     fake = _Kube()
     fake.never_ready = True
     clock = iter(range(0, 10_000, 50))
-    first = await labs.start_lab(resolved, workspace=workspace, client=fake, sleep=_no_sleep, clock=lambda: float(next(clock)))
+    first = await labs.start_lab(
+        resolved, workspace=workspace, client=fake, sleep=_no_sleep, clock=lambda: float(next(clock))
+    )
     for status in fake.pods[first.service_id]["status"]["containerStatuses"]:
         status["ready"] = True
     record = await workspace.record(create=False)
@@ -1108,7 +1154,9 @@ async def test_a_lab_stopped_while_it_is_adopted_leaves_no_record(redis):
     fake = _Kube()
     fake.never_ready = True
     clock = iter(range(0, 10_000, 50))
-    first = await labs.start_lab(resolved, workspace=workspace, client=fake, sleep=_no_sleep, clock=lambda: float(next(clock)))
+    first = await labs.start_lab(
+        resolved, workspace=workspace, client=fake, sleep=_no_sleep, clock=lambda: float(next(clock))
+    )
     for status in fake.pods[first.service_id]["status"]["containerStatuses"]:
         status["ready"] = True
     reads = fake.get_pod
@@ -1141,7 +1189,9 @@ async def test_a_terminating_pod_is_replaced_not_adopted(redis):
     fake = _Kube()
     fake.never_ready = True
     clock = iter(range(0, 10_000, 50))
-    first = await labs.start_lab(resolved, workspace=workspace, client=fake, sleep=_no_sleep, clock=lambda: float(next(clock)))
+    first = await labs.start_lab(
+        resolved, workspace=workspace, client=fake, sleep=_no_sleep, clock=lambda: float(next(clock))
+    )
     for status in fake.pods[first.service_id]["status"]["containerStatuses"]:
         status["ready"] = True
     fake.pods[first.service_id]["metadata"]["deletionTimestamp"] = "2026-11-01T13:00:00Z"
@@ -1300,7 +1350,9 @@ async def test_status_logs_exec_and_stop_find_the_lab_by_id(redis):
     assert "== db" in logs.text and "== lab" in logs.text and "svc-lab line 4" in logs.text
     refused = await labs.lab_logs(workspace, outcome.service_id, service="nope", client=fake)
     assert refused.refused
-    only = await labs.lab_logs(workspace, outcome.service_id, service="lab", pattern="LINE [34]", ignore_case=True, client=fake)
+    only = await labs.lab_logs(
+        workspace, outcome.service_id, service="lab", pattern="LINE [34]", ignore_case=True, client=fake
+    )
     assert only.text.splitlines()[1:] == ["svc-lab line 3", "svc-lab line 4"] and "2 of 5 lines" in only.text
     invalid = await labs.lab_logs(workspace, outcome.service_id, pattern="[", client=fake)
     assert invalid.refused and "not a valid regular expression" in invalid.text
@@ -1310,14 +1362,23 @@ async def test_status_logs_exec_and_stop_find_the_lab_by_id(redis):
     assert "stopped" in stopped.text and fake.pods == {} and redis.keys == {}
     # The read-back after a stop answers a normal not-running state, never an error (#10589).
     after = await labs.lab_status(workspace, outcome.service_id, client=fake)
-    assert not after.refused and after.text == f"{outcome.service_id}: not running (stopped or never started in this workspace)."
+    assert (
+        not after.refused
+        and after.text == f"{outcome.service_id}: not running (stopped or never started in this workspace)."
+    )
 
 
 def test_lab_command_line_runs_in_the_lab_copy_with_the_check_env():
     assert labs.lab_command_line("co", ("python", "x.py", "--task", "a b")) == [
-        "sh", "-c", "cd /tmp/workspace/co && exec python x.py --task 'a b'",
+        "sh",
+        "-c",
+        "cd /tmp/workspace/co && exec python x.py --task 'a b'",
     ]
-    assert labs.lab_command_line("", ("true",), (("K", "v w"),)) == ["sh", "-c", "cd /tmp/workspace && exec env 'K=v w' true"]
+    assert labs.lab_command_line("", ("true",), (("K", "v w"),)) == [
+        "sh",
+        "-c",
+        "cd /tmp/workspace && exec env 'K=v w' true",
+    ]
 
 
 @pytest.mark.usefixtures("lab_settings", "no_quota")
@@ -1326,8 +1387,13 @@ async def test_run_check_in_lab_execs_in_the_workspace_container(redis):
     fake = _Kube()
     outcome = await labs.start_lab(await _resolved(workspace), workspace=workspace, client=fake, sleep=_no_sleep)
     ran = await labs.run_check_in_lab(
-        workspace, outcome.service_id, checkout="co", label="lab-routing-eval",
-        argv=("python", "eval.py"), cwd="co", client=fake,
+        workspace,
+        outcome.service_id,
+        checkout="co",
+        label="lab-routing-eval",
+        argv=("python", "eval.py"),
+        cwd="co",
+        client=fake,
     )
     assert not ran.refused and ran.ready, ran.text
     assert ran.text.startswith("lab-routing-eval: exit 0 in ") and f"in lab {outcome.service_id} (co:lab)" in ran.text
@@ -1337,7 +1403,9 @@ async def test_run_check_in_lab_execs_in_the_workspace_container(redis):
         workspace, outcome.service_id, checkout="other", label="x", argv=("true",), cwd="other", client=fake
     )
     assert other.refused and "runs checkout 'co'" in other.text
-    unknown = await labs.run_check_in_lab(workspace, "lab-nope", checkout="co", label="x", argv=("true",), cwd="co", client=fake)
+    unknown = await labs.run_check_in_lab(
+        workspace, "lab-nope", checkout="co", label="x", argv=("true",), cwd="co", client=fake
+    )
     assert unknown.refused and "no lab 'lab-nope'" in unknown.text
     # A failing check answers its exit code, not a refusal.
     fake.exec_exit = 3
@@ -1432,7 +1500,9 @@ async def test_two_labs_of_one_checkout_stopped_in_parallel_both_answer_stopped(
     # Its target container (svc-lab-light) is none of the pod's: it never turns ready, so its readiness
     # window runs on a test clock rather than for 150 real seconds of polling.
     clock = iter(range(0, 10_000, 10))
-    second = await labs.start_lab(light, workspace=workspace, client=fake, sleep=_no_sleep, clock=lambda: float(next(clock)))
+    second = await labs.start_lab(
+        light, workspace=workspace, client=fake, sleep=_no_sleep, clock=lambda: float(next(clock))
+    )
     assert first.service_id != second.service_id
     answers = await asyncio.gather(
         labs.stop_lab(workspace, first.service_id, client=fake),
@@ -1484,7 +1554,10 @@ async def test_the_reaper_deletes_ended_and_idle_labs_only(lab_settings, redis):
 
     def pod(name, phase, idle_hours):
         fake.pods[name] = {
-            "metadata": {"name": name, "annotations": {labs.ANNOTATION_LAST_USED: (now - timedelta(hours=idle_hours)).isoformat()}},
+            "metadata": {
+                "name": name,
+                "annotations": {labs.ANNOTATION_LAST_USED: (now - timedelta(hours=idle_hours)).isoformat()},
+            },
             "spec": {"containers": [{"ports": [{"containerPort": 3100}]}]},
             "status": {"phase": phase, "podIP": "10.42.0.1"},
         }
@@ -1550,7 +1623,9 @@ async def test_a_lab_preview_fails_closed_without_redis(monkeypatch):
 def _client(handler, tmp_path) -> kube.KubeClient:
     token = tmp_path / "token"
     token.write_text("sa-token\n")
-    config = kube.KubeConfig(api_url="https://k8s.example:6443", namespace="agentic-labs", token_path=str(token), ca_path="")
+    config = kube.KubeConfig(
+        api_url="https://k8s.example:6443", namespace="agentic-labs", token_path=str(token), ca_path=""
+    )
     return kube.KubeClient(config, transport=httpx.MockTransport(handler))
 
 
@@ -1560,7 +1635,7 @@ async def test_the_client_calls_the_namespace_with_the_token(tmp_path):
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append((request.method, request.url.path, request.headers["authorization"]))
         if request.method == "GET" and request.url.path.endswith("/pods/gone"):
-            return httpx.Response(404, json={"message": "pods \"gone\" not found"})
+            return httpx.Response(404, json={"message": 'pods "gone" not found'})
         if request.method == "POST":
             return httpx.Response(201, json={"metadata": {"name": "lab-1"}})
         return httpx.Response(200, json={"items": [{"metadata": {"name": "lab-1"}}]})
@@ -1569,7 +1644,10 @@ async def test_the_client_calls_the_namespace_with_the_token(tmp_path):
     assert (await client.create_pod({"metadata": {"name": "lab-1"}}))["metadata"]["name"] == "lab-1"
     assert await client.get_pod("gone") is None
     assert len(await client.list_pods("a=b")) == 1
-    assert {path for _m, path, _a in seen} == {"/api/v1/namespaces/agentic-labs/pods", "/api/v1/namespaces/agentic-labs/pods/gone"}
+    assert {path for _m, path, _a in seen} == {
+        "/api/v1/namespaces/agentic-labs/pods",
+        "/api/v1/namespaces/agentic-labs/pods/gone",
+    }
     assert {auth for _m, _p, auth in seen} == {"Bearer sa-token"}
 
 
@@ -1588,7 +1666,9 @@ def test_the_exec_url_and_exit_codes(tmp_path):
     assert url.startswith("wss://k8s.example:6443/api/v1/namespaces/agentic-labs/pods/lab-1/exec?")
     assert "command=sh&command=-c&command=echo+hi" in url and "stdin=true" in url
     assert kube.exit_code_of({"status": "Success"}) == 0
-    assert kube.exit_code_of({"status": "Failure", "details": {"causes": [{"reason": "ExitCode", "message": "3"}]}}) == 3
+    assert (
+        kube.exit_code_of({"status": "Failure", "details": {"causes": [{"reason": "ExitCode", "message": "3"}]}}) == 3
+    )
     assert kube.exit_code_of({"status": "Failure"}) == 1
 
 

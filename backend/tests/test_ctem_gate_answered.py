@@ -7,15 +7,12 @@ import re
 from typing import Any
 
 import pytest
-
-from app.agents import openaev_detection_desk, opencrq_risk_budget_desk, opencti_pir_desk
-from app.agents.builtin_agents import (
-    BUILTIN_ASSIGNMENTS,
-    CTEM_F1_GATE_PREFIXES,
-    CTEM_F2_GATE_PREFIXES,
-    CTEM_GATE_ANSWERED,
-    CTEM_KEY_PREFIX,
-)
+from app.agents import (openaev_detection_desk, opencrq_risk_budget_desk,
+                        opencti_pir_desk)
+from app.agents.builtin_agents import (BUILTIN_ASSIGNMENTS,
+                                       CTEM_F1_GATE_PREFIXES,
+                                       CTEM_F2_GATE_PREFIXES,
+                                       CTEM_GATE_ANSWERED, CTEM_KEY_PREFIX)
 from app.agents.gate_answered import INHERIT_SWITCH_FROM_KEY
 from app.services.integration_event_filters import payload_filter_reason
 

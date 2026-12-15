@@ -15,12 +15,12 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-from docx import Document
-
 from app.services import chunking
-from app.services.builtin_tools.kb import _extraction_warning, _format_document_metadata
+from app.services.builtin_tools.kb import (_extraction_warning,
+                                           _format_document_metadata)
 from app.services.chunking import extract_text_from_file, extraction_warning
 from app.services.kb_sync import _set_extraction_warning
+from docx import Document
 
 _BODY = "Confidential information covers every document shared under this agreement. " * 6
 

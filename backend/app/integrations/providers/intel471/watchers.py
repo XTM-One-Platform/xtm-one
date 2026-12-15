@@ -27,16 +27,8 @@ from typing import Any
 from app.integrations.http import format_entity_list
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._common import (
-    _SOURCE,
-    clamp_count,
-    extract_items,
-    ms_to_dt,
-    safe_seg,
-    titan_get,
-    titan_request,
-    trunc,
-)
+from ._common import (_SOURCE, clamp_count, extract_items, ms_to_dt, safe_seg,
+                      titan_get, titan_request, trunc)
 
 # Consolidated long-tail actions -> (HTTP method, whether it is destructive).
 _WATCHER_ACTIONS: dict[str, tuple[str, bool]] = {
@@ -57,9 +49,7 @@ _NOTIFICATION_CHANNELS = ("website", "email")
 _NOTIFICATION_FREQUENCIES = ("immediate", "daily")
 
 
-def register(
-    headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     """Register the alert + watcher tools and return their definitions."""
 
     # --- Alerts ----------------------------------------------------------
@@ -113,7 +103,10 @@ def register(
             return f"  [{uid}] {trunc(subject, 140)}{tail}"
 
         out = format_entity_list(
-            items, _fmt, noun="alert", total=len(items),
+            items,
+            _fmt,
+            noun="alert",
+            total=len(items),
             empty_msg="No alerts (no watcher hits for the current filters).",
         )
         if items:
@@ -134,9 +127,7 @@ def register(
         if section not in _GROUP_SECTIONS:
             return f"Error: section must be one of {', '.join(_GROUP_SECTIONS)}."
         params = {"section": section}
-        payload, err = await titan_get(
-            headers, "/watcherGroups", "list watcher groups", params=params
-        )
+        payload, err = await titan_get(headers, "/watcherGroups", "list watcher groups", params=params)
         if err:
             return err
         items = payload if isinstance(payload, list) else extract_items(payload, "watcherGroups")
@@ -149,7 +140,10 @@ def register(
             return f"  {name}{tail} (uid: {obj.get('uid', '?')})"
 
         return format_entity_list(
-            items, _fmt, noun="watcher group", total=len(items),
+            items,
+            _fmt,
+            noun="watcher group",
+            total=len(items),
             empty_msg="No watcher groups found.",
         )
 
@@ -159,7 +153,9 @@ def register(
             return "Error: 'group_uid' must be a plain group uid (no path separators)."
         group_uid = group_uid.strip()
         payload, err = await titan_get(
-            headers, f"/watcherGroups/{group_uid}", f"get watcher group {group_uid}",
+            headers,
+            f"/watcherGroups/{group_uid}",
+            f"get watcher group {group_uid}",
             expected_statuses={404},
         )
         if err:
@@ -171,8 +167,10 @@ def register(
             lines.append(f"  {trunc(group.get('description'), 200)}")
         # Fetch the watchers in the group.
         wpayload, werr = await titan_get(
-            headers, f"/watcherGroups/{group_uid}/watchers",
-            f"list watchers in {group_uid}", expected_statuses={404},
+            headers,
+            f"/watcherGroups/{group_uid}/watchers",
+            f"list watchers in {group_uid}",
+            expected_statuses={404},
         )
         if not werr:
             watchers = wpayload if isinstance(wpayload, list) else extract_items(wpayload, "watchers")
@@ -200,15 +198,12 @@ def register(
         body: dict[str, Any] = {"name": name}
         if description.strip():
             body["description"] = description.strip()
-        payload, err = await titan_request(
-            headers, "post", "/watcherGroups", "create watcher group", json=body
-        )
+        payload, err = await titan_request(headers, "post", "/watcherGroups", "create watcher group", json=body)
         if err:
             return err
         group = payload if isinstance(payload, dict) else {}
         return (
-            f"Created watcher group '{name}' (uid: {group.get('uid', '?')}). "
-            "Add monitors with create_intel471_watcher."
+            f"Created watcher group '{name}' (uid: {group.get('uid', '?')}). Add monitors with create_intel471_watcher."
         )
 
     async def create_intel471_watcher(
@@ -239,10 +234,7 @@ def register(
             return f"Error: watcher_type must be one of {', '.join(_WATCHER_TYPES)}."
         channel = (notification_channel or "website").strip().lower() or "website"
         if channel not in _NOTIFICATION_CHANNELS:
-            return (
-                "Error: notification_channel must be one of "
-                f"{', '.join(_NOTIFICATION_CHANNELS)}."
-            )
+            return f"Error: notification_channel must be one of {', '.join(_NOTIFICATION_CHANNELS)}."
         frequency = (notification_frequency or "").strip().lower()
         if channel == "email":
             if not frequency:
@@ -251,10 +243,7 @@ def register(
                     "required when notification_channel is 'email'."
                 )
             if frequency not in _NOTIFICATION_FREQUENCIES:
-                return (
-                    "Error: notification_frequency must be one of "
-                    f"{', '.join(_NOTIFICATION_FREQUENCIES)}."
-                )
+                return f"Error: notification_frequency must be one of {', '.join(_NOTIFICATION_FREQUENCIES)}."
         body: dict[str, Any] = {"type": wtype, "notificationChannel": channel}
         if description.strip():
             body["description"] = description.strip()
@@ -276,8 +265,11 @@ def register(
             if thread_type.strip():
                 body["threadType"] = thread_type.strip()
         payload, err = await titan_request(
-            headers, "post", f"/watcherGroups/{group_uid.strip()}/watchers",
-            "create watcher", json=body,
+            headers,
+            "post",
+            f"/watcherGroups/{group_uid.strip()}/watchers",
+            "create watcher",
+            json=body,
         )
         if err:
             return err
@@ -310,10 +302,7 @@ def register(
         """
         action = (action or "").strip().lower()
         if action not in _WATCHER_ACTIONS:
-            return (
-                f"Error: unknown action '{action}'. Supported: "
-                f"{', '.join(sorted(_WATCHER_ACTIONS))}."
-            )
+            return f"Error: unknown action '{action}'. Supported: {', '.join(sorted(_WATCHER_ACTIONS))}."
         if not safe_seg(group_uid):
             return "Error: 'group_uid' must be a plain group uid (no path separators)."
         group_uid = group_uid.strip()
@@ -327,15 +316,21 @@ def register(
             if description.strip():
                 body["description"] = description.strip()
             payload, err = await titan_request(
-                headers, "put", f"/watcherGroups/{group_uid}",
-                "update watcher group", json=body,
+                headers,
+                "put",
+                f"/watcherGroups/{group_uid}",
+                "update watcher group",
+                json=body,
             )
             return err or f"Updated watcher group {group_uid}."
 
         if action == "delete_group":
             _payload, err = await titan_request(
-                headers, "delete", f"/watcherGroups/{group_uid}",
-                "delete watcher group", expected_statuses={404},
+                headers,
+                "delete",
+                f"/watcherGroups/{group_uid}",
+                "delete watcher group",
+                expected_statuses={404},
             )
             if err and not _is_404(_payload):
                 return err
@@ -350,9 +345,7 @@ def register(
         path = f"/watcherGroups/{group_uid}/watchers/{watcher_uid}"
 
         if action == "get_watcher":
-            payload, err = await titan_get(
-                headers, path, f"get watcher {watcher_uid}", expected_statuses={404}
-            )
+            payload, err = await titan_get(headers, path, f"get watcher {watcher_uid}", expected_statuses={404})
             if err:
                 return f"No watcher found with uid '{watcher_uid}'." if _is_404(payload) else err
             return _watcher_summary(payload if isinstance(payload, dict) else {}, verbose=True)
@@ -364,15 +357,11 @@ def register(
                     "(fetch the current watcher with action='get_watcher' first, "
                     "then send the modified body)."
                 )
-            _payload, err = await titan_request(
-                headers, "put", path, "update watcher", json=watcher_body
-            )
+            _payload, err = await titan_request(headers, "put", path, "update watcher", json=watcher_body)
             return err or f"Updated watcher {watcher_uid}."
 
         # delete_watcher
-        _payload, err = await titan_request(
-            headers, "delete", path, "delete watcher", expected_statuses={404}
-        )
+        _payload, err = await titan_request(headers, "delete", path, "delete watcher", expected_statuses={404})
         if err and not _is_404(_payload):
             return err
         if err:
@@ -471,8 +460,7 @@ def _definitions() -> list[ToolDefinition]:
         ),
         _td(
             "get_intel471_watcher_group",
-            "Get an Intel 471 watcher group and the watchers it contains by uid "
-            "(from list_intel471_watcher_groups).",
+            "Get an Intel 471 watcher group and the watchers it contains by uid (from list_intel471_watcher_groups).",
             {"group_uid": {"type": "string", "description": "Watcher-group uid."}},
             ["group_uid"],
             0,

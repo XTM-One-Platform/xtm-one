@@ -12,9 +12,8 @@ import uuid
 from types import SimpleNamespace
 from typing import Any
 
-import pytest
-
 import app.integrations.providers.microsoft as ms
+import pytest
 from app.integrations.file_delivery import FetchedFile
 from app.integrations.providers.microsoft import _signature_images as images
 from app.integrations.providers.microsoft import mail
@@ -240,7 +239,9 @@ async def test_an_image_already_attached_is_reused_under_its_own_content_id_and_
     async def _request(_client, method, target, _provider, _action, **_kwargs):
         calls.append((method, target))
         if target == f"{url}/attachments":
-            return _Ok({"value": [{"id": k, "name": v["name"], "isInline": v["isInline"]} for k, v in listed.items()]}), None
+            return _Ok(
+                {"value": [{"id": k, "name": v["name"], "isInline": v["isInline"]} for k, v in listed.items()]}
+            ), None
         key = target.rsplit("/", 1)[-1]
         if method == "get" and key in listed:
             return _Ok(listed[key]), None
@@ -263,7 +264,9 @@ async def test_a_stale_signature_image_goes_even_when_no_current_image_can_be_fe
     async def _request(_client, method, target, _provider, _action, **_kwargs):
         calls.append((method, target))
         if target == f"{url}/attachments":
-            return _Ok({"value": [{"id": k, "name": v["name"], "isInline": v["isInline"]} for k, v in listed.items()]}), None
+            return _Ok(
+                {"value": [{"id": k, "name": v["name"], "isInline": v["isInline"]} for k, v in listed.items()]}
+            ), None
         if method == "get" and target.endswith("/attachments/a%2F1"):
             return _Ok(listed["a/1"]), None
         return _Ok({}), None

@@ -17,11 +17,8 @@ import asyncio
 import contextlib
 
 import pytest
-
-from app.core.cancellation import (
-    run_cleanup_to_completion,
-    uncancel_during_cleanup,
-)
+from app.core.cancellation import (run_cleanup_to_completion,
+                                   uncancel_during_cleanup)
 
 # ---------------------------------------------------------------------------
 # uncancel_during_cleanup

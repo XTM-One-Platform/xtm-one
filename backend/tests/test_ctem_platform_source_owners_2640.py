@@ -2,13 +2,9 @@
 
 """The owner of each object XTM One provisions in a module, and the triggers two owners share (#2640)."""
 
-from app.services.ctem_platform_sources import (
-    OBJECT_FLEET,
-    fleet_objects,
-    object_owner,
-    owned_objects,
-    with_shared_events,
-)
+from app.services.ctem_platform_sources import (OBJECT_FLEET, fleet_objects,
+                                                object_owner, owned_objects,
+                                                with_shared_events)
 
 SIGNALS_STATE = {
     "name": "XTM One - Signals - OpenAEV listener",

@@ -14,20 +14,20 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 
-import pytest
-from sqlalchemy import select, update
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 import app.models  # noqa: F401 - registers every mapper
+import pytest
 from app.api.v1.platform_settings_helpers import get_platform_settings
 from app.core.config import settings
 from app.core.security import encrypt_value
 from app.llm.router import VIDEO_DEFAULTS
 from app.models.llm_config import LLMProviderConfig
-from app.models.model_catalog_announcement import ModelCatalogAnnouncement, ModelCatalogAnnouncementRecipient
+from app.models.model_catalog_announcement import (
+    ModelCatalogAnnouncement, ModelCatalogAnnouncementRecipient)
 from app.models.user import User
 from app.services import model_catalog_announcements as mca
 from app.services.email import EmailDeliveryError, reply_names_the_address
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -1921,11 +1921,10 @@ async def test_an_admin_edit_of_the_env_catalog_is_not_announced_again_at_the_ne
 async def _admin_client(sessions, monkeypatch, email: str = "ann@acme.test"):
     """The settings routes as the app mounts them, called by an admin, agentic AI on."""
     import httpx
-    from fastapi import FastAPI
-
     from app.api import deps
     from app.api.v1 import model_announcements as announcements_api
     from app.api.v1 import settings as settings_api
+    from fastapi import FastAPI
 
     async def _ai_on(*_args, **_kwargs) -> None:
         return None
@@ -2349,7 +2348,9 @@ def _capability_env(monkeypatch, **values: str) -> None:
 
     names = ["default_image_provider", "default_image_model", "default_image_provider_base_url"]
     for role in ROLES:
-        names += [role.provider_env.lower(), role.model_env.lower()] + ([role.voice_env.lower()] if role.voice_env else [])
+        names += [role.provider_env.lower(), role.model_env.lower()] + (
+            [role.voice_env.lower()] if role.voice_env else []
+        )
     for name in names:
         monkeypatch.setattr(settings, name, values.get(name, ""))
     monkeypatch.setattr(settings, "byollm_activated", False)
@@ -2435,7 +2436,12 @@ async def test_a_fresh_install_with_capabilities_announces_nothing(monkeypatch, 
         await _env_boot()
 
         assert [r.status for r in await _rows(sessions)] == ["baseline", "recorded"]
-        assert {c["capability"] for c in (await _rows(sessions))[-1].capabilities} == {"image", "video", "speech", "music"}
+        assert {c["capability"] for c in (await _rows(sessions))[-1].capabilities} == {
+            "image",
+            "video",
+            "speech",
+            "music",
+        }
 
 
 @pytest.mark.asyncio

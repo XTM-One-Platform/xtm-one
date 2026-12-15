@@ -12,15 +12,10 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
-from app.services import (
-    ctem_added_sources,
-    ctem_code_findings,
-    ctem_scanner_findings,
-    exposure_finding_inventory,
-    exposure_findings,
-)
+from app.services import (ctem_added_sources, ctem_code_findings,
+                          ctem_scanner_findings)
 from app.services import ctem_signal_sources as sources
+from app.services import exposure_finding_inventory, exposure_findings
 from app.services.inventory.connectors import microsoft
 
 ORG = uuid.uuid4()

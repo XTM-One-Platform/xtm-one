@@ -12,7 +12,6 @@ from __future__ import annotations
 import json
 
 import pytest
-
 from app.services.inventory import asset_store as store
 from tests.test_organization_asset_store_postgres import _database, _org, _save
 

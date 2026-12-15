@@ -24,9 +24,9 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-
 from alembic import op
-from app.core.migration_ddl import create_index_in_place, set_lock_timeout, terminate_lock_holders
+from app.core.migration_ddl import (create_index_in_place, set_lock_timeout,
+                                    terminate_lock_holders)
 
 revision: str = "d5pck6591005"
 down_revision: str | None = "d4std6591004"

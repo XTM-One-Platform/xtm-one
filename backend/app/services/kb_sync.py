@@ -43,28 +43,24 @@ from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 
 import httpx
-from sqlalchemy import ColumnElement, and_, delete, exists, func, or_, select, text
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.egress import EgressRoute, egress_client
 from app.core.security import decrypt_value
 from app.core.utils import format_exception_message
 from app.core.utils import normalize_github_repo as _normalize_github_repo
-from app.services.integration_credentials import oauth_credentials_usable_clause
-from app.services.integration_user_credentials import (
-    connected_for_clause,
-    integration_of,
-    is_per_user,
-    resolve_token_holder,
-)
-from app.services.kb_helpers import (
-    WEBSITE_ALL_PERMANENT_FAILURES_MARKER,
-    bump_kb_revision,
-    cancel_document_jobs_after_commit,
-    enqueue_documents,
-    reset_changed_document,
-)
+from app.services.integration_credentials import \
+    oauth_credentials_usable_clause
+from app.services.integration_user_credentials import (connected_for_clause,
+                                                       integration_of,
+                                                       is_per_user,
+                                                       resolve_token_holder)
+from app.services.kb_helpers import (WEBSITE_ALL_PERMANENT_FAILURES_MARKER,
+                                     bump_kb_revision,
+                                     cancel_document_jobs_after_commit,
+                                     enqueue_documents, reset_changed_document)
 from app.services.vault import reveal_field, reveal_json_field
+from sqlalchemy import (ColumnElement, and_, delete, exists, func, or_, select,
+                        text)
+from sqlalchemy.ext.asyncio import AsyncSession
 
 # ── Public exceptions ────────────────────────────────────────────────────────
 
@@ -214,9 +210,7 @@ def _doubled_path_segments(path: str) -> Counter[str]:
     return Counter(a for a, b in itertools.pairwise(segs) if a == b)
 
 
-def _has_doubled_path_segment(
-    path: str, allowed: Mapping[str, int] | None = None
-) -> bool:
+def _has_doubled_path_segment(path: str, allowed: Mapping[str, int] | None = None) -> bool:
     """Return ``True`` if *path* has two consecutive identical segments.
 
     A doubled segment (e.g. ``/.github/.github/LABELS.md``) is typically
@@ -305,22 +299,18 @@ from app.integrations.http import PLATFORM_USER_AGENT
 from app.integrations.providers.github import GITHUB_API
 from app.integrations.providers.google import DRIVE_API
 from app.integrations.providers.microsoft import GRAPH_API
-from app.integrations.providers.notion import (
-    NOTION_API,
-    NOTION_VERSION,
-    _rich_text_to_plain,
-)
+from app.integrations.providers.notion import (NOTION_API, NOTION_VERSION,
+                                               _rich_text_to_plain)
 from app.models.embedding import Embedding
 from app.models.integration import Integration
 from app.models.integration_user_credential import IntegrationUserCredential
-from app.models.knowledge_base import KBSyncSource, KnowledgeBase, KnowledgeDocument
+from app.models.knowledge_base import (KBSyncSource, KnowledgeBase,
+                                       KnowledgeDocument)
 
 logger = logging.getLogger(__name__)
 
 
-async def _apply_sync_statement_timeout(
-    db: AsyncSession, timeout_secs: int | None
-) -> None:
+async def _apply_sync_statement_timeout(db: AsyncSession, timeout_secs: int | None) -> None:
     """Lift the per-transaction ``statement_timeout`` for a KB-sync session.
 
     Every pooled connection carries the global 30s ``statement_timeout`` set in
@@ -416,14 +406,10 @@ async def _delete_embeddings_for_source_ids(
                 deleted += int(getattr(result, "rowcount", 0) or 0)
                 break
             except Exception as exc:
-                if (
-                    attempt < _EMBEDDING_DELETE_MAX_RETRIES
-                    and _is_retryable_embedding_delete_error(exc)
-                ):
+                if attempt < _EMBEDDING_DELETE_MAX_RETRIES and _is_retryable_embedding_delete_error(exc):
                     delay = 0.05 * (2 ** (attempt - 1))
                     logger.warning(
-                        "Retryable DB error deleting embedding batch for KB %s "
-                        "(attempt %d/%d), retrying in %.2fs: %s",
+                        "Retryable DB error deleting embedding batch for KB %s (attempt %d/%d), retrying in %.2fs: %s",
                         kb_id,
                         attempt,
                         _EMBEDDING_DELETE_MAX_RETRIES,
@@ -444,16 +430,12 @@ async def _get_integration_token(
     integration_id: str | None = None,
 ) -> str:
     """Get the access token of the integration :func:`resolve_sync_integration` picks."""
-    integration = await resolve_sync_integration(
-        db, user_id, provider, integration_id=integration_id
-    )
+    integration = await resolve_sync_integration(db, user_id, provider, integration_id=integration_id)
     if integration.access_token_enc:
         return decrypt_value(integration.access_token_enc)
     if integration.api_key_enc:
         return await reveal_field(integration, "api_key_enc") or ""
-    raise ValueError(
-        f"{provider} integration has no access token. Re-authorize it via OAuth."
-    )
+    raise ValueError(f"{provider} integration has no access token. Re-authorize it via OAuth.")
 
 
 async def sync_egress_route(
@@ -472,9 +454,7 @@ async def sync_egress_route(
     from app.services.relays import integration_egress_route
 
     try:
-        integration = await resolve_sync_integration(
-            db, user_id, provider, integration_id=integration_id
-        )
+        integration = await resolve_sync_integration(db, user_id, provider, integration_id=integration_id)
     except ValueError:
         return None
     return await integration_egress_route(db, integration_of(integration))
@@ -583,11 +563,7 @@ async def resolve_sync_integration(
         integration.name,
         integration.id,
         integration.auth_type,
-        (
-            "company-managed"
-            if integration.is_company_managed
-            else str(integration.user_id)
-        ),
+        ("company-managed" if integration.is_company_managed else str(integration.user_id)),
     )
     return integration
 
@@ -666,9 +642,7 @@ def _unowned_sync_document() -> ColumnElement[bool]:
     )
 
 
-def owned_sync_documents(
-    source_type: str, sync_source_id: uuid.UUID | str | None
-) -> ColumnElement[bool]:
+def owned_sync_documents(source_type: str, sync_source_id: uuid.UUID | str | None) -> ColumnElement[bool]:
     """The documents a sync of *source_type* owns in its knowledge base.
 
     The ONE rule for what a sync may replace or delete: the documents its own
@@ -686,9 +660,7 @@ def owned_sync_documents(
     return or_(KnowledgeDocument.sync_source_id == source_uuid, unowned)
 
 
-async def _sync_source_exists(
-    db: AsyncSession, kb: KnowledgeBase, sync_source_id: uuid.UUID
-) -> bool:
+async def _sync_source_exists(db: AsyncSession, kb: KnowledgeBase, sync_source_id: uuid.UUID) -> bool:
     result = await db.execute(
         select(KBSyncSource.id).where(
             KBSyncSource.id == sync_source_id,
@@ -771,10 +743,7 @@ async def _upsert_document(
         existing
         and source_uuid is not None
         and existing.sync_source_id != source_uuid
-        and (
-            existing.sync_source_id is None
-            or not await _sync_source_exists(db, kb, existing.sync_source_id)
-        )
+        and (existing.sync_source_id is None or not await _sync_source_exists(db, kb, existing.sync_source_id))
     ):
         # Claim an unowned document: from now on only this source's sweep
         # may delete it.
@@ -905,17 +874,13 @@ async def _delete_stale_documents(
             kb.id,
             chunk_id_strings,
         )
-        await db.execute(
-            delete(KnowledgeDocument).where(KnowledgeDocument.id.in_(chunk))
-        )
+        await db.execute(delete(KnowledgeDocument).where(KnowledgeDocument.id.in_(chunk)))
         deleted += len(chunk)
     cancel_document_jobs_after_commit(db, stale_id_strings_all)
     return deleted
 
 
-async def _recount_kb_stats(
-    db: AsyncSession, kb: KnowledgeBase, *, content_changed: bool
-) -> None:
+async def _recount_kb_stats(db: AsyncSession, kb: KnowledgeBase, *, content_changed: bool) -> None:
     """Recount document_count and chunk_count from the actual DB records.
 
     *content_changed* says whether the caller's transaction added, changed or
@@ -931,9 +896,7 @@ async def _recount_kb_stats(
     the caller's session because sync operations are serialised per KB.
     """
     doc_count = await db.execute(
-        select(func.count())
-        .select_from(KnowledgeDocument)
-        .where(KnowledgeDocument.knowledge_base_id == kb.id)
+        select(func.count()).select_from(KnowledgeDocument).where(KnowledgeDocument.knowledge_base_id == kb.id)
     )
     kb.document_count = doc_count.scalar() or 0
 
@@ -1000,11 +963,7 @@ def _is_notion_permanent_page_sync_error(exc: Exception, *, page_id: str | None 
     # A 404/410 from the top-level blocks children fetch for THIS page is
     # equally permanent — the page's content is inaccessible. Exact path
     # match so other block endpoints can never be misclassified.
-    return bool(
-        page_id
-        and status in {404, 410}
-        and path == f"/v1/blocks/{page_id.lower()}/children"
-    )
+    return bool(page_id and status in {404, 410} and path == f"/v1/blocks/{page_id.lower()}/children")
 
 
 class _NotionRequestController:
@@ -1020,11 +979,7 @@ class _NotionRequestController:
     ) -> None:
         self._semaphore = asyncio.Semaphore(max(1, max_concurrency))
         self._throttle_lock = asyncio.Lock()
-        self._min_interval = (
-            0.0
-            if requests_per_second <= 0
-            else 1.0 / max(0.001, float(requests_per_second))
-        )
+        self._min_interval = 0.0 if requests_per_second <= 0 else 1.0 / max(0.001, float(requests_per_second))
         self._next_request_at = 0.0
         self._retry_attempts = max(1, retry_attempts)
         self._retry_base_delay = max(0.0, retry_base_delay)
@@ -1193,9 +1148,7 @@ def _seed_404_counter_from_non404_failures(
         return  # ongoing 404 streak — do not re-seed
     prior_non404 = stale_child_databases.get(child_db_id, 0)
     if isinstance(prior_non404, int) and prior_non404 > 0:
-        stale_child_dbs[child_db_id] = {
-            "count": min(prior_non404, _NOTION_CHILD_DB_STALE_THRESHOLD - 1)
-        }
+        stale_child_dbs[child_db_id] = {"count": min(prior_non404, _NOTION_CHILD_DB_STALE_THRESHOLD - 1)}
 
 
 def _prune_stale_child_db_entries(stale_child_dbs: dict) -> int:
@@ -1234,8 +1187,7 @@ def _prune_stale_child_db_entries(stale_child_dbs: dict) -> int:
         del stale_child_dbs[child_db_id]
     if to_prune:
         logger.info(
-            "Notion KB sync: pruned %d aged-out stale child-database entr%s "
-            "(no 404 recorded in the last %d days)",
+            "Notion KB sync: pruned %d aged-out stale child-database entr%s (no 404 recorded in the last %d days)",
             len(to_prune),
             "y" if len(to_prune) == 1 else "ies",
             _NOTION_CHILD_DB_PRUNE_DAYS,
@@ -1494,15 +1446,9 @@ async def _query_notion_database_pages(
         # the initial _resolve_notion_data_source_id call.  Only on the first
         # page — a start_cursor from the stale data source cannot be replayed
         # against a different one.
-        if (
-            resp.status_code == 404
-            and ds_id != database_id
-            and not stale_refreshed
-            and start_cursor is None
-        ):
+        if resp.status_code == 404 and ds_id != database_id and not stale_refreshed and start_cursor is None:
             logger.info(
-                "Notion KB sync: data_sources query returned 404 for %s"
-                " (stale ds_id=%s), re-resolving and retrying",
+                "Notion KB sync: data_sources query returned 404 for %s (stale ds_id=%s), re-resolving and retrying",
                 database_id,
                 ds_id,
             )
@@ -1517,9 +1463,7 @@ async def _query_notion_database_pages(
 
         resp.raise_for_status()
         data = resp.json()
-        page_ids.extend(
-            r["id"] for r in data.get("results", []) if r.get("object") == "page"
-        )
+        page_ids.extend(r["id"] for r in data.get("results", []) if r.get("object") == "page")
         logger.debug(
             "Notion KB sync: query page returned %d results (total=%d, has_more=%s)",
             len(data.get("results", [])),
@@ -1593,11 +1537,7 @@ def _load_stale_child_dbs(config: dict) -> dict:
     removed from the persisted config by :func:`_persist_stale_child_dbs`.
     """
     raw = config.get("stale_child_dbs")
-    stale: dict = (
-        {k: dict(v) for k, v in raw.items() if isinstance(v, dict)}
-        if isinstance(raw, dict)
-        else {}
-    )
+    stale: dict = {k: dict(v) for k, v in raw.items() if isinstance(v, dict)} if isinstance(raw, dict) else {}
     legacy = config.get("skipped_child_db_ids")
     if isinstance(legacy, (list, tuple)):
         now_str = datetime.now(UTC).isoformat()
@@ -1783,9 +1723,7 @@ async def sync_notion_pages(
     if stale_child_dbs is not None:
         _prune_stale_child_db_entries(stale_child_dbs)
 
-    token = await _get_integration_token(
-        db, user_id, "notion", integration_id=integration_id
-    )
+    token = await _get_integration_token(db, user_id, "notion", integration_id=integration_id)
     headers = {
         "Authorization": f"Bearer {token}",
         "Notion-Version": NOTION_VERSION,
@@ -1971,9 +1909,7 @@ async def sync_notion_pages(
                             # Skip child databases that have returned 404 enough
                             # consecutive times to be marked stale — emit a single
                             # DEBUG line instead of a WARNING every sync cycle.
-                            if stale_child_dbs is not None and _is_notion_child_db_stale(
-                                stale_child_dbs, child_db_id
-                            ):
+                            if stale_child_dbs is not None and _is_notion_child_db_stale(stale_child_dbs, child_db_id):
                                 stale_entry = stale_child_dbs.get(child_db_id, {})
                                 logger.debug(
                                     "Notion KB sync: skipping known-stale child database %s "
@@ -1997,9 +1933,7 @@ async def sync_notion_pages(
                             # runs (once per run) purely to advance that
                             # modulo cadence.
                             if stale_child_databases is not None:
-                                fail_count = stale_child_databases.get(
-                                    child_db_id, 0
-                                )
+                                fail_count = stale_child_databases.get(child_db_id, 0)
                                 if fail_count >= _NOTION_STALE_CHILD_DB_THRESHOLD:
                                     # Re-encounter within the SAME run (the same
                                     # quarantined child DB can be referenced as
@@ -2017,20 +1951,15 @@ async def sync_notion_pages(
                                             child_db_id,
                                         )
                                         continue
-                                    skips_since_quarantine = (
-                                        fail_count - _NOTION_STALE_CHILD_DB_THRESHOLD
-                                    )
+                                    skips_since_quarantine = fail_count - _NOTION_STALE_CHILD_DB_THRESHOLD
                                     due_for_recheck = (
-                                        skips_since_quarantine
-                                        % _NOTION_STALE_CHILD_DB_RECHECK_EVERY
+                                        skips_since_quarantine % _NOTION_STALE_CHILD_DB_RECHECK_EVERY
                                         == _NOTION_STALE_CHILD_DB_RECHECK_EVERY - 1
                                     )
                                     if not due_for_recheck:
                                         stale_counted_this_run.add(child_db_id)
                                         new_count = fail_count + 1
-                                        stale_child_databases[child_db_id] = (
-                                            new_count
-                                        )
+                                        stale_child_databases[child_db_id] = new_count
                                         # "failing/skipped", not "failed": once
                                         # quarantined the counter also advances
                                         # on skipped runs (cadence ticks), so it
@@ -2103,10 +2032,7 @@ async def sync_notion_pages(
                                 # Structural check, not string matching: the query
                                 # helper surfaces Notion API errors via
                                 # ``raise_for_status()`` as httpx.HTTPStatusError.
-                                is_404 = (
-                                    isinstance(e, httpx.HTTPStatusError)
-                                    and e.response.status_code == 404
-                                )
+                                is_404 = isinstance(e, httpx.HTTPStatusError) and e.response.status_code == 404
                                 if is_404:
                                     # Re-encounters later in this run skip the
                                     # API call and the counter (one 404 per
@@ -2126,8 +2052,7 @@ async def sync_notion_pages(
                                     )
                                     count = _record_child_db_404(stale_child_dbs, child_db_id)
                                     recheck_date = (
-                                        datetime.now(UTC)
-                                        + timedelta(days=_NOTION_CHILD_DB_RECHECK_DAYS)
+                                        datetime.now(UTC) + timedelta(days=_NOTION_CHILD_DB_RECHECK_DAYS)
                                     ).strftime("%Y-%m-%d")
                                     if count == _NOTION_CHILD_DB_STALE_THRESHOLD:
                                         # One-time warning when first reaching the stale threshold
@@ -2225,18 +2150,15 @@ async def sync_notion_pages(
                 ):
                     _not_found_pages_out.append(current_page_id)
                 err_msg = format_exception_message(e)
-                logger.warning(
-                    "Failed to sync Notion page %s: %s", current_page_id, err_msg
-                )
+                logger.warning("Failed to sync Notion page %s: %s", current_page_id, err_msg)
                 page_errors.append((current_page_id, err_msg))
                 if _error_collector is not None:
                     _error_collector.append((current_page_id, err_msg))
                 if current_page_id in explicit_requested_page_ids:
                     if first_explicit_page_error is None:
                         first_explicit_page_error = e
-                    if (
-                        first_permanent_page_error is None
-                        and _is_notion_permanent_page_sync_error(e, page_id=current_page_id)
+                    if first_permanent_page_error is None and _is_notion_permanent_page_sync_error(
+                        e, page_id=current_page_id
                     ):
                         first_permanent_page_error = e
 
@@ -2249,11 +2171,7 @@ async def sync_notion_pages(
         # sees it and the perm-fail quarantine budget accumulates; otherwise
         # re-raise the first transient failure so the scheduler retries with
         # backoff and existing documents survive the outage.
-        if (
-            explicit_requested_page_ids
-            and not all_doc_ids
-            and first_explicit_page_error is not None
-        ):
+        if explicit_requested_page_ids and not all_doc_ids and first_explicit_page_error is not None:
             raise first_permanent_page_error or first_explicit_page_error
 
     # Skip the stale-document sweep only on a TOTAL FAILURE (page-level
@@ -2266,9 +2184,7 @@ async def sync_notion_pages(
     if page_errors and not all_doc_ids:
         deleted = 0
     else:
-        deleted = await _delete_stale_documents(
-            db, kb, "notion", all_doc_ids, sync_source_id=sync_source_id
-        )
+        deleted = await _delete_stale_documents(db, kb, "notion", all_doc_ids, sync_source_id=sync_source_id)
     await _recount_kb_stats(db, kb, content_changed=bool(embed_doc_ids or deleted))
     # Persist the updated per-child-DB 404 tracking state so the stale-skip
     # logic (and the one-time threshold warning) survive across sync cycles.
@@ -2292,14 +2208,10 @@ async def sync_notion_pages(
         error_detail = "; ".join(f"{pid}: {msg[:80]}" for pid, msg in page_errors[:3])
         if len(page_errors) > 3:
             error_detail += f" (and {len(page_errors) - 3} more)"
-        raise NotionSyncTotalFailureError(
-            f"All {len(page_errors)} Notion page(s) failed to sync: {error_detail}"
-        )
+        raise NotionSyncTotalFailureError(f"All {len(page_errors)} Notion page(s) failed to sync: {error_detail}")
 
     if deleted:
-        logger.info(
-            "Notion sync: removed %d stale document(s) from KB '%s'", deleted, kb.name
-        )
+        logger.info("Notion sync: removed %d stale document(s) from KB '%s'", deleted, kb.name)
     logger.info(
         "Notion sync for KB '%s': %d page(s) synced, %d new/updated, %d removed",
         kb.name,
@@ -2316,8 +2228,7 @@ async def sync_notion_pages(
         if len(page_errors) > 5:
             failed_ids_preview += f" (and {len(page_errors) - 5} more)"
         logger.warning(
-            "Notion sync for KB '%s': %d page(s) failed to sync "
-            "(stale or inaccessible references) — %s",
+            "Notion sync for KB '%s': %d page(s) failed to sync (stale or inaccessible references) — %s",
             kb.name,
             len(page_errors),
             failed_ids_preview,
@@ -2397,9 +2308,7 @@ async def _resolve_sharepoint_site_id(
     # ── Deterministic path-based resolution ────────────────────────────
     # Works for full URLs.  Plain slugs skip this (no hostname available)
     # and fall through to the search-based resolution below.
-    path_url = (
-        f"{GRAPH_API}/sites/{hostname}:/{site_path}" if hostname and site_path else None
-    )
+    path_url = f"{GRAPH_API}/sites/{hostname}:/{site_path}" if hostname and site_path else None
 
     if path_url:
         path_resp = await client.get(path_url, headers=headers)
@@ -2603,9 +2512,7 @@ async def _resolve_sharepoint_drive(
                             web_url,
                             drive_id,
                         )
-                        return f"{site_base}/drives/{drive_id}", (
-                            f"/{rest}" if rest else "/"
-                        )
+                        return f"{site_base}/drives/{drive_id}", (f"/{rest}" if rest else "/")
     except Exception as e:
         logger.warning("Failed to list SharePoint drives: %s", format_exception_message(e))
 
@@ -2714,9 +2621,7 @@ async def sync_microsoft_drive(
 
     Returns list of all synced document IDs.
     """
-    token = await _get_integration_token(
-        db, user_id, "microsoft", integration_id=integration_id
-    )
+    token = await _get_integration_token(db, user_id, "microsoft", integration_id=integration_id)
     headers = {"Authorization": f"Bearer {token}"}
 
     all_doc_ids: set[str] = set()
@@ -2824,8 +2729,7 @@ async def sync_microsoft_drive(
 
                         from app.services.chunking import (
                             extract_text_from_file_async,
-                            extraction_warning_async,
-                        )
+                            extraction_warning_async)
 
                         # Off-loop: Drive syncs run in the WEB process
                         # scheduler tick; an inline PDF parse froze the
@@ -2837,9 +2741,7 @@ async def sync_microsoft_drive(
 
                         # Use the parent path in the filename to avoid collisions
                         relative_dir = _drive_relative_dir(item)
-                        display_name = (
-                            f"{relative_dir}/{name}" if relative_dir else name
-                        )
+                        display_name = f"{relative_dir}/{name}" if relative_dir else name
 
                         web_url = item.get("webUrl", "")
                         async with db.begin_nested():
@@ -2859,21 +2761,15 @@ async def sync_microsoft_drive(
                                     embed_doc_ids.append(str(doc.id))
 
                     except Exception as e:
-                        logger.warning(
-                            "Failed to sync Drive file %s: %s", name, format_exception_message(e)
-                        )
+                        logger.warning("Failed to sync Drive file %s: %s", name, format_exception_message(e))
 
-    deleted = await _delete_stale_documents(
-        db, kb, "drive", all_doc_ids, sync_source_id=sync_source_id
-    )
+    deleted = await _delete_stale_documents(db, kb, "drive", all_doc_ids, sync_source_id=sync_source_id)
     await _recount_kb_stats(db, kb, content_changed=bool(embed_doc_ids or deleted))
     await db.commit()
     await enqueue_documents(embed_doc_ids)
 
     if deleted:
-        logger.info(
-            "OneDrive sync: removed %d stale document(s) from KB '%s'", deleted, kb.name
-        )
+        logger.info("OneDrive sync: removed %d stale document(s) from KB '%s'", deleted, kb.name)
     return list(all_doc_ids)
 
 
@@ -2901,9 +2797,7 @@ async def sync_google_drive(
 
     Returns list of all synced document IDs.
     """
-    token = await _get_integration_token(
-        db, user_id, "google", integration_id=integration_id
-    )
+    token = await _get_integration_token(db, user_id, "google", integration_id=integration_id)
     headers = {"Authorization": f"Bearer {token}"}
 
     all_doc_ids: set[str] = set()
@@ -2961,9 +2855,7 @@ async def sync_google_drive(
 
                     # Recurse into subfolders
                     if mime == "application/vnd.google-apps.folder":
-                        subfolder_prefix = (
-                            f"{path_prefix}{name}/" if path_prefix else f"{name}/"
-                        )
+                        subfolder_prefix = f"{path_prefix}{name}/" if path_prefix else f"{name}/"
                         folder_queue.append((file_id, subfolder_prefix))
                         continue
 
@@ -2978,9 +2870,7 @@ async def sync_google_drive(
                             )
                             export_resp.raise_for_status()
                             content = export_resp.text
-                            doc_name = (
-                                f"{name}{ext}" if not name.endswith(ext) else name
-                            )
+                            doc_name = f"{name}{ext}" if not name.endswith(ext) else name
 
                         elif mime in supported_mimes:
                             size = int(f.get("size", 0))
@@ -2996,8 +2886,7 @@ async def sync_google_drive(
                             if mime == "application/pdf" or mime.endswith("document"):
                                 from app.services.chunking import (
                                     extract_text_from_file_async,
-                                    extraction_warning_async,
-                                )
+                                    extraction_warning_async)
 
                                 # Off-loop: see Drive sync above.
                                 content = await extract_text_from_file_async(dl_resp.content, name)
@@ -3015,9 +2904,7 @@ async def sync_google_drive(
                             continue
 
                         # Include path prefix for documents in subfolders
-                        display_name = (
-                            f"{path_prefix}{doc_name}" if path_prefix else doc_name
-                        )
+                        display_name = f"{path_prefix}{doc_name}" if path_prefix else doc_name
 
                         web_url = f.get("webViewLink", "")
                         async with db.begin_nested():
@@ -3046,9 +2933,7 @@ async def sync_google_drive(
                 if not page_token:
                     break
 
-    deleted = await _delete_stale_documents(
-        db, kb, "google_drive", all_doc_ids, sync_source_id=sync_source_id
-    )
+    deleted = await _delete_stale_documents(db, kb, "google_drive", all_doc_ids, sync_source_id=sync_source_id)
     await _recount_kb_stats(db, kb, content_changed=bool(embed_doc_ids or deleted))
     await db.commit()
     await enqueue_documents(embed_doc_ids)
@@ -3096,9 +2981,7 @@ async def _resolve_github_default_branch(
             if isinstance(resolved, str) and resolved.strip():
                 return resolved.strip()
     except Exception as exc:
-        logger.warning(
-            "Could not resolve default_branch for %s: %s", repo, format_exception_message(exc)
-        )
+        logger.warning("Could not resolve default_branch for %s: %s", repo, format_exception_message(exc))
     return None
 
 
@@ -3197,9 +3080,7 @@ async def sync_github_repo(
     if public:
         headers = {"Accept": "application/vnd.github.v3+json"}
     else:
-        token = await _get_integration_token(
-            db, user_id, "github", integration_id=integration_id
-        )
+        token = await _get_integration_token(db, user_id, "github", integration_id=integration_id)
         headers = {
             "Authorization": f"Bearer {token}",
             "Accept": "application/vnd.github.v3+json",
@@ -3327,9 +3208,7 @@ async def sync_github_repo(
             try:
                 if public:
                     # Use raw.githubusercontent.com (no API rate limit)
-                    file_url = (
-                        f"https://raw.githubusercontent.com/{repo}/{branch}/{fpath}"
-                    )
+                    file_url = f"https://raw.githubusercontent.com/{repo}/{branch}/{fpath}"
                     file_headers = None
                 else:
                     file_url = f"{GITHUB_API}/repos/{repo}/contents/{fpath}?ref={branch}"
@@ -3356,11 +3235,7 @@ async def sync_github_repo(
                     logger.warning(
                         "Failed to sync GitHub file %s: %s",
                         fpath,
-                        (
-                            "permanent fetch failure"
-                            if is_permanent
-                            else "fetch failed after retries"
-                        ),
+                        ("permanent fetch failure" if is_permanent else "fetch failed after retries"),
                     )
                     continue
                 content = file_resp.text
@@ -3383,9 +3258,7 @@ async def sync_github_repo(
                             embed_doc_ids.append(str(doc.id))
 
             except Exception as e:
-                logger.warning(
-                    "Failed to sync GitHub file %s: %s", fpath, format_exception_message(e)
-                )
+                logger.warning("Failed to sync GitHub file %s: %s", fpath, format_exception_message(e))
                 # The begin_nested() savepoint should have rolled back cleanly,
                 # but if the savepoint rollback itself failed (e.g. the DB
                 # connection was lost mid-write), the outer transaction is left
@@ -3437,16 +3310,13 @@ async def sync_github_repo(
                         # connection is truly gone; subsequent files (and the
                         # final commit) will surface their own errors.
                         logger.warning(
-                            "GitHub sync: failed to recover DB session after "
-                            "per-file error on %s: %s",
+                            "GitHub sync: failed to recover DB session after per-file error on %s: %s",
                             fpath,
                             format_exception_message(recovery_exc),
                         )
 
     # Remove docs that no longer exist in the repo
-    deleted = await _delete_stale_documents(
-        db, kb, "github", all_doc_ids, sync_source_id=source_id
-    )
+    deleted = await _delete_stale_documents(db, kb, "github", all_doc_ids, sync_source_id=source_id)
     if session_recovered and all_doc_ids:
         # A mid-loop recovery rollback discarded the uncommitted upserts of
         # the files processed before the failure.  Ids of rolled-back NEW
@@ -3471,9 +3341,7 @@ async def sync_github_repo(
     await enqueue_documents(embed_doc_ids)
 
     if deleted:
-        logger.info(
-            "GitHub sync: removed %d stale document(s) from KB '%s'", deleted, kb.name
-        )
+        logger.info("GitHub sync: removed %d stale document(s) from KB '%s'", deleted, kb.name)
     logger.info(
         "GitHub sync for KB '%s': %d total files, %d new/updated, %d removed",
         kb.name,
@@ -3587,15 +3455,9 @@ async def _fetch_with_retry(
                         status,
                     )
                     return None, False, observed_transient
-                retry_after = (
-                    _parse_retry_after_seconds(resp.headers.get("Retry-After"))
-                    if status == 429
-                    else 0.0
-                )
+                retry_after = _parse_retry_after_seconds(resp.headers.get("Retry-After")) if status == 429 else 0.0
                 wait = _retry_wait(attempt, retry_after=retry_after)
-                logger.info(
-                    "%s: %d for %s — retrying in %.1fs", log_label, status, url, wait
-                )
+                logger.info("%s: %d for %s — retrying in %.1fs", log_label, status, url, wait)
                 await asyncio.sleep(wait)
                 continue
 
@@ -3671,9 +3533,7 @@ async def sync_drata_policies(
 
     Returns list of all synced document IDs.
     """
-    token = await _get_integration_token(
-        db, user_id, "drata", integration_id=integration_id
-    )
+    token = await _get_integration_token(db, user_id, "drata", integration_id=integration_id)
     headers = {
         "Authorization": f"Bearer {token}",
         "Accept": "application/json",
@@ -3686,7 +3546,8 @@ async def sync_drata_policies(
     embed_doc_ids: list[str] = []
 
     # Resolve region-specific base URL from the integration's extra_config
-    from app.integrations.providers.drata import DEFAULT_BASE_URL, resolve_base_url
+    from app.integrations.providers.drata import (DEFAULT_BASE_URL,
+                                                  resolve_base_url)
 
     drata_base_url = DEFAULT_BASE_URL
     try:
@@ -3714,9 +3575,7 @@ async def sync_drata_policies(
             }
             if cursor:
                 params["cursor"] = cursor
-            resp = await client.get(
-                f"{drata_base_url}/policies", headers=headers, params=params
-            )
+            resp = await client.get(f"{drata_base_url}/policies", headers=headers, params=params)
             resp.raise_for_status()
             data = resp.json()
             policies.extend(data.get("data", []))
@@ -3738,11 +3597,7 @@ async def sync_drata_policies(
             try:
                 # Build policy metadata header
                 owner = policy.get("owner", {})
-                owner_name = (
-                    f"{owner.get('firstName', '')} {owner.get('lastName', '')}".strip()
-                    if owner
-                    else "N/A"
-                )
+                owner_name = f"{owner.get('firstName', '')} {owner.get('lastName', '')}".strip() if owner else "N/A"
 
                 meta_lines = [
                     f"# {policy_name}",
@@ -3794,9 +3649,7 @@ async def sync_drata_policies(
                             format_exception_message(e),
                         )
 
-                content = "\n".join(meta_lines) + (
-                    body_content or "(Policy content not available)"
-                )
+                content = "\n".join(meta_lines) + (body_content or "(Policy content not available)")
 
                 # Use a stable source_url
                 source_url = f"https://app.drata.com/policy-center/{policy_id}"
@@ -3828,17 +3681,13 @@ async def sync_drata_policies(
                     format_exception_message(e),
                 )
 
-    deleted = await _delete_stale_documents(
-        db, kb, "drata", all_doc_ids, sync_source_id=sync_source_id
-    )
+    deleted = await _delete_stale_documents(db, kb, "drata", all_doc_ids, sync_source_id=sync_source_id)
     await _recount_kb_stats(db, kb, content_changed=bool(embed_doc_ids or deleted))
     await db.commit()
     await enqueue_documents(embed_doc_ids)
 
     if deleted:
-        logger.info(
-            "Drata sync: removed %d stale document(s) from KB '%s'", deleted, kb.name
-        )
+        logger.info("Drata sync: removed %d stale document(s) from KB '%s'", deleted, kb.name)
     logger.info(
         "Drata sync for KB '%s': %d policies total, %d new/updated, %d removed",
         kb.name,
@@ -3943,10 +3792,7 @@ async def sync_website(
         # delete every previously synced page of this source. Raising surfaces
         # a clear last_sync_error instead (same hazard as the blank/hostless
         # cases).
-        raise ValueError(
-            f"Website source URL scheme must be http or https, "
-            f"got {parsed_base.scheme!r}"
-        )
+        raise ValueError(f"Website source URL scheme must be http or https, got {parsed_base.scheme!r}")
     base_domain = parsed_base.netloc.lower()
     if not base_domain:
         # Fail fast on hostless URLs (e.g. "https://" or "https:///path"):
@@ -4046,9 +3892,7 @@ async def sync_website(
                 continue
             visited.add(normalised)
 
-            resp, is_permanent_failure, throttled = await _fetch_with_retry(
-                client, current_url
-            )
+            resp, is_permanent_failure, throttled = await _fetch_with_retry(client, current_url)
             if resp is None:
                 if is_permanent_failure:
                     consecutive_permanent_failures += 1
@@ -4068,10 +3912,8 @@ async def sync_website(
                 # the top-of-loop guard aborts now — don't sleep (up to the 8s cap)
                 # just to give up on the next iteration.
                 if (
-                    consecutive_permanent_failures
-                    >= _WEBSITE_CONSECUTIVE_PERMANENT_ABORT
-                    or consecutive_transient_failures
-                    >= _WEBSITE_CONSECUTIVE_TRANSIENT_ABORT
+                    consecutive_permanent_failures >= _WEBSITE_CONSECUTIVE_PERMANENT_ABORT
+                    or consecutive_transient_failures >= _WEBSITE_CONSECUTIVE_TRANSIENT_ABORT
                 ):
                     continue
                 await asyncio.sleep(request_delay)
@@ -4090,9 +3932,7 @@ async def sync_website(
                 # (``throttled``), we're near the origin's limit — hold the
                 # current delay instead of decaying it and oscillating straight
                 # back into 429s.
-                request_delay = max(
-                    _WEBSITE_REQUEST_DELAY, request_delay * _WEBSITE_DELAY_DECAY
-                )
+                request_delay = max(_WEBSITE_REQUEST_DELAY, request_delay * _WEBSITE_DELAY_DECAY)
             await asyncio.sleep(request_delay)
 
             content_type = resp.headers.get("content-type", "")
@@ -4106,9 +3946,7 @@ async def sync_website(
             # tick — an inline parse per page starves the event loop.
             # functools.partial (not a lambda) so the loop variables are bound
             # by value at call time (B023-safe).
-            text, _ = await run_parse(
-                functools.partial(extract_from_html, html, url=current_url)
-            )
+            text, _ = await run_parse(functools.partial(extract_from_html, html, url=current_url))
 
             if text and len(text.strip()) >= 20:
                 url_path = urlparse(current_url).path.strip("/")
@@ -4117,15 +3955,14 @@ async def sync_website(
                     filename = filename[:147] + ".md"
 
                 try:
-                    from app.core.database import async_session as _async_session
+                    from app.core.database import \
+                        async_session as _async_session
 
                     async with _async_session() as page_db:
                         # Each page commits in its own fresh session, so it must
                         # raise the elevated sync timeout itself — the caller's
                         # ``sync_db`` override does not reach here.
-                        await _apply_sync_statement_timeout(
-                            page_db, statement_timeout_secs
-                        )
+                        await _apply_sync_statement_timeout(page_db, statement_timeout_secs)
                         kb_ref = await page_db.get(KnowledgeBase, kb.id)
                         if not kb_ref:
                             continue
@@ -4183,11 +4020,7 @@ async def sync_website(
                     # Defense in depth: a path segment that is a bare scheme
                     # token ("https;", "http:") proves the URL was built from
                     # scheme-like garbage — never worth crawling.
-                    if any(
-                        _MALFORMED_PATH_SEGMENT_RE.match(seg)
-                        for seg in parsed.path.split("/")
-                        if seg
-                    ):
+                    if any(_MALFORMED_PATH_SEGMENT_RE.match(seg) for seg in parsed.path.split("/") if seg):
                         continue
                     # Skip URLs with consecutive identical path segments — these
                     # are typically produced when a relative href re-states a
@@ -4197,12 +4030,9 @@ async def sync_website(
                     # 404, so this protective heuristic skips them; doubled
                     # pairs that are part of the source's own base URL are
                     # exempt.
-                    if _has_doubled_path_segment(
-                        parsed.path, allowed=base_doubled_segments
-                    ):
+                    if _has_doubled_path_segment(parsed.path, allowed=base_doubled_segments):
                         logger.debug(
-                            "Website sync: skipping URL with doubled path segment"
-                            " %r on %s",
+                            "Website sync: skipping URL with doubled path segment %r on %s",
                             f"{parsed.scheme}://{parsed.netloc}{parsed.path}",
                             current_url,
                         )
@@ -4290,9 +4120,7 @@ async def sync_website(
     await enqueue_documents(embed_doc_ids)
 
     if deleted:
-        logger.info(
-            "Website sync: removed %d stale page(s) from KB '%s'", deleted, kb.name
-        )
+        logger.info("Website sync: removed %d stale page(s) from KB '%s'", deleted, kb.name)
     logger.info(
         "Website sync for KB '%s': crawled %d pages, %d docs total, %d new/updated from %s",
         kb.name,

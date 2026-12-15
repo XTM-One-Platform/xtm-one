@@ -15,11 +15,11 @@ import uuid
 from datetime import UTC, date, datetime
 from typing import Any
 
-from sqlalchemy import Date, DateTime, ForeignKey, Integer, String, UniqueConstraint
+from app.core.database import Base
+from sqlalchemy import (Date, DateTime, ForeignKey, Integer, String,
+                        UniqueConstraint)
 from sqlalchemy.dialects.postgresql import JSON, UUID
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
 
 
 class CtemPostureSnapshot(Base):

@@ -420,7 +420,8 @@ async def load_task_replay(
     workspace = None
     if (conversation_id is not None or assignment_run_id is not None) and user_id is not None:
         try:
-            from app.services.sandbox_workspace.session import manifest_for_resume
+            from app.services.sandbox_workspace.session import \
+                manifest_for_resume
 
             workspace = await (
                 manifest_for_resume(conversation_id, user_id)
@@ -576,7 +577,9 @@ async def discard_task_checkpoint(task_id: Any) -> None:
         client = await _redis()
         await client.delete(checkpoint_key(task_id))
     except Exception as exc:
-        logger.debug("Could not delete the checkpoint of background task %s: %s", task_id, format_exception_message(exc))
+        logger.debug(
+            "Could not delete the checkpoint of background task %s: %s", task_id, format_exception_message(exc)
+        )
 
 
 def resumes_of(metadata: dict | None) -> list[dict]:

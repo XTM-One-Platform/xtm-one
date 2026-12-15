@@ -33,13 +33,14 @@ import re
 from types import SimpleNamespace
 
 import pytest
-
-from app.agents.builtin_agents import BUILTIN_AGENTS, BUILTIN_ASSIGNMENTS, BUILTIN_SKILLS
+from app.agents.builtin_agents import (BUILTIN_AGENTS, BUILTIN_ASSIGNMENTS,
+                                       BUILTIN_SKILLS)
 from app.agents.builtin_fleets import BUILTIN_FLEETS
 from app.agents.seed import _resolve_seed_content, _sync_seeded_gates
 from app.agents.templates import BUILTIN_TEMPLATES
 from app.services.assignment_activation_check import parse_activation_check
-from app.services.integration_event_filters import MAIL_EVENTS, event_filter_reason
+from app.services.integration_event_filters import (MAIL_EVENTS,
+                                                    event_filter_reason)
 
 _AUTOMATIC = ("schedule", "integration_event", "platform_event", "work_item")
 _EVENT = ("integration_event", "platform_event", "work_item")
@@ -225,8 +226,7 @@ def _template_mail_assignments() -> list[tuple[str, dict]]:
         (f"{t['slug']} / {a['name']}", a)
         for t in BUILTIN_TEMPLATES
         for a in t.get("default_assignments", [])
-        if a.get("trigger_type") == "integration_event"
-        and (a.get("trigger_config") or {}).get("event") in MAIL_EVENTS
+        if a.get("trigger_type") == "integration_event" and (a.get("trigger_config") or {}).get("event") in MAIL_EVENTS
     ]
 
 

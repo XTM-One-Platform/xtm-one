@@ -10,17 +10,20 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from sqlalchemy import select
-
-from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent, CtemCaseIssue
+from app.models.ctem_case import (OPEN_STATES, CtemCase, CtemCaseEvent,
+                                  CtemCaseIssue)
 from app.models.ctem_signal import CtemSignal
 from app.models.ctem_surface_observation import CtemSurfaceObservation
 from app.services import ctem_case_drift_declared as drift
 from app.services import ctem_case_loop as loop
 from app.services import ctem_case_rescope as rescope
 from app.services.organization.profile import AttackSurfacePass
-from tests.test_ctem_case_drift_declared_4026 import NOW, _asset, _database, _declared_hosts, _drift_case, _org
-from tests.test_ctem_case_rescope_surface_drift_4201 import _drift, _host_signal
+from sqlalchemy import select
+from tests.test_ctem_case_drift_declared_4026 import (NOW, _asset, _database,
+                                                      _declared_hosts,
+                                                      _drift_case, _org)
+from tests.test_ctem_case_rescope_surface_drift_4201 import (_drift,
+                                                             _host_signal)
 
 HOST = "ssh.corp.example"
 #: A passive sighting older than the default 14-day window, as the frozen production cases were by then.

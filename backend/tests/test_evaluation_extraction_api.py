@@ -12,32 +12,24 @@ import json
 import uuid
 from typing import Any
 
-import pytest
-from fastapi import HTTPException
-
 import app.models  # noqa: F401 - register model metadata
+import pytest
 from app.api.v1 import evaluations as evaluations_api
 from app.api.v1.evaluation_extractors import (
-    validate_agent_extractors,
-    validate_existing_extractors_against_family,
-)
+    validate_agent_extractors, validate_existing_extractors_against_family)
 from app.api.v1.schemas.evaluation import PreviewExtractorRequest
 from app.models.agent import Agent
 from app.models.audit_log import AuditLog
 from app.models.dataset import Dataset, DatasetEntry, EvaluationDataset
 from app.models.dataset_version import DatasetVersion, DatasetVersionEntry
-from app.models.evaluation import (
-    Evaluation,
-    EvaluationAgent,
-    EvaluationEpisode,
-    EvaluationResult,
-    EvaluationResultTrace,
-    EvaluationRun,
-)
+from app.models.evaluation import (Evaluation, EvaluationAgent,
+                                   EvaluationEpisode, EvaluationResult,
+                                   EvaluationResultTrace, EvaluationRun)
 from app.models.flow import Flow
 from app.models.orchestration import OrchestrationExecution
 from app.models.user import User
 from app.services.evaluation.extraction.limits import current_limits
+from fastapi import HTTPException
 from tests.fixtures.extraction import adverse, traces
 from tests.scratch_database import scratch_database
 
@@ -87,12 +79,7 @@ def test_a_family_change_that_would_orphan_an_extractor_is_refused() -> None:
 
 def test_a_null_extractor_clears_rather_than_validating() -> None:
     agent_id = "33333333-3333-3333-3333-333333333333"
-    assert (
-        validate_agent_extractors(
-            {agent_id: None}, family="CLASSIFICATION", known_agent_ids={agent_id}
-        )
-        is None
-    )
+    assert validate_agent_extractors({agent_id: None}, family="CLASSIFICATION", known_agent_ids={agent_id}) is None
 
 
 # ---------------------------------------------------------------------------
@@ -154,9 +141,7 @@ async def _seed(session, *, family: str = "CLASSIFICATION"):
 
 
 def _request(agent_id, extractor, **kwargs) -> PreviewExtractorRequest:
-    return PreviewExtractorRequest(
-        agent_id=str(agent_id), extractor=extractor, **kwargs
-    )
+    return PreviewExtractorRequest(agent_id=str(agent_id), extractor=extractor, **kwargs)
 
 
 @pytest.mark.integration
@@ -196,9 +181,7 @@ async def test_preview_against_a_pasted_sample() -> None:
                 db=s,
             )
             assert result["status"] == "extracted"
-            assert result["prediction"] == (
-                '["T1003.001","T1053.005","T1059.001","T1105","T1574.002"]'
-            )
+            assert result["prediction"] == ('["T1003.001","T1053.005","T1059.001","T1105","T1574.002"]')
             assert result["item_count"] == 5
     finally:
         await cleanup()
@@ -212,9 +195,7 @@ async def test_preview_reports_a_typed_failure() -> None:
             admin, evaluation, agent_id = await _seed(s)
             result = await evaluations_api.preview_extractor(
                 evaluation_id=str(evaluation.id),
-                body=_request(
-                    agent_id, LABEL_CHAIN, sample={"agent_output": "not json"}
-                ),
+                body=_request(agent_id, LABEL_CHAIN, sample={"agent_output": "not json"}),
                 user=admin,
                 db=s,
             )
@@ -234,9 +215,7 @@ async def test_preview_refuses_an_agent_not_on_the_evaluation() -> None:
             with pytest.raises(HTTPException) as exc:
                 await evaluations_api.preview_extractor(
                     evaluation_id=str(evaluation.id),
-                    body=_request(
-                        uuid.uuid4(), LABEL_CHAIN, sample={"agent_output": "{}"}
-                    ),
+                    body=_request(uuid.uuid4(), LABEL_CHAIN, sample={"agent_output": "{}"}),
                     user=admin,
                     db=s,
                 )
@@ -265,18 +244,14 @@ async def test_preview_refuses_a_result_from_another_evaluation_or_agent() -> No
             )
             s.add(foreign_run)
             await s.flush()
-            foreign_result = EvaluationResult(
-                run_id=foreign_run.id, agent_output="{}", score=0.0, sub_scores={}
-            )
+            foreign_result = EvaluationResult(run_id=foreign_run.id, agent_output="{}", score=0.0, sub_scores={})
             s.add(foreign_result)
             await s.commit()
 
             with pytest.raises(HTTPException) as exc:
                 await evaluations_api.preview_extractor(
                     evaluation_id=str(evaluation.id),
-                    body=_request(
-                        agent_id, LABEL_CHAIN, result_id=str(foreign_result.id)
-                    ),
+                    body=_request(agent_id, LABEL_CHAIN, result_id=str(foreign_result.id)),
                     user=admin,
                     db=s,
                 )
@@ -295,9 +270,7 @@ async def test_preview_refuses_an_incompatible_family() -> None:
             with pytest.raises(HTTPException) as exc:
                 await evaluations_api.preview_extractor(
                     evaluation_id=str(evaluation.id),
-                    body=_request(
-                        agent_id, LABEL_CHAIN, sample={"agent_output": "{}"}
-                    ),
+                    body=_request(agent_id, LABEL_CHAIN, sample={"agent_output": "{}"}),
                     user=admin,
                     db=s,
                 )
@@ -318,18 +291,14 @@ async def test_preview_persists_nothing() -> None:
 
             async def counts() -> tuple[int, int]:
                 runs = await s.execute(select(func.count()).select_from(EvaluationRun))
-                results = await s.execute(
-                    select(func.count()).select_from(EvaluationResult)
-                )
+                results = await s.execute(select(func.count()).select_from(EvaluationResult))
                 return int(runs.scalar_one()), int(results.scalar_one())
 
             before = await counts()
             for _ in range(10):
                 await evaluations_api.preview_extractor(
                     evaluation_id=str(evaluation.id),
-                    body=_request(
-                        agent_id, LABEL_CHAIN, sample={"agent_output": "{}"}
-                    ),
+                    body=_request(agent_id, LABEL_CHAIN, sample={"agent_output": "{}"}),
                     user=admin,
                     db=s,
                 )
@@ -358,9 +327,7 @@ async def test_no_payload_reaches_errors_or_logs(caplog) -> None:
                     db=s,
                 )
             assert sentinel not in repr(result)
-            assert all(
-                sentinel not in record.getMessage() for record in caplog.records
-            )
+            assert all(sentinel not in record.getMessage() for record in caplog.records)
     finally:
         await cleanup()
 
@@ -388,9 +355,7 @@ async def test_extractor_add_edit_and_remove() -> None:
 
             assert await stored() is None
 
-            await apply_agent_extractors(
-                s, evaluation.id, {str(agent_id): LABEL_CHAIN}
-            )
+            await apply_agent_extractors(s, evaluation.id, {str(agent_id): LABEL_CHAIN})
             await s.commit()
             assert await stored() == LABEL_CHAIN
 
@@ -442,9 +407,7 @@ async def test_preview_is_not_visible_to_a_user_who_does_not_own_the_evaluation(
             with pytest.raises(HTTPException) as exc:
                 await evaluations_api.preview_extractor(
                     evaluation_id=str(evaluation.id),
-                    body=_request(
-                        agent_id, LABEL_CHAIN, sample={"agent_output": "{}"}
-                    ),
+                    body=_request(agent_id, LABEL_CHAIN, sample={"agent_output": "{}"}),
                     user=stranger,
                     db=s,
                 )
@@ -469,9 +432,7 @@ async def test_preview_on_a_company_managed_evaluation_requires_an_admin() -> No
             with pytest.raises(HTTPException) as exc:
                 await evaluations_api.preview_extractor(
                     evaluation_id=str(evaluation.id),
-                    body=_request(
-                        agent_id, LABEL_CHAIN, sample={"agent_output": "{}"}
-                    ),
+                    body=_request(agent_id, LABEL_CHAIN, sample={"agent_output": "{}"}),
                     user=non_admin,
                     db=s,
                 )
@@ -495,9 +456,7 @@ async def _seed_result(session, evaluation, agent_id, *, output: str = "{}"):
     )
     session.add(run)
     await session.flush()
-    result = EvaluationResult(
-        run_id=run.id, agent_output=output, score=0.0, sub_scores={}
-    )
+    result = EvaluationResult(run_id=run.id, agent_output=output, score=0.0, sub_scores={})
     session.add(result)
     await session.commit()
     return result
@@ -542,7 +501,9 @@ async def test_sample_results_name_the_entry_with_data_not_an_english_label() ->
             dataset = Dataset(name="ds")
             s.add(dataset)
             await s.flush()
-            described = DatasetEntry(dataset_id=dataset.id, position=0, description="Phishing mail", expected_answer="a")
+            described = DatasetEntry(
+                dataset_id=dataset.id, position=0, description="Phishing mail", expected_answer="a"
+            )
             plain = DatasetEntry(dataset_id=dataset.id, position=4, expected_answer="b")
             s.add_all([described, plain])
             await s.flush()
@@ -657,9 +618,7 @@ class _StatementCounter:
 
 async def _seed_run_with_results(session, evaluation, agent_id, *, failures: int, total: int):
     from app.services.evaluation.extraction.failures import (
-        ExtractionFailure,
-        failure_metric_blob,
-    )
+        ExtractionFailure, failure_metric_blob)
 
     run = EvaluationRun(
         evaluation_id=evaluation.id,
@@ -676,9 +635,7 @@ async def _seed_run_with_results(session, evaluation, agent_id, *, failures: int
         if failed:
             details["metric_results"].update(
                 failure_metric_blob(
-                    ExtractionFailure(
-                        reason="selection_empty", message="nothing selected"
-                    ),
+                    ExtractionFailure(reason="selection_empty", message="nothing selected"),
                     agent_id=str(agent_id),
                 )
             )
@@ -737,7 +694,8 @@ async def test_the_run_level_failure_count_costs_no_additional_query() -> None:
 @pytest.mark.integration
 async def test_the_failure_blob_reaches_the_api_response() -> None:
     """The extraction failure record reaches the API response."""
-    from app.services.evaluation.extraction.failures import EXTRACTION_FAILED_KEY
+    from app.services.evaluation.extraction.failures import \
+        EXTRACTION_FAILED_KEY
 
     sm, cleanup = await _make_db()
     try:
@@ -789,9 +747,7 @@ async def test_family_and_extractors_change_together_in_one_request() -> None:
             admin, evaluation, agent_id = await _seed(s, family="CLASSIFICATION")
             # The agent currently holds a label_set extractor, valid only for
             # CLASSIFICATION.
-            await evaluations_api.apply_agent_extractors(
-                s, evaluation.id, {str(agent_id): LABEL_CHAIN}
-            )
+            await evaluations_api.apply_agent_extractors(s, evaluation.id, {str(agent_id): LABEL_CHAIN})
             await s.commit()
 
             await evaluations_api.update_evaluation(
@@ -820,9 +776,7 @@ async def test_family_change_alone_still_refuses_an_orphaned_extractor() -> None
     try:
         async with sm() as s:
             admin, evaluation, agent_id = await _seed(s, family="CLASSIFICATION")
-            await evaluations_api.apply_agent_extractors(
-                s, evaluation.id, {str(agent_id): LABEL_CHAIN}
-            )
+            await evaluations_api.apply_agent_extractors(s, evaluation.id, {str(agent_id): LABEL_CHAIN})
             await s.commit()
 
             with pytest.raises(HTTPException) as exc:
@@ -847,9 +801,7 @@ async def test_applying_an_unlinked_agent_raises_rather_than_no_op() -> None:
         async with sm() as s:
             _, evaluation, _agent_id = await _seed(s)
             with pytest.raises(ValueError, match="not linked"):
-                await evaluations_api.apply_agent_extractors(
-                    s, evaluation.id, {str(uuid.uuid4()): LABEL_CHAIN}
-                )
+                await evaluations_api.apply_agent_extractors(s, evaluation.id, {str(uuid.uuid4()): LABEL_CHAIN})
     finally:
         await cleanup()
 
@@ -941,9 +893,7 @@ async def test_editing_an_extractor_does_not_alter_results_already_recorded() ->
     try:
         async with sm() as s:
             admin, evaluation, agent_id = await _seed(s)
-            await evaluations_api.apply_agent_extractors(
-                s, evaluation.id, {str(agent_id): LABEL_CHAIN}
-            )
+            await evaluations_api.apply_agent_extractors(s, evaluation.id, {str(agent_id): LABEL_CHAIN})
             run = await _seed_run_with_results(s, evaluation, agent_id, failures=1, total=3)
 
         async with sm() as s:
@@ -951,9 +901,7 @@ async def test_editing_an_extractor_does_not_alter_results_already_recorded() ->
 
         async with sm() as s:
             edited = {**LABEL_CHAIN, "operations": [{"op": "parse_json"}, {"op": "object_keys"}, {"op": "dedupe_sort"}]}
-            await evaluations_api.apply_agent_extractors(
-                s, evaluation.id, {str(agent_id): edited}
-            )
+            await evaluations_api.apply_agent_extractors(s, evaluation.id, {str(agent_id): edited})
             await s.commit()
 
         async with sm() as s:
@@ -964,8 +912,6 @@ async def test_editing_an_extractor_does_not_alter_results_already_recorded() ->
         assert stored[str(agent_id)]["operations"] == edited["operations"]
         # ...and nothing already recorded moved.
         assert after["extraction_failure_count"] == before["extraction_failure_count"]
-        assert [r["execution_details"] for r in after["results"]] == [
-            r["execution_details"] for r in before["results"]
-        ]
+        assert [r["execution_details"] for r in after["results"]] == [r["execution_details"] for r in before["results"]]
     finally:
         await cleanup()

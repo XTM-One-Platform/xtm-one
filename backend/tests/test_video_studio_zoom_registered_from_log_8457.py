@@ -18,7 +18,6 @@ from __future__ import annotations
 import math
 
 import numpy as np
-
 from app.services.video_studio import scroll_pacing
 
 SHAPE = (240, 320)
@@ -72,7 +71,9 @@ def test_a_pair_its_pixels_did_not_register_takes_the_zoom_the_wheel_log_implies
     levels = [[(1, picture)] for picture in (first, second, third)]
     still = [np.zeros(SHAPE, dtype=bool)]
     # The wheel's delta: 100 for the first pair, 200 for the second (ln 1.21 = 2 ln 1.1).
-    scroll = scroll_pacing.Scroll(span=(0.0, 2.0), log=[(0.0, 0.0), (1.0, 100.0), (2.0, 300.0)], scroller="canvas", progress="wheel")
+    scroll = scroll_pacing.Scroll(
+        span=(0.0, 2.0), log=[(0.0, 0.0), (1.0, 100.0), (2.0, 300.0)], scroller="canvas", progress="wheel"
+    )
     filled, count = scroll_pacing.implied_zooms([one, None], scroll, [0.0, 1.0, 2.0], levels, still)
     assert count == 1
     implied = filled[1]
@@ -80,7 +81,10 @@ def test_a_pair_its_pixels_did_not_register_takes_the_zoom_the_wheel_log_implies
     assert math.isclose(implied.tx, two.tx, abs_tol=0.5) and math.isclose(implied.ty, two.ty, abs_tol=0.5), implied
     # A transform log is the ln of the scale itself.
     by_transform = scroll_pacing.Scroll(
-        span=(0.0, 2.0), log=[(0.0, 0.0), (1.0, math.log(1.1)), (2.0, math.log(1.1 * 1.21))], scroller="canvas", progress="transform"
+        span=(0.0, 2.0),
+        log=[(0.0, 0.0), (1.0, math.log(1.1)), (2.0, math.log(1.1 * 1.21))],
+        scroller="canvas",
+        progress="transform",
     )
     filled, count = scroll_pacing.implied_zooms([one, None], by_transform, [0.0, 1.0, 2.0], levels, still)
     assert count == 1 and math.isclose(filled[1].scale, 1.21, rel_tol=1e-3)
@@ -93,7 +97,9 @@ def test_a_pair_the_implied_zoom_draws_no_closer_stays_unregistered():
     # The third keyframe is another picture: no zoom explains it.
     levels = [[(1, picture)] for picture in (first, second, _noise(3))]
     still = [np.zeros(SHAPE, dtype=bool)]
-    scroll = scroll_pacing.Scroll(span=(0.0, 2.0), log=[(0.0, 0.0), (1.0, 100.0), (2.0, 200.0)], scroller="canvas", progress="wheel")
+    scroll = scroll_pacing.Scroll(
+        span=(0.0, 2.0), log=[(0.0, 0.0), (1.0, 100.0), (2.0, 200.0)], scroller="canvas", progress="wheel"
+    )
     filled, count = scroll_pacing.implied_zooms([one, None], scroll, [0.0, 1.0, 2.0], levels, still)
     assert count == 0 and filled == [one, None]
     # Nothing registered to scale the wheel by, or nothing to fill: unchanged.

@@ -46,17 +46,14 @@ import uuid
 from collections.abc import Collection
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import func, select
-
 from app.core.config import settings as app_settings
 from app.models.a2a import A2AClientTarget
+from sqlalchemy import func, select
 
 logger = logging.getLogger(__name__)
 
 
-async def due_targets(
-    db, *, limit: int, exclude: Collection[uuid.UUID] = ()
-) -> list:
+async def due_targets(db, *, limit: int, exclude: Collection[uuid.UUID] = ()) -> list:
     """Partner AGENTS whose verdict has aged past the threshold.
 
     One row per card, not per registration: a partner exposing three agents
@@ -71,12 +68,9 @@ async def due_targets(
     ``exclude`` names rows this cycle already handled: a verification that
     raised stamped nothing, so the row is still due.
     """
-    threshold = datetime.now(UTC) - timedelta(
-        seconds=app_settings.a2a_client_verdict_staleness_seconds
-    )
+    threshold = datetime.now(UTC) - timedelta(seconds=app_settings.a2a_client_verdict_staleness_seconds)
     stmt = select(A2AClientTarget).where(
-        (A2AClientTarget.last_verified_at.is_(None))
-        | (A2AClientTarget.last_verified_at < threshold),
+        (A2AClientTarget.last_verified_at.is_(None)) | (A2AClientTarget.last_verified_at < threshold),
     )
     if exclude:
         stmt = stmt.where(A2AClientTarget.id.not_in(list(exclude)))
@@ -96,10 +90,8 @@ async def sweep_once(db, *, limit: int = 25) -> int:
     first, so no registration can be starved by a busier neighbour. One row
     per transaction — see the module docstring.
     """
-    from app.a2a.client.registration import (
-        discover_partner_agents,
-        verify_registration,
-    )
+    from app.a2a.client.registration import (discover_partner_agents,
+                                             verify_registration)
     from app.api.v1.platform import is_chat_enabled
     from app.models.integration import Integration
 
@@ -124,9 +116,7 @@ async def sweep_once(db, *, limit: int = 25) -> int:
         await db.commit()
         try:
             integration = (
-                await db.execute(
-                    select(Integration).where(Integration.id == integration_id)
-                )
+                await db.execute(select(Integration).where(Integration.id == integration_id))
             ).scalar_one_or_none()
             if integration is not None:
                 # Once per integration per cycle, before its targets are
@@ -182,9 +172,7 @@ def owed_cancel_cutoff():
     rather than configured, like ``callbacks.claim_cutoff``: it bounds the same
     network work it protects.
     """
-    return datetime.now(UTC) - timedelta(
-        seconds=app_settings.a2a_client_delegation_ceiling_seconds
-    )
+    return datetime.now(UTC) - timedelta(seconds=app_settings.a2a_client_delegation_ceiling_seconds)
 
 
 def owed_cancel_cycle_budget() -> float:
@@ -202,9 +190,7 @@ def owed_cancel_cycle_budget() -> float:
 _OWED_CANCEL_BATCH = 25
 
 
-async def reissue_owed_cancels(
-    db, *, limit: int | None = None, budget_seconds: float | None = None
-) -> int:
+async def reissue_owed_cancels(db, *, limit: int | None = None, budget_seconds: float | None = None) -> int:
     """Tell partners about cancels a hard crash interrupted. Returns how many.
 
     ``cascade_cancel`` and the conversation cascade commit ``cancel_pending_at``
@@ -279,9 +265,7 @@ async def reissue_owed_cancels(
             stmt = select(A2ADelegation.id).where(*owed)
             if failed:
                 stmt = stmt.where(A2ADelegation.id.not_in(list(failed)))
-            stmt = stmt.order_by(A2ADelegation.cancel_pending_at.asc()).limit(
-                _OWED_CANCEL_BATCH
-            )
+            stmt = stmt.order_by(A2ADelegation.cancel_pending_at.asc()).limit(_OWED_CANCEL_BATCH)
             batch = list((await db.execute(stmt)).scalars().all())
             if not batch:
                 break
@@ -290,9 +274,7 @@ async def reissue_owed_cancels(
         row = (
             (
                 await db.execute(
-                    select(A2ADelegation)
-                    .where(A2ADelegation.id == row_id, *owed)
-                    .with_for_update(skip_locked=True)
+                    select(A2ADelegation).where(A2ADelegation.id == row_id, *owed).with_for_update(skip_locked=True)
                 )
             )
             .scalars()
@@ -343,9 +325,7 @@ async def collect_overdue(db, *, limit: int = 25) -> int:
     if not await is_chat_enabled(db):
         return 0
 
-    cutoff = datetime.now(UTC) - timedelta(
-        seconds=app_settings.a2a_client_floor_interval_seconds
-    )
+    cutoff = datetime.now(UTC) - timedelta(seconds=app_settings.a2a_client_floor_interval_seconds)
     # Measured from when this delegation last started being outstanding: its
     # submission, or the re-open that revived it. Not from the last time the
     # partner said something — a collect that comes back "working" resets
@@ -353,9 +333,7 @@ async def collect_overdue(db, *, limit: int = 25) -> int:
     # talkative the partner is. The re-open counts because a revived row
     # carries a ``submitted_at`` older than any cutoff, and would otherwise be
     # re-abandoned on the next cycle.
-    heard_from = func.coalesce(
-        A2ADelegation.reopened_at, A2ADelegation.submitted_at
-    )
+    heard_from = func.coalesce(A2ADelegation.reopened_at, A2ADelegation.submitted_at)
     rows = (
         (
             await db.execute(
@@ -392,9 +370,7 @@ async def collect_overdue(db, *, limit: int = 25) -> int:
                 # the re-open. Ended here, or the floor re-collects it every
                 # cycle for as long as it lives and its caller waits on an
                 # answer nothing will bring.
-                await callback_svc.conclude_abandoned(
-                    db, row, mechanism=MECHANISM_ASKED
-                )
+                await callback_svc.conclude_abandoned(db, row, mechanism=MECHANISM_ASKED)
                 collected += 1
                 continue
             # The floor asks the partner; nothing called back, whatever this
@@ -412,7 +388,8 @@ async def collect_overdue(db, *, limit: int = 25) -> int:
             collected += 1
         except Exception:
             logger.warning(
-                "a2a.client: floor could not collect delegation %s", row.id,
+                "a2a.client: floor could not collect delegation %s",
+                row.id,
                 exc_info=True,
             )
     return collected

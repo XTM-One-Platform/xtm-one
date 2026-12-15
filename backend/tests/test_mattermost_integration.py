@@ -12,13 +12,13 @@ import json
 
 import httpx
 import pytest
-
 from app.api.v1.integration_catalog import PROVIDER_CATALOG, build_dummy_token
 from app.integrations.http import operator_base_url
 from app.integrations.providers import mattermost
 from app.integrations.providers.mattermost import build_tools, mattermost_api
 from app.services.integration_read_only import integration_tool_access
-from app.services.integration_tools import PROVIDER_TOOLS, _SafeIntegrationExecutor
+from app.services.integration_tools import (PROVIDER_TOOLS,
+                                            _SafeIntegrationExecutor)
 
 _BASE = "https://chat.example.com"
 _API = f"{_BASE}/api/v4"

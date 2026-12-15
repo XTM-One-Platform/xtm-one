@@ -44,10 +44,7 @@ def notifications_definition() -> ToolDefinition:
     """The tool's definition, in the coordination group."""
     return ToolDefinition(
         name=TOOL_NAME,
-        description=(
-            "The bell of the person you act for: waiting "
-            "decisions first, then newest. Marks nothing read."
-        ),
+        description=("The bell of the person you act for: waiting decisions first, then newest. Marks nothing read."),
         input_schema={
             "type": "object",
             "properties": {
@@ -80,7 +77,8 @@ def dismiss_definition() -> ToolDefinition:
 
 def is_decision_entry(item: dict[str, Any]) -> bool:
     """A bell entry an agent may never dismiss: a decision kind or a waiting work item."""
-    from app.services.notification_feed import DECISION_KINDS, WORK_ITEM_WAITING_PREFIX
+    from app.services.notification_feed import (DECISION_KINDS,
+                                                WORK_ITEM_WAITING_PREFIX)
 
     return (
         str(item.get("kind") or "") in DECISION_KINDS
@@ -96,7 +94,9 @@ def build_dismiss_my_notifications(user_id: str | None, agent_id: str | None = N
         from app.core.database import async_session
         from app.models.user import User
         from app.services.audit import log_audit
-        from app.services.notification_feed import build_feed, load_read_state, save_read_state
+        from app.services.notification_feed import (build_feed,
+                                                    load_read_state,
+                                                    save_read_state)
 
         try:
             uid = uuid.UUID(str(user_id))

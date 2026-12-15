@@ -10,7 +10,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_ticketing as ct
 from app.services.organization.profile import TicketingSync
 

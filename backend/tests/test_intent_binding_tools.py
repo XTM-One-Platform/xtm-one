@@ -15,19 +15,12 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.api.v1 import mcp_xtm
 from app.services import intent_binding_writes as writes
 from app.services.builtin_tool_wiring import sub_suite_functions
 from app.services.builtin_tools.intent_bindings import (
-    BIND_TOOL,
-    INTENT_BINDING_TOOL_NAMES,
-    LIST_TOOL,
-    UNBIND_TOOL,
-    binding_line,
-    build_intent_binding_tools,
-    catalog_eligibility,
-)
+    BIND_TOOL, INTENT_BINDING_TOOL_NAMES, LIST_TOOL, UNBIND_TOOL, binding_line,
+    build_intent_binding_tools, catalog_eligibility)
 from app.services.tool_classification import infer_tool_type
 
 

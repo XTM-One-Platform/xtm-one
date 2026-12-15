@@ -7,17 +7,12 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
-from app.services.health.findings import (
-    MAX_EVIDENCE_IDS,
-    Evidence,
-    FindingError,
-    clip_text,
-    fingerprint,
-    merge_evidence,
-    normalize_pattern_key,
-)
-from app.services.health.variants import MAX_VARIANT_CHARS, VariantError, check_variant, placeholders
+from app.services.health.findings import (MAX_EVIDENCE_IDS, Evidence,
+                                          FindingError, clip_text, fingerprint,
+                                          merge_evidence,
+                                          normalize_pattern_key)
+from app.services.health.variants import (MAX_VARIANT_CHARS, VariantError,
+                                          check_variant, placeholders)
 
 AGENT = uuid.UUID("11111111-1111-1111-1111-111111111111")
 

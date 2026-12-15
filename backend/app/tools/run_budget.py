@@ -85,25 +85,16 @@ from decimal import Decimal
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.llm.base import usage_legs
-from app.services.budget_policy import (
-    LIMIT_SPECS as BUDGET_LIMIT_SPECS,
-)
-from app.services.budget_policy import (
-    BudgetOverrides,
-    resolve_effective,
-)
-from app.services.tracing.cost_calculator import (
-    ModelPrice,
-    calculate_costs,
-    price_usage,
-    reported_total_tokens,
-    resolve_model_price,
-    resolve_model_price_any,
-    unaccounted_token_rate,
-)
+from app.services.budget_policy import LIMIT_SPECS as BUDGET_LIMIT_SPECS
+from app.services.budget_policy import BudgetOverrides, resolve_effective
+from app.services.tracing.cost_calculator import (ModelPrice, calculate_costs,
+                                                  price_usage,
+                                                  reported_total_tokens,
+                                                  resolve_model_price,
+                                                  resolve_model_price_any,
+                                                  unaccounted_token_rate)
+from sqlalchemy.ext.asyncio import AsyncSession
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from app.llm.base import BaseLLMProvider
@@ -252,10 +243,7 @@ class ModelDowngrade:
     violation: BudgetViolation
 
     def log_detail(self) -> str:
-        return (
-            f"model downgraded {self.from_model or 'default'} -> {self.to_model} "
-            f"({self.violation.log_detail()})"
-        )
+        return f"model downgraded {self.from_model or 'default'} -> {self.to_model} ({self.violation.log_detail()})"
 
 
 def _usage_int(value: object) -> int:
@@ -396,12 +384,7 @@ class RunBudget:
         also the only dimension a downgrade can help with, so the fallback is
         only relevant while cost is actually enforced.
         """
-        return (
-            self._downgrade is None
-            and self.fallback is not None
-            and self.fallback.usable
-            and self.enforces_cost
-        )
+        return self._downgrade is None and self.fallback is not None and self.fallback.usable and self.enforces_cost
 
     @property
     def stopped_by(self) -> BudgetViolation | None:
@@ -479,10 +462,7 @@ class RunBudget:
             " so the closing synthesis stays affordable)"
         )
         if self.fallback is not None and self.fallback.usable:
-            suffix += (
-                f", downgrades to {self.fallback.model_id} once the cost gate "
-                "is reached instead of stopping"
-            )
+            suffix += f", downgrades to {self.fallback.model_id} once the cost gate is reached instead of stopping"
         return ", ".join(parts) + suffix
 
     def snapshot(self) -> dict[str, float | int | str | None]:
@@ -497,12 +477,8 @@ class RunBudget:
             "elapsed_seconds": round(self.elapsed_seconds, 3),
             "max_duration_seconds": self.max_duration_seconds,
             "cost_enforced": self.enforces_cost,
-            "fallback_model": (
-                self.fallback.model_id if self.fallback is not None else None
-            ),
-            "downgraded_to": (
-                self._downgrade.to_model if self._downgrade is not None else None
-            ),
+            "fallback_model": (self.fallback.model_id if self.fallback is not None else None),
+            "downgraded_to": (self._downgrade.to_model if self._downgrade is not None else None),
         }
 
     # ── Cost estimation ──────────────────────────────────────────────────
@@ -559,12 +535,8 @@ class RunBudget:
         the violation of its full allowance.
         """
         tokens = max(0, int(estimated_input_tokens)) + max(0, int(max_output_tokens))
-        cost = self.estimate_call_cost(
-            input_tokens=estimated_input_tokens, output_tokens=max_output_tokens
-        )
-        violation = self._first_violation(
-            projected_cost=cost, projected_tokens=tokens, final=final
-        )
+        cost = self.estimate_call_cost(input_tokens=estimated_input_tokens, output_tokens=max_output_tokens)
+        violation = self._first_violation(projected_cost=cost, projected_tokens=tokens, final=final)
         output_tokens = max(0, int(max_output_tokens))
         if violation is not None and min_output_tokens is not None:
             fitted = self.affordable_output_tokens(
@@ -577,9 +549,7 @@ class RunBudget:
                 violation = None
                 output_tokens = fitted
                 tokens = max(0, int(estimated_input_tokens)) + fitted
-                cost = self.estimate_call_cost(
-                    input_tokens=estimated_input_tokens, output_tokens=fitted
-                )
+                cost = self.estimate_call_cost(input_tokens=estimated_input_tokens, output_tokens=fitted)
         reservation = CallReservation(
             id=uuid.uuid4().hex[:12],
             cost_usd=cost,
@@ -659,9 +629,7 @@ class RunBudget:
         if costs is not None:
             self._spent_cost += costs.total_cost
             if costs.estimated_tokens > 0:
-                self._note_unaccounted_tokens(
-                    costs.estimated_tokens, total_only=costs.priced_tokens <= 0
-                )
+                self._note_unaccounted_tokens(costs.estimated_tokens, total_only=costs.priced_tokens <= 0)
 
     def _note_unaccounted_tokens(self, tokens: int, *, total_only: bool) -> None:
         """Log, once per run, that tokens only the total accounts for were priced.
@@ -792,16 +760,13 @@ class RunBudget:
         return (
             self._first_violation(
                 projected_cost=repriced,
-                projected_tokens=max(0, int(estimated_input_tokens))
-                + max(0, int(max_output_tokens)),
+                projected_tokens=max(0, int(estimated_input_tokens)) + max(0, int(max_output_tokens)),
                 final=final,
             )
             is None
         )
 
-    def commit_downgrade(
-        self, violation: BudgetViolation, *, from_model: str | None = None
-    ) -> ModelDowngrade:
+    def commit_downgrade(self, violation: BudgetViolation, *, from_model: str | None = None) -> ModelDowngrade:
         """Switch the run to the fallback model for good.
 
         **Re-prices the rest of the run**: every later reservation and every
@@ -816,12 +781,10 @@ class RunBudget:
         """
         if not self.fallback_available or self.fallback is None:
             raise RuntimeError(
-                "commit_downgrade() called with no usable fallback model "
-                "(check RunBudget.fallback_available first)"
+                "commit_downgrade() called with no usable fallback model (check RunBudget.fallback_available first)"
             )
         self._downgrade = ModelDowngrade(
-            from_model=from_model
-            or (self.price.model_id if self.price is not None else None),
+            from_model=from_model or (self.price.model_id if self.price is not None else None),
             to_model=self.fallback.model_id,
             violation=violation,
         )
@@ -886,9 +849,7 @@ class RunBudget:
             projected = spent + float(self._reserved_cost()) + float(projected_cost)
             gate = self.max_cost_usd * headroom
             if projected > gate:
-                return BudgetViolation(
-                    BudgetDimension.COST, spent, projected, self.max_cost_usd, gate
-                )
+                return BudgetViolation(BudgetDimension.COST, spent, projected, self.max_cost_usd, gate)
 
         if self.max_total_tokens is not None:
             spent_tokens = float(self._spent_tokens)
@@ -943,9 +904,7 @@ class RunBudget:
 
         return None
 
-    def _warning_message(
-        self, dimension: BudgetDimension, spent: float, limit: float
-    ) -> str:
+    def _warning_message(self, dimension: BudgetDimension, spent: float, limit: float) -> str:
         pct = 100.0 * spent / limit if limit else 100.0
         if dimension is BudgetDimension.COST:
             detail = f"${spent:.4f} of the ${limit:.4f} cost budget"
@@ -975,9 +934,7 @@ def budget_configured(overrides: BudgetOverrides | None = None) -> bool:
     budget on a deployment that never set a global one.
     """
     effective = resolve_effective(overrides)
-    return any(
-        getattr(effective, spec.key) is not None for spec in BUDGET_LIMIT_SPECS
-    )
+    return any(getattr(effective, spec.key) is not None for spec in BUDGET_LIMIT_SPECS)
 
 
 def build_run_budget(
@@ -1005,9 +962,7 @@ def build_run_budget(
     """
     effective = resolve_effective(overrides)
 
-    if not any(
-        getattr(effective, spec.key) is not None for spec in BUDGET_LIMIT_SPECS
-    ):
+    if not any(getattr(effective, spec.key) is not None for spec in BUDGET_LIMIT_SPECS):
         return None
 
     configured_duration = _positive_or_none(effective.max_duration_seconds)
@@ -1051,9 +1006,7 @@ def build_run_budget(
     return budget
 
 
-async def resolve_budget_price(
-    db: AsyncSession, *, model_id: str | None, provider: str | None
-) -> ModelPrice | None:
+async def resolve_budget_price(db: AsyncSession, *, model_id: str | None, provider: str | None) -> ModelPrice | None:
     """Best-effort price row for a run's model, for cost enforcement.
 
     Resolved ONCE by the caller before the loop starts, so the loop itself
@@ -1124,19 +1077,13 @@ async def resolve_budget_fallback(
     if not effective.fallback_enabled:
         return None
     try:
-        from app.llm.router import (
-            resolve_fallback_model_provider,
-            resolve_model_provider,
-        )
+        from app.llm.router import (resolve_fallback_model_provider,
+                                    resolve_model_provider)
 
         target = (
-            await resolve_model_provider(
-                db, effective.fallback_model, user_id=user_id
-            )
+            await resolve_model_provider(db, effective.fallback_model, user_id=user_id)
             if effective.fallback_model
-            else await resolve_fallback_model_provider(
-                db, current_model=current_model, user_id=user_id
-            )
+            else await resolve_fallback_model_provider(db, current_model=current_model, user_id=user_id)
         )
         if target is None:
             return None
@@ -1159,13 +1106,10 @@ async def resolve_budget_fallback(
                 fallback_model,
             )
             return None
-        return BudgetFallbackModel(
-            model_id=fallback_model, price=price, provider=fallback_provider
-        )
+        return BudgetFallbackModel(model_id=fallback_model, price=price, provider=fallback_provider)
     except Exception as exc:  # pragma: no cover - defensive
         logger.warning(
-            "Could not resolve a budget fallback model (%s) — this run will "
-            "hard-stop when its cost budget is reached",
+            "Could not resolve a budget fallback model (%s) — this run will hard-stop when its cost budget is reached",
             exc,
         )
         return None
@@ -1192,23 +1136,15 @@ async def build_run_budget_for_run(
     reads the *resolved* configuration rather than the settings directly.
     """
     effective = resolve_effective(overrides)
-    if not any(
-        getattr(effective, spec.key) is not None for spec in BUDGET_LIMIT_SPECS
-    ):
+    if not any(getattr(effective, spec.key) is not None for spec in BUDGET_LIMIT_SPECS):
         return None
     _cost_bounded = effective.max_cost_usd is not None
-    price = (
-        await resolve_budget_price(db, model_id=model_id, provider=provider)
-        if _cost_bounded
-        else None
-    )
+    price = await resolve_budget_price(db, model_id=model_id, provider=provider) if _cost_bounded else None
     # A downgrade only ever helps the COST dimension, and only when cost is
     # actually enforceable for the primary — so nothing is resolved (and no
     # query issued) for a token / tool-call / duration-only budget.
     fallback = (
-        await resolve_budget_fallback(
-            db, current_model=model_id, overrides=overrides, user_id=user_id
-        )
+        await resolve_budget_fallback(db, current_model=model_id, overrides=overrides, user_id=user_id)
         if _cost_bounded and price is not None
         else None
     )

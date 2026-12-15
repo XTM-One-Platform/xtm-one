@@ -11,18 +11,15 @@ tracker, integration endpoints, metrics).
 from __future__ import annotations
 
 import pytest
-
-from app.integrations.providers.crowdsec import (
-    CrowdSecIntegration,
-    build_crowdsec_headers,
-    build_tools,
-    parse_crowdsec_token,
-)
+from app.integrations.providers.crowdsec import CrowdSecIntegration
 from app.integrations.providers.crowdsec import allowlists as allowlists_module
 from app.integrations.providers.crowdsec import blocklists as blocklists_module
+from app.integrations.providers.crowdsec import (build_crowdsec_headers,
+                                                 build_tools)
 from app.integrations.providers.crowdsec import console as console_module
 from app.integrations.providers.crowdsec import cti as cti_module
 from app.integrations.providers.crowdsec import decisions as decisions_module
+from app.integrations.providers.crowdsec import parse_crowdsec_token
 from app.integrations.providers.crowdsec import tracker as tracker_module
 from app.services.integration_tools import _SafeIntegrationExecutor
 
@@ -191,24 +188,12 @@ async def test_missing_cti_key_degrades_with_actionable_error(monkeypatch):
 async def test_missing_service_key_degrades_with_actionable_error(monkeypatch):
     _forbid_requests(monkeypatch, _ALL_MODULES)
     handlers, _ = _build(f"{_CTI_KEY}||")
-    assert "Service API key is not configured" in await handlers[
-        "get_crowdsec_service_info"
-    ]()
-    assert "Service API key is not configured" in await handlers[
-        "list_crowdsec_decisions"
-    ]()
-    assert "Service API key is not configured" in await handlers[
-        "list_crowdsec_blocklists"
-    ]()
-    assert "Service API key is not configured" in await handlers[
-        "manage_crowdsec_allowlist"
-    ](action="list")
-    assert "Service API key is not configured" in await handlers[
-        "list_crowdsec_cves"
-    ]()
-    assert "Service API key is not configured" in await handlers[
-        "get_crowdsec_remediation_metrics"
-    ]()
+    assert "Service API key is not configured" in await handlers["get_crowdsec_service_info"]()
+    assert "Service API key is not configured" in await handlers["list_crowdsec_decisions"]()
+    assert "Service API key is not configured" in await handlers["list_crowdsec_blocklists"]()
+    assert "Service API key is not configured" in await handlers["manage_crowdsec_allowlist"](action="list")
+    assert "Service API key is not configured" in await handlers["list_crowdsec_cves"]()
+    assert "Service API key is not configured" in await handlers["get_crowdsec_remediation_metrics"]()
 
 
 # ---------------------------------------------------------------------------
@@ -378,12 +363,8 @@ async def test_search_validates_query_and_since(monkeypatch):
     _forbid_requests(monkeypatch)
     handlers, _ = _build()
     assert "Error" in await handlers["search_crowdsec_ips"](query="  ")
-    assert "Error" in await handlers["search_crowdsec_ips"](
-        query="reputation:malicious", since="yesterday"
-    )
-    assert "Error" in await handlers["search_crowdsec_ips"](
-        query="reputation:malicious", since="7w"
-    )
+    assert "Error" in await handlers["search_crowdsec_ips"](query="reputation:malicious", since="yesterday")
+    assert "Error" in await handlers["search_crowdsec_ips"](query="reputation:malicious", since="7w")
 
 
 # ---------------------------------------------------------------------------
@@ -398,9 +379,7 @@ async def test_batch_lookup_joins_ips_and_reports_not_found(monkeypatch):
         {"items": [_FULL_CTI_PAYLOAD], "total": 1, "not_found": 1},
     )
     handlers, _ = _build()
-    result = await handlers["lookup_crowdsec_ips"](
-        ips=["185.220.101.34", "10.0.0.1", "not-an-ip"]
-    )
+    result = await handlers["lookup_crowdsec_ips"](ips=["185.220.101.34", "10.0.0.1", "not-an-ip"])
 
     assert captured["params"] == {"ips": "185.220.101.34,10.0.0.1"}
     assert "185.220.101.34" in result
@@ -414,9 +393,7 @@ async def test_batch_lookup_validates_before_any_request(monkeypatch):
     handlers, _ = _build()
     assert "Error" in await handlers["lookup_crowdsec_ips"](ips=[])
     assert "Error" in await handlers["lookup_crowdsec_ips"](ips=["nope"])
-    result = await handlers["lookup_crowdsec_ips"](
-        ips=[f"10.0.{i // 250}.{i % 250}" for i in range(101)]
-    )
+    result = await handlers["lookup_crowdsec_ips"](ips=[f"10.0.{i // 250}.{i % 250}" for i in range(101)])
     assert "too many IPs" in result
 
 
@@ -527,9 +504,7 @@ async def test_list_decisions_passes_filters_and_page_footer(monkeypatch):
         module=decisions_module,
     )
     handlers, _ = _build()
-    result = await handlers["list_crowdsec_decisions"](
-        ips=["1.2.3.4"], remediation_types=["ban"]
-    )
+    result = await handlers["list_crowdsec_decisions"](ips=["1.2.3.4"], remediation_types=["ban"])
 
     assert captured["url"].endswith("/v1/decisions")
     assert captured["params"]["ips"] == ["1.2.3.4"]
@@ -541,9 +516,7 @@ async def test_list_decisions_passes_filters_and_page_footer(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_list_decisions_aggregated_switches_endpoint(monkeypatch):
-    captured = _capture(
-        monkeypatch, {"items": [], "page": 1, "pages": 1}, module=decisions_module
-    )
+    captured = _capture(monkeypatch, {"items": [], "page": 1, "pages": 1}, module=decisions_module)
     handlers, _ = _build()
     await handlers["list_crowdsec_decisions"](aggregated=True)
     assert captured["url"].endswith("/v1/decisions/aggregated")
@@ -581,9 +554,7 @@ async def test_create_decision_auto_resolves_org_target(monkeypatch):
 async def test_list_decisions_rejects_unknown_remediation_types(monkeypatch):
     _forbid_requests(monkeypatch, (decisions_module,))
     handlers, _ = _build()
-    result = await handlers["list_crowdsec_decisions"](
-        remediation_types=["ban", "nuke"]
-    )
+    result = await handlers["list_crowdsec_decisions"](remediation_types=["ban", "nuke"])
     assert "unknown remediation type(s): nuke" in result
     assert "ban, captcha, throttle" in result
 
@@ -607,14 +578,10 @@ async def test_delete_decision_guards_path_and_switches_aggregated(monkeypatch):
     _forbid_requests(monkeypatch, (decisions_module,))
     handlers, _ = _build()
     assert "Error" in await handlers["delete_crowdsec_decision"](decision_uuid="")
-    assert "Error" in await handlers["delete_crowdsec_decision"](
-        decision_uuid="a/../b"
-    )
+    assert "Error" in await handlers["delete_crowdsec_decision"](decision_uuid="a/../b")
 
     captured = _capture(monkeypatch, {}, module=decisions_module)
-    result = await handlers["delete_crowdsec_decision"](
-        decision_uuid="agg-1", aggregated=True
-    )
+    result = await handlers["delete_crowdsec_decision"](decision_uuid="agg-1", aggregated=True)
     assert captured["url"].endswith("/v1/decisions/aggregated/agg-1")
     assert captured["method"] == "delete"
     assert "permanently deleted" in result
@@ -648,12 +615,8 @@ async def test_blocklist_id_guard_rejects_non_object_ids(monkeypatch):
     _forbid_requests(monkeypatch, (blocklists_module,))
     handlers, _ = _build()
     for bad in ("", "short", "not-hex-and-way-too-long!", "a/../b"):
-        assert "blocklist_id" in await handlers["get_crowdsec_blocklist"](
-            blocklist_id=bad
-        )
-        assert "blocklist_id" in await handlers["manage_crowdsec_blocklist"](
-            action="delete", blocklist_id=bad
-        )
+        assert "blocklist_id" in await handlers["get_crowdsec_blocklist"](blocklist_id=bad)
+        assert "blocklist_id" in await handlers["manage_crowdsec_blocklist"](action="delete", blocklist_id=bad)
 
 
 @pytest.mark.asyncio
@@ -661,9 +624,7 @@ async def test_add_blocklist_ips_requires_iso_expiration(monkeypatch):
     _forbid_requests(monkeypatch, (blocklists_module,))
     handlers, _ = _build()
     add = handlers["add_crowdsec_blocklist_ips"]
-    assert "expiration" in await add(
-        blocklist_id=_BL_ID, ips=["1.2.3.4"], expiration="next week"
-    )
+    assert "expiration" in await add(blocklist_id=_BL_ID, ips=["1.2.3.4"], expiration="next week")
     assert "Error" in await add(blocklist_id=_BL_ID, ips=["nope"], expiration="")
 
     captured = _capture(monkeypatch, {}, module=blocklists_module)
@@ -716,19 +677,11 @@ async def test_manage_blocklist_validates_action_and_inputs(monkeypatch):
     _forbid_requests(monkeypatch, (blocklists_module,))
     handlers, _ = _build()
     manage = handlers["manage_crowdsec_blocklist"]
-    assert "action must be one of" in await manage(
-        action="explode", blocklist_id=_BL_ID
-    )
-    assert "entity_type" in await manage(
-        action="subscribe", blocklist_id=_BL_ID, subscriber_ids=["x"]
-    )
-    assert "subscriber_ids" in await manage(
-        action="subscribe", blocklist_id=_BL_ID, entity_type="engine"
-    )
+    assert "action must be one of" in await manage(action="explode", blocklist_id=_BL_ID)
+    assert "entity_type" in await manage(action="subscribe", blocklist_id=_BL_ID, subscriber_ids=["x"])
+    assert "subscriber_ids" in await manage(action="subscribe", blocklist_id=_BL_ID, entity_type="engine")
     assert "organization_id" in await manage(action="share", blocklist_id=_BL_ID)
-    assert "nothing to update" in (
-        await manage(action="update", blocklist_id=_BL_ID)
-    ).lower()
+    assert "nothing to update" in (await manage(action="update", blocklist_id=_BL_ID)).lower()
 
 
 @pytest.mark.asyncio
@@ -736,16 +689,12 @@ async def test_manage_blocklist_download_previews_and_caps(monkeypatch):
     lines = "\n".join(f"10.0.0.{i}" for i in range(250))
     _capture(monkeypatch, {}, module=blocklists_module, text=lines)
     handlers, _ = _build()
-    result = await handlers["manage_crowdsec_blocklist"](
-        action="download", blocklist_id=_BL_ID
-    )
+    result = await handlers["manage_crowdsec_blocklist"](action="download", blocklist_id=_BL_ID)
     assert "250 entries" in result
     assert "Showing the first 200 of 250" in result
 
     _capture(monkeypatch, {}, module=blocklists_module, text="10.0.0.1\n")
-    result = await handlers["manage_crowdsec_blocklist"](
-        action="download", blocklist_id=_BL_ID
-    )
+    result = await handlers["manage_crowdsec_blocklist"](action="download", blocklist_id=_BL_ID)
     assert "1 entry:" in result
 
 
@@ -765,9 +714,7 @@ async def test_allowlist_validates_ids_and_required_fields(monkeypatch):
     assert "allowlist_id" in await manage(action="items", allowlist_id="bad-id")
     assert "item_id" in await manage(action="delete_item", allowlist_id=_BL_ID)
     assert "'name' is required" in await manage(action="create")
-    assert "description" in await manage(
-        action="add_items", allowlist_id=_BL_ID, items=["1.2.3.4"]
-    )
+    assert "description" in await manage(action="add_items", allowlist_id=_BL_ID, items=["1.2.3.4"])
 
 
 @pytest.mark.asyncio
@@ -831,21 +778,15 @@ async def test_list_cves_passes_phase_filter(monkeypatch):
         module=tracker_module,
     )
     handlers, _ = _build()
-    result = await handlers["list_crowdsec_cves"](
-        exploitation_phase="mass_exploitation", sort_by="trending"
-    )
+    result = await handlers["list_crowdsec_cves"](exploitation_phase="mass_exploitation", sort_by="trending")
     assert captured["params"]["exploitation_phase"] == "mass_exploitation"
     assert "CVE-2024-3400" in result
     assert "mass_exploitation" in result
     assert "public exploit" in result
 
     _forbid_requests(monkeypatch, (tracker_module,))
-    assert "exploitation_phase must be one of" in await handlers["list_crowdsec_cves"](
-        exploitation_phase="apocalypse"
-    )
-    assert "sort_by must be one of" in await handlers["list_crowdsec_cves"](
-        sort_by="chaos"
-    )
+    assert "exploitation_phase must be one of" in await handlers["list_crowdsec_cves"](exploitation_phase="apocalypse")
+    assert "sort_by must be one of" in await handlers["list_crowdsec_cves"](sort_by="chaos")
 
 
 @pytest.mark.asyncio
@@ -857,15 +798,9 @@ async def test_get_cve_ips_validates_and_suggests_followups(monkeypatch):
     # still rejected before any request.
     assert "Error" in await handlers["get_crowdsec_cve_ips"](cve_id="NOT-A-CVE")
     assert "Error" in await handlers["get_crowdsec_cve"](cve_id="CVE-24-1")
-    assert "Error" in await handlers["manage_crowdsec_cve_tracking"](
-        action="timeline", cve_id="GHSA-xxxx-yyyy"
-    )
-    assert "Error" in await handlers["list_crowdsec_exploitation_events"](
-        cve_id="not-a-cve"
-    )
-    assert "Error" in await handlers["get_crowdsec_cve_ips"](
-        cve_id="CVE-2024-3400", since="fortnight"
-    )
+    assert "Error" in await handlers["manage_crowdsec_cve_tracking"](action="timeline", cve_id="GHSA-xxxx-yyyy")
+    assert "Error" in await handlers["list_crowdsec_exploitation_events"](cve_id="not-a-cve")
+    assert "Error" in await handlers["get_crowdsec_cve_ips"](cve_id="CVE-2024-3400", since="fortnight")
 
     captured = _capture(
         monkeypatch,
@@ -888,15 +823,9 @@ async def test_cve_tracking_subscribe_and_timeline_validation(monkeypatch):
     _forbid_requests(monkeypatch, (tracker_module,))
     handlers, _ = _build()
     manage = handlers["manage_crowdsec_cve_tracking"]
-    assert "action must be one of" in await manage(
-        action="warp", cve_id="CVE-2024-3400"
-    )
-    assert "integration_name" in await manage(
-        action="subscribe_integration", cve_id="CVE-2024-3400"
-    )
-    assert "timeline_days" in await manage(
-        action="timeline", cve_id="CVE-2024-3400", timeline_days=3
-    )
+    assert "action must be one of" in await manage(action="warp", cve_id="CVE-2024-3400")
+    assert "integration_name" in await manage(action="subscribe_integration", cve_id="CVE-2024-3400")
+    assert "timeline_days" in await manage(action="timeline", cve_id="CVE-2024-3400", timeline_days=3)
 
     captured = _capture(monkeypatch, {}, module=tracker_module)
     result = await manage(
@@ -926,21 +855,15 @@ async def test_tracker_vendor_stats_and_name_quoting(monkeypatch):
         module=tracker_module,
     )
     handlers, _ = _build()
-    result = await handlers["manage_crowdsec_tracker"](
-        action="get_vendor_stats", name="Palo Alto Networks"
-    )
+    result = await handlers["manage_crowdsec_tracker"](action="get_vendor_stats", name="Palo Alto Networks")
     # Free-form vendor names are percent-encoded into the path.
     assert captured["url"].endswith("/v1/vendors/Palo%20Alto%20Networks/stats")
     assert "12 tracked CVE(s)" in result
     assert "PAN-OS (800 IPs)" in result
 
     _forbid_requests(monkeypatch, (tracker_module,))
-    assert "'name' is required" in await handlers["manage_crowdsec_tracker"](
-        action="get_vendor_stats"
-    )
-    assert "action must be one of" in await handlers["manage_crowdsec_tracker"](
-        action="warp"
-    )
+    assert "'name' is required" in await handlers["manage_crowdsec_tracker"](action="get_vendor_stats")
+    assert "action must be one of" in await handlers["manage_crowdsec_tracker"](action="warp")
 
 
 # ---------------------------------------------------------------------------
@@ -982,18 +905,12 @@ async def test_manage_integration_create_validates_enums(monkeypatch):
 async def test_remediation_metrics_formats_and_validates_dates(monkeypatch):
     _forbid_requests(monkeypatch, (console_module,))
     handlers, _ = _build()
-    assert "start_date" in await handlers["get_crowdsec_remediation_metrics"](
-        start_date="yesterday"
-    )
+    assert "start_date" in await handlers["get_crowdsec_remediation_metrics"](start_date="yesterday")
 
     _capture(
         monkeypatch,
         {
-            "raw": {
-                "dropped": [
-                    {"total": 15000, "unit": "requests", "progression": 12, "data": []}
-                ]
-            },
+            "raw": {"dropped": [{"total": 15000, "unit": "requests", "progression": 12, "data": []}]},
             "computed": {
                 "saved": {
                     "egress_traffic": {"total": 42, "unit": "GB"},

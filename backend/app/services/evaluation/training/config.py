@@ -24,12 +24,9 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from app.models.training import (
-    TRAINING_ACCEPTANCE_VERDICTS,
-    TRAINING_ADAPTERS,
-    TRAINING_METHODS,
-    TRAINING_PRIORITIES,
-)
+from app.models.training import (TRAINING_ACCEPTANCE_VERDICTS,
+                                 TRAINING_ADAPTERS, TRAINING_METHODS,
+                                 TRAINING_PRIORITIES)
 
 SCHEDULERS: tuple[str, ...] = ("linear", "cosine", "constant", "constant_with_warmup")
 
@@ -158,7 +155,9 @@ def check_planned_start(value: Any) -> datetime | None:
         except ValueError:
             value = None
     if not isinstance(value, datetime) or value.tzinfo is None:
-        raise TrainingConfigError("planned_start_at: an ISO 8601 date-time with its offset, such as 2026-12-06T22:00:00Z.")
+        raise TrainingConfigError(
+            "planned_start_at: an ISO 8601 date-time with its offset, such as 2026-12-06T22:00:00Z."
+        )
     return value
 
 

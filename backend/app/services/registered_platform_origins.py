@@ -20,10 +20,9 @@ import asyncio
 import logging
 import time
 
-from sqlalchemy import select
-
 from app.core.csp import origin_source
 from app.core.registration_token import registration_token_state
+from sqlalchemy import select
 
 logger = logging.getLogger(__name__)
 

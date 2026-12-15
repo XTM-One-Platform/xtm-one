@@ -12,10 +12,10 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
-
 from app.services import assignment_dispatch as dispatch
 from app.services.assignment_dispatch import ClaimCandidate
-from app.services.orchestration_adapters import assignment as assignment_adapter
+from app.services.orchestration_adapters import \
+    assignment as assignment_adapter
 
 _BASE = datetime(2026, 11, 23, 8, 0, tzinfo=UTC)
 

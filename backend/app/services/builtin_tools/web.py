@@ -23,16 +23,16 @@ import re
 from typing import TYPE_CHECKING, Any
 
 from app.core.utils import format_exception_message, safe_uuid
-from app.tools.base import CallableToolExecutor, ToolDefinition, register_fetched_file
+from app.tools.base import (CallableToolExecutor, ToolDefinition,
+                            register_fetched_file)
 
 from ._shared import format_file_size, logger, persist_tool_artifact
 
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.llm.base import FileRef
     from app.services.browser_profiles.agent_access import ProfileAccess
     from app.tools.base import FileContext, ToolResult
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 # ── Web Fetch ────────────────────────────────────────────────────────────────
 
@@ -137,13 +137,13 @@ def fetched_document_text(
     for a response that holds none, and *reason* says what it is. Runs on the
     parse executor.
     """
-    from app.integrations.file_content import DOCUMENT_EXTENSIONS, TEXT_EXTENSIONS, TEXT_MIME_PREFIXES
-    from app.services.attachment_extract import (
-        decode_attachment_text,
-        inline_attachment_text,
-        is_html_attachment,
-        is_json_attachment,
-    )
+    from app.integrations.file_content import (DOCUMENT_EXTENSIONS,
+                                               TEXT_EXTENSIONS,
+                                               TEXT_MIME_PREFIXES)
+    from app.services.attachment_extract import (decode_attachment_text,
+                                                 inline_attachment_text,
+                                                 is_html_attachment,
+                                                 is_json_attachment)
     from app.services.file_storage import MAX_UPLOAD_SIZE_BYTES
 
     mime = _base_mime(content_type)
@@ -230,10 +230,9 @@ def build_web_fetch_tool(
 
     async def _load_kept_file(file_id: str) -> FileRef | None:
         """The file a cached fetch kept, while it is still a file of this scope."""
-        from sqlalchemy import select
-
         from app.llm.base import FileRef
         from app.models.file_attachment import FileAttachment
+        from sqlalchemy import select
 
         from . import _shared
 
@@ -270,9 +269,8 @@ def build_web_fetch_tool(
         """
         import dataclasses
 
-        from sqlalchemy import update
-
         from app.models.file_attachment import FileAttachment
+        from sqlalchemy import update
 
         from . import _shared
 
@@ -281,12 +279,16 @@ def build_web_fetch_tool(
         try:
             async with _shared._own_session() as own_db:
                 await own_db.execute(
-                    update(FileAttachment).where(FileAttachment.id == safe_uuid(ref.file_id)).values(content_type=content_type)
+                    update(FileAttachment)
+                    .where(FileAttachment.id == safe_uuid(ref.file_id))
+                    .values(content_type=content_type)
                 )
                 await own_db.commit()
         except Exception as exc:
             logger.warning(
-                "web_fetch: the type of reused file %s was not rewritten: %s", ref.file_id, format_exception_message(exc)
+                "web_fetch: the type of reused file %s was not rewritten: %s",
+                ref.file_id,
+                format_exception_message(exc),
             )
         return dataclasses.replace(ref, content_type=content_type)
 
@@ -451,8 +453,7 @@ def build_web_fetch_tool(
             not_kept = "the response has no body"
         elif len(body) > MAX_UPLOAD_SIZE_BYTES:
             not_kept = (
-                f"it is {format_file_size(len(body))}, over the "
-                f"{format_file_size(MAX_UPLOAD_SIZE_BYTES)} file limit"
+                f"it is {format_file_size(len(body))}, over the {format_file_size(MAX_UPLOAD_SIZE_BYTES)} file limit"
             )
         else:
 
@@ -733,12 +734,9 @@ def build_browser_tool(
         otherwise every intermediate capture of a deck rebuild is pasted into
         the reply.
         """
-        from app.services.image_summary import (
-            BLANK_DOMINANT_SHARE,
-            format_visual_summary,
-            looks_blank,
-            summarize_image,
-        )
+        from app.services.image_summary import (BLANK_DOMINANT_SHARE,
+                                                format_visual_summary,
+                                                looks_blank, summarize_image)
 
         size = len(png_bytes)
         summary = await summarize_image(png_bytes)
@@ -782,9 +780,7 @@ def build_browser_tool(
                 source="agent" if show_to_user else "agent_working",
             )
         except Exception as exc:
-            logger.warning(
-                "Failed to persist browser screenshot: %s", format_exception_message(exc), exc_info=True
-            )
+            logger.warning("Failed to persist browser screenshot: %s", format_exception_message(exc), exc_info=True)
             return (
                 f"Screenshot captured ({size} bytes) but saving it failed: "
                 f"{format_exception_message(exc)} {summary_line}"
@@ -871,12 +867,10 @@ def build_browser_tool(
         """The ``download`` action: the response the page fetches, kept as a file of the conversation or run."""
         import json
 
-        from app.services.browser_tool import (
-            DOWNLOAD_METHODS,
-            EvaluateTimeoutError,
-            browser_download,
-            session_profile,
-        )
+        from app.services.browser_tool import (DOWNLOAD_METHODS,
+                                               EvaluateTimeoutError,
+                                               browser_download,
+                                               session_profile)
         from app.tools.base import ToolResult as _ToolResult
 
         verb = (method or "GET").strip().upper()
@@ -964,13 +958,16 @@ def build_browser_tool(
 
     async def _list_profiles() -> str | ToolResult:
         from app.services.browser_profiles.agent_access import usable_profiles
-        from app.services.browser_profiles.profiles import effective_session_status
+        from app.services.browser_profiles.profiles import \
+            effective_session_status
         from app.services.browser_tool import session_profile
 
         if profile_access is None:
             return "This agent is bound to no browser profile: it browses without a sign-in."
         if not profile_access.user_id:
-            return "Browser profiles open only for a person, and this run acts for nobody: it browses without a sign-in."
+            return (
+                "Browser profiles open only for a person, and this run acts for nobody: it browses without a sign-in."
+            )
         rows = await usable_profiles(profile_access)
         if not rows:
             return _failed_action(
@@ -993,8 +990,10 @@ def build_browser_tool(
         )
 
     async def _open_profile(reference: str) -> Any:
-        from app.services.browser_profiles.agent_access import ProfileReferenceError, resolve_profile
-        from app.services.browser_profiles.agent_sessions import ProfileSessionError, open_profile_session
+        from app.services.browser_profiles.agent_access import (
+            ProfileReferenceError, resolve_profile)
+        from app.services.browser_profiles.agent_sessions import (
+            ProfileSessionError, open_profile_session)
         from app.services.browser_tool import install_session, session_profile
 
         try:
@@ -1009,8 +1008,10 @@ def build_browser_tool(
         return session.profile
 
     async def _save_session(reference: str | None) -> str | ToolResult:
-        from app.services.browser_profiles.agent_access import ProfileReferenceError, resolve_profile
-        from app.services.browser_profiles.agent_sessions import ProfileSessionError, save_browser_session
+        from app.services.browser_profiles.agent_access import (
+            ProfileReferenceError, resolve_profile)
+        from app.services.browser_profiles.agent_sessions import (
+            ProfileSessionError, save_browser_session)
         from app.services.browser_tool import capture_session
 
         if not reference:
@@ -1116,26 +1117,19 @@ def build_browser_tool(
         offline: bool | None = None,
         scale: float | None = None,
     ) -> str | ToolResult:
-        from app.services.browser_tool import (
-            EvaluateTimeoutError,
-            browser_click,
-            browser_close,
-            browser_console,
-            browser_drag,
-            browser_emulate_media,
-            browser_evaluate,
-            browser_get_content,
-            browser_hover,
-            browser_navigate,
-            browser_network,
-            browser_press,
-            browser_record,
-            browser_screenshot,
-            browser_set_viewport,
-            browser_snapshot,
-            browser_type,
-            session_profile,
-        )
+        from app.services.browser_tool import (EvaluateTimeoutError,
+                                               browser_click, browser_close,
+                                               browser_console, browser_drag,
+                                               browser_emulate_media,
+                                               browser_evaluate,
+                                               browser_get_content,
+                                               browser_hover, browser_navigate,
+                                               browser_network, browser_press,
+                                               browser_record,
+                                               browser_screenshot,
+                                               browser_set_viewport,
+                                               browser_snapshot, browser_type,
+                                               session_profile)
 
         try:
             if action == "profiles":
@@ -1157,7 +1151,8 @@ def build_browser_tool(
                     )
             if action == "navigate":
                 if profile:
-                    from app.services.browser_profiles.agent_sessions import ProfileSessionInfo
+                    from app.services.browser_profiles.agent_sessions import \
+                        ProfileSessionInfo
 
                     opened = await _open_profile(profile)
                     if not isinstance(opened, ProfileSessionInfo):
@@ -1182,9 +1177,7 @@ def build_browser_tool(
 
             elif action == "type":
                 if not selector or text is None:
-                    return (
-                        "Error: 'selector' and 'text' are required for the type action."
-                    )
+                    return "Error: 'selector' and 'text' are required for the type action."
                 return await browser_type(session_key, selector, text)
 
             elif action == "press":
@@ -1239,9 +1232,7 @@ def build_browser_tool(
                     png_bytes = await browser_screenshot(session_key, full_page=full_page, selector=selector or None)
                 except ValueError as exc:
                     return _failed_action(f"Browser action 'screenshot' refused: {exc}")
-                return await _persist_screenshot(
-                    png_bytes, file_context, show_to_user=show_to_user is not False
-                )
+                return await _persist_screenshot(png_bytes, file_context, show_to_user=show_to_user is not False)
 
             elif action == "record":
                 try:
@@ -1283,21 +1274,18 @@ def build_browser_tool(
 
     # Lazy: ``browser_tool`` pulls the web-fetch stack in at import time, and
     # this builder runs on the tool-setup path of every turn.
-    from app.services.browser_tool import (
-        CONSOLE_LEVELS,
-        DEFAULT_RECORD_SECONDS,
-        DEFAULT_VIEWPORT,
-        DOWNLOAD_METHODS,
-        EVALUATE_TIMEOUT_SECONDS,
-        MAX_CONSOLE_ANSWER_CHARS,
-        MAX_DOWNLOAD_BYTES,
-        MAX_EVALUATE_RESULT_CHARS,
-        MAX_EVALUATE_TIMEOUT_SECONDS,
-        MEDIA_FEATURES,
-        RECORD_SECONDS_BOUNDS,
-        VIEWPORT_HEIGHT_BOUNDS,
-        VIEWPORT_WIDTH_BOUNDS,
-    )
+    from app.services.browser_tool import (CONSOLE_LEVELS,
+                                           DEFAULT_RECORD_SECONDS,
+                                           DEFAULT_VIEWPORT, DOWNLOAD_METHODS,
+                                           EVALUATE_TIMEOUT_SECONDS,
+                                           MAX_CONSOLE_ANSWER_CHARS,
+                                           MAX_DOWNLOAD_BYTES,
+                                           MAX_EVALUATE_RESULT_CHARS,
+                                           MAX_EVALUATE_TIMEOUT_SECONDS,
+                                           MEDIA_FEATURES,
+                                           RECORD_SECONDS_BOUNDS,
+                                           VIEWPORT_HEIGHT_BOUNDS,
+                                           VIEWPORT_WIDTH_BOUNDS)
 
     (w_min, w_max), (h_min, h_max) = VIEWPORT_WIDTH_BOUNDS, VIEWPORT_HEIGHT_BOUNDS
     rec_min, rec_max = RECORD_SECONDS_BOUNDS

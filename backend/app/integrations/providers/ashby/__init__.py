@@ -32,8 +32,10 @@ from app.integrations.base import BaseIntegration, OAuthDefaults
 from app.integrations.http import safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from . import applications, candidates, feedback, files, interviews, jobs, offers, organization
-from ._common import BASE_URL, PROVIDER, AshbyContext, ashby_error, required_permission
+from . import (applications, candidates, feedback, files, interviews, jobs,
+               offers, organization)
+from ._common import (BASE_URL, PROVIDER, AshbyContext, ashby_error,
+                      required_permission)
 
 __all__ = ["AshbyIntegration", "build_tools", "validate_connection"]
 

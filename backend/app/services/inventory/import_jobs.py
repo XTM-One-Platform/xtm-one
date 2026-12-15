@@ -29,11 +29,10 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.utils import format_exception_message
 from app.services import import_progress
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -378,10 +377,9 @@ async def _dispatch(job: dict[str, Any]) -> None:
 
     if not await web_runs_background_work():
         try:
-            from saq import Job
-
             from app.services.kb_helpers import _ENQUEUE_TIMEOUT_SECONDS
             from app.worker import queue
+            from saq import Job
 
             await asyncio.wait_for(
                 queue.enqueue(
@@ -496,10 +494,9 @@ async def save_import_sync(
     listed in Sources, editable to a schedule, deletable like any other. Its ``next_run_at`` stays empty: this
     job runs it, the scheduler never runs it a second time.
     """
-    from sqlalchemy import select
-
     from app.models.organization_profile import OrganizationContextSync
     from app.services.inventory import sync as osync
+    from sqlalchemy import select
 
     if section not in osync.SYNCABLE_SECTIONS:
         return ""

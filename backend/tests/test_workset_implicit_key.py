@@ -24,7 +24,8 @@ import uuid
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
-from app.services.builtin_tools.workset import chat_workset_key, is_implicit_workset_key
+from app.services.builtin_tools.workset import (chat_workset_key,
+                                                is_implicit_workset_key)
 from app.services.workset_read import Progress
 
 AGENT = uuid.UUID("11111111-2222-3333-4444-555555555555")

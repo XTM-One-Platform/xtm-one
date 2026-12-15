@@ -15,19 +15,15 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-
 from app.integrations import reference_state
 from app.services import work_item_blocked_refs as refs_mod
-from app.services.work_item_blocked_refs import (
-    BlockedRefError,
-    blocked_why,
-    deployed_note,
-    normalize_blocked_on_refs,
-    normalize_instance,
-    pending_deployments,
-    pending_instances,
-    schema_version,
-)
+from app.services.work_item_blocked_refs import (BlockedRefError, blocked_why,
+                                                 deployed_note,
+                                                 normalize_blocked_on_refs,
+                                                 normalize_instance,
+                                                 pending_deployments,
+                                                 pending_instances,
+                                                 schema_version)
 
 REPO = "xtm-one-platform/xtm-one"
 NOW = datetime(2026, 12, 8, 13, 0, tzinfo=UTC)

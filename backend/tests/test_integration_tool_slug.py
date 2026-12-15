@@ -14,17 +14,18 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
-from app.core.integration_tool_slug import MAX_TOOL_SLUG_LEN, derive_tool_slug, tool_slug_error
-from app.services.assignment_activation_check import (
-    check_tool_label,
-    parse_activation_check,
-    resolve_check_tool,
-    run_activation_check,
-)
-from app.services.integration_tool_slugs import ToolSlugError, validate_tool_slug_change
-from app.services.integration_tools import _instance_tool_slug, _suffix_instance_tools
-from app.tools.base import CallableToolExecutor, CompositeToolExecutor, ToolDefinition
+from app.core.integration_tool_slug import (MAX_TOOL_SLUG_LEN,
+                                            derive_tool_slug, tool_slug_error)
+from app.services.assignment_activation_check import (check_tool_label,
+                                                      parse_activation_check,
+                                                      resolve_check_tool,
+                                                      run_activation_check)
+from app.services.integration_tool_slugs import (ToolSlugError,
+                                                 validate_tool_slug_change)
+from app.services.integration_tools import (_instance_tool_slug,
+                                            _suffix_instance_tools)
+from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                            ToolDefinition)
 
 PROVIDER = "fakeprov"
 

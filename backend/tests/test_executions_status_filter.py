@@ -14,12 +14,11 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
+from app.api.v1 import assignments as assignments_api
+from app.api.v1 import flow_runs as flow_runs_api
 from fastapi import HTTPException
 from fastapi.routing import APIRoute
 from sqlalchemy.dialects import postgresql
-
-from app.api.v1 import assignments as assignments_api
-from app.api.v1 import flow_runs as flow_runs_api
 
 
 def _where(statement) -> str:
@@ -116,8 +115,16 @@ def _order_sql(clauses) -> list[str]:
         (assignments_api._run_order, "agent", "agents.name asc nulls last"),
         (assignments_api._run_order, "agent_desc", "agents.name desc nulls last"),
         (assignments_api._run_order, "status_desc", "assignment_runs.status desc"),
-        (assignments_api._run_order, "longest", "assignment_runs.completed_at - assignment_runs.started_at desc nulls last"),
-        (assignments_api._run_order, "shortest", "assignment_runs.completed_at - assignment_runs.started_at asc nulls last"),
+        (
+            assignments_api._run_order,
+            "longest",
+            "assignment_runs.completed_at - assignment_runs.started_at desc nulls last",
+        ),
+        (
+            assignments_api._run_order,
+            "shortest",
+            "assignment_runs.completed_at - assignment_runs.started_at asc nulls last",
+        ),
         (flow_runs_api.flow_run_order, "agent", "flows.name asc nulls last"),
         (flow_runs_api.flow_run_order, "status", "flow_runs.status asc"),
         (flow_runs_api.flow_run_order, "longest", "flow_runs.completed_at - flow_runs.started_at desc nulls last"),

@@ -9,7 +9,6 @@ the rebuild every reader goes through.
 from __future__ import annotations
 
 import pytest
-
 from app.services.tracing import prompt_chain as pc
 
 SYSTEM = "You are a careful analyst."

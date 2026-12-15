@@ -11,18 +11,13 @@ import uuid
 from decimal import Decimal
 
 import pytest
-
-from app.models.health_experiment import (
-    STATUS_COMPLETED,
-    STATUS_FAILED,
-    STATUS_INCOMPLETE,
-    STATUS_RUNNING,
-    STATUS_SKIPPED,
-    STATUS_STALE,
-)
+from app.models.health_experiment import (STATUS_COMPLETED, STATUS_FAILED,
+                                          STATUS_INCOMPLETE, STATUS_RUNNING,
+                                          STATUS_SKIPPED, STATUS_STALE)
 from app.models.health_finding import STATUS_EXPERIMENTING, STATUS_PROPOSED
 from app.services.health import experiments, quality_deps
-from tests.health_experiment_helpers import VARIANT, Deps, draft_variant, run_experiment, seed
+from tests.health_experiment_helpers import (VARIANT, Deps, draft_variant,
+                                             run_experiment, seed)
 from tests.test_provisioning_postgres import _temp_database
 
 pytestmark = pytest.mark.integration
@@ -97,7 +92,10 @@ async def test_a_measured_variant_files_its_verdict(monkeypatch, stub):
         assert (launch["baseline"].kind, launch["variant"].kind) == ("agent", "agent")
         assert launch["dataset_id"] == deps.dataset_id
         # The evaluation reserves the sizing and holds it until it charges its spend.
-        assert (launch["tokens"], launch["cost_usd"]) == (experiment.sizing["tokens"], Decimal(experiment.sizing["cost_usd"]))
+        assert (launch["tokens"], launch["cost_usd"]) == (
+            experiment.sizing["tokens"],
+            Decimal(experiment.sizing["cost_usd"]),
+        )
         (built,) = deps.calls["build_dataset"]
         assert (built["target_type"], built["target_id"], built["max_entries"]) == ("agent", agent.id, 20)
         assert experiment.sizing["dataset_entries"] == 12
@@ -123,9 +121,10 @@ async def test_a_measured_variant_files_its_verdict(monkeypatch, stub):
         assert (spec["baseline_score"], spec["base_version_number"]) == (60.0, 1)
         assert finding.status == STATUS_PROPOSED
         assert experiment.proposal_id == deps.proposal_id
-        assert await experiments.propose(
-            db, experiment=experiment, finding=finding, author_agent=experimenter
-        ) == (deps.proposal_id, False)
+        assert await experiments.propose(db, experiment=experiment, finding=finding, author_agent=experimenter) == (
+            deps.proposal_id,
+            False,
+        )
         assert len(deps.calls["file_proposal"]) == 1
 
 
@@ -285,7 +284,9 @@ class _FlowKind:
         baseline_copy, variant_copy = uuid.uuid4(), uuid.uuid4()
         return (
             quality_deps.Subject(kind="flow", id=uuid.uuid4(), copy_id=baseline_copy),
-            quality_deps.Subject(kind="flow", id=uuid.UUID(experiment.variant["sandbox_flow_id"]), copy_id=variant_copy),
+            quality_deps.Subject(
+                kind="flow", id=uuid.UUID(experiment.variant["sandbox_flow_id"]), copy_id=variant_copy
+            ),
         )
 
     def proposal_content(self, experiment):

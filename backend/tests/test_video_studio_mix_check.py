@@ -16,8 +16,8 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-
-from app.services.video_studio import encoder, mix_check, music_level, render_checks
+from app.services.video_studio import (encoder, mix_check, music_level,
+                                       render_checks)
 
 needs_ffmpeg = pytest.mark.skipif(not encoder.encoder_available(), reason="ffmpeg is not installed here")
 
@@ -71,22 +71,24 @@ def test_music_ending_more_than_a_second_before_the_video_end_names_the_time():
     assert "stops at 0:19.00, 5.0 s before the video ends at 0:24.00" in problem.message
     assert problem.scene_id == "intro" or problem.scene_id == "demo"
     # Within a second of the end: by design (a fade), no finding.
-    near = mix_check.analyse(_blocks(lambda _t: -16.0, 24.0), duration=24.0, scenes=SCENES, music_end=23.4, video_end=24.0)
+    near = mix_check.analyse(
+        _blocks(lambda _t: -16.0, 24.0), duration=24.0, scenes=SCENES, music_end=23.4, video_end=24.0
+    )
     assert near.problems == []
 
 
 def test_a_preview_says_the_early_end_only_when_the_video_end_is_in_its_window():
     blocks = _blocks(lambda _t: -16.0, 10.0)
-    inside = mix_check.analyse(
-        blocks, duration=10.0, scenes=SCENES, offset=14.0, music_end=19.0, video_end=24.0
-    )
+    inside = mix_check.analyse(blocks, duration=10.0, scenes=SCENES, offset=14.0, music_end=19.0, video_end=24.0)
     assert _codes(inside) == ["music_ends_early"] and inside.problems[0].at == pytest.approx(5.0)
     before = mix_check.analyse(blocks, duration=10.0, scenes=SCENES, offset=0.0, music_end=19.0, video_end=24.0)
     assert before.problems == []
 
 
 def test_the_music_end_is_where_the_bed_is_last_heard():
-    assert mix_check.music_end_of(_blocks(lambda t: -20.0 if t < 15.0 else -90.0, 24.0)) == pytest.approx(15.1, abs=0.11)
+    assert mix_check.music_end_of(_blocks(lambda t: -20.0 if t < 15.0 else -90.0, 24.0)) == pytest.approx(
+        15.1, abs=0.11
+    )
     assert mix_check.music_end_of(_blocks(lambda _t: -90.0, 10.0)) is None
 
 
@@ -194,8 +196,12 @@ def test_the_pace_is_read_on_the_voiced_seconds_of_the_stem():
     stem = np.zeros_like(t, dtype=np.float32)
     # Voice from 2 s to 8 s of a narration placed 1 s to 10 s: its padding left out.
     stem[(t >= 2.0) & (t < 8.0)] = (0.3 * np.sin(2 * np.pi * 220 * t[(t >= 2.0) & (t < 8.0)])).astype(np.float32)
-    [pace] = mix_check.narration_pace(stem, rate, {"intro": (1.0, 10.0)}, {"intro": "one two three four five six " * 2}, {})
-    assert pace.words == 12 and pace.seconds == pytest.approx(6.0, abs=0.1) and pace.wpm == pytest.approx(120.0, abs=2.5)
+    [pace] = mix_check.narration_pace(
+        stem, rate, {"intro": (1.0, 10.0)}, {"intro": "one two three four five six " * 2}, {}
+    )
+    assert (
+        pace.words == 12 and pace.seconds == pytest.approx(6.0, abs=0.1) and pace.wpm == pytest.approx(120.0, abs=2.5)
+    )
     assert pace.voiced[0] == pytest.approx(2.0, abs=0.06) and pace.speed == 1.0
 
 
@@ -283,7 +289,9 @@ def test_a_still_picture_over_silence_is_a_dead_hold_and_with_music_it_is_not():
     report = mix_check.analyse(silent_end, duration=24.0, scenes=SCENES, holds=[(20.5, 23.5, "outro")])
     [problem] = report.problems
     assert (problem.code, problem.scene_id, problem.at, problem.end) == ("dead_hold", "outro", 20.5, 23.5)
-    heard = mix_check.analyse(_blocks(lambda _t: -20.0, 24.0), duration=24.0, scenes=SCENES, holds=[(20.5, 23.5, "outro")])
+    heard = mix_check.analyse(
+        _blocks(lambda _t: -20.0, 24.0), duration=24.0, scenes=SCENES, holds=[(20.5, 23.5, "outro")]
+    )
     assert heard.problems == []
 
 

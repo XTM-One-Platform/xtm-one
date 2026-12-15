@@ -30,29 +30,22 @@ import logging
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
+from app.core.config import count_trusted_certificates
+from app.core.proxy_headers import TRUST_PROXY_HEADERS_RISK, UPGRADING_SECTION
+from app.core.security_options import (REFRESH_INTERVAL_SECONDS,
+                                       SECURITY_OPTIONS, is_environment_locked,
+                                       is_locked, is_pinned, normalize_stored,
+                                       publish_stored, snapshot_ticket)
+from app.core.utils import format_exception_message
+from app.services.trace_switches import (publish_trace_switches,
+                                         read_trace_switches)
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.core.config import count_trusted_certificates
-from app.core.proxy_headers import TRUST_PROXY_HEADERS_RISK, UPGRADING_SECTION
-from app.core.security_options import (
-    REFRESH_INTERVAL_SECONDS,
-    SECURITY_OPTIONS,
-    is_environment_locked,
-    is_locked,
-    is_pinned,
-    normalize_stored,
-    publish_stored,
-    snapshot_ticket,
-)
-from app.core.utils import format_exception_message
-from app.services.trace_switches import publish_trace_switches, read_trace_switches
-
 if TYPE_CHECKING:
+    from app.models.user import User
     from fastapi import Request
     from sqlalchemy.ext.asyncio import AsyncSession
-
-    from app.models.user import User
 
 # The models are imported where they are used: the worker imports this module
 # at startup, and nothing here may pull the ORM registry in before it does.

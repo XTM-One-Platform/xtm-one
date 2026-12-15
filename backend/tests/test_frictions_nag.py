@@ -12,7 +12,6 @@ import asyncio
 import uuid
 
 import pytest
-
 from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse
 from app.services import frictions
 from app.tools.agent_loop import CONTINUATION_COMPOSING_REASONS, run_agent_loop
@@ -61,9 +60,7 @@ def _tool(name: str) -> ToolDefinition:
 
 
 def _dispose_call() -> ChatResponse:
-    return ChatResponse(
-        content="", model="stub", tool_calls=[ToolCall(id="d1", name="dispose_friction", arguments={})]
-    )
+    return ChatResponse(content="", model="stub", tool_calls=[ToolCall(id="d1", name="dispose_friction", arguments={})])
 
 
 def _nag_count(call_messages) -> int:

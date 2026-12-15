@@ -93,27 +93,22 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy import String, cast, func, select
-
 from app.core.config import settings
 from app.core.database import async_session
 from app.core.utils import format_exception_message, safe_uuid
 from app.llm.base import AGENT_CHECK_FILE_SOURCE
 from app.models.browser_profile import BrowserProfile
 from app.models.user import User
-from app.models.video_studio import (
-    JOB_PENDING,
-    JOB_READY,
-    JOB_RUNNING,
-    JOB_TERMINAL_STATUSES,
-    VideoProject,
-    VideoRender,
-    VideoTake,
-)
+from app.models.video_studio import (JOB_PENDING, JOB_READY, JOB_RUNNING,
+                                     JOB_TERMINAL_STATUSES, VideoProject,
+                                     VideoRender, VideoTake)
 from app.services.video_studio import worker_class as worker_class_of
-from app.services.video_studio.quality import check_video_quality, format_findings_listing, format_quality_report
+from app.services.video_studio.quality import (check_video_quality,
+                                               format_findings_listing,
+                                               format_quality_report)
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
 from app.tools.tool_events import VIDEO_SAVED_EVENT, emit_tool_event
+from sqlalchemy import String, cast, func, select
 
 logger = logging.getLogger(__name__)
 
@@ -415,7 +410,8 @@ async def _file_refs(
     """
     from app.llm.base import FileRef, is_agent_generated_source
     from app.models.file_attachment import FileAttachment
-    from app.services.builtin_tools._shared import _persist_generated_file, store_description
+    from app.services.builtin_tools._shared import (_persist_generated_file,
+                                                    store_description)
     from app.services.file_storage import file_storage
 
     pictures = _Pictures()
@@ -470,7 +466,9 @@ async def _file_refs(
                         description=row.description,
                     )
                 except Exception as exc:  # the picture is still shown for this turn
-                    logger.warning("Video Studio file %s not copied for the run: %s", row.id, format_exception_message(exc))
+                    logger.warning(
+                        "Video Studio file %s not copied for the run: %s", row.id, format_exception_message(exc)
+                    )
                     attach(row, row)
                     continue
                 run_copies[str(row.id)] = str(copy.id)
@@ -568,9 +566,14 @@ def _moved(state: Any) -> str:
 def stalled_line(render: Any) -> str:
     """A render's stalls on a line of their own: where each stood and the frames it kept; then its worker
     changes: the attempt, what it resumed after and the frame it resumed from; empty for none."""
-    from app.services.video_studio.render_process import relaunch_line, stall_line
+    from app.services.video_studio.render_process import (relaunch_line,
+                                                          stall_line)
 
-    said = [text for text in (stall_line(getattr(render, "stalls", None)), relaunch_line(getattr(render, "relaunches", None))) if text]
+    said = [
+        text
+        for text in (stall_line(getattr(render, "stalls", None)), relaunch_line(getattr(render, "relaunches", None)))
+        if text
+    ]
     return "".join(f"\n{text}" for text in said)
 
 
@@ -620,7 +623,9 @@ def render_list_line(
     """One render in ``get_video``'s list: its state, its MP4 file once made, whether the video plays it, the
     bytes its files hold and what keeps it from the retention (*kept*: ``render_retention.kept_by``)."""
     from app.services.video_studio import jobs, render_segments
-    from app.services.video_studio.render_checks import provenance_line, release_line, report_provenance
+    from app.services.video_studio.render_checks import (provenance_line,
+                                                         release_line,
+                                                         report_provenance)
     from app.services.video_studio.resources import format_bytes
 
     kept_until = render_segments.frames_kept_until(render)
@@ -648,7 +653,13 @@ def render_list_line(
         + (f", {judged}" if judged and ended else "")
         + (f", {render_segments.kept_until_line(kept_until)}" if kept_until else "")
         + (f", {format_bytes(size)} stored (size_bytes {size})" if size is not None and ended else "")
-        + (f", kept_by {kept}" if kept else ", due: the nightly retention deletes it" if ended and size is not None else "")
+        + (
+            f", kept_by {kept}"
+            if kept
+            else ", due: the nightly retention deletes it"
+            if ended and size is not None
+            else ""
+        )
         + (" - current (what the video plays)" if render.id == current else "")
     )
 
@@ -773,7 +784,9 @@ def storage_line(renders: list, sizes: dict, standing: Any) -> str:
             kinds["scene previews" if render.scene_id else "ready renders"].append(render)
     total = sum(sizes.get(render.id, 0) for render in renders)
     parts = ", ".join(
-        f"{len(rows)} {label} {format_bytes(sum(sizes.get(r.id, 0) for r in rows))}" for label, rows in kinds.items() if rows
+        f"{len(rows)} {label} {format_bytes(sum(sizes.get(r.id, 0) for r in rows))}"
+        for label, rows in kinds.items()
+        if rows
     )
     held = "1 render holds" if len(renders) == 1 else f"{len(renders)} renders hold"
     line = f"Storage: {held} {format_bytes(total)} (size_bytes {total}): {parts}."
@@ -811,7 +824,9 @@ def _measured(params: dict) -> str:
     if "reference_ssim" in measures:
         read = measures.get("reference_text_match")
         words = f", {round(read * 100)}% of its words still read" if read is not None else ""
-        parts.append(f"its first frame keeps {measures['reference_ssim']:.2f} of its start frame's structure (SSIM){words}")
+        parts.append(
+            f"its first frame keeps {measures['reference_ssim']:.2f} of its start frame's structure (SSIM){words}"
+        )
     if "motion_ssim" in measures:
         parts.append(f"its last frame {measures['motion_ssim']:.2f} of its first")
     if (camera := measures.get(frame_qc.CAMERA_MOTION)) is not None:
@@ -958,7 +973,10 @@ def build_video_studio_tools(
     """
     from app.services.video_studio import clips as clip_providers
     from app.services.video_studio import voice as voice_providers
-    from app.services.video_studio.spec import ASPECT_RATIOS, PREVIEW_QUALITIES, QUALITY_PRESETS, RENDER_QUALITIES
+    from app.services.video_studio.spec import (ASPECT_RATIOS,
+                                                PREVIEW_QUALITIES,
+                                                QUALITY_PRESETS,
+                                                RENDER_QUALITIES)
 
     user_id = str(user_id) if user_id else ""
     conversation_uuid = safe_uuid(str(conversation_id)) if conversation_id else None
@@ -985,7 +1003,12 @@ def build_video_studio_tools(
         """The files an answer names, as files of this conversation (:func:`_file_refs`), readable by the run."""
         return _readable(
             await _file_refs(
-                file_ids, conversation_id=conversation_uuid, user_id=user_id, shown=shown, show=show, run_copies=run_copies
+                file_ids,
+                conversation_id=conversation_uuid,
+                user_id=user_id,
+                shown=shown,
+                show=show,
+                run_copies=run_copies,
             )
         )
 
@@ -999,7 +1022,8 @@ def build_video_studio_tools(
         ``render_checks.ATTACHED_EVIDENCE`` (its frames, each insert's worst finding and crops first),
         the rest linked, which ``read_file_content`` opens; with its *checks* naming each by the conversation's file,
         never the render's own (``render_checks.with_files``). Also answers how many were linked."""
-        from app.services.video_studio.render_checks import evidence_files, with_files
+        from app.services.video_studio.render_checks import (evidence_files,
+                                                             with_files)
 
         attached, linked = evidence_files(checks, lead)
         pictures = await _shown(attached)
@@ -1009,7 +1033,8 @@ def build_video_studio_tools(
 
     def _proofs_line(checks: dict | None, linked: int) -> str:
         """What the answer says of its findings' frames and of the files it linked rather than attached."""
-        from app.services.video_studio.render_checks import ATTACHED_EVIDENCE, finding_frame_ids
+        from app.services.video_studio.render_checks import (ATTACHED_EVIDENCE,
+                                                             finding_frame_ids)
 
         said = ""
         if finding_frame_ids(checks):
@@ -1034,7 +1059,10 @@ def build_video_studio_tools(
         if not kept:
             return summary
         linked = await _refs(kept, show=False)
-        return {key: linked.copies.get(value, value) if key.endswith("_file_id") else value for key, value in summary.items()}
+        return {
+            key: linked.copies.get(value, value) if key.endswith("_file_id") else value
+            for key, value in summary.items()
+        }
 
     async def _clip_checks(clip: Any) -> dict:
         """A shot's check record as saved at completion, the block ``generate_video_clip`` answers inline: its
@@ -1046,7 +1074,11 @@ def build_video_studio_tools(
         return {
             # Its own first, middle and last frames, and how they measure against its start frame.
             **(await _frames_named(params)),
-            **({"ingredients_path": params[clip_providers.INGREDIENTS_PATH]} if params.get(clip_providers.INGREDIENTS_PATH) else {}),
+            **(
+                {"ingredients_path": params[clip_providers.INGREDIENTS_PATH]}
+                if params.get(clip_providers.INGREDIENTS_PATH)
+                else {}
+            ),
             # How the logo drawn onto the take reads against its surface: 0-1, under 0.5 failed.
             **(
                 {"integration_score": score}
@@ -1055,7 +1087,12 @@ def build_video_studio_tools(
             ),
             # The video's references the shot is held to and how they reached the model: native | prompt.
             **(
-                {"consistency": {"path": kept.get("path"), "references": [item.get("id") for item in kept.get("references") or []]}}
+                {
+                    "consistency": {
+                        "path": kept.get("path"),
+                        "references": [item.get("id") for item in kept.get("references") or []],
+                    }
+                }
                 if isinstance(kept := params.get(clip_providers.CONSISTENCY), dict)
                 else {}
             ),
@@ -1083,13 +1120,15 @@ def build_video_studio_tools(
     async def _profile_id(session: Any, profile_id: str, user_uuid: uuid.UUID) -> tuple[str, str | None]:
         """*profile_id*, an id prefix (8+ hexadecimal characters) of one usable
         profile taken for its full id; the refusal when it starts several."""
-        from app.services.browser_profiles.profiles import resolve_profile_id_prefix
+        from app.services.browser_profiles.profiles import \
+            resolve_profile_id_prefix
 
         return await resolve_profile_id_prefix(session, profile_id, user_uuid)
 
     async def _list_profiles(url: str | None = None) -> ToolResult:
         from app.api.v1.helpers import can_manage
-        from app.services.browser_profiles.profiles import covers_url, list_usable_profiles, serialize_profile
+        from app.services.browser_profiles.profiles import (
+            covers_url, list_usable_profiles, serialize_profile)
 
         async with async_session() as session:
             user = await _user(session, user_id)
@@ -1159,14 +1198,8 @@ def build_video_studio_tools(
         from app.models.browser_profile import KEEPALIVE_MINUTES_DEFAULT
         from app.services.audit import log_audit
         from app.services.browser_profiles.profiles import (
-            ProfileError,
-            apply_fields,
-            clean_fields,
-            destination,
-            repoint_problem,
-            serialize_profile,
-            updated_browser_options,
-        )
+            ProfileError, apply_fields, clean_fields, destination,
+            repoint_problem, serialize_profile, updated_browser_options)
 
         async with async_session() as session:
             user = await _user(session, user_id)
@@ -1314,7 +1347,9 @@ def build_video_studio_tools(
             await session.commit()
         outcome = await signin.dry_run_sign_in(profile, user_id=user.id)
         files = await _shown([outcome.screenshot_file_id]) if outcome.screenshot_file_id else []
-        verdict = "Sign-in dry run succeeded" if outcome.status == signin.STATUS_ACTIVE else "Sign-in dry run did not finish"
+        verdict = (
+            "Sign-in dry run succeeded" if outcome.status == signin.STATUS_ACTIVE else "Sign-in dry run did not finish"
+        )
         where = f" Stage: {outcome.stage}; last URL: {outcome.last_url}." if outcome.stage else ""
         return _result(
             f"{verdict}: {outcome.message}{where} Nothing was saved (the live session is untouched).{_trace_summary(outcome)}",
@@ -1367,7 +1402,8 @@ def build_video_studio_tools(
 
     async def _check_session(profile_id: str = "") -> ToolResult:
         from app.services.browser_profiles import signin
-        from app.services.browser_profiles.profiles import load_usable_profile, resolved_snapshot
+        from app.services.browser_profiles.profiles import (
+            load_usable_profile, resolved_snapshot)
 
         async with async_session() as session:
             user = await _user(session, user_id)
@@ -1498,7 +1534,8 @@ def build_video_studio_tools(
     async def _delete_profile(profile_id: str = "", confirm: bool = False) -> ToolResult:
         from app.api.v1.helpers import can_manage, get_user_group_ids
         from app.services.audit import log_audit
-        from app.services.browser_profiles.profiles import resolve_profile_id_prefix
+        from app.services.browser_profiles.profiles import \
+            resolve_profile_id_prefix
 
         async with async_session() as session:
             user = await _user(session, user_id)
@@ -1540,14 +1577,14 @@ def build_video_studio_tools(
         return _result(f"Deleted browser profile **{name}** (`{deleted_id}`); its recordings are kept.")
 
     async def _snapshot_page(profile_id: str = "", url: str | None = None, reset_state: Any = None) -> ToolResult:
-        from pydantic import ValidationError
-
         from app.llm.base import FileRef
         from app.services.browser_profiles.browser import TargetRefusedError
-        from app.services.browser_profiles.profiles import load_usable_profile, resolved_snapshot, save_storage_state
+        from app.services.browser_profiles.profiles import (
+            load_usable_profile, resolved_snapshot, save_storage_state)
         from app.services.builtin_tools._shared import _persist_generated_file
         from app.services.video_studio import capture, take_state
         from app.services.video_studio.spec import PageReset
+        from pydantic import ValidationError
 
         asked = _json(reset_state)
         try:
@@ -1573,7 +1610,9 @@ def build_video_studio_tools(
             snap = await resolved_snapshot(profile)
         target = (url or "").strip() or snap.start_url
         try:
-            page = await asyncio.wait_for(capture.snapshot_page(snap, target, reset_state=reset), timeout=_wait_budget(120.0))
+            page = await asyncio.wait_for(
+                capture.snapshot_page(snap, target, reset_state=reset), timeout=_wait_budget(120.0)
+            )
         except TimeoutError:
             return _result("The page did not open before the tool's deadline: try again.", error=True)
         except capture.ProfileNotAuthenticatedError as exc:
@@ -1653,10 +1692,13 @@ def build_video_studio_tools(
         narration_speed: float | None = None,
         temporary: Any = None,
     ) -> ToolResult:
-        from app.services.browser_profiles.profiles import load_usable_profile, resolved_snapshot
+        from app.services.browser_profiles.profiles import (
+            load_usable_profile, resolved_snapshot)
         from app.services.video_studio import jobs, take_preflight, take_script
         from app.services.video_studio import temporary as video_temporary
-        from app.services.video_studio.spec import VideoSpecError, parse_take_script, validate_take_script
+        from app.services.video_studio.spec import (VideoSpecError,
+                                                    parse_take_script,
+                                                    validate_take_script)
 
         try:
             expiry = video_temporary.resolve_expiry(temporary)
@@ -1699,8 +1741,17 @@ def build_video_studio_tools(
             steps, given = take_script.merged(source["script"], steps=steps, params=given)
             name = name or f"{source['name'] or 'Demo recording'} (re-recorded)"
             profile_id, start_url = given.get("profile_id"), given.get("start_url")
-            viewport, pixel_ratio, browser_zoom = given.get("viewport"), given.get("pixel_ratio"), given.get("browser_zoom")
-            redact, hide, pace, color_scheme = given.get("redact"), given.get("hide"), given.get("pace"), given.get("color_scheme")
+            viewport, pixel_ratio, browser_zoom = (
+                given.get("viewport"),
+                given.get("pixel_ratio"),
+                given.get("browser_zoom"),
+            )
+            redact, hide, pace, color_scheme = (
+                given.get("redact"),
+                given.get("hide"),
+                given.get("pace"),
+                given.get("color_scheme"),
+            )
             freeze, reduced_motion = given.get("freeze"), given.get("reduced_motion")
             local_storage = given.get("local_storage")
             settle_ms, end_hold_ms = given.get("settle_ms"), given.get("end_hold_ms")
@@ -1776,7 +1827,15 @@ def build_video_studio_tools(
                 return _result("Give a start_url or a profile_id (whose start URL the recording opens).", error=True)
             if target_render:
                 sized = await _sized_for_render(
-                    session, user, script, target_render, video_id, scene, insert, explicit_ratio=pixel_ratio, explicit_fps=fps
+                    session,
+                    user,
+                    script,
+                    target_render,
+                    video_id,
+                    scene,
+                    insert,
+                    explicit_ratio=pixel_ratio,
+                    explicit_fps=fps,
                 )
                 if isinstance(sized, ToolResult):
                     return sized
@@ -1878,7 +1937,9 @@ def build_video_studio_tools(
         ``hide``, and the words that say so; unchanged when the video cannot be opened or forbids none."""
         from app.services.video_studio import forbidden_content
         from app.services.video_studio.projects import load_visible_project
-        from app.services.video_studio.spec import MAX_SELECTORS, VideoSpecError, parse_video_spec
+        from app.services.video_studio.spec import (MAX_SELECTORS,
+                                                    VideoSpecError,
+                                                    parse_video_spec)
 
         project = await load_visible_project(session, video_id, user)
         if project is None:
@@ -1912,7 +1973,9 @@ def build_video_studio_tools(
         motion is paced at the video's rate there unless *explicit_fps* says otherwise: 60 for a 60 fps render."""
         from app.services.video_studio.projects import load_visible_project
         from app.services.video_studio.render_checks import size_recording
-        from app.services.video_studio.spec import VideoSpecError, browser_zoom, validate_take_script
+        from app.services.video_studio.spec import (VideoSpecError,
+                                                    browser_zoom,
+                                                    validate_take_script)
 
         project = await load_visible_project(session, video_id, user)
         if project is None:
@@ -1920,7 +1983,9 @@ def build_video_studio_tools(
         try:
             index = None if insert in (None, "") else int(insert)
         except (TypeError, ValueError):
-            return _result("insert is the index of the screen insert among its scene's overlays (its screen insert N).", error=True)
+            return _result(
+                "insert is the index of the screen insert among its scene's overlays (its screen insert N).", error=True
+            )
         viewport = script.get("viewport") or {}
         try:
             sized = await size_recording(
@@ -1999,14 +2064,17 @@ def build_video_studio_tools(
                 if nodes:
                     hint += "\nIts node steps: " + "; ".join(nodes[-_NODE_STEPS_SAID:]) + "."
                 # What drew its canvases and what they captured alone up to the failure: the same line a ready take says.
-                from app.services.video_studio.canvas_alone import take_capture_words
+                from app.services.video_studio.canvas_alone import \
+                    take_capture_words
                 from app.services.video_studio.capture_rate import rates_words
 
                 # A take refused once measured keeps its rates too: the frames kept each second, then the canvases.
                 if drawn_said := "; ".join(s for s in (rates_words(captured), take_capture_words(captured)) if s):
                     hint += f"\nCapture up to the failure: {drawn_said}."
                 # A step that failed it: the contact sheet ends on the frame where it did.
-                files = await _shown([take.contact_sheet_file_id]) if include_sheet and take.contact_sheet_file_id else []
+                files = (
+                    await _shown([take.contact_sheet_file_id]) if include_sheet and take.contact_sheet_file_id else []
+                )
                 if files:
                     hint += "\nThe attached contact sheet ends on the frame where the step failed: the page it missed its element on."
                 # A status, not a tool error: the call read the take as asked, whatever it ended as (#9780).
@@ -2025,7 +2093,11 @@ def build_video_studio_tools(
         timeline_lines = "\n".join(
             f"  step {s['step']} {s['action']} at {s['at']} s{' - ' + str(s['label'])[:60] if s['label'] else ''}"
             + ("" if s["ok"] else " (skipped)")
-            + (f" (captured at {s['capture_fps']:g} fps)" if s.get("capture_fps") is not None and s["capture_fps"] < slow_under else "")
+            + (
+                f" (captured at {s['capture_fps']:g} fps)"
+                if s.get("capture_fps") is not None and s["capture_fps"] < slow_under
+                else ""
+            )
             # Every canvas transition at its step, whatever its rate.
             + (f" ({said})" if (said := canvas_words(s.get("canvas_motion"))) else "")
             # Its motion mostly synthesised from keyframes: it steps on screen.
@@ -2055,7 +2127,8 @@ def build_video_studio_tools(
         files = await _shown([take.contact_sheet_file_id]) if include_sheet and take.contact_sheet_file_id else []
         from app.services.video_studio.capture import layout_words, size_words
         from app.services.video_studio.projects import take_media
-        from app.services.video_studio.scroll_pacing import MIN_TAKE_FPS, scroll_steps_words, take_rate
+        from app.services.video_studio.scroll_pacing import (
+            MIN_TAKE_FPS, scroll_steps_words, take_rate)
         from app.services.video_studio.timeline import recording_lengths
 
         # How long it plays under a narration, said before one is written: a save would say it too late.
@@ -2064,7 +2137,9 @@ def build_video_studio_tools(
         layout = layout_words(getattr(take, "layout", None))
         layout_line = f"{layout}\n" if layout else ""
         # Its painted size first: the size a soft insert or a legibility advice quotes for it.
-        size = size_words((take.viewport_width or 1600, take.viewport_height or 900), take.pixel_ratio or 1.0, take.script)
+        size = size_words(
+            (take.viewport_width or 1600, take.viewport_height or 900), take.pixel_ratio or 1.0, take.script
+        )
         # Its real frame rate: what its scrolls play at, drawn again from what the browser painted.
         rate = take_rate(take.events, captured_frames=take.captured_frames, duration=(take.duration_ms or 0) / 1000)
         steps_line = (
@@ -2234,11 +2309,10 @@ def build_video_studio_tools(
         result.content = f"Repair of recording `{source.id}` (kept as it was) into `{take_id}`.\n{result.content}"
         return result
 
-    async def _list_takes(
-        limit: int = 20, offset: int = 0, name_contains: str = "", video_id: str = ""
-    ) -> ToolResult:
+    async def _list_takes(limit: int = 20, offset: int = 0, name_contains: str = "", video_id: str = "") -> ToolResult:
         from app.services.video_studio import jobs
-        from app.services.video_studio.projects import can_read_project_asset, load_visible_project
+        from app.services.video_studio.projects import (can_read_project_asset,
+                                                        load_visible_project)
         from app.services.video_studio.spec import referenced_ids
 
         try:
@@ -2274,11 +2348,7 @@ def build_video_studio_tools(
             if start or name or take_ids is not None:
                 return _result(f"No recording{scope}{named} from offset {start}.")
             return _result("No recording yet: record one with record_browser_demo.")
-        tail = (
-            f"\nMore remain: call again with offset={start + size}."
-            if more
-            else "\nNo more recordings past these."
-        )
+        tail = f"\nMore remain: call again with offset={start + size}." if more else "\nNo more recordings past these."
         return _result(
             f"{'Recordings' if scope else 'Your recordings'}{scope}{named} "
             f"({start + 1} to {start + len(rows)}, newest first):\n"
@@ -2299,7 +2369,9 @@ def build_video_studio_tools(
             if user is None:
                 return _result("Available to signed-in users only.", error=True)
             speech = await _speech_offer(session, user, speech_provider_id, speech_model)
-            from app.llm.router import get_video_provider, video_model_listing, video_reference_listing
+            from app.llm.router import (get_video_provider,
+                                        video_model_listing,
+                                        video_reference_listing)
 
             video_models, not_served = await video_model_listing(session, user_id=user.id)
             ai_shots: dict = {"available": True}
@@ -2414,7 +2486,9 @@ def build_video_studio_tools(
             from app.services.video_studio import preview_lane, preview_routing
 
             try:
-                lane: dict | None = (await preview_lane.read_measure(session, await preview_routing.lane_workers())).as_dict()
+                lane: dict | None = (
+                    await preview_lane.read_measure(session, await preview_routing.lane_workers())
+                ).as_dict()
             except Exception as exc:  # the capabilities are offered whatever the lane says
                 logger.info("Video preview lane not measured: %s", format_exception_message(exc))
                 lane = None
@@ -2467,7 +2541,11 @@ def build_video_studio_tools(
                 entity_id=str(clip.id),
                 entity_name=(clip.prompt or "")[:120] or None,
                 summary="Accepted a failed take of an AI shot after review (lettering under its screen insert)",
-                details={"file_id": file_id, **columns["params"].get(clip_providers.ACCEPTED_ATTEMPT, {}), "via": "agent"},
+                details={
+                    "file_id": file_id,
+                    **columns["params"].get(clip_providers.ACCEPTED_ATTEMPT, {}),
+                    "via": "agent",
+                },
             )
             await session.commit()
         return _result(
@@ -2593,7 +2671,9 @@ def build_video_studio_tools(
         made_for = {"video_id": video_id or None, "template_id": template_id or None, "freestyle": bool(freestyle)}
 
         if not clip_id and not (prompt or "").strip():
-            return _invalid_parameters("a clip needs a prompt describing the shot (subject, action, camera, light, style)")
+            return _invalid_parameters(
+                "a clip needs a prompt describing the shot (subject, action, camera, light, style)"
+            )
         if start_frame is not None and not clip_id:
             return _invalid_parameters(
                 "start_frame keeps or drops the start frame of a shot generated again (with clip_id); a new shot "
@@ -2617,7 +2697,9 @@ def build_video_studio_tools(
                     cid = safe_uuid(str(clip_id))
                     clip = await session.get(VideoClip, cid) if cid else None
                     if clip is None or clip.user_id != user.id:
-                        return _invalid_parameters(f"no AI shot `{clip_id}` of yours to generate again", clip_id=str(clip_id))
+                        return _invalid_parameters(
+                            f"no AI shot `{clip_id}` of yours to generate again", clip_id=str(clip_id)
+                        )
                     # What the agent leaves out stays as the shot was asked.
                     changes = {
                         "prompt": prompt or None,
@@ -2830,7 +2912,9 @@ def build_video_studio_tools(
                 if box is None:
                     png = await clip_providers.frame_picture(source, work)
                 else:
-                    png = await clip_providers.frame_picture(source, work, max_side=clip_providers.REGION_FRAME_MAX_SIDE)
+                    png = await clip_providers.frame_picture(
+                        source, work, max_side=clip_providers.REGION_FRAME_MAX_SIDE
+                    )
             except clip_providers.ClipError as exc:
                 return _result(f"{exc}", error=True)
         at = source.get("at_seconds")
@@ -2844,7 +2928,9 @@ def build_video_studio_tools(
         cut = ""
         if box is not None:
             # A region at 100 %: the frame's own pixels, never scaled - an insert judged on what a render drew.
-            png, (left, top, right, bottom), (width, height) = await asyncio.to_thread(clip_providers.cut_region, png, box)
+            png, (left, top, right, bottom), (width, height) = await asyncio.to_thread(
+                clip_providers.cut_region, png, box
+            )
             cut = (
                 f", its region [{', '.join(f'{v:.4g}' for v in box)}] cut at 100% ({right - left}x{bottom - top} px of the "
                 f"{width}x{height} frame)"
@@ -2950,7 +3036,8 @@ def build_video_studio_tools(
         for frame in sweep.frames:
             if not keep:
                 frames.append(
-                    {"at_seconds": frame.at_seconds} | ({"asked_seconds": frame.asked} if frame.asked is not None else {})
+                    {"at_seconds": frame.at_seconds}
+                    | ({"asked_seconds": frame.asked} if frame.asked is not None else {})
                 )
                 continue
             moment = f"{frame.at_seconds:.2f}s"
@@ -2986,7 +3073,11 @@ def build_video_studio_tools(
             ),
         )
         head = {"sheet_file_id": str(sheet_row.id), "frames": frames, "duration_seconds": round(sweep.duration, 3)}
-        late = " A moment past its end gave its last frame (asked_seconds says which)." if any("asked_seconds" in f for f in frames) else ""
+        late = (
+            " A moment past its end gave its last frame (asked_seconds says which)."
+            if any("asked_seconds" in f for f in frames)
+            else ""
+        )
         kept = (
             "every frame is a picture of this conversation at full size (its file_id above), which "
             "read_file_content opens."
@@ -3018,7 +3109,8 @@ def build_video_studio_tools(
         from app.services.builtin_tools._shared import _persist_generated_file
         from app.services.video_studio import assets, encoder, insert_sweep
         from app.services.video_studio.projects import load_visible_project
-        from app.services.video_studio.render_checks import findings_of, insert_reports
+        from app.services.video_studio.render_checks import (findings_of,
+                                                             insert_reports)
 
         step = insert_sweep.step_of(step_seconds)
         async with async_session() as session:
@@ -3035,13 +3127,20 @@ def build_video_studio_tools(
                 render = (
                     await session.execute(
                         select(VideoRender)
-                        .where(VideoRender.project_id == project.id, VideoRender.status == JOB_READY, VideoRender.scene_id.is_(None))
+                        .where(
+                            VideoRender.project_id == project.id,
+                            VideoRender.status == JOB_READY,
+                            VideoRender.scene_id.is_(None),
+                        )
                         .order_by(VideoRender.created_at.desc())
                         .limit(1)
                     )
                 ).scalar_one_or_none()
                 if render is None:
-                    return _result("This video has no finished render yet: render_video first, or name a scene preview's render_id.", error=True)
+                    return _result(
+                        "This video has no finished render yet: render_video first, or name a scene preview's render_id.",
+                        error=True,
+                    )
         from app.models.video_studio import JOB_FAILED
 
         # A failed render keeps its MP4 to look at (render_line): its inserts are swept as a ready one's are.
@@ -3096,7 +3195,12 @@ def build_video_studio_tools(
                 )
                 refs.append(FileRef.from_attachment(row))
                 rows.append({**sheet.as_dict(), "file_id": str(row.id)})
-        outcome = {"render_id": str(render.id), "step_seconds": step, "sheets": rows, **({"skipped": skipped} if skipped else {})}
+        outcome = {
+            "render_id": str(render.id),
+            "step_seconds": step,
+            "sheets": rows,
+            **({"skipped": skipped} if skipped else {}),
+        }
         named = ", ".join(f"scene {r['scene_id']}: [[FILE:{r['file_id']}]]" for r in rows)
         return _result(
             f"{json.dumps(outcome)}\nSwept {sum(len(r['inserts']) for r in rows)} screen insert(s) of render `{render.id}` "
@@ -3107,7 +3211,9 @@ def build_video_studio_tools(
             files=refs,
         )
 
-    async def _compose_picture(base_file_id: str = "", layers: Any = None, name: str | None = None, **_ignored: Any) -> ToolResult:
+    async def _compose_picture(
+        base_file_id: str = "", layers: Any = None, name: str | None = None, **_ignored: Any
+    ) -> ToolResult:
         from app.llm.base import FileRef
         from app.services.builtin_tools._shared import _persist_generated_file
         from app.services.video_studio import pictures
@@ -3217,15 +3323,13 @@ def build_video_studio_tools(
         from app.services.audit import log_audit
         from app.services.video_studio import jobs
         from app.services.video_studio import music as music_tracks
-        from app.services.video_studio.projects import (
-            can_manage_project,
-            cue_span,
-            load_visible_project,
-            planned_seconds,
-            render_music_line,
-            rendered_seconds,
-            save_spec,
-        )
+        from app.services.video_studio.projects import (can_manage_project,
+                                                        cue_span,
+                                                        load_visible_project,
+                                                        planned_seconds,
+                                                        render_music_line,
+                                                        rendered_seconds,
+                                                        save_spec)
         from app.services.video_studio.spec import VideoSpecError
 
         if refit and not video_id:
@@ -3301,7 +3405,13 @@ def build_video_studio_tools(
                         # Held to the video's length with no model call: its fade ends on the last frame.
                         seconds = music_tracks.pad_seconds(planned_now, rendered_now, margin_seconds)
                         label = await music_tracks.restart_music(
-                            session, user, row, owed_to=conversation_uuid, refit=True, pad=True, duration_seconds=seconds
+                            session,
+                            user,
+                            row,
+                            owed_to=conversation_uuid,
+                            refit=True,
+                            pad=True,
+                            duration_seconds=seconds,
                         )
                         said.append(
                             f"Padding the take: kept as it is, its last chord held from {take or 0:.1f} s to {seconds} s "
@@ -3534,7 +3644,9 @@ def build_video_studio_tools(
         offer["voices_of"] = {"provider_id": str(target.config.id), "model": target.model}
         offer["voices"] = [v.as_dict() for v in voices[:_VOICES_SHOWN]]
         if len(voices) > _VOICES_SHOWN:
-            offer["voices_note"] = f"The first {_VOICES_SHOWN} of {len(voices)} voices; the account's own voices come first."
+            offer["voices_note"] = (
+                f"The first {_VOICES_SHOWN} of {len(voices)} voices; the account's own voices come first."
+            )
         elif not voices:
             offer["voices_note"] = "This model lists no voice: name the voice its provider expects."
         return offer
@@ -3666,7 +3778,8 @@ def build_video_studio_tools(
         failure: BaseException, failed: Any, uid: Any, text: str, style: Any, speed: Any, path: str, lexicon: Any
     ) -> tuple[Any, Any, list[Any], Any] | None:
         """The preview spoken on the platform's speech fallback after *failure*: ``(target, voice, notes, probe)``."""
-        from app.llm.media_fallback import SPEECH, is_fallback_failure, resolve_fallback
+        from app.llm.media_fallback import (SPEECH, is_fallback_failure,
+                                            resolve_fallback)
         from app.services.video_studio import encoder
 
         if not is_fallback_failure(failure):
@@ -3789,18 +3902,20 @@ def build_video_studio_tools(
         """Create or edit a video; *expiry*: a new throwaway video's ``expires_at`` (``temporary`` of create_video)."""
         from app.services.audit import log_audit
         from app.services.video_studio import temporary as video_temporary
-        from app.services.video_studio.projects import (
-            apply_operations,
-            can_manage_project,
-            load_visible_project,
-            queue_figure_stills,
-            restored_revisions,
-            save_spec,
-            silent_clip_scenes,
-            transitions_line,
-        )
-        from app.services.video_studio.revisions import RevisionNotFoundError, spec_at
-        from app.services.video_studio.spec import VideoSpecError, parse_video_spec, sound_summary, spec_summary
+        from app.services.video_studio.projects import (apply_operations,
+                                                        can_manage_project,
+                                                        load_visible_project,
+                                                        queue_figure_stills,
+                                                        restored_revisions,
+                                                        save_spec,
+                                                        silent_clip_scenes,
+                                                        transitions_line)
+        from app.services.video_studio.revisions import (RevisionNotFoundError,
+                                                         spec_at)
+        from app.services.video_studio.spec import (VideoSpecError,
+                                                    parse_video_spec,
+                                                    sound_summary,
+                                                    spec_summary)
 
         async with async_session() as session:
             user = await _user(session, user_id)
@@ -3945,21 +4060,22 @@ def build_video_studio_tools(
         video_id: str = "", scenes: Any = None, fields: Any = None, revision: Any = None
     ) -> ToolResult:
         from app.services.presentation_sharing import describe_sharing
-        from app.services.video_studio import jobs, public_links, render_retention
+        from app.services.video_studio import jobs
         from app.services.video_studio import music as music_tracks
-        from app.services.video_studio.projects import (
-            effective_spec,
-            holding_line,
-            load_visible_project,
-            measured_plan,
-            preview_holds,
-            render_music_line,
-            rendered_seconds,
-            serialize_render,
-            silent_clip_scenes,
-            transitions_line,
-        )
-        from app.services.video_studio.spec import VideoSpecError, parse_video_spec, sound_summary
+        from app.services.video_studio import public_links, render_retention
+        from app.services.video_studio.projects import (effective_spec,
+                                                        holding_line,
+                                                        load_visible_project,
+                                                        measured_plan,
+                                                        preview_holds,
+                                                        render_music_line,
+                                                        rendered_seconds,
+                                                        serialize_render,
+                                                        silent_clip_scenes,
+                                                        transitions_line)
+        from app.services.video_studio.spec import (VideoSpecError,
+                                                    parse_video_spec,
+                                                    sound_summary)
 
         try:
             parts = video_fields(_json(fields))
@@ -3988,7 +4104,8 @@ def build_video_studio_tools(
                     session,
                     applied_spec.music,
                     music_tracks.video_seconds(
-                        (await measured_plan(session, applied.spec, user)).duration, await rendered_seconds(session, project)
+                        (await measured_plan(session, applied.spec, user)).duration,
+                        await rendered_seconds(session, project),
                     ),
                 )
                 played_line = await render_music_line(session, project, user, applied_spec)
@@ -4038,7 +4155,11 @@ def build_video_studio_tools(
         render_lines = (
             "\n".join(
                 render_list_line(
-                    r, s, current=project.latest_render_id, size=sizes.get(r.id, 0), kept=render_retention.kept_by(r, held)
+                    r,
+                    s,
+                    current=project.latest_render_id,
+                    size=sizes.get(r.id, 0),
+                    kept=render_retention.kept_by(r, held),
                 )
                 for r, s in zip(shown, states, strict=True)
             )
@@ -4080,7 +4201,8 @@ def build_video_studio_tools(
         )
         feedback_text = ""
         if "feedback" in parts:
-            from app.services.video_studio.studio_feedback import studio_feedback
+            from app.services.video_studio.studio_feedback import \
+                studio_feedback
 
             ids = [s.get("id") for s in spec_scenes if isinstance(s, dict)] if isinstance(spec_scenes, list) else []
             picked = (
@@ -4111,7 +4233,8 @@ def build_video_studio_tools(
 
     async def _video_at_revision(session, project, revision: int, scenes: Any) -> ToolResult:
         """``get_video(revision=N)``: the authored spec, or the scenes picked, as stored at revision N."""
-        from app.services.video_studio.revisions import RevisionNotFoundError, spec_at
+        from app.services.video_studio.revisions import (RevisionNotFoundError,
+                                                         spec_at)
 
         try:
             earlier = await spec_at(session, project.id, revision, current=project.revision)
@@ -4186,27 +4309,18 @@ def build_video_studio_tools(
         permission: str | None = "read_only",
         action: str | None = "add",
     ) -> ToolResult:
-        from fastapi import HTTPException
-
         from app.services.audit import log_audit
         from app.services.presentation_sharing import (
-            SHARE_PERMISSIONS,
-            apply_sharing,
-            audience_line,
-            format_sharing_result,
-            lock_for_sharing,
-            normalize_share_action,
-            normalize_share_permission,
-            plan_sharing,
-        )
-        from app.services.share_principals import (
-            MAX_PRINCIPALS_PER_CALL,
-            SHARE_ACTIONS,
-            load_principals,
-            principal_entries,
-            resolve_principals,
-        )
+            SHARE_PERMISSIONS, apply_sharing, audience_line,
+            format_sharing_result, lock_for_sharing, normalize_share_action,
+            normalize_share_permission, plan_sharing)
+        from app.services.share_principals import (MAX_PRINCIPALS_PER_CALL,
+                                                   SHARE_ACTIONS,
+                                                   load_principals,
+                                                   principal_entries,
+                                                   resolve_principals)
         from app.services.video_studio.projects import load_visible_project
+        from fastapi import HTTPException
 
         verb = normalize_share_action(action)
         if verb is None:
@@ -4277,12 +4391,8 @@ def build_video_studio_tools(
     async def _set_public_link(video_id: str = "", action: str | None = "enable", download: Any = None) -> ToolResult:
         from app.services.audit import log_audit
         from app.services.presentation_public_links import (
-            OUTCOME_DISABLED,
-            OUTCOME_KEPT,
-            PUBLIC_LINK_ACTIONS,
-            normalize_download_flag,
-            normalize_public_link_action,
-        )
+            OUTCOME_DISABLED, OUTCOME_KEPT, PUBLIC_LINK_ACTIONS,
+            normalize_download_flag, normalize_public_link_action)
         from app.services.video_studio import public_links
         from app.services.video_studio.projects import load_visible_project
 
@@ -4402,8 +4512,10 @@ def build_video_studio_tools(
             logger.error("delete_video_renders failed: %s", format_exception_message(exc), exc_info=True)
             return _result("Failed to delete the renders of the video. Nothing was deleted.", error=True)
         await render_retention.purge(outcome.deletion)
-        refused_only = not ask.dry_run and not outcome.deleted and any(
-            item.action == render_cleanup.ACTION_REFUSE for item in outcome.plan.items
+        refused_only = (
+            not ask.dry_run
+            and not outcome.deleted
+            and any(item.action == render_cleanup.ACTION_REFUSE for item in outcome.plan.items)
         )
         return _result(render_cleanup.answer_text(outcome), error=refused_only)
 
@@ -4522,8 +4634,7 @@ def build_video_studio_tools(
 
         states = await jobs.job_states("render", [render for render, _title in exc.in_flight])
         listed = "\n".join(
-            f"- render `{render.id}` of **{title}** (`{render.project_id}`): {state.status}, "
-            f"{jobs.describe(state)}"
+            f"- render `{render.id}` of **{title}** (`{render.project_id}`): {state.status}, {jobs.describe(state)}"
             for (render, title), state in zip(exc.in_flight, states, strict=True)
         )
         ids = json.dumps([str(render.id) for render, _title in exc.in_flight])
@@ -4546,7 +4657,9 @@ def build_video_studio_tools(
         """What re-checks the narrations of *video_id* (``voice_recheck.hearing_for``), read on a session closed before
         anything is spoken; a ``ToolResult`` when the video cannot be opened (or, with *manage*, rendered)."""
         from app.services.video_studio import voice_recheck
-        from app.services.video_studio.projects import can_manage_project, effective_spec, load_visible_project
+        from app.services.video_studio.projects import (can_manage_project,
+                                                        effective_spec,
+                                                        load_visible_project)
 
         async with async_session() as session:
             user = await _user(session, user_id)
@@ -4565,7 +4678,9 @@ def build_video_studio_tools(
         the scenes of *settled* (``scene id -> fallback digest``) settled on it: the start, ``None`` when nothing
         cleared, a ``ToolResult`` when it was refused."""
         from app.services.video_studio import voice_recheck
-        from app.services.video_studio.projects import RenderLimitError, load_visible_project, start_render
+        from app.services.video_studio.projects import (RenderLimitError,
+                                                        load_visible_project,
+                                                        start_render)
         from app.services.video_studio.render_checks import RenderGateError
 
         started = None
@@ -4633,16 +4748,16 @@ def build_video_studio_tools(
         scenes = await voice_recheck.fallback_scenes(hearing)
         return (await voice_recheck.recheck(hearing, scenes) if scenes else []), None
 
-    async def _render(video_id: str = "", quality: str = "high", force: Any = False, recheck: Any = False) -> ToolResult:
+    async def _render(
+        video_id: str = "", quality: str = "high", force: Any = False, recheck: Any = False
+    ) -> ToolResult:
         from app.services.video_studio import jobs, voice_recheck
-        from app.services.video_studio.projects import (
-            RenderLimitError,
-            RenderStartBusyError,
-            can_manage_project,
-            load_visible_project,
-            replaced_line,
-            start_render,
-        )
+        from app.services.video_studio.projects import (RenderLimitError,
+                                                        RenderStartBusyError,
+                                                        can_manage_project,
+                                                        load_visible_project,
+                                                        replaced_line,
+                                                        start_render)
         from app.services.video_studio.render_checks import RenderGateError
 
         if quality not in QUALITY_PRESETS:
@@ -4788,18 +4903,18 @@ def build_video_studio_tools(
         video_id: str = "", scene: Any = None, quality: Any = None, force: Any = False, **_ignored: Any
     ) -> ToolResult:
         from app.services.video_studio import jobs
-        from app.services.video_studio.projects import (
-            RenderStartBusyError,
-            can_manage_project,
-            load_visible_project,
-            run_started,
-            start_scene_render,
-        )
+        from app.services.video_studio.projects import (RenderStartBusyError,
+                                                        can_manage_project,
+                                                        load_visible_project,
+                                                        run_started,
+                                                        start_scene_render)
         from app.services.video_studio.render_checks import RenderGateError
         from app.services.video_studio.spec import VideoSpecError
 
         if scene in (None, ""):
-            return _result("Give the scene to preview: its id, or its 0-based index in the spec as written.", error=True)
+            return _result(
+                "Give the scene to preview: its id, or its 0-based index in the spec as written.", error=True
+            )
         if quality not in (None, "", *PREVIEW_QUALITIES):
             return _result(f"quality is {' or '.join(PREVIEW_QUALITIES)} for a scene preview.", error=True)
         async with async_session() as session:
@@ -4850,7 +4965,10 @@ def build_video_studio_tools(
         if advised:
             # A whole render at a larger quality would refuse it: said with the preview, never after the sweep.
             result.content = (
-                "Advisory for a whole render (this preview is not refused): " + "; ".join(advised) + ".\n" + result.content
+                "Advisory for a whole render (this preview is not refused): "
+                + "; ".join(advised)
+                + ".\n"
+                + result.content
             )
         if linted:
             result.content = "Before previewing: " + "; ".join(linted) + ".\n" + result.content
@@ -4860,7 +4978,8 @@ def build_video_studio_tools(
         """What a render's answer says of its drawing beside its checks (facts): its stalls, its estimate and
         what it measured; *compact* says the segments it kept in one summary (issue #10480)."""
         from app.services.video_studio.render_preflight import said_of
-        from app.services.video_studio.render_process import relaunch_line, stall_line
+        from app.services.video_studio.render_process import (relaunch_line,
+                                                              stall_line)
 
         return [
             text
@@ -4876,7 +4995,8 @@ def build_video_studio_tools(
         """A scene preview: its MP4 linked as a file of this conversation, its three frames attached; its
         verdict and what it is made of first (``render_answer``)."""
         from app.services.video_studio import jobs, render_answer
-        from app.services.video_studio.render_checks import insert_crop_ids, insert_reports
+        from app.services.video_studio.render_checks import (insert_crop_ids,
+                                                             insert_reports)
         from app.services.video_studio.render_preflight import infra_of
 
         if render.status == JOB_READY:
@@ -4942,7 +5062,12 @@ def build_video_studio_tools(
         if render.status in JOB_TERMINAL_STATUSES:
             shown, checks, linked = await _render_pictures(render.checks, [])
             answer = render_answer.of_render(render, checks, facts=_measured_facts(render), infra_once=infra_of(render))
-            outcome = {"render_id": str(render.id), "scene_id": render.scene_id, "state": render.status, **answer.as_dict()}
+            outcome = {
+                "render_id": str(render.id),
+                "scene_id": render.scene_id,
+                "state": render.status,
+                **answer.as_dict(),
+            }
             return _result(
                 f"{json.dumps(outcome)}\nScene preview `{render.id}` {render.status}: {render.error or ''}\n"
                 f"{answer.text()}{_proofs_line(checks, linked)}",
@@ -5126,7 +5251,9 @@ def build_video_studio_tools(
         # Not finished: no verdict yet. What the start said, then the platform's sizing once, apart.
         started = "".join(f"{text}\n" for text in started_facts)
         sizing = (
-            "\nPlatform sizing (said once, for the administrator; no finding): " + " ".join(infra_once) if infra_once else ""
+            "\nPlatform sizing (said once, for the administrator; no finding): " + " ".join(infra_once)
+            if infra_once
+            else ""
         )
         return _result(
             f"{started}Render `{render.id}` is {state.status} ({jobs.describe(state)}{_moved(state)}). "
@@ -5147,7 +5274,11 @@ def build_video_studio_tools(
                 user = await _user(session, user_id)
                 found = await cpu_share.competitors(session, render, user) if user is not None else []
         except Exception as exc:  # what shares its worker, never a reason the answer fails
-            logger.info("Video render %s: the jobs sharing its worker were not read: %s", render.id, format_exception_message(exc))
+            logger.info(
+                "Video render %s: the jobs sharing its worker were not read: %s",
+                render.id,
+                format_exception_message(exc),
+            )
             return ""
         return f"\n{cpu_share.competitors_words(found)}" if found else ""
 
@@ -5200,7 +5331,9 @@ def build_video_studio_tools(
             # Its poster once, the first answer that reports it made; named after that.
             poster = await _shown([row.poster_file_id])
             seen = (
-                f" Its poster: [[FILE:{poster.ids[0]}]]{'' if poster.refs else ' (shown earlier)'}." if poster.ids else ""
+                f" Its poster: [[FILE:{poster.ids[0]}]]{'' if poster.refs else ' (shown earlier)'}."
+                if poster.ids
+                else ""
             )
             return _result(f"{noun} `{row.id}`: ready, {_fmt_seconds(row.duration_ms)}.{seen}", files=poster.refs)
         if state.status == jobs.STATE_READY:
@@ -5208,7 +5341,9 @@ def build_video_studio_tools(
 
             # An extension that was not made: the track is ready on the take it kept.
             unmade = (row.params or {}).get(EXTEND_FAILED) if kind == "music" else None
-            kept = f" Its extension was not made ({unmade}): the take approved still plays, as it was." if unmade else ""
+            kept = (
+                f" Its extension was not made ({unmade}): the take approved still plays, as it was." if unmade else ""
+            )
             return _result(f"{noun} `{row.id}`: ready, {_fmt_seconds(row.duration_ms)}.{kept}")
         return _result(f"{noun} `{row.id}`: {state.status}, {jobs.describe(state)}{_moved(state)}.")
 
@@ -5327,11 +5462,13 @@ def build_video_studio_tools(
                     if previous := clip_providers.previous_takes(row.params):
                         # The takes it played before, newest last: restore_take puts one back.
                         entry["previous_takes"] = [
-                            {k: p[k] for k in ("file_id", "poster_file_id", "model", "replaced_at") if p.get(k)} for p in previous
+                            {k: p[k] for k in ("file_id", "poster_file_id", "model", "replaced_at") if p.get(k)}
+                            for p in previous
                         ]
                 if kind == "render" and row.status in JOB_TERMINAL_STATUSES:
                     # Which checker judged it, and whether that is the running one.
-                    from app.services.video_studio.render_checks import report_provenance
+                    from app.services.video_studio.render_checks import \
+                        report_provenance
 
                     entry["quality_report"] = report_provenance(
                         row.checks, getattr(row, "relaunches", None), getattr(row, "drawing", None)
@@ -5537,7 +5674,8 @@ def _with_video_id_prefix(handler: Any, user_id: str) -> Any:
     async def resolved(*args: Any, **kwargs: Any) -> Any:
         value = kwargs.get("video_id")
         if id_prefix(value) is not None:
-            from app.services.video_studio.projects import resolve_video_id_prefix
+            from app.services.video_studio.projects import \
+                resolve_video_id_prefix
 
             async with async_session() as session:
                 user = await _user(session, user_id)
@@ -5682,7 +5820,10 @@ _STEP_SCHEMA = {
                 "the pace's speed); drag: how long the button is held while the cursor moves (default 0.8)."
             ),
         },
-        "by": {"type": "integer", "description": "scroll / wheel: wheel pixels (positive = down; over a canvas graph the wheel zooms it, negative in)."},
+        "by": {
+            "type": "integer",
+            "description": "scroll / wheel: wheel pixels (positive = down; over a canvas graph the wheel zooms it, negative in).",
+        },
         "to": {
             "description": (
                 "scroll: top or bottom. drag: where it releases - {x, y, in?} like at, or {node: {label}}; it moves "
@@ -5773,7 +5914,8 @@ _START_FRAME_PROPERTIES: dict[str, Any] = {
 def _definitions(qualities: list[str]) -> list[ToolDefinition]:
     from app.services.video_studio.render_cleanup import SELECTORS
     from app.services.video_studio.scroll_pacing import PACED_RATES
-    from app.services.video_studio.spec import PREVIEW_QUALITIES, RENDER_QUALITIES
+    from app.services.video_studio.spec import (PREVIEW_QUALITIES,
+                                                RENDER_QUALITIES)
 
     spec_help = (
         "The video spec (JSON): {title, template_id? (a video template from video_studio_capabilities; omitted, the "

@@ -22,19 +22,13 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-
 from app.services import quota as quota_module
-from app.services.quota import (
-    RULES_VERSION,
-    RULES_VERSION_KEY,
-    QuotaExceededError,
-    ceiling_or_none,
-    check_agentic_quota,
-    normalize_override_for_write,
-    normalize_quota_config,
-    resolve_full_quota_info,
-    resolve_quota_config,
-)
+from app.services.quota import (RULES_VERSION, RULES_VERSION_KEY,
+                                QuotaExceededError, ceiling_or_none,
+                                check_agentic_quota,
+                                normalize_override_for_write,
+                                normalize_quota_config,
+                                resolve_full_quota_info, resolve_quota_config)
 
 _LICENSE_POOL = {"default": 30, "period": "daily", "global": True}
 
@@ -68,9 +62,7 @@ def _xtm_one_with_license_pool(monkeypatch, *, groups=None, global_cfg=None):
         "_load_user_groups_with_quotas",
         AsyncMock(return_value=list(groups or [])),
     )
-    monkeypatch.setattr(
-        quota_module, "_load_global_quota_config", AsyncMock(return_value=global_cfg)
-    )
+    monkeypatch.setattr(quota_module, "_load_global_quota_config", AsyncMock(return_value=global_cfg))
     monkeypatch.setattr(
         quota_module,
         "_resolve_xtm_agentic_config",
@@ -96,9 +88,7 @@ async def test_a_zero_user_limit_survives_a_license_ceiling(monkeypatch):
 async def test_a_zero_user_limit_is_refused_on_the_first_call(monkeypatch):
     """The gate, end to end: the pool has room, the user's own 0 refuses."""
     _xtm_one_with_license_pool(monkeypatch)
-    monkeypatch.setattr(
-        quota_module, "get_xtm_agentic_ceilings", AsyncMock(return_value={"daily": 30})
-    )
+    monkeypatch.setattr(quota_module, "get_xtm_agentic_ceilings", AsyncMock(return_value={"daily": 30}))
     redis = _empty_redis()
     monkeypatch.setattr(quota_module, "redis_client", AsyncMock(return_value=redis))
     db = _db_returning({"agentic": _saved({"default": 0, "period": "monthly"})})
@@ -109,9 +99,7 @@ async def test_a_zero_user_limit_is_refused_on_the_first_call(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_a_zero_group_limit_survives_a_license_ceiling(monkeypatch):
-    _xtm_one_with_license_pool(
-        monkeypatch, groups=[{"agentic": _saved({"default": 0, "period": "monthly"})}]
-    )
+    _xtm_one_with_license_pool(monkeypatch, groups=[{"agentic": _saved({"default": 0, "period": "monthly"})}])
     db = _db_returning(None)
 
     resolved = await resolve_quota_config(db, _empty_redis(), uuid.uuid4(), "agentic")
@@ -136,14 +124,10 @@ async def test_a_legacy_zero_re_saved_is_a_hard_stop(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_a_legacy_platform_default_zero_re_saved_is_a_hard_stop(monkeypatch):
-    re_saved = normalize_quota_config(
-        {"agentic": {"default": 0, "period": "monthly"}}, for_write=True
-    )
+    re_saved = normalize_quota_config({"agentic": {"default": 0, "period": "monthly"}}, for_write=True)
     _xtm_one_with_license_pool(monkeypatch, global_cfg=re_saved)
 
-    resolved = await resolve_quota_config(
-        _db_returning(None), _empty_redis(), uuid.uuid4(), "agentic"
-    )
+    resolved = await resolve_quota_config(_db_returning(None), _empty_redis(), uuid.uuid4(), "agentic")
 
     assert resolved == _saved({"default": 0, "period": "monthly"})
 
@@ -186,19 +170,21 @@ async def test_the_displayed_limit_keeps_a_zero_user_limit(monkeypatch):
 @pytest.mark.parametrize(
     "groups",
     [
-        [{"agentic": _saved({"default": None, "period": "monthly"})}, {"agentic": _saved({"default": 50, "period": "monthly"})}],
-        [{"agentic": _saved({"default": 50, "period": "monthly"})}, {"agentic": _saved({"default": None, "period": "monthly"})}],
+        [
+            {"agentic": _saved({"default": None, "period": "monthly"})},
+            {"agentic": _saved({"default": 50, "period": "monthly"})},
+        ],
+        [
+            {"agentic": _saved({"default": 50, "period": "monthly"})},
+            {"agentic": _saved({"default": None, "period": "monthly"})},
+        ],
     ],
 )
 @pytest.mark.asyncio
 async def test_an_unlimited_group_wins_over_a_limited_group(monkeypatch, groups):
     monkeypatch.setattr(quota_module.settings, "platform_mode", "copilot")
-    monkeypatch.setattr(
-        quota_module, "_load_user_groups_with_quotas", AsyncMock(return_value=groups)
-    )
-    monkeypatch.setattr(
-        quota_module, "_load_global_quota_config", AsyncMock(return_value=None)
-    )
+    monkeypatch.setattr(quota_module, "_load_user_groups_with_quotas", AsyncMock(return_value=groups))
+    monkeypatch.setattr(quota_module, "_load_global_quota_config", AsyncMock(return_value=None))
     db = _db_returning(None)
 
     resolved = await resolve_quota_config(db, _empty_redis(), uuid.uuid4(), "agentic")
@@ -209,20 +195,22 @@ async def test_an_unlimited_group_wins_over_a_limited_group(monkeypatch, groups)
 @pytest.mark.parametrize(
     "groups",
     [
-        [{"agentic": _saved({"default": 0, "period": "monthly"})}, {"agentic": _saved({"default": None, "period": "monthly"})}],
-        [{"agentic": _saved({"default": None, "period": "monthly"})}, {"agentic": _saved({"default": 0, "period": "monthly"})}],
+        [
+            {"agentic": _saved({"default": 0, "period": "monthly"})},
+            {"agentic": _saved({"default": None, "period": "monthly"})},
+        ],
+        [
+            {"agentic": _saved({"default": None, "period": "monthly"})},
+            {"agentic": _saved({"default": 0, "period": "monthly"})},
+        ],
     ],
 )
 @pytest.mark.asyncio
 async def test_a_hard_stop_group_never_beats_an_unlimited_one(monkeypatch, groups):
     """The two used to tie at 0, so the answer depended on row order."""
     monkeypatch.setattr(quota_module.settings, "platform_mode", "copilot")
-    monkeypatch.setattr(
-        quota_module, "_load_user_groups_with_quotas", AsyncMock(return_value=groups)
-    )
-    monkeypatch.setattr(
-        quota_module, "_load_global_quota_config", AsyncMock(return_value=None)
-    )
+    monkeypatch.setattr(quota_module, "_load_user_groups_with_quotas", AsyncMock(return_value=groups))
+    monkeypatch.setattr(quota_module, "_load_global_quota_config", AsyncMock(return_value=None))
 
     resolved, sources = await resolve_full_quota_info(_db_returning(None), MagicMock(), uuid.uuid4())
 
@@ -364,18 +352,14 @@ async def test_the_platform_quota_route_stores_an_uncapped_limit_as_null(monkeyp
     from app.api.v1.schemas.settings import QuotaConfig
 
     ps = SimpleNamespace(quota_config=None)
-    monkeypatch.setattr(
-        platform_settings_helpers, "get_platform_settings", AsyncMock(return_value=ps)
-    )
+    monkeypatch.setattr(platform_settings_helpers, "get_platform_settings", AsyncMock(return_value=ps))
     monkeypatch.setattr(quota_module, "invalidate_quota_cache", AsyncMock())
     monkeypatch.setattr(settings_api, "log_audit", AsyncMock())
     db = MagicMock()
     db.flush = AsyncMock()
     db.commit = AsyncMock()
 
-    body = QuotaConfig.model_validate(
-        {"agentic": {"platform_limit": 0, "default": 0, "period": "monthly"}}
-    )
+    body = QuotaConfig.model_validate({"agentic": {"platform_limit": 0, "default": 0, "period": "monthly"}})
     after_commit = AfterCommit()
     out = await settings_api.update_platform_quotas(
         body, request=MagicMock(), user=MagicMock(), db=db, _ai_gate=None, after_commit=after_commit

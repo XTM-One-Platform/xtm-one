@@ -17,14 +17,11 @@ from unittest.mock import patch
 
 import httpx
 import pytest
-
 from app.integrations.providers.slack import build_tools
 from app.integrations.providers.slack_scope import (
-    DROPPED_WHEN_SCOPED,
-    SLACK_CHANNEL_SCOPE_KEY,
-    channel_scope_from_bindings,
-)
-from app.services.element_scope import agent_run_scope, assignment_element_scope
+    DROPPED_WHEN_SCOPED, SLACK_CHANNEL_SCOPE_KEY, channel_scope_from_bindings)
+from app.services.element_scope import (agent_run_scope,
+                                        assignment_element_scope)
 from app.services.integration_tools import _SafeIntegrationExecutor
 from app.tools.base import ToolCall
 
@@ -107,11 +104,16 @@ def test_assignments_and_handovers_narrow_the_selection_with_the_outer_entry():
     }
     # A delegated agent scoped elsewhere is left with nothing.
     handed = {"element_scope": {SLACK_CHANNEL_SCOPE_KEY: [SUPPORT]}}
-    assert channel_scope_from_bindings(agent_run_scope({SLACK_CHANNEL_SCOPE_KEY: [ALERTS]}, None, handed).enforced) == {}
+    assert (
+        channel_scope_from_bindings(agent_run_scope({SLACK_CHANNEL_SCOPE_KEY: [ALERTS]}, None, handed).enforced) == {}
+    )
     # An unscoped one inherits it; a forged name on an allowed id keeps the
     # outer entry, so a name cannot be smuggled in either.
     forged = {"id": "C0SUPPORT", "name": "general"}
-    assert channel_scope_from_bindings(agent_run_scope({SLACK_CHANNEL_SCOPE_KEY: [forged]}, None, handed).enforced) == SCOPE
+    assert (
+        channel_scope_from_bindings(agent_run_scope({SLACK_CHANNEL_SCOPE_KEY: [forged]}, None, handed).enforced)
+        == SCOPE
+    )
     assert channel_scope_from_bindings(agent_run_scope(None, None, handed).enforced) == SCOPE
 
 

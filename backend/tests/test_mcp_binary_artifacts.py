@@ -15,7 +15,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.llm.base import FileRef
 from app.tools import mcp_client
 from app.tools.base import ToolCall
@@ -49,9 +48,7 @@ class _BlobSession:
 
 def _connection(scope):
     conn = mcp_client.MCPConnection(
-        mcp_client.MCPServerRuntime(
-            name="charts", transport="stdio", command="fake", server_id="srv-1"
-        ),
+        mcp_client.MCPServerRuntime(name="charts", transport="stdio", command="fake", server_id="srv-1"),
         artifact_scope=scope,
     )
     conn._session = _BlobSession()
@@ -77,9 +74,7 @@ def persisted(monkeypatch):
     async def _noop(_key):
         return None
 
-    monkeypatch.setattr(
-        "app.services.builtin_tools._shared.persist_tool_artifact", _fake_persist
-    )
+    monkeypatch.setattr("app.services.builtin_tools._shared.persist_tool_artifact", _fake_persist)
     monkeypatch.setattr(mcp_client, "_reset_mcp_auth_failures", _noop)
     return calls
 
@@ -87,11 +82,7 @@ def persisted(monkeypatch):
 @pytest.mark.asyncio
 async def test_binary_result_is_persisted_with_the_run_scope(persisted):
     conv_id, user_id, run_id = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
-    conn = _connection(
-        mcp_client.MCPArtifactScope(
-            user_id=user_id, conversation_id=conv_id, assignment_run_id=run_id
-        )
-    )
+    conn = _connection(mcp_client.MCPArtifactScope(user_id=user_id, conversation_id=conv_id, assignment_run_id=run_id))
 
     result = await conn.execute_tool(ToolCall(id="c1", name="render_chart", arguments={}))
 
@@ -194,9 +185,7 @@ async def test_load_custom_and_mcp_tools_scopes_mcp_like_the_run(monkeypatch):
         conversation_id="c1",
         assignment_run_id="r1",
     )
-    assert seen["scope"] == mcp_client.MCPArtifactScope(
-        user_id="u1", conversation_id="c1", assignment_run_id="r1"
-    )
+    assert seen["scope"] == mcp_client.MCPArtifactScope(user_id="u1", conversation_id="c1", assignment_run_id="r1")
 
 
 @pytest.mark.asyncio
@@ -267,25 +256,17 @@ async def test_an_mcp_download_is_readable_and_editable_on_the_next_turn(monkeyp
         "app.services.builtin_tools._shared._persist_generated_file",
         _fake_persist_generated_file,
     )
-    monkeypatch.setattr(
-        "app.services.builtin_tools._persist_generated_file", _fake_persist_generated_file
-    )
+    monkeypatch.setattr("app.services.builtin_tools._persist_generated_file", _fake_persist_generated_file)
     monkeypatch.setattr("app.services.file_storage.file_storage.download", _download)
     monkeypatch.setattr(mcp_client, "_reset_mcp_auth_failures", _noop)
 
     class _CsvSession:
         async def call_tool(self, _name, _arguments):
             return SimpleNamespace(
-                content=[
-                    SimpleNamespace(
-                        text=None, data=base64.b64encode(csv).decode(), mimeType="text/csv"
-                    )
-                ]
+                content=[SimpleNamespace(text=None, data=base64.b64encode(csv).decode(), mimeType="text/csv")]
             )
 
-    conn = _connection(
-        mcp_client.MCPArtifactScope(user_id=user_id, conversation_id=conv_id)
-    )
+    conn = _connection(mcp_client.MCPArtifactScope(user_id=user_id, conversation_id=conv_id))
     conn._session = _CsvSession()
     result = await conn.execute_tool(ToolCall(id="c1", name="export_iocs", arguments={}))
     assert not result.is_error
@@ -300,14 +281,10 @@ async def test_an_mcp_download_is_readable_and_editable_on_the_next_turn(monkeyp
     ctx = await agent_chat.load_conversation_files(_ConvDB(), conv_id)
     assert [ref.file_id for ref in ctx.list_files()] == [str(row.id)]
 
-    _defs, executor = build_generate_file_tool(
-        db=None, user_id=user_id, conversation_id=conv_id
-    )
+    _defs, executor = build_generate_file_tool(db=None, user_id=user_id, conversation_id=conv_id)
     executor.file_context = ctx
     for spelling in (str(row.id), f"[[FILE:{row.id}]]"):
-        read = await executor.execute_tool(
-            ToolCall(id="r", name="read_file_content", arguments={"file_id": spelling})
-        )
+        read = await executor.execute_tool(ToolCall(id="r", name="read_file_content", arguments={"file_id": spelling}))
         assert read.is_error is False, read.content
         assert "evil.example,90" in read.content
 

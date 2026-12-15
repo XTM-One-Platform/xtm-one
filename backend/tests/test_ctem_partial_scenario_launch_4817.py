@@ -15,7 +15,6 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-
 from app.services import ctem_cases as rules
 from app.services import ctem_validation_scenario as scenario_mod
 

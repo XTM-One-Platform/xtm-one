@@ -58,10 +58,13 @@ from typing import Any
 
 from app.core.utils import format_exception_message
 from app.services.sandbox_workspace import metrics
-from app.services.sandbox_workspace.local import Snapshot, materialize, snapshot_after
+from app.services.sandbox_workspace.local import (Snapshot, materialize,
+                                                  snapshot_after)
 from app.services.sandbox_workspace.paths import WORKSPACE_DIRNAME
-from app.services.sandbox_workspace.run import SESSION, WorkspaceCall, commit_scan, scan_in_thread
-from app.services.sandbox_workspace.session import WorkspaceSession, WorkspaceUnavailableError
+from app.services.sandbox_workspace.run import (SESSION, WorkspaceCall,
+                                                commit_scan, scan_in_thread)
+from app.services.sandbox_workspace.session import (WorkspaceSession,
+                                                    WorkspaceUnavailableError)
 
 logger = logging.getLogger(__name__)
 
@@ -87,6 +90,7 @@ async def _record_kernel(workspace: WorkspaceSession, kernel: dict, *, restarted
     writing the kernel's state whole lost them at the first ``session=true`` call of a run resumed in another process,
     and the run found its lab gone.
     """
+
     def change(current: dict) -> dict:
         kept = {name: current[name] for name in _OTHER_RECORDS if current.get(name)}
         return {**kernel, **kept}
@@ -188,7 +192,9 @@ async def _drain_stderr(kernel: LocalKernel) -> None:
 
 async def start_local_kernel(key: str) -> LocalKernel:
     """A new kernel process in a directory of its own."""
-    from app.services.code_interpreter import _build_sandbox_env, _build_sandbox_wrapper, _resolve_allowed_modules
+    from app.services.code_interpreter import (_build_sandbox_env,
+                                               _build_sandbox_wrapper,
+                                               _resolve_allowed_modules)
 
     idle, _ = _settings()
     home = tempfile.mkdtemp(prefix="xtm_kernel_")
@@ -337,12 +343,10 @@ async def execute_in_local_kernel(
     pool: KernelPool | None = None,
 ) -> dict:
     """Run *code* in the workspace's kernel; the result has ``execute_python``'s shape."""
-    from app.services.code_interpreter import (
-        ATTACHMENTS_DIRNAME,
-        _collect_output_files,
-        _load_inputs_safely,
-        _write_input_files,
-    )
+    from app.services.code_interpreter import (ATTACHMENTS_DIRNAME,
+                                               _collect_output_files,
+                                               _load_inputs_safely,
+                                               _write_input_files)
 
     if workspace is None or not workspace.available:
         reason = workspace.unavailable_reason if workspace is not None else "no conversation or run to bind it to"
@@ -386,7 +390,9 @@ async def execute_in_local_kernel(
             snapshot = await materialize(workspace, kernel.workspace_dir, existing=kernel.snapshot)
             call.mounted = True
         except Exception as exc:
-            logger.warning("Could not sync the kernel workspace of %s: %s", workspace.scope.label, format_exception_message(exc))
+            logger.warning(
+                "Could not sync the kernel workspace of %s: %s", workspace.scope.label, format_exception_message(exc)
+            )
             call.unavailable = f"its files could not be read just now ({format_exception_message(exc)})"
         skip = {kernel.workspace_dir, attach_dir}
         before = await asyncio.to_thread(_file_states, kernel.home, skip)
@@ -433,9 +439,7 @@ async def execute_in_local_kernel(
         if snapshot is not None:
             try:
                 scanned = await scan_in_thread(kernel.workspace_dir, snapshot, max_files=workspace.limits.max_files)
-                await commit_scan(
-                    workspace, scanned, call, bytes_read=snapshot.bytes_read, count_source_writes=True
-                )
+                await commit_scan(workspace, scanned, call, bytes_read=snapshot.bytes_read, count_source_writes=True)
                 if call.refused:
                     # The directory holds what the manifest refused: start the
                     # next call from the manifest, as a fresh process would.
@@ -444,7 +448,11 @@ async def execute_in_local_kernel(
                 else:
                     kernel.snapshot = snapshot_after(snapshot, scanned, kernel.workspace_dir)
             except Exception as exc:
-                logger.warning("Could not save the kernel workspace of %s: %s", workspace.scope.label, format_exception_message(exc))
+                logger.warning(
+                    "Could not save the kernel workspace of %s: %s",
+                    workspace.scope.label,
+                    format_exception_message(exc),
+                )
                 call.refused = f"Nothing it wrote under workspace/ was saved: {format_exception_message(exc)}."
                 kernel.snapshot = None
         kernel.last_used = time.time()
@@ -476,7 +484,7 @@ async def _remote_kernel_alive(sandbox: Any) -> bool:
 
     probe = (
         "python -c \"import os,sys; p='" + REMOTE_KERNEL_DIR + "/pid'; "
-        "sys.exit(0 if os.path.exists(p) and os.kill(int(open(p).read()), 0) is None else 1)\""
+        'sys.exit(0 if os.path.exists(p) and os.kill(int(open(p).read()), 0) is None else 1)"'
     )
     try:
         result = await sandbox.commands.run(probe, opts=RunCommandOpts(working_directory="/tmp"))  # noqa: S108
@@ -486,10 +494,10 @@ async def _remote_kernel_alive(sandbox: Any) -> bool:
 
 
 async def _start_remote_kernel(sandbox: Any, *, idle: float) -> None:
+    from app.services.code_interpreter import (_build_sandbox_wrapper,
+                                               _opensandbox_allowed_modules)
     from opensandbox.models.execd import RunCommandOpts
     from opensandbox.models.filesystem import WriteEntry
-
-    from app.services.code_interpreter import _build_sandbox_wrapper, _opensandbox_allowed_modules
 
     await sandbox.files.create_directories([WriteEntry(path=REMOTE_KERNEL_DIR, mode=700)])
     await sandbox.files.write_file(
@@ -535,41 +543,54 @@ async def execute_in_remote_kernel(
     from datetime import timedelta
 
     from app.core.config import settings
-    from app.services.code_interpreter import (
-        ATTACHMENTS_DIRNAME,
-        MAX_IMAGES,
-        MAX_OUTPUT_FILE_BYTES,
-        MAX_OUTPUT_FILES,
-        _load_inputs_safely,
-        execute_python_opensandbox,
-    )
+    from app.services.code_interpreter import (ATTACHMENTS_DIRNAME, MAX_IMAGES,
+                                               MAX_OUTPUT_FILE_BYTES,
+                                               MAX_OUTPUT_FILES,
+                                               _load_inputs_safely,
+                                               execute_python_opensandbox)
     from app.services.sandbox_workspace.paths import WORKSPACE_ENV
-    from app.services.sandbox_workspace.remote import REMOTE_WORKSPACE, collect, install_tool, reconcile
+    from app.services.sandbox_workspace.remote import (REMOTE_WORKSPACE,
+                                                       collect, install_tool,
+                                                       reconcile)
 
     def _fallback_note(reason: str) -> str:
         return f"session=true needs a sandbox workspace ({reason}): this call ran in a fresh container."
 
     if workspace is None or not workspace.available:
         result = await execute_python_opensandbox(
-            code, timeout=int(timeout), user_id=user_id, quota_user_id=quota_user_id, db=db, input_files=input_files, workspace=workspace
+            code,
+            timeout=int(timeout),
+            user_id=user_id,
+            quota_user_id=quota_user_id,
+            db=db,
+            input_files=input_files,
+            workspace=workspace,
         )
         call = result.get("workspace") if isinstance(result.get("workspace"), WorkspaceCall) else WorkspaceCall()
-        call.notes.append(_fallback_note(workspace.unavailable_reason if workspace is not None else "no conversation or run"))
+        call.notes.append(
+            _fallback_note(workspace.unavailable_reason if workspace is not None else "no conversation or run")
+        )
         result["workspace"] = call
         return result
 
-    from app.services.quota import (
-        QUOTA_EXCEEDED_MESSAGE,
-        QUOTA_UNAVAILABLE_MESSAGE,
-        QuotaCheckUnavailableError,
-        QuotaExceededError,
-        enforce_combined_sandbox_quota,
-        increment_sandbox_usage,
-    )
+    from app.services.quota import (QUOTA_EXCEEDED_MESSAGE,
+                                    QUOTA_UNAVAILABLE_MESSAGE,
+                                    QuotaCheckUnavailableError,
+                                    QuotaExceededError,
+                                    enforce_combined_sandbox_quota,
+                                    increment_sandbox_usage)
 
     def _refused(error: str) -> dict:
         call = WorkspaceCall(mode=SESSION, notes=["The call was refused before it ran."])
-        return {"stdout": "", "stderr": "", "error": error, "images": [], "output_files": [], "mounted": [], "workspace": call}
+        return {
+            "stdout": "",
+            "stderr": "",
+            "error": error,
+            "images": [],
+            "output_files": [],
+            "mounted": [],
+            "workspace": call,
+        }
 
     effective_quota_user = quota_user_id if quota_user_id is not None else user_id
     try:
@@ -580,9 +601,9 @@ async def execute_in_remote_kernel(
         return _refused(QUOTA_UNAVAILABLE_MESSAGE)
 
     if sandbox_api is None:
+        from app.services._sandbox_selector import (_build_opensandbox_config,
+                                                    _create_opensandbox)
         from opensandbox import Sandbox
-
-        from app.services._sandbox_selector import _build_opensandbox_config, _create_opensandbox
 
         async def _connect(sandbox_id: str):
             return await Sandbox.connect(sandbox_id, connection_config=_build_opensandbox_config())
@@ -672,7 +693,9 @@ async def execute_in_remote_kernel(
         except Exception as exc:
             call.unavailable = f"its files could not be put in the sandbox ({format_exception_message(exc)})"
         request_id = uuid.uuid4().hex
-        await sandbox.files.write_file(f"{REMOTE_KERNEL_DIR}/{request_id}.json", json.dumps({"id": request_id, "code": code}).encode("utf-8"))
+        await sandbox.files.write_file(
+            f"{REMOTE_KERNEL_DIR}/{request_id}.json", json.dumps({"id": request_id, "code": code}).encode("utf-8")
+        )
         await sandbox.files.write_file(f"{REMOTE_KERNEL_DIR}/{request_id}.ready", b"")
         result = await _remote_result(sandbox, request_id, timeout)
         if result is None:
@@ -710,7 +733,8 @@ async def execute_in_remote_kernel(
         result["output_files"] = output_files
         result["mounted"] = mounted_names
         if ws_state is not None and not lost:
-            from app.services.sandbox_workspace.manifest import QuotaExceededError as WorkspaceQuotaError
+            from app.services.sandbox_workspace.manifest import \
+                QuotaExceededError as WorkspaceQuotaError
 
             try:
                 scanned = await collect(sandbox, workspace, ws_state)
@@ -718,9 +742,7 @@ async def execute_in_remote_kernel(
                 metrics.quota_refused("code_interpreter")
                 call.refused = str(exc)
             else:
-                await commit_scan(
-                    workspace, scanned, call, bytes_read=ws_state.bytes_read, count_source_writes=True
-                )
+                await commit_scan(workspace, scanned, call, bytes_read=ws_state.bytes_read, count_source_writes=True)
         await increment_sandbox_usage(effective_quota_user, db=db)
     finally:
         if lost:

@@ -9,9 +9,8 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
-from sqlalchemy.dialects import postgresql
-
 from app.services import ctem_scope_gate_store as store
+from sqlalchemy.dialects import postgresql
 
 
 class _Session:

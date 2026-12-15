@@ -101,15 +101,11 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-
 from app.core.utils import format_exception_message
-from app.services.video_studio.spec import (
-    DEFAULT_QUALITY,
-    MAX_BROWSER_ZOOM,
-    MAX_INSERT_ZOOM,
-    MIN_VIEWPORT_WIDTH,
-    QUALITY_PRESETS,
-)
+from app.services.video_studio.spec import (DEFAULT_QUALITY, MAX_BROWSER_ZOOM,
+                                            MAX_INSERT_ZOOM,
+                                            MIN_VIEWPORT_WIDTH,
+                                            QUALITY_PRESETS)
 
 logger = logging.getLogger(__name__)
 
@@ -280,9 +276,7 @@ _PUSH_STEP = 10
 #: dashboard on a wall screen - and a push crops it: no push is offered, the advice says why.
 MIN_PUSH_SCALE = 0.3
 #: What every advice ends with: an insert nobody is meant to read is declared so, once, and never judged again.
-AMBIENT_OFFER = (
-    'scenery nobody is meant to read: declare legibility: "ambient" on the insert, once, and the save no longer judges it'
-)
+AMBIENT_OFFER = 'scenery nobody is meant to read: declare legibility: "ambient" on the insert, once, and the save no longer judges it'
 
 
 def _short_side(quality: str) -> int:
@@ -463,7 +457,10 @@ class Legibility:
         )
         changes, why = (self.layout or {}).get("changes_at"), (self.layout or {}).get("why")
         if zoom < wanted and isinstance(changes, int | float):
-            return advice, f"a browser zoom of {wanted}% would change its layout ({why or 'it changes'} at {int(changes)} px)"
+            return (
+                advice,
+                f"a browser zoom of {wanted}% would change its layout ({why or 'it changes'} at {int(changes)} px)",
+            )
         return advice, None
 
     def _tighter(self) -> str:
@@ -549,7 +546,9 @@ class Legibility:
         css = self.viewport * 100 / zoom
         holds = self.layout.get("holds_down_to")
         if isinstance(holds, int | float) and css >= float(holds):
-            then = f", then push in on it with zoom {{start, end, scale: {left:g}}}" if left > 1.0 else ", no push needed"
+            then = (
+                f", then push in on it with zoom {{start, end, scale: {left:g}}}" if left > 1.0 else ", no push needed"
+            )
             return (
                 f"record it again with a browser zoom of {zoom}% (browser_zoom: {zoom}; its layout holds down to "
                 f"{int(holds)} px, probed when it was recorded){then}: its text larger in the same pixels, sharp at "
@@ -557,7 +556,10 @@ class Legibility:
             ), None
         changes, why = self.layout.get("changes_at"), self.layout.get("why")
         if isinstance(changes, int | float) and css < float(changes) + 1:
-            return None, f"a browser zoom of {zoom}% would change its layout ({why or 'it changes'} at {int(changes)} px)"
+            return (
+                None,
+                f"a browser zoom of {zoom}% would change its layout ({why or 'it changes'} at {int(changes)} px)",
+            )
         return None, None
 
     def _ceiling(self) -> str:
@@ -593,13 +595,10 @@ class Legibility:
             capped = zoom > MAX_BROWSER_ZOOM
             zoom = min(zoom, MAX_BROWSER_ZOOM)
             css = self.viewport * 100 / zoom
-            advice = (
-                f"record it again with a browser zoom of {zoom}% (browser_zoom: {zoom})"
-                + (
-                    f" on a larger surface: no zoom alone brings its text to {TARGET_TEXT_PX:g} px"
-                    if capped
-                    else ", its window and frame keeping their size"
-                )
+            advice = f"record it again with a browser zoom of {zoom}% (browser_zoom: {zoom})" + (
+                f" on a larger surface: no zoom alone brings its text to {TARGET_TEXT_PX:g} px"
+                if capped
+                else ", its window and frame keeping their size"
             )
             change = "a higher browser zoom"
         else:
@@ -740,9 +739,7 @@ def _beside(item: Legibility, placed: dict[str, _Placed], asked: dict[str, float
         else:
             inserts += width
             indices.add(other.index)
-    return dataclasses.replace(
-        item, beside=inserts, inserts_beside=len(indices), panes_beside=panes, panes_width=wall
-    )
+    return dataclasses.replace(item, beside=inserts, inserts_beside=len(indices), panes_beside=panes, panes_width=wall)
 
 
 def judge(
@@ -761,7 +758,8 @@ def judge(
     text (*texts*) are known, on the 1080p frame of its shape; a recording's *layouts* (``VideoTake.layout``) say how
     far down its page keeps its layout, and *quality* the render its sharpness is judged at. Each is told the
     width the other inserts side by side with it ask of its scene (:func:`_beside`)."""
-    from app.services.video_studio import insert_checks, screen_insert, timeline
+    from app.services.video_studio import (insert_checks, screen_insert,
+                                           timeline)
     from app.services.video_studio.spec import output_size
 
     frame = output_size(spec.format.aspect_ratio, REFERENCE_SHORT_SIDE)
@@ -905,7 +903,9 @@ async def said_once(project_id: Any, report: Any, *, shown: int) -> Any:
             fresh.append((finding, digest))
     listed = {id(finding) for finding in kept[:shown]}
     told = {
-        (finding.kind, insert_of(finding.insert), advice_of(finding.message)) for finding, _digest in fresh if id(finding) in listed
+        (finding.kind, insert_of(finding.insert), advice_of(finding.message))
+        for finding, _digest in fresh
+        if id(finding) in listed
     }
     for finding, digest in fresh:
         if id(finding) in listed or (finding.kind, insert_of(finding.insert), advice_of(finding.message)) in told:
@@ -972,9 +972,8 @@ async def _file_of(db: Any, kind: str, ref: str) -> tuple[str, bool] | None:
 
 async def _read(file_id: str, picture: bool, seconds: float, workdir: Path) -> TextSize | None:
     """The :func:`text_size` of *file_id* - a picture, or a video's frame at *seconds* -, kept by file and second."""
-    from PIL import Image
-
     from app.services.video_studio import assets, encoder, render_cache
+    from PIL import Image
 
     digest = _digest(file_id, 0.0 if picture else seconds)
     kept = await render_cache.get_json(CACHE_KIND, digest)

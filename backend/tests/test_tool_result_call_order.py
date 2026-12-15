@@ -20,26 +20,20 @@ chat template). Pinned here:
 from __future__ import annotations
 
 import pytest
-from google.genai import types
-
 from app.llm.anthropic_provider import AnthropicProvider
-from app.llm.base import (
-    ChatMessage,
-    ChatResponse,
-    build_openai_messages,
-    build_openai_messages_async,
-    tool_results_in_call_order,
-)
+from app.llm.base import (ChatMessage, ChatResponse, build_openai_messages,
+                          build_openai_messages_async,
+                          tool_results_in_call_order)
 from app.llm.bedrock_provider import BedrockProvider
 from app.llm.gemini_provider import GEMINI_PARTS_KEY, GeminiProvider
 from app.tools import agent_loop as al
-from app.tools.base import CallableToolExecutor, CompositeToolExecutor, ToolCall, ToolDefinition
+from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                            ToolCall, ToolDefinition)
 from app.tools.run_budget import RunBudget
-from tests.test_agent_loop_run_budget import (
-    _PADDING,
-    _quiet_langfuse,  # noqa: F401 - pytest fixture
-    _ScriptedLLM,
-)
+from google.genai import types
+from tests.test_agent_loop_run_budget import \
+    _quiet_langfuse  # noqa: F401 - pytest fixture
+from tests.test_agent_loop_run_budget import _PADDING, _ScriptedLLM
 
 
 def _calls() -> list[ToolCall]:
@@ -164,9 +158,7 @@ async def _pairing_problems(messages: list[ChatMessage]) -> list[str]:
     for i, entry in enumerate(payload):
         ids = [tc["id"] for tc in entry.get("tool_calls") or []]
         if entry["role"] == "assistant" and ids:
-            answered = _answered_right_after(
-                payload, i, lambda e: [e["tool_call_id"]] if e["role"] == "tool" else []
-            )
+            answered = _answered_right_after(payload, i, lambda e: [e["tool_call_id"]] if e["role"] == "tool" else [])
             if answered != ids:
                 problems.append(f"openai: calls {ids} answered by {answered}")
 
@@ -196,7 +188,9 @@ async def _pairing_problems(messages: list[ChatMessage]) -> list[str]:
     _instruction, contents = await GeminiProvider(api_key="dummy")._build_gemini_contents(messages)
     result_of = {m.tool_call_id: m.content for m in messages if m.role == "tool"}
     turns = [
-        m for m in messages if m.role == "assistant" and (getattr(m, "_provider_extra", None) or {}).get(GEMINI_PARTS_KEY)
+        m
+        for m in messages
+        if m.role == "assistant" and (getattr(m, "_provider_extra", None) or {}).get(GEMINI_PARTS_KEY)
     ]
     calling = [
         i

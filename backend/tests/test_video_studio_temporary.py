@@ -18,7 +18,6 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
-
 from app.services import wall_clock_schedule
 from app.services.video_studio import temporary
 
@@ -120,7 +119,8 @@ def _video(owner, title: str, clip_ids: list, **columns):
 @pytest.mark.integration
 async def test_the_sweep_deletes_what_expired_and_keeps_what_a_video_needs(monkeypatch) -> None:
     import app.models  # noqa: F401 - registers every table on Base.metadata
-    from app.models.video_studio import JOB_READY, VideoClip, VideoProject, VideoRender, VideoTake
+    from app.models.video_studio import (JOB_READY, VideoClip, VideoProject,
+                                         VideoRender, VideoTake)
     from app.services import file_cleanup
     from app.services.video_studio import figure_cache, retention
 

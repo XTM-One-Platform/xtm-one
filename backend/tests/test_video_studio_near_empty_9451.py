@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import numpy as np
-
 from app.services.video_studio import near_empty
 from app.services.video_studio.frame_freeze import Shown
 from app.services.video_studio.near_empty import NearEmptyWatch, read_emptiness

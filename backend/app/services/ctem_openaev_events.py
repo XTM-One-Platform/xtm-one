@@ -31,11 +31,12 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 
+from app.models.ctem_case import (OPEN_STATES, CtemCase, CtemCaseEvent,
+                                  CtemCaseIssue)
+from app.services.ctem_validation_window import (caseless_data, finish_data,
+                                                 read_window)
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent, CtemCaseIssue
-from app.services.ctem_validation_window import caseless_data, finish_data, read_window
 
 logger = logging.getLogger(__name__)
 
@@ -160,7 +161,8 @@ async def with_inject_source(integration_id: str, finding: Any) -> Any:
     """
     from urllib.parse import quote
 
-    from app.integrations.providers.openaev._common import finding_with_source, inject_source
+    from app.integrations.providers.openaev._common import (
+        finding_with_source, inject_source)
 
     inject_id = getattr(finding, "inject_id", None)
     if not inject_id or getattr(finding, "source", None):

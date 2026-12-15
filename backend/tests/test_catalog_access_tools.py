@@ -23,12 +23,11 @@ import inspect
 import uuid
 from types import SimpleNamespace
 
-import pytest
-
 import app.api.v1.helpers as api_helpers
 import app.core.database as database
 import app.services.builtin_tools as builtin_tools_module
 import app.services.share_principals as share_principals
+import pytest
 from app.services.builtin_tools import build_agent_builder_tool
 from app.services.share_principals import Principal, ResolvedPrincipals
 from app.tools.base import ToolCall

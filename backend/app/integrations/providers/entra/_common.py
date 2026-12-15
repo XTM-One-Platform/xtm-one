@@ -44,21 +44,13 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 import httpx
-
 from app.core.egress import egress_client
 from app.core.utils import format_exception_message
-from app.integrations.http import (
-    DEFAULT_TIMEOUT,
-    AutoRefreshClient,
-    app_token_cache_key,
-    bearer_auth_headers,
-    format_entity_list,
-    format_pagination_hint,
-    get_cached_app_token,
-    parse_compound_token,
-    safe_request,
-    set_cached_app_token,
-)
+from app.integrations.http import (DEFAULT_TIMEOUT, AutoRefreshClient,
+                                   app_token_cache_key, bearer_auth_headers,
+                                   format_entity_list, format_pagination_hint,
+                                   get_cached_app_token, parse_compound_token,
+                                   safe_request, set_cached_app_token)
 
 logger = logging.getLogger(__name__)
 
@@ -86,18 +78,14 @@ RefreshFn = Callable[[], Awaitable[str | None]]
 # ---------------------------------------------------------------------------
 
 
-async def get_app_token(
-    tenant_id: str, client_id: str, client_secret: str
-) -> str | None:
+async def get_app_token(tenant_id: str, client_id: str, client_secret: str) -> str | None:
     """Mint (and cache) an app-only Microsoft Graph access token.
 
     App-only tokens are cached in-process (keyed by a hash of the credentials)
     until shortly before they expire, so a multi-tool agentic run does not mint
     a fresh token from Azure AD on every single call (which risks throttling).
     """
-    cache_key = app_token_cache_key(
-        "entra", tenant_id, client_id, client_secret, GRAPH_SCOPE
-    )
+    cache_key = app_token_cache_key("entra", tenant_id, client_id, client_secret, GRAPH_SCOPE)
     cached = get_cached_app_token(cache_key)
     if cached:
         return cached
@@ -120,9 +108,7 @@ async def get_app_token(
                 if access:
                     set_cached_app_token(cache_key, access, data.get("expires_in"))
                 return access
-            logger.warning(
-                "Entra Azure AD token request failed: %s", resp.text[:300]
-            )
+            logger.warning("Entra Azure AD token request failed: %s", resp.text[:300])
     except (httpx.HTTPError, ValueError) as exc:
         # ValueError covers a non-JSON success body from resp.json() (e.g. a
         # proxy returning HTML on a 200); fall through to the standard
@@ -179,9 +165,7 @@ class EntraClient:
         base_extra = {"Content-Type": "application/json", **(extra_headers or {})}
 
         if self.app_only:
-            access = await get_app_token(
-                self.tenant_id, self.client_id, self.client_secret
-            )
+            access = await get_app_token(self.tenant_id, self.client_id, self.client_secret)
             if not access:
                 return None, _AUTH_ERROR
             req_headers = bearer_auth_headers(access, extra=base_extra)
@@ -218,9 +202,7 @@ class EntraClient:
             self.access_token = new_auth[len("Bearer ") :]
         return resp, err
 
-    async def get_json(
-        self, path: str, action: str, **kwargs: Any
-    ) -> tuple[dict[str, Any] | None, str | None]:
+    async def get_json(self, path: str, action: str, **kwargs: Any) -> tuple[dict[str, Any] | None, str | None]:
         """GET and decode JSON. Returns ``(data, None)`` or ``(None, error)``.
 
         A genuinely empty success body decodes to ``({}, None)``. A non-empty
@@ -260,9 +242,7 @@ class EntraClient:
         more pages), surfaced so the caller can offer pagination.
         """
         merged = {"$top": top, **(params or {})}
-        data, err = await self.get_json(
-            path, action, params=merged, extra_headers=extra_headers
-        )
+        data, err = await self.get_json(path, action, params=merged, extra_headers=extra_headers)
         if err:
             return [], err, ""
         items = (data or {}).get("value", []) or []

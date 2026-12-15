@@ -23,7 +23,8 @@ from urllib.parse import quote, urlencode
 
 from app.core.egress import egress_client
 from app.integrations.base import BaseIntegration, OAuthDefaults
-from app.integrations.http import DEFAULT_TIMEOUT, PLATFORM_USER_AGENT, safe_request
+from app.integrations.http import (DEFAULT_TIMEOUT, PLATFORM_USER_AGENT,
+                                   safe_request)
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 _PROVIDER = "Flow"

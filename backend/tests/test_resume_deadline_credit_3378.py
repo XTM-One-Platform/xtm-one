@@ -27,11 +27,11 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import assignment_run_resume as resume
 from app.services import orchestration_engine as engine
 from app.services import platform_events as pe
-from app.services.background_checkpoint import COMPLETED_CALLS_KEY, HANDED_BACK_KEY, RESUMES_KEY
+from app.services.background_checkpoint import (COMPLETED_CALLS_KEY,
+                                                HANDED_BACK_KEY, RESUMES_KEY)
 from app.services.orchestration_adapters import sub_agent as adapter
 
 BUDGET = 3120.0
@@ -239,7 +239,8 @@ def test_a_first_attempt_with_no_time_left_keeps_its_own_words():
 
 
 def test_the_error_class_is_the_engines_deadline_and_says_restarts():
-    from app.services.assignment_engine import DeadlineCutTimeoutError, DeadlineLostToRestartsError
+    from app.services.assignment_engine import (DeadlineCutTimeoutError,
+                                                DeadlineLostToRestartsError)
 
     assert issubclass(DeadlineLostToRestartsError, DeadlineCutTimeoutError)
     assert DeadlineLostToRestartsError.run_stop_reason == "deadline"
@@ -512,10 +513,9 @@ async def test_an_assignment_run_is_swept_by_the_engine_not_here(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_the_delegated_sweep_runs_after_the_commit_with_its_spare_rule(monkeypatch):
-    from sqlalchemy import event as sa_event
-
     from app.core import database
     from app.services import sub_agent
+    from sqlalchemy import event as sa_event
 
     listeners: list = []
     monkeypatch.setattr(sa_event, "listen", lambda target, name, fn, once=False: listeners.append((name, fn)))

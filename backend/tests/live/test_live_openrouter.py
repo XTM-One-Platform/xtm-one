@@ -8,23 +8,14 @@ on the plain streaming path and on the tool-calling one alike.
 from __future__ import annotations
 
 import pytest
-
 from app.llm.base import ChatMessage
-from tests.live.live_llm_support import (
-    LOOKUP_TOOL,
-    REASONING_ANSWER,
-    REASONING_PROMPT,
-    ReasoningCollector,
-    assert_answer_is,
-    assert_reasoning_kept_out_of,
-    build_live_provider,
-    call_api,
-    close_provider,
-    leaked_reasoning,
-    live_marks,
-    model_for,
-    stream_turn,
-)
+from tests.live.live_llm_support import (LOOKUP_TOOL, REASONING_ANSWER,
+                                         REASONING_PROMPT, ReasoningCollector,
+                                         assert_answer_is,
+                                         assert_reasoning_kept_out_of,
+                                         build_live_provider, call_api,
+                                         close_provider, leaked_reasoning,
+                                         live_marks, model_for, stream_turn)
 
 pytestmark = live_marks("openrouter")
 

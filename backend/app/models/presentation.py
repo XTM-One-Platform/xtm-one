@@ -84,22 +84,12 @@ import uuid
 from datetime import UTC, datetime
 
 import sqlalchemy as sa
-from sqlalchemy import (
-    Boolean,
-    CheckConstraint,
-    DateTime,
-    ForeignKey,
-    Index,
-    Integer,
-    String,
-    Text,
-    UniqueConstraint,
-)
+from app.core.database import Base
+from sqlalchemy import (Boolean, CheckConstraint, DateTime, ForeignKey, Index,
+                        Integer, String, Text, UniqueConstraint)
 from sqlalchemy.dialects.postgresql import JSON, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.types import TypeDecorator
-
-from app.core.database import Base
 
 
 class SpecJSON(TypeDecorator):
@@ -118,7 +108,8 @@ class SpecJSON(TypeDecorator):
         if not isinstance(value, dict):
             return value
         # Lazy: the model module must stay importable without the services.
-        from app.services.presentation_spec import fold_title_speakers, keep_stored_logo_labels
+        from app.services.presentation_spec import (fold_title_speakers,
+                                                    keep_stored_logo_labels)
 
         return fold_title_speakers(keep_stored_logo_labels(value))
 

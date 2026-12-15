@@ -12,7 +12,6 @@ import uuid
 from typing import Any
 
 import pytest
-
 from app.services import ctem_groups
 
 

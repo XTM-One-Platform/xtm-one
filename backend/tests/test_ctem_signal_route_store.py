@@ -10,15 +10,14 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.models.ctem_signal_route import ALL_INTEGRATIONS
 from app.models.organization import Organization
 from app.services import ctem_signal_route_store as store
 from app.services import ctem_signal_sources as sources
 from app.services.ctem_signal_routes import Route, is_routed
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 

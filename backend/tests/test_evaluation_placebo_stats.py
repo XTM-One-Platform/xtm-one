@@ -14,25 +14,19 @@ import json
 
 import numpy as np
 import pytest
-
-from app.services.evaluation.aggregation import combine_headline, reduce_grouped_metrics, scale_quality
+from app.services.evaluation.aggregation import (combine_headline,
+                                                 reduce_grouped_metrics,
+                                                 scale_quality)
 from app.services.evaluation.placebo_comparisons import _loaded_skill
-from app.services.evaluation.placebo_stats import (
-    VERDICT_BEATS,
-    VERDICT_NO_BETTER,
-    VERDICT_NOT_COMPUTABLE,
-    VERDICT_TRADE_OFF,
-    VERDICT_WORSE,
-    Cell,
-    Effect,
-    MetricValue,
-    Trial,
-    _metric,
-    _quality_stat,
-    comparison_statistics,
-    holm,
-    verdict,
-)
+from app.services.evaluation.placebo_stats import (VERDICT_BEATS,
+                                                   VERDICT_NO_BETTER,
+                                                   VERDICT_NOT_COMPUTABLE,
+                                                   VERDICT_TRADE_OFF,
+                                                   VERDICT_WORSE, Cell, Effect,
+                                                   MetricValue, Trial, _metric,
+                                                   _quality_stat,
+                                                   comparison_statistics, holm,
+                                                   verdict)
 
 MEAN_KEY = "prose.rouge_l"
 POOLED_KEY = "prose.exact_match"
@@ -239,13 +233,22 @@ def test_the_no_target_arm_is_compared_with_both_others():
 
 
 def test_the_secondary_measures_are_each_arm_s_plain_means():
-    real = {"e0": [_trial(80.0, judge=90.0, latency=2.0, tool_calls=3.0, skill_loaded=True),
-                   _trial(80.0, judge=70.0, latency=4.0, tool_calls=1.0, skill_loaded=False)]}
+    real = {
+        "e0": [
+            _trial(80.0, judge=90.0, latency=2.0, tool_calls=3.0, skill_loaded=True),
+            _trial(80.0, judge=70.0, latency=4.0, tool_calls=1.0, skill_loaded=False),
+        ]
+    }
 
     (row,) = _stats(_cell(real, _arm(1, 60.0)))["rows"]
 
     assert row["arms"]["real"] == {
-        "entries": 1, "trials": 2, "tokens": 100.0, "judge": 80.0, "latency": 3.0, "tool_calls": 2.0,
+        "entries": 1,
+        "trials": 2,
+        "tokens": 100.0,
+        "judge": 80.0,
+        "latency": 3.0,
+        "tool_calls": 2.0,
         "skill_loaded": 0.5,
     }
 

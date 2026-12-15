@@ -9,21 +9,21 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 
-import pytest
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
-from app.models.organization_asset_record import OrganizationAssetChange, OrganizationAssetRecord
+from app.models.organization_asset_record import (OrganizationAssetChange,
+                                                  OrganizationAssetRecord)
 from app.models.work_item import WorkItem
 from app.services import ctem_attack_surface as surface
 from app.services import ctem_case_asset_retire as retire
 from app.services import ctem_case_drift_declared as drift
 from app.services import ctem_case_loop as loop
 from app.services.decision_ask import MAX_OPTIONS
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 NOW = datetime(2026, 12, 8, 9, 0, tzinfo=UTC)
 HOST = "kibana.tenant.corp.example"

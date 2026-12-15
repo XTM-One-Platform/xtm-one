@@ -26,7 +26,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from app.evaluation_metrics.core.errors import ConfigurationError
-from app.evaluation_metrics.quality.normalization.prose import ProseNormalizationPolicy
+from app.evaluation_metrics.quality.normalization.prose import \
+    ProseNormalizationPolicy
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,9 +39,7 @@ class PreparedPhrases:
     duplicates_removed: int
 
 
-def prepare_phrases(
-    raw: Sequence[str], policy: ProseNormalizationPolicy, list_name: str
-) -> PreparedPhrases:
+def prepare_phrases(raw: Sequence[str], policy: ProseNormalizationPolicy, list_name: str) -> PreparedPhrases:
     """Normalize, validate and deduplicate ``raw`` under ``policy``.
 
     Args:
@@ -61,21 +60,17 @@ def prepare_phrases(
     # a phrase.
     if isinstance(raw, str):
         raise ConfigurationError(
-            f"{list_name} must be a sequence of phrases, not a single str; "
-            f"pass ({raw!r},) to supply one phrase"
+            f"{list_name} must be a sequence of phrases, not a single str; pass ({raw!r},) to supply one phrase"
         )
     seen: dict[str, tuple[str, ...]] = {}
     duplicates_removed = 0
     for index, element in enumerate(raw):
         if not isinstance(element, str):
-            raise ConfigurationError(
-                f"{list_name}[{index}] must be str, got {type(element).__name__}"
-            )
+            raise ConfigurationError(f"{list_name}[{index}] must be str, got {type(element).__name__}")
         tokens = policy.tokenize(element)
         if not tokens:
             raise ConfigurationError(
-                f"{list_name}[{index}] normalizes to zero tokens under the selected "
-                "policy and can never match"
+                f"{list_name}[{index}] normalizes to zero tokens under the selected policy and can never match"
             )
         normalized = policy.normalize(element)
         if normalized in seen:
@@ -89,9 +84,7 @@ def prepare_phrases(
     )
 
 
-def contains_phrase(
-    prediction_tokens: Sequence[str], phrase_tokens: Sequence[str]
-) -> bool:
+def contains_phrase(prediction_tokens: Sequence[str], phrase_tokens: Sequence[str]) -> bool:
     """Return whether ``phrase_tokens`` occurs as a contiguous run in ``prediction_tokens``.
 
     Args:
@@ -112,10 +105,7 @@ def contains_phrase(
             continue
         # Element-wise: no allocation per window, and correct when the two arguments are
         # different concrete Sequence types.
-        if all(
-            prediction_tokens[start + offset] == phrase_tokens[offset]
-            for offset in range(1, span)
-        ):
+        if all(prediction_tokens[start + offset] == phrase_tokens[offset] for offset in range(1, span)):
             return True
     return False
 

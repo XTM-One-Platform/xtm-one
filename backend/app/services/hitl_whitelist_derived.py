@@ -103,8 +103,7 @@ def _channel_bot_tool_names() -> frozenset[str]:
             )
         except Exception:
             logger.exception(
-                "Could not introspect %s tools — its names are not excluded by "
-                "name this pass",
+                "Could not introspect %s tools — its names are not excluded by name this pass",
                 provider,
             )
             complete = False
@@ -174,9 +173,7 @@ def provider_read_tools() -> dict[str, frozenset[str]]:
                 refresh_fn=lambda: None,
             )
         except Exception:
-            logger.exception(
-                "Could not introspect %s tools — its reads keep asking", provider
-            )
+            logger.exception("Could not introspect %s tools — its reads keep asking", provider)
             derived[provider] = frozenset()
             _PROVIDER_RETRY_AFTER[provider] = now + _FAILED_PROVIDER_TTL_SECONDS
             continue
@@ -204,9 +201,7 @@ def reset_cache() -> None:
     _CHANNEL_BOT_NAMES_CACHE = None
 
 
-async def connected_read_tools(
-    db: AsyncSession, *, reach: dict[str, set[str]] | None = None
-) -> frozenset[str]:
+async def connected_read_tools(db: AsyncSession, *, reach: dict[str, set[str]] | None = None) -> frozenset[str]:
     """Read-classified tools of the integrations and MCP servers connected here.
 
     Deployment-wide, not per user: the whitelist answers "does this tool gate?"
@@ -287,11 +282,7 @@ async def connected_read_tools(
                 # un-gate the real tool deployment-wide. The reach recorded
                 # below is what keeps any other name it declares - a gated
                 # built-in's, another server's - to this server's own tools.
-                if (
-                    name
-                    and infer_tool_type(name) == "read"
-                    and name not in excluded
-                ):
+                if name and infer_tool_type(name) == "read" and name not in excluded:
                     names.add(name)
                     derived_reach.setdefault(name, set()).add(str(server_id))
     except Exception:
@@ -307,9 +298,7 @@ async def connected_read_tools(
     return resolved
 
 
-def _merge_reach(
-    into: dict[str, set[str]] | None, reach: dict[str, frozenset[str]]
-) -> None:
+def _merge_reach(into: dict[str, set[str]] | None, reach: dict[str, frozenset[str]]) -> None:
     if into is None:
         return
     for name, who in reach.items():

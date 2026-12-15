@@ -60,10 +60,9 @@ from datetime import UTC, datetime, timedelta
 from statistics import median
 from typing import Any
 
-from sqlalchemy import func, select
-
 from app.models.orchestration import OrchestrationExecution
 from app.models.video_studio import JOB_READY, VideoProject, VideoRender
+from sqlalchemy import func, select
 
 #: How far back a video's latest preview start is read for its turn: a video served earlier than that has waited longest.
 SERVED_WINDOW = timedelta(hours=12)
@@ -157,7 +156,9 @@ class VideoAhead:
     def words(self) -> str:
         """``2 previews of video Launch film (1 being made)``, ``1 of this video's previews (being made)``."""
         noun = "preview" if self.previews == 1 else "previews"
-        said = f"{self.previews} of this video's previews" if self.own else f"{self.previews} {noun} of video {self.title}"
+        said = (
+            f"{self.previews} of this video's previews" if self.own else f"{self.previews} {noun} of video {self.title}"
+        )
         if self.being_made:
             said += " (being made)" if self.being_made == self.previews else f" ({self.being_made} being made)"
         return said
@@ -263,7 +264,8 @@ async def queued_count(db: Any) -> int:
 def first_in_line(execution: Any) -> bool:
     """Whether the pending preview of *execution* was dealt its turn already: a stopped worker left it, or it gave the
     render slot it was lent back - it goes back first, counted with the previews being made."""
-    from app.services.video_studio.jobs import RESUMING_STATES, SLOT_GIVEN_BACK_STATE
+    from app.services.video_studio.jobs import (RESUMING_STATES,
+                                                SLOT_GIVEN_BACK_STATE)
 
     return execution.adapter_state in RESUMING_STATES or execution.adapter_state == SLOT_GIVEN_BACK_STATE
 
@@ -284,8 +286,16 @@ async def read_lane(db: Any) -> Lane:
     from app.services.video_studio.jobs import PREVIEW_ADAPTER
 
     lane = OrchestrationExecution.adapter == PREVIEW_ADAPTER
-    pending = (await db.execute(select(OrchestrationExecution).where(lane, OrchestrationExecution.state == "pending"))).scalars().all()
-    running = (await db.execute(select(OrchestrationExecution).where(lane, OrchestrationExecution.state == "running"))).scalars().all()
+    pending = (
+        (await db.execute(select(OrchestrationExecution).where(lane, OrchestrationExecution.state == "pending")))
+        .scalars()
+        .all()
+    )
+    running = (
+        (await db.execute(select(OrchestrationExecution).where(lane, OrchestrationExecution.state == "running")))
+        .scalars()
+        .all()
+    )
     ids = [execution.id for execution in [*pending, *running]]
     video_of: dict = {}
     if ids:
@@ -296,15 +306,19 @@ async def read_lane(db: Any) -> Lane:
     if videos:
         since = datetime.now(UTC) - SERVED_WINDOW
         started = (
-            await db.execute(
-                select(VideoRender).where(
-                    VideoRender.project_id.in_(list(videos)),
-                    VideoRender.scene_id.is_not(None),
-                    VideoRender.started_at.is_not(None),
-                    VideoRender.started_at >= since,
+            (
+                await db.execute(
+                    select(VideoRender).where(
+                        VideoRender.project_id.in_(list(videos)),
+                        VideoRender.scene_id.is_not(None),
+                        VideoRender.started_at.is_not(None),
+                        VideoRender.started_at >= since,
+                    )
                 )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         for row in started:
             at = _aware(row.started_at)
             if at is not None and (row.project_id not in served or at > served[row.project_id]):

@@ -27,9 +27,8 @@ from __future__ import annotations
 
 import json
 
-import pytest
-
 import app.services.conversation_memory as cm
+import pytest
 from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse
 
 
@@ -47,9 +46,7 @@ class _CompactorStubLLM(BaseLLMProvider):
     async def chat(self, messages, **kwargs):
         self.chat_calls.append(list(messages))
         return ChatResponse(
-            content=json.dumps(
-                {"directives": self.directives, "summary": self.summary}
-            ),
+            content=json.dumps({"directives": self.directives, "summary": self.summary}),
             model="stub-model",
         )
 
@@ -98,9 +95,7 @@ async def test_compaction_persists_state_with_watermark(persist_spy):
     llm = _CompactorStubLLM()
     history = _make_history(cm.SUMMARIZE_THRESHOLD + 2)  # THRESHOLD+2 msgs, seq 1..N
 
-    result = await cm.manage_conversation_memory(
-        llm, history, conversation_id="conv-1"
-    )
+    result = await cm.manage_conversation_memory(llm, history, conversation_id="conv-1")
 
     # Compacted: [compaction message, *last KEEP_RECENT verbatim]
     assert cm._is_compaction_message(result[0])
@@ -132,9 +127,7 @@ async def test_rollforward_from_stored_state(persist_spy):
     real = _make_history(cm.SUMMARIZE_THRESHOLD + 1, start_seq=6)  # THRESHOLD+1 msgs
     history = [rendered, *real]
 
-    result = await cm.manage_conversation_memory(
-        llm, history, conversation_id="conv-2"
-    )
+    result = await cm.manage_conversation_memory(llm, history, conversation_id="conv-2")
 
     assert cm._is_compaction_message(result[0])
     # Prior directives were fed to the compactor for roll-forward.
@@ -153,9 +146,7 @@ async def test_below_threshold_no_llm_and_no_persist(persist_spy):
     llm = _CompactorStubLLM()
     history = _make_history(cm.SUMMARIZE_THRESHOLD)  # exactly at threshold
 
-    result = await cm.manage_conversation_memory(
-        llm, history, conversation_id="conv-3"
-    )
+    result = await cm.manage_conversation_memory(llm, history, conversation_id="conv-3")
 
     assert result == history
     assert llm.chat_calls == []
@@ -190,9 +181,7 @@ async def test_a_compaction_cut_at_max_tokens_is_never_persisted(persist_spy):
     llm = _CutCompactorStubLLM()
     real = _make_history(cm.SUMMARIZE_THRESHOLD + 1, start_seq=6)
 
-    result = await cm.manage_conversation_memory(
-        llm, [rendered, *real], conversation_id="conv-5"
-    )
+    result = await cm.manage_conversation_memory(llm, [rendered, *real], conversation_id="conv-5")
 
     assert persist_spy == []
     assert len(llm.chat_calls) == 2
@@ -230,9 +219,7 @@ def _history_with_prior_compaction() -> tuple[list[ChatMessage], list[ChatMessag
 
 
 async def _turn(llm, history, conversation_id: str | None = "conv-cut"):
-    return await cm.manage_conversation_memory(
-        llm, history, conversation_id=conversation_id
-    )
+    return await cm.manage_conversation_memory(llm, history, conversation_id=conversation_id)
 
 
 @pytest.mark.asyncio
@@ -249,9 +236,7 @@ async def test_a_single_cut_is_retried_on_the_next_turn(persist_spy, clock):
 
 
 @pytest.mark.asyncio
-async def test_repeated_cuts_pause_the_compactor_with_a_doubling_backoff(
-    persist_spy, clock
-):
+async def test_repeated_cuts_pause_the_compactor_with_a_doubling_backoff(persist_spy, clock):
     llm = _CutCompactorStubLLM()
     history, real = _history_with_prior_compaction()
 
@@ -335,9 +320,7 @@ async def test_synthetic_history_compacts_without_persisting(persist_spy):
     llm = _CompactorStubLLM()
     history = _make_history(cm.SUMMARIZE_THRESHOLD + 2, with_sequence=False)
 
-    result = await cm.manage_conversation_memory(
-        llm, history, conversation_id="conv-4"
-    )
+    result = await cm.manage_conversation_memory(llm, history, conversation_id="conv-4")
 
     assert cm._is_compaction_message(result[0])
     assert persist_spy == []

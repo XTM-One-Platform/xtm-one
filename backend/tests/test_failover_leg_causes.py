@@ -18,10 +18,10 @@ import httpx
 import openai
 import pytest
 from anthropic._exceptions import OverloadedError
-
 from app.api.v1 import platform as platform_api
 from app.api.v1.chat import _friendly_error_message
-from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse, ModelDeclinedError
+from app.llm.base import (BaseLLMProvider, ChatMessage, ChatResponse,
+                          ModelDeclinedError)
 from app.llm.router import AllProvidersFailedError, FailoverLLMProvider
 from app.services.failure_causes import FailureCause, classify_run_failure
 

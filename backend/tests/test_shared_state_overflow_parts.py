@@ -10,16 +10,12 @@ made name that part, so a read still resolves them.
 import uuid
 from typing import Any
 
-import pytest
-
 import app.services.shared_state as shared_state_service
+import pytest
 from app.core.config import settings
-from app.services.shared_state import (
-    OVERFLOW_POINTER,
-    overflow_part_key,
-    repoint_spilled,
-    resolve_overflow_pointers,
-)
+from app.services.shared_state import (OVERFLOW_POINTER, overflow_part_key,
+                                       repoint_spilled,
+                                       resolve_overflow_pointers)
 from tests.test_shared_state_list_ops import COMPANY_AGENT, _Session, _state
 
 

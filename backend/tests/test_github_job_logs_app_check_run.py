@@ -12,10 +12,10 @@ from unittest.mock import MagicMock, patch
 
 import httpx
 import pytest
-
 from app.integrations.http import format_http_error
 from app.integrations.providers.github import build_tools
-from app.integrations.providers.github.actions import _MAX_CHECK_OUTPUT_CHARS, _app_check_run_answer
+from app.integrations.providers.github.actions import (_MAX_CHECK_OUTPUT_CHARS,
+                                                       _app_check_run_answer)
 
 _SAFE_REQUEST = "app.integrations.providers.github._common.safe_request"
 

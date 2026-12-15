@@ -97,12 +97,11 @@ def _hours() -> int:
 
 async def _create(db: Any, *, account: str, name: str, now: datetime) -> tuple[Any, str] | str:
     """The new key row and the raw key, or why none was created. Commits nothing."""
-    from sqlalchemy import func, select
-
     from app.core.security import bcrypt_hashpw_async
     from app.models.api_key import UserApiKey
     from app.models.user import User
     from app.services import api_key_access as access
+    from sqlalchemy import func, select
 
     user = (
         await db.execute(select(User).where(func.lower(User.email) == account.strip().lower()))
@@ -176,9 +175,8 @@ async def revoke(key_id: str, *, session_factory: Any = None) -> bool:
     if session_factory is None:
         from app.core.database import async_session as session_factory
     try:
-        from sqlalchemy import select
-
         from app.models.api_key import UserApiKey
+        from sqlalchemy import select
 
         async with session_factory() as db:
             row = (await db.execute(select(UserApiKey).where(UserApiKey.id == wanted))).scalar_one_or_none()

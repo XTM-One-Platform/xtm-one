@@ -14,15 +14,11 @@ from app.llm.base import ChatMessage
 from app.services.sandbox_workspace import landed
 from app.services.sandbox_workspace.manifest import Limits
 from app.services.sandbox_workspace.session import WorkspaceSession
-from app.services.sandbox_workspace.store import MemoryWorkspaceStore, WorkspaceScope
-from app.services.turn_checkpoint import (
-    IN_FLIGHT_ROLE,
-    ResumedWork,
-    _in_flight_of,
-    in_flight_calls,
-    in_flight_writes,
-    resume_note,
-)
+from app.services.sandbox_workspace.store import (MemoryWorkspaceStore,
+                                                  WorkspaceScope)
+from app.services.turn_checkpoint import (IN_FLIGHT_ROLE, ResumedWork,
+                                          _in_flight_of, in_flight_calls,
+                                          in_flight_writes, resume_note)
 from app.tools.base import ToolCall
 
 

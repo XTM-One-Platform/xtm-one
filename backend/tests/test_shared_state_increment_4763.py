@@ -13,17 +13,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
-import pytest
-
 import app.services.shared_state as shared_state_service
+import pytest
 from app.agents import opencti_pir_desk as pir
 from app.services.company_managed_writes import agent_writer
-from app.services.shared_state import (
-    SharedStateStaleRevisionError,
-    apply_increments,
-    increment_shape,
-    value_revision,
-)
+from app.services.shared_state import (SharedStateStaleRevisionError,
+                                       apply_increments, increment_shape,
+                                       value_revision)
 
 COMPANY_AGENT = agent_writer(is_company_managed=True)
 

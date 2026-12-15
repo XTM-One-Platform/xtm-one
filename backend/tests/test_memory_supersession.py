@@ -17,10 +17,10 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
-
 from app.models.agent_memory_entry import AgentMemoryEntry
 from app.services import persistent_memory as pm
-from app.services.builtin_tools import build_memory_search_tool, build_memory_store_tool
+from app.services.builtin_tools import (build_memory_search_tool,
+                                        build_memory_store_tool)
 from app.services.builtin_tools import memory as memory_tools
 from app.services.tool_classification import infer_tool_type
 from app.tools.base import ToolCall
@@ -83,9 +83,7 @@ def test_a_superseded_entry_is_never_rendered():
     retired = _entry("The launch is on Monday.", superseded=True)
     kept = _entry("The venue is Paris.", minutes_ago=1)
 
-    assert pm.format_persistent_context([retired, kept]) == "\n".join(
-        [_HEADER, "• [fact] The venue is Paris."]
-    )
+    assert pm.format_persistent_context([retired, kept]) == "\n".join([_HEADER, "• [fact] The venue is Paris."])
     assert pm.format_persistent_context([retired]) == ""
 
 
@@ -108,9 +106,7 @@ def test_state_entries_on_different_subjects_or_none_are_all_kept():
 def test_without_a_state_entry_the_block_is_the_historical_rendering():
     entries = [_entry("Newest", minutes_ago=1), _entry("Oldest", minutes_ago=60, subject_key="doc:X")]
 
-    assert pm.format_persistent_context(entries) == "\n".join(
-        [_HEADER, "• [fact] Oldest", "• [fact] Newest"]
-    )
+    assert pm.format_persistent_context(entries) == "\n".join([_HEADER, "• [fact] Oldest", "• [fact] Newest"])
 
 
 def test_the_guidance_line_is_counted_in_the_budget():
@@ -238,9 +234,7 @@ async def test_a_state_without_a_subject_says_nothing_can_supersede_it(tools, mo
 
     answer = await _run("store_memory", content="The build is green", memory_type="state")
 
-    assert answer.endswith(
-        f"Entry id: {entry_id}. Without a subject_key, no later state entry can supersede it."
-    )
+    assert answer.endswith(f"Entry id: {entry_id}. Without a subject_key, no later state entry can supersede it.")
 
 
 @pytest.mark.asyncio

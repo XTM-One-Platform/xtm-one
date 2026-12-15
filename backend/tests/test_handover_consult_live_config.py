@@ -18,12 +18,12 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import pytest
-
 import app.services.agent_chat as agent_chat_mod
+import pytest
 from app.llm.base import ChatResponse
 from app.models.agent import Agent
-from app.services.builtin_tools import agent_config_revision, live_consult_target
+from app.services.builtin_tools import (agent_config_revision,
+                                        live_consult_target)
 from app.tools.base import ToolCall
 from tests.test_agent_chat_evaluation import _caller_trace
 from tests.test_agent_chat_smoke import _FakeRedis
@@ -74,7 +74,9 @@ async def _consulting_turn(orchestrator, loaded: list, live: dict) -> dict:
         if name == "Orchestrator":
             call = ToolCall(id="o-0", name="consult_agent", arguments={"agent_id": "clerk", "question": "What is X?"})
             result = await kwargs["executor"].execute_tool(call)
-            return ChatResponse(content=str(getattr(result, "content", result)), model="fake-model", stop_reason="end_turn")
+            return ChatResponse(
+                content=str(getattr(result, "content", result)), model="fake-model", stop_reason="end_turn"
+            )
         return ChatResponse(content="X is 42.", model="fake-model", stop_reason="end_turn")
 
     with (
@@ -83,7 +85,10 @@ async def _consulting_turn(orchestrator, loaded: list, live: dict) -> dict:
         patch("app.core.redis.redis_client", new=AsyncMock(return_value=_FakeRedis())),
         patch("app.services.langfuse_tracing.trace_llm_call", new=AsyncMock(side_effect=_trace)),
         patch("app.services.langfuse_tracing.end_trace", new=MagicMock()),
-        patch("app.llm.router.get_llm_for_user", new=AsyncMock(return_value=(SimpleNamespace(provider_name="fake"), "fake-model"))),
+        patch(
+            "app.llm.router.get_llm_for_user",
+            new=AsyncMock(return_value=(SimpleNamespace(provider_name="fake"), "fake-model")),
+        ),
         patch("app.core.database.async_session", new=lambda: _LiveDB(loaded, live)),
         patch("app.services.prompt_guards.guard_chat_message", new=AsyncMock(return_value=None)),
         patch("app.services.prompt_guards.guard_model_output", new=AsyncMock(side_effect=lambda text, **_k: text)),

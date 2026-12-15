@@ -26,11 +26,6 @@ import uuid
 from datetime import datetime
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import get_current_user, require_admin
 from app.core.database import get_db
 from app.models.organization import Organization
@@ -38,6 +33,10 @@ from app.models.user import User
 from app.services import organizations as orgs
 from app.services.organization import profile as org_context
 from app.services.organization.opencti import Gql
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 router = APIRouter()
 
@@ -127,7 +126,6 @@ class PirSyncRequest(BaseModel):
 class PirSyncResponse(BaseModel):
     applied: bool
     report: dict[str, Any]
-
 
 
 async def _opencti(db: AsyncSession, admin: User) -> Gql:

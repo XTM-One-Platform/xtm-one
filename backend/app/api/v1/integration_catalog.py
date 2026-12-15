@@ -28,20 +28,34 @@ from typing import Any
 
 from app.api.v1.schemas.integration import ProviderTool
 from app.core.config import settings
-from app.integrations.providers.aikido.webhooks import EVENT_TYPES as AIKIDO_EVENT_TYPES
-from app.integrations.providers.aikido.webhooks import TRIGGER_EVENTS as AIKIDO_TRIGGER_EVENTS
-from app.integrations.providers.airwallex.webhooks import EVENT_TYPES as AIRWALLEX_EVENT_TYPES
-from app.integrations.providers.airwallex.webhooks import TRIGGER_EVENTS as AIRWALLEX_TRIGGER_EVENTS
-from app.integrations.providers.learnworlds.webhooks import EVENT_TYPES as LEARNWORLDS_EVENT_TYPES
-from app.integrations.providers.learnworlds.webhooks import TRIGGER_EVENTS as LEARNWORLDS_TRIGGER_EVENTS
-from app.integrations.providers.rydoo.webhooks import EVENT_TYPES as RYDOO_EVENT_TYPES
-from app.integrations.providers.rydoo.webhooks import TRIGGER_EVENTS as RYDOO_TRIGGER_EVENTS
-from app.integrations.providers.spendesk.webhooks import EVENT_TYPES as SPENDESK_EVENT_TYPES
-from app.integrations.providers.spendesk.webhooks import TRIGGER_EVENTS as SPENDESK_TRIGGER_EVENTS
-from app.integrations.providers.workramp.webhooks import EVENT_TYPES as WORKRAMP_EVENT_TYPES
-from app.integrations.providers.workramp.webhooks import TRIGGER_EVENTS as WORKRAMP_TRIGGER_EVENTS
-from app.services.dealhub_events import catalog_events as _dealhub_catalog_events
-from app.services.defender_stream import catalog_events as _defender_catalog_events
+from app.integrations.providers.aikido.webhooks import \
+    EVENT_TYPES as AIKIDO_EVENT_TYPES
+from app.integrations.providers.aikido.webhooks import \
+    TRIGGER_EVENTS as AIKIDO_TRIGGER_EVENTS
+from app.integrations.providers.airwallex.webhooks import \
+    EVENT_TYPES as AIRWALLEX_EVENT_TYPES
+from app.integrations.providers.airwallex.webhooks import \
+    TRIGGER_EVENTS as AIRWALLEX_TRIGGER_EVENTS
+from app.integrations.providers.learnworlds.webhooks import \
+    EVENT_TYPES as LEARNWORLDS_EVENT_TYPES
+from app.integrations.providers.learnworlds.webhooks import \
+    TRIGGER_EVENTS as LEARNWORLDS_TRIGGER_EVENTS
+from app.integrations.providers.rydoo.webhooks import \
+    EVENT_TYPES as RYDOO_EVENT_TYPES
+from app.integrations.providers.rydoo.webhooks import \
+    TRIGGER_EVENTS as RYDOO_TRIGGER_EVENTS
+from app.integrations.providers.spendesk.webhooks import \
+    EVENT_TYPES as SPENDESK_EVENT_TYPES
+from app.integrations.providers.spendesk.webhooks import \
+    TRIGGER_EVENTS as SPENDESK_TRIGGER_EVENTS
+from app.integrations.providers.workramp.webhooks import \
+    EVENT_TYPES as WORKRAMP_EVENT_TYPES
+from app.integrations.providers.workramp.webhooks import \
+    TRIGGER_EVENTS as WORKRAMP_TRIGGER_EVENTS
+from app.services.dealhub_events import \
+    catalog_events as _dealhub_catalog_events
+from app.services.defender_stream import \
+    catalog_events as _defender_catalog_events
 from app.services.drata_webhooks import catalog_events as _drata_catalog_events
 from app.services.opencrq_job_events import FILTER_KEYS as _OPENCRQ_FILTER_KEYS
 from app.services.tool_classification import definition_tool_type
@@ -384,15 +398,10 @@ def credential_fields_by_auth_type(entry: Mapping[str, Any] | None) -> dict[str,
 
 def unsupported_auth_type_message(auth_type: str, provider: str, supported: list[str]) -> str:
     """The refusal every create / update path answers for an unsupported type."""
-    return (
-        f"Auth type '{auth_type}' is not supported for provider '{provider}'. "
-        f"Supported: {', '.join(supported)}"
-    )
+    return f"Auth type '{auth_type}' is not supported for provider '{provider}'. Supported: {', '.join(supported)}"
 
 
-PLATFORM_MANAGED_NEEDS_BASE_URL = (
-    "A platform-managed integration needs the platform's base_url in extra_config."
-)
+PLATFORM_MANAGED_NEEDS_BASE_URL = "A platform-managed integration needs the platform's base_url in extra_config."
 
 
 def platform_base_url(extra: dict | None) -> str:
@@ -507,9 +516,7 @@ def normalize_typed_extra_fields(provider: str, extra: dict[str, Any]) -> dict[s
     return normalized if normalized != extra else extra
 
 
-def newly_missing_required_extra_fields(
-    provider: str, stored: dict | None, merged: dict | None
-) -> list[str]:
+def newly_missing_required_extra_fields(provider: str, stored: dict | None, merged: dict | None) -> list[str]:
     """The required keys an update would newly leave missing (#9898).
 
     A key already missing before the write is not held against it, so an edit of
@@ -993,11 +1000,20 @@ PROVIDER_CATALOG = {
                 "Open the integration's Usage, Projects and Policies tabs, feed the platform's Abliteration LLM provider from its Models tab (an admin, on a company-managed integration), or create the Abliteration dashboard from its Overview tab.",
             ],
             "permissions": [
-                {"scope": "billing:read", "description": "Read the balance, the costs and the completion usage (Usage tab, dashboard)"},
+                {
+                    "scope": "billing:read",
+                    "description": "Read the balance, the costs and the completion usage (Usage tab, dashboard)",
+                },
                 {"scope": "organization:read", "description": "Read the organization's name (Test Connection)"},
-                {"scope": "spend_limits:read / spend_limits:write", "description": "Read, set and remove the organization's and the projects' monthly spend limits"},
+                {
+                    "scope": "spend_limits:read / spend_limits:write",
+                    "description": "Read, set and remove the organization's and the projects' monthly spend limits",
+                },
                 {"scope": "projects:read", "description": "List the projects"},
-                {"scope": "project_api_keys:read / :create / :revoke", "description": "List, create and revoke the projects' API keys"},
+                {
+                    "scope": "project_api_keys:read / :create / :revoke",
+                    "description": "List, create and revoke the projects' API keys",
+                },
                 {"scope": "policies:read", "description": "List the policies and their state"},
             ],
             "notes": (
@@ -3446,8 +3462,14 @@ PROVIDER_CATALOG = {
                 "Click 'Test Connection': it reads the account and, in application key mode, the access rules the consumer key grants.",
             ],
             "permissions": [
-                {"scope": "GET /*", "description": "Read every resource the tools list (servers, projects, VPS, Hosted Private Cloud, IPs, DNS)"},
-                {"scope": "POST /dedicated/server/*/reboot, /vps/*/reboot, /cloud/project/*/instance/*/reboot|start|stop", "description": "Optional: the lifecycle actions"},
+                {
+                    "scope": "GET /*",
+                    "description": "Read every resource the tools list (servers, projects, VPS, Hosted Private Cloud, IPs, DNS)",
+                },
+                {
+                    "scope": "POST /dedicated/server/*/reboot, /vps/*/reboot, /cloud/project/*/instance/*/reboot|start|stop",
+                    "description": "Optional: the lifecycle actions",
+                },
             ],
         },
     },
@@ -11507,9 +11529,7 @@ def build_tools_for_provider(provider: str) -> list[ProviderTool] | None:
     if builder is None:
         return None
     try:
-        defs = builder(
-            build_dummy_token(provider), CallableToolExecutor(), refresh_fn=lambda: None
-        )
+        defs = builder(build_dummy_token(provider), CallableToolExecutor(), refresh_fn=lambda: None)
     except Exception:
         logger.debug("Failed to build tools for provider %s", provider, exc_info=True)
         return []

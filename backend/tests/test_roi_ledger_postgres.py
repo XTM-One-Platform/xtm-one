@@ -13,17 +13,16 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 
-import pytest
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
+import pytest
 from app.models.agent import Agent
 from app.models.assignment import AssignmentRun
 from app.models.roi import RoiChatRecord, RoiRunRecord
 from app.models.user import User
 from app.models.work_item import WorkItem
 from app.services import roi_chat_records, roi_ledger, roi_records
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

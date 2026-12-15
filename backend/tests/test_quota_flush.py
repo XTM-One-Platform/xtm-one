@@ -16,17 +16,13 @@ import uuid
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-
 from app.services import quota as quota_module
-from app.services.quota import (
-    _FLUSH_MAX_ATTEMPTS,
-    _FLUSH_RETRY_BASE_DELAY,
-    _FLUSH_RETRY_JITTER_MAX_FACTOR,
-    _FLUSH_RETRY_JITTER_MIN_FACTOR,
-    _FLUSH_RETRY_MAX_DELAY,
-    _compute_flush_retry_delay,
-    _is_retryable_flush_error,
-)
+from app.services.quota import (_FLUSH_MAX_ATTEMPTS, _FLUSH_RETRY_BASE_DELAY,
+                                _FLUSH_RETRY_JITTER_MAX_FACTOR,
+                                _FLUSH_RETRY_JITTER_MIN_FACTOR,
+                                _FLUSH_RETRY_MAX_DELAY,
+                                _compute_flush_retry_delay,
+                                _is_retryable_flush_error)
 from tests.quota_redis_scripts import RedisHashes, run_quota_script
 
 # ---------------------------------------------------------------------------
@@ -349,8 +345,7 @@ async def test_flush_quota_usage_raises_after_all_attempts_exhausted(monkeypatch
     # Jittered exponential back-off, derived from the constants (not
     # hard-coded) so the test tracks the formula + cap if they change.
     expected_bases = [
-        min(_FLUSH_RETRY_BASE_DELAY * (2**i), _FLUSH_RETRY_MAX_DELAY)
-        for i in range(_FLUSH_MAX_ATTEMPTS - 1)
+        min(_FLUSH_RETRY_BASE_DELAY * (2**i), _FLUSH_RETRY_MAX_DELAY) for i in range(_FLUSH_MAX_ATTEMPTS - 1)
     ]
     for idx, base in enumerate(expected_bases[: len(sleep_calls)]):
         assert sleep_calls[idx] >= base * _FLUSH_RETRY_JITTER_MIN_FACTOR
@@ -477,9 +472,7 @@ async def test_flush_quota_usage_select_uses_for_update_nowait(monkeypatch):
     # doesn't break this assertion. SQLAlchemy 2.0 stores the clause as a
     # ForUpdateArg on the Select's ``_for_update_arg`` (None when not set).
     for_update_args = [
-        fu
-        for fu in (getattr(stmt, "_for_update_arg", None) for stmt in captured_stmts)
-        if fu is not None
+        fu for fu in (getattr(stmt, "_for_update_arg", None) for stmt in captured_stmts) if fu is not None
     ]
     assert for_update_args, "the upsert SELECT must carry a FOR UPDATE clause"
     assert all(getattr(fu, "nowait", False) is True for fu in for_update_args), (
@@ -504,9 +497,7 @@ async def test_flush_quota_usage_acquires_advisory_xact_lock(monkeypatch):
 
     success_session.execute = _capturing_execute
 
-    monkeypatch.setattr(
-        quota_module, "redis_client", AsyncMock(return_value=_make_fake_redis(user_id))
-    )
+    monkeypatch.setattr(quota_module, "redis_client", AsyncMock(return_value=_make_fake_redis(user_id)))
 
     with patch("app.core.database.async_session", return_value=success_session):
         await quota_module.flush_quota_usage()
@@ -529,9 +520,7 @@ async def test_flush_quota_usage_skips_when_lock_held_by_another_replica(monkeyp
     user_id = uuid.uuid4()
     skip_session = _SuccessSession(valid_user_id=user_id, lock_acquired=False)
 
-    monkeypatch.setattr(
-        quota_module, "redis_client", AsyncMock(return_value=_make_fake_redis(user_id))
-    )
+    monkeypatch.setattr(quota_module, "redis_client", AsyncMock(return_value=_make_fake_redis(user_id)))
 
     with patch("app.core.database.async_session", return_value=skip_session):
         result = await quota_module.flush_quota_usage()
@@ -622,9 +611,7 @@ async def test_an_increment_before_the_lock_is_flushed_not_lost(monkeypatch):
     user_id = uuid.uuid4()
     key = f"quota:usage:{user_id}:agentic:_total:2026-09:_all"
     redis = _DictRedis({key: b"3"})
-    session = _SessionChangingRedisAtTheLock(
-        user_id, lambda: redis.store.update({key: b"4"})
-    )
+    session = _SessionChangingRedisAtTheLock(user_id, lambda: redis.store.update({key: b"4"}))
     monkeypatch.setattr(quota_module, "redis_client", AsyncMock(return_value=redis))
 
     with patch("app.core.database.async_session", return_value=session):
@@ -641,10 +628,7 @@ async def test_an_increment_before_the_lock_is_flushed_not_lost(monkeypatch):
 
 
 def _months_of_usage(user_id: uuid.UUID, months: int) -> dict[str, bytes]:
-    return {
-        f"quota:usage:{user_id}:agentic:_total:2026-{month:02d}:_all": b"3"
-        for month in range(1, months + 1)
-    }
+    return {f"quota:usage:{user_id}:agentic:_total:2026-{month:02d}:_all": b"3" for month in range(1, months + 1)}
 
 
 class _CommitCountingSession(_SuccessSession):
@@ -725,9 +709,7 @@ class _SettleSession:
 
 
 @pytest.mark.parametrize(("status", "restored"), [("aborted", True), ("committed", False)])
-async def test_the_flush_settles_a_stash_a_dead_clear_left_behind(
-    monkeypatch, status, restored
-):
+async def test_the_flush_settles_a_stash_a_dead_clear_left_behind(monkeypatch, status, restored):
     """A reset stashed its counters and died before it could put them back or
     drop them. The next flush settles the stash from how its transaction
     ended - even with no counter of its own to write."""

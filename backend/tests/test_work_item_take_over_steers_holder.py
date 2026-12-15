@@ -16,15 +16,16 @@ import asyncio
 import uuid
 from datetime import UTC, datetime
 
-import pytest
-
 import app.services.work_item as wi_service
+import pytest
 from app.services import work_item_note_steering as steering
 from app.services.company_managed_writes import agent_writer
 from app.services.work_item_preflight import finished_under_holder_text
 from app.tools.agent_loop import drain_steering_queue
-from app.tools.wait_policy import WAIT_REASON_STEERED, WaitBudget, WaitPolicy, execute_wait
-from tests.test_work_item_cancel_under_live_holder import _item, world  # noqa: F401
+from app.tools.wait_policy import (WAIT_REASON_STEERED, WaitBudget, WaitPolicy,
+                                   execute_wait)
+from tests.test_work_item_cancel_under_live_holder import (_item,  # noqa: F401
+                                                           world)
 from tests.test_work_item_note_steering import _Redis
 
 TAKER = uuid.uuid4()

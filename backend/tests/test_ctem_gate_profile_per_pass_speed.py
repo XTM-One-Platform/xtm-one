@@ -19,7 +19,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
 from app.services.inventory import software_store
@@ -67,7 +66,11 @@ def test_a_vendorless_software_joins_the_one_listed_software_of_that_product() -
     one = software_store.matcher_entries([tool, {"vendor": "", "product": "tool", "versions": []}])
     assert len(one) == 1 and one[0]["vendor"] == "acme"
     two = software_store.matcher_entries(
-        [tool, {"vendor": "other", "product": "Tool", "versions": []}, {"vendor": "", "product": "tool", "versions": []}]
+        [
+            tool,
+            {"vendor": "other", "product": "Tool", "versions": []},
+            {"vendor": "", "product": "tool", "versions": []},
+        ]
     )
     assert len(two) == 3
 

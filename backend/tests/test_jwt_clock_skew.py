@@ -17,11 +17,11 @@ from types import SimpleNamespace
 
 import jwt as pyjwt
 import pytest
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-
 from app.core.config import settings
 from app.core.security import JWT_CLOCK_SKEW_LEEWAY, decode_access_token
-from app.core.xtm_auth import XTM_JWT_MAX_LIFETIME, _kid, _private_key, _public_key_raw, verify_xtm_jwt
+from app.core.xtm_auth import (XTM_JWT_MAX_LIFETIME, _kid, _private_key,
+                               _public_key_raw, verify_xtm_jwt)
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from tests import app_sources
 from tests.jwt_clock import freeze_pyjwt_clock
 

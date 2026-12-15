@@ -10,7 +10,6 @@ here (the backend suite runs without Chromium).
 from __future__ import annotations
 
 import pytest
-
 from app.services.builtin_tools import html_render
 
 NO_FRAME = "Page.screenshot: Protocol error (Page.captureScreenshot): Unable to capture screenshot"

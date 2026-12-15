@@ -23,18 +23,16 @@ from typing import Any
 
 import httpx
 import pytest
-
 from app.integrations.providers import google
-from app.integrations.providers.google_docs import DRIVE_READONLY_SCOPE, DRIVE_SCOPE
-from app.integrations.providers.google_sheets import (
-    GOOGLE_SHEET_MIME,
-    SHEETS_SCOPE,
-    column_letter,
-    quoted_sheet,
-    range_start,
-    split_range,
-)
-from app.services.integration_read_only import integration_tool_access, withhold_write_tools
+from app.integrations.providers.google_docs import (DRIVE_READONLY_SCOPE,
+                                                    DRIVE_SCOPE)
+from app.integrations.providers.google_sheets import (GOOGLE_SHEET_MIME,
+                                                      SHEETS_SCOPE,
+                                                      column_letter,
+                                                      quoted_sheet,
+                                                      range_start, split_range)
+from app.services.integration_read_only import (integration_tool_access,
+                                                withhold_write_tools)
 from app.tools.base import CallableToolExecutor, ToolCall, ToolResult
 
 SID = "1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms"
@@ -153,9 +151,7 @@ def _key_column(*keys: str):
 # ── A1 notation ───────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize(
-    ("index", "letters"), [(0, "A"), (25, "Z"), (26, "AA"), (51, "AZ"), (701, "ZZ"), (702, "AAA")]
-)
+@pytest.mark.parametrize(("index", "letters"), [(0, "A"), (25, "Z"), (26, "AA"), (51, "AZ"), (701, "ZZ"), (702, "AAA")])
 def test_column_letters(index: int, letters: str):
     assert column_letter(index) == letters
 
@@ -201,7 +197,13 @@ async def test_search_lists_only_spreadsheets_and_escapes_the_term(api):
         "GET",
         DRIVE,
         "/drive/v3/files",
-        _json({"files": [{"id": SID, "name": "Exposure register", "modifiedTime": "2026-10-30T09:00:00Z", "webViewLink": URL}]}),
+        _json(
+            {
+                "files": [
+                    {"id": SID, "name": "Exposure register", "modifiedTime": "2026-10-30T09:00:00Z", "webViewLink": URL}
+                ]
+            }
+        ),
     )
 
     result = await _call("search_google_sheets", query="O'Brien \\ assets")
@@ -215,8 +217,7 @@ async def test_search_lists_only_spreadsheets_and_escapes_the_term(api):
     assert request.url.params["includeItemsFromAllDrives"] == "true"
     assert not result.is_error
     assert result.content == (
-        "Found 1 spreadsheet(s):\n"
-        f"- 'Exposure register' | ID: {SID} | Modified: 2026-10-30T09:00:00Z\n  URL: {URL}"
+        f"Found 1 spreadsheet(s):\n- 'Exposure register' | ID: {SID} | Modified: 2026-10-30T09:00:00Z\n  URL: {URL}"
     )
 
 
@@ -273,9 +274,7 @@ async def test_read_filters_on_a_header_and_keeps_the_header_row(api):
         ),
     )
 
-    result = await _call(
-        "get_google_sheet_values", spreadsheet_id=SID, filter_column="severity", filter_value="HIGH"
-    )
+    result = await _call("get_google_sheet_values", spreadsheet_id=SID, filter_column="severity", filter_value="HIGH")
 
     assert result.content.splitlines()[1:4] == [
         'Row 1: ["Asset", "Owner", "Severity", "Status"]',
@@ -422,8 +421,14 @@ async def test_update_values_overwrites_the_range(api):
 
     [request] = api.sent("PUT", path)
     assert request.url.params["valueInputOption"] == "RAW"
-    assert json.loads(request.content) == {"range": "'Assets'!B5:C5", "majorDimension": "ROWS", "values": [["ann", None]]}
-    assert result.content.startswith("Updated 2 cell(s) in 1 row(s) of sheet 'Assets' of 'Exposure register' (Assets!B5:C5).")
+    assert json.loads(request.content) == {
+        "range": "'Assets'!B5:C5",
+        "majorDimension": "ROWS",
+        "values": [["ann", None]],
+    }
+    assert result.content.startswith(
+        "Updated 2 cell(s) in 1 row(s) of sheet 'Assets' of 'Exposure register' (Assets!B5:C5)."
+    )
 
 
 @pytest.mark.asyncio
@@ -495,8 +500,16 @@ async def test_a_key_is_matched_with_its_case(api):
 @pytest.mark.parametrize(
     ("keys", "rows", "message"),
     [
-        (("web-1", "web-1"), [{"Asset": "web-1", "Status": "x"}], "Error: key 'web-1' matches 2 rows of sheet 'Assets' of 'Exposure register' (row 2, 3)"),
-        (("web-1",), [{"Asset": "web-1", "Status": "x"}, {"Asset": "web-1", "Owner": "y"}], "Error: rows hold key 'web-1' twice."),
+        (
+            ("web-1", "web-1"),
+            [{"Asset": "web-1", "Status": "x"}],
+            "Error: key 'web-1' matches 2 rows of sheet 'Assets' of 'Exposure register' (row 2, 3)",
+        ),
+        (
+            ("web-1",),
+            [{"Asset": "web-1", "Status": "x"}, {"Asset": "web-1", "Owner": "y"}],
+            "Error: rows hold key 'web-1' twice.",
+        ),
         (("web-1",), [{"Status": "x"}], "Error: rows[0] has no value for key_column 'Asset'."),
         (("web-1",), [{"Asset": "web-1"}], "Error: rows[0] names no column to update besides 'Asset'."),
         (("web-1",), [{"Asset": "web-1", "Due": "x"}], "Error: rows[0] names 'Due', which is not a header"),

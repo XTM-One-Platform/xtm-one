@@ -10,9 +10,8 @@ creating run's complete_work_item was refused ("held by run X"). With
 import uuid
 from types import SimpleNamespace
 
-import pytest
-
 import app.services.work_item as wi_service
+import pytest
 from app.services.builtin_tools import build_work_item_tools
 from app.tools.base import ToolCall
 

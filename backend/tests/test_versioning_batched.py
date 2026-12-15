@@ -21,16 +21,9 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
-from app.services import (
-    agent_config_versioning as cfg_svc,
-)
-from app.services import (
-    evaluation_engine as ee,
-)
-from app.services import (
-    prompt_versioning as prompt_svc,
-)
+from app.services import agent_config_versioning as cfg_svc
+from app.services import evaluation_engine as ee
+from app.services import prompt_versioning as prompt_svc
 from app.services.prompt_versioning import DEFAULT_PERSONA_SNAPSHOT_MARKER
 
 
@@ -70,9 +63,7 @@ async def test_persona_versions_batched_single_query():
         ]
     )
 
-    result = await prompt_svc.get_active_agent_persona_version_numbers(
-        db, agent_ids=[agent_a, agent_b, agent_c]
-    )
+    result = await prompt_svc.get_active_agent_persona_version_numbers(db, agent_ids=[agent_a, agent_b, agent_c])
 
     assert len(db.executed) == 1
     assert result == {str(agent_a): 3, str(agent_b): 1, str(agent_c): 7}
@@ -82,9 +73,7 @@ async def test_persona_versions_batched_single_query():
 async def test_persona_versions_batched_empty_agent_ids():
     db = _RecordingDb([])
 
-    result = await prompt_svc.get_active_agent_persona_version_numbers(
-        db, agent_ids=[]
-    )
+    result = await prompt_svc.get_active_agent_persona_version_numbers(db, agent_ids=[])
 
     assert result == {}
     assert db.executed == []
@@ -101,9 +90,7 @@ async def test_persona_versions_batched_skips_null_rows():
         ]
     )
 
-    result = await prompt_svc.get_active_agent_persona_version_numbers(
-        db, agent_ids=[agent_a]
-    )
+    result = await prompt_svc.get_active_agent_persona_version_numbers(db, agent_ids=[agent_a])
 
     assert result == {str(agent_a): 2}
 
@@ -124,9 +111,7 @@ async def test_config_versions_batched_single_query():
         ]
     )
 
-    result = await cfg_svc.get_active_agent_config_version_numbers(
-        db, agent_ids=[agent_a, agent_b]
-    )
+    result = await cfg_svc.get_active_agent_config_version_numbers(db, agent_ids=[agent_a, agent_b])
 
     assert len(db.executed) == 1
     assert result == {
@@ -150,9 +135,7 @@ async def test_config_versions_batched_filters_unknown_field_names():
         ]
     )
 
-    result = await cfg_svc.get_active_agent_config_version_numbers(
-        db, agent_ids=[agent_a]
-    )
+    result = await cfg_svc.get_active_agent_config_version_numbers(db, agent_ids=[agent_a])
 
     assert result == {str(agent_a): {"guardrails": 4}}
 
@@ -161,9 +144,7 @@ async def test_config_versions_batched_filters_unknown_field_names():
 async def test_config_versions_batched_empty_agent_ids():
     db = _RecordingDb([])
 
-    result = await cfg_svc.get_active_agent_config_version_numbers(
-        db, agent_ids=[]
-    )
+    result = await cfg_svc.get_active_agent_config_version_numbers(db, agent_ids=[])
 
     assert result == {}
     assert db.executed == []
@@ -375,14 +356,11 @@ async def test_resolve_agent_version_snapshots_uses_constant_round_trips():
         ]
     )
 
-    result = await agent_version_snapshots.resolve_agent_version_snapshots(
-        db, [agent_a, agent_b, agent_c]
-    )
+    result = await agent_version_snapshots.resolve_agent_version_snapshots(db, [agent_a, agent_b, agent_c])
 
     # Constant round-trip count regardless of agent fan-out.
     assert len(db.executed) == 4, (
-        f"expected exactly 4 DB calls (one per snapshot type + the "
-        f"agent prompt_ids lookup), got {len(db.executed)}"
+        f"expected exactly 4 DB calls (one per snapshot type + the agent prompt_ids lookup), got {len(db.executed)}"
     )
 
     # Per-agent assembly correctness.
@@ -437,9 +415,7 @@ async def test_resolve_agent_version_snapshots_deduplicates_repeated_agents():
         ]
     )
 
-    result = await agent_version_snapshots.resolve_agent_version_snapshots(
-        db, [agent_a, agent_a, agent_a]
-    )
+    result = await agent_version_snapshots.resolve_agent_version_snapshots(db, [agent_a, agent_a, agent_a])
 
     # Even though the agent appears 3x in the input, exactly 4 queries
     # (the constant set) run and the result has a single entry.

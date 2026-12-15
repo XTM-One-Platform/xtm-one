@@ -11,9 +11,9 @@ from __future__ import annotations
 import uuid
 
 import pytest
-
 from app.api.v1.schemas.video_studio import PublicVideoResponse, VideoChapter
-from app.models.video_studio import JOB_READY, VideoProject, VideoPublicLink, VideoRender
+from app.models.video_studio import (JOB_READY, VideoProject, VideoPublicLink,
+                                     VideoRender)
 from app.services.video_studio import projects, public_links, spec, timeline
 
 pytestmark = pytest.mark.usefixtures("video_studio_enabled")

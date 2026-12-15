@@ -14,12 +14,13 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.config import settings
-from app.services import ctem_case_loop, ctem_code_findings, ctem_scope_gate_store, ctem_signals
+from app.services import (ctem_case_loop, ctem_code_findings,
+                          ctem_scope_gate_store)
 from app.services import ctem_signal_sources as sources
+from app.services import ctem_signals
 from app.services.inventory.connectors import microsoft
+from sqlalchemy.ext.asyncio import AsyncSession
 
 ORG = uuid.uuid4()
 

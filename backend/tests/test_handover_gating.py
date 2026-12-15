@@ -22,11 +22,8 @@ assertion vacuous.
 from pathlib import Path
 
 import pytest
-
-from app.services.hitl_whitelist_default import (
-    DELIBERATELY_EXCLUDED,
-    SHIPPED_DEFAULT_WHITELIST,
-)
+from app.services.hitl_whitelist_default import (DELIBERATELY_EXCLUDED,
+                                                 SHIPPED_DEFAULT_WHITELIST)
 
 _BACKEND = Path(__file__).resolve().parents[1]
 _AGENT_CHAT = _BACKEND / "app" / "services" / "agent_chat.py"
@@ -48,8 +45,7 @@ def _function_body(path: Path, signature: str, end_marker: str) -> str:
     end = src.index(end_marker, start)
     body = src[start:end]
     assert 100 < len(body) < 4000, (
-        f"scrape of {signature} looks wrong ({len(body)} chars) — check the "
-        f"end marker {end_marker!r}"
+        f"scrape of {signature} looks wrong ({len(body)} chars) — check the end marker {end_marker!r}"
     )
     return body
 

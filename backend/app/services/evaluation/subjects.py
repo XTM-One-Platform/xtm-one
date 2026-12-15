@@ -25,20 +25,15 @@ import uuid
 from dataclasses import dataclass
 from typing import Any
 
+from app.models.agent import Agent
+from app.models.evaluation import (SUBJECT_AGENT, SUBJECT_EXTERNAL,
+                                   SUBJECT_FLOW, EvaluationAgent,
+                                   EvaluationExternalSubject)
+from app.models.flow import Flow
+from app.models.user import User
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
-
-from app.models.agent import Agent
-from app.models.evaluation import (
-    SUBJECT_AGENT,
-    SUBJECT_EXTERNAL,
-    SUBJECT_FLOW,
-    EvaluationAgent,
-    EvaluationExternalSubject,
-)
-from app.models.flow import Flow
-from app.models.user import User
 
 
 def link_of(row: Any) -> ColumnElement[bool]:

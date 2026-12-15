@@ -26,7 +26,6 @@ Create Date: 2026-07-28 09:00:00.000000
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-
 from alembic import op
 from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
 
@@ -89,15 +88,11 @@ def upgrade() -> None:
         # 3. Safety belt: fail fast (55P03) instead of wedging the lock queue.
         set_lock_timeout(conn)
         # 4. Guarded, constant-default (metadata-only) DDL.
-        op.execute(
-            f"ALTER TABLE {_TABLE} ADD COLUMN IF NOT EXISTS {column} {ddl_type}"
-        )
+        op.execute(f"ALTER TABLE {_TABLE} ADD COLUMN IF NOT EXISTS {column} {ddl_type}")
 
     # FK: skipped entirely when the referencing column is missing (a fresh
     # install ran create_all, which already produced both column and FK).
-    if _column_exists(conn, _TABLE, "source_integration_id") and not _constraint_exists(
-        conn, _FK_NAME
-    ):
+    if _column_exists(conn, _TABLE, "source_integration_id") and not _constraint_exists(conn, _FK_NAME):
         terminate_lock_holders(conn, _TABLE)
         set_lock_timeout(conn)
         # Literal DDL (no interpolation): the ``DO $$`` block is the idempotent
@@ -128,10 +123,7 @@ def upgrade() -> None:
     if _column_exists(conn, _TABLE, "source_integration_id"):
         with op.get_context().autocommit_block():
             op.execute("SET statement_timeout = 0")
-            op.execute(
-                f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {_INDEX_NAME} "
-                f"ON {_TABLE} (source_integration_id)"
-            )
+            op.execute(f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {_INDEX_NAME} ON {_TABLE} (source_integration_id)")
 
 
 def downgrade() -> None:

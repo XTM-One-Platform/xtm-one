@@ -21,27 +21,21 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from app.api.v1 import mcp_endpoint, mcp_platform, mcp_transport, mcp_xtm
+from app.api.v1.mcp_transport import (META_CLIENT_CAPABILITIES,
+                                      META_PROTOCOL_VERSION,
+                                      SUPPORTED_PROTOCOL_VERSIONS,
+                                      IncomingMessages, MCPRequest,
+                                      ServerIdentity, dispatch_all,
+                                      read_messages, require_valid_origin,
+                                      respond)
+from app.core.config import settings
+from app.core.database import get_db
+from app.services import ai_state
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 from starlette.requests import Request
-
-from app.api.v1 import mcp_endpoint, mcp_platform, mcp_transport, mcp_xtm
-from app.api.v1.mcp_transport import (
-    META_CLIENT_CAPABILITIES,
-    META_PROTOCOL_VERSION,
-    SUPPORTED_PROTOCOL_VERSIONS,
-    IncomingMessages,
-    MCPRequest,
-    ServerIdentity,
-    dispatch_all,
-    read_messages,
-    require_valid_origin,
-    respond,
-)
-from app.core.config import settings
-from app.core.database import get_db
-from app.services import ai_state
 
 _ENDPOINTS = ["/mcp/user", "/mcp/global", "/mcp/opencti", "/mcp/openaev", "/mcp/opencrq", "/mcp/xtm"]
 
@@ -139,9 +133,7 @@ async def test_a_notification_without_a_version_header_is_refused():
 
 @pytest.mark.asyncio
 async def test_an_unsupported_version_header_is_a_400():
-    response = await read_messages(
-        _request(_message("ping"), {"MCP-Protocol-Version": "1999-01-01"})
-    )
+    response = await read_messages(_request(_message("ping"), {"MCP-Protocol-Version": "1999-01-01"}))
     assert isinstance(response, JSONResponse)
     assert response.status_code == 400
     error = json.loads(response.body)["error"]
@@ -422,9 +414,7 @@ def test_an_endpoint_refuses_a_batch(xtm_client):
 
 
 def test_an_endpoint_refuses_an_unsupported_version_header(xtm_client):
-    response = xtm_client.post(
-        "/mcp/xtm", json=_message("ping"), headers={"MCP-Protocol-Version": "2030-01-01"}
-    )
+    response = xtm_client.post("/mcp/xtm", json=_message("ping"), headers={"MCP-Protocol-Version": "2030-01-01"})
     assert response.status_code == 400
 
 
@@ -472,9 +462,7 @@ async def test_a_failed_agent_run_is_a_tool_execution_error(monkeypatch):
 @pytest.mark.parametrize("arguments", [{}, {"message": ""}, "nope"])
 async def test_invalid_agent_arguments_are_a_tool_execution_error(arguments):
     agent = SimpleNamespace(slug="analyst", name="Analyst", persona="")
-    result = await mcp_endpoint._handle_tools_call(
-        1, {"name": "analyst", "arguments": arguments}, [agent], None, "u1"
-    )
+    result = await mcp_endpoint._handle_tools_call(1, {"name": "analyst", "arguments": arguments}, [agent], None, "u1")
     assert result["result"]["isError"] is True
 
 
@@ -482,9 +470,7 @@ async def test_invalid_agent_arguments_are_a_tool_execution_error(arguments):
 async def test_null_agent_arguments_are_no_arguments():
     """Some clients send an absent optional field as null."""
     agent = SimpleNamespace(slug="analyst", name="Analyst", persona="")
-    as_null = await mcp_endpoint._handle_tools_call(
-        1, {"name": "analyst", "arguments": None}, [agent], None, "u1"
-    )
+    as_null = await mcp_endpoint._handle_tools_call(1, {"name": "analyst", "arguments": None}, [agent], None, "u1")
     as_empty = await mcp_endpoint._handle_tools_call(1, {"name": "analyst", "arguments": {}}, [agent], None, "u1")
     assert as_null == as_empty
     assert "must be an object" not in as_null["result"]["content"][0]["text"]

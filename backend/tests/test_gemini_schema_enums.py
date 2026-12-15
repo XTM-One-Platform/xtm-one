@@ -11,7 +11,6 @@ from __future__ import annotations
 import uuid
 
 import pytest
-
 from app.llm.gemini_provider import _clean_schema_for_gemini
 
 genai_types = pytest.importorskip("google.genai.types")
@@ -92,7 +91,8 @@ def test_a_nested_integer_enum_in_an_array_of_objects_is_cleaned():
 def test_every_document_and_deck_tool_declares_on_gemini(build):
     """Tripwire: the deck and document tools of the issue go through the real
     conversion, so a schema the SDK refuses cannot ship silently."""
-    from app.services.builtin_tools import build_presentation_tools, build_report_tools
+    from app.services.builtin_tools import (build_presentation_tools,
+                                            build_report_tools)
 
     if build == "report":
         # The export tool is offered on every turn: the builder reads no request.

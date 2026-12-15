@@ -17,10 +17,8 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-import pytest
-from sqlalchemy import select
-
 import app.models  # noqa: F401 - every table, for ALL_TABLES
+import pytest
 from app.llm.base import FileRef
 from app.models.agent import Agent
 from app.models.assignment import Assignment, AssignmentRun
@@ -29,9 +27,11 @@ from app.models.file_attachment import FileAttachment
 from app.models.user import User
 from app.services import work_item as wi_service
 from app.services import work_item_context
-from app.services.builtin_tools import build_generate_file_tool, build_work_item_tools
+from app.services.builtin_tools import (build_generate_file_tool,
+                                        build_work_item_tools)
 from app.services.work_item import WorkItemOrigin
 from app.tools.base import FileContext, ToolCall, offering_tools
+from sqlalchemy import select
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -143,9 +143,7 @@ def _contract_in_storage(monkeypatch):
 async def test_the_owners_pickup_run_reads_the_description_the_payload_and_the_file(monkeypatch):
     from app.services import autonomous
     from app.services.assignment_engine import (
-        _link_run_output_files,
-        load_dispatched_work_item_files,
-    )
+        _link_run_output_files, load_dispatched_work_item_files)
     from app.services.assignment_helpers import _build_trigger_information
 
     async with _database() as sessions:
@@ -160,9 +158,7 @@ async def test_the_owners_pickup_run_reads_the_description_the_payload_and_the_f
             attachment_file_ids=[str(world.upload.id)],
         )
         assert not created.is_error, created.content
-        [item] = await wi_service.list_work_items(
-            user_id=str(world.member.id), owner_agent_id=str(world.owner.id)
-        )
+        [item] = await wi_service.list_work_items(user_id=str(world.member.id), owner_agent_id=str(world.owner.id))
         assert item["description"] == DESCRIPTION
         assert item["attachment_file_ids"] == [str(world.upload.id)]
 
@@ -223,9 +219,7 @@ async def test_the_owners_pickup_run_reads_the_description_the_payload_and_the_f
             await _link_run_output_files(db, run_row, run_files, [])
             await db.commit()
         async with sessions() as db:
-            upload = (
-                await db.execute(select(FileAttachment).where(FileAttachment.id == world.upload.id))
-            ).scalar_one()
+            upload = (await db.execute(select(FileAttachment).where(FileAttachment.id == world.upload.id))).scalar_one()
         assert upload.conversation_id == world.chat.id
         assert upload.assignment_run_id is None
 
@@ -245,9 +239,7 @@ async def test_who_may_not_read_the_item_does_not_read_its_file(monkeypatch):
             attachment_file_ids=[str(world.upload.id)],
         )
         assert not created.is_error, created.content
-        [item] = await wi_service.list_work_items(
-            user_id=str(world.member.id), owner_agent_id=str(world.owner.id)
-        )
+        [item] = await wi_service.list_work_items(user_id=str(world.member.id), owner_agent_id=str(world.owner.id))
 
         _defs, their_tools = build_work_item_tools(None, str(world.other.id), str(world.theirs.id))
         their_files = FileContext()

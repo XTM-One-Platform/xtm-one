@@ -37,23 +37,19 @@ import uuid
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.utils import safe_uuid
 from app.models.agent import Agent
 from app.models.fleet import Fleet, FleetMember
 from app.models.group import GroupMember
 from app.models.user import User
 from app.models.workspace import Workspace
-from app.services.platform_insights.scope import (
-    MAX_REFERENCES,
-    InsightRefusedError,
-    InsightScope,
-    as_list,
-    group_member_ids,
-    resolve_groups,
-)
+from app.services.platform_insights.scope import (MAX_REFERENCES,
+                                                  InsightRefusedError,
+                                                  InsightScope, as_list,
+                                                  group_member_ids,
+                                                  resolve_groups)
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 #: The agent the platform wires as everyone's default (``provisioning.wire_default_agents``).
 PLATFORM_WIRED_SLUG = "ctem-assistant"

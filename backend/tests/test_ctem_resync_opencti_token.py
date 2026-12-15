@@ -13,7 +13,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_signal_resync as resync
 from app.services import opencti_trigger_provisioning as prov
 

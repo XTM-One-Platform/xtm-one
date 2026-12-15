@@ -15,7 +15,8 @@ from typing import Any
 from urllib.parse import quote
 
 from app.core.egress import egress_client
-from app.integrations.file_delivery import deliver_file, fetch_file, file_content_type
+from app.integrations.file_delivery import (deliver_file, fetch_file,
+                                            file_content_type)
 from app.integrations.http import safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
 
@@ -47,9 +48,7 @@ def _invoice_pdf_url(invoice: dict) -> str:
 # ---------------------------------------------------------------------------
 
 
-def build_tools(
-    token: str, executor: CallableToolExecutor, **_kwargs: Any
-) -> list[ToolDefinition]:
+def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> list[ToolDefinition]:
     headers = _headers(token)
     persist_file_fn = _kwargs.get("persist_file_fn")
 
@@ -99,16 +98,8 @@ def build_tools(
                 booker = t.get("booker_id", "")
                 start_loc = t.get("start_location", {})
                 end_loc = t.get("end_location", {})
-                origin = (
-                    start_loc.get("name", start_loc.get("iata_code", ""))
-                    if isinstance(start_loc, dict)
-                    else ""
-                )
-                dest = (
-                    end_loc.get("name", end_loc.get("iata_code", ""))
-                    if isinstance(end_loc, dict)
-                    else ""
-                )
+                origin = start_loc.get("name", start_loc.get("iata_code", "")) if isinstance(start_loc, dict) else ""
+                dest = end_loc.get("name", end_loc.get("iata_code", "")) if isinstance(end_loc, dict) else ""
                 route = f" | Route: {origin} → {dest}" if origin or dest else ""
                 lines.append(
                     f"ID: {tid} | {name} | Status: {st} | {start} → {end}{route}"
@@ -179,22 +170,10 @@ def build_tools(
                 conf = b.get("confirmation_number", b.get("confirmation", "N/A"))
                 start = b.get("start", {})
                 end = b.get("end", {})
-                start_str = (
-                    start.get("datetime", start.get("date", "?"))
-                    if isinstance(start, dict)
-                    else str(start)
-                )
-                end_str = (
-                    end.get("datetime", end.get("date", "?"))
-                    if isinstance(end, dict)
-                    else str(end)
-                )
+                start_str = start.get("datetime", start.get("date", "?")) if isinstance(start, dict) else str(start)
+                end_str = end.get("datetime", end.get("date", "?")) if isinstance(end, dict) else str(end)
                 loc = b.get("location", {})
-                loc_name = (
-                    loc.get("name", loc.get("city", ""))
-                    if isinstance(loc, dict)
-                    else ""
-                )
+                loc_name = loc.get("name", loc.get("city", "")) if isinstance(loc, dict) else ""
                 loc_str = f" | Location: {loc_name}" if loc_name else ""
                 lines.append(
                     f"ID: {bid} | {btype} | Status: {st} | Confirmation: {conf} | {start_str} → {end_str}{loc_str}"
@@ -263,9 +242,7 @@ def build_tools(
                     f" | PDF: {_invoice_pdf_url(inv)}"
                 )
             total_count = data.get("total", len(invoices))
-            return f"Showing {len(invoices)} of {total_count} invoices:\n" + "\n".join(
-                lines
-            )
+            return f"Showing {len(invoices)} of {total_count} invoices:\n" + "\n".join(lines)
 
     async def read_perk_invoice(invoice_id: str) -> str:
         """Retrieve a single invoice by ID with full details."""
@@ -356,14 +333,9 @@ def build_tools(
                 amount = ln.get("total_amount", ln.get("amount", "?"))
                 currency = ln.get("currency", "?")
                 invoice_serial = ln.get("invoice_serial_number", "?")
-                lines.append(
-                    f"Invoice #{invoice_serial} | {desc} | {amount} {currency}"
-                )
+                lines.append(f"Invoice #{invoice_serial} | {desc} | {amount} {currency}")
             total_count = data.get("total", len(lines_data))
-            return (
-                f"Showing {len(lines_data)} of {total_count} invoice lines:\n"
-                + "\n".join(lines)
-            )
+            return f"Showing {len(lines_data)} of {total_count} invoice lines:\n" + "\n".join(lines)
 
     async def list_perk_invoice_profiles(
         limit: int = 20,
@@ -633,9 +605,7 @@ def build_tools(
             if err:
                 return err
             hook = resp.json()
-            return (
-                f"Webhook created: {hook.get('name', name)} (ID: {hook.get('id', '?')})"
-            )
+            return f"Webhook created: {hook.get('name', name)} (ID: {hook.get('id', '?')})"
 
     async def delete_perk_webhook(webhook_id: str) -> str:
         """Delete a webhook subscription by ID."""
@@ -661,10 +631,7 @@ def build_tools(
         """
         tid = str(trip_id or "").strip()
         if not tid:
-            return (
-                "Error: Perk exposes custom field values per trip - pass trip_id "
-                "(from list_perk_trips)."
-            )
+            return "Error: Perk exposes custom field values per trip - pass trip_id (from list_perk_trips)."
         async with egress_client(timeout=_TIMEOUT) as client:
             resp, err = await safe_request(
                 client,
@@ -858,9 +825,7 @@ def build_tools(
             description="Retrieve a single invoice by ID with full line-item details and its PDF link.",
             input_schema={
                 "type": "object",
-                "properties": {
-                    "invoice_id": {"type": "string", "description": "Invoice ID"}
-                },
+                "properties": {"invoice_id": {"type": "string", "description": "Invoice ID"}},
                 "required": ["invoice_id"],
             },
             source="integration:perk",
@@ -1030,8 +995,7 @@ def build_tools(
         ToolDefinition(
             name="read_perk_cost_center",
             description=(
-                "Get a cost center by ID: its users, approver, delegate, additional "
-                "approvers, companies and ERP code."
+                "Get a cost center by ID: its users, approver, delegate, additional approvers, companies and ERP code."
             ),
             input_schema={
                 "type": "object",

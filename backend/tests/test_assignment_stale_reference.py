@@ -42,25 +42,16 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
-
 from app.integrations.providers.notion._common import (
-    _STALE_REF_REDIS_TTL_SECS,
-    _STALE_REF_WARN_THRESHOLD,
-    NotionContext,
-)
-from app.integrations.stale_references import (
-    StaleIntegrationReferenceError,
-    StaleReference,
-    collect_stale_references,
-    confirm_reference_alive,
-    report_stale_reference,
-)
-from app.services.failure_causes import (
-    BILLABLE_CANDIDATE_CAUSES,
-    FailureCause,
-    FailureDetermination,
-    classify_run_failure,
-)
+    _STALE_REF_REDIS_TTL_SECS, _STALE_REF_WARN_THRESHOLD, NotionContext)
+from app.integrations.stale_references import (StaleIntegrationReferenceError,
+                                               StaleReference,
+                                               collect_stale_references,
+                                               confirm_reference_alive,
+                                               report_stale_reference)
+from app.services.failure_causes import (BILLABLE_CANDIDATE_CAUSES,
+                                         FailureCause, FailureDetermination,
+                                         classify_run_failure)
 from tests.agentic_gate_stub import stub_agentic_gate
 
 
@@ -376,9 +367,7 @@ async def test_a_relation_target_the_integration_cannot_see_is_never_reported(in
 @pytest.mark.asyncio
 @pytest.mark.parametrize("initial", [_STALE_REF_WARN_THRESHOLD - 1, _STALE_REF_WARN_THRESHOLD + 1])
 @pytest.mark.parametrize("incidental", ["relation_title", "page_preview"])
-async def test_a_page_the_run_addresses_is_reported_whatever_an_incidental_read_found_first(
-    initial, incidental
-):
+async def test_a_page_the_run_addresses_is_reported_whatever_an_incidental_read_found_first(initial, incidental):
     """An incidental read of a sustained missing page (a relation title, a
     preview) is not reported - but the same page ADDRESSED later in the run is,
     whether the read left it in the in-run missing cache (same path), bumped
@@ -484,7 +473,11 @@ async def test_creating_a_page_under_a_parent_page_is_never_a_stale_reference(da
         raise AssertionError(f"Unexpected request: {method} {url}")
 
     handler = _notion_tool("create_notion_page")
-    with _redis(fake_redis), collect_stale_references([INTEGRATION_ID]) as collector, _patched_notion(fake_safe_request):
+    with (
+        _redis(fake_redis),
+        collect_stale_references([INTEGRATION_ID]) as collector,
+        _patched_notion(fake_safe_request),
+    ):
         result = await handler(parent_id=PARENT_PAGE_ID, title="Daily report")
         await asyncio.sleep(0)
     assert result.startswith("Page created:"), result
@@ -521,7 +514,11 @@ async def test_a_page_parent_is_verified_before_the_write_so_a_failed_write_repo
         if tool == "create_notion_page"
         else {"page_id": MOVED_PAGE_ID, "new_parent_id": PARENT_PAGE_ID}
     )
-    with _redis(fake_redis), collect_stale_references([INTEGRATION_ID]) as collector, _patched_notion(fake_safe_request):
+    with (
+        _redis(fake_redis),
+        collect_stale_references([INTEGRATION_ID]) as collector,
+        _patched_notion(fake_safe_request),
+    ):
         result = await handler(**kwargs)
         await asyncio.sleep(0)
     assert result.startswith("Error"), result
@@ -540,7 +537,11 @@ async def test_a_parent_that_is_really_gone_is_still_reported():
         return None, "Error: Notion resource not found while trying to create page."
 
     handler = _notion_tool("create_notion_page")
-    with _redis(fake_redis), collect_stale_references([INTEGRATION_ID]) as collector, _patched_notion(fake_safe_request):
+    with (
+        _redis(fake_redis),
+        collect_stale_references([INTEGRATION_ID]) as collector,
+        _patched_notion(fake_safe_request),
+    ):
         result = await handler(parent_id=PARENT_PAGE_ID, title="Daily report")
     assert result.startswith("Error"), result
     (ref,) = collector.references
@@ -565,7 +566,11 @@ async def test_moving_a_page_under_a_parent_page_is_never_a_stale_reference():
         raise AssertionError(f"Unexpected request: {method} {url}")
 
     handler = _notion_tool("move_notion_page")
-    with _redis(fake_redis), collect_stale_references([INTEGRATION_ID]) as collector, _patched_notion(fake_safe_request):
+    with (
+        _redis(fake_redis),
+        collect_stale_references([INTEGRATION_ID]) as collector,
+        _patched_notion(fake_safe_request),
+    ):
         result = await handler(page_id=MOVED_PAGE_ID, new_parent_id=PARENT_PAGE_ID)
         await asyncio.sleep(0)
     assert result.startswith("Page moved:"), result
@@ -600,7 +605,11 @@ async def test_a_page_used_as_a_database_is_not_a_missing_resource():
         raise AssertionError(f"Unexpected request: {method} {url}")
 
     handler = _notion_tool("get_notion_database")
-    with _redis(fake_redis), collect_stale_references([INTEGRATION_ID]) as collector, _patched_notion(fake_safe_request):
+    with (
+        _redis(fake_redis),
+        collect_stale_references([INTEGRATION_ID]) as collector,
+        _patched_notion(fake_safe_request),
+    ):
         result = await handler(database_id=PARENT_PAGE_ID)
         await asyncio.sleep(0)
     assert "is a Notion page, not a database" in result
@@ -875,53 +884,55 @@ async def _drive_run(
         "create_execution": AsyncMock(),
     }
     llm = SimpleNamespace(provider_name="anthropic", default_model="model-x", last_usage=None)
-    for target, value in ({
-        "app.services.assignment_engine.async_session": _open_session,
-        "app.services.quota.check_agentic_quota": AsyncMock(),
-        "app.services.quota.increment_agentic_usage": AsyncMock(),
-        "app.services.quota.refund_agentic_usage_for_failure": mocks["refund_pool"],
-        "app.services.quota.refund_agentic_usage_for_provider_outage": mocks["refund_free"],
-        "app.services.assignment_engine.record_agentic_execution": AsyncMock(),
-        "app.services.assignment_engine._publish_run_status": AsyncMock(),
-        "app.services.assignment_engine.event_bus": mocks["event_bus"],
-        "app.api.v1.helpers.get_user_group_ids": AsyncMock(return_value=[]),
-        "app.services.variable_resolver.load_variables": AsyncMock(return_value={}),
-        "app.llm.router.get_llm_for_user": AsyncMock(return_value=(llm, "model-x")),
-        "app.services.langfuse_tracing.trace_llm_call": AsyncMock(return_value=None),
-        "app.services.assignment_engine._build_trigger_information": lambda _run: "",
-        "app.services.assignment_engine._load_memory_context": AsyncMock(return_value=("", "")),
-        "app.services.builtin_tools.load_kb_names": AsyncMock(return_value={}),
-        "app.services.builtin_tools.load_write_locked_kb_ids": AsyncMock(return_value=set()),
-        "app.services.assignment_engine._build_system_message": AsyncMock(return_value="You are an agent."),
-        "app.services.assignment_engine.load_authorized_trigger_files": AsyncMock(return_value=[]),
-        "app.services.builtin_tools.load_mcp_tools": AsyncMock(return_value=None),
-        "app.services.builtin_tools.load_custom_tools": AsyncMock(return_value=None),
-        "app.services.integration_tools.build_integration_tools": AsyncMock(return_value=([], None)),
-        # The owner's access is judged by tests/test_orphaned_integration_bindings.py.
-        "app.services.integration_credentials.drop_orphaned_bindings": AsyncMock(return_value=[]),
-        "app.services.assignment_engine.resolve_run_max_iterations": AsyncMock(return_value=10),
-        "app.services.assignment_engine.resolve_run_wait_policy": AsyncMock(return_value=WaitPolicy()),
-        "app.tools.run_budget.build_run_budget_for_run": AsyncMock(return_value=None),
-        "app.tools.agent_loop.run_agent_loop": _fake_loop,
-        "app.services.tool_tracking.track_tool_usage": AsyncMock(),
-        "app.services.assignment_engine._track_assignment_auth_failures": AsyncMock(),
-        "app.services.assignment_engine._track_stale_reference_failure": mocks["track"],
-        "app.services.integration_tools.cancel_run_partner_tasks": AsyncMock(),
-        "app.services.builtin_tools.cleanup_mcp_manager": AsyncMock(),
-        "app.services.assignment_engine.create_execution": mocks["create_execution"],
-    } | (patches or {})).items():
+    for target, value in (
+        {
+            "app.services.assignment_engine.async_session": _open_session,
+            "app.services.quota.check_agentic_quota": AsyncMock(),
+            "app.services.quota.increment_agentic_usage": AsyncMock(),
+            "app.services.quota.refund_agentic_usage_for_failure": mocks["refund_pool"],
+            "app.services.quota.refund_agentic_usage_for_provider_outage": mocks["refund_free"],
+            "app.services.assignment_engine.record_agentic_execution": AsyncMock(),
+            "app.services.assignment_engine._publish_run_status": AsyncMock(),
+            "app.services.assignment_engine.event_bus": mocks["event_bus"],
+            "app.api.v1.helpers.get_user_group_ids": AsyncMock(return_value=[]),
+            "app.services.variable_resolver.load_variables": AsyncMock(return_value={}),
+            "app.llm.router.get_llm_for_user": AsyncMock(return_value=(llm, "model-x")),
+            "app.services.langfuse_tracing.trace_llm_call": AsyncMock(return_value=None),
+            "app.services.assignment_engine._build_trigger_information": lambda _run: "",
+            "app.services.assignment_engine._load_memory_context": AsyncMock(return_value=("", "")),
+            "app.services.builtin_tools.load_kb_names": AsyncMock(return_value={}),
+            "app.services.builtin_tools.load_write_locked_kb_ids": AsyncMock(return_value=set()),
+            "app.services.assignment_engine._build_system_message": AsyncMock(return_value="You are an agent."),
+            "app.services.assignment_engine.load_authorized_trigger_files": AsyncMock(return_value=[]),
+            "app.services.builtin_tools.load_mcp_tools": AsyncMock(return_value=None),
+            "app.services.builtin_tools.load_custom_tools": AsyncMock(return_value=None),
+            "app.services.integration_tools.build_integration_tools": AsyncMock(return_value=([], None)),
+            # The owner's access is judged by tests/test_orphaned_integration_bindings.py.
+            "app.services.integration_credentials.drop_orphaned_bindings": AsyncMock(return_value=[]),
+            "app.services.assignment_engine.resolve_run_max_iterations": AsyncMock(return_value=10),
+            "app.services.assignment_engine.resolve_run_wait_policy": AsyncMock(return_value=WaitPolicy()),
+            "app.tools.run_budget.build_run_budget_for_run": AsyncMock(return_value=None),
+            "app.tools.agent_loop.run_agent_loop": _fake_loop,
+            "app.services.tool_tracking.track_tool_usage": AsyncMock(),
+            "app.services.assignment_engine._track_assignment_auth_failures": AsyncMock(),
+            "app.services.assignment_engine._track_stale_reference_failure": mocks["track"],
+            "app.services.integration_tools.cancel_run_partner_tasks": AsyncMock(),
+            "app.services.builtin_tools.cleanup_mcp_manager": AsyncMock(),
+            "app.services.assignment_engine.create_execution": mocks["create_execution"],
+        }
+        | (patches or {})
+    ).items():
         monkeypatch.setattr(target, value)
     monkeypatch.setattr(settings, "agent_self_fanout_enabled", False)
 
-    await assignment_engine.execute_assignment_run(
-        str(run.id), attempt=attempt, deadline_at=deadline_at
-    )
+    await assignment_engine.execute_assignment_run(str(run.id), attempt=attempt, deadline_at=deadline_at)
     return run, session, mocks
 
 
 @pytest.mark.asyncio
 async def test_a_run_that_hit_a_sustained_stale_reference_fails_with_its_summary_kept(monkeypatch):
-    from app.services.event_bus import ASSIGNMENT_RUN_COMPLETED, ASSIGNMENT_RUN_FAILED
+    from app.services.event_bus import (ASSIGNMENT_RUN_COMPLETED,
+                                        ASSIGNMENT_RUN_FAILED)
 
     run, session, mocks = await _drive_run(monkeypatch, report_integration_id=INTEGRATION_ID)
 
@@ -1009,9 +1020,7 @@ async def test_a_stale_failed_run_keeps_the_files_it_produced(monkeypatch):
 
     assert run.status == "failed", run.error
     links = [
-        stmt
-        for stmt in session.statements
-        if getattr(getattr(stmt, "table", None), "name", None) == "file_attachments"
+        stmt for stmt in session.statements if getattr(getattr(stmt, "table", None), "name", None) == "file_attachments"
     ]
     assert len(links) == 1
     params = links[0].compile().params
@@ -1024,7 +1033,9 @@ async def test_a_stale_failed_run_keeps_the_files_it_produced(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def _row(status="failed", cause="stale_integration_reference", trigger="schedule", *, gate=False, created=None, run_id=None):
+def _row(
+    status="failed", cause="stale_integration_reference", trigger="schedule", *, gate=False, created=None, run_id=None
+):
     return (
         run_id or uuid.uuid4(),
         status,
@@ -1207,9 +1218,7 @@ def _tracked_assignment(**overrides):
     return SimpleNamespace(**values)
 
 
-async def _track(
-    monkeypatch, *, assignment, rows, run_id, threshold=3, agent=None, fail=False, trigger="schedule"
-):
+async def _track(monkeypatch, *, assignment, rows, run_id, threshold=3, agent=None, fail=False, trigger="schedule"):
     from app.core.config import settings
     from app.services import assignment_engine
 
@@ -1334,7 +1343,11 @@ async def test_zero_disables_the_pause_but_still_reports(monkeypatch):
 
     first = uuid.uuid4()
     _, notice, _, _ = await _track(
-        monkeypatch, assignment=assignment, rows=[_row(run_id=first), _row(status="completed")], run_id=first, threshold=0
+        monkeypatch,
+        assignment=assignment,
+        rows=[_row(run_id=first), _row(status="completed")],
+        run_id=first,
+        threshold=0,
     )
     assert notice.await_args.kwargs["activity_type"] == "assignment_stale_reference"
     assert "paused automatically" not in notice.await_args.kwargs["summary"]
@@ -1353,9 +1366,7 @@ async def test_overlapping_runs_pause_and_notify_once(monkeypatch):
     assert assignment.enabled is False
     assert first_audit.await_count + second_audit.await_count == 1
     kinds = [
-        call.kwargs["activity_type"]
-        for notice in (first_notice, second_notice)
-        for call in notice.await_args_list
+        call.kwargs["activity_type"] for notice in (first_notice, second_notice) for call in notice.await_args_list
     ]
     assert kinds == ["assignment_stale_reference_pause"]
 
@@ -1483,9 +1494,8 @@ async def test_a_per_user_fanout_reads_only_the_run_users_history(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_the_streak_query_filters_on_the_run_user_only_when_asked():
-    from sqlalchemy.dialects import postgresql
-
     from app.services.assignment_engine import _load_streak_runs
+    from sqlalchemy.dialects import postgresql
 
     captured: list = []
 
@@ -1508,9 +1518,8 @@ async def test_neutral_runs_are_filtered_before_the_scan_is_bounded():
     the threshold, and every scheduled failure would look like the start of
     an episode (a notice each). Only stale failures of any trigger and the
     scheduled runs that ran the agent are read."""
-    from sqlalchemy.dialects import postgresql
-
     from app.services.assignment_engine import _load_streak_runs
+    from sqlalchemy.dialects import postgresql
 
     captured: list = []
 
@@ -1602,13 +1611,12 @@ async def test_a_tracking_failure_is_swallowed_and_rolled_back(monkeypatch):
 
 
 def test_the_last_pause_survives_the_resume():
-    from app.services.assignment_pause import clear_pause_provenance, pause_assignment
+    from app.services.assignment_pause import (clear_pause_provenance,
+                                               pause_assignment)
 
     assignment = _tracked_assignment()
     when = datetime(2026, 9, 26, 12, 0, tzinfo=UTC)
-    pause_assignment(
-        assignment, reason="stale_reference", details="Auto-paused.", actor_label="engine", now=when
-    )
+    pause_assignment(assignment, reason="stale_reference", details="Auto-paused.", actor_label="engine", now=when)
     assert assignment.paused_reason == "stale_reference"
     clear_pause_provenance(assignment)
     assert assignment.paused_at is None

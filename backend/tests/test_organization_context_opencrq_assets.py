@@ -9,7 +9,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-
 from app.services.inventory import asset_identity as ident
 from app.services.inventory import platform_import as imp
 from app.services.inventory.connectors import opencrq_assets as crq

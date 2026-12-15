@@ -13,16 +13,13 @@ import uuid
 from unittest.mock import AsyncMock
 
 import pytest
-from sqlalchemy import select
-
 from app.models.agent import Agent
 from app.models.agent_memory_entry import AgentMemoryEntry
 from app.services import agent_memory, persistent_memory
-from app.services.assignment_helpers import (
-    _load_memory_context,
-    assignment_memory_scope,
-    store_assignment_agent_memory,
-)
+from app.services.assignment_helpers import (_load_memory_context,
+                                             assignment_memory_scope,
+                                             store_assignment_agent_memory)
+from sqlalchemy import select
 from tests.memory_redis_double import MemoryRedis, summarizer, use_memory_redis
 from tests.memory_steward_world import make_world, world_database
 
@@ -92,9 +89,7 @@ async def test_another_users_chat_never_reads_a_runs_memory(monkeypatch, redis, 
         assert await _durable_readable_by(world, acting) == [_CONSOLIDATED]
 
         # The next run as the same user reads it; a run as the other does not.
-        monkeypatch.setattr(
-            "app.services.builtin_tools.memory._resolve_provider_model", _no_provider
-        )
+        monkeypatch.setattr("app.services.builtin_tools.memory._resolve_provider_model", _no_provider)
         async with world.sessions() as session:
             agent = await session.get(Agent, world.agent)
             mine, _ = await _load_memory_context(session, agent, acting)
@@ -137,14 +132,10 @@ async def test_the_engine_stores_a_group_members_run_in_the_members_lane(monkeyp
     from app.services import assignment_engine
     from tests.agentic_gate_stub import stub_agentic_gate
     from tests.scratch_database import ALL_TABLES, scratch_database
-    from tests.test_assignment_run_bindings_postgres import (
-        _agent,
-        _execute,
-        _manual_trigger,
-        _run_of,
-        _seed,
-        _stub_scheduling,
-    )
+    from tests.test_assignment_run_bindings_postgres import (_agent, _execute,
+                                                             _manual_trigger,
+                                                             _run_of, _seed,
+                                                             _stub_scheduling)
 
     stub_agentic_gate(monkeypatch)
     _stub_scheduling(monkeypatch)

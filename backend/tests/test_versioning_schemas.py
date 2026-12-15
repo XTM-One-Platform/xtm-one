@@ -1,16 +1,12 @@
 import pytest
-from pydantic import ValidationError
-
 from app.api.v1.schemas.agent import UpdateAgentRequest
 from app.api.v1.schemas.prompt import PromptUpdate
-from app.api.v1.schemas.versioning import (
-    DiffLineResponse,
-    RollbackRequest,
-    VersionDetailResponse,
-    VersionDiffResponse,
-    VersionListItemResponse,
-    VersionListResponse,
-)
+from app.api.v1.schemas.versioning import (DiffLineResponse, RollbackRequest,
+                                           VersionDetailResponse,
+                                           VersionDiffResponse,
+                                           VersionListItemResponse,
+                                           VersionListResponse)
+from pydantic import ValidationError
 
 
 def test_prompt_update_accepts_commit_message():

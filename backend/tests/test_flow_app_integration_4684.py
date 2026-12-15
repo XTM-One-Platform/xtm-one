@@ -8,7 +8,6 @@ from typing import Any
 
 import httpx
 import pytest
-
 from app.api.v1.integration_catalog import PROVIDER_CATALOG
 from app.integrations import app_device_sign_in, oauth_device
 from app.integrations.oauth_device import STATUS_CONNECTED, STATUS_PENDING
@@ -214,9 +213,8 @@ async def test_tools_read_and_write_as_the_signed_in_person(monkeypatch):
 @pytest.mark.asyncio
 async def test_an_unreachable_flow_app_is_a_400_naming_the_url_never_a_502(monkeypatch, redis):
     """UX round 1 B2 on #4693: a 502 reads as XTM One down in the frontend."""
-    from fastapi import status
-
     from app.api.v1.integration_openapi import _app_sign_in_error
+    from fastapi import status
 
     async def refuse(url, allow_private=False):
         raise ValueError("Cannot resolve hostname: flow.test")

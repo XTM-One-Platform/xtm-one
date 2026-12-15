@@ -17,8 +17,8 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
-from app.services import ctem_case_delete, ctem_past_due_repair, fleet_health_cards
+from app.services import (ctem_case_delete, ctem_past_due_repair,
+                          fleet_health_cards)
 
 NOW = datetime(2026, 12, 8, 22, 0, tzinfo=UTC)
 

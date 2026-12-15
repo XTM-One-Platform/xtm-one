@@ -13,18 +13,14 @@ from __future__ import annotations
 import time
 
 import pytest
-
 from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse
 from app.tools import agent_loop
-from app.tools.agent_loop import (
-    BUDGET_EXHAUSTED_STOP_REASON,
-    DEADLINE_STOP_REASON,
-    FORCED_ANSWER_TIMEOUT_MESSAGE,
-    ITERATION_LIMIT_STOP_REASON,
-    _with_limit_stop,
-    run_agent_loop,
-    unfinished_stop_reason,
-)
+from app.tools.agent_loop import (BUDGET_EXHAUSTED_STOP_REASON,
+                                  DEADLINE_STOP_REASON,
+                                  FORCED_ANSWER_TIMEOUT_MESSAGE,
+                                  ITERATION_LIMIT_STOP_REASON,
+                                  _with_limit_stop, run_agent_loop,
+                                  unfinished_stop_reason)
 from app.tools.base import ToolCall, ToolDefinition, ToolResult
 from tests.agentic_gate_stub import stub_agentic_gate
 
@@ -63,9 +59,7 @@ class _LLM(BaseLLMProvider):
         return ChatResponse(
             content="",
             model="stub",
-            tool_calls=[
-                ToolCall(id=f"tc-{self.calls}", name="read_page", arguments={"n": self.tool_rounds})
-            ],
+            tool_calls=[ToolCall(id=f"tc-{self.calls}", name="read_page", arguments={"n": self.tool_rounds})],
         )
 
     async def chat_stream(self, messages, model=None, temperature=0.7, max_tokens=4096, tools=None, **kwargs):
@@ -217,15 +211,11 @@ def _agentic_ai_available(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("_agentic_ai_available")
-@pytest.mark.parametrize(
-    "stop_reason", [ITERATION_LIMIT_STOP_REASON, DEADLINE_STOP_REASON, "timeout"]
-)
+@pytest.mark.parametrize("stop_reason", [ITERATION_LIMIT_STOP_REASON, DEADLINE_STOP_REASON, "timeout"])
 async def test_a_run_that_stopped_on_a_limit_completes_flagged(monkeypatch, stop_reason):
     from tests.test_assignment_stale_reference import SUMMARY, _drive_run
 
-    run, _session, _mocks = await _drive_run(
-        monkeypatch, report_integration_id=None, loop_stop_reason=stop_reason
-    )
+    run, _session, _mocks = await _drive_run(monkeypatch, report_integration_id=None, loop_stop_reason=stop_reason)
 
     # The answer is kept and the run is not a failure...
     assert run.status == "completed", run.error
@@ -239,7 +229,8 @@ async def test_a_run_that_stopped_on_a_limit_completes_flagged(monkeypatch, stop
 @pytest.mark.usefixtures("_agentic_ai_available")
 @pytest.mark.parametrize("stop_reason", ["end_turn", "finalize_tool"])
 async def test_a_run_that_finished_carries_no_stop_reason(monkeypatch, stop_reason):
-    from tests.test_assignment_stale_reference import _drive_run, _engine_objects
+    from tests.test_assignment_stale_reference import (_drive_run,
+                                                       _engine_objects)
 
     engine_objects = _engine_objects()
     # A retried run that finishes is not left flagged by its earlier attempt.

@@ -15,11 +15,8 @@ from datetime import UTC, datetime
 from typing import Any
 
 import httpx
-
 from app.integrations.file_delivery import uploaded_file_answer
-from app.integrations.http import (
-    safe_request,
-)
+from app.integrations.http import safe_request
 from app.tools.base import FileContext
 
 logger = logging.getLogger(__name__)
@@ -796,7 +793,8 @@ async def _render_evidence_file(
             f"a PDF/DOCX (rendered from your content){text_hint}."
         )
 
-    from app.services.file_storage import MAX_UPLOAD_SIZE_BYTES, guess_content_type
+    from app.services.file_storage import (MAX_UPLOAD_SIZE_BYTES,
+                                           guess_content_type)
 
     if len(file_bytes) > MAX_UPLOAD_SIZE_BYTES:
         return f"File too large ({len(file_bytes):,} bytes). Maximum is {MAX_UPLOAD_SIZE_BYTES // (1024 * 1024)} MB."
@@ -824,7 +822,8 @@ async def _resolve_uploaded_evidence_file(
 
     Returns the tuple on success, or a friendly error string for the agent.
     """
-    from app.services.file_storage import MAX_UPLOAD_SIZE_BYTES, guess_content_type
+    from app.services.file_storage import (MAX_UPLOAD_SIZE_BYTES,
+                                           guess_content_type)
 
     if file_context is None:
         return "Error: no uploaded files are available in this conversation to reference via source_file_id."

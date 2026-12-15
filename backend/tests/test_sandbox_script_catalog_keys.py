@@ -5,7 +5,6 @@ from __future__ import annotations
 import difflib
 
 import pytest
-
 from app.services.sandbox_workspace import jsonkeys, tscatalog
 
 FR = (

@@ -14,8 +14,9 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
-from app.models.improvement_proposal import STATUS_KEPT, STATUS_REGRESSION_KEPT, STATUS_ROLLED_BACK
+from app.models.improvement_proposal import (STATUS_KEPT,
+                                             STATUS_REGRESSION_KEPT,
+                                             STATUS_ROLLED_BACK)
 from app.services import improvement_proposals as proposals
 from app.services import persona_improvement as loop
 from app.services.evaluation_comparison import compare_metric

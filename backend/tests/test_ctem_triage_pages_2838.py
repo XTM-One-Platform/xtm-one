@@ -14,7 +14,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_scope_gate_store as store
 from app.services import ctem_signals as signals
 

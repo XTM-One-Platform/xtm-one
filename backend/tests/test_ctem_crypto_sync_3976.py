@@ -12,12 +12,12 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.core.config import settings
 from app.integrations import http as http_mod
 from app.integrations.providers import crowdstrike as falcon
-from app.services import ctem_crypto_store, ctem_crypto_sync, integration_tools
+from app.services import ctem_crypto_store, ctem_crypto_sync
 from app.services import ctem_signal_sources as sources
+from app.services import integration_tools
 from app.services.inventory.connectors.wiz import _Graph
 
 ORG = uuid.uuid4()

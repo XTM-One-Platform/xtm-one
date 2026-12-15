@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import pytest
-
 from tests import paced_scroll
 
 #: The record of CI run 41608166796 (Browser tool (Chromium) 1/3): ``late`` rounded to 0.131 from about 0.1313.
@@ -18,7 +17,9 @@ RECORD = {
 def test_a_frame_the_rounded_lag_puts_just_past_the_wheels_first_step_did_not_move():
     # On the rounded lag alone the wheel's 50 px step falls between the frames at 31/30 s and 32/30 s; on the pacer's
     # own lag, a third of a millisecond later, it falls after 32/30 s: both frames show the page at rest.
-    assert paced_scroll.shown_at(RECORD, 32 / 30) - paced_scroll.shown_at(RECORD, 31 / 30) == pytest.approx(50.4, abs=0.1)
+    assert paced_scroll.shown_at(RECORD, 32 / 30) - paced_scroll.shown_at(RECORD, 31 / 30) == pytest.approx(
+        50.4, abs=0.1
+    )
     assert paced_scroll.moved(RECORD, 31 / 30, 32 / 30) == 0.0
 
 

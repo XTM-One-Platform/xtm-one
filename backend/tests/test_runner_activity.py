@@ -25,38 +25,26 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
 from app.models.runner import Runner
 from app.services import runner_activity
 from app.services.builtin_tools import computer_use
 from app.services.builtin_tools.computer_use import build_computer_use_tools
-from app.services.runner_activity import (
-    LIVE_STATUSES,
-    MAX_CONSULT_DEPTH,
-    MAX_RUNNER_ACTIVITY_RECORDS,
-    RECORD_CHAR_BUDGET,
-    RECORD_STATUSES,
-    RUNNER_ACTIVITY_META_KEY,
-    STATUS_COMPLETED,
-    STATUS_INTERRUPTED,
-    STATUS_RUNNING,
-    RunnerActivity,
-    RunnerActivityLog,
-    encoded_size,
-    head,
-    head_tail,
-    sanitize_activity_list,
-    sanitize_record,
-)
+from app.services.runner_activity import (LIVE_STATUSES, MAX_CONSULT_DEPTH,
+                                          MAX_RUNNER_ACTIVITY_RECORDS,
+                                          RECORD_CHAR_BUDGET, RECORD_STATUSES,
+                                          RUNNER_ACTIVITY_META_KEY,
+                                          STATUS_COMPLETED, STATUS_INTERRUPTED,
+                                          STATUS_RUNNING, RunnerActivity,
+                                          RunnerActivityLog, encoded_size,
+                                          head, head_tail,
+                                          sanitize_activity_list,
+                                          sanitize_record)
 from app.tools.base import ToolCall
-from app.tools.tool_events import (
-    MAX_TOOL_EVENT_PAYLOAD_CHARS,
-    RUNNER_COMMAND_FINISHED_EVENT,
-    RUNNER_COMMAND_STARTED_EVENT,
-    TOOL_PROGRESS_STATUS,
-    bind_tool_event_sink,
-    reset_tool_event_sink,
-)
+from app.tools.tool_events import (MAX_TOOL_EVENT_PAYLOAD_CHARS,
+                                   RUNNER_COMMAND_FINISHED_EVENT,
+                                   RUNNER_COMMAND_STARTED_EVENT,
+                                   TOOL_PROGRESS_STATUS, bind_tool_event_sink,
+                                   reset_tool_event_sink)
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 FRONTEND_ROOT = BACKEND_ROOT.parent / "frontend"
@@ -160,7 +148,9 @@ def test_a_failing_exit_code_is_still_a_completed_command():
 
 
 def test_a_file_read_inline_or_binary():
-    inline = _completed("read_file", {"path": "C:\\notes.txt"}, {"path": "C:\\notes.txt", "content": "hello", "size": 5})
+    inline = _completed(
+        "read_file", {"path": "C:\\notes.txt"}, {"path": "C:\\notes.txt", "content": "hello", "size": 5}
+    )
     assert inline["input"] == {"path": "C:\\notes.txt"}
     assert inline["output"] == {"content": "hello", "content_truncated": False, "size": 5}
     binary = _completed(
@@ -261,14 +251,26 @@ def test_the_budget_leaves_room_under_the_tool_event_cap():
     [
         ("run_shell", {"command": "yes"}, {"exit_code": 0, "stdout": "y\n" * 500_000, "stderr": "e" * 200_000}),
         # Non-ASCII output is escaped six characters per glyph by the encoder.
-        ("run_shell", {"command": "tree"}, {"exit_code": 0, "stdout": "\u2502\u251c\u2500\u2500 \u65e5\u672c\n" * 50_000}),
-        ("run_shell", {"command": "x" * 50_000, "cwd": "C:\\" + "d" * 5_000}, {"exit_code": 1, "stdout": "", "stderr": ""}),
-        ("read_file", {"path": "C:\\big.log"}, {"content": "\"quoted\\path\"\n" * 40_000, "size": 600_000}),
+        (
+            "run_shell",
+            {"command": "tree"},
+            {"exit_code": 0, "stdout": "\u2502\u251c\u2500\u2500 \u65e5\u672c\n" * 50_000},
+        ),
+        (
+            "run_shell",
+            {"command": "x" * 50_000, "cwd": "C:\\" + "d" * 5_000},
+            {"exit_code": 1, "stdout": "", "stderr": ""},
+        ),
+        ("read_file", {"path": "C:\\big.log"}, {"content": '"quoted\\path"\n' * 40_000, "size": 600_000}),
         ("write_file", {"path": "/home/ops/out.csv", "content": "a,b,c\n" * 200_000}, {"bytes_written": 1_200_000}),
         (
             "list_dir",
             {"path": "/var/log"},
-            {"entries": [{"name": f"file-{i:05d}-\u00e9\u00e8.log", "is_dir": False, "size": i} for i in range(20_000)]},
+            {
+                "entries": [
+                    {"name": f"file-{i:05d}-\u00e9\u00e8.log", "is_dir": False, "size": i} for i in range(20_000)
+                ]
+            },
         ),
     ],
 )
@@ -863,7 +865,13 @@ def test_list_runners_dispatches_nothing_and_reports_nothing(monkeypatch):
 
 
 def _frame(record: dict, event: str = RUNNER_COMMAND_FINISHED_EVENT) -> dict:
-    return {"status": TOOL_PROGRESS_STATUS, "event": event, "tool": "run_shell", "tool_call_id": "tc", "command": record}
+    return {
+        "status": TOOL_PROGRESS_STATUS,
+        "event": event,
+        "tool": "run_shell",
+        "tool_call_id": "tc",
+        "command": record,
+    }
 
 
 def _record(command_id: str, status: str = STATUS_COMPLETED, **extra) -> dict:

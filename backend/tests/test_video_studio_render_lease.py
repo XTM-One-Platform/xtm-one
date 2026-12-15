@@ -35,12 +35,12 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-
 from app.models.orchestration import OrchestrationExecution
 from app.services import orchestration_engine as engine
 from app.services import orchestration_reconciler
-from app.services.video_studio import compositor, jobs, render_process, runners
+from app.services.video_studio import compositor, jobs
 from app.services.video_studio import lease as frame_lease
+from app.services.video_studio import render_process, runners
 
 # ── The lease renewed from a thread while the render moves ────────
 
@@ -179,7 +179,8 @@ async def test_close_stops_the_thread():
 
 
 def test_a_render_execution_holds_a_three_minute_lease_every_other_one_the_engines():
-    from app.services.orchestration_adapters.video_studio import VideoClipAdapter, VideoRenderAdapter
+    from app.services.orchestration_adapters.video_studio import (
+        VideoClipAdapter, VideoRenderAdapter)
 
     assert jobs.RENDER_LEASE_SECONDS == 180
     assert orchestration_reconciler._lease_seconds_of(VideoRenderAdapter()) == 180
@@ -331,14 +332,17 @@ def _figure_page(monkeypatch, *, frame_seconds: float, clock: _Clock | None, on_
 def _figure_render():
     """The render's figure stage for the scene of render 14d6bcbd: ``(spec, plan, media)``."""
     from app.services.video_studio import figures, render, timeline
-    from app.services.video_studio.spec import parse_video_spec, validate_video_spec
+    from app.services.video_studio.spec import (parse_video_spec,
+                                                validate_video_spec)
 
     spec = parse_video_spec(
         validate_video_spec(
             {
                 "title": "Platform",
                 "format": {"aspect_ratio": "16:9"},
-                "scenes": [{"id": _FIGURE_SCENE, "type": "figure", "block_spec": _ARCHITECTURE, "duration": _FIGURE_SECONDS}],
+                "scenes": [
+                    {"id": _FIGURE_SCENE, "type": "figure", "block_spec": _ARCHITECTURE, "duration": _FIGURE_SECONDS}
+                ],
             }
         )
     )
@@ -411,7 +415,9 @@ async def test_a_cancel_while_a_figure_is_drawn_cancels_the_render(monkeypatch, 
         raise compositor.RenderCancelledError("The render was cancelled.")
 
     with pytest.raises(compositor.RenderCancelledError):
-        await render._draw_figures(spec, plan, media, user=None, fps=_FIGURE_FPS, scale=1, workdir=tmp_path, progress=progress)
+        await render._draw_figures(
+            spec, plan, media, user=None, fps=_FIGURE_FPS, scale=1, workdir=tmp_path, progress=progress
+        )
 
 
 async def test_the_frozen_picture_check_renews_the_lease_from_the_frames_it_watches(monkeypatch):
@@ -444,16 +450,26 @@ async def test_a_lease_lost_during_the_frame_check_is_never_a_check_that_could_n
 
     monkeypatch.setattr(audio_qc, "check_audio", heard)
     monkeypatch.setattr(frame_freeze, "check_frames", watched)
-    plan = SimpleNamespace(document={"frames": 30, "fps": 30, "scenes": []}, narration_spans={}, voice_windows=lambda **_: [])
+    plan = SimpleNamespace(
+        document={"frames": 30, "fps": 30, "scenes": []}, narration_spans={}, voice_windows=lambda **_: []
+    )
     with pytest.raises(engine.LeaseLostError, match="dead_letter"):
         await render.check_render(
-            final_path="final.mp4", stem=None, plan=plan, media=render._Media(), size=(1280, 720), fps=30, workdir=tmp_path, on_frame=lost
+            final_path="final.mp4",
+            stem=None,
+            plan=plan,
+            media=render._Media(),
+            size=(1280, 720),
+            fps=30,
+            workdir=tmp_path,
+            on_frame=lost,
         )
 
 
 async def test_the_check_stage_says_each_narration_heard_and_each_stretch_watched(monkeypatch, tmp_path):
-    """"Hearing and watching the render" sat at 93% for 111 s with no sub-stage; only the lease said it moved."""
-    from app.services.video_studio import audio_qc, compositor, frame_freeze, render
+    """ "Hearing and watching the render" sat at 93% for 111 s with no sub-stage; only the lease said it moved."""
+    from app.services.video_studio import (audio_qc, compositor, frame_freeze,
+                                           render)
 
     async def heard(*, heard, **_kwargs):
         await heard(0, 2)
@@ -480,7 +496,14 @@ async def test_the_check_stage_says_each_narration_heard_and_each_stretch_watche
 
     async def check(told) -> None:
         await render.check_render(
-            final_path="final.mp4", stem=None, plan=plan, media=render._Media(), size=(1280, 720), fps=30, workdir=tmp_path, progress=told
+            final_path="final.mp4",
+            stem=None,
+            plan=plan,
+            media=render._Media(),
+            size=(1280, 720),
+            fps=30,
+            workdir=tmp_path,
+            progress=told,
         )
 
     await check(progress)
@@ -574,7 +597,8 @@ async def test_a_render_that_lost_its_lease_ends_without_touching_its_row(monkey
 
 
 async def test_the_render_adapter_hands_its_lease_down_and_bails_when_it_is_gone(monkeypatch):
-    from app.services.orchestration_adapters.video_studio import VideoRenderAdapter
+    from app.services.orchestration_adapters.video_studio import \
+        VideoRenderAdapter
 
     calls: list = []
 
@@ -659,7 +683,10 @@ async def test_an_expiry_of_an_earlier_attempt_is_not_the_current_ones():
 def job(monkeypatch):
     # Its last progress 10 minutes before its lease lapsed: it had stopped moving.
     row = SimpleNamespace(
-        status="running", progress=63, stage="Drawing frames (82%)", progress_at=datetime.now(UTC) - timedelta(minutes=10)
+        status="running",
+        progress=63,
+        stage="Drawing frames (82%)",
+        progress_at=datetime.now(UTC) - timedelta(minutes=10),
     )
     state = SimpleNamespace(row=row, marks=[])
 
@@ -677,7 +704,8 @@ def job(monkeypatch):
 async def test_a_job_whose_lease_expired_says_where_it_was_and_when_it_was_last_heard_from(job):
     row = _leased()
     await engine.reclaim_expired_leases(_Rows([row]), limit=10)
-    from app.services.orchestration_adapters.video_studio import VideoRenderAdapter
+    from app.services.orchestration_adapters.video_studio import \
+        VideoRenderAdapter
 
     await VideoRenderAdapter().on_dead_letter(SimpleNamespace(db=SimpleNamespace(commit=_noop)), row)
     assert job.marks[0]["status"] == "failed"
@@ -721,8 +749,9 @@ def requeues(monkeypatch, job):
 
 
 async def test_a_render_whose_lease_lapsed_while_it_still_moved_runs_again_instead_of_failing(job, requeues):
-    """"Lease expired at 59% ..., with no attempt left" on a render drawing frames - resumed now."""
-    from app.services.orchestration_adapters.video_studio import VideoRenderAdapter
+    """ "Lease expired at 59% ..., with no attempt left" on a render drawing frames - resumed now."""
+    from app.services.orchestration_adapters.video_studio import \
+        VideoRenderAdapter
 
     job.row.progress_at = datetime.now(UTC) - timedelta(seconds=3)
     row = _leased(deadline_at=datetime.now(UTC) + timedelta(hours=2))
@@ -734,12 +763,15 @@ async def test_a_render_whose_lease_lapsed_while_it_still_moved_runs_again_inste
     assert "while it still moved" in requeued.last_error
     # Never failed: queued again, its stage saying why, the worker woken to take it.
     assert all(mark.get("status") != "failed" for mark in job.marks)
-    assert job.marks[0]["status"] == "pending" and job.marks[0]["stage"].startswith("Resuming after a lost lease at 63%")
+    assert job.marks[0]["status"] == "pending" and job.marks[0]["stage"].startswith(
+        "Resuming after a lost lease at 63%"
+    )
     assert requeues.woken == 1 and requeues.cancelled == []
 
 
 async def test_a_render_that_had_stopped_moving_still_fails_with_no_attempt_left(job, requeues):
-    from app.services.orchestration_adapters.video_studio import VideoRenderAdapter
+    from app.services.orchestration_adapters.video_studio import \
+        VideoRenderAdapter
 
     row = _leased()
     await engine.reclaim_expired_leases(_Rows([row]), limit=10)

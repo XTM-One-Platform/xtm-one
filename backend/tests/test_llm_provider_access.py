@@ -11,19 +11,12 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.llm import provider_access, router
-from app.llm.provider_access import (
-    NO_ACCOUNT,
-    NO_USABLE_PROVIDER_MESSAGE,
-    ProviderAccessError,
-    ProviderAudience,
-    ProviderNotUsableError,
-    apply_provider_access,
-    provider_usable_by,
-    routing_for,
-    usable_model_ids,
-)
+from app.llm.provider_access import (NO_ACCOUNT, NO_USABLE_PROVIDER_MESSAGE,
+                                     ProviderAccessError, ProviderAudience,
+                                     ProviderNotUsableError,
+                                     apply_provider_access, provider_usable_by,
+                                     routing_for, usable_model_ids)
 
 TEAM_A = str(uuid.uuid4())
 TEAM_B = str(uuid.uuid4())
@@ -409,9 +402,8 @@ def test_an_explicit_model_tells_no_access_from_no_such_model(audiences, instanc
 
 
 def test_the_anthropic_pass_through_refuses_a_matter_of_access_as_403(audiences):
-    from fastapi import HTTPException
-
     from app.api.v1 import llm_proxy
+    from fastapi import HTTPException
 
     open_openai = _cfg(provider="openai", models=("gpt-5-mini",))
     team_b = _cfg(groups=[TEAM_B])
@@ -513,9 +505,8 @@ def test_web_search_spends_only_a_key_the_caller_may_use(audiences, monkeypatch)
 
 
 def test_speech_runs_on_the_callers_openai_key(audiences, monkeypatch):
-    from fastapi import HTTPException
-
     from app.api.v1 import chat
+    from fastapi import HTTPException
 
     def _decrypt(value):
         if value == "rotated":

@@ -7,11 +7,8 @@ materializer, not the parser, drops them).
 """
 
 import pytest
-
-from app.services.action_register import (
-    materialize_action_register,
-    parse_action_register,
-)
+from app.services.action_register import (materialize_action_register,
+                                          parse_action_register)
 from app.services.company_managed_writes import agent_writer
 
 
@@ -73,12 +70,7 @@ def test_status_synonyms_normalize():
 
 
 def test_strips_markdown_emphasis_and_links_in_cells():
-    text = (
-        "## Action Register\n"
-        "| Action | Owner |\n"
-        "| --- | --- |\n"
-        "| **Rotate keys** | [IR Team](https://x) |\n"
-    )
+    text = "## Action Register\n| Action | Owner |\n| --- | --- |\n| **Rotate keys** | [IR Team](https://x) |\n"
     rows = parse_action_register(text)
     assert rows[0]["title"] == "Rotate keys"
     assert rows[0]["owner"] == "IR Team"
@@ -103,11 +95,7 @@ def test_header_mapping_tolerates_surrounding_punctuation():
 
 
 def test_no_heading_returns_empty():
-    text = (
-        "| Action | Owner | Status |\n"
-        "| --- | --- | --- |\n"
-        "| Do thing | IR | open |\n"
-    )
+    text = "| Action | Owner | Status |\n| --- | --- | --- |\n| Do thing | IR | open |\n"
     # No "Action Register" heading -> not parsed (avoids false positives).
     assert parse_action_register(text) == []
 
@@ -119,12 +107,7 @@ def test_no_table_returns_empty():
 
 
 def test_requires_a_title_column():
-    text = (
-        "## Action Register\n"
-        "| Owner | Status |\n"
-        "| --- | --- |\n"
-        "| IR | open |\n"
-    )
+    text = "## Action Register\n| Owner | Status |\n| --- | --- |\n| IR | open |\n"
     # Without a recognizable title/action column the table is skipped.
     assert parse_action_register(text) == []
 
@@ -146,8 +129,7 @@ async def test_materialize_creates_skips_existing_and_dedups_in_batch(monkeypatc
     )
 
     async def _names(_uid):
-        return {"triage": "11111111-1111-1111-1111-111111111111",
-                "patcher": "22222222-2222-2222-2222-222222222222"}
+        return {"triage": "11111111-1111-1111-1111-111111111111", "patcher": "22222222-2222-2222-2222-222222222222"}
 
     # Pretend the Patch-CVE key already exists from a prior run -> must be skipped.
     async def _existing(*, user_id, keys):
@@ -159,12 +141,8 @@ async def test_materialize_creates_skips_existing_and_dedups_in_batch(monkeypatc
         created.append(kwargs)
         return {"id": "x"}
 
-    monkeypatch.setattr(
-        "app.services.action_register._resolve_agent_names", _names
-    )
-    monkeypatch.setattr(
-        "app.services.work_item.existing_correlation_keys", _existing
-    )
+    monkeypatch.setattr("app.services.action_register._resolve_agent_names", _names)
+    monkeypatch.setattr("app.services.work_item.existing_correlation_keys", _existing)
     monkeypatch.setattr("app.services.work_item.create_work_item", _create)
 
     n = await materialize_action_register(

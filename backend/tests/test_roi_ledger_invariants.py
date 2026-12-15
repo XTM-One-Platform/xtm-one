@@ -17,28 +17,14 @@ from dataclasses import replace
 from datetime import date, timedelta
 
 import pytest
-
 from app.services import roi
-from app.services.roi_figures import (
-    CLASS_AUTOMATION,
-    CLASS_CHAT,
-    CLASS_PLATFORM,
-    ROW_NO_PERSON,
-    ROW_OTHER,
-    SCOPE_AGENT,
-    SCOPE_FLEET,
-    SCOPE_MINE,
-    SCOPE_ORGANIZATION,
-    Figures,
-    LedgerFact,
-    Totals,
-    Viewer,
-    chat_fact,
-    compute,
-    compute_subjects,
-    normalize_scope,
-    run_fact,
-)
+from app.services.roi_figures import (CLASS_AUTOMATION, CLASS_CHAT,
+                                      CLASS_PLATFORM, ROW_NO_PERSON, ROW_OTHER,
+                                      SCOPE_AGENT, SCOPE_FLEET, SCOPE_MINE,
+                                      SCOPE_ORGANIZATION, Figures, LedgerFact,
+                                      Totals, Viewer, chat_fact, compute,
+                                      compute_subjects, normalize_scope,
+                                      run_fact)
 
 FIRST = date(2026, 10, 5)
 LAST = FIRST + timedelta(days=34)

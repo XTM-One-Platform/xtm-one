@@ -38,12 +38,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from fastapi import FastAPI, HTTPException
-from fastapi.security import HTTPBearer
-from fastapi.testclient import TestClient
-from starlette.datastructures import Headers
-from starlette.requests import Request
-
 from app.api.v1 import chat as chat_api
 from app.api.v1 import evaluations as evaluations_api
 from app.api.v1 import metrics as metrics_api
@@ -52,18 +46,17 @@ from app.api.v1.schemas.evaluation import ResumeEvaluationEpisodeRequest
 from app.core import security
 from app.core.config import _PROMETHEUS_TOKEN_MIN_LENGTH
 from app.core.database import get_db
-from app.core.security import (
-    UnusableSecretError,
-    configured_secret,
-    generate_image_token,
-    timing_safe_header_eq,
-    timing_safe_str_eq,
-    verify_github_signature,
-    verify_image_token,
-    verify_linkedin_signature,
-    verify_slack_signature,
-)
+from app.core.security import (UnusableSecretError, configured_secret,
+                               generate_image_token, timing_safe_header_eq,
+                               timing_safe_str_eq, verify_github_signature,
+                               verify_image_token, verify_linkedin_signature,
+                               verify_slack_signature)
 from app.services.evaluation.resume_secret import stored_trigger_config
+from fastapi import FastAPI, HTTPException
+from fastapi.security import HTTPBearer
+from fastapi.testclient import TestClient
+from starlette.datastructures import Headers
+from starlette.requests import Request
 from tests import app_sources
 
 BACKEND = Path(__file__).resolve().parents[1]
@@ -213,9 +206,7 @@ def test_a_header_carries_a_non_ascii_secret_in_either_wire_spelling(secret):
     assert timing_safe_header_eq(_header_value(b"s3cr3t"), secret) is False
 
 
-@pytest.mark.parametrize(
-    "wire", [NA_WIRE, b"s3cr3", b"s3cr3t ", b"S3CR3T", b"s3cr3t\xc3\xa9", b"", b"\xff" * 6]
-)
+@pytest.mark.parametrize("wire", [NA_WIRE, b"s3cr3", b"s3cr3t ", b"S3CR3T", b"s3cr3t\xc3\xa9", b"", b"\xff" * 6])
 def test_for_an_ascii_secret_only_the_secret_itself_matches(wire):
     """The second comparison widens nothing: the latin-1 bytes of an ASCII
     string are the string."""
@@ -380,25 +371,17 @@ def test_a_hubspot_timestamp_too_long_for_a_float_is_a_401():
 
 
 @pytest.mark.parametrize("scheme", _SCHEMES)
-def test_the_integration_gate_rejects_a_crafted_value_instead_of_skipping_the_check(
-    monkeypatch, scheme
-):
+def test_the_integration_gate_rejects_a_crafted_value_instead_of_skipping_the_check(monkeypatch, scheme):
     """The gate used to tolerate every error raised while checking, not only an
     unreadable config: the ``TypeError`` was logged and the delivery accepted."""
-    monkeypatch.setattr(
-        webhooks, "decrypt_value", lambda _enc: json.dumps({"webhook_secret": SECRET})
-    )
+    monkeypatch.setattr(webhooks, "decrypt_value", lambda _enc: json.dumps({"webhook_secret": SECRET}))
     with pytest.raises(HTTPException) as exc_info:
-        webhooks._try_verify_webhook_signature(
-            b"{}", "enc", _delivery(_wire(*_crafted(scheme)))
-        )
+        webhooks._try_verify_webhook_signature(b"{}", "enc", _delivery(_wire(*_crafted(scheme))))
     assert exc_info.value.status_code == 401
 
 
 def test_an_error_while_verifying_is_not_taken_for_an_unreadable_config(monkeypatch):
-    monkeypatch.setattr(
-        webhooks, "decrypt_value", lambda _enc: json.dumps({"webhook_secret": SECRET})
-    )
+    monkeypatch.setattr(webhooks, "decrypt_value", lambda _enc: json.dumps({"webhook_secret": SECRET}))
 
     def _broken_verifier(*_args, **_kwargs):
         raise RuntimeError("the verifier itself failed")
@@ -435,19 +418,13 @@ def _signed(scheme: str, secret: str = SECRET, body: bytes = _BODY) -> list[tupl
 
 @pytest.mark.parametrize("scheme", ["github", "opencti", "generic", "unsigned"])
 @pytest.mark.parametrize("secret", _UNUSABLE_SECRETS)
-def test_the_integration_gate_refuses_every_delivery_for_a_secret_that_is_not_a_string(
-    monkeypatch, secret, scheme
-):
+def test_the_integration_gate_refuses_every_delivery_for_a_secret_that_is_not_a_string(monkeypatch, secret, scheme):
     """On ``main`` a falsy value read as "no secret" and a truthy one raised
     inside the ``except Exception``: every delivery went through. With the
     verifier out of that ``try``, a truthy one became an unauthenticated 500."""
-    monkeypatch.setattr(
-        webhooks, "decrypt_value", lambda _enc: json.dumps({"webhook_secret": secret})
-    )
+    monkeypatch.setattr(webhooks, "decrypt_value", lambda _enc: json.dumps({"webhook_secret": secret}))
     with pytest.raises(HTTPException) as exc_info:
-        webhooks._try_verify_webhook_signature(
-            _BODY, "enc", _delivery(_wire(*_signed(scheme)), body=_BODY)
-        )
+        webhooks._try_verify_webhook_signature(_BODY, "enc", _delivery(_wire(*_signed(scheme)), body=_BODY))
     assert (exc_info.value.status_code, exc_info.value.detail) == (
         401,
         "Invalid webhook signature",
@@ -455,23 +432,15 @@ def test_the_integration_gate_refuses_every_delivery_for_a_secret_that_is_not_a_
 
 
 def test_the_integration_gate_compares_a_json_number_secret_as_its_digits(monkeypatch):
-    monkeypatch.setattr(
-        webhooks, "decrypt_value", lambda _enc: json.dumps({"webhook_secret": 12345})
-    )
+    monkeypatch.setattr(webhooks, "decrypt_value", lambda _enc: json.dumps({"webhook_secret": 12345}))
     for scheme in ("github", "opencti", "generic"):
-        webhooks._try_verify_webhook_signature(
-            _BODY, "enc", _delivery(_wire(*_signed(scheme, "12345")), body=_BODY)
-        )
+        webhooks._try_verify_webhook_signature(_BODY, "enc", _delivery(_wire(*_signed(scheme, "12345")), body=_BODY))
     with pytest.raises(HTTPException):
-        webhooks._try_verify_webhook_signature(
-            _BODY, "enc", _delivery(_wire(*_signed("opencti", "1234")), body=_BODY)
-        )
+        webhooks._try_verify_webhook_signature(_BODY, "enc", _delivery(_wire(*_signed("opencti", "1234")), body=_BODY))
 
 
 @pytest.mark.parametrize("secret", _UNUSABLE_SECRETS)
-def test_the_assignment_gate_refuses_every_delivery_for_a_secret_that_is_not_a_string(
-    monkeypatch, secret
-):
+def test_the_assignment_gate_refuses_every_delivery_for_a_secret_that_is_not_a_string(monkeypatch, secret):
     """``trigger_config`` is JSON too: a falsy value read as "no secret" (the
     URL alone authenticated the delivery), a truthy one raised - a 500 on the
     direct, flow and legacy routes alike."""
@@ -497,23 +466,15 @@ def test_the_assignment_gate_refuses_every_delivery_for_a_secret_that_is_not_a_s
 
 
 @pytest.mark.parametrize("secret", _NON_ASCII_SECRETS)
-def test_the_integration_gate_accepts_a_non_ascii_token_in_either_wire_spelling(
-    monkeypatch, secret
-):
+def test_the_integration_gate_accepts_a_non_ascii_token_in_either_wire_spelling(monkeypatch, secret):
     """On ``main`` the comparison raised and the check was skipped, so both
     spellings got through. Closing the skip must not refuse the right one:
     Node.js (OpenCTI's sender) writes latin-1, curl and Go write UTF-8."""
-    monkeypatch.setattr(
-        webhooks, "decrypt_value", lambda _enc: json.dumps({"webhook_secret": secret})
-    )
+    monkeypatch.setattr(webhooks, "decrypt_value", lambda _enc: json.dumps({"webhook_secret": secret}))
     for _encoding, wire in _as_sent(secret):
-        webhooks._try_verify_webhook_signature(
-            _BODY, "enc", _delivery(_wire(("X-Webhook-Token", wire)), body=_BODY)
-        )
+        webhooks._try_verify_webhook_signature(_BODY, "enc", _delivery(_wire(("X-Webhook-Token", wire)), body=_BODY))
     with pytest.raises(HTTPException) as exc_info:
-        webhooks._try_verify_webhook_signature(
-            _BODY, "enc", _delivery(_wire(("X-Webhook-Token", NA_WIRE)), body=_BODY)
-        )
+        webhooks._try_verify_webhook_signature(_BODY, "enc", _delivery(_wire(("X-Webhook-Token", NA_WIRE)), body=_BODY))
     assert exc_info.value.detail == "Invalid webhook token"
 
 
@@ -525,13 +486,9 @@ def test_a_body_signature_keyed_with_a_non_ascii_secret_still_verifies(scheme, s
     webhooks._verify_signature(_BODY, secret, _delivery(_wire(*_signed(scheme, secret)), body=_BODY))
 
 
-@pytest.mark.parametrize(
-    "header", ["X-Webhook-Token", "X-Webhook-Secret", "X-Webhook-Token", "Authorization"]
-)
+@pytest.mark.parametrize("header", ["X-Webhook-Token", "X-Webhook-Secret", "X-Webhook-Token", "Authorization"])
 @pytest.mark.parametrize("secret", _NON_ASCII_SECRETS)
-def test_the_assignment_gate_accepts_a_non_ascii_token_in_either_wire_spelling(
-    monkeypatch, secret, header
-):
+def test_the_assignment_gate_accepts_a_non_ascii_token_in_either_wire_spelling(monkeypatch, secret, header):
     monkeypatch.setattr(webhooks.settings, "webhook_require_secret", False)
 
     def _presenting(wire: bytes) -> _Delivery:
@@ -626,9 +583,7 @@ def test_the_integration_gate_refuses_every_hostile_header_with_a_401():
 def test_the_hubspot_verifier_refuses_every_hostile_header_with_a_401():
     headers = ["X-HubSpot-Signature-v3", "X-HubSpot-Signature-v2", "X-HubSpot-Signature"]
     for pairs in _hostile_deliveries(headers):
-        _always_refused(
-            lambda request: webhooks._verify_hubspot_signature(_BODY, SECRET, request), pairs
-        )
+        _always_refused(lambda request: webhooks._verify_hubspot_signature(_BODY, SECRET, request), pairs)
 
 
 def test_the_assignment_gate_refuses_every_hostile_header_with_a_401(monkeypatch):
@@ -708,12 +663,8 @@ def _no_session():
     raise AssertionError("the database was read before the HubSpot signature was checked")
 
 
-@pytest.mark.parametrize(
-    "config", [{"client_secret": SECRET}, {"client_secret": True}, {"webhook_secret": []}]
-)
-@pytest.mark.parametrize(
-    "site", ["batch-handler", "assignment-batch-handler", "integration-route", "assignment-route"]
-)
+@pytest.mark.parametrize("config", [{"client_secret": SECRET}, {"client_secret": True}, {"webhook_secret": []}])
+@pytest.mark.parametrize("site", ["batch-handler", "assignment-batch-handler", "integration-route", "assignment-route"])
 async def test_every_hubspot_check_refuses_before_anything_is_read(monkeypatch, site, config):
     """The four HubSpot checks the verifier left the ``except Exception`` of, one
     by one: a crafted signature, or a secret no sender can prove, is a 401
@@ -733,9 +684,7 @@ async def test_every_hubspot_check_refuses_before_anything_is_read(monkeypatch, 
 
     with pytest.raises(HTTPException) as exc_info:
         if site == "batch-handler":
-            await webhooks._handle_hubspot_webhook(
-                str(integration.id), integration, b"[]", [], request
-            )
+            await webhooks._handle_hubspot_webhook(str(integration.id), integration, b"[]", [], request)
         elif site == "assignment-batch-handler":
             await webhooks._handle_hubspot_assignment_webhook(
                 str(integration.id), integration, b"[]", [], str(uuid.uuid4()), request
@@ -743,9 +692,7 @@ async def test_every_hubspot_check_refuses_before_anything_is_read(monkeypatch, 
         elif site == "integration-route":
             await webhooks.receive_integration_webhook(str(uuid.uuid4()), request)
         else:
-            await webhooks.receive_assignment_webhook(
-                str(uuid.uuid4()), str(uuid.uuid4()), request
-            )
+            await webhooks.receive_assignment_webhook(str(uuid.uuid4()), str(uuid.uuid4()), request)
     assert exc_info.value.status_code == 401
 
 
@@ -833,9 +780,7 @@ def _serve(monkeypatch, *rows: object) -> None:
 
 def _forbid_dedup_claim(monkeypatch) -> None:
     async def _claim(*_args, **_kwargs):
-        raise AssertionError(
-            "the dedup slot was claimed: the signature check was skipped"
-        )
+        raise AssertionError("the dedup slot was claimed: the signature check was skipped")
 
     monkeypatch.setattr(webhooks, "_claim_webhook_dedup_slot", _claim)
 
@@ -908,16 +853,12 @@ async def test_the_integration_route_refuses_a_secret_that_is_not_a_string_befor
 
     pairs = [] if scheme == "unsigned" else _crafted(scheme)
     with pytest.raises(HTTPException) as exc_info:
-        await webhooks.receive_integration_webhook(
-            str(uuid.uuid4()), _delivery(_wire(*pairs), body=body)
-        )
+        await webhooks.receive_integration_webhook(str(uuid.uuid4()), _delivery(_wire(*pairs), body=body))
     assert exc_info.value.status_code == 401
 
 
 @pytest.mark.parametrize("body", [b"[1, 2]", b'"a string"', b"42", b"null"])
-async def test_the_provider_route_answers_a_json_body_that_is_not_an_object_with_its_401(
-    monkeypatch, body
-):
+async def test_the_provider_route_answers_a_json_body_that_is_not_an_object_with_its_401(monkeypatch, body):
     """``payload.get`` on a list or a scalar was an unauthenticated 500 before the
     signature was ever checked; the body now gets the integration route's shape."""
     routing = webhooks._ProviderRouting(
@@ -936,9 +877,7 @@ async def test_the_provider_route_answers_a_json_body_that_is_not_an_object_with
 
     monkeypatch.setattr(webhooks, "_get_provider_routing", _routing)
     monkeypatch.setattr(webhooks, "_refresh_provider_routing_after_auth_failure", _no_refresh)
-    monkeypatch.setattr(
-        webhooks, "decrypt_value", lambda _enc: json.dumps({"webhook_secret": SECRET})
-    )
+    monkeypatch.setattr(webhooks, "decrypt_value", lambda _enc: json.dumps({"webhook_secret": SECRET}))
     _forbid_dedup_claim(monkeypatch)
 
     with pytest.raises(HTTPException) as exc_info:
@@ -970,14 +909,11 @@ async def test_the_per_assignment_route_refuses_an_unreadable_config(monkeypatch
     assert exc_info.value.status_code == 503
 
 
-
 async def test_the_former_opencti_token_header_alone_is_unsigned(monkeypatch):
     """The former ``X-OpenCTI-Token`` header is not read: a delivery carrying
     only it is refused as unsigned, even with the right secret."""
     _serve(monkeypatch, _integration("opencti"))
-    monkeypatch.setattr(
-        webhooks, "decrypt_value", lambda _enc: json.dumps({"webhook_secret": SECRET})
-    )
+    monkeypatch.setattr(webhooks, "decrypt_value", lambda _enc: json.dumps({"webhook_secret": SECRET}))
     _forbid_dedup_claim(monkeypatch)
 
     with pytest.raises(HTTPException) as exc_info:
@@ -987,7 +923,6 @@ async def test_the_former_opencti_token_header_alone_is_unsigned(monkeypatch):
             _delivery(_wire(("X-OpenCTI-Token", SECRET.encode())), body=b'{"type":"create"}'),
         )
     assert (exc_info.value.status_code, exc_info.value.detail) == (401, "Missing webhook signature")
-
 
 
 # ── Webhooks: every route on the assignment gate, and the Slack channel ─────
@@ -1043,9 +978,7 @@ async def _deliver_to(route: str, monkeypatch, pairs: list[tuple[str, bytes]]) -
 @pytest.mark.parametrize("value", list(_REFUSED_VALUES.values()), ids=list(_REFUSED_VALUES))
 @pytest.mark.parametrize("scheme", _ASSIGNMENT_GATE_SCHEMES)
 @pytest.mark.parametrize("route", _ASSIGNMENT_GATE_ROUTES)
-async def test_every_route_on_the_assignment_gate_refuses_a_bad_credential_with_401(
-    monkeypatch, route, scheme, value
-):
+async def test_every_route_on_the_assignment_gate_refuses_a_bad_credential_with_401(monkeypatch, route, scheme, value):
     """Direct, flow and legacy routes: non-ASCII, empty, over-long or wrong, the
     answer is the route's 401, before the dedup cache is consulted."""
     _forbid_dedup_claim(monkeypatch)
@@ -1108,9 +1041,7 @@ def chat_client() -> TestClient:
 
 @pytest.mark.parametrize("route", ["images", "files"])
 def test_a_crafted_public_token_is_a_403(chat_client, route):
-    response = chat_client.get(
-        f"/api/chat/{route}/{uuid.uuid4()}/public?token=caf%C3%A9&expires=9999999999"
-    )
+    response = chat_client.get(f"/api/chat/{route}/{uuid.uuid4()}/public?token=caf%C3%A9&expires=9999999999")
     assert response.status_code == 403
 
 
@@ -1118,9 +1049,7 @@ def test_a_crafted_public_token_is_a_403(chat_client, route):
 
 
 def _metrics_request(headers: list[tuple[bytes, bytes]], query: bytes = b"") -> Request:
-    return Request(
-        {"type": "http", "method": "GET", "path": "/metrics", "headers": headers, "query_string": query}
-    )
+    return Request({"type": "http", "method": "GET", "path": "/metrics", "headers": headers, "query_string": query})
 
 
 @pytest.fixture
@@ -1156,9 +1085,7 @@ async def test_the_right_prometheus_token_still_passes(prometheus_token):
 
 
 @pytest.mark.parametrize("encoding", ["utf-8", "latin-1"])
-async def test_a_non_ascii_prometheus_token_matches_in_either_wire_spelling(
-    monkeypatch, encoding
-):
+async def test_a_non_ascii_prometheus_token_matches_in_either_wire_spelling(monkeypatch, encoding):
     """Prometheus is a Go client and writes the header in UTF-8: that token
     would be a wrong one without the wire comparison."""
     token = "t" * _PROMETHEUS_TOKEN_MIN_LENGTH + "\xe9"
@@ -1178,9 +1105,7 @@ def _evaluation_db(resume_secret: object = SECRET, trigger_config: dict | None =
     episode = SimpleNamespace(run_id=uuid.uuid4())
     evaluation = SimpleNamespace(
         trigger_config=(
-            stored_trigger_config({"resume_secret": resume_secret})
-            if trigger_config is None
-            else trigger_config
+            stored_trigger_config({"resume_secret": resume_secret}) if trigger_config is None else trigger_config
         ),
         timeout_seconds=60,
     )
@@ -1209,9 +1134,7 @@ async def _resume_with(
         resumed.append(1)
         return None, False
 
-    monkeypatch.setattr(
-        evaluations_api.ConversationContinuationService, "resume_from_callback", _resume
-    )
+    monkeypatch.setattr(evaluations_api.ConversationContinuationService, "resume_from_callback", _resume)
     body = ResumeEvaluationEpisodeRequest(correlation_id="c-1", idempotency_key="k-1")
     headers = _wire(("X-Signature", signature))
     request = _delivery(headers, body=body.model_dump_json().encode())
@@ -1230,9 +1153,7 @@ async def test_a_crafted_evaluation_callback_signature_is_a_401(monkeypatch):
 
 async def test_the_right_evaluation_callback_signature_still_resumes(monkeypatch):
     body = ResumeEvaluationEpisodeRequest(correlation_id="c-1", idempotency_key="k-1")
-    signature = hmac.new(
-        SECRET.encode(), body.model_dump_json().encode(), hashlib.sha256
-    ).hexdigest()
+    signature = hmac.new(SECRET.encode(), body.model_dump_json().encode(), hashlib.sha256).hexdigest()
     resumed: list = []
     # The stub resumes nothing, which the route answers with a 404 - past the gate.
     with pytest.raises(HTTPException) as exc_info:
@@ -1262,22 +1183,16 @@ def test_an_evaluation_resume_secret_that_is_not_a_string_is_refused_when_writte
     ],
     ids=["undecryptable", "not-a-string", "a-vault-reference", "stored-in-clear-before-5519"],
 )
-async def test_a_stored_resume_secret_the_callback_cannot_use_refuses_it(
-    monkeypatch, trigger_config, status
-):
+async def test_a_stored_resume_secret_the_callback_cannot_use_refuses_it(monkeypatch, trigger_config, status):
     """A stored secret no sender can prove (encrypted under another ``SECRET_KEY``,
     not a string, a vault reference) is refused as a wrong signature is, never a
     500 on a public callback; one stored in clear is not read, so even
     its right signature is refused (the migration encrypts such a secret)."""
     body = ResumeEvaluationEpisodeRequest(correlation_id="c-1", idempotency_key="k-1")
-    signature = hmac.new(
-        SECRET.encode(), body.model_dump_json().encode(), hashlib.sha256
-    ).hexdigest()
+    signature = hmac.new(SECRET.encode(), body.model_dump_json().encode(), hashlib.sha256).hexdigest()
     resumed: list = []
     with pytest.raises(HTTPException) as exc_info:
-        await _resume_with(
-            signature.encode(), monkeypatch, resumed, trigger_config=trigger_config
-        )
+        await _resume_with(signature.encode(), monkeypatch, resumed, trigger_config=trigger_config)
     assert exc_info.value.status_code == status
     assert resumed == []
 
@@ -1357,9 +1272,7 @@ def test_every_compare_digest_in_the_application_is_an_audited_site():
 
     # Never pass vacuously: the scan only proves anything if it walked the tree.
     assert scanned >= _MIN_SCANNED_MODULES, f"scanned only {scanned} modules under {APP}"
-    unaudited = sorted(
-        site for site, count in found.items() if count > _AUDITED_COMPARE_DIGEST_SITES.get(site, 0)
-    )
+    unaudited = sorted(site for site, count in found.items() if count > _AUDITED_COMPARE_DIGEST_SITES.get(site, 0))
     assert not unaudited, (
         "hmac.compare_digest / secrets.compare_digest raise TypeError on a non-ASCII str, "
         "and a caller can put one in any header (decoded as latin-1) or query parameter: "

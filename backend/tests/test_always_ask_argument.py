@@ -14,20 +14,15 @@ from __future__ import annotations
 import inspect
 
 import pytest
-
 from app.services import hitl_whitelist
 from app.services.builtin_tools import page_actions as pa
-from app.tools.approval import (
-    OUTCOME_APPROVALS_DISABLED,
-    OUTCOME_PAUSED_TOOL_CHANGED,
-    OUTCOME_STANDING_EXCEPTION,
-    OUTCOME_USER_ALLOWS_ALL,
-    OUTCOME_WHITELISTED,
-    REACH_PRODUCT,
-    call_always_asks,
-    fingerprint,
-)
-from app.tools.base import CompositeToolExecutor, HumanInputRequestedError, ToolCall
+from app.tools.approval import (OUTCOME_APPROVALS_DISABLED,
+                                OUTCOME_PAUSED_TOOL_CHANGED,
+                                OUTCOME_STANDING_EXCEPTION,
+                                OUTCOME_USER_ALLOWS_ALL, OUTCOME_WHITELISTED,
+                                REACH_PRODUCT, call_always_asks, fingerprint)
+from app.tools.base import (CompositeToolExecutor, HumanInputRequestedError,
+                            ToolCall)
 
 
 @pytest.mark.parametrize(

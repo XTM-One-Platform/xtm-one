@@ -32,30 +32,18 @@ from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._common import (
-    COMMAND_EXECUTORS,
-    CONTRACT_OUTPUT_TYPES,
-    EXPECTATION_TYPES,
-    PAYLOAD_EXPECTATION_TYPES,
-    PLATFORMS,
-    PROVIDING_FILTER_KEY,
-    SECURITY_PLATFORM_TYPES,
-    TECHNICAL_EXPECTATION_TYPES,
-    PlatformCapabilities,
-    _api,
-    _expand_findings,
-    _fmt_arsenal_action,
-    _merge_filter_clause,
-    _merge_fork_candidates,
-    _normalize_output_parsers,
-    _providing_filter_clause,
-    _resolve_output_types,
-    _search_body,
-    _validate_filter_group,
-    _without_providing_filter,
-    json_answer,
-)
-from .copy_naming import NAMING_RULE, PURPOSE_PARAM, copy_answer, json_of, rename_copy
+from ._common import (COMMAND_EXECUTORS, CONTRACT_OUTPUT_TYPES,
+                      EXPECTATION_TYPES, PAYLOAD_EXPECTATION_TYPES, PLATFORMS,
+                      PROVIDING_FILTER_KEY, SECURITY_PLATFORM_TYPES,
+                      TECHNICAL_EXPECTATION_TYPES, PlatformCapabilities, _api,
+                      _expand_findings, _fmt_arsenal_action,
+                      _merge_filter_clause, _merge_fork_candidates,
+                      _normalize_output_parsers, _providing_filter_clause,
+                      _resolve_output_types, _search_body,
+                      _validate_filter_group, _without_providing_filter,
+                      json_answer)
+from .copy_naming import (NAMING_RULE, PURPOSE_PARAM, copy_answer, json_of,
+                          rename_copy)
 from .payload_repoint import old_action_report
 
 logger = logging.getLogger(__name__)
@@ -232,10 +220,7 @@ def _action_findings_count(action: dict) -> int:
             if not isinstance(elements, list):
                 continue
             for element in elements:
-                if (
-                    isinstance(element, dict)
-                    and element.get("contract_output_element_is_finding") is True
-                ):
+                if isinstance(element, dict) and element.get("contract_output_element_is_finding") is True:
                     count += 1
     return count
 
@@ -394,9 +379,7 @@ def _derive_action_name(current: dict) -> str:
     """Pull a single display name out of a GET action's locale->label map."""
     labels = current.get("action_labels")
     if isinstance(labels, dict) and labels:
-        return labels.get("en") or next(
-            (v for v in labels.values() if isinstance(v, str) and v), ""
-        )
+        return labels.get("en") or next((v for v in labels.values() if isinstance(v, str) and v), "")
     name = current.get("action_name")
     return name if isinstance(name, str) else ""
 
@@ -525,9 +508,7 @@ async def _written_action_view(
     return view
 
 
-def _merge_update_body(
-    current: dict, changes: dict, *, require_domain: bool = True
-) -> tuple[dict, str]:
+def _merge_update_body(current: dict, changes: dict, *, require_domain: bool = True) -> tuple[dict, str]:
     """Build a COMPLETE update body from the action's current state + changes.
 
     ``require_domain`` (default True) hard-fails when the merged body would carry
@@ -589,8 +570,7 @@ def _merge_update_body(
         merged["action_execution_arch"] = "ALL_ARCHITECTURES"
     if not merged.get("action_name"):
         return {}, (
-            "Cannot update: the existing action has no readable name and none was "
-            "supplied. Pass name=... explicitly."
+            "Cannot update: the existing action has no readable name and none was supplied. Pass name=... explicitly."
         )
     if require_domain and not merged.get("action_domains"):
         return {}, (
@@ -640,14 +620,11 @@ def register(
     ) -> str:
         action = (action or "").strip().lower()
         from app.services.builtin_tools.filtering import (
-            PHASE_GATE_LEAD,
-            is_advisory_forbidden_arsenal_action,
+            PHASE_GATE_LEAD, is_advisory_forbidden_arsenal_action,
             is_orchestrator_forbidden_arsenal_action,
-            orchestrator_may_delete_action,
-            orchestrator_phase_gate_blocked,
+            orchestrator_may_delete_action, orchestrator_phase_gate_blocked,
             record_orchestrator_arsenal_authored,
-            record_orchestrator_session_action,
-        )
+            record_orchestrator_session_action)
 
         if is_advisory_forbidden_arsenal_action(action):
             return (
@@ -693,10 +670,7 @@ def register(
         # raw duplicates would bypass the gate and reopen the orphan pattern.
         # No-op for chat, other agents, and delegated specialists (marker not set
         # / counter None).
-        if (
-            action in ("fork", "create", "duplicate")
-            and orchestrator_phase_gate_blocked()
-        ):
+        if action in ("fork", "create", "duplicate") and orchestrator_phase_gate_blocked():
             return (
                 "Phase gate: you have authored at least "
                 f"{PHASE_GATE_LEAD} threat-arsenal items without authoring an "
@@ -765,9 +739,7 @@ def register(
                 return "", f"{label} must be one of: {', '.join(allowed)} (got '{value}')."
             return match, ""
 
-        def _enum_list(
-            values: list[str], allowed: list[str], label: str
-        ) -> tuple[list[str], str]:
+        def _enum_list(values: list[str], allowed: list[str], label: str) -> tuple[list[str], str]:
             resolved: list[str] = []
             for v in values:
                 match, err = _enum(v, allowed, label)
@@ -790,11 +762,7 @@ def register(
                     return {}, ferr
                 if expanded:
                     existing = body.get("action_output_parsers")
-                    body["action_output_parsers"] = (
-                        [*existing, *expanded]
-                        if isinstance(existing, list)
-                        else expanded
-                    )
+                    body["action_output_parsers"] = [*existing, *expanded] if isinstance(existing, list) else expanded
             parser_err = _normalize_output_parsers(body)
             if parser_err:
                 return {}, parser_err
@@ -886,9 +854,7 @@ def register(
                     return {}, err
                 body["action_status"] = value
             if command_executor:
-                value, err = _enum(
-                    command_executor, COMMAND_EXECUTORS, "command_executor"
-                )
+                value, err = _enum(command_executor, COMMAND_EXECUTORS, "command_executor")
                 if err:
                     return {}, err
                 body["command_executor"] = value
@@ -897,9 +863,7 @@ def register(
             if dns_resolution_hostname:
                 body["dns_resolution_hostname"] = dns_resolution_hostname
             if cleanup_executor:
-                value, err = _enum(
-                    cleanup_executor, COMMAND_EXECUTORS, "cleanup_executor"
-                )
+                value, err = _enum(cleanup_executor, COMMAND_EXECUTORS, "cleanup_executor")
                 if err:
                     return {}, err
                 body["action_cleanup_executor"] = value
@@ -938,7 +902,11 @@ def register(
             name, so repeated calls converge on one tag.
             """
             resp, err = await _api(
-                base_url, headers, "post", "/api/tags/upsert", "resolve ai tag",
+                base_url,
+                headers,
+                "post",
+                "/api/tags/upsert",
+                "resolve ai tag",
                 json={"tag_name": _AI_TAG_NAME, "tag_color": _AI_TAG_COLOR},
             )
             if err:
@@ -957,7 +925,10 @@ def register(
             later, never that the fork is blocked.
             """
             resp, err = await _api(
-                base_url, headers, "post", "/api/tags/upsert",
+                base_url,
+                headers,
+                "post",
+                "/api/tags/upsert",
                 "resolve fork marker tag",
                 json={
                     "tag_name": _fork_marker_tag_name(source_id),
@@ -995,8 +966,12 @@ def register(
                 },
             )
             resp, err = await _api(
-                base_url, headers, "post", f"{_ARSENAL}/search",
-                "search existing forks", json=body,
+                base_url,
+                headers,
+                "post",
+                f"{_ARSENAL}/search",
+                "search existing forks",
+                json=body,
             )
             if err:
                 return None
@@ -1011,27 +986,21 @@ def register(
                 if not cand_id:
                     continue
                 cur_resp, gerr = await _api(
-                    base_url, headers, "get", f"{_ARSENAL}/{cand_id}",
+                    base_url,
+                    headers,
+                    "get",
+                    f"{_ARSENAL}/{cand_id}",
                     "get candidate fork",
                 )
                 if gerr:
                     continue
                 current = cur_resp.json()
-                tags = [
-                    str(t)
-                    for t in (
-                        current.get("action_tags")
-                        or current.get("injector_contract_tags")
-                        or []
-                    )
-                ]
+                tags = [str(t) for t in (current.get("action_tags") or current.get("injector_contract_tags") or [])]
                 if marker_tag_id in tags:
                     return current
             return None
 
-        async def _verify_fork(
-            target_id: str, want_name: str, ai_tag_id: str | None
-        ) -> tuple[bool, str, dict]:
+        async def _verify_fork(target_id: str, want_name: str, ai_tag_id: str | None) -> tuple[bool, str, dict]:
             """Read back a fork and check the invariants the fork guarantees.
 
             The CORE gate is that it PRODUCES findings (>=1) - a findings-less
@@ -1040,7 +1009,10 @@ def register(
             (a GET projection that omits ``action_tags`` must not fail the fork).
             """
             resp, err = await _api(
-                base_url, headers, "get", f"{_ARSENAL}/{target_id}",
+                base_url,
+                headers,
+                "get",
+                f"{_ARSENAL}/{target_id}",
                 "verify fork",
             )
             if err:
@@ -1088,7 +1060,10 @@ def register(
             """
             with contextlib.suppress(Exception):
                 cur_resp, gerr = await _api(
-                    base_url, headers, "get", f"{_ARSENAL}/{copy_id}",
+                    base_url,
+                    headers,
+                    "get",
+                    f"{_ARSENAL}/{copy_id}",
                     "get fresh fork copy",
                 )
                 if gerr or cur_resp is None:
@@ -1100,25 +1075,23 @@ def register(
                 # would (a) miss a marker that already landed and re-PUT it, and
                 # (b) drop tags held under injector_contract_tags when the PUT
                 # rewrites the canonical action_tags field.
-                tags = [
-                    str(t)
-                    for t in (
-                        current.get("action_tags")
-                        or current.get("injector_contract_tags")
-                        or []
-                    )
-                ]
+                tags = [str(t) for t in (current.get("action_tags") or current.get("injector_contract_tags") or [])]
                 if marker_tag_id in tags:
                     return
                 merged, merr = _merge_update_body(
-                    current, {"action_tags": [*tags, marker_tag_id]},
+                    current,
+                    {"action_tags": [*tags, marker_tag_id]},
                     require_domain=False,
                 )
                 if merr:
                     return
                 await _api(
-                    base_url, headers, "put", f"{_ARSENAL}/{copy_id}",
-                    "stamp fork marker", json=merged,
+                    base_url,
+                    headers,
+                    "put",
+                    f"{_ARSENAL}/{copy_id}",
+                    "stamp fork marker",
+                    json=merged,
                 )
 
         async def _search_arsenal_by_name(text: str) -> list[dict[str, Any]]:
@@ -1263,7 +1236,10 @@ def register(
 
             if current is None:
                 cur_resp, gerr = await _api(
-                    base_url, headers, "get", f"{_ARSENAL}/{target_id}",
+                    base_url,
+                    headers,
+                    "get",
+                    f"{_ARSENAL}/{target_id}",
                     "get fork before finalize",
                 )
                 if gerr:
@@ -1271,9 +1247,8 @@ def register(
                 current = cur_resp.json()
 
             merge_changes = dict(changes)
-            want_name = (
-                str(changes.get("action_name") or "").strip()
-                or _strip_duplicate_suffix(_derive_action_name(current))
+            want_name = str(changes.get("action_name") or "").strip() or _strip_duplicate_suffix(
+                _derive_action_name(current)
             )
             merge_changes["action_name"] = want_name
             tags = [str(t) for t in (current.get("action_tags") or [])]
@@ -1286,9 +1261,7 @@ def register(
                     tags.append(extra_tag)
             merge_changes["action_tags"] = tags
 
-            merged, merr = _merge_update_body(
-                current, merge_changes, require_domain=False
-            )
+            merged, merr = _merge_update_body(current, merge_changes, require_domain=False)
             if merr:
                 return merr
 
@@ -1307,8 +1280,12 @@ def register(
             minted_id = target_id
             renamed_from = ""
             put_resp, perr = await _api(
-                base_url, headers, "put", f"{_ARSENAL}/{target_id}",
-                "finalize fork", json=merged,
+                base_url,
+                headers,
+                "put",
+                f"{_ARSENAL}/{target_id}",
+                "finalize fork",
+                json=merged,
             )
             if perr and _is_name_conflict(perr):
                 # Another payload holds the name (OpenAEV PAYLOAD_NAME_TAKEN).
@@ -1371,7 +1348,8 @@ def register(
                     )
             if perr:
                 return (
-                    f"{perr} (fork copy action_id {target_id})." + _dedup_hint()
+                    f"{perr} (fork copy action_id {target_id})."
+                    + _dedup_hint()
                     + " Fix the reported problem (usually an output-parser field) "
                     "and fork again, or adapt the copy directly with "
                     "action='update'."
@@ -1394,21 +1372,23 @@ def register(
                 )
                 if not rerr:
                     repair_resp, perr2 = await _api(
-                        base_url, headers, "put", f"{_ARSENAL}/{target_id}",
-                        "repair fork", json=repair,
+                        base_url,
+                        headers,
+                        "put",
+                        f"{_ARSENAL}/{target_id}",
+                        "repair fork",
+                        json=repair,
                     )
                     if not perr2:
                         _adopt_written_id(repair_resp)
-                        ok, reason, final = await _verify_fork(
-                            target_id, want_name, ai_tag_id
-                        )
+                        ok, reason, final = await _verify_fork(target_id, want_name, ai_tag_id)
             if not ok:
                 return (
                     f"Fork verification failed: {reason} (fork copy action_id "
                     f"{target_id})." + _dedup_hint() + " Re-run action='fork' with "
                     "the 'findings' param - a flat list like findings=[{\"type\": "
-                    "\"credentials\", \"regex\": \"([^:]+):(.+)\", \"fields\": "
-                    "{\"username\": 1, \"password\": 2}}] - so the tool builds the "
+                    '"credentials", "regex": "([^:]+):(.+)", "fields": '
+                    '{"username": 1, "password": 2}}] - so the tool builds the '
                     "output parser for you (a copy that produces no findings "
                     "cannot feed a chained step). If OpenAEV rejected the update, "
                     "its message is above."
@@ -1446,13 +1426,13 @@ def register(
             return body
 
         if action in ("list", "list_non_tabletop"):
-            path = (
-                f"{_ARSENAL}/search"
-                if action == "list"
-                else f"{_ARSENAL}/search/non-tabletop"
-            )
+            path = f"{_ARSENAL}/search" if action == "list" else f"{_ARSENAL}/search/non-tabletop"
             resp, err = await _api(
-                base_url, headers, "post", path, "search threat arsenal",
+                base_url,
+                headers,
+                "post",
+                path,
+                "search threat arsenal",
                 json=_scoped_search_body(),
             )
             fts_degraded = False
@@ -1484,7 +1464,10 @@ def register(
                     if include_content:
                         retry_body["includeContentDetails"] = True
                     resp, err = await _api(
-                        base_url, headers, "post", path,
+                        base_url,
+                        headers,
+                        "post",
+                        path,
                         "search threat arsenal (no full-text)",
                         json=retry_body,
                     )
@@ -1505,17 +1488,16 @@ def register(
                 if include_content:
                     fork_body["includeContentDetails"] = True
                 resp2, err2 = await _api(
-                    base_url, headers, "post", path,
+                    base_url,
+                    headers,
+                    "post",
+                    path,
                     "search threat arsenal (fork candidates)",
                     json=fork_body,
                 )
                 if not err2:
                     data2 = resp2.json()
-                    extra = (
-                        data2.get("content", data2)
-                        if isinstance(data2, dict)
-                        else data2
-                    )
+                    extra = data2.get("content", data2) if isinstance(data2, dict) else data2
                     if not isinstance(extra, list):
                         extra = [extra] if extra else []
                     items = _merge_fork_candidates(items, extra)
@@ -1537,15 +1519,16 @@ def register(
                     f" [full-text search for '{search}' was temporarily "
                     "unavailable and was skipped; results are filter/tag scoped]"
                 )
-            return f"{header}:\n\n" + "\n\n".join(
-                _fmt_arsenal_action(a, base_url) for a in items
-            )
+            return f"{header}:\n\n" + "\n\n".join(_fmt_arsenal_action(a, base_url) for a in items)
 
         if action == "get":
             if not action_id:
                 return "action_id is required for action 'get'."
             resp, err = await _api(
-                base_url, headers, "get", f"{_ARSENAL}/{action_id}",
+                base_url,
+                headers,
+                "get",
+                f"{_ARSENAL}/{action_id}",
                 "get threat arsenal action",
             )
             if err:
@@ -1609,13 +1592,10 @@ def register(
             # is exempt) AND to autonomous authors via arsenal_findings_required()
             # - a human/other agent building a command test through the same tool
             # keeps the unrestricted contract.
-            from app.services.builtin_tools.filtering import arsenal_findings_required
+            from app.services.builtin_tools.filtering import \
+                arsenal_findings_required
 
-            if (
-                arsenal_findings_required()
-                and _body_is_command_based(body)
-                and _action_findings_count(body) < 1
-            ):
+            if arsenal_findings_required() and _body_is_command_based(body) and _action_findings_count(body) < 1:
                 return (
                     "Refused to create a chain-useless action: this is a "
                     "command/executable payload that will RUN but declares no "
@@ -1652,7 +1632,10 @@ def register(
                     if ai_tag_id not in tags:
                         body["action_tags"] = [*tags, ai_tag_id]
                 resp, err = await _api(
-                    base_url, headers, "post", _ARSENAL,
+                    base_url,
+                    headers,
+                    "post",
+                    _ARSENAL,
                     "create threat arsenal action",
                     json=body,
                 )
@@ -1666,13 +1649,9 @@ def register(
                 # Remember this id in the per-run ledger so the orchestrator may
                 # later purge it if it goes unused (session-scoped delete). No-op
                 # outside the orchestrator's own run.
-                record_orchestrator_session_action(
-                    created.get("injector_contract_id") or created.get("action_id")
-                )
+                record_orchestrator_session_action(created.get("injector_contract_id") or created.get("action_id"))
                 shown = await _written_action_view(base_url, headers, created, body)
-                return "Created threat arsenal action.\n" + _fmt_arsenal_action(
-                    shown, base_url, detailed=True
-                )
+                return "Created threat arsenal action.\n" + _fmt_arsenal_action(shown, base_url, detailed=True)
 
         if action == "update":
             if not action_id:
@@ -1691,7 +1670,10 @@ def register(
             # changes on top so the request carries every mandatory field and
             # leaves unspecified fields intact.
             current_resp, gerr = await _api(
-                base_url, headers, "get", f"{_ARSENAL}/{action_id}",
+                base_url,
+                headers,
+                "get",
+                f"{_ARSENAL}/{action_id}",
                 "get threat arsenal action",
             )
             if gerr:
@@ -1707,8 +1689,12 @@ def register(
             ):
                 return "Refused to update the action: " + VULNERABILITY_PARSER_REQUIRED
             resp, err = await _api(
-                base_url, headers, "put", f"{_ARSENAL}/{action_id}",
-                "update threat arsenal action", json=merged,
+                base_url,
+                headers,
+                "put",
+                f"{_ARSENAL}/{action_id}",
+                "update threat arsenal action",
+                json=merged,
             )
             if err:
                 return err
@@ -1752,9 +1738,7 @@ def register(
                 if marker_tag_id:
                     existing = await _find_existing_fork(marker_tag_id)
                     if existing is not None:
-                        existing_id = existing.get(
-                            "injector_contract_id"
-                        ) or existing.get("action_id")
+                        existing_id = existing.get("injector_contract_id") or existing.get("action_id")
                         if existing_id:
                             return await _finalize_fork(
                                 existing_id,
@@ -1812,7 +1796,9 @@ def register(
                 # 2) Duplicate the source, then finalize atomically (rename ->
                 # AI tag -> parsers -> PUT -> read-back verify -> repair once).
                 dup_resp, err = await _api(
-                    base_url, headers, "post",
+                    base_url,
+                    headers,
+                    "post",
                     f"{_ARSENAL}/{action_id}/duplicate",
                     "duplicate threat arsenal action",
                 )
@@ -1861,7 +1847,9 @@ def register(
             # non-autonomous callers.
             async with _arsenal_write_guard(action):
                 resp, err = await _api(
-                    base_url, headers, "post",
+                    base_url,
+                    headers,
+                    "post",
                     f"{_ARSENAL}/{action_id}/duplicate",
                     "duplicate threat arsenal action",
                 )
@@ -1967,8 +1955,12 @@ def register(
                     "read access). Delete it from the OpenAEV UI instead."
                 )
             _, err = await _api(
-                base_url, headers, "delete", f"{_ARSENAL}/{action_id}",
-                "delete threat arsenal action", tenant_id=tenant_id,
+                base_url,
+                headers,
+                "delete",
+                f"{_ARSENAL}/{action_id}",
+                "delete threat arsenal action",
+                tenant_id=tenant_id,
             )
             if err:
                 return err
@@ -1982,8 +1974,12 @@ def register(
                     "matching that scope."
                 )
             resp, err = await _api(
-                base_url, headers, "post", f"{_ARSENAL}/bulk-delete",
-                "bulk delete threat arsenal actions", json=_scoped_search_body(),
+                base_url,
+                headers,
+                "post",
+                f"{_ARSENAL}/bulk-delete",
+                "bulk delete threat arsenal actions",
+                json=_scoped_search_body(),
             )
             if err:
                 return err
@@ -1998,8 +1994,12 @@ def register(
         if action in ("domain_counts", "author_counts", "facet_counts"):
             endpoint = action.replace("_", "-")
             resp, err = await _api(
-                base_url, headers, "post", f"{_ARSENAL}/{endpoint}",
-                f"threat arsenal {action}", json=_scoped_search_body(),
+                base_url,
+                headers,
+                "post",
+                f"{_ARSENAL}/{endpoint}",
+                f"threat arsenal {action}",
+                json=_scoped_search_body(),
             )
             if err:
                 return err
@@ -2009,7 +2009,10 @@ def register(
             # The trailing slash is REQUIRED by the mapping. The result is
             # narrower when INJECT_CHAINING is disabled (3 primitive types).
             resp, err = await _api(
-                base_url, headers, "get", f"{_ARSENAL}/argument-types/",
+                base_url,
+                headers,
+                "get",
+                f"{_ARSENAL}/argument-types/",
                 "list argument types",
             )
             if err:
@@ -2037,18 +2040,18 @@ def register(
                     "read from GET /api/settings."
                 )
             resp, err = await _api(
-                base_url, headers, "get",
+                base_url,
+                headers,
+                "get",
                 f"{_ARSENAL}/{action_id}/security-platforms",
-                "list action security platforms", tenant_id=tenant_id,
+                "list action security platforms",
+                tenant_id=tenant_id,
             )
             if err:
                 return err
             items = resp.json() or []
             if not items:
-                return (
-                    f"No security platforms are referenced by the detection "
-                    f"remediations of action {action_id}."
-                )
+                return f"No security platforms are referenced by the detection remediations of action {action_id}."
             lines = [f"Security platforms in the remediation ({len(items)}):"]
             for sp in items:
                 label = sp.get("asset_name") or sp.get("security_platform_name", "?")
@@ -2059,7 +2062,10 @@ def register(
 
         if action == "schemas":
             resp, err = await _api(
-                base_url, headers, "post", f"{_ARSENAL}/schemas",
+                base_url,
+                headers,
+                "post",
+                f"{_ARSENAL}/schemas",
                 "threat arsenal schemas",
                 params={"filterableOnly": "true"},
                 json=[],
@@ -2126,10 +2132,21 @@ def register(
                     "action": {
                         "type": "string",
                         "enum": [
-                            "list", "list_non_tabletop", "get", "create", "update",
-                            "fork", "duplicate", "delete", "bulk_delete",
-                            "domain_counts", "author_counts", "facet_counts",
-                            "argument_types", "security_platforms", "schemas",
+                            "list",
+                            "list_non_tabletop",
+                            "get",
+                            "create",
+                            "update",
+                            "fork",
+                            "duplicate",
+                            "delete",
+                            "bulk_delete",
+                            "domain_counts",
+                            "author_counts",
+                            "facet_counts",
+                            "argument_types",
+                            "security_platforms",
+                            "schemas",
                         ],
                     },
                     "action_id": {"type": "string", "description": "Threat arsenal action (injector contract) ID."},
@@ -2197,16 +2214,36 @@ def register(
                     "status": {"type": "string", "enum": _ACTION_STATUSES},
                     "command_executor": {"type": "string", "enum": COMMAND_EXECUTORS},
                     "command_content": {"type": "string", "description": "Command to run (Command actions)."},
-                    "dns_resolution_hostname": {"type": "string", "description": "Hostname to resolve (DnsResolution actions)."},
+                    "dns_resolution_hostname": {
+                        "type": "string",
+                        "description": "Hostname to resolve (DnsResolution actions).",
+                    },
                     "cleanup_executor": {"type": "string", "enum": COMMAND_EXECUTORS},
-                    "cleanup_command": {"type": "string", "description": "Command that reverts the action. Always provide one for destructive content."},
-                    "domain_ids": {"type": "array", "items": {"type": "string"}, "description": "Security domain IDs (required on create - see list_openaev_domains)."},
+                    "cleanup_command": {
+                        "type": "string",
+                        "description": "Command that reverts the action. Always provide one for destructive content.",
+                    },
+                    "domain_ids": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Security domain IDs (required on create - see list_openaev_domains).",
+                    },
                     "attack_pattern_ids": {"type": "array", "items": {"type": "string"}},
                     "tag_ids": {"type": "array", "items": {"type": "string"}},
                     "class_name": {"type": "string", "description": "Reserved for schema lookups."},
-                    "filter_group": {"type": "string", "description": "FilterGroup JSON to scope list / counts / bulk_delete."},
-                    "include_content": {"type": "boolean", "description": "Include contract content details in list results.", "default": False},
-                    "config": {"type": "string", "description": "JSON object of raw action_* fields merged into the body (e.g. action_arguments, action_prerequisites, action_detection_remediations). For output parsers, prefer the dedicated 'findings' param over hand-building action_output_parsers here."},
+                    "filter_group": {
+                        "type": "string",
+                        "description": "FilterGroup JSON to scope list / counts / bulk_delete.",
+                    },
+                    "include_content": {
+                        "type": "boolean",
+                        "description": "Include contract content details in list results.",
+                        "default": False,
+                    },
+                    "config": {
+                        "type": "string",
+                        "description": "JSON object of raw action_* fields merged into the body (e.g. action_arguments, action_prerequisites, action_detection_remediations). For output parsers, prefer the dedicated 'findings' param over hand-building action_output_parsers here.",
+                    },
                     "findings": {
                         "type": "array",
                         "description": (
@@ -2215,9 +2252,9 @@ def register(
                             "add outputs - the tool expands each entry into "
                             "OpenAEV's nested output-parser DTO and marks it a "
                             "finding, so a forked/created action actually feeds "
-                            "chained steps. Each entry: {\"type\": a finding type "
+                            'chained steps. Each entry: {"type": a finding type '
                             "from the output_types list (credentials, username, "
-                            "ipv4, cve, port, computer, share, ...), \"regex\": the "
+                            'ipv4, cve, port, computer, share, ...), "regex": the '
                             'capture pattern, "fields": a {field: '
                             'capture-group-index} map (e.g. {"username": 1, '
                             '"password": 2}; OpenAEV keeps a match only '
@@ -2257,7 +2294,10 @@ def register(
                         ),
                     },
                     "copy_purpose": PURPOSE_PARAM,
-                    "repoint_injects": {"type": "boolean", "description": "update: when saved as a new action id, move the scenario injects off the old one."},
+                    "repoint_injects": {
+                        "type": "boolean",
+                        "description": "update: when saved as a new action id, move the scenario injects off the old one.",
+                    },
                 },
                 "required": ["action"],
             },

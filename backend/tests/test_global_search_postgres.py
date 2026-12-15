@@ -18,12 +18,9 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import app.models  # noqa: F401 - registers every table on Base.metadata
 import httpx
 import pytest
-from fastapi import FastAPI
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
-import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.api import deps
 from app.api.v1 import search
 from app.core.database import get_db
@@ -34,6 +31,8 @@ from app.models.user import User
 from app.models.work_item import WorkItem
 from app.services.global_search import SEARCH_TYPES
 from app.services.presentation_spec import validate_spec
+from fastapi import FastAPI
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

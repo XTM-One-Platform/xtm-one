@@ -33,9 +33,7 @@ def _fmt_label(label: dict[str, Any]) -> str:
     )
 
 
-def register(
-    client: PurviewClient, executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(client: PurviewClient, executor: CallableToolExecutor) -> list[ToolDefinition]:
     async def list_purview_sensitivity_labels(top: int = 50, skiptoken: str = "") -> str:
         params: dict[str, Any] = {}
         if skiptoken:
@@ -62,9 +60,7 @@ def register(
             return err
         return _fmt_label(data or {})
 
-    executor.register(
-        "list_purview_sensitivity_labels", list_purview_sensitivity_labels
-    )
+    executor.register("list_purview_sensitivity_labels", list_purview_sensitivity_labels)
     executor.register("get_purview_sensitivity_label", get_purview_sensitivity_label)
 
     return [
@@ -97,9 +93,7 @@ def register(
             ),
             input_schema={
                 "type": "object",
-                "properties": {
-                    "label_id": {"type": "string", "description": "The sensitivity label id."}
-                },
+                "properties": {"label_id": {"type": "string", "description": "The sensitivity label id."}},
                 "required": ["label_id"],
             },
             source=SRC,

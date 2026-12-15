@@ -7,8 +7,9 @@ import io
 import tarfile
 
 import pytest
-
-from app.services.sandbox_workspace.repository import ArchiveTooLargeError, extract_tree, narrow_archive
+from app.services.sandbox_workspace.repository import (ArchiveTooLargeError,
+                                                       extract_tree,
+                                                       narrow_archive)
 
 ROOT = "acme-site-0a1b2c3"
 

@@ -5,7 +5,8 @@ from __future__ import annotations
 from app.agents.builtin_agents import BUILTIN_SKILLS
 from app.models.agent_skill import INTERNAL_SKILL_TAG, is_internal_skill
 from app.services.health import check_reports
-from app.services.health.check_reports import MODULE_CHECKS_SKILL_SLUG, module_playbook
+from app.services.health.check_reports import (MODULE_CHECKS_SKILL_SLUG,
+                                               module_playbook)
 
 _BY_SLUG = {s["slug"]: s for s in BUILTIN_SKILLS}
 _HEALTH = {s["slug"] for s in BUILTIN_SKILLS if "health" in s.get("tags", [])}

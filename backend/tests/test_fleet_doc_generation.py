@@ -16,7 +16,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import fleet_doc_generation as gen
 from app.services.fleet_docs import DOC_SECTIONS, SECTION_MAX_CHARS
 from app.services.fleets import FleetActionRefusedError
@@ -464,10 +463,9 @@ class _ExpiringFleet:
 
 async def test_a_refused_regenerate_answers_422_and_clears_the_marker_after_the_rollback(monkeypatch) -> None:
     """#10837 UX round 1 B1: the rollback expired ``fleet``; ``finally`` read ``fleet.id`` and answered 500."""
-    from fastapi import HTTPException
-
     from app.api.v1 import fleets as fleets_api
     from app.api.v1.schemas.fleet import FleetDocumentationRegenerateRequest
+    from fastapi import HTTPException
 
     fleet = _ExpiringFleet()
     released: list[tuple[uuid.UUID, str | None]] = []

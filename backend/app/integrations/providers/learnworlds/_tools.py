@@ -22,17 +22,8 @@ from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._client import (
-    PROVIDER,
-    SOURCE,
-    LearnWorldsClient,
-    LearnWorldsPage,
-    epoch_of,
-    iso_utc,
-    parse_bound,
-    seg,
-    with_iso_dates,
-)
+from ._client import (PROVIDER, SOURCE, LearnWorldsClient, LearnWorldsPage,
+                      epoch_of, iso_utc, parse_bound, seg, with_iso_dates)
 
 MAX_ANSWER_CHARS = 60_000
 #: The summary reads at most this many courses' enrolments (one call each,

@@ -30,24 +30,21 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
+from app.services.presentation_package import (MAX_EMBEDDED_ASSET_BYTES,
+                                               MAX_PACKAGE_ASSETS,
+                                               MAX_PACKAGE_BYTES,
+                                               PACKAGE_EXPORT_TYPE,
+                                               PACKAGE_VERSION,
+                                               PRESENTATION_IMPORT_SOURCE,
+                                               PackagedAsset,
+                                               PresentationPackage,
+                                               PresentationPackageError,
+                                               build_presentation_package,
+                                               import_presentation_package,
+                                               package_filename,
+                                               parse_presentation_package,
+                                               safe_filename)
 from fastapi import HTTPException
-
-from app.services.presentation_package import (
-    MAX_EMBEDDED_ASSET_BYTES,
-    MAX_PACKAGE_ASSETS,
-    MAX_PACKAGE_BYTES,
-    PACKAGE_EXPORT_TYPE,
-    PACKAGE_VERSION,
-    PRESENTATION_IMPORT_SOURCE,
-    PackagedAsset,
-    PresentationPackage,
-    PresentationPackageError,
-    build_presentation_package,
-    import_presentation_package,
-    package_filename,
-    parse_presentation_package,
-    safe_filename,
-)
 
 LOGO_ID = "11111111-1111-1111-1111-111111111111"
 CHART_ID = "22222222-2222-2222-2222-222222222222"
@@ -363,9 +360,8 @@ def test_export_by_a_reader_embeds_the_pictures_the_deck_shows(monkeypatch, stor
     reader could already fetch picture by picture through the download route,
     never more. Real authorizer: the deck is passed as the hint and resolved by
     primary key under the READER's visibility, with no text scan."""
-    from sqlalchemy.dialects import postgresql
-
     import app.api.v1.helpers as helpers
+    from sqlalchemy.dialects import postgresql
 
     reader = _user()
     owner = uuid.uuid4()
@@ -1137,9 +1133,8 @@ def test_the_template_name_lookup_is_three_tier_for_admins_too():
     refuses, and no other reader can resolve a palette from. The admin gets
     the same own + shared + company-managed predicate a member gets.
     """
-    from sqlalchemy.dialects import postgresql
-
     from app.services.presentation_package import _find_template_container
+    from sqlalchemy.dialects import postgresql
 
     def _lookup_sql(user) -> str:
         # group ids, then the name match (the slug lookup is skipped: no slug)
@@ -1330,7 +1325,8 @@ def test_the_import_version_source_is_known_to_the_history():
 
 
 def test_the_import_response_carries_the_report():
-    from app.api.v1.schemas.presentation import PresentationImportReport, PresentationImportResponse
+    from app.api.v1.schemas.presentation import (PresentationImportReport,
+                                                 PresentationImportResponse)
 
     assert "import_report" in PresentationImportResponse.model_fields
     assert set(PresentationImportReport.model_fields) == {

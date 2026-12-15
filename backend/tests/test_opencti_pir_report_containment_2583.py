@@ -12,7 +12,6 @@ import json
 from typing import Any
 
 import pytest
-
 from app.agents.opencti_pir_desk import PIR_DESK_ASSIGNMENTS, REPORT_CONTAINED
 from app.services import opencti_trigger_provisioning as prov
 

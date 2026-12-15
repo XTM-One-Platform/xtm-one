@@ -2,7 +2,6 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
-
 from app.integrations.providers.notion import build_tools
 from app.services.integration_tools import _SafeIntegrationExecutor
 from app.tools.base import ToolCall
@@ -45,9 +44,7 @@ async def test_list_notion_block_children_accepts_page_id_alias():
                             "id": "child-1",
                             "type": "paragraph",
                             "has_children": False,
-                            "paragraph": {
-                                "rich_text": [{"plain_text": "Hello from Notion"}]
-                            },
+                            "paragraph": {"rich_text": [{"plain_text": "Hello from Notion"}]},
                         }
                     ],
                     "has_more": False,
@@ -84,9 +81,7 @@ async def test_list_notion_block_children_accepts_block_id():
                             "id": "child-2",
                             "type": "paragraph",
                             "has_children": False,
-                            "paragraph": {
-                                "rich_text": [{"plain_text": "Canonical block_id path"}]
-                            },
+                            "paragraph": {"rich_text": [{"plain_text": "Canonical block_id path"}]},
                         }
                     ],
                     "has_more": False,
@@ -253,9 +248,7 @@ async def test_get_notion_block_rejects_missing_identifiers():
     executor = _SafeIntegrationExecutor()
     build_tools("dummy-token", executor)
 
-    result = await executor.execute_tool(
-        ToolCall(id="call-9", name="get_notion_block", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="call-9", name="get_notion_block", arguments={}))
 
     assert result.is_error
     assert "Missing block identifier" in result.content

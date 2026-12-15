@@ -13,15 +13,10 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-
 from app.services import branding
-from app.services.branding import (
-    BUILD_ID_META_NAME,
-    Branding,
-    frontend_build_id,
-    get_frontend_build_id,
-    render_branded_index_html,
-)
+from app.services.branding import (BUILD_ID_META_NAME, Branding,
+                                   frontend_build_id, get_frontend_build_id,
+                                   render_branded_index_html)
 
 _BUILT = (
     '<!doctype html><html><head><meta charset="UTF-8" />'
@@ -51,9 +46,7 @@ def test_the_build_id_changes_with_the_bundle_and_only_with_it():
     assert frontend_build_id(_BUILT) == frontend_build_id(str(_BUILT))
     # Re-rendering (a branding change) never moves it: it names the source.
     first = _render(_BUILT)
-    again = render_branded_index_html(
-        _BUILT, branding=Branding(name="Other"), is_xtm=True, base_path="/xtm-one"
-    )
+    again = render_branded_index_html(_BUILT, branding=Branding(name="Other"), is_xtm=True, base_path="/xtm-one")
     assert f'content="{frontend_build_id(_BUILT)}"' in first
     assert f'content="{frontend_build_id(_BUILT)}"' in again
 
@@ -80,12 +73,11 @@ def test_the_server_reports_the_build_it_serves(tmp_path: Path, monkeypatch: pyt
 def test_auth_config_carries_the_build_id(monkeypatch: pytest.MonkeyPatch):
     from dataclasses import replace
 
-    from fastapi import FastAPI
-    from fastapi.testclient import TestClient
-
     from app.api.v1 import auth as auth_api
     from app.core.database import get_db
     from app.core.sso_helpers import ResolvedSSOConfig
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
 
     async def _get_db():
         yield object()

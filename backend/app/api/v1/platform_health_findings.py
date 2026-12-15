@@ -36,25 +36,19 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
+from app.api.deps import get_current_user
+from app.api.v1.helpers import get_user_group_ids
+from app.core.database import get_db
+from app.models.health_check import (MODULES, SEVERITIES, STATUS_OPEN,
+                                     STATUSES, HealthCheckFinding,
+                                     HealthScoreDay)
+from app.models.health_module_analyst import HealthFindingRecommendation
+from app.models.user import User
+from app.services.health import engine
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.api.deps import get_current_user
-from app.api.v1.helpers import get_user_group_ids
-from app.core.database import get_db
-from app.models.health_check import (
-    MODULES,
-    SEVERITIES,
-    STATUS_OPEN,
-    STATUSES,
-    HealthCheckFinding,
-    HealthScoreDay,
-)
-from app.models.health_module_analyst import HealthFindingRecommendation
-from app.models.user import User
-from app.services.health import engine
 
 router = APIRouter()
 

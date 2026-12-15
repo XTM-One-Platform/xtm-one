@@ -25,14 +25,10 @@ Create Date: 2026-10-20 09:00:00.000000
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-
 from alembic import op
-from app.core.migration_ddl import (
-    DEFAULT_LOCK_TIMEOUT,
-    create_index_in_place,
-    set_lock_timeout,
-    terminate_lock_holders,
-)
+from app.core.migration_ddl import (DEFAULT_LOCK_TIMEOUT,
+                                    create_index_in_place, set_lock_timeout,
+                                    terminate_lock_holders)
 
 revision: str = "v5921arefs01"
 down_revision: str | None = "v6091lexi01"
@@ -55,8 +51,7 @@ _PATHS = (
 )
 _UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 _REFS = " UNION ALL ".join(
-    f"SELECT '{kind}:' || lower(jsonb_path_query(p.spec::jsonb, '{path}') #>> '{{}}') AS ref"
-    for kind, path in _PATHS
+    f"SELECT '{kind}:' || lower(jsonb_path_query(p.spec::jsonb, '{path}') #>> '{{}}') AS ref" for kind, path in _PATHS
 )
 _BACKFILL = (
     f"UPDATE {_TABLE} p SET asset_refs = COALESCE("  # noqa: S608 - constants only

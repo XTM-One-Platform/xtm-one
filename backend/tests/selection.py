@@ -855,7 +855,8 @@ def plan_backend(selection: Selection, graph: Graph, weights: Path | None = None
     ``chromium.json``, ``scripts/shard_weights.py``); unset, the committed ones.
     """
     from tests.marked_files import spells_marker
-    from tests.sharding import CHROMIUM_DURATIONS_PATH, DURATIONS_PATH, UNTIMED_SECONDS, load_durations
+    from tests.sharding import (CHROMIUM_DURATIONS_PATH, DURATIONS_PATH,
+                                UNTIMED_SECONDS, load_durations)
 
     durations = load_durations(weights / "unit.json" if weights else DURATIONS_PATH)
     chromium = load_durations(weights / "chromium.json" if weights else CHROMIUM_DURATIONS_PATH)

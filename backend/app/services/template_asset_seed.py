@@ -117,22 +117,17 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from app.models.file_attachment import FileAttachment
+from app.models.template_container import (ASSET_ROLES, TEMPLATE_ASSET_SOURCE,
+                                           TemplateContainer)
+from app.services.file_storage import guess_content_type
+from app.services.svg_sanitizer import (SvgSanitizeError,
+                                        sanitize_template_asset)
+from app.services.template_container_seed import (builtin_container_filter,
+                                                  builtin_containers_for)
+from app.services.template_containers import normalize_asset_description
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.file_attachment import FileAttachment
-from app.models.template_container import (
-    ASSET_ROLES,
-    TEMPLATE_ASSET_SOURCE,
-    TemplateContainer,
-)
-from app.services.file_storage import guess_content_type
-from app.services.svg_sanitizer import SvgSanitizeError, sanitize_template_asset
-from app.services.template_container_seed import (
-    builtin_container_filter,
-    builtin_containers_for,
-)
-from app.services.template_containers import normalize_asset_description
 
 logger = logging.getLogger(__name__)
 
@@ -601,7 +596,8 @@ _ORPHAN_SWEEP_LEASE_KEY = "template_asset_seed:orphan_sweep"
 
 
 def _ships_every_builtin(platform_mode: str) -> bool:
-    from app.services.template_container_seed import BUILTIN_TEMPLATE_CONTAINERS
+    from app.services.template_container_seed import \
+        BUILTIN_TEMPLATE_CONTAINERS
 
     shipped = {c["slug"] for c in builtin_containers_for(platform_mode)}
     return all(c["slug"] in shipped for c in BUILTIN_TEMPLATE_CONTAINERS)

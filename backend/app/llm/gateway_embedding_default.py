@@ -25,16 +25,15 @@ import time
 import uuid
 from collections.abc import Iterable
 
-from sqlalchemy import and_, func, or_, select, text, update
-from sqlalchemy.exc import DBAPIError
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.utils import format_exception_message
 from app.llm.base import BaseLLMProvider
 from app.llm.gateway_provider import FiligranGatewayProvider
 from app.models.agent_memory_entry import AgentMemoryEntry
 from app.models.embedding import Embedding
 from app.models.llm_config import LLMProviderConfig
+from sqlalchemy import and_, func, or_, select, text, update
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -203,11 +202,10 @@ async def fill_at_lookup(ps, configs: list[LLMProviderConfig]) -> tuple[LLMProvi
     resolve. While the caller's own transaction holds the row, the model serves
     this lookup unsaved, and a later lookup saves it.
     """
-    from sqlalchemy.orm.attributes import set_committed_value
-
     from app.api.v1.platform_settings_helpers import peek_platform_settings
     from app.core import database
     from app.llm.router import select_provider_configs
+    from sqlalchemy.orm.attributes import set_committed_value
 
     def _copy_to_caller(stored) -> None:
         for attr in ("embedding_provider", "embedding_provider_id", "embedding_model"):

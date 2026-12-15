@@ -45,22 +45,16 @@ from __future__ import annotations
 import logging
 import uuid
 
-from sqlalchemy import select
-from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.group import Group, GroupMember
 from app.models.role import GroupRole, Role
 from app.models.user import User
-from app.services.capabilities import (
-    BUILTIN_ROLE_CAPABILITIES,
-    CTEM_BUILTIN_ROLES,
-    CTEM_OPERATOR_KEY,
-    CTEM_VIEWER_KEY,
-    DEFAULT_KEY,
-    DEFAULT_MEMBERS_KEY,
-    invalidate_cache,
-)
+from app.services.capabilities import (BUILTIN_ROLE_CAPABILITIES,
+                                       CTEM_BUILTIN_ROLES, CTEM_OPERATOR_KEY,
+                                       CTEM_VIEWER_KEY, DEFAULT_KEY,
+                                       DEFAULT_MEMBERS_KEY, invalidate_cache)
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 

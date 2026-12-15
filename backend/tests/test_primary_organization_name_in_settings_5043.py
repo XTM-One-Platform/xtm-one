@@ -14,7 +14,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.api.v1 import organization_profile as route
 from app.services import organizations as orgs
 from app.services.organization import profile as org_context
@@ -55,9 +54,8 @@ async def test_a_saved_name_wins_over_the_primary_name(monkeypatch: pytest.Monke
 
 @pytest.mark.integration
 async def test_a_name_only_save_renames_the_startup_primary() -> None:
-    from sqlalchemy import select
-
     from app.models.organization import Organization
+    from sqlalchemy import select
     from tests.scratch_database import ALL_TABLES, scratch_database
 
     # save_version reads the asset records and imports of the organization: the whole schema.

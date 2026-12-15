@@ -40,7 +40,6 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
 import pytest
-
 from app.core import totp
 from app.models.browser_profile import SESSION_EXPIRED, BrowserProfile
 from app.services import web_fetch

@@ -16,9 +16,9 @@ import inspect
 from typing import Any
 
 import pytest
-
-from app.services import background_role, ctem_signal_inbox, ctem_signal_inbox_metrics
+from app.services import background_role
 from app.services import ctem_background_passes as passes
+from app.services import ctem_signal_inbox, ctem_signal_inbox_metrics
 
 
 @pytest.fixture

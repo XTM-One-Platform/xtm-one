@@ -23,9 +23,9 @@ Create Date: 2026-10-20 10:00:00.000000
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-
 from alembic import op
-from app.core.migration_ddl import create_index_in_place, set_lock_timeout, terminate_lock_holders
+from app.core.migration_ddl import (create_index_in_place, set_lock_timeout,
+                                    terminate_lock_holders)
 
 # revision identifiers, used by Alembic.
 revision: str = "d1cdb6591001"

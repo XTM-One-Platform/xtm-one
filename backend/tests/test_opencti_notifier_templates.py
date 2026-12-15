@@ -15,7 +15,6 @@ import re
 from typing import Any
 
 import pytest
-
 from app.services import opencti_trigger_provisioning as prov
 
 PIR_EXTENSION = "extension-definition--ea279b3e-5c71-4632-ac08-831c66a786ba"

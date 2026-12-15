@@ -14,13 +14,12 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any, cast
 
-from sqlalchemy.dialects import postgresql
-from sqlalchemy.ext.asyncio import AsyncSession
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.services import ctem_added_sources as added
 from app.services import ctem_signals as signals
 from app.services import exposure_findings as ef
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.ext.asyncio import AsyncSession
 
 ORG = uuid.uuid4()
 AT = datetime(2026, 12, 14, 6, 1, tzinfo=UTC)

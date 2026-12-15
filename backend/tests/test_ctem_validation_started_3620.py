@@ -16,14 +16,13 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-
 from app.integrations.providers.openaev import build_tools, simulations
 from app.services import ctem_openaev_events as aev
 from app.services import ctem_validation_window as window_mod
 from app.services import platform_events
 from app.tools.base import CallableToolExecutor, ToolCall
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 TOKEN = "https://demo.openaev.io||test-token"
 NOW = datetime(2026, 12, 3, 17, 0, tzinfo=UTC)

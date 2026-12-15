@@ -20,30 +20,26 @@ from typing import get_args
 from unittest.mock import AsyncMock
 
 import pytest
+from app.api import deps
+from app.api.v1 import knowledge_bases as kb_api
+from app.api.v1.schemas.knowledge_base import (CreateKnowledgeBaseRequest,
+                                               HtmlIngestion,
+                                               KBExportKnowledgeBase,
+                                               KnowledgeBaseResponse,
+                                               UpdateKnowledgeBaseRequest)
+from app.core.database import get_db
+from app.models.knowledge_base import KnowledgeBase, KnowledgeDocument
+from app.services import (attachment_extract, document_processor,
+                          kb_embedding_text)
+from app.services.chunking import chunk_text, extract_text_from_file
+from app.services.kb_embedding_text import (embedding_text_for,
+                                            embedding_text_for_async,
+                                            is_html_document,
+                                            resolve_embedding_text,
+                                            resolve_embedding_text_async)
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
-
-from app.api import deps
-from app.api.v1 import knowledge_bases as kb_api
-from app.api.v1.schemas.knowledge_base import (
-    CreateKnowledgeBaseRequest,
-    HtmlIngestion,
-    KBExportKnowledgeBase,
-    KnowledgeBaseResponse,
-    UpdateKnowledgeBaseRequest,
-)
-from app.core.database import get_db
-from app.models.knowledge_base import KnowledgeBase, KnowledgeDocument
-from app.services import attachment_extract, document_processor, kb_embedding_text
-from app.services.chunking import chunk_text, extract_text_from_file
-from app.services.kb_embedding_text import (
-    embedding_text_for,
-    embedding_text_for_async,
-    is_html_document,
-    resolve_embedding_text,
-    resolve_embedding_text_async,
-)
 
 SENTENCE = "The migration to the new cluster finishes in October."
 
@@ -669,7 +665,9 @@ async def test_workset_follows_the_stored_representation_after_a_toggle(current,
 async def test_workset_is_inexact_when_neither_representation_matches():
     from app.services.workset_read import chunks_for_document
 
-    db = _WorksetDb((PAGE, "ready", 512, 128, "plan.html", "rendered", False, None), ["an unrelated chunk of stored text"])
+    db = _WorksetDb(
+        (PAGE, "ready", 512, 128, "plan.html", "rendered", False, None), ["an unrelated chunk of stored text"]
+    )
 
     resolved = await chunks_for_document(db, uuid.uuid4())
 

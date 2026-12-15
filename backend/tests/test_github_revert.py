@@ -12,7 +12,6 @@ from unittest.mock import MagicMock, patch
 
 import httpx
 import pytest
-
 from app.integrations.providers.github import build_tools
 from app.integrations.providers.github import revert as revert_module
 from app.tools.base import ToolResult
@@ -45,11 +44,15 @@ def _tree(*entries: dict) -> list[dict]:
 #: The parent: four files. The reverted commit changed a.py, deleted old.py,
 #: added new.py and made run.sh executable; kept.md is untouched.
 PARENT_ENTRIES = _tree(
-    _entry("src/a.py", "aa" * 20), _entry("src/old.py", "bb" * 20), _entry("kept.md", "cc" * 20),
+    _entry("src/a.py", "aa" * 20),
+    _entry("src/old.py", "bb" * 20),
+    _entry("kept.md", "cc" * 20),
     _entry("run.sh", "ee" * 20),
 )
 REVERTED_ENTRIES = _tree(
-    _entry("src/a.py", "a1" * 20), _entry("src/new.py", "dd" * 20), _entry("kept.md", "cc" * 20),
+    _entry("src/a.py", "a1" * 20),
+    _entry("src/new.py", "dd" * 20),
+    _entry("kept.md", "cc" * 20),
     _entry("run.sh", "ee" * 20, "100755"),
 )
 
@@ -105,10 +108,14 @@ class FakeGitHub:
         if method == "get" and url == API:
             return ok({"default_branch": "main"})
         if method == "get" and url == f"{API}/git/commits/{REVERTED}":
-            return ok({
-                "sha": REVERTED, "tree": {"sha": REVERTED_TREE}, "message": "feat(chat): move to websockets\n\nbody",
-                "parents": [{"sha": p} for p in self.parents],
-            })
+            return ok(
+                {
+                    "sha": REVERTED,
+                    "tree": {"sha": REVERTED_TREE},
+                    "message": "feat(chat): move to websockets\n\nbody",
+                    "parents": [{"sha": p} for p in self.parents],
+                }
+            )
         if method == "get" and url == f"{API}/git/commits/{PARENT}":
             return ok({"sha": PARENT, "tree": {"sha": PARENT_TREE}, "parents": [{"sha": "0" * 40}]})
         if method == "get" and url == f"{API}/git/commits/{self.tip}":
@@ -221,8 +228,11 @@ async def test_a_path_changed_since_is_a_conflict_named_with_its_three_versions(
     revert, _ = _revert_tool()
     # src/a.py moved on after the reverted commit; src/old.py came back already.
     tip_entries = _tree(
-        _entry("src/a.py", "a2" * 20), _entry("src/new.py", "dd" * 20), _entry("src/old.py", "bb" * 20),
-        _entry("kept.md", "cc" * 20), _entry("run.sh", "ee" * 20, "100755"),
+        _entry("src/a.py", "a2" * 20),
+        _entry("src/new.py", "dd" * 20),
+        _entry("src/old.py", "bb" * 20),
+        _entry("kept.md", "cc" * 20),
+        _entry("run.sh", "ee" * 20, "100755"),
     )
     fake = FakeGitHub(tip_entries=tip_entries)
     with patch(_SAFE_REQUEST, new=fake):
@@ -241,8 +251,11 @@ async def test_a_path_changed_since_is_a_conflict_named_with_its_three_versions(
 async def test_resolutions_settle_the_conflicts_and_say_what_was_kept_or_merged():
     revert, _ = _revert_tool()
     tip_entries = _tree(
-        _entry("src/a.py", "a2" * 20), _entry("src/new.py", "d2" * 20), _entry("src/old.py", "bb" * 20),
-        _entry("kept.md", "cc" * 20), _entry("run.sh", "ee" * 20, "100755"),
+        _entry("src/a.py", "a2" * 20),
+        _entry("src/new.py", "d2" * 20),
+        _entry("src/old.py", "bb" * 20),
+        _entry("kept.md", "cc" * 20),
+        _entry("run.sh", "ee" * 20, "100755"),
     )
     fake = FakeGitHub(tip_entries=tip_entries)
     with patch(_SAFE_REQUEST, new=fake):
@@ -328,8 +341,12 @@ async def test_a_branch_that_moved_meanwhile_keeps_the_commit_off_every_branch()
 
 
 #: A commit that changed plain files only: a.py edited, old.py deleted, new.py added.
-PLAIN_REVERTED = _tree(_entry("src/a.py", "a1" * 20), _entry("src/new.py", "dd" * 20), _entry("kept.md", "cc" * 20),
-                       _entry("run.sh", "ee" * 20))
+PLAIN_REVERTED = _tree(
+    _entry("src/a.py", "a1" * 20),
+    _entry("src/new.py", "dd" * 20),
+    _entry("kept.md", "cc" * 20),
+    _entry("run.sh", "ee" * 20),
+)
 
 
 class PlainFake(FakeGitHub):
@@ -349,7 +366,9 @@ async def test_a_plain_file_revert_is_signed_by_github_on_a_new_branch():
     with patch(_SAFE_REQUEST, new=fake):
         result = await revert(repo="acme/app", sha=REVERTED)
 
-    assert result.startswith(f"Reverted commit {REVERTED[:8]} of acme/app on new branch 'revert-{REVERTED[:8]}'"), result
+    assert result.startswith(f"Reverted commit {REVERTED[:8]} of acme/app on new branch 'revert-{REVERTED[:8]}'"), (
+        result
+    )
     assert "Signed: GitHub built the commit with createCommitOnBranch (verified)" in result
     # The branch is created at the base tip, then GitHub builds the commit on it: no Git Data API commit.
     assert fake.payload("post", f"{API}/git/refs") == {"ref": f"refs/heads/revert-{REVERTED[:8]}", "sha": TIP}
@@ -358,7 +377,8 @@ async def test_a_plain_file_revert_is_signed_by_github_on_a_new_branch():
     assert commit_input["expectedHeadOid"] == TIP
     assert commit_input["branch"]["branchName"] == f"revert-{REVERTED[:8]}"
     assert commit_input["message"] == {
-        "headline": "revert: feat(chat): move to websockets", "body": f"This reverts commit {REVERTED}."
+        "headline": "revert: feat(chat): move to websockets",
+        "body": f"This reverts commit {REVERTED}.",
     }
     changes = commit_input["fileChanges"]
     assert sorted(item["path"] for item in changes["additions"]) == ["src/a.py", "src/old.py"]

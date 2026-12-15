@@ -17,38 +17,34 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import investigation_packs as packs
-from app.services.investigation_events import goal_plan_payload, step_action, step_payload
-from app.services.investigation_orchestrator import DeepInvestigationOrchestrator, SourceOutcome
-from app.services.investigation_packs import (
-    ACTION_APPLY_DOCTRINE,
-    ACTION_CHECK_OPENCTI,
-    ACTION_FOLLOW_LEADS,
-    ACTION_MAP_INFRASTRUCTURE,
-    ACTION_PIVOT_NEIGHBOURS,
-    ACTION_QUALIFY_NEIGHBOURS,
-    ACTION_QUALIFY_SEED,
-    ACTION_READ_SOURCES,
-    ACTION_SEARCH_CORPUS,
-    ACTION_SEARCH_WEB,
-    ACTION_WRITE_REPORT,
-    DEFAULT_ACTION_BY_KIND,
-    DISINFO_GOAL,
-    DISINFO_INFRASTRUCTURE_SLUG,
-    GOAL_PLANS,
-    GOAL_PLANS_BY_SUBJECT,
-    MAX_NEIGHBOURS_QUALIFIED,
-    SOURCE_KINDS,
-    GoalAction,
-    GoalPlan,
-    SourceDefinition,
-    SourcePack,
-    declared_plan_path,
-    default_action_for,
-    default_goal_plan,
-    disinfo_infrastructure_pack,
-)
+from app.services.investigation_events import (goal_plan_payload, step_action,
+                                               step_payload)
+from app.services.investigation_orchestrator import (
+    DeepInvestigationOrchestrator, SourceOutcome)
+from app.services.investigation_packs import (ACTION_APPLY_DOCTRINE,
+                                              ACTION_CHECK_OPENCTI,
+                                              ACTION_FOLLOW_LEADS,
+                                              ACTION_MAP_INFRASTRUCTURE,
+                                              ACTION_PIVOT_NEIGHBOURS,
+                                              ACTION_QUALIFY_NEIGHBOURS,
+                                              ACTION_QUALIFY_SEED,
+                                              ACTION_READ_SOURCES,
+                                              ACTION_SEARCH_CORPUS,
+                                              ACTION_SEARCH_WEB,
+                                              ACTION_WRITE_REPORT,
+                                              DEFAULT_ACTION_BY_KIND,
+                                              DISINFO_GOAL,
+                                              DISINFO_INFRASTRUCTURE_SLUG,
+                                              GOAL_PLANS,
+                                              GOAL_PLANS_BY_SUBJECT,
+                                              MAX_NEIGHBOURS_QUALIFIED,
+                                              SOURCE_KINDS, GoalAction,
+                                              GoalPlan, SourceDefinition,
+                                              SourcePack, declared_plan_path,
+                                              default_action_for,
+                                              default_goal_plan,
+                                              disinfo_infrastructure_pack)
 from app.services.investigation_queriers import _goal_hops
 
 from .test_investigation_orchestrator import _install, _StubSession
@@ -384,8 +380,12 @@ async def test_with_two_packs_each_keeps_its_place_and_an_unknown_action_runs_la
         goal=TWO_STEP,
     )
     plain_pack = SourcePack(
-        slug="plain-pack", label="plain", description="", subject_types=("unknown",),
-        sources=(_http("Plain", "first"),), max_iterations=10,
+        slug="plain-pack",
+        label="plain",
+        description="",
+        subject_types=("unknown",),
+        sources=(_http("Plain", "first"),),
+        max_iterations=10,
     )
     monkeypatch.setattr(packs_module, "BUILTIN_PACKS", {goal_pack.slug: goal_pack, plain_pack.slug: plain_pack})
     monkeypatch.setattr(packs_module, "DEFAULT_PACK_SLUG", goal_pack.slug)
@@ -534,14 +534,25 @@ def test_the_instruction_settles_the_template_choice():
     """Naming the template is what lets `generate_presentation` create the deck
     on an interactive turn without asking which template to use."""
     from app.services.investigation_events import executive_summary_payload
-    from app.services.presentations import TemplateOption, template_choice_settled
+    from app.services.presentations import (TemplateOption,
+                                            template_choice_settled)
 
     prompt = executive_summary_payload(_reported_run([DISINFO_INFRASTRUCTURE_SLUG]), [])["prompt"]
     xtm = TemplateOption(
-        id=uuid.uuid4(), name="XTM One Brand Deck", description=None, supported_schemes=("dark",), is_default=True, is_company_managed=True
+        id=uuid.uuid4(),
+        name="XTM One Brand Deck",
+        description=None,
+        supported_schemes=("dark",),
+        is_default=True,
+        is_company_managed=True,
     )
     other = TemplateOption(
-        id=uuid.uuid4(), name="Filigran Brand Deck", description=None, supported_schemes=("dark",), is_default=False, is_company_managed=True
+        id=uuid.uuid4(),
+        name="Filigran Brand Deck",
+        description=None,
+        supported_schemes=("dark",),
+        is_default=False,
+        is_company_managed=True,
     )
     assert template_choice_settled(prompt, str(xtm.id), [xtm, other]) is True
     assert template_choice_settled(prompt, str(other.id), [xtm, other]) is False
@@ -576,14 +587,17 @@ async def _read(executor, investigation_id: str) -> str:
     from app.tools.base import ToolCall
 
     result = await executor.execute_tool(
-        ToolCall(id=str(uuid.uuid4()), name="read_investigation_report", arguments={"investigation_id": investigation_id})
+        ToolCall(
+            id=str(uuid.uuid4()), name="read_investigation_report", arguments={"investigation_id": investigation_id}
+        )
     )
     return str(result.content)
 
 
 @pytest.mark.asyncio
 async def test_an_agent_reads_the_stored_report_with_its_key():
-    from app.services.builtin_tools.investigation import build_deep_investigation_tool
+    from app.services.builtin_tools.investigation import \
+        build_deep_investigation_tool
 
     owner = "44444444-4444-4444-4444-444444444444"
     definitions, executor = build_deep_investigation_tool(_ReadDb(_stored(owner)), owner)
@@ -595,14 +609,14 @@ async def test_an_agent_reads_the_stored_report_with_its_key():
 
 @pytest.mark.asyncio
 async def test_another_users_run_is_answered_like_an_unknown_one():
-    from app.services.builtin_tools.investigation import build_deep_investigation_tool
+    from app.services.builtin_tools.investigation import \
+        build_deep_investigation_tool
 
     _defs, executor = build_deep_investigation_tool(
         _ReadDb(_stored("44444444-4444-4444-4444-444444444444")), "55555555-5555-5555-5555-555555555555"
     )
     assert "is available to you" in await _read(executor, "33333333-3333-3333-3333-333333333333")
     assert "is available to you" in await _read(executor, "66666666-6666-6666-6666-666666666666")
-
 
 
 def test_an_action_no_source_of_the_run_can_serve_is_said_up_front():

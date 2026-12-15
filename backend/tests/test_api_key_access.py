@@ -16,14 +16,13 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
-from starlette.requests import Request
-
 from app.api.v1 import mcp_platform, mcp_xtm
 from app.core import rate_limit
 from app.services import api_key_access as access
 from app.services.api_key_access import ApiKeyPrincipal, ApiKeySurface
 from app.services.tool_classification import infer_tool_type
+from fastapi import HTTPException
+from starlette.requests import Request
 from tests import app_sources
 
 # ---------------------------------------------------------------------------
@@ -143,9 +142,8 @@ def test_every_mcp_endpoint_on_the_key_authentication_narrows_its_tools():
 
 
 def test_the_agent_scoped_rest_routes_exist():
-    from fastapi.routing import APIRoute
-
     from app.main import application
+    from fastapi.routing import APIRoute
 
     templates = {route.path for route in application.routes if isinstance(route, APIRoute)}
     assert access.AGENT_ROUTE in templates
@@ -174,7 +172,9 @@ def test_a_platform_read_list_stays_inside_its_allow_list(provider):
 
 
 def test_the_xtm_read_list_names_tools_the_server_offers_and_reads_only():
-    from app.services.builtin_tools import build_agent_builder_tool, build_flow_builder_tool, build_trace_tools
+    from app.services.builtin_tools import (build_agent_builder_tool,
+                                            build_flow_builder_tool,
+                                            build_trace_tools)
     from app.services.builtin_tools.improvements import build_improvement_tools
 
     offered = {d.name for d in build_agent_builder_tool(None, "")[0]}
@@ -183,14 +183,16 @@ def test_the_xtm_read_list_names_tools_the_server_offers_and_reads_only():
     offered |= {"search_knowledge", "update_knowledge_document", "load_skill", "read_skill_resource"}
     # The improvement proposal tools (#8256), offered while CONCIERGE is on.
     offered |= {d.name for d in build_improvement_tools(None, "")[0]}
-    from app.services.builtin_tools import build_health_diagnosis_tools, build_health_experiment_tools
+    from app.services.builtin_tools import (build_health_diagnosis_tools,
+                                            build_health_experiment_tools)
 
     offered |= {d.name for d in build_health_diagnosis_tools("", read_only=True)[0]}
     offered |= {d.name for d in build_health_experiment_tools("", read_only=True)[0]}
     from app.services.builtin_tools import build_flow_lab_tools
 
     offered |= {d.name for d in build_flow_lab_tools("", read_only=True)[0]}
-    from app.services.builtin_tools.health_orchestrator import build_health_orchestrator_tools
+    from app.services.builtin_tools.health_orchestrator import \
+        build_health_orchestrator_tools
 
     offered |= {d.name for d in build_health_orchestrator_tools("")[0]}
     from app.services.builtin_tools.ctem import CTEM_MCP_READ_TOOLS
@@ -378,7 +380,9 @@ async def test_an_agent_restricted_key_reaches_the_conversations_of_its_agents_o
     await access.enforce_rest_scope(principal, _request("POST", route, params), _ConversationLookup(agent))
     for owner_agent in (uuid.uuid4(), None):
         with pytest.raises(HTTPException):
-            await access.enforce_rest_scope(principal, _request("POST", route, params), _ConversationLookup(owner_agent))
+            await access.enforce_rest_scope(
+                principal, _request("POST", route, params), _ConversationLookup(owner_agent)
+            )
     with pytest.raises(HTTPException):
         await access.enforce_rest_scope(
             principal, _request("GET", route, {"conversation_id": "nope"}), _ConversationLookup(agent)
@@ -560,9 +564,11 @@ class _FakeRedis:
 
         class _Pipe:
             def hincrby(self, key, field, amount):
-                calls.append(lambda: redis.hashes.setdefault(key, {}).update(
-                    {field: redis.hashes.get(key, {}).get(field, 0) + amount}
-                ))
+                calls.append(
+                    lambda: redis.hashes.setdefault(key, {}).update(
+                        {field: redis.hashes.get(key, {}).get(field, 0) + amount}
+                    )
+                )
 
             def hset(self, key, field, value):
                 calls.append(lambda: redis.hashes.setdefault(key, {}).update({field: value}))
@@ -785,10 +791,10 @@ async def test_a_read_only_key_runs_no_agent_on_the_user_endpoint(monkeypatch):
     import json
     from unittest.mock import AsyncMock
 
-    from starlette.datastructures import Headers
-
     from app.api.v1 import mcp_endpoint
-    from app.api.v1.mcp_transport import META_CLIENT_CAPABILITIES, META_PROTOCOL_VERSION
+    from app.api.v1.mcp_transport import (META_CLIENT_CAPABILITIES,
+                                          META_PROTOCOL_VERSION)
+    from starlette.datastructures import Headers
 
     dispatched: list[str] = []
 
@@ -806,9 +812,7 @@ async def test_a_read_only_key_runs_no_agent_on_the_user_endpoint(monkeypatch):
         return []
 
     class _CallRequest:
-        headers = Headers(
-            {"mcp-protocol-version": "2026-07-28", "mcp-method": "tools/call", "mcp-name": "any-agent"}
-        )
+        headers = Headers({"mcp-protocol-version": "2026-07-28", "mcp-method": "tools/call", "mcp-name": "any-agent"})
 
         async def json(self):
             return {

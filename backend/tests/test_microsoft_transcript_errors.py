@@ -20,7 +20,6 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.integrations.providers.microsoft import build_tools
 from app.tools.base import CallableToolExecutor, ToolCall
 
@@ -94,9 +93,7 @@ async def _run(
     monkeypatch.setattr(ms._common, "safe_request", router)
     executor = CallableToolExecutor()
     build_tools(token=token, executor=executor)
-    return await executor.execute_tool(
-        ToolCall(id="call-1", name=tool, arguments=arguments)
-    )
+    return await executor.execute_tool(ToolCall(id="call-1", name=tool, arguments=arguments))
 
 
 # ── _list_transcripts error surfacing (via the by-join-URL tool) ─────────
@@ -144,9 +141,7 @@ async def test_by_join_url_guards_missing_transcript_id(monkeypatch):
     """A transcript object without an ``id`` must not build a
     ``…/transcripts/None/content`` URL — guard and return a clear message."""
     router = _TranscriptRouter(
-        list_resp=_Resp(
-            payload={"value": [{"createdDateTime": "2026-01-01T00:00:00Z"}]}
-        ),
+        list_resp=_Resp(payload={"value": [{"createdDateTime": "2026-01-01T00:00:00Z"}]}),
     )
     result = await _run(
         monkeypatch,
@@ -164,11 +159,7 @@ async def test_by_join_url_guards_missing_transcript_id(monkeypatch):
 async def test_by_join_url_happy_path_returns_parsed_transcript(monkeypatch):
     """With a valid transcript id the tool downloads and parses the VTT."""
     router = _TranscriptRouter(
-        list_resp=_Resp(
-            payload={
-                "value": [{"id": "T1", "createdDateTime": "2026-01-01T00:00:00Z"}]
-            }
-        ),
+        list_resp=_Resp(payload={"value": [{"id": "T1", "createdDateTime": "2026-01-01T00:00:00Z"}]}),
         content_resp=_Resp(text="WEBVTT\n\n00:00.000 --> 00:01.000\n<v Alice>Hello</v>"),
     )
     result = await _run(
@@ -189,11 +180,7 @@ async def test_transcript_content_request_preserves_auth_header(monkeypatch):
     a bare ``headers={"Accept": ...}`` would override the default auth headers
     and force an avoidable 401/403 + token refresh."""
     router = _TranscriptRouter(
-        list_resp=_Resp(
-            payload={
-                "value": [{"id": "T1", "createdDateTime": "2026-01-01T00:00:00Z"}]
-            }
-        ),
+        list_resp=_Resp(payload={"value": [{"id": "T1", "createdDateTime": "2026-01-01T00:00:00Z"}]}),
         content_resp=_Resp(text="WEBVTT\n\n00:00.000 --> 00:01.000\n<v Bob>Hi</v>"),
     )
     result = await _run(

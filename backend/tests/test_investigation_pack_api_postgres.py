@@ -13,23 +13,23 @@ from __future__ import annotations
 
 import uuid
 
+import app.models  # noqa: F401 - registers every table on Base.metadata
 import pytest
+from app.api.v1 import investigation_packs as routes
+from app.api.v1.schemas.investigation_pack import (InvestigationPackCreate,
+                                                   InvestigationPackUpdate,
+                                                   PackPreviewRequest)
+from app.models.group import Group, GroupMember
+from app.models.investigation_pack import (InvestigationPack,
+                                           InvestigationPackVersion)
+from app.services.investigation_pack_resolver import (resolve_packs,
+                                                      resolve_selected)
 from fastapi import HTTPException
 from sqlalchemy import select
 from starlette.requests import Request
 
-import app.models  # noqa: F401 - registers every table on Base.metadata
-from app.api.v1 import investigation_packs as routes
-from app.api.v1.schemas.investigation_pack import (
-    InvestigationPackCreate,
-    InvestigationPackUpdate,
-    PackPreviewRequest,
-)
-from app.models.group import Group, GroupMember
-from app.models.investigation_pack import InvestigationPack, InvestigationPackVersion
-from app.services.investigation_pack_resolver import resolve_packs, resolve_selected
-
-from .test_investigation_pack_resolver_postgres import _temp_database, _user, _virustotal
+from .test_investigation_pack_resolver_postgres import (_temp_database, _user,
+                                                        _virustotal)
 
 pytestmark = pytest.mark.integration
 
@@ -149,7 +149,11 @@ async def test_a_config_colleague_edits_it_and_each_changed_method_is_a_version(
 
         longer = {"steps": [*METHOD["steps"], {"key": "web", "label": "Search", "sources": [{"kind": "web_search"}]}]}
         changed = await routes.update_investigation_pack(
-            created.id, _update_body(name="Renamed", definition=longer, commit_message="add search"), _request(), colleague, db
+            created.id,
+            _update_body(name="Renamed", definition=longer, commit_message="add search"),
+            _request(),
+            colleague,
+            db,
         )
         assert changed.version_number == 2
         versions = await routes.list_investigation_pack_versions(created.id, me, db)
@@ -251,7 +255,11 @@ async def test_the_preview_says_what_this_caller_would_run():
             PackPreviewRequest(subject="x.com", pack_id=created.id), keyless, db
         )
         assert mine.subject_type == "domain"
-        assert {a.slug: a.servable for a in mine.actions} == {"step:check": False, "step:map": True, "write_report": True}
+        assert {a.slug: a.servable for a in mine.actions} == {
+            "step:check": False,
+            "step:map": True,
+            "write_report": True,
+        }
         assert {a.slug: a.servable for a in theirs.actions}["step:map"] is False
         assert theirs.reachable is False
         draft = await routes.preview_investigation_pack(
@@ -267,7 +275,11 @@ async def test_a_built_in_pack_duplicates_into_a_private_copy():
         copy = await routes.duplicate_builtin_pack("disinfo-infrastructure", _request(), me, db)
         assert copy.name == "Disinformation infrastructure (copy)"
         assert copy.user_id == str(me.id) and copy.is_company_managed is False
-        assert [s["key"] for s in copy.definition["steps"]][:3] == ["check_opencti", "qualify_seed", "map_infrastructure"]
+        assert [s["key"] for s in copy.definition["steps"]][:3] == [
+            "check_opencti",
+            "qualify_seed",
+            "map_infrastructure",
+        ]
         assert copy.slug in await resolve_packs(db, me)
         with pytest.raises(HTTPException) as unknown:
             await routes.duplicate_builtin_pack("gone", _request(), me, db)
@@ -307,7 +319,9 @@ async def test_deleting_a_user_or_a_group_takes_their_grants_off_a_pack():
             db=db,
             after_commit=AfterCommit(),
         )
-        row = (await db.execute(select(InvestigationPack).where(InvestigationPack.id == uuid.UUID(created.id)))).scalar_one()
+        row = (
+            await db.execute(select(InvestigationPack).where(InvestigationPack.id == uuid.UUID(created.id)))
+        ).scalar_one()
         await db.refresh(row)
         assert (row.shared_user_ids, row.shared_user_permissions) == (None, None)
         assert not row.shared_group_ids and not row.shared_group_permissions
@@ -416,10 +430,14 @@ async def test_two_saves_and_a_restore_at_once_each_get_their_own_version():
 
         async with sessions() as db:
             numbers = (
-                await db.execute(
-                    select(InvestigationPackVersion.version_number).where(
-                        InvestigationPackVersion.pack_id == uuid.UUID(created.id)
+                (
+                    await db.execute(
+                        select(InvestigationPackVersion.version_number).where(
+                            InvestigationPackVersion.pack_id == uuid.UUID(created.id)
+                        )
                     )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             assert sorted(numbers) == [1, 2, 3, 4]

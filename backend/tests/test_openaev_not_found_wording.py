@@ -12,12 +12,9 @@ import json
 
 import httpx
 import pytest
-
 from app.integrations.http import format_http_error, is_not_found_error
 from app.integrations.providers.openaev._common import (
-    _annotate_cross_tenant_404,
-    _annotate_not_found,
-)
+    _annotate_cross_tenant_404, _annotate_not_found)
 from tests.test_openaev_package_tools import _build, _FakeResp, _run
 
 

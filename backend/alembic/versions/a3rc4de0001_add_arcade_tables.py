@@ -16,10 +16,9 @@ Create Date: 2026-09-26 12:00:00.000000
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-from sqlalchemy.dialects import postgresql
-
 from alembic import op
 from app.core.migration_ddl import set_lock_timeout
+from sqlalchemy.dialects import postgresql
 
 revision: str = "a3rc4de0001"
 # NOT a constant: must always be main's CURRENT head, re-pointed whenever main
@@ -46,8 +45,7 @@ def _has_table(conn, name: str) -> bool:
     return bool(
         conn.execute(
             sa.text(
-                "SELECT 1 FROM information_schema.tables "
-                "WHERE table_schema = current_schema() AND table_name = :n"
+                "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = :n"
             ),
             {"n": name},
         ).scalar()
@@ -57,10 +55,7 @@ def _has_table(conn, name: str) -> bool:
 def _has_index(conn, name: str) -> bool:
     return bool(
         conn.execute(
-            sa.text(
-                "SELECT 1 FROM pg_indexes "
-                "WHERE schemaname = current_schema() AND indexname = :n"
-            ),
+            sa.text("SELECT 1 FROM pg_indexes WHERE schemaname = current_schema() AND indexname = :n"),
             {"n": name},
         ).scalar()
     )
@@ -101,25 +96,13 @@ def upgrade() -> None:
             sa.Column("kills", sa.Integer(), nullable=False, server_default=sa.text("0")),
             sa.Column("shots", sa.Integer(), nullable=False, server_default=sa.text("0")),
             sa.Column("hits", sa.Integer(), nullable=False, server_default=sa.text("0")),
-            sa.Column(
-                "ui_destroyed", sa.Integer(), nullable=False, server_default=sa.text("0")
-            ),
+            sa.Column("ui_destroyed", sa.Integer(), nullable=False, server_default=sa.text("0")),
             sa.Column("bosses", sa.Integer(), nullable=False, server_default=sa.text("0")),
-            sa.Column(
-                "max_combo", sa.Integer(), nullable=False, server_default=sa.text("0")
-            ),
-            sa.Column(
-                "ufo_kills", sa.Integer(), nullable=False, server_default=sa.text("0")
-            ),
-            sa.Column(
-                "duration_ms", sa.Integer(), nullable=False, server_default=sa.text("0")
-            ),
-            sa.Column(
-                "mode", sa.String(16), nullable=False, server_default=sa.text("'wait'")
-            ),
-            sa.Column(
-                "ranked", sa.Boolean(), nullable=False, server_default=sa.text("true")
-            ),
+            sa.Column("max_combo", sa.Integer(), nullable=False, server_default=sa.text("0")),
+            sa.Column("ufo_kills", sa.Integer(), nullable=False, server_default=sa.text("0")),
+            sa.Column("duration_ms", sa.Integer(), nullable=False, server_default=sa.text("0")),
+            sa.Column("mode", sa.String(16), nullable=False, server_default=sa.text("'wait'")),
+            sa.Column("ranked", sa.Boolean(), nullable=False, server_default=sa.text("true")),
             sa.Column(
                 "created_at",
                 sa.DateTime(timezone=True),
@@ -140,9 +123,7 @@ def upgrade() -> None:
                 primary_key=True,
             ),
             sa.Column("callsign", sa.String(3), nullable=True),
-            sa.Column(
-                "hidden", sa.Boolean(), nullable=False, server_default=sa.text("false")
-            ),
+            sa.Column("hidden", sa.Boolean(), nullable=False, server_default=sa.text("false")),
             sa.Column("achievements", postgresql.JSON(), nullable=True),
             sa.Column(
                 "created_at",

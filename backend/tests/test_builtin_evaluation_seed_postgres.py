@@ -14,19 +14,20 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-import pytest
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
-from app.evaluations.seed import SEED_FILE_PREFIX, seed_builtin_datasets, seed_builtin_evaluations
+import pytest
+from app.evaluations.seed import (SEED_FILE_PREFIX, seed_builtin_datasets,
+                                  seed_builtin_evaluations)
 from app.models.agent import Agent
 from app.models.dataset import Dataset, DatasetEntry, EvaluationDataset
-from app.models.evaluation import Evaluation, EvaluationAgent, EvaluationResult, EvaluationRun
+from app.models.evaluation import (Evaluation, EvaluationAgent,
+                                   EvaluationResult, EvaluationRun)
 from app.models.file_attachment import FileAttachment
 from app.models.user import User
 from app.services.evaluation import dataset_versioning
 from app.services.evaluation.launch import check_launchable
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -458,10 +459,18 @@ async def test_a_copilot_boot_links_the_benchmark_to_its_agent_and_an_xtm_one_bo
         async with sessions() as session:
             assert await seed_builtin_evaluations(session, platform_mode="copilot") == 1
         async with sessions() as session:
-            evaluation = (await session.execute(select(Evaluation).where(Evaluation.slug == "ocr-benchmark"))).scalar_one()
+            evaluation = (
+                await session.execute(select(Evaluation).where(Evaluation.slug == "ocr-benchmark"))
+            ).scalar_one()
             linked = (
-                await session.execute(select(EvaluationAgent.agent_id).where(EvaluationAgent.evaluation_id == evaluation.id))
-            ).scalars().all()
+                (
+                    await session.execute(
+                        select(EvaluationAgent.agent_id).where(EvaluationAgent.evaluation_id == evaluation.id)
+                    )
+                )
+                .scalars()
+                .all()
+            )
         assert linked == [transcriber_id]
 
         # An xtm_one boot runs the agent seed whatever the evaluation flag: the
@@ -474,8 +483,14 @@ async def test_a_copilot_boot_links_the_benchmark_to_its_agent_and_an_xtm_one_bo
                 await session.execute(select(Agent.id).where(Agent.slug == "ocr-benchmark-transcriber"))
             ).scalar_one()
             still_linked = (
-                await session.execute(select(EvaluationAgent.agent_id).where(EvaluationAgent.evaluation_id == evaluation.id))
-            ).scalars().all()
+                (
+                    await session.execute(
+                        select(EvaluationAgent.agent_id).where(EvaluationAgent.evaluation_id == evaluation.id)
+                    )
+                )
+                .scalars()
+                .all()
+            )
         assert kept == transcriber_id
         assert still_linked == [transcriber_id]
 
@@ -709,4 +724,3 @@ async def test_two_writers_cutting_at_once_cut_one_version(storage):
         await asyncio.gather(_cut(), _cut())
         async with sessions() as session:
             assert (await _dataset(session)).current_version == 2
-

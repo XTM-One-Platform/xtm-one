@@ -27,7 +27,6 @@ from collections.abc import Sequence
 from typing import Any
 
 import sqlalchemy as sa
-
 from alembic import op
 from app.core.migration_ddl import set_lock_timeout
 
@@ -145,7 +144,9 @@ def _move(old: str, new: str) -> None:
             if renamed is None:
                 continue
             conn.execute(
-                sa.text("UPDATE organization_context_proposals SET proposals = CAST(:proposals AS jsonb) WHERE id = :id"),
+                sa.text(
+                    "UPDATE organization_context_proposals SET proposals = CAST(:proposals AS jsonb) WHERE id = :id"
+                ),
                 {"proposals": json.dumps(renamed), "id": row_id},
             )
 

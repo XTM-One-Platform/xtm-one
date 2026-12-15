@@ -40,20 +40,14 @@ import statistics
 import uuid
 from typing import Any
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.dataset import EvaluationDataset
 from app.models.dataset_version import DatasetVersion, DatasetVersionEntry
-from app.models.evaluation import (
-    EXTERNAL_KIND_IMPORTED_ANSWERS,
-    Evaluation,
-    EvaluationAgent,
-    EvaluationExternalSubject,
-    EvaluationResult,
-    EvaluationRun,
-)
+from app.models.evaluation import (EXTERNAL_KIND_IMPORTED_ANSWERS, Evaluation,
+                                   EvaluationAgent, EvaluationExternalSubject,
+                                   EvaluationResult, EvaluationRun)
 from app.models.training import TrainingJob
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 SUBJECTS: tuple[str, ...] = ("fine_tuned", "base")
 #: Longest answer kept, in characters: a runaway generation is cut, not stored whole.
@@ -234,8 +228,12 @@ async def import_held_out(db: AsyncSession, job: TrainingJob, answer_error: str 
         job.held_out_scoring = {"status": "unanswered", "error": reason[:2000]}
         return False
     from app.services.evaluation import dataset_versioning
-    from app.services.evaluation.imported_answers import ImportedAnswer, ImportRefusedError, import_answers
-    from app.services.evaluation.launch import LaunchRefusedError, check_dataset_families, check_family
+    from app.services.evaluation.imported_answers import (ImportedAnswer,
+                                                          ImportRefusedError,
+                                                          import_answers)
+    from app.services.evaluation.launch import (LaunchRefusedError,
+                                                check_dataset_families,
+                                                check_family)
 
     try:
         evaluation = await db.get(Evaluation, job.evaluation_id)

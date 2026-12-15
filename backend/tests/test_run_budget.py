@@ -22,17 +22,11 @@ from datetime import date
 from decimal import Decimal
 
 import pytest
-
 from app.services.tracing.cost_calculator import ModelPrice
-from app.tools.run_budget import (
-    DEFAULT_FINAL_ANSWER_RESERVE,
-    BudgetDimension,
-    BudgetFallbackModel,
-    RunBudget,
-    budget_configured,
-    build_run_budget,
-    count_usage_tokens,
-)
+from app.tools.run_budget import (DEFAULT_FINAL_ANSWER_RESERVE,
+                                  BudgetDimension, BudgetFallbackModel,
+                                  RunBudget, budget_configured,
+                                  build_run_budget, count_usage_tokens)
 
 
 def _price(input_per_1m: str = "3", output_per_1m: str = "15") -> ModelPrice:
@@ -68,9 +62,7 @@ class _FakeClock:
 
 def test_all_zero_limits_is_inactive():
     """Every dimension at 0 (the default) means "no budget"."""
-    budget = RunBudget(
-        max_cost_usd=0, max_total_tokens=0, max_tool_calls=0, max_duration_seconds=0
-    )
+    budget = RunBudget(max_cost_usd=0, max_total_tokens=0, max_tool_calls=0, max_duration_seconds=0)
     assert budget.active is False
     assert budget.check() is None
     assert budget.describe_limits() == "disabled"
@@ -326,9 +318,7 @@ def test_a_total_above_its_split_debits_the_difference_at_the_higher_rate():
     """xAI leaves reasoning tokens out of ``completion_tokens`` but counts them
     in ``total_tokens``: pricing the split alone debited them nothing."""
     budget = RunBudget(max_cost_usd=10.0, price=_price("3", "15"))
-    budget.record_llm_usage(
-        {"prompt_tokens": 100_000, "completion_tokens": 10_000, "total_tokens": 210_000}
-    )
+    budget.record_llm_usage({"prompt_tokens": 100_000, "completion_tokens": 10_000, "total_tokens": 210_000})
     # $0.30 in + $0.15 out, plus the 100k tokens only the total reports at $15.
     assert budget.spent_cost_usd == Decimal("1.95")
     assert budget.spent_tokens == 210_000
@@ -339,9 +329,7 @@ def test_the_split_is_read_the_way_calculate_costs_reads_it():
     ``input_tokens`` hides ``prompt_tokens`` from the formula, so this call is
     not priced and its total must be estimated rather than debited $0."""
     budget = RunBudget(max_cost_usd=10.0, price=_price("3", "15"))
-    budget.record_llm_usage(
-        {"input_tokens": 0, "prompt_tokens": 500_000, "total_tokens": 500_000}
-    )
+    budget.record_llm_usage({"input_tokens": 0, "prompt_tokens": 500_000, "total_tokens": 500_000})
     assert budget.spent_cost_usd == Decimal("7.5")
 
 
@@ -411,13 +399,9 @@ def _cheap_fallback(*, per_1m: str = "0.3", model_id: str = "cheap-model"):
 
 def _exhausted_cost_budget(**kwargs) -> tuple[RunBudget, object]:
     """A budget whose next 100K-token call no longer fits at $3/$15 per 1M."""
-    budget = RunBudget(
-        max_cost_usd=0.5, price=_price(), final_answer_reserve_fraction=0.0, **kwargs
-    )
+    budget = RunBudget(max_cost_usd=0.5, price=_price(), final_answer_reserve_fraction=0.0, **kwargs)
     budget.record_llm_usage({"input_tokens": 100_000, "output_tokens": 10_000})
-    violation = budget.can_afford(
-        estimated_input_tokens=20_000, max_output_tokens=8_000
-    )
+    violation = budget.can_afford(estimated_input_tokens=20_000, max_output_tokens=8_000)
     assert violation is not None and violation.dimension is BudgetDimension.COST
     return budget, violation
 
@@ -426,24 +410,14 @@ def test_no_fallback_means_no_downgrade():
     """Without a configured fallback the refusal stands."""
     budget, violation = _exhausted_cost_budget()
     assert budget.fallback_available is False
-    assert (
-        budget.can_downgrade(
-            violation, estimated_input_tokens=20_000, max_output_tokens=8_000
-        )
-        is False
-    )
+    assert budget.can_downgrade(violation, estimated_input_tokens=20_000, max_output_tokens=8_000) is False
 
 
 def test_cost_refusal_degrades_when_the_fallback_can_pay():
     """The same reservation, re-priced at the fallback's rates, fits."""
     budget, violation = _exhausted_cost_budget(fallback=_cheap_fallback())
     assert budget.fallback_available is True
-    assert (
-        budget.can_downgrade(
-            violation, estimated_input_tokens=20_000, max_output_tokens=8_000
-        )
-        is True
-    )
+    assert budget.can_downgrade(violation, estimated_input_tokens=20_000, max_output_tokens=8_000) is True
 
 
 def test_only_cost_can_degrade():
@@ -458,57 +432,31 @@ def test_only_cost_can_degrade():
         final_answer_reserve_fraction=0.0,
     )
     budget.record_llm_usage({"input_tokens": 45_000, "output_tokens": 1_000})
-    token_violation = budget.can_afford(
-        estimated_input_tokens=20_000, max_output_tokens=8_000
-    )
+    token_violation = budget.can_afford(estimated_input_tokens=20_000, max_output_tokens=8_000)
     assert token_violation is not None
     assert token_violation.dimension is BudgetDimension.TOKENS
-    assert (
-        budget.can_downgrade(
-            token_violation, estimated_input_tokens=20_000, max_output_tokens=8_000
-        )
-        is False
-    )
+    assert budget.can_downgrade(token_violation, estimated_input_tokens=20_000, max_output_tokens=8_000) is False
 
     budget.record_tool_calls(2)
     tool_violation = budget.check()
     assert tool_violation is not None
     assert tool_violation.dimension is BudgetDimension.TOOL_CALLS
-    assert (
-        budget.can_downgrade(
-            tool_violation, estimated_input_tokens=0, max_output_tokens=10
-        )
-        is False
-    )
+    assert budget.can_downgrade(tool_violation, estimated_input_tokens=0, max_output_tokens=10) is False
 
 
 def test_a_fallback_with_no_price_cannot_decide_a_downgrade():
     """With no price row there is no way to know the call is cheaper on it, so
     cost enforcement stays closed rather than guessing (fail-open applies to
     *enforcement*, never to spending more)."""
-    budget, violation = _exhausted_cost_budget(
-        fallback=BudgetFallbackModel(model_id="cheap-model", price=None)
-    )
+    budget, violation = _exhausted_cost_budget(fallback=BudgetFallbackModel(model_id="cheap-model", price=None))
     assert budget.fallback_available is False
-    assert (
-        budget.can_downgrade(
-            violation, estimated_input_tokens=20_000, max_output_tokens=8_000
-        )
-        is False
-    )
+    assert budget.can_downgrade(violation, estimated_input_tokens=20_000, max_output_tokens=8_000) is False
 
 
 def test_a_fallback_that_is_also_too_expensive_does_not_degrade():
     """Repricing is a real check, not a rubber stamp."""
-    budget, violation = _exhausted_cost_budget(
-        fallback=_cheap_fallback(per_1m="15")
-    )
-    assert (
-        budget.can_downgrade(
-            violation, estimated_input_tokens=20_000, max_output_tokens=8_000
-        )
-        is False
-    )
+    budget, violation = _exhausted_cost_budget(fallback=_cheap_fallback(per_1m="15"))
+    assert budget.can_downgrade(violation, estimated_input_tokens=20_000, max_output_tokens=8_000) is False
 
 
 def test_commit_reprices_the_rest_of_the_run():
@@ -531,10 +479,7 @@ def test_commit_reprices_the_rest_of_the_run():
     assert budget.spent_cost_usd - spent_before == Decimal("0.6")
 
     # And the call that was refused is now affordable, priced cheaply.
-    assert (
-        budget.estimate_call_cost(input_tokens=1_000_000, output_tokens=0)
-        == Decimal("0.3")
-    )
+    assert budget.estimate_call_cost(input_tokens=1_000_000, output_tokens=0) == Decimal("0.3")
 
 
 def test_one_downgrade_per_run_not_a_ladder():
@@ -544,12 +489,7 @@ def test_one_downgrade_per_run_not_a_ladder():
     budget, violation = _exhausted_cost_budget(fallback=_cheap_fallback())
     budget.commit_downgrade(violation)
     assert budget.fallback_available is False
-    assert (
-        budget.can_downgrade(
-            violation, estimated_input_tokens=20_000, max_output_tokens=8_000
-        )
-        is False
-    )
+    assert budget.can_downgrade(violation, estimated_input_tokens=20_000, max_output_tokens=8_000) is False
     with pytest.raises(RuntimeError):
         budget.commit_downgrade(violation)
 
@@ -573,9 +513,7 @@ def test_the_final_gate_can_also_degrade():
         final_answer_reserve_fraction=0.1,
     )
     budget.record_llm_usage({"input_tokens": 150_000, "output_tokens": 2_000})
-    final_violation = budget.can_afford(
-        estimated_input_tokens=20_000, max_output_tokens=8_000, final=True
-    )
+    final_violation = budget.can_afford(estimated_input_tokens=20_000, max_output_tokens=8_000, final=True)
     assert final_violation is not None
     assert (
         budget.can_downgrade(
@@ -703,9 +641,7 @@ async def test_the_model_downgrade_is_opt_in(_budget_settings, monkeypatch):
         resolved.append(current_model)
         return object(), "cheap-model"
 
-    monkeypatch.setattr(
-        "app.llm.router.resolve_fallback_model_provider", _fake_target
-    )
+    monkeypatch.setattr("app.llm.router.resolve_fallback_model_provider", _fake_target)
 
     async def _fake_price(db, *, model_id, provider):
         return _price()
@@ -736,18 +672,14 @@ async def test_a_fallback_without_pricing_is_not_offered(_budget_settings, monke
     async def _no_price(db, *, model_id, provider):
         return None
 
-    monkeypatch.setattr(
-        "app.llm.router.resolve_fallback_model_provider", _fake_target
-    )
+    monkeypatch.setattr("app.llm.router.resolve_fallback_model_provider", _fake_target)
     monkeypatch.setattr(rb, "resolve_budget_price", _no_price)
 
     assert await rb.resolve_budget_fallback(None, current_model="m") is None
 
 
 @pytest.mark.asyncio
-async def test_for_run_resolves_a_fallback_only_for_a_priced_cost_budget(
-    _budget_settings, monkeypatch
-):
+async def test_for_run_resolves_a_fallback_only_for_a_priced_cost_budget(_budget_settings, monkeypatch):
     """A token/tool-call/duration budget cannot benefit from a cheaper model,
     and neither can an unpriced cost budget — neither should pay for the
     lookup."""

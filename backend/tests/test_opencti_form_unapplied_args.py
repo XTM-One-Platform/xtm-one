@@ -7,9 +7,8 @@ answer as ignored and the action runs with the rest.
 
 from typing import Any
 
-import pytest
-
 import app.integrations.providers.opencti.ingestion as ingestion_mod
+import pytest
 from app.integrations.providers.opencti import build_tools
 from app.tools.base import CallableToolExecutor, ToolCall, ToolResult
 

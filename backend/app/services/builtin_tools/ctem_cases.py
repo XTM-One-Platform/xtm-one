@@ -31,8 +31,6 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.ctem_case import CASE_STATES, CLOSED_STATES
 from app.models.ctem_signal import TRIGGER_PATHS
 from app.services import ctem_copy_simulation as copy_sim
@@ -40,6 +38,7 @@ from app.services import ctem_remediation_decision as _rd
 from app.services.ctem_fixed_version import fixes_of_product
 from app.services.decision_ask import MAX_EFFECT_CHARS as _MAX_EFFECT_CHARS
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from ._shared import logger
 
@@ -298,11 +297,10 @@ async def find_case_owners(db: AsyncSession, query: str) -> dict[str, Any]:
     active people by name or email (``GET /users/directory?q=``), each capped. The acting
     person is kept, so "give it to me" resolves too. No role, membership or activity is answered.
     """
-    from sqlalchemy import func, or_, select
-
     from app.models.group import Group
     from app.models.user import User
     from app.services.global_search import escape_like
+    from sqlalchemy import func, or_, select
 
     like_escape = "\\"  # the escape character escape_like writes
     term = f"%{escape_like(query.strip().lower())}%"
@@ -377,7 +375,8 @@ async def resolve_case_id(
         ids = ", ".join(str(m.case_id) for m in merged)
         return None, f"case_id {case_id!r} matches several merged cases: {ids}. Pass the full id."
     # A deleted case's prefix answers its tombstone (#2880), as its full id does (#2328).
-    from app.services.ctem_case_delete import deleted_case_answer, deleted_with_prefix
+    from app.services.ctem_case_delete import (deleted_case_answer,
+                                               deleted_with_prefix)
 
     deleted = await deleted_with_prefix(db, str(case_id or ""))
     if len(deleted) == 1:
@@ -571,10 +570,10 @@ async def _write_failed(exc: BaseException, case_id: object, what: str) -> str:
     busy and retryable (naming the source recompute when it is the holder, #4592); any other
     failure keeps the generic answer and names whether the database or something else failed, so a caller never guesses a cause.
     """
-    from sqlalchemy.exc import SQLAlchemyError
-
-    from app.core.db_availability import POOL_BUSY_WRITE_ANSWER, is_pool_timeout
+    from app.core.db_availability import (POOL_BUSY_WRITE_ANSWER,
+                                          is_pool_timeout)
     from app.services import ctem_cases_store as store
+    from sqlalchemy.exc import SQLAlchemyError
 
     if store.is_lock_wait(exc):
         return await store.busy_answer_now(case_id)
@@ -1163,7 +1162,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     offset=0,
                 )
                 rows = matching[start : start + page_size]
-                from app.services import ctem_case_version_history as version_history
+                from app.services import \
+                    ctem_case_version_history as version_history
 
                 # Issues that name no asset: the inventory count, else "unknown" with its reason (#1694).
                 history = await store.events_of(db, [uuid.UUID(row["id"]) for row in rows])
@@ -1219,7 +1219,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     return why
                 shown = await _shown(db, wanted, org_id, vertical)
                 if shown is None:
-                    from app.services.ctem_case_delete import deleted_case_answer
+                    from app.services.ctem_case_delete import \
+                        deleted_case_answer
 
                     # A deleted case says so, from its audit row (#2328): never a bare miss.
                     return await deleted_case_answer(db, wanted) or await missing_case_answer(
@@ -1231,7 +1232,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 # what a proposal may claim from them (#1472): blind when unknown.
                 running = await case_versions.for_case(db, shown[0])
                 if running is not None:
-                    from app.services import ctem_case_version_history as version_history
+                    from app.services import \
+                        ctem_case_version_history as version_history
                     from app.services import ctem_cases_store as store
 
                     # The asset count agrees with the running versions this read serves (#2225).
@@ -1342,7 +1344,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         if expected_state and expected_state not in _STATES:
             return f"Unknown expected_state {expected_state!r}: one of {', '.join(_STATES)}."
         if request_loop and not reason.strip():
-            return "Refused: request_loop needs a reason (what changed, e.g. an approved re-scope). Nothing was changed."
+            return (
+                "Refused: request_loop needs a reason (what changed, e.g. an approved re-scope). Nothing was changed."
+            )
         bad_id = case_id_shape_error(case_id)
         if bad_id:
             return bad_id
@@ -1415,10 +1419,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 unchanged: list[str] = []
                 if isinstance(gate, dict) and str(gate.get("outcome") or "") in ("waited", "passed_automatically"):
                     from app.services.ctem_gate_order import (
-                        close_at_scoping_refusal,
-                        evidence_pending_refusal,
-                        open_evidence_requests,
-                    )
+                        close_at_scoping_refusal, evidence_pending_refusal,
+                        open_evidence_requests)
 
                     # #2798: the end-of-loop close is never the scoping close, and a case waiting on an
                     # evidence request goes to no close gate; nothing is written.
@@ -1426,7 +1428,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     order_refusal = close_at_scoping_refusal(gate_key, case.state, {str(e.kind) for e in before})
                     if not order_refusal:
                         pending = open_evidence_requests(before)
-                        if isinstance(evidence_request, dict) and str(evidence_request.get("status") or "") == "answered":
+                        if (
+                            isinstance(evidence_request, dict)
+                            and str(evidence_request.get("status") or "") == "answered"
+                        ):
                             # The request this same call answers no longer holds the close.
                             answered = " ".join(str(evidence_request.get("what") or "").lower().split())
                             pending = [p for p in pending if " ".join(p.lower().split()) != answered]
@@ -1487,7 +1492,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 if team_id is not None:
                     # The API's rule (#5246, #5271): a team with an active manager or member, one of
                     # whom sees the case's issues; it owns the case alone, the person cleared.
-                    from app.api.v1.ctem_cases import NO_ACTIVE_MEMBER_MESSAGE, check_team_sees
+                    from app.api.v1.ctem_cases import (
+                        NO_ACTIVE_MEMBER_MESSAGE, check_team_sees)
                     from app.services import ctem_case_owner as owner_of
 
                     team = await owner_of.team_of(db, team_id)
@@ -1597,7 +1603,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     ):
                         unchanged.append("request_loop")
                 if threat_package is not None:
-                    from app.services import ctem_threat_package_live as package_live
+                    from app.services import \
+                        ctem_threat_package_live as package_live
 
                     # A Grouping page is recorded only once the Grouping is in OpenCTI's live
                     # graph, read with the acting user's own access (#1547), and only once the
@@ -1615,7 +1622,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         db, case, threat_package, view_of.threat_package_of(history), actor=agent_id
                     )
                 if scenario is not None:
-                    from app.services import ctem_validation_scenario as case_scenario
+                    from app.services import \
+                        ctem_validation_scenario as case_scenario
 
                     history = (await store.events_of(db, [case.id])).get(case.id, [])
                     case_scenario.record_scenario(
@@ -1777,7 +1785,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 # the events this call writes are both taken from it, so the post-commit read stays the
                 # only other history read and its failure never fails the answer (#2473).
                 history_before: list[Any] | None = None
-                from app.services import ctem_validation_scenario as scenario_mod
+                from app.services import \
+                    ctem_validation_scenario as scenario_mod
 
                 if scenario_mod.runs_scenario(provider):
                     from app.services import ctem_cases_store as scenario_store
@@ -1910,7 +1919,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         f"observed_at {newest.get('observed_at')} read from the reference; pass observed_at "
                         "when the source states it"
                     )
-                from app.services.ctem_execution_failure_link import open_failure_ids
+                from app.services.ctem_execution_failure_link import \
+                    open_failure_ids
 
                 try:
                     faults = await open_failure_ids(db, case.id)
@@ -2216,11 +2226,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         The decision's transaction is rolled back, so without it the case reads as
         waiting on nothing. Best effort: ``False`` when the note itself fails.
         """
-        from sqlalchemy.exc import SQLAlchemyError
-
         from app.core.database import async_session
         from app.services import ctem_case_loop as case_loop
         from app.services import ctem_remediation_decision as decision_rules
+        from sqlalchemy.exc import SQLAlchemyError
 
         # A refusal a person can read is quoted; any other failure is named by its class only.
         why = str(exc).strip() if type(exc) is ValueError else ""
@@ -2240,7 +2249,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
 
     async def _opencrq_readable(db: AsyncSession) -> bool:
         """Whether the acting user may read OpenCRQ figures (the option figures are left out otherwise)."""
-        from app.services.inventory.opencrq_primary_assets import _opencrq_connection
+        from app.services.inventory.opencrq_primary_assets import \
+            _opencrq_connection
 
         try:
             return not isinstance(await _opencrq_connection(db, str(scope)), str)
@@ -2259,7 +2269,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         """
         from app.services import ctem_case_routing
         from app.services import ctem_remediation_decision as decision_rules
-        from app.services.fleet_autonomy import effective_level, fleet_autonomy_for_run, gate_waits
+        from app.services.fleet_autonomy import (effective_level,
+                                                 fleet_autonomy_for_run,
+                                                 gate_waits)
         from app.services.fleet_runs import home_fleet_defaults_of
 
         owner = await ctem_case_routing.owner_view(db, case)
@@ -2326,11 +2338,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         Operators (``ctem_decision_routing``). A route that finds nobody keeps the routing of #1748: the CTEM
         decide groups for a company agent, ``None`` (the run's person) otherwise.
         """
-        from sqlalchemy import select
-
         from app.models.agent import Agent
         from app.services import ctem_access
         from app.services import ctem_decision_routing as decision_routing
+        from sqlalchemy import select
 
         if case is not None:
             route = await decision_routing.route_decision(db, case)
@@ -2364,6 +2375,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         from app.services import ctem_remediation_decision as decision_rules
         from app.services.company_managed_writes import agent_writer
         from app.services.work_item import create_work_item
+
         ask = decision_rules.decision_ask(
             case.title,
             parsed,
@@ -2688,7 +2700,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 if why:
                     return why
                 try:
-                    from app.services import ctem_stale_signal_rescope as caseless
+                    from app.services import \
+                        ctem_stale_signal_rescope as caseless
 
                     # #4283: the stale_asset signals that opened no case, first page (the route pages them).
                     signals = (
@@ -3269,7 +3282,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         else:
             if new:
                 # #5558: the joined case's cards filed before the join fold into the decision now.
-                from app.services.work_item_case_decision_fold import absorb_joined_case
+                from app.services.work_item_case_decision_fold import \
+                    absorb_joined_case
 
                 await absorb_joined_case(item.get("id"), change.get("case_id"))
         item["joined"] = new
@@ -3370,8 +3384,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         #5659: with a remediation the item is the fix (``<asset>:fix-<fingerprint>:<root cause>``), so the
         techniques of one asset sharing a root cause and a remediation are one card.
         """
-        from app.agents.openaev_detection_desk import CONFIGURATION_PREFIX, REMEDIATION_PREFIX
-        from app.services.ctem_detection_gap_merge import case_gap_item_key, fix_fingerprint
+        from app.agents.openaev_detection_desk import (CONFIGURATION_PREFIX,
+                                                       REMEDIATION_PREFIX)
+        from app.services.ctem_detection_gap_merge import (case_gap_item_key,
+                                                           fix_fingerprint)
 
         if decision_key.startswith(REMEDIATION_PREFIX) and not decision_key.startswith(CONFIGURATION_PREFIX):
             fix = fix_fingerprint(remediation) if asset and str(remediation or "").strip() else ""

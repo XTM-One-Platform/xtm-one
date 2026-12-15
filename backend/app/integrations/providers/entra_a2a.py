@@ -38,21 +38,14 @@ from __future__ import annotations
 import uuid
 
 import httpx
-from sqlalchemy import select
-
 from app.a2a.client.probe import outbound_probe as _outbound_probe
-from app.a2a.federation import (
-    EntraPinsError,
-    parse_entra_pins,
-    tenant_jwks_url,
-)
+from app.a2a.federation import (EntraPinsError, parse_entra_pins,
+                                tenant_jwks_url)
 from app.a2a.providers import ENTRA_A2A_PROVIDER, agents_binding
 from app.core.egress import egress_client
-from app.integrations.connectivity import (
-    ProbeContext,
-    ProbeResult,
-    register_connectivity,
-)
+from app.integrations.connectivity import (ProbeContext, ProbeResult,
+                                           register_connectivity)
+from sqlalchemy import select
 
 PROVIDER = ENTRA_A2A_PROVIDER
 
@@ -154,8 +147,7 @@ async def check_connectivity(ctx: ProbeContext) -> ProbeResult:
     if problem:
         return ProbeResult.failed(problem)
     reachable = (
-        f"Partner tenant {pins.tenant_id} is reachable "
-        f"({key_count} signing key{'' if key_count == 1 else 's'})."
+        f"Partner tenant {pins.tenant_id} is reachable ({key_count} signing key{'' if key_count == 1 else 's'})."
     )
 
     # The binding half needs the row; provider unit tests may call without it.
@@ -167,8 +159,7 @@ async def check_connectivity(ctx: ProbeContext) -> ProbeResult:
     bound = await agents_binding(ctx.db, ctx.integration.id, PROVIDER)
     if not bound:
         return ProbeResult.degraded(
-            f"{reachable} No agent binds this configuration yet — bind it "
-            "in an agent's Tools tab."
+            f"{reachable} No agent binds this configuration yet — bind it in an agent's Tools tab."
         )
 
     exposed = (
@@ -195,9 +186,7 @@ async def check_connectivity(ctx: ProbeContext) -> ProbeResult:
             "agents are enabled and have an owner, then re-save the binding "
             "in the agent's Tools tab to expose them."
         )
-    return ProbeResult.ok(
-        f"{reachable} {agents_part}, {len(exposed)} exposed." + _UNPROVABLE
-    )
+    return ProbeResult.ok(f"{reachable} {agents_part}, {len(exposed)} exposed." + _UNPROVABLE)
 
 
 register_connectivity(PROVIDER, check_connectivity)

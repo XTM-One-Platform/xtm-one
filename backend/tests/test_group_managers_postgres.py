@@ -17,13 +17,9 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 
+import app.models  # noqa: F401 - registers every mapper on Base.metadata
 import httpx
 import pytest
-from fastapi import FastAPI
-from sqlalchemy import select, text
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
-import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.api import deps
 from app.api.v1 import groups as groups_api
 from app.api.v1 import traces as traces_api
@@ -33,6 +29,9 @@ from app.models.audit_log import AuditLog
 from app.models.chat import Conversation
 from app.models.group import Group, GroupManager, GroupMember
 from app.models.user import User
+from fastapi import FastAPI
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import scratch_database
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
@@ -125,11 +124,16 @@ async def _platform() -> AsyncIterator[tuple[async_sessionmaker, dict[str, User]
                     },
                 )
             await session.commit()
-            yield db.sessions, people, {"success": success, "sales": sales}, {
-                "traces": traces,
-                "conversation_id": conversation.id,
-                "agents": {key: agent.id for key, agent in agents.items()},
-            }
+            yield (
+                db.sessions,
+                people,
+                {"success": success, "sales": sales},
+                {
+                    "traces": traces,
+                    "conversation_id": conversation.id,
+                    "agents": {key: agent.id for key, agent in agents.items()},
+                },
+            )
 
 
 @asynccontextmanager
@@ -180,9 +184,9 @@ async def test_a_manager_reads_the_analytics_of_their_groups_non_admin_members_o
         assert sum(item["total_cost"] for item in by_agent["items"]) == pytest.approx(_cost("alice", "bob"))
         assert {item["agent_name"] for item in by_agent["items"]} == {"Agent A", "Agent B"}
         # Whose each agent is: the admin's, whoever on the team ran it.
-        assert {(item["owner_email"], item["owner_name"], item["is_company_managed"]) for item in by_agent["items"]} == {
-            ("admin@example.test", "Admin", False)
-        }
+        assert {
+            (item["owner_email"], item["owner_name"], item["is_company_managed"]) for item in by_agent["items"]
+        } == {("admin@example.test", "Admin", False)}
         # Neither agent is hers to open: the rows are figures only.
         assert {(item["can_open"], item["agent_url"], item["agent_status"]) for item in by_agent["items"]} == {
             (False, None, "active")
@@ -195,9 +199,9 @@ async def test_a_manager_reads_the_analytics_of_their_groups_non_admin_members_o
         assert by_user["unattributed"] is None
 
         by_group = (await client.get("/api/v1/traces/analytics/cost-by-group", params={"period": "7d"})).json()
-        assert [(item["group_name"], item["member_count"], item["active_user_count"]) for item in by_group["items"]] == [
-            ("Customer Success", 2, 2)
-        ]
+        assert [
+            (item["group_name"], item["member_count"], item["active_user_count"]) for item in by_group["items"]
+        ] == [("Customer Success", 2, 2)]
 
         errors = (await client.get("/api/v1/traces/analytics/errors", params={"period": "7d", "limit": 100})).json()
         assert [item["error_message"] for item in errors["items"]] == ["provider timeout"]
@@ -236,10 +240,14 @@ async def test_a_manager_lists_and_opens_none_of_their_teams_traces_or_sessions(
 
         async with sessions() as session:
             reads = (
-                await session.execute(
-                    select(AuditLog).where(AuditLog.user_id == people["mia"].id, AuditLog.action == "break_glass")
+                (
+                    await session.execute(
+                        select(AuditLog).where(AuditLog.user_id == people["mia"].id, AuditLog.action == "break_glass")
+                    )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
         assert reads == []
 
 
@@ -284,7 +292,9 @@ async def test_an_admins_group_filter_counts_every_member():
         success = str(groups["success"].id)
         summary = await client.get("/api/v1/traces/analytics/summary", params={"period": "7d", "group_ids": success})
         assert summary.json()["total_cost"] == pytest.approx(_cost("alice", "bob", "ada"))
-        by_group = await client.get("/api/v1/traces/analytics/cost-by-group", params={"period": "7d", "group_ids": success})
+        by_group = await client.get(
+            "/api/v1/traces/analytics/cost-by-group", params={"period": "7d", "group_ids": success}
+        )
         assert [(item["group_name"], item["member_count"]) for item in by_group.json()["items"]] == [
             ("Customer Success", 3)
         ]

@@ -19,12 +19,9 @@ These tests pin the three properties that make the helper safe:
 from __future__ import annotations
 
 import pytest
-
-from app.core.migration_ddl import (
-    DEFAULT_INDEX_BUILD_TIMEOUT,
-    INDEX_CLEANUP_TIMEOUT,
-    create_index_concurrently,
-)
+from app.core.migration_ddl import (DEFAULT_INDEX_BUILD_TIMEOUT,
+                                    INDEX_CLEANUP_TIMEOUT,
+                                    create_index_concurrently)
 
 _INDEX = "ix_assignment_runs_failure_cause"
 _TABLE = "assignment_runs"
@@ -112,12 +109,8 @@ def test_invalid_leftover_is_dropped_before_the_rebuild():
 
     assert create_index_concurrently(conn, _INDEX, _TABLE, _DEFINITION) is True
 
-    drop_at = next(
-        i for i, s in enumerate(conn.statements) if s.startswith("DROP INDEX CONCURRENTLY")
-    )
-    create_at = next(
-        i for i, s in enumerate(conn.statements) if "CREATE INDEX CONCURRENTLY" in s
-    )
+    drop_at = next(i for i, s in enumerate(conn.statements) if s.startswith("DROP INDEX CONCURRENTLY"))
+    create_at = next(i for i, s in enumerate(conn.statements) if "CREATE INDEX CONCURRENTLY" in s)
     # Order matters: IF NOT EXISTS would match the corpse and skip the rebuild.
     assert drop_at < create_at
 

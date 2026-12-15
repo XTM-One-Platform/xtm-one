@@ -11,7 +11,6 @@ import importlib.util
 import json
 
 import pytest
-
 from app.services import google_chat_decision_cards as cards
 from tests.test_lab_seed_declarations import CHECKS, LAB, _services
 

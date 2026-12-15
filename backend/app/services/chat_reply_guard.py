@@ -133,8 +133,10 @@ def extend_turn(inbound_ids: list[str]) -> Turn | None:
     turn = _turn.get()
     if turn is None:
         return None
-    ids = list(dict.fromkeys([*turn.inbound_ids, *(str(i) for i in inbound_ids if i)]))[:MAX_INBOUND_IDS * 2]
-    extended = Turn(scope=turn.scope, run_id=turn.run_id, conversation_key=turn.conversation_key, inbound_ids=tuple(ids))
+    ids = list(dict.fromkeys([*turn.inbound_ids, *(str(i) for i in inbound_ids if i)]))[: MAX_INBOUND_IDS * 2]
+    extended = Turn(
+        scope=turn.scope, run_id=turn.run_id, conversation_key=turn.conversation_key, inbound_ids=tuple(ids)
+    )
     _turn.set(extended)
     return extended
 
@@ -168,7 +170,9 @@ class Claim:
         earlier = next(iter(self.answered_elsewhere.values()), {})
         ids = ", ".join(self.answered_elsewhere)
         when = earlier.get("at")
-        when_text = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(when)) if isinstance(when, (int, float)) else "earlier"
+        when_text = (
+            time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(when)) if isinstance(when, (int, float)) else "earlier"
+        )
         correction = (
             f"if the earlier answer needs a correction, edit it with {edit_tool}."
             if edit_tool
@@ -189,7 +193,9 @@ class Claim:
             for inbound_id in self.claimed:
                 await redis.expire(claim_key(self.turn.scope, inbound_id), CLAIM_TTL_SECONDS)
         except Exception as exc:
-            logger.warning("Chat reply guard: could not keep a claim (a duplicate may follow): %s", format_exception_message(exc))
+            logger.warning(
+                "Chat reply guard: could not keep a claim (a duplicate may follow): %s", format_exception_message(exc)
+            )
 
     async def release(self) -> None:
         """Give back the ids this send claimed (the send failed). Never raises."""
@@ -242,7 +248,10 @@ async def claim(channel: str, conversation_key: str, *, now: float | None = None
             if holder.get("run") and holder.get("run") != turn.run_id:
                 result.answered_elsewhere[inbound_id] = holder
     except Exception as exc:
-        logger.warning("Chat reply guard: could not claim the turn's inbound messages (replying unguarded): %s", format_exception_message(exc))
+        logger.warning(
+            "Chat reply guard: could not claim the turn's inbound messages (replying unguarded): %s",
+            format_exception_message(exc),
+        )
         await result.release()
         return Claim(channel=channel)
     if result.refused:

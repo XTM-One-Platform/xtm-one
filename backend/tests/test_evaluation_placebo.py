@@ -16,27 +16,21 @@ import math
 import uuid
 
 import pytest
-from pydantic import ValidationError
-
 from app.services import evaluation_placebo as placebo
-from app.services.evaluation_placebo import (
-    CHARACTER_MEASURER,
-    LENGTH_TOLERANCE,
-    PLACEBO_CORPUS_DIR,
-    LengthMeasurer,
-    PlaceboConfig,
-    PlaceboCorpus,
-    PlaceboLeakError,
-    PlaceboSource,
-    build_placebo,
-    detect_language,
-    distinctive_words,
-    imported_placebo_config,
-    load_placebo_corpora,
-    normalized_words,
-    parse_placebo_config,
-    placebo_mode_error,
-)
+from app.services.evaluation_placebo import (CHARACTER_MEASURER,
+                                             LENGTH_TOLERANCE,
+                                             PLACEBO_CORPUS_DIR,
+                                             LengthMeasurer, PlaceboConfig,
+                                             PlaceboCorpus, PlaceboLeakError,
+                                             PlaceboSource, build_placebo,
+                                             detect_language,
+                                             distinctive_words,
+                                             imported_placebo_config,
+                                             load_placebo_corpora,
+                                             normalized_words,
+                                             parse_placebo_config,
+                                             placebo_mode_error)
+from pydantic import ValidationError
 
 SKILL_ID = uuid.uuid4()
 FRENCH_PERSONA = (
@@ -88,7 +82,10 @@ def test_a_configuration_takes_its_defaults():
             {"targets": [{"kind": "skill", "skill_id": str(SKILL_ID)}, {"kind": "skill", "skill_id": str(SKILL_ID)}]},
             f"Duplicate placebo targets: skill:{SKILL_ID}",
         ),
-        ({"targets": [{"kind": "skills"}, {"kind": "skill", "skill_id": str(SKILL_ID)}]}, "already replaces every skill"),
+        (
+            {"targets": [{"kind": "skills"}, {"kind": "skill", "skill_id": str(SKILL_ID)}]},
+            "already replaces every skill",
+        ),
         ({"targets": [{"kind": "tools"}]}, "Input should be 'persona', 'prompts', 'skills' or 'skill'"),
         ({"targets": [{"kind": "persona"}], "trials_per_entry": 0}, "greater than or equal to 1"),
         ({"targets": [{"kind": "persona"}], "trials_per_entry": 31}, "less than or equal to 30"),
@@ -97,9 +94,18 @@ def test_a_configuration_takes_its_defaults():
         ({"targets": [{"kind": "persona"}], "custom_text": "x" * 20_001}, "at most 20000 characters"),
     ],
     ids=[
-        "no-target", "skill-without-id", "persona-with-id", "duplicate-persona", "duplicate-skill",
-        "skills-and-skill", "unknown-kind", "zero-trials", "too-many-trials", "unknown-field",
-        "too-many-targets", "custom-text-too-long",
+        "no-target",
+        "skill-without-id",
+        "persona-with-id",
+        "duplicate-persona",
+        "duplicate-skill",
+        "skills-and-skill",
+        "unknown-kind",
+        "zero-trials",
+        "too-many-trials",
+        "unknown-field",
+        "too-many-targets",
+        "custom-text-too-long",
     ],
 )
 def test_a_configuration_refuses(raw, message):

@@ -43,10 +43,11 @@ from itertools import pairwise
 from typing import Any
 
 import numpy as np
-
 from app.services.video_studio.double_frames import read_blend
 from app.services.video_studio.frame_owners import FrameOwners, cut_times
-from app.services.video_studio.render_checks import DOUBLE_IMAGE, FINDINGS, PASSED, SKIPPED, WARN, Finding, clock
+from app.services.video_studio.render_checks import (DOUBLE_IMAGE, FINDINGS,
+                                                     PASSED, SKIPPED, WARN,
+                                                     Finding, clock)
 
 #: The frames read around a cut: from two before its first frame to one after it.
 BEFORE, AFTER = 2, 1
@@ -151,7 +152,9 @@ def summary_line(cuts: dict) -> str | None:
     found = int(cuts.get("findings") or 0)
     if read:
         line += (
-            f", {found} frame{'s' if found != 1 else ''} of two scenes (listed below)" if found else ", no frame of two scenes"
+            f", {found} frame{'s' if found != 1 else ''} of two scenes (listed below)"
+            if found
+            else ", no frame of two scenes"
         )
     if skipped:
         why = sorted({str(s.get("why") or "") for s in skipped} - {""})
@@ -402,9 +405,13 @@ async def _read_joins(
         frames = [np.frombuffer(chunk, dtype=np.uint8).reshape(size[1], size[0]) for chunk in raw]
         scenes = [join.before, join.after]
         if len(frames) < BEFORE + AFTER + 1:
-            check.skipped.append({"frame": join.frame, "scenes": scenes, "why": "fewer frames decoded than the join needs"})
+            check.skipped.append(
+                {"frame": join.frame, "scenes": scenes, "why": "fewer frames decoded than the join needs"}
+            )
             continue
-        check.joins.append({"frame": join.frame, "seconds": round(max(0.0, join.frame / fps - offset), 3), "scenes": scenes})
+        check.joins.append(
+            {"frame": join.frame, "seconds": round(max(0.0, join.frame / fps - offset), 3), "scenes": scenes}
+        )
         if (finding := judge(join, frames, fps, offset=offset)) is not None:
             check.findings.append(finding)
     return check

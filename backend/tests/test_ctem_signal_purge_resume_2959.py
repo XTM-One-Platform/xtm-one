@@ -18,7 +18,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_signal_purge as purge
 from app.services import ctem_signal_refused as refused
 

@@ -18,7 +18,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_case_rescope as rescope
 from app.services import ctem_cases_source as cases_source
 from app.services import ctem_remediation_decision as remediation

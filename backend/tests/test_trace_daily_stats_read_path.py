@@ -7,21 +7,18 @@ from datetime import UTC, date, datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import select
-from sqlalchemy.dialects import postgresql
-
 from app.models.llm_trace import LLM_TRACE_SOURCES
 from app.services.tracing.latency_histogram import encode_histogram
-from app.services.tracing.read_store import (
-    PostgresTraceReadStore,
-    _LatencyCells,
-    _today_live_stats_query,
-    build_stats_filters,
-    combined_daily_stats_subquery,
-    daily_stats_visible_filter,
-    resolve_date_range,
-    unrolled_day_ranges,
-)
+from app.services.tracing.read_store import (PostgresTraceReadStore,
+                                             _LatencyCells,
+                                             _today_live_stats_query,
+                                             build_stats_filters,
+                                             combined_daily_stats_subquery,
+                                             daily_stats_visible_filter,
+                                             resolve_date_range,
+                                             unrolled_day_ranges)
+from sqlalchemy import select
+from sqlalchemy.dialects import postgresql
 
 
 def _filters(**overrides):
@@ -43,7 +40,9 @@ def _render(query) -> str:
                 dialect=postgresql.dialect(),
                 compile_kwargs={"literal_binds": True},
             )
-        ).lower().split()
+        )
+        .lower()
+        .split()
     )
 
 
@@ -192,9 +191,7 @@ def test_the_day_series_is_clamped_to_the_traced_days():
         "coalesce(cast(cast(timezone('utc', least("
     ) in rendered
     assert "cast('2026-09-27' as timestamp without time zone) + interval '1 day'))" in rendered
-    assert (
-        "least(cast('2026-09-27' as timestamp without time zone), cast(cast(timezone('utc', greatest("
-    ) in rendered
+    assert ("least(cast('2026-09-27' as timestamp without time zone), cast(cast(timezone('utc', greatest(") in rendered
     for source in LLM_TRACE_SOURCES:
         for direction in ("asc", "desc"):
             assert (

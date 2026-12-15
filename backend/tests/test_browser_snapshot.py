@@ -16,7 +16,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-
 from app.services import browser_tool
 from app.services.builtin_tools import build_browser_tool
 from app.tools.base import ToolCall

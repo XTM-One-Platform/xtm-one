@@ -32,42 +32,30 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.services.agentschema.corrections import (
-    ImportCorrection,
-    apply_corrections,
-    derive_corrections,
-)
-from app.services.agentschema.detect import (
-    AGENTSCHEMA_FORMAT,
-    FORMAT_LABELS,
-    NATIVE_FORMAT,
-    SUPPORTED_NATIVE_VERSIONS,
-    ImportFormat,
-    detect_format,
-    validate_native_bundle,
-)
-from app.services.agentschema.mapping import (
-    NATIVE_BUNDLE_VERSION,
-    PortabilityEntry,
-    PortabilityReport,
-    agentschema_to_native_bundle,
-    build_agentschema_document,
-    portability_report,
-)
-from app.services.agentschema.spec import (
-    AGENTSCHEMA_MAX_BYTES,
-    AGENTSCHEMA_METADATA_NAMESPACE,
-    AGENTSCHEMA_SPEC_VERSION,
-    AGENTSCHEMA_SUPPORTED_KIND,
-    AGENTSCHEMA_UPSTREAM_COMMIT,
-    NATIVE_BUNDLE_MAX_BYTES,
-    AgentSchemaError,
-    assert_valid_export,
-    dump_yaml,
-    parse_document,
-    schema_problems,
-    validate_import_document,
-)
+from app.services.agentschema.corrections import (ImportCorrection,
+                                                  apply_corrections,
+                                                  derive_corrections)
+from app.services.agentschema.detect import (AGENTSCHEMA_FORMAT, FORMAT_LABELS,
+                                             NATIVE_FORMAT,
+                                             SUPPORTED_NATIVE_VERSIONS,
+                                             ImportFormat, detect_format,
+                                             validate_native_bundle)
+from app.services.agentschema.mapping import (NATIVE_BUNDLE_VERSION,
+                                              PortabilityEntry,
+                                              PortabilityReport,
+                                              agentschema_to_native_bundle,
+                                              build_agentschema_document,
+                                              portability_report)
+from app.services.agentschema.spec import (AGENTSCHEMA_MAX_BYTES,
+                                           AGENTSCHEMA_METADATA_NAMESPACE,
+                                           AGENTSCHEMA_SPEC_VERSION,
+                                           AGENTSCHEMA_SUPPORTED_KIND,
+                                           AGENTSCHEMA_UPSTREAM_COMMIT,
+                                           NATIVE_BUNDLE_MAX_BYTES,
+                                           AgentSchemaError,
+                                           assert_valid_export, dump_yaml,
+                                           parse_document, schema_problems,
+                                           validate_import_document)
 
 __all__ = [
     "AGENTSCHEMA_FORMAT",
@@ -147,9 +135,7 @@ def _enforce_size(format_: ImportFormat, size: int) -> None:
         )
 
 
-def prepare_agent_import(
-    raw: bytes, *, filename: str | None = None
-) -> PreparedImport:
+def prepare_agent_import(raw: bytes, *, filename: str | None = None) -> PreparedImport:
     """Parse, detect, validate and normalize an agent import upload.
 
     The whole verification loop, in order: safe parse -> format detection ->
@@ -171,9 +157,7 @@ def prepare_agent_import(
     document, spec_notes = validate_import_document(parsed.data)
     notes.extend(spec_notes)
     bundle, warnings = agentschema_to_native_bundle(document)
-    return PreparedImport(
-        format=detected, bundle=bundle, notes=notes, warnings=warnings
-    )
+    return PreparedImport(format=detected, bundle=bundle, notes=notes, warnings=warnings)
 
 
 #: The verification stages :func:`check_agent_import` reports, in the order
@@ -229,17 +213,9 @@ def check_agent_import(raw: bytes, *, filename: str | None = None) -> ImportChec
     stages: list[ImportCheckStage] = []
 
     def _failed(key: str, err: AgentSchemaError) -> ImportCheck:
-        stages.append(
-            ImportCheckStage(
-                key=key, status="failed", problems=[err.message, *err.problems[:20]]
-            )
-        )
+        stages.append(ImportCheckStage(key=key, status="failed", problems=[err.message, *err.problems[:20]]))
         done = {stage.key for stage in stages}
-        stages.extend(
-            ImportCheckStage(key=k, status="skipped")
-            for k in IMPORT_CHECK_STAGES
-            if k not in done
-        )
+        stages.extend(ImportCheckStage(key=k, status="skipped") for k in IMPORT_CHECK_STAGES if k not in done)
         return ImportCheck(ok=False, stages=stages, format=detected)
 
     detected: ImportFormat | None = None
@@ -264,9 +240,7 @@ def check_agent_import(raw: bytes, *, filename: str | None = None) -> ImportChec
             return _failed("schema", err)
         stages.append(ImportCheckStage(key="schema", status="passed"))
         stages.append(ImportCheckStage(key="references", status="passed"))
-        return ImportCheck(
-            ok=True, stages=stages, format=detected, bundle=parsed.data, notes=notes
-        )
+        return ImportCheck(ok=True, stages=stages, format=detected, bundle=parsed.data, notes=notes)
 
     try:
         document, spec_notes = validate_import_document(parsed.data)

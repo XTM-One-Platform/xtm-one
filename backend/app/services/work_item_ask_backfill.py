@@ -49,7 +49,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.core.utils import format_exception_message
-from app.services.work_item_ask import normalize_ask, person_ask_missing, unreadable_reasons, with_source_links
+from app.services.work_item_ask import (normalize_ask, person_ask_missing,
+                                        unreadable_reasons, with_source_links)
 
 logger = logging.getLogger(__name__)
 
@@ -217,9 +218,8 @@ class BackfillReport:
 
 async def _waiting_items(db: Any) -> list[Any]:
     """The open items parked for a person, oldest first."""
-    from sqlalchemy import select
-
     from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
+    from sqlalchemy import select
 
     result = await db.execute(
         select(WorkItem)
@@ -230,9 +230,8 @@ async def _waiting_items(db: Any) -> list[Any]:
 
 
 async def _fleets_by_workspace(db: Any) -> dict[Any, str]:
-    from sqlalchemy import select
-
     from app.models.fleet import Fleet
+    from sqlalchemy import select
 
     rows = (await db.execute(select(Fleet.id, Fleet.workspace_id))).all()
     return {workspace: str(fleet_id) for fleet_id, workspace in rows if workspace is not None}
@@ -240,9 +239,8 @@ async def _fleets_by_workspace(db: Any) -> dict[Any, str]:
 
 async def _store(db: Any, item_id: Any, values: dict[str, Any]) -> bool:
     """A plain column write: no status, activity time or platform event; whether it landed."""
-    from sqlalchemy import update
-
     from app.models.work_item import WorkItem
+    from sqlalchemy import update
 
     result = await db.execute(
         update(WorkItem)

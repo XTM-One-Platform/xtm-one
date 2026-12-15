@@ -12,7 +12,6 @@ from __future__ import annotations
 import base64
 
 import pytest
-
 from app.integrations.providers import drata
 from app.integrations.providers.drata import _common as drata_common
 from app.tools.base import CallableToolExecutor, ToolCall
@@ -33,9 +32,7 @@ class _Resp:
 def _patch(monkeypatch, payload: dict, status_code: int = 200) -> list[dict]:
     calls: list[dict] = []
 
-    async def _fake_safe_request(
-        client, method, url, provider, action, *, expected_statuses=None, **kwargs
-    ):
+    async def _fake_safe_request(client, method, url, provider, action, *, expected_statuses=None, **kwargs):
         calls.append({"method": method, "url": url, "kwargs": kwargs})
         return _Resp(payload, status_code), None
 
@@ -62,8 +59,7 @@ def test_to_v1_base_url_drops_version_segment():
     # Drata's v1 API is the UNVERSIONED /public base (NOT /public/v1, which 404s).
     # The /v2 segment is dropped, not replaced.
     assert (
-        drata_common.to_v1_base_url("https://public-api.drata.com/public/v2")
-        == "https://public-api.drata.com/public"
+        drata_common.to_v1_base_url("https://public-api.drata.com/public/v2") == "https://public-api.drata.com/public"
     )
     # Trailing slash + EU host preserved.
     assert (
@@ -98,9 +94,7 @@ async def test_list_external_evidence_hits_v1_and_surfaces_ids(monkeypatch):
         },
     )
     executor = _build_executor()
-    result = await _call(
-        executor, "list_drata_control_external_evidence", {"control_id": 339}
-    )
+    result = await _call(executor, "list_drata_control_external_evidence", {"control_id": 339})
 
     assert result.is_error is False
     # v1 host + control-scoped path, page/limit pagination.
@@ -116,9 +110,7 @@ async def test_list_external_evidence_hits_v1_and_surfaces_ids(monkeypatch):
 async def test_list_external_evidence_requires_control_id(monkeypatch):
     calls = _patch(monkeypatch, {"data": [], "total": 0})
     executor = _build_executor()
-    result = await _call(
-        executor, "list_drata_control_external_evidence", {"control_id": 0}
-    )
+    result = await _call(executor, "list_drata_control_external_evidence", {"control_id": 0})
     assert "control_id" in result.content
     assert not calls
 
@@ -132,9 +124,7 @@ async def test_list_external_evidence_requires_control_id(monkeypatch):
 async def test_delete_external_evidence_hits_v1(monkeypatch):
     calls = _patch(monkeypatch, {"id": 454})
     executor = _build_executor()
-    result = await _call(
-        executor, "delete_drata_control_external_evidence", {"external_evidence_id": 454}
-    )
+    result = await _call(executor, "delete_drata_control_external_evidence", {"external_evidence_id": 454})
 
     assert result.is_error is False
     assert calls[0]["method"] == "delete"
@@ -146,9 +136,7 @@ async def test_delete_external_evidence_hits_v1(monkeypatch):
 async def test_delete_external_evidence_requires_id(monkeypatch):
     calls = _patch(monkeypatch, {})
     executor = _build_executor()
-    result = await _call(
-        executor, "delete_drata_control_external_evidence", {"external_evidence_id": 0}
-    )
+    result = await _call(executor, "delete_drata_control_external_evidence", {"external_evidence_id": 0})
     assert "external_evidence_id" in result.content
     assert not calls
 
@@ -162,9 +150,7 @@ async def test_delete_external_evidence_requires_id(monkeypatch):
 async def test_get_external_evidence_download_returns_signed_url(monkeypatch):
     calls = _patch(monkeypatch, {"signedUrl": "https://files.drata.example/abc"})
     executor = _build_executor()
-    result = await _call(
-        executor, "get_drata_external_evidence_download", {"external_evidence_id": 454}
-    )
+    result = await _call(executor, "get_drata_external_evidence_download", {"external_evidence_id": 454})
 
     assert result.is_error is False
     assert calls[0]["url"].endswith("/public/external-evidence/454/download")
@@ -291,9 +277,7 @@ async def test_get_control_surfaces_external_evidence_ids(monkeypatch):
         },
     )
     executor = _build_executor()
-    result = await _call(
-        executor, "get_drata_control", {"workspace_id": 1, "control_id": 339}
-    )
+    result = await _call(executor, "get_drata_control", {"workspace_id": 1, "control_id": 339})
 
     assert result.is_error is False
     assert "Valid external evidence IDs: 454" in result.content

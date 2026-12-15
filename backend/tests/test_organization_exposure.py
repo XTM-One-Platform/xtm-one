@@ -16,7 +16,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services.inventory import assets_import as imp
 from app.services.organization import enterprise_knowledge as ek
 from app.services.organization import profile as oc
@@ -543,7 +542,8 @@ _Call = Callable[..., Coroutine[Any, Any, str]]
 def tool(monkeypatch: pytest.MonkeyPatch) -> Callable[..., _Call]:
     import app.core.database as database
     from app.services import organizations as orgs
-    from app.services.builtin_tools import ORGANIZATION_CONTEXT_TOOL, build_organization_context_tool
+    from app.services.builtin_tools import (ORGANIZATION_CONTEXT_TOOL,
+                                            build_organization_context_tool)
     from app.tools.base import ToolCall
 
     async def _current(_db: object, organization_id: object = None) -> Any:

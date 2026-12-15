@@ -56,23 +56,18 @@ import uuid
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
-from app.core.utils import format_exception_message, normalize_correlation_key, safe_uuid
+from app.core.utils import (format_exception_message,
+                            normalize_correlation_key, safe_uuid)
 from app.services.company_managed_writes import (
-    CompanyManagedKeyHiddenError,
-    CompanyManagedWriteRefusedError,
-    agent_writer,
-)
+    CompanyManagedKeyHiddenError, CompanyManagedWriteRefusedError,
+    agent_writer)
 from app.services.coordination_scope import SHARED_STATE_SCOPE_SCHEMA
-from app.tools.base import (
-    CallableToolExecutor,
-    ToolDefinition,
-    ToolResult,
-    current_workspace,
-    workspace_ingest_requested,
-)
+from app.tools.base import (CallableToolExecutor, ToolDefinition, ToolResult,
+                            current_workspace, workspace_ingest_requested)
 
 from ._shared import logger
-from .paging import DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, answer_budget, page_bounds, page_line, rows_that_fit
+from .paging import (DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, answer_budget,
+                     page_bounds, page_line, rows_that_fit)
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -312,10 +307,7 @@ def build_shared_state_tools(
     def _format_state(state: dict) -> str:
         status = state.get("status") or "active"
         status_label = status + (" [STALE]" if state.get("is_stale") else "")
-        lines = [
-            f"State **{state.get('label') or state['key']}** "
-            f"(key: `{state['key']}`, status: {status_label})"
-        ]
+        lines = [f"State **{state.get('label') or state['key']}** (key: `{state['key']}`, status: {status_label})"]
         if _read_only(state):
             lines.append("  - company-managed: read-only for this agent")
         lines.append(f"  - scope: {_scope_words(state)}")
@@ -351,9 +343,7 @@ def build_shared_state_tools(
                     )
                 )
                 if len(value) > _READ_KEYS_SHOWN:
-                    lines.append(
-                        f"    +{len(value) - _READ_KEYS_SHOWN} more key(s): offset=0 reads the JSON by window"
-                    )
+                    lines.append(f"    +{len(value) - _READ_KEYS_SHOWN} more key(s): offset=0 reads the JSON by window")
             else:
                 lines.append(f"  - value: {dumped[:_READ_VALUE_CHARS]}")
                 lines.append("    " + _cut_marker(value, dumped, _READ_VALUE_CHARS, path=""))
@@ -457,8 +447,7 @@ def build_shared_state_tools(
     def _key_sizes(value: dict) -> str:
         keys = list(value)
         sizes = ", ".join(
-            f"{_shown_key(k)} ({len(json.dumps(value[k], default=str))} chars)"
-            for k in keys[:_WRITE_VALUE_KEYS_SHOWN]
+            f"{_shown_key(k)} ({len(json.dumps(value[k], default=str))} chars)" for k in keys[:_WRITE_VALUE_KEYS_SHOWN]
         )
         more = len(keys) - _WRITE_VALUE_KEYS_SHOWN
         if more > 0:
@@ -488,10 +477,7 @@ def build_shared_state_tools(
             return items, None
         fields = shape.get("fields")
         if fields:
-            items = [
-                {f: item[f] for f in fields if f in item} if isinstance(item, dict) else item
-                for item in items
-            ]
+            items = [{f: item[f] for f in fields if f in item} if isinstance(item, dict) else item for item in items]
         start, limit = shape.get("item_offset"), shape.get("item_limit")
         if start is None and limit is None:
             return items, None
@@ -524,10 +510,7 @@ def build_shared_state_tools(
 
         status = state.get("status") or "active"
         status_label = status + (" [STALE]" if state.get("is_stale") else "")
-        lines = [
-            f"State **{state.get('label') or state['key']}** "
-            f"(key: `{state['key']}`, status: {status_label})"
-        ]
+        lines = [f"State **{state.get('label') or state['key']}** (key: `{state['key']}`, status: {status_label})"]
         if _read_only(state):
             lines.append("  - company-managed: read-only for this agent")
         lines.append(f"  - scope: {_scope_words(state)}")
@@ -554,8 +537,7 @@ def build_shared_state_tools(
                     )
                 if not isinstance(part, list):
                     return (
-                        f"Error: where_json filters a list, and {label} of "
-                        f"`{state['key']}` is a {type(part).__name__}."
+                        f"Error: where_json filters a list, and {label} of `{state['key']}` is a {type(part).__name__}."
                     )
                 total = len(part)
                 part = [item for item in part if any(list_item_matches(item, m) for m in where)]
@@ -579,15 +561,10 @@ def build_shared_state_tools(
             label = "value"
         dumped = json.dumps(part, default=str)
         if offset > len(dumped):
-            return (
-                f"Error: offset {offset} is past the end of the {label} "
-                f"({len(dumped)} chars), so nothing was read."
-            )
+            return f"Error: offset {offset} is past the end of the {label} ({len(dumped)} chars), so nothing was read."
         end = min(len(dumped), offset + max_chars)
         lines.append(f"  - {label}, characters {offset} to {end} of {len(dumped)}:")
-        lines.append(
-            wrap_untrusted(dumped[offset:end], source=f"shared state value of {state['key']}")
-        )
+        lines.append(wrap_untrusted(dumped[offset:end], source=f"shared state value of {state['key']}"))
         if end < len(dumped):
             lines.append("    " + _cut_marker(part, dumped, end, path=path))
         return "\n".join(lines)
@@ -824,10 +801,7 @@ def build_shared_state_tools(
 
         if under is not None:
             missing = f"path {_shown_key(path)} is an object"
-            candidates = [
-                [(f"{path}.{inner}", items) for inner, items in depth]
-                for depth in _where_candidates(under)
-            ]
+            candidates = [[(f"{path}.{inner}", items) for inner, items in depth] for depth in _where_candidates(under)]
         else:
             missing = f"path {_shown_key(path)} not found" if path else "no path given"
             candidates = _where_candidates(value)
@@ -841,8 +815,7 @@ def build_shared_state_tools(
                 if found:
                     groups.append({"path": list_path, "matches": found})
                     counts.append(
-                        f"  - where_json under {_shown_key(list_path)}: "
-                        f"{len(found)} of {len(items)} item(s) match"
+                        f"  - where_json under {_shown_key(list_path)}: {len(found)} of {len(items)} item(s) match"
                     )
             if groups:
                 break
@@ -875,12 +848,8 @@ def build_shared_state_tools(
                         f"Its top-level keys: {keys}."
                     )
                 return "\n".join(lines)
-            lines.append(
-                f"  - where_json: 0 matches in any list (lists searched: {', '.join(searched)})"
-            )
-            if under is None and isinstance(value, dict) and not any(
-                isinstance(v, list) for v in value.values()
-            ):
+            lines.append(f"  - where_json: 0 matches in any list (lists searched: {', '.join(searched)})")
+            if under is None and isinstance(value, dict) and not any(isinstance(v, list) for v in value.values()):
                 lines.append(f"  - the value's top-level keys: {_key_sizes(value)}")
             return "\n".join(lines)
         where_found = ", ".join(_shown_key(g["path"]) for g in groups)
@@ -901,15 +870,10 @@ def build_shared_state_tools(
                 lines.append(page)
         dumped = json.dumps(groups, default=str)
         if offset > len(dumped):
-            return (
-                f"Error: offset {offset} is past the end of the matches "
-                f"({len(dumped)} chars), so nothing was read."
-            )
+            return f"Error: offset {offset} is past the end of the matches ({len(dumped)} chars), so nothing was read."
         end = min(len(dumped), offset + max_chars)
         lines.append(f"  - matches by path, characters {offset} to {end} of {len(dumped)}:")
-        lines.append(
-            wrap_untrusted(dumped[offset:end], source=f"shared state value of {state['key']}")
-        )
+        lines.append(wrap_untrusted(dumped[offset:end], source=f"shared state value of {state['key']}"))
         if end < len(dumped):
             lines.append("    " + _cut_marker(groups, dumped, end, path=""))
         return "\n".join(lines)
@@ -924,10 +888,7 @@ def build_shared_state_tools(
         """
         status = state.get("status") or "active"
         status_label = status + (" [STALE]" if state.get("is_stale") else "")
-        lines = [
-            f"State **{state.get('label') or state['key']}** "
-            f"(key: `{state['key']}`, status: {status_label})"
-        ]
+        lines = [f"State **{state.get('label') or state['key']}** (key: `{state['key']}`, status: {status_label})"]
         if _read_only(state):
             lines.append("  - company-managed: read-only for this agent")
         lines.append(f"  - scope: {_scope_words(state)}")
@@ -944,7 +905,7 @@ def build_shared_state_tools(
             for name in ("archive_key", "overflow_key"):
                 if isinstance(policy.get(name), str):
                     policy[name] = policy[name].removeprefix(_prefix)
-            lines.append(f"  - retention: {json.dumps(policy)[:_WRITE_KEY_CHARS * 4]}")
+            lines.append(f"  - retention: {json.dumps(policy)[: _WRITE_KEY_CHARS * 4]}")
         if state.get("rolled"):
             target = state.get("rolled_to")
             counts = ", ".join(f"{name} {count}" for name, count in state["rolled"].items())
@@ -993,25 +954,21 @@ def build_shared_state_tools(
             )
         if "unset_keys" in state:
             removed = state["unset_keys"]
-            lines.append(f"  - keys removed: {', '.join(removed)[:_WRITE_KEY_CHARS * 4] if removed else 'none (not present)'}")
+            lines.append(
+                f"  - keys removed: {', '.join(removed)[: _WRITE_KEY_CHARS * 4] if removed else 'none (not present)'}"
+            )
         for list_key, counts in (state.get("list_changes") or {}).items():
             # A list changed under a write path is keyed "a.b.list": walk the
             # dotted path into the nested value, as a read with that path does.
             held, _missing = _resolve_path(state.get("value") or {}, list_key)
             size = len(held) if isinstance(held, list) else 0
-            trimmed = (
-                f"{counts['trimmed']} trimmed, " if counts.get("trimmed") is not None else ""
-            )
-            replaced = (
-                f"{counts['replaced']} replaced, " if counts.get("replaced") is not None else ""
-            )
+            trimmed = f"{counts['trimmed']} trimmed, " if counts.get("trimmed") is not None else ""
+            replaced = f"{counts['replaced']} replaced, " if counts.get("replaced") is not None else ""
             if counts.get("kept_open"):
                 trimmed += f"{counts['kept_open']} open kept (archive_when), "
             if counts.get("folded") is not None:
                 trimmed = f"{counts['folded']} folded, " + trimmed
-            updated = (
-                f"{counts['updated']} updated, " if counts.get("updated") is not None else ""
-            )
+            updated = f"{counts['updated']} updated, " if counts.get("updated") is not None else ""
             lines.append(
                 f"  - list {json.dumps(list_key)[:_WRITE_KEY_CHARS]}: "
                 f"{counts.get('appended', 0)} appended, {counts.get('removed', 0)} removed, "
@@ -1024,10 +981,7 @@ def build_shared_state_tools(
             if len(dumped) <= _WRITE_VALUE_INLINE_CHARS or not isinstance(value, dict):
                 lines.append(f"  - value: {dumped[:_WRITE_VALUE_INLINE_CHARS]}")
             else:
-                lines.append(
-                    f"  - value: {len(dumped)} chars, {len(value)} top-level key(s): "
-                    f"{_key_sizes(value)}"
-                )
+                lines.append(f"  - value: {len(dumped)} chars, {len(value)} top-level key(s): {_key_sizes(value)}")
         notes = state.get("notes") or []
         if notes:
             latest = notes[-1]
@@ -1045,12 +999,10 @@ def build_shared_state_tools(
         scope (at most ``OVERFLOW_RESOLVE_MAX_KEYS``); a pointer whose key is
         hidden, missing or past that cap stays a pointer and is counted.
         """
-        from app.services.shared_state import (
-            OVERFLOW_RESOLVE_MAX_KEYS,
-            get_state,
-            overflow_pointer_keys,
-            resolve_overflow_pointers,
-        )
+        from app.services.shared_state import (OVERFLOW_RESOLVE_MAX_KEYS,
+                                               get_state,
+                                               overflow_pointer_keys,
+                                               resolve_overflow_pointers)
 
         keys = overflow_pointer_keys(shown.get("value"))
         if not keys:
@@ -1232,10 +1184,7 @@ def build_shared_state_tools(
                 return f"Error: no shared state found for key `{key}`, so nothing was written to the workspace."
             return ToolResult(
                 tool_call_id="",
-                content=(
-                    f"No shared state found for key `{key}`. Use set_shared_state to "
-                    "create it."
-                ),
+                content=(f"No shared state found for key `{key}`. Use set_shared_state to create it."),
                 structured={},
             )
         shown = await _with_holder(_strip_ns(state))
@@ -1316,7 +1265,9 @@ def build_shared_state_tools(
         increment_json: str = "",
         expected_revision: str = "",
     ) -> str | ToolResult:
-        from app.services.shared_state import SharedStateHeldError, SharedStateStaleRevisionError, upsert_state
+        from app.services.shared_state import (SharedStateHeldError,
+                                               SharedStateStaleRevisionError,
+                                               upsert_state)
         from app.services.work_item import current_claim_holder
 
         if not (key or "").strip():
@@ -1677,14 +1628,10 @@ def build_shared_state_tools(
         source write checks under its row lock: a list changed in between is
         refused there, so an item never leaves without its copy.
         """
-        from app.services.shared_state import (
-            apply_list_ops,
-            get_state,
-            parse_value_path,
-            retention_protect,
-            upsert_state,
-            value_at_path,
-        )
+        from app.services.shared_state import (apply_list_ops, get_state,
+                                               parse_value_path,
+                                               retention_protect, upsert_state,
+                                               value_at_path)
         from app.services.work_item import current_claim_holder
 
         if normalize_correlation_key(archive_key) == normalize_correlation_key(key):
@@ -1781,7 +1728,8 @@ def build_shared_state_tools(
         unset_keys, archived_at, fields}`` in the archive's ``entries`` list;
         written first, so a failure leaves a copy, never a loss.
         """
-        from app.services.shared_state import get_state, parse_value_path, upsert_state, value_at_path
+        from app.services.shared_state import (get_state, parse_value_path,
+                                               upsert_state, value_at_path)
         from app.services.work_item import current_claim_holder
 
         if normalize_correlation_key(archive_key) == normalize_correlation_key(key):
@@ -1841,7 +1789,9 @@ def build_shared_state_tools(
         source written only after it, so a failure between the two leaves a
         copy, never a loss.
         """
-        from app.services.shared_state import get_state, parse_value_path, unset_archive, upsert_state, value_at_path
+        from app.services.shared_state import (get_state, parse_value_path,
+                                               unset_archive, upsert_state,
+                                               value_at_path)
         from app.services.work_item import current_claim_holder
 
         if normalize_correlation_key(archive_key) == normalize_correlation_key(key):
@@ -1971,9 +1921,7 @@ def build_shared_state_tools(
             states = await list_states(**filters, limit=size, offset=start)
             # A short page is the end: its total is known without a COUNT.
             total = (
-                await count_states(**filters)
-                if len(states) >= size or (start and not states)
-                else start + len(states)
+                await count_states(**filters) if len(states) >= size or (start and not states) else start + len(states)
             )
         except Exception as exc:
             logger.error("list_shared_state tool failed: %s", format_exception_message(exc), exc_info=True)
@@ -1981,11 +1929,7 @@ def build_shared_state_tools(
         if _prefix:
             # Namespaced scope: only this namespace's entries exist as far as
             # the agent is concerned, and they read as clean keys.
-            states = [
-                _strip_ns(s)
-                for s in states
-                if isinstance(s.get("key"), str) and s["key"].startswith(_prefix)
-            ]
+            states = [_strip_ns(s) for s in states if isinstance(s.get("key"), str) and s["key"].startswith(_prefix)]
         if not states and not total:
             if stale_only:
                 return f"No stale shared state entries - nothing to clean up. {scope_line}"
@@ -2055,10 +1999,7 @@ def build_shared_state_tools(
         states = states[:kept]
         lines = [f"{page_line(start, kept, total, f'{prefix}shared state entries')} {scope_line}"]
         if states:
-            lines.append(
-                f"{len(states)} {prefix}shared state "
-                f"entr{'y' if len(states) == 1 else 'ies'}:"
-            )
+            lines.append(f"{len(states)} {prefix}shared state entr{'y' if len(states) == 1 else 'ies'}:")
         lines.extend(blocks[:kept])
         # The tidy-up nudge only counts entries this agent may resolve or delete.
         stale_count = sum(1 for s in states if s.get("is_stale") and not _read_only(s))
@@ -2091,10 +2032,7 @@ def build_shared_state_tools(
             logger.error("resolve_shared_state tool failed: %s", format_exception_message(exc), exc_info=True)
             return "Error: failed to resolve the shared state. Please try again."
         if state is None:
-            return (
-                f"No shared state found for key `{key}` to resolve "
-                "(list_shared_state to see what exists)."
-            )
+            return f"No shared state found for key `{key}` to resolve (list_shared_state to see what exists)."
         return (
             "Resolved shared state - it will drop out of active reads and be "
             "purged after the retention window (delete_shared_state to remove it "
@@ -2148,11 +2086,27 @@ def build_shared_state_tools(
                 "type": "object",
                 "properties": {
                     "key": {"type": "string", "description": "Exact key; PREFIX*: path in each key"},
-                    "path": {"type": "string", "description": "A top-level key or dot-separated path (e.g. 'prs', 'pools.x') to read alone, whole up to max_chars"},
-                    "offset": {"type": "integer", "description": "Character offset into the value's JSON (or the path's) to read from (default 0)"},
-                    "max_chars": {"type": "integer", "description": "Characters to return in a windowed read (default 20,000, at most 50,000)"},
-                    "where_json": {"type": "string", "description": "A JSON object of fields, or a list of them (any matches), e.g. {\"n\": 12}; a value may be an operator object: {\"starts_with\": \"P\"}, {\"exists\": false}"},
-                    "fields": {"type": "array", "items": {"type": "string"}, "description": "Keep only these fields of each item"},
+                    "path": {
+                        "type": "string",
+                        "description": "A top-level key or dot-separated path (e.g. 'prs', 'pools.x') to read alone, whole up to max_chars",
+                    },
+                    "offset": {
+                        "type": "integer",
+                        "description": "Character offset into the value's JSON (or the path's) to read from (default 0)",
+                    },
+                    "max_chars": {
+                        "type": "integer",
+                        "description": "Characters to return in a windowed read (default 20,000, at most 50,000)",
+                    },
+                    "where_json": {
+                        "type": "string",
+                        "description": 'A JSON object of fields, or a list of them (any matches), e.g. {"n": 12}; a value may be an operator object: {"starts_with": "P"}, {"exists": false}',
+                    },
+                    "fields": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Keep only these fields of each item",
+                    },
                     "item_offset": {"type": "integer", "description": "First item of the page (default 0)"},
                     "item_limit": {"type": "integer", "description": "Items in the page"},
                     "group_by": {
@@ -2186,26 +2140,79 @@ def build_shared_state_tools(
                 "type": "object",
                 "properties": {
                     "key": {"type": "string", "description": "Exact state key (any caller-chosen identifier)"},
-                    "value_json": {"type": "string", "description": "A JSON object to merge in (nested objects merge key by key; lists and scalars replace); with path, any JSON value"},
-                    "path": {"type": "string", "description": "Dot-separated sub-key value_json is written under alone, e.g. 'slice_state.P2' (created when missing, siblings kept; replace=true overwrites it alone); list ops and unset_keys apply under it"},
+                    "value_json": {
+                        "type": "string",
+                        "description": "A JSON object to merge in (nested objects merge key by key; lists and scalars replace); with path, any JSON value",
+                    },
+                    "path": {
+                        "type": "string",
+                        "description": "Dot-separated sub-key value_json is written under alone, e.g. 'slice_state.P2' (created when missing, siblings kept; replace=true overwrites it alone); list ops and unset_keys apply under it",
+                    },
                     "label": {"type": "string", "description": "Optional human-friendly label"},
                     "note": {"type": "string", "description": "Log note (store-stamped)"},
-                    "owner_agent_id": {"type": "string", "description": "UUID of the agent responsible for this state (defaults to you on first create)"},
-                    "replace": {"type": "boolean", "description": "Overwrite the value (with path, that sub-key alone) instead of merging"},
-                    "append_json": {"type": "string", "description": "Top-level keys to lists of items to append (list created when missing; an item present is not added twice), e.g. {\"prs\": [{\"number\": 12}]}"},
-                    "remove_json": {"type": "string", "description": "Top-level keys to lists of matches: drops each item equal to a match or carrying all its fields (where_json operators). Before append_json"},
-                    "keep_last_json": {"type": "string", "description": "List keys to a count N: after removals and appends, only the newest N items stay, e.g. {\"runs\": 30}. Trimming more than appended needs confirm_trim"},
-                    "confirm_trim": {"type": "boolean", "description": "Let keep_last_json or an unarchived roll drop more items than appended, or unset_keys drop >2,000 chars unarchived"},
-                    "unique_by_json": {"type": "string", "description": "List keys to identity field(s), e.g. {\"prs\": \"number\"}: a match is replaced; {by, merge: true} merges"},
-                    "update_json": {"type": "string", "description": "Patch matched list items in place: {\"gaps\": {\"match\": {\"slug\": \"x\"}, \"set\": {}, \"increment\": {\"count\": 1}, \"append\": {\"runs\": []}, \"unset\": [\"f\"]}}; match may be a list (any matches; one matching nothing refuses all). Applied after the removals, before the appends"},
-                    "fold_json": {"type": "string", "description": "List keys to identity field(s) or {by, sum}: duplicates merge in the first"},
-                    "increment_json": {"type": "string", "description": "Dot paths (under path) to numbers added under the row lock, e.g. {\"counters.a\": 5}; a missing one starts at 0"},
-                    "expected_revision": {"type": "string", "description": "A read's revision: refused when the value moved since"},
-                    "archive_key": {"type": "string", "description": "Key that first receives what remove_json / keep_last_json / an unset drop"},
+                    "owner_agent_id": {
+                        "type": "string",
+                        "description": "UUID of the agent responsible for this state (defaults to you on first create)",
+                    },
+                    "replace": {
+                        "type": "boolean",
+                        "description": "Overwrite the value (with path, that sub-key alone) instead of merging",
+                    },
+                    "append_json": {
+                        "type": "string",
+                        "description": 'Top-level keys to lists of items to append (list created when missing; an item present is not added twice), e.g. {"prs": [{"number": 12}]}',
+                    },
+                    "remove_json": {
+                        "type": "string",
+                        "description": "Top-level keys to lists of matches: drops each item equal to a match or carrying all its fields (where_json operators). Before append_json",
+                    },
+                    "keep_last_json": {
+                        "type": "string",
+                        "description": 'List keys to a count N: after removals and appends, only the newest N items stay, e.g. {"runs": 30}. Trimming more than appended needs confirm_trim',
+                    },
+                    "confirm_trim": {
+                        "type": "boolean",
+                        "description": "Let keep_last_json or an unarchived roll drop more items than appended, or unset_keys drop >2,000 chars unarchived",
+                    },
+                    "unique_by_json": {
+                        "type": "string",
+                        "description": 'List keys to identity field(s), e.g. {"prs": "number"}: a match is replaced; {by, merge: true} merges',
+                    },
+                    "update_json": {
+                        "type": "string",
+                        "description": 'Patch matched list items in place: {"gaps": {"match": {"slug": "x"}, "set": {}, "increment": {"count": 1}, "append": {"runs": []}, "unset": ["f"]}}; match may be a list (any matches; one matching nothing refuses all). Applied after the removals, before the appends',
+                    },
+                    "fold_json": {
+                        "type": "string",
+                        "description": "List keys to identity field(s) or {by, sum}: duplicates merge in the first",
+                    },
+                    "increment_json": {
+                        "type": "string",
+                        "description": 'Dot paths (under path) to numbers added under the row lock, e.g. {"counters.a": 5}; a missing one starts at 0',
+                    },
+                    "expected_revision": {
+                        "type": "string",
+                        "description": "A read's revision: refused when the value moved since",
+                    },
+                    "archive_key": {
+                        "type": "string",
+                        "description": "Key that first receives what remove_json / keep_last_json / an unset drop",
+                    },
                     "archive_evict": {"type": "boolean", "description": "Let the archive drop its oldest items to fit"},
-                    "retention_json": {"type": "string", "description": "List policy per write: keep_last, max_chars, archive_key, archive_when, max_item_chars, overflow_key, keep_fields, roll_open; {} clears"},
-                    "unset_keys": {"type": "array", "items": {"type": "string"}, "description": "Keys to remove (under path when given)"},
-                    "hold": {"type": "string", "enum": ["take", "release"], "description": "Hold the entry as a lease (a branch lock): 'take' records this run as its holder (a live other holder answers held, not an error), taking it over once that run ended; 'release' frees it. The platform frees the hold of an ended run. Omit to keep the holder"},
+                    "retention_json": {
+                        "type": "string",
+                        "description": "List policy per write: keep_last, max_chars, archive_key, archive_when, max_item_chars, overflow_key, keep_fields, roll_open; {} clears",
+                    },
+                    "unset_keys": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Keys to remove (under path when given)",
+                    },
+                    "hold": {
+                        "type": "string",
+                        "enum": ["take", "release"],
+                        "description": "Hold the entry as a lease (a branch lock): 'take' records this run as its holder (a live other holder answers held, not an error), taking it over once that run ended; 'release' frees it. The platform frees the hold of an ended run. Omit to keep the holder",
+                    },
                     "lease": {"type": "boolean", "description": "Resolved at hold release (default: created by take)"},
                     "work_item_id": {"type": "string", "description": "Work item UUID: resolved when it ends"},
                     "expires_at": {"type": "string", "description": "ISO-8601: resolved then"},
@@ -2233,8 +2240,14 @@ def build_shared_state_tools(
             input_schema={
                 "type": "object",
                 "properties": {
-                    "include_resolved": {"type": "boolean", "description": "Also list resolved entries (default false)"},
-                    "stale_only": {"type": "boolean", "description": "Only active entries that have gone quiet past the staleness window"},
+                    "include_resolved": {
+                        "type": "boolean",
+                        "description": "Also list resolved entries (default false)",
+                    },
+                    "stale_only": {
+                        "type": "boolean",
+                        "description": "Only active entries that have gone quiet past the staleness window",
+                    },
                     "key_prefix": {"type": "string", "description": "Only keys starting with it"},
                     "limit": {
                         "type": "integer",

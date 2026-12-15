@@ -19,7 +19,6 @@ URL, the other is their firewall.
 from __future__ import annotations
 
 import pytest
-
 from app.a2a.client import destinations, failures
 from app.a2a.client.destinations import DestinationRefusedError, assert_allowed
 from app.models.a2a import UNUSABLE_REASONS
@@ -84,9 +83,7 @@ class TestTheRefusalWeOnlyClassify:
             "transport_unverified",
             "card_unfetchable",
         ):
-            classified = failures.classify_exception(
-                DestinationRefusedError("x", reason=reason)
-            )
+            classified = failures.classify_exception(DestinationRefusedError("x", reason=reason))
             assert classified.reason == reason
 
 
@@ -150,10 +147,7 @@ class TestWeDoNotPretendToEnforceNetworkPolicy:
                 if not ast.unparse(node.func).endswith("AsyncClient"):
                     continue
                 found += 1
-                passed = {
-                    kw.arg: ast.unparse(kw.value)
-                    for kw in node.keywords
-                }
+                passed = {kw.arg: ast.unparse(kw.value) for kw in node.keywords}
                 where = f"{module.name}:{node.lineno}"
                 assert passed.get("follow_redirects") == "False", (
                     f"{where}: an outbound client must refuse redirects — a "

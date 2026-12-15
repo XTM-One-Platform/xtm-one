@@ -55,23 +55,20 @@ from collections.abc import Awaitable, Callable, Sequence
 from datetime import datetime, timedelta
 from typing import Any
 
+from app.core.docs_links import docs_url
+from app.services.fleet_health_signals import (FAILING_RUNS, FINDING_ADVICE,
+                                               SPIKE_FACTOR, SPIKE_MIN_TOKENS,
+                                               assignment_is_failing,
+                                               blocked_without_blocker,
+                                               is_cost_spike,
+                                               missed_schedule_slots)
+from app.services.health.engine import (Check, CheckResult, close_out,
+                                        enrolled_agent_ids, register_check)
+from app.services.health.settings import HealthSignalSettings
+from app.services.health.signals import (FAILURE_LOOKBACK, cost_crossed,
+                                         failure_crossed, feedback_crossed)
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.core.docs_links import docs_url
-from app.services.fleet_health_signals import (
-    FAILING_RUNS,
-    FINDING_ADVICE,
-    SPIKE_FACTOR,
-    SPIKE_MIN_TOKENS,
-    assignment_is_failing,
-    blocked_without_blocker,
-    is_cost_spike,
-    missed_schedule_slots,
-)
-from app.services.health.engine import Check, CheckResult, close_out, enrolled_agent_ids, register_check
-from app.services.health.settings import HealthSignalSettings
-from app.services.health.signals import FAILURE_LOOKBACK, cost_crossed, failure_crossed, feedback_crossed
 
 MODULE = "agents"
 #: How often the agent checks run (section 3, "Scheduling").
@@ -575,10 +572,10 @@ async def _owned_open_items(db: AsyncSession, agents: list[uuid.UUID]) -> dict[u
 
 async def orphaned_claims(db: AsyncSession, now: datetime, agents: list[uuid.UUID]) -> list[CheckResult]:
     """Work items owned by an enrolled agent, held by a run that ended (the platform's claim sweep releases them)."""
-    from sqlalchemy import not_
-
     from app.models.work_item import WorkItem
-    from app.services.work_item import CLAIM_HELD_STATUSES, _holder_alive_clause
+    from app.services.work_item import (CLAIM_HELD_STATUSES,
+                                        _holder_alive_clause)
+    from sqlalchemy import not_
 
     orphaned: dict[uuid.UUID, list[str]] = {}
     for item_id, owner in (

@@ -14,20 +14,18 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
-
 from app.api.v1.public_chat import _run_public_agent_chat
 from app.core.security import encrypt_value
 from app.services.builtin_tools.loaders import scoped_mcp_tools
-from app.services.widget_mcp_servers import (
-    allowed_widget_server_ids,
-    checked_widget_server_ids,
-    widget_blocker,
-    widget_server_ids_to_load,
-)
+from app.services.widget_mcp_servers import (allowed_widget_server_ids,
+                                             checked_widget_server_ids,
+                                             widget_blocker,
+                                             widget_server_ids_to_load)
 from app.tools import mcp_destinations
 from app.tools.mcp_client import MCPServerRuntime, mcp_http_client_factory
-from tests.test_public_chat_hardening import _FakeDB, _make_public_agent, _make_tool, _patch_chat_pipeline
+from fastapi import HTTPException
+from tests.test_public_chat_hardening import (_FakeDB, _make_public_agent,
+                                              _make_tool, _patch_chat_pipeline)
 
 DOCS_URL = "https://filigran.io/docs/mcp/"
 
@@ -202,7 +200,6 @@ async def test_the_widget_calls_an_allowed_server_without_the_tools_opt_in(monke
 
 async def test_a_public_only_connection_is_never_routed_and_reaches_public_addresses_only():
     import httpx
-
     from app.core import security_options
     from app.core.egress import EgressRoute
 

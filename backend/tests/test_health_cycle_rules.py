@@ -11,17 +11,13 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from pydantic import ValidationError
-
 from app.services.health import fleet_seed
 from app.services.health.digest import digest_status
-from app.services.health.settings import HealthSettings, HealthSignalSettings, _read
-from app.services.health.signals import (
-    SignalReading,
-    cost_crossed,
-    failure_crossed,
-    feedback_crossed,
-)
+from app.services.health.settings import (HealthSettings, HealthSignalSettings,
+                                          _read)
+from app.services.health.signals import (SignalReading, cost_crossed,
+                                         failure_crossed, feedback_crossed)
+from pydantic import ValidationError
 
 DEFAULTS = HealthSignalSettings()
 
@@ -330,6 +326,8 @@ def test_an_untriggered_fleet_run_is_gated_as_no_person():
     assert _execution_identity(assignment, None, fleet) is None
     assert _run_person(assignment, person, fleet) == person
     assert _run_person(assignment, None, other) == owner
+
+
 # ── Delegated work acts with no user ────────────────────────────────────────
 
 

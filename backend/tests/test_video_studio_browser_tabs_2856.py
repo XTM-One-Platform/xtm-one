@@ -16,10 +16,9 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-from pydantic import ValidationError
-
 from app.services.video_studio import capture, page_settle, timeline
 from app.services.video_studio.spec import TakeScript, TakeStep
+from pydantic import ValidationError
 
 
 class _Tab:

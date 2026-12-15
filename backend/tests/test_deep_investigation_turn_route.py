@@ -19,20 +19,12 @@ from __future__ import annotations
 import asyncio
 
 import pytest
-
 from app.api.v1 import chat as chat_module
-
 # The fixtures must be imported under their own names for pytest to resolve
 # them; the noqa covers the fixture-as-parameter shadowing.
-from tests.test_chat_web_steering import (  # noqa: F401
-    _FakeConnection,
-    _run_connection,
-    _send,
-    _steer,
-    _wait_for_frame,
-    fake_rl,
-    ws_env,
-)
+from tests.test_chat_web_steering import (_FakeConnection,  # noqa: F401
+                                          _run_connection, _send, _steer,
+                                          _wait_for_frame, fake_rl, ws_env)
 
 SUBJECT = "Who is behind the RUBY-DELTA infrastructure?"
 
@@ -61,7 +53,8 @@ def _patch_general_chat(monkeypatch, stub):
 
 
 async def test_the_investigation_mode_reaches_the_orchestrator(
-    monkeypatch, ws_env  # noqa: F811
+    monkeypatch,
+    ws_env,  # noqa: F811
 ):
     """``mode: deep_investigation`` routes to the investigation turn, with the
     message text as the subject, and the agent loop never runs."""
@@ -81,14 +74,13 @@ async def test_the_investigation_mode_reaches_the_orchestrator(
     await _send(ws_env, {"content": SUBJECT, "mode": "deep_investigation"})
 
     assert seen.get("subject") == SUBJECT
-    assert "general_chat_ran" not in seen, (
-        "the investigation turn must bypass the agent loop, not run both"
-    )
+    assert "general_chat_ran" not in seen, "the investigation turn must bypass the agent loop, not run both"
     assert _assistant_text(ws_env) == "Here is what the sources say."
 
 
 async def test_a_message_sent_during_an_investigation_is_answered_after_it(
-    monkeypatch, ws_env  # noqa: F811
+    monkeypatch,
+    ws_env,  # noqa: F811
 ):
     """A message steered in while the investigation runs is stored; with no
     model to steer, it must then get an ordinary follow-up answer on the same
@@ -110,9 +102,7 @@ async def test_a_message_sent_during_an_investigation_is_answered_after_it(
     _patch_turn(monkeypatch, _run_turn)
     _patch_general_chat(monkeypatch, _run_general)
 
-    conn = _FakeConnection(
-        str(ws_env.conv.id), {"content": SUBJECT, "mode": "deep_investigation"}, ws_env.timeline
-    )
+    conn = _FakeConnection(str(ws_env.conv.id), {"content": SUBJECT, "mode": "deep_investigation"}, ws_env.timeline)
     task = asyncio.create_task(_run_connection(conn, ws_env.user_id))
     assert await _wait_for_frame(conn, "turn_started"), "the investigation never started"
     answer = await _steer(ws_env, steer)
@@ -125,7 +115,8 @@ async def test_a_message_sent_during_an_investigation_is_answered_after_it(
 
 
 async def test_the_investigation_message_carries_no_previous_turns_trace(
-    monkeypatch, ws_env  # noqa: F811
+    monkeypatch,
+    ws_env,  # noqa: F811
 ):
     """An investigation makes no traced model call, so the latest trace ids of
     the conversation belong to an earlier turn and must not be stamped on it."""
@@ -158,7 +149,9 @@ async def test_the_investigation_message_carries_no_previous_turns_trace(
 
 @pytest.mark.parametrize("mode", [None, "deep_research", "", "DEEP_INVESTIGATION"])
 async def test_any_other_mode_takes_the_ordinary_turn(
-    monkeypatch, ws_env, mode  # noqa: F811
+    monkeypatch,
+    ws_env,
+    mode,  # noqa: F811
 ):
     """An unrecognised mode degrades to the normal turn: it never refuses the
     message, and it never routes to the orchestrator by accident."""
@@ -185,7 +178,8 @@ async def test_any_other_mode_takes_the_ordinary_turn(
 
 
 async def test_with_the_flag_off_the_mode_takes_the_ordinary_turn(
-    monkeypatch, ws_env  # noqa: F811
+    monkeypatch,
+    ws_env,  # noqa: F811
 ):
     """``DEEP_INVESTIGATION`` off: the mode is an unknown one, so the
     message is answered by the normal turn and the orchestrator never runs."""
@@ -213,7 +207,8 @@ async def test_with_the_flag_off_the_mode_takes_the_ordinary_turn(
 
 
 async def test_a_stop_does_not_survive_into_the_next_investigation(
-    monkeypatch, ws_env  # noqa: F811
+    monkeypatch,
+    ws_env,  # noqa: F811
 ):
     """Two investigation turns in a row; a cancel consumed during the first
     must not pre-cancel the second.
@@ -250,8 +245,7 @@ async def test_a_stop_does_not_survive_into_the_next_investigation(
     )
     assert first.is_set() is True
     assert second.is_set() is False, (
-        "the second run would otherwise be cancelled before querying a single "
-        "source, after being metered and charged"
+        "the second run would otherwise be cancelled before querying a single source, after being metered and charged"
     )
 
 
@@ -272,7 +266,10 @@ async def test_a_stop_does_not_survive_into_the_next_investigation(
     ],
 )
 async def test_what_the_client_confirmed_reaches_the_turn_unchanged(
-    monkeypatch, ws_env, payload, expected  # noqa: F811
+    monkeypatch,
+    ws_env,
+    payload,
+    expected,  # noqa: F811
 ):
     """`[]` collapsing to `None` meant an explicit "none of these" was widened
     to every recommended pack — the opposite of the request, on the feature
@@ -331,6 +328,4 @@ async def test_repeated_slugs_are_confirmed_once(monkeypatch, ws_env):  # noqa: 
         },
     )
 
-    assert seen[0] == ["web-general", "other"], (
-        "a repeated slug was confirmed twice in the audit record"
-    )
+    assert seen[0] == ["web-general", "other"], "a repeated slug was confirmed twice in the audit record"

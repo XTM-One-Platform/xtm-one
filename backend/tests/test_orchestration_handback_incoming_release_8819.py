@@ -11,7 +11,6 @@ from __future__ import annotations
 import dataclasses
 
 import pytest
-
 from app.core.config import settings
 from app.services import orchestration_reconciler as reconciler
 from app.services import worker_presence

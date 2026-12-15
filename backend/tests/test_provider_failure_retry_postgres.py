@@ -8,20 +8,17 @@ import asyncio
 import uuid
 from datetime import UTC, datetime, timedelta
 
-import pytest
-from sqlalchemy import select
-
 import app.models  # noqa: F401 — registers every mapper
+import pytest
 from app.models.knowledge_base import KnowledgeBase, KnowledgeDocument
 from app.services import kb_helpers
-from app.services.kb_document_errors import (
-    EMBEDDING_PROVIDER_ERROR_MESSAGE,
-    INTERNAL_ERROR_MESSAGE,
-    NO_CHUNKS_MESSAGE,
-    TIMEOUT_MESSAGE,
-    dimension_mismatch_message,
-    worker_timeout_message,
-)
+from app.services.kb_document_errors import (EMBEDDING_PROVIDER_ERROR_MESSAGE,
+                                             INTERNAL_ERROR_MESSAGE,
+                                             NO_CHUNKS_MESSAGE,
+                                             TIMEOUT_MESSAGE,
+                                             dimension_mismatch_message,
+                                             worker_timeout_message)
+from sqlalchemy import select
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

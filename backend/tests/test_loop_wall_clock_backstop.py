@@ -37,19 +37,14 @@ from __future__ import annotations
 import asyncio
 import time
 
-import pytest
-
 # Single module-alias import (no parallel ``from app.tools.agent_loop
 # import ...``) so monkeypatching module constants and referencing loop
 # symbols share one import style (CodeQL py/import-and-import-from).
 import app.tools.agent_loop as al
+import pytest
 from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse
-from app.tools.base import (
-    CallableToolExecutor,
-    CompositeToolExecutor,
-    ToolCall,
-    ToolDefinition,
-)
+from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                            ToolCall, ToolDefinition)
 
 # ---------------------------------------------------------------------------
 # Shared helpers
@@ -118,9 +113,7 @@ class _BudgetBurnerLLM(BaseLLMProvider):
         usage = {"total_tokens": 7}
         if any((m.content or "") == al._FORCED_FINAL_ANSWER for m in messages):
             self.forced_calls += 1
-            return ChatResponse(
-                content="Here is my final answer.", model=model or "stub", usage=usage
-            )
+            return ChatResponse(content="Here is my final answer.", model=model or "stub", usage=usage)
         if tools:
             return ChatResponse(
                 content="",
@@ -183,12 +176,9 @@ async def test_backstop_immediate_fallback_when_deadline_expired():
 
     # No LLM calls at all — the loop guard breaks before any iteration, and
     # the backstop returns the immediate fallback (no synthesis call either).
-    assert llm.call_count == 0, (
-        "loop guard should prevent any LLM calls when the deadline is already past"
-    )
+    assert llm.call_count == 0, "loop guard should prevent any LLM calls when the deadline is already past"
     assert llm.forced_calls == 0, (
-        "backstop should skip the LLM call and return immediately when the "
-        "deadline has already elapsed"
+        "backstop should skip the LLM call and return immediately when the deadline has already elapsed"
     )
     # The response must contain the explicit timeout lead-in.
     assert al.FORCED_ANSWER_TIMEOUT_MESSAGE in response.content
@@ -228,8 +218,7 @@ async def test_backstop_immediate_fallback_when_deadline_below_minimum(monkeypat
     )
 
     assert llm.forced_calls == 0, (
-        "backstop should skip the LLM call and return immediately when "
-        "remaining budget is below the minimum threshold"
+        "backstop should skip the LLM call and return immediately when remaining budget is below the minimum threshold"
     )
     assert al.FORCED_ANSWER_TIMEOUT_MESSAGE in response.content
     assert "echo-result-payload" in response.content
@@ -391,15 +380,10 @@ async def test_summarise_messages_honours_llm_timeout_cap():
     instead of holding the wall-clock budget for the full 900 s
     ``_LLM_CALL_TIMEOUT`` (DEADLINE-5)."""
     llm = _SlowSummariserLLM()
-    middle = [
-        ChatMessage(role="assistant", content=f"analysis chunk {i}: " + "x" * 500)
-        for i in range(10)
-    ]
+    middle = [ChatMessage(role="assistant", content=f"analysis chunk {i}: " + "x" * 500) for i in range(10)]
 
     started = time.monotonic()
-    summary = await al._summarize_messages_for_context(
-        llm, middle, model=None, llm_timeout=0.3
-    )
+    summary = await al._summarize_messages_for_context(llm, middle, model=None, llm_timeout=0.3)
     elapsed = time.monotonic() - started
 
     assert summary == "", "timed-out summariser must return the empty-miss value"
@@ -419,9 +403,7 @@ async def test_compact_for_empty_recovery_honours_llm_timeout_cap():
     filler = "tool output line " * 300  # ~5.1k chars each
     messages = [ChatMessage(role="user", content="original task: summarise the data")]
     for i in range(16):
-        messages.append(
-            ChatMessage(role="assistant", content=f"step {i}: {filler}")
-        )
+        messages.append(ChatMessage(role="assistant", content=f"step {i}: {filler}"))
     before = sum(len(m.content or "") for m in messages)
     assert before > al._EMPTY_RESPONSE_RECOVERY_TRIGGER_CHARS
 
@@ -489,16 +471,11 @@ async def test_loop_skips_to_backstop_when_budget_near_exhausted(monkeypatch):
 
     # All LLM calls must be forced-answer backstop calls — no regular in-loop
     # calls should have been attempted with a near-exhausted budget.
-    assert llm.forced_calls >= 1, (
-        "backstop should have called the LLM for synthesis after the loop guard break"
-    )
+    assert llm.forced_calls >= 1, "backstop should have called the LLM for synthesis after the loop guard break"
     assert llm.call_count == llm.forced_calls, (
         "no in-loop LLM calls should have been made: only backstop calls expected"
     )
     assert "Here is my final answer." in response.content
     # Token usage from the backstop synthesis call must be carried through
     # to the response so run accounting is not silently zeroed on this path.
-    assert response.usage.get("total_tokens", 0) > 0, (
-        "backstop synthesis usage must survive into the final response"
-    )
-
+    assert response.usage.get("total_tokens", 0) > 0, "backstop synthesis usage must survive into the final response"

@@ -10,11 +10,11 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_signal_listeners as listeners
 from app.services import ctem_signal_resync as resync
 from app.services import ctem_signals
-from tests.test_ctem_signal_resync_credentials_3157 import GH, NOW, _github, _Session
+from tests.test_ctem_signal_resync_credentials_3157 import (GH, NOW, _github,
+                                                            _Session)
 
 ALERT = {"number": 4, "created_at": "2026-11-29T00:00:00Z", "repository": {"id": 9}}
 #: A token whose user reaches the organizations A and B.

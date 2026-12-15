@@ -43,11 +43,11 @@ import uuid
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 
+from app.core.utils import format_exception_message, safe_uuid
+from app.models.assignment import (Assignment, AssignmentRun,
+                                   AssignmentRunConversationNotice)
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import load_only
-
-from app.core.utils import format_exception_message, safe_uuid
-from app.models.assignment import Assignment, AssignmentRun, AssignmentRunConversationNotice
 
 logger = logging.getLogger(__name__)
 
@@ -343,8 +343,7 @@ def format_wake_prompt(run: AssignmentRun, assignment_name: str | None) -> str:
     if len(body) > WAKE_RESULT_CHARS:
         body = body[:WAKE_RESULT_CHARS].rstrip()
         parts.append(
-            f"The text below was cut at {WAKE_RESULT_CHARS} characters; the run holds the rest "
-            f"(get_run({run.id}))."
+            f"The text below was cut at {WAKE_RESULT_CHARS} characters; the run holds the rest (get_run({run.id}))."
         )
     parts.extend([heading, body])
     return "\n\n".join(parts)

@@ -21,28 +21,17 @@ Plus the transcript-derived preload of tool groups across turns.
 from __future__ import annotations
 
 import pytest
-
 from app.llm.base import ChatMessage, ChatResponse
 from app.tools import agent_loop as al
-from app.tools.agent_loop import (
-    _DEDUP_CACHE_MARKER,
-    _loop_breaker_page,
-    _LoopBreaker,
-    _unwritten_turn_results,
-)
-from app.tools.base import (
-    CallableToolExecutor,
-    CompositeToolExecutor,
-    ToolCall,
-    ToolDefinition,
-)
+from app.tools.agent_loop import (_DEDUP_CACHE_MARKER, _loop_breaker_page,
+                                  _LoopBreaker, _unwritten_turn_results)
+from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                            ToolCall, ToolDefinition)
 from app.tools.tool_gating import LOAD_TOOLS_TOOL_NAME, build_tool_gate
-from tests.test_tool_call_dedup import (
-    _quiet_langfuse,  # noqa: F401 - pytest fixture
-    _ScriptedLLM,
-    _tool_call_response,
-    _tool_messages,
-)
+from tests.test_tool_call_dedup import \
+    _quiet_langfuse  # noqa: F401 - pytest fixture
+from tests.test_tool_call_dedup import (_ScriptedLLM, _tool_call_response,
+                                        _tool_messages)
 
 _BIG = 20_000
 
@@ -197,10 +186,7 @@ def test_a_forward_page_series_on_one_target_is_not_a_repeat():
     one file: a series going somewhere, never the ``repeated call on one
     target`` warning the 25 Sep 2026 run got after six."""
     breaker = _breaker()
-    actions = [
-        breaker.screen("read_file_content", {"file_id": "abc", "offset": 50_000 * i}).action
-        for i in range(12)
-    ]
+    actions = [breaker.screen("read_file_content", {"file_id": "abc", "offset": 50_000 * i}).action for i in range(12)]
     assert actions == ["allow"] * 12
     assert breaker.events == []
 
@@ -266,8 +252,7 @@ def test_a_page_series_is_bounded_by_the_page_budget():
     breaker = _breaker(identical_warn=0, identical_refuse=0, similar_warn=2, similar_refuse=4)
     factor = al._LOOP_BREAKER_PAGE_BUDGET_FACTOR
     decisions = [
-        breaker.screen("list_rows", {"url": "https://x.test/rows", "cursor": f"c{i}"})
-        for i in range(4 * factor + 1)
+        breaker.screen("list_rows", {"url": "https://x.test/rows", "cursor": f"c{i}"}) for i in range(4 * factor + 1)
     ]
     actions = [d.action for d in decisions]
     assert actions.index("warn") == 2 * factor - 1, "warned at the factor times the similar warn bound"
@@ -370,7 +355,9 @@ def test_the_turn_protection_is_bounded_newest_first():
     """A tool-call-only turn used to keep EVERY result out of the byte budget
     up to the compaction trigger. The protection now holds the newest results
     up to its budget; the older ones fall back under the ordinary budget."""
-    results = [ChatMessage(role="tool", content=c * 1_000, tool_call_id=f"c{i}", name="get_page") for i, c in enumerate("abcd")]
+    results = [
+        ChatMessage(role="tool", content=c * 1_000, tool_call_id=f"c{i}", name="get_page") for i, c in enumerate("abcd")
+    ]
     messages = [ChatMessage(role="user", content="q")]
     for result in results:
         messages.append(ChatMessage(role="assistant", content="", tool_calls=[_call(result.tool_call_id, 1)]))
@@ -472,7 +459,9 @@ async def test_no_request_exceeds_the_window_the_forced_answer_included():
     in-loop requests stay under the compaction trigger; the forced-answer
     synthesis is brought under the window by the same emergency prune the
     in-loop guard uses, instead of being sent overflowing."""
-    answer = "Answer from what was read: the eight pages cover the plan's objectives, owners and quarterly targets in full."
+    answer = (
+        "Answer from what was read: the eight pages cover the plan's objectives, owners and quarterly targets in full."
+    )
     llm = _WindowLLM(
         [
             _tool_call_response(*[_call(f"a{i}", i) for i in range(4)]),
@@ -482,7 +471,9 @@ async def test_no_request_exceeds_the_window_the_forced_answer_included():
     )
     composite, executed = _reader_executor()
     window_chars = llm.context_window * al._CHARS_PER_TOKEN
-    per_result_cap = min(int(llm.context_window * al._TOOL_RESULT_FRACTION * al._CHARS_PER_TOKEN), al._MAX_TOOL_RESULT_CHARS_CAP)
+    per_result_cap = min(
+        int(llm.context_window * al._TOOL_RESULT_FRACTION * al._CHARS_PER_TOKEN), al._MAX_TOOL_RESULT_CHARS_CAP
+    )
     assert 8 * per_result_cap > window_chars * 0.95, "the premise: the protected results alone overflow"
     messages = [ChatMessage(role="user", content="analyse the plan")]
     response = await al.run_agent_loop(
@@ -503,7 +494,10 @@ async def test_no_request_exceeds_the_window_the_forced_answer_included():
     # truncated every long message (b0..b3 came out at ~2,000 chars each).
     synthesis = llm.request_tools[-1]
     for cid in ("b0", "b1", "b2", "b3"):
-        assert synthesis[cid].startswith(f"page 1{cid[1]} xxx") and len(synthesis[cid]) > 5_000, (cid, len(synthesis[cid]))
+        assert synthesis[cid].startswith(f"page 1{cid[1]} xxx") and len(synthesis[cid]) > 5_000, (
+            cid,
+            len(synthesis[cid]),
+        )
     assert all(al._is_curation_stub(synthesis[f"a{i}"]) for i in range(4)), "the older batch gave way"
 
 
@@ -725,7 +719,9 @@ def test_preload_from_transcript_reveals_the_groups_earlier_turns_used():
         ChatMessage(
             role="assistant",
             content="",
-            tool_calls=[ToolCall(id="l1", name=LOAD_TOOLS_TOOL_NAME, arguments={"groups": ["hibob", "integration:metabase"]})],
+            tool_calls=[
+                ToolCall(id="l1", name=LOAD_TOOLS_TOOL_NAME, arguments={"groups": ["hibob", "integration:metabase"]})
+            ],
         ),
         ChatMessage(role="tool", content="Loaded.", tool_call_id="l1", name=LOAD_TOOLS_TOOL_NAME),
         ChatMessage(role="assistant", content="", tool_calls=[ToolCall(id="c1", name="notion_tool_2", arguments={})]),
@@ -744,9 +740,9 @@ def test_preload_from_transcript_reveals_the_groups_earlier_turns_used():
     assert "Tools already visible to you require no loading" in gate.catalog_prompt
     # An unknown name or a tool the agent no longer carries is skipped, and
     # what an earlier pass named stays named.
-    assert gate.preload_from_transcript(
-        [ChatMessage(role="tool", content="x", tool_call_id="z", name="gone_tool")]
-    ) == []
+    assert (
+        gate.preload_from_transcript([ChatMessage(role="tool", content="x", tool_call_id="z", name="gone_tool")]) == []
+    )
     assert gate.preloaded_group_ids == revealed
 
 
@@ -783,7 +779,9 @@ def test_preload_reveals_only_the_most_recently_used_groups():
     transcript: list[ChatMessage] = []
     for i, provider in enumerate(providers[:-1]):
         transcript.append(
-            ChatMessage(role="assistant", content="", tool_calls=[ToolCall(id=f"c{i}", name=f"{provider}_tool_0", arguments={})])
+            ChatMessage(
+                role="assistant", content="", tool_calls=[ToolCall(id=f"c{i}", name=f"{provider}_tool_0", arguments={})]
+            )
         )
         transcript.append(ChatMessage(role="tool", content="x", tool_call_id=f"c{i}", name=f"{provider}_tool_0"))
     transcript.append(
@@ -917,7 +915,9 @@ class _RecordingLLM(_ScriptedLLM):
         self.requests: list[list[ChatMessage]] = []
 
     async def chat(self, messages, model=None, tools=None, **kwargs):
-        self.requests.append([ChatMessage(role=m.role, content=m.content, tool_call_id=m.tool_call_id) for m in messages])
+        self.requests.append(
+            [ChatMessage(role=m.role, content=m.content, tool_call_id=m.tool_call_id) for m in messages]
+        )
         return await super().chat(messages, model=model, tools=tools, **kwargs)
 
 
@@ -925,13 +925,18 @@ def _incident_plan() -> bytes:
     """A ~560k self-contained plan: styles, SVG geometry, a JavaScript data literal, prose."""
     import json
 
-    accounts = [{"name": f"Account {i}", "segment": ["Federal", "State", "City"][i % 3], "acv": 60_000 + i} for i in range(1_500)]
+    accounts = [
+        {"name": f"Account {i}", "segment": ["Federal", "State", "City"][i % 3], "acv": 60_000 + i}
+        for i in range(1_500)
+    ]
     html = (
         "<!doctype html><html><head><title>Americas Coverage Model</title>"
         "<style>" + ".cell{color:#0FBCFF} " * 6_000 + "</style>"
         f"<script>const ACCOUNTS = {json.dumps(accounts)};</script></head><body>"
         "<h1>North America plan</h1><p>Three pods, 40% growth, FY27 new ARR ceiling $9.43M.</p>"
-        "<svg>" + "".join(f"<path d='M {i} {i} L {i + 1} {i + 2} Z'/>" for i in range(12_000)) + "</svg>"
+        "<svg>"
+        + "".join(f"<path d='M {i} {i} L {i + 1} {i + 2} Z'/>" for i in range(12_000))
+        + "</svg>"
         + "".join(f"<p>Narrative paragraph {i} of the plan.</p>" for i in range(600))
         + "</body></html>"
     )
@@ -976,7 +981,7 @@ def _loop_breaker_traces(messages) -> list[str]:
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("_quiet_langfuse")
 async def test_the_incident_question_is_answered_in_three_requests(monkeypatch):
-    """"Tim has sent this plan, what do you think?" with the 559k HTML plan:
+    """ "Tim has sent this plan, what do you think?" with the 559k HTML plan:
     97 iterations on 25 Sep 2026. The rendered view carries the page's data
     and text in ONE read, one query reads a value, and the answer follows -
     three requests, nothing stubbed, no loop-breaker message."""
@@ -984,15 +989,28 @@ async def test_the_incident_question_is_answered_in_three_requests(monkeypatch):
     answer = "The plan is directional: three pods and a 40% growth target, with a $9.43M FY27 ceiling. " * 4
     llm = _RecordingLLM(
         [
-            _tool_call_response(ToolCall(id="r1", name="read_file_content", arguments={"file_id": ref.file_id, "mode": "extract_structured"})),
-            _tool_call_response(ToolCall(id="q1", name="query_file_json", arguments={"file_id": ref.file_id, "path": "$[0].acv", "block": 1})),
+            _tool_call_response(
+                ToolCall(
+                    id="r1", name="read_file_content", arguments={"file_id": ref.file_id, "mode": "extract_structured"}
+                )
+            ),
+            _tool_call_response(
+                ToolCall(
+                    id="q1", name="query_file_json", arguments={"file_id": ref.file_id, "path": "$[0].acv", "block": 1}
+                )
+            ),
             ChatResponse(content=answer, model="stub"),
         ]
     )
     messages = [ChatMessage(role="user", content="Tim has sent this plan, what do you think?")]
     response = await al.run_agent_loop(
-        llm=llm, messages=messages, tools=composite.all_tools, executor=composite,
-        max_iterations=10, progressive_tools=False, file_context=ctx,
+        llm=llm,
+        messages=messages,
+        tools=composite.all_tools,
+        executor=composite,
+        max_iterations=10,
+        progressive_tools=False,
+        file_context=ctx,
     )
     assert response.content == answer
     assert len(llm.requests) == 3
@@ -1020,19 +1038,33 @@ async def test_paging_the_incident_file_stops_at_the_window_cap_without_a_loop(m
     composite.add_tools(*build_code_interpreter_tool())
     answer = "From the four parts I read: the plan sets three pods and a 40% growth target for FY27. " * 4
     script = [
-        _tool_call_response(ToolCall(id=f"w{i}", name="read_file_content", arguments={"file_id": ref.file_id, "offset": 50_000 * i, "max_chars": 50_000}))
+        _tool_call_response(
+            ToolCall(
+                id=f"w{i}",
+                name="read_file_content",
+                arguments={"file_id": ref.file_id, "offset": 50_000 * i, "max_chars": 50_000},
+            )
+        )
         for i in range(5)
     ]
     llm = _RecordingLLM([*script, ChatResponse(content=answer, model="stub")])
     messages = [ChatMessage(role="user", content="Tim has sent this plan, what do you think?")]
     response = await al.run_agent_loop(
-        llm=llm, messages=messages, tools=composite.all_tools, executor=composite,
-        max_iterations=10, progressive_tools=False, file_context=ctx,
+        llm=llm,
+        messages=messages,
+        tools=composite.all_tools,
+        executor=composite,
+        max_iterations=10,
+        progressive_tools=False,
+        file_context=ctx,
     )
     assert response.content == answer
     assert len(llm.requests) == 6
     refused = _tool_messages(messages, "w4")[0].content
-    assert "window budget for this file exhausted this turn, 4 of 4 served ('Filigran_Americas_Coverage_Model TD.html'" in refused
+    assert (
+        "window budget for this file exhausted this turn, 4 of 4 served ('Filigran_Americas_Coverage_Model TD.html'"
+        in refused
+    )
     assert 'mode="extract_structured"' in refused and mount_path_hint(ref.filename, ref.file_id) in refused
     assert ctx.read_window_count(ref.file_id, "source") == 4
     assert _stubbed(messages) == [], "every window was still in front of the model when it answered"

@@ -13,10 +13,9 @@ distinguishable from a real 404.
 """
 
 import pytest
+from app.main import _API_NAMESPACES, _install_spa_catchall
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-
-from app.main import _API_NAMESPACES, _install_spa_catchall
 
 
 @pytest.fixture

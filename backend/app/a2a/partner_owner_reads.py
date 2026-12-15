@@ -38,9 +38,8 @@ import logging
 import uuid
 from datetime import datetime
 
-from sqlalchemy import func, select
-
 from app.a2a.partner_scope import PartnerPrincipal
+from sqlalchemy import func, select
 
 logger = logging.getLogger(__name__)
 

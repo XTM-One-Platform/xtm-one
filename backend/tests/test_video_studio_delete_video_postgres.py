@@ -19,12 +19,9 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import app.models  # noqa: F401 - registers every table on Base.metadata
 import httpx
 import pytest
-from fastapi import FastAPI
-from sqlalchemy import select
-
-import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.api import deps
 from app.api.v1 import video_studio
 from app.core.config import settings
@@ -32,10 +29,13 @@ from app.core.database import get_db
 from app.models.audit_log import AuditLog
 from app.models.file_attachment import FileAttachment
 from app.models.user import User
-from app.models.video_studio import JOB_READY, VideoProject, VideoRender, VideoTake
+from app.models.video_studio import (JOB_READY, VideoProject, VideoRender,
+                                     VideoTake)
 from app.services.builtin_tools.video_studio import build_video_studio_tools
 from app.services.video_studio import public_links
 from app.tools.base import ToolCall
+from fastapi import FastAPI
+from sqlalchemy import select
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("video_studio_enabled")]
@@ -93,7 +93,9 @@ def _scratch(prefix: str):
 async def _file(db, objects: dict, owner: User, name: str) -> FileAttachment:
     key = f"renders/{uuid.uuid4().hex}/{name}"
     objects[key] = b"x" * 10
-    row = FileAttachment(user_id=owner.id, filename=name, content_type="application/octet-stream", size=10, s3_object_name=key)
+    row = FileAttachment(
+        user_id=owner.id, filename=name, content_type="application/octet-stream", size=10, s3_object_name=key
+    )
     db.add(row)
     await db.flush()
     return row

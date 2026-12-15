@@ -16,16 +16,16 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import select, text
-from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
-
-from app.api.v1.helpers import company_managed_run_scoped, mark_company_managed_run
+from app.api.v1.helpers import (company_managed_run_scoped,
+                                mark_company_managed_run)
 from app.models.group import Group, GroupMember
 from app.models.integration import Integration
 from app.models.integration_user_credential import IntegrationUserCredential
 from app.models.relay import RelayGroup
 from app.models.user import User
 from app.services import agent_chat, evaluation_engine, integration_tools
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 pytestmark = pytest.mark.integration
 
@@ -44,7 +44,9 @@ _ROWS: dict[str, dict] = {
     "restricted_to_group": {**_RESTRICTED, "shared_group_ids": [str(_GROUP)]},
     "restricted_to_grantee": {**_RESTRICTED, "shared_user_ids": [str(_GRANTEE)]},
     "restricted_group_unshared_oauth": {
-        **_RESTRICTED, "auth_type": "oauth", "shared_group_ids": [str(_GROUP)],
+        **_RESTRICTED,
+        "auth_type": "oauth",
+        "shared_group_ids": [str(_GROUP)],
     },
     "unrestricted_company": dict(_COMPANY),
     "outsider_own": {"auth_type": "api_key", "user_id": _OUTSIDER},
@@ -79,9 +81,7 @@ def _actor(actor: str | None) -> tuple[uuid.UUID | None, bool]:
 
 def _database_url() -> str:
     # CRLF-safe: a .env dragged through Windows leaves \r on the value.
-    return os.environ.get(
-        "DATABASE_URL", "postgresql+asyncpg://copilot:copilot@localhost:5432/copilot"
-    ).strip()
+    return os.environ.get("DATABASE_URL", "postgresql+asyncpg://copilot:copilot@localhost:5432/copilot").strip()
 
 
 @pytest.fixture
@@ -112,8 +112,11 @@ async def session():
             for user_id in (_OUTSIDER, _MEMBER, _GRANTEE, _ADMIN, _CREATOR):
                 db.add(
                     User(
-                        id=user_id, email=f"{user_id}@example.com", full_name="u",
-                        hashed_password="x", role="admin" if user_id == _ADMIN else "user",
+                        id=user_id,
+                        email=f"{user_id}@example.com",
+                        full_name="u",
+                        hashed_password="x",
+                        role="admin" if user_id == _ADMIN else "user",
                     )
                 )
             db.add(Group(id=_GROUP, name=f"restricted-{_GROUP}"))
@@ -122,8 +125,12 @@ async def session():
             for name, columns in _ROWS.items():
                 db.add(
                     Integration(
-                        id=uuid.uuid4(), provider="slack", name=name, status="connected",
-                        access_token_enc="enc", **columns,
+                        id=uuid.uuid4(),
+                        provider="slack",
+                        name=name,
+                        status="connected",
+                        access_token_enc="enc",
+                        **columns,
                     )
                 )
             await db.flush()
@@ -143,9 +150,7 @@ async def test_template_candidates_follow_the_restricted_integration_s_grants(se
     acting, company_automation = _actor(actor)
     rows = await session.execute(
         select(Integration.name).where(
-            await integration_tools.template_candidate_filter(
-                session, acting, company_automation=company_automation
-            )
+            await integration_tools.template_candidate_filter(session, acting, company_automation=company_automation)
         )
     )
     assert set(rows.scalars().all()) == _EXPECTED[actor]
@@ -158,14 +163,10 @@ async def test_an_ownerless_company_managed_run_keeps_every_company_integration(
 
     @company_managed_run_scoped
     async def _run() -> set[str]:
-        assert mark_company_managed_run(
-            SimpleNamespace(is_company_managed=True), SimpleNamespace(user_id=None)
-        )
+        assert mark_company_managed_run(SimpleNamespace(is_company_managed=True), SimpleNamespace(user_id=None))
         rows = await session.execute(
             select(Integration.name).where(
-                await integration_tools.template_candidate_filter(
-                    session, None, company_automation=True
-                )
+                await integration_tools.template_candidate_filter(session, None, company_automation=True)
             )
         )
         return set(rows.scalars().all())
@@ -175,8 +176,12 @@ async def test_an_ownerless_company_managed_run_keeps_every_company_integration(
 
 async def _add_jira(session, **columns) -> Integration:
     row = Integration(
-        id=uuid.uuid4(), provider="jira", name="jira", status="connected",
-        access_token_enc="enc", **columns,
+        id=uuid.uuid4(),
+        provider="jira",
+        name="jira",
+        status="connected",
+        access_token_enc="enc",
+        **columns,
     )
     session.add(row)
     await session.flush()
@@ -198,27 +203,24 @@ def _capture_build(monkeypatch) -> dict:
 
 #: (jira row, acting user, resolves) - one row per case so the pick is the row
 _PATH_CASES = [
-    pytest.param({**_RESTRICTED, "shared_group_ids": [str(_GROUP)]}, "outsider", False,
-                 id="restricted_no_grant"),
-    pytest.param({**_RESTRICTED, "shared_group_ids": [str(_GROUP)]}, "member", True,
-                 id="restricted_group_grant"),
-    pytest.param({**_RESTRICTED, "shared_user_ids": [str(_GRANTEE)]}, "grantee", True,
-                 id="restricted_user_grant"),
+    pytest.param({**_RESTRICTED, "shared_group_ids": [str(_GROUP)]}, "outsider", False, id="restricted_no_grant"),
+    pytest.param({**_RESTRICTED, "shared_group_ids": [str(_GROUP)]}, "member", True, id="restricted_group_grant"),
+    pytest.param({**_RESTRICTED, "shared_user_ids": [str(_GRANTEE)]}, "grantee", True, id="restricted_user_grant"),
     pytest.param(dict(_RESTRICTED), "admin", False, id="restricted_admin"),
-    pytest.param(dict(_RESTRICTED), "admin_automation", True,
-                 id="restricted_admin_company_automation"),
-    pytest.param({**_RESTRICTED, "shared_group_ids": [str(_GROUP)]}, "outsider_automation",
-                 False, id="restricted_no_grant_company_automation"),
+    pytest.param(dict(_RESTRICTED), "admin_automation", True, id="restricted_admin_company_automation"),
+    pytest.param(
+        {**_RESTRICTED, "shared_group_ids": [str(_GROUP)]},
+        "outsider_automation",
+        False,
+        id="restricted_no_grant_company_automation",
+    ),
     pytest.param(dict(_COMPANY), "outsider", True, id="unrestricted_company"),
-    pytest.param({"auth_type": "api_key", "user_id": _OUTSIDER}, "outsider", True,
-                 id="own_integration"),
+    pytest.param({"auth_type": "api_key", "user_id": _OUTSIDER}, "outsider", True, id="own_integration"),
 ]
 
 
 @pytest.mark.parametrize(("columns", "actor", "resolves"), _PATH_CASES)
-async def test_the_pipeline_fallback_honours_the_restriction(
-    session, monkeypatch, columns, actor, resolves
-):
+async def test_the_pipeline_fallback_honours_the_restriction(session, monkeypatch, columns, actor, resolves):
     row = await _add_jira(session, **columns)
     captured = _capture_build(monkeypatch)
     agent = SimpleNamespace(id=uuid.uuid4(), name="Pipeline agent", user_id=_CREATOR)
@@ -248,17 +250,19 @@ async def test_the_acting_user_s_own_integration_still_wins(session, monkeypatch
 
 
 @pytest.mark.parametrize(("columns", "actor", "resolves"), _PATH_CASES)
-async def test_the_evaluation_path_honours_the_restriction(
-    session, monkeypatch, columns, actor, resolves
-):
+async def test_the_evaluation_path_honours_the_restriction(session, monkeypatch, columns, actor, resolves):
     row = await _add_jira(session, **columns)
     captured = _capture_build(monkeypatch)
     acting, company_automation = _actor(actor)
     # An evaluation is non-interactive: it is a company automation exactly
     # when the evaluated agent is company-managed.
     agent = SimpleNamespace(
-        id=uuid.uuid4(), name="Eval agent", user_id=acting, integration_bindings={},
-        integration_template_bindings=["jira"], integration_allowed_tools={},
+        id=uuid.uuid4(),
+        name="Eval agent",
+        user_id=acting,
+        integration_bindings={},
+        integration_template_bindings=["jira"],
+        integration_allowed_tools={},
         is_company_managed=company_automation,
     )
 

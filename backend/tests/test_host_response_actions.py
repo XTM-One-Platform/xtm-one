@@ -16,7 +16,6 @@ from urllib.parse import parse_qs
 
 import httpx
 import pytest
-
 from app.integrations.providers import aws_security, defender, ovhcloud
 from app.integrations.providers.ovhcloud import _common
 from app.integrations.providers.ovhcloud._common import build_ovhcloud_token

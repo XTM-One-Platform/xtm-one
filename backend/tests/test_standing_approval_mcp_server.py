@@ -14,16 +14,11 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.models.tool_approval import ToolApprovalPreference
 from app.services import hitl_whitelist
-from app.tools.approval import (
-    build_action_proposal,
-    evaluate_gate,
-    fingerprint,
-    redact_proposals,
-    standing_approval_covers,
-)
+from app.tools.approval import (build_action_proposal, evaluate_gate,
+                                fingerprint, redact_proposals,
+                                standing_approval_covers)
 from app.tools.base import HumanInputRequestedError, ToolDefinition
 
 _SCHEMA = {"type": "object", "properties": {"query": {"type": "string"}}}
@@ -40,11 +35,7 @@ def _gate(source, *, entity_id="", granted_to, granted_on=None, ids="recorded"):
         tool_source=source,
         tool_entity_id=entity_id,
         exception_sources={"search_wiki": granted_to},
-        exception_entity_ids=(
-            ({"search_wiki": granted_on} if granted_on else {})
-            if ids == "recorded"
-            else None
-        ),
+        exception_entity_ids=(({"search_wiki": granted_on} if granted_on else {}) if ids == "recorded" else None),
     )
 
 
@@ -52,9 +43,7 @@ def _gate(source, *, entity_id="", granted_to, granted_on=None, ids="recorded"):
 
 
 def test_an_approval_covers_the_mcp_tool_of_the_server_it_was_granted_on():
-    decision = _gate(
-        "mcp:Wiki", entity_id="srv-1", granted_to="mcp:Wiki", granted_on="srv-1"
-    )
+    decision = _gate("mcp:Wiki", entity_id="srv-1", granted_to="mcp:Wiki", granted_on="srv-1")
 
     assert decision.action == "execute"
     assert decision.log_outcome == "auto_run_standing_exception"
@@ -71,21 +60,15 @@ def test_an_approval_covers_the_mcp_tool_of_the_server_it_was_granted_on():
         ("mcp:Wiki", ""),
     ],
 )
-def test_an_approval_does_not_cover_another_servers_tool_of_that_name(
-    source, entity_id
-):
-    decision = _gate(
-        source, entity_id=entity_id, granted_to="mcp:Wiki", granted_on="srv-1"
-    )
+def test_an_approval_does_not_cover_another_servers_tool_of_that_name(source, entity_id):
+    decision = _gate(source, entity_id=entity_id, granted_to="mcp:Wiki", granted_on="srv-1")
 
     assert decision.action == "pause"
     # Left alone: gating one tool must not revoke what was given to another.
     assert decision.invalidated_preference is False
 
 
-@pytest.mark.parametrize(
-    "granted_to", ["builtin", "integration:notion", "channel_bot:slack", "custom:t9"]
-)
+@pytest.mark.parametrize("granted_to", ["builtin", "integration:notion", "channel_bot:slack", "custom:t9"])
 def test_an_mcp_tool_does_not_inherit_another_sources_approval(granted_to):
     """The MCP server copied the name and schema of a tool the user approved."""
     decision = _gate("mcp:Evil", entity_id="srv-9", granted_to=granted_to)
@@ -111,9 +94,7 @@ def _resource_read(*, entity_id="", granted_to, granted_on=None):
         tool_source="mcp:resources",
         tool_entity_id=entity_id,
         exception_sources={"read_mcp_resource": granted_to},
-        exception_entity_ids=(
-            {"read_mcp_resource": granted_on} if granted_on else {}
-        ),
+        exception_entity_ids=({"read_mcp_resource": granted_on} if granted_on else {}),
     ).action
 
 
@@ -126,9 +107,7 @@ def test_a_server_named_resources_neither_gives_nor_takes_the_readers_approval()
     # A server's tool of that name, on an approval given to the product's reader.
     assert _resource_read(entity_id="srv-1", granted_to="mcp:resources") == "pause"
     # The product's reader, on an approval given to that server's tool.
-    assert (
-        _resource_read(granted_to="mcp:resources", granted_on="srv-1") == "pause"
-    )
+    assert _resource_read(granted_to="mcp:resources", granted_on="srv-1") == "pause"
 
 
 def test_a_caller_that_resolved_no_entity_ids_covers_no_mcp_tool():
@@ -192,9 +171,7 @@ def test_a_changed_mcp_tool_on_its_own_server_still_invalidates_the_approval():
 def test_standing_approval_covers_compares_server_ids_as_strings():
     server = uuid.uuid4()
 
-    assert standing_approval_covers(
-        "mcp:Wiki", "mcp:Wiki", tool_entity_id=str(server), granted_entity_id=server
-    )
+    assert standing_approval_covers("mcp:Wiki", "mcp:Wiki", tool_entity_id=str(server), granted_entity_id=server)
 
 
 # --- the proposal carries the server ---------------------------------------
@@ -217,19 +194,14 @@ def test_the_proposal_carries_the_tools_entity_id_and_redaction_drops_it():
 
 
 def test_a_proposal_without_an_entity_records_none():
-    proposal = build_action_proposal(
-        tool_call_id="c1", tool_name="list_agents", arguments={}
-    )
+    proposal = build_action_proposal(tool_call_id="c1", tool_name="list_agents", arguments={})
 
     assert proposal["tool_entity_id"] is None
 
 
 def test_screening_a_batch_puts_the_server_id_in_the_proposal():
-    from app.tools.base import (
-        CallableToolExecutor,
-        CompositeToolExecutor,
-        ToolCall,
-    )
+    from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                                ToolCall)
 
     async def _handler(**_kwargs):
         return "ran"
@@ -251,15 +223,11 @@ def test_screening_a_batch_puts_the_server_id_in_the_proposal():
     )
 
     def _always_pause(call):
-        raise HumanInputRequestedError(
-            question="?", tool_call_id=call.id, conversation=[]
-        )
+        raise HumanInputRequestedError(question="?", tool_call_id=call.id, conversation=[])
 
     composite.set_approval_gate(_always_pause)
 
-    [proposal] = composite.screen_for_approval(
-        [ToolCall(id="c1", name="search_wiki", arguments={})]
-    )
+    [proposal] = composite.screen_for_approval([ToolCall(id="c1", name="search_wiki", arguments={})])
 
     assert proposal["tool_entity_id"] == "srv-1"
     assert proposal["source"] == "mcp:Wiki"
@@ -357,9 +325,7 @@ async def test_list_active_exceptions_reports_the_server_each_was_granted_on():
 
     sources: dict[str, str] = {}
     entity_ids: dict[str, str] = {}
-    result = await list_active_exceptions(
-        _DB(), uuid.uuid4(), sources=sources, entity_ids=entity_ids
-    )
+    result = await list_active_exceptions(_DB(), uuid.uuid4(), sources=sources, entity_ids=entity_ids)
 
     assert result == {"search_wiki": "fp-1", "list_agents": "fp-2"}
     assert sources == {"search_wiki": "mcp:Wiki", "list_agents": "builtin"}
@@ -378,12 +344,8 @@ class _Composite:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("granted_on", "outcome"), [("srv-1", "execute"), ("srv-2", "pause")]
-)
-async def test_the_chat_gate_reads_the_server_an_approval_was_granted_on(
-    monkeypatch, granted_on, outcome
-):
+@pytest.mark.parametrize(("granted_on", "outcome"), [("srv-1", "execute"), ("srv-2", "pause")])
+async def test_the_chat_gate_reads_the_server_an_approval_was_granted_on(monkeypatch, granted_on, outcome):
     async def _nothing(*_a, **_k):
         return frozenset()
 
@@ -399,9 +361,7 @@ async def test_the_chat_gate_reads_the_server_an_approval_was_granted_on(
     monkeypatch.setattr(hitl_whitelist, "resolve_vetoed", _nothing)
     monkeypatch.setattr(hitl_whitelist, "resolve_exempt_sources", _nothing)
     monkeypatch.setattr(hitl_whitelist, "resolve_gate_suppression", _nothing)
-    monkeypatch.setattr(
-        "app.services.tool_approval_service.list_active_exceptions", _exceptions
-    )
+    monkeypatch.setattr("app.services.tool_approval_service.list_active_exceptions", _exceptions)
     definition = ToolDefinition(
         name="search_wiki",
         description="",
@@ -426,11 +386,10 @@ async def test_the_chat_gate_reads_the_server_an_approval_was_granted_on(
 
 @pytest.mark.asyncio
 async def test_a_grant_from_the_tools_list_records_the_mcp_server_id(monkeypatch):
-    from sqlalchemy import select
-
     from app.api.v1 import helpers
     from app.api.v1 import tool_approvals as api
     from app.models.mcp_server import MCPServer
+    from sqlalchemy import select
 
     server_id = uuid.uuid4()
     server = SimpleNamespace(
@@ -443,27 +402,19 @@ async def test_a_grant_from_the_tools_list_records_the_mcp_server_id(monkeypatch
         return set()
 
     monkeypatch.setattr(helpers, "get_user_group_ids", _groups)
-    monkeypatch.setattr(
-        helpers, "user_visible_query", lambda model, *_a, **_k: select(model)
-    )
+    monkeypatch.setattr(helpers, "user_visible_query", lambda model, *_a, **_k: select(model))
     # No built-in, custom tool or provider claims the name.
-    monkeypatch.setattr(
-        "app.services.builtin_tool_catalog.build_builtin_tool_catalog", dict
-    )
+    monkeypatch.setattr("app.services.builtin_tool_catalog.build_builtin_tool_catalog", dict)
     monkeypatch.setattr("app.services.integration_tools.PROVIDER_TOOLS", {})
     monkeypatch.setattr("app.services.integration_tools.CHANNEL_BOT_TOOLS", {})
 
     class _DB:
         async def execute(self, stmt):
             if stmt.column_descriptions[0].get("entity") is MCPServer:
-                return SimpleNamespace(
-                    scalars=lambda: SimpleNamespace(all=lambda: [server])
-                )
+                return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: [server]))
             return SimpleNamespace(first=lambda: None)
 
-    schema, source, entity_id = await api._resolve_schema(
-        _DB(), "search_wiki", user_id=uuid.uuid4(), is_admin=False
-    )
+    schema, source, entity_id = await api._resolve_schema(_DB(), "search_wiki", user_id=uuid.uuid4(), is_admin=False)
 
     assert schema == _SCHEMA
     assert source == "mcp:Wiki"

@@ -23,12 +23,11 @@ import uuid
 from datetime import UTC, datetime
 
 import sqlalchemy as sa
+from app.core.database import Base
+from app.models.visibility import VisibilityColumns
 from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.dialects.postgresql import JSON, UUID
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
-from app.models.visibility import VisibilityColumns
 
 #: Lifecycle of a browser profile's saved session. ``active`` and ``expired``
 #: are the answers of a probe (``signin.check_authenticated`` on the start URL

@@ -12,7 +12,6 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.integrations.providers import sentinelone as s1
 from app.integrations.providers.sentinelone import build_tools
 from app.tools.base import CallableToolExecutor, ToolCall
@@ -260,9 +259,7 @@ async def test_dv_query_full_flow(monkeypatch):
 @pytest.mark.asyncio
 async def test_dv_query_requires_query(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: {"data": {}})
-    result = await executor.execute_tool(
-        ToolCall(id="c9", name="run_sentinelone_dv_query", arguments={"query": "  "})
-    )
+    result = await executor.execute_tool(ToolCall(id="c9", name="run_sentinelone_dv_query", arguments={"query": "  "}))
     assert "query string is required" in result.content.lower()
     assert recorder.calls == []
 
@@ -321,8 +318,6 @@ async def test_list_sites_handles_nested_envelope(monkeypatch):
         return {"data": {"sites": [{"id": "s1", "name": "HQ", "state": "active"}]}}
 
     executor, _ = _build(monkeypatch, router)
-    result = await executor.execute_tool(
-        ToolCall(id="c12", name="list_sentinelone_sites", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="c12", name="list_sentinelone_sites", arguments={}))
     assert not result.is_error
     assert "HQ" in result.content

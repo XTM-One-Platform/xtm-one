@@ -23,12 +23,12 @@ All secrets are Fernet-encrypted before storage.
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, text
-from sqlalchemy.dialects.postgresql import JSON, UUID
-from sqlalchemy.orm import Mapped, mapped_column
-
 from app.core.database import Base
 from app.core.integration_tool_slug import derive_tool_slug
+from sqlalchemy import (Boolean, DateTime, ForeignKey, Index, Integer, String,
+                        Text, text)
+from sqlalchemy.dialects.postgresql import JSON, UUID
+from sqlalchemy.orm import Mapped, mapped_column
 
 
 def _default_tool_slug(context) -> str | None:
@@ -78,9 +78,7 @@ class Integration(Base):
         ),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="CASCADE"),
@@ -118,12 +116,8 @@ class Integration(Base):
 
     # Group sharing: list of Group UUIDs this entity is shared with.
     # Members of these groups can see (but not edit) the entity.
-    shared_group_ids: Mapped[list | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
-    shared_group_permissions: Mapped[dict | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
+    shared_group_ids: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
+    shared_group_permissions: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
 
     # Per-user sharing + company-managed narrowing. Same shape as the
     # group columns above, keyed by User UUID; see ``app.models.agent`` for the
@@ -134,15 +128,9 @@ class Integration(Base):
     # lets the grantee use its token once the owner's consent is recorded
     # (``oauth_share_acknowledged``, the sharing choice its owner made); where
     # that rule applies, visibility alone never reaches a token without it.
-    shared_user_ids: Mapped[list | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
-    shared_user_permissions: Mapped[dict | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
-    access_restricted: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, server_default="false", default=False
-    )
+    shared_user_ids: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
+    shared_user_permissions: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
+    access_restricted: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false", default=False)
 
     # OAuth tokens are personal to whoever connected them; this records the
     # owner's consent to share theirs. Sharing the integration (group,
@@ -164,15 +152,11 @@ class Integration(Base):
     # written only by ``integration_credentials.record_token_owner_on_transfer``
     # and cleared by the OAuth callback. No foreign key: nothing reads it as a
     # join, and a deleted user must not take the row's history with it.
-    oauth_token_owner_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), nullable=True, default=None
-    )
+    oauth_token_owner_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True, default=None)
     # ``shared`` (the account above is lent) or ``per_user`` (kept by its holder;
     # everyone else connects their own). Stored, so re-authorizing never
     # changes it; written only by ``apply_oauth_share_consent``.
-    credential_mode: Mapped[str] = mapped_column(
-        String(16), nullable=False, server_default="shared", default="shared"
-    )
+    credential_mode: Mapped[str] = mapped_column(String(16), nullable=False, server_default="shared", default="shared")
     provider: Mapped[str] = mapped_column(String(50), nullable=False)
     # google | microsoft | github | slack | notion | etc.
     auth_type: Mapped[str] = mapped_column(String(20), nullable=False, default="oauth")
@@ -187,9 +171,7 @@ class Integration(Base):
     # rename, so the tool names agents, skills and assignment gates cite survive
     # one; changed only explicitly through the integrations API. NULL (a row the
     # backfill has not reached) falls back to the name at tool build.
-    tool_slug: Mapped[str | None] = mapped_column(
-        String(32), nullable=True, default=_default_tool_slug
-    )
+    tool_slug: Mapped[str | None] = mapped_column(String(32), nullable=True, default=_default_tool_slug)
 
     # Optional description — surfaced to agents as context for integration tools
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -205,9 +187,7 @@ class Integration(Base):
     # column existed), which readers treat as the provider-wide
     # ``has_oauth_defaults`` flag; every insert records False unless the create
     # path copied the defaults, and replacing the client id records False.
-    uses_admin_oauth_credentials: Mapped[bool | None] = mapped_column(
-        Boolean, nullable=True, default=False
-    )
+    uses_admin_oauth_credentials: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
 
     # --- OAuth user tokens ---
     access_token_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -223,9 +203,7 @@ class Integration(Base):
     extra_config_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     # OAuth metadata
-    token_expires_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    token_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     scopes: Mapped[str | None] = mapped_column(Text, nullable=True)
     # The scopes the stored token was granted, space-separated, from the token
     # endpoint's ``scope`` field (app.integrations.granted_scopes); NULL when
@@ -277,9 +255,7 @@ class Integration(Base):
     # ``_ensure_model_columns`` safety net would otherwise hit the NOT NULL
     # constraint — and for a gating flag, "no value" must resolve to gated at the
     # database level, not just when SQLAlchemy happens to be in the path.
-    requires_approval: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, server_default="true", default=True
-    )
+    requires_approval: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true", default=True)
 
     # The Email signature setting of an integration whose tools send email
     # (``services/email_signature_settings.py``): whether what it sends
@@ -288,22 +264,14 @@ class Integration(Base):
     # use). A plain column, no foreign key: a deleted signature integration
     # reads as gone. An agent's binding may override both
     # (``Agent.integration_signatures``).
-    signature_enabled: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, server_default="true", default=True
-    )
-    signature_integration_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), nullable=True, default=None
-    )
+    signature_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true", default=True)
+    signature_integration_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True, default=None)
 
     # Usage tracking – incremented on every tool call by an agent
     call_count: Mapped[int] = mapped_column(Integer, default=0)
-    last_called_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    last_called_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),

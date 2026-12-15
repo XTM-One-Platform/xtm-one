@@ -21,11 +21,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
-
-from app.services.kb_sync import (
-    _NOTION_STALE_CHILD_DB_RECHECK_EVERY,
-    _NOTION_STALE_CHILD_DB_THRESHOLD,
-)
+from app.services.kb_sync import (_NOTION_STALE_CHILD_DB_RECHECK_EVERY,
+                                  _NOTION_STALE_CHILD_DB_THRESHOLD)
 
 _CHILD_DB_ID = "11111111-1111-1111-1111-111111111111"
 _PARENT_PAGE_ID = "33333333-3333-3333-3333-333333333333"
@@ -92,9 +89,7 @@ async def _run_sync(
     from app.services.kb_sync import sync_notion_pages
 
     db = AsyncMock()
-    db.begin_nested = MagicMock(
-        return_value=AsyncMock(__aenter__=AsyncMock(), __aexit__=AsyncMock())
-    )
+    db.begin_nested = MagicMock(return_value=AsyncMock(__aenter__=AsyncMock(), __aexit__=AsyncMock()))
     kb = MagicMock()
     kb.name = "Test KB"
     kb.id = "kb-id"
@@ -159,16 +154,10 @@ async def test_recheck_probe_success_clears_quarantine():
     """On the due run the child DB is probed; success clears the entry."""
     stale_non404 = {_CHILD_DB_ID: _DUE_COUNT}
 
-    client_mock = await _run_sync(
-        stale_child_databases=stale_non404, child_db_status=200
-    )
+    client_mock = await _run_sync(stale_child_databases=stale_non404, child_db_status=200)
 
-    assert _child_db_was_queried(client_mock), (
-        "The due run must probe the quarantined child database"
-    )
-    assert _CHILD_DB_ID not in stale_non404, (
-        "A successful probe must clear the non-404 quarantine entry"
-    )
+    assert _child_db_was_queried(client_mock), "The due run must probe the quarantined child database"
+    assert _CHILD_DB_ID not in stale_non404, "A successful probe must clear the non-404 quarantine entry"
 
 
 @pytest.mark.asyncio
@@ -177,9 +166,7 @@ async def test_recheck_probe_non404_failure_keeps_quarantine_counting():
     next probe another N runs out."""
     stale_non404 = {_CHILD_DB_ID: _DUE_COUNT}
 
-    client_mock = await _run_sync(
-        stale_child_databases=stale_non404, child_db_status=400
-    )
+    client_mock = await _run_sync(stale_child_databases=stale_non404, child_db_status=400)
 
     assert _child_db_was_queried(client_mock)
     assert stale_non404[_CHILD_DB_ID] == _DUE_COUNT + 1
@@ -200,9 +187,7 @@ async def test_recheck_probe_404_hands_over_to_counted_404_path():
 
     assert _child_db_was_queried(client_mock)
     entry = stale_404.get(_CHILD_DB_ID)
-    assert isinstance(entry, dict) and entry.get("count", 0) >= 1, (
-        "The 404 must be recorded in the counted-404 tracker"
-    )
+    assert isinstance(entry, dict) and entry.get("count", 0) >= 1, "The 404 must be recorded in the counted-404 tracker"
 
 
 @pytest.mark.asyncio
@@ -213,9 +198,7 @@ async def test_below_threshold_child_db_still_probed_every_run():
     client_mock = await _run_sync(stale_child_databases=stale_non404)
 
     assert _child_db_was_queried(client_mock)
-    assert _CHILD_DB_ID not in stale_non404, (
-        "A successful query must clear the below-threshold failure count"
-    )
+    assert _CHILD_DB_ID not in stale_non404, "A successful query must clear the below-threshold failure count"
 
 
 async def _run_duplicate_blocks_sync(stale_non404: dict) -> MagicMock:
@@ -227,9 +210,7 @@ async def _run_duplicate_blocks_sync(stale_non404: dict) -> MagicMock:
     from app.services.kb_sync import sync_notion_pages
 
     db = AsyncMock()
-    db.begin_nested = MagicMock(
-        return_value=AsyncMock(__aenter__=AsyncMock(), __aexit__=AsyncMock())
-    )
+    db.begin_nested = MagicMock(return_value=AsyncMock(__aenter__=AsyncMock(), __aexit__=AsyncMock()))
     kb = MagicMock()
     kb.name = "Test KB"
     kb.id = "kb-id"
@@ -311,9 +292,7 @@ async def test_skip_log_emitted_once_per_run_with_duplicate_blocks(caplog):
         and "skipping quarantined child database" in r.getMessage()
         and _CHILD_DB_ID in r.getMessage()
     ]
-    assert len(skip_lines) == 1, (
-        f"Expected exactly one skip log line, got {len(skip_lines)}"
-    )
+    assert len(skip_lines) == 1, f"Expected exactly one skip log line, got {len(skip_lines)}"
 
 
 @pytest.mark.asyncio
@@ -328,20 +307,14 @@ async def test_recovery_probe_fires_at_most_once_per_run():
     probe_calls = [
         call
         for call in client_mock.request.await_args_list
-        if _CHILD_DB_ID
-        in str(call.args[1] if len(call.args) > 1 else call.kwargs.get("url", ""))
+        if _CHILD_DB_ID in str(call.args[1] if len(call.args) > 1 else call.kwargs.get("url", ""))
     ]
     # One resolution call + one query call at most (single probe): the
     # child DB must not be re-queried after the successful probe cleared
     # the tracking entry.
-    urls = [
-        str(call.args[1] if len(call.args) > 1 else call.kwargs.get("url", ""))
-        for call in probe_calls
-    ]
+    urls = [str(call.args[1] if len(call.args) > 1 else call.kwargs.get("url", "")) for call in probe_calls]
     query_calls = [u for u in urls if "query" in u]
-    assert len(query_calls) <= 1, (
-        f"The recovery probe must fire at most once per run, got {query_calls}"
-    )
+    assert len(query_calls) <= 1, f"The recovery probe must fire at most once per run, got {query_calls}"
     assert _CHILD_DB_ID not in stale_non404
 
 
@@ -350,9 +323,7 @@ async def _run_duplicate_blocks_sync_with_success(stale_non404: dict) -> MagicMo
     from app.services.kb_sync import sync_notion_pages
 
     db = AsyncMock()
-    db.begin_nested = MagicMock(
-        return_value=AsyncMock(__aenter__=AsyncMock(), __aexit__=AsyncMock())
-    )
+    db.begin_nested = MagicMock(return_value=AsyncMock(__aenter__=AsyncMock(), __aexit__=AsyncMock()))
     kb = MagicMock()
     kb.name = "Test KB"
     kb.id = "kb-id"

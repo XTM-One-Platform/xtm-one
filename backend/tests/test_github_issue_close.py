@@ -14,9 +14,9 @@ from unittest.mock import MagicMock, patch
 
 import httpx
 import pytest
-
 from app.integrations.providers.github import build_tools
-from app.integrations.providers.github.issue_close import completing_refs, slice_closing_refs
+from app.integrations.providers.github.issue_close import (completing_refs,
+                                                           slice_closing_refs)
 
 _SAFE_REQUEST = "app.integrations.providers.github._common.safe_request"
 

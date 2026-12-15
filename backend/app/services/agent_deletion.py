@@ -37,9 +37,6 @@ from collections import Counter
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, NamedTuple
 
-from sqlalchemy import Text, cast, delete, func, or_, select, update
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.utils import safe_uuid
 from app.models.agent import Agent
 from app.models.assignment import Assignment, AssignmentRun
@@ -47,11 +44,12 @@ from app.models.embedding import Embedding
 from app.models.knowledge_base import KnowledgeBase, KnowledgeDocument
 from app.services.audit import log_audit
 from app.services.kb_helpers import cancel_document_jobs_after_commit
+from sqlalchemy import Text, cast, delete, func, or_, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 if TYPE_CHECKING:
-    from fastapi import Request
-
     from app.models.user import User
+    from fastapi import Request
 
 #: Answers the user the deletion is audited as, or a refusal to return as is.
 Authorize = Callable[[AsyncSession], Awaitable["User | str"]]
@@ -254,8 +252,10 @@ async def _delete_agent_rows(
     can no longer take the agent's conversations, with nothing written.
     """
     from app.a2a.tasks import lock_tasks_before_deletion
-    from app.api.v1.helpers import acquire_agent_delete_lock, purge_agent_references
-    from app.services.conversation_continuity import record_agent_deletion, successor_refusal
+    from app.api.v1.helpers import (acquire_agent_delete_lock,
+                                    purge_agent_references)
+    from app.services.conversation_continuity import (record_agent_deletion,
+                                                      successor_refusal)
     from app.services.orchestration_engine import cancel_executions_for_runs
     from app.services.sub_agent import mark_sub_agent_tasks_cancelled_for_runs
 
@@ -434,11 +434,7 @@ async def _delete_system_knowledge_bases(db: AsyncSession, agent: Agent) -> None
     # under the delete lock.
     cancel_document_jobs_after_commit(
         db,
-        (
-            await db.execute(
-                select(KnowledgeDocument.id).where(KnowledgeDocument.knowledge_base_id.in_(system_kb_ids))
-            )
-        )
+        (await db.execute(select(KnowledgeDocument.id).where(KnowledgeDocument.knowledge_base_id.in_(system_kb_ids))))
         .scalars()
         .all(),
     )

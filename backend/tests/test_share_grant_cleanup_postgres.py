@@ -24,27 +24,17 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, get_args
 
+import app.models  # noqa: F401 - registers every table on Base.metadata
 import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
-from fastapi import HTTPException
-from sqlalchemy import select, text, update
-from sqlalchemy.ext.asyncio import AsyncEngine
-from starlette.requests import Request
-
-import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.api.deps import AfterCommit
 from app.api.v1 import groups as groups_routes
 from app.api.v1 import nova_rules as nova_rules_routes
 from app.api.v1 import users as users_routes
-from app.api.v1.helpers import (
-    CompanyManagedEntity,
-    normalize_group_grants,
-    normalize_user_grants,
-    prune_group_grants,
-    prune_user_grants,
-    user_visible_filter,
-)
+from app.api.v1.helpers import (CompanyManagedEntity, normalize_group_grants,
+                                normalize_user_grants, prune_group_grants,
+                                prune_user_grants, user_visible_filter)
 from app.api.v1.schemas.nova_rule import NovaRuleUpdate
 from app.llm.provider_access import ProviderAccessError, apply_provider_access
 from app.models.flow import Flow
@@ -60,6 +50,10 @@ from app.models.template_container import TemplateContainer
 from app.models.user import User
 from app.models.workspace import Workspace
 from app.services.llm_provider_deletion import lock_provider_configs
+from fastapi import HTTPException
+from sqlalchemy import select, text, update
+from sqlalchemy.ext.asyncio import AsyncEngine
+from starlette.requests import Request
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -70,10 +64,7 @@ _WAITS = 0.5
 _VISIBILITY_MODELS = set(get_args(CompanyManagedEntity.__value__))
 
 _REVISION = (
-    Path(__file__).resolve().parents[1]
-    / "alembic"
-    / "versions"
-    / "q5257shrgnt1_prune_share_grants_naming_no_one.py"
+    Path(__file__).resolve().parents[1] / "alembic" / "versions" / "q5257shrgnt1_prune_share_grants_naming_no_one.py"
 )
 
 
@@ -106,9 +97,7 @@ async def _nothing(*_args, **_kwargs):
 # Each builds the entity whose grants are read back.
 _ENTITIES: dict[str, Callable[[User, dict], Any]] = {
     "Flow": lambda owner, grants: Flow(user_id=owner.id, name="Triage", **grants),
-    "FlowEventType": lambda owner, grants: FlowEventType(
-        user_id=owner.id, name="ticket.opened", fields=[], **grants
-    ),
+    "FlowEventType": lambda owner, grants: FlowEventType(user_id=owner.id, name="ticket.opened", fields=[], **grants),
     "LLMProviderConfig": lambda owner, grants: LLMProviderConfig(
         provider="openai", api_key_enc="x", access_restricted=True, **grants
     ),
@@ -410,7 +399,10 @@ async def test_the_update_route_stores_only_existing_groups_canonically():
         assert await stored() == ([kept], {kept: "config"})
 
         for refused_grants, detail in (
-            ({"shared_group_ids": [kept, ids["gone_group"]]}, f"Cannot share with unknown group(s): {ids['gone_group']}"),
+            (
+                {"shared_group_ids": [kept, ids["gone_group"]]},
+                f"Cannot share with unknown group(s): {ids['gone_group']}",
+            ),
             ({"shared_group_ids": ["not-a-group"]}, "Invalid group id in share grants."),
             ({"shared_group_permissions": {kept: "owner"}}, None),
         ):
@@ -577,7 +569,12 @@ async def test_the_revision_prunes_the_grants_earlier_deletions_left(monkeypatch
 
         expected = {
             # A user id names an account in any spelling; a group id only exactly.
-            "stale": ([kept_as_typed], {kept_as_typed: "read_only"}, [ids["kept_group"]], {ids["kept_group"]: "read_only"}),
+            "stale": (
+                [kept_as_typed],
+                {kept_as_typed: "read_only"},
+                [ids["kept_group"]],
+                {ids["kept_group"]: "read_only"},
+            ),
             "emptied": (None, None, None, None),
             "clean": ([ids["kept"]], None, [ids["kept_group"]], None),
             "provider": ([ids["kept"]], None),

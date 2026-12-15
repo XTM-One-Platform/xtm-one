@@ -25,11 +25,11 @@ import uuid
 from datetime import UTC, datetime
 
 import sqlalchemy as sa
-from sqlalchemy import Boolean, CheckConstraint, DateTime, Float, Integer, String, Text, UniqueConstraint
+from app.core.database import Base
+from sqlalchemy import (Boolean, CheckConstraint, DateTime, Float, Integer,
+                        String, Text, UniqueConstraint)
 from sqlalchemy.dialects.postgresql import JSON, UUID
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
 
 
 class FeedbackCriterion(Base):
@@ -45,31 +45,23 @@ class FeedbackCriterion(Base):
         CheckConstraint("weight >= 0", name="ck_feedback_criteria_weight_non_negative"),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     #: Stable identifier, the slug of the name at creation. Never changes, so a
     #: rename keeps every stored score attached to the same dimension.
     key: Mapped[str] = mapped_column(String(64), nullable=False)
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     type: Mapped[str] = mapped_column(String(20), nullable=False)
-    weight: Mapped[float] = mapped_column(
-        Float, nullable=False, default=1.0, server_default=sa.text("1.0")
-    )
+    weight: Mapped[float] = mapped_column(Float, nullable=False, default=1.0, server_default=sa.text("1.0"))
     #: ``categorical`` only: ``[{"value": str, "label": str, "score": float}]``.
     options: Mapped[list | None] = mapped_column(JSON, nullable=True)
     #: ``numeric`` / ``scale`` only; both bounds are required for those types.
     min_value: Mapped[float | None] = mapped_column(Float, nullable=True)
     max_value: Mapped[float | None] = mapped_column(Float, nullable=True)
-    sort_order: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=0, server_default=sa.text("0")
-    )
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=sa.text("0"))
     #: A disabled criterion leaves the rating dialog and the weighted score but
     #: keeps its history: disabling is how a dimension is retired.
-    enabled: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=True, server_default=sa.text("true")
-    )
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=sa.text("true"))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,

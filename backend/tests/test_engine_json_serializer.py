@@ -93,7 +93,5 @@ def test_serializer_nulls_non_finite_numbers():
 
 def test_serializer_leaves_ordinary_numbers_alone():
     """Null means "not measured"; it must not swallow a real value, or a zero."""
-    out = json.loads(
-        json_serializer({"a": 0, "b": 0.0, "c": -1.5, "d": 1e308, "e": True})
-    )
+    out = json.loads(json_serializer({"a": 0, "b": 0.0, "c": -1.5, "d": 1e308, "e": True}))
     assert out == {"a": 0, "b": 0.0, "c": -1.5, "d": 1e308, "e": True}

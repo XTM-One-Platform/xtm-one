@@ -35,21 +35,14 @@ import secrets
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import case, select
-
 from app.core.config import settings
 from app.core.redaction import defuse_secret_markers
 from app.core.security import bcrypt_checkpw_async, bcrypt_hashpw_async
-from app.models.runner import (
-    COMMAND_KIND_CAPABILITY,
-    ENROLLMENT_KEY_PREFIX,
-    PERMISSION_MODE_FULL_CONTROL,
-    RUNNER_CAPABILITIES,
-    RUNNER_KEY_PREFIX,
-    Runner,
-    RunnerCommand,
-    RunnerEnrollmentKey,
-)
+from app.models.runner import (COMMAND_KIND_CAPABILITY, ENROLLMENT_KEY_PREFIX,
+                               PERMISSION_MODE_FULL_CONTROL,
+                               RUNNER_CAPABILITIES, RUNNER_KEY_PREFIX, Runner,
+                               RunnerCommand, RunnerEnrollmentKey)
+from sqlalchemy import case, select
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -118,9 +111,7 @@ def runner_lacks_shell_jobs(kind: str, payload: dict | None, agent_version: str 
     Fail-open like :func:`runner_version_below`: a runner that reports no
     version, or one that cannot be parsed (a dev build), is not refused.
     """
-    needs_jobs = kind == "shell_job" or (
-        kind == "run_shell" and bool((payload or {}).get("background"))
-    )
+    needs_jobs = kind == "shell_job" or (kind == "run_shell" and bool((payload or {}).get("background")))
     return needs_jobs and runner_version_below(agent_version, SHELL_JOBS_MIN_RUNNER_VERSION)
 
 
@@ -167,7 +158,7 @@ def is_runner_online(runner: Runner, now: datetime | None = None) -> bool:
 
 
 def runner_status(runner: Runner, now: datetime | None = None) -> str:
-    """"online" | "offline" | "revoked" for display."""
+    """ "online" | "offline" | "revoked" for display."""
     if not runner.is_active:
         return "revoked"
     return "online" if is_runner_online(runner, now) else "offline"
@@ -243,9 +234,7 @@ _SHELL_METACHARACTERS: frozenset[str] = frozenset(";&|`$><\n\r")
 _DRIVE_RE = re.compile(r"^[a-zA-Z]:$")
 
 
-def _path_components(
-    path: str, *, case_insensitive: bool
-) -> tuple[bool, list[str]] | None:
+def _path_components(path: str, *, case_insensitive: bool) -> tuple[bool, list[str]] | None:
     """Normalize a path to ``(is_rooted, components)``, or ``None`` if unusable.
 
     Backslashes fold to ``/``; empty and ``.`` segments are dropped; any ``..``
@@ -269,9 +258,7 @@ def _path_components(
         if segment == "..":
             return None
         components.append(segment.lower() if case_insensitive else segment)
-    rooted = norm.startswith("/") or bool(
-        components and _DRIVE_RE.match(components[0])
-    )
+    rooted = norm.startswith("/") or bool(components and _DRIVE_RE.match(components[0]))
     return rooted, components
 
 
@@ -330,11 +317,7 @@ def _shell_allowed(command: str, allowed: list) -> bool:
     if not cmd:
         return False
     lowered = cmd.lower()
-    entries = [
-        e.strip().lower()
-        for e in allowed
-        if isinstance(e, str) and e.strip()
-    ]
+    entries = [e.strip().lower() for e in allowed if isinstance(e, str) and e.strip()]
     if lowered in entries:
         return True
     if any(ch in cmd for ch in _SHELL_METACHARACTERS):
@@ -364,9 +347,7 @@ def _shell_blocked(command: str, blocked: list) -> bool:
         needle = entry.strip().lower()
         if not needle:
             continue
-        pattern = (
-            rf"(?:^|{boundary}){re.escape(needle)}(?=$|{boundary})"
-        )
+        pattern = rf"(?:^|{boundary}){re.escape(needle)}(?=$|{boundary})"
         if re.search(pattern, cmd):
             return True
     return False
@@ -405,10 +386,7 @@ def authorize_command(runner: Runner, kind: str, payload: dict | None) -> str | 
         # "never" — the command must not even be offered for approval).
         blocked = runner.blocked_shell_commands
         if blocked and _shell_blocked(command, blocked):
-            return (
-                "This shell command matches the runner's blocked-commands "
-                "list."
-            )
+            return "This shell command matches the runner's blocked-commands list."
         # The allow-list is a HARD scope only when no human is in the loop:
         # with ``require_approval`` on, a non-listed command is not refused —
         # it goes to the approval queue instead (and an approved one can be
@@ -420,19 +398,14 @@ def authorize_command(runner: Runner, kind: str, payload: dict | None) -> str | 
             and not runner.require_approval
             and not _shell_allowed(command, runner.allowed_shell_commands)
         ):
-            return (
-                "This shell command is not in the runner's allowed-commands "
-                "list."
-            )
+            return "This shell command is not in the runner's allowed-commands list."
 
     if kind in ("read_file", "write_file", "list_dir") and runner.allowed_paths:
         path = str(payload.get("path", ""))
         # Windows paths are case-insensitive; POSIX paths are not, so an exact
         # allow-list on Linux/macOS must not be defeated by a case flip.
         case_insensitive = (runner.platform or "").lower() == "windows"
-        if not _path_allowed(
-            path, runner.allowed_paths, case_insensitive=case_insensitive
-        ):
+        if not _path_allowed(path, runner.allowed_paths, case_insensitive=case_insensitive):
             return "This path is not in the runner's allowed-paths list."
 
     return None
@@ -458,9 +431,7 @@ MAX_INLINE_BYTES_KEY = "max_inline_bytes"
 INLINE_TEXT_LIMIT_KEY = "inline_text_limit"
 
 
-def delivery_payload(
-    runner: Runner | None, kind: str, payload: dict | None, *, user_id: Any = None
-) -> dict:
+def delivery_payload(runner: Runner | None, kind: str, payload: dict | None, *, user_id: Any = None) -> dict:
     """The payload a runner receives: what was asked, plus what the server decides.
 
     * A file command on a restricted runner with an allowed-paths list carries
@@ -504,14 +475,8 @@ def delivery_payload(
     out.pop(ALLOWED_ROOTS_KEY, None)
     out.pop(STRICT_CONFINEMENT_KEY, None)
     out.pop(MAX_INLINE_BYTES_KEY, None)
-    if (
-        runner is not None
-        and runner.permission_mode != PERMISSION_MODE_FULL_CONTROL
-        and runner.allowed_paths
-    ):
-        out[ALLOWED_ROOTS_KEY] = [
-            p for p in runner.allowed_paths if isinstance(p, str) and p.strip()
-        ]
+    if runner is not None and runner.permission_mode != PERMISSION_MODE_FULL_CONTROL and runner.allowed_paths:
+        out[ALLOWED_ROOTS_KEY] = [p for p in runner.allowed_paths if isinstance(p, str) and p.strip()]
     from app.core.security_options import security_option
 
     if security_option("runner_strict_path_confinement"):
@@ -551,9 +516,7 @@ def with_browser_profile(payload: dict, runner_id: Any, user_id: Any) -> dict:
     return out
 
 
-def command_requires_approval(
-    runner: Runner, kind: str, payload: dict | None = None
-) -> bool:
+def command_requires_approval(runner: Runner, kind: str, payload: dict | None = None) -> bool:
     """Whether a command must be human-approved before dispatch.
 
     Approval gates **shell commands only** (see ``APPROVAL_GATED_KINDS``):
@@ -569,10 +532,7 @@ def command_requires_approval(
         return False
     command = str((payload or {}).get("command", ""))
     # An allow-list match is a standing approval — skip the queue.
-    return not (
-        runner.allowed_shell_commands
-        and _shell_allowed(command, runner.allowed_shell_commands)
-    )
+    return not (runner.allowed_shell_commands and _shell_allowed(command, runner.allowed_shell_commands))
 
 
 # ── Resolver (used by app.api.deps.get_current_runner) ──────────────────────
@@ -588,20 +548,14 @@ async def resolve_runner_credential(token: str, db: AsyncSession) -> Runner | No
     if not token or not token.startswith(RUNNER_KEY_PREFIX):
         return None
     prefix = key_display_prefix(token)
-    result = await db.execute(
-        select(Runner).where(
-            Runner.key_prefix == prefix, Runner.is_active.is_(True)
-        )
-    )
+    result = await db.execute(select(Runner).where(Runner.key_prefix == prefix, Runner.is_active.is_(True)))
     for runner in result.scalars().all():
         if await bcrypt_checkpw_async(token.encode(), runner.key_hash.encode()):
             return runner
     return None
 
 
-async def resolve_enrollment_key(
-    token: str, db: AsyncSession
-) -> RunnerEnrollmentKey | None:
+async def resolve_enrollment_key(token: str, db: AsyncSession) -> RunnerEnrollmentKey | None:
     """Resolve a ``renr-`` enrollment credential to an active, unexhausted key."""
     if not token or not token.startswith(ENROLLMENT_KEY_PREFIX):
         return None
@@ -753,9 +707,7 @@ def serialize_command(cmd: RunnerCommand, *, include_result: bool = True) -> dic
         "user_id": str(cmd.user_id) if cmd.user_id else None,
         "agent_id": str(cmd.agent_id) if cmd.agent_id else None,
         "conversation_id": str(cmd.conversation_id) if cmd.conversation_id else None,
-        "assignment_run_id": (
-            str(cmd.assignment_run_id) if cmd.assignment_run_id else None
-        ),
+        "assignment_run_id": (str(cmd.assignment_run_id) if cmd.assignment_run_id else None),
         "kind": cmd.kind,
         "payload": defuse_secret_markers(requested_payload(cmd.payload)),
         "status": cmd.status,

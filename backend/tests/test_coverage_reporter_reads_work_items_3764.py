@@ -15,7 +15,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import jsonschema  # type: ignore[import-untyped]
-
 from app.agents import openaev_detection_desk as desk
 from app.agents.builtin_agents import BUILTIN_AGENTS
 from app.agents.seed import _sync_agent_fields

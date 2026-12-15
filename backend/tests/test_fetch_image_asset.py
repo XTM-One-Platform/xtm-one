@@ -13,31 +13,20 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-
 from app.llm.base import ChatMessage, ChatResponse
 from app.services.builtin_tools import build_web_fetch_tool, image_assets
 from app.services.builtin_tools.image_assets import (
-    ALLOWED_IMAGE_TYPES,
-    DEFAULT_HOST_THROTTLE_SECONDS,
-    MAX_CONCURRENT_DOWNLOADS_PER_HOST,
-    MAX_HOST_THROTTLE_SECONDS,
-    MAX_IMAGE_ASSET_BYTES,
-    HostThrottledError,
-    ImageAssetError,
-    declared_image_type,
-    download_public_image,
-    host_key,
-    host_throttle,
-    normalize_asset_filename,
-    record_host_throttle,
-    retry_after_seconds,
-    sniff_raster_type,
-    svg_dimensions,
-)
+    ALLOWED_IMAGE_TYPES, DEFAULT_HOST_THROTTLE_SECONDS,
+    MAX_CONCURRENT_DOWNLOADS_PER_HOST, MAX_HOST_THROTTLE_SECONDS,
+    MAX_IMAGE_ASSET_BYTES, HostThrottledError, ImageAssetError,
+    declared_image_type, download_public_image, host_key, host_throttle,
+    normalize_asset_filename, record_host_throttle, retry_after_seconds,
+    sniff_raster_type, svg_dimensions)
 from app.tools import agent_loop as al
 from app.tools.base import CompositeToolExecutor, FileContext, ToolCall
 from tests.test_hubspot_rate_limit import _FakeClock
-from tests.test_tool_call_dedup import _quiet_langfuse, _ScriptedLLM, _tool_call_response  # noqa: F401
+from tests.test_tool_call_dedup import (_quiet_langfuse,  # noqa: F401
+                                        _ScriptedLLM, _tool_call_response)
 
 
 def _png(width: int = 4, height: int = 3) -> bytes:
@@ -56,7 +45,9 @@ def _raster(fmt: str, width: int = 4, height: int = 3) -> bytes:
     return buffer.getvalue()
 
 
-SVG = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 40"><rect width="120" height="40" fill="#000091"/></svg>'
+SVG = (
+    b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 40"><rect width="120" height="40" fill="#000091"/></svg>'
+)
 
 
 # ── Pure helpers ──────────────────────────────────────────────────────────
@@ -175,7 +166,11 @@ async def test_download_refuses_what_the_policy_and_the_allow_list_refuse(monkey
     _http(
         {
             "https://x.test/page": (200, {"content-type": "text/html"}, b"<html/>"),
-            "https://x.test/big": (200, {"content-type": "image/png", "content-length": str(MAX_IMAGE_ASSET_BYTES + 1)}, b""),
+            "https://x.test/big": (
+                200,
+                {"content-type": "image/png", "content-length": str(MAX_IMAGE_ASSET_BYTES + 1)},
+                b"",
+            ),
             "https://x.test/stream": (200, {"content-type": "image/png"}, b"x" * (MAX_IMAGE_ASSET_BYTES + 10)),
             "https://x.test/hop": (302, {"location": "https://blocked.internal/secret.png"}, b""),
             "https://x.test/missing": (404, {"content-type": "image/png"}, b""),
@@ -454,7 +449,9 @@ async def test_fetch_image_asset_relays_a_download_refusal_and_needs_a_store(mon
     assert result.content.startswith("Error: https://x.test/page is not an image the platform accepts")
 
     _defs, bare = build_web_fetch_tool()
-    result = await bare.execute_tool(ToolCall(id="c2", name="fetch_image_asset", arguments={"url": "https://x.test/a.png"}))
+    result = await bare.execute_tool(
+        ToolCall(id="c2", name="fetch_image_asset", arguments={"url": "https://x.test/a.png"})
+    )
     assert result.is_error is True
     assert "needs a conversation or run" in result.content
 
@@ -846,7 +843,9 @@ async def test_redirect_chains_crossing_two_full_hosts_never_deadlock(monkeypatc
         return httpx.Response(200, headers={"content-type": "image/png"}, content=png, request=request)
 
     _install_async_transport(monkeypatch, handler)
-    urls = [f"https://{host}/x{i}.png" for host in ("a.test", "b.test") for i in range(MAX_CONCURRENT_DOWNLOADS_PER_HOST)]
+    urls = [
+        f"https://{host}/x{i}.png" for host in ("a.test", "b.test") for i in range(MAX_CONCURRENT_DOWNLOADS_PER_HOST)
+    ]
     results = await asyncio.wait_for(asyncio.gather(*(download_public_image(url) for url in urls)), timeout=2)
     assert [data for data, _mime, _final in results] == [png] * len(urls)
 
@@ -904,7 +903,9 @@ _FAILURE_NUDGE_PREFIX = al._REPEATED_FAILURE_NUDGE.split("]", 1)[0]
 
 
 @pytest.mark.asyncio
-async def test_a_throttled_host_never_takes_the_tool_away_from_other_hosts(monkeypatch, _open_policy, _http, _quiet_langfuse):  # noqa: F811
+async def test_a_throttled_host_never_takes_the_tool_away_from_other_hosts(
+    monkeypatch, _open_policy, _http, _quiet_langfuse
+):  # noqa: F811
     """The 26 Sep 2026 run, one call a step: a 429 put ``fetch_image_asset`` on
     cooldown for EVERY host and each refusal counted toward the failure brake.
     Five refusals in a row, then a logo from another host: the tool stays
@@ -936,7 +937,9 @@ async def test_a_throttled_host_never_takes_the_tool_away_from_other_hosts(monke
 
 
 @pytest.mark.asyncio
-async def test_a_throttled_host_in_a_parallel_batch_withdraws_nothing(monkeypatch, _open_policy, _http, _quiet_langfuse):  # noqa: F811
+async def test_a_throttled_host_in_a_parallel_batch_withdraws_nothing(
+    monkeypatch, _open_policy, _http, _quiet_langfuse
+):  # noqa: F811
     """The same in one parallel batch - the shape the model actually sends."""
     png = _png()
     routes = {f"https://media.test/{i}.svg": (429, {}, b"") for i in range(5)}
@@ -971,7 +974,10 @@ async def test_a_throttled_host_in_a_parallel_batch_withdraws_nothing(monkeypatc
 
 @pytest.mark.asyncio
 async def test_the_same_throttled_url_asked_again_and_again_is_still_stopped_by_the_loop_breaker(
-    monkeypatch, _open_policy, _http, _quiet_langfuse  # noqa: F811
+    monkeypatch,
+    _open_policy,
+    _http,
+    _quiet_langfuse,  # noqa: F811
 ):
     """``target_throttled`` exempts a result from the cooldown and the failure
     streak, nothing else: a model asking for the same throttled URL again is

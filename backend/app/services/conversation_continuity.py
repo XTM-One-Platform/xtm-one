@@ -47,15 +47,13 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
+from app.core.utils import safe_uuid
 from sqlalchemy import DateTime, func, insert, literal, or_, select, update
 
-from app.core.utils import safe_uuid
-
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.models.agent import Agent
     from app.models.chat import Conversation, Message
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -94,7 +92,8 @@ def stamp_author(metadata_json: str | None, agent_id: uuid.UUID | None) -> str |
     turn (``answered_by``), a note of this module, an explicit stamp - and when
     it is not a JSON object (never rewritten into something it was not).
     """
-    from app.services.mention_dispatch import ANSWERED_BY_KEY, MENTION_FAILED_KEY
+    from app.services.mention_dispatch import (ANSWERED_BY_KEY,
+                                               MENTION_FAILED_KEY)
 
     if metadata_json:
         try:
@@ -193,12 +192,9 @@ async def history_labels(
     before. The @mention replies keep the label ``mention_dispatch`` gives them;
     *metas* holds each message's parsed metadata.
     """
-    from app.services.mention_dispatch import (
-        ANSWERED_BY_KEY,
-        MENTION_FAILED_KEY,
-        attributed_reply,
-        mention_note,
-    )
+    from app.services.mention_dispatch import (ANSWERED_BY_KEY,
+                                               MENTION_FAILED_KEY,
+                                               attributed_reply, mention_note)
 
     labels: dict[uuid.UUID, str] = {}
     authors: dict[uuid.UUID, uuid.UUID | None] = {}
@@ -250,9 +246,7 @@ async def authors_from_traces(db: AsyncSession, messages: Sequence[Message]) -> 
     try:
         rows = (
             await db.execute(
-                select(LLMTrace.id, LLMTrace.agent_id, LLMTrace.agent_name_snapshot).where(
-                    LLMTrace.id.in_(by_trace)
-                )
+                select(LLMTrace.id, LLMTrace.agent_id, LLMTrace.agent_name_snapshot).where(LLMTrace.id.in_(by_trace))
             )
         ).all()
     except Exception:
@@ -289,9 +283,7 @@ def switch_note(to_name: str, when: datetime) -> str:
 
 
 def _note_metadata(previous: dict | None, target: dict, reason: str, when: datetime) -> str:
-    return json.dumps(
-        {AGENT_SWITCH_KEY: {"from": previous, "to": target, "reason": reason, "at": when.isoformat()}}
-    )
+    return json.dumps({AGENT_SWITCH_KEY: {"from": previous, "to": target, "reason": reason, "at": when.isoformat()}})
 
 
 async def continue_with_agent(
@@ -365,9 +357,7 @@ async def successor_refusal(
         return "An agent cannot be its own successor: choose another agent, or none."
     group_ids = await get_user_group_ids(db, actor_id)
     successor = (
-        await db.execute(
-            select(Agent).where(Agent.id == successor_id, user_visible_filter(Agent, actor_id, group_ids))
-        )
+        await db.execute(select(Agent).where(Agent.id == successor_id, user_visible_filter(Agent, actor_id, group_ids)))
     ).scalar_one_or_none()
     if successor is None:
         return f"Successor agent `{successor_id}` not found, or it is not an agent you can use."
@@ -396,12 +386,11 @@ async def record_agent_deletion(
     before the agent row goes, where the ``SET NULL`` cascade would lock the
     same conversation rows. Returns how many conversations the successor took.
     """
-    from sqlalchemy.dialects.postgresql import insert as pg_insert
-
     from app.api.v1.helpers import visible_to_user_column_clause
     from app.models.agent import Agent
     from app.models.agent_tombstone import AgentTombstone
     from app.models.chat import Conversation, Message
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
 
     now = datetime.now(UTC)
     values = {

@@ -17,7 +17,6 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-
 from app.core.config import settings
 from app.models.agent import Agent
 from app.models.assignment import Assignment
@@ -100,7 +99,9 @@ class _Graph:
         self.calls.append((method, url, json))
         if method == "POST":
             self._next += 1
-            return _Resp(self.create_status, {"id": f"sub-{self._next}"} if self.create_status == 201 else {"error": "no"})
+            return _Resp(
+                self.create_status, {"id": f"sub-{self._next}"} if self.create_status == 201 else {"error": "no"}
+            )
         if method == "PATCH":
             return _Resp(self.renew_status)
         return _Resp(204)
@@ -148,7 +149,9 @@ def _db(assignments, agents):
 
 
 def _agent(agent_id):
-    return SimpleNamespace(id=agent_id, user_id=OWNER, enabled=True, integration_bindings={"microsoft": [str(uuid.uuid4())]})
+    return SimpleNamespace(
+        id=agent_id, user_id=OWNER, enabled=True, integration_bindings={"microsoft": [str(uuid.uuid4())]}
+    )
 
 
 @pytest.fixture
@@ -191,7 +194,11 @@ def _graph_env(monkeypatch, _public):
                 ("teams/t2/channels/19:c2@thread.tacv2/messages", "created"),
             ),
         ),
-        ("new_teams_chat_message", {"chat_ids": ["19:abc@thread.v2"]}, (("chats/19:abc@thread.v2/messages", "created"),)),
+        (
+            "new_teams_chat_message",
+            {"chat_ids": ["19:abc@thread.v2"]},
+            (("chats/19:abc@thread.v2/messages", "created"),),
+        ),
     ],
 )
 def test_each_event_subscribes_to_its_resource(event, filter_config, resources):
@@ -371,14 +378,26 @@ async def test_a_retargeted_trigger_gets_new_subscriptions(_graph_env):
 async def test_lifecycle_notifications_renew_resume_polling_or_catch_up():
     redis = _Redis()
     aid = str(uuid.uuid4())
-    redis.values[f"graph_sub_wf:{aid}"] = json.dumps({"subscriptions": [{"id": "s1", "expires_at": "2099-01-01T00:00:00+00:00"}]})
+    redis.values[f"graph_sub_wf:{aid}"] = json.dumps(
+        {"subscriptions": [{"id": "s1", "expires_at": "2099-01-01T00:00:00+00:00"}]}
+    )
     redis.values[graph_subscription_key("s1")] = "{}"
 
-    assert await subs.handle_lifecycle_notification(redis, aid, {"lifecycleEvent": "reauthorizationRequired"}) == "renewal requested"
+    assert (
+        await subs.handle_lifecycle_notification(redis, aid, {"lifecycleEvent": "reauthorizationRequired"})
+        == "renewal requested"
+    )
     assert redis.values[f"graph_sub_renew:{aid}"] == "1"
-    assert await subs.handle_lifecycle_notification(redis, aid, {"lifecycleEvent": "missed"}) == "catch-up poll requested"
+    assert (
+        await subs.handle_lifecycle_notification(redis, aid, {"lifecycleEvent": "missed"}) == "catch-up poll requested"
+    )
     assert redis.values[f"graph_sub_catchup:{aid}"] == "1"
-    assert await subs.handle_lifecycle_notification(redis, aid, {"lifecycleEvent": "subscriptionRemoved", "subscriptionId": "s1"}) == "polling resumed"
+    assert (
+        await subs.handle_lifecycle_notification(
+            redis, aid, {"lifecycleEvent": "subscriptionRemoved", "subscriptionId": "s1"}
+        )
+        == "polling resumed"
+    )
     assert f"graph_sub_wf:{aid}" not in redis.values and graph_subscription_key("s1") not in redis.values
 
 
@@ -415,7 +434,11 @@ def _poller(monkeypatch, wf, redis):
 
     integration = make_integration(provider="microsoft", user_id=OWNER)
     agent = SimpleNamespace(
-        id=wf.agent_id, user_id=OWNER, enabled=True, is_company_managed=False, integration_bindings={"microsoft": [str(integration.id)]}
+        id=wf.agent_id,
+        user_id=OWNER,
+        enabled=True,
+        is_company_managed=False,
+        integration_bindings={"microsoft": [str(integration.id)]},
     )
     owner = User(id=OWNER, email="owner@test.local", full_name="O", hashed_password="x", role="user")
     db = FakeSession({Assignment: [wf], Agent: [agent], User: [owner], event_poller.Integration: [integration]})
@@ -528,13 +551,23 @@ async def test_a_reply_in_a_thread_triggers_new_teams_reply_with_its_parent():
     assert instant == "2026-10-29T08:01:00Z"
     # The root-message trigger is not told of a reply, nor the reply trigger of a root.
     assert (await _notified("new_teams_message", {"resource": resource}, graph))[0] is None
-    assert (await _notified("new_teams_reply", {"resource": "teams('t1')/channels('c1')/messages('100')"}, graph))[0] is None
+    assert (await _notified("new_teams_reply", {"resource": "teams('t1')/channels('c1')/messages('100')"}, graph))[
+        0
+    ] is None
 
 
 async def test_a_chat_message_notification():
-    msg = {"id": "7", "messageType": "message", "createdDateTime": "2026-10-29T08:02:00Z", "body": {"content": "hi"}, "chatType": "oneOnOne"}
+    msg = {
+        "id": "7",
+        "messageType": "message",
+        "createdDateTime": "2026-10-29T08:02:00Z",
+        "body": {"content": "hi"},
+        "chatType": "oneOnOne",
+    }
     graph = _Graph(resources={"chats/19:abc@thread.v2/messages/7": msg})
-    payload, _ = await _notified("new_teams_chat_message", {"resource": "chats('19:abc@thread.v2')/messages('7')"}, graph)
+    payload, _ = await _notified(
+        "new_teams_chat_message", {"resource": "chats('19:abc@thread.v2')/messages('7')"}, graph
+    )
     assert (payload["chat_id"], payload["message_id"], payload["chat_type"]) == ("19:abc@thread.v2", "7", "oneOnOne")
 
 
@@ -549,7 +582,9 @@ async def test_a_cancelled_calendar_event_triggers_with_its_id_and_change_kind()
         "end": {"dateTime": "2026-11-05T10:00:00", "timeZone": "UTC"},
     }
     graph = _Graph(resources={"Users/u/Events/ev-1": event})
-    payload, instant = await _notified("calendar_event_changed", {"resource": "Users/u/Events/ev-1", "changeType": "updated"}, graph)
+    payload, instant = await _notified(
+        "calendar_event_changed", {"resource": "Users/u/Events/ev-1", "changeType": "updated"}, graph
+    )
     assert (payload["event_id"], payload["change_kind"], payload["is_cancelled"]) == ("ev-1", "cancelled", True)
     assert instant == "2026-10-29T08:03:00Z"
     deleted, _ = await _notified(

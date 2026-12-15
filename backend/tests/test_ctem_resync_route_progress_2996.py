@@ -9,10 +9,10 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_signal_purge as purge
 from app.services import ctem_signal_resync as resync
-from tests.test_ctem_purge_module_artifacts_2857 import ADMIN, _sessions, job  # noqa: F401 (fixture)
+from tests.test_ctem_purge_module_artifacts_2857 import (  # noqa: F401 (fixture)
+    ADMIN, _sessions, job)
 from tests.test_ctem_signal_resync import NOW, _one_source, _Session
 
 WORLD = [w.key for w in resync.WINDOWS if w.entity_type]

@@ -12,11 +12,10 @@ import json
 import uuid
 
 import pytest
+from app.models.flow_run import FLOW_RUN_ACTIVE_STATUSES, FlowRun
 from fastapi import HTTPException
 from sqlalchemy import func, select
 from starlette.requests import Request
-
-from app.models.flow_run import FLOW_RUN_ACTIVE_STATUSES, FlowRun
 from tests.agentic_gate_stub import stub_agentic_gate
 from tests.test_flow_runner_postgres import _seed, _temp_database
 
@@ -34,14 +33,16 @@ def _agentic_ai_available(monkeypatch):
 def _graph(**trigger_config):
     return {
         "nodes": [
-            {"id": "t1", "kind": "trigger.webhook", "position": {"x": 0, "y": 0},
-             "config": {"path": _PATH, **trigger_config}},
-            {"id": "s1", "kind": "util.stop", "position": {"x": 0, "y": 0},
-             "config": {"result": "ok"}},
+            {
+                "id": "t1",
+                "kind": "trigger.webhook",
+                "position": {"x": 0, "y": 0},
+                "config": {"path": _PATH, **trigger_config},
+            },
+            {"id": "s1", "kind": "util.stop", "position": {"x": 0, "y": 0}, "config": {"result": "ok"}},
         ],
         "edges": [
-            {"id": "e1", "source": "t1", "source_handle": "out", "target": "s1",
-             "target_handle": "in", "kind": "data"},
+            {"id": "e1", "source": "t1", "source_handle": "out", "target": "s1", "target_handle": "in", "kind": "data"},
         ],
         "viewport": {"x": 0, "y": 0, "zoom": 1},
     }
@@ -143,8 +144,12 @@ async def test_a_run_started_by_another_trigger_counts_against_the_limit():
     async with _temp_database() as sessions, sessions() as session:
         user, flow = await _active_flow(session, max_concurrent_runs=2)
         await create_flow_run(
-            session, flow, trigger_type="manual", trigger_payload={},
-            trigger_context={"type": "manual"}, user_id=user.id,
+            session,
+            flow,
+            trigger_type="manual",
+            trigger_payload={},
+            trigger_context={"type": "manual"},
+            user_id=user.id,
         )
         await session.commit()
 
@@ -158,9 +163,7 @@ async def test_a_refused_delivery_releases_the_admission_lock():
     async with _temp_database() as sessions, sessions() as session:
         _, flow = await _active_flow(session)
         assert [await _deliver(flow, f"a{i}") for i in range(2)] == [200, 429]
-        run = (
-            await session.execute(select(FlowRun).where(FlowRun.flow_id == flow.id))
-        ).scalar_one()
+        run = (await session.execute(select(FlowRun).where(FlowRun.flow_id == flow.id))).scalar_one()
         run.status = "completed"
         await session.commit()
 
@@ -173,9 +176,7 @@ async def test_a_finished_run_frees_its_place():
     async with _temp_database() as sessions, sessions() as session:
         _, flow = await _active_flow(session)
         assert await _deliver(flow, "a0") == 200
-        run = (
-            await session.execute(select(FlowRun).where(FlowRun.flow_id == flow.id))
-        ).scalar_one()
+        run = (await session.execute(select(FlowRun).where(FlowRun.flow_id == flow.id))).scalar_one()
         run.status = "completed"
         await session.commit()
 

@@ -16,18 +16,13 @@
 from __future__ import annotations
 
 import pytest
-
 from app.services.frictions import checkout_source_writes
 from app.services.sandbox_workspace import checkout
-from app.services.sandbox_workspace.checkout import (
-    RECORD_NAME,
-    build_record,
-    held_record_path,
-    is_record_name,
-    read_record_bytes,
-    record_root,
-    write_record,
-)
+from app.services.sandbox_workspace.checkout import (RECORD_NAME, build_record,
+                                                     held_record_path,
+                                                     is_record_name,
+                                                     read_record_bytes,
+                                                     record_root, write_record)
 from app.services.sandbox_workspace.commands import keep_vanished_checkouts
 from app.services.sandbox_workspace.eviction import checkout_roots
 

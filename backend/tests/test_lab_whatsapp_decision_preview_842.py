@@ -13,7 +13,6 @@ import types
 from pathlib import Path
 
 import pytest
-
 from app.services.channel_notices import notice
 
 LAB_DIR = Path(__file__).resolve().parents[2] / ".xtm-one" / "lab"

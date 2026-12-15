@@ -17,11 +17,10 @@ a card cannot be used to flood whoever receives them.
 import uuid
 from datetime import UTC, datetime
 
+from app.core.database import Base
 from sqlalchemy import DateTime, ForeignKey, Index, String, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
 
 KIND_ACTION = "action"
 STATUS_OPEN = "open"

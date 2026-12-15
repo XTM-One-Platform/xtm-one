@@ -16,7 +16,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.api.v1 import helpers as api_helpers
 from app.api.v1 import mcp_xtm
 from app.services import agent_chat, assignment_engine
@@ -74,10 +73,7 @@ class _Db:
     ],
 )
 def test_the_content_lock_rule(kwargs, package, lock):
-    assert (
-        api_helpers.knowledge_base_content_lock(_kb(**kwargs), package_installed=package)
-        == lock
-    )
+    assert api_helpers.knowledge_base_content_lock(_kb(**kwargs), package_installed=package) == lock
 
 
 @pytest.mark.asyncio
@@ -90,9 +86,7 @@ async def test_the_batched_lookup_costs_one_query_for_any_number_of_kbs():
     )
     db = _Db(package_ids=[packaged.id])
 
-    locks = await api_helpers.content_locked_knowledge_base_ids(
-        db, [plain, read_only, builtin, packaged]
-    )
+    locks = await api_helpers.content_locked_knowledge_base_ids(db, [plain, read_only, builtin, packaged])
 
     assert locks == {
         str(read_only.id): "read_only",
@@ -114,9 +108,7 @@ async def test_assignment_scope_loader_strips_every_lock_in_two_queries():
     plain, read_only, packaged = _kb(), _kb(read_only=True), _kb()
     db = _Db([plain, read_only, packaged], package_ids=[packaged.id])
 
-    locked = await kb_tools.load_write_locked_kb_ids(
-        db, [str(plain.id), str(read_only.id), str(packaged.id)]
-    )
+    locked = await kb_tools.load_write_locked_kb_ids(db, [str(plain.id), str(read_only.id), str(packaged.id)])
 
     assert locked == {str(read_only.id), str(packaged.id)}
     assert len(db.queries) == 2

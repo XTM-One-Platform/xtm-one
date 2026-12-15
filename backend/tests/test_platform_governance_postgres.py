@@ -20,16 +20,15 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 import pytest
-from sqlalchemy import text
-from sqlalchemy.exc import DBAPIError, OperationalError, ProgrammingError
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-
 from app.core.database import Base
 from app.models.integration import Integration
 from app.models.platform_registration import PlatformRegistration
 from app.models.relay import RelayGroup
 from app.models.user import User
 from app.services.hitl_whitelist import platform_approval_by_provider
+from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError, OperationalError, ProgrammingError
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from tests.scratch_database import with_referenced_tables
 
 pytestmark = pytest.mark.integration
@@ -126,8 +125,7 @@ async def test_an_unregistered_platform_governs_nothing():
 
         assert governed_before
         assert governed_after == frozenset(), (
-            "an unregistered platform must release its provider, or the "
-            "per-integration toggle stays 409 forever"
+            "an unregistered platform must release its provider, or the per-integration toggle stays 409 forever"
         )
 
 

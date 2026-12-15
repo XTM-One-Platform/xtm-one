@@ -25,10 +25,10 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from app.services.video_studio import (clips, frame_qc, logo_integration,
+                                       logos, quality, render_checks, runners)
 from PIL import Image, ImageDraw
 from scipy import ndimage
-
-from app.services.video_studio import clips, frame_qc, logo_integration, logos, quality, render_checks, runners
 
 W, H = 640, 360
 FPS = 12
@@ -71,7 +71,13 @@ class Surface:
         self.ys, self.xs = np.mgrid[0:H, 0:W].astype(np.float32)
 
     def _motion(self, t: float) -> tuple[float, ...]:
-        return -260 + self.slide * t, -60 + 8 * np.sin(t * 0.8), 1.0 + self.grow * np.sin(t * 0.5), self.bend * np.sin(t * 0.9), t * 1.2
+        return (
+            -260 + self.slide * t,
+            -60 + 8 * np.sin(t * 0.8),
+            1.0 + self.grow * np.sin(t * 0.5),
+            self.bend * np.sin(t * 0.9),
+            t * 1.2,
+        )
 
     def forward(self, u, v, t: float):
         tx, ty, s, a, phase = self._motion(t)
@@ -84,7 +90,9 @@ class Surface:
 
     @staticmethod
     def _sample(image: np.ndarray, u, v) -> np.ndarray:
-        return np.stack([ndimage.map_coordinates(image[..., c], [v, u], order=1, mode="nearest") for c in range(image.shape[2])], -1)
+        return np.stack(
+            [ndimage.map_coordinates(image[..., c], [v, u], order=1, mode="nearest") for c in range(image.shape[2])], -1
+        )
 
     def frame(self, t: float) -> np.ndarray:
         u, v = self._inverse(self.xs, self.ys, t)
@@ -98,7 +106,9 @@ class Surface:
         rgba[(lu < 0) | (lv < 0) | (lu > self.logo.width - 1) | (lv > self.logo.height - 1)] = 0
         ys, xs = np.nonzero(rgba[..., 3] > 0)
         x0, y0, x1, y1 = int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1
-        return SimpleNamespace(box=(x0, y0, x1, y1), image=Image.fromarray(np.clip(rgba[y0:y1, x0:x1], 0, 255).astype(np.uint8), "RGBA"))
+        return SimpleNamespace(
+            box=(x0, y0, x1, y1), image=Image.fromarray(np.clip(rgba[y0:y1, x0:x1], 0, 255).astype(np.uint8), "RGBA")
+        )
 
     def mesh(self, t: float, cells: int = 8) -> np.ndarray:
         us = np.linspace(LOGO_AT[0], LOGO_AT[0] + self.logo.width, cells + 1)
@@ -114,7 +124,9 @@ class Surface:
         size = (round(quad[1, 0] - quad[0, 0]), round(quad[3, 1] - quad[0, 1]))
         x0, y0 = np.floor(quad.min(axis=0)).astype(int)
         picture = self.logo.resize(size, Image.Resampling.BILINEAR)
-        return SimpleNamespace(box=(int(x0), int(y0), int(x0) + size[0], int(y0) + size[1]), image=picture), logo_integration.quad_grid(quad)
+        return SimpleNamespace(
+            box=(int(x0), int(y0), int(x0) + size[0], int(y0) + size[1]), image=picture
+        ), logo_integration.quad_grid(quad)
 
 
 def _pasted(frame: np.ndarray, warped: SimpleNamespace) -> np.ndarray:
@@ -158,7 +170,9 @@ def test_a_logo_stamped_flat_on_a_moving_quilted_surface_fails_naming_the_frame(
     assert result.frame is not None and result.frame % logo_integration.SAMPLE_EVERY == 0
     assert result.seconds == pytest.approx(result.frame / FPS) and result.frame_jpeg[:2] == b"\xff\xd8"
     reason = result.reason()
-    assert reason.startswith(f"logo not integrated at t={result.seconds:.2f} s (frame {result.frame}) of the shot: the brand logo is lit flat")
+    assert reason.startswith(
+        f"logo not integrated at t={result.seconds:.2f} s (frame {result.frame}) of the shot: the brand logo is lit flat"
+    )
     assert 'ingredients_quality: "flat"' in reason and "takes the logo as a picture" in reason
 
 
@@ -223,7 +237,9 @@ def test_the_take_keeps_its_integration_with_its_frame_and_never_a_status_alone(
     record = frame_qc.logo_check(params[frame_qc.QC_KEY])
     assert {"presence", "similarity", "integration"} <= set(record)
     integration = record["integration"]
-    assert integration["passed"] is False and integration["failed"] == "shading" and integration["frame"] == result.frame
+    assert (
+        integration["passed"] is False and integration["failed"] == "shading" and integration["frame"] == result.frame
+    )
     assert {"shading", "follow", "size", "score"} <= set(integration)
     assert integration["frame_file_id"] == str(uuid.UUID(int=6064)) and stored[0]["data"] == result.frame_jpeg
     # The frame is a file of the take, deleted with it; the answer says the score.
@@ -242,14 +258,18 @@ def _document() -> dict:
 
 def test_a_scene_preview_and_a_render_list_the_finding_in_the_scenes_time(quilted):
     result = _measure(quilted, "stamped")
-    gate = frame_qc.logo_gate({frame_qc.LOGO_CHECK: {"status": "not_integrated", "integration": {**result.record(), "frame_file_id": "f9"}}})
+    gate = frame_qc.logo_gate(
+        {frame_qc.LOGO_CHECK: {"status": "not_integrated", "integration": {**result.record(), "frame_file_id": "f9"}}}
+    )
     shots = {"crew": "clip-a"}
     found = logos.integration_findings(_document(), shots, {"clip-a": gate})
     assert len(found) == 1
     finding, frame_file = found[0]
     assert finding.kind == render_checks.LOGO_NOT_INTEGRATED and finding.severity == render_checks.FAIL
     assert finding.scene_id == "crew" and finding.at == pytest.approx(3.0 + result.seconds) and frame_file == "f9"
-    assert finding.message.startswith(f"logo not integrated at t={render_checks.clock(3.0 + result.seconds)}: Scene crew")
+    assert finding.message.startswith(
+        f"logo not integrated at t={render_checks.clock(3.0 + result.seconds)}: Scene crew"
+    )
     assert f"frame {result.frame} of the shot" in finding.message and 'ingredients_quality: "flat"' in finding.message
     # A scene preview of the shot: in the MP4's own time.
     preview = logos.integration_findings(_document(), shots, {"clip-a": gate}, offset=3.0, span=(3.0, 8.0))

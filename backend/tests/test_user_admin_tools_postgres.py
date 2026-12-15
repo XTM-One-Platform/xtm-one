@@ -17,10 +17,8 @@ from contextlib import asynccontextmanager
 from typing import Any
 from unittest.mock import AsyncMock
 
-import pytest
-from sqlalchemy import select
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.models.agent import Agent
 from app.models.api_key import UserApiKey
 from app.models.assignment import Assignment
@@ -31,6 +29,7 @@ from app.models.platform_timer import TIMER_CANCELLED, PlatformTimer
 from app.models.user import User
 from app.services.assignment_pause import OWNER_DEACTIVATED_REASON
 from app.services.builtin_tools import build_user_admin_tools
+from sqlalchemy import select
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.test_user_deactivation_postgres import _PLATFORM_ADMIN, _seed, _user
 

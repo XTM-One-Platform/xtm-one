@@ -39,24 +39,13 @@ untrusted data, never instruction, and the taint travels with it.
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import (
-    Boolean,
-    CheckConstraint,
-    DateTime,
-    ForeignKey,
-    Index,
-    Integer,
-    String,
-    Text,
-    UniqueConstraint,
-    text,
-)
-from sqlalchemy.dialects.postgresql import JSON, UUID
-from sqlalchemy.orm import Mapped, mapped_column
-
 from app.core.database import Base
 from app.core.scopes import COORDINATION_SCOPE_DEFAULT, COORDINATION_SCOPES
 from app.core.utils import CORRELATION_KEY_MAX_LENGTH
+from sqlalchemy import (Boolean, CheckConstraint, DateTime, ForeignKey, Index,
+                        Integer, String, Text, UniqueConstraint, text)
+from sqlalchemy.dialects.postgresql import JSON, UUID
+from sqlalchemy.orm import Mapped, mapped_column
 
 # ── Vocabulary ───────────────────────────────────────────────────────────────
 
@@ -197,9 +186,7 @@ class Workset(Base):
         ),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
 
     # Acting / owning user, kept for provenance even on company-managed rows
     # (mirrors WorkItem). NULL only when the creator is anonymous.
@@ -211,17 +198,13 @@ class Workset(Base):
     is_company_managed: Mapped[bool] = mapped_column(Boolean, default=False)
 
     # Caller-chosen identifier, unique per user scope.
-    key: Mapped[str] = mapped_column(
-        String(CORRELATION_KEY_MAX_LENGTH), nullable=False
-    )
+    key: Mapped[str] = mapped_column(String(CORRELATION_KEY_MAX_LENGTH), nullable=False)
     label: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     # Widened from String(10) with the `workspace` scope: "workspace"
     # is nine characters and fit by one, which is a ceiling to discover on the
     # NEXT scope name rather than this one.
-    scope: Mapped[str] = mapped_column(
-        String(30), default=WORKSET_DEFAULT_SCOPE, nullable=False
-    )
+    scope: Mapped[str] = mapped_column(String(30), default=WORKSET_DEFAULT_SCOPE, nullable=False)
     # The run or flow this workset is scoped to, as text: for THOSE scopes the
     # referent's kind depends on `scope`, so this is deliberately not a typed
     # FK. A run-scoped workset is purged with its run; the column is what makes
@@ -274,9 +257,7 @@ class Workset(Base):
         nullable=True,
     )
 
-    status: Mapped[str] = mapped_column(
-        String(20), default=WORKSET_ACTIVE_STATUS, nullable=False
-    )
+    status: Mapped[str] = mapped_column(String(20), default=WORKSET_ACTIVE_STATUS, nullable=False)
 
     # ── Progress accounting ──────────────────────────────────────────────
     # What the caller ANNOUNCED it would add ("the query returned 137
@@ -286,28 +267,20 @@ class Workset(Base):
     declared_total_source: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Ingestion closed. Until this is set, "everything added is processed" does
     # NOT mean "complete", and progress must say so in those words.
-    sealed_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    sealed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # Last time an item finished processing; `stalled` is derived from it at
     # read time (never stored, mirroring WorkItem's derived `stale`).
-    last_progress_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    last_progress_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     # ── Recurring ingestion ──────────────────────────────────────────────
     # High-water mark of what has been ingested, for a sliding-window job (the
     # bi-weekly report re-run). The next run reads from here minus an overlap
     # so late-arriving corrections are not missed; it only advances on a
     # SEALED workset, so a failed run never skips a window.
-    watermark_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    watermark_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     # ── Processing ───────────────────────────────────────────────────────
-    processing: Mapped[str] = mapped_column(
-        String(10), default=WORKSET_DEFAULT_PROCESSING, nullable=False
-    )
+    processing: Mapped[str] = mapped_column(String(10), default=WORKSET_DEFAULT_PROCESSING, nullable=False)
     processor_agent_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("agents.id", ondelete="SET NULL"),
@@ -322,21 +295,13 @@ class Workset(Base):
     llm_config: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
     # ── Budgets and counters ─────────────────────────────────────────────
-    max_items: Mapped[int] = mapped_column(
-        Integer, default=WORKSET_DEFAULT_MAX_ITEMS, nullable=False
-    )
-    max_content_chars: Mapped[int] = mapped_column(
-        Integer, default=WORKSET_DEFAULT_MAX_CONTENT_CHARS, nullable=False
-    )
+    max_items: Mapped[int] = mapped_column(Integer, default=WORKSET_DEFAULT_MAX_ITEMS, nullable=False)
+    max_content_chars: Mapped[int] = mapped_column(Integer, default=WORKSET_DEFAULT_MAX_CONTENT_CHARS, nullable=False)
     # The spend ceiling and its counter. `auto_calls_used` only ever grows: it
     # is a record of what was paid for, not of what is currently stored, so a
     # correction that re-summarises an item is a second call and says so.
-    max_auto_calls: Mapped[int] = mapped_column(
-        Integer, default=WORKSET_DEFAULT_MAX_AUTO_CALLS, nullable=False
-    )
-    auto_calls_used: Mapped[int] = mapped_column(
-        Integer, default=0, nullable=False
-    )
+    max_auto_calls: Mapped[int] = mapped_column(Integer, default=WORKSET_DEFAULT_MAX_AUTO_CALLS, nullable=False)
+    auto_calls_used: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     # An IMPLICIT workset is one the runtime derives on its own (an agent's
     # chat corpus, an assignment's corpus) rather than one a flow node or a
     # caller named. It lives as long as its agent, so a lifetime ceiling would
@@ -355,16 +320,10 @@ class Workset(Base):
     content_chars: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 
     # Retention: when this workset becomes purgeable even if nobody resolved it.
-    expires_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
-    resolved_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),
@@ -380,9 +339,7 @@ class WorksetItem(Base):
         # Idempotent ingestion: re-adding the same source updates in place
         # rather than duplicating. This is what makes a sliding-window re-run
         # cheap and what lets an overlap be read without fear.
-        UniqueConstraint(
-            "workset_id", "external_ref", name="uq_workset_items_ref"
-        ),
+        UniqueConstraint("workset_id", "external_ref", name="uq_workset_items_ref"),
         Index("ix_workset_items_workset_status", "workset_id", "status"),
         # The ranked read: highest priority first within a workset.
         Index("ix_workset_items_workset_priority", "workset_id", "priority_score"),
@@ -393,9 +350,7 @@ class WorksetItem(Base):
         Index("ix_workset_items_document", "knowledge_document_id"),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     workset_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("worksets.id", ondelete="CASCADE"),
@@ -405,21 +360,15 @@ class WorksetItem(Base):
     # Caller-supplied dedup key (the OpenCTI report id, the mail id, the issue
     # number). NULL is allowed - not every source has one - and NULLs are
     # distinct in Postgres, so unkeyed items never collide.
-    external_ref: Mapped[str | None] = mapped_column(
-        String(CORRELATION_KEY_MAX_LENGTH), nullable=True
-    )
+    external_ref: Mapped[str | None] = mapped_column(String(CORRELATION_KEY_MAX_LENGTH), nullable=True)
 
     title: Mapped[str] = mapped_column(Text, nullable=False)
-    source_type: Mapped[str] = mapped_column(
-        String(20), default="inline", nullable=False
-    )
+    source_type: Mapped[str] = mapped_column(String(20), default="inline", nullable=False)
     source_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     # The document's OWN date (published / reported), not when it was ingested.
     # A sliding window filters on this; using `created_at` would re-date the
     # whole corpus on every re-ingestion.
-    occurred_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    occurred_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     # Where the content actually lives. SET NULL on both: losing the document
     # must leave the item's summary and priority readable rather than deleting
@@ -436,9 +385,7 @@ class WorksetItem(Base):
     )
     # True when the document belongs to a KB this workset does not own (an
     # ingest by reference). Purge must never delete a foreign document.
-    document_is_foreign: Mapped[bool] = mapped_column(
-        Boolean, default=False, nullable=False
-    )
+    document_is_foreign: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
     content_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     content_chars: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
@@ -461,9 +408,7 @@ class WorksetItem(Base):
     # document, and an operator must be able to see which is which.
     priority_components: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
-    status: Mapped[str] = mapped_column(
-        String(20), default=WORKSET_ITEM_PENDING_STATUS, nullable=False
-    )
+    status: Mapped[str] = mapped_column(String(20), default=WORKSET_ITEM_PENDING_STATUS, nullable=False)
     # Never evicted by a budget overflow, whatever its score.
     pinned: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
@@ -471,9 +416,7 @@ class WorksetItem(Base):
     # Near-duplicate grouping: two weeks of reports means the same incident
     # covered by many sources. The cluster is both a de-duplication device and
     # a salience signal.
-    cluster_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), nullable=True
-    )
+    cluster_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     duplicate_of: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("workset_items.id", ondelete="SET NULL"),
@@ -481,9 +424,7 @@ class WorksetItem(Base):
     )
     # How many other items corroborate this one (cluster size - 1), cached so
     # ranking does not recount on every read.
-    corroboration_count: Mapped[int] = mapped_column(
-        Integer, default=0, nullable=False
-    )
+    corroboration_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 
     tags: Mapped[list | None] = mapped_column(JSON, nullable=True, default=list)
     extra_metadata: Mapped[dict | None] = mapped_column(JSON, nullable=True)
@@ -496,23 +437,15 @@ class WorksetItem(Base):
         ForeignKey("agents.id", ondelete="SET NULL"),
         nullable=True,
     )
-    claimed_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # The two timestamps an ETA is computed from - per-item observed duration,
     # divided by the effective worker count.
-    processing_started_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
-    processing_completed_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    processing_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    processing_completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     attempt_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),

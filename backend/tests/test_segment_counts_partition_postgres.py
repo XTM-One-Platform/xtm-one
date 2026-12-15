@@ -20,9 +20,8 @@ from __future__ import annotations
 
 import uuid
 
-import pytest
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
+import pytest
 from app.api.v1 import chat as chat_api
 from app.api.v1 import files as files_api
 from app.models.agent import Agent

@@ -9,7 +9,8 @@ from app.integrations.file_delivery import PersistFileFn, deliver_file
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
 
 from . import _common
-from ._common import _BASE_URL, _PROVIDER, _coerce_int, _enc, _json_headers, parse_repo
+from ._common import (_BASE_URL, _PROVIDER, _coerce_int, _enc, _json_headers,
+                      parse_repo)
 
 _SOURCE = "integration:github"
 _MAX_ASSET_BYTES = 100 * 1024 * 1024
@@ -42,7 +43,8 @@ def _readback(head: str, release: dict[str, Any], latest: bool | None, problems:
     tag = str(release.get("tag_name") or "")
     lines = [
         head,
-        f"tag_name: {tag or '(empty)'}" + (" (placeholder: no real tag yet)" if tag.startswith(_UNTAGGED_PREFIX) else ""),
+        f"tag_name: {tag or '(empty)'}"
+        + (" (placeholder: no real tag yet)" if tag.startswith(_UNTAGGED_PREFIX) else ""),
         f"target_commitish: {release.get('target_commitish') or '(empty)'}",
         f"draft: {bool(release.get('draft'))} | prerelease: {bool(release.get('prerelease'))} | latest: "
         + ("unknown" if latest is None else str(latest).lower()),
@@ -53,7 +55,9 @@ def _readback(head: str, release: dict[str, Any], latest: bool | None, problems:
     return "\n".join(lines)
 
 
-async def _is_latest(client: Any, base: str, release: dict[str, Any], repo: str, headers: dict[str, str]) -> bool | None:
+async def _is_latest(
+    client: Any, base: str, release: dict[str, Any], repo: str, headers: dict[str, str]
+) -> bool | None:
     """Whether the release is the repository's latest one (None for a draft or when unread)."""
     if release.get("draft") or not release.get("id"):
         return None
@@ -153,7 +157,9 @@ def register(
                     if a.get("browser_download_url"):
                         line += f" - download: {a['browser_download_url']}"
                     lines.append(line)
-                lines.append("  Tip: download_github_release_asset(repo, asset_id) brings an asset into the conversation.")
+                lines.append(
+                    "  Tip: download_github_release_asset(repo, asset_id) brings an asset into the conversation."
+                )
             body = (r.get("body") or "").strip()
             if body:
                 lines.append("\nNotes:\n" + _common._truncate(body, 4000))
@@ -201,7 +207,13 @@ def register(
                 if generate_release_notes:
                     payload["generate_release_notes"] = True
                 resp, err = await _common.safe_request(
-                    client, "post", base, _PROVIDER, f"create release in {repo}", headers=_json_headers(headers), json=payload
+                    client,
+                    "post",
+                    base,
+                    _PROVIDER,
+                    f"create release in {repo}",
+                    headers=_json_headers(headers),
+                    json=payload,
                 )
                 if err:
                     return err
@@ -248,7 +260,13 @@ def register(
                 if not payload:
                     return "No fields to update. Provide name, body, tag_name, target_commitish, draft, or prerelease."
                 resp, err = await _common.safe_request(
-                    client, "patch", f"{base}/{rid}", _PROVIDER, f"{action} release {rid} in {repo}", headers=_json_headers(headers), json=payload
+                    client,
+                    "patch",
+                    f"{base}/{rid}",
+                    _PROVIDER,
+                    f"{action} release {rid} in {repo}",
+                    headers=_json_headers(headers),
+                    json=payload,
                 )
                 if err:
                     return err
@@ -329,7 +347,14 @@ def register(
             ),
             input_schema={
                 "type": "object",
-                "properties": {"repo": _repo, "count": {"type": "integer", "description": "Number of releases to return (max 100)", "default": 20}},
+                "properties": {
+                    "repo": _repo,
+                    "count": {
+                        "type": "integer",
+                        "description": "Number of releases to return (max 100)",
+                        "default": 20,
+                    },
+                },
                 "required": ["repo"],
             },
             source=_SOURCE,
@@ -342,8 +367,16 @@ def register(
                 "type": "object",
                 "properties": {
                     "repo": _repo,
-                    "tag": {"type": "string", "description": "Release tag (e.g. 'v1.2.3'); omit with release_id for the latest release", "default": ""},
-                    "release_id": {"type": "integer", "description": "Numeric release ID (alternative to tag)", "default": 0},
+                    "tag": {
+                        "type": "string",
+                        "description": "Release tag (e.g. 'v1.2.3'); omit with release_id for the latest release",
+                        "default": "",
+                    },
+                    "release_id": {
+                        "type": "integer",
+                        "description": "Numeric release ID (alternative to tag)",
+                        "default": 0,
+                    },
                 },
                 "required": ["repo"],
             },
@@ -382,14 +415,30 @@ def register(
                 "properties": {
                     "repo": _repo,
                     "action": {"type": "string", "enum": ["create", "update", "publish", "delete"]},
-                    "release_id": {"type": "integer", "description": "Release ID (update/publish/delete)", "default": 0},
-                    "tag_name": {"type": "string", "description": "Tag to release (create; or rename on update)", "default": ""},
+                    "release_id": {
+                        "type": "integer",
+                        "description": "Release ID (update/publish/delete)",
+                        "default": 0,
+                    },
+                    "tag_name": {
+                        "type": "string",
+                        "description": "Tag to release (create; or rename on update)",
+                        "default": "",
+                    },
                     "name": {"type": "string", "description": "Release title", "default": ""},
                     "body": {"type": "string", "description": "Release notes (Markdown)", "default": ""},
                     "draft": {"type": "boolean", "description": "Draft state"},
                     "prerelease": {"type": "boolean", "description": "Pre-release flag"},
-                    "target_commitish": {"type": "string", "description": "Branch/commit the tag is created from (create, or update of a draft)", "default": ""},
-                    "generate_release_notes": {"type": "boolean", "description": "Auto-generate notes from merged PRs (create)", "default": False},
+                    "target_commitish": {
+                        "type": "string",
+                        "description": "Branch/commit the tag is created from (create, or update of a draft)",
+                        "default": "",
+                    },
+                    "generate_release_notes": {
+                        "type": "boolean",
+                        "description": "Auto-generate notes from merged PRs (create)",
+                        "default": False,
+                    },
                 },
                 "required": ["repo", "action"],
             },

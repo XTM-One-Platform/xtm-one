@@ -14,22 +14,18 @@ from __future__ import annotations
 import uuid
 from unittest.mock import AsyncMock
 
-import pytest
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.models.agent import Agent
 from app.models.integration import Integration
 from app.models.user import User
 from app.services.content_safety import UNTRUSTED_CONTENT_POLICY
 from app.services.prompt_guard import build_security_policy
 from tests.scratch_database import ALL_TABLES, scratch_database
-from tests.test_memory_quarantine_chat_postgres import (
-    _LLM,
-    _PERSONA,
-    _StopTurnError,
-    _stub_turn,
-    _system_prompt,
-)
+from tests.test_memory_quarantine_chat_postgres import (_LLM, _PERSONA,
+                                                        _StopTurnError,
+                                                        _stub_turn,
+                                                        _system_prompt)
 
 pytestmark = pytest.mark.integration
 

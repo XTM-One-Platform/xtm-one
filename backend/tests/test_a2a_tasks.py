@@ -8,10 +8,9 @@ second copy of the truth.
 import uuid
 
 import pytest
-from sqlalchemy.exc import SQLAlchemyError
-
 from app.a2a import protocol as proto
 from app.a2a import tasks as task_svc
+from sqlalchemy.exc import SQLAlchemyError
 from tests import a2a_server_stubs as stubs
 
 
@@ -148,9 +147,7 @@ class TestStateProjection:
     )
     async def test_run_status_projects_through(self, status, expected):
         run = _Run(status)
-        assert (
-            await task_svc.resolve_state(_DB([run]), _Task(run_id=run.id)) is expected
-        )
+        assert await task_svc.resolve_state(_DB([run]), _Task(run_id=run.id)) is expected
 
     async def test_vanished_run_fails_closed(self):
         """Reporting 'working' forever for something nothing is executing is
@@ -197,9 +194,7 @@ class TestStateProjection:
 class TestArtifacts:
     async def test_completed_run_yields_a_text_artifact(self):
         run = _Run("completed", result="the answer")
-        arts = await task_svc.build_artifacts(
-            _DB([run]), _Task(run_id=run.id), _Agent(), "1.0"
-        )
+        arts = await task_svc.build_artifacts(_DB([run]), _Task(run_id=run.id), _Agent(), "1.0")
         assert len(arts) == 1
         assert arts[0]["parts"][0] == {"text": "the answer"}
 
@@ -213,11 +208,7 @@ class TestArtifacts:
         than left to the round-trip test below.
         """
         run = _Run("completed", result="x")
-        art = (
-            await task_svc.build_artifacts(
-                _DB([run]), _Task(run_id=run.id), _Agent(), version
-            )
-        )[0]
+        art = (await task_svc.build_artifacts(_DB([run]), _Task(run_id=run.id), _Agent(), version))[0]
         assert set(art) == {"artifactId", "name", "parts"}
         assert uuid.UUID(art["artifactId"])  # opaque, and a fresh one each time
 
@@ -241,14 +232,11 @@ class TestCompletedTaskHistoryMirror:
         proto-shaped: ``ROLE_AGENT``, no ``kind`` discriminator.
         """
         from a2a.types import a2a_pb2
+        from app.api.v1.a2a_server import _render_task
         from google.protobuf import json_format
 
-        from app.api.v1.a2a_server import _render_task
-
         run = _Run("completed", result="x")
-        rendered = await _render_task(
-            _DB([run, run]), _Task(run_id=run.id), _Agent(), "1.0"
-        )
+        rendered = await _render_task(_DB([run, run]), _Task(run_id=run.id), _Agent(), "1.0")
         assert rendered["history"][0]["parts"] == rendered["artifacts"][0]["parts"]
         assert rendered["status"]["message"] == rendered["history"][0]
         parsed = json_format.ParseDict(rendered, a2a_pb2.Task())
@@ -259,9 +247,7 @@ class TestCompletedTaskHistoryMirror:
         from app.api.v1.a2a_server import _render_task
 
         run = _Run("running")
-        rendered = await _render_task(
-            _DB([run]), _Task(run_id=run.id), _Agent(), "0.3"
-        )
+        rendered = await _render_task(_DB([run]), _Task(run_id=run.id), _Agent(), "0.3")
         assert "history" not in rendered
 
     async def test_json_agent_yields_a_structured_artifact(self):
@@ -269,35 +255,24 @@ class TestCompletedTaskHistoryMirror:
         # spelling no proto field carries, and the reference parser rejected
         # every artifact shaped with it.
         run = _Run("completed", result='{"verdict": "malicious"}')
-        arts = await task_svc.build_artifacts(
-            _DB([run]), _Task(run_id=run.id), _Agent("json"), "1.0"
-        )
+        arts = await task_svc.build_artifacts(_DB([run]), _Task(run_id=run.id), _Agent("json"), "1.0")
         assert arts[0]["parts"][0] == {"data": {"verdict": "malicious"}}
 
     async def test_non_json_agent_never_gets_a_structured_artifact(self):
         """Synthesising one would make the card - which advertises output
         modes - a lie."""
         run = _Run("completed", result='{"a": 1}')
-        arts = await task_svc.build_artifacts(
-            _DB([run]), _Task(run_id=run.id), _Agent("markdown"), "1.0"
-        )
+        arts = await task_svc.build_artifacts(_DB([run]), _Task(run_id=run.id), _Agent("markdown"), "1.0")
         assert arts[0]["parts"][0] == {"text": '{"a": 1}'}
 
     async def test_json_agent_producing_non_json_degrades_to_text(self):
         run = _Run("completed", result="not json at all")
-        arts = await task_svc.build_artifacts(
-            _DB([run]), _Task(run_id=run.id), _Agent("json"), "1.0"
-        )
+        arts = await task_svc.build_artifacts(_DB([run]), _Task(run_id=run.id), _Agent("json"), "1.0")
         assert arts[0]["parts"][0] == {"text": "not json at all"}
 
     async def test_no_result_yields_no_artifacts(self):
         run = _Run("completed", result=None)
-        assert (
-            await task_svc.build_artifacts(
-                _DB([run]), _Task(run_id=run.id), _Agent(), "1.0"
-            )
-            == []
-        )
+        assert await task_svc.build_artifacts(_DB([run]), _Task(run_id=run.id), _Agent(), "1.0") == []
 
 
 class TestCancellation:
@@ -455,15 +430,14 @@ class TestFailureDetail:
         assert await task_svc.failure_detail(_DB(), _Task()) is None
 
     async def test_vanished_run_states_that_rather_than_nothing(self):
-        detail = await task_svc.failure_detail(
-            _DB([None]), _Task(run_id=uuid.uuid4())
-        )
+        detail = await task_svc.failure_detail(_DB([None]), _Task(run_id=uuid.uuid4()))
         assert detail == "Execution record lost"
 
     async def test_a_run_failed_by_the_stale_sweep_says_it_was_interrupted(self):
         """An orphaned run is named for what it is, not 'Task execution failed',
         and the sweep's internal timings never cross to the partner."""
-        from app.services.autonomous import STALE_ASSIGNMENT_CLEANUP_ERROR_PREFIX
+        from app.services.autonomous import \
+            STALE_ASSIGNMENT_CLEANUP_ERROR_PREFIX
 
         run = _Run("failed")
         run.error = f"{STALE_ASSIGNMENT_CLEANUP_ERROR_PREFIX} The run sat in running for 1138s."
@@ -472,7 +446,8 @@ class TestFailureDetail:
         assert "1138" not in detail
 
     def test_the_stale_sweep_prefix_is_the_one_the_sweep_writes(self):
-        from app.services.autonomous import STALE_ASSIGNMENT_CLEANUP_ERROR_PREFIX
+        from app.services.autonomous import \
+            STALE_ASSIGNMENT_CLEANUP_ERROR_PREFIX
 
         assert task_svc._STALE_RUN_CLEANUP_PREFIX == STALE_ASSIGNMENT_CLEANUP_ERROR_PREFIX
 
@@ -502,10 +477,7 @@ class TestRetryAfterRejection:
     async def test_unique_index_is_partial_so_the_retry_can_insert(self):
         from app.models.a2a import A2ATask
 
-        index = next(
-            i for i in A2ATask.__table__.indexes
-            if i.name == "uq_a2a_tasks_client_message"
-        )
+        index = next(i for i in A2ATask.__table__.indexes if i.name == "uq_a2a_tasks_client_message")
         assert index.unique is True
         assert index.dialect_options["postgresql"].get("where") is not None
 
@@ -513,10 +485,7 @@ class TestRetryAfterRejection:
         """Unchanged on purpose: a failure IS a result for that message, and
         re-running it takes a new message id - the usual idempotency-key
         contract."""
-        failed = type(
-            "T", (), {"id": uuid.uuid4(), "rejected_reason": None,
-                      "run_id": uuid.uuid4()}
-        )()
+        failed = type("T", (), {"id": uuid.uuid4(), "rejected_reason": None, "run_id": uuid.uuid4()})()
         db = _DB([failed])
         found = await task_svc.find_existing_task(db, "c1", "m-1")
         assert found is failed
@@ -606,9 +575,7 @@ class TestInboundSizeCaps:
     entirely inside its normal 10/min budget.
     """
 
-    def test_oversized_flattened_message_is_rejected_before_any_run(
-        self, monkeypatch
-    ):
+    def test_oversized_flattened_message_is_rejected_before_any_run(self, monkeypatch):
         from app.core.config import settings as app_settings
 
         monkeypatch.setattr(app_settings, "a2a_max_message_chars", 100)
@@ -618,9 +585,7 @@ class TestInboundSizeCaps:
         # the partner is told the shape is wrong and is charged for nothing.
         assert exc.value.reason == task_svc.REJECT_CONTENT_TYPE
 
-    def test_the_cap_counts_the_whole_flattened_message_not_one_part(
-        self, monkeypatch
-    ):
+    def test_the_cap_counts_the_whole_flattened_message_not_one_part(self, monkeypatch):
         from app.core.config import settings as app_settings
 
         monkeypatch.setattr(app_settings, "a2a_max_message_chars", 100)
@@ -632,9 +597,7 @@ class TestInboundSizeCaps:
         from app.core.config import settings as app_settings
 
         monkeypatch.setattr(app_settings, "a2a_max_message_chars", 100)
-        assert task_svc.validate_submission(
-            [{"kind": "text", "text": "z" * 100}]
-        ) == "z" * 100
+        assert task_svc.validate_submission([{"kind": "text", "text": "z" * 100}]) == "z" * 100
 
 
 class TestTerminalWriteSurvivesADatabaseBlip:
@@ -644,7 +607,8 @@ class TestTerminalWriteSurvivesADatabaseBlip:
     """
 
     async def test_terminal_write_is_retried_on_a_fresh_session(self, monkeypatch):
-        from app.core.database import async_session as real_session  # noqa: F401
+        from app.core.database import \
+            async_session as real_session  # noqa: F401
 
         calls = {"fresh": 0}
 
@@ -676,15 +640,11 @@ class TestTerminalWriteSurvivesADatabaseBlip:
         task = _Task()
         task.lease_heartbeat_at = None
         task.reaped = False
-        await task_svc._finalise_run(
-            _BrokenDB(), task, uuid.uuid4(), "completed", "the answer", None
-        )
+        await task_svc._finalise_run(_BrokenDB(), task, uuid.uuid4(), "completed", "the answer", None)
         # The primary attempt died; the retry landed the write elsewhere.
         assert calls["fresh"] == 1
 
-    async def test_giving_up_leaves_it_to_the_reaper_rather_than_raising(
-        self, monkeypatch
-    ):
+    async def test_giving_up_leaves_it_to_the_reaper_rather_than_raising(self, monkeypatch):
         class _AlwaysBroken:
             async def __aenter__(self):
                 return self
@@ -704,9 +664,7 @@ class TestTerminalWriteSurvivesADatabaseBlip:
             async def flush(self):
                 raise SQLAlchemyError("connection reset")
 
-        monkeypatch.setattr(
-            "app.core.database.async_session", lambda: _AlwaysBroken()
-        )
+        monkeypatch.setattr("app.core.database.async_session", lambda: _AlwaysBroken())
         monkeypatch.setattr(task_svc, "_TERMINAL_WRITE_BACKOFF_SECONDS", 0)
 
         task = _Task()
@@ -714,9 +672,7 @@ class TestTerminalWriteSurvivesADatabaseBlip:
         task.reaped = False
         # Never raises out of the executor's ``finally`` — the run is already
         # over, and the reaper is the documented backstop.
-        await task_svc._finalise_run(
-            _BrokenDB(), task, uuid.uuid4(), "completed", "lost", None
-        )
+        await task_svc._finalise_run(_BrokenDB(), task, uuid.uuid4(), "completed", "lost", None)
 
 
 class TestBlockingWaitLeavesTheCallersObjectsUsable:
@@ -758,8 +714,7 @@ class TestBlockingWaitLeavesTheCallersObjectsUsable:
         await task_svc.wait_until_terminal(_DB(), _Task())
 
         assert "rollback" not in calls, (
-            "the blocking wait rolled back, which expires the caller's agent "
-            "and exposure and makes the render raise"
+            "the blocking wait rolled back, which expires the caller's agent and exposure and makes the render raise"
         )
         # One non-terminal poll ends the transaction and reloads nothing: the
         # next poll's ``resolve_state`` reads the task again with its run,
@@ -800,12 +755,8 @@ class TestLifecycleRegressions:
                 # order.
                 pass
 
-        task = type(
-            "T", (), {"id": uuid.uuid4(), "lease_heartbeat_at": None, "reaped": False}
-        )()
-        await task_svc._finalise_run(
-            _DB(), task, uuid.uuid4(), "completed", "result", None
-        )
+        task = type("T", (), {"id": uuid.uuid4(), "lease_heartbeat_at": None, "reaped": False})()
+        await task_svc._finalise_run(_DB(), task, uuid.uuid4(), "completed", "result", None)
         # The guard is in the statement itself, not a read-then-write race.
         assert "status" in seen["sql"].lower()
 
@@ -869,9 +820,7 @@ class TestLifecycleRegressions:
         # poll rather than a lease later.
         assert src.index("await db.commit()") < src.index("last_beat = now")
 
-    async def test_duplicate_during_a_redis_outage_returns_the_existing_task(
-        self, monkeypatch
-    ):
+    async def test_duplicate_during_a_redis_outage_returns_the_existing_task(self, monkeypatch):
         """_claim_message_id returns True for both callers when Redis is down
         and defers to the unique index — which must not surface as a 500.
 
@@ -969,12 +918,8 @@ class _CapturingDB:
 async def _finalised_values(conversation):
     """What ``_finalise_run`` writes to the run, given *conversation* as trace."""
     db = _CapturingDB()
-    task = type(
-        "T", (), {"id": uuid.uuid4(), "lease_heartbeat_at": None, "reaped": False}
-    )()
-    await task_svc._finalise_run(
-        db, task, uuid.uuid4(), "completed", "result", None, conversation=conversation
-    )
+    task = type("T", (), {"id": uuid.uuid4(), "lease_heartbeat_at": None, "reaped": False})()
+    await task_svc._finalise_run(db, task, uuid.uuid4(), "completed", "result", None, conversation=conversation)
     return db.seen
 
 
@@ -997,8 +942,9 @@ class TestAnExternalTaskRecordsWhatItWasAsked:
         assert "messages_out=conversation" in src
 
     async def test_the_finalize_persists_the_conversation(self):
-        msg = type("M", (), {"role": "assistant", "content": "hi", "tool_calls": None,
-                             "tool_call_id": None, "name": None})()
+        msg = type(
+            "M", (), {"role": "assistant", "content": "hi", "tool_calls": None, "tool_call_id": None, "name": None}
+        )()
         values = await _finalised_values([msg])
         assert values["messages"] == [{"role": "assistant", "content": "hi"}]
 
@@ -1033,24 +979,15 @@ class TestACancelReachesEverythingTheRunHandedOff:
             seen["reasons"].append(kwargs.get("reason"))
             return 0
 
-        monkeypatch.setattr(
-            orchestration_engine, "cancel_child_runs", _children
-        )
-        monkeypatch.setattr(
-            sub_agent, "mark_sub_agent_tasks_cancelled_for_runs", _sub_agents
-        )
+        monkeypatch.setattr(orchestration_engine, "cancel_child_runs", _children)
+        monkeypatch.setattr(sub_agent, "mark_sub_agent_tasks_cancelled_for_runs", _sub_agents)
         return seen
 
     async def test_the_local_arms_are_reached(self, monkeypatch):
         seen = self._arms(monkeypatch)
         run = _Run("running")
         told: list = []
-        assert (
-            await task_svc.request_cancel(
-                _DB([run, None]), _Task(run_id=run.id), cancelled_out=told
-            )
-            is True
-        )
+        assert await task_svc.request_cancel(_DB([run, None]), _Task(run_id=run.id), cancelled_out=told) is True
         assert seen["children"] == [[run.id]]
         assert seen["sub_agents"] == [[run.id]]
         assert told == [run.id], "the caller was not told whom to stop"
@@ -1058,9 +995,7 @@ class TestACancelReachesEverythingTheRunHandedOff:
         # was deleted", an operator went looking for a deletion that never was.
         assert seen["reasons"] == [task_svc.PARTNER_CANCEL_TASK_REASON]
 
-    async def test_a_child_s_own_sub_agents_and_partners_are_reached(
-        self, monkeypatch
-    ):
+    async def test_a_child_s_own_sub_agents_and_partners_are_reached(self, monkeypatch):
         """The defect this class exists for: the transfer child was cancelled
         as a row, and the sub-agents and partner tasks IT had started were
         never asked to stop."""
@@ -1068,16 +1003,12 @@ class TestACancelReachesEverythingTheRunHandedOff:
         seen = self._arms(monkeypatch, children=[child, grandchild])
         run = _Run("running")
         told: list = []
-        await task_svc.request_cancel(
-            _DB([run, None]), _Task(run_id=run.id), cancelled_out=told
-        )
+        await task_svc.request_cancel(_DB([run, None]), _Task(run_id=run.id), cancelled_out=told)
 
         assert seen["sub_agents"] == [[run.id, child, grandchild]]
         assert told == [run.id, child, grandchild]
 
-    async def test_the_delegated_tasks_are_locked_before_any_child_run_is_written(
-        self, monkeypatch
-    ):
+    async def test_the_delegated_tasks_are_locked_before_any_child_run_is_written(self, monkeypatch):
         """The executor starting a background task holds its task row and
         then marks its run running. A cascade that wrote the child runs first
         and reached the task rows last deadlocked with it, and the partner's
@@ -1105,9 +1036,7 @@ class TestACancelReachesEverythingTheRunHandedOff:
         monkeypatch.setattr(orchestration_engine, "find_child_runs", _find)
         monkeypatch.setattr(sub_agent, "lock_sub_agent_tasks_for_runs", _lock)
         monkeypatch.setattr(orchestration_engine, "cancel_child_runs", _children)
-        monkeypatch.setattr(
-            sub_agent, "mark_sub_agent_tasks_cancelled_for_runs", _sub_agents
-        )
+        monkeypatch.setattr(sub_agent, "mark_sub_agent_tasks_cancelled_for_runs", _sub_agents)
         root = uuid.uuid4()
         assert await task_svc.cascade_cancel(_DB(), [root]) == [root, child]
         steps = [step for step, _ in order]
@@ -1141,11 +1070,9 @@ class TestACancelReachesEverythingTheRunHandedOff:
         from app.api.v1 import a2a_server
 
         src = inspect.getsource(a2a_server.a2a_jsonrpc)
-        cancel_at = src.index("if op == \"cancel\":")
+        cancel_at = src.index('if op == "cancel":')
         block = src[cancel_at : cancel_at + 1400]
-        assert block.index("await db.commit()") < block.index(
-            "spawn_run_cancel(cancelled_runs)"
-        )
+        assert block.index("await db.commit()") < block.index("spawn_run_cancel(cancelled_runs)")
 
     async def test_the_reaper_tells_them_after_its_commit_too(self):
         """The twin site. Its loop owns the commit, so it owns the spawn."""
@@ -1154,17 +1081,13 @@ class TestACancelReachesEverythingTheRunHandedOff:
         from app import main as main_mod
 
         src = inspect.getsource(main_mod._a2a_reaper_loop)
-        assert src.index("await db.commit()") < src.index(
-            "spawn_run_cancel(cancelled_runs)"
-        )
+        assert src.index("await db.commit()") < src.index("spawn_run_cancel(cancelled_runs)")
 
     async def test_a_task_with_no_run_handed_nothing_off(self, monkeypatch):
         """``run_id`` is the only correlation to any of the three."""
         seen = self._arms(monkeypatch)
         told: list = []
-        await task_svc.request_cancel(
-            _DB([None, None]), _Task(run_id=None), cancelled_out=told
-        )
+        await task_svc.request_cancel(_DB([None, None]), _Task(run_id=None), cancelled_out=told)
         assert seen == {"children": [], "sub_agents": [], "reasons": []}
         assert told == []
 

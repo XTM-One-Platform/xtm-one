@@ -12,10 +12,9 @@ import types
 import uuid
 
 import pytest
-from fastapi import HTTPException
-
 from app.api.v1 import chat_export
 from app.tools.artifact_stream import ARTIFACT_MAX_CHARS
+from fastapi import HTTPException
 
 
 class _Db:

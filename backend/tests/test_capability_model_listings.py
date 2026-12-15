@@ -17,13 +17,12 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from google.genai import errors as genai_errors
-
 from app.api.v1 import settings as settings_api
 from app.llm import provider_access, router, video_served
 from app.llm.gemini_provider import GeminiProvider
 from app.llm.video import VideoAPIError
 from app.services import ai_state
+from google.genai import errors as genai_errors
 
 #: What a Gemini API key lists once the Veo previews are shut down: no ``veo-*`` id, Gemini Omni for video.
 _LISTED = [

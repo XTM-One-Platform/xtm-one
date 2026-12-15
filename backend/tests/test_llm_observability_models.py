@@ -5,13 +5,12 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, date, datetime, timedelta
 
-import pytest
-from sqlalchemy import text
-
 import app.models  # noqa: F401 - side-effect import to register model metadata
+import pytest
 from app.core.database import Base
 from app.models.llm_model_price import LLMModelPrice
 from app.models.llm_trace import LLMDailyStats, LLMScore, LLMSpan, LLMTrace
+from sqlalchemy import text
 from tests.scratch_database import scratch_database
 
 
@@ -193,14 +192,13 @@ async def test_analytics_combined_daily_stats_executes_on_postgres():
     """
     from types import SimpleNamespace
 
-    from sqlalchemy import func, select
-    from sqlalchemy.ext.asyncio import async_sessionmaker
-
     from app.api.v1 import traces as traces_api
     from app.models.agent import Agent
     from app.models.agent_tombstone import AgentTombstone
     from app.models.user import User
     from app.services.tracing.read_store import combined_daily_stats_subquery
+    from sqlalchemy import func, select
+    from sqlalchemy.ext.asyncio import async_sessionmaker
 
     # Minimal self-contained schema: agents -> users (FK); llm_traces /
     # llm_daily_stats carry agent/user ids as plain UUIDs (no FK by design),

@@ -6,7 +6,6 @@ import json
 from pathlib import Path
 
 import pytest
-
 from app.integrations.providers.github.merge_hunks import merge_path
 from app.services.sandbox_workspace.jsonmerge import merge_json_objects
 from app.services.sandbox_workspace.rebase import merge_file, merge_text

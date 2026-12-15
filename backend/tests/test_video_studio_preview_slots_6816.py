@@ -19,11 +19,12 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-
 from app.core.config import settings
 from app.services import orchestration_reconciler
-from app.services.orchestration_adapters.video_studio import VideoPreviewAdapter
-from app.services.video_studio import jobs, preview_lane, preview_routing, render_process, resources
+from app.services.orchestration_adapters.video_studio import \
+    VideoPreviewAdapter
+from app.services.video_studio import (jobs, preview_lane, preview_routing,
+                                       render_process, resources)
 
 
 @pytest.fixture

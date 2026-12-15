@@ -95,7 +95,11 @@ def parse_layers(raw: Any) -> list[LayerSpec]:
             raise PictureError(f"{where}.opacity is above 0 and at most 1.")
         quad = item.get("quad")
         if quad is not None:
-            if not isinstance(quad, list) or len(quad) != 4 or not all(isinstance(p, list | tuple) and len(p) == 2 for p in quad):
+            if (
+                not isinstance(quad, list)
+                or len(quad) != 4
+                or not all(isinstance(p, list | tuple) and len(p) == 2 for p in quad)
+            ):
                 raise PictureError(
                     f"{where}.quad is four corners [x, y] in the base's pixels: top left, top right, bottom right, bottom left."
                 )
@@ -105,7 +109,9 @@ def parse_layers(raw: Any) -> list[LayerSpec]:
             layers.append(LayerSpec(_file_handle_key(str(item["file_id"])), quad=points, opacity=opacity, fit=fit))
             continue
         if item.get("width") is None or item.get("x") is None or item.get("y") is None:
-            raise PictureError(f"{where}: a layer is placed by x, y and width (its box in the base's pixels), or by quad.")
+            raise PictureError(
+                f"{where}: a layer is placed by x, y and width (its box in the base's pixels), or by quad."
+            )
         width = _number(item["width"], f"{where}.width")
         height = None if item.get("height") is None else _number(item["height"], f"{where}.height")
         if width <= 0 or (height is not None and height <= 0):
@@ -202,7 +208,11 @@ def content_box(picture: Any) -> tuple[int, int, int, int] | None:
 
     source = picture.convert("RGBA")
     scale = min(1.0, CONTENT_SIDE / max(source.size))
-    small = source.resize((max(1, round(source.width * scale)), max(1, round(source.height * scale)))) if scale < 1 else source
+    small = (
+        source.resize((max(1, round(source.width * scale)), max(1, round(source.height * scale))))
+        if scale < 1
+        else source
+    )
     pixels = np.asarray(small, dtype=np.float32)
     rgb, opaque = pixels[..., :3], pixels[..., 3] >= 128
     height, width = opaque.shape
@@ -363,14 +373,14 @@ async def read_picture(db: Any, user: Any, file_id: str, *, what: str) -> Any:
     """A picture file *user* may read, decoded (an SVG drawn first), or :class:`PictureError`."""
     import asyncio
 
-    from PIL import Image, UnidentifiedImageError
-
     from app.core.config import settings
     from app.core.utils import safe_uuid
     from app.models.file_attachment import FileAttachment
     from app.services.file_access import can_read_file
-    from app.services.file_storage import FileNotFoundInStorageError, file_storage
+    from app.services.file_storage import (FileNotFoundInStorageError,
+                                           file_storage)
     from app.services.svg_raster import rasterize_svg_async
+    from PIL import Image, UnidentifiedImageError
 
     uid = safe_uuid(str(file_id))
     row = await db.get(FileAttachment, uid) if uid else None
@@ -397,7 +407,9 @@ async def read_picture(db: Any, user: Any, file_id: str, *, what: str) -> Any:
     try:
         return await asyncio.to_thread(decode)
     except (UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError) as exc:
-        raise PictureError(f"`{row.filename}` ({what}) could not be read as a picture ({type(exc).__name__}).") from None
+        raise PictureError(
+            f"`{row.filename}` ({what}) could not be read as a picture ({type(exc).__name__})."
+        ) from None
 
 
 async def compose_files(db: Any, user: Any, base_file_id: str, raw_layers: Any) -> tuple[bytes, tuple[int, int]]:

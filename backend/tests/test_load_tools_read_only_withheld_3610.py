@@ -10,20 +10,12 @@ read-only binding, while a truly unknown name stays unknown.
 from __future__ import annotations
 
 import pytest
-
-from app.services.integration_read_only import (
-    read_only_withheld_reason,
-    withhold_tools,
-    withhold_write_tools,
-)
+from app.services.integration_read_only import (read_only_withheld_reason,
+                                                withhold_tools,
+                                                withhold_write_tools)
 from app.tools.agent_loop import _executor_withheld
-from app.tools.base import (
-    CallableToolExecutor,
-    CompositeToolExecutor,
-    ScopedToolExecutor,
-    ToolCall,
-    ToolDefinition,
-)
+from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                            ScopedToolExecutor, ToolCall, ToolDefinition)
 from app.tools.tool_gating import build_tool_gate
 
 _LABEL = "Microsoft Defender XDR"

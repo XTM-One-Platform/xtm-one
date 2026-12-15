@@ -13,16 +13,16 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
-
 from app.models.group import Group, GroupMember
 from app.models.integration import Integration
 from app.models.integration_user_credential import IntegrationUserCredential
 from app.models.relay import RelayGroup
 from app.models.user import User
-from app.services import agent_chat, evaluation_engine, integration_tools, scheduled_work_item_runner
+from app.services import (agent_chat, evaluation_engine, integration_tools,
+                          scheduled_work_item_runner)
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 pytestmark = pytest.mark.integration
 
@@ -257,7 +257,8 @@ async def test_a_shared_agent_lends_its_owner_s_integrations_by_default(session,
 
 
 async def test_a_colleague_s_chat_selection_keeps_what_the_agent_lends_by_default(session):
-    from app.services.integration_credentials import lent_integration_ids, resolve_session_integration_bindings
+    from app.services.integration_credentials import (
+        lent_integration_ids, resolve_session_integration_bindings)
 
     agent = _lending_agent()
     picked = await resolve_session_integration_bindings(
@@ -272,7 +273,8 @@ async def test_a_colleague_s_chat_selection_keeps_what_the_agent_lends_by_defaul
 
 
 async def test_a_colleague_s_chat_selection_drops_a_withheld_integration(session):
-    from app.services.integration_credentials import lent_integration_ids, resolve_session_integration_bindings
+    from app.services.integration_credentials import (
+        lent_integration_ids, resolve_session_integration_bindings)
 
     agent = _shared_agent()
     picked = await resolve_session_integration_bindings(
@@ -367,7 +369,6 @@ async def test_a_turn_handed_down_by_a_run_with_no_person_drops_only_what_is_wit
     assert as_owner.bindings == {"github": str(_PERSONAL), "jira": str(_LENT)}
     assert for_no_one.bindings == {"jira": str(_LENT)}
     assert [entry["provider"] for entry in for_no_one.withheld] == ["github"]
-
 
 
 async def test_a_turn_handed_down_by_a_run_with_no_person_resolves_company_wide_integrations(session):
@@ -468,9 +469,7 @@ async def test_a_run_resolves_the_colleague_s_own_template_integration(session):
 
 async def test_a_colleague_s_run_left_with_no_binding_still_says_what_it_goes_without(session):
     from app.services.assignment_engine import (
-        _report_skipped_integration_bindings,
-        resolve_run_integration_bindings,
-    )
+        _report_skipped_integration_bindings, resolve_run_integration_bindings)
     from app.tools.base import CompositeToolExecutor
 
     agent = _shared_agent()

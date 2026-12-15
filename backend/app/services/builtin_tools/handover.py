@@ -26,21 +26,21 @@ from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from app.core.utils import format_exception_message, safe_uuid
-from app.services.handover_types import handover_type_set, is_legacy_handover_map
-from app.services.output_format import (
-    CALL_OUTPUT_SCHEMA_KEY,
-    CALL_OUTPUT_SCHEMA_PROPERTY,
-    caller_output_format_refusal,
-    parse_call_output_schema,
-)
-from app.services.run_ledger import EVALUATION_CHAIN_KEY, EVALUATION_TOOL_APPROVAL_KEY, record_spawned_task
-from app.services.sub_agent_files import (
-    format_result_files_section,
-    load_result_file_refs,
-    register_result_refs,
-    task_result_file_ids,
-)
-from app.services.sub_agent_result_text import DEFAULT_WINDOW_CHARS, answer_window
+from app.services.handover_types import (handover_type_set,
+                                         is_legacy_handover_map)
+from app.services.output_format import (CALL_OUTPUT_SCHEMA_KEY,
+                                        CALL_OUTPUT_SCHEMA_PROPERTY,
+                                        caller_output_format_refusal,
+                                        parse_call_output_schema)
+from app.services.run_ledger import (EVALUATION_CHAIN_KEY,
+                                     EVALUATION_TOOL_APPROVAL_KEY,
+                                     record_spawned_task)
+from app.services.sub_agent_files import (format_result_files_section,
+                                          load_result_file_refs,
+                                          register_result_refs,
+                                          task_result_file_ids)
+from app.services.sub_agent_result_text import (DEFAULT_WINDOW_CHARS,
+                                                answer_window)
 from app.tools.base import CallableToolExecutor, ToolDefinition
 from app.tools.session_input import prompt_safe_task_text
 
@@ -54,9 +54,8 @@ from ._shared import _invalid_task_id_message, _is_uuid_like, logger
 _FILE_HANDOVER_STATUSES = frozenset({"completed", "failed"})
 
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.models.agent import Agent
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 # ── Sub-Agent Background Tasks ───────────────────────────────────────────────
 
@@ -482,10 +481,8 @@ def build_sub_agent_tools(
                 return f"Failed to spawn background task: {format_exception_message(resolver_err)}"
 
         from app.services.integration_tools import INHERITED_TEMPLATE_PICKS_KEY
-        from app.services.sub_agent import (
-            count_active_sub_agent_executions,
-            create_sub_agent_task,
-        )
+        from app.services.sub_agent import (count_active_sub_agent_executions,
+                                            create_sub_agent_task)
 
         # Fast-path per-run cap pre-check (durable count of in-flight sub-agent
         # executions for this parent run / conversation). This avoids taking the
@@ -621,7 +618,8 @@ def build_sub_agent_tools(
         finished".
         """
         from app.a2a.client.delegation import outstanding_for_listing
-        from app.services.sub_agent import list_user_tasks, task_liveness_suffix
+        from app.services.sub_agent import (list_user_tasks,
+                                            task_liveness_suffix)
 
         tasks = await list_user_tasks(
             db,
@@ -721,9 +719,7 @@ def build_sub_agent_tools(
 
         def _merge_item(item: object) -> None:
             nonlocal _seq
-            raw = (
-                item.get("raw_configuration", item) if isinstance(item, dict) else item
-            )
+            raw = item.get("raw_configuration", item) if isinstance(item, dict) else item
             if not isinstance(raw, dict):
                 return
             key: str | None = None
@@ -848,7 +844,6 @@ def build_sub_agent_tools(
         if not merged:
             return "No items could be extracted from the provided task results."
 
-
         result_obj: dict = {}
         if extra_json and extra_json.strip():
             with contextlib.suppress(_json.JSONDecodeError, TypeError):
@@ -932,14 +927,12 @@ def build_sub_agent_tools(
         "for research, analysis, or any work that doesn't need an immediate "
         "response. "
     )
-    _agent_id_desc = (
-        "The ID or slug of the agent to delegate to (from the peer agents list)"
-    )
+    _agent_id_desc = "The ID or slug of the agent to delegate to (from the peer agents list)"
     if resolve_owned_target is not None:
         _agent_id_desc += ", or of any agent you own (an agent you created included)"
     if _self_enabled:
         _spawn_desc += (
-            'You can also run a parallel background copy of YOURSELF (agent_id '
+            "You can also run a parallel background copy of YOURSELF (agent_id "
             '"self") to split a genuinely large, independent workload into '
             "batches. Use this sparingly — for a single, normal, or small task, "
             "do the work yourself instead of spawning a sub-agent. "
@@ -1547,10 +1540,7 @@ def _other_type_reason(type_map: Mapping[str, str] | None, agent_id: str) -> str
     """Why a configured peer of another handover type is no background-task target."""
     h_type = peer_handover_type(type_map, agent_id)
     if h_type is None:
-        return (
-            "it is a mandatory-transfer peer of this agent, routed after the "
-            "answer and never by a tool call"
-        )
+        return "it is a mandatory-transfer peer of this agent, routed after the answer and never by a tool call"
     if h_type != "delegate":
         return (
             f"it is a {h_type} peer of this agent - use {HANDOVER_TOOL_NAMES[h_type]}, "
@@ -1583,15 +1573,16 @@ def consult_refusal(
     h_type = peer_handover_type(type_map, str(peer.id))
     if h_type is None:
         return (
-            f"{base}: it is a mandatory-transfer peer of this agent, routed after the "
-            "answer and never by a tool call."
+            f"{base}: it is a mandatory-transfer peer of this agent, routed after the answer and never by a tool call."
         )
     if h_type in (TOOL_HANDOVER_TYPES if offered is None else offered):
         return (
             f"{base}: it is a {h_type} peer of this agent - use {HANDOVER_TOOL_NAMES[h_type]}, "
             "or change its handover type to consult."
         )
-    return f"{base}: it is a {h_type} peer of this agent, and {HANDOVER_TOOL_NAMES[h_type]} is not offered on this turn."
+    return (
+        f"{base}: it is a {h_type} peer of this agent, and {HANDOVER_TOOL_NAMES[h_type]} is not offered on this turn."
+    )
 
 
 async def owned_consult_target(
@@ -1767,25 +1758,20 @@ async def resolve_owned_delegation_target(agent_id_or_slug: str, *, user_id: str
     ``asyncio.gather``, and the chat session cannot serve two at once. A
     lookup failure resolves nothing, so the tool refuses instead of raising.
     """
-    from sqlalchemy import func, select
-
     from app.core.database import async_session
     from app.models.agent import Agent as _Agent
+    from sqlalchemy import func, select
 
     owner = safe_uuid(user_id)
     key = (agent_id_or_slug or "").strip()
     if owner is None or not key:
         return None
     by_id = safe_uuid(key)
-    clauses = ([_Agent.id == by_id] if by_id is not None else []) + [
-        func.lower(_Agent.slug) == key.lower()
-    ]
+    clauses = ([_Agent.id == by_id] if by_id is not None else []) + [func.lower(_Agent.slug) == key.lower()]
     try:
         async with async_session() as db:
             for clause in clauses:
-                row = (
-                    await db.execute(select(_Agent).where(clause, _Agent.user_id == owner))
-                ).scalar_one_or_none()
+                row = (await db.execute(select(_Agent).where(clause, _Agent.user_id == owner))).scalar_one_or_none()
                 if row is not None:
                     db.expunge(row)
                     return row
@@ -2000,10 +1986,7 @@ def handover_peers_by_type(
     while a peer of a legacy map is accepted by every offered tool.
     """
     reach = {str(peer.id): peer_tool_types(type_map, str(peer.id), offered) for peer in peers}
-    return {
-        h_type: [peer for peer in peers if h_type in reach[str(peer.id)]]
-        for h_type in TOOL_HANDOVER_TYPES
-    }
+    return {h_type: [peer for peer in peers if h_type in reach[str(peer.id)]] for h_type in TOOL_HANDOVER_TYPES}
 
 
 def handover_tool_types(
@@ -2083,10 +2066,7 @@ def format_handover_context_prompt(handover_context: dict) -> list[str]:
     ho_question = prompt_safe_task_text(handover_context.get("original_question", ""))
 
     if ho_type == "consult":
-        ctx_line = (
-            f"\nConsulted by {ho_source} — answer the question, "
-            f"your response goes back to that agent."
-        )
+        ctx_line = f"\nConsulted by {ho_source} — answer the question, your response goes back to that agent."
     elif ho_type == "sub_agent_task":
         ctx_line = (
             "\nYou are running as a delegated background task — complete "
@@ -2217,9 +2197,7 @@ def extract_visited_agents(
         # ``transfer_chain`` instead of masking it.
         ctx_chain = normalize_visited_agents(handover_context.get("visited_agents"))
         if not ctx_chain:
-            ctx_chain = normalize_visited_agents(
-                handover_context.get("transfer_chain")
-            )
+            ctx_chain = normalize_visited_agents(handover_context.get("transfer_chain"))
         return ctx_chain
     return []
 
@@ -2251,9 +2229,7 @@ def handover_cycle_error(
     if str(target_agent_id) not in chain:
         return None
     names = agent_names or {}
-    target_label = target_name or names.get(
-        str(target_agent_id), str(target_agent_id)
-    )
+    target_label = target_name or names.get(str(target_agent_id), str(target_agent_id))
     chain_labels = " -> ".join(names.get(a, a) for a in chain)
     return (
         f"Handover rejected: agent {target_label} is already in this "

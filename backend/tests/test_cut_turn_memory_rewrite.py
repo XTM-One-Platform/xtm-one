@@ -16,9 +16,9 @@ import json
 from typing import Any
 
 import pytest
-
 from app.services import agent_chat, agent_memory, user_memory
-from app.services.interrupted_turn import interrupted_memory_note, interrupted_memory_prefix
+from app.services.interrupted_turn import (interrupted_memory_note,
+                                           interrupted_memory_prefix)
 from tests.memory_redis_double import MemoryRedis, use_memory_redis
 
 _ASKED = "User asked: where is the answer?"

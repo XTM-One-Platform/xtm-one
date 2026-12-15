@@ -20,7 +20,6 @@ from unittest.mock import AsyncMock, MagicMock
 import anyio
 import pytest
 import redis.asyncio as redis_asyncio
-
 from app.api.v1 import activity as activity_module
 from app.core import cancellation
 from app.core import redis as core_redis

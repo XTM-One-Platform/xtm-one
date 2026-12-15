@@ -31,11 +31,10 @@ import hashlib
 import json
 from typing import Any
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.knowledge_base import KnowledgeBase
 from app.services.evaluation.run_mode import FALLBACK_MODE
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 # Output prefixes written by the engine's failure paths — never reusable.
 _ERROR_OUTPUT_PREFIXES = ("Error:", "Context overflow:")
@@ -72,9 +71,7 @@ def _pipeline_tool_failed(execution_details: dict) -> bool:
         return False
     traces = execution_details.get("traces")
     return isinstance(traces, list) and any(
-        isinstance(step, dict)
-        and step.get("phase") in _PIPELINE_PHASES
-        and step.get("outcome") == "error"
+        isinstance(step, dict) and step.get("phase") in _PIPELINE_PHASES and step.get("outcome") == "error"
         for step in traces
     )
 

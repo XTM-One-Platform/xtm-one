@@ -7,15 +7,8 @@ from urllib.parse import quote
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._common import (
-    GRAPH_BASE,
-    PASSWORD_METHOD_ID,
-    EntraClient,
-    build_search_params,
-    dt,
-    fmt_list,
-    safe_json,
-)
+from ._common import (GRAPH_BASE, PASSWORD_METHOD_ID, EntraClient,
+                      build_search_params, dt, fmt_list, safe_json)
 
 # Default property projection for user reads - compact but informative.
 _USER_SELECT = (
@@ -45,9 +38,7 @@ def _fmt_group_ref(g: dict[str, Any]) -> str:
     )
 
 
-def register(
-    client: EntraClient, executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDefinition]:
     src = "integration:entra"
 
     # -- List / search ----------------------------------------------------
@@ -90,9 +81,7 @@ def register(
         u = data or {}
         lines = [_fmt_user(u)]
         if u.get("givenName") or u.get("surname"):
-            lines.append(
-                f"  name: {u.get('givenName') or ''} {u.get('surname') or ''}".rstrip()
-            )
+            lines.append(f"  name: {u.get('givenName') or ''} {u.get('surname') or ''}".rstrip())
         if u.get("usageLocation"):
             lines.append(f"  usage location: {u['usageLocation']}")
         if u.get("companyName"):
@@ -138,9 +127,7 @@ def register(
             payload["department"] = department
         if usage_location:
             payload["usageLocation"] = usage_location
-        resp, err = await client.request(
-            "post", "/users", "create user", json=payload
-        )
+        resp, err = await client.request("post", "/users", "create user", json=payload)
         if err:
             return err
         created = safe_json(resp)
@@ -202,9 +189,7 @@ def register(
         return f"User {user_id} account {verb}.{note}"
 
     async def delete_entra_user(user_id: str) -> str:
-        _, err = await client.request(
-            "delete", f"/users/{quote(user_id, safe='')}", "delete user"
-        )
+        _, err = await client.request("delete", f"/users/{quote(user_id, safe='')}", "delete user")
         if err:
             return err
         return (
@@ -223,13 +208,10 @@ def register(
         if err:
             return err
         return (
-            f"Revoked all refresh tokens / sessions for user {user_id}. They must "
-            f"sign in again on every application."
+            f"Revoked all refresh tokens / sessions for user {user_id}. They must sign in again on every application."
         )
 
-    async def reset_entra_user_password(
-        user_id: str, new_password: str = "", reveal_password: bool = False
-    ) -> str:
+    async def reset_entra_user_password(user_id: str, new_password: str = "", reveal_password: bool = False) -> str:
         # The resetPassword action body only carries an optional newPassword;
         # the user is always prompted to change it at next sign-in (admin reset).
         payload: dict[str, Any] = {}
@@ -237,8 +219,7 @@ def register(
             payload["newPassword"] = new_password
         resp, err = await client.request(
             "post",
-            f"/users/{quote(user_id, safe='')}/authentication/methods/"
-            f"{PASSWORD_METHOD_ID}/resetPassword",
+            f"/users/{quote(user_id, safe='')}/authentication/methods/{PASSWORD_METHOD_ID}/resetPassword",
             "reset user password",
             json=payload,
         )
@@ -247,10 +228,7 @@ def register(
         # safe_json never raises on a non-JSON / empty / non-dict success body,
         # matching every other write path in the package.
         generated = safe_json(resp).get("newPassword")
-        suffix = (
-            " The user must change it at next sign-in; the reset is processed "
-            "asynchronously."
-        )
+        suffix = " The user must change it at next sign-in; the reset is processed asynchronously."
         # Only an AUTO-generated password may ever be echoed. When the caller
         # supplied new_password they already have it, and echoing it back (even
         # with reveal_password=true) would leak the caller-supplied secret into
@@ -272,9 +250,7 @@ def register(
 
     # -- Relationships ----------------------------------------------------
 
-    async def list_entra_user_groups(
-        user_id: str, transitive: bool = False, top: int = 50, skiptoken: str = ""
-    ) -> str:
+    async def list_entra_user_groups(user_id: str, transitive: bool = False, top: int = 50, skiptoken: str = "") -> str:
         rel = "transitiveMemberOf" if transitive else "memberOf"
         items, err, next_tok = await client.paged(
             f"/users/{quote(user_id, safe='')}/{rel}",
@@ -342,9 +318,7 @@ def register(
 
             def _fmt_lic(lic: dict[str, Any]) -> str:
                 plans = lic.get("servicePlans", []) or []
-                active = sum(
-                    1 for p in plans if p.get("provisioningStatus") == "Success"
-                )
+                active = sum(1 for p in plans if p.get("provisioningStatus") == "Success")
                 return (
                     f"- {lic.get('skuPartNumber', '?')} (skuId: {lic.get('skuId', '?')})"
                     f" | {active}/{len(plans)} service plans active"
@@ -364,9 +338,7 @@ def register(
                 f"/users/{quote(user_id, safe='')}/assignLicense",
                 "assign user license",
                 json={
-                    "addLicenses": [
-                        {"skuId": sku_id, "disabledPlans": disabled_plans or []}
-                    ],
+                    "addLicenses": [{"skuId": sku_id, "disabledPlans": disabled_plans or []}],
                     "removeLicenses": [],
                 },
             )
@@ -390,9 +362,7 @@ def register(
             )
             if err:
                 return err
-            return fmt_list(
-                items, _fmt_user, noun="direct report", skiptoken=next_tok
-            )
+            return fmt_list(items, _fmt_user, noun="direct report", skiptoken=next_tok)
         if action == "list_registered_devices":
             items, err, next_tok = await client.paged(
                 f"/users/{quote(user_id, safe='')}/registeredDevices",
@@ -427,9 +397,7 @@ def register(
                     f"{a.get('principalDisplayName', '?')} | id: {a.get('id', '?')}"
                 )
 
-            return fmt_list(
-                items, _fmt_ara, noun="app role assignment", skiptoken=next_tok
-            )
+            return fmt_list(items, _fmt_ara, noun="app role assignment", skiptoken=next_tok)
         return (
             "Error: unknown action. Valid actions: list_licenses, assign_license, "
             "remove_license, list_direct_reports, list_registered_devices, "
@@ -478,8 +446,7 @@ def register(
                     "odata_filter": {
                         "type": "string",
                         "description": (
-                            "OData $filter, e.g. \"accountEnabled eq false\" or "
-                            "\"startswith(department,'Finance')\"."
+                            'OData $filter, e.g. "accountEnabled eq false" or "startswith(department,\'Finance\')".'
                         ),
                     },
                     "top": {
@@ -574,7 +541,7 @@ def register(
                 "Update profile attributes on an Entra ID user. Only the fields you "
                 "provide are changed. Use the typed fields for common attributes, or "
                 "'properties' for any other Graph user property (e.g. "
-                "{\"employeeId\": \"1234\"})."
+                '{"employeeId": "1234"}).'
             ),
             input_schema={
                 "type": "object",

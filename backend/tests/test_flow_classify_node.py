@@ -9,14 +9,10 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.llm.decisions import MAX_CHOICES, ChoiceDecision
 from app.services import flow_classifier
-from app.services.flow_catalog import (
-    NODE_KINDS_BY_ID,
-    PER_CASE_SOCKET_KINDS,
-    get_port,
-)
+from app.services.flow_catalog import (NODE_KINDS_BY_ID, PER_CASE_SOCKET_KINDS,
+                                       get_port)
 from app.services.flow_classifier import MAX_STATE_CHARS, ClassifierError
 from app.services.flow_graph import normalize_graph, validate_graph
 from app.services.flow_runner import _confidence_floor, _Renderer
@@ -44,9 +40,7 @@ def test_the_classify_node_is_a_condition_with_label_uncertain_and_error_outputs
 
 def test_a_label_socket_resolves_to_the_case_port():
     assert "condition.classify" in PER_CASE_SOCKET_KINDS
-    port = get_port(
-        NODE_KINDS_BY_ID["condition.classify"], "case:investigate", output=True
-    )
+    port = get_port(NODE_KINDS_BY_ID["condition.classify"], "case:investigate", output=True)
     assert port is not None
     assert port.label == "investigate"
     assert port.types == ("branch",)
@@ -98,9 +92,7 @@ def _graph(cases, edges_from_classify):
 
 
 def test_every_output_of_the_classify_node_is_wirable():
-    result = validate_graph(
-        _graph({"yes": "", "no": ""}, ["case:yes", "case:no", "default", "error"])
-    )
+    result = validate_graph(_graph({"yes": "", "no": ""}, ["case:yes", "case:no", "default", "error"]))
     assert result.is_valid
     assert [i.code for i in result.issues] == []
 
@@ -168,13 +160,9 @@ def classify_spy(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_a_confident_label_takes_its_own_socket(classify_spy):
-    classify_spy.decision = ChoiceDecision(
-        choice="yes", confidence=0.9, probabilities={"yes": 0.9, "no": 0.1}
-    )
+    classify_spy.decision = ChoiceDecision(choice="yes", confidence=0.9, probabilities={"yes": 0.9, "no": 0.1})
     provider_id = uuid.uuid4()
-    result = await _walker()._exec_condition_classify(
-        _config(provider=str(provider_id))
-    )
+    result = await _walker()._exec_condition_classify(_config(provider=str(provider_id)))
     assert result.error is None
     assert result.next_handles == ["case:yes", "case"]
     assert result.switch_case == "yes"
@@ -256,9 +244,7 @@ async def test_oversized_content_is_cut_and_says_so(classify_spy):
         "bad-provider-id",
     ],
 )
-async def test_an_unusable_config_fails_without_calling_the_model(
-    classify_spy, overrides, error
-):
+async def test_an_unusable_config_fails_without_calling_the_model(classify_spy, overrides, error):
     classify_spy.decision = ChoiceDecision(choice="yes", confidence=1.0)
     result = await _walker()._exec_condition_classify(_config(**overrides))
     assert result.error == error

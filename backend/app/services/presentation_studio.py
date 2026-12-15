@@ -49,11 +49,11 @@ import logging
 import uuid
 from dataclasses import dataclass
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.utils import format_exception_message
 from app.models.presentation import Presentation
-from app.services.presentation_spec import normalize_theme, spec_kind, unit_noun
+from app.services.presentation_spec import (normalize_theme, spec_kind,
+                                            unit_noun)
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -125,10 +125,8 @@ async def load_studio_context(
     """
     if presentation_id is None:
         return None
-    from app.services.presentations import (
-        agent_deck_permission,
-        load_visible_presentation,
-    )
+    from app.services.presentations import (agent_deck_permission,
+                                            load_visible_presentation)
 
     loaded = await load_visible_presentation(db, presentation_id, user_id=user_id)
     if loaded is None:
@@ -159,10 +157,9 @@ async def studio_turn_active(db: AsyncSession, *, presentation_id: uuid.UUID, us
     Fail-open to ``False``: presence is a courtesy, and "no turn" is the safe
     answer when Redis cannot be asked.
     """
-    from sqlalchemy import select
-
     from app.models.chat import Conversation
     from app.services.chat_turn_guard import any_turn_active
+    from sqlalchemy import select
 
     result = await db.execute(
         select(Conversation.id).where(

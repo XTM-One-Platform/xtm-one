@@ -13,11 +13,8 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 from app.integrations.providers.openaev._common import (
-    FINDING_CLOSED_STATUSES,
-    FINDINGS_KEPT_AS_HISTORY,
-    _fmt_finding,
-    parse_finding,
-)
+    FINDING_CLOSED_STATUSES, FINDINGS_KEPT_AS_HISTORY, _fmt_finding,
+    parse_finding)
 from app.services import ctem_cases_source as source
 
 SEARCH_ROW = {

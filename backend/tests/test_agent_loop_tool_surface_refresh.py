@@ -6,18 +6,12 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
 import pytest
-
 from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse
 from app.services.tool_surface_refresh import IntegrationSurfaceRefresher
 from app.tools import agent_loop as al
-from app.tools.base import (
-    CallableToolExecutor,
-    CompositeToolExecutor,
-    ScopedToolExecutor,
-    ToolCall,
-    ToolDefinition,
-    ToolExecutor,
-)
+from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                            ScopedToolExecutor, ToolCall, ToolDefinition,
+                            ToolExecutor)
 
 _SCHEMA = {"type": "object", "properties": {}}
 
@@ -239,7 +233,8 @@ def test_update_integration_declares_the_change() -> None:
     import uuid
     from types import SimpleNamespace
 
-    from app.services.builtin_tools.agent_builder import build_agent_builder_tool
+    from app.services.builtin_tools.agent_builder import \
+        build_agent_builder_tool
 
     definitions, _executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))  # type: ignore[arg-type]
     by_name = {t.name: t for t in definitions}

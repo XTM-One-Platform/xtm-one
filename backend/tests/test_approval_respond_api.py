@@ -21,10 +21,9 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
-
 from app.api.v1.assignments import _apply_decisions_to_run
 from app.api.v1.schemas.assignment import ApprovalDecision
+from fastapi import HTTPException
 
 SCHEMA = {
     "type": "object",
@@ -115,9 +114,7 @@ def test_repeated_calls_to_the_same_tool_are_decided_independently():
     """Same tool twice in a turn — two proposals, two decisions."""
     run = _run(_proposal("c1"), _proposal("c2"))
 
-    _apply_decisions_to_run(
-        run, [_decision("c1", "approve"), _decision("c2", "reject")], _USER
-    )
+    _apply_decisions_to_run(run, [_decision("c1", "approve"), _decision("c2", "reject")], _USER)
 
     assert run.approval_decisions["c1"]["decision"] == "approve"
     assert run.approval_decisions["c2"]["decision"] == "reject"

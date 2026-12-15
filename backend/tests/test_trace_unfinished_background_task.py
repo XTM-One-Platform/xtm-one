@@ -22,10 +22,9 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
+from app.services.builtin_tools import traces as traces_module
 from fastapi import HTTPException
 from sqlalchemy.dialects import postgresql
-
-from app.services.builtin_tools import traces as traces_module
 
 _USER = SimpleNamespace(id=uuid.uuid4(), is_admin=False, role="user")
 

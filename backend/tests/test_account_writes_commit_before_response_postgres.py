@@ -17,15 +17,14 @@ from __future__ import annotations
 
 import json
 
-import pytest
-from fastapi import FastAPI
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
+import pytest
 from app.api import deps
 from app.api.v1 import users as users_module
 from app.models.user import User
+from fastapi import FastAPI
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -46,9 +45,7 @@ async def _post_and_look_up_on_send(
             outcome["status"] = message["status"]
         elif message["type"] == "http.response.body" and not message.get("more_body"):
             async with sessions() as probe:
-                outcome["found"] = await probe.scalar(
-                    select(User.id).where(User.email == email)
-                )
+                outcome["found"] = await probe.scalar(select(User.id).where(User.email == email))
 
     scope = {
         "type": "http",

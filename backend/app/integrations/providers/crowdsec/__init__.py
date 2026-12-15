@@ -40,12 +40,8 @@ from app.integrations.base import BaseIntegration, OAuthDefaults
 from app.integrations.http import safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._common import (
-    CTI_API,
-    SERVICE_API,
-    build_crowdsec_headers,
-    parse_crowdsec_token,
-)
+from ._common import (CTI_API, SERVICE_API, build_crowdsec_headers,
+                      parse_crowdsec_token)
 from .allowlists import register as register_allowlists
 from .blocklists import register as register_blocklists
 from .console import register as register_console
@@ -148,9 +144,7 @@ class CrowdSecIntegration(BaseIntegration):
         return {"name": "CrowdSec", "cti_api": CTI_API}
 
 
-def build_tools(
-    token: str, executor: CallableToolExecutor, **_kwargs: Any
-) -> list[ToolDefinition]:
+def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> list[ToolDefinition]:
     """Build CrowdSec tools from the ``cti_api_key||service_api_key`` token."""
     cti_key, service_key = parse_crowdsec_token(token)
     if not cti_key and not service_key:

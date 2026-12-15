@@ -31,29 +31,24 @@ from __future__ import annotations
 import uuid
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field, PrivateAttr, model_validator
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import get_current_user, require_chat_enabled
 from app.api.v1.helpers import get_user_agent, get_user_group_ids
 from app.core.database import get_db
 from app.core.rate_limit import enforce_rate_limit
 from app.models.chat import Conversation
 from app.models.user import User
-from app.services.chat_commands import (
-    ARGUMENT_DETAIL,
-    COMMAND_CONTEXT,
-    SURFACE_WEB,
-    ChatCommand,
-    ParsedCommand,
-    commands_for,
-    parse_command,
-    usage,
-)
-from app.services.chat_commands.context_report import ContextReport, build_context_report
-from app.services.chat_commands.render import render_context_report, render_help
+from app.services.chat_commands import (ARGUMENT_DETAIL, COMMAND_CONTEXT,
+                                        SURFACE_WEB, ChatCommand,
+                                        ParsedCommand, commands_for,
+                                        parse_command, usage)
+from app.services.chat_commands.context_report import (ContextReport,
+                                                       build_context_report)
+from app.services.chat_commands.render import (render_context_report,
+                                               render_help)
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field, PrivateAttr, model_validator
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 router = APIRouter()
 

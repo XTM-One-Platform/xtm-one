@@ -29,7 +29,6 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-
 from alembic import op
 from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
 
@@ -76,7 +75,11 @@ def upgrade() -> None:
         _alter(
             conn,
             table,
-            [f"ADD COLUMN IF NOT EXISTS {name} {ddl}" for t, name, ddl in _COLUMNS if t == table and name not in present],
+            [
+                f"ADD COLUMN IF NOT EXISTS {name} {ddl}"
+                for t, name, ddl in _COLUMNS
+                if t == table and name not in present
+            ],
         )
 
 

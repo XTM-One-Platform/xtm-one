@@ -18,15 +18,8 @@ from urllib.parse import quote
 from app.integrations.http import format_entity_list
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._common import (
-    MAX_RESULTS,
-    SOURCE,
-    ApiFn,
-    content,
-    entries,
-    safe_int,
-    trunc,
-)
+from ._common import (MAX_RESULTS, SOURCE, ApiFn, content, entries, safe_int,
+                      trunc)
 
 _KV_ACTIONS = ("add", "update", "delete")
 
@@ -46,7 +39,7 @@ def _coerce_record(record: Any) -> tuple[dict | None, str | None]:
         try:
             parsed = json.loads(s)
         except (ValueError, TypeError):
-            return None, "Error: record must be a JSON object, e.g. {\"ip\": \"1.2.3.4\", \"note\": \"...\"}."
+            return None, 'Error: record must be a JSON object, e.g. {"ip": "1.2.3.4", "note": "..."}.'
         if not isinstance(parsed, dict) or not parsed:
             return None, "Error: record must be a non-empty JSON object."
         return parsed, None
@@ -70,9 +63,8 @@ def register(base_url: str, api: ApiFn, executor: CallableToolExecutor) -> list[
         def _fmt(e: dict) -> str:
             c = content(e)
             fields = [k for k in c if k.startswith("field.")]
-            return (
-                f"  {e.get('name', '?')}"
-                + (f" | fields: {', '.join(f.split('.', 1)[1] for f in fields[:10])}" if fields else "")
+            return f"  {e.get('name', '?')}" + (
+                f" | fields: {', '.join(f.split('.', 1)[1] for f in fields[:10])}" if fields else ""
             )
 
         return format_entity_list(
@@ -82,9 +74,7 @@ def register(base_url: str, api: ApiFn, executor: CallableToolExecutor) -> list[
             empty_msg=f"No KV Store collections found in app '{app or 'search'}'.",
         )
 
-    async def query_splunk_kvstore(
-        collection: str, app: str = "search", query: str = "", limit: int = 25
-    ) -> str:
+    async def query_splunk_kvstore(collection: str, app: str = "search", query: str = "", limit: int = 25) -> str:
         """Query records in a KV Store collection.
 
         ``query`` is an optional MongoDB-style JSON filter (e.g.
@@ -108,9 +98,7 @@ def register(base_url: str, api: ApiFn, executor: CallableToolExecutor) -> list[
         records = [r for r in records if isinstance(r, dict)]
 
         def _fmt(r: dict) -> str:
-            fields = ", ".join(
-                f"{k}={trunc(v, 60)}" for k, v in r.items() if not k.startswith("_")
-            )
+            fields = ", ".join(f"{k}={trunc(v, 60)}" for k, v in r.items() if not k.startswith("_"))
             return f"  _key: {r.get('_key', '?')} | {fields or '(no fields)'}"
 
         return format_entity_list(
@@ -167,16 +155,11 @@ def register(base_url: str, api: ApiFn, executor: CallableToolExecutor) -> list[
             return err or f"Record {key} updated in '{collection}'."
 
         # add
-        result, err = await api(
-            "post", data_path, f"add kvstore record to {collection}", json_body=parsed
-        )
+        result, err = await api("post", data_path, f"add kvstore record to {collection}", json_body=parsed)
         if err:
             return err
         new_key = result.get("_key") if isinstance(result, dict) else None
-        return (
-            f"Record added to '{collection}'"
-            + (f" (_key: {new_key})." if new_key else ".")
-        )
+        return f"Record added to '{collection}'" + (f" (_key: {new_key})." if new_key else ".")
 
     # ── register ────────────────────────────────────────────────────────
     executor.register("list_splunk_kvstore_collections", list_splunk_kvstore_collections)
@@ -206,7 +189,7 @@ def register(base_url: str, api: ApiFn, executor: CallableToolExecutor) -> list[
             description=(
                 "Query records in a KV Store collection. Pass an optional MongoDB-style "
                 "JSON filter in 'query' (e.g. '{\"ip\": \"1.2.3.4\"}' or "
-                "'{\"score\": {\"$gte\": 80}}'); omit it to list records. Returns each "
+                '\'{"score": {"$gte": 80}}\'); omit it to list records. Returns each '
                 "record's _key for follow-up update/delete."
             ),
             input_schema={

@@ -39,11 +39,10 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterable
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.v1.helpers import user_visible_filter
 from app.models.agent_skill import AgentSkill
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 SKILL_SLUG_TAG_PREFIX = "slug:"
 
@@ -87,7 +86,7 @@ async def visible_skill_ids_by_slug(
         for tag in tags or []:
             if not isinstance(tag, str) or not tag.startswith(SKILL_SLUG_TAG_PREFIX):
                 continue
-            slug = tag[len(SKILL_SLUG_TAG_PREFIX):]
+            slug = tag[len(SKILL_SLUG_TAG_PREFIX) :]
             if slug in wanted and slug not in found:
                 found[slug] = str(skill_id)
     return found

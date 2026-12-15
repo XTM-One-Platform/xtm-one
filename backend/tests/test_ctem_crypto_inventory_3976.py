@@ -9,7 +9,6 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import ctem_crypto_inventory as inv
 from app.services import ctem_pqc_readiness as readiness
 from app.services.ctem_surface_crypto import TlsPosture

@@ -13,10 +13,10 @@ import time
 from datetime import UTC, datetime
 
 import pytest
-
 from app.services import workset_split
 from app.services.content_safety import wrap_untrusted
-from app.services.workset_split import SplitError, SplitSpec, parse_date, split_result
+from app.services.workset_split import (SplitError, SplitSpec, parse_date,
+                                        split_result)
 
 _CASES = """Page 1 of 662 (19832 cases)
 

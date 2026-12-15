@@ -22,14 +22,9 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 
+import app.models  # noqa: F401 - registers every table on Base.metadata
 import httpx
 import pytest
-from fastapi import FastAPI, HTTPException
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker
-from starlette.requests import Request
-
-import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.api.v1 import agents, api_keys, llm_proxy, mcp_auth, security_audit
 from app.core import rate_limit
 from app.core.database import get_db
@@ -40,6 +35,10 @@ from app.models.audit_log import AuditLog
 from app.models.user import User
 from app.services import api_key_access as access
 from app.services import api_key_notices
+from fastapi import FastAPI, HTTPException
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker
+from starlette.requests import Request
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.test_api_key_access import _FakeRedis
 
@@ -462,9 +461,7 @@ async def test_an_expiry_notice_goes_out_once_per_key_and_threshold(fake_redis):
             # Two days on, the 3-day key enters its last day: its second notice.
             assert await api_key_notices.notify_expiring_api_keys(db, now=now + timedelta(days=2, hours=1)) == 1
         async with scratch.sessions() as db:
-            notified = dict(
-                (await db.execute(select(UserApiKey.name, UserApiKey.expiry_notified_days))).all()
-            )
+            notified = dict((await db.execute(select(UserApiKey.name, UserApiKey.expiry_notified_days))).all())
             assert notified == {"Soon": 1, "Tomorrow": 1, "Later": None}
             titles = sorted(
                 (await db.execute(select(Activity.title).where(Activity.user_id == user.id))).scalars().all()

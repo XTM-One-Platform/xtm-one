@@ -11,16 +11,14 @@ from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
 import pytest
-
-from app.services.assignment_activation_check import (
-    parse_activation_check,
-    resolved_arguments,
-    run_activation_check,
-    stored_activation_check,
-    unknown_placeholders,
-    uses_date_placeholders,
-)
-from app.tools.base import CallableToolExecutor, CompositeToolExecutor, ToolDefinition, ToolResult
+from app.services.assignment_activation_check import (parse_activation_check,
+                                                      resolved_arguments,
+                                                      run_activation_check,
+                                                      stored_activation_check,
+                                                      unknown_placeholders,
+                                                      uses_date_placeholders)
+from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                            ToolDefinition, ToolResult)
 
 PARIS = ZoneInfo("Europe/Paris")
 

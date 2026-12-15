@@ -57,7 +57,6 @@ from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
 import httpx
-
 from app.core.egress import egress_client
 from app.core.utils import format_exception_message
 from app.integrations.base import BaseIntegration, OAuthDefaults
@@ -70,9 +69,7 @@ _PROVIDER = "MITRE ATT&CK"
 _SOURCE = "integration:mitre_attack"
 
 #: Official STIX 2.1 dataset (master branch always carries the latest release).
-DEFAULT_SOURCE_URL = (
-    "https://raw.githubusercontent.com/mitre-attack/attack-stix-data/master"
-)
+DEFAULT_SOURCE_URL = "https://raw.githubusercontent.com/mitre-attack/attack-stix-data/master"
 
 #: The three ATT&CK domains (collection names double as file names).
 ATTACK_DOMAINS: tuple[str, ...] = ("enterprise-attack", "mobile-attack", "ics-attack")
@@ -326,9 +323,7 @@ def _slim_object(obj: dict) -> dict:
     return slim
 
 
-def _build_store(
-    domain: str, requested_version: str, bundle: dict
-) -> _AttackStore:
+def _build_store(domain: str, requested_version: str, bundle: dict) -> _AttackStore:
     """Index a raw STIX bundle into an :class:`_AttackStore` (CPU-bound)."""
     store = _AttackStore(
         domain=domain,
@@ -352,9 +347,7 @@ def _build_store(
                 "source_ref": obj.get("source_ref", ""),
                 "target_ref": obj.get("target_ref", ""),
                 "relationship_type": rel_type,
-                "deprecated": bool(
-                    obj.get("x_mitre_deprecated") or obj.get("revoked")
-                ),
+                "deprecated": bool(obj.get("x_mitre_deprecated") or obj.get("revoked")),
             }
             rel_desc = (obj.get("description") or "")[:_MAX_REL_DESCRIPTION]
             if rel_desc:
@@ -404,9 +397,7 @@ async def _get_store(domain: str, version: str, source_url: str) -> tuple[_Attac
             return cached, None
         url = bundle_url(source_url, domain, version)
         try:
-            async with egress_client(
-                timeout=_HTTP_TIMEOUT, follow_redirects=True
-            ) as client:
+            async with egress_client(timeout=_HTTP_TIMEOUT, follow_redirects=True) as client:
                 resp = await client.get(url)
         except httpx.HTTPError as exc:
             # A stale cached copy beats a hard failure when the source is down;
@@ -431,22 +422,16 @@ async def _get_store(domain: str, version: str, source_url: str) -> tuple[_Attac
                     resp.status_code,
                 )
                 return cached, None
-            hint = (
-                " Check the pinned 'version' — releases are listed in the collection index."
-                if version
-                else ""
-            )
+            hint = " Check the pinned 'version' — releases are listed in the collection index." if version else ""
             return None, (
-                f"MITRE ATT&CK error while downloading the {domain} bundle: "
-                f"HTTP {resp.status_code} for {url}.{hint}"
+                f"MITRE ATT&CK error while downloading the {domain} bundle: HTTP {resp.status_code} for {url}.{hint}"
             )
         if len(resp.content) > _MAX_BUNDLE_BYTES:
             if cached:
                 cached.defer_retry()
                 cached.touch()
                 logger.warning(
-                    "MITRE ATT&CK refresh for %s returned an oversized body "
-                    "(%d MB) — serving stale cache",
+                    "MITRE ATT&CK refresh for %s returned an oversized body (%d MB) — serving stale cache",
                     domain,
                     len(resp.content) // (1024 * 1024),
                 )
@@ -461,24 +446,18 @@ async def _get_store(domain: str, version: str, source_url: str) -> tuple[_Attac
         try:
             # json.loads + indexing on a 50 MB bundle is CPU-bound — keep the
             # event loop responsive by doing both in a worker thread.
-            store = await asyncio.to_thread(
-                lambda: _build_store(domain, version, json.loads(resp.content))
-            )
+            store = await asyncio.to_thread(lambda: _build_store(domain, version, json.loads(resp.content)))
         except (json.JSONDecodeError, KeyError, TypeError) as exc:
             if cached:
                 cached.defer_retry()
                 cached.touch()
                 logger.warning(
-                    "MITRE ATT&CK refresh for %s returned an invalid bundle (%s) "
-                    "— serving stale cache",
+                    "MITRE ATT&CK refresh for %s returned an invalid bundle (%s) — serving stale cache",
                     domain,
                     format_exception_message(exc),
                 )
                 return cached, None
-            return None, (
-                f"MITRE ATT&CK error: the {domain} bundle at {url} is not a valid "
-                f"STIX bundle ({exc})."
-            )
+            return None, (f"MITRE ATT&CK error: the {domain} bundle at {url} is not a valid STIX bundle ({exc}).")
         store.touch()
         _STORE_CACHE[cache_key] = store
         # Bound total memory: evict the least recently used stores beyond the
@@ -586,9 +565,7 @@ async def lookup_attack_names(
             if obj.get("type") not in _LINKABLE_TYPES or not _is_active(obj):
                 continue
             if obj.get("attack_id"):
-                entries.append(
-                    AttackEntry(obj["attack_id"], obj.get("name", ""), obj["type"], tuple(_aliases_of(obj)))
-                )
+                entries.append(AttackEntry(obj["attack_id"], obj.get("name", ""), obj["type"], tuple(_aliases_of(obj))))
         found[key] = entries
     return found
 
@@ -624,9 +601,11 @@ async def attack_techniques(
         if not obj.get("attack_id") or not _is_active(obj):
             continue
         description = _MD_LINK.sub(r"\1", _CITATION.sub("", obj.get("description") or ""))
-        out.append(AttackTechnique(
-            obj["attack_id"], obj.get("name", ""), tuple(_tactics_of(obj)), " ".join(description.split())
-        ))
+        out.append(
+            AttackTechnique(
+                obj["attack_id"], obj.get("name", ""), tuple(_tactics_of(obj)), " ".join(description.split())
+            )
+        )
     return sorted(out, key=lambda t: t.attack_id)
 
 
@@ -657,9 +636,7 @@ def _format_detail(store: _AttackStore, obj: dict) -> str:
     if obj.get("x_mitre_platforms"):
         lines.append(f"Platforms: {', '.join(obj['x_mitre_platforms'][:15])}")
     if obj.get("x_mitre_permissions_required"):
-        lines.append(
-            f"Permissions required: {', '.join(obj['x_mitre_permissions_required'])}"
-        )
+        lines.append(f"Permissions required: {', '.join(obj['x_mitre_permissions_required'])}")
     if obj.get("x_mitre_shortname"):
         lines.append(f"Tactic shortname (for technique filters): {obj['x_mitre_shortname']}")
     if obj.get("labels") and obj.get("type") == "course-of-action":
@@ -743,9 +720,7 @@ def _format_related_summary(store: _AttackStore, stix_id: str, per_section: int 
     return "\n\nRelationships:\n" + "\n".join(sections)
 
 
-def _resolve_object(
-    store: _AttackStore, identifier: str
-) -> tuple[dict | None, str | None]:
+def _resolve_object(store: _AttackStore, identifier: str) -> tuple[dict | None, str | None]:
     """Resolve an ATT&CK ID, STIX ID, or exact name/alias to an object."""
     ident = str(identifier or "").strip()
     if not ident:
@@ -785,9 +760,7 @@ def _coerce_int(value: Any, default: int) -> int:
         return default
 
 
-def _paginate(
-    items: list, limit: Any, offset: Any, *, default_limit: int = 25
-) -> tuple[list, str]:
+def _paginate(items: list, limit: Any, offset: Any, *, default_limit: int = 25) -> tuple[list, str]:
     # default_limit mirrors each tool's documented schema default so a
     # malformed/None limit falls back to that tool's page size, not a global.
     limit = max(1, min(_coerce_int(limit, default_limit), 200))
@@ -796,8 +769,7 @@ def _paginate(
     hint = ""
     if offset + len(page) < len(items):
         hint = (
-            f"\n[Showing {offset + 1}-{offset + len(page)} of {len(items)} — "
-            f"pass offset={offset + len(page)} for more]"
+            f"\n[Showing {offset + 1}-{offset + len(page)} of {len(items)} — pass offset={offset + len(page)} for more]"
         )
     return page, hint
 
@@ -842,9 +814,7 @@ class MitreAttackIntegration(BaseIntegration):
             data = resp.json()
             return {
                 "name": data.get("name", "MITRE ATT&CK"),
-                "collections": [
-                    c.get("name", "?") for c in data.get("collections") or []
-                ],
+                "collections": [c.get("name", "?") for c in data.get("collections") or []],
             }
 
 
@@ -880,10 +850,7 @@ def build_tools(
             return default_domain, None
         normalized = normalize_domain(domain)
         if not normalized:
-            return None, (
-                f"Error: unknown ATT&CK domain '{domain}'. "
-                f"Valid domains: {', '.join(ATTACK_DOMAINS)}."
-            )
+            return None, (f"Error: unknown ATT&CK domain '{domain}'. Valid domains: {', '.join(ATTACK_DOMAINS)}.")
         if normalized not in enabled_domains:
             return None, (
                 f"Error: domain '{normalized}' is not enabled on this integration. "
@@ -921,10 +888,7 @@ def build_tools(
         for friendly in object_types or []:
             key = str(friendly or "").strip().lower()
             if key and key not in OBJECT_TYPES:
-                return (
-                    f"Error: unknown object type '{friendly}'. "
-                    f"Valid types: {', '.join(OBJECT_TYPES)}."
-                )
+                return f"Error: unknown object type '{friendly}'. Valid types: {', '.join(OBJECT_TYPES)}."
             types_filter.update(OBJECT_TYPES.get(key, ()))
 
         lowered = query.lower()
@@ -953,8 +917,7 @@ def build_tools(
             )
         page, hint = _paginate(matches, limit, offset, default_limit=20)
         header = (
-            f"Found {len(matches)} ATT&CK object(s) matching '{query}' in "
-            f"{store.domain} (v{store.version or '?'}):"
+            f"Found {len(matches)} ATT&CK object(s) matching '{query}' in {store.domain} (v{store.version or '?'}):"
         )
         return header + "\n" + "\n".join(_summary_line(o) for o in page) + hint
 
@@ -1001,9 +964,7 @@ def build_tools(
             return out
         if last_err:
             return last_err
-        searched = ", ".join(
-            normalize_domain(c) or c for c in candidates if str(c or "").strip()
-        )
+        searched = ", ".join(normalize_domain(c) or c for c in candidates if str(c or "").strip())
         return (
             f"No ATT&CK object found for '{attack_id}' (searched: {searched}). "
             "Use search_mitre_attack to find the right ID, or pass a different domain."
@@ -1032,9 +993,7 @@ def build_tools(
             for phase in _tactics_of(tech):
                 counts[phase] = counts.get(phase, 0) + 1
 
-        lines = [
-            f"{store.domain} tactics (ATT&CK v{store.version or '?'}, matrix order):"
-        ]
+        lines = [f"{store.domain} tactics (ATT&CK v{store.version or '?'}, matrix order):"]
         for tactic in tactics:
             shortname = tactic.get("x_mitre_shortname", "")
             lines.append(
@@ -1074,15 +1033,11 @@ def build_tools(
             if not tech or not _is_active(tech):
                 continue
             is_sub = bool(tech.get("x_mitre_is_subtechnique"))
-            if (subtech_mode == "exclude" and is_sub) or (
-                subtech_mode == "only" and not is_sub
-            ):
+            if (subtech_mode == "exclude" and is_sub) or (subtech_mode == "only" and not is_sub):
                 continue
             if tactic_filter and tactic_filter not in _tactics_of(tech):
                 continue
-            if platform_filter and platform_filter not in [
-                p.lower() for p in tech.get("x_mitre_platforms") or []
-            ]:
+            if platform_filter and platform_filter not in [p.lower() for p in tech.get("x_mitre_platforms") or []]:
                 continue
             if since and str(tech.get("modified", ""))[:10] < since[:10]:
                 continue
@@ -1103,14 +1058,16 @@ def build_tools(
                 "Check tactic shortnames with list_mitre_attack_tactics."
             )
         page, hint = _paginate(results, limit, offset, default_limit=50)
-        lines = [
-            f"Found {len(results)} technique(s) in {store.domain} (v{store.version or '?'}):"
-        ]
+        lines = [f"Found {len(results)} technique(s) in {store.domain} (v{store.version or '?'}):"]
         for tech in page:
             tactics = ", ".join(_tactics_of(tech))
             platforms = ", ".join((tech.get("x_mitre_platforms") or [])[:6])
             line = f"  - {tech.get('attack_id', '?')} {tech.get('name', '?')}"
-            extras = [x for x in (f"tactics: {tactics}" if tactics else "", f"platforms: {platforms}" if platforms else "") if x]
+            extras = [
+                x
+                for x in (f"tactics: {tactics}" if tactics else "", f"platforms: {platforms}" if platforms else "")
+                if x
+            ]
             if extras:
                 line += f" [{' | '.join(extras)}]"
             lines.append(line)
@@ -1131,10 +1088,7 @@ def build_tools(
         """List ATT&CK objects of one type (groups, software, campaigns, mitigations, ...)."""
         key = str(object_type or "").strip().lower()
         if key not in OBJECT_TYPES:
-            return (
-                f"Error: unknown object type '{object_type}'. "
-                f"Valid types: {', '.join(OBJECT_TYPES)}."
-            )
+            return f"Error: unknown object type '{object_type}'. Valid types: {', '.join(OBJECT_TYPES)}."
         store, err = await _store_for(domain)
         if err or store is None:
             return err or "Error: failed to load the ATT&CK dataset."
@@ -1185,18 +1139,14 @@ def build_tools(
         rel_filter = str(relationship or "all").strip().lower()
         if rel_filter != "all" and rel_filter not in _RELATIONSHIP_TYPES:
             return (
-                f"Error: unknown relationship '{relationship}'. Valid: "
-                f"{', '.join(sorted(_RELATIONSHIP_TYPES))}, all."
+                f"Error: unknown relationship '{relationship}'. Valid: {', '.join(sorted(_RELATIONSHIP_TYPES))}, all."
             )
         dir_filter = str(direction or "both").strip().lower()
         if dir_filter not in ("outgoing", "incoming", "both"):
             return "Error: direction must be one of: outgoing, incoming, both."
         type_key = str(related_type or "").strip().lower()
         if type_key and type_key not in OBJECT_TYPES:
-            return (
-                f"Error: unknown related_type '{related_type}'. "
-                f"Valid types: {', '.join(OBJECT_TYPES)}."
-            )
+            return f"Error: unknown related_type '{related_type}'. Valid types: {', '.join(OBJECT_TYPES)}."
         type_filter = set(OBJECT_TYPES.get(type_key, ()))
 
         candidates = [domain] if str(domain or "").strip() else list(enabled_domains)
@@ -1217,23 +1167,17 @@ def build_tools(
         if store is None or obj is None:
             if last_err:
                 return last_err
-            searched = ", ".join(
-                normalize_domain(c) or c for c in candidates if str(c or "").strip()
-            )
+            searched = ", ".join(normalize_domain(c) or c for c in candidates if str(c or "").strip())
             return (
                 f"No ATT&CK object found for '{attack_id}' (searched: {searched}). "
                 "Use search_mitre_attack to find the right ID, or pass a different domain."
             )
 
-        rel_types = (
-            sorted(_RELATIONSHIP_TYPES) if rel_filter == "all" else [rel_filter]
-        )
+        rel_types = sorted(_RELATIONSHIP_TYPES) if rel_filter == "all" else [rel_filter]
         rows: list[str] = []
         for rel_type in rel_types:
             for incoming in (False, True):
-                if (dir_filter == "outgoing" and incoming) or (
-                    dir_filter == "incoming" and not incoming
-                ):
+                if (dir_filter == "outgoing" and incoming) or (dir_filter == "incoming" and not incoming):
                     continue
                 for other, rel in _related_entries(store, obj["id"], rel_type, incoming):
                     if type_filter and other.get("type") not in type_filter:
@@ -1277,14 +1221,11 @@ def build_tools(
                 resp = await client.get(index_url(source_url))
         except httpx.HTTPError as exc:
             lines.append(
-                "  Collection index: UNREACHABLE - "
-                + format_network_error(exc, _PROVIDER, "fetch collection index")
+                "  Collection index: UNREACHABLE - " + format_network_error(exc, _PROVIDER, "fetch collection index")
             )
             return "\n".join(lines)
         if resp.status_code != 200:
-            lines.append(
-                f"  Collection index: HTTP {resp.status_code} for {index_url(source_url)}"
-            )
+            lines.append(f"  Collection index: HTTP {resp.status_code} for {index_url(source_url)}")
             return "\n".join(lines)
         try:
             data = resp.json()
@@ -1295,9 +1236,7 @@ def build_tools(
         for coll in data.get("collections") or []:
             versions = coll.get("versions") or []
             latest = versions[0].get("version", "?") if versions else "?"
-            released = (
-                str(versions[0].get("modified", ""))[:10] if versions else "?"
-            )
+            released = str(versions[0].get("modified", ""))[:10] if versions else "?"
             lines.append(
                 f"    - {coll.get('name', '?')}: latest v{latest} (released {released}, "
                 f"{len(versions)} versions available)"

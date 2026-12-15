@@ -26,16 +26,13 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from app.core.utils import format_exception_message
-from app.services.inventory.connectors.microsoft import (
-    REASON_NO_TOKEN,
-    REASON_NOT_CONNECTED,
-    EndpointRead,
-    _hostname_and_fqdn,
-    _mac,
-    _text,
-    has_credential,
-    os_family,
-)
+from app.services.inventory.connectors.microsoft import (REASON_NO_TOKEN,
+                                                         REASON_NOT_CONNECTED,
+                                                         EndpointRead,
+                                                         _hostname_and_fqdn,
+                                                         _mac, _text,
+                                                         has_credential,
+                                                         os_family)
 
 if TYPE_CHECKING:
     from app.services.inventory.connectors.groups import GroupRead
@@ -275,7 +272,8 @@ async def _export(
 ) -> tuple[Any, str]:
     """One export call: its JSON body, or the error that stopped it (a refusal names the scope)."""
     from app.integrations.http import safe_request
-    from app.integrations.providers.runzero import build_runzero_headers, runzero_base_url
+    from app.integrations.providers.runzero import (build_runzero_headers,
+                                                    runzero_base_url)
 
     resp, err = await safe_request(
         http_client,
@@ -362,7 +360,8 @@ async def read_assets(
 
 async def read_groups(token: str, filters: dict[str, Any], *, limit: int, client: Any = None) -> GroupRead:
     """The runZero sites as asset groups, the assets each one holds as members (#3929)."""
-    from app.services.inventory.connectors.groups import GroupRead, matches_search
+    from app.services.inventory.connectors.groups import (GroupRead,
+                                                          matches_search)
 
     result = GroupRead()
     assets: list[dict[str, Any]] = []

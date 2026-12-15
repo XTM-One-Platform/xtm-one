@@ -16,7 +16,6 @@ import logging
 from types import SimpleNamespace
 
 import pytest
-
 from app.core import log_once
 from app.core.config import settings
 from tests.notice_store import FakeNoticeRedis, new_process, share_notices

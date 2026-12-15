@@ -13,7 +13,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-
 from app.services.kb_sync_scheduler import _run_sync_in_isolated_session
 
 _SOURCE_ID = str(uuid.uuid4())

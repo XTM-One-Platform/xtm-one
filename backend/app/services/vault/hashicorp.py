@@ -44,23 +44,16 @@ import time
 from typing import Any
 
 import httpx
-
-from app.services.vault.base import (
-    FAILURE_RETRY_SECONDS,
-    REQUEST_TIMEOUT_SECONDS,
-    CredentialBackoff,
-    ListedSecret,
-    SecretListing,
-    SecretPayload,
-    VaultProvider,
-    http_failure,
-    network_failure,
-    page_entries,
-    read_setting_or_file,
-    service_address,
-    tls_verify,
-)
-from app.services.vault.config import ENV_PREFIX, VaultConfigError, VaultProviderConfig
+from app.services.vault.base import (FAILURE_RETRY_SECONDS,
+                                     REQUEST_TIMEOUT_SECONDS,
+                                     CredentialBackoff, ListedSecret,
+                                     SecretListing, SecretPayload,
+                                     VaultProvider, http_failure,
+                                     network_failure, page_entries,
+                                     read_setting_or_file, service_address,
+                                     tls_verify)
+from app.services.vault.config import (ENV_PREFIX, VaultConfigError,
+                                       VaultProviderConfig)
 from app.services.vault.destinations import client_options
 from app.services.vault.errors import VaultReadError
 
@@ -181,9 +174,7 @@ class HashiCorpVaultProvider(VaultProvider):
             return token
         async with self._login_lock:
             now = time.monotonic()
-            if self._token and now < self._token_expires_at and (
-                self._token != rejected or now < self._relogin_after
-            ):
+            if self._token and now < self._token_expires_at and (self._token != rejected or now < self._relogin_after):
                 return self._token
             self._login_backoff.check()
             self._token = None

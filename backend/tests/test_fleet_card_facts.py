@@ -12,8 +12,8 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-
-from app.services.fleet_views import AutomationCounts, FleetCardFacts, fleet_card_facts
+from app.services.fleet_views import (AutomationCounts, FleetCardFacts,
+                                      fleet_card_facts)
 
 
 class _Result:

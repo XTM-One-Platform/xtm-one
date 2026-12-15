@@ -15,10 +15,8 @@ from __future__ import annotations
 
 import uuid
 
-import pytest
-from sqlalchemy import text
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
+import pytest
 from app.api.v1 import security_audit, webhooks
 from app.core.config import settings
 from app.core.security import encrypt_value
@@ -26,6 +24,7 @@ from app.models.agent import Agent
 from app.models.assignment import Assignment
 from app.models.oauth_default import OAuthDefault
 from app.models.user import User
+from sqlalchemy import text
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -204,13 +203,21 @@ async def test_rows_postgresql_cannot_parse_are_counted_from_their_text_or_skipp
             # The engine no longer stores these; the rows hold them as a row written before it does.
             unparsed = {
                 # The router loads these (it reads trigger_config in Python): counted.
-                _assignment(agent, "integration_event", GITHUB_ISSUES): r'{"provider": "github", "event": "issues", "note": "\ud800"}',
+                _assignment(
+                    agent, "integration_event", GITHUB_ISSUES
+                ): r'{"provider": "github", "event": "issues", "note": "\ud800"}',
                 _assignment(agent, "webhook", {}): r'{"path": "github", "note": "\udc00"}',
-                _assignment(paired_bindings, "integration_event", GITHUB_ISSUES): r'{"provider": "github", "event": "issues", "note": "\u0000"}',
+                _assignment(
+                    paired_bindings, "integration_event", GITHUB_ISSUES
+                ): r'{"provider": "github", "event": "issues", "note": "\u0000"}',
                 # A path no binding names, a disabled agent, bindings the router cannot read.
                 _assignment(agent, "webhook", {}): r'{"path": "\udc00"}',
-                _assignment(disabled, "integration_event", GITHUB_ISSUES): r'{"provider": "github", "event": "issues", "note": "\ud800"}',
-                _assignment(unreadable_bindings, "integration_event", GITHUB_ISSUES): r'{"provider": "github", "event": "issues", "note": "\ud800"}',
+                _assignment(
+                    disabled, "integration_event", GITHUB_ISSUES
+                ): r'{"provider": "github", "event": "issues", "note": "\ud800"}',
+                _assignment(
+                    unreadable_bindings, "integration_event", GITHUB_ISSUES
+                ): r'{"provider": "github", "event": "issues", "note": "\ud800"}',
             }
             db.add_all(
                 [

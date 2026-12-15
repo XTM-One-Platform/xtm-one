@@ -6,7 +6,6 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-
 from app.services import ctem_case_gate_records as gates
 from app.services import ctem_gate_order as order
 from app.services import ctem_remediation_decision as rd

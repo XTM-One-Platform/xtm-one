@@ -12,7 +12,6 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.services import exposure_destinations as dest
 from app.services import exposure_distribution as distribution
 from app.services import exposure_findings

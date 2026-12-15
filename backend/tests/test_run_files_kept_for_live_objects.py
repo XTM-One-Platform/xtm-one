@@ -16,10 +16,9 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from app.services import file_cleanup
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.sql import Update
-
-from app.services import file_cleanup
 
 
 def _sql(statement: Any) -> str:

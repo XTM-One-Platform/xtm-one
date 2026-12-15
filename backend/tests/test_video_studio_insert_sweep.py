@@ -23,9 +23,9 @@ import time
 from pathlib import Path
 
 import numpy as np
+from app.services.video_studio import (insert_checks, insert_sweep, quality,
+                                       render_checks)
 from PIL import Image
-
-from app.services.video_studio import insert_checks, insert_sweep, quality, render_checks
 
 FPS = 24.0
 FRAMES = 240
@@ -48,7 +48,11 @@ def test_a_stroke_through_the_foreground_on_five_middle_frames_fails_at_its_time
     # The three moments the crops are cut at are clean.
     assert all(frames[n]["through"] == 0.0 for n in (0, FRAMES // 2 - 1, FRAMES - 1))
     audits = {KEY: {"frames": frames, "evidence": {}}}
-    found = [f for f, _proof in insert_checks.findings(audits, _placed(), fps=FPS) if f.kind == render_checks.INSERT_THROUGH_FOREGROUND]
+    found = [
+        f
+        for f, _proof in insert_checks.findings(audits, _placed(), fps=FPS)
+        if f.kind == render_checks.INSERT_THROUGH_FOREGROUND
+    ]
     [finding] = found
     assert finding.severity == render_checks.FAIL
     assert finding.at == 120 / FPS and finding.end == 124 / FPS
@@ -71,14 +75,18 @@ def test_a_ghost_on_eight_frames_in_a_row_is_insert_ghost_naming_the_run():
         frames[n]["front_confidence"] = 0.3
     assert 8 / FRAMES < insert_checks.GHOST_FRAME_SHARE
     audits = {KEY: {"frames": frames, "evidence": {}}}
-    [finding] = [f for f, _proof in insert_checks.findings(audits, _placed(), fps=FPS) if f.kind == render_checks.INSERT_GHOST]
+    [finding] = [
+        f for f, _proof in insert_checks.findings(audits, _placed(), fps=FPS) if f.kind == render_checks.INSERT_GHOST
+    ]
     assert finding.severity == render_checks.FAIL and finding.data["run"] == [116, 123]
     assert finding.data["frames"] == 8 and finding.data["of"] == FRAMES
     assert "its longest run frames 116-123 (8 in a row" in finding.message
     # Five in a row stay a fact: a matte's doubt for a fifth of a second is said, never a finding.
     for n in range(116, 119):
         frames[n]["front_confidence"] = 0.95
-    assert not [f for f, _proof in insert_checks.findings(audits, _placed(), fps=FPS) if f.kind == render_checks.INSERT_GHOST]
+    assert not [
+        f for f, _proof in insert_checks.findings(audits, _placed(), fps=FPS) if f.kind == render_checks.INSERT_GHOST
+    ]
 
 
 def test_an_insert_drawn_on_fewer_frames_than_planned_says_it_was_sampled():
@@ -114,7 +122,14 @@ def _reports(scenes: int, seconds_each: float) -> list[dict]:
         if index == 3:
             bad = round((first + 4.0) * FPS)
             report["coverage"].update(
-                {"over": 1, "worst_frame": bad, "worst_at": round(bad / FPS, 3), "worst_gates": ["through"], "run": [bad, bad], "over_frames": {str(bad): ["through"]}}
+                {
+                    "over": 1,
+                    "worst_frame": bad,
+                    "worst_at": round(bad / FPS, 3),
+                    "worst_gates": ["through"],
+                    "run": [bad, bad],
+                    "over_frames": {str(bad): ["through"]},
+                }
             )
         out.append(report)
     return out

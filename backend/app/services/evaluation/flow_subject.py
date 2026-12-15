@@ -42,18 +42,14 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.flow import Flow
-from app.models.flow_run import (
-    FLOW_RUN_ACTIVE_STATUSES,
-    FLOW_RUN_STATUS_COMPLETED,
-    FlowRun,
-    FlowRunStep,
-)
+from app.models.flow_run import (FLOW_RUN_ACTIVE_STATUSES,
+                                 FLOW_RUN_STATUS_COMPLETED, FlowRun,
+                                 FlowRunStep)
 from app.models.llm_trace import LLMSpan, LLMTrace
 from app.services.run_ledger import RunLedger, calls_from_spans
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -208,13 +204,9 @@ async def run_flow_for_entry(
     from app.llm.provider_access import pinned_models
     from app.services import orchestration_engine as engine
     from app.services.assignment_pause import FlowOwnerDeactivatedError
-    from app.services.flow_runner import (
-        TriggerParametersError,
-        create_flow_run,
-        final_step_output,
-        manual_run_trigger,
-        stop_flow_run,
-    )
+    from app.services.flow_runner import (TriggerParametersError,
+                                          create_flow_run, final_step_output,
+                                          manual_run_trigger, stop_flow_run)
     from app.services.health.sandbox.runs import SandboxRunError
 
     try:
@@ -230,7 +222,8 @@ async def run_flow_for_entry(
         with pinned_models():
             if sandboxed:
                 from app.services.health.sandbox.copies import sandbox_copy_of
-                from app.services.health.sandbox.runs import start_sandbox_flow_run
+                from app.services.health.sandbox.runs import \
+                    start_sandbox_flow_run
 
                 copy = await sandbox_copy_of(db, flow_id=flow.id)
                 if copy is None:

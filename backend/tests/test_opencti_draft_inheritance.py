@@ -13,13 +13,10 @@ import json
 from pathlib import Path
 
 import pytest
-
 from app.integrations.providers.opencti import build_tools
-from app.integrations.providers.opencti.draft_scope import (
-    DRAFT_HEADER,
-    DraftScopedHeaders,
-    not_found_message,
-)
+from app.integrations.providers.opencti.draft_scope import (DRAFT_HEADER,
+                                                            DraftScopedHeaders,
+                                                            not_found_message)
 from app.tools.base import CallableToolExecutor, ToolCall
 
 TOKEN = "https://demo.opencti.io||test-token"

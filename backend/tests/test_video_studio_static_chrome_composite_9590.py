@@ -8,9 +8,8 @@ from collections import OrderedDict
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
-
 from app.services.video_studio import canvas_alone, capture_rate
+from PIL import Image
 
 #: A 800x450 CSS px window at pixel ratio 2; the canvas stands at (100, 50), 500x300 CSS px. A toolbar the page draws
 #: over the canvas's bottom and a floating button are not in the copies' ``over`` boxes.

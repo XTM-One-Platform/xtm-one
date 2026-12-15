@@ -13,13 +13,9 @@ provider lock.  These tests pin:
 from types import SimpleNamespace
 
 import pytest
-
 from app.api.v1.schemas.settings import LangfuseConfigRequest
-from app.api.v1.settings import (
-    _langfuse_env_managed,
-    get_langfuse_config,
-    update_langfuse_config,
-)
+from app.api.v1.settings import (_langfuse_env_managed, get_langfuse_config,
+                                 update_langfuse_config)
 from app.core.config import settings as app_settings
 
 

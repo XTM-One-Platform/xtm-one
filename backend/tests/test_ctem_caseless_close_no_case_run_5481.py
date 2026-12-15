@@ -14,13 +14,10 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
-
-from app.agents.builtin_agents import (
-    CTEM_CASE_ORDERING_KEY,
-    CTEM_CASE_PRESENT_FILTER,
-    CTEM_F1_CASE_ASSIGNMENT,
-    CTEM_F2_CASE_ASSIGNMENT,
-)
+from app.agents.builtin_agents import (CTEM_CASE_ORDERING_KEY,
+                                       CTEM_CASE_PRESENT_FILTER,
+                                       CTEM_F1_CASE_ASSIGNMENT,
+                                       CTEM_F2_CASE_ASSIGNMENT)
 from app.services import ctem_openaev_events as aev
 from app.services import ctem_validation_window as window_mod
 from app.services import platform_events

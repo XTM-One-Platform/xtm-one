@@ -22,7 +22,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services.assignment_engine import _apply_approval_decisions
 
 
@@ -226,9 +225,7 @@ def test_both_chat_transports_pass_the_impersonator():
 
     assert "impersonated_by" in inspect.getsource(agent_chat.run_agent_chat)
     assert "impersonated_by=_turn_impersonated_by" in inspect.getsource(chat)
-    assert 'impersonated_by=getattr(user, "impersonated_by", None)' in inspect.getsource(
-        platform
-    )
+    assert 'impersonated_by=getattr(user, "impersonated_by", None)' in inspect.getsource(platform)
 
 
 # --- F4/F5: the drain has to survive the pause --------------------------
@@ -250,10 +247,9 @@ def test_the_pausing_path_also_drains():
         # Either binding form — what matters is that the pause is caught here
         # rather than left to a broad handler, not whether the exception is
         # given a name (one of these answers it, so it needs one).
-        assert (
-            "except HumanInputRequestedError:" in source
-            or "except HumanInputRequestedError as " in source
-        ), f"{module.__name__} still skips the drain when the gate pauses"
+        assert "except HumanInputRequestedError:" in source or "except HumanInputRequestedError as " in source, (
+            f"{module.__name__} still skips the drain when the gate pauses"
+        )
         # Once on the completing path, once on the pausing one.
         assert source.count(f"await {helper}(") == 2
 

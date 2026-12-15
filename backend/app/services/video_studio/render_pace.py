@@ -202,11 +202,10 @@ async def neighbours_of(db: Any, owner: str, own_execution: object = None) -> li
     """The jobs the worker *owner* runs now beside the execution *own_execution*: its scene previews, its
     other renders at the stage they are at (their checks, their music), its AI tracks and shots, its recordings, and
     any other job it holds a lease on, by adapter."""
-    from sqlalchemy import select
-
     from app.models.orchestration import OrchestrationExecution
     from app.models.video_studio import VideoRender
     from app.services.video_studio.jobs import PREVIEW_ADAPTER, RENDER_ADAPTERS
+    from sqlalchemy import select
 
     rows = (
         await db.execute(
@@ -264,10 +263,9 @@ async def neighbours_of(db: Any, owner: str, own_execution: object = None) -> li
 async def lanes_of(db: Any, owner: str) -> dict[str, dict]:
     """``{lane: {here, slots, running, waiting}}`` of the render lanes: the jobs the worker *owner* runs on
     each against the slots it has, those every worker runs and those waiting for one."""
-    from sqlalchemy import select
-
     from app.models.orchestration import OrchestrationExecution
     from app.services.video_studio import jobs
+    from sqlalchemy import select
 
     rows = (
         await db.execute(
@@ -663,7 +661,9 @@ class PaceWatch:
         if not self.slow:
             if not self.neighbours or self.recent_cpus is None:
                 return status
-            return f"{status} - {share_words(self.recent_cpus, self.cpus, self.recent_share, self.neighbours)}"[:STAGE_ROOM]
+            return f"{status} - {share_words(self.recent_cpus, self.cpus, self.recent_share, self.neighbours)}"[
+                :STAGE_ROOM
+            ]
         found = self.breakdown()
         if found is None:
             return status

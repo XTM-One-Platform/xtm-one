@@ -12,12 +12,13 @@ from __future__ import annotations
 from unittest.mock import AsyncMock
 
 import pytest
-
 from app.services import browser_tool
 from app.services.sandbox_workspace import preview
 
 from . import test_browser_session_resume_9408 as base
-from .test_browser_session_resume_9408 import EXPRESSION, KEY, LAB, PAGE, _kept_by_another_process, _launch
+from .test_browser_session_resume_9408 import (EXPRESSION, KEY, LAB, PAGE,
+                                               _kept_by_another_process,
+                                               _launch)
 
 # The fixtures of #9408's tests, shared: a fake Redis and a process with no session kept.
 redis = base.redis

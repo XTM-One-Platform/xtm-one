@@ -8,7 +8,6 @@ all at exactly the moment the platform is degraded.
 """
 
 import pytest
-
 from app.a2a import tasks as task_svc
 from app.api.v1 import a2a_server
 from app.core.config import settings
@@ -99,15 +98,12 @@ class TestRateLimitFailsClosed:
         assert exc.value.status_code == 503
         assert calls, "the 503 did not come from the simulated outage"
 
-    async def test_redis_outage_refuses_when_the_limiter_is_already_imported(
-        self, monkeypatch
-    ):
+    async def test_redis_outage_refuses_when_the_limiter_is_already_imported(self, monkeypatch):
         """The ordering that used to pass for the wrong reason: once
         ``app.core.rate_limit`` is imported it holds its own copy of
         ``redis_client``, and only a patch aimed at that copy reaches it."""
-        from fastapi import HTTPException
-
         import app.core.rate_limit  # noqa: F401 - the point of the test
+        from fastapi import HTTPException
 
         _boom, calls = self._outage()
         monkeypatch.setattr("app.core.rate_limit.redis_client", _boom)
@@ -125,9 +121,7 @@ class TestRateLimitFailsClosed:
         # One submission starts a full agent run; one read is a single
         # indexed lookup. A single number would either throttle the polling
         # the architecture requires or admit a run-queue flood.
-        assert (
-            settings.a2a_task_create_rate_limit < settings.a2a_task_read_rate_limit
-        )
+        assert settings.a2a_task_create_rate_limit < settings.a2a_task_read_rate_limit
         assert settings.a2a_task_create_rate_limit == 10
         # 1800, not research R8's 120: Foundry polls ``tasks/get`` in a
         # zero-backoff loop measured at 8-10/s, and surfaces any 429 as a
@@ -167,12 +161,8 @@ class TestPreauthRefund:
         from app.core.rate_limit import enforce_rate_limit, refund_rate_limit
 
         redis = self._CountingRedis()
-        monkeypatch.setattr(
-            "app.core.rate_limit.redis_client", lambda: _coro(redis), raising=False
-        )
-        await enforce_rate_limit(
-            None, "a2a:preauth", limit=60, window_seconds=60, bucket="ip1"
-        )
+        monkeypatch.setattr("app.core.rate_limit.redis_client", lambda: _coro(redis), raising=False)
+        await enforce_rate_limit(None, "a2a:preauth", limit=60, window_seconds=60, bucket="ip1")
         await refund_rate_limit(None, "a2a:preauth", bucket="ip1")
         assert redis.store["rl:a2a:preauth:ip1"] == 0
 
@@ -180,9 +170,7 @@ class TestPreauthRefund:
         from app.core.rate_limit import refund_rate_limit
 
         redis = self._CountingRedis()
-        monkeypatch.setattr(
-            "app.core.rate_limit.redis_client", lambda: _coro(redis), raising=False
-        )
+        monkeypatch.setattr("app.core.rate_limit.redis_client", lambda: _coro(redis), raising=False)
         await refund_rate_limit(None, "a2a:preauth", bucket="ip1")
         assert "rl:a2a:preauth:ip1" not in redis.store
         redis.store["rl:a2a:preauth:ip1"] = 0
@@ -198,25 +186,17 @@ class TestPreauthRefund:
             async def eval(self, *a):
                 raise ConnectionError("down")
 
-        monkeypatch.setattr(
-            "app.core.rate_limit.redis_client", lambda: _coro(_Broken()), raising=False
-        )
+        monkeypatch.setattr("app.core.rate_limit.redis_client", lambda: _coro(_Broken()), raising=False)
         await refund_rate_limit(None, "a2a:preauth", bucket="ip1")
 
-    async def test_authenticated_traffic_leaves_the_preauth_budget_intact(
-        self, monkeypatch
-    ):
+    async def test_authenticated_traffic_leaves_the_preauth_budget_intact(self, monkeypatch):
         """The pair end to end: N charges + N refunds = untouched budget."""
         from app.core.rate_limit import enforce_rate_limit, refund_rate_limit
 
         redis = self._CountingRedis()
-        monkeypatch.setattr(
-            "app.core.rate_limit.redis_client", lambda: _coro(redis), raising=False
-        )
+        monkeypatch.setattr("app.core.rate_limit.redis_client", lambda: _coro(redis), raising=False)
         for _ in range(200):  # well past the 60/min cap
-            await enforce_rate_limit(
-                None, "a2a:preauth", limit=60, window_seconds=60, bucket="ip1"
-            )
+            await enforce_rate_limit(None, "a2a:preauth", limit=60, window_seconds=60, bucket="ip1")
             await refund_rate_limit(None, "a2a:preauth", bucket="ip1")
         assert redis.store["rl:a2a:preauth:ip1"] == 0
 
@@ -240,9 +220,7 @@ class TestPlatformKeysAreRefused:
         class _Exposure:
             id = None
 
-        client_id, reason, _provider = await a2a_server._authenticate(
-            _Request(), db=None, exposure=_Exposure()
-        )
+        client_id, reason, _provider = await a2a_server._authenticate(_Request(), db=None, exposure=_Exposure())
         assert client_id is None
         assert reason == "rejected_platform_key"
 
@@ -250,9 +228,7 @@ class TestPlatformKeysAreRefused:
         class _Request:
             headers = {}
 
-        client_id, reason, _provider = await a2a_server._authenticate(
-            _Request(), db=None, exposure=None
-        )
+        client_id, reason, _provider = await a2a_server._authenticate(_Request(), db=None, exposure=None)
         assert client_id is None
         assert reason == "unauthenticated"
 

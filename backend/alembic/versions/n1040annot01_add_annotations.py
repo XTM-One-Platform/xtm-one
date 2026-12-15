@@ -27,10 +27,9 @@ Revises: i4234credsrc1
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-from sqlalchemy.dialects import postgresql
-
 from alembic import op
 from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
+from sqlalchemy.dialects import postgresql
 
 revision: str = "n1040annot01"
 # NOT a constant: must always be main's CURRENT head, re-pointed whenever main
@@ -54,8 +53,7 @@ def _has_table(conn, name: str) -> bool:
     return bool(
         conn.execute(
             sa.text(
-                "SELECT 1 FROM information_schema.tables "
-                "WHERE table_schema = current_schema() AND table_name = :n"
+                "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = :n"
             ),
             {"n": name},
         ).scalar()
@@ -65,10 +63,7 @@ def _has_table(conn, name: str) -> bool:
 def _has_index(conn, name: str) -> bool:
     return bool(
         conn.execute(
-            sa.text(
-                "SELECT 1 FROM pg_indexes "
-                "WHERE schemaname = current_schema() AND indexname = :n"
-            ),
+            sa.text("SELECT 1 FROM pg_indexes WHERE schemaname = current_schema() AND indexname = :n"),
             {"n": name},
         ).scalar()
     )

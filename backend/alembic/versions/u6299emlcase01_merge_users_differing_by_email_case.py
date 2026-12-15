@@ -39,14 +39,10 @@ import logging
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-from sqlalchemy.exc import IntegrityError
-
 from alembic import op
-from app.core.migration_ddl import (
-    create_index_in_place,
-    set_lock_timeout,
-    terminate_lock_holders,
-)
+from app.core.migration_ddl import (create_index_in_place, set_lock_timeout,
+                                    terminate_lock_holders)
+from sqlalchemy.exc import IntegrityError
 
 revision: str = "u6299emlcase01"
 down_revision: str | Sequence[str] | None = "x6367grpmgr01"
@@ -87,9 +83,7 @@ _UNIQUE_VIOLATION = "23505"
 
 
 def _is_unique_violation(exc: IntegrityError) -> bool:
-    return (
-        getattr(exc.orig, "sqlstate", None) or getattr(exc.orig, "pgcode", None)
-    ) == _UNIQUE_VIOLATION
+    return (getattr(exc.orig, "sqlstate", None) or getattr(exc.orig, "pgcode", None)) == _UNIQUE_VIOLATION
 
 
 def _groups(conn) -> list[list]:
@@ -163,10 +157,7 @@ def _move(conn, table: str, column: str, pairs: list[tuple]) -> int:
         try:
             with conn.begin_nested():
                 conn.execute(
-                    sa.text(
-                        f"UPDATE {table} SET {column} = :winner "
-                        f"WHERE ctid = CAST(CAST(:ctid AS text) AS tid)"
-                    ),
+                    sa.text(f"UPDATE {table} SET {column} = :winner WHERE ctid = CAST(CAST(:ctid AS text) AS tid)"),
                     {"winner": winner, "ctid": ctid},
                 )
         except IntegrityError as exc:
@@ -204,9 +195,7 @@ def _fold_ids(value, remap: dict[str, str]):
         for key, tier in value.items():
             key = remap.get(str(key).lower(), key)
             stored = held.setdefault(str(key).lower(), key)
-            if stored not in folded or _TIER_RANK.get(tier, 0) > _TIER_RANK.get(
-                folded[stored], 0
-            ):
+            if stored not in folded or _TIER_RANK.get(tier, 0) > _TIER_RANK.get(folded[stored], 0):
                 folded[stored] = tier
         return folded
     return value
@@ -236,17 +225,13 @@ def _rewrite_json_lists(conn, pairs: list[tuple]) -> None:
         name = f'"{table}"'
         col = f'"{column}"'
         rows = conn.execute(
-            sa.text(
-                f"SELECT ctid::text, {col}::text FROM {name} "
-                f"WHERE {col}::text ~* CAST(:pattern AS text)"
-            ),
+            sa.text(f"SELECT ctid::text, {col}::text FROM {name} WHERE {col}::text ~* CAST(:pattern AS text)"),
             {"pattern": "|".join(remap)},
         ).all()
         for ctid, raw in rows:
             conn.execute(
                 sa.text(
-                    f"UPDATE {name} SET {col} = CAST(:v AS {data_type}) "
-                    f"WHERE ctid = CAST(CAST(:c AS text) AS tid)"
+                    f"UPDATE {name} SET {col} = CAST(:v AS {data_type}) WHERE ctid = CAST(CAST(:c AS text) AS tid)"
                 ),
                 {"v": json.dumps(_fold_ids(json.loads(raw), remap)), "c": ctid},
             )
@@ -326,9 +311,7 @@ def _merge_daily_rows(rows: list) -> dict:
         "total_output_tokens": sum(row["total_output_tokens"] for row in rows),
         "total_cost": sum(costs) if costs else None,
         "avg_duration_ms": (
-            sum(row["avg_duration_ms"] * row["trace_count"] for row in timed) / weight
-            if weight
-            else None
+            sum(row["avg_duration_ms"] * row["trace_count"] for row in timed) / weight if weight else None
         ),
         "p50_duration_ms": busiest["p50_duration_ms"],
         "p95_duration_ms": busiest["p95_duration_ms"],
@@ -354,18 +337,22 @@ def _fold_daily_stats(conn, pairs: list[tuple]) -> None:
         "winners": [winner for _, winner in pairs],
     }
     winner_of = dict(pairs)
-    rows = conn.execute(
-        sa.text(
-            "SELECT * FROM llm_daily_stats WHERE user_id = ANY(CAST(:losers AS uuid[])) "
-            "UNION ALL "
-            "SELECT s.* FROM llm_daily_stats s WHERE s.user_id = ANY(CAST(:winners AS uuid[])) "
-            "  AND EXISTS (SELECT 1 FROM llm_daily_stats x "
-            "              WHERE x.user_id = ANY(CAST(:losers AS uuid[])) "
-            "                AND x.date = s.date AND x.model = s.model AND x.source = s.source "
-            "                AND x.agent_id IS NOT DISTINCT FROM s.agent_id)"
-        ),
-        params,
-    ).mappings().all()
+    rows = (
+        conn.execute(
+            sa.text(
+                "SELECT * FROM llm_daily_stats WHERE user_id = ANY(CAST(:losers AS uuid[])) "
+                "UNION ALL "
+                "SELECT s.* FROM llm_daily_stats s WHERE s.user_id = ANY(CAST(:winners AS uuid[])) "
+                "  AND EXISTS (SELECT 1 FROM llm_daily_stats x "
+                "              WHERE x.user_id = ANY(CAST(:losers AS uuid[])) "
+                "                AND x.date = s.date AND x.model = s.model AND x.source = s.source "
+                "                AND x.agent_id IS NOT DISTINCT FROM s.agent_id)"
+            ),
+            params,
+        )
+        .mappings()
+        .all()
+    )
     keyed: dict[tuple, list] = {}
     for row in rows:
         user = winner_of.get(row["user_id"], row["user_id"])
@@ -454,13 +441,17 @@ def _merge_duplicates(conn) -> None:
         losers += group_losers
 
     # One pass per column for every group, so a table is scanned once.
-    composite = conn.execute(
-        sa.text(
-            "SELECT c.conrelid::regclass::text FROM pg_constraint c "
-            "WHERE c.contype = 'f' AND c.confrelid = 'users'::regclass "
-            "  AND array_length(c.conkey, 1) > 1"
+    composite = (
+        conn.execute(
+            sa.text(
+                "SELECT c.conrelid::regclass::text FROM pg_constraint c "
+                "WHERE c.contype = 'f' AND c.confrelid = 'users'::regclass "
+                "  AND array_length(c.conkey, 1) > 1"
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     if composite:
         logger.warning(
             "Composite foreign keys onto users are not followed by the merge: %s",
@@ -479,14 +470,11 @@ def _merge_duplicates(conn) -> None:
             # orphans and ``NO ACTION`` / ``RESTRICT`` (none today) would refuse
             # the delete below.
             conn.execute(
-                sa.text(
-                    f"DELETE FROM {table} WHERE {column} = ANY(CAST(:losers AS uuid[]))"
-                ),
+                sa.text(f"DELETE FROM {table} WHERE {column} = ANY(CAST(:losers AS uuid[]))"),
                 {"losers": loser_ids},
             )
             logger.warning(
-                "%s.%s: %d row(s) of a duplicate user were not moved, the "
-                "survivor already has one",
+                "%s.%s: %d row(s) of a duplicate user were not moved, the survivor already has one",
                 table,
                 column,
                 left,
@@ -521,11 +509,7 @@ _ROUNDS = 3
 
 def _has_work(conn) -> bool:
     """A duplicate group always holds a mixed-case row, so one probe covers both."""
-    return bool(
-        conn.execute(
-            sa.text("SELECT EXISTS (SELECT 1 FROM users WHERE email <> lower(email))")
-        ).scalar()
-    )
+    return bool(conn.execute(sa.text("SELECT EXISTS (SELECT 1 FROM users WHERE email <> lower(email))")).scalar())
 
 
 def upgrade() -> None:
@@ -543,16 +527,9 @@ def upgrade() -> None:
                 if _has_work(conn):
                     terminate_lock_holders(conn, "users")
                     _merge_duplicates(conn)
-                    conn.execute(
-                        sa.text(
-                            "UPDATE users SET email = lower(email) "
-                            "WHERE email <> lower(email)"
-                        )
-                    )
+                    conn.execute(sa.text("UPDATE users SET email = lower(email) WHERE email <> lower(email)"))
             with op.get_context().autocommit_block():
-                create_index_in_place(
-                    conn, _INDEX, "users", "(lower(email))", unique=True, required=True
-                )
+                create_index_in_place(conn, _INDEX, "users", "(lower(email))", unique=True, required=True)
             return
         except IntegrityError as exc:
             if not _is_unique_violation(exc) or attempt == _ROUNDS - 1:
@@ -562,9 +539,7 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     conn = op.get_bind()
-    if conn.execute(
-        sa.text("SELECT to_regclass(:i)"), {"i": _INDEX}
-    ).scalar() is None:
+    if conn.execute(sa.text("SELECT to_regclass(:i)"), {"i": _INDEX}).scalar() is None:
         return
     terminate_lock_holders(conn, "users")
     set_lock_timeout(conn)

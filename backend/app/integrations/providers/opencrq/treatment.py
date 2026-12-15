@@ -37,23 +37,10 @@ from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._common import (
-    COVERAGE_BUCKETS,
-    OFFSET_PROP,
-    ORGANIZATION_SCOPE_PROP,
-    STRENGTH_RUNGS,
-    TENANT_PROP,
-    _as_int,
-    _client,
-    _fmt_usd,
-    _grc_link,
-    _organization_scope,
-    _page,
-    _resolve_tenant,
-    _scoped,
-    _text,
-    _trpc,
-)
+from ._common import (COVERAGE_BUCKETS, OFFSET_PROP, ORGANIZATION_SCOPE_PROP,
+                      STRENGTH_RUNGS, TENANT_PROP, _as_int, _client, _fmt_usd,
+                      _grc_link, _organization_scope, _page, _resolve_tenant,
+                      _scoped, _text, _trpc)
 
 logger = logging.getLogger(__name__)
 
@@ -272,10 +259,7 @@ def _fmt_target(move: dict) -> str:
 
 
 def _fmt_current(c: dict) -> str:
-    return (
-        f"strength {c.get('currentStrengthRung', '?')}, coverage "
-        f"{c.get('currentCoverageBucket', '?')}"
-    )
+    return f"strength {c.get('currentStrengthRung', '?')}, coverage {c.get('currentCoverageBucket', '?')}"
 
 
 def _fmt_review_row(r: dict, base_url: str, tenant_id: str) -> str:
@@ -296,11 +280,7 @@ def _fmt_review_row(r: dict, base_url: str, tenant_id: str) -> str:
 
 def _fmt_figure(f: dict, line_names: dict) -> str:
     basket = f.get("basket", "?")
-    label = (
-        f"line {line_names.get(f.get('lineId')) or f.get('lineId')}"
-        if basket == "line"
-        else basket
-    )
+    label = f"line {line_names.get(f.get('lineId')) or f.get('lineId')}" if basket == "line" else basket
     text = (
         f"    - {label}: spent {_fmt_usd(f.get('spent'))}, loss avoided "
         f"{_per_year(f.get('aleReductionMean'), f.get('aleReductionP10'), f.get('aleReductionP90'))}"
@@ -314,31 +294,27 @@ def _fmt_figure(f: dict, line_names: dict) -> str:
     return text
 
 
-def register(
-    base_url: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
-    async def list_opencrq_treatment_plans(
-        organization_id: str = "", offset: int = 0, tenant_id: str = ""
-    ) -> str:
+def register(base_url: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
+    async def list_opencrq_treatment_plans(organization_id: str = "", offset: int = 0, tenant_id: str = "") -> str:
         organization_id = _text(organization_id)
         offset, err = _offset(offset)
         if err:
             return err
         async with _client(headers) as client:
-            tenant, err = await _resolve_tenant(
-                base_url, headers, _text(tenant_id), client=client
-            )
+            tenant, err = await _resolve_tenant(base_url, headers, _text(tenant_id), client=client)
             if err:
                 return err
-            scope, err = await _organization_scope(
-                base_url, headers, tenant, organization_id, client=client
-            )
+            scope, err = await _organization_scope(base_url, headers, tenant, organization_id, client=client)
             if err:
                 return err
             plans, err = await _trpc(
-                base_url, headers, "treatmentPlans.getTreatmentPlans",
-                "list treatment plans", input=_scoped({}, organization_id),
-                tenant_id=tenant, client=client,
+                base_url,
+                headers,
+                "treatmentPlans.getTreatmentPlans",
+                "list treatment plans",
+                input=_scoped({}, organization_id),
+                tenant_id=tenant,
+                client=client,
             )
             if err:
                 return err
@@ -352,9 +328,7 @@ def register(
             lines.append(more)
         return "\n".join(lines)
 
-    async def get_opencrq_treatment_plan(
-        treatment_plan_id: str = "", offset: int = 0, tenant_id: str = ""
-    ) -> str:
+    async def get_opencrq_treatment_plan(treatment_plan_id: str = "", offset: int = 0, tenant_id: str = "") -> str:
         treatment_plan_id = _text(treatment_plan_id)
         if not treatment_plan_id:
             return "treatment_plan_id is required."
@@ -362,30 +336,38 @@ def register(
         if err:
             return err
         async with _client(headers) as client:
-            tenant, err = await _resolve_tenant(
-                base_url, headers, _text(tenant_id), client=client
-            )
+            tenant, err = await _resolve_tenant(base_url, headers, _text(tenant_id), client=client)
             if err:
                 return err
             plan, err = await _trpc(
-                base_url, headers, "treatmentPlans.getTreatmentPlan",
-                "get treatment plan", input={"id": treatment_plan_id},
-                tenant_id=tenant, client=client,
+                base_url,
+                headers,
+                "treatmentPlans.getTreatmentPlan",
+                "get treatment plan",
+                input={"id": treatment_plan_id},
+                tenant_id=tenant,
+                client=client,
             )
             if err:
                 return err
             if not plan:
                 return f"Treatment plan {treatment_plan_id} not found."
             projection, projection_err = await _trpc(
-                base_url, headers, "treatmentPlans.getTreatmentPlanProjection",
+                base_url,
+                headers,
+                "treatmentPlans.getTreatmentPlanProjection",
                 "get treatment plan projection",
-                input={"planId": treatment_plan_id}, tenant_id=tenant,
+                input={"planId": treatment_plan_id},
+                tenant_id=tenant,
                 client=client,
             )
             candidates, candidates_err = await _trpc(
-                base_url, headers, "treatmentPlans.getTreatmentPlanCandidates",
+                base_url,
+                headers,
+                "treatmentPlans.getTreatmentPlanCandidates",
                 "get treatment plan controls",
-                input={"planId": treatment_plan_id}, tenant_id=tenant,
+                input={"planId": treatment_plan_id},
+                tenant_id=tenant,
                 client=client,
             )
 
@@ -399,9 +381,7 @@ def register(
         if _owner(plan):
             lines.append(f"  Owner: {_owner(plan)}")
         if plan.get("startDate") or plan.get("endDate"):
-            lines.append(
-                f"  Period: {plan.get('startDate') or '?'} to {plan.get('endDate') or '?'}"
-            )
+            lines.append(f"  Period: {plan.get('startDate') or '?'} to {plan.get('endDate') or '?'}")
         costs = []
         if plan.get("costOneOff") is not None:
             costs.append(f"{_fmt_usd(plan['costOneOff'])} one-off")
@@ -424,9 +404,7 @@ def register(
             for m in moves:
                 c = names.get(m.get("capabilityId")) or {}
                 label = (
-                    f"{c.get('externalId')} {c.get('name')}"
-                    if c.get("name")
-                    else f"control {m.get('capabilityId')}"
+                    f"{c.get('externalId')} {c.get('name')}" if c.get("name") else f"control {m.get('capabilityId')}"
                 )
                 current = f" from {_fmt_current(c)}" if c else ""
                 lines.append(f"    - {label}:{current} to {_fmt_target(m)}")
@@ -445,14 +423,10 @@ def register(
             )
             if projection.get("costYear1") is not None:
                 lines.append(
-                    f"  Year-1 cost {_fmt_usd(projection['costYear1'])}, return "
-                    f"{_pct(projection.get('returnPercent'))}"
+                    f"  Year-1 cost {_fmt_usd(projection['costYear1'])}, return {_pct(projection.get('returnPercent'))}"
                 )
             if projection.get("expired"):
-                lines.append(
-                    "  These figures are out of date until the plan's risk "
-                    "scenarios are simulated again."
-                )
+                lines.append("  These figures are out of date until the plan's risk scenarios are simulated again.")
             scenarios = projection.get("scenarios") or []
             if scenarios:
                 ranked = sorted(
@@ -478,28 +452,26 @@ def register(
                     lines.append(f"  {more}")
         return "\n".join(lines)
 
-    async def list_opencrq_budget_reviews(
-        organization_id: str = "", offset: int = 0, tenant_id: str = ""
-    ) -> str:
+    async def list_opencrq_budget_reviews(organization_id: str = "", offset: int = 0, tenant_id: str = "") -> str:
         organization_id = _text(organization_id)
         offset, err = _offset(offset)
         if err:
             return err
         async with _client(headers) as client:
-            tenant, err = await _resolve_tenant(
-                base_url, headers, _text(tenant_id), client=client
-            )
+            tenant, err = await _resolve_tenant(base_url, headers, _text(tenant_id), client=client)
             if err:
                 return err
-            scope, err = await _organization_scope(
-                base_url, headers, tenant, organization_id, client=client
-            )
+            scope, err = await _organization_scope(base_url, headers, tenant, organization_id, client=client)
             if err:
                 return err
             reviews, err = await _trpc(
-                base_url, headers, "budgetReviews.getBudgetReviews",
-                "list budget reviews", input=_scoped({}, organization_id),
-                tenant_id=tenant, client=client,
+                base_url,
+                headers,
+                "budgetReviews.getBudgetReviews",
+                "list budget reviews",
+                input=_scoped({}, organization_id),
+                tenant_id=tenant,
+                client=client,
             )
             if err:
                 return err
@@ -513,31 +485,34 @@ def register(
             lines.append(more)
         return "\n".join(lines)
 
-    async def get_opencrq_budget_review(
-        budget_review_id: str = "", tenant_id: str = ""
-    ) -> str:
+    async def get_opencrq_budget_review(budget_review_id: str = "", tenant_id: str = "") -> str:
         budget_review_id = _text(budget_review_id)
         if not budget_review_id:
             return "budget_review_id is required."
         async with _client(headers) as client:
-            tenant, err = await _resolve_tenant(
-                base_url, headers, _text(tenant_id), client=client
-            )
+            tenant, err = await _resolve_tenant(base_url, headers, _text(tenant_id), client=client)
             if err:
                 return err
             review, err = await _trpc(
-                base_url, headers, "budgetReviews.getBudgetReview",
-                "get budget review", input={"id": budget_review_id},
-                tenant_id=tenant, client=client,
+                base_url,
+                headers,
+                "budgetReviews.getBudgetReview",
+                "get budget review",
+                input={"id": budget_review_id},
+                tenant_id=tenant,
+                client=client,
             )
             if err:
                 return err
             if not review:
                 return f"Budget review {budget_review_id} not found."
             figures, figures_err = await _trpc(
-                base_url, headers, "budgetReviews.getBudgetReviewFigures",
+                base_url,
+                headers,
+                "budgetReviews.getBudgetReviewFigures",
                 "get budget review figures",
-                input={"reviewId": budget_review_id}, tenant_id=tenant,
+                input={"reviewId": budget_review_id},
+                tenant_id=tenant,
                 client=client,
             )
 
@@ -561,10 +536,7 @@ def register(
         if review_lines:
             lines.append(f"  Spend lines ({len(review_lines)}):")
             for line in review_lines:
-                text = (
-                    f"    - {line.get('name', '?')} ({line.get('nature', '?')}): "
-                    f"{_fmt_usd(line.get('amountSpent'))}"
-                )
+                text = f"    - {line.get('name', '?')} ({line.get('nature', '?')}): {_fmt_usd(line.get('amountSpent'))}"
                 if line.get("amortizationYears"):
                     text += f", amortized over {line['amortizationYears']} years"
                 if line.get("csfFunctions"):
@@ -576,10 +548,7 @@ def register(
         if figures_err:
             lines.append(f"  (Return figures unavailable: {figures_err})")
         elif figures:
-            lines.append(
-                f"  Loss avoided and return (over {figures.get('scopeScenarioCount', 0)} "
-                "risk scenarios):"
-            )
+            lines.append(f"  Loss avoided and return (over {figures.get('scopeScenarioCount', 0)} risk scenarios):")
             lines += [_fmt_figure(f, line_names) for f in figures.get("figures") or []]
             if figures.get("toRepriceCount"):
                 lines.append(

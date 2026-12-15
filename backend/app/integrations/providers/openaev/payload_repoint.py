@@ -89,7 +89,9 @@ async def old_action_report(
     """
     if not old_action or not new_action or old_action == new_action:
         return "", ""
-    resp, err = await api(base_url, headers, "get", f"/api/threat_arsenals/{old_action}/usages", "read old action usages")
+    resp, err = await api(
+        base_url, headers, "get", f"/api/threat_arsenals/{old_action}/usages", "read old action usages"
+    )
     if err or resp is None:
         return (
             f"Updated as a NEW action {new_action}: the injects still on the old action {old_action} "

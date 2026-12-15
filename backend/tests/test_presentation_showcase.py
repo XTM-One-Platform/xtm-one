@@ -22,21 +22,14 @@ import re
 from pathlib import Path
 
 import pytest
-
 from app.services import presentation_guidance as guidance
 from app.services.presentation_layout_switch import switch_slide_layout
-from app.services.presentation_spec import (
-    BLOCK_TYPES,
-    CONTAINER_BLOCK_TYPES,
-    FILL_BLOCK_TYPES,
-    IMAGE_FRAMES,
-    ChallengeAnswerBlock,
-    ImageBlock,
-    PresentationSpecError,
-    block_catalog,
-    spec_reference,
-    validate_spec,
-)
+from app.services.presentation_spec import (BLOCK_TYPES, CONTAINER_BLOCK_TYPES,
+                                            FILL_BLOCK_TYPES, IMAGE_FRAMES,
+                                            ChallengeAnswerBlock, ImageBlock,
+                                            PresentationSpecError,
+                                            block_catalog, spec_reference,
+                                            validate_spec)
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 FRONTEND_ROOT = BACKEND_ROOT.parent / "frontend"

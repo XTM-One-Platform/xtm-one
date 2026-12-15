@@ -32,17 +32,13 @@ import re
 from types import SimpleNamespace
 
 import pytest
+from app.api.v1 import mcp_oauth as mcp_oauth_module
+from app.api.v1.mcp_oauth import (DCR_RATE_WINDOW_SECONDS,
+                                  DCR_REGISTRATION_LOCK_KEY,
+                                  ClientRegistrationRequest, register_client)
+from app.core.config import Settings, settings
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
-
-from app.api.v1 import mcp_oauth as mcp_oauth_module
-from app.api.v1.mcp_oauth import (
-    DCR_RATE_WINDOW_SECONDS,
-    DCR_REGISTRATION_LOCK_KEY,
-    ClientRegistrationRequest,
-    register_client,
-)
-from app.core.config import Settings, settings
 
 REDIRECT_URI = "https://app.example.com/callback"
 
@@ -96,13 +92,9 @@ class _StubDB:
 
 def _evict_limit(stmt) -> int:
     """Extract the LIMIT bound into the eviction DELETE's IN-subquery."""
-    compiled = str(
-        stmt.compile(compile_kwargs={"literal_binds": True})
-    ).upper()
+    compiled = str(stmt.compile(compile_kwargs={"literal_binds": True})).upper()
     assert compiled.startswith("DELETE"), "eviction must be a bulk DELETE"
-    assert " IN (SELECT " in compiled, (
-        "eviction must use an IN-subquery, not per-row deletes"
-    )
+    assert " IN (SELECT " in compiled, "eviction must use an IN-subquery, not per-row deletes"
     match = re.search(r"LIMIT\s+(\d+)", compiled)
     assert match, "the eviction subquery must carry a LIMIT"
     return int(match.group(1))
@@ -128,10 +120,7 @@ def _patch_rate_limit_passthrough(monkeypatch) -> dict:
 async def _call(db, body: ClientRegistrationRequest | None = None):
     return await register_client(
         request=_make_request(),
-        body=body
-        or ClientRegistrationRequest(
-            client_name="VS Code", redirect_uris=[REDIRECT_URI]
-        ),
+        body=body or ClientRegistrationRequest(client_name="VS Code", redirect_uris=[REDIRECT_URI]),
         db=db,
     )
 
@@ -147,9 +136,7 @@ async def test_register_refuses_with_403_when_dcr_disabled(monkeypatch):
     async def _rate_limit_must_not_run(*_a, **_kw):  # pragma: no cover
         raise AssertionError("rate limit must not run when DCR is disabled")
 
-    monkeypatch.setattr(
-        mcp_oauth_module, "enforce_rate_limit", _rate_limit_must_not_run
-    )
+    monkeypatch.setattr(mcp_oauth_module, "enforce_rate_limit", _rate_limit_must_not_run)
     monkeypatch.setattr(settings, "mcp_dcr_enabled", False)
 
     db = _StubDB()
@@ -266,9 +253,7 @@ async def test_register_at_cap_evicts_oldest_and_succeeds(monkeypatch):
     assert isinstance(resp, JSONResponse)
     assert resp.status_code == 201
     assert len(db.delete_stmts) == 1, "exactly one bulk eviction DELETE"
-    assert _evict_limit(db.delete_stmts[0]) == 1, (
-        "count(500) - cap(500) + 1 = 1 oldest row must be evicted"
-    )
+    assert _evict_limit(db.delete_stmts[0]) == 1, "count(500) - cap(500) + 1 = 1 oldest row must be evicted"
     assert len(db.added) == 1
 
     payload = resp.body.decode()
@@ -289,9 +274,7 @@ async def test_register_over_cap_evicts_overflow_plus_one(monkeypatch):
     assert isinstance(resp, JSONResponse)
     assert resp.status_code == 201
     assert len(db.delete_stmts) == 1
-    assert _evict_limit(db.delete_stmts[0]) == 3, (
-        "count(502) - cap(500) + 1 = 3 oldest rows must be evicted"
-    )
+    assert _evict_limit(db.delete_stmts[0]) == 3, "count(502) - cap(500) + 1 = 3 oldest rows must be evicted"
 
 
 async def test_register_serializes_cap_check_with_advisory_lock(monkeypatch):
@@ -313,9 +296,7 @@ async def test_register_serializes_cap_check_with_advisory_lock(monkeypatch):
         "the lock key must be bound as a parameter (repo advisory-lock "
         "convention), not interpolated into the SQL string"
     )
-    assert db.ops.index("lock") < db.ops.index("count"), (
-        "the advisory lock must be taken BEFORE the cap check"
-    )
+    assert db.ops.index("lock") < db.ops.index("count"), "the advisory lock must be taken BEFORE the cap check"
     assert db.ops.index("count") < db.ops.index("evict")
     assert db.ops.index("evict") < db.ops.index("insert")
     assert db.commits == 1, "the lock is held until the final commit"
@@ -336,9 +317,7 @@ async def test_register_clamps_misconfigured_cap_to_one(monkeypatch):
     assert isinstance(resp, JSONResponse)
     assert resp.status_code == 201
     assert len(db.delete_stmts) == 1
-    assert _evict_limit(db.delete_stmts[0]) == 1, (
-        "clamped cap=1: count(1) - 1 + 1 = 1 eviction"
-    )
+    assert _evict_limit(db.delete_stmts[0]) == 1, "clamped cap=1: count(1) - 1 + 1 = 1 eviction"
     assert len(db.added) == 1
 
     # An empty table must register without evicting even at cap 0.
@@ -395,9 +374,7 @@ async def test_register_still_rejects_invalid_redirect_uri(monkeypatch):
     _patch_rate_limit_passthrough(monkeypatch)
 
     db = _StubDB()
-    body = ClientRegistrationRequest(
-        client_name="Evil", redirect_uris=["http://evil.example.com/cb"]
-    )
+    body = ClientRegistrationRequest(client_name="Evil", redirect_uris=["http://evil.example.com/cb"])
     with pytest.raises(HTTPException) as exc:
         await _call(db, body)
 

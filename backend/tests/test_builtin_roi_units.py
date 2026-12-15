@@ -3,25 +3,19 @@
 import json
 
 import pytest
-from jsonschema import Draft202012Validator
-
 from app.agents.builtin_agents import BUILTIN_AGENTS
 from app.agents.builtin_fleets import BUILTIN_FLEETS
-from app.agents.builtin_roi_units import (
-    BUILTIN_ROI_EXEMPT,
-    BUILTIN_ROI_UNITS,
-    EXEMPT_ORCHESTRATOR,
-    EXEMPT_REASONS,
-    with_builtin_roi_unit,
-)
+from app.agents.builtin_roi_units import (BUILTIN_ROI_EXEMPT,
+                                          BUILTIN_ROI_UNITS,
+                                          EXEMPT_ORCHESTRATOR, EXEMPT_REASONS,
+                                          with_builtin_roi_unit)
 from app.agents.seed import _resolve_seed_schema
 from app.services import roi
-from app.services.structured_output import (
-    build_anthropic_structured_output,
-    build_openai_response_format,
-    build_schema_prompt,
-    strip_platform_keywords,
-)
+from app.services.structured_output import (build_anthropic_structured_output,
+                                            build_openai_response_format,
+                                            build_schema_prompt,
+                                            strip_platform_keywords)
+from jsonschema import Draft202012Validator
 
 
 def _all_agents() -> dict[str, dict]:

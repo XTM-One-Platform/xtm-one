@@ -229,6 +229,7 @@ def pivot_cap(scope: str) -> int:
     """Most IPs a list run pivots on under this scope."""
     return MAX_ALL_IP_PIVOTS if scope == "all" else MAX_SHARED_IP_PIVOTS
 
+
 _LIST_SEPARATORS = re.compile(r"[\s,;]+")
 
 
@@ -357,8 +358,7 @@ class FingerprintSignal:
     def __post_init__(self) -> None:
         if self.location not in FINGERPRINT_LOCATIONS:
             raise ValueError(
-                f"signal {self.label!r} has location {self.location!r}; "
-                f"expected one of {FINGERPRINT_LOCATIONS}"
+                f"signal {self.label!r} has location {self.location!r}; expected one of {FINGERPRINT_LOCATIONS}"
             )
         if self.location == "header" and not self.header:
             raise ValueError(f"signal {self.label!r} reads a header but names none")
@@ -495,8 +495,20 @@ class HostnameKeywords:
 #: autoconfiguration). They name the hosting, not the site.
 SERVICE_LABELS = frozenset(
     {
-        "www", "mail", "webmail", "cpanel", "webdisk", "whm", "cpcalendars",
-        "cpcontacts", "autodiscover", "autoconfig", "ftp", "smtp", "imap", "pop",
+        "www",
+        "mail",
+        "webmail",
+        "cpanel",
+        "webdisk",
+        "whm",
+        "cpcalendars",
+        "cpcontacts",
+        "autodiscover",
+        "autoconfig",
+        "ftp",
+        "smtp",
+        "imap",
+        "pop",
     }
 )
 
@@ -765,9 +777,7 @@ class SourceDefinition:
             # Without the subject the provider would answer a different
             # question for every run and cite real sources for it — the most
             # convincing possible way to be wrong.
-            raise ValueError(
-                f"source {self.name!r} is web_search but its prompt does not use {{value}}"
-            )
+            raise ValueError(f"source {self.name!r} is web_search but its prompt does not use {{value}}")
         if self.kind == "web_search":
             # Formatted with the subject when queried (`describe`): another
             # field or a stray brace would fail every run of the pack, for
@@ -792,7 +802,9 @@ class SourceDefinition:
         if len(self.opencti_values) > MAX_OPENCTI_VALUES:
             raise ValueError(f"source {self.name!r} looks up more than {MAX_OPENCTI_VALUES} values at once")
         if self.kind != "passive_dns" and (self.seed_values or self.max_pages is not None or not self.hop_fingerprint):
-            raise ValueError(f"source {self.name!r} is {self.kind}; seeds, pages and hop fingerprints are passive_dns settings")
+            raise ValueError(
+                f"source {self.name!r} is {self.kind}; seeds, pages and hop fingerprints are passive_dns settings"
+            )
         if len(self.seed_values) > MAX_LIST_SEEDS:
             raise ValueError(f"source {self.name!r} resolves more than {MAX_LIST_SEEDS} seeds")
         if self.max_pages is not None and not 1 <= self.max_pages <= PASSIVE_DNS_MAX_PAGES:
@@ -808,10 +820,7 @@ class SourceDefinition:
         if self.kind == "passive_dns":
             if not self.integration_id:
                 raise ValueError(f"source {self.name!r} is passive_dns but names no integration")
-            if (
-                self.hostname_keywords is not None
-                and self.hostname_keywords not in HOSTNAME_KEYWORD_SETS
-            ):
+            if self.hostname_keywords is not None and self.hostname_keywords not in HOSTNAME_KEYWORD_SETS:
                 raise ValueError(
                     f"source {self.name!r} names unknown host-name keywords "
                     f"{self.hostname_keywords!r}; known: {sorted(HOSTNAME_KEYWORD_SETS)}"
@@ -877,10 +886,7 @@ class SourceDefinition:
             return self.search_prompt.format(value=subject_value)
         if self.kind == "site_fingerprint":
             signals = FINGERPRINT_SETS[str(self.fingerprint_set)]
-            return (
-                f"GET {self.fingerprint_url(subject_value)} and test "
-                f"{len(signals.signals)} {signals.label} signals"
-            )
+            return f"GET {self.fingerprint_url(subject_value)} and test {len(signals.signals)} {signals.label} signals"
         if self.kind == "passive_dns" and self.seed_values:
             pivot = (
                 f"every IP pivoted on, most-shared first (up to {MAX_ALL_IP_PIVOTS})"
@@ -1102,9 +1108,7 @@ class SourceDefinition:
             # construction. This is the cheap structural half; the query-time
             # check is the one that decides.
             if not template.lower().startswith(("http://", "https://")):
-                raise ValueError(
-                    f"source ref {name!r} carries a non-http url_template"
-                )
+                raise ValueError(f"source ref {name!r} carries a non-http url_template")
             return cls(
                 **common,
                 # A free source stays pinned when it is continued.
@@ -1336,7 +1340,8 @@ def _fetched_host(url: str) -> str:
     """The host ``pinned_fetch`` connects to for this URL, read from the same
     parse (`pinned_fetch.fetched_url`, `httpx.URL`), so the picker never names
     another one: the ASCII (IDNA) form, as it is resolved and sent."""
-    from app.services.pinned_fetch import PinnedFetchRefusedError, fetched_host, fetched_url
+    from app.services.pinned_fetch import (PinnedFetchRefusedError,
+                                           fetched_host, fetched_url)
 
     try:
         return fetched_host(fetched_url(url))
@@ -1413,12 +1418,16 @@ class SourcePack:
         offered = {o.key: o for o in self.options_for(subject_type)}
         unknown = sorted(set(chosen) - set(offered))
         if unknown:
-            raise UnknownPackOptionError(f"pack {self.slug!r} offers no option {unknown[0]!r} for a {subject_type} subject")
+            raise UnknownPackOptionError(
+                f"pack {self.slug!r} offers no option {unknown[0]!r} for a {subject_type} subject"
+            )
         pack = self
         for key, value in {**{o.key: o.default for o in offered.values()}, **chosen}.items():
             option = offered.get(key)
             if option is None:
-                raise UnknownPackOptionError(f"pack {self.slug!r} offers no option {key!r} for a {subject_type} subject")
+                raise UnknownPackOptionError(
+                    f"pack {self.slug!r} offers no option {key!r} for a {subject_type} subject"
+                )
             if value not in {c.value for c in option.choices}:
                 raise UnknownPackOptionError(f"pack option {key!r} of {self.slug!r} takes no value {value!r}")
             pack = option.apply(pack, value)
@@ -1491,11 +1500,7 @@ def with_knowledge_bases(pack: SourcePack, resolved: Sequence[ResolvedSelector])
             sources.append(source)
     description = pack.description
     if missing:
-        description += (
-            " Not available to you: the knowledge base(s) "
-            + "; ".join(missing)
-            + "."
-        )
+        description += " Not available to you: the knowledge base(s) " + "; ".join(missing) + "."
     added = len(sources) - len(pack.sources)
     return dataclasses.replace(
         pack,
@@ -1960,9 +1965,7 @@ def default_goal_plan(action_slugs: Sequence[str]) -> GoalPlan:
     would grow the goal as the run goes - progress falling as work is done.
     """
     actions = [_DEFAULT_SOURCE_ACTIONS[slug] for slug in dict.fromkeys(action_slugs) if slug in _DEFAULT_SOURCE_ACTIONS]
-    reached = tuple(
-        effect for action in actions if action.slug != ACTION_FOLLOW_LEADS for effect in action.effects
-    )
+    reached = tuple(effect for action in actions if action.slug != ACTION_FOLLOW_LEADS for effect in action.effects)
     report = GoalAction(
         slug=ACTION_WRITE_REPORT,
         label="Write the cited report",
@@ -2015,7 +2018,7 @@ def executive_summary_request(
         )
     outline += ", a diagram of the infrastructure the report maps, then the open questions and next steps"
     return (
-        f'Create an executive summary presentation of the Deep Investigation of {subject_value} above, '
+        f"Create an executive summary presentation of the Deep Investigation of {subject_value} above, "
         f'with the "{template_name}" template. Objective: {objective}. '
         f"Read its report with read_investigation_report (investigation_id {investigation_id}) and "
         f"write the deck from that report only, keeping its citation numbers: {outline}. "
@@ -2136,9 +2139,7 @@ MAX_NEIGHBOURS_QUALIFIED = 4
 VIGINUM_DOCTRINE = KnowledgeBaseSelector(
     slug="viginum-fimi-doctrine",
     subject_types=("domain", "url", "ip", "campaign", "threat_actor", "domain_list", "unknown"),
-    query_template=(
-        "How to track and model a FIMI operation and its channels in OpenCTI: {value}"
-    ),
+    query_template=("How to track and model a FIMI operation and its channels in OpenCTI: {value}"),
     min_similarity=VIGINUM_MIN_SIMILARITY,
     action=ACTION_APPLY_DOCTRINE,
 )
@@ -2385,9 +2386,7 @@ def disinfo_infrastructure_pack(
         dataclasses.replace(_web_general_source("RDAP registration (host)"), action=ACTION_QUALIFY_SEED),
         # What the web already documents about the site: a report naming it is
         # the strongest qualification there is, and it is cited, not paraphrased.
-        dataclasses.replace(
-            WEB_RESEARCH.sources[0], subject_types=domain_and_url, action=ACTION_QUALIFY_SEED
-        ),
+        dataclasses.replace(WEB_RESEARCH.sources[0], subject_types=domain_and_url, action=ACTION_QUALIFY_SEED),
     ]
     if virustotal is not None:
         integration_id, _integration_name = virustotal
@@ -2404,9 +2403,7 @@ def disinfo_infrastructure_pack(
         )
     # For an IP the registration names the network that announces it — which
     # hosting company — before the co-hosted sites are read.
-    sources.append(
-        dataclasses.replace(_web_general_source("RDAP registration (IP)"), action=ACTION_PIVOT_NEIGHBOURS)
-    )
+    sources.append(dataclasses.replace(_web_general_source("RDAP registration (IP)"), action=ACTION_PIVOT_NEIGHBOURS))
     if virustotal is not None:
         sources.append(_co_hosted_source(virustotal[0], hop_opencti=opencti is not None))
         # A pasted list: every seed resolved in one step, then the pivot on the
@@ -2422,9 +2419,7 @@ def disinfo_infrastructure_pack(
                 hop_opencti=opencti is not None,
             )
         )
-    sources.append(
-        dataclasses.replace(_web_general_source("Shodan InternetDB"), action=ACTION_PIVOT_NEIGHBOURS)
-    )
+    sources.append(dataclasses.replace(_web_general_source("Shodan InternetDB"), action=ACTION_PIVOT_NEIGHBOURS))
 
     description = (
         "Map a news-site disinformation network from one of its sites, the way "
@@ -2442,15 +2437,9 @@ def disinfo_infrastructure_pack(
     else:
         description += f" OpenCTI {opencti[1]!r} is read as you."
     if virustotal is None:
-        description += (
-            " Connect a VirusTotal integration to add passive DNS; without it "
-            "there is no pivot."
-        )
+        description += " Connect a VirusTotal integration to add passive DNS; without it there is no pivot."
     else:
-        description += (
-            f" Passive DNS uses the VirusTotal integration {virustotal[1]!r} "
-            "and its quota."
-        )
+        description += f" Passive DNS uses the VirusTotal integration {virustotal[1]!r} and its quota."
     return SourcePack(
         slug=DISINFO_INFRASTRUCTURE_SLUG,
         label="Disinformation infrastructure",
@@ -2492,11 +2481,7 @@ def recommend_packs(subject_type: str) -> list[SourcePack]:
     "Most specific" = fewest declared subject types, so a dedicated CTI pack
     outranks a catch-all once such packs exist. Never returns an empty list.
     """
-    matches = [
-        p
-        for p in BUILTIN_PACKS.values()
-        if p.auto_select and subject_type in p.subject_types
-    ]
+    matches = [p for p in BUILTIN_PACKS.values() if p.auto_select and subject_type in p.subject_types]
     if not matches:
         return [get_pack(DEFAULT_PACK_SLUG)]
     return sorted(matches, key=lambda p: (len(p.subject_types), p.slug))

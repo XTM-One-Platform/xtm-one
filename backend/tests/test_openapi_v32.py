@@ -8,9 +8,9 @@ from typing import Any
 
 import httpx
 import pytest
-
 from app.services import web_fetch
-from app.services.declarative_http_executor import execute_declarative_tool, validate_execution_spec
+from app.services.declarative_http_executor import (execute_declarative_tool,
+                                                    validate_execution_spec)
 from app.services.openapi_import.document import parse_spec_document
 from app.services.openapi_import.operations import analyze_spec
 
@@ -194,8 +194,7 @@ def test_a_connect_operation_is_listed_as_never_a_tool():
     (entry,) = analyze_spec(document).operations
     assert entry.key == "CONNECT /tunnel" and not entry.supported
     assert entry.skip_reason == (
-        "HTTP CONNECT operations are never tools: it opens a tunnel through the server "
-        "instead of calling the API."
+        "HTTP CONNECT operations are never tools: it opens a tunnel through the server instead of calling the API."
     )
 
 
@@ -329,7 +328,10 @@ async def test_head_answers_with_the_status_and_headers(mock_http):
 async def test_options_returns_the_body_when_there_is_one(mock_http):
     _seen, answers, _ = mock_http
     answers["OPTIONS"] = httpx.Response(204, headers={"Allow": "GET, QUERY, PURGE"})
-    assert json.loads(await _run({"method": "OPTIONS", "path": "/products"}, {}))["headers"]["allow"] == "GET, QUERY, PURGE"
+    assert (
+        json.loads(await _run({"method": "OPTIONS", "path": "/products"}, {}))["headers"]["allow"]
+        == "GET, QUERY, PURGE"
+    )
     answers["OPTIONS"] = httpx.Response(200, json={"methods": ["GET"]})
     assert json.loads(await _run({"method": "OPTIONS", "path": "/products"}, {})) == {"methods": ["GET"]}
 
@@ -370,11 +372,23 @@ async def test_a_json_querystring_is_percent_encoded(mock_http):
 
 async def test_sequential_bodies(mock_http):
     seen, _answers, _ = mock_http
-    jsonl = {"method": "POST", "path": "/imports", "body_from": "items", "body_encoding": "jsonl", "content_type": "application/jsonl"}
+    jsonl = {
+        "method": "POST",
+        "path": "/imports",
+        "body_from": "items",
+        "body_encoding": "jsonl",
+        "content_type": "application/jsonl",
+    }
     await _run(jsonl, {"items": [{"sku": "a"}, {"sku": "b", "price": 2.5}]})
     assert seen[0].content == b'{"sku":"a"}\n{"sku":"b","price":2.5}\n'
     assert seen[0].headers["Content-Type"] == "application/jsonl"
-    seq = {"method": "POST", "path": "/events", "body_from": "items", "body_encoding": "json-seq", "content_type": "application/json-seq"}
+    seq = {
+        "method": "POST",
+        "path": "/events",
+        "body_from": "items",
+        "body_encoding": "json-seq",
+        "content_type": "application/json-seq",
+    }
     await _run(seq, {"items": [{"kind": "x"}]})
     assert seen[1].content == b'\x1e{"kind":"x"}\n'
     assert "list of items" in await _run(jsonl, {"items": {"sku": "a"}})

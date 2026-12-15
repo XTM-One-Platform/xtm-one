@@ -27,13 +27,9 @@ Revises: a4732signin1
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-
 from alembic import op
-from app.core.migration_ddl import (
-    create_index_concurrently,
-    set_lock_timeout,
-    terminate_lock_holders,
-)
+from app.core.migration_ddl import (create_index_concurrently,
+                                    set_lock_timeout, terminate_lock_holders)
 
 # revision identifiers, used by Alembic.
 revision: str = "e2232seedslug1"

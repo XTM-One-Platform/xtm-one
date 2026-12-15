@@ -11,13 +11,8 @@ from typing import Any
 
 from app.integrations.providers.opencrq import _common
 from app.integrations.providers.opencrq._common import (
-    CVE_NOT_SCORED,
-    CVE_PENDING_VECTOR,
-    NO_COVERED_TECHNIQUE_HINT,
-    TECHNIQUE_NOT_SCORED,
-    _fmt_risk_scenario,
-    _unscored_wording,
-)
+    CVE_NOT_SCORED, CVE_PENDING_VECTOR, NO_COVERED_TECHNIQUE_HINT,
+    TECHNIQUE_NOT_SCORED, _fmt_risk_scenario, _unscored_wording)
 from app.integrations.providers.opencrq.crq import _fmt_run
 from app.integrations.providers.opencrq.findings import _fmt_finding_row
 

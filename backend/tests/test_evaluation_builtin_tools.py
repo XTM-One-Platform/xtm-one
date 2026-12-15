@@ -4,11 +4,10 @@ import json
 import uuid
 from types import SimpleNamespace
 
-import pytest
-from fastapi import HTTPException
-
 import app.services.builtin_tools.evaluations as evaluations_module
+import pytest
 from app.tools.base import ToolCall
+from fastapi import HTTPException
 
 pytestmark = pytest.mark.usefixtures("evaluation_enabled", "code_interpreter_enabled")  # evaluation is off by default
 
@@ -93,9 +92,7 @@ def test_evaluation_tool_schemas_have_bounded_limit_defaults():
         limit = by_name[name].input_schema["properties"]["limit"]
         assert limit["default"] == evaluations_module._DEFAULT_LIMIT
 
-    result_limit = by_name["get_evaluation_run_values"].input_schema["properties"][
-        "result_limit"
-    ]
+    result_limit = by_name["get_evaluation_run_values"].input_schema["properties"]["result_limit"]
     assert result_limit["default"] == evaluations_module._DEFAULT_RESULT_LIMIT
 
     assert by_name["get_evaluation"].input_schema["required"] == ["evaluation_id"]
@@ -139,9 +136,7 @@ async def test_evaluation_tools_reject_anonymous_users(tool_name, arguments):
         db=object(),  # type: ignore[arg-type]
         user_id="anonymous",
     )
-    result = await executor.execute_tool(
-        ToolCall(id="1", name=tool_name, arguments=arguments)
-    )
+    result = await executor.execute_tool(ToolCall(id="1", name=tool_name, arguments=arguments))
     assert result.is_error is True
     assert "requires an authenticated admin user" in result.content
 
@@ -161,9 +156,7 @@ async def test_evaluation_tools_reject_anonymous_users(tool_name, arguments):
         ),
     ],
 )
-async def test_evaluation_tools_reject_non_admin_users(
-    monkeypatch, tool_name, arguments
-):
+async def test_evaluation_tools_reject_non_admin_users(monkeypatch, tool_name, arguments):
     monkeypatch.setattr(
         evaluations_module,
         "async_session",
@@ -179,9 +172,7 @@ async def test_evaluation_tools_reject_non_admin_users(
         db=object(),  # type: ignore[arg-type]
         user_id=str(uuid.uuid4()),
     )
-    result = await executor.execute_tool(
-        ToolCall(id="2", name=tool_name, arguments=arguments)
-    )
+    result = await executor.execute_tool(ToolCall(id="2", name=tool_name, arguments=arguments))
     assert result.is_error is True
     assert "only admins" in result.content
 
@@ -207,9 +198,7 @@ async def test_evaluation_tools_reject_non_admin_users(
         ("get_agent_feedback", {"agent_id": "not-a-uuid"}, "agent_id"),
     ],
 )
-async def test_evaluation_tools_validate_uuid_before_db_access(
-    monkeypatch, tool_name, arguments, expected
-):
+async def test_evaluation_tools_validate_uuid_before_db_access(monkeypatch, tool_name, arguments, expected):
     def _should_not_open_session():
         raise AssertionError("async_session must not be opened for invalid UUIDs")
 
@@ -219,9 +208,7 @@ async def test_evaluation_tools_validate_uuid_before_db_access(
         db=object(),  # type: ignore[arg-type]
         user_id=str(uuid.uuid4()),
     )
-    result = await executor.execute_tool(
-        ToolCall(id="3", name=tool_name, arguments=arguments)
-    )
+    result = await executor.execute_tool(ToolCall(id="3", name=tool_name, arguments=arguments))
     assert result.is_error is True
     assert f"{expected} must be a valid UUID" in result.content
 
@@ -243,9 +230,7 @@ async def test_list_evaluations_returns_json_payload_for_admin(monkeypatch):
         db=object(),  # type: ignore[arg-type]
         user_id=str(uuid.uuid4()),
     )
-    result = await executor.execute_tool(
-        ToolCall(id="4", name="list_evaluations", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="4", name="list_evaluations", arguments={}))
     assert result.is_error is False
     payload = json.loads(result.content)
     assert payload == {"count": 0, "evaluations": []}
@@ -358,10 +343,24 @@ def _tool_run(evaluation_id, agent_id, **fields):
     from datetime import UTC, datetime
 
     base = {
-        "id": uuid.uuid4(), "evaluation_id": evaluation_id, "agent_id": agent_id, "flow_id": None, "model_id": "m",
-        "status": "completed", "trigger_reason": "manual", "score": 80.0, "quality_score": None,
-        "performance_score": None, "f1_score": None, "headline_details": None, "completed_entries": 3, "total_entries": 3,
-        "error": None, "started_at": None, "completed_at": None, "created_at": datetime.now(UTC),
+        "id": uuid.uuid4(),
+        "evaluation_id": evaluation_id,
+        "agent_id": agent_id,
+        "flow_id": None,
+        "model_id": "m",
+        "status": "completed",
+        "trigger_reason": "manual",
+        "score": 80.0,
+        "quality_score": None,
+        "performance_score": None,
+        "f1_score": None,
+        "headline_details": None,
+        "completed_entries": 3,
+        "total_entries": 3,
+        "error": None,
+        "started_at": None,
+        "completed_at": None,
+        "created_at": datetime.now(UTC),
         "apply_prompt_guards": None,
         "require_tool_approval": None,
     }
@@ -395,10 +394,22 @@ async def test_the_run_tools_report_each_runs_recorded_mode_and_its_fallbacks(mo
     from datetime import UTC, datetime
 
     evaluation = SimpleNamespace(
-        id=uuid.uuid4(), name="Eval", description=None, enabled=True, execution_mode="full_loop",
-        run_mode="parallel", use_agent_default_model=False, model_ids=[], disabled_model_ids=[],
-        quality_source="judge", timeout_seconds=3600, last_triggered_at=None,
-        created_at=datetime.now(UTC), updated_at=datetime.now(UTC), apply_prompt_guards=False, require_tool_approval=False,
+        id=uuid.uuid4(),
+        name="Eval",
+        description=None,
+        enabled=True,
+        execution_mode="full_loop",
+        run_mode="parallel",
+        use_agent_default_model=False,
+        model_ids=[],
+        disabled_model_ids=[],
+        quality_source="judge",
+        timeout_seconds=3600,
+        last_triggered_at=None,
+        created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
+        apply_prompt_guards=False,
+        require_tool_approval=False,
     )
     agent_id = uuid.uuid4()
     llm_only = _tool_run(evaluation.id, agent_id)
@@ -406,18 +417,25 @@ async def test_the_run_tools_report_each_runs_recorded_mode_and_its_fallbacks(mo
     modes = {llm_only.id: ("llm_only", 0), legacy.id: ("full_loop", 2)}
 
     listed = await _run_tool(
-        monkeypatch, _QueuedDBSession(evaluation, [llm_only, legacy]), modes,
-        "list_evaluation_runs", {"evaluation_id": str(evaluation.id)},
+        monkeypatch,
+        _QueuedDBSession(evaluation, [llm_only, legacy]),
+        modes,
+        "list_evaluation_runs",
+        {"evaluation_id": str(evaluation.id)},
     )
     assert [(r["execution_mode"], r["fallback_entries"]) for r in listed["runs"]] == [
-        ("llm_only", 0), ("full_loop", 2),
+        ("llm_only", 0),
+        ("full_loop", 2),
     ]
     # The evaluation's own setting stays what it is, and is not a run's label.
     assert listed["evaluation"]["execution_mode"] == "full_loop"
 
     values = await _run_tool(
-        monkeypatch, _QueuedDBSession(llm_only, evaluation, []), modes,
-        "get_evaluation_run_values", {"run_id": str(llm_only.id)},
+        monkeypatch,
+        _QueuedDBSession(llm_only, evaluation, []),
+        modes,
+        "get_evaluation_run_values",
+        {"run_id": str(llm_only.id)},
     )
     assert (values["run"]["execution_mode"], values["run"]["fallback_entries"]) == ("llm_only", 0)
 
@@ -431,7 +449,9 @@ async def test_comparing_runs_of_different_modes_says_so(monkeypatch):
     modes = {baseline.id: ("llm_only", 0), candidate.id: ("full_loop", 0)}
 
     compared = await _run_tool(
-        monkeypatch, _QueuedDBSession([baseline, candidate], evaluation), modes,
+        monkeypatch,
+        _QueuedDBSession([baseline, candidate], evaluation),
+        modes,
         "compare_evaluation_runs",
         {"baseline_run_id": str(baseline.id), "candidate_run_id": str(candidate.id)},
     )
@@ -442,7 +462,9 @@ async def test_comparing_runs_of_different_modes_says_so(monkeypatch):
 
     same = {baseline.id: ("full_loop", 0), candidate.id: ("full_loop", 0)}
     compared = await _run_tool(
-        monkeypatch, _QueuedDBSession([baseline, candidate], evaluation), same,
+        monkeypatch,
+        _QueuedDBSession([baseline, candidate], evaluation),
+        same,
         "compare_evaluation_runs",
         {"baseline_run_id": str(baseline.id), "candidate_run_id": str(candidate.id)},
     )
@@ -460,10 +482,21 @@ async def test_the_tools_report_the_run_setting_each_run_used(monkeypatch, field
     from datetime import UTC, datetime
 
     evaluation = SimpleNamespace(
-        id=uuid.uuid4(), name="Eval", description=None, enabled=True, execution_mode="full_loop",
-        run_mode="parallel", use_agent_default_model=False, model_ids=[], disabled_model_ids=[],
-        quality_source="judge", timeout_seconds=3600, last_triggered_at=None,
-        created_at=datetime.now(UTC), updated_at=datetime.now(UTC), apply_prompt_guards=False,
+        id=uuid.uuid4(),
+        name="Eval",
+        description=None,
+        enabled=True,
+        execution_mode="full_loop",
+        run_mode="parallel",
+        use_agent_default_model=False,
+        model_ids=[],
+        disabled_model_ids=[],
+        quality_source="judge",
+        timeout_seconds=3600,
+        last_triggered_at=None,
+        created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
+        apply_prompt_guards=False,
         require_tool_approval=False,
     )
     agent_id = uuid.uuid4()
@@ -472,20 +505,28 @@ async def test_the_tools_report_the_run_setting_each_run_used(monkeypatch, field
     modes = {applied.id: ("full_loop", 0), legacy.id: ("full_loop", 0)}
 
     listed = await _run_tool(
-        monkeypatch, _QueuedDBSession(evaluation, [applied, legacy]), modes,
-        "list_evaluation_runs", {"evaluation_id": str(evaluation.id)},
+        monkeypatch,
+        _QueuedDBSession(evaluation, [applied, legacy]),
+        modes,
+        "list_evaluation_runs",
+        {"evaluation_id": str(evaluation.id)},
     )
     assert [r[field] for r in listed["runs"]] == [True, None]
     assert listed["evaluation"][field] is False
 
     values = await _run_tool(
-        monkeypatch, _QueuedDBSession(applied, evaluation, []), modes,
-        "get_evaluation_run_values", {"run_id": str(applied.id)},
+        monkeypatch,
+        _QueuedDBSession(applied, evaluation, []),
+        modes,
+        "get_evaluation_run_values",
+        {"run_id": str(applied.id)},
     )
     assert values["run"][field] is True
 
     compared = await _run_tool(
-        monkeypatch, _QueuedDBSession([applied, legacy], evaluation), modes,
+        monkeypatch,
+        _QueuedDBSession([applied, legacy], evaluation),
+        modes,
         "compare_evaluation_runs",
         {"baseline_run_id": str(applied.id), "candidate_run_id": str(legacy.id)},
     )
@@ -498,7 +539,8 @@ async def _compare_on_postgres(
     """``compare_evaluation_runs`` on two completed runs of one agent, stored on
     PostgreSQL with the given score columns; returns the tool's payload."""
     from app.models.agent import Agent
-    from app.models.evaluation import Evaluation, EvaluationAgent, EvaluationRun
+    from app.models.evaluation import (Evaluation, EvaluationAgent,
+                                       EvaluationRun)
     from tests.evaluation_database import _admin, _make_db_full
 
     sm, cleanup = await _make_db_full()
@@ -604,7 +646,8 @@ async def test_a_run_and_its_results_are_read_without_the_retired_f1(monkeypatch
     each result, never the retired F1, even when an older or imported run holds one."""
     from app.models.agent import Agent
     from app.models.dataset import Dataset, DatasetEntry
-    from app.models.evaluation import Evaluation, EvaluationAgent, EvaluationResult, EvaluationRun
+    from app.models.evaluation import (Evaluation, EvaluationAgent,
+                                       EvaluationResult, EvaluationRun)
     from tests.evaluation_database import _admin, _make_db_full
 
     sm, cleanup = await _make_db_full()
@@ -676,8 +719,7 @@ _PREDATING = {
         (
             _PREDATING,
             _PREDATING,
-            "Both runs predate Overall Quality and Overall Performance, so only the judge's "
-            "score can be compared.",
+            "Both runs predate Overall Quality and Overall Performance, so only the judge's score can be compared.",
         ),
     ],
     ids=["baseline-predates", "candidate-predates", "both-predate"],

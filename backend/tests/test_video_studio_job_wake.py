@@ -25,9 +25,9 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-
 from app.models.orchestration import OrchestrationExecution
-from app.models.video_studio import JOB_CANCELLED, JOB_FAILED, JOB_PENDING, JOB_READY, JOB_RUNNING, VideoRender
+from app.models.video_studio import (JOB_CANCELLED, JOB_FAILED, JOB_PENDING,
+                                     JOB_READY, JOB_RUNNING, VideoRender)
 from app.services import parent_wake
 from app.services.builtin_tools import video_studio as tool
 from app.services.orchestration_adapters import video_studio as adapters

@@ -17,31 +17,20 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
-from app.models.investigation import (
-    STEP_STATUSES,
-    TERMINAL_STEP_STATUSES,
-)
-from app.services.investigation_continuation import (
-    CHAIN_MAX_ITERATIONS,
-    CONTINUATION_PACK_SLUG,
-    FINISHED_RUN_STATUSES,
-    MAX_CHAIN_DEPTH,
-    UNQUERIED_STEP_STATUSES,
-    ContinuableStep,
-    analyse_coverage,
-    pack_from_steps,
-)
-from app.services.investigation_packs import (
-    SUBJECT_TYPES,
-    SourceDefinition,
-)
+from app.models.investigation import STEP_STATUSES, TERMINAL_STEP_STATUSES
+from app.services.investigation_continuation import (CHAIN_MAX_ITERATIONS,
+                                                     CONTINUATION_PACK_SLUG,
+                                                     FINISHED_RUN_STATUSES,
+                                                     MAX_CHAIN_DEPTH,
+                                                     UNQUERIED_STEP_STATUSES,
+                                                     ContinuableStep,
+                                                     analyse_coverage,
+                                                     pack_from_steps)
+from app.services.investigation_packs import SUBJECT_TYPES, SourceDefinition
 
 
 def _step(status: str, *, pack: str | None = "reputation", findings: int = 0):
-    return SimpleNamespace(
-        status=status, source_pack_slug=pack, findings_count=findings
-    )
+    return SimpleNamespace(status=status, source_pack_slug=pack, findings_count=findings)
 
 
 # ── The stored address ──────────────────────────────────────────────────────
@@ -88,9 +77,7 @@ def test_a_source_survives_a_round_trip_through_the_stored_ref(source) -> None:
     on would pass a field-wise check and then silently query a different
     place.
     """
-    rebuilt = SourceDefinition.from_ref(
-        source.to_ref(), subject_types=source.subject_types
-    )
+    rebuilt = SourceDefinition.from_ref(source.to_ref(), subject_types=source.subject_types)
     assert rebuilt.identity() == source.identity()
     assert rebuilt.name == source.name
     assert rebuilt.kind == source.kind
@@ -132,8 +119,15 @@ def test_the_stored_ref_carries_no_credential() -> None:
         {"kind": "http", "url_template": "https://x/{value}"},
     ],
     ids=[
-        "none", "string", "empty", "no-kind", "unknown-kind", "kb-without-ids",
-        "mcp-without-tool", "http-without-template", "search-without-value",
+        "none",
+        "string",
+        "empty",
+        "no-kind",
+        "unknown-kind",
+        "kb-without-ids",
+        "mcp-without-tool",
+        "http-without-template",
+        "search-without-value",
         "no-name",
     ],
 )
@@ -214,11 +208,15 @@ def test_only_a_discovered_lead_escapes_the_pack_gate() -> None:
     from app.services.investigation_continuation import _is_followable_lead
 
     http = SourceDefinition(
-        name="Pivot", subject_types=SUBJECT_TYPES, kind="http",
+        name="Pivot",
+        subject_types=SUBJECT_TYPES,
+        kind="http",
         url_template="https://pivot.test/{value}",
     )
     corpus = SourceDefinition(
-        name="Corpus", subject_types=SUBJECT_TYPES, kind="knowledge_base",
+        name="Corpus",
+        subject_types=SUBJECT_TYPES,
+        kind="knowledge_base",
         knowledge_base_ids=(_uuid.uuid4(),),
     )
 
@@ -335,7 +333,7 @@ def test_a_pack_partially_reached_is_not_reported_as_untouched() -> None:
 
 
 def test_sources_that_all_found_nothing_are_visible_as_such() -> None:
-    """"Everything answered, nothing was found" must be distinguishable.
+    """ "Everything answered, nothing was found" must be distinguishable.
 
     It is the state where continuing is most likely worthwhile, and the one a
     bare findings count of zero cannot tell apart from "nothing ran".
@@ -370,9 +368,7 @@ def _continuable(name: str, n: int) -> ContinuableStep:
         source_name=name,
         source_pack_slug="telemetry",
         position=n,
-        source=SourceDefinition(
-            name=name, subject_types=("ip",), url_template=f"https://{name}/{{value}}"
-        ),
+        source=SourceDefinition(name=name, subject_types=("ip",), url_template=f"https://{name}/{{value}}"),
     )
 
 

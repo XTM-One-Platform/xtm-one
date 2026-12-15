@@ -5,19 +5,14 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-
 from app.agents import fleet_seed
-from app.agents.builtin_fleets import (
-    BUILTIN_FLEETS,
-    SEEDED_BUILTIN_FLEET_SLUGS,
-    SEEDED_BUILTIN_FLEETS,
-    UNSEEDED_FLEET_AGENT_SLUGS,
-)
-from app.services.fleets import (
-    BUILTIN_FLEET_WRITABLE_FIELDS,
-    FleetActionRefusedError,
-    ensure_builtin_fleet_writable,
-)
+from app.agents.builtin_fleets import (BUILTIN_FLEETS,
+                                       SEEDED_BUILTIN_FLEET_SLUGS,
+                                       SEEDED_BUILTIN_FLEETS,
+                                       UNSEEDED_FLEET_AGENT_SLUGS)
+from app.services.fleets import (BUILTIN_FLEET_WRITABLE_FIELDS,
+                                 FleetActionRefusedError,
+                                 ensure_builtin_fleet_writable)
 
 _FLEETS = [
     {"slug": "default-modes", "name": "A"},
@@ -98,11 +93,9 @@ def test_the_agents_only_the_unseeded_fleets_hold_are_withheld_with_their_assign
 
 
 def test_switching_a_use_case_back_on_seeds_it_exactly_as_its_definition():
-    from app.agents.builtin_fleets import (
-        CTEM_VULN_PRIORITIZATION_FLEET,
-        seeded_fleets,
-        unseeded_fleet_agent_slugs,
-    )
+    from app.agents.builtin_fleets import (CTEM_VULN_PRIORITIZATION_FLEET,
+                                           seeded_fleets,
+                                           unseeded_fleet_agent_slugs)
 
     both = seeded_fleets({"ctem-loop", "ctem-vuln-prioritization"})
     assert [f["slug"] for f in fleet_seed.fleets_for_mode("xtm_one", both)] == ["ctem-loop", "ctem-vuln-prioritization"]
@@ -155,7 +148,8 @@ def test_the_generic_loop_keeps_every_agent_of_the_fleets_it_absorbs():
 
 
 def test_every_retired_fleet_names_its_successor_and_every_lead_is_a_member():
-    from app.agents.builtin_fleets import BUILTIN_FLEET_LEADS, RETIRED_FLEET_SUCCESSORS
+    from app.agents.builtin_fleets import (BUILTIN_FLEET_LEADS,
+                                           RETIRED_FLEET_SUCCESSORS)
 
     assert RETIRED_FLEET_SUCCESSORS == {
         "ctem-threat-response": "ctem-loop",
@@ -203,7 +197,8 @@ def test_f4_keeps_every_existing_stage_and_briefing_assignment_name():
 
 
 def _posture_assignment(name: str) -> dict:
-    from app.agents.builtin_agents import BUILTIN_ASSIGNMENTS, CTEM_POSTURE_ORCHESTRATOR_SLUG
+    from app.agents.builtin_agents import (BUILTIN_ASSIGNMENTS,
+                                           CTEM_POSTURE_ORCHESTRATOR_SLUG)
 
     found = [a for a in BUILTIN_ASSIGNMENTS if a["name"] == name]
     assert len(found) == 1, name
@@ -229,7 +224,8 @@ def test_f4_event_refresh_hears_closed_f1_f3_cases_and_is_a_valid_trigger():
 
 
 def test_f4_event_refresh_debounces_per_stage_per_hour_in_its_state():
-    from app.agents.builtin_agents import CTEM_POSTURE_REFRESH_DEBOUNCE_SECONDS, CTEM_POSTURE_STATE_KEY
+    from app.agents.builtin_agents import (
+        CTEM_POSTURE_REFRESH_DEBOUNCE_SECONDS, CTEM_POSTURE_STATE_KEY)
 
     prompt = _posture_assignment("Event refresh")["prompt"]
     assert CTEM_POSTURE_REFRESH_DEBOUNCE_SECONDS == 3600
@@ -255,7 +251,8 @@ def test_f4_monthly_board_report_reads_f1_f3_outcomes_and_roi():
 
 
 def test_f4_orchestrator_has_the_shared_state_tool_its_prompts_use():
-    from app.agents.builtin_agents import BUILTIN_AGENTS, CTEM_POSTURE_ORCHESTRATOR_SLUG
+    from app.agents.builtin_agents import (BUILTIN_AGENTS,
+                                           CTEM_POSTURE_ORCHESTRATOR_SLUG)
 
     agent = next(a for a in BUILTIN_AGENTS if a["slug"] == CTEM_POSTURE_ORCHESTRATOR_SLUG)
     # #5257: shared state rides the coordination group.

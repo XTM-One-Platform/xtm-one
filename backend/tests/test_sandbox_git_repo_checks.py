@@ -18,11 +18,11 @@ import uuid
 from pathlib import Path
 
 import pytest
-
 from app.services.sandbox_workspace import checks, commands
 from app.services.sandbox_workspace.manifest import Limits
 from app.services.sandbox_workspace.session import WorkspaceSession
-from app.services.sandbox_workspace.store import MemoryWorkspaceStore, WorkspaceScope
+from app.services.sandbox_workspace.store import (MemoryWorkspaceStore,
+                                                  WorkspaceScope)
 
 ROOT = Path(__file__).resolve().parents[2]
 

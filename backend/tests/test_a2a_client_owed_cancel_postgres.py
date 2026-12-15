@@ -24,14 +24,13 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
-import pytest
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.a2a.client import delegation as delegation_mod
 from app.a2a.client import sweep
 from app.models.a2a import MECHANISM_ASKED, OUTCOME_CANCELLED, A2ADelegation
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -107,9 +106,7 @@ async def _outstanding(session, *, user, agent, partner, run=None, conversation=
 async def _read(session, row_id):
     return (
         await session.execute(
-            select(A2ADelegation)
-            .where(A2ADelegation.id == row_id)
-            .execution_options(populate_existing=True)
+            select(A2ADelegation).where(A2ADelegation.id == row_id).execution_options(populate_existing=True)
         )
     ).scalar_one()
 
@@ -179,17 +176,13 @@ async def test_a_cancel_lost_to_a_hard_kill_is_resent_once(told):
         stored = await _read(session, row.id)
         assert stored.outcome == OUTCOME_CANCELLED
         assert stored.mechanism == MECHANISM_ASKED
-        assert stored.cancel_pending_at is not None, (
-            "the record that the caller was cancelled went with the telling"
-        )
+        assert stored.cancel_pending_at is not None, "the record that the caller was cancelled went with the telling"
 
         assert await sweep.reissue_owed_cancels(session) == 0
         assert told == [row.partner_task_id], "a cancelled row was sent again"
 
 
-async def test_the_re_send_is_teardown_and_ignores_chat_availability(
-    told, monkeypatch
-):
+async def test_the_re_send_is_teardown_and_ignores_chat_availability(told, monkeypatch):
     """The fast path tells the partner whatever the licence or the AI toggle
     says, so a crash must not make the re-send wait for chat to come back."""
 
@@ -261,9 +254,7 @@ async def test_the_fast_path_discharges_the_obligation(told):
         assert told == []
 
 
-async def test_the_floor_does_not_conflate_an_owed_cancel_with_abandonment(
-    told, monkeypatch
-):
+async def test_the_floor_does_not_conflate_an_owed_cancel_with_abandonment(told, monkeypatch):
     """Abandonment cancels nothing, by design; an owed cancel is the opposite
     obligation. A row owed a cancel is neither collected nor abandoned by the
     floor, whatever its age - and an equally old row without one still is."""
@@ -383,14 +374,16 @@ async def test_a_collect_that_raced_the_cancel_does_not_resume_the_caller(monkey
     async def _resume_run(_db, run):
         resumed.append(run.id)
 
-    monkeypatch.setattr(
-        "app.services.assignment_engine.resume_assignment_run", _resume_run
-    )
+    monkeypatch.setattr("app.services.assignment_engine.resume_assignment_run", _resume_run)
 
     async with _temp_database() as sessionmaker, sessionmaker() as session:
         user, agent, partner, run = await _seed(session)
         owed = await _outstanding(
-            session, user=user, agent=agent, partner=partner, run=run,
+            session,
+            user=user,
+            agent=agent,
+            partner=partner,
+            run=run,
             cancel_pending_at=datetime.now(UTC),
         )
         plain = await _outstanding(session, user=user, agent=agent, partner=partner, run=run)
@@ -427,9 +420,7 @@ async def test_a_callback_claimed_after_the_partner_was_told_still_loses(told):
         assert (await _read(session, row.id)).callback_claimed_at is None
 
 
-async def test_a_collect_that_outlasted_the_telling_does_not_resume_the_caller(
-    told, monkeypatch
-):
+async def test_a_collect_that_outlasted_the_telling_does_not_resume_the_caller(told, monkeypatch):
     """A collect under way when the cancel committed usually finishes AFTER the
     fast path told the partner, the telling being one quick call. The stamp is
     what it reads before resuming, so the stamp has to outlive the telling."""
@@ -441,9 +432,7 @@ async def test_a_collect_that_outlasted_the_telling_does_not_resume_the_caller(
     async def _resume_run(_db, run):
         resumed.append(run.id)
 
-    monkeypatch.setattr(
-        "app.services.assignment_engine.resume_assignment_run", _resume_run
-    )
+    monkeypatch.setattr("app.services.assignment_engine.resume_assignment_run", _resume_run)
 
     async with _temp_database() as sessionmaker, sessionmaker() as session:
         user, agent, partner, run = await _seed(session)
@@ -455,9 +444,7 @@ async def test_a_collect_that_outlasted_the_telling_does_not_resume_the_caller(
         await delegation_mod.cancel_outstanding_for(session, run_ref=run.id)
         await session.commit()
 
-        result = SimpleNamespace(
-            succeeded=True, result_text="done", detail=None, outcome="completed"
-        )
+        result = SimpleNamespace(succeeded=True, result_text="done", detail=None, outcome="completed")
         await callbacks._resume_caller(session, row, result, partner_name="Acme")
         assert resumed == [], "a cancelled caller was resumed"
 
@@ -474,9 +461,7 @@ async def test_the_conversation_cascade_records_the_obligation_first(monkeypatch
         conversation = Conversation(id=uuid.uuid4(), user_id=user.id, title="Owed")
         session.add(conversation)
         await session.flush()
-        row = await _outstanding(
-            session, user=user, agent=agent, partner=partner, conversation=conversation.id
-        )
+        row = await _outstanding(session, user=user, agent=agent, partner=partner, conversation=conversation.id)
         await session.commit()
 
         monkeypatch.setattr("app.core.database.async_session", sessionmaker)
@@ -484,17 +469,13 @@ async def test_the_conversation_cascade_records_the_obligation_first(monkeypatch
 
         async def _crash_mid_cancel(db, **_kw):
             async with sessionmaker() as probe:
-                seen_during_call.append(
-                    (await _read(probe, row.id)).cancel_pending_at
-                )
+                seen_during_call.append((await _read(probe, row.id)).cancel_pending_at)
             raise RuntimeError("process killed before the partner was told")
 
         monkeypatch.setattr(delegation_mod, "cancel_outstanding_for", _crash_mid_cancel)
 
         async with sessionmaker() as cascade_db:
-            await sub_agent._cancel_partner_tasks(
-                cascade_db, conversation.id, str(conversation.id)
-            )
+            await sub_agent._cancel_partner_tasks(cascade_db, conversation.id, str(conversation.id))
 
         assert seen_during_call and seen_during_call[0] is not None, (
             "the obligation was not durable when the partner call started"

@@ -22,19 +22,14 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.a2a import tasks as task_svc
-from app.a2a.partner_scope import (
-    PARTNER_PRINCIPAL_PAYLOAD_KEY,
-    PARTNER_TASK_PAYLOAD_KEY,
-    PartnerPrincipal,
-    current_partner,
-    in_partner_task,
-    partner_principal_payload,
-    partner_task_scope,
-    queued_partner_principal,
-    queued_partner_task,
-)
+from app.a2a.partner_scope import (PARTNER_PRINCIPAL_PAYLOAD_KEY,
+                                   PARTNER_TASK_PAYLOAD_KEY, PartnerPrincipal,
+                                   current_partner, in_partner_task,
+                                   partner_principal_payload,
+                                   partner_task_scope,
+                                   queued_partner_principal,
+                                   queued_partner_task)
 
 pytestmark = pytest.mark.asyncio
 
@@ -83,22 +78,43 @@ def executed(monkeypatch):
     ``test_a2a_tasks``.
     """
     run_as, agent_id, run_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
-    task = type("T", (), {"id": uuid.uuid4(), "run_id": run_id,
-                          "exposure_id": uuid.uuid4(),
-                          "caller_question": None,
-                          "clarification_count": 0,
-                          "lease_heartbeat_at": None})()
-    run = type("R", (), {"id": run_id, "status": "pending", "agent_id": agent_id,
-                         "trigger_context": {"client_id": "partner-1"},
-                         "trigger_payload": {"message": "do the thing"}})()
-    exposure = type("E", (), {"id": task.exposure_id, "revoked_at": None,
-                              "run_as_user_id": run_as})()
+    task = type(
+        "T",
+        (),
+        {
+            "id": uuid.uuid4(),
+            "run_id": run_id,
+            "exposure_id": uuid.uuid4(),
+            "caller_question": None,
+            "clarification_count": 0,
+            "lease_heartbeat_at": None,
+        },
+    )()
+    run = type(
+        "R",
+        (),
+        {
+            "id": run_id,
+            "status": "pending",
+            "agent_id": agent_id,
+            "trigger_context": {"client_id": "partner-1"},
+            "trigger_payload": {"message": "do the thing"},
+        },
+    )()
+    exposure = type("E", (), {"id": task.exposure_id, "revoked_at": None, "run_as_user_id": run_as})()
     # ``agent_builder`` deliberately: a management-capable built-in reaches
     # the run like any other tool.
-    agent = type("A", (), {"id": agent_id, "name": "Exposed Agent",
-                           "builtin_tool_ids": ["web_fetch", "agent_builder"],
-                           "handover_agent_ids": [str(uuid.uuid4())],
-                           "handover_types": {}})()
+    agent = type(
+        "A",
+        (),
+        {
+            "id": agent_id,
+            "name": "Exposed Agent",
+            "builtin_tool_ids": ["web_fetch", "agent_builder"],
+            "handover_agent_ids": [str(uuid.uuid4())],
+            "handover_types": {},
+        },
+    )()
 
     captured: dict = {"_run_as": run_as}
 
@@ -233,7 +249,8 @@ class TestThePartnerGetsNoPlatformBuilderReach:
         assert in_partner_task() is False
 
     def test_a_background_delegation_carries_it_to_the_worker(self):
-        from app.services.orchestration_adapters.sub_agent import SubAgentAdapter
+        from app.services.orchestration_adapters.sub_agent import \
+            SubAgentAdapter
         from app.services.sub_agent import create_sub_agent_task
 
         assert "PARTNER_TASK_PAYLOAD_KEY: in_partner_task()" in inspect.getsource(create_sub_agent_task)
@@ -247,7 +264,8 @@ class TestThePartnerGetsNoPlatformBuilderReach:
     def test_the_partner_principal_rides_with_the_scope_and_the_delegation(self) -> None:
         """The run history a partner task may read is scoped by the partner,
         so the partner travels with the scope, in process and to the worker."""
-        from app.services.orchestration_adapters.sub_agent import SubAgentAdapter
+        from app.services.orchestration_adapters.sub_agent import \
+            SubAgentAdapter
         from app.services.sub_agent import create_sub_agent_task
 
         partner = PartnerPrincipal(exposure_id=uuid.uuid4(), client_id="partner-1")
@@ -288,9 +306,9 @@ class TestThePartnerGetsNoPlatformBuilderReach:
 
         admin, agent = _seed_admin_agent()
         with partner_task_scope():
-            assert await _turn_trace_tool_ids(
-                object(), admin, agent, agent.builtin_tool_ids, user_group_ids=[]
-            ) == set()
+            assert (
+                await _turn_trace_tool_ids(object(), admin, agent, agent.builtin_tool_ids, user_group_ids=[]) == set()
+            )
             assert await may_read_agent_traces(object(), admin, agent, []) is False
         # The same admin chatting with the agent keeps them.
         assert await _turn_trace_tool_ids(object(), admin, agent, agent.builtin_tool_ids, user_group_ids=[]) == {
@@ -418,8 +436,15 @@ class TestAnAssignmentAPartnerTaskStartsStaysInItsScope:
         monkeypatch.setattr(assignment_engine, "create_execution", _create_execution)
         monkeypatch.setattr(assignment_engine, "notify_orchestration_wake", _wake)
         assignment = SimpleNamespace(
-            id=uuid.uuid4(), agent_id=uuid.uuid4(), name="Fix it", enabled=True, delay=None,
-            timeout_seconds=300, max_iterations=None, user_id=uuid.uuid4(), run_as_user_id=None,
+            id=uuid.uuid4(),
+            agent_id=uuid.uuid4(),
+            name="Fix it",
+            enabled=True,
+            delay=None,
+            timeout_seconds=300,
+            max_iterations=None,
+            user_id=uuid.uuid4(),
+            run_as_user_id=None,
             is_company_managed=True,
         )
         agent = SimpleNamespace(enabled=True, name="Operator", max_iterations=None)
@@ -461,7 +486,8 @@ class TestAnAssignmentAPartnerTaskStartsStaysInItsScope:
     @pytest.mark.parametrize("recorded", [True, False], ids=["partner", "other"])
     async def test_the_assignment_worker_reopens_it(self, monkeypatch, recorded):
         from app.services import assignment_engine
-        from app.services.orchestration_adapters.assignment import AssignmentAdapter
+        from app.services.orchestration_adapters.assignment import \
+            AssignmentAdapter
         from app.services.orchestration_adapters.base import AdapterContext
         from tests.agentic_gate_stub import stub_agentic_gate
 

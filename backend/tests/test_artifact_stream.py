@@ -22,17 +22,14 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 import pytest
-
-from app.tools.artifact_stream import (
-    ARTIFACT_MAX_CHARS,
-    ARTIFACT_PROGRESS_EVENT,
-    ArtifactStreamTracker,
-    artifact_language,
-    bind_tool_call_delta_sink,
-    report_tool_call_delta,
-    reset_tool_call_delta_sink,
-    tool_call_deltas_wanted,
-)
+from app.tools.artifact_stream import (ARTIFACT_MAX_CHARS,
+                                       ARTIFACT_PROGRESS_EVENT,
+                                       ArtifactStreamTracker,
+                                       artifact_language,
+                                       bind_tool_call_delta_sink,
+                                       report_tool_call_delta,
+                                       reset_tool_call_delta_sink,
+                                       tool_call_deltas_wanted)
 
 
 class _Clock:
@@ -374,8 +371,10 @@ async def test_edit_marks_the_named_file_updating_once_then_done():
 
 
 async def test_artifact_saved_is_emitted_for_text_files_only():
-    from app.tools.artifact_stream import ARTIFACT_SAVED_EVENT, report_artifact_saved
-    from app.tools.tool_events import bind_tool_event_sink, reset_tool_event_sink
+    from app.tools.artifact_stream import (ARTIFACT_SAVED_EVENT,
+                                           report_artifact_saved)
+    from app.tools.tool_events import (bind_tool_event_sink,
+                                       reset_tool_event_sink)
 
     frames: list[dict] = []
 
@@ -394,8 +393,10 @@ async def test_artifact_saved_is_emitted_for_text_files_only():
 
 async def test_edit_ended_is_emitted_with_the_named_file():
     """#5249 review: an edit that stores nothing ends the panel's Updating state."""
-    from app.tools.artifact_stream import ARTIFACT_EDIT_ENDED_EVENT, report_artifact_edit_ended
-    from app.tools.tool_events import bind_tool_event_sink, reset_tool_event_sink
+    from app.tools.artifact_stream import (ARTIFACT_EDIT_ENDED_EVENT,
+                                           report_artifact_edit_ended)
+    from app.tools.tool_events import (bind_tool_event_sink,
+                                       reset_tool_event_sink)
 
     frames: list[dict] = []
 
@@ -511,7 +512,8 @@ async def test_bedrock_stream_hands_tool_input_deltas_to_the_artifact_stream(mon
     it, so the live document view stayed empty on Bedrock."""
     from app.llm import bedrock_provider
     from app.llm.base import ChatMessage
-    from app.tools.artifact_stream import bind_tool_call_delta_sink, reset_tool_call_delta_sink
+    from app.tools.artifact_stream import (bind_tool_call_delta_sink,
+                                           reset_tool_call_delta_sink)
     from app.tools.base import ToolDefinition
 
     events = [
@@ -723,7 +725,8 @@ class _GatewayRecorder:
 
     def provider(self) -> FiligranGatewayProvider:
         from app.core.xtm_auth import _normalize_url
-        from app.llm.gateway_provider import FiligranGatewayProvider, XtmJwtAuth, _gateway_http_client
+        from app.llm.gateway_provider import (FiligranGatewayProvider,
+                                              XtmJwtAuth, _gateway_http_client)
 
         url = "http://gateway.local:8080"
         client = _gateway_http_client(XtmJwtAuth(_normalize_url(url)), None, transport=httpx.MockTransport(self))

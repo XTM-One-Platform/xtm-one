@@ -181,14 +181,9 @@ async def pass_outcomes(db: Any, organization_id: uuid.UUID) -> dict[str, Any]:
     ``signal_inbox`` (#4281): the top providers and event keys waiting, the oldest age, accepted and
     settled per minute, the estimated drain time and the reason the last pass left deliveries waiting.
     """
-    from app.services import (
-        ctem_evidence_health,
-        ctem_inventory_staleness,
-        ctem_pass_runs,
-        ctem_signal_inbox,
-        ctem_signal_inbox_metrics,
-        pir_desk_case_fold,
-    )
+    from app.services import (ctem_evidence_health, ctem_inventory_staleness,
+                              ctem_pass_runs, ctem_signal_inbox,
+                              ctem_signal_inbox_metrics, pir_desk_case_fold)
 
     depth = await ctem_signal_inbox.depth()
     return {
@@ -265,13 +260,9 @@ async def _surface_outcome(db: Any, organization_id: uuid.UUID) -> dict[str, Any
 async def named_pass_outcome(db: Any, organization_id: uuid.UUID, name: str) -> dict[str, Any]:
     """#4414: pass *name* alone (a name of ``ctem_pass_runs.PASS_NAMES``): its last run, and the
     outcome or inbox figures only that pass keeps; never the other passes."""
-    from app.services import (
-        ctem_evidence_health,
-        ctem_inventory_staleness,
-        ctem_pass_runs,
-        ctem_signal_inbox,
-        ctem_signal_inbox_metrics,
-    )
+    from app.services import (ctem_evidence_health, ctem_inventory_staleness,
+                              ctem_pass_runs, ctem_signal_inbox,
+                              ctem_signal_inbox_metrics)
 
     answer: dict[str, Any] = {"run": await ctem_pass_runs.read(name)}
     # #4703: its budget and the cancellations of the rolling hour, as get_fleet_health counts them.
@@ -389,8 +380,9 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         keep_manual: bool = True,
     ) -> str:
         from app.core.database import async_session
-        from app.services import ctem_case_artifacts, ctem_signal_resync
+        from app.services import ctem_case_artifacts
         from app.services import ctem_signal_purge as purge
+        from app.services import ctem_signal_resync
 
         try:
             async with async_session() as db:
@@ -496,7 +488,8 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
 
     async def _run_pass(name: str = "", dry_run: bool = False, offset: int = 0) -> str:
         from app.core.database import async_session
-        from app.services import ctem_attack_surface, ctem_evidence_health, ctem_inventory_staleness, ctem_pass_runs
+        from app.services import (ctem_attack_surface, ctem_evidence_health,
+                                  ctem_inventory_staleness, ctem_pass_runs)
         from app.services.ctem_signal_resync import pass_outcome
 
         wanted = PASS_ALIASES.get(str(name or "").strip(), str(name or "").strip())
@@ -755,7 +748,8 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
     async def _repair(kind: str = "", dry_run: Any = True) -> str:
         """The attack-surface repair routes for an agent (#4249): same functions, dry run unless told."""
         from app.core.database import async_session
-        from app.services import ctem_attack_surface, ctem_case_assets, ctem_family_key_repair
+        from app.services import (ctem_attack_surface, ctem_case_assets,
+                                  ctem_family_key_repair)
 
         repairs = {
             "rolled_back_case_opened": ctem_attack_surface.repair_rolled_back_case_opened,

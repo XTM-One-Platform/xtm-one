@@ -20,10 +20,10 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
-import pytest
-
 import app.integrations.providers.opencti.security_coverage as sc_mod
-from app.integrations.providers.opencti.capabilities import required_capabilities
+import pytest
+from app.integrations.providers.opencti.capabilities import \
+    required_capabilities
 from app.tools.base import CallableToolExecutor, ToolCall
 
 TOOL = "manage_opencti_security_coverage"

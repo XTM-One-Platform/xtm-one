@@ -15,7 +15,6 @@ from __future__ import annotations
 import logging
 
 import openai
-
 from app.core.utils import format_exception_message
 from app.llm.decisions import DECISIONS_SYSTEM_ONE
 from app.llm.openai_compat import OpenAICompatibleProvider

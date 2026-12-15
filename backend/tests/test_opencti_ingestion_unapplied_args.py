@@ -5,11 +5,10 @@ had been filtered on that URL. Each action now names the fields it ignores,
 undeclared arguments included, and writes nothing.
 """
 
-import pytest
-
 import app.integrations.providers.opencti.ingestion as ingestion_mod
 import app.integrations.providers.opencti.knowledge as knowledge_mod
 import app.integrations.providers.opencti.markings as markings_mod
+import pytest
 from app.integrations.providers.opencti import build_tools
 from app.tools.base import CallableToolExecutor, ToolCall
 

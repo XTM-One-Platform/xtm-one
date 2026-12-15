@@ -19,7 +19,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import AsyncMock
 
 import pytest
-
 from app.services import browser_tool
 from app.services.builtin_tools.web import build_browser_tool
 from app.tools.base import ToolCall

@@ -24,19 +24,13 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter
-
-from app.services.video_studio import (
-    compositor,
-    encoder,
-    insert_checks,
-    render_checks,
-    render_preflight,
-    screen_insert,
-    screens,
-)
-from app.services.video_studio.screen_insert import Footage, InsertSource, KeySpec
+from app.services.video_studio import (compositor, encoder, insert_checks,
+                                       render_checks, render_preflight,
+                                       screen_insert, screens)
+from app.services.video_studio.screen_insert import (Footage, InsertSource,
+                                                     KeySpec)
 from app.services.video_studio.spec import QUALITY_PRESETS
+from PIL import Image, ImageDraw, ImageFilter
 
 W, H = 960, 540
 GREEN = (32, 230, 40)
@@ -55,7 +49,13 @@ QUAD = _quad()
 
 
 def _room(
-    *, panel: int = 0, shade: tuple = GREEN, bezel: int = 8, right_bezel: tuple | None = None, person: int | None = None, seed: int = 1
+    *,
+    panel: int = 0,
+    shade: tuple = GREEN,
+    bezel: int = 8,
+    right_bezel: tuple | None = None,
+    person: int | None = None,
+    seed: int = 1,
 ) -> np.ndarray:
     """A noisy wall, a keyed *panel* px larger than the monitor in *shade*, the monitor's bezel across it, its screen
     green; *person* rises that many px into the screen through its bottom edge."""
@@ -104,7 +104,16 @@ def _static(insert: InsertSource, frames: list[np.ndarray], *, evidence: bool = 
     picture = _picture()
     return [
         screen_insert.compose(
-            insert, picture, (W, H), n, footage=frame, surface=surface, fill=fill, state=state, window_frame=n, evidence=evidence
+            insert,
+            picture,
+            (W, H),
+            n,
+            footage=frame,
+            surface=surface,
+            fill=fill,
+            state=state,
+            window_frame=n,
+            evidence=evidence,
         )
         for n, frame in enumerate(frames)
     ]
@@ -129,13 +138,17 @@ def _at(layer, x: int, y: int) -> np.ndarray:
 # ── The segments' digest ─────────────────────────────────────────────────
 
 
-def _assets(tmp_path: Path, insert: InsertSource | None = None, *, footage_file: str = "clip-file") -> compositor.CompositorAssets:
+def _assets(
+    tmp_path: Path, insert: InsertSource | None = None, *, footage_file: str = "clip-file"
+) -> compositor.CompositorAssets:
     footage = tmp_path / "clip-s1.mp4"
     footage.write_bytes(b"clip")
     picture = tmp_path / "insert-0.png"
     if not picture.exists():
         picture.write_bytes(b"the screenshot")
-    shown = dataclasses.replace(insert or _insert(0.6, 5.0), path=str(picture), footage=Footage(str(footage), "video", 24.0, "clip/s1"))
+    shown = dataclasses.replace(
+        insert or _insert(0.6, 5.0), path=str(picture), footage=Footage(str(footage), "video", 24.0, "clip/s1")
+    )
     return compositor.CompositorAssets(
         sources={"clip/s1": compositor.FrameSource(str(footage), 24.0)},
         inserts={KEY: shown},
@@ -144,7 +157,15 @@ def _assets(tmp_path: Path, insert: InsertSource | None = None, *, footage_file:
 
 
 def _document(trim: float = 0.0) -> dict:
-    payload = {"src": KEY, "quad": [list(p) for p in QUAD], "fit": "contain", "glow": 0.0, "t0": 0.0, "t1": 3.0, "kind": "image"}
+    payload = {
+        "src": KEY,
+        "quad": [list(p) for p in QUAD],
+        "fit": "contain",
+        "glow": 0.0,
+        "t0": 0.0,
+        "t1": 3.0,
+        "kind": "image",
+    }
     if trim:
         payload["time_map"] = [[0.0, trim], [3.0, trim + 3.0]]
     scene = {"id": "s1", "type": "clip", "start": 0.0, "end": 3.0, "src": "clip/s1", "inserts": [payload]}
@@ -190,7 +211,10 @@ def test_the_segments_digest_reads_every_field_a_screen_insert_is_drawn_by(tmp_p
     # it mattes: the planned document alone never said it.
     regenerated = parts(_assets(tmp_path, footage_file="another-clip-file"))
     assert regenerated["document"] == before["document"]
-    assert regenerated["source clip/s1"] != before["source clip/s1"] and regenerated[f"insert {KEY}"] != before[f"insert {KEY}"]
+    assert (
+        regenerated["source clip/s1"] != before["source clip/s1"]
+        and regenerated[f"insert {KEY}"] != before[f"insert {KEY}"]
+    )
     # A file the render made is named by what it holds: the same picture elsewhere is the same, another is not.
     elsewhere = tmp_path / "other"
     elsewhere.mkdir()
@@ -205,7 +229,9 @@ def test_the_segments_digest_reads_every_field_a_screen_insert_is_drawn_by(tmp_p
     assert parts(redrawn)[f"insert {KEY}"] != before[f"insert {KEY}"]
     # No assets read as none: a render with nothing but its document keeps the digest it always had.
     plain = _document()
-    assert compositor.drawing_digest(plain, preset, size, frames) == compositor.drawing_digest(plain, preset, size, frames, compositor.CompositorAssets())
+    assert compositor.drawing_digest(plain, preset, size, frames) == compositor.drawing_digest(
+        plain, preset, size, frames, compositor.CompositorAssets()
+    )
     # The segments of the old key are never kept for the new one.
     directory = tmp_path / compositor.SEGMENTS_DIR
     compositor.kept_segments(directory, compositor.digest_of(before))
@@ -226,8 +252,14 @@ async def test_a_resumed_attempt_says_what_it_kept_who_drew_it_and_what_it_match
     for index, (first, end) in enumerate(pieces):
         (directory / compositor.segment_name(first, end)).write_bytes(b"x" * 64)
         # The first half drawn for revision 7 by one attempt, the rest for revision 8 by the next.
-        drawn = {"revision": 7, "attempt": "started 10:00"} if index < len(pieces) // 2 else {"revision": 8, "attempt": "started 10:20"}
-        (directory / (Path(compositor.segment_name(first, end)).stem + compositor.DRAWN_SUFFIX)).write_text(json.dumps(drawn))
+        drawn = (
+            {"revision": 7, "attempt": "started 10:00"}
+            if index < len(pieces) // 2
+            else {"revision": 8, "attempt": "started 10:20"}
+        )
+        (directory / (Path(compositor.segment_name(first, end)).stem + compositor.DRAWN_SUFFIX)).write_text(
+            json.dumps(drawn)
+        )
 
     async def concat(parts_, *, out_path, workdir):
         Path(out_path).write_bytes(b"video")
@@ -244,15 +276,29 @@ async def test_a_resumed_attempt_says_what_it_kept_who_drew_it_and_what_it_match
     ]
     drawn = render_preflight.layout(size, x264_preset="veryfast", ceiling=8 << 30, pages=1, cpus=2)
     measured = render_preflight.measurement(
-        drawn, frames=0, frames_reused=tracker.kept, seconds=0, segments_reused=render_preflight.segments_reused(tracker)
+        drawn,
+        frames=0,
+        frames_reused=tracker.kept,
+        seconds=0,
+        segments_reused=render_preflight.segments_reused(tracker),
     )
     said = render_preflight.said_of(SimpleNamespace(measured=measured))
-    assert "600 more were kept from the segments an earlier attempt of this render finished (frames 0-300 (5 segments) drawn for revision 7 by the attempt started 10:00; frames 300-600 (5 segments) drawn for revision 8" in said
-    assert f"its digest matched on document {parts['document'][:8]}" in said and f"insert {KEY} {parts[f'insert {KEY}'][:8]}" in said
+    assert (
+        "600 more were kept from the segments an earlier attempt of this render finished (frames 0-300 (5 segments) drawn for revision 7 by the attempt started 10:00; frames 300-600 (5 segments) drawn for revision 8"
+        in said
+    )
+    assert (
+        f"its digest matched on document {parts['document'][:8]}" in said
+        and f"insert {KEY} {parts[f'insert {KEY}'][:8]}" in said
+    )
     assert "its key included" in said
     # A segment drawn by a release before the records were kept says nothing it does not know.
-    assert compositor.kept_from(tmp_path / "nowhere", [(0, 60)]) == [{"frames": [0, 60], "segments": 1, "revision": None, "attempt": None}]
-    assert "drawn for revision" not in render_preflight.reused_line({"segments": [{"frames": [0, 60], "segments": 1}], "matched": {}})
+    assert compositor.kept_from(tmp_path / "nowhere", [(0, 60)]) == [
+        {"frames": [0, 60], "segments": 1, "revision": None, "attempt": None}
+    ]
+    assert "drawn for revision" not in render_preflight.reused_line(
+        {"segments": [{"frames": [0, 60], "segments": 1}], "matched": {}}
+    )
     # Closed by this release, a segment records who drew it - and the store keeps it with the segment.
     from app.services.video_studio import render_segments
 
@@ -264,7 +310,10 @@ async def test_a_resumed_attempt_says_what_it_kept_who_drew_it_and_what_it_match
 
     monkeypatch.setattr("app.services.file_storage.file_storage", _Store())
     await render_segments.keep("r1", "d1", directory / compositor.segment_name(*pieces[0]))
-    assert [name.rsplit("/", 1)[-1] for name in uploaded] == [Path(compositor.segment_name(*pieces[0])).stem + compositor.DRAWN_SUFFIX, compositor.segment_name(*pieces[0])]
+    assert [name.rsplit("/", 1)[-1] for name in uploaded] == [
+        Path(compositor.segment_name(*pieces[0])).stem + compositor.DRAWN_SUFFIX,
+        compositor.segment_name(*pieces[0]),
+    ]
 
 
 # ── The key, drawn ────────────────────────────────────────────────────────
@@ -294,7 +343,9 @@ def test_a_key_change_draws_different_frames_on_a_static_keyed_insert():
     hard = _static(_insert(0.3, 0.5), crossing)
     soft = _static(_insert(0.3, 9.0), crossing)
     assert hard[-1].audit.covered is not None and not hard[-1].audit.covers_foreground
-    assert np.abs(np.asarray(hard[-1].warped.image, dtype=int) - np.asarray(soft[-1].warped.image, dtype=int)).max() > 20
+    assert (
+        np.abs(np.asarray(hard[-1].warped.image, dtype=int) - np.asarray(soft[-1].warped.image, dtype=int)).max() > 20
+    )
 
 
 # ── The margin around the quad ────────────────────────────────────────────
@@ -315,7 +366,11 @@ def test_the_footage_s_key_past_the_bezel_is_filled_with_the_bezel_s_colour_and_
     # Left as it is - as it was -, that panel lies past the residual margin: the footage's own, never a residual key,
     # and despilled toward the bezel's luminance on every side instead.
     monkeypatch.setattr(
-        screen_insert, "band_of", lambda region, matte, inside, *_rest: screen_insert.Band(np.zeros(inside.shape, np.float32), np.zeros(inside.shape, bool))
+        screen_insert,
+        "band_of",
+        lambda region, matte, inside, *_rest: screen_insert.Band(
+            np.zeros(inside.shape, np.float32), np.zeros(inside.shape, bool)
+        ),
     )
     [before] = _keyed(_insert(), frames[:1])
     assert before.audit.residual_key == 0.0 and before.audit.despilled > 0.05
@@ -328,7 +383,10 @@ def test_a_quad_too_small_still_fails_said_by_region_and_side_with_a_crop_of_tha
     # The quad stops 50 px short of the screen's right edge, farther than the bezel lock looks: the surface runs past it.
     short = _quad(x1=SCREEN[2] - 50)
     frames = [_room(seed=40 + n) for n in range(FRAMES)]
-    for layers in (_static(_insert(quad=short), frames, evidence=True), _keyed(_insert(quad=short), frames, evidence=True)):
+    for layers in (
+        _static(_insert(quad=short), frames, evidence=True),
+        _keyed(_insert(quad=short), frames, evidence=True),
+    ):
         audit = layers[-1].audit
         assert audit.residual_key > screen_insert.RESIDUAL_FAIL_SHARE and set(audit.residual_where) == {"edge"}
         assert screen_insert.worst_side(audit.residual_where) == "right"
@@ -338,21 +396,32 @@ def test_a_quad_too_small_still_fails_said_by_region_and_side_with_a_crop_of_tha
         margin = screen_insert.KEY_MARGIN * W
         assert strip is not None and abs(strip.width - 2 * (margin + 2)) <= 3 and strip.height >= SCREEN[3] - SCREEN[1]
         pixels = np.asarray(strip, dtype=int)
-        assert (pixels[..., 1] - np.maximum(pixels[..., 0], pixels[..., 2])).max() > 120, "the green left past the quad is in the crop"
+        assert (pixels[..., 1] - np.maximum(pixels[..., 0], pixels[..., 2])).max() > 120, (
+            "the green left past the quad is in the crop"
+        )
     # Kept by the frame server as the residual's own evidence, lossless, beside the frame it shows.
-    server = compositor.FrameServer(compositor.CompositorAssets(), "<html></html>", evidence_dir=tmp_path / compositor.SEGMENTS_DIR / compositor.EVIDENCE_DIR)
+    server = compositor.FrameServer(
+        compositor.CompositorAssets(),
+        "<html></html>",
+        evidence_dir=tmp_path / compositor.SEGMENTS_DIR / compositor.EVIDENCE_DIR,
+    )
     for n, layer in enumerate(layers):
         asyncio.run(server._audited(KEY, n, layer.audit, layer.pictures()))
     taken = server.take_audits(0, FRAMES)
     assert taken[KEY]["evidence"]["residual_crop"]["file"].endswith(".png")
     directory = tmp_path / compositor.SEGMENTS_DIR
-    (directory / (Path(compositor.segment_name(0, FRAMES)).stem + compositor.AUDIT_SUFFIX)).write_text(json.dumps(taken), encoding="utf-8")
+    (directory / (Path(compositor.segment_name(0, FRAMES)).stem + compositor.AUDIT_SUFFIX)).write_text(
+        json.dumps(taken), encoding="utf-8"
+    )
     merged = compositor.segment_audits(directory, [(0, FRAMES)])
     placed = {KEY: insert_checks.Placed(KEY, "s1", "Scene s1: its screen insert 0", 0.0, FRAMES / 24.0)}
     found = {finding.kind: finding for finding, _proof in insert_checks.findings(merged, placed, fps=24)}
     residual = found[render_checks.INSERT_RESIDUAL_KEY]
     assert "% on the surface running past the quad on its right" in residual.message
-    assert "leave its quad out (quad auto, no track) and save" in residual.message and residual.data["where"]["edge"]["right"] > 0
+    assert (
+        "leave its quad out (quad auto, no track) and save" in residual.message
+        and residual.data["where"]["edge"]["right"] > 0
+    )
     [report] = insert_checks.reports(merged, placed, fps=24)
     assert report["residual_where"]["edge"]["right"] > 0 and report["residual_crop"]["side"] == "right"
     assert Path(report["residual_crop"]["path"]).is_file()
@@ -362,7 +431,9 @@ def test_a_quad_too_small_still_fails_said_by_region_and_side_with_a_crop_of_tha
     checks = render_checks.Checks(inserts=[report]).as_dict()
     assert render_checks.insert_crop_ids(checks) == ["strip-1"]
     [line] = render_checks.insert_lines(checks)
-    assert "on the surface running past the quad on its right" in line and "its right side at 100%: file `strip-1`" in line
+    assert (
+        "on the surface running past the quad on its right" in line and "its right side at 100%: file `strip-1`" in line
+    )
     # The answer names it by the conversation's copy, the id that opens.
     [shown] = render_checks.insert_lines(render_checks.with_files(checks, {"strip-1": "copy-1"}))
     assert "its right side at 100%: file `copy-1`" in shown
@@ -374,8 +445,13 @@ def test_the_advice_follows_where_the_residual_sits():
     assert said == "1.20% in the margin past the bezel on its right, 0.02% inside the quad along its top"
     # One action, where most of it sits: the footage's own key colour past the bezel is the shot's to fix.
     chosen = insert_checks._residual_action(band)
-    assert chosen["kind"] == insert_checks.REGENERATE_SHOT and chosen["text"].startswith("the footage's own key colour past the bezel")
+    assert chosen["kind"] == insert_checks.REGENERATE_SHOT and chosen["text"].startswith(
+        "the footage's own key colour past the bezel"
+    )
     assert "tolerance" not in chosen["text"]
     nowhere = insert_checks._residual_action(None)
-    assert nowhere["kind"] == insert_checks.GIVE_QUAD and "leave its quad out (quad auto, no track) and save" in nowhere["text"]
+    assert (
+        nowhere["kind"] == insert_checks.GIVE_QUAD
+        and "leave its quad out (quad auto, no track) and save" in nowhere["text"]
+    )
     assert insert_checks.residual_where_text(None) == "" and screen_insert.worst_side(None) is None

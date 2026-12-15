@@ -5,33 +5,30 @@
 from typing import Any
 
 import httpx
-
 from app.core.egress import egress_client
 from app.core.utils import markdown_to_slack
 from app.integrations.base import BaseIntegration, OAuthDefaults
-from app.integrations.file_delivery import deliver_file, read_pipe_file, uploaded_file_answer
+from app.integrations.file_delivery import (deliver_file, read_pipe_file,
+                                            uploaded_file_answer)
 from app.integrations.http import format_entity_list, safe_request
-from app.integrations.providers.slack_files import (
-    MAX_SLACK_FILE_BYTES,
-    download_file_bytes,
-    download_url,
-    file_links,
-    get_file_info,
-    message_files_suffix,
-    split_channels,
-    upload_file_bytes,
-)
-from app.integrations.providers.slack_scope import (
-    active_channel_scope,
-    allowed_text,
-    apply_channel_scope,
-    in_channel_scope,
-)
+from app.integrations.providers.slack_files import (MAX_SLACK_FILE_BYTES,
+                                                    download_file_bytes,
+                                                    download_url, file_links,
+                                                    get_file_info,
+                                                    message_files_suffix,
+                                                    split_channels,
+                                                    upload_file_bytes)
+from app.integrations.providers.slack_scope import (active_channel_scope,
+                                                    allowed_text,
+                                                    apply_channel_scope,
+                                                    in_channel_scope)
 from app.services import chat_reply_guard
-from app.services.agent_posts import record_slack_file_shares, record_slack_post
+from app.services.agent_posts import (record_slack_file_shares,
+                                      record_slack_post)
 from app.services.content_safety import single_line
 from app.services.slack_conversations import claim_reply as claim_slack_reply
-from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.base import (CallableToolExecutor, FileContext, ToolDefinition,
+                            ToolResult)
 
 _PROVIDER = "Slack"
 _BASE_URL = "https://slack.com/api"
@@ -42,9 +39,7 @@ class SlackIntegration(BaseIntegration):
     provider_name = "slack"
     display_name = "Slack"
     icon = "Hash"
-    description = (
-        "Connect Slack for reading and responding to messages across channels."
-    )
+    description = "Connect Slack for reading and responding to messages across channels."
     auth_types = ["oauth", "api_key"]
 
     def get_oauth_defaults(self) -> OAuthDefaults:
@@ -144,9 +139,7 @@ async def _slack_collect(
         page_params["limit"] = str(min(max(want - len(items), 1), 200))
         if cursor:
             page_params["cursor"] = cursor
-        resp, err = await safe_request(
-            client, "get", url, _PROVIDER, action, headers=headers, params=page_params
-        )
+        resp, err = await safe_request(client, "get", url, _PROVIDER, action, headers=headers, params=page_params)
         if err:
             return items, err
         data = resp.json()
@@ -210,9 +203,7 @@ def _file_outside_scope(file: dict, file_id: str, *, deleting: bool = False) -> 
     )
 
 
-def build_tools(
-    token: str, executor: CallableToolExecutor, **kwargs: Any
-) -> list[ToolDefinition]:
+def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> list[ToolDefinition]:
     headers = {"Authorization": f"Bearer {token}"}
     persist_file_fn = kwargs.get("persist_file_fn")
 
@@ -258,8 +249,7 @@ def build_tools(
                 kept = [c for c in channels if isinstance(c, dict) and in_channel_scope(c.get("id"))]
                 listed = {str(c.get("id", "")).upper() for c in kept}
                 lines = [
-                    f"Channels in this agent's or assignment's Scope(s) ({len(scope)}); "
-                    "no other channel may be used:"
+                    f"Channels in this agent's or assignment's Scope(s) ({len(scope)}); no other channel may be used:"
                 ]
                 lines += [_fmt(c) for c in kept]
                 lines += [
@@ -295,11 +285,7 @@ def build_tools(
                 user = m.get("user", "bot")
                 ts = m.get("ts", "")
                 text = m.get("text", "")[:300]
-                thread = (
-                    f" [thread: {m['thread_ts']}]"
-                    if m.get("thread_ts") and m.get("thread_ts") != ts
-                    else ""
-                )
+                thread = f" [thread: {m['thread_ts']}]" if m.get("thread_ts") and m.get("thread_ts") != ts else ""
                 lines.append(f"[{ts}] <{user}>{thread}: {text}{message_files_suffix(m)}")
             return "\n".join(lines)
 
@@ -394,11 +380,7 @@ def build_tools(
                 return err
             if not members:
                 return "No users found."
-            active = [
-                u
-                for u in members
-                if not u.get("deleted") and u.get("id") != "USLACKBOT"
-            ]
+            active = [u for u in members if not u.get("deleted") and u.get("id") != "USLACKBOT"]
 
             def _fmt_user(u: dict) -> str:
                 profile = u.get("profile", {})
@@ -423,9 +405,7 @@ def build_tools(
 
     # ── Search tools ────────────────────────────────────────────────────
 
-    async def search_slack_messages(
-        query: str, count: int = 20, sort: str = "timestamp"
-    ) -> str:
+    async def search_slack_messages(query: str, count: int = 20, sort: str = "timestamp") -> str:
         """Search messages across the entire Slack workspace."""
         async with egress_client(timeout=30) as client:
             resp, err = await safe_request(
@@ -453,21 +433,14 @@ def build_tools(
                 # The search spans the workspace: under a channel Scope(s)
                 # a match from another conversation is dropped, and so
                 # is Slack's total over the whole workspace.
-                matches = [
-                    m for m in matches
-                    if isinstance(m, dict) and in_channel_scope(_match_channel_id(m))
-                ]
+                matches = [m for m in matches if isinstance(m, dict) and in_channel_scope(_match_channel_id(m))]
                 total = len(matches)
             if not matches:
                 return f"No messages found for query: {query}"
             lines = [f"Found {total} results (showing {len(matches)}):"]
             for m in matches:
                 ch = m.get("channel", {})
-                ch_name = (
-                    ch.get("name", ch.get("id", "?"))
-                    if isinstance(ch, dict)
-                    else str(ch)
-                )
+                ch_name = ch.get("name", ch.get("id", "?")) if isinstance(ch, dict) else str(ch)
                 user = m.get("user", m.get("username", "?"))
                 ts = m.get("ts", "")
                 text = m.get("text", "")[:300]
@@ -504,8 +477,7 @@ def build_tools(
             if active_channel_scope() is not None:
                 # Only the files shared in a selected channel.
                 matches = [
-                    f for f in matches
-                    if isinstance(f, dict) and any(in_channel_scope(c) for c in _file_channels(f))
+                    f for f in matches if isinstance(f, dict) and any(in_channel_scope(c) for c in _file_channels(f))
                 ]
                 total = len(matches)
             if not matches:
@@ -526,9 +498,7 @@ def build_tools(
 
     # ── File tools ────────────────────────────────────────────────────────
 
-    async def list_slack_files(
-        channel: str = "", count: int = 20, types: str = "all"
-    ) -> str:
+    async def list_slack_files(channel: str = "", count: int = 20, types: str = "all") -> str:
         """List files shared in a channel, DM, or across the workspace."""
         async with egress_client(timeout=30) as client:
             params: dict[str, str] = {"count": str(count), "types": types}
@@ -548,6 +518,7 @@ def build_tools(
             data = resp.json()
             if err := _slack_call(data):
                 return err
+
             def _fmt_file(f: dict) -> str:
                 line = (
                     f"{f.get('name', 'untitled')} (ID: {f.get('id', '')}, "
@@ -636,9 +607,7 @@ def build_tools(
         """Upload a file to Slack channel(s): text ``content`` or a ``file_id`` of the run."""
         targets = split_channels(channels)
         if not targets:
-            return ToolResult(
-                tool_call_id="", content="Error: channels is required.", is_error=True
-            )
+            return ToolResult(tool_call_id="", content="Error: channels is required.", is_error=True)
         if bool(content) == bool((file_id or "").strip()):
             return ToolResult(
                 tool_call_id="",
@@ -650,9 +619,7 @@ def build_tools(
                 is_error=True,
             )
         if file_id.strip():
-            piped = await read_pipe_file(
-                file_context, file_id, max_bytes=MAX_SLACK_FILE_BYTES, target="Slack"
-            )
+            piped = await read_pipe_file(file_context, file_id, max_bytes=MAX_SLACK_FILE_BYTES, target="Slack")
             if isinstance(piped, str):
                 return ToolResult(tool_call_id="", content=piped, is_error=True)
             data, piped_name, _ = piped
@@ -763,7 +730,9 @@ def build_tools(
                 return err
             await guard.confirm()
             await record_slack_post(data)
-            return f"Reply sent in thread {thread_ts} (ts: {data.get('ts', '')})" + chat_reply_guard.answered_note(guard)
+            return f"Reply sent in thread {thread_ts} (ts: {data.get('ts', '')})" + chat_reply_guard.answered_note(
+                guard
+            )
 
     async def add_slack_reaction(channel: str, timestamp: str, emoji: str) -> str:
         """Add an emoji reaction to a message."""
@@ -819,18 +788,12 @@ def build_tools(
 
     # ── User profile tools ────────────────────────────────────────────────
 
-    async def set_slack_user_status(
-        status_text: str, status_emoji: str = "", expiration: int = 0
-    ) -> str:
+    async def set_slack_user_status(status_text: str, status_emoji: str = "", expiration: int = 0) -> str:
         """Set the authenticated user's Slack status."""
         async with egress_client(timeout=30) as client:
             profile: dict[str, Any] = {"status_text": status_text}
             if status_emoji:
-                profile["status_emoji"] = (
-                    status_emoji
-                    if status_emoji.startswith(":")
-                    else f":{status_emoji}:"
-                )
+                profile["status_emoji"] = status_emoji if status_emoji.startswith(":") else f":{status_emoji}:"
             if expiration:
                 profile["status_expiration"] = expiration
             resp, err = await safe_request(
@@ -1009,9 +972,7 @@ def build_tools(
                 info_data = info.json()
                 if err := _slack_call(info_data):
                     return err
-                if refusal := _file_outside_scope(
-                    info_data.get("file") or {}, file_id, deleting=True
-                ):
+                if refusal := _file_outside_scope(info_data.get("file") or {}, file_id, deleting=True):
                     return ToolResult(tool_call_id="", content=refusal, is_error=True)
             resp, err = await safe_request(
                 client,
@@ -1103,9 +1064,7 @@ def build_tools(
                 empty_msg="No bookmarks in this channel.",
             )
 
-    async def add_slack_bookmark(
-        channel: str, title: str, link: str, emoji: str = ""
-    ) -> str:
+    async def add_slack_bookmark(channel: str, title: str, link: str, emoji: str = "") -> str:
         """Add a bookmark to a Slack channel."""
         async with egress_client(timeout=30) as client:
             payload: dict[str, str] = {
@@ -1351,9 +1310,7 @@ def build_tools(
             description="Get detailed information about a Slack file (name, type, size, links, preview, shared channels).",
             input_schema={
                 "type": "object",
-                "properties": {
-                    "file_id": {"type": "string", "description": "Slack file ID"}
-                },
+                "properties": {"file_id": {"type": "string", "description": "Slack file ID"}},
                 "required": ["file_id"],
             },
             source="integration:slack",
@@ -1370,7 +1327,10 @@ def build_tools(
             input_schema={
                 "type": "object",
                 "properties": {
-                    "file_id": {"type": "string", "description": "Slack file ID (from a message, a listing or a search)"}
+                    "file_id": {
+                        "type": "string",
+                        "description": "Slack file ID (from a message, a listing or a search)",
+                    }
                 },
                 "required": ["file_id"],
             },
@@ -1687,9 +1647,7 @@ def build_tools(
             description="List bookmarks saved in a Slack channel.",
             input_schema={
                 "type": "object",
-                "properties": {
-                    "channel": {"type": "string", "description": "Channel ID"}
-                },
+                "properties": {"channel": {"type": "string", "description": "Channel ID"}},
                 "required": ["channel"],
             },
             source="integration:slack",

@@ -6,18 +6,12 @@ import json
 
 import httpx
 import pytest
-
 from app.api.v1.integration_catalog import PROVIDER_CATALOG, build_dummy_token
 from app.integrations.providers import learnworlds
 from app.integrations.providers.learnworlds import _client
 from app.integrations.providers.learnworlds._client import (
-    build_learnworlds_token,
-    envelope_error,
-    iso_utc,
-    normalize_school_url,
-    parse_learnworlds_token,
-    token_from_config,
-)
+    build_learnworlds_token, envelope_error, iso_utc, normalize_school_url,
+    parse_learnworlds_token, token_from_config)
 from app.services.integration_tools import PROVIDER_TOOLS
 from app.tools.base import CallableToolExecutor
 

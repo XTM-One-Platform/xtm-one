@@ -16,9 +16,9 @@ from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
-
 from app.llm import identity
-from app.llm.gateway_provider import StaticTokenAuth, XtmJwtAuth, _gateway_http_client
+from app.llm.gateway_provider import (StaticTokenAuth, XtmJwtAuth,
+                                      _gateway_http_client)
 
 
 @pytest.fixture(autouse=True)

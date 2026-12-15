@@ -29,13 +29,12 @@ from collections import namedtuple
 from types import SimpleNamespace
 
 import pytest
-from cryptography.fernet import Fernet
-from fastapi import HTTPException
-from starlette.datastructures import Headers
-
 from app.api.v1 import security_audit, webhooks
 from app.core import security
 from app.core.utils import format_exception_message
+from cryptography.fernet import Fernet
+from fastapi import HTTPException
+from starlette.datastructures import Headers
 
 SECRET = "s3cr3t"
 _BODY = b'{"action":"opened"}'
@@ -108,9 +107,7 @@ async def _webhook_config_findings(**records) -> list[security_audit.AuditFindin
 
 
 async def _unreadable_findings(**records) -> list[security_audit.AuditFinding]:
-    return [
-        f for f in await _webhook_config_findings(**records) if f.category == "encryption" and f.severity != "pass"
-    ]
+    return [f for f in await _webhook_config_findings(**records) if f.category == "encryption" and f.severity != "pass"]
 
 
 async def _unusable_findings(**records) -> list[security_audit.AuditFinding]:

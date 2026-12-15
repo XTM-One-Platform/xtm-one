@@ -16,15 +16,10 @@ Each case below reads every debit in order, and the usage the run returns.
 from __future__ import annotations
 
 import pytest
-
 from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse
 from app.tools import agent_loop as al
-from app.tools.base import (
-    CallableToolExecutor,
-    CompositeToolExecutor,
-    ToolCall,
-    ToolDefinition,
-)
+from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                            ToolCall, ToolDefinition)
 from app.tools.run_budget import RunBudget
 
 _LONG = "The incident was traced to a failed deploy, and this is the full report. " * 3
@@ -102,9 +97,7 @@ async def _run(script) -> tuple[ChatResponse, _RecordingBudget]:
 
     executor.register("lookup", _lookup)
     composite = CompositeToolExecutor()
-    composite.add_tools(
-        [ToolDefinition(name="lookup", description="lookup", source="custom:test")], executor
-    )
+    composite.add_tools([ToolDefinition(name="lookup", description="lookup", source="custom:test")], executor)
     budget = _RecordingBudget()
     response = await al.run_agent_loop(
         llm=_ScriptedLLM(script),
@@ -148,9 +141,7 @@ async def test_a_cut_synthesis_is_counted_once_with_its_continuation():
 
 @pytest.mark.asyncio
 async def test_the_first_synthesis_is_counted_when_the_retry_replaces_it():
-    response, budget = await _run(
-        [_tool_round(), _answer("Too short.", _SYNTHESIS), _answer(_LONG, _RETRY)]
-    )
+    response, budget = await _run([_tool_round(), _answer("Too short.", _SYNTHESIS), _answer(_LONG, _RETRY)])
 
     # Before the fix: [_TOOL, _RETRY] - the billed first attempt was lost.
     assert budget.debits == [_TOOL, _SYNTHESIS, _RETRY]
@@ -186,9 +177,7 @@ async def test_a_synthesis_that_is_kept_is_counted_once():
 
 @pytest.mark.asyncio
 async def test_a_failed_retry_still_counts_the_first_synthesis_once():
-    response, budget = await _run(
-        [_tool_round(), _answer("Too short.", _SYNTHESIS), RuntimeError("provider down")]
-    )
+    response, budget = await _run([_tool_round(), _answer("Too short.", _SYNTHESIS), RuntimeError("provider down")])
 
     assert budget.debits == [_TOOL, _SYNTHESIS]
     assert _reported(response) == _total(_TOOL, _SYNTHESIS)

@@ -7,7 +7,6 @@ from datetime import UTC, datetime, timedelta
 
 import jwt
 import pytest
-
 from app.services import jira_events, jira_webhooks, trigger_provisioning
 
 NOW = datetime(2026, 11, 11, 10, 0, tzinfo=UTC)
@@ -361,7 +360,8 @@ def _patch_dispatch(monkeypatch, wf, search):
     import contextlib
 
     from app.core import database, redis
-    from app.services import assignment_engine, docusign_connect, integration_event_filters, slack_events
+    from app.services import (assignment_engine, docusign_connect,
+                              integration_event_filters, slack_events)
 
     seen: dict[str, list] = {"runs": [], "filtered": [], "claimed": []}
 

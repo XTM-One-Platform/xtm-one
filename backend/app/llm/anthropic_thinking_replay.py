@@ -36,7 +36,6 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
 import anthropic
-
 from app.llm.base import ChatMessage
 from app.llm.model_capabilities import thinks_by_default
 from app.tools.base import ToolCall
@@ -103,9 +102,7 @@ def _canonical(value: object) -> bytes:
     ASCII-escaped, so a lone surrogate in a tool result cannot make the
     encoding raise.
     """
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), default=str).encode(
-        "ascii"
-    )
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), default=str).encode("ascii")
 
 
 def digest(value: object) -> str:
@@ -199,9 +196,7 @@ def block_chars(block: dict) -> int:
     return 0
 
 
-def plain_assistant_content(
-    content: str | None, tool_calls: Sequence[ToolCall] | None
-) -> list[dict] | str:
+def plain_assistant_content(content: str | None, tool_calls: Sequence[ToolCall] | None) -> list[dict] | str:
     """An assistant turn as text + ``tool_use`` - the shape every turn is sent
     in when its blocks are not re-sent, and the one :attr:`ThinkingCapture.turn`
     is taken over."""
@@ -209,9 +204,7 @@ def plain_assistant_content(
     if content:
         blocks.append({"type": "text", "text": content})
     for tc in tool_calls or []:
-        blocks.append(
-            {"type": "tool_use", "id": tc.id, "name": tc.name, "input": tc.arguments}
-        )
+        blocks.append({"type": "tool_use", "id": tc.id, "name": tc.name, "input": tc.arguments})
     return blocks or content or ""
 
 
@@ -238,9 +231,7 @@ def _finish(layout: list[dict]) -> tuple[dict, ...] | None:
     re-sent as the API returned it: one without its signature, a redacted
     block without its data."""
     for b in layout:
-        if (b["type"] == "thinking" and not b["signature"]) or (
-            b["type"] == "redacted_thinking" and not b["data"]
-        ):
+        if (b["type"] == "thinking" and not b["signature"]) or (b["type"] == "redacted_thinking" and not b["data"]):
             return None
     # An empty text block carries nothing and the API refuses one.
     return tuple(b for b in layout if not (b["type"] == "text" and not b["text"]))
@@ -375,9 +366,7 @@ def _skip_system(conversation: list[dict], index: int) -> int:
     return index
 
 
-def replayed_content(
-    capture: ThinkingCapture, tool_calls: Sequence[ToolCall] | None
-) -> list[dict] | None:
+def replayed_content(capture: ThinkingCapture, tool_calls: Sequence[ToolCall] | None) -> list[dict] | None:
     """The turn as the model produced it: its blocks in their original order,
     the calls read from the message. ``None`` when the calls no longer line up
     with the captured ``tool_use`` markers."""
@@ -395,9 +384,7 @@ def replayed_content(
                 return None
             tc = calls[position]
             position += 1
-            content.append(
-                {"type": "tool_use", "id": tc.id, "name": tc.name, "input": tc.arguments}
-            )
+            content.append({"type": "tool_use", "id": tc.id, "name": tc.name, "input": tc.arguments})
     if position != len(calls):
         return None
     return content
@@ -549,9 +536,7 @@ class ThinkingReplay:
             self._tools_fp = digest(self._tools or None)
             self._system_fp = digest(system or None)
         candidates = [
-            (index, message, capture)
-            for index, message in sources
-            if (capture := capture_of(message)) is not None
+            (index, message, capture) for index, message in sources if (capture := capture_of(message)) is not None
         ]
         if not candidates:
             return conversation
@@ -638,8 +623,7 @@ class ThinkingReplay:
         message = _diagnostic_message(exc)
         self._retry_error = f"{type(exc).__name__}: {message}"[:_RETRY_ERROR_MAX_CHARS]
         logger.warning(
-            "Anthropic refused replayed thinking blocks (model=%s); retrying the "
-            "request once without them: %s",
+            "Anthropic refused replayed thinking blocks (model=%s); retrying the request once without them: %s",
             self.model,
             self._retry_error,
         )
@@ -675,12 +659,7 @@ class ThinkingReplay:
         }
 
     def _sent_prefix(self) -> PrefixFingerprint | None:
-        if (
-            not self.enabled
-            or self._sent is None
-            or self._tools_fp is None
-            or self._system_fp is None
-        ):
+        if not self.enabled or self._sent is None or self._tools_fp is None or self._system_fp is None:
             return None
         if self._digest is None:
             self._digest = _MessagesDigest(self._sent)

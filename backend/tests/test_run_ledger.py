@@ -19,36 +19,29 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 import app.models  # noqa: F401 — registers every mapper on Base.metadata
-from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse, _record_retry_event, count_llm_retries
+import pytest
+from app.llm.base import (BaseLLMProvider, ChatMessage, ChatResponse,
+                          _record_retry_event, count_llm_retries)
 from app.models.sub_agent_task import SubAgentTask
 from app.services import evaluation_engine as ee
 from app.services import langfuse_tracing as lft
-from app.services.evaluation.metric_package import (
-    RETRY_COUNT_KEY,
-    PerformanceConfig,
-    run_performance,
-)
+from app.services.evaluation.metric_package import (RETRY_COUNT_KEY,
+                                                    PerformanceConfig,
+                                                    run_performance)
 from app.services.evaluation.metric_package.results import MetricStatus
-from app.services.evaluation_engine import (
-    _recover_reused_retry_count,
-    _resolve_agent_token_usage,
-    _sum_agent_token_usage,
-    _sum_local_token_usage,
-)
-from app.services.run_ledger import (
-    EVALUATION_CHAIN_KEY,
-    EVALUATION_TOOL_APPROVAL_KEY,
-    LEDGER_KEY,
-    assemble_chain,
-    ledger_from_trace,
-    with_task_ledger,
-)
+from app.services.evaluation_engine import (_recover_reused_retry_count,
+                                            _resolve_agent_token_usage,
+                                            _sum_agent_token_usage,
+                                            _sum_local_token_usage)
+from app.services.run_ledger import (EVALUATION_CHAIN_KEY,
+                                     EVALUATION_TOOL_APPROVAL_KEY, LEDGER_KEY,
+                                     assemble_chain, ledger_from_trace,
+                                     with_task_ledger)
 from app.tools import agent_loop as al
-from app.tools.base import CallableToolExecutor, CompositeToolExecutor, ToolCall, ToolDefinition
+from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                            ToolCall, ToolDefinition)
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.agentic_gate_stub import stub_agentic_gate
 from tests.scratch_database import ALL_TABLES, scratch_database
 
@@ -292,7 +285,11 @@ async def test_the_spawn_tool_records_the_task_it_created_only_within_a_chain(ev
             patch("app.services.sub_agent.create_sub_agent_task", new=AsyncMock(return_value=created)),
         ):
             result = await executor.execute_tool(
-                ToolCall(id="c1", name="spawn_background_task", arguments={"agent_id": str(target.id), "task": "Look into it."})
+                ToolCall(
+                    id="c1",
+                    name="spawn_background_task",
+                    arguments={"agent_id": str(target.id), "task": "Look into it."},
+                )
             )
     finally:
         lft.reset_current_trace_ctx(token)
@@ -311,10 +308,18 @@ async def test_a_task_spawned_through_the_real_loop_is_in_the_runs_ledger():
                 content="",
                 model="stub",
                 stop_reason="tool_use",
-                tool_calls=[ToolCall(id="c1", name="spawn_background_task", arguments={"agent_id": str(target.id), "task": "Look into it."})],
+                tool_calls=[
+                    ToolCall(
+                        id="c1",
+                        name="spawn_background_task",
+                        arguments={"agent_id": str(target.id), "task": "Look into it."},
+                    )
+                ],
                 usage=_usage(80, 6),
             ),
-            ChatResponse(content="Delegated; the analyst is on it.", model="stub", stop_reason="end_turn", usage=_usage(120, 12)),
+            ChatResponse(
+                content="Delegated; the analyst is on it.", model="stub", stop_reason="end_turn", usage=_usage(120, 12)
+            ),
         ]
     )
     root = _root_trace_ctx()
@@ -361,7 +366,11 @@ async def test_a_model_call_that_failed_in_the_real_loop_lowers_the_completion_r
             return self._script.pop(0)
 
     llm = _TimesOutOnce(
-        [ChatResponse(content="The incident is contained.", model="stub", stop_reason="end_turn", usage=_usage(120, 12))]
+        [
+            ChatResponse(
+                content="The incident is contained.", model="stub", stop_reason="end_turn", usage=_usage(120, 12)
+            )
+        ]
     )
     root = _root_trace_ctx()
     monkeypatch.setattr(al, "_LLM_TIMEOUT_RETRY_BACKOFF_SECS", 0.0)
@@ -405,7 +414,14 @@ def test_a_run_with_no_trace_has_an_empty_ledger():
 
 
 def _model_call(model: str, inp: int, out: int) -> dict:
-    return {"kind": "model", "name": "llm_call", "model": model, "duration_ms": 1.0, "outcome": "success", "usage": {"input": inp, "output": out, "total": inp + out}}
+    return {
+        "kind": "model",
+        "name": "llm_call",
+        "model": model,
+        "duration_ms": 1.0,
+        "outcome": "success",
+        "usage": {"input": inp, "output": out, "total": inp + out},
+    }
 
 
 def _tool_call(name: str) -> dict:
@@ -447,9 +463,15 @@ def test_usage_is_summed_per_serving_model():
         ),
         # A run whose ledger could not be read did not make no call: its totals are unavailable.
         pytest.param(
-            {"calls": [], "spawned_task_ids": [], "partial": True}, {}, None, "ledger_missing", id="a_partial_own_ledger"
+            {"calls": [], "spawned_task_ids": [], "partial": True},
+            {},
+            None,
+            "ledger_missing",
+            id="a_partial_own_ledger",
         ),
-        pytest.param({"calls": []}, {"t1": None}, "wait_bound_reached", "wait_bound_reached", id="the_waits_stop_reason"),
+        pytest.param(
+            {"calls": []}, {"t1": None}, "wait_bound_reached", "wait_bound_reached", id="the_waits_stop_reason"
+        ),
     ],
 )
 def test_a_chain_missing_a_ledger_is_incomplete_and_says_why(own, tasks, stop_reason, reason):
@@ -483,7 +505,16 @@ def test_a_helper_whose_ledger_could_not_be_read_makes_its_callers_partial():
 
 
 _LEDGER = {
-    "calls": [{"kind": "model", "name": "llm_call", "model": "helper", "duration_ms": 4.0, "outcome": "success", "usage": {"input": 20, "output": 3}}],
+    "calls": [
+        {
+            "kind": "model",
+            "name": "llm_call",
+            "model": "helper",
+            "duration_ms": 4.0,
+            "outcome": "success",
+            "usage": {"input": 20, "output": 3},
+        }
+    ],
     "spawned_task_ids": [],
 }
 
@@ -950,7 +981,16 @@ async def _seed_user(session):
 def _outcome(output_tokens: int, spawned: list[str] | None = None) -> dict:
     return {
         "ledger": {
-            "calls": [{"kind": "model", "name": "llm_call", "model": "gpt-a", "duration_ms": 5.0, "outcome": "success", "usage": {"input": 10, "output": output_tokens}}],
+            "calls": [
+                {
+                    "kind": "model",
+                    "name": "llm_call",
+                    "model": "gpt-a",
+                    "duration_ms": 5.0,
+                    "outcome": "success",
+                    "usage": {"input": 10, "output": output_tokens},
+                }
+            ],
             "spawned_task_ids": list(spawned or []),
         }
     }
@@ -976,15 +1016,21 @@ async def test_the_wait_reads_each_tasks_ledger_its_continuation_and_its_spawns(
     async with _temp_database() as sessionmaker, sessionmaker() as session:
         user = await _seed_user(session)
         nested = await _task(
-            session, user, status="completed",
+            session,
+            user,
+            status="completed",
             metadata=with_task_ledger({EVALUATION_CHAIN_KEY: True}, _outcome(3), 0),
         )
         first = await _task(
-            session, user, status="incomplete",
+            session,
+            user,
+            status="incomplete",
             metadata=with_task_ledger({EVALUATION_CHAIN_KEY: True}, _outcome(1, [str(nested.id)]), 2),
         )
         continuation = await _task(
-            session, user, status="completed",
+            session,
+            user,
+            status="completed",
             metadata=with_task_ledger(
                 {EVALUATION_CHAIN_KEY: True, "wait_continuation_of": str(first.id), "wait_continuation_depth": 1},
                 _outcome(2),
@@ -1088,7 +1134,10 @@ async def _tool_done_events(calls: list[ToolCall], *, report_tool_durations: boo
     callable_exec = CallableToolExecutor()
     callable_exec.register("get_record", _nap_tool)
     composite = CompositeToolExecutor()
-    composite.add_tools([ToolDefinition(name="get_record", description="Read a record, slowly", input_schema=_NAP_SCHEMA)], callable_exec)
+    composite.add_tools(
+        [ToolDefinition(name="get_record", description="Read a record, slowly", input_schema=_NAP_SCHEMA)],
+        callable_exec,
+    )
     events: list[dict] = []
 
     async def _on_event(event: dict) -> None:
@@ -1158,7 +1207,10 @@ def test_every_tool_done_the_loop_sends_carries_its_tool_time():
         for node in ast.walk(tree)
         if isinstance(node, ast.Dict)
         and any(
-            isinstance(key, ast.Constant) and key.value == "status" and isinstance(value, ast.Constant) and value.value == "tool_done"
+            isinstance(key, ast.Constant)
+            and key.value == "status"
+            and isinstance(value, ast.Constant)
+            and value.value == "tool_done"
             for key, value in zip(node.keys, node.values, strict=True)
         )
     ]
@@ -1368,9 +1420,7 @@ class _FakeDB:
 
 
 def _usage_from_db(totals, span_details):
-    return asyncio.run(
-        _sum_agent_token_usage(_FakeDB(totals, span_details), [str(uuid.uuid4())])
-    )
+    return asyncio.run(_sum_agent_token_usage(_FakeDB(totals, span_details), [str(uuid.uuid4())]))
 
 
 def test_an_unreported_token_category_is_absent_rather_than_zero():
@@ -1478,11 +1528,7 @@ def test_the_default_performance_suite_composes_from_measured_signals():
     )
 
     scored = {k for k, o in by_key.items() if o.status is MetricStatus.SCORED}
-    unmeasured = {
-        k
-        for k, o in by_key.items()
-        if o.status in (MetricStatus.UNAVAILABLE, MetricStatus.SKIPPED)
-    }
+    unmeasured = {k for k, o in by_key.items() if o.status in (MetricStatus.UNAVAILABLE, MetricStatus.SKIPPED)}
 
     assert {
         _COMPLETION_RATE,
@@ -1581,9 +1627,7 @@ def test_the_trace_rows_still_answer_when_no_timeline_was_captured():
 
 
 def test_no_timeline_and_no_trace_ids_stays_uncaptured():
-    assert (
-        asyncio.run(_resolve_agent_token_usage(_FakeDB((0, 0), []), [], [])) is None
-    )
+    assert asyncio.run(_resolve_agent_token_usage(_FakeDB((0, 0), []), [], [])) is None
 
 
 # ── A model call the platform's setup refused ────────────────────────────────────────
@@ -1612,7 +1656,8 @@ async def _traced_call(root: dict, error: Exception | None) -> None:
 
 
 async def test_a_refused_model_call_keeps_its_structural_cause_in_the_chain():
-    from app.services.evaluation.framing import refused_main_cause, refused_model_calls
+    from app.services.evaluation.framing import (refused_main_cause,
+                                                 refused_model_calls)
 
     root = _root_trace_ctx()
     token = lft.set_current_trace_ctx(root)

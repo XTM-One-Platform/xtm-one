@@ -19,10 +19,9 @@ import base64
 import logging
 
 import openai
-from openai import AsyncAzureOpenAI, AsyncOpenAI
-
 from app.core.utils import format_exception_message
 from app.llm.openai_compat import OpenAICompatibleProvider
+from openai import AsyncAzureOpenAI, AsyncOpenAI
 
 logger = logging.getLogger(__name__)
 

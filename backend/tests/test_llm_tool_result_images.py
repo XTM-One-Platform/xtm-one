@@ -16,27 +16,16 @@ import re
 
 import anyio
 import pytest
-
 from app.llm.anthropic_provider import AnthropicProvider
-from app.llm.base import (
-    TOOL_RESULT_VISION_NOTICE,
-    BaseLLMProvider,
-    ChatMessage,
-    ChatResponse,
-    FileRef,
-    build_openai_messages_async,
-)
+from app.llm.base import (TOOL_RESULT_VISION_NOTICE, BaseLLMProvider,
+                          ChatMessage, ChatResponse, FileRef,
+                          build_openai_messages_async)
 from app.llm.bedrock_provider import BedrockProvider
 from app.llm.gemini_provider import GeminiProvider
 from app.services.content_safety import untrusted_block_spans
 from app.tools import agent_loop as al
-from app.tools.base import (
-    CallableToolExecutor,
-    CompositeToolExecutor,
-    ToolCall,
-    ToolDefinition,
-    ToolResult,
-)
+from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                            ToolCall, ToolDefinition, ToolResult)
 
 _TINY_PNG = (
     b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01"
@@ -91,20 +80,14 @@ def _screenshot_messages() -> list[ChatMessage]:
 
 
 def test_openai_forwards_tool_screenshot_as_followup_user_vision():
-    converted = anyio.run(
-        build_openai_messages_async, _screenshot_messages(), "openai"
-    )
+    converted = anyio.run(build_openai_messages_async, _screenshot_messages(), "openai")
 
     tool_msgs = [m for m in converted if m["role"] == "tool"]
     assert len(tool_msgs) == 1
     assert isinstance(tool_msgs[0]["content"], str)
     assert "image_url" not in tool_msgs[0]["content"]
 
-    vision = [
-        m
-        for m in converted
-        if m["role"] == "user" and isinstance(m.get("content"), list)
-    ]
+    vision = [m for m in converted if m["role"] == "user" and isinstance(m.get("content"), list)]
     assert len(vision) == 1
     parts = vision[0]["content"]
     assert parts[0] == {"type": "text", "text": TOOL_RESULT_VISION_NOTICE}
@@ -121,9 +104,7 @@ def test_openai_forwards_tool_screenshot_as_followup_user_vision():
 @pytest.mark.asyncio
 async def test_anthropic_puts_screenshot_inside_tool_result():
     provider = AnthropicProvider(api_key="test-key")
-    _system, conversation = await provider._build_anthropic_messages(
-        _screenshot_messages()
-    )
+    _system, conversation = await provider._build_anthropic_messages(_screenshot_messages())
 
     user_turns = [m for m in conversation if m["role"] == "user"]
     tool_turn = user_turns[-1]
@@ -140,9 +121,7 @@ async def test_anthropic_puts_screenshot_inside_tool_result():
     assert image["source"]["media_type"] == "image/png"
     assert image["source"]["data"]
 
-    text_chars, image_count, _bytes = provider._measure_anthropic_payload(
-        _system, conversation
-    )
+    text_chars, image_count, _bytes = provider._measure_anthropic_payload(_system, conversation)
     assert image_count == 1
     assert text_chars > 0
 
@@ -155,14 +134,8 @@ async def test_gemini_attaches_screenshot_next_to_function_response():
     last = contents[-1]
     assert last.role == "user"
     parts = list(last.parts or [])
-    assert any(
-        getattr(p, "function_response", None) for p in parts
-    )
-    inline = [
-        p
-        for p in parts
-        if getattr(p, "inline_data", None) is not None
-    ]
+    assert any(getattr(p, "function_response", None) for p in parts)
+    inline = [p for p in parts if getattr(p, "inline_data", None) is not None]
     assert len(inline) == 1
     assert inline[0].inline_data.mime_type == "image/png"
     assert inline[0].inline_data.data
@@ -183,9 +156,7 @@ async def test_bedrock_puts_screenshot_inside_tool_result():
     assert images[0]["format"] == "png"
     assert images[0]["source"]["bytes"] == _TINY_PNG
 
-    text_chars, image_count, native_bytes = provider._measure_bedrock_payload(
-        _system, converse
-    )
+    text_chars, image_count, native_bytes = provider._measure_bedrock_payload(_system, converse)
     assert image_count == 1
     assert native_bytes == len(_TINY_PNG)
     assert text_chars > 0
@@ -254,15 +225,10 @@ def _incident_executor() -> tuple[CompositeToolExecutor, list[str]]:
 
     async def _download(block_id: str, filename: str = "", **_kw):
         executed.append(block_id)
-        ref = FileRef.from_bytes(
-            _TINY_PNG, filename or f"{block_id}.png", "image/png", file_id=f"file-{block_id}"
-        )
+        ref = FileRef.from_bytes(_TINY_PNG, filename or f"{block_id}.png", "image/png", file_id=f"file-{block_id}")
         return ToolResult(
             tool_call_id="",
-            content=(
-                f"Downloaded '{ref.filename}' (377.5 KB) from Notion as a reusable "
-                f"file. [[FILE:{ref.file_id}]]"
-            ),
+            content=(f"Downloaded '{ref.filename}' (377.5 KB) from Notion as a reusable file. [[FILE:{ref.file_id}]]"),
             files=[ref],
         )
 
@@ -305,9 +271,7 @@ async def _run_incident_batch() -> tuple[list[ChatMessage], list[str]]:
             ChatResponse(content="All three diagrams compared.", model="stub"),
         ]
     )
-    messages = [
-        ChatMessage(role="user", content="Compare the three architecture diagrams on the page.")
-    ]
+    messages = [ChatMessage(role="user", content="Compare the three architecture diagrams on the page.")]
     response = await al.run_agent_loop(
         llm=llm,
         messages=messages,
@@ -337,9 +301,7 @@ async def test_next_request_after_parallel_image_batch_carries_every_image(
 
     # OpenAI: the pixels ride on the follow-up user message after the batch.
     oai = await build_openai_messages_async(transcript, "openai")
-    vision = [
-        m for m in oai if m["role"] == "user" and isinstance(m.get("content"), list)
-    ]
+    vision = [m for m in oai if m["role"] == "user" and isinstance(m.get("content"), list)]
     assert len(vision) == 1
     image_parts = [p for p in vision[0]["content"] if p.get("type") == "image_url"]
     assert len(image_parts) == 3
@@ -356,21 +318,14 @@ async def test_next_request_after_parallel_image_batch_carries_every_image(
         if block.get("type") == "tool_result"
     ]
     assert len(tool_results) == 3
-    assert all(
-        any(c.get("type") == "image" for c in block["content"]) for block in tool_results
-    )
+    assert all(any(c.get("type") == "image" for c in block["content"]) for block in tool_results)
     _text, image_count, _bytes = anthropic._measure_anthropic_payload(_system, conversation)
     assert image_count == 3
 
     # Gemini: three inline_data parts next to the function responses.
     gemini = GeminiProvider(api_key="test-key")
     _system, contents = await gemini._build_gemini_contents(transcript)
-    inline = [
-        p
-        for content in contents
-        for p in (content.parts or [])
-        if getattr(p, "inline_data", None) is not None
-    ]
+    inline = [p for content in contents for p in (content.parts or []) if getattr(p, "inline_data", None) is not None]
     assert len(inline) == 3
 
     # Bedrock: three image blocks inside the toolResult content.
@@ -447,8 +402,7 @@ def _incident_v2_executor() -> tuple[CompositeToolExecutor, list[tuple[str, str]
         return ToolResult(
             tool_call_id="",
             content=(
-                "File: platform-overview-current.png (image/png, 377.5 KB) - the "
-                "image is attached to this result."
+                "File: platform-overview-current.png (image/png, 377.5 KB) - the image is attached to this result."
             ),
             files=[ref],
         )
@@ -604,12 +558,7 @@ async def test_replay_read_then_screenshot_then_read_each_request_carries_its_im
         gemini = GeminiProvider(api_key="test-key")
         _system, contents = await gemini._build_gemini_contents(transcript)
         assert (
-            sum(
-                1
-                for content in contents
-                for p in (content.parts or [])
-                if getattr(p, "inline_data", None) is not None
-            )
+            sum(1 for content in contents for p in (content.parts or []) if getattr(p, "inline_data", None) is not None)
             == 1
         )
         # ... Bedrock: one image block inside a toolResult.
@@ -660,9 +609,7 @@ async def test_single_read_file_content_result_is_visible_whatever_the_budget_st
 
 
 @pytest.mark.asyncio
-async def test_browser_screenshot_result_is_visible_on_the_request_that_follows(
-    _quiet_langfuse, _tight_vision_budget
-):
+async def test_browser_screenshot_result_is_visible_on_the_request_that_follows(_quiet_langfuse, _tight_vision_budget):
     """(b) A browser screenshot carries its pixels on the immediately following
     request even as the SECOND file-bearing result of its batch (behind a
     read_file_content) — the incident's "two screenshots arrived, the others
@@ -720,9 +667,7 @@ async def test_second_read_file_content_after_a_strip_is_not_served_from_the_ded
     assert not any(al._DEDUP_CACHE_MARKER in (m.content or "") for m in _tool_msgs(messages))
 
     final_request = llm.requests[3]
-    first_read, second_read = (
-        m for m in _tool_msgs(final_request) if m.name == "read_file_content"
-    )
+    first_read, second_read = (m for m in _tool_msgs(final_request) if m.name == "read_file_content")
     # The first read WAS stripped (seen, over budget) and says so in one
     # statement - viewed at step 1 (the step it ran in), work from the notes,
     # no invitation to read again; the second is the re-attached image.
@@ -740,15 +685,11 @@ def test_read_file_content_is_exempt_from_the_dedup_cache():
     be short-circuited by the cache that would replay the stripped result."""
     assert al._is_dedup_exempt("read_file_content")
     assert "read_file_content" in al.DEDUP_EXEMPT_TOOLS
-    assert "read_file_content" in al._files_removed_note(
-        [_sized_ref(_DIAGRAM_ID, "d.png", _DIAGRAM_BYTES)]
-    )
+    assert "read_file_content" in al._files_removed_note([_sized_ref(_DIAGRAM_ID, "d.png", _DIAGRAM_BYTES)])
 
 
 @pytest.mark.asyncio
-async def test_no_tool_message_ever_contradicts_itself_about_its_pixels(
-    _quiet_langfuse, _tight_vision_budget
-):
+async def test_no_tool_message_ever_contradicts_itself_about_its_pixels(_quiet_langfuse, _tight_vision_budget):
     """(d) Across a long run of reads and screenshots — the incident's eight
     file-bearing calls — no request ever carries a tool message that says the
     image is (or was) attached next to the note saying it was removed, and
@@ -862,10 +803,7 @@ def _recovery_executor() -> tuple[CompositeToolExecutor, list[tuple[str, str]]]:
         ref = _sized_ref(f"file-{block_id}", filename or f"{block_id}.png", _DIAGRAM_BYTES)
         return ToolResult(
             tool_call_id="",
-            content=(
-                f"Downloaded '{ref.filename}' (377.5 KB) from Notion as a reusable "
-                f"file. [[FILE:{ref.file_id}]]"
-            ),
+            content=(f"Downloaded '{ref.filename}' (377.5 KB) from Notion as a reusable file. [[FILE:{ref.file_id}]]"),
             files=[ref],
         )
 
@@ -882,10 +820,7 @@ def _recovery_executor() -> tuple[CompositeToolExecutor, list[tuple[str, str]]]:
         ref = _sized_ref(file_id, filename, _DIAGRAM_BYTES)
         return ToolResult(
             tool_call_id="",
-            content=(
-                f"File: {filename} (image/png, 377.5 KB) - the image is attached "
-                "to this result."
-            ),
+            content=(f"File: {filename} (image/png, 377.5 KB) - the image is attached to this result."),
             files=[ref],
         )
 
@@ -921,10 +856,7 @@ async def _run_recovery(
     messages = [
         ChatMessage(
             role="user",
-            content=(
-                "Align the three architecture diagrams on the Notion page and "
-                "check each one renders correctly."
-            ),
+            content=("Align the three architecture diagrams on the Notion page and check each one renders correctly."),
         )
     ]
     response = await al.run_agent_loop(
@@ -943,16 +875,11 @@ async def _image_counts(transcript: list[ChatMessage]) -> dict[str, int]:
     counts = {"openai": len(await _openai_image_parts(transcript))}
     anthropic = AnthropicProvider(api_key="test-key")
     _system, conversation = await anthropic._build_anthropic_messages(transcript)
-    _text, counts["anthropic"], _bytes = anthropic._measure_anthropic_payload(
-        _system, conversation
-    )
+    _text, counts["anthropic"], _bytes = anthropic._measure_anthropic_payload(_system, conversation)
     gemini = GeminiProvider(api_key="test-key")
     _system, contents = await gemini._build_gemini_contents(transcript)
     counts["gemini"] = sum(
-        1
-        for content in contents
-        for p in (content.parts or [])
-        if getattr(p, "inline_data", None) is not None
+        1 for content in contents for p in (content.parts or []) if getattr(p, "inline_data", None) is not None
     )
     bedrock = BedrockProvider(api_key="AKIA||secret||us-east-1")
     _system, converse = await bedrock._build_converse_messages(transcript)
@@ -960,9 +887,7 @@ async def _image_counts(transcript: list[ChatMessage]) -> dict[str, int]:
     return counts
 
 
-def _assert_just_returned_reads_visible(
-    transcript: list[ChatMessage], expected_file_ids: list[str]
-) -> None:
+def _assert_just_returned_reads_visible(transcript: list[ChatMessage], expected_file_ids: list[str]) -> None:
     """The last ``len(expected_file_ids)`` tool messages are the just-returned
     read_file_content results, each still carrying its image and stating only
     that (no note, no cache marker)."""
@@ -976,17 +901,11 @@ def _assert_just_returned_reads_visible(
 
 
 def _guard_records(caplog) -> list[logging.LogRecord]:
-    return [
-        r
-        for r in caplog.records
-        if r.name == _GUARD_LOGGER and "File-recovery guard" in r.getMessage()
-    ]
+    return [r for r in caplog.records if r.name == _GUARD_LOGGER and "File-recovery guard" in r.getMessage()]
 
 
 @pytest.mark.asyncio
-async def test_replay_of_the_22h30_run_first_read_file_content_shows_pixels(
-    _quiet_langfuse, caplog
-):
+async def test_replay_of_the_22h30_run_first_read_file_content_shows_pixels(_quiet_langfuse, caplog):
     """Replay of the incident's shape on the loop's REAL budgets: three Notion
     downloads in one batch, twenty-five Notion edits, a re-download, then
     read_file_content alternating over the three file ids with and without
@@ -1015,7 +934,9 @@ async def test_replay_of_the_22h30_run_first_read_file_content_shows_pixels(
             )
         )
         call_no += 5
-    script.append(_tool_round(_call(call_no, "download_notion_file", {"block_id": blocks[0], "filename": _NOTION_BLOCKS[0][1]})))
+    script.append(
+        _tool_round(_call(call_no, "download_notion_file", {"block_id": blocks[0], "filename": _NOTION_BLOCKS[0][1]}))
+    )
     reads = [
         [(_FILE_A, {})],
         [(_FILE_B, {})],
@@ -1117,9 +1038,7 @@ async def test_read_on_a_new_id_after_six_older_file_bearing_results_is_carried_
 
     # OpenAI: one image_url, on the vision message right after the read.
     oai = await build_openai_messages_async(transcript, "openai")
-    vision = [
-        i for i, m in enumerate(oai) if m["role"] == "user" and isinstance(m.get("content"), list)
-    ]
+    vision = [i for i, m in enumerate(oai) if m["role"] == "user" and isinstance(m.get("content"), list)]
     assert len(vision) == 1
     read_idx = next(i for i, m in enumerate(oai) if m["role"] == "tool" and m["tool_call_id"] == "call_7")
     assert vision[0] == read_idx + 1
@@ -1138,8 +1057,7 @@ async def test_read_on_a_new_id_after_six_older_file_bearing_results_is_carried_
     with_image = [
         block
         for block in tool_results
-        if isinstance(block["content"], list)
-        and any(c.get("type") == "image" for c in block["content"])
+        if isinstance(block["content"], list) and any(c.get("type") == "image" for c in block["content"])
     ]
     assert [block["tool_use_id"] for block in with_image] == ["call_7"]
 
@@ -1148,15 +1066,11 @@ async def test_read_on_a_new_id_after_six_older_file_bearing_results_is_carried_
     gemini = GeminiProvider(api_key="test-key")
     _system, contents = await gemini._build_gemini_contents(transcript)
     inline_owners = [
-        content
-        for content in contents
-        for p in (content.parts or [])
-        if getattr(p, "inline_data", None) is not None
+        content for content in contents for p in (content.parts or []) if getattr(p, "inline_data", None) is not None
     ]
     assert len(inline_owners) == 1
     assert any(
-        getattr(p, "function_response", None) is not None
-        and p.function_response.name == "read_file_content"
+        getattr(p, "function_response", None) is not None and p.function_response.name == "read_file_content"
         for p in (inline_owners[0].parts or [])
     )
 
@@ -1168,16 +1082,13 @@ async def test_read_on_a_new_id_after_six_older_file_bearing_results_is_carried_
         for m in converse
         if m["role"] == "user"
         for part in m["content"]
-        if "toolResult" in part
-        and any("image" in block for block in part["toolResult"]["content"])
+        if "toolResult" in part and any("image" in block for block in part["toolResult"]["content"])
     ]
     assert image_owners == ["call_7"]
 
 
 @pytest.mark.asyncio
-async def test_identical_read_file_content_calls_all_execute_and_all_show_pixels(
-    _quiet_langfuse
-):
+async def test_identical_read_file_content_calls_all_execute_and_all_show_pixels(_quiet_langfuse):
     """The same read_file_content(file_id=X) twice with identical arguments,
     then once more with the incident's ``max_chars=9000`` cache-buster: every
     call EXECUTES, every result reaches the model with its pixels, and no
@@ -1303,7 +1214,12 @@ def test_file_recovery_guard_counts_pins_and_releases():
         )
 
     # A text result (no files when appended) never counts, whatever happens to it.
-    text = ChatMessage(role="tool", content="Content (complete, 12 characters):\nhello world!", tool_call_id="t0", name="read_file_content")
+    text = ChatMessage(
+        role="tool",
+        content="Content (complete, 12 characters):\nhello world!",
+        tool_call_id="t0",
+        name="read_file_content",
+    )
     guard.track(text, "notes.md")
     assert guard.observe([text]) == []
     assert guard.failures("notes.md") == 0
@@ -1370,12 +1286,18 @@ def test_emergency_prune_keeps_a_pinned_result_through_every_phase():
     messages = [
         ChatMessage(role="system", content="persona"),
         ChatMessage(role="user", content="task"),
-        ChatMessage(role="assistant", content="", tool_calls=[ToolCall(id="pin", name="read_file_content", arguments={"file_id": "abc"})]),
+        ChatMessage(
+            role="assistant",
+            content="",
+            tool_calls=[ToolCall(id="pin", name="read_file_content", arguments={"file_id": "abc"})],
+        ),
         pinned,
     ]
     for i in range(8):
         messages.append(
-            ChatMessage(role="assistant", content="", tool_calls=[ToolCall(id=f"c{i}", name="list_items", arguments={})])
+            ChatMessage(
+                role="assistant", content="", tool_calls=[ToolCall(id=f"c{i}", name="list_items", arguments={})]
+            )
         )
         messages.append(
             ChatMessage(role="tool", content=f"result {i} " + "y" * 3_000, tool_call_id=f"c{i}", name="list_items")
@@ -1428,18 +1350,28 @@ def test_emergency_prune_with_a_pin_still_drops_the_files_of_unpinned_long_resul
     messages = [
         ChatMessage(role="system", content="persona"),
         ChatMessage(role="user", content="task"),
-        ChatMessage(role="assistant", content="", tool_calls=[ToolCall(id="pin", name="read_file_content", arguments={"file_id": "pinned"})]),
+        ChatMessage(
+            role="assistant",
+            content="",
+            tool_calls=[ToolCall(id="pin", name="read_file_content", arguments={"file_id": "pinned"})],
+        ),
         pinned,
     ]
     for i in range(4):
         messages.append(
-            ChatMessage(role="assistant", content="", tool_calls=[ToolCall(id=f"c{i}", name="list_items", arguments={})])
+            ChatMessage(
+                role="assistant", content="", tool_calls=[ToolCall(id=f"c{i}", name="list_items", arguments={})]
+            )
         )
         messages.append(
             ChatMessage(role="tool", content=f"result {i} " + "y" * 3_000, tool_call_id=f"c{i}", name="list_items")
         )
     messages.append(
-        ChatMessage(role="assistant", content="", tool_calls=[ToolCall(id="u1", name="read_file_content", arguments={"file_id": "unpinned"})])
+        ChatMessage(
+            role="assistant",
+            content="",
+            tool_calls=[ToolCall(id="u1", name="read_file_content", arguments={"file_id": "unpinned"})],
+        )
     )
     messages.append(unpinned_long)
     messages.append(
@@ -1470,12 +1402,18 @@ def test_emergency_prune_without_keep_is_unchanged_for_unpinned_results():
     messages = [
         ChatMessage(role="system", content="persona"),
         ChatMessage(role="user", content="task"),
-        ChatMessage(role="assistant", content="", tool_calls=[ToolCall(id="old", name="read_file_content", arguments={"file_id": "abc"})]),
+        ChatMessage(
+            role="assistant",
+            content="",
+            tool_calls=[ToolCall(id="old", name="read_file_content", arguments={"file_id": "abc"})],
+        ),
         old,
     ]
     for i in range(6):
         messages.append(
-            ChatMessage(role="assistant", content="", tool_calls=[ToolCall(id=f"c{i}", name="list_items", arguments={})])
+            ChatMessage(
+                role="assistant", content="", tool_calls=[ToolCall(id=f"c{i}", name="list_items", arguments={})]
+            )
         )
         messages.append(
             ChatMessage(role="tool", content=f"result {i} " + "y" * 3_000, tool_call_id=f"c{i}", name="list_items")
@@ -1507,12 +1445,18 @@ def test_emergency_prune_keeps_a_pinned_result_when_the_system_prompt_must_shrin
     messages = [
         system,
         ChatMessage(role="user", content="task"),
-        ChatMessage(role="assistant", content="", tool_calls=[ToolCall(id="pin", name="read_file_content", arguments={"file_id": "pinned"})]),
+        ChatMessage(
+            role="assistant",
+            content="",
+            tool_calls=[ToolCall(id="pin", name="read_file_content", arguments={"file_id": "pinned"})],
+        ),
         pinned,
     ]
     for i in range(3):
         messages.append(
-            ChatMessage(role="assistant", content="", tool_calls=[ToolCall(id=f"c{i}", name="list_items", arguments={})])
+            ChatMessage(
+                role="assistant", content="", tool_calls=[ToolCall(id=f"c{i}", name="list_items", arguments={})]
+            )
         )
         messages.append(
             ChatMessage(role="tool", content=f"result {i} " + "y" * 3_000, tool_call_id=f"c{i}", name="list_items")
@@ -1538,9 +1482,7 @@ def test_emergency_prune_keeps_a_pinned_result_when_the_system_prompt_must_shrin
     # Phase 5 ran: the system prompt was head+tail-truncated (persona head
     # and policy tail kept, the middle elided), never below its floor.
     assert len(system.content) < 20_000
-    marker = re.search(
-        r"\n\[\S [\d,]+ chars elided to fit context budget \S\]\n", system.content
-    )
+    marker = re.search(r"\n\[\S [\d,]+ chars elided to fit context budget \S\]\n", system.content)
     assert marker is not None, system.content[:200]
     assert len(system.content) >= al._EMERGENCY_SYSTEM_MIN_KEEP
     # ... and that is what brought the transcript to budget with the pin
@@ -1560,9 +1502,7 @@ def test_emergency_prune_keeps_a_pinned_result_when_the_system_prompt_must_shrin
 
 
 @pytest.mark.asyncio
-async def test_forced_answer_synthesis_is_a_completed_request_the_guard_observes(
-    _quiet_langfuse, monkeypatch, caplog
-):
+async def test_forced_answer_synthesis_is_a_completed_request_the_guard_observes(_quiet_langfuse, monkeypatch, caplog):
     """The iteration cap can land right after a read_file_content result was
     appended: the forced-answer synthesis is then the request that shows it.
     It is a completed provider request like the in-loop ones, so the
@@ -1576,9 +1516,7 @@ async def test_forced_answer_synthesis_is_a_completed_request_the_guard_observes
     observed: list[list[tuple[str | None, bool]]] = []
 
     def _spy(self, messages):
-        observed.append(
-            [(m.tool_call_id, bool(m.files)) for m in messages if m.role == "tool"]
-        )
+        observed.append([(m.tool_call_id, bool(m.files)) for m in messages if m.role == "tool"])
         return original(self, messages)
 
     monkeypatch.setattr(al._FileRecoveryGuard, "observe", _spy)
@@ -1624,9 +1562,7 @@ async def test_forced_answer_synthesis_is_a_completed_request_the_guard_observes
 
 
 @pytest.mark.asyncio
-async def test_forced_answer_pixelless_answer_is_recorded_on_the_root_trace(
-    _quiet_langfuse, monkeypatch, caplog
-):
+async def test_forced_answer_pixelless_answer_is_recorded_on_the_root_trace(_quiet_langfuse, monkeypatch, caplog):
     """No iteration span is open when the backstop's synthesis completes, so a
     pixel-less answer observed there lands on the ROOT trace's metadata (the
     iteration span is where the in-loop ones go), tagged with the request
@@ -1636,9 +1572,7 @@ async def test_forced_answer_pixelless_answer_is_recorded_on_the_root_trace(
     predicate says."""
     caplog.set_level(logging.WARNING, logger=_GUARD_LOGGER)
     enriched: list[dict] = []
-    monkeypatch.setattr(
-        al, "_lf_enrich_trace_metadata", lambda _ctx, meta: enriched.append(meta)
-    )
+    monkeypatch.setattr(al, "_lf_enrich_trace_metadata", lambda _ctx, meta: enriched.append(meta))
     real_prune = al._prune_session_context
 
     def _faulty_prune(messages, max_session_chars=None, *, is_unseen=None):

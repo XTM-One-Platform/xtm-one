@@ -14,39 +14,24 @@ import inspect
 import uuid
 
 import pytest
-from fastapi import HTTPException
-
 from app.agents.opencti_pir_desk import PIR_DESK_AGENTS, TRIAGE_ANALYST
 from app.api.v1 import agents as agents_api
 from app.api.v1.schemas.agent import CreateAgentRequest, UpdateAgentRequest
 from app.models.agent import Agent
-from app.models.agent_copy import (
-    AGENT_BUNDLE_PORTABLE_FIELDS,
-    AGENT_CATALOG_CLONE_FIELDS,
-    AGENT_COPY_FIELDS,
-)
-from app.services import (
-    agent_chat,
-    assignment_engine,
-    evaluation_engine,
-    scheduled_work_item_runner,
-)
+from app.models.agent_copy import (AGENT_BUNDLE_PORTABLE_FIELDS,
+                                   AGENT_CATALOG_CLONE_FIELDS,
+                                   AGENT_COPY_FIELDS)
+from app.services import (agent_chat, assignment_engine, evaluation_engine,
+                          scheduled_work_item_runner)
 from app.services.builtin_tools import build_agent_builder_tool
 from app.services.integration_read_only import (
-    parse_integration_template_read_only,
-    read_only_integration_ids,
-    template_read_only_providers,
-    untemplated_read_only_providers,
-    withhold_write_tools,
-)
-from app.tools.base import (
-    TOOL_NOT_AVAILABLE_SENTINEL,
-    CallableToolExecutor,
-    CompositeToolExecutor,
-    ScopedToolExecutor,
-    ToolCall,
-    ToolDefinition,
-)
+    parse_integration_template_read_only, read_only_integration_ids,
+    template_read_only_providers, untemplated_read_only_providers,
+    withhold_write_tools)
+from app.tools.base import (TOOL_NOT_AVAILABLE_SENTINEL, CallableToolExecutor,
+                            CompositeToolExecutor, ScopedToolExecutor,
+                            ToolCall, ToolDefinition)
+from fastapi import HTTPException
 
 HUBSPOT_USER, HUBSPOT_OWN, SLACK = (str(uuid.uuid4()) for _ in range(3))
 
@@ -232,7 +217,9 @@ def test_the_rest_schemas_carry_and_normalize_the_field():
     assert CreateAgentRequest.model_validate(
         {"name": "x", "integration_template_bindings": ["hubspot"], "integration_template_read_only": [" HubSpot "]}
     ).integration_template_read_only == ["hubspot"]
-    assert UpdateAgentRequest.model_validate({"integration_template_read_only": []}).integration_template_read_only is None
+    assert (
+        UpdateAgentRequest.model_validate({"integration_template_read_only": []}).integration_template_read_only is None
+    )
     assert "integration_template_read_only" in agents_api._NULL_CLEARED_FIELDS
 
 
@@ -249,9 +236,7 @@ def test_create_and_update_agent_tools_take_the_field():
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "fields", [AGENT_COPY_FIELDS, AGENT_BUNDLE_PORTABLE_FIELDS, AGENT_CATALOG_CLONE_FIELDS]
-)
+@pytest.mark.parametrize("fields", [AGENT_COPY_FIELDS, AGENT_BUNDLE_PORTABLE_FIELDS, AGENT_CATALOG_CLONE_FIELDS])
 def test_every_copy_keeps_the_read_only_template_providers(fields):
     assert "integration_template_read_only" in fields
 

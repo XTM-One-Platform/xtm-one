@@ -22,34 +22,17 @@ import zlib
 
 import httpx
 import pytest
-
 from app.integrations import file_delivery
-from app.integrations.providers import (
-    anyrun,
-    crowdstrike,
-    cybersixgill,
-    databricks,
-    doppel,
-    flashpoint,
-    gti,
-    onepassword,
-    social_media,
-    tanium,
-    tenable,
-    threatq,
-    xdr,
-)
+from app.integrations.providers import (anyrun, crowdstrike, cybersixgill,
+                                        databricks, doppel, flashpoint, gti,
+                                        onepassword, social_media, tanium,
+                                        tenable, threatq, xdr)
 from app.services.content_safety import UNTRUSTED_HEADER, untrusted_block_spans
 from app.services.integration_tools import _SafeIntegrationExecutor
-from tests.integration_file_fakes import (
-    HOSTILE_FILE_NAMES,
-    RecordingPersist,
-    assert_name_only_inside,
-    call,
-    fake_api,
-    fenced_and_open,
-    file_context_with,
-)
+from tests.integration_file_fakes import (HOSTILE_FILE_NAMES, RecordingPersist,
+                                          assert_name_only_inside, call,
+                                          fake_api, fenced_and_open,
+                                          file_context_with)
 
 _PDF = b"%PDF-1.4 report"
 _PNG = b"\x89PNG\r\n\x1a\nfake"
@@ -80,12 +63,38 @@ def _one_entry_zip(body: bytes, *, method: int, crc: int, extra: bytes = b"") ->
     """A one-entry, encryption-flagged ZIP around an already sealed *body*."""
     name = b"sample.exe"
     local = struct.pack(
-        "<4s5H3L2H", b"PK\x03\x04", 20, 0x1, method, 0, 0x21, crc, len(body),
-        len(_MALWARE), len(name), len(extra),
+        "<4s5H3L2H",
+        b"PK\x03\x04",
+        20,
+        0x1,
+        method,
+        0,
+        0x21,
+        crc,
+        len(body),
+        len(_MALWARE),
+        len(name),
+        len(extra),
     )
     central = struct.pack(
-        "<4s6H3L5H2L", b"PK\x01\x02", 20, 20, 0x1, method, 0, 0x21, crc, len(body),
-        len(_MALWARE), len(name), len(extra), 0, 0, 0, 0, 0,
+        "<4s6H3L5H2L",
+        b"PK\x01\x02",
+        20,
+        20,
+        0x1,
+        method,
+        0,
+        0x21,
+        crc,
+        len(body),
+        len(_MALWARE),
+        len(name),
+        len(extra),
+        0,
+        0,
+        0,
+        0,
+        0,
     )
     head = local + name + extra + body
     directory = central + name + extra
@@ -499,9 +508,7 @@ _CS_REPORT = {
             "sha256": _SHA,
             "pcap_report_artifact_id": "art-pcap",
             "screenshots_artifact_ids": ["art-s1", "art-s2"],
-            "extracted_files": [
-                {"name": "drop.dll", "sha256": "ef" * 32, "file_available_to_download": True}
-            ],
+            "extracted_files": [{"name": "drop.dll", "sha256": "ef" * 32, "file_available_to_download": True}],
         }
     ],
 }
@@ -522,7 +529,14 @@ def _crowdstrike(request: httpx.Request) -> httpx.Response:
     if path == "/falconx/entities/submissions/v1":
         return httpx.Response(200, json={"resources": [{"id": "cid_sub", "state": "created"}]})
     if path == "/intel/entities/reports/v1":
-        return httpx.Response(200, json={"resources": [{"slug": "csa-1", "name": "APT", "url": "https://falcon.crowdstrike.com/intelligence/reports/csa-1"}]})
+        return httpx.Response(
+            200,
+            json={
+                "resources": [
+                    {"slug": "csa-1", "name": "APT", "url": "https://falcon.crowdstrike.com/intelligence/reports/csa-1"}
+                ]
+            },
+        )
     if path == "/intel/entities/report-files/v1":
         return httpx.Response(200, content=_PDF)
     return httpx.Response(404, json={})
@@ -613,9 +627,13 @@ _TR = f"{_TANIUM}/plugin/products/threat-response/api/v1"
 def _tanium(request: httpx.Request) -> httpx.Response:
     url = str(request.url).split("?")[0]
     if url == f"{_TR}/filedownload":
-        return httpx.Response(200, json={"fileEvidence": [{"uuid": "ev-1", "path": "C:\\evil.exe", "hostname": "pc1"}], "totalCount": 1})
+        return httpx.Response(
+            200, json={"fileEvidence": [{"uuid": "ev-1", "path": "C:\\evil.exe", "hostname": "pc1"}], "totalCount": 1}
+        )
     if url == f"{_TR}/filedownload/ev-1":
-        return httpx.Response(200, json={"evidence": {"uuid": "ev-1", "path": "C:\\evil.exe", "hostname": "pc1", "size": 10}})
+        return httpx.Response(
+            200, json={"evidence": {"uuid": "ev-1", "path": "C:\\evil.exe", "hostname": "pc1", "size": 10}}
+        )
     if url == f"{_TR}/filedownload/data/ev-1":
         return httpx.Response(200, content=_SEALED)
     if url == f"{_TR}/intels":
@@ -661,7 +679,21 @@ def _xdr(request: httpx.Request) -> httpx.Response:
     if path.endswith("/actions/file_retrieval_details/"):
         return httpx.Response(200, json={"reply": {"data": {"ep-1": _XDR_LINK}}})
     if path.endswith("/scripts/get_script_execution_results/"):
-        return httpx.Response(200, json={"reply": {"results": [{"endpoint_id": "ep-1", "execution_status": "COMPLETED", "standard_output": "ok", "retrieved_files": 2}]}})
+        return httpx.Response(
+            200,
+            json={
+                "reply": {
+                    "results": [
+                        {
+                            "endpoint_id": "ep-1",
+                            "execution_status": "COMPLETED",
+                            "standard_output": "ok",
+                            "retrieved_files": 2,
+                        }
+                    ]
+                }
+            },
+        )
     if path.endswith("/scripts/get_script_execution_results_files/"):
         return httpx.Response(200, json={"reply": {"data": "https://signed.example/files.zip"}})
     return httpx.Response(404, json={})
@@ -720,23 +752,51 @@ _TQ = "https://threatq.example"
 _TQ_TOKEN = f"{_TQ}||client||analyst@example.com||pw"
 
 
-def _threatq(
-    locked: bool = False, type_name: str = "Intelligence Report", name: str = "report.pdf", size: int = 10
-):
+def _threatq(locked: bool = False, type_name: str = "Intelligence Report", name: str = "report.pdf", size: int = 10):
     def responder(request: httpx.Request) -> httpx.Response:
         path = request.url.path
         if path == "/api/attachments/5":
-            return httpx.Response(200, json={"data": {"id": 5, "name": name, "malware_locked": 1 if locked else 0, "file_size": size, "type": {"name": type_name}}})
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "id": 5,
+                        "name": name,
+                        "malware_locked": 1 if locked else 0,
+                        "file_size": size,
+                        "type": {"name": type_name},
+                    }
+                },
+            )
         if path == "/api/attachments/5/download":
-            return httpx.Response(200, content=_PDF if "Malware" not in type_name else _UNSEALED, headers={"content-type": "application/pdf"})
+            return httpx.Response(
+                200,
+                content=_PDF if "Malware" not in type_name else _UNSEALED,
+                headers={"content-type": "application/pdf"},
+            )
         if path == "/api/attachments/types":
-            return httpx.Response(200, json={"data": [{"id": 3, "name": "Intelligence Report"}, {"id": 4, "name": "Malware Sample"}]})
+            return httpx.Response(
+                200, json={"data": [{"id": 3, "name": "Intelligence Report"}, {"id": 4, "name": "Malware Sample"}]}
+            )
         if path == "/api/attachments/upload":
             return httpx.Response(200, json={})
         if path == "/api/attachments" and request.method == "POST":
             return httpx.Response(201, json={"data": {"id": 9}})
         if path == "/api/exporters/4":
-            return httpx.Response(200, json={"data": {"id": 4, "name": "fqdn feed", "url": "hash123", "config": [{"name": "Token", "value": "feedtok"}, {"name": "ContentType", "value": "text/plain"}]}})
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "id": 4,
+                        "name": "fqdn feed",
+                        "url": "hash123",
+                        "config": [
+                            {"name": "Token", "value": "feedtok"},
+                            {"name": "ContentType", "value": "text/plain"},
+                        ],
+                    }
+                },
+            )
         if path == "/api/export/hash123":
             return httpx.Response(200, content=b"evil.test\nbad.test\n")
         return httpx.Response(404, json={})
@@ -889,7 +949,12 @@ def _gti(request: httpx.Request) -> httpx.Response:
     if url == f"{_VT}/collections/report--1/download/csv":
         return httpx.Response(200, content=b"type,value\ndomain,evil.test")
     if url == f"{_VT}/dtm/alerts/al-1/attachments" and request.method == "GET":
-        return httpx.Response(200, json={"attachments": [{"id": "at-1", "name": "shot.png", "content_type": "image/png", "filesize_bytes": 8}]})
+        return httpx.Response(
+            200,
+            json={
+                "attachments": [{"id": "at-1", "name": "shot.png", "content_type": "image/png", "filesize_bytes": 8}]
+            },
+        )
     if url == f"{_VT}/dtm/alerts/al-1/attachments/at-1/download":
         return httpx.Response(200, content=_PNG)
     if url == f"{_VT}/dtm/alerts/al-1/attachments" and request.method == "POST":
@@ -993,7 +1058,14 @@ _DOPPEL_TOKEN = "https://api.doppel.com||org-key||||ACM"
 def _doppel(screenshot_url: str, body: bytes = _PNG, status: int = 200, headers=None):
     def responder(request: httpx.Request) -> httpx.Response:
         if request.url.host == "api.doppel.com":
-            return httpx.Response(200, json={"id": "ACM-1", "screenshot_url": screenshot_url, "doppel_link": "https://app.doppel.com/alerts/ACM-1"})
+            return httpx.Response(
+                200,
+                json={
+                    "id": "ACM-1",
+                    "screenshot_url": screenshot_url,
+                    "doppel_link": "https://app.doppel.com/alerts/ACM-1",
+                },
+            )
         return httpx.Response(status, content=body, headers=headers or {"content-type": "application/octet-stream"})
 
     return responder
@@ -1033,7 +1105,10 @@ async def test_doppel_screenshot_follows_a_storage_redirect_on_a_public_host(pub
     ("responder", "reason"),
     [
         (_doppel("https://metadata.internal/latest"), "private or non-routable"),
-        (_doppel("https://signed.example/shot", b"", 302, {"location": "https://metadata.internal/"}), "private or non-routable"),
+        (
+            _doppel("https://signed.example/shot", b"", 302, {"location": "https://metadata.internal/"}),
+            "private or non-routable",
+        ),
         (_doppel("http://signed.example/shot"), "no HTTPS link"),
         (_doppel("https://signed.example/shot", b"<html>internal page</html>"), "other than a PNG"),
     ],
@@ -1071,7 +1146,9 @@ def _databricks(request: httpx.Request) -> httpx.Response:
     if path == "/api/2.0/workspace/export":
         return httpx.Response(200, json={"content": base64.b64encode(b"print(1)").decode(), "file_type": "py"})
     if path == "/api/2.0/workspace/list":
-        return httpx.Response(200, json={"objects": [{"path": "/Users/me/nb", "object_type": "NOTEBOOK", "language": "PYTHON"}]})
+        return httpx.Response(
+            200, json={"objects": [{"path": "/Users/me/nb", "object_type": "NOTEBOOK", "language": "PYTHON"}]}
+        )
     if path == "/api/2.0/dbfs/create":
         return httpx.Response(200, json={"handle": 11})
     if path in ("/api/2.0/dbfs/add-block", "/api/2.0/dbfs/close", "/api/2.0/workspace/import"):
@@ -1207,9 +1284,7 @@ async def test_cybersixgill_report_html_is_stored_whole(monkeypatch):
     monkeypatch.setattr(cybersixgill, "set_cached_app_token", lambda *_a: None)
     html = b"<html><body>" + b"x" * 9000 + b"</body></html>"
     persist = RecordingPersist()
-    executor = _executor(
-        cybersixgill.build_tools, "https://api.cybersixgill.com||client||||secret", persist
-    )
+    executor = _executor(cybersixgill.build_tools, "https://api.cybersixgill.com||client||||secret", persist)
     with fake_api(lambda r: httpx.Response(200, content=html, headers={"content-type": "text/html"})):
         result = await call(executor, "get_cybersixgill_report_html", report_id="r-1")
     _stored(result, persist, html)
@@ -1256,7 +1331,21 @@ def _flashpoint(media: bytes, content_type: str):
     def responder(request: httpx.Request) -> httpx.Response:
         path = request.url.path
         if path == "/sources/v2/communities/doc-1":
-            return httpx.Response(200, json={"id": "doc-1", "message": "hi", "media_v2": [{"file_name": "leak.png", "media_type": "image", "sha1": "aa", "storage_uri": "gs://fp/leak.png"}]})
+            return httpx.Response(
+                200,
+                json={
+                    "id": "doc-1",
+                    "message": "hi",
+                    "media_v2": [
+                        {
+                            "file_name": "leak.png",
+                            "media_type": "image",
+                            "sha1": "aa",
+                            "storage_uri": "gs://fp/leak.png",
+                        }
+                    ],
+                },
+            )
         if path == "/sources/v1/media":
             return httpx.Response(200, content=media, headers={"content-type": content_type})
         return httpx.Response(404, json={})
@@ -1362,7 +1451,12 @@ def _tenable(request: httpx.Request) -> httpx.Response:
     if path == "/vulns/export/exp-1/status":
         return httpx.Response(200, json={"status": "FINISHED", "chunks_available": [1]})
     if path == "/vulns/export/exp-1/chunks/1":
-        return httpx.Response(200, json=[{"asset": {"hostname": "web-01"}, "plugin": {"id": 9, "name": "RCE", "severity": 4}, "state": "OPEN"}])
+        return httpx.Response(
+            200,
+            json=[
+                {"asset": {"hostname": "web-01"}, "plugin": {"id": 9, "name": "RCE", "severity": 4}, "state": "OPEN"}
+            ],
+        )
     return httpx.Response(404, json={})
 
 

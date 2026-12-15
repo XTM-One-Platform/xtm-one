@@ -17,35 +17,30 @@ import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import app.api.oauth_callbacks as callbacks
 import httpx
 import pytest
-
-import app.api.oauth_callbacks as callbacks
 from app.api.v1 import integrations as integrations_api
 from app.core.config import settings
 from app.core.security import decrypt_value, encrypt_value
 from app.integrations import service_token_exchange
-from app.integrations.service_token_exchange import (
-    read_service_token_answer,
-    redeem_code,
-    validate_oauth_exchange,
-)
+from app.integrations.service_token_exchange import (read_service_token_answer,
+                                                     redeem_code,
+                                                     validate_oauth_exchange)
 from app.integrations.token_endpoint import TokenEndpointRefusedError
-from app.models.custom_integration_definition import CustomIntegrationDefinition
+from app.models.custom_integration_definition import \
+    CustomIntegrationDefinition
 from app.models.integration import Integration
 from app.models.user import User
 from app.services import integration_tools, token_refresh
 from app.services.declarative_http_executor import validate_execution_spec
 from app.services.integration_bundle_manager import (
-    build_integration_bundle_zip,
-    parse_integration_bundle_zip,
-)
-from app.services.token_refresh import (
-    _TRANSIENT_FAIL_COOLDOWN,
-    MalformedTokenAnswerError,
-    refresh_cooldown_key,
-)
-from tests.integration_credential_fakes import OWNER_ID, FakeSession, make_integration
+    build_integration_bundle_zip, parse_integration_bundle_zip)
+from app.services.token_refresh import (_TRANSIENT_FAIL_COOLDOWN,
+                                        MalformedTokenAnswerError,
+                                        refresh_cooldown_key)
+from tests.integration_credential_fakes import (OWNER_ID, FakeSession,
+                                                make_integration)
 
 _REAL_ASYNC_CLIENT = httpx.AsyncClient
 _BASE = "https://sm.example"
@@ -249,17 +244,14 @@ def test_a_bundle_test_connection_auth_follows_the_tool_auth_rules():
         build_integration_bundle_zip(_metadata(test_connection=test_connection))
 
     assert str(excinfo.value) == (
-        "test_connection.auth.header must be a valid HTTP header name "
-        "(RFC 9110 token characters only)."
+        "test_connection.auth.header must be a valid HTTP header name (RFC 9110 token characters only)."
     )
 
 
 def test_a_valid_test_connection_auth_is_kept():
     test_connection = {"mode": "http", "path": "/api/region/", "method": "GET", "auth": {"type": "bearer"}}
 
-    parsed = parse_integration_bundle_zip(
-        build_integration_bundle_zip(_metadata(test_connection=test_connection))
-    )
+    parsed = parse_integration_bundle_zip(build_integration_bundle_zip(_metadata(test_connection=test_connection)))
 
     assert parsed.metadata_raw["test_connection"]["auth"] == {"type": "bearer"}
 
@@ -329,9 +321,7 @@ def test_the_builder_refuses_an_invalid_oauth_exchange_before_writing_the_zip(mo
 def test_a_nested_access_field_is_read():
     spec = {**_SPEC, "access_field": "tokens.access"}
 
-    assert read_service_token_answer(spec, _answer(json={"tokens": {"access": "a"}})) == {
-        "access_token": "a"
-    }
+    assert read_service_token_answer(spec, _answer(json={"tokens": {"access": "a"}})) == {"access_token": "a"}
 
 
 @pytest.mark.parametrize(
@@ -414,9 +404,7 @@ async def test_no_base_url_sends_nothing():
 @pytest.mark.asyncio
 async def test_a_metadata_endpoint_base_url_is_refused_before_the_code_leaves():
     service = _Service(_answer(json={"access": "a"}))
-    integration = _sm_integration(
-        extra_config_enc=encrypt_value(json.dumps({"base_url": "http://169.254.169.254"}))
-    )
+    integration = _sm_integration(extra_config_enc=encrypt_value(json.dumps({"base_url": "http://169.254.169.254"})))
 
     with _served_by(service), pytest.raises(TokenEndpointRefusedError):
         await redeem_code(_SPEC, integration, "c", redirect_uri="https://x/cb")
@@ -752,20 +740,17 @@ async def test_the_inline_refresh_reads_the_bundle_exchange(metadata, expected):
     [
         pytest.param(
             {"auth": {"type": "header", "header": "X-Key\n"}},
-            "tools[0].execution.auth.header must be a valid HTTP header name "
-            "(RFC 9110 token characters only).",
+            "tools[0].execution.auth.header must be a valid HTTP header name (RFC 9110 token characters only).",
             id="header_name",
         ),
         pytest.param(
             {"auth": {"type": "header", "prefix": "Token\n"}},
-            "tools[0].execution.auth.prefix must be a printable-ASCII string "
-            "(no control characters).",
+            "tools[0].execution.auth.prefix must be a printable-ASCII string (no control characters).",
             id="header_prefix",
         ),
         pytest.param(
             {"method": "POST", "content_type": "application/json\n"},
-            "tools[0].execution.content_type must be a printable-ASCII JSON "
-            "media type (no control characters).",
+            "tools[0].execution.content_type must be a printable-ASCII JSON media type (no control characters).",
             id="content_type",
         ),
     ],
@@ -796,9 +781,7 @@ async def test_the_probe_refuses_a_persisted_header_with_a_trailing_newline():
         api_key_enc=encrypt_value("key"),
         extra_config_enc=encrypt_value(json.dumps({"base_url": _BASE})),
     )
-    db = _ProbeDb(
-        {"mode": "http", "path": "/health", "method": "GET", "auth": {"type": "header", "header": "X-Key\n"}}
-    )
+    db = _ProbeDb({"mode": "http", "path": "/health", "method": "GET", "auth": {"type": "header", "header": "X-Key\n"}})
     no_request = MagicMock(side_effect=AssertionError("the probe must not send a request"))
 
     with patch("httpx.AsyncClient", no_request):
@@ -962,9 +945,7 @@ async def _inline(service: _Service, row, **extra):
     with ExitStack() as stack:
         for p in _inline_patches(service, **extra):
             stack.enter_context(p)
-        return await integration_tools._do_inline_refresh(
-            db, row, AsyncMock(return_value=True), service_exchange=_SPEC
-        )
+        return await integration_tools._do_inline_refresh(db, row, AsyncMock(return_value=True), service_exchange=_SPEC)
 
 
 @pytest.mark.parametrize("status", [401, 403])

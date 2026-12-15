@@ -11,7 +11,6 @@ from unittest.mock import MagicMock, patch
 
 import httpx
 import pytest
-
 from app.integrations.providers.github import build_tools, pr_states
 from app.integrations.providers.github.checks import classify_ci
 
@@ -79,7 +78,9 @@ async def test_one_line_per_pull_request_with_verdict_counts_and_threads():
     fake = FakeGraphQL(
         {
             7: _pr(7, checks=[("SUCCESS", 30), ("SKIPPED", 1), ("COMPLETED", 31)], threads=[True]),
-            8: _pr(8, draft=True, merge="UNSTABLE", checks=[("SUCCESS", 19), ("IN_PROGRESS", 12)], threads=[False, True]),
+            8: _pr(
+                8, draft=True, merge="UNSTABLE", checks=[("SUCCESS", 19), ("IN_PROGRESS", 12)], threads=[False, True]
+            ),
             9: _pr(9, merge="BLOCKED", checks=[("SUCCESS", 5), ("FAILURE", 1), ("QUEUED", 2)], statuses=[("ERROR", 1)]),
         }
     )
@@ -258,7 +259,9 @@ async def test_numbers_are_batched_by_ten_and_a_failed_batch_does_not_hide_the_o
     assert len(fake.queries) == 3
     lines = result.splitlines()
     assert lines[0] == "Pull requests of acme/app (25):"
-    assert any(line.startswith("#11, #12, #13, #14") and "not read (Error: GitHub GraphQL error" in line for line in lines)
+    assert any(
+        line.startswith("#11, #12, #13, #14") and "not read (Error: GitHub GraphQL error" in line for line in lines
+    )
     assert sum(1 for line in lines if "checks success" in line) == 15
 
 

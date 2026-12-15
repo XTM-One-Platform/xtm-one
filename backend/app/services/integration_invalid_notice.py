@@ -86,9 +86,8 @@ async def _agent_owner_id(db: Any, agent_id: Any) -> str | None:
         return None
     import uuid
 
-    from sqlalchemy import select
-
     from app.models.agent import Agent
+    from sqlalchemy import select
 
     try:
         parsed = uuid.UUID(str(agent_id))

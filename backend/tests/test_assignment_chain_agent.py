@@ -13,9 +13,8 @@ import uuid
 from pathlib import Path
 from types import SimpleNamespace
 
-import pytest
-
 import app.services.assignment_engine as engine
+import pytest
 
 
 def _agent(**over) -> SimpleNamespace:

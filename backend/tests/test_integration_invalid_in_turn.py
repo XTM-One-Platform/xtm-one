@@ -15,20 +15,14 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-
 from app.core.security import encrypt_value
 from app.services import integration_invalid_notice as notice
 from app.services import integration_tools as it
 from app.services.integration_credentials import (
-    INTEGRATION_INVALID_REASON,
-    INTEGRATION_NOT_CONNECTED_REASON,
-    format_invalid_integration_prompt_note,
-    format_unshared_oauth_prompt_note,
-    invalid_config_binding,
-    not_connected_binding,
-    unavailable_integration_reasons,
-    unavailable_integrations_notice,
-)
+    INTEGRATION_INVALID_REASON, INTEGRATION_NOT_CONNECTED_REASON,
+    format_invalid_integration_prompt_note, format_unshared_oauth_prompt_note,
+    invalid_config_binding, not_connected_binding,
+    unavailable_integration_reasons, unavailable_integrations_notice)
 
 
 def _integration(provider: str, extra: dict, name: str = "Ops WhatsApp") -> SimpleNamespace:

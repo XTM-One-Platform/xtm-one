@@ -57,7 +57,8 @@ import contextlib
 import hashlib
 import json
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
+from collections.abc import (AsyncIterator, Awaitable, Callable, Iterator,
+                             Mapping)
 from contextvars import ContextVar
 from typing import Any
 
@@ -231,8 +232,12 @@ async def _edited_since(workspace: Any, run_id: str, checkout: str) -> bool:
 def rebase_key(checkout: str, ref: str, on_conflict: str) -> str:
     """The job key of a background ``sandbox_checkout_rebase`` call: its checkout, ref and conflict mode."""
     text = json.dumps(
-        {"tool": REBASE, "checkout": str(checkout or "").strip().strip("/"), "ref": str(ref or "").strip(),
-         "on_conflict": str(on_conflict or "").strip()},
+        {
+            "tool": REBASE,
+            "checkout": str(checkout or "").strip().strip("/"),
+            "ref": str(ref or "").strip(),
+            "on_conflict": str(on_conflict or "").strip(),
+        },
         sort_keys=True,
     )
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:32]
@@ -259,7 +264,9 @@ async def _put_job(workspace: Any, key: str, fields: Mapping[str, Any], *, run_i
     await workspace.update_kernel_state(change)
 
 
-def rebase_job(state: Mapping[str, Any] | None, *, key: str | None = None, run_id: str | None = None) -> dict[str, Any] | None:
+def rebase_job(
+    state: Mapping[str, Any] | None, *, key: str | None = None, run_id: str | None = None
+) -> dict[str, Any] | None:
     """The rebase job under *key*, or the one whose run is *run_id*, in a ``kernel_state``."""
     ledger = (state or {}).get(JOBS) or {}
     if key is not None:
@@ -308,7 +315,9 @@ async def rebase_running(
     """
     now = time.time()
     await _put_job(
-        workspace, key, {"tool": REBASE, "run_id": run_id, "label": label, "status": "running", "at": now, "heartbeat": now}
+        workspace,
+        key,
+        {"tool": REBASE, "run_id": run_id, "label": label, "status": "running", "at": now, "heartbeat": now},
     )
 
     async def run() -> tuple[str, bool]:
@@ -317,7 +326,12 @@ async def rebase_running(
                 text, is_error = await work()
         except Exception as exc:  # the job's answer, never a lost task
             text, is_error = f"the rebase failed: {type(exc).__name__}: {exc}", True
-        ended = {"status": "ended", "answer": text[:MAX_SAVED_ANSWER], "is_error": bool(is_error), "ended_at": time.time()}
+        ended = {
+            "status": "ended",
+            "answer": text[:MAX_SAVED_ANSWER],
+            "is_error": bool(is_error),
+            "ended_at": time.time(),
+        }
         with contextlib.suppress(Exception):
             await _put_job(workspace, key, ended, run_id=run_id)
         return text, is_error
@@ -364,7 +378,9 @@ async def rebase_landed(workspace: Any, arguments: Mapping[str, Any] | None) -> 
     args = arguments if isinstance(arguments, Mapping) else {}
     if str(args.get("run_id") or "").strip() or not str(args.get("ref") or "").strip():
         return False
-    key = rebase_key(str(args.get("checkout") or ""), str(args.get("ref") or ""), str(args.get("on_conflict") or "markers"))
+    key = rebase_key(
+        str(args.get("checkout") or ""), str(args.get("ref") or ""), str(args.get("on_conflict") or "markers")
+    )
     job = rebase_job(await workspace.latest_kernel_state(), key=key)
     if job is None or job.get("status") != "ended" or job.get("is_error"):
         return False

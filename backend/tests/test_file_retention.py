@@ -17,25 +17,15 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from fastapi import HTTPException
-
 from app.llm.base import FileRef
 from app.services import file_retention
-from app.services.file_retention import (
-    BY_KEY,
-    CATEGORIES,
-    DELETED_ADMIN,
-    DELETED_RETENTION,
-    MAX_DAYS,
-    RetentionLockedError,
-    category_of,
-    cutoff,
-    deleted_notice,
-    expires_at,
-    gone_detail,
-    policy_of,
-    raise_if_deleted,
-)
+from app.services.file_retention import (BY_KEY, CATEGORIES, DELETED_ADMIN,
+                                         DELETED_RETENTION, MAX_DAYS,
+                                         RetentionLockedError, category_of,
+                                         cutoff, deleted_notice, expires_at,
+                                         gone_detail, policy_of,
+                                         raise_if_deleted)
+from fastapi import HTTPException
 
 NOW = datetime(2026, 11, 19, 12, 0, tzinfo=UTC)
 
@@ -264,7 +254,8 @@ def test_a_tombstone_file_ref_carries_its_notice():
 
 @pytest.mark.asyncio
 async def test_reading_a_deleted_file_raises_the_notice_never_a_storage_error():
-    from app.services.file_storage import FileDeletedError, FileNotFoundInStorageError
+    from app.services.file_storage import (FileDeletedError,
+                                           FileNotFoundInStorageError)
     from app.tools.base import FileContext
 
     ref = FileRef.from_attachment(_row(deleted_at=NOW, deleted_reason=DELETED_RETENTION))

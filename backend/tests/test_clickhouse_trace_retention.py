@@ -5,20 +5,14 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 import pytest
-
 from app.core.config import settings
-from app.services.trace_storage import (
-    _ch_datetime_literal,
-    purge_cutoff,
-    purge_expired_clickhouse_traces,
-    sync_clickhouse_trace_retention,
-)
-from app.services.tracing.clickhouse_client import (
-    TTL_BACKSTOP_MARGIN_DAYS,
-    HTTPClickHouseClient,
-    trace_ttl_expression,
-    ttl_expiry_days,
-)
+from app.services.trace_storage import (_ch_datetime_literal, purge_cutoff,
+                                        purge_expired_clickhouse_traces,
+                                        sync_clickhouse_trace_retention)
+from app.services.tracing.clickhouse_client import (TTL_BACKSTOP_MARGIN_DAYS,
+                                                    HTTPClickHouseClient,
+                                                    trace_ttl_expression,
+                                                    ttl_expiry_days)
 
 
 def _client() -> HTTPClickHouseClient:
@@ -155,8 +149,7 @@ async def test_matching_ttl_is_not_re_altered(monkeypatch: pytest.MonkeyPatch):
                 f"TTL toStartOfDay(started_at) + toIntervalDay({expiry})"
             ),
             "llm_scores": (
-                "MergeTree ORDER BY (trace_id, created_at, id) "
-                f"TTL toStartOfDay(created_at) + toIntervalDay({expiry})"
+                f"MergeTree ORDER BY (trace_id, created_at, id) TTL toStartOfDay(created_at) + toIntervalDay({expiry})"
             ),
         },
     )
@@ -355,9 +348,7 @@ async def test_sweep_deletes_rows_then_their_offloaded_objects(
     purged = await purge_expired_clickhouse_traces(90, client_factory=lambda: client)
 
     assert purged == 2
-    assert _captured_object_deletes == [
-        ["traces/abc/trace/input.json", "traces/abc/span-1/output.json"]
-    ]
+    assert _captured_object_deletes == [["traces/abc/trace/input.json", "traces/abc/span-1/output.json"]]
 
     # Pointers were read before any row was deleted.
     enumeration = [q for q in client.queries if "object_name" in q]
@@ -382,9 +373,7 @@ async def test_sweep_deletes_rows_then_their_offloaded_objects(
 
 
 @pytest.mark.asyncio
-async def test_sweep_is_bounded_to_a_day_budget_per_run(
-    _clickhouse_provider, _captured_object_deletes
-):
+async def test_sweep_is_bounded_to_a_day_budget_per_run(_clickhouse_provider, _captured_object_deletes):
     # Dropping retention from 365 to 7 expires ~358 days at once. One run takes a
     # bounded slice of that backlog; the rest waits for the next tick rather than
     # deleting a year of objects one HTTP call at a time inside one tick.
@@ -400,25 +389,19 @@ async def test_sweep_is_bounded_to_a_day_budget_per_run(
         datetime.min.time(),
         tzinfo=UTC,
     )
-    assert {sql.split("started_at < ")[1] for sql, _ in client.statements} == {
-        _ch_datetime_literal(expected_end)
-    }
+    assert {sql.split("started_at < ")[1] for sql, _ in client.statements} == {_ch_datetime_literal(expected_end)}
     assert expected_end < purge_cutoff(7)  # backlog remains, for the next run
 
 
 @pytest.mark.asyncio
-async def test_sweep_does_nothing_when_nothing_is_expired(
-    _clickhouse_provider, _captured_object_deletes
-):
+async def test_sweep_does_nothing_when_nothing_is_expired(_clickhouse_provider, _captured_object_deletes):
     # An empty table answers min(started_at) with the DateTime zero value, not
     # NULL - purging "everything before 1970 + 31 days" would be a no-op mutation
     # on every tick.
     for earliest in ("1970-01-01 00:00:00.000", None, datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S.000")):
         client = _SweepClient(earliest=earliest)
 
-        purged = await purge_expired_clickhouse_traces(
-            90, client_factory=lambda bound=client: bound
-        )
+        purged = await purge_expired_clickhouse_traces(90, client_factory=lambda bound=client: bound)
 
         assert purged == 0
         assert client.statements == []
@@ -427,9 +410,7 @@ async def test_sweep_does_nothing_when_nothing_is_expired(
 
 
 @pytest.mark.asyncio
-async def test_sweep_leaves_objects_alone_when_the_row_deletion_fails(
-    _clickhouse_provider, _captured_object_deletes
-):
+async def test_sweep_leaves_objects_alone_when_the_row_deletion_fails(_clickhouse_provider, _captured_object_deletes):
     # Fail open: the rows still point at every object, so a failure defers the
     # purge to the next tick instead of orphaning anything.
     client = _SweepClient(object_names=["traces/abc/trace/input.json"], delete_fails=True)
@@ -441,9 +422,7 @@ async def test_sweep_leaves_objects_alone_when_the_row_deletion_fails(
 
 
 @pytest.mark.asyncio
-async def test_sweep_is_a_noop_under_the_postgres_provider(
-    monkeypatch: pytest.MonkeyPatch, _captured_object_deletes
-):
+async def test_sweep_is_a_noop_under_the_postgres_provider(monkeypatch: pytest.MonkeyPatch, _captured_object_deletes):
     monkeypatch.setattr(settings, "tracing_store_provider", "postgres")
     client = _SweepClient()
 

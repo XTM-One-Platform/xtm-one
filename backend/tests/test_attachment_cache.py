@@ -21,28 +21,21 @@ import threading
 from types import SimpleNamespace
 
 import pytest
-from PIL import Image
-
 from app.core.parse_offload import IMAGE_THREAD_NAME_PREFIX, get_parse_executor
-from app.llm import attachment_cache, file_resolver
+from app.llm import attachment_cache
 from app.llm import base as llm_base
+from app.llm import file_resolver
 from app.llm.anthropic_provider import AnthropicProvider
-from app.llm.base import (
-    IMAGE_DETAIL_HIGH,
-    ChatMessage,
-    FileRef,
-    prepare_base64_image_for_llm,
-    prepare_base64_image_for_llm_async,
-    prepare_image_bytes_for_llm,
-    prepare_image_bytes_for_llm_async,
-)
-from app.llm.file_resolver import (
-    FallbackText,
-    NativeFile,
-    prepare_tool_result_attachments,
-    resolve_payload_files,
-)
+from app.llm.base import (IMAGE_DETAIL_HIGH, ChatMessage, FileRef,
+                          prepare_base64_image_for_llm,
+                          prepare_base64_image_for_llm_async,
+                          prepare_image_bytes_for_llm,
+                          prepare_image_bytes_for_llm_async)
+from app.llm.file_resolver import (FallbackText, NativeFile,
+                                   prepare_tool_result_attachments,
+                                   resolve_payload_files)
 from app.services import file_storage as file_storage_module
+from PIL import Image
 
 
 def _png(width: int = 64, height: int = 48, color: tuple[int, int, int] = (15, 188, 255)) -> bytes:

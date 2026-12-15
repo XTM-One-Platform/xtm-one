@@ -11,7 +11,8 @@ from __future__ import annotations
 import dataclasses
 
 from app.models.video_studio import JOB_READY
-from app.services.video_studio import insert_legibility, perceptual, quality, render_checks, timeline
+from app.services.video_studio import (insert_legibility, perceptual, quality,
+                                       render_checks, timeline)
 from app.services.video_studio.insert_legibility import Legibility, TextSize
 from app.services.video_studio.spec import parse_video_spec
 

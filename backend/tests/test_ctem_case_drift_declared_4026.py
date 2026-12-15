@@ -9,18 +9,18 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any, cast
 
-import pytest
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
-from app.models.ctem_case import RESOLUTION_KINDS, CtemCase, CtemCaseEvent, CtemCaseIssue
+import pytest
+from app.models.ctem_case import (RESOLUTION_KINDS, CtemCase, CtemCaseEvent,
+                                  CtemCaseIssue)
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.services import ctem_attack_surface as surface
 from app.services import ctem_case_asset_retire as retire
 from app.services import ctem_case_drift_declared as drift
 from app.services import ctem_case_loop as loop
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 NOW = datetime(2026, 12, 6, 6, 0, tzinfo=UTC)
 #: A session double for the pure paths: the inventory read is stubbed, nothing touches the database.

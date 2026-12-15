@@ -17,14 +17,13 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-from openai.types.chat import ChatCompletion
-
 from app.llm.base import ChatMessage
 from app.llm.openai_compat import OpenAICompatibleProvider
 from app.llm.openai_provider import OpenAIProvider
 from app.llm.xai_provider import XAIProvider
 from app.services.tracing.cost_calculator import ModelPrice
 from app.tools.run_budget import RunBudget
+from openai.types.chat import ChatCompletion
 
 
 def _completion(usage: dict | None) -> ChatCompletion:
@@ -75,9 +74,7 @@ def _price() -> ModelPrice:
 _XAI_USAGE = {"prompt_tokens": 32, "completion_tokens": 9, "total_tokens": 135}
 
 
-@pytest.mark.parametrize(
-    "provider_cls", [OpenAIProvider, OpenAICompatibleProvider, XAIProvider]
-)
+@pytest.mark.parametrize("provider_cls", [OpenAIProvider, OpenAICompatibleProvider, XAIProvider])
 async def test_chat_keeps_the_reported_total(provider_cls):
     provider = provider_cls(api_key="test-key")
     _serve(provider, _completion(_XAI_USAGE))
@@ -112,9 +109,7 @@ async def test_xai_reasoning_tokens_reach_the_budget_without_streaming():
 
     assert budget.spent_tokens == 135
     # 32 in @ $3 + 9 out @ $15, plus the 94 reasoning tokens at $15 per 1M.
-    assert budget.spent_cost_usd == (
-        Decimal(32 * 3) + Decimal(9 * 15) + Decimal(94 * 15)
-    ) / Decimal(1_000_000)
+    assert budget.spent_cost_usd == (Decimal(32 * 3) + Decimal(9 * 15) + Decimal(94 * 15)) / Decimal(1_000_000)
 
 
 async def test_a_response_without_a_total_keeps_the_old_shape():

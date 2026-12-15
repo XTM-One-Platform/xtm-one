@@ -15,19 +15,16 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
-import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.api.v1 import agents as agents_api
 from app.models.agent import Agent
 from app.models.custom_tool import CustomTool
 from app.models.group import Group, GroupMember
 from app.models.user import User
 from app.services.integration_credentials import (
-    PIPELINE_CUSTOM_TOOL_NOT_VISIBLE_DETAIL,
-    pipeline_refs_refusal,
-)
+    PIPELINE_CUSTOM_TOOL_NOT_VISIBLE_DETAIL, pipeline_refs_refusal)
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]

@@ -42,7 +42,8 @@ from app.core.utils import format_exception_message
 from app.llm.base import ChatMessage
 from app.llm.cut_answers import chat_retrying_a_cut
 from app.models.presentation import COMMENT_MAX_CHARS
-from app.services.presentation_comments import slide_position, slide_title_of, whole_noun
+from app.services.presentation_comments import (slide_position, slide_title_of,
+                                                whole_noun)
 from app.services.presentation_spec import unit_noun
 
 logger = logging.getLogger(__name__)
@@ -231,6 +232,7 @@ async def draft_comment(
         current_text=current_text,
         thread=thread,
     )
+
     async def _draft(max_tokens: int):
         return await llm.chat(messages, model=model, temperature=0.7, max_tokens=max_tokens)
 

@@ -13,11 +13,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from fastapi import HTTPException
-
 from app.services import decision_cards as cards
 from app.services import teams_link_cards
 from app.services.channel_notices import notice
+from fastapi import HTTPException
 
 ROW_ID = uuid.UUID("5f0c2a1e-3b4d-4e5f-8a9b-0c1d2e3f4a5b")
 SOURCE_ID = uuid.UUID("0b8e6f8c-2d5c-4c55-9a51-8a3c1d2e3f40")

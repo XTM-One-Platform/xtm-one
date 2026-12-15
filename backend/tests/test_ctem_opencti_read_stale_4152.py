@@ -7,7 +7,6 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_source as source
 

@@ -19,14 +19,13 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-from sqlalchemy.dialects import postgresql
-
 from app.api import deps
 from app.api.deps import require_agentic_ai
 from app.api.v1 import assignments as assignments_api
 from app.core.database import get_db
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from sqlalchemy.dialects import postgresql
 
 
 class _ScalarsResult:
@@ -158,9 +157,7 @@ def seeded(monkeypatch):
         _RowsResult([(str(run_a2), due_now)]),  # orchestration executions
     ]
     client, _fake_db = _make_client(monkeypatch, results)
-    return SimpleNamespace(
-        client=client, agent=agent, a1=a1, a2=a2, a3=a3, due_now=due_now
-    )
+    return SimpleNamespace(client=client, agent=agent, a1=a1, a2=a2, a3=a3, due_now=due_now)
 
 
 def test_schedule_endpoint_excludes_disabled_agent(monkeypatch):

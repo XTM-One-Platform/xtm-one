@@ -11,7 +11,6 @@ A red with a later run of the same check on the same head is superseded.
 from __future__ import annotations
 
 import pytest
-
 from app.integrations.providers.github import event_enrichment as gh_enrichment
 from app.services import work_item_pull_requests as wipr
 from app.services.integration_event_filters import payload_filter_reason

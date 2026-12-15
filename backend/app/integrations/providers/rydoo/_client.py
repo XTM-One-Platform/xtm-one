@@ -29,17 +29,12 @@ from typing import Any
 from urllib.parse import quote, urlencode
 
 from app.core.egress import egress_client
-from app.integrations.http import (
-    PLATFORM_USER_AGENT,
-    TRANSIENT_RETRY_STATUSES,
-    RateLimiter,
-    app_token_cache_key,
-    get_cached_app_token,
-    get_shared_rate_limiter,
-    parse_compound_token,
-    safe_request,
-    set_cached_app_token,
-)
+from app.integrations.http import (PLATFORM_USER_AGENT,
+                                   TRANSIENT_RETRY_STATUSES, RateLimiter,
+                                   app_token_cache_key, get_cached_app_token,
+                                   get_shared_rate_limiter,
+                                   parse_compound_token, safe_request,
+                                   set_cached_app_token)
 
 PROVIDER = "Rydoo"
 SOURCE = "integration:rydoo"

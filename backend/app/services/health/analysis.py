@@ -65,21 +65,17 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 
+from app.models.health_analysis import (HealthAnalysisSpend,
+                                        HealthModuleAnalysis)
+from app.models.health_check import STATUS_OPEN, HealthCheckFinding
+from app.services.health.check_reports import AGENTIC_SEGMENT, MAX_EVIDENCE_AGE
+from app.services.health.check_reports import SOURCE as AGENTIC_SOURCE
+from app.services.health.check_reports import (evidence_time,
+                                               finding_check_logic, is_stale)
+from app.services.health.settings import HealthAnalysisSettings
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.health_analysis import HealthAnalysisSpend, HealthModuleAnalysis
-from app.models.health_check import STATUS_OPEN, HealthCheckFinding
-from app.services.health.check_reports import (
-    AGENTIC_SEGMENT,
-    MAX_EVIDENCE_AGE,
-    evidence_time,
-    finding_check_logic,
-    is_stale,
-)
-from app.services.health.check_reports import SOURCE as AGENTIC_SOURCE
-from app.services.health.settings import HealthAnalysisSettings
 
 logger = logging.getLogger(__name__)
 
@@ -426,7 +422,8 @@ async def analyse_module(
     if not settings.ceilings_set():
         return await _refuse(REFUSED_CEILING_NOT_SET)
 
-    from app.services.tracing.cost_calculator import price_usage, resolve_model_price_any
+    from app.services.tracing.cost_calculator import (price_usage,
+                                                      resolve_model_price_any)
 
     if llm_factory is None:
         llm_factory = resolve_analysis_model

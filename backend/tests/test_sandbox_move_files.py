@@ -5,10 +5,11 @@ from __future__ import annotations
 import uuid
 
 import pytest
-
 from app.services.sandbox_workspace import editing, moving
 from app.services.sandbox_workspace.manifest import ManifestEntry
-from tests.test_sandbox_workspace_tools import _call, _composite, _put, _workspace_bytes, store  # noqa: F401
+from tests.test_sandbox_workspace_tools import (_call,  # noqa: F401
+                                                _composite, _put,
+                                                _workspace_bytes, store)
 
 
 def _manifest(*paths: str) -> dict[str, ManifestEntry]:

@@ -47,7 +47,9 @@ def test_scope_refuses_when_no_group_has_two_functions():
 
 
 def test_the_scoped_agent_gets_one_notice_routed_to_its_tooling_section():
-    from app.services.builtin_tool_release_notice import NOTIFICATION_SOURCE, agents_left_out, by_owner, notice
+    from app.services.builtin_tool_release_notice import (NOTIFICATION_SOURCE,
+                                                          agents_left_out,
+                                                          by_owner, notice)
     from app.services.notification_feed import NOTIFICATION_KINDS
 
     group, kept, left_out = _script().scope(_catalog())

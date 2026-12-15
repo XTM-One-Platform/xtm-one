@@ -73,7 +73,8 @@ def test_the_suite_is_one_builtin_id_of_the_catalog():
 
 
 def test_a_call_on_an_agent_without_the_suite_is_a_real_builtin_not_a_typo():
-    from app.tools.builtin_suites import builtin_tool_witnesses, resolve_builtin_tool
+    from app.tools.builtin_suites import (builtin_tool_witnesses,
+                                          resolve_builtin_tool)
 
     for name in TOOLS:
         resolved = resolve_builtin_tool(name)
@@ -97,7 +98,8 @@ def test_every_tool_is_a_read_exempt_from_approval():
 
 
 def test_the_agent_builder_offers_the_suite():
-    from app.services.builtin_tools.agent_builder import _VALID_BUILTIN_TOOL_IDS
+    from app.services.builtin_tools.agent_builder import \
+        _VALID_BUILTIN_TOOL_IDS
 
     assert SUITE in _VALID_BUILTIN_TOOL_IDS
 
@@ -128,10 +130,8 @@ def test_the_descriptions_carry_the_dashboard_caveats():
 
 def test_the_general_assistant_carries_the_suite_for_administrators_only():
     from app.models.general_assistant_config import (
-        DEFAULT_GA_BUILTIN_TOOL_IDS,
-        GENERAL_ASSISTANT_BUILTIN_GROUP_IDS,
-        general_assistant_turn_tools,
-    )
+        DEFAULT_GA_BUILTIN_TOOL_IDS, GENERAL_ASSISTANT_BUILTIN_GROUP_IDS,
+        general_assistant_turn_tools)
 
     assert SUITE in DEFAULT_GA_BUILTIN_TOOL_IDS and SUITE in GENERAL_ASSISTANT_BUILTIN_GROUP_IDS
     tools = ["web_fetch", SUITE, "generate_file"]
@@ -143,7 +143,10 @@ def test_the_migration_adds_the_suite_once_and_keeps_an_unreadable_list():
     import importlib.util
     import pathlib
 
-    path = pathlib.Path(__file__).resolve().parents[1] / "alembic/versions/g6258gainsights_add_platform_insights_to_ga_tools.py"
+    path = (
+        pathlib.Path(__file__).resolve().parents[1]
+        / "alembic/versions/g6258gainsights_add_platform_insights_to_ga_tools.py"
+    )
     spec = importlib.util.spec_from_file_location(path.stem, path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -175,7 +178,13 @@ def test_the_chart_contract_is_the_presentation_chart_block():
     assert block["type"] == "chart" and block["categories"] == _CHART["categories"]
     assert "size" not in block, "defaults are not stored"
     with pytest.raises(ChartBlockError, match="at most 16 categories"):
-        validate_chart({"kind": "bar", "categories": [str(i) for i in range(17)], "series": [{"name": "x", "values": list(range(17))}]})
+        validate_chart(
+            {
+                "kind": "bar",
+                "categories": [str(i) for i in range(17)],
+                "series": [{"name": "x", "values": list(range(17))}],
+            }
+        )
     with pytest.raises(ChartBlockError, match="kind must be one of"):
         validate_chart({**_CHART, "kind": "gauge"})
     with pytest.raises(ChartBlockError):
@@ -199,8 +208,10 @@ def test_the_chart_block_round_trips_through_the_message_schema_and_the_export()
 
     exported = conversation_markdown(
         "Costs",
-        [SimpleNamespace(role="user", content="graph it", created_at=datetime.now(UTC)),
-         SimpleNamespace(role="assistant", content=content, created_at=datetime.now(UTC))],
+        [
+            SimpleNamespace(role="user", content="graph it", created_at=datetime.now(UTC)),
+            SimpleNamespace(role="assistant", content=content, created_at=datetime.now(UTC)),
+        ],
     )
     assert "xtm-chart" not in exported
     assert "| | Cost |" in exported
@@ -209,7 +220,8 @@ def test_the_chart_block_round_trips_through_the_message_schema_and_the_export()
 
 
 def test_a_chart_is_placed_at_its_marker_or_after_the_answer_and_never_twice():
-    from app.services.chat_charts import CHART_FENCE_LANGUAGE, inject_charts, new_chart, validate_chart
+    from app.services.chat_charts import (CHART_FENCE_LANGUAGE, inject_charts,
+                                          new_chart, validate_chart)
 
     first, second = new_chart(validate_chart(_CHART)), new_chart(validate_chart({**_CHART, "title": "Other"}))
     sink = [first, second]
@@ -234,7 +246,15 @@ def test_render_chart_pivots_rows_into_categories_and_series():
     assert block["categories"] == ["2026-10-05", "2026-10-12"]
     assert block["series"] == [{"name": "model-one", "values": [1.0, 3.0]}, {"name": "model-two", "values": [2.0, 0.0]}]
 
-    single = build_chart({"rows": [{"bucket": None, "dimension": "a-very-long-agent-name-beyond-24", "value": 4}, {"bucket": None, "dimension": "b", "value": 1}], "series_name": "Traces"})
+    single = build_chart(
+        {
+            "rows": [
+                {"bucket": None, "dimension": "a-very-long-agent-name-beyond-24", "value": 4},
+                {"bucket": None, "dimension": "b", "value": 1},
+            ],
+            "series_name": "Traces",
+        }
+    )
     assert single["series"] == [{"name": "Traces", "values": [4.0, 1.0]}]
     assert len(single["categories"][0]) <= 24 and single["categories"][0].endswith("…")
 
@@ -248,7 +268,10 @@ def test_render_chart_refuses_what_it_would_have_to_invent():
     with pytest.raises(InsightRefusedError, match="missing_values zero only"):
         build_chart(
             {
-                "rows": [{"bucket": "w1", "dimension": "a", "value": 1}, {"bucket": "w2", "dimension": "b", "value": 2}],
+                "rows": [
+                    {"bucket": "w1", "dimension": "a", "value": 1},
+                    {"bucket": "w2", "dimension": "b", "value": 2},
+                ],
                 "missing_values": "error",
             }
         )
@@ -277,7 +300,8 @@ def test_render_chart_hands_the_block_to_the_turn_or_to_the_reply():
 
 
 def test_a_channel_and_an_export_get_the_table():
-    from app.services.chat_charts import chart_fence, charts_as_tables, validate_chart
+    from app.services.chat_charts import (chart_fence, charts_as_tables,
+                                          validate_chart)
 
     text = charts_as_tables("Before\n\n" + chart_fence(validate_chart(_CHART)) + "\n\nAfter")
     assert text.startswith("Before") and text.endswith("After") and "| 2026-10-05 | $2.25 |" in text
@@ -299,7 +323,9 @@ def _windows():
 
 
 def test_a_day_counts_for_the_build_first_seen_by_its_end():
-    from app.services.platform_builds import BEFORE_HISTORY_BUCKET, history_note, release_of_day, release_order
+    from app.services.platform_builds import (BEFORE_HISTORY_BUCKET,
+                                              history_note, release_of_day,
+                                              release_order)
 
     windows = _windows()
     assert release_of_day(date(2026, 8, 31), windows) == BEFORE_HISTORY_BUCKET
@@ -332,7 +358,8 @@ def test_a_newer_build_booted_while_an_older_one_answers_is_a_rollout_in_progres
 def test_an_answering_build_no_row_names_is_newer_only_when_it_carries_the_newest() -> None:
     """#2219 kept, #4253: an answering build no row names is called newer than every recorded build only when the
     commit order says it carries the newest one; never on the missing row alone."""
-    from app.services.platform_builds import ROLLOUT_IN_PROGRESS, ROLLOUT_UNRECORDED, rollout
+    from app.services.platform_builds import (ROLLOUT_IN_PROGRESS,
+                                              ROLLOUT_UNRECORDED, rollout)
 
     windows = _windows()  # type: ignore[no-untyped-call]
     new = windows[1].first_seen_at
@@ -357,7 +384,9 @@ def test_an_unrecorded_ancestor_answering_is_an_older_build_still_serving(monkey
     and the rollout called it newer than every recorded build. Read by commit, it is the older build still
     serving: in progress, and the words never call it newer."""
     from app.services import platform_builds
-    from app.services.platform_builds import ROLLOUT_IN_PROGRESS, ROLLOUT_UNRECORDED, read_rollout, rollout
+    from app.services.platform_builds import (ROLLOUT_IN_PROGRESS,
+                                              ROLLOUT_UNRECORDED, read_rollout,
+                                              rollout)
 
     windows = _windows()  # type: ignore[no-untyped-call]
     new = windows[1].first_seen_at
@@ -443,15 +472,11 @@ def test_the_saq_worker_keeps_its_build_seen_without_claiming(monkeypatch: pytes
 
 
 def test_a_rollout_is_complete_once_the_newest_build_answers_and_the_previous_one_is_gone():
-    from app.services.platform_builds import (
-        DRAIN_GRACE,
-        ROLLOUT_COMPLETE,
-        ROLLOUT_DRAINING,
-        ROLLOUT_ROLLED_BACK,
-        ROLLOUT_UNKNOWN,
-        ReleaseWindow,
-        rollout,
-    )
+    from app.services.platform_builds import (DRAIN_GRACE, ROLLOUT_COMPLETE,
+                                              ROLLOUT_DRAINING,
+                                              ROLLOUT_ROLLED_BACK,
+                                              ROLLOUT_UNKNOWN, ReleaseWindow,
+                                              rollout)
 
     windows = _windows()
     new = windows[1].first_seen_at
@@ -515,7 +540,8 @@ def test_a_previous_build_seen_under_the_settle_limit_is_still_draining() -> Non
 
 def test_no_rollout_reads_draining_beside_a_mixed_versions_sentence() -> None:
     """#4843: the state and the words are decided once; no path pairs ``draining`` with "mixed versions"."""
-    from app.services.platform_builds import DRAIN_GRACE, ROLLOUT_DRAINING, ROLLOUT_MIXED, rollout
+    from app.services.platform_builds import (DRAIN_GRACE, ROLLOUT_DRAINING,
+                                              ROLLOUT_MIXED, rollout)
 
     for minutes in (0.5, 2, 5, 9, 9.99, 10, 10.01, 11, 30, 240):
         windows, last_seen = _previous_seen_after(minutes)
@@ -563,7 +589,8 @@ def test_an_older_build_answering_under_the_settle_limit_is_still_in_progress() 
 
 def test_an_older_build_answering_with_the_newest_gone_is_rolled_back_past_the_settle_limit() -> None:
     """#4986: the newest not seen for longer than the grace stays a rollback, whatever the time since its boot."""
-    from app.services.platform_builds import DRAIN_GRACE, ROLLOUT_ROLLED_BACK, rollout
+    from app.services.platform_builds import (DRAIN_GRACE, ROLLOUT_ROLLED_BACK,
+                                              rollout)
 
     windows, now = _newest_seen(15, DRAIN_GRACE + timedelta(seconds=1))
     found = rollout(windows, ("1.0.0", "aaaaaaa1"), now=now, running_carries_newest=False)
@@ -573,7 +600,8 @@ def test_an_older_build_answering_with_the_newest_gone_is_rolled_back_past_the_s
 def test_the_older_build_reading_mixed_still_reads_the_commit_order(monkeypatch) -> None:
     """#4986: a mixed answer from an older build keeps the commit-order read: the newest an ancestor is superseded."""
     from app.services import platform_builds
-    from app.services.platform_builds import ROLLOUT_MIXED, ROLLOUT_SUPERSEDED, read_rollout
+    from app.services.platform_builds import (ROLLOUT_MIXED,
+                                              ROLLOUT_SUPERSEDED, read_rollout)
 
     windows, now = _newest_seen(15, timedelta(seconds=30))
     carries: bool | None = True
@@ -591,7 +619,9 @@ def test_the_older_build_reading_mixed_still_reads_the_commit_order(monkeypatch)
 def test_a_process_without_its_commit_reads_its_own_build_as_complete():
     """A worker image built without GIT_SHA (#10718) answers (version, ""): the row its platform sibling recorded
     with the commit is the same build, not a rollout in progress for the life of the build."""
-    from app.services.platform_builds import ROLLOUT_COMPLETE, ROLLOUT_IN_PROGRESS, is_build, rollout
+    from app.services.platform_builds import (ROLLOUT_COMPLETE,
+                                              ROLLOUT_IN_PROGRESS, is_build,
+                                              rollout)
 
     windows = _windows()
     new = windows[1].first_seen_at
@@ -605,7 +635,8 @@ def test_a_process_without_its_commit_reads_its_own_build_as_complete():
 def test_the_release_history_tool_says_where_the_rollout_stands():
     """The windows read from the rows (newest first, as the query orders them) feed the rollout, and the tool's
     description says it answers 'is this fix deployed'."""
-    from app.services.platform_builds import ROLLOUT_IN_PROGRESS, release_windows, rollout
+    from app.services.platform_builds import (ROLLOUT_IN_PROGRESS,
+                                              release_windows, rollout)
 
     assert "rollout" in _definitions()["get_platform_release_history"].description
     windows = _windows()
@@ -629,14 +660,10 @@ def test_an_ancestor_newest_by_first_boot_reads_superseded_not_in_progress(monke
     """The rows rank builds by first boot: when the answering build's commit carries the newest row's, the newest
     is an ancestor that booted first, and the rollout is complete on the answering build (#1987)."""
     from app.services import platform_builds
-    from app.services.platform_builds import (
-        DRAIN_GRACE,
-        ROLLOUT_IN_PROGRESS,
-        ROLLOUT_ROLLED_BACK,
-        ROLLOUT_SUPERSEDED,
-        read_rollout,
-        rollout,
-    )
+    from app.services.platform_builds import (DRAIN_GRACE, ROLLOUT_IN_PROGRESS,
+                                              ROLLOUT_ROLLED_BACK,
+                                              ROLLOUT_SUPERSEDED, read_rollout,
+                                              rollout)
 
     windows = _windows()
     new = windows[1].first_seen_at
@@ -845,10 +872,9 @@ def test_the_release_history_tool_documents_its_window():
 
 
 def test_the_release_bucket_is_one_case_over_the_first_boots():
+    from app.services.platform_builds import release_case
     from sqlalchemy import column
     from sqlalchemy.dialects import postgresql
-
-    from app.services.platform_builds import release_case
 
     sql = str(
         release_case(column("created_at"), _windows()).compile(
@@ -889,7 +915,8 @@ def test_the_release_bucket_is_one_case_over_the_first_boots():
     ],
 )
 def test_analytics_refuses_what_it_does_not_compute(args, message):
-    from app.services.platform_insights.analytics import query_platform_analytics
+    from app.services.platform_insights.analytics import \
+        query_platform_analytics
     from app.services.platform_insights.scope import InsightRefusedError
 
     scope = SimpleNamespace(platform=True, user=SimpleNamespace(id="u"), group_ids=(), header=lambda: {})
@@ -901,7 +928,9 @@ def test_a_read_of_the_audit_log_has_its_own_audit_window():
     from app.services.builtin_tools.traces import trace_read_audit_key
 
     details = {"filters": {"action": ["delete"]}, "window_seconds": 900}
-    assert trace_read_audit_key("u", None, details) != trace_read_audit_key("u", None, details, action="inspect_audit_log")
+    assert trace_read_audit_key("u", None, details) != trace_read_audit_key(
+        "u", None, details, action="inspect_audit_log"
+    )
     assert trace_read_audit_key("u", None, details, action="inspect_audit_log") == trace_read_audit_key(
         "u", None, dict(reversed(details.items())), action="inspect_audit_log"
     )

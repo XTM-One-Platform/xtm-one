@@ -15,28 +15,21 @@ import uuid
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from app.agents.builtin_agents import (ADMIN_OPT_IN_BUILTIN_ASSIGNMENTS,
+                                       ADMIN_OPT_IN_WRITABLE_FIELDS,
+                                       BUILTIN_AGENTS, BUILTIN_ASSIGNMENTS,
+                                       is_admin_opt_in_builtin_assignment)
+from app.agents.seed import (_resolve_seed_content, _resolve_seed_schema,
+                             seed_builtin_assignments)
+from app.api.v1.schemas.assignment import UpdateAssignmentRequest
 from croniter import croniter
 from fastapi import HTTPException
-
-from app.agents.builtin_agents import (
-    ADMIN_OPT_IN_BUILTIN_ASSIGNMENTS,
-    ADMIN_OPT_IN_WRITABLE_FIELDS,
-    BUILTIN_AGENTS,
-    BUILTIN_ASSIGNMENTS,
-    is_admin_opt_in_builtin_assignment,
-)
-from app.agents.seed import _resolve_seed_content, _resolve_seed_schema, seed_builtin_assignments
-from app.api.v1.schemas.assignment import UpdateAssignmentRequest
 from tests.test_builtin_assignments_never_disabled import _Result
-from tests.test_builtin_hitl_endpoint_wiring import (
-    _admin,
-    _assignment,
-    _assignment_agent,
-    _AssignmentDB,
-    _invoke_assignment_update,
-    _member,
-    _request,
-)
+from tests.test_builtin_hitl_endpoint_wiring import (_admin, _assignment,
+                                                     _assignment_agent,
+                                                     _AssignmentDB,
+                                                     _invoke_assignment_update,
+                                                     _member, _request)
 
 GUARDIAN = "indicator-decay-guardian"
 JUDGE = "indicator-decay-judge"
@@ -230,9 +223,7 @@ async def test_a_boot_leaves_the_opt_in_switch_and_run_as_as_they_are(monkeypatc
     existing.user_id = uuid.uuid4()
     existing.paused_reason = None if enabled else "user_toggle"
 
-    inserted = await seed_builtin_assignments(
-        _seed_db(_guardian_row(), existing), platform_mode="xtm_one"
-    )
+    inserted = await seed_builtin_assignments(_seed_db(_guardian_row(), existing), platform_mode="xtm_one")
 
     assert inserted == 0
     assert existing.enabled is enabled
@@ -397,9 +388,7 @@ async def test_the_opt_in_assignment_cannot_be_deleted(monkeypatch):
     monkeypatch.setattr(assignments_api, "get_user_assignment", _get_user_assignment)
 
     with pytest.raises(HTTPException) as exc:
-        await assignments_api.delete_assignment(
-            str(assignment.id), _request(), _admin(), _AssignmentDB(agent)
-        )
+        await assignments_api.delete_assignment(str(assignment.id), _request(), _admin(), _AssignmentDB(agent))
 
     assert exc.value.status_code == 403
 

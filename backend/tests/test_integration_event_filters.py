@@ -11,14 +11,11 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import event_poller
-from app.services.integration_event_filters import (
-    FILTER_SIGNALS_KEY,
-    automated_reason,
-    event_filter_reason,
-    trigger_filter,
-)
+from app.services.integration_event_filters import (FILTER_SIGNALS_KEY,
+                                                    automated_reason,
+                                                    event_filter_reason,
+                                                    trigger_filter)
 
 
 def _mail(sender="ceo@acme.example", subject="Q4 numbers", *, to=(), cc=(), headers=None, resource_type=None):
@@ -177,7 +174,10 @@ def test_teams_filters_on_channels_chats_and_authors():
 
 def test_calendar_change_kinds_and_flag_statuses():
     assert event_filter_reason("calendar_event_changed", {"change_kind": "updated"}, {"change_kinds": ["cancelled"]})
-    assert event_filter_reason("calendar_event_changed", {"change_kind": "cancelled"}, {"change_kinds": ["cancelled"]}) is None
+    assert (
+        event_filter_reason("calendar_event_changed", {"change_kind": "cancelled"}, {"change_kinds": ["cancelled"]})
+        is None
+    )
     flagged = {**_mail(), "flag_status": "flagged"}
     assert event_filter_reason("email_flag_changed", flagged, {"flag_status": ["complete"]})
     assert event_filter_reason("email_flag_changed", flagged, {"flag_status": ["flagged"]}) is None

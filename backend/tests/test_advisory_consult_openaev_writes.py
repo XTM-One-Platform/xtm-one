@@ -32,16 +32,14 @@ import inspect
 
 import app.services.agent_chat as agent_chat_mod
 import app.services.autonomous_pentest as autonomous_pentest_mod
-from app.services.builtin_tools import (
-    is_advisory_forbidden_arsenal_action,
-    is_openaev_arsenal_advisory_agent,
-    is_openaev_write_tool,
-    reset_advisory_arsenal_read_only,
-    reset_advisory_openaev_writes,
-    set_advisory_arsenal_read_only,
-    set_advisory_openaev_writes,
-    strip_openaev_write_tools,
-)
+from app.services.builtin_tools import (is_advisory_forbidden_arsenal_action,
+                                        is_openaev_arsenal_advisory_agent,
+                                        is_openaev_write_tool,
+                                        reset_advisory_arsenal_read_only,
+                                        reset_advisory_openaev_writes,
+                                        set_advisory_arsenal_read_only,
+                                        set_advisory_openaev_writes,
+                                        strip_openaev_write_tools)
 from app.tools.base import ToolDefinition
 
 
@@ -330,17 +328,11 @@ def test_payload_creator_is_always_arsenal_advisory():
     # a consult sets restrict_openaev_writes, but the Scenario Creator delegates
     # it via a background task that does NOT, so the restriction has to key off
     # the agent identity to keep delete / bulk_delete off the global library.
-    assert is_openaev_arsenal_advisory_agent(
-        "openaev-payload-creator", is_builtin=True
-    )
+    assert is_openaev_arsenal_advisory_agent("openaev-payload-creator", is_builtin=True)
     # A non-built-in look-alike (e.g. a user clone) is NOT auto-restricted, and
     # unrelated built-ins are unaffected.
-    assert not is_openaev_arsenal_advisory_agent(
-        "openaev-payload-creator", is_builtin=False
-    )
-    assert not is_openaev_arsenal_advisory_agent(
-        "openaev-scenario-creator", is_builtin=True
-    )
+    assert not is_openaev_arsenal_advisory_agent("openaev-payload-creator", is_builtin=False)
+    assert not is_openaev_arsenal_advisory_agent("openaev-scenario-creator", is_builtin=True)
     assert not is_openaev_arsenal_advisory_agent(None, is_builtin=True)
 
 
@@ -366,9 +358,7 @@ class TestAdvisoryConsultWiring:
         # A built-in arsenal-advisory specialist (Payload Creator) gets the
         # restrict flag forced on from its identity, so the background-task path
         # (which never passes restrict_openaev_writes) is still create/update-only.
-        assert (
-            "is_openaev_arsenal_advisory_agent" in self.RUN_AGENT_CHAT_SOURCE
-        )
+        assert "is_openaev_arsenal_advisory_agent" in self.RUN_AGENT_CHAT_SOURCE
 
     def test_consult_propagates_advisory_flag_to_target(self):
         # The advisory flag, or a restriction the consulting turn was itself
@@ -380,6 +370,4 @@ class TestAdvisoryConsultWiring:
         assert "restrict_openaev_writes=_consult_restricts_openaev" in self.RUN_AGENT_CHAT_SOURCE
 
     def test_autonomous_adapter_enables_advisory_consults(self):
-        assert (
-            "advisory_consult_specialists=True" in self.ADAPTER_SOURCE
-        )
+        assert "advisory_consult_specialists=True" in self.ADAPTER_SOURCE

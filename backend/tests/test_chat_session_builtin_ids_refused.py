@@ -8,10 +8,9 @@ folding it: nothing a client sends under a former name is accepted.
 from __future__ import annotations
 
 import pytest
-from pydantic import ValidationError
-
 from app.api.v1.chat import SendMessageRequest
 from app.api.v1.chat_web_stream import WebChatSendRequest
+from pydantic import ValidationError
 
 
 @pytest.mark.parametrize(

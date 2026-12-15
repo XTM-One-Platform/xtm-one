@@ -7,7 +7,6 @@ refusals, write_merge_to) is in ``test_sandbox_workspace_tools.py``.
 from __future__ import annotations
 
 import pytest
-
 from app.services.sandbox_workspace import filediff
 
 BASE = "a = 1\nb = 2\nc = 3\nd = 4\n"

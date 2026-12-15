@@ -51,28 +51,22 @@ import re
 import uuid
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
-
-from app.services.custom_dashboard_spec import (
-    DASHBOARD_WIDGET_KINDS,
-    MAX_SHORT_TEXT_CHARS,
-    MAX_TITLE_CHARS,
-    DashboardSpecError,
-    validate_spec,
-    validate_widget,
-)
-from app.services.dashboard_canvas import (
-    CANVAS_TYPES,
-    CanvasError,
-    LinePosition,
-    check_structure,
-    detach_lines,
-    validate_canvas_options,
-    validate_element_options,
-)
-from app.services.dashboard_grid import GRID_COLUMNS, MAX_ROWS, fill_layouts, reflow, width_columns, width_of
+from app.services.custom_dashboard_spec import (DASHBOARD_WIDGET_KINDS,
+                                                MAX_SHORT_TEXT_CHARS,
+                                                MAX_TITLE_CHARS,
+                                                DashboardSpecError,
+                                                validate_spec, validate_widget)
+from app.services.dashboard_canvas import (CANVAS_TYPES, CanvasError,
+                                           LinePosition, check_structure,
+                                           detach_lines,
+                                           validate_canvas_options,
+                                           validate_element_options)
+from app.services.dashboard_grid import (GRID_COLUMNS, MAX_ROWS, fill_layouts,
+                                         reflow, width_columns, width_of)
 from app.services.dashboard_pipeline import MAX_STEPS, Step
 from app.services.dashboard_visualization_options import validate_options
+from pydantic import (BaseModel, ConfigDict, Field, ValidationError,
+                      field_validator, model_validator)
 
 logger = logging.getLogger(__name__)
 
@@ -198,7 +192,10 @@ VIEW_TO_TYPE: dict[str | None, str] = {
 TYPE_TO_VIEW: dict[str, str | None] = {value: key for key, value in VIEW_TO_TYPE.items()}
 
 #: The validation views (``outcomes`` data).
-OUTCOME_TYPES: tuple[str, ...] = tuple(VIEW_TO_TYPE[view] for view in ("outcomematrix", "pathgraph", "exposureconsole", "scoregauge", "ringgauge", "domaincards"))
+OUTCOME_TYPES: tuple[str, ...] = tuple(
+    VIEW_TO_TYPE[view]
+    for view in ("outcomematrix", "pathgraph", "exposureconsole", "scoregauge", "ringgauge", "domaincards")
+)
 
 FIRST_LAYOUT = "layout_1"
 
@@ -308,9 +305,8 @@ def check_refresh_cron(cron: str) -> str:
     from datetime import UTC, datetime
     from itertools import pairwise
 
-    from croniter import croniter
-
     from app.core.utils import validate_cron_expression
+    from croniter import croniter
 
     checked = validate_cron_expression(cron)
     beats = croniter(checked, datetime(2026, 1, 5, tzinfo=UTC))
@@ -338,13 +334,17 @@ class _Refreshed(_Model):
         if self.refresh_mode == "server":
             seconds = refresh_seconds(self.refresh)
             if seconds is None or seconds < MIN_SERVER_REFRESH_SECONDS:
-                raise ValueError("a source refreshed on the server says how often, every 5 minutes at least: refresh '15m'")
+                raise ValueError(
+                    "a source refreshed on the server says how often, every 5 minutes at least: refresh '15m'"
+                )
         if (self.refresh_mode == "schedule") != (self.cron is not None):
             raise ValueError("cron goes with refreshMode 'schedule', and a schedule needs one: cron '0 7 * * 1-5'")
         if self.cron is not None:
             self.cron = check_refresh_cron(self.cron)
         if (self.refresh_mode == "event") != (self.on is not None):
-            raise ValueError("on goes with refreshMode 'event', and an event refresh needs one: on {platformEvent} or {integrationEvent}")
+            raise ValueError(
+                "on goes with refreshMode 'event', and an event refresh needs one: on {platformEvent} or {integrationEvent}"
+            )
         if self.alerts and self.refresh_mode in (None, "live"):
             raise ValueError("alerts are checked when the server reads the source: set a refreshMode other than live")
         if self.alerts and len({alert.id for alert in self.alerts}) != len(self.alerts):
@@ -661,7 +661,11 @@ class EventHandler(_Model):
 
     @model_validator(mode="after")
     def _typed(self) -> EventHandler:
-        self.options = _HANDLER_OPTIONS[self.type].model_validate(self.options).model_dump(by_alias=True, exclude_none=True, mode="json")
+        self.options = (
+            _HANDLER_OPTIONS[self.type]
+            .model_validate(self.options)
+            .model_dump(by_alias=True, exclude_none=True, mode="json")
+        )
         return self
 
 
@@ -682,7 +686,9 @@ def _choropleth_svg(value: object) -> str:
     from app.services.svg_sanitizer import SvgSanitizeError, sanitize_svg
 
     if not isinstance(value, str) or not value.strip():
-        raise ValueError("an xtm.choropleth.svg visualization needs options.svg: the SVG whose element ids are its regions")
+        raise ValueError(
+            "an xtm.choropleth.svg visualization needs options.svg: the SVG whose element ids are its regions"
+        )
     raw = value.encode("utf-8")
     if len(raw) > MAX_CHOROPLETH_SVG_BYTES:
         raise ValueError(f"options.svg holds more than {MAX_CHOROPLETH_SVG_BYTES} bytes")
@@ -697,10 +703,14 @@ class Visualization(_Model):
     type: Literal[VISUALIZATION_TYPES]  # type: ignore[valid-type]
     title: Annotated[str | None, Field(default=None, max_length=MAX_TITLE_CHARS)]
     description: Annotated[str | None, Field(default=None, max_length=MAX_SHORT_TEXT_CHARS)]
-    data_sources: Annotated[dict[Literal["primary", "annotation"], ElementId], Field(default_factory=dict, alias="dataSources")]
+    data_sources: Annotated[
+        dict[Literal["primary", "annotation"], ElementId], Field(default_factory=dict, alias="dataSources")
+    ]
     options: FreeObject
     context: FreeObject
-    event_handlers: Annotated[list[EventHandler], Field(default_factory=list, max_length=MAX_EVENT_HANDLERS, alias="eventHandlers")]
+    event_handlers: Annotated[
+        list[EventHandler], Field(default_factory=list, max_length=MAX_EVENT_HANDLERS, alias="eventHandlers")
+    ]
     container_options: Annotated[ContainerOptions, Field(default_factory=ContainerOptions, alias="containerOptions")]
     #: Panel chrome: a bar while the data is read again, the time it was read.
     show_progress_bar: Annotated[bool | None, Field(default=None, alias="showProgressBar")]
@@ -839,7 +849,11 @@ def optional_tokens(definition: dict) -> frozenset[str]:
     names = set()
     for entry in (definition.get("inputs") or {}).values():
         options = entry.get("options") if isinstance(entry, dict) and isinstance(entry.get("options"), dict) else {}
-        if entry.get("type") == "input.entity" and options.get("required") is False and isinstance(entry.get("token"), str):
+        if (
+            entry.get("type") == "input.entity"
+            and options.get("required") is False
+            and isinstance(entry.get("token"), str)
+        ):
             names.add(entry["token"])
     return frozenset(names)
 
@@ -901,7 +915,9 @@ class Input(_Model):
             return self
         if self.type == "input.timerange" and value not in RANGES:
             raise ValueError(f"defaultValue is a period among {', '.join(RANGES)}")
-        if self.type == "input.multiselect" and not (isinstance(value, list) and all(isinstance(v, str) for v in value)):
+        if self.type == "input.multiselect" and not (
+            isinstance(value, list) and all(isinstance(v, str) for v in value)
+        ):
             raise ValueError("a multiselect's defaultValue is a list of values")
         if self.type == "input.number" and (isinstance(value, bool) or not isinstance(value, int | float)):
             raise ValueError("a number input's defaultValue is a number")
@@ -1006,13 +1022,19 @@ class Definition(_Model):
     description: Annotated[str | None, Field(default=None, max_length=MAX_SHORT_TEXT_CHARS)]
     #: The dashboard's own theme; none follows the viewer's.
     theme: Literal["light", "dark"] | None = None
-    data_sources: Annotated[dict[ElementId, DataSource], Field(default_factory=dict, max_length=MAX_DATA_SOURCES, alias="dataSources")]
-    visualizations: Annotated[dict[ElementId, Visualization], Field(default_factory=dict, max_length=MAX_VISUALIZATIONS)]
+    data_sources: Annotated[
+        dict[ElementId, DataSource], Field(default_factory=dict, max_length=MAX_DATA_SOURCES, alias="dataSources")
+    ]
+    visualizations: Annotated[
+        dict[ElementId, Visualization], Field(default_factory=dict, max_length=MAX_VISUALIZATIONS)
+    ]
     inputs: Annotated[dict[ElementId, Input], Field(default_factory=dict, max_length=MAX_INPUTS)]
     layout: Layout
     defaults: FreeObject
     expressions: FreeObject
-    application_properties: Annotated[ApplicationProperties, Field(default_factory=ApplicationProperties, alias="applicationProperties")]
+    application_properties: Annotated[
+        ApplicationProperties, Field(default_factory=ApplicationProperties, alias="applicationProperties")
+    ]
 
     @field_validator("defaults", "expressions")
     @classmethod
@@ -1033,7 +1055,9 @@ class Definition(_Model):
                     raise ValueError(f"expressions.conditions.{cid} is {{name, value}}")
                 if not isinstance(condition.get("value"), str) or not 0 < len(condition["value"]) <= 300:
                     raise ValueError(f"expressions.conditions.{cid}.value is an expression of 1-300 characters")
-                if condition.get("name") is not None and (not isinstance(condition["name"], str) or len(condition["name"]) > 80):
+                if condition.get("name") is not None and (
+                    not isinstance(condition["name"], str) or len(condition["name"]) > 80
+                ):
                     raise ValueError(f"expressions.conditions.{cid}.name is text of at most 80 characters")
         computed = self.expressions.get("tokens")
         if computed is not None:
@@ -1044,7 +1068,11 @@ class Definition(_Model):
                     raise ValueError(f"expressions.tokens.{name[:60]}: not a token name")
                 if not isinstance(expression, str) or not 0 < len(expression) <= 300:
                     raise ValueError(f"expressions.tokens.{name}: an expression of 1-300 characters")
-        defaults = (self.defaults.get("tokens") or {}).get("default") if isinstance(self.defaults.get("tokens"), dict) else None
+        defaults = (
+            (self.defaults.get("tokens") or {}).get("default")
+            if isinstance(self.defaults.get("tokens"), dict)
+            else None
+        )
         if self.defaults.get("tokens") is not None and not isinstance(defaults, dict):
             raise ValueError("defaults.tokens is {default: {name: {value}}}")
         for name, entry in (defaults or {}).items():
@@ -1107,7 +1135,9 @@ class Definition(_Model):
             for index, entry in enumerate(definition.structure):
                 pool = self.inputs if entry.type == "input" else self.visualizations
                 if entry.item not in pool:
-                    raise ValueError(f"layout.layoutDefinitions.{lid}.structure.{index} names no {entry.type} '{entry.item}'")
+                    raise ValueError(
+                        f"layout.layoutDefinitions.{lid}.structure.{index} names no {entry.type} '{entry.item}'"
+                    )
                 if entry.item in seen:
                     raise ValueError(f"layout.layoutDefinitions.{lid} places '{entry.item}' twice")
                 seen.add(entry.item)
@@ -1123,7 +1153,9 @@ class Definition(_Model):
                     raise ValueError(f"visualizations.{vid}.containerOptions.visibility names no condition '{cid}'")
             for index, handler in enumerate(viz.event_handlers):
                 if handler.type == "drilldown.switchTab" and handler.options.get("layoutId") not in layouts:
-                    raise ValueError(f"visualizations.{vid}.eventHandlers.{index} names no layout '{handler.options.get('layoutId')}'")
+                    raise ValueError(
+                        f"visualizations.{vid}.eventHandlers.{index} names no layout '{handler.options.get('layoutId')}'"
+                    )
         for iid, item in self.inputs.items():
             for index, action in enumerate((item.options or {}).get("actions") or []):
                 if action.get("type") == "switchTab" and action.get("layoutId") not in layouts:
@@ -1170,7 +1202,9 @@ def check_range(value: str | None) -> str | None:
 
     if value is None or is_range(value) or PLACEHOLDER_RE.fullmatch(value):
         return value
-    raise ValueError(f"range is one of {', '.join(RANGES)}, fixed dates ('2026-01-01/2026-03-31') or a token ('$time$')")
+    raise ValueError(
+        f"range is one of {', '.join(RANGES)}, fixed dates ('2026-01-01/2026-03-31') or a token ('$time$')"
+    )
 
 
 # ── Widgets <-> definition ───────────────────────────────────────────────────
@@ -1215,7 +1249,8 @@ def upgrade(spec: object) -> dict:
     from app.services.dashboard_native import is_native
 
     if is_native(spec):
-        from app.services.dashboard_native import NativeFormatError, from_native
+        from app.services.dashboard_native import (NativeFormatError,
+                                                   from_native)
 
         try:
             return from_native(spec)  # type: ignore[arg-type]
@@ -1248,7 +1283,10 @@ def upgrade(spec: object) -> dict:
         "layout": {
             "tabs": {"items": [{"layoutId": FIRST_LAYOUT, "label": "Overview"}], "options": {"showTabBar": False}},
             "layoutDefinitions": {
-                FIRST_LAYOUT: {"type": "grid", "structure": _structure([w for w in widgets if w["id"] in visualizations])}
+                FIRST_LAYOUT: {
+                    "type": "grid",
+                    "structure": _structure([w for w in widgets if w["id"] in visualizations]),
+                }
             },
             "globalInputs": [],
         },
@@ -1336,7 +1374,11 @@ def visualization_catalog(shape: str | None = None) -> list[dict]:
         view = TYPE_TO_VIEW.get(viz_type)
         if viz_type == "xtm.platformlink":
             continue
-        shapes = list(_ANSWER_SHAPES) if viz_type == "xtm.answer" else [s for s, views in SHAPE_VIEWS.items() if view in views]
+        shapes = (
+            list(_ANSWER_SHAPES)
+            if viz_type == "xtm.answer"
+            else [s for s, views in SHAPE_VIEWS.items() if view in views]
+        )
         if shape is not None and shape not in shapes:
             continue
         catalog.append({"type": viz_type, "shapes": shapes, "options": option_names(viz_type)})
@@ -1351,7 +1393,9 @@ def summary_widgets(spec: object) -> list[dict]:
 def visualization_count(definition: dict) -> int:
     """The visualizations a dashboard shows; a canvas's shapes, icons, images and markdown are no widgets."""
     return sum(
-        1 for viz in (definition.get("visualizations") or {}).values() if not (isinstance(viz, dict) and viz.get("type") in CANVAS_TYPES)
+        1
+        for viz in (definition.get("visualizations") or {}).values()
+        if not (isinstance(viz, dict) and viz.get("type") in CANVAS_TYPES)
     )
 
 
@@ -1453,7 +1497,11 @@ def _place(definition: dict, layout: dict, vid: str, widget: dict, previous: dic
     elif layout.get("type") == "absolute":
         # Below the canvas's lowest block, in pixels: a grid cell means nothing here.
         bottom = max(
-            (e["position"]["y"] + e["position"]["h"] for e in layout.get("structure") or [] if e.get("type", "block") == "block"),
+            (
+                e["position"]["y"] + e["position"]["h"]
+                for e in layout.get("structure") or []
+                if e.get("type", "block") == "block"
+            ),
             default=0,
         )
         position = {"x": 24, "y": min(bottom + 24, MAX_CANVAS * 4 - 320), "w": 480, "h": 320}
@@ -1493,9 +1541,9 @@ def _drop_orphan_source(definition: dict, sid: str | None, vid: str) -> None:
     """Remove the data source a widget brought along when nothing reads it any more."""
     if not sid or sid != f"ds_{vid}":
         return
-    readers = [
-        v for v in definition["visualizations"].values() if sid in (v.get("dataSources") or {}).values()
-    ] + [i for i in definition["inputs"].values() if sid in (i.get("dataSources") or {}).values()]
+    readers = [v for v in definition["visualizations"].values() if sid in (v.get("dataSources") or {}).values()] + [
+        i for i in definition["inputs"].values() if sid in (i.get("dataSources") or {}).values()
+    ]
     if not readers:
         definition["dataSources"].pop(sid, None)
 
@@ -1522,14 +1570,18 @@ def _upsert_widget(definition: dict, op: Operation, where: str) -> str:
                 viz[key] = previous[key]
     old_sid = (previous or {}).get("dataSources", {}).get("primary") if previous else None
     if source is not None:
-        sid = old_sid if old_sid and definition["dataSources"].get(old_sid, {}).get("type") == "platform" else f"ds_{wid}"
+        sid = (
+            old_sid if old_sid and definition["dataSources"].get(old_sid, {}).get("type") == "platform" else f"ds_{wid}"
+        )
         definition["dataSources"][sid] = source
         viz["dataSources"] = {"primary": sid}
     definition["visualizations"][wid] = viz
     if source is None:
         _drop_orphan_source(definition, old_sid, wid)
     layout = _layout(definition, op.layout_id, where)
-    if _place(definition, layout, wid, {**raw, "kind": widget["kind"], "view": widget.get("view")}, previous, after=op.after):
+    if _place(
+        definition, layout, wid, {**raw, "kind": widget["kind"], "view": widget.get("view")}, previous, after=op.after
+    ):
         _reflow_after(layout, wid, op.after or "start", where)
     return wid
 
@@ -1635,7 +1687,10 @@ def apply_definition_operations(
             working.pop("description", None)
     if not working["visualizations"] and any(
         isinstance(raw, dict)
-        and (raw.get("op") == "remove" or (raw.get("op") == "delete" and str(raw.get("path", "")).startswith("visualizations.")))
+        and (
+            raw.get("op") == "remove"
+            or (raw.get("op") == "delete" and str(raw.get("path", "")).startswith("visualizations."))
+        )
         for raw in operations
     ):
         raise DefinitionError("A dashboard keeps at least one widget.")

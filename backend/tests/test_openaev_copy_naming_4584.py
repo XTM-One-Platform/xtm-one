@@ -20,16 +20,12 @@ from datetime import date
 from typing import Any
 
 import pytest
-
-from app.integrations.providers.openaev import build_tools, injects, phishing, simulations, testing, threat_arsenal
+from app.integrations.providers.openaev import (build_tools, injects, phishing,
+                                                simulations, testing,
+                                                threat_arsenal)
 from app.integrations.providers.openaev.copy_naming import (
-    copy_answer,
-    copy_name,
-    has_duplicate_suffix,
-    rename_copy,
-    strip_duplicate_suffix,
-    unique_name,
-)
+    copy_answer, copy_name, has_duplicate_suffix, rename_copy,
+    strip_duplicate_suffix, unique_name)
 from app.tools.base import CallableToolExecutor, ToolCall
 
 TOKEN = "https://demo.openaev.io||test-token"

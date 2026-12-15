@@ -19,17 +19,14 @@ import re
 from typing import Any
 
 import pytest
-
 from app.integrations.providers import onepassword as op_mod
-from app.integrations.providers.onepassword import (
-    EVENTS_DEFAULT_BASE,
-    OnePasswordIntegration,
-    build_onepassword_headers,
-    build_tools,
-    onepassword_api_base,
-    parse_onepassword_token,
-    scim_api_base,
-)
+from app.integrations.providers.onepassword import (EVENTS_DEFAULT_BASE,
+                                                    OnePasswordIntegration,
+                                                    build_onepassword_headers,
+                                                    build_tools,
+                                                    onepassword_api_base,
+                                                    parse_onepassword_token,
+                                                    scim_api_base)
 from app.tools.base import CallableToolExecutor, ToolCall
 
 _CONNECT_URL = "https://connect.example.com"
@@ -41,9 +38,7 @@ _VID = "abcdefghijklmnopqrstuvwxy2"
 _IID = "itemitemitemitemitemitemit"
 
 
-def _token(
-    connect: bool = True, events: bool = False, scim: bool = False
-) -> str:
+def _token(connect: bool = True, events: bool = False, scim: bool = False) -> str:
     return "||".join(
         [
             _CONNECT_URL if connect else "",
@@ -101,9 +96,7 @@ class _Recorder:
         return _StubResponse(payload), None
 
 
-def _build(
-    monkeypatch, router, token: str = _FULL_TOKEN
-) -> tuple[CallableToolExecutor, _Recorder]:
+def _build(monkeypatch, router, token: str = _FULL_TOKEN) -> tuple[CallableToolExecutor, _Recorder]:
     recorder = _Recorder(router)
     monkeypatch.setattr(op_mod, "safe_request", recorder)
     executor = CallableToolExecutor()
@@ -181,9 +174,7 @@ def test_build_tools_registers_everything_with_partial_config():
     # surface - the other subsystems return configuration guidance at call
     # time instead of vanishing from scoping UIs.
     executor = CallableToolExecutor()
-    tools = build_tools(
-        token=_token(connect=False, events=True), executor=executor
-    )
+    tools = build_tools(token=_token(connect=False, events=True), executor=executor)
     assert {t.name for t in tools} == _ALL_TOOLS
 
 
@@ -210,19 +201,11 @@ def test_api_base_normalisation():
 
 def test_scim_api_base_normalisation():
     # A bare bridge root gains the SCIM 2.0 path...
-    assert scim_api_base("https://scim.example.com") == (
-        "https://scim.example.com/scim/v2"
-    )
-    assert scim_api_base("https://scim.example.com/") == (
-        "https://scim.example.com/scim/v2"
-    )
+    assert scim_api_base("https://scim.example.com") == ("https://scim.example.com/scim/v2")
+    assert scim_api_base("https://scim.example.com/") == ("https://scim.example.com/scim/v2")
     # ...while an explicit prefix is respected as-is.
-    assert scim_api_base("https://scim.example.com/scim/v2/") == (
-        "https://scim.example.com/scim/v2"
-    )
-    assert scim_api_base("https://scim.example.com/scim") == (
-        "https://scim.example.com/scim"
-    )
+    assert scim_api_base("https://scim.example.com/scim/v2/") == ("https://scim.example.com/scim/v2")
+    assert scim_api_base("https://scim.example.com/scim") == ("https://scim.example.com/scim")
     assert scim_api_base("") == ""
 
 
@@ -290,9 +273,7 @@ async def test_get_user_info_guards_misconfigured_credentials():
     integration = OnePasswordIntegration()
     info = await integration.get_user_info("||".join(["", "ctok", "", "", "", ""]))
     assert "base URL is not configured" in info["error"]
-    info = await integration.get_user_info(
-        "||".join([_CONNECT_URL, "   ", "", "", "", ""])
-    )
+    info = await integration.get_user_info("||".join([_CONNECT_URL, "   ", "", "", "", ""]))
     assert "access token is not configured" in info["error"]
 
 
@@ -344,9 +325,7 @@ async def test_describe_connectivity_flags_missing_connect(monkeypatch):
     recorder = _Recorder(router)
     monkeypatch.setattr(op_mod, "safe_request", recorder)
     integration = OnePasswordIntegration()
-    ok, message = await integration.describe_connectivity(
-        _token(connect=False, events=True)
-    )
+    ok, message = await integration.describe_connectivity(_token(connect=False, events=True))
     assert ok is False
     assert "Connect server: not configured" in message
     assert "Events API OK" in message
@@ -361,21 +340,13 @@ async def test_describe_connectivity_flags_missing_connect(monkeypatch):
 async def test_unconfigured_subsystems_guide_instead_of_failing(monkeypatch):
     # Connect-only credentials: Events + SCIM tools return setup guidance.
     executor, _ = _build(monkeypatch, lambda m, u: [], token=_token())
-    result = await executor.execute_tool(
-        ToolCall(id="g1", name="list_onepassword_signin_attempts", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="g1", name="list_onepassword_signin_attempts", arguments={}))
     assert "Events Reporting API is not configured" in result.content
-    result = await executor.execute_tool(
-        ToolCall(id="g2", name="list_onepassword_users", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="g2", name="list_onepassword_users", arguments={}))
     assert "SCIM bridge is not configured" in result.content
     # Events-only credentials: Connect tools return setup guidance.
-    executor, _ = _build(
-        monkeypatch, lambda m, u: [], token=_token(connect=False, events=True)
-    )
-    result = await executor.execute_tool(
-        ToolCall(id="g3", name="list_onepassword_vaults", arguments={})
-    )
+    executor, _ = _build(monkeypatch, lambda m, u: [], token=_token(connect=False, events=True))
+    result = await executor.execute_tool(ToolCall(id="g3", name="list_onepassword_vaults", arguments={}))
     assert "Connect server is not configured" in result.content
 
 
@@ -403,9 +374,7 @@ async def test_list_vaults_formats_and_filters(monkeypatch):
         ]
 
     executor, recorder = _build(monkeypatch, router)
-    result = await executor.execute_tool(
-        ToolCall(id="v1", name="list_onepassword_vaults", arguments={"name": "eng"})
-    )
+    result = await executor.execute_tool(ToolCall(id="v1", name="list_onepassword_vaults", arguments={"name": "eng"}))
     assert not result.is_error
     assert "'Engineering'" in result.content
     assert "Marketing" not in result.content
@@ -509,9 +478,7 @@ async def test_get_item_always_masks_concealed_fields(monkeypatch):
     # The read-classified detail tool exposes NO reveal flag - the
     # write-classified reveal_onepassword_field is the only reveal path.
     tools = build_tools(token=_FULL_TOKEN, executor=CallableToolExecutor())
-    schema = next(
-        t for t in tools if t.name == "get_onepassword_item"
-    ).input_schema
+    schema = next(t for t in tools if t.name == "get_onepassword_item").input_schema
     assert "reveal_secrets" not in schema["properties"]
 
 
@@ -569,10 +536,7 @@ async def test_get_otp_computes_locally_from_otpauth_uri(monkeypatch):
                 "id": "totp1",
                 "label": "one-time password",
                 "type": "OTP",
-                "value": (
-                    "otpauth://totp/GitHub:alice?secret=JBSWY3DPEHPK3PXP"
-                    "&digits=8&period=60"
-                ),
+                "value": ("otpauth://totp/GitHub:alice?secret=JBSWY3DPEHPK3PXP&digits=8&period=60"),
             }
         ),
     )
@@ -1017,9 +981,7 @@ async def test_activity_reads_total_from_content_range(monkeypatch):
         return _StubResponse(entries, headers={"Content-Range": "0-2/57"})
 
     executor, recorder = _build(monkeypatch, router)
-    result = await executor.execute_tool(
-        ToolCall(id="a1", name="get_onepassword_activity", arguments={"limit": 2})
-    )
+    result = await executor.execute_tool(ToolCall(id="a1", name="get_onepassword_activity", arguments={"limit": 2}))
     assert not result.is_error
     assert "API request" in result.content
     assert "READ" in result.content
@@ -1153,9 +1115,7 @@ async def test_item_usages_lists_events(monkeypatch):
         "has_more": False,
     }
     executor, recorder = _events_executor(monkeypatch, payload)
-    result = await executor.execute_tool(
-        ToolCall(id="e5", name="list_onepassword_item_usages", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="e5", name="list_onepassword_item_usages", arguments={}))
     assert not result.is_error
     assert "item usage event" in result.content
     assert recorder.calls[0]["url"] == f"{_EVENTS_URL}/api/v2/itemusages"
@@ -1176,9 +1136,7 @@ async def test_audit_events_lists_events(monkeypatch):
         "has_more": False,
     }
     executor, recorder = _events_executor(monkeypatch, payload)
-    result = await executor.execute_tool(
-        ToolCall(id="e6", name="list_onepassword_audit_events", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="e6", name="list_onepassword_audit_events", arguments={}))
     assert not result.is_error
     assert "audit event" in result.content
     assert recorder.calls[0]["url"] == f"{_EVENTS_URL}/api/v2/auditevents"
@@ -1236,9 +1194,7 @@ def _scim_executor(monkeypatch, extra_router=None):
 @pytest.mark.asyncio
 async def test_list_users_pages_and_marks_suspended(monkeypatch):
     executor, recorder = _scim_executor(monkeypatch)
-    result = await executor.execute_tool(
-        ToolCall(id="s1", name="list_onepassword_users", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="s1", name="list_onepassword_users", arguments={}))
     assert not result.is_error
     assert "Alice Doe <alice@example.com> id=u1 active" in result.content
     assert "Bob Ray <bob@example.com> id=u2 SUSPENDED" in result.content
@@ -1265,9 +1221,7 @@ async def test_list_users_filters(monkeypatch):
 @pytest.mark.asyncio
 async def test_list_groups_shows_member_counts(monkeypatch):
     executor, _ = _scim_executor(monkeypatch)
-    result = await executor.execute_tool(
-        ToolCall(id="s3", name="list_onepassword_groups", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="s3", name="list_onepassword_groups", arguments={}))
     assert "'Engineering' id=g1 members=1" in result.content
 
 
@@ -1349,12 +1303,8 @@ async def test_provisioning_deactivate_resolves_email_and_patches(monkeypatch):
     assert "Suspended user alice@example.com" in result.content
     assert "suspends rather than deletes" in result.content
     patch_call = next(c for c in recorder.calls if c["method"] == "patch")
-    assert patch_call["json"]["Operations"] == [
-        {"op": "replace", "value": {"active": False}}
-    ]
-    assert patch_call["json"]["schemas"] == [
-        "urn:ietf:params:scim:api:messages:2.0:PatchOp"
-    ]
+    assert patch_call["json"]["Operations"] == [{"op": "replace", "value": {"active": False}}]
+    assert patch_call["json"]["schemas"] == ["urn:ietf:params:scim:api:messages:2.0:PatchOp"]
 
 
 @pytest.mark.asyncio
@@ -1379,9 +1329,7 @@ async def test_provisioning_group_membership_ops(monkeypatch):
     assert not result.is_error
     assert "Added alice@example.com to group 'Engineering'." in result.content
     patch_call = next(c for c in recorder.calls if c["method"] == "patch")
-    assert patch_call["json"]["Operations"] == [
-        {"op": "add", "path": "members", "value": [{"value": "u1"}]}
-    ]
+    assert patch_call["json"]["Operations"] == [{"op": "add", "path": "members", "value": [{"value": "u1"}]}]
     result = await executor.execute_tool(
         ToolCall(
             id="p5",
@@ -1395,9 +1343,7 @@ async def test_provisioning_group_membership_ops(monkeypatch):
     )
     assert "Removed alice@example.com from group 'Engineering'." in result.content
     remove_call = [c for c in recorder.calls if c["method"] == "patch"][-1]
-    assert remove_call["json"]["Operations"] == [
-        {"op": "remove", "path": 'members[value eq "u1"]'}
-    ]
+    assert remove_call["json"]["Operations"] == [{"op": "remove", "path": 'members[value eq "u1"]'}]
 
 
 @pytest.mark.asyncio

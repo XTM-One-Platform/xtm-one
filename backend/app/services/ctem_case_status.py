@@ -45,7 +45,8 @@ from __future__ import annotations
 from collections.abc import Iterable
 from datetime import UTC, datetime
 
-from app.models.ctem_case import CLOSED_STATES, OPEN_STATES, CtemCase, CtemCaseEvent
+from app.models.ctem_case import (CLOSED_STATES, OPEN_STATES, CtemCase,
+                                  CtemCaseEvent)
 
 #: Lifecycle order of the open statuses; a loop move never goes back in it (but see the module doc).
 RANK: dict[str, int] = {state: index for index, state in enumerate(OPEN_STATES)}

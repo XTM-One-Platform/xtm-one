@@ -14,7 +14,6 @@ from unittest.mock import MagicMock, patch
 
 import httpx
 import pytest
-
 from app.integrations.providers.github import build_tools, full_ci_gate
 
 _HEAD = "a" * 40

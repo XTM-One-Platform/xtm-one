@@ -19,9 +19,8 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any
 
-import pytest
-
 import app.models  # noqa: F401 - every table, for ALL_TABLES
+import pytest
 from app.integrations import reference_state
 from app.integrations.pull_request_events import PullRequestEvent
 from app.models.agent import Agent

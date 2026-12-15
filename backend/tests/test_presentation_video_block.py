@@ -23,18 +23,13 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
-from pptx import Presentation as PptxPresentation
-
 from app.models.video_studio import JOB_READY
 from app.services import pptx_writer, presentations
 from app.services.presentation_guidance import BLOCK_EXAMPLES
-from app.services.presentation_spec import (
-    BLOCK_TYPES,
-    VIDEO_EMBED_ORIGINS,
-    PresentationSpecError,
-    validate_spec,
-    video_embed,
-)
+from app.services.presentation_spec import (BLOCK_TYPES, VIDEO_EMBED_ORIGINS,
+                                            PresentationSpecError,
+                                            validate_spec, video_embed)
+from pptx import Presentation as PptxPresentation
 
 if TYPE_CHECKING:
     from app.models.user import User
@@ -282,8 +277,8 @@ async def test_a_refused_video_link_is_a_field_addressed_problem(monkeypatch: py
 @pytest.mark.asyncio
 async def test_the_video_download_refuses_other_types_and_oversize_files() -> None:
     import httpx
-
-    from app.services.builtin_tools.image_assets import ImageAssetError, _read_image
+    from app.services.builtin_tools.image_assets import (ImageAssetError,
+                                                         _read_image)
 
     def _response(content_type: str, body: bytes = b"x", length: str | None = None) -> httpx.Response:
         # A streamed body: no Content-Length unless the test declares one.

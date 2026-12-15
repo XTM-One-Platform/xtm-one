@@ -6,14 +6,9 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import roi
-from app.services.roi_records import (
-    apply_overrides,
-    run_duration_s,
-    structured_output_of,
-    validate_override,
-)
+from app.services.roi_records import (apply_overrides, run_duration_s,
+                                      structured_output_of, validate_override)
 
 
 def test_structured_output_is_parsed_json_and_none_otherwise():

@@ -12,16 +12,12 @@ from dataclasses import dataclass, field
 
 import httpx
 import pytest
-
 from app.core import security_options
 from app.tools import mcp_destinations
-from app.tools.mcp_destinations import (
-    REFUSED_DETAIL,
-    MCPServerURLRefusedError,
-    address_refusal,
-    assert_server_url_allowed,
-    url_problem,
-)
+from app.tools.mcp_destinations import (REFUSED_DETAIL,
+                                        MCPServerURLRefusedError,
+                                        address_refusal,
+                                        assert_server_url_allowed, url_problem)
 
 
 def _policy(policy: str, *origins: str) -> None:
@@ -45,7 +41,9 @@ def dns(monkeypatch):
         calls.append((host, port))
         if host not in table:
             raise socket.gaierror(socket.EAI_NONAME, "unknown")
-        return [(socket.AF_INET6 if ":" in a else socket.AF_INET, socket.SOCK_STREAM, 6, "", (a, port)) for a in table[host]]
+        return [
+            (socket.AF_INET6 if ":" in a else socket.AF_INET, socket.SOCK_STREAM, 6, "", (a, port)) for a in table[host]
+        ]
 
     monkeypatch.setattr(mcp_destinations, "_resolve", _resolve)
     table["calls"] = calls  # type: ignore[assignment]
@@ -93,11 +91,17 @@ _TABLE = [
 ]
 
 
-@pytest.mark.parametrize(("klass", "permissive", "private_networks", "public_only"), _TABLE, ids=[row[0] for row in _TABLE])
+@pytest.mark.parametrize(
+    ("klass", "permissive", "private_networks", "public_only"), _TABLE, ids=[row[0] for row in _TABLE]
+)
 def test_every_address_class_under_every_policy(klass, permissive, private_networks, public_only):
     url = httpx.URL("https://mcp.example.com/mcp")
     ip = ipaddress.ip_address(_ADDRESSES[klass])
-    for policy, admitted in (("permissive", permissive), ("private_networks", private_networks), ("public_only", public_only)):
+    for policy, admitted in (
+        ("permissive", permissive),
+        ("private_networks", private_networks),
+        ("public_only", public_only),
+    ):
         _policy(policy)
         assert (address_refusal(url, ip) is None) is admitted, (policy, klass)
 
@@ -168,7 +172,10 @@ async def test_a_name_resolving_to_a_refused_address_is_refused_on_save(dns):
 async def test_the_refusal_names_no_address_or_class(dns, caplog):
     _policy("public_only")
     dns["intranet.corp"] = ["10.9.8.7"]
-    with caplog.at_level("INFO", logger="app.tools.mcp_destinations"), pytest.raises(MCPServerURLRefusedError) as refused:
+    with (
+        caplog.at_level("INFO", logger="app.tools.mcp_destinations"),
+        pytest.raises(MCPServerURLRefusedError) as refused,
+    ):
         await assert_server_url_allowed("http://intranet.corp:9000/mcp", routed=False)
     assert "10.9.8.7" not in str(refused.value) and "private" not in str(refused.value)
     # The operator's log has the reason.
@@ -256,7 +263,16 @@ async def _listener(*, location: str | None = None) -> AsyncIterator[_Listener]:
 
 @pytest.fixture(autouse=True)
 def _no_proxy_variables(monkeypatch):
-    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy"):
+    for name in (
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "NO_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "all_proxy",
+        "no_proxy",
+    ):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -297,8 +313,9 @@ async def test_permissive_refuses_a_metadata_address_before_the_proxy(url, answe
     async with _listener() as proxy:
         monkeypatch.setenv("HTTP_PROXY", f"http://127.0.0.1:{proxy.port}")
         async with mcp_destinations.guarded_client(route=None) as client:
-            with caplog.at_level("WARNING", logger="app.tools.mcp_destinations"), pytest.raises(
-                httpx.ConnectError, match="This MCP server URL is not allowed"
+            with (
+                caplog.at_level("WARNING", logger="app.tools.mcp_destinations"),
+                pytest.raises(httpx.ConnectError, match="This MCP server URL is not allowed"),
             ):
                 await client.get(url)
     assert proxy.requests == []

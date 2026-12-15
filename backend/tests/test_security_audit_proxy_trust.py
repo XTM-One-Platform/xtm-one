@@ -13,7 +13,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
 from app.api.v1 import security_audit
 from app.core.config import settings
 from app.core.undeclared_proxy import parse_forwarded_allow_ips
@@ -96,9 +95,8 @@ def test_trusting_every_peer_is_a_warning_not_a_declared_proxy(monkeypatch, valu
 def test_the_parser_mirrors_uvicorn():
     # One reading of the trust list, shared with the startup report
     # (``core/proxy_headers.py``, whose ignored entries are pinned there).
-    from uvicorn.middleware.proxy_headers import _TrustedHosts
-
     from app.core.proxy_headers import trusted_proxy_entries
+    from uvicorn.middleware.proxy_headers import _TrustedHosts
 
     for value in ["*", "*,127.0.0.1", "nginx", "10.42.0.1/16", "10.42.0.0/16", "127.0.0.0/8", "::1", "", "fd00::/8"]:
         uvicorn_trusts_remote = "10.42.3.7" in _TrustedHosts(value) or "fd00::7" in _TrustedHosts(value)

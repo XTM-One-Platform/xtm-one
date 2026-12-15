@@ -6,13 +6,9 @@ Event refresh read the stored assessments in the same round as its delegations
 and reported fresh assessments as not saved.
 """
 
-from app.agents.builtin_agents import (
-    _CTEM_BOARD_REPORT_PROMPT,
-    _CTEM_POSTURE_EVENT_PROMPT,
-    _STAGE_DEFS,
-    _stage_persona,
-    _stage_prompt,
-)
+from app.agents.builtin_agents import (_CTEM_BOARD_REPORT_PROMPT,
+                                       _CTEM_POSTURE_EVENT_PROMPT, _STAGE_DEFS,
+                                       _stage_persona, _stage_prompt)
 
 
 def test_every_stage_analyst_is_told_its_json_is_the_stored_assessment():

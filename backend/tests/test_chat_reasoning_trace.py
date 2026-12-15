@@ -13,7 +13,8 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from uuid import uuid4
 
-from app.api.v1.chat import _build_message_response, _deserialize_tool_call_trace
+from app.api.v1.chat import (_build_message_response,
+                             _deserialize_tool_call_trace)
 
 
 def _make_message(metadata: dict | None = None) -> SimpleNamespace:

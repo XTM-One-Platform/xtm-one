@@ -62,27 +62,25 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import delete, func, or_, select, update
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.agent import Agent
 from app.models.api_key import UserApiKey
 from app.models.assignment import Assignment
 from app.models.fleet import Fleet
 from app.models.integration import Integration
 from app.models.integration_user_credential import IntegrationUserCredential
-from app.models.platform_timer import TIMER_ARMED, TIMER_CANCELLED, PlatformTimer
+from app.models.platform_timer import (TIMER_ARMED, TIMER_CANCELLED,
+                                       PlatformTimer)
 from app.models.user import User, is_platform_admin
 from app.models.user_deactivation import DEACTIVATION_SOURCES, UserDeactivation
 from app.models.work_item import WorkItem
 from app.models.workspace import Workspace
-from app.services.assignment_pause import (
-    OWNER_DEACTIVATED_REASON,
-    clear_pause_provenance,
-    mark_schedule_resumed,
-    pause_assignment,
-)
+from app.services.assignment_pause import (OWNER_DEACTIVATED_REASON,
+                                           clear_pause_provenance,
+                                           mark_schedule_resumed,
+                                           pause_assignment)
 from app.services.fleets import refresh_handovers_of_agents
+from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -562,7 +560,8 @@ async def _disconnect_integrations(
             continue
         await _transfer_row(db, Integration, "integration", integration, user, successor, outcome, snapshot)
         if successor is not None:
-            from app.services.integration_credentials import record_token_owner_on_transfer
+            from app.services.integration_credentials import \
+                record_token_owner_on_transfer
 
             record_token_owner_on_transfer(integration, user.id)
     outcome.add("integrations_disconnected", len(disconnected))
@@ -746,15 +745,9 @@ async def after_commit(db_factory: Any, user: User, outcome: DeactivationOutcome
 
 async def _email_admins(db_factory: Any, user: User, outcome: DeactivationOutcome, actor_label: str) -> None:
     try:
-        from app.services.email import (
-            email_button,
-            email_heading,
-            email_paragraph,
-            is_email_configured,
-            platform_url,
-            render_email,
-            send_email,
-        )
+        from app.services.email import (email_button, email_heading,
+                                        email_paragraph, is_email_configured,
+                                        platform_url, render_email, send_email)
 
         if not is_email_configured() or not outcome.notify_admin_ids:
             return
@@ -937,7 +930,8 @@ async def preview_deactivation(db: AsyncSession, user: User) -> dict[str, Any]:
     ``refusal`` carries the reason the platform would refuse, else ``None``.
     """
     from app.models.assignment import AssignmentRun
-    from app.services.assignment_engine import ACTIVE_RUN_STATUSES, QUEUED_RUN_STATUS
+    from app.services.assignment_engine import (ACTIVE_RUN_STATUSES,
+                                                QUEUED_RUN_STATUS)
 
     refusal: str | None = None
     if is_platform_admin(user):

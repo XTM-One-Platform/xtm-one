@@ -12,7 +12,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import whatsapp_inbound
 
 OWNER = uuid.uuid4()

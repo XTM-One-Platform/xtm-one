@@ -15,7 +15,6 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-
 from app.services import ctem_case_owner as owner_of
 from app.services.organization import profile as oc
 

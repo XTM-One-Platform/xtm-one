@@ -16,11 +16,10 @@ from __future__ import annotations
 import uuid
 from types import SimpleNamespace
 
-import pytest
-from fastapi import HTTPException
-
 import app.api.v1.settings as settings_api
+import pytest
 from app.api.v1.schemas.settings import UserPreferencesRequest
+from fastapi import HTTPException
 
 
 class _AgentIdResult:

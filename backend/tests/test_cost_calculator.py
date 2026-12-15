@@ -5,7 +5,6 @@ from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
-
 from app.services.tracing import cost_calculator
 
 
@@ -293,6 +292,7 @@ def test_priced_token_count_reads_the_usage_the_way_calculate_costs_does():
 
 
 # ── Trace costs: the normalized usage the trace store prices ─────────
+
 
 def _trace_price() -> cost_calculator.ModelPrice:
     """$1 in / $4 out / $0.10 cache read per 1M."""

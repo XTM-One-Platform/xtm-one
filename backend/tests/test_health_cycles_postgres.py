@@ -18,12 +18,9 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime, timedelta
 
+import app.models  # noqa: F401 - registers every table on Base.metadata
 import httpx
 import pytest
-from fastapi import FastAPI
-from sqlalchemy import func, select
-
-import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.api import deps
 from app.api.v1 import platform_health_cycles as routes
 from app.core.database import get_db
@@ -41,6 +38,8 @@ from app.services import assignment_engine
 from app.services.fleets import FLEET_HEALTH_CHECK_NAME
 from app.services.health import budget, cycles, fleet_seed, signals
 from app.services.health.settings import HealthSettings
+from fastapi import FastAPI
+from sqlalchemy import func, select
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -294,12 +293,10 @@ async def test_what_a_cycle_delegates_acts_with_no_user_either(concierge_on):
     user, and the worker runs its turn with none. An administrator's own chat
     with the orchestrator delegates as that administrator, as before."""
     from app.models.sub_agent_task import SubAgentTask
-    from app.services.health.identity import (
-        HEALTH_ALONE_KEY,
-        acting_as_health_principal,
-        health_delegation_owner_id,
-        health_principal_for,
-    )
+    from app.services.health.identity import (HEALTH_ALONE_KEY,
+                                              acting_as_health_principal,
+                                              health_delegation_owner_id,
+                                              health_principal_for)
     from app.services.sub_agent import create_sub_agent_task
 
     async with _scratch("cc_delegate") as sessions:

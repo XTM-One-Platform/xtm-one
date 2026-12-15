@@ -61,15 +61,15 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import HTTPException
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.utils import format_exception_message
 from app.models.file_attachment import FileAttachment
 from app.models.presentation import VERSION_SOURCE_IMPORT, Presentation
-from app.models.template_container import TEMPLATE_ASSET_SOURCE, TemplateContainer
+from app.models.template_container import (TEMPLATE_ASSET_SOURCE,
+                                           TemplateContainer)
 from app.services.file_storage import MAX_UPLOAD_SIZE_BYTES, guess_content_type
+from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -802,7 +802,8 @@ async def _resolve_asset(
 
     from app.services.file_storage import file_storage
     from app.services.image_geometry import image_geometry
-    from app.services.svg_sanitizer import SvgSanitizeError, sanitize_template_asset
+    from app.services.svg_sanitizer import (SvgSanitizeError,
+                                            sanitize_template_asset)
 
     content_type = asset.content_type or guess_content_type(asset.filename)
     try:
@@ -859,8 +860,10 @@ async def import_presentation_package(
     for an import that then fails are left to the caller's transaction (the
     ``FileAttachment`` rows roll back with it).
     """
-    from app.services.presentation_spec import MAX_SLIDE_CAP, keep_stored_logo_labels
-    from app.services.presentations import resolve_default_template_id, save_presentation
+    from app.services.presentation_spec import (MAX_SLIDE_CAP,
+                                                keep_stored_logo_labels)
+    from app.services.presentations import (resolve_default_template_id,
+                                            save_presentation)
     from app.services.template_package import remap_asset_ids
 
     report = ImportReport(assets_total=len(package.assets))

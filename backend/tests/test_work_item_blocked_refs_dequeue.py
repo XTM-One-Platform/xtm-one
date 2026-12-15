@@ -11,7 +11,8 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.integrations.pull_request_events import PullRequestEvent
-from app.services.work_item_blocked_refs import apply_dequeue_event, dequeued_note
+from app.services.work_item_blocked_refs import (apply_dequeue_event,
+                                                 dequeued_note)
 
 NOW = datetime(2026, 11, 19, 9, 30, tzinfo=UTC)
 REPO = "xtm-one-platform/xtm-one"

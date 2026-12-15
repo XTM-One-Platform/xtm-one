@@ -48,9 +48,8 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select
-
 from app.core.utils import format_exception_message
+from sqlalchemy import select
 
 logger = logging.getLogger(__name__)
 
@@ -152,9 +151,7 @@ async def raise_past_due_items(*, now: datetime | None = None, limit: int = PAST
                     # Late only because it waits on its case's open decision (#4388): a note on
                     # that decision, never a second card for the same person.
                     from app.services.work_item_case_decision_fold import (
-                        case_decision_waited_on,
-                        note_past_due_on_decision,
-                    )
+                        case_decision_waited_on, note_past_due_on_decision)
 
                     decision = await case_decision_waited_on(db, item)
                     if decision is not None:

@@ -15,7 +15,6 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
-
 from app.models.ctem_case import CtemCase, CtemCaseIssue
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_view as view_of

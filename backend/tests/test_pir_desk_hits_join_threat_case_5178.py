@@ -14,14 +14,14 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-
 from app.agents import opencti_pir_desk as desk
 from app.models.ctem_case import OPEN_STATES, CtemCase
 from app.services import ctem_case_loop as loop
 from app.services import ctem_scope_gate as gate
 from app.services.builtin_tools import ctem_signals as ctem_tools
 from app.services.organization import profile as oc
-from tests.test_ctem_case_upgrade_family_3197 import NOW, ORG, _db, _opening_on, _Session  # noqa: F401 (fixture)
+from tests.test_ctem_case_upgrade_family_3197 import (  # noqa: F401 (fixture)
+    NOW, ORG, _db, _opening_on, _Session)
 
 THREAT = "f1e2d3c4-b5a6-4978-8a6b-5c4d3e2f1a0b"
 RULE = "c0ffee00-1111-4222-8333-bbbbbbbbbbbb"

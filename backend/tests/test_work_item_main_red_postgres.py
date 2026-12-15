@@ -12,10 +12,8 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-import pytest
-from sqlalchemy import update
-
 import app.models  # noqa: F401 - every table, for ALL_TABLES
+import pytest
 from app.models.agent import Agent
 from app.models.assignment import AssignmentRun
 from app.models.user import User
@@ -23,6 +21,7 @@ from app.models.work_item import WorkItem
 from app.services import work_item as wi_service
 from app.services.company_managed_writes import person_writer
 from app.services.work_item_main_red import same_red_text
+from sqlalchemy import update
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

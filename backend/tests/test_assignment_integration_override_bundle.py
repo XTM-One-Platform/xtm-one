@@ -23,16 +23,15 @@ from types import SimpleNamespace
 
 from app.api.v1 import agent_import as agent_import_api
 from app.models.agent import Agent
-from app.models.agent_copy import (
-    ASSIGNMENT_INTEGRATION_OVERRIDE_KEY,
-    build_assignment_copy_kwargs,
-    export_integration_override,
-    import_integration_override,
-    strip_internal_ids_for_public_download,
-)
+from app.models.agent_copy import (ASSIGNMENT_INTEGRATION_OVERRIDE_KEY,
+                                   build_assignment_copy_kwargs,
+                                   export_integration_override,
+                                   import_integration_override,
+                                   strip_internal_ids_for_public_download)
 from app.models.assignment import Assignment
 from app.services import agent_bundle_projection
-from app.services.agentschema import build_agentschema_export, prepare_agent_import
+from app.services.agentschema import (build_agentschema_export,
+                                      prepare_agent_import)
 
 
 class _Result:
@@ -74,9 +73,7 @@ class _BundleDB:
         return None
 
 
-_NON_ADMIN = SimpleNamespace(
-    id=uuid.uuid4(), email="u@example.com", full_name="User", is_admin=False, role="user"
-)
+_NON_ADMIN = SimpleNamespace(id=uuid.uuid4(), email="u@example.com", full_name="User", is_admin=False, role="user")
 
 
 def _agent_with_three_overrides():
@@ -105,9 +102,7 @@ def _agent_with_three_overrides():
 
 
 async def _export(agent, assignments):
-    return await agent_bundle_projection.build_agent_export_bundle(
-        _BundleDB({Assignment: assignments}), agent
-    )
+    return await agent_bundle_projection.build_agent_export_bundle(_BundleDB({Assignment: assignments}), agent)
 
 
 async def _import(monkeypatch, bundle):
@@ -121,9 +116,7 @@ async def _import(monkeypatch, bundle):
     monkeypatch.setattr(agent_import_api, "seed_initial_agent_versions", _noop)
     monkeypatch.setattr(agent_import_api, "log_audit", _noop)
     db = _BundleDB()
-    imported = await agent_import_api.create_agent_from_bundle(
-        db, user=_NON_ADMIN, bundle=bundle
-    )
+    imported = await agent_import_api.create_agent_from_bundle(db, user=_NON_ADMIN, bundle=bundle)
     assignments = {a.name: a for a in db.added if isinstance(a, Assignment)}
     return imported, assignments
 
@@ -175,9 +168,7 @@ async def test_a_bundle_that_predates_the_key_keeps_importing_as_inherit(monkeyp
 
 
 def test_an_unrecognised_override_fails_closed_and_says_so():
-    bindings, note = import_integration_override(
-        {ASSIGNMENT_INTEGRATION_OVERRIDE_KEY: {"mode": "everything"}}, "Odd"
-    )
+    bindings, note = import_integration_override({ASSIGNMENT_INTEGRATION_OVERRIDE_KEY: {"mode": "everything"}}, "Odd")
     assert bindings == {}
     assert note and "'Odd'" in note
     # An explicit null reads as an absent key: the bundle predates the field.

@@ -37,34 +37,27 @@ import uuid
 from typing import Any
 
 import httpx
-
 from app.core.egress import egress_client
 from app.integrations.file_delivery import deliver_file, file_content_type
-from app.integrations.http import (
-    TRANSIENT_RETRY_STATUSES,
-    RateLimiter,
-    app_token_cache_key,
-    get_shared_rate_limiter,
-    parse_compound_token,
-    safe_request,
-)
-from app.integrations.providers.wordsmith.operations import (
-    BODY_FIELDS,
-    BODY_REQUIRED,
-    DEDICATED,
-    FIELD_RULES,
-    FIELD_VALUES,
-    GROUPS,
-    IDEMPOTENT_STARTS,
-    MULTI_VALUED,
-    QUERY_FIELDS,
-    Group,
-    Operation,
-    covered_routes,
-)
+from app.integrations.http import (TRANSIENT_RETRY_STATUSES, RateLimiter,
+                                   app_token_cache_key,
+                                   get_shared_rate_limiter,
+                                   parse_compound_token, safe_request)
+from app.integrations.providers.wordsmith.operations import (BODY_FIELDS,
+                                                             BODY_REQUIRED,
+                                                             DEDICATED,
+                                                             FIELD_RULES,
+                                                             FIELD_VALUES,
+                                                             GROUPS,
+                                                             IDEMPOTENT_STARTS,
+                                                             MULTI_VALUED,
+                                                             QUERY_FIELDS,
+                                                             Group, Operation,
+                                                             covered_routes)
 from app.services import wordsmith_webhooks
 from app.services.content_safety import wrap_untrusted
-from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.base import (CallableToolExecutor, FileContext, ToolDefinition,
+                            ToolResult)
 
 __all__ = [
     "DEDICATED",

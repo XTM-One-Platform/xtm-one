@@ -58,36 +58,30 @@ import uuid as _uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import JSONResponse
-from sqlalchemy import select, update
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.v1.mcp_auth import authenticate_user
-from app.api.v1.mcp_transport import (
-    INVALID_PARAMS,
-    METHOD_NOT_FOUND,
-    MCPRequest,
-    ServerIdentity,
-    add_unsupported_method_routes,
-    dispatch_all,
-    read_messages,
-    require_valid_origin,
-    respond,
-    tool_error_result,
-    tool_result,
-)
+from app.api.v1.mcp_transport import (INVALID_PARAMS, METHOD_NOT_FOUND,
+                                      MCPRequest, ServerIdentity,
+                                      add_unsupported_method_routes,
+                                      dispatch_all)
 from app.api.v1.mcp_transport import jsonrpc_error as _jsonrpc_error
 from app.api.v1.mcp_transport import jsonrpc_response as _jsonrpc_response
+from app.api.v1.mcp_transport import (read_messages, require_valid_origin,
+                                      respond, tool_error_result, tool_result)
 from app.core.database import get_db
 from app.core.utils import format_exception_message
 from app.models.integration import Integration
 from app.models.platform_registration import PlatformRegistration
 from app.models.user import User
-from app.services.api_key_access import mcp_tools_for_key, require_configuration_surface
+from app.services.api_key_access import (mcp_tools_for_key,
+                                         require_configuration_surface)
 from app.services.branding import get_cached_branding
 from app.services.mcp_tool_metadata import tools_to_mcp
-from app.tools.base import ScopedToolExecutor, ToolCall, ToolDefinition, offering_tools
+from app.tools.base import (ScopedToolExecutor, ToolCall, ToolDefinition,
+                            offering_tools)
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import JSONResponse
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -106,12 +100,10 @@ PLATFORM_MCP_PROVIDERS: dict[str, str] = {
 #: ``GET /api/v1/platform/mcp-servers``.
 PLATFORM_MCP_DESCRIPTIONS: dict[str, str] = {
     "opencti": (
-        "Threat intelligence knowledge tools (search, entities, observables, "
-        "relationships, indicators, containers)"
+        "Threat intelligence knowledge tools (search, entities, observables, relationships, indicators, containers)"
     ),
     "openaev": (
-        "Adversarial exposure validation tools (scenarios, simulations, "
-        "payloads, injects, atomic tests, findings)"
+        "Adversarial exposure validation tools (scenarios, simulations, payloads, injects, atomic tests, findings)"
     ),
     "opencrq": (
         "Governance, risk & compliance tools (frameworks, control capabilities, "
@@ -508,17 +500,14 @@ MCP_TOOL_READ_LISTS: dict[str, frozenset[str]] = {
 
 async def _platform_mcp_enabled(db: AsyncSession) -> bool:
     """Whether the platform MCP servers are globally enabled (admin toggle)."""
-    from app.api.v1.platform_settings_helpers import (
-        get_platform_settings as _load_ps,
-    )
+    from app.api.v1.platform_settings_helpers import \
+        get_platform_settings as _load_ps
 
     ps = await _load_ps(db)
     return bool(getattr(ps, "platform_mcp_enabled", True))
 
 
-async def _get_active_registration(
-    db: AsyncSession, provider: str
-) -> PlatformRegistration | None:
+async def _get_active_registration(db: AsyncSession, provider: str) -> PlatformRegistration | None:
     """Return the active registration for *provider* (with linked integration)."""
     result = await db.execute(
         select(PlatformRegistration).where(
@@ -547,7 +536,8 @@ async def _build_platform_tools(
     definitions so a non-listed tool can never execute — even if a client
     guesses its registered name. A read-only API key keeps the read list.
     """
-    from app.services.integration_tools import BindingBasis, ToolBindings, build_integration_tools
+    from app.services.integration_tools import (BindingBasis, ToolBindings,
+                                                build_integration_tools)
 
     definitions, executor = await build_integration_tools(
         db,
@@ -676,17 +666,13 @@ async def _dispatch_platform_mcp(
     method = body.method
 
     if method in ("tools/list", "tools/call"):
-        definitions, executor = await _build_platform_tools(
-            db, provider, registration, user
-        )
+        definitions, executor = await _build_platform_tools(db, provider, registration, user)
         if method == "tools/list":
             return _jsonrpc_response(
                 body.id,
                 {"tools": tools_to_mcp(definitions)},
             )
-        return await _handle_tools_call(
-            body.id, body.params, definitions, executor, registration
-        )
+        return await _handle_tools_call(body.id, body.params, definitions, executor, registration)
 
     return _jsonrpc_error(body.id, METHOD_NOT_FOUND, f"Method not found: {method}")
 
@@ -739,8 +725,7 @@ async def _platform_mcp_endpoint(
         raise HTTPException(
             status_code=404,
             detail=(
-                f"No {display} platform is connected. Register the platform "
-                "with XTM One to activate this MCP server."
+                f"No {display} platform is connected. Register the platform with XTM One to activate this MCP server."
             ),
         )
 

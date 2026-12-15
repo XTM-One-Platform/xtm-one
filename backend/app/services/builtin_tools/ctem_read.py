@@ -126,15 +126,9 @@ def empty_sections(
 
 def build_case_read(*, user_id: str, agent_id: str) -> tuple[ToolDefinition, Any]:
     """The enriched ``get_ctem_case`` of the ``ctem`` group, acting for *user_id*: its definition and handler."""
-    from .ctem_cases import (
-        _bounded_issues,
-        _uuid,
-        build_ctem_case_tools,
-        case_read_extra,
-        issue_page_options,
-        missing_case_answer,
-        resolve_case_id,
-    )
+    from .ctem_cases import (_bounded_issues, _uuid, build_ctem_case_tools,
+                             case_read_extra, issue_page_options,
+                             missing_case_answer, resolve_case_id)
 
     case_defs, _case_exec = build_ctem_case_tools(user_id=user_id, agent_id=agent_id)
     scope = _uuid(user_id)
@@ -168,7 +162,8 @@ def build_case_read(*, user_id: str, agent_id: str) -> tuple[ToolDefinition, Any
                 vertical = normalize_vertical(getattr(user, "ctem_vertical", None))
                 found = await store.get_case(db, wanted, organization_id=primary.id)
                 if found is None:
-                    from app.services.ctem_case_delete import deleted_case_answer
+                    from app.services.ctem_case_delete import \
+                        deleted_case_answer
 
                     # A deleted case says so, from its audit row (#2328); a merged-away case
                     # answers its survivor (#2289): never a bare miss.
@@ -186,7 +181,8 @@ def build_case_read(*, user_id: str, agent_id: str) -> tuple[ToolDefinition, Any
                 rendered = view_of.hydrate(case, rows, events, view, history_page=_HISTORY_PAGE)
                 if rendered is None:
                     return f"No case {case_id}."
-                from app.services import ctem_case_version_history as version_history
+                from app.services import \
+                    ctem_case_version_history as version_history
 
                 # The list's asset-count rule on the single read (#1704): list and case read agree.
                 version_history.with_asset_count(rendered, events)

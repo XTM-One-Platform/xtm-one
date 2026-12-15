@@ -38,10 +38,9 @@ from collections.abc import Mapping
 from typing import Any
 from urllib.parse import quote, urlsplit
 
+from app.models.platform_registration import PlatformRegistration
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.platform_registration import PlatformRegistration
 
 logger = logging.getLogger(__name__)
 
@@ -145,13 +144,7 @@ async def opencrq_tenant(db: AsyncSession, user_id: str) -> str:
     from app.models.organization_profile import OrganizationContextSync
 
     filters = (
-        (
-            await db.execute(
-                select(OrganizationContextSync.filters).where(
-                    OrganizationContextSync.source == "opencrq"
-                )
-            )
-        )
+        (await db.execute(select(OrganizationContextSync.filters).where(OrganizationContextSync.source == "opencrq")))
         .scalars()
         .all()
     )
@@ -162,7 +155,8 @@ async def opencrq_tenant(db: AsyncSession, user_id: str) -> str:
         return ""
     try:
         from app.integrations.providers.opencrq._common import _resolve_tenant
-        from app.services.inventory.opencrq_primary_assets import _opencrq_connection
+        from app.services.inventory.opencrq_primary_assets import \
+            _opencrq_connection
 
         connection = await _opencrq_connection(db, user_id)
         if isinstance(connection, str):

@@ -9,7 +9,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_control_measurement as measurement
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_signal_sources as sources

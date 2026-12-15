@@ -10,7 +10,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
-
 from app.integrations.providers.github import build_tools
 
 _REL = "https://api.github.com/repos/o/r/releases"

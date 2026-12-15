@@ -11,10 +11,8 @@ from __future__ import annotations
 import uuid
 from types import SimpleNamespace
 
-import pytest
-from fastapi import HTTPException
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.api.v1 import chat as chat_api
 from app.channels.base import channel_image_scope
 from app.models.agent import Agent
@@ -22,26 +20,44 @@ from app.models.chat import Conversation
 from app.models.chat_image import ChatImage
 from app.models.file_attachment import FileAttachment
 from app.models.user import User
+from fastapi import HTTPException
 from tests.test_conversation_history_postgres import _temp_database
 
 pytestmark = pytest.mark.integration
 
 
 def _user(role: str = "user") -> User:
-    return User(id=uuid.uuid4(), email=f"{role}-{uuid.uuid4().hex[:8]}@test.local", full_name=role, hashed_password="x", role=role)
+    return User(
+        id=uuid.uuid4(),
+        email=f"{role}-{uuid.uuid4().hex[:8]}@test.local",
+        full_name=role,
+        hashed_password="x",
+        role=role,
+    )
 
 
 def _file(conversation: Conversation | None, user: User | None = None) -> FileAttachment:
     return FileAttachment(
-        id=uuid.uuid4(), user_id=user.id if user else None, conversation_id=conversation.id if conversation else None,
-        filename="chart.png", content_type="image/png", size=3, s3_object_name=f"k/{uuid.uuid4().hex}", source="agent",
+        id=uuid.uuid4(),
+        user_id=user.id if user else None,
+        conversation_id=conversation.id if conversation else None,
+        filename="chart.png",
+        content_type="image/png",
+        size=3,
+        s3_object_name=f"k/{uuid.uuid4().hex}",
+        source="agent",
     )
 
 
 def _image(conversation: Conversation | None, user: User | None = None) -> ChatImage:
     return ChatImage(
-        id=uuid.uuid4(), user_id=user.id if user else None, conversation_id=conversation.id if conversation else None,
-        prompt="a fox", model="m", image_data=b"\x89PNG", content_type="image/png",
+        id=uuid.uuid4(),
+        user_id=user.id if user else None,
+        conversation_id=conversation.id if conversation else None,
+        prompt="a fox",
+        model="m",
+        image_data=b"\x89PNG",
+        content_type="image/png",
     )
 
 
@@ -61,16 +77,25 @@ async def world():
             session.add_all([slack, anonymous, elsewhere])
             await session.flush()
             rows = SimpleNamespace(
-                file_here=_file(slack), image_here=_image(slack),
-                file_of_member=_file(elsewhere, member), image_of_member=_image(None, member),
-                file_foreign=_file(elsewhere, other), image_foreign=_image(elsewhere),
-                image_anonymous=_image(anonymous), image_nowhere=_image(None),
+                file_here=_file(slack),
+                image_here=_image(slack),
+                file_of_member=_file(elsewhere, member),
+                image_of_member=_image(None, member),
+                file_foreign=_file(elsewhere, other),
+                image_foreign=_image(elsewhere),
+                image_anonymous=_image(anonymous),
+                image_nowhere=_image(None),
             )
             session.add_all(vars(rows).values())
             await session.commit()
         yield SimpleNamespace(
-            sessionmaker=sessionmaker, member=member, other=other, admin=admin,
-            slack=slack, anonymous=anonymous, rows=rows,
+            sessionmaker=sessionmaker,
+            member=member,
+            other=other,
+            admin=admin,
+            slack=slack,
+            anonymous=anonymous,
+            rows=rows,
         )
 
 

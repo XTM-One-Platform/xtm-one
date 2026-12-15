@@ -13,7 +13,6 @@ import uuid
 from typing import Any
 
 import pytest
-
 from app.services import exposure_distribution_openaev as openaev
 from app.services import exposure_distribution_opencrq as opencrq
 from app.services import exposure_finding_inventory as fa

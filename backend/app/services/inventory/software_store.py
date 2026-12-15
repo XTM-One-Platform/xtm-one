@@ -42,20 +42,18 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import and_, case, delete, distinct, func, or_, select, true, tuple_, update
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.organization_asset import (
-    OrganizationAsset,
-    OrganizationAssetSoftware,
-    OrganizationSoftware,
-    OrganizationSoftwareDependency,
-    OrganizationSoftwareVersion,
-)
+from app.models.organization_asset import (OrganizationAsset,
+                                           OrganizationAssetSoftware,
+                                           OrganizationSoftware,
+                                           OrganizationSoftwareDependency,
+                                           OrganizationSoftwareVersion)
 from app.services import ctem_product_identity as identity_match
 from app.services import software_names
 from app.services.ctem_case_versions import PUBLISHER_SUFFIXES, publisher_key
 from app.services.inventory import asset_identity as identity
+from sqlalchemy import (and_, case, delete, distinct, func, or_, select, true,
+                        tuple_, update)
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 

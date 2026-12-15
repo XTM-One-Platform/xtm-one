@@ -29,9 +29,9 @@ from pathlib import Path
 
 import pytest
 import resvg_py
+from app.llm.base import (prepare_base64_image_for_llm,
+                          prepare_image_bytes_for_llm)
 from PIL import Image
-
-from app.llm.base import prepare_base64_image_for_llm, prepare_image_bytes_for_llm
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 
@@ -42,7 +42,8 @@ def _no_svg_worker_left():
     each one ends with no worker, so none outlives its test. Each one also
     starts and ends with an empty render cache, so a render a test expects to
     reach the worker is never answered by an earlier test's result."""
-    from app.services.svg_raster import clear_svg_raster_cache, shutdown_svg_raster_worker
+    from app.services.svg_raster import (clear_svg_raster_cache,
+                                         shutdown_svg_raster_worker)
 
     clear_svg_raster_cache()
     yield
@@ -224,7 +225,9 @@ ILLUSTRATOR_SVG = (
 
 
 def _billion_laughs(levels: int = 9) -> bytes:
-    decls = ['<!ENTITY a0 "haha">'] + [f'<!ENTITY a{i} "{("&a" + str(i - 1) + ";") * 10}">' for i in range(1, levels + 1)]
+    decls = ['<!ENTITY a0 "haha">'] + [
+        f'<!ENTITY a{i} "{("&a" + str(i - 1) + ";") * 10}">' for i in range(1, levels + 1)
+    ]
     return (
         f'<?xml version="1.0"?><!DOCTYPE svg [{"".join(decls)}]>'
         f'<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><text>&a{levels};</text></svg>'
@@ -259,7 +262,8 @@ def test_an_internal_entity_renders_to_the_png_resvg_draws_on_its_own(svg):
     export rendered before the bounds: it renders to the same PNG, and the chat
     MIME sniffing now finds its ``<svg>`` root past the internal subset (it
     stopped at the first ``>`` inside the subset)."""
-    from app.llm.base import _detect_image_mime_from_bytes, _rasterize_svg_to_png
+    from app.llm.base import (_detect_image_mime_from_bytes,
+                              _rasterize_svg_to_png)
 
     assert _rasterize_svg_to_png(svg, source="entity") == bytes(resvg_py.svg_to_bytes(svg_string=svg.decode()))
     assert _detect_image_mime_from_bytes(svg) == "image/svg+xml"
@@ -372,7 +376,9 @@ def _nested(inner: bytes, *, base64_encoded: bool = True) -> str:
 
 
 #: A draw.io icon: a small SVG an ``<image>`` embeds as a data URI.
-DRAWIO_ICON = b'<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><circle cx="20" cy="20" r="18" fill="#0a0"/></svg>'
+DRAWIO_ICON = (
+    b'<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><circle cx="20" cy="20" r="18" fill="#0a0"/></svg>'
+)
 
 
 @pytest.mark.parametrize("base64_encoded", [True, False], ids=["base64", "percent-encoded"])
@@ -422,11 +428,8 @@ def test_a_deeper_nested_use_costs_no_more_to_refuse():
 
 
 def test_the_async_variants_bound_the_same_shapes_off_the_event_loop(resvg_calls):
-    from app.llm.base import (
-        LLM_SVG_BOX,
-        prepare_base64_image_for_llm_async,
-        prepare_image_bytes_for_llm_async,
-    )
+    from app.llm.base import (LLM_SVG_BOX, prepare_base64_image_for_llm_async,
+                              prepare_image_bytes_for_llm_async)
 
     async def run():
         tall = await prepare_image_bytes_for_llm_async(TALL_SVG, "image/svg+xml", source="tall")
@@ -538,7 +541,8 @@ def test_a_horizontal_run_under_a_heavy_marker_is_refused():
     """``H`` / ``V`` take one number per vertex: halving a path's numbers, as a
     polyline's points halve, counted 301 vertices where resvg draws a marker at
     601, and admitted a drawing of 60,100 shapes under a 50,000 budget."""
-    from app.services.svg_raster import MAX_SVG_EXPANDED_ELEMENTS, rasterize_svg
+    from app.services.svg_raster import (MAX_SVG_EXPANDED_ELEMENTS,
+                                         rasterize_svg)
 
     marker = "".join(f'<rect x="{i % 10}" y="{i // 10}" width="1" height="1"/>' for i in range(100))
     d = "M0 0 H " + " ".join(str(i % 97) for i in range(600))
@@ -868,7 +872,6 @@ def test_the_content_bound_is_never_smaller_than_what_resvg_draws(svg):
     """The bound decides whether a render may take the content's size: it must
     never read less than the canvas resvg sizes from that content."""
     import defusedxml.ElementTree as DefusedET
-
     from app.services.svg_raster import _content_extent
 
     with Image.open(io.BytesIO(bytes(resvg_py.svg_to_bytes(svg_string=svg)))) as rendered:
@@ -891,7 +894,6 @@ def test_the_content_bound_is_never_smaller_than_what_resvg_draws(svg):
 )
 def test_content_it_cannot_bound_is_fitted_into_the_box(resvg_calls, svg):
     import defusedxml.ElementTree as DefusedET
-
     from app.llm.base import LLM_SVG_BOX, _rasterize_svg_to_png
     from app.services.svg_raster import _content_extent
 
@@ -925,8 +927,11 @@ _ARROW = (
 #: scale) or scaled up to the 4096 px box (a stylesheet left it unbounded).
 CONTENT_SIZED_STYLED = {
     "shadow-on-a-rect": f'<svg {_NS}><defs>{_SHADOW}</defs><rect x="10" y="10" width="100" height="100" fill="#39f" filter="url(#s)"/></svg>',
-    "shadowed-cards": f'<svg {_NS}><defs>{_SHADOW}</defs>'
-    + "".join(f'<rect x="{20 + 130 * i}" y="20" width="110" height="70" rx="6" fill="#fff" filter="url(#s)"/>' for i in range(4))
+    "shadowed-cards": f"<svg {_NS}><defs>{_SHADOW}</defs>"
+    + "".join(
+        f'<rect x="{20 + 130 * i}" y="20" width="110" height="70" rx="6" fill="#fff" filter="url(#s)"/>'
+        for i in range(4)
+    )
     + "</svg>",
     "shadow-through-a-use": f'<svg {_NS}><defs>{_SHADOW}<g id="card"><rect width="120" height="50" rx="6" fill="#fff" '
     'stroke="#999" filter="url(#s)"/></g></defs><use href="#card" x="10" y="10"/><use href="#card" x="150" y="10"/></svg>',
@@ -935,11 +940,14 @@ CONTENT_SIZED_STYLED = {
     "stylesheet-and-shadow": f'<svg {_NS}>{_LABELS}<defs>{_SHADOW}</defs><rect class="box" x="10" y="10" width="200" '
     'height="60" rx="8" filter="url(#s)"/><text class="t" x="30" y="45">Card</text></svg>',
     "chart-at-100-percent": f'<svg {_NS} width="100%" height="300">{_LABELS}'
-    + "".join(f'<rect class="box" x="{30 + 40 * i}" y="{260 - 20 * (i % 7)}" width="30" height="{20 * (i % 7) + 20}"/>' for i in range(12))
+    + "".join(
+        f'<rect class="box" x="{30 + 40 * i}" y="{260 - 20 * (i % 7)}" width="30" height="{20 * (i % 7) + 20}"/>'
+        for i in range(12)
+    )
     + '<text class="t" x="30" y="295">Q1</text></svg>',
-    "imported-font": f'<svg {_NS}><style>@import url(https://fonts.example.com/inter.css);text{{font-family:Inter}}</style>'
+    "imported-font": f"<svg {_NS}><style>@import url(https://fonts.example.com/inter.css);text{{font-family:Inter}}</style>"
     '<rect x="5" y="5" width="240" height="50" fill="#eee"/><text x="15" y="35">Inter</text></svg>',
-    "arrow-from-a-stylesheet": f'<svg {_NS}><style>.e{{stroke:#333;marker-end:url(#a)}}</style><defs>{_ARROW}</defs>'
+    "arrow-from-a-stylesheet": f"<svg {_NS}><style>.e{{stroke:#333;marker-end:url(#a)}}</style><defs>{_ARROW}</defs>"
     '<rect x="20" y="20" width="100" height="40" fill="#def"/><path class="e" d="M120,40 L200,40"/>'
     '<rect x="200" y="20" width="100" height="40" fill="#def"/></svg>',
     "icon-with-a-root-style": f'<svg {_NS} width="1em" height="1em" viewBox="0 0 24 24" '
@@ -968,12 +976,16 @@ def test_the_geometry_of_a_content_sized_svg_with_filters_is_read_as_before(name
     content size gives: read from a render at that size, the fitted render's
     filters are charged at the scale it is drawn at - and the geometry is the one
     the bounded read gives (the sanitized markup fitted into the box), instead of none."""
-    from app.services.image_geometry import ANALYSIS_LONG_EDGE, _geometry_markup, _measure, analyze_image_geometry
+    from app.services.image_geometry import (ANALYSIS_LONG_EDGE,
+                                             _geometry_markup, _measure,
+                                             analyze_image_geometry)
 
     svg = CONTENT_SIZED_STYLED[name].encode()
     clean = _geometry_markup(svg)
     assert clean is not None
-    fitted = resvg_py.svg_to_bytes(svg_string=clean.decode("utf-8"), width=ANALYSIS_LONG_EDGE, height=ANALYSIS_LONG_EDGE)
+    fitted = resvg_py.svg_to_bytes(
+        svg_string=clean.decode("utf-8"), width=ANALYSIS_LONG_EDGE, height=ANALYSIS_LONG_EDGE
+    )
     assert analyze_image_geometry(svg, "image/svg+xml") == _measure(bytes(fitted), ("PNG",)) is not None
 
 
@@ -984,12 +996,12 @@ MARKED_OR_STYLED = {
     "marker-on-a-use": f'<svg {_NS}><defs>{_ARROW}<path id="p" d="M10,40 L200,40" stroke="#333"/></defs>'
     '<use href="#p" marker-end="url(#a)"/></svg>',
     "marker-from-a-stylesheet": CONTENT_SIZED_STYLED["arrow-from-a-stylesheet"],
-    "stroke-width-from-a-stylesheet": f'<svg {_NS}><style>.e{{stroke:#333;stroke-width:4;marker-end:url(#b)}}</style>'
+    "stroke-width-from-a-stylesheet": f"<svg {_NS}><style>.e{{stroke:#333;stroke-width:4;marker-end:url(#b)}}</style>"
     '<defs><marker id="b" markerWidth="40" markerHeight="40" refX="2" refY="20" orient="auto" viewBox="0 0 10 10">'
     '<path d="M0,0 L10,5 L0,10 z"/></marker></defs><path class="e" d="M10,40 L200,40"/></svg>',
-    "font-size-from-a-stylesheet": f'<svg {_NS}><style>text{{font-size:28px;font-family:sans-serif}}</style>'
+    "font-size-from-a-stylesheet": f"<svg {_NS}><style>text{{font-size:28px;font-family:sans-serif}}</style>"
     '<text x="10" y="40">Wide label here</text></svg>',
-    "font-shorthand": f'<svg {_NS}><style>.t{{font:bold 22px/1.2 Arial,sans-serif}}</style>'
+    "font-shorthand": f"<svg {_NS}><style>.t{{font:bold 22px/1.2 Arial,sans-serif}}</style>"
     '<text class="t" x="5" y="30">Service B</text></svg>',
 }
 
@@ -1000,7 +1012,6 @@ def test_the_content_bound_covers_inherited_markers_and_what_css_adds(svg):
     below it, and CSS may enlarge a font or a stroke-width marker: the bound
     takes each everywhere it may apply, never less than resvg draws."""
     import defusedxml.ElementTree as DefusedET
-
     from app.services.svg_raster import _content_extent
 
     with Image.open(io.BytesIO(bytes(resvg_py.svg_to_bytes(svg_string=svg)))) as rendered:
@@ -1029,7 +1040,9 @@ RESVG_READS = {
     "repeated-default-xmlns": f'<svg {_NS} xmlns="http://www.w3.org/2000/svg" width="40" height="20">{_RED}</svg>'.encode(),
     "repeated-xmlns-svg-first": f'<svg {_NS} xmlns="http://example.com/x" width="40" height="20">{_RED}</svg>'.encode(),
     "whitespace-before-declaration": f'\n  <?xml version="1.0"?><svg {_NS} width="40" height="20">{_RED}</svg>'.encode(),
-    "latin-1-byte-undeclared": f'<svg {_NS} width="40" height="20">{_RED}<text y="15">caf\xe9</text></svg>'.encode("latin-1"),
+    "latin-1-byte-undeclared": f'<svg {_NS} width="40" height="20">{_RED}<text y="15">caf\xe9</text></svg>'.encode(
+        "latin-1"
+    ),
     "no-namespace-content-sized": b'<svg><rect x="10" y="10" width="300" height="120" fill="#f00"/></svg>',
 }
 
@@ -1155,7 +1168,8 @@ def test_a_large_flat_document_is_not_taken_for_a_multiplication():
     """The budget refuses what MULTIPLIES: a chart with more elements of its own
     than the budget renders as it always did - its cost is the file's, which
     ``MAX_SVG_BYTES`` bounds - while the same count reached by reuse is refused."""
-    from app.services.svg_raster import MAX_SVG_EXPANDED_ELEMENTS, rasterize_svg
+    from app.services.svg_raster import (MAX_SVG_EXPANDED_ELEMENTS,
+                                         rasterize_svg)
 
     count = MAX_SVG_EXPANDED_ELEMENTS + 5_000
     flat = _document("".join(f'<rect x="{i % 100}" y="{i // 1000}" width="1" height="1"/>' for i in range(count)))
@@ -1386,9 +1400,8 @@ INCHES_SVG = (
     [("96px", 96.0), ("1in", 96.0), ("2.54cm", 96.0), ("25.4mm", 96.0), ("72pt", 96.0), ("6pc", 96.0), ("10", 10.0)],
 )
 def test_an_absolute_unit_is_read_at_96_dpi(raw, px):
-    from defusedxml import ElementTree
-
     from app.services.svg_raster import intrinsic_size
+    from defusedxml import ElementTree
 
     root = ElementTree.fromstring(f'<svg xmlns="http://www.w3.org/2000/svg" width="{raw}" height="{raw}"/>')
     width, height = intrinsic_size(root)
@@ -1612,7 +1625,8 @@ def test_the_logo_geometry_reads_an_inner_absolute_length_at_0_dpi_as_before(mon
     it renders at resvg-py's default 0 dpi, the reading every stored trim box
     was taken with, so the mark is measured without the frame - on the sync and
     the worker path - and no stored trim box moves."""
-    from app.services.image_geometry import analyze_image_geometry, image_geometry
+    from app.services.image_geometry import (analyze_image_geometry,
+                                             image_geometry)
 
     mark = '<rect x="40" y="40" width="20" height="20" fill="#123456"/>'
     frame = '<rect x="5" y="5" width="90" height="90" fill="none" stroke="#c33" stroke-width="2mm"/>'
@@ -1811,7 +1825,8 @@ def test_a_filter_bomb_is_refused_before_resvg_sees_it(resvg_calls, render_reaso
 
 
 def test_the_filter_budget_stays_under_the_worker_timeout():
-    from app.services.svg_raster import MAX_FILTER_WORK_MS, RASTER_TIMEOUT_SECONDS
+    from app.services.svg_raster import (MAX_FILTER_WORK_MS,
+                                         RASTER_TIMEOUT_SECONDS)
 
     assert MAX_FILTER_WORK_MS < RASTER_TIMEOUT_SECONDS * 1000
 
@@ -1863,7 +1878,6 @@ def test_a_filter_inherited_through_a_chain_is_charged_what_it_draws():
     exactly as the inline one): the budget charges the primitives and the region
     it inherits, and the drawing renders byte for byte as before."""
     import defusedxml.ElementTree as DefusedET
-
     from app.llm.base import _rasterize_svg_to_png
     from app.services.svg_raster import _expanded_total
 
@@ -1929,7 +1943,6 @@ def test_a_stylesheet_filter_on_a_group_is_charged_at_its_region_not_its_childre
     every uncached attempt. The container is now charged at its
     region, the same accounting the inline ``filter=`` attribute already used."""
     import defusedxml.ElementTree as DefusedET
-
     from app.services.svg_raster import _expanded_total
 
     group_ms = _expanded_total(DefusedET.fromstring(svg.decode()))[1]
@@ -1972,7 +1985,7 @@ def test_a_stylesheet_shadow_on_small_group_cards_still_renders(count, width, he
     )
     svg = (
         f'<svg {_NS} width="{width}" height="{height}" viewBox="0 0 {width} {height}">'
-        '<style>g.card { filter: url(#sh); }</style>'
+        "<style>g.card { filter: url(#sh); }</style>"
         '<defs><filter id="sh" x="-20%" y="-20%" width="140%" height="140%">'
         '<feGaussianBlur in="SourceAlpha" stdDeviation="4"/><feOffset dx="2" dy="3"/>'
         '<feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>'
@@ -1994,7 +2007,7 @@ def test_a_stylesheet_filter_bomb_on_a_full_canvas_group_is_refused(resvg_calls,
     )
     svg = (
         f'<svg {_NS} width="4096" height="4096" viewBox="0 0 4096 4096">'
-        '<style>g { filter: url(#spread); }</style>'
+        "<style>g { filter: url(#spread); }</style>"
         '<defs><filter id="spread"><feMorphology operator="dilate" radius="10"/></filter></defs>'
         f"<g>{corners}</g></svg>"
     ).encode()
@@ -2150,7 +2163,8 @@ def test_the_cache_is_bounded_in_bytes(monkeypatch):
 
 
 def test_the_default_cache_bound_is_what_the_docs_say():
-    from app.services.svg_raster import RENDER_CACHE_MAX_BYTES, RENDER_CACHE_MAX_ENTRIES
+    from app.services.svg_raster import (RENDER_CACHE_MAX_BYTES,
+                                         RENDER_CACHE_MAX_ENTRIES)
 
     assert RENDER_CACHE_MAX_ENTRIES == 256
     assert RENDER_CACHE_MAX_BYTES == 32 * 1024 * 1024

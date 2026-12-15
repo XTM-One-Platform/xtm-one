@@ -274,7 +274,11 @@ class Overlap:
         """What the answer says of the screen's occlusion over the take; ``None`` when nothing stands in front of it."""
         if not self.matted or self.first_frame is None:
             return None
-        box = f", over x {self.first_box[0]:.2f}-{self.first_box[2]:.2f}, y {self.first_box[1]:.2f}-{self.first_box[3]:.2f}" if self.first_box else ""
+        box = (
+            f", over x {self.first_box[0]:.2f}-{self.first_box[2]:.2f}, y {self.first_box[1]:.2f}-{self.first_box[3]:.2f}"
+            if self.first_box
+            else ""
+        )
         trim = self.trim_end()
         cut = (
             f"; set trim_end to {trim:.2f} s to end the shot before it"
@@ -345,9 +349,9 @@ def _front(
     """``(share of the quad, confidence, pixel box)`` of what stands in front of the screen on *frame*, as the render
     mattes it: the box (``x0, y0, x1, y1`` in the frame's pixels) it covers within the quad, ``None`` for nothing."""
     import numpy as np
-
     from app.services.video_studio import screens
-    from app.services.video_studio.screen_insert import _foreground, key_confidence
+    from app.services.video_studio.screen_insert import (_foreground,
+                                                         key_confidence)
 
     x0, y0, x1, y1 = box
     matte = screens.key_matte(frame[y0:y1, x0:x1].astype(np.float32), key, tolerance)
@@ -355,7 +359,11 @@ def _front(
     covered = front & inside
     share = float(covered.sum()) / max(1, int(inside.sum()))
     rows, cols = np.nonzero(covered)
-    where = (x0 + int(cols.min()), y0 + int(rows.min()), x0 + int(cols.max()) + 1, y0 + int(rows.max()) + 1) if rows.size else None
+    where = (
+        (x0 + int(cols.min()), y0 + int(rows.min()), x0 + int(cols.max()) + 1, y0 + int(rows.max()) + 1)
+        if rows.size
+        else None
+    )
     return round(share, 4), key_confidence(matte, front, inside), where
 
 
@@ -372,14 +380,17 @@ def key_names(params: dict) -> list[str]:
     surface = params.get(clips.SURFACE)
     hue = surface.get("hue") if isinstance(surface, dict) else None
     if isinstance(hue, int | float):
-        named += [name for name, rgb in screens.KEY_CANDIDATES if screens.in_hue_band(float(hue), screens.hue_band((name, rgb)))]
+        named += [
+            name
+            for name, rgb in screens.KEY_CANDIDATES
+            if screens.in_hue_band(float(hue), screens.hue_band((name, rgb)))
+        ]
     return list(dict.fromkeys([name for name in named if name in candidates] + candidates))
 
 
 async def overlap(path: str, info: Any, quad: Quad, names: list[str]) -> Overlap | None:
     """What stands in front of the screen *quad* (0-1) over every frame of the take at *path* (*info*: its probe)."""
     import numpy as np
-
     from app.services.video_studio import encoder
     from app.services.video_studio.screen_insert import _coverage, bbox
 
@@ -414,7 +425,10 @@ async def overlap(path: str, info: Any, quad: Quad, names: list[str]) -> Overlap
                 in_front += 1
                 if first is None and where is not None:
                     first = count
-                    first_box = tuple(round(value / side, 3) for value, side in zip(where, (width, height, width, height), strict=True))
+                    first_box = tuple(
+                        round(value / side, 3)
+                        for value, side in zip(where, (width, height, width, height), strict=True)
+                    )
                 if confidence is not None:
                     lowest = confidence if lowest is None else min(lowest, confidence)
             count += 1
@@ -438,7 +452,11 @@ async def measure_take(path: str, info: Any, params: dict, *, take_file_id: str)
     if quad is None or (isinstance(kept, dict) and kept.get("take_file_id") == take_file_id):
         return
     surface = qc.get(frame_qc.SURFACE)
-    if isinstance(surface, dict) and surface.get("take_file_id") == take_file_id and isinstance(surface.get("quad"), list):
+    if (
+        isinstance(surface, dict)
+        and surface.get("take_file_id") == take_file_id
+        and isinstance(surface.get("quad"), list)
+    ):
         quad = tuple((float(x), float(y)) for x, y in surface["quad"])
     try:
         measured = await overlap(path, info, quad, key_names(params))
@@ -446,7 +464,10 @@ async def measure_take(path: str, info: Any, params: dict, *, take_file_id: str)
         logger.info("What stands in front of the take's screen was not measured: %s", format_exception_message(exc))
         return
     if measured is not None:
-        params[frame_qc.QC_KEY] = {**qc, frame_qc.FOREGROUND_OVERLAP: {**measured.as_dict(), "take_file_id": take_file_id}}
+        params[frame_qc.QC_KEY] = {
+            **qc,
+            frame_qc.FOREGROUND_OVERLAP: {**measured.as_dict(), "take_file_id": take_file_id},
+        }
 
 
 def occlusion_note(params: dict) -> str | None:

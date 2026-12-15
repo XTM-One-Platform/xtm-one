@@ -10,15 +10,9 @@ citation with no span is never silently treated as one that has a span.
 from __future__ import annotations
 
 import pytest
-
-from app.services.web_search import (
-    MAX_QUOTE_CHARS,
-    SearchAnswer,
-    SearchCitation,
-    parse,
-    parse_anthropic,
-    parse_openai,
-)
+from app.services.web_search import (MAX_QUOTE_CHARS, SearchAnswer,
+                                     SearchCitation, parse, parse_anthropic,
+                                     parse_openai)
 
 # ── Anthropic ───────────────────────────────────────────────────────────────
 
@@ -37,15 +31,17 @@ def _a_cite(url: str, title: str = "", cited: str = "") -> dict:
 
 
 def test_a_citation_carries_the_quote_the_provider_gave() -> None:
-    answer = parse_anthropic({
-        "model": "claude-x",
-        "content": [
-            _a_block(
-                "FIMI is a doctrine term.",
-                _a_cite("https://ecteg.eu/", "ECTEG", "FIMI refers to Foreign Information Manipulation"),
-            )
-        ],
-    })
+    answer = parse_anthropic(
+        {
+            "model": "claude-x",
+            "content": [
+                _a_block(
+                    "FIMI is a doctrine term.",
+                    _a_cite("https://ecteg.eu/", "ECTEG", "FIMI refers to Foreign Information Manipulation"),
+                )
+            ],
+        }
+    )
     assert answer.text == "FIMI is a doctrine term."
     assert answer.provider == "anthropic"
     assert answer.model == "claude-x"
@@ -63,12 +59,14 @@ def test_a_citation_in_a_later_block_points_at_that_block() -> None:
     each block inside the assembled answer, every citation after the first
     would claim to support the opening sentence.
     """
-    answer = parse_anthropic({
-        "content": [
-            _a_block("First sentence. ", _a_cite("https://a.example/")),
-            _a_block("Second sentence.", _a_cite("https://b.example/")),
-        ]
-    })
+    answer = parse_anthropic(
+        {
+            "content": [
+                _a_block("First sentence. ", _a_cite("https://a.example/")),
+                _a_block("Second sentence.", _a_cite("https://b.example/")),
+            ]
+        }
+    )
     assert answer.text == "First sentence. Second sentence."
     first, second = answer.citations
     assert answer.text[first.start : first.end] == "First sentence. "
@@ -78,9 +76,9 @@ def test_a_citation_in_a_later_block_points_at_that_block() -> None:
 
 def test_a_citation_without_a_url_is_dropped() -> None:
     """A source with no address cannot be checked by anyone."""
-    answer = parse_anthropic({
-        "content": [_a_block("Text.", _a_cite(""), _a_cite("   "), _a_cite("https://ok.example/"))]
-    })
+    answer = parse_anthropic(
+        {"content": [_a_block("Text.", _a_cite(""), _a_cite("   "), _a_cite("https://ok.example/"))]}
+    )
     assert [c.url for c in answer.citations] == ["https://ok.example/"]
 
 
@@ -94,12 +92,14 @@ def test_non_text_blocks_do_not_shift_the_offsets() -> None:
 
     Counting it would push every later span past where its sentence is.
     """
-    answer = parse_anthropic({
-        "content": [
-            {"type": "web_search_tool_result", "content": [{"url": "https://a.example/"}]},
-            _a_block("Only prose.", _a_cite("https://b.example/")),
-        ]
-    })
+    answer = parse_anthropic(
+        {
+            "content": [
+                {"type": "web_search_tool_result", "content": [{"url": "https://a.example/"}]},
+                _a_block("Only prose.", _a_cite("https://b.example/")),
+            ]
+        }
+    )
     assert answer.text == "Only prose."
     assert answer.text[answer.citations[0].start : answer.citations[0].end] == "Only prose."
 
@@ -126,10 +126,12 @@ def _o_ann(url: str, start, end, title: str = "") -> dict:
 
 def test_offsets_are_sliced_into_a_quote() -> None:
     """OpenAI gives a range, not the passage; the quote is cut from the text."""
-    answer = parse_openai({
-        "model": "gpt-x",
-        "output": [_o_message("Alpha beta gamma.", _o_ann("https://a.example/", 6, 10, "A"))],
-    })
+    answer = parse_openai(
+        {
+            "model": "gpt-x",
+            "output": [_o_message("Alpha beta gamma.", _o_ann("https://a.example/", 6, 10, "A"))],
+        }
+    )
     cite = answer.citations[0]
     assert cite.quote == "beta"
     assert answer.text[cite.start : cite.end] == "beta"
@@ -137,12 +139,14 @@ def test_offsets_are_sliced_into_a_quote() -> None:
 
 
 def test_offsets_are_shifted_across_messages() -> None:
-    answer = parse_openai({
-        "output": [
-            _o_message("Alpha. ", _o_ann("https://a.example/", 0, 5)),
-            _o_message("Beta.", _o_ann("https://b.example/", 0, 4)),
-        ]
-    })
+    answer = parse_openai(
+        {
+            "output": [
+                _o_message("Alpha. ", _o_ann("https://a.example/", 0, 5)),
+                _o_message("Beta.", _o_ann("https://b.example/", 0, 4)),
+            ]
+        }
+    )
     assert answer.text == "Alpha. Beta."
     a, b = answer.citations
     assert answer.text[a.start : a.end] == "Alpha"
@@ -160,9 +164,7 @@ def test_an_unusable_offset_loses_the_span_not_the_source(start, end) -> None:
     as a quotation from the source — a fabricated quote, which is worse than
     no quote. The URL is real, so the citation survives without a span.
     """
-    answer = parse_openai({
-        "output": [_o_message("Alpha beta.", _o_ann("https://a.example/", start, end))]
-    })
+    answer = parse_openai({"output": [_o_message("Alpha beta.", _o_ann("https://a.example/", start, end))]})
     cite = answer.citations[0]
     assert cite.url == "https://a.example/"
     assert cite.quote == ""
@@ -171,15 +173,17 @@ def test_an_unusable_offset_loses_the_span_not_the_source(start, end) -> None:
 
 def test_a_non_url_citation_annotation_is_ignored() -> None:
     """Responses carries other annotation types (file citations, and more)."""
-    answer = parse_openai({
-        "output": [
-            _o_message(
-                "Text.",
-                {"type": "file_citation", "file_id": "f1", "start_index": 0, "end_index": 4},
-                _o_ann("https://a.example/", 0, 4),
-            )
-        ]
-    })
+    answer = parse_openai(
+        {
+            "output": [
+                _o_message(
+                    "Text.",
+                    {"type": "file_citation", "file_id": "f1", "start_index": 0, "end_index": 4},
+                    _o_ann("https://a.example/", 0, 4),
+                )
+            ]
+        }
+    )
     assert [c.url for c in answer.citations] == ["https://a.example/"]
 
 
@@ -242,7 +246,6 @@ def test_a_citation_serialises_only_what_it_has() -> None:
 
 
 import httpx
-
 from app.services.web_search import SearchError, search
 
 
@@ -337,19 +340,39 @@ def test_a_citation_url_that_is_not_a_link_never_reaches_the_record(bad) -> None
     from app.services.web_search import parse_anthropic, parse_openai
 
     anthropic = parse_anthropic(
-        {"content": [{"type": "text", "text": "A claim.", "citations": [
-            {"url": bad, "title": "Evil"},
-            {"url": "https://ok.example/", "title": "Good"},
-        ]}]}
+        {
+            "content": [
+                {
+                    "type": "text",
+                    "text": "A claim.",
+                    "citations": [
+                        {"url": bad, "title": "Evil"},
+                        {"url": "https://ok.example/", "title": "Good"},
+                    ],
+                }
+            ]
+        }
     )
     assert [c.url for c in anthropic.citations] == ["https://ok.example/"]
 
     openai = parse_openai(
-        {"output": [{"type": "message", "content": [{"type": "output_text", "text": "A claim.",
-            "annotations": [
-                {"type": "url_citation", "url": bad, "title": "Evil"},
-                {"type": "url_citation", "url": "https://ok.example/", "title": "Good"},
-            ]}]}]}
+        {
+            "output": [
+                {
+                    "type": "message",
+                    "content": [
+                        {
+                            "type": "output_text",
+                            "text": "A claim.",
+                            "annotations": [
+                                {"type": "url_citation", "url": bad, "title": "Evil"},
+                                {"type": "url_citation", "url": "https://ok.example/", "title": "Good"},
+                            ],
+                        }
+                    ],
+                }
+            ]
+        }
     )
     assert [c.url for c in openai.citations] == ["https://ok.example/"]
 
@@ -370,9 +393,9 @@ def test_a_citation_past_the_answer_cap_keeps_its_url_and_loses_its_span() -> No
     fitted, citations = fit_answer(text, [inside, past, straddling], 500)
 
     assert len(fitted) == 500
-    assert [c.url for c in citations] == [
-        "https://in.example/", "https://out.example/", "https://cut.example/"
-    ], "every source is kept — only the span is in question"
+    assert [c.url for c in citations] == ["https://in.example/", "https://out.example/", "https://cut.example/"], (
+        "every source is kept — only the span is in question"
+    )
     assert (citations[0].start, citations[0].end) == (10, 20), "a span inside the cut is untouched"
     assert citations[1].start is None and citations[1].end is None
     assert citations[2].start is None and citations[2].end is None, (
@@ -425,9 +448,7 @@ async def test_the_search_budget_is_clamped(monkeypatch) -> None:
 async def test_a_failure_is_typed_for_the_step_vocabulary(monkeypatch, status, expected) -> None:
     """`auth_error` and `unreachable` send whoever reads the step somewhere
     different — a flat "search failed" sends them nowhere."""
-    monkeypatch.setattr(
-        httpx, "AsyncClient", _transport(lambda u, h, b: httpx.Response(status, text="nope"))
-    )
+    monkeypatch.setattr(httpx, "AsyncClient", _transport(lambda u, h, b: httpx.Response(status, text="nope")))
     with pytest.raises(SearchError) as exc:
         await search("anthropic", "sk", "q")
     assert exc.value.error_type == expected
@@ -494,9 +515,7 @@ async def test_a_provider_without_a_parser_is_refused_up_front(monkeypatch) -> N
 
 @pytest.mark.asyncio
 async def test_a_non_json_body_is_an_invalid_response(monkeypatch) -> None:
-    monkeypatch.setattr(
-        httpx, "AsyncClient", _transport(lambda u, h, b: httpx.Response(200, text="<html>"))
-    )
+    monkeypatch.setattr(httpx, "AsyncClient", _transport(lambda u, h, b: httpx.Response(200, text="<html>")))
     with pytest.raises(SearchError) as exc:
         await search("anthropic", "sk", "q")
     assert exc.value.error_type == "invalid_response"
@@ -504,17 +523,15 @@ async def test_a_non_json_body_is_an_invalid_response(monkeypatch) -> None:
 
 def test_a_title_reaches_the_reader_as_words_not_entities() -> None:
     """The source list is the reader's index; `MITRE ATT&CK&reg;` is not a name."""
-    answer = parse_anthropic({
-        "content": [_a_block("T.", _a_cite("https://attack.mitre.org/", "MITRE ATT&amp;CK&reg;"))]
-    })
+    answer = parse_anthropic(
+        {"content": [_a_block("T.", _a_cite("https://attack.mitre.org/", "MITRE ATT&amp;CK&reg;"))]}
+    )
     assert answer.citations[0].title == "MITRE ATT&CK\u00ae"
 
 
 def test_a_url_is_never_unescaped() -> None:
     """An entity in an address is part of the address; "fixing" it breaks it."""
-    answer = parse_anthropic({
-        "content": [_a_block("T.", _a_cite("https://x.example/?a=1&amp;b=2"))]
-    })
+    answer = parse_anthropic({"content": [_a_block("T.", _a_cite("https://x.example/?a=1&amp;b=2"))]})
     assert answer.citations[0].url == "https://x.example/?a=1&amp;b=2"
 
 
@@ -524,11 +541,9 @@ def test_a_quote_reaches_the_reader_as_words_not_entities() -> None:
     Left alone, a quotation shows up as `Russia&#x27;s Foreign Intelligence
     Service` — the source's own words rendered as markup nobody typed.
     """
-    answer = parse_anthropic({
-        "content": [
-            _a_block("T.", _a_cite("https://a.example/", cited="Russia&#x27;s SVR &amp; the GRU"))
-        ]
-    })
+    answer = parse_anthropic(
+        {"content": [_a_block("T.", _a_cite("https://a.example/", cited="Russia&#x27;s SVR &amp; the GRU"))]}
+    )
     assert answer.citations[0].quote == "Russia's SVR & the GRU"
 
 
@@ -575,12 +590,8 @@ def test_a_later_blocks_span_is_not_shifted_by_trimmed_whitespace() -> None:
     answer = parse_anthropic(
         {
             "content": [
-                _a_block(
-                    "\n\nAlpha beta gamma. ", _a_cite("https://a.example/", cited="Alpha")
-                ),
-                _a_block(
-                    "Delta epsilon zeta.", _a_cite("https://b.example/", cited="Delta")
-                ),
+                _a_block("\n\nAlpha beta gamma. ", _a_cite("https://a.example/", cited="Alpha")),
+                _a_block("Delta epsilon zeta.", _a_cite("https://b.example/", cited="Delta")),
             ]
         }
     )
@@ -598,9 +609,7 @@ def test_the_first_blocks_span_shrinks_rather_than_disappearing() -> None:
     answer = parse_anthropic(
         {
             "content": [
-                _a_block(
-                    "\n\nAlpha beta gamma. ", _a_cite("https://a.example/", cited="Alpha")
-                ),
+                _a_block("\n\nAlpha beta gamma. ", _a_cite("https://a.example/", cited="Alpha")),
                 _a_block("Delta.", _a_cite("https://b.example/", cited="Delta")),
             ]
         }
@@ -667,8 +676,7 @@ def test_a_refusal_that_echoes_the_request_does_not_echo_the_key() -> None:
 
     err = _classify(
         400,
-        '{"error":"unsupported parameter","sent":'
-        '{"Authorization":"Bearer sk-live-AbCdEf0123456789ZyXwVu"}}',
+        '{"error":"unsupported parameter","sent":{"Authorization":"Bearer sk-live-AbCdEf0123456789ZyXwVu"}}',
     )
     assert "sk-live-AbCdEf0123456789ZyXwVu" not in err.detail
     assert "unsupported parameter" in err.detail, "still a usable diagnostic"

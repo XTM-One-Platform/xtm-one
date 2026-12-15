@@ -17,21 +17,13 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import fleet_doc_generation as gen
-from app.services.fleet_doc_findings import (
-    DISMISSAL_DAYS,
-    GATES_PRINT_KEY,
-    anchored,
-    clean_findings,
-    decided_points,
-    dismissal_record,
-    lapse_reason,
-    lapsed_dismissals,
-    same_point,
-    stable_findings,
-    visible_findings,
-)
+from app.services.fleet_doc_findings import (DISMISSAL_DAYS, GATES_PRINT_KEY,
+                                             anchored, clean_findings,
+                                             decided_points, dismissal_record,
+                                             lapse_reason, lapsed_dismissals,
+                                             same_point, stable_findings,
+                                             visible_findings)
 from app.services.fleet_docs import DOC_SECTIONS
 
 GATE = {

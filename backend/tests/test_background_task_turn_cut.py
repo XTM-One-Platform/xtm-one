@@ -21,10 +21,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-
 from app.core import worker_shutdown
 from app.llm.base import ChatMessage
-from app.services import background_checkpoint, orchestration_reconciler, sub_agent
+from app.services import (background_checkpoint, orchestration_reconciler,
+                          sub_agent)
 from app.services.background_checkpoint import TaskReplay
 from app.services.turn_checkpoint import ResumedWork
 from app.tools import agent_loop
@@ -75,13 +75,10 @@ def _round(call_id: str, name: str) -> list[ChatMessage]:
 
 def _task_under_test(monkeypatch, turn):
     """A task whose turn is *turn*, with the collaborators the body reaches."""
-    from tests.test_background_edition_gate import (
-        ENTERPRISE,
-        _patch_task_collaborators,
-        _pin,
-        _task_row,
-        _TaskSession,
-    )
+    from tests.test_background_edition_gate import (ENTERPRISE,
+                                                    _patch_task_collaborators,
+                                                    _pin, _task_row,
+                                                    _TaskSession)
 
     _pin(monkeypatch, **ENTERPRISE)
     monkeypatch.setattr("app.services.quota.quota_store_out", AsyncMock(return_value=False))

@@ -43,7 +43,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from app.services.agent_accounts.providers import DesiredSubscription, ProviderError
+from app.services.agent_accounts.providers import (DesiredSubscription,
+                                                   ProviderError)
 
 #: Every kind, the ones that stop the whole account first: the order the report lists them in.
 KINDS = (

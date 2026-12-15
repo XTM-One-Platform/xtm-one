@@ -16,7 +16,6 @@ from __future__ import annotations
 import json
 
 import pytest
-
 from app.llm import file_resolver
 from app.llm.base import FileRef
 from app.services import attachment_extract as ax
@@ -125,7 +124,9 @@ async def test_a_json_or_csv_attachment_that_fits_the_cap_is_inlined_verbatim():
     text = (await file_resolver._extract_fallback(ref)).text
     assert text == f"{file_resolver.file_label(ref)}\n\n{extract_text_from_file(payload, 'm.json')}"
     assert "[JSON document," not in text
-    rows = ("name,segment,acv\n" + "".join(f"Acc {i},{['Fed', 'State'][i % 2]},{1000 + i}\n" for i in range(2_500))).encode()
+    rows = (
+        "name,segment,acv\n" + "".join(f"Acc {i},{['Fed', 'State'][i % 2]},{1000 + i}\n" for i in range(2_500))
+    ).encode()
     assert ax.CSV_VERBATIM_MAX_CHARS < len(rows) < file_resolver._MAX_FALLBACK_CHARS
     ref = FileRef.from_bytes(rows, "a.csv", "text/csv")
     text = (await file_resolver._extract_fallback(ref)).text
@@ -242,7 +243,9 @@ class _CountingHashlib:
 
 
 def _big_csv_rows(rows: int = 220_000) -> bytes:
-    return ("name,segment,acv\n" + "".join(f"Acc {i},{['Fed', 'State'][i % 2]},{1000 + i}\n" for i in range(rows))).encode()
+    return (
+        "name,segment,acv\n" + "".join(f"Acc {i},{['Fed', 'State'][i % 2]},{1000 + i}\n" for i in range(rows))
+    ).encode()
 
 
 @pytest.mark.asyncio
@@ -293,7 +296,9 @@ async def test_a_text_file_past_the_memo_entry_bound_is_extracted_once_across_re
     monkeypatch.setattr(chunking, "extract_text_from_file", _extract)
     ref = FileRef.from_bytes(data, "export.txt", "text/plain")
     first = (await file_resolver._extract_fallback(ref)).text
-    assert first.startswith(f"{file_resolver.file_label(ref)}\n\n{data.decode()[: file_resolver._MAX_FALLBACK_CHARS]}\n\n")
+    assert first.startswith(
+        f"{file_resolver.file_label(ref)}\n\n{data.decode()[: file_resolver._MAX_FALLBACK_CHARS]}\n\n"
+    )
     assert f"the first 80,000 of {len(data):,} characters" in first
     hashed: list[int] = []
     monkeypatch.setattr(ax, "hashlib", _CountingHashlib(hashed))

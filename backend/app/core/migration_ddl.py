@@ -42,7 +42,6 @@ them safer.
 import logging
 
 import sqlalchemy as sa
-
 from app.core.utils import format_exception_message
 
 logger = logging.getLogger(__name__)
@@ -104,9 +103,7 @@ def terminate_lock_holders(conn, table: str) -> None:
     into the ``pg_class.relname`` predicate.
     """
     if not table.isidentifier():
-        raise ValueError(
-            f"terminate_lock_holders requires a SQL identifier, got {table!r}"
-        )
+        raise ValueError(f"terminate_lock_holders requires a SQL identifier, got {table!r}")
 
     # Build the table predicate separately (validated identifier) and
     # concatenate with ``+`` so this stays lint-clean (S608).
@@ -124,8 +121,7 @@ def terminate_lock_holders(conn, table: str) -> None:
         "WHERE activity.pid != pg_backend_pid() "
         "  AND lock_held.granted "
         "  AND activity.datname = current_database() "
-        "  AND activity.usename = current_user "
-        + relname_filter
+        "  AND activity.usename = current_user " + relname_filter
     )
     try:
         sessions = conn.execute(sa.text(sql_text)).fetchall()
@@ -149,17 +145,11 @@ def terminate_lock_holders(conn, table: str) -> None:
         table,
     )
     for pid, usename, state, app_name in sessions:
-        logger.warning(
-            "  -> pid=%s user=%s state=%r app=%s", pid, usename, state, app_name
-        )
+        logger.warning("  -> pid=%s user=%s state=%r app=%s", pid, usename, state, app_name)
         try:
-            conn.execute(
-                sa.text("SELECT pg_terminate_backend(:pid)"), {"pid": pid}
-            )
+            conn.execute(sa.text("SELECT pg_terminate_backend(:pid)"), {"pid": pid})
         except Exception as exc:
-            logger.warning(
-                "    pg_terminate_backend(%s) failed (%s) - continuing", pid, format_exception_message(exc)
-            )
+            logger.warning("    pg_terminate_backend(%s) failed (%s) - continuing", pid, format_exception_message(exc))
 
 
 # ---------------------------------------------------------------------------
@@ -224,14 +214,10 @@ def applied_before_this_run(migration_context, revision: str) -> bool | None:
 
     try:
         script = ScriptDirectory.from_config(migration_context.config)
-        return any(
-            ancestor.revision == revision
-            for ancestor in script.iterate_revisions(tuple(heads), "base")
-        )
+        return any(ancestor.revision == revision for ancestor in script.iterate_revisions(tuple(heads), "base"))
     except Exception as exc:
         logger.warning(
-            "Could not resolve the starting revisions %s (%s) - cannot tell "
-            "whether %s was applied before this run",
+            "Could not resolve the starting revisions %s (%s) - cannot tell whether %s was applied before this run",
             heads,
             format_exception_message(exc),
             revision,
@@ -377,9 +363,7 @@ def create_index_concurrently(
     """
     for name in (index, table):
         if not name.isidentifier():
-            raise ValueError(
-                f"create_index_concurrently requires SQL identifiers, got {name!r}"
-            )
+            raise ValueError(f"create_index_concurrently requires SQL identifiers, got {name!r}")
 
     # Clear the residue of any earlier interrupted build first, so this call
     # actually rebuilds instead of matching a corpse via IF NOT EXISTS.
@@ -494,9 +478,7 @@ def create_index_in_place(
     """
     for name in (index, table):
         if not name.isidentifier():
-            raise ValueError(
-                f"create_index_in_place requires SQL identifiers, got {name!r}"
-            )
+            raise ValueError(f"create_index_in_place requires SQL identifiers, got {name!r}")
 
     state = _index_state(conn, index)
     if state is True:

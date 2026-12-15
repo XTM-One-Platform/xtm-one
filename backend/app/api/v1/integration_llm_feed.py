@@ -30,22 +30,20 @@ import uuid
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from fastapi import HTTPException, Request, status
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.v1.helpers import parse_path_id
-from app.api.v1.schemas.integration_llm_feed import (
-    FeedStatus,
-    LinkableProvider,
-    LinkProviderRequest,
-    ProviderModelsRequest,
-)
-from app.api.v1.schemas.settings import LLMProviderResponse, LLMProviderUpdateRequest
+from app.api.v1.schemas.integration_llm_feed import (FeedStatus,
+                                                     LinkableProvider,
+                                                     LinkProviderRequest,
+                                                     ProviderModelsRequest)
+from app.api.v1.schemas.settings import (LLMProviderResponse,
+                                         LLMProviderUpdateRequest)
 from app.models.integration import Integration
 from app.models.llm_config import LLMProviderConfig
 from app.models.user import User
 from app.services import integration_llm_provider as feeds
+from fastapi import HTTPException, Request, status
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 #: The integration's catalog, by model id: each entry may carry ``context_length``.
 Catalog = dict[str, dict[str, Any]]
@@ -191,9 +189,7 @@ async def update_models(
     return await update_provider_config(db, config_id=config.id, body=update, user=user, request=request)
 
 
-async def unlink(
-    db: AsyncSession, *, integration: Integration, config_id: str, user: User, request: Request
-) -> None:
+async def unlink(db: AsyncSession, *, integration: Integration, config_id: str, user: User, request: Request) -> None:
     """Stop feeding the provider from this integration; it keeps its key and models. Commits."""
     parsed = parse_path_id(config_id, not_found_detail="Provider config not found")
     try:

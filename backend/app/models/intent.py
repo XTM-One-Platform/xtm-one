@@ -11,20 +11,11 @@ Intents and verticals are orthogonal — verticals are assigned directly on agen
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import (
-    JSON,
-    Boolean,
-    DateTime,
-    ForeignKey,
-    Integer,
-    String,
-    Text,
-    UniqueConstraint,
-)
+from app.core.database import Base
+from sqlalchemy import (JSON, Boolean, DateTime, ForeignKey, Integer, String,
+                        Text, UniqueConstraint)
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
 
 
 class Intent(Base):
@@ -32,17 +23,11 @@ class Intent(Base):
 
     __tablename__ = "intents"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
-    name: Mapped[str] = mapped_column(
-        String(200), nullable=False, unique=True, index=True
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(String(200), nullable=False, unique=True, index=True)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),
@@ -54,25 +39,17 @@ class PlatformIntentDeclaration(Base):
     """Tracks which platforms declared which intents (many-to-many)."""
 
     __tablename__ = "platform_intent_declarations"
-    __table_args__ = (
-        UniqueConstraint("platform_identifier", "intent_id", name="uq_platform_intent"),
-    )
+    __table_args__ = (UniqueConstraint("platform_identifier", "intent_id", name="uq_platform_intent"),)
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
-    platform_identifier: Mapped[str] = mapped_column(
-        String(50), nullable=False, index=True
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    platform_identifier: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
     intent_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("intents.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
 
 
 class Vertical(Base):
@@ -80,20 +57,14 @@ class Vertical(Base):
 
     __tablename__ = "verticals"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
-    name: Mapped[str] = mapped_column(
-        String(50), nullable=False, unique=True, index=True
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(String(50), nullable=False, unique=True, index=True)
     # "platform" (auto-discovered from registration) or "manual" (admin-created)
     source: Mapped[str] = mapped_column(String(50), nullable=False, default="manual")
     # Which platform declared this vertical (if source=platform)
     platform_identifier: Mapped[str | None] = mapped_column(String(50), nullable=True)
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),
@@ -115,9 +86,7 @@ class IntentBinding(Base):
         ),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     intent_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("intents.id", ondelete="CASCADE"),
@@ -143,13 +112,9 @@ class IntentBinding(Base):
     priority: Mapped[int] = mapped_column(Integer, default=0)
     # Per-vertical priority overrides: {"cti": 5, "aev": 2}
     # Effective priority for a vertical = priority_overrides.get(vertical, priority)
-    priority_overrides: Mapped[dict | None] = mapped_column(
-        JSON, nullable=True, default=dict
-    )
+    priority_overrides: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=dict)
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),

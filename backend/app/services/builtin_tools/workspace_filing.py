@@ -40,10 +40,9 @@ from __future__ import annotations
 
 import uuid
 
+from app.tools.base import CallableToolExecutor, ToolCall, ToolDefinition
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.tools.base import CallableToolExecutor, ToolCall, ToolDefinition
 
 SUITE_TOOLS = ("list_workspaces", "create_workspace")
 FILE_TOOL = "file_this_conversation"
@@ -181,11 +180,6 @@ def install_filing_consent(
 
     require = getattr(composite, "require_consent", None)
     uid = safe_uuid(user_id) if user_id else None
-    if (
-        not can_ask
-        or require is None
-        or uid is None
-        or not FILING_TOOLS & set(getattr(composite, "tool_names", ()))
-    ):
+    if not can_ask or require is None or uid is None or not FILING_TOOLS & set(getattr(composite, "tool_names", ())):
         return
     require(FILING_TOOLS, _FilingScreen(uid), approved_call_ids=approved_call_ids)

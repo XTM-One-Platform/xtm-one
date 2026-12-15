@@ -47,14 +47,11 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from app.services.flow_catalog import (
-    EDGE_DATA,
-    KIND_UNRESOLVED,
-    allowed_edge_kinds,
-    get_node_kind,
-    get_port,
-)
-from app.services.flow_graph import MAX_EDGES, MAX_NODES, NODE_ID_RE, empty_graph
+from app.services.flow_catalog import (EDGE_DATA, KIND_UNRESOLVED,
+                                       allowed_edge_kinds, get_node_kind,
+                                       get_port)
+from app.services.flow_graph import (MAX_EDGES, MAX_NODES, NODE_ID_RE,
+                                     empty_graph)
 
 FORMAT_NATIVE = "native"
 FORMAT_LANGFLOW = "langflow"
@@ -144,23 +141,16 @@ def detect_format(document: Any) -> str:
         return FORMAT_N8N
 
     # A bare native graph (no envelope) is accepted too.
-    if isinstance(document.get("nodes"), list) and isinstance(
-        document.get("edges"), list
-    ):
+    if isinstance(document.get("nodes"), list) and isinstance(document.get("edges"), list):
         return FORMAT_NATIVE
 
-    raise FlowImportError(
-        "Unrecognised flow format — expected an XTM One, LangFlow or n8n "
-        "flow export."
-    )
+    raise FlowImportError("Unrecognised flow format — expected an XTM One, LangFlow or n8n flow export.")
 
 
 # ─── LangFlow ────────────────────────────────────────────────────────────────
 
 
-def _import_langflow_node(
-    node: dict[str, Any], node_id: str
-) -> tuple[dict[str, Any], bool]:
+def _import_langflow_node(node: dict[str, Any], node_id: str) -> tuple[dict[str, Any], bool]:
     """Convert one LangFlow node. Returns ``(node, was_unresolved)``."""
     inner = node.get("data") if isinstance(node.get("data"), dict) else {}
     definition = inner.get("node") if isinstance(inner.get("node"), dict) else {}
@@ -171,11 +161,7 @@ def _import_langflow_node(
     x = position.get("x", 0)
     y = position.get("y", 0)
 
-    label = (
-        definition.get("display_name")
-        or inner.get("display_name")
-        or str(component_type)
-    )
+    label = definition.get("display_name") or inner.get("display_name") or str(component_type)
 
     kind = COMPONENT_MAP.get(str(component_type))
     imported: dict[str, Any] = {
@@ -194,9 +180,7 @@ def _import_langflow_node(
         return imported, False
 
     if kind == "agent":
-        prompt = _template_value(template, "system_prompt") or _template_value(
-            template, "input_value"
-        )
+        prompt = _template_value(template, "system_prompt") or _template_value(template, "input_value")
         config: dict[str, Any] = {}
         if isinstance(prompt, str) and prompt:
             config["prompt"] = prompt
@@ -287,13 +271,9 @@ def import_langflow(document: dict[str, Any]) -> dict[str, Any]:
     raw_edges = data.get("edges") if isinstance(data.get("edges"), list) else []
 
     if len(raw_nodes) > MAX_NODES:
-        raise FlowImportError(
-            f"This flow holds {len(raw_nodes)} nodes; the limit is {MAX_NODES}."
-        )
+        raise FlowImportError(f"This flow holds {len(raw_nodes)} nodes; the limit is {MAX_NODES}.")
     if len(raw_edges) > MAX_EDGES:
-        raise FlowImportError(
-            f"This flow holds {len(raw_edges)} edges; the limit is {MAX_EDGES}."
-        )
+        raise FlowImportError(f"This flow holds {len(raw_edges)} edges; the limit is {MAX_EDGES}.")
 
     used_ids: set[str] = set()
     id_map: dict[str, str] = {}
@@ -347,9 +327,7 @@ def import_native(document: dict[str, Any]) -> dict[str, Any]:
     nodes = graph.get("nodes") if isinstance(graph.get("nodes"), list) else []
     edges = graph.get("edges") if isinstance(graph.get("edges"), list) else []
     if len(nodes) > MAX_NODES or len(edges) > MAX_EDGES:
-        raise FlowImportError(
-            f"A flow may hold at most {MAX_NODES} nodes and {MAX_EDGES} edges."
-        )
+        raise FlowImportError(f"A flow may hold at most {MAX_NODES} nodes and {MAX_EDGES} edges.")
 
     return {
         "name": str(document.get("name") or "Imported flow")[:200],
@@ -358,11 +336,7 @@ def import_native(document: dict[str, Any]) -> dict[str, Any]:
         "report": {
             "format": FORMAT_NATIVE,
             "nodes_imported": len(nodes),
-            "nodes_unresolved": sum(
-                1
-                for n in nodes
-                if isinstance(n, dict) and n.get("kind") == KIND_UNRESOLVED
-            ),
+            "nodes_unresolved": sum(1 for n in nodes if isinstance(n, dict) and n.get("kind") == KIND_UNRESOLVED),
             "edges_imported": len(edges),
             "edges_dropped": 0,
         },

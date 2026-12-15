@@ -25,7 +25,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.llm.base import FileRef
 from app.llm.provider_access import acting_for
 from app.services import work_item_files

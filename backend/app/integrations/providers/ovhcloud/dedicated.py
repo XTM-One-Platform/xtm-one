@@ -6,7 +6,8 @@ from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._common import LIMIT, OFFSET, OvhClient, clamp, list_with_details, page_note, render, seg, tool
+from ._common import (LIMIT, OFFSET, OvhClient, clamp, list_with_details,
+                      page_note, render, seg, tool)
 
 _SERVER = {"type": "string", "description": "Dedicated server service name, e.g. ns1234567.ip-1-2-3.eu."}
 

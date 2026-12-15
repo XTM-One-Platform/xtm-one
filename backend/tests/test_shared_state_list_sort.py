@@ -6,9 +6,8 @@ overlap; an unknown or missing sort keeps the list's default order.
 """
 
 import pytest
-from sqlalchemy.dialects import postgresql
-
 from app.services import shared_state as shared_state_service
+from sqlalchemy.dialects import postgresql
 
 
 def _sql(clauses) -> list[str]:

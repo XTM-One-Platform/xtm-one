@@ -16,15 +16,14 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 
-import pytest
-from sqlalchemy import update
-
 import app.models  # noqa: F401 - every table, for ALL_TABLES
+import pytest
 from app.models.user import User
 from app.models.work_item import WorkItem
 from app.services import work_item as wi_service
 from app.services import work_item_context
 from app.services.company_managed_writes import person_writer
+from sqlalchemy import update
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.work_item_owner import add_owner, owner_of
 

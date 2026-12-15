@@ -9,7 +9,6 @@ connection establishment and wedges the worker.
 from __future__ import annotations
 
 import urllib3
-
 from app.core.config import settings
 from app.services import file_storage as fs
 

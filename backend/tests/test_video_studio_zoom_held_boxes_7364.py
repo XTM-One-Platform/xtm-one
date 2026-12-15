@@ -16,11 +16,11 @@ flicker of the labels on a few frames of the zoom. What is proven here:
 from __future__ import annotations
 
 import numpy as np
-from PIL import Image, ImageDraw
-
 from app.services.video_studio import scroll_pacing
+from PIL import Image, ImageDraw
 from tests.test_video_studio_canvas_zoom_6430 import FPS, RATIO, _take, _world
-from tests.test_video_studio_zoom_double_image_7337 import _labelled, _with_labels
+from tests.test_video_studio_zoom_double_image_7337 import (_labelled,
+                                                            _with_labels)
 
 #: A box held over the canvas (device px of the box): what the page draws over it.
 HELD = (40, 40, 200, 80)
@@ -85,12 +85,20 @@ def test_a_zoom_paced_now_says_where_it_held_its_boxes_from(tmp_path):
 
 
 def test_only_a_warped_zoom_holding_boxes_without_held_from_is_named():
-    base = {"t": [12.3, 14.0], "scroller": "canvas", "paced": True, "fps": 30.0, "synthesis": scroll_pacing.ZOOM_SYNTHESIS}
+    base = {
+        "t": [12.3, 14.0],
+        "scroller": "canvas",
+        "paced": True,
+        "fps": 30.0,
+        "synthesis": scroll_pacing.ZOOM_SYNTHESIS,
+    }
     misheld = [{"step": 3, "action": "scroll", "scrolls": [{**base, "overlays": 8}]}]
     assert scroll_pacing.misheld_zooms(misheld) == [(3, 12.3, 14.0)]
     fixed = [{"step": 3, "scrolls": [{**base, "overlays": 8, "held_from": scroll_pacing.ZOOM_HELD_FROM}]}]
     nothing_held = [{"step": 3, "scrolls": [dict(base)]}]
-    blended = [{"step": 3, "scrolls": [{key: value for key, value in base.items() if key != "synthesis"} | {"overlays": 8}]}]
+    blended = [
+        {"step": 3, "scrolls": [{key: value for key, value in base.items() if key != "synthesis"} | {"overlays": 8}]}
+    ]
     window = [{"step": 1, "scrolls": [{**base, "scroller": "window", "overlays": 8}]}]
     for events in (fixed, nothing_held, blended, window, None, ["not an event"]):
         assert scroll_pacing.misheld_zooms(events) == [], events

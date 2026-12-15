@@ -15,22 +15,14 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.services import chat_approval_resume as resume_mod
 from app.services.assignment_engine import _apply_approval_decisions
 from app.services.builtin_tools.agent_builder import (
-    _human_input_history_lines,
-    _iter_run_search_sections,
-)
-from app.tools.approval import (
-    DECISION_SOURCE_DEADLINE,
-    DECISION_SOURCE_KEY,
-    DECISION_SOURCE_NOT_OFFERED,
-    OUTCOME_EXPIRED,
-    OUTCOME_NOT_OFFERED,
-    OUTCOME_UNDECIDED,
-)
+    _human_input_history_lines, _iter_run_search_sections)
+from app.tools.approval import (DECISION_SOURCE_DEADLINE, DECISION_SOURCE_KEY,
+                                DECISION_SOURCE_NOT_OFFERED, OUTCOME_EXPIRED,
+                                OUTCOME_NOT_OFFERED, OUTCOME_UNDECIDED)
+from sqlalchemy.ext.asyncio import AsyncSession
 
 
 class _Executor:

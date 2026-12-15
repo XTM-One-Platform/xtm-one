@@ -18,7 +18,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_case_version_history as history
 from app.services import ctem_case_versions as versions
 

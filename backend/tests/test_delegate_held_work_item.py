@@ -11,7 +11,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import work_item as wi_service
 from app.services.builtin_tools import work_items as wi_tools
 

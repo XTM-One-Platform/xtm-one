@@ -34,9 +34,8 @@ import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import or_, select
-
 from app.core.utils import format_exception_message, safe_uuid
+from sqlalchemy import or_, select
 
 logger = logging.getLogger(__name__)
 
@@ -114,7 +113,8 @@ async def judge_for_resume(
     if not calls or uid is None:
         return 0
     from app.models.video_studio import VideoTake
-    from app.services.builtin_tools.video_studio import SAME_TAKE_WINDOW_SECONDS
+    from app.services.builtin_tools.video_studio import \
+        SAME_TAKE_WINDOW_SECONDS
 
     if session_factory is None:
         from app.core.database import async_session as session_factory

@@ -14,7 +14,6 @@ import json
 import pathlib
 
 import pytest
-
 from app.api.v1.integration_catalog import PROVIDER_CATALOG
 
 LANG_DIR = pathlib.Path(__file__).resolve().parents[2] / "frontend" / "src" / "i18n" / "lang"

@@ -13,11 +13,10 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from fastapi.params import Depends as DependsParam
-from fastapi.params import Param
-
 from app.api.v1 import platform_health_findings
 from app.services.builtin_tools import health_orchestrator
+from fastapi.params import Depends as DependsParam
+from fastapi.params import Param
 
 
 class _Session:

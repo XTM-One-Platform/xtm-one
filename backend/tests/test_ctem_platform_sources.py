@@ -7,7 +7,6 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import ctem_platform_sources as sources
 from app.services import ctem_signal_sources as catalog
 from app.services import openaev_trigger_provisioning as oaev

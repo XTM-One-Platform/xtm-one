@@ -27,18 +27,13 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 
-import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 import app.models  # noqa: F401 — registers every mapper on Base.metadata
+import pytest
 from app.a2a.client.callbacks import addressed_delegation
 from app.core.config import settings
-from app.models.a2a import (
-    OUTCOME_COMPLETED,
-    OUTCOME_PARTNER_FAILED,
-    OUTCOME_TIMEOUT,
-    A2ADelegation,
-)
+from app.models.a2a import (OUTCOME_COMPLETED, OUTCOME_PARTNER_FAILED,
+                            OUTCOME_TIMEOUT, A2ADelegation)
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -130,9 +125,7 @@ class TestWhichDelegationsALateCallbackReaches:
             # checked, so leaving this open is not a door — but it would make a
             # one-shot credential replayable for the row's whole retention, and
             # a partner silent this long is not coming back.
-            _long_ago = datetime.now(UTC) - timedelta(
-                seconds=settings.a2a_client_delegation_abandoned_seconds * 2
-            )
+            _long_ago = datetime.now(UTC) - timedelta(seconds=settings.a2a_client_delegation_abandoned_seconds * 2)
             stale = await _delegation(
                 session,
                 owner,
@@ -164,27 +157,19 @@ class TestWhichDelegationsALateCallbackReaches:
             )
             await session.commit()
 
-            assert (
-                await addressed_delegation(session, str(outstanding.id))
-            ) is not None, "the ordinary case"
-            assert (
-                await addressed_delegation(session, str(decided.id))
-            ) is None, "something decided this; nothing is still running"
-            assert (
-                await addressed_delegation(session, str(cancelled.id))
-            ) is None, (
+            assert (await addressed_delegation(session, str(outstanding.id))) is not None, "the ordinary case"
+            assert (await addressed_delegation(session, str(decided.id))) is None, (
+                "something decided this; nothing is still running"
+            )
+            assert (await addressed_delegation(session, str(cancelled.id))) is None, (
                 "the ceiling's timeout cancelled at the partner, so a "
                 "callback after it contradicts our own cancellation"
             )
-            assert (
-                await addressed_delegation(session, str(collected.id))
-            ) is None, "already collected; the answer is not owed twice"
-            assert (
-                await addressed_delegation(session, str(stale.id))
-            ) is None, "the replay window never closed"
-            assert (
-                await addressed_delegation(session, str(recancelled.id))
-            ) is None, (
+            assert (await addressed_delegation(session, str(collected.id))) is None, (
+                "already collected; the answer is not owed twice"
+            )
+            assert (await addressed_delegation(session, str(stale.id))) is None, "the replay window never closed"
+            assert (await addressed_delegation(session, str(recancelled.id))) is None, (
                 "this side cancelled at the partner; a callback after that "
                 "contradicts our own decision, stamp or no stamp"
             )
@@ -226,9 +211,7 @@ class TestAnOperatorCanTellTheTwoTimeoutsApart:
                 terminal_at=when,
                 abandoned_at=when,
             )
-            cancelled = await _delegation(
-                session, owner, outcome=OUTCOME_TIMEOUT, terminal_at=when
-            )
+            cancelled = await _delegation(session, owner, outcome=OUTCOME_TIMEOUT, terminal_at=when)
             await session.commit()
 
             def _entry(row):
@@ -237,17 +220,13 @@ class TestAnOperatorCanTellTheTwoTimeoutsApart:
                     outcome=row.outcome,
                     protocol_version=row.protocol_version,
                     signature_state=row.signature_state,
-                    abandoned_at=(
-                        row.abandoned_at.isoformat() if row.abandoned_at else None
-                    ),
+                    abandoned_at=(row.abandoned_at.isoformat() if row.abandoned_at else None),
                     submitted_at=row.submitted_at.isoformat(),
                 )
 
             assert _entry(abandoned).abandoned_at is not None
             assert _entry(cancelled).abandoned_at is None
-            assert _entry(abandoned).outcome == _entry(cancelled).outcome, (
-                "the outcome is what cannot tell them apart"
-            )
+            assert _entry(abandoned).outcome == _entry(cancelled).outcome, "the outcome is what cannot tell them apart"
 
 
 class TestCollectingALateCallbackEndsTheRowItReopened:
@@ -262,12 +241,9 @@ class TestCollectingALateCallbackEndsTheRowItReopened:
     before it did.
     """
 
-    async def test_one_row_ends_and_it_is_the_one_that_was_abandoned(
-        self, monkeypatch
-    ):
-        from sqlalchemy import func, select
-
+    async def test_one_row_ends_and_it_is_the_one_that_was_abandoned(self, monkeypatch):
         from app.a2a.client import callbacks as callback_svc
+        from sqlalchemy import func, select
 
         async with _temp_database() as sessionmaker, sessionmaker() as session:
             owner = await _seed_owner(session)
@@ -288,9 +264,7 @@ class TestCollectingALateCallbackEndsTheRowItReopened:
 
             monkeypatch.setattr(callback_svc, "claim", _claim)
 
-            target = type(
-                "T", (), {"id": uuid.uuid4(), "declared_name": "P"}
-            )()
+            target = type("T", (), {"id": uuid.uuid4(), "declared_name": "P"})()
 
             async def _target_of(_db, _id):
                 return target
@@ -328,9 +302,7 @@ class TestCollectingALateCallbackEndsTheRowItReopened:
                 return _completed()
 
             monkeypatch.setattr(delegation_mod, "delegate", _delegate)
-            await callback_svc.on_partner_finished(
-                session, row, mechanism="called_back"
-            )
+            await callback_svc.on_partner_finished(session, row, mechanism="called_back")
 
             total = (
                 await session.execute(
@@ -340,15 +312,9 @@ class TestCollectingALateCallbackEndsTheRowItReopened:
                 )
             ).scalar_one()
             assert total == 1, "the collect wrote a second row for one exchange"
-            ended = (
-                await session.execute(
-                    select(A2ADelegation).where(A2ADelegation.id == row_id)
-                )
-            ).scalar_one()
+            ended = (await session.execute(select(A2ADelegation).where(A2ADelegation.id == row_id))).scalar_one()
             assert ended.outcome == OUTCOME_COMPLETED, "the row never ended"
-            assert ended.abandoned_at is not None, (
-                "that we had given up is not erased by the answer arriving"
-            )
+            assert ended.abandoned_at is not None, "that we had given up is not erased by the answer arriving"
 
 
 class TestTheFloorDoesNotAbandonWhatIsBeingCollected:
@@ -371,17 +337,13 @@ class TestTheFloorDoesNotAbandonWhatIsBeingCollected:
 
         async with _temp_database() as sessionmaker, sessionmaker() as session:
             owner = await _seed_owner(session)
-            held = await _delegation(
-                session, owner, callback_claimed_at=datetime.now(UTC)
-            )
+            held = await _delegation(session, owner, callback_claimed_at=datetime.now(UTC))
             free = await _delegation(session, owner)
             stale_claim = await _delegation(
                 session,
                 owner,
                 callback_claimed_at=datetime.now(UTC)
-                - timedelta(
-                    seconds=settings.a2a_client_delegation_ceiling_seconds * 3
-                ),
+                - timedelta(seconds=settings.a2a_client_delegation_ceiling_seconds * 3),
             )
             await session.commit()
 
@@ -390,16 +352,11 @@ class TestTheFloorDoesNotAbandonWhatIsBeingCollected:
 
             monkeypatch.setattr(callback_svc, "_resume_caller", _resume)
             for row in (held, free, stale_claim):
-                await callback_svc.conclude_abandoned(
-                    session, row, mechanism="asked"
-                )
+                await callback_svc.conclude_abandoned(session, row, mechanism="asked")
                 await session.refresh(row)
 
-            assert held.outcome is None, (
-                "abandoned a row a live collect was already ending"
-            )
+            assert held.outcome is None, "abandoned a row a live collect was already ending"
             assert free.outcome == OUTCOME_TIMEOUT, "nobody was on this one"
             assert stale_claim.outcome == OUTCOME_TIMEOUT, (
-                "a claim whose holder died must not hide the row forever — "
-                "the one case the floor exists to catch"
+                "a claim whose holder died must not hide the row forever — the one case the floor exists to catch"
             )

@@ -15,17 +15,14 @@ import json
 from typing import Any
 
 import pytest
-
 from app.services.builtin_tools.handover import _schema_violation_line
-from app.services.structured_output import (
-    SCHEMA_VIOLATION_STOP_REASON,
-    deliver_json_answer,
-    deliver_json_answer_checked,
-    deliver_json_answer_with_contract,
-    emit_repaired_json_checked,
-    schema_corrective_message,
-    schema_violation_note,
-)
+from app.services.structured_output import (SCHEMA_VIOLATION_STOP_REASON,
+                                            deliver_json_answer,
+                                            deliver_json_answer_checked,
+                                            deliver_json_answer_with_contract,
+                                            emit_repaired_json_checked,
+                                            schema_corrective_message,
+                                            schema_violation_note)
 from app.tools.agent_loop import UNFINISHED_STOP_REASONS
 
 _SCHEMA: dict[str, Any] = {

@@ -21,10 +21,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from fastapi import HTTPException
-
 from app.core.feature_flags import KNOWN_FEATURE_FLAGS, is_feature_enabled
-
 # Imported at collection, before any fixture can turn the flag on: ``app.main``
 # reads ``MOBILE_COMPANION`` once, at import, for ``include_in_schema``. A lazy
 # import inside a test made the documented routes depend on which test of the
@@ -33,6 +30,7 @@ from app.core.feature_flags import KNOWN_FEATURE_FLAGS, is_feature_enabled
 from app.main import application
 from app.services import app_lock, mobile_push
 from app.services.builtin_tools import agent_builder
+from fastapi import HTTPException
 
 BACKEND = Path(__file__).resolve().parent.parent
 FRONTEND = BACKEND.parent / "frontend"
@@ -249,12 +247,18 @@ def test_off_the_agent_builder_does_not_name_the_tool_but_still_accepts_it():
 
 def test_the_tool_is_only_built_and_listed_with_the_flag_on():
     for module, gate in (
-        ("agent_chat.py", 'if "phone" in agent_builtin_tool_ids and user_id and is_feature_enabled("MOBILE_COMPANION"):'),
+        (
+            "agent_chat.py",
+            'if "phone" in agent_builtin_tool_ids and user_id and is_feature_enabled("MOBILE_COMPANION"):',
+        ),
         (
             "assignment_engine.py",
             'if "phone" in agent_builtin_tool_ids and _run_file_owner_id and is_feature_enabled("MOBILE_COMPANION"):',
         ),
-        ("general_chat.py", 'if "phone" in ga_builtin_tool_ids and user_id and is_feature_enabled("MOBILE_COMPANION"):'),
+        (
+            "general_chat.py",
+            'if "phone" in ga_builtin_tool_ids and user_id and is_feature_enabled("MOBILE_COMPANION"):',
+        ),
         ("flow_access.py", 'and not (tool_id == "phone" and not is_feature_enabled("MOBILE_COMPANION"))'),
     ):
         assert _has(_read_backend("app", "services", module), gate), module

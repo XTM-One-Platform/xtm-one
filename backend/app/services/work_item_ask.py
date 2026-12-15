@@ -20,27 +20,17 @@ work-item paths import.
 
 from __future__ import annotations
 
-from app.services.decision_ask import (
-    ASK_FIELDS_MESSAGE,
-    MAX_CONTEXT_CHARS,
-    MAX_EFFECT_CHARS,
-    MAX_KEY_CHARS,
-    MAX_LABEL_CHARS,
-    MAX_LINKS,
-    MAX_OPTIONS,
-    MAX_QUESTION_CHARS,
-    MAX_URL_CHARS,
-    READABLE_ASK_EXAMPLE,
-    RECOMMENDED_EFFECT_MESSAGE,
-    ask_lines,
-    cut_warnings,
-    normalize_ask,
-    person_ask_missing,
-    refuse_incomplete_person_ask,
-    source_links,
-    unreadable_reasons,
-    with_source_links,
-)
+from app.services.decision_ask import (ASK_FIELDS_MESSAGE, MAX_CONTEXT_CHARS,
+                                       MAX_EFFECT_CHARS, MAX_KEY_CHARS,
+                                       MAX_LABEL_CHARS, MAX_LINKS, MAX_OPTIONS,
+                                       MAX_QUESTION_CHARS, MAX_URL_CHARS,
+                                       READABLE_ASK_EXAMPLE,
+                                       RECOMMENDED_EFFECT_MESSAGE, ask_lines,
+                                       cut_warnings, normalize_ask,
+                                       person_ask_missing,
+                                       refuse_incomplete_person_ask,
+                                       source_links, unreadable_reasons,
+                                       with_source_links)
 
 __all__ = [
     "ASK_FIELDS_MESSAGE",

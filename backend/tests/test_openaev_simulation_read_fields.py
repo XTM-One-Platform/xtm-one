@@ -9,10 +9,8 @@ from __future__ import annotations
 
 from app.integrations.providers.openaev import build_tools, simulations
 from app.integrations.providers.openaev._common import (
-    SIMULATION_INJECT_ROWS,
-    _simulation_inject_status_lines,
-    _simulation_state_lines,
-)
+    SIMULATION_INJECT_ROWS, _simulation_inject_status_lines,
+    _simulation_state_lines)
 from app.tools.base import CallableToolExecutor, ToolCall
 
 TOKEN = "https://demo.openaev.io||test-token"

@@ -33,36 +33,35 @@ from dataclasses import dataclass, field
 from typing import IO
 
 from app.services.sandbox_workspace.actions_lint import ACTIONLINT_CONFIGS
-from app.services.sandbox_workspace.checks import CHECKS_FILE, ChecksError, CheckSpec, load_checks
-from app.services.sandbox_workspace.detect import (
-    MAX_REQUIREMENTS_BYTES,
-    WORKSPACE_ROOT_FILES,
-    Widening,
-    check_needs,
-    check_support_files,
-    command_named_files,
-    install_lifecycle_paths,
-    is_companion_name,
-    is_lint_config,
-    is_referencing_config,
-    is_referencing_file,
-    is_relay_source,
-    is_requirements,
-    is_workflow,
-    lint_config_member_dirs,
-    maven_reactor_paths,
-    package_local_files,
-    referenced_files,
-    relay_source_dirs,
-    release_note_dirs,
-    subdirectory_dependencies,
-    widen_to_check_dirs,
-    widen_to_package_roots,
-    workspace_dependency_dirs,
-    workspace_member_manifests,
-)
+from app.services.sandbox_workspace.checks import (CHECKS_FILE, ChecksError,
+                                                   CheckSpec, load_checks)
+from app.services.sandbox_workspace.detect import (MAX_REQUIREMENTS_BYTES,
+                                                   WORKSPACE_ROOT_FILES,
+                                                   Widening, check_needs,
+                                                   check_support_files,
+                                                   command_named_files)
 from app.services.sandbox_workspace.detect import companions as companion_files
-from app.services.sandbox_workspace.paths import WorkspacePathError, is_under, normalize
+from app.services.sandbox_workspace.detect import (install_lifecycle_paths,
+                                                   is_companion_name,
+                                                   is_lint_config,
+                                                   is_referencing_config,
+                                                   is_referencing_file,
+                                                   is_relay_source,
+                                                   is_requirements,
+                                                   is_workflow,
+                                                   lint_config_member_dirs,
+                                                   maven_reactor_paths,
+                                                   package_local_files,
+                                                   referenced_files,
+                                                   relay_source_dirs,
+                                                   release_note_dirs,
+                                                   subdirectory_dependencies,
+                                                   widen_to_check_dirs,
+                                                   widen_to_package_roots,
+                                                   workspace_dependency_dirs,
+                                                   workspace_member_manifests)
+from app.services.sandbox_workspace.paths import (WorkspacePathError, is_under,
+                                                  normalize)
 
 
 @dataclass

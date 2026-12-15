@@ -26,30 +26,19 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from PIL import Image
-
-from app.services.video_studio import (
-    compositor,
-    compositor_page,
-    insert_checks,
-    insert_frames,
-    render_answer,
-    render_checks,
-    screen_insert,
-    timeline,
-)
-from app.services.video_studio.render_checks import (
-    FAIL,
-    INSERT_DROPPED,
-    INSERT_FLICKER,
-    INSERT_RESIDUAL_KEY,
-    WARN,
-    Checks,
-    Finding,
-)
+from app.services.video_studio import (compositor, compositor_page,
+                                       insert_checks, insert_frames,
+                                       render_answer, render_checks,
+                                       screen_insert, timeline)
+from app.services.video_studio.render_checks import (FAIL, INSERT_DROPPED,
+                                                     INSERT_FLICKER,
+                                                     INSERT_RESIDUAL_KEY, WARN,
+                                                     Checks, Finding)
 from app.services.video_studio.screen_insert import Footage, InsertSource
 from app.services.video_studio.spec import INSERT_FADE_SECONDS
-from tests.video_studio_insert_fixture import FPS, QUAD, SCREEN, H, W, booth, source_of, text_ui
+from PIL import Image
+from tests.video_studio_insert_fixture import (FPS, QUAD, SCREEN, H, W, booth,
+                                               source_of, text_ui)
 
 KEYS = {"a": "insert/a.0", "b": "insert/b.0"}
 
@@ -86,7 +75,14 @@ def _document(scenes: list[tuple]) -> dict:
             }
         )
     duration = planned[-1]["end"]
-    return {"fps": FPS, "frames": math.ceil(duration * FPS), "duration": duration, "fade_in": 0.0, "fade_out": 0.0, "scenes": planned}
+    return {
+        "fps": FPS,
+        "frames": math.ceil(duration * FPS),
+        "duration": duration,
+        "fade_in": 0.0,
+        "fade_out": 0.0,
+        "scenes": planned,
+    }
 
 
 class _Render:
@@ -109,7 +105,9 @@ class _Render:
             self.fills[key] = screen_insert.static_fill(keyed, first, (W, H))
             self.surfaces[key] = screen_insert.Surface.of(first, list(map(tuple, SCREEN)))
             self.states[key] = screen_insert.Matting()
-        self.audits: dict[str, dict] = {key: {"frames": {}, "evidence": {}, "placed": {}, "alone": {}} for key in self.inserts}
+        self.audits: dict[str, dict] = {
+            key: {"frames": {}, "evidence": {}, "placed": {}, "alone": {}} for key in self.inserts
+        }
 
     def keys(self) -> dict[str, object]:
         return {key: insert.key.key() for key, insert in self.inserts.items()}
@@ -149,7 +147,11 @@ class _Render:
             path = self.keep / f"alone-{scene['id']}-{frame:07d}.png"
             Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8)).save(path)
             for key in drawn:
-                self.audits[key]["alone"][frame] = {"file": path.name, "box": self.audits[key]["placed"][frame][:4], "path": str(path)}
+                self.audits[key]["alone"][frame] = {
+                    "file": path.name,
+                    "box": self.audits[key]["placed"][frame][:4],
+                    "path": str(path),
+                }
         return rgb
 
     def frame(self, frame: int, *, alone: bool = False) -> np.ndarray:
@@ -185,7 +187,13 @@ def _gates(render: _Render, frames: dict[int, np.ndarray]) -> tuple[list, list]:
     guard = insert_checks.guard_frames(placed, frame_range=drawn)
     assert guard, "every join of an insert scene is read by the guard"
     judged = insert_checks.judge_dropped(
-        {n: frames[n] for n in guard if n in frames}, render.audits, placed, guard, render.document, render.keys(), fps=FPS
+        {n: frames[n] for n in guard if n in frames},
+        render.audits,
+        placed,
+        guard,
+        render.document,
+        render.keys(),
+        fps=FPS,
     )
     return found, judged
 
@@ -301,7 +309,9 @@ def test_a_key_hued_picture_of_the_scene_beside_an_insert_never_reads_as_its_key
     # Where a scene shows alone, the encoded frame itself is read: the same green there is a key the insert left.
     alone = next(n for n in guard if shows_alone(n))
     green_bar(alone)
-    (finding, _proof), *_rest = insert_checks.judge_dropped(frames, render.audits, placed, guard, document, render.keys(), fps=FPS)
+    (finding, _proof), *_rest = insert_checks.judge_dropped(
+        frames, render.audits, placed, guard, document, render.keys(), fps=FPS
+    )
     assert finding.data["frame"] == alone and "of its quad on the encoded frame" in finding.message
 
 
@@ -309,7 +319,11 @@ def test_the_same_joins_drawn_with_each_insert_faded_on_its_own_show_the_key(mon
     """What F23-F25 hold the render to: drawn as the page drew them earlier - each insert faded on its own over its
     footage, left out outside its own span -, the same frames show the key on the join, after the cut and before the
     insert comes in."""
-    monkeypatch.setattr(timeline, "insert_layers", lambda scene, at: [(p, timeline.insert_visibility(p, at), None) for p in scene["inserts"]])
+    monkeypatch.setattr(
+        timeline,
+        "insert_layers",
+        lambda scene, at: [(p, timeline.insert_visibility(p, at), None) for p in scene["inserts"]],
+    )
     for scenes in (CROSSFADE, CUT):
         document = _document(scenes)
         render = _Render(document, {"a": (40, 46, 60), "b": (60, 44, 48)})
@@ -333,7 +347,11 @@ def test_a_keyed_surface_is_held_over_its_scene_and_handed_over_between_the_inse
     timeline.hold_surfaces(alone, 8.0)
     assert alone[0]["held"] == [0.0, 8.0] and alone[0]["surface"] == 0
     # Two on one surface, one after the other: the first holds it until the next comes in, the last to the end.
-    successive = [_keyed("insert/s.0", left, 0.0, 3.0), _keyed("insert/s.1", left, 4.0, 6.0), _keyed("insert/s.2", right, 1.0, 2.0)]
+    successive = [
+        _keyed("insert/s.0", left, 0.0, 3.0),
+        _keyed("insert/s.1", left, 4.0, 6.0),
+        _keyed("insert/s.2", right, 1.0, 2.0),
+    ]
     timeline.hold_surfaces(successive, 8.0)
     assert [p["held"] for p in successive] == [[0.0, 4.0], [4.0, 8.0], [0.0, 8.0]]
     assert [p["surface"] for p in successive] == [0, 0, 2]
@@ -364,11 +382,16 @@ def test_an_insert_shows_as_the_page_fades_it():
     # The page reads the same numbers, injected from the one source.
     script = compositor_page.page_html("")
     assert "__INSERT_FADE__" not in script and "__HELD_END_SLACK__" not in script
-    assert f"const INSERT_FADE = {float(INSERT_FADE_SECONDS)!r}, HELD_END_SLACK = {timeline.HELD_END_SLACK!r};" in script
+    assert (
+        f"const INSERT_FADE = {float(INSERT_FADE_SECONDS)!r}, HELD_END_SLACK = {timeline.HELD_END_SLACK!r};" in script
+    )
 
 
 def test_every_join_is_a_window_of_frames_a_transition_s_and_a_cut_s_each_side():
-    document = {"fps": FPS, "scenes": [{"start": 0.0}, {"start": 1.5, "transition_in": {"duration": 0.5}}, {"start": 3.0}]}
+    document = {
+        "fps": FPS,
+        "scenes": [{"start": 0.0}, {"start": 1.5, "transition_in": {"duration": 0.5}}, {"start": 3.0}],
+    }
     assert timeline.transition_windows(document) == [(1.5, 2.0, 1), (3.0 - 2 / FPS, 3.0 + 2 / FPS, 2)]
 
 
@@ -385,7 +408,9 @@ def test_a_frame_the_page_draws_an_insert_on_that_it_was_not_drawn_on_is_no_find
     assert insert_checks.missing_frames(placed[key], render.audits[key]["frames"]) == [gone]
     # The page log's miss is the presence gate's to say, off the encoded frame: never a finding of the audits.
     passed = {key: [{"stage": "preview", "id": "p1", "gates": {"flicker": True}}]}
-    found = [f for f, _ in insert_checks.findings(render.audits, placed, fps=FPS, passed=passed) if f.kind == INSERT_FLICKER]
+    found = [
+        f for f, _ in insert_checks.findings(render.audits, placed, fps=FPS, passed=passed) if f.kind == INSERT_FLICKER
+    ]
     assert found == []
     report = next(r for r in insert_checks.reports(render.audits, placed, fps=FPS) if r["key"] == key)
     # Nor counted in its flicker fact until the encoded frame reads it missing; the joins' audits count
@@ -412,7 +437,11 @@ def test_a_residual_key_on_one_frame_of_a_join_blocks_and_on_one_frame_elsewhere
     assert found == []
     frames[join] = {**frames[join], "residual_key": 0.02}
     passed = {key: [{"stage": "save", "id": "r7", "gates": {"residual_key": True}}]}
-    (found,) = [f for f, _ in insert_checks.findings(render.audits, placed, fps=FPS, passed=passed) if f.kind == INSERT_RESIDUAL_KEY]
+    (found,) = [
+        f
+        for f, _ in insert_checks.findings(render.audits, placed, fps=FPS, passed=passed)
+        if f.kind == INSERT_RESIDUAL_KEY
+    ]
     assert found.severity == FAIL and found.data["transition"] == 1 and found.data["frame"] == join
     assert "1 on its scene's join with another (a transition or a cut), where one frame blocks" in found.message
     assert insert_checks.verdicts(frames, placed[key])["residual_key"] is False
@@ -437,7 +466,12 @@ async def test_a_layer_is_reused_only_for_the_same_scene_time_settings_and_visib
 
     def on(scene_id: str) -> InsertSource:
         # The same picture on the same still backdrop, in two scenes: what it is drawn from names its scene's footage.
-        return InsertSource(str(path), "image", tuple(tuple(p) for p in QUAD), footage=Footage(str(wall), "image", key=f"backdrop/{scene_id}"))
+        return InsertSource(
+            str(path),
+            "image",
+            tuple(tuple(p) for p in QUAD),
+            footage=Footage(str(wall), "image", key=f"backdrop/{scene_id}"),
+        )
 
     assets = compositor.CompositorAssets(inserts={"insert/a.0": on("a"), "insert/b.0": on("b")})
     server = compositor.FrameServer(assets, "<html></html>", guard={5: ["insert/a.0"]})
@@ -462,9 +496,10 @@ async def test_a_layer_is_reused_only_for_the_same_scene_time_settings_and_visib
     again = compositor.FrameServer(assets, "<html></html>")
     await again.handle(_Route(f"{compositor.ORIGIN}/insert/a.0/0.png?w=480&h=270&n=2&v=500"))
     assert drawn == [1.0, 0.5, 0.5] and again.audits["insert/a.0"][2].visibility == 0.5
-    assert server._frames_of("insert/a.0", assets.inserts["insert/a.0"]).folder != server._frames_of(
-        "insert/b.0", assets.inserts["insert/b.0"]
-    ).folder
+    assert (
+        server._frames_of("insert/a.0", assets.inserts["insert/a.0"]).folder
+        != server._frames_of("insert/b.0", assets.inserts["insert/b.0"]).folder
+    )
     # Where the page placed each insert on a guard's frame, 0-1 of the frame, and how much of it showed, handed on with
     # the segment's audits; its scene drawn alone there kept beside them.
     server.place(5, {"insert/a.0": [48.0, 27.0, 240.0, 135.0, 0.4]}, (480, 270))
@@ -483,8 +518,18 @@ async def test_a_layer_is_reused_only_for_the_same_scene_time_settings_and_visib
 
 def test_a_neighbour_s_finding_on_the_join_blocks_its_preview_and_is_said_as_a_finding():
     checks = Checks()
-    joined = Finding(INSERT_RESIDUAL_KEY, 1.0, 1.2, "s1", "residual key at t=0:01.00: ...", FAIL, {"insert": "insert/s1.0", "transition": 1})
-    elsewhere = Finding(INSERT_RESIDUAL_KEY, 1.0, 1.2, "s1", "residual key at t=0:01.00: ...", FAIL, {"insert": "insert/s1.0"})
+    joined = Finding(
+        INSERT_RESIDUAL_KEY,
+        1.0,
+        1.2,
+        "s1",
+        "residual key at t=0:01.00: ...",
+        FAIL,
+        {"insert": "insert/s1.0", "transition": 1},
+    )
+    elsewhere = Finding(
+        INSERT_RESIDUAL_KEY, 1.0, 1.2, "s1", "residual key at t=0:01.00: ...", FAIL, {"insert": "insert/s1.0"}
+    )
     checks.findings = [joined, elsewhere]
     checks.inserts = [{"key": "insert/s1.0", "label": "Scene s1: its screen insert 0", "scene_id": "s1", "frames": 12}]
     render_checks.settle_neighbours(checks, "s2", {})
@@ -500,7 +545,10 @@ def test_a_neighbour_s_finding_on_the_join_blocks_its_preview_and_is_said_as_a_f
 
 def test_the_page_draws_a_held_keyed_insert_whole_and_names_its_visibility():
     script = compositor_page.page_html("")
-    assert "const base = held[k] && !items.some((other, j) => j < k && held[j] && other.ins.surface === ins.surface);" in script
+    assert (
+        "const base = held[k] && !items.some((other, j) => j < k && held[j] && other.ins.surface === ins.surface);"
+        in script
+    )
     assert "+ (base ? `&v=${Math.round(a * 1000)}` : '')" in script
     # Never the old ramp of the insert on its own over the key.
     assert "prog(t, ins.t0, 0.2)" not in script
@@ -526,10 +574,16 @@ def test_a_guard_frame_with_no_reading_is_a_warning_saying_what_it_read_never_a_
     assert (finding.kind, finding.severity, proof) == (INSERT_DROPPED, WARN, None)
     assert finding.message.startswith(f"insert guard could not read frame {lost} of ")
     assert f"requested {len(asked)} guard frames, read {len(asked) - 1}" in finding.message
-    assert (finding.data["requested"], finding.data["read"], finding.data["unread"]) == (len(asked), len(asked) - 1, True)
+    assert (finding.data["requested"], finding.data["read"], finding.data["unread"]) == (
+        len(asked),
+        len(asked) - 1,
+        True,
+    )
     # The page drew that scene alone there and placed no layer of it: measured, a failure.
     render.audits[key]["alone"][lost] = {"file": "alone.png", "box": None}
-    [(finding, _proof)] = insert_checks.judge_dropped(frames, render.audits, placed, guard, document, render.keys(), fps=FPS)
+    [(finding, _proof)] = insert_checks.judge_dropped(
+        frames, render.audits, placed, guard, document, render.keys(), fps=FPS
+    )
     assert (finding.severity, finding.data["placed"]) == (FAIL, False)
     assert "has no layer where the page should have placed it on its scene drawn alone" in finding.message
 

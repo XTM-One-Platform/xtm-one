@@ -11,19 +11,16 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime, timedelta
 
-import pytest
-from sqlalchemy import select
-
 import app.models  # noqa: F401 - register model metadata
+import pytest
 from app.api.v1 import evaluations as evaluations_api
 from app.models.agent import Agent
 from app.models.evaluation import Evaluation, EvaluationRun
 from app.services.evaluation.launch_key import launch_key, launch_key_sql
-from tests.evaluation_database import (
-    _admin,
-    _make_db_full,
-    _stub_audit_and_groups,  # noqa: F401 - autouse fixture
-)
+from sqlalchemy import select
+from tests.evaluation_database import \
+    _stub_audit_and_groups  # noqa: F401 - autouse fixture
+from tests.evaluation_database import _admin, _make_db_full
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 

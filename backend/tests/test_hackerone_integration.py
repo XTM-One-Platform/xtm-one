@@ -9,7 +9,6 @@ listing, and the consolidated ``_manage`` action/id validation.
 from __future__ import annotations
 
 import pytest
-
 from app.integrations.providers import hackerone
 from app.integrations.providers.hackerone import build_tools
 from app.llm.base import FileRef
@@ -110,16 +109,12 @@ class _FakeApiClient:
 
     async def get(self, url, **kwargs) -> _FakeJsonResp:
         if "json" in kwargs:
-            raise TypeError(
-                "get() got an unexpected keyword argument 'json'"
-            )
+            raise TypeError("get() got an unexpected keyword argument 'json'")
         return _FakeJsonResp(self._payload)
 
     async def delete(self, url, **kwargs) -> _FakeJsonResp:
         if "json" in kwargs:
-            raise TypeError(
-                "delete() got an unexpected keyword argument 'json'"
-            )
+            raise TypeError("delete() got an unexpected keyword argument 'json'")
         return _FakeJsonResp(self._payload)
 
 
@@ -306,9 +301,7 @@ async def test_dedicated_tool_path_traversal_blocked_by_api_guard():
 @pytest.mark.asyncio
 async def test_manage_rejects_id_with_path_separator():
     handler = _handlers()["manage_hackerone_report"]
-    result = await handler(
-        report_id="123/escalate", action="update_title", attributes={"title": "x"}
-    )
+    result = await handler(report_id="123/escalate", action="update_title", attributes={"title": "x"})
     assert "invalid 'report_id'" in result
     assert "separators or traversal" in result
 
@@ -380,9 +373,7 @@ async def test_bodied_delete_sends_json(monkeypatch):
     """
     holder = _patch_api_client(monkeypatch, {"data": {"id": "1", "type": "report"}})
     handler = _handlers()["manage_hackerone_report"]
-    result = await handler(
-        report_id="1", action="cancel_disclosure", attributes={"message": "stop"}
-    )
+    result = await handler(report_id="1", action="cancel_disclosure", attributes={"message": "stop"})
 
     assert "error" not in result.lower()
     method, url, kwargs = holder["client"].requests[0]

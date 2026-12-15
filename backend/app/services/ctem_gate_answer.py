@@ -55,10 +55,9 @@ from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
+from app.core.utils import format_exception_message
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.core.utils import format_exception_message
 
 if TYPE_CHECKING:
     from app.services.ctem_case_loop import PendingEvents
@@ -333,7 +332,8 @@ async def pair_withdrawn(db: AsyncSession, item: Any, *, now: datetime | None = 
     case. The case status is left as it is. The caller commits.
     """
     from app.models.ctem_case import CtemCase, CtemCaseEvent
-    from app.services.ctem_gate_order import open_gate_item_keys, waited_item_keys
+    from app.services.ctem_gate_order import (open_gate_item_keys,
+                                              waited_item_keys)
 
     found = gate_key(getattr(item, "correlation_key", None))
     if found is None:
@@ -511,7 +511,8 @@ async def apply_answer(
     from app.services import ctem_case_loop as case_loop
     from app.services import ctem_case_status as case_status
     from app.services import ctem_cases as rules
-    from app.services.ctem_gate_order import open_evidence_requests, open_gate_item_keys
+    from app.services.ctem_gate_order import (open_evidence_requests,
+                                              open_gate_item_keys)
 
     found = gate_key(getattr(item, "correlation_key", None))
     if found is None:
@@ -717,7 +718,8 @@ async def _hand_back_answered(
     from app.models.ctem_case import CtemCaseEvent
     from app.services import ctem_case_status as case_status
     from app.services import ctem_cases as rules
-    from app.services.ctem_gate_order import open_evidence_requests, open_gate_item_keys
+    from app.services.ctem_gate_order import (open_evidence_requests,
+                                              open_gate_item_keys)
 
     if case.state != "waiting_decision":
         return False

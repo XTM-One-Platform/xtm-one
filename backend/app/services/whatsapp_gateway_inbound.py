@@ -38,14 +38,13 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import delete, select
-
 from app.core.database import async_session
 from app.core.utils import format_exception_message
 from app.models.integration import Integration
 from app.models.whatsapp_poll_tally import WhatsAppPollTally
 from app.services import whatsapp_inbound
 from app.services.vault import reveal_json_field
+from sqlalchemy import delete, select
 
 logger = logging.getLogger(__name__)
 
@@ -391,8 +390,12 @@ async def _transcribe_one(gateway: GatewayIntegration, note: VoiceNote) -> tuple
     doubtful words passed off as the note. The audio is held in memory for the
     call only, never stored.
     """
-    from app.integrations.providers.whatsapp_gateway import DEFAULT_VENDOR, GATEWAY_CLIENTS, WHAPI_BASE_URL
-    from app.llm.transcription import MAX_AUDIO_BYTES, TranscriptionUnavailableError, resolve_transcriber
+    from app.integrations.providers.whatsapp_gateway import (DEFAULT_VENDOR,
+                                                             GATEWAY_CLIENTS,
+                                                             WHAPI_BASE_URL)
+    from app.llm.transcription import (MAX_AUDIO_BYTES,
+                                       TranscriptionUnavailableError,
+                                       resolve_transcriber)
     from app.services.agent_accounts import voice_notes
 
     client_class = GATEWAY_CLIENTS.get(gateway.vendor or DEFAULT_VENDOR)

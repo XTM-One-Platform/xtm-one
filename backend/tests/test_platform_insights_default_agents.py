@@ -169,7 +169,8 @@ def test_a_chosen_agent_names_its_fleet_and_when(monkeypatch):
 
 
 def test_no_choice_is_none_set_never_the_platform_default():
-    from app.services.platform_insights.default_agents import NONE_SET, describe
+    from app.services.platform_insights.default_agents import (NONE_SET,
+                                                               describe)
 
     row = describe(_user(OWNER, "o@x.io"), None, None)
     assert row["status"] == "none" and row["default_agent"] is None and row["note"] == NONE_SET
@@ -202,7 +203,8 @@ def test_the_general_assistant_chosen_and_a_deleted_agent():
 
 def test_the_tool_is_a_read_of_the_suite_exempt_from_approval():
     from app.services.builtin_tools import build_platform_insights_tools
-    from app.services.hitl_whitelist_default import _READ_ONLY_PLATFORM_INSIGHTS
+    from app.services.hitl_whitelist_default import \
+        _READ_ONLY_PLATFORM_INSIGHTS
 
     defs, _executor = build_platform_insights_tools("", agent_id=str(AGENT_ID))
     definition = next(d for d in defs if d.name == "get_user_default_agents")

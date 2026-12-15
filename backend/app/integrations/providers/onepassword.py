@@ -64,32 +64,20 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
-
 from app.core import totp
 from app.core.egress import egress_client
 from app.integrations.base import BaseIntegration, OAuthDefaults
-from app.integrations.file_delivery import (
-    PersistFileFn,
-    deliver_file,
-    fetch_file,
-    file_content_type,
-)
-from app.integrations.http import (
-    format_entity_list,
-    format_pagination_hint,
-    parse_compound_token,
-    safe_request,
-)
-from app.integrations.onepassword_connect import (
-    ConnectAPI,
-    ConnectFailure,
-    build_onepassword_headers,
-    field_secret_kind,
-    onepassword_api_base,
-)
+from app.integrations.file_delivery import (PersistFileFn, deliver_file,
+                                            fetch_file, file_content_type)
+from app.integrations.http import (format_entity_list, format_pagination_hint,
+                                   parse_compound_token, safe_request)
+from app.integrations.onepassword_connect import (ConnectAPI, ConnectFailure,
+                                                  build_onepassword_headers,
+                                                  field_secret_kind)
 from app.integrations.onepassword_connect import find_field as _find_field
 from app.integrations.onepassword_connect import json_dict as _json_dict
 from app.integrations.onepassword_connect import json_list as _json_list
+from app.integrations.onepassword_connect import onepassword_api_base
 from app.integrations.onepassword_connect import pid as _pid
 from app.integrations.onepassword_connect import sid as _sid
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
@@ -263,8 +251,7 @@ class OnePasswordIntegration(BaseIntegration):
         if not connect_base:
             return {
                 "error": (
-                    "1Password Connect base URL is not configured - set "
-                    "base_url in the integration's extra config."
+                    "1Password Connect base URL is not configured - set base_url in the integration's extra config."
                 )
             }
         if not connect_key:
@@ -345,16 +332,10 @@ class OnePasswordIntegration(BaseIntegration):
                         )
                     else:
                         count = len(vaults)
-                        parts.append(
-                            f"Connect server OK ({count} vault"
-                            f"{'s' if count != 1 else ''} in token scope)"
-                        )
+                        parts.append(f"Connect server OK ({count} vault{'s' if count != 1 else ''} in token scope)")
             else:
                 ok = False
-                parts.append(
-                    "Connect server: not configured (base_url and the "
-                    "Connect access token are required)"
-                )
+                parts.append("Connect server: not configured (base_url and the Connect access token are required)")
             if events_key:
                 resp, err = await safe_request(
                     client,
@@ -375,9 +356,7 @@ class OnePasswordIntegration(BaseIntegration):
                     else:
                         features = data.get("features") or []
                         parts.append(
-                            "Events API OK (features: "
-                            + (", ".join(str(f) for f in features) or "none")
-                            + ")"
+                            "Events API OK (features: " + (", ".join(str(f) for f in features) or "none") + ")"
                         )
             if scim_base and scim_key:
                 resp, err = await safe_request(
@@ -400,8 +379,7 @@ class OnePasswordIntegration(BaseIntegration):
                     else:
                         total = data.get("totalResults")
                         parts.append(
-                            f"SCIM bridge OK ({total} user"
-                            f"{'s' if total != 1 else ''})"
+                            f"SCIM bridge OK ({total} user{'s' if total != 1 else ''})"
                             if isinstance(total, int)
                             else "SCIM bridge OK"
                         )
@@ -622,8 +600,7 @@ def build_tools(
     def _format_item_detail(vault: dict, item: dict) -> str:
         lines = [
             f"Item: '{item.get('title', '?')}' [{item.get('category', '?')}]",
-            f"  Id: {item.get('id', '?')} (vault '{vault.get('name', '?')}', "
-            f"id {vault.get('id', '?')})",
+            f"  Id: {item.get('id', '?')} (vault '{vault.get('name', '?')}', id {vault.get('id', '?')})",
         ]
         tags = item.get("tags") or []
         if tags:
@@ -660,10 +637,7 @@ def build_tools(
             for f in files[:20]:
                 content = str(f.get("content_path") or "").lstrip("/")
                 link = f" - Download URL: {connect_base}/{content}" if content and connect_base else ""
-                lines.append(
-                    f"    - {f.get('name', '?')} ({_human_size(f.get('size'))}, "
-                    f"id={f.get('id')}){link}"
-                )
+                lines.append(f"    - {f.get('name', '?')} ({_human_size(f.get('size'))}, id={f.get('id')}){link}")
         return "\n".join(lines)
 
     # ══════════════════════════════════════════════════════════════════════
@@ -761,19 +735,14 @@ def build_tools(
                     return False
                 if category_f and _sid(item.get("category")).upper() != category_f:
                     return False
-                if tag_f and tag_f not in [
-                    _sid(t).lower() for t in item.get("tags") or []
-                ]:
+                if tag_f and tag_f not in [_sid(t).lower() for t in item.get("tags") or []]:
                     return False
                 return not (favorites_only and not item.get("favorite"))
 
             filtered = [(i, vn) for i, vn in scoped if _matches(i)]
             filtered.sort(key=lambda pair: _sid(pair[0].get("updatedAt")), reverse=True)
             total = len(filtered)
-            page = [
-                {**i, "_vault_name": vn}
-                for i, vn in filtered[offset_i : offset_i + limit_i]
-            ]
+            page = [{**i, "_vault_name": vn} for i, vn in filtered[offset_i : offset_i + limit_i]]
             body = format_entity_list(
                 page,
                 lambda item: _item_line(item, _sid(item.get("_vault_name"))),
@@ -802,9 +771,7 @@ def build_tools(
                 return err
             return _format_item_detail(vlt, full)
 
-    async def get_onepassword_otp(
-        item: str, vault: str, field_label: str = ""
-    ) -> str:
+    async def get_onepassword_otp(item: str, vault: str, field_label: str = "") -> str:
         """Get the CURRENT one-time password (TOTP) for an item."""
         if err := _connect_guard():
             return err
@@ -813,14 +780,9 @@ def build_tools(
             if err:
                 return err
             fields = [f for f in full.get("fields") or [] if isinstance(f, dict)]
-            otp_fields = [
-                f for f in fields if _sid(f.get("type")).upper() == "OTP"
-            ]
+            otp_fields = [f for f in fields if _sid(f.get("type")).upper() == "OTP"]
             if not otp_fields:
-                labels = ", ".join(
-                    f"'{_sid(f.get('label')) or _sid(f.get('id'))}'"
-                    for f in fields[:15]
-                )
+                labels = ", ".join(f"'{_sid(f.get('label')) or _sid(f.get('id'))}'" for f in fields[:15])
                 return (
                     f"Error: item '{full.get('title', '?')}' has no one-time "
                     "password (OTP) field. Add a TOTP secret to the item "
@@ -831,21 +793,10 @@ def build_tools(
             ref = _sid(field_label)
             if ref:
                 lowered = ref.lower()
-                matched = [
-                    f
-                    for f in otp_fields
-                    if _sid(f.get("id")) == ref
-                    or _sid(f.get("label")).lower() == lowered
-                ]
+                matched = [f for f in otp_fields if _sid(f.get("id")) == ref or _sid(f.get("label")).lower() == lowered]
                 if not matched:
-                    labels = ", ".join(
-                        f"'{_sid(f.get('label')) or _sid(f.get('id'))}'"
-                        for f in otp_fields
-                    )
-                    return (
-                        f"Error: no OTP field matching '{ref}' on this item. "
-                        f"OTP fields present: {labels}."
-                    )
+                    labels = ", ".join(f"'{_sid(f.get('label')) or _sid(f.get('id'))}'" for f in otp_fields)
+                    return f"Error: no OTP field matching '{ref}' on this item. OTP fields present: {labels}."
                 selected = matched[0]
             # Parameters (period/digits/algorithm) come from the otpauth URI
             # when present; the code itself prefers the server-computed
@@ -878,8 +829,7 @@ def build_tools(
                 code, remaining = totp.code_at(config, now), totp.seconds_left(config, now)
             label = _sid(selected.get("label")) or _sid(selected.get("id")) or "otp"
             lines = [
-                f"One-time password for '{full.get('title', '?')}' "
-                f"[field: {label}]: {code}",
+                f"One-time password for '{full.get('title', '?')}' [field: {label}]: {code}",
                 f"Valid for ~{remaining} more second{'s' if remaining != 1 else ''} "
                 f"({period}s period, {digits} digits, {algorithm}).",
             ]
@@ -889,14 +839,8 @@ def build_tools(
                     "is rejected, call this tool again for a fresh one."
                 )
             if len(otp_fields) > 1 and not ref:
-                others = ", ".join(
-                    f"'{_sid(f.get('label')) or _sid(f.get('id'))}'"
-                    for f in otp_fields[1:]
-                )
-                lines.append(
-                    f"Note: this item has other OTP fields ({others}) - pass "
-                    "field_label to select one."
-                )
+                others = ", ".join(f"'{_sid(f.get('label')) or _sid(f.get('id'))}'" for f in otp_fields[1:])
+                lines.append(f"Note: this item has other OTP fields ({others}) - pass field_label to select one.")
             return "\n".join(lines)
 
     async def reveal_onepassword_field(item: str, vault: str, field: str) -> str:
@@ -928,8 +872,7 @@ def build_tools(
                 )
             return "\n".join(
                 [
-                    f"Field '{label}' of item '{full.get('title', '?')}' "
-                    f"(vault '{vlt.get('name', '?')}'):",
+                    f"Field '{label}' of item '{full.get('title', '?')}' (vault '{vlt.get('name', '?')}'):",
                     str(value),
                     "\n[Handle with care - this is a live credential.]",
                 ]
@@ -950,8 +893,7 @@ def build_tools(
             resp, err = await safe_request(
                 client,
                 "get",
-                f"{connect_api}/vaults/{_pid(vlt.get('id'))}/items/"
-                f"{_pid(full.get('id'))}/files",
+                f"{connect_api}/vaults/{_pid(vlt.get('id'))}/items/{_pid(full.get('id'))}/files",
                 _PROVIDER,
                 "list item files",
                 headers=connect_headers,
@@ -983,8 +925,7 @@ def build_tools(
         files_resp, err = await safe_request(
             client,
             "get",
-            f"{connect_api}/vaults/{_pid(vlt.get('id'))}/items/"
-            f"{_pid(full.get('id'))}/files",
+            f"{connect_api}/vaults/{_pid(vlt.get('id'))}/items/{_pid(full.get('id'))}/files",
             _PROVIDER,
             "list item files",
             headers=connect_headers,
@@ -999,30 +940,25 @@ def build_tools(
         matched = [
             f
             for f in files
-            if isinstance(f, dict)
-            and (_sid(f.get("id")) == ref or _sid(f.get("name")).lower() == lowered)
+            if isinstance(f, dict) and (_sid(f.get("id")) == ref or _sid(f.get("name")).lower() == lowered)
         ]
         if not matched:
-            names = ", ".join(
-                f"'{f.get('name')}' (id={f.get('id')})"
-                for f in files
-                if isinstance(f, dict)
-            )
-            return {}, {}, {}, (
-                f"Error: no file matching '{ref}' on item "
-                f"'{full.get('title', '?')}'. Files present: {names or 'none'}."
+            names = ", ".join(f"'{f.get('name')}' (id={f.get('id')})" for f in files if isinstance(f, dict))
+            return (
+                {},
+                {},
+                {},
+                (
+                    f"Error: no file matching '{ref}' on item "
+                    f"'{full.get('title', '?')}'. Files present: {names or 'none'}."
+                ),
             )
         if len(matched) > 1:
             names = ", ".join(f"'{f.get('name')}' (id={f.get('id')})" for f in matched)
-            return {}, {}, {}, (
-                f"Error: file reference '{ref}' is ambiguous - matches: "
-                f"{names}. Use the file id."
-            )
+            return {}, {}, {}, (f"Error: file reference '{ref}' is ambiguous - matches: {names}. Use the file id.")
         return vlt, full, matched[0], None
 
-    async def read_onepassword_file(
-        item: str, vault: str, file: str, max_chars: int = 20_000
-    ) -> str:
+    async def read_onepassword_file(item: str, vault: str, file: str, max_chars: int = 20_000) -> str:
         """Read the text content of a file attached to an item."""
         if err := _connect_guard():
             return err
@@ -1052,29 +988,21 @@ def build_tools(
                 return err
             raw = resp.content
             if b"\x00" in raw[:4096]:
-                return (
-                    f"Error: file '{target.get('name', '?')}' looks binary - "
-                    "only text files can be read inline."
-                )
+                return f"Error: file '{target.get('name', '?')}' looks binary - only text files can be read inline."
             text = raw.decode("utf-8", errors="replace")
             truncated = len(text) > max_chars_i
             shown = text[:max_chars_i]
             header = (
-                f"File '{target.get('name', '?')}' "
-                f"({_human_size(len(raw))}) from item "
-                f"'{full.get('title', '?')}':\n"
+                f"File '{target.get('name', '?')}' ({_human_size(len(raw))}) from item '{full.get('title', '?')}':\n"
             )
             note = (
-                f"\n\n[Truncated at {max_chars_i} characters - pass a larger "
-                "max_chars (up to 50000) for more.]"
+                f"\n\n[Truncated at {max_chars_i} characters - pass a larger max_chars (up to 50000) for more.]"
                 if truncated
                 else ""
             )
             return header + shown + note
 
-    async def download_onepassword_file(
-        item: str, vault: str, file: str
-    ) -> str | ToolResult:
+    async def download_onepassword_file(item: str, vault: str, file: str) -> str | ToolResult:
         """Store a file attached to an item (a document item's file included) as a file of the run."""
         if err := _connect_guard():
             return err
@@ -1142,14 +1070,9 @@ def build_tools(
             return "Error: title is required."
         category_s = _sid(category).upper() or "LOGIN"
         if category_s not in _ITEM_CATEGORIES:
-            return (
-                f"Error: unknown category '{category_s}'. Valid categories: "
-                + ", ".join(_ITEM_CATEGORIES)
-            )
+            return f"Error: unknown category '{category_s}'. Valid categories: " + ", ".join(_ITEM_CATEGORIES)
         if _sid(password) and generate_password:
-            return (
-                "Error: pass either password or generate_password, not both."
-            )
+            return "Error: pass either password or generate_password, not both."
         if _sid(otp_secret):
             # Accepts a full otpauth:// URI or a raw base32 secret - validate
             # locally BEFORE any API call so a typo is caught early.
@@ -1221,9 +1144,7 @@ def build_tools(
                 label = _sid(cf.get("label"))
                 if not label:
                     return "Error: every custom field needs a 'label'."
-                ftype = _sid(cf.get("type")).upper() or (
-                    "CONCEALED" if cf.get("concealed") else "STRING"
-                )
+                ftype = _sid(cf.get("type")).upper() or ("CONCEALED" if cf.get("concealed") else "STRING")
                 fields.append(
                     {
                         "label": label,
@@ -1263,14 +1184,10 @@ def build_tools(
             ]
             if generate_password:
                 bits.append(
-                    "A strong password was generated server-side - use "
-                    "reveal_onepassword_field to read it if needed."
+                    "A strong password was generated server-side - use reveal_onepassword_field to read it if needed."
                 )
             if _sid(otp_secret):
-                bits.append(
-                    "TOTP is configured - get_onepassword_otp returns the "
-                    "current code."
-                )
+                bits.append("TOTP is configured - get_onepassword_otp returns the current code.")
             return " ".join(bits)
 
     async def update_onepassword_item(
@@ -1294,18 +1211,14 @@ def build_tools(
             ops: list[dict[str, Any]] = []
             applied: list[str] = []
             if _sid(new_title):
-                ops.append(
-                    {"op": "replace", "path": "/title", "value": _sid(new_title)}
-                )
+                ops.append({"op": "replace", "path": "/title", "value": _sid(new_title)})
                 applied.append(f"title -> '{_sid(new_title)}'")
             if _sid(set_tags):
                 tag_list = _split_csv(set_tags)
                 ops.append({"op": "replace", "path": "/tags", "value": tag_list})
                 applied.append(f"tags -> {','.join(tag_list)}")
             if favorite is not None:
-                ops.append(
-                    {"op": "replace", "path": "/favorite", "value": bool(favorite)}
-                )
+                ops.append({"op": "replace", "path": "/favorite", "value": bool(favorite)})
                 applied.append(f"favorite -> {bool(favorite)}")
             if _sid(set_url):
                 ops.append(
@@ -1335,18 +1248,14 @@ def build_tools(
                         "value": "" if new_value is None else str(new_value),
                     }
                 )
-                applied.append(
-                    f"field '{_sid(fld.get('label')) or _sid(fld.get('id'))}' updated"
-                )
+                applied.append(f"field '{_sid(fld.get('label')) or _sid(fld.get('id'))}' updated")
             for af in add_fields or []:
                 if not isinstance(af, dict):
                     continue
                 label = _sid(af.get("label"))
                 if not label:
                     return "Error: every added field needs a 'label'."
-                ftype = _sid(af.get("type")).upper() or (
-                    "CONCEALED" if af.get("concealed") else "STRING"
-                )
+                ftype = _sid(af.get("type")).upper() or ("CONCEALED" if af.get("concealed") else "STRING")
                 if ftype == "OTP":
                     try:
                         totp.validate_secret(_sid(af.get("value")))
@@ -1368,12 +1277,8 @@ def build_tools(
                 fld, ferr = _find_field(full, remove_field)
                 if ferr or fld is None:
                     return ferr or "Error: field could not be resolved."
-                ops.append(
-                    {"op": "remove", "path": f"/fields/{_sid(fld.get('id'))}"}
-                )
-                applied.append(
-                    f"field '{_sid(fld.get('label')) or _sid(fld.get('id'))}' removed"
-                )
+                ops.append({"op": "remove", "path": f"/fields/{_sid(fld.get('id'))}"})
+                applied.append(f"field '{_sid(fld.get('label')) or _sid(fld.get('id'))}' removed")
             if not ops:
                 return (
                     "Error: nothing to update - pass at least one of "
@@ -1383,8 +1288,7 @@ def build_tools(
             resp, err = await safe_request(
                 client,
                 "patch",
-                f"{connect_api}/vaults/{_pid(vlt.get('id'))}/items/"
-                f"{_pid(full.get('id'))}",
+                f"{connect_api}/vaults/{_pid(vlt.get('id'))}/items/{_pid(full.get('id'))}",
                 _PROVIDER,
                 "update item",
                 headers=connect_headers,
@@ -1412,8 +1316,7 @@ def build_tools(
             _resp, err = await safe_request(
                 client,
                 "delete",
-                f"{connect_api}/vaults/{_pid(vlt.get('id'))}/items/"
-                f"{_pid(full.get('id'))}",
+                f"{connect_api}/vaults/{_pid(vlt.get('id'))}/items/{_pid(full.get('id'))}",
                 _PROVIDER,
                 "delete item",
                 headers=connect_headers,
@@ -1508,9 +1411,7 @@ def build_tools(
         """Build the ResetCursor / cursor request body (or an error string)."""
         if _sid(cursor):
             return {"cursor": _sid(cursor)}
-        body: dict[str, Any] = {
-            "limit": _clamp(limit, default=50, maximum=_MAX_EVENT_LIMIT)
-        }
+        body: dict[str, Any] = {"limit": _clamp(limit, default=50, maximum=_MAX_EVENT_LIMIT)}
         if _sid(start_time):
             body["start_time"] = _sid(start_time)
         else:
@@ -1565,9 +1466,7 @@ def build_tools(
             return ""
         bits = []
         if client_obj.get("app_name"):
-            bits.append(
-                f"app={client_obj.get('app_name')} {client_obj.get('app_version', '')}".strip()
-            )
+            bits.append(f"app={client_obj.get('app_name')} {client_obj.get('app_version', '')}".strip())
         if client_obj.get("os_name"):
             bits.append(f"os={client_obj.get('os_name')} {client_obj.get('os_version', '')}".strip())
         if client_obj.get("ip_address"):
@@ -1577,11 +1476,7 @@ def build_tools(
     def _location_str(location: Any) -> str:
         if not isinstance(location, dict):
             return ""
-        bits = [
-            _sid(location.get(k))
-            for k in ("city", "region", "country")
-            if _sid(location.get(k))
-        ]
+        bits = [_sid(location.get(k)) for k in ("city", "region", "country") if _sid(location.get(k))]
         return f"location={', '.join(bits)}" if bits else ""
 
     async def list_onepassword_signin_attempts(
@@ -1600,21 +1495,14 @@ def build_tools(
             return body
         category_f = _sid(category).lower()
         if category_f and category_f not in _SIGNIN_CATEGORIES:
-            return (
-                f"Error: unknown category '{category_f}'. Valid categories: "
-                + ", ".join(_SIGNIN_CATEGORIES)
-            )
+            return f"Error: unknown category '{category_f}'. Valid categories: " + ", ".join(_SIGNIN_CATEGORIES)
         async with egress_client(timeout=30) as client:
-            data, err = await _events_call(
-                client, "/api/v2/signinattempts", "list sign-in attempts", body
-            )
+            data, err = await _events_call(client, "/api/v2/signinattempts", "list sign-in attempts", body)
             if err:
                 return err
             items = [i for i in data.get("items") or [] if isinstance(i, dict)]
             if category_f:
-                items = [
-                    i for i in items if _sid(i.get("category")).lower() == category_f
-                ]
+                items = [i for i in items if _sid(i.get("category")).lower() == category_f]
 
             def _line(e: dict) -> str:
                 bits = [
@@ -1634,10 +1522,7 @@ def build_tools(
                 return " ".join(bits)
 
             note = (
-                f"\n[Category filter '{category_f}' applied client-side to "
-                "this page of events.]"
-                if category_f
-                else ""
+                f"\n[Category filter '{category_f}' applied client-side to this page of events.]" if category_f else ""
             )
             return (
                 format_entity_list(
@@ -1666,9 +1551,7 @@ def build_tools(
             return body
         action_f = _sid(action).lower()
         async with egress_client(timeout=30) as client:
-            data, err = await _events_call(
-                client, "/api/v2/itemusages", "list item usages", body
-            )
+            data, err = await _events_call(client, "/api/v2/itemusages", "list item usages", body)
             if err:
                 return err
             items = [i for i in data.get("items") or [] if isinstance(i, dict)]
@@ -1695,10 +1578,7 @@ def build_tools(
                 else ""
             )
             action_note = (
-                f"\n[Action filter '{action_f}' applied client-side to this "
-                "page of events.]"
-                if action_f
-                else ""
+                f"\n[Action filter '{action_f}' applied client-side to this page of events.]" if action_f else ""
             )
             return (
                 format_entity_list(
@@ -1730,18 +1610,14 @@ def build_tools(
         action_f = _sid(action).lower()
         object_f = _sid(object_type).lower()
         async with egress_client(timeout=30) as client:
-            data, err = await _events_call(
-                client, "/api/v2/auditevents", "list audit events", body
-            )
+            data, err = await _events_call(client, "/api/v2/auditevents", "list audit events", body)
             if err:
                 return err
             items = [i for i in data.get("items") or [] if isinstance(i, dict)]
             if action_f:
                 items = [i for i in items if _sid(i.get("action")).lower() == action_f]
             if object_f:
-                items = [
-                    i for i in items if _sid(i.get("object_type")).lower() == object_f
-                ]
+                items = [i for i in items if _sid(i.get("object_type")).lower() == object_f]
 
             def _line(e: dict) -> str:
                 bits = [
@@ -1761,8 +1637,7 @@ def build_tools(
                 return " ".join(bits)
 
             filter_note = (
-                "\n[action/object_type filters applied client-side to this "
-                "page of events.]"
+                "\n[action/object_type filters applied client-side to this page of events.]"
                 if (action_f or object_f)
                 else ""
             )
@@ -1812,14 +1687,10 @@ def build_tools(
         start = 1
         total = 0
         for _page in range(max_pages):
-            data, err = await _scim_get(
-                client, path, action, params={"startIndex": start, "count": 100}
-            )
+            data, err = await _scim_get(client, path, action, params={"startIndex": start, "count": 100})
             if err:
                 return [], 0, err
-            page_items = [
-                r for r in data.get("Resources") or [] if isinstance(r, dict)
-            ]
+            page_items = [r for r in data.get("Resources") or [] if isinstance(r, dict)]
             resources.extend(page_items)
             total = data.get("totalResults") or len(resources)
             start += len(page_items)
@@ -1838,17 +1709,13 @@ def build_tools(
         active = "active" if user.get("active", True) else "SUSPENDED"
         return f"- {display or '?'} <{email or '?'}> id={user.get('id', '?')} {active}"
 
-    async def _scim_resolve_user(
-        client: httpx.AsyncClient, ref: str
-    ) -> tuple[dict | None, str | None]:
+    async def _scim_resolve_user(client: httpx.AsyncClient, ref: str) -> tuple[dict | None, str | None]:
         """Resolve a SCIM user by id or email/userName (client-side match)."""
         ref_s = _sid(ref)
         if not ref_s:
             return None, "Error: a user (id or email) is required."
         if "@" not in ref_s:
-            data, err = await _scim_get(
-                client, f"/Users/{_pid(ref_s)}", "get user"
-            )
+            data, err = await _scim_get(client, f"/Users/{_pid(ref_s)}", "get user")
             if err:
                 return None, err
             return data, None
@@ -1862,27 +1729,18 @@ def build_tools(
             u
             for u in users
             if _sid(u.get("userName")).lower() == lowered
-            or any(
-                _sid(e.get("value")).lower() == lowered
-                for e in u.get("emails") or []
-                if isinstance(e, dict)
-            )
+            or any(_sid(e.get("value")).lower() == lowered for e in u.get("emails") or [] if isinstance(e, dict))
         ]
         if not matched:
             return None, (
-                f"Error: no user matching '{ref_s}' found. Use "
-                "list_onepassword_users to browse the directory."
+                f"Error: no user matching '{ref_s}' found. Use list_onepassword_users to browse the directory."
             )
         if len(matched) > 1:
             ids = ", ".join(_sid(u.get("id")) for u in matched[:10])
-            return None, (
-                f"Error: '{ref_s}' matches several users ({ids}) - use the id."
-            )
+            return None, (f"Error: '{ref_s}' matches several users ({ids}) - use the id.")
         return matched[0], None
 
-    async def _scim_resolve_group(
-        client: httpx.AsyncClient, ref: str
-    ) -> tuple[dict | None, str | None]:
+    async def _scim_resolve_group(client: httpx.AsyncClient, ref: str) -> tuple[dict | None, str | None]:
         """Resolve a SCIM group by id or displayName."""
         ref_s = _sid(ref)
         if not ref_s:
@@ -1897,14 +1755,11 @@ def build_tools(
         matched = [g for g in groups if _sid(g.get("displayName")).lower() == lowered]
         if not matched:
             return None, (
-                f"Error: no group matching '{ref_s}' found. Use "
-                "list_onepassword_groups to browse the groups."
+                f"Error: no group matching '{ref_s}' found. Use list_onepassword_groups to browse the groups."
             )
         if len(matched) > 1:
             ids = ", ".join(_sid(g.get("id")) for g in matched[:10])
-            return None, (
-                f"Error: '{ref_s}' matches several groups ({ids}) - use the id."
-            )
+            return None, (f"Error: '{ref_s}' matches several groups ({ids}) - use the id.")
         return matched[0], None
 
     async def _scim_patch(
@@ -1942,6 +1797,7 @@ def build_tools(
                 return err
             needle = _sid(query).lower()
             if needle:
+
                 def _hay(u: dict) -> str:
                     name = u.get("name") or {}
                     return " ".join(
@@ -1983,19 +1839,12 @@ def build_tools(
                 return err
             needle = _sid(query).lower()
             if needle:
-                groups = [
-                    g for g in groups if needle in _sid(g.get("displayName")).lower()
-                ]
+                groups = [g for g in groups if needle in _sid(g.get("displayName")).lower()]
 
             def _line(g: dict) -> str:
                 members = g.get("members")
-                member_str = (
-                    f" members={len(members)}" if isinstance(members, list) else ""
-                )
-                return (
-                    f"- '{g.get('displayName', '?')}' id={g.get('id', '?')}"
-                    + member_str
-                )
+                member_str = f" members={len(members)}" if isinstance(members, list) else ""
+                return f"- '{g.get('displayName', '?')}' id={g.get('id', '?')}" + member_str
 
             return format_entity_list(
                 groups[:limit_i],
@@ -2019,23 +1868,16 @@ def build_tools(
             return err
         action_s = _sid(action).lower()
         if action_s not in _PROVISIONING_ACTIONS:
-            return (
-                f"Error: unknown action '{action_s}'. Valid actions: "
-                + ", ".join(sorted(_PROVISIONING_ACTIONS))
-            )
+            return f"Error: unknown action '{action_s}'. Valid actions: " + ", ".join(sorted(_PROVISIONING_ACTIONS))
         async with egress_client(timeout=60) as client:
             if action_s == "get_user":
                 usr, err = await _scim_resolve_user(client, user)
                 if err or usr is None:
                     return err or "Error: user not found."
                 lines = [_scim_user_line(usr).lstrip("- ")]
-                groups = [
-                    g for g in usr.get("groups") or [] if isinstance(g, dict)
-                ]
+                groups = [g for g in usr.get("groups") or [] if isinstance(g, dict)]
                 if groups:
-                    names = ", ".join(
-                        _sid(g.get("display")) or _sid(g.get("value")) for g in groups
-                    )
+                    names = ", ".join(_sid(g.get("display")) or _sid(g.get("value")) for g in groups)
                     lines.append(f"  Groups: {names}")
                 if usr.get("meta") and isinstance(usr["meta"], dict):
                     created = usr["meta"].get("created")
@@ -2083,15 +1925,11 @@ def build_tools(
                 if err or usr is None:
                     return err or "Error: user not found."
                 if not (_sid(given_name) or _sid(family_name)):
-                    return (
-                        "Error: update_user_name requires given_name and/or "
-                        "family_name."
-                    )
+                    return "Error: update_user_name requires given_name and/or family_name."
                 existing = usr.get("name") or {}
                 new_name = {
                     "givenName": _sid(given_name) or _sid(existing.get("givenName")),
-                    "familyName": _sid(family_name)
-                    or _sid(existing.get("familyName")),
+                    "familyName": _sid(family_name) or _sid(existing.get("familyName")),
                 }
                 _data, err = await _scim_patch(
                     client,
@@ -2132,18 +1970,13 @@ def build_tools(
                 grp, err = await _scim_resolve_group(client, group)
                 if err or grp is None:
                     return err or "Error: group not found."
-                members = [
-                    m for m in grp.get("members") or [] if isinstance(m, dict)
-                ]
+                members = [m for m in grp.get("members") or [] if isinstance(m, dict)]
                 lines = [
                     f"Group '{grp.get('displayName', '?')}' id={grp.get('id', '?')} "
                     f"({len(members)} member{'s' if len(members) != 1 else ''})"
                 ]
                 for m in members[:50]:
-                    lines.append(
-                        f"  - {_sid(m.get('display')) or '?'} "
-                        f"(user id {_sid(m.get('value')) or '?'})"
-                    )
+                    lines.append(f"  - {_sid(m.get('display')) or '?'} (user id {_sid(m.get('value')) or '?'})")
                 if len(members) > 50:
                     lines.append(f"  ... and {len(members) - 50} more")
                 return "\n".join(lines)
@@ -2183,10 +2016,7 @@ def build_tools(
                 )
                 if err:
                     return err
-                return (
-                    f"Renamed group '{grp.get('displayName', '?')}' to "
-                    f"'{name_s}'."
-                )
+                return f"Renamed group '{grp.get('displayName', '?')}' to '{name_s}'."
 
             if action_s in ("add_group_member", "remove_group_member"):
                 grp, err = await _scim_resolve_group(client, group)
@@ -2223,10 +2053,7 @@ def build_tools(
                 )
                 if err:
                     return err
-                return (
-                    f"{verb} {_sid(usr.get('userName'))} {prep} group "
-                    f"'{grp.get('displayName', '?')}'."
-                )
+                return f"{verb} {_sid(usr.get('userName'))} {prep} group '{grp.get('displayName', '?')}'."
 
             # delete_group (destructive)
             grp, err = await _scim_resolve_group(client, group)
@@ -2269,17 +2096,13 @@ def build_tools(
     # 4. Connect activity
     executor.register("get_onepassword_activity", get_onepassword_activity)
     # 5. Events Reporting
-    executor.register(
-        "list_onepassword_signin_attempts", list_onepassword_signin_attempts
-    )
+    executor.register("list_onepassword_signin_attempts", list_onepassword_signin_attempts)
     executor.register("list_onepassword_item_usages", list_onepassword_item_usages)
     executor.register("list_onepassword_audit_events", list_onepassword_audit_events)
     # 6. SCIM provisioning
     executor.register("list_onepassword_users", list_onepassword_users)
     executor.register("list_onepassword_groups", list_onepassword_groups)
-    executor.register(
-        "manage_onepassword_provisioning", manage_onepassword_provisioning
-    )
+    executor.register("manage_onepassword_provisioning", manage_onepassword_provisioning)
 
     _limit_schema = {
         "type": "integer",
@@ -2303,8 +2126,7 @@ def build_tools(
         "since_hours": {
             "type": "number",
             "description": (
-                "Look-back window in hours from now (default 24). Ignored "
-                "when start_time or cursor is passed."
+                "Look-back window in hours from now (default 24). Ignored when start_time or cursor is passed."
             ),
             "default": 24,
         },
@@ -2326,8 +2148,7 @@ def build_tools(
         "cursor": {
             "type": "string",
             "description": (
-                "Continuation cursor from a previous response - resumes the "
-                "event stream exactly where it left off"
+                "Continuation cursor from a previous response - resumes the event stream exactly where it left off"
             ),
             "default": "",
         },
@@ -2376,10 +2197,7 @@ def build_tools(
                     },
                     "vault": {
                         "type": "string",
-                        "description": (
-                            "Vault name or id (omit to search every vault in "
-                            "scope)"
-                        ),
+                        "description": ("Vault name or id (omit to search every vault in scope)"),
                         "default": "",
                     },
                     "category": {
@@ -2445,10 +2263,7 @@ def build_tools(
                     "vault": _vault_schema,
                     "field_label": {
                         "type": "string",
-                        "description": (
-                            "OTP field label or id when the item has more "
-                            "than one"
-                        ),
+                        "description": ("OTP field label or id when the item has more than one"),
                         "default": "",
                     },
                 },
@@ -2587,18 +2402,12 @@ def build_tools(
                     },
                     "password": {
                         "type": "string",
-                        "description": (
-                            "Explicit password value (mutually exclusive "
-                            "with generate_password)"
-                        ),
+                        "description": ("Explicit password value (mutually exclusive with generate_password)"),
                         "default": "",
                     },
                     "generate_password": {
                         "type": "boolean",
-                        "description": (
-                            "Let 1Password generate a strong password "
-                            "server-side"
-                        ),
+                        "description": ("Let 1Password generate a strong password server-side"),
                         "default": False,
                     },
                     "password_length": {
@@ -2618,10 +2427,7 @@ def build_tools(
                     },
                     "otp_secret": {
                         "type": "string",
-                        "description": (
-                            "TOTP secret - full otpauth:// URI or raw base32 "
-                            "seed"
-                        ),
+                        "description": ("TOTP secret - full otpauth:// URI or raw base32 seed"),
                         "default": "",
                     },
                     "tags": {
@@ -2666,9 +2472,7 @@ def build_tools(
                     },
                     "set_tags": {
                         "type": "string",
-                        "description": (
-                            "Comma-separated tags - REPLACES the tag list"
-                        ),
+                        "description": ("Comma-separated tags - REPLACES the tag list"),
                         "default": "",
                     },
                     "favorite": {
@@ -2682,18 +2486,13 @@ def build_tools(
                     },
                     "set_fields": {
                         "type": "array",
-                        "description": (
-                            "Field value updates: [{field: label-or-id, "
-                            "value}]"
-                        ),
+                        "description": ("Field value updates: [{field: label-or-id, value}]"),
                         "items": {"type": "object"},
                         "default": [],
                     },
                     "add_fields": {
                         "type": "array",
-                        "description": (
-                            "New fields: [{label, value, type?, concealed?}]"
-                        ),
+                        "description": ("New fields: [{label, value, type?, concealed?}]"),
                         "items": {"type": "object"},
                         "default": [],
                     },

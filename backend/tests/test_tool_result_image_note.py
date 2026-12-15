@@ -12,15 +12,10 @@ from __future__ import annotations
 import json
 
 import pytest
-
 from app.llm.anthropic_provider import AnthropicProvider
-from app.llm.base import (
-    TOOL_RESULT_IMAGE_DATA_NOTE,
-    TOOL_RESULT_VISION_NOTICE,
-    ChatMessage,
-    FileRef,
-    build_openai_messages_async,
-)
+from app.llm.base import (TOOL_RESULT_IMAGE_DATA_NOTE,
+                          TOOL_RESULT_VISION_NOTICE, ChatMessage, FileRef,
+                          build_openai_messages_async)
 from app.llm.bedrock_provider import BedrockProvider
 from app.llm.gemini_provider import GeminiProvider
 from app.tools.base import ToolCall

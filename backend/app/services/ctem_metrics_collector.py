@@ -27,25 +27,21 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
-from sqlalchemy import case, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.database import release_db_connection_before_loop
 from app.core.utils import format_exception_message
-from app.integrations.providers.openaev._common import _api, _search_body, parse_finding
+from app.integrations.providers.openaev._common import (_api, _search_body,
+                                                        parse_finding)
 from app.integrations.providers.opencti._common import _graphql
 from app.integrations.providers.opencti.capabilities import attach_probe
 from app.models.integration import Integration
 from app.services.ctem_funnel import EPSS_THRESHOLD as FUNNEL_EPSS_THRESHOLD
 from app.services.ctem_funnel import build_funnel
 from app.services.ctem_scoring import pct
-from app.services.ctem_verticals import (
-    VERTICAL_CYBER,
-    VERTICAL_FIMI,
-    VERTICAL_FRAUD,
-    normalize_vertical,
-)
+from app.services.ctem_verticals import (VERTICAL_CYBER, VERTICAL_FIMI,
+                                         VERTICAL_FRAUD, normalize_vertical)
 from app.services.integration_tools import _get_token, run_as_headers
+from sqlalchemy import case, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -158,8 +154,7 @@ async def _user_creds(
         return None
     if not token or "||" not in token:
         logger.info(
-            "CTEM %s: could not mint a per-user token for user %s "
-            "(integration %s, auth_type=%s) — skipping",
+            "CTEM %s: could not mint a per-user token for user %s (integration %s, auth_type=%s) — skipping",
             provider,
             user_id,
             integ.id,
@@ -370,9 +365,7 @@ query CtemThreatTech {
 # OpenCTI hard-caps every distribution aggregation at 100 buckets
 # (``MAX_AGGREGATION_SIZE`` in engine.ts), which silently saturated the old
 # distribution-based count at 100. ``stixCoreObjectsNumber.total`` is unbounded.
-_F_THREAT_USES = _fg(
-    [{"key": ["regardingOf"], "values": [{"key": "relationship_type", "values": ["uses"]}]}]
-)
+_F_THREAT_USES = _fg([{"key": ["regardingOf"], "values": [{"key": "relationship_type", "values": ["uses"]}]}])
 _OCTI_THREAT_TECH_COUNT = """
 query CtemThreatTechCount($filters: FilterGroup) {
   count: stixCoreObjectsNumber(types: ["Attack-Pattern"], filters: $filters) { total }
@@ -497,9 +490,7 @@ query CtemMe {
 
 
 # ── Generic OpenCTI helpers ──────────────────────────────────────────────────
-async def _log_octi_identity(
-    client: httpx.AsyncClient, base_url: str, headers: dict[str, str], user_id: str
-) -> None:
+async def _log_octi_identity(client: httpx.AsyncClient, base_url: str, headers: dict[str, str], user_id: str) -> None:
     me_data, me_err = await _graphql(client, base_url, headers, _OCTI_ME)
     if me_err:
         logger.info("CTEM OpenCTI 'me' unavailable for user %s: %s", user_id, me_err)
@@ -533,24 +524,16 @@ async def _octi_multi_counts(
     user_id: str,
 ) -> dict[str, int]:
     """Run one multi-number call for *specs* and return ``{key: total}``."""
-    params = [
-        {"types": types, **({"filters": filt} if filt else {})}
-        for (_key, types, filt) in specs
-    ]
+    params = [{"types": types, **({"filters": filt} if filt else {})} for (_key, types, filt) in specs]
     data, err = await _graphql(client, base_url, headers, _OCTI_MULTI, {"params": params})
     if err:
         logger.info("CTEM OpenCTI counts unavailable for user %s: %s", user_id, err)
         return {}
     numbers = (data or {}).get("entities") or []
-    return {
-        key: _to_int((number or {}).get("total"))
-        for (key, _t, _f), number in zip(specs, numbers, strict=False)
-    }
+    return {key: _to_int((number or {}).get("total")) for (key, _t, _f), number in zip(specs, numbers, strict=False)}
 
 
-async def _octi_obs_total(
-    client: httpx.AsyncClient, base_url: str, headers: dict[str, str]
-) -> int:
+async def _octi_obs_total(client: httpx.AsyncClient, base_url: str, headers: dict[str, str]) -> int:
     data, err = await _graphql(client, base_url, headers, _OCTI_OBS_TOTAL)
     if err:
         return 0
@@ -566,9 +549,7 @@ async def _octi_rel_count(
     frm: list[str] | None = None,
     to: list[str] | None = None,
 ) -> int:
-    data, err = await _graphql(
-        client, base_url, headers, _OCTI_REL_NUMBER, {"rel": rel, "from": frm, "to": to}
-    )
+    data, err = await _graphql(client, base_url, headers, _OCTI_REL_NUMBER, {"rel": rel, "from": frm, "to": to})
     if err:
         return 0
     return _to_int(((data or {}).get("stixRelationshipsNumber") or {}).get("total"))
@@ -581,16 +562,10 @@ async def _octi_attr_dist(
     types: list[str],
     field: str,
 ) -> list[tuple[str, int]]:
-    data, err = await _graphql(
-        client, base_url, headers, _OCTI_ATTR_DIST, {"types": types, "field": field}
-    )
+    data, err = await _graphql(client, base_url, headers, _OCTI_ATTR_DIST, {"types": types, "field": field})
     if err:
         return []
-    return [
-        (d.get("label"), _to_int(d.get("value")))
-        for d in ((data or {}).get("dist") or [])
-        if d.get("label")
-    ]
+    return [(d.get("label"), _to_int(d.get("value"))) for d in ((data or {}).get("dist") or []) if d.get("label")]
 
 
 async def _octi_case_closure(
@@ -600,9 +575,7 @@ async def _octi_case_closure(
     types: list[str],
 ) -> tuple[int, int]:
     """Return ``(cases_total, cases_closed)`` from a case-status distribution."""
-    data, err = await _graphql(
-        client, base_url, headers, _OCTI_CASE_STATUS, {"types": types}
-    )
+    data, err = await _graphql(client, base_url, headers, _OCTI_CASE_STATUS, {"types": types})
     if err:
         return 0, 0
     total = 0
@@ -616,9 +589,7 @@ async def _octi_case_closure(
     return total, closed
 
 
-async def _octi_sightings(
-    client: httpx.AsyncClient, base_url: str, headers: dict[str, str]
-) -> int | None:
+async def _octi_sightings(client: httpx.AsyncClient, base_url: str, headers: dict[str, str]) -> int | None:
     """Total indicator sightings (observed activity), or ``None`` if unavailable."""
     data, err = await _graphql(client, base_url, headers, _OCTI_SIGHTINGS)
     if err:
@@ -626,9 +597,7 @@ async def _octi_sightings(
     return _to_int(((data or {}).get("stixSightingRelationshipsNumber") or {}).get("total"))
 
 
-async def _octi_pirs(
-    client: httpx.AsyncClient, base_url: str, headers: dict[str, str]
-) -> int | None:
+async def _octi_pirs(client: httpx.AsyncClient, base_url: str, headers: dict[str, str]) -> int | None:
     """Count Priority Intelligence Requirements (EE). ``None`` when unavailable."""
     data, err = await _graphql(client, base_url, headers, _OCTI_PIRS)
     if err:
@@ -636,9 +605,7 @@ async def _octi_pirs(
     return _to_int((((data or {}).get("pirs") or {}).get("pageInfo") or {}).get("globalCount"))
 
 
-async def _octi_pir_threats(
-    client: httpx.AsyncClient, base_url: str, headers: dict[str, str]
-) -> int | None:
+async def _octi_pir_threats(client: httpx.AsyncClient, base_url: str, headers: dict[str, str]) -> int | None:
     """Threat entities (intrusion sets, campaigns, threat-actor groups &
     individuals) flagged by PIRs (EE) - the adversaries inside the active
     intelligence-requirement scope. Sums per-PIR counts over up to 10 PIRs (an
@@ -670,20 +637,11 @@ async def _octi_pir_threats(
         )
         if e:
             continue
-        total += (
-            _to_int(
-                (((d or {}).get("pirRelationships") or {}).get("pageInfo") or {}).get(
-                    "globalCount"
-                )
-            )
-            or 0
-        )
+        total += _to_int((((d or {}).get("pirRelationships") or {}).get("pageInfo") or {}).get("globalCount")) or 0
     return total
 
 
-async def _octi_threat_tech_count(
-    client: httpx.AsyncClient, base_url: str, headers: dict[str, str]
-) -> int | None:
+async def _octi_threat_tech_count(client: httpx.AsyncClient, base_url: str, headers: dict[str, str]) -> int | None:
     """Distinct ATT&CK techniques used by tracked threats (UNCAPPED).
 
     Counts Attack-Pattern entities that are the target of a "uses" relationship
@@ -692,9 +650,7 @@ async def _octi_threat_tech_count(
     caps every distribution aggregation at 100 buckets (``MAX_AGGREGATION_SIZE``).
     ``None`` when unavailable, so the caller falls back to the (capped) tcode set.
     """
-    data, err = await _graphql(
-        client, base_url, headers, _OCTI_THREAT_TECH_COUNT, {"filters": _F_THREAT_USES}
-    )
+    data, err = await _graphql(client, base_url, headers, _OCTI_THREAT_TECH_COUNT, {"filters": _F_THREAT_USES})
     if err:
         return None
     return _to_int((((data or {}).get("count")) or {}).get("total"))
@@ -853,9 +809,7 @@ def _rule_coverage_by_tactic(
     return [{"tactic": tactic, "total": len(ids), "covered": len(ids & covered)} for (tactic, ids) in rows if ids]
 
 
-async def _octi_playbooks(
-    client: httpx.AsyncClient, base_url: str, headers: dict[str, str]
-) -> tuple[int, int] | None:
+async def _octi_playbooks(client: httpx.AsyncClient, base_url: str, headers: dict[str, str]) -> tuple[int, int] | None:
     """Return ``(playbooks_total, playbooks_running)`` or ``None`` if unavailable."""
     data, err = await _graphql(client, base_url, headers, _OCTI_PLAYBOOKS)
     if err:
@@ -889,22 +843,16 @@ async def _octi_detection_coverage(
     cov_data, cov_err = await _graphql(client, base_url, headers, _OCTI_COVERAGE, cov_vars)
     detects_available = not cov_err
     if cov_err:
-        cov_data, cov_err = await _graphql(
-            client, base_url, headers, _OCTI_COVERAGE_UNFILTERED_DETECTS
-        )
+        cov_data, cov_err = await _graphql(client, base_url, headers, _OCTI_COVERAGE_UNFILTERED_DETECTS)
         detects_available = not cov_err
     if cov_err:
-        cov_data, cov_err = await _graphql(
-            client, base_url, headers, _OCTI_COVERAGE_FALLBACK, cov_vars
-        )
+        cov_data, cov_err = await _graphql(client, base_url, headers, _OCTI_COVERAGE_FALLBACK, cov_vars)
     if cov_err:
         cov_data, _ = await _graphql(client, base_url, headers, _OCTI_COVERAGE_UNFILTERED)
     return cov_data or {}, detects_available
 
 
-async def _octi_top_vulns(
-    client: httpx.AsyncClient, base_url: str, headers: dict[str, str]
-) -> dict:
+async def _octi_top_vulns(client: httpx.AsyncClient, base_url: str, headers: dict[str, str]) -> dict:
     """Top vulnerabilities by CVSS (display payload), ``{}`` when unavailable."""
     data, _ = await _graphql(client, base_url, headers, _OCTI_TOP_VULNS)
     return data or {}
@@ -1275,7 +1223,8 @@ async def _inventory_exposed_labels(
     """
     if db is None or not stack:
         return None
-    from app.models.organization_asset import OrganizationAsset, OrganizationAssetSoftware
+    from app.models.organization_asset import (OrganizationAsset,
+                                               OrganizationAssetSoftware)
     from app.services.inventory.software_store import display_name
     from app.services.organization import profile as org_context
 
@@ -1286,7 +1235,9 @@ async def _inventory_exposed_labels(
             return None
         pairs = (
             await db.execute(
-                select(inst.vendor, inst.product, OrganizationAsset.id, OrganizationAsset.name, OrganizationAsset.fields)
+                select(
+                    inst.vendor, inst.product, OrganizationAsset.id, OrganizationAsset.name, OrganizationAsset.fields
+                )
                 .join(OrganizationAsset, OrganizationAsset.id == inst.asset_id)
                 .where(inst.organization_id == row.organization_id)
             )
@@ -1572,9 +1523,7 @@ async def _collect_opencti_cyber(
         _log_octi_identity(client, base_url, headers, user_id),
         _octi_multi_counts(client, base_url, headers, _CYBER_COUNT_SPECS, user_id),
         _octi_obs_total(client, base_url, headers),
-        _octi_attr_dist(
-            client, base_url, headers, ["Vulnerability"], "x_opencti_cvss_base_severity"
-        ),
+        _octi_attr_dist(client, base_url, headers, ["Vulnerability"], "x_opencti_cvss_base_severity"),
         # Response workflow = incident-response + request-for-information cases.
         _octi_case_closure(client, base_url, headers, ["Case-Incident", "Case-Rfi"]),
         _octi_sightings(client, base_url, headers),
@@ -1754,9 +1703,19 @@ async def _collect_opencti_cyber(
         "CTEM OpenCTI cyber for user %s: vulns=%s observables=%s reports=%s indicators=%s "
         "attack_patterns=%s techniques_covered=%s kev=%s cases=%s sightings=%s pirs=%s "
         "pir_threats=%s playbooks=%s",
-        user_id, vulns_total, observables_total, reports_total, indicators_total,
-        techniques_total, len(covered), counts.get("kev", 0), cases_total,
-        sightings_total, pirs_total, pir_threats, playbooks,
+        user_id,
+        vulns_total,
+        observables_total,
+        reports_total,
+        indicators_total,
+        techniques_total,
+        len(covered),
+        counts.get("kev", 0),
+        cases_total,
+        sightings_total,
+        pirs_total,
+        pir_threats,
+        playbooks,
     )
     return stages
 
@@ -1784,7 +1743,11 @@ async def _collect_opencti_fimi(
         _octi_attr_dist(client, base_url, headers, ["Event"], "event_types"),
         _octi_rel_count(client, base_url, headers, rel=["belongs-to"], frm=["Channel"]),
         _octi_rel_count(
-            client, base_url, headers, rel=["publishes"], frm=["Channel"],
+            client,
+            base_url,
+            headers,
+            rel=["publishes"],
+            frm=["Channel"],
             to=["Domain-Name", "Url", "Hostname"],
         ),
         _octi_case_closure(client, base_url, headers, ["Case-Incident", "Case-Rfi"]),
@@ -1836,8 +1799,14 @@ async def _collect_opencti_fimi(
     logger.info(
         "CTEM OpenCTI fimi for user %s: narratives=%s channels=%s events=%s media=%s "
         "attributed=%s with_infra=%s cases=%s",
-        user_id, narratives, channels, events, media,
-        channels_attributed, channels_with_infra, cases_total,
+        user_id,
+        narratives,
+        channels,
+        events,
+        media,
+        channels_attributed,
+        channels_with_infra,
+        cases_total,
     )
     return stages
 
@@ -1907,13 +1876,20 @@ async def _collect_opencti_fraud(
     logger.info(
         "CTEM OpenCTI fraud for user %s: brands=%s domains=%s phishing_assets=%s "
         "creds=%s cards=%s phishing_infra=%s takedowns=%s",
-        user_id, brands, domains, phishing_assets, credentials, cards,
-        phishing_infra, takedowns_total,
+        user_id,
+        brands,
+        domains,
+        phishing_assets,
+        credentials,
+        cards,
+        phishing_infra,
+        takedowns_total,
     )
     return stages
 
 
 # ── OpenAEV (REST) ───────────────────────────────────────────────────────────
+
 
 def _aev_finished_filter(since_iso: str | None = None) -> dict:
     """FINISHED-simulation search filter, optionally windowed to a start-date floor.
@@ -1922,9 +1898,7 @@ def _aev_finished_filter(since_iso: str | None = None) -> dict:
     dashboard's time filter for its expectation-result donuts, so the aggregated
     success rates match what the home shows.
     """
-    filters: list[dict] = [
-        {"key": "exercise_status", "mode": "or", "operator": "eq", "values": ["FINISHED"]}
-    ]
+    filters: list[dict] = [{"key": "exercise_status", "mode": "or", "operator": "eq", "values": ["FINISHED"]}]
     if since_iso:
         filters.append(
             {
@@ -1935,6 +1909,8 @@ def _aev_finished_filter(since_iso: str | None = None) -> dict:
             }
         )
     return {"mode": "and", "filters": filters}
+
+
 _AEV_CVE_FILTER = {
     "mode": "and",
     "filters": [{"key": "finding_type", "mode": "or", "operator": "eq", "values": ["cve"]}],
@@ -1959,17 +1935,20 @@ async def _aev_total(
 ) -> int | None:
     """Return ``totalElements`` for a search endpoint (the correct total)."""
     resp, err = await _api(
-        base_url, headers, "post", path, f"count {path}",
-        json=body or _search_body(size=1), client=client,
+        base_url,
+        headers,
+        "post",
+        path,
+        f"count {path}",
+        json=body or _search_body(size=1),
+        client=client,
     )
     if err or resp is None:
         return None
     return (resp.json() or {}).get("totalElements")
 
 
-async def _aev_asset_groups_total(
-    base_url: str, headers: dict[str, str], client: httpx.AsyncClient
-) -> int | None:
+async def _aev_asset_groups_total(base_url: str, headers: dict[str, str], client: httpx.AsyncClient) -> int | None:
     """Count asset groups, resilient to the paginated ``/search`` path failing.
 
     Prefer ``POST /api/asset_groups/search`` (``totalElements``). On some OpenAEV
@@ -1982,9 +1961,7 @@ async def _aev_asset_groups_total(
     total = await _aev_total(base_url, headers, "/api/asset_groups/search", client=client)
     if total is not None:
         return total
-    resp, err = await _api(
-        base_url, headers, "get", "/api/asset_groups", "list asset groups", client=client
-    )
+    resp, err = await _api(base_url, headers, "get", "/api/asset_groups", "list asset groups", client=client)
     if err or resp is None:
         return None
     rows = resp.json()
@@ -2040,8 +2017,11 @@ async def _aev_expectations_drift(
         _AEV_MAX_CONCURRENCY,
         *(
             _api(
-                base_url, headers, "get",
-                f"/api/exercises/{eid}/expectations-drift", "expectations drift",
+                base_url,
+                headers,
+                "get",
+                f"/api/exercises/{eid}/expectations-drift",
+                "expectations drift",
                 client=client,
             )
             for eid in ids
@@ -2061,13 +2041,15 @@ async def _aev_expectations_drift(
     return drifted if seen else None
 
 
-async def _aev_collectors_active(
-    base_url: str, headers: dict[str, str], client: httpx.AsyncClient
-) -> int | None:
+async def _aev_collectors_active(base_url: str, headers: dict[str, str], client: httpx.AsyncClient) -> int | None:
     """Count detection collectors that are running / recently executed."""
     resp, err = await _api(
-        base_url, headers, "get", "/api/collectors?include_next=true",
-        "list collectors", client=client,
+        base_url,
+        headers,
+        "get",
+        "/api/collectors?include_next=true",
+        "list collectors",
+        client=client,
     )
     if err or resp is None:
         return None
@@ -2077,16 +2059,12 @@ async def _aev_collectors_active(
     active = 0
     for collector in rows:
         instance = collector.get("connector_instance") or {}
-        if instance.get("connector_instance_current_status") == "started" or collector.get(
-            "collector_last_execution"
-        ):
+        if instance.get("connector_instance_current_status") == "started" or collector.get("collector_last_execution"):
             active += 1
     return active
 
 
-async def _aev_attack_coverage(
-    base_url: str, headers: dict[str, str], client: httpx.AsyncClient
-) -> list[dict] | None:
+async def _aev_attack_coverage(base_url: str, headers: dict[str, str], client: httpx.AsyncClient) -> list[dict] | None:
     """Global ATT&CK coverage matrix across the latest finished simulations.
 
     Uses the dedicated ``GET /api/attack_patterns/coverage`` endpoint (per-technique
@@ -2097,8 +2075,12 @@ async def _aev_attack_coverage(
     # No ?latest filter: aggregate across ALL simulations so the numbers match
     # exactly what the OpenAEV home security-coverage matrix shows (ES-backed).
     resp, err = await _api(
-        base_url, headers, "get", "/api/attack_patterns/coverage",
-        "att&ck coverage matrix", client=client,
+        base_url,
+        headers,
+        "get",
+        "/api/attack_patterns/coverage",
+        "att&ck coverage matrix",
+        client=client,
     )
     if err or resp is None:
         return None
@@ -2120,9 +2102,7 @@ _AEV_CORE_DOMAINS = (
 )
 
 
-async def _aev_domains(
-    base_url: str, headers: dict[str, str], client: httpx.AsyncClient
-) -> dict[str, str] | None:
+async def _aev_domains(base_url: str, headers: dict[str, str], client: httpx.AsyncClient) -> dict[str, str] | None:
     """Map ``{domain_id: domain_name}`` from OpenAEV, or ``None`` on failure.
 
     Required because ``/api/injector_contracts/domain-counts`` groups by the
@@ -2131,19 +2111,13 @@ async def _aev_domains(
     endpoint's ``@Schema`` example misleadingly suggests. So the id -> name map is
     needed to resolve which counts belong to the core attack-surface domains.
     """
-    resp, err = await _api(
-        base_url, headers, "get", "/api/domains", "list domains", client=client
-    )
+    resp, err = await _api(base_url, headers, "get", "/api/domains", "list domains", client=client)
     if err or resp is None:
         return None
     rows = resp.json()
     if not isinstance(rows, list):
         return None
-    return {
-        d["domain_id"]: str(d.get("domain_name", ""))
-        for d in rows
-        if isinstance(d, dict) and d.get("domain_id")
-    }
+    return {d["domain_id"]: str(d.get("domain_name", "")) for d in rows if isinstance(d, dict) and d.get("domain_id")}
 
 
 async def _aev_domain_coverage(
@@ -2169,8 +2143,13 @@ async def _aev_domain_coverage(
     id_to_name, counts_result = await asyncio.gather(
         _aev_domains(base_url, headers, client),
         _api(
-            base_url, headers, "post", "/api/injector_contracts/domain-counts",
-            "injector contract domain counts", json=_search_body(size=1), client=client,
+            base_url,
+            headers,
+            "post",
+            "/api/injector_contracts/domain-counts",
+            "injector contract domain counts",
+            json=_search_body(size=1),
+            client=client,
         ),
     )
     resp, err = counts_result
@@ -2218,9 +2197,7 @@ async def _aev_kill_chain_phases(
     phase belongs to: this list names the frameworks the tenant's data carries
     (MITRE ATT&CK, ATLAS, DISARM, a custom one), so no framework is a constant.
     """
-    resp, err = await _api(
-        base_url, headers, "get", "/api/kill_chain_phases", "kill chain phases", client=client
-    )
+    resp, err = await _api(base_url, headers, "get", "/api/kill_chain_phases", "kill chain phases", client=client)
     if err or resp is None:
         return None
     rows = resp.json()
@@ -2245,9 +2222,7 @@ def _matrix_outcome(prev_ok: int, prev_total: int, det_ok: int, det_total: int) 
     return "untested"
 
 
-def _outcome_matrix(
-    rows: list[dict] | None, phases: list[dict[str, Any]] | None
-) -> dict[str, Any] | None:
+def _outcome_matrix(rows: list[dict] | None, phases: list[dict[str, Any]] | None) -> dict[str, Any] | None:
     """The Validation hero payload: exercised techniques by kill chain phase, any framework.
 
     Shape of the custom dashboard ``outcomes`` data (``chains`` of phases in
@@ -2344,13 +2319,21 @@ async def _aev_finished_exercises(
     empty window is kept as a real "no finished sims in the window".
     """
     resp, err = await _api(
-        base_url, headers, "post", "/api/exercises/search", "list finished exercises",
+        base_url,
+        headers,
+        "post",
+        "/api/exercises/search",
+        "list finished exercises",
         json=_search_body(size=_SIM_SAMPLE, filter_group=_aev_finished_filter(since_iso)),
         client=client,
     )
     if err and since_iso:
         resp, err = await _api(
-            base_url, headers, "post", "/api/exercises/search", "list finished exercises",
+            base_url,
+            headers,
+            "post",
+            "/api/exercises/search",
+            "list finished exercises",
             json=_search_body(size=_SIM_SAMPLE, filter_group=_aev_finished_filter(None)),
             client=client,
         )
@@ -2386,9 +2369,9 @@ async def _collect_openaev(
     # active collectors, and the global ATT&CK coverage matrix.
     # Window the validation expectation results to the last ~3 months so the
     # donuts + success rates match the OpenAEV home dashboard's time filter.
-    validation_since = (
-        datetime.now(UTC) - timedelta(days=_AEV_VALIDATION_WINDOW_DAYS)
-    ).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    validation_since = (datetime.now(UTC) - timedelta(days=_AEV_VALIDATION_WINDOW_DAYS)).strftime(
+        "%Y-%m-%dT%H:%M:%S.000Z"
+    )
     (
         endpoints_total,
         asset_groups_total,
@@ -2412,8 +2395,11 @@ async def _collect_openaev(
         _aev_domain_coverage(base_url, headers, client),
         _aev_total(base_url, headers, "/api/findings/search", client=client),
         _aev_total(
-            base_url, headers, "/api/findings/search",
-            _search_body(size=1, filter_group=_AEV_CVE_FILTER), client=client,
+            base_url,
+            headers,
+            "/api/findings/search",
+            _search_body(size=1, filter_group=_AEV_CVE_FILTER),
+            client=client,
         ),
         _aev_total(base_url, headers, "/api/scenarios/search", client=client),
         _aev_total(base_url, headers, "/api/payloads/search", client=client),
@@ -2456,14 +2442,10 @@ async def _collect_openaev(
         # Per-domain breakdown for the Scoping ring (viz only, not a score input).
         "attack_domains": domains_breakdown,
         "attack_surface_pct": (
-            pct(domains_covered, domains_total)
-            if domains_covered is not None and domains_total
-            else None
+            pct(domains_covered, domains_total) if domains_covered is not None and domains_total else None
         ),
         "scope_breadth_pct": (
-            pct(sum(1 for v in aev_scope_known if v > 0), len(aev_scope_known))
-            if aev_scope_known
-            else None
+            pct(sum(1 for v in aev_scope_known if v > 0), len(aev_scope_known)) if aev_scope_known else None
         ),
     }
 
@@ -2527,8 +2509,11 @@ async def _collect_openaev(
             if not eid:
                 continue
             ap_resp, ap_err = await _api(
-                base_url, headers, "get",
-                f"/api/exercises/{eid}/injects/results-by-attack-patterns", "att&ck results",
+                base_url,
+                headers,
+                "get",
+                f"/api/exercises/{eid}/injects/results-by-attack-patterns",
+                "att&ck results",
                 client=client,
             )
             if ap_err or ap_resp is None:
@@ -2565,9 +2550,7 @@ async def _collect_openaev(
     # the matrix totals (SUCCESS+FAILED minus SUCCESS) when the per-exercise
     # buckets are empty so the gap count tracks the same source.
     bucket_failed = sum(b.get("FAILED", 0) + b.get("PARTIAL", 0) for b in (prevention, detection))
-    failed_partial = bucket_failed or (
-        (prev_total_sum - prev_success_sum) + (det_total_sum - det_success_sum)
-    )
+    failed_partial = bucket_failed or ((prev_total_sum - prev_success_sum) + (det_total_sum - det_success_sum))
     # Completeness + content-hygiene guards on the success rates above. A
     # FINISHED simulation does NOT mean every expectation was answered by a real
     # source: OpenAEV closes the collection window on expiry, and pending rows
@@ -2761,7 +2744,9 @@ async def build_posture_for_user(
             async with httpx.AsyncClient(timeout=30) as client:
                 return provider, await collector(base_url, headers, user_id, client)
         except Exception as exc:  # one product failing never blocks the other
-            logger.warning("CTEM collection error for %s (user %s): %s", provider, user_id, format_exception_message(exc))
+            logger.warning(
+                "CTEM collection error for %s (user %s): %s", provider, user_id, format_exception_message(exc)
+            )
             return provider, None
 
     async def _tailor() -> dict[str, Any] | None:

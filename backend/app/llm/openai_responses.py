@@ -23,14 +23,13 @@ import logging
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
-from app.llm.base import ChatResponse, declined_error, parse_tool_arguments, retry_llm_call, usage_sink_of
-from app.llm.model_capabilities import (
-    build_openai_generation_params,
-    lowest_effort,
-    refuses_effort_none,
-)
+from app.llm.base import (ChatResponse, declined_error, parse_tool_arguments,
+                          retry_llm_call, usage_sink_of)
+from app.llm.model_capabilities import (build_openai_generation_params,
+                                        lowest_effort, refuses_effort_none)
 from app.llm.openai_compat import create_without_refused_temperature
-from app.tools.artifact_stream import report_tool_call_delta, tool_call_deltas_wanted
+from app.tools.artifact_stream import (report_tool_call_delta,
+                                       tool_call_deltas_wanted)
 from app.tools.base import ToolCall, ToolDefinition
 
 logger = logging.getLogger(__name__)

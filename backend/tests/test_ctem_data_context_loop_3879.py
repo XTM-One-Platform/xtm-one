@@ -11,7 +11,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_cases as rules
 from app.services import ctem_data_context as dc
 from app.services import ctem_data_context_loop as loop
@@ -186,7 +185,8 @@ def _recorded(procedure: str) -> dict[str, Any]:
 def _opencrq(monkeypatch: pytest.MonkeyPatch, *, job_statuses: list[str], run_job: str | None = None) -> list[str]:
     """Fake OpenCRQ answering the recorded shapes; returns the procedures called, in order."""
     from app.integrations.providers.opencrq import _common
-    from app.services.inventory import opencrq_primary_assets as organization_context_opencrq
+    from app.services.inventory import \
+        opencrq_primary_assets as organization_context_opencrq
 
     called: list[str] = []
     statuses = list(job_statuses)

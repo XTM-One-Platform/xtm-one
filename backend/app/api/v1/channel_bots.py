@@ -17,32 +17,21 @@ import json
 import logging
 import time
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.api.deps import get_current_user, get_db, require_agentic_ai, require_ai_enabled
+from app.api.deps import (get_current_user, get_db, require_agentic_ai,
+                          require_ai_enabled)
 from app.api.v1.graph_pagination import paginate_graph_collection
-from app.api.v1.helpers import (
-    ENTITY_LIST_SCOPE_DESCRIPTION,
-    EntityListScope,
-    get_user_channel_bot,
-    get_user_group_ids,
-    list_scope_admin_bypass,
-    resolve_owner_names,
-    user_visible_query,
-)
-from app.api.v1.schemas.channel_bot import (
-    ChannelBotCatalogItem,
-    ChannelBotResponse,
-    CreateChannelBotRequest,
-    UpdateChannelBotRequest,
-)
-from app.api.v1.schemas.integration import (
-    ProviderTool,
-    SetupGuide,
-    SetupGuidePermission,
-)
-from app.api.v1.schemas.vault_references import attach_vault_failures, vault_status
+from app.api.v1.helpers import (ENTITY_LIST_SCOPE_DESCRIPTION, EntityListScope,
+                                get_user_channel_bot, get_user_group_ids,
+                                list_scope_admin_bypass, resolve_owner_names,
+                                user_visible_query)
+from app.api.v1.schemas.channel_bot import (ChannelBotCatalogItem,
+                                            ChannelBotResponse,
+                                            CreateChannelBotRequest,
+                                            UpdateChannelBotRequest)
+from app.api.v1.schemas.integration import (ProviderTool, SetupGuide,
+                                            SetupGuidePermission)
+from app.api.v1.schemas.vault_references import (attach_vault_failures,
+                                                 vault_status)
 from app.core.config import settings
 from app.core.security import decrypt_json, decrypt_value, encrypt_value
 from app.core.utils import format_exception_message
@@ -53,6 +42,8 @@ from app.services.branding import get_cached_branding
 from app.services.tool_classification import infer_tool_type
 from app.services.vault import VaultPrincipal, reveal_field, reveal_json_field
 from app.services.vault.store import principal_from
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -67,9 +58,7 @@ CHANNEL_BOT_CATALOG: dict[str, dict] = {
     "slack_bot": {
         "name": "Slack",
         "fields": ["api_key"],
-        "extra_fields": {
-            "signing_secret": "Slack signing secret for request verification"
-        },
+        "extra_fields": {"signing_secret": "Slack signing secret for request verification"},
         "description": "Receive and reply to messages in Slack channels and DMs.",
         "webhook_path": "/api/channels/slack/events",
         "setup_guide": {
@@ -252,8 +241,7 @@ CHANNEL_BOT_CATALOG: dict[str, dict] = {
         "fields": ["api_key"],
         "extra_fields": {
             "webhook_secret_token": (
-                "Webhook secret token (you define this; pass the same value "
-                "as secret_token to setWebhook)"
+                "Webhook secret token (you define this; pass the same value as secret_token to setWebhook)"
             ),
         },
         "description": "Send and receive Telegram messages via Bot API.",
@@ -281,10 +269,7 @@ CHANNEL_BOT_CATALOG: dict[str, dict] = {
         "name": "Google Chat",
         "fields": ["api_key"],
         "extra_fields": {
-            "project_number": (
-                "Google Cloud project number (enables bearer JWT webhook "
-                "verification)"
-            ),
+            "project_number": ("Google Cloud project number (enables bearer JWT webhook verification)"),
         },
         "description": "Receive and reply to messages in Google Chat spaces and DMs.",
         "webhook_path": "/api/channels/googlechat/webhook",
@@ -312,10 +297,7 @@ CHANNEL_BOT_CATALOG: dict[str, dict] = {
         "name": "Discord",
         "fields": ["api_key"],
         "extra_fields": {
-            "public_key": (
-                "Application public key (enables Ed25519 verification on the "
-                "interactions endpoint)"
-            ),
+            "public_key": ("Application public key (enables Ed25519 verification on the interactions endpoint)"),
         },
         "description": "Receive and reply to messages in Discord servers and DMs.",
         "webhook_path": "/api/channels/discord/interactions",
@@ -377,9 +359,7 @@ def _build_catalog_tools() -> dict[str, list[ProviderTool]]:
                 for d in defs
             ]
         except Exception:
-            logger.debug(
-                "Failed to build catalog tools for provider %s", provider, exc_info=True
-            )
+            logger.debug("Failed to build catalog tools for provider %s", provider, exc_info=True)
     return result
 
 
@@ -412,23 +392,19 @@ async def list_channel_bot_catalog(
         guide = None
         if guide_data:
             resolved_steps = [
-                step.replace("{base_url}", actual_base_url).replace(
-                    "{APP_NAME}", app_name
-                )
+                step.replace("{base_url}", actual_base_url).replace("{APP_NAME}", app_name)
                 for step in guide_data.get("steps", [])
             ]
             manifest_example = guide_data.get("manifest_example")
             if manifest_example:
-                manifest_example = manifest_example.replace(
-                    "{base_url}", actual_base_url
-                ).replace("{APP_NAME}", app_name_json_escaped)
+                manifest_example = manifest_example.replace("{base_url}", actual_base_url).replace(
+                    "{APP_NAME}", app_name_json_escaped
+                )
             guide = SetupGuide(
                 title=guide_data["title"],
                 url=guide_data.get("url"),
                 steps=resolved_steps,
-                permissions=[
-                    SetupGuidePermission(**p) for p in guide_data.get("permissions", [])
-                ],
+                permissions=[SetupGuidePermission(**p) for p in guide_data.get("permissions", [])],
                 # Without this line the manifest_example sat in the
                 # catalog dict but never reached the UI dialog that
                 # offers a copy-pasteable manifest template (the schema
@@ -468,9 +444,7 @@ async def list_channel_bots(
     """
     user_group_ids = await get_user_group_ids(db, user.id)
     result = await db.execute(
-        user_visible_query(
-            ChannelBot, user.id, user_group_ids, is_admin=list_scope_admin_bypass(scope, user)
-        )
+        user_visible_query(ChannelBot, user.id, user_group_ids, is_admin=list_scope_admin_bypass(scope, user))
     )
     bots = result.scalars().all()
     names = await resolve_owner_names(db, bots)
@@ -496,15 +470,11 @@ async def create_channel_bot(
 ):
     """Create a new channel bot."""
     if body.provider not in _VALID_PROVIDERS:
-        raise HTTPException(
-            status_code=400, detail=f"Unknown channel bot provider: {body.provider}"
-        )
+        raise HTTPException(status_code=400, detail=f"Unknown channel bot provider: {body.provider}")
 
     # Channel bots are always company-managed (platform-wide resources) — admin only.
     if not user.is_admin:
-        raise HTTPException(
-            status_code=403, detail="Only admins can create channel bots"
-        )
+        raise HTTPException(status_code=403, detail="Only admins can create channel bots")
 
     bot = ChannelBot(
         provider=body.provider,
@@ -582,9 +552,7 @@ async def update_channel_bot(
     bot = await get_user_channel_bot(db, user.id, bot_id, is_admin=user.is_admin)
     # Channel bots are always company-managed — admin only.
     if not user.is_admin:
-        raise HTTPException(
-            status_code=403, detail="Only admins can update channel bots"
-        )
+        raise HTTPException(status_code=403, detail="Only admins can update channel bots")
 
     if body.name is not None:
         bot.name = body.name
@@ -593,18 +561,14 @@ async def update_channel_bot(
     if body.client_id is not None:
         bot.client_id_enc = encrypt_value(body.client_id) if body.client_id else None
     if body.client_secret is not None:
-        bot.client_secret_enc = (
-            encrypt_value(body.client_secret) if body.client_secret else None
-        )
+        bot.client_secret_enc = encrypt_value(body.client_secret) if body.client_secret else None
     if body.api_key is not None or body.client_id is not None or body.client_secret is not None:
         # Recompute connection status from credential presence — previously
         # only an api_key update marked the bot connected (a Teams bot given
         # client credentials via update stayed "disconnected" forever, so
         # every adapter/tool gate on status == "connected" ignored it), and
         # clearing the api_key left a credential-less bot "connected".
-        bot.status = (
-            "connected" if (bot.api_key_enc or bot.client_id_enc) else "disconnected"
-        )
+        bot.status = "connected" if (bot.api_key_enc or bot.client_id_enc) else "disconnected"
     if body.extra_config is not None:
         # Merge posted keys into the existing config instead of replacing
         # the whole dict — the edit form cannot prefill encrypted values,
@@ -677,18 +641,15 @@ async def delete_channel_bot(
     Also cleans up agent ``channel_config`` entries that reference this bot
     so no stale routing data remains.
     """
+    from app.models.agent import Agent
     from sqlalchemy import Text as SAText
     from sqlalchemy import cast as sql_cast
     from sqlalchemy import select as sql_select
 
-    from app.models.agent import Agent
-
     bot = await get_user_channel_bot(db, user.id, bot_id, is_admin=user.is_admin)
     # Channel bots are always company-managed — admin only.
     if not user.is_admin:
-        raise HTTPException(
-            status_code=403, detail="Only admins can delete channel bots"
-        )
+        raise HTTPException(status_code=403, detail="Only admins can delete channel bots")
 
     # Clean up agent channel_config entries referencing this bot. Pre-filter by
     # a text ``contains`` so only agents that actually reference this bot are
@@ -714,9 +675,7 @@ async def delete_channel_bot(
             agent.channel_config = new_config if new_config else None
             # Re-derive available_channel_types to stay consistent
             types = []
-            if agent.available_channel_types is None or "web" in (
-                agent.available_channel_types or []
-            ):
+            if agent.available_channel_types is None or "web" in (agent.available_channel_types or []):
                 types.append("web")
             if agent.channel_config:
                 for ch_type, ch_cfg in agent.channel_config.items():
@@ -765,11 +724,7 @@ async def list_channel_bot_tools(
         return {"tools": []}
 
     compound_token_providers = {"teams_bot", "whatsapp_bot"}
-    dummy_token = (
-        "https://dummy.example.com||__dummy__"
-        if bot.provider in compound_token_providers
-        else "__dummy__"
-    )
+    dummy_token = "https://dummy.example.com||__dummy__" if bot.provider in compound_token_providers else "__dummy__"
     dummy_exec = CallableToolExecutor()
     try:
         defs = builder(dummy_token, dummy_exec, refresh_fn=lambda: None)
@@ -816,7 +771,8 @@ async def test_channel_bot_tool(
     if bot.status != "connected":
         return {"status": "error", "message": "Channel bot is not connected"}
 
-    from app.services.integration_tools import BindingBasis, ToolBindings, build_integration_tools
+    from app.services.integration_tools import (BindingBasis, ToolBindings,
+                                                build_integration_tools)
     from app.tools.base import ToolCall
 
     # Build tools using the bot's credentials via the integration tools system.
@@ -952,13 +908,8 @@ async def _list_slack_channels(bot: ChannelBot) -> list[dict]:
             data = resp.json()
             if not data.get("ok"):
                 # Fallback: if groups:read scope is missing, retry public only
-                if (
-                    data.get("error") == "missing_scope"
-                    and "private_channel" in channel_types
-                ):
-                    logger.info(
-                        "Slack missing groups:read, falling back to public channels only"
-                    )
+                if data.get("error") == "missing_scope" and "private_channel" in channel_types:
+                    logger.info("Slack missing groups:read, falling back to public channels only")
                     channel_types = "public_channel"
                     cursor = None
                     elements.clear()
@@ -989,9 +940,7 @@ async def _list_teams_channels(bot: ChannelBot) -> list[dict]:
 
     # Resolve credentials: tenant_id, client_id, client_secret
     client_id = decrypt_value(bot.client_id_enc) if bot.client_id_enc else None
-    client_secret = (
-        (await reveal_field(bot, "client_secret_enc")) or None
-    )
+    client_secret = (await reveal_field(bot, "client_secret_enc")) or None
     extra = await reveal_json_field(bot, "extra_config_enc")
     tenant_id = (extra or {}).get("tenant_id", "")
 

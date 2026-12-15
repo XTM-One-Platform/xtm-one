@@ -8,13 +8,11 @@ import json
 from typing import Any
 
 import pytest
-
-from app.integrations.providers.openaev import build_tools, dashboards, platform
-from app.integrations.providers.openaev.engine_schema import (
-    engine_entity_of,
-    widget_entities,
-    widget_key_error,
-)
+from app.integrations.providers.openaev import (build_tools, dashboards,
+                                                platform)
+from app.integrations.providers.openaev.engine_schema import (engine_entity_of,
+                                                              widget_entities,
+                                                              widget_key_error)
 from app.tools.base import CallableToolExecutor, ToolCall, ToolResult
 
 _ENGINE = [

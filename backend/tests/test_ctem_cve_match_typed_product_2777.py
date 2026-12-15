@@ -16,7 +16,6 @@ from dataclasses import replace
 from datetime import date
 
 import pytest
-
 from app.services import ctem_primary_assets as pa
 from app.services import ctem_scope_gate as gate
 from app.services.organization import profile as oc

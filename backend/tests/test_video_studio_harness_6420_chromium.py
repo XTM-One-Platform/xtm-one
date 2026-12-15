@@ -28,7 +28,6 @@ from unittest.mock import AsyncMock
 from urllib.parse import urlparse
 
 import pytest
-
 from app.services import browser_tool, web_fetch
 from app.services.video_studio import capture
 from app.services.video_studio.spec import TakeScript
@@ -59,7 +58,9 @@ async def _on_page(run) -> None:
             try:
                 page = await browser.new_page(viewport={"width": 900, "height": 600})
                 await page.set_content(MENU)
-                script = TakeScript.model_validate({"steps": [{"action": "wait", "seconds": 0}], "pace": "fast", "settle_ms": 0})
+                script = TakeScript.model_validate(
+                    {"steps": [{"action": "wait", "seconds": 0}], "pace": "fast", "settle_ms": 0}
+                )
                 recorder = capture._Recorder(SimpleNamespace(page=page), script, viewport=(900, 600), max_seconds=120)
                 recorder.t_start = time.time()
                 await run(page, recorder)
@@ -202,7 +203,9 @@ async def test_a_script_blocking_the_page_is_stopped_at_its_timeout_and_the_sess
 
     started = time.monotonic()
     with pytest.raises(browser_tool.EvaluateTimeoutError) as stopped:
-        await browser_tool.browser_evaluate(key, "() => { const end = Date.now() + 60000; while (Date.now() < end) {} }", 2)
+        await browser_tool.browser_evaluate(
+            key, "() => { const end = Date.now() + 60000; while (Date.now() < end) {} }", 2
+        )
     assert time.monotonic() - started < 15
     assert "did not return within 2 s" in str(stopped.value) and "it was stopped" in str(stopped.value)
 

@@ -21,19 +21,8 @@ from urllib.parse import quote
 from app.integrations.http import format_pagination_hint, safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._common import (
-    _PROVIDER,
-    _SOURCE,
-    as_int,
-    attributes_of,
-    clamp,
-    client,
-    context_of,
-    cursor_of,
-    data_of,
-    trunc,
-    ts,
-)
+from ._common import (_PROVIDER, _SOURCE, as_int, attributes_of, clamp, client,
+                      context_of, cursor_of, data_of, trunc, ts)
 
 _STREAM_ACTIONS = frozenset({"get", "delete", "delete_filtered"})
 
@@ -56,11 +45,7 @@ def _format_stream_object(obj: dict[str, Any]) -> str:
         bits.append(f"rule {trunc(hunting.get('rule_name'), 60)}")
     sources = ctx.get("sources")
     if isinstance(sources, list) and sources:
-        names = ", ".join(
-            trunc(s.get("label") or s.get("id"), 50)
-            for s in sources[:3]
-            if isinstance(s, dict)
-        )
+        names = ", ".join(trunc(s.get("label") or s.get("id"), 50) for s in sources[:3] if isinstance(s, dict))
         if names:
             bits.append(f"from {names}")
     stats = attrs.get("last_analysis_stats")
@@ -71,9 +56,7 @@ def _format_stream_object(obj: dict[str, Any]) -> str:
     return f"  {kind}: {obj_id}{verdict}{suffix}"
 
 
-def register(
-    api: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     """Register IoC Stream tools and return their definitions."""
 
     async def get_gti_ioc_stream(
@@ -178,10 +161,7 @@ def register(
                 )
                 if err:
                     return err
-                return (
-                    f"Notification '{trunc(notification_id, 80)}' permanently "
-                    "deleted from the IoC Stream."
-                )
+                return f"Notification '{trunc(notification_id, 80)}' permanently deleted from the IoC Stream."
             # delete_filtered
             if not filter.strip():
                 return (
@@ -201,15 +181,10 @@ def register(
             )
             if err:
                 return err
-            return (
-                f"All IoC Stream notifications matching '{trunc(filter, 150)}' "
-                "were permanently deleted."
-            )
+            return f"All IoC Stream notifications matching '{trunc(filter, 150)}' were permanently deleted."
 
     executor.register("get_gti_ioc_stream", get_gti_ioc_stream)
-    executor.register(
-        "manage_gti_ioc_stream_notification", manage_gti_ioc_stream_notification
-    )
+    executor.register("manage_gti_ioc_stream_notification", manage_gti_ioc_stream_notification)
 
     return [
         ToolDefinition(

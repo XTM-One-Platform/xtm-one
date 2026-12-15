@@ -78,18 +78,14 @@ from __future__ import annotations
 import asyncio
 import logging
 
+from app.core.index_maintenance import (PG_DIALECT, deferred_model_indexes,
+                                        existing_index_names,
+                                        idempotent_if_not_exists,
+                                        invalid_index_names,
+                                        is_duplicate_index_error)
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 from sqlalchemy.schema import CreateIndex
-
-from app.core.index_maintenance import (
-    PG_DIALECT,
-    deferred_model_indexes,
-    existing_index_names,
-    idempotent_if_not_exists,
-    invalid_index_names,
-    is_duplicate_index_error,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -128,9 +124,7 @@ def _build_ann_indexes_sync(conn: Connection) -> list[str]:
     for index in deferred_model_indexes():
         if not index.name or index.table is None:
             continue
-        ddl = idempotent_if_not_exists(
-            str(CreateIndex(index).compile(dialect=PG_DIALECT)).strip()
-        )
+        ddl = idempotent_if_not_exists(str(CreateIndex(index).compile(dialect=PG_DIALECT)).strip())
         if "halfvec" in ddl.lower() and not halfvec_ok:
             # Out-of-support pgvector (< 0.7): skip rather than fail — the
             # affected dimension stays on exact scan until the server is
@@ -158,8 +152,7 @@ def _build_ann_indexes_sync(conn: Connection) -> list[str]:
         except Exception as exc:
             if is_duplicate_index_error(exc):
                 logger.info(
-                    "ANN index %s was built concurrently by another "
-                    "instance — skipping",
+                    "ANN index %s was built concurrently by another instance — skipping",
                     index.name,
                 )
                 continue
@@ -190,15 +183,11 @@ def _terminate_build_connection(conn) -> None:
     """
     try:
         raw = conn.sync_connection.connection.dbapi_connection
-        terminate = getattr(
-            getattr(raw, "driver_connection", None), "terminate", None
-        )
+        terminate = getattr(getattr(raw, "driver_connection", None), "terminate", None)
         if callable(terminate):
             terminate()
     except Exception:  # pragma: no cover - defensive
-        logger.debug(
-            "Could not terminate the ANN build connection", exc_info=True
-        )
+        logger.debug("Could not terminate the ANN build connection", exc_info=True)
 
 
 async def _try_build_once(engine) -> bool:
@@ -261,9 +250,7 @@ async def _try_build_once(engine) -> bool:
                     raise build_error from cleanup_exc
                 raise
     if created:
-        logger.info(
-            "Background ANN index build complete: %s", ", ".join(created)
-        )
+        logger.info("Background ANN index build complete: %s", ", ".join(created))
     else:
         logger.info("ANN indexes already present — background build is a no-op")
     return True
@@ -292,8 +279,7 @@ async def build_ann_indexes() -> None:
     try:
         while not await _try_build_once(engine):
             logger.info(
-                "Another instance is building the ANN indexes — "
-                "re-checking in %.0fs",
+                "Another instance is building the ANN indexes — re-checking in %.0fs",
                 LOCK_POLL_INTERVAL_SECONDS,
             )
             await asyncio.sleep(LOCK_POLL_INTERVAL_SECONDS)

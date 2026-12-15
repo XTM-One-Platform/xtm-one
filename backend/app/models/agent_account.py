@@ -17,11 +17,11 @@ shared; administrators reach every account.
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text
+from app.core.database import Base
+from sqlalchemy import (Boolean, DateTime, ForeignKey, Index, Integer, String,
+                        Text, UniqueConstraint, text)
 from sqlalchemy.dialects.postgresql import JSON, UUID
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
 
 
 class AgentAccount(Base):
@@ -85,9 +85,7 @@ class AgentAccount(Base):
     max_turns_per_hour: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
     #: The people a reply may reach besides the sender (a mailbox's
     #: reply-all); past it the message is left to the owner. 0 = no limit.
-    max_reply_recipients: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=10, server_default=text("10")
-    )
+    max_reply_recipients: Mapped[int] = mapped_column(Integer, nullable=False, default=10, server_default=text("10"))
     context_messages: Mapped[int] = mapped_column(Integer, nullable=False, default=20)
     #: ``{"timezone", "mode": "inside"|"outside", "windows": [{"days", "start", "end"}]}``, NULL = always.
     active_hours: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
@@ -132,9 +130,7 @@ class AgentAccount(Base):
     last_event_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_reply_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),
@@ -211,9 +207,7 @@ class AgentAccountReply(Base):
     )
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),
@@ -235,15 +229,11 @@ class AgentAccountSubscription(Base):
     resource: Mapped[str] = mapped_column(String(1000), nullable=False)
     #: What the subscription is notified of, as the provider spells it
     #: (``created``, ``created,updated``): a change is a new subscription.
-    change_type: Mapped[str] = mapped_column(
-        String(50), nullable=False, default="created", server_default="created"
-    )
+    change_type: Mapped[str] = mapped_column(String(50), nullable=False, default="created", server_default="created")
     #: The random secret every notification must echo, Fernet-encrypted.
     client_state_enc: Mapped[str] = mapped_column(Text, nullable=False)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
 
 
 class AgentAccountDecision(Base):

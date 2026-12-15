@@ -14,20 +14,17 @@ import uuid
 from types import SimpleNamespace
 from typing import Any
 
+import app.services.integration_tools as integration_tools
 import httpx
 import pytest
-
-import app.services.integration_tools as integration_tools
 from app.api.v1.integration_catalog import PROVIDER_CATALOG, build_dummy_token
 from app.integrations.providers import pagerduty
-from app.integrations.providers.pagerduty import (
-    PAGERDUTY_APIS,
-    build_tools,
-    pagerduty_api,
-    parse_pagerduty_token,
-)
+from app.integrations.providers.pagerduty import (PAGERDUTY_APIS, build_tools,
+                                                  pagerduty_api,
+                                                  parse_pagerduty_token)
 from app.services.integration_read_only import integration_tool_access
-from app.services.integration_tools import PROVIDER_TOOLS, _SafeIntegrationExecutor
+from app.services.integration_tools import (PROVIDER_TOOLS,
+                                            _SafeIntegrationExecutor)
 
 _TOKEN = "us||oncall@example.com||pdKey123"
 _US = PAGERDUTY_APIS["us"]
@@ -332,9 +329,7 @@ async def test_oncalls(monkeypatch):
     handlers, _ = _build()
     out = await handlers["list_pagerduty_oncalls"](escalation_policy_ids=["PEP1"])
     assert seen[0].url.params.get_list("escalation_policy_ids[]") == ["PEP1"]
-    assert out == (
-        "On call now (1):\n- Level 1 of Edge: Ada (user id: PUSER1), until 2026-11-03T08:00:00Z"
-    )
+    assert out == ("On call now (1):\n- Level 1 of Edge: Ada (user id: PUSER1), until 2026-11-03T08:00:00Z")
 
 
 @pytest.mark.asyncio

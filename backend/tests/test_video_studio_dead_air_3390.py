@@ -10,7 +10,6 @@ stretch of 2 s or less, or one the narration covers, is no dead air.
 from __future__ import annotations
 
 import pytest
-
 from app.services.video_studio import pace, timeline
 from app.services.video_studio.quality import ContentFacts, content_findings
 from app.services.video_studio.spec import authored_spec, parse_video_spec

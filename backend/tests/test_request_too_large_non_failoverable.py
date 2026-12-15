@@ -25,8 +25,7 @@ def test_anthropic_413_request_too_large_is_non_failoverable():
     from app.llm.router import FailoverLLMProvider
 
     exc = Exception(
-        "Error code: 413 - {'error': {'type': 'request_too_large', "
-        "'message': 'Request exceeds the maximum size'}}"
+        "Error code: 413 - {'error': {'type': 'request_too_large', 'message': 'Request exceeds the maximum size'}}"
     )
     assert FailoverLLMProvider._is_non_failoverable(exc) is True
 
@@ -142,10 +141,7 @@ def test_translating_proxy_gateway_remains_chat_capable():
     # Bare id excluded (completion-only in catalog).
     assert is_chat_capable_model("gpt-3.5-turbo-instruct") is False
     # Translating-proxy alias remains True — gateway makes it chat-capable.
-    assert (
-        is_chat_capable_model("vercel_ai_gateway/openai/gpt-3.5-turbo-instruct")
-        is True
-    )
+    assert is_chat_capable_model("vercel_ai_gateway/openai/gpt-3.5-turbo-instruct") is True
 
 
 @pytest.mark.parametrize(
@@ -214,8 +210,7 @@ def test_friendly_error_message_for_413_request_too_large():
     from app.api.v1.chat import _friendly_error_message
 
     exc = Exception(
-        "Error code: 413 - {'error': {'type': 'request_too_large', "
-        "'message': 'Request exceeds the maximum size'}}"
+        "Error code: 413 - {'error': {'type': 'request_too_large', 'message': 'Request exceeds the maximum size'}}"
     )
     msg = _friendly_error_message(exc)
     assert "too large" in msg.lower()
@@ -403,8 +398,7 @@ async def test_fallback_413_short_circuits_remaining_chain():
     fb_413 = _FailingProvider(
         "openai",
         RuntimeError(
-            "Error code: 413 - {'error': {'type': 'request_too_large', "
-            "'message': 'Request exceeds the maximum size'}}"
+            "Error code: 413 - {'error': {'type': 'request_too_large', 'message': 'Request exceeds the maximum size'}}"
         ),
     )
     fb_untouched = _RecordingProvider("gemini")
@@ -427,8 +421,7 @@ async def test_fallback_413_short_circuits_remaining_chain_streaming():
     fb_413 = _FailingProvider(
         "openai",
         RuntimeError(
-            "Error code: 413 - {'error': {'type': 'request_too_large', "
-            "'message': 'Request exceeds the maximum size'}}"
+            "Error code: 413 - {'error': {'type': 'request_too_large', 'message': 'Request exceeds the maximum size'}}"
         ),
     )
     fb_untouched = _RecordingProvider("gemini")
@@ -479,8 +472,7 @@ def test_streaming_message_and_error_frame_message_are_consistent():
     from app.llm.router import REQUEST_TOO_LARGE_STREAMING_MESSAGE
 
     exc = Exception(
-        "Error code: 413 - {'error': {'type': 'request_too_large', "
-        "'message': 'Request exceeds the maximum size'}}"
+        "Error code: 413 - {'error': {'type': 'request_too_large', 'message': 'Request exceeds the maximum size'}}"
     )
     error_frame_msg = _friendly_error_message(exc)
 
@@ -527,7 +519,8 @@ def test_predicate_matches_wrapped_chain_ending_on_413():
     the chain.  The surfaced exception is an ``AllProvidersFailedError`` whose
     ``str()`` contains NONE of the size keywords — the predicate must unwrap
     the LAST failure, exactly like ``_friendly_error_message``."""
-    from app.llm.router import AllProvidersFailedError, is_request_too_large_error
+    from app.llm.router import (AllProvidersFailedError,
+                                is_request_too_large_error)
 
     failures = [
         ("anthropic", Exception("Error code: 529 - overloaded")),
@@ -550,7 +543,8 @@ def test_predicate_rejects_wrapped_chain_ending_on_transient_error():
     """A chain that ended on a NON-size error (e.g. 500) must not be treated
     as request-too-large, even when an earlier failure in the chain was a 413
     — the last failure is what stopped the chain."""
-    from app.llm.router import AllProvidersFailedError, is_request_too_large_error
+    from app.llm.router import (AllProvidersFailedError,
+                                is_request_too_large_error)
 
     failures = [
         (
@@ -584,7 +578,8 @@ def test_predicate_rejects_non_size_errors(exc: Exception):
 def test_predicate_handles_empty_failure_list():
     """An ``AllProvidersFailedError`` with no failures must not crash the
     predicate (defensive: the constructor is public API)."""
-    from app.llm.router import AllProvidersFailedError, is_request_too_large_error
+    from app.llm.router import (AllProvidersFailedError,
+                                is_request_too_large_error)
 
     assert is_request_too_large_error(AllProvidersFailedError([])) is False
 
@@ -660,8 +655,11 @@ def test_gateway_declares_its_body_cap_code():
 
 def test_gateway_413_is_request_too_large():
     from app.api.v1.chat import _friendly_error_message
-    from app.llm.router import AllProvidersFailedError, FailoverLLMProvider, is_request_too_large_error
-    from app.services.failure_causes import FailureCause, FailureDetermination, classify_run_failure
+    from app.llm.router import (AllProvidersFailedError, FailoverLLMProvider,
+                                is_request_too_large_error)
+    from app.services.failure_causes import (FailureCause,
+                                             FailureDetermination,
+                                             classify_run_failure)
 
     exc = _gateway_413()
     assert is_request_too_large_error(exc) is True
@@ -767,7 +765,8 @@ async def test_gateway_only_chain_ending_on_its_413_is_request_too_large(streami
 @pytest.mark.asyncio
 async def test_chain_ending_on_gateway_413_is_request_too_large():
     from app.api.v1.chat import _friendly_error_message
-    from app.llm.router import AllProvidersFailedError, is_request_too_large_error
+    from app.llm.router import (AllProvidersFailedError,
+                                is_request_too_large_error)
 
     primary = _FailingProvider("anthropic", RuntimeError("Error code: 529 - overloaded"))
     gateway = _GatewayFailing("filigran_gateway", _gateway_413())

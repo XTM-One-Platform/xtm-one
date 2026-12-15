@@ -17,8 +17,8 @@ import asyncio
 
 import numpy as np
 import pytest
-
-from app.services.video_studio import encoder, frame_freeze, render_checks, static_chrome
+from app.services.video_studio import (encoder, frame_freeze, render_checks,
+                                       static_chrome)
 
 H, W = 108, 192
 RECORDING = {"duration": 4.0, "scenes": [{"id": "graph", "type": "recording", "start": 0.0, "end": 4.0}]}

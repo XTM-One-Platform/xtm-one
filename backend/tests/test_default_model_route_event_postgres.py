@@ -10,13 +10,12 @@ from __future__ import annotations
 import asyncio
 import uuid
 
-import pytest
-from sqlalchemy import select, text
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.core.database import Base
 from app.models.llm_config import LLMProviderConfig
 from app.models.platform_settings import PlatformSettings
+from sqlalchemy import select, text
 from tests.scratch_database import scratch_database
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]

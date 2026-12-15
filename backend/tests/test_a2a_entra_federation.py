@@ -24,17 +24,14 @@ from typing import Any, cast
 
 import jwt as pyjwt
 import pytest
-from cryptography.hazmat.primitives.asymmetric import rsa
-from cryptography.hazmat.primitives.serialization import (
-    Encoding,
-    NoEncryption,
-    PrivateFormat,
-    PublicFormat,
-)
-from jwt import PyJWKClientError
-
 from app.a2a import federation, providers
 from app.core.security import encrypt_value
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.hazmat.primitives.serialization import (Encoding,
+                                                          NoEncryption,
+                                                          PrivateFormat,
+                                                          PublicFormat)
+from jwt import PyJWKClientError
 
 TENANT = uuid.uuid4()
 CALLER = uuid.uuid4()
@@ -44,12 +41,8 @@ _V2_ISS = f"https://login.microsoftonline.com/{TENANT}/v2.0"
 _V1_ISS = f"https://sts.windows.net/{TENANT}/"
 
 _key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-_PRIVATE_PEM = _key.private_bytes(
-    Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()
-)
-_PUBLIC_PEM = _key.public_key().public_bytes(
-    Encoding.PEM, PublicFormat.SubjectPublicKeyInfo
-)
+_PRIVATE_PEM = _key.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption())
+_PUBLIC_PEM = _key.public_key().public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo)
 
 
 def _claims(**overrides):
@@ -152,9 +145,7 @@ class TestVerifyEntraToken:
         issuer must still be verified against the CONFIGURED tenant's keys —
         the token chooses nothing about where trust is fetched from."""
         await _verify(_token(iss="https://evil.example/tenant/v2.0"))
-        assert jwks["urls"] == [
-            f"https://login.microsoftonline.com/{TENANT}/discovery/v2.0/keys"
-        ]
+        assert jwks["urls"] == [f"https://login.microsoftonline.com/{TENANT}/discovery/v2.0/keys"]
 
     async def test_unreachable_jwks_refuses_rather_than_raises(self, monkeypatch):
         async def _resolve(_url, _token, *, timeout=30):
@@ -181,9 +172,7 @@ class TestVerifyEntraToken:
         claims["iat"] = int(claims["iat"].timestamp())
         claims["exp"] = int(claims["exp"].timestamp())
         signing_input = (
-            _b64(json.dumps({"alg": "HS256", "typ": "JWT"}).encode())
-            + b"."
-            + _b64(json.dumps(claims).encode())
+            _b64(json.dumps({"alg": "HS256", "typ": "JWT"}).encode()) + b"." + _b64(json.dumps(claims).encode())
         )
         signature = hmac.new(_PUBLIC_PEM, signing_input, hashlib.sha256).digest()
         forged = (signing_input + b"." + _b64(signature)).decode()
@@ -217,9 +206,7 @@ class _Integration:
         self.provider = provider
         if config is ...:
             config = _pins_config()
-        self.extra_config_enc = (
-            encrypt_value(json.dumps(config)) if config is not None else None
-        )
+        self.extra_config_enc = encrypt_value(json.dumps(config)) if config is not None else None
 
 
 class TestParseEntraPins:
@@ -231,9 +218,7 @@ class TestParseEntraPins:
     def test_guids_tolerate_whitespace(self):
         """Pasted GUIDs arrive with stray whitespace; a pin that fails on a
         trailing space would be indistinguishable from a real refusal."""
-        pins = federation.parse_entra_pins(
-            _pins_config(tenant_id=f" {TENANT} ", audience=f" {AUDIENCE} ")
-        )
+        pins = federation.parse_entra_pins(_pins_config(tenant_id=f" {TENANT} ", audience=f" {AUDIENCE} "))
         assert pins.tenant_id == TENANT
         assert pins.audience == AUDIENCE
 
@@ -287,9 +272,7 @@ class TestCatalogEntry:
         assert entry["fields"] == []
         assert set(entry["extra_fields"]) == {"tenant_id", "client_id", "audience"}
         # Beside the Microsoft Entra ID tool integration, deliberately.
-        assert entry["integration_category"] == (
-            PROVIDER_CATALOG["entra"]["integration_category"]
-        )
+        assert entry["integration_category"] == (PROVIDER_CATALOG["entra"]["integration_category"])
 
     def test_listed_operations_are_exactly_what_the_protocol_serves(self):
         """The catalog's operation list is what the UI shows a partner they
@@ -301,12 +284,7 @@ class TestCatalogEntry:
         from app.a2a.protocol import _OPS_BY_METHOD, _PUSH_OPS_BY_METHOD
         from app.api.v1.integration_catalog import PROVIDER_CATALOG
 
-        listed = {
-            tool["name"]
-            for tool in PROVIDER_CATALOG[providers.ENTRA_A2A_PROVIDER][
-                "available_tools"
-            ]
-        }
+        listed = {tool["name"] for tool in PROVIDER_CATALOG[providers.ENTRA_A2A_PROVIDER]["available_tools"]}
         # Named by their v1.0 method, the only vocabulary served (#5257);
         # the push-notification operations are served on the same endpoint.
         assert listed == set(_OPS_BY_METHOD | _PUSH_OPS_BY_METHOD)
@@ -323,9 +301,7 @@ class TestCatalogEntry:
 
         by_name = {
             tool["name"]: tool["tool_type"]
-            for tool in PROVIDER_CATALOG[providers.ENTRA_A2A_PROVIDER][
-                "available_tools"
-            ]
+            for tool in PROVIDER_CATALOG[providers.ENTRA_A2A_PROVIDER]["available_tools"]
         }
         assert by_name == {
             "SendMessage": "write",
@@ -343,9 +319,7 @@ class TestCatalogEntry:
         """#5257: the v0.3 vocabulary is refused, so the catalog lists none."""
         from app.api.v1.integration_catalog import PROVIDER_CATALOG
 
-        for tool in PROVIDER_CATALOG[providers.ENTRA_A2A_PROVIDER][
-            "available_tools"
-        ]:
+        for tool in PROVIDER_CATALOG[providers.ENTRA_A2A_PROVIDER]["available_tools"]:
             assert "/" not in tool["name"]
 
 
@@ -366,9 +340,7 @@ class TestLoadEntraPins:
         smuggled under the ``entra_a2a`` binding key must never yield pins,
         even if its config happens to carry the right keys."""
         impostor = _Integration(provider="entra")
-        assert (
-            await federation.load_entra_pins(_DB([impostor]), impostor.id) is None
-        )
+        assert await federation.load_entra_pins(_DB([impostor]), impostor.id) is None
 
     async def test_invalidated_config_refuses(self):
         """An integration edited into an unusable state after binding stops
@@ -399,9 +371,7 @@ def _bindings(*integrations, extra_ids=()):
 class TestLoadAgentEntraPins:
     async def test_bound_agent_resolves_its_configs_in_order(self):
         a, b = _Integration(), _Integration(config=_pins_config(audience="api://second"))
-        pins = await federation.load_agent_entra_pins(
-            _DB([_bindings(a, b), a, b]), uuid.uuid4()
-        )
+        pins = await federation.load_agent_entra_pins(_DB([_bindings(a, b), a, b]), uuid.uuid4())
         assert [p.audience for p in pins] == [AUDIENCE, "api://second"]
 
     async def test_agent_without_bindings_resolves_nothing(self):
@@ -414,20 +384,14 @@ class TestLoadAgentEntraPins:
         bound beside it."""
         good = _Integration()
         broken = _Integration(config={"tenant_id": str(TENANT)})
-        pins = await federation.load_agent_entra_pins(
-            _DB([_bindings(broken, good), broken, good]), uuid.uuid4()
-        )
+        pins = await federation.load_agent_entra_pins(_DB([_bindings(broken, good), broken, good]), uuid.uuid4())
         assert len(pins) == 1
         assert pins[0].audience == AUDIENCE
 
     async def test_malformed_binding_entries_are_skipped(self):
         good = _Integration()
-        bindings = _AgentRow(
-            {providers.ENTRA_A2A_PROVIDER: ["not-a-uuid", str(good.id)]}
-        )
-        pins = await federation.load_agent_entra_pins(
-            _DB([bindings, good]), uuid.uuid4()
-        )
+        bindings = _AgentRow({providers.ENTRA_A2A_PROVIDER: ["not-a-uuid", str(good.id)]})
+        pins = await federation.load_agent_entra_pins(_DB([bindings, good]), uuid.uuid4())
         assert len(pins) == 1
 
     async def test_binding_list_is_capped(self):
@@ -516,9 +480,7 @@ class TestAuthenticateEntra:
             called["n"] += 1
 
         monkeypatch.setattr(federation, "verify_entra_token", _touch)
-        client_id, reason, _provider = await a2a_server._authenticate_entra(
-            _DB([{}]), _Exposure(), _token()
-        )
+        client_id, reason, _provider = await a2a_server._authenticate_entra(_DB([{}]), _Exposure(), _token())
         assert client_id is None
         assert reason == "unauthenticated"
         assert called["n"] == 0
@@ -546,9 +508,7 @@ class TestAuthenticateEntra:
             exposure,
             _token(),
         )
-        assert client_id == providers.partner_client_id(
-            integration.id, providers.ENTRA_A2A_PROVIDER
-        )
+        assert client_id == providers.partner_client_id(integration.id, providers.ENTRA_A2A_PROVIDER)
         assert reason == ""
 
     async def test_second_bound_partner_can_verify(self, monkeypatch):
@@ -572,9 +532,7 @@ class TestAuthenticateEntra:
         assert reason == ""
         # The id names the config that ADMITTED it, not the exposure. With two
         # partners bound there is no unambiguous legacy id to borrow.
-        assert client_id == providers.partner_client_id(
-            second.id, providers.ENTRA_A2A_PROVIDER
-        )
+        assert client_id == providers.partner_client_id(second.id, providers.ENTRA_A2A_PROVIDER)
 
     async def test_two_bound_partners_never_share_one_identity(self, monkeypatch):
         """The separation ``partner_client_id`` exists to give, on the shape
@@ -593,35 +551,25 @@ class TestAuthenticateEntra:
 
         async def _admits(audience):
             async def _verify(*_a, **kwargs):
-                return (
-                    {"azp": str(CALLER)}
-                    if kwargs["audience"] == audience
-                    else None
-                )
+                return {"azp": str(CALLER)} if kwargs["audience"] == audience else None
 
             return _verify
 
         seen = []
         for integration, audience in ((first, AUDIENCE), (second, "api://second")):
-            monkeypatch.setattr(
-                federation, "verify_entra_token", await _admits(audience)
-            )
+            monkeypatch.setattr(federation, "verify_entra_token", await _admits(audience))
             client_id, reason, _p = await a2a_server._authenticate_entra(
                 _DB([_bindings(first, second), first, second, _Client(exposure.id)]),
                 exposure,
                 _token(),
             )
             assert reason == ""
-            assert client_id == providers.partner_client_id(
-                integration.id, providers.ENTRA_A2A_PROVIDER
-            )
+            assert client_id == providers.partner_client_id(integration.id, providers.ENTRA_A2A_PROVIDER)
             seen.append(client_id)
 
         assert seen[0] != seen[1]
 
-    async def test_a_lone_partner_never_borrows_an_exposure_registration(
-        self, monkeypatch
-    ):
+    async def test_a_lone_partner_never_borrows_an_exposure_registration(self, monkeypatch):
         """#5257, no legacy: even with ONE config bound, the per-exposure
         registration of the old toggle is never borrowed and not even read;
         the identity is the integration's derived id."""
@@ -641,15 +589,11 @@ class TestAuthenticateEntra:
             _token(),
         )
         assert reason == ""
-        assert client_id == providers.partner_client_id(
-            only.id, providers.ENTRA_A2A_PROVIDER
-        )
+        assert client_id == providers.partner_client_id(only.id, providers.ENTRA_A2A_PROVIDER)
         assert client_id != "a2a-abc"
         assert provider == providers.ENTRA_A2A_PROVIDER
 
-    async def test_verified_caller_identity_comes_from_the_integration(
-        self, monkeypatch
-    ):
+    async def test_verified_caller_identity_comes_from_the_integration(self, monkeypatch):
         """Exposure is implicit now, so nothing mints a per-exposure OAuth
         registration to borrow an identity from. The partner IS the
         integration: one budget and one task scope per partner, across every
@@ -669,9 +613,7 @@ class TestAuthenticateEntra:
             _Exposure(),
             _token(),
         )
-        assert client_id == providers.partner_client_id(
-            integration.id, providers.ENTRA_A2A_PROVIDER
-        )
+        assert client_id == providers.partner_client_id(integration.id, providers.ENTRA_A2A_PROVIDER)
         assert reason == ""
 
     async def test_two_partners_on_one_agent_stay_separated(self, monkeypatch):
@@ -680,9 +622,9 @@ class TestAuthenticateEntra:
         from app.a2a import providers
 
         first, second = _Integration(), _Integration()
-        assert providers.partner_client_id(
-            first.id, providers.ENTRA_A2A_PROVIDER
-        ) != providers.partner_client_id(second.id, providers.ENTRA_A2A_PROVIDER)
+        assert providers.partner_client_id(first.id, providers.ENTRA_A2A_PROVIDER) != providers.partner_client_id(
+            second.id, providers.ENTRA_A2A_PROVIDER
+        )
 
     async def test_rejected_token_is_the_uniform_refusal(self, monkeypatch):
         from app.api.v1 import a2a_server
@@ -699,9 +641,7 @@ class TestAuthenticateEntra:
         assert client_id is None
         assert reason == "unauthenticated"
 
-    async def test_bound_but_unusable_integration_is_the_uniform_refusal(
-        self, monkeypatch
-    ):
+    async def test_bound_but_unusable_integration_is_the_uniform_refusal(self, monkeypatch):
         """A binding whose integration was deleted or invalidated behaves
         exactly like no opt-in at all — and never reaches verification."""
         from app.api.v1 import a2a_server
@@ -735,9 +675,7 @@ class TestAuthenticateEntra:
             _DB([_bindings(integration), integration]),
             exposure,
         )
-        assert client_id == providers.partner_client_id(
-            integration.id, providers.ENTRA_A2A_PROVIDER
-        )
+        assert client_id == providers.partner_client_id(integration.id, providers.ENTRA_A2A_PROVIDER)
 
     async def test_platform_key_still_short_circuits_before_entra(self, monkeypatch):
         from app.api.v1 import a2a_server
@@ -746,9 +684,7 @@ class TestAuthenticateEntra:
             raise AssertionError("federation consulted for a platform key")
 
         monkeypatch.setattr(federation, "verify_entra_token", _never)
-        client_id, reason, _provider = await a2a_server._authenticate(
-            _Request("fcp-secret"), _DB([]), _Exposure()
-        )
+        client_id, reason, _provider = await a2a_server._authenticate(_Request("fcp-secret"), _DB([]), _Exposure())
         assert client_id is None
         assert reason == "rejected_platform_key"
 
@@ -759,9 +695,7 @@ class TestAuthenticateEntra:
 
 
 class TestExposureStatusProjection:
-    async def test_status_reads_back_the_oauth_identifiers_never_the_secret(
-        self, monkeypatch
-    ):
+    async def test_status_reads_back_the_oauth_identifiers_never_the_secret(self, monkeypatch):
         """A status read carries the token URL and no credential: no client
         id (the per-exposure credential is gone, #5257) and never a secret,
         because nothing on this read-only router can mint one. Federation state is deliberately absent too: its
@@ -770,9 +704,7 @@ class TestExposureStatusProjection:
         from app.api.v1 import a2a_admin
         from app.models.a2a import A2AExposure
 
-        monkeypatch.setattr(
-            a2a_admin, "external_base", lambda _r: "https://xtm.example"
-        )
+        monkeypatch.setattr(a2a_admin, "external_base", lambda _r: "https://xtm.example")
         exposure = A2AExposure(
             card_token="tok-abc",
             run_as_user_id=uuid.uuid4(),
@@ -780,9 +712,7 @@ class TestExposureStatusProjection:
         status = await a2a_admin._status_of(None, _DB([]), exposure)
         assert not hasattr(status, "client_id")
         assert status.token_url == "https://xtm.example/mcp/oauth/token"
-        assert status.card_url.endswith(
-            "/a2a/tok-abc/.well-known/agent-card.json"
-        )
+        assert status.card_url.endswith("/a2a/tok-abc/.well-known/agent-card.json")
         assert not hasattr(status, "client_secret")
         assert not hasattr(status, "entra")
 
@@ -900,16 +830,12 @@ class TestConnectivityProbe:
             raise AssertionError("JWKS fetched for an invalid config")
 
         monkeypatch.setattr(probe, "_fetch_tenant_keys", _never)
-        result = await probe.check_connectivity(
-            _probe_ctx(extra={"tenant_id": str(TENANT)})
-        )
+        result = await probe.check_connectivity(_probe_ctx(extra={"tenant_id": str(TENANT)}))
         assert result.status == "error"
         assert "allowed caller" in result.message
 
     @pytest.mark.parametrize("aud", ["foundry-a2a", "api:/xtm-one", "xtm one"])
-    async def test_impossible_audience_shape_fails_without_network(
-        self, probe, monkeypatch, aud
-    ):
+    async def test_impossible_audience_shape_fails_without_network(self, probe, monkeypatch, aud):
         """The audience's CORRECTNESS is unprovable without a partner-tenant
         credential, but a value outside every legal aud shape is a typo no
         token will ever match — the one audience mistake a test can catch."""
@@ -918,9 +844,7 @@ class TestConnectivityProbe:
             raise AssertionError("JWKS fetched for an impossible audience")
 
         monkeypatch.setattr(probe, "_fetch_tenant_keys", _never)
-        result = await probe.check_connectivity(
-            _probe_ctx(extra=_pins_config(audience=aud))
-        )
+        result = await probe.check_connectivity(_probe_ctx(extra=_pins_config(audience=aud)))
         assert result.status == "error"
         assert "aud claim" in result.message
 
@@ -935,9 +859,7 @@ class TestConnectivityProbe:
         ],
     )
     async def test_legal_audience_shapes_pass(self, probe, aud):
-        result = await probe.check_connectivity(
-            _probe_ctx(extra=_pins_config(audience=aud))
-        )
+        result = await probe.check_connectivity(_probe_ctx(extra=_pins_config(audience=aud)))
         assert result.status == "ok"
 
     async def test_green_verdict_states_what_it_could_not_prove(self, probe):
@@ -966,18 +888,14 @@ class TestConnectivityProbe:
 
     async def test_unbound_config_is_degraded(self, probe):
         integration = _Integration()
-        result = await probe.check_connectivity(
-            _probe_ctx(integration, db=_DB([[]]))
-        )
+        result = await probe.check_connectivity(_probe_ctx(integration, db=_DB([[]])))
         assert result.status == "degraded"
         assert "Tools tab" in result.message
 
     async def test_bound_but_unexposed_is_degraded(self, probe):
         integration = _Integration()
         agent = _BoundAgent(integration.id)
-        result = await probe.check_connectivity(
-            _probe_ctx(integration, db=_DB([[agent], []]))
-        )
+        result = await probe.check_connectivity(_probe_ctx(integration, db=_DB([[agent], []])))
         assert result.status == "degraded"
         assert "none is exposed" in result.message
 
@@ -1008,12 +926,7 @@ class TestNarrowByClaimedTenant:
 
     @staticmethod
     def _pins(*tenants):
-        return [
-            federation.EntraPins(
-                tenant_id=t, client_id=CALLER, audience=AUDIENCE
-            )
-            for t in tenants
-        ]
+        return [federation.EntraPins(tenant_id=t, client_id=CALLER, audience=AUDIENCE) for t in tenants]
 
     def test_a_matching_claim_selects_its_tenant(self):
         other = uuid.uuid4()
@@ -1026,9 +939,7 @@ class TestNarrowByClaimedTenant:
         a mismatch on letter case would silently cost the fetches this exists
         to avoid."""
         pins = self._pins(TENANT, uuid.uuid4())
-        got = federation.narrow_by_claimed_tenant(
-            _token(tid=str(TENANT).upper()), pins
-        )
+        got = federation.narrow_by_claimed_tenant(_token(tid=str(TENANT).upper()), pins)
         assert [p.tenant_id for p in got] == [TENANT]
 
     def test_a_claim_matching_nothing_falls_back_to_every_candidate(self):
@@ -1036,9 +947,7 @@ class TestNarrowByClaimedTenant:
         remove a candidate that would have verified — the rate limiter is what
         bounds the adversarial case."""
         pins = self._pins(uuid.uuid4(), uuid.uuid4())
-        got = federation.narrow_by_claimed_tenant(
-            _token(tid=str(uuid.uuid4())), pins
-        )
+        got = federation.narrow_by_claimed_tenant(_token(tid=str(uuid.uuid4())), pins)
         assert got == pins
 
     def test_no_claim_falls_back(self):

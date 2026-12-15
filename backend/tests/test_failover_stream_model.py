@@ -16,8 +16,8 @@ from __future__ import annotations
 import asyncio
 
 import pytest
-
-from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse, StreamUsageSink, usage_sink_of
+from app.llm.base import (BaseLLMProvider, ChatMessage, ChatResponse,
+                          StreamUsageSink, usage_sink_of)
 from app.llm.router import AllProvidersFailedError, FailoverLLMProvider
 from app.tools import agent_loop as al
 from app.tools.base import CompositeToolExecutor

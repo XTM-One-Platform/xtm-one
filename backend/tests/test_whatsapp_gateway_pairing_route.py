@@ -11,11 +11,10 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
-from fastapi.routing import APIRoute
-
 from app.api.v1 import whatsapp_gateway_pairing as route
 from app.integrations.providers.whatsapp_gateway import WhapiClient
+from fastapi import HTTPException
+from fastapi.routing import APIRoute
 
 _USER = SimpleNamespace(id=uuid.uuid4(), role="user", is_admin=False)
 SECRET = "s3cret-value"
@@ -141,7 +140,14 @@ async def test_a_paired_number_asks_for_no_qr(opened):
 
 @pytest.mark.parametrize(
     ("text", "state"),
-    [("AUTH", "connected"), ("QR", "qr"), ("BANNED", "banned"), ("SYNC_ERROR", "sync_error"), ("LAUNCH", "starting"), ("?", "unknown")],
+    [
+        ("AUTH", "connected"),
+        ("QR", "qr"),
+        ("BANNED", "banned"),
+        ("SYNC_ERROR", "sync_error"),
+        ("LAUNCH", "starting"),
+        ("?", "unknown"),
+    ],
 )
 async def test_the_state_is_the_tools_mapping(opened, text, state):
     integration = _integration()

@@ -19,7 +19,6 @@ from datetime import timedelta
 from typing import Any
 
 import pytest
-
 from app.models.ctem_case import CtemCaseEvent
 from app.services import ctem_case_loop as loop
 from app.services import ctem_cases_store as store

@@ -257,9 +257,7 @@ def normalize_base_path_mode(raw: str | None) -> str:
     if not value:
         return "auto"
     if value not in BASE_PATH_MODES:
-        raise ValueError(
-            f"BASE_PATH_MODE must be one of {', '.join(BASE_PATH_MODES)}, got {raw!r}"
-        )
+        raise ValueError(f"BASE_PATH_MODE must be one of {', '.join(BASE_PATH_MODES)}, got {raw!r}")
     return value
 
 

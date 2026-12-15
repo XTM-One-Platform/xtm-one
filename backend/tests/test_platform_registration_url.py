@@ -14,13 +14,13 @@ from __future__ import annotations
 import json
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
 from app.api.deps import get_db
 from app.api.v1 import platform as platform_api
-from app.api.v1.platform import PLATFORM_URL_INVALID_DETAIL, PLATFORM_URL_MAX_LENGTH, RegisterRequest
+from app.api.v1.platform import (PLATFORM_URL_INVALID_DETAIL,
+                                 PLATFORM_URL_MAX_LENGTH, RegisterRequest)
 from app.core.config import settings
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 SECRET = "test-registration-token"
 _HOST = "https://opencti.example.com"

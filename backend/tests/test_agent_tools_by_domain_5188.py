@@ -13,7 +13,6 @@ import importlib.util
 from pathlib import Path
 
 import pytest
-
 from app.services.builtin_tools import organization as read_mod
 from app.services.builtin_tools import organization_write as write_mod
 
@@ -29,8 +28,7 @@ _FORMER_TO_CURRENT = {
     "run_organization_sync": "run_inventory_sync",
 }
 _MIGRATION = (
-    Path(__file__).resolve().parents[1]
-    / "alembic/versions/r5251toolnames01_drop_former_organization_tool_names.py"
+    Path(__file__).resolve().parents[1] / "alembic/versions/r5251toolnames01_drop_former_organization_tool_names.py"
 )
 
 

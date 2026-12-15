@@ -18,9 +18,8 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.services import ctem_case_loop as loop
+from sqlalchemy.ext.asyncio import AsyncSession
 from tests.test_ctem_pass_deadlines_4063 import _Db, _Redis, _steps
 
 KEY = loop.SWEEP_STEP_KEY.format(vertical="cyber")

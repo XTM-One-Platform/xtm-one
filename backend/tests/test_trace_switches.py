@@ -14,21 +14,16 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
-
 from app.models.llm_trace import LLMScore, LLMSpan, LLMTrace
 from app.services import trace_switches as switches_module
-from app.services.trace_switches import (
-    DEFAULT_TRACE_SWITCHES,
-    PAYLOAD_OFF_ERROR_CHARS,
-    TraceSwitches,
-    apply_trace_switches,
-    discard_switched_off_objects,
-    publish_trace_switches,
-    read_trace_switches,
-    switches_from_row,
-    trace_switches,
-    without_payloads,
-)
+from app.services.trace_switches import (DEFAULT_TRACE_SWITCHES,
+                                         PAYLOAD_OFF_ERROR_CHARS,
+                                         TraceSwitches, apply_trace_switches,
+                                         discard_switched_off_objects,
+                                         publish_trace_switches,
+                                         read_trace_switches,
+                                         switches_from_row, trace_switches,
+                                         without_payloads)
 from app.services.tracing.base import SpanData, TraceData
 from app.services.tracing.clickhouse_sink import ClickHouseSink
 from app.services.tracing.dispatcher import TracingDispatcher, _serialize_trace

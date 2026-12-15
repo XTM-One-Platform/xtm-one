@@ -13,7 +13,6 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 import pytest
-
 from app.services import work_item as wi_service
 
 USER, OTHER = str(uuid.uuid4()), str(uuid.uuid4())

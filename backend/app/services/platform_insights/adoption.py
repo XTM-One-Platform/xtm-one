@@ -27,11 +27,11 @@ from __future__ import annotations
 from datetime import date, timedelta
 from typing import Any
 
+from app.models.ai_adoption_metric import AiAdoptionMetric
+from app.services.platform_insights.scope import (InsightRefusedError,
+                                                  InsightScope, resolve_groups)
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.ai_adoption_metric import AiAdoptionMetric
-from app.services.platform_insights.scope import InsightRefusedError, InsightScope, resolve_groups
 
 VIEWS: tuple[str, ...] = ("overview", "gaps")
 
@@ -44,7 +44,9 @@ def _people(entries: list[dict[str, Any]], *fields: str) -> list[dict[str, Any]]
     return [{field: entry.get(field) for field in fields} for entry in entries[:MAX_PEOPLE]]
 
 
-async def _admin_view(db: AsyncSession, scope: InsightScope, view: str, days: int, group_id: str | None) -> dict[str, Any]:
+async def _admin_view(
+    db: AsyncSession, scope: InsightScope, view: str, days: int, group_id: str | None
+) -> dict[str, Any]:
     from app.api.v1 import ai_adoption as dashboard
 
     if view == "overview":

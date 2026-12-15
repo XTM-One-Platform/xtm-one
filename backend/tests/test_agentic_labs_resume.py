@@ -11,17 +11,9 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 import pytest
-
 from app.services.sandbox_workspace import checks, labs, licences, services
-from tests.test_agentic_labs import (  # noqa: F401
-    SERVICES,
-    _Kube,
-    _no_sleep,
-    _workspace,
-    lab_settings,
-    no_quota,
-    redis,
-)
+from tests.test_agentic_labs import (SERVICES, _Kube, _no_sleep,  # noqa: F401
+                                     _workspace, lab_settings, no_quota, redis)
 
 LOG = (
     "[lab 40.0s] seeded signed-in session (administrator): http://localhost:3100/login#token=adm\n"

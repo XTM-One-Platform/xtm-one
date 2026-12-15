@@ -10,7 +10,6 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.services.inventory import rows
 from app.services.organization import profile as oc
 

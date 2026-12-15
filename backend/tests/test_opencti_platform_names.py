@@ -12,7 +12,6 @@ from unittest.mock import patch
 
 import httpx
 import pytest
-
 from app.integrations.providers.opencti import build_tools, naming
 from app.services.integration_tools import _routed_lookup
 from app.tools.base import CallableToolExecutor
@@ -25,7 +24,12 @@ _OBJECTS = {
     ],
     "Sector": [{"id": "s-1", "entity_type": "Sector", "name": "Finance", "x_opencti_aliases": []}],
     "Country": [
-        {"id": "c-1", "entity_type": "Country", "name": "Russian Federation", "x_opencti_aliases": ["RU", "RUS", "Russia"]}
+        {
+            "id": "c-1",
+            "entity_type": "Country",
+            "name": "Russian Federation",
+            "x_opencti_aliases": ["RU", "RUS", "Russia"],
+        }
     ],
 }
 
@@ -37,11 +41,13 @@ def _answer(variables: dict) -> dict:
     values = {v.casefold() for f in variables["filters"]["filters"] for v in f["values"]}
     keys = {k for f in variables["filters"]["filters"] for k in f["key"]}
     nodes = [
-        node for node in _OBJECTS.get(entity_type, [])
+        node
+        for node in _OBJECTS.get(entity_type, [])
         if values & {str(v).casefold() for k in keys for v in ([node.get(k)] if k == "name" else node.get(k) or [])}
     ]
-    return {"data": {"stixDomainObjects": {"edges": [{"node": n} for n in nodes],
-                                           "pageInfo": {"globalCount": len(nodes)}}}}
+    return {
+        "data": {"stixDomainObjects": {"edges": [{"node": n} for n in nodes], "pageInfo": {"globalCount": len(nodes)}}}
+    }
 
 
 def _lookup(answer=_answer, sent: list | None = None):
@@ -81,8 +87,14 @@ def test_the_provider_hands_its_lookup_over_only_with_a_connection() -> None:
 def test_names_come_back_as_the_platform_names_them_from_exact_matches() -> None:
     sent: list = []
     run = _lookup(sent=sent)
-    pairs = [("intrusion-set", "Fancy Bear"), ("sector", "finance"), ("country", "Russia"),
-             ("intrusion-set", "Lazarus"), ("intrusion-set", "Unknown"), ("attack-pattern-id", "T1059")]
+    pairs = [
+        ("intrusion-set", "Fancy Bear"),
+        ("sector", "finance"),
+        ("country", "Russia"),
+        ("intrusion-set", "Lazarus"),
+        ("intrusion-set", "Unknown"),
+        ("attack-pattern-id", "T1059"),
+    ]
     found = asyncio.run(run(pairs))
     assert found == {
         ("intrusion-set", "Fancy Bear"): ("APT28", ["Fancy Bear", "Sofacy"]),
@@ -100,8 +112,14 @@ def test_names_come_back_as_the_platform_names_them_from_exact_matches() -> None
         assert group["mode"] == "or"
         assert {f["operator"] for f in group["filters"]} == {"eq"}
         assert group["filters"][0]["key"] == ["name"]
-    alias_keys = {body["variables"]["types"][0]: body["variables"]["filters"]["filters"][1]["key"] for _, _, body in sent}
-    assert alias_keys == {"Intrusion-Set": ["aliases"], "Sector": ["x_opencti_aliases"], "Country": ["x_opencti_aliases"]}
+    alias_keys = {
+        body["variables"]["types"][0]: body["variables"]["filters"]["filters"][1]["key"] for _, _, body in sent
+    }
+    assert alias_keys == {
+        "Intrusion-Set": ["aliases"],
+        "Sector": ["x_opencti_aliases"],
+        "Country": ["x_opencti_aliases"],
+    }
     sector = next(body for _, _, body in sent if body["variables"]["types"] == ["Sector"])
     # Its usual casings too, whether or not the platform's eq ignores case.
     assert {"finance", "Finance"} <= set(sector["variables"]["filters"]["filters"][0]["values"])

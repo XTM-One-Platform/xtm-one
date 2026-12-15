@@ -14,10 +14,10 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.models.fleet import FLEET_ROLE_CONNECTED, FLEET_ROLE_MEMBER
 from app.services import fleet_instruction_draft as gen
-from app.services.fleets import MEMBER_INSTRUCTION_MAX_LENGTH, FleetActionRefusedError
+from app.services.fleets import (MEMBER_INSTRUCTION_MAX_LENGTH,
+                                 FleetActionRefusedError)
 
 
 class _Result:

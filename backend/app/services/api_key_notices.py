@@ -28,8 +28,6 @@ import logging
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
-from sqlalchemy import and_, or_, select
-
 from app.core.database import async_session
 from app.core.redis import redis_client
 from app.core.utils import format_exception_message
@@ -37,6 +35,7 @@ from app.models.api_key import UserApiKey
 from app.models.user import User
 from app.services import api_key_access as access
 from app.services.notify import notify_web_user
+from sqlalchemy import and_, or_, select
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -62,9 +61,7 @@ async def notify_key_revoked(db: AsyncSession, key: UserApiKey) -> None:
         db,
         str(key.user_id),
         title=f"An administrator revoked your API key '{key.name}'",
-        summary=(
-            "It no longer authenticates. Create a new key in My Profile > API Keys if you still need one."
-        ),
+        summary=("It no longer authenticates. Create a new key in My Profile > API Keys if you still need one."),
         source_label=SOURCE_LABEL,
         extra_data={"notification_source": NOTIFICATION_SOURCE, "api_key_id": str(key.id), "path": PROFILE_PATH},
     )

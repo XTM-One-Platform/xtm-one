@@ -100,10 +100,9 @@ async def sample_group_counts(
     db: AsyncSession, organization_id: uuid.UUID, group_ids: Iterable[str]
 ) -> dict[str, dict[str, Any]]:
     """The inventory's OpenAEV groups among *group_ids*: ``{OpenAEV id: {name, asset_count}}``."""
-    from sqlalchemy import select
-
     from app.models.organization_asset_record import OrganizationAssetGroup
     from app.services.inventory import asset_records as records
+    from sqlalchemy import select
 
     wanted = sorted({str(g) for g in group_ids if g})
     if not wanted:

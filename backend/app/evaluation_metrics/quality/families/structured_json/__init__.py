@@ -13,8 +13,10 @@
 
 """STRUCTURED_JSON — Structured JSON metrics (schema validity, field accuracy)."""
 
-from app.evaluation_metrics.quality.families.structured_json.field_accuracy import json_field_accuracy
-from app.evaluation_metrics.quality.families.structured_json.validity import json_schema_validity
+from app.evaluation_metrics.quality.families.structured_json.field_accuracy import \
+    json_field_accuracy
+from app.evaluation_metrics.quality.families.structured_json.validity import \
+    json_schema_validity
 
 __all__ = [
     "json_field_accuracy",

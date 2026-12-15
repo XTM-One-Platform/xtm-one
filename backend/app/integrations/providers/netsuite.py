@@ -51,22 +51,17 @@ from typing import Any
 from urllib.parse import quote
 
 import jwt
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import ec, rsa
-
 from app.core.egress import egress_client
 from app.core.utils import format_exception_message
 from app.integrations.file_delivery import deliver_file, file_content_type
-from app.integrations.http import (
-    TRANSIENT_RETRY_STATUSES,
-    app_token_cache_key,
-    clip_text,
-    get_cached_app_token,
-    parse_compound_token,
-    safe_request,
-    set_cached_app_token,
-)
-from app.tools.base import CallableToolExecutor, ToolCall, ToolDefinition, ToolResult
+from app.integrations.http import (TRANSIENT_RETRY_STATUSES,
+                                   app_token_cache_key, clip_text,
+                                   get_cached_app_token, parse_compound_token,
+                                   safe_request, set_cached_app_token)
+from app.tools.base import (CallableToolExecutor, ToolCall, ToolDefinition,
+                            ToolResult)
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec, rsa
 
 _PROVIDER = "NetSuite"
 _SOURCE = "integration:netsuite"

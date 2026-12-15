@@ -13,7 +13,8 @@ from types import SimpleNamespace
 
 from app.models.file_attachment import FileAttachment
 from app.models.video_studio import VideoProject
-from app.services.video_studio import encoder, preview, projects, render_cache, templates, timeline
+from app.services.video_studio import (encoder, preview, projects,
+                                       render_cache, templates, timeline)
 from app.services.video_studio.insert_bezels import MEDIA_KIND
 
 UPLOAD = "00000000-0000-0000-0000-0000000012f1"

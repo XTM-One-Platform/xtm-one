@@ -23,14 +23,11 @@ from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-
-from app.services.assignment_pause import (
-    PAUSE_REASONS,
-    clear_pause_provenance,
-    pause_assignment,
-    record_pause_audit,
-    resume_assignment,
-)
+from app.services.assignment_pause import (PAUSE_REASONS,
+                                           clear_pause_provenance,
+                                           pause_assignment,
+                                           record_pause_audit,
+                                           resume_assignment)
 
 
 def _assignment(*, enabled: bool = True) -> MagicMock:
@@ -285,9 +282,7 @@ async def test_resume_reenables_clears_and_audits():
     user = _user()
     db = _FakeSession()
 
-    with patch(
-        "app.services.audit.log_audit", new_callable=AsyncMock
-    ) as log_audit:
+    with patch("app.services.audit.log_audit", new_callable=AsyncMock) as log_audit:
         await resume_assignment(db, assignment=assignment, user=user)
 
     assert assignment.enabled is True
@@ -313,9 +308,7 @@ async def test_record_pause_audit_writes_a_pause_row():
     user = _user()
     db = _FakeSession()
 
-    with patch(
-        "app.services.audit.log_audit", new_callable=AsyncMock
-    ) as log_audit:
+    with patch("app.services.audit.log_audit", new_callable=AsyncMock) as log_audit:
         await record_pause_audit(
             db,
             assignment=assignment,
@@ -393,9 +386,7 @@ async def test_auth_quarantine_stamps_its_reason(monkeypatch):
 
     auth_fail = MagicMock()
     auth_fail.role = "tool"
-    auth_fail.content = (
-        "Error: authentication failed — the token may be expired or revoked."
-    )
+    auth_fail.content = "Error: authentication failed — the token may be expired or revoked."
 
     with (
         patch(
@@ -495,9 +486,8 @@ def _rest_assignment(*, enabled: bool) -> MagicMock:
 async def _invoke_update(monkeypatch, assignment, body, user, *, audit=None, db=None):
     """Drive the real ``update_assignment`` route with everything but the
     pause bookkeeping stubbed out."""
-    from fastapi import Request
-
     from app.api.v1 import assignments as assignments_api
+    from fastapi import Request
 
     agent = MagicMock()
     agent.id = assignment.agent_id
@@ -512,19 +502,13 @@ async def _invoke_update(monkeypatch, assignment, body, user, *, audit=None, db=
 
     monkeypatch.setattr(assignments_api, "get_user_group_ids", _groups)
     monkeypatch.setattr(assignments_api, "get_user_assignment", _get_assignment)
-    monkeypatch.setattr(
-        assignments_api, "assert_writable_assignment", lambda *a, **k: None
-    )
+    monkeypatch.setattr(assignments_api, "assert_writable_assignment", lambda *a, **k: None)
     monkeypatch.setattr(assignments_api, "log_audit", audit or AsyncMock())
-    monkeypatch.setattr(
-        assignments_api, "_to_response", lambda w, **_k: {"id": str(w.id)}
-    )
+    monkeypatch.setattr(assignments_api, "_to_response", lambda w, **_k: {"id": str(w.id)})
 
     request = Request({"type": "http", "method": "PUT", "path": "/x", "headers": []})
     db = db or _RestDB(agent)
-    await assignments_api.update_assignment(
-        str(assignment.id), body, request, user, db
-    )
+    await assignments_api.update_assignment(str(assignment.id), body, request, user, db)
     return db
 
 
@@ -535,12 +519,8 @@ async def test_rest_toggle_off_stamps_and_audits(monkeypatch):
     assignment = _rest_assignment(enabled=True)
     user = _user()
 
-    with patch(
-        "app.services.audit.log_audit", new_callable=AsyncMock
-    ) as log_audit:
-        await _invoke_update(
-            monkeypatch, assignment, UpdateAssignmentRequest(enabled=False), user
-        )
+    with patch("app.services.audit.log_audit", new_callable=AsyncMock) as log_audit:
+        await _invoke_update(monkeypatch, assignment, UpdateAssignmentRequest(enabled=False), user)
 
     assert assignment.enabled is False
     assert assignment.paused_reason == "user_toggle"
@@ -585,12 +565,8 @@ async def test_rest_toggle_on_clears_and_audits_resume(monkeypatch):
     )
     user = _user()
 
-    with patch(
-        "app.services.audit.log_audit", new_callable=AsyncMock
-    ) as log_audit:
-        await _invoke_update(
-            monkeypatch, assignment, UpdateAssignmentRequest(enabled=True), user
-        )
+    with patch("app.services.audit.log_audit", new_callable=AsyncMock) as log_audit:
+        await _invoke_update(monkeypatch, assignment, UpdateAssignmentRequest(enabled=True), user)
 
     assert assignment.enabled is True
     assert assignment.paused_reason is None
@@ -678,9 +654,7 @@ def test_truncation_matches_the_declared_column_widths():
     assert columns["paused_reason"].type.length == 32
     assert columns["paused_by_label"].type.length == 320
 
-    real = _Assignment(
-        agent_id=uuid.uuid4(), name="n", trigger_type="manual", prompt="p"
-    )
+    real = _Assignment(agent_id=uuid.uuid4(), name="n", trigger_type="manual", prompt="p")
     pause_assignment(
         real,
         reason="x" * 100,
@@ -760,10 +734,9 @@ async def test_api_created_disabled_assignment_is_stamped(monkeypatch):
     disabled assignment used to render "paused before pause tracking was
     added" about a row created seconds ago.
     """
-    from fastapi import Request
-
     from app.api.v1 import assignments as assignments_api
     from app.api.v1.schemas.assignment import CreateAssignmentRequest
+    from fastapi import Request
 
     agent = MagicMock()
     agent.id = uuid.uuid4()
@@ -785,16 +758,10 @@ async def test_api_created_disabled_assignment_is_stamped(monkeypatch):
 
     monkeypatch.setattr(assignments_api, "get_user_group_ids", _groups)
     monkeypatch.setattr(assignments_api, "get_user_agent", _get_agent)
-    monkeypatch.setattr(
-        assignments_api, "assert_writable_agent", lambda *a, **k: None
-    )
-    monkeypatch.setattr(
-        assignments_api, "_resolve_run_as_user_id", AsyncMock(return_value=None)
-    )
+    monkeypatch.setattr(assignments_api, "assert_writable_agent", lambda *a, **k: None)
+    monkeypatch.setattr(assignments_api, "_resolve_run_as_user_id", AsyncMock(return_value=None))
     monkeypatch.setattr(assignments_api, "log_audit", AsyncMock())
-    monkeypatch.setattr(
-        assignments_api, "_to_response", lambda w, **_k: {"id": str(w.id)}
-    )
+    monkeypatch.setattr(assignments_api, "_to_response", lambda w, **_k: {"id": str(w.id)})
     monkeypatch.setattr(assignments_api, "_owner_paused", AsyncMock(return_value=False))
 
     user = _user()
@@ -823,10 +790,9 @@ async def test_api_created_disabled_assignment_is_stamped(monkeypatch):
 async def test_api_created_enabled_assignment_carries_no_stamp(monkeypatch):
     """The normal create must not stamp anything — an enabled assignment that
     claimed to be paused would be the mirror image of the original bug."""
-    from fastapi import Request
-
     from app.api.v1 import assignments as assignments_api
     from app.api.v1.schemas.assignment import CreateAssignmentRequest
+    from fastapi import Request
 
     agent = MagicMock()
     agent.id = uuid.uuid4()
@@ -840,22 +806,12 @@ async def test_api_created_enabled_assignment_carries_no_stamp(monkeypatch):
         def add(self, obj):
             added.append(obj)
 
-    monkeypatch.setattr(
-        assignments_api, "get_user_group_ids", AsyncMock(return_value=[])
-    )
-    monkeypatch.setattr(
-        assignments_api, "get_user_agent", AsyncMock(return_value=agent)
-    )
-    monkeypatch.setattr(
-        assignments_api, "assert_writable_agent", lambda *a, **k: None
-    )
-    monkeypatch.setattr(
-        assignments_api, "_resolve_run_as_user_id", AsyncMock(return_value=None)
-    )
+    monkeypatch.setattr(assignments_api, "get_user_group_ids", AsyncMock(return_value=[]))
+    monkeypatch.setattr(assignments_api, "get_user_agent", AsyncMock(return_value=agent))
+    monkeypatch.setattr(assignments_api, "assert_writable_agent", lambda *a, **k: None)
+    monkeypatch.setattr(assignments_api, "_resolve_run_as_user_id", AsyncMock(return_value=None))
     monkeypatch.setattr(assignments_api, "log_audit", AsyncMock())
-    monkeypatch.setattr(
-        assignments_api, "_to_response", lambda w, **_k: {"id": str(w.id)}
-    )
+    monkeypatch.setattr(assignments_api, "_to_response", lambda w, **_k: {"id": str(w.id)})
     monkeypatch.setattr(assignments_api, "_owner_paused", AsyncMock(return_value=False))
 
     request = Request({"type": "http", "method": "POST", "path": "/x", "headers": []})
@@ -915,9 +871,7 @@ def test_unflushed_assignment_logs_without_a_none_id(caplog):
 
     from app.models.assignment import Assignment as _Assignment
 
-    unsaved = _Assignment(
-        agent_id=uuid.uuid4(), name="n", trigger_type="manual", prompt="p"
-    )
+    unsaved = _Assignment(agent_id=uuid.uuid4(), name="n", trigger_type="manual", prompt="p")
     assert unsaved.id is None
 
     with caplog.at_level(logging.INFO, logger="app.services.assignment_pause"):

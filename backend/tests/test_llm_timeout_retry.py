@@ -32,16 +32,11 @@ from __future__ import annotations
 import asyncio
 import time
 
-import pytest
-
 import app.tools.agent_loop as al
+import pytest
 from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse
-from app.tools.base import (
-    CallableToolExecutor,
-    CompositeToolExecutor,
-    ToolCall,
-    ToolDefinition,
-)
+from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                            ToolCall, ToolDefinition)
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -367,9 +362,7 @@ async def test_timeout_retry_counter_resets_after_success(monkeypatch):
                 return ChatResponse(
                     content="",
                     model=model or "stub",
-                    tool_calls=[
-                        ToolCall(id="tc-2", name="echo_tool", arguments={"i": 2})
-                    ],
+                    tool_calls=[ToolCall(id="tc-2", name="echo_tool", arguments={"i": 2})],
                     stop_reason="tool_use",
                 )
             return ChatResponse(content="all done", model=model or "stub")

@@ -15,16 +15,18 @@
 
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, Request
-from pydantic import BaseModel, Field
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.api.deps import get_current_user, require_admin, require_agentic_ai_licensed
-from app.api.v1.platform_settings_helpers import get_platform_settings, peek_platform_settings
+from app.api.deps import (get_current_user, require_admin,
+                          require_agentic_ai_licensed)
+from app.api.v1.platform_settings_helpers import (get_platform_settings,
+                                                  peek_platform_settings)
 from app.core.database import get_db
 from app.models.user import User
 from app.services.audit import log_audit
-from app.services.login_history import MAX_LOGIN_HISTORY_COUNT, login_history_count, recent_sign_ins
+from app.services.login_history import (MAX_LOGIN_HISTORY_COUNT,
+                                        login_history_count, recent_sign_ins)
+from fastapi import APIRouter, Depends, Request
+from pydantic import BaseModel, Field
+from sqlalchemy.ext.asyncio import AsyncSession
 
 router = APIRouter(dependencies=[Depends(require_agentic_ai_licensed)])
 

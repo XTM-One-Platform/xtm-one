@@ -55,13 +55,13 @@ import uuid
 from collections.abc import Awaitable, Callable, Iterable
 from typing import TYPE_CHECKING, Any
 
-from app.services._sandbox_utils import build_sandbox_security_src as _build_sandbox_security_src
+from app.services._sandbox_utils import \
+    build_sandbox_security_src as _build_sandbox_security_src
 
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.services.sandbox_workspace.session import WorkspaceSession
     from app.tools.base import ToolDefinition
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -254,9 +254,7 @@ def safe_mount_name(filename: str | None, file_id: str) -> str:
     base = unicodedata.normalize("NFC", base)
     # Non-ASCII only: an ASCII control is a separator the substitution below
     # turns into ``_``, which keeps the words of ``line\nbreak`` apart.
-    base = "".join(
-        ch for ch in base if ch.isascii() or unicodedata.category(ch) not in _MOUNT_NAME_DROPPED_CATEGORIES
-    )
+    base = "".join(ch for ch in base if ch.isascii() or unicodedata.category(ch) not in _MOUNT_NAME_DROPPED_CATEGORIES)
     base = _MOUNT_NAME_BAD_CHARS.sub("_", base).strip(" .")
     stem, dot, ext = base.rpartition(".")
     if not dot or not stem or not _MOUNT_EXTENSION_RE.fullmatch(ext):
@@ -288,7 +286,8 @@ def code_interpreter_offered(tools: Iterable[ToolDefinition] | None) -> bool:
     custom tool replaces it on the surface and mounts nothing.
     """
     return any(
-        getattr(tool, "name", None) == "code_interpreter" and getattr(tool, "source", None) == "builtin:code_interpreter"
+        getattr(tool, "name", None) == "code_interpreter"
+        and getattr(tool, "source", None) == "builtin:code_interpreter"
         for tool in tools or ()
     )
 
@@ -360,6 +359,7 @@ async def _load_inputs_safely(input_files: SandboxInputs | SandboxInputsLoader |
 def code_reads_attachments(code: str) -> bool:
     """Whether *code* names the mount directory as a path - the one case worth a download."""
     return _ATTACHMENTS_REFERENCE_RE.search(code or "") is not None
+
 
 # ---------------------------------------------------------------------------
 # Environment sanitization
@@ -822,9 +822,7 @@ def _collect_output_files(
     skip_dirs = {os.path.normcase(os.path.abspath(path)) for path in exclude_dirs or ()}
     try:
         for root, dirs, files in os.walk(tmp_dir):
-            dirs[:] = [
-                d for d in dirs if os.path.normcase(os.path.abspath(os.path.join(root, d))) not in skip_dirs
-            ]
+            dirs[:] = [d for d in dirs if os.path.normcase(os.path.abspath(os.path.join(root, d))) not in skip_dirs]
             for name in sorted(files):
                 if len(collected) >= MAX_OUTPUT_FILES:
                     return collected
@@ -975,7 +973,8 @@ async def execute_python(
         )
 
     if session:
-        from app.services.sandbox_workspace.kernel import execute_in_local_kernel
+        from app.services.sandbox_workspace.kernel import \
+            execute_in_local_kernel
 
         return await execute_in_local_kernel(
             code, timeout=timeout, workspace=workspace, input_files=input_files, reset=reset
@@ -1124,7 +1123,8 @@ async def execute_python_opensandbox(
     workspace's kernel container instead (``kernel.execute_in_remote_kernel``).
     """
     if session:
-        from app.services.sandbox_workspace.kernel import execute_in_remote_kernel
+        from app.services.sandbox_workspace.kernel import \
+            execute_in_remote_kernel
 
         return await execute_in_remote_kernel(
             code,
@@ -1216,15 +1216,11 @@ async def _run_opensandbox(
     :func:`app.services.quota.increment_sandbox_usage`.
     """
     from app.core.config import settings
-    from app.services._sandbox_selector import (
-        _create_opensandbox,
-        _probe_opensandbox_available,
-    )
-    from app.services.sandbox_call_logging import (
-        kill_sandbox_best_effort,
-        log_execution_errors,
-        log_sandbox_call,
-    )
+    from app.services._sandbox_selector import (_create_opensandbox,
+                                                _probe_opensandbox_available)
+    from app.services.sandbox_call_logging import (kill_sandbox_best_effort,
+                                                   log_execution_errors,
+                                                   log_sandbox_call)
 
     effective_quota_user_id = quota_user_id if quota_user_id is not None else user_id
     if started is None:
@@ -1250,13 +1246,11 @@ async def _run_opensandbox(
     # effective_quota_user_id is None (no attributable user) — the
     # platform-wide hard cap inside still applies in that case; only the
     # per-user limit is skipped.
-    from app.services.quota import (
-        QUOTA_EXCEEDED_MESSAGE,
-        QUOTA_UNAVAILABLE_MESSAGE,
-        QuotaCheckUnavailableError,
-        QuotaExceededError,
-        enforce_combined_sandbox_quota,
-    )
+    from app.services.quota import (QUOTA_EXCEEDED_MESSAGE,
+                                    QUOTA_UNAVAILABLE_MESSAGE,
+                                    QuotaCheckUnavailableError,
+                                    QuotaExceededError,
+                                    enforce_combined_sandbox_quota)
 
     try:
         await enforce_combined_sandbox_quota(effective_quota_user_id)
@@ -1306,7 +1300,8 @@ async def _run_opensandbox(
         # The pods of the key on the server now (fail-open, bounded by its own
         # timeout inside the call's margin): an empty warm buffer (capacity)
         # reads apart from a slow server with warm pods (#9355).
-        from app.services._sandbox_selector import pool_state_words, sandbox_pool_state
+        from app.services._sandbox_selector import (pool_state_words,
+                                                    sandbox_pool_state)
 
         try:
             state = await asyncio.wait_for(sandbox_pool_state("python"), timeout=_stage_margin(timeout))
@@ -1380,9 +1375,10 @@ async def _run_opensandbox(
                 return _stage_timeout_result("upload", timeout, started, stages, extra=_large_file_hint(mount))
 
         # Snapshot /tmp before running so we can detect files created by user code
-        _sandbox_scaffold = frozenset(
-            {f"{_sandbox_remote_script_dir}user_code.py", f"{_sandbox_remote_script_dir}_sandbox_wrapper.py"}
-        ) | _mounted_paths
+        _sandbox_scaffold = (
+            frozenset({f"{_sandbox_remote_script_dir}user_code.py", f"{_sandbox_remote_script_dir}_sandbox_wrapper.py"})
+            | _mounted_paths
+        )
         try:
             _before_entries = await sandbox.files.list_directory(DirectoryListEntry(path=_sandbox_remote_script_dir))
             _tmp_before = {e.path for e in _before_entries}
@@ -1732,7 +1728,8 @@ async def _store_chart_image(
     # session plus any owner/scope rather than on ``user_id`` alone.
     if db is not None and (user_id or conversation_id or assignment_run_id):
         try:
-            from app.services.builtin_tools._shared import _persist_generated_file
+            from app.services.builtin_tools._shared import \
+                _persist_generated_file
 
             file_att = await _persist_generated_file(
                 db=db,

@@ -12,11 +12,11 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-
 from app.models.training import TrainingJob
 from app.services import platform_events
 from app.services.evaluation.training import actions, config, plan
-from app.services.evaluation.training.jobs import TrainingJobInvalidError, apply_plan
+from app.services.evaluation.training.jobs import (TrainingJobInvalidError,
+                                                   apply_plan)
 
 NOW = datetime(2026, 12, 5, 12, 0, tzinfo=UTC)
 

@@ -17,16 +17,16 @@ from __future__ import annotations
 
 import uuid
 
-import pytest
-from sqlalchemy import select
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.channels import router as channel_router
-from app.channels.base import ChannelType, InboundMessage, resolve_channel_file_markers
+from app.channels.base import (ChannelType, InboundMessage,
+                               resolve_channel_file_markers)
 from app.llm.base import FileRef
 from app.models.chat import Message
 from app.models.file_attachment import FileAttachment
 from app.services.agent_chat import load_conversation_files
+from sqlalchemy import select
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -82,14 +82,9 @@ async def test_an_anonymous_channel_turn_keeps_its_files(monkeypatch):
         async with db.sessions() as session:
             messages = {
                 m.role: m
-                for m in (
-                    await session.execute(select(Message).where(Message.conversation_id == conv_id))
-                ).scalars()
+                for m in (await session.execute(select(Message).where(Message.conversation_id == conv_id))).scalars()
             }
-            rows = {
-                row.filename: row
-                for row in (await session.execute(select(FileAttachment))).scalars()
-            }
+            rows = {row.filename: row for row in (await session.execute(select(FileAttachment))).scalars()}
             # Bound to the conversation and to the message that shows it.
             assert rows["invoice.pdf"].conversation_id == conv_id
             assert rows["invoice.pdf"].message_id == messages["user"].id

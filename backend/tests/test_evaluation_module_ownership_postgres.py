@@ -19,11 +19,8 @@ from __future__ import annotations
 import uuid
 from contextlib import asynccontextmanager
 
-import pytest
-from fastapi import HTTPException
-from sqlalchemy import select
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
+import pytest
 from app.api.v1 import datasets as datasets_api
 from app.api.v1 import evaluation_training as training_api
 from app.api.v1 import evaluations as evaluations_api
@@ -33,7 +30,10 @@ from app.models.dataset import Dataset
 from app.models.evaluation import Evaluation, EvaluationAgent
 from app.models.training import TrainingJob
 from app.models.user import User
-from app.services.evaluation.ownership import NEW_OWNER_NOT_ADMIN, OwnerTransferRequest
+from app.services.evaluation.ownership import (NEW_OWNER_NOT_ADMIN,
+                                               OwnerTransferRequest)
+from fastapi import HTTPException
+from sqlalchemy import select
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

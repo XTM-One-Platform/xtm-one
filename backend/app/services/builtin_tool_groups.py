@@ -384,11 +384,7 @@ def builtin_on_demand_groups() -> dict[str, tuple[str, frozenset[str]]]:
     Group id -> (catalogue label, the always-on core). A group without a
     declared ``core`` is not listed: all its functions stay always-on.
     """
-    return {
-        group.id: (group.name, frozenset(group.core))
-        for group in BUILTIN_TOOL_GROUPS
-        if group.core is not None
-    }
+    return {group.id: (group.name, frozenset(group.core)) for group in BUILTIN_TOOL_GROUPS if group.core is not None}
 
 
 def schema_chars(definition: dict[str, Any]) -> int:

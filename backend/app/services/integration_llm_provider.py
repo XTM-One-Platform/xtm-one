@@ -33,10 +33,6 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.security import decrypt_stored_value, encrypt_value
 from app.llm.model_limits import is_model_id, reported_context_window
 from app.models.integration import Integration
@@ -44,13 +40,15 @@ from app.models.llm_config import LLMProviderConfig
 from app.services.audit import log_audit
 from app.services.llm_provider_deletion import lock_provider_configs
 from app.services.vault import reference_problem
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 if TYPE_CHECKING:
-    from fastapi import Request
-
     from app.api.v1.schemas.settings import LLMProviderResponse
     from app.integrations.lifecycle import IntegrationUpdate, UpdateHook
     from app.models.user import User
+    from fastapi import Request
 
 logger = logging.getLogger(__name__)
 
@@ -221,15 +219,14 @@ async def adopt_provider(
     Replaces the credential the platform calls the provider with, so the caller
     commits and drops the provider cache after it.
     """
-    from app.services.llm_provider_management import ensure_llm_provider_management_allowed
+    from app.services.llm_provider_management import \
+        ensure_llm_provider_management_allowed
 
     _require_linkable(feed, integration)
     ensure_llm_provider_management_allowed()
     # A replaced key is a provider edit: serialized with deletions like one.
     await lock_provider_configs(db)
-    config = (
-        await db.execute(select(LLMProviderConfig).where(LLMProviderConfig.id == config_id))
-    ).scalar_one_or_none()
+    config = (await db.execute(select(LLMProviderConfig).where(LLMProviderConfig.id == config_id))).scalar_one_or_none()
     if config is None:
         raise LinkRefusedError("Provider config not found", status=404)
     if config.provider != feed.llm_provider:
@@ -243,9 +240,7 @@ async def adopt_provider(
     if config.source_integration_id is not None and config.source_integration_id != integration.id:
         raise LinkRefusedError("This provider is already fed by another integration.")
     if any(other.id != config.id for other in await linked_configs(db, integration.id)):
-        raise LinkRefusedError(
-            "This integration already feeds a platform LLM provider: unlink it first."
-        )
+        raise LinkRefusedError("This integration already feeds a platform LLM provider: unlink it first.")
     config.source_integration_id = integration.id
     config.api_key_enc = encrypt_value(feed.stored_credential(integration))
     try:

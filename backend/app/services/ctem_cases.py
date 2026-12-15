@@ -35,9 +35,12 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from app.models.ctem_case import CASE_STATES, DEFAULT_RESOLUTION_KIND, OPEN_STATES, RESOLUTION_KINDS
+from app.models.ctem_case import (CASE_STATES, DEFAULT_RESOLUTION_KIND,
+                                  OPEN_STATES, RESOLUTION_KINDS)
 from app.services.ctem_case_assets import asset_key
-from app.services.ctem_fixed_version import compare_versions, fold_by_platform, smallest_fixing_every
+from app.services.ctem_fixed_version import (compare_versions,
+                                             fold_by_platform,
+                                             smallest_fixing_every)
 
 #: Actor of the transitions recompute and the expiry sweep make.
 SYSTEM_ACTOR = "system"

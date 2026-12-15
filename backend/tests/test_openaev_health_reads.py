@@ -8,7 +8,6 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-
 from app.integrations.providers.openaev import _common as openaev_common
 from app.integrations.providers.openaev import build_tools, health_reads
 from app.services.health import module_analyst

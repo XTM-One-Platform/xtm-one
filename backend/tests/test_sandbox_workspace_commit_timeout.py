@@ -24,11 +24,12 @@ from __future__ import annotations
 import uuid
 
 import pytest
-
 from app.core import config as config_module
 from app.services.sandbox_workspace import store as store_module
 from app.services.sandbox_workspace.manifest import Limits
-from app.services.sandbox_workspace.store import MemoryBlobs, WorkspaceAccessError, WorkspaceStore
+from app.services.sandbox_workspace.store import (MemoryBlobs,
+                                                  WorkspaceAccessError,
+                                                  WorkspaceStore)
 
 
 class _Result:

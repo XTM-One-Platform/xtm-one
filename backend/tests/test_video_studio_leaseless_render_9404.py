@@ -15,7 +15,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-
 from app.services import orchestration_engine as engine
 from app.services.video_studio import jobs
 

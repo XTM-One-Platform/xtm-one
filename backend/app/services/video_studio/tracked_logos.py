@@ -278,7 +278,9 @@ def _jpeg(rgb: Any, max_side: int = DETECT_MAX_SIDE) -> bytes:
     picture = Image.fromarray(np.ascontiguousarray(rgb), "RGB")
     scale = min(1.0, max_side / max(picture.size))
     if scale < 1.0:
-        picture = picture.resize((max(1, round(picture.width * scale)), max(1, round(picture.height * scale))), Image.Resampling.LANCZOS)
+        picture = picture.resize(
+            (max(1, round(picture.width * scale)), max(1, round(picture.height * scale))), Image.Resampling.LANCZOS
+        )
     out = io.BytesIO()
     picture.save(out, format="JPEG", quality=88)
     return out.getvalue()
@@ -288,18 +290,21 @@ def reference_picture(item: TrackedLogo) -> tuple[bytes, bool]:
     """The subject's picture as the detector sees it (PNG), the logo's place outlined on it when it is found there."""
     import io
 
-    from PIL import Image, ImageDraw
-
     from app.services.video_studio import logos
+    from PIL import Image, ImageDraw
 
     picture = item.subject.picture.convert("RGB")
     scale = min(1.0, DETECT_MAX_SIDE / max(picture.size))
     if scale < 1.0:
-        picture = picture.resize((max(1, round(picture.width * scale)), max(1, round(picture.height * scale))), Image.Resampling.LANCZOS)
+        picture = picture.resize(
+            (max(1, round(picture.width * scale)), max(1, round(picture.height * scale))), Image.Resampling.LANCZOS
+        )
     found = logos.locate(item.picture, picture)
     if found is not None:
         corners = [(x * picture.width, y * picture.height) for x, y in found[0]]
-        ImageDraw.Draw(picture).line([*corners, corners[0]], fill=(255, 40, 40), width=max(2, round(picture.width / 200)))
+        ImageDraw.Draw(picture).line(
+            [*corners, corners[0]], fill=(255, 40, 40), width=max(2, round(picture.width / 200))
+        )
     out = io.BytesIO()
     picture.save(out, format="PNG")
     return out.getvalue(), found is not None
@@ -322,7 +327,11 @@ _DETECT_INSTRUCTION = (
 
 
 def _number(value: Any) -> float | None:
-    return float(value) if isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value) else None
+    return (
+        float(value)
+        if isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
+        else None
+    )
 
 
 def _box_of(raw: Any) -> tuple[float, float, float, float] | None:
@@ -434,7 +443,9 @@ async def detect(
 
     names = list(frames)
     files = [FileRef.from_bytes(reference, "subject_reference.png", "image/png")]
-    files += [FileRef.from_bytes(data, f"{name}.{mime.rsplit('/', 1)[-1]}", mime) for name, (data, mime) in frames.items()]
+    files += [
+        FileRef.from_bytes(data, f"{name}.{mime.rsplit('/', 1)[-1]}", mime) for name, (data, mime) in frames.items()
+    ]
     prompt = _DETECT_INSTRUCTION.format(
         subject=item.subject.name,
         logo=item.label,
@@ -467,11 +478,12 @@ def detector(user_id: object) -> Detector:
 def _working_size(size: tuple[int, int], surfaces: list[Any]) -> tuple[int, int]:
     """The size the take is followed at: the median surface about :data:`TRACK_SURFACE_SIDE` long, within the take's own."""
     import numpy as np
-
     from app.services.video_studio.pictures import quad_size
 
     width, height = size
-    sides = [max(quad_size(tuple((x * width, y * height) for x, y in quad))) for quad in surfaces] or [TRACK_SURFACE_SIDE]
+    sides = [max(quad_size(tuple((x * width, y * height) for x, y in quad))) for quad in surfaces] or [
+        TRACK_SURFACE_SIDE
+    ]
     longest = max(float(np.median(sides)), 1.0)
     scale = min(1.0, max(TRACK_SURFACE_SIDE / longest, 0.25), TRACK_MAX_SIDE / max(width, height))
     return max(16, round(width * scale / 2) * 2), max(16, round(height * scale / 2) * 2)
@@ -535,7 +547,8 @@ class _Instance:
         points on the surface itself agree with most (at least
         :data:`MIN_CONFIDENCE` of them): the subject, never the background.
         """
-        from app.services.video_studio.tracking import convex, grown, inside, project
+        from app.services.video_studio.tracking import (convex, grown, inside,
+                                                        project)
 
         if self.tracker is None:
             return None
@@ -641,7 +654,6 @@ async def _follow(
     :class:`SurfaceLostError` with that frame.
     """
     import numpy as np
-
     from app.services.video_studio import encoder, logos
     from app.services.video_studio.tracking import luma
 
@@ -673,7 +685,9 @@ async def _follow(
                     if seen is not None:
                         # A sampled frame: a sighting of the surface here seats the track on it again (below); none
                         # near ends the instance - the detector's word, not the track's.
-                        one.slipped = any(iou(_bounds(last), _bounds(_pixels(s.surface, size))) >= MATCH_IOU for s in seen)
+                        one.slipped = any(
+                            iou(_bounds(last), _bounds(_pixels(s.surface, size))) >= MATCH_IOU for s in seen
+                        )
                         one.ended = not one.slipped
                         continue
                     following = [k for k in keyed[n] if k > index]
@@ -790,7 +804,6 @@ async def composite(
     failure recorded unless *flat* (``ingredients_quality: "flat"``).
     """
     import numpy as np
-
     from app.services.video_studio import encoder, logo_integration, logos
 
     info = await encoder.probe(video_path)
@@ -843,7 +856,9 @@ async def composite(
                 f"the subject of {item.label} could not be looked for: {format_exception_message(exc)[:200]}"
             ) from exc
         if answer is None:
-            raise DetectionUnavailableError(f"the subject of {item.label} could not be looked for: the reading came back unusable.")
+            raise DetectionUnavailableError(
+                f"the subject of {item.label} could not be looked for: the reading came back unusable."
+            )
         by_frame = {k: answer.get(name, []) for name, k in zip(names, sampled, strict=True)}
         sightings.append(by_frame)
         seen_in.append(sum(1 for seen in by_frame.values() if seen))
@@ -863,7 +878,9 @@ async def composite(
         own = [(one, smoothed(one.quads)) for one in instances if one.item == item_index]
         kept = [(one, quads) for one, quads in own if quads]
         if not kept:
-            longest = max((len(run) for one in instances if one.item == item_index for run in _runs(sorted(one.quads))), default=0)
+            longest = max(
+                (len(run) for one in instances if one.item == item_index for run in _runs(sorted(one.quads))), default=0
+            )
             raise SubjectNotFoundError(
                 f"ingredient subject not found: {item.subject.name}, which {item.label} sits on, is seen in "
                 f"{seen_in[item_index]} of the {len(sampled)} frames sampled but followed for {longest} consecutive "
@@ -970,9 +987,8 @@ async def native_check(video_path: str, marks: list[tuple[Any, str]]) -> NativeC
     the tracked path draws it onto its subject instead.
     """
     import numpy as np
-    from PIL import Image
-
     from app.services.video_studio import encoder, logos
+    from PIL import Image
 
     info = await encoder.probe(video_path)
     width, height = int(getattr(info, "width", 0) or 0), int(getattr(info, "height", 0) or 0)

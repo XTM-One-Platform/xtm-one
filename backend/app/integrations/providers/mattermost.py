@@ -28,16 +28,11 @@ from typing import Any
 from urllib.parse import quote
 
 import httpx
-
 from app.core.egress import egress_client
-from app.integrations.http import (
-    TRANSIENT_RETRY_STATUSES,
-    bearer_auth_headers,
-    clip_text,
-    operator_base_url,
-    parse_compound_token,
-    safe_request,
-)
+from app.integrations.http import (TRANSIENT_RETRY_STATUSES,
+                                   bearer_auth_headers, clip_text,
+                                   operator_base_url, parse_compound_token,
+                                   safe_request)
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 _PROVIDER = "Mattermost"
@@ -111,14 +106,12 @@ def _user_line(u: dict[str, Any]) -> str:
 def _channel_line(c: dict[str, Any]) -> str:
     kind = {"O": "public", "P": "private", "D": "direct", "G": "group"}.get(c.get("type"), "?")
     return (
-        f"- ~{_clean(c.get('name'), 64)} \"{_clean(c.get('display_name'), 120)}\" (id: {_clean(c.get('id'), 26)}, {kind})"
+        f'- ~{_clean(c.get("name"), 64)} "{_clean(c.get("display_name"), 120)}" (id: {_clean(c.get("id"), 26)}, {kind})'
         + (", archived" if c.get("delete_at") else "")
     )
 
 
-def build_tools(
-    token: str, executor: CallableToolExecutor, **_kwargs: Any
-) -> list[ToolDefinition]:
+def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> list[ToolDefinition]:
     base_url, access_token = parse_compound_token(token or "", 2, greedy_last=True)
     api = mattermost_api(base_url)
     if api is None or not access_token.strip():
@@ -128,8 +121,14 @@ def build_tools(
     async def _get(path: str, action: str, params: Any = None):
         async with egress_client(timeout=_TIMEOUT) as client:
             return await safe_request(
-                client, "get", f"{api}{path}", _PROVIDER, action,
-                headers=headers, params=params, retry_statuses=TRANSIENT_RETRY_STATUSES,
+                client,
+                "get",
+                f"{api}{path}",
+                _PROVIDER,
+                action,
+                headers=headers,
+                params=params,
+                retry_statuses=TRANSIENT_RETRY_STATUSES,
             )
 
     async def _write(method: str, path: str, action: str, body: Any = None):
@@ -179,7 +178,9 @@ def build_tools(
         if not _is_id(channel_id):
             return _bad_id("channel_id")
         n, p = _limit(limit), _page(page)
-        resp, err = await _get(f"/channels/{channel_id.strip()}/posts", "list channel messages", {"per_page": n, "page": p})
+        resp, err = await _get(
+            f"/channels/{channel_id.strip()}/posts", "list channel messages", {"per_page": n, "page": p}
+        )
         if err:
             return err
         data = _json(resp) or {}
@@ -247,7 +248,9 @@ def build_tools(
         uid, err = await _me()
         if err:
             return err
-        _resp, err = await _write("delete", f"/users/{uid}/posts/{post_id.strip()}/reactions/{emoji}", "remove a reaction")
+        _resp, err = await _write(
+            "delete", f"/users/{uid}/posts/{post_id.strip()}/reactions/{emoji}", "remove a reaction"
+        )
         return err or f"Removed :{emoji}: from post {post_id.strip()}."
 
     # -- Teams and channels -------------------------------------------------
@@ -268,9 +271,13 @@ def build_tools(
     async def search_mattermost_channels(team_id: str, term: str = "") -> str:
         if not _is_id(team_id):
             return _bad_id("team_id")
-        resp, err = await _write(
-            "post", f"/teams/{team_id.strip()}/channels/search", "search channels", {"term": str(term or "")[:64]}
-        ) if term else await _get(f"/teams/{team_id.strip()}/channels", "list channels", {"per_page": _MAX_LIMIT})
+        resp, err = (
+            await _write(
+                "post", f"/teams/{team_id.strip()}/channels/search", "search channels", {"term": str(term or "")[:64]}
+            )
+            if term
+            else await _get(f"/teams/{team_id.strip()}/channels", "list channels", {"per_page": _MAX_LIMIT})
+        )
         if err:
             return err
         channels = [c for c in _json(resp) or [] if isinstance(c, dict)]
@@ -398,9 +405,7 @@ def build_tools(
         addresses = [str(e).strip() for e in emails or [] if str(e).strip()]
         if not addresses or not all(_EMAIL_RE.fullmatch(a) for a in addresses):
             return "Error: emails must be a list of email addresses."
-        _resp, err = await _write(
-            "post", f"/teams/{team_id.strip()}/invite/email", "invite users", addresses[:20]
-        )
+        _resp, err = await _write("post", f"/teams/{team_id.strip()}/invite/email", "invite users", addresses[:20])
         return err or f"Invited {len(addresses[:20])} address(es) to the team."
 
     handlers = {
@@ -453,7 +458,11 @@ def build_tools(
             "post_mattermost_message",
             "Post a message (Markdown) in a Mattermost channel, or in a thread with root_id: e.g. "
             "notify a SOC channel of a new critical exposure.",
-            {"channel_id": channel_p, "message": _s("Message text (Markdown)"), "root_id": _s("Post id of the thread to reply in")},
+            {
+                "channel_id": channel_p,
+                "message": _s("Message text (Markdown)"),
+                "root_id": _s("Post id of the thread to reply in"),
+            },
             ["channel_id", "message"],
         ),
         _tool(
@@ -465,15 +474,32 @@ def build_tools(
         _tool(
             "list_mattermost_channel_posts",
             "Read a Mattermost channel's recent messages, newest first, with their post ids and threads.",
-            {"channel_id": channel_p, "limit": _i(f"Messages per page (default {_DEFAULT_LIMIT}, max {_MAX_LIMIT})"), "page": page_p},
+            {
+                "channel_id": channel_p,
+                "limit": _i(f"Messages per page (default {_DEFAULT_LIMIT}, max {_MAX_LIMIT})"),
+                "page": page_p,
+            },
             ["channel_id"],
         ),
         _tool("delete_mattermost_post", "Delete a Mattermost post.", {"post_id": post_p}, ["post_id"]),
-        _tool("list_mattermost_reactions", "List the emoji reactions on a Mattermost post.", {"post_id": post_p}, ["post_id"]),
-        _tool("add_mattermost_reaction", "React to a Mattermost post with an emoji, as the token's user.",
-              {"post_id": post_p, "emoji_name": emoji_p}, ["post_id", "emoji_name"]),
-        _tool("remove_mattermost_reaction", "Remove the token's user's emoji reaction from a Mattermost post.",
-              {"post_id": post_p, "emoji_name": emoji_p}, ["post_id", "emoji_name"]),
+        _tool(
+            "list_mattermost_reactions",
+            "List the emoji reactions on a Mattermost post.",
+            {"post_id": post_p},
+            ["post_id"],
+        ),
+        _tool(
+            "add_mattermost_reaction",
+            "React to a Mattermost post with an emoji, as the token's user.",
+            {"post_id": post_p, "emoji_name": emoji_p},
+            ["post_id", "emoji_name"],
+        ),
+        _tool(
+            "remove_mattermost_reaction",
+            "Remove the token's user's emoji reaction from a Mattermost post.",
+            {"post_id": post_p, "emoji_name": emoji_p},
+            ["post_id", "emoji_name"],
+        ),
         _tool("list_mattermost_teams", "List the Mattermost teams the token's user belongs to.", {}, []),
         _tool(
             "search_mattermost_channels",
@@ -481,10 +507,18 @@ def build_tools(
             {"team_id": team_p, "term": _s("Part of the channel name")},
             ["team_id"],
         ),
-        _tool("get_mattermost_channel", "Read a Mattermost channel: name, type, purpose, member and pinned post counts.",
-              {"channel_id": channel_p}, ["channel_id"]),
-        _tool("list_mattermost_channel_members", "List the members of a Mattermost channel.",
-              {"channel_id": channel_p, "limit": _i("Members per page (default 60)"), "page": page_p}, ["channel_id"]),
+        _tool(
+            "get_mattermost_channel",
+            "Read a Mattermost channel: name, type, purpose, member and pinned post counts.",
+            {"channel_id": channel_p},
+            ["channel_id"],
+        ),
+        _tool(
+            "list_mattermost_channel_members",
+            "List the members of a Mattermost channel.",
+            {"channel_id": channel_p, "limit": _i("Members per page (default 60)"), "page": page_p},
+            ["channel_id"],
+        ),
         _tool(
             "create_mattermost_channel",
             "Create a Mattermost channel in a team, public or private.",
@@ -497,16 +531,44 @@ def build_tools(
             },
             ["team_id", "name", "display_name"],
         ),
-        _tool("archive_mattermost_channel", "Archive a Mattermost channel (restorable).", {"channel_id": channel_p}, ["channel_id"]),
-        _tool("restore_mattermost_channel", "Restore an archived Mattermost channel.", {"channel_id": channel_p}, ["channel_id"]),
-        _tool("add_mattermost_channel_member", "Add a user to a Mattermost channel.",
-              {"channel_id": channel_p, "user_id": user_p}, ["channel_id", "user_id"]),
-        _tool("list_mattermost_users", "List Mattermost users, optionally of one team.",
-              {"team_id": team_p, "limit": _i("Users per page (default 60)"), "page": page_p}, []),
-        _tool("get_mattermost_user", "Read a Mattermost user by id or by email.",
-              {"user_id": user_p, "email": _s("Email address")}, []),
+        _tool(
+            "archive_mattermost_channel",
+            "Archive a Mattermost channel (restorable).",
+            {"channel_id": channel_p},
+            ["channel_id"],
+        ),
+        _tool(
+            "restore_mattermost_channel",
+            "Restore an archived Mattermost channel.",
+            {"channel_id": channel_p},
+            ["channel_id"],
+        ),
+        _tool(
+            "add_mattermost_channel_member",
+            "Add a user to a Mattermost channel.",
+            {"channel_id": channel_p, "user_id": user_p},
+            ["channel_id", "user_id"],
+        ),
+        _tool(
+            "list_mattermost_users",
+            "List Mattermost users, optionally of one team.",
+            {"team_id": team_p, "limit": _i("Users per page (default 60)"), "page": page_p},
+            [],
+        ),
+        _tool(
+            "get_mattermost_user",
+            "Read a Mattermost user by id or by email.",
+            {"user_id": user_p, "email": _s("Email address")},
+            [],
+        ),
         _tool("deactivate_mattermost_user", "Deactivate a Mattermost user account.", {"user_id": user_p}, ["user_id"]),
-        _tool("invite_mattermost_users", "Invite people to a Mattermost team by email (at most 20 per call).",
-              {"team_id": team_p, "emails": {"type": "array", "items": {"type": "string"}, "description": "Email addresses"}},
-              ["team_id", "emails"]),
+        _tool(
+            "invite_mattermost_users",
+            "Invite people to a Mattermost team by email (at most 20 per call).",
+            {
+                "team_id": team_p,
+                "emails": {"type": "array", "items": {"type": "string"}, "description": "Email addresses"},
+            },
+            ["team_id", "emails"],
+        ),
     ]

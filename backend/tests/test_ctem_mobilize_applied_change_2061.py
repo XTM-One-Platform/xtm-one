@@ -17,7 +17,6 @@ from datetime import UTC, datetime
 from typing import Any, cast
 
 import pytest
-
 from app.agents.builtin_fleet_docs import BUILTIN_FLEET_STRUCTURED
 from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.services import ctem_case_audit as audit

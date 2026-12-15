@@ -16,7 +16,6 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-
 from app.core.config import settings
 from app.models.video_studio import JOB_READY, JOB_RUNNING, VideoTake
 from app.services.builtin_tools import video_studio as tool

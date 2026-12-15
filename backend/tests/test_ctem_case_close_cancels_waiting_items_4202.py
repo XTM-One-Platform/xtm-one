@@ -17,7 +17,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_case_delete
 
 NOW = datetime(2026, 12, 8, 9, 0, tzinfo=UTC)

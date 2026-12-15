@@ -38,7 +38,6 @@ from collections.abc import Sequence
 from typing import Any
 
 import sqlalchemy as sa
-
 from alembic import op
 
 revision: str = "h1943healthgrp01"

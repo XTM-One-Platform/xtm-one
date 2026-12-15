@@ -6,7 +6,6 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-
 from app.llm.elevenlabs_provider import ElevenLabsProvider
 from app.llm.speech import SpeechRequest
 from app.services.video_studio import perceptual, quality, voice

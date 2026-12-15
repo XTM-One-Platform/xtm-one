@@ -8,7 +8,6 @@ from typing import Any, cast
 
 import httpx
 import pytest
-
 from app.integrations.providers.opencti._common import _context_failure_message
 from app.services import ctem_case_delete as case_delete
 

@@ -13,7 +13,6 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
-
 from app.services.sandbox_workspace import checks, commands, detect
 
 ROOT = Path(__file__).resolve().parents[2]

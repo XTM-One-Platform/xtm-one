@@ -64,7 +64,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Final
 
 from app.services.content_safety import wrap_untrusted
-from app.tools.base import CallableToolExecutor, ToolDefinition, is_auth_failure_result, looks_like_tool_error
+from app.tools.base import (CallableToolExecutor, ToolDefinition,
+                            is_auth_failure_result, looks_like_tool_error)
 
 from ._common import _client, _edges, _graphql
 

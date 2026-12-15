@@ -7,14 +7,9 @@ nothing; adoption; refusals) is ``test_fleet_spec_postgres.py``.
 from __future__ import annotations
 
 import pytest
-
-from app.services.fleet_spec import (
-    FLEET_SPEC_API_VERSION,
-    FleetSpecError,
-    _portable_bundle,
-    parse_fleet_spec_text,
-    validate_fleet_spec,
-)
+from app.services.fleet_spec import (FLEET_SPEC_API_VERSION, FleetSpecError,
+                                     _portable_bundle, parse_fleet_spec_text,
+                                     validate_fleet_spec)
 
 
 def _spec(**body) -> dict:

@@ -15,7 +15,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-
 from app.services import browser_tool
 from app.services.builtin_tools import build_browser_tool
 from app.tools.base import ToolCall, ToolResult
@@ -121,7 +120,16 @@ async def test_the_viewport_is_applied_to_the_page(page, width, height):
 
 @pytest.mark.parametrize(
     ("width", "height"),
-    [(319, 768), (1024, 239), (3841, 900), (1440, 2161), (1440.5, 900), ("1440", 900), (True, 900), (float("nan"), 900)],
+    [
+        (319, 768),
+        (1024, 239),
+        (3841, 900),
+        (1440, 2161),
+        (1440.5, 900),
+        ("1440", 900),
+        (True, 900),
+        (float("nan"), 900),
+    ],
 )
 async def test_a_viewport_out_of_bounds_or_not_whole_is_refused_before_the_page(page, width, height):
     result = await _call({"action": "viewport", "width": width, "height": height})
@@ -198,7 +206,8 @@ async def test_an_evaluate_on_a_page_that_lost_the_size_applies_it_again_first(p
     page.viewport_size = {"width": 1024, "height": 900}  # the page fell back to the old width after the answer
     page.set_viewport_size.reset_mock()
     page.evaluate.side_effect = lambda script, *args: (
-        [page.viewport_size["width"], page.viewport_size["height"]] if script == browser_tool._PAGE_SIZE_NOW_JS
+        [page.viewport_size["width"], page.viewport_size["height"]]
+        if script == browser_tool._PAGE_SIZE_NOW_JS
         else page.viewport_size["width"]
     )
     result = await _call({"action": "evaluate", "expression": "window.innerWidth"})

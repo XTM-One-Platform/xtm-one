@@ -51,27 +51,22 @@ import uuid
 from dataclasses import dataclass
 from typing import Any
 
+from app.models.agent import Agent
+from app.models.fleet import Fleet
+from app.models.user import User
+from app.services.assignment_pause import (CREATED_DISABLED_REASON,
+                                           FLEET_PAUSE_REASON,
+                                           PANIC_STOP_REASON,
+                                           actor_display_name,
+                                           pause_assignment,
+                                           record_pause_audits,
+                                           resume_assignment)
+from app.services.fleets import FleetActionRefusedError, fleet_members
 from fastapi import Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.agent import Agent
-from app.models.fleet import Fleet
-from app.models.user import User
-from app.services.assignment_pause import (
-    CREATED_DISABLED_REASON,
-    FLEET_PAUSE_REASON,
-    PANIC_STOP_REASON,
-    actor_display_name,
-    pause_assignment,
-    record_pause_audits,
-    resume_assignment,
-)
-from app.services.fleets import FleetActionRefusedError, fleet_members
-
-RESUME_REFUSED_DURING_STOP = (
-    "An emergency stop is in effect. Lift it (profile menu or banner) before resuming a fleet."
-)
+RESUME_REFUSED_DURING_STOP = "An emergency stop is in effect. Lift it (profile menu or banner) before resuming a fleet."
 ENABLE_REFUSED_DURING_STOP = "An emergency stop is in effect. Lift it (profile menu or banner) before enabling a fleet."
 ENABLE_NOTHING_TO_ENABLE = "Every automation of this fleet is already on."
 
@@ -97,7 +92,9 @@ async def _fleet_automation_rows(
     Pause all and Resume act on beside the fleet automations.
     """
     from app.models.assignment import Assignment
-    from app.services.fleet_views import home_member_ids, is_dashboard_schedule, is_fleet_automation
+    from app.services.fleet_views import (home_member_ids,
+                                          is_dashboard_schedule,
+                                          is_fleet_automation)
 
     ids = home_member_ids(await fleet_members(db, fleet.id), fleet.orchestrator_agent_id)
     if not ids:
@@ -190,7 +187,9 @@ async def resume_fleet(
         if not a.enabled and a.paused_reason == FLEET_PAUSE_REASON
     ]
     for assignment in resumed:
-        await resume_assignment(db, assignment=assignment, user=actor, request=request, note=f"Fleet '{fleet.name}' resumed")
+        await resume_assignment(
+            db, assignment=assignment, user=actor, request=request, note=f"Fleet '{fleet.name}' resumed"
+        )
     return FleetControlOutcome(changed=len(resumed), names=tuple(a.name for a in resumed))
 
 
@@ -394,10 +393,9 @@ async def average_run_cost(db: AsyncSession, assignment_ids: list[uuid.UUID], *,
         return None
     from datetime import UTC, datetime, timedelta
 
-    from sqlalchemy import func
-
     from app.models.assignment import AssignmentRun
     from app.models.llm_trace import LLMTrace
+    from sqlalchemy import func
 
     since = datetime.now(UTC) - timedelta(days=days)
     runs, cost = (
@@ -455,7 +453,9 @@ async def _enable_plan(
     *run_as_by_module*, else *run_as_user_id*; a module with neither is
     ``unchosen`` and refuses the enable (#2650: never the caller by default).
     """
-    from app.services.fleet_run_as import is_fleet_automation, missing_providers, required_providers
+    from app.services.fleet_run_as import (is_fleet_automation,
+                                           missing_providers,
+                                           required_providers)
 
     check_enable_selection(rows, assignment_ids)
     picked = None if assignment_ids is None else set(assignment_ids)
@@ -556,7 +556,9 @@ async def enable_fleet(
         raise FleetActionRefusedError(400, missing_choice_refusal(plan.unchosen))
     if plan.missing:
         raise FleetActionRefusedError(400, missing_refusal(plan.missing))
-    from app.services.fleets import is_fleet_health_answered, is_fleet_health_check, is_fleet_past_due_listener
+    from app.services.fleets import (is_fleet_health_answered,
+                                     is_fleet_health_check,
+                                     is_fleet_past_due_listener)
 
     run_as_of = {item.id: item.run_as for item in plan.items}
     for assignment, agent in targets:

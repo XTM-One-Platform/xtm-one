@@ -6,9 +6,8 @@ tie so offset pages never overlap; an unknown or missing column keeps ``sort``.
 """
 
 import pytest
-from sqlalchemy.dialects import postgresql
-
 from app.services import work_item as work_item_service
+from sqlalchemy.dialects import postgresql
 
 
 def _sql(clauses) -> list[str]:

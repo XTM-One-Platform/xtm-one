@@ -17,13 +17,8 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
-import pytest
-from fastapi import Depends, FastAPI
-from httpx import ASGITransport, AsyncClient
-from sqlalchemy import select, update
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 import app.models  # noqa: F401 - registers every mapper
+import pytest
 from app.api import deps
 from app.api.v1 import xtm_hub_registration as routes
 from app.api.v1.platform_settings_helpers import get_platform_settings
@@ -33,14 +28,16 @@ from app.core.security import decrypt_value
 from app.integrations.providers import xtm_hub as hub
 from app.models.audit_log import AuditLog
 from app.models.user import User
-from app.models.xtm_hub_registration import (
-    SINGLETON_ID,
-    STATUS_LOST_CONNECTIVITY,
-    STATUS_NEEDS_REREGISTRATION,
-    STATUS_REGISTERED,
-    XtmHubRegistration,
-)
+from app.models.xtm_hub_registration import (SINGLETON_ID,
+                                             STATUS_LOST_CONNECTIVITY,
+                                             STATUS_NEEDS_REREGISTRATION,
+                                             STATUS_REGISTERED,
+                                             XtmHubRegistration)
 from app.services import xtm_hub_registration as registration
+from fastapi import Depends, FastAPI
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -284,9 +281,7 @@ async def test_a_registration_made_for_another_platform_id_sends_nothing(monkeyp
         await _register(sessions, monkeypatch)
         async with sessions() as db:
             await db.execute(
-                update(XtmHubRegistration)
-                .where(XtmHubRegistration.id == SINGLETON_ID)
-                .values(platform_id=uuid.uuid4())
+                update(XtmHubRegistration).where(XtmHubRegistration.id == SINGLETON_ID).values(platform_id=uuid.uuid4())
             )
             await db.commit()
         fake = _FakeHub("active")
@@ -310,9 +305,7 @@ async def test_the_heartbeat_restores_a_registration_once_the_platform_id_matche
         async with sessions() as db:
             platform_id = (await get_platform_settings(db)).id
             await db.execute(
-                update(XtmHubRegistration)
-                .where(XtmHubRegistration.id == SINGLETON_ID)
-                .values(platform_id=uuid.uuid4())
+                update(XtmHubRegistration).where(XtmHubRegistration.id == SINGLETON_ID).values(platform_id=uuid.uuid4())
             )
             await db.commit()
         fake = _FakeHub("active")
@@ -320,9 +313,7 @@ async def test_the_heartbeat_restores_a_registration_once_the_platform_id_matche
         assert await registration.heartbeat() == STATUS_NEEDS_REREGISTRATION
         async with sessions() as db:
             await db.execute(
-                update(XtmHubRegistration)
-                .where(XtmHubRegistration.id == SINGLETON_ID)
-                .values(platform_id=platform_id)
+                update(XtmHubRegistration).where(XtmHubRegistration.id == SINGLETON_ID).values(platform_id=platform_id)
             )
             await db.commit()
 
@@ -392,7 +383,9 @@ async def test_only_admins_read_or_change_the_registration_and_anyone_reads_the_
         member = SimpleNamespace(id=uuid.uuid4(), is_admin=False, role="user", email="member@acme.one.test")
         async with _client(member) as client:
             assert (await client.get("/api/v1/xtm-hub/registration")).status_code == 403
-            assert (await client.post("/api/v1/xtm-hub/registration", json={"hub_url": _HUB, "token": _TOKEN})).status_code == 403
+            assert (
+                await client.post("/api/v1/xtm-hub/registration", json={"hub_url": _HUB, "token": _TOKEN})
+            ).status_code == 403
             assert (await client.post("/api/v1/xtm-hub/registration/check")).status_code == 403
             assert (await client.delete("/api/v1/xtm-hub/registration")).status_code == 403
             status = await client.get("/api/v1/xtm-hub/registration/status")

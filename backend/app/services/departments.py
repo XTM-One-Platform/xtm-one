@@ -34,13 +34,12 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.department import Department, DepartmentGroupRule
 from app.models.group import Group, GroupMember
 from app.models.platform_settings import PlatformSettings
 from app.models.user import User
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 #: The sources of the resolution chain, in their default order.
 DEPARTMENT_SOURCES: tuple[str, ...] = ("directory", "groups")
@@ -104,7 +103,9 @@ def directory_department_from_claims(claims: dict[str, Any], attribute: str) -> 
     keys = [wanted] + [
         key
         for key in claims
-        if isinstance(key, str) and key != wanted and (key.casefold() == folded or key.casefold().endswith(f"/{folded}"))
+        if isinstance(key, str)
+        and key != wanted
+        and (key.casefold() == folded or key.casefold().endswith(f"/{folded}"))
     ]
     for key in keys:
         value = claims.get(key)
@@ -216,7 +217,9 @@ async def resolve_user_departments(
     directory: dict[uuid.UUID, str | None] = {}
     memberships: dict[uuid.UUID, set[uuid.UUID]] = defaultdict(set)
     for chunk in _chunks(ids):
-        for user_id, value in (await db.execute(select(User.id, User.directory_department).where(User.id.in_(chunk)))).all():
+        for user_id, value in (
+            await db.execute(select(User.id, User.directory_department).where(User.id.in_(chunk)))
+        ).all():
             directory[user_id] = value
         if "groups" in mapping.settings.sources and mapping.group_rules:
             rows = await db.execute(
@@ -234,7 +237,9 @@ async def department_preview(db: AsyncSession, *, users_per_department: int = 20
     """Who the mapping resolves where, over the active people: the Departments screen's preview."""
     mapping = await load_department_map(db, fresh=True)
     people = (
-        await db.execute(select(User.id, User.email, User.full_name, User.directory_department).where(User.is_active.is_(True)))
+        await db.execute(
+            select(User.id, User.email, User.full_name, User.directory_department).where(User.is_active.is_(True))
+        )
     ).all()
     resolved = await resolve_user_departments(db, [row.id for row in people], mapping)
     by_department: dict[uuid.UUID | None, list[dict[str, Any]]] = defaultdict(list)

@@ -6,9 +6,8 @@ from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
-from pydantic import ValidationError
-
 from app.services.tracing import price_loader
+from pydantic import ValidationError
 
 
 class _FakeDB:
@@ -145,7 +144,11 @@ async def test_sync_model_catalog_prices_syncs_the_prices_of_the_file_read(monke
     async def _pull(url=None):
         pulled.append(url)
         return model_catalog.CatalogPull(
-            raw=raw, sha256="abc", fetched_from="https://raw.githubusercontent.com/o/r/main/f.json", model_count=2, changed=True
+            raw=raw,
+            sha256="abc",
+            fetched_from="https://raw.githubusercontent.com/o/r/main/f.json",
+            model_count=2,
+            changed=True,
         )
 
     synced: list[price_loader.ModelPricesPayload] = []

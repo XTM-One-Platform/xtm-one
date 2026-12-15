@@ -13,15 +13,14 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
 from app.api.v1 import helpers as helpers_api
 from app.api.v1 import platform
 from app.core.config import settings
 from app.core.security import decrypt_value
 from app.enterprise.licensing import clear_license_cache
 from app.models.integration import Integration
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 _ALL_VARS = ("OPENCTI_API_URL", "OPENAEV_API_URL", "OPENCRQ_API_URL", "OPENGRC_API_URL")
 _TOKEN = "test-registration-token"

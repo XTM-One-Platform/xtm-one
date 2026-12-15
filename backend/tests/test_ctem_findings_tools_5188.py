@@ -13,19 +13,16 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.core import database
 from app.core.config import settings
 from app.services import exposure_findings, organizations
 from app.services.builtin_tools.ctem import _names, build_ctem_tools
-from app.services.builtin_tools.ctem_findings import (
-    COPILOT,
-    CTEM_FINDING_TOOL_NAMES,
-    GET_FINDING_TOOL,
-    LIST_FINDINGS_TOOL,
-    NOT_ADMIN,
-    build_ctem_finding_tools,
-)
+from app.services.builtin_tools.ctem_findings import (COPILOT,
+                                                      CTEM_FINDING_TOOL_NAMES,
+                                                      GET_FINDING_TOOL,
+                                                      LIST_FINDINGS_TOOL,
+                                                      NOT_ADMIN,
+                                                      build_ctem_finding_tools)
 
 ORG = uuid.uuid4()
 
@@ -109,7 +106,8 @@ async def test_a_bad_cursor_or_date_is_named(world: SimpleNamespace) -> None:
 
 def test_the_inventory_tile_serves_the_findings_reads() -> None:
     # #5222: the findings reads moved from ctem to the "Inventory and findings" tile.
-    from app.services.builtin_tools.inventory_tile import build_inventory_tile_tools
+    from app.services.builtin_tools.inventory_tile import \
+        build_inventory_tile_tools
 
     assert not set(CTEM_FINDING_TOOL_NAMES) & set(_names())
     defs, executor = build_inventory_tile_tools(user_id=str(uuid.uuid4()), caller_is_admin=False)

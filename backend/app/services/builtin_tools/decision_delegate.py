@@ -37,10 +37,9 @@ def build_decision_delegate_tools(agent_id: str) -> tuple[list[ToolDefinition], 
     """The delegated answer tool of *agent_id*; every call re-checks the delegation."""
 
     async def _answer(decision_id: str, option: str, text: str = "") -> str:
-        from fastapi import HTTPException
-
         from app.core.database import async_session
         from app.services import decision_delegation as delegation
+        from fastapi import HTTPException
 
         try:
             async with async_session() as db:

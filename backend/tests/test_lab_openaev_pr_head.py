@@ -11,7 +11,6 @@ import importlib.util
 import io
 
 import pytest
-
 from tests.test_lab_seed_declarations import CHECKS, LAB, _services
 
 SCRIPT = LAB.parent / "openaev_pr_head.py"
@@ -155,7 +154,10 @@ def test_the_backend_boots_on_the_lab_stores():
     module = _module()
     env = module.backend_env()
     assert env["SPRING_DATASOURCE_URL"].endswith(f":{module.lab.stores.PG_PORT}/{module.DATABASE}")
-    assert (env["MINIO_ACCESS_KEY"], env["MINIO_ACCESS_SECRET"]) == (module.lab.stores.S3_USER, module.lab.stores.S3_PASSWORD)
+    assert (env["MINIO_ACCESS_KEY"], env["MINIO_ACCESS_SECRET"]) == (
+        module.lab.stores.S3_USER,
+        module.lab.stores.S3_PASSWORD,
+    )
     assert env["MINIO_PORT"] == str(module.lab.stores.S3_PORT)
     assert env["ENGINE_URL"] == "http://127.0.0.1:9200" and env["OPENAEV_RABBITMQ_PORT"] == "5672"
     assert env["OPENAEV_ADMIN_EMAIL"] == module.ADMIN_EMAIL and env["OPENAEV_ADMIN_TOKEN"] == module.ADMIN_TOKEN
@@ -354,8 +356,12 @@ def test_the_seed_waits_for_the_admin_token_the_start_up_runner_writes(monkeypat
     module = _module()
     monkeypatch.setattr(module, "ADMIN_TOKEN_POLL_SECONDS", 0)
     monkeypatch.setattr(module.lab, "log", lambda line: None)
-    answers = [_http_error(module, 401, b""), module.urllib.error.URLError("refused"), _http_error(module, 503, b""),
-               {"user_email": module.ADMIN_EMAIL}]
+    answers = [
+        _http_error(module, 401, b""),
+        module.urllib.error.URLError("refused"),
+        _http_error(module, 503, b""),
+        {"user_email": module.ADMIN_EMAIL},
+    ]
     calls = []
 
     def api(method, path, body=None):

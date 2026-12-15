@@ -16,7 +16,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.api.v1 import webhooks
 from app.integrations.event_enrichment import event_enricher
 from app.integrations.providers.github import event_enrichment as gh_enrichment

@@ -42,12 +42,11 @@ from datetime import UTC, datetime, timedelta
 from itertools import pairwise
 from typing import Any
 
+from app.models.app_lock import AppLockPin, AppLockSession
 from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.app_lock import AppLockPin, AppLockSession
 
 PIN_MIN_DIGITS = 6
 PIN_MAX_DIGITS = 8

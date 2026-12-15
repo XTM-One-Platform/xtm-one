@@ -38,29 +38,18 @@ from datetime import UTC, datetime
 from typing import Any
 
 import httpx
-from fastapi import HTTPException
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.utils import format_exception_message
 from app.models.decision import Decision
 from app.services.channel_notices import notice
 from app.services.decision_ask import without_recommended_mark
-from app.services.decision_cards import (
-    _MAX_CONTEXT,
-    _MAX_EFFECT,
-    _MAX_NAME,
-    _MAX_QUESTION,
-    _MAX_TEXT,
-    _SOURCE_NOTICE,
-    DecisionView,
-    _clip,
-    _decides_unshown_calls,
-    _label,
-    _option_label,
-    _page_base,
-    _row_for,
-    load_view,
-)
+from app.services.decision_cards import (_MAX_CONTEXT, _MAX_EFFECT, _MAX_NAME,
+                                         _MAX_QUESTION, _MAX_TEXT,
+                                         _SOURCE_NOTICE, DecisionView, _clip,
+                                         _decides_unshown_calls, _label,
+                                         _option_label, _page_base, _row_for,
+                                         load_view)
+from fastapi import HTTPException
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 

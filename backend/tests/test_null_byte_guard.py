@@ -9,11 +9,10 @@ The PostgreSQL behaviour is pinned in ``test_null_byte_guard_postgres.py``.
 
 import uuid
 
+from app.core.database import strip_null_bytes_from_parameters
 from sqlalchemy import String, create_engine, event, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
-
-from app.core.database import strip_null_bytes_from_parameters
 
 
 class _Base(DeclarativeBase):

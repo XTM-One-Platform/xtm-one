@@ -30,15 +30,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from app.tools.wait_policy import (WaitPolicy, clamp_maximum_total_wait_time,
+                                   clamp_maximum_wait_time,
+                                   normalize_wait_policy_override,
+                                   resolve_wait_policy)
 from sqlalchemy import select
-
-from app.tools.wait_policy import (
-    WaitPolicy,
-    clamp_maximum_total_wait_time,
-    clamp_maximum_wait_time,
-    normalize_wait_policy_override,
-    resolve_wait_policy,
-)
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -85,7 +81,8 @@ class WaitSettingsLockedError(PermissionError):
 
 def serialize_wait_settings(ps: object | None) -> dict[str, object]:
     """The wait settings as Settings > AI shows them: effective values, ceilings, env locks."""
-    from app.tools.wait_policy import MAXIMUM_TOTAL_WAIT_TIME_CEILING, MAXIMUM_WAIT_TIME_CEILING
+    from app.tools.wait_policy import (MAXIMUM_TOTAL_WAIT_TIME_CEILING,
+                                       MAXIMUM_WAIT_TIME_CEILING)
 
     policy = platform_wait_policy(ps)
     return {

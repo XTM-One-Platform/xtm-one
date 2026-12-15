@@ -6,23 +6,13 @@ import mimetypes
 from datetime import UTC, datetime, timedelta
 from urllib.parse import quote as _url_encode
 
-from app.integrations.file_content import (
-    keep_file,
-    kept_file_line,
-    kilobytes,
-)
+from app.integrations.file_content import keep_file, kept_file_line, kilobytes
 from app.integrations.file_delivery import FetchError, fetch_file
-from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.base import (CallableToolExecutor, FileContext, ToolDefinition,
+                            ToolResult)
 
-from ._common import (
-    _BASE_URL,
-    _MS_MAX_FILE_BYTES,
-    _PROVIDER,
-    MicrosoftContext,
-)
-from ._meetings import (
-    _meeting_id_from_join_url,
-)
+from ._common import _BASE_URL, _MS_MAX_FILE_BYTES, _PROVIDER, MicrosoftContext
+from ._meetings import _meeting_id_from_join_url
 
 
 def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[ToolDefinition]:
@@ -65,11 +55,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
 
             events = resp.json().get("value", [])
 
-        online_events = [
-            e
-            for e in events
-            if e.get("isOnlineMeeting") and e.get("onlineMeeting", {}).get("joinUrl")
-        ]
+        online_events = [e for e in events if e.get("isOnlineMeeting") and e.get("onlineMeeting", {}).get("joinUrl")]
         online_events.reverse()
 
         if not online_events:
@@ -93,13 +79,9 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 start_dt = start_dt.replace("T", " ").split(".")[0]
             if "T" in str(end_dt):
                 end_dt = end_dt.replace("T", " ").split(".")[0]
-            organizer_name = (
-                (event.get("organizer") or {}).get("emailAddress") or {}
-            ).get("name", "?")
+            organizer_name = ((event.get("organizer") or {}).get("emailAddress") or {}).get("name", "?")
             attendees = event.get("attendees") or []
-            attendee_names = [
-                (a.get("emailAddress") or {}).get("name", "?") for a in attendees[:10]
-            ]
+            attendee_names = [(a.get("emailAddress") or {}).get("name", "?") for a in attendees[:10]]
 
             # The onlineMeeting id is constructed from the join URL — works for
             # the organizer and invited attendees alike, no organizer-only filter.
@@ -185,9 +167,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
             ]
             for r in records:
                 name = (r.get("identity") or {}).get("displayName", "Unknown")
-                email = (r.get("emailAddress") or "") or (r.get("identity") or {}).get(
-                    "email", ""
-                )
+                email = (r.get("emailAddress") or "") or (r.get("identity") or {}).get("email", "")
                 role = r.get("role", "?")
                 duration_secs = r.get("totalAttendanceInSeconds", 0)
                 duration_min = round(duration_secs / 60, 1) if duration_secs else "?"
@@ -258,18 +238,13 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         meeting = (meeting_id or "").strip()
         recording = (recording_id or "").strip()
         if not meeting or not recording:
-            return (
-                "Error: meeting_id and recording_id are required "
-                "(list_microsoft_meeting_recordings lists them)."
-            )
+            return "Error: meeting_id and recording_id are required (list_microsoft_meeting_recordings lists them)."
         recording_url = (
             f"{_BASE_URL}/me/onlineMeetings/{_url_encode(meeting, safe='')}"
             f"/recordings/{_url_encode(recording, safe='')}"
         )
         async with _client() as client:
-            meta_resp, err = await _throttled_request(
-                client, "get", recording_url, _PROVIDER, "read meeting recording"
-            )
+            meta_resp, err = await _throttled_request(client, "get", recording_url, _PROVIDER, "read meeting recording")
             if err:
                 return err
             meta = meta_resp.json() or {}
@@ -286,11 +261,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 )
         limit_mb = _MS_MAX_FILE_BYTES // 1024 // 1024
         if isinstance(download, FetchError) and download.too_large:
-            size = (
-                f"{round(download.size / 1024 / 1024, 1)} MB"
-                if download.size
-                else f"over {limit_mb} MB"
-            )
+            size = f"{round(download.size / 1024 / 1024, 1)} MB" if download.size else f"over {limit_mb} MB"
             return (
                 f"The recording is {size}, over the {limit_mb} MB download limit, "
                 "so it was not saved in the conversation.\n"
@@ -374,11 +345,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
             for insight in insights:
                 insight_type = insight.get("type", "unknown")
                 content = insight.get("content", {})
-                text = (
-                    content.get("text", "")
-                    if isinstance(content, dict)
-                    else str(content)
-                )
+                text = content.get("text", "") if isinstance(content, dict) else str(content)
                 created = insight.get("createdDateTime", "")
                 if "T" in str(created):
                     created = created.replace("T", " ").split(".")[0]

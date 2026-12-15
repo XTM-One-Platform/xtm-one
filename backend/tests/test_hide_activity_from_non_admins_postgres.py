@@ -14,11 +14,8 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
-import pytest
-from sqlalchemy import func, select, update
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.api.v1.helpers import run_visible_filter
 from app.models.agent import Agent
 from app.models.assignment import AssignmentRun
@@ -32,6 +29,8 @@ from app.services import shared_state as shared_state_service
 from app.services import work_item as work_item_service
 from app.services.tracing.read_store import trace_visible_query
 from app.services.workspaces import create_workspace
+from sqlalchemy import func, select, update
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -66,9 +65,7 @@ async def _world(session) -> tuple[User, User, User, Agent, Fleet, Workspace]:
     member = Agent(id=uuid.uuid4(), name="member", user_id=owner.id, is_company_managed=True)
     session.add_all([solo, member])
     await session.flush()
-    fleet = Fleet(
-        user_id=owner.id, slug="ops", name="Ops", workspace_id=workspace.id, is_company_managed=True
-    )
+    fleet = Fleet(user_id=owner.id, slug="ops", name="Ops", workspace_id=workspace.id, is_company_managed=True)
     session.add(fleet)
     await session.flush()
     session.add(FleetMember(fleet_id=fleet.id, agent_id=member.id, role="member"))
@@ -95,12 +92,8 @@ async def _world(session) -> tuple[User, User, User, Agent, Fleet, Workspace]:
                 started_at=now,
             )
         )
-        session.add(
-            WorkItem(title=f"{agent.name} item", is_company_managed=True, owner_agent_id=agent.id)
-        )
-        session.add(
-            SharedState(key=f"{agent.name}:state", is_company_managed=True, owner_agent_id=agent.id)
-        )
+        session.add(WorkItem(title=f"{agent.name} item", is_company_managed=True, owner_agent_id=agent.id))
+        session.add(SharedState(key=f"{agent.name}:state", is_company_managed=True, owner_agent_id=agent.id))
     # Filed in the fleet's workspace, by nobody's agent in particular.
     session.add(WorkItem(title="filed", workspace_id=workspace.id, user_id=owner.id))
     session.add(SharedState(key="filed", workspace_id=workspace.id, user_id=owner.id))
@@ -109,14 +102,10 @@ async def _world(session) -> tuple[User, User, User, Agent, Fleet, Workspace]:
 
 
 async def _seen(session, user: User, workspace_ids) -> dict[str, int]:
-    runs = await session.scalar(
-        select(func.count()).select_from(AssignmentRun).where(run_visible_filter(user.id))
-    )
+    runs = await session.scalar(select(func.count()).select_from(AssignmentRun).where(run_visible_filter(user.id)))
     if user.is_admin:
         runs = await session.scalar(select(func.count()).select_from(AssignmentRun))
-    traces = await session.scalar(
-        select(func.count()).select_from(trace_visible_query(user, []).subquery())
-    )
+    traces = await session.scalar(select(func.count()).select_from(trace_visible_query(user, []).subquery()))
     items = await session.scalar(
         select(func.count())
         .select_from(WorkItem)
@@ -147,9 +136,7 @@ async def test_flag_off_by_default_changes_nothing():
 async def test_agent_flag_hides_its_activity_from_a_non_admin_only():
     async with _temp_database() as sessions, sessions() as session:
         owner, reader, admin, solo, _fleet, workspace = await _world(session)
-        await session.execute(
-            update(Agent).where(Agent.id == solo.id).values(hide_activity_from_non_admins=True)
-        )
+        await session.execute(update(Agent).where(Agent.id == solo.id).values(hide_activity_from_non_admins=True))
         await session.commit()
         assert await _seen(session, reader, [workspace.id]) == {
             "runs": 1,
@@ -165,9 +152,7 @@ async def test_agent_flag_hides_its_activity_from_a_non_admin_only():
 async def test_fleet_flag_hides_members_and_its_workspace():
     async with _temp_database() as sessions, sessions() as session:
         owner, reader, admin, _solo, fleet, workspace = await _world(session)
-        await session.execute(
-            update(Fleet).where(Fleet.id == fleet.id).values(hide_activity_from_non_admins=True)
-        )
+        await session.execute(update(Fleet).where(Fleet.id == fleet.id).values(hide_activity_from_non_admins=True))
         await session.commit()
         # Only the solo agent's activity is left: the member's and the filed rows go.
         assert await _seen(session, reader, [workspace.id]) == {
@@ -195,9 +180,7 @@ async def test_own_rows_are_never_hidden():
                 trigger_payload={},
             )
         )
-        await session.execute(
-            update(Agent).where(Agent.id == solo.id).values(hide_activity_from_non_admins=True)
-        )
+        await session.execute(update(Agent).where(Agent.id == solo.id).values(hide_activity_from_non_admins=True))
         await session.commit()
         seen = await _seen(session, reader, [workspace.id])
         # The member's company run, plus the reader's own run of the hidden agent.

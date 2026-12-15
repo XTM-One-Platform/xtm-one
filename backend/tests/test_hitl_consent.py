@@ -14,7 +14,6 @@ import tracemalloc
 import unicodedata
 
 import pytest
-
 from app.services import hitl_consent
 from app.services.hitl_consent import hitl_reply_approves
 from app.services.integration_tools import hitl_history_approves

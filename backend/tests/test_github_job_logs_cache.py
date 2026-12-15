@@ -14,10 +14,10 @@ from unittest.mock import MagicMock, patch
 
 import httpx
 import pytest
-
 from app.integrations import ci_logs, playwright_context
 from app.integrations.providers.github import actions, build_tools
-from app.integrations.providers.github.actions import _JOB_LOG_CACHE_TTL, _job_log_cache_key
+from app.integrations.providers.github.actions import (_JOB_LOG_CACHE_TTL,
+                                                       _job_log_cache_key)
 
 _SAFE_REQUEST = "app.integrations.providers.github._common.safe_request"
 _REDIS = "app.core.redis.redis_client"

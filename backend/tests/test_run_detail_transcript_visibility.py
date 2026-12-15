@@ -14,7 +14,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.api.v1.helpers import redact_run_steps, run_transcript_readable
 
 

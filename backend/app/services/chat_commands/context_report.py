@@ -38,22 +38,17 @@ from collections.abc import Mapping
 from datetime import datetime
 from typing import Any, Literal, NamedTuple
 
+from app.models.agent import Agent
+from app.models.chat import Conversation, Message
+from app.services.context_usage import (CONTEXT_COMMAND_META_KEYS,
+                                        CONTEXT_LEVEL_APPROACHING,
+                                        CONTEXT_LEVEL_NORMAL, ContextUsage,
+                                        read_context_usage, split_tokens)
+from app.services.mention_dispatch import ANSWERED_BY_KEY
+from app.services.prompt_budget import estimate_tokens_for_length
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.agent import Agent
-from app.models.chat import Conversation, Message
-from app.services.context_usage import (
-    CONTEXT_COMMAND_META_KEYS,
-    CONTEXT_LEVEL_APPROACHING,
-    CONTEXT_LEVEL_NORMAL,
-    ContextUsage,
-    read_context_usage,
-    split_tokens,
-)
-from app.services.mention_dispatch import ANSWERED_BY_KEY
-from app.services.prompt_budget import estimate_tokens_for_length
 
 #: The categories of the report, in the order it lists them.
 CATEGORY_KEYS: tuple[str, ...] = (
@@ -218,9 +213,7 @@ class _Categories(NamedTuple):
     items: dict[str, list[ContextItem]]
 
 
-def _categories(
-    usage: ContextUsage, detail: Mapping[str, Any] | None, *, overhead_only: bool
-) -> _Categories:
+def _categories(usage: ContextUsage, detail: Mapping[str, Any] | None, *, overhead_only: bool) -> _Categories:
     """The reading's tokens by category, each category's items summing to it.
 
     A category whose detail is missing or does not add up keeps its total as
@@ -297,9 +290,7 @@ def _scaled(categories: _Categories, total: int) -> list[ContextCategory]:
         if items and tokens != totals[key]:
             split = split_tokens(tokens, dict(enumerate(item.tokens for item in items)))
             items = [
-                item.model_copy(update={"tokens": split[index]})
-                for index, item in enumerate(items)
-                if split.get(index)
+                item.model_copy(update={"tokens": split[index]}) for index, item in enumerate(items) if split.get(index)
             ]
         lines.append(ContextCategory(key=key, tokens=tokens, items=sorted(items, key=lambda i: -i.tokens)))
     return lines
@@ -490,7 +481,5 @@ async def build_context_report(
         new_message_tokens=new_tokens,
         compaction=compaction,
         agent_changed=bool(agent is not None and agent.updated_at and agent.updated_at > reading.created_at),
-        categories=[
-            line if detail else line.model_copy(update={"items": []}) for line in lines
-        ],
+        categories=[line if detail else line.model_copy(update={"items": []}) for line in lines],
     )

@@ -29,24 +29,24 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 
+import app.models  # noqa: F401 - registers every table on Base.metadata
 import httpx
 import pytest
-from fastapi import FastAPI
-from sqlalchemy import insert, select, text
-from sqlalchemy.dialects import postgresql
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
-import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.api import deps
 from app.api.v1 import video_studio
 from app.core.database import get_db
 from app.models.audit_log import AuditLog
 from app.models.file_attachment import FileAttachment
 from app.models.user import User
-from app.models.video_studio import JOB_FAILED, JOB_READY, VideoClip, VideoProject, VideoTake
+from app.models.video_studio import (JOB_FAILED, JOB_READY, VideoClip,
+                                     VideoProject, VideoTake)
 from app.services import file_cleanup
 from app.services.video_studio import library, retention
 from app.services.video_studio.spec import ASSET_REFS_VERSION
+from fastapi import FastAPI
+from sqlalchemy import insert, select, text
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("video_studio_enabled")]
@@ -256,7 +256,11 @@ async def test_the_videos_come_a_page_at_a_time_searched_and_filtered_on_the_ser
 
 
 def _scene(kind: str, asset: VideoTake | VideoClip) -> dict:
-    return {"type": "recording", "take_id": str(asset.id)} if kind == "take" else {"type": "clip", "clip_id": str(asset.id)}
+    return (
+        {"type": "recording", "take_id": str(asset.id)}
+        if kind == "take"
+        else {"type": "clip", "clip_id": str(asset.id)}
+    )
 
 
 def _video(owner: User, title: str, *scenes: dict) -> VideoProject:
@@ -276,7 +280,11 @@ async def test_the_media_no_video_uses_and_the_media_of_a_period_are_found_on_th
             # Six shots a day apart and a recording on day 10.
             clips = [_clip(owner, n, start + timedelta(days=n)) for n in range(6)]
             take = VideoTake(
-                user_id=owner.id, name="OpenCTI flow", status=JOB_READY, script={}, created_at=start + timedelta(days=10)
+                user_id=owner.id,
+                name="OpenCTI flow",
+                status=JOB_READY,
+                script={},
+                created_at=start + timedelta(days=10),
             )
             db.add_all([*clips, take])
             await db.flush()
@@ -335,7 +343,11 @@ async def test_the_media_are_deleted_in_bulk_by_id_or_by_the_library_filters_onl
             await db.flush()
             files = [
                 FileAttachment(
-                    user_id=owner.id, filename=f"shot-{n}.mp4", content_type="video/mp4", size=10, s3_object_name=f"media/{n}"
+                    user_id=owner.id,
+                    filename=f"shot-{n}.mp4",
+                    content_type="video/mp4",
+                    size=10,
+                    s3_object_name=f"media/{n}",
                 )
                 for n in range(3)
             ]
@@ -396,11 +408,17 @@ async def test_the_media_are_deleted_in_bulk_by_id_or_by_the_library_filters_onl
             remaining = set((await db.execute(select(FileAttachment.s3_object_name))).scalars().all())
             assert remaining == {"media/2"}
             assert sorted(key for batch in purged for key in batch) == ["media/0", "media/1"]
-            foreigners = (await db.execute(select(VideoClip.id).where(VideoClip.user_id == colleague.id))).scalars().all()
+            foreigners = (
+                (await db.execute(select(VideoClip.id).where(VideoClip.user_id == colleague.id))).scalars().all()
+            )
             assert foreigners == [foreign.id]
             assert (await db.get(VideoClip, failed.id)) is not None
             audits = (
-                (await db.execute(select(AuditLog).where(AuditLog.entity_type == "video_media").order_by(AuditLog.created_at)))
+                (
+                    await db.execute(
+                        select(AuditLog).where(AuditLog.entity_type == "video_media").order_by(AuditLog.created_at)
+                    )
+                )
                 .scalars()
                 .all()
             )
@@ -454,7 +472,9 @@ async def test_the_use_filter_reads_the_gin_index_of_the_videos_media_on_thousan
             await db.execute(text(f"SELECT gin_clean_pending_list('{index}'::regclass)"))
 
             for usage, expected in (("used", {clips[0].id}), ("unused", {clip.id for clip in clips[1:]})):
-                query = select(VideoClip.id).where(*library._asset_filters(VideoClip, "clip", owner, library.AssetFilters(usage=usage)))
+                query = select(VideoClip.id).where(
+                    *library._asset_filters(VideoClip, "clip", owner, library.AssetFilters(usage=usage))
+                )
                 assert set((await db.execute(query)).scalars().all()) == expected
                 plan = await _plan(db, query)
                 assert index in plan, plan

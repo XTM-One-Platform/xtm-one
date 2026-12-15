@@ -6,9 +6,9 @@ import asyncio
 
 import httpx
 import pytest
-
 from app.core import egress
-from app.core.egress import EgressRoute, current_route, egress_client, egress_route
+from app.core.egress import (EgressRoute, current_route, egress_client,
+                             egress_route)
 from app.services.web_fetch import validate_outbound_url
 
 

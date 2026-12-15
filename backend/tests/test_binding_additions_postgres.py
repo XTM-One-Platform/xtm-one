@@ -17,25 +17,22 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
-import pytest
-from fastapi import HTTPException
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.api.v1 import agents as agents_api
 from app.api.v1 import assignments as assignments_api
 from app.api.v1.schemas.agent import CreateAgentRequest, UpdateAgentRequest
-from app.api.v1.schemas.assignment import (
-    CreateAssignmentRequest,
-    UpdateAssignmentRequest,
-)
+from app.api.v1.schemas.assignment import (CreateAssignmentRequest,
+                                           UpdateAssignmentRequest)
 from app.models.agent import Agent
 from app.models.assignment import Assignment
 from app.models.channel_bot import ChannelBot
 from app.models.group import Group, GroupMember
 from app.models.integration import Integration
 from app.models.user import User
+from fastapi import HTTPException
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -111,9 +108,7 @@ async def _seed(sessions) -> _World:
             "int_private_2": Integration(provider="github", name="Owner GitHub 2", user_id=owner.id),
             "int_private_3": Integration(provider="github", name="Owner GitHub 3", user_id=owner.id),
             "int_member": Integration(provider="github", name="Member GitHub", user_id=member.id),
-            "int_company": Integration(
-                provider="github", name="Company GitHub", user_id=None, is_company_managed=True
-            ),
+            "int_company": Integration(provider="github", name="Company GitHub", user_id=None, is_company_managed=True),
         }
         session.add_all(rows.values())
         await session.flush()
@@ -141,9 +136,7 @@ async def _seed(sessions) -> _World:
         )
         session.add(shared_wf)
         await session.commit()
-        return _World(
-            owner.id, member.id, admin.id, member_agent.id, shared.id, shared_wf.id, ids
-        )
+        return _World(owner.id, member.id, admin.id, member_agent.id, shared.id, shared_wf.id, ids)
 
 
 async def _create_agent(sessions, user_id, channel_config):
@@ -237,9 +230,7 @@ async def test_a_non_admin_cannot_add_a_bot_or_integration_they_cannot_see():
             )
         )
         missing_integration = await _refused(
-            _create_assignment(
-                sessions, w.member, w.member_agent, integration_bindings={"github": [str(uuid.uuid4())]}
-            )
+            _create_assignment(sessions, w.member, w.member_agent, integration_bindings={"github": [str(uuid.uuid4())]})
         )
         await _refused(
             _create_assignment(
@@ -269,19 +260,30 @@ async def test_an_override_naming_a_company_integration_restricted_to_others_is_
             session.add(others)
             await session.flush()
             member_groups = [
-                str(g) for g in (await session.execute(
-                    text("SELECT group_id FROM group_members WHERE user_id = :u"),
-                    {"u": w.member},
-                )).scalars().all()
+                str(g)
+                for g in (
+                    await session.execute(
+                        text("SELECT group_id FROM group_members WHERE user_id = :u"),
+                        {"u": w.member},
+                    )
+                )
+                .scalars()
+                .all()
             ]
             restricted = Integration(
-                provider="confluence", name="Restricted", user_id=None,
-                is_company_managed=True, access_restricted=True,
+                provider="confluence",
+                name="Restricted",
+                user_id=None,
+                is_company_managed=True,
+                access_restricted=True,
                 shared_group_ids=[str(others.id)],
             )
             granted = Integration(
-                provider="jira", name="Granted", user_id=None,
-                is_company_managed=True, access_restricted=True,
+                provider="jira",
+                name="Granted",
+                user_id=None,
+                is_company_managed=True,
+                access_restricted=True,
                 shared_group_ids=member_groups,
             )
             session.add_all([restricted, granted])
@@ -290,13 +292,17 @@ async def test_an_override_naming_a_company_integration_restricted_to_others_is_
 
         refused = await _refused(
             _create_assignment(
-                sessions, w.member, w.member_agent,
+                sessions,
+                w.member,
+                w.member_agent,
                 integration_bindings={"confluence": [restricted_id]},
             )
         )
         await _refused(
             _update_assignment(
-                sessions, w.member, w.shared_assignment,
+                sessions,
+                w.member,
+                w.shared_assignment,
                 integration_bindings={
                     "github": [w.ids["int_private_2"]],
                     "confluence": [restricted_id],
@@ -304,7 +310,9 @@ async def test_an_override_naming_a_company_integration_restricted_to_others_is_
             )
         )
         accepted = await _create_assignment(
-            sessions, w.member, w.member_agent,
+            sessions,
+            w.member,
+            w.member_agent,
             integration_bindings={"jira": [granted_id]},
         )
 
@@ -403,9 +411,7 @@ async def test_owner_and_admin_writes_are_unchanged():
         # The owner binds their own private bot; an admin binds anyone's.
         own = await _create_agent(sessions, w.owner, {"teams": {"channel_bot_id": ids["bot_private"]}})
         assert own.channel_config == {"teams": {"channel_bot_id": ids["bot_private"]}}
-        by_admin = await _create_agent(
-            sessions, w.admin, {"teams": {"channel_bot_id": ids["bot_private"]}}
-        )
+        by_admin = await _create_agent(sessions, w.admin, {"teams": {"channel_bot_id": ids["bot_private"]}})
         assert by_admin.channel_config == {"teams": {"channel_bot_id": ids["bot_private"]}}
 
         wf = await _create_assignment(
@@ -444,21 +450,15 @@ async def test_only_an_admin_turns_on_the_whitelist_bypass_of_an_override():
         w = await _seed(sessions)
         ids = w.ids
         agents_bot = {"teams": {"channel_bot_id": ids["bot_private"], "bypass_whitelist": True}}
-        stored_bot = {
-            "discord": {"channel_bot_id": ids["bot_private_2"], "bypass_whitelist": True}
-        }
+        stored_bot = {"discord": {"channel_bot_id": ids["bot_private_2"], "bypass_whitelist": True}}
 
         # The member turns the flag on for the agent's bot (create) and for the
         # row's bot (update): refused, and the row is left as it was.
-        on_create = await _forbidden(
-            _create_assignment(sessions, w.member, w.shared_agent, channel_config=agents_bot)
-        )
+        on_create = await _forbidden(_create_assignment(sessions, w.member, w.shared_agent, channel_config=agents_bot))
         on_update = await _forbidden(
             _update_assignment(sessions, w.member, w.shared_assignment, channel_config=stored_bot)
         )
-        assert on_create.detail == on_update.detail == (
-            "Only admins can enable bypass_whitelist on a channel."
-        )
+        assert on_create.detail == on_update.detail == ("Only admins can enable bypass_whitelist on a channel.")
         async with sessions() as session:
             row = await session.get(Assignment, w.shared_assignment)
             assert row.channel_config == {"discord": {"channel_bot_id": ids["bot_private_2"]}}
@@ -468,19 +468,13 @@ async def test_only_an_admin_turns_on_the_whitelist_bypass_of_an_override():
             agent = await session.get(Agent, w.shared_agent)
             agent.channel_config = dict(agents_bot)
             await session.commit()
-        admin_wf = await _update_assignment(
-            sessions, w.admin, w.shared_assignment, channel_config=stored_bot
-        )
+        admin_wf = await _update_assignment(sessions, w.admin, w.shared_assignment, channel_config=stored_bot)
         assert admin_wf.channel_config == stored_bot
 
         # The member keeps what is already there: the agent's entry copied into
         # a new override, the row's entry re-saved with another field changed.
-        copied = await _create_assignment(
-            sessions, w.member, w.shared_agent, channel_config=agents_bot
-        )
+        copied = await _create_assignment(sessions, w.member, w.shared_agent, channel_config=agents_bot)
         assert copied.channel_config == agents_bot
         resaved = {"discord": {**stored_bot["discord"], "publish_enabled": True}}
-        kept = await _update_assignment(
-            sessions, w.member, w.shared_assignment, channel_config=resaved
-        )
+        kept = await _update_assignment(sessions, w.member, w.shared_assignment, channel_config=resaved)
         assert kept.channel_config == resaved

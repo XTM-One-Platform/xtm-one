@@ -39,17 +39,9 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal, get_args
 
-from sqlalchemy import String, and_, cast, func, literal, null, or_, select, union_all
-from sqlalchemy.dialects.postgresql import UUID as PG_UUID
-from sqlalchemy.dialects.postgresql import insert as pg_insert
-
-from app.api.v1.helpers import (
-    can_manage,
-    can_view_agent_chats,
-    get_user_agent,
-    get_user_group_ids,
-    run_visible_filter,
-)
+from app.api.v1.helpers import (can_manage, can_view_agent_chats,
+                                get_user_agent, get_user_group_ids,
+                                run_visible_filter)
 from app.core.utils import format_exception_message
 from app.models.agent import Agent
 from app.models.agent_account import AgentAccount, AgentAccountReply
@@ -59,26 +51,25 @@ from app.models.assignment import AssignmentRun
 from app.models.chat import Conversation, Message, MessageFeedback
 from app.models.sub_agent_task import SubAgentTask
 from app.models.user import User
-from app.services.feedback_criteria import (
-    CriterionStatistics,
-    ValidatedScore,
-    aggregate_weighted_score,
-    criterion_statistics,
-    load_criteria,
-    load_scores,
-    normalized_value,
-    rating_weighted_score,
-    replace_scores,
-)
+from app.services.feedback_criteria import (CriterionStatistics,
+                                            ValidatedScore,
+                                            aggregate_weighted_score,
+                                            criterion_statistics,
+                                            load_criteria, load_scores,
+                                            normalized_value,
+                                            rating_weighted_score,
+                                            replace_scores)
+from sqlalchemy import (String, and_, cast, func, literal, null, or_, select,
+                        union_all)
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
-AnnotationTargetType = Literal[
-    "message", "assignment_run", "sub_agent_task", "agent_delegation", "agent_account_reply"
-]
+AnnotationTargetType = Literal["message", "assignment_run", "sub_agent_task", "agent_delegation", "agent_account_reply"]
 ANNOTATION_TARGET_TYPES: tuple[str, ...] = get_args(AnnotationTargetType)
 AnnotationRating = Literal["positive", "negative"]
 
@@ -225,9 +216,7 @@ async def resolve_target(
 
     if target_type == "sub_agent_task":
         agent_id = await db.scalar(
-            select(SubAgentTask.target_agent_id).where(
-                SubAgentTask.id == target_id, SubAgentTask.user_id == user.id
-            )
+            select(SubAgentTask.target_agent_id).where(SubAgentTask.id == target_id, SubAgentTask.user_id == user.id)
         )
         if agent_id is None:
             raise AnnotationTargetNotFoundError(target_type)
@@ -274,9 +263,7 @@ def _own_row(target: AnnotationTarget, user_id: uuid.UUID):
     )
 
 
-async def get_annotation(
-    db: AsyncSession, target: AnnotationTarget, user_id: uuid.UUID
-) -> Annotation | None:
+async def get_annotation(db: AsyncSession, target: AnnotationTarget, user_id: uuid.UUID) -> Annotation | None:
     """*user_id*'s annotation of a stored *target*, if any."""
     result = await db.execute(select(Annotation).where(_own_row(target, user_id)))
     return result.scalar_one_or_none()
@@ -334,9 +321,7 @@ async def upsert_annotation(
     return annotation
 
 
-async def delete_annotation(
-    db: AsyncSession, target: AnnotationTarget, user_id: uuid.UUID
-) -> bool:
+async def delete_annotation(db: AsyncSession, target: AnnotationTarget, user_id: uuid.UUID) -> bool:
     """Delete *user_id*'s annotation of a stored *target*; True when there was one."""
     result = await db.execute(Annotation.__table__.delete().where(_own_row(target, user_id)))
     await db.commit()
@@ -357,9 +342,7 @@ def _target_rows(target: AnnotationTarget):
 
 async def platform_ratings(db: AsyncSession, target: AnnotationTarget) -> dict[str, Annotation]:
     """The platform raters' ratings of a stored *target*, by ``rater_ref``."""
-    result = await db.execute(
-        select(Annotation).where(_target_rows(target), Annotation.rater_ref.is_not(None))
-    )
+    result = await db.execute(select(Annotation).where(_target_rows(target), Annotation.rater_ref.is_not(None)))
     return {row.rater_ref: row for row in result.scalars().all() if row.rater_ref}
 
 
@@ -409,9 +392,7 @@ async def upsert_platform_rating(
     )
 
 
-async def delete_platform_ratings(
-    db: AsyncSession, target: AnnotationTarget, rater_refs: Sequence[str]
-) -> int:
+async def delete_platform_ratings(db: AsyncSession, target: AnnotationTarget, rater_refs: Sequence[str]) -> int:
     """Retract the ratings of *rater_refs* on a stored *target*; how many went. The caller commits."""
     result = await db.execute(
         Annotation.__table__.delete().where(_target_rows(target), Annotation.rater_ref.in_(rater_refs))
@@ -531,9 +512,7 @@ async def openable_entries(
     run_ids = {entry.target_id for entry in entries if entry.target_type == "assignment_run"}
     readable_runs: set[uuid.UUID] = set()
     if run_ids:
-        result = await db.execute(
-            select(AssignmentRun.id).where(AssignmentRun.id.in_(run_ids), *_readable_runs(user))
-        )
+        result = await db.execute(select(AssignmentRun.id).where(AssignmentRun.id.in_(run_ids), *_readable_runs(user)))
         readable_runs = {row[0] for row in result.all()}
     chats_open = False
     if any(entry.target_type == "message" for entry in entries):
@@ -602,9 +581,7 @@ async def list_own_annotations(
     return list((await db.execute(query)).scalars().all())
 
 
-async def target_rating_counts(
-    db: AsyncSession, target: AnnotationTarget
-) -> tuple[int, int]:
+async def target_rating_counts(db: AsyncSession, target: AnnotationTarget) -> tuple[int, int]:
     """``(positive, negative)`` ratings of *target*, all users together."""
     if target.target_type == "message":
         query = (
@@ -738,9 +715,7 @@ async def list_agent_annotations(
         message_feedback_ids=[row.id for row in page if row.target_type == "message"],
     )
     criteria_by_id = (
-        {criterion.id: criterion for criterion in await load_criteria(db, include_disabled=True)}
-        if scores
-        else {}
+        {criterion.id: criterion for criterion in await load_criteria(db, include_disabled=True)} if scores else {}
     )
     entries = [
         AnnotationListEntry(
@@ -862,9 +837,7 @@ def _agent_scores(agent_id: uuid.UUID):
     return union_all(via_messages, via_annotations).subquery()
 
 
-async def summarize_agent_criteria(
-    db: AsyncSession, agent_id: uuid.UUID, *, days: int = 30
-) -> AgentCriteriaSummary:
+async def summarize_agent_criteria(db: AsyncSession, agent_id: uuid.UUID, *, days: int = 30) -> AgentCriteriaSummary:
     """Count, mean and histogram per criterion, and a daily mean over *days*.
 
     Grouped in SQL by criterion and value, so the cost follows the number of
@@ -875,8 +848,9 @@ async def summarize_agent_criteria(
     criteria = await load_criteria(db, include_disabled=True)
     scores = _agent_scores(agent_id)
     grouped = await db.execute(
-        select(scores.c.criterion_id, scores.c.value_numeric, scores.c.value_text, func.count())
-        .group_by(scores.c.criterion_id, scores.c.value_numeric, scores.c.value_text)
+        select(scores.c.criterion_id, scores.c.value_numeric, scores.c.value_text, func.count()).group_by(
+            scores.c.criterion_id, scores.c.value_numeric, scores.c.value_text
+        )
     )
     groups: dict[uuid.UUID, list[tuple[float | None, str | None, int]]] = {}
     for criterion_id, value_numeric, value_text, count in grouped.all():
@@ -978,8 +952,9 @@ async def agents_weighted_score_window(
         .where(Annotation.agent_id.in_(ids), live_target_clause(), *in_window),
     ).subquery()
     grouped = await db.execute(
-        select(scores.c.agent_id, scores.c.criterion_id, scores.c.value_numeric, scores.c.value_text, func.count())
-        .group_by(scores.c.agent_id, scores.c.criterion_id, scores.c.value_numeric, scores.c.value_text)
+        select(
+            scores.c.agent_id, scores.c.criterion_id, scores.c.value_numeric, scores.c.value_text, func.count()
+        ).group_by(scores.c.agent_id, scores.c.criterion_id, scores.c.value_numeric, scores.c.value_text)
     )
     groups: dict[uuid.UUID, dict[uuid.UUID, list[tuple[float | None, str | None, int]]]] = {}
     for agent_id, criterion_id, value_numeric, value_text, count in grouped.all():

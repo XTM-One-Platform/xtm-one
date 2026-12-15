@@ -261,7 +261,8 @@ def apply_errors(
     *move* False (#5643: an unread healthcheck whose cause is the platform's, :data:`NO_READER`) writes
     the lines and leaves the recommendation as written.
     """
-    from app.services.ctem_validation_scenario import _MAX_CONTEXT_CHARS, _keeps_sentence
+    from app.services.ctem_validation_scenario import (_MAX_CONTEXT_CHARS,
+                                                       _keeps_sentence)
     from app.services.decision_ask import full_context, lead_full_context
 
     out = dict(ask)
@@ -362,7 +363,8 @@ async def _scope_like_the_tools(db: AsyncSession, user_id: str, base_url: str, h
     if getattr(headers, "tenant_scope", None) is not None:
         return
     try:
-        from app.integrations.providers.openaev._common import PlatformCapabilities
+        from app.integrations.providers.openaev._common import \
+            PlatformCapabilities
 
         tenant = await _configured_tenant(db, user_id)
         headers.tenant_scope = PlatformCapabilities(base_url, headers, configured_tenant_id=tenant)
@@ -372,11 +374,10 @@ async def _scope_like_the_tools(db: AsyncSession, user_id: str, base_url: str, h
 
 async def _configured_tenant(db: AsyncSession, user_id: str) -> str:
     """The Tenant field of the OpenAEV integration :func:`_user_creds` picks for *user_id*, or ``""``."""
-    from sqlalchemy import case, select
-
     from app.api.v1.helpers import integration_visible_filter
     from app.models.integration import Integration
     from app.services.integration_tools import _get_extra_config_value
+    from sqlalchemy import case, select
 
     found = await db.execute(
         select(Integration.id)

@@ -7,24 +7,18 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-
 from app.models.agent import Agent
-from app.models.agent_copy import (
-    build_agent_copy_kwargs,
-    is_reserved_agent_tag,
-    split_reserved_agent_tags,
-)
+from app.models.agent_copy import (build_agent_copy_kwargs,
+                                   is_reserved_agent_tag,
+                                   split_reserved_agent_tags)
 from app.models.agent_memory_entry import AgentMemoryEntry
 from app.models.intent import IntentBinding
 from app.services import persistent_memory
 from app.services.builtin_tools.intent_bindings import winner_line
-from app.services.intent_binding_writes import (
-    WINNER_RULE,
-    IntentWinner,
-    effective_priority,
-    intent_verticals,
-    rank_bindings,
-)
+from app.services.intent_binding_writes import (WINNER_RULE, IntentWinner,
+                                                effective_priority,
+                                                intent_verticals,
+                                                rank_bindings)
 
 # ── reserved tags ───────────────────────────────────────────────────────────
 

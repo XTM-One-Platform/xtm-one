@@ -36,22 +36,19 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
+from app.models.organization_asset import OrganizationAsset
+from app.models.organization_asset_record import (OrganizationAssetChange,
+                                                  OrganizationAssetGroup,
+                                                  OrganizationAssetGroupMember,
+                                                  OrganizationAssetIdentifier,
+                                                  OrganizationAssetImport,
+                                                  OrganizationAssetRecord,
+                                                  OrganizationPrimaryAssetLink)
+from app.services.inventory import asset_identity as identity
+from app.services.inventory import asset_store as store
 from sqlalchemy import and_, delete, func, or_, select, text, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
-
-from app.models.organization_asset import OrganizationAsset
-from app.models.organization_asset_record import (
-    OrganizationAssetChange,
-    OrganizationAssetGroup,
-    OrganizationAssetGroupMember,
-    OrganizationAssetIdentifier,
-    OrganizationAssetImport,
-    OrganizationAssetRecord,
-    OrganizationPrimaryAssetLink,
-)
-from app.services.inventory import asset_identity as identity
-from app.services.inventory import asset_store as store
 
 #: The most records one closure refreshes; past it the organization is rebuilt whole.
 MAX_CLOSURE = 5000
@@ -146,9 +143,8 @@ def validate_asset(row: Mapping[str, Any]) -> dict[str, Any]:
     from the raw profile row, so the installations and dependency edges of a
     record match a full rebuild.
     """
-    from pydantic import ValidationError
-
     from app.services.organization.profile import AssetEntry
+    from pydantic import ValidationError
 
     data = dict(row)
     software = data.pop("software", None)
@@ -170,9 +166,8 @@ def validate_asset(row: Mapping[str, Any]) -> dict[str, Any]:
 
 def validate_group(row: Mapping[str, Any]) -> dict[str, Any]:
     """*row* as the profile's ``AssetGroupEntry`` would store it (``RecordError`` on a bad field)."""
-    from pydantic import ValidationError
-
     from app.services.organization.profile import AssetGroupEntry
+    from pydantic import ValidationError
 
     try:
         return AssetGroupEntry.model_validate(dict(row)).model_dump(mode="json")
@@ -1112,7 +1107,9 @@ async def delete_records(
     if _hand_delete(origin):
         kept = [r for r in records if not _is_synced_row(r.source, r.external_id)]
         if len(record_ids) == 1 and records and not kept:
-            raise RecordError("this asset record is kept in sync by its source; it goes when its source no longer reports it")
+            raise RecordError(
+                "this asset record is kept in sync by its source; it goes when its source no longer reports it"
+            )
         records = kept
     return await _remove(db, organization_id, records, origin=origin, actor=actor)
 
@@ -1433,7 +1430,9 @@ async def delete_group(
         raise StaleRowError(f"the asset group changed since version {if_match} (now {group.row_version})")
     if _hand_delete(origin) and _is_synced_row(group.source, group.external_id):
         # A person's delete (#1729) never removes a group a platform sync owns: it would come back on the next sync.
-        raise RecordError("this asset group is kept in sync by its source; it goes when its source no longer reports it")
+        raise RecordError(
+            "this asset group is kept in sync by its source; it goes when its source no longer reports it"
+        )
     members = list(
         (
             await db.execute(

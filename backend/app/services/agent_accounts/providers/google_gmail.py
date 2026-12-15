@@ -53,25 +53,23 @@ from email.message import EmailMessage
 from email.utils import getaddresses, parseaddr
 from typing import Any
 
-from bs4 import BeautifulSoup
-
 from app.core.egress import egress_route
 from app.services import mail_send_guard
-from app.services.agent_accounts.events import AccountEvent, AccountIdentity, ContextMessage
-from app.services.agent_accounts.providers import (
-    AccountProvider,
-    AccountSignature,
-    CreatedSubscription,
-    DesiredSubscription,
-    DuplicateReplyError,
-    InboundNotification,
-    MessageMark,
-    ProviderCapabilities,
-    ProviderError,
-    ProviderSession,
-)
+from app.services.agent_accounts.events import (AccountEvent, AccountIdentity,
+                                                ContextMessage)
+from app.services.agent_accounts.providers import (AccountProvider,
+                                                   AccountSignature,
+                                                   CreatedSubscription,
+                                                   DesiredSubscription,
+                                                   DuplicateReplyError,
+                                                   InboundNotification,
+                                                   MessageMark,
+                                                   ProviderCapabilities,
+                                                   ProviderError,
+                                                   ProviderSession)
 from app.services.agent_accounts.rules import ListeningPlan
 from app.services.email_signatures import text_to_html
+from bs4 import BeautifulSoup
 
 logger = logging.getLogger(__name__)
 
@@ -127,11 +125,10 @@ async def verified_push_signer(authorization: str, audience: str) -> str:
     one naming no subscription.
     """
     import jwt
-    from jwt import PyJWKClientError
-
     from app.a2a.google_federation import google_jwks_url
     from app.core.jwks import resolve_signing_key
     from app.core.security import JWT_CLOCK_SKEW_LEEWAY
+    from jwt import PyJWKClientError
 
     scheme, _, token = (authorization or "").partition(" ")
     if scheme.lower() != "bearer" or not token.strip():

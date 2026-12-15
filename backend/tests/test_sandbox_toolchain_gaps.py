@@ -3,7 +3,8 @@
 from pathlib import Path
 
 from app.services.sandbox_workspace import checks
-from app.services.sandbox_workspace.detect import RUST_FORMAT_GLOBS, Detection, detect
+from app.services.sandbox_workspace.detect import (RUST_FORMAT_GLOBS,
+                                                   Detection, detect)
 
 CHECKS_TOML = Path(__file__).resolve().parents[2] / ".xtm-one" / "checks.toml"
 

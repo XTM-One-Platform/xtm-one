@@ -13,18 +13,14 @@ from __future__ import annotations
 
 import json
 
-from fastapi import APIRouter, HTTPException, Request, Response, status
-
 from app.core.http_body import read_bounded_body
 from app.core.rate_limit import enforce_rate_limit
-from app.services.csp_reports import (
-    CSP_REPORT_RATE_LIMIT,
-    CSP_REPORT_RATE_WINDOW_SECONDS,
-    MAX_REPORT_BODY_BYTES,
-    REPORT_CONTENT_TYPES,
-    parse_reports,
-    record_reports,
-)
+from app.services.csp_reports import (CSP_REPORT_RATE_LIMIT,
+                                      CSP_REPORT_RATE_WINDOW_SECONDS,
+                                      MAX_REPORT_BODY_BYTES,
+                                      REPORT_CONTENT_TYPES, parse_reports,
+                                      record_reports)
+from fastapi import APIRouter, HTTPException, Request, Response, status
 
 router = APIRouter()
 

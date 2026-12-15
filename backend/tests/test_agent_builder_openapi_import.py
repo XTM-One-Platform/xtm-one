@@ -14,10 +14,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-import pytest
-
 import app.core.database as database
 import app.services.builtin_tools as builtin_tools_module
+import pytest
 from app.core.security import decrypt_json
 from app.llm.base import FileRef
 from app.models.integration import Integration
@@ -86,9 +85,7 @@ def env(monkeypatch):
     async def _platform_settings(_db):
         return SimpleNamespace(disabled_integration_providers=list(state.disabled))
 
-    monkeypatch.setattr(
-        "app.api.v1.platform_settings_helpers.get_platform_settings", _platform_settings
-    )
+    monkeypatch.setattr("app.api.v1.platform_settings_helpers.get_platform_settings", _platform_settings)
 
     async def _rate_limit(request, name, **kwargs):
         state.rate_limited.append((request, name, kwargs.get("bucket")))
@@ -104,9 +101,7 @@ def env(monkeypatch):
 
 
 async def _call(executor, tool_name, /, **arguments):
-    return await executor.execute_tool(
-        ToolCall(id=str(uuid.uuid4()), name=tool_name, arguments=arguments)
-    )
+    return await executor.execute_tool(ToolCall(id=str(uuid.uuid4()), name=tool_name, arguments=arguments))
 
 
 def _created(env) -> tuple[Integration, IntegrationOpenAPISpec]:
@@ -121,8 +116,17 @@ def test_both_tools_declare_the_openapi_argument():
     by_name = {t.name: t for t in tools}
     for name in ("create_integration", "update_integration"):
         props = by_name[name].input_schema["properties"]["openapi"]["properties"]
-        assert {"url", "content", "archive", "file_id", "selected_operations", "auth_option",
-                "tool_prefix", "tool_overrides", "filename"} <= set(props)
+        assert {
+            "url",
+            "content",
+            "archive",
+            "file_id",
+            "selected_operations",
+            "auth_option",
+            "tool_prefix",
+            "tool_overrides",
+            "filename",
+        } <= set(props)
 
 
 @pytest.mark.asyncio
@@ -226,9 +230,7 @@ async def test_openapi_needs_its_spec_and_its_provider(env):
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
     missing = await _call(executor, "create_integration", provider="openapi", name="X")
     assert "needs its spec" in missing.content
-    wrong = await _call(
-        executor, "create_integration", provider="github", name="X", openapi={"content": PETSTORE_V3}
-    )
+    wrong = await _call(executor, "create_integration", provider="github", name="X", openapi={"content": PETSTORE_V3})
     assert "needs provider 'openapi'" in wrong.content
     assert not env.sessions
 
@@ -346,7 +348,10 @@ def _spec_less(extra: dict | None) -> Integration:
     from app.core.security import encrypt_value
 
     integration = Integration(
-        provider="openapi", auth_type="api_key", name="Legacy", status="connected",
+        provider="openapi",
+        auth_type="api_key",
+        name="Legacy",
+        status="connected",
         api_key_enc=encrypt_value("kept-key"),
     )
     integration.id = uuid.uuid4()
@@ -402,8 +407,14 @@ async def test_a_first_spec_without_any_base_url_is_refused(env, monkeypatch):
 @pytest.mark.asyncio
 async def test_update_refuses_a_spec_for_another_provider(env, monkeypatch):
     integration = SimpleNamespace(
-        id=uuid.uuid4(), name="Acme", provider="github", auth_type="api_key",
-        is_builtin=False, extra_config_enc=None, authorize_url=None, token_url=None,
+        id=uuid.uuid4(),
+        name="Acme",
+        provider="github",
+        auth_type="api_key",
+        is_builtin=False,
+        extra_config_enc=None,
+        authorize_url=None,
+        token_url=None,
     )
     _stub_manageable(monkeypatch, integration)
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))

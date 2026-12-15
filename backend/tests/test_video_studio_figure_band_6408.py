@@ -16,15 +16,13 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-
 from app.services.video_studio import figure_fit, figures
-from app.services.video_studio.compositor_page import (
-    CAPTION_EDGE_OFFSET,
-    CAPTION_FONT_PX,
-    CAPTION_LINE_HEIGHT,
-    CAPTION_PADDING_PX,
-)
-from app.services.video_studio.spec import parse_video_spec, validate_video_spec
+from app.services.video_studio.compositor_page import (CAPTION_EDGE_OFFSET,
+                                                       CAPTION_FONT_PX,
+                                                       CAPTION_LINE_HEIGHT,
+                                                       CAPTION_PADDING_PX)
+from app.services.video_studio.spec import (parse_video_spec,
+                                            validate_video_spec)
 
 FRAME = (1920, 1080)
 FIGURE = (0.0, 0.0, 1700.0, 650.0)
@@ -32,7 +30,13 @@ FLOW = {"type": "process_flow", "steps": [{"title": "Collect"}, {"title": "Enric
 
 
 def _band(**captions) -> dict:
-    scene = {"id": "loop", "type": "figure", "block_spec": FLOW, "camera": "still", "narration": "We collect, we enrich, we act."}
+    scene = {
+        "id": "loop",
+        "type": "figure",
+        "block_spec": FLOW,
+        "camera": "still",
+        "narration": "We collect, we enrich, we act.",
+    }
     spec = parse_video_spec(validate_video_spec({"title": "Brand film", "captions": captions, "scenes": [scene]}))
     return figures.caption_safe_area(spec, spec.scenes[0], FRAME[1])
 
@@ -67,8 +71,13 @@ def test_captions_at_the_top_mirror_the_band_and_a_silent_scene_is_centred_on_th
 
 def test_the_save_line_says_where_the_figure_spans():
     safe = _band(style="pill")
-    scene = SimpleNamespace(id="loop", build="sequence", camera="still", reveal="even", dwell=1.0, motion="drift", perspective="flat")
-    described = {"steps": [{"labels": ["Whole"], "box": {"x": 0, "y": 0, "w": 1700, "h": 650}, "settle": 0.6}], "figure": {"x": 0, "y": 0, "w": 1700, "h": 650}}
+    scene = SimpleNamespace(
+        id="loop", build="sequence", camera="still", reveal="even", dwell=1.0, motion="drift", perspective="flat"
+    )
+    described = {
+        "steps": [{"labels": ["Whole"], "box": {"x": 0, "y": 0, "w": 1700, "h": 650}, "settle": 0.6}],
+        "figure": {"x": 0, "y": 0, "w": 1700, "h": 650},
+    }
     fit = figures.plan_fit(described, [0.35], scene=scene, kind="process_flow", length=8.0, safe=safe, viewport=FRAME)
     assert fit is not None
     _x0, top, _x1, bottom = figure_fit.drawn_box(FIGURE, FRAME, safe, 1.0, None)

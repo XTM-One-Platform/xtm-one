@@ -18,16 +18,15 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 import app.models  # noqa: F401 — registers every mapper
+import pytest
 from app.core.config import settings
 from app.models.knowledge_base import KnowledgeDocument
 from app.models.user import User
 from app.models.workset import Workset, WorksetItem
 from app.services.workset import add_item, resolve_workset
 from app.services.workset_read import coverage_of, progress_of
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

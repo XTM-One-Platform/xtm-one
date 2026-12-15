@@ -13,7 +13,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-
 import tests.test_assignment_stale_reference as harness
 from app.tools.base import HumanInputRequestedError
 from tests.agentic_gate_stub import stub_agentic_gate
@@ -31,10 +30,9 @@ def _agentic_ai_available(monkeypatch):
 
 def _is_run_status_read(stmt) -> bool:
     descriptions = getattr(stmt, "column_descriptions", None) or []
-    return (
-        [d.get("name") for d in descriptions] == ["status", "trigger_context"]
-        and getattr(descriptions[0].get("entity"), "__tablename__", None) == "assignment_runs"
-    )
+    return [d.get("name") for d in descriptions] == ["status", "trigger_context"] and getattr(
+        descriptions[0].get("entity"), "__tablename__", None
+    ) == "assignment_runs"
 
 
 def _status_session(
@@ -96,9 +94,7 @@ async def test_a_failure_does_not_overwrite_the_ending_of_the_attempt_that_repla
     def _boom():
         raise RuntimeError("provider exploded")
 
-    run, _session, mocks = await harness._drive_run(
-        monkeypatch, report_integration_id=None, on_loop=_boom
-    )
+    run, _session, mocks = await harness._drive_run(monkeypatch, report_integration_id=None, on_loop=_boom)
 
     assert run.status != "failed"
     assert run.error is None
@@ -117,9 +113,7 @@ async def test_a_run_the_dead_letter_failed_is_not_paused_for_a_human(monkeypatc
     def _ask():
         raise HumanInputRequestedError("Approve?", "call-1", [])
 
-    _run, session, _mocks = await harness._drive_run(
-        monkeypatch, report_integration_id=None, on_loop=_ask
-    )
+    _run, session, _mocks = await harness._drive_run(monkeypatch, report_integration_id=None, on_loop=_ask)
 
     notify.assert_not_awaited()
     assert session.commits == 1  # the "running" commit, never the pause
@@ -139,9 +133,7 @@ async def test_a_run_another_attempt_paused_is_neither_paused_again_nor_complete
     def _ask():
         raise HumanInputRequestedError("Approve again?", "call-2", [])
 
-    run, session, _mocks = await harness._drive_run(
-        monkeypatch, report_integration_id=None, on_loop=_ask
-    )
+    run, session, _mocks = await harness._drive_run(monkeypatch, report_integration_id=None, on_loop=_ask)
     notify.assert_not_awaited()
     assert session.commits == 1  # the "running" commit, never a second pause
 
@@ -184,9 +176,7 @@ async def test_a_failure_after_this_attempt_paused_the_run_is_recorded_as_before
     def _ask():
         raise HumanInputRequestedError("Approve?", "call-1", [])
 
-    run, _session, _mocks = await harness._drive_run(
-        _KeepCleanup(), report_integration_id=None, on_loop=_ask
-    )
+    run, _session, _mocks = await harness._drive_run(_KeepCleanup(), report_integration_id=None, on_loop=_ask)
 
     assert len(calls) == 1, "not asked again after its own pause"
     assert run.status == "failed"
@@ -198,7 +188,8 @@ async def test_an_attempt_a_rerun_replaced_writes_no_ending(monkeypatch, fails):
     """Attempt 1 finishes, or fails, while attempt 2 - the one the engine runs
     the run with now - is still running: the run ends as attempt 2 ends."""
     from app.services.attempt_charges import QUOTA_ATTEMPT_FENCE_KEY
-    from app.services.event_bus import ASSIGNMENT_RUN_COMPLETED, ASSIGNMENT_RUN_FAILED
+    from app.services.event_bus import (ASSIGNMENT_RUN_COMPLETED,
+                                        ASSIGNMENT_RUN_FAILED)
 
     monkeypatch.setattr(
         harness,
@@ -229,9 +220,7 @@ async def test_the_attempt_the_fence_names_ends_the_run(monkeypatch):
         _status_session("running", {"type": "schedule", QUOTA_ATTEMPT_FENCE_KEY: [0, 2]}),
     )
 
-    run, _session, _mocks = await harness._drive_run(
-        monkeypatch, report_integration_id=None, attempt=2
-    )
+    run, _session, _mocks = await harness._drive_run(monkeypatch, report_integration_id=None, attempt=2)
 
     assert run.status == "completed", run.error
 
@@ -299,9 +288,7 @@ async def test_an_unreadable_status_raises_instead_of_writing_an_ending(monkeypa
 
     objects = harness._engine_objects()
     with pytest.raises(RuntimeError, match="connection reset"):
-        await harness._drive_run(
-            monkeypatch, report_integration_id=None, engine_objects=objects
-        )
+        await harness._drive_run(monkeypatch, report_integration_id=None, engine_objects=objects)
 
     run = objects[0]
     assert run.status == "running", "neither completed nor failed"
@@ -318,9 +305,7 @@ async def test_a_run_ended_before_its_rerun_started_is_left_alone(monkeypatch, s
     session_cls = _status_session("running", at_start=(status, None))
     monkeypatch.setattr(harness, "_EngineSession", session_cls)
 
-    _run, session, mocks = await harness._drive_run(
-        monkeypatch, report_integration_id=None, attempt=2
-    )
+    _run, session, mocks = await harness._drive_run(monkeypatch, report_integration_id=None, attempt=2)
 
     assert session.commits == 1, "its place on the run, never the running commit"
     assert _events(mocks) == []
@@ -333,13 +318,9 @@ async def test_an_attempt_replaced_before_it_started_does_nothing(monkeypatch):
     from app.services.attempt_charges import QUOTA_ATTEMPT_FENCE_KEY
 
     fenced = {"type": "schedule", QUOTA_ATTEMPT_FENCE_KEY: [0, 3]}
-    monkeypatch.setattr(
-        harness, "_EngineSession", _status_session("running", fenced, at_start=("running", fenced))
-    )
+    monkeypatch.setattr(harness, "_EngineSession", _status_session("running", fenced, at_start=("running", fenced)))
 
-    _run, session, mocks = await harness._drive_run(
-        monkeypatch, report_integration_id=None, attempt=2
-    )
+    _run, session, mocks = await harness._drive_run(monkeypatch, report_integration_id=None, attempt=2)
 
     assert session.commits == 1, "its (older) place only, never the running commit"
     assert _events(mocks) == []
@@ -356,9 +337,7 @@ async def test_a_resume_starts_from_its_pause(monkeypatch):
         _status_session("running", at_start=("awaiting_human", None)),
     )
 
-    run, _session, mocks = await harness._drive_run(
-        monkeypatch, report_integration_id=None, attempt=2
-    )
+    run, _session, mocks = await harness._drive_run(monkeypatch, report_integration_id=None, attempt=2)
 
     assert run.status == "completed", run.error
     assert ASSIGNMENT_RUN_COMPLETED in _events(mocks)
@@ -414,9 +393,7 @@ async def _run_task(*, reread, run_side_effect, failure_row=None, attempt=None):
     from app.services.sub_agent import _execute_sub_agent_task
 
     db = MagicMock()
-    db.execute = AsyncMock(
-        side_effect=[_result(_task("running")), _groups(), _result(_agent()), _result(reread)]
-    )
+    db.execute = AsyncMock(side_effect=[_result(_task("running")), _groups(), _result(_agent()), _result(reread)])
     db.commit = AsyncMock()
     sessions = [db]
     if failure_row is not None:
@@ -511,7 +488,8 @@ async def test_an_exception_does_not_rewrite_the_dead_letter_error():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("status", ["completed", "failed", "cancelled", "incomplete"])
 async def test_a_stale_attempts_files_never_replace_those_of_the_ending_that_stands(status):
-    from app.services.sub_agent_files import RESULT_FILE_IDS_KEY, write_task_result_file_ids
+    from app.services.sub_agent_files import (RESULT_FILE_IDS_KEY,
+                                              write_task_result_file_ids)
 
     winner = str(uuid.uuid4())
     row = SimpleNamespace(status=status, metadata_json={RESULT_FILE_IDS_KEY: [winner]})
@@ -545,16 +523,12 @@ async def test_a_task_attempt_a_rerun_replaced_writes_no_result():
 
 @pytest.mark.asyncio
 async def test_a_replaced_attempts_files_never_replace_those_of_the_rerun():
-    from app.services.sub_agent_files import (
-        RESULT_FILE_IDS_KEY,
-        TASK_ATTEMPT_KEY,
-        write_task_result_file_ids,
-    )
+    from app.services.sub_agent_files import (RESULT_FILE_IDS_KEY,
+                                              TASK_ATTEMPT_KEY,
+                                              write_task_result_file_ids)
 
     rerun, stale, more = (str(uuid.uuid4()) for _ in range(3))
-    row = SimpleNamespace(
-        status="running", metadata_json={TASK_ATTEMPT_KEY: 2, RESULT_FILE_IDS_KEY: [rerun]}
-    )
+    row = SimpleNamespace(status="running", metadata_json={TASK_ATTEMPT_KEY: 2, RESULT_FILE_IDS_KEY: [rerun]})
     db = MagicMock()
     db.execute = AsyncMock(return_value=_result(row))
     db.commit = AsyncMock()
@@ -580,7 +554,8 @@ def test_a_rerun_records_its_attempt_on_the_task_as_it_starts():
 
 @pytest.mark.asyncio
 async def test_a_running_task_still_records_its_files_as_they_land():
-    from app.services.sub_agent_files import RESULT_FILE_IDS_KEY, write_task_result_file_ids
+    from app.services.sub_agent_files import (RESULT_FILE_IDS_KEY,
+                                              write_task_result_file_ids)
 
     fid = str(uuid.uuid4())
     row = SimpleNamespace(status="running", metadata_json={})

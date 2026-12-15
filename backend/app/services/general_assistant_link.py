@@ -44,11 +44,10 @@ import uuid
 from collections.abc import Iterable
 from typing import Any
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.agent import Agent
 from app.models.general_assistant_config import GeneralAssistantConfig
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 #: The web chat's own conversations: one created there without an agent
 #: keeps the General Assistant.
@@ -75,9 +74,7 @@ async def general_assistant_stand_in(db: AsyncSession) -> Agent | None:
     """
     agent = (
         await db.execute(
-            select(Agent)
-            .join(GeneralAssistantConfig, GeneralAssistantConfig.linked_agent_id == Agent.id)
-            .limit(1)
+            select(Agent).join(GeneralAssistantConfig, GeneralAssistantConfig.linked_agent_id == Agent.id).limit(1)
         )
     ).scalar_one_or_none()
     if agent is None or stand_in_refusal(agent) is not None:
@@ -148,9 +145,7 @@ async def conversation_stand_ins(db: AsyncSession, conversations: Iterable[Any])
     :func:`may_chat_with` answers yes for each of them, and the page asks
     nobody on their own (the conversation list stays batched).
     """
-    following = [
-        c for c in conversations if c.user_id is not None and follows_the_link(c.agent_id, c.channel)
-    ]
+    following = [c for c in conversations if c.user_id is not None and follows_the_link(c.agent_id, c.channel)]
     if not following:
         return {}
     agent = await general_assistant_stand_in(db)

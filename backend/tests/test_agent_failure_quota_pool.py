@@ -19,37 +19,29 @@ import uuid
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock
 
-import pytest
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import padding, rsa
-
 import app.api.v1.extension as extension_mod
 import app.services.agent_chat as agent_chat_mod
 import app.services.agent_failure_pool as pool_mod
 import app.services.assignment_engine as assignment_engine_mod
 import app.services.support_codes as support_codes_mod
+import pytest
 from app.llm.router import is_provider_unavailable_error
 from app.services import quota as quota_module
-from app.services.agent_failure_pool import (
-    POOL_RECHARGE_KIND,
-    SUPPORT_CODE_PREFIX,
-    SupportCodeError,
-    _window_from_anchor,
-    resolve_pool_window,
-    verify_support_code,
-)
-from app.services.quota import (
-    _current_period_key,
-    _failure_pool_key,
-    _free_refund_key,
-    _global_usage_key,
-    _usage_key,
-    agent_failure_pool_size,
-    increment_agentic_usage,
-    refund_agentic_usage_by_receipt,
-    refund_agentic_usage_for_failure,
-    refund_agentic_usage_for_provider_outage,
-)
+from app.services.agent_failure_pool import (POOL_RECHARGE_KIND,
+                                             SUPPORT_CODE_PREFIX,
+                                             SupportCodeError,
+                                             _window_from_anchor,
+                                             resolve_pool_window,
+                                             verify_support_code)
+from app.services.quota import (_current_period_key, _failure_pool_key,
+                                _free_refund_key, _global_usage_key,
+                                _usage_key, agent_failure_pool_size,
+                                increment_agentic_usage,
+                                refund_agentic_usage_by_receipt,
+                                refund_agentic_usage_for_failure,
+                                refund_agentic_usage_for_provider_outage)
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from tests.quota_redis_scripts import RedisHashes, run_quota_script
 
 
@@ -98,9 +90,7 @@ class _FakeRedis(RedisHashes):
 
 
 def _enable(monkeypatch, pool: int = 3) -> None:
-    monkeypatch.setattr(
-        quota_module.settings, "agent_failure_quota_refund_enabled", True
-    )
+    monkeypatch.setattr(quota_module.settings, "agent_failure_quota_refund_enabled", True)
     monkeypatch.setattr(quota_module.settings, "agent_failure_quota_pool", pool)
 
 
@@ -129,9 +119,7 @@ def _fake_redis(monkeypatch) -> _FakeRedis:
 
 def test_pool_size_zero_when_disabled(monkeypatch):
     """The flag is the master switch: a sized pool with the flag off is off."""
-    monkeypatch.setattr(
-        quota_module.settings, "agent_failure_quota_refund_enabled", False
-    )
+    monkeypatch.setattr(quota_module.settings, "agent_failure_quota_refund_enabled", False)
     monkeypatch.setattr(quota_module.settings, "agent_failure_quota_pool", 3)
     assert agent_failure_pool_size() == 0
 
@@ -145,9 +133,7 @@ def test_pool_size_never_negative(monkeypatch):
 async def test_disabled_feature_keeps_the_charge(monkeypatch):
     """With the flag off, a failed run spends its action like a successful one."""
     redis = _fake_redis(monkeypatch)
-    monkeypatch.setattr(
-        quota_module.settings, "agent_failure_quota_refund_enabled", False
-    )
+    monkeypatch.setattr(quota_module.settings, "agent_failure_quota_refund_enabled", False)
     user_id, agent_id = uuid.uuid4(), uuid.uuid4()
 
     await increment_agentic_usage(user_id, agent_id=agent_id)
@@ -307,9 +293,7 @@ def test_every_failed_chat_turn_path_refunds():
     the failure pool — otherwise a context overflow refunds but an HTTP 413
     silently doesn't."""
     lines = _CHAT_SRC.splitlines()
-    fail_lines = [
-        i for i, ln in enumerate(lines) if "await _fail_chat_parent_run(" in ln
-    ]
+    fail_lines = [i for i, ln in enumerate(lines) if "await _fail_chat_parent_run(" in ln]
     assert fail_lines, "the chat failure paths moved — re-pin this test"
     for i in fail_lines:
         # A comment explaining WHICH budget pays can sit between the two calls,
@@ -463,9 +447,9 @@ async def test_lost_redis_counter_is_rebuilt_from_the_durable_row(monkeypatch):
     _enable(monkeypatch, pool=3)
     monkeypatch.setattr(
         "app.services.agent_failure_pool.resolve_pool_window",
-        AsyncMock(return_value=_window_from_anchor(
-            datetime(2026, 1, 1, tzinfo=UTC), datetime(2026, 8, 25, tzinfo=UTC), "x"
-        )),
+        AsyncMock(
+            return_value=_window_from_anchor(datetime(2026, 1, 1, tzinfo=UTC), datetime(2026, 8, 25, tzinfo=UTC), "x")
+        ),
     )
     user_id, agent_id = uuid.uuid4(), uuid.uuid4()
     db = _BaselineDB(3)  # three failures already forgiven, per the DB
@@ -501,9 +485,9 @@ def _cold_claim_env(monkeypatch) -> _FakeRedis:
     monkeypatch.setattr(quota_module, "_POOL_CLEAR_POLL_SECONDS", 0.001)
     monkeypatch.setattr(
         "app.services.agent_failure_pool.resolve_pool_window",
-        AsyncMock(return_value=_window_from_anchor(
-            datetime(2026, 1, 1, tzinfo=UTC), datetime(2026, 8, 25, tzinfo=UTC), "x"
-        )),
+        AsyncMock(
+            return_value=_window_from_anchor(datetime(2026, 1, 1, tzinfo=UTC), datetime(2026, 8, 25, tzinfo=UTC), "x")
+        ),
     )
     monkeypatch.setattr(
         quota_module,
@@ -526,7 +510,13 @@ async def test_a_cold_claim_waits_out_a_pool_clear_that_rolls_back(monkeypatch):
 
     report: dict = {}
     granted = await quota_module._claim_failure_pool_slot_and_refund(
-        redis, user_id, agent_id, db, "monthly", 3, "reset rolled back",
+        redis,
+        user_id,
+        agent_id,
+        db,
+        "monthly",
+        3,
+        "reset rolled back",
         outcome_out=report,
     )
 
@@ -570,9 +560,7 @@ async def test_a_lost_free_counter_keeps_counting_from_its_durable_row(monkeypat
     assert redis.store[free_key] == 6
     assert db.queries == 1
     assert [set(lock) for lock in db.locks] == [{"ns", "user"}]
-    tally = quota_module._refund_cause_key(
-        quota_module._FREE_REFUND_USAGE_TYPE, "2026-01-01", user_id
-    )
+    tally = quota_module._refund_cause_key(quota_module._FREE_REFUND_USAGE_TYPE, "2026-01-01", user_id)
     assert redis.hashes[tally] == {"provider_unreachable": 1}
 
 
@@ -609,7 +597,13 @@ async def test_a_cold_claim_does_not_guess_past_a_stuck_pool_clear(monkeypatch):
 
     report: dict = {}
     granted = await quota_module._claim_failure_pool_slot_and_refund(
-        redis, user_id, agent_id, db, "monthly", 3, "stuck clear",
+        redis,
+        user_id,
+        agent_id,
+        db,
+        "monthly",
+        3,
+        "stuck clear",
         outcome_out=report,
     )
 
@@ -626,9 +620,11 @@ async def test_a_cold_claim_does_not_guess_past_a_stuck_pool_clear(monkeypatch):
 
 def _keypair():
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    public_pem = key.public_key().public_bytes(
-        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
-    ).decode()
+    public_pem = (
+        key.public_key()
+        .public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+        .decode()
+    )
     return key, public_pem
 
 
@@ -819,9 +815,7 @@ async def test_provider_outage_is_credited_back_for_free(monkeypatch):
     user_id, agent_id = uuid.uuid4(), uuid.uuid4()
 
     await increment_agentic_usage(user_id, agent_id=agent_id)
-    assert (
-        await refund_agentic_usage_for_provider_outage(user_id, agent_id) is True
-    )
+    assert await refund_agentic_usage_for_provider_outage(user_id, agent_id) is True
 
     period_key = _current_period_key("monthly")
     window_key = await _window_key()
@@ -841,9 +835,7 @@ async def test_provider_outages_are_not_bounded_by_the_pool(monkeypatch):
 
     for _ in range(10):
         await increment_agentic_usage(user_id, agent_id=agent_id)
-        assert (
-            await refund_agentic_usage_for_provider_outage(user_id, agent_id) is True
-        )
+        assert await refund_agentic_usage_for_provider_outage(user_id, agent_id) is True
 
     period_key = _current_period_key("monthly")
     window_key = await _window_key()
@@ -860,15 +852,11 @@ async def test_free_credit_back_works_with_the_feature_disabled(monkeypatch):
     """The free path is not gated on AGENT_FAILURE_QUOTA_REFUND_ENABLED: that
     flag sizes the *pool*, and an unreachable provider is not a pool question."""
     redis = _fake_redis(monkeypatch)
-    monkeypatch.setattr(
-        quota_module.settings, "agent_failure_quota_refund_enabled", False
-    )
+    monkeypatch.setattr(quota_module.settings, "agent_failure_quota_refund_enabled", False)
     user_id, agent_id = uuid.uuid4(), uuid.uuid4()
 
     await increment_agentic_usage(user_id, agent_id=agent_id)
-    assert (
-        await refund_agentic_usage_for_provider_outage(user_id, agent_id) is True
-    )
+    assert await refund_agentic_usage_for_provider_outage(user_id, agent_id) is True
 
     period_key = _current_period_key("monthly")
     assert redis.store[_usage_key(user_id, "agentic", None, period_key)] == 0
@@ -881,10 +869,7 @@ async def test_free_credit_back_never_raises(monkeypatch):
         "redis_client",
         AsyncMock(side_effect=RuntimeError("redis unreachable")),
     )
-    assert (
-        await refund_agentic_usage_for_provider_outage(uuid.uuid4(), uuid.uuid4())
-        is False
-    )
+    assert await refund_agentic_usage_for_provider_outage(uuid.uuid4(), uuid.uuid4()) is False
 
 
 async def test_free_tally_is_a_separate_usage_type(monkeypatch):
@@ -949,9 +934,7 @@ def test_exhausted_failover_chain_is_classified_on_its_last_failure():
     outage = AllProvidersFailedError(
         [("anthropic", Exception("Overloaded")), ("openai", Exception("Connection error."))]
     )
-    size = AllProvidersFailedError(
-        [("anthropic", Exception("Overloaded")), ("openai", Exception("request_too_large"))]
-    )
+    size = AllProvidersFailedError([("anthropic", Exception("Overloaded")), ("openai", Exception("request_too_large"))])
     throttled = AllProvidersFailedError([("anthropic", Exception("rate limit"))])
 
     assert is_provider_unavailable_error(outage) is True
@@ -986,9 +969,7 @@ def test_llm_resolution_failure_is_a_counted_free_credit():
     nothing — the admin card would show an unexplained gap."""
     assert "LLM resolution failure" in _CHAT_SRC
     resolution_at = _CHAT_SRC.index("LLM resolution failure")
-    free_at = _CHAT_SRC.rindex(
-        "refund_agentic_usage_for_provider_outage", 0, resolution_at
-    )
+    free_at = _CHAT_SRC.rindex("refund_agentic_usage_for_provider_outage", 0, resolution_at)
     assert free_at < resolution_at
 
 
@@ -1028,9 +1009,7 @@ def test_metering_is_recorded_durably_on_the_run():
 
     src = inspect.getsource(assignment_engine_mod.execute_assignment_run)
     assert "await claim_charge_record(" in src
-    context = attempt_charges.with_recorded_charge(
-        {"type": "schedule"}, charge_id="c1", user_id=None
-    )
+    context = attempt_charges.with_recorded_charge({"type": "schedule"}, charge_id="c1", user_id=None)
     assert context == {
         "type": "schedule",
         "quota_metered": True,
@@ -1038,9 +1017,7 @@ def test_metering_is_recorded_durably_on_the_run():
         "quota_metered_charge": "c1",
     }
     # Reassigned, not mutated: SQLAlchemy does not track in-place JSON writes.
-    assert "run.trigger_context = with_recorded_charge(" in inspect.getsource(
-        attempt_charges.claim_charge_record
-    )
+    assert "run.trigger_context = with_recorded_charge(" in inspect.getsource(attempt_charges.claim_charge_record)
 
 
 def test_abandoned_run_is_credited_back_for_free():
@@ -1064,9 +1041,7 @@ def test_abandoned_run_credit_is_gated_on_the_durable_charge():
     gate_at = src.index("charge = recorded_charge(run.trigger_context)")
     refund_at = src.index("refund_agentic_usage_for_provider_outage(")
     assert gate_at < refund_at
-    assert "context.get(QUOTA_METERED_KEY)" in inspect.getsource(
-        attempt_charges.recorded_charge
-    )
+    assert "context.get(QUOTA_METERED_KEY)" in inspect.getsource(attempt_charges.recorded_charge)
 
 
 def test_dead_letter_never_credits_an_already_terminal_run():
@@ -1153,9 +1128,7 @@ async def test_a_charge_writes_a_receipt_only_when_asked(monkeypatch):
     await increment_agentic_usage(user_id, agent_id=agent_id)
     assert not [k for k in redis.store if k.startswith("quota:receipt:")]
 
-    await increment_agentic_usage(
-        user_id, agent_id=agent_id, receipt_token="sub_agent_task:abc"
-    )
+    await increment_agentic_usage(user_id, agent_id=agent_id, receipt_token="sub_agent_task:abc")
     assert redis.store["quota:receipt:sub_agent_task:abc"]
 
 
@@ -1164,9 +1137,7 @@ async def test_receipt_credits_the_action_back_for_free(monkeypatch):
     _enable(monkeypatch, pool=3)
     user_id, agent_id = uuid.uuid4(), uuid.uuid4()
 
-    await increment_agentic_usage(
-        user_id, agent_id=agent_id, receipt_token="sub_agent_task:t1"
-    )
+    await increment_agentic_usage(user_id, agent_id=agent_id, receipt_token="sub_agent_task:t1")
     period_key = _current_period_key("monthly")
     assert redis.store[_usage_key(user_id, "agentic", None, period_key)] == 1
 
@@ -1188,9 +1159,7 @@ async def test_a_receipt_can_only_be_redeemed_once(monkeypatch):
     user_id, agent_id = uuid.uuid4(), uuid.uuid4()
 
     await increment_agentic_usage(user_id, agent_id=agent_id)  # another run's usage
-    await increment_agentic_usage(
-        user_id, agent_id=agent_id, receipt_token="sub_agent_task:t2"
-    )
+    await increment_agentic_usage(user_id, agent_id=agent_id, receipt_token="sub_agent_task:t2")
     period_key = _current_period_key("monthly")
     assert redis.store[_usage_key(user_id, "agentic", None, period_key)] == 2
 
@@ -1272,9 +1241,7 @@ def test_ordinary_chat_turns_write_no_receipt():
     # run_agent_chat forwards whatever its caller named (None for a chat turn)...
     assert "receipt_token=quota_receipt_token," in _CHAT_SRC
     # ...and the quota gate hands it to the charge.
-    assert "receipt_token=receipt_token" in inspect.getsource(
-        agent_chat_mod.enforce_agentic_quota_ex
-    )
+    assert "receipt_token=receipt_token" in inspect.getsource(agent_chat_mod.enforce_agentic_quota_ex)
 
 
 # ---------------------------------------------------------------------------
@@ -1356,9 +1323,7 @@ async def test_a_dry_provider_account_stops_being_forgiven(monkeypatch):
         await increment_agentic_usage(user_id, agent_id=agent_id)
         # What the call sites do: free only when no model was reached.
         if is_provider_unavailable_error(dry_account):
-            granted.append(
-                await refund_agentic_usage_for_provider_outage(user_id, agent_id)
-            )
+            granted.append(await refund_agentic_usage_for_provider_outage(user_id, agent_id))
         else:
             granted.append(await refund_agentic_usage_for_failure(user_id, agent_id))
 
@@ -1385,9 +1350,11 @@ def test_a_platform_scoped_code_is_refused_when_we_cannot_identify_ourselves():
     """Fail closed: accepting another install's code because PLATFORM_ID is
     unset would make the binding decorative."""
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    public_pem = key.public_key().public_bytes(
-        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
-    ).decode()
+    public_pem = (
+        key.public_key()
+        .public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+        .decode()
+    )
     payload = {
         "v": 1,
         "kind": POOL_RECHARGE_KIND,
@@ -1452,9 +1419,7 @@ def test_free_credits_alert_without_refusing(monkeypatch):
 # for it only ever produced "exhausted its failure quota pool - failed run
 # stays charged" for a user nobody was rationing.
 
-_TEST_WINDOW = _window_from_anchor(
-    datetime(2026, 1, 1, tzinfo=UTC), datetime(2026, 9, 22, tzinfo=UTC), "test"
-)
+_TEST_WINDOW = _window_from_anchor(datetime(2026, 1, 1, tzinfo=UTC), datetime(2026, 9, 22, tzinfo=UTC), "test")
 
 
 def _private_session(monkeypatch) -> object:
@@ -1472,9 +1437,7 @@ def _private_session(monkeypatch) -> object:
         yield session
 
     monkeypatch.setattr("app.core.database.async_session", _factory)
-    monkeypatch.setattr(
-        quota_module, "_load_pool_baseline", AsyncMock(return_value=0)
-    )
+    monkeypatch.setattr(quota_module, "_load_pool_baseline", AsyncMock(return_value=0))
     monkeypatch.setattr(
         quota_module,
         "_resolve_agentic_periods",
@@ -1501,9 +1464,7 @@ async def test_an_unlimited_quota_never_touches_the_pool(monkeypatch):
     for _ in range(5):
         await increment_agentic_usage(user_id, agent_id=agent_id)
         report: dict = {}
-        granted = await refund_agentic_usage_for_failure(
-            user_id, agent_id, db=object(), outcome_out=report
-        )
+        granted = await refund_agentic_usage_for_failure(user_id, agent_id, db=object(), outcome_out=report)
         assert granted is False
         outcomes.append(report["outcome"])
 
@@ -1524,20 +1485,14 @@ async def test_a_limited_user_is_pooled_exactly_as_before(monkeypatch):
     redis = _fake_redis(monkeypatch)
     _enable(monkeypatch, pool=2)
     _private_session(monkeypatch)
-    monkeypatch.setattr(
-        quota_module, "has_enforceable_agentic_limit", AsyncMock(return_value=True)
-    )
+    monkeypatch.setattr(quota_module, "has_enforceable_agentic_limit", AsyncMock(return_value=True))
     user_id, agent_id = uuid.uuid4(), uuid.uuid4()
 
     granted, outcomes = [], []
     for _ in range(3):
         await increment_agentic_usage(user_id, agent_id=agent_id)
         report: dict = {}
-        granted.append(
-            await refund_agentic_usage_for_failure(
-                user_id, agent_id, db=object(), outcome_out=report
-            )
-        )
+        granted.append(await refund_agentic_usage_for_failure(user_id, agent_id, db=object(), outcome_out=report))
         outcomes.append(report["outcome"])
 
     assert granted == [True, True, False]
@@ -1560,12 +1515,7 @@ async def test_without_a_session_the_pool_applies_as_it_always_did(monkeypatch):
     monkeypatch.setattr(quota_module, "has_enforceable_agentic_limit", predicate)
     report: dict = {}
 
-    assert (
-        await refund_agentic_usage_for_failure(
-            uuid.uuid4(), uuid.uuid4(), outcome_out=report
-        )
-        is True
-    )
+    assert await refund_agentic_usage_for_failure(uuid.uuid4(), uuid.uuid4(), outcome_out=report) is True
     assert report["outcome"] == quota_module.REFUND_OUTCOME_CREDITED
     predicate.assert_not_awaited()
 
@@ -1573,16 +1523,9 @@ async def test_without_a_session_the_pool_applies_as_it_always_did(monkeypatch):
 async def test_a_disabled_pool_and_a_broken_refund_report_themselves(monkeypatch):
     """The other two ``False`` readings are named too, so a trace never has to
     guess between "spent", "off", "broken" and "nothing to give back"."""
-    monkeypatch.setattr(
-        quota_module.settings, "agent_failure_quota_refund_enabled", False
-    )
+    monkeypatch.setattr(quota_module.settings, "agent_failure_quota_refund_enabled", False)
     report: dict = {}
-    assert (
-        await refund_agentic_usage_for_failure(
-            uuid.uuid4(), uuid.uuid4(), outcome_out=report
-        )
-        is False
-    )
+    assert await refund_agentic_usage_for_failure(uuid.uuid4(), uuid.uuid4(), outcome_out=report) is False
     assert report["outcome"] == quota_module.REFUND_OUTCOME_POOL_DISABLED
 
     _enable(monkeypatch)
@@ -1592,12 +1535,7 @@ async def test_a_disabled_pool_and_a_broken_refund_report_themselves(monkeypatch
         AsyncMock(side_effect=RuntimeError("redis unreachable")),
     )
     report = {}
-    assert (
-        await refund_agentic_usage_for_failure(
-            uuid.uuid4(), uuid.uuid4(), outcome_out=report
-        )
-        is False
-    )
+    assert await refund_agentic_usage_for_failure(uuid.uuid4(), uuid.uuid4(), outcome_out=report) is False
     assert report["outcome"] == quota_module.REFUND_OUTCOME_FAILED
 
 
@@ -1610,9 +1548,7 @@ async def test_the_license_ceiling_alone_makes_the_quota_enforced(monkeypatch):
     """XTM One: a non-zero license period caps everyone, whatever their own
     config says — the per-user config is not even consulted."""
     monkeypatch.setattr(quota_module.settings, "platform_mode", "xtm_one")
-    monkeypatch.setattr(
-        quota_module, "get_xtm_agentic_ceilings", AsyncMock(return_value={"daily": 30})
-    )
+    monkeypatch.setattr(quota_module, "get_xtm_agentic_ceilings", AsyncMock(return_value={"daily": 30}))
     resolve = AsyncMock(return_value=None)
     monkeypatch.setattr(quota_module, "resolve_quota_config", resolve)
 
@@ -1634,24 +1570,15 @@ async def test_the_license_ceiling_alone_makes_the_quota_enforced(monkeypatch):
         ({"default": 30, "period": "daily", "global": True}, True),
     ],
 )
-async def test_an_infinite_license_falls_through_to_the_users_own_config(
-    monkeypatch, config, enforced
-):
+async def test_an_infinite_license_falls_through_to_the_users_own_config(monkeypatch, config, enforced):
     """XTM One with every license period at infinity (the production case):
     what remains is the user > group > platform-default resolution the gate
     itself runs, read through the same function."""
     monkeypatch.setattr(quota_module.settings, "platform_mode", "xtm_one")
-    monkeypatch.setattr(
-        quota_module, "get_xtm_agentic_ceilings", AsyncMock(return_value=None)
-    )
-    monkeypatch.setattr(
-        quota_module, "resolve_quota_config", AsyncMock(return_value=config)
-    )
+    monkeypatch.setattr(quota_module, "get_xtm_agentic_ceilings", AsyncMock(return_value=None))
+    monkeypatch.setattr(quota_module, "resolve_quota_config", AsyncMock(return_value=config))
 
-    assert (
-        await quota_module.has_enforceable_agentic_limit(object(), object(), uuid.uuid4())
-        is enforced
-    )
+    assert await quota_module.has_enforceable_agentic_limit(object(), object(), uuid.uuid4()) is enforced
 
 
 async def test_copilot_platform_limit_is_the_platform_tier(monkeypatch):
@@ -1668,9 +1595,7 @@ async def test_copilot_platform_limit_is_the_platform_tier(monkeypatch):
     assert await quota_module.has_enforceable_agentic_limit(object(), object(), uuid.uuid4()) is True
     resolve.assert_not_awaited()
 
-    monkeypatch.setattr(
-        quota_module, "_load_platform_wide_config", AsyncMock(return_value=None)
-    )
+    monkeypatch.setattr(quota_module, "_load_platform_wide_config", AsyncMock(return_value=None))
     assert await quota_module.has_enforceable_agentic_limit(object(), object(), uuid.uuid4()) is False
 
 
@@ -1680,20 +1605,14 @@ async def test_the_platform_tier_can_be_passed_in_once(monkeypatch):
     ceilings = AsyncMock(return_value=None)
     monkeypatch.setattr(quota_module.settings, "platform_mode", "xtm_one")
     monkeypatch.setattr(quota_module, "get_xtm_agentic_ceilings", ceilings)
-    monkeypatch.setattr(
-        quota_module, "resolve_quota_config", AsyncMock(return_value=None)
-    )
+    monkeypatch.setattr(quota_module, "resolve_quota_config", AsyncMock(return_value=None))
 
     assert (
-        await quota_module.has_enforceable_agentic_limit(
-            object(), object(), uuid.uuid4(), platform_cap_enforced=True
-        )
+        await quota_module.has_enforceable_agentic_limit(object(), object(), uuid.uuid4(), platform_cap_enforced=True)
         is True
     )
     assert (
-        await quota_module.has_enforceable_agentic_limit(
-            object(), object(), uuid.uuid4(), platform_cap_enforced=False
-        )
+        await quota_module.has_enforceable_agentic_limit(object(), object(), uuid.uuid4(), platform_cap_enforced=False)
         is False
     )
     ceilings.assert_not_awaited()
@@ -1709,20 +1628,11 @@ async def test_the_platform_tier_can_be_passed_in_once(monkeypatch):
         (False, {"agentic": {"default": 0, "period": "monthly"}}, False),
     ],
 )
-async def test_platform_wide_unlimited_means_no_cap_and_no_default(
-    monkeypatch, cap, global_cfg, unlimited
-):
+async def test_platform_wide_unlimited_means_no_cap_and_no_default(monkeypatch, cap, global_cfg, unlimited):
     """The card's notice: nothing platform-wide caps anyone. Users and groups
     may still carry their own limit, which is the per-user predicate's job."""
-    monkeypatch.setattr(
-        quota_module, "_load_global_quota_config", AsyncMock(return_value=global_cfg)
-    )
-    assert (
-        await quota_module.platform_agentic_quota_is_unlimited(
-            object(), platform_cap_enforced=cap
-        )
-        is unlimited
-    )
+    monkeypatch.setattr(quota_module, "_load_global_quota_config", AsyncMock(return_value=global_cfg))
+    assert await quota_module.platform_agentic_quota_is_unlimited(object(), platform_cap_enforced=cap) is unlimited
 
 
 def test_the_status_card_never_says_spent_about_an_unlimited_user():
@@ -1779,10 +1689,7 @@ class _StatusSession:
                 for agent_id, name in self._agents.items()
             ]
         elif entity is User:
-            rows = [
-                SimpleNamespace(id=uuid.UUID(user_id), email=email)
-                for user_id, email in self._users.items()
-            ]
+            rows = [SimpleNamespace(id=uuid.UUID(user_id), email=email) for user_id, email in self._users.items()]
         else:
             assert entity in (QuotaUsage, SupportCodeRedemption), entity
 
@@ -1806,16 +1713,10 @@ async def test_the_status_card_reads_the_predicate_only_where_it_can_change_a_ro
     user's spent pool reads "not applicable", never "Spent"."""
     redis = _StatusRedis()
     monkeypatch.setattr(pool_mod, "redis_client", AsyncMock(return_value=redis))
-    monkeypatch.setattr(
-        pool_mod, "resolve_pool_window", AsyncMock(return_value=_TEST_WINDOW)
-    )
+    monkeypatch.setattr(pool_mod, "resolve_pool_window", AsyncMock(return_value=_TEST_WINDOW))
     monkeypatch.setattr(pool_mod, "read_refund_causes", AsyncMock(return_value={}))
-    monkeypatch.setattr(
-        pool_mod, "agentic_platform_cap_enforced", AsyncMock(return_value=False)
-    )
-    monkeypatch.setattr(
-        pool_mod, "platform_agentic_quota_is_unlimited", AsyncMock(return_value=True)
-    )
+    monkeypatch.setattr(pool_mod, "agentic_platform_cap_enforced", AsyncMock(return_value=False))
+    monkeypatch.setattr(pool_mod, "platform_agentic_quota_is_unlimited", AsyncMock(return_value=True))
     monkeypatch.setattr(pool_mod, "_STATUS_MAX_ROWS", 1)
     _enable(monkeypatch, pool=3)
 
@@ -1875,30 +1776,18 @@ async def test_the_status_card_skips_the_predicate_under_a_platform_cap(monkeypa
     unlimited, so nobody is resolved and every spent pool reads exhausted."""
     redis = _StatusRedis()
     monkeypatch.setattr(pool_mod, "redis_client", AsyncMock(return_value=redis))
-    monkeypatch.setattr(
-        pool_mod, "resolve_pool_window", AsyncMock(return_value=_TEST_WINDOW)
-    )
+    monkeypatch.setattr(pool_mod, "resolve_pool_window", AsyncMock(return_value=_TEST_WINDOW))
     monkeypatch.setattr(pool_mod, "read_refund_causes", AsyncMock(return_value={}))
-    monkeypatch.setattr(
-        pool_mod, "agentic_platform_cap_enforced", AsyncMock(return_value=True)
-    )
-    monkeypatch.setattr(
-        pool_mod, "platform_agentic_quota_is_unlimited", AsyncMock(return_value=False)
-    )
+    monkeypatch.setattr(pool_mod, "agentic_platform_cap_enforced", AsyncMock(return_value=True))
+    monkeypatch.setattr(pool_mod, "platform_agentic_quota_is_unlimited", AsyncMock(return_value=False))
     predicate = AsyncMock(return_value=False)
     monkeypatch.setattr(pool_mod, "has_enforceable_agentic_limit", predicate)
     _enable(monkeypatch, pool=2)
 
     user_id, agent_id = uuid.uuid4(), uuid.uuid4()
-    redis.store[
-        _usage_key(
-            user_id, quota_module._POOL_USAGE_TYPE, None, _TEST_WINDOW.key, agent_id
-        )
-    ] = 2
+    redis.store[_usage_key(user_id, quota_module._POOL_USAGE_TYPE, None, _TEST_WINDOW.key, agent_id)] = 2
 
-    status = await pool_mod.get_pool_status(
-        _StatusSession({str(agent_id): "agent"}, {str(user_id): "u@example.com"})
-    )
+    status = await pool_mod.get_pool_status(_StatusSession({str(agent_id): "agent"}, {str(user_id): "u@example.com"}))
 
     predicate.assert_not_awaited()
     assert status["platform_quota_unlimited"] is False
@@ -1950,18 +1839,10 @@ def _causes_by_kind(pool_causes: dict, free_causes: dict | None = None):
 def _status_env(monkeypatch, *, pool: int, pool_causes: dict, free_causes=None):
     redis = _StatusRedis()
     monkeypatch.setattr(pool_mod, "redis_client", AsyncMock(return_value=redis))
-    monkeypatch.setattr(
-        pool_mod, "resolve_pool_window", AsyncMock(return_value=_TEST_WINDOW)
-    )
-    monkeypatch.setattr(
-        pool_mod, "read_refund_causes", _causes_by_kind(pool_causes, free_causes)
-    )
-    monkeypatch.setattr(
-        pool_mod, "agentic_platform_cap_enforced", AsyncMock(return_value=True)
-    )
-    monkeypatch.setattr(
-        pool_mod, "platform_agentic_quota_is_unlimited", AsyncMock(return_value=False)
-    )
+    monkeypatch.setattr(pool_mod, "resolve_pool_window", AsyncMock(return_value=_TEST_WINDOW))
+    monkeypatch.setattr(pool_mod, "read_refund_causes", _causes_by_kind(pool_causes, free_causes))
+    monkeypatch.setattr(pool_mod, "agentic_platform_cap_enforced", AsyncMock(return_value=True))
+    monkeypatch.setattr(pool_mod, "platform_agentic_quota_is_unlimited", AsyncMock(return_value=False))
     _enable(monkeypatch, pool=pool)
     return redis
 
@@ -1978,9 +1859,7 @@ def _pool_counter(redis, user_id, agent_id, used, usage_type=None):
     ] = used
 
 
-async def test_credits_of_deleted_users_and_agents_are_reported_not_clamped(
-    monkeypatch, caplog
-):
+async def test_credits_of_deleted_users_and_agents_are_reported_not_clamped(monkeypatch, caplog):
     """The platform-wide tally keeps the causes of a pair whose user AND agent
     were deleted; the total used to drop them, the breakdown overshot and was
     clamped. The total keeps them now, and says how many are stale."""
@@ -2012,9 +1891,7 @@ async def test_credits_of_deleted_users_and_agents_are_reported_not_clamped(
     assert not [r for r in caplog.records if "tally exceeds" in r.getMessage()]
 
 
-async def test_lowering_the_pool_size_mid_window_does_not_desync_the_breakdown(
-    monkeypatch, caplog
-):
+async def test_lowering_the_pool_size_mid_window_does_not_desync_the_breakdown(monkeypatch, caplog):
     """Five credits granted under a pool of 5, then the operator lowers it to
     3: the credits were given, the tally holds five, so the total says five."""
     import logging
@@ -2170,32 +2047,20 @@ def _reset_env(monkeypatch) -> _ResetRedis:
     monkeypatch.setattr(pool_mod, "redis_client", AsyncMock(return_value=redis))
     _enable(monkeypatch, pool=5)
     _private_session(monkeypatch)
-    monkeypatch.setattr(
-        quota_module, "has_enforceable_agentic_limit", AsyncMock(return_value=True)
-    )
-    monkeypatch.setattr(
-        pool_mod, "agentic_platform_cap_enforced", AsyncMock(return_value=True)
-    )
-    monkeypatch.setattr(
-        pool_mod, "platform_agentic_quota_is_unlimited", AsyncMock(return_value=False)
-    )
+    monkeypatch.setattr(quota_module, "has_enforceable_agentic_limit", AsyncMock(return_value=True))
+    monkeypatch.setattr(pool_mod, "agentic_platform_cap_enforced", AsyncMock(return_value=True))
+    monkeypatch.setattr(pool_mod, "platform_agentic_quota_is_unlimited", AsyncMock(return_value=False))
     return redis
 
 
 async def _fail_runs(user_id, agent_id, cause, runs, *, free=False):
-    refund = (
-        refund_agentic_usage_for_provider_outage
-        if free
-        else refund_agentic_usage_for_failure
-    )
+    refund = refund_agentic_usage_for_provider_outage if free else refund_agentic_usage_for_failure
     for _ in range(runs):
         await increment_agentic_usage(user_id, agent_id=agent_id)
         assert await refund(user_id, agent_id, db=object(), cause=cause)
 
 
-async def test_a_quota_reset_takes_the_users_causes_out_of_the_breakdown(
-    monkeypatch, caplog
-):
+async def test_a_quota_reset_takes_the_users_causes_out_of_the_breakdown(monkeypatch, caplog):
     """An admin's "Reset usage" deletes the user's pool and free counters, so
     the card's totals lose that user's credits. Their causes must go with
     them: left in the tally, the breakdown decomposes a total smaller than
@@ -2218,9 +2083,7 @@ async def test_a_quota_reset_takes_the_users_causes_out_of_the_breakdown(
         {"cause": "tool_error", "count": 3},
         {"cause": "provider_overloaded", "count": 2},
     ]
-    assert before["free_credits_by_cause"] == [
-        {"cause": "provider_unreachable", "count": 1}
-    ]
+    assert before["free_credits_by_cause"] == [{"cause": "provider_unreachable", "count": 1}]
 
     await quota_module.reset_user_quota_usage(_ResetSession(), reset)
 
@@ -2233,9 +2096,7 @@ async def test_a_quota_reset_takes_the_users_causes_out_of_the_breakdown(
     assert not [r for r in caplog.records if "tally exceeds" in r.getMessage()]
 
 
-async def test_a_reset_drops_the_platform_wide_tally_it_can_no_longer_vouch_for(
-    monkeypatch, caplog
-):
+async def test_a_reset_drops_the_platform_wide_tally_it_can_no_longer_vouch_for(monkeypatch, caplog):
     """Causes tallied before they were tallied per user sit in one platform-wide
     hash that cannot say whose they were. A reset that removes credits from a
     window drops that window's hash - its credits then read ``not_recorded``,
@@ -2280,18 +2141,14 @@ async def test_a_reset_reads_the_windows_off_the_rows_it_deletes(monkeypatch):
     free = quota_module._FREE_REFUND_USAGE_TYPE
     legacy = quota_module._refund_cause_key(free, _TEST_WINDOW.key)
     redis.hashes[legacy] = {"provider_unreachable": 1}
-    removed = [
-        SimpleNamespace(usage_type=free, period=_TEST_WINDOW.key, agent_id=None, count=1)
-    ]
+    removed = [SimpleNamespace(usage_type=free, period=_TEST_WINDOW.key, agent_id=None, count=1)]
 
     await quota_module.reset_user_quota_usage(_ResetSession(removed), uuid.uuid4())
 
     assert legacy not in redis.hashes
 
 
-async def test_a_refund_in_flight_across_a_reset_leaves_no_stray_cause(
-    monkeypatch, caplog
-):
+async def test_a_refund_in_flight_across_a_reset_leaves_no_stray_cause(monkeypatch, caplog):
     """The reset lands between a refund's claim and its tally, while the refund
     is still reversing the usage counters. The counter the claim went into is
     gone, so the cause must not be written after it: a stray cause would
@@ -2321,9 +2178,7 @@ async def test_a_refund_in_flight_across_a_reset_leaves_no_stray_cause(
     assert not [r for r in caplog.records if "tally exceeds" in r.getMessage()]
 
 
-async def test_a_refund_in_flight_across_a_recharge_leaves_no_stray_cause(
-    monkeypatch, caplog
-):
+async def test_a_refund_in_flight_across_a_recharge_leaves_no_stray_cause(monkeypatch, caplog):
     """The same race with the other admin action: a support-code recharge
     sweeps every pool counter, then every pool cause, while a refund sits
     between its claim and its tally. The tally finds its counter gone and
@@ -2368,9 +2223,7 @@ async def test_two_cold_claims_cannot_grant_more_than_the_pool(monkeypatch):
     redis = _fake_redis(monkeypatch)
     _enable(monkeypatch, pool=3)
     _private_session(monkeypatch)
-    monkeypatch.setattr(
-        quota_module, "has_enforceable_agentic_limit", AsyncMock(return_value=True)
-    )
+    monkeypatch.setattr(quota_module, "has_enforceable_agentic_limit", AsyncMock(return_value=True))
 
     async def _spent_pool(*_args):
         await asyncio.sleep(0)  # the database round trip: the other claim runs
@@ -2380,10 +2233,7 @@ async def test_two_cold_claims_cannot_grant_more_than_the_pool(monkeypatch):
     user_id, agent_id = uuid.uuid4(), uuid.uuid4()
 
     granted = await asyncio.gather(
-        *(
-            refund_agentic_usage_for_failure(user_id, agent_id, db=object())
-            for _ in range(2)
-        )
+        *(refund_agentic_usage_for_failure(user_id, agent_id, db=object()) for _ in range(2))
     )
 
     assert granted == [False, False]
@@ -2398,9 +2248,7 @@ async def test_a_cold_claim_under_the_pool_still_counts_from_the_baseline(monkey
     redis = _fake_redis(monkeypatch)
     _enable(monkeypatch, pool=3)
     _private_session(monkeypatch)
-    monkeypatch.setattr(
-        quota_module, "has_enforceable_agentic_limit", AsyncMock(return_value=True)
-    )
+    monkeypatch.setattr(quota_module, "has_enforceable_agentic_limit", AsyncMock(return_value=True))
 
     async def _one_spent(*_args):
         await asyncio.sleep(0)
@@ -2410,19 +2258,14 @@ async def test_a_cold_claim_under_the_pool_still_counts_from_the_baseline(monkey
     user_id, agent_id = uuid.uuid4(), uuid.uuid4()
 
     granted = await asyncio.gather(
-        *(
-            refund_agentic_usage_for_failure(user_id, agent_id, db=object())
-            for _ in range(4)
-        )
+        *(refund_agentic_usage_for_failure(user_id, agent_id, db=object()) for _ in range(4))
     )
 
     assert sorted(granted) == [False, False, True, True]
     assert redis.store[_failure_pool_key(user_id, agent_id, _TEST_WINDOW.key)] == 3
 
 
-async def test_a_stale_tally_cannot_come_back_through_a_new_claim_on_the_pair(
-    monkeypatch, caplog
-):
+async def test_a_stale_tally_cannot_come_back_through_a_new_claim_on_the_pair(monkeypatch, caplog):
     """Two failures of one pair straddle a reset: the first is between its
     claim and its tally when the reset lands, the second claims the same pair
     right after it and takes the fresh counter back up to the first one's
@@ -2491,13 +2334,9 @@ async def test_tallies_written_before_any_reset_are_still_read(monkeypatch):
     user_id, agent_id = uuid.uuid4(), uuid.uuid4()
     _pool_counter(redis, user_id, agent_id, 2)
     pool = quota_module._POOL_USAGE_TYPE
-    redis.hashes[quota_module._refund_cause_key(pool, _TEST_WINDOW.key, user_id)] = {
-        "tool_error": 2
-    }
+    redis.hashes[quota_module._refund_cause_key(pool, _TEST_WINDOW.key, user_id)] = {"tool_error": 2}
 
-    status = await pool_mod.get_pool_status(
-        _StatusSession({str(agent_id): "agent"}, {str(user_id): "u@example.com"})
-    )
+    status = await pool_mod.get_pool_status(_StatusSession({str(agent_id): "agent"}, {str(user_id): "u@example.com"}))
 
     assert status["forgiven_by_cause"] == [{"cause": "tool_error", "count": 2}]
 
@@ -2563,9 +2402,7 @@ async def test_a_reset_behind_a_flush_that_keeps_the_lock_clears_nothing(monkeyp
     session = _ResetSession(flush_running=True)
 
     with pytest.raises(quota_module.QuotaClearBusyError):
-        await asyncio.wait_for(
-            quota_module.reset_user_quota_usage(session, user_id), timeout=5
-        )
+        await asyncio.wait_for(quota_module.reset_user_quota_usage(session, user_id), timeout=5)
 
     tries = [s for s in session.statements if "pg_try_advisory_xact_lock(" in s]
     assert len(tries) == 2, "the reset gave up without waiting for the flush"
@@ -2619,9 +2456,7 @@ async def test_the_recharge_holds_the_platform_pool_clear_lock_before_it_deletes
     ran = [sql for sql, _params in calls]
     pool_clear = next(i for i, s in enumerate(ran) if "hashtext(:scope)" in s)
     assert pool_clear < next(i for i, s in enumerate(ran) if "DELETE" in s)
-    assert calls[pool_clear][1]["scope"] == quota_module._pool_clear_scope(
-        quota_module._GLOBAL_REFUND_EPOCH
-    )
+    assert calls[pool_clear][1]["scope"] == quota_module._pool_clear_scope(quota_module._GLOBAL_REFUND_EPOCH)
 
 
 # ---------------------------------------------------------------------------
@@ -2701,9 +2536,7 @@ async def test_a_counter_seeded_after_a_failed_clear_is_put_back_on_top_of_its_s
                 await quota_module._claim_pool_slot(redis, key, user_id, 5, 1)
 
     with pytest.raises(RuntimeError):
-        await quota_module.reset_user_quota_usage(
-            _ClaimMeanwhile(removed, fail_commit=True), user_id
-        )
+        await quota_module.reset_user_quota_usage(_ClaimMeanwhile(removed, fail_commit=True), user_id)
 
     assert redis.store[key] == 4, "three before the reset, one claimed after"
 
@@ -2729,9 +2562,7 @@ async def test_a_committed_clear_leaves_no_stash_and_nothing_to_put_back(monkeyp
         ("in progress", False, True),
     ],
 )
-async def test_a_stash_is_settled_by_how_its_transaction_ended(
-    monkeypatch, status, restored, kept
-):
+async def test_a_stash_is_settled_by_how_its_transaction_ended(monkeypatch, status, restored, kept):
     """A clear whose process died leaves its stash behind. Whoever next holds
     the flush lock settles it from PostgreSQL's record of that transaction:
     put back unless it committed, left alone while it is still running."""

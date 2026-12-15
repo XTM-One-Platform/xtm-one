@@ -8,7 +8,6 @@ from typing import Any
 from urllib.parse import parse_qsl, urlsplit
 
 import pytest
-
 from app.integrations.providers import defender as df
 from app.tools.base import CallableToolExecutor, ToolCall
 

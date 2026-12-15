@@ -12,10 +12,12 @@ import uuid
 from datetime import UTC, datetime
 
 import pytest
+from app.models.health_dataset import (CASE_NON_REGRESSION, CASE_TO_FIX,
+                                       HealthDatasetEntrySource)
+from app.services.health.datasets import (WITHDRAWN_RUN_ERROR,
+                                          DatasetBuildError, _Case,
+                                          _judge_instructions)
 from sqlalchemy import func, select
-
-from app.models.health_dataset import CASE_NON_REGRESSION, CASE_TO_FIX, HealthDatasetEntrySource
-from app.services.health.datasets import WITHDRAWN_RUN_ERROR, DatasetBuildError, _Case, _judge_instructions
 
 pytestmark = pytest.mark.integration
 
@@ -118,7 +120,8 @@ async def test_rated_answers_and_failed_runs_become_entries_within_consent():
     import app.models  # noqa: F401
     from app.models.audit_log import AuditLog
     from app.models.dataset import Dataset, DatasetEntry
-    from app.services.health.datasets import build_dataset_from_traces, entry_recordings
+    from app.services.health.datasets import (build_dataset_from_traces,
+                                              entry_recordings)
     from tests.scratch_database import ALL_TABLES, scratch_database
 
     async with scratch_database("conciergeds", tables=ALL_TABLES, extensions=("vector",)) as db, db.sessions() as s:
@@ -155,7 +158,9 @@ async def test_rated_answers_and_failed_runs_become_entries_within_consent():
     recorded = sources[fix.id].recorded_calls
     assert [(c["tool"], c["arguments"]) for c in recorded] == [("search_cases", {"q": "phishing"})]
     # What a sandbox run of the entry replays: level 2's RecordedCall, as recorded.
-    assert [(c.tool, c.arguments, c.output) for c in replayed[fix.id]] == [("search_cases", {"q": "phishing"}, '{"hits": 3}')]
+    assert [(c.tool, c.arguments, c.output) for c in replayed[fix.id]] == [
+        ("search_cases", {"q": "phishing"}, '{"hits": 3}')
+    ]
     assert sources[fix.id].source_user_id == users["alice"].id
     assert audits == 3
     assert (again.added, again.skipped) == ({CASE_TO_FIX: 0, CASE_NON_REGRESSION: 0}, {"already_in_dataset": 3})
@@ -187,7 +192,8 @@ async def test_a_revocation_removes_the_entries_their_copies_and_their_results(k
     import app.models  # noqa: F401
     from app.models.dataset import DatasetEntry, EvaluationDataset
     from app.models.dataset_version import DatasetVersion, DatasetVersionEntry
-    from app.models.evaluation import Evaluation, EvaluationResult, EvaluationRun
+    from app.models.evaluation import (Evaluation, EvaluationResult,
+                                       EvaluationRun)
     from app.services.health.consent import Revocation, apply_revocation
     from app.services.health.datasets import build_dataset_from_traces
     from tests.scratch_database import ALL_TABLES, scratch_database
@@ -199,9 +205,7 @@ async def test_a_revocation_removes_the_entries_their_copies_and_their_results(k
         users, agent, _other = await _world(s)
         built = await build_dataset_from_traces(s, target_type="agent", target_id=agent.id)
         entries = (
-            (await s.execute(select(DatasetEntry).where(DatasetEntry.dataset_id == built.dataset_id)))
-            .scalars()
-            .all()
+            (await s.execute(select(DatasetEntry).where(DatasetEntry.dataset_id == built.dataset_id))).scalars().all()
         )
         version = DatasetVersion(dataset_id=built.dataset_id, version_number=1, content_hash="h", entry_count=3)
         evaluation = Evaluation(name="E", concierge_built=True)

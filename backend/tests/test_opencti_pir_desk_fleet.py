@@ -7,10 +7,15 @@ fleet: its agents and automations are unchanged, its fleet row is retired.
 from __future__ import annotations
 
 from app.agents import opencti_pir_desk as m1
-from app.agents.builtin_agents import ADMIN_OPT_IN_BUILTIN_ASSIGNMENTS, BUILTIN_AGENTS, BUILTIN_ASSIGNMENTS
-from app.agents.builtin_fleet_docs import BUILTIN_FLEET_STRUCTURED, OPENCTI_PIR_DESK_DOC
-from app.agents.builtin_fleets import BUILTIN_FLEETS, CTEM_LOOP_SLUG, RETIRED_FLEET_SUCCESSORS
-from app.agents.builtin_roi_units import BUILTIN_ROI_EXEMPT, BUILTIN_ROI_UNITS, EXEMPT_ORCHESTRATOR
+from app.agents.builtin_agents import (ADMIN_OPT_IN_BUILTIN_ASSIGNMENTS,
+                                       BUILTIN_AGENTS, BUILTIN_ASSIGNMENTS)
+from app.agents.builtin_fleet_docs import (BUILTIN_FLEET_STRUCTURED,
+                                           OPENCTI_PIR_DESK_DOC)
+from app.agents.builtin_fleets import (BUILTIN_FLEETS, CTEM_LOOP_SLUG,
+                                       RETIRED_FLEET_SUCCESSORS)
+from app.agents.builtin_roi_units import (BUILTIN_ROI_EXEMPT,
+                                          BUILTIN_ROI_UNITS,
+                                          EXEMPT_ORCHESTRATOR)
 from app.agents.fleet_opt_in import ENABLED_BY_DEFAULT_ALLOWLIST
 from app.services.opencti_trigger_provisioning import read_provision_spec
 
@@ -112,8 +117,10 @@ def test_no_hard_dependency_on_new_pir_criteria_types():
 def test_the_triage_analyst_reads_the_inventory_and_writes_nothing():
     """#5379: product exposure is confirmed from the inventory reads, the CTEM stage analysts' grant."""
     from app.services.builtin_tools.ctem_settings import INVENTORY_SUMMARY_TOOL
-    from app.services.builtin_tools.inventory_query import INVENTORY_QUERY_TOOLS
-    from app.services.builtin_tools.organization_write import INVENTORY_WRITE_TOOL_NAMES
+    from app.services.builtin_tools.inventory_query import \
+        INVENTORY_QUERY_TOOLS
+    from app.services.builtin_tools.organization_write import \
+        INVENTORY_WRITE_TOOL_NAMES
 
     triage = _agents()[m1.TRIAGE_ANALYST]
     assert triage["builtin_tool_ids"] == ["inventory"]

@@ -19,11 +19,11 @@ from datetime import UTC, datetime
 from typing import Any
 
 import sqlalchemy as sa
-from sqlalchemy import CheckConstraint, DateTime, Index, String, Text, UniqueConstraint, func
+from app.core.database import Base
+from sqlalchemy import (CheckConstraint, DateTime, Index, String, Text,
+                        UniqueConstraint, func)
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
 
 #: The verdicts of one check of a module checker's playbook (section 13.6).
 CHECK_VERDICTS = ("pass", "warn", "fail", "not_run")

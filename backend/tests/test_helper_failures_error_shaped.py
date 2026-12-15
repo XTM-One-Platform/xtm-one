@@ -19,7 +19,6 @@ from typing import Any
 
 import httpx
 import pytest
-
 from app.integrations.providers import tanium
 from app.integrations.providers.github import _common as gh_common
 from app.integrations.providers.github import issues as gh_issues
@@ -31,16 +30,10 @@ from app.integrations.providers.splunk import _common as splunk
 from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse
 from app.services.integration_tools import _SafeIntegrationExecutor
 from app.tools import agent_loop as al
-from app.tools.base import (
-    CallableToolExecutor,
-    CompositeToolExecutor,
-    ToolCall,
-    ToolDefinition,
-    is_auth_failure_result,
-    is_auth_or_permission_error,
-    is_error_shaped_result,
-    is_rate_limit_error,
-)
+from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                            ToolCall, ToolDefinition, is_auth_failure_result,
+                            is_auth_or_permission_error,
+                            is_error_shaped_result, is_rate_limit_error)
 
 
 class _Resp:
@@ -333,7 +326,9 @@ def _call(call_id: str, name: str, arguments: dict) -> ChatResponse:
     )
 
 
-async def _run(first_responses: list[Any], script: list[ChatResponse], monkeypatch) -> tuple[list[int], list[dict], _ScriptedLLM]:
+async def _run(
+    first_responses: list[Any], script: list[ChatResponse], monkeypatch
+) -> tuple[list[int], list[dict], _ScriptedLLM]:
     """``read_project`` calls ``gh_graphql``; its responses are served in order."""
     responses = list(first_responses)
     executed: list[int] = []

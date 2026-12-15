@@ -16,7 +16,6 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-
 from app.models.fleet import Fleet
 from app.services import fleet_health_cards as cards
 from app.services.fleets import fleet_health_answered_prompt

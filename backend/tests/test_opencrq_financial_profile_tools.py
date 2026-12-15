@@ -16,7 +16,6 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
-
 from app.api.v1.mcp_platform import OPENCRQ_MCP_READ_TOOLS, OPENCRQ_MCP_TOOLS
 from app.integrations.providers.opencrq import _common as opencrq_common
 from app.integrations.providers.opencrq import build_tools, crq
@@ -53,12 +52,17 @@ def _recorded_trpc(answers: dict[str, Any]):
     calls: list[dict] = []
 
     async def fake(
-        base_url, headers, procedure, action, *, input=None, mutation=False,
-        tenant_id="", client=None,
+        base_url,
+        headers,
+        procedure,
+        action,
+        *,
+        input=None,
+        mutation=False,
+        tenant_id="",
+        client=None,
     ):
-        calls.append(
-            {"procedure": procedure, "input": input, "mutation": mutation, "tenant_id": tenant_id}
-        )
+        calls.append({"procedure": procedure, "input": input, "mutation": mutation, "tenant_id": tenant_id})
         answer = answers.get(procedure)
         if isinstance(answer, str) and answer.startswith("Error:"):
             return None, answer
@@ -71,9 +75,7 @@ def _recorded_trpc(answers: dict[str, Any]):
 async def _execute(tool: str, /, **arguments):
     executor = CallableToolExecutor()
     build_tools(TOKEN, executor)
-    return await executor.execute_tool(
-        ToolCall(id="call-1", name=tool, arguments={"tenant_id": TENANT, **arguments})
-    )
+    return await executor.execute_tool(ToolCall(id="call-1", name=tool, arguments={"tenant_id": TENANT, **arguments}))
 
 
 async def _run(tool: str, /, **arguments) -> str:
@@ -177,7 +179,8 @@ async def test_an_update_sends_back_every_answer_it_does_not_name():
     }
     with _recorded_trpc(answers) as calls:
         out = await _run(
-            UPDATE, organization_id=ACME_BANK,
+            UPDATE,
+            organization_id=ACME_BANK,
             answers={"annual_revenue": 2_500_000_000, "regulatory_regime": "nis2_essential"},
             clear=["ransom_payment_ceiling"],
         )

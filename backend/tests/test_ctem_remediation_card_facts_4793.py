@@ -17,14 +17,10 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import ctem_remediation_decision as rd
-from tests.test_ctem_case_tools import (
-    _REMEDIATION_OPTIONS,
-    SUMMARY,
-    _remediation_env,
-    env,  # noqa: F401 - fixture
-)
+from tests.test_ctem_case_tools import env  # noqa: F401 - fixture
+from tests.test_ctem_case_tools import (_REMEDIATION_OPTIONS, SUMMARY,
+                                        _remediation_env)
 
 # --- 1. the summary is required and bounded ---------------------------------
 

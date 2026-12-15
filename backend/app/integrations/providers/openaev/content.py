@@ -14,26 +14,17 @@ import json
 import logging
 from urllib.parse import quote
 
-from app.integrations.file_delivery import (
-    PersistFileFn,
-    content_disposition_filename,
-    deliver_file,
-    read_pipe_file,
-    uploaded_file_answer,
-)
+from app.integrations.file_delivery import (PersistFileFn,
+                                            content_disposition_filename,
+                                            deliver_file, read_pipe_file,
+                                            uploaded_file_answer)
 from app.integrations.http import safe_request
 from app.services.content_safety import single_line
-from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.base import (CallableToolExecutor, FileContext, ToolDefinition,
+                            ToolResult)
 
-from ._common import (
-    _PROVIDER,
-    _api,
-    _scope_path,
-    _search_body,
-    _with_scope_hint,
-    json_answer,
-    tool_client,
-)
+from ._common import (_PROVIDER, _api, _scope_path, _search_body,
+                      _with_scope_hint, json_answer, tool_client)
 
 logger = logging.getLogger(__name__)
 
@@ -70,7 +61,11 @@ def register(
 
         if action == "list":
             resp, err = await _api(
-                base_url, headers, "post", "/api/documents/search", "search documents",
+                base_url,
+                headers,
+                "post",
+                "/api/documents/search",
+                "search documents",
                 json=_search_body(size=min(limit, 50), text_search=search or None),
             )
             if err:
@@ -91,21 +86,24 @@ def register(
             if not document_id:
                 return "document_id is required for action 'get'."
             resp, err = await _api(
-                base_url, headers, "get", f"/api/documents/{document_id}",
+                base_url,
+                headers,
+                "get",
+                f"/api/documents/{document_id}",
                 "get document",
             )
             if err:
                 return err
-            return (
-                json_answer(resp.json(), 2000)
-                + f"\nDownload URL: {_document_file_url(document_id)}"
-            )
+            return json_answer(resp.json(), 2000) + f"\nDownload URL: {_document_file_url(document_id)}"
 
         if action == "download":
             if not document_id:
                 return "document_id is required for action 'download'."
             resp, err = await _api(
-                base_url, headers, "get", f"/api/documents/{document_id}/file",
+                base_url,
+                headers,
+                "get",
+                f"/api/documents/{document_id}/file",
                 "download document",
             )
             if err:
@@ -136,9 +134,7 @@ def register(
 
         if action == "upload":
             if (file_id or "").strip():
-                piped = await read_pipe_file(
-                    file_context, file_id, max_bytes=_MAX_DOCUMENT_BYTES, target="OpenAEV"
-                )
+                piped = await read_pipe_file(file_context, file_id, max_bytes=_MAX_DOCUMENT_BYTES, target="OpenAEV")
                 if isinstance(piped, str):
                     return ToolResult(tool_call_id="", content=piped, is_error=True)
                 upload_bytes, piped_name, piped_mime = piped
@@ -148,10 +144,7 @@ def register(
                 upload_bytes = content.encode("utf-8")
                 upload_mime = mime_type or "text/plain"
             else:
-                return (
-                    "name and content (or file_id, a file of this conversation) are "
-                    "required for action 'upload'."
-                )
+                return "name and content (or file_id, a file of this conversation) are required for action 'upload'."
             doc_input = {"document_description": description or None}
             if tags is not None:
                 doc_input["document_tags"] = tags
@@ -168,8 +161,13 @@ def register(
                 auth_only = {"Authorization": headers.get("Authorization", "")}
                 # tenant-scoped by hand: upload_path
                 resp, err = await safe_request(
-                    client, "post", f"{base_url}{upload_path}", _PROVIDER,
-                    "upload document", headers=auth_only, files=files,
+                    client,
+                    "post",
+                    f"{base_url}{upload_path}",
+                    _PROVIDER,
+                    "upload document",
+                    headers=auth_only,
+                    files=files,
                 )
             if err:
                 return _with_scope_hint(err, scope_hint)
@@ -183,11 +181,7 @@ def register(
                 uploaded,
                 target=_PROVIDER,
                 filename=name,
-                details=(
-                    [f"Document name: {single_line(str(d['document_name']))}"]
-                    if d.get("document_name")
-                    else []
-                ),
+                details=([f"Document name: {single_line(str(d['document_name']))}"] if d.get("document_name") else []),
             )
 
         if action == "update":
@@ -201,8 +195,12 @@ def register(
             if not body:
                 return "Provide description or tags to update."
             _, err = await _api(
-                base_url, headers, "put", f"/api/documents/{document_id}",
-                "update document", json=body,
+                base_url,
+                headers,
+                "put",
+                f"/api/documents/{document_id}",
+                "update document",
+                json=body,
             )
             if err:
                 return err
@@ -212,16 +210,17 @@ def register(
             if not document_id:
                 return "document_id is required for action 'delete'."
             _, err = await _api(
-                base_url, headers, "delete", f"/api/documents/{document_id}",
+                base_url,
+                headers,
+                "delete",
+                f"/api/documents/{document_id}",
                 "delete document",
             )
             if err:
                 return err
             return f"Deleted document {document_id}."
 
-        return (
-            f"Unknown action '{action}'. Valid actions: list, get, download, upload, update, delete."
-        )
+        return f"Unknown action '{action}'. Valid actions: list, get, download, upload, update, delete."
 
     async def manage_openaev_channel(
         action: str = "",
@@ -233,9 +232,7 @@ def register(
         action = (action or "").strip().lower()
 
         if action == "list":
-            resp, err = await _api(
-                base_url, headers, "get", "/api/channels", "list channels"
-            )
+            resp, err = await _api(base_url, headers, "get", "/api/channels", "list channels")
             if err:
                 return err
             items = resp.json() or []
@@ -244,17 +241,14 @@ def register(
             lines = [f"Channels ({len(items)}):"]
             for c in items:
                 lines.append(
-                    f"- {c.get('channel_name', '?')} [{c.get('channel_type', '?')}] "
-                    f"(id: {c.get('channel_id')})"
+                    f"- {c.get('channel_name', '?')} [{c.get('channel_type', '?')}] (id: {c.get('channel_id')})"
                 )
             return "\n".join(lines)
 
         if action == "get":
             if not channel_id:
                 return "channel_id is required for action 'get'."
-            resp, err = await _api(
-                base_url, headers, "get", f"/api/channels/{channel_id}", "get channel"
-            )
+            resp, err = await _api(base_url, headers, "get", f"/api/channels/{channel_id}", "get channel")
             if err:
                 return err
             return json_answer(resp.json(), 2000)
@@ -275,13 +269,21 @@ def register(
                 return "Provide at least one field to update (channel_type, name, or description)."
             if action == "create":
                 resp, err = await _api(
-                    base_url, headers, "post", "/api/channels", "create channel",
+                    base_url,
+                    headers,
+                    "post",
+                    "/api/channels",
+                    "create channel",
                     json=body,
                 )
             else:
                 resp, err = await _api(
-                    base_url, headers, "put", f"/api/channels/{channel_id}",
-                    "update channel", json=body,
+                    base_url,
+                    headers,
+                    "put",
+                    f"/api/channels/{channel_id}",
+                    "update channel",
+                    json=body,
                 )
             if err:
                 return err
@@ -293,7 +295,10 @@ def register(
             if not channel_id:
                 return "channel_id is required for action 'delete'."
             _, err = await _api(
-                base_url, headers, "delete", f"/api/channels/{channel_id}",
+                base_url,
+                headers,
+                "delete",
+                f"/api/channels/{channel_id}",
                 "delete channel",
             )
             if err:
@@ -340,9 +345,7 @@ def register(
         if action == "create":
             if not name or not channel_id:
                 return "name and channel_id are required for action 'create'."
-            resp, err = await _api(
-                base_url, headers, "post", base, "create article", json=_article_body()
-            )
+            resp, err = await _api(base_url, headers, "post", base, "create article", json=_article_body())
             if err:
                 return err
             a = resp.json()
@@ -358,7 +361,11 @@ def register(
                     "article_content, author, published, or document_ids)."
                 )
             _, err = await _api(
-                base_url, headers, "put", f"{base}/{article_id}", "update article",
+                base_url,
+                headers,
+                "put",
+                f"{base}/{article_id}",
+                "update article",
                 json=body,
             )
             if err:
@@ -368,9 +375,7 @@ def register(
         if action == "delete":
             if not article_id:
                 return "article_id is required for action 'delete'."
-            _, err = await _api(
-                base_url, headers, "delete", f"{base}/{article_id}", "delete article"
-            )
+            _, err = await _api(base_url, headers, "delete", f"{base}/{article_id}", "delete article")
             if err:
                 return err
             return f"Deleted article {article_id}."
@@ -392,9 +397,7 @@ def register(
         action = (action or "").strip().lower()
 
         if action == "list":
-            resp, err = await _api(
-                base_url, headers, "get", "/api/challenges", "list challenges"
-            )
+            resp, err = await _api(base_url, headers, "get", "/api/challenges", "list challenges")
             if err:
                 return err
             items = resp.json() or []
@@ -402,17 +405,12 @@ def register(
                 return "No challenges found."
             lines = [f"Challenges ({len(items)}):"]
             for c in items:
-                lines.append(
-                    f"- {c.get('challenge_name', '?')} (id: {c.get('challenge_id')})"
-                )
+                lines.append(f"- {c.get('challenge_name', '?')} (id: {c.get('challenge_id')})")
             return "\n".join(lines)
 
         if action in ("create", "update"):
             if action == "create" and (not name or not flags):
-                return (
-                    "name and flags (a JSON array of {flag_type, flag_value}) are "
-                    "required for action 'create'."
-                )
+                return "name and flags (a JSON array of {flag_type, flag_value}) are required for action 'create'."
             if action == "update" and not challenge_id:
                 return "challenge_id is required for action 'update'."
             body: dict = {}
@@ -440,13 +438,21 @@ def register(
                 )
             if action == "create":
                 resp, err = await _api(
-                    base_url, headers, "post", "/api/challenges", "create challenge",
+                    base_url,
+                    headers,
+                    "post",
+                    "/api/challenges",
+                    "create challenge",
                     json=body,
                 )
             else:
                 resp, err = await _api(
-                    base_url, headers, "put", f"/api/challenges/{challenge_id}",
-                    "update challenge", json=body,
+                    base_url,
+                    headers,
+                    "put",
+                    f"/api/challenges/{challenge_id}",
+                    "update challenge",
+                    json=body,
                 )
             if err:
                 return err
@@ -458,7 +464,10 @@ def register(
             if not challenge_id:
                 return "challenge_id is required for action 'delete'."
             _, err = await _api(
-                base_url, headers, "delete", f"/api/challenges/{challenge_id}",
+                base_url,
+                headers,
+                "delete",
+                f"/api/challenges/{challenge_id}",
                 "delete challenge",
             )
             if err:
@@ -469,16 +478,18 @@ def register(
             if not challenge_id or not value:
                 return "challenge_id and value (the flag value) are required for 'try'."
             resp, err = await _api(
-                base_url, headers, "post", f"/api/challenges/{challenge_id}/try",
-                "try challenge", json={"challenge_value": value},
+                base_url,
+                headers,
+                "post",
+                f"/api/challenges/{challenge_id}/try",
+                "try challenge",
+                json={"challenge_value": value},
             )
             if err:
                 return err
             return json_answer(resp.json(), 1000)
 
-        return (
-            f"Unknown action '{action}'. Valid actions: list, create, update, delete, try."
-        )
+        return f"Unknown action '{action}'. Valid actions: list, create, update, delete, try."
 
     executor.register("manage_openaev_document", manage_openaev_document)
     executor.register("manage_openaev_channel", manage_openaev_channel)
@@ -562,7 +573,10 @@ def register(
                     "channel_id": {"type": "string"},
                     "article_content": {"type": "string"},
                     "author": {"type": "string"},
-                    "published": {"type": "boolean", "description": "Whether the article is published (create default false). Omit on update to leave unchanged."},
+                    "published": {
+                        "type": "boolean",
+                        "description": "Whether the article is published (create default false). Omit on update to leave unchanged.",
+                    },
                     "document_ids": {"type": "array", "items": {"type": "string"}},
                 },
                 "required": ["action", "parent_id"],

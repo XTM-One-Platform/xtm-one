@@ -77,7 +77,9 @@ def _previewed(marks: render_checks.SceneDigests, *, failing: tuple[str, ...] = 
     """Passing previews of every scene (failing with a stutter for *failing*), recorded as a render records them."""
     seen: dict | None = None
     for scene_id, digest in marks.whole.items():
-        found = [{"kind": "stutter", "severity": "fail", "at": 1.0, "scene_id": scene_id}] if scene_id in failing else []
+        found = (
+            [{"kind": "stutter", "severity": "fail", "at": 1.0, "scene_id": scene_id}] if scene_id in failing else []
+        )
         seen = render_checks.record_seen(
             seen, {scene_id: digest}, uuid.uuid4(), checks={"findings": found}, content=marks.content, parts=marks.parts
         )
@@ -160,7 +162,12 @@ def test_only_the_newest_drawing_keeps_its_parts():
     second = _marks(_video(narration="Two platforms."))
     seen = _previewed(first)
     seen = render_checks.record_seen(
-        seen, {"claim": second.whole["claim"]}, "r2", checks={"findings": []}, content=second.content, parts=second.parts
+        seen,
+        {"claim": second.whole["claim"]},
+        "r2",
+        checks={"findings": []},
+        content=second.content,
+        parts=second.parts,
     )
     drawings = seen["claim"]["drawings"]
     assert drawings[0]["parts"] == second.parts["claim"] and all("parts" not in d for d in drawings[1:])
@@ -169,7 +176,8 @@ def test_only_the_newest_drawing_keeps_its_parts():
 def test_the_gate_refusal_names_what_changed(monkeypatch):
     from types import SimpleNamespace
 
-    from app.services.video_studio import lexicon_store, quality, voice, voice_check
+    from app.services.video_studio import (lexicon_store, quality, voice,
+                                           voice_check)
 
     async def clean(*_args, **_kwargs):
         return quality.QualityReport(scene_count=5)

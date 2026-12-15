@@ -24,19 +24,16 @@ from datetime import UTC, datetime, timedelta
 
 import jwt as pyjwt
 import pytest
-from cryptography.hazmat.primitives.asymmetric import rsa
-from cryptography.hazmat.primitives.serialization import (
-    Encoding,
-    NoEncryption,
-    PrivateFormat,
-    PublicFormat,
-)
-from jwt import PyJWKClientError
-
 from app.a2a import google_federation as gf
 from app.a2a import providers
 from app.core.security import encrypt_value
 from app.models.a2a import DIRECTION_INBOUND, DIRECTION_OUTBOUND
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.hazmat.primitives.serialization import (Encoding,
+                                                          NoEncryption,
+                                                          PrivateFormat,
+                                                          PublicFormat)
+from jwt import PyJWKClientError
 
 AUDIENCE = "https://xtm.example.com/a2a"
 CALLER = "partner-agent@partner-project.iam.gserviceaccount.com"
@@ -44,9 +41,7 @@ CALLER_SUB = "104729384756102938475"
 
 _key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 _PRIVATE_PEM = _key.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption())
-_PUBLIC_PEM = _key.public_key().public_bytes(
-    Encoding.PEM, PublicFormat.SubjectPublicKeyInfo
-)
+_PUBLIC_PEM = _key.public_key().public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo)
 
 
 def _claims(**overrides):
@@ -117,10 +112,7 @@ class TestVerifyGoogleToken:
         shape where an address means less than it looks like it does. The
         numeric subject is unaffected: it needs no corroboration."""
         assert await _verify(_token(email_verified=False)) is None
-        assert (
-            await _verify(_token(email_verified=False), _pins(caller=CALLER_SUB))
-            is not None
-        )
+        assert await _verify(_token(email_verified=False), _pins(caller=CALLER_SUB)) is not None
 
     async def test_wrong_caller_is_refused(self, jwks):
         """The pin that carries the whole trust decision. A token signed by
@@ -182,9 +174,7 @@ class TestVerifyGoogleToken:
         claims["iat"] = int(claims["iat"].timestamp())
         claims["exp"] = int(claims["exp"].timestamp())
         signing_input = (
-            _b64(json.dumps({"alg": "HS256", "typ": "JWT"}).encode())
-            + b"."
-            + _b64(json.dumps(claims).encode())
+            _b64(json.dumps({"alg": "HS256", "typ": "JWT"}).encode()) + b"." + _b64(json.dumps(claims).encode())
         )
         signature = hmac.new(_PUBLIC_PEM, signing_input, hashlib.sha256).digest()
         forged = (signing_input + b"." + _b64(signature)).decode()
@@ -201,9 +191,7 @@ class TestVerifyGoogleToken:
         """The shape the constant keyset makes possible, and the reason there
         is no ``narrow_by_claimed_*`` helper here: the signature is verified
         once and the surviving claims are compared against each pin."""
-        pins = [
-            _pins(audience=f"https://other-{n}.example") for n in range(4)
-        ] + [_pins()]
+        pins = [_pins(audience=f"https://other-{n}.example") for n in range(4)] + [_pins()]
         assert await gf.verify_google_token(_token(), pins) is not None
         assert len(jwks["urls"]) == 1
 
@@ -212,9 +200,7 @@ class TestVerifyGoogleToken:
         integration is the partner's identity on the task surface."""
         integration_id = uuid.uuid4()
         wanted = _pins(integration_id=integration_id)
-        verified = await gf.verify_google_token(
-            _token(), [_pins(audience="https://other.example"), wanted]
-        )
+        verified = await gf.verify_google_token(_token(), [_pins(audience="https://other.example"), wanted])
         assert verified is not None
         assert verified[1].integration_id == integration_id
 
@@ -236,15 +222,11 @@ class TestParseGooglePins:
         assert (pins.audience, pins.caller) == (AUDIENCE, CALLER)
 
     def test_values_tolerate_whitespace(self):
-        pins = gf.parse_google_pins(
-            _pins_config(audience=f" {AUDIENCE} ", service_account=f" {CALLER}\n")
-        )
+        pins = gf.parse_google_pins(_pins_config(audience=f" {AUDIENCE} ", service_account=f" {CALLER}\n"))
         assert (pins.audience, pins.caller) == (AUDIENCE, CALLER)
 
     def test_numeric_subject_is_a_valid_caller(self):
-        assert gf.parse_google_pins(
-            _pins_config(service_account=CALLER_SUB)
-        ).caller == CALLER_SUB
+        assert gf.parse_google_pins(_pins_config(service_account=CALLER_SUB)).caller == CALLER_SUB
 
     @pytest.mark.parametrize("missing", ["audience", "service_account"])
     def test_missing_field_is_refused(self, missing):
@@ -257,9 +239,7 @@ class TestParseGooglePins:
         with pytest.raises(gf.GooglePinsError, match="one keyset"):
             gf.parse_google_pins(_pins_config(service_account=None))
 
-    @pytest.mark.parametrize(
-        "caller", ["partner-agent", "no domain here", "@nolocal.com", "a@b"]
-    )
+    @pytest.mark.parametrize("caller", ["partner-agent", "no domain here", "@nolocal.com", "a@b"])
     def test_caller_shapes_no_token_could_carry_are_refused(self, caller):
         with pytest.raises(gf.GooglePinsError):
             gf.parse_google_pins(_pins_config(service_account=caller))
@@ -268,9 +248,7 @@ class TestParseGooglePins:
         with pytest.raises(gf.GooglePinsError):
             gf.parse_google_pins(_pins_config(audience="x" * 500))
         with pytest.raises(gf.GooglePinsError):
-            gf.parse_google_pins(
-                _pins_config(service_account="x" * 400 + "@y.example.com")
-            )
+            gf.parse_google_pins(_pins_config(service_account="x" * 400 + "@y.example.com"))
 
     def test_empty_config_is_refused(self):
         with pytest.raises(gf.GooglePinsError):
@@ -340,9 +318,7 @@ class _Integration:
         self.provider = provider
         if config is ...:
             config = _pins_config()
-        self.extra_config_enc = (
-            encrypt_value(json.dumps(config)) if config is not None else None
-        )
+        self.extra_config_enc = encrypt_value(json.dumps(config)) if config is not None else None
 
 
 class _Result:
@@ -399,10 +375,7 @@ class TestLoadGooglePins:
         Refused on the direction rather than on the accident that its field
         names happen not to overlap."""
         row = _Integration()
-        assert (
-            await gf.load_google_pins(_DB([row], direction=DIRECTION_OUTBOUND), row.id)
-            is None
-        )
+        assert await gf.load_google_pins(_DB([row], direction=DIRECTION_OUTBOUND), row.id) is None
 
     async def test_a_registration_with_no_settings_row_is_refused(self):
         row = _Integration()
@@ -436,9 +409,7 @@ class TestLoadAgentGooglePins:
     async def test_bound_agent_resolves_its_configs_in_order(self):
         a = _Integration()
         b = _Integration(config=_pins_config(audience="https://second.example"))
-        pins = await gf.load_agent_google_pins(
-            _DB([_bindings(a, b), a, b]), uuid.uuid4()
-        )
+        pins = await gf.load_agent_google_pins(_DB([_bindings(a, b), a, b]), uuid.uuid4())
         assert [p.audience for p in pins] == [AUDIENCE, "https://second.example"]
 
     async def test_agent_without_bindings_resolves_nothing(self):
@@ -448,9 +419,7 @@ class TestLoadAgentGooglePins:
     async def test_unusable_bindings_are_skipped_not_fatal(self):
         good = _Integration()
         broken = _Integration(config={"audience": AUDIENCE})
-        pins = await gf.load_agent_google_pins(
-            _DB([_bindings(broken, good), broken, good]), uuid.uuid4()
-        )
+        pins = await gf.load_agent_google_pins(_DB([_bindings(broken, good), broken, good]), uuid.uuid4())
         assert [p.caller for p in pins] == [CALLER]
 
     async def test_malformed_binding_entries_are_skipped(self):
@@ -495,9 +464,7 @@ class TestAuthenticateGoogle:
             return _Key()
 
         monkeypatch.setattr(gf, "resolve_signing_key", _touch)
-        result = await a2a_server._authenticate_google(
-            _DB([_AgentRow({})]), _Exposure(), _token()
-        )
+        result = await a2a_server._authenticate_google(_DB([_AgentRow({})]), _Exposure(), _token())
         assert result == (None, "unauthenticated", None)
         assert called["n"] == 0
 
@@ -510,9 +477,7 @@ class TestAuthenticateGoogle:
         )
         assert reason == ""
         assert provider == providers.GOOGLE_A2A_PROVIDER
-        assert client_id == providers.partner_client_id(
-            row.id, providers.GOOGLE_A2A_PROVIDER
-        )
+        assert client_id == providers.partner_client_id(row.id, providers.GOOGLE_A2A_PROVIDER)
 
     async def test_two_partners_on_one_agent_stay_separated(self, jwks):
         """``tasks/get`` scopes by ``client_id``, so a shared identity would
@@ -520,12 +485,8 @@ class TestAuthenticateGoogle:
         from app.api.v1 import a2a_server
 
         one, two = _Integration(), _Integration()
-        first = await a2a_server._authenticate_google(
-            _DB([_bindings(one), one]), _Exposure(), _token()
-        )
-        second = await a2a_server._authenticate_google(
-            _DB([_bindings(two), two]), _Exposure(), _token()
-        )
+        first = await a2a_server._authenticate_google(_DB([_bindings(one), one]), _Exposure(), _token())
+        second = await a2a_server._authenticate_google(_DB([_bindings(two), two]), _Exposure(), _token())
         assert first[0] != second[0]
 
     async def test_a_google_identity_nothing_pins_is_refused(self, jwks):
@@ -545,9 +506,7 @@ class TestAuthenticateGoogle:
         class _Headless:
             id = uuid.uuid4()
 
-        result = await a2a_server._authenticate_google(
-            _DB([]), _Headless(), _token()
-        )
+        result = await a2a_server._authenticate_google(_DB([]), _Headless(), _token())
         assert result == (None, "unauthenticated", None)
 
 
@@ -624,15 +583,11 @@ class TestDerivedIdentityNamespaces:
         integration_id = uuid.uuid4()
         assert providers.partner_client_id(
             integration_id, providers.GOOGLE_A2A_PROVIDER
-        ) != providers.partner_client_id(
-            integration_id, providers.ENTRA_A2A_PROVIDER
-        )
+        ) != providers.partner_client_id(integration_id, providers.ENTRA_A2A_PROVIDER)
 
     def test_a_derived_id_round_trips_to_its_integration(self):
         integration_id = uuid.uuid4()
-        derived = providers.partner_client_id(
-            integration_id, providers.GOOGLE_A2A_PROVIDER
-        )
+        derived = providers.partner_client_id(integration_id, providers.GOOGLE_A2A_PROVIDER)
         assert providers.partner_integration_id(derived) == integration_id
         assert providers.federated_provider(derived) == providers.GOOGLE_A2A_PROVIDER
 
@@ -657,9 +612,7 @@ class TestDerivedIdentityNamespaces:
                 return _Result([])
 
         ids = await providers.partner_client_ids(_Empty(), row)
-        assert providers.partner_client_id(
-            row.id, providers.GOOGLE_A2A_PROVIDER
-        ) in ids
+        assert providers.partner_client_id(row.id, providers.GOOGLE_A2A_PROVIDER) in ids
 
     async def test_a_google_submission_is_attributed_to_google(self):
         """The bug a shared prefix would cause: the same run reading "Foundry
@@ -679,9 +632,7 @@ class TestDerivedIdentityNamespaces:
             {
                 run: {
                     "source": "a2a",
-                    "client_id": providers.partner_client_id(
-                        integration_id, providers.GOOGLE_A2A_PROVIDER
-                    ),
+                    "client_id": providers.partner_client_id(integration_id, providers.GOOGLE_A2A_PROVIDER),
                 }
             },
         )

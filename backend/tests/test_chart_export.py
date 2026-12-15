@@ -15,50 +15,27 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import get_args
 
 import pytest
-
-from app.services.chart_export import (
-    AXIS_COMPACT_FROM,
-    CHART_KINDS,
-    CHART_TEXT_SCALES,
-    EMULATED_CHART_KINDS,
-    MAX_AUTO_DECIMALS,
-    MIRRORED_CHART_KINDS,
-    NATIVE_CHART_KINDS,
-    PICTURE_CHART_KINDS,
-    TWO_AXIS_BARS_REASON,
-    TWO_AXIS_PICTURE_SERIES_KINDS,
-    VALUE_LABEL_SIZE_MAX_PX,
-    VALUE_LABEL_SIZE_MIN_PX,
-    axis_number_format,
-    axis_view,
-    chart_tick_px,
-    chart_value_px,
-    compact_format,
-    compact_tier,
-    currency_sign,
-    drawn_kind,
-    emulation_note,
-    has_secondary_axis,
-    is_native_chart,
-    label_number_format,
-    mirrored_number_format,
-    picture_note,
-    pinned_tier,
-    run_decimals,
-    series_axis,
-    series_values,
-    spine_note,
-    view_values,
-    with_currency,
-    with_unit,
-)
-from app.services.presentation_spec import (
-    SECONDARY_AXIS_CHART_KINDS,
-    ChartKind,
-    ChartUnitScale,
-    SeriesKind,
-    Size,
-)
+from app.services.chart_export import (AXIS_COMPACT_FROM, CHART_KINDS,
+                                       CHART_TEXT_SCALES, EMULATED_CHART_KINDS,
+                                       MAX_AUTO_DECIMALS, MIRRORED_CHART_KINDS,
+                                       NATIVE_CHART_KINDS, PICTURE_CHART_KINDS,
+                                       TWO_AXIS_BARS_REASON,
+                                       TWO_AXIS_PICTURE_SERIES_KINDS,
+                                       VALUE_LABEL_SIZE_MAX_PX,
+                                       VALUE_LABEL_SIZE_MIN_PX,
+                                       axis_number_format, axis_view,
+                                       chart_tick_px, chart_value_px,
+                                       compact_format, compact_tier,
+                                       currency_sign, drawn_kind,
+                                       emulation_note, has_secondary_axis,
+                                       is_native_chart, label_number_format,
+                                       mirrored_number_format, picture_note,
+                                       pinned_tier, run_decimals, series_axis,
+                                       series_values, spine_note, view_values,
+                                       with_currency, with_unit)
+from app.services.presentation_spec import (SECONDARY_AXIS_CHART_KINDS,
+                                            ChartKind, ChartUnitScale,
+                                            SeriesKind, Size)
 
 # ── Kinds ─────────────────────────────────────────────────────────────────────
 
@@ -192,7 +169,9 @@ def test_a_two_unit_axis_keeps_its_unit_on_its_ticks():
     assert _excel(compact, 50_000) == "50k logos"
     # Currency and percent axes already say their unit.
     assert axis_number_format({"format": "percent"}, [0, 50, 100], with_unit=True) == '#,##0"%"'
-    assert axis_number_format({"format": "currency", "unit": "EUR"}, [0, 300_000], with_unit=True).count('"\u20ac"') == 2
+    assert (
+        axis_number_format({"format": "currency", "unit": "EUR"}, [0, 300_000], with_unit=True).count('"\u20ac"') == 2
+    )
 
 
 def test_series_values_can_be_read_for_the_series_of_one_plot():
@@ -659,8 +638,7 @@ def test_the_text_scales_mirror_the_viewers_and_the_stylesheets():
     source = (presentation / "blocks" / "chart-layout.ts").read_text(encoding="utf-8")
     entry = r"(\w+): \{ tick: (\d+), values: \[([\d, ]+)\], segmentFloor: \d+ \}"
     declared = {
-        name: (int(tick), tuple(int(v) for v in values.split(",")))
-        for name, tick, values in re.findall(entry, source)
+        name: (int(tick), tuple(int(v) for v in values.split(","))) for name, tick, values in re.findall(entry, source)
     }
     assert declared == CHART_TEXT_SCALES
     assert set(CHART_TEXT_SCALES) == set(get_args(Size))
@@ -722,10 +700,9 @@ def test_the_value_size_domain_and_ladder_mirror_the_viewers():
     from itertools import pairwise
     from pathlib import Path
 
-    from pydantic import TypeAdapter, ValidationError
-
     from app.services import presentation_layout
     from app.services.presentation_spec import ValueLabelSize
+    from pydantic import TypeAdapter, ValidationError
 
     presentation = Path(__file__).resolve().parents[2] / "frontend" / "src" / "components" / "presentation"
     fmt = (presentation / "blocks" / "chart-format.ts").read_text(encoding="utf-8")
@@ -763,7 +740,8 @@ def _excel_mirrored(code: str, value: float) -> str:
 
 
 def test_a_butterfly_is_one_native_clustered_bar_chart_never_an_emulation_nor_a_picture():
-    from app.services.presentation_spec import MIRRORED_CHART_KINDS as SPEC_MIRRORED
+    from app.services.presentation_spec import \
+        MIRRORED_CHART_KINDS as SPEC_MIRRORED
 
     assert MIRRORED_CHART_KINDS == SPEC_MIRRORED == {"butterfly"}
     assert MIRRORED_CHART_KINDS <= NATIVE_CHART_KINDS
@@ -822,7 +800,9 @@ def test_a_butterfly_labels_a_zero_with_nothing_and_its_axis_keeps_its_zero():
         assert _excel_mirrored(code, 0) == "", code
         assert _excel_mirrored(code, values[1]) not in ("", "0"), code
     # Every other kind keeps its code: a bar chart's has one section, so PowerPoint still labels its 0.
-    assert ";" not in label_number_format({"kind": "bar", "format": "number", "series": [{"values": [12, 0, 18]}]}, [12, 0, 18])
+    assert ";" not in label_number_format(
+        {"kind": "bar", "format": "number", "series": [{"values": [12, 0, 18]}]}, [12, 0, 18]
+    )
 
 
 def test_a_butterfly_of_amounts_reads_them_in_one_tier_since_a_band_has_no_negative_section():
@@ -843,11 +823,19 @@ def test_a_butterfly_of_amounts_reads_them_in_one_tier_since_a_band_has_no_negat
     ticks = mirrored_number_format(money, [-20_000_000, -10_000_000, 0, 10_000_000, 20_000_000], axis=True)
     assert _excel_mirrored(ticks, -20_000_000) == "\u20ac20M"
     # The chart's own decimals hold; a pinned unit scale is the tier already.
-    assert _excel_mirrored(mirrored_number_format({**money, "decimals": 1}, [-16_800_000, -480_000]), -480_000) == "\u20ac0.5M"
+    assert (
+        _excel_mirrored(mirrored_number_format({**money, "decimals": 1}, [-16_800_000, -480_000]), -480_000)
+        == "\u20ac0.5M"
+    )
     pinned = mirrored_number_format({**money, "unit_scale": "M", "decimals": 2}, [-16_800_000, -480_000])
     assert _excel_mirrored(pinned, -480_000) == "\u20ac0.48M"
     # Large counts compact the same way, with the decimals two significant digits of the smallest need.
-    crowds = {"kind": "butterfly", "format": "number", "unit": "users", "series": [{"values": [2_500_000]}, {"values": [18_000]}]}
+    crowds = {
+        "kind": "butterfly",
+        "format": "number",
+        "unit": "users",
+        "series": [{"values": [2_500_000]}, {"values": [18_000]}],
+    }
     code = mirrored_number_format(crowds, [-2_500_000, 18_000])
     assert _excel_mirrored(code, -2_500_000) == "2.500M users" and _excel_mirrored(code, 18_000) == "0.018M users"
 

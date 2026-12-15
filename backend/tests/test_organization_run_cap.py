@@ -9,7 +9,6 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-
 from app.services.organization import run_cap as cap
 from app.services.organization.events import PAYLOAD_KEY
 

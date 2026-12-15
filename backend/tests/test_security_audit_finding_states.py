@@ -17,13 +17,13 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from fastapi import FastAPI
-
 from app.api import deps
 from app.api.v1 import security_audit
 from app.core.database import get_db
-from app.models.security_audit_finding_state import DISMISSAL_REASON_MAX_CHARS, FINDING_ID_MAX_CHARS
+from app.models.security_audit_finding_state import (
+    DISMISSAL_REASON_MAX_CHARS, FINDING_ID_MAX_CHARS)
 from app.services import security_audit_finding_states as finding_states
+from fastapi import FastAPI
 
 AuditFinding = security_audit.AuditFinding
 FindingState = finding_states.FindingState

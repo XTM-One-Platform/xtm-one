@@ -18,12 +18,11 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
-from google.genai import errors as genai_errors
-
 from app.llm import provider_errors, video
 from app.models.file_attachment import FileAttachment
 from app.services.orchestration_adapters import video_studio as adapters
 from app.services.video_studio import runners
+from google.genai import errors as genai_errors
 
 CONVERSATION = uuid.UUID("00000000-0000-0000-0000-00000000e001")
 USER_ID = uuid.UUID("00000000-0000-0000-0000-00000000e002")

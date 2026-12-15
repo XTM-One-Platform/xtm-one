@@ -11,7 +11,6 @@ from typing import Any
 
 import httpx
 import pytest
-
 from app.integrations.providers.github import _common, checks
 
 

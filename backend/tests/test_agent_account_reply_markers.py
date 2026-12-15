@@ -11,7 +11,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services.agent_accounts import pipeline
 
 DECK = uuid.uuid4()

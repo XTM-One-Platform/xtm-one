@@ -14,20 +14,17 @@ import ssl
 
 import httpx
 import pytest
-
 from app.api.v1.integration_catalog import PROVIDER_CATALOG, build_dummy_token
 from app.integrations.connectivity import ProbeContext, has_connectivity_probe
 from app.integrations.providers import kubernetes
-from app.integrations.providers.kubernetes import (
-    build_tools,
-    check_connectivity,
-    decode_ca_segment,
-    encode_ca_segment,
-    service_line,
-    tls_verify,
-)
+from app.integrations.providers.kubernetes import (build_tools,
+                                                   check_connectivity,
+                                                   decode_ca_segment,
+                                                   encode_ca_segment,
+                                                   service_line, tls_verify)
 from app.services.integration_read_only import integration_tool_access
-from app.services.integration_tools import PROVIDER_TOOLS, _SafeIntegrationExecutor
+from app.services.integration_tools import (PROVIDER_TOOLS,
+                                            _SafeIntegrationExecutor)
 
 _API = "https://k8s.example.com:6443"
 _TOKEN = f"{_API}||||saTok"

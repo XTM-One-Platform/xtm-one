@@ -51,19 +51,14 @@ import ipaddress
 import socket
 from urllib.parse import urlsplit
 
-from app.core.destination_policy import (
-    METADATA_ADDRESSES,
-    forbidden_address_reason,
-    is_metadata_address,
-)
+from app.core.destination_policy import (METADATA_ADDRESSES,
+                                         forbidden_address_reason,
+                                         is_metadata_address)
 from app.core.security_options import security_option
-from app.models.a2a import (
-    UNUSABLE_CARD_MALFORMED,
-    UNUSABLE_CARD_UNFETCHABLE,
-    UNUSABLE_DESTINATION_NOT_PERMITTED,
-    UNUSABLE_ORIGIN_MISMATCH,
-    UNUSABLE_TRANSPORT_UNVERIFIED,
-)
+from app.models.a2a import (UNUSABLE_CARD_MALFORMED, UNUSABLE_CARD_UNFETCHABLE,
+                            UNUSABLE_DESTINATION_NOT_PERMITTED,
+                            UNUSABLE_ORIGIN_MISMATCH,
+                            UNUSABLE_TRANSPORT_UNVERIFIED)
 
 # The addresses no allow-list entry can ever reach. Everything else the guard
 # refuses is a judgement about reachability that an operator may legitimately
@@ -100,9 +95,7 @@ def origin_of(url: str) -> str:
     """
     parts = urlsplit(url)
     if not parts.scheme or not parts.hostname:
-        raise DestinationRefusedError(
-            f"Not a usable URL: {url!r}", reason=UNUSABLE_CARD_MALFORMED
-        )
+        raise DestinationRefusedError(f"Not a usable URL: {url!r}", reason=UNUSABLE_CARD_MALFORMED)
     port = f":{parts.port}" if parts.port else ""
     return f"{parts.scheme}://{parts.hostname}{port}"
 
@@ -183,9 +176,7 @@ def _decide_without_network(url: str) -> tuple[str | None, str, int]:
         )
     host = parts.hostname
     if not host:
-        raise DestinationRefusedError(
-            f"No host in URL: {url!r}", reason=UNUSABLE_CARD_MALFORMED
-        )
+        raise DestinationRefusedError(f"No host in URL: {url!r}", reason=UNUSABLE_CARD_MALFORMED)
 
     # A literal address needs no DNS and must be checked whatever ``resolve``
     # says — it is the case an attacker controls most directly.
@@ -209,9 +200,7 @@ def _unresolvable(host: str) -> DestinationRefusedError:
     # NOT ``destination_not_permitted``: a name that will not resolve is a
     # partner that is not there, which an operator fixes by correcting the
     # URL — not a destination policy refused.
-    return DestinationRefusedError(
-        f"Cannot resolve {host}.", reason=UNUSABLE_CARD_UNFETCHABLE, host=host
-    )
+    return DestinationRefusedError(f"Cannot resolve {host}.", reason=UNUSABLE_CARD_UNFETCHABLE, host=host)
 
 
 def _refuse_if_resolves_inward(host: str, infos) -> None:
@@ -270,9 +259,7 @@ def assert_allowed(url: str, *, resolve: bool = True) -> str:
 
 async def _resolve(host: str, port: int) -> list:
     """The loop's own resolver — one seam, so a test can stand in for DNS."""
-    return await asyncio.get_running_loop().getaddrinfo(
-        host, port, proto=socket.IPPROTO_TCP
-    )
+    return await asyncio.get_running_loop().getaddrinfo(host, port, proto=socket.IPPROTO_TCP)
 
 
 async def assert_allowed_async(url: str, *, resolve: bool = True) -> str:
@@ -304,7 +291,6 @@ def assert_same_origin(url: str, pinned_origin: str) -> None:
     actual = origin_of(url)
     if actual != pinned_origin:
         raise DestinationRefusedError(
-            f"Refusing to reach {actual}: this registration is pinned to "
-            f"{pinned_origin}.",
+            f"Refusing to reach {actual}: this registration is pinned to {pinned_origin}.",
             reason=UNUSABLE_ORIGIN_MISMATCH,
         )

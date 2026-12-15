@@ -54,7 +54,8 @@ def _scope(platform: bool):
 
 
 def _query(db, platform=True, **args):
-    from app.services.platform_insights.frictions import query_platform_frictions
+    from app.services.platform_insights.frictions import \
+        query_platform_frictions
 
     return asyncio.run(query_platform_frictions(db, _scope(platform), args))
 

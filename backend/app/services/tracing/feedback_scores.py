@@ -52,11 +52,10 @@ import time
 import uuid
 from datetime import datetime
 
-from sqlalchemy import func, or_, select, text
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.chat import Message, MessageFeedback
 from app.models.llm_trace import LLMScore
+from sqlalchemy import func, or_, select, text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 FEEDBACK_SCORE_NAME = "user_feedback"
 LEGACY_RETRACTION_COMMENT = "feedback retracted by user"
@@ -79,9 +78,7 @@ def score_lock_key(trace_id: uuid.UUID | str, user_id: uuid.UUID | str, name: st
     return f"llm_score:{trace_id}:{user_id}:{name}"
 
 
-async def lock_rater_score(
-    db: AsyncSession, trace_id: uuid.UUID | str, user_id: uuid.UUID | str, name: str
-) -> None:
+async def lock_rater_score(db: AsyncSession, trace_id: uuid.UUID | str, user_id: uuid.UUID | str, name: str) -> None:
     """Take the rater's score lock in the caller's transaction (see :func:`score_lock_key`)."""
     await db.execute(text(_SCORE_LOCK_SQL), {"lock_key": score_lock_key(trace_id, user_id, name)})
 

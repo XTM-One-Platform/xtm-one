@@ -41,14 +41,10 @@ def _fmt_owner(o: dict[str, Any]) -> str:
     return f"- {label}{f' <{upn}>' if upn else ''} | id: {o.get('id', '?')}"
 
 
-def register(
-    client: EntraClient, executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDefinition]:
     src = "integration:entra"
 
-    async def list_entra_devices(
-        search: str = "", odata_filter: str = "", top: int = 25, skiptoken: str = ""
-    ) -> str:
+    async def list_entra_devices(search: str = "", odata_filter: str = "", top: int = 25, skiptoken: str = "") -> str:
         params, extra = build_search_params(
             search=search,
             search_fields=("displayName",),
@@ -68,16 +64,12 @@ def register(
         return fmt_list(items, _fmt_device, noun="device", skiptoken=next_tok)
 
     async def get_entra_device(device_id: str) -> str:
-        data, err = await client.get_json(
-            f"/devices/{quote(device_id, safe='')}", "get device"
-        )
+        data, err = await client.get_json(f"/devices/{quote(device_id, safe='')}", "get device")
         if err:
             return err
         return _fmt_device(data or {})
 
-    async def manage_entra_device(
-        action: str, device_id: str, top: int = 50, skiptoken: str = ""
-    ) -> str:
+    async def manage_entra_device(action: str, device_id: str, top: int = 50, skiptoken: str = "") -> str:
         obj = f"/devices/{quote(device_id, safe='')}"
         if action in ("enable", "disable"):
             _, err = await client.request(
@@ -93,11 +85,7 @@ def register(
             _, err = await client.request("delete", obj, "delete device")
             return err or f"Deleted device object {device_id} from the directory."
         if action in ("list_registered_owners", "list_registered_users"):
-            rel = (
-                "registeredOwners"
-                if action == "list_registered_owners"
-                else "registeredUsers"
-            )
+            rel = "registeredOwners" if action == "list_registered_owners" else "registeredUsers"
             items, err, next_tok = await client.paged(
                 f"{obj}/{rel}",
                 f"list device {rel}",
@@ -142,7 +130,7 @@ def register(
                     "search": {"type": "string"},
                     "odata_filter": {
                         "type": "string",
-                        "description": "OData $filter, e.g. \"operatingSystem eq 'Windows'\" or \"accountEnabled eq false\".",
+                        "description": 'OData $filter, e.g. "operatingSystem eq \'Windows\'" or "accountEnabled eq false".',
                     },
                     "top": {"type": "integer", "default": 25},
                     "skiptoken": {"type": "string"},

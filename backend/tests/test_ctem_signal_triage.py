@@ -13,7 +13,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
 from app.services.organization import profile as oc
@@ -173,14 +172,13 @@ async def test_the_triage_route_reads_with_the_callers_rights(monkeypatch):
     import uuid
 
     import httpx
-    from fastapi import FastAPI
-
     from app.api.deps import get_current_user
     from app.api.v1 import ctem_signals as api_module
     from app.core.config import settings
     from app.core.database import get_db
     from app.services import ctem_access
     from app.services import ctem_signals as signals
+    from fastapi import FastAPI
 
     alice = uuid.uuid4()
     seen: dict = {}
@@ -398,12 +396,11 @@ async def test_the_add_to_inventory_route_is_for_administrators(monkeypatch):
     import uuid
 
     import httpx
-    from fastapi import FastAPI
-
     from app.api.deps import get_current_user
     from app.api.v1 import ctem_signals as api_module
     from app.core.config import settings
     from app.core.database import get_db
+    from fastapi import FastAPI
 
     monkeypatch.setattr(type(settings), "is_copilot_like", property(lambda _s: False), raising=False)
     app = FastAPI()

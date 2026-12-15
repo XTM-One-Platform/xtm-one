@@ -29,18 +29,17 @@ import uuid
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from app.services.health import quality_deps as deps
+from app.services.health.experiments import (DraftSpec, ExperimentError,
+                                             register_experiment_kind)
+from app.services.health.variants import check_variant
 from sqlalchemy import func, select
 
-from app.services.health import quality_deps as deps
-from app.services.health.experiments import DraftSpec, ExperimentError, register_experiment_kind
-from app.services.health.variants import check_variant
-
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.models.agent import Agent
     from app.models.health_experiment import HealthExperiment
     from app.models.health_finding import HealthFinding
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,7 +53,8 @@ async def read_base(db: AsyncSession, agent: Agent, change_type: str, target_id:
     if change_type == "persona":
         if target_id != agent.id:
             raise ExperimentError("A persona variant targets the finding's agent.")
-        from app.services.prompt_versioning import get_active_agent_persona_version_number
+        from app.services.prompt_versioning import \
+            get_active_agent_persona_version_number
 
         version = await get_active_agent_persona_version_number(db, agent_id=agent.id)
         return Base(text=agent.persona or "", version=version)
@@ -101,7 +101,8 @@ def _skill_managers_read_the_agent(skill: Any, agent: Agent) -> bool:
     conversations. A personal skill qualifies when its owner is the agent's,
     and each grant that manages it also reads the agent's chats.
     """
-    from app.api.v1.helpers import SHARE_PERMISSIONS_CONFIG, get_group_permission, get_user_permission
+    from app.api.v1.helpers import (SHARE_PERMISSIONS_CONFIG,
+                                    get_group_permission, get_user_permission)
 
     if skill.is_company_managed:
         return True
@@ -183,7 +184,12 @@ class _TextKind:
     ) -> tuple[deps.Subject, deps.Subject]:
         agent_id = experiment.subject_agent_id
         baseline_copy, baseline_agent = await deps.create_agent_copy(
-            db, agent_id=agent_id, created_for=created_for, created_by_agent_id=author_agent_id, persona=None, source_trace_ids=[]
+            db,
+            agent_id=agent_id,
+            created_for=created_for,
+            created_by_agent_id=author_agent_id,
+            persona=None,
+            source_trace_ids=[],
         )
         variant_copy, variant_agent = await deps.create_agent_copy(
             db,
@@ -193,7 +199,9 @@ class _TextKind:
             persona=experiment.variant_text if self.change_type == "persona" else None,
             source_trace_ids=[],
         )
-        overrides = {"skill_substitutes": await _skill_substitute(db, experiment)} if self.change_type == "skill" else None
+        overrides = (
+            {"skill_substitutes": await _skill_substitute(db, experiment)} if self.change_type == "skill" else None
+        )
         return (
             deps.Subject(kind="agent", id=baseline_agent, copy_id=baseline_copy),
             deps.Subject(kind="agent", id=variant_agent, copy_id=variant_copy, overrides=overrides),

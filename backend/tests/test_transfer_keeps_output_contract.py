@@ -24,9 +24,8 @@ import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import pytest
-
 import app.services.agent_chat as agent_chat_mod
+import pytest
 from app.llm.base import ChatResponse
 from app.tools.base import ToolCall
 from tests.test_agent_chat_evaluation import _caller_trace
@@ -103,9 +102,14 @@ async def _transferring_turn(
         patch("app.services.quota.check_agentic_quota", new=AsyncMock()),
         patch("app.services.quota.increment_agentic_usage", new=AsyncMock()),
         patch("app.core.redis.redis_client", new=AsyncMock(return_value=_FakeRedis())),
-        patch("app.services.langfuse_tracing.trace_llm_call", new=AsyncMock(side_effect=lambda *a, **k: _caller_trace())),
+        patch(
+            "app.services.langfuse_tracing.trace_llm_call", new=AsyncMock(side_effect=lambda *a, **k: _caller_trace())
+        ),
         patch("app.services.langfuse_tracing.end_trace", new=MagicMock()),
-        patch("app.llm.router.get_llm_for_user", new=AsyncMock(return_value=(SimpleNamespace(provider_name="fake"), "fake-model"))),
+        patch(
+            "app.llm.router.get_llm_for_user",
+            new=AsyncMock(return_value=(SimpleNamespace(provider_name="fake"), "fake-model")),
+        ),
         patch("app.core.database.async_session", new=lambda: _DB(agents, rows)),
         patch("app.services.prompt_guards.guard_chat_message", new=AsyncMock(return_value=None)),
         patch("app.services.prompt_guards.guard_model_output", new=AsyncMock(side_effect=lambda text, **_k: text)),

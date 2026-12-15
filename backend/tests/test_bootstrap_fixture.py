@@ -11,14 +11,9 @@ from __future__ import annotations
 import signal
 import subprocess
 
-from tests.test_bootstrap import (
-    BASE_URL,
-    FAULTHANDLER_MARKER,
-    STACK_DUMP_GRACE,
-    STARTUP_TIMEOUT,
-    _startup_timeout_message,
-    _stop_with_stacks,
-)
+from tests.test_bootstrap import (BASE_URL, FAULTHANDLER_MARKER,
+                                  STACK_DUMP_GRACE, STARTUP_TIMEOUT,
+                                  _startup_timeout_message, _stop_with_stacks)
 
 
 class _FakeProcess:

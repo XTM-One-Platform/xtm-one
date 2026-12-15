@@ -35,30 +35,19 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
 from app.core.config import settings
 from app.services import presentation_export
 from app.services.file_storage import FileNotFoundInStorageError
-from app.services.video_studio import (
-    compositor,
-    encoder,
-    figures,
-    jobs,
-    music,
-    projects,
-    render,
-    render_checks,
-    render_preflight,
-    render_process,
-    render_ranges,
-    resources,
-    timeline,
-    voice,
-    voice_check,
-)
+from app.services.video_studio import (compositor, encoder, figures, jobs,
+                                       music, projects, render, render_checks,
+                                       render_preflight, render_process,
+                                       render_ranges, resources, timeline,
+                                       voice, voice_check)
 from app.services.video_studio.insert_tracking import InsertTrack
-from app.services.video_studio.screen_insert import Footage, InsertSource, KeySpec
-from app.services.video_studio.spec import Voiceover, parse_video_spec, validate_video_spec
+from app.services.video_studio.screen_insert import (Footage, InsertSource,
+                                                     KeySpec)
+from app.services.video_studio.spec import (Voiceover, parse_video_spec,
+                                            validate_video_spec)
 
 _GIB = 1 << 30
 USER = SimpleNamespace(id=uuid.uuid4(), role="user")
@@ -154,7 +143,9 @@ def _capacity(monkeypatch, *, cpus: int, container_gib: float | None, rates=None
     published = {
         "pages": int(settings.video_studio_render_pages),
         "cpus": cpus,
-        "memory_ceilings": {quality: render_process.memory_ceiling(quality) for quality in ("draft", "standard", "high", "ultra")},
+        "memory_ceilings": {
+            quality: render_process.memory_ceiling(quality) for quality in ("draft", "standard", "high", "ultra")
+        },
     }
 
     async def capacity():
@@ -365,7 +356,14 @@ def test_the_render_draws_what_no_worker_took_and_restores_what_one_drew(monkeyp
     beats = []
     videos = asyncio.run(
         render_ranges.draw_all(
-            "r", rows, draw=draw, report=report, cancelled=no, heartbeat=lambda: beats.append(1), wall_seconds=60, wait_seconds=0
+            "r",
+            rows,
+            draw=draw,
+            report=report,
+            cancelled=no,
+            heartbeat=lambda: beats.append(1),
+            wall_seconds=60,
+            wait_seconds=0,
         )
     )
     # Its own first, then the one no worker took, then the one drawn elsewhere restored - each once.
@@ -382,7 +380,10 @@ def test_the_render_takes_over_a_range_whose_worker_stopped(monkeypatch, state):
     lane's only slot: the range execution queued behind it never ran.
     """
     stopped = uuid.uuid4()
-    rows = [_row(0, 0, 100, status="ready"), _row(1, 100, 200, status="running", drawn_by="worker-b", execution_id=stopped)]
+    rows = [
+        _row(0, 0, 100, status="ready"),
+        _row(1, 100, 200, status="running", drawn_by="worker-b", execution_id=stopped),
+    ]
 
     async def rows_of(_render_id):
         return rows
@@ -531,7 +532,10 @@ def test_a_range_draws_from_what_the_render_published_a_downloaded_file_by_its_i
     assert insert.track == track and insert.key == KeySpec("blue", 0.25, 2.0) and insert.first_frame == 4
     # The frames its clean surface is read on: a range reads the same plate as the render.
     assert insert.plate == (4, 9, 14)
-    assert insert.footage.path == rebuilt.sources["take/s1"].path and Path(rebuilt.images["image/s2"]).read_bytes() == b"slide-s2.png"
+    assert (
+        insert.footage.path == rebuilt.sources["take/s1"].path
+        and Path(rebuilt.images["image/s2"]).read_bytes() == b"slide-s2.png"
+    )
     # The render and the range name every file by what it holds - the recording by its file id, what the render made
     # by its content - so both read the same segments' digest, whatever their paths.
     from app.services.video_studio.spec import QUALITY_PRESETS
@@ -616,7 +620,12 @@ def _three_scenes() -> dict:
             ],
         }
     )
-    plan = timeline.plan(parse_video_spec(effective), timeline.PlanMedia(), fps=30, theme=build_theme(mode="dark", background_style="grid"))
+    plan = timeline.plan(
+        parse_video_spec(effective),
+        timeline.PlanMedia(),
+        fps=30,
+        theme=build_theme(mode="dark", background_style="grid"),
+    )
     return json.loads(json.dumps(plan.document, default=str))
 
 
@@ -627,7 +636,19 @@ def _psnr(video: str, reference: str) -> float:
     import subprocess
 
     out = subprocess.run(  # noqa: S603
-        [shutil.which("ffmpeg") or "ffmpeg", "-hide_banner", "-i", video, "-i", reference, "-lavfi", "psnr", "-f", "null", "-"],
+        [
+            shutil.which("ffmpeg") or "ffmpeg",
+            "-hide_banner",
+            "-i",
+            video,
+            "-i",
+            reference,
+            "-lavfi",
+            "psnr",
+            "-f",
+            "null",
+            "-",
+        ],
         check=True,
         capture_output=True,
         text=True,
@@ -717,12 +738,16 @@ async def test_two_workers_draw_two_scene_ranges_the_render_joins_into_every_fra
     own = await draw(joined / "range-0", frame_range=(first.first, first.end), render_id="r1")
     drawn: list[int] = []
     restored = compositor.DrawProgress()
-    theirs = await draw(joined / "range-1", frame_range=(second.first, second.end), render_id="r1", tracker=restored, drawn=drawn)
+    theirs = await draw(
+        joined / "range-1", frame_range=(second.first, second.end), render_id="r1", tracker=restored, drawn=drawn
+    )
     assert drawn == [] and restored.kept == second.frames
     Path(own).replace(joined / "range-000.mp4")
     Path(theirs).replace(joined / "range-001.mp4")
     video = str(joined / "video.mp4")
-    await encoder.concat([str(joined / "range-000.mp4"), str(joined / "range-001.mp4")], out_path=video, workdir=str(joined))
+    await encoder.concat(
+        [str(joined / "range-000.mp4"), str(joined / "range-001.mp4")], out_path=video, workdir=str(joined)
+    )
     # Every frame of the whole render, joined by stream copy. Each range cuts its own segments, so its key frames fall
     # elsewhere than the whole render's: the frames are the same picture, compared by PSNR rather than by bytes.
     assert len(_frames(video)) == len(expected) == int(document["frames"])
@@ -779,7 +804,11 @@ def test_the_render_adapter_runs_a_range_execution_as_a_range_and_ends_only_the_
     monkeypatch.setattr(render_ranges, "fail_open", fail_open)
     ctx = SimpleNamespace(db=SimpleNamespace(commit=commit), worker_id="worker-b", cancel_event=None, stopping=None)
     execution = SimpleNamespace(
-        id=uuid.uuid4(), payload={"render_id": "r1", "range": 2, "digest": "d"}, attempt_count=1, max_attempts=3, last_error="x"
+        id=uuid.uuid4(),
+        payload={"render_id": "r1", "range": 2, "digest": "d"},
+        attempt_count=1,
+        max_attempts=3,
+        last_error="x",
     )
     adapter = adapters.VideoRenderAdapter()
     assert asyncio.run(adapter.execute(ctx, execution)).kind == "completed" and ran == [("r1", 2, "d")]
@@ -796,7 +825,9 @@ def test_ranges_say_where_each_stands(store):
     ]
     rows[1].frames_done = 45
     said = render_ranges.describe_ranges(rows)
-    assert said.startswith("Drawn in 3 scene ranges: 1 (scene s0) drawn; 2 (scene s1) 45% on worker-b; 3 (scene s2) waiting")
+    assert said.startswith(
+        "Drawn in 3 scene ranges: 1 (scene s0) drawn; 2 (scene s1) 45% on worker-b; 3 (scene s2) waiting"
+    )
 
 
 # ── The deadline, per range ───────────────────────────────────────────────
@@ -806,7 +837,9 @@ def test_a_running_execution_pushes_its_own_deadline_out_never_in_and_only_its_o
     from app.services import orchestration_engine as engine
 
     now = datetime.now(UTC)
-    row = SimpleNamespace(id=uuid.uuid4(), state="running", lease_owner="worker-a", deadline_at=now + timedelta(hours=1), updated_at=now)
+    row = SimpleNamespace(
+        id=uuid.uuid4(), state="running", lease_owner="worker-a", deadline_at=now + timedelta(hours=1), updated_at=now
+    )
 
     async def locked(_db, _execution_id, **_kwargs):
         return row
@@ -817,7 +850,9 @@ def test_a_running_execution_pushes_its_own_deadline_out_never_in_and_only_its_o
     monkeypatch.setattr(engine, "_locked_get", locked)
     db = SimpleNamespace(flush=flush)
     later = now + timedelta(hours=4)
-    assert asyncio.run(engine.extend_deadline(db, execution_id=row.id, worker_id="worker-a", deadline_at=later)) == later
+    assert (
+        asyncio.run(engine.extend_deadline(db, execution_id=row.id, worker_id="worker-a", deadline_at=later)) == later
+    )
     # Never in.
     asyncio.run(engine.extend_deadline(db, execution_id=row.id, worker_id="worker-a", deadline_at=now))
     assert row.deadline_at == later
@@ -932,7 +967,9 @@ def _speak(world, workdir: Path):
 
 def _figure(workdir: Path, *, scale: int, fps: int):
     source = figures.source_from_spec(SimpleNamespace(block_spec=ARCH))
-    scene = SimpleNamespace(id="r0-platform", reveal="even", build="sequence", camera="follow", dwell=0.8, motion="drift")
+    scene = SimpleNamespace(
+        id="r0-platform", reveal="even", build="sequence", camera="follow", dwell=0.8, motion="drift"
+    )
     return asyncio.run(
         figures.draw(
             source,
@@ -1004,13 +1041,24 @@ def test_screen_inserts_are_followed_once_per_footage_and_quad(store, monkeypatc
     async def track_all(path, asked, **_kw):
         followed.append(path)
         return [
-            InsertTrack(ask.first, tuple(tuple(map(tuple, ask.quad)) for _ in range(ask.last - ask.first + 1)), (0.1, 0.1, 0.9, 0.9))
+            InsertTrack(
+                ask.first,
+                tuple(tuple(map(tuple, ask.quad)) for _ in range(ask.last - ask.first + 1)),
+                (0.1, 0.1, 0.9, 0.9),
+            )
             for ask in asked
         ]
 
     monkeypatch.setattr(insert_tracking, "track_all", track_all)
     quad = [[0.1, 0.1], [0.9, 0.1], [0.9, 0.9], [0.1, 0.9]]
-    insert = {"type": "screen_insert", "source": {"file_id": str(uuid.uuid4())}, "quad": quad, "track": True, "start": 0.25, "duration": 0.5}
+    insert = {
+        "type": "screen_insert",
+        "source": {"file_id": str(uuid.uuid4())},
+        "quad": quad,
+        "track": True,
+        "start": 0.25,
+        "duration": 0.5,
+    }
     spec = parse_video_spec(
         {"title": "T", "scenes": [{"id": "demo", "type": "clip", "clip_id": str(uuid.uuid4()), "overlays": [insert]}]}
     )
@@ -1018,7 +1066,17 @@ def test_screen_inserts_are_followed_once_per_footage_and_quad(store, monkeypatc
 
     def follow(footage: str, origins: dict) -> tuple[dict, object]:
         payload = {"src": key, "quad": quad, "t0": 0.25, "t1": 0.75}
-        document = {"scenes": [{"id": "demo", "type": "clip", "src": "clip/demo", "time_map": [[0.0, 0.25], [2.0, 2.25]], "inserts": [payload]}]}
+        document = {
+            "scenes": [
+                {
+                    "id": "demo",
+                    "type": "clip",
+                    "src": "clip/demo",
+                    "time_map": [[0.0, 0.25], [2.0, 2.25]],
+                    "inserts": [payload],
+                }
+            ]
+        }
         media = render._Media()
         media.assets.sources["clip/demo"] = compositor.FrameSource(footage, 24.0)
         media.assets.inserts[key] = screen_insert.InsertSource("p.png", "image", tuple(map(tuple, quad)))
@@ -1032,7 +1090,9 @@ def test_screen_inserts_are_followed_once_per_footage_and_quad(store, monkeypatc
     clip = str(tmp_path / "clip-demo.mp4")
     first, track = follow(clip, {clip: "file-1"})
     # The next render of the same revision, at another quality: the same footage, the same insert - nothing followed.
-    second, again = follow(str(tmp_path / "other" / "clip-demo.mp4"), {str(tmp_path / "other" / "clip-demo.mp4"): "file-1"})
+    second, again = follow(
+        str(tmp_path / "other" / "clip-demo.mp4"), {str(tmp_path / "other" / "clip-demo.mp4"): "file-1"}
+    )
     assert followed == [clip] and second == first and again == track and first["track"]["from"] == track.first
     # Footage the render made itself (a figure) has no file to name: followed every time.
     follow(str(tmp_path / "figure.mp4"), {})

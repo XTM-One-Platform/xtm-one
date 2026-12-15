@@ -16,11 +16,10 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from fastapi import HTTPException
-
 from app.api.v1 import exposure_findings as route
 from app.services import exposure_destinations as dest
 from app.services.inventory import sync as osync
+from fastapi import HTTPException
 
 NOW = datetime(2026, 12, 11, 18, 0, tzinfo=UTC)
 

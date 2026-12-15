@@ -92,12 +92,10 @@ async def approval_policy_lines(db: AsyncSession, agent: Any, *, caller_is_admin
     Tool approvals settings page; any other caller is told where it lives.
     """
     from app.models.platform_settings import PlatformSettings
-    from app.services.hitl_whitelist import (
-        install_default_asks,
-        load_overrides,
-        resolve_approve_tool_calls,
-        seeded_fleet_member,
-    )
+    from app.services.hitl_whitelist import (install_default_asks,
+                                             load_overrides,
+                                             resolve_approve_tool_calls,
+                                             seeded_fleet_member)
 
     own = getattr(agent, "approve_tool_calls", None)
     default_asks: bool | None

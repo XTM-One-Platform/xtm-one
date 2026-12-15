@@ -22,22 +22,17 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.api.v1 import mcp_endpoint, mcp_xtm
 from app.api.v1.mcp_platform import MCP_TOOL_ALLOW_LISTS
 from app.services import builtin_tools
-from app.services.mcp_tool_metadata import (
-    _DESTRUCTIVE_TOKENS,
-    _READ_ONLY_NAMES,
-    MAX_TOOL_NAME_LENGTH,
-    agent_tool_annotations,
-    agent_tool_name,
-    annotations_read_from_name,
-    tool_annotations,
-    tool_title,
-    tool_to_mcp,
-    tools_to_mcp,
-)
+from app.services.mcp_tool_metadata import (_DESTRUCTIVE_TOKENS,
+                                            _READ_ONLY_NAMES,
+                                            MAX_TOOL_NAME_LENGTH,
+                                            agent_tool_annotations,
+                                            agent_tool_name,
+                                            annotations_read_from_name,
+                                            tool_annotations, tool_title,
+                                            tool_to_mcp, tools_to_mcp)
 from app.services.tool_classification import classify_tool_name
 from app.tools.base import ToolDefinition
 from tests import app_sources
@@ -45,9 +40,7 @@ from tests import app_sources
 #: What a tool name may contain for every hosted client (Claude's own rule).
 _TOOL_NAME = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
 
-_PLATFORM_TOOL_NAMES = sorted(
-    {name for names in MCP_TOOL_ALLOW_LISTS.values() for name in names}
-)
+_PLATFORM_TOOL_NAMES = sorted({name for names in MCP_TOOL_ALLOW_LISTS.values() for name in names})
 
 
 class _EmptyResult:
@@ -168,9 +161,7 @@ async def test_the_xtm_surface_is_listed_with_titles_and_annotations(monkeypatch
     for name, tool in by_name.items():
         assert tool["title"] == tool["annotations"]["title"]
         # XTM One's own data is a closed domain; starting an agent run is not.
-        assert tool["annotations"]["openWorldHint"] is (
-            name in {"trigger_assignment", "run_agent_once"}
-        )
+        assert tool["annotations"]["openWorldHint"] is (name in {"trigger_assignment", "run_agent_once"})
 
 
 # ── Reads, additive writes, destructive writes ───────────────────────────────
@@ -326,9 +317,7 @@ def test_a_listed_description_names_only_the_tools_listed_with_it():
         named = "read_x" if any(t.name == "read_x" for t in surface) else "nothing else"
         return f"Lists x; then {named}."
 
-    lister = ToolDefinition(
-        name="list_x", description="Lists x.", describe_for_surface=_describe
-    )
+    lister = ToolDefinition(name="list_x", description="Lists x.", describe_for_surface=_describe)
     reader = ToolDefinition(name="read_x", description="Reads x.")
 
     alone = tools_to_mcp([lister])
@@ -416,7 +405,6 @@ async def test_a_long_slug_agent_is_called_by_its_listed_name_or_its_slug(monkey
 def test_the_mcp_server_modules_share_the_one_serializer(module):
     source = app_sources.source(app_sources.APP_DIR / "api" / "v1" / module)
     assert '"inputSchema"' not in source, (
-        f"{module} builds a tools/list entry by hand: serialize it with "
-        "app.services.mcp_tool_metadata.tools_to_mcp"
+        f"{module} builds a tools/list entry by hand: serialize it with app.services.mcp_tool_metadata.tools_to_mcp"
     )
     assert "tools_to_mcp(" in source

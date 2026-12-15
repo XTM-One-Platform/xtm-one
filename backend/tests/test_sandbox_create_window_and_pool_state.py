@@ -6,7 +6,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-
 from app.core.config import settings
 from app.services import _sandbox_selector as ss
 
@@ -85,7 +84,9 @@ def test_the_retry_pause_grows_and_is_capped():
 
 
 def _info(image: str, state: str, reason: str = "") -> SimpleNamespace:
-    return SimpleNamespace(image=SimpleNamespace(image=image), status=SimpleNamespace(state=state, reason=reason, message=""))
+    return SimpleNamespace(
+        image=SimpleNamespace(image=image), status=SimpleNamespace(state=state, reason=reason, message="")
+    )
 
 
 class _Manager:
@@ -129,7 +130,10 @@ async def test_the_starting_answer_carries_the_pool_state(monkeypatch):
         return {image_key: {"ready": 0, "creating": 2, "pulling": 1, "other": 0}}
 
     words = await commands._pool_words(SimpleNamespace(pool_state=pool_state), "python-dev")
-    assert words == "Sandbox pods for image key 'python-dev' on the server now: 0 running, 2 creating, 1 pulling the image."
+    assert (
+        words
+        == "Sandbox pods for image key 'python-dev' on the server now: 0 running, 2 creating, 1 pulling the image."
+    )
 
     async def broken(_image_key):
         raise RuntimeError("down")

@@ -13,7 +13,6 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
-
 from app.services.fleet_doc_findings import drop_bound_integrations, member_key
 from app.services.fleet_doc_generation import integrations_by_member
 

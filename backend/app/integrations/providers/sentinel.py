@@ -36,17 +36,11 @@ from datetime import UTC, datetime
 from typing import Any
 
 import httpx
-
 from app.core.egress import egress_client
 from app.core.utils import format_exception_message
-from app.integrations.http import (
-    app_token_cache_key,
-    format_entity_list,
-    get_cached_app_token,
-    parse_compound_token,
-    safe_request,
-    set_cached_app_token,
-)
+from app.integrations.http import (app_token_cache_key, format_entity_list,
+                                   get_cached_app_token, parse_compound_token,
+                                   safe_request, set_cached_app_token)
 from app.services.branding import get_cached_branding
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
@@ -83,9 +77,7 @@ _STATUS_ICONS: dict[str, str] = {
 # ---------------------------------------------------------------------------
 
 
-async def _get_app_token(
-    tenant_id: str, client_id: str, client_secret: str, scope: str, label: str
-) -> str | None:
+async def _get_app_token(tenant_id: str, client_id: str, client_secret: str, scope: str, label: str) -> str | None:
     """Acquire (and cache) an app-only bearer token for *scope*.
 
     App-only tokens are cached in-process (keyed by a hash of the credentials +
@@ -122,9 +114,7 @@ async def _get_app_token(
     return None
 
 
-async def _get_mgmt_token(
-    tenant_id: str, client_id: str, client_secret: str
-) -> str | None:
+async def _get_mgmt_token(tenant_id: str, client_id: str, client_secret: str) -> str | None:
     """Acquire a bearer token for Azure Management API."""
     return await _get_app_token(
         tenant_id,
@@ -135,9 +125,7 @@ async def _get_mgmt_token(
     )
 
 
-async def _get_la_token(
-    tenant_id: str, client_id: str, client_secret: str
-) -> str | None:
+async def _get_la_token(tenant_id: str, client_id: str, client_secret: str) -> str | None:
     """Acquire a bearer token for Log Analytics API."""
     return await _get_app_token(
         tenant_id,
@@ -347,9 +335,7 @@ def build_tools(
                 f"Techniques: {', '.join(add.get('techniques', [])) or 'N/A'}",
             ]
             if labels:
-                lines.append(
-                    f"Labels: {', '.join(lb.get('labelName', '') for lb in labels)}"
-                )
+                lines.append(f"Labels: {', '.join(lb.get('labelName', '') for lb in labels)}")
             lines.append(f"\nDescription:\n{p.get('description') or 'No description'}")
             lines.append(f"\nIncident URL: {p.get('incidentUrl', 'N/A')}")
             return "\n".join(lines)
@@ -422,10 +408,7 @@ def build_tools(
             )
             if err:
                 return err
-            return (
-                f"Incident updated — Status: {props.get('status', '?')}, "
-                f"Severity: {props.get('severity', '?')}"
-            )
+            return f"Incident updated — Status: {props.get('status', '?')}, Severity: {props.get('severity', '?')}"
 
     async def add_sentinel_incident_comment(incident_id: str, message: str) -> str:
         """Add a comment to a Sentinel incident."""
@@ -633,10 +616,7 @@ def build_tools(
         # case instead of failing unless the caller happens to supply both.
         props["threatTypes"] = threat_types or ["unknown"]
         if kill_chain_phases:
-            props["killChainPhases"] = [
-                {"killChainName": "mitre-attack", "phaseName": p}
-                for p in kill_chain_phases
-            ]
+            props["killChainPhases"] = [{"killChainName": "mitre-attack", "phaseName": p} for p in kill_chain_phases]
         if labels:
             props["labels"] = labels
         props["validFrom"] = valid_from or datetime.now(UTC).isoformat()
@@ -743,9 +723,7 @@ def build_tools(
 
             return format_entity_list(watchlists, _fmt, noun="watchlist")
 
-    async def get_sentinel_watchlist_items(
-        watchlist_alias: str, count: int = 50
-    ) -> str:
+    async def get_sentinel_watchlist_items(watchlist_alias: str, count: int = 50) -> str:
         """Get items from a specific watchlist by alias."""
         access_token = await _mgmt_token()
         if not access_token:
@@ -840,11 +818,7 @@ def build_tools(
                 # line or registry path) can't break the pipe-delimited table into
                 # misaligned visual rows.
                 row_strs = [
-                    str(v).replace("\r", " ").replace("\n", " ").replace("\t", " ")[
-                        :80
-                    ]
-                    if v is not None
-                    else "null"
+                    str(v).replace("\r", " ").replace("\n", " ").replace("\t", " ")[:80] if v is not None else "null"
                     for v in row
                 ]
                 lines.append(" | ".join(row_strs))
@@ -923,9 +897,7 @@ def build_tools(
                 enabled = "✓ Enabled" if p.get("enabled") else "✗ Disabled"
                 trigger = (p.get("triggeringLogic") or {}).get("triggersOn", "?")
                 actions = p.get("actions", [])
-                action_types = (
-                    ", ".join(a.get("actionType", "?") for a in actions) or "N/A"
-                )
+                action_types = ", ".join(a.get("actionType", "?") for a in actions) or "N/A"
                 lines.append(
                     f"  {p.get('displayName', 'Unnamed')} (order: {p.get('order', '?')}) — {enabled}\n"
                     f"    Trigger: {trigger} | Actions: {action_types}"
@@ -984,9 +956,7 @@ def build_tools(
                 kind = conn.get("kind", "?")
                 name = conn.get("name", "?")
                 t_id = conn.get("properties", {}).get("tenantId", "")
-                lines.append(
-                    f"  [{kind}] {name}" + (f" (tenant: {t_id})" if t_id else "")
-                )
+                lines.append(f"  [{kind}] {name}" + (f" (tenant: {t_id})" if t_id else ""))
             return "\n".join(lines)
 
     # ══════════════════════════════════════════════════════════════════════
@@ -998,18 +968,10 @@ def build_tools(
     executor.register("update_sentinel_incident", update_sentinel_incident)
     executor.register("add_sentinel_incident_comment", add_sentinel_incident_comment)
     executor.register("list_sentinel_incident_alerts", list_sentinel_incident_alerts)
-    executor.register(
-        "list_sentinel_incident_entities", list_sentinel_incident_entities
-    )
-    executor.register(
-        "list_sentinel_threat_indicators", list_sentinel_threat_indicators
-    )
-    executor.register(
-        "create_sentinel_threat_indicator", create_sentinel_threat_indicator
-    )
-    executor.register(
-        "query_sentinel_threat_indicators", query_sentinel_threat_indicators
-    )
+    executor.register("list_sentinel_incident_entities", list_sentinel_incident_entities)
+    executor.register("list_sentinel_threat_indicators", list_sentinel_threat_indicators)
+    executor.register("create_sentinel_threat_indicator", create_sentinel_threat_indicator)
+    executor.register("query_sentinel_threat_indicators", query_sentinel_threat_indicators)
     executor.register("list_sentinel_watchlists", list_sentinel_watchlists)
     executor.register("get_sentinel_watchlist_items", get_sentinel_watchlist_items)
     executor.register("run_sentinel_kql_query", run_sentinel_kql_query)

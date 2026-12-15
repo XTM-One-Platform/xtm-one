@@ -76,23 +76,13 @@ from app.tools.base import current_workspace
 
 from . import _common
 from ._common import _GRAPHQL_URL, _PROVIDER, _coerce_str, _enc, _json_headers
-from .contents import (
-    _CREATE_COMMIT_MUTATION,
-    _GIT_OBJECT_ID_RE,
-    _MAX_CHECKOUT_SPLIT_CHANGES,
-    _MAX_COMMIT_CHANGES,
-    _MAX_COMMIT_CONTENT_BYTES,
-    _MODE_EXECUTABLE,
-    _MODE_FILE,
-    _commit_path,
-    _graphql_commit_refusal,
-    _graphql_error_text,
-    _graphql_signature_verdict,
-    _json_object,
-    _rest_signature_verdict,
-    _scratch_branch_name,
-    _sweep_stale_scratch_branches,
-)
+from .contents import (_CREATE_COMMIT_MUTATION, _GIT_OBJECT_ID_RE,
+                       _MAX_CHECKOUT_SPLIT_CHANGES, _MAX_COMMIT_CHANGES,
+                       _MAX_COMMIT_CONTENT_BYTES, _MODE_EXECUTABLE, _MODE_FILE,
+                       _commit_path, _graphql_commit_refusal,
+                       _graphql_error_text, _graphql_signature_verdict,
+                       _json_object, _rest_signature_verdict,
+                       _scratch_branch_name, _sweep_stale_scratch_branches)
 
 #: What ``keep`` takes: the branch's own version, the merged ref's, or both sides' lines in each overlapping hunk
 #: (settled into a merged text by ``merge_github_branch`` before :func:`resolve_and_merge` runs).
@@ -295,14 +285,21 @@ async def _read_side(client: Any, headers: dict[str, str], repo: str, repo_url: 
     if not _GIT_OBJECT_ID_RE.fullmatch(commit) or not _GIT_OBJECT_ID_RE.fullmatch(tree):
         return f"Error: GitHub did not return the commit and tree of '{ref}' in {repo}."
     resp, err = await _common.safe_request(
-        client, "get", f"{repo_url}/git/trees/{tree}", _PROVIDER, f"read the tree of {ref} in {repo}",
-        headers=headers, params={"recursive": "1"},
+        client,
+        "get",
+        f"{repo_url}/git/trees/{tree}",
+        _PROVIDER,
+        f"read the tree of {ref} in {repo}",
+        headers=headers,
+        params={"recursive": "1"},
     )
     if err:
         return err
     listing = _json_object(resp)
     if listing.get("truncated") or not isinstance(listing.get("tree"), list):
-        return f"Error: GitHub did not list the tree of '{ref}' in {repo} in full, so the resolutions cannot be checked."
+        return (
+            f"Error: GitHub did not list the tree of '{ref}' in {repo} in full, so the resolutions cannot be checked."
+        )
     entries: dict[str, _Entry] = {}
     for item in listing["tree"]:
         if isinstance(item, dict) and isinstance(item.get("path"), str) and item.get("type") in ("blob", "commit"):
@@ -315,7 +312,9 @@ async def _read_side(client: Any, headers: dict[str, str], repo: str, repo_url: 
     return _Side(commit, entries)
 
 
-async def _read_blob(client: Any, headers: dict[str, str], repo: str, repo_url: str, sha: str, path: str) -> bytes | str:
+async def _read_blob(
+    client: Any, headers: dict[str, str], repo: str, repo_url: str, sha: str, path: str
+) -> bytes | str:
     """The bytes of one blob, or an error."""
     resp, err = await _common.safe_request(
         client, "get", f"{repo_url}/git/blobs/{sha}", _PROVIDER, f"read '{path}' in {repo}", headers=headers
@@ -343,7 +342,11 @@ def _signature_word(commit: dict[str, Any]) -> str:
 async def _branch_tip(client: Any, headers: dict[str, str], repo: str, repo_url: str, branch: str) -> str:
     """The commit *branch* points at now, or '' when it cannot be read."""
     resp, err = await _common.safe_request(
-        client, "get", f"{repo_url}/commits/{_enc(branch)}", _PROVIDER, f"read the tip of {branch} in {repo}",
+        client,
+        "get",
+        f"{repo_url}/commits/{_enc(branch)}",
+        _PROVIDER,
+        f"read the tip of {branch} in {repo}",
         headers=headers,
     )
     if err:
@@ -365,8 +368,12 @@ async def _already_merged(
     if not now:
         return ""
     resp, err = await _common.safe_request(
-        client, "get", f"{repo_url}/compare/{ref_commit}...{now}", _PROVIDER,
-        f"check {branch} of {repo} contains {ref_commit[:12]}", headers=headers,
+        client,
+        "get",
+        f"{repo_url}/compare/{ref_commit}...{now}",
+        _PROVIDER,
+        f"check {branch} of {repo} contains {ref_commit[:12]}",
+        headers=headers,
     )
     if err:
         return ""
@@ -385,7 +392,11 @@ async def _landed_commit(
     GitHub answered after landing the commit then counts as landed, so the sequence (and its undo) goes on.
     """
     resp, err = await _common.safe_request(
-        client, "get", f"{repo_url}/commits/{_enc(branch)}", _PROVIDER, f"read the tip of {branch} in {repo}",
+        client,
+        "get",
+        f"{repo_url}/commits/{_enc(branch)}",
+        _PROVIDER,
+        f"read the tip of {branch} in {repo}",
         headers=headers,
     )
     if err:
@@ -464,7 +475,11 @@ async def _signed_commit(
         "fileChanges": file_changes,
     }
     resp, err = await _common.safe_request(
-        client, "post", _GRAPHQL_URL, _PROVIDER, f"commit to branch {branch} of {repo}",
+        client,
+        "post",
+        _GRAPHQL_URL,
+        _PROVIDER,
+        f"commit to branch {branch} of {repo}",
         headers=_json_headers(headers),
         json={"query": _CREATE_COMMIT_MUTATION, "variables": {"input": commit_input}},
         expected_statuses=set(),
@@ -485,8 +500,14 @@ async def _signed_commit(
         message, kinds = _graphql_error_text(errors)
         return _graphql_commit_refusal(message, kinds, branch, repo, tip)
     return await _lost_answer(
-        client, headers, repo, repo_url, branch, tip,
-        f"Error: GitHub did not return the new commit on branch '{branch}' of {repo}.", headline,
+        client,
+        headers,
+        repo,
+        repo_url,
+        branch,
+        tip,
+        f"Error: GitHub did not return the new commit on branch '{branch}' of {repo}.",
+        headline,
     )
 
 
@@ -526,9 +547,7 @@ async def _signed_commits(
 
 #: Moves one branch only while it still points at ``beforeOid``, atomically: the expected-head check a plain
 #: force-push lacks. ``force`` is needed because going back to an ancestor is not a fast-forward.
-_UPDATE_REFS_MUTATION = (
-    "mutation($input: UpdateRefsInput!) { updateRefs(input: $input) { clientMutationId } }"
-)
+_UPDATE_REFS_MUTATION = "mutation($input: UpdateRefsInput!) { updateRefs(input: $input) { clientMutationId } }"
 _REPOSITORY_ID_QUERY = "query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { id } }"
 
 
@@ -543,7 +562,12 @@ async def _restore_head(
     """
     owner, _, name = repo.partition("/")
     resp, err = await _common.safe_request(
-        client, "post", _GRAPHQL_URL, _PROVIDER, f"read the id of {repo}", headers=_json_headers(headers),
+        client,
+        "post",
+        _GRAPHQL_URL,
+        _PROVIDER,
+        f"read the id of {repo}",
+        headers=_json_headers(headers),
         json={"query": _REPOSITORY_ID_QUERY, "variables": {"owner": owner, "name": name}},
     )
     if err:
@@ -555,9 +579,16 @@ async def _restore_head(
         return f"GitHub did not return the id of {repo}."
     update = {"name": f"refs/heads/{branch}", "beforeOid": left, "afterOid": before_call, "force": True}
     resp, err = await _common.safe_request(
-        client, "post", _GRAPHQL_URL, _PROVIDER, f"move branch {branch} of {repo} back to {before_call[:12]}",
+        client,
+        "post",
+        _GRAPHQL_URL,
+        _PROVIDER,
+        f"move branch {branch} of {repo} back to {before_call[:12]}",
         headers=_json_headers(headers),
-        json={"query": _UPDATE_REFS_MUTATION, "variables": {"input": {"repositoryId": repository_id, "refUpdates": [update]}}},
+        json={
+            "query": _UPDATE_REFS_MUTATION,
+            "variables": {"input": {"repositoryId": repository_id, "refUpdates": [update]}},
+        },
         expected_statuses=set(),
     )
     errors = _json_object(resp).get("errors") if resp is not None and not err else None
@@ -583,7 +614,12 @@ async def _commit_link(
 ) -> tuple[str, str, str] | None:
     """``(commit, its one parent, headline)`` of *ref*, or ``None`` when unreadable or not a single-parent commit."""
     resp, err = await _common.safe_request(
-        client, "get", f"{repo_url}/commits/{_enc(ref)}", _PROVIDER, f"read commit {ref} in {repo}", headers=headers,
+        client,
+        "get",
+        f"{repo_url}/commits/{_enc(ref)}",
+        _PROVIDER,
+        f"read commit {ref} in {repo}",
+        headers=headers,
     )
     if err:
         return None
@@ -1233,7 +1269,12 @@ async def _resolve_and_merge_on(
     tip = ours.commit
     if aligned:
         chain = await _signed_commits(
-            client, headers, repo, repo_url, branch, tip,
+            client,
+            headers,
+            repo,
+            repo_url,
+            branch,
+            tip,
             f"Take {head}'s version of {len(aligned)} conflicting file{'s' if len(aligned) != 1 else ''} before the merge",
             to_ref,
         )
@@ -1263,8 +1304,13 @@ async def _resolve_and_merge_on(
     else:
         # The merge is pinned to the commit read above: a ref moved meanwhile cannot pass for a resolved merge.
         resp, err = await _common.safe_request(
-            client, "post", f"{repo_url}/merges", _PROVIDER, f"merge {head} into {branch} in {repo}",
-            headers=_json_headers(headers), json={"base": branch, "head": theirs.commit, "commit_message": message},
+            client,
+            "post",
+            f"{repo_url}/merges",
+            _PROVIDER,
+            f"merge {head} into {branch} in {repo}",
+            headers=_json_headers(headers),
+            json={"base": branch, "head": theirs.commit, "commit_message": message},
             expected_statuses={409},
         )
         status = resp.status_code if resp is not None else None
@@ -1317,8 +1363,14 @@ async def _resolve_and_merge_on(
             )
         why = f"{why}; the ref update back to {ours.commit[:12]} was refused ({refused})"
         undone = await _signed_commits(
-            client, headers, repo, repo_url, branch, tip,
-            f"Restore {shown}'s version of the files a refused merge needed", back,
+            client,
+            headers,
+            repo,
+            repo_url,
+            branch,
+            tip,
+            f"Restore {shown}'s version of the files a refused merge needed",
+            back,
         )
         if undone.failure is not None:
             how = "answered nothing" if isinstance(undone.failure, _Lost) else "could not be finished"
@@ -1359,8 +1411,14 @@ async def _resolve_and_merge_on(
     if final:
         changed = sorted(final)
         chain = await _signed_commits(
-            client, headers, repo, repo_url, branch, tip,
-            f"Resolve the merge of {head}: {len(changed)} file{'s' if len(changed) != 1 else ''}", final,
+            client,
+            headers,
+            repo,
+            repo_url,
+            branch,
+            tip,
+            f"Resolve the merge of {head}: {len(changed)} file{'s' if len(changed) != 1 else ''}",
+            final,
         )
         lines += _chain_lines("3", chain, "the resolved content of")
         if chain.failure is not None:
@@ -1380,7 +1438,8 @@ async def _resolve_and_merge_on(
             return (
                 f"Error: {lead}: every resolution commit landed, but {chain.tip[:12]}, the last of them, does not "
                 f"hold the resolved content of {_mismatch_text(checked)} (a commit GitHub dropped). Read those files "
-                f"and write them with create_github_commit.\nAlready on '{branch}':\n" + "\n".join(lines)
+                f"and write them with create_github_commit.\nAlready on '{branch}':\n"
+                + "\n".join(lines)
                 + f"\n{final_head_line(chain.tip)}"
             )
         lines.append(

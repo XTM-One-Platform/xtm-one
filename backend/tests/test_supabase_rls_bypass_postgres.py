@@ -26,7 +26,6 @@ from contextlib import asynccontextmanager
 
 import asyncpg
 import pytest
-
 from app.integrations.providers import supabase_postgres as pg
 from tests.scratch_database import scratch_database
 
@@ -139,9 +138,7 @@ async def test_the_probe_and_the_function_tools_run_as_a_plain_role():
         allowed = {
             row["name"]: row
             for row in pg.function_rows(
-                await connection.fetch(
-                    pg.ALLOWED_FUNCTIONS_SQL, ["public.count_documents", "public.search_documents"]
-                )
+                await connection.fetch(pg.ALLOWED_FUNCTIONS_SQL, ["public.count_documents", "public.search_documents"])
             )
         }
         search = allowed["search_documents"]

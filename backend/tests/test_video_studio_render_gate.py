@@ -23,8 +23,8 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-
-from app.models.video_studio import JOB_PENDING, JOB_READY, JOB_RUNNING, VideoClip, VideoProject
+from app.models.video_studio import (JOB_PENDING, JOB_READY, JOB_RUNNING,
+                                     VideoClip, VideoProject)
 from app.services.video_studio import jobs, projects, quality, render_checks
 from app.services.video_studio.spec import validate_video_spec
 
@@ -161,7 +161,9 @@ def test_a_shot_not_ready_refuses_the_render_with_what_a_render_would_do(world):
     # A shot deleted since: said so.
     del world.db.rows[INSERT_SHOT]
     world.db.rows[SHOT] = _shot(SHOT)
-    assert [r.message.split(" - ")[0] for r in _gate(world)] == [f"scene shot: its screen insert's AI shot `{INSERT_SHOT}` was deleted"]
+    assert [r.message.split(" - ")[0] for r in _gate(world)] == [
+        f"scene shot: its screen insert's AI shot `{INSERT_SHOT}` was deleted"
+    ]
 
 
 def test_the_saved_quality_check_refuses_on_what_the_audience_would_see(world):
@@ -186,7 +188,8 @@ def test_start_render_refuses_on_them_and_a_forced_render_records_them(world):
 
 
 def test_render_video_never_forces_on_a_false_string(monkeypatch):
-    from app.services.builtin_tools.video_studio import build_video_studio_tools
+    from app.services.builtin_tools.video_studio import \
+        build_video_studio_tools
     from app.tools.base import ToolCall
 
     project = SimpleNamespace(id=uuid.uuid4(), title="Brand film", revision=2)
@@ -200,7 +203,9 @@ def test_render_video_never_forces_on_a_false_string(monkeypatch):
 
     async def start(_db, _project, _user, **kwargs):
         seen.append(kwargs["force"])
-        raise render_checks.RenderGateError([render_checks.GateReason("media_not_ready", "scene shot: its AI shot is still being made")])
+        raise render_checks.RenderGateError(
+            [render_checks.GateReason("media_not_ready", "scene shot: its AI shot is still being made")]
+        )
 
     class _Session:
         async def __aenter__(self):

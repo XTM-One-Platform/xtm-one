@@ -86,7 +86,6 @@ import json
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-
 from alembic import op
 from app.core.utils import sanitize_json_strings
 
@@ -220,8 +219,7 @@ def _table_exists(conn, table: str) -> bool:
     return bool(
         conn.execute(
             sa.text(
-                "SELECT 1 FROM information_schema.tables "
-                "WHERE table_schema = current_schema() AND table_name = :t"
+                "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = :t"
             ),
             {"t": table},
         ).scalar()
@@ -256,9 +254,7 @@ def _rename_scalar(conn, table: str, column: str, old: str, new: str) -> None:
     )
 
 
-def _rename_json_key(
-    conn, table: str, column: str, old: str, new: str, skip: Sequence[str] = ()
-) -> None:
+def _rename_json_key(conn, table: str, column: str, old: str, new: str, skip: Sequence[str] = ()) -> None:
     """Move ``old``'s value onto ``new``, concatenating if both are present."""
     if not _ready(conn, table, column):
         return
@@ -282,9 +278,7 @@ def _rename_json_key(
     )
 
 
-def _rename_json_element(
-    conn, table: str, column: str, old: str, new: str, skip: Sequence[str] = ()
-) -> None:
+def _rename_json_element(conn, table: str, column: str, old: str, new: str, skip: Sequence[str] = ()) -> None:
     """Rewrite ``old`` to ``new`` wherever it appears as an array element."""
     if not _ready(conn, table, column):
         return
@@ -306,9 +300,7 @@ def _rename_json_element(
     )
 
 
-def _rewrite_string_array(
-    conn, table: str, column: str, old: str, new: str, skip: Sequence[str] = ()
-) -> None:
+def _rewrite_string_array(conn, table: str, column: str, old: str, new: str, skip: Sequence[str] = ()) -> None:
     """Replace ``old`` with ``new`` inside every string of a JSON array."""
     if not _ready(conn, table, column):
         return
@@ -334,9 +326,7 @@ def _rewrite_string_array(
     )
 
 
-def _rewrite_object_values(
-    conn, table: str, column: str, old: str, new: str, skip: Sequence[str] = ()
-) -> None:
+def _rewrite_object_values(conn, table: str, column: str, old: str, new: str, skip: Sequence[str] = ()) -> None:
     """Replace ``old`` with ``new`` inside the string arrays a JSON object maps to."""
     if not _ready(conn, table, column):
         return
@@ -367,9 +357,7 @@ def _rewrite_object_values(
     )
 
 
-def _rewrite_key_prefix(
-    conn, table: str, column: str, old: str, new: str, skip: Sequence[str] = ()
-) -> None:
+def _rewrite_key_prefix(conn, table: str, column: str, old: str, new: str, skip: Sequence[str] = ()) -> None:
     """Rewrite the ``old`` prefix of every key of a JSON object to ``new``."""
     if not _ready(conn, table, column):
         return
@@ -586,10 +574,7 @@ def _row_has_dependents(conn, table: str, row_id) -> bool:
         # and let the duplicate be deleted: an unknown marker is history.
         exclude = f" AND NOT COALESCE({seeder_owned}, false)" if seeder_owned else ""
         if conn.execute(
-            sa.text(
-                f"SELECT 1 FROM {ref_table} "
-                f"WHERE {ref_column} = :id{exclude} LIMIT 1"
-            ),
+            sa.text(f"SELECT 1 FROM {ref_table} WHERE {ref_column} = :id{exclude} LIMIT 1"),
             {"id": row_id},
         ).scalar():
             return True
@@ -631,9 +616,7 @@ def _rename_slug(conn, table: str, old: str, new: str) -> None:
 
     if duplicate is not None:
         duplicate_id, is_builtin = duplicate
-        disposable = is_builtin and not _row_has_dependents(
-            conn, table, duplicate_id
-        )
+        disposable = is_builtin and not _row_has_dependents(conn, table, duplicate_id)
         if not disposable:
             reason = (
                 "it is not a built-in (an agent someone created)"

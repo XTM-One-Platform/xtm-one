@@ -32,10 +32,9 @@ import uuid
 from collections.abc import Mapping
 from typing import Any
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.services import ctem_cases as rules
 from app.services import ctem_fixed_version as fixed_versions
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -87,7 +86,8 @@ def reader_provider_name(key: object) -> str:
     already written with capitals reads as written. A source several providers saw reads each
     name, comma-separated. Pure.
     """
-    from app.services.ctem_signals import PROVIDER_NAMES, canonical_provider, provider_keys
+    from app.services.ctem_signals import (PROVIDER_NAMES, canonical_provider,
+                                           provider_keys)
 
     text = _clean(key)
     names: list[str] = []

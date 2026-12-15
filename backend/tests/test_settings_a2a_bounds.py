@@ -6,9 +6,8 @@ and then refuses it. A typo belongs at startup, not in behaviour nobody notices.
 """
 
 import pytest
-from pydantic import ValidationError
-
 from app.core.config import Settings
+from pydantic import ValidationError
 
 #: Spec 010's four bounds, plus one of the pre-existing client bounds to pin
 #: that they share a single validator rather than drifting into two.
@@ -49,10 +48,7 @@ def test_the_floor_waits_longer_than_one_attempt():
     the ceiling it would chase the moment an attempt gave up, pre-empting
     both — the callback would rarely be the mechanism it was registered as."""
     s = Settings()
-    assert (
-        s.a2a_client_floor_interval_seconds
-        > s.a2a_client_delegation_ceiling_seconds
-    )
+    assert s.a2a_client_floor_interval_seconds > s.a2a_client_delegation_ceiling_seconds
 
 
 def test_every_new_bound_shares_the_one_validator():
@@ -72,14 +68,8 @@ def test_abandonment_waits_longer_than_the_attempt_and_the_floor():
     error it was split out to correct; at or below the floor interval it would
     fire before the floor had asked even once."""
     s = Settings()
-    assert (
-        s.a2a_client_delegation_abandoned_seconds
-        > s.a2a_client_delegation_ceiling_seconds
-    )
-    assert (
-        s.a2a_client_delegation_abandoned_seconds
-        > s.a2a_client_floor_interval_seconds
-    )
+    assert s.a2a_client_delegation_abandoned_seconds > s.a2a_client_delegation_ceiling_seconds
+    assert s.a2a_client_delegation_abandoned_seconds > s.a2a_client_floor_interval_seconds
 
 
 def test_a_partner_is_not_presumed_gone_before_we_would_give_up_ourselves():
@@ -88,9 +78,7 @@ def test_a_partner_is_not_presumed_gone_before_we_would_give_up_ourselves():
     a partner gone sooner has the two halves of one feature disagreeing about
     the same piece of work — and the e2e pair runs them against each other."""
     s = Settings()
-    assert (
-        s.a2a_client_delegation_abandoned_seconds >= s.a2a_task_max_lifetime_seconds
-    )
+    assert s.a2a_client_delegation_abandoned_seconds >= s.a2a_task_max_lifetime_seconds
 
 
 def test_the_cancel_poll_leaves_room_for_the_lease():

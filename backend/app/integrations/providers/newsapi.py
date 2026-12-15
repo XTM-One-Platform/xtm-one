@@ -17,7 +17,6 @@ from __future__ import annotations
 from typing import Any
 
 import httpx
-
 from app.core.egress import egress_client
 from app.integrations.http import safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
@@ -55,23 +54,17 @@ def _format_article(article: dict) -> str:
 # ---------------------------------------------------------------------------
 
 
-def build_tools(
-    token: str, executor: CallableToolExecutor, **_kwargs: Any
-) -> list[ToolDefinition]:
+def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> list[ToolDefinition]:
     """Build NewsAPI integration tools.
 
     ``token`` is the NewsAPI API key.
     """
     api_key = token.strip()
 
-    async def _get(
-        client: httpx.AsyncClient, endpoint: str, params: dict
-    ) -> tuple[dict | None, str | None]:
+    async def _get(client: httpx.AsyncClient, endpoint: str, params: dict) -> tuple[dict | None, str | None]:
         """Issue a GET request to the NewsAPI and return ``(data, None)`` or ``(None, error)``."""
         params["apiKey"] = api_key
-        resp, err = await safe_request(
-            client, "get", f"{_BASE_URL}/{endpoint}", _PROVIDER, endpoint, params=params
-        )
+        resp, err = await safe_request(client, "get", f"{_BASE_URL}/{endpoint}", _PROVIDER, endpoint, params=params)
         if err:
             return None, err
         data = resp.json()
@@ -110,10 +103,7 @@ def build_tools(
             return f"No articles found for '{query}'."
         results = [_format_article(a) for a in articles]
         total = data.get("totalResults", len(articles))
-        return (
-            f"Found {total} articles for '{query}' (showing {len(results)}):\n\n"
-            + "\n\n".join(results)
-        )
+        return f"Found {total} articles for '{query}' (showing {len(results)}):\n\n" + "\n\n".join(results)
 
     # ── Top headlines ─────────────────────────────────────────────────────
 

@@ -32,7 +32,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-
 from app.core.config import settings
 from app.models.video_studio import JOB_FAILED, JOB_READY
 from app.services import orchestration_engine as engine
@@ -40,17 +39,10 @@ from app.services import orchestration_reconciler as reconciler
 from app.services import worker_presence
 from app.services.orchestration_adapters import video_studio as adapters
 from app.services.orchestration_adapters.base import AdapterResult
-from app.services.video_studio import (
-    insert_checks,
-    jobs,
-    preview_routing,
-    render_answer,
-    render_checks,
-    render_preflight,
-    render_process,
-    resources,
-    runners,
-)
+from app.services.video_studio import (insert_checks, jobs, preview_routing,
+                                       render_answer, render_checks,
+                                       render_preflight, render_process,
+                                       resources, runners)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 _GIB = 1 << 30
@@ -803,7 +795,9 @@ def test_a_render_answer_carries_the_infra_advice_on_the_call_that_started_it_on
     assert _lists(followed.content.split("\n\n", 1)[1])["infra_once"] == []
     # A render that ended without a finding of its checks to say why blocks with that reason.
     row.status, row.error = JOB_FAILED, "The render process was killed by signal 9."
-    failed = _lists(_call(executor, "get_video_jobs", render_ids=[str(row.id)], verbose=True).content.split("\n\n", 1)[1])
+    failed = _lists(
+        _call(executor, "get_video_jobs", render_ids=[str(row.id)], verbose=True).content.split("\n\n", 1)[1]
+    )
     assert failed["status"] == "blocked" and failed["findings"][0]["kind"] == render_answer.RENDER_FAILED
     assert failed["findings"][0]["what"] == "failed: The render process was killed by signal 9."
 

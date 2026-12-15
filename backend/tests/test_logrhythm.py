@@ -14,14 +14,11 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.integrations.http import EmptyBearerTokenError
 from app.integrations.providers import logrhythm as lr
-from app.integrations.providers.logrhythm import (
-    build_logrhythm_headers,
-    build_tools,
-    logrhythm_api_base,
-)
+from app.integrations.providers.logrhythm import (build_logrhythm_headers,
+                                                  build_tools,
+                                                  logrhythm_api_base)
 from app.tools.base import CallableToolExecutor, ToolCall
 
 _TOKEN = "https://logrhythm-pm.example.com:8501||tok-123"
@@ -73,9 +70,7 @@ def _build(monkeypatch, router) -> tuple[CallableToolExecutor, _Recorder]:
 
 def test_build_tools_returns_definitions_with_dummy_token():
     executor = CallableToolExecutor()
-    tools = build_tools(
-        token="https://dummy.example.com||__dummy__", executor=executor
-    )
+    tools = build_tools(token="https://dummy.example.com||__dummy__", executor=executor)
     names = {t.name for t in tools}
     assert "get_logrhythm_status" in names
     assert "list_logrhythm_cases" in names
@@ -95,10 +90,7 @@ def test_build_tools_returns_definitions_with_dummy_token():
 def test_build_tools_empty_without_token():
     executor = CallableToolExecutor()
     # base URL only, no API token -> no tools
-    assert (
-        build_tools(token="https://logrhythm-pm.example.com:8501||", executor=executor)
-        == []
-    )
+    assert build_tools(token="https://logrhythm-pm.example.com:8501||", executor=executor) == []
 
 
 def test_build_tools_empty_without_base_url():
@@ -111,12 +103,7 @@ def test_build_tools_empty_with_whitespace_only_token():
     executor = CallableToolExecutor()
     # a pasted token that is only whitespace must degrade to "no tools",
     # never an illegal "Authorization: Bearer " header at request time
-    assert (
-        build_tools(
-            token="https://logrhythm-pm.example.com:8501||   ", executor=executor
-        )
-        == []
-    )
+    assert build_tools(token="https://logrhythm-pm.example.com:8501||   ", executor=executor) == []
 
 
 def test_headers_and_base_url_helpers():
@@ -127,14 +114,8 @@ def test_headers_and_base_url_helpers():
     assert build_logrhythm_headers("  tok-123  ")["Authorization"] == "Bearer tok-123"
     # trailing-slash normalisation; surrounding whitespace trimmed; empty stays empty
     assert logrhythm_api_base("") == ""
-    assert (
-        logrhythm_api_base("https://logrhythm-pm.example.com:8501/")
-        == "https://logrhythm-pm.example.com:8501"
-    )
-    assert (
-        logrhythm_api_base("  https://logrhythm-pm.example.com:8501/  ")
-        == "https://logrhythm-pm.example.com:8501"
-    )
+    assert logrhythm_api_base("https://logrhythm-pm.example.com:8501/") == "https://logrhythm-pm.example.com:8501"
+    assert logrhythm_api_base("  https://logrhythm-pm.example.com:8501/  ") == "https://logrhythm-pm.example.com:8501"
 
 
 def test_build_logrhythm_headers_rejects_blank_token():
@@ -154,9 +135,7 @@ async def test_call_surfaces_non_json_body(monkeypatch):
     monkeypatch.setattr(lr, "safe_request", _fake)
     executor = CallableToolExecutor()
     build_tools(token=_TOKEN, executor=executor)
-    result = await executor.execute_tool(
-        ToolCall(id="nj1", name="list_logrhythm_cases", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="nj1", name="list_logrhythm_cases", arguments={}))
     assert "non-JSON" in result.content
 
 
@@ -169,9 +148,7 @@ async def test_call_treats_empty_body_as_success(monkeypatch):
     monkeypatch.setattr(lr, "safe_request", _fake)
     executor = CallableToolExecutor()
     build_tools(token=_TOKEN, executor=executor)
-    result = await executor.execute_tool(
-        ToolCall(id="nj2", name="list_logrhythm_cases", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="nj2", name="list_logrhythm_cases", arguments={}))
     assert not result.is_error
     assert "no cases found" in result.content.lower()
 
@@ -230,11 +207,7 @@ async def test_list_cases_tolerates_non_numeric_limit(monkeypatch):
             }
         ],
     )
-    result = await executor.execute_tool(
-        ToolCall(
-            id="c7", name="list_logrhythm_cases", arguments={"limit": "oops"}
-        )
-    )
+    result = await executor.execute_tool(ToolCall(id="c7", name="list_logrhythm_cases", arguments={"limit": "oops"}))
     assert not result.is_error
     assert recorder.calls[-1]["headers"]["count"] == "25"
 
@@ -243,21 +216,15 @@ async def test_list_cases_tolerates_non_numeric_limit(monkeypatch):
 async def test_list_cases_coerces_and_validates_priority(monkeypatch):
     # priority may arrive as a numeric string; it is coerced to int for the API
     executor, recorder = _build(monkeypatch, lambda m, u: [])
-    ok = await executor.execute_tool(
-        ToolCall(id="c9", name="list_logrhythm_cases", arguments={"priority": "2"})
-    )
+    ok = await executor.execute_tool(ToolCall(id="c9", name="list_logrhythm_cases", arguments={"priority": "2"}))
     assert not ok.is_error
     assert recorder.calls[-1]["params"]["priority"] == 2
     # an out-of-range priority is rejected with a clear error and makes no call
-    bad = await executor.execute_tool(
-        ToolCall(id="c10", name="list_logrhythm_cases", arguments={"priority": 9})
-    )
+    bad = await executor.execute_tool(ToolCall(id="c10", name="list_logrhythm_cases", arguments={"priority": 9}))
     assert "priority filter must be" in bad.content.lower()
     # "0" (string) is the schema-default sentinel = "no priority filter": it must
     # be ignored (not rejected as out-of-range) and omitted from the query params
-    zero = await executor.execute_tool(
-        ToolCall(id="c12", name="list_logrhythm_cases", arguments={"priority": "0"})
-    )
+    zero = await executor.execute_tool(ToolCall(id="c12", name="list_logrhythm_cases", arguments={"priority": "0"}))
     assert not zero.is_error
     assert "priority" not in recorder.calls[-1]["params"]
 
@@ -265,9 +232,7 @@ async def test_list_cases_coerces_and_validates_priority(monkeypatch):
 @pytest.mark.asyncio
 async def test_create_case_requires_name(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: {})
-    result = await executor.execute_tool(
-        ToolCall(id="c2", name="create_logrhythm_case", arguments={"name": "  "})
-    )
+    result = await executor.execute_tool(ToolCall(id="c2", name="create_logrhythm_case", arguments={"name": "  "}))
     assert "name is required" in result.content.lower()
     assert recorder.calls == []
 
@@ -276,8 +241,13 @@ async def test_create_case_requires_name(monkeypatch):
 async def test_create_case_posts_body(monkeypatch):
     executor, recorder = _build(
         monkeypatch,
-        lambda m, u: {"id": "C9", "number": 9, "name": "Phishing", "priority": 1,
-                      "status": {"name": "Created", "number": 1}},
+        lambda m, u: {
+            "id": "C9",
+            "number": 9,
+            "name": "Phishing",
+            "priority": 1,
+            "status": {"name": "Created", "number": 1},
+        },
     )
     result = await executor.execute_tool(
         ToolCall(
@@ -312,9 +282,7 @@ async def test_change_case_status_rejects_invalid(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_change_case_status_valid(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: {"number": 5, "status": {"name": "Incident", "number": 3}}
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: {"number": 5, "status": {"name": "Incident", "number": 3}})
     result = await executor.execute_tool(
         ToolCall(
             id="c5",
@@ -569,15 +537,11 @@ async def test_run_search_full_flow(monkeypatch):
     assert "Failed authentication" in result.content
     assert "DC-01" in result.content
     # The submit body carries the date window + keyword filter
-    start = next(
-        c for c in recorder.calls if c["url"].endswith("/lr-search-api/actions/search-task")
-    )
+    start = next(c for c in recorder.calls if c["url"].endswith("/lr-search-api/actions/search-task"))
     assert start["json"]["dateCriteria"]["lastIntervalValue"] == 2
     assert start["json"]["maxMsgsToQuery"] == 100
     # The poll body references the returned TaskId as the search GUID
-    poll = next(
-        c for c in recorder.calls if c["url"].endswith("/lr-search-api/actions/search-result")
-    )
+    poll = next(c for c in recorder.calls if c["url"].endswith("/lr-search-api/actions/search-result"))
     assert poll["json"]["data"]["searchGuid"] == "task-1"
 
 
@@ -596,7 +560,5 @@ async def test_run_search_reports_failure(monkeypatch):
         return {}
 
     executor, _ = _build(monkeypatch, router)
-    result = await executor.execute_tool(
-        ToolCall(id="s2", name="run_logrhythm_search", arguments={"keyword": "x"})
-    )
+    result = await executor.execute_tool(ToolCall(id="s2", name="run_logrhythm_search", arguments={"keyword": "x"}))
     assert "ended with status Failed" in result.content

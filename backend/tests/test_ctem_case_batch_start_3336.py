@@ -17,7 +17,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import assignment_engine as ae
 from app.services import ctem_case_run_start as run_start
 from app.services import ctem_cases_store as store

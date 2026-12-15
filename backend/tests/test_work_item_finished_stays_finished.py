@@ -13,10 +13,10 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-import pytest
-
 import app.services.work_item as wi_service
-from tests.test_work_item_completion_live_holder import AGENT, _item, world  # noqa: F401
+import pytest
+from tests.test_work_item_completion_live_holder import (AGENT,  # noqa: F401
+                                                         _item, world)
 
 
 async def _no_cycle(*_a: object, **_kw: object) -> None:
@@ -38,9 +38,12 @@ async def test_an_agent_run_cannot_put_a_finished_item_back_to_work(
 
     with pytest.raises(ValueError, match=f"already {finished}"):
         await wi_service.update_work_item(
-            str(item.id), user_id=str(item.user_id), status=status,
+            str(item.id),
+            user_id=str(item.user_id),
+            status=status,
             blocked_on_refs=[{"repo": "o/r", "kind": "pull_request", "number": 7}] if status == "blocked" else None,
-            writer=AGENT, writer_run_ids=(uuid.uuid4(),),
+            writer=AGENT,
+            writer_run_ids=(uuid.uuid4(),),
         )
     assert item.status == finished and item.result == "merged"
     assert not session.committed
@@ -52,8 +55,11 @@ async def test_a_note_on_a_finished_item_still_lands(world):  # noqa: F811
     session = world(item, None)
 
     await wi_service.update_work_item(
-        str(item.id), user_id=str(item.user_id), note="read back: merged",
-        writer=AGENT, writer_run_ids=(uuid.uuid4(),),
+        str(item.id),
+        user_id=str(item.user_id),
+        note="read back: merged",
+        writer=AGENT,
+        writer_run_ids=(uuid.uuid4(),),
     )
     assert item.status == "done"
     assert item.description.startswith("read back: merged")
@@ -71,7 +77,10 @@ async def test_a_deliberate_reopen_or_a_person_still_reopens(world, status, run_
     world(item, None)
 
     await wi_service.update_work_item(
-        str(item.id), user_id=str(item.user_id), status=status,
-        writer=AGENT, writer_run_ids=run_ids,
+        str(item.id),
+        user_id=str(item.user_id),
+        status=status,
+        writer=AGENT,
+        writer_run_ids=run_ids,
     )
     assert item.status == status

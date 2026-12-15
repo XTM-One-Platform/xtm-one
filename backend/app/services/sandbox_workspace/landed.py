@@ -52,7 +52,9 @@ from collections.abc import Mapping
 from typing import Any
 
 from app.core.utils import format_exception_message
-from app.services.sandbox_workspace.editing import EditError, replace_from_sources, with_replace_from
+from app.services.sandbox_workspace.editing import (EditError,
+                                                    replace_from_sources,
+                                                    with_replace_from)
 from app.services.sandbox_workspace.paths import WorkspacePathError, normalize
 
 logger = logging.getLogger(__name__)
@@ -347,7 +349,8 @@ async def judge_for_resume(
     """:func:`judge` on the workspace of the conversation (or run) a resumed turn continues; 0 without one."""
     if not any(c.get("name") in SANDBOX_WRITES and not c.get("answered") for c in in_flight):
         return 0
-    from app.services.sandbox_workspace.session import WorkspaceSession, workspace_enabled
+    from app.services.sandbox_workspace.session import (WorkspaceSession,
+                                                        workspace_enabled)
     from app.services.sandbox_workspace.store import WorkspaceScope
 
     if user_id is None or not workspace_enabled():

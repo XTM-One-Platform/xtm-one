@@ -48,18 +48,15 @@ from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
+from app.core.config import settings
+from app.core.utils import chunked, safe_uuid
+from app.models.orchestration import (TERMINAL_EXECUTION_STATES,
+                                      OrchestrationExecution,
+                                      OrchestrationOutboxEvent)
 from sqlalchemy import DateTime, cast, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
-
-from app.core.config import settings
-from app.core.utils import chunked, safe_uuid
-from app.models.orchestration import (
-    TERMINAL_EXECUTION_STATES,
-    OrchestrationExecution,
-    OrchestrationOutboxEvent,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -141,9 +138,7 @@ class InvalidTransitionError(OrchestrationError):
     """Raised when a state transition is not permitted by the transition table."""
 
     def __init__(self, from_state: str, to_state: str) -> None:
-        super().__init__(
-            f"Illegal orchestration transition {from_state!r} -> {to_state!r}"
-        )
+        super().__init__(f"Illegal orchestration transition {from_state!r} -> {to_state!r}")
         self.from_state = from_state
         self.to_state = to_state
 
@@ -184,9 +179,7 @@ def _backoff_seconds(attempt: int) -> float:
 MIN_RUNNABLE_SECONDS = 1.0
 
 
-def runnable_seconds_left(
-    deadline_at: datetime | None, *, now: datetime | None = None
-) -> float | None:
+def runnable_seconds_left(deadline_at: datetime | None, *, now: datetime | None = None) -> float | None:
     """Seconds the work of an execution may still run before its deadline.
 
     ``deadline_at`` sits ``orchestration_grace_seconds`` past the end of the
@@ -292,10 +285,7 @@ def expired_before_start_message(work: str, execution: OrchestrationExecution) -
 def deadline_spent_message(work: str, deadline_at: datetime | None) -> str:
     """What work that :func:`deadline_spent` stopped before its loop ran says."""
     when = f" ({deadline_at.isoformat()})" if deadline_at is not None else ""
-    return (
-        f"{work} timed out before it could run: its deadline{when} left none "
-        "of its time budget."
-    )
+    return f"{work} timed out before it could run: its deadline{when} left none of its time budget."
 
 
 def deadline_cut_budget(budget: float | None, bound: float | None) -> bool:
@@ -311,9 +301,7 @@ def deadline_cut_budget(budget: float | None, bound: float | None) -> bool:
     its timeout is the work's own, as it always was.
     """
     return (
-        budget is not None
-        and bound is not None
-        and float(budget) - float(bound) > settings.orchestration_grace_seconds
+        budget is not None and bound is not None and float(budget) - float(bound) > settings.orchestration_grace_seconds
     )
 
 
@@ -322,9 +310,7 @@ def _check_transition(from_state: str, to_state: str) -> None:
         raise InvalidTransitionError(from_state, to_state)
 
 
-def _require_owner(
-    execution: OrchestrationExecution, worker_id: str | None, require_lease: bool
-) -> None:
+def _require_owner(execution: OrchestrationExecution, worker_id: str | None, require_lease: bool) -> None:
     """Verify the caller still owns the lease (after a locked re-read).
 
     Skipped when ``require_lease`` is False — the outbox-driven path
@@ -362,24 +348,16 @@ async def _locked_get(
     a row they have not already loaded do not need it and pay one less
     attribute refresh.
     """
-    stmt = (
-        select(OrchestrationExecution)
-        .where(OrchestrationExecution.id == execution_id)
-        .with_for_update()
-    )
+    stmt = select(OrchestrationExecution).where(OrchestrationExecution.id == execution_id).with_for_update()
     if refresh:
         stmt = stmt.execution_options(populate_existing=True)
     return (await db.execute(stmt)).scalar_one_or_none()
 
 
-async def _locked_get_outbox(
-    db: AsyncSession, event_id: uuid.UUID
-) -> OrchestrationOutboxEvent | None:
+async def _locked_get_outbox(db: AsyncSession, event_id: uuid.UUID) -> OrchestrationOutboxEvent | None:
     return (
         await db.execute(
-            select(OrchestrationOutboxEvent)
-            .where(OrchestrationOutboxEvent.id == event_id)
-            .with_for_update()
+            select(OrchestrationOutboxEvent).where(OrchestrationOutboxEvent.id == event_id).with_for_update()
         )
     ).scalar_one_or_none()
 
@@ -435,18 +413,10 @@ async def create_execution(
     if inserted_id is None:
         # Conflict — return the existing row (the canonical idempotent result).
         return (
-            await db.execute(
-                select(OrchestrationExecution).where(
-                    OrchestrationExecution.dedup_key == dedup_key
-                )
-            )
+            await db.execute(select(OrchestrationExecution).where(OrchestrationExecution.dedup_key == dedup_key))
         ).scalar_one()
     return (
-        await db.execute(
-            select(OrchestrationExecution).where(
-                OrchestrationExecution.id == inserted_id
-            )
-        )
+        await db.execute(select(OrchestrationExecution).where(OrchestrationExecution.id == inserted_id))
     ).scalar_one()
 
 
@@ -468,8 +438,7 @@ def _claimable(adapter: str, worker_id: str, now: datetime) -> tuple:
             OrchestrationExecution.lease_owner.is_(None),
             OrchestrationExecution.lease_expires_at < now,
         ),
-        OrchestrationExecution.attempt_count
-        < OrchestrationExecution.max_attempts,
+        OrchestrationExecution.attempt_count < OrchestrationExecution.max_attempts,
         or_(
             OrchestrationExecution.deadline_at.is_(None),
             OrchestrationExecution.deadline_at > now,
@@ -546,10 +515,17 @@ async def claim_due(
         rows = list((await db.execute(stmt)).scalars().all())
     else:
         due = (
-            await db.execute(
-                select(OrchestrationExecution).where(*eligible).order_by(OrchestrationExecution.run_at).limit(DEAL_WINDOW)
+            (
+                await db.execute(
+                    select(OrchestrationExecution)
+                    .where(*eligible)
+                    .order_by(OrchestrationExecution.run_at)
+                    .limit(DEAL_WINDOW)
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         rows = []
         for candidate in await deal(db, list(due), worker_id) if due else []:
             if len(rows) >= limit:
@@ -625,22 +601,26 @@ async def waiting_for_slot(
     now = datetime.now(UTC)
     payload = OrchestrationExecution.payload
     rows = (
-        await db.execute(
-            select(OrchestrationExecution)
-            .where(
-                *_claimable(adapter, worker_id, now),
-                OrchestrationExecution.adapter_state.in_(list(states)),
-                payload.has_key(SLOT_SINCE_PAYLOAD_KEY),
-                or_(
-                    ~payload.has_key(CLAIM_FOR_PAYLOAD_KEY),
-                    cast(payload[(CLAIM_FOR_PAYLOAD_KEY, "until")].astext, DateTime(timezone=True)) <= now,
-                ),
-                OrchestrationExecution.updated_at <= now - timedelta(seconds=max(0.0, waited_seconds)),
+        (
+            await db.execute(
+                select(OrchestrationExecution)
+                .where(
+                    *_claimable(adapter, worker_id, now),
+                    OrchestrationExecution.adapter_state.in_(list(states)),
+                    payload.has_key(SLOT_SINCE_PAYLOAD_KEY),
+                    or_(
+                        ~payload.has_key(CLAIM_FOR_PAYLOAD_KEY),
+                        cast(payload[(CLAIM_FOR_PAYLOAD_KEY, "until")].astext, DateTime(timezone=True)) <= now,
+                    ),
+                    OrchestrationExecution.updated_at <= now - timedelta(seconds=max(0.0, waited_seconds)),
+                )
+                .order_by(OrchestrationExecution.run_at)
+                .limit(DEAL_WINDOW)
             )
-            .order_by(OrchestrationExecution.run_at)
-            .limit(DEAL_WINDOW)
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     held = [(since, row) for row in rows if (since := slot_since(row)) is not None]
     return [row for _since, row in sorted(held, key=lambda item: (item[0], str(item[1].id)))]
 
@@ -662,7 +642,10 @@ async def hand_to(db: AsyncSession, *, execution_id: uuid.UUID, worker_id: str, 
     if isinstance(hand, dict) and hand.get("worker") != worker_id and (_moment(hand.get("until")) or now) > now:
         return False
     until = now + timedelta(seconds=max(0.0, float(seconds)))
-    execution.payload = {**(execution.payload or {}), CLAIM_FOR_PAYLOAD_KEY: {"worker": str(worker_id), "until": until.isoformat()}}
+    execution.payload = {
+        **(execution.payload or {}),
+        CLAIM_FOR_PAYLOAD_KEY: {"worker": str(worker_id), "until": until.isoformat()},
+    }
     await db.flush()
     return True
 
@@ -683,7 +666,9 @@ async def running_on(db: AsyncSession, *, adapter: str, owners: Iterable[str]) -
         )
     ).all()
     far = datetime.max.replace(tzinfo=UTC)
-    ordered = sorted(rows, key=lambda row: (_moment((row.payload or {}).get(SLOT_SINCE_PAYLOAD_KEY)) or far, str(row.id)))
+    ordered = sorted(
+        rows, key=lambda row: (_moment((row.payload or {}).get(SLOT_SINCE_PAYLOAD_KEY)) or far, str(row.id))
+    )
     return [row.id for row in ordered]
 
 
@@ -1003,11 +988,7 @@ async def fail(
     execution.lease_expires_at = None
 
     if target == "pending":
-        backoff = (
-            backoff_seconds
-            if backoff_seconds is not None
-            else _backoff_seconds(execution.attempt_count)
-        )
+        backoff = backoff_seconds if backoff_seconds is not None else _backoff_seconds(execution.attempt_count)
         execution.run_at = now + timedelta(seconds=backoff)
         execution.adapter_state = None
     else:
@@ -1212,7 +1193,10 @@ async def defer(
     due = now + delay
     if claim_for is not None:
         worker, seconds = claim_for
-        payload[CLAIM_FOR_PAYLOAD_KEY] = {"worker": str(worker), "until": (due + timedelta(seconds=max(0.0, float(seconds)))).isoformat()}
+        payload[CLAIM_FOR_PAYLOAD_KEY] = {
+            "worker": str(worker),
+            "until": (due + timedelta(seconds=max(0.0, float(seconds)))).isoformat(),
+        }
     if not_release is not None and not_release[0]:
         version, seconds = not_release
         payload[NOT_RELEASE_PAYLOAD_KEY] = {
@@ -1275,9 +1259,7 @@ async def end_hold(
     return execution
 
 
-async def cancel_execution(
-    db: AsyncSession, *, execution_id: uuid.UUID
-) -> OrchestrationExecution | None:
+async def cancel_execution(db: AsyncSession, *, execution_id: uuid.UUID) -> OrchestrationExecution | None:
     """Cancel a non-terminal execution (operator / user action).
 
     Locks with ``refresh``: a caller may have looked the execution up first, and
@@ -1441,9 +1423,7 @@ async def cancel_child_runs(db: AsyncSession, run_ids) -> list[uuid.UUID]:
     return descendants
 
 
-async def cancel_executions_for_runs(
-    db: AsyncSession, run_ids: Iterable[str | uuid.UUID]
-) -> int:
+async def cancel_executions_for_runs(db: AsyncSession, run_ids: Iterable[str | uuid.UUID]) -> int:
     """Cancel every non-terminal execution tied to any of ``run_ids``.
 
     Deleting an ``AssignmentRun`` (single, bulk, purge, per-assignment, or via
@@ -1480,15 +1460,9 @@ async def cancel_executions_for_runs(
                         OrchestrationExecution.state.in_(("pending", "running")),
                         or_(
                             OrchestrationExecution.dedup_key.in_(dedup_keys),
-                            OrchestrationExecution.payload["run_id"].astext.in_(
-                                batch_ids
-                            ),
-                            OrchestrationExecution.payload[
-                                "assignment_run_id"
-                            ].astext.in_(batch_ids),
-                            OrchestrationExecution.payload["parent_run_id"].astext.in_(
-                                batch_ids
-                            ),
+                            OrchestrationExecution.payload["run_id"].astext.in_(batch_ids),
+                            OrchestrationExecution.payload["assignment_run_id"].astext.in_(batch_ids),
+                            OrchestrationExecution.payload["parent_run_id"].astext.in_(batch_ids),
                         ),
                     )
                 )
@@ -1513,9 +1487,7 @@ async def cancel_executions_for_runs(
     return cancelled
 
 
-async def rearm_for_resume(
-    db: AsyncSession, *, execution_id: uuid.UUID
-) -> OrchestrationExecution | None:
+async def rearm_for_resume(db: AsyncSession, *, execution_id: uuid.UUID) -> OrchestrationExecution | None:
     """Re-arm a paused (AWAIT) ``running`` execution for re-claim by the engine.
 
     Used by the resume path: an inbound outbox ``resume`` event flips the
@@ -1560,9 +1532,7 @@ async def rearm_for_resume(
             execution_id,
             execution.lease_owner,
         )
-        raise ResumeNotReadyError(
-            f"Execution {execution_id} still lease-held; resume not ready"
-        )
+        raise ResumeNotReadyError(f"Execution {execution_id} still lease-held; resume not ready")
     _check_transition(execution.state, "pending")
     execution.state = "pending"
     execution.attempt_count = 0
@@ -1983,12 +1953,7 @@ async def reclaim_expired_leases(
     ]
     if adapter is not None:
         conditions.append(OrchestrationExecution.adapter == adapter)
-    stmt = (
-        select(OrchestrationExecution)
-        .where(*conditions)
-        .limit(limit)
-        .with_for_update(skip_locked=True)
-    )
+    stmt = select(OrchestrationExecution).where(*conditions).limit(limit).with_for_update(skip_locked=True)
     rows = list((await db.execute(stmt)).scalars().all())
     heads = set(head_adapters)
     dead_lettered: list[OrchestrationExecution] = []
@@ -2185,12 +2150,7 @@ async def sweep_deadlines(
     ]
     if adapter is not None:
         conditions.append(OrchestrationExecution.adapter == adapter)
-    stmt = (
-        select(OrchestrationExecution)
-        .where(*conditions)
-        .limit(limit)
-        .with_for_update(skip_locked=True)
-    )
+    stmt = select(OrchestrationExecution).where(*conditions).limit(limit).with_for_update(skip_locked=True)
     rows = list((await db.execute(stmt)).scalars().all())
     dead_lettered: list[OrchestrationExecution] = []
     for row in rows:
@@ -2346,9 +2306,7 @@ async def mark_outbox_processed(db: AsyncSession, *, event_id: uuid.UUID) -> Non
     await db.flush()
 
 
-async def mark_outbox_failed(
-    db: AsyncSession, *, event_id: uuid.UUID, error: str
-) -> None:
+async def mark_outbox_failed(db: AsyncSession, *, event_id: uuid.UUID, error: str) -> None:
     """Record an outbox handler failure: backoff retry or dead-letter.
 
     ``attempts`` was already incremented at claim time, so exhaustion is
@@ -2370,16 +2328,10 @@ async def mark_outbox_failed(
 # ── Reads + wake ──────────────────────────────────────────────────────────────
 
 
-async def get_execution(
-    db: AsyncSession, execution_id: uuid.UUID
-) -> OrchestrationExecution | None:
+async def get_execution(db: AsyncSession, execution_id: uuid.UUID) -> OrchestrationExecution | None:
     """Non-locking read of an execution (for adapters / API / tests)."""
     return (
-        await db.execute(
-            select(OrchestrationExecution).where(
-                OrchestrationExecution.id == execution_id
-            )
-        )
+        await db.execute(select(OrchestrationExecution).where(OrchestrationExecution.id == execution_id))
     ).scalar_one_or_none()
 
 
@@ -2395,9 +2347,7 @@ async def get_execution_by_dedup_key(
     on the values the transition sees, not on a row another transaction may
     have rewritten in between.
     """
-    stmt = select(OrchestrationExecution).where(
-        OrchestrationExecution.dedup_key == dedup_key
-    )
+    stmt = select(OrchestrationExecution).where(OrchestrationExecution.dedup_key == dedup_key)
     if for_update:
         stmt = stmt.with_for_update().execution_options(populate_existing=True)
     return (await db.execute(stmt)).scalar_one_or_none()
@@ -2416,6 +2366,4 @@ async def notify_orchestration_wake() -> None:
         redis = await redis_client()
         await redis.publish(ORCHESTRATION_WAKE_CHANNEL, "1")
     except Exception:
-        logger.debug(
-            "orchestration wake publish failed; reconciler will poll", exc_info=True
-        )
+        logger.debug("orchestration wake publish failed; reconciler will poll", exc_info=True)

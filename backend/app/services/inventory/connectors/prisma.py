@@ -18,13 +18,10 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from app.core.utils import format_exception_message
-from app.services.inventory.connectors.microsoft import (
-    REASON_NO_TOKEN,
-    REASON_NOT_CONNECTED,
-    EndpointRead,
-    _text,
-    has_credential,
-)
+from app.services.inventory.connectors.microsoft import (REASON_NO_TOKEN,
+                                                         REASON_NOT_CONNECTED,
+                                                         EndpointRead, _text,
+                                                         has_credential)
 
 if TYPE_CHECKING:
     from app.services.inventory.connectors.groups import GroupRead
@@ -209,7 +206,8 @@ async def connection_status(db: Any, user_id: str) -> tuple[bool, str, str]:
 
 async def read_groups(token: str, filters: dict[str, Any], *, limit: int, client: Any = None) -> GroupRead:
     """The cloud accounts the key reaches as asset groups, their resources as members (#3929)."""
-    from app.services.inventory.connectors.groups import MAX_MEMBERS_PER_GROUP, GroupRead, matches_search
+    from app.services.inventory.connectors.groups import (
+        MAX_MEMBERS_PER_GROUP, GroupRead, matches_search)
 
     result = GroupRead()
     resources: list[dict[str, Any]] = []
@@ -251,8 +249,11 @@ async def read_assets(
     *raw*, when given, receives the resource of each kept row, in the order of ``rows``.
     """
     from app.core.egress import egress_client
-    from app.integrations.http import TRANSIENT_RETRY_STATUSES, parse_compound_token, safe_request
-    from app.integrations.providers.prisma_cloud import build_prisma_headers, prisma_api_url, request_prisma_token
+    from app.integrations.http import (TRANSIENT_RETRY_STATUSES,
+                                       parse_compound_token, safe_request)
+    from app.integrations.providers.prisma_cloud import (build_prisma_headers,
+                                                         prisma_api_url,
+                                                         request_prisma_token)
 
     result = EndpointRead()
     raw_url, access_key_id, secret_key = (p.strip() for p in parse_compound_token(token or "", 3, greedy_last=True))

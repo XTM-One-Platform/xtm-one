@@ -333,7 +333,8 @@ def test_a_runner_page_read_answers_its_text_not_its_markup():
 
 
 def test_a_long_runner_page_text_is_cut_with_the_cut_said():
-    from app.services.builtin_tools.computer_use import PAGE_TEXT_MAX_CHARS, _page_text_result
+    from app.services.builtin_tools.computer_use import (PAGE_TEXT_MAX_CHARS,
+                                                         _page_text_result)
 
     html = "<body>" + "".join(f"<p>line {i}</p>" for i in range(20_000)) + "</body>"
     text = _page_text_result({"action": "get_content", "content": html, "frame": "#blade"})

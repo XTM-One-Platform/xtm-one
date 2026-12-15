@@ -19,7 +19,6 @@ from contextlib import asynccontextmanager
 from typing import Any, cast
 
 import pytest
-
 from app.models.ctem_case import CtemCaseEvent
 from app.services import ctem_threat_package_live as package_live
 from tests.test_ctem_case_tools import _Db, env  # noqa: F401  (fixture)

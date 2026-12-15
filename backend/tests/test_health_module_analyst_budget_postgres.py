@@ -8,11 +8,11 @@ from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import func, select
-
-from app.models.health_analysis import HealthAnalysisSpend, HealthModuleAnalystSpend
+from app.models.health_analysis import (HealthAnalysisSpend,
+                                        HealthModuleAnalystSpend)
 from app.services.health import module_analyst_budget as mab
 from app.services.health.settings import HealthModuleAnalystSettings
+from sqlalchemy import func, select
 from tests.test_provisioning_postgres import _temp_database
 
 pytestmark = pytest.mark.integration

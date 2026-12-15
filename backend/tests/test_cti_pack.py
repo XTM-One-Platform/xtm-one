@@ -14,11 +14,11 @@ from __future__ import annotations
 import re
 
 import pytest
-
 from app.agents.builtin_agents import BUILTIN_SKILLS
 from app.agents.cti_skills import CTI_SKILLS
 from app.agents.cti_templates import CTI_TEMPLATES, CTI_TEMPLATES_DIR
-from app.agents.seed import SEED_DATA_DIR, SKILL_RESOURCES_DIR, seed_matches_platform
+from app.agents.seed import (SEED_DATA_DIR, SKILL_RESOURCES_DIR,
+                             seed_matches_platform)
 from app.agents.templates import BUILTIN_TEMPLATES
 from app.models.agent_template import default_assignment_manual_parameters
 
@@ -98,8 +98,7 @@ def _cti_skill_slugs() -> set[str]:
 def _cti_texts() -> dict[str, str]:
     """Every piece of CTI content the agent reads: skills, resources, personas, prompts."""
     texts = {
-        f"skill {s['slug']}": (SEED_DATA_DIR / "skill_content" / f"{s['slug']}.md").read_text()
-        for s in CTI_SKILLS
+        f"skill {s['slug']}": (SEED_DATA_DIR / "skill_content" / f"{s['slug']}.md").read_text() for s in CTI_SKILLS
     }
     for skill in CTI_SKILLS:
         if skill.get("resources"):
@@ -114,7 +113,8 @@ def _cti_texts() -> dict[str, str]:
 
 def _registered_integration_tool_names() -> set[str]:
     from app.api.v1.integration_catalog import build_dummy_token
-    from app.services.integration_tools import CHANNEL_BOT_TOOLS, PROVIDER_TOOLS
+    from app.services.integration_tools import (CHANNEL_BOT_TOOLS,
+                                                PROVIDER_TOOLS)
     from app.tools.base import CallableToolExecutor
 
     names: set[str] = set()
@@ -172,8 +172,7 @@ def test_builtin_skill_slugs_are_unique():
 
 def test_every_template_default_skill_is_seeded_in_its_modes():
     seeded = {
-        mode: {s["slug"] for s in BUILTIN_SKILLS if seed_matches_platform(s, mode)}
-        for mode in ("xtm_one", "dev")
+        mode: {s["slug"] for s in BUILTIN_SKILLS if seed_matches_platform(s, mode)} for mode in ("xtm_one", "dev")
     }
     for tmpl in CTI_TEMPLATES:
         assert tmpl["default_skills"], tmpl["slug"]
@@ -282,11 +281,9 @@ def test_the_skill_catalog_does_not_advertise_a_licence_file():
     root of a skill is not one to work from."""
     import uuid
 
-    from app.services.builtin_tools.skills import (
-        ResolvedSkill,
-        build_skills_catalog_prompt,
-        is_licence_file,
-    )
+    from app.services.builtin_tools.skills import (ResolvedSkill,
+                                                   build_skills_catalog_prompt,
+                                                   is_licence_file)
 
     skill = ResolvedSkill(
         id=uuid.uuid4(),

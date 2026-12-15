@@ -1092,9 +1092,8 @@ async def user_notice_language(db: Any, user_id: Any) -> str:
         uid = user_id if isinstance(user_id, uuid.UUID) else uuid.UUID(str(user_id))
     except ValueError:
         return notice_language()
-    from sqlalchemy import select
-
     from app.models.user import User
+    from sqlalchemy import select
 
     language = await db.scalar(select(User.language).where(User.id == uid))
     return catalog_language(language) or platform_language() or DEFAULT_LANGUAGE

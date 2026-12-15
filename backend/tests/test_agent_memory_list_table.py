@@ -14,9 +14,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from fastapi import HTTPException
-
 from app.api.v1 import agent_memory as agent_memory_api
+from fastapi import HTTPException
 
 
 class _Result:
@@ -113,8 +112,7 @@ async def test_page_offset_and_type_sort():
     _, page = (await _list(sort="type", direction="asc", limit=25, offset=50)).statements
     sql = _sql(page)
     assert (
-        "ORDER BY agent_memory_entries.memory_type ASC, agent_memory_entries.created_at DESC, "
-        "agent_memory_entries.id"
+        "ORDER BY agent_memory_entries.memory_type ASC, agent_memory_entries.created_at DESC, agent_memory_entries.id"
     ) in sql
     assert "LIMIT 25 OFFSET 50" in sql
 

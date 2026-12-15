@@ -10,7 +10,6 @@ from unittest.mock import MagicMock, patch
 
 import httpx
 import pytest
-
 from app.integrations.providers.github import build_tools
 from app.integrations.providers.github.actions import _format_workflow_runs
 

@@ -14,7 +14,8 @@ from urllib.parse import quote
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._common import DELEGATED_ONLY_HINT, PurviewClient, dt, fmt_list, odata_quote, trunc
+from ._common import (DELEGATED_ONLY_HINT, PurviewClient, dt, fmt_list,
+                      odata_quote, trunc)
 
 SRC = "integration:purview"
 _SRR = "/security/subjectRightsRequests"
@@ -22,11 +23,7 @@ _SRR = "/security/subjectRightsRequests"
 
 def _fmt_srr(r: dict[str, Any]) -> str:
     subject = r.get("dataSubject") or {}
-    name = (
-        f"{subject.get('firstName', '')} {subject.get('lastName', '')}".strip()
-        or subject.get("email")
-        or "?"
-    )
+    name = f"{subject.get('firstName', '')} {subject.get('lastName', '')}".strip() or subject.get("email") or "?"
     return (
         f"- {r.get('displayName', 'Request')} | type: {r.get('type', '?')} | "
         f"status: {r.get('status', '?')}\n"
@@ -37,9 +34,7 @@ def _fmt_srr(r: dict[str, Any]) -> str:
     )
 
 
-def register(
-    client: PurviewClient, executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(client: PurviewClient, executor: CallableToolExecutor) -> list[ToolDefinition]:
     def _guard() -> str | None:
         return DELEGATED_ONLY_HINT if client.app_only else None
 
@@ -82,12 +77,8 @@ def register(
             return err
         return _fmt_srr(data or {})
 
-    executor.register(
-        "list_purview_subject_rights_requests", list_purview_subject_rights_requests
-    )
-    executor.register(
-        "get_purview_subject_rights_request", get_purview_subject_rights_request
-    )
+    executor.register("list_purview_subject_rights_requests", list_purview_subject_rights_requests)
+    executor.register("get_purview_subject_rights_request", get_purview_subject_rights_request)
 
     return [
         ToolDefinition(

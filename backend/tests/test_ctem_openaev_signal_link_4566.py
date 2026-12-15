@@ -10,7 +10,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_openaev_link_repair as repair_mod
 from app.services import ctem_signal_listeners as listeners
 

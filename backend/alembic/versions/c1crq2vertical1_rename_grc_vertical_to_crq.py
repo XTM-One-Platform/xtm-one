@@ -49,9 +49,8 @@ from collections.abc import Callable, Sequence
 from typing import Any
 
 import sqlalchemy as sa
-from sqlalchemy.engine import Connection
-
 from alembic import op
+from sqlalchemy.engine import Connection
 
 revision: str = "c1crq2vertical1"
 # NOT a constant: must always be main's CURRENT head, re-pointed on every rebase

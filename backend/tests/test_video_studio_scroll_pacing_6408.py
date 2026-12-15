@@ -20,10 +20,11 @@ import itertools
 
 import numpy as np
 import pytest
-from PIL import Image
-
 from app.services.video_studio import quality, scroll_pacing, timeline
-from app.services.video_studio.spec import TakeScript, parse_video_spec, validate_take_script, validate_video_spec
+from app.services.video_studio.spec import (TakeScript, parse_video_spec,
+                                            validate_take_script,
+                                            validate_video_spec)
+from PIL import Image
 
 RATIO = 2
 VIEW = (1600, 900)
@@ -84,7 +85,14 @@ def _take(tmp_path, page: np.ndarray, *, paint_fps: float = PAINT_FPS) -> tuple[
     while s <= LOG_TO + 1e-9:
         samples.append([round(s, 4), _offset(s + LAG), 0, []])
         s += 1 / scroll_pacing.SCROLL_SAMPLE_HZ
-    event = {"step": 0, "action": "scroll", "ok": True, "t0": START, "t1": END, "scrolls": [{"t": [LOG_FROM, LOG_TO], "samples": samples}]}
+    event = {
+        "step": 0,
+        "action": "scroll",
+        "ok": True,
+        "t0": START,
+        "t1": END,
+        "scrolls": [{"t": [LOG_FROM, LOG_TO], "samples": samples}],
+    }
     return frames, [event]
 
 
@@ -127,9 +135,16 @@ def test_a_2000_px_scroll_over_2_s_at_3200x1800_plays_at_30_frames_a_second(tmp_
     rate = scroll_pacing.take_rate(events, captured_frames=len(frames), duration=4.0)
     assert (rate.fps, rate.scrolls, rate.paced, rate.steps) == (30.0, True, True, False)
     # What its frames a second are made of: those the browser painted, the rest synthesised between them.
-    assert rate.words() == f"scrolls at 30 fps ({round(30 - scroll['painted'])} frames a second synthesised between keyframes)"
+    assert (
+        rate.words()
+        == f"scrolls at 30 fps ({round(30 - scroll['painted'])} frames a second synthesised between keyframes)"
+    )
     # Its step says the rate it was painted at and the rate it plays at, and what it scrolled.
-    assert (events[0]["painted_fps"], events[0]["fps"], events[0]["scrolled_element"]) == (scroll["painted"], 30.0, "window")
+    assert (events[0]["painted_fps"], events[0]["fps"], events[0]["scrolled_element"]) == (
+        scroll["painted"],
+        30.0,
+        "window",
+    )
 
 
 def test_a_scroll_painted_at_its_rate_keeps_its_frames_and_one_that_moved_two_scrollers_is_not_drawn_again(tmp_path):
@@ -182,7 +197,13 @@ def _spec(with_insert: bool) -> tuple:
                 "id": "booth",
                 "type": "clip",
                 "clip_id": "00000000-0000-4000-8000-00000000c11b",
-                "overlays": [{"type": "screen_insert", "source": {"take_id": TAKE}, "quad": [[0.2, 0.2], [0.8, 0.2], [0.8, 0.8], [0.2, 0.8]]}],
+                "overlays": [
+                    {
+                        "type": "screen_insert",
+                        "source": {"take_id": TAKE},
+                        "quad": [[0.2, 0.2], [0.8, 0.2], [0.8, 0.8], [0.2, 0.8]],
+                    }
+                ],
             }
         ]
     authored = validate_video_spec({"title": "Brand film", "freestyle": True, "scenes": scenes})
@@ -193,7 +214,9 @@ def _spec(with_insert: bool) -> tuple:
 @pytest.mark.parametrize("with_insert", [False, True])
 def test_a_take_under_24_fps_on_a_recording_scene_or_a_screen_insert_is_a_save_finding(with_insert):
     spec, document, authored = _spec(with_insert)
-    stepping = timeline.TakeMedia(TAKE, 61.4, 1600, 900, 2.0, 60, 3684, events=[{"step": 0, "action": "scroll"}], captured_frames=128)
+    stepping = timeline.TakeMedia(
+        TAKE, 61.4, 1600, 900, 2.0, 60, 3684, events=[{"step": 0, "action": "scroll"}], captured_frames=128
+    )
     found = quality.content_findings(spec, document, quality.ContentFacts(takes={TAKE: stepping}), authored)
     [finding] = [f for f in found if f.kind == "take_frame_rate"]
     assert finding.severity == "dense" and finding.scene_id == ("booth" if with_insert else "demo")
@@ -205,7 +228,11 @@ def test_a_take_under_24_fps_on_a_recording_scene_or_a_screen_insert_is_a_save_f
     )
     paced = [{"step": 0, "action": "scroll", "scrolls": [{"fps": 30.0, "paced": True}]}]
     smooth = timeline.TakeMedia(TAKE, 61.4, 1600, 900, 2.0, 60, 3684, events=paced, captured_frames=128)
-    assert not [f for f in quality.content_findings(spec, document, quality.ContentFacts(takes={TAKE: smooth}), authored) if f.kind == "take_frame_rate"]
+    assert not [
+        f
+        for f in quality.content_findings(spec, document, quality.ContentFacts(takes={TAKE: smooth}), authored)
+        if f.kind == "take_frame_rate"
+    ]
 
 
 def test_the_insert_takes_a_spec_plays_are_gathered_for_the_check():

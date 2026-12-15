@@ -6,7 +6,6 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.integrations.providers.opencti import build_tools, health_reads
 from app.services.health import module_analyst
 from app.services.tool_classification import infer_tool_type

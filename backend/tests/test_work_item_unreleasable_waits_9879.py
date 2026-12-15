@@ -14,16 +14,13 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
-import pytest
-from sqlalchemy.dialects import postgresql
-
 import app.services.work_item as wi_service
+import pytest
 from app.services.company_managed_writes import agent_writer
 from app.services.work_item_blocked_refs import (
-    BlockedRefError,
-    normalize_blocked_on_refs,
-    refuse_unobserved_deployment_refs,
-)
+    BlockedRefError, normalize_blocked_on_refs,
+    refuse_unobserved_deployment_refs)
+from sqlalchemy.dialects import postgresql
 
 NOW = datetime(2026, 11, 7, 22, 0, tzinfo=UTC)
 

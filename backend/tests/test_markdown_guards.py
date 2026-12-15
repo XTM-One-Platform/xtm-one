@@ -10,10 +10,12 @@ from __future__ import annotations
 from collections.abc import Callable
 
 import pytest
-
 from app.services.email_html import markdown_to_email_html
-from app.services.markdown_guards import add_missing_table_delimiters, escape_glued_hash
-from app.services.teams_format import build_graph_chat_body, markdown_to_teams_html, markdown_to_teams_text
+from app.services.markdown_guards import (add_missing_table_delimiters,
+                                          escape_glued_hash)
+from app.services.teams_format import (build_graph_chat_body,
+                                       markdown_to_teams_html,
+                                       markdown_to_teams_text)
 
 # -- gap 1: a line-start ``#`` glued to its text --------------------------
 

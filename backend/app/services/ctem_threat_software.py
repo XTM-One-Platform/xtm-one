@@ -26,19 +26,12 @@ import uuid
 from typing import Any
 
 import httpx
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.utils import format_exception_message
-from app.services.ctem_cve_software import (
-    _OCTI_CVE_SOFTWARE,
-    _READ_DEADLINE,
-    LOOKUP_FAILED,
-    LOOKUP_NO_ACCESS,
-    LOOKUP_NO_READER,
-    LOOKUP_READ,
-    MAX_RELATIONS,
-    software_names,
-)
+from app.services.ctem_cve_software import (_OCTI_CVE_SOFTWARE, _READ_DEADLINE,
+                                            LOOKUP_FAILED, LOOKUP_NO_ACCESS,
+                                            LOOKUP_NO_READER, LOOKUP_READ,
+                                            MAX_RELATIONS, software_names)
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 

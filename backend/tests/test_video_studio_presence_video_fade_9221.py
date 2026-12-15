@@ -12,10 +12,10 @@ from __future__ import annotations
 import functools
 
 import pytest
-
 from app.services.video_studio import insert_checks
 from app.services.video_studio.render_checks import FAIL, INSERT_MISSING
-from tests.video_studio_insert_fixture import FPS, PresenceRender, clip_document, key_of
+from tests.video_studio_insert_fixture import (FPS, PresenceRender,
+                                               clip_document, key_of)
 
 KEY = key_of("b")
 #: One scene of 2.5 s, its insert to the last frame, the video fading out over 0.9 s (the planner's default).
@@ -81,7 +81,11 @@ def test_the_report_says_the_faded_frames_as_a_fact(monkeypatch):
     gate = render_.gate()
     result = gate.result()
     faded = result.by_key[KEY]["faded"]
-    report = next(r for r in insert_checks.reports(render_.audits, gate.placed, fps=FPS, presence=result.by_key) if r["key"] == KEY)
+    report = next(
+        r
+        for r in insert_checks.reports(render_.audits, gate.placed, fps=FPS, presence=result.by_key)
+        if r["key"] == KEY
+    )
     said = next(m.text for m in insert_checks.classify(report) if m.text.startswith("its source present on all"))
     assert f"; {faded} frame(s) the video's fade leaves under 65% of, not judged" in said
 

@@ -8,7 +8,6 @@ from __future__ import annotations
 import json
 
 import pytest
-
 from app.services import sbom_parser as sp
 from app.services.inventory import asset_store as store
 
@@ -145,10 +144,9 @@ def test_a_file_that_is_not_an_sbom_is_refused(data: bytes) -> None:
 
 
 def test_the_import_endpoint_is_for_administrators_only() -> None:
-    from fastapi.routing import APIRoute
-
     from app.api.deps import require_admin
     from app.api.v1.organization_profile import router
+    from fastapi.routing import APIRoute
 
     route = next(r for r in router.routes if isinstance(r, APIRoute) and r.path.endswith("/assets/{asset_id}/sbom"))
     assert route.methods == {"POST"}

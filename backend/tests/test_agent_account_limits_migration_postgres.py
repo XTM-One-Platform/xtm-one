@@ -12,21 +12,23 @@ import importlib.util
 import uuid
 from pathlib import Path
 
+import app.models  # noqa: F401 - registers every table on Base.metadata
 import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine
-
-import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.models.agent_account import AgentAccount
 from app.models.user import User
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
 
-_REVISION = Path(__file__).resolve().parents[1] / "alembic" / "versions" / (
-    "v5710bound01_agent_account_turn_and_recipient_limits.py"
+_REVISION = (
+    Path(__file__).resolve().parents[1]
+    / "alembic"
+    / "versions"
+    / ("v5710bound01_agent_account_turn_and_recipient_limits.py")
 )
 
 
@@ -102,7 +104,8 @@ async def test_the_existing_mailboxes_get_an_hourly_turn_limit_and_every_account
         # A re-run changes nothing, a limit the owner set since included.
         async with engine.begin() as conn:
             await conn.execute(
-                text("UPDATE agent_accounts SET max_turns_per_hour = 0 WHERE id = :id"), {"id": ids["microsoft_outlook"]}
+                text("UPDATE agent_accounts SET max_turns_per_hour = 0 WHERE id = :id"),
+                {"id": ids["microsoft_outlook"]},
             )
         await _migrate(engine, revision.upgrade)
         assert await _limits(engine, ids) == {"microsoft_outlook": (0, 10), "microsoft_teams": (0, 10)}

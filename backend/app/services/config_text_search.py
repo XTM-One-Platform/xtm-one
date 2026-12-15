@@ -129,14 +129,14 @@ def render(query: str, hits: list[ConfigHit], kinds: list[str]) -> str:
 
 async def search_config_text(user_id: str | None, query: str, scope: object = "") -> str:
     """The skills, prompts, agents and assignments visible to *user_id* whose text holds *query*."""
-    from sqlalchemy import func, or_, select
-
-    from app.api.v1.helpers import assignment_visible_filter, caller_visible_filter, get_user_group_ids
+    from app.api.v1.helpers import (assignment_visible_filter,
+                                    caller_visible_filter, get_user_group_ids)
     from app.core.database import async_session
     from app.models.agent import Agent
     from app.models.agent_skill import AgentSkill
     from app.models.assignment import Assignment
     from app.models.prompt import Prompt
+    from sqlalchemy import func, or_, select
 
     query = (query or "").strip() if isinstance(query, str) else ""
     if len(query) < 2:

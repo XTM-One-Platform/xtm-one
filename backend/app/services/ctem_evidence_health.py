@@ -136,7 +136,8 @@ def gaps_of(scenario: dict[str, Any], health: dict[str, Any]) -> list[Gap]:
     sname = str(scenario.get("name") or sid)[:200]
     out: list[Gap] = []
     assets = (health.get("assets") or []) if _unmarked(health) else []
-    from app.services.xtm_one_authorship import OPENCRQ, is_xtm_one_authored, opencrq_sources_all_xtm_one
+    from app.services.xtm_one_authorship import (OPENCRQ, is_xtm_one_authored,
+                                                 opencrq_sources_all_xtm_one)
 
     for asset in assets:
         if not _unmarked(asset):
@@ -214,10 +215,9 @@ async def inventory_cover(db: AsyncSession, organization_id: uuid.UUID) -> Calla
     matched as the inventory's identity lookup does (hostname, FQDN, name); a value of any
     source counts. A read failure answers ``False`` for every asset: the gap is kept.
     """
-    from sqlalchemy import select
-
     from app.models.organization_asset import OrganizationAsset
     from app.services.inventory import asset_store
+    from sqlalchemy import select
 
     try:
         index = await asset_store.identifier_index(db, organization_id)
@@ -328,7 +328,8 @@ async def run_pass(
     on from there with the same ``at`` and counts. Without a deadline the pass
     reads every scenario.
     """
-    from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals
+    from app.services import (ctem_case_loop, ctem_scope_gate_store,
+                              ctem_signals)
     from app.services.ctem_signal_sources import excluded_sources, is_excluded
 
     scenarios = (await reader.scenarios())[:MAX_SCENARIOS]
@@ -556,7 +557,8 @@ async def reader_for(db: AsyncSession, profile: Any) -> OpenCrqEvidenceReader | 
     use the integration is the reason, never another user picked instead.
     Unset, the credential is the integration owner's, as before.
     """
-    from app.integrations.providers.opencrq._common import _headers, _resolve_tenant
+    from app.integrations.providers.opencrq._common import (_headers,
+                                                            _resolve_tenant)
     from app.models.integration import Integration
     from app.services.integration_tools import _get_token
 
@@ -639,9 +641,8 @@ async def run_as_refusal(db: AsyncSession, settings: Any, integration_id: str) -
 
 async def connected_integration_ids(db: AsyncSession) -> list[str]:
     """The ids of the connected OpenCRQ integrations of the platform (the pass is organization-wide)."""
-    from sqlalchemy import select
-
     from app.models.integration import Integration
+    from sqlalchemy import select
 
     rows = (
         await db.execute(

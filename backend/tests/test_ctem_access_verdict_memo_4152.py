@@ -10,7 +10,6 @@ view (access 2.4 to 2.6 s). A verdict carries no token, so it is held 900 s, neg
 from __future__ import annotations
 
 import pytest
-
 from app.services import ctem_cases_source as source
 
 

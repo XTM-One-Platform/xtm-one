@@ -5,25 +5,23 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-
 from app.agents.builtin_fleet_docs import BUILTIN_FLEET_STRUCTURED
-from app.services.fleet_autonomy import (
-    AUTONOMY_LEVELS,
-    FLEET_AUTONOMY_HEADER,
-    _structured_gates,
-    fleet_autonomy_block,
-    gated_tool_rules,
-    is_gated,
-    make_fleet_autonomy_gate,
-    rule_matches,
-)
+from app.services.fleet_autonomy import (AUTONOMY_LEVELS,
+                                         FLEET_AUTONOMY_HEADER,
+                                         _structured_gates,
+                                         fleet_autonomy_block,
+                                         gated_tool_rules, is_gated,
+                                         make_fleet_autonomy_gate,
+                                         rule_matches)
 from app.services.fleet_docs import clean_structured
 from app.tools.base import HumanInputRequestedError
 
 _CTEM = sorted(BUILTIN_FLEET_STRUCTURED)
 
 _LAUNCH = SimpleNamespace(
-    id="c-launch", name="manage_openaev_simulation", arguments={"action": "status", "exercise_id": "x", "status": "RUNNING"}
+    id="c-launch",
+    name="manage_openaev_simulation",
+    arguments={"action": "status", "exercise_id": "x", "status": "RUNNING"},
 )
 _READ = SimpleNamespace(id="c-read", name="manage_openaev_simulation", arguments={"action": "get", "exercise_id": "x"})
 _TICKET = SimpleNamespace(id="c-ticket", name="create_jira_issue", arguments={"summary": "fix"})

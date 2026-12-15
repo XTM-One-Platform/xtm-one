@@ -13,13 +13,9 @@ import uuid
 from unittest.mock import AsyncMock
 
 from app.services import quota as quota_module
-from app.services.quota import (
-    _current_period_key,
-    _global_usage_key,
-    _usage_key,
-    increment_agentic_usage,
-    refund_agentic_usage,
-)
+from app.services.quota import (_current_period_key, _global_usage_key,
+                                _usage_key, increment_agentic_usage,
+                                refund_agentic_usage)
 from tests.quota_redis_scripts import run_quota_script
 
 
@@ -63,9 +59,7 @@ async def test_refund_reverses_increment(monkeypatch):
     period_key = _current_period_key("monthly")
     assert redis.store[_usage_key(user_id, "agentic", None, period_key)] == 0
     assert redis.store[_global_usage_key("agentic", period_key)] == 0
-    assert (
-        redis.store[_usage_key(user_id, "agentic", None, period_key, agent_id)] == 0
-    )
+    assert redis.store[_usage_key(user_id, "agentic", None, period_key, agent_id)] == 0
 
 
 async def test_refund_floors_at_zero(monkeypatch):

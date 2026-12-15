@@ -35,46 +35,26 @@ from typing import Any
 from urllib.parse import urlencode, urlparse
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import JSONResponse, PlainTextResponse, Response
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.channels.base import (
-    CHANNEL_MAX_CHARS,
-    DECRYPT_FAILED_CREDENTIAL,
-    BaseChannel,
-    ChannelType,
-    InboundFileAttachment,
-    InboundMessage,
-    OutboundMessage,
-    chunk_message,
-    get_channel_bot,
-    log_preview,
-    spawn_channel_task,
-    tell_cut_turn,
-    typing_keepalive,
-    warn_unauthenticated_once,
-)
+from app.channels.base import CHANNEL_MAX_CHARS, DECRYPT_FAILED_CREDENTIAL
 from app.channels.base import FILE_ONLY_PLACEHOLDER as _FILE_ONLY_PLACEHOLDER
-from app.channels.router import (
-    handle_message,
-    resolve_user_by_channel_identity,
-    resolve_user_by_email,
-)
-from app.channels.teams_graph_verdict import (
-    _BatchDecision,
-    _compatible_client_state,
-    _grace_open,
-    _issued_client_state,
-    _lifecycle_notification_proven,
-    _notification_verdict,
-    _parse_graph_resource,
-    _read_subscription_record,
-    _record_state,
-    _subscription_key,
-    decide_post,
-    summarize_post,
-)
+from app.channels.base import (BaseChannel, ChannelType, InboundFileAttachment,
+                               InboundMessage, OutboundMessage, chunk_message,
+                               get_channel_bot, log_preview,
+                               spawn_channel_task, tell_cut_turn,
+                               typing_keepalive, warn_unauthenticated_once)
+from app.channels.router import (handle_message,
+                                 resolve_user_by_channel_identity,
+                                 resolve_user_by_email)
+from app.channels.teams_graph_verdict import (_BatchDecision,
+                                              _compatible_client_state,
+                                              _grace_open,
+                                              _issued_client_state,
+                                              _lifecycle_notification_proven,
+                                              _notification_verdict,
+                                              _parse_graph_resource,
+                                              _read_subscription_record,
+                                              _record_state, _subscription_key,
+                                              decide_post, summarize_post)
 from app.channels.teams_graph_worker import run_decision
 from app.core.config import settings
 from app.core.csp import PagePolicy, register_page_policy, script_hash_source
@@ -82,12 +62,12 @@ from app.core.database import get_db
 from app.core.http_body import read_bounded_body
 from app.core.security import decrypt_value, encrypt_value
 from app.services.integration_notification_auth import (
-    GRAPH_RECORD_FETCH_CHUNK,
-    log_rate_limited,
-    verification_required,
-)
+    GRAPH_RECORD_FETCH_CHUNK, log_rate_limited, verification_required)
 from app.services.teams_format import teams_bot_text_fields
 from app.services.vault import reveal_field, reveal_json_field
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import JSONResponse, PlainTextResponse, Response
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -112,14 +92,13 @@ router = APIRouter()
 # that standard channels get natively via Bot Framework.
 # ---------------------------------------------------------------------------
 
-from app.core.utils import format_exception_message, is_graceful_shutdown_cancellation
+from app.core.utils import (format_exception_message,
+                            is_graceful_shutdown_cancellation)
 from app.integrations.providers.microsoft import GRAPH_API, _encode_share_id
 from app.services.channel_notices import notice, notice_language
 
 GRAPH_SUB_MAX_MINUTES = 4230  # ~2.94 days — max for channel message subscriptions
-PRIV_THREAD_TTL = (
-    60 * 60 * 24 * 7
-)  # 7 days — thread monitoring window & cleanup threshold
+PRIV_THREAD_TTL = 60 * 60 * 24 * 7  # 7 days — thread monitoring window & cleanup threshold
 
 
 class TeamsChannel(BaseChannel):
@@ -170,8 +149,7 @@ class TeamsChannel(BaseChannel):
                 if idx == 0:
                     return None
                 logger.warning(
-                    "Teams send_message: activity %d/%d failed after the "
-                    "message body was delivered",
+                    "Teams send_message: activity %d/%d failed after the message body was delivered",
                     idx + 1,
                     len(activities),
                 )
@@ -221,9 +199,7 @@ class TeamsChannel(BaseChannel):
 
         return activities
 
-    def _build_card_or_text_activities(
-        self, message: OutboundMessage, card_urls: set[str]
-    ) -> list[dict[str, Any]]:
+    def _build_card_or_text_activities(self, message: OutboundMessage, card_urls: set[str]) -> list[dict[str, Any]]:
         """Build the main body activities (Adaptive Card or chunked text)."""
         activity: dict[str, Any] = {"type": "message"}
         # Bot Framework requires Activity.From on replies — include the bot
@@ -236,11 +212,8 @@ class TeamsChannel(BaseChannel):
         adaptive_card = message.metadata.get("adaptive_card")
         if adaptive_card and isinstance(adaptive_card, dict):
             from app.integrations.providers.teams_bot import (
-                _card_must_stay_card,
-                _card_to_markdown,
-                _ensure_full_width_card,
-                _is_team_channel_conversation,
-            )
+                _card_must_stay_card, _card_to_markdown,
+                _ensure_full_width_card, _is_team_channel_conversation)
 
             # In chat surfaces (personal / group chat) Teams caps Adaptive
             # Cards to the message-bubble width regardless of msteams.width
@@ -264,9 +237,7 @@ class TeamsChannel(BaseChannel):
             else:
                 is_channel = _is_team_channel_conversation(self.conversation_id)
             card_markdown = (
-                ""
-                if (is_channel or _card_must_stay_card(adaptive_card))
-                else _card_to_markdown(adaptive_card)
+                "" if (is_channel or _card_must_stay_card(adaptive_card)) else _card_to_markdown(adaptive_card)
             )
             if card_markdown:
                 # Display-only card downgraded to Markdown text — falls
@@ -339,9 +310,7 @@ class TeamsChannel(BaseChannel):
             if resp.status_code == 202:
                 # Queued for asynchronous delivery — success without an id.
                 return ""
-            logger.error(
-                "Teams send_message failed: %s %s", resp.status_code, resp.text[:500]
-            )
+            logger.error("Teams send_message failed: %s %s", resp.status_code, resp.text[:500])
             return None
 
     async def send_typing_indicator(self, channel_thread_id: str | None = None) -> None:
@@ -380,17 +349,13 @@ async def _get_teams_creds() -> tuple[str, str] | None:
             extra = await reveal_json_field(bot, "extra_config_enc") or {}
             tenant_id = extra.get("tenant_id", "")
         except Exception as exc:
-            logger.debug(
-                "Failed to parse Teams bot extra_config for tenant_id: %s", format_exception_message(exc)
-            )
+            logger.debug("Failed to parse Teams bot extra_config for tenant_id: %s", format_exception_message(exc))
     # The process-wide app-token cache the Teams bot tools already use: every
     # viewer of a pasted card refreshes it, and a client-credentials
     # exchange per call was paid on every inbound message too.
     from app.integrations.providers.teams_bot import _acquire_token
 
-    token = await _acquire_token(
-        tenant_id, app_id, app_password, scope="https://api.botframework.com/.default"
-    )
+    token = await _acquire_token(tenant_id, app_id, app_password, scope="https://api.botframework.com/.default")
     return (token, app_id) if token else None
 
 
@@ -490,10 +455,7 @@ def _is_botframework_attachment_url(url: str) -> bool:
         return False
     return (
         parsed.scheme == "https"
-        and (
-            host == _BOTFRAMEWORK_ATTACHMENT_HOST_SUFFIX
-            or host.endswith("." + _BOTFRAMEWORK_ATTACHMENT_HOST_SUFFIX)
-        )
+        and (host == _BOTFRAMEWORK_ATTACHMENT_HOST_SUFFIX or host.endswith("." + _BOTFRAMEWORK_ATTACHMENT_HOST_SUFFIX))
         and "/v3/attachments/" in parsed.path
     )
 
@@ -520,8 +482,7 @@ def _is_botframework_service_url(url: str) -> bool:
     if not host:
         return False
     return parsed.scheme == "https" and (
-        host == _BOTFRAMEWORK_ATTACHMENT_HOST_SUFFIX
-        or host.endswith("." + _BOTFRAMEWORK_ATTACHMENT_HOST_SUFFIX)
+        host == _BOTFRAMEWORK_ATTACHMENT_HOST_SUFFIX or host.endswith("." + _BOTFRAMEWORK_ATTACHMENT_HOST_SUFFIX)
     )
 
 
@@ -543,9 +504,7 @@ def _verify_botframework_jwt(token: str, app_id: str) -> bool:
     global _botframework_jwks_client
     try:
         if _botframework_jwks_client is None:
-            _botframework_jwks_client = pyjwt.PyJWKClient(
-                _BOTFRAMEWORK_JWKS_URL, cache_keys=True
-            )
+            _botframework_jwks_client = pyjwt.PyJWKClient(_BOTFRAMEWORK_JWKS_URL, cache_keys=True)
         signing_key = _botframework_jwks_client.get_signing_key_from_jwt(token)
         pyjwt.decode(
             token,
@@ -654,9 +613,7 @@ def _extract_teams_file_attachments(data: dict) -> list[InboundFileAttachment]:
                     InboundFileAttachment(
                         url=download_url,
                         filename=name,
-                        content_type=_guess_content_type(
-                            name, content.get("fileType", "")
-                        ),
+                        content_type=_guess_content_type(name, content.get("fileType", "")),
                         size=0,
                         platform_file_id=content.get("uniqueId", ""),
                         # Pre-authenticated URL — no auth headers needed.
@@ -693,9 +650,7 @@ def _extract_teams_file_attachments(data: dict) -> list[InboundFileAttachment]:
                     filename=name,
                     content_type=ct or "application/octet-stream",
                     size=0,
-                    platform_file_id=(
-                        content.get("uniqueId", "") if content else ""
-                    ),
+                    platform_file_id=(content.get("uniqueId", "") if content else ""),
                 )
             )
     return attachments
@@ -827,9 +782,8 @@ async def teams_tab(db: AsyncSession = Depends(get_db)):
     central branding resolver, so customised deployments see their own brand
     instead of the deployment-mode default.
     """
-    from fastapi.responses import HTMLResponse
-
     from app.services.branding import get_cached_branding
+    from fastapi.responses import HTMLResponse
 
     app_name = html_module.escape(get_cached_branding().name)
     html = """<!DOCTYPE html>
@@ -865,9 +819,7 @@ async def teams_messages(request: Request):
     if app_id:
         auth_header = request.headers.get("Authorization", "")
         token = auth_header.removeprefix("Bearer ").strip()
-        if not token or not await asyncio.to_thread(
-            _verify_botframework_jwt, token, app_id
-        ):
+        if not token or not await asyncio.to_thread(_verify_botframework_jwt, token, app_id):
             logger.warning("Teams webhook rejected: invalid Bot Framework JWT")
             return Response(status_code=401)
     else:
@@ -887,12 +839,7 @@ async def teams_messages(request: Request):
     conversation = data.get("conversation", {})
     conversation_type = conversation.get("conversationType", "personal")
     from_user = data.get("from", {})
-    from_name = (
-        from_user.get("name")
-        or from_user.get("aadObjectId")
-        or from_user.get("id")
-        or "unknown"
-    )
+    from_name = from_user.get("name") or from_user.get("aadObjectId") or from_user.get("id") or "unknown"
 
     logger.info(
         "Teams webhook received: type=%s, conversation_type=%s, from=%s",
@@ -906,29 +853,23 @@ async def teams_messages(request: Request):
     # (#842, S9; human-gates.md I.4 path (a)).
     _bot_service_url = str(data.get("serviceUrl") or "")
     if conversation.get("id") and _is_botframework_service_url(_bot_service_url):
-        from app.services.decision_card_delivery import remember_bot_conversation
+        from app.services.decision_card_delivery import \
+            remember_bot_conversation
 
         await remember_bot_conversation(str(conversation["id"]), _bot_service_url, conversation_type)
 
     if activity_type == "conversationUpdate":
         recipient_id = data.get("recipient", {}).get("id", "")
         members_added = data.get("membersAdded", [])
-        bot_was_added = (
-            any(m.get("id") == recipient_id for m in members_added)
-            if recipient_id
-            else bool(members_added)
-        )
+        bot_was_added = any(m.get("id") == recipient_id for m in members_added) if recipient_id else bool(members_added)
         if bot_was_added and conversation_type == "groupChat":
             conv_id = conversation.get("id", "")
             if conv_id:
                 logger.info(
-                    "Teams: bot added to groupChat — scheduling context backfill "
-                    "(conversation_id=%s)",
+                    "Teams: bot added to groupChat — scheduling context backfill (conversation_id=%s)",
                     conv_id[:60],
                 )
-                spawn_channel_task(
-                    _backfill_chat_context(conv_id), name="teams-backfill"
-                )
+                spawn_channel_task(_backfill_chat_context(conv_id), name="teams-backfill")
         else:
             logger.info(
                 "Teams webhook: conversationUpdate (bot_added=%s, type=%s) — no backfill needed",
@@ -996,8 +937,7 @@ async def teams_messages(request: Request):
     # Graph copy of the message.  Such activities must not be dropped here;
     # the Graph fallback in ``_process_teams_message`` resolves them.
     may_have_graph_files = conversation_type in ("groupChat", "channel") and any(
-        (a.get("contentType") or "") in ("text/html", "reference")
-        for a in data.get("attachments", [])
+        (a.get("contentType") or "") in ("text/html", "reference") for a in data.get("attachments", [])
     )
 
     if not text and not teams_file_attachments and not may_have_graph_files:
@@ -1052,9 +992,7 @@ async def teams_messages(request: Request):
         if teams_file_attachments:
             text = _FILE_ONLY_PLACEHOLDER
         elif not may_have_graph_files:
-            logger.info(
-                "Teams message: text empty after stripping mentions — skipping"
-            )
+            logger.info("Teams message: text empty after stripping mentions — skipping")
             return Response(status_code=200)
 
     # Resolve user email — payload may or may not include it
@@ -1089,10 +1027,7 @@ async def teams_messages(request: Request):
             # that GUID, while ``team.id`` is the thread-style conversation
             # ID.  (Router-side matching also normalizes to the channel-id
             # component as a fallback for payloads without aadGroupId.)
-            "team_id": (
-                channel_data.get("team", {}).get("aadGroupId")
-                or channel_data.get("team", {}).get("id", "")
-            ),
+            "team_id": (channel_data.get("team", {}).get("aadGroupId") or channel_data.get("team", {}).get("id", "")),
             "channel_name": channel_name,
             "channel_id": channel_data.get("channel", {}).get("id", ""),
             # Teams display name from the Bot Framework payload — used as
@@ -1266,9 +1201,7 @@ async def _handle_invoke(data: dict) -> Response:
     return JSONResponse({"statusCode": 200, "type": cards.ADAPTIVE_CARD, "value": card})
 
 
-async def _process_teams_message(
-    inbound: InboundMessage, service_url: str, conversation_id: str
-) -> None:
+async def _process_teams_message(inbound: InboundMessage, service_url: str, conversation_id: str) -> None:
     conv_type = inbound.metadata.get("conversation_type", "?")
     logger.info(
         "Teams processing: started — conversation_type=%s, text_length=%d",
@@ -1285,13 +1218,9 @@ async def _process_teams_message(
             return
 
         token, bot_app_id = creds
-        logger.debug(
-            "Teams processing: Bot Framework token acquired (bot_id=%s)", bot_app_id
-        )
+        logger.debug("Teams processing: Bot Framework token acquired (bot_id=%s)", bot_app_id)
 
-        auth_applied = _apply_teams_attachment_auth_headers(
-            inbound.file_attachments, token
-        )
+        auth_applied = _apply_teams_attachment_auth_headers(inbound.file_attachments, token)
         if auth_applied:
             logger.info(
                 "Teams processing: attached Bot Framework auth headers to %d file attachment(s)",
@@ -1316,8 +1245,7 @@ async def _process_teams_message(
         #      Graph copy retains the resolved ``mentions``, so it is the
         #      reliable source for the flag.
         _needs_attachment_fallback = not any(
-            att.url.startswith(f"{GRAPH_API}/shares/")
-            for att in inbound.file_attachments
+            att.url.startswith(f"{GRAPH_API}/shares/") for att in inbound.file_attachments
         )
         _needs_mention_fallback = not inbound.metadata.get("bot_was_mentioned")
         # Graph credentials are acquired at most ONCE per inbound message and
@@ -1325,9 +1253,7 @@ async def _process_teams_message(
         # header block further down.
         graph_creds: tuple[str, str, str] | None = None
         graph_creds_attempted = False
-        if conv_type in ("groupChat", "channel") and (
-            _needs_attachment_fallback or _needs_mention_fallback
-        ):
+        if conv_type in ("groupChat", "channel") and (_needs_attachment_fallback or _needs_mention_fallback):
             graph_creds = await _get_teams_graph_creds()
             graph_creds_attempted = True
             if not graph_creds and _needs_mention_fallback:
@@ -1345,15 +1271,12 @@ async def _process_teams_message(
                         if graph_atts:
                             inbound.file_attachments.extend(graph_atts)
                             logger.info(
-                                "Teams processing: found %d file attachment(s) "
-                                "via Graph message fallback",
+                                "Teams processing: found %d file attachment(s) via Graph message fallback",
                                 len(graph_atts),
                             )
                             if inbound.text == "":
                                 inbound.text = _FILE_ONLY_PLACEHOLDER
-                    if _needs_mention_fallback and _graph_message_mentions_bot(
-                        msg, graph_creds[1]
-                    ):
+                    if _needs_mention_fallback and _graph_message_mentions_bot(msg, graph_creds[1]):
                         inbound.metadata["bot_was_mentioned"] = True
                         logger.info(
                             "Teams processing: bot @mention recovered from the "
@@ -1365,9 +1288,7 @@ async def _process_teams_message(
         # A stub-only activity whose Graph copy yielded nothing (e.g. an
         # empty rich-text message) has no content for the agent — drop it.
         if not inbound.text and not inbound.file_attachments:
-            logger.info(
-                "Teams processing: empty message after Graph fallback — skipping"
-            )
+            logger.info("Teams processing: empty message after Graph fallback — skipping")
             return
 
         # Group-chat / channel file attachments are downloaded through the
@@ -1379,12 +1300,9 @@ async def _process_teams_message(
             if not graph_creds_attempted:
                 graph_creds = await _get_teams_graph_creds()
             if graph_creds:
-                graph_applied = _apply_graph_attachment_auth_headers(
-                    inbound.file_attachments, graph_creds[0]
-                )
+                graph_applied = _apply_graph_attachment_auth_headers(inbound.file_attachments, graph_creds[0])
                 logger.info(
-                    "Teams processing: attached Graph auth headers to %d "
-                    "shared-file attachment(s)",
+                    "Teams processing: attached Graph auth headers to %d shared-file attachment(s)",
                     graph_applied,
                 )
             else:
@@ -1506,8 +1424,7 @@ async def _process_teams_message(
             # and set up Graph subscription monitoring for the thread.
             if conv_type == "channel" and bot_mentioned:
                 logger.info(
-                    "Teams processing: scheduling private-channel monitoring "
-                    "check (conversation_id=%s)",
+                    "Teams processing: scheduling private-channel monitoring check (conversation_id=%s)",
                     conversation_id[:80],
                 )
                 spawn_channel_task(
@@ -1560,15 +1477,9 @@ async def _process_teams_message(
                         bot_id=bot_app_id,
                         conversation_type=conv_type,
                     )
-                    await channel.send_message(
-                        OutboundMessage(
-                            text=notice("adapter_error", notice_language())
-                        )
-                    )
+                    await channel.send_message(OutboundMessage(text=notice("adapter_error", notice_language())))
             except Exception:
-                logger.debug(
-                    "Teams processing: failed to send error notice", exc_info=True
-                )
+                logger.debug("Teams processing: failed to send error notice", exc_info=True)
 
 
 async def run_queued_message(inbound: InboundMessage) -> None:
@@ -1580,7 +1491,8 @@ async def run_queued_message(inbound: InboundMessage) -> None:
     more, is a ``QueuedMessageUndeliverableError``: the drain starts it again,
     then drops it.
     """
-    from app.services.channel_continuation import QueuedMessageUndeliverableError
+    from app.services.channel_continuation import \
+        QueuedMessageUndeliverableError
 
     service_url = str((inbound.metadata or {}).get("service_url") or "")
     if not _is_botframework_service_url(service_url) or not inbound.channel_thread_id:
@@ -1660,9 +1572,7 @@ async def _store_service_url(tenant_id: str, service_url: str) -> None:
         logger.warning("Failed to store Teams service URL: %s", format_exception_message(exc))
 
 
-async def get_conversation_reference(
-    user_email: str, *, personal: bool = False
-) -> dict | None:
+async def get_conversation_reference(user_email: str, *, personal: bool = False) -> dict | None:
     """Retrieve a stored Teams conversation reference for proactive messaging."""
     from app.core.redis import redis_client
 
@@ -1712,12 +1622,10 @@ async def post_to_teams_personal_chat(user_email: str, text: str) -> str:
     there, until ``/new`` or another conversation is continued in it. The bot
     can only write where the user wrote to it first.
     """
-    from app.services.channel_continuation import (
-        REASON_DELIVERY_FAILED,
-        REASON_NOT_CONFIGURED,
-        REASON_TEAMS_CHAT_UNKNOWN,
-        ChannelContinuationError,
-    )
+    from app.services.channel_continuation import (REASON_DELIVERY_FAILED,
+                                                   REASON_NOT_CONFIGURED,
+                                                   REASON_TEAMS_CHAT_UNKNOWN,
+                                                   ChannelContinuationError)
 
     ref = await get_personal_conversation_reference(user_email)
     if ref is None:
@@ -1728,9 +1636,7 @@ async def post_to_teams_personal_chat(user_email: str, text: str) -> str:
     try:
         creds = await _get_teams_creds()
         if not creds:
-            raise ChannelContinuationError(
-                REASON_NOT_CONFIGURED, "No Microsoft Teams bot is connected."
-            )
+            raise ChannelContinuationError(REASON_NOT_CONFIGURED, "No Microsoft Teams bot is connected.")
         token, app_id = creds
         channel = TeamsChannel(
             ref["service_url"],
@@ -1751,9 +1657,7 @@ async def post_to_teams_personal_chat(user_email: str, text: str) -> str:
             "Microsoft Teams could not be reached. Try again in a moment.",
         ) from None
     if sent is None:
-        raise ChannelContinuationError(
-            REASON_DELIVERY_FAILED, "Microsoft Teams did not accept the message."
-        )
+        raise ChannelContinuationError(REASON_DELIVERY_FAILED, "Microsoft Teams did not accept the message.")
     return ref["conversation_id"]
 
 
@@ -1807,9 +1711,7 @@ async def fetch_teams_chat_context(conversation_id: str) -> str | None:
                             member_lines.append(f"{name} ({email})")
                         else:
                             member_lines.append(name)
-                    parts.append(
-                        "Conversation participants: " + ", ".join(member_lines)
-                    )
+                    parts.append("Conversation participants: " + ", ".join(member_lines))
             else:
                 logger.debug(
                     "Teams chat members request returned HTTP %d for %s",
@@ -1832,15 +1734,9 @@ async def fetch_teams_chat_context(conversation_id: str) -> str | None:
                 # Shared card-aware formatter: renders Adaptive Card
                 # / hero-card attachments and application senders instead of
                 # dropping card-only messages.
-                msg_lines = [
-                    line
-                    for m in reversed(raw_msgs)
-                    if (line := _format_channel_message(m))
-                ]
+                msg_lines = [line for m in reversed(raw_msgs) if (line := _format_channel_message(m))]
                 if msg_lines:
-                    parts.append(
-                        "Recent conversation history:\n" + "\n".join(msg_lines)
-                    )
+                    parts.append("Recent conversation history:\n" + "\n".join(msg_lines))
             elif msgs_resp.status_code in (401, 403):
                 logger.info(
                     "Cannot read Teams chat messages (HTTP %d) — "
@@ -1931,9 +1827,7 @@ def _message_attachments_text(msg: dict[str, Any]) -> str:
                 content = json.loads(content)
             except ValueError:
                 content = None
-        if ctype == "application/vnd.microsoft.card.adaptive" and isinstance(
-            content, dict
-        ):
+        if ctype == "application/vnd.microsoft.card.adaptive" and isinstance(content, dict):
             card_text = _adaptive_card_text(content)
             if card_text:
                 parts.append(f"[Adaptive Card] {card_text}")
@@ -1942,10 +1836,7 @@ def _message_attachments_text(msg: dict[str, Any]) -> str:
             "application/vnd.microsoft.card.hero",
             "application/vnd.microsoft.card.thumbnail",
         ) and isinstance(content, dict):
-            card_lines = [
-                str(content.get(k) or "").strip()
-                for k in ("title", "subtitle", "text")
-            ]
+            card_lines = [str(content.get(k) or "").strip() for k in ("title", "subtitle", "text")]
             card_text = " | ".join(line for line in card_lines if line)
             if card_text:
                 parts.append(f"[Card] {card_text}")
@@ -1986,9 +1877,7 @@ def _format_channel_message(msg: dict[str, Any]) -> str | None:
         return None
     frm = msg.get("from") or {}
     sender = (
-        (frm.get("user") or {}).get("displayName")
-        or (frm.get("application") or {}).get("displayName")
-        or "Unknown"
+        (frm.get("user") or {}).get("displayName") or (frm.get("application") or {}).get("displayName") or "Unknown"
     )
     ts = (msg.get("createdDateTime") or "")[:16]
     return f"[{ts}] {sender}: {content}"
@@ -2027,8 +1916,7 @@ async def fetch_teams_channel_thread_context(
             # Thread reply — fetch root message + replies
             try:
                 root_resp = await client.get(
-                    f"{GRAPH_API}/teams/{team_id}/channels/{channel_id}"
-                    f"/messages/{reply_to_id}",
+                    f"{GRAPH_API}/teams/{team_id}/channels/{channel_id}/messages/{reply_to_id}",
                     headers=headers,
                     timeout=15,
                 )
@@ -2076,8 +1964,7 @@ async def fetch_teams_channel_thread_context(
             root_context_limit = 10
             try:
                 msgs_resp = await client.get(
-                    f"{GRAPH_API}/teams/{team_id}/channels/{channel_id}"
-                    f"/messages?$top={root_context_limit}",
+                    f"{GRAPH_API}/teams/{team_id}/channels/{channel_id}/messages?$top={root_context_limit}",
                     headers=headers,
                     timeout=15,
                 )
@@ -2912,7 +2799,13 @@ def _graph_timestamp(value: object) -> datetime | None:
 
 
 async def _replies_since(
-    client: httpx.AsyncClient, graph_token: str, team_id: str, channel_id: str, root_id: str, since: datetime, deadline: float
+    client: httpx.AsyncClient,
+    graph_token: str,
+    team_id: str,
+    channel_id: str,
+    root_id: str,
+    since: datetime,
+    deadline: float,
 ) -> tuple[list[dict], bool]:
     """The replies to *root_id* created since *since*, oldest first, and whether the read was complete.
 
@@ -3110,8 +3003,7 @@ async def _setup_private_channel_monitoring(
             return
 
         logger.info(
-            "Private channel monitoring: checking channel type — team=%s, "
-            "channel=%s",
+            "Private channel monitoring: checking channel type — team=%s, channel=%s",
             team_id,
             channel_id,
         )
@@ -3237,10 +3129,7 @@ async def teams_graph_notifications(request: Request):
     # Subscription validation handshake
     validation = request.query_params.get("validationToken")
     if validation:
-        logger.info(
-            "Teams graph-notifications: subscription validation handshake "
-            "received"
-        )
+        logger.info("Teams graph-notifications: subscription validation handshake received")
         return PlainTextResponse(content=validation, media_type="text/plain")
 
     raw_body = await read_bounded_body(request, GRAPH_NOTIFICATION_MAX_BODY_BYTES)
@@ -3256,21 +3145,13 @@ async def teams_graph_notifications(request: Request):
     team_id = request.query_params.get("team")
     channel_id = request.query_params.get("channel")
     off_loop = len(raw_body) >= GRAPH_NOTIFICATION_OFF_LOOP_BYTES
-    count, channel_keys, candidates, ignored = await _cpu_step(
-        off_loop, summarize_post, raw_body, team_id, channel_id
-    )
+    count, channel_keys, candidates, ignored = await _cpu_step(off_loop, summarize_post, raw_body, team_id, channel_id)
     if count is None:
-        logger.warning(
-            "Teams graph-notifications: POST with unparseable JSON body — "
-            "ignoring"
-        )
+        logger.warning("Teams graph-notifications: POST with unparseable JSON body — ignoring")
         return Response(status_code=200)
 
     if not count:
-        logger.info(
-            "Teams graph-notifications: POST received with no notifications "
-            "in body"
-        )
+        logger.info("Teams graph-notifications: POST received with no notifications in body")
         return Response(status_code=202)
 
     logger.info(
@@ -3319,9 +3200,7 @@ async def teams_graph_notifications(request: Request):
                 name="teams-graph-lifecycle-notification",
             )
         else:
-            spawn_channel_task(
-                _process_graph_notification(notif), name="teams-graph-notification"
-            )
+            spawn_channel_task(_process_graph_notification(notif), name="teams-graph-notification")
 
     return Response(status_code=202)
 
@@ -3432,8 +3311,7 @@ async def _process_graph_notification(notif: dict) -> None:
         # is fetched or anything runs (``_graph_notification_accepted``).
         if not await _graph_notification_accepted(notif, team_id, channel_id):
             logger.warning(
-                "Graph notification rejected: it does not prove the subscription "
-                "recorded for team=%r",
+                "Graph notification rejected: it does not prove the subscription recorded for team=%r",
                 team_id,
             )
             return
@@ -3551,8 +3429,7 @@ async def _route_graph_channel_message(
     active_key = f"active_thread:teams:{thread_key}"
     if not await redis.exists(active_key):
         logger.info(
-            "Graph notification: thread %s not active (no prior bot "
-            "response tracked in this thread) — skipping",
+            "Graph notification: thread %s not active (no prior bot response tracked in this thread) — skipping",
             thread_key,
         )
         return
@@ -3667,9 +3544,7 @@ async def _route_graph_channel_message(
         logger.error("Graph notification: failed to send reply")
 
 
-async def _process_graph_lifecycle_notification(
-    notif: dict, team_id: str | None, channel_id: str | None
-) -> None:
+async def _process_graph_lifecycle_notification(notif: dict, team_id: str | None, channel_id: str | None) -> None:
     """Answer a lifecycle notification about a channel's current subscription.
 
     ``reauthorizationRequired``: renew it, or Graph eventually pauses its
@@ -3693,8 +3568,7 @@ async def _process_graph_lifecycle_notification(
         sub_id = notif.get("subscriptionId")
         if not _lifecycle_notification_proven(record, notif, team_id):
             logger.warning(
-                "Graph lifecycle notification rejected: it does not prove the "
-                "current subscription of team=%r",
+                "Graph lifecycle notification rejected: it does not prove the current subscription of team=%r",
                 team_id,
             )
             return
@@ -3804,9 +3678,7 @@ async def _fetch_graph_inbound_message(
         # Requires ChannelMessage.Read.All.  Replies live under the root
         # message, so try the /replies endpoint first when applicable.
         team_id = inbound.metadata.get("team_id") or ""
-        channel_id = inbound.metadata.get("channel_id") or (
-            inbound.channel_thread_id or ""
-        ).split(";")[0]
+        channel_id = inbound.metadata.get("channel_id") or (inbound.channel_thread_id or "").split(";")[0]
         if not team_id or not channel_id:
             return None
         base = f"{GRAPH_API}/teams/{team_id}/channels/{channel_id}/messages"
@@ -4093,9 +3965,7 @@ async def _maintain_channel_subscription(
         # A record that holds no usable clientState compares with nothing: its
         # notifications are refused in every mode, so keeping it only keeps the
         # channel on catch-ups. Replaced whatever the setting is (#5257).
-        if await _replace_channel_subscription(
-            redis, sub_key, record, team_id, channel_id, tenant_id, graph_token
-        ):
+        if await _replace_channel_subscription(redis, sub_key, record, team_id, channel_id, tenant_id, graph_token):
             return actions + 1
         # It could not be deleted, so no other can exist: it keeps notifying,
         # and the next pass tries again.

@@ -13,11 +13,12 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.core import database
-from app.services import ctem_pass_runs, ctem_signal_inbox, ctem_signal_inbox_metrics, organizations
+from app.services import (ctem_pass_runs, ctem_signal_inbox,
+                          ctem_signal_inbox_metrics, organizations)
 from app.services.builtin_tools import ctem_admin
-from app.services.builtin_tools.ctem_admin import PASS_OUTCOMES_TOOL, build_ctem_admin_tools
+from app.services.builtin_tools.ctem_admin import (PASS_OUTCOMES_TOOL,
+                                                   build_ctem_admin_tools)
 
 ORG = uuid.uuid4()
 

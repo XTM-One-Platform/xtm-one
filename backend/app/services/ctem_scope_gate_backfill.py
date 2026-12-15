@@ -21,14 +21,13 @@ from datetime import UTC, datetime
 from functools import partial
 from typing import Any
 
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.utils import format_exception_message
 from app.models.ctem_case import OPEN_STATES, CtemCase
 from app.models.ctem_signal import CtemSignal
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -596,11 +595,10 @@ async def run_upgrade_repair() -> dict[str, int]:
     The apply is idempotent, so a marker Redis could not read only costs a pass that changes nothing.
     Never raises; answers the summed counts.
     """
-    from sqlalchemy import text
-
     from app.core.database import async_session
     from app.models.organization import Organization
     from app.services import ctem_case_loop as loop
+    from sqlalchemy import text
 
     names = ("cases_read", "re_decided", "close_proposed", "unchanged", "errors")
     totals: dict[str, int] = {"organizations": 0, "score_missing_decided": 0, **dict.fromkeys(names, 0)}

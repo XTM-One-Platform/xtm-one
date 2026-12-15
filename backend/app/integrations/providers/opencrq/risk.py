@@ -25,18 +25,9 @@ from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._common import (
-    TENANT_PROP,
-    _clean_ids,
-    _client,
-    _fmt_amount,
-    _fmt_rate,
-    _fmt_risk_scenario,
-    _one_line,
-    _quarantined,
-    _resolve_tenant,
-    _trpc,
-)
+from ._common import (TENANT_PROP, _clean_ids, _client, _fmt_amount, _fmt_rate,
+                      _fmt_risk_scenario, _one_line, _quarantined,
+                      _resolve_tenant, _trpc)
 
 logger = logging.getLogger(__name__)
 
@@ -256,21 +247,13 @@ def _fmt_threat_relevance_settings(settings: dict) -> str:
         gate = settings["confidenceGate"]
         lines.append(
             "  Confidence gate: "
-            + (
-                f"{gate} (only threat claims at this confidence or above are read)"
-                if gate is not None
-                else "not set"
-            )
+            + (f"{gate} (only threat claims at this confidence or above are read)" if gate is not None else "not set")
         )
     return "\n".join(lines)
 
 
-def register(
-    base_url: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
-    async def list_opencrq_risk_scenarios(
-        organization_id: str = "", tenant_id: str = ""
-    ) -> str:
+def register(base_url: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
+    async def list_opencrq_risk_scenarios(organization_id: str = "", tenant_id: str = "") -> str:
         tenant, err = await _resolve_tenant(base_url, headers, tenant_id)
         if err:
             return err
@@ -278,8 +261,12 @@ def register(
         if organization_id:
             payload["organizationId"] = organization_id
         scenarios, err = await _trpc(
-            base_url, headers, "riskScenarios.getRiskScenariosOverview",
-            "list risk scenarios", input=payload, tenant_id=tenant,
+            base_url,
+            headers,
+            "riskScenarios.getRiskScenariosOverview",
+            "list risk scenarios",
+            input=payload,
+            tenant_id=tenant,
         )
         if err:
             return err
@@ -293,23 +280,23 @@ def register(
             "risk scenarios",
         )
 
-    async def get_opencrq_risk_scenario(
-        risk_scenario_id: str = "", tenant_id: str = ""
-    ) -> str:
+    async def get_opencrq_risk_scenario(risk_scenario_id: str = "", tenant_id: str = "") -> str:
         if not risk_scenario_id:
             return "risk_scenario_id is required."
         # One client for the whole multi-call handler (tenant resolution +
         # scenario + controls) so the calls share a connection pool.
         async with _client(headers, timeout=30) as client:
-            tenant, err = await _resolve_tenant(
-                base_url, headers, tenant_id, client=client
-            )
+            tenant, err = await _resolve_tenant(base_url, headers, tenant_id, client=client)
             if err:
                 return err
             scenario, err = await _trpc(
-                base_url, headers, "riskScenarios.getRiskScenario",
+                base_url,
+                headers,
+                "riskScenarios.getRiskScenario",
                 "get risk scenario",
-                input={"id": risk_scenario_id}, tenant_id=tenant, client=client,
+                input={"id": risk_scenario_id},
+                tenant_id=tenant,
+                client=client,
             )
             if err:
                 return err
@@ -317,10 +304,12 @@ def register(
                 return f"Risk scenario {risk_scenario_id} not found."
             out = _fmt_risk_scenario(scenario, base_url, tenant)
             controls, controls_err = await _trpc(
-                base_url, headers,
+                base_url,
+                headers,
                 "riskScenarios.getControlCapabilitiesForRiskScenario",
                 "list scenario control capabilities",
-                input={"riskScenarioId": risk_scenario_id}, tenant_id=tenant,
+                input={"riskScenarioId": risk_scenario_id},
+                tenant_id=tenant,
                 client=client,
             )
         notes: list[str] = []
@@ -335,18 +324,12 @@ def register(
                 if not c.get("isAssessed"):
                     posture = "not assessed"
                 else:
-                    posture = (
-                        f"strength {c.get('strengthRung')}, "
-                        f"coverage {c.get('coverageBucket')}"
-                    )
+                    posture = f"strength {c.get('strengthRung')}, coverage {c.get('coverageBucket')}"
                 lines.append(
                     f"    - {_one_line(c.get('externalId'), 40, '?')} {_one_line(c.get('name'), 200)} ({posture})"
                     f" (id: {c.get('id')})"
                 )
-            out += (
-                f"\n  Mitigating control capabilities ({len(controls)}):\n"
-                + "\n".join(lines)
-            )
+            out += f"\n  Mitigating control capabilities ({len(controls)}):\n" + "\n".join(lines)
             if len(controls) > 30:
                 out += f"\n    ... and {len(controls) - 30} more."
         else:
@@ -369,7 +352,9 @@ def register(
             return err
         scenario_id = str(uuid.uuid4())
         _, err = await _trpc(
-            base_url, headers, "riskScenarios.createRiskScenario",
+            base_url,
+            headers,
+            "riskScenarios.createRiskScenario",
             "create risk scenario",
             input={
                 "id": scenario_id,
@@ -425,8 +410,13 @@ def register(
         if err:
             return err
         _, err = await _trpc(
-            base_url, headers, "riskScenarios.updateRiskScenario",
-            "update risk scenario", input=payload, mutation=True, tenant_id=tenant,
+            base_url,
+            headers,
+            "riskScenarios.updateRiskScenario",
+            "update risk scenario",
+            input=payload,
+            mutation=True,
+            tenant_id=tenant,
         )
         if err:
             return err
@@ -437,8 +427,11 @@ def register(
         if err:
             return err
         outcomes, err = await _trpc(
-            base_url, headers, "attackOutcomes.getAttackOutcomes",
-            "list attack outcomes", tenant_id=tenant,
+            base_url,
+            headers,
+            "attackOutcomes.getAttackOutcomes",
+            "list attack outcomes",
+            tenant_id=tenant,
         )
         if err:
             return err
@@ -451,32 +444,33 @@ def register(
             "attack outcomes",
         )
 
-    async def get_opencrq_financial_summary(
-        risk_scenario_id: str = "", tenant_id: str = ""
-    ) -> str:
+    async def get_opencrq_financial_summary(risk_scenario_id: str = "", tenant_id: str = "") -> str:
         if not risk_scenario_id:
             return "risk_scenario_id is required."
         # One client for the whole multi-call handler (tenant resolution +
         # summary + estimates) so the calls share a connection pool.
         async with _client(headers, timeout=30) as client:
-            tenant, err = await _resolve_tenant(
-                base_url, headers, tenant_id, client=client
-            )
+            tenant, err = await _resolve_tenant(base_url, headers, tenant_id, client=client)
             if err:
                 return err
             summary, err = await _trpc(
-                base_url, headers, "scenarioLossEstimates.getFinancialSummary",
+                base_url,
+                headers,
+                "scenarioLossEstimates.getFinancialSummary",
                 "get financial summary",
-                input={"riskScenarioId": risk_scenario_id}, tenant_id=tenant,
+                input={"riskScenarioId": risk_scenario_id},
+                tenant_id=tenant,
                 client=client,
             )
             if err:
                 return err
             estimates, estimates_err = await _trpc(
-                base_url, headers,
+                base_url,
+                headers,
                 "scenarioLossEstimates.getScenarioLossEstimates",
                 "list loss estimates",
-                input={"riskScenarioId": risk_scenario_id}, tenant_id=tenant,
+                input={"riskScenarioId": risk_scenario_id},
+                tenant_id=tenant,
                 client=client,
             )
         # OpenCRQ answers zero totals, not an error, for a scenario with no estimate.
@@ -522,9 +516,7 @@ def register(
             *notes,
         )
 
-    async def delete_opencrq_risk_scenarios(
-        risk_scenario_ids: list[str] | None = None, tenant_id: str = ""
-    ) -> str:
+    async def delete_opencrq_risk_scenarios(risk_scenario_ids: list[str] | None = None, tenant_id: str = "") -> str:
         ids = _clean_ids(risk_scenario_ids)
         if not ids:
             return "risk_scenario_ids is required (one or more scenario UUIDs)."
@@ -532,29 +524,32 @@ def register(
         if err:
             return err
         _, err = await _trpc(
-            base_url, headers, "riskScenarios.deleteRiskScenarios",
-            "delete risk scenarios", input=ids, mutation=True, tenant_id=tenant,
+            base_url,
+            headers,
+            "riskScenarios.deleteRiskScenarios",
+            "delete risk scenarios",
+            input=ids,
+            mutation=True,
+            tenant_id=tenant,
         )
         if err:
             return err
         return f"Deleted {len(ids)} risk scenario(s)."
 
-    async def get_opencrq_scenario_exposure(
-        risk_scenario_id: str = "", tenant_id: str = ""
-    ) -> str:
+    async def get_opencrq_scenario_exposure(risk_scenario_id: str = "", tenant_id: str = "") -> str:
         if not risk_scenario_id:
             return "risk_scenario_id is required."
         # One client for the whole multi-call handler (tenant resolution +
         # derived assets) so the calls share a pool.
         async with _client(headers, timeout=30) as client:
-            tenant, err = await _resolve_tenant(
-                base_url, headers, tenant_id, client=client
-            )
+            tenant, err = await _resolve_tenant(base_url, headers, tenant_id, client=client)
             if err:
                 return err
             # One page ranked on the server: the whole walk can reach tens of thousands of assets.
             derived, derived_err = await _trpc(
-                base_url, headers, "riskScenarios.listDerivedSupportingAssets",
+                base_url,
+                headers,
+                "riskScenarios.listDerivedSupportingAssets",
                 "list derived supporting assets",
                 input={
                     "riskScenarioId": risk_scenario_id,
@@ -574,9 +569,7 @@ def register(
         lines = []
         reached = ", ".join(
             f"{criterion} {grade}"
-            for criterion, grade in (
-                (derived.get("attackOutcome") or {}).get("criteriaReached") or {}
-            ).items()
+            for criterion, grade in ((derived.get("attackOutcome") or {}).get("criteriaReached") or {}).items()
             if grade != "none"
         )
         lines.append(
@@ -586,16 +579,14 @@ def register(
         assets = (derived.get("items") or [])[:_EXPOSURE_PAGE_SIZE]
         if not assets:
             lines.append("  Derived supporting assets: none")
-            return _quarantined(header, "\n".join(lines), "scenario exposure (attack outcome and supporting asset names)")
+            return _quarantined(
+                header, "\n".join(lines), "scenario exposure (attack outcome and supporting asset names)"
+            )
         # The counts are the whole walk's; a count missing or below the rows read falls back to them.
         total = derived.get("total")
         total = max(total, len(assets)) if _is_count(total) else len(assets)
         direct, transitive = derived.get("directCount"), derived.get("transitiveCount")
-        split = (
-            f": {direct} direct, {transitive} transitive"
-            if _is_count(direct) and _is_count(transitive)
-            else ""
-        )
+        split = f": {direct} direct, {transitive} transitive" if _is_count(direct) and _is_count(transitive) else ""
         lines.append(f"  Derived supporting assets ({total}{split}, highest impact first):")
         for a in assets:
             name = (
@@ -683,15 +674,17 @@ def register(
         # One client for the whole multi-call handler (tenant resolution +
         # outcome + techniques) so the calls share a connection pool.
         async with _client(headers, timeout=30) as client:
-            tenant, err = await _resolve_tenant(
-                base_url, headers, tenant_id, client=client
-            )
+            tenant, err = await _resolve_tenant(base_url, headers, tenant_id, client=client)
             if err:
                 return err
             outcome, err = await _trpc(
-                base_url, headers, "attackOutcomes.getAttackOutcome",
+                base_url,
+                headers,
+                "attackOutcomes.getAttackOutcome",
                 "get attack outcome",
-                input={"id": attack_outcome_id}, tenant_id=tenant, client=client,
+                input={"id": attack_outcome_id},
+                tenant_id=tenant,
+                client=client,
             )
             if err:
                 return err
@@ -699,14 +692,16 @@ def register(
                 return f"Attack outcome {attack_outcome_id} not found."
             if organization_id:
                 result, tech_err = await _trpc(
-                    base_url, headers,
+                    base_url,
+                    headers,
                     "attackOutcomes.getMitreTechniquesForOutcome",
                     "get outcome MITRE techniques",
                     input={
                         "attackOutcomeId": attack_outcome_id,
                         "organizationId": organization_id,
                     },
-                    tenant_id=tenant, client=client,
+                    tenant_id=tenant,
+                    client=client,
                 )
                 techniques = (result or {}).get("techniques") or []
                 heading = (
@@ -716,11 +711,13 @@ def register(
                 )
             else:
                 techniques, tech_err = await _trpc(
-                    base_url, headers,
+                    base_url,
+                    headers,
                     "attackOutcomes.getCuratedMitreTechniquesForOutcome",
                     "get outcome curated MITRE techniques",
                     input={"attackOutcomeId": attack_outcome_id},
-                    tenant_id=tenant, client=client,
+                    tenant_id=tenant,
+                    client=client,
                 )
                 techniques = techniques or []
                 heading = (
@@ -736,7 +733,10 @@ def register(
         reached = ", ".join(
             f"{criterion} {outcome[f'reaches{criterion.capitalize()}']}"
             for criterion in (
-                "availability", "integrity", "confidentiality", "traceability",
+                "availability",
+                "integrity",
+                "confidentiality",
+                "traceability",
             )
             if outcome.get(f"reaches{criterion.capitalize()}") not in (None, "none")
         )
@@ -755,8 +755,7 @@ def register(
                 if t.get("revoked"):
                     detail.append("revoked")
                 lines.append(
-                    f"    - {_one_line(t.get('externalId'), 20)} {_one_line(t.get('name'), 120)} "
-                    f"({', '.join(detail)})"
+                    f"    - {_one_line(t.get('externalId'), 20)} {_one_line(t.get('name'), 120)} ({', '.join(detail)})"
                 )
             if len(techniques) > 25:
                 lines.append(f"    ... and {len(techniques) - 25} more.")
@@ -769,9 +768,11 @@ def register(
         if err:
             return err
         settings, err = await _trpc(
-            base_url, headers,
+            base_url,
+            headers,
             "threatRelevanceSettings.getThreatRelevanceSettings",
-            "get threat relevance settings", tenant_id=tenant,
+            "get threat relevance settings",
+            tenant_id=tenant,
         )
         if err:
             return err
@@ -793,45 +794,35 @@ def register(
         given = {name: pair for name, pair in given.items() if pair[1] is not None}
         if not given:
             return (
-                "Provide at least one of act_half_life_observed_days, "
-                "act_half_life_authored_days or confidence_gate."
+                "Provide at least one of act_half_life_observed_days, act_half_life_authored_days or confidence_gate."
             )
         for name, (_, value) in given.items():
             if isinstance(value, bool) or not isinstance(value, int):
                 return f"{name} must be an integer."
             if name == "confidence_gate":
                 if value not in _CONFIDENCE_GATES:
-                    return (
-                        "confidence_gate must be one of: "
-                        + ", ".join(str(g) for g in _CONFIDENCE_GATES) + "."
-                    )
+                    return "confidence_gate must be one of: " + ", ".join(str(g) for g in _CONFIDENCE_GATES) + "."
             elif not _HALF_LIFE_DAYS[0] <= value <= _HALF_LIFE_DAYS[1]:
-                return (
-                    f"{name} must be between "
-                    f"{_HALF_LIFE_DAYS[0]} and {_HALF_LIFE_DAYS[1]} days."
-                )
+                return f"{name} must be between {_HALF_LIFE_DAYS[0]} and {_HALF_LIFE_DAYS[1]} days."
         changes = {key: value for key, value in given.values()}
         if (
             act_half_life_observed_days is not None
             and act_half_life_authored_days is not None
             and act_half_life_observed_days > act_half_life_authored_days
         ):
-            return (
-                "act_half_life_observed_days must not exceed "
-                "act_half_life_authored_days."
-            )
+            return "act_half_life_observed_days must not exceed act_half_life_authored_days."
         # The upsert replaces the whole row and requires all three values.
         async with _client(headers, timeout=30) as client:
-            tenant, err = await _resolve_tenant(
-                base_url, headers, tenant_id, client=client
-            )
+            tenant, err = await _resolve_tenant(base_url, headers, tenant_id, client=client)
             if err:
                 return err
             current, err = await _trpc(
-                base_url, headers,
+                base_url,
+                headers,
                 "threatRelevanceSettings.getThreatRelevanceSettings",
                 "get threat relevance settings",
-                tenant_id=tenant, client=client,
+                tenant_id=tenant,
+                client=client,
             )
             if err:
                 return err
@@ -839,12 +830,10 @@ def register(
                 return "Error: OpenCRQ returned no threat relevance settings to update."
             merged = {**current, **changes}
             if merged["actHalfLifeObservedDays"] > merged["actHalfLifeAuthoredDays"]:
-                return (
-                    "act_half_life_observed_days must not exceed "
-                    "act_half_life_authored_days."
-                )
+                return "act_half_life_observed_days must not exceed act_half_life_authored_days."
             _, err = await _trpc(
-                base_url, headers,
+                base_url,
+                headers,
                 "threatRelevanceSettings.updateThreatRelevanceSettings",
                 "update threat relevance settings",
                 input={
@@ -852,7 +841,9 @@ def register(
                     "actHalfLifeAuthoredDays": merged["actHalfLifeAuthoredDays"],
                     "confidenceGate": merged["confidenceGate"],
                 },
-                mutation=True, tenant_id=tenant, client=client,
+                mutation=True,
+                tenant_id=tenant,
+                client=client,
             )
         if err:
             return err
@@ -883,10 +874,7 @@ def register(
                     "pass annual_loss and max_exceedance_probability instead."
                 )
             if annual_loss is not None or max_exceedance_probability is not None:
-                return (
-                    "clear removes the tolerance: do not pass annual_loss or "
-                    "max_exceedance_probability with it."
-                )
+                return "clear removes the tolerance: do not pass annual_loss or max_exceedance_probability with it."
         else:
             if annual_loss is None or max_exceedance_probability is None:
                 return (
@@ -914,24 +902,34 @@ def register(
         if err:
             return err
         if scenario_id:
-            procedure, payload = "riskScenarios.setRiskTolerance", {
-                "riskScenarioId": scenario_id, "tolerance": tolerance,
-            }
+            procedure, payload = (
+                "riskScenarios.setRiskTolerance",
+                {
+                    "riskScenarioId": scenario_id,
+                    "tolerance": tolerance,
+                },
+            )
         else:
-            procedure, payload = "organizations.setRiskTolerance", {
-                "organizationId": scope_id, "tolerance": tolerance,
-            }
+            procedure, payload = (
+                "organizations.setRiskTolerance",
+                {
+                    "organizationId": scope_id,
+                    "tolerance": tolerance,
+                },
+            )
         _, err = await _trpc(
-            base_url, headers, procedure, "set risk tolerance",
-            input=payload, mutation=True, tenant_id=tenant,
+            base_url,
+            headers,
+            procedure,
+            "set risk tolerance",
+            input=payload,
+            mutation=True,
+            tenant_id=tenant,
         )
         if err:
             return err
         if tolerance is None:
-            return (
-                f"Cleared risk scenario {scenario_id}'s own tolerance: it follows "
-                "its risk scope's tolerance again."
-            )
+            return f"Cleared risk scenario {scenario_id}'s own tolerance: it follows its risk scope's tolerance again."
         said = (
             f"{round(max_exceedance_probability * 100, 6):g}% chance of losing "
             f"more than {_fmt_amount(annual_loss)} in a year"
@@ -1090,8 +1088,7 @@ def register(
         ToolDefinition(
             name="list_opencrq_attack_outcomes",
             description=(
-                "List the attack outcome taxonomy used by OpenCRQ risk "
-                "scenarios (e.g. data breach, ransomware, fraud)."
+                "List the attack outcome taxonomy used by OpenCRQ risk scenarios (e.g. data breach, ransomware, fraud)."
             ),
             input_schema={"type": "object", "properties": {**_tenant_prop}},
             source=_SOURCE,
@@ -1278,8 +1275,7 @@ def register(
                     "organization_id": {
                         "type": "string",
                         "description": (
-                            "Organization UUID: weights the techniques "
-                            "against its admitted threat actors."
+                            "Organization UUID: weights the techniques against its admitted threat actors."
                         ),
                     },
                     **_tenant_prop,
@@ -1313,10 +1309,7 @@ def register(
                         "type": "integer",
                         "minimum": _HALF_LIFE_DAYS[0],
                         "maximum": _HALF_LIFE_DAYS[1],
-                        "description": (
-                            "Half-life of observed threat activity, in days "
-                            "(not above the authored one)."
-                        ),
+                        "description": ("Half-life of observed threat activity, in days (not above the authored one)."),
                     },
                     "act_half_life_authored_days": {
                         "type": "integer",
@@ -1328,8 +1321,7 @@ def register(
                         "type": "integer",
                         "enum": _CONFIDENCE_GATES,
                         "description": (
-                            "Confidence gate: only threat claims at this "
-                            "confidence level or above are read."
+                            "Confidence gate: only threat claims at this confidence level or above are read."
                         ),
                     },
                     **_tenant_prop,

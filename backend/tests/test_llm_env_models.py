@@ -8,14 +8,9 @@ real-DB startup harness, same convention as ``test_settings_llm_providers``).
 
 from types import SimpleNamespace
 
-from app.llm.env_models import (
-    env_models_for,
-    merge_env_models,
-    models_env_locked,
-    models_env_var,
-    parse_models_csv,
-    resolve_default_model,
-)
+from app.llm.env_models import (env_models_for, merge_env_models,
+                                models_env_locked, models_env_var,
+                                parse_models_csv, resolve_default_model)
 
 
 def _settings(**overrides):
@@ -33,9 +28,7 @@ def _settings(**overrides):
         "builtin_embedding_server_model": "",
     }
     base.update(overrides)
-    base["provider_models_admin_curated"] = (
-        base["llm_provider_models_editable"] or base["byollm_activated"]
-    )
+    base["provider_models_admin_curated"] = base["llm_provider_models_editable"] or base["byollm_activated"]
     return SimpleNamespace(**base)
 
 
@@ -202,9 +195,7 @@ def _seed_loop_source() -> str:
     end = source.find("_sync_compound_provider_base_url", start)
     assert end > 0
     block = source[start:end]
-    return "\n".join(
-        line for line in block.splitlines() if not line.lstrip().startswith("#")
-    )
+    return "\n".join(line for line in block.splitlines() if not line.lstrip().startswith("#"))
 
 
 def test_seed_uses_the_shared_env_models_helpers():

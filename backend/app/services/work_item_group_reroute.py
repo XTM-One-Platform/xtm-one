@@ -45,11 +45,10 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import and_, cast, false, or_, select, update
-from sqlalchemy.dialects.postgresql import JSONB
-
 from app.core.json_sql import when_json_parseable
 from app.core.utils import safe_uuid
+from sqlalchemy import and_, cast, false, or_, select, update
+from sqlalchemy.dialects.postgresql import JSONB
 
 logger = logging.getLogger(__name__)
 
@@ -88,9 +87,8 @@ def routed_to_clause(group_ids: Iterable[Any]) -> Any:
 
 async def count_routed_to(db: Any, group_id: Any) -> int:
     """How many open decisions wait on *group_id*."""
-    from sqlalchemy import func
-
     from app.models.work_item import WorkItem
+    from sqlalchemy import func
 
     return int((await db.execute(select(func.count(WorkItem.id)).where(routed_to_clause([group_id])))).scalar() or 0)
 
@@ -129,7 +127,8 @@ async def _ctem_groups(db: Any, dead: set[str]) -> list[str]:
 
 
 async def _fleet_owner(db: Any, owner_agent_id: Any) -> uuid.UUID | None:
-    from app.services.work_item_recipient import _agent, _home_fleet, _persons_fleet_owner
+    from app.services.work_item_recipient import (_agent, _home_fleet,
+                                                  _persons_fleet_owner)
 
     agent = await _agent(db, safe_uuid(str(owner_agent_id)) if owner_agent_id else None)
     if agent is None:

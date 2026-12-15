@@ -10,9 +10,9 @@ import uuid
 
 import pytest
 import sqlalchemy as sa
+from app.models.health_dataset import (CASE_TO_FIX, SOURCE_FLOW_RUN,
+                                       HealthDatasetEntrySource)
 from sqlalchemy import func, select
-
-from app.models.health_dataset import CASE_TO_FIX, SOURCE_FLOW_RUN, HealthDatasetEntrySource
 
 pytestmark = pytest.mark.integration
 

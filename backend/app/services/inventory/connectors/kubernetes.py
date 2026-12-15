@@ -31,14 +31,11 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from app.core.utils import format_exception_message
-from app.services.inventory.connectors.microsoft import (
-    REASON_NO_TOKEN,
-    REASON_NOT_CONNECTED,
-    EndpointRead,
-    _text,
-    has_credential,
-    os_family,
-)
+from app.services.inventory.connectors.microsoft import (REASON_NO_TOKEN,
+                                                         REASON_NOT_CONNECTED,
+                                                         EndpointRead, _text,
+                                                         has_credential,
+                                                         os_family)
 
 if TYPE_CHECKING:
     from app.services.inventory.connectors.groups import GroupRead
@@ -435,7 +432,8 @@ def map_cluster(read: ClusterRead, filters: Mapping[str, Any], *, limit: int) ->
 
 def map_groups(read: ClusterRead, filters: Mapping[str, Any], *, limit: int) -> GroupRead:
     """The namespaces as asset groups, each holding its workloads (#1556 model)."""
-    from app.services.inventory.connectors.groups import GroupRead, group_row, matches_search
+    from app.services.inventory.connectors.groups import (GroupRead, group_row,
+                                                          matches_search)
 
     result = GroupRead()
     members: dict[str, list[str]] = {}
@@ -515,11 +513,8 @@ async def read_cluster(token: str, *, client: Any = None) -> ClusterRead:
     from app.core.egress import egress_client
     from app.integrations.http import parse_compound_token, safe_request
     from app.integrations.providers.kubernetes import (
-        build_kubernetes_headers,
-        decode_ca_segment,
-        kubernetes_api,
-        tls_verify,
-    )
+        build_kubernetes_headers, decode_ca_segment, kubernetes_api,
+        tls_verify)
 
     base_url, ca_segment, access_token = parse_compound_token(token or "", 3, greedy_last=True)
     api = kubernetes_api(base_url)

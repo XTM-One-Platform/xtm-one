@@ -10,11 +10,8 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 
-import pytest
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
+import pytest
 from app.models.chat import Conversation, Message
 from app.models.file_attachment import FileAttachment
 from app.models.presentation import Presentation
@@ -22,6 +19,8 @@ from app.models.report import Report
 from app.models.roi import RoiChatRecord
 from app.models.user import User
 from app.services import roi_chat, roi_chat_backfill
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

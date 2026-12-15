@@ -13,14 +13,14 @@ import uuid
 from datetime import UTC, datetime
 
 import pytest
-from sqlalchemy import select
-from sqlalchemy.dialects import postgresql
-
-from app.models.organization_asset import OrganizationAsset, OrganizationAssetSoftware
+from app.models.organization_asset import (OrganizationAsset,
+                                           OrganizationAssetSoftware)
 from app.services import ctem_case_versions as versions
 from app.services import ctem_cases as rules
 from app.services import ctem_product_identity as identity
 from app.services import ctem_source_signals as source_signals
+from sqlalchemy import select
+from sqlalchemy.dialects import postgresql
 
 
 def _sql(*conditions: object) -> str:

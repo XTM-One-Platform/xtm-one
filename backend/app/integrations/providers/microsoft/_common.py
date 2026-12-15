@@ -9,7 +9,6 @@ from datetime import UTC, datetime
 from typing import Any
 
 import httpx
-
 from app.integrations.http import AutoRefreshClient, safe_request
 from app.tools.base import FileContext
 
@@ -37,11 +36,7 @@ _TEAMS_TEMPLATE_TOKEN_RE = re.compile(r"^\{\{.+\}\}$|^<[^>]+>$|^\[[^\]]+\]$|^&lt
 
 def _is_placeholder_id(value: str, placeholders: frozenset[str]) -> bool:
     """True when ``value`` is empty, a known placeholder word, or a template token."""
-    return (
-        not value
-        or value.lower() in placeholders
-        or bool(_TEAMS_TEMPLATE_TOKEN_RE.match(value))
-    )
+    return not value or value.lower() in placeholders or bool(_TEAMS_TEMPLATE_TOKEN_RE.match(value))
 
 
 def _parse_iso_datetime(value: object) -> datetime:
@@ -56,9 +51,7 @@ def _parse_iso_datetime(value: object) -> datetime:
     a generic executor exception.
     """
     if not isinstance(value, str):
-        raise ValueError(
-            f"datetime value must be an ISO 8601 string, got {type(value).__name__}."
-        )
+        raise ValueError(f"datetime value must be an ISO 8601 string, got {type(value).__name__}.")
     raw = value.strip()
     if not raw:
         raise ValueError("datetime value must be a non-empty ISO 8601 string.")
@@ -145,8 +138,7 @@ async def _resolve_platform_file(
         )
     if file_context is None:
         return None, (
-            "Error: no file context available — files can only be "
-            "forwarded from a conversation or assignment run."
+            "Error: no file context available — files can only be forwarded from a conversation or assignment run."
         )
     resolved = await file_context.resolve_upload(file_id)
     if resolved is None:

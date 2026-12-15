@@ -12,9 +12,9 @@ from unittest.mock import MagicMock, patch
 
 import httpx
 import pytest
-
 from app.integrations.providers.github import build_tools
-from app.integrations.providers.github.actions import _log_is_missing, _running_job_answer
+from app.integrations.providers.github.actions import (_log_is_missing,
+                                                       _running_job_answer)
 
 _SAFE_REQUEST = "app.integrations.providers.github._common.safe_request"
 _BLOB_ERROR = "Error: GitHub get logs for job 9 in o/r failed (404): <Code>BlobNotFound</Code>"

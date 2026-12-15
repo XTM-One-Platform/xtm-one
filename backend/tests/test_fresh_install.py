@@ -47,13 +47,12 @@ import subprocess
 import sys
 from pathlib import Path
 
+import app.models as _models  # noqa: F401 — side-effect: register all models
 import pytest
 import sqlalchemy as sa
+from app.core.database import Base
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
-
-import app.models as _models  # noqa: F401 — side-effect: register all models
-from app.core.database import Base
 from tests.scratch_database import scratch_database
 
 pytestmark = pytest.mark.integration
@@ -195,10 +194,7 @@ async def test_no_missing_tables_or_columns(fresh_db):
             stacklevel=1,
         )
 
-    assert not missing, (
-        f"{len(missing)} schema drift error(s) found:\n"
-        + "\n".join(f"  - {m}" for m in missing)
-    )
+    assert not missing, f"{len(missing)} schema drift error(s) found:\n" + "\n".join(f"  - {m}" for m in missing)
 
 
 # Generous ceiling for one full production bootstrap (create_all + stamp
@@ -208,9 +204,7 @@ async def test_no_missing_tables_or_columns(fresh_db):
 _BOOTSTRAP_DEADLINE_SECONDS = 300
 
 _RUN_MIGRATIONS_SNIPPET = (
-    "import asyncio; "
-    "from app.core.migrations import run_migrations; "
-    "asyncio.run(run_migrations())"
+    "import asyncio; from app.core.migrations import run_migrations; asyncio.run(run_migrations())"
 )
 
 
@@ -245,9 +239,7 @@ async def test_fresh_bootstrap_completes_alongside_open_snapshot_transaction(
         # The "second worker": an open transaction that pins a snapshot
         # (txid_current() also assigns a real xid) for the entire
         # bootstrap, like a worker blocked on pg_advisory_lock().
-        blocker_engine = create_async_engine(
-            fresh_url, isolation_level="REPEATABLE READ"
-        )
+        blocker_engine = create_async_engine(fresh_url, isolation_level="REPEATABLE READ")
         blocker = await blocker_engine.connect()
         try:
             await blocker.execute(text("SELECT txid_current()"))
@@ -293,9 +285,7 @@ async def test_fresh_bootstrap_completes_alongside_open_snapshot_transaction(
         verify_engine = create_async_engine(fresh_url)
         try:
             async with verify_engine.connect() as conn:
-                for index_name, _create, _drop in (
-                    migrations_mod._KB_DOCUMENT_CONCURRENT_INDEXES
-                ):
+                for index_name, _create, _drop in migrations_mod._KB_DOCUMENT_CONCURRENT_INDEXES:
                     row = await conn.execute(
                         text(
                             "SELECT i.indisvalid FROM pg_index i "
@@ -306,8 +296,7 @@ async def test_fresh_bootstrap_completes_alongside_open_snapshot_transaction(
                     )
                     indisvalid = row.scalar_one_or_none()
                     assert indisvalid is True, (
-                        f"{index_name} must exist and be VALID after the "
-                        f"bootstrap; got indisvalid={indisvalid!r}"
+                        f"{index_name} must exist and be VALID after the bootstrap; got indisvalid={indisvalid!r}"
                     )
         finally:
             await verify_engine.dispose()

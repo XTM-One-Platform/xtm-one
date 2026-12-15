@@ -17,10 +17,12 @@ from urllib.parse import quote as _url_encode
 from app.integrations.file_content import keep_file, kept_file_line, kilobytes
 from app.integrations.file_delivery import untrusted_file_facts
 from app.integrations.http import AutoRefreshClient
-from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.base import (CallableToolExecutor, FileContext, ToolDefinition,
+                            ToolResult)
 
 from ._common import _BASE_URL, _MS_MAX_FILE_BYTES, _PROVIDER, MicrosoftContext
-from ._drive import _encode_drive_filename, _encode_drive_path, _is_folder, _resolve_drive_url
+from ._drive import (_encode_drive_filename, _encode_drive_path, _is_folder,
+                     _resolve_drive_url)
 from .sharepoint import _column_key, _site_drive_base, unwritten_fields
 
 #: How long a cross-library move waits for Graph's asynchronous copy.

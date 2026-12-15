@@ -5,7 +5,6 @@ import uuid
 from typing import Any
 
 import pytest
-
 from app.services.builtin_tools import build_stix_bundle_validator_tool
 from app.tools.base import ToolCall
 

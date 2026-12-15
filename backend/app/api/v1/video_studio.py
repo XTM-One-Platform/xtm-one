@@ -46,96 +46,57 @@ import uuid
 from datetime import datetime
 from typing import Any, Literal
 
-from fastapi import (
-    APIRouter,
-    BackgroundTasks,
-    Depends,
-    File,
-    HTTPException,
-    Query,
-    Request,
-    Response,
-    UploadFile,
-    status,
-)
-from sqlalchemy import Column, String, func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import get_current_user, require_admin, require_ai_enabled
-from app.api.v1.helpers import (
-    can_manage,
-    get_user_group_ids,
-    parse_path_id,
-    parse_uuid,
-    parse_uuid_list,
-    resolve_owner_names,
-    user_visible_filter,
-)
-from app.api.v1.schemas.video_studio import (
-    ClipCreate,
-    ClipRetry,
-    ClipStartFramePreview,
-    ComposedPicture,
-    JobList,
-    LibraryPage,
-    MediaAssetUpdate,
-    MediaBulkDelete,
-    MediaBulkDeleteResult,
-    MediaTokenRequest,
-    MediaTokenResponse,
-    MusicCreate,
-    MusicRetry,
-    PictureCompose,
-    PronunciationLexiconWrite,
-    PronunciationSpeakRequest,
-    RenderCleanupRequest,
-    RenderRequest,
-    RenderRetentionWrite,
-    RenderUpdate,
-    SceneRenderRequest,
-    VideoOperationsWrite,
-    VideoPreviewRequest,
-    VideoProjectCreate,
-    VideoProjectUpdate,
-    VideoPublicLinkRequest,
-    VideoPublicLinkResponse,
-    VideoPublicLinkUpdate,
-    VideoSpecWrite,
-)
+from app.api.v1.helpers import (can_manage, get_user_group_ids, parse_path_id,
+                                parse_uuid, parse_uuid_list,
+                                resolve_owner_names, user_visible_filter)
+from app.api.v1.schemas.video_studio import (ClipCreate, ClipRetry,
+                                             ClipStartFramePreview,
+                                             ComposedPicture, JobList,
+                                             LibraryPage, MediaAssetUpdate,
+                                             MediaBulkDelete,
+                                             MediaBulkDeleteResult,
+                                             MediaTokenRequest,
+                                             MediaTokenResponse, MusicCreate,
+                                             MusicRetry, PictureCompose,
+                                             PronunciationLexiconWrite,
+                                             PronunciationSpeakRequest,
+                                             RenderCleanupRequest,
+                                             RenderRequest,
+                                             RenderRetentionWrite,
+                                             RenderUpdate, SceneRenderRequest,
+                                             VideoOperationsWrite,
+                                             VideoPreviewRequest,
+                                             VideoProjectCreate,
+                                             VideoProjectUpdate,
+                                             VideoPublicLinkRequest,
+                                             VideoPublicLinkResponse,
+                                             VideoPublicLinkUpdate,
+                                             VideoSpecWrite)
 from app.core.base_path import with_base_path
 from app.core.csp import PagePolicy, inline_script_hashes, register_page_policy
 from app.core.database import async_session, get_db
 from app.core.utils import build_content_disposition, fit_copy_name, safe_uuid
 from app.models.file_attachment import FileAttachment
 from app.models.user import User
-from app.models.video_studio import (
-    JOB_READY,
-    JOB_TERMINAL_STATUSES,
-    VideoClip,
-    VideoMusic,
-    VideoProject,
-    VideoRender,
-    VideoTake,
-)
+from app.models.video_studio import (JOB_READY, JOB_TERMINAL_STATUSES,
+                                     VideoClip, VideoMusic, VideoProject,
+                                     VideoRender, VideoTake)
 from app.services.ai_state import is_ai_enabled
 from app.services.audit import log_audit
-from app.services.video_studio import (
-    assets,
-    encoder,
-    jobs,
-    library,
-    media,
-    preview,
-    projects,
-    public_links,
-    render_cleanup,
-    render_retention,
-    retention,
-    templates,
-)
+from app.services.video_studio import assets, encoder, jobs, library, media
 from app.services.video_studio import music as music_tracks
-from app.services.video_studio.spec import QUALITY_PRESETS, TITLE_MAX_LENGTH, VideoSpecError
-from app.services.visibility import SegmentCounts, Visibility, resolve_visibility, segment_counts
+from app.services.video_studio import (preview, projects, public_links,
+                                       render_cleanup, render_retention,
+                                       retention, templates)
+from app.services.video_studio.spec import (QUALITY_PRESETS, TITLE_MAX_LENGTH,
+                                            VideoSpecError)
+from app.services.visibility import (SegmentCounts, Visibility,
+                                     resolve_visibility, segment_counts)
+from fastapi import (APIRouter, BackgroundTasks, Depends, File, HTTPException,
+                     Query, Request, Response, UploadFile, status)
+from sqlalchemy import Column, String, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 router = APIRouter()
 
@@ -382,7 +343,9 @@ async def duplicate_project(
     source = await _visible_project(db, project_id, user)
     spec = dict(source.spec or {})
     spec["title"] = fit_copy_name(source.title, _SPEC_TITLE, suffix=" (copy)")
-    saved = await _create_from_spec(db, user, spec, summary="Duplicated a video as {title}", held=dict(source.spec or {}))
+    saved = await _create_from_spec(
+        db, user, spec, summary="Duplicated a video as {title}", held=dict(source.spec or {})
+    )
     await db.commit()
     await projects.queue_figure_stills(saved, user)
     return await _project_payload(db, saved.project, user)
@@ -565,8 +528,11 @@ async def update_project(
     bumps the revision. The accounts the call names and those already granted
     are locked before the video, in a user deletion's order.
     """
-    from app.services.presentation_sharing import SHARING_FIELDS, apply_sharing, lock_for_sharing
-    from app.services.share_principals import Principal, grant_snapshot, grants_audit
+    from app.services.presentation_sharing import (SHARING_FIELDS,
+                                                   apply_sharing,
+                                                   lock_for_sharing)
+    from app.services.share_principals import (Principal, grant_snapshot,
+                                               grants_audit)
 
     project = await _manageable_project(db, project_id, user)
     if not SHARING_FIELDS & body.model_fields_set:
@@ -632,7 +598,9 @@ async def _stored_link_response(db: AsyncSession, link) -> VideoPublicLinkRespon
     )
 
 
-async def _audit_public_link(db: AsyncSession, user: User, project: VideoProject, outcome: str, request: Request) -> None:
+async def _audit_public_link(
+    db: AsyncSession, user: User, project: VideoProject, outcome: str, request: Request
+) -> None:
     await log_audit(
         db,
         user=user,
@@ -932,7 +900,9 @@ async def get_render(
     render_id: str, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)
 ) -> dict:
     render, project = await _visible_render(db, render_id, user)
-    return projects.serialize_render(render, project=project, standing=await render_retention.standing(db, project)) or {}
+    return (
+        projects.serialize_render(render, project=project, standing=await render_retention.standing(db, project)) or {}
+    )
 
 
 @router.post("/renders/{render_id}/cancel")
@@ -944,7 +914,9 @@ async def cancel_render(
         raise HTTPException(status_code=403, detail="Only who asked for the render can cancel it.")
     await jobs.cancel(db, "render", render)
     await db.commit()
-    return projects.serialize_render(render, project=project, standing=await render_retention.standing(db, project)) or {}
+    return (
+        projects.serialize_render(render, project=project, standing=await render_retention.standing(db, project)) or {}
+    )
 
 
 @router.patch("/renders/{render_id}")
@@ -965,7 +937,9 @@ async def update_render(
     if body.current and (render.status != JOB_READY or render.file_id is None):
         raise HTTPException(status_code=409, detail="Only a finished render can be the one the video plays.")
     if body.current and render.scene_id:
-        raise HTTPException(status_code=409, detail="A scene preview is never the one the video plays: render the video.")
+        raise HTTPException(
+            status_code=409, detail="A scene preview is never the one the video plays: render the video."
+        )
     details: dict = {"render_id": str(render.id)}
     if body.keep is not None and bool(render.keep) != body.keep:
         render.keep = body.keep
@@ -994,7 +968,9 @@ async def update_render(
         )
     await db.commit()
     await db.refresh(render)
-    return projects.serialize_render(render, project=project, standing=await render_retention.standing(db, project)) or {}
+    return (
+        projects.serialize_render(render, project=project, standing=await render_retention.standing(db, project)) or {}
+    )
 
 
 @router.delete("/renders/{render_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -1215,7 +1191,11 @@ async def cancel_take(take_id: str, user: User = Depends(get_current_user), db: 
 
 
 _FORCE_DELETE_DESCRIPTION = "Delete it even though videos use it: their scenes are left without it."
-_MEDIUM_AUDIT = {"take": ("video_take", "recording"), "clip": ("video_clip", "AI shot"), "music": ("video_music", "AI track")}
+_MEDIUM_AUDIT = {
+    "take": ("video_take", "recording"),
+    "clip": ("video_clip", "AI shot"),
+    "music": ("video_music", "AI track"),
+}
 
 
 async def _clear_for_deletion(
@@ -1516,7 +1496,10 @@ async def list_music(user: User = Depends(get_current_user), db: AsyncSession = 
     rows = (
         (
             await db.execute(
-                select(VideoMusic).where(VideoMusic.user_id == user.id).order_by(VideoMusic.created_at.desc()).limit(200)
+                select(VideoMusic)
+                .where(VideoMusic.user_id == user.id)
+                .order_by(VideoMusic.created_at.desc())
+                .limit(200)
             )
         )
         .scalars()
@@ -1659,10 +1642,9 @@ async def stream_music_bed(token: str) -> Response:
     is the credential. What the bed is made of is checked again for that
     reader; nothing holds a database session while it is prepared.
     """
-    from fastapi.responses import FileResponse
-
     from app.services.file_access import can_read_file
     from app.services.video_studio.score import get_style
+    from fastapi.responses import FileResponse
 
     try:
         claims, user_id = media.decode_music_token(token)
@@ -1839,11 +1821,10 @@ async def speak_pronunciation(
     """
     import tempfile
 
-    from pydantic import ValidationError
-
     from app.core.utils import format_exception_message
     from app.services.video_studio import lexicon_store, voice
     from app.services.video_studio.spec import Voiceover
+    from pydantic import ValidationError
 
     try:
         voiceover = Voiceover.model_validate(body.voiceover or {})
@@ -1897,9 +1878,8 @@ async def stream_voice(token: str) -> Response:
     by the preview that planned the narration, is the credential, and names
     a narration in the voice cache by its digest. Nothing is spoken here.
     """
-    from fastapi.responses import FileResponse
-
     from app.services.video_studio import voice
+    from fastapi.responses import FileResponse
 
     try:
         digest, user_id = media.decode_voice_token(token)
@@ -1930,9 +1910,8 @@ async def stream_soundtrack(token: str) -> Response:
     credential and names the soundtrack by the digest of what it is mixed from. Nothing is mixed here: 404 until it
     is made (the preview says ``making`` meanwhile).
     """
-    from fastapi.responses import FileResponse
-
     from app.services.video_studio import preview_soundtrack
+    from fastapi.responses import FileResponse
 
     try:
         digest, user_id = media.decode_soundtrack_token(token)
@@ -1959,9 +1938,8 @@ async def stream_picture(token: str) -> Response:
     No auth dependency, like the soundtrack: the token, minted for the reader by the preview that planned it, is the
     credential and names the piece by its digest. Nothing is cut here: 404 until it is.
     """
-    from fastapi.responses import FileResponse
-
     from app.services.video_studio import preview_picture
+    from fastapi.responses import FileResponse
 
     try:
         digest, user_id = media.decode_picture_token(token)
@@ -1988,7 +1966,8 @@ async def stream_figure_preview(token: str) -> Response:
     the preview that resolved the figure as them (its deck, its pictures), is
     the credential, and names a still by the digest of what it shows.
     """
-    from app.services.file_storage import FileNotFoundInStorageError, file_storage
+    from app.services.file_storage import (FileNotFoundInStorageError,
+                                           file_storage)
     from app.services.video_studio import figures
 
     try:
@@ -2019,7 +1998,8 @@ async def stream_figure_build(token: str, request: Request) -> Response:
     """
     from types import SimpleNamespace
 
-    from app.services.file_storage import FileNotFoundInStorageError, file_storage
+    from app.services.file_storage import (FileNotFoundInStorageError,
+                                           file_storage)
     from app.services.video_studio import figures
 
     try:
@@ -2033,7 +2013,11 @@ async def stream_figure_build(token: str, request: Request) -> Response:
     if stored is None:
         raise _not_found()
     row = SimpleNamespace(size=stored["size"], content_type="video/mp4", s3_object_name=figures.build_object(digest))
-    headers = {"Content-Type": "video/mp4", "Cache-Control": "private, max-age=2700", "X-Content-Type-Options": "nosniff"}
+    headers = {
+        "Content-Type": "video/mp4",
+        "Cache-Control": "private, max-age=2700",
+        "X-Content-Type-Options": "nosniff",
+    }
     try:
         return await media.serve_file(row, request.headers.get("range"), headers)
     except FileNotFoundInStorageError:
@@ -2050,7 +2034,8 @@ async def stream_insert_build(token: str, request: Request) -> Response:
     """
     from types import SimpleNamespace
 
-    from app.services.file_storage import FileNotFoundInStorageError, file_storage
+    from app.services.file_storage import (FileNotFoundInStorageError,
+                                           file_storage)
     from app.services.video_studio import insert_builds
 
     try:
@@ -2063,8 +2048,14 @@ async def stream_insert_build(token: str, request: Request) -> Response:
     stored = await file_storage.stat(insert_builds.build_object(digest))
     if stored is None:
         raise _not_found()
-    row = SimpleNamespace(size=stored["size"], content_type="video/webm", s3_object_name=insert_builds.build_object(digest))
-    headers = {"Content-Type": "video/webm", "Cache-Control": "private, max-age=2700", "X-Content-Type-Options": "nosniff"}
+    row = SimpleNamespace(
+        size=stored["size"], content_type="video/webm", s3_object_name=insert_builds.build_object(digest)
+    )
+    headers = {
+        "Content-Type": "video/webm",
+        "Cache-Control": "private, max-age=2700",
+        "X-Content-Type-Options": "nosniff",
+    }
     try:
         return await media.serve_file(row, request.headers.get("range"), headers)
     except FileNotFoundInStorageError:
@@ -2079,7 +2070,13 @@ async def _media_file(db: AsyncSession, body: MediaTokenRequest, user: User) -> 
     if body.kind == "render":
         render, project = await _visible_render(db, body.id, user)
         # A scene preview's frames, in order.
-        frames = dict(zip(("first_frame", "mid_frame", "last_frame"), (safe_uuid(str(f)) for f in render.frame_file_ids or []), strict=False))
+        frames = dict(
+            zip(
+                ("first_frame", "mid_frame", "last_frame"),
+                (safe_uuid(str(f)) for f in render.frame_file_ids or []),
+                strict=False,
+            )
+        )
         file_id = {
             "video": render.file_id,
             # A scene preview stores no poster: its first settled frame stands for it, so the player never asks
@@ -2099,7 +2096,11 @@ async def _media_file(db: AsyncSession, body: MediaTokenRequest, user: User) -> 
 
         clip = await _readable_asset(db, "clip", body.id, user)
         started = safe_uuid(start_frame_file_id(clip.params) or "")
-        kept = {name.removesuffix("_file_id"): safe_uuid(fid or "") for name, fid in frame_qc.summary(clip.params).items() if name.endswith("_file_id")}
+        kept = {
+            name.removesuffix("_file_id"): safe_uuid(fid or "")
+            for name, fid in frame_qc.summary(clip.params).items()
+            if name.endswith("_file_id")
+        }
         file_id = {"video": clip.file_id, "poster": clip.poster_file_id, "start_frame": started, **kept}.get(body.asset)
         return file_id, media.download_filename(clip.name or clip.prompt[:80], body.asset)
     track = await _readable_asset(db, "music", body.id, user)
@@ -2116,7 +2117,8 @@ async def upload_file(
     file: UploadFile = File(...), user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)
 ) -> dict:
     """A file for a video, the caller's own: a spec names it by ``file_id``."""
-    from app.services.file_storage import MAX_UPLOAD_SIZE_BYTES, guess_content_type
+    from app.services.file_storage import (MAX_UPLOAD_SIZE_BYTES,
+                                           guess_content_type)
 
     filename = (file.filename or "upload").strip()[:255] or "upload"
     content_type = file.content_type or guess_content_type(filename)
@@ -2150,7 +2152,8 @@ async def media_token(
 @router.get("/media/{token}")
 async def stream_media(token: str, request: Request, db: AsyncSession = Depends(get_db)) -> Response:
     """The bytes a media token names: played by ranges, or saved under its download name."""
-    from app.services.file_responses import file_response_headers, token_max_age
+    from app.services.file_responses import (file_response_headers,
+                                             token_max_age)
     from app.services.file_storage import FileNotFoundInStorageError
 
     try:

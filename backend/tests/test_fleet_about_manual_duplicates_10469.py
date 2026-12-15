@@ -7,7 +7,8 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 from app.services import fleet_about
-from app.services.fleet_about import TO_CONFIRM, covered_by_configuration, live_prerequisites
+from app.services.fleet_about import (TO_CONFIRM, covered_by_configuration,
+                                      live_prerequisites)
 
 NOW = datetime(2026, 11, 9, 18, 0, tzinfo=UTC)
 

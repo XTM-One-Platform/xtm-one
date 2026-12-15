@@ -13,13 +13,8 @@ from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
 import pytest
-
-from app.core.utils import (
-    cron_is_valid,
-    describe_schedule_next_run,
-    next_cron_run,
-    schedule_timezone,
-)
+from app.core.utils import (cron_is_valid, describe_schedule_next_run,
+                            next_cron_run, schedule_timezone)
 
 PARIS = ZoneInfo("Europe/Paris")
 
@@ -144,26 +139,18 @@ def test_result_is_utc_and_strictly_after_the_base():
 
 def test_weekday_range_cron_in_paris():
     # "0 10,15 * * 1-5" on Friday 30 Oct 2026: 10:00 and 15:00 Paris.
-    assert _next("0 10,15 * * 1-5", "Europe/Paris", _utc(2026, 10, 30, 9, 30)) == _utc(
-        2026, 10, 30, 14, 0
-    )
+    assert _next("0 10,15 * * 1-5", "Europe/Paris", _utc(2026, 10, 30, 9, 30)) == _utc(2026, 10, 30, 14, 0)
     # After 15:00 Paris on Friday: Monday 10:00 Paris.
-    assert _next("0 10,15 * * 1-5", "Europe/Paris", _utc(2026, 10, 30, 14, 0)) == _utc(
-        2026, 11, 2, 9, 0
-    )
+    assert _next("0 10,15 * * 1-5", "Europe/Paris", _utc(2026, 10, 30, 14, 0)) == _utc(2026, 11, 2, 9, 0)
 
 
 def test_last_fire_of_the_broken_build_does_not_fire_again_the_same_day():
     # Deploy day: the broken build fired "0 7" at 07:00Z (08:00 Paris). The new
     # computation from that base is tomorrow 07:00 Paris, not a second fire today.
-    assert _next("0 7 * * *", "Europe/Paris", _utc(2026, 10, 31, 7, 0, 36)) == _utc(
-        2026, 11, 1, 6, 0
-    )
+    assert _next("0 7 * * *", "Europe/Paris", _utc(2026, 10, 31, 7, 0, 36)) == _utc(2026, 11, 1, 6, 0)
     # Deploy before the local hour, last fire yesterday on the broken build:
     # today's 07:00 Paris (06:00Z) is due once; the base then moves past it.
-    assert _next("0 7 * * *", "Europe/Paris", _utc(2026, 10, 30, 7, 0, 36)) == _utc(
-        2026, 10, 31, 6, 0
-    )
+    assert _next("0 7 * * *", "Europe/Paris", _utc(2026, 10, 30, 7, 0, 36)) == _utc(2026, 10, 31, 6, 0)
 
 
 # --- daylight saving transitions (Europe/Paris, 2026) ------------------------
@@ -180,12 +167,8 @@ def test_spring_forward_skipped_hour_fires_once_at_the_next_valid_instant():
 
 def test_spring_forward_hours_around_the_gap():
     # 01:30 Paris (winter, 00:30Z) and 03:30 Paris (summer, 01:30Z) on 29 Mar.
-    assert _next("30 1 * * *", "Europe/Paris", _utc(2026, 3, 28, 12, 0)) == _utc(
-        2026, 3, 29, 0, 30
-    )
-    assert _next("30 3 * * *", "Europe/Paris", _utc(2026, 3, 28, 12, 0)) == _utc(
-        2026, 3, 29, 1, 30
-    )
+    assert _next("30 1 * * *", "Europe/Paris", _utc(2026, 3, 28, 12, 0)) == _utc(2026, 3, 29, 0, 30)
+    assert _next("30 3 * * *", "Europe/Paris", _utc(2026, 3, 28, 12, 0)) == _utc(2026, 3, 29, 1, 30)
 
 
 def test_spring_forward_hourly_cron_never_fires_twice_at_the_transition():
@@ -215,27 +198,19 @@ def test_fall_back_repeated_hour_fires_once():
 
 def test_fall_back_daily_cron_around_the_change():
     # 07:00 Paris is 05:00Z on 24 Oct (summer) and 06:00Z on 25 Oct (winter).
-    assert _next("0 7 * * *", "Europe/Paris", _utc(2026, 10, 24, 0, 0)) == _utc(
-        2026, 10, 24, 5, 0
-    )
-    assert _next("0 7 * * *", "Europe/Paris", _utc(2026, 10, 24, 5, 0)) == _utc(
-        2026, 10, 25, 6, 0
-    )
+    assert _next("0 7 * * *", "Europe/Paris", _utc(2026, 10, 24, 0, 0)) == _utc(2026, 10, 24, 5, 0)
+    assert _next("0 7 * * *", "Europe/Paris", _utc(2026, 10, 24, 5, 0)) == _utc(2026, 10, 25, 6, 0)
 
 
 def test_describe_schedule_next_run_shows_both_zones_and_the_warning():
-    paris = describe_schedule_next_run(
-        {"cron": "0 7 * * *", "timezone": "Europe/Paris"}, _utc(2026, 10, 31, 0, 0)
-    )
+    paris = describe_schedule_next_run({"cron": "0 7 * * *", "timezone": "Europe/Paris"}, _utc(2026, 10, 31, 0, 0))
     assert paris == {
         "next_run_at": "2026-10-31T06:00:00+00:00",
         "timezone": "Europe/Paris",
         "next_run_local": "2026-10-31T07:00:00+01:00",
         "timezone_warning": None,
     }
-    bad = describe_schedule_next_run(
-        {"cron": "0 7 * * *", "timezone": "Mars/Olympus"}, _utc(2026, 10, 31, 0, 0)
-    )
+    bad = describe_schedule_next_run({"cron": "0 7 * * *", "timezone": "Mars/Olympus"}, _utc(2026, 10, 31, 0, 0))
     assert bad["next_run_at"] == "2026-10-31T07:00:00+00:00"
     assert bad["timezone"] == "UTC"
     assert bad["timezone_warning"] == "timezone 'Mars/Olympus' not recognised, UTC used"

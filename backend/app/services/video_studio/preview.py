@@ -43,30 +43,19 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.base_path import with_base_path
 from app.models.file_attachment import FileAttachment
 from app.models.user import User
-from app.models.video_studio import JOB_CANCELLED, JOB_FAILED, JOB_READY, VideoClip, VideoMusic, VideoProject, VideoTake
-from app.services.video_studio import (
-    beats,
-    lexicon_store,
-    media,
-    motion_design,
-    narration_cues,
-    templates,
-    themes,
-    timeline,
-)
-from app.services.video_studio.spec import (
-    SpecProblem,
-    VideoSpecError,
-    authored_spec,
-    clip_sound_choice,
-    painted_size,
-    parse_video_spec,
-)
+from app.models.video_studio import (JOB_CANCELLED, JOB_FAILED, JOB_READY,
+                                     VideoClip, VideoMusic, VideoProject,
+                                     VideoTake)
+from app.services.video_studio import (beats, lexicon_store, media,
+                                       motion_design, narration_cues,
+                                       templates, themes, timeline)
+from app.services.video_studio.spec import (SpecProblem, VideoSpecError,
+                                            authored_spec, clip_sound_choice,
+                                            painted_size, parse_video_spec)
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -251,7 +240,9 @@ async def overlay_picture_size(db: AsyncSession, file_id: object) -> tuple[int, 
     return (int(width), int(height)) if width and height else None
 
 
-async def insert_source(db: AsyncSession, kind: str, ref: str) -> tuple[object, timeline.ClipMedia | timeline.ImageMedia] | None:
+async def insert_source(
+    db: AsyncSession, kind: str, ref: str
+) -> tuple[object, timeline.ClipMedia | timeline.ImageMedia] | None:
     """A screen insert's source as the preview plans it: ``(file id, planning numbers)``, ``None`` when not ready.
 
     A picture is sized from its stored geometry; a video plans at its own
@@ -261,7 +252,9 @@ async def insert_source(db: AsyncSession, kind: str, ref: str) -> tuple[object, 
         take = await db.get(VideoTake, uuid.UUID(ref))
         if take is None or take.status != JOB_READY or not take.file_id:
             return None
-        width, height = painted_size((take.viewport_width or 1600, take.viewport_height or 900), take.pixel_ratio or 1.0)
+        width, height = painted_size(
+            (take.viewport_width or 1600, take.viewport_height or 900), take.pixel_ratio or 1.0
+        )
         return take.file_id, _ClipPlaceholder((take.duration_ms or 4000) / 1000, width, height).media()
     if kind == "clip":
         file_id, numbers, state = await _clip(db, ref)
@@ -275,7 +268,9 @@ async def insert_source(db: AsyncSession, kind: str, ref: str) -> tuple[object, 
     return (row.id, timeline.ImageMedia(*size)) if size is not None else None
 
 
-async def _inserts(db: AsyncSession, spec: Any, plan_media: timeline.PlanMedia, played: _PreviewMedia, palette: dict) -> None:
+async def _inserts(
+    db: AsyncSession, spec: Any, plan_media: timeline.PlanMedia, played: _PreviewMedia, palette: dict
+) -> None:
     """The screen inserts' sources, a wall's pane by pane: a brand mark by its own file of the template,
     never another."""
     plan_media.inserts_gathered = True
@@ -405,7 +400,9 @@ async def _figure_stills(
     return shown
 
 
-async def _figure_builds(plan: Any, shown: dict, user: User, *, plan_media: Any, played: _PreviewMedia, draw: bool) -> tuple[dict, set]:
+async def _figure_builds(
+    plan: Any, shown: dict, user: User, *, plan_media: Any, played: _PreviewMedia, draw: bool
+) -> tuple[dict, set]:
     """The figures whose build is drawn for the scene as *plan* times it play it: ``(scene -> when it is whole, scenes drawing)``.
 
     *shown*: the figure scenes whose still plays (:func:`_figure_stills`). A
@@ -463,7 +460,8 @@ async def _music(db: AsyncSession, spec: Any, plan: Any, user: User) -> dict | N
     track is composed; a cue being composed or failed says so the same way.
     """
     from app.services.video_studio import encoder
-    from app.services.video_studio.music import source_file_id, warm_preview_bed
+    from app.services.video_studio.music import (source_file_id,
+                                                 warm_preview_bed)
 
     music = spec.music
     if music is None or not music.enabled:
@@ -471,7 +469,8 @@ async def _music(db: AsyncSession, spec: Any, plan: Any, user: User) -> dict | N
     payload: dict[str, Any] = {"url": None, "volume": music.volume, "duck": None, "source": None, "state": None}
     if music.ducking:
         payload["duck"] = [
-            list(point) for point in encoder.duck_points(plan.duck_windows(), depth_db=music.duck_db, duration=plan.duration)
+            list(point)
+            for point in encoder.duck_points(plan.duck_windows(), depth_db=music.duck_db, duration=plan.duration)
         ]
     if music.scored:
         payload["source"] = "score"
@@ -793,7 +792,9 @@ async def build_preview(
     draft that does not validate: the editor shows the problems where they are
     and keeps the last good preview.
     """
-    from app.services.video_studio.projects import effective_spec, media_state, take_media, verify_references
+    from app.services.video_studio.projects import (effective_spec,
+                                                    media_state, take_media,
+                                                    verify_references)
 
     if raw is None:
         applied = await effective_spec(db, project, user)
@@ -921,7 +922,9 @@ async def build_preview(
     for key, file_id in brand.items():
         played.add(key, file_id)
     notes.extend(theme_notes)
-    shown_figures = await _figure_stills(db, spec, palette, user, played=played, states=states, unsized=unsized, draw=draw)
+    shown_figures = await _figure_stills(
+        db, spec, palette, user, played=played, states=states, unsized=unsized, draw=draw
+    )
     # The image overlays' pictures, sized as the render sizes them, so both place them alike.
     plan_media.overlays_gathered = True
     for key, file_id in timeline.overlay_file_ids(spec, palette).items():
@@ -1002,7 +1005,9 @@ async def build_preview(
         scene = by_id.get(scene_id)
         if scene is not None and scene.narration:
             line = narration_lines.get(scene_id, {"state": "none"})
-            seconds = line.get("seconds") or timeline.estimate_narration_seconds(scene.narration, timeline.narration_speed(scene, spec))
+            seconds = line.get("seconds") or timeline.estimate_narration_seconds(
+                scene.narration, timeline.narration_speed(scene, spec)
+            )
             cued = plan.narration_cues.get(scene_id, [])
             # A take said in cues plays laid as the render lays it (``narration_cues.retime``): each piece of the take
             # (``from`` to ``to``, seconds of the take) at ``at`` seconds of the line, silence before it.

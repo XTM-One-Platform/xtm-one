@@ -36,30 +36,20 @@ from collections.abc import Mapping
 
 from app.evaluation_metrics.core.errors import ConfigurationError
 from app.evaluation_metrics.quality.families.stix_bundle.canonical import (
-    Canonicalizer,
-    StixObjectTypeSelection,
-)
+    Canonicalizer, StixObjectTypeSelection)
 from app.evaluation_metrics.quality.families.stix_bundle.envelope import (
-    BundleStructureError,
-    StixObject,
-    extract_bundle_objects,
-)
+    BundleStructureError, StixObject, extract_bundle_objects)
 from app.evaluation_metrics.quality.primitives.aggregate import macro_average
 from app.evaluation_metrics.quality.primitives.empty_answer import (
-    pooled_f1_counts,
-    prf_with_empty_answer,
-)
+    pooled_f1_counts, prf_with_empty_answer)
 from app.evaluation_metrics.quality.primitives.prf import precision_recall_f1
-from app.evaluation_metrics.quality.primitives.sets import DiagnosticSet, set_diagnostics
-from app.evaluation_metrics.quality.results import (
-    MACRO_CLASSES,
-    JSONValue,
-    MetricDirection,
-    MetricMetadata,
-    MetricRollup,
-    MetricStatus,
-    ScoreResult,
-)
+from app.evaluation_metrics.quality.primitives.sets import (DiagnosticSet,
+                                                            set_diagnostics)
+from app.evaluation_metrics.quality.results import (MACRO_CLASSES, JSONValue,
+                                                    MetricDirection,
+                                                    MetricMetadata,
+                                                    MetricRollup, MetricStatus,
+                                                    ScoreResult)
 from app.evaluation_metrics.quality.unreadable import unreadable_answer
 
 _ENTITY_META = MetricMetadata(
@@ -99,9 +89,7 @@ def _require_canonicalizer(canonicalizer: Canonicalizer | None) -> Canonicalizer
     return canonicalizer
 
 
-def _canonical_objects(
-    bundle: object, canonicalizer: Canonicalizer, *, side: str
-) -> list[StixObject]:
+def _canonical_objects(bundle: object, canonicalizer: Canonicalizer, *, side: str) -> list[StixObject]:
     """Canonicalize ``bundle`` and resolve it through the shared structural check.
 
     A malformed *reference* raises ``ConfigurationError``; a malformed *prediction*
@@ -112,15 +100,12 @@ def _canonical_objects(
     except BundleStructureError as exc:
         if side == "reference":
             raise ConfigurationError(
-                "reference STIX bundle is malformed after canonicalization: "
-                f"{exc.message}"
+                f"reference STIX bundle is malformed after canonicalization: {exc.message}"
             ) from None
         raise
 
 
-def _entity_ids(
-    objects: list[StixObject], selection: StixObjectTypeSelection
-) -> list[str]:
+def _entity_ids(objects: list[StixObject], selection: StixObjectTypeSelection) -> list[str]:
     return [obj.id for obj in objects if selection.includes(obj.type)]
 
 
@@ -148,9 +133,7 @@ def _malformed_detail(exc: BundleStructureError) -> dict[str, JSONValue]:
     }
 
 
-def _ill_formed_pair(
-    expected: Mapping[str, ScoreResult], exc: BundleStructureError
-) -> dict[str, ScoreResult]:
+def _ill_formed_pair(expected: Mapping[str, ScoreResult], exc: BundleStructureError) -> dict[str, ScoreResult]:
     """A malformed prediction zeroes both entity metrics, counted as the expected
     answer would (``unreadable_answer``).
 
@@ -166,13 +149,7 @@ def _by_type_result(
     pred_objects: list[StixObject],
     selection: StixObjectTypeSelection,
 ) -> ScoreResult:
-    types = sorted(
-        {
-            obj.type
-            for obj in (*ref_objects, *pred_objects)
-            if selection.includes(obj.type)
-        }
-    )
+    types = sorted({obj.type for obj in (*ref_objects, *pred_objects) if selection.includes(obj.type)})
     per_type: dict[str, DiagnosticSet[str]] = {}
     for stix_type in types:
         ref_ids = [obj.id for obj in ref_objects if obj.type == stix_type]
@@ -297,9 +274,7 @@ def _relationship_triples(
 def _string_field(obj: StixObject, name: str) -> str:
     field = obj.data.get(name)
     if not isinstance(field, str):
-        raise BundleStructureError(
-            f"{obj.type} must have a string '{name}'", [f"{obj.location}/{name}"]
-        )
+        raise BundleStructureError(f"{obj.type} must have a string '{name}'", [f"{obj.location}/{name}"])
     return field
 
 
@@ -332,17 +307,13 @@ def stix_relationship_scores(
     try:
         ref_triples = _relationship_triples(ref_objects)
     except BundleStructureError as exc:
-        raise ConfigurationError(
-            f"reference STIX bundle is malformed after canonicalization: {exc.message}"
-        ) from None
+        raise ConfigurationError(f"reference STIX bundle is malformed after canonicalization: {exc.message}") from None
     try:
         pred_objects = _canonical_objects(prediction, resolved, side="prediction")
         pred_triples = _relationship_triples(pred_objects)
     except BundleStructureError as exc:
         # `scored`/0.0, never `invalid`/0, which the run aggregate would drop.
-        return unreadable_answer(
-            _relationship_result(ref_triples, ref_triples), _malformed_detail(exc)
-        )
+        return unreadable_answer(_relationship_result(ref_triples, ref_triples), _malformed_detail(exc))
     return _relationship_result(ref_triples, pred_triples)
 
 
@@ -363,7 +334,8 @@ def _relationship_result(
 
 
 def stix_expected_scores(
-    reference: object, canonicalizer: Canonicalizer | None = None,
+    reference: object,
+    canonicalizer: Canonicalizer | None = None,
     selection: StixObjectTypeSelection | None = None,
 ) -> dict[str, ScoreResult]:
     """The three STIX metrics for the reference given as the answer: what an answer that
@@ -373,9 +345,8 @@ def stix_expected_scores(
         ConfigurationError: As :func:`stix_entity_scores` and
             :func:`stix_relationship_scores` for the reference.
     """
-    from app.evaluation_metrics.quality.families.stix_bundle.alignment import (
-        stix_aligned_scores,
-    )
+    from app.evaluation_metrics.quality.families.stix_bundle.alignment import \
+        stix_aligned_scores
 
     results = dict(stix_entity_scores(reference, reference, canonicalizer, selection))
     relationship = stix_relationship_scores(reference, reference, canonicalizer)

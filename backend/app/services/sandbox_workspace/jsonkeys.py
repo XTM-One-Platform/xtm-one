@@ -58,7 +58,10 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.services.sandbox_workspace import pocatalog, tscatalog
-from app.services.sandbox_workspace.jsonmerge import MAX_JSON_MERGE_BYTES, _dump, _DuplicateKeyError, _layout, _pairs
+from app.services.sandbox_workspace.jsonmerge import (MAX_JSON_MERGE_BYTES,
+                                                      _dump,
+                                                      _DuplicateKeyError,
+                                                      _layout, _pairs)
 
 #: Files one call changes at most.
 MAX_FILES = 20

@@ -47,25 +47,16 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 
+from app.models.agent import Agent
+from app.models.fleet import (FLEET_ROLE_CONNECTED, FLEET_ROLE_MEMBER, Fleet,
+                              FleetMember)
+from app.services.fleets import (HomeFleet, effective_member_settings,
+                                 exposed_agent_ids, fleet_members,
+                                 home_fleets_of)
+from app.services.run_outcome import (HEALTH_RECENT_RUNS, MemberVerdict,
+                                      RunFact, member_verdict, run_outcome)
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.agent import Agent
-from app.models.fleet import FLEET_ROLE_CONNECTED, FLEET_ROLE_MEMBER, Fleet, FleetMember
-from app.services.fleets import (
-    HomeFleet,
-    effective_member_settings,
-    exposed_agent_ids,
-    fleet_members,
-    home_fleets_of,
-)
-from app.services.run_outcome import (
-    HEALTH_RECENT_RUNS,
-    MemberVerdict,
-    RunFact,
-    member_verdict,
-    run_outcome,
-)
 
 #: The type a handover target has when the agent's ``handover_types`` names
 #: none for it (``Agent.handover_types``).
@@ -111,9 +102,7 @@ def fleet_scope_clause(agent_column, fleet: str | uuid.UUID | None):
     """
     if fleet is None:
         return None
-    homes = select(FleetMember.agent_id).where(
-        FleetMember.role == FLEET_ROLE_MEMBER, FleetMember.agent_id.isnot(None)
-    )
+    homes = select(FleetMember.agent_id).where(FleetMember.role == FLEET_ROLE_MEMBER, FleetMember.agent_id.isnot(None))
     if fleet == FLEET_FILTER_NONE:
         return or_(agent_column.is_(None), agent_column.notin_(homes))
     fleet_id = fleet if isinstance(fleet, uuid.UUID) else uuid.UUID(str(fleet))
@@ -340,9 +329,7 @@ def assemble_fleet_graph(
     exposed = set(exposed_agent_ids(fleet, rows))
     home_ids = [r.agent_id for r in rows if r.role == FLEET_ROLE_MEMBER and r.agent_id is not None]
     home_set = set(home_ids)
-    connected_agents = {
-        r.agent_id: r for r in rows if r.role == FLEET_ROLE_CONNECTED and r.agent_id is not None
-    }
+    connected_agents = {r.agent_id: r for r in rows if r.role == FLEET_ROLE_CONNECTED and r.agent_id is not None}
     connected_fleet_rows = {
         r.target_fleet_id: r for r in rows if r.role == FLEET_ROLE_CONNECTED and r.target_fleet_id is not None
     }
@@ -488,17 +475,14 @@ async def build_fleet_graph(
     member_rows = (
         (
             await db.execute(
-                select(Agent.id, Agent.handover_agent_ids, Agent.handover_types).where(
-                    Agent.id.in_(home_ids)
-                )
+                select(Agent.id, Agent.handover_agent_ids, Agent.handover_types).where(Agent.id.in_(home_ids))
             )
         ).all()
         if home_ids
         else []
     )
     handovers: dict[uuid.UUID, tuple[list[uuid.UUID], Mapping[str, str]]] = {
-        aid: (_uuids(targets), types if isinstance(types, dict) else {})
-        for aid, targets, types in member_rows
+        aid: (_uuids(targets), types if isinstance(types, dict) else {}) for aid, targets, types in member_rows
     }
     # Inbound candidates: agents outside the fleet that hand over at all; the
     # JSON list is filtered in Python, like ``fleet_boundary_violations``.
@@ -554,9 +538,9 @@ async def build_fleet_graph(
             )
         ).all()
         seen_fleets = set(
-            (
-                await db.execute(select(Fleet.id).where(Fleet.id.in_(connected_fleet_ids), visible_fleet_clause))
-            ).scalars().all()
+            (await db.execute(select(Fleet.id).where(Fleet.id.in_(connected_fleet_ids), visible_fleet_clause)))
+            .scalars()
+            .all()
         )
         connected_fleets = {fid: (name, entry, fid in seen_fleets) for fid, name, entry in all_rows}
 
@@ -701,9 +685,7 @@ async def build_fleet_health(
     now = now or datetime.now(UTC)
     rows = await fleet_members(db, fleet.id)
     ids = home_member_ids(rows, fleet.orchestrator_agent_id)
-    enabled = (
-        dict((await db.execute(select(Agent.id, Agent.enabled).where(Agent.id.in_(ids)))).all()) if ids else {}
-    )
+    enabled = dict((await db.execute(select(Agent.id, Agent.enabled).where(Agent.id.in_(ids)))).all()) if ids else {}
     # Only the runs since the fleet's latest factory reset count (#3226).
     recent, in_flight = await run_facts(db, ids, run_scope=runs_since_reset(fleet, run_scope))
     per_owner, in_workspace = await open_work_item_counts(
@@ -789,7 +771,8 @@ def automation_counts(
     dashboard and decay automations its pre-existing members carry ship
     enabled and quota exempt, so they never make a fleet read as on.
     """
-    from app.services.assignment_pause import EXPECTED_REASONS, FLEET_PAUSE_REASON
+    from app.services.assignment_pause import (EXPECTED_REASONS,
+                                               FLEET_PAUSE_REASON)
 
     total = enabled = paused = fleet_paused = dashboard_total = dashboard_enabled = 0
     off: list[str] = []
@@ -1052,7 +1035,8 @@ class FleetAutomationState:
 
 def switch_on_action(reason: str | None) -> str:
     """What switches an automation that is off back on, by its pause reason."""
-    from app.services.assignment_pause import FLEET_PAUSE_REASON, PANIC_STOP_REASON
+    from app.services.assignment_pause import (FLEET_PAUSE_REASON,
+                                               PANIC_STOP_REASON)
 
     if reason == FLEET_PAUSE_REASON:
         return "resume (the fleet's Resume)"
@@ -1128,9 +1112,8 @@ def runs_since_reset(fleet: Fleet, run_scope):
     """*run_scope* narrowed to the runs created at or after the fleet's latest factory reset
     (#3226): a fleet's health, last run and run figures count only what it did since; the
     runs themselves stay stored. *run_scope* unchanged on a fleet never reset."""
-    from sqlalchemy import and_
-
     from app.models.assignment import AssignmentRun
+    from sqlalchemy import and_
 
     mark = fleet_reset_at(fleet)
     return run_scope if mark is None else and_(run_scope, AssignmentRun.created_at >= mark)
@@ -1148,9 +1131,7 @@ class FleetCardFacts:
     health_starts: HealthFleetStarts | None = None
 
 
-async def fleet_card_facts(
-    db: AsyncSession, fleets: Sequence[Fleet], *, run_scope
-) -> dict[uuid.UUID, FleetCardFacts]:
+async def fleet_card_facts(db: AsyncSession, fleets: Sequence[Fleet], *, run_scope) -> dict[uuid.UUID, FleetCardFacts]:
     """The card facts of every fleet of a list in three queries whatever its
     size (the home members, their assignments, their newest visible run), so
     the list never asks one health per card. Reads only: starts no run.
@@ -1158,10 +1139,9 @@ async def fleet_card_facts(
     *run_scope* is the caller's ``run_visible_filter``: a run the caller could
     not open never dates a card.
     """
-    from sqlalchemy import func
-
     from app.models.assignment import Assignment, AssignmentRun
     from app.services.health.read_only import is_health_fleet
+    from sqlalchemy import func
 
     if not fleets:
         return {}
@@ -1290,9 +1270,7 @@ async def case_runs(db: AsyncSession, case_id: uuid.UUID, *, run_scope, limit: i
     ]
 
 
-async def recent_runs(
-    db: AsyncSession, agent_ids: Sequence[uuid.UUID], *, run_scope, limit: int
-) -> list[tuple]:
+async def recent_runs(db: AsyncSession, agent_ids: Sequence[uuid.UUID], *, run_scope, limit: int) -> list[tuple]:
     """The members' latest runs the caller may see, newest first:
     ``(id, agent_id, assignment_id, status, created_at, completed_at, outcome,
     trigger_type, trigger_provider, trigger_event, case_id)``, the outcome by
@@ -1366,10 +1344,9 @@ async def run_facts(
     the fleet's size (the :data:`HEALTH_RECENT_RUNS` latest per agent by a
     ``row_number`` window, one grouped count of the active runs).
     """
-    from sqlalchemy import func
-
     from app.models.assignment import AssignmentRun
     from app.services.assignment_engine import ACTIVE_RUN_STATUSES
+    from sqlalchemy import func
 
     if not agent_ids:
         return {}, {}
@@ -1511,9 +1488,8 @@ async def fleet_run_stats(
     """
     from datetime import timedelta
 
-    from sqlalchemy import func
-
     from app.models.assignment import AssignmentRun
+    from sqlalchemy import func
 
     now = now or datetime.now(UTC)
     if not agent_ids:

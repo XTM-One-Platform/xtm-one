@@ -9,7 +9,6 @@ environment (the probe, the warm-up and the recording alike); every other launch
 from __future__ import annotations
 
 import pytest
-
 from app.services.video_studio import capture_rate
 
 

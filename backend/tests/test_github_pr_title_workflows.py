@@ -14,15 +14,12 @@ from unittest.mock import MagicMock, patch
 
 import httpx
 import pytest
-
 from app.integrations.providers.github import build_tools
-from app.integrations.providers.github.pr_title import (
-    RULES_FILE,
-    WORKFLOWS_DIR,
-    title_error,
-    workflow_title_rules,
-    workflow_title_verdict,
-)
+from app.integrations.providers.github.pr_title import (RULES_FILE,
+                                                        WORKFLOWS_DIR,
+                                                        title_error,
+                                                        workflow_title_rules,
+                                                        workflow_title_verdict)
 
 _SAFE_REQUEST = "app.integrations.providers.github._common.safe_request"
 

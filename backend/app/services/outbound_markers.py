@@ -94,11 +94,9 @@ async def markers_as_outbound_links(
     """
     if not has_artifact_marker(text, keep_file_markers=keep_file_markers):
         return text
-    from app.channels.base import (
-        resolve_channel_file_markers,
-        strip_channel_investigation_markers,
-        strip_channel_work_item_markers,
-    )
+    from app.channels.base import (resolve_channel_file_markers,
+                                   strip_channel_investigation_markers,
+                                   strip_channel_work_item_markers)
     from app.core.config import settings
     from app.services.platform_chat_artifacts import markers_as_links
 

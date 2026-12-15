@@ -156,9 +156,7 @@ class SkillSection:
 def skill_sections(content: str) -> list[SkillSection]:
     """The sections of a skill body, by its Markdown headings (those inside code fences ignored)."""
     fenced = _fenced_spans(content)
-    heads = [
-        m for m in _HEADING.finditer(content) if not any(a <= m.start() < b for a, b in fenced)
-    ]
+    heads = [m for m in _HEADING.finditer(content) if not any(a <= m.start() < b for a, b in fenced)]
     out: list[SkillSection] = []
     for i, m in enumerate(heads):
         level = len(m.group(1))
@@ -269,10 +267,9 @@ async def build_skill_access_context(
     agent driven by an identified run still gets that run's visibility rather
     than dropping straight to company-managed only.
     """
-    from sqlalchemy import select
-
     from app.api.v1.helpers import get_user_group_ids
     from app.models.user import User
+    from sqlalchemy import select
 
     uid = _coerce_uuid(owner_id) or _coerce_uuid(fallback_user_id)
     if uid is None:
@@ -286,9 +283,7 @@ async def build_skill_access_context(
     result = await db.execute(select(User.role).where(User.id == uid))
     is_admin = (result.scalar_one_or_none() or "") == "admin"
     group_ids = await get_user_group_ids(db, uid)
-    return SkillAccessContext(
-        user_id=uid, group_ids=tuple(group_ids), is_admin=is_admin
-    )
+    return SkillAccessContext(user_id=uid, group_ids=tuple(group_ids), is_admin=is_admin)
 
 
 def _coerce_uuid(value: object) -> uuid.UUID | None:
@@ -329,14 +324,11 @@ def _assign_catalog_names(rows: list) -> list[str]:
 SkillGroups = Sequence[tuple[Sequence, SkillAccessContext]]
 
 
-async def _visible_skill_rows(
-    db: AsyncSession, skill_ids: Sequence | None, access: SkillAccessContext
-) -> list:
+async def _visible_skill_rows(db: AsyncSession, skill_ids: Sequence | None, access: SkillAccessContext) -> list:
     """The enabled skills among *skill_ids* that *access* can see."""
-    from sqlalchemy import select
-
     from app.api.v1.helpers import user_visible_filter
     from app.models.agent_skill import AgentSkill
+    from sqlalchemy import select
 
     uuids = [parsed for sid in skill_ids or () if (parsed := _coerce_uuid(sid)) is not None]
     if not uuids:
@@ -417,14 +409,8 @@ async def resolve_agent_skills(
                 id=row.id,
                 name=catalog_name,
                 raw_name=row.name,
-                description=(
-                    snapshot.description if snapshot is not None else row.description
-                ),
-                compatibility=(
-                    snapshot.compatibility
-                    if snapshot is not None
-                    else row.compatibility
-                ),
+                description=(snapshot.description if snapshot is not None else row.description),
+                compatibility=(snapshot.compatibility if snapshot is not None else row.compatibility),
                 # A built-in skill's organization notes (#5350) follow its live body;
                 # a pinned snapshot replays what the original run read.
                 content=(
@@ -433,9 +419,7 @@ async def resolve_agent_skills(
                     else skill_content_with_notes(row.content or "", getattr(row, "customer_notes", None))
                 ),
                 always_load=str(row.id) in always,
-                version_number=(
-                    snapshot.version_number if snapshot is not None else None
-                ),
+                version_number=(snapshot.version_number if snapshot is not None else None),
                 resource_paths=tuple(resources_by_skill.get(row.id, ())),
             )
         )
@@ -461,9 +445,7 @@ def _substituted(skill: ResolvedSkill, substitute: SkillSubstitute | None) -> Re
     )
 
 
-async def _load_resource_paths(
-    db: AsyncSession, skill_ids: list[uuid.UUID]
-) -> dict[uuid.UUID, list[str]]:
+async def _load_resource_paths(db: AsyncSession, skill_ids: list[uuid.UUID]) -> dict[uuid.UUID, list[str]]:
     """Return ``{skill_id: [path, …]}`` for packaged skill resources.
 
     Paths only — resource *bodies* can be megabytes and are read one at a time
@@ -472,9 +454,8 @@ async def _load_resource_paths(
     if not skill_ids:
         return {}
 
-    from sqlalchemy import select
-
     from app.models.agent_skill_resource import AgentSkillResource
+    from sqlalchemy import select
 
     result = await db.execute(
         select(AgentSkillResource.skill_id, AgentSkillResource.path)
@@ -487,16 +468,13 @@ async def _load_resource_paths(
     return paths
 
 
-async def _load_version_snapshots(
-    db: AsyncSession, version_pins: dict[str, int] | None
-):
+async def _load_version_snapshots(db: AsyncSession, version_pins: dict[str, int] | None):
     """Return ``{skill_id_str: SkillVersion}`` for the pinned versions."""
     if not version_pins:
         return {}
 
-    from sqlalchemy import select, tuple_
-
     from app.models.skill_version import SkillVersion
+    from sqlalchemy import select, tuple_
 
     pairs: list[tuple[uuid.UUID, int]] = []
     for raw_id, raw_version in version_pins.items():
@@ -513,9 +491,7 @@ async def _load_version_snapshots(
     # Composite IN so N pinned skills stay one round-trip, and so a pin is
     # always matched as the pair it is — never a version number on its own.
     result = await db.execute(
-        select(SkillVersion).where(
-            tuple_(SkillVersion.skill_id, SkillVersion.version_number).in_(pairs)
-        )
+        select(SkillVersion).where(tuple_(SkillVersion.skill_id, SkillVersion.version_number).in_(pairs))
     )
     return {str(v.skill_id): v for v in result.scalars().all()}
 
@@ -604,20 +580,13 @@ def build_skills_catalog_prompt(
         entry = [
             "  <skill>",
             f"    <name>{_escape(skill.name)}</name>",
-            "    <description>"
-            f"{_escape(_truncate_description(skill.description))}</description>",
+            f"    <description>{_escape(_truncate_description(skill.description))}</description>",
         ]
         if skill.compatibility:
-            entry.append(
-                "    <compatibility>"
-                f"{_escape(_truncate_description(skill.compatibility))}"
-                "</compatibility>"
-            )
+            entry.append(f"    <compatibility>{_escape(_truncate_description(skill.compatibility))}</compatibility>")
         hinted = [p for p in skill.resource_paths if not is_licence_file(p)]
         if hinted:
-            shown = ", ".join(
-                _escape(p) for p in hinted[:_MAX_CATALOG_RESOURCE_HINTS]
-            )
+            shown = ", ".join(_escape(p) for p in hinted[:_MAX_CATALOG_RESOURCE_HINTS])
             extra = len(hinted) - _MAX_CATALOG_RESOURCE_HINTS
             if extra > 0:
                 shown += f", +{extra} more"
@@ -646,10 +615,7 @@ def build_pinned_skills_prompt(
     from app.services.variable_resolver import substitute_variables
 
     parts: list[str] = ["\n── Pinned Agent Skills ──"]
-    parts.append(
-        "The following skill instructions are always active — follow them "
-        "when relevant to the task at hand."
-    )
+    parts.append("The following skill instructions are always active — follow them when relevant to the task at hand.")
     for skill in pinned:
         header = f"\n### Skill: {skill.raw_name}"
         if skill.description:
@@ -744,14 +710,9 @@ def build_skill_tools(
 
         if not requested:
             _SKILL_LOADS.labels(outcome="not_found").inc()
-            return (
-                "The `name` argument is required. Available skills: "
-                f"{_available_names(loadable)}."
-            )
+            return f"The `name` argument is required. Available skills: {_available_names(loadable)}."
 
-        match = next(
-            (s for s in loadable if s.name.casefold() == requested.casefold()), None
-        )
+        match = next((s for s in loadable if s.name.casefold() == requested.casefold()), None)
         if match is None:
             _SKILL_LOADS.labels(outcome="not_found").inc()
             pinned = [s for s in skills if s.always_load]
@@ -832,9 +793,7 @@ def build_skill_tools(
             f" v{match.version_number}" if match.version_number else "",
         )
 
-        version_attr = (
-            f' version="{match.version_number}"' if match.version_number else ""
-        )
+        version_attr = f' version="{match.version_number}"' if match.version_number else ""
         # The name is escaped in the attribute position for the same reason the
         # catalog escapes it: it is user-authored, and a name carrying a quote
         # or an angle bracket would otherwise break out of the delimiter that
@@ -863,9 +822,8 @@ def build_skill_tools(
         return "\n".join(parts)
 
     async def _read_skill_resource(skill: str = "", path: str = "") -> str:
-        from sqlalchemy import select
-
         from app.models.agent_skill_resource import AgentSkillResource
+        from sqlalchemy import select
 
         requested_skill = (skill or "").strip()
         requested_path = (path or "").strip().lstrip("/")
@@ -877,10 +835,7 @@ def build_skill_tools(
                 None,
             )
             if match is None:
-                return (
-                    f"Unknown skill `{requested_skill}`. Available skills: "
-                    f"{_available_names(skills)}."
-                )
+                return f"Unknown skill `{requested_skill}`. Available skills: {_available_names(skills)}."
             if not match.resource_paths:
                 return f"Skill `{match.name}` has no bundled files."
             if requested_path not in match.resource_paths:
@@ -926,10 +881,7 @@ def build_skill_tools(
         if cap > 0 and len(text) > cap:
             dropped = len(text) - cap
             text = text[:cap]
-            note = (
-                f"\n\n[Truncated: {dropped} characters cut to fit the "
-                "per-resource size cap.]"
-            )
+            note = f"\n\n[Truncated: {dropped} characters cut to fit the per-resource size cap.]"
         return f"{header}\n{text}{note}\n</skill_resource>"
 
     def _content_of(match: ResolvedSkill) -> str:
@@ -962,14 +914,12 @@ def build_skill_tools(
         sections = skill_sections(content)
         if not sections:
             _SKILL_LOADS.labels(outcome="section_not_found").inc()
-            return (
-                f"Skill `{match.name}` declares no sections (no Markdown heading): "
-                "load it without `section`."
-            )
+            return f"Skill `{match.name}` declares no sections (no Markdown heading): load it without `section`."
         if _OUTLINE_INDEX.match(wanted) or ">" in wanted:
             # An outline index ('#12') or a heading path ('Parent > Child'):
             # the selector get_skill and update_skill accept, same parser.
-            from app.services.skill_edits import SkillEditError, resolve_section
+            from app.services.skill_edits import (SkillEditError,
+                                                  resolve_section)
 
             try:
                 found = [resolve_section(content, wanted)]

@@ -29,14 +29,11 @@ import threading
 import time
 
 import pytest
-
 from app.services import structured_output
-from app.services.structured_output import (
-    MAX_SAP_VALIDATION_ERRORS,
-    deliver_json_answer_in_thread,
-    emit_repaired_json_in_thread,
-    validate_and_parse,
-)
+from app.services.structured_output import (MAX_SAP_VALIDATION_ERRORS,
+                                            deliver_json_answer_in_thread,
+                                            emit_repaired_json_in_thread,
+                                            validate_and_parse)
 
 _SCHEMA = {"type": "object", "properties": {"items": {"type": "array", "items": {"type": "string"}}}}
 

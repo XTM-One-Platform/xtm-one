@@ -18,11 +18,8 @@ import random
 import uuid
 from datetime import UTC, datetime
 
-import pytest
-from sqlalchemy import Text, cast, func, insert, select, text, update
-from sqlalchemy.exc import DBAPIError
-
 import app.models  # noqa: F401 - registers every mapper: the whole schema is created
+import pytest
 from app.api.v1 import datasets as datasets_api
 from app.models.agent import Agent
 from app.models.assignment import AssignmentRun
@@ -39,6 +36,8 @@ from app.models.template_container import TemplateContainer
 from app.models.user import User
 from app.models.workset import WorksetItem
 from app.services.workset import resolve_workset
+from sqlalchemy import Text, cast, func, insert, select, text, update
+from sqlalchemy.exc import DBAPIError
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -170,7 +169,9 @@ async def test_deleting_an_entry_deletes_only_its_unused_uploads_and_every_holde
                 "finished_run": _file(admin, minted_for=entry.id),
                 # Bound to something else, or not a dataset upload at all.
                 "member_chat_file": _file(member, source="chat", conversation_id=conversation.id),
-                "message_attachment": _file(admin, minted_for=entry.id, message_id=message.id, conversation_id=conversation.id),
+                "message_attachment": _file(
+                    admin, minted_for=entry.id, message_id=message.id, conversation_id=conversation.id
+                ),
                 "run_output": _file(admin, minted_for=entry.id, assignment_run_id=finished_run.id),
                 "template_asset": _file(admin, source="template_asset", template_container_id=template.id),
                 # Named somewhere else that reads it back.
@@ -197,18 +198,32 @@ async def test_deleting_an_entry_deletes_only_its_unused_uploads_and_every_holde
             template.theme_config = {"logo_file_id": str(ids["template_palette"])}
             session.add_all(
                 [
-                    OrchestrationExecution(adapter="sub_agent", state="pending", payload={"file_ids": [str(ids["pending_task"])]}),
-                    OrchestrationExecution(adapter="sub_agent", state="completed", payload={"file_ids": [str(ids["finished_execution"])]}),
-                    AssignmentRun(agent_id=agent.id, status="delayed", trigger_payload={"file_ids": [ids["delayed_run"].hex]}),
-                    AssignmentRun(agent_id=agent.id, status="completed", trigger_payload={"file_ids": [str(ids["finished_run"])]}),
-                    FlowRun(flow_id=flow.id, trigger_type="manual", trigger_payload={"files": [{"file_id": str(ids["flow_run"])}]}),
+                    OrchestrationExecution(
+                        adapter="sub_agent", state="pending", payload={"file_ids": [str(ids["pending_task"])]}
+                    ),
+                    OrchestrationExecution(
+                        adapter="sub_agent", state="completed", payload={"file_ids": [str(ids["finished_execution"])]}
+                    ),
+                    AssignmentRun(
+                        agent_id=agent.id, status="delayed", trigger_payload={"file_ids": [ids["delayed_run"].hex]}
+                    ),
+                    AssignmentRun(
+                        agent_id=agent.id, status="completed", trigger_payload={"file_ids": [str(ids["finished_run"])]}
+                    ),
+                    FlowRun(
+                        flow_id=flow.id,
+                        trigger_type="manual",
+                        trigger_payload={"files": [{"file_id": str(ids["flow_run"])}]},
+                    ),
                     # Inside a longer run of hex characters, as an ILIKE would still find it.
                     PresentationVersion(
                         presentation_id=deck.id,
                         revision=1,
                         title="Deck",
                         source="agent",
-                        spec={"slides": [{"blocks": [{"type": "image", "file_id": str(ids["deck_revision"]).upper()}]}]},
+                        spec={
+                            "slides": [{"blocks": [{"type": "image", "file_id": str(ids["deck_revision"]).upper()}]}]
+                        },
                     ),
                     WorksetItem(workset_id=workset.id, title="doc", file_attachment_id=ids["workset_item"]),
                     Message(
@@ -220,7 +235,13 @@ async def test_deleting_an_entry_deletes_only_its_unused_uploads_and_every_holde
                             {"attachments": [{"filename": "a.pdf", "file_id": str(ids["steering_message"])}]}
                         ),
                     ),
-                    RunnerCommand(runner_id=runner.id, kind="screenshot", payload={}, status="completed", result_file_id=ids["runner_result"]),
+                    RunnerCommand(
+                        runner_id=runner.id,
+                        kind="screenshot",
+                        payload={},
+                        status="completed",
+                        result_file_id=ids["runner_result"],
+                    ),
                 ]
             )
             deck.spec = {"slides": [{"blocks": [{"type": "image", "file_id": f"ab{ids['deck'].hex}cd"}]}]}
@@ -354,7 +375,9 @@ async def test_the_candidate_rows_stay_locked_until_the_caller_commits():
                 await writer.execute(text("SET LOCAL lock_timeout = '300ms'"))
                 with pytest.raises(DBAPIError) as exc:
                     await writer.execute(
-                        update(FileAttachment).where(FileAttachment.id == file_id).values(conversation_id=conversation.id)
+                        update(FileAttachment)
+                        .where(FileAttachment.id == file_id)
+                        .values(conversation_id=conversation.id)
                     )
                 assert _sqlstate(exc.value) == "55P03"
                 await writer.rollback()
@@ -419,11 +442,16 @@ async def test_removing_an_entry_file_and_deleting_a_dataset_end_to_end(purged):
             assert len((await session.get(DatasetEntry, first.id)).file_ids) == 3
 
             # A file another entry of the SAME dataset lists survives removing it from one entry...
-            assert await datasets_api.remove_entry_file(str(second.id), str(shared_inside.id), user=admin, db=session) is None
+            assert (
+                await datasets_api.remove_entry_file(str(second.id), str(shared_inside.id), user=admin, db=session)
+                is None
+            )
             assert await _remaining(scratch, [shared_inside.id]) == {shared_inside.id}
 
             # ...and the whole dataset going takes the files only its entries listed.
             assert await datasets_api.delete_dataset(str(dataset.id), user=admin, db=session) is None
 
-        assert await _remaining(scratch, [own.id, shared_inside.id, shared_outside.id, removed.id]) == {shared_outside.id}
+        assert await _remaining(scratch, [own.id, shared_inside.id, shared_outside.id, removed.id]) == {
+            shared_outside.id
+        }
         assert sorted(purged) == sorted(f.s3_object_name for f in (removed, own, shared_inside))

@@ -31,32 +31,21 @@ import asyncio
 from unittest.mock import MagicMock
 
 import pytest
+from app.core import ann_index_builder, index_maintenance
+from app.models.embedding import ALLOWED_EMBEDDING_DIMENSIONS, Embedding
+from app.services.vector import (ANN_HALFVEC_DIMENSIONS, ANN_VECTOR_DIMENSIONS,
+                                 ann_cosine_distance)
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import DatabaseError
 from sqlalchemy.schema import CreateIndex
 
-from app.core import ann_index_builder, index_maintenance
-from app.models.embedding import ALLOWED_EMBEDDING_DIMENSIONS, Embedding
-from app.services.vector import (
-    ANN_HALFVEC_DIMENSIONS,
-    ANN_VECTOR_DIMENSIONS,
-    ann_cosine_distance,
-)
-
-_EXPECTED_INDEX_NAMES = {
-    f"ix_embeddings_embedding_hnsw_{dim}"
-    for dim in ALLOWED_EMBEDDING_DIMENSIONS
-}
+_EXPECTED_INDEX_NAMES = {f"ix_embeddings_embedding_hnsw_{dim}" for dim in ALLOWED_EMBEDDING_DIMENSIONS}
 
 _PG_DIALECT = postgresql.dialect()
 
 
 def _hnsw_model_indexes() -> dict[str, object]:
-    return {
-        ix.name: ix
-        for ix in Embedding.__table__.indexes
-        if ix.name in _EXPECTED_INDEX_NAMES
-    }
+    return {ix.name: ix for ix in Embedding.__table__.indexes if ix.name in _EXPECTED_INDEX_NAMES}
 
 
 # ---------------------------------------------------------------------------
@@ -72,8 +61,7 @@ def test_model_declares_one_hnsw_index_per_supported_dimension():
     installs (``create_all``) rely on."""
     declared = _hnsw_model_indexes()
     assert set(declared) == _EXPECTED_INDEX_NAMES, (
-        f"expected HNSW indexes {sorted(_EXPECTED_INDEX_NAMES)} declared on "
-        f"the Embedding model; got {sorted(declared)}"
+        f"expected HNSW indexes {sorted(_EXPECTED_INDEX_NAMES)} declared on the Embedding model; got {sorted(declared)}"
     )
     for ix in declared.values():
         assert ix.dialect_options["postgresql"]["using"] == "hnsw"
@@ -86,11 +74,7 @@ def test_model_hnsw_ddl_compiles_with_cast_opclass_and_predicate():
     index must go through ``halfvec``."""
     declared = _hnsw_model_indexes()
     for dim in ALLOWED_EMBEDDING_DIMENSIONS:
-        ddl = str(
-            CreateIndex(
-                declared[f"ix_embeddings_embedding_hnsw_{dim}"]
-            ).compile(dialect=_PG_DIALECT)
-        )
+        ddl = str(CreateIndex(declared[f"ix_embeddings_embedding_hnsw_{dim}"]).compile(dialect=_PG_DIALECT))
         assert "USING hnsw" in ddl, ddl
         assert f"WHERE embedding_dimensions = {dim}" in ddl, ddl
         if dim in ANN_HALFVEC_DIMENSIONS:
@@ -132,18 +116,16 @@ def test_reconciler_compiles_hnsw_ddl_to_idempotent_form():
 def test_hnsw_indexes_are_classified_as_deferred():
     """All four model HNSW indexes must be deferred; ordinary btree / GIN
     indexes must NOT be (they stay on the boot reconciler)."""
-    deferred_names = {
-        ix.name for ix in index_maintenance.deferred_model_indexes()
-    }
+    deferred_names = {ix.name for ix in index_maintenance.deferred_model_indexes()}
     assert deferred_names >= _EXPECTED_INDEX_NAMES
 
     by_name = {ix.name: ix for ix in Embedding.__table__.indexes}
-    assert not index_maintenance.is_deferred_index(
-        by_name["ix_embeddings_kb_dim"]
-    ), "plain btree indexes must stay on the boot reconciler"
-    assert not index_maintenance.is_deferred_index(
-        by_name["ix_embeddings_content_fts"]
-    ), "GIN indexes must stay on the boot reconciler"
+    assert not index_maintenance.is_deferred_index(by_name["ix_embeddings_kb_dim"]), (
+        "plain btree indexes must stay on the boot reconciler"
+    )
+    assert not index_maintenance.is_deferred_index(by_name["ix_embeddings_content_fts"]), (
+        "GIN indexes must stay on the boot reconciler"
+    )
 
 
 def test_boot_reconciler_never_builds_hnsw_indexes():
@@ -166,10 +148,7 @@ def test_boot_reconciler_never_builds_hnsw_indexes():
     index_maintenance.reconcile_model_indexes(conn)
     assert conn.ddl, "expected the reconciler to create the non-deferred indexes"
     hnsw_ddl = [s for s in conn.ddl if "hnsw" in s.lower()]
-    assert not hnsw_ddl, (
-        f"boot reconciler must never build HNSW indexes in the startup "
-        f"path; got {hnsw_ddl}"
-    )
+    assert not hnsw_ddl, f"boot reconciler must never build HNSW indexes in the startup path; got {hnsw_ddl}"
 
 
 # ---------------------------------------------------------------------------
@@ -251,9 +230,7 @@ def test_builder_skips_halfvec_index_when_type_unavailable():
     conn = _FakeBuilderConn(halfvec_available=False)
     created = ann_index_builder._build_ann_indexes_sync(conn)
     assert "ix_embeddings_embedding_hnsw_3072" not in created
-    assert set(created) == _EXPECTED_INDEX_NAMES - {
-        "ix_embeddings_embedding_hnsw_3072"
-    }
+    assert set(created) == _EXPECTED_INDEX_NAMES - {"ix_embeddings_embedding_hnsw_3072"}
 
 
 def test_builder_tolerates_duplicate_key_from_concurrent_build():
@@ -267,12 +244,7 @@ def test_builder_tolerates_duplicate_key_from_concurrent_build():
 
     name = "ix_embeddings_embedding_hnsw_768"
     conn = _FakeBuilderConn(
-        fail_with={
-            name: _DupError(
-                "duplicate key value violates unique constraint "
-                '"pg_class_relname_nsp_index"'
-            )
-        }
+        fail_with={name: _DupError('duplicate key value violates unique constraint "pg_class_relname_nsp_index"')}
     )
     created = ann_index_builder._build_ann_indexes_sync(conn)
     assert name not in created
@@ -295,14 +267,9 @@ def test_duplicate_index_error_detection():
     assert index_maintenance.is_duplicate_index_error(_SqlstateError())
     assert index_maintenance.is_duplicate_index_error(wrapped)
     assert index_maintenance.is_duplicate_index_error(
-        Exception(
-            'duplicate key value violates unique constraint '
-            '"pg_class_relname_nsp_index"'
-        )
+        Exception('duplicate key value violates unique constraint "pg_class_relname_nsp_index"')
     )
-    assert not index_maintenance.is_duplicate_index_error(
-        Exception("connection refused")
-    )
+    assert not index_maintenance.is_duplicate_index_error(Exception("connection refused"))
 
 
 def _fake_async_engine(
@@ -355,9 +322,7 @@ def _fake_async_engine(
         def __init__(self):
             self._autocommit = _AutocommitConn()
             self.sync_connection = MagicMock()
-            self.sync_connection.connection.dbapi_connection.driver_connection = (
-                driver
-            )
+            self.sync_connection.connection.dbapi_connection.driver_connection = driver
 
         async def execution_options(self, **_kwargs):
             return self._autocommit
@@ -377,9 +342,7 @@ def _fake_async_engine(
 
 @pytest.mark.asyncio
 async def test_try_build_once_locks_builds_and_releases():
-    engine, executed, run_sync_calls, driver = _fake_async_engine(
-        try_lock_results=[True], run_sync_result=["ix_x"]
-    )
+    engine, executed, run_sync_calls, driver = _fake_async_engine(try_lock_results=[True], run_sync_result=["ix_x"])
     done = await ann_index_builder._try_build_once(engine)
     assert done is True
     assert run_sync_calls, "the sync builder must run after the lock"
@@ -391,9 +354,9 @@ async def test_try_build_once_locks_builds_and_releases():
     assert "RESET statement_timeout" in joined
     assert "pg_advisory_unlock" in joined
     # Lock acquired BEFORE the timeout lift and the builds.
-    assert executed.index(
-        next(s for s in executed if "pg_try_advisory_lock" in s)
-    ) < executed.index(next(s for s in executed if "statement_timeout = 0" in s))
+    assert executed.index(next(s for s in executed if "pg_try_advisory_lock" in s)) < executed.index(
+        next(s for s in executed if "statement_timeout = 0" in s)
+    )
     # Graceful cleanup ran — the connection must NOT be terminated.
     driver.terminate.assert_not_called()
 
@@ -403,9 +366,7 @@ async def test_try_build_once_backs_off_when_lock_held_elsewhere():
     """When another instance (or an orphaned backend from a killed pod)
     holds the build lock, the attempt must return False WITHOUT building —
     this is what prevents the duplicate-build 23505 race."""
-    engine, executed, run_sync_calls, _driver = _fake_async_engine(
-        try_lock_results=[False]
-    )
+    engine, executed, run_sync_calls, _driver = _fake_async_engine(try_lock_results=[False])
     done = await ann_index_builder._try_build_once(engine)
     assert done is False
     assert not run_sync_calls
@@ -519,9 +480,7 @@ async def test_try_build_once_terminates_connection_when_only_cleanup_fails():
 async def test_build_ann_indexes_never_raises_on_failure(monkeypatch, caplog):
     """A failed background build must degrade (exact-scan search) — it must
     NEVER propagate and crash the app."""
-    engine, _, _, _driver = _fake_async_engine(
-        try_lock_results=[True], run_sync_raises=RuntimeError("build blew up")
-    )
+    engine, _, _, _driver = _fake_async_engine(try_lock_results=[True], run_sync_raises=RuntimeError("build blew up"))
     import app.core.database as db_module
 
     monkeypatch.setattr(db_module, "engine", engine)
@@ -565,15 +524,11 @@ def test_ann_cosine_distance_casts_vector_dimensions():
 
 def test_ann_cosine_distance_uses_halfvec_only_when_available():
     (dim,) = ANN_HALFVEC_DIMENSIONS
-    with_halfvec = _compiled(
-        ann_cosine_distance([0.1] * dim, dim, halfvec_ok=True)
-    )
+    with_halfvec = _compiled(ann_cosine_distance([0.1] * dim, dim, halfvec_ok=True))
     assert f"CAST(embeddings.embedding AS HALFVEC({dim}))" in with_halfvec
     # Without halfvec (pgvector < 0.7) the cast would error server-side, so
     # the expression must stay on the plain exact-scan path.
-    without_halfvec = _compiled(
-        ann_cosine_distance([0.1] * dim, dim, halfvec_ok=False)
-    )
+    without_halfvec = _compiled(ann_cosine_distance([0.1] * dim, dim, halfvec_ok=False))
     assert "HALFVEC" not in without_halfvec
     assert "CAST" not in without_halfvec
 
@@ -592,9 +547,7 @@ def test_supported_dimensions_stay_in_sync_with_model():
     offers) must exactly equal the ANN-indexed dimensions — adding a new
     supported dimension without its HNSW index would silently reintroduce
     seq-scan searches for that dimension."""
-    assert set(ALLOWED_EMBEDDING_DIMENSIONS) == set(ANN_VECTOR_DIMENSIONS) | set(
-        ANN_HALFVEC_DIMENSIONS
-    )
+    assert set(ALLOWED_EMBEDDING_DIMENSIONS) == set(ANN_VECTOR_DIMENSIONS) | set(ANN_HALFVEC_DIMENSIONS)
 
 
 # ---------------------------------------------------------------------------
@@ -648,11 +601,7 @@ def test_reconciler_skips_index_on_23505_catalog_duplicate(caplog):
     """
     import logging
 
-    ix = next(
-        ix
-        for ix in Embedding.__table__.indexes
-        if ix.name == "ix_embeddings_embedding_hnsw_768"
-    )
+    ix = next(ix for ix in Embedding.__table__.indexes if ix.name == "ix_embeddings_embedding_hnsw_768")
 
     # Simulate an existing names scan that does NOT include this index so the
     # reconciler tries to create it.
@@ -675,19 +624,13 @@ def test_reconciler_skips_index_on_23505_catalog_duplicate(caplog):
     # created by this reconciliation pass.
     assert created == []
     # A warning must be logged so operators can see the concurrent race.
-    assert any(
-        "concurrent-build duplicate" in r.getMessage() for r in caplog.records
-    )
+    assert any("concurrent-build duplicate" in r.getMessage() for r in caplog.records)
 
 
 def test_reconciler_propagates_non_23505_error():
     """``reconcile_indexes`` must still propagate non-catalog-race errors."""
 
-    ix = next(
-        ix
-        for ix in Embedding.__table__.indexes
-        if ix.name == "ix_embeddings_embedding_hnsw_768"
-    )
+    ix = next(ix for ix in Embedding.__table__.indexes if ix.name == "ix_embeddings_embedding_hnsw_768")
 
     mock_conn = MagicMock()
     generic_exc = DatabaseError("stmt", {}, Exception("disk full"))

@@ -12,7 +12,6 @@ import uuid
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-
 from app.agents.builtin_agents import BUILTIN_AGENTS, BUILTIN_ASSIGNMENTS
 from app.agents.seed import _sync_agent_fields, seed_builtin_assignments
 from app.models.agent import Agent
@@ -60,12 +59,9 @@ def test_sync_agent_fields_preserves_human_in_the_loop(operator_choice: bool):
         "not revert it"
     )
     assert agent.human_in_the_loop_prompt == "Ask me before anything irreversible.", (
-        "seed sync overwrote agents.human_in_the_loop_prompt — the custom "
-        "prompt is part of the same decision"
+        "seed sync overwrote agents.human_in_the_loop_prompt — the custom prompt is part of the same decision"
     )
-    assert agent.approve_tool_calls is operator_choice, (
-        "seed sync overwrote an administrator's audited approval choice"
-    )
+    assert agent.approve_tool_calls is operator_choice, "seed sync overwrote an administrator's audited approval choice"
     # Guard the guard: if the entry stopped being applied at all, the
     # assertions above would pass vacuously.
     assert agent.name == "Test built-in agent"
@@ -80,9 +76,7 @@ def test_no_builtin_agent_seed_entry_declares_human_in_the_loop():
     genuinely needs to ship ungated, wiring it up is a decision to make
     explicitly — not something to leave looking done.
     """
-    offenders = [
-        a["slug"] for a in BUILTIN_AGENTS if "human_in_the_loop" in a
-    ]
+    offenders = [a["slug"] for a in BUILTIN_AGENTS if "human_in_the_loop" in a]
     assert not offenders, (
         f"built-in agent seed entries declare human_in_the_loop: {offenders}. "
         "The sync ignores the key, so this has no effect — either wire it into "
@@ -152,9 +146,7 @@ async def test_seed_sync_preserves_assignment_human_in_the_loop(monkeypatch):
         "prompt": "Assess the discovery stage.",
         "enabled": True,
     }
-    monkeypatch.setattr(
-        "app.agents.seed.BUILTIN_ASSIGNMENTS", [seed_entry], raising=True
-    )
+    monkeypatch.setattr("app.agents.seed.BUILTIN_ASSIGNMENTS", [seed_entry], raising=True)
 
     db = AsyncMock()
     db.execute = AsyncMock(
@@ -183,11 +175,7 @@ async def test_seed_sync_preserves_assignment_human_in_the_loop(monkeypatch):
 
 def test_no_builtin_assignment_seed_entry_declares_human_in_the_loop():
     """Same silent no-op as the agent case, on the assignment field list."""
-    offenders = [
-        f"{a['agent_slug']}/{a['name']}"
-        for a in BUILTIN_ASSIGNMENTS
-        if "human_in_the_loop" in a
-    ]
+    offenders = [f"{a['agent_slug']}/{a['name']}" for a in BUILTIN_ASSIGNMENTS if "human_in_the_loop" in a]
     assert not offenders, (
         f"built-in assignment seed entries declare human_in_the_loop: "
         f"{offenders}. The sync ignores the key, so this has no effect — "

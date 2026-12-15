@@ -19,8 +19,10 @@ from app.llm.base import ChatMessage
 from app.services.sandbox_workspace import landed
 from app.services.sandbox_workspace.manifest import Limits
 from app.services.sandbox_workspace.session import WorkspaceSession
-from app.services.sandbox_workspace.store import MemoryWorkspaceStore, WorkspaceScope
-from app.services.turn_checkpoint import ResumedWork, in_flight_calls, resume_note
+from app.services.sandbox_workspace.store import (MemoryWorkspaceStore,
+                                                  WorkspaceScope)
+from app.services.turn_checkpoint import (ResumedWork, in_flight_calls,
+                                          resume_note)
 from app.tools.agent_loop import run_agent_loop
 from app.tools.base import ToolDefinition, ToolResult
 from tests.test_turn_resume_in_flight_repeat import _round, _Script

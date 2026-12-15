@@ -18,7 +18,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
 import pytest
-
 from app.services import web_fetch
 from app.services.browser_profiles import browser
 from app.services.browser_profiles.browser import TargetPolicy

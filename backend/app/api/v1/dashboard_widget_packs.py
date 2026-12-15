@@ -28,10 +28,6 @@ from __future__ import annotations
 import json
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile, status
-from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import get_current_user
 from app.api.v1.helpers import parse_path_id
 from app.core.database import get_db
@@ -39,20 +35,23 @@ from app.core.feature_flags import require_feature_or_404
 from app.models.user import User
 from app.services.audit import log_audit
 from app.services.custom_dashboard_spec import DashboardSpecError
-from app.services.custom_dashboards import DashboardRevisionConflictError, load_dashboard_for, serialize_dashboard
+from app.services.custom_dashboards import (DashboardRevisionConflictError,
+                                            load_dashboard_for,
+                                            serialize_dashboard)
 from app.services.dashboard_interop import MAX_FILE_BYTES
-from app.services.dashboard_widget_packs import (
-    MAX_PACK_DESCRIPTION,
-    MAX_PACK_NAME,
-    PackError,
-    import_pack,
-    insert_pack_widgets,
-    list_visible_packs,
-    load_pack_for,
-    pack_from_dashboard,
-    serialize_pack,
-)
+from app.services.dashboard_widget_packs import (MAX_PACK_DESCRIPTION,
+                                                 MAX_PACK_NAME, PackError,
+                                                 import_pack,
+                                                 insert_pack_widgets,
+                                                 list_visible_packs,
+                                                 load_pack_for,
+                                                 pack_from_dashboard,
+                                                 serialize_pack)
 from app.services.share_principals import SharingChange
+from fastapi import (APIRouter, Depends, File, Form, HTTPException, Query,
+                     Request, Response, UploadFile, status)
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.ext.asyncio import AsyncSession
 
 #: 404 while the Dashboard Studio is off: these routes are the studio's.
 _require_studio = require_feature_or_404("DASHBOARD_STUDIO")
@@ -104,7 +103,9 @@ async def _pack(db: AsyncSession, user: User, pack_id: str, *, need: Literal["re
     if need == "manage" and not found[1]:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="A built-in pack is not changed: duplicate it" if "builtin" in (found[0].tags or []) else "You can use this pack but not change it",
+            detail="A built-in pack is not changed: duplicate it"
+            if "builtin" in (found[0].tags or [])
+            else "You can use this pack but not change it",
         )
     return found
 
@@ -124,7 +125,8 @@ async def list_widget_packs(
 @router.get("/integrations")
 async def list_pack_integrations(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     """The integrations the caller can bind a pack's widgets to, and the XTM Hubs they can share on."""
-    from app.services.platform_access import RESOLVABLE_PROVIDERS, visible_platform_integrations
+    from app.services.platform_access import (RESOLVABLE_PROVIDERS,
+                                              visible_platform_integrations)
 
     rows = await visible_platform_integrations(db, user.id, providers=RESOLVABLE_PROVIDERS)
     return [{"id": str(row.id), "provider": row.provider, "name": row.name} for row in rows]
@@ -176,7 +178,12 @@ async def save_dashboard_as_pack(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Dashboard not found")
     try:
         pack = await pack_from_dashboard(
-            db, user_id=user.id, dashboard=found[0], name=body.name, description=body.description, widget_ids=body.widget_ids
+            db,
+            user_id=user.id,
+            dashboard=found[0],
+            name=body.name,
+            description=body.description,
+            widget_ids=body.widget_ids,
         )
     except PackError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from None

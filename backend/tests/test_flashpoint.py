@@ -18,13 +18,10 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.integrations.providers import flashpoint as fp
-from app.integrations.providers.flashpoint import (
-    build_flashpoint_headers,
-    build_tools,
-    flashpoint_api_base,
-)
+from app.integrations.providers.flashpoint import (build_flashpoint_headers,
+                                                   build_tools,
+                                                   flashpoint_api_base)
 from app.tools.base import CallableToolExecutor, ToolCall
 
 _TOKEN = "https://api.flashpoint.io||fp-api-token-123"
@@ -77,9 +74,7 @@ def test_catalog_dummy_token_yields_all_tools():
     """
     from app.api.v1.integration_catalog import build_dummy_token
 
-    tools = build_tools(
-        token=build_dummy_token("flashpoint"), executor=CallableToolExecutor()
-    )
+    tools = build_tools(token=build_dummy_token("flashpoint"), executor=CallableToolExecutor())
     assert len(tools) == _EXPECTED_TOOL_COUNT
 
 
@@ -232,9 +227,7 @@ async def test_related_reports(monkeypatch):
     )
     assert not result.is_error
     assert "Related One" in result.content
-    assert recorder.calls[0]["url"].endswith(
-        "/finished-intelligence/v1/reports/rep-2/related"
-    )
+    assert recorder.calls[0]["url"].endswith("/finished-intelligence/v1/reports/rep-2/related")
 
 
 # ---------------------------------------------------------------------------
@@ -313,9 +306,7 @@ async def test_lookup_ioc_known_and_unknown(monkeypatch):
                     "value": "1.2.3.4",
                     "score": {"value": "suspicious"},
                     "malware_description": "Used by Redline stealer C2.",
-                    "relationships": {
-                        "iocs": [{"id": "ind-3", "type": "domain", "value": "c2.example.com"}]
-                    },
+                    "relationships": {"iocs": [{"id": "ind-3", "type": "domain", "value": "c2.example.com"}]},
                 }
             ]
         }
@@ -554,9 +545,7 @@ async def test_list_alerts_maps_sources_and_extracts_cursor(monkeypatch):
                     },
                 }
             ],
-            "pagination": {
-                "next": "https://api.flashpoint.io/alert-management/v1/notifications?cursor=abc123&size=20"
-            },
+            "pagination": {"next": "https://api.flashpoint.io/alert-management/v1/notifications?cursor=abc123&size=20"},
         }
 
     executor, recorder = _build(monkeypatch, router)
@@ -707,9 +696,7 @@ async def test_lookup_cve_forwards_ids(monkeypatch):
 @pytest.mark.asyncio
 async def test_lookup_cve_requires_ids(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: {})
-    result = await executor.execute_tool(
-        ToolCall(id="c21", name="lookup_flashpoint_cve", arguments={"cve_ids": " , "})
-    )
+    result = await executor.execute_tool(ToolCall(id="c21", name="lookup_flashpoint_cve", arguments={"cve_ids": " , "}))
     assert "cve_ids is required" in result.content.lower()
     assert recorder.calls == []
 
@@ -745,9 +732,7 @@ async def test_affected_components_routes_by_type(monkeypatch):
     # naive rstrip("s") singularization would produce.
     assert "library components" in result.content
     assert "librarie" not in result.content.replace("library components", "")
-    assert recorder.calls[0]["url"].endswith(
-        "/vulnerability-intelligence/v1/vulnerabilities/351481/libraries"
-    )
+    assert recorder.calls[0]["url"].endswith("/vulnerability-intelligence/v1/vulnerabilities/351481/libraries")
 
     result = await executor.execute_tool(
         ToolCall(
@@ -803,9 +788,7 @@ async def test_path_segments_are_percent_encoded(monkeypatch):
             arguments={"report_id": "rep/../../admin"},
         )
     )
-    assert recorder.calls[0]["url"].endswith(
-        "/finished-intelligence/v1/reports/rep%2F..%2F..%2Fadmin"
-    )
+    assert recorder.calls[0]["url"].endswith("/finished-intelligence/v1/reports/rep%2F..%2F..%2Fadmin")
 
     recorder.calls.clear()
     await executor.execute_tool(
@@ -815,9 +798,7 @@ async def test_path_segments_are_percent_encoded(monkeypatch):
             arguments={"indicator_id": "ind/1?x=1"},
         )
     )
-    assert recorder.calls[0]["url"].endswith(
-        "/technical-intelligence/v2/indicators/ind%2F1%3Fx%3D1"
-    )
+    assert recorder.calls[0]["url"].endswith("/technical-intelligence/v2/indicators/ind%2F1%3Fx%3D1")
 
     recorder.calls.clear()
     await executor.execute_tool(
@@ -827,9 +808,7 @@ async def test_path_segments_are_percent_encoded(monkeypatch):
             arguments={"document_id": "doc/../secret"},
         )
     )
-    assert recorder.calls[0]["url"].endswith(
-        "/sources/v2/communities/doc%2F..%2Fsecret"
-    )
+    assert recorder.calls[0]["url"].endswith("/sources/v2/communities/doc%2F..%2Fsecret")
 
 
 @pytest.mark.asyncio

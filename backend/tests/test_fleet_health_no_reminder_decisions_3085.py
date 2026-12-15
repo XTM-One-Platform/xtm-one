@@ -14,11 +14,11 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import fleet_health_signals as signals
 from app.services import platform_events, work_item_past_due
 from app.services.integration_event_filters import _value_matches
-from app.services.work_item_past_due import PAST_DUE_EVENT, PAST_DUE_MARK_KEY, past_due_data
+from app.services.work_item_past_due import (PAST_DUE_EVENT, PAST_DUE_MARK_KEY,
+                                             past_due_data)
 
 _NOW = datetime(2026, 11, 29, 18, 0, tzinfo=UTC)
 
@@ -155,7 +155,8 @@ async def test_a_plain_item_past_due_sends_no_reminder(monkeypatch):
 
 
 def test_the_overdue_listener_leaves_decisions_out():
-    from app.services.fleets import fleet_past_due_prompt, fleet_past_due_trigger
+    from app.services.fleets import (fleet_past_due_prompt,
+                                     fleet_past_due_trigger)
 
     trigger = fleet_past_due_trigger()
     assert platform_events.trigger_config_error("platform_event", trigger) is None
@@ -167,7 +168,9 @@ def test_the_overdue_listener_leaves_decisions_out():
 
 @pytest.mark.asyncio
 async def test_an_existing_listener_takes_the_decision_filter_on_upgrade():
-    from app.services.fleets import FLEET_PAST_DUE_NAME, ensure_fleet_past_due_listener, fleet_past_due_trigger
+    from app.services.fleets import (FLEET_PAST_DUE_NAME,
+                                     ensure_fleet_past_due_listener,
+                                     fleet_past_due_trigger)
 
     old = SimpleNamespace(
         name=FLEET_PAST_DUE_NAME,

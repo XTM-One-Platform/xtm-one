@@ -15,12 +15,9 @@ import json
 from typing import Any
 
 import pytest
-
 from app.integrations.providers.openaev import build_tools
-from app.integrations.providers.openaev._common import (
-    inject_targets_line,
-    mirror_content_targets,
-)
+from app.integrations.providers.openaev._common import (inject_targets_line,
+                                                        mirror_content_targets)
 from app.integrations.providers.openaev.autonomous import _build_inject
 from app.tools.base import CallableToolExecutor, ToolCall
 

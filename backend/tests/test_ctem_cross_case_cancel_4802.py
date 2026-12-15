@@ -14,11 +14,10 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-from sqlalchemy.dialects import postgresql
-
 from app.models.work_item import WorkItem
 from app.services import ctem_case_delete as case_delete
 from app.services import ctem_cross_case_cancel_repair as repair
+from sqlalchemy.dialects import postgresql
 
 NOW = datetime(2026, 12, 11, 6, 0, tzinfo=UTC)
 ASSET = "5d6c1e2a-0b3f-4c8d-9e7a-1f2b3c4d5e6f"
@@ -241,11 +240,10 @@ async def test_a_validating_case_without_a_retest_item_is_raised() -> None:
 
 
 def _retest_less_sql(cutoff: datetime) -> tuple[str, dict[str, Any]]:
-    from sqlalchemy import String
-    from sqlalchemy import cast as sql_cast
-
     from app.models.ctem_case import CtemCase
     from app.services import ctem_case_stall as stall
+    from sqlalchemy import String
+    from sqlalchemy import cast as sql_cast
 
     clause = stall._validating_without_retest(sql_cast(CtemCase.id, String), cutoff)
     dialect: Any = cast(Any, postgresql).dialect()

@@ -20,21 +20,13 @@ import functools
 import os
 
 import pytest
-from PIL import Image, ImageDraw
-
 from app.services.video_studio import compositor_page, insert_checks
 from app.services.video_studio.render_checks import FAIL, INSERT_MISSING
-from tests.video_studio_insert_fixture import (
-    FPS,
-    GROUNDS,
-    PresenceRender,
-    booth,
-    clip_document,
-    key_of,
-    text_ui,
-    tiled_booth,
-    transition_layers,
-)
+from PIL import Image, ImageDraw
+from tests.video_studio_insert_fixture import (FPS, GROUNDS, PresenceRender,
+                                               booth, clip_document, key_of,
+                                               text_ui, tiled_booth,
+                                               transition_layers)
 
 COMING, LEAVING = key_of("b"), key_of("a")
 #: Scene ``a`` showing a UI of long lines, unlike the short labels of scene ``b``'s: a quad read on the wrong scene is
@@ -74,7 +66,9 @@ def _judged(render_: PresenceRender, gate: insert_checks.PresenceGate, window: s
 
 
 @functools.cache
-def _present(scenes: tuple, fades: float = 0.0, other: bool = True) -> tuple[PresenceRender, insert_checks.PresenceGate, insert_checks.Presence]:
+def _present(
+    scenes: tuple, fades: float = 0.0, other: bool = True
+) -> tuple[PresenceRender, insert_checks.PresenceGate, insert_checks.Presence]:
     render_ = PresenceRender(_document(scenes, fades=fades), pictures=OTHER if other else None)
     gate = render_.gate()
     return render_, gate, gate.result()
@@ -131,7 +125,9 @@ def test_the_insert_entering_with_its_source_removed_inside_the_transition_is_mi
     removed = _judged(render_, gate, f"{kind} in")
     result = PresenceRender(_document(_two(kind)), pictures=OTHER, removed=set(removed)).gate().result()
     finding = _missing(result)
-    assert finding.data["why"] == "flat" and finding.data["frame"] == removed[0] and finding.data["frames"] == len(removed)
+    assert (
+        finding.data["why"] == "flat" and finding.data["frame"] == removed[0] and finding.data["frames"] == len(removed)
+    )
     assert f"inside the {kind} in: flat against the frame around it" in finding.message
     assert result.by_key[LEAVING]["missing"] == 0
 
@@ -150,7 +146,8 @@ def test_a_wipe_shows_the_scene_coming_in_where_its_edge_has_passed():
 def _wiped_spec() -> tuple[dict, str]:
     """A statement wiped in over another, a screen insert on the middle half of its frame."""
     from app.services.video_studio import themes, timeline
-    from app.services.video_studio.spec import parse_video_spec, validate_video_spec
+    from app.services.video_studio.spec import (parse_video_spec,
+                                                validate_video_spec)
 
     insert = {
         "type": "screen_insert",
@@ -188,11 +185,10 @@ def _wiped_spec() -> tuple[dict, str]:
 
 @pytest.mark.chromium
 async def test_in_a_real_chromium_insert_rects_shows_a_wiped_in_insert_as_far_as_the_edge_has_passed():
-    from playwright.async_api import async_playwright
-
     from app.services.builtin_tools.html_render import font_face_css
     from app.services.headless_render import RENDER_CHROMIUM_ARGS
     from app.services.video_studio.compositor_page import ORIGIN, page_html
+    from playwright.async_api import async_playwright
 
     document, key = _wiped_spec()
     scene = document["scenes"][1]
@@ -216,7 +212,9 @@ async def test_in_a_real_chromium_insert_rects_shows_a_wiped_in_insert_as_far_as
         async with async_playwright() as pw:
             browser = await pw.chromium.launch(headless=True, args=list(RENDER_CHROMIUM_ARGS))
             try:
-                context = await browser.new_context(viewport={"width": int(document["width"]), "height": int(document["height"])})
+                context = await browser.new_context(
+                    viewport={"width": int(document["width"]), "height": int(document["height"])}
+                )
                 await context.route("**/*", handle)
                 page = await context.new_page()
                 await page.goto(index, wait_until="load")
@@ -313,9 +311,17 @@ def test_another_picture_on_a_high_contrast_insert_inside_a_blur_is_its_source_a
     probe = PresenceRender(_document(_two("blur", 0.55)), pictures=CONTRAST)
     gate = probe.gate()
     removed = _judged(probe, gate, "blur in")
-    result = PresenceRender(_document(_two("blur", 0.55)), pictures=CONTRAST, removed=set(removed), instead=_bars()).gate().result()
+    result = (
+        PresenceRender(_document(_two("blur", 0.55)), pictures=CONTRAST, removed=set(removed), instead=_bars())
+        .gate()
+        .result()
+    )
     finding = _missing(result)
-    assert finding.data["why"] == "absent" and finding.data["frame"] == removed[0] and finding.data["frames"] == len(removed)
+    assert (
+        finding.data["why"] == "absent"
+        and finding.data["frame"] == removed[0]
+        and finding.data["frames"] == len(removed)
+    )
     assert "its source is not on its quad" in finding.message
 
 
@@ -333,5 +339,7 @@ def test_a_zoom_that_blurs_a_noisy_wall_strongly_with_the_source_removed_is_miss
     assert transition_layers("zoom", p)[1].blur >= 8.0
     result = PresenceRender(_document(STRONG), wall=booth, removed=set(removed)).gate().result()
     finding = _missing(result)
-    assert finding.data["why"] == "flat" and finding.data["frame"] == removed[0] and finding.data["frames"] == len(removed)
+    assert (
+        finding.data["why"] == "flat" and finding.data["frame"] == removed[0] and finding.data["frames"] == len(removed)
+    )
     assert "inside the zoom in: flat against the frame around it" in finding.message

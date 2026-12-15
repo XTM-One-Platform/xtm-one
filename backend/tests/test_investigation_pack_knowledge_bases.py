@@ -15,18 +15,13 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import pytest
-
 from app.models.investigation import DETAIL_CODE_PARAMS
 from app.services import investigation_packs as packs
-from app.services.investigation_packs import (
-    VIGINUM_DOCTRINE,
-    KnowledgeBaseSelector,
-    SourceDefinition,
-    SourcePack,
-    disinfo_infrastructure_pack,
-    plan_for,
-    with_knowledge_bases,
-)
+from app.services.investigation_packs import (VIGINUM_DOCTRINE,
+                                              KnowledgeBaseSelector,
+                                              SourceDefinition, SourcePack,
+                                              disinfo_infrastructure_pack,
+                                              plan_for, with_knowledge_bases)
 
 KB = "11111111-1111-1111-1111-111111111111"
 OTHER_KB = "22222222-2222-2222-2222-222222222222"
@@ -371,7 +366,8 @@ async def test_a_corpus_checked_against_the_caller_is_searched_by_its_id(monkeyp
 async def test_a_built_in_pack_that_declares_corpora_is_resolved_for_the_caller(monkeypatch):
     """The all-built-ins shortcut skips the session; it must not skip this."""
     from app.services import investigation_pack_resolver as resolver
-    from app.services.investigation_orchestrator import DeepInvestigationOrchestrator
+    from app.services.investigation_orchestrator import \
+        DeepInvestigationOrchestrator
 
     declaring = _pack(KnowledgeBaseSelector(slug="doctrine"))
     monkeypatch.setitem(packs.BUILTIN_PACKS, declaring.slug, declaring)
@@ -397,7 +393,8 @@ async def test_a_built_in_pack_that_declares_corpora_is_resolved_for_the_caller(
 async def test_a_recommended_pack_that_declares_corpora_is_resolved_too(monkeypatch):
     from app.services import investigation_orchestrator as orch_mod
     from app.services import investigation_pack_resolver as resolver
-    from app.services.investigation_orchestrator import DeepInvestigationOrchestrator
+    from app.services.investigation_orchestrator import \
+        DeepInvestigationOrchestrator
 
     declaring = _pack(KnowledgeBaseSelector(slug="doctrine"))
     monkeypatch.setattr(orch_mod, "recommend_packs", lambda _t: [declaring])

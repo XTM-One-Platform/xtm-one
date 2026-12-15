@@ -32,27 +32,21 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock
 
+import app.models  # noqa: F401 - every model, for ALL_TABLES
 import pytest
 import redis.asyncio as redis_asyncio
-from sqlalchemy import select, text
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
-import app.models  # noqa: F401 - every model, for ALL_TABLES
 from app.core import config
 from app.models.quota import QuotaGlobalUsage, QuotaUsage
 from app.models.user import User
 from app.services import quota
-from app.services.quota import (
-    QuotaExceededError,
-    _current_period_key,
-    _global_usage_key,
-    _usage_key,
-    check_agentic_quota,
-    flush_quota_usage,
-    get_platform_quota_monitoring,
-    increment_agentic_usage,
-    reset_user_quota_usage,
-)
+from app.services.quota import (QuotaExceededError, _current_period_key,
+                                _global_usage_key, _usage_key,
+                                check_agentic_quota, flush_quota_usage,
+                                get_platform_quota_monitoring,
+                                increment_agentic_usage,
+                                reset_user_quota_usage)
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.frozen_clock import FROZEN_NOW
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.test_quota_global_durability import _Redis
@@ -157,8 +151,10 @@ async def test_a_flush_then_a_wipe_leaves_every_license_ceiling_where_it_was(mon
         # The only ``quota_usage`` rows are the user's own.
         async with session_factory() as check:
             owners = (
-                await check.execute(select(QuotaUsage.user_id).where(QuotaUsage.usage_type == "agentic"))
-            ).scalars().all()
+                (await check.execute(select(QuotaUsage.user_id).where(QuotaUsage.usage_type == "agentic")))
+                .scalars()
+                .all()
+            )
         assert owners == [user.id]
 
 

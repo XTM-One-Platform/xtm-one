@@ -41,9 +41,8 @@ import logging
 import uuid
 from typing import Any
 
-from sqlalchemy import and_, select
-
 from app.core.utils import safe_uuid
+from sqlalchemy import and_, select
 
 logger = logging.getLogger(__name__)
 

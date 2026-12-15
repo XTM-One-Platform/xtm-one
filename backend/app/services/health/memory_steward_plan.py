@@ -30,10 +30,12 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 import numpy as np
-
-from app.services.health.memory_history import normalized_text, operation_fingerprint, text_digest
+from app.services.health.memory_history import (normalized_text,
+                                                operation_fingerprint,
+                                                text_digest)
 from app.services.structured_output import extract_json_text
-from app.services.user_memory_entries import PERISHABLE_TTL_SECONDS, bullet_lines
+from app.services.user_memory_entries import (PERISHABLE_TTL_SECONDS,
+                                              bullet_lines)
 
 #: Summary versions an observation must survive to be promoted.
 PROMOTION_SEEN = 3
@@ -80,8 +82,6 @@ def _newest(candidates: Iterable[Candidate]) -> Candidate:
     return max(candidates, key=lambda c: (c.created_at, str(c.id)))
 
 
-
-
 def parse_verdict(raw: str, size: int) -> Verdict:
     """The model's answer, kept to what is well formed: 1-based numbers in
     range, groups of distinct entries. Anything else is dropped."""
@@ -117,9 +117,7 @@ def parse_verdict(raw: str, size: int) -> Verdict:
     return Verdict(
         duplicates=tuple(groups("duplicates")),
         contradictions=tuple((g[0], g[1]) for g in groups("contradictions", exact=2)),
-        time_bound=tuple(
-            sorted({i for i in (index(v) for v in time_bound) if i is not None})
-        )
+        time_bound=tuple(sorted({i for i in (index(v) for v in time_bound) if i is not None}))
         if isinstance(time_bound, list)
         else (),
     )

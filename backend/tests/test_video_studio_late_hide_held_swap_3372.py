@@ -12,10 +12,10 @@ is still motion.
 from __future__ import annotations
 
 import numpy as np
-from PIL import Image
-
-from app.services.video_studio import capture, scroll_pacing, take_script, transition_pacing
+from app.services.video_studio import (capture, scroll_pacing, take_script,
+                                       transition_pacing)
 from app.services.video_studio.spec import TakeScript
+from PIL import Image
 
 VIEW = (640, 360)
 

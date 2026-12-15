@@ -21,10 +21,9 @@ import uuid
 import zipfile
 from types import SimpleNamespace
 
+import app.services.work_item_files as wi_files
 import httpx
 import pytest
-
-import app.services.work_item_files as wi_files
 from app.llm.base import FileRef
 from app.services import code_interpreter
 from app.services.builtin_tools.media import build_code_interpreter_tool
@@ -33,18 +32,12 @@ from app.services.sandbox_workspace import session as session_module
 from app.services.sandbox_workspace.local import BlobCache
 from app.services.sandbox_workspace.manifest import Limits
 from app.services.sandbox_workspace.session import WorkspaceSession
-from app.services.sandbox_workspace.store import MemoryWorkspaceStore, WorkspaceScope
-from app.tools.base import (
-    WORKSPACE_FILE_ARGUMENT,
-    WORKSPACE_PATH_ARGUMENT,
-    CallableToolExecutor,
-    CompositeToolExecutor,
-    FileContext,
-    ToolCall,
-    ToolDefinition,
-    ToolResult,
-    offering_tools,
-)
+from app.services.sandbox_workspace.store import (MemoryWorkspaceStore,
+                                                  WorkspaceScope)
+from app.tools.base import (WORKSPACE_FILE_ARGUMENT, WORKSPACE_PATH_ARGUMENT,
+                            CallableToolExecutor, CompositeToolExecutor,
+                            FileContext, ToolCall, ToolDefinition, ToolResult,
+                            offering_tools)
 
 MB = 1024 * 1024
 #: A fixture credential that must never land on disk.
@@ -110,7 +103,13 @@ async def test_an_ingest_tool_is_offered_to_workspace_path_only_with_a_workspace
     assert WORKSPACE_PATH_ARGUMENT not in plain.all_tools[0].input_schema["properties"]
     # Only declared tools gain it.
     assert WORKSPACE_PATH_ARGUMENT not in with_ws["sandbox_list_files"].input_schema["properties"]
-    assert {"sandbox_put_file", "sandbox_get_file", "sandbox_list_files", "sandbox_remove_files", "materialize_repository"} <= set(with_ws)
+    assert {
+        "sandbox_put_file",
+        "sandbox_get_file",
+        "sandbox_list_files",
+        "sandbox_remove_files",
+        "materialize_repository",
+    } <= set(with_ws)
 
 
 def test_the_code_interpreter_description_teaches_the_workspace():
@@ -169,15 +168,30 @@ async def test_a_downloaded_file_goes_to_the_workspace_not_to_a_conversation_fil
         raise AssertionError("bound for the workspace: not stored as a conversation file")
 
     async def download_thing(name: str) -> ToolResult:
-        return await deliver_file(data=b"\x00binary", filename=name, content_type="application/octet-stream", source="Fixture", persist_file_fn=_never)
+        return await deliver_file(
+            data=b"\x00binary",
+            filename=name,
+            content_type="application/octet-stream",
+            source="Fixture",
+            persist_file_fn=_never,
+        )
 
     executor.register("download_thing", download_thing)
     composite.add_tools(
-        [ToolDefinition(name="download_thing", description="d", input_schema={"type": "object", "properties": {}}, workspace_ingest=True)],
+        [
+            ToolDefinition(
+                name="download_thing",
+                description="d",
+                input_schema={"type": "object", "properties": {}},
+                workspace_ingest=True,
+            )
+        ],
         executor,
     )
     result = await composite.execute_tool(
-        ToolCall(id="c1", name="download_thing", arguments={"name": "blob.bin", WORKSPACE_PATH_ARGUMENT: "data/blob.bin"})
+        ToolCall(
+            id="c1", name="download_thing", arguments={"name": "blob.bin", WORKSPACE_PATH_ARGUMENT: "data/blob.bin"}
+        )
     )
     assert not result.is_error, result.content
     assert await _workspace_bytes(store, conversation, "data/blob.bin") == b"\x00binary"
@@ -268,7 +282,11 @@ async def test_read_file_content_writes_the_file_itself(store):
     composite.file_context.add(ref)
     composite.set_file_context(composite.file_context)
     result = await composite.execute_tool(
-        ToolCall(id="c1", name="read_file_content", arguments={"file_id": ref.file_id, WORKSPACE_PATH_ARGUMENT: "in/data.csv"})
+        ToolCall(
+            id="c1",
+            name="read_file_content",
+            arguments={"file_id": ref.file_id, WORKSPACE_PATH_ARGUMENT: "in/data.csv"},
+        )
     )
     assert not result.is_error, result.content
     assert await _workspace_bytes(store, conversation, "in/data.csv") == b"a,b\n1,2\n"
@@ -284,7 +302,13 @@ async def test_get_github_file_writes_the_raw_bytes_not_the_rendering(store, mon
 
     async def _request(client, method, url, provider, action, **kwargs):
         assert kwargs["headers"]["Authorization"] == f"Bearer {TOKEN}"
-        meta = {"type": "file", "size": len(raw), "encoding": "base64", "content": base64.b64encode(raw).decode(), "html_url": "h"}
+        meta = {
+            "type": "file",
+            "size": len(raw),
+            "encoding": "base64",
+            "content": base64.b64encode(raw).decode(),
+            "html_url": "h",
+        }
         return SimpleNamespace(status_code=200, json=lambda: meta), None
 
     monkeypatch.setattr(contents, "_resolve_branch", _branch)
@@ -296,7 +320,11 @@ async def test_get_github_file_writes_the_raw_bytes_not_the_rendering(store, mon
     composite.add_tools(definitions, gh)
     assert next(d for d in definitions if d.name == "get_github_file").workspace_ingest
     result = await composite.execute_tool(
-        ToolCall(id="c1", name="get_github_file", arguments={"repo": "acme/repo", "path": "README.md", WORKSPACE_PATH_ARGUMENT: "repo/README.md"})
+        ToolCall(
+            id="c1",
+            name="get_github_file",
+            arguments={"repo": "acme/repo", "path": "README.md", WORKSPACE_PATH_ARGUMENT: "repo/README.md"},
+        )
     )
     assert not result.is_error, result.content
     assert await _workspace_bytes(store, conversation, "repo/README.md") == raw
@@ -328,10 +356,16 @@ async def test_a_failed_call_writes_nothing(store):
 
     executor.register("broken", broken)
     composite.add_tools(
-        [ToolDefinition(name="broken", description="b", input_schema={"type": "object", "properties": {}}, workspace_ingest=True)],
+        [
+            ToolDefinition(
+                name="broken", description="b", input_schema={"type": "object", "properties": {}}, workspace_ingest=True
+            )
+        ],
         executor,
     )
-    result = await composite.execute_tool(ToolCall(id="c1", name="broken", arguments={"url": "u", WORKSPACE_PATH_ARGUMENT: "a.txt"}))
+    result = await composite.execute_tool(
+        ToolCall(id="c1", name="broken", arguments={"url": "u", WORKSPACE_PATH_ARGUMENT: "a.txt"})
+    )
     assert result.is_error and result.content == "Error: upstream 500"
     assert store.records == {} or all(not files for files in store.files.values())
 
@@ -341,7 +375,9 @@ async def test_a_write_past_the_quota_returns_neither_the_content_nor_a_file(sto
     composite, executor = _composite(conversation, user)
     executor.session._limits = Limits(quota_bytes=10, max_files=10)
     composite.add_tools(*_text_tool("y" * 100, []))
-    result = await composite.execute_tool(ToolCall(id="c1", name="fetch_text", arguments={"url": "u", WORKSPACE_PATH_ARGUMENT: "big.txt"}))
+    result = await composite.execute_tool(
+        ToolCall(id="c1", name="fetch_text", arguments={"url": "u", WORKSPACE_PATH_ARGUMENT: "big.txt"})
+    )
     assert result.is_error and "Workspace quota exceeded" in result.content
     assert "y" * 100 not in result.content
 
@@ -354,7 +390,9 @@ async def test_put_list_get_and_remove(store):
     composite, _ = _composite(conversation, user)
     ref = FileRef.from_bytes(data=b"hello", filename="hello.txt", content_type="text/plain")
     composite.file_context.add(ref)
-    put = await composite.execute_tool(ToolCall(id="1", name="sandbox_put_file", arguments={"file_id": ref.file_id, "path": "in/hello.txt"}))
+    put = await composite.execute_tool(
+        ToolCall(id="1", name="sandbox_put_file", arguments={"file_id": ref.file_id, "path": "in/hello.txt"})
+    )
     assert "Wrote hello.txt to workspace/in/hello.txt (5 B" in put.content
     listed = await composite.execute_tool(ToolCall(id="2", name="sandbox_list_files", arguments={}))
     assert "- workspace/in/hello.txt (5 B" in listed.content
@@ -616,17 +654,26 @@ async def test_render_html_to_image_renders_a_workspace_file_in_one_call(store, 
     monkeypatch.setattr("app.services.image_summary.format_visual_summary", lambda _s: "Visual summary: -")
 
     composite, executor = _composite(uuid.uuid4(), uuid.uuid4())
-    defs, render_executor = html_render.build_render_html_tool(db=object(), user_id=str(uuid.uuid4()), conversation_id="c")
+    defs, render_executor = html_render.build_render_html_tool(
+        db=object(), user_id=str(uuid.uuid4()), conversation_id="c"
+    )
     composite.add_tools(defs, render_executor)
     offered = composite.get_tool_definition("render_html_to_image")
     assert offered is not None and offered.workspace_files == ("source_file_id",)
-    assert WORKSPACE_FILE_ARGUMENT in {d.name: d for d in composite.all_tools}["render_html_to_image"].input_schema["properties"]
+    assert (
+        WORKSPACE_FILE_ARGUMENT
+        in {d.name: d for d in composite.all_tools}["render_html_to_image"].input_schema["properties"]
+    )
 
     mockup = "<div class='mockup'>" + "Fleet About tab " * 200 + "</div>"
     await executor.session.put_bytes("work/mockup-about.html", mockup.encode())
     before = {f.file_id for f in composite.file_context.list_files()}
     result = await composite.execute_tool(
-        ToolCall(id="r1", name="render_html_to_image", arguments={WORKSPACE_FILE_ARGUMENT: "workspace/work/mockup-about.html"})
+        ToolCall(
+            id="r1",
+            name="render_html_to_image",
+            arguments={WORKSPACE_FILE_ARGUMENT: "workspace/work/mockup-about.html"},
+        )
     )
     assert result.is_error is False, result.content
     assert rendered and "Fleet About tab" in rendered[0]
@@ -644,7 +691,9 @@ async def test_render_html_to_image_refuses_a_missing_workspace_file(store):
     from app.services.builtin_tools import html_render
 
     composite, _executor = _composite(uuid.uuid4(), uuid.uuid4())
-    composite.add_tools(*html_render.build_render_html_tool(db=object(), user_id=str(uuid.uuid4()), conversation_id="c"))
+    composite.add_tools(
+        *html_render.build_render_html_tool(db=object(), user_id=str(uuid.uuid4()), conversation_id="c")
+    )
     result = await composite.execute_tool(
         ToolCall(id="r1", name="render_html_to_image", arguments={WORKSPACE_FILE_ARGUMENT: "work/nope.html"})
     )
@@ -892,7 +941,11 @@ async def test_a_workspace_path_hands_the_bytes_to_the_tool_without_a_conversati
     await executor.session.put_bytes("out/report.csv", b"a,b\n1,2\n")
     before = {f.file_id for f in composite.file_context.list_files()}
     result = await composite.execute_tool(
-        ToolCall(id="u1", name="upload_evidence", arguments={WORKSPACE_FILE_ARGUMENT: "workspace/out/report.csv", "title": "t"})
+        ToolCall(
+            id="u1",
+            name="upload_evidence",
+            arguments={WORKSPACE_FILE_ARGUMENT: "workspace/out/report.csv", "title": "t"},
+        )
     )
     assert not result.is_error, result.content
     assert result.content == "uploaded report.csv"
@@ -1012,7 +1065,11 @@ async def test_create_github_commit_takes_files_workspace_path_in_place_of_file_
         ToolCall(
             id="c1",
             name="create_github_commit",
-            arguments={"repo": "acme/repo", "message": "feat: x", "files": [{"path": "src/a.py", WORKSPACE_FILE_ARGUMENT: "work/src/a.py"}]},
+            arguments={
+                "repo": "acme/repo",
+                "message": "feat: x",
+                "files": [{"path": "src/a.py", WORKSPACE_FILE_ARGUMENT: "work/src/a.py"}],
+            },
         )
     )
     assert "stop here (fixture)" in result.content
@@ -1025,7 +1082,9 @@ async def test_create_github_commit_takes_files_workspace_path_in_place_of_file_
 async def _put(composite, path: str, data: bytes) -> None:
     ref = FileRef.from_bytes(data=data, filename=path.rsplit("/", 1)[-1], content_type=None)
     composite.file_context.add(ref)
-    result = await composite.execute_tool(ToolCall(id=f"put-{path}", name="sandbox_put_file", arguments={"file_id": ref.file_id, "path": path}))
+    result = await composite.execute_tool(
+        ToolCall(id=f"put-{path}", name="sandbox_put_file", arguments={"file_id": ref.file_id, "path": path})
+    )
     assert not result.is_error, result.content
 
 
@@ -1060,17 +1119,27 @@ async def test_read_grep_and_outline_never_echo_the_whole_file(store):
     body = "".join(f"def f{i}():\n    return {i}\n\n" for i in range(100))
     await _put(composite, "src/m.py", body.encode())
     await _put(composite, "src/blob.bin", b"\x00\x01binary")
-    read = await composite.execute_tool(ToolCall(id="r", name="sandbox_read_file", arguments={"path": "src/m.py", "offset_line": 4, "max_lines": 2}))
+    read = await composite.execute_tool(
+        ToolCall(id="r", name="sandbox_read_file", arguments={"path": "src/m.py", "offset_line": 4, "max_lines": 2})
+    )
     assert not read.is_error, read.content
     assert read.content.startswith("workspace/src/m.py: lines 4-5 of 300")
     assert "4 | def f1():" in read.content and "def f2" not in read.content
     assert "continue with offset_line=6" in read.content
-    binary = await composite.execute_tool(ToolCall(id="b", name="sandbox_read_file", arguments={"path": "src/blob.bin"}))
+    binary = await composite.execute_tool(
+        ToolCall(id="b", name="sandbox_read_file", arguments={"path": "src/blob.bin"})
+    )
     assert binary.is_error and "is binary" in binary.content
-    missing = await composite.execute_tool(ToolCall(id="m", name="sandbox_read_file", arguments={"path": "src/nope.py"}))
+    missing = await composite.execute_tool(
+        ToolCall(id="m", name="sandbox_read_file", arguments={"path": "src/nope.py"})
+    )
     assert missing.is_error and "is not in the workspace" in missing.content
     grep = await composite.execute_tool(
-        ToolCall(id="g", name="sandbox_grep", arguments={"pattern": r"return 9\d", "path_prefix": "src", "max_matches": 5, "include_globs": ["*.py"]})
+        ToolCall(
+            id="g",
+            name="sandbox_grep",
+            arguments={"pattern": r"return 9\d", "path_prefix": "src", "max_matches": 5, "include_globs": ["*.py"]},
+        )
     )
     assert not grep.is_error, grep.content
     assert grep.content.startswith("5 match(es) for 'return 9\\\\d' under workspace/src/ in 1 file(s), 1 searched:")
@@ -1079,17 +1148,25 @@ async def test_read_grep_and_outline_never_echo_the_whole_file(store):
     assert "def f0" not in grep.content
     outline = await composite.execute_tool(ToolCall(id="o", name="sandbox_outline", arguments={"path": "src/m.py"}))
     assert not outline.is_error, outline.content
-    assert outline.content.startswith("workspace/src/m.py (300 lines): 100 definition(s)") and "def f99" in outline.content
+    assert (
+        outline.content.startswith("workspace/src/m.py (300 lines): 100 definition(s)") and "def f99" in outline.content
+    )
     assert "return" not in outline.content
     bad = await composite.execute_tool(ToolCall(id="p", name="sandbox_grep", arguments={"pattern": "("}))
     assert bad.is_error and "does not compile" in bad.content
-    symbol = await composite.execute_tool(ToolCall(id="s", name="sandbox_read_symbol", arguments={"path": "src/m.py", "symbol": "f42"}))
+    symbol = await composite.execute_tool(
+        ToolCall(id="s", name="sandbox_read_symbol", arguments={"path": "src/m.py", "symbol": "f42"})
+    )
     assert not symbol.is_error, symbol.content
     assert symbol.content.startswith("def f42 (lines 127-128):\nworkspace/src/m.py: lines 127-128 of 300")
     assert "return 42" in symbol.content and "def f43" not in symbol.content and "def f41" not in symbol.content
-    absent = await composite.execute_tool(ToolCall(id="n", name="sandbox_read_symbol", arguments={"path": "src/m.py", "symbol": "f4x"}))
+    absent = await composite.execute_tool(
+        ToolCall(id="n", name="sandbox_read_symbol", arguments={"path": "src/m.py", "symbol": "f4x"})
+    )
     assert absent.is_error and "no definition named 'f4x'" in absent.content
-    near = await composite.execute_tool(ToolCall(id="q", name="sandbox_read_symbol", arguments={"path": "src/m.py", "symbol": "f9"}))
+    near = await composite.execute_tool(
+        ToolCall(id="q", name="sandbox_read_symbol", arguments={"path": "src/m.py", "symbol": "f9"})
+    )
     assert not near.is_error and "return 9" in near.content and "def f99" not in near.content
 
 
@@ -1111,14 +1188,18 @@ async def test_grep_searches_a_job_log_past_the_text_limit_and_skips_images_unre
         return await original(workspace_id, sha256)
 
     monkeypatch.setattr(store, "read_blob", counting)
-    grep = await composite.execute_tool(ToolCall(id="g", name="sandbox_grep", arguments={"pattern": "AssertionError", "path_prefix": "logs"}))
+    grep = await composite.execute_tool(
+        ToolCall(id="g", name="sandbox_grep", arguments={"pattern": "AssertionError", "path_prefix": "logs"})
+    )
     assert not grep.is_error, grep.content
     assert "workspace/logs/job.log:700001: E   AssertionError: boom" in grep.content
     assert "workspace/logs/z.txt:1:" in grep.content and "shot.png" not in grep.content
     assert "[1 binary or oversized file(s) skipped]" in grep.content
     assert len(read) == 2
     monkeypatch.setattr(reading, "MAX_GREP_FILE_BYTES", 1024)
-    small = await composite.execute_tool(ToolCall(id="h", name="sandbox_grep", arguments={"pattern": "AssertionError", "path_prefix": "logs"}))
+    small = await composite.execute_tool(
+        ToolCall(id="h", name="sandbox_grep", arguments={"pattern": "AssertionError", "path_prefix": "logs"})
+    )
     assert "workspace/logs/z.txt:1:" in small.content and "job.log" not in small.content
     assert "[2 binary or oversized file(s) skipped]" in small.content and "stopped" not in small.content
 
@@ -1132,7 +1213,9 @@ async def test_grep_past_its_byte_budget_names_what_it_did_not_reach(store, monk
     await _put(composite, "src/b/g.py", b"needle = 1\n")
     monkeypatch.setattr(reading, "MAX_GREP_BYTES", 2560)  # two 1,017-byte files fit, the third does not
     monkeypatch.setattr(reading, "GREP_READ_FILES", 2)
-    grep = await composite.execute_tool(ToolCall(id="g", name="sandbox_grep", arguments={"pattern": "needle", "path_prefix": "src"}))
+    grep = await composite.execute_tool(
+        ToolCall(id="g", name="sandbox_grep", arguments={"pattern": "needle", "path_prefix": "src"})
+    )
     assert not grep.is_error, grep.content
     lines = [line for line in grep.content.splitlines() if ": x = " in line]
     assert lines == [f"workspace/src/a/f{i}.py:1: x = {i}  # needle" for i in range(2)]
@@ -1163,7 +1246,11 @@ def test_plan_grep_batches_by_count_and_bytes_and_keeps_path_order():
     from app.services.sandbox_workspace import reading
 
     out = reading.GrepResult()
-    sized = [(f"f{i}.py", 10) for i in range(10)] + [("big.log", reading.GREP_READ_BYTES + 1), ("img.PNG", 5), ("z.py", 1)]
+    sized = [(f"f{i}.py", 10) for i in range(10)] + [
+        ("big.log", reading.GREP_READ_BYTES + 1),
+        ("img.PNG", 5),
+        ("z.py", 1),
+    ]
     batches = reading.plan_grep(sized, out)
     assert batches == [[f"f{i}.py" for i in range(8)], ["f8.py", "f9.py"], ["big.log"], ["z.py"]]
     assert out.files_skipped == 1 and not out.stopped and not out.left
@@ -1184,10 +1271,18 @@ async def test_grep_and_read_in_the_same_round_as_an_edit_see_the_edited_file(st
     monkeypatch.setattr(store, "commit", slow_commit)
     edit, grep, read = await asyncio.gather(
         composite.execute_tool(
-            ToolCall(id="e", name="sandbox_edit_file", arguments={"path": "src/big.json", "edits": [{"find": "old value", "replace": "new value"}]})
+            ToolCall(
+                id="e",
+                name="sandbox_edit_file",
+                arguments={"path": "src/big.json", "edits": [{"find": "old value", "replace": "new value"}]},
+            )
         ),
-        composite.execute_tool(ToolCall(id="g", name="sandbox_grep", arguments={"pattern": "value", "path_prefix": "src"})),
-        composite.execute_tool(ToolCall(id="r", name="sandbox_read_file", arguments={"path": "src/big.json", "max_lines": 1})),
+        composite.execute_tool(
+            ToolCall(id="g", name="sandbox_grep", arguments={"pattern": "value", "path_prefix": "src"})
+        ),
+        composite.execute_tool(
+            ToolCall(id="r", name="sandbox_read_file", arguments={"path": "src/big.json", "max_lines": 1})
+        ),
     )
     assert not edit.is_error, edit.content
     assert not grep.is_error, grep.content
@@ -1211,7 +1306,9 @@ async def test_grep_whose_manifest_names_a_dropped_blob_reads_the_current_one(st
         return dict(stale) if calls == 1 else await real(refresh=refresh)
 
     session.entries = entries_stale_once
-    grep = await composite.execute_tool(ToolCall(id="g", name="sandbox_grep", arguments={"pattern": "needle", "path_prefix": "src"}))
+    grep = await composite.execute_tool(
+        ToolCall(id="g", name="sandbox_grep", arguments={"pattern": "needle", "path_prefix": "src"})
+    )
     assert not grep.is_error, grep.content
     assert "workspace/src/a.py:1: needle = 2" in grep.content and "Object not found" not in grep.content
     entry, data = await session.read_entry(stale["src/a.py"])
@@ -1227,13 +1324,19 @@ async def test_grep_names_a_file_whose_content_stays_missing_and_searches_the_ot
     await _put(composite, "src/b.py", b"needle = 'b'\n")
     (record,) = [r for r in store.records.values() if r.conversation_id == conversation]
     store.blobs.objects.pop(blob_key(record.id, store.files[record.id]["src/b.py"].sha256))
-    grep = await composite.execute_tool(ToolCall(id="g", name="sandbox_grep", arguments={"pattern": "needle", "path_prefix": "src"}))
+    grep = await composite.execute_tool(
+        ToolCall(id="g", name="sandbox_grep", arguments={"pattern": "needle", "path_prefix": "src"})
+    )
     assert not grep.is_error, grep.content
     assert "workspace/src/a.py:1: needle = 'a'" in grep.content
     assert "[1 file(s) not searched, their content missing from storage: workspace/src/b.py;" in grep.content
     assert "sandbox-workspaces/" not in grep.content
     read = await composite.execute_tool(ToolCall(id="r", name="sandbox_read_file", arguments={"path": "src/b.py"}))
-    assert read.is_error and "workspace/src/b.py could not be read" in read.content and "sandbox-workspaces/" not in read.content
+    assert (
+        read.is_error
+        and "workspace/src/b.py could not be read" in read.content
+        and "sandbox-workspaces/" not in read.content
+    )
 
 
 async def test_edit_file_applies_every_edit_or_none_and_returns_the_diff(store):
@@ -1244,7 +1347,10 @@ async def test_edit_file_applies_every_edit_or_none_and_returns_the_diff(store):
         ToolCall(
             id="e1",
             name="sandbox_edit_file",
-            arguments={"path": "src/a.py", "edits": [{"find": "a = 1", "replace": "a = 10"}, {"find": "zzz", "replace": ""}]},
+            arguments={
+                "path": "src/a.py",
+                "edits": [{"find": "a = 1", "replace": "a = 10"}, {"find": "zzz", "replace": ""}],
+            },
         )
     )
     assert refused.is_error and "edit 2: 'find' text not found" in refused.content
@@ -1253,7 +1359,10 @@ async def test_edit_file_applies_every_edit_or_none_and_returns_the_diff(store):
         ToolCall(
             id="e2",
             name="sandbox_edit_file",
-            arguments={"path": "src/a.py", "edits": [{"find": "a = 1", "replace": "a = 10"}, {"find": "a + b", "replace": "a * b"}]},
+            arguments={
+                "path": "src/a.py",
+                "edits": [{"find": "a = 1", "replace": "a = 10"}, {"find": "a + b", "replace": "a * b"}],
+            },
         )
     )
     assert not edited.is_error, edited.content
@@ -1261,16 +1370,26 @@ async def test_edit_file_applies_every_edit_or_none_and_returns_the_diff(store):
     assert "--- a/src/a.py\n+++ b/src/a.py\n" in edited.content and "-a = 1\n+a = 10\n" in edited.content
     assert await _workspace_bytes(store, conversation, "src/a.py") == b"a = 10\nb = 2\nc = a * b\n"
     ambiguous = await composite.execute_tool(
-        ToolCall(id="e3", name="sandbox_edit_file", arguments={"path": "src/a.py", "edits": [{"find": "= ", "replace": "="}]})
+        ToolCall(
+            id="e3", name="sandbox_edit_file", arguments={"path": "src/a.py", "edits": [{"find": "= ", "replace": "="}]}
+        )
     )
     assert ambiguous.is_error and "occurs 3 times" in ambiguous.content
     everywhere = await composite.execute_tool(
-        ToolCall(id="e4", name="sandbox_edit_file", arguments={"path": "src/a.py", "edits": [{"find": "= ", "replace": "=", "replace_all": True}]})
+        ToolCall(
+            id="e4",
+            name="sandbox_edit_file",
+            arguments={"path": "src/a.py", "edits": [{"find": "= ", "replace": "=", "replace_all": True}]},
+        )
     )
     assert not everywhere.is_error and "3 replacement(s)" in everywhere.content
     assert await _workspace_bytes(store, conversation, "src/a.py") == b"a =10\nb =2\nc =a * b\n"
     same = await composite.execute_tool(
-        ToolCall(id="e5", name="sandbox_edit_file", arguments={"path": "src/a.py", "edits": [{"find": "b =2", "replace": "b =2"}]})
+        ToolCall(
+            id="e5",
+            name="sandbox_edit_file",
+            arguments={"path": "src/a.py", "edits": [{"find": "b =2", "replace": "b =2"}]},
+        )
     )
     assert not same.is_error and "unchanged" in same.content and "Nothing was written" in same.content
 
@@ -1347,10 +1466,17 @@ async def test_json_keys_changes_every_catalog_in_one_commit_or_none(store):
     assert not done.is_error, done.content
     assert done.content.startswith("Wrote 2 of 2 file(s) in one commit")
     assert '"New": "Nouveau"' in done.content
-    assert await _workspace_bytes(store, conversation, "i18n/fr.json") == b'{\n  "Save changes": "Enregistrer",\n  "New": "Nouveau"\n}\n'
+    assert (
+        await _workspace_bytes(store, conversation, "i18n/fr.json")
+        == b'{\n  "Save changes": "Enregistrer",\n  "New": "Nouveau"\n}\n'
+    )
     await _put(composite, "i18n/bad.json", b"[1]\n")
     refused = await composite.execute_tool(
-        ToolCall(id="j2", name="sandbox_json_keys", arguments={"paths": ["i18n/en.json", "i18n/bad.json"], "set": {"*": {"K": "V"}}})
+        ToolCall(
+            id="j2",
+            name="sandbox_json_keys",
+            arguments={"paths": ["i18n/en.json", "i18n/bad.json"], "set": {"*": {"K": "V"}}},
+        )
     )
     assert refused.is_error and "not a JSON object" in refused.content and "Nothing was written" in refused.content
     assert b'"K"' not in await _workspace_bytes(store, conversation, "i18n/en.json")
@@ -1401,7 +1527,10 @@ async def test_edit_file_changes_a_crlf_file_and_keeps_its_endings(store):
         ToolCall(
             id="c1",
             name="sandbox_edit_file",
-            arguments={"path": "tests/t.py", "edits": [{"find": "def test_a():\n    assert 1 == 1", "replace": "def test_a():\n    assert 2 == 2"}]},
+            arguments={
+                "path": "tests/t.py",
+                "edits": [{"find": "def test_a():\n    assert 1 == 1", "replace": "def test_a():\n    assert 2 == 2"}],
+            },
         )
     )
     assert not edited.is_error, edited.content
@@ -1413,7 +1542,11 @@ async def test_edit_file_replaces_a_line_range_checked_by_its_anchors(store):
     """A long block replaced by line numbers: a stale number is refused, nothing written."""
     conversation, user = uuid.uuid4(), uuid.uuid4()
     composite, _ = _composite(conversation, user)
-    await _put(composite, "src/b.py", b"def keep():\n    pass\n\n\ndef old():\n    a = 1\n    return a\n\n\ndef tail():\n    pass\n")
+    await _put(
+        composite,
+        "src/b.py",
+        b"def keep():\n    pass\n\n\ndef old():\n    a = 1\n    return a\n\n\ndef tail():\n    pass\n",
+    )
     stale = await _call(
         composite,
         "sandbox_edit_file",
@@ -1433,7 +1566,13 @@ async def test_edit_file_replaces_a_line_range_checked_by_its_anchors(store):
         "sandbox_edit_file",
         path="src/b.py",
         edits=[
-            {"start_line": 5, "end_line": 7, "expect_first": "def old", "expect_last": "return a", "replace": "def new():\n    return 2"},
+            {
+                "start_line": 5,
+                "end_line": 7,
+                "expect_first": "def old",
+                "expect_last": "return a",
+                "replace": "def new():\n    return 2",
+            },
             {"find": "def tail", "replace": "def end"},
         ],
     )
@@ -1459,7 +1598,12 @@ async def test_diff_files_diffs_two_files_and_merges_three(store):
     assert two.content.startswith("workspace/m/pr.py -> workspace/m/main.py: +2 -2 lines.")
     assert "--- workspace/m/pr.py\n+++ workspace/m/main.py\n" in two.content and "-a = 10\n+a = 1\n" in two.content
     clean = await _call(
-        composite, "sandbox_diff_files", path="m/pr.py", other="m/main.py", base="m/base.py", write_merge_to="m/merged.py"
+        composite,
+        "sandbox_diff_files",
+        path="m/pr.py",
+        other="m/main.py",
+        base="m/base.py",
+        write_merge_to="m/merged.py",
     )
     assert not clean.is_error, clean.content
     assert "merged cleanly, no conflict. Written to workspace/m/merged.py" in clean.content
@@ -1496,7 +1640,14 @@ async def test_diff_files_diffs_two_files_and_merges_three(store):
 def test_the_read_tools_are_offered_with_the_workspace_only():
     with_ws, _ = build_code_interpreter_tool(user_id=str(uuid.uuid4()), conversation_id=str(uuid.uuid4()))
     names = {d.name for d in with_ws}
-    assert {"sandbox_read_file", "sandbox_grep", "sandbox_outline", "sandbox_read_symbol", "sandbox_edit_file", "sandbox_diff_files"} <= names
+    assert {
+        "sandbox_read_file",
+        "sandbox_grep",
+        "sandbox_outline",
+        "sandbox_read_symbol",
+        "sandbox_edit_file",
+        "sandbox_diff_files",
+    } <= names
     diff_files = next(d for d in with_ws if d.name == "sandbox_diff_files")
     assert diff_files.input_schema["required"] == ["path", "other"]
     symbol = next(d for d in with_ws if d.name == "sandbox_read_symbol")
@@ -1526,7 +1677,9 @@ async def test_write_file_creates_a_new_file_stored_before_the_answer(store):
     written = await _call(composite, "sandbox_write_file", path="repo/tests/test_new.py", content=text)
     assert not written.is_error, written.content
     digest = hashlib.sha256(text.encode()).hexdigest()
-    assert written.content.startswith(f"Created workspace/repo/tests/test_new.py: 2 line(s), {len(text)} B, sha256 {digest}.")
+    assert written.content.startswith(
+        f"Created workspace/repo/tests/test_new.py: 2 line(s), {len(text)} B, sha256 {digest}."
+    )
     # Stored (manifest committed) before the answer: the next tool finds it.
     assert await _workspace_bytes(store, conversation, "repo/tests/test_new.py") == text.encode()
     read = await _call(composite, "sandbox_read_file", path="repo/tests/test_new.py")
@@ -1581,7 +1734,13 @@ def _github_file_tool(raw: bytes, monkeypatch):
         return branch or "main", None
 
     async def _request(client, method, url, provider, action, **kwargs):
-        meta = {"type": "file", "size": len(raw), "encoding": "base64", "content": base64.b64encode(raw).decode(), "html_url": "h"}
+        meta = {
+            "type": "file",
+            "size": len(raw),
+            "encoding": "base64",
+            "content": base64.b64encode(raw).decode(),
+            "html_url": "h",
+        }
         return SimpleNamespace(status_code=200, json=lambda: meta), None
 
     monkeypatch.setattr(contents, "_resolve_branch", _branch)
@@ -1606,13 +1765,19 @@ async def test_get_github_file_returns_a_window_and_what_remains(monkeypatch):
     assert {"offset", "max_chars"} <= set(props)
     composite = CompositeToolExecutor()
     composite.add_tools(definitions, gh)
-    first = await composite.execute_tool(ToolCall(id="1", name="get_github_file", arguments={"repo": "acme/repo", "path": "big.txt", "max_chars": 250}))
+    first = await composite.execute_tool(
+        ToolCall(id="1", name="get_github_file", arguments={"repo": "acme/repo", "path": "big.txt", "max_chars": 250})
+    )
     assert first.content.startswith("File: big.txt (size: 1,010 chars, branch: main) - chars 0-250")
     assert _window_text(first.content) == text[:250]
     assert "[760 more chars: continue with offset=250" in first.content and "to_workspace_path" in first.content
-    last = await composite.execute_tool(ToolCall(id="2", name="get_github_file", arguments={"repo": "acme/repo", "path": "big.txt", "offset": 1000}))
+    last = await composite.execute_tool(
+        ToolCall(id="2", name="get_github_file", arguments={"repo": "acme/repo", "path": "big.txt", "offset": 1000})
+    )
     assert _window_text(last.content) == text[1000:] and "more chars" not in last.content
-    whole = await composite.execute_tool(ToolCall(id="3", name="get_github_file", arguments={"repo": "acme/repo", "path": "big.txt"}))
+    whole = await composite.execute_tool(
+        ToolCall(id="3", name="get_github_file", arguments={"repo": "acme/repo", "path": "big.txt"})
+    )
     assert _window_text(whole.content) == text and " - chars " not in whole.content
     assert contents._clamp_window(None, 10**9) == (0, contents._MAX_FILE_CHARS)
 
@@ -1621,7 +1786,11 @@ async def test_pr_diff_and_job_logs_land_in_the_workspace_uncut(store, monkeypat
     from app.integrations.providers.github import actions, pulls
 
     diff = "diff --git a/x b/x\n" + "+line\n" * 50_000
-    log = "##[group]Run pytest\n##[endgroup]\n" + "ok\n" * 30_000 + "=== FAILURES ===\nFAILED t.py::t\n##[error]Process completed with exit code 1.\n"
+    log = (
+        "##[group]Run pytest\n##[endgroup]\n"
+        + "ok\n" * 30_000
+        + "=== FAILURES ===\nFAILED t.py::t\n##[error]Process completed with exit code 1.\n"
+    )
 
     async def _request(client, method, url, provider, action, **kwargs):
         return SimpleNamespace(status_code=200, text=diff if "/pulls/" in url else log, json=lambda: {}), None
@@ -1636,30 +1805,49 @@ async def test_pr_diff_and_job_logs_land_in_the_workspace_uncut(store, monkeypat
     by_name = {d.name: d for d in definitions}
     assert by_name["get_github_pr_diff"].workspace_ingest and by_name["get_github_job_logs"].workspace_ingest
     written = await composite.execute_tool(
-        ToolCall(id="d", name="get_github_pr_diff", arguments={"repo": "acme/repo", "number": 7, WORKSPACE_PATH_ARGUMENT: "pr/7.diff"})
+        ToolCall(
+            id="d",
+            name="get_github_pr_diff",
+            arguments={"repo": "acme/repo", "number": 7, WORKSPACE_PATH_ARGUMENT: "pr/7.diff"},
+        )
     )
     assert not written.is_error, written.content
     assert "+line" not in written.content
     assert (await _workspace_bytes(store, conversation, "pr/7.diff")).decode() == diff
     logged = await composite.execute_tool(
-        ToolCall(id="l", name="get_github_job_logs", arguments={"repo": "acme/repo", "job_id": 9, WORKSPACE_PATH_ARGUMENT: "ci/9.log"})
+        ToolCall(
+            id="l",
+            name="get_github_job_logs",
+            arguments={"repo": "acme/repo", "job_id": 9, WORKSPACE_PATH_ARGUMENT: "ci/9.log"},
+        )
     )
     assert not logged.is_error, logged.content
     assert (await _workspace_bytes(store, conversation, "ci/9.log")).decode() == log
-    cut = await composite.execute_tool(ToolCall(id="c", name="get_github_pr_diff", arguments={"repo": "acme/repo", "number": 7}))
+    cut = await composite.execute_tool(
+        ToolCall(id="c", name="get_github_pr_diff", arguments={"repo": "acme/repo", "number": 7})
+    )
     assert "truncated" in cut.content and "to_workspace_path" in cut.content and len(cut.content) < 81_000
     summary = await composite.execute_tool(
-        ToolCall(id="s", name="get_github_job_logs", arguments={"repo": "acme/repo", "job_id": 9, "failures_only": True})
+        ToolCall(
+            id="s", name="get_github_job_logs", arguments={"repo": "acme/repo", "job_id": 9, "failures_only": True}
+        )
     )
     assert summary.content.startswith("Logs for job 9 in acme/repo: ") and "'Run pytest'" in summary.content
     assert "FAILED t.py::t" in summary.content and "exit code 1" in summary.content
     assert summary.content.count("ok\n") == 0 and len(summary.content) < 1000
     # The default answers the failures first, then the log's last lines; tail=true keeps the raw tail.
-    default = await composite.execute_tool(ToolCall(id="f", name="get_github_job_logs", arguments={"repo": "acme/repo", "job_id": 9}))
+    default = await composite.execute_tool(
+        ToolCall(id="f", name="get_github_job_logs", arguments={"repo": "acme/repo", "job_id": 9})
+    )
     assert default.content.startswith("Logs for job 9 in acme/repo: ") and "FAILED t.py::t" in default.content
     assert "--- the log's last" in default.content and len(default.content) < 2_000
-    tail = await composite.execute_tool(ToolCall(id="t", name="get_github_job_logs", arguments={"repo": "acme/repo", "job_id": 9, "tail": True}))
-    assert tail.content.startswith("Logs for job 9 in acme/repo:\n\n... [truncated to last 40,000 chars of ") and "to_workspace_path" in tail.content
+    tail = await composite.execute_tool(
+        ToolCall(id="t", name="get_github_job_logs", arguments={"repo": "acme/repo", "job_id": 9, "tail": True})
+    )
+    assert (
+        tail.content.startswith("Logs for job 9 in acme/repo:\n\n... [truncated to last 40,000 chars of ")
+        and "to_workspace_path" in tail.content
+    )
 
 
 async def test_query_github_graphql_lands_in_the_workspace_uncut(store, monkeypatch):
@@ -1679,9 +1867,15 @@ async def test_query_github_graphql_lands_in_the_workspace_uncut(store, monkeypa
     by_name = {d.name: d for d in definitions}
     assert by_name["query_github_graphql"].workspace_ingest
     assert not by_name["github_graphql_query"].workspace_ingest  # a write tool keeps its answer
-    document = "query { search(query: \"repo:a/b\", type: ISSUE, first: 100) { nodes { ... on Issue { number title } } } }"
+    document = (
+        'query { search(query: "repo:a/b", type: ISSUE, first: 100) { nodes { ... on Issue { number title } } } }'
+    )
     written = await composite.execute_tool(
-        ToolCall(id="g", name="query_github_graphql", arguments={"query": document, WORKSPACE_PATH_ARGUMENT: "gql/search.json"})
+        ToolCall(
+            id="g",
+            name="query_github_graphql",
+            arguments={"query": document, WORKSPACE_PATH_ARGUMENT: "gql/search.json"},
+        )
     )
     assert not written.is_error, written.content
     assert "tttt" not in written.content
@@ -1768,7 +1962,12 @@ async def test_a_workflow_artifact_zip_is_kept_whole_with_unzip_false(store, mon
         ToolCall(
             id="z",
             name="download_github_workflow_artifact",
-            arguments={"repo": "acme/repo", "artifact_id": 42, "unzip": False, WORKSPACE_PATH_ARGUMENT: "ci/report.zip"},
+            arguments={
+                "repo": "acme/repo",
+                "artifact_id": 42,
+                "unzip": False,
+                WORKSPACE_PATH_ARGUMENT: "ci/report.zip",
+            },
         )
     )
     assert not zipped.is_error, zipped.content
@@ -1784,7 +1983,9 @@ async def test_an_expired_or_oversized_artifact_is_refused_before_its_download(m
         gh = CallableToolExecutor()
         actions.register({}, gh, None)
         result = await gh.execute_tool(
-            ToolCall(id="x", name="download_github_workflow_artifact", arguments={"repo": "acme/repo", "artifact_id": 42})
+            ToolCall(
+                id="x", name="download_github_workflow_artifact", arguments={"repo": "acme/repo", "artifact_id": 42}
+            )
         )
         assert result.is_error and cue in result.content
         assert not any(url.endswith("/zip") for url in sent)
@@ -1810,6 +2011,7 @@ def test_artifact_members_bound_the_unzip(monkeypatch):
 def _fixture_archive() -> bytes:
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w:gz") as tf:
+
         def add(name: str, data: bytes) -> None:
             info = tarfile.TarInfo(f"acme-repo-0a1b2c3/{name}")
             info.size = len(data)
@@ -1831,7 +2033,10 @@ def _companion_archive() -> bytes:
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w:gz") as tf:
         for name, data in (
-            (".github/workflows/ci.yml", b"jobs:\n  t:\n    steps:\n      - run: uv run ruff check .\n        working-directory: backend\n"),
+            (
+                ".github/workflows/ci.yml",
+                b"jobs:\n  t:\n    steps:\n      - run: uv run ruff check .\n        working-directory: backend\n",
+            ),
             ("backend/pyproject.toml", b"[tool.ruff]\n"),
             ("backend/uv.lock", b"version = 1\n"),
             ("backend/app/core/x.py", b"X = 1\n"),
@@ -1868,7 +2073,11 @@ def _archive_tool(seen: list, archive=_fixture_archive) -> tuple[list[ToolDefini
 
         seen.append((repo, ref, workspace_ingest_requested()))
         data = archive()
-        return ToolResult(tool_call_id="", content="archive", files=[FileRef.from_bytes(data=data, filename="a.tar.gz", content_type="application/gzip")])
+        return ToolResult(
+            tool_call_id="",
+            content="archive",
+            files=[FileRef.from_bytes(data=data, filename="a.tar.gz", content_type="application/gzip")],
+        )
 
     executor.register("download_github_repository_archive", download_github_repository_archive)
     return [
@@ -1894,7 +2103,13 @@ async def test_materialize_repository_checks_out_the_selected_tree_and_no_creden
             ToolCall(
                 id="m1",
                 name="materialize_repository",
-                arguments={"provider": "github", "repository": "acme/repo", "ref": "v1", "sub_paths": ["src"], "path": "repo"},
+                arguments={
+                    "provider": "github",
+                    "repository": "acme/repo",
+                    "ref": "v1",
+                    "sub_paths": ["src"],
+                    "path": "repo",
+                },
             )
         )
     assert not result.is_error, result.content
@@ -2039,14 +2254,25 @@ async def test_materialize_repository_reads_the_archive_whatever_the_order_of_th
 
 
 async def test_materialize_repository_writes_a_checkout_record_next_to_the_tree(store):
-    from app.services.sandbox_workspace.checkout import RECORD_NAME, CheckoutRecord
+    from app.services.sandbox_workspace.checkout import (RECORD_NAME,
+                                                         CheckoutRecord)
 
     conversation, user = uuid.uuid4(), uuid.uuid4()
     composite, _ = _composite(conversation, user)
     composite.add_tools(*_archive_tool([]))
     with offering_tools(composite.all_tools):
         result = await composite.execute_tool(
-            ToolCall(id="m1", name="materialize_repository", arguments={"provider": "github", "repository": "acme/repo", "ref": "v1", "sub_paths": ["src"], "path": "repo"})
+            ToolCall(
+                id="m1",
+                name="materialize_repository",
+                arguments={
+                    "provider": "github",
+                    "repository": "acme/repo",
+                    "ref": "v1",
+                    "sub_paths": ["src"],
+                    "path": "repo",
+                },
+            )
         )
     assert not result.is_error, result.content
     assert f"Checkout record: workspace/repo/{RECORD_NAME} (commit 0a1b2c3)" in result.content
@@ -2069,7 +2295,11 @@ async def test_materialize_repository_replaces_what_it_checked_out_before(store)
     await executor.session.put_bytes("keep.txt", b"mine")
     with offering_tools(composite.all_tools):
         await composite.execute_tool(
-            ToolCall(id="m1", name="materialize_repository", arguments={"provider": "GitHub", "repository": "acme/repo", "path": "repo"})
+            ToolCall(
+                id="m1",
+                name="materialize_repository",
+                arguments={"provider": "GitHub", "repository": "acme/repo", "path": "repo"},
+            )
         )
     (record,) = store.records.values()
     paths = sorted(store.files[record.id])
@@ -2078,7 +2308,8 @@ async def test_materialize_repository_replaces_what_it_checked_out_before(store)
 
 
 async def test_a_sub_paths_checkout_keeps_the_manifests_and_workflows_its_checks_need(store):
-    from app.services.sandbox_workspace.checkout import RECORD_NAME, CheckoutRecord
+    from app.services.sandbox_workspace.checkout import (RECORD_NAME,
+                                                         CheckoutRecord)
 
     conversation, user = uuid.uuid4(), uuid.uuid4()
     composite, executor = _composite(conversation, user)
@@ -2119,12 +2350,16 @@ async def test_run_command_without_a_check_answers_the_listing_as_a_result(store
     monkeypatch.setattr(settings, "custom_tool_sandbox", "opensandbox")
     composite, executor = _composite(uuid.uuid4(), uuid.uuid4())
     with offering_tools(composite.all_tools):
-        empty = await composite.execute_tool(ToolCall(id="r0", name="sandbox_run_command", arguments={"checkout": "co"}))
+        empty = await composite.execute_tool(
+            ToolCall(id="r0", name="sandbox_run_command", arguments={"checkout": "co"})
+        )
     assert empty.is_error and "declares no check" in empty.content and "workspace/co/" in empty.content
     toml = b'[check.unit]\nargv = ["pytest"]\ncwd = "backend"\nimage = "python-dev"\n[service.api]\nargv = ["serve"]\nport = 8000\n'
     await executor.session.put_bytes("co/.xtm-one/checks.toml", toml)
     with offering_tools(composite.all_tools):
-        listed = await composite.execute_tool(ToolCall(id="r1", name="sandbox_run_command", arguments={"checkout": "co"}))
+        listed = await composite.execute_tool(
+            ToolCall(id="r1", name="sandbox_run_command", arguments={"checkout": "co"})
+        )
         unknown = await composite.execute_tool(
             ToolCall(id="r2", name="sandbox_run_command", arguments={"checkout": "co", "check": "does-not-exist"})
         )
@@ -2137,7 +2372,8 @@ async def test_run_command_without_a_check_answers_the_listing_as_a_result(store
 
 async def test_a_sub_path_inside_a_declared_check_directory_is_widened_to_it(store):
     """Backend-unit runs from backend/ and imports app.core; backend/app/services alone fails at collection."""
-    from app.services.sandbox_workspace.checkout import RECORD_NAME, CheckoutRecord
+    from app.services.sandbox_workspace.checkout import (RECORD_NAME,
+                                                         CheckoutRecord)
 
     conversation, user = uuid.uuid4(), uuid.uuid4()
     composite, _executor = _composite(conversation, user)
@@ -2161,7 +2397,8 @@ async def test_a_sub_path_inside_a_declared_check_directory_is_widened_to_it(sto
 
 async def test_exact_files_keeps_a_file_sub_path_as_that_file(store):
     """#2056: a file inside a declared check directory was written with the whole directory (145 MB on xtm-one)."""
-    from app.services.sandbox_workspace.checkout import RECORD_NAME, CheckoutRecord
+    from app.services.sandbox_workspace.checkout import (RECORD_NAME,
+                                                         CheckoutRecord)
 
     conversation, user = uuid.uuid4(), uuid.uuid4()
     composite, _executor = _composite(conversation, user)
@@ -2187,18 +2424,30 @@ async def test_exact_files_keeps_a_file_sub_path_as_that_file(store):
 
 async def test_add_paths_grows_a_checkout_at_its_commit_and_keeps_its_edits(store):
     """A narrow checkout grows by a path; the edits stay, the new files are tracked from their base."""
-    from app.services.sandbox_workspace.checkout import RECORD_NAME, CheckoutRecord
+    from app.services.sandbox_workspace.checkout import (RECORD_NAME,
+                                                         CheckoutRecord)
 
     conversation, user = uuid.uuid4(), uuid.uuid4()
     composite, executor = _composite(conversation, user)
     seen: list = []
     composite.add_tools(*_archive_tool(seen, _companion_archive))
-    first = {"provider": "github", "repository": "acme/repo", "ref": "main", "sub_paths": ["backend/app/core"], "path": "repo"}
+    first = {
+        "provider": "github",
+        "repository": "acme/repo",
+        "ref": "main",
+        "sub_paths": ["backend/app/core"],
+        "path": "repo",
+    }
     with offering_tools(composite.all_tools):
         await composite.execute_tool(ToolCall(id="m1", name="materialize_repository", arguments=first))
     await executor.session.put_bytes("repo/backend/app/core/x.py", b"X = 2\n")
     await executor.session.put_bytes("repo/backend/app/services/y.py", b"Y = 'mine'\n")
-    grow = {"provider": "github", "repository": "acme/repo", "path": "repo", "add_paths": ["backend/app/services", "frontend"]}
+    grow = {
+        "provider": "github",
+        "repository": "acme/repo",
+        "path": "repo",
+        "add_paths": ["backend/app/services", "frontend"],
+    }
     with offering_tools(composite.all_tools):
         result = await composite.execute_tool(ToolCall(id="m2", name="materialize_repository", arguments=grow))
     assert not result.is_error, result.content
@@ -2212,15 +2461,20 @@ async def test_add_paths_grows_a_checkout_at_its_commit_and_keeps_its_edits(stor
     record = CheckoutRecord.from_json(await _workspace_bytes(store, conversation, f"repo/{RECORD_NAME}"), path="repo")
     assert record.sub_paths == ("backend/app/core", "backend/app/services", "frontend")
     assert record.commit == "0a1b2c3" and record.ref == "main"
-    assert record.files["backend/app/services/y.py"].sha256 == hashlib.sha256(b"Y = 1\n").hexdigest(), "the base at the commit"
-    status = await composite.execute_tool(ToolCall(id="s", name="sandbox_checkout_status", arguments={"checkout": "repo"}))
+    assert record.files["backend/app/services/y.py"].sha256 == hashlib.sha256(b"Y = 1\n").hexdigest(), (
+        "the base at the commit"
+    )
+    status = await composite.execute_tool(
+        ToolCall(id="s", name="sandbox_checkout_status", arguments={"checkout": "repo"})
+    )
     assert "backend/app/core/x.py" in status.content and "backend/app/services/y.py" in status.content
     assert "frontend/package.json" not in status.content, "a file written at its base is no change"
 
 
 async def test_add_paths_replaces_the_stale_files_an_earlier_checkout_left_and_keeps_edits(store):
     """A wider checkout left frontend/ at an older commit; a grow by frontend/ writes it at the record's commit (#10998)."""
-    from app.services.sandbox_workspace.checkout import RECORD_NAME, CheckoutRecord
+    from app.services.sandbox_workspace.checkout import (RECORD_NAME,
+                                                         CheckoutRecord)
 
     conversation, user = uuid.uuid4(), uuid.uuid4()
     composite, executor = _composite(conversation, user)
@@ -2239,15 +2493,22 @@ async def test_add_paths_replaces_the_stale_files_an_earlier_checkout_left_and_k
     grow = {**whole, "add_paths": ["backend/app/services", "frontend"]}
     with offering_tools(composite.all_tools):
         result = await composite.execute_tool(ToolCall(id="m3", name="materialize_repository", arguments=grow))
-        status = await composite.execute_tool(ToolCall(id="s", name="sandbox_checkout_status", arguments={"checkout": "repo"}))
+        status = await composite.execute_tool(
+            ToolCall(id="s", name="sandbox_checkout_status", arguments={"checkout": "repo"})
+        )
     assert not result.is_error, result.content
     assert "1 stale file(s) an earlier checkout left there" in result.content
-    assert "1 file(s) edited in the workspace were kept as they are (each shows as modified): backend/app/services/y.py" in result.content
+    assert (
+        "1 file(s) edited in the workspace were kept as they are (each shows as modified): backend/app/services/y.py"
+        in result.content
+    )
     assert await _workspace_bytes(store, conversation, "repo/frontend/package.json") == b"{}\n", "written at the commit"
     assert await _workspace_bytes(store, conversation, "repo/backend/app/services/y.py") == b"Y = 'mine'\n"
     record = CheckoutRecord.from_json(await _workspace_bytes(store, conversation, f"repo/{RECORD_NAME}"), path="repo")
     assert "frontend/package.json" not in (record.outside_baseline or {})
-    assert "frontend/package.json" not in status.content, "a stale file is no change, so from_checkout commits nothing for it"
+    assert "frontend/package.json" not in status.content, (
+        "a stale file is no change, so from_checkout commits nothing for it"
+    )
     assert "backend/app/services/y.py" in status.content
 
 
@@ -2255,11 +2516,18 @@ def test_stale_on_grow_reads_the_baseline_then_the_record_time():
     import dataclasses
     from types import SimpleNamespace
 
-    from app.services.sandbox_workspace.checkout import build_record, stale_on_grow
+    from app.services.sandbox_workspace.checkout import (build_record,
+                                                         stale_on_grow)
 
     record = build_record(
-        provider="github", repository="a/b", ref="main", commit="abc1234", path="repo", sub_paths=["src/a"],
-        files=[("src/a/x.py", b"1")], outside={"src/b/y.py": "old"},
+        provider="github",
+        repository="a/b",
+        ref="main",
+        commit="abc1234",
+        path="repo",
+        sub_paths=["src/a"],
+        files=[("src/a/x.py", b"1")],
+        outside={"src/b/y.py": "old"},
     )
     assert stale_on_grow(record, "src/b/y.py", SimpleNamespace(sha256="old", mtime=5.0))
     assert not stale_on_grow(record, "src/b/y.py", SimpleNamespace(sha256="edited", mtime=5.0))
@@ -2277,10 +2545,23 @@ async def test_add_paths_already_covered_writes_nothing(store):
     composite.add_tools(*_archive_tool(seen, _companion_archive))
     with offering_tools(composite.all_tools):
         await composite.execute_tool(
-            ToolCall(id="m1", name="materialize_repository", arguments={"provider": "github", "repository": "acme/repo", "sub_paths": ["backend"], "path": "repo"})
+            ToolCall(
+                id="m1",
+                name="materialize_repository",
+                arguments={"provider": "github", "repository": "acme/repo", "sub_paths": ["backend"], "path": "repo"},
+            )
         )
         result = await composite.execute_tool(
-            ToolCall(id="m2", name="materialize_repository", arguments={"provider": "github", "repository": "acme/repo", "path": "repo", "add_paths": ["backend/app"]})
+            ToolCall(
+                id="m2",
+                name="materialize_repository",
+                arguments={
+                    "provider": "github",
+                    "repository": "acme/repo",
+                    "path": "repo",
+                    "add_paths": ["backend/app"],
+                },
+            )
         )
     assert not result.is_error and "nothing was fetched or written" in result.content
     assert len(seen) == 1
@@ -2297,7 +2578,11 @@ async def test_add_paths_refusals(store):
             ToolCall(id="g1", name="materialize_repository", arguments={**grow, "sub_paths": ["backend"]})
         )
         await composite.execute_tool(
-            ToolCall(id="m1", name="materialize_repository", arguments={"provider": "github", "repository": "acme/repo", "path": "repo"})
+            ToolCall(
+                id="m1",
+                name="materialize_repository",
+                arguments={"provider": "github", "repository": "acme/repo", "path": "repo"},
+            )
         )
         whole = await composite.execute_tool(ToolCall(id="g2", name="materialize_repository", arguments=grow))
         other = await composite.execute_tool(
@@ -2313,7 +2598,13 @@ def test_grown_record_unions_sub_paths_and_keeps_recorded_hashes():
     from app.services.sandbox_workspace.checkout import build_record, grown
 
     record = build_record(
-        provider="github", repository="a/b", ref="main", commit="abc1234", path="repo", sub_paths=["src/a"], files=[("src/a/x.py", b"1")]
+        provider="github",
+        repository="a/b",
+        ref="main",
+        commit="abc1234",
+        path="repo",
+        sub_paths=["src/a"],
+        files=[("src/a/x.py", b"1")],
     )
     moved = grown(record, sub_paths=["src/b", "src/a/inner"], files=[("src/a/x.py", b"2"), ("src/b/y.py", b"3")])
     assert moved.sub_paths == ("src/a", "src/b")
@@ -2326,7 +2617,9 @@ async def test_materialize_repository_needs_a_connected_provider(store):
     composite, _ = _composite(uuid.uuid4(), uuid.uuid4())
     with offering_tools(composite.all_tools):
         result = await composite.execute_tool(
-            ToolCall(id="m1", name="materialize_repository", arguments={"provider": "gitlab", "repository": "acme/repo"})
+            ToolCall(
+                id="m1", name="materialize_repository", arguments={"provider": "gitlab", "repository": "acme/repo"}
+            )
         )
     assert result.is_error and "no 'gitlab' repository integration is connected" in result.content
 
@@ -2339,7 +2632,17 @@ async def test_create_github_commit_from_checkout_commits_exactly_what_the_sandb
     composite.add_tools(*_archive_tool([]))
     with offering_tools(composite.all_tools):
         await composite.execute_tool(
-            ToolCall(id="m1", name="materialize_repository", arguments={"provider": "github", "repository": "acme/repo", "ref": "v1", "sub_paths": ["src"], "path": "repo"})
+            ToolCall(
+                id="m1",
+                name="materialize_repository",
+                arguments={
+                    "provider": "github",
+                    "repository": "acme/repo",
+                    "ref": "v1",
+                    "sub_paths": ["src"],
+                    "path": "repo",
+                },
+            )
         )
     parsed: list = []
 
@@ -2359,10 +2662,16 @@ async def test_create_github_commit_from_checkout_commits_exactly_what_the_sandb
     composite.add_tools(contents.register({"Authorization": "token x"}, github, lambda *a, **k: None), github)
     # Unchanged: nothing to commit, the parser is never reached.
     unchanged = await composite.execute_tool(
-        ToolCall(id="c0", name="create_github_commit", arguments={"repo": "acme/repo", "message": "feat: x", "from_checkout": "repo"})
+        ToolCall(
+            id="c0",
+            name="create_github_commit",
+            arguments={"repo": "acme/repo", "message": "feat: x", "from_checkout": "repo"},
+        )
     )
     assert not unchanged.is_error, unchanged.content
-    assert unchanged.content.startswith("Nothing to commit: repo is unchanged since its checkout of acme/repo@v1 (commit 0a1b2c3)")
+    assert unchanged.content.startswith(
+        "Nothing to commit: repo is unchanged since its checkout of acme/repo@v1 (commit 0a1b2c3)"
+    )
     assert parsed == []
     # Two files edited, one added, one removed, one stray file outside the recorded sub_paths.
     await executor.session.put_bytes("repo/src/app.py", b"import lib.util\nVALUE = 2\n")
@@ -2396,20 +2705,41 @@ async def test_create_github_commit_from_checkout_commits_exactly_what_the_sandb
     # 'paths' narrows it; another repository or a directory without a record is refused.
     parsed.clear()
     await composite.execute_tool(
-        ToolCall(id="c2", name="create_github_commit", arguments={"repo": "acme/repo", "message": "feat: x", "from_checkout": "repo", "paths": ["src/lib"]})
+        ToolCall(
+            id="c2",
+            name="create_github_commit",
+            arguments={"repo": "acme/repo", "message": "feat: x", "from_checkout": "repo", "paths": ["src/lib"]},
+        )
     )
     [(files, deletes)] = parsed
     assert [f["path"] for f in files] == ["src/lib/new.py"] and deletes == ["src/lib/util.py"]
     other = await composite.execute_tool(
-        ToolCall(id="c3", name="create_github_commit", arguments={"repo": "acme/other", "message": "feat: x", "from_checkout": "repo"})
+        ToolCall(
+            id="c3",
+            name="create_github_commit",
+            arguments={"repo": "acme/other", "message": "feat: x", "from_checkout": "repo"},
+        )
     )
     assert "is a checkout of acme/repo, not of acme/other" in other.content
     no_record = await composite.execute_tool(
-        ToolCall(id="c4", name="create_github_commit", arguments={"repo": "acme/repo", "message": "feat: x", "from_checkout": "work"})
+        ToolCall(
+            id="c4",
+            name="create_github_commit",
+            arguments={"repo": "acme/repo", "message": "feat: x", "from_checkout": "work"},
+        )
     )
     assert "holds no .xtm-checkout:" in no_record.content
     both = await composite.execute_tool(
-        ToolCall(id="c5", name="create_github_commit", arguments={"repo": "acme/repo", "message": "feat: x", "from_checkout": "repo", "files": [{"path": "a", "content": "b"}]})
+        ToolCall(
+            id="c5",
+            name="create_github_commit",
+            arguments={
+                "repo": "acme/repo",
+                "message": "feat: x",
+                "from_checkout": "repo",
+                "files": [{"path": "a", "content": "b"}],
+            },
+        )
     )
     assert "either from_checkout or files/delete_paths" in both.content
 
@@ -2417,7 +2747,12 @@ async def test_create_github_commit_from_checkout_commits_exactly_what_the_sandb
 # -- sandbox_checkout_status / sandbox_checkout_diff -------------------
 
 
-_ORIGINALS = {"README.md": b"# repo\n", "src/app.py": b"import lib.util\n", "src/lib/util.py": b"VALUE = 1\n", "docs/guide.md": b"guide\n"}
+_ORIGINALS = {
+    "README.md": b"# repo\n",
+    "src/app.py": b"import lib.util\n",
+    "src/lib/util.py": b"VALUE = 1\n",
+    "docs/guide.md": b"guide\n",
+}
 
 
 def _file_tool(seen: list, originals: dict[str, bytes]) -> tuple[list[ToolDefinition], CallableToolExecutor]:
@@ -2435,7 +2770,10 @@ def _file_tool(seen: list, originals: dict[str, bytes]) -> tuple[list[ToolDefini
         ToolDefinition(
             name="download_github_file",
             description="file",
-            input_schema={"type": "object", "properties": {"repo": {"type": "string"}, "path": {"type": "string"}, "branch": {"type": "string"}}},
+            input_schema={
+                "type": "object",
+                "properties": {"repo": {"type": "string"}, "path": {"type": "string"}, "branch": {"type": "string"}},
+            },
             source="integration:github",
             source_label="GitHub",
             workspace_ingest=True,
@@ -2453,7 +2791,17 @@ async def _checked_out(store, *, originals: dict[str, bytes] | None = None, with
         composite.add_tools(*_file_tool(seen, originals or _ORIGINALS))
     with offering_tools(composite.all_tools):
         done = await composite.execute_tool(
-            ToolCall(id="m1", name="materialize_repository", arguments={"provider": "github", "repository": "acme/repo", "ref": "v1", "sub_paths": ["src"], "path": "repo"})
+            ToolCall(
+                id="m1",
+                name="materialize_repository",
+                arguments={
+                    "provider": "github",
+                    "repository": "acme/repo",
+                    "ref": "v1",
+                    "sub_paths": ["src"],
+                    "path": "repo",
+                },
+            )
         )
     assert not done.is_error, done.content
     return composite, executor, seen
@@ -2461,14 +2809,19 @@ async def _checked_out(store, *, originals: dict[str, bytes] | None = None, with
 
 async def _call(composite, name: str, **arguments):
     with offering_tools(composite.all_tools):
-        return await composite.execute_tool(ToolCall(id=f"{name}-{uuid.uuid4().hex[:6]}", name=name, arguments=arguments))
+        return await composite.execute_tool(
+            ToolCall(id=f"{name}-{uuid.uuid4().hex[:6]}", name=name, arguments=arguments)
+        )
 
 
 async def test_checkout_status_lists_what_changed_since_the_checkout(store):
     composite, executor, _ = await _checked_out(store)
     clean = await _call(composite, "sandbox_checkout_status", checkout="repo")
     assert not clean.is_error, clean.content
-    assert clean.content == "workspace/repo/ is clean: nothing changed since its checkout of acme/repo@v1 (commit 0a1b2c3)."
+    assert (
+        clean.content
+        == "workspace/repo/ is clean: nothing changed since its checkout of acme/repo@v1 (commit 0a1b2c3)."
+    )
     await executor.session.put_bytes("repo/src/app.py", b"import lib.util\nVALUE = 2\n")
     await executor.session.put_bytes("repo/src/lib/new.py", b"NEW = 1\n")
     await executor.session.remove(["repo/src/lib/util.py"])
@@ -2501,7 +2854,8 @@ async def test_checkout_status_names_the_pre_push_guards_before_the_commit(store
 
 
 async def test_advance_checkout_moves_the_record_and_status_is_clean_after_the_commit(store):
-    from app.services.sandbox_workspace.checkout import RECORD_NAME, CheckoutRecord
+    from app.services.sandbox_workspace.checkout import (RECORD_NAME,
+                                                         CheckoutRecord)
 
     composite, executor, _ = await _checked_out(store)
     await executor.session.put_bytes("repo/src/app.py", b"import lib.util\nVALUE = 2\n")
@@ -2522,7 +2876,10 @@ async def test_advance_checkout_moves_the_record_and_status_is_clean_after_the_c
         "what this commit carried is no longer a change."
     )
     status = await _call(composite, "sandbox_checkout_status", checkout="repo")
-    assert status.content == "workspace/repo/ is clean: nothing changed since its checkout of acme/repo@feat/x (commit 9f8e7d6c5b4a)."
+    assert (
+        status.content
+        == "workspace/repo/ is clean: nothing changed since its checkout of acme/repo@feat/x (commit 9f8e7d6c5b4a)."
+    )
     _entry, data = await executor.session.get_bytes(f"repo/{RECORD_NAME}")
     moved = CheckoutRecord.from_json(data, path="repo")
     assert (moved.commit, moved.ref) == ("9f8e7d6c5b4a", "feat/x")
@@ -2576,7 +2933,9 @@ async def test_checkout_diff_refuses_a_base_that_does_not_match_the_record(store
     diff = await _call(composite, "sandbox_checkout_diff", checkout="repo")
     assert not diff.is_error, diff.content
     assert "0 diffed" in diff.content
-    assert "Not diffed: src/app.py (the file read at 0a1b2c3 does not match the checkout record's sha256" in diff.content
+    assert (
+        "Not diffed: src/app.py (the file read at 0a1b2c3 does not match the checkout record's sha256" in diff.content
+    )
     assert "moved on" not in diff.content
 
 
@@ -2588,7 +2947,10 @@ async def test_checkout_diff_without_a_file_tool_says_so_and_a_clean_checkout_is
     await executor.session.put_bytes("repo/src/added.py", b"A = 1\n")
     diff = await _call(composite, "sandbox_checkout_diff", checkout="repo")
     assert "+A = 1\n" in diff.content, "an added file needs no base"
-    assert "Not diffed: src/app.py (base not read: no 'github' integration that reads a repository file is connected)" in diff.content
+    assert (
+        "Not diffed: src/app.py (base not read: no 'github' integration that reads a repository file is connected)"
+        in diff.content
+    )
 
 
 # -- sandbox_checkout_rebase -------------------------------------------
@@ -2604,17 +2966,33 @@ def _tar(commit: str, files: dict[str, bytes]) -> bytes:
     return buffer.getvalue()
 
 
-_V1 = {"README.md": b"# repo\n", "src/app.py": b"a\nb\nc\nd\ne\n", "src/lib/util.py": b"VALUE = 1\n", "src/old.py": b"OLD\n"}
-_MAIN = {"README.md": b"# repo 2\n", "src/app.py": b"a\nb\nc\nd\nE\n", "src/lib/util.py": b"VALUE = 2\n", "src/new.py": b"NEW\n"}
+_V1 = {
+    "README.md": b"# repo\n",
+    "src/app.py": b"a\nb\nc\nd\ne\n",
+    "src/lib/util.py": b"VALUE = 1\n",
+    "src/old.py": b"OLD\n",
+}
+_MAIN = {
+    "README.md": b"# repo 2\n",
+    "src/app.py": b"a\nb\nc\nd\nE\n",
+    "src/lib/util.py": b"VALUE = 2\n",
+    "src/new.py": b"NEW\n",
+}
 
 
-def _refs_archive_tool(trees: dict[str, tuple[str, dict[str, bytes]]], seen: list) -> tuple[list[ToolDefinition], CallableToolExecutor]:
+def _refs_archive_tool(
+    trees: dict[str, tuple[str, dict[str, bytes]]], seen: list
+) -> tuple[list[ToolDefinition], CallableToolExecutor]:
     executor = CallableToolExecutor()
 
     async def download_github_repository_archive(repo: str, ref: str = "") -> ToolResult:
         seen.append((repo, ref))
         commit, files = trees[ref]
-        return ToolResult(tool_call_id="", content="archive", files=[FileRef.from_bytes(data=_tar(commit, files), filename="a.tar.gz", content_type="application/gzip")])
+        return ToolResult(
+            tool_call_id="",
+            content="archive",
+            files=[FileRef.from_bytes(data=_tar(commit, files), filename="a.tar.gz", content_type="application/gzip")],
+        )
 
     executor.register("download_github_repository_archive", download_github_repository_archive)
     return [
@@ -2637,13 +3015,22 @@ async def _rebasable(store):
     reads: list = []
     composite.add_tools(*_refs_archive_tool({"v1": ("0a1b2c3", _V1), "main": ("9f9f9f9", _MAIN)}, archives))
     composite.add_tools(*_file_tool(reads, _V1))
-    done = await _call(composite, "materialize_repository", provider="github", repository="acme/repo", ref="v1", sub_paths=["src"], path="repo")
+    done = await _call(
+        composite,
+        "materialize_repository",
+        provider="github",
+        repository="acme/repo",
+        ref="v1",
+        sub_paths=["src"],
+        path="repo",
+    )
     assert not done.is_error, done.content
     return composite, executor, archives, reads
 
 
 async def test_checkout_rebase_merges_the_ref_under_the_edits_and_status_shows_only_them(store):
-    from app.services.sandbox_workspace.checkout import RECORD_NAME, CheckoutRecord
+    from app.services.sandbox_workspace.checkout import (RECORD_NAME,
+                                                         CheckoutRecord)
 
     composite, executor, archives, reads = await _rebasable(store)
     await executor.session.put_bytes("repo/src/app.py", b"A\nb\nc\nd\ne\n")
@@ -2651,7 +3038,9 @@ async def test_checkout_rebase_merges_the_ref_under_the_edits_and_status_shows_o
     result = await _call(composite, "sandbox_checkout_rebase", checkout="repo", ref="main")
     assert not result.is_error, result.content
     text = result.content
-    assert text.startswith("workspace/repo/: rebased from acme/repo@v1 (commit 0a1b2c3) onto acme/repo@main (commit 9f9f9f9).")
+    assert text.startswith(
+        "workspace/repo/: rebased from acme/repo@v1 (commit 0a1b2c3) onto acme/repo@main (commit 9f9f9f9)."
+    )
     assert "Updated from the ref (2): src/lib/util.py, src/new.py." in text
     assert "Removed by the ref (1): src/old.py." in text
     assert "Merged cleanly (1): src/app.py." in text
@@ -2675,7 +3064,10 @@ async def test_checkout_rebase_writes_markers_for_an_overlapping_edit_and_report
     await executor.session.put_bytes("repo/src/old.py", b"OLD edited\n")
     result = await _call(composite, "sandbox_checkout_rebase", checkout="repo", ref="main")
     assert not result.is_error, result.content
-    assert "In conflict (2): src/app.py (1 hunk(s) between conflict markers); src/old.py (changed in the workspace, removed on the ref" in result.content
+    assert (
+        "In conflict (2): src/app.py (1 hunk(s) between conflict markers); src/old.py (changed in the workspace, removed on the ref"
+        in result.content
+    )
     merged = (await executor.session.get_bytes("repo/src/app.py"))[1].decode()
     assert merged == "a\nb\nc\nd\n<<<<<<< workspace\nX\n=======\nE\n>>>>>>> ref\n"
     assert (await executor.session.get_bytes("repo/src/old.py"))[1] == b"OLD edited\n"
@@ -2730,7 +3122,10 @@ async def test_checkout_rebase_in_background_answers_a_run_id_then_the_same_answ
     fetched = len(archives)
     again = await _call(composite, "sandbox_checkout_rebase", checkout="repo", ref="main", background=True)
     polled_again = await _call(
-        composite, "sandbox_checkout_rebase", checkout="repo", run_id=again.content.split("run_id ", 1)[1].split(".", 1)[0]
+        composite,
+        "sandbox_checkout_rebase",
+        checkout="repo",
+        run_id=again.content.split("run_id ", 1)[1].split(".", 1)[0],
     )
     # The markers guard refuses before any download: no nested markers.
     assert polled_again.is_error and "still hold conflict markers" in polled_again.content
@@ -2785,7 +3180,14 @@ async def test_checkout_rebase_job_lost_with_its_worker_is_reported_and_unknown_
     await jobs._put_job(
         executor.session,
         key,
-        {"tool": jobs.REBASE, "run_id": "rebase-gone", "label": "repo/ onto main", "status": "running", "at": stale, "heartbeat": stale},
+        {
+            "tool": jobs.REBASE,
+            "run_id": "rebase-gone",
+            "label": "repo/ onto main",
+            "status": "running",
+            "at": stale,
+            "heartbeat": stale,
+        },
     )
     lost = await _call(composite, "sandbox_checkout_rebase", checkout="repo", run_id="rebase-gone")
     assert lost.is_error and "stopped with its worker" in lost.content
@@ -2806,7 +3208,8 @@ async def test_checkout_rebase_needs_a_ref_and_a_record(store):
 
 async def test_checkout_rebase_follows_a_scope_the_ref_widens(store):
     """A ref whose checks.toml runs a check from backend/ widens a backend/app/services checkout on rebase."""
-    from app.services.sandbox_workspace.checkout import RECORD_NAME, CheckoutRecord
+    from app.services.sandbox_workspace.checkout import (RECORD_NAME,
+                                                         CheckoutRecord)
 
     narrow = {"backend/app/services/y.py": b"Y = 1\n", "backend/app/core/x.py": b"X = 1\n"}
     declared = {
@@ -2817,7 +3220,15 @@ async def test_checkout_rebase_follows_a_scope_the_ref_widens(store):
     conversation, user = uuid.uuid4(), uuid.uuid4()
     composite, executor = _composite(conversation, user)
     composite.add_tools(*_refs_archive_tool({"v1": ("0a1b2c3", narrow), "main": ("9f9f9f9", declared)}, []))
-    done = await _call(composite, "materialize_repository", provider="github", repository="acme/repo", ref="v1", sub_paths=["backend/app/services"], path="repo")
+    done = await _call(
+        composite,
+        "materialize_repository",
+        provider="github",
+        repository="acme/repo",
+        ref="v1",
+        sub_paths=["backend/app/services"],
+        path="repo",
+    )
     assert not done.is_error, done.content
     assert "widened" not in done.content, "v1 declares no check: nothing widens at checkout"
     await executor.session.put_bytes("repo/backend/app/services/y.py", b"Y = 2\n")
@@ -2835,8 +3246,10 @@ async def test_checkout_rebase_follows_a_scope_the_ref_widens(store):
 
 async def test_a_failed_rebase_write_removes_nothing_and_keeps_the_record(store, monkeypatch):
     """The writes and the moved record go first, so a failed write leaves the removals undone."""
-    from app.services.sandbox_workspace.checkout import RECORD_NAME, CheckoutRecord
-    from app.services.sandbox_workspace.session import WorkspaceUnavailableError
+    from app.services.sandbox_workspace.checkout import (RECORD_NAME,
+                                                         CheckoutRecord)
+    from app.services.sandbox_workspace.session import \
+        WorkspaceUnavailableError
 
     composite, executor, _archives, _reads = await _rebasable(store)
 
@@ -2865,7 +3278,10 @@ def _compare_tool(
         ToolDefinition(
             name="compare_github_commits",
             description="compare",
-            input_schema={"type": "object", "properties": {"repo": {"type": "string"}, "base": {"type": "string"}, "head": {"type": "string"}}},
+            input_schema={
+                "type": "object",
+                "properties": {"repo": {"type": "string"}, "base": {"type": "string"}, "head": {"type": "string"}},
+            },
             source="integration:github",
             source_label="GitHub",
             repository_compare=True,
@@ -2907,7 +3323,8 @@ async def test_checkout_rebase_of_a_branch_keeps_the_directory_it_adds(store):
     The record holds the branch's files; without the merge base as the base,
     each added file read as "deleted by the ref" and was removed.
     """
-    from app.services.sandbox_workspace.checkout import RECORD_NAME, CheckoutRecord
+    from app.services.sandbox_workspace.checkout import (RECORD_NAME,
+                                                         CheckoutRecord)
 
     added = {f"src/bloodhound/{name}.py": f"{name.upper()} = 1\n".encode() for name in ("a", "b", "c")}
     feat = {**_V1, "src/app.py": b"A\nb\nc\nd\ne\n", **added}
@@ -2920,7 +3337,15 @@ async def test_checkout_rebase_of_a_branch_keeps_the_directory_it_adds(store):
     composite.add_tools(*_refs_archive_tool(trees, archives))
     composite.add_tools(*_file_tool(reads, _V1))
     composite.add_tools(*_compare_tool("0a1b2c3d", compares))
-    done = await _call(composite, "materialize_repository", provider="github", repository="acme/repo", ref="feat", sub_paths=["src"], path="repo")
+    done = await _call(
+        composite,
+        "materialize_repository",
+        provider="github",
+        repository="acme/repo",
+        ref="feat",
+        sub_paths=["src"],
+        path="repo",
+    )
     assert not done.is_error, done.content
     result = await _call(composite, "sandbox_checkout_rebase", checkout="repo", ref="main")
     assert not result.is_error, result.content
@@ -2968,14 +3393,16 @@ async def test_checkout_status_names_an_edit_outside_the_recorded_sub_paths(stor
 
     composite, executor, _archives, _reads = await _rebasable(store)
     await executor.session.put_bytes("repo/README.md", b"# edited outside src\n")
-    edited = await _call(composite, "sandbox_edit_file", path="repo/src/app.py", edits=[{"find": "a\n", "replace": "A\n"}])
+    edited = await _call(
+        composite, "sandbox_edit_file", path="repo/src/app.py", edits=[{"find": "a\n", "replace": "A\n"}]
+    )
     assert not edited.is_error, edited.content
     written = await _call(composite, "sandbox_write_file", path="repo/src/mine.py", content="MINE\n")
     assert not written.is_error, written.content
     status = await _call(composite, "sandbox_checkout_status", checkout="repo")
     assert status.content.splitlines()[1:] == ["M src/app.py", "A src/mine.py"]
     assert "1 file(s) changed since the checkout lie outside its record and sub_paths" in status.content
-    assert "(README.md)" in status.content and 'add_paths=[...]' in status.content
+    assert "(README.md)" in status.content and "add_paths=[...]" in status.content
     assert "together with the checkout's sub_paths" in status.content
     # After a rebase (and the same rebase replayed), both edits still show and the stray file is still named:
     # the out-of-scope baseline is carried by the rewritten record, never the record's write time.
@@ -3008,7 +3435,8 @@ async def test_checkout_rebase_of_a_narrow_branch_brings_in_its_files_outside_th
     The trees were read at the sub_paths only: the branch's backend hunks were never merged, the record moved
     to the ref, and add_paths then wrote the ref's versions over them.
     """
-    from app.services.sandbox_workspace.checkout import RECORD_NAME, CheckoutRecord
+    from app.services.sandbox_workspace.checkout import (RECORD_NAME,
+                                                         CheckoutRecord)
 
     base = {**_V1, "backend/x.py": b"a\nb\nc\n", "backend/y.py": b"Y\n"}
     feat = {**base, "src/app.py": b"A\nb\nc\nd\ne\n", "backend/x.py": b"A\nb\nc\n", "backend/new.py": b"NEW\n"}
@@ -3099,7 +3527,8 @@ async def test_checkout_rebase_of_a_narrow_branch_brings_in_its_files_outside_th
 
 async def test_checkout_rebase_refuses_by_name_a_branch_file_outside_it_that_cannot_be_read(store):
     """A file the branch changes outside the checkout that the provider cannot read refuses the rebase, nothing written."""
-    from app.services.sandbox_workspace.checkout import RECORD_NAME, CheckoutRecord
+    from app.services.sandbox_workspace.checkout import (RECORD_NAME,
+                                                         CheckoutRecord)
 
     feat = {**_V1, "src/app.py": b"A\nb\nc\nd\ne\n"}
     conversation, user = uuid.uuid4(), uuid.uuid4()
@@ -3178,7 +3607,8 @@ def test_branch_changes_reads_renames_and_removals():
 
 
 def test_the_checkout_tools_are_offered_with_the_workspace_and_the_diff_is_gated():
-    from app.services.hitl_whitelist_default import DELIBERATELY_EXCLUDED, SHIPPED_DEFAULT_WHITELIST
+    from app.services.hitl_whitelist_default import (DELIBERATELY_EXCLUDED,
+                                                     SHIPPED_DEFAULT_WHITELIST)
 
     with_ws, _ = build_code_interpreter_tool(user_id=str(uuid.uuid4()), conversation_id=str(uuid.uuid4()))
     by_name = {d.name: d for d in with_ws}
@@ -3233,7 +3663,11 @@ def _index(wheels: dict[str, bytes], *, tamper: bool = False):
             filename = f"{name}-1.0.0-py3-none-any.whl"
             if url == f"https://index.test/simple/{name}/":
                 sha = hashlib.sha256(data + (b"x" if tamper else b"")).hexdigest()
-                body = {"files": [{"filename": filename, "url": f"https://files.test/{filename}", "hashes": {"sha256": sha}}]}
+                body = {
+                    "files": [
+                        {"filename": filename, "url": f"https://files.test/{filename}", "hashes": {"sha256": sha}}
+                    ]
+                }
                 return httpx.Response(200, json=body, headers={"content-type": "application/vnd.pypi.simple.v1+json"})
             if url == f"https://files.test/{filename}":
                 return httpx.Response(200, content=data)
@@ -3257,9 +3691,13 @@ async def test_an_allowed_package_is_installed_into_the_workspace_and_imports_ne
     )
     assert "[Packages: installed into workspace/.venv: tinypkg==1.0.0" in first.content
     assert "dependencies not on the allow-list, not installed" in first.content and "otherdep" in first.content
-    second = await composite.execute_tool(ToolCall(id="2", name="code_interpreter", arguments={"code": "import tinypkg\nprint(tinypkg.VALUE)"}))
+    second = await composite.execute_tool(
+        ToolCall(id="2", name="code_interpreter", arguments={"code": "import tinypkg\nprint(tinypkg.VALUE)"})
+    )
     assert "Output:\n42" in second.content
-    third = await composite.execute_tool(ToolCall(id="3", name="code_interpreter", arguments={"code": "print(1)", "packages": ["tinypkg"]}))
+    third = await composite.execute_tool(
+        ToolCall(id="3", name="code_interpreter", arguments={"code": "print(1)", "packages": ["tinypkg"]})
+    )
     assert "already installed: tinypkg==1.0.0" in third.content
 
 
@@ -3355,7 +3793,8 @@ async def test_an_upload_that_fails_leaves_nothing_of_the_commit_in_the_store():
 
 async def test_an_openapi_read_writes_its_whole_text_answer_to_the_workspace(store, monkeypatch):
     """A 500 KB text answer of a declarative GET lands whole; without the path it is cut head and tail."""
-    from app.services.declarative_http_executor import make_declarative_handler, spec_is_read
+    from app.services.declarative_http_executor import (
+        make_declarative_handler, spec_is_read)
 
     lines = [f"[task] line {i:06d} of the log" for i in range(17_000)]
     lines.append("ERROR dbt: 2 of 41 models failed: mart_okr, mart_pipeline")
@@ -3376,11 +3815,17 @@ async def test_an_openapi_read_writes_its_whole_text_answer_to_the_workspace(sto
     executor.register(
         "api_get_log",
         make_declarative_handler(
-            spec=spec, tool_name="api_get_log", token="tk", extra_config={"base_url": "https://api.example.test"}, provider_label="Demo"
+            spec=spec,
+            tool_name="api_get_log",
+            token="tk",
+            extra_config={"base_url": "https://api.example.test"},
+            provider_label="Demo",
         ),
     )
     schema = {"type": "object", "properties": {"dag": {"type": "string"}}}
-    composite.add_tools([ToolDefinition(name="api_get_log", description="d", input_schema=schema, workspace_ingest=True)], executor)
+    composite.add_tools(
+        [ToolDefinition(name="api_get_log", description="d", input_schema=schema, workspace_ingest=True)], executor
+    )
 
     result = await composite.execute_tool(
         ToolCall(id="c1", name="api_get_log", arguments={"dag": "okr", WORKSPACE_PATH_ARGUMENT: "logs/okr.log"})

@@ -24,10 +24,9 @@ import logging
 from datetime import UTC, datetime
 from typing import Any
 
+from app.core.utils import format_exception_message
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.core.utils import format_exception_message
 
 logger = logging.getLogger(__name__)
 

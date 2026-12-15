@@ -11,7 +11,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
-
 from app.integrations.providers.planhat import build_tools
 
 
@@ -75,9 +74,7 @@ async def test_get_planhat_ticket_fetches_via_conversations_endpoint():
         "custom": {"Priority": "P1"},
     }
 
-    with patch(
-        "app.integrations.providers.planhat.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.planhat.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (httpx.Response(200, json=ticket_payload), None)
         result = await get_ticket_fn(ticket_id="58e57392c9437d10624593fd")
 
@@ -102,9 +99,7 @@ async def test_get_planhat_ticket_propagates_error():
     build_tools("fake-token", executor)
     get_ticket_fn = _get_registered_fn(executor, "get_planhat_ticket")
 
-    with patch(
-        "app.integrations.providers.planhat.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.planhat.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (None, "Error: Planhat resource not found while trying to get ticket.")
         result = await get_ticket_fn(ticket_id="missing")
 

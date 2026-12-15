@@ -100,9 +100,8 @@ def _session_factory():
 
 
 async def _admin_ids(db: Any) -> list[str]:
-    from sqlalchemy import select
-
     from app.models.user import User
+    from sqlalchemy import select
 
     rows = (await db.execute(select(User.id).where(User.role == "admin", User.is_active.is_(True)))).scalars().all()
     return [str(user_id) for user_id in rows]
@@ -149,10 +148,9 @@ async def record_mint_failure(
     session_factory: Any = None,
 ) -> bool:
     """Move an outbound integration to ``error``; whether this call made the transition."""
-    from sqlalchemy import update
-
     from app.models.a2a import DIRECTION_OUTBOUND, A2AIntegrationSettings
     from app.models.integration import Integration
+    from sqlalchemy import update
 
     integration_id = getattr(integration, "id", None)
     if integration_id is None or not _is_row(integration):
@@ -215,10 +213,9 @@ async def record_mint_success(
     unless the integration is in error. ``force`` (an operator's Verify, #105)
     always writes: the stamp is the answer the operator is waiting for.
     """
-    from sqlalchemy import update
-
     from app.models.a2a import DIRECTION_OUTBOUND, A2AIntegrationSettings
     from app.models.integration import Integration
+    from sqlalchemy import update
 
     integration_id = getattr(integration, "id", None)
     if integration_id is None or not _is_row(integration):
@@ -284,9 +281,8 @@ async def clear_on_credential_edit(db: Any, integration: Any) -> bool:
     succeeds, from Verify, Test Connection or the next send. It used to read
     connected, green on a secret nobody had tried.
     """
-    from sqlalchemy import update
-
     from app.models.a2a import DIRECTION_OUTBOUND, A2AIntegrationSettings
+    from sqlalchemy import update
 
     integration_id = getattr(integration, "id", None)
     if integration_id is None:

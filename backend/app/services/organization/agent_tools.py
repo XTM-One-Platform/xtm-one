@@ -46,11 +46,10 @@ def declared_organization_tools(
     """The declared tools, run for the administrator *admin* reads again at the call (else *refusal*)."""
 
     async def _reconcile(apply: bool = False, tenant_id: str = "", min_criticality: str = "") -> str:
-        from sqlalchemy.exc import IntegrityError
-
         from app.core.database import async_session
         from app.services.inventory.opencrq_primary_assets import run_sync
         from app.services.organization import profile as org_context
+        from sqlalchemy.exc import IntegrityError
 
         level = str(min_criticality or "")
         if level and level not in _CRITICALITIES:
@@ -88,7 +87,8 @@ def declared_organization_tools(
     async def _link_opencti(organization: str = "", identity_id: str = "", create: bool = False) -> str:
         from app.core.database import async_session
         from app.services import organizations as orgs
-        from app.services.organization.opencti import link_identity, opencti_gql
+        from app.services.organization.opencti import (link_identity,
+                                                       opencti_gql)
 
         if not str(organization or "").strip():
             return "Not linked: name the tracked organization (name or id)."

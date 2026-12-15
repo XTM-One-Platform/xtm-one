@@ -221,12 +221,12 @@ async def _claim_due(
 
 async def _evaluate(db: Any, entry: dict[str, Any]) -> str | None:
     """Trigger the entry's assignment when its current filter now admits the delivery; the run id."""
-    from sqlalchemy import select
-
     from app.models.agent import Agent
     from app.models.assignment import Assignment
     from app.services import event_enrichment, integration_event_filters
-    from app.services.assignment_pause import AssignmentOwnerDeactivatedError, owner_not_deactivated
+    from app.services.assignment_pause import (AssignmentOwnerDeactivatedError,
+                                               owner_not_deactivated)
+    from sqlalchemy import select
 
     assignment_id = safe_uuid(entry.get("assignment_id"))
     provider = entry.get("provider")
@@ -654,12 +654,12 @@ async def _evaluate_watch(db: Any, entry: dict[str, Any], *, honour_admitted: bo
     *honour_admitted* ``False`` is a held event (:func:`hold_for_lease`): its
     delivery WAS admitted, its run stood down, so the admission does not end it.
     """
-    from sqlalchemy import select
-
     from app.models.agent import Agent
     from app.models.assignment import Assignment
     from app.services import event_enrichment, integration_event_filters
-    from app.services.assignment_pause import AssignmentOwnerDeactivatedError, owner_not_deactivated
+    from app.services.assignment_pause import (AssignmentOwnerDeactivatedError,
+                                               owner_not_deactivated)
+    from sqlalchemy import select
 
     assignment_id = safe_uuid(entry.get("assignment_id"))
     provider = entry.get("provider")

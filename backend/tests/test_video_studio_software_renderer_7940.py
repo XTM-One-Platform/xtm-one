@@ -11,7 +11,6 @@ from __future__ import annotations
 import asyncio
 
 import pytest
-
 from app.services.orchestration_adapters.video_studio import VideoTakeAdapter
 from app.services.video_studio import capture_rate
 
@@ -89,14 +88,25 @@ def test_a_lane_keeps_the_egl_launch_on_the_gpu_after_vulkan_read_llvmpipe(monke
 
 
 def test_auto_records_on_swiftshader_where_the_gpu_probe_read_llvmpipe(monkeypatch, fresh_backend):
-    _probes(monkeypatch, "auto", {capture_rate.GPU_GL_ARGS: {"webgl": "enabled", "canvas_2d": "enabled", "renderer": LLVMPIPE}})
+    _probes(
+        monkeypatch,
+        "auto",
+        {capture_rate.GPU_GL_ARGS: {"webgl": "enabled", "canvas_2d": "enabled", "renderer": LLVMPIPE}},
+    )
     backend = asyncio.run(capture_rate.gl_backend())
     assert not backend.gpu and not backend.refused and backend.args == capture_rate.SOFTWARE_GL_ARGS
-    assert backend.why == f"Chromium found no GPU to draw WebGL on: webgl enabled, renderer {LLVMPIPE}, a CPU rasterizer (llvmpipe)"
+    assert (
+        backend.why
+        == f"Chromium found no GPU to draw WebGL on: webgl enabled, renderer {LLVMPIPE}, a CPU rasterizer (llvmpipe)"
+    )
     assert capture_rate.recording_refused() is None
 
 
 def test_auto_keeps_a_hardware_renderer(monkeypatch, fresh_backend):
-    _probes(monkeypatch, "auto", {capture_rate.GPU_GL_ARGS: {"webgl": "enabled", "canvas_2d": "enabled", "renderer": NVIDIA}})
+    _probes(
+        monkeypatch,
+        "auto",
+        {capture_rate.GPU_GL_ARGS: {"webgl": "enabled", "canvas_2d": "enabled", "renderer": NVIDIA}},
+    )
     backend = asyncio.run(capture_rate.gl_backend())
     assert backend.gpu and backend.renderer == NVIDIA

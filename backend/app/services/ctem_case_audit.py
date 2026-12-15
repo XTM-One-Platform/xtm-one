@@ -31,14 +31,9 @@ from typing import Any
 
 from app.agents.builtin_fleet_docs import CTEM_GATE_KEYS
 from app.services.ctem_case_status import EVIDENCE_WAIT_LEAD
-from app.services.ctem_scoring import (
-    STAGE_DISCOVERY,
-    STAGE_KEYS,
-    STAGE_PRIORITIZATION,
-    STAGE_REMEDIATION,
-    STAGE_SCOPING,
-    STAGE_VALIDATION,
-)
+from app.services.ctem_scoring import (STAGE_DISCOVERY, STAGE_KEYS,
+                                       STAGE_PRIORITIZATION, STAGE_REMEDIATION,
+                                       STAGE_SCOPING, STAGE_VALIDATION)
 
 #: The CTEM phases a case moves through, in order (the five stages of the CTEM
 #: lifecycle; ``remediation`` is the Mobilization phase of the case page).

@@ -54,7 +54,6 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-
 from app.core.utils import format_exception_message
 
 logger = logging.getLogger(__name__)

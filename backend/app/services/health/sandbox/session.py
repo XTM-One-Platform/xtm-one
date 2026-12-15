@@ -45,12 +45,13 @@ from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field
 from typing import Any, Literal
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.services.health.sandbox import side_effects
-from app.services.health.sandbox.replay import SANDBOX_OUTCOME_KEY, RecordedCall, ReplayIndex
+from app.services.health.sandbox.replay import (SANDBOX_OUTCOME_KEY,
+                                                RecordedCall, ReplayIndex)
 from app.services.health.sandbox.side_effects import CallEffect
-from app.tools.base import ToolCall, ToolDefinition, ToolResult, intercepting_dispatch
+from app.tools.base import (ToolCall, ToolDefinition, ToolResult,
+                            intercepting_dispatch)
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -70,8 +71,7 @@ INTERCEPTED_NOTICE = (
     "could be simulated for it. Continue as if its outcome were unknown."
 )
 DRY_RUN_NOTICE = (
-    "Dry-run: this action was logged and not executed. Continue as if it had "
-    "been done; nothing was changed."
+    "Dry-run: this action was logged and not executed. Continue as if it had been done; nothing was changed."
 )
 
 

@@ -24,18 +24,16 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from fastapi import HTTPException
-
 from app.api.v1 import chat_web_stream
 from app.api.v1 import platform as platform_api
 from app.services import chat_turn_guard, chat_turn_stream
-from app.services.chat_turn_stream import TurnPublisher, public_turn_id, relay_turn_frames
-from app.services.platform_chat_fanout import PlatformTurnFanout, request_client_id
+from app.services.chat_turn_stream import (TurnPublisher, public_turn_id,
+                                           relay_turn_frames)
+from app.services.platform_chat_fanout import (PlatformTurnFanout,
+                                               request_client_id)
+from fastapi import HTTPException
 from tests.test_chat_turn_fanout import (  # noqa: F401 - fixtures are imported under their own names
-    CONV,
-    _wait_until,
-    fanout_redis,
-)
+    CONV, _wait_until, fanout_redis)
 
 
 def _db_returning(conversation):

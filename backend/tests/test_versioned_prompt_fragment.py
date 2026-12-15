@@ -25,7 +25,6 @@ Covers two correctness issues:
 from __future__ import annotations
 
 import pytest
-
 from app.services.evaluation_engine import _build_versioned_prompts_fragment
 from app.services.variable_resolver import substitute_variables
 
@@ -39,9 +38,7 @@ class TestBuildVersionedPromptsFragment:
         ``### {name}\\n{description}\\n{content}``.  The versioned
         fragment must match the same layout exactly.
         """
-        fragment = _build_versioned_prompts_fragment(
-            [("My Prompt", "Short description.", "Prompt body here.")]
-        )
+        fragment = _build_versioned_prompts_fragment([("My Prompt", "Short description.", "Prompt body here.")])
 
         assert "── Attached Prompts ──" in fragment
         assert "### My Prompt" in fragment
@@ -61,9 +58,7 @@ class TestBuildVersionedPromptsFragment:
         diverge from the live path which also short-circuits the
         description line when empty.
         """
-        fragment = _build_versioned_prompts_fragment(
-            [("Bare Prompt", None, "Body without preamble.")]
-        )
+        fragment = _build_versioned_prompts_fragment([("Bare Prompt", None, "Body without preamble.")])
 
         assert "### Bare Prompt" in fragment
         assert "Body without preamble." in fragment
@@ -80,9 +75,7 @@ class TestBuildVersionedPromptsFragment:
         ``if prompt.description:`` which is falsy for both ``None``
         and ``""``.
         """
-        fragment = _build_versioned_prompts_fragment(
-            [("Empty Desc Prompt", "", "Body.")]
-        )
+        fragment = _build_versioned_prompts_fragment([("Empty Desc Prompt", "", "Body.")])
 
         assert "### Empty Desc Prompt\nBody." in fragment
 
@@ -144,10 +137,7 @@ class TestOverridePromptFragmentSubstitutesVariables:
         prompt that references a not-yet-bound variable should not
         silently lose the placeholder.
         """
-        template = (
-            f"Hello {{{{var_id.{self._UUID_A}}}}}"
-            f" and {{{{var_id.{self._UUID_UNKNOWN}}}}}."
-        )
+        template = f"Hello {{{{var_id.{self._UUID_A}}}}} and {{{{var_id.{self._UUID_UNKNOWN}}}}}."
         out = substitute_variables(template, {self._UUID_A: "Bob"})
         assert "Bob" in out
         assert f"{{{{var_id.{self._UUID_UNKNOWN}}}}}" in out
@@ -170,16 +160,12 @@ class TestOverridePromptFragmentSubstitutesVariables:
         substituted — a regression that only substitutes the first
         match would leak placeholder syntax into the LLM input.
         """
-        template = (
-            f"{{{{var_id.{self._UUID_A}}}}}-{{{{var_id.{self._UUID_A}}}}}"
-        )
+        template = f"{{{{var_id.{self._UUID_A}}}}}-{{{{var_id.{self._UUID_A}}}}}"
         out = substitute_variables(template, {self._UUID_A: "x"})
         assert out == "x-x"
 
     def test_multiple_distinct_placeholders_resolve_independently(self):
-        template = (
-            f"{{{{var_id.{self._UUID_A}}}}}-{{{{var_id.{self._UUID_B}}}}}"
-        )
+        template = f"{{{{var_id.{self._UUID_A}}}}}-{{{{var_id.{self._UUID_B}}}}}"
         out = substitute_variables(
             template,
             {self._UUID_A: "1", self._UUID_B: "2"},

@@ -16,7 +16,6 @@ from datetime import date
 from typing import Any
 
 import pytest
-
 from app.integrations.providers.openaev._common import parse_finding
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_signal_listeners as listeners

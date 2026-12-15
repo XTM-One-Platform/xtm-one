@@ -53,9 +53,7 @@ def test_openai_embed_omits_dimensions_when_not_configured():
     asyncio.run(provider.embed("hello", model="text-embedding-3-large"))
 
     assert len(fake.calls) == 1
-    assert "dimensions" not in fake.calls[0], (
-        "without an explicit config, embed() must use the model's native size"
-    )
+    assert "dimensions" not in fake.calls[0], "without an explicit config, embed() must use the model's native size"
 
 
 def test_openai_embed_omits_dimensions_for_unsupported_model():

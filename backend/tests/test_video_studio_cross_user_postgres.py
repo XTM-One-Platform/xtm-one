@@ -22,13 +22,9 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import app.models  # noqa: F401 - registers every table on Base.metadata
 import httpx
 import pytest
-from fastapi import FastAPI
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
-import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.api import deps
 from app.api.v1 import browser_profiles, video_studio
 from app.core.config import settings
@@ -36,17 +32,14 @@ from app.core.database import get_db
 from app.models.browser_profile import BrowserProfile
 from app.models.file_attachment import FileAttachment
 from app.models.user import User
-from app.models.video_studio import (
-    JOB_PENDING,
-    JOB_READY,
-    VideoClip,
-    VideoMusic,
-    VideoProject,
-    VideoRender,
-    VideoTake,
-)
+from app.models.video_studio import (JOB_PENDING, JOB_READY, VideoClip,
+                                     VideoMusic, VideoProject, VideoRender,
+                                     VideoTake)
 from app.services.browser_profiles import signin
 from app.services.video_studio import jobs, projects
+from fastapi import FastAPI
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("video_studio_enabled")]
@@ -92,10 +85,14 @@ async def test_another_persons_profile_and_its_mfa_challenge_are_out_of_reach(mo
         async def read_state(cid: str):
             if cid != challenge:
                 return None
-            return signin.SignInOutcome(status="mfa_required", message="Code?", challenge_id=cid, profile_id=str(profile.id))
+            return signin.SignInOutcome(
+                status="mfa_required", message="Code?", challenge_id=cid, profile_id=str(profile.id)
+            )
 
         async def submit_code(cid: str, code: str, **_kwargs):
-            return signin.SignInOutcome(status="active", message="Signed in.", challenge_id=cid, profile_id=str(profile.id))
+            return signin.SignInOutcome(
+                status="active", message="Signed in.", challenge_id=cid, profile_id=str(profile.id)
+            )
 
         monkeypatch.setattr(signin, "read_state", read_state)
         monkeypatch.setattr(signin, "submit_code", submit_code)
@@ -111,7 +108,9 @@ async def test_another_persons_profile_and_its_mfa_challenge_are_out_of_reach(mo
             assert (await client.get(f"/api/v1/browser-profiles/mfa/{challenge}")).status_code == 404
             refused = await client.post(f"/api/v1/browser-profiles/mfa/{challenge}", json={"code": "123456"})
             assert refused.status_code == 404
-            assert all(item["id"] != str(profile.id) for item in (await client.get("/api/v1/browser-profiles")).json()["items"])
+            assert all(
+                item["id"] != str(profile.id) for item in (await client.get("/api/v1/browser-profiles")).json()["items"]
+            )
         async with _client(scratch.sessions, owner) as client:
             assert (await client.get(f"/api/v1/browser-profiles/mfa/{challenge}")).json()["status"] == "mfa_required"
             answered = await client.post(f"/api/v1/browser-profiles/mfa/{challenge}", json={"code": "123456"})
@@ -129,17 +128,33 @@ async def test_a_media_token_is_minted_only_for_who_may_read_the_medium() -> Non
             files = []
             for n, kind in enumerate(("video/mp4", "video/mp4", "audio/mpeg", "video/mp4")):
                 row = FileAttachment(
-                    user_id=maker.id, filename=f"f{n}", content_type=kind, size=10, s3_object_name=f"media/{uuid.uuid4()}"
+                    user_id=maker.id,
+                    filename=f"f{n}",
+                    content_type=kind,
+                    size=10,
+                    s3_object_name=f"media/{uuid.uuid4()}",
                 )
                 db.add(row)
                 files.append(row)
             await db.flush()
             take = VideoTake(user_id=maker.id, name="Flow", status=JOB_READY, script={}, file_id=files[0].id)
             clip = VideoClip(
-                user_id=maker.id, provider="gemini", model="veo", prompt="A cow", params={}, status=JOB_READY, file_id=files[1].id
+                user_id=maker.id,
+                provider="gemini",
+                model="veo",
+                prompt="A cow",
+                params={},
+                status=JOB_READY,
+                file_id=files[1].id,
             )
             track = VideoMusic(
-                user_id=maker.id, provider="eleven", model="m", prompt="Calm", params={}, status=JOB_READY, file_id=files[2].id
+                user_id=maker.id,
+                provider="eleven",
+                model="m",
+                prompt="Calm",
+                params={},
+                status=JOB_READY,
+                file_id=files[2].id,
             )
             db.add_all([take, clip, track])
             await db.flush()
@@ -149,7 +164,10 @@ async def test_a_media_token_is_minted_only_for_who_may_read_the_medium() -> Non
                 spec={
                     "title": "Shared film",
                     "music": {"music_id": str(track.id)},
-                    "scenes": [{"type": "recording", "take_id": str(take.id)}, {"type": "clip", "clip_id": str(clip.id)}],
+                    "scenes": [
+                        {"type": "recording", "take_id": str(take.id)},
+                        {"type": "clip", "clip_id": str(clip.id)},
+                    ],
                 },
                 shared_user_ids=[str(reader.id)],
                 shared_user_permissions={str(reader.id): "read_only"},

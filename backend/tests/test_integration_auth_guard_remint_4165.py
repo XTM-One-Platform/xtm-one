@@ -18,9 +18,9 @@ import time
 from collections.abc import Awaitable, Callable
 
 import pytest
-
 from app.integrations.http import RefreshableHeaders, ensure_fresh_token
-from app.services.integration_auth_guard import AuthGuardedExecutor, IntegrationAuthGuard
+from app.services.integration_auth_guard import (AuthGuardedExecutor,
+                                                 IntegrationAuthGuard)
 from app.tools.base import ToolCall, ToolDefinition, ToolResult
 
 INTEGRATION_ID = "11111111-1111-1111-1111-111111111111"

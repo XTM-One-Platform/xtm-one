@@ -16,14 +16,9 @@ import re
 from typing import Any
 
 import httpx
-
 from app.core.egress import egress_client
-from app.integrations.http import (
-    AutoRefreshClient,
-    bearer_auth_headers,
-    parse_compound_token,
-    safe_request,
-)
+from app.integrations.http import (AutoRefreshClient, bearer_auth_headers,
+                                   parse_compound_token, safe_request)
 
 logger = logging.getLogger(__name__)
 
@@ -180,9 +175,7 @@ class RefreshableHeaders(dict):
     refresh_fn: Any = None
 
 
-def make_refreshable_headers(
-    headers: dict[str, str], refresh_fn: Any
-) -> RefreshableHeaders:
+def make_refreshable_headers(headers: dict[str, str], refresh_fn: Any) -> RefreshableHeaders:
     """Wrap *headers* so :func:`jira_request` can auto-refresh on 401/403."""
     wrapped = RefreshableHeaders(headers)
     wrapped.refresh_fn = refresh_fn
@@ -221,9 +214,7 @@ async def jira_request(
     if refresh_fn is not None:
         if follow_redirects:
             kwargs["follow_redirects"] = True
-        async with AutoRefreshClient(
-            kwargs["headers"], refresh_fn, timeout=int(timeout)
-        ) as client:
+        async with AutoRefreshClient(kwargs["headers"], refresh_fn, timeout=int(timeout)) as client:
             return await safe_request(
                 client,
                 method,
@@ -233,9 +224,7 @@ async def jira_request(
                 expected_statuses=expected_statuses,
                 **kwargs,
             )
-    async with egress_client(
-        timeout=timeout, follow_redirects=follow_redirects
-    ) as client:
+    async with egress_client(timeout=timeout, follow_redirects=follow_redirects) as client:
         return await safe_request(
             client,
             method,
@@ -373,8 +362,7 @@ def comment_body(comment: dict[str, Any], issue_key: str) -> str:
     return truncate_body(
         body_text(comment.get("body")),
         read_more=(
-            f"read it in full with get_jira_comment(issue_key='{issue_key}', "
-            f"comment_id='{comment.get('id', '?')}')"
+            f"read it in full with get_jira_comment(issue_key='{issue_key}', comment_id='{comment.get('id', '?')}')"
         ),
     )
 
@@ -425,9 +413,7 @@ def format_field_value(value: Any) -> str:
     return str(value)
 
 
-def _format_custom_fields(
-    fields: dict[str, Any], names: dict[str, str] | None
-) -> list[str]:
+def _format_custom_fields(fields: dict[str, Any], names: dict[str, str] | None) -> list[str]:
     """Render every populated ``customfield_*`` value as ``Label: value`` lines.
 
     This is what makes custom fields (e.g. a "Github url" field) actually
@@ -494,14 +480,10 @@ def format_issue(issue: dict[str, Any], *, detail: bool = False) -> str:
 
     fix_versions = fields.get("fixVersions")
     if fix_versions:
-        lines.append(
-            f"  Fix Versions: {', '.join(v.get('name', '') for v in fix_versions)}"
-        )
+        lines.append(f"  Fix Versions: {', '.join(v.get('name', '') for v in fix_versions)}")
 
     if detail:
-        lines.append(
-            f"  Created: {fields.get('created', '?')} | Updated: {fields.get('updated', '?')}"
-        )
+        lines.append(f"  Created: {fields.get('created', '?')} | Updated: {fields.get('updated', '?')}")
         due = fields.get("duedate")
         if due:
             lines.append(f"  Due: {due}")
@@ -510,10 +492,7 @@ def format_issue(issue: dict[str, Any], *, detail: bool = False) -> str:
             lines.append(f"  Resolution: {resolution}")
         parent = fields.get("parent")
         if parent:
-            lines.append(
-                f"  Parent: {parent.get('key', '?')} - "
-                f"{(parent.get('fields') or {}).get('summary', '?')}"
-            )
+            lines.append(f"  Parent: {parent.get('key', '?')} - {(parent.get('fields') or {}).get('summary', '?')}")
         desc = fields.get("description")
         if desc:
             lines.append(f"\n  Description: {truncate(body_text(desc), _MAX_BODY_CHARS)}")

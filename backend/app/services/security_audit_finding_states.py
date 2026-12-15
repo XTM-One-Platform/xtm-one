@@ -43,17 +43,14 @@ from dataclasses import dataclass, fields
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Protocol
 
-from sqlalchemy import select, update
-from sqlalchemy.dialects.postgresql import insert as pg_insert
-
 from app.core.utils import format_exception_message
 from app.models.security_audit_finding_state import (
-    DISMISSAL_REASON_MAX_CHARS,
-    FINDING_ID_MAX_CHARS,
-    SecurityAuditFindingState,
-)
+    DISMISSAL_REASON_MAX_CHARS, FINDING_ID_MAX_CHARS,
+    SecurityAuditFindingState)
 from app.models.user import User
 from app.services.audit import log_audit, log_system_audit
+from sqlalchemy import select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 if TYPE_CHECKING:
     from fastapi import Request

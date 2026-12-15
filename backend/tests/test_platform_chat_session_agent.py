@@ -18,13 +18,10 @@ import uuid
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
+from app.api.v1.platform import (PlatformChatSessionResponse,
+                                 attribute_message_agents,
+                                 recorded_message_agents)
 from sqlalchemy.dialects import postgresql
-
-from app.api.v1.platform import (
-    PlatformChatSessionResponse,
-    attribute_message_agents,
-    recorded_message_agents,
-)
 
 
 def _row(role: str, content: str, metadata_json: str | None = None) -> SimpleNamespace:
@@ -40,9 +37,7 @@ def _row(role: str, content: str, metadata_json: str | None = None) -> SimpleNam
 
 def _sql(statement) -> str:
     """The statement as PostgreSQL receives it, values inlined, one line."""
-    compiled = statement.compile(
-        dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
-    )
+    compiled = statement.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})
     return " ".join(str(compiled).split())
 
 
@@ -178,11 +173,23 @@ class TestRecordedAgentsWin:
             return {i: SimpleNamespace(name="Beta") for i in ids if i == beta}
 
         monkeypatch.setattr(conversation_continuity, "agent_labels", _labels)
-        note = _row("assistant", "Continued by Beta", _json.dumps({"agent_switch": {"to": {"agent_id": str(beta), "agent_name": "Beta"}}}))
+        note = _row(
+            "assistant",
+            "Continued by Beta",
+            _json.dumps({"agent_switch": {"to": {"agent_id": str(beta), "agent_name": "Beta"}}}),
+        )
         stamped = _row("assistant", "by beta", _json.dumps({"author_agent_id": str(beta)}))
-        to_ga = _row("assistant", "Continued by General Assistant", _json.dumps({"agent_switch": {"to": {"general_assistant": True}}}))
+        to_ga = _row(
+            "assistant",
+            "Continued by General Assistant",
+            _json.dumps({"agent_switch": {"to": {"general_assistant": True}}}),
+        )
         by_ga = _row("assistant", "by ga", _json.dumps({"author_agent_id": None}))
-        mention = _row("assistant", "by gamma", _json.dumps({"answered_by": {"agent_id": str(uuid.uuid4())}, "author_agent_id": str(beta)}))
+        mention = _row(
+            "assistant",
+            "by gamma",
+            _json.dumps({"answered_by": {"agent_id": str(uuid.uuid4())}, "author_agent_id": str(beta)}),
+        )
         older = _row("assistant", "before authors", None)
         question = _row("user", "hi", _json.dumps({"author_agent_id": str(beta)}))
         recorded = asyncio.run(recorded_message_agents(None, [note, stamped, to_ga, by_ga, mention, older, question]))  # type: ignore[arg-type]
@@ -372,9 +379,7 @@ class TestRestoreReportsTheStoredAgent:
             db_out=dbs,
         )
         # The production query asks for exactly one sentinel row past the window.
-        (message_query,) = [
-            s for s, t in zip(dbs[0].statements, dbs[0].tables, strict=True) if t == "messages"
-        ]
+        (message_query,) = [s for s, t in zip(dbs[0].statements, dbs[0].tables, strict=True) if t == "messages"]
         assert _sql_limit(message_query) == _PLATFORM_CHAT_RESTORE_LIMIT + 1
         assert len(resp.messages) == _PLATFORM_CHAT_RESTORE_LIMIT
         assert resp.messages[0]["content"] == "m1"

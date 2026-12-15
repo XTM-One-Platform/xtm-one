@@ -16,12 +16,11 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.platform_identity import RegisteredPlatform, platform_for_issuer
 from app.models.platform_registration import PlatformRegistration
 from app.models.user import User
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 #: A path on the platform: absolute, never ``//`` (a protocol-relative URL to
 #: another host), and only characters a link carries as written.

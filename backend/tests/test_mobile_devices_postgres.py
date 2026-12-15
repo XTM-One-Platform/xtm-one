@@ -20,12 +20,9 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from unittest import mock
 
+import app.models  # noqa: F401 - registers every table on Base.metadata
 import httpx
 import pytest
-from fastapi import FastAPI
-from sqlalchemy import select
-
-import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.api import deps
 from app.api.v1 import mobile_devices, notifications
 from app.core.database import get_db
@@ -34,6 +31,8 @@ from app.models.agent import Agent
 from app.models.assignment import Assignment, AssignmentRun
 from app.models.mobile_device import MobileDevice
 from app.models.user import User
+from fastapi import FastAPI
+from sqlalchemy import select
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.test_mobile_push import _FakeRedis
 

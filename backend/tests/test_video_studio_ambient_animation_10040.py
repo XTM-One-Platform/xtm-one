@@ -12,9 +12,9 @@ Proven here without a browser:
 from __future__ import annotations
 
 import numpy as np
-
 from app.services.video_studio import page_settle
-from app.services.video_studio.page_settle import LOOPING_MARK, PageRead, PageWatch
+from app.services.video_studio.page_settle import (LOOPING_MARK, PageRead,
+                                                   PageWatch)
 
 PARTICLES = "div.MuiBox-root.css-t4atmt"
 PING = "span.animate-ping"

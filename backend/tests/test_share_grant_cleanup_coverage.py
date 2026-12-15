@@ -15,17 +15,12 @@ from __future__ import annotations
 import uuid
 from types import SimpleNamespace
 
-import pytest
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
+import pytest
 from app.api.deps import AfterCommit
 from app.api.v1 import groups as groups_module
-from app.api.v1.helpers import (
-    GRANT_SNAPSHOT_MODELS,
-    prune_group_grants,
-    prune_user_grants,
-    share_grant_models,
-)
+from app.api.v1.helpers import (GRANT_SNAPSHOT_MODELS, prune_group_grants,
+                                prune_user_grants, share_grant_models)
 from app.core.database import Base
 from app.models.group import Group, GroupMember
 from app.models.llm_config import LLMProviderConfig

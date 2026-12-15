@@ -11,14 +11,11 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.api.v1.assignments import _grant_standing_approvals
 from app.api.v1.schemas.assignment import ApprovalDecision
 from app.models.tool_approval import ToolApprovalPreference
 from app.services.tool_approval_service import (
-    ApprovalPreferencesUnavailableError,
-    list_active_exceptions,
-)
+    ApprovalPreferencesUnavailableError, list_active_exceptions)
 from app.tools.approval import fingerprint
 
 SCHEMA = {"type": "object", "properties": {"target": {"type": "string"}}}

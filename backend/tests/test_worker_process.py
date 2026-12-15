@@ -14,7 +14,6 @@ import os
 import threading
 
 import pytest
-
 from app.core.worker_process import ProcessWorker
 from tests import teams_graph_worker_helpers as helpers
 

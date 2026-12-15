@@ -43,21 +43,14 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import Text, cast, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.utils import format_exception_message
 from app.models.work_item import WorkItem
-from app.services.work_item_blocked_refs import (
-    BlockedRefError,
-    _publish_surfaced,
-    _satisfied,
-    _spawn,
-    _stamp,
-    all_satisfied,
-    due_deferral,
-    ref_label,
-)
+from app.services.work_item_blocked_refs import (BlockedRefError,
+                                                 _publish_surfaced, _satisfied,
+                                                 _spawn, _stamp, all_satisfied,
+                                                 due_deferral, ref_label)
+from sqlalchemy import Text, cast, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 

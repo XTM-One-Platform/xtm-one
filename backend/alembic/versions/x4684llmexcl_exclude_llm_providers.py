@@ -16,7 +16,6 @@ Create Date: 2026-10-03 12:00:00.000000
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-
 from alembic import op
 from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
 
@@ -46,9 +45,7 @@ def upgrade() -> None:
         return
     terminate_lock_holders(conn, _TABLE)
     set_lock_timeout(conn)
-    op.execute(
-        f"ALTER TABLE {_TABLE} " + ", ".join(f"ADD COLUMN IF NOT EXISTS {name} JSON" for name in missing)
-    )
+    op.execute(f"ALTER TABLE {_TABLE} " + ", ".join(f"ADD COLUMN IF NOT EXISTS {name} JSON" for name in missing))
 
 
 def downgrade() -> None:

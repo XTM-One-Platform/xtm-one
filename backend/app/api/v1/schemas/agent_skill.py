@@ -15,10 +15,9 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
-
 from app.api.v1.schemas.column_limits import column_length_validator
 from app.models.agent_skill import AgentSkill
+from pydantic import BaseModel, Field
 
 
 class AgentSkillCreate(BaseModel):
@@ -258,4 +257,3 @@ class SkillLicenseResponse(BaseModel):
     text: str | None = None
     #: True when ``text`` was cut at the display limit.
     truncated: bool = False
-

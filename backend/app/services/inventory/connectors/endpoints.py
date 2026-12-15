@@ -25,18 +25,13 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.core.utils import format_exception_message
-from app.services.inventory.connectors.microsoft import (
-    REASON_NO_TOKEN,
-    REASON_NOT_CONNECTED,
-    EndpointRead,
-    _hostname_and_fqdn,
-    _mac,
-    _seen,
-    _text,
-    has_credential,
-    os_family,
-    taxonomy,
-)
+from app.services.inventory.connectors.microsoft import (REASON_NO_TOKEN,
+                                                         REASON_NOT_CONNECTED,
+                                                         EndpointRead,
+                                                         _hostname_and_fqdn,
+                                                         _mac, _seen, _text,
+                                                         has_credential,
+                                                         os_family, taxonomy)
 
 logger = logging.getLogger(__name__)
 
@@ -415,7 +410,8 @@ TANIUM_ENDPOINTS_QUERY = (
 
 async def read_tanium(token: str, filters: dict[str, Any], *, limit: int, client: Any = None) -> EndpointRead:
     """Endpoints and their installed applications through the API Gateway, paged (``limit`` at most)."""
-    from app.integrations.providers.tanium import _GATEWAY_API, _headers, _parse
+    from app.integrations.providers.tanium import (_GATEWAY_API, _headers,
+                                                   _parse)
 
     result = EndpointRead()
     base_url, api_token = _parse(token)
@@ -480,7 +476,8 @@ async def read_tanium(token: str, filters: dict[str, Any], *, limit: int, client
 async def read_crowdstrike(token: str, filters: dict[str, Any], *, limit: int, client: Any = None) -> EndpointRead:
     """Falcon hosts: the scroll query for their AIDs, then their details 100 at a time (``limit`` at most)."""
     from app.integrations.http import parse_compound_token
-    from app.integrations.providers.crowdstrike import _DEFAULT_BASE_URL, _headers, _request_token_with_ttl
+    from app.integrations.providers.crowdstrike import (
+        _DEFAULT_BASE_URL, _headers, _request_token_with_ttl)
 
     result = EndpointRead()
     base_url, client_id, client_secret = parse_compound_token(token, 3)
@@ -547,11 +544,8 @@ SERVICENOW_FIELDS = (
 async def read_servicenow(token: str, filters: dict[str, Any], *, limit: int, client: Any = None) -> EndpointRead:
     """Hardware CIs of one CMDB class through the Table API, paged by offset (``limit`` at most)."""
     from app.integrations.providers.servicenow._common import (
-        build_servicenow_headers,
-        parse_servicenow_token,
-        table_url,
-        total_count,
-    )
+        build_servicenow_headers, parse_servicenow_token, table_url,
+        total_count)
 
     result = EndpointRead()
     base_url, username, password = parse_servicenow_token(token)

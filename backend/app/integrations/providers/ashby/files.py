@@ -4,14 +4,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.integrations.file_delivery import (
-    deliver_file,
-    fetch_file,
-    file_content_type,
-    read_pipe_file,
-    uploaded_file_answer,
-)
-from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.integrations.file_delivery import (deliver_file, fetch_file,
+                                            file_content_type, read_pipe_file,
+                                            uploaded_file_answer)
+from app.tools.base import (CallableToolExecutor, FileContext, ToolDefinition,
+                            ToolResult)
 
 from ._common import PROVIDER, AshbyContext, definition, id_schema
 

@@ -11,9 +11,6 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from fastapi import HTTPException
-from sqlalchemy import func, select
-
 from app.api.v1.helpers import get_user_agent, user_visible_query
 from app.models.agent import Agent
 from app.models.flow import Flow
@@ -22,10 +19,13 @@ from app.models.llm_trace import LLMSpan, LLMTrace
 from app.models.sandbox_copy import SandboxCopy, SandboxRun
 from app.models.user import User
 from app.services.flow_runner import FlowWalker
-from app.services.health.sandbox import copies, runs, turns
+from app.services.health.sandbox import copies, runs
 from app.services.health.sandbox import tools as sandbox_tools
+from app.services.health.sandbox import turns
 from app.services.health.sandbox.replay import load_recorded_calls
 from app.services.tracing.read_store import trace_visible_query
+from fastapi import HTTPException
+from sqlalchemy import func, select
 from tests.agentic_gate_stub import stub_agentic_gate
 from tests.scratch_database import ALL_TABLES, scratch_database
 
@@ -73,7 +73,12 @@ async def _user(session, *, admin=False) -> User:
 
 async def _agent(session, owner, **fields) -> Agent:
     agent = Agent(
-        id=uuid.uuid4(), user_id=owner.id, name="Triage", slug=f"triage-{uuid.uuid4().hex[:6]}", persona="Be brief.", **fields
+        id=uuid.uuid4(),
+        user_id=owner.id,
+        name="Triage",
+        slug=f"triage-{uuid.uuid4().hex[:6]}",
+        persona="Be brief.",
+        **fields,
     )
     session.add(agent)
     await session.flush()
@@ -100,7 +105,9 @@ async def test_an_agent_copy_is_hidden_from_everyone_and_runs_as_its_source(sess
         assert abs(copy.expires_at - copy.created_at - copies.SANDBOX_COPY_TTL) < timedelta(seconds=5)
 
         for user in (owner, admin):
-            listed = (await session.execute(user_visible_query(Agent, user.id, [], is_admin=user.is_admin))).scalars().all()
+            listed = (
+                (await session.execute(user_visible_query(Agent, user.id, [], is_admin=user.is_admin))).scalars().all()
+            )
             assert [a.id for a in listed] == [source.id]
             with pytest.raises(HTTPException) as refused:
                 await get_user_agent(session, user.id, str(agent.id), [], is_admin=user.is_admin)
@@ -130,8 +137,17 @@ async def test_recordings_skip_answered_spans_and_copies_traces(sessions):
         source = await _agent(session, owner)
         copy = await copies.create_sandbox_copy(session, source_type="agent", source_id=source.id, created_for="x")
         now = datetime.now(UTC)
-        real = LLMTrace(id=uuid.uuid4(), agent_id=source.id, user_id=owner.id, source="agent-chat", name="t", started_at=now)
-        mine = LLMTrace(id=uuid.uuid4(), agent_id=copy.copy_agent_id, user_id=owner.id, source="agent-chat", name="t", started_at=now)
+        real = LLMTrace(
+            id=uuid.uuid4(), agent_id=source.id, user_id=owner.id, source="agent-chat", name="t", started_at=now
+        )
+        mine = LLMTrace(
+            id=uuid.uuid4(),
+            agent_id=copy.copy_agent_id,
+            user_id=owner.id,
+            source="agent-chat",
+            name="t",
+            started_at=now,
+        )
         session.add_all([real, mine])
         await session.flush()
 
@@ -200,7 +216,14 @@ def _node(node_id, kind, **config):
 
 
 def _edge(source, target):
-    return {"id": f"e-{source}-{target}", "source": source, "source_handle": "out", "target": target, "target_handle": "in", "kind": "data"}
+    return {
+        "id": f"e-{source}-{target}",
+        "source": source,
+        "source_handle": "out",
+        "target": target,
+        "target_handle": "in",
+        "kind": "data",
+    }
 
 
 async def test_a_sandbox_flow_run_never_sends_its_request_and_counts_it(sessions, monkeypatch):
@@ -265,7 +288,8 @@ async def test_a_new_flow_prototype_has_no_source(sessions):
 
 
 async def _write_once(name="create_ticket"):
-    from app.tools.base import CallableToolExecutor, CompositeToolExecutor, ToolCall, ToolDefinition
+    from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                                ToolCall, ToolDefinition)
 
     ran: list[str] = []
 
@@ -355,11 +379,33 @@ async def test_a_flow_called_from_a_sandbox_run_is_intercepted(sessions):
         session.add(production)
         await session.flush()
         copy = await copies.create_sandbox_copy(session, source_type="flow", source_id=production.id, created_for="x")
-        parent = FlowRun(flow_id=copy.copy_flow_id, flow_version_number=1, graph={}, user_id=owner.id, status="running", trigger_type="manual")
+        parent = FlowRun(
+            flow_id=copy.copy_flow_id,
+            flow_version_number=1,
+            graph={},
+            user_id=owner.id,
+            status="running",
+            trigger_type="manual",
+        )
         session.add(parent)
         await session.flush()
-        child = FlowRun(flow_id=production.id, flow_version_number=1, graph={}, user_id=owner.id, status="pending", trigger_type="flow", parent_run_id=parent.id)
-        alone = FlowRun(flow_id=production.id, flow_version_number=1, graph={}, user_id=owner.id, status="pending", trigger_type="manual")
+        child = FlowRun(
+            flow_id=production.id,
+            flow_version_number=1,
+            graph={},
+            user_id=owner.id,
+            status="pending",
+            trigger_type="flow",
+            parent_run_id=parent.id,
+        )
+        alone = FlowRun(
+            flow_id=production.id,
+            flow_version_number=1,
+            graph={},
+            user_id=owner.id,
+            status="pending",
+            trigger_type="manual",
+        )
         session.add_all([child, alone])
         await session.commit()
         assert (await flow_burst_session(session, child, owner)).mode == "sandbox"
@@ -386,7 +432,14 @@ async def test_an_agent_node_of_a_sandbox_flow_skips_the_approval_gate(sessions,
         await session.flush()
         copy = await copies.create_sandbox_copy(session, source_type="flow", source_id=source.id, created_for="x")
         run = await runs.start_sandbox_flow_run(session, copy)
-        production = FlowRun(flow_id=source.id, flow_version_number=1, graph=graph, user_id=owner.id, status="pending", trigger_type="manual")
+        production = FlowRun(
+            flow_id=source.id,
+            flow_version_number=1,
+            graph=graph,
+            user_id=owner.id,
+            status="pending",
+            trigger_type="manual",
+        )
         session.add(production)
         await session.commit()
         await FlowWalker(session, run, owner).run_burst()
@@ -450,7 +503,9 @@ async def test_a_flow_copy_runs_only_what_its_source_names(sessions):
 
 async def test_a_flow_called_from_a_sandbox_run_records_nothing_and_lists_nowhere(sessions, monkeypatch):
     from app.models.flow_run import FlowRunStep
-    from app.services.health.sandbox.flows import SANDBOX_RUN_SOURCE, load_recorded_steps, production_runs_only
+    from app.services.health.sandbox.flows import (SANDBOX_RUN_SOURCE,
+                                                   load_recorded_steps,
+                                                   production_runs_only)
 
     async def _send(self, *args, **kwargs):
         raise AssertionError("a sandbox run sent a request")
@@ -488,7 +543,12 @@ async def test_a_flow_called_from_a_sandbox_run_records_nothing_and_lists_nowher
         )
         session.add_all([production, caller])
         real = FlowRun(
-            flow_id=production.id, flow_version_number=1, graph={}, user_id=owner.id, status="completed", trigger_type="manual"
+            flow_id=production.id,
+            flow_version_number=1,
+            graph={},
+            user_id=owner.id,
+            status="completed",
+            trigger_type="manual",
         )
         session.add(real)
         await session.flush()
@@ -537,7 +597,12 @@ async def test_a_flow_case_replays_its_entrys_recordings(sessions, monkeypatch):
     monkeypatch.setattr("app.services.health.datasets.entry_recordings", _entry_recordings)
     async with sessions() as session:
         owner = await _user(session)
-        source = Flow(id=uuid.uuid4(), user_id=owner.id, name="Triage", graph={"nodes": [_node("start", "trigger.manual")], "edges": []})
+        source = Flow(
+            id=uuid.uuid4(),
+            user_id=owner.id,
+            name="Triage",
+            graph={"nodes": [_node("start", "trigger.manual")], "edges": []},
+        )
         session.add(source)
         await session.flush()
         copy = await copies.create_sandbox_copy(session, source_type="flow", source_id=source.id, created_for="x")
@@ -577,13 +642,21 @@ async def test_a_flow_case_replays_the_node_steps_of_the_run_its_entry_came_from
             user_id=owner.id,
             name="Enrich",
             graph={
-                "nodes": [_node("start", "trigger.manual"), _node("fetch", "action.http_request", url="https://example.invalid")],
+                "nodes": [
+                    _node("start", "trigger.manual"),
+                    _node("fetch", "action.http_request", url="https://example.invalid"),
+                ],
                 "edges": [_edge("start", "fetch")],
             },
         )
         session.add(source)
         built_from = FlowRun(
-            flow_id=source.id, flow_version_number=1, graph={}, user_id=owner.id, status="completed", trigger_type="manual"
+            flow_id=source.id,
+            flow_version_number=1,
+            graph={},
+            user_id=owner.id,
+            status="completed",
+            trigger_type="manual",
         )
         session.add(built_from)
         await session.flush()
@@ -623,7 +696,8 @@ async def test_a_copys_runs_stop_once_its_source_or_basis_is_out_of_reach(sessio
     administrator the Concierge acts for."""
     from app.models.platform_settings import PlatformSettings
     from app.services.health.flow_lab_access import BASIS_AGENT_PREFIX
-    from app.services.health.identity import HealthPrincipal, acting_as_health_principal
+    from app.services.health.identity import (HealthPrincipal,
+                                              acting_as_health_principal)
     from app.services.health.settings import HealthSettings
 
     monkeypatch.setattr(sandbox_tools, "subject_refusal", _REAL_SUBJECT_REFUSAL)
@@ -641,13 +715,19 @@ async def test_a_copys_runs_stop_once_its_source_or_basis_is_out_of_reach(sessio
 
         def _prototype(created_for):
             return copies.create_sandbox_copy(
-                session, source_type="flow", source_id=None, created_for=created_for, overrides=copies.SandboxOverrides(graph=graph)
+                session,
+                source_type="flow",
+                source_id=None,
+                created_for=created_for,
+                overrides=copies.SandboxOverrides(graph=graph),
             )
 
         refused = await _prototype(f"{BASIS_AGENT_PREFIX}{opted_out.id}")
         allowed = await _prototype(f"{BASIS_AGENT_PREFIX}{opted_in.id}")
         standing_for_nothing = await _prototype("finding:1")
-        agent_copy = await copies.create_sandbox_copy(session, source_type="agent", source_id=opted_out.id, created_for="x")
+        agent_copy = await copies.create_sandbox_copy(
+            session, source_type="agent", source_id=opted_out.id, created_for="x"
+        )
         await session.commit()
 
         principal = HealthPrincipal(agent_id=uuid.uuid4(), role="experimenter", on_behalf_of_admin_id=admin.id)

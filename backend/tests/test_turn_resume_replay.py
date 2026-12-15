@@ -16,19 +16,13 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.core import worker_shutdown
 from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse
 from app.services import turn_checkpoint
-from app.services.turn_checkpoint import (
-    MAX_REPLAYED_RESULT_CHARS,
-    REPLAY_HEAD_CHARS,
-    ResumedWork,
-    TurnCheckpoint,
-    bounded,
-    completed_work,
-    resume_note,
-)
+from app.services.turn_checkpoint import (MAX_REPLAYED_RESULT_CHARS,
+                                          REPLAY_HEAD_CHARS, ResumedWork,
+                                          TurnCheckpoint, bounded,
+                                          completed_work, resume_note)
 from app.tools.agent_loop import run_agent_loop
 from app.tools.base import ToolCall, ToolDefinition, ToolResult
 
@@ -100,10 +94,17 @@ async def test_a_flushing_close_keeps_the_whole_result_as_a_conversation_file(mo
     assert final["spill"]["file_id"] == file_id
     assert f'read_file_content(file_id="{file_id}")' in final["content"]
     # A second flush of the same work stores no second file.
-    again = TurnCheckpoint(CONV, turn_id="t2", user_id="u", resumed=ResumedWork(
-        messages=[], entries=final and [writes.entries[-1][0], final], found=True,
-        spilled=[{"call_id": "a", **final["spill"]}],
-    ))
+    again = TurnCheckpoint(
+        CONV,
+        turn_id="t2",
+        user_id="u",
+        resumed=ResumedWork(
+            messages=[],
+            entries=final and [writes.entries[-1][0], final],
+            found=True,
+            spilled=[{"call_id": "a", **final["spill"]}],
+        ),
+    )
     _Writes(again)
     again.offer(_round("a", big))
     await again.aclose(flush=True)
@@ -154,7 +155,9 @@ def test_the_wind_down_waits_for_the_end_of_the_grace(monkeypatch):
     monkeypatch.setattr(worker_shutdown, "_request", None)
     assert worker_shutdown.wind_down_due(now=1000.0) is False
     monkeypatch.setattr(
-        worker_shutdown, "_request", worker_shutdown.ShutdownRequest(reason="stop", detail="SIGTERM", requested_at=1000.0)
+        worker_shutdown,
+        "_request",
+        worker_shutdown.ShutdownRequest(reason="stop", detail="SIGTERM", requested_at=1000.0),
     )
     # 60 s of the 120 s grace are the turn's own; the last 60 are not.
     assert worker_shutdown.wind_down_due(now=1059.0) is False
@@ -216,7 +219,9 @@ async def test_a_stopping_worker_winds_the_checkpointed_loop_down_after_the_call
         await run_agent_loop(
             llm=llm,
             messages=[ChatMessage(role="user", content="go")],
-            tools=[ToolDefinition(name="slow_tool", description="slow", input_schema={"type": "object", "properties": {}})],
+            tools=[
+                ToolDefinition(name="slow_tool", description="slow", input_schema={"type": "object", "properties": {}})
+            ],
             executor=_Executor(),
             max_iterations=6,
             on_checkpoint=lambda work: offered.append(list(work)),
@@ -241,7 +246,9 @@ async def test_a_loop_without_a_checkpoint_is_not_wound_down(monkeypatch):
         response = await run_agent_loop(
             llm=_TwoRounds(),
             messages=[ChatMessage(role="user", content="go")],
-            tools=[ToolDefinition(name="slow_tool", description="slow", input_schema={"type": "object", "properties": {}})],
+            tools=[
+                ToolDefinition(name="slow_tool", description="slow", input_schema={"type": "object", "properties": {}})
+            ],
             executor=_Executor(),
             max_iterations=6,
         )

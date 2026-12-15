@@ -48,10 +48,11 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 import httpx
-
 from app.core.egress import egress_client
 from app.integrations.http import PLATFORM_USER_AGENT
-from app.llm.ovhcloud_ai_endpoints_provider import API_HOST, BASE_URL, PROVIDER, ModelKind, model_kind
+from app.llm.ovhcloud_ai_endpoints_provider import (API_HOST, BASE_URL,
+                                                    PROVIDER, ModelKind,
+                                                    model_kind)
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 logger = logging.getLogger(__name__)

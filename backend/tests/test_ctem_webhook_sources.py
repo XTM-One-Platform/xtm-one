@@ -9,7 +9,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.core.security import encrypt_value
 from app.services import ctem_signals
 from app.services import ctem_webhook_sources as webhooks

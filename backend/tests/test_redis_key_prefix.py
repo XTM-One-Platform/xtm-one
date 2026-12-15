@@ -12,17 +12,13 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
-from redis.asyncio import ConnectionPool
-from redis.asyncio.client import Pipeline, PubSub, Redis
-
 from app.core import queue as queue_module
 from app.core.config import Settings
-from app.core.redis_key_prefix import (
-    KeyPrefix,
-    UnprefixedCommandError,
-    prefixed_client_class,
-    prefixed_pattern_pubsub_class,
-)
+from app.core.redis_key_prefix import (KeyPrefix, UnprefixedCommandError,
+                                       prefixed_client_class,
+                                       prefixed_pattern_pubsub_class)
+from redis.asyncio import ConnectionPool
+from redis.asyncio.client import Pipeline, PubSub, Redis
 
 P = KeyPrefix("dev-xtmone1:")
 
@@ -78,7 +74,18 @@ def test_an_empty_key_prefix_object_is_refused():
         ),
         (
             ("SORT", "l", "BY", "w_*", "GET", "#", "GET", "o_*", "STORE", "d"),
-            ("SORT", "dev-xtmone1:l", "BY", "dev-xtmone1:w_*", "GET", "#", "GET", "dev-xtmone1:o_*", "STORE", "dev-xtmone1:d"),
+            (
+                "SORT",
+                "dev-xtmone1:l",
+                "BY",
+                "dev-xtmone1:w_*",
+                "GET",
+                "#",
+                "GET",
+                "dev-xtmone1:o_*",
+                "STORE",
+                "dev-xtmone1:d",
+            ),
         ),
         # A subcommand spelled in the name, as redis-py sends some; or apart.
         (("MEMORY USAGE", "a"), ("MEMORY USAGE", "dev-xtmone1:a")),

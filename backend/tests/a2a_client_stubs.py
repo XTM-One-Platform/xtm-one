@@ -36,7 +36,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import httpx
-
 from app.models.a2a import DIRECTION_OUTBOUND, USABILITY_USABLE
 
 #: A card that verifies, speaks both protocol versions, and accepts text.
@@ -176,7 +175,6 @@ class StubPartner:
         return httpx.AsyncClient(transport=self.transport(), **kw)
 
 
-
 def signed_card(card: dict[str, Any] | None = None, *, jku: str | None = None):
     """A card carrying a real detached JWS, and the JWKS that verifies it.
 
@@ -210,19 +208,17 @@ def signed_card(card: dict[str, Any] | None = None, *, jku: str | None = None):
     }
     protected = base64url_encode(json.dumps(header).encode()).decode()
     # A copy: the parser mutates its argument, and ``body`` is what gets served.
-    payload = base64url_encode(
-        _canonicalize_agent_card(parse_agent_card(copy.deepcopy(body))).encode()
-    ).decode()
+    payload = base64url_encode(_canonicalize_agent_card(parse_agent_card(copy.deepcopy(body))).encode()).decode()
     der = key.sign(f"{protected}.{payload}".encode(), ec.ECDSA(hashes.SHA256()))
     r, sig_s = asym.decode_dss_signature(der)
-    signature = base64url_encode(
-        r.to_bytes(32, "big") + sig_s.to_bytes(32, "big")
-    ).decode()
+    signature = base64url_encode(r.to_bytes(32, "big") + sig_s.to_bytes(32, "big")).decode()
 
     body["signatures"] = [{"protected": protected, "signature": signature}]
     return body, {"keys": [public]}
 
+
 # --- named partners, one per case a requirement calls out -------------------
+
 
 def legacy_only_partner() -> StubPartner:
     """Serves only the preceding protocol version."""
@@ -239,6 +235,7 @@ def off_origin_partner() -> StubPartner:
 
 
 # --- delegation-path doubles -------------------------------------------------
+
 
 def settings_row(**overrides: Any) -> SimpleNamespace:
     """One outbound-target row, shaped as ``delegate()``/``preflight()`` read it."""

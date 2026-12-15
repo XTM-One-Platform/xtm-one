@@ -3,7 +3,9 @@
 import json
 
 from app.services.sandbox_workspace import checks
-from app.services.sandbox_workspace.detect import PYTHON_FORMAT_GLOBS, Detection, _write_argv, detect
+from app.services.sandbox_workspace.detect import (PYTHON_FORMAT_GLOBS,
+                                                   Detection, _write_argv,
+                                                   detect)
 
 WORKFLOW = """
 name: ci

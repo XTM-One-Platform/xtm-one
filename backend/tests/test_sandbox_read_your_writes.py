@@ -18,11 +18,11 @@ from collections.abc import Iterator
 from typing import Any, cast
 
 import pytest
-
 from app.services.sandbox_workspace.ingest import WorkspaceIngestor
 from app.services.sandbox_workspace.manifest import Limits
 from app.services.sandbox_workspace.session import WorkspaceSession
-from app.services.sandbox_workspace.store import MemoryWorkspaceStore, WorkspaceScope
+from app.services.sandbox_workspace.store import (MemoryWorkspaceStore,
+                                                  WorkspaceScope)
 
 
 @pytest.fixture(autouse=True)

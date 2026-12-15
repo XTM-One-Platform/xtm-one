@@ -17,13 +17,14 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
 from app.llm import identity
 from app.llm.video import VideoRequest, VideoResult
 from app.models.user import User
-from app.models.video_studio import JOB_FAILED, JOB_PENDING, JOB_READY, VideoClip
+from app.models.video_studio import (JOB_FAILED, JOB_PENDING, JOB_READY,
+                                     VideoClip)
 from app.services.template_container_seed import BUILTIN_TEMPLATE_CONTAINERS
-from app.services.video_studio import assets, clips, content_drift, encoder, jobs, projects, runners, templates
+from app.services.video_studio import (assets, clips, content_drift, encoder,
+                                       jobs, projects, runners, templates)
 
 pytestmark = pytest.mark.usefixtures("video_studio_enabled")
 
@@ -196,9 +197,15 @@ def test_what_is_sent_names_the_ingredients_after_the_look_as_the_worker_does():
         pytest.param("app.llm.kling_provider:KlingProvider", "kling-v3", True, id="kling"),
         pytest.param("app.llm.runway_provider:RunwayProvider", "veo3.1", True, id="runway-veo"),
         pytest.param("app.llm.runway_provider:RunwayProvider", "an-unknown-model", False, id="runway-unknown"),
-        pytest.param("app.llm.elevenlabs_provider:ElevenLabsProvider", "veo-3.1-generate-001", True, id="elevenlabs-veo"),
-        pytest.param("app.llm.elevenlabs_provider:ElevenLabsProvider", "bytedance-seedance-v2", False, id="elevenlabs-seedance"),
-        pytest.param("app.llm.seedance_provider:SeedanceProvider", "dreamina-seedance-2-0-260128", False, id="seedance"),
+        pytest.param(
+            "app.llm.elevenlabs_provider:ElevenLabsProvider", "veo-3.1-generate-001", True, id="elevenlabs-veo"
+        ),
+        pytest.param(
+            "app.llm.elevenlabs_provider:ElevenLabsProvider", "bytedance-seedance-v2", False, id="elevenlabs-seedance"
+        ),
+        pytest.param(
+            "app.llm.seedance_provider:SeedanceProvider", "dreamina-seedance-2-0-260128", False, id="seedance"
+        ),
         pytest.param("app.llm.openai_provider:OpenAIProvider", "sora-2", False, id="openai-videos"),
     ],
 )
@@ -505,7 +512,9 @@ def test_a_save_names_only_the_shots_made_under_another_templates_direction():
 
 def test_a_video_within_its_direction_or_a_template_without_one_gets_no_note():
     template = _template({"style": "Filmed."})
-    assert templates.shot_notes(template, [templates.ShotUse("s1", "c-1", template.id, "Brand Film")], video_id="v") == []
+    assert (
+        templates.shot_notes(template, [templates.ShotUse("s1", "c-1", template.id, "Brand Film")], video_id="v") == []
+    )
     other = [templates.ShotUse("s1", "c-1", "another", "Product Video")]
     assert templates.shot_notes(_template(), other, video_id="v") == []
     assert templates.shot_notes(None, other, video_id="v") == []

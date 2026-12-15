@@ -25,7 +25,6 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import autonomous
 from app.services.orchestration_adapters.assignment import execution_dedup_key
 
@@ -335,14 +334,8 @@ async def test_completed_desync_logs_info_not_warning(caplog):
         "Expected an INFO log containing the run id for a completed desync"
     )
     # Must not produce a WARNING for a successful run.
-    warn_msgs = [
-        r
-        for r in caplog.records
-        if r.levelno >= logging.WARNING and str(run.id) in r.message
-    ]
-    assert not warn_msgs, (
-        "A completed desync must not produce a WARNING-level log"
-    )
+    warn_msgs = [r for r in caplog.records if r.levelno >= logging.WARNING and str(run.id) in r.message]
+    assert not warn_msgs, "A completed desync must not produce a WARNING-level log"
 
 
 @pytest.mark.asyncio
@@ -435,9 +428,7 @@ async def test_candidate_query_filters_to_active_statuses():
 
 
 @pytest.mark.asyncio
-async def test_orphaned_run_in_warn_zone_emits_warning_and_is_not_failed(
-    monkeypatch, caplog
-):
+async def test_orphaned_run_in_warn_zone_emits_warning_and_is_not_failed(monkeypatch, caplog):
     """A run older than warn_seconds but younger than the stale deadline emits
     a WARNING and is NOT failed — early alert without behavioural change."""
     import logging
@@ -549,9 +540,7 @@ async def test_stale_run_past_deadline_is_failed_not_warned(monkeypatch, caplog)
     assert any("Stale assignment run" in r.message for r in caplog.records)
     # The early-warning message must NOT appear (run was failed, not warned).
     assert not any(
-        "has no orchestration execution" in r.message
-        and "will be force-failed" in r.message
-        for r in caplog.records
+        "has no orchestration execution" in r.message and "will be force-failed" in r.message for r in caplog.records
     )
 
 
@@ -988,9 +977,7 @@ async def test_fail_orphaned_in_process_runs_no_active_candidates():
     """Tracked runs already terminal in the DB short-circuit without commits."""
     db = _FakeDB(results=[_ScalarsResult([])])
 
-    failed = await autonomous.fail_orphaned_in_process_runs(
-        db, {str(uuid.uuid4())}
-    )
+    failed = await autonomous.fail_orphaned_in_process_runs(db, {str(uuid.uuid4())})
 
     assert failed == 0
     assert db.commits == 0
@@ -1258,12 +1245,7 @@ async def test_stale_in_process_run_seconds_zero_falls_back_to_global(monkeypatc
 def _warned_total(orphan_class: str) -> float:
     from prometheus_client import REGISTRY
 
-    return (
-        REGISTRY.get_sample_value(
-            "xtmone_stale_run_warnings_total", {"orphan_class": orphan_class}
-        )
-        or 0.0
-    )
+    return REGISTRY.get_sample_value("xtmone_stale_run_warnings_total", {"orphan_class": orphan_class}) or 0.0
 
 
 def _finalized_total(outcome: str, orphan_class: str) -> float:

@@ -15,12 +15,9 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import app.models  # noqa: F401 - registers every table on Base.metadata
 import httpx
 import pytest
-from fastapi import FastAPI
-from sqlalchemy import select
-
-import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.api import deps
 from app.api.v1 import platform_health as concierge_api
 from app.core.config import settings
@@ -31,6 +28,8 @@ from app.models.user import User
 from app.models.workspace import Workspace
 from app.services.health import fleet_seed
 from app.services.health.settings import load_health_settings
+from fastapi import FastAPI
+from sqlalchemy import select
 from tests.health_support import World, configure, health_database
 
 pytestmark = pytest.mark.integration

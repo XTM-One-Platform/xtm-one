@@ -10,7 +10,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_case_rescope as rescope
 
 NOW = datetime(2026, 12, 8, 8, 0, tzinfo=UTC)
@@ -160,8 +159,9 @@ class _Clock:
 
 @pytest.fixture
 def world(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
-    from app.services import ctem_case_delete, ctem_case_loop, ctem_cases_store
+    from app.services import ctem_case_delete, ctem_case_loop
     from app.services import ctem_case_side_findings as side_findings
+    from app.services import ctem_cases_store
     from app.services.organization import profile as org_context
 
     state = SimpleNamespace(cases=[], members={}, signals={}, records={}, cancelled=[], released=[], clock=_Clock())

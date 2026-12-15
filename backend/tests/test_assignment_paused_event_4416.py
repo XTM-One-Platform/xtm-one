@@ -15,7 +15,6 @@ import asyncio
 import uuid
 
 import pytest
-
 from app.models.assignment import Assignment
 from app.services import assignment_pause, platform_events
 

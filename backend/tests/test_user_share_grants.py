@@ -17,20 +17,15 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
+from app.api.v1.helpers import (SHARE_PERMISSION_CONFIG,
+                                SHARE_PERMISSION_CONFIG_WITH_CHATS,
+                                SHARE_PERMISSION_READ_ONLY,
+                                apply_user_share_fields, can_manage,
+                                get_effective_permission, get_user_permission,
+                                normalize_user_grants,
+                                validate_access_restricted,
+                                wants_access_restriction)
 from fastapi import HTTPException
-
-from app.api.v1.helpers import (
-    SHARE_PERMISSION_CONFIG,
-    SHARE_PERMISSION_CONFIG_WITH_CHATS,
-    SHARE_PERMISSION_READ_ONLY,
-    apply_user_share_fields,
-    can_manage,
-    get_effective_permission,
-    get_user_permission,
-    normalize_user_grants,
-    validate_access_restricted,
-    wants_access_restriction,
-)
 
 
 class _FakeResult:
@@ -140,10 +135,7 @@ def test_effective_permission_takes_the_stronger_of_user_and_group():
 
     # ... and symmetrically when the personal grant is the stronger one.
     entity.shared_user_permissions = {str(uid): SHARE_PERMISSION_CONFIG_WITH_CHATS}
-    assert (
-        get_effective_permission(entity, uid, [gid])
-        == SHARE_PERMISSION_CONFIG_WITH_CHATS
-    )
+    assert get_effective_permission(entity, uid, [gid]) == SHARE_PERMISSION_CONFIG_WITH_CHATS
 
 
 def test_can_manage_follows_a_config_tier_user_grant():
@@ -327,9 +319,7 @@ async def test_apply_revalidates_permissions_against_stored_ids():
         model_fields_set={"shared_user_permissions"},
     )
 
-    await apply_user_share_fields(
-        _db_returning(_active(granted)), entity, body, partial=True
-    )
+    await apply_user_share_fields(_db_returning(_active(granted)), entity, body, partial=True)
 
     assert entity.shared_user_ids == [str(granted)]
     assert entity.shared_user_permissions is None
@@ -365,7 +355,7 @@ def test_wants_access_restriction_falls_back_to_stored_value():
 
 
 def test_user_grant_shares_the_connected_account_by_default():
-    """"Share with Alice" shares the owner's connected account exactly as
+    """ "Share with Alice" shares the owner's connected account exactly as
     "share with Alice's group" does: the token stays and the consent is
     recorded."""
     from app.models.integration import Integration
@@ -437,9 +427,7 @@ async def test_newly_added_grant_still_requires_an_active_account():
     uid = uuid.uuid4()
 
     with pytest.raises(HTTPException) as exc:
-        await normalize_user_grants(
-            _db_returning(_inactive(uid)), [str(uid)], None, existing_ids=[]
-        )
+        await normalize_user_grants(_db_returning(_inactive(uid)), [str(uid)], None, existing_ids=[])
 
     assert exc.value.status_code == 422
 
@@ -447,9 +435,7 @@ async def test_newly_added_grant_still_requires_an_active_account():
 async def test_stored_grant_to_a_deleted_account_is_dropped():
     """A deleted account cannot be reactivated, so its grant is not kept."""
     uid = uuid.uuid4()
-    ids, perms = await normalize_user_grants(
-        _db_returning([]), [str(uid)], None, existing_ids=[str(uid)]
-    )
+    ids, perms = await normalize_user_grants(_db_returning([]), [str(uid)], None, existing_ids=[str(uid)])
 
     assert ids is None and perms is None
 
@@ -486,9 +472,7 @@ async def test_ui_style_update_resending_stored_grants_still_succeeds():
         model_fields_set={"shared_user_ids", "shared_user_permissions", "access_restricted"},
     )
 
-    await apply_user_share_fields(
-        _db_returning(_inactive(uid)), entity, body, partial=True
-    )
+    await apply_user_share_fields(_db_returning(_inactive(uid)), entity, body, partial=True)
 
     assert entity.shared_user_ids == [str(uid)]
 
@@ -537,9 +521,7 @@ async def test_owner_self_grant_is_dropped():
 async def test_owner_only_grant_normalises_to_no_grants():
     owner = uuid.uuid4()
 
-    ids, perms = await normalize_user_grants(
-        _db_returning([]), [str(owner)], None, owner_id=owner
-    )
+    ids, perms = await normalize_user_grants(_db_returning([]), [str(owner)], None, owner_id=owner)
 
     assert ids is None and perms is None
 
@@ -554,11 +536,10 @@ def test_directory_search_is_bounded_to_active_users_excluding_the_caller():
     excluded, and matching on name or email via an escaped LIKE."""
     import uuid as _uuid
 
-    from sqlalchemy import func, or_, select
-    from sqlalchemy.dialects import postgresql
-
     from app.api.v1.users import _LIKE_ESCAPE, escape_like
     from app.models.user import User
+    from sqlalchemy import func, or_, select
+    from sqlalchemy.dialects import postgresql
 
     caller = _uuid.uuid4()
     term = f"%{escape_like('ali')}%"
@@ -659,13 +640,9 @@ async def test_deactivating_and_reactivating_a_grantee_never_prunes_their_grants
     session = _UserLookupSession(grantee)
     request = SimpleNamespace(client=SimpleNamespace(host="127.0.0.1"), headers={})
 
-    off = await users_module.toggle_user_active(
-        user_id=str(grantee.id), request=request, admin=admin, db=session
-    )
+    off = await users_module.toggle_user_active(user_id=str(grantee.id), request=request, admin=admin, db=session)
     assert off["is_active"] is False and grantee.is_active is False
-    on = await users_module.toggle_user_active(
-        user_id=str(grantee.id), request=request, admin=admin, db=session
-    )
+    on = await users_module.toggle_user_active(user_id=str(grantee.id), request=request, admin=admin, db=session)
     assert on["is_active"] is True and grantee.is_active is True
 
     assert pruned == [], "toggling a user's active state must never prune their share grants"
@@ -685,9 +662,7 @@ async def test_share_grants_survive_a_deactivate_edit_reactivate_cycle(monkeypat
     monkeypatch.setattr(users_module, "log_audit", _no_audit)
     _stub_cascade(monkeypatch)
     admin = SimpleNamespace(id=uuid.uuid4(), is_admin=True, full_name="Admin", email="admin@example.com")
-    grantee = SimpleNamespace(
-        id=uuid.uuid4(), email="grantee@example.com", full_name="Grantee", is_active=True
-    )
+    grantee = SimpleNamespace(id=uuid.uuid4(), email="grantee@example.com", full_name="Grantee", is_active=True)
     uid = grantee.id
     request = SimpleNamespace(client=SimpleNamespace(host="127.0.0.1"), headers={})
     toggle_session = _UserLookupSession(grantee)
@@ -699,9 +674,7 @@ async def test_share_grants_survive_a_deactivate_edit_reactivate_cycle(monkeypat
     entity = _entity(shared_user_ids=[str(uid)])
 
     # Deactivated through the route; the stored grant is untouched.
-    await users_module.toggle_user_active(
-        user_id=str(uid), request=request, admin=admin, db=toggle_session
-    )
+    await users_module.toggle_user_active(user_id=str(uid), request=request, admin=admin, db=toggle_session)
     assert grantee.is_active is False
     assert entity.shared_user_ids == [str(uid)]
 
@@ -725,17 +698,13 @@ async def test_share_grants_survive_a_deactivate_edit_reactivate_cycle(monkeypat
         access_restricted=None,
         model_fields_set={"shared_user_permissions"},
     )
-    await apply_user_share_fields(
-        _db_returning(_grantee_rows()), entity, raise_tier, partial=True
-    )
+    await apply_user_share_fields(_db_returning(_grantee_rows()), entity, raise_tier, partial=True)
     assert entity.shared_user_ids == [str(uid)]
     assert entity.shared_user_permissions == {str(uid): SHARE_PERMISSION_CONFIG}
 
     # Re-enabled through the route: the same grant is there, and editing it
     # works as for anyone.
-    await users_module.toggle_user_active(
-        user_id=str(uid), request=request, admin=admin, db=toggle_session
-    )
+    await users_module.toggle_user_active(user_id=str(uid), request=request, admin=admin, db=toggle_session)
     assert grantee.is_active is True
     raise_again = SimpleNamespace(
         shared_user_ids=[str(uid)],
@@ -743,9 +712,7 @@ async def test_share_grants_survive_a_deactivate_edit_reactivate_cycle(monkeypat
         access_restricted=False,
         model_fields_set={"shared_user_ids", "shared_user_permissions", "access_restricted"},
     )
-    await apply_user_share_fields(
-        _db_returning(_grantee_rows()), entity, raise_again, partial=True
-    )
+    await apply_user_share_fields(_db_returning(_grantee_rows()), entity, raise_again, partial=True)
     assert entity.shared_user_ids == [str(uid)]
     assert entity.shared_user_permissions == {str(uid): SHARE_PERMISSION_CONFIG_WITH_CHATS}
     assert get_user_permission(entity, uid) == SHARE_PERMISSION_CONFIG_WITH_CHATS
@@ -781,9 +748,7 @@ async def test_directory_ids_mode_returns_deactivated_grantees_flagged_inactive(
     )
     session = _DirectorySession([gone_quiet])
 
-    items = await search_user_directory(
-        q=None, ids=str(gone_quiet.id), limit=20, user=caller, db=session
-    )
+    items = await search_user_directory(q=None, ids=str(gone_quiet.id), limit=20, user=caller, db=session)
 
     assert [(i.id, i.is_active) for i in items] == [(str(gone_quiet.id), False)]
     assert items[0].full_name == "Former Colleague"

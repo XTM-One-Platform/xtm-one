@@ -28,9 +28,8 @@ import logging
 import uuid
 from typing import Any
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.services.health.audit_actions import DRY_RUN_WRITE
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -63,7 +62,8 @@ async def record_dry_run_write(
     is neither, since an audit row needs a user to hang on.
     """
     from app.services.audit import log_system_audit
-    from app.services.health.identity import HEALTH_ACTOR, current_health_principal
+    from app.services.health.identity import (HEALTH_ACTOR,
+                                              current_health_principal)
 
     principal = current_health_principal()
     anchor = anchor_user_id or (principal.on_behalf_of_admin_id if principal else None)

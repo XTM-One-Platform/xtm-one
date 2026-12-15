@@ -14,14 +14,11 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.integrations.providers import abuseipdb as ab
-from app.integrations.providers.abuseipdb import (
-    ABUSEIPDB_API,
-    ABUSEIPDB_CATEGORIES,
-    build_abuseipdb_headers,
-    build_tools,
-)
+from app.integrations.providers.abuseipdb import (ABUSEIPDB_API,
+                                                  ABUSEIPDB_CATEGORIES,
+                                                  build_abuseipdb_headers,
+                                                  build_tools)
 from app.tools.base import CallableToolExecutor, ToolCall
 
 _TOKEN = "abuseipdb-test-key"
@@ -199,9 +196,7 @@ async def test_check_ip_verbose_includes_reports_with_category_names(monkeypatch
 @pytest.mark.asyncio
 async def test_check_ip_requires_ip(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: {})
-    result = await executor.execute_tool(
-        ToolCall(id="c3", name="check_abuseipdb_ip", arguments={"ip_address": " "})
-    )
+    result = await executor.execute_tool(ToolCall(id="c3", name="check_abuseipdb_ip", arguments={"ip_address": " "}))
     assert "ip_address is required" in result.content
     assert recorder.calls == []
 
@@ -218,9 +213,7 @@ async def test_single_ip_tools_reject_invalid_addresses(monkeypatch):
         ("clear_abuseipdb_address", {"ip_address": "999.1.2.3"}),
     ]
     for i, (name, arguments) in enumerate(cases):
-        result = await executor.execute_tool(
-            ToolCall(id=f"cip{i}", name=name, arguments=arguments)
-        )
+        result = await executor.execute_tool(ToolCall(id=f"cip{i}", name=name, arguments=arguments))
         assert "not a valid IPv4 or IPv6 address" in result.content
     assert recorder.calls == []
 
@@ -320,9 +313,7 @@ async def test_check_network_sorts_worst_first_and_validates_cidr(monkeypatch):
 
     # A bare IP without CIDR notation short-circuits before any API call.
     bad = await executor.execute_tool(
-        ToolCall(
-            id="c6", name="check_abuseipdb_network", arguments={"network": "203.0.113.5"}
-        )
+        ToolCall(id="c6", name="check_abuseipdb_network", arguments={"network": "203.0.113.5"})
     )
     assert "CIDR notation" in bad.content
 
@@ -449,9 +440,7 @@ async def test_blacklist_params_and_meta(monkeypatch):
 @pytest.mark.asyncio
 async def test_list_categories_is_local_and_complete(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: {})
-    result = await executor.execute_tool(
-        ToolCall(id="c8", name="list_abuseipdb_categories", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="c8", name="list_abuseipdb_categories", arguments={}))
     assert not result.is_error
     assert len(ABUSEIPDB_CATEGORIES) == 23
     for cid, (name, _desc) in ABUSEIPDB_CATEGORIES.items():
@@ -567,16 +556,11 @@ async def test_bulk_report_uploads_csv_and_reports_rejects(monkeypatch):
         return {
             "data": {
                 "savedReports": 60,
-                "invalidReports": [
-                    {"error": "Duplicate IP", "input": "41.188.138.68", "rowNumber": 5}
-                ],
+                "invalidReports": [{"error": "Duplicate IP", "input": "41.188.138.68", "rowNumber": 5}],
             }
         }
 
-    csv_content = (
-        "IP,Categories,ReportDate,Comment\n"
-        '203.0.113.5,"18,22",2026-07-04T11:25:11-04:00,SSH brute force'
-    )
+    csv_content = 'IP,Categories,ReportDate,Comment\n203.0.113.5,"18,22",2026-07-04T11:25:11-04:00,SSH brute force'
     executor, recorder = _build(monkeypatch, router)
     result = await executor.execute_tool(
         ToolCall(
@@ -647,10 +631,7 @@ async def test_bulk_report_strips_utf8_bom(monkeypatch):
     def router(method, url):
         return {"data": {"savedReports": 1, "invalidReports": []}}
 
-    csv_body = (
-        "IP,Categories,ReportDate,Comment\n"
-        '203.0.113.5,"18,22",2026-07-04T11:25:11-04:00,SSH brute force'
-    )
+    csv_body = 'IP,Categories,ReportDate,Comment\n203.0.113.5,"18,22",2026-07-04T11:25:11-04:00,SSH brute force'
     executor, recorder = _build(monkeypatch, router)
     result = await executor.execute_tool(
         ToolCall(

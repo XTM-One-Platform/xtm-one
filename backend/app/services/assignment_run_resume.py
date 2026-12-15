@@ -63,23 +63,17 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select
-
 from app.services import background_checkpoint
-from app.services.background_checkpoint import (
-    COMPLETED_CALLS_KEY,
-    GRACEFUL_KEY,
-    HANDED_BACK_KEY,
-    MAX_GRACEFUL_RESUMES,
-    MAX_GRACEFUL_STREAK,
-    MAX_LOST_RESUMES,
-    MAX_RESUMES,
-    RESUME_CAP_REACHED,
-    RESUMED_FROM_TRACE_KEY,
-    RESUMES_KEY,
-    TaskCheckpoint,
-    TaskReplay,
-)
+from app.services.background_checkpoint import (COMPLETED_CALLS_KEY,
+                                                GRACEFUL_KEY, HANDED_BACK_KEY,
+                                                MAX_GRACEFUL_RESUMES,
+                                                MAX_GRACEFUL_STREAK,
+                                                MAX_LOST_RESUMES, MAX_RESUMES,
+                                                RESUME_CAP_REACHED,
+                                                RESUMED_FROM_TRACE_KEY,
+                                                RESUMES_KEY, TaskCheckpoint,
+                                                TaskReplay)
+from sqlalchemy import select
 
 logger = logging.getLogger(__name__)
 
@@ -195,8 +189,7 @@ class RunCheckpoint(TaskCheckpoint):
             return
         if not await _set_if_not_later(client, key, payload, self.place):
             logger.info(
-                "Assignment run checkpoint %s not written by attempt %s: a later attempt owns it, "
-                "or the run ended",
+                "Assignment run checkpoint %s not written by attempt %s: a later attempt owns it, or the run ended",
                 self.task_id,
                 self.place,
             )
@@ -347,9 +340,8 @@ async def replayed_files(
     found and stays unreadable with the usual message. Best effort: a failed
     lookup costs the files, never the resume.
     """
-    from sqlalchemy import or_
-
     from app.models.file_attachment import FileAttachment
+    from sqlalchemy import or_
 
     ids = [uuid.UUID(fid) for fid in replayed_file_ids(history) if fid not in exclude_ids]
     if not ids:

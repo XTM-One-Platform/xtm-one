@@ -9,7 +9,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import ctem_case_loop as loop
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store

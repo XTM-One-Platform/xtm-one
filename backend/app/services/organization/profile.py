@@ -28,11 +28,12 @@ import uuid
 from datetime import date
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from app.models.organization_profile import (ORGANIZATION_CONTEXT_SOURCES,
+                                             OrganizationProfileRecord)
+from pydantic import (BaseModel, ConfigDict, Field, field_validator,
+                      model_validator)
 from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.organization_profile import ORGANIZATION_CONTEXT_SOURCES, OrganizationProfileRecord
 
 _ISO_COUNTRY = re.compile(r"^[A-Z]{2}$")
 _CURRENCY = re.compile(r"^[A-Z]{3}$")
@@ -998,7 +999,8 @@ class SignalSourcesSettings(BaseModel):
     @field_validator("excluded_integrations")
     @classmethod
     def _clean_excluded_integrations(cls, value: dict[str, list[str]]) -> dict[str, list[str]]:
-        from app.services.ctem_signal_sources import OAUTH_DEFAULT_INTEGRATION, PATH_SOURCES
+        from app.services.ctem_signal_sources import (
+            OAUTH_DEFAULT_INTEGRATION, PATH_SOURCES)
 
         known = {s.key for sources in PATH_SOURCES.values() for s in sources}
         out: dict[str, list[str]] = {}
@@ -1198,8 +1200,6 @@ def normalize_address_ranges(value: list[str]) -> list[str]:
             raise ValueError(f"address range {text!r} is not an IP address or CIDR block") from exc
         out.append(str(network))
     return list(dict.fromkeys(out))
-
-
 
 
 class OrganizationProfile(BaseModel):
@@ -1435,9 +1435,7 @@ def holds_ctem_tools(agent: object) -> bool:
     if agent is None:
         return False
     groups = getattr(agent, "builtin_tool_ids", None)
-    if isinstance(groups, (list, tuple, set, frozenset)) and {CTEM_GROUP, SIGNALS_GROUP} & {
-        str(g) for g in groups
-    }:
+    if isinstance(groups, (list, tuple, set, frozenset)) and {CTEM_GROUP, SIGNALS_GROUP} & {str(g) for g in groups}:
         return True
     slug = getattr(agent, "slug", None) or ""
     return bool(getattr(agent, "is_builtin", False)) and slug in (CTEM_CASE_AGENT_SLUGS | CTEM_SIGNAL_AGENT_SLUGS)
@@ -1445,7 +1443,8 @@ def holds_ctem_tools(agent: object) -> bool:
 
 def is_ctem_fleet(*, slug: object, is_builtin: object, forked_from: object) -> bool:
     """Whether a fleet is a CTEM fleet: a seeded CTEM fleet (a retired slug included) or a fork of one."""
-    from app.agents.builtin_fleets import BUILTIN_FLEETS, RETIRED_FLEET_SUCCESSORS
+    from app.agents.builtin_fleets import (BUILTIN_FLEETS,
+                                           RETIRED_FLEET_SUCCESSORS)
 
     slugs = {entry["slug"] for entry in BUILTIN_FLEETS} | set(RETIRED_FLEET_SUCCESSORS)
     if is_builtin and slug in slugs:
@@ -1720,7 +1719,8 @@ async def agent_list_counts(db: AsyncSession, organization_id: uuid.UUID | None)
     those same stores, so the summary, the ``*`` index and the "of N" of a
     page name one size. Read only, never builds a store.
     """
-    from app.models.organization_asset import OrganizationAsset, OrganizationSoftware
+    from app.models.organization_asset import (OrganizationAsset,
+                                               OrganizationSoftware)
 
     if organization_id is None:
         return None
@@ -1808,7 +1808,8 @@ async def _records_fingerprint(db: AsyncSession, organization_id: uuid.UUID) -> 
     records and of the groups: one aggregate read each, never the rows. ``None`` when it cannot
     be read (a test double session): the profile is then built every time, as before.
     """
-    from app.models.organization_asset_record import OrganizationAssetGroup, OrganizationAssetRecord
+    from app.models.organization_asset_record import (OrganizationAssetGroup,
+                                                      OrganizationAssetRecord)
 
     try:
         out: list[Any] = []
@@ -2007,8 +2008,11 @@ async def save_version(
         )
     ).scalar_one_or_none()
     check_revision(expected_revision, row)
-    from app.services.domain_settings import attach, remember, without_settings, write_from_profile
-    from app.services.inventory.entries import write_from_profile as write_inventory_entries
+    from app.services.domain_settings import (attach, remember,
+                                              without_settings,
+                                              write_from_profile)
+    from app.services.inventory.entries import \
+        write_from_profile as write_inventory_entries
 
     # The whole stored profile, the settings tables' fields included (#5251 S2c): what the save is judged against.
     stored = profile_json(await attach(db, row)) if row is not None else None
@@ -2099,7 +2103,9 @@ async def _audit_save(
         entity_type="organization_profile",
         entity_id=row.organization_id,
         entity_name=str((row.profile or {}).get("name") or "organization profile")[:200],
-        summary=(summary or f"Organization profile revision {row.revision} saved ({source}): {', '.join(fields)}")[:500],
+        summary=(summary or f"Organization profile revision {row.revision} saved ({source}): {', '.join(fields)}")[
+            :500
+        ],
         details={"revision": row.revision, "source": source, "fields": fields},
     )
 

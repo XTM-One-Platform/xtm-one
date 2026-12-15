@@ -21,8 +21,9 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-
-from app.services.video_studio import compositor, encoder, frame_freeze, render_answer, render_checks, render_process
+from app.services.video_studio import (compositor, encoder, frame_freeze,
+                                       render_answer, render_checks,
+                                       render_process)
 
 FPS = 30
 W, H = 320, 180
@@ -33,7 +34,13 @@ DOCUMENT = {
     "fade_out": 2.0,
     "scenes": [
         {"id": "s01", "type": "clip", "start": 0.0, "end": 56.0},
-        {"id": "s02", "type": "outro", "start": 55.5, "end": 60.0, "transition_in": {"type": "crossfade", "duration": 0.5}},
+        {
+            "id": "s02",
+            "type": "outro",
+            "start": 55.5,
+            "end": 60.0,
+            "transition_in": {"type": "crossfade", "duration": 0.5},
+        },
     ],
 }
 needs_ffmpeg = pytest.mark.skipif(not encoder.encoder_available(), reason="ffmpeg is not installed")
@@ -50,7 +57,20 @@ def outro_video(tmp_path_factory) -> Path:
         "[clip][card]xfade=transition=fade:duration=0.5:offset=55.5,fade=t=out:st=58:d=2,format=yuv420p"
     )
     subprocess.run(  # noqa: S603
-        [encoder.ffmpeg_path(), "-hide_banner", "-v", "error", "-y", "-filter_complex", graph, "-c:v", "libx264", "-preset", "ultrafast", str(path)],
+        [
+            encoder.ffmpeg_path(),
+            "-hide_banner",
+            "-v",
+            "error",
+            "-y",
+            "-filter_complex",
+            graph,
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            str(path),
+        ],
         check=True,
         timeout=180,
     )
@@ -83,14 +103,20 @@ def test_a_60_s_video_ending_on_a_near_static_outro_is_watched_in_time_and_its_c
     # The clip's own freeze is found; nothing in the closing card, its crossfade in or the video's fade out.
     assert [(f.scene_id, round(f.at), round(f.end or 0)) for f in check.findings] == [("s01", 18, 23)]
     held = check.summary["by_design"]
-    assert [(item["scene"], item["type"], item["because"]) for item in held] == [("s02", "outro", "a closing card holds still by design")]
+    assert [(item["scene"], item["type"], item["because"]) for item in held] == [
+        ("s02", "outro", "a closing card holds still by design")
+    ]
     assert held[0]["seconds"] > 1.0
     answer = render_answer.of_checks({"frames": check.as_summary()})
-    assert [(item["scene"], item["because"]) for item in answer.by_design] == [("s02", "a closing card holds still by design")]
+    assert [(item["scene"], item["because"]) for item in answer.by_design] == [
+        ("s02", "a closing card holds still by design")
+    ]
 
 
 @needs_ffmpeg
-def test_a_resume_injected_after_the_encode_keeps_every_frame_and_watches_on_from_where_it_was(outro_video, tmp_path, monkeypatch):
+def test_a_resume_injected_after_the_encode_keeps_every_frame_and_watches_on_from_where_it_was(
+    outro_video, tmp_path, monkeypatch
+):
     workdir = tmp_path / "xtm-render-r"
     workdir.mkdir()
     video = workdir / "video.mp4"
@@ -155,14 +181,24 @@ def test_a_window_whose_frames_stop_coming_is_left_unjudged_and_the_watch_goes_o
     # The window's judging deadline on a frozen clock: a loaded runner never leaves a window unjudged here,
     # while the scripted stall is still cut after 0.2 s by the per-frame wait on the event loop's own clock.
     monkeypatch.setattr(frame_freeze, "_now", lambda: 0.0)
-    document = {"duration": 3.0, "scenes": [{"id": "a", "type": "clip", "start": 0.0, "end": 1.5}, {"id": "b", "type": "clip", "start": 1.5, "end": 3.0}]}
+    document = {
+        "duration": 3.0,
+        "scenes": [
+            {"id": "a", "type": "clip", "start": 0.0, "end": 1.5},
+            {"id": "b", "type": "clip", "start": 1.5, "end": 3.0},
+        ],
+    }
     began = time.monotonic()
     check = asyncio.run(
-        frame_freeze.check_frames("final.mp4", document=document, width=1920, height=1080, fps=30, budget=0.2, watched=watched)
+        frame_freeze.check_frames(
+            "final.mp4", document=document, width=1920, height=1080, fps=30, budget=0.2, watched=watched
+        )
     )
     assert time.monotonic() - began < 5.0
     # Frames 30-39 judged, 40-59 left unjudged; the next decoder starts at the next window.
-    assert check.summary["unjudged"] == [{"at": 1.333, "end": 2.0, "scenes": ["a", "b"], "why": "no frame decoded in 0.2 s"}]
+    assert check.summary["unjudged"] == [
+        {"at": 1.333, "end": 2.0, "scenes": ["a", "b"], "why": "no frame decoded in 0.2 s"}
+    ]
     assert starts[0] == 0.0 and starts[1] == pytest.approx(2.0, abs=0.02) and check.summary["frames"] == 90
     assert told == [
         "0:00.00 to 0:01.00, scene `a` (clip)",
@@ -191,16 +227,32 @@ def test_a_card_is_never_compared_and_only_its_hold_is_measured(monkeypatch):
 
     monkeypatch.setattr(encoder, "iter_gray_frames", stream)
     monkeypatch.setattr(frame_freeze.FreezeWatch, "feed", feed)
-    document = {"duration": 3.0, "scenes": [{"id": "c", "type": "clip", "start": 0.0, "end": 1.5}, {"id": "end", "type": "outro", "start": 1.5, "end": 3.0}]}
+    document = {
+        "duration": 3.0,
+        "scenes": [
+            {"id": "c", "type": "clip", "start": 0.0, "end": 1.5},
+            {"id": "end", "type": "outro", "start": 1.5, "end": 3.0},
+        ],
+    }
     check = asyncio.run(frame_freeze.check_frames("final.mp4", document=document, width=1920, height=1080, fps=30))
     assert fed == list(range(45)) and check.findings == []
     assert check.summary["by_design"] == [
-        {"scene": "end", "type": "outro", "at": 1.5, "end": 3.0, "seconds": 1.5, "because": "a closing card holds still by design"}
+        {
+            "scene": "end",
+            "type": "outro",
+            "at": 1.5,
+            "end": 3.0,
+            "seconds": 1.5,
+            "because": "a closing card holds still by design",
+        }
     ]
 
 
 def test_what_a_resume_keeps_counts_the_scene_ranges_segments(tmp_path):
-    for directory, pieces in ((tmp_path / compositor.SEGMENTS_DIR, [(0, 300)]), (tmp_path / "range-1" / compositor.SEGMENTS_DIR, [(300, 600), (600, 900)])):
+    for directory, pieces in (
+        (tmp_path / compositor.SEGMENTS_DIR, [(0, 300)]),
+        (tmp_path / "range-1" / compositor.SEGMENTS_DIR, [(300, 600), (600, 900)]),
+    ):
         compositor.kept_segments(directory, "d")
         for first, end in pieces:
             (directory / compositor.segment_name(first, end)).write_bytes(b"x" * 64)

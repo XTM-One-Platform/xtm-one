@@ -44,131 +44,99 @@ from functools import partial
 from typing import TYPE_CHECKING, Any, Literal
 
 import structlog
-from sqlalchemy import and_, func, or_, select, text, update
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased, load_only
-from sqlalchemy.orm.exc import StaleDataError
-
-from app.api.v1.helpers import (
-    ContinuedRunNotOpenableError,
-    can_open_continued_run,
-    company_managed_run_scoped,
-    continuing_run_is_company_managed,
-    mark_company_managed_run,
-)
+from app.api.v1.helpers import (ContinuedRunNotOpenableError,
+                                can_open_continued_run,
+                                company_managed_run_scoped,
+                                continuing_run_is_company_managed,
+                                mark_company_managed_run)
 from app.core.config import settings
-from app.core.constants import (
-    TRUNCATE_ERROR,
-    TRUNCATE_LABEL,
-    TRUNCATE_QUESTION,
-    TRUNCATE_RESULT,
-)
+from app.core.constants import (TRUNCATE_ERROR, TRUNCATE_LABEL,
+                                TRUNCATE_QUESTION, TRUNCATE_RESULT)
 from app.core.database import async_session, release_db_connection_before_loop
 from app.core.feature_flags import is_feature_enabled
 from app.core.hot_imports import ensure_hot_path_imports
 from app.core.redaction import known_secrets_scoped
 from app.core.security_options import security_option
-from app.core.turn_writer import SUPERSEDED_MESSAGE, TurnSuperseded, ensure_single_writer
+from app.core.turn_writer import (SUPERSEDED_MESSAGE, TurnSuperseded,
+                                  ensure_single_writer)
 from app.core.utils import format_exception_message, parse_delay
 from app.core.worker_shutdown import TurnWoundDown
-from app.integrations.stale_references import (
-    StaleIntegrationReferenceError,
-    StaleReferenceCollector,
-    collect_stale_references,
-    describe_reference,
-)
+from app.integrations.stale_references import (StaleIntegrationReferenceError,
+                                               StaleReferenceCollector,
+                                               collect_stale_references,
+                                               describe_reference)
 from app.llm.attribution import provider_config_metadata
 from app.llm.base import ContextOverflowError, overflow_error_type
 from app.llm.provider_access import bind_acting_user
 from app.models.agent import Agent
-from app.models.assignment import Assignment, AssignmentRun, AssignmentRunConversationNotice
-from app.services import (
-    assignment_dispatch,
-    assignment_run_resume,
-    chat_reply_guard,
-    chat_turn_coalescing,
-    event_batching,
-    event_coalescing,
-    event_run_dedup,
-)
+from app.models.assignment import (Assignment, AssignmentRun,
+                                   AssignmentRunConversationNotice)
+from app.services import (assignment_dispatch, assignment_run_resume,
+                          chat_reply_guard, chat_turn_coalescing,
+                          event_batching, event_coalescing, event_run_dedup)
 from app.services.agent_posts import set_posting_assignment
-from app.services.agentic_executions import (
-    SOURCE_ASSIGNMENT,
-    record_agentic_execution,
-)
-from app.services.assignment_helpers import (
-    _build_elements_context,
-    _build_system_message,
-    _build_trigger_information,
-    _load_memory_context,
-    _publish_run_status,
-    _render_prompt,
-    _warn_unresolved_placeholders,
-    assignment_memory_scope,
-    resolve_assignment_kb_access,
-    run_ctem_vertical,
-    select_best_result_summary,
-    store_assignment_agent_memory,
-)
-from app.services.assignment_pause import (
-    OWNER_DEACTIVATED_RESUME_ERROR,
-    OWNER_DEACTIVATED_RUN_ERROR,
-    AssignmentOwnerDeactivatedError,
-    is_paused_by_deactivated_owner,
-    refuse_if_owner_deactivated,
-)
-from app.services.attempt_charges import (
-    attempt_fence,
-    claim_charge_record,
-    credit_recorded_charge,
-    fence_attempt,
-    fence_for_deferral,
-    new_charge_id,
-    open_pause_epoch,
-    release_charge_record,
-    replaceable_charge_id,
-    settle_lost_charge,
-    take_lost_charge,
-    without_charge_state,
-)
-from app.services.builtin_tools import (
-    filter_integration_tools,
-    make_task_condition,
-    merge_tool_allow_lists,
-    offered_handover_types,
-)
-from app.services.ctem_module_preflight import guarding_module_accounts, stage_need
+from app.services.agentic_executions import (SOURCE_ASSIGNMENT,
+                                             record_agentic_execution)
+from app.services.assignment_helpers import (_build_elements_context,
+                                             _build_system_message,
+                                             _build_trigger_information,
+                                             _load_memory_context,
+                                             _publish_run_status,
+                                             _render_prompt,
+                                             _warn_unresolved_placeholders,
+                                             assignment_memory_scope,
+                                             resolve_assignment_kb_access,
+                                             run_ctem_vertical,
+                                             select_best_result_summary,
+                                             store_assignment_agent_memory)
+from app.services.assignment_pause import (OWNER_DEACTIVATED_RESUME_ERROR,
+                                           OWNER_DEACTIVATED_RUN_ERROR,
+                                           AssignmentOwnerDeactivatedError,
+                                           is_paused_by_deactivated_owner,
+                                           refuse_if_owner_deactivated)
+from app.services.attempt_charges import (attempt_fence, claim_charge_record,
+                                          credit_recorded_charge,
+                                          fence_attempt, fence_for_deferral,
+                                          new_charge_id, open_pause_epoch,
+                                          release_charge_record,
+                                          replaceable_charge_id,
+                                          settle_lost_charge, take_lost_charge,
+                                          without_charge_state)
+from app.services.builtin_tools import (filter_integration_tools,
+                                        make_task_condition,
+                                        merge_tool_allow_lists,
+                                        offered_handover_types)
+from app.services.ctem_module_preflight import (guarding_module_accounts,
+                                                stage_need)
 from app.services.decision_waits import holds_assignment
 from app.services.element_scope import assignment_run_scope
-from app.services.event_bus import (
-    ASSIGNMENT_RUN_COMPLETED,
-    ASSIGNMENT_RUN_FAILED,
-    ASSIGNMENT_RUN_STARTED,
-    event_bus,
-)
-from app.services.failure_causes import (
-    FailureCause,
-    FailureClassification,
-    FailureContext,
-    FailureDetermination,
-    classify_run_failure,
-)
+from app.services.event_bus import (ASSIGNMENT_RUN_COMPLETED,
+                                    ASSIGNMENT_RUN_FAILED,
+                                    ASSIGNMENT_RUN_STARTED, event_bus)
+from app.services.failure_causes import (FailureCause, FailureClassification,
+                                         FailureContext, FailureDetermination,
+                                         classify_run_failure)
 from app.services.frictions import binding_friction_scope
 from app.services.frictions import make_scope as make_friction_scope
-from app.services.health.identity import health_delegation_owner_id, is_health_agent, mark_health_run
+from app.services.health.identity import (health_delegation_owner_id,
+                                          is_health_agent, mark_health_run)
 from app.services.integration_user_credentials import connected_for_clause
-from app.services.orchestration_engine import (
-    bound_by_deadline,
-    create_execution,
-    deadline_cut_budget,
-    deadline_spent,
-    deadline_spent_message,
-    notify_orchestration_wake,
-    queued_deadline,
-)
-from app.services.tool_surface_refresh import IntegrationSurfaceRefresher, rebuild_bound_builtin_groups
-from app.tools.base import FileContext, HumanInputRequestedError, ScopedToolExecutor
+from app.services.orchestration_engine import (bound_by_deadline,
+                                               create_execution,
+                                               deadline_cut_budget,
+                                               deadline_spent,
+                                               deadline_spent_message,
+                                               notify_orchestration_wake,
+                                               queued_deadline)
+from app.services.tool_surface_refresh import (IntegrationSurfaceRefresher,
+                                               rebuild_bound_builtin_groups)
+from app.tools.base import (FileContext, HumanInputRequestedError,
+                            ScopedToolExecutor)
 from app.tools.wait_policy import WaitPolicy
+from sqlalchemy import and_, func, or_, select, text, update
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased, load_only
+from sqlalchemy.orm.exc import StaleDataError
 
 if TYPE_CHECKING:
     from app.services.agentic_gate import AgenticVerdict
@@ -458,9 +426,7 @@ _background_tasks: set[asyncio.Task] = set()
 _TRIGGER_OVERLAP_LOCK_NS = 0x41545247  # "ATRG" — Assignment TRigger Guard
 
 
-async def _acquire_trigger_overlap_lock(
-    db: AsyncSession, assignment_id: _uuid.UUID
-) -> None:
+async def _acquire_trigger_overlap_lock(db: AsyncSession, assignment_id: _uuid.UUID) -> None:
     """Serialize concurrent ``skip_if_active`` triggers for one assignment.
 
     The check-then-insert in ``trigger_assignment`` is not atomic on its own:
@@ -588,7 +554,8 @@ async def _skip_duplicate_event_run(
     claim's holder.
     """
     from app.services.assignment_helpers import resolve_hide_runs
-    from app.services.integration_event_filters import record_filter_reasons, record_filtered_events
+    from app.services.integration_event_filters import (record_filter_reasons,
+                                                        record_filtered_events)
 
     key = trigger_context.get(event_run_dedup.DEDUP_KEY_CONTEXT, "")
     now = datetime.now(UTC)
@@ -880,7 +847,9 @@ def _collect_run_workspace(run: AssignmentRun) -> None:
         if workspace_enabled():
             collect_runs_soon([getattr(run, "id", None)])
     except Exception as exc:
-        logger.debug("Sandbox workspace of run %s not collected: %s", getattr(run, "id", None), format_exception_message(exc))
+        logger.debug(
+            "Sandbox workspace of run %s not collected: %s", getattr(run, "id", None), format_exception_message(exc)
+        )
 
 
 async def has_active_run(
@@ -977,10 +946,7 @@ def _format_assignment_timeout_error(
             f"~{int(elapsed_seconds)}s (the assignment-level timeout is "
             f"disabled; max_iterations={max_iterations})"
         )
-    return (
-        f"Assignment timed out after {int(timeout)}s "
-        f"(max_iterations={max_iterations})"
-    )
+    return f"Assignment timed out after {int(timeout)}s (max_iterations={max_iterations})"
 
 
 def _loop_timeout_error(
@@ -1004,17 +970,13 @@ def _loop_timeout_error(
     plain ``TimeoutError`` for a timeout raised before the bound elapsed (a
     setup call), which did not stop the run on its timeout.
     """
-    message = _format_assignment_timeout_error(
-        run_timeout, elapsed_seconds, max_iterations
-    )
+    message = _format_assignment_timeout_error(run_timeout, elapsed_seconds, max_iterations)
     bound_fired = run_timeout is not None and elapsed_seconds >= run_timeout
     if deadline_cut and bound_fired:
         _lost = assignment_run_resume.deadline_lost_to_restarts_message(trigger_context, deadline_at)
         if _lost:
             return DeadlineLostToRestartsError(_lost)
-        return DeadlineCutTimeoutError(
-            f"{message}: what its deadline left of its {int(budget or 0)}s budget"
-        )
+        return DeadlineCutTimeoutError(f"{message}: what its deadline left of its {int(budget or 0)}s budget")
     if bound_fired:
         return AssignmentTimeoutError(message)
     return TimeoutError(message)
@@ -1032,9 +994,7 @@ def _sanitize_binding_label(value: str) -> str:
     return " ".join(cleaned.split())[:100]
 
 
-def _format_missing_integration_notice(
-    missing_bindings: list[dict[str, str]], output_format: str
-) -> str:
+def _format_missing_integration_notice(missing_bindings: list[dict[str, str]], output_format: str) -> str:
     """Build a user-visible warning for unresolved integration bindings, each
     with the reason it was skipped when the run knows it."""
     from app.services.integration_credentials import run_notice_reason
@@ -1045,13 +1005,8 @@ def _format_missing_integration_notice(
     seen: set[tuple[str, str]] = set()
     labels: list[str] = []
     for entry in missing_bindings:
-        provider = (
-            _sanitize_binding_label((entry.get("provider") or "").strip())
-            or "unknown"
-        )
-        integration_id = _sanitize_binding_label(
-            (entry.get("integration_id") or "").strip()
-        )
+        provider = _sanitize_binding_label((entry.get("provider") or "").strip()) or "unknown"
+        integration_id = _sanitize_binding_label((entry.get("integration_id") or "").strip())
         key = (provider, integration_id)
         if key in seen:
             continue
@@ -1069,10 +1024,7 @@ def _format_missing_integration_notice(
         shown.append(f"+{extra_count} more")
     joined = ", ".join(shown)
     heading = "Tool Availability Notice"
-    body = (
-        "Some configured integration bindings could not be resolved and were "
-        f"skipped for this run: {joined}."
-    )
+    body = f"Some configured integration bindings could not be resolved and were skipped for this run: {joined}."
     if output_format == "html":
         # Provider labels are user-controlled; escape so an html-format
         # agent's result_summary cannot carry injected markup.
@@ -1093,16 +1045,11 @@ def _format_missing_integration_prompt_note(
     extra prompt lines).
     """
     from app.services.integration_credentials import (
-        OWNER_LOST_ACCESS_REASON,
-        format_orphaned_binding_prompt_note,
-    )
+        OWNER_LOST_ACCESS_REASON, format_orphaned_binding_prompt_note)
 
     providers = sorted(
         {
-            _sanitize_binding_label(
-                (entry.get("provider") or "").strip()
-            )
-            or "unknown"
+            _sanitize_binding_label((entry.get("provider") or "").strip()) or "unknown"
             for entry in missing_bindings
             if isinstance(entry, dict) and entry.get("reason") != OWNER_LOST_ACCESS_REASON
         }
@@ -1129,8 +1076,7 @@ def _report_skipped_integration_bindings(
     it skipped: ``(notice, system_message)``, the notice empty when none was."""
     from app.services.integration_credentials import (
         format_invalid_integration_prompt_note,
-        unavailable_integration_reasons,
-    )
+        unavailable_integration_reasons)
     from app.services.prompt_guard import insert_before_safety_anchor
 
     if not missing_bindings:
@@ -1382,6 +1328,8 @@ _ENGINE_PAUSE_ACTOR_LABEL = "XTM One — assignment engine"
 
 def _auth_notice_key(assignment_id: str, kind: str) -> str:
     return f"{_ASSIGNMENT_AUTH_NOTICE_KEY_PREFIX}{kind}:{assignment_id}"
+
+
 # Trigger types whose auth-failure runs advance the quarantine counter.
 # Only autonomous scheduler runs count (the failure mode this protects
 # against is unattended scheduled assignments burning cycles); clean runs
@@ -1437,14 +1385,10 @@ async def _record_assignment_auth_failure(assignment_id: str) -> int:
     Returns the new consecutive count, or ``0`` on Redis unavailability
     (fail-open — a Redis outage degrades to no tracking, never blocks a run).
     """
-    return await _incr_auth_failure_counter(
-        f"{_ASSIGNMENT_AUTH_FAIL_KEY_PREFIX}{assignment_id}", assignment_id
-    )
+    return await _incr_auth_failure_counter(f"{_ASSIGNMENT_AUTH_FAIL_KEY_PREFIX}{assignment_id}", assignment_id)
 
 
-async def _record_assignment_auth_report_failure(
-    assignment_id: str, user_id: object | None = None
-) -> int:
+async def _record_assignment_auth_report_failure(assignment_id: str, user_id: object | None = None) -> int:
     """Increment the consecutive auth-failure count of REPORT-ONLY runs.
 
     Webhook, manual and quarantine-exempt runs are never paused, but their
@@ -1479,9 +1423,7 @@ async def _incr_auth_failure_counter(
         return 0
 
 
-async def _reset_assignment_auth_failures(
-    assignment_id: str, report_user_id: object | None = None
-) -> None:
+async def _reset_assignment_auth_failures(assignment_id: str, report_user_id: object | None = None) -> None:
     """Reset the consecutive auth-failure counter after a clean run.
 
     Called when the run completed without any auth-error tool results, so a
@@ -1501,10 +1443,7 @@ async def _reset_assignment_auth_failures(
         await redis.delete(
             f"{_ASSIGNMENT_AUTH_FAIL_KEY_PREFIX}{assignment_id}",
             _auth_report_key(assignment_id, report_user_id),
-            *(
-                _auth_notice_key(assignment_id, kind)
-                for kind in _ASSIGNMENT_AUTH_NOTICE_KINDS
-            ),
+            *(_auth_notice_key(assignment_id, kind) for kind in _ASSIGNMENT_AUTH_NOTICE_KINDS),
         )
     except Exception as exc:
         logger.debug(
@@ -1523,8 +1462,7 @@ async def _release_auth_failure_notice(assignment_id: str, kind: str) -> None:
         await redis.delete(_auth_notice_key(assignment_id, kind))
     except Exception as exc:
         logger.debug(
-            "Redis unavailable — could not release the auth-failure notice "
-            "claim for assignment '%s': %s",
+            "Redis unavailable — could not release the auth-failure notice claim for assignment '%s': %s",
             assignment_id,
             format_exception_message(exc),
         )
@@ -1557,8 +1495,7 @@ async def _claim_auth_failure_notice(assignment_id: str, kind: str) -> bool | No
         return bool(claimed)
     except Exception as exc:
         logger.warning(
-            "Redis unavailable - cannot deduplicate the %s auth-failure notice "
-            "for assignment '%s': %s",
+            "Redis unavailable - cannot deduplicate the %s auth-failure notice for assignment '%s': %s",
             kind,
             assignment_id,
             format_exception_message(exc),
@@ -1615,7 +1552,8 @@ def _is_auth_failure_message(content: str) -> bool:
     it), so a one-line HTTP status message and a JSON error body are what a
     dead credential looks like there.
     """
-    from app.tools.base import is_auth_failure_result, is_auth_or_permission_error
+    from app.tools.base import (is_auth_failure_result,
+                                is_auth_or_permission_error)
 
     if is_auth_failure_result(content):
         return True
@@ -1865,8 +1803,7 @@ async def _handle_assignment_auth_failure(
         # assignment whatever happens here and there is no later run to retry
         # the notice on, so a possible duplicate beats a silent pause.
         logger.warning(
-            "Sending the pause notice for assignment '%s' without "
-            "deduplication - Redis is unavailable",
+            "Sending the pause notice for assignment '%s' without deduplication - Redis is unavailable",
             assignment.name,
         )
     threshold = settings.assignment_auth_fail_quarantine_threshold
@@ -1881,10 +1818,7 @@ async def _handle_assignment_auth_failure(
         assignment=assignment,
         agent=agent,
         activity_type="assignment_auth_quarantine",
-        title=(
-            f"Assignment '{assignment.name}' paused — "
-            "integration authentication failed"
-        ),
+        title=(f"Assignment '{assignment.name}' paused — integration authentication failed"),
         summary=summary,
         extra_data={
             "assignment_id": str(assignment.id),
@@ -1952,10 +1886,7 @@ async def _report_unquarantined_auth_failure(
         assignment=assignment,
         agent=agent,
         activity_type="assignment_auth_failure",
-        title=(
-            f"Assignment '{assignment.name}' — integration authentication "
-            "is failing"
-        ),
+        title=(f"Assignment '{assignment.name}' — integration authentication is failing"),
         summary=summary,
         extra_data={
             "assignment_id": str(assignment.id),
@@ -1994,8 +1925,7 @@ async def _identity_ran_recently(db: AsyncSession, run: AssignmentRun, *, per_us
         AssignmentRun.assignment_id == run.assignment_id,
         AssignmentRun.id != run.id,
         AssignmentRun.created_at < created_at,
-        AssignmentRun.created_at
-        >= created_at - timedelta(seconds=_ASSIGNMENT_AUTH_NOTICE_COOLDOWN_SECS),
+        AssignmentRun.created_at >= created_at - timedelta(seconds=_ASSIGNMENT_AUTH_NOTICE_COOLDOWN_SECS),
     )
     if per_user:
         query = query.where(AssignmentRun.user_id == run.user_id)
@@ -2003,9 +1933,7 @@ async def _identity_ran_recently(db: AsyncSession, run: AssignmentRun, *, per_us
         async with db.begin_nested():
             return (await db.execute(query.limit(1))).first() is not None
     except Exception:
-        logger.debug(
-            "Could not read the recent runs of assignment run %s", run.id, exc_info=True
-        )
+        logger.debug("Could not read the recent runs of assignment run %s", run.id, exc_info=True)
         return False
 
 
@@ -2036,9 +1964,7 @@ async def _report_after_consecutive_failures(
     slower than the counter's expiry.
     """
     per_user = _is_per_user_fanout(assignment)
-    consecutive = await _record_assignment_auth_report_failure(
-        str(assignment.id), run.user_id if per_user else None
-    )
+    consecutive = await _record_assignment_auth_report_failure(str(assignment.id), run.user_id if per_user else None)
     if consecutive == 0:
         return
     if consecutive < threshold and await _identity_ran_recently(db, run, per_user=per_user):
@@ -2179,8 +2105,7 @@ async def _track_assignment_auth_failures(
                 agent=agent,
                 run_id=run_id,
                 reason=(
-                    f"only scheduled runs are auto-paused; this one was "
-                    f"triggered by '{trigger_type or 'unknown'}'"
+                    f"only scheduled runs are auto-paused; this one was triggered by '{trigger_type or 'unknown'}'"
                 ),
                 kind=kind,
                 threshold=threshold,
@@ -2200,9 +2125,8 @@ async def _track_assignment_auth_failures(
             # Activity row is easy to miss (and is scoped to the owner); the
             # stamp is what the assignment page renders next to the "Paused"
             # badge, so the answer to "why did this stop firing?" is on screen.
-            from app.services.assignment_pause import (
-                pause_assignment as _pause_assignment,
-            )
+            from app.services.assignment_pause import \
+                pause_assignment as _pause_assignment
 
             _pause_assignment(
                 assignment,
@@ -2291,10 +2215,7 @@ class _StreakRun:
 
 
 def _is_stale_reference_failure(run: _StreakRun) -> bool:
-    return (
-        run.status == "failed"
-        and run.failure_cause == FailureCause.STALE_INTEGRATION_REFERENCE.value
-    )
+    return run.status == "failed" and run.failure_cause == FailureCause.STALE_INTEGRATION_REFERENCE.value
 
 
 def _before_streak_boundary(run: _StreakRun, since: datetime | None) -> bool:
@@ -2321,9 +2242,7 @@ def _stale_reference_streak(runs: list[_StreakRun], *, since: datetime | None) -
     return streak
 
 
-def _starts_stale_reference_episode(
-    runs: list[_StreakRun], run_id: _uuid.UUID, *, since: datetime | None
-) -> bool:
+def _starts_stale_reference_episode(runs: list[_StreakRun], run_id: _uuid.UUID, *, since: datetime | None) -> bool:
     """True when no stale-reference failure precedes *run_id* in its episode.
 
     Walking back from *run_id* (newest first): a stale-reference failure of
@@ -2363,9 +2282,7 @@ async def _load_streak_runs(
     scheduled history out of the bounded scan.
     """
     trigger_type = AssignmentRun.trigger_context["type"].as_string()
-    gate_skipped = AssignmentRun.result_summary.startswith(
-        _ACTIVATION_SKIP_SUMMARY_PREFIX, autoescape=True
-    )
+    gate_skipped = AssignmentRun.result_summary.startswith(_ACTIVATION_SKIP_SUMMARY_PREFIX, autoescape=True)
     query = select(
         AssignmentRun.id,
         AssignmentRun.status,
@@ -2379,8 +2296,7 @@ async def _load_streak_runs(
         or_(
             and_(
                 AssignmentRun.status == "failed",
-                AssignmentRun.failure_cause
-                == FailureCause.STALE_INTEGRATION_REFERENCE.value,
+                AssignmentRun.failure_cause == FailureCause.STALE_INTEGRATION_REFERENCE.value,
             ),
             and_(
                 trigger_type.in_(sorted(_QUARANTINE_TRIGGER_TYPES)),
@@ -2395,11 +2311,7 @@ async def _load_streak_runs(
     if user_id is not None:
         query = query.where(AssignmentRun.user_id == user_id)
     rows = (
-        await db.execute(
-            query.order_by(AssignmentRun.created_at.desc(), AssignmentRun.id.desc()).limit(
-                limit
-            )
-        )
+        await db.execute(query.order_by(AssignmentRun.created_at.desc(), AssignmentRun.id.desc()).limit(limit))
     ).all()
     return [
         _StreakRun(
@@ -2434,11 +2346,7 @@ async def _stale_reference_error(
 
             async with db.begin_nested():
                 rows = (
-                    await db.execute(
-                        select(Integration.id, Integration.name).where(
-                            Integration.id.in_(list(by_id))
-                        )
-                    )
+                    await db.execute(select(Integration.id, Integration.name).where(Integration.id.in_(list(by_id))))
                 ).all()
             names = {by_id[row[0]]: row[1] for row in rows if row[1]}
     except Exception:
@@ -2469,7 +2377,8 @@ async def _shown_result_summary(
     """
     if not run.result_summary:
         return run.result_summary
-    from app.services.url_guard import collect_platform_link_bases, finalize_platform_links
+    from app.services.url_guard import (collect_platform_link_bases,
+                                        finalize_platform_links)
 
     return await finalize_platform_links(
         run.result_summary,
@@ -2498,10 +2407,9 @@ async def _link_run_output_files(
     Each link runs in a SAVEPOINT: a failed statement aborts the PostgreSQL
     transaction, and the run's own outcome is written on this session after.
     """
+    from app.models.file_attachment import FileAttachment
     from sqlalchemy import or_ as _sql_or
     from sqlalchemy import update as _sql_update
-
-    from app.models.file_attachment import FileAttachment
 
     trigger_file_id_set = set(trigger_file_ids)
     fetched_ids = getattr(file_context, "fetched_ids", None) or set()
@@ -2554,17 +2462,16 @@ def _stale_pause_details(error: StaleIntegrationReferenceError, streak: int) -> 
             "the assignment so it no longer uses it, then re-enable the assignment."
         )
     else:
-        missing = f"{len(error.references)} integration resources (" + "; ".join(
-            describe_reference(ref, error.integration_names) for ref in error.references
-        ) + ")"
+        missing = (
+            f"{len(error.references)} integration resources ("
+            + "; ".join(describe_reference(ref, error.integration_names) for ref in error.references)
+            + ")"
+        )
         remedy = (
             "Share each one with its integration, or update the assignment so it "
             "no longer uses them, then re-enable the assignment."
         )
-    return (
-        f"Auto-paused after {streak} consecutive scheduled runs that could not "
-        f"find {missing}. {remedy}"
-    )
+    return f"Auto-paused after {streak} consecutive scheduled runs that could not find {missing}. {remedy}"
 
 
 def _stale_failure_summary(
@@ -2577,10 +2484,7 @@ def _stale_failure_summary(
     if exempt_reason:
         outlook = f" It will not be paused automatically: {exempt_reason}."
     elif threshold > 0:
-        outlook = (
-            f" It is paused automatically after {threshold} consecutive "
-            "scheduled runs like this one."
-        )
+        outlook = f" It is paused automatically after {threshold} consecutive scheduled runs like this one."
     else:
         outlook = ""
     return f"Assignment '{assignment.name}' failed. {error}{outlook}"
@@ -2608,10 +2512,8 @@ async def _track_stale_reference_failure(
     """
     threshold = settings.assignment_stale_reference_pause_after
     try:
-        from app.services.assignment_pause import (
-            pause_assignment,
-            record_system_pause_audit,
-        )
+        from app.services.assignment_pause import (pause_assignment,
+                                                   record_system_pause_audit)
 
         locked = (
             await db.execute(
@@ -2643,13 +2545,7 @@ async def _track_stale_reference_failure(
         # Only a scheduled run pauses: a person re-running a broken assignment
         # to look at it must not be the one that switches it off.
         run_is_scheduled = (run.trigger_context or {}).get("type") in _QUARANTINE_TRIGGER_TYPES
-        if (
-            threshold > 0
-            and run_is_scheduled
-            and locked.enabled
-            and exempt_reason is None
-            and streak >= threshold
-        ):
+        if threshold > 0 and run_is_scheduled and locked.enabled and exempt_reason is None and streak >= threshold:
             details = _stale_pause_details(error, streak)
             stale_refs = _stale_references_payload(error)
             first_ref = stale_refs[0] if stale_refs else {}
@@ -2673,9 +2569,7 @@ async def _track_stale_reference_failure(
                 streak,
                 error,
             )
-            anchor_user_id = locked.user_id or (
-                run.user_id if locked.is_company_managed else None
-            )
+            anchor_user_id = locked.user_id or (run.user_id if locked.is_company_managed else None)
             if anchor_user_id is not None:
                 await record_system_pause_audit(
                     db,
@@ -2701,29 +2595,19 @@ async def _track_stale_reference_failure(
                 assignment=locked,
                 agent=agent,
                 activity_type=_ACTIVITY_STALE_REFERENCE_PAUSE,
-                title=(
-                    f"Assignment '{locked.name}' paused - an integration "
-                    "resource it uses is missing"
-                ),
+                title=(f"Assignment '{locked.name}' paused - an integration resource it uses is missing"),
                 summary=details,
                 extra_data={**extra_data, "paused": True},
                 company_recipient_id=run.user_id,
             )
-        elif locked.paused_reason != "stale_reference" and _starts_stale_reference_episode(
-            runs, run.id, since=since
-        ):
+        elif locked.paused_reason != "stale_reference" and _starts_stale_reference_episode(runs, run.id, since=since):
             await _emit_assignment_notice(
                 db,
                 assignment=locked,
                 agent=agent,
                 activity_type=_ACTIVITY_STALE_REFERENCE,
-                title=(
-                    f"Assignment '{locked.name}' is failing - an integration "
-                    "resource it uses is missing"
-                ),
-                summary=_stale_failure_summary(
-                    locked, error, threshold=threshold, exempt_reason=exempt_reason
-                ),
+                title=(f"Assignment '{locked.name}' is failing - an integration resource it uses is missing"),
+                summary=_stale_failure_summary(locked, error, threshold=threshold, exempt_reason=exempt_reason),
                 extra_data={**extra_data, "paused": False},
                 company_recipient_id=run.user_id,
             )
@@ -2786,9 +2670,7 @@ def resolve_assignment_tool_timeout(
     if max_iterations <= _TOOL_CAP_MIN_ITERATIONS:
         return None
     derived = int(timeout_seconds / _TOOL_CAP_BUDGET_DIVISOR)
-    return max(
-        _TOOL_CAP_FLOOR_SECONDS, min(TOOL_EXECUTION_TIMEOUT_SECONDS, derived)
-    )
+    return max(_TOOL_CAP_FLOOR_SECONDS, min(TOOL_EXECUTION_TIMEOUT_SECONDS, derived))
 
 
 async def resolve_run_max_iterations(
@@ -2806,10 +2688,8 @@ async def resolve_run_max_iterations(
     can never drift between the inner ``asyncio.wait_for`` bound and the
     engine deadline.
     """
-    from app.models.general_assistant_config import (
-        DEFAULT_MAX_ITERATIONS,
-        GeneralAssistantConfig,
-    )
+    from app.models.general_assistant_config import (DEFAULT_MAX_ITERATIONS,
+                                                     GeneralAssistantConfig)
 
     # Explicit ``is None`` (not ``or``) so only a MISSING GA row falls back
     # to the Python default: a stored 0 (legacy / direct DB edit) must stay
@@ -2819,15 +2699,14 @@ async def resolve_run_max_iterations(
         await db.execute(select(GeneralAssistantConfig.max_iterations).limit(1))
     ).scalar_one_or_none()
     platform_max_iterations = (
-        platform_row_max_iterations
-        if platform_row_max_iterations is not None
-        else DEFAULT_MAX_ITERATIONS
+        platform_row_max_iterations if platform_row_max_iterations is not None else DEFAULT_MAX_ITERATIONS
     )
     # The agent's home fleet default sits between the agent and the platform;
     # read only when neither the assignment nor the agent pins one.
     agent_max_iterations = agent.max_iterations
     if assignment.max_iterations is None and agent_max_iterations is None:
-        from app.services.fleet_runs import fleet_run_defaults, member_max_iterations
+        from app.services.fleet_runs import (fleet_run_defaults,
+                                             member_max_iterations)
 
         agent_max_iterations = member_max_iterations(None, await fleet_run_defaults(db, agent))
     return resolve_effective_max_iterations(
@@ -2888,9 +2767,7 @@ async def _run_activation_gate(
     """
     from app.llm.base import ChatMessage
     from app.services.langfuse_tracing import (
-        end_generation,
-        start_activation_gate_generation,
-    )
+        end_generation, start_activation_gate_generation)
 
     await ensure_hot_path_imports("app.llm.router")
     from app.llm.agent_model import agent_model_selection
@@ -2992,7 +2869,8 @@ async def resolve_run_integration_bindings(
     (the activation check, which resolves again what its run resolves) logs
     at debug level only, so a gated run logs its resolution once.
     """
-    from app.services.integration_credentials import drop_orphaned_bindings, drop_withheld_bindings
+    from app.services.integration_credentials import (drop_orphaned_bindings,
+                                                      drop_withheld_bindings)
 
     _log = logger.debug if quiet else logger.info
     _warn = logger.debug if quiet else logger.warning
@@ -3005,9 +2883,7 @@ async def resolve_run_integration_bindings(
 
     if assignment.integration_bindings is None:
         effective_bindings = flatten_bindings(agent.integration_bindings or {})
-        binding_origin_map = {
-            key: "agent_binding_inherited" for key in effective_bindings
-        }
+        binding_origin_map = {key: "agent_binding_inherited" for key in effective_bindings}
         _log(
             "Assignment %s inheriting integration bindings from agent (%d entries)",
             assignment.name,
@@ -3015,9 +2891,7 @@ async def resolve_run_integration_bindings(
         )
     else:
         effective_bindings = flatten_bindings(assignment.integration_bindings)
-        binding_origin_map = {
-            key: "assignment_binding_override" for key in effective_bindings
-        }
+        binding_origin_map = {key: "assignment_binding_override" for key in effective_bindings}
         if effective_bindings:
             _log(
                 "Assignment %s using custom integration bindings (%d entries)",
@@ -3069,17 +2943,11 @@ async def resolve_run_integration_bindings(
     if template_providers:
         from app.models.integration import Integration as _IntegModel
 
-        _needed_provs = [
-            p
-            for p in template_providers
-            if p not in effective_bindings
-        ]
+        _needed_provs = [p for p in template_providers if p not in effective_bindings]
         if _needed_provs:
             from app.services.integration_tools import (
-                drop_foreign_personal_integrations,
-                pick_template_integration,
-                template_candidate_filter,
-            )
+                drop_foreign_personal_integrations, pick_template_integration,
+                template_candidate_filter)
 
             # Resolution context: run owner, else agent creator. With no
             # owner anywhere (a company-managed agent created from
@@ -3114,16 +2982,12 @@ async def resolve_run_integration_bindings(
                 # Defence in depth against a colleague's personal
                 # integration reaching the pick — the query
                 # already excludes them.
-                _tmpl_integs = drop_foreign_personal_integrations(
-                    _tmpl_integs, _ctx_user_id, provider=_tmpl_prov
-                )
+                _tmpl_integs = drop_foreign_personal_integrations(_tmpl_integs, _ctx_user_id, provider=_tmpl_prov)
                 _by_prov[_tmpl_prov] = _tmpl_integs
                 if not _tmpl_integs:
                     del _by_prov[_tmpl_prov]
                     continue
-                if len(_tmpl_integs) > 1 and any(
-                    i.scope_config for i in _tmpl_integs
-                ):
+                if len(_tmpl_integs) > 1 and any(i.scope_config for i in _tmpl_integs):
                     # Scope is defined — do NOT auto-pick. Let intent
                     # headers or trigger context drive selection
                     # downstream.
@@ -3137,9 +3001,7 @@ async def resolve_run_integration_bindings(
                     _tmpl_integs,
                     _ctx_user_id,
                     provider=_tmpl_prov,
-                    context=(
-                        f"assignment={assignment.name} agent={agent.name}"
-                    ),
+                    context=(f"assignment={assignment.name} agent={agent.name}"),
                 )
                 if _picked is not None:
                     effective_bindings[_tmpl_prov] = str(_picked.id)
@@ -3177,7 +3039,6 @@ async def resolve_run_integration_bindings(
                     agent.name,
                     _unresolved,
                 )
-
 
     # An orphaned binding (the agent's owner lost access to the integration)
     # is refused before any credential is read, and an integration the
@@ -3225,25 +3086,25 @@ async def _activation_check_executor(
     reason (``withheld_for_check``). MCP servers and custom tools are not connected
     for a check.
     """
-    from app.services.assignment_activation_check import resolve_check_tool, withheld_for_check
+    from app.services.assignment_activation_check import (resolve_check_tool,
+                                                          withheld_for_check)
     from app.services.builtin_tool_wiring import builtin_wiring_keys
     from app.services.email_signature_settings import SIGNATURE_CONTEXT_KEY
-    from app.services.integration_credentials import unavailable_integration_reasons
-    from app.services.integration_live_writes import LIVE_WRITES_CONTEXT_KEY, live_writes_overrides
-    from app.services.integration_read_only import (
-        READ_ONLY_CONTEXT_KEY,
-        read_only_integration_ids,
-    )
-    from app.services.integration_tools import BindingBasis, ToolBindings, build_integration_tools
+    from app.services.integration_credentials import \
+        unavailable_integration_reasons
+    from app.services.integration_live_writes import (LIVE_WRITES_CONTEXT_KEY,
+                                                      live_writes_overrides)
+    from app.services.integration_read_only import (READ_ONLY_CONTEXT_KEY,
+                                                    read_only_integration_ids)
+    from app.services.integration_tools import (BindingBasis, ToolBindings,
+                                                build_integration_tools)
     from app.tools.base import CompositeToolExecutor
 
     composite = CompositeToolExecutor()
     file_owner_id = _resolve_run_file_owner_id(run) or ""
     # The keys the run wires from: ``coordination`` adds the sub-suites its
     # allow list keeps (``builtin_tool_wiring``), as the run's own tools do.
-    builtin_ids = set(
-        builtin_wiring_keys(agent.builtin_tool_ids or [], getattr(agent, "builtin_allowed_tools", None))
-    )
+    builtin_ids = set(builtin_wiring_keys(agent.builtin_tool_ids or [], getattr(agent, "builtin_allowed_tools", None)))
     # The person the run acts for is an administrator: the check reads past
     # every governor's narrowing, as the run's own tools do (#2161).
     acting_admin = False
@@ -3331,7 +3192,10 @@ async def _activation_check_executor(
     # bindings could hold it, as the run's ``load_tools`` does; one whose tool
     # none of them could hold (a typo) names none.
     tool_name, _, integration_id = tool.partition("@")
-    if withheld and resolve_check_tool({"tool": tool_name, "integration_id": integration_id or None}, composite) is None:
+    if (
+        withheld
+        and resolve_check_tool({"tool": tool_name, "integration_id": integration_id or None}, composite) is None
+    ):
         composite.withhold_integrations(unavailable_integration_reasons(withheld_for_check(tool, withheld)))
     return composite
 
@@ -3403,10 +3267,7 @@ async def _evaluate_one_gate_check(
 ):
     """One check of the gate, ``None`` when it could not run (the run proceeds past it)."""
     from app.services.assignment_activation_check import (
-        check_tool_label,
-        run_activation_check,
-        uses_date_placeholders,
-    )
+        check_tool_label, run_activation_check, uses_date_placeholders)
 
     arguments = check.get("arguments") or {}
     # One writer per engine-run turn: an attempt
@@ -3490,13 +3351,8 @@ async def _skip_by_activation_check(
     evaluated lets the run go ahead, the reason logged and kept on the run.
     """
     from app.services.assignment_activation_check import (
-        chain_position,
-        chained_checks,
-        check_tool_label,
-        describe_condition,
-        is_any_of,
-        stored_activation_check,
-    )
+        chain_position, chained_checks, check_tool_label, describe_condition,
+        is_any_of, stored_activation_check)
 
     stored = stored_activation_check(getattr(assignment, "activation_check", None))
     if stored is None:
@@ -3572,12 +3428,10 @@ async def _skip_by_any_of_checks(
     one that cannot be evaluated lets it go ahead too, named on the run as a
     check passed over. ``True`` when the run ended as skipped.
     """
-    from app.services.assignment_activation_check import (
-        any_of_skip_summary,
-        chained_checks,
-        check_tool_label,
-        describe_check,
-    )
+    from app.services.assignment_activation_check import (any_of_skip_summary,
+                                                          chained_checks,
+                                                          check_tool_label,
+                                                          describe_check)
 
     failures: list[tuple[str, str, dict | None]] = []
     previews: list[str] = []
@@ -3908,9 +3762,7 @@ def _format_skip_summary(answer: str) -> str:
     return f"{_ACTIVATION_SKIP_SUMMARY_PREFIX} 'NO'"
 
 
-def _schedule_spread_delay_seconds(
-    assignment_id: _uuid.UUID, trigger_context: dict | None
-) -> int:
+def _schedule_spread_delay_seconds(assignment_id: _uuid.UUID, trigger_context: dict | None) -> int:
     """Return deterministic delay to spread schedule-triggered assignment bursts.
 
     The returned offset is in the **inclusive** range ``[0, spread_window]``
@@ -4043,9 +3895,7 @@ def _deadline_failure_never_started(run: AssignmentRun, last_usage: Any) -> bool
     return run.failure_cause == FailureCause.ENGINE_DEADLINE_EXCEEDED.value and last_usage is None
 
 
-def _apply_failure_classification(
-    run: AssignmentRun, classification: FailureClassification
-) -> None:
+def _apply_failure_classification(run: AssignmentRun, classification: FailureClassification) -> None:
     """Persist a classification produced from an exception."""
     run.failure_cause = classification.cause.value
     run.failure_determination = classification.determination.value
@@ -4141,10 +3991,8 @@ async def _teardown_partner_work(
             "handed back" if handed_back else "replaced",
         )
         return
-    from app.services.integration_tools import (
-        cancel_outstanding_delegations,
-        cancel_run_partner_tasks,
-    )
+    from app.services.integration_tools import (cancel_outstanding_delegations,
+                                                cancel_run_partner_tasks)
 
     # A run that ends must not leave a partner working on an
     # ``input-required`` task nobody will answer.
@@ -4191,7 +4039,7 @@ def _transient_retry_delay_seconds(retry_count: int) -> int:
     """
     base = max(1, settings.assignment_transient_retry_base_seconds)
     cap = max(base, settings.assignment_transient_retry_max_delay_seconds)
-    slot = min(cap, base * (2**max(0, retry_count)))
+    slot = min(cap, base * (2 ** max(0, retry_count)))
     return max(1, int(random.uniform(0.5, 1.0) * slot))  # noqa: S311 — jitter, not crypto
 
 
@@ -4284,9 +4132,7 @@ def _inbox_dispatched_work_item(run: AssignmentRun) -> tuple[str, str | None] | 
     item_id = dispatched_work_item_id(run.trigger_context, payload)
     if item_id is None:
         return None
-    user_id = (payload.get("work_item") or {}).get("user_id") or (
-        str(run.user_id) if run.user_id else None
-    )
+    user_id = (payload.get("work_item") or {}).get("user_id") or (str(run.user_id) if run.user_id else None)
     return str(item_id), user_id
 
 
@@ -4330,18 +4176,15 @@ async def load_authorized_trigger_files(
     """
     if not isinstance(file_ids, list | tuple) or not file_ids:
         return []
-    from fastapi import HTTPException
-
     from app.models.file_attachment import FileAttachment
     from app.models.user import User
     from app.services.file_access import authorize_file_access
+    from fastapi import HTTPException
 
     run_user: User | None = None
     if run.user_id is not None:
         try:
-            run_user = (
-                await db.execute(select(User).where(User.id == run.user_id))
-            ).scalar_one_or_none()
+            run_user = (await db.execute(select(User).where(User.id == run.user_id))).scalar_one_or_none()
         except Exception:
             logger.warning(
                 "Run %s: could not resolve its user for trigger file authorization",
@@ -4361,15 +4204,9 @@ async def load_authorized_trigger_files(
             continue
         seen.add(file_uuid)
         try:
-            fa = (
-                await db.execute(
-                    select(FileAttachment).where(FileAttachment.id == file_uuid)
-                )
-            ).scalar_one_or_none()
+            fa = (await db.execute(select(FileAttachment).where(FileAttachment.id == file_uuid))).scalar_one_or_none()
         except Exception:
-            logger.warning(
-                "Run %s: failed to load trigger file %s", run.id, file_uuid, exc_info=True
-            )
+            logger.warning("Run %s: failed to load trigger file %s", run.id, file_uuid, exc_info=True)
             continue
         if fa is None:
             logger.debug("Run %s: trigger file %s does not exist", run.id, file_uuid)
@@ -4391,8 +4228,7 @@ async def load_authorized_trigger_files(
                 allowed = False
         if not allowed:
             logger.debug(
-                "Run %s: dropping trigger file %s - not readable by user %s "
-                "and not bound to this run",
+                "Run %s: dropping trigger file %s - not readable by user %s and not bound to this run",
                 run.id,
                 file_uuid,
                 run.user_id,
@@ -4417,14 +4253,13 @@ async def load_dispatched_work_item_files(run: AssignmentRun) -> list:
         return []
     item_id, user_id = dispatched
     from app.services.work_item import get_work_item
-    from app.services.work_item_files import MAX_DISPATCH_INLINED_ATTACHMENTS, work_item_file_refs
+    from app.services.work_item_files import (MAX_DISPATCH_INLINED_ATTACHMENTS,
+                                              work_item_file_refs)
 
     try:
         item = await get_work_item(item_id, user_id=user_id)
     except Exception:
-        logger.warning(
-            "Run %s: could not read its work item %s for its files", run.id, item_id, exc_info=True
-        )
+        logger.warning("Run %s: could not read its work item %s for its files", run.id, item_id, exc_info=True)
         return []
     refs, _gone = await work_item_file_refs(item)
     # The newest round only: an item worked over several rounds carries more
@@ -4489,9 +4324,7 @@ async def load_earlier_item_run_files(db: AsyncSession, run: AssignmentRun) -> l
     return list(reversed(rows))
 
 
-async def load_run_generated_files(
-    db: AsyncSession, run: AssignmentRun, *, exclude_ids: set[str]
-) -> list:
+async def load_run_generated_files(db: AsyncSession, run: AssignmentRun, *, exclude_ids: set[str]) -> list:
     """The ``FileAttachment`` rows THIS run produced, minus *exclude_ids*.
 
     Every file a tool writes during a run is stamped ``assignment_run_id`` at
@@ -4516,9 +4349,7 @@ async def load_run_generated_files(
             .all()
         )
     except Exception:
-        logger.warning(
-            "Run %s: could not load its generated files for resume", run.id, exc_info=True
-        )
+        logger.warning("Run %s: could not load its generated files for resume", run.id, exc_info=True)
         return []
     return [fa for fa in rows if str(fa.id) not in exclude_ids]
 
@@ -4534,11 +4365,9 @@ def apply_run_usage_accounting(
     (OBS-5 / OBS-6).
     """
     try:
-        from app.services.langfuse_tracing import (
-            get_local_trace_id,
-            get_trace_id,
-            usage_token_totals,
-        )
+        from app.services.langfuse_tracing import (get_local_trace_id,
+                                                   get_trace_id,
+                                                   usage_token_totals)
 
         # Trace id FIRST: it is independent of the usage payload, and
         # deep-linking matters most when something else went wrong — a
@@ -4663,14 +4492,11 @@ def _refusal_without_run(decision: dict[str, Any], *, decided: bool) -> tuple[st
     outcome is ``None`` for a person's refusal (the caller keeps
     ``human_<verdict>``).
     """
-    from app.tools.approval import (
-        DECISION_SOURCE_DEADLINE,
-        DECISION_SOURCE_KEY,
-        DECISION_SOURCE_NOT_OFFERED,
-        OUTCOME_EXPIRED,
-        OUTCOME_NOT_OFFERED,
-        OUTCOME_UNDECIDED,
-    )
+    from app.tools.approval import (DECISION_SOURCE_DEADLINE,
+                                    DECISION_SOURCE_KEY,
+                                    DECISION_SOURCE_NOT_OFFERED,
+                                    OUTCOME_EXPIRED, OUTCOME_NOT_OFFERED,
+                                    OUTCOME_UNDECIDED)
 
     source = decision.get(DECISION_SOURCE_KEY)
     if source == DECISION_SOURCE_DEADLINE:
@@ -4804,7 +4630,6 @@ async def _apply_approval_decisions(
         )
 
 
-
 async def _dispatch_calls_the_pause_left_behind(
     *,
     executor,
@@ -4835,21 +4660,16 @@ async def _dispatch_calls_the_pause_left_behind(
     back from a serialized conversation rather than from live state.
     """
     from app.llm.base import ChatMessage
-    from app.tools.approval import OUTCOME_CLEARED_PRE_PAUSE, OUTCOME_NOT_OFFERED
+    from app.tools.approval import (OUTCOME_CLEARED_PRE_PAUSE,
+                                    OUTCOME_NOT_OFFERED)
     from app.tools.base import ToolCall
 
-    answered = {
-        getattr(m, "tool_call_id", None)
-        for m in messages
-        if getattr(m, "tool_call_id", None)
-    }
+    answered = {getattr(m, "tool_call_id", None) for m in messages if getattr(m, "tool_call_id", None)}
     # Only the batch that was paused — the last assistant message carrying tool
     # calls. Scanning the whole restored conversation would also pick up any
     # call left unanswered by some earlier turn and run it now, long after the
     # reasoning that proposed it.
-    last_batch = next(
-        (m for m in reversed(messages) if getattr(m, "tool_calls", None)), None
-    )
+    last_batch = next((m for m in reversed(messages) if getattr(m, "tool_calls", None)), None)
     pending: list = [
         call
         for call in (getattr(last_batch, "tool_calls", None) or [])
@@ -4868,10 +4688,7 @@ async def _dispatch_calls_the_pause_left_behind(
             messages.append(
                 ChatMessage(
                     role="tool",
-                    content=(
-                        f"The {call.name} call was not run: this assignment no "
-                        f"longer offers that tool."
-                    ),
+                    content=(f"The {call.name} call was not run: this assignment no longer offers that tool."),
                     tool_call_id=call.id,
                     name=call.name,
                 )
@@ -4910,9 +4727,7 @@ async def _dispatch_calls_the_pause_left_behind(
         )
 
 
-async def _release_run_work_item(
-    run: AssignmentRun, agent: Agent, *, failed: bool, error: str | None = None
-) -> None:
+async def _release_run_work_item(run: AssignmentRun, agent: Agent, *, failed: bool, error: str | None = None) -> None:
     """Hand an inbox run's work item back to the queue.
 
     Only the item the inbox dispatcher named (``_inbox_dispatched_work_item``),
@@ -4933,9 +4748,7 @@ async def _release_run_work_item(
             user_id=item_user,
             failed=failed,
             error=error,
-            writer=agent_writer(
-                is_company_managed=agent.is_company_managed, agent_id=agent.id
-            ),
+            writer=agent_writer(is_company_managed=agent.is_company_managed, agent_id=agent.id),
         )
     except Exception as exc:
         logger.warning(
@@ -4966,7 +4779,8 @@ def _actions_taken(
     ``gate_outcome`` says why each call ran without asking, or what the human
     decided (FR-020), shared with the chat path via ``resolve_log_outcome``.
     """
-    from app.services.tool_tracking import _budget_cut_call_ids, _build_tool_lookup
+    from app.services.tool_tracking import (_budget_cut_call_ids,
+                                            _build_tool_lookup)
     from app.tools.approval import resolve_log_outcome
 
     source_lookup = _build_tool_lookup(composite)
@@ -5127,7 +4941,7 @@ async def _add_run_trace_tools(
     # Most runs carry no trace suite: they read no user for it.
     if "agent_builder" not in agent_builtin_tool_ids and not TRACE_SUITE_IDS.intersection(agent_builtin_tool_ids):
         return
-    acting_user =await db.get(User, acting_user_id) if acting_user_id else None
+    acting_user = await db.get(User, acting_user_id) if acting_user_id else None
     _add_trace_tools(
         composite,
         db,
@@ -5187,9 +5001,7 @@ async def execute_assignment_run(
     _attempt_clock = time.monotonic()
     async with async_session() as db:
         # Load the run
-        result = await db.execute(
-            select(AssignmentRun).where(AssignmentRun.id == _uuid.UUID(run_id))
-        )
+        result = await db.execute(select(AssignmentRun).where(AssignmentRun.id == _uuid.UUID(run_id)))
         run = result.scalar_one_or_none()
         if not run:
             logger.error("AssignmentRun %s not found", run_id)
@@ -5273,15 +5085,11 @@ async def execute_assignment_run(
         # the lock this read takes, held until this attempt's first commit: a
         # first attempt too, since a re-run can replace it while it is still
         # before that commit.
-        if attempt is not None and await _ended_elsewhere(
-            db, run, place=attempt_place, starting=True
-        ):
+        if attempt is not None and await _ended_elsewhere(db, run, place=attempt_place, starting=True):
             return
 
         # Load the assignment
-        assign_result = await db.execute(
-            select(Assignment).where(Assignment.id == run.assignment_id)
-        )
+        assign_result = await db.execute(select(Assignment).where(Assignment.id == run.assignment_id))
         assignment = assign_result.scalar_one_or_none()
         if not assignment:
             run.status = "failed"
@@ -5324,9 +5132,7 @@ async def execute_assignment_run(
         # A decision agent answers one choice question per turn and has no
         # chat model to run an assignment's loop with.
         from app.services.decision_agent import (
-            DECISION_AGENT_RUNS_NO_ASSIGNMENT,
-            is_decision_agent,
-        )
+            DECISION_AGENT_RUNS_NO_ASSIGNMENT, is_decision_agent)
 
         if is_decision_agent(agent):
             run.status = "failed"
@@ -5352,7 +5158,8 @@ async def execute_assignment_run(
         _run_replay = None
         if _resuming:
             from app.services import schedule_overlap
-            from app.services.builtin_tool_wiring import builtin_wiring_keys as _resume_builtin_ids
+            from app.services.builtin_tool_wiring import \
+                builtin_wiring_keys as _resume_builtin_ids
             from app.services.code_interpreter import code_interpreter_callable
             from app.services.turn_checkpoint import file_reader_callable
 
@@ -5428,19 +5235,14 @@ async def execute_assignment_run(
             run.status = "skipped"
             # ``started_at`` is only ever set below: a run carrying it already
             # did part of its work before this re-entry.
-            run.error = (
-                OWNER_DEACTIVATED_RESUME_ERROR
-                if run.started_at is not None
-                else OWNER_DEACTIVATED_RUN_ERROR
-            )
+            run.error = OWNER_DEACTIVATED_RESUME_ERROR if run.started_at is not None else OWNER_DEACTIVATED_RUN_ERROR
             run.completed_at = datetime.now(UTC)
             await db.commit()
             # An inbox run holds its item's claim, and the reaper never
             # recovers a claimed item: hand it back, no attempt counted.
             await _release_run_work_item(run, agent, failed=False)
             logger.info(
-                "Assignment run %s skipped: the owner of assignment '%s' (%s) "
-                "is deactivated",
+                "Assignment run %s skipped: the owner of assignment '%s' (%s) is deactivated",
                 run_id,
                 assignment.name,
                 assignment.id,
@@ -5505,9 +5307,7 @@ async def execute_assignment_run(
                 changed = _unstart_reclaimed_run(run, reclaimed)
                 marker = (run.trigger_context or {}).get(ai_hold.HOLD_MARKER_KEY)
                 if not isinstance(marker, dict) or marker.get("reason") != refusal:
-                    run.trigger_context = ai_hold.with_hold_marker(
-                        run.trigger_context, refusal
-                    )
+                    run.trigger_context = ai_hold.with_hold_marker(run.trigger_context, refusal)
                     changed = True
                 # The deferral restores the attempt count.
                 deferred = fence_for_deferral(run.trigger_context)
@@ -5524,9 +5324,7 @@ async def execute_assignment_run(
             _record_failure_cause(run, ai_hold.failure_cause_of(refusal))
             await db.commit()
             # Refused before it executed: no ``run.failed``.
-            logger.info(
-                "Assignment run %s refused before it started (%s)", run_id, refusal
-            )
+            logger.info("Assignment run %s refused before it started (%s)", run_id, refusal)
             return
         from app.services import ai_hold
 
@@ -5569,8 +5367,7 @@ async def execute_assignment_run(
                 is_company=run.is_company_managed,
             )
             logger.warning(
-                "Assignment run %s not started: its deadline %s left none of "
-                "its budget",
+                "Assignment run %s not started: its deadline %s left none of its budget",
                 run_id,
                 deadline_at,
             )
@@ -5642,7 +5439,8 @@ async def execute_assignment_run(
         # The Platform Health module checkers run outside the agentic quota under
         # their own ceiling (#101 S14b and S15, dev-docs/platform-health.md 12.5, 13.1):
         # decided from the seeded rows alone, never from the trigger or the payload.
-        from app.services.health.module_analyst_budget import is_module_checker_run
+        from app.services.health.module_analyst_budget import \
+            is_module_checker_run
 
         _module_analyst_exempt = is_module_checker_run(agent, assignment)
         if _module_analyst_exempt:
@@ -5650,13 +5448,11 @@ async def execute_assignment_run(
         if not _module_analyst_exempt and not _run_is_quota_exempt(agent, run):
             charging = False
             try:
-                from app.services.quota import (
-                    QuotaExceededError,
-                    check_agentic_quota,
-                    increment_agentic_usage,
-                    quota_fail_closed,
-                    quota_store_outage,
-                )
+                from app.services.quota import (QuotaExceededError,
+                                                check_agentic_quota,
+                                                increment_agentic_usage,
+                                                quota_fail_closed,
+                                                quota_store_outage)
 
                 if quota_fail_closed():
                     # A replica refusing writes or a store out of memory still
@@ -5674,9 +5470,7 @@ async def execute_assignment_run(
                 )
                 _quota_trace_meta = {
                     "quota_actions_consumed": 1,
-                    "quota_reason": (
-                        "charged" if quota_user_id else "charged_no_account"
-                    ),
+                    "quota_reason": ("charged" if quota_user_id else "charged_no_account"),
                 }
                 # Record the charge DURABLY, on the run itself. The failure
                 # handler below can read ``_quota_trace_meta`` because it is
@@ -5725,11 +5519,9 @@ async def execute_assignment_run(
                 # failing open (the Copilot / dev default) keeps
                 # assignments running through a transient Redis hiccup,
                 # unmetered.
-                from app.services.quota import (
-                    QUOTA_UNAVAILABLE_MESSAGE,
-                    is_quota_store_outage,
-                    quota_fail_closed,
-                )
+                from app.services.quota import (QUOTA_UNAVAILABLE_MESSAGE,
+                                                is_quota_store_outage,
+                                                quota_fail_closed)
 
                 if quota_fail_closed():
                     failure_error = QUOTA_UNAVAILABLE_MESSAGE
@@ -5744,9 +5536,7 @@ async def execute_assignment_run(
                         if hold:
                             changed = _unstart_reclaimed_run(run, reclaimed)
                             if not was_held:
-                                run.trigger_context = ai_hold.with_hold_marker(
-                                    run_context, quota_code
-                                )
+                                run.trigger_context = ai_hold.with_hold_marker(run_context, quota_code)
                                 changed = True
                             # The deferral restores the attempt count.
                             deferred = fence_for_deferral(run.trigger_context)
@@ -5756,32 +5546,25 @@ async def execute_assignment_run(
                             if changed:
                                 await db.commit()
                             logger.warning(
-                                "Assignment run %s held: the quota store cannot "
-                                "be reached (%s)",
+                                "Assignment run %s held: the quota store cannot be reached (%s)",
                                 run_id,
                                 format_exception_message(exc),
                             )
                             return RunHeld(quota_code)
-                        failure_error = ai_hold.expired_message(
-                            quota_code, was_held=was_held
-                        )
+                        failure_error = ai_hold.expired_message(quota_code, was_held=was_held)
                     logger.error(
-                        "Quota check failed for assignment run %s — failing "
-                        "run (quotas fail closed)",
+                        "Quota check failed for assignment run %s — failing run (quotas fail closed)",
                         run_id,
                         exc_info=True,
                     )
                     run.status = "failed"
                     run.error = failure_error
-                    _record_failure_cause(
-                        run, FailureCause.QUOTA_BACKEND_UNAVAILABLE, "fail_closed"
-                    )
+                    _record_failure_cause(run, FailureCause.QUOTA_BACKEND_UNAVAILABLE, "fail_closed")
                     await db.commit()
                     # Refused before it executed: no ``run.failed``.
                     return
                 logger.error(
-                    "Quota check failed for assignment run %s — run "
-                    "proceeds without quota accounting (unmetered)",
+                    "Quota check failed for assignment run %s — run proceeds without quota accounting (unmetered)",
                     run_id,
                     exc_info=True,
                 )
@@ -5815,8 +5598,7 @@ async def execute_assignment_run(
                 await refund_agentic_usage(quota_user_id, db=db, agent_id=agent.id)
             except Exception:
                 logger.warning(
-                    "Assignment run %s: could not give back the charge of a "
-                    "replaced attempt - it stays charged",
+                    "Assignment run %s: could not give back the charge of a replaced attempt - it stays charged",
                     run_id,
                     exc_info=True,
                 )
@@ -5930,9 +5712,7 @@ async def execute_assignment_run(
         # Replaced by a later attempt after its lease was lost: the run
         # is that attempt's, partner work included.
         _replaced = False
-        messages: list = (
-            []
-        )  # Initialise early so the except handler can always access it
+        messages: list = []  # Initialise early so the except handler can always access it
         # ── Failure-attribution signals ──────────────────
         # Did this run get as far as having a model to call? Everything that
         # fails at or before LLM resolution — no provider configured, a
@@ -5959,17 +5739,12 @@ async def execute_assignment_run(
         _finished_loop = None
 
         try:
-
             # ── Resolve platform variables ────────────────────────────
             from app.api.v1.helpers import get_user_group_ids as _get_groups
-            from app.services.variable_resolver import (
-                load_variables,
-                substitute_variables,
-            )
+            from app.services.variable_resolver import (load_variables,
+                                                        substitute_variables)
 
-            _var_groups = (
-                await _get_groups(db, effective_user_id) if effective_user_id else []
-            )
+            _var_groups = await _get_groups(db, effective_user_id) if effective_user_id else []
             _variables = await load_variables(db, effective_user_id, _var_groups)
 
             # Build prompt context
@@ -6004,9 +5779,7 @@ async def execute_assignment_run(
             # Done before the trace is opened so the resolved model can be
             # passed to ``trace_llm_call`` (which uses it to set the
             # ``model:<x>`` Langfuse tag — tags are immutable post-creation).
-            await ensure_hot_path_imports(
-                "app.llm.router", "app.services.integration_tools"
-            )
+            await ensure_hot_path_imports("app.llm.router", "app.services.integration_tools")
             from app.llm.agent_model import agent_model_selection
             from app.llm.router import get_llm_for_user
 
@@ -6029,15 +5802,13 @@ async def execute_assignment_run(
             # Input is a minimal placeholder here; enriched with the full
             # messages/system_prompt/tools payload once those are assembled
             # below via ``enrich_trace_input`` and ``enrich_trace_metadata``.
-            from app.services.langfuse_tracing import (
-                build_trace_input,
-                end_trace,
-                enrich_trace_input,
-                enrich_trace_metadata,
-                serialize_file_refs,
-                set_current_trace_ctx,
-                trace_llm_call,
-            )
+            from app.services.langfuse_tracing import (build_trace_input,
+                                                       end_trace,
+                                                       enrich_trace_input,
+                                                       enrich_trace_metadata,
+                                                       serialize_file_refs,
+                                                       set_current_trace_ctx,
+                                                       trace_llm_call)
 
             _event_latency = _run_event_latency(
                 run, original_status, trigger_type=getattr(assignment, "trigger_type", None)
@@ -6079,9 +5850,7 @@ async def execute_assignment_run(
                     **({"event_latency": _event_latency} if _event_latency else {}),
                 },
             )
-            _wf_trace_ctx_token = (
-                set_current_trace_ctx(wf_trace_ctx) if wf_trace_ctx else None
-            )
+            _wf_trace_ctx_token = set_current_trace_ctx(wf_trace_ctx) if wf_trace_ctx else None
 
             # Trigger context + payload block shared by the activation gate and
             # the main agentic prompt. Built once from the run so both paths see
@@ -6092,13 +5861,12 @@ async def execute_assignment_run(
             # When the trigger is externally-sourced (webhook / integration_event)
             # any {{trigger.*}} substituted into a prompt must be quarantined so it
             # can't inject instructions into the trusted prompt text.
-            from app.services.assignment_helpers import _UNTRUSTED_TRIGGER_TYPES
+            from app.services.assignment_helpers import \
+                _UNTRUSTED_TRIGGER_TYPES
 
             _trigger_type_for_render = (run.trigger_context or {}).get("type")
             _untrusted_trigger_source = (
-                f"{_trigger_type_for_render} trigger"
-                if _trigger_type_for_render in _UNTRUSTED_TRIGGER_TYPES
-                else None
+                f"{_trigger_type_for_render} trigger" if _trigger_type_for_render in _UNTRUSTED_TRIGGER_TYPES else None
             )
 
             # --- Activation check (optional gate) ---
@@ -6174,12 +5942,8 @@ async def execute_assignment_run(
                     # path, but the ``finally`` block still resets the
                     # contextvar.
                     if wf_trace_ctx is not None:
-                        end_trace(
-                            wf_trace_ctx, output="Skipped by activation gate"
-                        )
-                    logger.info(
-                        "Assignment '%s' skipped by activation prompt", assignment.name
-                    )
+                        end_trace(wf_trace_ctx, output="Skipped by activation gate")
+                    logger.info("Assignment '%s' skipped by activation prompt", assignment.name)
                     return
 
             # Render the main prompt
@@ -6235,11 +5999,11 @@ async def execute_assignment_run(
             # fields quarantined, missing ones named; #8987 slice 3b). Never
             # on an allowlisted automation of 1.261102.0, nor on a run of a
             # pre-existing member the fleet did not start (#9188).
-            from app.services.fleet_runs import assignment_fleet_context, parent_run_agent_id
+            from app.services.fleet_runs import (assignment_fleet_context,
+                                                 parent_run_agent_id)
             from app.services.organization.events import organization_ids_of
-            from app.services.organization.injection import (
-                assignment_run_organization_context,
-            )
+            from app.services.organization.injection import \
+                assignment_run_organization_context
 
             _run_fleet = await assignment_fleet_context(
                 db,
@@ -6264,11 +6028,8 @@ async def execute_assignment_run(
             # at that level (#9769 S1b); the gates that name tools are also
             # enforced in the tool path below, whatever the model decides.
             from app.services.fleet_autonomy import (
-                fleet_autonomy_block,
-                fleet_autonomy_for_run,
-                fleet_enforces_at_tool_level,
-                fleet_instructions_for_run,
-            )
+                fleet_autonomy_block, fleet_autonomy_for_run,
+                fleet_enforces_at_tool_level, fleet_instructions_for_run)
 
             _fleet_autonomy = await fleet_autonomy_for_run(db, getattr(_run_fleet, "fleet_id", None))
             # Tool-level pauses only on an administrator's opt-in (#1467): by
@@ -6286,7 +6047,8 @@ async def execute_assignment_run(
             # Who in the fleet reads EDR and device-management facts (#4311): stated
             # to a member that routes work, so it delegates the read instead of
             # writing the fact "not readable" and gating a person.
-            from app.services.fleet_source_holders import fleet_source_holders_block
+            from app.services.fleet_source_holders import \
+                fleet_source_holders_block
 
             rendered_prompt += await fleet_source_holders_block(db, agent, getattr(_run_fleet, "fleet_id", None))
 
@@ -6300,16 +6062,11 @@ async def execute_assignment_run(
 
             # ── Knowledge base access (read + write, refined from agent config) ──
             from app.services.builtin_tools import (
-                format_coordination_tools_prompt,
-                format_knowledge_base_prompt,
-                load_kb_names,
-                load_write_locked_kb_ids,
-            )
+                format_coordination_tools_prompt, format_knowledge_base_prompt,
+                load_kb_names, load_write_locked_kb_ids)
 
             read_kb_ids, write_kb_ids = resolve_assignment_kb_access(agent, assignment)
-            kb_name_map = await load_kb_names(
-                db, list(dict.fromkeys(read_kb_ids + write_kb_ids))
-            )
+            kb_name_map = await load_kb_names(db, list(dict.fromkeys(read_kb_ids + write_kb_ids)))
             # A content-locked knowledge base (read-only ground truth,
             # installed by a skill package, built-in) leaves the WRITE
             # scope regardless of the agent's / assignment's grant: the lock
@@ -6338,18 +6095,15 @@ async def execute_assignment_run(
             # Coordination-tools nudge — gated on the agent having the durable
             # work-item / shared-state tools wired (assignments use the agent's
             # builtin_tool_ids directly; there is no per-run override).
-            coordination_prompt = format_coordination_tools_prompt(
-                agent.builtin_tool_ids or []
-            )
+            coordination_prompt = format_coordination_tools_prompt(agent.builtin_tool_ids or [])
 
             # Build system message with agent persona + guardrails + execution policy
             # The quarantine-marker policy is only needed when quarantined
             # content can actually appear: an untrusted trigger payload, a
             # web_fetch, document_vision or shared_state tool, or the
             # integration tools built below.
-            from app.services.assignment_helpers import (
-                assignment_untrusted_policy_needed,
-            )
+            from app.services.assignment_helpers import \
+                assignment_untrusted_policy_needed
 
             _quarantine_possible = assignment_untrusted_policy_needed(
                 agent,
@@ -6367,13 +6121,9 @@ async def execute_assignment_run(
             _resolved_skills: list = []
             if agent.skill_ids:
                 from app.services.builtin_tools import (
-                    build_skill_access_context,
-                    resolve_agent_skills,
-                )
+                    build_skill_access_context, resolve_agent_skills)
 
-                _skill_access = await build_skill_access_context(
-                    db, agent.user_id, fallback_user_id=effective_user_id
-                )
+                _skill_access = await build_skill_access_context(db, agent.user_id, fallback_user_id=effective_user_id)
                 _resolved_skills = await resolve_agent_skills(
                     db,
                     agent.skill_ids,
@@ -6454,11 +6204,13 @@ async def execute_assignment_run(
             deprecated_notice = ""
             # Auth failures of the run's integration calls, and the refusal of
             # a credential already rejected in this run (#1454).
-            from app.services.integration_auth_guard import AuthGuardedExecutor, IntegrationAuthGuard
+            from app.services.integration_auth_guard import (
+                AuthGuardedExecutor, IntegrationAuthGuard)
 
             auth_guard = IntegrationAuthGuard()
 
-            from app.services.builtin_tools import load_custom_tools, load_mcp_tools
+            from app.services.builtin_tools import (load_custom_tools,
+                                                    load_mcp_tools)
 
             mcp_ids = assignment.tool_sources or agent.mcp_server_ids or []
             mcp_scope = None
@@ -6495,9 +6247,9 @@ async def execute_assignment_run(
             if mcp_ids:
                 from app.services.builtin_tools import (
                     format_mcp_auth_broken_prompt,
-                    format_mcp_unavailable_prompt,
-                )
-                from app.services.prompt_guard import insert_before_safety_anchor
+                    format_mcp_unavailable_prompt)
+                from app.services.prompt_guard import \
+                    insert_before_safety_anchor
 
                 _mcp_note = (
                     format_mcp_unavailable_prompt([], all_failed=True)
@@ -6509,9 +6261,7 @@ async def execute_assignment_run(
                     )
                 )
                 if _mcp_note:
-                    system_message = insert_before_safety_anchor(
-                        system_message, _mcp_note
-                    )
+                    system_message = insert_before_safety_anchor(system_message, _mcp_note)
 
                 # Surface servers whose credential is persistently broken
                 # (cross-run Redis auth-failure counter at or above threshold)
@@ -6520,9 +6270,7 @@ async def execute_assignment_run(
                     _auth_broken = await mcp_manager.auth_broken_servers()
                     _auth_note = format_mcp_auth_broken_prompt(_auth_broken)
                     if _auth_note:
-                        system_message = insert_before_safety_anchor(
-                            system_message, _auth_note
-                        )
+                        system_message = insert_before_safety_anchor(system_message, _auth_note)
 
             # Custom tools – user-defined JavaScript tools bound to the agent
             if not security_option("disable_custom_tools"):
@@ -6538,9 +6286,7 @@ async def execute_assignment_run(
                     # time (spec 002 FR-015) still needs a user to charge —
                     # use the run's charged/owning user so those dispatches
                     # stay metered instead of silently bypassing the check.
-                    quota_user_id=(
-                        str(quota_user_id) if quota_user_id else None
-                    ),
+                    quota_user_id=(str(quota_user_id) if quota_user_id else None),
                     assignment_run_id=str(run.id),
                 )
 
@@ -6583,7 +6329,8 @@ async def execute_assignment_run(
 
             # The per-user (template) rows this run resolved: the tasks it spawns
             # resolve to the same rows when eligible for them (#1792).
-            from app.services.integration_tools import template_picks as _template_picks
+            from app.services.integration_tools import \
+                template_picks as _template_picks
 
             _run_template_picks = _template_picks(effective_bindings, binding_origin_map)
 
@@ -6610,12 +6357,8 @@ async def execute_assignment_run(
                 try:
                     from app.services.assignment_helpers import resolve_hitl
                     from app.services.integration_tools import (
-                        ATTACK_SOURCES_CONTEXT_KEY,
-                        PLATFORM_NAMES_CONTEXT_KEY,
-                        BindingBasis,
-                        ToolBindings,
-                        build_integration_tools,
-                    )
+                        ATTACK_SOURCES_CONTEXT_KEY, PLATFORM_NAMES_CONTEXT_KEY,
+                        BindingBasis, ToolBindings, build_integration_tools)
 
                     # Resolved here as well as for the built-in HITL tool below,
                     # because providers need it at tool-build time: a provider
@@ -6639,9 +6382,7 @@ async def execute_assignment_run(
                         # creator) so platform-managed integrations mint
                         # their per-user JWT for the right identity even on
                         # owner-less company-managed runs.
-                        "user_id": (
-                            str(effective_user_id) if effective_user_id else None
-                        ),
+                        "user_id": (str(effective_user_id) if effective_user_id else None),
                         "binding_origin_map": binding_origin_map,
                         # The enforced part of the merged Scope(s) is a hard
                         # boundary on the providers that enforce one,
@@ -6657,20 +6398,19 @@ async def execute_assignment_run(
                         integration_context["work_item_id"] = _dispatched_item[0]
                     # What the resolution did not use for the run's person.
                     integration_context.setdefault("missing_integration_bindings", []).extend(_withheld_bindings)
-                    from app.services.email_signature_settings import SIGNATURE_CONTEXT_KEY
-                    from app.services.integration_live_writes import LIVE_WRITES_CONTEXT_KEY, live_writes_overrides
+                    from app.services.email_signature_settings import \
+                        SIGNATURE_CONTEXT_KEY
+                    from app.services.integration_live_writes import (
+                        LIVE_WRITES_CONTEXT_KEY, live_writes_overrides)
                     from app.services.integration_read_only import (
-                        READ_ONLY_CONTEXT_KEY,
-                        read_only_integration_ids,
-                    )
+                        READ_ONLY_CONTEXT_KEY, read_only_integration_ids)
+
                     if _fleet_autonomy is not None:
                         # The tools a gate of the run's fleet decides (#1480).
                         from app.services.fleet_autonomy import (
                             FLEET_GATED_TOOLS_CONTEXT_KEY,
-                            FLEET_WAITING_GATES_CONTEXT_KEY,
-                            gate_tool_names,
-                            waiting_gate_keys,
-                        )
+                            FLEET_WAITING_GATES_CONTEXT_KEY, gate_tool_names,
+                            waiting_gate_keys)
 
                         integration_context[FLEET_GATED_TOOLS_CONTEXT_KEY] = gate_tool_names(_fleet_autonomy[1])
                         # The gates that wait at the level, read by a tool whose
@@ -6679,9 +6419,7 @@ async def execute_assignment_run(
 
                     # Resolved bindings: a template-bound provider marked
                     # read-only narrows the integration resolved for it above.
-                    integration_context[READ_ONLY_CONTEXT_KEY] = read_only_integration_ids(
-                        agent, effective_bindings
-                    )
+                    integration_context[READ_ONLY_CONTEXT_KEY] = read_only_integration_ids(agent, effective_bindings)
                     integration_context[SIGNATURE_CONTEXT_KEY] = getattr(agent, "integration_signatures", None)
                     integration_context[LIVE_WRITES_CONTEXT_KEY] = live_writes_overrides(agent, effective_bindings)
                     integration_context[PLATFORM_NAMES_CONTEXT_KEY] = _platform_names
@@ -6700,17 +6438,14 @@ async def execute_assignment_run(
                         ),
                         context=integration_context,
                     )
-                    missing_bindings = integration_context.get(
-                        "missing_integration_bindings", []
-                    )
+                    missing_bindings = integration_context.get("missing_integration_bindings", [])
                     if isinstance(missing_bindings, list) and missing_bindings:
                         integration_notice, system_message = _report_skipped_integration_bindings(
                             composite, missing_bindings, agent.output_format or "markdown", system_message
                         )
                         _reported_skipped = missing_bindings
                         logger.error(
-                            "Assignment run %s has %d unresolved integration "
-                            "binding(s); skipped those tools",
+                            "Assignment run %s has %d unresolved integration binding(s); skipped those tools",
                             run_id,
                             len(missing_bindings),
                         )
@@ -6719,12 +6454,8 @@ async def execute_assignment_run(
                         # Effective tools = intersection of both allow lists.
                         agent_allowed = agent.integration_allowed_tools or {}
                         wf_allowed = assignment.integration_allowed_tools or {}
-                        merged_allowed = merge_tool_allow_lists(
-                            agent_allowed, wf_allowed
-                        )
-                        filtered_defs = filter_integration_tools(
-                            integ_defs, merged_allowed
-                        )
+                        merged_allowed = merge_tool_allow_lists(agent_allowed, wf_allowed)
+                        filtered_defs = filter_integration_tools(integ_defs, merged_allowed)
                         composite.add_tools(
                             filtered_defs,
                             AuthGuardedExecutor(integ_exec, filtered_defs, auth_guard),
@@ -6808,10 +6539,7 @@ async def execute_assignment_run(
                     integration_notice = _format_missing_integration_notice(
                         [
                             *(_reported_skipped or _withheld_bindings),
-                            *(
-                                {"provider": key.split("#")[0], "integration_id": ""}
-                                for key in effective_bindings
-                            ),
+                            *({"provider": key.split("#")[0], "integration_id": ""} for key in effective_bindings),
                         ],
                         agent.output_format or "markdown",
                     )
@@ -6825,13 +6553,12 @@ async def execute_assignment_run(
             # --- Channel/Bot tools (from channel_config) ---
             # Resolve effective channel_config: assignment overrides agent if set.
             effective_channel_config = (
-                assignment.channel_config
-                if assignment.channel_config is not None
-                else agent.channel_config
+                assignment.channel_config if assignment.channel_config is not None else agent.channel_config
             )
             if effective_channel_config:
                 try:
-                    from app.services.integration_tools import build_channel_tools
+                    from app.services.integration_tools import \
+                        build_channel_tools
 
                     ch_defs, ch_exec = await build_channel_tools(
                         db,
@@ -6845,9 +6572,7 @@ async def execute_assignment_run(
                     )
                     if ch_defs:
                         composite.add_tools(ch_defs, ch_exec)
-                        logger.info(
-                            "Loaded %d channel tool(s) for assignment", len(ch_defs)
-                        )
+                        logger.info("Loaded %d channel tool(s) for assignment", len(ch_defs))
                 except Exception as e:
                     logger.warning("Failed to load channel tools: %s", format_exception_message(e))
 
@@ -6856,11 +6581,8 @@ async def execute_assignment_run(
             # resolve_assignment_kb_access (read = refinement of the agent's
             # bound KBs; write = refinement of the agent's writable KBs).
             from app.services.builtin_tools import (
-                build_kb_document_read_tools,
-                build_kb_document_update_tool,
-                build_kb_search_tool,
-                build_kb_store_tool,
-            )
+                build_kb_document_read_tools, build_kb_document_update_tool,
+                build_kb_search_tool, build_kb_store_tool)
 
             _kb_user_id = str(run.user_id) if run.user_id else ""
             if read_kb_ids:
@@ -6885,14 +6607,10 @@ async def execute_assignment_run(
                 if doc_read_result:
                     composite.add_tools(*doc_read_result)
             if write_kbs:
-                store_result = build_kb_store_tool(
-                    db, _kb_user_id, write_kbs, source_type="assignment"
-                )
+                store_result = build_kb_store_tool(db, _kb_user_id, write_kbs, source_type="assignment")
                 if store_result:
                     composite.add_tools(*store_result)
-                doc_update_result = build_kb_document_update_tool(
-                    db, _kb_user_id, write_kbs
-                )
+                doc_update_result = build_kb_document_update_tool(db, _kb_user_id, write_kbs)
                 if doc_update_result:
                     composite.add_tools(*doc_update_result)
 
@@ -6919,7 +6637,8 @@ async def execute_assignment_run(
                     links: list[dict[str, Any]] | None = None,
                 ) -> str:
                     """Ask the user for input / a decision. Pauses the assignment."""
-                    from app.services.decision_ask import normalize_run_ask, run_question_text
+                    from app.services.decision_ask import (normalize_run_ask,
+                                                           run_question_text)
 
                     try:
                         ask = normalize_run_ask(question, context, options, recommendation, deadline, links)
@@ -6998,9 +6717,7 @@ async def execute_assignment_run(
             # --- Agent memory tools (built-in, when persistent memory enabled) ---
             if agent.memory_persistent_enabled:
                 from app.services.builtin_tools import (
-                    build_memory_search_tool,
-                    build_memory_store_tool,
-                )
+                    build_memory_search_tool, build_memory_store_tool)
 
                 mem_search_defs, mem_search_exec = build_memory_search_tool(
                     str(agent.id),
@@ -7019,9 +6736,7 @@ async def execute_assignment_run(
             # prompt names the template it wants, and the agent finds it by name.
             from app.services.builtin_tools import ensure_deck_tools
 
-            agent_builtin_tool_ids: list[str] = ensure_deck_tools(
-                list(agent.builtin_tool_ids or [])
-            )
+            agent_builtin_tool_ids: list[str] = ensure_deck_tools(list(agent.builtin_tool_ids or []))
             # A group wired function by function adds its sub-suite keys (``builtin_tool_wiring``).
             from app.services.builtin_tool_wiring import builtin_wiring_keys
 
@@ -7038,7 +6753,8 @@ async def execute_assignment_run(
             run_charts: list = []
 
             if not security_option("disable_code_interpreter") and "code_interpreter" in agent_builtin_tool_ids:
-                from app.services.builtin_tools import build_code_interpreter_tool
+                from app.services.builtin_tools import \
+                    build_code_interpreter_tool
 
                 ci_defs, ci_exec = build_code_interpreter_tool(
                     db=db,
@@ -7083,7 +6799,8 @@ async def execute_assignment_run(
             # persisted on the run, which is what a flow reads it from.
             # Behind "DEEP_INVESTIGATION", like the chat build.
             if "deep_investigation" in agent_builtin_tool_ids and is_feature_enabled("DEEP_INVESTIGATION"):
-                from app.services.builtin_tools import build_deep_investigation_tool
+                from app.services.builtin_tools import \
+                    build_deep_investigation_tool
 
                 di_defs, di_exec = build_deep_investigation_tool(
                     db,
@@ -7094,7 +6811,8 @@ async def execute_assignment_run(
                 composite.add_tools(di_defs, di_exec)
 
             if "browser" in agent_builtin_tool_ids:
-                from app.services.browser_profiles.agent_access import access_for_agent
+                from app.services.browser_profiles.agent_access import \
+                    access_for_agent
                 from app.services.builtin_tools import build_browser_tool
 
                 browser_key = f"{agent.id}:assignment:{run.id}"
@@ -7141,16 +6859,17 @@ async def execute_assignment_run(
                 composite.add_tools(cu_defs, cu_exec)
 
             if "stix_bundle_validator" in agent_builtin_tool_ids:
-                from app.services.builtin_tools import build_stix_bundle_validator_tool
-                from app.services.builtin_tools.stix import stix_validator_strict_refs
+                from app.services.builtin_tools import \
+                    build_stix_bundle_validator_tool
+                from app.services.builtin_tools.stix import \
+                    stix_validator_strict_refs
 
-                sv_defs, sv_exec = build_stix_bundle_validator_tool(
-                    strict_refs=stix_validator_strict_refs(agent)
-                )
+                sv_defs, sv_exec = build_stix_bundle_validator_tool(strict_refs=stix_validator_strict_refs(agent))
                 composite.add_tools(sv_defs, sv_exec)
 
             if "stix_extractor" in agent_builtin_tool_ids:
-                from app.services.builtin_tools import build_stix_extraction_tool
+                from app.services.builtin_tools import \
+                    build_stix_extraction_tool
 
                 sx_defs, sx_exec = build_stix_extraction_tool(
                     llm, wf_resolved_model, platform_names=_platform_names, attack_sources=_attack_sources
@@ -7161,9 +6880,7 @@ async def execute_assignment_run(
             # Mirrors agent_chat.py: the catalog in the system prompt tells the
             # model to call ``load_skill``, so the tool must exist whenever the
             # catalog does — it is never something the user has to enable.
-            if any(
-                not s.always_load or s.resource_paths for s in _resolved_skills
-            ):
+            if any(not s.always_load or s.resource_paths for s in _resolved_skills):
                 from app.services.builtin_tools import build_skill_tools
 
                 _skill_tools = build_skill_tools(
@@ -7189,10 +6906,8 @@ async def execute_assignment_run(
 
             # --- Work-item queue tools (built-in, opt-in) ---
             if "work_items" in agent_builtin_tool_ids:
-                from app.services.builtin_tools import (
-                    build_work_item_tools,
-                    load_work_item_peers,
-                )
+                from app.services.builtin_tools import (build_work_item_tools,
+                                                        load_work_item_peers)
                 from app.services.work_item import WorkItemOrigin
 
                 wi_peers = await load_work_item_peers(
@@ -7216,9 +6931,7 @@ async def execute_assignment_run(
                 composite.add_tools(wi_defs, wi_exec)
                 # An administrator's decision delegation offers its answer tool (#2878).
                 from app.services.builtin_tools.decision_delegate import (
-                    build_decision_delegate_tools,
-                    holds_delegation,
-                )
+                    build_decision_delegate_tools, holds_delegation)
 
                 if await holds_delegation(db, agent.id):
                     composite.add_tools(*build_decision_delegate_tools(str(agent.id)))
@@ -7240,7 +6953,8 @@ async def execute_assignment_run(
 
             # --- Organization profile (core, read-only: every agent, #8987) ---
             # Not on a run whose agent or assignment is explicitly off (#11533).
-            from app.services.builtin_tools import build_organization_context_tool
+            from app.services.builtin_tools import \
+                build_organization_context_tool
             from app.services.organization.injection import tools_enabled_for
 
             if tools_enabled_for(agent=agent, assignment=assignment):
@@ -7252,18 +6966,21 @@ async def execute_assignment_run(
 
             _ctem_ok = bool(run.user_id) and await _ctem_access.wires_ctem(run.user_id)
             # --- CTEM case tools (#11545): the CTEM remediation agents, XTM One only ---
-            from app.services.builtin_tools import build_ctem_case_tools, offers_ctem_case_tools
+            from app.services.builtin_tools import (build_ctem_case_tools,
+                                                    offers_ctem_case_tools)
 
             if _ctem_ok and offers_ctem_case_tools(agent.slug, is_builtin=agent.is_builtin):
                 composite.add_tools(*build_ctem_case_tools(user_id=str(run.user_id), agent_id=str(agent.id)))
             # --- CTEM signal tools (#826): the CTEM agents that see a trigger first ---
-            from app.services.builtin_tools import build_ctem_signal_tools, offers_ctem_signal_tools
+            from app.services.builtin_tools import (build_ctem_signal_tools,
+                                                    offers_ctem_signal_tools)
 
             if _ctem_ok and offers_ctem_signal_tools(agent.slug, is_builtin=agent.is_builtin):
                 composite.add_tools(*build_ctem_signal_tools(user_id=str(run.user_id)))
             # --- CTEM group (#1748): signal and case tools on any agent, the run user's rights ---
             # One call per tile (#5222): ctem (cases) and signals.
-            from app.services.builtin_tools import CTEM_GROUP, SIGNALS_GROUP, ctem_tools_for
+            from app.services.builtin_tools import (CTEM_GROUP, SIGNALS_GROUP,
+                                                    ctem_tools_for)
 
             for _tile in (SIGNALS_GROUP, CTEM_GROUP):
                 _ctem_group = (
@@ -7282,7 +6999,8 @@ async def execute_assignment_run(
             if _ctem_repair is not None:
                 composite.add_tools(*_ctem_repair)
             # --- Learned skill (#914): a built-in agent records durable lessons ---
-            from app.services.builtin_tools import build_learned_lesson_tool, offers_learned_lesson_tool
+            from app.services.builtin_tools import (build_learned_lesson_tool,
+                                                    offers_learned_lesson_tool)
 
             if await offers_learned_lesson_tool(is_builtin=agent.is_builtin, agent=agent):
                 composite.add_tools(
@@ -7299,7 +7017,9 @@ async def execute_assignment_run(
             _org_context_on = tools_enabled_for(agent=agent, assignment=assignment)
             if effective_user_id and (_org_context_on or "inventory" in agent_builtin_tool_ids):
                 from app.models.user import User as _OrgActingUser
-                from app.services.builtin_tools import build_company_context_write_tools, inventory_tile_tools_for
+                from app.services.builtin_tools import (
+                    build_company_context_write_tools,
+                    inventory_tile_tools_for)
 
                 _org_acting_admin = bool(getattr(await db.get(_OrgActingUser, effective_user_id), "is_admin", False))
                 if _org_context_on:
@@ -7322,7 +7042,8 @@ async def execute_assignment_run(
             # --- User and group administration (opt-in, administrators only, #250) ---
             if "user_admin" in agent_builtin_tool_ids and effective_user_id:
                 from app.models.user import User as _AdminActingUser
-                from app.services.builtin_tools import build_user_admin_tools, offers_user_admin
+                from app.services.builtin_tools import (build_user_admin_tools,
+                                                        offers_user_admin)
 
                 _ua_acting_admin = bool(getattr(await db.get(_AdminActingUser, effective_user_id), "is_admin", False))
                 if offers_user_admin(
@@ -7428,8 +7149,13 @@ async def execute_assignment_run(
 
             # --- Custom dashboards (built-in, opt-in): a scheduled run refreshes
             # its owner's dashboard in place, stamped with the run ---
-            if "custom_dashboards" in agent_builtin_tool_ids and _run_file_owner_id and is_feature_enabled("DASHBOARD_STUDIO"):
-                from app.services.builtin_tools import build_custom_dashboard_tools
+            if (
+                "custom_dashboards" in agent_builtin_tool_ids
+                and _run_file_owner_id
+                and is_feature_enabled("DASHBOARD_STUDIO")
+            ):
+                from app.services.builtin_tools import \
+                    build_custom_dashboard_tools
 
                 dash_defs, dash_exec = build_custom_dashboard_tools(
                     db, _run_file_owner_id, None, assignment_run_id=str(run.id)
@@ -7455,11 +7181,10 @@ async def execute_assignment_run(
             # Exact metadata filters over ``template_containers``; never touches
             # the vector store or a knowledge base.
             if "template_search" in agent_builtin_tool_ids:
-                from app.services.builtin_tools import build_template_search_tools
+                from app.services.builtin_tools import \
+                    build_template_search_tools
 
-                tpl_defs, tpl_exec = build_template_search_tools(
-                    db, _run_file_owner_id or ""
-                )
+                tpl_defs, tpl_exec = build_template_search_tools(db, _run_file_owner_id or "")
                 composite.add_tools(tpl_defs, tpl_exec)
 
             # --- Template authoring (built-in, opt-in) ---
@@ -7468,17 +7193,15 @@ async def execute_assignment_run(
             # collapses to the anonymous case and authors nothing — an unattended
             # run must not create containers nobody owns.
             if "template_authoring" in agent_builtin_tool_ids:
-                from app.services.builtin_tools import (
-                    build_template_authoring_tools,
-                )
+                from app.services.builtin_tools import \
+                    build_template_authoring_tools
 
-                tpl_write_defs, tpl_write_exec = build_template_authoring_tools(
-                    db, _run_file_owner_id or ""
-                )
+                tpl_write_defs, tpl_write_exec = build_template_authoring_tools(db, _run_file_owner_id or "")
                 composite.add_tools(tpl_write_defs, tpl_write_exec)
 
             if "document_vision" in agent_builtin_tool_ids:
-                from app.services.builtin_tools import build_document_vision_tools
+                from app.services.builtin_tools import \
+                    build_document_vision_tools
 
                 doc_defs, doc_exec = build_document_vision_tools(
                     db,
@@ -7492,7 +7215,8 @@ async def execute_assignment_run(
             await _add_run_trace_tools(composite, db, agent, agent_builtin_tool_ids, effective_user_id)
 
             if "fimi_analytics" in agent_builtin_tool_ids:
-                from app.services.builtin_tools import build_fimi_analytics_composite
+                from app.services.builtin_tools import \
+                    build_fimi_analytics_composite
 
                 _defs, _exec = build_fimi_analytics_composite()
                 composite.add_tools(_defs, _exec)
@@ -7512,25 +7236,20 @@ async def execute_assignment_run(
                 from app.services.builtin_tools import build_flow_builder_tool
 
                 if effective_user_id:
-                    fb_defs, fb_exec = build_flow_builder_tool(
-                        db, str(effective_user_id)
-                    )
+                    fb_defs, fb_exec = build_flow_builder_tool(db, str(effective_user_id))
                     composite.add_tools(fb_defs, fb_exec)
 
             if "agent_builder" in agent_builtin_tool_ids:
                 from app.models.user import User as _ActingUser
                 from app.services.builtin_tool_wiring import caller_may_run
                 from app.services.builtin_tools import (
-                    build_agent_builder_tool,
-                    build_evaluation_tools,
-                )
+                    build_agent_builder_tool, build_evaluation_tools)
 
                 # The run acts as ``effective_user_id``: an admin-only
                 # function of the platform group is wired for an
                 # administrator alone (Sam's decision 2).
                 _acting_is_admin = bool(
-                    effective_user_id
-                    and getattr(await db.get(_ActingUser, effective_user_id), "is_admin", False)
+                    effective_user_id and getattr(await db.get(_ActingUser, effective_user_id), "is_admin", False)
                 )
                 ab_defs, ab_exec = build_agent_builder_tool(
                     db,
@@ -7540,7 +7259,6 @@ async def execute_assignment_run(
                 )
                 ab_defs = [d for d in ab_defs if caller_may_run(d.name, is_admin=_acting_is_admin)]
                 composite.add_tools(ab_defs, ab_exec)
-
 
                 ev_defs, ev_exec = build_evaluation_tools(
                     db,
@@ -7552,7 +7270,8 @@ async def execute_assignment_run(
             # --- Platform insights: read as the run's acting user ---
             # An owner-less run has no account to read for and gets none.
             if "platform_insights" in agent_builtin_tool_ids and effective_user_id:
-                from app.services.builtin_tools import build_platform_insights_tools
+                from app.services.builtin_tools import \
+                    build_platform_insights_tools
 
                 pi_defs, pi_exec = build_platform_insights_tools(
                     str(effective_user_id),
@@ -7564,12 +7283,14 @@ async def execute_assignment_run(
 
             # --- Memory Steward (#8258): refused to anyone but Platform Health ---
             if "health_specialists" in agent_builtin_tool_ids:
-                from app.services.builtin_tools import build_memory_steward_tools
+                from app.services.builtin_tools import \
+                    build_memory_steward_tools
 
                 # The run's Platform Health cycle pays for the pass's model calls.
                 composite.add_tools(*build_memory_steward_tools(run_id=str(run.id)))
             # --- Platform Health (#8259): the run acts as its principal, user or not ---
-            from app.services.builtin_tools.health_quality import add_health_quality_tools
+            from app.services.builtin_tools.health_quality import \
+                add_health_quality_tools
 
             add_health_quality_tools(
                 composite,
@@ -7580,7 +7301,8 @@ async def execute_assignment_run(
                 run_id=str(run.id),
             )
             # --- Module Analyst (#101 S14a-2b-4): the investigated module's allow-listed reads ---
-            from app.services.builtin_tools.health_modules import add_module_read_tools
+            from app.services.builtin_tools.health_modules import \
+                add_module_read_tools
 
             try:
                 await add_module_read_tools(
@@ -7601,12 +7323,16 @@ async def execute_assignment_run(
             from app.services.builtin_tools.flow_lab import add_flow_lab_tools
 
             add_flow_lab_tools(
-                composite, str(effective_user_id) if effective_user_id else "", agent_builtin_tool_ids, agent_id=str(run.agent_id)
+                composite,
+                str(effective_user_id) if effective_user_id else "",
+                agent_builtin_tool_ids,
+                agent_id=str(run.agent_id),
             )
             # --- Platform Health orchestrator (#8261): read-only in a run, so a
             # cycle's own run never starts another cycle ---
             if "health_orchestrator" in agent_builtin_tool_ids:
-                from app.services.builtin_tools.health_orchestrator import build_health_orchestrator_tools
+                from app.services.builtin_tools.health_orchestrator import \
+                    build_health_orchestrator_tools
 
                 co_defs, co_exec = build_health_orchestrator_tools(
                     str(effective_user_id) if effective_user_id else None, allow_requests=False
@@ -7633,14 +7359,14 @@ async def execute_assignment_run(
             # --- Platform Health sandbox (#8255): a Platform Health run has no user of its
             # own; the tools apply their own rule (Platform Health or an admin).
             if "health_specialists" in agent_builtin_tool_ids:
-                from app.services.health.sandbox.tools import build_sandbox_tools
+                from app.services.health.sandbox.tools import \
+                    build_sandbox_tools
 
-                composite.add_tools(
-                    *build_sandbox_tools(db, str(effective_user_id) if effective_user_id else None)
-                )
+                composite.add_tools(*build_sandbox_tools(db, str(effective_user_id) if effective_user_id else None))
             # --- Platform Health evaluation (#8257): the same rule, the tools' own.
             if "health_specialists" in agent_builtin_tool_ids:
-                from app.services.health.evaluation_tools import build_health_evaluation_tools
+                from app.services.health.evaluation_tools import \
+                    build_health_evaluation_tools
 
                 composite.add_tools(
                     *build_health_evaluation_tools(
@@ -7648,12 +7374,11 @@ async def execute_assignment_run(
                     )
                 )
             if "health_specialists" in agent_builtin_tool_ids:
-                from app.services.builtin_tools.improvements import build_improvement_tools
+                from app.services.builtin_tools.improvements import \
+                    build_improvement_tools
 
                 composite.add_tools(
-                    *build_improvement_tools(
-                        db, str(effective_user_id) if effective_user_id else None, str(agent.id)
-                    )
+                    *build_improvement_tools(db, str(effective_user_id) if effective_user_id else None, str(agent.id))
                 )
 
             # --- Handover tools (type-aware: consult / transfer / delegate) ---
@@ -7684,10 +7409,8 @@ async def execute_assignment_run(
             if agent.handover_agent_ids:
                 try:
                     from app.api.v1.helpers import get_user_group_ids
-                    from app.services.fleets import (
-                        configured_handover_reach,
-                        handover_peer_clause,
-                    )
+                    from app.services.fleets import (configured_handover_reach,
+                                                     handover_peer_clause)
 
                     h_uuids = [_uuid.UUID(h) for h in agent.handover_agent_ids if h]
                     if h_uuids:
@@ -7699,7 +7422,8 @@ async def execute_assignment_run(
                         # rule kept: a peer the run's person may not open is
                         # still reached through the tool of its type.
                         _granted = await configured_handover_reach(db, agent.id, h_uuids) if run.user_id else set()
-                        from app.services.fleets import run_deprecated_handovers_notice
+                        from app.services.fleets import \
+                            run_deprecated_handovers_notice
 
                         # Best effort: never raises, so the handover tools stay.
                         deprecated_notice = await run_deprecated_handovers_notice(
@@ -7708,29 +7432,21 @@ async def execute_assignment_run(
                         _ho_query = (
                             select(Agent)
                             .where(Agent.id.in_(h_uuids), Agent.enabled.is_(True))
-                            .where(
-                                handover_peer_clause(run.user_id, _user_group_ids, _granted)
-                            )
+                            .where(handover_peer_clause(run.user_id, _user_group_ids, _granted))
                         )
-                        from app.services.fleet_runs import active_handover_target_clause
+                        from app.services.fleet_runs import \
+                            active_handover_target_clause
 
                         _ho_query = _ho_query.where(active_handover_target_clause())
                         _ho_result = await db.execute(_ho_query)
                         from app.services.builtin_tools import (
-                            consult_refusal,
-                            consulted_peer_handover,
-                            handover_cycle_error,
-                            handover_peer_tag,
-                            handover_peers_by_type,
-                            handover_tool_types,
-                            live_consult_target,
-                            reachable_handover_peers,
-                            resolve_handover_agent,
-                        )
+                            consult_refusal, consulted_peer_handover,
+                            handover_cycle_error, handover_peer_tag,
+                            handover_peers_by_type, handover_tool_types,
+                            live_consult_target, reachable_handover_peers,
+                            resolve_handover_agent)
 
-                        _handover_type_map: dict[str, str] = (
-                            agent.handover_types or {}
-                        )
+                        _handover_type_map: dict[str, str] = agent.handover_types or {}
                         _configured_handover_peers = list(_ho_result.scalars().all())
                         _handover_agents = reachable_handover_peers(
                             _configured_handover_peers,
@@ -7744,14 +7460,10 @@ async def execute_assignment_run(
                         )
 
                         if _handover_agents:
-                            from app.tools.base import (
-                                CallableToolExecutor,
-                                ToolDefinition,
-                            )
+                            from app.tools.base import (CallableToolExecutor,
+                                                        ToolDefinition)
 
-                            _handover_names: dict[str, str] = {
-                                str(ha.id): ha.name for ha in _handover_agents
-                            }
+                            _handover_names: dict[str, str] = {str(ha.id): ha.name for ha in _handover_agents}
                             _handover_names[str(agent.id)] = agent.name
 
                             _h_types = handover_tool_types(
@@ -7796,15 +7508,14 @@ async def execute_assignment_run(
                                             "Consultation failed: missing required question. "
                                             "Please include a specific question for the target agent."
                                         )
-                                    from app.services.output_format import parse_call_output_schema
+                                    from app.services.output_format import \
+                                        parse_call_output_schema
 
                                     _call_schema, _schema_error = parse_call_output_schema(output_schema)
                                     if _schema_error:
                                         return _schema_error
 
-                                    target = resolve_handover_agent(
-                                        agent_id, _peers_by_type["consult"]
-                                    )
+                                    target = resolve_handover_agent(agent_id, _peers_by_type["consult"])
                                     if not target:
                                         return consult_refusal(
                                             agent_id,
@@ -7812,7 +7523,8 @@ async def execute_assignment_run(
                                             _configured_handover_peers,
                                             offered=_offered_handover_types,
                                         )
-                                    from app.services.output_format import caller_output_format_refusal
+                                    from app.services.output_format import \
+                                        caller_output_format_refusal
 
                                     _format_refusal = caller_output_format_refusal(target, _call_schema)
                                     if _format_refusal:
@@ -7832,9 +7544,7 @@ async def execute_assignment_run(
                                     _nested_handover, _nested_types = consulted_peer_handover(1)
                                     async with _consult_sem, async_session() as consult_db:
                                         # The peer's row as it is now.
-                                        target = await live_consult_target(
-                                            consult_db, target
-                                        )
+                                        target = await live_consult_target(consult_db, target)
                                         # Read now: the failure path's rollback
                                         # expires the row.
                                         _target_id = str(target.id)
@@ -7853,9 +7563,7 @@ async def execute_assignment_run(
                                             ConsultWatchdog,
                                             consult_budget_cut_reason,
                                             durable_consult_after_cut,
-                                            rollout_cut_reason,
-                                            run_watched,
-                                        )
+                                            rollout_cut_reason, run_watched)
 
                                         _watchdog = ConsultWatchdog()
 
@@ -7865,48 +7573,47 @@ async def execute_assignment_run(
                                             _watchdog.observe(inner_event)
 
                                         try:
-                                            from app.services.agent_chat import (
-                                                run_agent_chat,
-                                            )
+                                            from app.services.agent_chat import \
+                                                run_agent_chat
 
                                             _consult_user, _consult_for_no_one = _delegated_turn_identity(
                                                 effective_user_id
                                             )
                                             consulted_text, _ = await run_watched(
                                                 run_agent_chat(
-                                                consult_db,
-                                                _consult_user,
-                                                target,
-                                                [],
-                                                question,
-                                                for_no_one=_consult_for_no_one,
-                                                allow_handover=_nested_handover,
-                                                allowed_handover_types=_nested_types,
-                                                session_output_schema=_call_schema,
-                                                session_output_schema_from_caller=True,
-                                                delegation_depth=1,
-                                                handover_context={
-                                                    "type": "consult",
-                                                    "source_agent": f'"{agent.name}" (id: {agent.id})',
-                                                    "original_question": question,
-                                                    "visited_agents": _visited_agents,
-                                                    # The run's boundaries:
-                                                    # the peer only narrows them.
-                                                    "element_scope": enforced_scope,
-                                                },
-                                                parent_run_id=str(run.id),
-                                                file_context=file_context,
-                                                # The run's draft context (#2688).
-                                                scope_headers=_run_scope_headers,
-                                                # The parent run was already
-                                                # metered — do not double-count
-                                                # the nested consult (OBS-3).
-                                                meter_quota=False,
-                                                # An emergency stop on the
-                                                # parent reaches the consulted
-                                                # agent's loop too.
-                                                cancel_event=cancel_event,
-                                                on_event=_watch_consult,
+                                                    consult_db,
+                                                    _consult_user,
+                                                    target,
+                                                    [],
+                                                    question,
+                                                    for_no_one=_consult_for_no_one,
+                                                    allow_handover=_nested_handover,
+                                                    allowed_handover_types=_nested_types,
+                                                    session_output_schema=_call_schema,
+                                                    session_output_schema_from_caller=True,
+                                                    delegation_depth=1,
+                                                    handover_context={
+                                                        "type": "consult",
+                                                        "source_agent": f'"{agent.name}" (id: {agent.id})',
+                                                        "original_question": question,
+                                                        "visited_agents": _visited_agents,
+                                                        # The run's boundaries:
+                                                        # the peer only narrows them.
+                                                        "element_scope": enforced_scope,
+                                                    },
+                                                    parent_run_id=str(run.id),
+                                                    file_context=file_context,
+                                                    # The run's draft context (#2688).
+                                                    scope_headers=_run_scope_headers,
+                                                    # The parent run was already
+                                                    # metered — do not double-count
+                                                    # the nested consult (OBS-3).
+                                                    meter_quota=False,
+                                                    # An emergency stop on the
+                                                    # parent reaches the consulted
+                                                    # agent's loop too.
+                                                    cancel_event=cancel_event,
+                                                    on_event=_watch_consult,
                                                 ),
                                                 _watchdog,
                                                 child_run_id=None,
@@ -7915,35 +7622,21 @@ async def execute_assignment_run(
                                                 # call times out (#4784).
                                                 budget_check=consult_budget_cut_reason,
                                             )
-                                            _elapsed = int(
-                                                (
-                                                    datetime.now(UTC) - _start_ts
-                                                ).total_seconds()
-                                                * 1000
-                                            )
+                                            _elapsed = int((datetime.now(UTC) - _start_ts).total_seconds() * 1000)
                                             try:
-                                                from app.services.delegation import (
-                                                    log_delegation,
-                                                )
+                                                from app.services.delegation import \
+                                                    log_delegation
 
                                                 await log_delegation(
                                                     consult_db,
                                                     delegation_type="consult",
-                                                    user_id=(
-                                                        str(run.user_id)
-                                                        if run.user_id
-                                                        else None
-                                                    ),
+                                                    user_id=(str(run.user_id) if run.user_id else None),
                                                     parent_agent_id=str(agent.id),
                                                     target_agent_id=str(target.id),
-                                                    description=question[
-                                                        :TRUNCATE_QUESTION
-                                                    ],
+                                                    description=question[:TRUNCATE_QUESTION],
                                                     status="completed",
                                                     result=(
-                                                        consulted_text[:TRUNCATE_RESULT]
-                                                        if consulted_text
-                                                        else None
+                                                        consulted_text[:TRUNCATE_RESULT] if consulted_text else None
                                                     ),
                                                     duration_ms=_elapsed,
                                                     metadata={
@@ -7967,12 +7660,7 @@ async def execute_assignment_run(
                                                 format_exception_message(e),
                                                 exc_info=not isinstance(e, ConsultStalledError),
                                             )
-                                            _elapsed = int(
-                                                (
-                                                    datetime.now(UTC) - _start_ts
-                                                ).total_seconds()
-                                                * 1000
-                                            )
+                                            _elapsed = int((datetime.now(UTC) - _start_ts).total_seconds() * 1000)
                                             if isinstance(e, ConsultStalledError):
                                                 # The turn the watchdog stopped
                                                 # may have left its session
@@ -7985,23 +7673,16 @@ async def execute_assignment_run(
                                                         format_exception_message(_rb_err),
                                                     )
                                             try:
-                                                from app.services.delegation import (
-                                                    log_delegation,
-                                                )
+                                                from app.services.delegation import \
+                                                    log_delegation
 
                                                 await log_delegation(
                                                     consult_db,
                                                     delegation_type="consult",
-                                                    user_id=(
-                                                        str(run.user_id)
-                                                        if run.user_id
-                                                        else None
-                                                    ),
+                                                    user_id=(str(run.user_id) if run.user_id else None),
                                                     parent_agent_id=str(agent.id),
                                                     target_agent_id=_target_id,
-                                                    description=question[
-                                                        :TRUNCATE_QUESTION
-                                                    ],
+                                                    description=question[:TRUNCATE_QUESTION],
                                                     status="failed",
                                                     error=str(e)[:TRUNCATE_ERROR],
                                                     duration_ms=_elapsed,
@@ -8041,15 +7722,14 @@ async def execute_assignment_run(
                                                         _dispatched_item[0] if _dispatched_item else None
                                                     ),
                                                     parent_run_id=str(run.id),
-                                                    cause=(
-                                                        e.cause if isinstance(e, ConsultBudgetCutError) else None
-                                                    ),
+                                                    cause=(e.cause if isinstance(e, ConsultBudgetCutError) else None),
                                                 )
                                                 if _durable:
                                                     return _durable
                                             return f"Consultation with {_target_name} failed: {e}"
 
-                                from app.services.output_format import CALL_OUTPUT_SCHEMA_PROPERTY
+                                from app.services.output_format import \
+                                    CALL_OUTPUT_SCHEMA_PROPERTY
 
                                 _ho_exec.register("consult_agent", _consult_agent)
                                 _ho_defs.append(
@@ -8085,13 +7765,9 @@ async def execute_assignment_run(
                             # ── Transfer tool ─────────────────────────
                             if _needs_transfer:
 
-                                async def _transfer_to_agent(
-                                    agent_id: str, message: str, reason: str = ""
-                                ) -> str:
+                                async def _transfer_to_agent(agent_id: str, message: str, reason: str = "") -> str:
                                     """Transfer remaining work to another agent; its response becomes the output."""
-                                    target = resolve_handover_agent(
-                                        agent_id, _peers_by_type["transfer"]
-                                    )
+                                    target = resolve_handover_agent(agent_id, _peers_by_type["transfer"])
                                     if not target:
                                         return f"Agent {agent_id} is not available for transfer."
                                     _cycle_msg = handover_cycle_error(
@@ -8104,9 +7780,8 @@ async def execute_assignment_run(
                                         return _cycle_msg
                                     _start_ts = datetime.now(UTC)
                                     try:
-                                        from app.services.agent_chat import (
-                                            run_agent_chat,
-                                        )
+                                        from app.services.agent_chat import \
+                                            run_agent_chat
 
                                         _transfer_user, _transfer_for_no_one = _delegated_turn_identity(
                                             effective_user_id
@@ -8138,25 +7813,15 @@ async def execute_assignment_run(
                                             meter_quota=False,
                                             cancel_event=cancel_event,
                                         )
-                                        _elapsed = int(
-                                            (
-                                                datetime.now(UTC) - _start_ts
-                                            ).total_seconds()
-                                            * 1000
-                                        )
+                                        _elapsed = int((datetime.now(UTC) - _start_ts).total_seconds() * 1000)
                                         try:
-                                            from app.services.delegation import (
-                                                log_delegation,
-                                            )
+                                            from app.services.delegation import \
+                                                log_delegation
 
                                             await log_delegation(
                                                 db,
                                                 delegation_type="transfer",
-                                                user_id=(
-                                                    str(run.user_id)
-                                                    if run.user_id
-                                                    else None
-                                                ),
+                                                user_id=(str(run.user_id) if run.user_id else None),
                                                 parent_agent_id=str(agent.id),
                                                 target_agent_id=str(target.id),
                                                 description=(
@@ -8166,9 +7831,7 @@ async def execute_assignment_run(
                                                 ),
                                                 status="completed",
                                                 result=(
-                                                    transferred_text[:TRUNCATE_RESULT]
-                                                    if transferred_text
-                                                    else None
+                                                    transferred_text[:TRUNCATE_RESULT] if transferred_text else None
                                                 ),
                                                 duration_ms=_elapsed,
                                                 metadata={
@@ -8193,9 +7856,7 @@ async def execute_assignment_run(
                                         )
                                         return f"Transfer to {target.name} failed: {e}"
 
-                                _ho_exec.register(
-                                    "transfer_to_agent", _transfer_to_agent
-                                )
+                                _ho_exec.register("transfer_to_agent", _transfer_to_agent)
                                 _ho_defs.append(
                                     ToolDefinition(
                                         name="transfer_to_agent",
@@ -8243,9 +7904,7 @@ async def execute_assignment_run(
                             ]
                             for _ha in _handover_agents:
                                 _tag = " [company]" if _ha.is_company_managed else ""
-                                _desc = (
-                                    _ha.description or _ha.persona or "No description"
-                                )
+                                _desc = _ha.description or _ha.persona or "No description"
                                 if len(_desc) > TRUNCATE_LABEL:
                                     _desc = _desc[:TRUNCATE_LABEL] + "..."
                                 _slug_part = f", slug: {_ha.slug}" if _ha.slug else ""
@@ -8272,13 +7931,10 @@ async def execute_assignment_run(
                             # block, and agent_chat preserves that contract
                             # via insert-before — a plain += here would leave
                             # the delegation text dangling after it.
-                            from app.services.prompt_guard import (
-                                insert_before_safety_anchor,
-                            )
+                            from app.services.prompt_guard import \
+                                insert_before_safety_anchor
 
-                            system_message = insert_before_safety_anchor(
-                                system_message, "\n".join(_ho_parts)
-                            )
+                            system_message = insert_before_safety_anchor(system_message, "\n".join(_ho_parts))
 
                             _handover_loaded = True
                             logger.info(
@@ -8303,9 +7959,7 @@ async def execute_assignment_run(
             # the inherited budget — so the spawn tools, the trace
             # metadata, the agentic loop, and the TimeoutError handler all
             # share one value.
-            effective_max_iterations = await resolve_run_max_iterations(
-                db, assignment, agent
-            )
+            effective_max_iterations = await resolve_run_max_iterations(db, assignment, agent)
             # Wait bounds for the ``wait`` primitive, resolved alongside
             # the iteration budget: an assignment that delegates work needs the
             # timer just as much as chat does, and the run's own timeout below
@@ -8334,20 +7988,12 @@ async def execute_assignment_run(
             # exhaust its iteration budget — mirrors agent_chat.py's dynamic
             # chat_loop_timeout formula.
             _ts = assignment.timeout_seconds
-            timeout = (
-                None
-                if (_ts is not None and _ts <= 0)
-                else (_ts or _UNSET_TIMEOUT_FALLBACK_SECONDS)
-            )
-            timeout = _apply_iteration_timeout_floor(
-                timeout, effective_max_iterations, run_id, _ts
-            )
+            timeout = None if (_ts is not None and _ts <= 0) else (_ts or _UNSET_TIMEOUT_FALLBACK_SECONDS)
+            timeout = _apply_iteration_timeout_floor(timeout, effective_max_iterations, run_id, _ts)
             # Per-tool cap for high-iteration runs: derived from the
             # FLOORED effective budget above — never the raw stored value —
             # so the cap and the ``asyncio.wait_for`` bound share one number.
-            assignment_tool_timeout = resolve_assignment_tool_timeout(
-                timeout, effective_max_iterations
-            )
+            assignment_tool_timeout = resolve_assignment_tool_timeout(timeout, effective_max_iterations)
 
             # ── Background-task tools (delegate peers + self-fan-out) ─────
             # Mirrors agent_chat.py: injected when any peer is delegate-typed
@@ -8365,15 +8011,10 @@ async def execute_assignment_run(
             # users FK, so an ownerless run could never actually spawn —
             # don't advertise a broken tool (nor a denied one).  Self-fan-out
             # needs both the platform and the agent to allow it.
-            from app.services.builtin_tools import (
-                owned_target_resolver,
-                self_fanout_enabled,
-            )
+            from app.services.builtin_tools import (owned_target_resolver,
+                                                    self_fanout_enabled)
 
-            _self_fanout_allowed = (
-                self_fanout_enabled(agent)
-                and "delegate" in _offered_handover_types
-            )
+            _self_fanout_allowed = self_fanout_enabled(agent) and "delegate" in _offered_handover_types
             # An agent holding the agent-builder tools may also delegate to the
             # agents its user owns.
             _owned_resolver = (
@@ -8386,9 +8027,7 @@ async def execute_assignment_run(
             ) and _delegation_user_id is not None:
                 try:
                     from app.services.builtin_tools import (
-                        build_sub_agent_tools,
-                        format_self_fanout_prompt,
-                    )
+                        build_sub_agent_tools, format_self_fanout_prompt)
 
                     _sa_result = build_sub_agent_tools(
                         db,
@@ -8418,11 +8057,7 @@ async def execute_assignment_run(
                         # helper would misread as "standalone 900 s default".
                         # The workers also get the run's resolved iteration
                         # cap, so their floor inputs match the parent's.
-                        task_timeout_seconds=(
-                            assignment.timeout_seconds
-                            if timeout is None
-                            else int(timeout)
-                        ),
+                        task_timeout_seconds=(assignment.timeout_seconds if timeout is None else int(timeout)),
                         task_max_iterations=effective_max_iterations,
                         # Every task carries the run's boundaries.
                         element_scope=enforced_scope,
@@ -8444,9 +8079,9 @@ async def execute_assignment_run(
                     # as the delegation block above.  When the agent has no
                     # peers this also supplies the ## Agent Delegation header.
                     if _self_fanout_allowed and _sa_result:
-                        from app.services.prompt_guard import (
-                            insert_before_safety_anchor as _insert_before_anchor,
-                        )
+                        from app.services.prompt_guard import \
+                            insert_before_safety_anchor as \
+                            _insert_before_anchor
 
                         system_message = _insert_before_anchor(
                             system_message,
@@ -8569,22 +8204,16 @@ async def execute_assignment_run(
                 # message, register this run's own generated files by
                 # reference, and rewrite the section from what is REALLY on
                 # the transcript being sent.
-                from app.tools.base import (
-                    inlined_user_message_file_ids,
-                    strip_file_section,
-                )
+                from app.tools.base import (inlined_user_message_file_ids,
+                                            strip_file_section)
 
-                _resumed_files = await load_run_generated_files(
-                    db, run, exclude_ids=set(trigger_file_ids)
-                )
+                _resumed_files = await load_run_generated_files(db, run, exclude_ids=set(trigger_file_ids))
                 if _resumed_files:
                     from app.llm.base import FileRef
 
                     for fa in _resumed_files:
                         file_context.add(FileRef.from_attachment(fa))
-                _first_user = next(
-                    (m for m in restored if m.role == "user"), None
-                )
+                _first_user = next((m for m in restored if m.role == "user"), None)
                 if _first_user is not None:
                     _first_user.files = trigger_file_refs or None
                     _first_user.content = strip_file_section(_first_user.content or "")
@@ -8697,7 +8326,8 @@ async def execute_assignment_run(
                 )
                 # fleet_id, and caller / target fleet ids on a delegated run
                 # whose parent's home fleet is another one.
-                from app.services.fleet_runs import parent_run_agent_id, run_fleet_trace_metadata
+                from app.services.fleet_runs import (parent_run_agent_id,
+                                                     run_fleet_trace_metadata)
 
                 enrich_trace_metadata(
                     wf_trace_ctx,
@@ -8741,9 +8371,7 @@ async def execute_assignment_run(
                 _lost = assignment_run_resume.deadline_lost_to_restarts_message(run.trigger_context, deadline_at)
                 if _lost:
                     raise DeadlineLostToRestartsError(_lost)
-                raise DeadlineCutTimeoutError(
-                    deadline_spent_message("Assignment run", deadline_at)
-                )
+                raise DeadlineCutTimeoutError(deadline_spent_message("Assignment run", deadline_at))
             # Where a resumed attempt's wall time goes before its loop (#3378):
             # replay, tool setup, lock waits. Measured, logged and traced.
             if _resuming:
@@ -8770,8 +8398,7 @@ async def execute_assignment_run(
                 if _builtin_allowed:
                     from app.services.builtin_tools.filtering import (
                         builtin_tools_outside_scope,
-                        describe_outside_builtin_scope,
-                    )
+                        describe_outside_builtin_scope)
 
                     # Named, never hidden: load_tools and a call say the
                     # function exists outside the allowlist (#12192).
@@ -8788,11 +8415,13 @@ async def execute_assignment_run(
                     narrowing a refresh inside the turn replays (#1874)."""
                     narrowed = tools
                     if _builtin_allowed:
-                        from app.services.builtin_tools import filter_builtin_tools
+                        from app.services.builtin_tools import \
+                            filter_builtin_tools
 
                         narrowed = filter_builtin_tools(narrowed, _builtin_allowed)
                     if _deny_list:
-                        from app.services.builtin_tools import apply_tool_deny_list
+                        from app.services.builtin_tools import \
+                            apply_tool_deny_list
 
                         narrowed = apply_tool_deny_list(narrowed, _deny_list)
                     return narrowed
@@ -8831,9 +8460,7 @@ async def execute_assignment_run(
                 from app.tools.approval import is_approval as _is_approval
 
                 _approved_ids = {
-                    cid
-                    for cid, d in (_resume_decisions or {}).items()
-                    if _is_approval((d or {}).get("decision"))
+                    cid for cid, d in (_resume_decisions or {}).items() if _is_approval((d or {}).get("decision"))
                 }
 
                 # The shape each approved call was shown as, so the bypass
@@ -8854,11 +8481,8 @@ async def execute_assignment_run(
                 # ungated gate, and where an administrator turned approvals
                 # off for the platform, nothing pauses.
                 from app.services.hitl_whitelist import (
-                    make_always_ask_gate,
-                    make_recording_gate,
-                    make_ungated_gate,
-                    resolve_platform_kill_switch,
-                )
+                    make_always_ask_gate, make_recording_gate,
+                    make_ungated_gate, resolve_platform_kill_switch)
                 from app.tools.approval import OUTCOME_APPROVALS_DISABLED
 
                 _always_ask = partial(
@@ -8878,9 +8502,7 @@ async def execute_assignment_run(
                     # truthful audit outcome (FR-020) naming why it ran
                     # unattended.
                     from app.services.hitl_whitelist import (
-                        make_recording_gate,
-                        resolve_gate_suppression,
-                    )
+                        make_recording_gate, resolve_gate_suppression)
 
                     _suppressed_outcome = await resolve_gate_suppression(
                         db,
@@ -8891,26 +8513,18 @@ async def execute_assignment_run(
                     _suppressed_outcome = await resolve_platform_kill_switch(db)
 
                 if _suppressed_outcome == OUTCOME_APPROVALS_DISABLED:
-                    composite.set_approval_gate(
-                        make_recording_gate(_suppressed_outcome, _gate_outcomes)
-                    )
+                    composite.set_approval_gate(make_recording_gate(_suppressed_outcome, _gate_outcomes))
                 elif _gate_on and _suppressed_outcome:
-                    composite.set_approval_gate(
-                        _always_ask(make_recording_gate(_suppressed_outcome, _gate_outcomes))
-                    )
+                    composite.set_approval_gate(_always_ask(make_recording_gate(_suppressed_outcome, _gate_outcomes)))
                 elif not _gate_on:
                     composite.set_approval_gate(make_ungated_gate())
                 else:
                     from app.services.hitl_whitelist import (
-                        WhitelistUnavailableError,
-                        gate_reach,
-                        resolve_vetoed,
-                        resolve_whitelist,
-                    )
+                        WhitelistUnavailableError, gate_reach, resolve_vetoed,
+                        resolve_whitelist)
                     from app.services.tool_approval_service import (
                         ApprovalPreferencesUnavailableError,
-                        list_active_exceptions,
-                    )
+                        list_active_exceptions)
                     from app.tools.approval import evaluate_gate, fingerprint
 
                     _reach: dict[str, set[str]] = {}
@@ -8919,8 +8533,7 @@ async def execute_assignment_run(
                         _run_vetoed = await resolve_vetoed(db)
                     except WhitelistUnavailableError:
                         logger.error(
-                            "HITL whitelist unavailable for run %s — gating all "
-                            "tool calls",
+                            "HITL whitelist unavailable for run %s — gating all tool calls",
                             run.id,
                         )
                         _run_whitelist = frozenset()
@@ -8938,8 +8551,7 @@ async def execute_assignment_run(
                         )
                     except ApprovalPreferencesUnavailableError:
                         logger.error(
-                            "Standing approvals unavailable for run %s — gating "
-                            "all tool calls",
+                            "Standing approvals unavailable for run %s — gating all tool calls",
                             run.id,
                         )
                         _run_exceptions = {}
@@ -8953,7 +8565,8 @@ async def execute_assignment_run(
                     # integration toggle while never reading the platform policy.
                     # It fails closed internally: an unreadable toggle keeps the
                     # source gating.
-                    from app.services.hitl_whitelist import resolve_exempt_sources
+                    from app.services.hitl_whitelist import \
+                        resolve_exempt_sources
 
                     _exempt_sources = await resolve_exempt_sources(db)
 
@@ -8965,24 +8578,18 @@ async def execute_assignment_run(
                     # pause handler drains it.
                     def _approval_gate(call) -> None:
                         _defn = composite.get_tool_definition(call.name)
-                        _live_fp = fingerprint(
-                            _defn.input_schema if _defn else None
-                        )
+                        _live_fp = fingerprint(_defn.input_schema if _defn else None)
 
                         if call.id in _approved_ids:
                             _shown = _approved_shapes.get(call.id)
                             if _shown is None or _shown == _live_fp:
                                 return
-                            from app.tools.approval import (
-                                OUTCOME_PAUSED_TOOL_CHANGED,
-                            )
+                            from app.tools.approval import \
+                                OUTCOME_PAUSED_TOOL_CHANGED
 
                             _gate_outcomes[call.id] = OUTCOME_PAUSED_TOOL_CHANGED
                             raise HumanInputRequestedError(
-                                question=(
-                                    f"Approval required to run {call.name}: it "
-                                    "changed since you were asked"
-                                ),
+                                question=(f"Approval required to run {call.name}: it changed since you were asked"),
                                 tool_call_id=call.id,
                                 conversation=[],
                             )
@@ -9033,7 +8640,8 @@ async def execute_assignment_run(
                     and _fleet_enforced
                     and _suppressed_outcome != OUTCOME_APPROVALS_DISABLED
                 ):
-                    from app.services.fleet_autonomy import gated_tool_rules, make_fleet_autonomy_gate
+                    from app.services.fleet_autonomy import (
+                        gated_tool_rules, make_fleet_autonomy_gate)
 
                     _fleet_rules = gated_tool_rules(*_fleet_autonomy)
                     if _fleet_rules:
@@ -9054,11 +8662,7 @@ async def execute_assignment_run(
                     # bypassed. Same contract both chat paths carry — an
                     # approval is not a licence to run a tool this assignment no
                     # longer offers.
-                    _resume_executor = (
-                        ScopedToolExecutor(composite, effective_tools)
-                        if effective_tools
-                        else None
-                    )
+                    _resume_executor = ScopedToolExecutor(composite, effective_tools) if effective_tools else None
                     _resume_verdicts = _resume_decisions
                     if not effective_tools:
                         _resume_verdicts = {
@@ -9108,7 +8712,8 @@ async def execute_assignment_run(
                 # the same server-only predicate as its quota exemption.
                 _loop_llm = llm
                 if _module_analyst_exempt:
-                    from app.services.health.module_analyst_ceiling import ModuleAnalystCeilingLLM
+                    from app.services.health.module_analyst_ceiling import \
+                        ModuleAnalystCeilingLLM
 
                     _loop_llm = ModuleAnalystCeilingLLM(llm, model=wf_resolved_model)
                 loop_kwargs: dict = dict(
@@ -9118,11 +8723,7 @@ async def execute_assignment_run(
                     executor=(
                         None
                         if assignment.dry_run
-                        else (
-                            ScopedToolExecutor(composite, effective_tools)
-                            if effective_tools
-                            else None
-                        )
+                        else (ScopedToolExecutor(composite, effective_tools) if effective_tools else None)
                     ),
                     max_iterations=effective_max_iterations,
                     model=wf_resolved_model,
@@ -9182,9 +8783,7 @@ async def execute_assignment_run(
                     )
                 # Tool groups the assignment declares are on the wire from the
                 # first request, so the cached prompt prefix holds all run.
-                _preload_groups = assignment_dispatch.preload_tool_groups(
-                    assignment.trigger_config
-                )
+                _preload_groups = assignment_dispatch.preload_tool_groups(assignment.trigger_config)
                 # A filled Search engine slot of the member's role too (#4699).
                 from app.services.fleet_runs import member_slot_preload_groups
 
@@ -9267,7 +8866,8 @@ async def execute_assignment_run(
 
                 # Build native structured output config when agent has a JSON schema
                 if agent.output_format == "json" and agent.output_schema:
-                    from app.services.agent_chat import _build_native_structured_output
+                    from app.services.agent_chat import \
+                        _build_native_structured_output
 
                     _so = _build_native_structured_output(llm, agent.output_schema)
                     if _so:
@@ -9300,13 +8900,12 @@ async def execute_assignment_run(
                 # A message of the same conversation and sender arriving while
                 # this chat turn runs is injected as a user steer.
                 from app.services import chat_turn_steering
-                from app.services.health.sandbox.turns import agent_turn_session, turn_binding
+                from app.services.health.sandbox.turns import (
+                    agent_turn_session, turn_binding)
 
                 # The loop runs here, not through ``run_agent_chat``: a Platform Health
                 # run binds its dry-run session itself (#8255).
-                _turn_session = await agent_turn_session(
-                    db, str(run.user_id) if run.user_id else "anonymous", agent
-                )
+                _turn_session = await agent_turn_session(db, str(run.user_id) if run.user_id else "anonymous", agent)
                 # A note another writer adds to the work item this run holds
                 # reaches the loop the same way (work_item_note_steering).
                 from app.services import work_item_note_steering
@@ -9327,9 +8926,7 @@ async def execute_assignment_run(
                     elif _note_steering is not None:
                         loop_kwargs["steering_queue"] = _note_steering
                     with (
-                        collect_stale_references(
-                            str(i) for i in effective_bindings.values() if i
-                        ) as _stale_refs,
+                        collect_stale_references(str(i) for i in effective_bindings.values() if i) as _stale_refs,
                         assignment_dispatch.dispatch_scope(assignment.id),
                         # The run's frictions (tool errors...) are recorded
                         # under it with no model call (services/frictions.py).
@@ -9381,9 +8978,7 @@ async def execute_assignment_run(
                 # applying again, resurrecting consent that should have lapsed.
                 if _stale_approvals and effective_user_id:
                     from app.services.tool_approval_service import (
-                        REASON_TOOL_CHANGED,
-                        invalidate_stale_approvals,
-                    )
+                        REASON_TOOL_CHANGED, invalidate_stale_approvals)
 
                     try:
                         await invalidate_stale_approvals(
@@ -9396,9 +8991,7 @@ async def execute_assignment_run(
                         # Never let bookkeeping cost the pause itself: the run
                         # must still be persisted as awaiting_human, and the
                         # stale row is safe (it re-prompts either way).
-                        logger.exception(
-                            "Failed to revoke stale approvals for run %s", run.id
-                        )
+                        logger.exception("Failed to revoke stale approvals for run %s", run.id)
 
                 # --- Assignment paused for human input ---
                 run.status = "awaiting_human"
@@ -9466,9 +9059,7 @@ async def execute_assignment_run(
                 if run.pending_approvals:
                     try:
                         from app.services.assignment_helpers import (
-                            is_interactive_run,
-                            publish_action_proposal,
-                        )
+                            is_interactive_run, publish_action_proposal)
 
                         await publish_action_proposal(
                             str(run.user_id),
@@ -9479,9 +9070,7 @@ async def execute_assignment_run(
                             is_autonomous=not is_interactive_run(run),
                         )
                     except Exception:
-                        logger.exception(
-                            "action_proposal publish failed for run %s", run.id
-                        )
+                        logger.exception("action_proposal publish failed for run %s", run.id)
 
                 try:
                     from app.services.notify import deliver_notification
@@ -9540,9 +9129,7 @@ async def execute_assignment_run(
                 return
             if _terminal_stop and _terminal_stop not in {"end_turn", "tool_use"}:
                 with contextlib.suppress(Exception):
-                    enrich_trace_metadata(
-                        wf_trace_ctx, {"agent_stop_reason": _terminal_stop}
-                    )
+                    enrich_trace_metadata(wf_trace_ctx, {"agent_stop_reason": _terminal_stop})
             from app.tools.agent_loop import deadline_stop_without_output
 
             if deadline_stop_without_output(loop_result):
@@ -9566,12 +9153,8 @@ async def execute_assignment_run(
             # run uses as missing in separate runs: the configuration is
             # broken, so the run fails - keeping what the agent produced.
             if _stale_refs is not None and _stale_refs.references:
-                run.result_summary = select_best_result_summary(
-                    loop_result.content, messages
-                )
-                run.result_summary = await _shown_result_summary(
-                    db, run, effective_bindings, guard=False
-                )
+                run.result_summary = select_best_result_summary(loop_result.content, messages)
+                run.result_summary = await _shown_result_summary(db, run, effective_bindings, guard=False)
                 await _link_run_output_files(db, run, file_context, trigger_file_ids)
                 _finished_loop = loop_result
                 raise await _stale_reference_error(db, _stale_refs)
@@ -9607,14 +9190,10 @@ async def execute_assignment_run(
             # message references content the user never sees in the Result
             # card or notification. ``select_best_result_summary`` walks
             # the full conversation and preserves the deliverable.
-            run.result_summary = select_best_result_summary(
-                loop_result.content, messages
-            )
+            run.result_summary = select_best_result_summary(loop_result.content, messages)
             if integration_notice and agent.output_format != "json":
                 run.result_summary = (
-                    f"{run.result_summary}\n\n{integration_notice}"
-                    if run.result_summary
-                    else integration_notice
+                    f"{run.result_summary}\n\n{integration_notice}" if run.result_summary else integration_notice
                 )
             if deprecated_notice and agent.output_format != "json":
                 run.result_summary = (
@@ -9633,7 +9212,8 @@ async def execute_assignment_run(
             # status line (run list, get_run, CTEM cards) instead of passing
             # for a plain success; a limit stop keeps its own reason (#1589).
             if run.stop_reason is None and auth_guard.unreadable():
-                from app.services.integration_auth_guard import UNREADABLE_STOP_REASON
+                from app.services.integration_auth_guard import \
+                    UNREADABLE_STOP_REASON
 
                 run.stop_reason = UNREADABLE_STOP_REASON
 
@@ -9682,7 +9262,8 @@ async def execute_assignment_run(
                 and loop_result.content
                 and not answer_cut_by_budget(loop_result)
             ):
-                from app.services.structured_output import deliver_run_json_answer
+                from app.services.structured_output import \
+                    deliver_run_json_answer
 
                 _reprompt_usage: list[tuple[dict[str, Any], str | None]] = []
                 _schema_reprompt = None
@@ -9707,7 +9288,8 @@ async def execute_assignment_run(
                 if _run_json.corrective is not None:
                     # The corrective call is made aside from the loop: its
                     # outcome goes on the run's trace (#4755).
-                    from app.services.langfuse_tracing import enrich_trace_metadata as _enrich_trace
+                    from app.services.langfuse_tracing import \
+                        enrich_trace_metadata as _enrich_trace
 
                     _enrich_trace(wf_trace_ctx, {"json_corrective": dict(_run_json.corrective)})
                 if _run_json.stop_reason and run.stop_reason is None:
@@ -9719,7 +9301,8 @@ async def execute_assignment_run(
                     run.result_summary = _repaired_json
                     # A case link the schema marks is built from the run's own case
                     # reads, never taken from the model (#3784).
-                    from app.services.builtin_tools.ctem_cases import ground_case_links
+                    from app.services.builtin_tools.ctem_cases import \
+                        ground_case_links
 
                     run.result_summary = ground_case_links(run.result_summary, agent.output_schema, messages)
 
@@ -9742,7 +9325,8 @@ async def execute_assignment_run(
             # key of its JSON object, where its readers look, instead of the
             # prose notice that would break the payload (#1589).
             if agent.output_format == "json" and run.integration_auth_failures:
-                from app.services.integration_auth_guard import with_coverage_key
+                from app.services.integration_auth_guard import \
+                    with_coverage_key
 
                 _with_coverage = with_coverage_key(run.result_summary, auth_guard.coverage_record())
                 if _with_coverage is not None:
@@ -9752,11 +9336,14 @@ async def execute_assignment_run(
             # The declaration is resolved (assignment, agent, legacy
             # ``x-xtm-roi`` of a JSON-output agent, home fleet); ``per_run``
             # counts any output format. Best effort, own savepoint.
-            from app.services.roi_records import record_run_units as _record_roi
-            from app.services.roi_records import resolve_declaration as _resolve_roi
+            from app.services.roi_records import \
+                record_run_units as _record_roi
+            from app.services.roi_records import \
+                resolve_declaration as _resolve_roi
 
             try:
-                from app.services.fleet_runs import home_fleet_defaults as _home_fleet
+                from app.services.fleet_runs import \
+                    home_fleet_defaults as _home_fleet
 
                 _roi_fleet_id = (await _home_fleet(db, agent.id)).fleet_id
                 # A savepoint: a failed read never poisons the run's transaction.
@@ -9773,9 +9360,7 @@ async def execute_assignment_run(
                         fleet_id=_roi_fleet_id,
                     )
             except Exception as _roi_exc:  # accounting never fails a run
-                logger.warning(
-                    "ROI declaration of run %s unreadable: %s", run.id, format_exception_message(_roi_exc)
-                )
+                logger.warning("ROI declaration of run %s unreadable: %s", run.id, format_exception_message(_roi_exc))
                 _roi_declaration = None
             if _roi_declaration is not None:
                 await _record_roi(db, run=run, fleet_id=_roi_fleet_id, declaration=_roi_declaration)
@@ -9790,16 +9375,14 @@ async def execute_assignment_run(
             # Best-effort: a parse/persist failure must never fail the run.
             if "work_items" in agent_builtin_tool_ids and run.result_summary:
                 try:
-                    from app.services.action_register import (
-                        materialize_action_register,
-                    )
-                    from app.services.company_managed_writes import agent_writer
+                    from app.services.action_register import \
+                        materialize_action_register
+                    from app.services.company_managed_writes import \
+                        agent_writer
 
                     await materialize_action_register(
                         text=run.result_summary,
-                        user_id=(
-                            str(effective_user_id) if effective_user_id else None
-                        ),
+                        user_id=(str(effective_user_id) if effective_user_id else None),
                         is_company_managed=run.is_company_managed,
                         correlation_prefix=f"actionreg:{run.id}",
                         created_by_agent_id=str(agent.id),
@@ -9831,10 +9414,8 @@ async def execute_assignment_run(
             _dispatched = _inbox_dispatched_work_item(run)
             if _dispatched is not None:
                 from app.services.company_managed_writes import agent_writer
-                from app.services.work_item import (
-                    release_work_item_claim,
-                    settle_inbox_work_item,
-                )
+                from app.services.work_item import (release_work_item_claim,
+                                                    settle_inbox_work_item)
 
                 # Visibility from the item's OWN owning user, not run.user_id: a
                 # configured ``run_as_user_id`` can differ from the item owner
@@ -9843,17 +9424,13 @@ async def execute_assignment_run(
                 # The run's agent settles the item: a company-managed one
                 # settles a company-managed item, a personal one only reads it.
                 # It claimed the item, so the creator's narrowing admits it.
-                _wi_writer = agent_writer(
-                    is_company_managed=agent.is_company_managed, agent_id=agent.id
-                )
+                _wi_writer = agent_writer(is_company_managed=agent.is_company_managed, agent_id=agent.id)
                 # The run's end completes the item only for a run that could
                 # not complete it itself and ended cleanly: a run offered
                 # ``complete_work_item`` that did not call it, or a run wound
                 # down by a failure brake, the iteration backstop or the
                 # budget, puts it back in the queue.
-                _release_reason = _inbox_release_reason(
-                    loop_result, messages, effective_tools
-                )
+                _release_reason = _inbox_release_reason(loop_result, messages, effective_tools)
                 # The run's own work-item tools could not reach the item (they
                 # act with ``_run_file_owner_id``, the dispatcher selected
                 # through the assignment owner's tier): every run would answer
@@ -9862,7 +9439,8 @@ async def execute_assignment_run(
                 _unreachable = False
                 if "work_items" in agent_builtin_tool_ids:
                     try:
-                        from app.services.work_item import reachable_by_run_tools
+                        from app.services.work_item import \
+                            reachable_by_run_tools
 
                         _unreachable = not await reachable_by_run_tools(
                             str(_wi_id), user_id=_run_file_owner_id or None, writer=_wi_writer
@@ -9876,7 +9454,8 @@ async def execute_assignment_run(
                         )
                 if _unreachable:
                     try:
-                        from app.services.work_item import park_unreachable_work_item
+                        from app.services.work_item import \
+                            park_unreachable_work_item
 
                         if await park_unreachable_work_item(
                             str(_wi_id),
@@ -9898,9 +9477,7 @@ async def execute_assignment_run(
                     _completed = await settle_inbox_work_item(
                         str(_wi_id),
                         user_id=_wi_user,
-                        result=(run.result_summary or "Completed by inbox run.")[
-                            :4000
-                        ],
+                        result=(run.result_summary or "Completed by inbox run.")[:4000],
                         writer=_wi_writer,
                         # A second dispatch never settles the holder's item.
                         run_id=run.id,
@@ -9942,7 +9519,8 @@ async def execute_assignment_run(
                         # reaper would reopen it and the inbox dispatch it
                         # again, a metered run per pass (#11900). Parked.
                         try:
-                            from app.services.work_item import park_unreachable_work_item
+                            from app.services.work_item import \
+                                park_unreachable_work_item
 
                             await park_unreachable_work_item(
                                 str(_wi_id),
@@ -9979,9 +9557,7 @@ async def execute_assignment_run(
 
                 await track_tool_usage(db, messages, composite)
             except Exception as _track_err:
-                logger.warning(
-                    "Tool usage tracking failed: %s", format_exception_message(_track_err), exc_info=True
-                )
+                logger.warning("Tool usage tracking failed: %s", format_exception_message(_track_err), exc_info=True)
 
             # Delegation is the model's choice: no configuration requires an
             # assignment run to call a handover tool (a mandatory transfer is
@@ -9991,9 +9567,7 @@ async def execute_assignment_run(
                 "consult_agent",
                 "transfer_to_agent",
             }
-            if _handover_loaded and not any(
-                a["tool"] in _handover_tool_names for a in actions
-            ):
+            if _handover_loaded and not any(a["tool"] in _handover_tool_names for a in actions):
                 logger.debug(
                     "Assignment run %s completed without delegating: %d handover "
                     "agent(s) were available and no handover tool was called",
@@ -10079,9 +9653,7 @@ async def execute_assignment_run(
                     if _user_id and _user_enabled:
                         try:
                             from app.services.user_memory import (
-                                consolidate_user_memory,
-                                store_user_memory,
-                            )
+                                consolidate_user_memory, store_user_memory)
 
                             u_counter = await store_user_memory(
                                 _user_id,
@@ -10092,18 +9664,13 @@ async def execute_assignment_run(
                             )
                             if u_counter >= 6:
                                 _user_consolidate_task = asyncio.create_task(
-                                    consolidate_user_memory(
-                                        _user_id, _llm, model=_model
-                                    )
+                                    consolidate_user_memory(_user_id, _llm, model=_model)
                                 )
                                 _background_tasks.add(_user_consolidate_task)
-                                _user_consolidate_task.add_done_callback(
-                                    _background_tasks.discard
-                                )
+                                _user_consolidate_task.add_done_callback(_background_tasks.discard)
                         except Exception as mem_err:
                             logger.warning(
-                                "Failed to store user memory "
-                                "(user=%s, agent=%s): %s",
+                                "Failed to store user memory (user=%s, agent=%s): %s",
                                 _user_id,
                                 _agent_name,
                                 format_exception_message(mem_err),
@@ -10188,21 +9755,15 @@ async def execute_assignment_run(
                         # Recorded for measurement only — it changes no outcome
                         # today.
                         model_call_returned=(
-                            getattr(_llm, "last_usage", None) is not None
-                            if _llm is not None
-                            else None
+                            getattr(_llm, "last_usage", None) is not None if _llm is not None else None
                         ),
                     ),
                 )
             )
-            is_overflow = _failure.cause is FailureCause.CONTEXT_OVERFLOW and isinstance(
-                e, ContextOverflowError
-            )
+            is_overflow = _failure.cause is FailureCause.CONTEXT_OVERFLOW and isinstance(e, ContextOverflowError)
             is_too_large = _failure.cause is FailureCause.REQUEST_TOO_LARGE
             if is_overflow:
-                logger.warning(
-                    "Assignment run %s hit context overflow: %s", run_id, format_exception_message(e)
-                )
+                logger.warning("Assignment run %s hit context overflow: %s", run_id, format_exception_message(e))
                 if e.is_tool_dominated:
                     error_msg = (
                         f"Tool overflow: the agent's tools (~{e.tool_tokens:,} tokens) "
@@ -10240,9 +9801,7 @@ async def execute_assignment_run(
                 error_msg = str(e)
                 _stale_failure = e
             else:
-                logger.error(
-                    "Assignment run %s failed: %s", run_id, format_exception_message(e), exc_info=True
-                )
+                logger.error("Assignment run %s failed: %s", run_id, format_exception_message(e), exc_info=True)
                 error_msg = str(e)
 
             # ── Agent failure quota pool (env-only) ──────────────────────
@@ -10274,9 +9833,7 @@ async def execute_assignment_run(
             # after a lost lease, or the dead-letter, credits it at most once.
             _refund_outcome: str | None = None
             _charged = bool(_quota_trace_meta.get("quota_actions_consumed"))
-            _owns_charge = _charged and await release_charge_record(
-                db, run, charge_id=charge_id
-            )
+            _owns_charge = _charged and await release_charge_record(db, run, charge_id=charge_id)
             if _charged and not _owns_charge:
                 # Credited by what replaced this attempt, or left on the row
                 # for the engine to credit.
@@ -10291,8 +9848,7 @@ async def execute_assignment_run(
                 from app.services.quota import (
                     REFUND_OUTCOME_POOL_EXHAUSTED,
                     refund_agentic_usage_for_failure,
-                    refund_agentic_usage_for_provider_outage,
-                )
+                    refund_agentic_usage_for_provider_outage)
 
                 # A run that never reached a model is credited back FREE — the
                 # platform failed to deliver, so rationing it against the
@@ -10342,15 +9898,11 @@ async def execute_assignment_run(
                 # "pool_exhausted" remains the fallback for a report that never
                 # arrived (the helper returned False without naming a reason).
                 if _refunded:
-                    _refund_outcome = (
-                        "credited_free" if _free_credit else "credited_from_pool"
-                    )
+                    _refund_outcome = "credited_free" if _free_credit else "credited_from_pool"
                 elif _free_credit:
                     _refund_outcome = "refund_unavailable"
                 else:
-                    _refund_outcome = (
-                        _pool_report.get("outcome") or REFUND_OUTCOME_POOL_EXHAUSTED
-                    )
+                    _refund_outcome = _pool_report.get("outcome") or REFUND_OUTCOME_POOL_EXHAUSTED
                 _quota_trace_meta = {
                     **_quota_trace_meta,
                     "quota_refund_outcome": _refund_outcome,
@@ -10360,9 +9912,7 @@ async def execute_assignment_run(
                     # the trace must say so rather than keep asserting it.
                     _quota_trace_meta["quota_actions_consumed"] = 0
                     _quota_trace_meta["quota_reason"] = (
-                        "credited_back_free"
-                        if _free_credit
-                        else "credited_back_from_pool"
+                        "credited_back_free" if _free_credit else "credited_back_from_pool"
                     )
                 with contextlib.suppress(Exception):
                     enrich_trace_metadata(wf_trace_ctx, _quota_trace_meta)
@@ -10379,9 +9929,7 @@ async def execute_assignment_run(
                 )
             # This attempt's charge is settled above whatever the run became;
             # its ending is not written over another one.
-            if not own_ending and (
-                _elsewhere := await _ended_elsewhere(db, run, place=attempt_place)
-            ):
+            if not own_ending and (_elsewhere := await _ended_elsewhere(db, run, place=attempt_place)):
                 _replaced = _elsewhere == REPLACED_ATTEMPT
                 return
             _apply_failure_classification(run, _failure)
@@ -10397,9 +9945,7 @@ async def execute_assignment_run(
             # Persist the trace id even on failure — that's when deep-linking
             # to the Langfuse trace matters most (usage only when the loop
             # returned before the run failed).
-            apply_run_usage_accounting(
-                run, getattr(_finished_loop, "usage", None), wf_trace_ctx
-            )
+            apply_run_usage_accounting(run, getattr(_finished_loop, "usage", None), wf_trace_ctx)
             # Persist messages so the rendered prompt and agentic steps are
             # available for debugging even when the run fails (e.g. "prompt
             # too long" errors).
@@ -10511,9 +10057,7 @@ async def execute_assignment_run(
         except StaleDataError:
             # The run was deleted while execution was in progress (user deleted
             # it from the UI).  Nothing left to update — exit gracefully.
-            logger.warning(
-                "Run %s was deleted during execution — skipping final update", run_id
-            )
+            logger.warning("Run %s was deleted during execution — skipping final update", run_id)
             structlog.contextvars.unbind_contextvars(
                 "source",
                 "agent",
@@ -10563,7 +10107,8 @@ async def execute_assignment_run(
         # nobody. A running child keeps running and delivers as before.
         if run.status in ("failed", "completed"):
             try:
-                from app.services.sub_agent import cancel_unstarted_tasks_of_ended_run
+                from app.services.sub_agent import \
+                    cancel_unstarted_tasks_of_ended_run
 
                 async with async_session() as _children_db:
                     # A task an open work item took the wait over for is spared (#4555).
@@ -10628,14 +10173,9 @@ async def execute_assignment_run(
             else:
                 max_retries = 0
             current_retries = run.retry_count or 0
-            if (
-                max_retries
-                and current_retries < max_retries
-                and await is_paused_by_deactivated_owner(db, assignment)
-            ):
+            if max_retries and current_retries < max_retries and await is_paused_by_deactivated_owner(db, assignment):
                 logger.info(
-                    "Assignment run %s not retried: the owner of assignment "
-                    "'%s' is deactivated",
+                    "Assignment run %s not retried: the owner of assignment '%s' is deactivated",
                     run_id,
                     assignment.name,
                 )
@@ -10658,9 +10198,7 @@ async def execute_assignment_run(
             if max_retries and current_retries < max_retries:
                 try:
                     retry_delay_seconds = (
-                        _transient_retry_delay_seconds(current_retries)
-                        if transient_llm_failure
-                        else 0
+                        _transient_retry_delay_seconds(current_retries) if transient_llm_failure else 0
                     )
                     retry_run = AssignmentRun(
                         assignment_id=assignment.id,
@@ -10707,9 +10245,7 @@ async def execute_assignment_run(
                     # The delayed retry's deadline starts at its own
                     # ``run_at`` (like the primary dispatch), so the backoff
                     # wait never eats into the run's timeout budget.
-                    retry_run_at = datetime.now(UTC) + timedelta(
-                        seconds=retry_delay_seconds
-                    )
+                    retry_run_at = datetime.now(UTC) + timedelta(seconds=retry_delay_seconds)
                     if retry_ts <= 0:
                         retry_deadline, retry_budget = None, {}
                     else:
@@ -10738,19 +10274,14 @@ async def execute_assignment_run(
                     await db.commit()
                     await notify_orchestration_wake()
                     logger.info(
-                        "Assignment '%s' run %s failed — retrying (%d/%d) as "
-                        "run %s in %ds%s",
+                        "Assignment '%s' run %s failed — retrying (%d/%d) as run %s in %ds%s",
                         assignment.name,
                         run_id,
                         current_retries + 1,
                         max_retries,
                         retry_run_id,
                         retry_delay_seconds,
-                        (
-                            " (transient model failure — automatic retry)"
-                            if transient_llm_failure
-                            else ""
-                        ),
+                        (" (transient model failure — automatic retry)" if transient_llm_failure else ""),
                     )
                 except Exception as retry_err:
                     # error (was warning): the configured retry silently never
@@ -10797,12 +10328,9 @@ async def execute_assignment_run(
                 next_assign = next_assign_result.scalar_one_or_none()
                 # Checked here like the agentic gate below: a paused next link
                 # is a policy decision, which the ``except`` would log as ERROR.
-                if next_assign and await is_paused_by_deactivated_owner(
-                    db, next_assign
-                ):
+                if next_assign and await is_paused_by_deactivated_owner(db, next_assign):
                     logger.info(
-                        "Chain '%s' to '%s' not dispatched: the next "
-                        "assignment's owner is deactivated",
+                        "Chain '%s' to '%s' not dispatched: the next assignment's owner is deactivated",
                         assignment.name,
                         next_assign.name,
                     )
@@ -10834,8 +10362,7 @@ async def execute_assignment_run(
                     next_agent = await _resolve_chain_agent(db, agent, next_assign) if chain_refusal is None else None
                     if chain_refusal is not None:
                         logger.info(
-                            "Chain '%s' to '%s' not dispatched: agentic AI "
-                            "unavailable (%s)",
+                            "Chain '%s' to '%s' not dispatched: agentic AI unavailable (%s)",
                             assignment.name,
                             next_assign.name,
                             chain_refusal,
@@ -10872,8 +10399,7 @@ async def execute_assignment_run(
                 # The next assignment's owner was deactivated since the check
                 # above: the pause, not a broken chain.
                 logger.info(
-                    "Chain '%s' to its next assignment not dispatched: that "
-                    "assignment's owner is deactivated",
+                    "Chain '%s' to its next assignment not dispatched: that assignment's owner is deactivated",
                     assignment.name,
                 )
             except ContinuedRunNotOpenableError:
@@ -10890,8 +10416,7 @@ async def execute_assignment_run(
                 # way (the originating run looks "completed" but the
                 # downstream chain never fired).
                 logger.error(
-                    "Failed to chain assignment '%s' → next assignment "
-                    "(next_assignment_id=%s) after run %s: %s",
+                    "Failed to chain assignment '%s' → next assignment (next_assignment_id=%s) after run %s: %s",
                     assignment.name,
                     assignment.next_assignment_id,
                     run_id,
@@ -10957,12 +10482,9 @@ async def _refuse_if_ai_disabled(assignment: Assignment) -> None:
     answer must not depend on which.
     """
     from app.core.database import async_session
-    from app.services.agentic_gate import (
-        AI_DISABLED_CODE,
-        agentic_refusal,
-        refuse_ai_disabled,
-        refuse_licence_required,
-    )
+    from app.services.agentic_gate import (AI_DISABLED_CODE, agentic_refusal,
+                                           refuse_ai_disabled,
+                                           refuse_licence_required)
 
     async with async_session() as _db:
         refusal = await agentic_refusal(_db)
@@ -10970,8 +10492,7 @@ async def _refuse_if_ai_disabled(assignment: Assignment) -> None:
         return
 
     logger.info(
-        "Agentic AI unavailable on this deployment (%s): refusing to trigger "
-        "assignment %s.",
+        "Agentic AI unavailable on this deployment (%s): refusing to trigger assignment %s.",
         refusal,
         assignment.id,
     )
@@ -10993,7 +10514,8 @@ async def _refuse_if_group_ai_disabled(user_id: object) -> None:
     if user_id is None:
         return
     from app.core.database import async_session
-    from app.services.agentic_gate import group_verdict, refuse_ai_disabled_for_group
+    from app.services.agentic_gate import (group_verdict,
+                                           refuse_ai_disabled_for_group)
 
     async with async_session() as _db:
         verdict = await group_verdict(_db, user_id)
@@ -11009,11 +10531,7 @@ def _run_person(
     breaks a trigger on an assignment-like object."""
     if triggered_by_user_id is None and is_health_agent(agent):
         return None
-    return (
-        triggered_by_user_id
-        or getattr(assignment, "run_as_user_id", None)
-        or getattr(assignment, "user_id", None)
-    )
+    return triggered_by_user_id or getattr(assignment, "run_as_user_id", None) or getattr(assignment, "user_id", None)
 
 
 def _execution_identity(
@@ -11196,18 +10714,14 @@ async def trigger_assignment(
 
         # A delivery whose quota is spent creates no run: skipped, like
         # a busy assignment, and counted as a filtered event.
-        if triggered_by_user_id is None and await _drop_delivery_over_quota(
-            db, assignment, agent, trigger_context
-        ):
+        if triggered_by_user_id is None and await _drop_delivery_over_quota(db, assignment, agent, trigger_context):
             return None
 
         delivery = assignment_dispatch.is_delivery(trigger_context)
         if delivery:
             # A delivery started here holds its ordering key like one the queue
             # starts, so the next one of the same key waits for it.
-            trigger_context = assignment_dispatch.with_ordering_key(
-                assignment.trigger_config, payload, trigger_context
-            )
+            trigger_context = assignment_dispatch.with_ordering_key(assignment.trigger_config, payload, trigger_context)
             # A chat message's run waits out the coalescing window, so the
             # next message of the same sender joins its turn.
             if extra_delay_seconds <= 0 and chat_turn_coalescing.is_conversation_event(trigger_context, payload):
@@ -11280,9 +10794,7 @@ async def trigger_assignment(
             )
             if window > 0 and not already_checked:
                 await _acquire_agent_dedup_lock(db, assignment.agent_id)
-                original = await duplicate_event_run(
-                    db, assignment.agent_id, dedup_key, window_seconds=window
-                )
+                original = await duplicate_event_run(db, assignment.agent_id, dedup_key, window_seconds=window)
                 if original is not None:
                     return await _skip_duplicate_event_run(
                         db,
@@ -11345,9 +10857,7 @@ async def trigger_assignment(
         # execution identity (``user_id``).
         from app.services.assignment_helpers import resolve_hide_runs
 
-        run_visible_to_all = assignment.is_company_managed and not resolve_hide_runs(
-            agent, assignment
-        )
+        run_visible_to_all = assignment.is_company_managed and not resolve_hide_runs(agent, assignment)
         if continues_run is not None:
             run_visible_to_all = continuing_run_is_company_managed(
                 continues_run.is_company_managed,
@@ -11455,14 +10965,8 @@ async def _schedule_run_execution(
         extra_delay_seconds, event_coalescing.hold_seconds(trigger_context, event_coalescing.now())
     )
     configured_delay_seconds = parse_delay(assignment.delay)
-    schedule_spread_seconds = _schedule_spread_delay_seconds(
-        assignment.id, trigger_context
-    )
-    delay_seconds = (
-        configured_delay_seconds
-        + schedule_spread_seconds
-        + max(0, extra_delay_seconds)
-    )
+    schedule_spread_seconds = _schedule_spread_delay_seconds(assignment.id, trigger_context)
+    delay_seconds = configured_delay_seconds + schedule_spread_seconds + max(0, extra_delay_seconds)
 
     now = datetime.now(UTC)
     run_at = now + timedelta(seconds=delay_seconds)
@@ -11522,8 +11026,7 @@ async def _schedule_run_execution(
     await db.commit()
     await _wake_reconciler()
     logger.info(
-        "Assignment '%s' run %s scheduled via orchestration engine "
-        "(delay=%ds: configured=%ds, spread=%ds, extra=%ds)",
+        "Assignment '%s' run %s scheduled via orchestration engine (delay=%ds: configured=%ds, spread=%ds, extra=%ds)",
         assignment.name,
         run_id,
         delay_seconds,
@@ -11682,9 +11185,7 @@ async def count_queued_runs(db: AsyncSession, assignment_id: _uuid.UUID) -> int:
     return int(result.scalar() or 0)
 
 
-async def count_queued_runs_by_assignment(
-    db: AsyncSession, assignment_ids: list[_uuid.UUID]
-) -> dict[_uuid.UUID, int]:
+async def count_queued_runs_by_assignment(db: AsyncSession, assignment_ids: list[_uuid.UUID]) -> dict[_uuid.UUID, int]:
     """Batched ``count_queued_runs`` for a list view (empty entries omitted)."""
     if not assignment_ids:
         return {}
@@ -11699,9 +11200,7 @@ async def count_queued_runs_by_assignment(
     return {row[0]: int(row[1]) for row in result.all()}
 
 
-async def full_queue_assignment_ids(
-    db: AsyncSession, assignment_ids: list[_uuid.UUID]
-) -> set[_uuid.UUID]:
+async def full_queue_assignment_ids(db: AsyncSession, assignment_ids: list[_uuid.UUID]) -> set[_uuid.UUID]:
     """The assignments among *assignment_ids* whose delivery queue is at its cap."""
     counts = await count_queued_runs_by_assignment(db, assignment_ids)
     max_depth = _queue_max_depth()
@@ -11828,16 +11327,13 @@ def _promotable_queued_conditions(assignment_id: _uuid.UUID) -> list:
     return conditions
 
 
-async def _ordering_key_queued(
-    db: AsyncSession, assignment_id: _uuid.UUID, ordering_key: str
-) -> bool:
+async def _ordering_key_queued(db: AsyncSession, assignment_id: _uuid.UUID, ordering_key: str) -> bool:
     """Whether a queued run the drain will promote carries this ordering key."""
     result = await db.execute(
         select(AssignmentRun.id)
         .where(
             *_promotable_queued_conditions(assignment_id),
-            AssignmentRun.trigger_context[assignment_dispatch.ORDERING_KEY_CONTEXT].as_string()
-            == ordering_key,
+            AssignmentRun.trigger_context[assignment_dispatch.ORDERING_KEY_CONTEXT].as_string() == ordering_key,
         )
         .limit(1)
     )
@@ -11846,9 +11342,7 @@ async def _ordering_key_queued(
 
 async def _has_promotable_queued_run(db: AsyncSession, assignment_id: _uuid.UUID) -> bool:
     """Whether the assignment has a queued run the drain will promote."""
-    result = await db.execute(
-        select(AssignmentRun.id).where(*_promotable_queued_conditions(assignment_id)).limit(1)
-    )
+    result = await db.execute(select(AssignmentRun.id).where(*_promotable_queued_conditions(assignment_id)).limit(1))
     return result.scalar_one_or_none() is not None
 
 
@@ -11867,7 +11361,8 @@ _QUOTA_DROP_LOG_SECONDS = 3600
 async def _notify_quota_exhausted(assignment: Any, agent: Any, error: str, *, where: str) -> None:
     """The once-a-day notice to the agent's owner and the administrators; never raises."""
     try:
-        from app.services.quota_exhausted_notice import notify_quota_exhausted_once
+        from app.services.quota_exhausted_notice import \
+            notify_quota_exhausted_once
 
         await notify_quota_exhausted_once(assignment, agent, error, where=where)
     except Exception as exc:
@@ -11881,9 +11376,7 @@ async def _log_quota_drop_once(assignment: Assignment, error: str) -> None:
 
         redis = await asyncio.wait_for(redis_client(), 0.5)
         first = await asyncio.wait_for(
-            redis.set(
-                f"{_QUOTA_DROP_LOG_KEY_PREFIX}{assignment.id}", "1", nx=True, ex=_QUOTA_DROP_LOG_SECONDS
-            ),
+            redis.set(f"{_QUOTA_DROP_LOG_KEY_PREFIX}{assignment.id}", "1", nx=True, ex=_QUOTA_DROP_LOG_SECONDS),
             0.5,
         )
     except Exception:
@@ -11922,7 +11415,8 @@ async def _drop_delivery_over_quota(
         return True
     if getattr(agent, "is_builtin", False) and trigger_context.get("quota_exempt") is True:
         return False
-    from app.services.integration_event_filters import record_filter_reasons, record_filtered_events
+    from app.services.integration_event_filters import (record_filter_reasons,
+                                                        record_filtered_events)
     from app.services.quota import QuotaExceededError, check_agentic_quota
 
     # The identity the run would take (``_execution_identity``), read tolerantly:
@@ -12017,9 +11511,7 @@ async def trigger_or_queue_assignment(
 
     # Read before the lock: a Redis round trip must not hold it.
     cap = await _assignment_cap(assignment)
-    trigger_context = assignment_dispatch.with_ordering_key(
-        assignment.trigger_config, payload, trigger_context
-    )
+    trigger_context = assignment_dispatch.with_ordering_key(assignment.trigger_config, payload, trigger_context)
     ordering_key = (trigger_context or {}).get(assignment_dispatch.ORDERING_KEY_CONTEXT)
 
     await _acquire_trigger_overlap_lock(db, assignment.id)
@@ -12233,9 +11725,7 @@ async def trigger_or_queue_assignment(
         # drop_oldest — evict the head of the queue so the freshest deliveries
         # win. The evicted run is finalized as ``skipped`` rather than deleted
         # so the loss stays visible as a run row carrying its payload.
-        dropped_run_id = await _evict_oldest_queued_run(
-            db, assignment, depth=depth, max_depth=max_depth
-        )
+        dropped_run_id = await _evict_oldest_queued_run(db, assignment, depth=depth, max_depth=max_depth)
         depth = await count_queued_runs(db, assignment.id)
 
     if overflow is not None:
@@ -12246,8 +11736,7 @@ async def trigger_or_queue_assignment(
     # with any ``drop_oldest`` eviction above, and releases the advisory lock.
     await db.commit()
     logger.info(
-        "Assignment '%s' (%s): %d/%d runs in flight - delivery queued as run %s "
-        "(queue depth %d/%d)",
+        "Assignment '%s' (%s): %d/%d runs in flight - delivery queued as run %s (queue depth %d/%d)",
         assignment.name,
         assignment.id,
         usage.active,
@@ -12562,9 +12051,7 @@ async def _requeue_unsteered(assignment_id: _uuid.UUID, entries: list[dict]) -> 
     same sender or queues behind the run, exactly as if steering were off.
     """
     async with async_session() as db:
-        assignment = (
-            await db.execute(select(Assignment).where(Assignment.id == assignment_id))
-        ).scalar_one_or_none()
+        assignment = (await db.execute(select(Assignment).where(Assignment.id == assignment_id))).scalar_one_or_none()
         agent = None
         if assignment is not None:
             agent = (await db.execute(select(Agent).where(Agent.id == assignment.agent_id))).scalar_one_or_none()
@@ -12695,9 +12182,7 @@ async def _create_queued_run(
     """
     from app.services.assignment_helpers import resolve_hide_runs
 
-    run_visible_to_all = assignment.is_company_managed and not resolve_hide_runs(
-        agent, assignment
-    )
+    run_visible_to_all = assignment.is_company_managed and not resolve_hide_runs(agent, assignment)
     payload = _with_partner_scope(payload)
     run = AssignmentRun(
         assignment_id=assignment.id,
@@ -12887,7 +12372,8 @@ async def trim_platform_event_queues(db: AsyncSession) -> dict[Any, int]:
 
 async def record_queue_full(trimmed: dict[Any, int]) -> None:
     """Count the skipped deliveries once per assignment under "skipped: queue full" (best effort)."""
-    from app.services.integration_event_filters import record_filter_reasons, record_filtered_events
+    from app.services.integration_event_filters import (record_filter_reasons,
+                                                        record_filtered_events)
 
     for assignment_id, count in trimmed.items():
         try:
@@ -12962,9 +12448,7 @@ async def drain_assignment_queues(limit: int | None = None) -> int:
 
     throttled = await assignment_dispatch.read_throttles([state.assignment_id for state in states])
     states = [
-        replace(state, cap=assignment_dispatch.throttled_cap(state.cap))
-        if state.assignment_id in throttled
-        else state
+        replace(state, cap=assignment_dispatch.throttled_cap(state.cap)) if state.assignment_id in throttled else state
         for state in states
     ]
     capacity = max(0, _dispatch_pending_cap() - waiting)
@@ -13172,8 +12656,7 @@ def _log_dispatch_cycle(
     if threshold > 0 and lag_age > threshold and time.monotonic() - _last_backlog_warning >= 60:
         _last_backlog_warning = time.monotonic()
         logger.warning(
-            "Assignment dispatch lag: the oldest queued delivery has waited %ds "
-            "(threshold %ds); oldest queues: %s",
+            "Assignment dispatch lag: the oldest queued delivery has waited %ds (threshold %ds); oldest queues: %s",
             int(lag_age),
             threshold,
             ", ".join(
@@ -13218,15 +12701,11 @@ async def _drain_one_assignment(
     assignment: Assignment | None = None
     for _ in range(max(1, count)):
         await _acquire_trigger_overlap_lock(db, assignment_id)
-        assignment = (
-            await db.execute(select(Assignment).where(Assignment.id == assignment_id))
-        ).scalar_one_or_none()
+        assignment = (await db.execute(select(Assignment).where(Assignment.id == assignment_id))).scalar_one_or_none()
         agent = (
             None
             if assignment is None
-            else (
-                await db.execute(select(Agent).where(Agent.id == assignment.agent_id))
-            ).scalar_one_or_none()
+            else (await db.execute(select(Agent).where(Agent.id == assignment.agent_id))).scalar_one_or_none()
         )
 
         # The assignment / agent may have been deleted or disabled while the
@@ -13244,8 +12723,7 @@ async def _drain_one_assignment(
             await db.commit()
             if abandoned:
                 logger.warning(
-                    "Abandoned %d queued deliveries: assignment %s or its agent is "
-                    "gone or disabled",
+                    "Abandoned %d queued deliveries: assignment %s or its agent is gone or disabled",
                     abandoned,
                     assignment_id,
                 )
@@ -13263,8 +12741,7 @@ async def _drain_one_assignment(
             await db.commit()
             if abandoned:
                 logger.info(
-                    "Abandoned %d queued deliveries: the owner of assignment %s is "
-                    "deactivated",
+                    "Abandoned %d queued deliveries: the owner of assignment %s is deactivated",
                     abandoned,
                     assignment_id,
                 )
@@ -13279,9 +12756,7 @@ async def _drain_one_assignment(
         if not usage.has_room(cap, resume_holds=resume_holds_assignment(assignment.trigger_config)):
             await db.commit()
             break
-        candidates = await _queued_candidates(
-            db, assignment_id, only_integration_events=only_integration_events
-        )
+        candidates = await _queued_candidates(db, assignment_id, only_integration_events=only_integration_events)
         if not candidates:
             await db.commit()
             break
@@ -13297,9 +12772,7 @@ async def _drain_one_assignment(
             # Every queued run waits for an ordering key a run in flight holds.
             await db.commit()
             break
-        run = (
-            await db.execute(select(AssignmentRun).where(AssignmentRun.id == chosen[0].run_id))
-        ).scalar_one()
+        run = (await db.execute(select(AssignmentRun).where(AssignmentRun.id == chosen[0].run_id))).scalar_one()
         await _schedule_run_execution(
             db,
             assignment,
@@ -13353,8 +12826,7 @@ async def _queued_candidates(
         )
     ).all()
     return [
-        assignment_dispatch.QueuedRun(run_id=row[0], created_at=row[1], ordering_key=row[2] or None)
-        for row in rows
+        assignment_dispatch.QueuedRun(run_id=row[0], created_at=row[1], ordering_key=row[2] or None) for row in rows
     ]
 
 
@@ -13403,10 +12875,8 @@ async def resume_assignment_run(db: AsyncSession, run: AssignmentRun) -> None:
     for them to ask for.
     """
     from app.services.access_requests import close_run_action_requests
-    from app.services.orchestration_engine import (
-        emit_outbox_event,
-        get_execution_by_dedup_key,
-    )
+    from app.services.orchestration_engine import (emit_outbox_event,
+                                                   get_execution_by_dedup_key)
 
     await close_run_action_requests(db, run.id)
 

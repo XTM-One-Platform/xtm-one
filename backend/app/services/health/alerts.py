@@ -38,11 +38,11 @@ from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from html import escape as html_escape
 
+from app.models.health_check import STATUS_OPEN, HealthCheckFinding
+from app.services.health.settings import (HealthAlertEmailSettings,
+                                          load_health_settings)
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.health_check import STATUS_OPEN, HealthCheckFinding
-from app.services.health.settings import HealthAlertEmailSettings, load_health_settings
 
 logger = logging.getLogger(__name__)
 
@@ -87,7 +87,8 @@ def _title(finding: HealthCheckFinding) -> str:
 
 def finding_email(finding: HealthCheckFinding) -> tuple[str, str, str]:
     """``(subject, html, text)`` of the immediate alert of one critical finding."""
-    from app.services.email import EmailPanelItem, email_button, email_heading, email_panel, render_email
+    from app.services.email import (EmailPanelItem, email_button,
+                                    email_heading, email_panel, render_email)
 
     title = _title(finding)
     subject = f"Platform Health: critical finding, {title}"
@@ -121,14 +122,9 @@ def finding_email(finding: HealthCheckFinding) -> tuple[str, str, str]:
 
 def digest_email(findings: Sequence[HealthCheckFinding], *, total: int, day: str) -> tuple[str, str, str]:
     """``(subject, html, text)`` of the daily digest of the open findings."""
-    from app.services.email import (
-        EmailPanelItem,
-        email_button,
-        email_heading,
-        email_panel,
-        email_paragraph,
-        render_email,
-    )
+    from app.services.email import (EmailPanelItem, email_button,
+                                    email_heading, email_panel,
+                                    email_paragraph, render_email)
 
     subject = f"Platform Health: {total} open finding{'s' if total != 1 else ''} on {day}"
     link = _health_link()

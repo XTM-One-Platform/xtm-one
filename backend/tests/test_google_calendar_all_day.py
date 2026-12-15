@@ -13,7 +13,6 @@ from typing import Any
 
 import httpx
 import pytest
-
 from app.integrations.providers import google
 from app.tools.base import CallableToolExecutor, ToolCall, ToolResult
 

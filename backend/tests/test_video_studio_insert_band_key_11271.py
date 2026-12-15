@@ -12,11 +12,13 @@ fit contain.
 from __future__ import annotations
 
 import numpy as np
-from PIL import Image, ImageDraw
-
-from app.services.video_studio import frame_qc, insert_checks, insert_keep_out, render_checks, screen_insert
+from app.services.video_studio import (frame_qc, insert_checks,
+                                       insert_keep_out, render_checks,
+                                       screen_insert)
 from app.services.video_studio.render_checks import INSERT_BAND_KEY_COLOUR
-from app.services.video_studio.screen_insert import Footage, InsertSource, KeySpec
+from app.services.video_studio.screen_insert import (Footage, InsertSource,
+                                                     KeySpec)
+from PIL import Image, ImageDraw
 
 W, H = 960, 540
 SCREEN = (300, 130, 660, 400)

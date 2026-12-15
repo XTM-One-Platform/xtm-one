@@ -11,9 +11,9 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.integrations.providers.opencti import knowledge
-from app.integrations.providers.opencti.collected_writes import main_observable_type_of
+from app.integrations.providers.opencti.collected_writes import \
+    main_observable_type_of
 from app.tools.base import CallableToolExecutor
 
 TOOL = "create_opencti_indicators_from_collected"

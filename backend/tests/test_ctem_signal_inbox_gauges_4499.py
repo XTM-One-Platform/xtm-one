@@ -14,10 +14,9 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from sqlalchemy.dialects import postgresql
-
 from app.services import ctem_signal_inbox as inbox
 from app.services import ctem_signal_inbox_metrics as metrics
+from sqlalchemy.dialects import postgresql
 
 NOW = datetime(2026, 12, 9, 14, 0, tzinfo=UTC)
 

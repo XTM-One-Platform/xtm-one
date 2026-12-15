@@ -15,7 +15,6 @@ import subprocess
 from pathlib import Path
 
 import pytest
-
 from app.core.config import PLATFORM_MODES
 from app.services.branding import _env_name, mode_default_name
 

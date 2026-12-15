@@ -12,7 +12,6 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-
 from app.llm.base import ChatMessage, FileRef, build_openai_messages_async
 from app.llm.file_resolver import PDF_TOKENS_PER_PAGE, PROVIDER_PDF_PAGE_LIMITS
 from app.llm.gateway_provider import FiligranGatewayProvider
@@ -76,15 +75,27 @@ async def test_the_payload_costs_a_native_pdf_by_its_pages(monkeypatch):
 def _gateway(sent: dict, model: str, owner: str) -> FiligranGatewayProvider:
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/models"):
-            return httpx.Response(200, json={"object": "list", "data": [
-                {"id": model, "object": "model", "created": 0, "owned_by": owner},
-            ]})
+            return httpx.Response(
+                200,
+                json={
+                    "object": "list",
+                    "data": [
+                        {"id": model, "object": "model", "created": 0, "owned_by": owner},
+                    ],
+                },
+            )
         sent.update(json.loads(request.content))
-        return httpx.Response(200, json={
-            "id": "chatcmpl-1", "object": "chat.completion", "created": 1, "model": model,
-            "choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}],
-            "usage": {"prompt_tokens": 1, "completion_tokens": 1},
-        })
+        return httpx.Response(
+            200,
+            json={
+                "id": "chatcmpl-1",
+                "object": "chat.completion",
+                "created": 1,
+                "model": model,
+                "choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+            },
+        )
 
     return FiligranGatewayProvider(
         api_key="https://gateway.test||openai||tok",

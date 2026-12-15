@@ -27,7 +27,6 @@ from dataclasses import dataclass
 from typing import Any
 
 import pytest
-
 from app.llm.base import ChatMessage, ChatResponse
 from app.services import conversation_memory as cm
 
@@ -51,12 +50,7 @@ def test_parse_compaction_json_clean_json() -> None:
 
 
 def test_parse_compaction_json_strips_markdown_fence() -> None:
-    raw = (
-        "```json\n"
-        '{"directives": ["answer in French"], '
-        '"summary": "- one\\n- two"}\n'
-        "```"
-    )
+    raw = '```json\n{"directives": ["answer in French"], "summary": "- one\\n- two"}\n```'
     directives, summary = cm._parse_compaction_json(raw)
     assert directives == ["answer in French"]
     assert summary.startswith("- one")
@@ -91,10 +85,7 @@ def test_parse_compaction_json_handles_prose_preamble() -> None:
 
 def test_parse_compaction_json_repairs_trailing_commas() -> None:
     """json-repair must rescue trailing-comma JSON without dropping directives."""
-    raw = (
-        '{"directives": ["A", "B", "C",], '
-        '"summary": "- ok",}'
-    )
+    raw = '{"directives": ["A", "B", "C",], "summary": "- ok",}'
     directives, summary = cm._parse_compaction_json(raw)
     assert directives == ["A", "B", "C"]
     assert summary == "- ok"
@@ -132,9 +123,7 @@ def test_parse_compaction_json_recovers_truncated_json_via_bullets(
     assert "currency" in flattened
     # Summary must not duplicate the bullets when we go through the
     # bullet-recovery branch.
-    if any(
-        "non-JSON output" in record.message for record in caplog.records
-    ):
+    if any("non-JSON output" in record.message for record in caplog.records):
         assert summary == ""
 
 
@@ -202,9 +191,7 @@ def test_parse_compaction_json_recovers_free_text_bullets(
     assert not any("discussed dashboards" in d for d in lowered), (
         "summary-section bullets must not leak into pinned directives"
     )
-    assert not any("ytd averages" in d for d in lowered), (
-        "summary-section bullets must not leak into pinned directives"
-    )
+    assert not any("ytd averages" in d for d in lowered), "summary-section bullets must not leak into pinned directives"
     # Summary intentionally left blank when bullet recovery succeeded,
     # because the raw text is a directive dump rather than a real summary.
     assert summary == ""
@@ -213,18 +200,13 @@ def test_parse_compaction_json_recovers_free_text_bullets(
     # (length, recovered count, first parse error) but must NOT include
     # the raw response — that ships at DEBUG behind a redaction step.
     warning_records = [
-        record for record in caplog.records
-        if record.levelno == logging.WARNING
-        and "non-JSON output" in record.message
+        record for record in caplog.records if record.levelno == logging.WARNING and "non-JSON output" in record.message
     ]
     assert warning_records, "expected exactly one non-JSON output warning"
     for record in warning_records:
-        assert "raw_len" in record.message, (
-            "warning must surface the raw length so operators can size budgets"
-        )
+        assert "raw_len" in record.message, "warning must surface the raw length so operators can size budgets"
         assert "raw_preview" not in record.message, (
-            "raw response content must not appear at WARNING (PII/credential "
-            "leak risk)"
+            "raw response content must not appear at WARNING (PII/credential leak risk)"
         )
 
 
@@ -273,7 +255,7 @@ def test_parse_compaction_json_recovers_directives_when_field_is_string() -> Non
     """
     raw = (
         '{"directives": "- use subregion filter, not country\\n'
-        '- prefix currency with €\\n'
+        "- prefix currency with €\\n"
         '- answer in markdown", '
         '"summary": "User asked for region-by-region revenue."}'
     )
@@ -293,10 +275,7 @@ def test_parse_compaction_json_string_directives_without_bullets_yields_empty() 
     degrades cleanly to an empty list — we don't want to invent
     directives by splitting on commas / sentences.
     """
-    raw = (
-        '{"directives": "no specific constraints today", '
-        '"summary": "Light conversation."}'
-    )
+    raw = '{"directives": "no specific constraints today", "summary": "Light conversation."}'
     directives, summary = cm._parse_compaction_json(raw)
     assert directives == []
     assert summary == "Light conversation."
@@ -305,10 +284,7 @@ def test_parse_compaction_json_string_directives_without_bullets_yields_empty() 
 def test_parse_compaction_json_dict_directives_drops_silently() -> None:
     """A misshapen ``directives`` dict (or any other non-list, non-string
     shape) produces no directives but does not raise."""
-    raw = (
-        '{"directives": {"x": "y"}, '
-        '"summary": "Some summary text."}'
-    )
+    raw = '{"directives": {"x": "y"}, "summary": "Some summary text."}'
     directives, summary = cm._parse_compaction_json(raw)
     assert directives == []
     assert summary == "Some summary text."
@@ -321,10 +297,7 @@ def test_parse_compaction_json_list_directives_drops_blank_and_non_strings() -> 
     so an all-whitespace string doesn't survive as a directive. The
     real-string entries always survive.
     """
-    raw = (
-        '{"directives": ["use subregion", "", "   ", null, '
-        '"answer in markdown"], "summary": "Mixed list."}'
-    )
+    raw = '{"directives": ["use subregion", "", "   ", null, "answer in markdown"], "summary": "Mixed list."}'
     directives, summary = cm._parse_compaction_json(raw)
     # Every entry left in the list is a non-empty stripped string.
     assert all(isinstance(d, str) and d.strip() for d in directives)
@@ -463,11 +436,7 @@ def test_extract_bullets_stops_at_summary_heading(heading: str) -> None:
 def test_extract_bullets_keeps_full_list_without_summary_heading() -> None:
     """When there is no summary heading at all, every directive-shaped
     bullet survives — the section gate must not trigger spuriously."""
-    raw = (
-        "- use subregion filter, not country\n"
-        "- prefix currency with €\n"
-        "- answer in markdown\n"
-    )
+    raw = "- use subregion filter, not country\n- prefix currency with €\n- answer in markdown\n"
     bullets = cm._extract_bullets_from_text(raw)
     assert len(bullets) == 3
 
@@ -477,9 +446,7 @@ def test_extract_bullets_summary_heading_in_middle_of_bullet_text_is_ignored() -
     not a section heading and must not gate the rest of the recovery
     (the heading regex is anchored at start of line)."""
     raw = (
-        "- use subregion, not country\n"
-        "- the executive summary must include unit headcount\n"
-        "- prefix currency with €\n"
+        "- use subregion, not country\n- the executive summary must include unit headcount\n- prefix currency with €\n"
     )
     bullets = cm._extract_bullets_from_text(raw)
     # All three bullets survive — the middle bullet is NOT a section
@@ -634,14 +601,7 @@ def test_extract_bullets_directives_heading_with_empty_section() -> None:
     section is empty, no bullets must be recovered — even if there
     are unlabelled bullets elsewhere. The explicit label is
     authoritative; we don't fall back to "scan everything"."""
-    raw = (
-        "- stray bullet above\n"
-        "\n"
-        "Directives:\n"
-        "\n"
-        "Summary:\n"
-        "- recap\n"
-    )
+    raw = "- stray bullet above\n\nDirectives:\n\nSummary:\n- recap\n"
     bullets = cm._extract_bullets_from_text(raw)
     assert bullets == []
 
@@ -649,11 +609,7 @@ def test_extract_bullets_directives_heading_with_empty_section() -> None:
 def test_extract_bullets_directives_heading_in_middle_of_text_is_ignored() -> None:
     """A bullet whose text contains the word ``directives`` is not a
     section heading (line-start anchor)."""
-    raw = (
-        "- use subregion, not country\n"
-        "- the new directives override the previous ones\n"
-        "- prefix currency with €\n"
-    )
+    raw = "- use subregion, not country\n- the new directives override the previous ones\n- prefix currency with €\n"
     bullets = cm._extract_bullets_from_text(raw)
     # All three bullets survive — middle bullet is NOT a section
     # heading because ``directives`` isn't at line start.
@@ -685,9 +641,7 @@ def test_extract_bullets_directives_heading_in_middle_of_text_is_ignored() -> No
         ("abcdefghijklmnopqrstuvwxyz0123456789ABCDEF1234", "<redacted-token>"),
     ],
 )
-def test_redact_sensitive_replaces_credential_shaped_tokens(
-    raw: str, expected_marker: str
-) -> None:
+def test_redact_sensitive_replaces_credential_shaped_tokens(raw: str, expected_marker: str) -> None:
     redacted = cm._redact_sensitive(raw)
     assert expected_marker in redacted
     # The original credential body must NOT survive in the output.
@@ -701,9 +655,7 @@ def test_redact_sensitive_replaces_credential_shaped_tokens(
         cred_body = raw.split(maxsplit=1)[-1] if " " in raw else raw[-32:]
         # Allow short prefixes / dashes to remain — the redaction
         # marker just has to replace the long secret-shaped run.
-        assert cred_body[-16:] not in redacted, (
-            f"credential payload leaked through redaction: {redacted!r}"
-        )
+        assert cred_body[-16:] not in redacted, f"credential payload leaked through redaction: {redacted!r}"
 
 
 def test_redact_sensitive_keeps_directive_text_intact() -> None:
@@ -747,17 +699,12 @@ def test_parse_compaction_json_emits_debug_preview_when_debug_enabled(
     """When DEBUG logging is enabled, the redacted preview ships as a
     separate DEBUG record (operators can still diagnose); the WARNING
     remains metadata-only."""
-    raw = (
-        "Here are the active directives:\n"
-        "- use subregion filter, not country\n"
-        "- prefix currency with €\n"
-    )
+    raw = "Here are the active directives:\n- use subregion filter, not country\n- prefix currency with €\n"
     with caplog.at_level(logging.DEBUG, logger=cm.logger.name):
         cm._parse_compaction_json(raw)
 
     debug_records = [
-        record for record in caplog.records
-        if record.levelno == logging.DEBUG and "raw_preview" in record.message
+        record for record in caplog.records if record.levelno == logging.DEBUG and "raw_preview" in record.message
     ]
     assert debug_records, "DEBUG preview was not emitted when DEBUG was enabled"
 
@@ -767,19 +714,14 @@ def test_parse_compaction_json_omits_debug_preview_when_only_warning_enabled(
 ) -> None:
     """At WARNING-only (default production) the raw response must NOT
     appear in any log record — no PII / credential exposure path."""
-    raw = (
-        "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.payload.signature\n"
-        "- use subregion filter, not country\n"
-    )
+    raw = "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.payload.signature\n- use subregion filter, not country\n"
     with caplog.at_level(logging.WARNING, logger=cm.logger.name):
         cm._parse_compaction_json(raw)
 
     # The raw text (including the JWT) must not survive in any record
     # the WARNING-level handler would emit.
     for record in caplog.records:
-        assert "raw_preview" not in record.message, (
-            "raw_preview must be DEBUG-only"
-        )
+        assert "raw_preview" not in record.message, "raw_preview must be DEBUG-only"
         assert "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9" not in record.message, (
             "credential payload leaked into WARNING log"
         )
@@ -795,9 +737,7 @@ class _StubLLM:
     """Minimal LLM stub that records the kwargs it was called with."""
 
     provider_name: str = "openai"
-    canned_response: str = (
-        '{"directives": ["use subregion"], "summary": "- discussed dashboards"}'
-    )
+    canned_response: str = '{"directives": ["use subregion"], "summary": "- discussed dashboards"}'
     last_kwargs: dict[str, Any] | None = None
 
     async def chat(self, **kwargs: Any) -> ChatResponse:
@@ -815,9 +755,7 @@ def test_compact_messages_passes_native_structured_output() -> None:
     directives, summary = asyncio.run(cm._compact_messages(llm, messages))  # type: ignore[arg-type]
 
     assert llm.last_kwargs is not None
-    assert "structured_output" in llm.last_kwargs, (
-        "compactor must pass structured_output when provider supports it"
-    )
+    assert "structured_output" in llm.last_kwargs, "compactor must pass structured_output when provider supports it"
     so = llm.last_kwargs["structured_output"]
     assert so["type"] == "json_schema"
     # The schema must include both required keys so the model is forced
@@ -975,8 +913,7 @@ class _BuggyUnknownProviderStub:
         # provider, so this is clearly a different bug we should
         # surface.
         raise TypeError(
-            "chat() got an unexpected keyword argument 'structured_output' "
-            "(misleading — kwarg was never passed)"
+            "chat() got an unexpected keyword argument 'structured_output' (misleading — kwarg was never passed)"
         )
 
 
@@ -1030,11 +967,7 @@ def test_parse_compaction_response_not_clean_on_prose() -> None:
 
 
 def test_parse_compaction_response_not_clean_but_recovers_bullets() -> None:
-    raw = (
-        "Directives:\n"
-        "- use subregion filter, not country\n"
-        "- prefix currency with €\n"
-    )
+    raw = "Directives:\n- use subregion filter, not country\n- prefix currency with €\n"
     res = cm._parse_compaction_response(raw)
     assert res.clean is False
     assert any("subregion" in d for d in res.directives)
@@ -1056,12 +989,7 @@ def test_parse_compaction_response_empty_carries_no_warning_metadata() -> None:
 
 
 def test_split_directive_lines_strips_bullets_and_blanks() -> None:
-    block = (
-        "- use subregion not country\n"
-        "* prefix currency with €\n"
-        "\n"
-        "• answer in markdown\n"
-    )
+    block = "- use subregion not country\n* prefix currency with €\n\n• answer in markdown\n"
     assert cm._split_directive_lines(block) == [
         "use subregion not country",
         "prefix currency with €",
@@ -1150,9 +1078,7 @@ def test_compact_messages_preserves_prior_directives_on_non_json() -> None:
         cm._compact_messages(
             llm,  # type: ignore[arg-type]
             messages,
-            prior_directives=(
-                "- use subregion not country\n- prefix currency with €"
-            ),
+            prior_directives=("- use subregion not country\n- prefix currency with €"),
             prior_summary="- earlier we configured the dashboards",
         )
     )
@@ -1215,10 +1141,7 @@ def test_compact_messages_logs_info_when_prior_directives_preserved(
         "preservation of prior directives must log at INFO, not WARNING"
     )
     # No WARNING-level "non-JSON output" noise when nothing was lost.
-    assert not any(
-        r.levelno == logging.WARNING and "non-JSON output" in r.getMessage()
-        for r in caplog.records
-    )
+    assert not any(r.levelno == logging.WARNING and "non-JSON output" in r.getMessage() for r in caplog.records)
     # Provider/model surfaced for diagnosis.
     assert any("provider=" in r.getMessage() for r in info_records)
 
@@ -1233,11 +1156,7 @@ def test_compact_messages_warns_when_no_prior_directives_to_preserve(
             cm._compact_messages(llm, messages)  # type: ignore[arg-type]
         )
     assert directives_block == ""
-    warnings = [
-        r
-        for r in caplog.records
-        if r.levelno == logging.WARNING and "non-JSON output" in r.getMessage()
-    ]
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING and "non-JSON output" in r.getMessage()]
     assert warnings, "expected a WARNING when there are no prior directives to save"
     assert "provider=" in warnings[0].getMessage()
 

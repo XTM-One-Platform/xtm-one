@@ -15,7 +15,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
-
 from app.llm.openai_provider import OpenAIProvider
 
 
@@ -193,9 +192,7 @@ async def test_list_image_models_falls_back_when_live_response_has_no_image_pref
     at all (not even deprecated ones)."""
     provider = _make_provider()
 
-    fake_list_response = SimpleNamespace(
-        data=[SimpleNamespace(id="gpt-4o"), SimpleNamespace(id="whisper-1")]
-    )
+    fake_list_response = SimpleNamespace(data=[SimpleNamespace(id="gpt-4o"), SimpleNamespace(id="whisper-1")])
 
     with patch.object(
         provider.client.models,

@@ -45,13 +45,12 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 
-from sqlalchemy import case, literal, select, update
-from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.config import settings
 from app.core.utils import format_exception_message
 from app.models.platform_build import PlatformBuild
+from sqlalchemy import case, literal, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -365,7 +364,8 @@ async def _commit_carried(db: AsyncSession, user_ids: Sequence[object], commit: 
     *user_ids* holding a credential through the commit containment readers on the repositories the platform's
     builds come from; ``None`` when nothing could read it. Never raises."""
     from app.integrations.reference_state import commit_containment_readers
-    from app.services.work_item_blocked_refs import observed_deployment_repositories, reference_token
+    from app.services.work_item_blocked_refs import (
+        observed_deployment_repositories, reference_token)
 
     try:
         for repo in sorted(observed_deployment_repositories()):
@@ -576,9 +576,7 @@ async def record_running_build(db: AsyncSession, *, claim: bool = True) -> None:
         deployed = await _upsert_running_build(db, now=datetime.now(UTC), claim=claim)
     except Exception as exc:
         await db.rollback()
-        logger.warning(
-            "Could not record the running build in platform_builds: %s", format_exception_message(exc)
-        )
+        logger.warning("Could not record the running build in platform_builds: %s", format_exception_message(exc))
         return
     if deployed is None:
         return
@@ -605,11 +603,13 @@ async def record_running_build(db: AsyncSession, *, claim: bool = True) -> None:
 
     schedule_release_check(deployed)
     # The owners of agents whose allowlist leaves out a built-in tool this build adds (#12192).
-    from app.services.builtin_tool_release_notice import schedule_release_notice
+    from app.services.builtin_tool_release_notice import \
+        schedule_release_notice
 
     schedule_release_notice(deployed)
     # The decision cards parked before readable asks, rewritten for their reader once (#776).
-    from app.services.work_item_ask_backfill import schedule_readable_ask_backfill
+    from app.services.work_item_ask_backfill import \
+        schedule_readable_ask_backfill
 
     schedule_readable_ask_backfill(deployed)
     # #4996: the scheduled CTEM passes run once at the next tick with this build's logic (complete rollouts only).
@@ -732,10 +732,10 @@ def release_label(version: str, git_sha: str) -> str:
 async def release_windows(db: AsyncSession) -> list[ReleaseWindow]:
     """Every recorded build, oldest first, each with the span it was deployed."""
     rows = (
-        await db.execute(
-            select(PlatformBuild).order_by(PlatformBuild.first_seen_at.desc()).limit(MAX_BUILDS)
-        )
-    ).scalars().all()
+        (await db.execute(select(PlatformBuild).order_by(PlatformBuild.first_seen_at.desc()).limit(MAX_BUILDS)))
+        .scalars()
+        .all()
+    )
     builds = sorted(rows, key=lambda row: row.first_seen_at)
     windows: list[ReleaseWindow] = []
     for index, build in enumerate(builds):
@@ -774,8 +774,7 @@ def history_note(windows: list[ReleaseWindow], window_start: datetime | None = N
         )
     start = windows[0].first_seen_at
     note = (
-        f"The release history starts at {start.isoformat()} (the first recorded boot); "
-        "nothing before it is backfilled."
+        f"The release history starts at {start.isoformat()} (the first recorded boot); nothing before it is backfilled."
     )
     if window_start is not None and window_start < start:
         note += (

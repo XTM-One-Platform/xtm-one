@@ -188,7 +188,6 @@ def _geometry_markup(data: bytes) -> bytes | None:
     it always was.
     """
     import defusedxml.ElementTree as DefusedET
-
     from app.services.svg_sanitizer import sanitize_svg
 
     try:
@@ -455,9 +454,8 @@ async def backfill_image_geometry(
     """
     import uuid
 
-    from sqlalchemy import select, update
-
     from app.models.file_attachment import FileAttachment
+    from sqlalchemy import select, update
 
     wanted: list[uuid.UUID] = []
     for raw in file_ids:

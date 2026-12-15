@@ -21,7 +21,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_background_passes as passes
 from app.services import ctem_primary_assets as pa
 from app.services import ctem_scope_gate as gate

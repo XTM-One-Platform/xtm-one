@@ -174,10 +174,9 @@ async def open_decisions(db: Any, case_id: str) -> list[Any]:
     case loop's own item (``ctem:f1:case:<case id>``) is no decision and is never
     read. The read runs in a savepoint, so a failure rolls back only itself.
     """
-    from sqlalchemy import or_
-
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
     from app.services.ctem_decision_groups import GROUPED_REASON_LEAD
+    from sqlalchemy import or_
 
     async with db.begin_nested():
         rows = await db.execute(

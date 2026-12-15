@@ -12,7 +12,6 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.integrations.http import PLATFORM_USER_AGENT
 from app.integrations.providers.vuln_intel import EPSS_BASE, KEV_FEED_URL
 from app.services import ctem_code_findings, ctem_scanner_findings

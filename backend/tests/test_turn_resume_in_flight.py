@@ -16,18 +16,11 @@ import uuid
 
 from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse
 from app.services import background_checkpoint
-from app.services.turn_checkpoint import (
-    IN_FLIGHT_ROLE,
-    ResumedWork,
-    TurnCheckpoint,
-    _completed_rounds,
-    _in_flight_of,
-    _messages,
-    call_digest,
-    completed_work,
-    in_flight_calls,
-    resume_note,
-)
+from app.services.turn_checkpoint import (IN_FLIGHT_ROLE, ResumedWork,
+                                          TurnCheckpoint, _completed_rounds,
+                                          _in_flight_of, _messages,
+                                          call_digest, completed_work,
+                                          in_flight_calls, resume_note)
 from app.tools.agent_loop import run_agent_loop
 from app.tools.base import ToolCall, ToolDefinition, ToolResult
 

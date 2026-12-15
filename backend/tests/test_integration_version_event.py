@@ -12,15 +12,10 @@ import inspect
 from datetime import UTC, datetime
 
 import pytest
-
 from app.services import integration_versions
 from app.services.integration_versions import (
-    INTEGRATION_VERSION_CHANGED_EVENT,
-    publish_version_change,
-    version_change,
-    version_changed_data,
-    version_changed_event_id,
-)
+    INTEGRATION_VERSION_CHANGED_EVENT, publish_version_change, version_change,
+    version_changed_data, version_changed_event_id)
 
 
 @pytest.mark.parametrize(

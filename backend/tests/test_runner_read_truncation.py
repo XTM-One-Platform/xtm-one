@@ -18,7 +18,8 @@ from app.core.config import settings
 from app.models.runner import Runner
 from app.services.builtin_tools import computer_use
 from app.services.builtin_tools.computer_use import build_computer_use_tools
-from app.services.runners import RUNNER_DEFAULT_READ_BYTES, RUNNER_INLINE_TEXT_BYTES
+from app.services.runners import (RUNNER_DEFAULT_READ_BYTES,
+                                  RUNNER_INLINE_TEXT_BYTES)
 from app.tools.base import ToolCall
 
 LIMIT = 25_000_000

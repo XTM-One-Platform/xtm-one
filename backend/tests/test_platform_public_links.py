@@ -17,17 +17,15 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.core.config import settings
-from app.core.platform_identity import (
-    RegisteredPlatform,
-    platforms_reached_internally,
-    show_on_public_urls,
-)
+from app.core.platform_identity import (RegisteredPlatform,
+                                        platforms_reached_internally,
+                                        show_on_public_urls)
 from app.core.security import encrypt_value
 from app.models.integration import Integration
 from app.services.integration_tools import BindingBasis, ToolBindings
-from app.tools.base import CallableToolExecutor, ToolCall, ToolDefinition, ToolResult
+from app.tools.base import (CallableToolExecutor, ToolCall, ToolDefinition,
+                            ToolResult)
 
 PUBLIC = "http://localhost:8080"
 INTERNAL = "http://opencti:8080"
@@ -254,7 +252,8 @@ def test_the_value_check_catches_a_secret_in_a_value():
 
 
 async def test_a_credential_bearing_registration_never_reaches_an_answer():
-    from app.services.url_guard import PlatformLinkBases, finalize_platform_links
+    from app.services.url_guard import (PlatformLinkBases,
+                                        finalize_platform_links)
 
     platform = RegisteredPlatform("opencti", "http://admin:s3cret@localhost:8080", api_url=INTERNAL)
 
@@ -378,7 +377,9 @@ async def test_the_tools_call_the_internal_url_and_link_to_the_registered_url(pl
 
     integ = _integration(INTERNAL)
     db = _Db([_registration(integ.id)], [integ])
-    _defs, executor = await build_integration_tools(db, ToolBindings({"opencti": [str(integ.id)]}, basis=BindingBasis.CALLER_CHECKED, reason="test"))
+    _defs, executor = await build_integration_tools(
+        db, ToolBindings({"opencti": [str(integ.id)]}, basis=BindingBasis.CALLER_CHECKED, reason="test")
+    )
 
     assert await _run(executor, "opencti_lookup") == f"Link: [Open in OpenCTI]({PUBLIC}/dashboard/id/{ENTITY})"
     assert await _run(executor, "opencti_lookup_result") == f"{PUBLIC}/dashboard/id/{ENTITY}"
@@ -390,7 +391,9 @@ async def test_without_an_internal_url_the_tools_are_left_as_built(platform_tool
 
     integ = _integration(INTERNAL)
     db = _Db([_registration(integ.id, api_url=None)], [integ])
-    _defs, executor = await build_integration_tools(db, ToolBindings({"opencti": [str(integ.id)]}, basis=BindingBasis.CALLER_CHECKED, reason="test"))
+    _defs, executor = await build_integration_tools(
+        db, ToolBindings({"opencti": [str(integ.id)]}, basis=BindingBasis.CALLER_CHECKED, reason="test")
+    )
 
     assert await _run(executor, "opencti_lookup") == f"Link: [Open in OpenCTI]({INTERNAL}/dashboard/id/{ENTITY})"
     assert executor.handler("opencti_lookup").__name__ == "lookup"
@@ -402,7 +405,9 @@ async def test_an_integration_no_registration_created_costs_no_query(platform_to
 
     integ = _integration(INTERNAL, auth_type="api_key")
     db = _Db([_registration(integ.id)], [integ])
-    _defs, executor = await build_integration_tools(db, ToolBindings({"opencti": [str(integ.id)]}, basis=BindingBasis.CALLER_CHECKED, reason="test"))
+    _defs, executor = await build_integration_tools(
+        db, ToolBindings({"opencti": [str(integ.id)]}, basis=BindingBasis.CALLER_CHECKED, reason="test")
+    )
 
     assert await _run(executor, "opencti_lookup") == f"Link: [Open in OpenCTI]({INTERNAL}/dashboard/id/{ENTITY})"
     assert db.registration_reads == 0
@@ -539,7 +544,8 @@ async def test_the_bound_platforms_are_collected_on_their_registered_url():
 
 async def test_an_opencrq_link_on_its_internal_url_is_shown_on_its_registered_url():
     """OpenCRQ has no route the guard validates, but its links are shown too."""
-    from app.services.url_guard import collect_platform_link_bases, finalize_platform_links
+    from app.services.url_guard import (collect_platform_link_bases,
+                                        finalize_platform_links)
 
     integ = _integration("http://opencrq:3000", provider="opencrq")
     registration = _registration(integ.id, api_url="http://opencrq:3000", platform_url="http://localhost:3000")
@@ -596,7 +602,8 @@ class _TransactionalDb(_Db):
 )
 async def test_a_failed_lookup_leaves_the_callers_session_usable(fail_on, urls):
     """Either query of the lookup may fail: each runs in a savepoint."""
-    from app.services.url_guard import PlatformLinkBases, collect_platform_link_bases
+    from app.services.url_guard import (PlatformLinkBases,
+                                        collect_platform_link_bases)
 
     integ = _integration(INTERNAL)
     db = _TransactionalDb(fail_on=fail_on, registrations=[_registration(integ.id)], integrations=[integ])

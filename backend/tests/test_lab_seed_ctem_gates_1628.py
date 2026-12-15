@@ -109,10 +109,22 @@ def test_the_second_case_reads_remediation_options_waiting_and_a_free_text_answe
     history, decisions = [], []
     for row in rows:
         for outcome, at, by, option in row["events"]:
-            history.append({"kind": "gate", "from": row["gate"], "to": outcome, "at": at.isoformat(),
-                            "reason": by.replace("{admin}", "admin"), "evidence": option})
-        decision = {"status": {"waiting": "open"}.get(row["record"], row["record"]), "created_at": row["asked_at"],
-                    "deadline": row["deadline"], "ask": module.ask(row["gate"], row["deadline"])}
+            history.append(
+                {
+                    "kind": "gate",
+                    "from": row["gate"],
+                    "to": outcome,
+                    "at": at.isoformat(),
+                    "reason": by.replace("{admin}", "admin"),
+                    "evidence": option,
+                }
+            )
+        decision = {
+            "status": {"waiting": "open"}.get(row["record"], row["record"]),
+            "created_at": row["asked_at"],
+            "deadline": row["deadline"],
+            "ask": module.ask(row["gate"], row["deadline"]),
+        }
         if row["free_text"]:
             decision.update(answer={"text": module.FREE_TEXT}, answered_by="admin", answered_at=row["answered_at"])
         decisions.append({"gate": row["gate"], "work_item_id": row["key"], "decision": decision})
@@ -122,8 +134,15 @@ def test_the_second_case_reads_remediation_options_waiting_and_a_free_text_answe
     assert review["status"] == "answered" and review["option"] is None and review["comment"] == module.FREE_TEXT
     # The remediation options carry every head of ctem_remediation_decision._effect_line.
     effects = "; ".join(o["effect"] for o in module.ask("ctem.remediation.decision", None)["options"])
-    for head in ("not priced: ", "residual risk: ", "time to apply ", "pre-approved runbook ",
-                 "applies beyond this case", "not undone by reopening the case", "before applying: "):
+    for head in (
+        "not priced: ",
+        "residual risk: ",
+        "time to apply ",
+        "pre-approved runbook ",
+        "applies beyond this case",
+        "not undone by reopening the case",
+        "before applying: ",
+    ):
         assert head in effects, head
     assert module.ask("ctem.analyst_review", None)["options"] == module.OPTIONS
 

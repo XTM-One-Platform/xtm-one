@@ -16,13 +16,9 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import app.models  # noqa: F401 - registers every table on Base.metadata
 import httpx
 import pytest
-from fastapi import Depends, FastAPI
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
-import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.api import deps
 from app.api.v1 import custom_dashboards
 from app.core.database import get_db
@@ -32,6 +28,9 @@ from app.models.group import Group, GroupMember
 from app.models.user import User
 from app.services.dashboard_assets import DASHBOARD_ASSET_SOURCE
 from app.services.dashboard_definition import validate_definition
+from fastapi import Depends, FastAPI
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 # Every dashboard route is behind DASHBOARD_STUDIO: on for the module.
@@ -151,7 +150,9 @@ def _assets(ids: dict, key: str = "dashboard", suffix: str = "") -> str:
     return f"/api/v1/custom-dashboards/{ids[key]}/assets{suffix}"
 
 
-async def _upload(client: httpx.AsyncClient, url: str, data: bytes = _PNG, name: str = "map.png", ctype: str = "image/png"):
+async def _upload(
+    client: httpx.AsyncClient, url: str, data: bytes = _PNG, name: str = "map.png", ctype: str = "image/png"
+):
     return await client.post(url, files={"file": (name, data, ctype)})
 
 
@@ -206,7 +207,9 @@ async def test_uploading_is_a_studio_route(object_store, monkeypatch) -> None:
     ],
     ids=["html", "html-as-png", "broken-svg", "empty", "too-large"],
 )
-async def test_an_upload_that_is_no_image_is_refused(data, name, ctype, detail, object_store, dashboard_studio_enabled) -> None:
+async def test_an_upload_that_is_no_image_is_refused(
+    data, name, ctype, detail, object_store, dashboard_studio_enabled
+) -> None:
     async with _world() as (scratch, ids), _client(scratch.sessions, ids["owner"]) as client:
         answer = await _upload(client, _assets(ids), data, name, ctype)
     assert (answer.status_code, detail in answer.json()["detail"]) == (422, True)
@@ -234,7 +237,10 @@ async def test_a_file_is_served_only_while_its_dashboard_draws_it(object_store, 
             assert read.status_code == status, who
             if status == 200:
                 assert read.content == _PNG
-                assert (read.headers["x-content-type-options"], "sandbox" in read.headers["content-security-policy"]) == (
+                assert (
+                    read.headers["x-content-type-options"],
+                    "sandbox" in read.headers["content-security-policy"],
+                ) == (
                     "nosniff",
                     True,
                 )
@@ -242,7 +248,9 @@ async def test_a_file_is_served_only_while_its_dashboard_draws_it(object_store, 
             assert (await client.get(_assets(ids, suffix="/not-a-uuid"))).status_code == 404
 
 
-async def test_a_file_of_another_dashboard_is_never_served_through_this_one(object_store, dashboard_studio_enabled) -> None:
+async def test_a_file_of_another_dashboard_is_never_served_through_this_one(
+    object_store, dashboard_studio_enabled
+) -> None:
     async with _world() as (scratch, ids):
         async with _client(scratch.sessions, ids["stranger"]) as client:
             foreign = (await _upload(client, _assets(ids, "other"))).json()["id"]
@@ -276,12 +284,18 @@ async def test_deleting_the_dashboard_deletes_its_files(object_store, dashboard_
         async with _client(scratch.sessions, ids["owner"]) as client:
             assert (await client.delete(f"/api/v1/custom-dashboards/{ids['dashboard']}")).status_code == 204
         async with scratch.sessions() as db:
-            rows = (await db.execute(select(FileAttachment).where(FileAttachment.source == DASHBOARD_ASSET_SOURCE))).scalars().all()
+            rows = (
+                (await db.execute(select(FileAttachment).where(FileAttachment.source == DASHBOARD_ASSET_SOURCE)))
+                .scalars()
+                .all()
+            )
         assert [row.s3_object_name.split("/")[1] for row in rows] == [str(ids["other"])]
         assert [key.split("/")[1] for key in object_store] == [str(ids["other"])]
 
 
-async def test_a_copy_draws_copies_of_its_images_never_the_original_s_files(object_store, dashboard_studio_enabled) -> None:
+async def test_a_copy_draws_copies_of_its_images_never_the_original_s_files(
+    object_store, dashboard_studio_enabled
+) -> None:
     async with _world() as (scratch, ids):
         async with _client(scratch.sessions, ids["owner"]) as client:
             file_id = (await _upload(client, _assets(ids))).json()["id"]
@@ -290,7 +304,11 @@ async def test_a_copy_draws_copies_of_its_images_never_the_original_s_files(obje
             copied = await client.post(f"/api/v1/custom-dashboards/{ids['dashboard']}/duplicate")
             assert copied.status_code == 201, copied.text
             copy_id = copied.json()["id"]
-            [twin] = [v["options"]["fileId"] for v in copied.json()["spec"]["visualizations"].values() if v["type"] == "xtm.image"]
+            [twin] = [
+                v["options"]["fileId"]
+                for v in copied.json()["spec"]["visualizations"].values()
+                if v["type"] == "xtm.image"
+            ]
             served = await client.get(f"/api/v1/custom-dashboards/{copy_id}/assets/{twin}")
             # The original's file is never served through the copy.
             original = await client.get(f"/api/v1/custom-dashboards/{copy_id}/assets/{file_id}")

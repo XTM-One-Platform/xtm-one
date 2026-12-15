@@ -24,11 +24,11 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from app.models.ctem_case import CtemCase, CtemCaseEvent
+from app.services.ctem_case_header_text import (HEADER_FIELDS, needs_rewrite,
+                                                rewrite_refusal)
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services.ctem_case_header_text import HEADER_FIELDS, needs_rewrite, rewrite_refusal
 
 #: The evidence an agent read answered by a rewrite carries (the request reopens with the new text).
 REWORDED_EVIDENCE_REQUEST = "reworded (#5284)"

@@ -16,7 +16,6 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
-
 from app.api.v1.mcp_platform import OPENCRQ_MCP_READ_TOOLS, OPENCRQ_MCP_TOOLS
 from app.integrations.providers.opencrq import _common as opencrq_common
 from app.integrations.providers.opencrq import build_tools, crq

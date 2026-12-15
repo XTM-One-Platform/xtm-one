@@ -3,12 +3,11 @@
 import asyncio
 from logging.config import fileConfig
 
-from sqlalchemy import pool
-from sqlalchemy.ext.asyncio import async_engine_from_config
-
 # Import ALL models so Base.metadata is fully populated.
 # All model registrations are centralized in app/models/__init__.py.
 import app.models
+from sqlalchemy import pool
+from sqlalchemy.ext.asyncio import async_engine_from_config
 
 _ = app.models  # side-effect import: registers all models with Base.metadata
 from alembic import context
@@ -49,9 +48,7 @@ def do_run_migrations(connection):
         # Read before the first pending migration moves ``alembic_version``: a
         # contract migration needs the release this run STARTED from, the one
         # the replicas being replaced still run (``applied_before_this_run``).
-        config.attributes[STARTING_HEADS_ATTRIBUTE] = tuple(
-            context.get_context().get_current_heads()
-        )
+        config.attributes[STARTING_HEADS_ATTRIBUTE] = tuple(context.get_context().get_current_heads())
         context.run_migrations()
 
 

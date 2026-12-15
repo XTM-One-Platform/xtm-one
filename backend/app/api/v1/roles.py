@@ -14,11 +14,6 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
-from pydantic import BaseModel, Field
-from sqlalchemy import delete, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import AfterCommit, require_admin, run_after_commit
 from app.api.v1.helpers import parse_path_id
 from app.core.database import get_db
@@ -27,6 +22,10 @@ from app.models.role import GroupRole, Role
 from app.models.user import User
 from app.services import capabilities as caps
 from app.services.audit import log_audit
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from pydantic import BaseModel, Field
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 router = APIRouter()
 

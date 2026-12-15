@@ -46,9 +46,8 @@ from app.tools.base import CallableToolExecutor, ToolDefinition
 from ._shared import logger
 
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.services.organization.profile import OrganizationProfile
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 ORGANIZATION_CONTEXT_TOOL = "get_organization"
 _SOURCE = "builtin:organization_context"
@@ -93,7 +92,9 @@ def build_organization_context_tool(
         from app.services import organizations as orgs
         from app.services.organization import categories as cats
         from app.services.organization.injection import category_counts
-        from app.services.organization.profile import agent_list_counts, current_version, hydrated_profile
+        from app.services.organization.profile import (agent_list_counts,
+                                                       current_version,
+                                                       hydrated_profile)
 
         ref = str(organization or "").strip()
         wanted = str(category or "").strip().lower()
@@ -164,12 +165,10 @@ def build_organization_context_tool(
 
     async def _primary_block(db: AsyncSession) -> str:
         """The primary profile as an agent reads it, its asset and group counts from the records (#1543)."""
-        from app.services.organization.profile import (
-            agent_list_counts,
-            ctem_work_for,
-            current_version,
-            render_for_agent,
-        )
+        from app.services.organization.profile import (agent_list_counts,
+                                                       ctem_work_for,
+                                                       current_version,
+                                                       render_for_agent)
 
         primary = await current_version(db)
         return render_for_agent(

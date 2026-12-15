@@ -13,9 +13,11 @@ from unittest.mock import MagicMock, patch
 
 import httpx
 import pytest
-
 from app.integrations.providers.github import build_tools
-from app.integrations.providers.github.rebase import Commit, parse_resolutions, replay_message, replayed_from
+from app.integrations.providers.github.rebase import (Commit,
+                                                      parse_resolutions,
+                                                      replay_message,
+                                                      replayed_from)
 
 _SAFE_REQUEST = "app.integrations.providers.github._common.safe_request"
 API = "https://api.github.com/repos/acme/app"

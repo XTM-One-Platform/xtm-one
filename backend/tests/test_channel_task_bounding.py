@@ -22,7 +22,6 @@ import asyncio
 import inspect
 
 import pytest
-
 from app.channels import base as channel_base
 from app.channels.base import spawn_channel_task
 from app.core.config import settings
@@ -60,9 +59,7 @@ async def test_spawn_channel_task_caps_concurrency(monkeypatch):
     tasks = [spawn_channel_task(worker(), name="t") for _ in range(8)]
     # Let the event loop run every task that can acquire the semaphore.
     await asyncio.sleep(0.05)
-    assert max_running == 3, (
-        f"expected at most 3 concurrent tasks, saw {max_running}"
-    )
+    assert max_running == 3, f"expected at most 3 concurrent tasks, saw {max_running}"
 
     gate.set()
     await asyncio.gather(*tasks)
@@ -275,9 +272,9 @@ def _bare_create_task_process_targets(source: str) -> list[str]:
         if not isinstance(node, ast.Call) or not node.args:
             continue
         func = node.func
-        is_create_task = (
-            isinstance(func, ast.Attribute) and func.attr == "create_task"
-        ) or (isinstance(func, ast.Name) and func.id == "create_task")
+        is_create_task = (isinstance(func, ast.Attribute) and func.attr == "create_task") or (
+            isinstance(func, ast.Name) and func.id == "create_task"
+        )
         if not is_create_task:
             continue
         first = node.args[0]
@@ -285,11 +282,7 @@ def _bare_create_task_process_targets(source: str) -> list[str]:
             continue
         callee = first.func
         target = (
-            callee.attr
-            if isinstance(callee, ast.Attribute)
-            else callee.id
-            if isinstance(callee, ast.Name)
-            else None
+            callee.attr if isinstance(callee, ast.Attribute) else callee.id if isinstance(callee, ast.Name) else None
         )
         if target and target.startswith("_process"):
             offenders.append(target)
@@ -307,9 +300,7 @@ def test_channels_use_bounded_spawn_not_bare_create_task(module_path):
     module = importlib.import_module(module_path)
     source = inspect.getsource(module)
 
-    assert "spawn_channel_task(" in source, (
-        f"{module_path} must dispatch inbound processing via spawn_channel_task"
-    )
+    assert "spawn_channel_task(" in source, f"{module_path} must dispatch inbound processing via spawn_channel_task"
     offenders = _bare_create_task_process_targets(source)
     assert not offenders, (
         f"{module_path} dispatches {offenders} via a bare asyncio.create_task; "
@@ -322,15 +313,9 @@ def test_bare_create_task_guard_is_format_insensitive():
     even when reformatted across lines (the old substring check did not), while
     leaving the bounded dispatch and non-message setup tasks untouched."""
     multiline_bypass = (
-        "import asyncio\n"
-        "def f(inbound):\n"
-        "    asyncio.create_task(\n"
-        "        _process_slack_message(inbound)\n"
-        "    )\n"
+        "import asyncio\ndef f(inbound):\n    asyncio.create_task(\n        _process_slack_message(inbound)\n    )\n"
     )
-    assert _bare_create_task_process_targets(multiline_bypass) == [
-        "_process_slack_message"
-    ]
+    assert _bare_create_task_process_targets(multiline_bypass) == ["_process_slack_message"]
     # The old substring check would have missed exactly this reformatting.
     assert "asyncio.create_task(_process" not in multiline_bypass
 

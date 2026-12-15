@@ -12,12 +12,12 @@ Contract: ``dev-docs/mcp-server-user-credentials.md``.
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import DateTime, ForeignKey, Index, String, Text, UniqueConstraint, text
-from sqlalchemy.dialects.postgresql import UUID
-from sqlalchemy.orm import Mapped, mapped_column, relationship
-
 from app.core.database import Base
 from app.models.mcp_server import MCPServer
+from sqlalchemy import (DateTime, ForeignKey, Index, String, Text,
+                        UniqueConstraint, text)
+from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 
 class MCPServerUserCredential(Base):
@@ -57,9 +57,7 @@ class MCPServerUserCredential(Base):
     # ``connected`` / ``error`` / ``disconnected``, as ``MCPServer.oauth_status``.
     oauth_status: Mapped[str] = mapped_column(String(20), nullable=False, default="connected")
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),

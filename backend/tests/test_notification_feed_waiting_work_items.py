@@ -10,7 +10,6 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import notification_feed as feed
 
 ITEM_ID = "8d2c3f1e-1111-4a5b-9c7d-2e3f4a5b6c7d"

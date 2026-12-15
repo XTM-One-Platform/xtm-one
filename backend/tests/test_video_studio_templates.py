@@ -6,11 +6,12 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import template_containers
-from app.services.template_container_seed import BUILTIN_TEMPLATE_CONTAINERS, builtin_containers_for
+from app.services.template_container_seed import (BUILTIN_TEMPLATE_CONTAINERS,
+                                                  builtin_containers_for)
 from app.services.video_studio import templates, themes
-from app.services.video_studio.spec import VideoSpecError, authored_spec, validate_video_spec
+from app.services.video_studio.spec import (VideoSpecError, authored_spec,
+                                            validate_video_spec)
 
 pytestmark = pytest.mark.usefixtures("video_studio_enabled")
 
@@ -101,7 +102,8 @@ def test_a_brand_video_ships_every_asset_of_its_deck(slug):
     """A video places what its deck places: the same files - the
     screenshots, diagrams and photos of an image scene, the logos of a
     `logo_grid` figure - and the same marks on its cards and watermark."""
-    from app.services.template_asset_seed import load_brand_manifests, merge_manifests
+    from app.services.template_asset_seed import (load_brand_manifests,
+                                                  merge_manifests)
     from app.services.video_studio.spec import BRAND_ASSETS
 
     merged = merge_manifests(load_brand_manifests())
@@ -118,7 +120,8 @@ def test_the_filigran_brand_film_carries_the_brand_pictures():
     """A brand film needs the brand's own material: the team, events and
     products (its customer and partner logos are private libraries, included
     like every Copilot template's: test_template_asset_seed)."""
-    from app.services.template_asset_seed import load_brand_manifests, merge_manifests
+    from app.services.template_asset_seed import (load_brand_manifests,
+                                                  merge_manifests)
 
     merged = merge_manifests(load_brand_manifests())
     roles = {asset.role for asset in merged["filigran-brand-film"]}

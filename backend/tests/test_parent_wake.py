@@ -15,12 +15,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-
-from app.services.parent_wake import (
-    PARENT_WAKE_SOURCE,
-    format_parent_wake_prompt,
-    should_wake_parent,
-)
+from app.services.parent_wake import (PARENT_WAKE_SOURCE,
+                                      format_parent_wake_prompt,
+                                      should_wake_parent)
 from tests.agentic_gate_stub import stub_agentic_gate
 
 
@@ -133,19 +130,11 @@ def test_should_wake_parent_skips_incomplete():
 
 
 def test_should_wake_parent_skips_delivery_suppressed():
-    assert (
-        should_wake_parent(
-            _task(status="completed", metadata={"delivery_suppressed": True})
-        )
-        is False
-    )
+    assert should_wake_parent(_task(status="completed", metadata={"delivery_suppressed": True})) is False
 
 
 def test_should_wake_parent_skips_already_woken():
-    assert (
-        should_wake_parent(_task(status="completed", metadata={"parent_woken": True}))
-        is False
-    )
+    assert should_wake_parent(_task(status="completed", metadata={"parent_woken": True})) is False
 
 
 def test_should_wake_parent_disable_chat_child_still_wakes():
@@ -157,38 +146,18 @@ def test_should_not_dump_extract_when_parent_will_wake():
     from app.services.sub_agent import _should_deliver_completion_notice
 
     task = _task(status="completed")
-    assert (
-        _should_deliver_completion_notice(
-            task, disable_chat=False, has_response=True
-        )
-        is False
-    )
+    assert _should_deliver_completion_notice(task, disable_chat=False, has_response=True) is False
 
 
 def test_should_dump_extract_only_when_parent_will_not_wake():
     from app.services.sub_agent import _should_deliver_completion_notice
 
     already_woken = _task(status="completed", metadata={"parent_woken": True})
-    assert (
-        _should_deliver_completion_notice(
-            already_woken, disable_chat=False, has_response=True
-        )
-        is True
-    )
-    assert (
-        _should_deliver_completion_notice(
-            _task(status="completed"), disable_chat=True, has_response=True
-        )
-        is False
-    )
+    assert _should_deliver_completion_notice(already_woken, disable_chat=False, has_response=True) is True
+    assert _should_deliver_completion_notice(_task(status="completed"), disable_chat=True, has_response=True) is False
     no_conv = _task(status="completed")
     no_conv.conversation_id = None
-    assert (
-        _should_deliver_completion_notice(
-            no_conv, disable_chat=False, has_response=True
-        )
-        is False
-    )
+    assert _should_deliver_completion_notice(no_conv, disable_chat=False, has_response=True) is False
 
 
 class _FakeResult:
@@ -242,9 +211,7 @@ async def test_wake_skips_when_task_already_woken(monkeypatch):
     session = _FakeSession([_FakeResult(task)])
     monkeypatch.setattr("app.core.database.async_session", lambda: session)
     run_mock = AsyncMock()
-    monkeypatch.setattr(
-        "app.services.parent_wake._run_parent_wake_turn", run_mock
-    )
+    monkeypatch.setattr("app.services.parent_wake._run_parent_wake_turn", run_mock)
 
     await _wake_parent_conversation(
         task_id=str(task.id),
@@ -264,9 +231,7 @@ async def test_wake_skips_missing_conversation(monkeypatch):
     session = _FakeSession([_FakeResult(task), _FakeResult(None)])
     monkeypatch.setattr("app.core.database.async_session", lambda: session)
     run_mock = AsyncMock()
-    monkeypatch.setattr(
-        "app.services.parent_wake._run_parent_wake_turn", run_mock
-    )
+    monkeypatch.setattr("app.services.parent_wake._run_parent_wake_turn", run_mock)
 
     await _wake_parent_conversation(
         task_id=str(task.id),
@@ -280,14 +245,13 @@ async def test_wake_skips_missing_conversation(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_idle_wake_runs_parent_chat(monkeypatch):
-    from app.services.parent_wake import _run_parent_wake_turn, format_parent_wake_prompt
+    from app.services.parent_wake import (_run_parent_wake_turn,
+                                          format_parent_wake_prompt)
 
     conv = _conv()
     user_id = str(conv.user_id)
     task_id = str(uuid.uuid4())
-    wake_text = format_parent_wake_prompt(
-        task_id=task_id, agent_name="Researcher", terminal_status="completed"
-    )
+    wake_text = format_parent_wake_prompt(task_id=task_id, agent_name="Researcher", terminal_status="completed")
     history_msg = SimpleNamespace(role="user", content=wake_text)
 
     store_calls: list[str] = []
@@ -321,18 +285,10 @@ async def test_idle_wake_runs_parent_chat(monkeypatch):
     session.commit = _commit
 
     monkeypatch.setattr("app.channels.router.store_message", store)
-    monkeypatch.setattr(
-        "app.services.chat_turn_guard.acquire_or_fold", acquire
-    )
-    monkeypatch.setattr(
-        "app.services.chat_turn_guard.release_turn_and_drain", release
-    )
-    monkeypatch.setattr(
-        "app.core.database.release_db_connection_before_loop", AsyncMock()
-    )
-    monkeypatch.setattr(
-        "app.channels.router.get_conversation_history", history
-    )
+    monkeypatch.setattr("app.services.chat_turn_guard.acquire_or_fold", acquire)
+    monkeypatch.setattr("app.services.chat_turn_guard.release_turn_and_drain", release)
+    monkeypatch.setattr("app.core.database.release_db_connection_before_loop", AsyncMock())
+    monkeypatch.setattr("app.channels.router.get_conversation_history", history)
     monkeypatch.setattr("app.services.agent_chat.run_agent_chat", run_chat)
     monkeypatch.setattr("app.services.sub_agent.publish_task_event", publish)
 
@@ -542,7 +498,8 @@ async def test_a_resume_cut_again_is_queued_before_its_interrupted_close_and_rel
     """The resume is queued while it holds the conversation, so the
     conversation never reads as interrupted with nothing queued (the window
     in which the notice offered the Resume click that made it stand down)."""
-    from app.core.worker_shutdown import WIND_DOWN_CANCEL_MESSAGE, TurnWoundDown
+    from app.core.worker_shutdown import (WIND_DOWN_CANCEL_MESSAGE,
+                                          TurnWoundDown)
     from app.services import chat_turn_stream
     from app.services.parent_wake import _run_parent_wake_turn
 
@@ -639,20 +596,15 @@ async def test_a_wake_shows_the_integrations_its_turn_did_not_use(monkeypatch):
     integration the turn did not use for its user is stored on the reply and
     sent in its ``done`` frame, never dropped silently."""
     from app.services.integration_credentials import (
-        INTEGRATION_NOT_VISIBLE_REASON,
-        UNAVAILABLE_INTEGRATIONS_META_KEY,
-    )
-    from app.services.parent_wake import _run_parent_wake_turn, format_parent_wake_prompt
+        INTEGRATION_NOT_VISIBLE_REASON, UNAVAILABLE_INTEGRATIONS_META_KEY)
+    from app.services.parent_wake import (_run_parent_wake_turn,
+                                          format_parent_wake_prompt)
 
     conv = _conv()
-    conv.tool_overrides_json = json.dumps(
-        {"mcp_server_ids": [str(uuid.uuid4())], "agent_id": str(conv.agent_id)}
-    )
+    conv.tool_overrides_json = json.dumps({"mcp_server_ids": [str(uuid.uuid4())], "agent_id": str(conv.agent_id)})
     user_id = str(conv.user_id)
     task_id = str(uuid.uuid4())
-    wake_text = format_parent_wake_prompt(
-        task_id=task_id, agent_name="Researcher", terminal_status="completed"
-    )
+    wake_text = format_parent_wake_prompt(task_id=task_id, agent_name="Researcher", terminal_status="completed")
     withheld = {"provider": "jira", "reason": INTEGRATION_NOT_VISIBLE_REASON}
 
     async def _run_chat(*_args, **kwargs):
@@ -665,12 +617,8 @@ async def test_a_wake_shows_the_integrations_its_turn_did_not_use(monkeypatch):
     agent = SimpleNamespace(id=conv.agent_id, enabled=True, name="Parent")
     session = _FakeSession([_FakeResult(agent)])
     monkeypatch.setattr("app.channels.router.store_message", store)
-    monkeypatch.setattr(
-        "app.services.chat_turn_guard.acquire_or_fold", AsyncMock(return_value=("token-1", False))
-    )
-    monkeypatch.setattr(
-        "app.services.chat_turn_guard.release_turn_and_drain", AsyncMock(return_value=[])
-    )
+    monkeypatch.setattr("app.services.chat_turn_guard.acquire_or_fold", AsyncMock(return_value=("token-1", False)))
+    monkeypatch.setattr("app.services.chat_turn_guard.release_turn_and_drain", AsyncMock(return_value=[]))
     monkeypatch.setattr("app.core.database.release_db_connection_before_loop", AsyncMock())
     monkeypatch.setattr(
         "app.channels.router.get_conversation_history",
@@ -681,8 +629,14 @@ async def test_a_wake_shows_the_integrations_its_turn_did_not_use(monkeypatch):
     # The saved server is one the owner may still load.
     monkeypatch.setattr(
         "app.services.chat_selection._refused_ids",
-        AsyncMock(return_value={"mcp_server_ids": set(), "custom_tool_ids": set(),
-                                "knowledge_base_ids": set(), "integration_ids": set()}),
+        AsyncMock(
+            return_value={
+                "mcp_server_ids": set(),
+                "custom_tool_ids": set(),
+                "knowledge_base_ids": set(),
+                "integration_ids": set(),
+            }
+        ),
     )
     monkeypatch.setattr(
         "app.services.chat_turn_stream.TurnPublisher.offer",
@@ -700,15 +654,13 @@ async def test_a_wake_shows_the_integrations_its_turn_did_not_use(monkeypatch):
         activity_user_id=user_id,
     )
 
-    assert run_chat.await_args.kwargs["session_mcp_server_ids"] == json.loads(
-        conv.tool_overrides_json
-    )["mcp_server_ids"]
+    assert (
+        run_chat.await_args.kwargs["session_mcp_server_ids"] == json.loads(conv.tool_overrides_json)["mcp_server_ids"]
+    )
     assistant = store.await_args_list[-1].kwargs
     assert assistant["role"] == "assistant"
     # Reported once, even when a nested turn reports the same integration.
-    assert json.loads(assistant["metadata_json"]) == {
-        UNAVAILABLE_INTEGRATIONS_META_KEY: [withheld]
-    }
+    assert json.loads(assistant["metadata_json"]) == {UNAVAILABLE_INTEGRATIONS_META_KEY: [withheld]}
     [done] = [f for f in offered if f.get("type") == "done"]
     assert done[UNAVAILABLE_INTEGRATIONS_META_KEY] == [withheld]
 
@@ -721,14 +673,13 @@ async def test_channel_wake_releases_the_turn_before_the_outbound_delivery(monke
     and refetched saw ``is_processing`` still true and re-adopted a phantom
     "Thinking" for the duration. The turn is released right after ``done``
     is published, before the delivery, and exactly once."""
-    from app.services.parent_wake import _run_parent_wake_turn, format_parent_wake_prompt
+    from app.services.parent_wake import (_run_parent_wake_turn,
+                                          format_parent_wake_prompt)
 
     conv = _conv(channel="slack", channel_thread_id="C123:1.2")
     user_id = str(conv.user_id)
     task_id = str(uuid.uuid4())
-    wake_text = format_parent_wake_prompt(
-        task_id=task_id, agent_name="Researcher", terminal_status="completed"
-    )
+    wake_text = format_parent_wake_prompt(task_id=task_id, agent_name="Researcher", terminal_status="completed")
     order: list[str] = []
 
     async def _store(*_args, **kwargs):
@@ -744,24 +695,16 @@ async def test_channel_wake_releases_the_turn_before_the_outbound_delivery(monke
     agent = SimpleNamespace(id=conv.agent_id, enabled=True, name="Parent")
     session = _FakeSession([_FakeResult(agent)])
     monkeypatch.setattr("app.channels.router.store_message", AsyncMock(side_effect=_store))
-    monkeypatch.setattr(
-        "app.services.chat_turn_guard.acquire_or_fold", AsyncMock(return_value=("token-1", False))
-    )
-    monkeypatch.setattr(
-        "app.services.chat_turn_guard.release_turn_and_drain", AsyncMock(side_effect=_release)
-    )
+    monkeypatch.setattr("app.services.chat_turn_guard.acquire_or_fold", AsyncMock(return_value=("token-1", False)))
+    monkeypatch.setattr("app.services.chat_turn_guard.release_turn_and_drain", AsyncMock(side_effect=_release))
     monkeypatch.setattr("app.core.database.release_db_connection_before_loop", AsyncMock())
     monkeypatch.setattr(
         "app.channels.router.get_conversation_history",
         AsyncMock(return_value=[SimpleNamespace(role="user", content=wake_text)]),
     )
-    monkeypatch.setattr(
-        "app.services.agent_chat.run_agent_chat", AsyncMock(return_value=("Assessed.", None))
-    )
+    monkeypatch.setattr("app.services.agent_chat.run_agent_chat", AsyncMock(return_value=("Assessed.", None)))
     monkeypatch.setattr("app.services.sub_agent.publish_task_event", AsyncMock())
-    monkeypatch.setattr(
-        "app.services.sub_agent._send_proactive_channel_message", AsyncMock(side_effect=_proactive)
-    )
+    monkeypatch.setattr("app.services.sub_agent._send_proactive_channel_message", AsyncMock(side_effect=_proactive))
 
     await _run_parent_wake_turn(
         session,
@@ -783,14 +726,13 @@ async def test_wake_retries_a_failed_early_release_in_its_finally(monkeypatch):
     error. The turn must not be marked released on that failure, or the
     ``finally`` skips its own attempt and the marker stays held until its
     TTL: the ``finally`` retries, and the release happens exactly once."""
-    from app.services.parent_wake import _run_parent_wake_turn, format_parent_wake_prompt
+    from app.services.parent_wake import (_run_parent_wake_turn,
+                                          format_parent_wake_prompt)
 
     conv = _conv()
     user_id = str(conv.user_id)
     task_id = str(uuid.uuid4())
-    wake_text = format_parent_wake_prompt(
-        task_id=task_id, agent_name="Researcher", terminal_status="completed"
-    )
+    wake_text = format_parent_wake_prompt(task_id=task_id, agent_name="Researcher", terminal_status="completed")
     attempts: list[str] = []
 
     async def _release(*_args, **_kwargs):
@@ -802,20 +744,14 @@ async def test_wake_retries_a_failed_early_release_in_its_finally(monkeypatch):
     agent = SimpleNamespace(id=conv.agent_id, enabled=True, name="Parent")
     session = _FakeSession([_FakeResult(agent)])
     monkeypatch.setattr("app.channels.router.store_message", AsyncMock())
-    monkeypatch.setattr(
-        "app.services.chat_turn_guard.acquire_or_fold", AsyncMock(return_value=("token-1", False))
-    )
-    monkeypatch.setattr(
-        "app.services.chat_turn_guard.release_turn_and_drain", AsyncMock(side_effect=_release)
-    )
+    monkeypatch.setattr("app.services.chat_turn_guard.acquire_or_fold", AsyncMock(return_value=("token-1", False)))
+    monkeypatch.setattr("app.services.chat_turn_guard.release_turn_and_drain", AsyncMock(side_effect=_release))
     monkeypatch.setattr("app.core.database.release_db_connection_before_loop", AsyncMock())
     monkeypatch.setattr(
         "app.channels.router.get_conversation_history",
         AsyncMock(return_value=[SimpleNamespace(role="user", content=wake_text)]),
     )
-    monkeypatch.setattr(
-        "app.services.agent_chat.run_agent_chat", AsyncMock(return_value=("Assessed.", None))
-    )
+    monkeypatch.setattr("app.services.agent_chat.run_agent_chat", AsyncMock(return_value=("Assessed.", None)))
     monkeypatch.setattr("app.services.sub_agent.publish_task_event", AsyncMock())
 
     await _run_parent_wake_turn(
@@ -850,18 +786,10 @@ async def test_cancelled_wake_still_releases_turn_lock(monkeypatch):
     session = _FakeSession([_FakeResult(agent)])
 
     monkeypatch.setattr("app.channels.router.store_message", store)
-    monkeypatch.setattr(
-        "app.services.chat_turn_guard.acquire_or_fold", acquire
-    )
-    monkeypatch.setattr(
-        "app.services.chat_turn_guard.release_turn_and_drain", release
-    )
-    monkeypatch.setattr(
-        "app.core.database.release_db_connection_before_loop", AsyncMock()
-    )
-    monkeypatch.setattr(
-        "app.channels.router.get_conversation_history", history
-    )
+    monkeypatch.setattr("app.services.chat_turn_guard.acquire_or_fold", acquire)
+    monkeypatch.setattr("app.services.chat_turn_guard.release_turn_and_drain", release)
+    monkeypatch.setattr("app.core.database.release_db_connection_before_loop", AsyncMock())
+    monkeypatch.setattr("app.channels.router.get_conversation_history", history)
     monkeypatch.setattr("app.services.agent_chat.run_agent_chat", run_chat)
     monkeypatch.setattr("app.services.sub_agent.publish_task_event", publish)
 
@@ -892,9 +820,7 @@ async def test_in_flight_wake_folds_without_running_chat(monkeypatch):
     run_chat = AsyncMock()
 
     monkeypatch.setattr("app.channels.router.store_message", store)
-    monkeypatch.setattr(
-        "app.services.chat_turn_guard.acquire_or_fold", acquire
-    )
+    monkeypatch.setattr("app.services.chat_turn_guard.acquire_or_fold", acquire)
     monkeypatch.setattr("app.services.agent_chat.run_agent_chat", run_chat)
 
     session = _FakeSession([])
@@ -985,9 +911,7 @@ async def test_schedule_parent_wake_if_needed_schedules_completed(monkeypatch):
     sched = MagicMock()
     monkeypatch.setattr("app.services.parent_wake.schedule_parent_wake", sched)
     task = _task(status="completed")
-    _schedule_parent_wake_if_needed(
-        task, agent_name="CSIRT", terminal_status="completed"
-    )
+    _schedule_parent_wake_if_needed(task, agent_name="CSIRT", terminal_status="completed")
     sched.assert_called_once()
     kwargs = sched.call_args.kwargs
     assert kwargs["task_id"] == str(task.id)
@@ -1040,9 +964,7 @@ def test_a_resumed_cut_turn_takes_a_steer_like_any_running_turn():
 def test_message_is_hidden_from_metadata():
     from app.api.v1.chat import _message_is_hidden
 
-    hidden = SimpleNamespace(
-        metadata_json=json.dumps({"hidden": True, "source": PARENT_WAKE_SOURCE})
-    )
+    hidden = SimpleNamespace(metadata_json=json.dumps({"hidden": True, "source": PARENT_WAKE_SOURCE}))
     visible = SimpleNamespace(metadata_json=None)
     assert _message_is_hidden(hidden) is True
     assert _message_is_hidden(visible) is False
@@ -1538,11 +1460,7 @@ async def _run_wake_with_a_stranded_fold(monkeypatch, *, stopped_at, stranded=No
         stopped_at=None if stopped_at is None else now + stopped_at,
     )
     if stranded is None:
-        stranded = [
-            chat_turn_guard.SteeringPayload(
-                text="[Platform] late partner answer", partner_wake=True
-            )
-        ]
+        stranded = [chat_turn_guard.SteeringPayload(text="[Platform] late partner answer", partner_wake=True)]
     releases = iter([stranded, [], []])
 
     run_chat = AsyncMock(return_value=("Assessed.", None))
@@ -1558,14 +1476,10 @@ async def _run_wake_with_a_stranded_fold(monkeypatch, *, stopped_at, stranded=No
     )
     monkeypatch.setattr("app.services.chat_turn_guard.requeue_stranded", requeue)
     monkeypatch.setattr("app.core.database.release_db_connection_before_loop", AsyncMock())
-    monkeypatch.setattr(
-        "app.channels.router.get_conversation_history", AsyncMock(return_value=[])
-    )
+    monkeypatch.setattr("app.channels.router.get_conversation_history", AsyncMock(return_value=[]))
     monkeypatch.setattr("app.services.agent_chat.run_agent_chat", run_chat)
     monkeypatch.setattr("app.services.sub_agent.publish_task_event", AsyncMock())
-    monkeypatch.setattr(
-        "app.services.parent_wake.load_result_file_refs", AsyncMock(return_value=[])
-    )
+    monkeypatch.setattr("app.services.parent_wake.load_result_file_refs", AsyncMock(return_value=[]))
 
     await _run_parent_wake_turn(
         session,
@@ -1650,9 +1564,7 @@ async def test_a_stopped_wake_turn_answers_the_user_before_the_partner(monkeypat
 
     from app.services import chat_turn_guard
 
-    partner = chat_turn_guard.SteeringPayload(
-        text="[Platform] late partner answer", partner_wake=True
-    )
+    partner = chat_turn_guard.SteeringPayload(text="[Platform] late partner answer", partner_wake=True)
     user = chat_turn_guard.SteeringPayload(text="Stop that, check the logs instead")
     run_chat, requeue, _stranded, session = await _run_wake_with_a_stranded_fold(
         monkeypatch, stopped_at=timedelta(seconds=-1), stranded=[partner, user]
@@ -1671,9 +1583,7 @@ async def test_a_stop_at_the_submission_instant_drops_the_answer(monkeypatch):
     from datetime import UTC, datetime
 
     instant = datetime.now(UTC)
-    run_turn = await _wake_before_delivery(
-        monkeypatch, db_stopped_at=instant, recorded_stop=None, delegated_at=instant
-    )
+    run_turn = await _wake_before_delivery(monkeypatch, db_stopped_at=instant, recorded_stop=None, delegated_at=instant)
     run_turn.assert_not_awaited()
 
 
@@ -1773,9 +1683,7 @@ async def test_a_stop_landing_before_the_wake_owns_the_turn_starts_no_turn(monke
     monkeypatch.setattr("app.services.chat_turn_guard.release_turn_and_drain", release)
     monkeypatch.setattr("app.services.chat_turn_guard.requeue_stranded", requeue)
     monkeypatch.setattr("app.core.database.release_db_connection_before_loop", AsyncMock())
-    monkeypatch.setattr(
-        "app.channels.router.get_conversation_history", AsyncMock(return_value=[])
-    )
+    monkeypatch.setattr("app.channels.router.get_conversation_history", AsyncMock(return_value=[]))
     monkeypatch.setattr("app.services.agent_chat.run_agent_chat", run_chat)
     monkeypatch.setattr("app.services.sub_agent.publish_task_event", AsyncMock())
 
@@ -1857,9 +1765,7 @@ async def _run_fenced_wake(monkeypatch, *, db_stopped_at, recorded_stop, **kwarg
         "app.services.chat_turn_guard.acquire_or_fold",
         AsyncMock(return_value=("token-1", False)),
     )
-    monkeypatch.setattr(
-        "app.services.chat_turn_guard.release_turn_and_drain", AsyncMock(return_value=[])
-    )
+    monkeypatch.setattr("app.services.chat_turn_guard.release_turn_and_drain", AsyncMock(return_value=[]))
     monkeypatch.setattr("app.services.chat_turn_guard.requeue_stranded", AsyncMock())
     monkeypatch.setattr(
         chat_turn_guard,
@@ -1868,14 +1774,10 @@ async def _run_fenced_wake(monkeypatch, *, db_stopped_at, recorded_stop, **kwarg
         raising=False,
     )
     monkeypatch.setattr("app.core.database.release_db_connection_before_loop", AsyncMock())
-    monkeypatch.setattr(
-        "app.channels.router.get_conversation_history", AsyncMock(return_value=[])
-    )
+    monkeypatch.setattr("app.channels.router.get_conversation_history", AsyncMock(return_value=[]))
     monkeypatch.setattr("app.services.agent_chat.run_agent_chat", run_chat)
     monkeypatch.setattr("app.services.sub_agent.publish_task_event", AsyncMock())
-    monkeypatch.setattr(
-        "app.services.parent_wake.load_result_file_refs", AsyncMock(return_value=[])
-    )
+    monkeypatch.setattr("app.services.parent_wake.load_result_file_refs", AsyncMock(return_value=[]))
     await _run_parent_wake_turn(
         session,
         conversation=conv,
@@ -2104,18 +2006,12 @@ async def test_the_wake_bridge_does_not_inject_a_stopped_partner_answer(monkeypa
         "app.services.chat_turn_guard.acquire_or_fold",
         AsyncMock(return_value=("token-1", False)),
     )
-    monkeypatch.setattr(
-        "app.services.chat_turn_guard.release_turn_and_drain", AsyncMock(return_value=[])
-    )
+    monkeypatch.setattr("app.services.chat_turn_guard.release_turn_and_drain", AsyncMock(return_value=[]))
     monkeypatch.setattr("app.core.database.release_db_connection_before_loop", AsyncMock())
-    monkeypatch.setattr(
-        "app.channels.router.get_conversation_history", AsyncMock(return_value=[])
-    )
+    monkeypatch.setattr("app.channels.router.get_conversation_history", AsyncMock(return_value=[]))
     monkeypatch.setattr("app.services.agent_chat.run_agent_chat", _run_chat)
     monkeypatch.setattr("app.services.sub_agent.publish_task_event", AsyncMock())
-    monkeypatch.setattr(
-        "app.services.parent_wake.load_result_file_refs", AsyncMock(return_value=[])
-    )
+    monkeypatch.setattr("app.services.parent_wake.load_result_file_refs", AsyncMock(return_value=[]))
 
     await _run_parent_wake_turn(
         _StopAwareSession(agent=agent, stopped_at=None),
@@ -2142,18 +2038,14 @@ async def test_a_drain_holds_back_only_the_answers_of_stopped_work(monkeypatch):
     stopped = datetime.now(UTC)
 
     def _partner(text, delegated_at=None):
-        return chat_turn_guard.SteeringPayload(
-            text=text, partner_wake=True, delegated_at=delegated_at
-        )
+        return chat_turn_guard.SteeringPayload(text=text, partner_wake=True, delegated_at=delegated_at)
 
     at_stop = _partner("sent at the stop", stopped)
     before = _partner("sent before", stopped - timedelta(seconds=1))
     after = _partner("sent after", stopped + timedelta(seconds=1))
     unstamped = _partner("from an older replica")
     user = chat_turn_guard.SteeringPayload(text="user message")
-    task_wake = chat_turn_guard.SteeringPayload(
-        text="[Platform] Background task t-2 (CSIRT) completed."
-    )
+    task_wake = chat_turn_guard.SteeringPayload(text="[Platform] Background task t-2 (CSIRT) completed.")
     opened: list[object] = []
 
     class _Session:
@@ -2178,14 +2070,14 @@ async def test_a_drain_holds_back_only_the_answers_of_stopped_work(monkeypatch):
     assert latest_stop.await_args.args[1] == uuid.UUID(conv_id)
 
     opened.clear()
-    assert await parent_wake.without_stopped_partner_answers(
-        conv_id, [user, unstamped, task_wake]
-    ) == [user, unstamped, task_wake]
+    assert await parent_wake.without_stopped_partner_answers(conv_id, [user, unstamped, task_wake]) == [
+        user,
+        unstamped,
+        task_wake,
+    ]
     assert opened == [], "the Stop was read for a drain nothing could be held from"
 
-    monkeypatch.setattr(
-        parent_wake, "_latest_stop", AsyncMock(side_effect=RuntimeError("db down"))
-    )
+    monkeypatch.setattr(parent_wake, "_latest_stop", AsyncMock(side_effect=RuntimeError("db down")))
     assert await parent_wake.without_stopped_partner_answers(conv_id, [before]) == [before]
 
 
@@ -2274,16 +2166,14 @@ class _ConversationThenAgentSession(_AgentSession):
 @pytest.mark.asyncio
 async def test_a_chat_turns_unanswered_fold_is_answered_by_a_follow_up_turn(monkeypatch, folded_wake):
     """A message folded into a web or REST turn after that turn's last look:
-once the turn released the lock, a follow-up turn answers it,
-    stores nothing of it again, reads it as a person's message (defused,
-    never restored) and leaves the conversation free."""
+    once the turn released the lock, a follow-up turn answers it,
+        stores nothing of it again, reads it as a person's message (defused,
+        never restored) and leaves the conversation free."""
     from app.services import parent_wake
 
     env = folded_wake
     agent = SimpleNamespace(id=env.conv.agent_id, enabled=True, name="Parent")
-    monkeypatch.setattr(
-        "app.core.database.async_session", lambda: _ConversationThenAgentSession(env.conv, agent)
-    )
+    monkeypatch.setattr("app.core.database.async_session", lambda: _ConversationThenAgentSession(env.conv, agent))
 
     async def _conversation(_content, _kwargs):
         return "Compared."

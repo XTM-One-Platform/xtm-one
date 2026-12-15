@@ -18,10 +18,9 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
-import pytest
-
 import app.services.builtin_tools.loaders as loaders
 import app.services.integration_tools as integration_tools
+import pytest
 from tests.rendezvous import Rendezvous
 
 _TOKEN = "fresh-access-token"
@@ -47,9 +46,7 @@ class _FakeIntegration:
         self.extra_config_enc = None
         self.refresh_token_enc = b"encrypted-refresh" if has_refresh_token else None
         self.token_expires_at = (
-            datetime.now(UTC) + timedelta(minutes=expires_in_minutes)
-            if expires_in_minutes is not None
-            else None
+            datetime.now(UTC) + timedelta(minutes=expires_in_minutes) if expires_in_minutes is not None else None
         )
         self.token_meta = None
         self.installation_id = None
@@ -69,9 +66,7 @@ class _ExplodingDB:
     """A DB stub that fails loudly if any query is issued."""
 
     async def execute(self, _statement):
-        raise AssertionError(
-            "_get_token must not query the DB when a batch-loaded row is passed"
-        )
+        raise AssertionError("_get_token must not query the DB when a batch-loaded row is passed")
 
 
 # ---------------------------------------------------------------------------
@@ -82,26 +77,18 @@ class _ExplodingDB:
 def test_needs_proactive_refresh_predicate():
     """The predicate mirrors the inline-refresh decision in ``_get_token``."""
     # Expiring soon + refresh token -> refresh.
-    assert integration_tools._needs_proactive_refresh(
-        _FakeIntegration(expires_in_minutes=1)
-    )
+    assert integration_tools._needs_proactive_refresh(_FakeIntegration(expires_in_minutes=1))
     # No expiry tracked: scheduler stamps a synthetic TTL; chat must not
     # treat NULL as "refresh now" (Notion omits expires_in).
-    assert not integration_tools._needs_proactive_refresh(
-        _FakeIntegration(expires_in_minutes=None)
-    )
+    assert not integration_tools._needs_proactive_refresh(_FakeIntegration(expires_in_minutes=None))
     # Fresh token -> no refresh.
-    assert not integration_tools._needs_proactive_refresh(
-        _FakeIntegration(expires_in_minutes=120)
-    )
+    assert not integration_tools._needs_proactive_refresh(_FakeIntegration(expires_in_minutes=120))
     # No refresh token -> the legacy warn-and-continue path in _get_token.
     assert not integration_tools._needs_proactive_refresh(
         _FakeIntegration(expires_in_minutes=1, has_refresh_token=False)
     )
     # Non-OAuth rows are never proactively refreshed.
-    assert not integration_tools._needs_proactive_refresh(
-        _FakeIntegration(auth_type="api_key")
-    )
+    assert not integration_tools._needs_proactive_refresh(_FakeIntegration(auth_type="api_key"))
 
 
 @pytest.mark.asyncio
@@ -116,9 +103,7 @@ async def test_parallel_refresh_runs_concurrently(monkeypatch):
 
     monkeypatch.setattr(integration_tools, "_refresh_by_id", _fake_refresh)
 
-    prefetched, attempted = (
-        await integration_tools._parallel_refresh_expiring_tokens(None, rows)
-    )
+    prefetched, attempted = await integration_tools._parallel_refresh_expiring_tokens(None, rows)
 
     assert rendezvous.missed == [], "refreshes must overlap"
     assert len(prefetched) == 3
@@ -139,11 +124,7 @@ async def test_parallel_refresh_failure_marks_attempted(monkeypatch):
 
     monkeypatch.setattr(integration_tools, "_refresh_by_id", _fake_refresh)
 
-    prefetched, attempted = (
-        await integration_tools._parallel_refresh_expiring_tokens(
-            None, [ok_row, bad_row]
-        )
-    )
+    prefetched, attempted = await integration_tools._parallel_refresh_expiring_tokens(None, [ok_row, bad_row])
     assert prefetched == {str(ok_row.id): _TOKEN}
     assert attempted == {str(ok_row.id), str(bad_row.id)}
 
@@ -162,9 +143,7 @@ async def test_get_token_uses_batch_loaded_row_and_prefetched_token(monkeypatch)
         raise AssertionError("inline refresh must not run for prefetched tokens")
 
     monkeypatch.setattr(integration_tools, "_try_inline_refresh", _must_not_refresh)
-    monkeypatch.setattr(
-        integration_tools, "decrypt_value", lambda _blob: "stale-stored-token"
-    )
+    monkeypatch.setattr(integration_tools, "decrypt_value", lambda _blob: "stale-stored-token")
 
     integ = _FakeIntegration(expires_in_minutes=1)
     token = await integration_tools._get_token(
@@ -188,9 +167,7 @@ async def test_get_token_failed_parallel_refresh_uses_stored_token(monkeypatch):
         raise AssertionError("inline refresh must not be retried")
 
     monkeypatch.setattr(integration_tools, "_try_inline_refresh", _must_not_refresh)
-    monkeypatch.setattr(
-        integration_tools, "decrypt_value", lambda _blob: "stale-stored-token"
-    )
+    monkeypatch.setattr(integration_tools, "decrypt_value", lambda _blob: "stale-stored-token")
 
     integ = _FakeIntegration(expires_in_minutes=1)
     token = await integration_tools._get_token(
@@ -230,9 +207,7 @@ async def test_load_custom_and_mcp_tools_overlaps_and_orders(monkeypatch):
         composite.add_tools(["custom_tool"], object())
         timeline.append("custom-end")
 
-    async def _fake_mcp(
-        db, ids, composite, allowed_tools=None, artifact_scope=None, acting_user_id=None
-    ):
+    async def _fake_mcp(db, ids, composite, allowed_tools=None, artifact_scope=None, acting_user_id=None):
         timeline.append("mcp-start")
         await rendezvous.arrive("mcp")
         composite.add_tools(["mcp_tool"], object())
@@ -248,9 +223,7 @@ async def test_load_custom_and_mcp_tools_overlaps_and_orders(monkeypatch):
 
     monkeypatch.setattr(loaders, "load_custom_tools", _fake_custom)
     monkeypatch.setattr(loaders, "load_mcp_tools", _fake_mcp)
-    monkeypatch.setattr(
-        "app.core.database.async_session", lambda: _FakeSessionCtx()
-    )
+    monkeypatch.setattr("app.core.database.async_session", lambda: _FakeSessionCtx())
 
     composite = _RecordingComposite()
     manager = await loaders.load_custom_and_mcp_tools(
@@ -291,9 +264,7 @@ async def test_load_custom_and_mcp_tools_single_loader_fast_paths(monkeypatch):
     async def _fake_custom(db, ids, composite, **_kwargs):
         calls.append("custom")
 
-    async def _fake_mcp(
-        db, ids, composite, allowed_tools=None, artifact_scope=None, acting_user_id=None
-    ):
+    async def _fake_mcp(db, ids, composite, allowed_tools=None, artifact_scope=None, acting_user_id=None):
         calls.append("mcp")
         return "manager"
 

@@ -16,18 +16,13 @@ from urllib.parse import parse_qs
 
 import httpx
 import pytest
-
 from app.integrations.providers import slack, slack_bot
-from app.integrations.providers.slack_scope import SLACK_CHANNEL_SCOPE_KEY, channel_scope_from_bindings
+from app.integrations.providers.slack_scope import (
+    SLACK_CHANNEL_SCOPE_KEY, channel_scope_from_bindings)
 from app.services.integration_tools import _SafeIntegrationExecutor
-from tests.integration_file_fakes import (
-    HOSTILE_FILE_NAMES,
-    RecordingPersist,
-    assert_name_only_inside,
-    call,
-    fake_api,
-    file_context_with,
-)
+from tests.integration_file_fakes import (HOSTILE_FILE_NAMES, RecordingPersist,
+                                          assert_name_only_inside, call,
+                                          fake_api, file_context_with)
 
 _PDF = b"%PDF-1.4 quarterly report"
 
@@ -76,7 +71,10 @@ def _slack(request: httpx.Request) -> httpx.Response:
     if path == "/api/files.completeUploadExternal":
         return httpx.Response(
             200,
-            json={"ok": True, "files": [{"id": "F9", "title": "notes", "permalink": "https://acme.slack.com/files/U1/F9"}]},
+            json={
+                "ok": True,
+                "files": [{"id": "F9", "title": "notes", "permalink": "https://acme.slack.com/files/U1/F9"}],
+            },
         )
     if path == "/api/files.upload":
         return httpx.Response(200, json={"ok": False, "error": "method_deprecated"})
@@ -208,9 +206,7 @@ async def test_upload_of_text_content_still_works_and_needs_exactly_one_source()
 async def test_a_thread_upload_to_several_channels_is_refused_before_any_bytes_move():
     executor = _slack_tools()
     with fake_api(_slack) as sent:
-        result = await call(
-            executor, "upload_slack_file", channels="C1,C2", content="hello", thread_ts="1.0"
-        )
+        result = await call(executor, "upload_slack_file", channels="C1,C2", content="hello", thread_ts="1.0")
     assert result.is_error
     assert "exactly one channel" in result.content
     assert sent == []

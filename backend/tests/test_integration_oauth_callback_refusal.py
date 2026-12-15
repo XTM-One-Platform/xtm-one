@@ -8,10 +8,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from urllib.parse import parse_qs, urlsplit
 
+import app.api.oauth_callbacks as callbacks
 import pytest
 from fastapi import HTTPException
-
-import app.api.oauth_callbacks as callbacks
 
 # Fixed: it is part of the test ids, which every xdist worker must collect alike.
 ENTITY_ID = "00000000-0000-4000-8000-000000000001"

@@ -13,16 +13,10 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
-from app.a2a.run_exchange import (
-    ANSWERED_BY_RUN_KEY,
-    EXCHANGE_ANSWERED,
-    EXCHANGE_WAITING,
-    EXCHANGE_WITHDRAWN,
-    PREVIOUS_RUN_KEY,
-    QUESTION_KEY,
-    run_exchanges,
-)
+from app.a2a.run_exchange import (ANSWERED_BY_RUN_KEY, EXCHANGE_ANSWERED,
+                                  EXCHANGE_WAITING, EXCHANGE_WITHDRAWN,
+                                  PREVIOUS_RUN_KEY, QUESTION_KEY,
+                                  run_exchanges)
 
 pytestmark = pytest.mark.asyncio
 

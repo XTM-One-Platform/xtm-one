@@ -25,10 +25,9 @@ import uuid
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from croniter import croniter
-
 from app.agents.builtin_agents import BUILTIN_ASSIGNMENTS
 from app.agents.seed import seed_builtin_assignments
+from croniter import croniter
 
 # ---------------------------------------------------------------------------
 # Seed data invariants
@@ -44,27 +43,19 @@ def test_all_builtin_assignments_are_seeded_enabled():
             assert data.get("enabled") is False, data["name"]
             continue
         assert data.get("enabled", True) is True, (
-            f"Built-in assignment '{data['name']}' is seeded disabled — "
-            "built-in assignments are always enabled"
+            f"Built-in assignment '{data['name']}' is seeded disabled — built-in assignments are always enabled"
         )
 
 
 def test_all_builtin_schedule_assignments_have_valid_cron():
     """Seed cron expressions must parse — built-ins are exempt from the
     scheduler's invalid-cron auto-disable, so an invalid one must never ship."""
-    scheduled = [
-        data for data in BUILTIN_ASSIGNMENTS if data["trigger_type"] == "schedule"
-    ]
+    scheduled = [data for data in BUILTIN_ASSIGNMENTS if data["trigger_type"] == "schedule"]
     assert scheduled, "expected at least one schedule-triggered built-in assignment"
     for data in scheduled:
         cron = (data.get("trigger_config") or {}).get("cron")
-        assert isinstance(cron, str) and cron.strip(), (
-            f"Built-in assignment '{data['name']}' has no cron expression"
-        )
-        assert croniter.is_valid(cron), (
-            f"Built-in assignment '{data['name']}' has an invalid cron "
-            f"expression: {cron!r}"
-        )
+        assert isinstance(cron, str) and cron.strip(), f"Built-in assignment '{data['name']}' has no cron expression"
+        assert croniter.is_valid(cron), f"Built-in assignment '{data['name']}' has an invalid cron expression: {cron!r}"
 
 
 # ---------------------------------------------------------------------------
@@ -176,9 +167,7 @@ async def test_seed_sync_reenables_disabled_builtin_assignment(monkeypatch):
         "prompt": "Assess the discovery stage.",
         "enabled": True,
     }
-    monkeypatch.setattr(
-        "app.agents.seed.BUILTIN_ASSIGNMENTS", [seed_entry], raising=True
-    )
+    monkeypatch.setattr("app.agents.seed.BUILTIN_ASSIGNMENTS", [seed_entry], raising=True)
 
     db = AsyncMock()
     db.execute = AsyncMock(
@@ -231,9 +220,7 @@ async def test_seed_sync_keeps_an_emergency_stop_pause(monkeypatch):
         "prompt": "Assess the discovery stage.",
         "enabled": True,
     }
-    monkeypatch.setattr(
-        "app.agents.seed.BUILTIN_ASSIGNMENTS", [seed_entry], raising=True
-    )
+    monkeypatch.setattr("app.agents.seed.BUILTIN_ASSIGNMENTS", [seed_entry], raising=True)
 
     db = AsyncMock()
     db.execute = AsyncMock(

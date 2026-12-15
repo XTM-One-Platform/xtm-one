@@ -44,36 +44,22 @@ import contextlib
 import logging
 from typing import Any
 
-from fastapi import APIRouter, Depends, Request
-from fastapi.responses import JSONResponse
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.api.v1.helpers import (
-    MCP_GLOBAL_KEY,
-    get_user_group_ids,
-    keeping_company_managed_tier,
-    user_visible_filter,
-)
-from app.api.v1.mcp_auth import authenticate_user, raise_unauthorized, try_oauth_token
-from app.api.v1.mcp_transport import (
-    INVALID_PARAMS,
-    METHOD_NOT_FOUND,
-    MCPRequest,
-    ServerIdentity,
-    add_unsupported_method_routes,
-    dispatch_all,
-    is_modern_request,
-    read_messages,
-    require_valid_origin,
-    respond,
-    tool_error_result,
-    tool_result,
-)
+from app.api.v1.helpers import (MCP_GLOBAL_KEY, get_user_group_ids,
+                                keeping_company_managed_tier,
+                                user_visible_filter)
+from app.api.v1.mcp_auth import (authenticate_user, raise_unauthorized,
+                                 try_oauth_token)
+from app.api.v1.mcp_transport import (INVALID_PARAMS, METHOD_NOT_FOUND,
+                                      MCPRequest, ServerIdentity,
+                                      add_unsupported_method_routes,
+                                      dispatch_all, is_modern_request)
 from app.api.v1.mcp_transport import jsonrpc_error as _jsonrpc_error
 from app.api.v1.mcp_transport import jsonrpc_response as _jsonrpc_response
+from app.api.v1.mcp_transport import (read_messages, require_valid_origin,
+                                      respond, tool_error_result, tool_result)
 from app.core.database import get_db
-from app.core.redaction import known_secrets_scoped, redact_known_secrets_for_display
+from app.core.redaction import (known_secrets_scoped,
+                                redact_known_secrets_for_display)
 from app.core.security import bcrypt_checkpw_async
 from app.core.utils import format_exception_message
 from app.llm.base import ContextOverflowError, overflow_api_message
@@ -81,12 +67,14 @@ from app.llm.provider_access import bind_acting_user
 from app.models.agent import Agent
 from app.models.platform_settings import PlatformSettings
 from app.models.user import User
-from app.services.api_key_access import (
-    agents_for_key,
-    principal_of,
-)
+from app.services.api_key_access import agents_for_key, principal_of
 from app.services.branding import get_cached_branding
-from app.services.mcp_tool_metadata import agent_tool_annotations, agent_tool_name
+from app.services.mcp_tool_metadata import (agent_tool_annotations,
+                                            agent_tool_name)
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import JSONResponse
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -104,18 +92,15 @@ PERSONA_TRUNCATE = 500
 GLOBAL_KEY_CALLER = "mcp-global"
 
 
-async def _authenticate_global_endpoint(
-    request: Request, db: AsyncSession
-) -> tuple[PlatformSettings, str]:
+async def _authenticate_global_endpoint(request: Request, db: AsyncSession) -> tuple[PlatformSettings, str]:
     """Authenticate a request to ``/mcp/global``.
 
     Tries OAuth 2.1 JWT first, then falls back to ``mcp-`` API key auth.
     Returns ``(platform_settings, user_id)`` — for OAuth the user_id comes
     from the JWT; for API key auth a synthetic ``"mcp-global"`` is used.
     """
-    from app.api.v1.platform_settings_helpers import (
-        get_platform_settings as _load_ps,
-    )
+    from app.api.v1.platform_settings_helpers import \
+        get_platform_settings as _load_ps
 
     raw_token: str | None = None
 
@@ -135,9 +120,7 @@ async def _authenticate_global_endpoint(
     #    user endpoint's identity here would both refuse tokens legitimately
     #    minted for /mcp/global and accept /mcp/user tokens on it, which is the
     #    cross-resource replay the audience check exists to stop.
-    user = await try_oauth_token(
-        raw_token, db, "mcp/global", require_audience=is_modern_request(request)
-    )
+    user = await try_oauth_token(raw_token, db, "mcp/global", require_audience=is_modern_request(request))
     if user:
         bind_acting_user(user.id)  # as on /mcp/user
         return ps, str(user.id)
@@ -149,9 +132,7 @@ async def _authenticate_global_endpoint(
     if not ps.mcp_global_api_key_hash:
         raise_unauthorized("mcp/global", "Global MCP endpoint not configured")
 
-    if not await bcrypt_checkpw_async(
-        raw_token.encode("utf-8"), ps.mcp_global_api_key_hash.encode("utf-8")
-    ):
+    if not await bcrypt_checkpw_async(raw_token.encode("utf-8"), ps.mcp_global_api_key_hash.encode("utf-8")):
         raise_unauthorized("mcp/global", "Invalid MCP API key")
 
     return ps, GLOBAL_KEY_CALLER
@@ -471,14 +452,11 @@ async def mcp_global_endpoint(
 
     agents = await _get_global_agents(db, config)
     # The platform key has no account; its callers keep main's tier.
-    scope = (
-        keeping_company_managed_tier(MCP_GLOBAL_KEY)
-        if user_id == GLOBAL_KEY_CALLER
-        else contextlib.nullcontext()
-    )
+    scope = keeping_company_managed_tier(MCP_GLOBAL_KEY) if user_id == GLOBAL_KEY_CALLER else contextlib.nullcontext()
     with scope:
         answers = await dispatch_all(
-            incoming, lambda body: _dispatch_mcp(body, agents, db, user_id),
+            incoming,
+            lambda body: _dispatch_mcp(body, agents, db, user_id),
             identity=_identity(),
         )
     # Commit before answering: the get_db teardown only commits after the response is sent.

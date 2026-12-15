@@ -77,7 +77,8 @@ SIGNALS_WRITABLE: tuple[str, ...] = ("owned_domains", "address_ranges", "attack_
 def cases_writable() -> tuple[str, ...]:
     """The paths ``update_ctem_cases_settings`` sets: the policy rules (#2129) and the validation sample (#3056)."""
     from app.services.organization.profile import POLICY_SETTABLE_PATHS
-    from app.services.organization.profile_changes import VALIDATION_SAMPLE_FIELD
+    from app.services.organization.profile_changes import \
+        VALIDATION_SAMPLE_FIELD
 
     return (*POLICY_SETTABLE_PATHS, VALIDATION_SAMPLE_FIELD)
 
@@ -112,6 +113,7 @@ def owned_field_refusal(changes: Any, *, allowed: tuple[str, ...] | None = None)
 
 #: The intelligence policy rows read with the signals settings, at most.
 MAX_PIRS = 50
+
 
 def _uuid(value: Any) -> uuid.UUID | None:
     try:
@@ -319,7 +321,8 @@ def build_ctem_settings_tools(*, user_id: str) -> tuple[list[ToolDefinition], Ca
         from app.services import ctem_ticket_behaviors as tb
         from app.services.audit import log_audit
         from app.services.ctem_ticketing import target_problem
-        from app.services.ctem_ticketing_targets import rebind_ticketing_capability
+        from app.services.ctem_ticketing_targets import \
+            rebind_ticketing_capability
 
         if settings.is_copilot_like:
             return COPILOT

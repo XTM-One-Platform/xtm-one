@@ -23,9 +23,8 @@ import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
-import pytest
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.models.agent import Agent
 from app.models.channel_bot import ChannelBot
 from app.models.custom_tool import CustomTool
@@ -82,13 +81,18 @@ async def _seed(sessions) -> dict:
         rows = {
             "owner_server": MCPServer(name="owner-private", user_id=owner),
             "owner_tool": CustomTool(
-                name="owner_tool", description="The owner's private tool",
+                name="owner_tool",
+                description="The owner's private tool",
                 input_schema={"type": "object", "properties": {}},
-                language="javascript", js_function="return 1;", user_id=owner,
+                language="javascript",
+                js_function="return 1;",
+                user_id=owner,
             ),
             "owner_kb": KnowledgeBase(name="owner-kb", user_id=owner),
             "owner_bot": ChannelBot(
-                provider="telegram_bot", name="owner-private", user_id=owner,
+                provider="telegram_bot",
+                name="owner-private",
+                user_id=owner,
                 is_company_managed=False,
             ),
             "owner_notion": _integration("notion", owner),
@@ -97,24 +101,41 @@ async def _seed(sessions) -> dict:
             # Shared with the member's group; the owner never shared the
             # connected account (no consent) - or did (consent recorded).
             "owner_slack_unshared": Integration(
-                provider="slack", name="Owner Slack", auth_type="oauth", status="connected",
-                is_company_managed=False, oauth_share_acknowledged=False,
-                access_token_enc="enc-token", **with_analysts,
+                provider="slack",
+                name="Owner Slack",
+                auth_type="oauth",
+                status="connected",
+                is_company_managed=False,
+                oauth_share_acknowledged=False,
+                access_token_enc="enc-token",
+                **with_analysts,
             ),
             "owner_hubspot_consented": Integration(
-                provider="hubspot", name="Owner HubSpot", auth_type="oauth", status="connected",
-                is_company_managed=False, oauth_share_acknowledged=True,
-                access_token_enc="enc-token", **with_analysts,
+                provider="hubspot",
+                name="Owner HubSpot",
+                auth_type="oauth",
+                status="connected",
+                is_company_managed=False,
+                oauth_share_acknowledged=True,
+                access_token_enc="enc-token",
+                **with_analysts,
             ),
             "company_github": Integration(
-                provider="github", name="Company GitHub", auth_type="api_key",
-                status="connected", user_id=owner, is_company_managed=True,
+                provider="github",
+                name="Company GitHub",
+                auth_type="api_key",
+                status="connected",
+                user_id=owner,
+                is_company_managed=True,
             ),
             "colleague_server": MCPServer(name="colleague-shared", **elsewhere),
             "colleague_tool": CustomTool(
-                name="colleague_tool", description="A colleague's tool",
+                name="colleague_tool",
+                description="A colleague's tool",
                 input_schema={"type": "object", "properties": {}},
-                language="javascript", js_function="return 1;", **elsewhere,
+                language="javascript",
+                js_function="return 1;",
+                **elsewhere,
             ),
             "colleague_kb": KnowledgeBase(name="colleague-kb", **elsewhere),
         }
@@ -184,12 +205,8 @@ def _withholding(w: dict, *ids: str) -> dict:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("withheld", [False, True], ids=["lent", "withheld"])
 @pytest.mark.parametrize("grantee", ["group", "user"], ids=["group-member", "per-user-grantee"])
-@pytest.mark.parametrize(
-    "from_session", [False, True], ids=["agent-list", "web-chat-session-selection"]
-)
-async def test_a_grantee_turn_uses_the_owners_private_server_and_bot(
-    monkeypatch, grantee, from_session, withheld
-):
+@pytest.mark.parametrize("from_session", [False, True], ids=["agent-list", "web-chat-session-selection"])
+async def test_a_grantee_turn_uses_the_owners_private_server_and_bot(monkeypatch, grantee, from_session, withheld):
     """Someone the owner shared the agent with - through a group or by name -
     chats with it: the turn runs the owner's private MCP server and channel
     bot and lists that bot's channels. The web chat sends the agent's servers
@@ -283,7 +300,10 @@ def _agent(w: dict, grantee: str, **bindings) -> Agent:
 _INTEGRATION_CASES = {
     "private-lent": ("owner_jira", False, True, None),
     "private-withheld-no-replacement": (
-        "owner_jira", True, False, {"provider": "jira", "reason": "integration_not_visible"},
+        "owner_jira",
+        True,
+        False,
+        {"provider": "jira", "reason": "integration_not_visible"},
     ),
     "shared-token-not-shared-lent": ("owner_slack_unshared", False, True, None),
     "shared-token-not-shared-withheld": (
@@ -299,12 +319,8 @@ _INTEGRATION_CASES = {
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("case", list(_INTEGRATION_CASES))
-@pytest.mark.parametrize(
-    "from_session", [False, True], ids=["agent-bindings", "web-chat-session-selection"]
-)
-async def test_a_grantee_turn_uses_or_says_each_integration_of_the_agent(
-    monkeypatch, case, from_session
-):
+@pytest.mark.parametrize("from_session", [False, True], ids=["agent-bindings", "web-chat-session-selection"])
+async def test_a_grantee_turn_uses_or_says_each_integration_of_the_agent(monkeypatch, case, from_session):
     """The chat rule for integrations, from the grantee's side: what the agent
     lends is used, whatever the integration's own sharing; a company-managed
     integration, and a withheld one whose connected account its owner shared,
@@ -320,8 +336,10 @@ async def test_a_grantee_turn_uses_or_says_each_integration_of_the_agent(
     async with scratch_database("chatbind", tables=ALL_TABLES, extensions=("vector",)) as db:
         w = await _seed(db.sessions)
         provider = {
-            "owner_jira": "jira", "owner_slack_unshared": "slack",
-            "owner_hubspot_consented": "hubspot", "company_github": "github",
+            "owner_jira": "jira",
+            "owner_slack_unshared": "slack",
+            "owner_hubspot_consented": "hubspot",
+            "company_github": "github",
         }[key]
         notice: list = []
         async with db.sessions() as session:
@@ -335,15 +353,23 @@ async def test_a_grantee_turn_uses_or_says_each_integration_of_the_agent(
             await session.commit()
             with pytest.raises(_StopTurnError):
                 await run_agent_chat(
-                    session, w["users"]["member"], agent, [], "hello",
-                    meter_quota=False, prebuilt_llm=_LLM,
+                    session,
+                    w["users"]["member"],
+                    agent,
+                    [],
+                    "hello",
+                    meter_quota=False,
+                    prebuilt_llm=_LLM,
                     session_integration_ids=[w[key]] if from_session else None,
                     unavailable_integrations_out=notice,
                 )
 
     bound = (
-        [str(i) for ids in spies.integrations.await_args.args[1].values()
-         for i in (ids if isinstance(ids, list) else [ids])]
+        [
+            str(i)
+            for ids in spies.integrations.await_args.args[1].values()
+            for i in (ids if isinstance(ids, list) else [ids])
+        ]
         if spies.integrations.await_count
         else []
     )
@@ -361,19 +387,26 @@ async def test_the_owner_s_own_turn_uses_every_binding_and_says_nothing(monkeypa
         notice: list = []
         async with db.sessions() as session:
             agent = _agent(
-                w, "group",
+                w,
+                "group",
                 integration_bindings={"jira": [w["owner_jira"]], "slack": [w["owner_slack_unshared"]]},
             )
             session.add(agent)
             await session.commit()
             with pytest.raises(_StopTurnError):
                 await run_agent_chat(
-                    session, w["users"]["owner"], agent, [], "hello",
-                    meter_quota=False, prebuilt_llm=_LLM,
+                    session,
+                    w["users"]["owner"],
+                    agent,
+                    [],
+                    "hello",
+                    meter_quota=False,
+                    prebuilt_llm=_LLM,
                     unavailable_integrations_out=notice,
                 )
 
     assert set(spies.integrations.await_args.args[1].values()) == {
-        w["owner_jira"], w["owner_slack_unshared"],
+        w["owner_jira"],
+        w["owner_slack_unshared"],
     }
     assert notice == []

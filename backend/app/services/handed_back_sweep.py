@@ -171,9 +171,11 @@ async def fail_stranded_hand_backs(db: AsyncSession, *, now: datetime | None = N
     (:func:`work_item.release_ended_run_claims`).
     """
     from app.models.assignment import AssignmentRun
-    from app.models.orchestration import TERMINAL_EXECUTION_STATES, OrchestrationExecution
+    from app.models.orchestration import (TERMINAL_EXECUTION_STATES,
+                                          OrchestrationExecution)
     from app.services import orchestration_engine as engine
-    from app.services.orchestration_adapters.assignment import execution_dedup_key
+    from app.services.orchestration_adapters.assignment import \
+        execution_dedup_key
 
     moment = now or datetime.now(UTC)
     resume_seconds, orphan_seconds = _bounds()

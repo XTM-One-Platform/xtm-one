@@ -14,19 +14,13 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-import pytest
-
 import app.tools.mcp_client as mcp_client
+import pytest
 from app.core.config import Settings, settings
 from app.core.security_options import SECURITY_OPTIONS
 from app.tools.base import ToolCall, ToolDefinition
-from app.tools.mcp_client import (
-    STDIO_DISABLED,
-    MCPConnection,
-    MCPManager,
-    MCPServerRuntime,
-    MCPStdioDisabledError,
-)
+from app.tools.mcp_client import (STDIO_DISABLED, MCPConnection, MCPManager,
+                                  MCPServerRuntime, MCPStdioDisabledError)
 from tests.app_sources import modules, relative, walk
 
 _STDIO = MCPServerRuntime(name="Local tools", transport="stdio", command="node", args=["server.js"], server_id="s-1")
@@ -201,7 +195,8 @@ async def _build_runtime(srv: Any, _credential: Any = None) -> MCPServerRuntime:
 
 async def test_an_agent_run_leaves_a_stdio_server_out_and_says_it_is_disabled(monkeypatch):
     from app.services.builtin_tools import load_mcp_tools
-    from app.services.builtin_tools.loaders import format_mcp_unavailable_prompt
+    from app.services.builtin_tools.loaders import \
+        format_mcp_unavailable_prompt
 
     monkeypatch.setattr(settings, "disable_stdio_mcp_servers", True)
     spawned = _record_spawns(monkeypatch)
@@ -241,7 +236,8 @@ async def test_an_agent_run_still_offers_a_stdio_server_when_the_switch_is_off(m
 
 
 def test_an_unreachable_server_keeps_its_notice_wording():
-    from app.services.builtin_tools.loaders import format_mcp_unavailable_prompt
+    from app.services.builtin_tools.loaders import \
+        format_mcp_unavailable_prompt
 
     notice = format_mcp_unavailable_prompt(["Remote"], disabled_servers=[])
 
@@ -337,10 +333,9 @@ def test_the_shared_check_refuses_stdio_only_while_the_switch_is_on(monkeypatch)
 
 
 async def test_the_form_refuses_a_new_stdio_server(monkeypatch):
-    from fastapi import HTTPException
-
     from app.api.v1 import mcp_servers
     from app.api.v1.schemas.mcp_server import MCPServerCreate
+    from fastapi import HTTPException
 
     monkeypatch.setattr(settings, "disable_stdio_mcp_servers", True)
     body = MCPServerCreate(name="Local", transport="stdio", command="node")
@@ -355,10 +350,9 @@ async def test_the_form_refuses_a_new_stdio_server(monkeypatch):
 
 
 async def test_the_form_refuses_switching_a_server_to_stdio(monkeypatch):
-    from fastapi import HTTPException
-
     from app.api.v1 import mcp_servers
     from app.api.v1.schemas.mcp_server import MCPServerUpdate
+    from fastapi import HTTPException
 
     monkeypatch.setattr(settings, "disable_stdio_mcp_servers", True)
     srv = _server("streamable_http")
@@ -386,10 +380,9 @@ async def test_the_form_refuses_switching_a_server_to_stdio(monkeypatch):
 
 
 async def test_an_export_bundle_of_a_stdio_server_is_refused(monkeypatch):
-    from fastapi import HTTPException
-
     from app.api.v1 import mcp_servers
     from app.api.v1.schemas.mcp_server import ImportMCPServerRequest
+    from fastapi import HTTPException
 
     monkeypatch.setattr(settings, "disable_stdio_mcp_servers", True)
     body = ImportMCPServerRequest(version=1, mcp_server={"name": "Local", "transport": "stdio", "command": "node"})

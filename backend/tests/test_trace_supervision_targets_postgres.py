@@ -15,15 +15,14 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
-import pytest
-from fastapi import HTTPException
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.api.v1 import agents as agents_api
 from app.api.v1.schemas.agent import CreateAgentRequest, UpdateAgentRequest
 from app.models.agent import Agent
 from app.models.user import User
+from fastapi import HTTPException
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

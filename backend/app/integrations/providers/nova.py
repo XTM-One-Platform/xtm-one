@@ -18,19 +18,15 @@ from __future__ import annotations
 
 import logging
 
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.integrations.connectivity import (
-    ProbeContext,
-    ProbeResult,
-    register_connectivity,
-)
+from app.integrations.connectivity import (ProbeContext, ProbeResult,
+                                           register_connectivity)
 from app.integrations.lifecycle import register_lifecycle
 from app.models.integration import Integration
 from app.models.nova_rule import NovaRule
 from app.models.nova_rule_source import NovaRuleSource
 from app.services.nova_rule_sync import _sync_tag, served_sync_error
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -51,11 +47,7 @@ async def on_connect(db: AsyncSession, integration: Integration) -> None:
     if not integration.is_company_managed:
         return
     existing = (
-        await db.execute(
-            select(NovaRuleSource).where(
-                NovaRuleSource.integration_id == integration.id
-            )
-        )
+        await db.execute(select(NovaRuleSource).where(NovaRuleSource.integration_id == integration.id))
     ).scalar_one_or_none()
     if existing is not None:
         return
@@ -85,27 +77,13 @@ async def on_disconnect(db: AsyncSession, integration: Integration) -> None:
     if not integration.is_company_managed:
         return
     sources = (
-        (
-            await db.execute(
-                select(NovaRuleSource).where(
-                    NovaRuleSource.integration_id == integration.id
-                )
-            )
-        )
+        (await db.execute(select(NovaRuleSource).where(NovaRuleSource.integration_id == integration.id)))
         .scalars()
         .all()
     )
     if not sources:
         return
-    company_rules = (
-        (
-            await db.execute(
-                select(NovaRule).where(NovaRule.is_company_managed.is_(True))
-            )
-        )
-        .scalars()
-        .all()
-    )
+    company_rules = (await db.execute(select(NovaRule).where(NovaRule.is_company_managed.is_(True)))).scalars().all()
     for source in sources:
         tag = _sync_tag(source.id)
         for rule in company_rules:
@@ -128,9 +106,7 @@ async def check_connectivity(ctx: ProbeContext) -> ProbeResult:
     if ctx.db is None or ctx.integration is None:
         # Only reachable if something calls the helper with credentials alone;
         # the test endpoint always passes the row.
-        return ProbeResult.failed(
-            "Nova's health check needs the integration record."
-        )
+        return ProbeResult.failed("Nova's health check needs the integration record.")
 
     if not ctx.integration.is_company_managed:
         # Mirrors on_connect: a personal connection deliberately seeds nothing,
@@ -142,12 +118,10 @@ async def check_connectivity(ctx: ProbeContext) -> ProbeResult:
         )
 
     source = (
-        await ctx.db.execute(
-            select(NovaRuleSource).where(
-                NovaRuleSource.integration_id == ctx.integration.id
-            )
-        )
-    ).scalars().first()
+        (await ctx.db.execute(select(NovaRuleSource).where(NovaRuleSource.integration_id == ctx.integration.id)))
+        .scalars()
+        .first()
+    )
     if source is None:
         return ProbeResult.failed(
             "No rule source attached — nothing will ever sync. Disconnect and "
@@ -173,8 +147,7 @@ async def check_connectivity(ctx: ProbeContext) -> ProbeResult:
             can_manage=ctx.caller_can_manage,
         ).strip()[:200]
         return ProbeResult.failed(
-            f"Last sync of {source.repo} failed "
-            f"({source.sync_failure_count} consecutive): {detail}"
+            f"Last sync of {source.repo} failed ({source.sync_failure_count} consecutive): {detail}"
         )
     if source.last_synced_at is None:
         return ProbeResult.degraded(

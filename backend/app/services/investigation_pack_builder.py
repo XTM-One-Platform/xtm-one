@@ -44,33 +44,27 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-
-from app.services.investigation_packs import (
-    ACTION_WRITE_REPORT,
-    DEFAULT_GOAL_OBJECTIVE,
-    FINGERPRINT_SETS,
-    GOAL_ACTION_ICONS,
-    HOSTNAME_KEYWORD_SETS,
-    NEWS_OUTLET_KEYWORDS,
-    ONE_SUBJECT_TYPES,
-    PASSIVE_DNS_MAX_PAGES,
-    PIVOT_DEPTH_OPTION,
-    SUBJECT_TYPES,
-    WEB_GENERAL,
-    WEB_RESEARCH,
-    WORDPRESS_MEDIA_NETWORK,
-    GoalAction,
-    GoalPlan,
-    KnowledgeBaseSelector,
-    PackChoice,
-    PackOption,
-    PackOwner,
-    SourceDefinition,
-    SourcePack,
-    _check_query_template,
-    opencti_source,
-)
+from app.services.investigation_packs import (ACTION_WRITE_REPORT,
+                                              DEFAULT_GOAL_OBJECTIVE,
+                                              FINGERPRINT_SETS,
+                                              GOAL_ACTION_ICONS,
+                                              HOSTNAME_KEYWORD_SETS,
+                                              NEWS_OUTLET_KEYWORDS,
+                                              ONE_SUBJECT_TYPES,
+                                              PASSIVE_DNS_MAX_PAGES,
+                                              PIVOT_DEPTH_OPTION,
+                                              SUBJECT_TYPES, WEB_GENERAL,
+                                              WEB_RESEARCH,
+                                              WORDPRESS_MEDIA_NETWORK,
+                                              GoalAction, GoalPlan,
+                                              KnowledgeBaseSelector,
+                                              PackChoice, PackOption,
+                                              PackOwner, SourceDefinition,
+                                              SourcePack,
+                                              _check_query_template,
+                                              opencti_source)
+from pydantic import (BaseModel, ConfigDict, Field, field_validator,
+                      model_validator)
 
 #: A built pack's slug in runs and in the picker; never a built-in slug.
 BUILT_PACK_PREFIX = "pack:"
@@ -319,7 +313,9 @@ class StepSpec(BaseModel):
     @classmethod
     def _key(cls, value: str) -> str:
         if not _STEP_KEY.match(value):
-            raise ValueError("a step key is 1-40 lowercase letters, digits, '-' or '_', starting with a letter or digit")
+            raise ValueError(
+                "a step key is 1-40 lowercase letters, digits, '-' or '_', starting with a letter or digit"
+            )
         return value
 
     @field_validator("icon")
@@ -373,7 +369,9 @@ class PackDefinition(BaseModel):
                 if source.pivot_step is None:
                     continue
                 if source.pivot_step not in position or position[source.pivot_step] < i:
-                    raise ValueError(f"step {step.key!r} pivots into {source.pivot_step!r}, which is not it or a later step")
+                    raise ValueError(
+                        f"step {step.key!r} pivots into {source.pivot_step!r}, which is not it or a later step"
+                    )
                 fed.add(source.pivot_step)
         for step in self.steps:
             if not step.sources and step.key not in fed:
@@ -442,7 +440,9 @@ class PackFields(BaseModel):
             step = by_key[exposed.step]
             types = _source_types(self.subject_types, step, step.sources[exposed.source])
             if exposed.setting == "pivot_scope" and "domain_list" not in types:
-                raise ValueError(f"setting {exposed.key!r}: only a source answering a list of domains has a pivot depth")
+                raise ValueError(
+                    f"setting {exposed.key!r}: only a source answering a list of domains has a pivot depth"
+                )
         return self
 
 
@@ -791,7 +791,8 @@ def _setting_apply(source_name: str, setting: str) -> Callable[[SourcePack, str]
 
 def _spec_of(source: SourceDefinition, step_key: str, pivot_key: str | None) -> dict[str, Any] | None:
     """A built-in source as a builder source, or None for one it cannot hold."""
-    from app.services.investigation_packs import ACTION_MAP_INFRASTRUCTURE, ACTION_PIVOT_NEIGHBOURS
+    from app.services.investigation_packs import (ACTION_MAP_INFRASTRUCTURE,
+                                                  ACTION_PIVOT_NEIGHBOURS)
 
     spec: dict[str, Any] = {"subject_types": list(source.subject_types)}
     if source.kind == "opencti" and not source.opencti_values and source.subject is None:
@@ -897,12 +898,18 @@ KIND_DESCRIPTIONS = {
 def builder_catalog() -> dict[str, Any]:
     """Everything the builder page offers, from the server: the frontend names
     no source, keyword set or icon of its own."""
-    from app.services.investigation_packs import FINGERPRINT_SETS, SUBJECT_TYPES
+    from app.services.investigation_packs import (FINGERPRINT_SETS,
+                                                  SUBJECT_TYPES)
 
     return {
         "subject_types": list(SUBJECT_TYPES),
         "kinds": [
-            {"kind": kind, "label": _KIND_NAMES[kind], "description": KIND_DESCRIPTIONS[kind], "subject_types": list(types)}
+            {
+                "kind": kind,
+                "label": _KIND_NAMES[kind],
+                "description": KIND_DESCRIPTIONS[kind],
+                "subject_types": list(types),
+            }
             for kind, types in KIND_SUBJECT_TYPES.items()
         ],
         "reference_sources": [

@@ -20,16 +20,13 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
-from app.models.video_studio import JOB_FAILED, JOB_PENDING, JOB_READY, JOB_RUNNING, VideoClip, VideoProject
-from app.services.video_studio import clips, compositor_page, jobs, preview, projects, render, templates, timeline
-from app.services.video_studio.spec import (
-    VideoSpecError,
-    parse_video_spec,
-    referenced_ids,
-    spec_summary,
-    validate_video_spec,
-)
+from app.models.video_studio import (JOB_FAILED, JOB_PENDING, JOB_READY,
+                                     JOB_RUNNING, VideoClip, VideoProject)
+from app.services.video_studio import (clips, compositor_page, jobs, preview,
+                                       projects, render, templates, timeline)
+from app.services.video_studio.spec import (VideoSpecError, parse_video_spec,
+                                            referenced_ids, spec_summary,
+                                            validate_video_spec)
 
 pytestmark = pytest.mark.usefixtures("no_default_video_template")
 
@@ -223,7 +220,13 @@ def test_accent_words_are_the_balanced_asterisks_and_a_lone_one_is_text(tmp_path
     assert words["loose"] == [["5*", []], ["rated,", []], ["4*", []], ["loved", ["hl"]]]
     assert words["plain"][-1] == ["threats", ["hl"]]
     # A line break the author typed breaks the line, and the accent starts on the new one.
-    assert words["two lines"] == [["Uncover", []], ["threats.", []], ["\n", []], ["Take", ["mark"]], ["action.", ["mark"]]]
+    assert words["two lines"] == [
+        ["Uncover", []],
+        ["threats.", []],
+        ["\n", []],
+        ["Take", ["mark"]],
+        ["action.", ["mark"]],
+    ]
 
 
 # ── AI shots never break a video ──────────────────────────────────────────
@@ -371,7 +374,10 @@ def test_a_failed_shot_is_generated_again_in_place(monkeypatch):
         asyncio.run(clips.restart_clip(_Session(), _user(), _clip(JOB_RUNNING)))
     # Each attempt is a paid generation: the retries of one prompt and start frame stop at a cap.
     spent = _clip(JOB_FAILED, params={"duration_seconds": 8, "attempt": clips.MAX_RETRIES})
-    spent.params[clips.REGENERATIONS] = {"key": clips.regeneration_key(spent.prompt, spent.params), "count": clips.MAX_RETRIES}
+    spent.params[clips.REGENERATIONS] = {
+        "key": clips.regeneration_key(spent.prompt, spent.params),
+        "count": clips.MAX_RETRIES,
+    }
     with pytest.raises(clips.ClipError, match=f"generated again {clips.MAX_RETRIES} times from the same prompt"):
         asyncio.run(clips.restart_clip(_Session(), _user(), spent))
 
@@ -531,7 +537,8 @@ def test_each_generation_of_a_shot_runs_on_its_own_execution(monkeypatch):
 
 def test_the_editor_and_the_assistant_can_generate_a_shot_again():
     from app.api.v1 import video_studio as video_studio_api
-    from app.services.builtin_tools.video_studio import _definitions, _failed_clip_text
+    from app.services.builtin_tools.video_studio import (_definitions,
+                                                         _failed_clip_text)
 
     route = next(r for r in video_studio_api.router.routes if r.path == "/clips/{clip_id}/retry")
     assert "POST" in route.methods
@@ -561,7 +568,8 @@ def test_the_skill_is_seeded_everywhere_and_carried_by_both_assistants():
     from app.agents.builtin_agents import BUILTIN_SKILLS
     from app.agents.seed import _resolve_seed_content, seed_matches_platform
     from app.services.builtin_tools.skills import MAX_CATALOG_DESCRIPTION_CHARS
-    from app.services.general_assistant_skills import GENERAL_ASSISTANT_SKILL_SLUGS
+    from app.services.general_assistant_skills import \
+        GENERAL_ASSISTANT_SKILL_SLUGS
 
     skill = next(s for s in BUILTIN_SKILLS if s["slug"] == "video-production")
     for mode in ("copilot", "xtm_one", "dev"):
@@ -764,18 +772,19 @@ class _OneRow:
 
 def test_the_settings_answer_the_built_in_skills_and_refuse_a_skill_the_assistant_cannot_carry(monkeypatch):
     """The General Assistant's skills through its real settings routes, not their source text."""
-    from fastapi import BackgroundTasks, HTTPException
-
     from app.api.v1 import settings as settings_api
     from app.api.v1.schemas.settings import GeneralAssistantConfigRequest
     from app.services import general_assistant_skills
+    from fastapi import BackgroundTasks, HTTPException
 
     async def unset(_db):
         return _Unset()
 
     monkeypatch.setattr("app.api.v1.platform_settings_helpers.get_platform_settings", unset)
     # Never configured: the built-ins are named by slug, a constant - no query for them.
-    answer = asyncio.run(settings_api.get_general_assistant_config(user=SimpleNamespace(id=uuid.uuid4()), db=_OneRow(None)))
+    answer = asyncio.run(
+        settings_api.get_general_assistant_config(user=SimpleNamespace(id=uuid.uuid4()), db=_OneRow(None))
+    )
     assert answer.default_skill_slugs == list(general_assistant_skills.GENERAL_ASSISTANT_SKILL_SLUGS)
 
     refused_id, allowed_id = str(uuid.uuid4()), str(uuid.uuid4())

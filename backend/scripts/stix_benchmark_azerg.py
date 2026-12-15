@@ -34,7 +34,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.services.stix_extraction.bundle import ExtractedObject, ExtractedRelation, build_bundle
+from app.services.stix_extraction.bundle import (ExtractedObject,
+                                                 ExtractedRelation,
+                                                 build_bundle)
 from app.services.stix_extraction.iocs import find_pattern_entities
 from app.services.stix_extraction.ontology import resolve_triple
 
@@ -60,10 +62,20 @@ _CORE = {
 _EXTENDED = {
     **_CORE,
     "authored-by": "attributed-to",
-    **{verb: verb for verb in (
-        "indicates", "variant-of", "communicates-with", "beacons-to", "exfiltrates-to", "drops", "downloads",
-        "resolves-to", "has",
-    )},
+    **{
+        verb: verb
+        for verb in (
+            "indicates",
+            "variant-of",
+            "communicates-with",
+            "beacons-to",
+            "exfiltrates-to",
+            "drops",
+            "downloads",
+            "resolves-to",
+            "has",
+        )
+    },
 }
 _RELATIONS = _EXTENDED
 _TECHNIQUE = re.compile(r"^T\d{4}(?:\.\d{3})?$", re.IGNORECASE)
@@ -97,7 +109,9 @@ def passage_reference(record: dict) -> tuple[dict, dict[str, int]]:
         key = f"{kind}|{value.casefold()}"
         if key not in objects:
             objects[key] = ExtractedObject(
-                ref=f"A{len(objects) + 1}", kind=kind, name=value,
+                ref=f"A{len(objects) + 1}",
+                kind=kind,
+                name=value,
                 value=value if kind not in _TYPES.values() and kind not in ("attack-pattern", "vulnerability") else "",
             )
     by_name = {}
@@ -119,8 +133,12 @@ def passage_reference(record: dict) -> tuple[dict, dict[str, int]]:
         source, target = (target, source) if swapped else (source, target)
         relations.append(ExtractedRelation(source.ref, resolved_verb, target.ref))
     bundle = build_bundle(
-        list(objects.values()), relations, document_name="", include_report=False,
-        include_evidence=False, now=datetime(2026, 1, 1, tzinfo=UTC),
+        list(objects.values()),
+        relations,
+        document_name="",
+        include_report=False,
+        include_evidence=False,
+        now=datetime(2026, 1, 1, tzinfo=UTC),
     )
     return bundle, left_out
 
@@ -138,7 +156,9 @@ def main() -> None:
             reference, left_out = passage_reference(record)
             for key in totals:
                 totals[key] += left_out[key]
-            handle.write(json.dumps({"id": record["record_id"], "text": record["paragraph"], "reference": reference}) + "\n")
+            handle.write(
+                json.dumps({"id": record["record_id"], "text": record["paragraph"], "reference": reference}) + "\n"
+            )
     print(f"{len(records)} passages; left out: {totals}")
 
 

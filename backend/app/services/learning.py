@@ -17,13 +17,12 @@ import logging
 import uuid
 from typing import Any
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.utils import format_exception_message
 from app.llm.base import BaseLLMProvider
 from app.llm.cut_answers import chat_retrying_a_cut, still_cut
 from app.services.vector import store_embedding
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -51,20 +50,14 @@ async def _resolve_embedding_owner(
             from app.models.knowledge_base import KnowledgeBase
 
             is_cm = await db.scalar(
-                select(KnowledgeBase.is_company_managed).where(
-                    KnowledgeBase.id == uuid.UUID(knowledge_base_id)
-                )
+                select(KnowledgeBase.is_company_managed).where(KnowledgeBase.id == uuid.UUID(knowledge_base_id))
             )
             if is_cm:
                 return None
         elif agent_id:
             from app.models.agent import Agent
 
-            is_cm = await db.scalar(
-                select(Agent.is_company_managed).where(
-                    Agent.id == uuid.UUID(agent_id)
-                )
-            )
+            is_cm = await db.scalar(select(Agent.is_company_managed).where(Agent.id == uuid.UUID(agent_id)))
             if is_cm:
                 return None
     except Exception as exc:
@@ -94,9 +87,7 @@ async def ingest_documents(
 
     from app.services.chunking import chunk_text as _chunk
 
-    effective_user_id = await _resolve_embedding_owner(
-        db, user_id, knowledge_base_id, agent_id
-    )
+    effective_user_id = await _resolve_embedding_owner(db, user_id, knowledge_base_id, agent_id)
 
     count = 0
     provider_name = getattr(embedding_provider, "provider_name", None)
@@ -151,8 +142,7 @@ async def learn_email_style(
 
     # Combine for analysis
     samples = "\n\n---\n\n".join(
-        f"To: {e.get('to', 'N/A')}\nSubject: {e.get('subject', 'N/A')}\n\n{e.get('body', '')}"
-        for e in emails[:10]
+        f"To: {e.get('to', 'N/A')}\nSubject: {e.get('subject', 'N/A')}\n\n{e.get('body', '')}" for e in emails[:10]
     )
 
     from app.llm.base import ChatMessage
@@ -170,9 +160,7 @@ async def learn_email_style(
             max_tokens=max_tokens,
         )
 
-    result, cut = await chat_retrying_a_cut(
-        llm, model, _STYLE_GUIDE_MAX_TOKENS, _analyze, label="Style analysis"
-    )
+    result, cut = await chat_retrying_a_cut(llm, model, _STYLE_GUIDE_MAX_TOKENS, _analyze, label="Style analysis")
     if cut:
         # A guide cut short is not stored as the user's style: nothing is,
         # as when the analysis call fails.

@@ -13,7 +13,6 @@ import inspect
 from typing import Any
 
 import pytest
-
 from app.services import ctem_case_opening as case_opening
 from app.services import ctem_cases_view as view_of
 

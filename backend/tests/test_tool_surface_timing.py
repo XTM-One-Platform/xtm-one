@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-from app.services.tool_surface_timing import (
-    AGENT_TOOL_FIELDS,
-    INTEGRATION_RELOAD_LINE,
-    NEXT_TURN_LINE,
-    agent_change_line,
-    integration_change_line,
-)
+from app.services.tool_surface_timing import (AGENT_TOOL_FIELDS,
+                                              INTEGRATION_RELOAD_LINE,
+                                              NEXT_TURN_LINE,
+                                              agent_change_line,
+                                              integration_change_line)
 
 
 def test_integration_spec_or_credential_change_states_the_reload() -> None:

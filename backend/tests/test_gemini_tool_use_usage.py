@@ -13,13 +13,12 @@ from datetime import date
 from decimal import Decimal
 from types import SimpleNamespace
 
-from google.genai import types as genai_types
-
 from app.llm.base import ChatMessage
 from app.llm.gemini_provider import GeminiProvider, _usage_from_gemini_metadata
 from app.services.langfuse_tracing import _normalize_usage
 from app.services.tracing.cost_calculator import ModelPrice, calculate_costs
 from app.tools.run_budget import RunBudget
+from google.genai import types as genai_types
 
 _META = genai_types.GenerateContentResponseUsageMetadata(
     prompt_token_count=1_000,

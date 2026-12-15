@@ -11,11 +11,10 @@ can be checked or retrieved later.
 import uuid
 from datetime import UTC, datetime
 
+from app.core.database import Base
 from sqlalchemy import DateTime, ForeignKey, String, Text
 from sqlalchemy.dialects.postgresql import JSON, UUID
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
 
 
 class SubAgentTask(Base):
@@ -72,9 +71,7 @@ class SubAgentTask(Base):
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     # Metadata
-    metadata_json: Mapped[dict | None] = mapped_column(
-        JSON, nullable=True, default=dict
-    )
+    metadata_json: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=dict)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

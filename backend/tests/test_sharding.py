@@ -3,18 +3,9 @@
 from __future__ import annotations
 
 import pytest
-
-from tests.sharding import (
-    DURATIONS_PATH,
-    EVERY_SHARD,
-    UNTIMED_SECONDS,
-    dealt_files,
-    load_durations,
-    parse_shard,
-    parse_split,
-    shard_files,
-    shard_node_ids,
-)
+from tests.sharding import (DURATIONS_PATH, EVERY_SHARD, UNTIMED_SECONDS,
+                            dealt_files, load_durations, parse_shard,
+                            parse_split, shard_files, shard_node_ids)
 
 NODE_IDS = [f"tests/test_{module}.py::test_{case}" for module in "abcdefg" for case in range(13)]
 

@@ -25,10 +25,9 @@ from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import Any
 
+from app.core.utils import format_exception_message
 from prometheus_client import Gauge
 from sqlalchemy import delete, func, or_, select, update
-
-from app.core.utils import format_exception_message
 
 logger = logging.getLogger(__name__)
 
@@ -222,7 +221,8 @@ async def record(
     connection budget, so draining an OpenCTI catch-up never takes the web pool the UI waits on.
     """
     from app.core.database import intake_session
-    from app.services import ctem_analyst_mark, ctem_openaev_events, ctem_signal_listeners
+    from app.services import (ctem_analyst_mark, ctem_openaev_events,
+                              ctem_signal_listeners)
 
     lap = time.monotonic()
     if provider == "openaev":
@@ -890,10 +890,9 @@ async def claim(db: Any, limit: int, *, now: datetime | None = None) -> list[Any
     ``FOR UPDATE SKIP LOCKED``; the lease is written in the same transaction, the caller commits.
     ``attempts`` is never moved here.
     """
-    from sqlalchemy import text
-
     from app.models.ctem_signal_inbox import OTHER_KINDS_WHERE
     from app.models.ctem_signal_inbox import CtemSignalInbox as Row
+    from sqlalchemy import text
 
     at = now or datetime.now(UTC)
     live = (Row.dead_lettered_at.is_(None), or_(Row.claimed_until.is_(None), Row.claimed_until < at))
@@ -1067,7 +1066,8 @@ async def _drain_pass(
 
     *cpu_started*: the process CPU and the CPU of this (the event loop's) thread when the pass began.
     """
-    from app.services.ctem_scope_gate_store import local_record_time_gate, shared_reads
+    from app.services.ctem_scope_gate_store import (local_record_time_gate,
+                                                    shared_reads)
 
     # #4152: each delivery records in its own session, so the scope gate rebuilt the organization's
     # software profile and link index for every one (seconds each on a large inventory: every

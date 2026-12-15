@@ -13,7 +13,8 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
-from app.services.work_item import KEPT_ANSWER_BACKSTOP_DAYS, kept_answer_expired
+from app.services.work_item import (KEPT_ANSWER_BACKSTOP_DAYS,
+                                    kept_answer_expired)
 
 NOW = datetime(2026, 12, 14, 12, 0, tzinfo=UTC)
 _OLD = NOW - timedelta(days=KEPT_ANSWER_BACKSTOP_DAYS, minutes=1)

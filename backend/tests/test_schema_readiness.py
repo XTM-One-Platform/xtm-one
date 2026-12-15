@@ -15,15 +15,10 @@ import types
 import uuid
 
 import pytest
-
 from app.core import schema_readiness
 from app.core._pre_squash_revisions import PRE_SQUASH_FINAL_HEAD
-from app.core.schema_readiness import (
-    CodeRevisions,
-    load_code_revisions,
-    schema_verdict,
-    wait_for_schema_head,
-)
+from app.core.schema_readiness import (CodeRevisions, load_code_revisions,
+                                       schema_verdict, wait_for_schema_head)
 
 CODE = CodeRevisions(heads=frozenset({"c3"}), known=frozenset({"c1", "c2", "c3"}))
 
@@ -248,6 +243,7 @@ def worker_startup(monkeypatch):
         return ADMIN_ID
 
     monkeypatch.setattr(orchestration_reconciler, "reconciler_loop", reconciler)
+
     async def identity_loop():
         events.append("service identity loop")
 

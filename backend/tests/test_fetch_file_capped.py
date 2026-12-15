@@ -15,7 +15,6 @@ from collections.abc import AsyncIterator
 
 import httpx
 import pytest
-
 from app.integrations.file_delivery import FetchedFile, FetchError, fetch_file
 from app.integrations.http import AutoRefreshClient
 
@@ -197,9 +196,7 @@ async def test_a_request_not_sent_with_the_clients_token_is_never_retried_with_i
         return "new"
 
     async with AutoRefreshClient({"Authorization": "Bearer old"}, refresh) as client:
-        result = await fetch_file(
-            client, "get", URL, provider="Test", action="download", max_bytes=10, headers=headers
-        )
+        result = await fetch_file(client, "get", URL, provider="Test", action="download", max_bytes=10, headers=headers)
 
     assert isinstance(result, FetchError) and result.status == 403
     assert seen == [headers.get("Authorization")] and refreshed == []

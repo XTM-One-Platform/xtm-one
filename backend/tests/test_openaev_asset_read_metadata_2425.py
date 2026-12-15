@@ -21,7 +21,6 @@ from unittest.mock import patch
 
 import httpx
 import pytest
-
 from app.integrations.providers.openaev._common import _fmt_asset, _headers
 from app.integrations.providers.openaev.core import register_core
 from app.tools.base import CallableToolExecutor, ToolCall

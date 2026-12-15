@@ -48,11 +48,12 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.custom_dashboard import CustomDashboard
-from app.services.custom_dashboard_spec import MAX_TITLE_CHARS, DashboardSpecError
-from app.services.dashboard_definition import validate_definition, visualization_count
+from app.services.custom_dashboard_spec import (MAX_TITLE_CHARS,
+                                                DashboardSpecError)
+from app.services.dashboard_definition import (validate_definition,
+                                               visualization_count)
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -112,7 +113,9 @@ def check_shipped(document: object, *, where: str = "dashboard") -> dict:
                 f"{where}: data source '{sid}' names an integration; a shipped dashboard is bound when it is created"
             )
     if not _integration_sources(document):
-        raise IntegrationDashboardError(f"{where}: a shipped dashboard reads its integration through at least one source")
+        raise IntegrationDashboardError(
+            f"{where}: a shipped dashboard reads its integration through at least one source"
+        )
     try:
         checked = validate_definition(bind(document, _UNBOUND))
     except DashboardSpecError as exc:

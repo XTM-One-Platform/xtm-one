@@ -9,7 +9,6 @@ from datetime import UTC, date, datetime
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import ctem_pqc_compliance as compliance
 from app.services import ctem_pqc_readiness as readiness
 from app.services import ctem_surface_crypto as crypto
@@ -285,9 +284,12 @@ async def test_the_sweep_writes_one_event_per_case_requirement_and_status(monkey
 
 
 def test_the_event_is_registered_heard_by_the_case_listeners_and_labelled() -> None:
-    from app.agents.builtin_agents import CTEM_F1_CASE_ASSIGNMENT, CTEM_F2_CASE_ASSIGNMENT
+    from app.agents.builtin_agents import (CTEM_F1_CASE_ASSIGNMENT,
+                                           CTEM_F2_CASE_ASSIGNMENT)
     from app.services import ctem_case_loop as loop
-    from app.services.platform_events import PLATFORM_EVENTS, PLATFORM_WIDE_EVENTS, VIEWER_CHECKED_EVENTS
+    from app.services.platform_events import (PLATFORM_EVENTS,
+                                              PLATFORM_WIDE_EVENTS,
+                                              VIEWER_CHECKED_EVENTS)
 
     name = compliance.CASE_DEADLINE_AT_RISK
     assert name in loop.CASE_EVENTS

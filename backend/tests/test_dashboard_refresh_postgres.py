@@ -16,13 +16,12 @@ import uuid
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 
-import pytest
-from sqlalchemy import select
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
+import pytest
 from app.models.custom_dashboard import CustomDashboardSourceSnapshot
 from app.models.knowledge_base import KnowledgeBase, KnowledgeDocument
 from app.models.user import User
+from sqlalchemy import select
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("dashboard_studio_enabled")]
@@ -136,7 +135,9 @@ async def test_an_event_source_is_read_on_its_event_once_a_minute_at_most(monkey
     from app.models.custom_dashboard import CustomDashboard
     from app.services import dashboard_refresh_events
     from app.services.custom_dashboards import save_dashboard
-    from app.services.dashboard_refresh import NEVER, _reading_assignment, hear_platform_event, refresh_due
+    from app.services.dashboard_refresh import (NEVER, _reading_assignment,
+                                                hear_platform_event,
+                                                refresh_due)
 
     async def _publish(*_a) -> None:
         return None
@@ -210,7 +211,9 @@ async def test_each_read_says_what_changed_and_an_alert_is_told_once_per_crossin
         async def _table(*counts: int) -> None:
             async with scratch.sessions() as db:
                 stored = await db.get(KnowledgeDocument, doc.id)
-                stored.content = "# Weekly\n\n| severity | count |\n|---|---|\n" + "".join(f"| s{i} | {c} |\n" for i, c in enumerate(counts))
+                stored.content = "# Weekly\n\n| severity | count |\n|---|---|\n" + "".join(
+                    f"| s{i} | {c} |\n" for i, c in enumerate(counts)
+                )
                 await db.commit()
 
         async def _read() -> tuple[dict, int]:

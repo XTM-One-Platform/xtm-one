@@ -10,9 +10,10 @@ from typing import Any
 
 import httpx
 import pytest
-
-from app.integrations.providers.odoo import BANK_DETAIL_TOOLS, OdooCredential, build_tools, validate_connection
-from app.integrations.providers.odoo._render import mask, parse_domain, sanitize
+from app.integrations.providers.odoo import (BANK_DETAIL_TOOLS, OdooCredential,
+                                             build_tools, validate_connection)
+from app.integrations.providers.odoo._render import (mask, parse_domain,
+                                                     sanitize)
 from app.integrations.providers.odoo._reports import aged_balance, bucket_of
 from app.tools.base import CallableToolExecutor, ToolDefinition
 from tests.integration_file_fakes import RecordingPersist, call, fake_api

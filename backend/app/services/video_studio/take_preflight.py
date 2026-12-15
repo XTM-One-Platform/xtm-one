@@ -36,7 +36,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from app.services.video_studio.spec import TYPING_DELAY_MS, TakeScript, TakeStep
+from app.services.video_studio.spec import (TYPING_DELAY_MS, TakeScript,
+                                            TakeStep)
 
 #: Seconds an action takes besides its settle: the cursor's travel to its element and the page's answer.
 ACTION_SECONDS = 0.9
@@ -81,7 +82,9 @@ def step_seconds(step: TakeStep, script: TakeScript) -> float:
         seconds += len(step.text or "") * delay / 1000 + TYPE_OVERHEAD_SECONDS
     # A pointer step's rest on its target, its drag, its wheel and the menu it waits for (``capture``).
     from app.services.video_studio import pointer
-    from app.services.video_studio.capture import DRAG_SECONDS, drives_pointer, scroll_seconds
+    from app.services.video_studio.capture import (DRAG_SECONDS,
+                                                   drives_pointer,
+                                                   scroll_seconds)
 
     if drives_pointer(step):
         seconds += (step.hover_ms if step.hover_ms is not None else pointer.HOVER_MS if step.on_canvas else 0) / 1000

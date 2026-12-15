@@ -6,7 +6,6 @@ import inspect
 from typing import Any
 
 import pytest
-
 from app.services import assignment_engine, event_batching
 
 

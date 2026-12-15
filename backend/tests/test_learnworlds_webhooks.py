@@ -15,13 +15,12 @@ from typing import Any, cast
 from unittest.mock import AsyncMock
 
 import pytest
-from fastapi import HTTPException
-from starlette.datastructures import Headers, QueryParams
-
 from app.api.v1 import webhooks
 from app.api.v1.integration_catalog import PROVIDER_CATALOG
 from app.core.config import settings
 from app.integrations.providers.learnworlds import webhooks as lw
+from fastapi import HTTPException
+from starlette.datastructures import Headers, QueryParams
 
 SIGNATURE = "d6f1c0a2b4e84e1f9a7b3c5d2e8f4a6b"
 CONFIG = {lw.SIGNATURE_FIELD: SIGNATURE}

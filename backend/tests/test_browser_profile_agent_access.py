@@ -16,21 +16,15 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-
 from app.models.browser_profile import BrowserProfile
 from app.services import browser_tool
 from app.services.browser_profiles import agent_access, agent_sessions
 from app.services.browser_profiles.agent_access import (
-    MAX_BOUND_PROFILES,
-    ProfileAccess,
-    ProfileReferenceError,
-    access_for_agent,
-    access_for_general_assistant,
-    normalize_profile_ids,
-    normalize_read_only,
-    resolve_profile,
-)
-from app.services.browser_profiles.agent_sessions import ProfileSessionError, ProfileSessionInfo
+    MAX_BOUND_PROFILES, ProfileAccess, ProfileReferenceError, access_for_agent,
+    access_for_general_assistant, normalize_profile_ids, normalize_read_only,
+    resolve_profile)
+from app.services.browser_profiles.agent_sessions import (ProfileSessionError,
+                                                          ProfileSessionInfo)
 from app.services.builtin_tools import build_browser_tool
 from app.tools.base import ToolCall, ToolResult
 
@@ -190,8 +184,13 @@ async def test_the_profiles_action_lists_the_usable_bound_profiles(monkeypatch):
 
 @pytest.mark.parametrize(
     ("action", "extra"),
-    [("click", {"selector": "a"}), ("type", {"selector": "input", "text": "x"}), ("press", {"key": "Enter"}),
-     ("hover", {"selector": "a"}), ("evaluate", {"expression": "1"})],
+    [
+        ("click", {"selector": "a"}),
+        ("type", {"selector": "input", "text": "x"}),
+        ("press", {"key": "Enter"}),
+        ("hover", {"selector": "a"}),
+        ("evaluate", {"expression": "1"}),
+    ],
 )
 async def test_a_read_only_profile_session_refuses_what_acts_on_the_page(monkeypatch, action, extra):
     info = ProfileSessionInfo(profile_id=A, name="Demo", start_url="https://demo.example.com/", read_only=True)

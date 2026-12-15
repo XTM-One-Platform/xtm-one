@@ -13,10 +13,10 @@ import inspect
 from types import SimpleNamespace
 
 import pytest
-
 from app.api.v1 import security_audit
 from app.core.security_controls import UNREADABLE_ROW
-from app.tools.approval import POLICY_REQUIRE, POLICY_SKIP, SET_BY_ADMIN, SET_BY_DEFAULT, SET_BY_DEPLOYMENT
+from app.tools.approval import (POLICY_REQUIRE, POLICY_SKIP, SET_BY_ADMIN,
+                                SET_BY_DEFAULT, SET_BY_DEPLOYMENT)
 
 
 class _Result:

@@ -13,20 +13,17 @@ from __future__ import annotations
 import uuid
 from types import SimpleNamespace
 
-import pytest
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-
 import app.services.work_item as wi_service
+import pytest
 from app.api.v1.work_items import _write_missed
 from app.models.work_item import WorkItem
 from app.services.company_managed_writes import person_writer
 from app.services.workspaces import create_workspace
-from tests.test_work_item_workspace_scope_postgres import (
-    _make_agent,
-    _make_user,
-    _pointed_at_db,
-    _temp_database,
-)
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from tests.test_work_item_workspace_scope_postgres import (_make_agent,
+                                                           _make_user,
+                                                           _pointed_at_db,
+                                                           _temp_database)
 
 pytestmark = pytest.mark.integration
 
@@ -118,9 +115,8 @@ async def test_a_refused_cancel_answers_403_with_the_reason_never_not_found() ->
 @pytest.mark.asyncio
 async def test_the_recipient_may_cancel_and_answer_and_nothing_else() -> None:
     """#1910: the decision recipient's tier is cancel and answer only."""
-    from sqlalchemy import select
-
     from app.models.audit_log import AuditLog
+    from sqlalchemy import select
 
     async with _temp_database() as sessions:
         ids = await _items(sessions)

@@ -396,11 +396,10 @@ async def load_picture_facts(
     query for the rows, one for the visible templates, and none at all without
     a UUID to look up.
     """
-    from sqlalchemy import select
-
     from app.llm.base import FileRef
     from app.models.file_attachment import FileAttachment
     from app.models.template_container import TEMPLATE_ASSET_SOURCE
+    from sqlalchemy import select
 
     wanted = {uuid.UUID(value) for value in file_ids if is_valid_uuid(value)}
     if not wanted:

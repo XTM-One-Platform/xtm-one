@@ -42,11 +42,11 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import Table, event, select, update
-from sqlalchemy import inspect as sa_inspect
-from sqlalchemy.orm import Session
-
 from app.models.decision import Decision, DecisionEvent
+from sqlalchemy import Table, event
+from sqlalchemy import inspect as sa_inspect
+from sqlalchemy import select, update
+from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
 

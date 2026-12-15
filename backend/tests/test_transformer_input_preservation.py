@@ -4,23 +4,21 @@ import json
 from types import SimpleNamespace
 
 import pytest
-
 from app.agents.builtin_agents import BUILTIN_AGENTS
 from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse
 from app.services.builtin_tools import build_stix_bundle_validator_tool
 from app.services.builtin_tools.stix import stix_validator_strict_refs
 from app.tools import agent_loop as al
-from app.tools.base import CallableToolExecutor, CompositeToolExecutor, ToolCall, ToolDefinition
+from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                            ToolCall, ToolDefinition)
 from app.tools.json_patch import JsonPatchError, apply_json_patch
-from app.tools.session_input import (
-    carries_stix_bundle,
-    input_document_from_messages,
-    input_reference_enabled,
-    input_reference_for_run,
-    normalize_input_placeholder,
-    parse_input_document,
-    unexposed_input_reference_error,
-)
+from app.tools.session_input import (carries_stix_bundle,
+                                     input_document_from_messages,
+                                     input_reference_enabled,
+                                     input_reference_for_run,
+                                     normalize_input_placeholder,
+                                     parse_input_document,
+                                     unexposed_input_reference_error)
 
 _REPORT_ID = "report--8e2e2d2b-17d4-4cbf-938f-98ee46b3cd3f"
 _IDENTITY_ID = "identity--f431f809-377b-45e0-aa1c-6a4751cae5ff"

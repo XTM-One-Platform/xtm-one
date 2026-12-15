@@ -12,13 +12,13 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.models.group import Group
 from app.models.user import User
-from app.services.builtin_tools.ctem_cases import find_case_owners, owner_kind_error
+from app.services.builtin_tools.ctem_cases import (find_case_owners,
+                                                   owner_kind_error)
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

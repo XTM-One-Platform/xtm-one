@@ -371,7 +371,8 @@ async def _connection(db: Any, assignment: Any, agent: Any) -> tuple[Call, str] 
     """``(call, integration_id)`` or the reason it cannot be built."""
     from app.integrations.providers.wordsmith import WordsmithClient
     from app.models.integration import Integration
-    from app.services.fleet_run_as import NO_RUN_AS_REASON, provisioning_user_id
+    from app.services.fleet_run_as import (NO_RUN_AS_REASON,
+                                           provisioning_user_id)
     from app.services.integration_tools import _get_token
     from app.services.trigger_integration_access import trigger_integration_id
 
@@ -535,10 +536,9 @@ async def _catch_up_one(db: Any, assignment: Any, agent: Any, now: datetime) -> 
 
 async def maintain(db: Any, *, now: datetime | None = None) -> int:
     """Scheduler pass: reconcile every due Wordsmith assignment and catch up; returns how many changed."""
-    from sqlalchemy import select
-
     from app.models.agent import Agent
     from app.models.assignment import Assignment
+    from sqlalchemy import select
 
     now = now or datetime.now(UTC)
     rows = (
@@ -691,10 +691,9 @@ async def dispatch_callback(
     Raises 401 when the token names no question of the integration or its
     secret does not sign the body. A status that is not final runs nothing.
     """
-    from fastapi import HTTPException
-
     from app.core.database import async_session
     from app.services.docusign_connect import provider_assignments
+    from fastapi import HTTPException
 
     record = await _callback_record(integration_id, token)
     secret = callback_secret(record)
@@ -714,14 +713,15 @@ async def _dispatch_event(
     db: Any, assignment: Any, agent: Any, event: Mapping[str, Any], *, delivery: str
 ) -> list[dict[str, Any]]:
     """Start or queue one run of *assignment* for *event*, once per event id."""
-    from fastapi import HTTPException
-
     from app.core.redis import redis_client
     from app.services.agentic_gate import refusal_code
     from app.services.assignment_engine import trigger_or_queue_assignment
     from app.services.assignment_pause import AssignmentOwnerDeactivatedError
-    from app.services.integration_event_filters import event_filter_reason, record_filtered_events, trigger_filter
+    from app.services.integration_event_filters import (event_filter_reason,
+                                                        record_filtered_events,
+                                                        trigger_filter)
     from app.services.slack_events import claim_seen, release_seen
+    from fastapi import HTTPException
 
     config = assignment.trigger_config or {}
     payload = event_payload(event)
@@ -773,10 +773,9 @@ async def dispatch_delivery(
     integration holds the endpoint the ``Wordsmith-Webhook-Id`` header names,
     or its secret does not sign the body.
     """
-    from fastapi import HTTPException
-
     from app.core.database import async_session
     from app.services.docusign_connect import provider_assignments
+    from fastapi import HTTPException
 
     if callback_token:
         return await dispatch_callback(integration_id, callback_token, headers, body, payload)

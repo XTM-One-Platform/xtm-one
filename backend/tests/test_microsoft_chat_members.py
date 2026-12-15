@@ -9,11 +9,12 @@ from typing import Any
 
 import httpx
 import pytest
-
 from app.integrations.http import format_http_error
 from app.integrations.providers import microsoft as ms
-from app.integrations.providers.microsoft import MicrosoftIntegration, build_tools
-from app.integrations.providers.microsoft.teams_scope import DROPPED_WHEN_SCOPED, ScopedChannel
+from app.integrations.providers.microsoft import (MicrosoftIntegration,
+                                                  build_tools)
+from app.integrations.providers.microsoft.teams_scope import (
+    DROPPED_WHEN_SCOPED, ScopedChannel)
 from app.services.integration_read_only import withhold_write_tools
 from app.services.integration_tools import _SafeIntegrationExecutor
 from app.services.tool_classification import infer_tool_type
@@ -139,9 +140,7 @@ async def test_a_member_is_added_with_the_history_and_the_members_are_read_back(
 
 @pytest.mark.asyncio
 async def test_without_history_no_history_start_is_sent(graph):
-    result = await _call(
-        "add_microsoft_chat_members", chat_id=CHAT, members="bob@example.com", include_history=False
-    )
+    result = await _call("add_microsoft_chat_members", chat_id=CHAT, members="bob@example.com", include_history=False)
 
     body = next(body for method, _url, body in graph.sent if method == "post")
     assert "visibleHistoryStartDateTime" not in body
@@ -162,9 +161,7 @@ async def test_a_partial_add_is_reported_as_an_error(monkeypatch):
     fake = _Graph(refuse="carol@example.com")
     monkeypatch.setattr(ms._common, "safe_request", fake)
 
-    result = await _call(
-        "add_microsoft_chat_members", chat_id=CHAT, members="alice@example.com, carol@example.com"
-    )
+    result = await _call("add_microsoft_chat_members", chat_id=CHAT, members="alice@example.com, carol@example.com")
 
     assert result.is_error is True
     assert result.content.startswith(f"Error: not every member was added to chat {CHAT}.")

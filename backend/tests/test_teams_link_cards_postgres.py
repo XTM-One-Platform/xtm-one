@@ -19,12 +19,9 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from unittest.mock import AsyncMock, patch
 
+import app.models  # noqa: F401 - registers every mapper on Base.metadata
 import pytest
 import pytest_asyncio
-from sqlalchemy import select
-from starlette.requests import Request
-
-import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.channels.teams import teams_messages
 from app.models.agent import Agent
 from app.models.assignment import Assignment, AssignmentRun
@@ -33,6 +30,8 @@ from app.models.user import User
 from app.services import assignment_engine
 from app.services import teams_link_cards as cards
 from app.services.channel_notices import notice
+from sqlalchemy import select
+from starlette.requests import Request
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -72,7 +71,9 @@ async def world(monkeypatch) -> AsyncIterator[World]:
             }
             s.add_all(users.values())
             await s.flush()
-            private_agent = Agent(name="Mail Triage", slug=f"mail-{uuid.uuid4().hex[:8]}", persona="p", user_id=users["owner"].id)
+            private_agent = Agent(
+                name="Mail Triage", slug=f"mail-{uuid.uuid4().hex[:8]}", persona="p", user_id=users["owner"].id
+            )
             company_agent = Agent(
                 name="Company agent",
                 slug=f"co-{uuid.uuid4().hex[:8]}",
@@ -239,7 +240,9 @@ async def test_the_owner_sees_the_paused_run_with_a_choice_per_tool(world):
 
     assert _choices(card) == ["d0", "d1"]
     assert _verbs(card) == [cards.VERB_DECIDE] * 3
-    texts = [inline["text"] for node in _walk(card) if node.get("type") == "RichTextBlock" for inline in node["inlines"]]
+    texts = [
+        inline["text"] for node in _walk(card) if node.get("type") == "RichTextBlock" for inline in node["inlines"]
+    ]
     assert "Phishing triage" in texts
     assert "target: soc@example.com" in texts
 
@@ -510,9 +513,9 @@ async def test_answering_the_run_closes_its_requests(world):
 
 @pytest.mark.asyncio
 async def test_the_owner_lists_and_dismisses_a_request_and_nobody_else_can(world):
+    from app.api.v1.assignments import (dismiss_run_action_request,
+                                        list_run_action_requests)
     from fastapi import HTTPException
-
-    from app.api.v1.assignments import dismiss_run_action_request, list_run_action_requests
 
     run_id = world.runs["private"].id
     await _invoke("other", cards.VERB_REQUEST, _target(run_id))

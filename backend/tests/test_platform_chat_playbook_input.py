@@ -15,10 +15,10 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from starlette.requests import Request
-
 from app.api.v1 import platform as platform_api
-from app.tools.session_input import input_reference_for_run, parse_input_document
+from app.tools.session_input import (input_reference_for_run,
+                                     parse_input_document)
+from starlette.requests import Request
 
 _BUNDLE = {
     "type": "bundle",

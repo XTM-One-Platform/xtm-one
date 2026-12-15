@@ -6,9 +6,9 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 import pytest
-
 from app.services.builtin_tool_catalog import build_builtin_tool_catalog
-from app.services.decision_graph_card_tool import TOOL_NAME, build_send_decision_card
+from app.services.decision_graph_card_tool import (TOOL_NAME,
+                                                   build_send_decision_card)
 
 ITEM = "0f1d2c3b-4a59-4687-9a1b-2c3d4e5f6a7b"
 

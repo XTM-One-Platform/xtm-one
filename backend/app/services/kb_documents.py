@@ -33,9 +33,8 @@ import hashlib
 import logging
 import uuid
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.knowledge_base import KnowledgeBase, KnowledgeDocument
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -169,17 +168,13 @@ async def add_file_document(
         filename=filename,
         source_type=source_type_for_filename(filename),
         content=content,
-        activity_details=(
-            activity_details if activity_details is not None else f"Uploaded file '{filename}'"
-        ),
+        activity_details=(activity_details if activity_details is not None else f"Uploaded file '{filename}'"),
         doc_id=doc_id,
         figure_reading=reading,
     )
 
 
-async def add_url_document(
-    db: AsyncSession, kb: KnowledgeBase, *, url: str
-) -> KnowledgeDocument:
+async def add_url_document(db: AsyncSession, kb: KnowledgeBase, *, url: str) -> KnowledgeDocument:
     """A web page, fetched through ``web_fetch`` (its SSRF guard included)."""
     from app.services.web_fetch import fetch_and_extract
 

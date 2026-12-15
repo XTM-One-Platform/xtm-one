@@ -35,7 +35,6 @@ Create Date: 2026-09-03 09:00:00.000000
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-
 from alembic import op
 from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
 
@@ -66,6 +65,7 @@ _PLATFORM_REG_COLUMNS = (
     "approval_policy",
     "supports_approval_prompts",
 )
+
 
 def _column_exists(conn, table: str, column: str) -> bool:
     return (

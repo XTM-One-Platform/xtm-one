@@ -17,21 +17,15 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from pydantic import ValidationError
-
 from app.core.feature_flags import KNOWN_FEATURE_FLAGS, is_feature_enabled
-from app.services.agent_wizard_assistant import (
-    MAX_DESCRIBED_ITEMS,
-    MAX_HISTORY,
-    MAX_OFFER_CHARS,
-    MAX_OFFER_ITEMS,
-    WizardAssistantError,
-    WizardModelUnavailableError,
-    WizardOffer,
-    assist,
-    build_messages,
-    offer_shown,
-)
+from app.services.agent_wizard_assistant import (MAX_DESCRIBED_ITEMS,
+                                                 MAX_HISTORY, MAX_OFFER_CHARS,
+                                                 MAX_OFFER_ITEMS,
+                                                 WizardAssistantError,
+                                                 WizardModelUnavailableError,
+                                                 WizardOffer, assist,
+                                                 build_messages, offer_shown)
+from pydantic import ValidationError
 
 FLAG = "AGENT_WIZARD_ASSIST"
 
@@ -229,10 +223,9 @@ def test_the_request_is_bounded_in_its_model():
 
 
 async def test_the_route_answers_a_played_patch_or_a_structured_503(monkeypatch):
-    from fastapi import HTTPException
-
     from app.api.v1 import ai as routes
     from app.services import agent_wizard_assistant as service
+    from fastapi import HTTPException
 
     async def _offer(_db, _user):
         return OFFER
@@ -300,8 +293,14 @@ async def test_a_selection_past_the_shown_entries_is_shown_and_kept():
     # The model re-sends the whole list with the 151st in it: nothing is dropped.
     llm = _FakeLLM([_answer({"knowledge_base_ids": [last, "kb-001"]})])
     _reply, played, notes = await assist(
-        llm, "model", instruction="Add the first base too", draft=draft, started=True,
-        history=[], offer=offer, icon_names=ICONS,
+        llm,
+        "model",
+        instruction="Add the first base too",
+        draft=draft,
+        started=True,
+        history=[],
+        offer=offer,
+        icon_names=ICONS,
     )
     assert (played.knowledge_base_ids, notes, len(llm.calls)) == ([last, "kb-001"], [], 1)
     view = llm.calls[0][-1].content
@@ -345,11 +344,11 @@ async def test_an_unreachable_model_is_its_own_error():
 
 
 async def test_the_route_words_provider_failures_without_their_cause(monkeypatch):
-    from fastapi import HTTPException
-
     from app.api.v1 import ai as routes
-    from app.llm.provider_access import NO_USABLE_PROVIDER_MESSAGE, ProviderNotUsableError
+    from app.llm.provider_access import (NO_USABLE_PROVIDER_MESSAGE,
+                                         ProviderNotUsableError)
     from app.services import agent_wizard_assistant as service
+    from fastapi import HTTPException
 
     async def _offer(_db, _user):
         return OFFER
@@ -364,10 +363,13 @@ async def test_the_route_words_provider_failures_without_their_cause(monkeypatch
     monkeypatch.setattr(routes, "get_llm_for_user", _unreachable)
     with pytest.raises(HTTPException) as down:
         await routes.assist_agent_wizard(body, _Connected(), user, None)
-    assert (down.value.status_code, down.value.detail) == (503, {
-        "code": "assistant_model_unavailable",
-        "message": "The assistant could not reach the model. Try again in a moment.",
-    })
+    assert (down.value.status_code, down.value.detail) == (
+        503,
+        {
+            "code": "assistant_model_unavailable",
+            "message": "The assistant could not reach the model. Try again in a moment.",
+        },
+    )
 
     async def _no_provider(_db, _uid):
         raise ProviderNotUsableError(NO_USABLE_PROVIDER_MESSAGE)
@@ -383,19 +385,21 @@ async def test_the_route_words_provider_failures_without_their_cause(monkeypatch
     monkeypatch.setattr(routes, "get_llm_for_user", _broken)
     with pytest.raises(HTTPException) as broken:
         await routes.assist_agent_wizard(body, _Connected(), user, None)
-    assert (broken.value.status_code, broken.value.detail) == (503, {
-        "code": "assistant_model_unavailable",
-        "message": "The assistant could not reach the model. Try again in a moment.",
-    })
+    assert (broken.value.status_code, broken.value.detail) == (
+        503,
+        {
+            "code": "assistant_model_unavailable",
+            "message": "The assistant could not reach the model. Try again in a moment.",
+        },
+    )
 
 
 async def test_a_caller_who_leaves_cancels_the_model_call(monkeypatch):
     import asyncio
 
-    from fastapi import HTTPException
-
     from app.api.v1 import ai as routes
     from app.services import agent_wizard_assistant as service
+    from fastapi import HTTPException
 
     started, cancelled = asyncio.Event(), asyncio.Event()
 

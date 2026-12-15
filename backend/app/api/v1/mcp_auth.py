@@ -25,17 +25,17 @@ import uuid
 from typing import Any, NoReturn
 
 import jwt
-from fastapi import HTTPException, Request
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.v1.mcp_oauth import MCP_OAUTH_TOKEN_TYPE
 from app.api.v1.mcp_transport import is_modern_request
 from app.core.config import settings
 from app.core.security import JWT_CLOCK_SKEW_LEEWAY
 from app.llm.provider_access import bind_acting_user
 from app.models.user import User
-from app.services.api_key_access import ApiKeySurface, looks_like_api_key, resolve_api_key
+from app.services.api_key_access import (ApiKeySurface, looks_like_api_key,
+                                         resolve_api_key)
+from fastapi import HTTPException, Request
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 

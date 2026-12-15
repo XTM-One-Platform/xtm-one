@@ -13,14 +13,14 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
-from pydantic import ValidationError
-
-from app.api.v1.schemas.assignment import CreateAssignmentRequest, UpdateAssignmentRequest
+from app.api.v1.schemas.assignment import (CreateAssignmentRequest,
+                                           UpdateAssignmentRequest)
 from app.core import database
 from app.models.assignment import Assignment
 from app.services.builtin_tools import build_agent_builder_tool
 from app.tools.base import ToolCall
+from fastapi import HTTPException
+from pydantic import ValidationError
 
 FIELDS = ("name", "trigger_type", "delay")
 
@@ -176,9 +176,7 @@ def _no_session(monkeypatch) -> list[str]:
 
 async def _tool(tool: str, arguments: dict[str, str]) -> str:
     _, executor = build_agent_builder_tool(None, str(uuid.uuid4()))
-    result = await executor.execute_tool(
-        ToolCall(id=str(uuid.uuid4()), name=tool, arguments=arguments)
-    )
+    result = await executor.execute_tool(ToolCall(id=str(uuid.uuid4()), name=tool, arguments=arguments))
     return result.content
 
 
@@ -191,9 +189,7 @@ async def test_the_builder_tools_refuse_before_opening_a_session(monkeypatch, fi
         "create_assignment",
         {"agent_id": str(uuid.uuid4()), "name": "Digest", "prompt": "Go.", field: _too_long(field)},
     )
-    updated = await _tool(
-        "update_assignment", {"assignment_id": str(uuid.uuid4()), field: _too_long(field)}
-    )
+    updated = await _tool("update_assignment", {"assignment_id": str(uuid.uuid4()), field: _too_long(field)})
 
     assert (created, updated) == (_refusal(field), _refusal(field))
     assert opened == []
@@ -203,17 +199,11 @@ async def test_the_builder_tools_refuse_before_opening_a_session(monkeypatch, fi
 async def test_the_builder_tools_ask_the_same_rule(monkeypatch):
     from app.models import assignment as model
 
-    monkeypatch.setattr(
-        model, "assignment_text_length_error", lambda field, value: f"{field}: refused"
-    )
+    monkeypatch.setattr(model, "assignment_text_length_error", lambda field, value: f"{field}: refused")
     opened = _no_session(monkeypatch)
 
-    created = await _tool(
-        "create_assignment", {"agent_id": str(uuid.uuid4()), "name": "Digest", "prompt": "Go."}
-    )
-    updated = await _tool(
-        "update_assignment", {"assignment_id": str(uuid.uuid4()), "name": "Digest"}
-    )
+    created = await _tool("create_assignment", {"agent_id": str(uuid.uuid4()), "name": "Digest", "prompt": "Go."})
+    updated = await _tool("update_assignment", {"assignment_id": str(uuid.uuid4()), "name": "Digest"})
 
     assert (created, updated) == ("name: refused", "name: refused")
     assert opened == []
@@ -248,9 +238,7 @@ async def test_import_refuses_before_the_database_is_touched(field):
     }
 
     with pytest.raises(HTTPException) as exc_info:
-        await create_agent_from_bundle(
-            _Untouchable(), user=SimpleNamespace(id=uuid.uuid4()), bundle=bundle
-        )
+        await create_agent_from_bundle(_Untouchable(), user=SimpleNamespace(id=uuid.uuid4()), bundle=bundle)
 
     # Named by its position when the name is what does not fit.
     where = "#2" if field == "name" else "'Second'"
@@ -275,9 +263,7 @@ def test_a_template_value_longer_than_its_column_is_read_as_absent(caplog):
         "delay": _too_long("delay"),
     }
     with caplog.at_level(logging.WARNING, logger="app.models.agent_template"):
-        assert default_assignment_text("digest", entry, "name", "Untitled Assignment") == (
-            "Untitled Assignment"
-        )
+        assert default_assignment_text("digest", entry, "name", "Untitled Assignment") == ("Untitled Assignment")
         assert default_assignment_text("digest", entry, "trigger_type", "manual") == "manual"
         assert default_assignment_text("digest", entry, "delay", None) is None
 

@@ -29,14 +29,13 @@ from __future__ import annotations
 
 import uuid
 
-from sqlalchemy import select
-from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.group import Group, GroupMember
 from app.models.user import User
 from app.services.audit import log_system_audit
 from app.services.ctem_groups import JOINED_AT_CREATION_KEYS
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession
 
 #: ``GroupMember.source`` of a membership granted at a single sign-on.
 AUTO_JOIN_SOURCE = "auto_join"

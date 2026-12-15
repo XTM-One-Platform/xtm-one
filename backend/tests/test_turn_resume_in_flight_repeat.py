@@ -17,18 +17,11 @@ import uuid
 
 from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse
 from app.services import background_checkpoint
-from app.services.turn_checkpoint import (
-    IN_FLIGHT_ROLE,
-    ResumedWork,
-    TurnCheckpoint,
-    _completed_rounds,
-    _in_flight_of,
-    _messages,
-    call_digest,
-    in_flight_calls,
-    in_flight_writes,
-    resume_note,
-)
+from app.services.turn_checkpoint import (IN_FLIGHT_ROLE, ResumedWork,
+                                          TurnCheckpoint, _completed_rounds,
+                                          _in_flight_of, _messages,
+                                          call_digest, in_flight_calls,
+                                          in_flight_writes, resume_note)
 from app.tools.agent_loop import run_agent_loop
 from app.tools.base import ToolCall, ToolDefinition, ToolResult
 
@@ -38,7 +31,9 @@ EDIT_ARGS = {"path": "a.py", "edits": [{"find": "old", "replace": "new"}]}
 
 def _round(call_id: str, name: str, result: str | None, **arguments: object) -> list[ChatMessage]:
     messages = [
-        ChatMessage(role="assistant", content="", tool_calls=[ToolCall(id=call_id, name=name, arguments=dict(arguments))])
+        ChatMessage(
+            role="assistant", content="", tool_calls=[ToolCall(id=call_id, name=name, arguments=dict(arguments))]
+        )
     ]
     if result is not None:
         messages.append(ChatMessage(role="tool", content=result, tool_call_id=call_id, name=name))
@@ -314,7 +309,8 @@ async def test_the_loop_runs_a_repeated_wait_on_a_running_command_but_guards_a_s
 
 
 def test_the_reads_the_classifier_cannot_name_are_declared():
-    from app.integrations.providers.github.commits import register as register_commits
+    from app.integrations.providers.github.commits import \
+        register as register_commits
     from app.services.tool_classification import infer_tool_type
     from app.tools.base import CallableToolExecutor, call_is_read_only
 

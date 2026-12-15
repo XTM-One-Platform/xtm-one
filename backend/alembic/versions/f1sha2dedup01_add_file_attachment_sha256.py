@@ -33,13 +33,9 @@ Create Date: 2026-09-24 15:00:00.000000
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-
 from alembic import op
-from app.core.migration_ddl import (
-    create_index_concurrently,
-    set_lock_timeout,
-    terminate_lock_holders,
-)
+from app.core.migration_ddl import (create_index_concurrently,
+                                    set_lock_timeout, terminate_lock_holders)
 
 # revision identifiers, used by Alembic.
 revision: str = "f1sha2dedup01"
@@ -58,8 +54,7 @@ def _table_exists(conn, table: str) -> bool:
     return bool(
         conn.execute(
             sa.text(
-                "SELECT 1 FROM information_schema.tables "
-                "WHERE table_schema = current_schema() AND table_name = :table"
+                "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = :table"
             ),
             {"table": table},
         ).scalar()
@@ -92,9 +87,7 @@ def upgrade() -> None:
     if not _column_exists(conn, _TABLE, _COLUMN):
         terminate_lock_holders(conn, _TABLE)
         set_lock_timeout(conn)
-        op.execute(
-            f"ALTER TABLE {_TABLE} ADD COLUMN IF NOT EXISTS {_COLUMN} VARCHAR(64)"
-        )
+        op.execute(f"ALTER TABLE {_TABLE} ADD COLUMN IF NOT EXISTS {_COLUMN} VARCHAR(64)")
 
     # Index guarded independently so a crashed retry between the column and
     # the index still converges. Partial: only rows the dedup can ever match.

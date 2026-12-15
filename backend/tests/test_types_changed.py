@@ -5,9 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-
 from app.services.sandbox_workspace.affected import FileSelection
 from app.services.sandbox_workspace.checks import load_checks
+
 from scripts import types_changed
 
 #: mypy's answer on a file with a pre-existing error (line 3) and a new one on a changed line (line 12).

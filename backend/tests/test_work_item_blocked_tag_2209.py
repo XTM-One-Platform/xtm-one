@@ -17,18 +17,14 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.integrations import reference_state
 from app.integrations.providers.github import reference_state as gh
-from app.integrations.providers.github.pr_events import parse_github_pull_request_event
+from app.integrations.providers.github.pr_events import \
+    parse_github_pull_request_event
 from app.services import work_item_blocked_refs as refs_mod
-from app.services.work_item_blocked_refs import (
-    BlockedRefError,
-    named_by_tag,
-    normalize_blocked_on_refs,
-    read_kind,
-    ref_label,
-)
+from app.services.work_item_blocked_refs import (BlockedRefError, named_by_tag,
+                                                 normalize_blocked_on_refs,
+                                                 read_kind, ref_label)
 
 REPO = "xtm-one-platform/xtm-one"
 SHA = "3360a61c" + "0" * 32

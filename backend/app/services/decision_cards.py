@@ -44,14 +44,13 @@ import uuid
 from dataclasses import dataclass
 from typing import Any
 
-from fastapi import HTTPException
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.config import settings
 from app.models.decision import Decision
 from app.services.channel_notices import notice
 from app.services.teams_format import ensure_full_width_card
+from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 

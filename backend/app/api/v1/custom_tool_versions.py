@@ -24,24 +24,16 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import get_current_user, require_admin
-from app.api.v1.helpers import (
-    assert_custom_tool_not_package_origin,
-    get_manageable_entity,
-    get_user_custom_tool,
-    parse_path_id,
-    source_managed_custom_tool_error,
-)
-from app.api.v1.schemas.versioning import (
-    RollbackRequest,
-    VersionDetailResponse,
-    VersionDiffResponse,
-    VersionListItemResponse,
-    VersionListResponse,
-)
+from app.api.v1.helpers import (assert_custom_tool_not_package_origin,
+                                get_manageable_entity, get_user_custom_tool,
+                                parse_path_id,
+                                source_managed_custom_tool_error)
+from app.api.v1.schemas.versioning import (RollbackRequest,
+                                           VersionDetailResponse,
+                                           VersionDiffResponse,
+                                           VersionListItemResponse,
+                                           VersionListResponse)
 from app.api.v1.versioning_helpers import to_version_detail, to_version_item
 from app.core.database import get_db
 from app.models.custom_tool import CustomTool
@@ -49,12 +41,13 @@ from app.models.custom_tool_version import CustomToolVersion
 from app.models.user import User
 from app.services.audit import log_audit
 from app.services.custom_tool_versioning import (
-    get_custom_tool_version,
-    get_latest_custom_tool_version,
-    list_custom_tool_versions,
-    rollback_custom_tool,
-)
-from app.services.prompt_versioning import build_version_diff, resolve_author_names
+    get_custom_tool_version, get_latest_custom_tool_version,
+    list_custom_tool_versions, rollback_custom_tool)
+from app.services.prompt_versioning import (build_version_diff,
+                                            resolve_author_names)
+from fastapi import (APIRouter, Depends, HTTPException, Path, Query, Request,
+                     status)
+from sqlalchemy.ext.asyncio import AsyncSession
 
 router = APIRouter()
 

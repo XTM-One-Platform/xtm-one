@@ -38,17 +38,16 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, contextmanager
 
-import pytest
-from sqlalchemy import text
-from sqlalchemy.exc import DBAPIError, OperationalError, ProgrammingError
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
+import pytest
 from app.core.database import Base
 from app.models.chat import Conversation, Message
 from app.models.user import User
 from app.services import chat_approval_resume as resume
 from app.tools.base import ToolResult
+from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError, OperationalError, ProgrammingError
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 pytestmark = pytest.mark.integration
 
@@ -279,9 +278,7 @@ async def test_the_approved_call_runs_with_the_arguments_the_reviewer_saw():
     from app.services.assignment_engine import _apply_approval_decisions
 
     async with _temp_database("hitl_resume") as session, session() as db:
-        conv_id, _ = await _paused_turn(
-            db, [_proposal("call_1"), _proposal("call_2", "create_template")]
-        )
+        conv_id, _ = await _paused_turn(db, [_proposal("call_1"), _proposal("call_2", "create_template")])
         pending = await resume.load_pending(db, conv_id)
         assert pending is not None
         _message, proposals = pending
@@ -347,10 +344,8 @@ async def test_marking_answered_tolerates_a_vanished_message():
 async def test_retirement_clears_redis_and_leaves_the_expired_record(fresh_redis):
     """FR-002c4 on both stores. Retiring only the message left the socket's
     prompt live, because the conversation response reads Redis."""
-    from app.services.chat_turn_guard import (
-        get_pending_approvals,
-        set_pending_approvals,
-    )
+    from app.services.chat_turn_guard import (get_pending_approvals,
+                                              set_pending_approvals)
 
     async with _temp_database("hitl_resume") as session, session() as db:
         conv_id, assistant_id = await _paused_turn(db, [_proposal("call_1")])
@@ -387,10 +382,8 @@ async def test_a_settled_message_is_not_relabelled_by_an_orphaned_redis_set(
     message belongs to an earlier turn. Stamping the Redis proposals there would
     render "needed your approval and was never run" under a message whose
     approval was given and whose tool ran."""
-    from app.services.chat_turn_guard import (
-        get_pending_approvals,
-        set_pending_approvals,
-    )
+    from app.services.chat_turn_guard import (get_pending_approvals,
+                                              set_pending_approvals)
 
     async with _temp_database("hitl_resume") as session, session() as db:
         conv_id, assistant_id = await _paused_turn(db, [_proposal("call_1")])
@@ -408,16 +401,12 @@ async def test_a_settled_message_is_not_relabelled_by_an_orphaned_redis_set(
 
         row = await db.get(Message, assistant_id)
         stored = json.loads(row.metadata_json)
-        assert stored[resume.RETIRED_KEY] == "answered", (
-            "an answered message must not be relabelled as superseded"
-        )
+        assert stored[resume.RETIRED_KEY] == "answered", "an answered message must not be relabelled as superseded"
         # ``mark_answered`` drops the pending set — answered is not expired, so
         # there is nothing to render as expired. The point of this assertion is
         # that the *orphaned* proposals were not stamped in to fill the gap,
         # which would have rendered "never run" under a call that did run.
-        assert resume.PENDING_KEY not in stored, (
-            "another turn's proposals must not be stamped onto a settled message"
-        )
+        assert resume.PENDING_KEY not in stored, "another turn's proposals must not be stamped onto a settled message"
         assert not await get_pending_approvals(str(conv_id)), (
             "the orphaned set is still cleared — it is simply not rendered"
         )

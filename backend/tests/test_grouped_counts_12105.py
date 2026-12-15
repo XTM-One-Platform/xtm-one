@@ -13,13 +13,13 @@ import json
 import uuid
 from types import SimpleNamespace
 
-import pytest
-from sqlalchemy.dialects import postgresql
-
 import app.services.shared_state as shared_state_service
 import app.services.work_item as wi_service
-from app.services.builtin_tools import build_shared_state_tools, build_work_item_tools
+import pytest
+from app.services.builtin_tools import (build_shared_state_tools,
+                                        build_work_item_tools)
 from app.tools.base import ToolCall
+from sqlalchemy.dialects import postgresql
 
 
 async def _call(executor, name, /, **arguments):

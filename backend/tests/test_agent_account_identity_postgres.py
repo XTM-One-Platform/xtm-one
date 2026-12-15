@@ -15,34 +15,33 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import NamedTuple
 
-import pytest
-from sqlalchemy import select
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
+import pytest
 from app.core.security import encrypt_value
 from app.models.agent import Agent
 from app.models.agent_account import AgentAccount, AgentAccountSubscription
 from app.models.integration import Integration
 from app.models.user import User
 from app.services import integration_tools
-from app.services.agent_accounts import listening, state
+from app.services.agent_accounts import listening
 from app.services.agent_accounts import providers as provider_registry
+from app.services.agent_accounts import state
 from app.services.agent_accounts.events import AccountEvent, AccountIdentity
-from app.services.agent_accounts.providers import (
-    AccountProvider,
-    CreatedSubscription,
-    DesiredSubscription,
-    ExistingSubscription,
-    InboundNotification,
-    ProviderCapabilities,
-    ProviderError,
-    ProviderSession,
-)
+from app.services.agent_accounts.providers import (AccountProvider,
+                                                   CreatedSubscription,
+                                                   DesiredSubscription,
+                                                   ExistingSubscription,
+                                                   InboundNotification,
+                                                   ProviderCapabilities,
+                                                   ProviderError,
+                                                   ProviderSession)
 from app.services.agent_accounts.rules import normalize_rules
 from app.services.integration_tools import DIRECT_BINDING_ORIGIN, pin_bindings
 from app.services.prompt_guard import build_security_policy
+from sqlalchemy import select
 from tests.scratch_database import ALL_TABLES, scratch_database
-from tests.test_memory_quarantine_chat_postgres import _LLM, _StopTurnError, _stub_turn
+from tests.test_memory_quarantine_chat_postgres import (_LLM, _StopTurnError,
+                                                        _stub_turn)
 
 pytestmark = pytest.mark.integration
 
@@ -56,18 +55,29 @@ def _scratch(name: str):
 async def _samuel_and_two_sign_ins(db) -> tuple[User, Integration, Integration]:
     """Samuel, his own Microsoft integration (the older), and one signed in as the service account."""
     samuel = User(
-        email=f"samuel-{uuid.uuid4().hex[:6]}@example.com", hashed_password="x", full_name="Samuel Owner",
+        email=f"samuel-{uuid.uuid4().hex[:6]}@example.com",
+        hashed_password="x",
+        full_name="Samuel Owner",
         timezone="Europe/Paris",
     )
     db.add(samuel)
     await db.flush()
     own = Integration(
-        user_id=samuel.id, provider="microsoft", auth_type="oauth", name="Samuel's Microsoft", status="connected",
-        access_token_enc=encrypt_value("samuel"), created_at=datetime.now(UTC) - timedelta(days=1),
+        user_id=samuel.id,
+        provider="microsoft",
+        auth_type="oauth",
+        name="Samuel's Microsoft",
+        status="connected",
+        access_token_enc=encrypt_value("samuel"),
+        created_at=datetime.now(UTC) - timedelta(days=1),
     )
     service = Integration(
-        user_id=samuel.id, provider="microsoft", auth_type="oauth", name="[Executive Assistant] Microsoft",
-        status="connected", access_token_enc=encrypt_value("ea"),
+        user_id=samuel.id,
+        provider="microsoft",
+        auth_type="oauth",
+        name="[Executive Assistant] Microsoft",
+        status="connected",
+        access_token_enc=encrypt_value("ea"),
     )
     db.add_all([own, service])
     await db.flush()
@@ -81,7 +91,11 @@ async def test_a_pin_replaces_every_binding_of_its_provider_with_a_usable_integr
         db.add(other)
         await db.flush()
         foreign = Integration(
-            user_id=other.id, provider="microsoft", auth_type="oauth", name="Other's", status="connected",
+            user_id=other.id,
+            provider="microsoft",
+            auth_type="oauth",
+            name="Other's",
+            status="connected",
             access_token_enc=encrypt_value("other"),
         )
         db.add(foreign)
@@ -89,17 +103,13 @@ async def test_a_pin_replaces_every_binding_of_its_provider_with_a_usable_integr
 
         bindings = {"microsoft": str(own.id), "microsoft#2": str(own.id), "github": "gh"}
         origins = dict.fromkeys(bindings, "template")
-        bound = await pin_bindings(
-            db, bindings, origins, {"microsoft": str(service.id)}, acting_user_id=str(samuel.id)
-        )
+        bound = await pin_bindings(db, bindings, origins, {"microsoft": str(service.id)}, acting_user_id=str(samuel.id))
         assert bound == ["microsoft"]
         assert bindings == {"github": "gh", "microsoft": str(service.id)} and origins["microsoft"] == "pinned"
 
         # An integration the user may not use never stands in: the provider goes.
         bindings = {"microsoft": str(own.id), "github": "gh"}
-        assert await pin_bindings(
-            db, bindings, {}, {"microsoft": str(foreign.id)}, acting_user_id=str(samuel.id)
-        ) == []
+        assert await pin_bindings(db, bindings, {}, {"microsoft": str(foreign.id)}, acting_user_id=str(samuel.id)) == []
         assert bindings == {"github": "gh"}
 
         # The pin chooses the account a capability acts as, never adds one...
@@ -108,8 +118,12 @@ async def test_a_pin_replaces_every_binding_of_its_provider_with_a_usable_integr
         assert bindings == {"github": "gh"}
         # ...unless the agent declares it, as a template binding resolved to nothing.
         await pin_bindings(
-            db, bindings, {}, {"microsoft": str(service.id)},
-            acting_user_id=str(samuel.id), used_providers=["microsoft"],
+            db,
+            bindings,
+            {},
+            {"microsoft": str(service.id)},
+            acting_user_id=str(samuel.id),
+            used_providers=["microsoft"],
         )
         assert bindings == {"github": "gh", "microsoft": str(service.id)}
 
@@ -122,7 +136,11 @@ async def test_a_pin_keeps_the_agent_s_own_direct_bindings_of_its_provider_besid
         db.add(other)
         await db.flush()
         foreign = Integration(
-            user_id=other.id, provider="microsoft", auth_type="oauth", name="Other's", status="connected",
+            user_id=other.id,
+            provider="microsoft",
+            auth_type="oauth",
+            name="Other's",
+            status="connected",
             access_token_enc=encrypt_value("other"),
         )
         db.add(foreign)
@@ -132,9 +150,7 @@ async def test_a_pin_keeps_the_agent_s_own_direct_bindings_of_its_provider_besid
         # the base slot, Samuel's sign-in stays as a second instance (suffixed tools).
         bindings = {"microsoft": str(service.id), "microsoft#2": str(own.id), "github": "gh"}
         origins = dict.fromkeys(bindings, DIRECT_BINDING_ORIGIN)
-        bound = await pin_bindings(
-            db, bindings, origins, {"microsoft": str(service.id)}, acting_user_id=str(samuel.id)
-        )
+        bound = await pin_bindings(db, bindings, origins, {"microsoft": str(service.id)}, acting_user_id=str(samuel.id))
         assert bound == ["microsoft"]
         assert bindings == {"github": "gh", "microsoft": str(service.id), "microsoft#2": str(own.id)}
         assert origins == {"github": DIRECT_BINDING_ORIGIN, "microsoft": "pinned", "microsoft#2": DIRECT_BINDING_ORIGIN}
@@ -154,9 +170,10 @@ async def test_a_pin_keeps_the_agent_s_own_direct_bindings_of_its_provider_besid
         # A pin the owner may not use withholds the provider, the kept direct bindings included.
         bindings = {"microsoft": str(own.id), "github": "gh"}
         origins = dict.fromkeys(bindings, DIRECT_BINDING_ORIGIN)
-        assert await pin_bindings(
-            db, bindings, origins, {"microsoft": str(foreign.id)}, acting_user_id=str(samuel.id)
-        ) == []
+        assert (
+            await pin_bindings(db, bindings, origins, {"microsoft": str(foreign.id)}, acting_user_id=str(samuel.id))
+            == []
+        )
         assert bindings == {"github": "gh"} and origins == {"github": DIRECT_BINDING_ORIGIN}
 
 
@@ -184,15 +201,26 @@ async def _turn(monkeypatch, **kwargs) -> Turn:
         samuel.default_knowledge_base_ids = [_OWNER_DEFAULT_KB]
         direct = kwargs.pop("direct", False)
         agent = Agent(
-            name="Executive Assistant", slug=f"ea-{uuid.uuid4().hex[:8]}", persona=_PERSONA, enabled=True,
-            user_id=samuel.id, is_builtin=False, is_company_managed=False, builtin_tool_ids=[],
+            name="Executive Assistant",
+            slug=f"ea-{uuid.uuid4().hex[:8]}",
+            persona=_PERSONA,
+            enabled=True,
+            user_id=samuel.id,
+            is_builtin=False,
+            is_company_managed=False,
+            builtin_tool_ids=[],
             handover_agent_ids=[],
             # Either the provider resolved per user (the service account must replace the owner's
             # sign-in), or both sign-ins bound directly (the owner wants both reachable).
             integration_bindings={"microsoft": [str(service.id), str(own.id)]} if direct else {},
             integration_template_bindings=[] if direct else ["microsoft"],
-            mcp_server_ids=[], custom_tool_ids=[], knowledge_base_ids=[], output_format="markdown",
-            memory_short_term_enabled=False, memory_medium_term_enabled=False, memory_persistent_enabled=False,
+            mcp_server_ids=[],
+            custom_tool_ids=[],
+            knowledge_base_ids=[],
+            output_format="markdown",
+            memory_short_term_enabled=False,
+            memory_medium_term_enabled=False,
+            memory_persistent_enabled=False,
             memory_user_enabled=True,
         )
         db.add(agent)
@@ -202,12 +230,21 @@ async def _turn(monkeypatch, **kwargs) -> Turn:
         context_extra = kwargs.pop("context_extra", {})
         with pytest.raises(_StopTurnError):
             await run_agent_chat(
-                db, str(samuel.id), agent, [], "Alice: can you move my 3pm?",
+                db,
+                str(samuel.id),
+                agent,
+                [],
+                "Alice: can you move my 3pm?",
                 context={
-                    "platform": "teams", "channel_type": "direct_message", "is_direct_message": True,
-                    "contact_name": "Alice", "sender_email": "alice@example.com", **context_extra,
+                    "platform": "teams",
+                    "channel_type": "direct_message",
+                    "is_direct_message": True,
+                    "contact_name": "Alice",
+                    "sender_email": "alice@example.com",
+                    **context_extra,
                 },
-                meter_quota=False, prebuilt_llm=_LLM,
+                meter_quota=False,
+                prebuilt_llm=_LLM,
                 pinned_integrations={"microsoft": str(service.id)} if pinned else None,
                 **kwargs,
             )
@@ -247,7 +284,9 @@ async def test_a_triage_turn_answers_in_its_schema_with_no_silence_marker_to_con
     """A mailbox turn: the schema carries whether to answer, so no [NO_RESPONSE] block is added."""
     from app.services.agent_accounts import triage
 
-    plain = await _turn(monkeypatch, pinned=True, identity_from_platform=True, context_extra={"response_policy": "decide"})
+    plain = await _turn(
+        monkeypatch, pinned=True, identity_from_platform=True, context_extra={"response_policy": "decide"}
+    )
     assert "[NO_RESPONSE]" in plain.prompt
     turn = await _turn(
         monkeypatch,
@@ -272,9 +311,7 @@ async def test_an_agent_account_turn_keeps_the_other_sign_in_the_agent_binds_dir
 
 
 async def test_a_provider_a_rule_leaves_out_is_dropped_even_when_pinned(monkeypatch):
-    turn = await _turn(
-        monkeypatch, pinned=True, identity_from_platform=True, allowed_integration_providers={"opencti"}
-    )
+    turn = await _turn(monkeypatch, pinned=True, identity_from_platform=True, allowed_integration_providers={"opencti"})
     assert turn.bindings == {}
     kept = await _turn(
         monkeypatch, pinned=True, identity_from_platform=True, allowed_integration_providers={"microsoft"}
@@ -379,9 +416,15 @@ async def _operated(
     db.add(agent)
     await db.flush()
     account = AgentAccount(
-        user_id=owner.id, name=name, provider="fake", integration_id=integration.id, agent_id=agent.id, mode="ai_user",
+        user_id=owner.id,
+        name=name,
+        provider="fake",
+        integration_id=integration.id,
+        agent_id=agent.id,
+        mode="ai_user",
         rules=normalize_rules([{"id": "direct", "conversation_types": ["direct"], "trigger": "any"}]),
-        account_external_id=external_id, created_at=datetime.now(UTC) - age,
+        account_external_id=external_id,
+        created_at=datetime.now(UTC) - age,
     )
     db.add(account)
     await db.flush()
@@ -391,8 +434,11 @@ async def _operated(
 async def _subscription(db, account: AgentAccount, external_id: str, resource: str) -> None:
     db.add(
         AgentAccountSubscription(
-            account_id=account.id, external_id=external_id, resource=resource,
-            client_state_enc=encrypt_value("s"), expires_at=datetime.now(UTC) + timedelta(days=2),
+            account_id=account.id,
+            external_id=external_id,
+            resource=resource,
+            client_state_enc=encrypt_value("s"),
+            expires_at=datetime.now(UTC) + timedelta(days=2),
         )
     )
 
@@ -425,7 +471,9 @@ async def test_an_account_found_signed_in_as_an_operated_account_stands_aside(pr
             assert later.account_external_id is None
             assert provider.deleted == ["sub-of-the-second"] and provider.created == []
             assert (
-                await db.execute(select(AgentAccountSubscription).where(AgentAccountSubscription.account_id == second_id))
+                await db.execute(
+                    select(AgentAccountSubscription).where(AgentAccountSubscription.account_id == second_id)
+                )
             ).first() is None
 
         async with scratch.sessions() as db:
@@ -477,9 +525,16 @@ async def test_a_message_from_a_conversation_the_rules_left_syncs_the_account_ag
             account_id = str(account.id)
         for conversation_type, conversation_id in (("direct", "chat-1"), ("channel", "19:general@thread.tacv2")):
             provider.notified = AccountEvent(
-                provider="fake", conversation_type=conversation_type, conversation_id=conversation_id,
-                thread_id=conversation_id, message_id="m1", sender_id="app", sender_name="Workflows",
-                text="Build passed", created_at=datetime.now(UTC), from_application=True,
+                provider="fake",
+                conversation_type=conversation_type,
+                conversation_id=conversation_id,
+                thread_id=conversation_id,
+                message_id="m1",
+                sender_id="app",
+                sender_name="Workflows",
+                text="Build passed",
+                created_at=datetime.now(UTC),
+                from_application=True,
             )
             await listening.handle_notification(account_id, "fake", InboundNotification("s", "c", None, {}))
     # Both are still decided (the log says the channel is no rule's), and the
@@ -515,7 +570,11 @@ async def test_a_refused_conversation_another_account_holds_names_that_account_t
             db.add(other)
             await db.flush()
             theirs = Integration(
-                user_id=other.id, provider="microsoft", auth_type="oauth", name="Other's", status="connected",
+                user_id=other.id,
+                provider="microsoft",
+                auth_type="oauth",
+                name="Other's",
+                status="connected",
                 access_token_enc=encrypt_value("o"),
             )
             db.add(theirs)
@@ -549,7 +608,9 @@ async def test_a_refused_conversation_another_account_holds_names_that_account_t
 async def test_a_refused_conversation_held_at_another_address_names_that_host(provider):
     provider.refusals["/teams/t/channels/c"] = ProviderError(_REFUSED, kind="refused")
     provider.held = [
-        ExistingSubscription("sub-of-staging", "teams/t/channels/c", "https://staging.example.com/api/v1/agent-accounts/x")
+        ExistingSubscription(
+            "sub-of-staging", "teams/t/channels/c", "https://staging.example.com/api/v1/agent-accounts/x"
+        )
     ]
     async with _scratch("acct_report_elsewhere") as scratch:
         async with scratch.sessions() as db:
@@ -639,9 +700,16 @@ _ROUTE = {"kind": "channel", "team_id": "t", "channel_id": "c", "root_id": "root
 
 def _reply_in_thread(minutes: int, message_id: str) -> AccountEvent:
     return AccountEvent(
-        provider="fake", conversation_type="channel", conversation_id="c", thread_id="c:root",
-        message_id=message_id, sender_id="alice", sender_name="Alice", text="and what about tomorrow?",
-        created_at=datetime.now(UTC) + timedelta(minutes=minutes), route=dict(_ROUTE),
+        provider="fake",
+        conversation_type="channel",
+        conversation_id="c",
+        thread_id="c:root",
+        message_id=message_id,
+        sender_id="alice",
+        sender_name="Alice",
+        text="and what about tomorrow?",
+        created_at=datetime.now(UTC) + timedelta(minutes=minutes),
+        route=dict(_ROUTE),
     )
 
 

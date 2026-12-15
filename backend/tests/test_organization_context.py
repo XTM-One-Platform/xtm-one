@@ -15,12 +15,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
-from app.services.builtin_tools import (
-    ORGANIZATION_CONTEXT_TOOL,
-    apply_tool_deny_list,
-    build_organization_context_tool,
-)
+from app.services.builtin_tools import (ORGANIZATION_CONTEXT_TOOL,
+                                        apply_tool_deny_list,
+                                        build_organization_context_tool)
 from app.services.organization import profile as oc
 from app.tools.base import ToolCall
 
@@ -35,7 +32,13 @@ FULL = {
     "primary_assets": [
         {"name": "SCADA", "business_service": "Grid operations", "owner": "OT", "criticality": "critical"}
     ],
-    "software": [{"product": "Windows Server 2019", "vendor": "Microsoft", "cpe": "cpe:2.3:o:microsoft:windows_server_2019:-:*:*:*:*:*:*:*"}],
+    "software": [
+        {
+            "product": "Windows Server 2019",
+            "vendor": "Microsoft",
+            "cpe": "cpe:2.3:o:microsoft:windows_server_2019:-:*:*:*:*:*:*:*",
+        }
+    ],
     "pir_ids": ["pir-1", "pir-1", " "],
     "risk_appetite": {"annual_loss_threshold": 2_000_000, "approval_threshold": 50_000},
     "loaded_hourly_rate": 95,
@@ -63,7 +66,9 @@ def test_a_full_profile_is_normalized_and_misses_nothing():
 
 
 def test_the_profile_keeps_a_name_only_for_the_pirs_it_follows():
-    profile = oc.parse_profile({"pir_ids": ["pir-1", "pir-2"], "pir_names": {"pir-1": " Ransomware ", "pir-2": "", "pir-9": "Gone"}})
+    profile = oc.parse_profile(
+        {"pir_ids": ["pir-1", "pir-2"], "pir_names": {"pir-1": " Ransomware ", "pir-2": "", "pir-9": "Gone"}}
+    )
     assert profile.pir_names == {"pir-1": "Ransomware"}
     assert "pir_names" not in {path for path, _ in oc.CONTRACT_FIELDS}
     assert oc.parse_profile({}).pir_names == {}
@@ -134,7 +139,8 @@ async def test_save_refuses_an_unknown_source():
 
 
 def test_the_tool_is_core_read_only_and_survives_a_deny_list():
-    from app.services.builtin_tools.inventory_query import INVENTORY_QUERY_TOOLS
+    from app.services.builtin_tools.inventory_query import \
+        INVENTORY_QUERY_TOOLS
 
     definitions, executor = build_organization_context_tool()
     # The company context offers the profile alone (#5222): the inventory reads are the inventory tile's.
@@ -165,9 +171,7 @@ async def test_the_tool_reads_the_current_version(monkeypatch):
     monkeypatch.setattr(database, "async_session", lambda: _Session())
     monkeypatch.setattr(oc, "current_version", _current)
     _, executor = build_organization_context_tool()
-    result = await executor.execute_tool(
-        ToolCall(id="1", name=ORGANIZATION_CONTEXT_TOOL, arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="1", name=ORGANIZATION_CONTEXT_TOOL, arguments={}))
     assert "saved 2026-11-05 18:00 UTC" in str(result.content)
 
 
@@ -215,9 +219,7 @@ async def test_a_member_of_a_fleet_that_is_not_ctem_is_not_told_the_ctem_only_fi
     assert "loaded hourly rate" not in text
     assert "Organization context incomplete" not in text
     # The same fleet run of an agent holding CTEM tools keeps the notice (#1384).
-    agent = SimpleNamespace(
-        id=uuid.uuid4(), slug="ctem-risk-quantifier", is_builtin=False, builtin_tool_ids=["ctem"]
-    )
+    agent = SimpleNamespace(id=uuid.uuid4(), slug="ctem-risk-quantifier", is_builtin=False, builtin_tool_ids=["ctem"])
     text = await oc.fleet_run_context(None, agent.id, agent=agent)  # type: ignore[arg-type]
     assert "Fields not filled: organization size, loaded hourly rate." in text
     assert "Organization context incomplete: missing organization size, loaded hourly rate." in text
@@ -273,8 +275,7 @@ def test_every_assignment_run_appends_the_fleet_block():
     calls = [
         node
         for node in ast.walk(tree)
-        if isinstance(node, ast.Call)
-        and getattr(node.func, "id", None) == "assignment_run_organization_context"
+        if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "assignment_run_organization_context"
     ]
     assert calls, "assignment_run_organization_context is not called from services/assignment_engine.py"
     injection = ast.parse((APP_DIR / "services/organization/injection.py").read_text(encoding="utf-8"))

@@ -12,7 +12,6 @@ from types import SimpleNamespace
 import httpx
 import openai
 import pytest
-
 from app.llm import decisions, openai_provider
 from app.llm.openai_provider import OpenAIProvider
 
@@ -55,7 +54,14 @@ class _Client:
     """``AsyncOpenAI`` as ``list_decision_models`` uses it."""
 
     def __init__(
-        self, listed, answer, *, api_key="sk-test", base_url="https://api.openai.com/v1/", list_error=None, list_delay=0.0
+        self,
+        listed,
+        answer,
+        *,
+        api_key="sk-test",
+        base_url="https://api.openai.com/v1/",
+        list_error=None,
+        list_delay=0.0,
     ):
         self.listed = list(listed)
         self.answer = answer
@@ -89,7 +95,9 @@ class _Client:
         assert cast_to is object
         self.probed.append(body["model"])
         self.bodies.append(body)
-        outcome = await self.answer(body["model"]) if inspect.iscoroutinefunction(self.answer) else self.answer(body["model"])
+        outcome = (
+            await self.answer(body["model"]) if inspect.iscoroutinefunction(self.answer) else self.answer(body["model"])
+        )
         if isinstance(outcome, Exception):
             raise outcome
         return outcome

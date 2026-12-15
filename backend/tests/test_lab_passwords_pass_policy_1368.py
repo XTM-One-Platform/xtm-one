@@ -12,7 +12,6 @@ import ast
 from pathlib import Path
 
 import pytest
-
 from app.core.security import check_password_policy
 
 LAB = Path(__file__).resolve().parents[2] / ".xtm-one" / "lab" / "lab.py"

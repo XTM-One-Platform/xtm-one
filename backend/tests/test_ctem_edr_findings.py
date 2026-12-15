@@ -13,18 +13,12 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.core.config import settings
 from app.integrations.providers import crowdstrike as crowdstrike_provider
-from app.services import (
-    ctem_case_loop,
-    ctem_code_findings,
-    ctem_crypto_sync,
-    ctem_scanner_findings,
-    ctem_scope_gate_store,
-    ctem_signals,
-)
+from app.services import (ctem_case_loop, ctem_code_findings, ctem_crypto_sync,
+                          ctem_scanner_findings, ctem_scope_gate_store)
 from app.services import ctem_signal_sources as sources
+from app.services import ctem_signals
 
 ORG = uuid.uuid4()
 AID = "4f2d1c0b9a8e7d6c5b4a3f2e1d0c9b8a"

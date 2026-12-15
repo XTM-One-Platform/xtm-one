@@ -31,10 +31,9 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass, field
 
+from app.models.fleet import Fleet
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.fleet import Fleet
 
 #: Built-in tool ids every fleet turn carries, on top of the agent's own: the
 #: platform group holds the fleet functions (``builtin_tool_groups``).
@@ -83,7 +82,8 @@ async def load_fleet_studio_context(
     """
     if fleet_id is None:
         return None
-    from app.api.v1.helpers import can_manage_as, get_user_group_ids, user_visible_filter
+    from app.api.v1.helpers import (can_manage_as, get_user_group_ids,
+                                    user_visible_filter)
     from app.models.agent import Agent
     from app.models.fleet import FleetMember
     from app.models.user import User

@@ -9,7 +9,6 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-
 from app.services.inventory import software_store
 from app.services.organization import profile as oc
 

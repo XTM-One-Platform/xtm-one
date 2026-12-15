@@ -11,7 +11,6 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-
 from app.services import ctem_version_match as matching
 from app.services import work_item
 

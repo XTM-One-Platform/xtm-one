@@ -169,12 +169,7 @@ def calls_already_in(messages) -> set[str]:
     turn's own messages cannot be identified by position, since steering injects
     user messages mid-turn and compaction rewrites the list underneath.
     """
-    return {
-        tc.id
-        for m in messages
-        for tc in (getattr(m, "tool_calls", None) or [])
-        if getattr(tc, "id", None)
-    }
+    return {tc.id for m in messages for tc in (getattr(m, "tool_calls", None) or []) if getattr(tc, "id", None)}
 
 
 async def record_chat_gate_outcomes(
@@ -260,11 +255,7 @@ async def record_chat_gate_outcomes(
                         tc.id,
                         outcomes=outcomes,
                         hitl_enabled=hitl_enabled,
-                        **(
-                            {"hitl_off_outcome": hitl_off_outcome}
-                            if hitl_off_outcome
-                            else {}
-                        ),
+                        **({"hitl_off_outcome": hitl_off_outcome} if hitl_off_outcome else {}),
                     ),
                 }
             )
@@ -304,22 +295,15 @@ async def record_chat_gate_outcomes(
                 action="execute",
                 entity_type="chat_tool_calls",
                 entity_id=conversation_id,
-                summary=(
-                    f"{len(calls)} tool "
-                    f"{'call' if len(calls) == 1 else 'calls'} in a conversation"
-                ),
+                summary=(f"{len(calls)} tool {'call' if len(calls) == 1 else 'calls'} in a conversation"),
                 details={"calls": calls},
             )
             await audit_db.commit()
     except Exception:
-        logger.warning(
-            "Could not record chat gate outcomes", exc_info=True
-        )
+        logger.warning("Could not record chat gate outcomes", exc_info=True)
 
 
-async def _bump_integrations(
-    db: AsyncSession, counts: Counter[str], now: datetime
-) -> None:
+async def _bump_integrations(db: AsyncSession, counts: Counter[str], now: datetime) -> None:
     from app.models.integration import Integration
 
     for eid, cnt in counts.items():
@@ -337,9 +321,7 @@ async def _bump_integrations(
         )
 
 
-async def _bump_mcp_servers(
-    db: AsyncSession, counts: Counter[str], now: datetime
-) -> None:
+async def _bump_mcp_servers(db: AsyncSession, counts: Counter[str], now: datetime) -> None:
     from app.models.mcp_server import MCPServer
 
     for eid, cnt in counts.items():
@@ -357,9 +339,7 @@ async def _bump_mcp_servers(
         )
 
 
-async def _bump_custom_tools(
-    db: AsyncSession, counts: Counter[str], now: datetime
-) -> None:
+async def _bump_custom_tools(db: AsyncSession, counts: Counter[str], now: datetime) -> None:
     from app.models.custom_tool import CustomTool
 
     for eid, cnt in counts.items():

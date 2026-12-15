@@ -26,18 +26,15 @@ import re
 from pathlib import Path
 
 import pytest
-
 from app.services import presentation_guidance as guidance
-from app.services.presentation_export import EXTRACT_PRIMITIVES_JS, LAYOUT_AUDIT_JS
+from app.services.presentation_export import (EXTRACT_PRIMITIVES_JS,
+                                              LAYOUT_AUDIT_JS)
 from app.services.presentation_layout_switch import switch_slide_layout
-from app.services.presentation_spec import (
-    MAX_LABEL_CHARS,
-    PANEL_CHART_TITLE_REFUSAL,
-    ChartBlock,
-    DashboardPanel,
-    PresentationSpecError,
-    validate_spec,
-)
+from app.services.presentation_spec import (MAX_LABEL_CHARS,
+                                            PANEL_CHART_TITLE_REFUSAL,
+                                            ChartBlock, DashboardPanel,
+                                            PresentationSpecError,
+                                            validate_spec)
 
 FRONTEND = Path(__file__).resolve().parents[2] / "frontend"
 PRESENTATION = FRONTEND / "src" / "components" / "presentation"

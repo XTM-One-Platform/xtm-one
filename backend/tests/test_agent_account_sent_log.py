@@ -11,7 +11,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.integrations.providers.microsoft._common import MicrosoftContext
 from app.integrations.providers.microsoft._teams import _thread_route
 from app.services.agent_accounts import sent_log, state
@@ -91,9 +90,14 @@ def test_the_origin_keeps_what_produced_the_send_and_nothing_else():
 
 
 async def test_a_send_outside_an_integration_logs_nothing():
-    assert await sent_log.record_proactive_send(None, provider="microsoft_teams", tool="t", conversation_id="c", text="hi") == 0
     assert (
-        await sent_log.record_proactive_send("not-a-uuid", provider="microsoft_teams", tool="t", conversation_id="c", text="hi")
+        await sent_log.record_proactive_send(None, provider="microsoft_teams", tool="t", conversation_id="c", text="hi")
+        == 0
+    )
+    assert (
+        await sent_log.record_proactive_send(
+            "not-a-uuid", provider="microsoft_teams", tool="t", conversation_id="c", text="hi"
+        )
         == 0
     )
 

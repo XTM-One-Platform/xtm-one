@@ -14,20 +14,14 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.core import database
 from app.core.config import settings
 from app.services import ctem_access, organizations
 from app.services.builtin_tools import ctem_settings
 from app.services.builtin_tools.ctem import _names
 from app.services.builtin_tools.ctem_settings import (
-    CASES_FIELDS,
-    CASES_SETTINGS_TOOL,
-    INVENTORY_SUMMARY_TOOL,
-    SIGNALS_FIELDS,
-    SIGNALS_SETTINGS_TOOL,
-    build_ctem_settings_tools,
-)
+    CASES_FIELDS, CASES_SETTINGS_TOOL, INVENTORY_SUMMARY_TOOL, SIGNALS_FIELDS,
+    SIGNALS_SETTINGS_TOOL, build_ctem_settings_tools)
 from app.services.organization import profile as oc
 from app.services.organization.profile import OrganizationProfile
 
@@ -155,7 +149,8 @@ def test_no_deprecated_category_pointer_is_left() -> None:
 
 def test_each_tile_serves_its_settings_read() -> None:
     # #5222: signals settings on the signals tile, cases settings on ctem, the summary on inventory.
-    from app.services.builtin_tools.ctem import cases_tool_names, signals_tool_names
+    from app.services.builtin_tools.ctem import (cases_tool_names,
+                                                 signals_tool_names)
     from app.services.builtin_tools.inventory_tile import inventory_tool_names
 
     assert SIGNALS_SETTINGS_TOOL in signals_tool_names()

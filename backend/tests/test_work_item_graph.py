@@ -9,13 +9,12 @@ import asyncio
 import uuid
 from types import SimpleNamespace
 
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
 from app.api import deps
 from app.api.v1 import work_items as work_items_api
 from app.services import work_item_graph
 from app.services.work_item_graph import build_graph, missing_blocker_ids
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 
 def _item(iid, *, status="open", blocked_on=(), refs=(), key=None, payload=None, needs_human=False, ask=None, **extra):

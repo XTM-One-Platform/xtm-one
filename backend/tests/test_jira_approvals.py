@@ -9,7 +9,6 @@ so an approver could not see that the step still waited for another group.
 from typing import Any
 
 import pytest
-
 from app.integrations.providers.jira import _common as jira_common
 from app.integrations.providers.jira import build_tools
 from app.services.integration_tools import _SafeIntegrationExecutor

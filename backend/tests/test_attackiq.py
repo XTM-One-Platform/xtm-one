@@ -13,7 +13,6 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.integrations.providers import attackiq as aiq
 from app.integrations.providers.attackiq import build_tools
 from app.tools.base import CallableToolExecutor, ToolCall
@@ -76,9 +75,7 @@ def test_build_tools_returns_definitions_with_dummy_token():
 
 
 def test_all_tools_use_attackiq_source_and_sorted_priority():
-    tools = build_tools(
-        token="https://dummy.example.com||__dummy__", executor=CallableToolExecutor()
-    )
+    tools = build_tools(token="https://dummy.example.com||__dummy__", executor=CallableToolExecutor())
     assert all(t.source == "integration:attackiq" for t in tools)
     # Reads (0) exist, writes (1/2) exist; run is a write, delete-capable
     # manage tools are destructive (2).
@@ -171,9 +168,7 @@ async def test_list_assets_unscoped_uses_v2_assets(monkeypatch):
         return {"count": 1, "results": [{"id": "as1", "hostname": "WIN-01", "status": "Active"}]}
 
     executor, recorder = _build(monkeypatch, router)
-    result = await executor.execute_tool(
-        ToolCall(id="c2b", name="list_attackiq_assets", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="c2b", name="list_attackiq_assets", arguments={}))
     assert not result.is_error
     assert "WIN-01" in result.content
     call = recorder.calls[0]
@@ -198,9 +193,7 @@ async def test_list_assets_unscoped_uses_v2_assets(monkeypatch):
         ({}, "unknown"),
     ],
 )
-async def test_assessment_status_parses_message_safely(
-    monkeypatch, payload, expected
-):
+async def test_assessment_status_parses_message_safely(monkeypatch, payload, expected):
     executor, recorder = _build(monkeypatch, lambda m, u: payload)
     result = await executor.execute_tool(
         ToolCall(
@@ -238,9 +231,7 @@ async def test_list_results_scopes_to_assessment_and_run(monkeypatch):
     assert "run_id=run-9" in url
     assert "assessment_results=true" in url
     # Unscoped listing sends none of the scoping params.
-    await executor.execute_tool(
-        ToolCall(id="cr2", name="list_attackiq_results", arguments={})
-    )
+    await executor.execute_tool(ToolCall(id="cr2", name="list_attackiq_results", arguments={}))
     unscoped_url = recorder.calls[-1]["url"]
     assert "project_id" not in unscoped_url
     assert "assessment_results" not in unscoped_url
@@ -444,8 +435,6 @@ async def test_missing_base_url_is_friendly_error(monkeypatch):
     monkeypatch.setattr(aiq, "safe_request", recorder)
     executor = CallableToolExecutor()
     build_tools(token="||only-token", executor=executor)
-    result = await executor.execute_tool(
-        ToolCall(id="c11", name="list_attackiq_assessments", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="c11", name="list_attackiq_assessments", arguments={}))
     assert "base url is not configured" in result.content.lower()
     assert recorder.calls == []

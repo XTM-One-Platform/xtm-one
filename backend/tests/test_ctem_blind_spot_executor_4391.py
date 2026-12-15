@@ -17,11 +17,14 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
-from app.integrations.providers.openaev._common import _fmt_asset, asset_agent_facts
+from app.integrations.providers.openaev._common import (_fmt_asset,
+                                                        asset_agent_facts)
 from app.services import ctem_case_rescope as rescope
 from tests.test_ctem_case_rescope_4181 import NOW, _Db, world
-from tests.test_ctem_case_rescope_blind_spot_4216 import _agent_record, _agent_signal, _gap_case, _run, no_case_data
+from tests.test_ctem_case_rescope_blind_spot_4216 import (_agent_record,
+                                                          _agent_signal,
+                                                          _gap_case, _run,
+                                                          no_case_data)
 
 __all__ = ["no_case_data", "world"]  # fixtures this module requests
 
@@ -194,8 +197,9 @@ async def test_a_card_refiled_after_the_refile_request_is_never_flagged_again(mo
     """Review of #4403: the loop's refiled card carries no flag; the next daily pass must not flag it."""
     import uuid
 
-    from app.services import ctem_cases_store, ctem_decision_retarget
+    from app.services import ctem_cases_store
     from app.services import ctem_decision_executor as flagger
+    from app.services import ctem_decision_retarget
 
     case = SimpleNamespace(id=uuid.uuid4())
     asked = NOW - timedelta(days=1)

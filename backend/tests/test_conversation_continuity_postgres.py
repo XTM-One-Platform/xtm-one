@@ -17,11 +17,8 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import pytest
-from fastapi import HTTPException
-from sqlalchemy import select
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
+import pytest
 from app.api.v1 import agents as agents_api
 from app.api.v1 import chat as chat_api
 from app.channels.router import get_conversation_history, store_message
@@ -34,9 +31,12 @@ from app.models.user import User
 from app.services import agent_memory
 from app.services import conversation_continuity as continuity
 from app.services.builtin_tools import traces as traces_module
-from app.services.builtin_tools.conversation_history import build_conversation_history_tools
+from app.services.builtin_tools.conversation_history import \
+    build_conversation_history_tools
 from app.services.tracing.read_store import PostgresTraceReadStore
 from app.tools.base import ToolCall
+from fastapi import HTTPException
+from sqlalchemy import select
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

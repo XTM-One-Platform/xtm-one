@@ -37,7 +37,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.api.v1 import fleets as fleets_api
 from app.api.v1 import helpers as api_helpers
 from app.api.v1 import platform_settings_helpers
@@ -45,26 +44,13 @@ from app.api.v1 import roi as roi_api
 from app.core.config import settings
 from app.services import roi_access, roi_export, roi_ledger, roi_report
 from app.services.builtin_tools import roi as roi_tools
-from app.services.roi_figures import (
-    ROW_NO_PERSON,
-    ROW_OTHER,
-    ROW_OTHER_SOURCES,
-    ROW_OTHER_UNITS,
-    SCOPE_AGENT,
-    SCOPE_FLEET,
-    Viewer,
-    week_of,
-)
-from tests.test_roi_ledger_invariants import (
-    ADMIN,
-    AGENTS,
-    BIG_FLEET,
-    COMPANY,
-    PEOPLE,
-    SHARED,
-    SMALL_FLEET,
-    _fixture,
-)
+from app.services.roi_figures import (ROW_NO_PERSON, ROW_OTHER,
+                                      ROW_OTHER_SOURCES, ROW_OTHER_UNITS,
+                                      SCOPE_AGENT, SCOPE_FLEET, Viewer,
+                                      week_of)
+from tests.test_roi_ledger_invariants import (ADMIN, AGENTS, BIG_FLEET,
+                                              COMPANY, PEOPLE, SHARED,
+                                              SMALL_FLEET, _fixture)
 
 WINDOW = "all"
 NON_ADMINS = [p for p in PEOPLE if p != ADMIN]

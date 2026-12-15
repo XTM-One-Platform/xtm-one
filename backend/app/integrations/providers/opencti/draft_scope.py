@@ -26,7 +26,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from app.integrations.base import RUN_CONTEXT_LOST, RUN_CONTEXT_RESTORED, register_run_scope_key
+from app.integrations.base import (RUN_CONTEXT_LOST, RUN_CONTEXT_RESTORED,
+                                   register_run_scope_key)
 from app.integrations.http import RefreshableHeaders
 
 #: The request header OpenCTI reads the draft context from.

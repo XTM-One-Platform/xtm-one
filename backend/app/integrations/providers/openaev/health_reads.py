@@ -53,7 +53,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Final
 
 from app.core.module_versions import supported_range_line
-from app.tools.base import CallableToolExecutor, ToolDefinition, is_auth_failure_result, looks_like_tool_error
+from app.tools.base import (CallableToolExecutor, ToolDefinition,
+                            is_auth_failure_result, looks_like_tool_error)
 
 from ._common import _api, _search_body
 from .read_scope import area_scope, count_text, with_scope

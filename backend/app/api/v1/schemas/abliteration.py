@@ -13,10 +13,9 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
-
 from app.api.v1.schemas.integration_llm_feed import FeedStatus
 from app.integrations.providers.abliteration import MAX_DAYS
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class ConsoleError(BaseModel):

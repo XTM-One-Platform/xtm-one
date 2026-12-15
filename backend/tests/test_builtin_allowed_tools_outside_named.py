@@ -10,21 +10,13 @@ group's functions outside the list.
 from __future__ import annotations
 
 import pytest
-
 from app.services import builtin_allowed_tools as bat
 from app.services.builtin_tools import filter_builtin_tools
 from app.services.builtin_tools.filtering import (
-    builtin_tools_outside_scope,
-    describe_outside_builtin_scope,
-)
-from app.tools.base import (
-    TOOL_NOT_AVAILABLE_SENTINEL,
-    CallableToolExecutor,
-    CompositeToolExecutor,
-    ScopedToolExecutor,
-    ToolCall,
-    ToolDefinition,
-)
+    builtin_tools_outside_scope, describe_outside_builtin_scope)
+from app.tools.base import (TOOL_NOT_AVAILABLE_SENTINEL, CallableToolExecutor,
+                            CompositeToolExecutor, ScopedToolExecutor,
+                            ToolCall, ToolDefinition)
 from app.tools.tool_gating import build_tool_gate
 
 _ALLOWED = {"platform": ["list_agents", "get_agent"]}

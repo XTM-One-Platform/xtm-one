@@ -9,7 +9,6 @@ per row with ``compact``, and pages with the shared paging line.
 from __future__ import annotations
 
 import jsonschema
-
 from app.services.builtin_tools import agent_builder as ab
 
 
@@ -24,8 +23,18 @@ def _rows(n: int) -> list[tuple[str, str, str, str]]:
 
 def _named() -> list[tuple[str, str, str, str]]:
     return [
-        ("[CEO Office] Chief of staff", "Runs the week", "• **Chief of staff** block " + "y" * 600, "cos | Chief of staff"),
-        ("Mail secretary", "Sorts the inbox, chief of staff duties", "• **Mail secretary** block", "mail | Mail secretary"),
+        (
+            "[CEO Office] Chief of staff",
+            "Runs the week",
+            "• **Chief of staff** block " + "y" * 600,
+            "cos | Chief of staff",
+        ),
+        (
+            "Mail secretary",
+            "Sorts the inbox, chief of staff duties",
+            "• **Mail secretary** block",
+            "mail | Mail secretary",
+        ),
         ("Writer", "Writes", "• **Writer** block", "writer | Writer"),
     ]
 

@@ -18,9 +18,8 @@ from __future__ import annotations
 import uuid
 from typing import Literal
 
-from pydantic import BaseModel, Field
-
 from app.services.presentation_spec import DEFAULT_SLIDE_CAP, SHARED_HEROES
+from pydantic import BaseModel, Field
 
 
 class _PresentationSharing(BaseModel):

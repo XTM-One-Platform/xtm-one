@@ -17,20 +17,11 @@ Enterprise Edition: turning a provider on, or password sign-in off, requires a
 licence. The same screen keeps the password sign-in rules, which every edition saves.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Request
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.auth_sso import check_oidc_discovery, clear_oidc_discovery_cache
 from app.api.deps import require_admin, require_agentic_ai_licensed
-from app.api.v1.schemas.sso import (
-    SSOConfigRequest,
-    SSOConfigResponse,
-    SSOInForce,
-    SSOLicenseNotice,
-    SSOOIDCTestRequest,
-    SSOOIDCTestResponse,
-)
+from app.api.v1.schemas.sso import (SSOConfigRequest, SSOConfigResponse,
+                                    SSOInForce, SSOLicenseNotice,
+                                    SSOOIDCTestRequest, SSOOIDCTestResponse)
 from app.api.v1.schemas.vault_references import vault_status
 from app.core.database import get_db
 from app.core.email_domains import parse_allowed_domains
@@ -40,6 +31,9 @@ from app.models.sso_config import SSOConfig
 from app.models.user import User
 from app.services.audit import log_audit
 from app.services.vault import ADMIN_PRINCIPAL
+from fastapi import APIRouter, Depends, HTTPException, Request
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 router = APIRouter()
 

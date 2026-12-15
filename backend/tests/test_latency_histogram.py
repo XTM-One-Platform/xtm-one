@@ -4,20 +4,17 @@ import random
 import statistics
 
 import pytest
-
-from app.services.tracing.latency_histogram import (
-    HISTOGRAM_BUCKET_COUNT,
-    HISTOGRAM_MAX_MS,
-    HISTOGRAM_MIN_MS,
-    HISTOGRAM_VERSION,
-    bucket_bounds,
-    bucket_expression_sql,
-    bucket_for_duration,
-    encode_histogram,
-    merge_histograms,
-    normalize_histogram,
-    percentile_from_histogram,
-)
+from app.services.tracing.latency_histogram import (HISTOGRAM_BUCKET_COUNT,
+                                                    HISTOGRAM_MAX_MS,
+                                                    HISTOGRAM_MIN_MS,
+                                                    HISTOGRAM_VERSION,
+                                                    bucket_bounds,
+                                                    bucket_expression_sql,
+                                                    bucket_for_duration,
+                                                    encode_histogram,
+                                                    merge_histograms,
+                                                    normalize_histogram,
+                                                    percentile_from_histogram)
 
 
 def _histogram_of(durations: list[float]) -> dict[int, int]:

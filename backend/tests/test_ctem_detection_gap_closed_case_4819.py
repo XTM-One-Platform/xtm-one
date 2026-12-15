@@ -20,7 +20,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.agents import openaev_detection_desk as desk
 from app.models.ctem_case import CLOSED_STATES, CtemCaseEvent
 from app.services import ctem_cases_store as store

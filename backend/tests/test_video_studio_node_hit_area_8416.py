@@ -16,10 +16,9 @@ import io
 
 import numpy as np
 import pytest
-from PIL import Image
-
 from app.services.video_studio import node_locate, pointer
 from app.services.video_studio.node_locate import Entry, Identity
+from PIL import Image
 
 
 def _disc(shape: tuple[int, int], centre: tuple[float, float], radius: float) -> np.ndarray:

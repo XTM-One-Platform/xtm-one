@@ -8,9 +8,9 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-
 from app.services.agent_accounts import listening
-from app.services.agent_accounts.providers import ProviderError, ProviderSession
+from app.services.agent_accounts.providers import (ProviderError,
+                                                   ProviderSession)
 from app.services.agent_accounts.providers import google_gmail as gmail
 from app.services.agent_accounts.rules import ListeningPlan
 

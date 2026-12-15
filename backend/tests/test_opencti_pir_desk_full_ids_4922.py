@@ -10,11 +10,8 @@ from __future__ import annotations
 import pathlib
 
 from app.agents.gate_answered import GATE_ANSWERED
-from app.agents.opencti_pir_desk import (
-    FULL_ID_RULE,
-    ORCHESTRATOR,
-    PIR_DESK_ASSIGNMENTS,
-)
+from app.agents.opencti_pir_desk import (FULL_ID_RULE, ORCHESTRATOR,
+                                         PIR_DESK_ASSIGNMENTS)
 
 _PERSONA = (
     pathlib.Path(__file__).resolve().parents[1]

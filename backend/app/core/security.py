@@ -12,9 +12,8 @@ from typing import Any
 
 import bcrypt
 import jwt
-from cryptography.fernet import Fernet
-
 from app.core.config import settings
+from cryptography.fernet import Fernet
 
 warnings.filterwarnings("ignore", message=".*HMAC key.*below the minimum recommended.*")
 
@@ -148,8 +147,7 @@ def check_password_policy(password: str) -> None:
     # bcrypt 5 refuses to hash more; an earlier bcrypt would have ignored the rest.
     if stored_bytes > BCRYPT_MAX_BYTES:
         raise ValueError(
-            f"Password must be at most {BCRYPT_MAX_BYTES} bytes long "
-            "(fewer characters when they are not plain ASCII)"
+            f"Password must be at most {BCRYPT_MAX_BYTES} bytes long (fewer characters when they are not plain ASCII)"
         )
     from app.core.security_options import security_option
 
@@ -175,9 +173,7 @@ def check_password_policy(password: str) -> None:
 JWT_CLOCK_SKEW_LEEWAY = timedelta(seconds=60)
 
 
-def create_access_token(
-    subject: str, extra: dict | None = None, *, continues: Mapping[str, Any] | None = None
-) -> str:
+def create_access_token(subject: str, extra: dict | None = None, *, continues: Mapping[str, Any] | None = None) -> str:
     """Create a signed session JWT.
 
     The ``extra`` dict is merged into the payload. Keep it minimal — the token
@@ -436,15 +432,11 @@ def configured_secret(value: object) -> str | None:
         except ValueError:  # past Python's int-to-str digit limit
             raise UnusableSecretError("the configured secret is too long a number") from None
     if not isinstance(value, str):
-        raise UnusableSecretError(
-            f"the configured secret is a JSON {type(value).__name__}, not a string"
-        )
+        raise UnusableSecretError(f"the configured secret is a JSON {type(value).__name__}, not a string")
     try:
         value.encode("utf-8")
     except UnicodeEncodeError:
-        raise UnusableSecretError(
-            "the configured secret holds a lone surrogate, which UTF-8 cannot encode"
-        ) from None
+        raise UnusableSecretError("the configured secret holds a lone surrogate, which UTF-8 cannot encode") from None
     return value
 
 
@@ -488,10 +480,7 @@ def verify_slack_signature(
     if not math.isfinite(ts) or abs(time.time() - ts) > 300:
         return False
     base = f"v0:{timestamp}:{decoded_body}"
-    expected = (
-        "v0="
-        + _hmac.new(signing_secret.encode(), base.encode(), hashlib.sha256).hexdigest()
-    )
+    expected = "v0=" + _hmac.new(signing_secret.encode(), base.encode(), hashlib.sha256).hexdigest()
     return timing_safe_str_eq(signature, expected)
 
 

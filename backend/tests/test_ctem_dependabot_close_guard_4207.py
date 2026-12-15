@@ -11,11 +11,12 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.core.config import settings
-from app.services import ctem_case_audit, ctem_case_loop, ctem_code_findings, ctem_scope_gate_store, ctem_signals
+from app.services import ctem_case_audit, ctem_case_loop, ctem_code_findings
 from app.services import ctem_dependabot_close_guard as guard
+from app.services import ctem_scope_gate_store
 from app.services import ctem_signal_listeners as listeners
+from app.services import ctem_signals
 
 ORG = uuid.uuid4()
 SHA = "0123456789abcdef0123456789abcdef01234567"

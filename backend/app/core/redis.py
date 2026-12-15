@@ -35,7 +35,6 @@ from typing import Any
 
 import redis.asyncio as redis_asyncio
 import redis.asyncio.sentinel as redis_sentinel
-
 from app.core.cancellation import run_to_completion
 from app.core.config import settings
 from app.core.redis_key_prefix import prefixed_client_class
@@ -134,9 +133,7 @@ def _build_standalone() -> tuple[redis_asyncio.Redis, redis_asyncio.ConnectionPo
 def _build_sentinel() -> tuple[redis_asyncio.Redis, redis_sentinel.Sentinel]:
     hosts = _parse_hosts(settings.redis_sentinel_hosts, default_port=26379)
     if not hosts:
-        raise RuntimeError(
-            "REDIS_MODE=sentinel but REDIS_SENTINEL_HOSTS is empty"
-        )
+        raise RuntimeError("REDIS_MODE=sentinel but REDIS_SENTINEL_HOSTS is empty")
     sentinel_kwargs: dict[str, Any] = {
         "socket_connect_timeout": settings.redis_socket_connect_timeout,
         "socket_timeout": settings.redis_socket_timeout,
@@ -329,10 +326,7 @@ def sentinel_client() -> redis_sentinel.Sentinel:
     calling this).
     """
     if _sentinel is None:
-        raise RuntimeError(
-            "Redis sentinel client is not initialized "
-            "(REDIS_MODE is not 'sentinel')."
-        )
+        raise RuntimeError("Redis sentinel client is not initialized (REDIS_MODE is not 'sentinel').")
     return _sentinel
 
 

@@ -11,7 +11,6 @@ from unittest.mock import patch
 
 import jsonschema
 import pytest
-
 from app.integrations.providers.opencrq import _common as opencrq_common
 from app.integrations.providers.opencrq import admin as opencrq_admin
 from app.integrations.providers.opencrq import assets as opencrq_assets
@@ -21,19 +20,9 @@ from app.integrations.providers.opencrq import frameworks as opencrq_frameworks
 from app.integrations.providers.opencrq import ops as opencrq_ops
 from app.integrations.providers.opencrq import risk as opencrq_risk
 from app.integrations.providers.opencrq._common import (
-    ASSET_CATEGORIES,
-    ASSET_SUBCATEGORIES,
-    _clean_ids,
-    _fmt_assessment,
-    _fmt_control,
-    _fmt_cve,
-    _fmt_risk_scenario,
-    _fmt_supporting_asset,
-    _grc_link,
-    _grc_primary_asset_link,
-    _grc_scenario_link,
-    _resolve_tenant,
-)
+    ASSET_CATEGORIES, ASSET_SUBCATEGORIES, _clean_ids, _fmt_assessment,
+    _fmt_control, _fmt_cve, _fmt_risk_scenario, _fmt_supporting_asset,
+    _grc_link, _grc_primary_asset_link, _grc_scenario_link, _resolve_tenant)
 from app.integrations.providers.opencrq.crq import _fmt_run
 from app.integrations.providers.opencrq.ops import _fmt_job_row
 from app.tools.base import CallableToolExecutor, ToolCall
@@ -220,13 +209,20 @@ async def test_a_technique_given_by_its_attack_id_is_resolved_before_the_capabil
     with _recorded_trpc(
         opencrq_frameworks,
         {
-            "mitreAttack.getTechniqueByExternalId": {"id": "t-uuid-9", "externalId": "T1059", "name": "Command and Scripting Interpreter"},
+            "mitreAttack.getTechniqueByExternalId": {
+                "id": "t-uuid-9",
+                "externalId": "T1059",
+                "name": "Command and Scripting Interpreter",
+            },
             "controlCapabilities.getControlCapability": {"id": "c-1", "edges": [edge]},
         },
     ) as calls:
         out = await _run(
             "manage_opencrq_capability_techniques",
-            action="add", capability_id="c-1", function="prevent", technique_id=" t1059 ",
+            action="add",
+            capability_id="c-1",
+            function="prevent",
+            technique_id=" t1059 ",
         )
     assert [(c["procedure"], c["input"], c["mutation"]) for c in calls] == [
         ("mitreAttack.getTechniqueByExternalId", {"externalId": "T1059"}, False),
@@ -242,19 +238,30 @@ async def test_a_technique_given_by_its_attack_id_is_resolved_before_the_capabil
 
 async def test_adding_a_technique_the_catalogue_covers_is_refused_without_a_mutation():
     edge = {
-        "techniqueId": "t-uuid-1", "techniqueExternalId": "T1059", "techniqueName": "Command and Scripting Interpreter",
-        "function": "prevent", "source": "catalogue", "state": "recommended",
+        "techniqueId": "t-uuid-1",
+        "techniqueExternalId": "T1059",
+        "techniqueName": "Command and Scripting Interpreter",
+        "function": "prevent",
+        "source": "catalogue",
+        "state": "recommended",
     }
     with _recorded_trpc(
         opencrq_frameworks,
         {
-            "mitreAttack.getTechniqueByExternalId": {"id": "t-uuid-1", "externalId": "T1059", "name": "Command and Scripting Interpreter"},
+            "mitreAttack.getTechniqueByExternalId": {
+                "id": "t-uuid-1",
+                "externalId": "T1059",
+                "name": "Command and Scripting Interpreter",
+            },
             "controlCapabilities.getControlCapability": {"id": "c-1", "edges": [edge]},
         },
     ) as calls:
         out = await _run(
             "manage_opencrq_capability_techniques",
-            action="add", capability_id="c-1", function="prevent", technique_id="T1059",
+            action="add",
+            capability_id="c-1",
+            function="prevent",
+            technique_id="T1059",
         )
     assert not any(c["mutation"] for c in calls)
     assert "already covered for prevent (recommended by the catalogue)" in out
@@ -264,7 +271,10 @@ async def test_an_unknown_attack_id_stops_before_the_capability_is_read():
     with _recorded_trpc(opencrq_frameworks) as calls:
         out = await _run(
             "manage_opencrq_capability_techniques",
-            action="remove", capability_id="c-1", function="detect", technique_id="T9999",
+            action="remove",
+            capability_id="c-1",
+            function="detect",
+            technique_id="T9999",
         )
     assert [c["procedure"] for c in calls] == ["mitreAttack.getTechniqueByExternalId"]
     assert "MITRE technique T9999 not found." in out
@@ -302,21 +312,54 @@ SMOKE_CALLS = [
     ("update_opencrq_requirement_answer", {"assessment_id": "a", "requirement_id": "r", "due_date": "20261231"}),
     ("update_opencrq_requirement_answer", {"assessment_id": "a", "requirement_id": "r", "owner_id": "alice"}),
     ("manage_opencrq_scope_control_posture", {"action": "__bad__", "organization_id": "o", "capability_id": "c"}),
-    ("manage_opencrq_scope_control_posture", {"action": "declare", "organization_id": "", "capability_id": "c", "strength": "L2"}),
-    ("manage_opencrq_scope_control_posture", {"action": "declare", "organization_id": "o", "capability_id": "", "strength": "L2"}),
+    (
+        "manage_opencrq_scope_control_posture",
+        {"action": "declare", "organization_id": "", "capability_id": "c", "strength": "L2"},
+    ),
+    (
+        "manage_opencrq_scope_control_posture",
+        {"action": "declare", "organization_id": "o", "capability_id": "", "strength": "L2"},
+    ),
     ("manage_opencrq_scope_control_posture", {"action": "declare", "organization_id": "o", "capability_id": "c"}),
-    ("manage_opencrq_scope_control_posture", {"action": "declare", "organization_id": "o", "capability_id": "c", "strength": "L4"}),
-    ("manage_opencrq_scope_control_posture", {"action": "declare", "organization_id": "o", "capability_id": "c", "coverage": "L1", "dimension": "strength"}),
+    (
+        "manage_opencrq_scope_control_posture",
+        {"action": "declare", "organization_id": "o", "capability_id": "c", "strength": "L4"},
+    ),
+    (
+        "manage_opencrq_scope_control_posture",
+        {"action": "declare", "organization_id": "o", "capability_id": "c", "coverage": "L1", "dimension": "strength"},
+    ),
     ("manage_opencrq_scope_control_posture", {"action": "clear", "organization_id": "o", "capability_id": "c"}),
-    ("manage_opencrq_scope_control_posture", {"action": "clear", "organization_id": "o", "capability_id": "c", "dimension": "comment"}),
-    ("manage_opencrq_scope_control_posture", {"action": "clear", "organization_id": "o", "capability_id": "c", "dimension": "strength", "coverage": "L1"}),
+    (
+        "manage_opencrq_scope_control_posture",
+        {"action": "clear", "organization_id": "o", "capability_id": "c", "dimension": "comment"},
+    ),
+    (
+        "manage_opencrq_scope_control_posture",
+        {"action": "clear", "organization_id": "o", "capability_id": "c", "dimension": "strength", "coverage": "L1"},
+    ),
     ("manage_opencrq_capability_techniques", {"action": "__bad__", "capability_id": "c", "function": "prevent"}),
-    ("manage_opencrq_capability_techniques", {"action": "add", "capability_id": "", "function": "prevent", "technique_id": "T1059"}),
-    ("manage_opencrq_capability_techniques", {"action": "add", "capability_id": "c", "function": "respond", "technique_id": "T1059"}),
-    ("manage_opencrq_capability_techniques", {"action": "add", "capability_id": "c", "function": "", "technique_id": "T1059"}),
+    (
+        "manage_opencrq_capability_techniques",
+        {"action": "add", "capability_id": "", "function": "prevent", "technique_id": "T1059"},
+    ),
+    (
+        "manage_opencrq_capability_techniques",
+        {"action": "add", "capability_id": "c", "function": "respond", "technique_id": "T1059"},
+    ),
+    (
+        "manage_opencrq_capability_techniques",
+        {"action": "add", "capability_id": "c", "function": "", "technique_id": "T1059"},
+    ),
     ("manage_opencrq_capability_techniques", {"action": "add", "capability_id": "c", "function": "prevent"}),
-    ("manage_opencrq_capability_techniques", {"action": "restore", "capability_id": "c", "function": "detect", "technique_id": " "}),
-    ("manage_opencrq_capability_techniques", {"action": "reset", "capability_id": "c", "function": "prevent", "technique_id": "T1059"}),
+    (
+        "manage_opencrq_capability_techniques",
+        {"action": "restore", "capability_id": "c", "function": "detect", "technique_id": " "},
+    ),
+    (
+        "manage_opencrq_capability_techniques",
+        {"action": "reset", "capability_id": "c", "function": "prevent", "technique_id": "T1059"},
+    ),
     ("update_opencrq_control_capability_assessment", {"capability_id": "x", "reattach": ["scope"]}),
     (
         "update_opencrq_control_capability_assessment",
@@ -358,8 +401,14 @@ SMOKE_CALLS = [
     ("update_opencrq_risk_tolerance", {"organization_id": "o", "clear": True}),
     ("update_opencrq_risk_tolerance", {"risk_scenario_id": "s", "annual_loss": 0, "max_exceedance_probability": 0.05}),
     ("update_opencrq_risk_tolerance", {"risk_scenario_id": "s", "annual_loss": 1000, "max_exceedance_probability": 5}),
-    ("update_opencrq_risk_tolerance", {"risk_scenario_id": "s", "annual_loss": 1000, "max_exceedance_probability": 0.0001}),
-    ("update_opencrq_risk_tolerance", {"risk_scenario_id": "s", "annual_loss": "lots", "max_exceedance_probability": 0.05}),
+    (
+        "update_opencrq_risk_tolerance",
+        {"risk_scenario_id": "s", "annual_loss": 1000, "max_exceedance_probability": 0.0001},
+    ),
+    (
+        "update_opencrq_risk_tolerance",
+        {"risk_scenario_id": "s", "annual_loss": "lots", "max_exceedance_probability": 0.05},
+    ),
     ("update_opencrq_threat_relevance_settings", {}),
     ("update_opencrq_threat_relevance_settings", {"act_half_life_observed_days": 3}),
     ("update_opencrq_threat_relevance_settings", {"confidence_gate": 55}),
@@ -401,9 +450,7 @@ SMOKE_CALLS = [
         "update_opencrq_loss_estimates",
         {
             "risk_scenario_id": "x",
-            "estimates": [
-                {"loss_driver_id": "d", "min_value": 9, "likely_value": 1}
-            ],
+            "estimates": [{"loss_driver_id": "d", "min_value": 9, "likely_value": 1}],
         },
     ),
     (
@@ -585,8 +632,10 @@ SMOKE_CALLS = [
     (
         "update_opencrq_organization",
         {
-            "organization_id": "x", "reaction_time_min_hours": 5,
-            "reaction_time_likely_hours": 4, "reaction_time_max_hours": 12,
+            "organization_id": "x",
+            "reaction_time_min_hours": 5,
+            "reaction_time_likely_hours": 4,
+            "reaction_time_max_hours": 12,
         },
     ),
     ("update_opencrq_organization", {"organization_id": "x", "estate_mode": "half"}),
@@ -629,9 +678,7 @@ SMOKE_CALLS = [
 async def test_dispatch_smoke_early_returns():
     executor, _ = _build()
     for idx, (name, args) in enumerate(SMOKE_CALLS):
-        result = await executor.execute_tool(
-            ToolCall(id=f"call-{idx}", name=name, arguments=args)
-        )
+        result = await executor.execute_tool(ToolCall(id=f"call-{idx}", name=name, arguments=args))
         assert not result.is_error, f"{name} raised: {result.content}"
         assert isinstance(result.content, str) and result.content, name
 
@@ -645,8 +692,7 @@ def test_write_tools_carry_confirmation_language():
     for tool in tools:
         if tool.name.startswith(_WRITE_PREFIXES):
             assert "confirm" in tool.description.lower(), (
-                f"{tool.name} is a write tool but its description lacks the "
-                "confirm-with-the-user contract"
+                f"{tool.name} is a write tool but its description lacks the confirm-with-the-user contract"
             )
 
 
@@ -657,8 +703,7 @@ def test_delete_tools_carry_irreversibility_language():
     assert delete_tools, "expected delete tools to exist"
     for tool in delete_tools:
         assert "irreversible" in tool.description.lower(), (
-            f"{tool.name} is a delete tool but its description lacks "
-            "irreversibility language"
+            f"{tool.name} is a delete tool but its description lacks irreversibility language"
         )
 
 
@@ -676,9 +721,9 @@ def _schema_errors(name: str, args: dict) -> list:
 
 def test_asset_dependency_schema_enforces_per_link_type_ids():
     """The schema must reject calls missing the link_type-specific IDs."""
-    assert _schema_errors(
-        "create_opencrq_asset_dependency", {"link_type": "support_to_primary"}
-    ), "support_to_primary without asset IDs must fail schema validation"
+    assert _schema_errors("create_opencrq_asset_dependency", {"link_type": "support_to_primary"}), (
+        "support_to_primary without asset IDs must fail schema validation"
+    )
     assert not _schema_errors(
         "create_opencrq_asset_dependency",
         {
@@ -714,12 +759,8 @@ def test_asset_dependency_schema_enforces_per_link_type_ids():
 def test_anyof_selector_schemas_require_at_least_one_field():
     """Tools with either-or selectors must reject empty calls in-schema."""
     assert _schema_errors("list_opencrq_asset_dependencies", {})
-    assert not _schema_errors(
-        "list_opencrq_asset_dependencies", {"supporting_asset_id": "s"}
-    )
-    assert not _schema_errors(
-        "list_opencrq_asset_dependencies", {"primary_asset_id": "p"}
-    )
+    assert not _schema_errors("list_opencrq_asset_dependencies", {"supporting_asset_id": "s"})
+    assert not _schema_errors("list_opencrq_asset_dependencies", {"primary_asset_id": "p"})
     assert _schema_errors("get_opencrq_crq_run", {})
     assert not _schema_errors("get_opencrq_crq_run", {"risk_scenario_id": "r"})
     assert not _schema_errors("get_opencrq_crq_run", {"run_id": "x"})
@@ -751,9 +792,7 @@ def test_evidence_state_schema_requires_type_code_and_reason_when_dismissed():
     """The schema must reject dismissals that miss what OpenCRQ requires."""
     dismissed = {"evidence_id": "e", "state": "dismissed"}
     assert _schema_errors("update_opencrq_evidence_state", dismissed)
-    assert _schema_errors(
-        "update_opencrq_evidence_state", {**dismissed, "reason": "obsolete"}
-    )
+    assert _schema_errors("update_opencrq_evidence_state", {**dismissed, "reason": "obsolete"})
     assert not _schema_errors(
         "update_opencrq_evidence_state",
         {
@@ -809,9 +848,7 @@ def test_clean_ids_drops_none_blank_and_whitespace():
 )
 def test_grc_link_known_entity(entity_type, path):
     link = _grc_link("https://grc.local", "tenant-1", entity_type, "abc")
-    assert link == (
-        f"  Link: [Open in OpenCRQ](https://grc.local/tenant-1{path})"
-    )
+    assert link == (f"  Link: [Open in OpenCRQ](https://grc.local/tenant-1{path})")
 
 
 @pytest.mark.parametrize(
@@ -827,10 +864,7 @@ def test_grc_link_none_for_entities_without_a_matching_page(entity_type):
 def test_fmt_cve_links_the_cve_by_its_name_not_its_uuid():
     cve = {"id": "0b9e5c1e-uuid", "cveId": "CVE-2024-3400", "cvss": 10, "epss": 0.97, "kev": True}
     out = _fmt_cve(cve, "https://grc.local", "t1")
-    assert (
-        "  Link: [Open in OpenCRQ]"
-        "(https://grc.local/t1/settings/taxonomies/cve/CVE-2024-3400)"
-    ) in out
+    assert ("  Link: [Open in OpenCRQ](https://grc.local/t1/settings/taxonomies/cve/CVE-2024-3400)") in out
     assert "CVSS: 10" in out
     assert "Link:" not in _fmt_cve({"id": "0b9e5c1e-uuid"}, "https://grc.local", "t1")
 
@@ -862,17 +896,12 @@ def test_grc_links_only_plain_path_segments():
         "/mitre-attack/techniques/T1566.001/overview)"
     )
     uuid_ = "0192e4c0-7b1e-7c3a-9d52-3f6a1b2c4d5e"
-    assert _grc_link("https://grc.local", "t1", "control", uuid_).endswith(
-        f"/controls/{uuid_}/overview)"
-    )
+    assert _grc_link("https://grc.local", "t1", "control", uuid_).endswith(f"/controls/{uuid_}/overview)")
 
 
 def test_grc_scenario_link():
     link = _grc_scenario_link("https://grc.local", "t1", "org1", "s1")
-    assert link == (
-        "  Link: [Open in OpenCRQ]"
-        "(https://grc.local/t1/org1/risk-scenarios/s1/overview)"
-    )
+    assert link == ("  Link: [Open in OpenCRQ](https://grc.local/t1/org1/risk-scenarios/s1/overview)")
     assert _grc_scenario_link("https://grc.local", "t1", None, "s1") == ""
     assert _grc_scenario_link("https://grc.local", "t1", "org1", None) == ""
     # The "N/A" sentinel used by the formatters must never produce a link.
@@ -882,9 +911,7 @@ def test_grc_scenario_link():
 
 def test_grc_primary_asset_link():
     link = _grc_primary_asset_link("https://grc.local", "t1", "org1", "a1")
-    assert link == (
-        "  Link: [Open in OpenCRQ](https://grc.local/t1/org1/primary-assets/a1)"
-    )
+    assert link == ("  Link: [Open in OpenCRQ](https://grc.local/t1/org1/primary-assets/a1)")
     assert _grc_primary_asset_link("https://grc.local", "t1", None, "a1") == ""
     assert _grc_primary_asset_link("https://grc.local", "t1", "org1", "N/A") == ""
 
@@ -1010,9 +1037,7 @@ def test_fmt_control_shows_each_axis_with_its_mode_and_the_last_assessment():
 
 
 def test_fmt_control_without_assessment_is_not_assessed():
-    out = _fmt_control(
-        {"id": "c-2", "externalId": "FW", "name": "Firewall", "assessment": None}
-    )
+    out = _fmt_control({"id": "c-2", "externalId": "FW", "name": "Firewall", "assessment": None})
     assert "Assessment: not assessed" in out
     assert "Strength" not in out
 
@@ -1057,25 +1082,26 @@ def _recorded_trpc(module, responses: dict | None = None):
     answers = responses or {}
 
     async def fake(
-        base_url, headers, procedure, action, *, input=None, mutation=False,
-        tenant_id="", client=None,
+        base_url,
+        headers,
+        procedure,
+        action,
+        *,
+        input=None,
+        mutation=False,
+        tenant_id="",
+        client=None,
     ):
-        calls.append(
-            {"procedure": procedure, "input": input, "mutation": mutation}
-        )
+        calls.append({"procedure": procedure, "input": input, "mutation": mutation})
         return answers.get(procedure), None
 
-    with patch.object(module, "_trpc", fake), patch.object(
-        opencrq_common, "_trpc", fake
-    ):
+    with patch.object(module, "_trpc", fake), patch.object(opencrq_common, "_trpc", fake):
         yield calls
 
 
 async def _execute(tool: str, /, **arguments):
     executor, _ = _build()
-    return await executor.execute_tool(
-        ToolCall(id="call-1", name=tool, arguments={"tenant_id": "t-1", **arguments})
-    )
+    return await executor.execute_tool(ToolCall(id="call-1", name=tool, arguments={"tenant_id": "t-1", **arguments}))
 
 
 async def _run(tool: str, /, **arguments) -> str:
@@ -1128,9 +1154,7 @@ async def test_loss_estimates_carry_the_fingerprint_of_the_rows_read():
         {"lossDriverId": "d-1", "updatedAt": "2026-04-17T08:59:57.625Z"},
         {"lossDriverId": "d-2", "updatedAt": "2026-05-01T10:00:00.000Z"},
     ]
-    with _recorded_trpc(
-        opencrq_crq, {"scenarioLossEstimates.getScenarioLossEstimates": rows}
-    ) as calls:
+    with _recorded_trpc(opencrq_crq, {"scenarioLossEstimates.getScenarioLossEstimates": rows}) as calls:
         out = await _run(
             "update_opencrq_loss_estimates",
             risk_scenario_id="s-1",
@@ -1146,8 +1170,11 @@ async def test_loss_estimates_carry_the_fingerprint_of_the_rows_read():
             "riskScenarioId": "s-1",
             "estimates": [
                 {
-                    "lossDriverId": "d-1", "action": "set",
-                    "minValue": 1.0, "likelyValue": 2.0, "maxValue": 3.0,
+                    "lossDriverId": "d-1",
+                    "action": "set",
+                    "minValue": 1.0,
+                    "likelyValue": 2.0,
+                    "maxValue": 3.0,
                 },
                 {"lossDriverId": "d-2", "action": "clear"},
             ],
@@ -1162,26 +1189,36 @@ async def test_a_reverted_loss_estimate_goes_back_to_its_derived_figures():
     with _recorded_trpc(opencrq_crq, {"scenarioLossEstimates.getScenarioLossEstimates": []}) as calls:
         out = await _run(
             "update_opencrq_loss_estimates",
-            risk_scenario_id="s-1", estimates=[{"loss_driver_id": "d-3", "action": "revert"}],
+            risk_scenario_id="s-1",
+            estimates=[{"loss_driver_id": "d-3", "action": "revert"}],
         )
     # scenario-loss-estimates-router.ts: revertLossDriverIds, beside the entries and the fingerprint
     assert calls[1]["input"] == {
-        "riskScenarioId": "s-1", "estimates": [], "updatedAt": None, "rowCount": 0,
+        "riskScenarioId": "s-1",
+        "estimates": [],
+        "updatedAt": None,
+        "rowCount": 0,
         "revertLossDriverIds": ["d-3"],
     }
     assert "reverted 1" in out
 
 
 async def test_a_tef_read_follows_the_scenario_mode():
-    estimate = {"min": 0.0087, "likely": 0.153, "max": 2.71, "fallbackReason": None,
-                "createdAt": "2026-10-14T12:00:00.000Z"}
+    estimate = {
+        "min": 0.0087,
+        "likely": 0.153,
+        "max": 2.71,
+        "fallbackReason": None,
+        "createdAt": "2026-10-14T12:00:00.000Z",
+    }
     with _recorded_trpc(
         opencrq_crq,
         {"crqIndicators.getTefMode": "auto", "crqIndicators.getAutoTefEstimate": estimate},
     ) as calls:
         out = await _run("get_opencrq_tef_input", risk_scenario_id="s-1")
     assert [c["procedure"] for c in calls] == [
-        "crqIndicators.getTefMode", "crqIndicators.getAutoTefEstimate",
+        "crqIndicators.getTefMode",
+        "crqIndicators.getAutoTefEstimate",
     ]
     assert "automatic estimate, min 0.0087 / likely 0.153 / max 2.71 events per year" in out
     manual = {"min": 1, "likely": 2, "max": 4, "updatedAt": "2026-10-01T00:00:00.000Z"}
@@ -1196,8 +1233,11 @@ async def test_a_tef_read_follows_the_scenario_mode():
 async def test_a_tef_set_by_hand_switches_to_manual_before_writing_the_values():
     with _recorded_trpc(opencrq_crq) as calls:
         await _run(
-            "update_opencrq_tef_input", risk_scenario_id="s-1",
-            min_value=1, likely_value=2, max_value=4,
+            "update_opencrq_tef_input",
+            risk_scenario_id="s-1",
+            min_value=1,
+            likely_value=2,
+            max_value=4,
         )
         await _run("update_opencrq_tef_input", risk_scenario_id="s-1", mode="auto")
     # Switching to manual copies the automatic estimate over the stored values: it must come first.
@@ -1458,11 +1498,14 @@ async def test_supporting_asset_writes_send_criticality():
     with _recorded_trpc(opencrq_assets) as calls:
         await _run(
             "create_opencrq_supporting_asset",
-            name="srv", category="ai_target", criticality="very_high",
+            name="srv",
+            category="ai_target",
+            criticality="very_high",
         )
         await _run(
             "update_opencrq_supporting_asset",
-            supporting_asset_id="s-1", criticality="low",
+            supporting_asset_id="s-1",
+            criticality="low",
         )
     assert calls[0]["input"]["criticality"] == "very_high"
     assert calls[0]["input"]["categoryId"] == "ai_target"
@@ -1556,7 +1599,8 @@ async def test_evidence_creation_sends_the_cve_record_id_as_cve_id():
     with _recorded_trpc(opencrq_assets) as calls:
         await _run(
             "create_opencrq_asset_evidence",
-            supporting_asset_id="s-1", cve_record_id="cve-uuid",
+            supporting_asset_id="s-1",
+            cve_record_id="cve-uuid",
         )
     assert calls[0]["input"] == {"supportingAssetId": "s-1", "cveId": "cve-uuid"}
 
@@ -1567,13 +1611,9 @@ async def test_threat_relevance_update_keeps_the_settings_it_is_not_given():
         "actHalfLifeAuthoredDays": 365,
         "confidenceGate": 60,
     }
-    with _recorded_trpc(
-        opencrq_risk, {"threatRelevanceSettings.getThreatRelevanceSettings": stored}
-    ) as calls:
+    with _recorded_trpc(opencrq_risk, {"threatRelevanceSettings.getThreatRelevanceSettings": stored}) as calls:
         await _run("update_opencrq_threat_relevance_settings", confidence_gate=0)
-        out = await _run(
-            "update_opencrq_threat_relevance_settings", act_half_life_observed_days=400
-        )
+        out = await _run("update_opencrq_threat_relevance_settings", act_half_life_observed_days=400)
     assert calls[1]["input"] == {**stored, "confidenceGate": 0}
     assert calls[1]["mutation"] is True
     assert "must not exceed" in out
@@ -1584,18 +1624,22 @@ async def test_jobs_list_sends_kinds_and_statuses_and_reads_the_envelope():
     page = {
         "items": [
             {
-                "id": "j-1", "kind": "crq-simulation", "status": "dlq",
-                "enqueuedAt": "2026-10-14T10:00:00.000Z", "lastError": "boom",
+                "id": "j-1",
+                "kind": "crq-simulation",
+                "status": "dlq",
+                "enqueuedAt": "2026-10-14T10:00:00.000Z",
+                "lastError": "boom",
             }
         ],
         "total": 41,
     }
     with _recorded_trpc(opencrq_ops, {"jobs.listAllRuns": page}) as calls:
-        out = await _run(
-            "list_opencrq_jobs", kinds=["crq-simulation"], statuses=["DLQ"], limit=10
-        )
+        out = await _run("list_opencrq_jobs", kinds=["crq-simulation"], statuses=["DLQ"], limit=10)
     assert calls[0]["input"] == {
-        "kinds": ["crq-simulation"], "statuses": ["dlq"], "limit": 10, "offset": 0,
+        "kinds": ["crq-simulation"],
+        "statuses": ["dlq"],
+        "limit": 10,
+        "offset": 0,
     }
     assert "41, showing 1" in out and "crq-simulation: dlq" in out and "boom" in out
 
@@ -1616,15 +1660,19 @@ async def test_jobs_list_filters_on_the_partial_status_opencrq_writes():
 async def test_crq_settings_update_sends_every_setting_opencrq_accepts():
     with _recorded_trpc(opencrq_crq) as calls:
         await _run(
-            "update_opencrq_crq_settings", susceptibility_gamma=0,
-            measured_validity_days=30, unknown_criticality_counts_as="very_high",
+            "update_opencrq_crq_settings",
+            susceptibility_gamma=0,
+            measured_validity_days=30,
+            unknown_criticality_counts_as="very_high",
             unknown_exposure_counts_as="internet_facing",
         )
         await _run("update_opencrq_crq_settings", measured_validity_days=0)
     # crq-indicator-settings-router.ts: UpdateCrqIndicatorSettingsSchema, every key optional
     assert calls[0]["input"] == {
-        "susceptibilityGamma": 0, "measuredValidityDays": 30,
-        "unknownCriticalityCountsAs": "very_high", "unknownExposureCountsAs": "internet_facing",
+        "susceptibilityGamma": 0,
+        "measuredValidityDays": 30,
+        "unknownCriticalityCountsAs": "very_high",
+        "unknownExposureCountsAs": "internet_facing",
     }
     # A null window turns it off; an omitted key would keep it.
     assert calls[1]["input"] == {"measuredValidityDays": None}
@@ -1632,9 +1680,7 @@ async def test_crq_settings_update_sends_every_setting_opencrq_accepts():
 
 async def test_organization_update_sends_revenue_band():
     with _recorded_trpc(opencrq_admin) as calls:
-        await _run(
-            "update_opencrq_organization", organization_id="o-1", revenue_band="1b_10b"
-        )
+        await _run("update_opencrq_organization", organization_id="o-1", revenue_band="1b_10b")
     assert calls[0]["input"] == {"id": "o-1", "revenueBand": "1b_10b"}
     assert "revenue" not in _tool_properties("update_opencrq_organization")
 
@@ -1694,8 +1740,12 @@ def test_fmt_risk_scenario_overview_row_shows_latest_run_and_readiness():
             "primaryAssets": [{"id": "p-1", "name": "Customer data"}],
             "owner": None,
             "latestRun": {
-                "aleMean": 1500.0, "aleP10": 100.0, "aleP90": 3000.0,
-                "lefMean": 0.2, "techniqueCount": 41, "coveredTechniqueCount": 40,
+                "aleMean": 1500.0,
+                "aleP10": 100.0,
+                "aleP90": 3000.0,
+                "lefMean": 0.2,
+                "techniqueCount": 41,
+                "coveredTechniqueCount": 40,
             },
             "readiness": {"status": "incomplete", "missing": ["tef"], "outdated": []},
         }
@@ -1717,8 +1767,11 @@ def test_fmt_supporting_asset_reads_a_nullable_name_and_the_properties_block():
             "exposure": "internal",
             "sources": [{"source": "microsoft_graph"}],
             "properties": {
-                "family": "machine", "hostname": "srv", "vendor": "Dell",
-                "ipAddresses": [], "model": None,
+                "family": "machine",
+                "hostname": "srv",
+                "vendor": "Dell",
+                "ipAddresses": [],
+                "model": None,
             },
         }
     )
@@ -1731,8 +1784,12 @@ def test_fmt_supporting_asset_reads_a_nullable_name_and_the_properties_block():
 def test_fmt_cve_reads_cvss_epss_title_and_description():
     out = _fmt_cve(
         {
-            "id": "u-1", "cveId": "CVE-2026-1", "cveTitle": "Title",
-            "cvss": 6.5, "epss": 0.12, "kev": False,
+            "id": "u-1",
+            "cveId": "CVE-2026-1",
+            "cveTitle": "Title",
+            "cvss": 6.5,
+            "epss": 0.12,
+            "kev": False,
             "cveDescription": "Long text",
         }
     )
@@ -1745,10 +1802,7 @@ def test_fmt_cve_reads_cvss_epss_title_and_description():
 
 
 def _capabilities(count: int) -> list[dict]:
-    return [
-        {"id": f"c-{i:02d}", "name": f"Capability {i:02d}", "externalId": f"CC-{i:02d}"}
-        for i in range(count)
-    ]
+    return [{"id": f"c-{i:02d}", "name": f"Capability {i:02d}", "externalId": f"CC-{i:02d}"} for i in range(count)]
 
 
 async def test_control_capabilities_list_pages_past_the_first_forty():
@@ -1975,9 +2029,7 @@ async def test_crq_settings_read_as_labelled_values():
         "unknownCriticalityCountsAs": "low",
         "unknownExposureCountsAs": "internet_facing",
     }
-    with _recorded_trpc(
-        opencrq_crq, {"crqIndicatorSettings.getCrqIndicatorSettings": settings}
-    ) as calls:
+    with _recorded_trpc(opencrq_crq, {"crqIndicatorSettings.getCrqIndicatorSettings": settings}) as calls:
         out = await _run("get_opencrq_crq_settings")
     assert calls == [
         {
@@ -2007,9 +2059,7 @@ async def test_crq_settings_read_a_null_window_as_no_limit_and_skip_a_missing_ke
         "susceptibilityGamma": 1,
         "measuredValidityDays": None,
     }
-    with _recorded_trpc(
-        opencrq_crq, {"crqIndicatorSettings.getCrqIndicatorSettings": settings}
-    ):
+    with _recorded_trpc(opencrq_crq, {"crqIndicatorSettings.getCrqIndicatorSettings": settings}):
         out = await _run("get_opencrq_crq_settings")
     assert out.splitlines() == [
         "CRQ engine settings:",
@@ -2027,9 +2077,7 @@ async def test_threat_relevance_settings_read_as_labelled_values():
         "actHalfLifeAuthoredDays": 365,
         "confidenceGate": 60,
     }
-    with _recorded_trpc(
-        opencrq_risk, {"threatRelevanceSettings.getThreatRelevanceSettings": settings}
-    ) as calls:
+    with _recorded_trpc(opencrq_risk, {"threatRelevanceSettings.getThreatRelevanceSettings": settings}) as calls:
         out = await _run("get_opencrq_threat_relevance_settings")
     assert calls == [
         {
@@ -2153,7 +2201,8 @@ def test_dedupe_is_a_write_tool_whose_dry_run_is_required():
 
 
 def test_a_withheld_dedupe_names_the_opencrq_release_it_needs():
-    from app.integrations.providers.opencrq.procedure_manifest import hidden_refusal
+    from app.integrations.providers.opencrq.procedure_manifest import \
+        hidden_refusal
 
     refusal = hidden_refusal(
         "dedupe_opencrq_supporting_assets", "this OpenCRQ instance", ["supportingAssets.dedupeAssets"]

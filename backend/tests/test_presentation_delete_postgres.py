@@ -18,28 +18,24 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import app.models  # noqa: F401 - registers every table on Base.metadata
 import httpx
 import pytest
-from fastapi import FastAPI
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
-import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.api import deps
 from app.api.v1 import presentations
 from app.core.database import get_db
 from app.models.audit_log import AuditLog
-from app.models.presentation import (
-    Presentation,
-    PresentationComment,
-    PresentationPublicLink,
-    PresentationVersion,
-)
+from app.models.presentation import (Presentation, PresentationComment,
+                                     PresentationPublicLink,
+                                     PresentationVersion)
 from app.models.user import User
 from app.services.builtin_tools import build_presentation_tools
 from app.services.presentation_public_links import enable_public_link
 from app.services.presentation_spec import validate_spec
 from app.tools.base import ToolCall
+from fastapi import FastAPI
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -72,7 +68,9 @@ async def _tool(user: User, name: str, **arguments):
 
 
 async def _rows(db, model, deck_id) -> int:
-    return (await db.execute(select(func.count()).select_from(model).where(model.presentation_id == deck_id))).scalar_one()
+    return (
+        await db.execute(select(func.count()).select_from(model).where(model.presentation_id == deck_id))
+    ).scalar_one()
 
 
 async def test_the_assistant_deletes_the_copy_it_made_and_nothing_else() -> None:

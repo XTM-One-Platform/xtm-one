@@ -51,46 +51,35 @@ from urllib.parse import urlsplit
 from app.core.egress import egress_route
 from app.integrations.file_delivery import FetchError, fetch_file
 from app.integrations.providers.microsoft._cards import build_chat_message
-from app.integrations.providers.microsoft._drive import _encode_drive_filename, _encode_share_id
+from app.integrations.providers.microsoft._drive import (
+    _encode_drive_filename, _encode_share_id)
 from app.integrations.providers.microsoft._teams import (
-    _external_image_refs,
-    _format_external_images,
-    _hosted_content_refs,
-    _teams_message_author,
-    _teams_message_text,
-    teams_reaction_emoji,
-)
-from app.integrations.providers.microsoft.files import _chat_share_recipients, _ungranted_recipients
-from app.services.agent_accounts.events import (
-    AccountAttachment,
-    AccountEvent,
-    ContextMessage,
-    ConversationOption,
-)
-from app.services.agent_accounts.providers import (
-    DesiredSubscription,
-    InboundNotification,
-    ProviderCapabilities,
-    ProviderError,
-    ProviderSession,
-    ReplyFile,
-    UnheardConversation,
-    UpdatedMessage,
-    with_file_lines,
-)
+    _external_image_refs, _format_external_images, _hosted_content_refs,
+    _teams_message_author, _teams_message_text, teams_reaction_emoji)
+from app.integrations.providers.microsoft.files import (_chat_share_recipients,
+                                                        _ungranted_recipients)
+from app.services.agent_accounts.events import (AccountAttachment,
+                                                AccountEvent, ContextMessage,
+                                                ConversationOption)
+from app.services.agent_accounts.providers import (DesiredSubscription,
+                                                   InboundNotification,
+                                                   ProviderCapabilities,
+                                                   ProviderError,
+                                                   ProviderSession, ReplyFile,
+                                                   UnheardConversation,
+                                                   UpdatedMessage,
+                                                   with_file_lines)
 from app.services.agent_accounts.providers.microsoft_graph import (
-    GRAPH,
-    MicrosoftGraphProvider,
-    _graph_error,
-    _parse_time,
-    _segment,
-    _TTLCache,
-)
+    GRAPH, MicrosoftGraphProvider, _graph_error, _parse_time, _segment,
+    _TTLCache)
 from app.services.agent_accounts.rules import ListeningPlan
-from app.services.agent_accounts.teams_mentions import may_mention, members_of, resolve_reply_mentions
+from app.services.agent_accounts.teams_mentions import (may_mention,
+                                                        members_of,
+                                                        resolve_reply_mentions)
 from app.services.reaction_feedback import PlatformReaction
 from app.services.teams_format import MentionPlacementError, color_teams_html
-from app.services.teams_late_reply import RECENT_MESSAGES, message_to_quote, with_quote
+from app.services.teams_late_reply import (RECENT_MESSAGES, message_to_quote,
+                                           with_quote)
 
 logger = logging.getLogger(__name__)
 
@@ -345,9 +334,7 @@ def message_shape(msg: dict) -> str:
     """
     body = (msg.get("body") or {}).get("content") or ""
     tags = sorted({tag.lower() for tag in _BODY_TAG.findall(str(body))})
-    kinds = [
-        str(att.get("contentType") or "?")[:60] for att in msg.get("attachments") or [] if isinstance(att, dict)
-    ]
+    kinds = [str(att.get("contentType") or "?")[:60] for att in msg.get("attachments") or [] if isinstance(att, dict)]
     return (
         f"messageType={msg.get('messageType') or 'message'} body_tags={','.join(tags) or '-'} "
         f"attachments={','.join(kinds) or '-'}"
@@ -473,13 +460,16 @@ class MicrosoftTeamsProvider(MicrosoftGraphProvider):
         cached = _chats.get(chat_id)
         if cached is not None:
             return cached
-        chat = await self._call(
-            session,
-            "GET",
-            f"{GRAPH}/chats/{_segment(chat_id, 'chat id')}",
-            params={"$select": "id,chatType,topic"},
-            allow_missing=True,
-        ) or {}
+        chat = (
+            await self._call(
+                session,
+                "GET",
+                f"{GRAPH}/chats/{_segment(chat_id, 'chat id')}",
+                params={"$select": "id,chatType,topic"},
+                allow_missing=True,
+            )
+            or {}
+        )
         info = {"type": _CHAT_TYPES.get(str(chat.get("chatType") or ""), "group"), "topic": chat.get("topic") or ""}
         _chats.put(chat_id, info)
         return info
@@ -489,15 +479,26 @@ class MicrosoftTeamsProvider(MicrosoftGraphProvider):
         cached = _channels.get(key)
         if cached is not None:
             return cached
-        team = await self._call(
-            session, "GET", f"{GRAPH}/teams/{_segment(team_id, 'team id')}",
-            params={"$select": "displayName"}, allow_missing=True,
-        ) or {}
-        channel = await self._call(
-            session, "GET",
-            f"{GRAPH}/teams/{_segment(team_id, 'team id')}/channels/{_segment(channel_id, 'channel id')}",
-            params={"$select": "displayName"}, allow_missing=True,
-        ) or {}
+        team = (
+            await self._call(
+                session,
+                "GET",
+                f"{GRAPH}/teams/{_segment(team_id, 'team id')}",
+                params={"$select": "displayName"},
+                allow_missing=True,
+            )
+            or {}
+        )
+        channel = (
+            await self._call(
+                session,
+                "GET",
+                f"{GRAPH}/teams/{_segment(team_id, 'team id')}/channels/{_segment(channel_id, 'channel id')}",
+                params={"$select": "displayName"},
+                allow_missing=True,
+            )
+            or {}
+        )
         name = " > ".join(p for p in (team.get("displayName"), channel.get("displayName")) if p) or channel_id
         _channels.put(key, name)
         return name
@@ -510,10 +511,16 @@ class MicrosoftTeamsProvider(MicrosoftGraphProvider):
         if cached is not None:
             return cached
         try:
-            user = await self._call(
-                session, "GET", f"{GRAPH}/users/{_segment(user_id, 'user id')}",
-                params={"$select": "mail,userPrincipalName"}, allow_missing=True,
-            ) or {}
+            user = (
+                await self._call(
+                    session,
+                    "GET",
+                    f"{GRAPH}/users/{_segment(user_id, 'user id')}",
+                    params={"$select": "mail,userPrincipalName"},
+                    allow_missing=True,
+                )
+                or {}
+            )
         except ProviderError:
             # Not remembered: the next message asks again.
             return ()
@@ -595,9 +602,7 @@ class MicrosoftTeamsProvider(MicrosoftGraphProvider):
         if not message_url:
             return found
         try:
-            hosted = await self._collect(
-                session, f"{message_url}/hostedContents", None, MAX_MESSAGE_ATTACHMENTS
-            )
+            hosted = await self._collect(session, f"{message_url}/hostedContents", None, MAX_MESSAGE_ATTACHMENTS)
         except ProviderError as exc:
             logger.info("Teams message %s: its hosted contents could not be listed: %s", msg.get("id"), exc)
             return found
@@ -654,8 +659,11 @@ class MicrosoftTeamsProvider(MicrosoftGraphProvider):
         if plan.chats:
             wanted.append(
                 DesiredSubscription(
-                    f"/users/{account_id}/chats/getAllMessages", unfiltered,
-                    covers="chats", permission=CHAT_PERMISSION, fallback_change_type=fallback,
+                    f"/users/{account_id}/chats/getAllMessages",
+                    unfiltered,
+                    covers="chats",
+                    permission=CHAT_PERMISSION,
+                    fallback_change_type=fallback,
                 )
             )
         named: set[str] = set()
@@ -666,7 +674,11 @@ class MicrosoftTeamsProvider(MicrosoftGraphProvider):
             else:
                 change_type, fallback_change_type = unfiltered, fallback
             return DesiredSubscription(
-                resource, change_type, covers="channel", name=name, permission=CHANNEL_PERMISSION,
+                resource,
+                change_type,
+                covers="channel",
+                name=name,
+                permission=CHANNEL_PERMISSION,
                 fallback_change_type=fallback_change_type,
             )
 
@@ -683,7 +695,9 @@ class MicrosoftTeamsProvider(MicrosoftGraphProvider):
                 )
                 continue
             named.add(target.id)
-            resource = f"/teams/{_segment(target.team_id, 'team id')}/channels/{_segment(target.id, 'channel id')}/messages"
+            resource = (
+                f"/teams/{_segment(target.team_id, 'team id')}/channels/{_segment(target.id, 'channel id')}/messages"
+            )
             name = target.name or _channels.get(f"{target.team_id}:{target.id}")
             wanted.append(channel(resource, target.mentions_only, name))
         if plan.all_channels:
@@ -842,16 +856,19 @@ class MicrosoftTeamsProvider(MicrosoftGraphProvider):
             # A new cursor starts now: the account's history is never replayed.
             return [], now.isoformat()
         since = _parse_time(cursor)
-        chats = await self._call(
-            session,
-            "GET",
-            f"{GRAPH}/me/chats",
-            params={
-                "$expand": "lastMessagePreview",
-                "$orderby": "lastMessagePreview/createdDateTime desc",
-                "$top": str(POLL_CHATS),
-            },
-        ) or {}
+        chats = (
+            await self._call(
+                session,
+                "GET",
+                f"{GRAPH}/me/chats",
+                params={
+                    "$expand": "lastMessagePreview",
+                    "$orderby": "lastMessagePreview/createdDateTime desc",
+                    "$top": str(POLL_CHATS),
+                },
+            )
+            or {}
+        )
         events: list[AccountEvent] = []
         newest = since
         for chat in chats.get("value") or []:
@@ -865,12 +882,15 @@ class MicrosoftTeamsProvider(MicrosoftGraphProvider):
                 chat_id,
                 {"type": _CHAT_TYPES.get(str(chat.get("chatType") or ""), "group"), "topic": chat.get("topic") or ""},
             )
-            page = await self._call(
-                session,
-                "GET",
-                f"{GRAPH}/chats/{_segment(chat_id, 'chat id')}/messages",
-                params={"$top": str(POLL_MESSAGES_PER_CHAT)},
-            ) or {}
+            page = (
+                await self._call(
+                    session,
+                    "GET",
+                    f"{GRAPH}/chats/{_segment(chat_id, 'chat id')}/messages",
+                    params={"$top": str(POLL_MESSAGES_PER_CHAT)},
+                )
+                or {}
+            )
             for msg in page.get("value") or []:
                 created = _parse_time((msg or {}).get("createdDateTime"))
                 if created <= since:
@@ -921,14 +941,15 @@ class MicrosoftTeamsProvider(MicrosoftGraphProvider):
             replies = await self._collect(session, f"{base}/replies", {"$top": "50"}, max(limit, 50))
             return ([root] if root else []) + replies
         chat_id = _segment(str(route.get("chat_id") or event.conversation_id), "chat id")
-        page = await self._call(
-            session, "GET", f"{GRAPH}/chats/{chat_id}/messages", params={"$top": str(min(50, max(limit + 1, 2)))}
-        ) or {}
+        page = (
+            await self._call(
+                session, "GET", f"{GRAPH}/chats/{chat_id}/messages", params={"$top": str(min(50, max(limit + 1, 2)))}
+            )
+            or {}
+        )
         return [m for m in page.get("value") or [] if isinstance(m, dict)]
 
-    async def fetch_context(
-        self, session: ProviderSession, event: AccountEvent, limit: int
-    ) -> list[ContextMessage]:
+    async def fetch_context(self, session: ProviderSession, event: AccountEvent, limit: int) -> list[ContextMessage]:
         if limit <= 0:
             return []
         account_id = session.account_external_id or ""
@@ -1080,7 +1101,9 @@ class MicrosoftTeamsProvider(MicrosoftGraphProvider):
                         content=data,
                     )
         except Exception as exc:
-            raise ProviderError(f"Microsoft Graph could not be reached: {type(exc).__name__}", kind="unavailable") from None
+            raise ProviderError(
+                f"Microsoft Graph could not be reached: {type(exc).__name__}", kind="unavailable"
+            ) from None
         if resp.status_code >= 400:
             raise _graph_error(resp)
         try:
@@ -1182,9 +1205,11 @@ class MicrosoftTeamsProvider(MicrosoftGraphProvider):
         caption = with_file_lines(text, undelivered)
         if not attachments and not hosted:
             return await self.send_reply(session, route, caption)
-        message = await self._reply_body(session, route, caption) if caption else {
-            "body": {"contentType": "html", "content": ""}
-        }
+        message = (
+            await self._reply_body(session, route, caption)
+            if caption
+            else {"body": {"contentType": "html", "content": ""}}
+        )
         images = "".join(inline_image_tag(item) for item in hosted)
         tags = "".join(f'<attachment id="{a["id"]}"></attachment>' for a in attachments)
         payload = {
@@ -1212,8 +1237,10 @@ class MicrosoftTeamsProvider(MicrosoftGraphProvider):
         # followed without the token (``fetch_file``). An image linked from a
         # trusted media host (a GIF from the GIF picker) is fetched without it.
         if not attachment.url.startswith(f"{GRAPH}/"):
-            from app.channels.base import is_trusted_media_url, trusted_media_hosts
-            from app.integrations.providers.social_media import fetch_public_media
+            from app.channels.base import (is_trusted_media_url,
+                                           trusted_media_hosts)
+            from app.integrations.providers.social_media import \
+                fetch_public_media
 
             if not is_trusted_media_url(attachment.url, trusted_media_hosts()):
                 raise ProviderError("The attachment is not a Microsoft Graph address.")
@@ -1280,13 +1307,9 @@ class MicrosoftTeamsProvider(MicrosoftGraphProvider):
                     break
         return options
 
-    async def list_conversations(
-        self, session: ProviderSession, query: str | None = None
-    ) -> list[ConversationOption]:
+    async def list_conversations(self, session: ProviderSession, query: str | None = None) -> list[ConversationOption]:
         account_id = session.account_external_id or ""
-        chats = await self._collect(
-            session, f"{GRAPH}/me/chats", {"$expand": "members", "$top": "50"}, PICKER_LIMIT
-        )
+        chats = await self._collect(session, f"{GRAPH}/me/chats", {"$expand": "members", "$top": "50"}, PICKER_LIMIT)
         options: list[ConversationOption] = []
         for chat in chats:
             chat_id = str(chat.get("id") or "")

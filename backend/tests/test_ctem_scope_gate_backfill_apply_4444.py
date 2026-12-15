@@ -17,10 +17,10 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_case_asset_retire as retire
-from app.services import ctem_case_delete, ctem_cases_store
+from app.services import ctem_case_delete
 from app.services import ctem_case_loop as loop
+from app.services import ctem_cases_store
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_backfill as backfill
 from app.services import ctem_scope_gate_store as store

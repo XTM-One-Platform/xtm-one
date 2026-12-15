@@ -14,14 +14,14 @@ import uuid
 from unittest.mock import AsyncMock
 from urllib.parse import parse_qs, urlsplit
 
-import pytest
-
 import app.api.oauth_callbacks as callbacks
 import app.services.token_refresh as token_refresh
+import pytest
 from app.core.config import settings
 from app.models.integration import Integration
 from app.models.user import User
-from tests.integration_credential_fakes import COLLEAGUE_ID, OWNER_ID, FakeSession, make_integration
+from tests.integration_credential_fakes import (COLLEAGUE_ID, OWNER_ID,
+                                                FakeSession, make_integration)
 
 _FRONTEND = "https://xtm.example"
 
@@ -36,7 +36,9 @@ def _exchange(monkeypatch):
     monkeypatch.setattr(callbacks, "_installations_seen_on_connect", AsyncMock(return_value=None))
     monkeypatch.setattr(callbacks, "store_authorized_tokens", AsyncMock())
     monkeypatch.setattr(callbacks, "mark_authorized", AsyncMock())
-    monkeypatch.setattr(callbacks, "upsert_user_credential", AsyncMock(side_effect=lambda _db, integration, _uid: integration))
+    monkeypatch.setattr(
+        callbacks, "upsert_user_credential", AsyncMock(side_effect=lambda _db, integration, _uid: integration)
+    )
     monkeypatch.setattr(callbacks, "log_audit", AsyncMock())
     monkeypatch.setattr(token_refresh, "clear_refresh_cooldown", AsyncMock())
     return exchange

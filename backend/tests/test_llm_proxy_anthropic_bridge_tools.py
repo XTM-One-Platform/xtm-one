@@ -19,19 +19,11 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from anthropic.types import (
-    InputJSONDelta,
-    Message,
-    RawContentBlockDeltaEvent,
-    RawContentBlockStartEvent,
-    RawContentBlockStopEvent,
-    RawMessageStopEvent,
-    TextBlock,
-    TextDelta,
-    ToolUseBlock,
-    Usage,
-)
-
+from anthropic.types import (InputJSONDelta, Message,
+                             RawContentBlockDeltaEvent,
+                             RawContentBlockStartEvent,
+                             RawContentBlockStopEvent, RawMessageStopEvent,
+                             TextBlock, TextDelta, ToolUseBlock, Usage)
 from app.api.v1 import llm_proxy
 from app.llm.anthropic_provider import AnthropicProvider
 
@@ -139,9 +131,7 @@ def _provider(*, result: Message | None = None, events: list | None = None) -> t
 
 async def _call(provider, body: llm_proxy.ChatCompletionRequest):
     raw = llm_proxy._build_raw_openai_messages(body.messages)
-    return await llm_proxy._proxy_via_anthropic(
-        provider, body, raw, MODEL, 1_024, _root_trace_ctx(), user_id=USER_ID
-    )
+    return await llm_proxy._proxy_via_anthropic(provider, body, raw, MODEL, 1_024, _root_trace_ctx(), user_id=USER_ID)
 
 
 # ── Request: tools and tool_choice ───────────────────────────────────────
@@ -231,8 +221,16 @@ def test_history_replays_tool_calls_and_results():
             "role": "assistant",
             "content": "Checking.",
             "tool_calls": [
-                {"id": "call_1", "type": "function", "function": {"name": "get_weather", "arguments": '{"city": "Paris"}'}},
-                {"id": "call_2", "type": "function", "function": {"name": "get_weather", "arguments": '{"city": "Lyon"}'}},
+                {
+                    "id": "call_1",
+                    "type": "function",
+                    "function": {"name": "get_weather", "arguments": '{"city": "Paris"}'},
+                },
+                {
+                    "id": "call_2",
+                    "type": "function",
+                    "function": {"name": "get_weather", "arguments": '{"city": "Lyon"}'},
+                },
             ],
         },
         {"role": "tool", "tool_call_id": "call_1", "content": "12C"},
@@ -337,7 +335,9 @@ def _chunks(body: list[str]) -> list[dict]:
 async def test_stream_emits_tool_call_chunks():
     events = [
         RawContentBlockStartEvent(type="content_block_start", index=0, content_block=TextBlock(type="text", text="")),
-        RawContentBlockDeltaEvent(type="content_block_delta", index=0, delta=TextDelta(type="text_delta", text="On it.")),
+        RawContentBlockDeltaEvent(
+            type="content_block_delta", index=0, delta=TextDelta(type="text_delta", text="On it.")
+        ),
         RawContentBlockStopEvent(type="content_block_stop", index=0),
         RawContentBlockStartEvent(
             type="content_block_start",

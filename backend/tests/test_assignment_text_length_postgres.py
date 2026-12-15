@@ -21,13 +21,9 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import app.models  # noqa: F401 - registers every table on Base.metadata
 import httpx
 import pytest
-from fastapi import FastAPI
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
-import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.api import deps
 from app.api.v1 import agents as agents_api
 from app.api.v1 import assignments as assignments_api
@@ -39,6 +35,9 @@ from app.models.user import User
 from app.services.agentschema import build_agentschema_export
 from app.services.builtin_tools import build_agent_builder_tool
 from app.tools.base import ToolCall
+from fastapi import FastAPI
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -110,9 +109,7 @@ async def _add_assignment(sessions: async_sessionmaker, agent: Agent) -> uuid.UU
 
 async def _assignments(sessions: async_sessionmaker) -> list[Assignment]:
     async with sessions() as db:
-        return list(
-            (await db.execute(select(Assignment).order_by(Assignment.created_at))).scalars()
-        )
+        return list((await db.execute(select(Assignment).order_by(Assignment.created_at))).scalars())
 
 
 async def _agent_names(sessions: async_sessionmaker) -> list[str]:
@@ -144,9 +141,7 @@ async def _client(sessions: async_sessionmaker, user: User) -> AsyncIterator[htt
 
 async def _tool(user: User, tool: str, arguments: dict[str, str]) -> str:
     _, executor = build_agent_builder_tool(None, str(user.id))
-    result = await executor.execute_tool(
-        ToolCall(id=str(uuid.uuid4()), name=tool, arguments=arguments)
-    )
+    result = await executor.execute_tool(ToolCall(id=str(uuid.uuid4()), name=tool, arguments=arguments))
     return result.content
 
 
@@ -171,9 +166,7 @@ async def test_rest_create_refuses_a_value_longer_than_its_column(field):
     async with _temp_database("asg_len") as sessions:
         user, agent = await _seed(sessions)
         async with _client(sessions, user) as client:
-            response = await client.post(
-                "/api/v1/assignments", json=_create_body(agent, **{field: _too_long(field)})
-            )
+            response = await client.post("/api/v1/assignments", json=_create_body(agent, **{field: _too_long(field)}))
 
         assert response.status_code == 422, response.text
         [error] = response.json()["detail"]
@@ -227,9 +220,7 @@ async def test_rest_create_and_update_keep_every_value_the_column_holds(field, v
         user, agent = await _seed(sessions)
         existing = await _add_assignment(sessions, agent)
         async with _client(sessions, user) as client:
-            created = await client.post(
-                "/api/v1/assignments", json=_create_body(agent, **{field: value})
-            )
+            created = await client.post("/api/v1/assignments", json=_create_body(agent, **{field: value}))
             updated = await client.put(f"/api/v1/assignments/{existing}", json={field: value})
 
         assert (created.status_code, updated.status_code) == (201, 200), (
@@ -419,26 +410,18 @@ async def _add_template(sessions: async_sessionmaker, *entries: dict[str, str]) 
     return slug
 
 
-async def _create_from_template(
-    sessions: async_sessionmaker, user: User, slug: str, via: str
-) -> None:
+async def _create_from_template(sessions: async_sessionmaker, user: User, slug: str, via: str) -> None:
     if via == "rest":
         async with _client(sessions, user) as client:
-            response = await client.post(
-                "/api/v1/agents", json={"name": "From template", "template_slug": slug}
-            )
+            response = await client.post("/api/v1/agents", json={"name": "From template", "template_slug": slug})
         assert response.status_code == 201, response.text
     else:
-        content = await _tool(
-            user, "create_agent", {"name": "From template", "template_slug": slug}
-        )
+        content = await _tool(user, "create_agent", {"name": "From template", "template_slug": slug})
         assert "created successfully" in content, content
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("via", "missing_name"), [("rest", "Untitled Assignment"), ("builder", "Assignment")]
-)
+@pytest.mark.parametrize(("via", "missing_name"), [("rest", "Untitled Assignment"), ("builder", "Assignment")])
 async def test_a_template_value_longer_than_its_column_is_read_as_absent(via, missing_name):
     """A template entry is admin-saved JSON, and one broken entry must not fail
     agent creation for every user: like a malformed ``trigger_config``, a value

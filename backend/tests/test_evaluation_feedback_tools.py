@@ -14,13 +14,12 @@ import uuid
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
-import pytest
-from fastapi import HTTPException
-
 import app.services.builtin_tools.evaluations as evaluations_module
+import pytest
 from app.services import annotations as annotation_service
 from app.services.feedback_criteria import CriterionStatistics
 from app.tools.base import ToolCall
+from fastapi import HTTPException
 
 pytestmark = pytest.mark.usefixtures("evaluation_enabled")  # evaluation is off by default
 
@@ -109,7 +108,9 @@ def _run(*, evaluation_id, agent_id, flow_id=None, status="completed", model_id=
 
 def _pair(**overrides):
     evaluation_id, agent_id = uuid.uuid4(), uuid.uuid4()
-    baseline = _run(evaluation_id=evaluation_id, agent_id=agent_id, score=80.0, quality_score=70.0, performance_score=55.0)
+    baseline = _run(
+        evaluation_id=evaluation_id, agent_id=agent_id, score=80.0, quality_score=70.0, performance_score=55.0
+    )
     candidate = _run(
         evaluation_id=overrides.pop("evaluation_id", evaluation_id),
         agent_id=overrides.pop("agent_id", agent_id),
@@ -287,9 +288,7 @@ async def test_someone_who_does_not_manage_the_agent_is_refused(monkeypatch):
         error=annotation_service.AgentFeedbackForbiddenError(annotation_service.FEEDBACK_ACCESS_DETAIL),
     )
 
-    result = await _call(
-        _tools(monkeypatch, _Db(), admin=False), "get_agent_feedback", agent_id=str(uuid.uuid4())
-    )
+    result = await _call(_tools(monkeypatch, _Db(), admin=False), "get_agent_feedback", agent_id=str(uuid.uuid4()))
 
     assert result.is_error is True
     assert "requires agent owner, admin, or config group permission" in result.content

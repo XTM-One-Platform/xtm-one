@@ -17,16 +17,11 @@ import signal
 import time
 
 import pytest
-
 from app.core import worker_recycle, worker_shutdown
-from app.core.worker_recycle import (
-    IDLE,
-    OVERDUE,
-    RecyclePolicy,
-    WorkerRecycler,
-    log_worker_shutdown_summary,
-    policy_from_env,
-)
+from app.core.worker_recycle import (IDLE, OVERDUE, RecyclePolicy,
+                                     WorkerRecycler,
+                                     log_worker_shutdown_summary,
+                                     policy_from_env)
 from app.core.worker_shutdown import RECYCLE, STOP
 
 
@@ -102,9 +97,7 @@ def test_each_worker_draws_its_own_jitter_once():
 # ---------------------------------------------------------------------------
 
 
-def test_the_quota_is_logged_once_with_what_the_recycle_waits_for(
-    busy, caplog: pytest.LogCaptureFixture
-):
+def test_the_quota_is_logged_once_with_what_the_recycle_waits_for(busy, caplog: pytest.LogCaptureFixture):
     recycler = _recycler(10)
     busy[0] = 2
 

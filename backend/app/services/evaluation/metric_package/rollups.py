@@ -29,13 +29,12 @@ Every other metric is averaged, less the spread penalty.
 
 from __future__ import annotations
 
-from app.evaluation_metrics.core.contracts import (
-    MACRO_CLASSES,
-    MACRO_COUNT_KEYS,
-    POOLED_DENOMINATOR,
-    POOLED_NUMERATOR,
-)
-from app.evaluation_metrics.quality.primitives.aggregate import macro_f1_from_counts
+from app.evaluation_metrics.core.contracts import (MACRO_CLASSES,
+                                                   MACRO_COUNT_KEYS,
+                                                   POOLED_DENOMINATOR,
+                                                   POOLED_NUMERATOR)
+from app.evaluation_metrics.quality.primitives.aggregate import \
+    macro_f1_from_counts
 from app.services.evaluation.metric_package import registry as _registry_module
 
 

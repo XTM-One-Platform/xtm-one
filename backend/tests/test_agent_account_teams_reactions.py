@@ -5,9 +5,10 @@ from __future__ import annotations
 from datetime import timedelta
 
 import pytest
-
 from app.services.agent_accounts import listening, reactions
-from app.services.agent_accounts.providers import InboundNotification, ProviderSession, UpdatedMessage
+from app.services.agent_accounts.providers import (InboundNotification,
+                                                   ProviderSession,
+                                                   UpdatedMessage)
 from app.services.agent_accounts.providers import microsoft_teams as teams
 from app.services.agent_accounts.rules import ChannelTarget, ListeningPlan
 from app.services.reaction_feedback import PlatformReaction
@@ -85,8 +86,11 @@ async def test_a_subscription_is_created_with_its_change_types(monkeypatch):
         monkeypatch, {("POST", f"{GRAPH}/subscriptions"): {"id": "sub-1", "expirationDateTime": "2026-10-09T09:00:00Z"}}
     )
     await provider.create_subscription(
-        _session(), "/users/x/chats/getAllMessages",
-        notification_url="https://p/x", lifecycle_url="https://p/x?lifecycle=1", client_state="s",
+        _session(),
+        "/users/x/chats/getAllMessages",
+        notification_url="https://p/x",
+        lifecycle_url="https://p/x?lifecycle=1",
+        client_state="s",
         change_type="created,updated",
     )
     assert fake.calls[0][3]["changeType"] == "created,updated"
@@ -101,9 +105,12 @@ def test_an_answer_is_pushed_only_where_a_subscription_hears_changes():
     assert provider.reactions_pushed(chat, [("/users/me/chats/getAllMessages", "created")]) is False
     assert provider.reactions_pushed(channel, [all_chats]) is False
     assert provider.reactions_pushed(channel, [("/teams/t1/channels/ch1/messages", "created,updated")]) is True
-    assert provider.reactions_pushed(
-        channel, [("/teams/t1/channels/ch1/messages?$filter=mentions/any(u: true)", "created")]
-    ) is False
+    assert (
+        provider.reactions_pushed(
+            channel, [("/teams/t1/channels/ch1/messages?$filter=mentions/any(u: true)", "created")]
+        )
+        is False
+    )
 
 
 async def test_the_reactions_are_read_back_from_the_chat_message_or_the_channel_reply(monkeypatch):
@@ -197,4 +204,3 @@ async def test_a_lifecycle_event_is_never_read_as_a_change(monkeypatch):
     )
     await listening.handle_notification("00000000-0000-0000-0000-000000000001", provider.key, entry)
     assert handed == [] and opened == [True]
-

@@ -8,7 +8,6 @@ lifecycle); the CTEM case page leaves observers out of who works the case.
 from __future__ import annotations
 
 import pytest
-
 from app.api.v1.schemas.assignment import CreateAssignmentRequest
 from app.services import platform_events as pe
 

@@ -13,15 +13,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-
 from app.integrations.providers.openaev import build_tools, simulations
 from app.integrations.providers.openaev._common import (
-    USER_SESSION_TECHNIQUES,
-    inject_technique_ids,
-    session_context_gap,
-    session_context_lines,
-    user_session_techniques,
-)
+    USER_SESSION_TECHNIQUES, inject_technique_ids, session_context_gap,
+    session_context_lines, user_session_techniques)
 from app.tools.base import CallableToolExecutor, ToolCall
 
 TOKEN = "https://demo.openaev.io||test-token"

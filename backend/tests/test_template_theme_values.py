@@ -25,14 +25,10 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
-from app.services.presentations import (
-    MAX_THEME_VALUE_CHARS,
-    THEME_CONFIG_KEYS,
-    THEME_FILE_ID_KEYS,
-    is_safe_theme_value,
-    sanitize_theme_config,
-)
+from app.services.presentations import (MAX_THEME_VALUE_CHARS,
+                                        THEME_CONFIG_KEYS, THEME_FILE_ID_KEYS,
+                                        is_safe_theme_value,
+                                        sanitize_theme_config)
 from app.services.reports import REPORT_THEME_CONFIG_KEYS
 
 FRONTEND_ROOT = Path(__file__).resolve().parents[2] / "frontend"
@@ -166,7 +162,8 @@ def test_the_frontend_mirror_calls_the_same_functions():
     """The template preview builds its palette on the client from the template as
     stored or as edited - data no backend read has filtered - so its mirror of
     the guard must allow exactly what the backend allows, no more."""
-    from app.services.presentations import MAX_THEME_VALUE_CHARS, SAFE_THEME_FUNCTIONS
+    from app.services.presentations import (MAX_THEME_VALUE_CHARS,
+                                            SAFE_THEME_FUNCTIONS)
 
     source = (FRONTEND_ROOT / "src" / "components" / "presentation" / "theme-value.ts").read_text(encoding="utf-8")
     match = re.search(r"export const SAFE_THEME_FUNCTIONS[^=]*=\s*new Set\(\[(.*?)\]\)", source, re.DOTALL)
@@ -202,7 +199,8 @@ def test_the_frontend_mirror_calls_the_same_functions():
 
 
 def test_the_authoring_validator_names_the_key_and_the_function():
-    from app.services.template_containers import validate_theme_config, validate_theme_variants
+    from app.services.template_containers import (validate_theme_config,
+                                                  validate_theme_variants)
 
     accepted, problems = validate_theme_config(
         {"accent": "#42caff", "background": 'image-set("//example.com/x.png" 1x)'}

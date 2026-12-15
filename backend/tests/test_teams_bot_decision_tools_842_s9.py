@@ -10,7 +10,6 @@ from __future__ import annotations
 from unittest.mock import AsyncMock, patch
 
 import pytest
-
 from app.integrations.providers import teams_bot
 from app.services import decision_card_delivery
 from app.tools.base import CallableToolExecutor

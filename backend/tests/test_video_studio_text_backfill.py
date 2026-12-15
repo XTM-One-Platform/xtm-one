@@ -14,11 +14,13 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
-
 from app.services.video_studio import text_backfill, text_drift, timeline
-from app.services.video_studio.quality import ContentFacts, ShotFacts, backfill_text_checks, content_findings
+from app.services.video_studio.quality import (ContentFacts, ShotFacts,
+                                               backfill_text_checks,
+                                               content_findings)
 from app.services.video_studio.render_checks import BLOCKING_SEVERITIES
-from app.services.video_studio.spec import authored_spec, parse_video_spec, validate_video_spec
+from app.services.video_studio.spec import (authored_spec, parse_video_spec,
+                                            validate_video_spec)
 
 pytestmark = pytest.mark.usefixtures("no_default_video_template")
 
@@ -29,6 +31,7 @@ def _no_reads_held():
     text_backfill._READS.clear()
     yield
     text_backfill._READS.clear()
+
 
 SHOT = "00000000-0000-0000-0000-00000000c001"
 TAKE = "00000000-0000-0000-0000-00000000f001"

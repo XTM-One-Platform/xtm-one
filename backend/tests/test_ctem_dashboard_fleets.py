@@ -10,11 +10,11 @@ from __future__ import annotations
 import uuid
 from types import SimpleNamespace
 
-import pytest
-from pydantic import ValidationError
-
 import app.api.v1.settings as settings_api
-from app.api.v1.schemas.settings import MAX_DASHBOARD_FLEETS, UserPreferencesRequest
+import pytest
+from app.api.v1.schemas.settings import (MAX_DASHBOARD_FLEETS,
+                                         UserPreferencesRequest)
+from pydantic import ValidationError
 
 MINE = str(uuid.uuid4())
 BUILTIN = str(uuid.uuid4())

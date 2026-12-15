@@ -13,18 +13,16 @@ import uuid
 from collections import Counter
 
 import pytest
-
 from app.llm.base import ChatMessage, ChatResponse
 from app.services import tool_tracking
 from app.services.builtin_tools import serialize_messages
 from app.tools import agent_loop as al
-from app.tools.base import CallableToolExecutor, CompositeToolExecutor, ToolCall, ToolDefinition
+from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                            ToolCall, ToolDefinition)
 from app.tools.run_budget import RunBudget
-from tests.test_agent_loop_run_budget import (
-    _PADDING,
-    _quiet_langfuse,  # noqa: F401 - pytest fixture
-    _ScriptedLLM,
-)
+from tests.test_agent_loop_run_budget import \
+    _quiet_langfuse  # noqa: F401 - pytest fixture
+from tests.test_agent_loop_run_budget import _PADDING, _ScriptedLLM
 
 _CRM = str(uuid.uuid4())
 

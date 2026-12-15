@@ -12,7 +12,6 @@ from unittest.mock import patch
 from urllib.parse import quote
 
 import pytest
-
 from app.services.inventory import outbound_opencrq as crq
 
 # More than the ~3,500 assets of the sync that met the 414.

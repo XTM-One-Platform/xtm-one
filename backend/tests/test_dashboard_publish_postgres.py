@@ -23,12 +23,9 @@ import zipfile
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import app.models  # noqa: F401 - registers every table on Base.metadata
 import httpx
 import pytest
-from fastapi import Depends, FastAPI
-from sqlalchemy.ext.asyncio import AsyncSession
-
-import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.api import deps
 from app.api.v1 import custom_dashboards
 from app.core.database import get_db
@@ -39,6 +36,8 @@ from app.models.user import User
 from app.services import dashboard_publish
 from app.services.custom_dashboard_spec import validate_spec
 from app.services.dashboard_live import _http
+from fastapi import Depends, FastAPI
+from sqlalchemy.ext.asyncio import AsyncSession
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 # Every dashboard route is behind DASHBOARD_STUDIO: on for the module.
@@ -116,8 +115,20 @@ async def _world():
                     "subtitle": "Weekly",
                     "widgets": [
                         {"kind": "text", "id": "note", "body": "Read me"},
-                        {"kind": "platform", "id": "reports", "source": "opencti", "integration_id": str(cti.id), "native": _CTI_NATIVE},
-                        {"kind": "platform", "id": "injects", "source": "openaev", "integration_id": str(aev.id), "native": _AEV_NATIVE},
+                        {
+                            "kind": "platform",
+                            "id": "reports",
+                            "source": "opencti",
+                            "integration_id": str(cti.id),
+                            "native": _CTI_NATIVE,
+                        },
+                        {
+                            "kind": "platform",
+                            "id": "injects",
+                            "source": "openaev",
+                            "integration_id": str(aev.id),
+                            "native": _AEV_NATIVE,
+                        },
                         {"kind": "score", "id": "score", "label": "Exposure", "value": 58},
                     ],
                 }
@@ -143,7 +154,10 @@ async def test_each_export_holds_what_its_platform_draws(dashboard_studio_enable
         pack = await client.get(url, params={"format": "xtm"})
         unknown = await client.get(url, params={"format": "opencrq"})
     assert cti.status_code == 200
-    assert (cti.headers["x-left-out"], cti.headers["content-disposition"]) == ("2", 'attachment; filename="Threat board.json"')
+    assert (cti.headers["x-left-out"], cti.headers["content-disposition"]) == (
+        "2",
+        'attachment; filename="Threat board.json"',
+    )
     manifest = json.loads(base64.b64decode(cti.json()["configuration"]["manifest"]))
     assert sorted(w["type"] for w in manifest["widgets"].values()) == ["number", "text"]
     assert aev.headers["x-left-out"] == "3"
@@ -155,7 +169,9 @@ async def test_each_export_holds_what_its_platform_draws(dashboard_studio_enable
     assert platform[0] == []
 
 
-async def test_publishing_to_opencti_uploads_the_export_with_the_callers_access(dashboard_studio_enabled, platform) -> None:
+async def test_publishing_to_opencti_uploads_the_export_with_the_callers_access(
+    dashboard_studio_enabled, platform
+) -> None:
     seen, answers = platform
     answers["cti.example"] = httpx.Response(200, json={"data": {"workspaceConfigurationImport": "ws-42"}})
     async with _world() as (scratch, ids), _client(scratch.sessions, ids["owner"]) as client:
@@ -186,7 +202,9 @@ async def test_publishing_to_openaev_goes_to_the_integrations_tenant(dashboard_s
             json={"target": "openaev", "integration_id": str(ids["aev"])},
         )
     assert published.status_code == 200, published.text
-    assert published.json()["publication"]["remote_url"] == "https://aev.example/admin/workspaces/custom_dashboards/cd-7"
+    assert (
+        published.json()["publication"]["remote_url"] == "https://aev.example/admin/workspaces/custom_dashboards/cd-7"
+    )
     assert seen[0].url.path == "/api/tenants/t-1/custom-dashboards/import"
 
 
@@ -197,14 +215,35 @@ async def _custom_view_board(scratch, ids, *, with_input: bool = True) -> uuid.U
     native = {
         "type": "number",
         "perspective": "entities",
-        "dataSelection": [{"filters": {"mode": "and", "filters": [{"key": ["objects"], "values": ["$entity$"], "operator": "eq", "mode": "or"}], "filterGroups": []}}],
+        "dataSelection": [
+            {
+                "filters": {
+                    "mode": "and",
+                    "filters": [{"key": ["objects"], "values": ["$entity$"], "operator": "eq", "mode": "or"}],
+                    "filterGroups": [],
+                }
+            }
+        ],
     }
     spec = validate_spec(
         {
             "title": "Country view",
             "widgets": [
-                {"kind": "platform", "id": "about", "source": "opencti", "integration_id": str(ids["cti"]), "native": native, "range": "3m"},
-                {"kind": "platform", "id": "all", "source": "opencti", "integration_id": str(ids["cti"]), "native": _CTI_NATIVE},
+                {
+                    "kind": "platform",
+                    "id": "about",
+                    "source": "opencti",
+                    "integration_id": str(ids["cti"]),
+                    "native": native,
+                    "range": "3m",
+                },
+                {
+                    "kind": "platform",
+                    "id": "all",
+                    "source": "opencti",
+                    "integration_id": str(ids["cti"]),
+                    "native": _CTI_NATIVE,
+                },
             ],
         }
     )
@@ -215,24 +254,33 @@ async def _custom_view_board(scratch, ids, *, with_input: bool = True) -> uuid.U
             "options": {"source": "opencti", "integration_id": str(ids["cti"]), "entityTypes": ["Country"]},
         }  # fmt: skip
     async with scratch.sessions() as db:
-        board = CustomDashboard(user_id=ids["owner"], title="Country view", widget_count=2, revision=1, spec=validate_definition(definition))
+        board = CustomDashboard(
+            user_id=ids["owner"], title="Country view", widget_count=2, revision=1, spec=validate_definition(definition)
+        )
         db.add(board)
         await db.commit()
         return board.id
 
 
-async def test_a_dashboard_reading_an_entity_input_goes_to_opencti_as_a_custom_view(dashboard_studio_enabled, platform) -> None:
+async def test_a_dashboard_reading_an_entity_input_goes_to_opencti_as_a_custom_view(
+    dashboard_studio_enabled, platform
+) -> None:
     seen, answers = platform
     answers["cti.example"] = httpx.Response(200, json={"data": {"customViewConfigurationImport": {"id": "cv-9"}}})
     async with _world() as (scratch, ids):
         board = await _custom_view_board(scratch, ids)
         bare = await _custom_view_board(scratch, ids, with_input=False)
         async with _client(scratch.sessions, ids["owner"]) as client:
-            exported = await client.get(f"/api/v1/custom-dashboards/{board}/export", params={"format": "opencti-custom-view"})
+            exported = await client.get(
+                f"/api/v1/custom-dashboards/{board}/export", params={"format": "opencti-custom-view"}
+            )
             as_dashboard = await client.get(f"/api/v1/custom-dashboards/{board}/export", params={"format": "opencti"})
-            no_input = await client.get(f"/api/v1/custom-dashboards/{bare}/export", params={"format": "opencti-custom-view"})
+            no_input = await client.get(
+                f"/api/v1/custom-dashboards/{bare}/export", params={"format": "opencti-custom-view"}
+            )
             published = await client.post(
-                f"/api/v1/custom-dashboards/{board}/publish", json={"target": "opencti-custom-view", "integration_id": str(ids["cti"])}
+                f"/api/v1/custom-dashboards/{board}/publish",
+                json={"target": "opencti-custom-view", "integration_id": str(ids["cti"])},
             )
     assert exported.status_code == 200, exported.text
     document = exported.json()
@@ -251,21 +299,42 @@ async def test_a_dashboard_reading_an_entity_input_goes_to_opencti_as_a_custom_v
     assert f"$var:{variable['id']}" in json.dumps(dashboard_manifest["widgets"])
     assert no_input.status_code == 422 and "no OpenCTI entity input" in no_input.json()["detail"]
     assert published.status_code == 200, published.text
-    assert published.json()["publication"]["remote_url"] == "https://cti.example/dashboard/settings/customization/entity_types/Country/custom-views/cv-9"
+    assert (
+        published.json()["publication"]["remote_url"]
+        == "https://cti.example/dashboard/settings/customization/entity_types/Country/custom-views/cv-9"
+    )
     raw = seen[0].content.decode("utf-8", "replace")
     assert "customViewConfigurationImport" in raw and '"targetEntityType": "Country"' in raw
 
 
-async def test_a_saved_filter_leaves_written_in_place_read_with_the_callers_access(dashboard_studio_enabled, platform) -> None:
+async def test_a_saved_filter_leaves_written_in_place_read_with_the_callers_access(
+    dashboard_studio_enabled, platform
+) -> None:
     from app.services.dashboard_widget_packs import pack_from_dashboard
 
     seen, answers = platform
-    saved = {"mode": "and", "filters": [{"key": ["entity_type"], "values": ["Report"], "operator": "eq", "mode": "or"}], "filterGroups": []}
+    saved = {
+        "mode": "and",
+        "filters": [{"key": ["entity_type"], "values": ["Report"], "operator": "eq", "mode": "or"}],
+        "filterGroups": [],
+    }
     answers["cti.example"] = httpx.Response(200, json={"data": {"savedFilter": {"filters": json.dumps(saved)}}})
     native = {"type": "number", "perspective": "entities", "dataSelection": [{"filters_id": "sf-1"}]}
     async with _world() as (scratch, ids):
         spec = validate_spec(
-            {"title": "Saved", "widgets": [{"kind": "platform", "id": "saved", "title": "Reports", "source": "opencti", "integration_id": str(ids["cti"]), "native": native}]}
+            {
+                "title": "Saved",
+                "widgets": [
+                    {
+                        "kind": "platform",
+                        "id": "saved",
+                        "title": "Reports",
+                        "source": "opencti",
+                        "integration_id": str(ids["cti"]),
+                        "native": native,
+                    }
+                ],
+            }
         )
         async with scratch.sessions() as db:
             board = CustomDashboard(
@@ -280,7 +349,9 @@ async def test_a_saved_filter_leaves_written_in_place_read_with_the_callers_acce
             # The reader cannot use the owner's integration: the filter keeps its id, and the file says so.
             read = await client.get(f"/api/v1/custom-dashboards/{board.id}/export", params={"format": "xtm"})
         async with scratch.sessions() as db:
-            pack = await pack_from_dashboard(db, user_id=ids["owner"], dashboard=await db.get(CustomDashboard, board.id), name="Saved")
+            pack = await pack_from_dashboard(
+                db, user_id=ids["owner"], dashboard=await db.get(CustomDashboard, board.id), name="Saved"
+            )
             packed = pack.widgets[0]["native"]["dataSelection"][0]
     manifest = json.loads(base64.b64decode(owned.json()["configuration"]["manifest"]))
     [selection] = next(iter(manifest["widgets"].values()))["dataSelection"]
@@ -297,7 +368,19 @@ async def test_a_saved_filter_leaves_written_in_place_read_with_the_callers_acce
 async def _saved_board(scratch, ids) -> uuid.UUID:
     native = {"type": "number", "perspective": "entities", "dataSelection": [{"filters_id": "sf-1"}]}
     spec = validate_spec(
-        {"title": "Saved", "widgets": [{"kind": "platform", "id": "saved", "title": "Reports", "source": "opencti", "integration_id": str(ids["cti"]), "native": native}]}
+        {
+            "title": "Saved",
+            "widgets": [
+                {
+                    "kind": "platform",
+                    "id": "saved",
+                    "title": "Reports",
+                    "source": "opencti",
+                    "integration_id": str(ids["cti"]),
+                    "native": native,
+                }
+            ],
+        }
     )
     async with scratch.sessions() as db:
         board = CustomDashboard(user_id=ids["owner"], title="Saved", widget_count=1, revision=1, spec=spec)
@@ -306,7 +389,9 @@ async def _saved_board(scratch, ids) -> uuid.UUID:
         return board.id
 
 
-async def test_past_the_read_budget_a_saved_filter_keeps_its_id_and_nothing_is_read(dashboard_studio_enabled, platform, monkeypatch) -> None:
+async def test_past_the_read_budget_a_saved_filter_keeps_its_id_and_nothing_is_read(
+    dashboard_studio_enabled, platform, monkeypatch
+) -> None:
     seen, _answers = platform
 
     async def _spent(_user_id):
@@ -331,21 +416,36 @@ async def test_a_publication_past_its_budget_reads_nothing(dashboard_studio_enab
     async with _world() as (scratch, ids):
         board = await _saved_board(scratch, ids)
         async with _client(scratch.sessions, ids["owner"]) as client:
-            refused = await client.post(f"/api/v1/custom-dashboards/{board}/publish", json={"target": "opencti", "integration_id": str(ids["cti"])})
+            refused = await client.post(
+                f"/api/v1/custom-dashboards/{board}/publish",
+                json={"target": "opencti", "integration_id": str(ids["cti"])},
+            )
     # Not even the saved filter is read: the budget comes first.
-    assert (refused.status_code, refused.json()["detail"], seen) == (422, "Too many publications in a minute: try again shortly.", [])
+    assert (refused.status_code, refused.json()["detail"], seen) == (
+        422,
+        "Too many publications in a minute: try again shortly.",
+        [],
+    )
 
 
 @pytest.mark.parametrize(
     ("answer", "detail"),
     [
         (httpx.Response(403, json={}), "OpenCTI refused: your account may not create dashboards there."),
-        (httpx.Response(200, json={"errors": [{"message": "secret detail"}], "data": None}), "OpenCTI could not import the dashboard."),
-        (httpx.Response(200, json={"data": {"workspaceConfigurationImport": "<script>"}}), "OpenCTI did not say which dashboard it created."),
+        (
+            httpx.Response(200, json={"errors": [{"message": "secret detail"}], "data": None}),
+            "OpenCTI could not import the dashboard.",
+        ),
+        (
+            httpx.Response(200, json={"data": {"workspaceConfigurationImport": "<script>"}}),
+            "OpenCTI did not say which dashboard it created.",
+        ),
     ],
     ids=["forbidden", "graphql-error", "bad-id"],
 )
-async def test_a_refusal_is_a_fixed_sentence_and_records_nothing(dashboard_studio_enabled, platform, answer, detail) -> None:
+async def test_a_refusal_is_a_fixed_sentence_and_records_nothing(
+    dashboard_studio_enabled, platform, answer, detail
+) -> None:
     _seen, answers = platform
     answers["cti.example"] = answer
     async with _world() as (scratch, ids), _client(scratch.sessions, ids["owner"]) as client:
@@ -359,7 +459,9 @@ async def test_a_refusal_is_a_fixed_sentence_and_records_nothing(dashboard_studi
     assert listed.json() == []
 
 
-async def test_a_reader_publishes_with_their_own_integration_never_the_owners(dashboard_studio_enabled, platform) -> None:
+async def test_a_reader_publishes_with_their_own_integration_never_the_owners(
+    dashboard_studio_enabled, platform
+) -> None:
     seen, answers = platform
     answers["readercti.example"] = httpx.Response(200, json={"data": {"workspaceConfigurationImport": "ws-9"}})
     async with _world() as (scratch, ids), _client(scratch.sessions, ids["reader"]) as client:
@@ -412,7 +514,11 @@ class _FakeHub:
     async def __call__(self, base_url, query, variables, action, *, api_token=None, upload=None):
         self.calls.append((re.search(r"(?:query|mutation)\s+(\w+)", query)[1], variables, api_token, upload))
         capabilities = ["UPLOAD"] if self.upload else []
-        library = {"id": _LIBRARY, "capabilities": capabilities, "service_definition": {"identifier": "opencti_custom_dashboards"}}
+        library = {
+            "id": _LIBRARY,
+            "capabilities": capabilities,
+            "service_definition": {"identifier": "opencti_custom_dashboards"},
+        }
         if "XtmOneHubLibraries" in query:
             return {"serviceInstances": {"edges": [{"node": library}]}}, None
         if "XtmOneHubLibrary(" in query:
@@ -454,7 +560,9 @@ async def _add_hub(scratch, owner: uuid.UUID) -> uuid.UUID:
         return row.id
 
 
-async def test_sharing_on_the_hub_publishes_the_opencti_export_as_an_inactive_resource(dashboard_studio_enabled, hub) -> None:
+async def test_sharing_on_the_hub_publishes_the_opencti_export_as_an_inactive_resource(
+    dashboard_studio_enabled, hub
+) -> None:
     async with _world() as (scratch, ids):
         hub_id = await _add_hub(scratch, ids["owner"])
         async with _client(scratch.sessions, ids["owner"]) as client:

@@ -93,17 +93,11 @@ def extract_bundle_objects(bundle: object) -> list[StixObject]:
             raise BundleStructureError("STIX object must be a JSON object", [location])
         object_type = obj.get("type")
         if not isinstance(object_type, str):
-            raise BundleStructureError(
-                "STIX object must have a string 'type'", [f"{location}/type"]
-            )
+            raise BundleStructureError("STIX object must have a string 'type'", [f"{location}/type"])
         object_id = obj.get("id")
         if not isinstance(object_id, str):
-            raise BundleStructureError(
-                "STIX object must have a string 'id'", [f"{location}/id"]
-            )
-        result.append(
-            StixObject(index=index, type=object_type, id=object_id, data=obj)
-        )
+            raise BundleStructureError("STIX object must have a string 'id'", [f"{location}/id"])
+        result.append(StixObject(index=index, type=object_type, id=object_id, data=obj))
     return result
 
 

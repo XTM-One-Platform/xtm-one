@@ -378,7 +378,8 @@ def _opencti_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any]
             # 4.0.249.14 has CVE-...``, 1,900 of them for one CVE): one signal per (CVE, product family),
             # the versions merged into its evidence and counted, never one signal per relationship.
             from app.services.ctem_primary_assets import software_family
-            from app.services.ctem_signals import SOFTWARE_VERSIONS_EVIDENCE, default_dedupe_key
+            from app.services.ctem_signals import (SOFTWARE_VERSIONS_EVIDENCE,
+                                                   default_dedupe_key)
 
             family = software_family(source)
             # #3188: a delivery naming no CVE id (no target_value, a message without it) is keyed on the
@@ -495,11 +496,9 @@ def _fold_versions(evidence: dict[str, Any], payload: Mapping[str, Any]) -> None
     folded = payload.get(FOLDED_VERSIONS_KEY)
     if not isinstance(folded, Mapping):
         return
-    from app.services.ctem_signals import (
-        SOFTWARE_VERSIONS_EVIDENCE,
-        SOFTWARE_VERSIONS_KEPT,
-        SOFTWARE_VERSIONS_TOTAL_EVIDENCE,
-    )
+    from app.services.ctem_signals import (SOFTWARE_VERSIONS_EVIDENCE,
+                                           SOFTWARE_VERSIONS_KEPT,
+                                           SOFTWARE_VERSIONS_TOTAL_EVIDENCE)
 
     own = [v for v in evidence.get(SOFTWARE_VERSIONS_EVIDENCE) or [] if isinstance(v, str) and v]
     kept = list(own)
@@ -1308,7 +1307,8 @@ def _dependabot_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, A
     resolves the signal to the repository asset. The package, the vulnerable range and the
     first patched version come from the alert; nothing is written back to GitHub.
     """
-    from app.services.inventory.connectors.code import GITHUB_HOST, repository_key
+    from app.services.inventory.connectors.code import (GITHUB_HOST,
+                                                        repository_key)
 
     alert, repository = _dependabot_parts(payload)
     external_id = dependabot_alert_id(payload)
@@ -1399,7 +1399,8 @@ def _repository_advisory_signal(payload: Mapping[str, Any]) -> dict[str, Any] | 
     (full name, id, identity key) as for a Dependabot alert. Only an advisory in state
     ``published`` counts: a private report or a draft records nothing.
     """
-    from app.services.inventory.connectors.code import GITHUB_HOST, repository_key
+    from app.services.inventory.connectors.code import (GITHUB_HOST,
+                                                        repository_key)
 
     advisory, repository = _dict(payload.get("repository_advisory")), _dict(payload.get("repository"))
     if _text(advisory.get("state")).lower() != "published":
@@ -1449,7 +1450,8 @@ def scanning_alert_id(payload: Mapping[str, Any]) -> str:
 
 
 def _repository_assets(repository: Mapping[str, Any]) -> list[str]:
-    from app.services.inventory.connectors.code import GITHUB_HOST, repository_key
+    from app.services.inventory.connectors.code import (GITHUB_HOST,
+                                                        repository_key)
 
     full_name, repo_id = _text(repository.get("full_name")), repository.get("id")
     assets = [full_name]
@@ -1462,7 +1464,8 @@ def repository_scope(repository: Mapping[str, Any]) -> dict[str, bool]:
     """#4205: whether the delivery's repository is a fork or archived, the flags the GitHub asset sync
     leaves out by default (``keep_repository``), so the scope gate tells a repository the sync never
     imports from one it has not imported yet. Only a true flag is written."""
-    from app.services.ctem_scope_gate import REPOSITORY_ARCHIVED, REPOSITORY_FORK
+    from app.services.ctem_scope_gate import (REPOSITORY_ARCHIVED,
+                                              REPOSITORY_FORK)
 
     flags = {REPOSITORY_FORK: repository.get("fork") is True, REPOSITORY_ARCHIVED: repository.get("archived") is True}
     return {key: True for key, value in flags.items() if value}
@@ -1584,7 +1587,8 @@ def _wiz_is_exposure(body: Mapping[str, Any]) -> bool:
 
 
 def _wiz_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any] | None:
-    from app.integrations.providers.wiz_webhooks import trigger_type, wiz_object
+    from app.integrations.providers.wiz_webhooks import (trigger_type,
+                                                         wiz_object)
 
     part, body = wiz_object(payload)
     if not part or part == "resource":
@@ -1654,7 +1658,8 @@ def delivery_is_xtm_one_authored(provider: str, payload: Mapping[str, Any]) -> b
     normalized event (``_openaev_event``, the finding or asset facts stamped on it). Other
     providers are not destinations of XTM One: never skipped.
     """
-    from app.services.xtm_one_authorship import OPENAEV, OPENCTI, is_xtm_one_authored
+    from app.services.xtm_one_authorship import (OPENAEV, OPENCTI,
+                                                 is_xtm_one_authored)
 
     if provider == OPENCTI:
         return is_xtm_one_authored(payload.get("data"), OPENCTI)
@@ -1827,15 +1832,9 @@ async def note_event(
 
     open_session = session_factory or async_session
     from app.services.ctem_signal_sources import (
-        cached_exclusions,
-        cached_integration_exclusions,
-        excluded_integrations,
-        excluded_sources,
-        integration_excluded,
-        is_excluded,
-        remember_exclusions,
-        remember_integration_exclusions,
-    )
+        cached_exclusions, cached_integration_exclusions,
+        excluded_integrations, excluded_sources, integration_excluded,
+        is_excluded, remember_exclusions, remember_integration_exclusions)
 
     # A delivery of the provisioned PIR playbook is the playbook source, any other the listener (#1445).
     kind = "pir_playbook" if payload.get("xtm_source") == "pir_playbook" else "listener"
@@ -1981,7 +1980,8 @@ async def note_tracked_organizations(
     if kind not in ("report", "incident"):
         return 0
     from app.core.database import async_session
-    from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals
+    from app.services import (ctem_case_loop, ctem_scope_gate_store,
+                              ctem_signals)
     from app.services.ctem_loop_stream import publish_signal_update
     from app.services.organizations import get_organization, primary_for_signal
 
@@ -1992,7 +1992,8 @@ async def note_tracked_organizations(
             primary = await primary_for_signal(db, "an OpenCTI tracked-organization delivery")
             if primary is None:
                 return 0
-            from app.services.ctem_signal_sources import excluded_sources, is_excluded
+            from app.services.ctem_signal_sources import (excluded_sources,
+                                                          is_excluded)
 
             # Path 11 excluded for the OpenCTI listener by an administrator (#1445): nothing is recorded.
             if is_excluded(await excluded_sources(db, primary.id), "third_party_event", "opencti", "listener"):
@@ -2056,11 +2057,10 @@ async def rename_dependabot_signals(db: Any, organization_id: Any, *, dry_run: b
     already named so is left alone, and a second run renames nothing. *dry_run* writes nothing
     and answers what it would rename. The caller commits. Answers the counts and a sample.
     """
-    from sqlalchemy import cast, func, select, update
-    from sqlalchemy.dialects.postgresql import JSON, JSONB
-
     from app.core.json_sql import when_json_parseable
     from app.models.ctem_signal import CtemSignal
+    from sqlalchemy import cast, func, select, update
+    from sqlalchemy.dialects.postgresql import JSON, JSONB
 
     event = CtemSignal.evidence["event"].astext
     # The flag is merged into the stored evidence in SQL, never written from this page's

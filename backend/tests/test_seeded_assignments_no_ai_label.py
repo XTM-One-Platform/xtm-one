@@ -14,7 +14,6 @@ import ast
 import pathlib
 
 import pytest
-
 from app.agents.builtin_agents import BUILTIN_ASSIGNMENTS
 from app.agents.templates import BUILTIN_TEMPLATES
 

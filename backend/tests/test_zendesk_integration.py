@@ -13,17 +13,15 @@ import json
 
 import httpx
 import pytest
-
 from app.api.v1.integration_catalog import PROVIDER_CATALOG, build_dummy_token
 from app.integrations.providers import zendesk
-from app.integrations.providers.zendesk import (
-    build_tools,
-    build_zendesk_headers,
-    parse_zendesk_token,
-    zendesk_subdomain,
-)
+from app.integrations.providers.zendesk import (build_tools,
+                                                build_zendesk_headers,
+                                                parse_zendesk_token,
+                                                zendesk_subdomain)
 from app.services.integration_read_only import integration_tool_access
-from app.services.integration_tools import PROVIDER_TOOLS, _SafeIntegrationExecutor
+from app.services.integration_tools import (PROVIDER_TOOLS,
+                                            _SafeIntegrationExecutor)
 
 _TOKEN = "acme||agent@example.com||zdTok"
 _API = "https://acme.zendesk.com/api/v2"
@@ -161,8 +159,11 @@ async def test_create_ticket_body(monkeypatch):
     seen = _mock(monkeypatch, _json({"ticket": _TICKET}, status=201))
     handlers, _ = _build()
     out = await handlers["create_zendesk_ticket"](
-        subject="Patch exposed Exchange", description="CVE-2024-21410 on mail.example.com",
-        priority="urgent", tags=["exposure", "cve 2024"], external_id="finding-9",
+        subject="Patch exposed Exchange",
+        description="CVE-2024-21410 on mail.example.com",
+        priority="urgent",
+        tags=["exposure", "cve 2024"],
+        external_id="finding-9",
     )
     assert seen[0].method == "POST"
     assert str(seen[0].url) == f"{_API}/tickets.json"

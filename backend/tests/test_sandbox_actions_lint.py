@@ -10,7 +10,6 @@ import sys
 from pathlib import Path
 
 import pytest
-
 from app.services.sandbox_workspace import actions_lint, checks, detect
 
 ACTION = """name: ci image handoff

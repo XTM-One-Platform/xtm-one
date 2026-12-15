@@ -9,7 +9,6 @@ module-level ``_request`` helper.
 from __future__ import annotations
 
 import pytest
-
 from app.integrations.providers import gemini
 from app.integrations.providers.gemini import build_tools
 from app.tools.base import CallableToolExecutor
@@ -27,9 +26,7 @@ def _patch(monkeypatch, *, data: dict | None = None, err: str | None = None) -> 
     captured: dict = {}
 
     async def _fake(api_key, method, path, action, *, json=None, params=None, client=None):
-        captured.update(
-            api_key=api_key, method=method, path=path, action=action, json=json
-        )
+        captured.update(api_key=api_key, method=method, path=path, action=action, json=json)
         return data, err
 
     monkeypatch.setattr(gemini, "_request", _fake)
@@ -45,9 +42,7 @@ def _no_call(monkeypatch) -> None:
 
 def _gen(text: str) -> dict:
     return {
-        "candidates": [
-            {"content": {"parts": [{"text": text}]}, "finishReason": "STOP"}
-        ],
+        "candidates": [{"content": {"parts": [{"text": text}]}, "finishReason": "STOP"}],
         "usageMetadata": {"promptTokenCount": 5, "candidatesTokenCount": 7},
     }
 
@@ -55,9 +50,7 @@ def _gen(text: str) -> dict:
 @pytest.mark.asyncio
 async def test_query_builds_payload_and_formats(monkeypatch):
     captured = _patch(monkeypatch, data=_gen("Hello from Gemini"))
-    out = await _handlers()["query_gemini"](
-        prompt="Hi", system_prompt="be brief", temperature=0.4, max_tokens=200
-    )
+    out = await _handlers()["query_gemini"](prompt="Hi", system_prompt="be brief", temperature=0.4, max_tokens=200)
     assert "Hello from Gemini" in out
     assert "model=gemini-2.5-flash" in out
     assert captured["path"] == "/models/gemini-2.5-flash:generateContent"
@@ -81,9 +74,7 @@ async def test_query_sanitizes_crafted_model_into_single_path_segment(monkeypatc
     # leading [A-Za-z0-9._-] run (here ':' and '/') must be stripped to keep the
     # call pinned to the intended :generateContent endpoint.
     captured = _patch(monkeypatch, data=_gen("ok"))
-    await _handlers()["query_gemini"](
-        prompt="Hi", model="gemini-2.5-flash:batchGenerateContent/../evil"
-    )
+    await _handlers()["query_gemini"](prompt="Hi", model="gemini-2.5-flash:batchGenerateContent/../evil")
     assert captured["path"] == "/models/gemini-2.5-flash:generateContent"
 
 
@@ -180,9 +171,7 @@ async def test_compare_requires_models(monkeypatch):
     _no_call(monkeypatch)
     # 'models' omitted entirely: defaults to None and coerces to [], so the
     # handler returns the friendly error instead of raising a TypeError.
-    assert "at least one model" in (
-        await _handlers()["compare_gemini_models"](prompt="hi")
-    ).lower()
+    assert "at least one model" in (await _handlers()["compare_gemini_models"](prompt="hi")).lower()
     # An explicit empty list is rejected the same way.
     out = await _handlers()["compare_gemini_models"](prompt="hi", models=[])
     assert "at least one model" in out.lower()
@@ -196,9 +185,7 @@ async def test_grounded_sets_tool_and_extracts_sources(monkeypatch):
                 "content": {"parts": [{"text": "Acme is big."}]},
                 "groundingMetadata": {
                     "webSearchQueries": ["Acme news"],
-                    "groundingChunks": [
-                        {"web": {"uri": "https://x.com", "title": "X"}}
-                    ],
+                    "groundingChunks": [{"web": {"uri": "https://x.com", "title": "X"}}],
                 },
             }
         ]

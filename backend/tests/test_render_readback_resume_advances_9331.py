@@ -17,9 +17,9 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-
 from app.services.video_studio import encoder, insert_checks
-from tests.test_render_presence_resume_8958 import _run, _setup, _verdict, decoder  # noqa: F401  (the fixture)
+from tests.test_render_presence_resume_8958 import (  # noqa: F401  (the fixture)
+    _run, _setup, _verdict, decoder)
 
 
 def _video_source(monkeypatch, opened: list[float], frames: int = 400):

@@ -25,52 +25,33 @@ from urllib.parse import quote as _url_encode
 from urllib.parse import urlparse
 
 import httpx
-
 from app.core.egress import egress_client
 from app.core.utils import format_exception_message
 from app.integrations.base import BaseIntegration, OAuthDefaults
-from app.integrations.file_content import (
-    DOCUMENT_EXTENSIONS,
-    DOCUMENT_MIME_EXTENSIONS,
-    MAX_DOCUMENT_BYTES,
-    MAX_TEXT_CHARS,
-    cut_inline,
-    file_id_list,
-    keep_file,
-    kept_file_line,
-    kilobytes,
-    readable_text,
-    rest_of_file_hint,
-)
-from app.integrations.file_delivery import untrusted_file_facts, uploaded_file_answer
-from app.integrations.http import AutoRefreshClient, format_entity_list, safe_request
-from app.integrations.providers.google_docs import (
-    DOCS_SCOPE,
-    GOOGLE_DOC_MIME,
-    GoogleDocTools,
-    bool_arg,
-    export_note,
-    parse_file_id,
-)
-from app.integrations.providers.google_sheets import SHEETS_SCOPE, GoogleSheetTools
+from app.integrations.file_content import (DOCUMENT_EXTENSIONS,
+                                           DOCUMENT_MIME_EXTENSIONS,
+                                           MAX_DOCUMENT_BYTES, MAX_TEXT_CHARS,
+                                           cut_inline, file_id_list, keep_file,
+                                           kept_file_line, kilobytes,
+                                           readable_text, rest_of_file_hint)
+from app.integrations.file_delivery import (untrusted_file_facts,
+                                            uploaded_file_answer)
+from app.integrations.http import (AutoRefreshClient, format_entity_list,
+                                   safe_request)
+from app.integrations.providers.google_docs import (DOCS_SCOPE,
+                                                    GOOGLE_DOC_MIME,
+                                                    GoogleDocTools, bool_arg,
+                                                    export_note, parse_file_id)
+from app.integrations.providers.google_sheets import (SHEETS_SCOPE,
+                                                      GoogleSheetTools)
 from app.services.branding import get_cached_branding
 from app.services.email_html import markdown_to_email_html
-from app.services.email_signatures import (
-    MailSigner,
-    append_to_body,
-    register_email_sender,
-    signed_text,
-    text_to_html,
-)
-from app.tools.base import (
-    CallableToolExecutor,
-    FileContext,
-    SendGuard,
-    ToolDefinition,
-    ToolResult,
-    WriteCoalescing,
-    WriteReadBack,
-)
+from app.services.email_signatures import (MailSigner, append_to_body,
+                                           register_email_sender, signed_text,
+                                           text_to_html)
+from app.tools.base import (CallableToolExecutor, FileContext, SendGuard,
+                            ToolDefinition, ToolResult, WriteCoalescing,
+                            WriteReadBack)
 
 # Gmail tools send email: each integration has an Email signature setting.
 register_email_sender("google")
@@ -178,8 +159,7 @@ _ALL_DAY_PROPERTY = {
     ),
 }
 _DATES_MESSAGE = (
-    "an all-day event takes start_time and end_time as dates, YYYY-MM-DD "
-    "(end_time is its last day, included)"
+    "an all-day event takes start_time and end_time as dates, YYYY-MM-DD (end_time is its last day, included)"
 )
 
 
@@ -549,9 +529,7 @@ class GoogleIntegration(BaseIntegration):
 # ---------------------------------------------------------------------------
 
 
-def build_tools(
-    token: str, executor: CallableToolExecutor, *, refresh_fn=None, **_kwargs
-) -> list[ToolDefinition]:
+def build_tools(token: str, executor: CallableToolExecutor, *, refresh_fn=None, **_kwargs) -> list[ToolDefinition]:
     # ``**_kwargs`` absorbs request-scoped extras the dispatcher forwards to
     # every provider (e.g. ``scope_headers``); without it, any chat session that
     # populates scope_headers raised TypeError and all Gmail/Calendar tools were
@@ -609,8 +587,7 @@ def build_tools(
             return [], None
         if file_context is None:
             return [], (
-                "Error: no file context available — files can only be "
-                "forwarded from a conversation or assignment run."
+                "Error: no file context available — files can only be forwarded from a conversation or assignment run."
             )
         files: list[tuple[bytes, str, str]] = []
         total = 0
@@ -749,9 +726,7 @@ def build_tools(
             metadata["parents"] = [parent_id]
         if app_properties:
             metadata["appProperties"] = app_properties
-        upload = (
-            _resumable_upload if len(data) > _DRIVE_MULTIPART_MAX_BYTES else _multipart_upload
-        )
+        upload = _resumable_upload if len(data) > _DRIVE_MULTIPART_MAX_BYTES else _multipart_upload
         upload_type = "resumable" if upload is _resumable_upload else "multipart"
         resp, err = await upload(
             client,
@@ -907,8 +882,7 @@ def build_tools(
             )
             attachments.append(
                 {
-                    "fileUrl": item.get("webViewLink")
-                    or f"https://drive.google.com/open?id={item.get('id', '')}",
+                    "fileUrl": item.get("webViewLink") or f"https://drive.google.com/open?id={item.get('id', '')}",
                     "fileId": item.get("id", ""),
                     "title": item.get("name") or name,
                     "mimeType": item.get("mimeType") or _safe_mime(mime),
@@ -937,10 +911,7 @@ def build_tools(
     def _refusal_line(refused: dict[str, tuple[str, list[str]]]) -> str:
         return (
             "Drive refused to share "
-            + "; ".join(
-                f"{', '.join(titles)} with {email} ({reason})"
-                for email, (reason, titles) in refused.items()
-            )
+            + "; ".join(f"{', '.join(titles)} with {email} ({reason})" for email, (reason, titles) in refused.items())
             + " - these guests cannot open those attachments."
         )
 
@@ -952,9 +923,7 @@ def build_tools(
             if isinstance(a, dict) and a.get("email") and not a.get("self") and not a.get("resource")
         ]
 
-    async def _event_copies(
-        client: AutoRefreshClient, attachments: list[dict]
-    ) -> tuple[list[dict], list[str]]:
+    async def _event_copies(client: AutoRefreshClient, attachments: list[dict]) -> tuple[list[dict], list[str]]:
         """The event's attachments that are this integration's Drive copies, with their shares.
 
         Returns the copies (each attachment entry with the copy's
@@ -1026,9 +995,7 @@ def build_tools(
             refused = await _share_read_only(client, copies, added)
             readers = [email for email in added if email not in refused]
             if readers:
-                lines.append(
-                    f"The event's attachment copies are now shared read-only with {', '.join(readers)}."
-                )
+                lines.append(f"The event's attachment copies are now shared read-only with {', '.join(readers)}.")
             if refused:
                 lines.append(_refusal_line(refused))
         revoked: set[str] = set()
@@ -1054,8 +1021,7 @@ def build_tools(
                 (kept if err else revoked).add(email)
         if revoked - kept:
             lines.append(
-                "The removed guests no longer read the event's attachment copies: "
-                f"{', '.join(sorted(revoked - kept))}."
+                f"The removed guests no longer read the event's attachment copies: {', '.join(sorted(revoked - kept))}."
             )
         if kept:
             lines.append(
@@ -1094,9 +1060,7 @@ def build_tools(
             return None, err
         series = resp.json() or {}
         file_ids = {
-            str(a.get("fileId"))
-            for a in series.get("attachments") or []
-            if isinstance(a, dict) and a.get("fileId")
+            str(a.get("fileId")) for a in series.get("attachments") or [] if isinstance(a, dict) and a.get("fileId")
         }
         return (file_ids, {email.lower() for email in _guest_emails(series.get("attendees"))}), None
 
@@ -1135,9 +1099,7 @@ def build_tools(
 
     def _get_headers(data: dict) -> dict[str, str]:
         """Extract message headers into a dict."""
-        return {
-            h["name"]: h["value"] for h in data.get("payload", {}).get("headers", [])
-        }
+        return {h["name"]: h["value"] for h in data.get("payload", {}).get("headers", [])}
 
     def _latest_gmail_message(messages: object) -> dict | None:
         """The newest message of a Gmail thread (``internalDate``), sent or received, drafts left out."""
@@ -1164,24 +1126,16 @@ def build_tools(
     def _format_gmail_attachments(parts: list[dict]) -> str:
         lines = [f"Attachments ({len(parts)}):"]
         for part in parts:
-            part_headers = {
-                (h.get("name") or "").lower(): h.get("value") or ""
-                for h in part.get("headers") or []
-            }
+            part_headers = {(h.get("name") or "").lower(): h.get("value") or "" for h in part.get("headers") or []}
             details = [
                 part.get("mimeType") or "unknown type",
                 kilobytes((part.get("body") or {}).get("size")),
             ]
-            if "content-id" in part_headers or part_headers.get(
-                "content-disposition", ""
-            ).lower().startswith("inline"):
+            if "content-id" in part_headers or part_headers.get("content-disposition", "").lower().startswith("inline"):
                 details.append("inline")
-            lines.append(
-                f"- {part.get('filename')} ({', '.join(details)}) - part_id: {part.get('partId', '')}"
-            )
+            lines.append(f"- {part.get('filename')} ({', '.join(details)}) - part_id: {part.get('partId', '')}")
         lines.append(
-            "Read one inline and save it as a file with get_gmail_attachment, "
-            "passing this message_id and the part_id."
+            "Read one inline and save it as a file with get_gmail_attachment, passing this message_id and the part_id."
         )
         return "\n".join(lines)
 
@@ -1264,9 +1218,7 @@ def build_tools(
             if wanted_part:
                 chosen = next((p for p in parts if str(p.get("partId", "")) == wanted_part), None)
             if chosen is None and wanted_name:
-                chosen = next(
-                    (p for p in parts if (p.get("filename") or "").lower() == wanted_name), None
-                )
+                chosen = next((p for p in parts if (p.get("filename") or "").lower() == wanted_name), None)
             if chosen is None and not wanted_part and not wanted_name and len(parts) == 1:
                 chosen = parts[0]
             if chosen is None:
@@ -1750,16 +1702,8 @@ def build_tools(
         To star: add_labels='STARRED'.
         To archive: remove_labels='INBOX'.
         """
-        add_list = (
-            [lb.strip() for lb in add_labels.split(",") if lb.strip()]
-            if add_labels
-            else []
-        )
-        remove_list = (
-            [lb.strip() for lb in remove_labels.split(",") if lb.strip()]
-            if remove_labels
-            else []
-        )
+        add_list = [lb.strip() for lb in add_labels.split(",") if lb.strip()] if add_labels else []
+        remove_list = [lb.strip() for lb in remove_labels.split(",") if lb.strip()] if remove_labels else []
         if not add_list and not remove_list:
             return "Error: provide at least one label to add or remove."
         async with _client() as client:
@@ -1935,11 +1879,7 @@ def build_tools(
                 f"Conference: {e.get('hangoutLink', 'None')}\n"
             )
             if attendee_lines:
-                result += (
-                    f"Attendees ({len(attendees)}):\n"
-                    + "\n".join(attendee_lines)
-                    + "\n"
-                )
+                result += f"Attendees ({len(attendees)}):\n" + "\n".join(attendee_lines) + "\n"
             desc = e.get("description", "")
             if desc:
                 result += f"\nDescription:\n{desc[:1000]}\n"
@@ -1992,9 +1932,7 @@ def build_tools(
         span, err = _all_day_span(start_time, end_time, _flag(all_day))
         if err:
             return err
-        files, err = await _resolve_platform_files(
-            attachment_file_ids, file_context, max_total=_GOOGLE_MAX_FILE_BYTES
-        )
+        files, err = await _resolve_platform_files(attachment_file_ids, file_context, max_total=_GOOGLE_MAX_FILE_BYTES)
         if err:
             return err
         if len(files) > _CALENDAR_MAX_ATTACHMENTS:
@@ -2015,9 +1953,7 @@ def build_tools(
             event_data["attendees"] = attendee_list
         if conference:
             event_data["conferenceData"] = {
-                "createRequest": {
-                    "requestId": f"copilot-{datetime.now(UTC).timestamp()}"
-                },
+                "createRequest": {"requestId": f"copilot-{datetime.now(UTC).timestamp()}"},
             }
         params: dict = {"sendUpdates": send_updates}
         if conference:
@@ -2102,9 +2038,7 @@ def build_tools(
             return err
         if not span and (_bare_date(start_time) or _bare_date(end_time)):
             return f"Error: {_DATES_MESSAGE}: pass both start_time and end_time."
-        files, err = await _resolve_platform_files(
-            attachment_file_ids, file_context, max_total=_GOOGLE_MAX_FILE_BYTES
-        )
+        files, err = await _resolve_platform_files(attachment_file_ids, file_context, max_total=_GOOGLE_MAX_FILE_BYTES)
         if err:
             return err
         payload: dict = {}
@@ -2123,9 +2057,7 @@ def build_tools(
         if location:
             payload["location"] = location
         if attendees:
-            attendee_list = [
-                {"email": e.strip()} for e in attendees.split(",") if e.strip()
-            ]
+            attendee_list = [{"email": e.strip()} for e in attendees.split(",") if e.strip()]
             payload["attendees"] = attendee_list
         if not payload and not files:
             return "Error: no fields to update."
@@ -2300,12 +2232,7 @@ def build_tools(
         ``mimeType = 'application/pdf'``, ``modifiedTime > '2024-01-01'``.
         """
         # If query looks like a plain keyword, wrap it in name search
-        if (
-            "contains" not in query
-            and "=" not in query
-            and ">" not in query
-            and "<" not in query
-        ):
+        if "contains" not in query and "=" not in query and ">" not in query and "<" not in query:
             search_q = f"name contains '{query}' and trashed=false"
         else:
             search_q = f"{query} and trashed=false"
@@ -2442,15 +2369,10 @@ def build_tools(
                 )
                 if err:
                     return err
-                text, limit, reason = await readable_text(
-                    resp.content or b"", file_name, mime_type
-                )
+                text, limit, reason = await readable_text(resp.content or b"", file_name, mime_type)
                 if text is None:
                     return _not_inline(reason)
-                return _with_links(
-                    f"File: {file_name} ({mime_type})\n\nContent:\n"
-                    + cut_inline(text, limit, hint)
-                )
+                return _with_links(f"File: {file_name} ({mime_type})\n\nContent:\n" + cut_inline(text, limit, hint))
 
             text_mimes = (
                 "text/",
@@ -2461,9 +2383,7 @@ def build_tools(
             )
             is_text = any(mime_type.startswith(t) for t in text_mimes)
             if not is_text or file_size > 500_000:
-                return _not_inline(
-                    f"{'too large' if file_size > 500_000 else 'binary'} to read as text"
-                )
+                return _not_inline(f"{'too large' if file_size > 500_000 else 'binary'} to read as text")
             resp, err = await safe_request(
                 client,
                 "get",
@@ -2476,8 +2396,7 @@ def build_tools(
             if err:
                 return err
             return _with_links(
-                f"File: {file_name} ({mime_type})\n\nContent:\n"
-                + cut_inline(resp.text, MAX_TEXT_CHARS, hint)
+                f"File: {file_name} ({mime_type})\n\nContent:\n" + cut_inline(resp.text, MAX_TEXT_CHARS, hint)
             )
 
     async def download_google_drive_file(
@@ -2523,25 +2442,17 @@ def build_tools(
                     return _not_downloadable(meta)
                 fmt = requested or _WORKSPACE_DEFAULT_EXPORT.get(mime_type, "pdf")
                 if fmt not in _EXPORT_FORMATS:
-                    return (
-                        f"Error: unknown export_format '{fmt}'. Use one of: "
-                        f"{', '.join(sorted(_EXPORT_FORMATS))}."
-                    )
+                    return f"Error: unknown export_format '{fmt}'. Use one of: {', '.join(sorted(_EXPORT_FORMATS))}."
                 candidates, extension = _EXPORT_FORMATS[fmt]
-                export_mime = next(
-                    (m for m in candidates if not offered or m in offered), ""
-                )
+                export_mime = next((m for m in candidates if not offered or m in offered), "")
                 if not export_mime:
                     available = sorted(
-                        name
-                        for name, (mimes, _ext) in _EXPORT_FORMATS.items()
-                        if any(m in offered for m in mimes)
+                        name for name, (mimes, _ext) in _EXPORT_FORMATS.items() if any(m in offered for m in mimes)
                     )
                     if not available:
                         return _not_downloadable(meta)
                     return (
-                        f"Error: this file cannot be exported as {fmt}. It can be "
-                        f"exported as: {', '.join(available)}."
+                        f"Error: this file cannot be exported as {fmt}. It can be exported as: {', '.join(available)}."
                     )
                 resp, err = await safe_request(
                     client,
@@ -2615,9 +2526,7 @@ def build_tools(
         file_context: FileContext | None = None,
     ) -> str:
         """Upload a conversation file (attached, generated or downloaded) to Google Drive."""
-        files, err = await _resolve_platform_files(
-            file_id, file_context, max_total=_GOOGLE_MAX_FILE_BYTES
-        )
+        files, err = await _resolve_platform_files(file_id, file_context, max_total=_GOOGLE_MAX_FILE_BYTES)
         if err:
             return err
         if not files:
@@ -2760,9 +2669,7 @@ def build_tools(
             for s in spaces:
                 space_type = s.get("spaceType", s.get("type", "unknown"))
                 display = s.get("displayName") or "(Direct message)"
-                lines.append(
-                    f"{display}\n  Name: {s.get('name', '')}\n  Type: {space_type}"
-                )
+                lines.append(f"{display}\n  Name: {s.get('name', '')}\n  Type: {space_type}")
             return f"Found {len(spaces)} space(s):\n\n" + "\n---\n".join(lines)
 
     async def read_google_chat_messages(
@@ -2819,15 +2726,9 @@ def build_tools(
             drive_id = (att.get("driveDataRef") or {}).get("driveFileId")
             resource = (att.get("attachmentDataRef") or {}).get("resourceName")
             if drive_id:
-                line += (
-                    f" - Drive file_id: {drive_id} (read_google_doc / "
-                    "download_google_drive_file)"
-                )
+                line += f" - Drive file_id: {drive_id} (read_google_doc / download_google_drive_file)"
             elif resource:
-                line += (
-                    f" - resource_name: {resource} (save it with "
-                    "download_google_chat_attachment)"
-                )
+                line += f" - resource_name: {resource} (save it with download_google_chat_attachment)"
             lines.append(line)
         return "\n".join(lines) + "]"
 
@@ -2845,10 +2746,7 @@ def build_tools(
         """
         media_url = chat_media_url(resource_name)
         if media_url is None:
-            return (
-                "Error: resource_name must be the attachment's resource name listed by "
-                "read_google_chat_messages."
-            )
+            return "Error: resource_name must be the attachment's resource name listed by read_google_chat_messages."
         async with _client() as client:
             resp, err = await safe_request(
                 client,
@@ -2872,11 +2770,7 @@ def build_tools(
                 f"{_GOOGLE_MAX_FILE_BYTES // 1024 // 1024} MB download limit."
             )
         name = filename.strip()
-        mime = (
-            (mimetypes.guess_type(name)[0] if name else None)
-            or header_mime
-            or "application/octet-stream"
-        )
+        mime = (mimetypes.guess_type(name)[0] if name else None) or header_mime or "application/octet-stream"
         if not name:
             name = "chat-attachment" + (mimetypes.guess_extension(mime) or "")
         file_ref = await keep_file(persist_file_fn, file_context, name, data, mime)
@@ -2910,21 +2804,14 @@ def build_tools(
         files of this conversation to Chat and attaches them.
         """
         if len(file_id_list(attachment_file_ids)) > 1:
-            return (
-                "Error: a Google Chat message carries at most one attachment - send "
-                "one message per file."
-            )
-        files, err = await _resolve_platform_files(
-            attachment_file_ids, file_context, max_total=_GOOGLE_MAX_FILE_BYTES
-        )
+            return "Error: a Google Chat message carries at most one attachment - send one message per file."
+        files, err = await _resolve_platform_files(attachment_file_ids, file_context, max_total=_GOOGLE_MAX_FILE_BYTES)
         if err:
             return err
         if files:
             refs: list[dict] = []
             async with _client() as client:
-                for fid, (data, name, mime) in zip(
-                    file_id_list(attachment_file_ids), files, strict=True
-                ):
+                for fid, (data, name, mime) in zip(file_id_list(attachment_file_ids), files, strict=True):
                     resp, err = await _multipart_upload(
                         client,
                         f"{_CHAT_UPLOAD_URL}/{space_name}/attachments:upload?uploadType=multipart",
@@ -2937,10 +2824,7 @@ def build_tools(
                         return err
                     ref = (resp.json() or {}).get("attachmentDataRef")
                     if not ref:
-                        return (
-                            "Error: Google Chat returned no attachment reference for "
-                            f"file {fid}; nothing was sent."
-                        )
+                        return f"Error: Google Chat returned no attachment reference for file {fid}; nothing was sent."
                     refs.append(ref)
                 resp, err = await safe_request(
                     client,
@@ -2976,7 +2860,9 @@ def build_tools(
             if err:
                 return err
             msg = resp.json()
-            return f"Message sent to {space_name}. Message: {msg.get('name', '')}. Created: {msg.get('createTime', '')}."
+            return (
+                f"Message sent to {space_name}. Message: {msg.get('name', '')}. Created: {msg.get('createTime', '')}."
+            )
 
     async def create_google_chat_space(
         display_name: str,
@@ -3131,9 +3017,7 @@ def build_tools(
             if err:
                 return err
             task = resp.json()
-            return (
-                f"Task created: '{task.get('title', '')}' (ID: {task.get('id', '')})."
-            )
+            return f"Task created: '{task.get('title', '')}' (ID: {task.get('id', '')})."
 
     async def complete_google_task(task_id: str, list_id: str = "@default") -> str:
         """Mark a Google Task as completed."""
@@ -3181,9 +3065,7 @@ def build_tools(
             if err:
                 return err
             task = resp.json()
-            return (
-                f"Task updated: '{task.get('title', '')}' (ID: {task.get('id', '')})."
-            )
+            return f"Task updated: '{task.get('title', '')}' (ID: {task.get('id', '')})."
 
     async def delete_google_task(task_id: str, list_id: str = "@default") -> str:
         """Delete a Google Task."""
@@ -3251,13 +3133,9 @@ def build_tools(
 
     # What the model reads is what this session does.
     gmail_signature = signer.tool_note()
-    draft_signature = (
-        " Gmail shows the signature as the draft's own when the user opens it." if signer.signs else ""
-    )
+    draft_signature = " Gmail shows the signature as the draft's own when the user opens it." if signer.signs else ""
     send_draft_signature = (
-        " A draft that carries no signature yet gets the user's signature before it is sent."
-        if signer.signs
-        else ""
+        " A draft that carries no signature yet gets the user's signature before it is sent." if signer.signs else ""
     )
 
     # ── Tool definitions ───────────────────────────────────────────────

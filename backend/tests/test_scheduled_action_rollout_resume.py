@@ -16,7 +16,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import background_checkpoint
 from app.services import scheduled_work_item_runner as runner
 from app.services import scheduled_work_items as swi
@@ -215,7 +214,8 @@ class TestTheReadOnlyClassification:
 
     @pytest.mark.asyncio
     async def test_a_shipped_read_is_run_again(self):
-        from app.services.hitl_whitelist_default import SHIPPED_DEFAULT_WHITELIST
+        from app.services.hitl_whitelist_default import \
+            SHIPPED_DEFAULT_WHITELIST
 
         assert await runner._is_read_only_tool(None, next(iter(sorted(SHIPPED_DEFAULT_WHITELIST))))
 
@@ -336,7 +336,8 @@ async def test_the_deadline_budgets_every_wordless_resume(monkeypatch):
 class TestTheAdapter:
     @pytest.mark.asyncio
     async def test_a_hand_back_is_deferred_to_the_head_without_an_attempt(self, monkeypatch):
-        from app.services.orchestration_adapters import scheduled_work_item as adapter_module
+        from app.services.orchestration_adapters import \
+            scheduled_work_item as adapter_module
         from app.services.orchestration_adapters import sub_agent
 
         async def _execute(run_id, **_kwargs):
@@ -357,7 +358,8 @@ class TestTheAdapter:
 
     @pytest.mark.asyncio
     async def test_a_requeue_ends_the_execution(self, monkeypatch):
-        from app.services.orchestration_adapters import scheduled_work_item as adapter_module
+        from app.services.orchestration_adapters import \
+            scheduled_work_item as adapter_module
         from app.services.orchestration_adapters import sub_agent
 
         async def _execute(run_id, **_kwargs):
@@ -382,7 +384,8 @@ class TestATakeBackOnItsWorkersWord:
 
     def test_the_adapter_is_taken_back_when_its_worker_is_gone(self):
         from app.services import orchestration_reconciler
-        from app.services.orchestration_adapters.scheduled_work_item import ScheduledWorkItemAdapter
+        from app.services.orchestration_adapters.scheduled_work_item import \
+            ScheduledWorkItemAdapter
 
         adapter = ScheduledWorkItemAdapter()
         assert ScheduledWorkItemAdapter.resume_when_worker_gone is True
@@ -392,7 +395,8 @@ class TestATakeBackOnItsWorkersWord:
     @pytest.mark.asyncio
     async def test_the_adapter_passes_the_take_back_on_its_word(self, monkeypatch):
         from app.services import orchestration_engine
-        from app.services.orchestration_adapters import scheduled_work_item as adapter_module
+        from app.services.orchestration_adapters import \
+            scheduled_work_item as adapter_module
         from app.services.orchestration_adapters import sub_agent
 
         seen: dict = {}
@@ -453,10 +457,7 @@ class TestATakeBackOnItsWorkersWord:
         context = {"resumes": lost}
         attempt = assignment_run_resume.MAX_RESUMES + 1
         assert assignment_run_resume.resume_refused(context, attempt=attempt) is not None
-        assert (
-            assignment_run_resume.resume_refused(context, attempt=attempt, taken_back_on_its_word=True)
-            is None
-        )
+        assert assignment_run_resume.resume_refused(context, attempt=attempt, taken_back_on_its_word=True) is None
 
 
 def test_the_execution_has_room_for_every_wordless_resume():

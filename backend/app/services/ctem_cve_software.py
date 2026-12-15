@@ -26,10 +26,10 @@ from contextvars import ContextVar
 from typing import Any
 
 import httpx
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.utils import format_exception_message
-from app.integrations.providers.opencti.cvss import Cvss, highest_cvss, opencti_cvss
+from app.integrations.providers.opencti.cvss import (Cvss, highest_cvss,
+                                                     opencti_cvss)
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 

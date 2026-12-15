@@ -8,7 +8,6 @@ from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
-
 from app.services.health import budget
 from app.services.health.settings import HealthBudgetCaps
 

@@ -49,35 +49,23 @@ from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import and_, delete, false, func, not_, or_, select, true
-from sqlalchemy import case as sa_case
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.config import settings
 from app.core.utils import normalize_correlation_key, safe_uuid
-from app.models.shared_state import (
-    SHARED_STATE_ACTIVE_STATUS,
-    SHARED_STATE_RESOLVED_STATUS,
-    SHARED_STATE_STATUSES,
-    SharedState,
-)
+from app.models.shared_state import (SHARED_STATE_ACTIVE_STATUS,
+                                     SHARED_STATE_RESOLVED_STATUS,
+                                     SHARED_STATE_STATUSES, SharedState)
 from app.services.company_managed_writes import (
-    DEFAULT_ACCESS,
-    READ,
-    WRITE,
-    CompanyManagedKeyHiddenError,
-    CompanyManagedWriter,
-    CompanyManagedWriteRefusedError,
-    CoordinationAccess,
-    access_of,
-    coordination_admits,
-    load_coordination_access,
-    refuse_company_managed_write,
-    refuse_restricted_write,
-    restricted_governors,
-)
+    DEFAULT_ACCESS, READ, WRITE, CompanyManagedKeyHiddenError,
+    CompanyManagedWriter, CompanyManagedWriteRefusedError, CoordinationAccess,
+    access_of, coordination_admits, load_coordination_access,
+    refuse_company_managed_write, refuse_restricted_write,
+    restricted_governors)
 from app.services.ownership_scope import ownership_clause
+from sqlalchemy import and_
+from sqlalchemy import case as sa_case
+from sqlalchemy import delete, false, func, not_, or_, select, true
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -94,9 +82,7 @@ class WorkspaceWriteRefusedError(CompanyManagedWriteRefusedError):
     """
 
 
-_WORKSPACE_WRITE_REFUSED = (
-    "You have read-only access to this workspace's shared state"
-)
+_WORKSPACE_WRITE_REFUSED = "You have read-only access to this workspace's shared state"
 
 
 def _narrowed_clause(actor: CompanyManagedWriter, mode: str):
@@ -113,9 +99,7 @@ def _narrows(actor: CompanyManagedWriter | None) -> bool:
     return actor is not None and actor.agent_id is not None
 
 
-async def _governor_access(
-    db, actor: CompanyManagedWriter, state: SharedState
-) -> CoordinationAccess:
+async def _governor_access(db, actor: CompanyManagedWriter, state: SharedState) -> CoordinationAccess:
     """The narrowing the entry's owner agent set, when an agent acts on a
     company-managed entry."""
     governor = state.owner_agent_id
@@ -124,17 +108,13 @@ async def _governor_access(
     return access_of(await load_coordination_access(db, [governor]), governor)
 
 
-def _admits(
-    access: CoordinationAccess, actor: CompanyManagedWriter, state: SharedState, mode: str
-) -> bool:
+def _admits(access: CoordinationAccess, actor: CompanyManagedWriter, state: SharedState, mode: str) -> bool:
     return not state.is_company_managed or coordination_admits(
         access, actor, mode=mode, governor_id=state.owner_agent_id
     )
 
 
-async def _gate_write(
-    db, writer: CompanyManagedWriter, state: SharedState, action: str
-) -> CoordinationAccess | None:
+async def _gate_write(db, writer: CompanyManagedWriter, state: SharedState, action: str) -> CoordinationAccess | None:
     """Decide a write of a visible *state*: ``None`` when its owner agent hides
     it from this agent (the caller answers "not found"), the owner's narrowing
     when the write may go ahead; raises when it is refused."""
@@ -159,18 +139,13 @@ async def _gate_write(
     return access
 
 
-def _read_only(
-    actor: CompanyManagedWriter, state: SharedState, access: CoordinationAccess
-) -> bool:
+def _read_only(actor: CompanyManagedWriter, state: SharedState, access: CoordinationAccess) -> bool:
     if not state.is_company_managed:
         return False
     return not actor.may_write or not _admits(access, actor, state, WRITE)
 
 
-_HIDDEN_KEY = (
-    "This key is already used by company-managed shared state that this agent "
-    "cannot access"
-)
+_HIDDEN_KEY = "This key is already used by company-managed shared state that this agent cannot access"
 
 
 async def _key_held_out_of_sight(
@@ -216,7 +191,7 @@ def _key_workspace(key: str) -> uuid.UUID | None:
     prefix = workspace_namespace("")
     if not key.startswith(prefix):
         return None
-    ref, sep, _tail = key[len(prefix):].partition(":")
+    ref, sep, _tail = key[len(prefix) :].partition(":")
     return safe_uuid(ref) if sep else None
 
 
@@ -262,9 +237,7 @@ def largest_keys(value: object, count: int = 3) -> list[tuple[str, int, int | No
     """The *count* largest top-level keys of *value*: (key, characters, items when a list)."""
     if not isinstance(value, dict):
         return []
-    sizes = [
-        (str(k), value_size(v), len(v) if isinstance(v, list) else None) for k, v in value.items()
-    ]
+    sizes = [(str(k), value_size(v), len(v) if isinstance(v, list) else None) for k, v in value.items()]
     return sorted(sizes, key=lambda s: s[1], reverse=True)[:count]
 
 
@@ -564,7 +537,7 @@ def retention_shape(policy: object) -> dict:
     if policy is None or policy == {}:
         return {}
     if not isinstance(policy, dict):
-        raise ValueError("retention must be an object, e.g. {\"keep_last\": 200, \"archive_key\": \"k-archive\"}")
+        raise ValueError('retention must be an object, e.g. {"keep_last": 200, "archive_key": "k-archive"}')
     unknown = sorted(set(policy) - set(_RETENTION_FIELDS))
     if unknown:
         raise ValueError(f"retention takes {', '.join(_RETENTION_FIELDS)}; not {', '.join(unknown)}")
@@ -964,7 +937,7 @@ def split_overflow_pointer(field_value: object) -> tuple[str, str, str, str] | N
     """
     if not _is_overflow_pointer(field_value):
         return None
-    body, sep, field = str(field_value)[len(OVERFLOW_POINTER):].rpartition("#")
+    body, sep, field = str(field_value)[len(OVERFLOW_POINTER) :].rpartition("#")
     if not sep or not field:
         return None
     parts = body.rsplit("/", 2)
@@ -1014,7 +987,9 @@ def resolve_overflow_pointers(value: object, overflow: dict[str, object]) -> tup
             return node
         key, name, item, field = parsed
         stored = overflow.get(key)
-        fields = stored.get(name, {}).get(item) if isinstance(stored, dict) and isinstance(stored.get(name), dict) else None
+        fields = (
+            stored.get(name, {}).get(item) if isinstance(stored, dict) and isinstance(stored.get(name), dict) else None
+        )
         if isinstance(fields, dict) and field in fields:
             counts[0] += 1
             return fields[field]
@@ -1057,9 +1032,7 @@ def _fold_into(base: dict, other: dict, sums: tuple[str, ...]) -> dict:
             out[field] = theirs
             continue
         ours = out[field]
-        if field in sums and all(
-            isinstance(v, (int, float)) and not isinstance(v, bool) for v in (ours, theirs)
-        ):
+        if field in sums and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (ours, theirs)):
             out[field] = ours + theirs
         elif isinstance(ours, list) and isinstance(theirs, list):
             out[field] = ours + [v for v in theirs if v not in ours]
@@ -1160,9 +1133,7 @@ def roll_lists(
     appended = appended or {}
     archive_when = policy.get("archive_when")
     roll_open = bool(policy.get("roll_open")) and archive_when is not None
-    names = [
-        n for n in (policy.get("lists") or list(value)) if isinstance(value.get(n), list)
-    ]
+    names = [n for n in (policy.get("lists") or list(value)) if isinstance(value.get(n), list)]
 
     def movable(name: str) -> list[int]:
         # With roll_open (#1760) the terminal items come first, then the
@@ -1176,9 +1147,7 @@ def roll_lists(
         return terminal + [i for i in range(len(items) - tail) if i not in done]
 
     rolled: dict[str, list[Any]] = {}
-    bounds = [
-        b for b in (policy.get("keep_last"), settings.shared_state_list_max_items) if b and b > 0
-    ]
+    bounds = [b for b in (policy.get("keep_last"), settings.shared_state_list_max_items) if b and b > 0]
     if bounds:
         bound = min(bounds)
         for name in names:
@@ -1192,9 +1161,7 @@ def roll_lists(
                 value[name] = _drop_indexes(items, set(picked))
             if held is not None and len(picked) < excess_items:
                 held[name] = held.get(name, 0) + excess_items - len(picked)
-    limits = [
-        c for c in (policy.get("max_chars"), settings.shared_state_value_hard_limit_chars) if c and c > 0
-    ]
+    limits = [c for c in (policy.get("max_chars"), settings.shared_state_value_hard_limit_chars) if c and c > 0]
     if not limits:
         return rolled
     excess = value_size(value) - min(limits)
@@ -1417,17 +1384,11 @@ def _update_shape(update: dict | None) -> dict[str, list[dict]]:
             match = patch.get("match")
             matches = match if isinstance(match, list) else [match]
             if not matches or not all(isinstance(m, dict) and m for m in matches):
-                raise ValueError(
-                    f"update[{key!r}] needs a non-empty 'match' object or a non-empty list of them"
-                )
+                raise ValueError(f"update[{key!r}] needs a non-empty 'match' object or a non-empty list of them")
             if not any(patch.get(op) for op in _UPDATE_OPS):
-                raise ValueError(
-                    f"update[{key!r}] needs at least one of 'set', 'increment', 'append', 'unset'"
-                )
+                raise ValueError(f"update[{key!r}] needs at least one of 'set', 'increment', 'append', 'unset'")
             unset = patch.get("unset")
-            if unset is not None and (
-                not isinstance(unset, list) or not all(isinstance(f, str) and f for f in unset)
-            ):
+            if unset is not None and (not isinstance(unset, list) or not all(isinstance(f, str) and f for f in unset)):
                 raise ValueError(f"update[{key!r}].unset must be a list of field names")
             for op in _UPDATE_OPS:
                 fields = patch.get(op)
@@ -1706,9 +1667,7 @@ def apply_list_ops(
                 if stored != item or len(same) > 1:
                     replaced += 1
                     if replaced_items is not None:
-                        replaced_items.setdefault(key, []).append(
-                            _replacement_record(stored, item, fields, identity)
-                        )
+                        replaced_items.setdefault(key, []).append(_replacement_record(stored, item, fields, identity))
                 current[same[0]] = item
                 for i in reversed(same[1:]):
                     del current[i]
@@ -1817,8 +1776,7 @@ def write_at_path(value: dict, path: list[str], patch: dict, *, replace: bool = 
             held = {}
         if not isinstance(held, dict):
             raise ValueError(
-                f"the value under {head!r} is not an object, so the path cannot go "
-                "through it; nothing was written"
+                f"the value under {head!r} is not an object, so the path cannot go through it; nothing was written"
             )
         out[head] = write_at_path(held, rest, patch, replace=replace)
     elif not isinstance(patch, dict):
@@ -2105,10 +2063,7 @@ def _hold_note(action: str, run_id, previous, holder, now: datetime) -> str:
     at = now.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     if action == "released":
         return f"hold released at {at}: holder run {run_id} ended ({_holder_label(holder)})"
-    return (
-        f"hold taken over at {at} by run {run_id}: previous holder run {previous} "
-        f"ended ({_holder_label(holder)})"
-    )
+    return f"hold taken over at {at} by run {run_id}: previous holder run {previous} ended ({_holder_label(holder)})"
 
 
 def serialize_state(state: SharedState, *, now: datetime | None = None) -> dict:
@@ -2181,10 +2136,8 @@ def _visible_clause(
     # the reader's tiers; own rows never do. A read with no caller is unchanged.
     shown = true()
     if user_uuid is not None:
-        from app.services.activity_visibility import (
-            agents_activity_shown,
-            workspace_activity_shown,
-        )
+        from app.services.activity_visibility import (agents_activity_shown,
+                                                      workspace_activity_shown)
 
         shown = and_(
             agents_activity_shown(user_uuid, SharedState.owner_agent_id),
@@ -2224,9 +2177,7 @@ def _deletable_clause(
         return _visible_clause(user_uuid, writable_workspace_ids)
     tiers = []
     if user_uuid is not None:
-        tiers.append(
-            and_(SharedState.user_id == user_uuid, SharedState.workspace_id.is_(None))
-        )
+        tiers.append(and_(SharedState.user_id == user_uuid, SharedState.workspace_id.is_(None)))
     if writable_workspace_ids:
         tiers.append(SharedState.workspace_id.in_(list(writable_workspace_ids)))
     if not tiers:
@@ -2234,9 +2185,7 @@ def _deletable_clause(
     return and_(SharedState.is_company_managed.is_not(True), or_(*tiers))
 
 
-async def _workspace_tiers(
-    db, user_id: str | None
-) -> tuple[list[uuid.UUID], list[uuid.UUID]]:
+async def _workspace_tiers(db, user_id: str | None) -> tuple[list[uuid.UUID], list[uuid.UUID]]:
     """``(readable, writable)`` workspace ids for this caller, once per operation.
 
     Read follows the workspace's visibility; write requires the `config` tier:
@@ -2407,11 +2356,7 @@ async def get_state_by_id(*, user_id: str | None, state_id: str) -> dict | None:
     async with async_session() as db:
         readable, _writable = await _workspace_tiers(db, user_id)
         state = (
-            await db.execute(
-                select(SharedState).where(
-                    SharedState.id == sid, _visible_clause(uid, readable)
-                )
-            )
+            await db.execute(select(SharedState).where(SharedState.id == sid, _visible_clause(uid, readable)))
         ).scalar_one_or_none()
     return serialize_state(state) if state else None
 
@@ -2428,9 +2373,8 @@ def _list_order(sort: str | None, direction: str | None):
     """
     if sort not in LIST_SORTS:
         return None
-    from sqlalchemy import Text, cast
-
     from app.models.agent import Agent
+    from sqlalchemy import Text, cast
 
     descending = direction != "asc"
     if sort == "key":
@@ -2440,9 +2384,7 @@ def _list_order(sort: str | None, direction: str | None):
     elif sort == "size":
         column = func.length(cast(SharedState.value, Text))
     else:
-        column = (
-            select(func.lower(Agent.name)).where(Agent.id == SharedState.owner_agent_id).scalar_subquery()
-        )
+        column = select(func.lower(Agent.name)).where(Agent.id == SharedState.owner_agent_id).scalar_subquery()
     primary = column.desc().nulls_last() if descending else column.asc().nulls_last()
     tie = SharedState.id.desc() if descending else SharedState.id.asc()
     return (primary, tie)
@@ -2578,11 +2520,7 @@ async def count_states(
         return 0
     async with async_session() as db:
         readable, writable = await _workspace_tiers(db, user_id)
-        visible_scope = (
-            _deletable_clause(uid, is_admin, writable)
-            if deletable_only
-            else _visible_clause(uid, readable)
-        )
+        visible_scope = _deletable_clause(uid, is_admin, writable) if deletable_only else _visible_clause(uid, readable)
         query = select(func.count()).select_from(SharedState).where(visible_scope)
         if _narrows(reader):
             query = query.where(not_(_narrowed_clause(reader, READ)))
@@ -2630,10 +2568,7 @@ async def count_states_by_owner(
     async with async_session() as db:
         readable, _writable = await _workspace_tiers(db, user_id)
         total = func.count().label("total")
-        query = (
-            select(SharedState.owner_agent_id, total)
-            .where(_visible_clause(uid, readable))
-        )
+        query = select(SharedState.owner_agent_id, total).where(_visible_clause(uid, readable))
         for clause in (
             _search_clause(search),
             _status_clause(status),
@@ -2710,9 +2645,7 @@ async def bulk_delete_states(
         deleted = 0
         for start in range(0, len(target_ids), 1000):
             batch = target_ids[start : start + 1000]
-            result = await db.execute(
-                delete(SharedState).where(SharedState.id.in_(batch), deletable)
-            )
+            result = await db.execute(delete(SharedState).where(SharedState.id.in_(batch), deletable))
             deleted += result.rowcount or 0
         await db.commit()
 
@@ -2889,9 +2822,7 @@ async def upsert_state(
     """
     from app.core.database import async_session
 
-    refuse_company_managed_write(
-        writer, is_company_managed=is_company_managed, action="create", subject=_SUBJECT
-    )
+    refuse_company_managed_write(writer, is_company_managed=is_company_managed, action="create", subject=_SUBJECT)
     key = normalize_correlation_key(key)
     if not key:
         raise ValueError("key is required")
@@ -2899,9 +2830,7 @@ async def upsert_state(
     if workspace_id is None:
         workspace_id = key_workspace
     elif key_workspace != workspace_id:
-        raise ValueError(
-            "a workspace entry's key must be in that workspace's namespace"
-        )
+        raise ValueError("a workspace entry's key must be in that workspace's namespace")
     # The home fleet's workspace applies only when nothing else names one.
     home = home_workspace_id if workspace_id is None and not is_company_managed else None
     # Where a NEW row goes, decided per attempt against the write tier.
@@ -2949,13 +2878,10 @@ async def upsert_state(
     hold_action = (hold or "").strip().lower() or None
     if hold_action is not None and hold_action not in SHARED_STATE_HOLD_ACTIONS:
         raise ValueError("hold must be 'take' or 'release'")
-    hold_run = (
-        run_id if isinstance(run_id, uuid.UUID) else safe_uuid(str(run_id)) if run_id else None
-    )
+    hold_run = run_id if isinstance(run_id, uuid.UUID) else safe_uuid(str(run_id)) if run_id else None
     if hold_action == "take" and hold_run is None:
         raise ValueError(
-            "hold='take' needs a run to hold the entry: it works inside an "
-            "assignment run or a background task only"
+            "hold='take' needs a run to hold the entry: it works inside an assignment run or a background task only"
         )
     linked_item = _lifecycle_uuid(linked_work_item_id, "linked_work_item_id")
     expires = _lifecycle_datetime(expires_at)
@@ -3035,9 +2961,7 @@ async def upsert_state(
         new_value: dict | None = None
         if value is not None:
             if value_path:
-                new_value = write_at_path(
-                    dict(state.value or {}), value_path, value, replace=replace_value
-                )
+                new_value = write_at_path(dict(state.value or {}), value_path, value, replace=replace_value)
             elif replace_value:
                 new_value = dict(value)
             elif deep:
@@ -3180,14 +3104,10 @@ async def upsert_state(
         if label is not None:
             state.label = label.strip()[:2000] or None
         if owner_agent_id is not None:
-            state.owner_agent_id = (
-                safe_uuid(owner_agent_id) if owner_agent_id else None
-            )
+            state.owner_agent_id = safe_uuid(owner_agent_id) if owner_agent_id else None
         if normalized_status is not None:
             state.status = normalized_status
-            state.resolved_at = (
-                now if normalized_status == SHARED_STATE_RESOLVED_STATUS else None
-            )
+            state.resolved_at = now if normalized_status == SHARED_STATE_RESOLVED_STATUS else None
         if new_value is not None:
             if new_value != (state.value or {}) or getattr(state, "value_updated_at", None) is None:
                 state.value_updated_at = now
@@ -3244,8 +3164,7 @@ async def upsert_state(
             and writer.agent_id is not None
             and access.restricted
             and str(writer.agent_id) != str(state.owner_agent_id)
-            and (safe_uuid(owner_agent_id) if owner_agent_id else None)
-            != state.owner_agent_id
+            and (safe_uuid(owner_agent_id) if owner_agent_id else None) != state.owner_agent_id
         ):
             raise CompanyManagedWriteRefusedError(
                 "Only its owner agent can hand over this company-managed shared state"
@@ -3451,13 +3370,17 @@ async def upsert_state(
         # concurrent write may have handed over meanwhile.
         await _refuse_modify(db, state, writable)
         locked = (
-            await db.execute(
-                select(SharedState)
-                .where(SharedState.id == state.id)
-                .with_for_update()
-                .execution_options(populate_existing=True)
+            (
+                await db.execute(
+                    select(SharedState)
+                    .where(SharedState.id == state.id)
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
             )
-        ).scalars().first()
+            .scalars()
+            .first()
+        )
         if locked is None:
             # Deleted by a concurrent write between the read and the lock: the
             # caller goes back to the lookup, which then creates the entry.
@@ -3496,9 +3419,7 @@ async def upsert_state(
         db: AsyncSession, readable: Sequence[uuid.UUID], writable: Sequence[uuid.UUID]
     ) -> dict | None:
         hold_notes.clear()  # a retry re-checks the hold on the row it finds
-        state = (
-            await db.execute(_visible_state_query(uid, key, readable, writer, home))
-        ).scalars().first()
+        state = (await db.execute(_visible_state_query(uid, key, readable, writer, home))).scalars().first()
         if state is not None:
             _refuse_scope_switch(state)
         if state is None:
@@ -3524,13 +3445,9 @@ async def upsert_state(
             # resolve_state / resolve_state_by_id paths enforce the same rule.
             if normalized_status == SHARED_STATE_RESOLVED_STATUS:
                 raise ValueError(
-                    "cannot create a new shared-state entry directly as "
-                    "resolved; resolve an existing entry instead"
+                    "cannot create a new shared-state entry directly as resolved; resolve an existing entry instead"
                 )
-            if (
-                vanished_scope is not None
-                and _scope_of(uid, bool(is_company_managed), filed_into) != vanished_scope
-            ):
+            if vanished_scope is not None and _scope_of(uid, bool(is_company_managed), filed_into) != vanished_scope:
                 raise ValueError(
                     f"the shared state {key!r} this write was updating was deleted "
                     "meanwhile, and recreating it here would file it in another "
@@ -3566,9 +3483,7 @@ async def upsert_state(
                 # update of the winning row instead.
                 tried_owner = state.owner_agent_id if is_company_managed else None
                 await db.rollback()
-                state = (
-                    await db.execute(_visible_state_query(uid, key, readable, writer, home))
-                ).scalars().first()
+                state = (await db.execute(_visible_state_query(uid, key, readable, writer, home))).scalars().first()
                 if state is None:
                     if _narrows(writer) and await _key_held_out_of_sight(db, uid, key, tried_owner):
                         raise CompanyManagedKeyHiddenError(_HIDDEN_KEY) from None
@@ -3703,11 +3618,7 @@ async def resolve_state_by_id(
     async with async_session() as db:
         _readable, writable = await _workspace_tiers(db, user_id)
         state = (
-            await db.execute(
-                select(SharedState).where(
-                    SharedState.id == sid, _visible_clause(uid, writable)
-                )
-            )
+            await db.execute(select(SharedState).where(SharedState.id == sid, _visible_clause(uid, writable)))
         ).scalar_one_or_none()
         if state is None or await _gate_write(db, writer, state, "resolve") is None:
             return None
@@ -3746,10 +3657,9 @@ async def release_ended_run_holds(
     it the released entries are committed and the rest waits for the next pass.
     Returns how many entries were released.
     """
-    from sqlalchemy import update
-
     from app.core.database import async_session
     from app.services.work_item import _holder_alive_clause, holding_runs
+    from sqlalchemy import update
 
     now = datetime.now(UTC)
     held = SharedState.held_by_run_id.is_not(None)
@@ -3825,16 +3735,20 @@ async def purge_resolved_states(*, older_than: timedelta, limit: int = 500) -> i
     anchor = SharedState.updated_at
     async with async_session() as db:
         target_ids = (
-            await db.execute(
-                select(SharedState.id)
-                .where(
-                    SharedState.status == SHARED_STATE_RESOLVED_STATUS,
-                    anchor < cutoff,
+            (
+                await db.execute(
+                    select(SharedState.id)
+                    .where(
+                        SharedState.status == SHARED_STATE_RESOLVED_STATUS,
+                        anchor < cutoff,
+                    )
+                    .order_by(anchor.asc())
+                    .limit(min(max(limit, 1), 5000))
                 )
-                .order_by(anchor.asc())
-                .limit(min(max(limit, 1), 5000))
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         if not target_ids:
             return 0
         # Re-apply BOTH retention predicates to the DELETE itself (not just the
@@ -3897,21 +3811,24 @@ async def purge_archived_items(*, older_than: timedelta, limit: int = 200) -> in
     under its row lock. Items without the stamp are never touched. Answers the
     number of items dropped.
     """
-    from sqlalchemy import String, cast
-
     from app.core.database import async_session
+    from sqlalchemy import String, cast
 
     cutoff = datetime.now(UTC) - older_than
     dropped_total = 0
     async with async_session() as db:
         ids = (
-            await db.execute(
-                select(SharedState.id)
-                .where(cast(SharedState.value, String).contains(f'"{ARCHIVE_STAMP}"'))
-                .order_by(SharedState.updated_at.asc())
-                .limit(min(max(limit, 1), 1000))
+            (
+                await db.execute(
+                    select(SharedState.id)
+                    .where(cast(SharedState.value, String).contains(f'"{ARCHIVE_STAMP}"'))
+                    .order_by(SharedState.updated_at.asc())
+                    .limit(min(max(limit, 1), 1000))
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         for state_id in ids:
             state = (
                 await db.execute(select(SharedState).where(SharedState.id == state_id).with_for_update())
@@ -3939,10 +3856,9 @@ async def resolve_terminal_linked_states(*, limit: int = 500) -> int:
     so an entry re-linked or resolved meanwhile is never touched. Answers how
     many entries were resolved.
     """
-    from sqlalchemy import update
-
     from app.core.database import async_session
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
+    from sqlalchemy import update
 
     now = datetime.now(UTC)
     resolved = 0
@@ -3993,9 +3909,8 @@ async def resolve_expired_states(*, limit: int = 500) -> int:
     A system write of the scheduler tick; the update re-applies the predicate,
     so an entry whose date moved meanwhile is never touched.
     """
-    from sqlalchemy import update
-
     from app.core.database import async_session
+    from sqlalchemy import update
 
     now = datetime.now(UTC)
     expired = and_(
@@ -4039,9 +3954,8 @@ async def compact_oversize_states(*, limit: int = 100) -> int:
     entry keeps its audit trail, within the limits). Answers the number of
     items dropped.
     """
-    from sqlalchemy import String, cast
-
     from app.core.database import async_session
+    from sqlalchemy import String, cast
 
     hard = settings.shared_state_value_hard_limit_chars
     cap = settings.shared_state_list_max_items
@@ -4107,10 +4021,9 @@ SHARED_STATE_HYGIENE_KEYS_LIMIT = 20
 
 def _hygiene_clauses(now: datetime) -> dict[str, Any]:
     """The SQL clause of each field of :data:`SHARED_STATE_HYGIENE_FIELDS`."""
-    from sqlalchemy import String, cast, exists
-
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
     from app.services.work_item import _holder_alive_clause
+    from sqlalchemy import String, cast, exists
 
     soft = settings.shared_state_value_soft_limit_chars
     active = SharedState.status == SHARED_STATE_ACTIVE_STATUS
@@ -4239,7 +4152,8 @@ async def report_shared_state_hygiene(*, now: datetime | None = None) -> int:
     from app.core.database import async_session
     from app.models.agent import Agent
     from app.models.fleet import Fleet
-    from app.services.company_managed_writes import PLATFORM_WRITER, agent_writer
+    from app.services.company_managed_writes import (PLATFORM_WRITER,
+                                                     agent_writer)
     from app.services.coordination_scope import fleet_shared_states_clause
     from app.services.work_item import create_work_item
 
@@ -4354,9 +4268,7 @@ async def delete_state(
     return True
 
 
-async def delete_state_by_id(
-    *, user_id: str | None, state_id: str, writer: CompanyManagedWriter
-) -> bool:
+async def delete_state_by_id(*, user_id: str | None, state_id: str, writer: CompanyManagedWriter) -> bool:
     """Delete a shared-state entry the caller may write, by its UUID.
 
     Raises :class:`CompanyManagedWriteRefusedError` for a company-managed entry
@@ -4371,11 +4283,7 @@ async def delete_state_by_id(
     async with async_session() as db:
         _readable, writable = await _workspace_tiers(db, user_id)
         state = (
-            await db.execute(
-                select(SharedState).where(
-                    SharedState.id == sid, _visible_clause(uid, writable)
-                )
-            )
+            await db.execute(select(SharedState).where(SharedState.id == sid, _visible_clause(uid, writable)))
         ).scalar_one_or_none()
         if state is None or await _gate_write(db, writer, state, "delete") is None:
             return False

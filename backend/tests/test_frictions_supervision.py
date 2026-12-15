@@ -12,12 +12,11 @@ import asyncio
 import uuid
 
 import pytest
-from sqlalchemy.dialects import postgresql
-
 from app.services import frictions
 from app.services.builtin_tools import build_friction_tools
 from app.services.builtin_tools import frictions as friction_tools
 from app.tools.base import ToolCall
+from sqlalchemy.dialects import postgresql
 from tests.test_frictions import published, store  # noqa: F401  (fixtures)
 
 SUPERVISOR = uuid.uuid4()

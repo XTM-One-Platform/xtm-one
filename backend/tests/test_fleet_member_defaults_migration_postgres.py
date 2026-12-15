@@ -16,13 +16,12 @@ from pathlib import Path
 import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine
-
 from app.models.agent import Agent
 from app.models.fleet import Fleet, FleetMember
 from app.models.user import User
 from app.models.workspace import Workspace
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.scratch_database import scratch_database
 
 pytestmark = pytest.mark.integration
@@ -103,7 +102,14 @@ async def _seed(engine: AsyncEngine) -> dict[str, uuid.UUID]:
                     "collaboration_instruction, is_exposed, role_label, created_at) "
                     "VALUES (:id, :f, :a, :r, :ci, :ins, false, '', now())"
                 ),
-                {"id": uuid.uuid4(), "f": fleet_id, "a": await _agent(), "r": role, "ci": inclusion, "ins": instruction},
+                {
+                    "id": uuid.uuid4(),
+                    "f": fleet_id,
+                    "a": await _agent(),
+                    "r": role,
+                    "ci": inclusion,
+                    "ins": instruction,
+                },
             )
 
         majority = await _fleet("majority")

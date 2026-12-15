@@ -11,9 +11,9 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
-
 from app.integrations.providers.github import build_tools, stale_prs
-from app.services.assignment_activation_check import condition_met, structured_result
+from app.services.assignment_activation_check import (condition_met,
+                                                      structured_result)
 
 _GH_GRAPHQL = "app.integrations.providers.github._common.gh_graphql"
 

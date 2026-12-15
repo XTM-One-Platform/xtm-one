@@ -29,16 +29,10 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.core.config import settings
 from app.models.audit_log import AuditLog
-from app.services.audit import (
-    _get_client_ip,
-    audit_entry,
-    log_audit,
-    log_security_event,
-    log_system_audit,
-)
+from app.services.audit import (_get_client_ip, audit_entry, log_audit,
+                                log_security_event, log_system_audit)
 from tests import app_sources
 
 USER_UUID = uuid.UUID("00000000-0000-0000-0000-00000000eeee")
@@ -50,15 +44,11 @@ def _untrusted_proxy_headers(monkeypatch):
     monkeypatch.setattr(settings, "trust_proxy_headers", False)
 
 
-def _user(
-    user_id: uuid.UUID = USER_UUID, email: str = "auditor@example.com"
-) -> SimpleNamespace:
+def _user(user_id: uuid.UUID = USER_UUID, email: str = "auditor@example.com") -> SimpleNamespace:
     return SimpleNamespace(id=user_id, email=email)
 
 
-def _request(
-    headers: dict[str, str] | None = None, client_host: str | None = "10.0.0.5"
-) -> SimpleNamespace:
+def _request(headers: dict[str, str] | None = None, client_host: str | None = "10.0.0.5") -> SimpleNamespace:
     """Request stub exposing only what ``_get_client_ip`` reads."""
     client = SimpleNamespace(host=client_host) if client_host else None
     return SimpleNamespace(headers=headers or {}, client=client)
@@ -345,14 +335,8 @@ def _is_text(node: ast.expr | None) -> bool:
 )
 def test_every_audit_call_matches_its_signature(writer):
     params = inspect.signature(writer).parameters
-    keywords = {
-        name for name, p in params.items() if p.kind in (p.KEYWORD_ONLY, p.POSITIONAL_OR_KEYWORD)
-    }
-    required = {
-        name
-        for name, p in params.items()
-        if p.kind is p.KEYWORD_ONLY and p.default is inspect.Parameter.empty
-    }
+    keywords = {name for name, p in params.items() if p.kind in (p.KEYWORD_ONLY, p.POSITIONAL_OR_KEYWORD)}
+    required = {name for name, p in params.items() if p.kind is p.KEYWORD_ONLY and p.default is inspect.Parameter.empty}
 
     checked, wrong = 0, []
     for rel, module in app_sources.modules():

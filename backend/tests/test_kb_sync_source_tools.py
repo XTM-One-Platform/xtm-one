@@ -15,14 +15,13 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from fastapi import HTTPException
-
 from app.api.v1 import knowledge_bases as kb_api
 from app.api.v1 import mcp_xtm
 from app.services import kb_sync
 from app.services.builtin_tool_wiring import sub_suite_functions
 from app.services.builtin_tools import kb_sync_sources as tools
 from app.services.tool_classification import infer_tool_type
+from fastapi import HTTPException
 
 # ---------------------------------------------------------------------------
 # The engine: exclusions

@@ -20,18 +20,10 @@ import io
 import json
 
 import pytest
-
-from app.services.flow_graph import (
-    MAX_NODES,
-    normalize_graph,
-    pending_import_review,
-    validate_graph,
-)
-from app.services.flow_import import (
-    FlowImportError,
-    detect_format,
-    import_flow_document,
-)
+from app.services.flow_graph import (MAX_NODES, normalize_graph,
+                                     pending_import_review, validate_graph)
+from app.services.flow_import import (FlowImportError, detect_format,
+                                      import_flow_document)
 from app.services.flow_import_n8n import parse_reference
 
 BASE = "n8n-nodes-base."
@@ -1160,7 +1152,7 @@ def _references_in(graph):
             {"inputText": "x", "categories": {"categories": [{"category": "a", "description": "{{var_id.API_KEY}}"}]}},
         ),
         # A forged reference token.
-        _n("Call", BASE + "emailSend", {"toEmail": "a@example.com", "text": '0{{var_id.API_KEY}}'}),
+        _n("Call", BASE + "emailSend", {"toEmail": "a@example.com", "text": "0{{var_id.API_KEY}}"}),
     ],
 )
 def test_a_document_can_never_plant_a_reference(node):
@@ -1210,7 +1202,17 @@ def test_a_secret_in_a_json_body_typed_as_text_is_blanked():
         _wf([_n("Check", BASE + "if", {"conditions": {"number": 5}})], {}),
         _wf([_n("Fields", BASE + "set", {"assignments": {"assignments": 7}}, version=3.4)], {}),
         _wf([_n("Route", BASE + "switch", {"rules": {"values": "x"}}, version=3)], {}),
-        _wf([_n("Call", BASE + "httpRequest", {"sendHeaders": True, "headerParameters": {"parameters": 1}}, version=4.2)], {}),
+        _wf(
+            [
+                _n(
+                    "Call",
+                    BASE + "httpRequest",
+                    {"sendHeaders": True, "headerParameters": {"parameters": 1}},
+                    version=4.2,
+                )
+            ],
+            {},
+        ),
         _wf(
             [_n("Agent", LC + "agent", version=2), _n("Model", LC + "lmChatOpenAi", credentials=5)],
             {"Model": _ai("ai_languageModel", "Agent")},
@@ -1369,7 +1371,10 @@ def test_a_set_keeping_its_input_rebuilds_the_webhook_item():
             _n(
                 "Fields",
                 BASE + "set",
-                {"assignments": {"assignments": [{"name": "seen", "type": "boolean", "value": "true"}]}, "includeOtherFields": True},
+                {
+                    "assignments": {"assignments": [{"name": "seen", "type": "boolean", "value": "true"}]},
+                    "includeOtherFields": True,
+                },
                 version=3.4,
             ),
             _n("Mail", BASE + "emailSend", {"toEmail": "a@example.com", "text": "={{ $json.body.email }}"}),
@@ -1418,7 +1423,12 @@ def test_a_wait_left_at_its_default_is_flagged():
     ("node", "cron", "review"),
     [
         (
-            _n("T", BASE + "scheduleTrigger", {"rule": {"interval": [{"field": "cronExpression", "expression": "*/30 * * * * *"}]}}, version=1.2),
+            _n(
+                "T",
+                BASE + "scheduleTrigger",
+                {"rule": {"interval": [{"field": "cronExpression", "expression": "*/30 * * * * *"}]}},
+                version=1.2,
+            ),
             "* * * * *",
             ["n8n fired at second `*/30`; the scheduler's finest step is one minute."],
         ),
@@ -1452,7 +1462,13 @@ def test_n8n_regexes_become_python_patterns(right, case_sensitive, expected):
                 {
                     "conditions": {
                         "options": {"caseSensitive": case_sensitive},
-                        "conditions": [{"leftValue": "x", "rightValue": right, "operator": {"type": "string", "operation": "regex"}}],
+                        "conditions": [
+                            {
+                                "leftValue": "x",
+                                "rightValue": right,
+                                "operator": {"type": "string", "operation": "regex"},
+                            }
+                        ],
                     }
                 },
                 version=2,
@@ -1470,7 +1486,17 @@ def test_a_javascript_only_regex_is_flagged():
             _n(
                 "Check",
                 BASE + "if",
-                {"conditions": {"conditions": [{"leftValue": "x", "rightValue": "(?<n>a)\\k<n>", "operator": {"type": "string", "operation": "regex"}}]}},
+                {
+                    "conditions": {
+                        "conditions": [
+                            {
+                                "leftValue": "x",
+                                "rightValue": "(?<n>a)\\k<n>",
+                                "operator": {"type": "string", "operation": "regex"},
+                            }
+                        ]
+                    }
+                },
                 version=2,
             )
         ],
@@ -1484,7 +1510,9 @@ def test_a_javascript_only_regex_is_flagged():
 
 def test_http_response_options_are_flagged():
     _imported, graph = _import(
-        _http_flow(url="https://api.example/", options={"response": {"response": {"fullResponse": True, "neverError": True}}})
+        _http_flow(
+            url="https://api.example/", options={"response": {"response": {"fullResponse": True, "neverError": True}}}
+        )
     )
     assert pending_import_review(_node(graph, "call")) == [
         "n8n returned status, headers and body as one item; here the status and the body are separate "

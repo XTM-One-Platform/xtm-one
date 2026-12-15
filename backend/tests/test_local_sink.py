@@ -5,7 +5,6 @@ from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
-
 from app.models.llm_trace import LLMScore, LLMSpan, LLMTrace
 from app.services.tracing.base import SpanData, TraceData
 from app.services.tracing.local_sink import LocalPGSink, _strip_null_bytes

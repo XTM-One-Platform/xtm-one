@@ -10,7 +10,8 @@ from app.core.egress import egress_client
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 from . import _common
-from ._common import _BASE_URL, _CONCLUSION_ICONS, _PROVIDER, _coerce_int, _enc, _json_headers, parse_repo
+from ._common import (_BASE_URL, _CONCLUSION_ICONS, _PROVIDER, _coerce_int,
+                      _enc, _json_headers, parse_repo)
 
 _SOURCE = "integration:github"
 

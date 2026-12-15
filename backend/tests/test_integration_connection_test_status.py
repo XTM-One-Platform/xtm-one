@@ -12,13 +12,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-
 from app.api.v1 import integrations as integrations_api
-from app.api.v1.integrations import (
-    CONNECTION_TEST_UNTESTED,
-    connection_test_outcome,
-    typed_credential_untested,
-)
+from app.api.v1.integrations import (CONNECTION_TEST_UNTESTED,
+                                     connection_test_outcome,
+                                     typed_credential_untested)
 from tests.integration_credential_fakes import FakeSession, make_integration
 
 

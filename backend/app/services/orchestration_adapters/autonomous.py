@@ -54,30 +54,22 @@ import json
 import logging
 import time
 
-from sqlalchemy import select
-
 from app.core.config import settings
-from app.models.orchestration import (
-    TERMINAL_EXECUTION_STATES,
-    OrchestrationExecution,
-    OrchestrationOutboxEvent,
-)
+from app.models.orchestration import (TERMINAL_EXECUTION_STATES,
+                                      OrchestrationExecution,
+                                      OrchestrationOutboxEvent)
 from app.services import orchestration_engine as engine
-from app.services.autonomous_pentest import (
-    DECISION_AWAIT_FINDING,
-    DECISION_COMPLETED,
-    DECISION_CONTINUE,
-    DECISION_FAILED,
-    DECISION_WAITING_INPUT,
-    DEFAULT_FINDING_WAIT_SECONDS,
-    next_run_at,
-    run_autonomous_cycle,
-)
-from app.services.orchestration_adapters.base import (
-    AdapterContext,
-    AdapterResult,
-    OrchestrationAdapter,
-)
+from app.services.autonomous_pentest import (DECISION_AWAIT_FINDING,
+                                             DECISION_COMPLETED,
+                                             DECISION_CONTINUE,
+                                             DECISION_FAILED,
+                                             DECISION_WAITING_INPUT,
+                                             DEFAULT_FINDING_WAIT_SECONDS,
+                                             next_run_at, run_autonomous_cycle)
+from app.services.orchestration_adapters.base import (AdapterContext,
+                                                      AdapterResult,
+                                                      OrchestrationAdapter)
+from sqlalchemy import select
 
 logger = logging.getLogger(__name__)
 
@@ -259,15 +251,11 @@ class AutonomousPentestAdapter(OrchestrationAdapter):
         poll = settings.autonomous_cancel_poll_seconds
         return float(poll) if isinstance(poll, (int, float)) and poll > 0 else None
 
-    async def execute(
-        self, ctx: AdapterContext, execution: OrchestrationExecution
-    ) -> AdapterResult:
+    async def execute(self, ctx: AdapterContext, execution: OrchestrationExecution) -> AdapterResult:
         payload = execution.payload or {}
         openaev_run_id = payload.get("openaev_run_id")
         if not openaev_run_id:
-            return AdapterResult.failed(
-                "Autonomous payload missing openaev_run_id", retryable=False
-            )
+            return AdapterResult.failed("Autonomous payload missing openaev_run_id", retryable=False)
 
         state = _parse_adapter_state(execution.adapter_state)
         cycle = int(state.get("cycle", 0))
@@ -318,21 +306,14 @@ class AutonomousPentestAdapter(OrchestrationAdapter):
 
             if cycle >= MAX_CYCLES:
                 return AdapterResult.failed(
-                    f"Autonomous run exceeded the cycle cap ({MAX_CYCLES}); "
-                    "stopping to prevent an unbounded loop.",
+                    f"Autonomous run exceeded the cycle cap ({MAX_CYCLES}); stopping to prevent an unbounded loop.",
                     retryable=False,
                 )
 
             # Pass the current stall streak so the cycle prompt can warn the
             # orchestrator it is looping (the soft guard) before the hard stop.
-            cycle_payload = (
-                {**payload, "no_progress_streak": no_progress_streak}
-                if no_progress_streak > 0
-                else payload
-            )
-            outcome = await run_autonomous_cycle(
-                payload=cycle_payload, cycle=cycle, cancel_event=cancel_event
-            )
+            cycle_payload = {**payload, "no_progress_streak": no_progress_streak} if no_progress_streak > 0 else payload
+            outcome = await run_autonomous_cycle(payload=cycle_payload, cycle=cycle, cancel_event=cancel_event)
             cycle += 1
             cycles_this_burst += 1
 
@@ -364,11 +345,7 @@ class AutonomousPentestAdapter(OrchestrationAdapter):
                         await self._settle_openaev_planned(payload, outcome)
                     else:
                         await self._settle_openaev_completed(payload, outcome)
-                return AdapterResult.completed(
-                    payload_update={
-                        "last_reason": outcome.reason or "objective achieved"
-                    }
-                )
+                return AdapterResult.completed(payload_update={"last_reason": outcome.reason or "objective achieved"})
 
             if outcome.decision == DECISION_FAILED:
                 # A failed cycle is definitive for the engagement - the orchestrator
@@ -388,19 +365,13 @@ class AutonomousPentestAdapter(OrchestrationAdapter):
             # than run out the turn budget re-issuing calls that cannot succeed.
             # Non-retryable -> on_dead_letter posts FAILED with a freshly minted
             # token, so the terminal status lands despite the expired loop token.
-            if (
-                outcome.decision == DECISION_CONTINUE
-                and outcome.auth_failed
-                and not outcome.made_progress
-            ):
+            if outcome.decision == DECISION_CONTINUE and outcome.auth_failed and not outcome.made_progress:
                 logger.warning(
                     "[Autonomous] Run %s hit an unrecoverable auth storm "
                     "(JWT re-mint failed); dead-lettering immediately.",
                     openaev_run_id,
                 )
-                return AdapterResult.failed(
-                    _auth_failed_error(outcome), retryable=False
-                )
+                return AdapterResult.failed(_auth_failed_error(outcome), retryable=False)
 
             # ── Forward-progress (convergence) guard ──────────────────────
             # Only a ``continue`` decision can stall. The terminal decisions
@@ -432,10 +403,7 @@ class AutonomousPentestAdapter(OrchestrationAdapter):
             # waiting_input park where the operator did NOT respond this cycle,
             # and reset it otherwise (any other decision, or a waiting_input park
             # that consumed a fresh directive - a live dialogue, not a stall).
-            if (
-                outcome.decision == DECISION_WAITING_INPUT
-                and not outcome.consumed_directive
-            ):
+            if outcome.decision == DECISION_WAITING_INPUT and not outcome.consumed_directive:
                 waiting_input_rechecks += 1
             else:
                 waiting_input_rechecks = 0
@@ -447,9 +415,7 @@ class AutonomousPentestAdapter(OrchestrationAdapter):
             # await_event AFTER this returns, and the outbox resume settles once
             # the pause has released the lease (ResumeNotReadyError back-off
             # handles the race by design).
-            next_state = self._serialize_state(
-                cycle, outcome.decision, no_progress_streak, waiting_input_rechecks
-            )
+            next_state = self._serialize_state(cycle, outcome.decision, no_progress_streak, waiting_input_rechecks)
 
             if outcome.decision == DECISION_WAITING_INPUT:
                 # A BUILD (plan / author) is a bounded planning session, so an
@@ -481,9 +447,7 @@ class AutonomousPentestAdapter(OrchestrationAdapter):
                     rechecks=waiting_input_rechecks,
                 )
                 waiting_deadline = engagement_deadline if plan_mode else None
-                return AdapterResult.await_event(
-                    adapter_state=next_state, deadline_at=waiting_deadline
-                )
+                return AdapterResult.await_event(adapter_state=next_state, deadline_at=waiting_deadline)
 
             if outcome.decision == DECISION_AWAIT_FINDING:
                 # Long wait for a finding (default 24h for a phishing/human step);
@@ -495,9 +459,7 @@ class AutonomousPentestAdapter(OrchestrationAdapter):
                     outcome.decision,
                     delay=outcome.wait_seconds or DEFAULT_FINDING_WAIT_SECONDS,
                 )
-                return AdapterResult.await_event(
-                    adapter_state=next_state, deadline_at=engagement_deadline
-                )
+                return AdapterResult.await_event(adapter_state=next_state, deadline_at=engagement_deadline)
 
             # DECISION_CONTINUE (default): the orchestrator has more to do right
             # now. Keep looping IN-PROCESS while burst budget remains so the run
@@ -521,9 +483,7 @@ class AutonomousPentestAdapter(OrchestrationAdapter):
                 outcome.decision,
                 delay=CONTINUE_RESUME_DELAY_SECONDS,
             )
-            return AdapterResult.await_event(
-                adapter_state=next_state, deadline_at=engagement_deadline
-            )
+            return AdapterResult.await_event(adapter_state=next_state, deadline_at=engagement_deadline)
 
     def _cancelled_result(self) -> AdapterResult:
         """Result to return when a cancel was detected mid-burst.
@@ -534,9 +494,7 @@ class AutonomousPentestAdapter(OrchestrationAdapter):
         ``cancelled``. We stop the burst rather than parking a self-resume, so
         no scheduled event can revive it and no further step is authored.
         """
-        return AdapterResult.completed(
-            payload_update={"last_reason": "run cancelled by operator"}
-        )
+        return AdapterResult.completed(payload_update={"last_reason": "run cancelled by operator"})
 
     async def _emit_resume(
         self,
@@ -562,9 +520,7 @@ class AutonomousPentestAdapter(OrchestrationAdapter):
         )
 
     @staticmethod
-    def _serialize_state(
-        cycle: int, mode: str, no_progress_streak: int, waiting_input_rechecks: int
-    ) -> str:
+    def _serialize_state(cycle: int, mode: str, no_progress_streak: int, waiting_input_rechecks: int) -> str:
         """Serialize the adapter's progress cursor for adapter_state.
 
         Single source of truth for the JSON shape written by both the park
@@ -614,8 +570,7 @@ class AutonomousPentestAdapter(OrchestrationAdapter):
             with contextlib.suppress(Exception):
                 await ctx.db.rollback()
             logger.info(
-                "[Autonomous] Lost ownership of run %s mid-burst; stopping "
-                "before authoring another cycle.",
+                "[Autonomous] Lost ownership of run %s mid-burst; stopping before authoring another cycle.",
                 execution.id,
             )
             return False
@@ -690,9 +645,7 @@ class AutonomousPentestAdapter(OrchestrationAdapter):
         event off and retries, never stealing a live lease.
         """
         if event.event_type not in _RESUME_EVENT_TYPES:
-            logger.debug(
-                "AutonomousPentestAdapter ignoring event_type %s", event.event_type
-            )
+            logger.debug("AutonomousPentestAdapter ignoring event_type %s", event.event_type)
             return None
         # A cancel (operator stop / delete / restart on the OpenAEV side) makes the
         # execution terminal. A self-resume the prior cycle already scheduled can
@@ -761,9 +714,7 @@ class AutonomousPentestAdapter(OrchestrationAdapter):
                 exc_info=True,
             )
 
-    async def on_dead_letter(
-        self, ctx: AdapterContext, execution: OrchestrationExecution
-    ) -> None:
+    async def on_dead_letter(self, ctx: AdapterContext, execution: OrchestrationExecution) -> None:
         """Report a dead-lettered engagement back to OpenAEV's run status.
 
         Reached when the absolute engagement deadline is exceeded or attempts are
@@ -777,8 +728,7 @@ class AutonomousPentestAdapter(OrchestrationAdapter):
             return
         error = (
             execution.last_error
-            or "Autonomous run abandoned by the orchestration engine "
-            "(deadline exceeded or attempts exhausted)."
+            or "Autonomous run abandoned by the orchestration engine (deadline exceeded or attempts exhausted)."
         )
         try:
             await _report_run_failed(
@@ -795,9 +745,7 @@ class AutonomousPentestAdapter(OrchestrationAdapter):
             )
 
 
-async def _report_run_failed(
-    *, base_url: str, openaev_run_id: str, error: str, user_id: object
-) -> None:
+async def _report_run_failed(*, base_url: str, openaev_run_id: str, error: str, user_id: object) -> None:
     """POST a FAILED status update to OpenAEV's autonomous-run status endpoint."""
     await _post_run_status(
         base_url=base_url,
@@ -812,9 +760,7 @@ async def _report_run_failed(
     )
 
 
-async def _report_run_completed(
-    *, base_url: str, openaev_run_id: str, reason: str, user_id: object
-) -> None:
+async def _report_run_completed(*, base_url: str, openaev_run_id: str, reason: str, user_id: object) -> None:
     """POST a COMPLETED status update to OpenAEV's autonomous-run status endpoint (gap 1 backstop)."""
     await _post_run_status(
         base_url=base_url,
@@ -828,9 +774,7 @@ async def _report_run_completed(
     )
 
 
-async def _report_run_planned(
-    *, base_url: str, openaev_run_id: str, reason: str, user_id: object
-) -> None:
+async def _report_run_planned(*, base_url: str, openaev_run_id: str, reason: str, user_id: object) -> None:
     """POST a PLANNED status update to OpenAEV's autonomous-run status endpoint (plan-mode backstop)."""
     await _post_run_status(
         base_url=base_url,
@@ -844,9 +788,7 @@ async def _report_run_planned(
     )
 
 
-async def _post_run_status(
-    *, base_url: str, openaev_run_id: str, user_id: object, body: dict
-) -> None:
+async def _post_run_status(*, base_url: str, openaev_run_id: str, user_id: object, body: dict) -> None:
     """POST a status update to OpenAEV's autonomous-run status endpoint.
 
     Mints a cross-platform Ed25519 JWT for the run's operator (verified by
@@ -855,7 +797,6 @@ async def _post_run_status(
     can't be resolved.
     """
     import httpx
-
     from app.core.database import async_session
     from app.core.platform_identity import resolve_platform_call
     from app.core.utils import safe_uuid
@@ -883,9 +824,7 @@ async def _post_run_status(
         )
         return
     async with async_session() as db:
-        user = (
-            await db.execute(select(User).where(User.id == user_uuid))
-        ).scalar_one_or_none()
+        user = (await db.execute(select(User).where(User.id == user_uuid))).scalar_one_or_none()
         call = await resolve_platform_call(db, base_url)
     if user is None:
         logger.warning(
@@ -900,7 +839,5 @@ async def _post_run_status(
     token = issue_xtm_jwt(user_uuid, user.email, call.audience)
     url = f"{call.base_url}/api/autonomous-runs/{openaev_run_id}/status"
     async with httpx.AsyncClient(timeout=20.0) as client:
-        resp = await client.post(
-            url, json=body, headers={"Authorization": f"Bearer {token}"}
-        )
+        resp = await client.post(url, json=body, headers={"Authorization": f"Bearer {token}"})
         resp.raise_for_status()

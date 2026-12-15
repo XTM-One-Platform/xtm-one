@@ -138,9 +138,9 @@ def source_order(source: str, first: str, second: str) -> bool:
 
 
 def test_the_command_schema_takes_only_moves():
+    from app.api.v1.schemas.presentation import \
+        PresentationClickerCommandRequest
     from pydantic import ValidationError
-
-    from app.api.v1.schemas.presentation import PresentationClickerCommandRequest
 
     assert PresentationClickerCommandRequest(command="goto", index=2).index == 2
     for bad in ({"command": "blackout"}, {"command": "goto", "index": -1}, {"command": "exec"}):

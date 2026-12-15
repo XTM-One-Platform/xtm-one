@@ -14,7 +14,6 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
-
 from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.services import ctem_case_loop as loop
 from app.services import ctem_case_stall as stall
@@ -149,8 +148,10 @@ async def test_a_second_stall_window_raises_a_new_event_id() -> None:
 
 
 def test_the_stalled_event_is_registered_viewer_checked_and_heard_by_both_case_listeners() -> None:
-    from app.agents.builtin_agents import CTEM_F1_CASE_ASSIGNMENT, CTEM_F2_CASE_ASSIGNMENT
-    from app.services.platform_events import PLATFORM_EVENTS, VIEWER_CHECKED_EVENTS
+    from app.agents.builtin_agents import (CTEM_F1_CASE_ASSIGNMENT,
+                                           CTEM_F2_CASE_ASSIGNMENT)
+    from app.services.platform_events import (PLATFORM_EVENTS,
+                                              VIEWER_CHECKED_EVENTS)
 
     assert stall.CASE_STALLED == loop.CASE_STALLED
     assert stall.CASE_STALLED in loop.CASE_EVENTS
@@ -161,7 +162,8 @@ def test_the_stalled_event_is_registered_viewer_checked_and_heard_by_both_case_l
 
 
 def test_the_prefixes_match_the_loop_catalog() -> None:
-    from app.agents.builtin_agents import CTEM_KEY_PREFIX, CTEM_LOOP_REMINDER_PREFIX
+    from app.agents.builtin_agents import (CTEM_KEY_PREFIX,
+                                           CTEM_LOOP_REMINDER_PREFIX)
 
     catalog = (CTEM_LOOP_REMINDER_PREFIX,)
     assert CTEM_KEY_PREFIX == stall.GATE_KEY_PREFIX

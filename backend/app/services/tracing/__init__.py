@@ -13,45 +13,35 @@
 
 """Tracing pricing helpers."""
 
-from app.services.tracing.backfill import TraceBackfillCursor, TraceBackfillResult, TraceBackfillService
+from app.services.tracing.backfill import (TraceBackfillCursor,
+                                           TraceBackfillResult,
+                                           TraceBackfillService)
 from app.services.tracing.base import SpanData, TraceData, TracingBackend
 from app.services.tracing.clickhouse_sink import ClickHouseSink
-from app.services.tracing.cost_calculator import ModelPrice, calculate_costs, resolve_model_price
-from app.services.tracing.dispatcher import (
-    OVERFLOW_KEY,
-    TracingDispatcher,
-    get_tracing_dispatcher,
-    init_tracing_dispatcher,
-    shutdown_tracing_dispatcher,
-    submit_trace_for_flush,
-)
+from app.services.tracing.cost_calculator import (ModelPrice, calculate_costs,
+                                                  resolve_model_price)
+from app.services.tracing.dispatcher import (OVERFLOW_KEY, TracingDispatcher,
+                                             get_tracing_dispatcher,
+                                             init_tracing_dispatcher,
+                                             shutdown_tracing_dispatcher,
+                                             submit_trace_for_flush)
 from app.services.tracing.langfuse_sink import LangfuseSink
 from app.services.tracing.local_sink import LocalPGSink
 from app.services.tracing.parity_validation import (
-    TraceMetricCounts,
-    TraceMetricParity,
-    TraceParityStore,
-    TracePayloadMismatch,
-    TracePayloadParity,
-    TraceStoreParityReport,
-    TraceStoreParityValidator,
-    payload_fingerprint,
-    select_deterministic_trace_sample,
-)
-from app.services.tracing.price_loader import (
-    ModelPriceSeed,
-    ModelPricesPayload,
-    load_model_prices_payload,
-    sync_model_prices,
-)
-from app.services.tracing.store import (
-    MirrorTracingSink,
-    TraceStoreNotSupportedError,
-    build_trace_read_store,
-    build_trace_write_sink,
-    ensure_trace_read_provider_supported,
-    get_trace_store_provider,
-)
+    TraceMetricCounts, TraceMetricParity, TraceParityStore,
+    TracePayloadMismatch, TracePayloadParity, TraceStoreParityReport,
+    TraceStoreParityValidator, payload_fingerprint,
+    select_deterministic_trace_sample)
+from app.services.tracing.price_loader import (ModelPriceSeed,
+                                               ModelPricesPayload,
+                                               load_model_prices_payload,
+                                               sync_model_prices)
+from app.services.tracing.store import (MirrorTracingSink,
+                                        TraceStoreNotSupportedError,
+                                        build_trace_read_store,
+                                        build_trace_write_sink,
+                                        ensure_trace_read_provider_supported,
+                                        get_trace_store_provider)
 
 __all__ = [
     "OVERFLOW_KEY",

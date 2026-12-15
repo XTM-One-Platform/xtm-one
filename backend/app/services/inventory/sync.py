@@ -40,12 +40,11 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.utils import format_exception_message
 from app.models.organization_profile import OrganizationContextSync
 from app.models.user import User
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -290,7 +289,8 @@ def next_run(sync: Any, after: datetime) -> datetime | None:
 
 def records_busy_error() -> type[Exception]:
     """The asset lock's busy error (#4190), imported late as the records module imports the store."""
-    from app.services.inventory.asset_records import OrganizationAssetsBusyError
+    from app.services.inventory.asset_records import \
+        OrganizationAssetsBusyError
 
     return OrganizationAssetsBusyError
 
@@ -957,7 +957,8 @@ async def run_sync(db: AsyncSession, sync: OrganizationContextSync, *, trigger: 
             result["software_changed"] = await imp.store_endpoint_software(db, plan, user_id=owner.id)
         if not plan.error and sync.section == "assets" and sync.source == "github":
             # #5083: the repositories this read left out (forks, archived), read by the CTEM gate.
-            from app.services.ctem_scope_gate_store import LEFT_OUT_REPOSITORIES_KEY
+            from app.services.ctem_scope_gate_store import \
+                LEFT_OUT_REPOSITORIES_KEY
 
             result[LEFT_OUT_REPOSITORIES_KEY] = dict(getattr(plan, "left_out", None) or {})
         held_due = not plan.error and bool(
@@ -1231,9 +1232,7 @@ async def run_due_syncs(db: AsyncSession, *, now: datetime | None = None) -> int
                     format_exception_message(exc) or type(exc).__name__,
                 )
             else:
-                logger.error(
-                    "Organization sync %s failed: %s", sync_id, format_exception_message(exc), exc_info=True
-                )
+                logger.error("Organization sync %s failed: %s", sync_id, format_exception_message(exc), exc_info=True)
             try:
                 await _record_failure(db, sync_id, exc, interrupted=interrupted, prior=prior, started=started, now=now)
             except Exception:

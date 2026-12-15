@@ -12,12 +12,11 @@ import uuid
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
 from app.api import deps
 from app.api.v1 import agent_chats as agent_chats_api
 from app.core.database import get_db
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 
 class _RowResult:

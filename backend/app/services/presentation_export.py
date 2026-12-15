@@ -85,16 +85,13 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import quote, urlencode, urlsplit
 
 import jwt
-
 from app.core.config import settings
 from app.core.security import JWT_CLOCK_SKEW_LEEWAY
 from app.core.utils import format_exception_message, is_valid_uuid
-from app.services.chart_export import (
-    MIRRORED_CHART_KINDS,
-    NATIVE_CHART_KINDS,
-    TWO_AXIS_BARS_REASON,
-    TWO_AXIS_PICTURE_SERIES_KINDS,
-)
+from app.services.chart_export import (MIRRORED_CHART_KINDS,
+                                       NATIVE_CHART_KINDS,
+                                       TWO_AXIS_BARS_REASON,
+                                       TWO_AXIS_PICTURE_SERIES_KINDS)
 from app.services.presentation_pictures import is_file_reference_key
 from app.services.presentation_spec import CANVAS_SIZES_PX, PAGE_SIZES_IN
 
@@ -2529,9 +2526,7 @@ async def _capture_lifted(page, capture_id: str) -> bytes:
     """
     lifted = await page.evaluate(_LIFT_JS, [capture_id, True])
     try:
-        return await page.locator(f'[data-export-id="{capture_id}"]').screenshot(
-            type="png", timeout=CAPTURE_TIMEOUT_MS
-        )
+        return await page.locator(f'[data-export-id="{capture_id}"]').screenshot(type="png", timeout=CAPTURE_TIMEOUT_MS)
     finally:
         if lifted:
             await page.evaluate(_LIFT_JS, [capture_id, False])
@@ -2682,9 +2677,9 @@ async def _render_deck_once(
                         if item.get("lifted"):
                             result.captures[capture_id] = await _capture_lifted(page, capture_id)
                             continue
-                        result.captures[capture_id] = await page.locator(
-                            f'[data-export-id="{capture_id}"]'
-                        ).screenshot(type="png", timeout=CAPTURE_TIMEOUT_MS)
+                        result.captures[capture_id] = await page.locator(f'[data-export-id="{capture_id}"]').screenshot(
+                            type="png", timeout=CAPTURE_TIMEOUT_MS
+                        )
                     except Exception as exc:
                         # One un-capturable visual (0-size after layout,
                         # detached by a re-render) must not sink the deck.
@@ -2778,10 +2773,11 @@ async def open_render_page(
     ``True`` for one it fulfilled itself (the figure page's data, served by
     the process that renders it).
     """
-    from playwright.async_api import Route, async_playwright
+    from app.services.headless_render import (RENDER_CHROMIUM_ARGS,
+                                              RENDER_SERVICE_WORKERS)
+    from playwright.async_api import Route
     from playwright.async_api import TimeoutError as PlaywrightTimeout
-
-    from app.services.headless_render import RENDER_CHROMIUM_ARGS, RENDER_SERVICE_WORKERS
+    from playwright.async_api import async_playwright
 
     if signal not in RENDER_PAGE_SIGNALS:
         raise ValueError(f"unknown render page signal {signal!r}")
@@ -2878,14 +2874,14 @@ async def _load_deck_movies(
     ``MAX_EMBEDDED_MOVIE_BYTES`` is loaded. A larger or unreadable one keeps
     its poster picture and is named in the export log.
     """
-    from sqlalchemy import select
-
     from app.core.database import async_session
     from app.models.file_attachment import FileAttachment
     from app.models.user import User
     from app.services.file_access import can_read_file
-    from app.services.file_storage import FileNotFoundInStorageError, file_storage
+    from app.services.file_storage import (FileNotFoundInStorageError,
+                                           file_storage)
     from app.services.pptx_writer import MAX_EMBEDDED_MOVIE_BYTES
+    from sqlalchemy import select
 
     wanted: set[uuid.UUID] = set()
     for slide in primitives or []:

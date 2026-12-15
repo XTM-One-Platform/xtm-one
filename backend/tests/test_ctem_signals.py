@@ -16,8 +16,6 @@ from typing import Any
 
 import httpx
 import pytest
-from fastapi import FastAPI, Request
-
 from app.api.deps import get_current_user
 from app.api.v1 import ctem_signals as api_module
 from app.core.config import settings
@@ -25,8 +23,11 @@ from app.core.database import get_db
 from app.models.ctem_signal import SIGNAL_STATES, TRIGGER_PATHS, CtemSignal
 from app.services import ctem_signal_listeners as listeners
 from app.services import ctem_signals as signals
-from app.services.builtin_tools import CTEM_SIGNAL_TOOL_NAMES, build_ctem_signal_tools, offers_ctem_signal_tools
+from app.services.builtin_tools import (CTEM_SIGNAL_TOOL_NAMES,
+                                        build_ctem_signal_tools,
+                                        offers_ctem_signal_tools)
 from app.tools.base import ToolCall
+from fastapi import FastAPI, Request
 
 ORG = uuid.uuid4()
 NOW = datetime(2026, 11, 21, 7, 0, tzinfo=UTC)

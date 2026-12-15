@@ -6,7 +6,6 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-
 from app.core.config import settings
 from app.services import _sandbox_selector as ss
 from app.services import sandbox_pool_reaper as reaper

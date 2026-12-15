@@ -18,7 +18,6 @@ from __future__ import annotations
 from typing import Any, cast
 
 import pytest
-
 from app.agents.builtin_fleet_docs import _ctem_gates
 from app.services import ctem_cases as rules
 from app.services import ctem_threat_package_live as package_live
@@ -101,7 +100,8 @@ def _executor_and_tools(**kwargs: Any) -> tuple[Any, set[str]]:
 
 
 def test_live_writes_keep_the_draft_gate_on_a_fleet_that_gates_the_draft_validation() -> None:
-    from app.integrations.providers.opencti._common import _DRAFT_REQUIRED_TOOLS
+    from app.integrations.providers.opencti._common import \
+        _DRAFT_REQUIRED_TOOLS
 
     gated, _ = _executor_and_tools(live_writes=True, gated_draft_validation=True)
     ungated, _ = _executor_and_tools(live_writes=True)

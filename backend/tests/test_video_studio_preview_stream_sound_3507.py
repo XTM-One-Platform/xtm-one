@@ -22,8 +22,8 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-
-from app.services.video_studio import encoder, preview, preview_soundtrack, stitch
+from app.services.video_studio import (encoder, preview, preview_soundtrack,
+                                       stitch)
 from app.services.video_studio.timeline import ClipSound
 
 

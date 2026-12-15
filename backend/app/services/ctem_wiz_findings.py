@@ -184,7 +184,8 @@ async def record_findings(
     Each finding is written in its own savepoint (``db.begin_nested()``): one that fails is rolled back alone,
     counted ``failed`` and logged, and the rest of the batch is kept.
     """
-    from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals, exposure_findings
+    from app.services import (ctem_case_loop, ctem_scope_gate_store,
+                              ctem_signals, exposure_findings)
 
     at = now or datetime.now(UTC)
     pending = ctem_case_loop.PendingEvents()
@@ -359,10 +360,9 @@ async def read_and_record(
 
 async def _token(db: AsyncSession, skipped: set[str] | frozenset[str] = frozenset()) -> str | None:
     """The compound token of the first connected Wiz integration not taken off the source, read as its owner."""
-    from sqlalchemy import select
-
     from app.models.integration import Integration
     from app.services.integration_tools import _get_token
+    from sqlalchemy import select
 
     rows = (
         (
@@ -387,7 +387,9 @@ async def _token(db: AsyncSession, skipped: set[str] | frozenset[str] = frozense
 async def scheduled_pass(db: AsyncSession, *, deadline: float | None = None) -> dict[str, Any] | None:
     """The background pass: ``None`` when off, not due or not connected; else its counts (:func:`read_and_record`)."""
     from app.core.config import settings
-    from app.services.ctem_signal_sources import excluded_integrations, excluded_sources, is_excluded
+    from app.services.ctem_signal_sources import (excluded_integrations,
+                                                  excluded_sources,
+                                                  is_excluded)
     from app.services.organizations import get_primary
 
     if settings.is_copilot_like:

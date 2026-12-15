@@ -14,20 +14,16 @@ import importlib.util
 from pathlib import Path
 
 import pytest
-
 from app.api.v1 import integrations as integrations_api
 from app.core.security import encrypt_value
 from app.models.integration import Integration
-from app.services.integration_state import heal_status_after_test, status_for_auth_type
+from app.services.integration_state import (heal_status_after_test,
+                                            status_for_auth_type)
+from tests.test_integration_admin_oauth_credentials import \
+    member  # noqa: F401 - the fixture
 from tests.test_integration_admin_oauth_credentials import (
-    ADMIN_CLIENT_ID,
-    MIXED_AUTH_PROVIDER,
-    _admin_default,
-    _client,
-    _existing,
-    _FakeDb,
-    member,  # noqa: F401 - the fixture
-)
+    ADMIN_CLIENT_ID, MIXED_AUTH_PROVIDER, _admin_default, _client, _existing,
+    _FakeDb)
 
 
 def _row(**fields) -> Integration:

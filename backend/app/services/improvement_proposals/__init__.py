@@ -22,40 +22,19 @@ type shares, ``registry`` what each type does to its target.
 
 # Imported for its sandbox reference check: the copy a candidate run measures
 # outlives its expiry until the run is read.
-from app.services.improvement_proposals import candidate as _candidate  # noqa: F401
-from app.services.improvement_proposals.dedup import dedup_key, evidence_fingerprint
+from app.services.improvement_proposals import \
+    candidate as _candidate  # noqa: F401
+from app.services.improvement_proposals.dedup import (dedup_key,
+                                                      evidence_fingerprint)
 from app.services.improvement_proposals.lifecycle import (
-    AUDIT_ENTITY,
-    FiledProposal,
-    ProposalError,
-    ProposalSpec,
-    SettleResult,
-    any_surface_enabled,
-    approval_error,
-    approve,
-    blocking_proposal_on,
-    can_read,
-    file_proposal,
-    open_proposal_on,
-    reject,
-    set_proposal_status,
-    settle,
-    settle_open_proposals,
-    settle_status,
-    surface_enabled,
-    surface_filter,
-    watch_days,
-)
+    AUDIT_ENTITY, FiledProposal, ProposalError, ProposalSpec, SettleResult,
+    any_surface_enabled, approval_error, approve, blocking_proposal_on,
+    can_read, file_proposal, open_proposal_on, reject, set_proposal_status,
+    settle, settle_open_proposals, settle_status, surface_enabled,
+    surface_filter, watch_days)
 from app.services.improvement_proposals.registry import (
-    Applied,
-    LiveVerdict,
-    ProposalHandler,
-    TargetInfo,
-    handler_for,
-    handler_for_target,
-    register_live_watcher,
-    register_proposal_type,
-)
+    Applied, LiveVerdict, ProposalHandler, TargetInfo, handler_for,
+    handler_for_target, register_live_watcher, register_proposal_type)
 
 __all__ = [
     "AUDIT_ENTITY",

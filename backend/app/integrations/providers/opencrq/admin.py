@@ -32,17 +32,9 @@ import uuid
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._common import (
-    TENANT_PROP,
-    _clean_ids,
-    _client,
-    _client_only_hint,
-    _grc_link,
-    _one_line,
-    _quarantined,
-    _resolve_tenant,
-    _trpc,
-)
+from ._common import (TENANT_PROP, _clean_ids, _client, _client_only_hint,
+                      _grc_link, _one_line, _quarantined, _resolve_tenant,
+                      _trpc)
 
 logger = logging.getLogger(__name__)
 
@@ -75,9 +67,7 @@ _SCOPE_PROPS = {
     "estate_mode": {
         "type": "string",
         "enum": _ESTATE_MODES,
-        "description": (
-            "'open' measures the whole estate, 'closed' only the mapped assets."
-        ),
+        "description": ("'open' measures the whole estate, 'closed' only the mapped assets."),
     },
 }
 
@@ -86,30 +76,21 @@ def _is_number(value: object) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
-def _reaction_time_payload(
-    low: float | None, likely: float | None, high: float | None
-) -> tuple[dict, str | None]:
+def _reaction_time_payload(low: float | None, likely: float | None, high: float | None) -> tuple[dict, str | None]:
     """The three reaction-time keys OpenCRQ takes together, or why they are refused."""
     given = [v for v in (low, likely, high) if v is not None]
     if not given:
         return {}, None
     if len(given) != 3:
         return {}, (
-            "reaction_time_min_hours, reaction_time_likely_hours and "
-            "reaction_time_max_hours must be provided together."
+            "reaction_time_min_hours, reaction_time_likely_hours and reaction_time_max_hours must be provided together."
         )
     if not all(_is_number(v) for v in given):
         return {}, "The reaction times must be numbers of hours."
     if low < 0 or likely <= 0 or high <= 0:
-        return {}, (
-            "reaction_time_min_hours must be 0 or more; the likely and max "
-            "hours must be greater than 0."
-        )
+        return {}, ("reaction_time_min_hours must be 0 or more; the likely and max hours must be greater than 0.")
     if not low <= likely <= high:
-        return {}, (
-            "The reaction times must satisfy min <= likely <= max "
-            f"(got {low}, {likely}, {high})."
-        )
+        return {}, (f"The reaction times must satisfy min <= likely <= max (got {low}, {likely}, {high}).")
     return {
         "reactionTimeMin": low,
         "reactionTimeLikely": likely,
@@ -129,10 +110,7 @@ def _estate_mode(value: str | None) -> tuple[str | None, str | None]:
 def _mapped_ids(label: str, ids: list[str] | None) -> tuple[list[str], str | None]:
     unique = list(dict.fromkeys(_clean_ids(ids)))
     if len(unique) > _MAX_MAPPED_ASSETS:
-        return [], (
-            f"{label} holds {len(unique)} assets; a single save maps or unmaps "
-            f"at most {_MAX_MAPPED_ASSETS}."
-        )
+        return [], (f"{label} holds {len(unique)} assets; a single save maps or unmaps at most {_MAX_MAPPED_ASSETS}.")
     return unique, None
 
 
@@ -151,9 +129,7 @@ def _fmt_permissions(rows: list[dict]) -> list[str]:
     return lines
 
 
-def register(
-    base_url: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(base_url: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     # ── Users & permissions ───────────────────────────────────────────────
 
     async def list_opencrq_users(search: str = "", tenant_id: str = "") -> str:
@@ -161,7 +137,11 @@ def register(
         if err:
             return err
         users, err = await _trpc(
-            base_url, headers, "users.getUsers", "list users", tenant_id=tenant,
+            base_url,
+            headers,
+            "users.getUsers",
+            "list users",
+            tenant_id=tenant,
         )
         if err:
             return err
@@ -169,10 +149,7 @@ def register(
         if search:
             q = search.lower()
             users = [
-                u
-                for u in users
-                if q in (u.get("name", "") or "").lower()
-                or q in (u.get("email", "") or "").lower()
+                u for u in users if q in (u.get("name", "") or "").lower() or q in (u.get("email", "") or "").lower()
             ]
         if not users:
             return "No users matched."
@@ -192,26 +169,39 @@ def register(
         # One client for the whole multi-call handler (tenant resolution +
         # user + groups + roles) so the calls share a connection pool.
         async with _client(headers, timeout=30) as client:
-            tenant, err = await _resolve_tenant(
-                base_url, headers, tenant_id, client=client
-            )
+            tenant, err = await _resolve_tenant(base_url, headers, tenant_id, client=client)
             if err:
                 return err
             user, err = await _trpc(
-                base_url, headers, "users.getUser", "get user",
-                input={"id": user_id}, tenant_id=tenant, client=client,
+                base_url,
+                headers,
+                "users.getUser",
+                "get user",
+                input={"id": user_id},
+                tenant_id=tenant,
+                client=client,
             )
             if err:
                 return err
             if not user:
                 return f"User {user_id} not found."
             groups, groups_err = await _trpc(
-                base_url, headers, "groups.getUserGroups", "get user groups",
-                input={"userId": user_id}, tenant_id=tenant, client=client,
+                base_url,
+                headers,
+                "groups.getUserGroups",
+                "get user groups",
+                input={"userId": user_id},
+                tenant_id=tenant,
+                client=client,
             )
             roles, roles_err = await _trpc(
-                base_url, headers, "roles.getUserRoles", "get user roles",
-                input={"userId": user_id}, tenant_id=tenant, client=client,
+                base_url,
+                headers,
+                "roles.getUserRoles",
+                "get user roles",
+                input={"userId": user_id},
+                tenant_id=tenant,
+                client=client,
             )
         lines = [f"[User] {_one_line(user.get('name'), 120) or _one_line(user.get('email'), 120, '?')}"]
         lines.append(f"  ID: {user.get('id', 'N/A')}")
@@ -225,9 +215,7 @@ def register(
         if groups_err:
             notes.append(f"Groups: lookup failed - {groups_err}")
         else:
-            names = [
-                _one_line((g.get("group") or {}).get("name"), 120, "?") for g in groups or []
-            ]
+            names = [_one_line((g.get("group") or {}).get("name"), 120, "?") for g in groups or []]
             lines.append(f"  Groups: {', '.join(names) if names else 'none'}")
         if roles_err:
             notes.append(f"Roles: lookup failed - {roles_err}")
@@ -243,15 +231,17 @@ def register(
             return "user_id is required."
         # One client for the whole multi-call handler.
         async with _client(headers, timeout=30) as client:
-            tenant, err = await _resolve_tenant(
-                base_url, headers, tenant_id, client=client
-            )
+            tenant, err = await _resolve_tenant(base_url, headers, tenant_id, client=client)
             if err:
                 return err
             perms, err = await _trpc(
-                base_url, headers, "capabilities.getUserEffectivePermissions",
+                base_url,
+                headers,
+                "capabilities.getUserEffectivePermissions",
                 "get user permissions",
-                input={"userId": user_id}, tenant_id=tenant, client=client,
+                input={"userId": user_id},
+                tenant_id=tenant,
+                client=client,
             )
             if err:
                 return err
@@ -259,10 +249,13 @@ def register(
             platform_err = None
             if include_platform:
                 platform_perms, platform_err = await _trpc(
-                    base_url, headers,
+                    base_url,
+                    headers,
                     "platformCapabilities.getUserPlatformEffectivePermissions",
                     "get user platform permissions",
-                    input={"userId": user_id}, tenant_id=tenant, client=client,
+                    input={"userId": user_id},
+                    tenant_id=tenant,
+                    client=client,
                 )
         lines: list[str] = []
         notes: list[str] = []
@@ -294,8 +287,12 @@ def register(
         if err:
             return err
         members, err = await _trpc(
-            base_url, headers, "tenants.getTenantUsers", "list tenant users",
-            input={"tenantId": tenant}, tenant_id=tenant,
+            base_url,
+            headers,
+            "tenants.getTenantUsers",
+            "list tenant users",
+            input={"tenantId": tenant},
+            tenant_id=tenant,
         )
         if err:
             return err
@@ -336,26 +333,31 @@ def register(
         if title:
             payload["title"] = title
         _, err = await _trpc(
-            base_url, headers, "tenants.updateTenantUserProfile",
-            "update tenant user profile", input=payload, mutation=True,
+            base_url,
+            headers,
+            "tenants.updateTenantUserProfile",
+            "update tenant user profile",
+            input=payload,
+            mutation=True,
             tenant_id=tenant,
         )
         if err:
             return err
         return f"Updated tenant profile of user {user_id}."
 
-    async def remove_opencrq_tenant_user(
-        user_id: str = "", tenant_id: str = ""
-    ) -> str:
+    async def remove_opencrq_tenant_user(user_id: str = "", tenant_id: str = "") -> str:
         if not user_id:
             return "user_id is required."
         tenant, err = await _resolve_tenant(base_url, headers, tenant_id)
         if err:
             return err
         _, err = await _trpc(
-            base_url, headers, "tenants.removeTenantUser",
+            base_url,
+            headers,
+            "tenants.removeTenantUser",
             "remove tenant user",
-            input={"tenantId": tenant, "userId": user_id}, mutation=True,
+            input={"tenantId": tenant, "userId": user_id},
+            mutation=True,
             tenant_id=tenant,
         )
         if err:
@@ -367,9 +369,12 @@ def register(
             return "name is required."
         tenant_id = str(uuid.uuid4())
         _, err = await _trpc(
-            base_url, headers, "tenants.createTenantsTransaction",
+            base_url,
+            headers,
+            "tenants.createTenantsTransaction",
             "create tenant",
-            input={"id": tenant_id, "name": name}, mutation=True,
+            input={"id": tenant_id, "name": name},
+            mutation=True,
         )
         if err:
             return err
@@ -382,8 +387,12 @@ def register(
         if not ids:
             return "tenant_ids is required (one or more tenant UUIDs)."
         _, err = await _trpc(
-            base_url, headers, "tenants.deleteTenantsTransaction",
-            "delete tenants", input=ids, mutation=True,
+            base_url,
+            headers,
+            "tenants.deleteTenantsTransaction",
+            "delete tenants",
+            input=ids,
+            mutation=True,
         )
         if err:
             return err
@@ -426,9 +435,12 @@ def register(
             return err
         org_id = item["id"]
         _, err = await _trpc(
-            base_url, headers, "organizations.createOrganizationsTransaction",
+            base_url,
+            headers,
+            "organizations.createOrganizationsTransaction",
             "create organization",
-            input=[item], mutation=True,
+            input=[item],
+            mutation=True,
             tenant_id=tenant,
         )
         if err:
@@ -485,17 +497,10 @@ def register(
                 payload["employeeCount"] = None
             elif isinstance(employee_count, str) and employee_count.isdecimal():
                 payload["employeeCount"] = int(employee_count)
-            elif (
-                isinstance(employee_count, int)
-                and not isinstance(employee_count, bool)
-                and employee_count >= 0
-            ):
+            elif isinstance(employee_count, int) and not isinstance(employee_count, bool) and employee_count >= 0:
                 payload["employeeCount"] = employee_count
             else:
-                return (
-                    "employee_count must be a non-negative integer, or an empty "
-                    "string to remove it."
-                )
+                return "employee_count must be a non-negative integer, or an empty string to remove it."
         reaction, err = _reaction_time_payload(
             reaction_time_min_hours,
             reaction_time_likely_hours,
@@ -505,9 +510,7 @@ def register(
             return err
         if clear_reaction_time:
             if reaction:
-                return (
-                    "Set the reaction times or clear_reaction_time, not both."
-                )
+                return "Set the reaction times or clear_reaction_time, not both."
             reaction = {
                 "reactionTimeMin": None,
                 "reactionTimeLikely": None,
@@ -522,9 +525,7 @@ def register(
         added, err = _mapped_ids("mapped_asset_ids_added", mapped_asset_ids_added)
         if err:
             return err
-        removed, err = _mapped_ids(
-            "mapped_asset_ids_removed", mapped_asset_ids_removed
-        )
+        removed, err = _mapped_ids("mapped_asset_ids_removed", mapped_asset_ids_removed)
         if err:
             return err
         if added or removed:
@@ -535,17 +536,19 @@ def register(
         if err:
             return err
         _, err = await _trpc(
-            base_url, headers, "organizations.updateOrganization",
-            "update organization", input=payload, mutation=True,
+            base_url,
+            headers,
+            "organizations.updateOrganization",
+            "update organization",
+            input=payload,
+            mutation=True,
             tenant_id=tenant,
         )
         if err:
             return err
         return f"Updated organization {organization_id}. Read its stored fields back with get_opencrq_organization."
 
-    async def delete_opencrq_organizations(
-        organization_ids: list[str] | None = None, tenant_id: str = ""
-    ) -> str:
+    async def delete_opencrq_organizations(organization_ids: list[str] | None = None, tenant_id: str = "") -> str:
         ids = _clean_ids(organization_ids)
         if not ids:
             return "organization_ids is required (one or more org UUIDs)."
@@ -553,8 +556,13 @@ def register(
         if err:
             return err
         _, err = await _trpc(
-            base_url, headers, "organizations.deleteOrganizations",
-            "delete organizations", input=ids, mutation=True, tenant_id=tenant,
+            base_url,
+            headers,
+            "organizations.deleteOrganizations",
+            "delete organizations",
+            input=ids,
+            mutation=True,
+            tenant_id=tenant,
         )
         if err:
             return err
@@ -565,7 +573,10 @@ def register(
         if err:
             return err
         sectors, err = await _trpc(
-            base_url, headers, "sectors.getSectors", "list sectors",
+            base_url,
+            headers,
+            "sectors.getSectors",
+            "list sectors",
             tenant_id=tenant,
         )
         if err:
@@ -573,9 +584,7 @@ def register(
         sectors = sectors or []
         if search:
             q = search.lower()
-            sectors = [
-                s for s in sectors if q in (s.get("name", "") or "").lower()
-            ]
+            sectors = [s for s in sectors if q in (s.get("name", "") or "").lower()]
         if not sectors:
             return "No sectors matched."
         shown = sectors[:60]
@@ -590,7 +599,10 @@ def register(
         if err:
             return err
         countries, err = await _trpc(
-            base_url, headers, "countries.getCountries", "list countries",
+            base_url,
+            headers,
+            "countries.getCountries",
+            "list countries",
             tenant_id=tenant,
         )
         if err:
@@ -624,7 +636,10 @@ def register(
         if err:
             return err
         groups, err = await _trpc(
-            base_url, headers, "groups.getGroups", "list groups",
+            base_url,
+            headers,
+            "groups.getGroups",
+            "list groups",
             tenant_id=tenant,
         )
         if err:
@@ -643,26 +658,39 @@ def register(
             return "group_id is required."
         # One client for the whole multi-call handler (group + users + roles).
         async with _client(headers, timeout=30) as client:
-            tenant, err = await _resolve_tenant(
-                base_url, headers, tenant_id, client=client
-            )
+            tenant, err = await _resolve_tenant(base_url, headers, tenant_id, client=client)
             if err:
                 return err
             group, err = await _trpc(
-                base_url, headers, "groups.getGroup", "get group",
-                input={"id": group_id}, tenant_id=tenant, client=client,
+                base_url,
+                headers,
+                "groups.getGroup",
+                "get group",
+                input={"id": group_id},
+                tenant_id=tenant,
+                client=client,
             )
             if err:
                 return err
             if not group:
                 return f"Group {group_id} not found."
             users, users_err = await _trpc(
-                base_url, headers, "groups.getGroupUsers", "get group users",
-                input={"groupId": group_id}, tenant_id=tenant, client=client,
+                base_url,
+                headers,
+                "groups.getGroupUsers",
+                "get group users",
+                input={"groupId": group_id},
+                tenant_id=tenant,
+                client=client,
             )
             roles, roles_err = await _trpc(
-                base_url, headers, "groups.getGroupRoles", "get group roles",
-                input={"groupId": group_id}, tenant_id=tenant, client=client,
+                base_url,
+                headers,
+                "groups.getGroupRoles",
+                "get group roles",
+                input={"groupId": group_id},
+                tenant_id=tenant,
+                client=client,
             )
         lines = [f"[Group] {_one_line(group.get('name'), 200, '?')}"]
         lines.append(f"  ID: {group.get('id', 'N/A')}")
@@ -675,10 +703,7 @@ def register(
                 f"<{_one_line((u.get('user') or {}).get('email'), 120, '?')}>"
                 for u in users or []
             ]
-            lines.append(
-                f"  Members ({len(members)}): "
-                + (", ".join(members[:30]) if members else "none")
-            )
+            lines.append(f"  Members ({len(members)}): " + (", ".join(members[:30]) if members else "none"))
         if roles_err:
             notes.append(f"Roles: lookup failed - {roles_err}")
         else:
@@ -694,25 +719,31 @@ def register(
             return err
         group_id = str(uuid.uuid4())
         _, err = await _trpc(
-            base_url, headers, "groups.createGroup", "create group",
-            input={"id": group_id, "name": name}, mutation=True,
+            base_url,
+            headers,
+            "groups.createGroup",
+            "create group",
+            input={"id": group_id, "name": name},
+            mutation=True,
             tenant_id=tenant,
         )
         if err:
             return err
         return f"Created group '{name}' (id: {group_id})."
 
-    async def update_opencrq_group(
-        group_id: str = "", name: str = "", tenant_id: str = ""
-    ) -> str:
+    async def update_opencrq_group(group_id: str = "", name: str = "", tenant_id: str = "") -> str:
         if not group_id or not name:
             return "group_id and name are required."
         tenant, err = await _resolve_tenant(base_url, headers, tenant_id)
         if err:
             return err
         _, err = await _trpc(
-            base_url, headers, "groups.updateGroup", "update group",
-            input={"id": group_id, "name": name}, mutation=True,
+            base_url,
+            headers,
+            "groups.updateGroup",
+            "update group",
+            input={"id": group_id, "name": name},
+            mutation=True,
             tenant_id=tenant,
         )
         if err:
@@ -726,8 +757,13 @@ def register(
         if err:
             return err
         _, err = await _trpc(
-            base_url, headers, "groups.deleteGroup", "delete group",
-            input={"id": group_id}, mutation=True, tenant_id=tenant,
+            base_url,
+            headers,
+            "groups.deleteGroup",
+            "delete group",
+            input={"id": group_id},
+            mutation=True,
+            tenant_id=tenant,
         )
         if err:
             return err
@@ -744,13 +780,14 @@ def register(
         tenant, err = await _resolve_tenant(base_url, headers, tenant_id)
         if err:
             return err
-        procedure = (
-            "groups.addUserToGroup" if action == "add"
-            else "groups.removeUserFromGroup"
-        )
+        procedure = "groups.addUserToGroup" if action == "add" else "groups.removeUserFromGroup"
         _, err = await _trpc(
-            base_url, headers, procedure, f"{action} group member",
-            input={"groupId": group_id, "userId": user_id}, mutation=True,
+            base_url,
+            headers,
+            procedure,
+            f"{action} group member",
+            input={"groupId": group_id, "userId": user_id},
+            mutation=True,
             tenant_id=tenant,
         )
         if err:
@@ -770,13 +807,14 @@ def register(
         tenant, err = await _resolve_tenant(base_url, headers, tenant_id)
         if err:
             return err
-        procedure = (
-            "groups.addRoleToGroup" if action == "add"
-            else "groups.removeRoleFromGroup"
-        )
+        procedure = "groups.addRoleToGroup" if action == "add" else "groups.removeRoleFromGroup"
         _, err = await _trpc(
-            base_url, headers, procedure, f"{action} group role",
-            input={"groupId": group_id, "roleId": role_id}, mutation=True,
+            base_url,
+            headers,
+            procedure,
+            f"{action} group role",
+            input={"groupId": group_id, "roleId": role_id},
+            mutation=True,
             tenant_id=tenant,
         )
         if err:
@@ -792,7 +830,11 @@ def register(
         if err:
             return err
         roles, err = await _trpc(
-            base_url, headers, "roles.getRoles", "list roles", tenant_id=tenant,
+            base_url,
+            headers,
+            "roles.getRoles",
+            "list roles",
+            tenant_id=tenant,
         )
         if err:
             return err
@@ -810,27 +852,39 @@ def register(
             return "role_id is required."
         # One client for the whole multi-call handler (role + caps + groups).
         async with _client(headers, timeout=30) as client:
-            tenant, err = await _resolve_tenant(
-                base_url, headers, tenant_id, client=client
-            )
+            tenant, err = await _resolve_tenant(base_url, headers, tenant_id, client=client)
             if err:
                 return err
             role, err = await _trpc(
-                base_url, headers, "roles.getRole", "get role",
-                input={"id": role_id}, tenant_id=tenant, client=client,
+                base_url,
+                headers,
+                "roles.getRole",
+                "get role",
+                input={"id": role_id},
+                tenant_id=tenant,
+                client=client,
             )
             if err:
                 return err
             if not role:
                 return f"Role {role_id} not found."
             caps, caps_err = await _trpc(
-                base_url, headers, "roles.getRoleCapabilities",
+                base_url,
+                headers,
+                "roles.getRoleCapabilities",
                 "get role capabilities",
-                input={"roleId": role_id}, tenant_id=tenant, client=client,
+                input={"roleId": role_id},
+                tenant_id=tenant,
+                client=client,
             )
             groups, groups_err = await _trpc(
-                base_url, headers, "roles.getRoleGroups", "get role groups",
-                input={"roleId": role_id}, tenant_id=tenant, client=client,
+                base_url,
+                headers,
+                "roles.getRoleGroups",
+                "get role groups",
+                input={"roleId": role_id},
+                tenant_id=tenant,
+                client=client,
             )
         lines = [f"[Role] {_one_line(role.get('name'), 200, '?')}"]
         lines.append(f"  ID: {role.get('id', 'N/A')}")
@@ -838,21 +892,13 @@ def register(
         if caps_err:
             notes.append(f"Capabilities: lookup failed - {caps_err}")
         else:
-            names = [
-                _one_line((c.get("capability") or {}).get("name"), 120, "?") for c in caps or []
-            ]
-            lines.append(
-                f"  Capabilities: {', '.join(names) if names else 'none'}"
-            )
+            names = [_one_line((c.get("capability") or {}).get("name"), 120, "?") for c in caps or []]
+            lines.append(f"  Capabilities: {', '.join(names) if names else 'none'}")
         if groups_err:
             notes.append(f"Assigned to groups: lookup failed - {groups_err}")
         else:
-            names = [
-                _one_line((g.get("group") or {}).get("name"), 120, "?") for g in groups or []
-            ]
-            lines.append(
-                f"  Assigned to groups: {', '.join(names) if names else 'none'}"
-            )
+            names = [_one_line((g.get("group") or {}).get("name"), 120, "?") for g in groups or []]
+            lines.append(f"  Assigned to groups: {', '.join(names) if names else 'none'}")
         return _quarantined("", "\n".join(lines), "role", *notes)
 
     async def create_opencrq_role(name: str = "", tenant_id: str = "") -> str:
@@ -863,25 +909,31 @@ def register(
             return err
         role_id = str(uuid.uuid4())
         _, err = await _trpc(
-            base_url, headers, "roles.createRole", "create role",
-            input={"id": role_id, "name": name}, mutation=True,
+            base_url,
+            headers,
+            "roles.createRole",
+            "create role",
+            input={"id": role_id, "name": name},
+            mutation=True,
             tenant_id=tenant,
         )
         if err:
             return err
         return f"Created role '{name}' (id: {role_id})."
 
-    async def update_opencrq_role(
-        role_id: str = "", name: str = "", tenant_id: str = ""
-    ) -> str:
+    async def update_opencrq_role(role_id: str = "", name: str = "", tenant_id: str = "") -> str:
         if not role_id or not name:
             return "role_id and name are required."
         tenant, err = await _resolve_tenant(base_url, headers, tenant_id)
         if err:
             return err
         _, err = await _trpc(
-            base_url, headers, "roles.updateRole", "update role",
-            input={"id": role_id, "name": name}, mutation=True,
+            base_url,
+            headers,
+            "roles.updateRole",
+            "update role",
+            input={"id": role_id, "name": name},
+            mutation=True,
             tenant_id=tenant,
         )
         if err:
@@ -895,8 +947,13 @@ def register(
         if err:
             return err
         _, err = await _trpc(
-            base_url, headers, "roles.deleteRole", "delete role",
-            input={"id": role_id}, mutation=True, tenant_id=tenant,
+            base_url,
+            headers,
+            "roles.deleteRole",
+            "delete role",
+            input={"id": role_id},
+            mutation=True,
+            tenant_id=tenant,
         )
         if err:
             return err
@@ -916,14 +973,15 @@ def register(
         tenant, err = await _resolve_tenant(base_url, headers, tenant_id)
         if err:
             return err
-        procedure = (
-            "roles.addCapabilityToRole" if action == "add"
-            else "roles.removeCapabilityFromRole"
-        )
+        procedure = "roles.addCapabilityToRole" if action == "add" else "roles.removeCapabilityFromRole"
         _, err = await _trpc(
-            base_url, headers, procedure, f"{action} role capability",
+            base_url,
+            headers,
+            procedure,
+            f"{action} role capability",
             input={"roleId": role_id, "capabilityId": capability_id},
-            mutation=True, tenant_id=tenant,
+            mutation=True,
+            tenant_id=tenant,
         )
         if err:
             return err
@@ -936,8 +994,11 @@ def register(
         if err:
             return err
         caps, err = await _trpc(
-            base_url, headers, "capabilities.getCapabilities",
-            "list capabilities", tenant_id=tenant,
+            base_url,
+            headers,
+            "capabilities.getCapabilities",
+            "list capabilities",
+            tenant_id=tenant,
         )
         if err:
             return err
@@ -952,21 +1013,20 @@ def register(
 
     # ── Service accounts (read-only) & platform RBAC ──────────────────────
 
-    async def list_opencrq_service_accounts(
-        service_account_id: str = "", tenant_id: str = ""
-    ) -> str:
+    async def list_opencrq_service_accounts(service_account_id: str = "", tenant_id: str = "") -> str:
         # One client for the whole handler (list or detail multi-call).
         async with _client(headers, timeout=30) as client:
-            tenant, err = await _resolve_tenant(
-                base_url, headers, tenant_id, client=client
-            )
+            tenant, err = await _resolve_tenant(base_url, headers, tenant_id, client=client)
             if err:
                 return err
             if service_account_id:
                 account, err = await _trpc(
-                    base_url, headers, "serviceAccounts.getServiceAccount",
+                    base_url,
+                    headers,
+                    "serviceAccounts.getServiceAccount",
                     "get service account",
-                    input={"id": service_account_id}, tenant_id=tenant,
+                    input={"id": service_account_id},
+                    tenant_id=tenant,
                     client=client,
                 )
                 if err:
@@ -974,42 +1034,37 @@ def register(
                 if not account:
                     return f"Service account {service_account_id} not found."
                 groups, groups_err = await _trpc(
-                    base_url, headers,
+                    base_url,
+                    headers,
                     "serviceAccounts.getServiceAccountGroups",
                     "get service account groups",
                     input={"serviceAccountId": service_account_id},
-                    tenant_id=tenant, client=client,
+                    tenant_id=tenant,
+                    client=client,
                 )
                 perms, perms_err = await _trpc(
-                    base_url, headers,
+                    base_url,
+                    headers,
                     "capabilities.getServiceAccountEffectivePermissions",
                     "get service account permissions",
                     input={"serviceAccountId": service_account_id},
-                    tenant_id=tenant, client=client,
+                    tenant_id=tenant,
+                    client=client,
                 )
                 lines = [f"[ServiceAccount] {_one_line(account.get('name'), 200, '?')}"]
                 lines.append(f"  ID: {account.get('id', 'N/A')}")
                 notes: list[str] = []
-                link = _grc_link(
-                    base_url, tenant, "service_account", account.get("id")
-                )
+                link = _grc_link(base_url, tenant, "service_account", account.get("id"))
                 if link:
                     lines.append(link)
-                lines.append(
-                    f"  Active: {'yes' if account.get('active') else 'no'}"
-                )
+                lines.append(f"  Active: {'yes' if account.get('active') else 'no'}")
                 if account.get("description"):
                     lines.append(f"  Description: {_one_line(account['description'], 200)}")
                 if groups_err:
                     notes.append(f"Groups: lookup failed - {groups_err}")
                 else:
-                    names = [
-                        _one_line((g.get("group") or {}).get("name"), 120, "?")
-                        for g in groups or []
-                    ]
-                    lines.append(
-                        f"  Groups: {', '.join(names) if names else 'none'}"
-                    )
+                    names = [_one_line((g.get("group") or {}).get("name"), 120, "?") for g in groups or []]
+                    lines.append(f"  Groups: {', '.join(names) if names else 'none'}")
                 if perms_err:
                     notes.append(f"Permissions: lookup failed - {perms_err}")
                 elif perms:
@@ -1019,8 +1074,12 @@ def register(
                     lines.append("  Effective permissions: none")
                 return _quarantined("", "\n".join(lines), "service account", *notes)
             accounts, err = await _trpc(
-                base_url, headers, "serviceAccounts.getServiceAccounts",
-                "list service accounts", tenant_id=tenant, client=client,
+                base_url,
+                headers,
+                "serviceAccounts.getServiceAccounts",
+                "list service accounts",
+                tenant_id=tenant,
+                client=client,
             )
         if err:
             return err
@@ -1039,23 +1098,32 @@ def register(
     async def get_opencrq_platform_rbac(tenant_id: str = "") -> str:
         # One client for the whole multi-call handler (3 reads).
         async with _client(headers, timeout=30) as client:
-            tenant, err = await _resolve_tenant(
-                base_url, headers, tenant_id, client=client
-            )
+            tenant, err = await _resolve_tenant(base_url, headers, tenant_id, client=client)
             if err:
                 return err
             groups, groups_err = await _trpc(
-                base_url, headers, "platformGroups.getPlatformGroups",
-                "list platform groups", tenant_id=tenant, client=client,
+                base_url,
+                headers,
+                "platformGroups.getPlatformGroups",
+                "list platform groups",
+                tenant_id=tenant,
+                client=client,
             )
             roles, roles_err = await _trpc(
-                base_url, headers, "platformRoles.getPlatformRoles",
-                "list platform roles", tenant_id=tenant, client=client,
+                base_url,
+                headers,
+                "platformRoles.getPlatformRoles",
+                "list platform roles",
+                tenant_id=tenant,
+                client=client,
             )
             caps, caps_err = await _trpc(
-                base_url, headers,
+                base_url,
+                headers,
                 "platformCapabilities.getPlatformCapabilities",
-                "list platform capabilities", tenant_id=tenant, client=client,
+                "list platform capabilities",
+                tenant_id=tenant,
+                client=client,
             )
         lines: list[str] = []
         notes: list[str] = []
@@ -1081,9 +1149,7 @@ def register(
     executor.register("get_opencrq_user", get_opencrq_user)
     executor.register("get_opencrq_user_permissions", get_opencrq_user_permissions)
     executor.register("list_opencrq_tenant_users", list_opencrq_tenant_users)
-    executor.register(
-        "update_opencrq_tenant_user_profile", update_opencrq_tenant_user_profile
-    )
+    executor.register("update_opencrq_tenant_user_profile", update_opencrq_tenant_user_profile)
     executor.register("remove_opencrq_tenant_user", remove_opencrq_tenant_user)
     executor.register("create_opencrq_tenant", create_opencrq_tenant)
     executor.register("delete_opencrq_tenants", delete_opencrq_tenants)
@@ -1097,30 +1163,23 @@ def register(
     executor.register("create_opencrq_group", create_opencrq_group)
     executor.register("update_opencrq_group", update_opencrq_group)
     executor.register("delete_opencrq_group", delete_opencrq_group)
-    executor.register(
-        "manage_opencrq_group_membership", manage_opencrq_group_membership
-    )
+    executor.register("manage_opencrq_group_membership", manage_opencrq_group_membership)
     executor.register("manage_opencrq_group_roles", manage_opencrq_group_roles)
     executor.register("list_opencrq_roles", list_opencrq_roles)
     executor.register("get_opencrq_role", get_opencrq_role)
     executor.register("create_opencrq_role", create_opencrq_role)
     executor.register("update_opencrq_role", update_opencrq_role)
     executor.register("delete_opencrq_role", delete_opencrq_role)
-    executor.register(
-        "manage_opencrq_role_capabilities", manage_opencrq_role_capabilities
-    )
+    executor.register("manage_opencrq_role_capabilities", manage_opencrq_role_capabilities)
     executor.register("list_opencrq_capabilities", list_opencrq_capabilities)
-    executor.register(
-        "list_opencrq_service_accounts", list_opencrq_service_accounts
-    )
+    executor.register("list_opencrq_service_accounts", list_opencrq_service_accounts)
     executor.register("get_opencrq_platform_rbac", get_opencrq_platform_rbac)
 
     return [
         ToolDefinition(
             name="list_opencrq_users",
             description=(
-                "List the OpenCRQ platform users visible to the caller, "
-                "with optional text search on name / email."
+                "List the OpenCRQ platform users visible to the caller, with optional text search on name / email."
             ),
             input_schema={
                 "type": "object",
@@ -1133,10 +1192,7 @@ def register(
         ),
         ToolDefinition(
             name="get_opencrq_user",
-            description=(
-                "Get an OpenCRQ user's detail including their groups and "
-                "roles in the tenant."
-            ),
+            description=("Get an OpenCRQ user's detail including their groups and roles in the tenant."),
             input_schema={
                 "type": "object",
                 "properties": {
@@ -1171,10 +1227,7 @@ def register(
         ),
         ToolDefinition(
             name="list_opencrq_tenant_users",
-            description=(
-                "List the members of an OpenCRQ tenant with their "
-                "tenant-scoped display names and titles."
-            ),
+            description=("List the members of an OpenCRQ tenant with their tenant-scoped display names and titles."),
             input_schema={"type": "object", "properties": {**TENANT_PROP}},
             source=_SOURCE,
         ),
@@ -1315,10 +1368,7 @@ def register(
                     },
                     "sector_id": {
                         "type": "string",
-                        "description": (
-                            "Sector UUID (list_opencrq_sectors); an empty string "
-                            "removes the sector."
-                        ),
+                        "description": ("Sector UUID (list_opencrq_sectors); an empty string removes the sector."),
                     },
                     "country_ids": {
                         "type": "array",
@@ -1338,8 +1388,7 @@ def register(
                         "type": ["integer", "string"],
                         "minimum": 0,
                         "description": (
-                            "Number of employees, an integer or a decimal string; "
-                            "an empty string removes it."
+                            "Number of employees, an integer or a decimal string; an empty string removes it."
                         ),
                     },
                     "domain": {
@@ -1349,25 +1398,20 @@ def register(
                     **_SCOPE_PROPS,
                     "clear_reaction_time": {
                         "type": "boolean",
-                        "description": (
-                            "True removes the three reaction times; do not "
-                            "combine it with them."
-                        ),
+                        "description": ("True removes the three reaction times; do not combine it with them."),
                     },
                     "mapped_asset_ids_added": {
                         "type": "array",
                         "items": {"type": "string"},
                         "description": (
-                            "Supporting asset UUIDs to map into the scope "
-                            f"(at most {_MAX_MAPPED_ASSETS} per call)."
+                            f"Supporting asset UUIDs to map into the scope (at most {_MAX_MAPPED_ASSETS} per call)."
                         ),
                     },
                     "mapped_asset_ids_removed": {
                         "type": "array",
                         "items": {"type": "string"},
                         "description": (
-                            "Supporting asset UUIDs to unmap from the scope "
-                            f"(at most {_MAX_MAPPED_ASSETS} per call)."
+                            f"Supporting asset UUIDs to unmap from the scope (at most {_MAX_MAPPED_ASSETS} per call)."
                         ),
                     },
                     **TENANT_PROP,
@@ -1400,10 +1444,7 @@ def register(
         ),
         ToolDefinition(
             name="list_opencrq_sectors",
-            description=(
-                "List the sector reference dictionary of OpenCRQ (used "
-                "when configuring organizations)."
-            ),
+            description=("List the sector reference dictionary of OpenCRQ (used when configuring organizations)."),
             input_schema={
                 "type": "object",
                 "properties": {
@@ -1437,10 +1478,7 @@ def register(
         ),
         ToolDefinition(
             name="get_opencrq_group",
-            description=(
-                "Get an OpenCRQ group's detail including its members and "
-                "assigned roles."
-            ),
+            description=("Get an OpenCRQ group's detail including its members and assigned roles."),
             input_schema={
                 "type": "object",
                 "properties": {
@@ -1453,10 +1491,7 @@ def register(
         ),
         ToolDefinition(
             name="create_opencrq_group",
-            description=(
-                "Create a user group in an OpenCRQ tenant. Confirm with "
-                "the user before creating."
-            ),
+            description=("Create a user group in an OpenCRQ tenant. Confirm with the user before creating."),
             input_schema={
                 "type": "object",
                 "properties": {
@@ -1469,10 +1504,7 @@ def register(
         ),
         ToolDefinition(
             name="update_opencrq_group",
-            description=(
-                "Rename an OpenCRQ group. Confirm with the user before "
-                "updating."
-            ),
+            description=("Rename an OpenCRQ group. Confirm with the user before updating."),
             input_schema={
                 "type": "object",
                 "properties": {
@@ -1553,10 +1585,7 @@ def register(
         ),
         ToolDefinition(
             name="get_opencrq_role",
-            description=(
-                "Get an OpenCRQ role's detail including its capabilities "
-                "and the groups it is assigned to."
-            ),
+            description=("Get an OpenCRQ role's detail including its capabilities and the groups it is assigned to."),
             input_schema={
                 "type": "object",
                 "properties": {
@@ -1586,10 +1615,7 @@ def register(
         ),
         ToolDefinition(
             name="update_opencrq_role",
-            description=(
-                "Rename an OpenCRQ role. Confirm with the user before "
-                "updating."
-            ),
+            description=("Rename an OpenCRQ role. Confirm with the user before updating."),
             input_schema={
                 "type": "object",
                 "properties": {
@@ -1645,10 +1671,7 @@ def register(
         ),
         ToolDefinition(
             name="list_opencrq_capabilities",
-            description=(
-                "List the tenant-level RBAC capabilities available in "
-                "OpenCRQ (attachable to roles)."
-            ),
+            description=("List the tenant-level RBAC capabilities available in OpenCRQ (attachable to roles)."),
             input_schema={"type": "object", "properties": {**TENANT_PROP}},
             source=_SOURCE,
         ),

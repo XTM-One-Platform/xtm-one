@@ -25,9 +25,8 @@ import asyncio
 
 import numpy as np
 import pytest
-from scipy.ndimage import gaussian_filter, map_coordinates
-
 from app.services.video_studio import double_frames, quality
+from scipy.ndimage import gaussian_filter, map_coordinates
 
 H, W = 108, 192
 SCENE = {"type": "recording", "id": "s1"}

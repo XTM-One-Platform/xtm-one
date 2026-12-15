@@ -10,16 +10,15 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-import pytest
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.models.integration import Integration
 from app.models.organization import Organization
 from app.services import ctem_added_sources as added
 from app.services import ctem_signal_route_store as store
 from app.services import ctem_signal_sources as sources
 from app.services.ctem_signal_routes import NO_INTEGRATION_PROVIDERS, Route
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 
@@ -60,7 +59,6 @@ def test_the_state_filter_accepts_every_state_at_once() -> None:
     import inspect
 
     from annotated_types import MaxLen
-
     from app.api.v1.ctem_signals import list_ctem_added_sources
 
     query = inspect.signature(list_ctem_added_sources).parameters["state"].default

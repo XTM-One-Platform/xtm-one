@@ -13,15 +13,10 @@ from __future__ import annotations
 
 import inspect
 
-from jsonschema import validate
-
-from app.agents.builtin_agents import (
-    _STAGE_ASSESSMENT_SCHEMA,
-    _STAGE_DEFS,
-    _stage_persona,
-    _stage_prompt,
-)
+from app.agents.builtin_agents import (_STAGE_ASSESSMENT_SCHEMA, _STAGE_DEFS,
+                                       _stage_persona, _stage_prompt)
 from app.services import agent_chat
+from jsonschema import validate
 
 
 def _builder_source() -> str:
@@ -67,9 +62,10 @@ def test_the_block_lists_the_bindings_as_the_turn_pins_them():
     pinned_for_listing = source.index("await pin_bindings(", listed)
     assert listed < pinned_for_listing < source.index("_template_resolved: dict[str, str] = (")
     assert "for _slot, _iid in _listed_slots.items()" in source
-    assert "_resolved_bindings.bindings.items()" not in source.split("_listed_slots = ", 1)[1].split(
-        '"\\nConnected integrations:\\n"', 1
-    )[0]
+    assert (
+        "_resolved_bindings.bindings.items()"
+        not in source.split("_listed_slots = ", 1)[1].split('"\\nConnected integrations:\\n"', 1)[0]
+    )
     # The tools are pinned with the same accounts, whose use is read once.
     assert source.count("                _turn_pins,\n") == 2
     assert source.count("usable=_usable_pins") == 2

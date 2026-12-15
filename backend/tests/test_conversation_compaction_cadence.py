@@ -28,9 +28,8 @@ from __future__ import annotations
 
 import json
 
-import pytest
-
 import app.services.conversation_memory as cm
+import pytest
 from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse
 
 
@@ -46,9 +45,7 @@ class _CompactorStubLLM(BaseLLMProvider):
     async def chat(self, messages, **kwargs):
         self.chat_calls.append(list(messages))
         return ChatResponse(
-            content=json.dumps(
-                {"directives": ["use subregion filter"], "summary": "- recap"}
-            ),
+            content=json.dumps({"directives": ["use subregion filter"], "summary": "- recap"}),
             model="stub-model",
         )
 
@@ -132,12 +129,9 @@ async def test_no_recompaction_until_full_batch_accumulates(persist_spy):
 
     for new_messages in range(0, gap + 1):  # 0..gap new msgs: still below
         history = _post_compaction_history(new_messages)
-        result = await cm.manage_conversation_memory(
-            llm, history, conversation_id="conv-cadence"
-        )
+        result = await cm.manage_conversation_memory(llm, history, conversation_id="conv-cadence")
         assert llm.chat_calls == [], (
-            f"compactor ran with only {new_messages} new message(s) "
-            f"after the last compaction (gap is {gap})"
+            f"compactor ran with only {new_messages} new message(s) after the last compaction (gap is {gap})"
         )
         assert result == history
     assert persist_spy == []
@@ -149,9 +143,7 @@ async def test_recompaction_fires_once_batch_is_complete(persist_spy):
     gap = cm.SUMMARIZE_THRESHOLD - cm.KEEP_RECENT
 
     history = _post_compaction_history(gap + 1)
-    result = await cm.manage_conversation_memory(
-        llm, history, conversation_id="conv-cadence-2"
-    )
+    result = await cm.manage_conversation_memory(llm, history, conversation_id="conv-cadence-2")
 
     assert len(llm.chat_calls) == 1
     assert cm._is_compaction_message(result[0])
@@ -181,13 +173,10 @@ async def test_should_compact_agrees_with_engine(persist_spy):
     for history in cases:
         llm = _CompactorStubLLM()
         predicted = cm.should_compact(history)
-        await cm.manage_conversation_memory(
-            llm, history, conversation_id="conv-predicate"
-        )
+        await cm.manage_conversation_memory(llm, history, conversation_id="conv-predicate")
         ran = len(llm.chat_calls) > 0
         assert predicted == ran, (
-            f"should_compact={predicted} but engine ran={ran} for "
-            f"history of {len(history)} message(s)"
+            f"should_compact={predicted} but engine ran={ran} for history of {len(history)} message(s)"
         )
 
 
@@ -300,8 +289,6 @@ async def test_window_predicate_agrees_with_engine(persist_spy):
     ]
     for history in cases:
         llm = _CompactorStubLLM()
-        predicted = cm.should_compact(
-            history, context_window=cm.compaction_context_window(llm, None)
-        )
+        predicted = cm.should_compact(history, context_window=cm.compaction_context_window(llm, None))
         await cm.manage_conversation_memory(llm, history, conversation_id="conv-window")
         assert predicted == (len(llm.chat_calls) > 0)

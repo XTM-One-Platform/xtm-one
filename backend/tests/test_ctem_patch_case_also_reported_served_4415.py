@@ -18,7 +18,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_case_versions as versions
 
 SYNC = datetime(2026, 12, 8, 5, 22, 5, tzinfo=UTC)

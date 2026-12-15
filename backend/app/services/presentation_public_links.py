@@ -59,14 +59,13 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
+from app.core.security import decrypt_value, encrypt_value, hash_token
+from app.core.security_options import security_option
+from app.models.presentation import Presentation, PresentationPublicLink
 from cryptography.fernet import InvalidToken
 from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.core.security import decrypt_value, encrypt_value, hash_token
-from app.core.security_options import security_option
-from app.models.presentation import Presentation, PresentationPublicLink
 
 logger = logging.getLogger(__name__)
 
@@ -178,9 +177,7 @@ async def public_deck_ids(db: AsyncSession, presentation_ids: Iterable[uuid.UUID
     return {str(deck_id) for deck_id in rows.scalars().all()}
 
 
-async def resolve_public_link(
-    db: AsyncSession, token: object
-) -> tuple[Presentation, PresentationPublicLink] | None:
+async def resolve_public_link(db: AsyncSession, token: object) -> tuple[Presentation, PresentationPublicLink] | None:
     """The deck *token* opens and its link, or ``None``: an unknown, regenerated or disabled link, or the switch off.
 
     Every refusal is the same ``None``, so a caller answers them alike and the
@@ -501,12 +498,11 @@ async def public_presentation_payload(
     comments). Quote pictures keep the description they are announced by,
     never a filename.
     """
-    from app.services.presentation_pictures import load_quote_picture_labels, quote_picture_ids
-    from app.services.presentations import (
-        load_logo_asset_meta,
-        resolve_template_palette,
-        serialize_presentation,
-    )
+    from app.services.presentation_pictures import (load_quote_picture_labels,
+                                                    quote_picture_ids)
+    from app.services.presentations import (load_logo_asset_meta,
+                                            resolve_template_palette,
+                                            serialize_presentation)
 
     spec = public_spec(presentation.spec)
     palette = await resolve_template_palette(db, presentation.template_container_id, user_id=presentation.user_id)
@@ -633,7 +629,8 @@ async def public_pdf(
     """
     from app.core.database import release_db_connection_before_loop
     from app.core.rate_limit import enforce_rate_limit
-    from app.services.presentation_export import export_filename, render_public_deck_pdf
+    from app.services.presentation_export import (export_filename,
+                                                  render_public_deck_pdf)
 
     payload = await public_presentation_payload(db, presentation, link)
     key = pdf_fingerprint(payload)

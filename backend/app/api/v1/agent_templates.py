@@ -17,33 +17,26 @@ Templates are admin-managed. Built-in templates are seeded at startup and are
 fully editable afterward. Users can only list enabled templates.
 """
 
+from app.api.deps import get_current_user, require_admin, require_ai_enabled
+from app.api.v1.helpers import get_user_group_ids
+from app.api.v1.schemas.agent import (AgentTemplateResponse,
+                                      CreateTemplateRequest,
+                                      UpdateTemplateRequest)
+from app.core.database import get_db
+from app.models.agent_template import AgentTemplate
+from app.models.user import User
+from app.services.agent_template_skills import (ordered_skill_ids,
+                                                template_skill_slugs,
+                                                visible_skill_ids_by_slug)
+from app.services.audit import log_audit
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user, require_admin, require_ai_enabled
-from app.api.v1.helpers import get_user_group_ids
-from app.api.v1.schemas.agent import (
-    AgentTemplateResponse,
-    CreateTemplateRequest,
-    UpdateTemplateRequest,
-)
-from app.core.database import get_db
-from app.models.agent_template import AgentTemplate
-from app.models.user import User
-from app.services.agent_template_skills import (
-    ordered_skill_ids,
-    template_skill_slugs,
-    visible_skill_ids_by_slug,
-)
-from app.services.audit import log_audit
-
 template_router = APIRouter()
 
 
-def _to_template_response(
-    t: AgentTemplate, skill_ids_by_slug: dict[str, str] | None = None
-) -> AgentTemplateResponse:
+def _to_template_response(t: AgentTemplate, skill_ids_by_slug: dict[str, str] | None = None) -> AgentTemplateResponse:
     """The one serializer for every template endpoint.
 
     Extracted because the three hand-built constructions this replaces had
@@ -82,9 +75,7 @@ def _to_template_response(
 # ---------------------------------------------------------------------------
 
 
-async def _default_skill_resolution(
-    db: AsyncSession, user: User, templates: list[AgentTemplate]
-) -> dict[str, str]:
+async def _default_skill_resolution(db: AsyncSession, user: User, templates: list[AgentTemplate]) -> dict[str, str]:
     """``slug -> skill id`` for every default skill of *templates* the caller may attach."""
     slugs = {s for t in templates for s in template_skill_slugs(t.default_skills)}
     if not slugs:
@@ -104,19 +95,13 @@ async def list_templates(
     user: User = Depends(get_current_user),
 ):
     """List available agent templates (enabled ones for users, all for admins)."""
-    result = await db.execute(
-        select(AgentTemplate)
-        .where(AgentTemplate.enabled.is_(True))
-        .order_by(AgentTemplate.name)
-    )
+    result = await db.execute(select(AgentTemplate).where(AgentTemplate.enabled.is_(True)).order_by(AgentTemplate.name))
     templates = list(result.scalars().all())
     by_slug = await _default_skill_resolution(db, user, templates)
     return [_to_template_response(t, by_slug) for t in templates]
 
 
-@template_router.post(
-    "/templates", response_model=AgentTemplateResponse, status_code=201
-)
+@template_router.post("/templates", response_model=AgentTemplateResponse, status_code=201)
 async def create_template(
     body: CreateTemplateRequest,
     request: Request,
@@ -125,13 +110,9 @@ async def create_template(
     _ai_gate: None = Depends(require_ai_enabled),
 ):
     """Create a new agent template (admin only)."""
-    existing = await db.execute(
-        select(AgentTemplate).where(AgentTemplate.slug == body.slug)
-    )
+    existing = await db.execute(select(AgentTemplate).where(AgentTemplate.slug == body.slug))
     if existing.scalar_one_or_none():
-        raise HTTPException(
-            status_code=409, detail=f"Template with slug '{body.slug}' already exists"
-        )
+        raise HTTPException(status_code=409, detail=f"Template with slug '{body.slug}' already exists")
 
     template = AgentTemplate(
         slug=body.slug,
@@ -166,9 +147,7 @@ async def create_template(
     # Commit before answering: the get_db teardown only commits after the response is sent.
     await db.commit()
 
-    return _to_template_response(
-        template, await _default_skill_resolution(db, _admin, [template])
-    )
+    return _to_template_response(template, await _default_skill_resolution(db, _admin, [template]))
 
 
 @template_router.put("/templates/{slug}", response_model=AgentTemplateResponse)
@@ -224,9 +203,7 @@ async def update_template(
     # Commit before answering: the get_db teardown only commits after the response is sent.
     await db.commit()
 
-    return _to_template_response(
-        template, await _default_skill_resolution(db, _admin, [template])
-    )
+    return _to_template_response(template, await _default_skill_resolution(db, _admin, [template]))
 
 
 @template_router.delete("/templates/{slug}", status_code=204)

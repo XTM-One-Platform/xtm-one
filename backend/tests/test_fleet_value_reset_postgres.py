@@ -12,17 +12,16 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 
-import pytest
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
+import pytest
 from app.models.agent import Agent
 from app.models.fleet import Fleet, FleetMember
 from app.models.roi import RoiRunRecord
 from app.models.user import User
 from app.services import fleet_value_marks, roi_records, roi_report, roi_spend
 from app.services.workspaces import create_workspace
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -38,7 +37,9 @@ async def _session(prefix: str) -> AsyncIterator[AsyncSession]:
 
 
 async def _fleet(session: AsyncSession, slug: str) -> tuple[Fleet, Agent, Agent]:
-    owner = User(id=uuid.uuid4(), email=f"{slug}-{uuid.uuid4().hex[:8]}@test.local", full_name=slug, hashed_password="x")
+    owner = User(
+        id=uuid.uuid4(), email=f"{slug}-{uuid.uuid4().hex[:8]}@test.local", full_name=slug, hashed_password="x"
+    )
     session.add(owner)
     await session.flush()
     lead = Agent(id=uuid.uuid4(), name=f"{slug} lead", user_id=owner.id)

@@ -11,7 +11,6 @@ requested call and continues, letting the model produce a full plan.
 from __future__ import annotations
 
 import pytest
-
 from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse
 from app.tools import agent_loop as al
 from app.tools.base import ToolCall, ToolDefinition
@@ -108,9 +107,7 @@ async def test_dry_run_continues_past_tool_intent_and_returns_plan(
             ),
         ]
     )
-    messages: list[ChatMessage] = [
-        ChatMessage(role="user", content="dry run: notify the user")
-    ]
+    messages: list[ChatMessage] = [ChatMessage(role="user", content="dry run: notify the user")]
 
     response = await al.run_agent_loop(
         llm=llm,
@@ -121,15 +118,11 @@ async def test_dry_run_continues_past_tool_intent_and_returns_plan(
         progressive_tools=False,
     )
 
-    assert response.content == (
-        "Plan: I would send an email to user@example.com."
-    )
+    assert response.content == ("Plan: I would send an email to user@example.com.")
 
     # The transcript stays provider-valid: the assistant tool_calls message
     # is followed by a matching synthetic tool result.
-    synthetic = [
-        m for m in messages if m.role == "tool" and m.tool_call_id == "c1"
-    ]
+    synthetic = [m for m in messages if m.role == "tool" and m.tool_call_id == "c1"]
     assert len(synthetic) == 1
     assert "[dry-run] Tool 'send_email' was not executed" in synthetic[0].content
     assert "continue describing your plan" in synthetic[0].content
@@ -149,9 +142,7 @@ async def test_dry_run_appends_synthetic_result_for_each_parallel_call(
                 stop_reason="tool_calls",
                 tool_calls=[
                     ToolCall(id="c1", name="send_email", arguments={"to": "a@b.c"}),
-                    ToolCall(
-                        id="c2", name="search_knowledge", arguments={"query": "x"}
-                    ),
+                    ToolCall(id="c2", name="search_knowledge", arguments={"query": "x"}),
                 ],
             ),
             ChatResponse(content="Plan: email then search.", model="stub"),
@@ -169,14 +160,10 @@ async def test_dry_run_appends_synthetic_result_for_each_parallel_call(
     )
 
     assert response.content == "Plan: email then search."
-    tool_results = {
-        m.tool_call_id: m.content for m in messages if m.role == "tool"
-    }
+    tool_results = {m.tool_call_id: m.content for m in messages if m.role == "tool"}
     assert set(tool_results) == {"c1", "c2"}
     assert "[dry-run] Tool 'send_email' was not executed" in tool_results["c1"]
-    assert (
-        "[dry-run] Tool 'search_knowledge' was not executed" in tool_results["c2"]
-    )
+    assert "[dry-run] Tool 'search_knowledge' was not executed" in tool_results["c2"]
 
 
 @pytest.mark.asyncio
@@ -187,9 +174,7 @@ async def test_dry_run_repeated_tool_intents_stay_bounded(_quiet_langfuse):
         content="",
         model="stub",
         stop_reason="tool_calls",
-        tool_calls=[
-            ToolCall(id="c", name="send_email", arguments={"to": "a@b.c"})
-        ],
+        tool_calls=[ToolCall(id="c", name="send_email", arguments={"to": "a@b.c"})],
     )
     # Two tool-intent turns, then the model yields the plan.
     llm = _ScriptedLLM(
@@ -199,11 +184,7 @@ async def test_dry_run_repeated_tool_intents_stay_bounded(_quiet_langfuse):
                 content="",
                 model="stub",
                 stop_reason="tool_calls",
-                tool_calls=[
-                    ToolCall(
-                        id="c2", name="search_knowledge", arguments={"query": "x"}
-                    )
-                ],
+                tool_calls=[ToolCall(id="c2", name="search_knowledge", arguments={"query": "x"})],
             ),
             ChatResponse(content="Final plan.", model="stub"),
         ]
@@ -220,11 +201,7 @@ async def test_dry_run_repeated_tool_intents_stay_bounded(_quiet_langfuse):
     )
 
     assert response.content == "Final plan."
-    dry_run_results = [
-        m
-        for m in messages
-        if m.role == "tool" and "[dry-run]" in (m.content or "")
-    ]
+    dry_run_results = [m for m in messages if m.role == "tool" and "[dry-run]" in (m.content or "")]
     assert len(dry_run_results) == 2
 
 
@@ -253,9 +230,7 @@ async def test_dry_run_offers_all_tool_schemas_upfront(_quiet_langfuse):
                 content="",
                 model="stub",
                 stop_reason="tool_calls",
-                tool_calls=[
-                    ToolCall(id="c1", name="notion_tool_3", arguments={"q": "x"})
-                ],
+                tool_calls=[ToolCall(id="c1", name="notion_tool_3", arguments={"q": "x"})],
             ),
             ChatResponse(content="Plan: query notion.", model="stub"),
         ]
@@ -280,8 +255,6 @@ async def test_dry_run_offers_all_tool_schemas_upfront(_quiet_langfuse):
     assert sum(n.startswith("notion_tool_") for n in offered) == 18
 
     # The tool intent still got a synthetic dry-run result.
-    synthetic = [
-        m for m in messages if m.role == "tool" and m.tool_call_id == "c1"
-    ]
+    synthetic = [m for m in messages if m.role == "tool" and m.tool_call_id == "c1"]
     assert len(synthetic) == 1
     assert "[dry-run] Tool 'notion_tool_3' was not executed" in synthetic[0].content

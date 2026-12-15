@@ -9,9 +9,6 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 
 import pytest
-from fastapi import HTTPException
-from sqlalchemy import select
-
 from app.api.v1 import settings as settings_api
 from app.api.v1.platform_settings_helpers import get_platform_settings
 from app.api.v1.schemas.settings import RefreshModelsRequest
@@ -21,15 +18,12 @@ from app.models.audit_log import AuditLog
 from app.models.llm_config import LLMProviderConfig
 from app.models.model_catalog_announcement import ModelCatalogAnnouncement
 from app.models.user import User
-from tests.test_gateway_boot_model_listing_postgres import (
-    CHAT,
-    LISTED,
-    _boot,
-    _database,
-    _env,
-    _Gateway,
-    _gateway_row,
-)
+from fastapi import HTTPException
+from sqlalchemy import select
+from tests.test_gateway_boot_model_listing_postgres import (CHAT, LISTED,
+                                                            _boot, _database,
+                                                            _env, _Gateway,
+                                                            _gateway_row)
 
 pytestmark = pytest.mark.integration
 

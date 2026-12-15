@@ -36,95 +36,78 @@ import json
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import get_current_user
-from app.api.v1.helpers import (
-    can_authorize_integration,
-    can_manage,
-    get_user_group_ids,
-    get_user_integration,
-    require_admin_for_company_managed,
-)
-from app.api.v1.schemas.integration_openapi import (
-    ClientCertificateInfo,
-    ClientCertificateRequest,
-    DeviceAuthorizationInfo,
-    DevicePollRequest,
-    DevicePollResponse,
-    ImplicitTokenRequest,
-    ImplicitTokenResponse,
-    OpenAPIImportOptions,
-    OpenAPIOperationInfo,
-    OpenAPIPreviewResponse,
-    OpenAPIRefreshResponse,
-    OpenAPISelectionRequest,
-    OpenAPIServerInfo,
-    OpenAPISourceRequest,
-    OpenAPISpecResponse,
-    OpenAPITagInfo,
-    auth_option_info,
-    overrides_payload,
-)
+from app.api.v1.helpers import (can_authorize_integration, can_manage,
+                                get_user_group_ids, get_user_integration,
+                                require_admin_for_company_managed)
+from app.api.v1.schemas.integration_openapi import (ClientCertificateInfo,
+                                                    ClientCertificateRequest,
+                                                    DeviceAuthorizationInfo,
+                                                    DevicePollRequest,
+                                                    DevicePollResponse,
+                                                    ImplicitTokenRequest,
+                                                    ImplicitTokenResponse,
+                                                    OpenAPIImportOptions,
+                                                    OpenAPIOperationInfo,
+                                                    OpenAPIPreviewResponse,
+                                                    OpenAPIRefreshResponse,
+                                                    OpenAPISelectionRequest,
+                                                    OpenAPIServerInfo,
+                                                    OpenAPISourceRequest,
+                                                    OpenAPISpecResponse,
+                                                    OpenAPITagInfo,
+                                                    auth_option_info,
+                                                    overrides_payload)
 from app.core.database import get_db
 from app.core.rate_limit import enforce_rate_limit
 from app.core.security import decrypt_value, encrypt_value
-from app.integrations.app_device_sign_in import app_name_of, device_sign_in_of, device_sign_in_urls
-from app.integrations.client_certificate import (
-    CERTIFICATE_KEY,
-    CERTIFICATE_KEYS,
-    PASSPHRASE_KEY,
-    PRIVATE_KEY_KEY,
-    ClientCertificateError,
-    certificate_info,
-    parse_client_certificate,
-    stored_certificate,
-)
+from app.integrations.app_device_sign_in import (app_name_of,
+                                                 device_sign_in_of,
+                                                 device_sign_in_urls)
+from app.integrations.client_certificate import (CERTIFICATE_KEY,
+                                                 CERTIFICATE_KEYS,
+                                                 PASSPHRASE_KEY,
+                                                 PRIVATE_KEY_KEY,
+                                                 ClientCertificateError,
+                                                 certificate_info,
+                                                 parse_client_certificate,
+                                                 stored_certificate)
 from app.integrations.granted_scopes import record_granted_scopes
 from app.integrations.oauth import apply_oauth_token_expiry, get_state_data
-from app.integrations.oauth_device import (
-    STATUS_CONNECTED,
-    EndpointUnreachableError,
-    cancel_device_authorization,
-    poll_device_authorization,
-    start_app_device_authorization,
-    start_device_authorization,
-)
+from app.integrations.oauth_device import (STATUS_CONNECTED,
+                                           EndpointUnreachableError,
+                                           cancel_device_authorization,
+                                           poll_device_authorization,
+                                           start_app_device_authorization,
+                                           start_device_authorization)
 from app.integrations.oauth_token_grants import TokenGrantError, check_bearer
-from app.integrations.providers.openapi import decrypt_extra, integration_ssl_context
+from app.integrations.providers.openapi import (decrypt_extra,
+                                                integration_ssl_context)
 from app.models.integration import Integration
 from app.models.integration_openapi_spec import IntegrationOpenAPISpec
 from app.models.user import User
 from app.services.audit import log_audit
 from app.services.declarative_http_executor import same_origin
-from app.services.integration_user_credentials import (
-    holder_ref,
-    may_connect_own_account,
-    signs_in_own_account,
-    store_tokens,
-    upsert_user_credential,
-)
-from app.services.openapi_import import (
-    AUTH_TYPE_CLIENT_CREDENTIALS,
-    AUTH_TYPE_OAUTH_PASSWORD,
-    KIND_MUTUAL_TLS,
-    OPENAPI_PROVIDER,
-    AuthOption,
-    ImportPlan,
-    OpenAPIImportError,
-    SpecAnalysis,
-    analyze_source,
-    apply_plan,
-    carry_tool_overrides,
-    get_spec,
-    new_spec_row,
-    prepare_import,
-    update_selection,
-)
+from app.services.integration_user_credentials import (holder_ref,
+                                                       may_connect_own_account,
+                                                       signs_in_own_account,
+                                                       store_tokens,
+                                                       upsert_user_credential)
+from app.services.openapi_import import (AUTH_TYPE_CLIENT_CREDENTIALS,
+                                         AUTH_TYPE_OAUTH_PASSWORD,
+                                         KIND_MUTUAL_TLS, OPENAPI_PROVIDER,
+                                         AuthOption, ImportPlan,
+                                         OpenAPIImportError, SpecAnalysis,
+                                         analyze_source, apply_plan,
+                                         carry_tool_overrides, get_spec,
+                                         new_spec_row, prepare_import,
+                                         update_selection)
 from app.services.openapi_import.service import resolve_auth_option
 from app.services.vault import reveal_field
+from fastapi import (APIRouter, Depends, HTTPException, Request, Response,
+                     status)
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 
 async def _ensure_provider_enabled(db: AsyncSession = Depends(get_db)) -> None:
@@ -169,7 +152,6 @@ async def limit_spec_fetches(request: Request | None, user: User) -> None:
         window_seconds=60,
         bucket=str(user.id),
     )
-
 
 
 def _bad_request(exc: Exception) -> HTTPException:
@@ -345,9 +327,7 @@ def preview_response(analysis: SpecAnalysis) -> OpenAPIPreviewResponse:
     )
 
 
-def spec_response(
-    row: IntegrationOpenAPISpec, integration: Integration | None = None
-) -> OpenAPISpecResponse:
+def spec_response(row: IntegrationOpenAPISpec, integration: Integration | None = None) -> OpenAPISpecResponse:
     selected = set(row.selected_operation_keys or [])
     operations = [op for op in row.operations or [] if isinstance(op, dict)]
     tags = [OpenAPITagInfo(**t) for t in row.tags or [] if isinstance(t, dict) and t.get("name")]
@@ -385,9 +365,7 @@ def spec_response(
     )
 
 
-def _operation_info(
-    op: dict[str, Any], row: IntegrationOpenAPISpec, selected: set[str]
-) -> OpenAPIOperationInfo:
+def _operation_info(op: dict[str, Any], row: IntegrationOpenAPISpec, selected: set[str]) -> OpenAPIOperationInfo:
     """A stored operation with its tool as agents see it and as generated."""
     key = op.get("key")
     tool = (row.tool_definitions or {}).get(key)
@@ -407,9 +385,7 @@ def _operation_info(
 # ---------------------------------------------------------------------------
 
 
-async def _openapi_integration(
-    db: AsyncSession, user: User, integration_id: str, *, manage: bool
-) -> Integration:
+async def _openapi_integration(db: AsyncSession, user: User, integration_id: str, *, manage: bool) -> Integration:
     """A visible (or, with *manage*, editable) OpenAPI integration.
 
     Edit authority is exactly ``PUT /integrations/{id}``'s: admin for a
@@ -417,9 +393,7 @@ async def _openapi_integration(
     built-in.
     """
     user_group_ids = await get_user_group_ids(db, user.id)
-    integration = await get_user_integration(
-        db, user.id, integration_id, user_group_ids, is_admin=user.is_admin
-    )
+    integration = await get_user_integration(db, user.id, integration_id, user_group_ids, is_admin=user.is_admin)
     # A provider whose catalog declares a device sign-in shares the sign-in
     # routes (poll, cancel), never the spec ones (*manage*).
     if integration.provider != OPENAPI_PROVIDER and (manage or device_sign_in_of(integration.provider) is None):
@@ -428,9 +402,7 @@ async def _openapi_integration(
             detail="This integration is not an OpenAPI integration.",
         )
     if manage:
-        require_admin_for_company_managed(
-            integration, user, "Only admins can edit company-managed integrations"
-        )
+        require_admin_for_company_managed(integration, user, "Only admins can edit company-managed integrations")
         if not can_manage(user, integration, user_group_ids) or integration.is_builtin:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
@@ -596,9 +568,7 @@ async def update_openapi_operations(
     previous = list(row.selected_operation_keys or [])
     previous_overrides = dict(row.tool_overrides or {})
     try:
-        selected = update_selection(
-            row, body.selected_operations, overrides_payload(body.tool_overrides)
-        )
+        selected = update_selection(row, body.selected_operations, overrides_payload(body.tool_overrides))
     except OpenAPIImportError as exc:
         raise _bad_request(exc) from None
     await log_audit(
@@ -614,9 +584,7 @@ async def update_openapi_operations(
             "openapi_operations_added": [k for k in selected if k not in previous][:50],
             "openapi_operations_removed": [k for k in previous if k not in selected][:50],
             "openapi_tools_renamed": sorted(
-                k
-                for k, v in (row.tool_overrides or {}).items()
-                if previous_overrides.get(k) != v
+                k for k, v in (row.tool_overrides or {}).items() if previous_overrides.get(k) != v
             )[:50],
         },
     )
@@ -647,9 +615,7 @@ async def refresh_openapi_spec(
             detail="This spec was uploaded as a file: replace it with a new file instead.",
         )
     try:
-        document, analysis = await analyze_source(
-            url=row.source_url, content=None, tool_prefix=row.tool_prefix
-        )
+        document, analysis = await analyze_source(url=row.source_url, content=None, tool_prefix=row.tool_prefix)
     except OpenAPIImportError as exc:
         raise _bad_request(exc) from None
 
@@ -808,9 +774,7 @@ async def replace_spec(
     except OpenAPIImportError as exc:
         raise _bad_request(exc) from None
     if body.tool_overrides is None:
-        plan.tool_overrides = carry_tool_overrides(
-            row.tool_overrides, plan.analysis.tool_definitions()
-        )
+        plan.tool_overrides = carry_tool_overrides(row.tool_overrides, plan.analysis.tool_definitions())
     if plan.auth_option.integration_auth_type != integration.auth_type:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -824,10 +788,7 @@ async def replace_spec(
         apply_plan(row, plan)
     except OpenAPIImportError as exc:
         raise _bad_request(exc) from None
-    if (
-        plan.auth_option.kind == KIND_MUTUAL_TLS
-        and stored_certificate(decrypt_extra(integration)) is None
-    ):
+    if plan.auth_option.kind == KIND_MUTUAL_TLS and stored_certificate(decrypt_extra(integration)) is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="This API authenticates with a client certificate: add one before switching to it.",
@@ -945,9 +906,7 @@ async def set_client_certificate(
     return ClientCertificateInfo(**info.to_dict())
 
 
-@router.delete(
-    "/{integration_id}/openapi/client-certificate", status_code=status.HTTP_204_NO_CONTENT
-)
+@router.delete("/{integration_id}/openapi/client-certificate", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_client_certificate(
     integration_id: str,
     request: Request,
@@ -1078,15 +1037,14 @@ async def start_device_sign_in(integration: Integration, user: User) -> DeviceAu
     return DeviceAuthorizationInfo(**flow.to_dict())
 
 
-async def _store_user_tokens(
-    db: AsyncSession, integration: Integration, user: User, tokens: dict[str, Any]
-) -> Any:
+async def _store_user_tokens(db: AsyncSession, integration: Integration, user: User, tokens: dict[str, Any]) -> Any:
     """The tokens a user's sign-in produced, stored exactly as the OAuth callback stores them.
 
     On an integration whose people each connect their own account, a person's
     sign-in goes to their own credential. Returns the token holder.
     """
-    from app.api.oauth_callbacks import mark_authorized, store_authorized_tokens
+    from app.api.oauth_callbacks import (mark_authorized,
+                                         store_authorized_tokens)
 
     refresh = tokens.get("refresh_token")
     access_token = str(tokens["access_token"]).strip()
@@ -1113,7 +1071,8 @@ async def _store_user_tokens(
 
 async def _clear_refresh_cooldown(holder: Any) -> None:
     """A fresh sign-in ends any refresh back-off of the replaced tokens (after the commit)."""
-    from app.services.token_refresh import clear_refresh_cooldown, refresh_cooldown_key
+    from app.services.token_refresh import (clear_refresh_cooldown,
+                                            refresh_cooldown_key)
 
     await clear_refresh_cooldown(refresh_cooldown_key(holder_ref(holder)))
 
@@ -1188,9 +1147,7 @@ async def poll_device_sign_in(
     return DevicePollResponse(status=result.status, interval=result.interval, message=result.message)
 
 
-@router.delete(
-    "/{integration_id}/openapi/device/{flow_id}", status_code=status.HTTP_204_NO_CONTENT
-)
+@router.delete("/{integration_id}/openapi/device/{flow_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def cancel_device_sign_in(
     integration_id: str,
     flow_id: str,

@@ -15,10 +15,10 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.core import worker_shutdown
 from app.llm.base import ChatMessage
-from app.services import assignment_run_resume, background_checkpoint, turn_checkpoint
+from app.services import (assignment_run_resume, background_checkpoint,
+                          turn_checkpoint)
 from app.services.background_checkpoint import TaskCheckpoint, load_task_replay
 from app.tools.base import ToolCall
 

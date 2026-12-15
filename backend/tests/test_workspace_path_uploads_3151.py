@@ -17,7 +17,6 @@ from typing import Any
 
 import httpx
 import pytest
-
 from app.integrations import file_delivery
 from app.integrations.providers import google
 from app.integrations.providers import microsoft as ms
@@ -26,13 +25,8 @@ from app.services.sandbox_workspace import local
 from app.services.sandbox_workspace import session as session_module
 from app.services.sandbox_workspace.local import BlobCache
 from app.services.sandbox_workspace.store import MemoryWorkspaceStore
-from app.tools.base import (
-    WORKSPACE_FILE_ARGUMENT,
-    CallableToolExecutor,
-    CompositeToolExecutor,
-    FileContext,
-    ToolCall,
-)
+from app.tools.base import (WORKSPACE_FILE_ARGUMENT, CallableToolExecutor,
+                            CompositeToolExecutor, FileContext, ToolCall)
 
 MB = 1024 * 1024
 UPLOADS = ("upload_microsoft_drive_file", "send_microsoft_chat_file", "send_microsoft_channel_file")

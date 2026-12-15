@@ -10,25 +10,20 @@ import contextlib
 import uuid
 from types import SimpleNamespace
 
-import pytest
-from sqlalchemy import select
-
 import app.models  # noqa: F401 - register model metadata
+import pytest
 from app.models.dataset import Dataset, DatasetEntry
 from app.models.dataset_version import DatasetVersion, DatasetVersionEntry
 from app.models.user import User
 from app.services.evaluation import dataset_versioning
 from app.services.evaluation.dataset_conformance import (
-    check_expected_answers,
-    first_conformance_failure,
-    needs_expected_answers,
-)
+    check_expected_answers, first_conformance_failure, needs_expected_answers)
 from app.services.evaluation.metric_package.quality_adapter import (
-    build_quality_config,
-    run_quality,
-)
+    build_quality_config, run_quality)
 from app.services.evaluation.scorers import structured_output
-from app.services.evaluation.scorers.structured_output import validate_output_schema
+from app.services.evaluation.scorers.structured_output import \
+    validate_output_schema
+from sqlalchemy import select
 from tests.scratch_database import scratch_database
 
 # ── Dataset versioning and reproducibility ────────────────────────────────────────────
@@ -90,12 +85,10 @@ async def test_bump_version_creates_snapshot_on_mutation():
             assert version.entry_count == 3
 
             rows = (
-                await s.execute(
-                    select(DatasetVersionEntry).where(
-                        DatasetVersionEntry.version_id == version.id
-                    )
-                )
-            ).scalars().all()
+                (await s.execute(select(DatasetVersionEntry).where(DatasetVersionEntry.version_id == version.id)))
+                .scalars()
+                .all()
+            )
             assert len(rows) == 3
             assert {r.expected_answer for r in rows} == {"a0", "a1", "a2"}
             assert all(r.entry_id is not None for r in rows)
@@ -116,25 +109,21 @@ async def test_snapshot_is_immutable_after_edit():
 
             # Edit a live entry then snapshot again.
             entry = (
-                await s.execute(
-                    select(DatasetEntry)
-                    .where(DatasetEntry.dataset_id == ds.id)
-                    .order_by(DatasetEntry.position)
+                (
+                    await s.execute(
+                        select(DatasetEntry).where(DatasetEntry.dataset_id == ds.id).order_by(DatasetEntry.position)
+                    )
                 )
-            ).scalars().first()
+                .scalars()
+                .first()
+            )
             entry.expected_answer = "EDITED"
             v2 = await dataset_versioning.bump_version(s, ds)
             await s.commit()
 
             assert ds.current_version == 2
-            v1_answers = {
-                r.expected_answer
-                for r in await dataset_versioning.load_version_entries(s, v1_id)
-            }
-            v2_answers = {
-                r.expected_answer
-                for r in await dataset_versioning.load_version_entries(s, v2.id)
-            }
+            v1_answers = {r.expected_answer for r in await dataset_versioning.load_version_entries(s, v1_id)}
+            v2_answers = {r.expected_answer for r in await dataset_versioning.load_version_entries(s, v2.id)}
             assert "EDITED" not in v1_answers
             assert "EDITED" in v2_answers
     finally:
@@ -151,11 +140,7 @@ async def test_delete_entry_sets_snapshot_link_null_but_keeps_row():
             v1 = await dataset_versioning.bump_version(s, ds)
             await s.commit()
 
-            entry = (
-                await s.execute(
-                    select(DatasetEntry).where(DatasetEntry.dataset_id == ds.id)
-                )
-            ).scalars().first()
+            entry = (await s.execute(select(DatasetEntry).where(DatasetEntry.dataset_id == ds.id))).scalars().first()
             deleted_answer = entry.expected_answer
             await s.delete(entry)
             await s.commit()
@@ -179,21 +164,14 @@ async def test_rerun_against_pinned_version_is_reproducible():
             await dataset_versioning.bump_version(s, ds)
             await s.commit()
 
-            for e in (
-                await s.execute(
-                    select(DatasetEntry).where(DatasetEntry.dataset_id == ds.id)
-                )
-            ).scalars().all():
+            for e in (await s.execute(select(DatasetEntry).where(DatasetEntry.dataset_id == ds.id))).scalars().all():
                 e.expected_answer = e.expected_answer + "-v2"
             await dataset_versioning.bump_version(s, ds)
             await s.commit()
 
             fetched = await dataset_versioning.get_version(s, ds.id, 1)
             assert fetched is not None
-            v1_answers = {
-                r.expected_answer
-                for r in await dataset_versioning.load_version_entries(s, fetched.id)
-            }
+            v1_answers = {r.expected_answer for r in await dataset_versioning.load_version_entries(s, fetched.id)}
             assert v1_answers == {"a0", "a1"}  # original content, unaffected by v2
     finally:
         await cleanup()
@@ -231,10 +209,8 @@ async def test_snapshot_failure_rolls_back_fully():
             ds = await s.get(Dataset, ds_id)
             assert ds.current_version == 0
             versions = (
-                await s.execute(
-                    select(DatasetVersion).where(DatasetVersion.dataset_id == ds_id)
-                )
-            ).scalars().all()
+                (await s.execute(select(DatasetVersion).where(DatasetVersion.dataset_id == ds_id))).scalars().all()
+            )
             assert versions == []
     finally:
         await cleanup()
@@ -429,9 +405,7 @@ def test_structured_json_without_a_schema_is_unavailable_with_a_reason() -> None
     failure never measured, and a substitute measure a different quantity under the
     same name.
     """
-    config = build_quality_config(
-        "STRUCTURED_JSON", SimpleNamespace(default_output_schema=None), []
-    )
+    config = build_quality_config("STRUCTURED_JSON", SimpleNamespace(default_output_schema=None), [])
     outcomes = run_quality(
         family="STRUCTURED_JSON",
         reference='{"verdict": "clean"}',
@@ -559,9 +533,7 @@ def test_a_whole_document_failure_still_points_at_the_document() -> None:
         pytest.param(None, False, id="none"),
     ],
 )
-def test_only_a_json_schema_needs_the_expected_answers(
-    output_schema: dict | None, expected: bool
-) -> None:
+def test_only_a_json_schema_needs_the_expected_answers(output_schema: dict | None, expected: bool) -> None:
     """Saving a non-JSON schema must not read every entry's answer text.
 
     `check_expected_answers` returns `[]` for these types. The predicate uses the same

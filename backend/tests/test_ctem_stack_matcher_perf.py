@@ -12,7 +12,6 @@ from collections.abc import Iterator
 from typing import Any, SupportsIndex
 
 import pytest
-
 from app.services import ctem_cases_source as source
 from app.services import ctem_metrics_collector as collector
 from app.services.inventory import software_store as sw

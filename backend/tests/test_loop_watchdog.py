@@ -15,14 +15,10 @@ import threading
 import time
 
 import pytest
-
 from app.core import loop_watchdog
 from app.core.config import settings
-from app.core.loop_watchdog import (
-    EventLoopWatchdog,
-    start_loop_watchdog,
-    stop_loop_watchdog,
-)
+from app.core.loop_watchdog import (EventLoopWatchdog, start_loop_watchdog,
+                                    stop_loop_watchdog)
 from tests.conftest import reap_loop_watchdogs
 
 WATCHDOG_LOGGER = "app.loop_watchdog"
@@ -85,19 +81,13 @@ async def test_blocked_loop_produces_stack_dump_and_lag_report(caplog):
     # otherwise satisfy these existence assertions and make the test pass for
     # the wrong reason — the mirror image of the false failure that the same
     # sharing causes in test_healthy_loop_stays_silent below.
-    messages = [
-        m
-        for m in (r.getMessage() for r in caplog.records)
-        if f"'{watchdog.name}'" in m
-    ]
+    messages = [m for m in (r.getMessage() for r in caplog.records) if f"'{watchdog.name}'" in m]
     blocked = [m for m in messages if "has been BLOCKED" in m]
     assert blocked, f"expected in-stall stack dump, got: {messages}"
     # The dump must contain the event-loop thread's actual blocking frame.
     assert any(blocking_frame in m for m in blocked), blocked
 
-    assert any(
-        "stalled for" in m for m in messages
-    ), f"expected post-stall lag report, got: {messages}"
+    assert any("stalled for" in m for m in messages), f"expected post-stall lag report, got: {messages}"
 
 
 async def test_healthy_loop_stays_silent(caplog):
@@ -125,18 +115,12 @@ async def test_healthy_loop_stays_silent(caplog):
     # another test would otherwise fail this one from the outside — see
     # ``reap_loop_watchdogs`` in tests/conftest.py, which stops the leak at
     # its source. This filter is the second line of defence.
-    ours = [
-        r
-        for r in caplog.records
-        if r.name == WATCHDOG_LOGGER and f"'{watchdog.name}'" in r.getMessage()
-    ]
+    ours = [r for r in caplog.records if r.name == WATCHDOG_LOGGER and f"'{watchdog.name}'" in r.getMessage()]
     assert ours == []
 
 
 async def test_stop_cancels_heartbeat_and_joins_sampler():
-    watchdog = EventLoopWatchdog(
-        threshold_seconds=1.0, interval_seconds=0.05, name="stoppable"
-    )
+    watchdog = EventLoopWatchdog(threshold_seconds=1.0, interval_seconds=0.05, name="stoppable")
     watchdog.start()
     heartbeat = watchdog._heartbeat_task
     sampler = watchdog._sampler_thread

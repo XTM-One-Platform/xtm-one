@@ -14,17 +14,12 @@ import base64
 from typing import Any
 
 import pytest
-
 from app.integrations.providers import fortisiem as f
-from app.integrations.providers.fortisiem import (
-    _cell,
-    _parse_event_results,
-    _ts,
-    build_event_query_xml,
-    build_fortisiem_headers,
-    build_tools,
-    fortisiem_api_base,
-)
+from app.integrations.providers.fortisiem import (_cell, _parse_event_results,
+                                                  _ts, build_event_query_xml,
+                                                  build_fortisiem_headers,
+                                                  build_tools,
+                                                  fortisiem_api_base)
 from app.tools.base import CallableToolExecutor, ToolCall
 
 _TOKEN = "https://fortisiem.example.com||super||apiuser||s3cret"
@@ -64,9 +59,7 @@ class _SeqRecorder:
         return self._responses[min(len(self.calls) - 1, len(self._responses) - 1)], None
 
 
-def _build(
-    monkeypatch, payload: Any, text: str = ""
-) -> tuple[CallableToolExecutor, _Recorder]:
+def _build(monkeypatch, payload: Any, text: str = "") -> tuple[CallableToolExecutor, _Recorder]:
     recorder = _Recorder(payload, text)
     monkeypatch.setattr(f, "safe_request", recorder)
     executor = CallableToolExecutor()
@@ -99,9 +92,7 @@ def test_build_tools_empty_without_base_url():
 def test_build_tools_with_introspection_dummy():
     # The catalog introspects with the 2-part URL dummy; tools must still build.
     executor = CallableToolExecutor()
-    tools = build_tools(
-        token="https://dummy.example.com||__dummy__", executor=executor
-    )
+    tools = build_tools(token="https://dummy.example.com||__dummy__", executor=executor)
     assert len(tools) == 16
 
 
@@ -111,25 +102,18 @@ def test_build_tools_with_introspection_dummy():
 
 
 def test_fortisiem_api_base():
-    assert (
-        fortisiem_api_base("https://fsm.example.com/")
-        == "https://fsm.example.com/phoenix/rest"
-    )
+    assert fortisiem_api_base("https://fsm.example.com/") == "https://fsm.example.com/phoenix/rest"
 
 
 def test_basic_login_includes_organization():
     headers = build_fortisiem_headers("super", "apiuser", "s3cret")
-    decoded = base64.b64decode(
-        headers["Authorization"].removeprefix("Basic ")
-    ).decode()
+    decoded = base64.b64decode(headers["Authorization"].removeprefix("Basic ")).decode()
     assert decoded == "super/apiuser:s3cret"
 
 
 def test_basic_login_without_organization():
     headers = build_fortisiem_headers("", " apiuser ", " s3cret\n")
-    decoded = base64.b64decode(
-        headers["Authorization"].removeprefix("Basic ")
-    ).decode()
+    decoded = base64.b64decode(headers["Authorization"].removeprefix("Basic ")).decode()
     # No org -> bare username; credentials are stripped.
     assert decoded == "apiuser:s3cret"
 
@@ -177,11 +161,11 @@ def test_event_query_xml_escapes_constraint():
 def test_parse_event_results_renders_table():
     content = (
         '<queryResult totalCount="2"><events>'
-        '<event><attributes>'
+        "<event><attributes>"
         '<attribute name="eventType">PH_LOGON_FAILURE</attribute>'
         '<attribute name="srcIpAddr">10.0.0.5</attribute>'
         "</attributes></event>"
-        '<event><attributes>'
+        "<event><attributes>"
         '<attribute name="eventType">PH_LOGON_SUCCESS</attribute>'
         '<attribute name="srcIpAddr">10.0.0.6</attribute>'
         "</attributes></event>"
@@ -287,9 +271,7 @@ async def test_list_incidents_rejects_unknown_status(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_watchlist_failed_envelope_is_surfaced(monkeypatch):
-    executor, _ = _build(
-        monkeypatch, {"response": "Reason for failure", "status": "Failed"}
-    )
+    executor, _ = _build(monkeypatch, {"response": "Reason for failure", "status": "Failed"})
     result = await executor.execute_tool(
         ToolCall(id="c1", name="get_fortisiem_watchlist", arguments={"watchlist_id": 7})
     )
@@ -298,9 +280,7 @@ async def test_watchlist_failed_envelope_is_surfaced(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_add_watchlist_entries_posts_entry_objects(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, {"response": "Successfully added", "status": "Success"}
-    )
+    executor, recorder = _build(monkeypatch, {"response": "Successfully added", "status": "Success"})
     result = await executor.execute_tool(
         ToolCall(
             id="c1",
@@ -335,9 +315,7 @@ async def test_get_incident_rejects_non_numeric_id(monkeypatch):
 async def test_set_entry_state_coerces_string_false(monkeypatch):
     # bool("false") is True - the tool must parse string booleans so a
     # disable request is not silently turned into an enable.
-    executor, recorder = _build(
-        monkeypatch, {"response": {"id": 5, "state": "Disabled"}, "status": "Success"}
-    )
+    executor, recorder = _build(monkeypatch, {"response": {"id": 5, "state": "Disabled"}, "status": "Success"})
     result = await executor.execute_tool(
         ToolCall(
             id="c1",
@@ -418,9 +396,7 @@ async def test_run_event_query_rejects_unsafe_server_query_id(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_query_results_accepts_comma_query_id(monkeypatch):
-    recorder = _SeqRecorder(
-        [_StubResponse(None, "100"), _StubResponse(None, _RESULTS_XML)]
-    )
+    recorder = _SeqRecorder([_StubResponse(None, "100"), _StubResponse(None, _RESULTS_XML)])
     monkeypatch.setattr(f, "safe_request", recorder)
     executor = CallableToolExecutor()
     build_tools(token=_TOKEN, executor=executor)
@@ -456,12 +432,8 @@ async def test_query_results_rejects_malformed_query_id(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_status_reports_watchlist_count(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, {"response": {"entry_count": 6}, "status": "Success"}
-    )
-    result = await executor.execute_tool(
-        ToolCall(id="c1", name="get_fortisiem_status", arguments={})
-    )
+    executor, recorder = _build(monkeypatch, {"response": {"entry_count": 6}, "status": "Success"})
+    result = await executor.execute_tool(ToolCall(id="c1", name="get_fortisiem_status", arguments={}))
     assert recorder.calls[0]["url"].endswith("/phoenix/rest/watchlist/cnt")
     content = str(result.content)
     assert "Connected to Fortinet FortiSIEM" in content

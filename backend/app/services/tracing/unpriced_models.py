@@ -31,13 +31,12 @@ import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.redis import redis_client
 from app.core.utils import format_exception_message
 from app.models.llm_model_price import LLMModelPrice
 from app.models.llm_trace import LLMTrace
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -159,9 +158,7 @@ async def notify_unpriced_models(db: AsyncSession, redis: Any, *, now: datetime 
     new = [item for item in unpriced if item["model"] not in known]
     if not new:
         return []
-    admins = (
-        await db.execute(select(User.id).where(User.role == "admin", User.is_active.is_(True)))
-    ).scalars().all()
+    admins = (await db.execute(select(User.id).where(User.role == "admin", User.is_active.is_(True)))).scalars().all()
     if not admins:
         return []
     names = ", ".join(f"{item['model']} ({item['trace_count']} traces)" for item in new[:10])

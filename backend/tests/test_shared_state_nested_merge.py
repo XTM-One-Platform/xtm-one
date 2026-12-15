@@ -11,12 +11,12 @@ import uuid
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
-import pytest
-
 import app.services.shared_state as shared_state_service
+import pytest
 from app.services.builtin_tools import build_shared_state_tools
 from app.services.company_managed_writes import agent_writer
-from app.services.shared_state import deep_merge, parse_value_path, write_at_path
+from app.services.shared_state import (deep_merge, parse_value_path,
+                                       write_at_path)
 from app.tools.base import ToolCall
 
 COMPANY_AGENT = agent_writer(is_company_managed=True)
@@ -85,9 +85,7 @@ class _Session:
 
 
 async def _call(executor, name, /, **arguments):
-    return await executor.execute_tool(
-        ToolCall(id=str(uuid.uuid4()), name=name, arguments=arguments)
-    )
+    return await executor.execute_tool(ToolCall(id=str(uuid.uuid4()), name=name, arguments=arguments))
 
 
 # ── pure helpers ───────────────────────────────────────────────────────────

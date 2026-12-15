@@ -12,22 +12,12 @@ import inspect
 import uuid
 
 import pytest
-
-from app.services.flow_catalog import (
-    NODE_KINDS,
-    NODE_KINDS_BY_ID,
-    NodeKind,
-    graph_ai_dependency,
-)
+from app.services.flow_catalog import (NODE_KINDS, NODE_KINDS_BY_ID, NodeKind,
+                                       graph_ai_dependency)
 
 
 def _graph(*kinds: str) -> dict:
-    return {
-        "nodes": [
-            {"id": f"n{i}", "kind": kind, "config": {}}
-            for i, kind in enumerate(kinds)
-        ]
-    }
+    return {"nodes": [{"id": f"n{i}", "kind": kind, "config": {}} for i, kind in enumerate(kinds)]}
 
 
 # --- T044: the default is the safe one ------------------------------------
@@ -141,9 +131,7 @@ def test_every_capability_requires_ai():
 
 def test_a_deterministic_graph_does_not_require_ai():
     """The point of the feature: schedule → HTTP → notify keeps running."""
-    needs_ai, called = graph_ai_dependency(
-        _graph("trigger.schedule", "action.http_request", "action.notify")
-    )
+    needs_ai, called = graph_ai_dependency(_graph("trigger.schedule", "action.http_request", "action.notify"))
     assert needs_ai is False
     assert called == set()
 
@@ -197,9 +185,7 @@ def test_flow_call_is_reported_as_a_callee_not_as_an_ai_node():
 
 def test_a_flow_call_with_no_target_adds_no_dependency():
     """An unset target executes nothing, so it cannot need a model."""
-    graph = {
-        "nodes": [{"id": "n0", "kind": "flow.call", "config": {"flow_id": ""}}]
-    }
+    graph = {"nodes": [{"id": "n0", "kind": "flow.call", "config": {"flow_id": ""}}]}
     needs_ai, called = graph_ai_dependency(graph)
     assert needs_ai is False
     assert called == set()
@@ -242,14 +228,11 @@ def test_the_held_back_run_creates_no_orchestration_execution():
     # Parsed, not grepped: the comments in this function legitimately *mention*
     # ``create_flow_run`` (it is the thing whose sharing snapshot they mirror),
     # and a substring assertion failed on that mention.
-    tree = ast.parse(
-        textwrap.dedent(inspect.getsource(flow_triggers.hold_back_if_ai_required))
-    )
+    tree = ast.parse(textwrap.dedent(inspect.getsource(flow_triggers.hold_back_if_ai_required)))
     called = {
         node.func.id if isinstance(node.func, ast.Name) else node.func.attr
         for node in ast.walk(tree)
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Name | ast.Attribute)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name | ast.Attribute)
     }
     assert "create_flow_run" not in called
     assert "notify_orchestration_wake" not in called
@@ -272,11 +255,9 @@ def test_the_reason_is_written_where_runs_are_reviewed():
 def test_skipped_is_a_real_run_status_and_not_an_active_one():
     """A held-back run must not look like work in progress: the overlap guard
     (``has_active_run``) would then block the flow's next real trigger."""
-    from app.models.flow_run import (
-        FLOW_RUN_ACTIVE_STATUSES,
-        FLOW_RUN_STATUS_SKIPPED,
-        FLOW_RUN_STATUSES,
-    )
+    from app.models.flow_run import (FLOW_RUN_ACTIVE_STATUSES,
+                                     FLOW_RUN_STATUS_SKIPPED,
+                                     FLOW_RUN_STATUSES)
 
     assert FLOW_RUN_STATUS_SKIPPED in FLOW_RUN_STATUSES
     assert FLOW_RUN_STATUS_SKIPPED not in FLOW_RUN_ACTIVE_STATUSES
@@ -288,17 +269,11 @@ def test_the_check_constraint_admits_skipped():
 
     from app.models.flow_run import FlowRun
 
-    constraint = next(
-        c for c in FlowRun.__table__.constraints
-        if getattr(c, "name", "") == "ck_flow_runs_status"
-    )
+    constraint = next(c for c in FlowRun.__table__.constraints if getattr(c, "name", "") == "ck_flow_runs_status")
     assert "skipped" in str(constraint.sqltext)
 
     migration = (
-        Path(__file__).resolve().parent.parent
-        / "alembic"
-        / "versions"
-        / "ai2skipped02_add_flow_run_skipped_status.py"
+        Path(__file__).resolve().parent.parent / "alembic" / "versions" / "ai2skipped02_add_flow_run_skipped_status.py"
     ).read_text(encoding="utf-8")
     assert "'skipped'" in migration
 
@@ -362,9 +337,7 @@ async def test_ai_is_checked_before_the_graph_so_a_normal_platform_pays_nothing(
         name = "any"
         graph = _graph("agent")
 
-    assert await flow_triggers.hold_back_if_ai_required(
-        None, _Flow(), trigger_type="schedule"
-    ) is False
+    assert await flow_triggers.hold_back_if_ai_required(None, _Flow(), trigger_type="schedule") is False
     assert walked == [], "the graph must not be walked when AI is on"
 
 
@@ -372,7 +345,7 @@ async def test_ai_is_checked_before_the_graph_so_a_normal_platform_pays_nothing(
 
 
 def test_deterministic_flow_surfaces_are_not_behind_the_ai_state_gate():
-    """"AI off" must not mean "flows off" (FR-014, UPGRADING.md).
+    """ "AI off" must not mean "flows off" (FR-014, UPGRADING.md).
 
     ``require_agentic_ai`` refuses on the *resolved AI state*, so leaving these
     endpoints behind it meant a schedule→HTTP→notify flow could not be created,
@@ -385,7 +358,8 @@ def test_deterministic_flow_surfaces_are_not_behind_the_ai_state_gate():
     """
     import inspect
 
-    from app.api.v1 import flow_event_types, flow_runs, flows, integrations, variables
+    from app.api.v1 import (flow_event_types, flow_runs, flows, integrations,
+                            variables)
 
     for module in (flows, flow_runs, flow_event_types, variables, integrations):
         source = inspect.getsource(module)
@@ -399,12 +373,10 @@ def test_deterministic_flow_surfaces_are_not_behind_the_ai_state_gate():
         offenders = [
             line.strip()
             for line in source.splitlines()
-            if "Depends(require_agentic_ai)" in line
-            or "Depends(require_ai_enabled)" in line
+            if "Depends(require_agentic_ai)" in line or "Depends(require_ai_enabled)" in line
         ]
         assert not offenders, (
-            f"{module.__name__} gates a deterministic-capable surface on the "
-            f"resolved AI state: {offenders}"
+            f"{module.__name__} gates a deterministic-capable surface on the resolved AI state: {offenders}"
         )
 
 

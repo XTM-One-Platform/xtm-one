@@ -17,11 +17,11 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text
+from app.core.database import Base
+from sqlalchemy import (Boolean, DateTime, ForeignKey, Index, Integer, String,
+                        Text, UniqueConstraint, text)
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
 
 #: The review cadences a PIR may carry (the profile's former ``PirDetail`` values).
 PIR_REVIEW_CADENCES: tuple[str, ...] = ("", "weekly", "monthly", "quarterly", "half_yearly", "yearly")

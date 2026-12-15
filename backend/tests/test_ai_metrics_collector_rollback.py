@@ -10,9 +10,8 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import pytest
-
 import app.services.ai_metrics_collector as collector_mod
+import pytest
 
 
 def _mock_db(*, active: bool):

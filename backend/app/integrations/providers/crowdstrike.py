@@ -46,23 +46,16 @@ from datetime import UTC, datetime
 from typing import Any
 
 import httpx
-
 from app.core.egress import egress_client
 from app.core.utils import format_exception_message
-from app.integrations.file_delivery import (
-    PersistFileFn,
-    deliver_file,
-    deliver_live_artefact,
-    fetch_file,
-    read_pipe_file,
-)
-from app.integrations.http import (
-    format_entity_list,
-    parse_compound_token,
-    safe_request,
-)
+from app.integrations.file_delivery import (PersistFileFn, deliver_file,
+                                            deliver_live_artefact, fetch_file,
+                                            read_pipe_file)
+from app.integrations.http import (format_entity_list, parse_compound_token,
+                                   safe_request)
 from app.services.branding import get_cached_branding
-from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.base import (CallableToolExecutor, FileContext, ToolDefinition,
+                            ToolResult)
 
 logger = logging.getLogger(__name__)
 
@@ -212,9 +205,7 @@ def resolve_base_url(cloud: str) -> str:
     return _CLOUD_BASE_URLS.get(lowered, _DEFAULT_BASE_URL)
 
 
-async def _request_token_with_ttl(
-    base_url: str, client_id: str, client_secret: str
-) -> tuple[str | None, int]:
+async def _request_token_with_ttl(base_url: str, client_id: str, client_secret: str) -> tuple[str | None, int]:
     """Exchange client credentials for a Falcon OAuth2 bearer token.
 
     Returns ``(access_token, expires_in_seconds)`` on success, or
@@ -244,9 +235,7 @@ async def _request_token_with_ttl(
     return None, 0
 
 
-async def request_falcon_token(
-    base_url: str, client_id: str, client_secret: str
-) -> tuple[str | None, int]:
+async def request_falcon_token(base_url: str, client_id: str, client_secret: str) -> tuple[str | None, int]:
     """Public form of the Falcon token exchange, shared by the NGSIEM provider.
 
     Same contract as ``_request_token_with_ttl``: ``(access_token,
@@ -264,9 +253,7 @@ def _headers(access_token: str) -> dict[str, str]:
     }
 
 
-async def validate_connection(
-    base_url: str, client_id: str, client_secret: str
-) -> tuple[bool, str]:
+async def validate_connection(base_url: str, client_id: str, client_secret: str) -> tuple[bool, str]:
     """Verify Falcon credentials by performing an OAuth2 token exchange.
 
     Returns ``(ok, message)``. A successful token exchange against the tenant's
@@ -279,8 +266,7 @@ async def validate_connection(
     if token:
         return True, "CrowdStrike Falcon is connected and authenticated."
     return False, (
-        "Authentication failed — check the client ID/secret and confirm the "
-        "cloud region matches your Falcon tenant."
+        "Authentication failed — check the client ID/secret and confirm the cloud region matches your Falcon tenant."
     )
 
 
@@ -432,9 +418,7 @@ def build_tools(
                 # Empty body (e.g. 202/204) – treat as success with no payload.
                 return {}, None
 
-    async def _download(
-        path: str, action: str, *, params: dict[str, Any]
-    ) -> tuple[bytes | None, str | None]:
+    async def _download(path: str, action: str, *, params: dict[str, Any]) -> tuple[bytes | None, str | None]:
         """Authenticated binary GET returning ``(bytes, error)``.
 
         The artifacts endpoint serves gzip (``Accept-Encoding: gzip``); a body
@@ -469,10 +453,7 @@ def build_tools(
             except zlib.error:
                 pass
         if len(data) > _MAX_DOWNLOAD_BYTES:
-            return None, (
-                f"Error: the file is over the {_MAX_DOWNLOAD_BYTES // 1024 // 1024} MB "
-                "download limit."
-            )
+            return None, (f"Error: the file is over the {_MAX_DOWNLOAD_BYTES // 1024 // 1024} MB download limit.")
         return data, None
 
     # ══════════════════════════════════════════════════════════════════════
@@ -501,9 +482,7 @@ def build_tools(
         if fql:
             params["filter"] = fql
 
-        data, err = await _api(
-            "get", "/alerts/queries/alerts/v2", "list alerts", params=params
-        )
+        data, err = await _api("get", "/alerts/queries/alerts/v2", "list alerts", params=params)
         if err:
             return err
         ids = _resources(data)
@@ -554,16 +533,13 @@ def build_tools(
         lines = [
             f"Alert: {a.get('display_name') or a.get('name', 'Unnamed')}",
             f"ID: {a.get('composite_id') or a.get('id', '?')}",
-            f"Severity: {_sev(a.get('severity_name'))} {a.get('severity_name', '?')} "
-            f"({a.get('severity', '?')})",
-            f"Status: {a.get('status', '?')} | "
-            f"Assigned: {a.get('assigned_to_name') or 'Unassigned'}",
+            f"Severity: {_sev(a.get('severity_name'))} {a.get('severity_name', '?')} ({a.get('severity', '?')})",
+            f"Status: {a.get('status', '?')} | Assigned: {a.get('assigned_to_name') or 'Unassigned'}",
             f"Tactic: {a.get('tactic', 'N/A')} ({a.get('tactic_id', 'N/A')}) | "
             f"Technique: {a.get('technique', 'N/A')} ({a.get('technique_id', 'N/A')})",
             f"Objective: {a.get('objective', 'N/A')} | "
             f"Pattern: {a.get('pattern_disposition_description') or a.get('pattern_id', 'N/A')}",
-            f"Product: {a.get('product', '?')} | "
-            f"Confidence: {a.get('confidence', 'N/A')}",
+            f"Product: {a.get('product', '?')} | Confidence: {a.get('confidence', 'N/A')}",
             f"Host: {dev.get('hostname', '?')} ({dev.get('platform_name', '?')} "
             f"{dev.get('os_version', '')}) | Device ID: {dev.get('device_id', '?')}",
         ]
@@ -573,10 +549,7 @@ def build_tools(
             lines.append(f"Command line: {_trunc(a.get('cmdline'), 400)}")
         if a.get("description"):
             lines.append(f"\nDescription:\n{_trunc(a.get('description'), 600)}")
-        lines.append(
-            f"\nCreated: {_dt(a.get('created_timestamp'))} | "
-            f"Updated: {_dt(a.get('updated_timestamp'))}"
-        )
+        lines.append(f"\nCreated: {_dt(a.get('created_timestamp'))} | Updated: {_dt(a.get('updated_timestamp'))}")
         return "\n".join(lines)
 
     async def update_crowdstrike_alert(
@@ -596,18 +569,13 @@ def build_tools(
         if status:
             action_parameters.append({"name": "update_status", "value": status})
         if assigned_to:
-            action_parameters.append(
-                {"name": "assign_to_user_id", "value": assigned_to}
-            )
+            action_parameters.append({"name": "assign_to_user_id", "value": assigned_to})
         if comment:
             action_parameters.append({"name": "append_comment", "value": comment})
         if add_tag:
             action_parameters.append({"name": "add_tag", "value": add_tag})
         if not action_parameters:
-            return (
-                "Error: nothing to update — provide at least one of status, "
-                "assigned_to, comment, or add_tag."
-            )
+            return "Error: nothing to update — provide at least one of status, assigned_to, comment, or add_tag."
 
         data, err = await _api(
             "patch",
@@ -647,9 +615,7 @@ def build_tools(
         if fql:
             params["filter"] = fql
 
-        data, err = await _api(
-            "get", "/incidents/queries/incidents/v1", "list incidents", params=params
-        )
+        data, err = await _api("get", "/incidents/queries/incidents/v1", "list incidents", params=params)
         if err:
             return err
         ids = _resources(data)
@@ -669,9 +635,7 @@ def build_tools(
         def _fmt(inc: dict) -> str:
             score = inc.get("fine_score")
             sev = round(score / 10) if isinstance(score, (int, float)) else "?"
-            status_label = _INCIDENT_CODE_TO_LABEL.get(
-                str(inc.get("status", "")), inc.get("state", "?")
-            )
+            status_label = _INCIDENT_CODE_TO_LABEL.get(str(inc.get("status", "")), inc.get("state", "?"))
             hosts = inc.get("hosts") or []
             tactics = ", ".join(inc.get("tactics", []) or []) or "N/A"
             return (
@@ -682,9 +646,7 @@ def build_tools(
                 f"Start: {_dt(inc.get('start'))}"
             )
 
-        return format_entity_list(
-            incidents, _fmt, noun="incident", total=len(ids)
-        )
+        return format_entity_list(incidents, _fmt, noun="incident", total=len(ids))
 
     async def get_crowdstrike_incident(incident_id: str) -> str:
         """Get full details of a CrowdScore incident, including hosts and TTPs."""
@@ -702,9 +664,7 @@ def build_tools(
         inc = incidents[0]
         score = inc.get("fine_score")
         sev = round(score / 10) if isinstance(score, (int, float)) else "?"
-        status_label = _INCIDENT_CODE_TO_LABEL.get(
-            str(inc.get("status", "")), inc.get("state", "?")
-        )
+        status_label = _INCIDENT_CODE_TO_LABEL.get(str(inc.get("status", "")), inc.get("state", "?"))
         hosts = inc.get("hosts") or []
         lines = [
             f"Incident #{inc.get('incident_id', '?')}: {inc.get('name') or 'Untitled'}",
@@ -745,24 +705,16 @@ def build_tools(
         if status:
             code = _INCIDENT_STATUS_TO_CODE.get(status.lower().replace(" ", "_"))
             if not code:
-                return (
-                    f"Error: invalid status '{status}'. Use one of: "
-                    f"{', '.join(_INCIDENT_STATUS_TO_CODE)}."
-                )
+                return f"Error: invalid status '{status}'. Use one of: {', '.join(_INCIDENT_STATUS_TO_CODE)}."
             action_parameters.append({"name": "update_status", "value": code})
         if add_tag:
             action_parameters.append({"name": "add_tag", "value": add_tag})
         if name:
             action_parameters.append({"name": "update_name", "value": name})
         if description:
-            action_parameters.append(
-                {"name": "update_description", "value": description}
-            )
+            action_parameters.append({"name": "update_description", "value": description})
         if not action_parameters:
-            return (
-                "Error: nothing to update — provide at least one of status, "
-                "add_tag, name, or description."
-            )
+            return "Error: nothing to update — provide at least one of status, add_tag, name, or description."
 
         data, err = await _api(
             "post",
@@ -798,9 +750,7 @@ def build_tools(
             f"as of {_dt(s.get('timestamp'))}"
         )
 
-    async def list_crowdstrike_behaviors(
-        filter_query: str = "", count: int = 25
-    ) -> str:
+    async def list_crowdstrike_behaviors(filter_query: str = "", count: int = 25) -> str:
         """List incident behaviors (detected TTP events), optional FQL filter."""
         params: dict[str, Any] = {"limit": min(count, 100), "sort": "timestamp|desc"}
         if filter_query:
@@ -838,9 +788,7 @@ def build_tools(
                 f"Timestamp: {_dt(b.get('timestamp'))}"
             )
 
-        return format_entity_list(
-            behaviors, _fmt, noun="behavior", total=len(ids)
-        )
+        return format_entity_list(behaviors, _fmt, noun="behavior", total=len(ids))
 
     # ══════════════════════════════════════════════════════════════════════
     # 2. HOSTS / DEVICES
@@ -872,9 +820,7 @@ def build_tools(
         if fql:
             params["filter"] = fql
 
-        data, err = await _api(
-            "get", "/devices/queries/devices/v1", "list hosts", params=params
-        )
+        data, err = await _api("get", "/devices/queries/devices/v1", "list hosts", params=params)
         if err:
             return err
         ids = _resources(data)
@@ -921,23 +867,19 @@ def build_tools(
         lines = [
             f"Host: {h.get('hostname', '?')}",
             f"Device ID (AID): {h.get('device_id', '?')}",
-            f"Platform: {h.get('platform_name', '?')} {h.get('os_version', '')} "
-            f"({h.get('product_type_desc', '?')})",
+            f"Platform: {h.get('platform_name', '?')} {h.get('os_version', '')} ({h.get('product_type_desc', '?')})",
             f"Containment status: {h.get('status', '?')}",
             f"Local IP: {h.get('local_ip', 'N/A')} | "
             f"External IP: {h.get('external_ip', 'N/A')} | "
             f"MAC: {h.get('mac_address', 'N/A')}",
-            f"Manufacturer: {h.get('system_manufacturer', 'N/A')} "
-            f"{h.get('system_product_name', '')}",
+            f"Manufacturer: {h.get('system_manufacturer', 'N/A')} {h.get('system_product_name', '')}",
             f"Serial: {h.get('serial_number', 'N/A')} | "
             f"Agent: {h.get('agent_version', 'N/A')} | "
             f"RFM: {h.get('reduced_functionality_mode', 'N/A')}",
-            f"OU: {', '.join(h.get('ou', []) or []) or 'N/A'} | "
-            f"Site: {h.get('site_name', 'N/A')}",
+            f"OU: {', '.join(h.get('ou', []) or []) or 'N/A'} | Site: {h.get('site_name', 'N/A')}",
             f"Tags: {', '.join(h.get('tags', []) or []) or 'None'}",
             f"Prevention policy: {prevention}",
-            f"First seen: {_dt(h.get('first_seen'))} | "
-            f"Last seen: {_dt(h.get('last_seen'))}",
+            f"First seen: {_dt(h.get('first_seen'))} | Last seen: {_dt(h.get('last_seen'))}",
         ]
         return "\n".join(lines)
 
@@ -1057,9 +999,7 @@ def build_tools(
         if fql:
             params["filter"] = fql
 
-        data, err = await _api(
-            "get", "/iocs/combined/indicator/v1", "list IOCs", params=params
-        )
+        data, err = await _api("get", "/iocs/combined/indicator/v1", "list IOCs", params=params)
         if err:
             return err
         iocs = _resources(data)
@@ -1101,8 +1041,7 @@ def build_tools(
             "severity": severity,
             "applied_globally": applied_globally,
             "platforms": [p.strip() for p in platforms.split(",") if p.strip()],
-            "description": description
-            or f"Created via {get_cached_branding().name}",
+            "description": description or f"Created via {get_cached_branding().name}",
         }
         if expiration:
             indicator["expiration"] = expiration
@@ -1144,10 +1083,7 @@ def build_tools(
         if expiration:
             indicator["expiration"] = expiration
         if len(indicator) == 1:
-            return (
-                "Error: nothing to update — provide at least one of action, "
-                "severity, description, or expiration."
-            )
+            return "Error: nothing to update — provide at least one of action, severity, description, or expiration."
 
         data, err = await _api(
             "patch",
@@ -1202,18 +1138,14 @@ def build_tools(
         if filter_query:
             params["filter"] = filter_query
 
-        data, err = await _api(
-            "get", "/intel/combined/actors/v1", "list actors", params=params
-        )
+        data, err = await _api("get", "/intel/combined/actors/v1", "list actors", params=params)
         if err:
             return err
         actors = _resources(data)
 
         def _fmt(a: dict) -> str:
             origins = ", ".join(o.get("value", "") for o in a.get("origins", []) or [])
-            industries = ", ".join(
-                t.get("value", "") for t in a.get("target_industries", []) or []
-            )
+            industries = ", ".join(t.get("value", "") for t in a.get("target_industries", []) or [])
             return (
                 f"  {a.get('name', 'Unknown')} (slug: {a.get('slug', '?')})\n"
                 f"    Origins: {origins or 'N/A'} | "
@@ -1238,15 +1170,9 @@ def build_tools(
             return f"Actor {actor_id} not found."
         a = actors[0]
         origins = ", ".join(o.get("value", "") for o in a.get("origins", []) or [])
-        industries = ", ".join(
-            t.get("value", "") for t in a.get("target_industries", []) or []
-        )
-        countries = ", ".join(
-            c.get("value", "") for c in a.get("target_countries", []) or []
-        )
-        motivations = ", ".join(
-            m.get("value", "") for m in a.get("motivations", []) or []
-        )
+        industries = ", ".join(t.get("value", "") for t in a.get("target_industries", []) or [])
+        countries = ", ".join(c.get("value", "") for c in a.get("target_countries", []) or [])
+        motivations = ", ".join(m.get("value", "") for m in a.get("motivations", []) or [])
         cap = a.get("capability") or {}
         lines = [
             f"Threat actor: {a.get('name', 'Unknown')} (slug: {a.get('slug', '?')})",
@@ -1255,8 +1181,7 @@ def build_tools(
             f"Motivations: {motivations or 'N/A'}",
             f"Target industries: {industries or 'N/A'}",
             f"Target countries: {countries or 'N/A'}",
-            f"First activity: {_ts(a.get('first_activity_date'))} | "
-            f"Last activity: {_ts(a.get('last_activity_date'))}",
+            f"First activity: {_ts(a.get('first_activity_date'))} | Last activity: {_ts(a.get('last_activity_date'))}",
             f"Known as: {a.get('known_as', 'N/A')}",
         ]
         if a.get("description"):
@@ -1380,9 +1305,7 @@ def build_tools(
     # 6. FALCON INTELLIGENCE SANDBOX
     # ══════════════════════════════════════════════════════════════════════
 
-    async def _upload_sample(
-        data: bytes, filename: str, content_type: str
-    ) -> tuple[str | None, str | None]:
+    async def _upload_sample(data: bytes, filename: str, content_type: str) -> tuple[str | None, str | None]:
         """Upload a sample (``POST /samples/entities/samples/v2``); ``(sha256, error)``."""
         access_token = await _token()
         if not access_token:
@@ -1429,18 +1352,14 @@ def build_tools(
         if sum(map(bool, (url, sha256, file_id))) != 1:
             return "Error: provide exactly one of url, sha256 or file_id to submit for analysis."
         if file_id:
-            piped = await read_pipe_file(
-                file_context, file_id, max_bytes=_MAX_DOWNLOAD_BYTES, target=_PROVIDER
-            )
+            piped = await read_pipe_file(file_context, file_id, max_bytes=_MAX_DOWNLOAD_BYTES, target=_PROVIDER)
             if isinstance(piped, str):
                 return ToolResult(tool_call_id="", content=piped, is_error=True)
             sample, name, content_type = piped
             sha256, err = await _upload_sample(sample, name, content_type)
             if err:
                 return err
-        env_id = _SANDBOX_ENVIRONMENTS.get(
-            environment.lower().replace(" ", ""), 160
-        )
+        env_id = _SANDBOX_ENVIRONMENTS.get(environment.lower().replace(" ", ""), 160)
         sandbox_entry: dict[str, Any] = {
             "environment_id": env_id,
             "action_script": action_script,
@@ -1502,9 +1421,7 @@ def build_tools(
             available.append(f"screenshot (index 1-{len(screenshots)})")
         lines: list[str] = []
         if available:
-            lines.append(
-                "Artifacts (download_crowdstrike_sandbox_artifact): " + ", ".join(available)
-            )
+            lines.append("Artifacts (download_crowdstrike_sandbox_artifact): " + ", ".join(available))
         extracted = [f for f in (sandbox.get("extracted_files") or []) if isinstance(f, dict)]
         if extracted:
             lines.append(f"Extracted files ({len(extracted)}, download_crowdstrike_sample(sha256)):")
@@ -1528,8 +1445,7 @@ def build_tools(
             return err
         if not r:
             return (
-                f"No sandbox report available yet for {report_id} — "
-                "analysis may still be running (usually < 15 min)."
+                f"No sandbox report available yet for {report_id} — analysis may still be running (usually < 15 min)."
             )
         sandbox = _sandbox_entry(r)
         lines = [
@@ -1537,10 +1453,8 @@ def build_tools(
             f"Verdict: {r.get('verdict', 'pending')}",
             f"Threat score: {sandbox.get('threat_score', 'N/A')}",
             f"Environment: {sandbox.get('environment_description', 'N/A')}",
-            f"File type: {sandbox.get('file_type', 'N/A')} | "
-            f"SHA256: {sandbox.get('sha256', 'N/A')}",
-            f"Submission: {sandbox.get('submission_type', 'N/A')} | "
-            f"Submit name: {sandbox.get('submit_name', 'N/A')}",
+            f"File type: {sandbox.get('file_type', 'N/A')} | SHA256: {sandbox.get('sha256', 'N/A')}",
+            f"Submission: {sandbox.get('submission_type', 'N/A')} | Submit name: {sandbox.get('submit_name', 'N/A')}",
         ]
         classifications = sandbox.get("classification") or []
         if classifications:
@@ -1548,9 +1462,7 @@ def build_tools(
         lines.extend(_format_sandbox_artifacts(r))
         return "\n".join(lines)
 
-    async def download_crowdstrike_sandbox_artifact(
-        report_id: str, artifact: str, index: int = 1
-    ) -> str | ToolResult:
+    async def download_crowdstrike_sandbox_artifact(report_id: str, artifact: str, index: int = 1) -> str | ToolResult:
         """Store one artefact of a sandbox report (IOC pack, PCAP, memory strings, screenshot)."""
         artifact = (artifact or "").strip().lower()
         if artifact not in _SANDBOX_ARTIFACTS:
@@ -1615,9 +1527,7 @@ def build_tools(
             ],
         )
 
-    async def list_crowdstrike_sandbox_reports(
-        filter_query: str = "", count: int = 25
-    ) -> str:
+    async def list_crowdstrike_sandbox_reports(filter_query: str = "", count: int = 25) -> str:
         """List sandbox report IDs matching an optional FQL filter."""
         params: dict[str, Any] = {"limit": min(count, 100)}
         if filter_query:
@@ -1699,10 +1609,7 @@ def build_tools(
                 return eerr
             exec_resources = _resources(exec_data)
             if not exec_resources:
-                return (
-                    f"Error: RTR command did not start "
-                    f"({_envelope_error(exec_data) or 'unknown error'})."
-                )
+                return f"Error: RTR command did not start ({_envelope_error(exec_data) or 'unknown error'})."
             cloud_request_id = exec_resources[0].get("cloud_request_id")
             if not cloud_request_id:
                 return "Error: RTR command response had no cloud_request_id."
@@ -1764,41 +1671,23 @@ def build_tools(
     executor.register("list_crowdstrike_hosts", list_crowdstrike_hosts)
     executor.register("get_crowdstrike_host", get_crowdstrike_host)
     executor.register("contain_crowdstrike_host", contain_crowdstrike_host)
-    executor.register(
-        "lift_crowdstrike_host_containment", lift_crowdstrike_host_containment
-    )
+    executor.register("lift_crowdstrike_host_containment", lift_crowdstrike_host_containment)
     executor.register("list_crowdstrike_host_groups", list_crowdstrike_host_groups)
-    executor.register(
-        "list_crowdstrike_vulnerabilities", list_crowdstrike_vulnerabilities
-    )
+    executor.register("list_crowdstrike_vulnerabilities", list_crowdstrike_vulnerabilities)
     executor.register("list_crowdstrike_iocs", list_crowdstrike_iocs)
     executor.register("create_crowdstrike_ioc", create_crowdstrike_ioc)
     executor.register("update_crowdstrike_ioc", update_crowdstrike_ioc)
     executor.register("delete_crowdstrike_ioc", delete_crowdstrike_ioc)
     executor.register("list_crowdstrike_actors", list_crowdstrike_actors)
     executor.register("get_crowdstrike_actor", get_crowdstrike_actor)
-    executor.register(
-        "list_crowdstrike_intel_indicators", list_crowdstrike_intel_indicators
-    )
-    executor.register(
-        "list_crowdstrike_intel_reports", list_crowdstrike_intel_reports
-    )
-    executor.register(
-        "download_crowdstrike_intel_report", download_crowdstrike_intel_report
-    )
-    executor.register(
-        "submit_crowdstrike_sandbox_analysis", submit_crowdstrike_sandbox_analysis
-    )
-    executor.register(
-        "get_crowdstrike_sandbox_report", get_crowdstrike_sandbox_report
-    )
-    executor.register(
-        "download_crowdstrike_sandbox_artifact", download_crowdstrike_sandbox_artifact
-    )
+    executor.register("list_crowdstrike_intel_indicators", list_crowdstrike_intel_indicators)
+    executor.register("list_crowdstrike_intel_reports", list_crowdstrike_intel_reports)
+    executor.register("download_crowdstrike_intel_report", download_crowdstrike_intel_report)
+    executor.register("submit_crowdstrike_sandbox_analysis", submit_crowdstrike_sandbox_analysis)
+    executor.register("get_crowdstrike_sandbox_report", get_crowdstrike_sandbox_report)
+    executor.register("download_crowdstrike_sandbox_artifact", download_crowdstrike_sandbox_artifact)
     executor.register("download_crowdstrike_sample", download_crowdstrike_sample)
-    executor.register(
-        "list_crowdstrike_sandbox_reports", list_crowdstrike_sandbox_reports
-    )
+    executor.register("list_crowdstrike_sandbox_reports", list_crowdstrike_sandbox_reports)
     executor.register("run_crowdstrike_rtr_command", run_crowdstrike_rtr_command)
 
     src = "integration:crowdstrike"

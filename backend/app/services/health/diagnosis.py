@@ -42,16 +42,14 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import select
-
 from app.core.utils import format_exception_message
 from app.services.health.findings import MAX_EVIDENCE_IDS, Evidence, clip_text
 from app.services.tracing.run_rollup import rollup_percentiles, stored_rollup
+from sqlalchemy import select
 
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.services.health.access import AgentAccess, Reader
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -121,9 +119,8 @@ async def _list_unstarted(
     unset, and not named by a listed trace (``assignment_run_id``), so a run
     with both a record and a trace counts once. Bounded like the traces.
     """
-    from sqlalchemy import func
-
     from app.models.assignment import AssignmentRun
+    from sqlalchemy import func
 
     traced = {t.assignment_run_id for t in traces if getattr(t, "assignment_run_id", None) is not None}
     conditions = [
@@ -322,7 +319,8 @@ async def _comment_readable(db: AsyncSession, reader: Reader, access: AgentAcces
     """
     if not reader.is_health_principal:
         return True
-    from app.services.health.consent import ConsentDeniedError, require_content_read
+    from app.services.health.consent import (ConsentDeniedError,
+                                             require_content_read)
 
     try:
         await require_content_read(db, kind="rating", ref_id=entry.id, agent_id=access.agent.id, user_id=entry.user_id)
@@ -340,7 +338,8 @@ async def quality_signals(
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """The signals of *access*'s agent over the last *days* and the *days* before."""
-    from app.models.health_finding import STATUS_DISMISSED, STATUS_RESOLVED, HealthFinding
+    from app.models.health_finding import (STATUS_DISMISSED, STATUS_RESOLVED,
+                                           HealthFinding)
 
     days = max(1, min(int(days or DEFAULT_PERIOD_DAYS), MAX_PERIOD_DAYS))
     now = now or datetime.now(UTC)

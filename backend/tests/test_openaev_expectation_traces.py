@@ -9,7 +9,6 @@ sources of the expectation row and calls once per source.
 from typing import Any
 
 import pytest
-
 from app.integrations.providers.openaev import build_tools
 from app.integrations.providers.openaev import expectations as expectations_mod
 from app.tools.base import CallableToolExecutor, ToolCall

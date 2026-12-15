@@ -42,10 +42,10 @@ from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime, time, timedelta
 from typing import Any
 
-from sqlalchemy import select
-
 from app.core.utils import format_exception_message, safe_uuid
-from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WORK_ITEM_TERMINAL_STATUSES
+from app.models.work_item import (WORK_ITEM_OPEN_STATUSES,
+                                  WORK_ITEM_TERMINAL_STATUSES)
+from sqlalchemy import select
 
 logger = logging.getLogger(__name__)
 
@@ -327,9 +327,8 @@ async def cancel_past_due_cards_about(
     the ids in *skip* (cards the caller already cancelled) are not read again. The
     caller commits, then raises the status events (:func:`publish_after_commit`).
     """
-    from sqlalchemy import or_
-
     from app.models.work_item import WorkItem
+    from sqlalchemy import or_
 
     ids = sorted({str(wid) for wid in (safe_uuid(str(i)) for i in item_ids if i) if wid})
     skipped = {str(s) for s in skip if s}

@@ -11,10 +11,10 @@ import json
 from typing import Any
 
 import pytest
-
 from app.services import ctem_signals as signals
 from app.services import ctem_webhook_sources as webhook_sources
-from tests.test_ctem_signals import ALICE, ONE_PER_PATH, _Db, client, store, tools  # noqa: F401
+from tests.test_ctem_signals import (ALICE, ONE_PER_PATH, _Db,  # noqa: F401
+                                     client, store, tools)
 
 CVE = "CVE-2026-27970"
 

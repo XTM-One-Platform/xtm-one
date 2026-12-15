@@ -6,12 +6,11 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from pydantic import ValidationError
-
 from app.api import auth_sso
 from app.api.deps import require_agentic_ai_licensed
 from app.api.v1 import login_history as routes
 from app.services import login_history, mfa
+from pydantic import ValidationError
 
 
 @pytest.mark.parametrize(("stored", "effective"), [(None, 5), (0, 0), (7, 7), (-3, 0), (999, 50)])

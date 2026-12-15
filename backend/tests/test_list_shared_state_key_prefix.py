@@ -9,9 +9,8 @@ family alone) and, under a namespaced scope, applies inside the namespace.
 import uuid
 from types import SimpleNamespace
 
-import pytest
-
 import app.services.shared_state as shared_state_service
+import pytest
 from app.services.builtin_tools import build_shared_state_tools
 from app.tools.base import ToolCall
 

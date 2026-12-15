@@ -20,21 +20,16 @@ VULNERABILITY is never auto-added (no collector fills it on a non-scan step).
 import json
 
 import pytest
-
 from app.integrations.providers.openaev import _common, build_tools
 from app.integrations.providers.openaev.core import (
-    _contract_default_expectations,
-    _contract_predefined_expectations,
-    _expectations_for_registered_platforms,
-)
+    _contract_default_expectations, _contract_predefined_expectations,
+    _expectations_for_registered_platforms)
 from app.tools.base import CallableToolExecutor, ToolCall
 
 BASE = "https://demo.openaev.io"
 
 
-def _expectation(
-    expectation_type: str, *, predefined: bool = False, platforms: list[str] | None = None
-) -> dict:
+def _expectation(expectation_type: str, *, predefined: bool = False, platforms: list[str] | None = None) -> dict:
     """One ``availableExpectations`` item, in the shape OpenAEV serves it."""
     return {
         "expectation_type": expectation_type,
@@ -181,9 +176,7 @@ def _install(monkeypatch) -> tuple[_Recorder, CallableToolExecutor]:
 
 async def _add(executor, **extra) -> str:
     args = {"scenario_id": "s1", "title": "I", "injector_contract_id": "c1", **extra}
-    result = await executor.execute_tool(
-        ToolCall(id="c", name="add_openaev_inject_to_scenario", arguments=args)
-    )
+    result = await executor.execute_tool(ToolCall(id="c", name="add_openaev_inject_to_scenario", arguments=args))
     return result.content
 
 
@@ -215,9 +208,7 @@ def test_reader_leaves_the_http_request_contract_alone():
 
 
 def test_reader_scores_a_contract_that_only_offers_prevention_detection():
-    defaults = _contract_default_expectations(
-        _contract_content(MANUAL_PREDEFINED_TECHNICAL_CONTRACT)
-    )
+    defaults = _contract_default_expectations(_contract_content(MANUAL_PREDEFINED_TECHNICAL_CONTRACT))
 
     # PREVENTION then DETECTION, as the contract itself defines them: the
     # platform scope its author chose is kept.
@@ -228,9 +219,7 @@ def test_reader_scores_a_contract_that_only_offers_prevention_detection():
 
 
 def test_reader_fills_keys_a_contract_item_leaves_out():
-    defaults = _contract_default_expectations(
-        _contract_content([{"expectation_type": "DETECTION"}])
-    )
+    defaults = _contract_default_expectations(_contract_content([{"expectation_type": "DETECTION"}]))
 
     assert defaults == [
         {
@@ -281,7 +270,9 @@ def test_reader_tolerates_malformed_content():
     assert _contract_default_expectations("not json") == []
     assert _contract_default_expectations("[]") == []
     assert _contract_default_expectations('{"fields": "x"}') == []
-    assert _contract_default_expectations('{"fields": [{"key": "expectations", "availableExpectations": ["x", 3]}]}') == []
+    assert (
+        _contract_default_expectations('{"fields": [{"key": "expectations", "availableExpectations": ["x", 3]}]}') == []
+    )
 
 
 # ── The tool's omitted-argument default ──────────────────────────────────

@@ -5,26 +5,19 @@ import logging
 from types import SimpleNamespace
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
 from app.api import deps
-from app.api.deps import (
-    credential_transport_route,
-    refuse_insecure_credential_transport,
-    refuses_credential_transport,
-    require_secure_transport,
-)
+from app.api.deps import (credential_transport_route,
+                          refuse_insecure_credential_transport,
+                          refuses_credential_transport,
+                          require_secure_transport)
 from app.api.v1 import a2a_callbacks, a2a_server, mcp_oauth, runners
 from app.core import utils
 from app.core.config import Settings, settings
-from app.core.utils import (
-    client_address_is_forwarded,
-    forwarded_proto_claim,
-    forwarded_scheme,
-    is_secure_transport,
-)
+from app.core.utils import (client_address_is_forwarded, forwarded_proto_claim,
+                            forwarded_scheme, is_secure_transport)
 from app.services import ai_state
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 
 def _request(scheme="http", host="10.0.0.5", forwarded=None, forwarded_for=None):
@@ -258,9 +251,7 @@ class TestTheTestOnlyPeersSetting:
             monkeypatch.delenv(name, raising=False)
 
     def test_entries_are_normalised_to_networks(self):
-        parsed = Settings._parse_test_only_insecure_transport_peers(
-            " 172.16.0.0/12, 192.168.1.7 ,, 172.16.0.0/12"
-        )
+        parsed = Settings._parse_test_only_insecure_transport_peers(" 172.16.0.0/12, 192.168.1.7 ,, 172.16.0.0/12")
         assert parsed == ["172.16.0.0/12", "192.168.1.7/32"]
 
     def test_unset_is_empty(self):
@@ -532,10 +523,40 @@ _SHAPES = [
     ("https_direct", "https://testserver", ("203.0.113.9", 50000), {}, "", None, False, False, True),
     ("loopback_dev_build", "http://testserver", ("127.0.0.1", 50000), {}, "", None, False, True, True),
     ("loopback_without_debug", "http://testserver", ("127.0.0.1", 50000), {}, "", None, False, False, False),
-    ("proxy_in_forwarded_allow_ips", "http://testserver", _UNTRUSTED_PROXY, _PROXY_CLAIM, "", "10.42.0.7", False, False, True),
+    (
+        "proxy_in_forwarded_allow_ips",
+        "http://testserver",
+        _UNTRUSTED_PROXY,
+        _PROXY_CLAIM,
+        "",
+        "10.42.0.7",
+        False,
+        False,
+        True,
+    ),
     ("trust_proxy_headers", "http://testserver", _UNTRUSTED_PROXY, _PROXY_CLAIM, "", None, True, False, True),
-    ("base_path_forwarded_https", "https://testserver", ("203.0.113.9", 50000), {}, "/xtm-one", None, False, False, True),
-    ("base_path_forwarded_http", "http://testserver", _UNTRUSTED_PROXY, _PROXY_CLAIM, "/xtm-one", None, False, False, False),
+    (
+        "base_path_forwarded_https",
+        "https://testserver",
+        ("203.0.113.9", 50000),
+        {},
+        "/xtm-one",
+        None,
+        False,
+        False,
+        True,
+    ),
+    (
+        "base_path_forwarded_http",
+        "http://testserver",
+        _UNTRUSTED_PROXY,
+        _PROXY_CLAIM,
+        "/xtm-one",
+        None,
+        False,
+        False,
+        False,
+    ),
     (
         "base_path_stripped_http",
         "http://testserver",
@@ -551,9 +572,8 @@ _SHAPES = [
 
 
 def _deployment(monkeypatch, shape):
-    from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
-
     from app.core.base_path import BasePathMiddleware
+    from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
     _name, base_url, client, headers, prefix, trusted, trust_flag, debug, _confirmed = shape
     monkeypatch.setattr(settings, "trust_proxy_headers", trust_flag)
@@ -582,9 +602,7 @@ class TestEveryDeploymentShape:
         client, headers, prefix = _deployment(monkeypatch, shape)
         enroll = client.post(prefix + _ENROLL, json={}, headers=headers)
         register = client.post(prefix + _REGISTER, json={"redirect_uris": "not-a-list"}, headers=headers)
-        token = client.post(
-            prefix + _TOKEN, content=b"[]", headers={"content-type": "application/json", **headers}
-        )
+        token = client.post(prefix + _TOKEN, content=b"[]", headers={"content-type": "application/json", **headers})
         refused = strict and not shape[-1]
         if refused:
             assert (enroll.status_code, enroll.json()) == (403, {"detail": deps.INSECURE_TRANSPORT_DETAIL})
@@ -705,13 +723,9 @@ class TestTheA2ASurfaceRefuses:
         monkeypatch.setattr(deps, "require_chat_enabled", _noop)
         monkeypatch.setattr(ai_state, "is_ai_enabled", _ai_on)
         # The exposure lookup still wants a database it may not have.
-        client = TestClient(
-            _a2a_app(), base_url="https://testserver", raise_server_exceptions=False
-        )
+        client = TestClient(_a2a_app(), base_url="https://testserver", raise_server_exceptions=False)
         response = client.request(method, path, json={})
-        assert response.status_code != 403 or response.json() != {
-            "detail": deps.INSECURE_TRANSPORT_DETAIL
-        }
+        assert response.status_code != 403 or response.json() != {"detail": deps.INSECURE_TRANSPORT_DETAIL}
 
     @pytest.mark.parametrize("router", [a2a_server.router, a2a_callbacks.router])
     def test_the_routers_carry_the_refusal_not_the_warning(self, router):

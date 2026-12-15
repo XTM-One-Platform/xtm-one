@@ -15,12 +15,11 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
 from app.api import deps
 from app.api.v1 import flows as flows_api
 from app.core.database import get_db
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 
 def _user(*, is_admin: bool, active: bool = True):
@@ -104,9 +103,7 @@ def world(monkeypatch):
             "graph": f.graph,
         },
     )
-    return SimpleNamespace(
-        owner=owner, target=target, flow=flow, db=db, version=version, audit=audit
-    )
+    return SimpleNamespace(owner=owner, target=target, flow=flow, db=db, version=version, audit=audit)
 
 
 def _client(user, db) -> TestClient:
@@ -120,9 +117,7 @@ def _client(user, db) -> TestClient:
 
 def test_an_admin_transfers_the_flow_without_minting_a_version(world):
     with _client(_user(is_admin=True), world.db) as client:
-        resp = client.put(
-            f"/api/v1/flows/{world.flow.id}", json={"user_id": str(world.target.id)}
-        )
+        resp = client.put(f"/api/v1/flows/{world.flow.id}", json={"user_id": str(world.target.id)})
 
     assert resp.status_code == 200, resp.text
     assert world.flow.user_id == world.target.id
@@ -136,9 +131,7 @@ def test_an_admin_transfers_the_flow_without_minting_a_version(world):
 def test_an_admin_cannot_transfer_the_flow_to_a_deactivated_user(world):
     world.target.is_active = False
     with _client(_user(is_admin=True), world.db) as client:
-        resp = client.put(
-            f"/api/v1/flows/{world.flow.id}", json={"user_id": str(world.target.id)}
-        )
+        resp = client.put(f"/api/v1/flows/{world.flow.id}", json={"user_id": str(world.target.id)})
 
     assert resp.status_code == 400, resp.text
     assert world.flow.user_id == world.owner.id
@@ -149,9 +142,7 @@ def test_an_admin_cannot_transfer_the_flow_to_a_deactivated_user(world):
 def test_an_admin_toggles_company_managed(world, value):
     world.flow.is_company_managed = not value
     with _client(_user(is_admin=True), world.db) as client:
-        resp = client.put(
-            f"/api/v1/flows/{world.flow.id}", json={"is_company_managed": value}
-        )
+        resp = client.put(f"/api/v1/flows/{world.flow.id}", json={"is_company_managed": value})
 
     assert resp.status_code == 200, resp.text
     assert world.flow.is_company_managed is value

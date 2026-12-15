@@ -8,11 +8,10 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
-from pydantic import ValidationError
-
 from app.api.v1 import platform
 from app.tools.approval import DECISION_IMPERSONATED_BY
+from fastapi import HTTPException
+from pydantic import ValidationError
 
 
 class _Result:
@@ -37,7 +36,7 @@ _USER = SimpleNamespace(id=uuid.uuid4())
 
 
 def _answer(action_id="a1", **extra) -> dict:
-    return {"action_id": action_id, "ok": True, "url": "/dashboard", "title": "t", "snapshot": "[e1] link \"x\"", **extra}
+    return {"action_id": action_id, "ok": True, "url": "/dashboard", "title": "t", "snapshot": '[e1] link "x"', **extra}
 
 
 @pytest.fixture

@@ -62,14 +62,10 @@ import logging
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-
 from alembic import op
-from app.core.migration_ddl import (
-    applied_before_this_run,
-    run_starting_heads,
-    set_lock_timeout,
-    terminate_lock_holders,
-)
+from app.core.migration_ddl import (applied_before_this_run,
+                                    run_starting_heads, set_lock_timeout,
+                                    terminate_lock_holders)
 
 # revision identifiers, used by Alembic.
 revision: str = "c2797toudrop1"
@@ -126,8 +122,7 @@ def _table_exists(conn, table: str) -> bool:
     return bool(
         conn.execute(
             sa.text(
-                "SELECT 1 FROM information_schema.tables "
-                "WHERE table_schema = current_schema() AND table_name = :table"
+                "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = :table"
             ),
             {"table": table},
         ).scalar()
@@ -150,10 +145,7 @@ def _column_exists(conn, table: str, column: str) -> bool:
 def _index_exists(conn, index: str) -> bool:
     return bool(
         conn.execute(
-            sa.text(
-                "SELECT 1 FROM pg_indexes "
-                "WHERE schemaname = current_schema() AND indexname = :index"
-            ),
+            sa.text("SELECT 1 FROM pg_indexes WHERE schemaname = current_schema() AND indexname = :index"),
             {"index": index},
         ).scalar()
     )
@@ -182,11 +174,7 @@ def upgrade() -> None:
     conn = op.get_bind()
     # 1. Idempotency probe - fresh installs and re-runs take NO lock.
     table_present = _table_exists(conn, _TABLE)
-    columns_present = [
-        column
-        for column, _ddl_type in _USER_COLUMN_TYPES
-        if _column_exists(conn, _USERS, column)
-    ]
+    columns_present = [column for column, _ddl_type in _USER_COLUMN_TYPES if _column_exists(conn, _USERS, column)]
     if not table_present and not columns_present:
         return
     migration_context = op.get_context()
@@ -226,9 +214,7 @@ def downgrade() -> None:
     # unindexed (a restore, a hand-made table).
     index_missing = table_missing or not _index_exists(conn, _INDEX)
     columns_missing = [
-        (column, ddl_type)
-        for column, ddl_type in _USER_COLUMN_TYPES
-        if not _column_exists(conn, _USERS, column)
+        (column, ddl_type) for column, ddl_type in _USER_COLUMN_TYPES if not _column_exists(conn, _USERS, column)
     ]
     if not table_missing and not index_missing and not columns_missing:
         return
@@ -244,10 +230,7 @@ def downgrade() -> None:
     set_lock_timeout(conn)
     if columns_missing:
         # NULL = never accepted, as the per-user schema read it.
-        adds = ", ".join(
-            f"ADD COLUMN IF NOT EXISTS {column} {ddl_type}"
-            for column, ddl_type in columns_missing
-        )
+        adds = ", ".join(f"ADD COLUMN IF NOT EXISTS {column} {ddl_type}" for column, ddl_type in columns_missing)
         op.execute(f"ALTER TABLE {_USERS} {adds}")
     if table_missing:
         op.execute(

@@ -17,7 +17,6 @@ from __future__ import annotations
 import asyncio
 
 import pytest
-
 from app.api.v1.chat import _StreamCoalescer
 
 # Short window so tests run fast while still exercising real timer behaviour.

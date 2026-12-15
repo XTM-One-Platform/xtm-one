@@ -12,7 +12,6 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 
 import pytest
-
 from app.api.v1 import settings as settings_api
 from app.llm import media_fallback, router
 from app.llm.media_fallback import IMAGE, MUSIC

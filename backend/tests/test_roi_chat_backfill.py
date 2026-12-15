@@ -10,11 +10,10 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
-from sqlalchemy.dialects import postgresql
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.services import roi_chat
 from app.services import roi_chat_backfill as bf
+from sqlalchemy.dialects import postgresql
 
 _NOW = datetime(2026, 11, 10, 9, 0, tzinfo=UTC)
 

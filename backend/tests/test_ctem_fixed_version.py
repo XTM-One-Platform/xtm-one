@@ -12,7 +12,6 @@ from __future__ import annotations
 from typing import Any, cast
 
 import pytest
-
 from app.services import ctem_cases as cc
 from app.services import ctem_cases_source as source
 from app.services import ctem_fixed_version as fv

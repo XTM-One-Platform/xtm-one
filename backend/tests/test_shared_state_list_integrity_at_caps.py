@@ -8,17 +8,10 @@ once the terminal ones cannot bring it under its bound.
 """
 
 import pytest
-
-from app.services.shared_state import (
-    OVERFLOW_POINTER,
-    apply_list_ops,
-    list_item_matches,
-    retention_shape,
-    roll_lists,
-    spill_items,
-    unmatched_archive_rule,
-    value_size,
-)
+from app.services.shared_state import (OVERFLOW_POINTER, apply_list_ops,
+                                       list_item_matches, retention_shape,
+                                       roll_lists, spill_items,
+                                       unmatched_archive_rule, value_size)
 
 
 @pytest.fixture

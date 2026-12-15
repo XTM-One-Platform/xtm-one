@@ -59,20 +59,13 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import delete, func, or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.agent import Agent
 from app.models.fleet import FLEET_ROLE_MEMBER, Fleet, FleetMember
-from app.models.health_check import (
-    MODULES,
-    STATUS_DISMISSED,
-    STATUS_OPEN,
-    STATUS_PENDING,
-    STATUS_RESOLVED,
-    HealthCheckFinding,
-    HealthScoreDay,
-)
+from app.models.health_check import (MODULES, STATUS_DISMISSED, STATUS_OPEN,
+                                     STATUS_PENDING, STATUS_RESOLVED,
+                                     HealthCheckFinding, HealthScoreDay)
+from sqlalchemy import delete, func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -436,12 +429,8 @@ async def health_pass_tick(*, now: datetime | None = None) -> dict[str, int]:
     """The scheduler's health pass (``autonomous._run_autonomous_tick_inner``), whatever the AI switch."""
     from app.core.database import async_session
     from app.services.health import (  # noqa: F401  (register the agent, XTM One, OpenCTI, OpenAEV and OpenCRQ checks, 4.1 to 4.5)
-        agent_checks,
-        openaev_checks,
-        opencrq_checks,
-        opencti_checks,
-        platform_checks,
-    )
+        agent_checks, openaev_checks, opencrq_checks, opencti_checks,
+        platform_checks)
 
     async with async_session() as db:
         return await run_pass(db, now=now or datetime.now(UTC))

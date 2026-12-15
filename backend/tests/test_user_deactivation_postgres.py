@@ -18,21 +18,21 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
 
-import pytest
-from sqlalchemy import select
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.models.agent import Agent
 from app.models.api_key import UserApiKey
 from app.models.assignment import Assignment
 from app.models.audit_log import AuditLog
 from app.models.integration import Integration
-from app.models.platform_timer import TIMER_ARMED, TIMER_CANCELLED, PlatformTimer
+from app.models.platform_timer import (TIMER_ARMED, TIMER_CANCELLED,
+                                       PlatformTimer)
 from app.models.user import User
 from app.models.user_deactivation import UserDeactivation
 from app.models.workspace import Workspace
 from app.services import user_deactivation
 from app.services.assignment_pause import OWNER_DEACTIVATED_REASON
+from sqlalchemy import select
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

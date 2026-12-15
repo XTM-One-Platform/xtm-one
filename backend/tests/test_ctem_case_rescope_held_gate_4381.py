@@ -16,11 +16,17 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_case_rescope as rescope
-from tests.test_ctem_case_rescope_4181 import NOW, ORG, _case, _Db, _inventory_signal, _record, world
-from tests.test_ctem_case_rescope_blind_spot_4216 import _agent_record, _agent_signal, _ctx, _gap_case
-from tests.test_ctem_case_rescope_surface_drift_4201 import _asset, _drift, _drift_case, _host_signal, _row
+from tests.test_ctem_case_rescope_4181 import (NOW, ORG, _case, _Db,
+                                               _inventory_signal, _record,
+                                               world)
+from tests.test_ctem_case_rescope_blind_spot_4216 import (_agent_record,
+                                                          _agent_signal, _ctx,
+                                                          _gap_case)
+from tests.test_ctem_case_rescope_surface_drift_4201 import (_asset, _drift,
+                                                             _drift_case,
+                                                             _host_signal,
+                                                             _row)
 
 __all__ = ["world"]  # the #4181 fake session, a fixture this module requests
 

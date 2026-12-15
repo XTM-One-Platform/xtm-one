@@ -11,10 +11,10 @@ from unittest.mock import patch
 
 import httpx
 import pytest
-
 from app.integrations.providers.opencti import build_tools
 from app.services.flow_graph import validate_graph
-from app.services.flow_runner import _lookup_path, flow_integration_context, operation_data
+from app.services.flow_runner import (_lookup_path, flow_integration_context,
+                                      operation_data)
 from app.tools.base import CallableToolExecutor, ToolCall, ToolResult
 
 RFI = {
@@ -122,8 +122,22 @@ def test_a_reference_to_the_items_of_an_integration_node_is_valid():
             node("names", "util.expression", expression='join(", ", {{list.items.name}})'),
         ],
         "edges": [
-            {"id": "e1", "source": "t", "source_handle": "out", "target": "list", "target_handle": "in", "kind": "data"},
-            {"id": "e2", "source": "list", "source_handle": "out", "target": "names", "target_handle": "in", "kind": "data"},
+            {
+                "id": "e1",
+                "source": "t",
+                "source_handle": "out",
+                "target": "list",
+                "target_handle": "in",
+                "kind": "data",
+            },
+            {
+                "id": "e2",
+                "source": "list",
+                "source_handle": "out",
+                "target": "names",
+                "target_handle": "in",
+                "kind": "data",
+            },
         ],
     }
 

@@ -17,21 +17,15 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
-from app.agents.builtin_fleet_docs import (
-    BUILTIN_FLEET_STRUCTURED,
-    CTEM_MOBILIZE_GATE,
-    CTEM_VALIDATION_ACTION,
-    CTEM_VALIDATION_GATE,
-)
-from app.agents.fleet_seed import SEEDED_FLEET_AUTONOMY_LEVEL, _seed_approval_gates
-from app.services.fleet_autonomy import (
-    AUTONOMY_LEVELS,
-    effective_gates,
-    gate_catalog,
-    gated_tool_rules,
-    make_fleet_autonomy_gate,
-)
+from app.agents.builtin_fleet_docs import (BUILTIN_FLEET_STRUCTURED,
+                                           CTEM_MOBILIZE_GATE,
+                                           CTEM_VALIDATION_ACTION,
+                                           CTEM_VALIDATION_GATE)
+from app.agents.fleet_seed import (SEEDED_FLEET_AUTONOMY_LEVEL,
+                                   _seed_approval_gates)
+from app.services.fleet_autonomy import (AUTONOMY_LEVELS, effective_gates,
+                                         gate_catalog, gated_tool_rules,
+                                         make_fleet_autonomy_gate)
 from app.services.fleet_docs import clean_structured
 from app.tools.base import HumanInputRequestedError
 

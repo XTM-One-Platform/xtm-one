@@ -47,13 +47,13 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
+from app.services.ctem_decision_retarget import (FILED_FOR_KEY,
+                                                 RETARGETED_TO_KEY, STALE_KEY)
 from sqlalchemy import cast, false, func, or_, select
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import ColumnElement
-
-from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
-from app.services.ctem_decision_retarget import FILED_FOR_KEY, RETARGETED_TO_KEY, STALE_KEY
 
 #: The read clause every loop pass adds: a demo case is never worked.
 NOT_DEMO = CtemCase.demo.is_(False)

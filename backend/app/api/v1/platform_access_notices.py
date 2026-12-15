@@ -14,11 +14,6 @@ import math
 from datetime import UTC, datetime
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
-from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import get_current_user, get_db
 from app.api.v1.helpers import parse_path_id
 from app.core.rate_limit import enforce_rate_limit
@@ -26,21 +21,18 @@ from app.core.security_options import security_option
 from app.models.user import User
 from app.services import token_store
 from app.services.audit import log_audit
-from app.services.email import (
-    SUPPLIED_NAME_MAX_LENGTH,
-    access_granted_email,
-    platform_invitation_email,
-    send_email,
-)
-from app.services.platform_access_notices import (
-    NOTICE_PATH,
-    NoticePlatform,
-    acting_platform,
-    invitation_destination,
-    may_invite,
-    notice_link,
-    notice_made,
-)
+from app.services.email import (SUPPLIED_NAME_MAX_LENGTH, access_granted_email,
+                                platform_invitation_email, send_email)
+from app.services.platform_access_notices import (NOTICE_PATH, NoticePlatform,
+                                                  acting_platform,
+                                                  invitation_destination,
+                                                  may_invite, notice_link,
+                                                  notice_made)
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from pydantic import (BaseModel, EmailStr, Field, field_validator,
+                      model_validator)
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 router = APIRouter()
 

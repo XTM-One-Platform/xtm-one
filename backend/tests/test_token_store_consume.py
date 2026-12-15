@@ -18,7 +18,6 @@ from __future__ import annotations
 import json
 
 import pytest
-
 from app.core.security import hash_token
 from app.services import token_store
 

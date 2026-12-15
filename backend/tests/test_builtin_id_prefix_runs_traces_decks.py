@@ -14,10 +14,9 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy.dialects import postgresql
-
 from app.services.builtin_tools import id_prefix as idp
 from app.tools.base import ToolCall
+from sqlalchemy.dialects import postgresql
 
 FULL = "48b4e177-1c2d-4e5f-8a9b-0c1d2e3f4a5b"
 OTHER = "48b4e177-ffff-4e5f-8a9b-0c1d2e3f4a5b"
@@ -248,7 +247,8 @@ async def test_a_trace_prefix_lookup_keeps_the_trace_explorer_visibility():
 
 @pytest.mark.asyncio
 async def test_every_presentation_tool_taking_a_presentation_id_is_wrapped():
-    from app.services.builtin_tools.presentation import build_presentation_tools
+    from app.services.builtin_tools.presentation import \
+        build_presentation_tools
 
     _, executor = build_presentation_tools(SimpleNamespace(), str(uuid.uuid4()))
     for name in ("get_presentation", "edit_presentation", "duplicate_presentation", "delete_presentation"):

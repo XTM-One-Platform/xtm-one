@@ -10,7 +10,6 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-
 from app.models.video_studio import JOB_RUNNING
 from app.services import orchestration_reconciler as reconciler
 from app.services.video_studio import jobs, render_priority

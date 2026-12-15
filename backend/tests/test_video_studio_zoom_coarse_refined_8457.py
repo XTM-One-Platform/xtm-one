@@ -14,7 +14,6 @@ from __future__ import annotations
 import math
 
 import numpy as np
-
 from app.services.video_studio import scroll_pacing
 
 SHAPE = (240, 320)

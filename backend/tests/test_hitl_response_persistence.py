@@ -27,12 +27,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-
-from app.api.v1.assignments import (
-    dismiss_run,
-    record_human_input_resolution,
-    respond_to_human_input,
-)
+from app.api.v1.assignments import (dismiss_run, record_human_input_resolution,
+                                    respond_to_human_input)
 from app.api.v1.schemas.assignment import RespondToHumanInputRequest
 from app.models.assignment import AssignmentRun
 from app.services import assignment_engine as ae
@@ -118,9 +114,7 @@ def test_record_resolution_appends_attributed_timestamped_entry():
     run = _make_awaiting_run(user.id)
     before = datetime.now(UTC)
 
-    entry = record_human_input_resolution(
-        run, user, resolution="answered", response="Yes, go ahead"
-    )
+    entry = record_human_input_resolution(run, user, resolution="answered", response="Yes, go ahead")
 
     after = datetime.now(UTC)
     assert run.human_input_history == [entry]
@@ -151,15 +145,11 @@ def test_record_resolution_reassigns_list_and_preserves_prior_rounds():
     change tracking persist the update; prior HITL rounds must survive."""
     user = _make_user()
     run = _make_awaiting_run(user.id)
-    first = record_human_input_resolution(
-        run, user, resolution="answered", response="round one"
-    )
+    first = record_human_input_resolution(run, user, resolution="answered", response="round one")
     first_list = run.human_input_history
 
     run.human_input_question = "Second question?"
-    second = record_human_input_resolution(
-        run, user, resolution="answered", response="round two"
-    )
+    second = record_human_input_resolution(run, user, resolution="answered", response="round two")
 
     assert run.human_input_history == [first, second]
     assert run.human_input_history is not first_list
@@ -170,9 +160,7 @@ def test_record_resolution_falls_back_to_email_when_no_full_name():
     user.full_name = None
     run = _make_awaiting_run(user.id)
 
-    entry = record_human_input_resolution(
-        run, user, resolution="dismissed", response=None
-    )
+    entry = record_human_input_resolution(run, user, resolution="dismissed", response=None)
 
     assert entry["responded_by"] == "responder@example.com"
     assert entry["response"] is None

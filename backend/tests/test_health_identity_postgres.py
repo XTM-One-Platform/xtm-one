@@ -11,12 +11,12 @@
 from __future__ import annotations
 
 import pytest
-from sqlalchemy import select
-
 from app.models.audit_log import AuditLog
 from app.services.health.availability import health_active
-from app.services.health.identity import current_health_principal, health_run_scope, mark_health_run
+from app.services.health.identity import (current_health_principal,
+                                          health_run_scope, mark_health_run)
 from app.services.health.settings import HealthSettings, load_health_settings
+from sqlalchemy import select
 from tests.health_support import World, configure, health_database
 
 pytestmark = pytest.mark.integration

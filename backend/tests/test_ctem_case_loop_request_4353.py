@@ -22,14 +22,14 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.models.ctem_case import CtemCaseEvent
 from app.services import ctem_case_loop as loop
 from app.services import ctem_cases_store as store
 from app.services.builtin_tools import build_work_item_tools
 from app.services.builtin_tools import work_items as wi_tools_mod
 from tests.test_ctem_case_tools import NOW, env  # noqa: F401  (fixture)
-from tests.test_work_items import _call, _cm_assignment, _delegate_as, _stub_delegate_gate
+from tests.test_work_items import (_call, _cm_assignment, _delegate_as,
+                                   _stub_delegate_gate)
 
 
 def _history_from_session(monkeypatch: pytest.MonkeyPatch, seen: Any) -> None:
@@ -111,9 +111,12 @@ def test_the_dedupe_window_and_the_event_id() -> None:
 
 
 def test_the_event_is_registered_viewer_checked_labelled_and_heard_by_both_case_listeners() -> None:
-    from app.agents.builtin_agents import CTEM_F1_CASE_ASSIGNMENT, CTEM_F2_CASE_ASSIGNMENT
+    from app.agents.builtin_agents import (CTEM_F1_CASE_ASSIGNMENT,
+                                           CTEM_F2_CASE_ASSIGNMENT)
     from app.services.ctem_case_audit import CARRY_KINDS
-    from app.services.platform_events import PLATFORM_EVENTS, PLATFORM_WIDE_EVENTS, VIEWER_CHECKED_EVENTS
+    from app.services.platform_events import (PLATFORM_EVENTS,
+                                              PLATFORM_WIDE_EVENTS,
+                                              VIEWER_CHECKED_EVENTS)
 
     name = loop.CASE_RESCOPE_REQUESTED
     assert name == "ctem_case.rescope_requested" and name in loop.CASE_EVENTS

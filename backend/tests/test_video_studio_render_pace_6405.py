@@ -21,9 +21,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-
 from app.models.video_studio import VideoRender
-from app.services.video_studio import compositor, jobs, render, render_history, render_pace, render_preflight, resources
+from app.services.video_studio import (compositor, jobs, render,
+                                       render_history, render_pace,
+                                       render_preflight, resources)
 from app.services.video_studio.render_pace import Neighbour, PaceWatch
 from app.services.video_studio.render_preflight import FrameKinds, Rates
 
@@ -94,7 +95,9 @@ def test_a_scene_type_five_times_over_its_expected_cost_is_named_in_the_status_l
     drawing.draw("figure", 140, 2.5)
     assert drawing.watch.slow and drawing.watch.ratio == pytest.approx(0.2, rel=0.05)
     line = drawing.status()
-    assert line.startswith("Drawing frames (20%) - 0.20x the pre-flight's pace: figure 2.50 s a frame (expected 0.50 s)")
+    assert line.startswith(
+        "Drawing frames (20%) - 0.20x the pre-flight's pace: figure 2.50 s a frame (expected 0.50 s)"
+    )
     assert len(line) <= render_pace.STAGE_ROOM
 
     found = drawing.watch.breakdown()
@@ -108,7 +111,12 @@ def test_a_scene_type_five_times_over_its_expected_cost_is_named_in_the_status_l
     kept = written.await_args.kwargs["preflight"]
     assert kept["slow"]["over"] == ["figure"] and "pace" not in kept
     row = VideoRender(
-        id=uuid.uuid4(), project_id=uuid.uuid4(), quality="ultra", status="running", preflight=kept, started_at=datetime.now(UTC) - timedelta(minutes=5)
+        id=uuid.uuid4(),
+        project_id=uuid.uuid4(),
+        quality="ultra",
+        status="running",
+        preflight=kept,
+        started_at=datetime.now(UTC) - timedelta(minutes=5),
     )
     said = render_preflight.said_of(row)
     span = render_pace._duration(kept["slow"]["slow_seconds"])
@@ -121,11 +129,18 @@ def test_a_scene_type_five_times_over_its_expected_cost_is_named_in_the_status_l
 
     # Its measure keeps the breakdown, said in its answer: the next pre-flights learn the figure, not the render.
     record = drawing.watch.record()
-    measured = render_preflight.measurement(render_preflight.Layout(pages=2, cpus=8, wanted=2), frames=600, seconds=350.0, pace=record)
+    measured = render_preflight.measurement(
+        render_preflight.Layout(pages=2, cpus=8, wanted=2), frames=600, seconds=350.0, pace=record
+    )
     assert measured["pace"]["over"] == ["figure"]
-    told = render_preflight.said_of(SimpleNamespace(preflight=EXPECTED, measured=measured, quality="ultra", status="ready"))
+    told = render_preflight.said_of(
+        SimpleNamespace(preflight=EXPECTED, measured=measured, quality="ultra", status="ready")
+    )
     assert f"Its frames drew under half the pre-flight's pace for {span} (0.20x at worst)" in told
-    assert "The next pre-flights price figure at what this render measured, and hold none of its time against their estimates" in told
+    assert (
+        "The next pre-flights price figure at what this render measured, and hold none of its time against their estimates"
+        in told
+    )
 
 
 # -- 2. A worker shared with two scene previews -------------------------------------------------
@@ -142,10 +157,22 @@ def test_a_render_on_a_worker_shared_with_two_previews_counts_them_and_checks_th
         return clock_cpu["render"]
 
     def stat():
-        return resources.CpuStat(clock_cpu["worker"], clock_cpu["periods"], clock_cpu["throttled"], clock_cpu["throttled"] * 0.1)
+        return resources.CpuStat(
+            clock_cpu["worker"], clock_cpu["periods"], clock_cpu["throttled"], clock_cpu["throttled"] * 0.1
+        )
 
-    lanes = AsyncMock(return_value={"render": {"here": 1, "slots": 1, "running": 1, "waiting": 0}, "preview": {"here": 2, "slots": 2, "running": 2, "waiting": 3}})
-    expected = {**EXPECTED, "scenes": {"title": 1500, "statement": 1500}, "scene_seconds": {"title": 0.5, "statement": 0.5}, "scene_raw_seconds": {"title": 0.5, "statement": 0.5}}
+    lanes = AsyncMock(
+        return_value={
+            "render": {"here": 1, "slots": 1, "running": 1, "waiting": 0},
+            "preview": {"here": 2, "slots": 2, "running": 2, "waiting": 3},
+        }
+    )
+    expected = {
+        **EXPECTED,
+        "scenes": {"title": 1500, "statement": 1500},
+        "scene_seconds": {"title": 0.5, "statement": 0.5},
+        "scene_raw_seconds": {"title": 0.5, "statement": 0.5},
+    }
     drawing = _Render({"neighbours": neighbours, "cpu": cpu, "stat": stat, "lanes": lanes}, expected)
 
     def draw(scene: str, frames: int, seconds: float) -> None:
@@ -172,13 +199,22 @@ def test_a_render_on_a_worker_shared_with_two_previews_counts_them_and_checks_th
     draw("statement", 200, 2.0)
     assert lanes.await_count == 1
     line = drawing.status()
-    assert "checked: throttled 40%, render lane 1/1, preview lane 2/2 +3 waiting" in line and len(line) <= render_pace.STAGE_ROOM
+    assert (
+        "checked: throttled 40%, render lane 1/1, preview lane 2/2 +3 waiting" in line
+        and len(line) <= render_pace.STAGE_ROOM
+    )
     draw("statement", 40, 2.0)
     assert lanes.await_count == 1
     said = render_pace.slow_words(drawing.watch.breakdown())
-    assert "it shares its worker with 2 scene previews (scene preview `a1a1a1a1` of scene s03 and scene preview `b2b2b2b2` of scene s07)" in said
+    assert (
+        "it shares its worker with 2 scene previews (scene preview `a1a1a1a1` of scene s03 and scene preview `b2b2b2b2` of scene s07)"
+        in said
+    )
     assert "its pages got 2.0 of the worker's 8 CPUs, 25% of the CPU the worker used" in said
-    assert "Checked once after 5 min under a third of the pre-flight's pace: the worker's CPU quota held it back in 40% of its periods" in said
+    assert (
+        "Checked once after 5 min under a third of the pre-flight's pace: the worker's CPU quota held it back in 40% of its periods"
+        in said
+    )
     assert "its preview lane runs 2 of its 2 slots on this worker (2 on all workers, 3 waiting)" in said
 
 
@@ -197,7 +233,10 @@ def test_the_jobs_beside_a_render_are_read_from_the_executions_its_worker_holds(
                     (music, jobs.MUSIC_ADAPTER, {"music_id": "m1"}),
                 ]
             else:
-                rows = [(preview_render, "s03", "Drawing frames (40%)"), (other_render, None, "Hearing and watching the render")]
+                rows = [
+                    (preview_render, "s03", "Drawing frames (40%)"),
+                    (other_render, None, "Hearing and watching the render"),
+                ]
             return SimpleNamespace(all=lambda: rows)
 
     found = asyncio.run(render_pace.neighbours_of(_Db(), "worker-1", own))
@@ -223,12 +262,17 @@ def test_a_render_whose_pace_was_explained_corrects_no_estimate_and_prices_only_
     shared = {**measured, "pace": {"slow_seconds": 900, "over": ["figure"], "shared": True}}
     found = render_history.OwnRender.of("r1", "ultra", *UHD, 60_000, shared)
     assert set(found.scene_rates) == {"figure"} and found.shared == ("title",) and found.stages == {}
-    assert render_history.OwnRender.of("r1", "ultra", *UHD, 60_000, {**shared, "pace": {**shared["pace"], "over": []}}) is None
+    assert (
+        render_history.OwnRender.of("r1", "ultra", *UHD, 60_000, {**shared, "pace": {**shared["pace"], "over": []}})
+        is None
+    )
 
 
 def _film() -> FrameKinds:
     """3,600 frames at 60 fps: a title, a statement, then a figure built from a deck - added since the last render."""
-    return FrameKinds(fps=60.0, frames=3600, scenes=((0.0, 20.0, "title"), (20.0, 40.0, "statement"), (40.0, 60.0, "figure")))
+    return FrameKinds(
+        fps=60.0, frames=3600, scenes=((0.0, 20.0, "title"), (20.0, 40.0, "statement"), (40.0, 60.0, "figure"))
+    )
 
 
 def test_a_pre_flight_prices_a_figure_its_video_s_last_render_did_not_draw_from_the_platform_class_and_says_so():
@@ -252,21 +296,35 @@ def test_a_pre_flight_prices_a_figure_its_video_s_last_render_did_not_draw_from_
     rates = render_preflight.with_own_render(platform, own)
     film = _film()
     said = render_preflight.estimate(
-        frames=film.frames, size=UHD, quality="ultra", pages=8, cpus=9, ceiling=CEILING, rate=rates, kinds=film, scenes=3, max_ranges=1, workers=1
+        frames=film.frames,
+        size=UHD,
+        quality="ultra",
+        pages=8,
+        cpus=9,
+        ceiling=CEILING,
+        rate=rates,
+        kinds=film,
+        scenes=3,
+        max_ranges=1,
+        workers=1,
     )
     # The title and the statement at what the video's render measured; the figure at the platform's class.
     assert said.scene_raw_seconds["title"] == pytest.approx(2.2, rel=1e-3)
     assert said.scene_raw_seconds["statement"] == pytest.approx(2.6, rel=1e-3)
     assert said.scene_raw_seconds["figure"] == pytest.approx(0.32, rel=1e-3)
     assert said.scene_basis["figure"] == "measured on 4 renders or previews of this platform"
-    assert said.unlearned == {"figure": {"frames": 1200, "why": "not drawn", "basis": "measured on 4 renders or previews of this platform"}}
+    assert said.unlearned == {
+        "figure": {"frames": 1200, "why": "not drawn", "basis": "measured on 4 renders or previews of this platform"}
+    }
     sentence = (
         "Not learned from this video's own history, priced from the platform's instead: figure (1,200 frames, which its "
         "last ultra render `1a2b3c4d` did not draw) - measured on 4 renders or previews of this platform."
     )
     assert sentence in said.line()
     # Said again by get_video_jobs while it waits for a worker.
-    row = VideoRender(id=uuid.uuid4(), project_id=uuid.uuid4(), quality="ultra", status="pending", preflight=said.as_dict())
+    row = VideoRender(
+        id=uuid.uuid4(), project_id=uuid.uuid4(), quality="ultra", status="pending", preflight=said.as_dict()
+    )
     assert sentence in render_preflight.said_of(row)
     # A video whose last render drew every scene type it draws learns them all from it: nothing said.
     again = render_preflight.estimate(

@@ -30,27 +30,24 @@ from collections.abc import Iterable, Iterator, Sequence
 from datetime import UTC, datetime, timedelta
 
 import structlog
-from sqlalchemy import String, and_, cast, delete, event, func, or_, select, update
+from app.core.config import settings as app_settings
+from app.core.database import async_session
+from app.core.session_transactions import (enclosing_transaction,
+                                           innermost_transaction,
+                                           transaction_within)
+from app.core.utils import format_exception_message
+from app.models.embedding import Embedding
+from app.models.knowledge_base import (KBActivityLog, KnowledgeBase,
+                                       KnowledgeDocument)
+from app.services.kb_document_errors import (PLATFORM_SENTENCES,
+                                             PROVIDER_FAILURE_SENTENCES,
+                                             WORKER_TIMEOUT_OPENING,
+                                             worker_timeout_message)
+from sqlalchemy import (String, and_, cast, delete, event, func, or_, select,
+                        update)
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session, SessionTransaction
-
-from app.core.config import settings as app_settings
-from app.core.database import async_session
-from app.core.session_transactions import (
-    enclosing_transaction,
-    innermost_transaction,
-    transaction_within,
-)
-from app.core.utils import format_exception_message
-from app.models.embedding import Embedding
-from app.models.knowledge_base import KBActivityLog, KnowledgeBase, KnowledgeDocument
-from app.services.kb_document_errors import (
-    PLATFORM_SENTENCES,
-    PROVIDER_FAILURE_SENTENCES,
-    WORKER_TIMEOUT_OPENING,
-    worker_timeout_message,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -191,9 +188,7 @@ async def bump_kb_revision(db: AsyncSession, *kb_ids: uuid.UUID | str) -> None:
 # "404 Not Found" when the permanent errors may have been 403s or malformed
 # URLs.  Lives here (not in kb_sync / kb_sync_scheduler) so both modules can
 # import it without a cross-module dependency.
-WEBSITE_ALL_PERMANENT_FAILURES_MARKER = (
-    "every failed fetch hit a permanent HTTP error"
-)
+WEBSITE_ALL_PERMANENT_FAILURES_MARKER = "every failed fetch hit a permanent HTTP error"
 
 
 @contextlib.contextmanager
@@ -261,10 +256,7 @@ def _processing_threshold_seconds() -> int:
     at call-time keeps the margin honest regardless of how the
     setting is configured.
     """
-    return (
-        app_settings.worker_document_job_timeout
-        + STUCK_PROCESSING_THRESHOLD_MARGIN_SECONDS
-    )
+    return app_settings.worker_document_job_timeout + STUCK_PROCESSING_THRESHOLD_MARGIN_SECONDS
 
 
 # Cap on how many stuck documents we re-enqueue per sweep tick.  Without
@@ -332,9 +324,8 @@ async def cancel_document_processing_jobs(doc_ids: Iterable[str]) -> int:
 
     cancelled = 0
     try:
-        from saq.job import Status
-
         from app.worker import queue
+        from saq.job import Status
 
         keys = [key for doc_id in sorted(doc_id_set) for key in (document_job_key(doc_id), relock_job_key(doc_id))]
         for start in range(0, len(keys), _CANCEL_LOOKUP_CHUNK):
@@ -520,9 +511,7 @@ async def refuse_documents_for_excluded_person(doc_ids: list[str], person: str |
             except ProviderNotUsableError:
                 pass
             rows = await db.execute(
-                select(KnowledgeDocument).where(
-                    KnowledgeDocument.id.in_([uuid.UUID(str(d)) for d in doc_ids])
-                )
+                select(KnowledgeDocument).where(KnowledgeDocument.id.in_([uuid.UUID(str(d)) for d in doc_ids]))
             )
             for doc in rows.scalars().all():
                 doc.status = "error"
@@ -533,8 +522,7 @@ async def refuse_documents_for_excluded_person(doc_ids: list[str], person: str |
             await db.commit()
     except Exception as exc:
         logger.warning(
-            "Could not check the embedding provider's exclusions for %d document(s); "
-            "the job checks them: %s",
+            "Could not check the embedding provider's exclusions for %d document(s); the job checks them: %s",
             len(doc_ids),
             format_exception_message(exc),
         )
@@ -583,9 +571,7 @@ async def enqueue_document_processing(
     if embedding_ready is None:
         state, reason = await _resolve_embedding_enqueue_state()
         if state is False:
-            logger.info(
-                "Skipping document processing enqueue for %s: %s", doc_id, reason
-            )
+            logger.info("Skipping document processing enqueue for %s: %s", doc_id, reason)
             return False
         if state is None:
             logger.warning(
@@ -605,16 +591,14 @@ async def enqueue_document_processing(
         # different probe site would silently enqueue work the
         # platform can't process.
         logger.info(
-            "Skipping document processing enqueue for %s "
-            "(caller-provided pre-check result: not configured)",
+            "Skipping document processing enqueue for %s (caller-provided pre-check result: not configured)",
             doc_id,
         )
         return False
 
     try:
-        from saq import Job
-
         from app.worker import queue
+        from saq import Job
 
         enqueued = await asyncio.wait_for(
             queue.enqueue(
@@ -647,8 +631,7 @@ async def enqueue_document_processing(
             # going to be processed, so this counts as success — it just
             # didn't need a new job.
             logger.info(
-                "Document %s already has a queued/active embedding job; "
-                "skipped duplicate enqueue",
+                "Document %s already has a queued/active embedding job; skipped duplicate enqueue",
                 doc_id,
             )
         return True
@@ -661,8 +644,7 @@ async def enqueue_document_processing(
         # ``STUCK_PENDING_THRESHOLD_SECONDS`` the doc is automatically
         # re-enqueued.
         logger.error(
-            "Failed to enqueue document processing job for %s: %s "
-            "(will be retried by the stuck-document sweeper)",
+            "Failed to enqueue document processing job for %s: %s (will be retried by the stuck-document sweeper)",
             doc_id,
             format_exception_message(exc),
             exc_info=exc,
@@ -712,9 +694,7 @@ async def enqueue_documents(doc_ids: list[str]) -> None:
     if await refuse_documents_for_excluded_person(doc_ids, person):
         return
     for doc_id in doc_ids:
-        await enqueue_document_processing(
-            doc_id, embedding_ready=True, on_behalf_of=person, exclusions_checked=True
-        )
+        await enqueue_document_processing(doc_id, embedding_ready=True, on_behalf_of=person, exclusions_checked=True)
 
 
 async def enqueue_reembedding(doc_ids: list[str]) -> None:
@@ -788,7 +768,8 @@ async def _resolve_embedding_enqueue_state() -> tuple[bool | None, str | None]:
         (None, reason): pre-check failed unexpectedly; caller may continue.
     """
     try:
-        from app.llm.router import EmbeddingConfigurationError, get_embedding_provider
+        from app.llm.router import (EmbeddingConfigurationError,
+                                    get_embedding_provider)
 
         async with async_session() as db:
             await get_embedding_provider(db)
@@ -928,9 +909,7 @@ async def resolve_embedding_recovery_state() -> bool | None:
 # Reason text used when a caller hands a sweep a pre-computed ``False``
 # verdict: the sweep has no reason string of its own to report in that case
 # (the caller already logged the underlying provider error).
-_CALLER_PRECHECK_UNAVAILABLE_REASON = (
-    "embedding is not usable (caller-provided pre-check result)"
-)
+_CALLER_PRECHECK_UNAVAILABLE_REASON = "embedding is not usable (caller-provided pre-check result)"
 
 
 async def _sweep_embedding_state(
@@ -1154,14 +1133,8 @@ async def recover_stuck_documents(
         return (
             select(KnowledgeDocument)
             .where(
-                (
-                    (KnowledgeDocument.status == "pending")
-                    & (KnowledgeDocument.updated_at < pending_cutoff)
-                )
-                | (
-                    (KnowledgeDocument.status == "processing")
-                    & (KnowledgeDocument.updated_at < processing_cutoff)
-                )
+                ((KnowledgeDocument.status == "pending") & (KnowledgeDocument.updated_at < pending_cutoff))
+                | ((KnowledgeDocument.status == "processing") & (KnowledgeDocument.updated_at < processing_cutoff))
             )
             .order_by(KnowledgeDocument.updated_at.asc())
             .limit(limit)
@@ -1309,9 +1282,7 @@ async def recover_stuck_documents(
         chunk_ids: list[str] = []
         for doc in chunk_docs:
             if doc.status == "processing":
-                doc.error_message = worker_timeout_message(
-                    int(processing_threshold_seconds)
-                )
+                doc.error_message = worker_timeout_message(int(processing_threshold_seconds))
                 doc.status = "pending"
             doc.updated_at = now
             chunk_ids.append(str(doc.id))
@@ -1355,8 +1326,7 @@ async def recover_stuck_documents(
         return 0
 
     logger.info(
-        "Stuck-document sweeper re-enqueued %d of %d document(s) "
-        "(pending threshold=%ds, processing threshold=%ds)",
+        "Stuck-document sweeper re-enqueued %d of %d document(s) (pending threshold=%ds, processing threshold=%ds)",
         len(successfully_reenqueued_ids),
         total_reenqueue_attempts,
         pending_threshold_seconds,
@@ -1557,9 +1527,7 @@ def schedule_embedding_retry(
         doc.embedding_next_retry_at = None
         return
     now = now or datetime.now(UTC)
-    doc.embedding_next_retry_at = now + timedelta(
-        seconds=_embedding_retry_delay_seconds(count)
-    )
+    doc.embedding_next_retry_at = now + timedelta(seconds=_embedding_retry_delay_seconds(count))
 
 
 def _provider_failure_conditions() -> list:
@@ -1762,8 +1730,7 @@ async def recover_failed_documents(
         return 0
     if state is None:
         logger.warning(
-            "Failed-document retry sweep batch pre-check failed; proceeding "
-            "best-effort for %d document(s): %s",
+            "Failed-document retry sweep batch pre-check failed; proceeding best-effort for %d document(s): %s",
             len(due),
             reason,
         )
@@ -1963,8 +1930,7 @@ async def recover_stale_documents(
         return 0
     if state is None:
         logger.warning(
-            "Stale-document remediation batch pre-check failed; proceeding "
-            "best-effort for %d document(s): %s",
+            "Stale-document remediation batch pre-check failed; proceeding best-effort for %d document(s): %s",
             len(due),
             reason,
         )

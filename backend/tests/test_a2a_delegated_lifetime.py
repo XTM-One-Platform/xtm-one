@@ -9,7 +9,6 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
-
 from app.a2a import protocol as proto
 from app.a2a import tasks as task_svc
 from tests.a2a_server_stubs import FakeDb, Result, agent, run, task
@@ -61,10 +60,7 @@ class TestStateWhileDelegatedWorkRuns:
             return True
 
         monkeypatch.setattr(task_svc, "live_delegated_work", _live)
-        assert (
-            await task_svc.resolve_state(FakeDb(_run), task(_run.id))
-            is proto.A2AState.WORKING
-        )
+        assert await task_svc.resolve_state(FakeDb(_run), task(_run.id)) is proto.A2AState.WORKING
 
     async def test_no_run_needs_no_child_query(self, monkeypatch):
         """A task with no run cannot have delegated anything; asking would be a
@@ -95,10 +91,7 @@ class TestTheChildLookup:
         assert await task_svc.live_delegated_work(FakeDb(Result([])), uuid.uuid4()) is False
 
     async def test_it_reports_true_when_one_is_live(self):
-        assert (
-            await task_svc.live_delegated_work(FakeDb(Result([object()])), uuid.uuid4())
-            is True
-        )
+        assert await task_svc.live_delegated_work(FakeDb(Result([object()])), uuid.uuid4()) is True
 
 
 class TestNotReportedAbandonedWhileWorking:
@@ -122,9 +115,7 @@ class TestNotReportedAbandonedWhileWorking:
 
     async def test_a_genuinely_abandoned_task_is_still_reaped(self, monkeypatch):
         _run = run(status="running")
-        _task = task(
-            _run.id, lease_heartbeat_at=datetime.now(UTC) - timedelta(days=1)
-        )
+        _task = task(_run.id, lease_heartbeat_at=datetime.now(UTC) - timedelta(days=1))
 
         async def _none(*_a, **_k):
             return False
@@ -144,8 +135,7 @@ class TestTheParkedCeiling:
         _task = task(
             _run.id,
             lease_heartbeat_at=datetime.now(UTC),
-            created_at=datetime.now(UTC)
-            - timedelta(seconds=settings.a2a_task_max_lifetime_seconds + 60),
+            created_at=datetime.now(UTC) - timedelta(seconds=settings.a2a_task_max_lifetime_seconds + 60),
         )
 
         async def _live(*_a, **_k):
@@ -154,9 +144,7 @@ class TestTheParkedCeiling:
         monkeypatch.setattr(task_svc, "live_delegated_work", _live)
         assert await task_svc.reap_stale_tasks(FakeDb(Result([_task]), Result([_run]))) == 1
 
-    async def test_a_parked_task_whose_run_finished_is_still_bounded(
-        self, monkeypatch
-    ):
+    async def test_a_parked_task_whose_run_finished_is_still_bounded(self, monkeypatch):
         """The case the bound exists for. The run finished — marking the task
         reaped — while the work it delegated runs on, so the lease disjunct,
         which that same flag excludes, can never see it again. Left out, the
@@ -169,8 +157,7 @@ class TestTheParkedCeiling:
             _run.id,
             reaped=True,
             lease_heartbeat_at=None,
-            created_at=datetime.now(UTC)
-            - timedelta(seconds=settings.a2a_task_max_lifetime_seconds + 60),
+            created_at=datetime.now(UTC) - timedelta(seconds=settings.a2a_task_max_lifetime_seconds + 60),
         )
         stopped: list = []
 
@@ -183,16 +170,9 @@ class TestTheParkedCeiling:
             stopped.extend(run_ids)
 
         monkeypatch.setattr(task_svc, "live_delegated_work", _live)
-        monkeypatch.setattr(
-            "app.services.sub_agent.mark_sub_agent_tasks_cancelled_for_runs", _cancel
-        )
+        monkeypatch.setattr("app.services.sub_agent.mark_sub_agent_tasks_cancelled_for_runs", _cancel)
         reaped: list = []
-        assert (
-            await task_svc.reap_stale_tasks(
-                FakeDb(Result([_task]), Result([_run])), reaped_out=reaped
-            )
-            == 1
-        )
+        assert await task_svc.reap_stale_tasks(FakeDb(Result([_task]), Result([_run])), reaped_out=reaped) == 1
         assert stopped == [_run.id], "the work holding it open has to stop"
         assert reaped == [_task], "and the partner has to be told"
 
@@ -206,16 +186,12 @@ class TestTheParkedCeiling:
         select_body = src[src.index("select(A2ATask)") : src.index("if not rows")]
         assert "live_child" in select_body
         # Not the outermost predicate any more.
-        assert not select_body.index("A2ATask.run_id.isnot(None)") > select_body.index(
-            "A2ATask.reaped.is_(False)"
-        )
+        assert not select_body.index("A2ATask.run_id.isnot(None)") > select_body.index("A2ATask.reaped.is_(False)")
 
     def test_its_reason_reaches_the_partner(self):
         """An unlisted reason becomes a generic line the partner cannot tell
         from any other failure."""
-        assert task_svc.LIFETIME_ERROR_TEXT.startswith(
-            task_svc._PARTNER_VISIBLE_ERROR_PREFIXES
-        )
+        assert task_svc.LIFETIME_ERROR_TEXT.startswith(task_svc._PARTNER_VISIBLE_ERROR_PREFIXES)
 
 
 class TestDelegatedOutputReachesTheTask:
@@ -280,9 +256,7 @@ class TestDelegatedOutputReachesTheTask:
                 "error": None,
             },
         )()
-        arts = await task_svc.build_artifacts(
-            FakeDb(_run, Result([child])), task(_run.id), self._agent(), "1.0"
-        )
+        arts = await task_svc.build_artifacts(FakeDb(_run, Result([child])), task(_run.id), self._agent(), "1.0")
         assert [a["name"] for a in arts] == ["result"]
 
 

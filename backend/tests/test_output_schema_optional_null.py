@@ -16,15 +16,12 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services.roi_records import structured_output_of
-from app.services.structured_output import (
-    OMIT_OPTIONAL_RULE,
-    build_schema_prompt,
-    deliver_json_answer_with_contract,
-    schema_corrective_message,
-    validate_and_parse,
-)
+from app.services.structured_output import (OMIT_OPTIONAL_RULE,
+                                            build_schema_prompt,
+                                            deliver_json_answer_with_contract,
+                                            schema_corrective_message,
+                                            validate_and_parse)
 from app.services.sub_agent import delegated_run_schema_errors
 
 _SCHEMA: dict[str, Any] = {

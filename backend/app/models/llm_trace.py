@@ -6,22 +6,11 @@ import uuid
 from datetime import UTC, date, datetime
 
 import sqlalchemy as sa
-from sqlalchemy import (
-    BigInteger,
-    Date,
-    DateTime,
-    Float,
-    Index,
-    Integer,
-    Numeric,
-    String,
-    Text,
-    UniqueConstraint,
-)
+from app.core.database import Base
+from sqlalchemy import (BigInteger, Date, DateTime, Float, Index, Integer,
+                        Numeric, String, Text, UniqueConstraint)
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
 
 # Every value ``llm_traces.source`` may hold - the CHECK constraint below is
 # built from it. Also what lets a per-day existence probe ride the
@@ -79,7 +68,9 @@ class LLMTrace(Base):
     source: Mapped[str] = mapped_column(String(50), nullable=False)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     model: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    environment: Mapped[str] = mapped_column(String(50), nullable=False, default="production", server_default="production")
+    environment: Mapped[str] = mapped_column(
+        String(50), nullable=False, default="production", server_default="production"
+    )
     metadata_json: Mapped[dict | None] = mapped_column("metadata", JSONB, nullable=True)
     input: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     output: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
@@ -296,9 +287,7 @@ class LLMDailyStats(Base):
         sa.Boolean, nullable=False, default=False, server_default="false"
     )
     agent_name_snapshot: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    total_cached_input_tokens: Mapped[int] = mapped_column(
-        BigInteger, nullable=False, default=0, server_default="0"
-    )
+    total_cached_input_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,

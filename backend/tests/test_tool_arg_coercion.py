@@ -20,20 +20,12 @@ from __future__ import annotations
 import json
 
 import pytest
-
 from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse
 from app.tools import agent_loop as al
-from app.tools.agent_loop import (
-    _compact_schema,
-    coerce_tool_arguments,
-    validate_tool_arguments,
-)
-from app.tools.base import (
-    CallableToolExecutor,
-    CompositeToolExecutor,
-    ToolCall,
-    ToolDefinition,
-)
+from app.tools.agent_loop import (_compact_schema, coerce_tool_arguments,
+                                  validate_tool_arguments)
+from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                            ToolCall, ToolDefinition)
 
 # The real ``inspect_my_traces`` shape (descriptions abridged).
 _TRACES_SCHEMA = {
@@ -357,9 +349,7 @@ def test_schema_echo_still_caps_a_structurally_huge_schema():
 
 
 def test_validation_feedback_names_every_parameter_of_a_verbose_schema():
-    feedback = validate_tool_arguments(
-        "inspect_my_traces", {"include_spans": "maybe"}, _TRACES_SCHEMA
-    )
+    feedback = validate_tool_arguments("inspect_my_traces", {"include_spans": "maybe"}, _TRACES_SCHEMA)
     assert feedback is not None
     assert "include_spans" in feedback
     for name in _TRACES_SCHEMA["properties"]:
@@ -414,9 +404,7 @@ def _executor_with_traces_tool() -> tuple[CompositeToolExecutor, list[dict]]:
         query: str | None = None,
         **_ignored,
     ) -> str:
-        executed.append(
-            {"include_spans": include_spans, "limit": limit, "period": period, "query": query}
-        )
+        executed.append({"include_spans": include_spans, "limit": limit, "period": period, "query": query})
         return "traces"
 
     callable_exec.register("inspect_my_traces", _inspect)
@@ -472,9 +460,7 @@ async def test_loop_coerces_stringified_arguments_and_executes(_quiet_langfuse):
     )
 
     assert response.content == "done"
-    assert executed == [
-        {"include_spans": True, "limit": 1, "period": "24h", "query": "generate_file"}
-    ]
+    assert executed == [{"include_spans": True, "limit": 1, "period": "24h", "query": "generate_file"}]
     results = [m for m in messages if m.role == "tool" and m.tool_call_id == "c1"]
     assert len(results) == 1
     assert results[0].content == "traces"

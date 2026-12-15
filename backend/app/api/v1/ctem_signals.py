@@ -16,14 +16,11 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from pydantic import BaseModel, Field
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import get_current_user, require_admin
 from app.core.config import settings
 from app.core.database import get_db
-from app.models.ctem_signal import LENSES, SIGNAL_STATES, SUBJECT_KINDS, TRIGGER_PATHS
+from app.models.ctem_signal import (LENSES, SIGNAL_STATES, SUBJECT_KINDS,
+                                    TRIGGER_PATHS)
 from app.models.user import User
 from app.services import ctem_access
 from app.services import ctem_case_loop as case_loop
@@ -31,6 +28,9 @@ from app.services import ctem_scope_gate_store as scope_gate
 from app.services import ctem_signals as signals
 from app.services.ctem_loop_stream import publish_signal_update
 from app.services.organizations import get_primary
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from pydantic import BaseModel, Field
+from sqlalchemy.ext.asyncio import AsyncSession
 
 router = APIRouter()
 
@@ -167,7 +167,8 @@ async def list_ctem_signal_paths(
     """
     _require_xtm_one()
     from app.services import ctem_webhook_sources as webhook_sources
-    from app.services.ctem_signal_sources import bound_sources, provider_integrations
+    from app.services.ctem_signal_sources import (bound_sources,
+                                                  provider_integrations)
 
     primary = await get_primary(db)
     counts: dict[str, dict[str, int]] = {}
@@ -233,14 +234,13 @@ async def list_ctem_signal_sources(
     that provider; a source never switched on reads ``off``.
     """
     _require_xtm_one()
-    from sqlalchemy import select
-
     from app.models.assignment import Assignment
     from app.models.ctem_signal_source import CtemSignalSource
     from app.models.integration import Integration
     from app.services import ctem_platform_sources as platform_sources
     from app.services.integration_tools import get_integration_public_url
     from app.services.opencti_trigger_provisioning import legacy_pending
+    from sqlalchemy import select
 
     providers = sorted({p for p, _ in platform_sources.PROVISIONED})
     # Legacy Threat response objects XTM One still holds, per OpenCTI integration (#2627): the
@@ -1499,7 +1499,8 @@ async def rename_dependabot_signals(
     reference, state, case and dates stay. Idempotent. ``dry_run`` answers the count and a sample.
     """
     _require_xtm_one()
-    from app.services.ctem_signal_listeners import rename_dependabot_signals as rename
+    from app.services.ctem_signal_listeners import \
+        rename_dependabot_signals as rename
 
     result = await rename(db, await _organization_id(db), dry_run=body.dry_run)
     await db.commit()
@@ -1527,7 +1528,8 @@ async def relabel_openaev_finding_signals(
     call, resumed with ``cursor``.
     """
     _require_xtm_one()
-    from app.services.ctem_openaev_finding_relabel import relabel_openaev_finding_signals as relabel
+    from app.services.ctem_openaev_finding_relabel import \
+        relabel_openaev_finding_signals as relabel
 
     pending = case_loop.PendingEvents()
     try:

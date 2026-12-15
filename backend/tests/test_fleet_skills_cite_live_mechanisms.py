@@ -16,7 +16,6 @@ from functools import cache
 from pathlib import Path
 
 import pytest
-
 from app.agents.builtin_agents import BUILTIN_SKILLS
 from app.agents.seed import _resolve_seed_content
 
@@ -66,7 +65,8 @@ def _string_literals() -> frozenset[str]:
 @cache
 def _vocabulary() -> frozenset[str]:
     from app.models.work_item import WORK_ITEM_STATUSES
-    from app.services.builtin_tools.agent_builder import ASSIGNMENT_TRIGGER_TYPES
+    from app.services.builtin_tools.agent_builder import \
+        ASSIGNMENT_TRIGGER_TYPES
     from app.services.fleet_health_signals import FINDING_FIX
     from app.services.work_item import BLOCKED_ON_RELEASE_ON
     from app.services.work_item_blocked_refs import REF_KINDS, RELEASE_ON

@@ -16,7 +16,6 @@ import uuid
 from contextlib import nullcontext
 
 import pytest
-
 from app.a2a import providers
 from app.a2a.exposure import RunAsRequiredError, resolve_run_as
 
@@ -265,9 +264,7 @@ class TestCatalogWiring:
 
         for key in providers.A2A_PROVIDERS:
             served = ProviderCatalogItem(provider=key, **PROVIDER_CATALOG[key])
-            assert [t.name for t in served.a2a_inbound_agent_tools or []] == [
-                "ask_the_caller"
-            ], key
+            assert [t.name for t in served.a2a_inbound_agent_tools or []] == ["ask_the_caller"], key
             assert len(served.a2a_outbound_exposed or []) == 1, key
             # The inbound surface keeps carrying the operations a partner may
             # invoke; the two panels are additions, not a replacement.
@@ -278,10 +275,7 @@ class TestCatalogWiring:
         mechanism — a partner reads the same surface whichever it uses."""
         from app.api.v1.integration_catalog import PROVIDER_CATALOG
 
-        names = {
-            key: [t["name"] for t in PROVIDER_CATALOG[key]["available_tools"]]
-            for key in providers.A2A_PROVIDERS
-        }
+        names = {key: [t["name"] for t in PROVIDER_CATALOG[key]["available_tools"]] for key in providers.A2A_PROVIDERS}
         assert len(set(map(tuple, names.values()))) == 1
         assert set(next(iter(names.values()))) == {
             "SendMessage",

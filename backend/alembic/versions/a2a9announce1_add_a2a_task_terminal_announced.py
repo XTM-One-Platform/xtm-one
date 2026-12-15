@@ -27,7 +27,6 @@ Revises: a2a8push0001
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-
 from alembic import op
 from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
 
@@ -66,10 +65,7 @@ def upgrade() -> None:
     if not _column_exists(conn, _TABLE, _COLUMN):
         terminate_lock_holders(conn, _TABLE)
         set_lock_timeout(conn)
-        op.execute(
-            f"ALTER TABLE {_TABLE} "
-            f"ADD COLUMN IF NOT EXISTS {_COLUMN} TIMESTAMPTZ"
-        )
+        op.execute(f"ALTER TABLE {_TABLE} ADD COLUMN IF NOT EXISTS {_COLUMN} TIMESTAMPTZ")
 
     # An already-finished task was either announced by the executor before this
     # revision or never will be; either way the sweep must not treat it as

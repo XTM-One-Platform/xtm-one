@@ -10,11 +10,10 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-import pytest
-from minio.error import S3Error
-
 import app.services.file_storage as fs
+import pytest
 from app.services.sandbox_workspace import gc
+from minio.error import S3Error
 
 
 class _Redis:

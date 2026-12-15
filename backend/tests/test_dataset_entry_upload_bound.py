@@ -12,10 +12,9 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException, UploadFile
-
 from app.api.v1 import datasets as datasets_api
 from app.services import file_storage as file_storage_module
+from fastapi import HTTPException, UploadFile
 
 
 class _SpyUpload(UploadFile):

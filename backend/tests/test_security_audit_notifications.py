@@ -22,7 +22,6 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-
 from app.api.v1 import security_audit
 from app.services import autonomous
 from app.services import security_audit_finding_states as finding_states

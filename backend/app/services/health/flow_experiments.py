@@ -40,13 +40,13 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.flow import Flow
 from app.services.health import access as quality_access
 from app.services.health import quality_deps as deps
-from app.services.health.experiments import DraftSpec, ExperimentError, register_experiment_kind
+from app.services.health.experiments import (DraftSpec, ExperimentError,
+                                             register_experiment_kind)
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 FLOW_CHANGE_TYPES = ("flow_repair", "flow_optimization", "new_flow", "agent_to_flow")
 SUMMARY_MAX_CHARS = 500
@@ -88,7 +88,8 @@ async def _flow_copy(
     db: AsyncSession, *, source_id: uuid.UUID | None, graph: dict | None, created_for: str, author_agent_id: Any
 ) -> deps.Subject:
     from app.models.flow_run import FlowRun
-    from app.services.health.sandbox.copies import SandboxOverrides, create_sandbox_copy
+    from app.services.health.sandbox.copies import (SandboxOverrides,
+                                                    create_sandbox_copy)
 
     replay_from: list[Any] = []
     if source_id is not None:
@@ -282,7 +283,8 @@ class AgentToFlowKind(NewFlowKind):
 async def flow_target_access(db: AsyncSession, reader: Any, flow_id: uuid.UUID) -> quality_access.AgentAccess | None:
     """Who reads a flow finding: the Flow Lab's own rule (``flow_lab_access``), from level 6's reader."""
     from app.services.health.consent import content_readable
-    from app.services.health.flow_lab_access import FlowLabCaller, flow_reachable
+    from app.services.health.flow_lab_access import (FlowLabCaller,
+                                                     flow_reachable)
 
     flow = await db.get(Flow, flow_id)
     if flow is None:

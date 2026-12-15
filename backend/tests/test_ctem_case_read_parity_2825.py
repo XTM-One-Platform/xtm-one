@@ -25,11 +25,11 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_case_routing as routing
 from app.services import work_item as work_item_service
 from tests.test_ctem_case_tools import env  # noqa: F401 (fixture)
-from tests.test_ctem_case_whole_history_2429 import busy  # noqa: F401 (fixture)
+from tests.test_ctem_case_whole_history_2429 import \
+    busy  # noqa: F401 (fixture)
 
 # The keys only the enriched read of the ctem group adds.
 _ENRICHED = {"opened_by", "history_total", "empty_sections", "scope"}

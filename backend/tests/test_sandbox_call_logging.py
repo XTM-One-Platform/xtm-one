@@ -14,12 +14,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-
-from app.services.sandbox_call_logging import (
-    log_execution_errors,
-    log_sandbox_call,
-    log_sandbox_create_failure,
-)
+from app.services.sandbox_call_logging import (log_execution_errors,
+                                               log_sandbox_call,
+                                               log_sandbox_create_failure)
 
 _LOGGER_NAME = "app.services.sandbox_call_logging"
 _MISSING = object()

@@ -39,9 +39,7 @@ _DATA_SHARING_APPLIES: dict[str, frozenset[str]] = {
 }
 
 
-def register(
-    base_url: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(base_url: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     async def _gql(query: str, variables: dict | None = None) -> tuple[dict, str | None]:
         async with _client(headers, timeout=30) as client:
             return await _graphql(client, base_url, headers, query, variables)
@@ -124,9 +122,7 @@ def register(
                     "  streamCollections(first: $first, search: $search) {"
                     "    edges { node { id name stream_live stream_public } } } }"
                 )
-                data, err = await _gql(
-                    query, {"first": min(max(limit, 1), 200), "search": search or None}
-                )
+                data, err = await _gql(query, {"first": min(max(limit, 1), 200), "search": search or None})
                 if err:
                     return err
                 nodes = _edges(data, "streamCollections")
@@ -195,9 +191,7 @@ def register(
                     if filters:
                         edits.append({"key": "filters", "value": [filters]})
                     for key, value in extra.items():
-                        edits.append(
-                            {"key": key, "value": value if isinstance(value, list) else [value]}
-                        )
+                        edits.append({"key": key, "value": value if isinstance(value, list) else [value]})
                     if not edits:
                         return "Provide name, description, filters, or config to update."
                 query = (
@@ -217,19 +211,13 @@ def register(
             if action == "delete":
                 if not share_id:
                     return "share_id is required for action 'delete'."
-                query = (
-                    "mutation StreamDelete($id: ID!) {"
-                    "  streamCollectionEdit(id: $id) { delete } }"
-                )
+                query = "mutation StreamDelete($id: ID!) {  streamCollectionEdit(id: $id) { delete } }"
                 _, err = await _gql(query, {"id": share_id})
                 if err:
                     return err
                 return f"Deleted live stream {share_id}."
 
-            return (
-                f"Unknown action '{action}' for live_stream. Valid: list, get, create, "
-                "update, toggle, delete."
-            )
+            return f"Unknown action '{action}' for live_stream. Valid: list, get, create, update, toggle, delete."
 
         # ── taxii_collection ───────────────────────────────────────────
         if share_type == "taxii_collection":
@@ -239,9 +227,7 @@ def register(
                     "  taxiiCollections(first: $first, search: $search) {"
                     "    edges { node { id name taxii_public } } } }"
                 )
-                data, err = await _gql(
-                    query, {"first": min(max(limit, 1), 200), "search": search or None}
-                )
+                data, err = await _gql(query, {"first": min(max(limit, 1), 200), "search": search or None})
                 if err:
                     return err
                 nodes = _edges(data, "taxiiCollections")
@@ -310,9 +296,7 @@ def register(
                     if filters:
                         edits.append({"key": "filters", "value": [filters]})
                     for key, value in extra.items():
-                        edits.append(
-                            {"key": key, "value": value if isinstance(value, list) else [value]}
-                        )
+                        edits.append({"key": key, "value": value if isinstance(value, list) else [value]})
                     if not edits:
                         return "Provide name, description, filters, or config to update."
                 query = (
@@ -332,19 +316,13 @@ def register(
             if action == "delete":
                 if not share_id:
                     return "share_id is required for action 'delete'."
-                query = (
-                    "mutation TaxiiDelete($id: ID!) {"
-                    "  taxiiCollectionEdit(id: $id) { delete } }"
-                )
+                query = "mutation TaxiiDelete($id: ID!) {  taxiiCollectionEdit(id: $id) { delete } }"
                 _, err = await _gql(query, {"id": share_id})
                 if err:
                     return err
                 return f"Deleted TAXII collection {share_id}."
 
-            return (
-                f"Unknown action '{action}' for taxii_collection. Valid: list, get, "
-                "create, update, toggle, delete."
-            )
+            return f"Unknown action '{action}' for taxii_collection. Valid: list, get, create, update, toggle, delete."
 
         # ── feed (public CSV) ──────────────────────────────────────────
         if action == "list":
@@ -353,9 +331,7 @@ def register(
                 "  feeds(first: $first, search: $search) {"
                 "    edges { node { id name feed_types feed_public } } } }"
             )
-            data, err = await _gql(
-                query, {"first": min(max(limit, 1), 200), "search": search or None}
-            )
+            data, err = await _gql(query, {"first": min(max(limit, 1), 200), "search": search or None})
             if err:
                 return err
             nodes = _edges(data, "feeds")
@@ -390,8 +366,12 @@ def register(
             if not name:
                 return "name is required for action 'create'."
             required = [
-                "separator", "feed_date_attribute", "rolling_time",
-                "include_header", "feed_types", "feed_attributes",
+                "separator",
+                "feed_date_attribute",
+                "rolling_time",
+                "include_header",
+                "feed_types",
+                "feed_attributes",
             ]
             missing = [k for k in required if k not in extra]
             if missing:
@@ -407,10 +387,7 @@ def register(
             if filters:
                 inp["filters"] = filters
             inp.update(extra)
-            query = (
-                "mutation FeedAdd($input: FeedAddInput!) {"
-                "  feedAdd(input: $input) { id name } }"
-            )
+            query = "mutation FeedAdd($input: FeedAddInput!) {  feedAdd(input: $input) { id name } }"
             data, err = await _gql(query, {"input": inp})
             if err:
                 return err
@@ -485,10 +462,7 @@ def register(
                 return err
             return f"Deleted public feed {share_id}."
 
-        return (
-            f"Unknown action '{action}' for feed. Valid: list, get, create, update, "
-            "toggle, delete."
-        )
+        return f"Unknown action '{action}' for feed. Valid: list, get, create, update, toggle, delete."
 
     executor.register("manage_opencti_data_sharing", with_status_notes(manage_opencti_data_sharing))
 
@@ -528,8 +502,15 @@ def register(
                     "name": {"type": "string"},
                     "description": {"type": "string"},
                     "filters": {"type": "string", "description": "FilterGroup as a JSON string."},
-                    "enabled": {"type": "boolean", "description": "Target state for 'toggle' (stream live / public).", "default": True},
-                    "config": {"type": "string", "description": "JSON object of type-specific fields (see description)."},
+                    "enabled": {
+                        "type": "boolean",
+                        "description": "Target state for 'toggle' (stream live / public).",
+                        "default": True,
+                    },
+                    "config": {
+                        "type": "string",
+                        "description": "JSON object of type-specific fields (see description).",
+                    },
                     "search": {"type": "string"},
                     "limit": {"type": "integer", "default": 50},
                 },

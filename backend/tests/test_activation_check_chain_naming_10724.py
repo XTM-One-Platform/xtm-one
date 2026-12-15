@@ -14,16 +14,14 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import assignment_engine, integration_event_filters
-from app.services.assignment_activation_check import (
-    chain_position,
-    run_activation_check,
-    stored_activation_check,
-    unevaluated_reason,
-)
+from app.services.assignment_activation_check import (chain_position,
+                                                      run_activation_check,
+                                                      stored_activation_check,
+                                                      unevaluated_reason)
 from app.services.builtin_tools.timers import build_timer_tools
-from app.tools.base import CallableToolExecutor, CompositeToolExecutor, ToolCall, ToolDefinition, ToolResult
+from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                            ToolCall, ToolDefinition, ToolResult)
 
 OPEN_ITEMS = {"tool": "list_work_items", "arguments": {"open_only": True}, "condition": "non_empty"}
 TIMERS = {"tool": "list_timers", "arguments": {"key_prefix": "{{payload.prefix}}"}, "condition": "non_empty"}
@@ -175,7 +173,9 @@ async def test_a_chained_empty_timer_list_skips_the_run_at_zero_tokens(monkeypat
     published, reasons = _engine
     _with_tools(monkeypatch, [TIMER])
 
-    skipped, run, _assignment = await _skip(stored_activation_check({**OPEN_ITEMS, "also": [TIMERS]}), {"prefix": "nope:"})
+    skipped, run, _assignment = await _skip(
+        stored_activation_check({**OPEN_ITEMS, "also": [TIMERS]}), {"prefix": "nope:"}
+    )
 
     assert skipped is True
     assert run.result_summary == (

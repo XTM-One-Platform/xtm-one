@@ -8,14 +8,9 @@ agent binding another instance's ``/mcp/xtm`` could not configure it at all.
 import asyncio
 from typing import cast
 
-from app.tools.base import (
-    CompositeToolExecutor,
-    ToolCall,
-    ToolDefinition,
-    ToolExecutor,
-    ToolResult,
-    shadowed_server_tool_name,
-)
+from app.tools.base import (CompositeToolExecutor, ToolCall, ToolDefinition,
+                            ToolExecutor, ToolResult,
+                            shadowed_server_tool_name)
 
 
 class _Recorder:

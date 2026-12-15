@@ -195,9 +195,8 @@ async def _stored_ids(db: AsyncSession, organization_id: uuid.UUID, projects: se
 
 def _publish_after_commit(db: AsyncSession, pending: Any) -> None:
     """Raise the case events and live frames once the caller's commit lands."""
-    from sqlalchemy import event
-
     from app.services import ctem_case_loop
+    from sqlalchemy import event
 
     def _after_commit(_session: Any) -> None:
         try:
@@ -260,7 +259,8 @@ def _bulk_gate(enabled: bool) -> contextlib.AbstractContextManager[Any]:
     shared across the batches, and no OpenCTI read per finding (a new CVE signal is decided by ``drain_new``)."""
     if not enabled:
         return contextlib.nullcontext()
-    from app.services.ctem_scope_gate_store import local_record_time_gate, shared_reads
+    from app.services.ctem_scope_gate_store import (local_record_time_gate,
+                                                    shared_reads)
 
     stack = contextlib.ExitStack()
     stack.enter_context(shared_reads())
@@ -426,7 +426,8 @@ async def record_findings(
 
         route = not spec.layer_only
         if route and spec.source_kind:
-            from app.services.ctem_signal_sources import excluded_sources, is_excluded
+            from app.services.ctem_signal_sources import (excluded_sources,
+                                                          is_excluded)
 
             excluded = await excluded_sources(db, organization_id)
             route = not is_excluded(excluded, spec.trigger_path, spec.provider, spec.source_kind)

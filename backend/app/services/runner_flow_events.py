@@ -48,10 +48,9 @@ from typing import TYPE_CHECKING
 from sqlalchemy import select
 
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.models.flow_event import FlowEventType
     from app.models.runner import Runner, RunnerCommand
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -119,11 +118,7 @@ async def _load_type(db: AsyncSession, name: str) -> FlowEventType | None:
     from app.models.flow_event import FlowEventType
 
     return (
-        await db.execute(
-            select(FlowEventType).where(
-                FlowEventType.name == name, FlowEventType.user_id.is_(None)
-            )
-        )
+        await db.execute(select(FlowEventType).where(FlowEventType.name == name, FlowEventType.user_id.is_(None)))
     ).scalar_one_or_none()
 
 
@@ -143,20 +138,15 @@ def _summarize_output(result: dict | None) -> str:
     return str(result)[:2000]
 
 
-async def emit_runner_command_completed(
-    db: AsyncSession, command: RunnerCommand, runner: Runner | None
-) -> None:
+async def emit_runner_command_completed(db: AsyncSession, command: RunnerCommand, runner: Runner | None) -> None:
     """Emit the terminal-result event (global scope, attributed to the
     dispatching user). The caller owns the transaction and the orchestration
     wake, mirroring ``emit_flow_event``'s contract."""
     event_type = await _load_type(db, RUNNER_EVENT_COMMAND_COMPLETED)
     if event_type is None:
         return
-    from app.services.flow_events import (
-        EVENT_SCOPE_GLOBAL,
-        coerce_event_fields,
-        emit_flow_event,
-    )
+    from app.services.flow_events import (EVENT_SCOPE_GLOBAL,
+                                          coerce_event_fields, emit_flow_event)
 
     # The type is admin-editable: coerce against its CURRENT declaration so
     # listeners never receive fields the signature does not promise.
@@ -174,8 +164,7 @@ async def emit_runner_command_completed(
     )
     if errors:
         logger.warning(
-            "Runner command event skipped — payload no longer matches the "
-            "edited '%s' declaration: %s",
+            "Runner command event skipped — payload no longer matches the edited '%s' declaration: %s",
             event_type.name,
             errors,
         )
@@ -192,9 +181,7 @@ async def emit_runner_command_completed(
     )
 
 
-async def emit_runner_presence(
-    db: AsyncSession, runner_id: uuid.UUID, *, online: bool
-) -> None:
+async def emit_runner_presence(db: AsyncSession, runner_id: uuid.UUID, *, online: bool) -> None:
     """Emit ``Runner online`` / ``Runner offline`` (global scope).
 
     Presence events are attributed to the runner's owner. Ownerless
@@ -207,16 +194,11 @@ async def emit_runner_presence(
     runner = await db.get(Runner, runner_id)
     if runner is None:
         return
-    event_type = await _load_type(
-        db, RUNNER_EVENT_ONLINE if online else RUNNER_EVENT_OFFLINE
-    )
+    event_type = await _load_type(db, RUNNER_EVENT_ONLINE if online else RUNNER_EVENT_OFFLINE)
     if event_type is None:
         return
-    from app.services.flow_events import (
-        EVENT_SCOPE_GLOBAL,
-        coerce_event_fields,
-        emit_flow_event,
-    )
+    from app.services.flow_events import (EVENT_SCOPE_GLOBAL,
+                                          coerce_event_fields, emit_flow_event)
 
     payload, errors = coerce_event_fields(
         list(event_type.fields or []),
@@ -224,8 +206,7 @@ async def emit_runner_presence(
     )
     if errors:
         logger.warning(
-            "Runner presence event skipped — payload no longer matches the "
-            "edited '%s' declaration: %s",
+            "Runner presence event skipped — payload no longer matches the edited '%s' declaration: %s",
             event_type.name,
             errors,
         )

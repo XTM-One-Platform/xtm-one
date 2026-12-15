@@ -5,10 +5,11 @@ from __future__ import annotations
 import json
 
 import pytest
-
-from app.agents.builtin_agents import _EXPOSURE_BRIEFING_PROMPT, _EXPOSURE_BRIEFING_SCHEMA
+from app.agents.builtin_agents import (_EXPOSURE_BRIEFING_PROMPT,
+                                       _EXPOSURE_BRIEFING_SCHEMA)
 from app.api.v1 import ctem_metrics
-from app.services.readable_ids import internal_ids, scrub_internal_ids, scrub_prose
+from app.services.readable_ids import (internal_ids, scrub_internal_ids,
+                                       scrub_prose)
 
 
 def test_prompt_and_schema_carry_the_rule() -> None:

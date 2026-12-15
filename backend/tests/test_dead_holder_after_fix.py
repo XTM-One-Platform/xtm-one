@@ -18,10 +18,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from sqlalchemy.dialects import postgresql
-
 from app.services import orchestration_engine, work_item
 from app.services.orchestration_engine import _take_back, stopped_on_its_word
+from sqlalchemy.dialects import postgresql
 
 
 def _row(*, attempt_count: int, max_attempts: int = 3) -> SimpleNamespace:
@@ -61,7 +60,11 @@ async def test_the_last_attempt_taken_back_from_a_stopping_worker_runs_again():
     row = _row(attempt_count=3)
 
     dead = await _take_back(
-        AsyncMock(), row, datetime.now(UTC), why="Its worker stopped (SIGTERM)", head=True,
+        AsyncMock(),
+        row,
+        datetime.now(UTC),
+        why="Its worker stopped (SIGTERM)",
+        head=True,
         owner_record={"state": "stopped"},
     )
 
@@ -74,7 +77,11 @@ async def test_the_last_attempt_taken_back_from_a_crashed_worker_is_dead_lettere
     row = _row(attempt_count=3)
 
     dead = await _take_back(
-        AsyncMock(), row, datetime.now(UTC), why="Its worker is gone", head=True,
+        AsyncMock(),
+        row,
+        datetime.now(UTC),
+        why="Its worker is gone",
+        head=True,
         owner_record={"state": "running", "lapsed": True},
     )
 
@@ -101,15 +108,14 @@ async def test_the_claim_resuming_a_handed_back_task_ends_its_deferral_record(mo
     monkeypatch.setattr(orchestration_engine, "end_hold", end_hold)
     ctx = SimpleNamespace(db=SimpleNamespace(commit=AsyncMock()), worker_id="worker-b")
     execution = SimpleNamespace(
-        id=uuid.uuid4(), adapter_state=adapter.HANDED_BACK_STATE,
+        id=uuid.uuid4(),
+        adapter_state=adapter.HANDED_BACK_STATE,
         payload={"hold": {"since": "t", "count": 1, "reason": adapter.HANDED_BACK_STATE, "attempts": 1}},
     )
 
     assert await adapter._end_hand_back(ctx, execution) is ended
 
-    end_hold.assert_awaited_once_with(
-        ctx.db, execution_id=execution.id, worker_id="worker-b", held_adapter_state=True
-    )
+    end_hold.assert_awaited_once_with(ctx.db, execution_id=execution.id, worker_id="worker-b", held_adapter_state=True)
     ctx.db.commit.assert_awaited_once()
 
 
@@ -124,15 +130,14 @@ async def test_a_hand_back_reclaimed_from_a_gone_worker_still_ends_its_deferral(
     monkeypatch.setattr(orchestration_engine, "end_hold", end_hold)
     ctx = SimpleNamespace(db=SimpleNamespace(commit=AsyncMock()), worker_id="worker-c")
     execution = SimpleNamespace(
-        id=uuid.uuid4(), adapter_state=orchestration_engine.OWNER_GONE_STATE,
+        id=uuid.uuid4(),
+        adapter_state=orchestration_engine.OWNER_GONE_STATE,
         payload={"hold": {"since": "t", "count": 1, "reason": adapter.HANDED_BACK_STATE, "attempts": 1}},
     )
 
     await adapter._end_hand_back(ctx, execution)
 
-    end_hold.assert_awaited_once_with(
-        ctx.db, execution_id=execution.id, worker_id="worker-c", held_adapter_state=True
-    )
+    end_hold.assert_awaited_once_with(ctx.db, execution_id=execution.id, worker_id="worker-c", held_adapter_state=True)
 
 
 @pytest.mark.parametrize("hold", [None, {"since": "t", "count": 2, "reason": "held:ai_disabled"}])
@@ -194,8 +199,12 @@ class _Db:
 
 def _legacy_item(agent: uuid.UUID) -> SimpleNamespace:
     return SimpleNamespace(
-        id=uuid.uuid4(), claimed_by_agent_id=agent, owner_agent_id=agent, claim_notes=None,
-        status="in_progress", claimed_by_run_id=None,
+        id=uuid.uuid4(),
+        claimed_by_agent_id=agent,
+        owner_agent_id=agent,
+        claim_notes=None,
+        status="in_progress",
+        claimed_by_run_id=None,
     )
 
 
@@ -226,8 +235,11 @@ async def test_another_agent_or_a_claim_outside_a_run_still_waits_the_grace(monk
     )
 
     await work_item._take_over_orphaned_legacy_claim(
-        _Db(), _legacy_item(holder), agent_id=holder if same_agent else uuid.uuid4(),
-        run_id=uuid.uuid4() if run else None, now=datetime.now(UTC),
+        _Db(),
+        _legacy_item(holder),
+        agent_id=holder if same_agent else uuid.uuid4(),
+        run_id=uuid.uuid4() if run else None,
+        now=datetime.now(UTC),
     )
 
     assert seen == [{"quiet": True}]

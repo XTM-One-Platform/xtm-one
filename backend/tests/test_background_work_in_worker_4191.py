@@ -15,7 +15,6 @@ import inspect
 from typing import Any
 
 import pytest
-
 from app.services import background_role
 from app.services import ctem_background_passes as passes
 

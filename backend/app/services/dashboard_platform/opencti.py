@@ -150,8 +150,16 @@ def _check_selection(selection: object, where: str, default_perspective: str) ->
         checked: list[dict] = []
         for index, column in enumerate(columns):
             at = f"{where}.columns[{index}]"
-            if not isinstance(column, dict) or set(column) - {"attribute", "label", "displayStyle", "variableName", "attributeType"}:
-                raise NativeError(f"{at} must be an object with attribute, label, displayStyle, variableName, attributeType.")
+            if not isinstance(column, dict) or set(column) - {
+                "attribute",
+                "label",
+                "displayStyle",
+                "variableName",
+                "attributeType",
+            }:
+                raise NativeError(
+                    f"{at} must be an object with attribute, label, displayStyle, variableName, attributeType."
+                )
             item = {"attribute": check_key(column.get("attribute"), f"{at}.attribute")}
             # attributeType: the type of a custom field's column.
             for key in ("label", "displayStyle", "variableName", "attributeType"):
@@ -284,7 +292,13 @@ def describe(widget_type: str | None = None) -> dict:
     if widget_type is None:
         return {
             "types": [
-                {"type": t, "draws": shape, "view": PREFERRED_VIEWS.get(t), "dataSelections": f"1-{limit}", "perspectives": list(persp)}
+                {
+                    "type": t,
+                    "draws": shape,
+                    "view": PREFERRED_VIEWS.get(t),
+                    "dataSelections": f"1-{limit}",
+                    "perspectives": list(persp),
+                }
                 for t, (limit, shape, persp) in WIDGET_TYPES.items()
             ]
         }
@@ -454,41 +468,22 @@ _OPERATORS_BY_TYPE = [
     (("string",), ["eq", "not_eq", "nil", "not_nil", "contains", "not_contains", "starts_with", "not_starts_with", "ends_with", "not_ends_with", "search"]),
     (("text",), ["search", "nil", "not_nil"]),
 ]  # fmt: skip
-_DEFAULT_OPERATORS = {"date": "within", "integer": "gt", "float": "gt", "boolean": "eq", "string": "starts_with", "text": "search"}
+_DEFAULT_OPERATORS = {
+    "date": "within",
+    "integer": "gt",
+    "float": "gt",
+    "boolean": "eq",
+    "string": "starts_with",
+    "text": "search",
+}
 
 
 def form() -> dict:
     """OpenCTI's widget editor as a form description (:mod:`.forms`), edited in place."""
-    from .forms import (
-        INTERVAL_LABELS,
-        all_,
-        any_,
-        attr,
-        coalesce,
-        concat,
-        cond,
-        eq,
-        field,
-        filter_values,
-        get,
-        gt,
-        in_,
-        is_array,
-        length,
-        map_,
-        match,
-        ne,
-        not_,
-        options,
-        param,
-        ref,
-        root,
-        source,
-        template,
-        truthy,
-        value,
-        var,
-    )
+    from .forms import (INTERVAL_LABELS, all_, any_, attr, coalesce, concat,
+                        cond, eq, field, filter_values, get, gt, in_, is_array,
+                        length, map_, match, ne, not_, options, param, ref,
+                        root, source, template, truthy, value, var)
 
     def editor_perspectives(widget_type: str) -> list[str]:
         return EDITOR_TYPES[widget_type].get("perspectives", list(PERSPECTIVES))
@@ -507,66 +502,137 @@ def form() -> dict:
             "multiselect",
             id="types",
             label=cond(relationships, "Relationship types", "Entity types"),
-            bind={"filterValues": {"group": "filters", "match": types_match, "new": {"key": [param("key")], "values": param("values"), "operator": "eq", "mode": "or"}}},
-            options=cond(audits, _AUDIT_TYPES, cond(bookmark, _BOOKMARK_TYPES, map_(source("types"), {"value": var("item.value"), "text": var("item.label")}))),
+            bind={
+                "filterValues": {
+                    "group": "filters",
+                    "match": types_match,
+                    "new": {"key": [param("key")], "values": param("values"), "operator": "eq", "mode": "or"},
+                }
+            },
+            options=cond(
+                audits,
+                _AUDIT_TYPES,
+                cond(
+                    bookmark,
+                    _BOOKMARK_TYPES,
+                    map_(source("types"), {"value": var("item.value"), "text": var("item.label")}),
+                ),
+            ),
             placeholder="All types",
             emptyLabel="No type found",
         ),
         # One of the person's saved filters stands for the selection's filters (OpenCTI's "saved filters"); "" is none.
         field(
-            "select", label="Saved filter", path="filters_id", default="",
+            "select",
+            label="Saved filter",
+            path="filters_id",
+            default="",
             options=concat(
                 [{"value": "", "label": "No saved filter"}],
                 map_(coalesce(source("savedFilters"), []), {"value": var("item.value"), "text": var("item.label")}),
             ),
             onChange=[{"if": truthy(value()), "then": [{"set": "filters", "value": template("emptyGroup")}]}],
-            when=all_(not_(bookmark), any_(truthy(ref("filters_id")), gt(length(coalesce(source("savedFilters"), [])), 0))),
+            when=all_(
+                not_(bookmark), any_(truthy(ref("filters_id")), gt(length(coalesce(source("savedFilters"), [])), 0))
+            ),
         ),
         field(
-            "filters", label="Filters", path="filters", keys=coalesce(source("keys"), []), hidden=[types_match], perspective=perspective,
+            "filters",
+            label="Filters",
+            path="filters",
+            keys=coalesce(source("keys"), []),
+            hidden=[types_match],
+            perspective=perspective,
             when=all_(not_(bookmark), not_(truthy(ref("filters_id")))),
         ),
         # A relationship's source and target are entities: filtered with the entities' keys.
-        field("filters", label="Source filters", path="dynamicFrom", keys=coalesce(source("endKeys"), []), perspective="entities", when=relationships),
-        field("filters", label="Target filters", path="dynamicTo", keys=coalesce(source("endKeys"), []), perspective="entities", when=relationships),
+        field(
+            "filters",
+            label="Source filters",
+            path="dynamicFrom",
+            keys=coalesce(source("endKeys"), []),
+            perspective="entities",
+            when=relationships,
+        ),
+        field(
+            "filters",
+            label="Target filters",
+            path="dynamicTo",
+            keys=coalesce(source("endKeys"), []),
+            perspective="entities",
+            when=relationships,
+        ),
         field(
             "row",
             fields=[
                 field(
-                    "select", label="Date", path="date_attribute", default="created_at",
-                    options=template("dates", perspective=perspective, types=var("types")), when=all_(not_(audits), not_(bookmark)),
+                    "select",
+                    label="Date",
+                    path="date_attribute",
+                    default="created_at",
+                    options=template("dates", perspective=perspective, types=var("types")),
+                    when=all_(not_(audits), not_(bookmark)),
                 ),
                 field(
-                    "select", label="Counted by", path="attribute", default="entity_type", when=truthy(attr("attribute")),
+                    "select",
+                    label="Counted by",
+                    path="attribute",
+                    default="entity_type",
+                    when=truthy(attr("attribute")),
                     options=cond(
-                        relationships, _RELATIONSHIP_ATTRIBUTES,
-                        cond(audits, _AUDIT_ATTRIBUTES, cond(
-                            all_(gt(length(var("types")), 0), truthy(source("attributes"))),
-                            map_(source("attributes"), var("item.value"), where=truthy(var("item.value"))),
-                            _COMMON_ATTRIBUTES,
-                        )),
+                        relationships,
+                        _RELATIONSHIP_ATTRIBUTES,
+                        cond(
+                            audits,
+                            _AUDIT_ATTRIBUTES,
+                            cond(
+                                all_(gt(length(var("types")), 0), truthy(source("attributes"))),
+                                map_(source("attributes"), var("item.value"), where=truthy(var("item.value"))),
+                                _COMMON_ATTRIBUTES,
+                            ),
+                        ),
                     ),
                 ),
                 field(
-                    "number", label="Number of results", path="number", default=10, min=1, max=cond(eq(root("type"), "list"), 500, 100),
-                    empty="null", when=in_(attr("category"), ["distribution", "list"]),
+                    "number",
+                    label="Number of results",
+                    path="number",
+                    default=10,
+                    min=1,
+                    max=cond(eq(root("type"), "list"), 500, 100),
+                    empty="null",
+                    when=in_(attr("category"), ["distribution", "list"]),
                 ),
                 field(
-                    "select", label="Sort by", path="sort_by", default="created_at", options=_SORT_FIELDS,
+                    "select",
+                    label="Sort by",
+                    path="sort_by",
+                    default="created_at",
+                    options=_SORT_FIELDS,
                     when=all_(eq(attr("category"), "list"), eq(perspective, "entities")),
                 ),
                 field(
-                    "select", label="Sort order", path="sort_mode", default="desc",
-                    options=options(["desc", "asc"], {"desc": "Descending", "asc": "Ascending"}), when=eq(attr("category"), "list"),
+                    "select",
+                    label="Sort order",
+                    path="sort_mode",
+                    default="desc",
+                    options=options(["desc", "asc"], {"desc": "Descending", "asc": "Ascending"}),
+                    when=eq(attr("category"), "list"),
                 ),
             ],
         ),
         field(
-            "switch", label="Display the source", hint="Count the source of the relationships instead of their target.",
-            path="isTo", invert=True, when=all_(relationships, truthy(attr("attribute"))),
+            "switch",
+            label="Display the source",
+            hint="Count the source of the relationships instead of their target.",
+            path="isTo",
+            invert=True,
+            when=all_(relationships, truthy(attr("attribute"))),
         ),
         field(
-            "switch", label="Distinct", path="unique",
+            "switch",
+            label="Distinct",
+            path="unique",
             when=all_(audits, in_(root("type"), ["number", "line", "area"]), not_(truthy(attr("attribute")))),
         ),
         field(
@@ -576,12 +642,26 @@ def form() -> dict:
             fields=[
                 field("number", label="Zoom", path="zoom", default=2, min=0, max=20, empty="remove"),
                 # Empty until set, as OpenCTI centres the map itself.
-                field("number", label="Center latitude", path="centerLat", min=-90, max=90, empty="remove", decimal=True),
-                field("number", label="Center longitude", path="centerLng", min=-180, max=180, empty="remove", decimal=True),
+                field(
+                    "number", label="Center latitude", path="centerLat", min=-90, max=90, empty="remove", decimal=True
+                ),
+                field(
+                    "number",
+                    label="Center longitude",
+                    path="centerLng",
+                    min=-180,
+                    max=180,
+                    empty="remove",
+                    decimal=True,
+                ),
             ],
         ),
         field(
-            "columns", path="columns", items="objects", valueKey="attribute", labelKey="label",
+            "columns",
+            path="columns",
+            items="objects",
+            valueKey="attribute",
+            labelKey="label",
             available=template("availableColumns", perspective=perspective, types=var("types")),
             reset=get(template("defaultColumns"), cond(relationships, "relationships", "entities")),
             when=all_(eq(root("type"), "list"), not_(audits)),
@@ -603,7 +683,10 @@ def form() -> dict:
                     # Another type: selections past its limit dropped, a perspective it does not take changed.
                     onChange=[
                         {"truncate": "dataSelection", "max": attr("limit")},
-                        {"if": not_(in_(root_perspective, attr("perspectives"))), "then": [{"change": "perspective", "value": attr("perspectives.0")}]},
+                        {
+                            "if": not_(in_(root_perspective, attr("perspectives"))),
+                            "then": [{"change": "perspective", "value": attr("perspectives.0")}],
+                        },
                     ],
                 ),
                 field(
@@ -611,7 +694,9 @@ def form() -> dict:
                     id="perspective",
                     label="Perspective",
                     path="perspective",
-                    options=map_(attr("perspectives"), {"value": var("item"), "label": get(_PERSPECTIVE_LABELS, var("item"))}),
+                    options=map_(
+                        attr("perspectives"), {"value": var("item"), "label": get(_PERSPECTIVE_LABELS, var("item"))}
+                    ),
                     # Each selection on another perspective starts its filters and columns over, its
                     # attribute too, and a date the perspective does not have.
                     onChange=[
@@ -623,12 +708,19 @@ def form() -> dict:
                                 {"set": "filters", "value": empty_group},
                                 {"set": "dynamicFrom", "value": empty_group},
                                 {"set": "dynamicTo", "value": empty_group},
-                                {"set": "columns", "value": cond(eq(value(), "audits"), [], get(template("defaultColumns"), value()))},
+                                {
+                                    "set": "columns",
+                                    "value": cond(eq(value(), "audits"), [], get(template("defaultColumns"), value())),
+                                },
                                 {"remove": "filters_id"},
                                 {"set": "attribute", "value": "entity_type"},
                                 {
                                     "set": "date_attribute",
-                                    "value": cond(in_(ref("date_attribute"), template("dates", perspective=value(), types=[])), ref("date_attribute"), "created_at"),
+                                    "value": cond(
+                                        in_(ref("date_attribute"), template("dates", perspective=value(), types=[])),
+                                        ref("date_attribute"),
+                                        "created_at",
+                                    ),
                                 },
                             ],
                         }
@@ -648,8 +740,16 @@ def form() -> dict:
             footerWhen=gt(attr("limit"), 1),
             badge={"text": get(_PERSPECTIVE_LABELS, perspective), "when": gt(var("count"), 1)},
             add=[
-                {"label": "Add relationships", "item": template("addedSelection", perspective="relationships"), "when": eq(root_perspective, "relationships")},
-                {"label": "Add entities", "item": template("addedSelection", perspective="entities"), "when": eq(root_perspective, "relationships")},
+                {
+                    "label": "Add relationships",
+                    "item": template("addedSelection", perspective="relationships"),
+                    "when": eq(root_perspective, "relationships"),
+                },
+                {
+                    "label": "Add entities",
+                    "item": template("addedSelection", perspective="entities"),
+                    "when": eq(root_perspective, "relationships"),
+                },
                 {
                     "label": "Add a data selection",
                     "item": template("addedSelection", perspective=root_perspective),
@@ -659,15 +759,23 @@ def form() -> dict:
             ],
             vars={
                 "perspective": coalesce(ref("perspective"), root("perspective")),
-                "types": filter_values(ref("filters"), template("typeKey", perspective=var("perspective")), operator="eq", exact=True),
+                "types": filter_values(
+                    ref("filters"), template("typeKey", perspective=var("perspective")), operator="eq", exact=True
+                ),
             },
             sources={
-                "types": {"kind": "entity_types", "perspective": perspective, "when": all_(not_(audits), not_(bookmark))},
+                "types": {
+                    "kind": "entity_types",
+                    "perspective": perspective,
+                    "when": all_(not_(audits), not_(bookmark)),
+                },
                 "keys": {"kind": "filter_keys", "perspective": perspective, "when": not_(bookmark)},
                 "savedFilters": {"kind": "saved_filters", "perspective": perspective, "when": not_(bookmark)},
                 "endKeys": {"kind": "filter_keys", "perspective": "entities", "when": relationships},
                 "attributes": {
-                    "kind": "attributes", "perspective": perspective, "types": var("types"),
+                    "kind": "attributes",
+                    "perspective": perspective,
+                    "types": var("types"),
                     "when": all_(truthy(attr("attribute")), eq(perspective, "entities"), gt(length(var("types")), 0)),
                 },
             },
@@ -676,7 +784,14 @@ def form() -> dict:
         field(
             "row",
             fields=[
-                field("select", label="Interval", path="parameters.interval", default="day", options=options(INTERVALS, INTERVAL_LABELS), when=eq(attr("category"), "timeseries")),
+                field(
+                    "select",
+                    label="Interval",
+                    path="parameters.interval",
+                    default="day",
+                    options=options(INTERVALS, INTERVAL_LABELS),
+                    when=eq(attr("category"), "timeseries"),
+                ),
                 field("switch", label="Stacked", path="parameters.stacked", when=truthy(attr("stacked"))),
                 field("switch", label="Display legend", path="parameters.legend", when=truthy(attr("legend"))),
                 field("switch", label="Distributed", path="parameters.distributed", when=truthy(attr("distributed"))),
@@ -703,24 +818,45 @@ def form() -> dict:
         # The columns a list may show: the defaults, a relationship's dates, the columns of its one entity type.
         "availableColumns": cond(
             eq(param("perspective"), "relationships"),
-            concat(get(template("defaultColumns"), "relationships"), [{"attribute": "start_time"}, {"attribute": "stop_time"}]),
+            concat(
+                get(template("defaultColumns"), "relationships"),
+                [{"attribute": "start_time"}, {"attribute": "stop_time"}],
+            ),
             cond(
                 eq(param("perspective"), "entities"),
-                concat(get(template("defaultColumns"), "entities"), cond(eq(length(param("types")), 1), coalesce(get(_TYPE_COLUMNS, param("types.0")), []), [])),
+                concat(
+                    get(template("defaultColumns"), "entities"),
+                    cond(eq(length(param("types")), 1), coalesce(get(_TYPE_COLUMNS, param("types.0")), []), []),
+                ),
                 [],
             ),
         ),
         # The selection a new widget starts with, once its perspective is chosen.
         "newSelection": {
-            "label": "", "number": 10, "sort_by": "created_at", "sort_mode": "desc", "attribute": "entity_type",
-            "date_attribute": "created_at", "isTo": True, "perspective": param("perspective"),
-            "filters": empty_group, "dynamicFrom": empty_group, "dynamicTo": empty_group,
-            "columns": cond(eq(param("perspective"), "audits"), [], get(template("defaultColumns"), param("perspective"))),
+            "label": "",
+            "number": 10,
+            "sort_by": "created_at",
+            "sort_mode": "desc",
+            "attribute": "entity_type",
+            "date_attribute": "created_at",
+            "isTo": True,
+            "perspective": param("perspective"),
+            "filters": empty_group,
+            "dynamicFrom": empty_group,
+            "dynamicTo": empty_group,
+            "columns": cond(
+                eq(param("perspective"), "audits"), [], get(template("defaultColumns"), param("perspective"))
+            ),
         },
         # A selection added after the first, with the keys OpenCTI gives it.
         "addedSelection": {
-            "label": "", "attribute": "entity_type", "date_attribute": "created_at", "perspective": param("perspective"),
-            "filters": empty_group, "dynamicFrom": empty_group, "dynamicTo": empty_group,
+            "label": "",
+            "attribute": "entity_type",
+            "date_attribute": "created_at",
+            "perspective": param("perspective"),
+            "filters": empty_group,
+            "dynamicFrom": empty_group,
+            "dynamicTo": empty_group,
         },
         "widget": {
             "type": param("type"),
@@ -731,8 +867,15 @@ def form() -> dict:
     }
 
     def operator_rules() -> list[dict]:
-        rules = [{"when": in_(var("key.type"), list(types)), "value": operators} for types, operators in _OPERATORS_BY_TYPE]
-        rules.append({"when": truthy(var("key.multiple")), "value": ["eq", "not_eq", "only_eq_to", "not_only_eq_to", "nil", "not_nil"]})
+        rules = [
+            {"when": in_(var("key.type"), list(types)), "value": operators} for types, operators in _OPERATORS_BY_TYPE
+        ]
+        rules.append(
+            {
+                "when": truthy(var("key.multiple")),
+                "value": ["eq", "not_eq", "only_eq_to", "not_only_eq_to", "nil", "not_nil"],
+            }
+        )
         rules.append({"value": ["eq", "not_eq", "nil", "not_nil"]})
         return rules
 
@@ -756,7 +899,11 @@ def form() -> dict:
                 "new": template(
                     "widget",
                     type=widget_type,
-                    perspective=cond(in_(param("perspective"), editor_perspectives(widget_type)), param("perspective"), editor_perspectives(widget_type)[0]),
+                    perspective=cond(
+                        in_(param("perspective"), editor_perspectives(widget_type)),
+                        param("perspective"),
+                        editor_perspectives(widget_type)[0],
+                    ),
                 ),
             }
             for widget_type, spec in EDITOR_TYPES.items()
@@ -772,7 +919,8 @@ def form() -> dict:
             "newFilterMode": "or",
             "groupMode": True,
             "operators": operator_rules(),
-            "defaultOperator": [{"when": eq(var("key.type"), t), "value": op} for t, op in _DEFAULT_OPERATORS.items()] + [{"value": "eq"}],
+            "defaultOperator": [{"when": eq(var("key.type"), t), "value": op} for t, op in _DEFAULT_OPERATORS.items()]
+            + [{"value": "eq"}],
             "dateInput": "text",
             "dateHint": "A date, or relative to now: now-7d",
             # Values listed by the platform, except text compared as text.
@@ -781,7 +929,11 @@ def form() -> dict:
             "pairs": {
                 "regardingOf": [
                     {"key": "id", "label": "Entities", "search": "regardingOf.id"},
-                    {"key": "relationship_type", "label": "Relationship types", "search": "regardingOf.relationship_type"},
+                    {
+                        "key": "relationship_type",
+                        "label": "Relationship types",
+                        "search": "regardingOf.relationship_type",
+                    },
                 ]
             },
         },

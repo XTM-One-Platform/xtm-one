@@ -11,9 +11,9 @@ from __future__ import annotations
 import io
 
 import pytest
+from app.services.video_studio import (clips, frame_qc, insert_keep_out,
+                                       text_drift)
 from PIL import Image, ImageDraw
-
-from app.services.video_studio import clips, frame_qc, insert_keep_out, text_drift
 
 QUAD = [[0.30, 0.20], [0.70, 0.20], [0.70, 0.60], [0.30, 0.60]]
 
@@ -50,7 +50,9 @@ def test_covered_box_is_the_screen_of_a_shot_carrying_an_insert(monkeypatch):
     monkeypatch.setattr(clips, "carries_insert", lambda params: bool(params.get("insert")))
     assert insert_keep_out.covered_box(_insert_params()) == (0.3, 0.7, 0.2, 0.6)
     # The screen measured on the take as made wins over the start picture's.
-    measured = _insert_params(**{frame_qc.QC_KEY: {frame_qc.SURFACE: {"quad": [[0.1, 0.1], [0.5, 0.1], [0.5, 0.5], [0.1, 0.5]]}}})
+    measured = _insert_params(
+        **{frame_qc.QC_KEY: {frame_qc.SURFACE: {"quad": [[0.1, 0.1], [0.5, 0.1], [0.5, 0.5], [0.1, 0.5]]}}}
+    )
     assert insert_keep_out.covered_box(measured) == (0.1, 0.5, 0.1, 0.5)
 
 

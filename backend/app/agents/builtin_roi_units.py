@@ -35,7 +35,8 @@ from __future__ import annotations
 import copy
 from typing import Any
 
-from app.services.roi import BASELINES_BY_UNIT, ROI_SCHEMA_KEYWORD, UnitDeclaration
+from app.services.roi import (BASELINES_BY_UNIT, ROI_SCHEMA_KEYWORD,
+                              UnitDeclaration)
 
 #: Built-in agent slug -> the unit its runs produce and where the count is read.
 BUILTIN_ROI_UNITS: dict[str, UnitDeclaration] = {

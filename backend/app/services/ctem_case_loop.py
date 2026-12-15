@@ -36,22 +36,15 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import exists, func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.ctem_case import (
-    CLOSED_STATES,
-    INCONCLUSIVE_RESULT,
-    OPEN_STATES,
-    REMEDIATION_KINDS,
-    VALIDATION_RESULTS,
-    CtemCase,
-    CtemCaseEvent,
-    CtemCaseIssue,
-)
+from app.models.ctem_case import (CLOSED_STATES, INCONCLUSIVE_RESULT,
+                                  OPEN_STATES, REMEDIATION_KINDS,
+                                  VALIDATION_RESULTS, CtemCase, CtemCaseEvent,
+                                  CtemCaseIssue)
 from app.models.ctem_signal import CtemSignal
 from app.services import ctem_case_status as case_status
 from app.services import ctem_cases as rules
+from sqlalchemy import exists, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -486,7 +479,8 @@ def opencti_threat_key(signal: Any, kind: str) -> str:
     evidence = getattr(signal, "evidence", None)
     stix_type = str(evidence.get("stix_type") or "").lower() if isinstance(evidence, dict) else ""
     internal = str(getattr(signal, "source_external_id", "") or "").strip()
-    from app.services.ctem_scope_gate import PIR_DESK_HUNT_PREFIX, pir_desk_hits, pir_desk_hunt
+    from app.services.ctem_scope_gate import (PIR_DESK_HUNT_PREFIX,
+                                              pir_desk_hits, pir_desk_hunt)
 
     dedupe = str(getattr(signal, "dedupe_key", "") or "").strip()
     provider, subject_kind = getattr(signal, "source_provider", ""), getattr(signal, "subject_kind", None)
@@ -1251,7 +1245,8 @@ def signal_fixes_of(evidence: Any) -> list[dict[str, Any]]:
     fixed version and every running version. An entry without a product or a fixed version is
     dropped; nothing is read from free text.
     """
-    from app.services.ctem_fixed_version import compare_versions, parse_version, release_lines
+    from app.services.ctem_fixed_version import (compare_versions,
+                                                 parse_version, release_lines)
 
     raw = evidence.get("fixes") if isinstance(evidence, dict) else None
     by_product: dict[str, list[dict[str, Any]]] = {}
@@ -2096,7 +2091,8 @@ def hold_unjoined_hits(signal: CtemSignal) -> bool:
     their threat they would open one of their own. Hits alone never open a case: the signal waits
     ``to_validate`` with ``pir_desk_hits_no_case`` and joins once the threat's case is open.
     """
-    from app.services.ctem_scope_gate import PIR_DESK_HITS_NO_CASE_CODE, pir_desk_hits
+    from app.services.ctem_scope_gate import (PIR_DESK_HITS_NO_CASE_CODE,
+                                              pir_desk_hits)
 
     if not pir_desk_hits(
         getattr(signal, "source_provider", ""), getattr(signal, "subject_kind", None), getattr(signal, "dedupe_key", "")
@@ -3384,7 +3380,8 @@ def record_evidence_request(
     (``ctem_case_status.after_evidence_request``): an open request parks a case in scoping on the person
     asked (``waiting_decision``), the last answer sends it back to ``analyzing``. The caller commits.
     """
-    from app.services.ctem_gate_order import EVIDENCE_READERS, NO_READER, evidence_reader_value
+    from app.services.ctem_gate_order import (EVIDENCE_READERS, NO_READER,
+                                              evidence_reader_value)
 
     if not isinstance(request, dict):
         raise rules.CaseRuleError("evidence_request must be an object with what, assets and status")
@@ -3434,7 +3431,8 @@ def record_evidence_request(
     db.add(row)
     if status == "open" and reader == NO_READER:
         # The case says it in plain words on its history (#4877): not readable, sources checked, remediation.
-        from app.services.ctem_gate_order import evidence_reader, unreadable_reason
+        from app.services.ctem_gate_order import (evidence_reader,
+                                                  unreadable_reason)
 
         db.add(
             _event(case.id, actor, "note", at, reason=unreadable_reason({"what": what, **evidence_reader(from_value)}))
@@ -3467,7 +3465,9 @@ def _evidence_move(case: CtemCase, events: list[Any], at: datetime, *, actor: st
     Only the requests a person answers park a case (#4849); a case parked while its open requests are
     all agent reads goes back to ``analyzing``, its reason naming the read, the agent and the next try.
     """
-    from app.services.ctem_gate_order import agent_evidence_wait, person_evidence_requests, unreadable_evidence
+    from app.services.ctem_gate_order import (agent_evidence_wait,
+                                              person_evidence_requests,
+                                              unreadable_evidence)
 
     ordered = sorted(events, key=lambda e: rules.as_utc(e.at) or at)
     return case_status.after_evidence_request(
@@ -3498,7 +3498,8 @@ async def cancel_unreadable_evidence_question(
     keeps its card. The caller commits.
     """
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
-    from app.services.ctem_gate_order import person_evidence_requests, unreadable_evidence
+    from app.services.ctem_gate_order import (person_evidence_requests,
+                                              unreadable_evidence)
     from app.services.ctem_mobilize_premise import _cancel_decision_rows
 
     ordered = sorted(events, key=lambda e: rules.as_utc(e.at) or datetime.now(UTC))
@@ -4169,7 +4170,11 @@ async def reopen_signal_members(
         member.open = True
         reopened += 1
         reason = (note or f"{REOPENED_AT_SOURCE}: {provider} {external_id}")[:300]
-        db.add(_event(case_id, rules.SYSTEM_ACTOR, "issue_reopened", now, issue=f"{SIGNAL_SOURCE}:{signal.id}", reason=reason))
+        db.add(
+            _event(
+                case_id, rules.SYSTEM_ACTOR, "issue_reopened", now, issue=f"{SIGNAL_SOURCE}:{signal.id}", reason=reason
+            )
+        )
         if case.state in OPEN_STATES or not await _closed_by_source(db, case):
             await db.flush()
             continue
@@ -4177,7 +4182,11 @@ async def reopen_signal_members(
         case.resolution_kind = None
         logger.info("CTEM case %s reopened: %s", case.id, reason)
         if events is not None:
-            events.add(CASE_REOPENED, case_data(case), _event_id(CASE_REOPENED, case, f"source-reopen:{signal.id}:{now.isoformat()}"))
+            events.add(
+                CASE_REOPENED,
+                case_data(case),
+                _event_id(CASE_REOPENED, case, f"source-reopen:{signal.id}:{now.isoformat()}"),
+            )
             events.verticals.add(case.vertical)
             events.frame(case, "state", now)
         await db.flush()
@@ -5180,11 +5189,10 @@ async def held_decision(
     decision the executor re-scope flagged (``payload.agent_not_in_use``, #4391), which the platform
     asks the loop to cancel and file again with executor options (#4435).
     """
-    from sqlalchemy import or_
-
     from app.models.work_item import WorkItem
     from app.services.ctem_decision_executor import FLAG_KEY
     from app.services.work_item_case_decision_fold import PLATFORM_CANCEL_KEY
+    from sqlalchemy import or_
 
     row = (
         await db.execute(
@@ -5243,7 +5251,8 @@ async def sweep(
     from app.services import ctem_case_opening as case_opening
     from app.services.ctem_case_asset_retire import close_retired_asset_cases
     from app.services.ctem_case_demo import expire_demo_cards
-    from app.services.ctem_case_drift_declared import close_declared_drift_cases
+    from app.services.ctem_case_drift_declared import \
+        close_declared_drift_cases
     from app.services.ctem_case_owner import backfill_owners
     from app.services.ctem_case_stall import sweep_stalled
 
@@ -6187,7 +6196,8 @@ async def merge_open_duplicates(
                 survivor.title = f"Patch {cve}"[:COLUMN_MAX]
                 note_rekeyed_cves(db, survivor, [cve], kev, now)
                 # #5640: the rekeyed survivor names its devices too, once its title is a rule's again.
-                from app.services.ctem_patch_case_title import retitle_patch_case
+                from app.services.ctem_patch_case_title import \
+                    retitle_patch_case
 
                 await retitle_patch_case(db, survivor)
             await supersede_after_fold(db, survivor, len(others), events, now, fold_counts)
@@ -6215,7 +6225,8 @@ async def merge_open_duplicates(
                 survivor.keys = [fix.key, *(k for k in survivor.keys or [] if k != fix.key)]
                 old = survivor.title or ""
                 survivor.title = fix.title
-                from app.services.ctem_decision_retitle import refresh_open_decisions
+                from app.services.ctem_decision_retitle import \
+                    refresh_open_decisions
 
                 await refresh_open_decisions(db, survivor.id, old, fix.title)
             await supersede_after_fold(db, survivor, len(others), events, now, fold_counts)
@@ -6337,7 +6348,8 @@ async def _fold_device_controls(
             survivor.keys = [fix.key, *(k for k in survivor.keys or [] if k != fix.key)]
             old = survivor.title or ""
             survivor.title = fix.title
-            from app.services.ctem_decision_retitle import refresh_open_decisions
+            from app.services.ctem_decision_retitle import \
+                refresh_open_decisions
 
             await refresh_open_decisions(db, survivor.id, old, fix.title)
             db.add(
@@ -6533,7 +6545,8 @@ async def _record_control_members(db: AsyncSession, case: CtemCase, fix: CaseFix
                 break
         if not listed:
             # #5584 reopen 3: no reading lists its devices (a count alone): they are read from the source.
-            from app.services import ctem_control_source_members as source_members
+            from app.services import \
+                ctem_control_source_members as source_members
 
             source_evidence = source_members.member_evidence(fix.key)
             if source_evidence is not None:
@@ -6804,8 +6817,10 @@ async def _fold_cases(
 def is_device_patch_case(case: Any) -> bool:
     """Whether *case* is a patch case keyed on a device alone (``patch:asset/...`` keys only, #5409, pure)."""
     keys = list(case.keys or [])
-    return getattr(case, "remediation_kind", None) == "patch" and bool(keys) and all(
-        k.startswith("patch:asset/") for k in keys
+    return (
+        getattr(case, "remediation_kind", None) == "patch"
+        and bool(keys)
+        and all(k.startswith("patch:asset/") for k in keys)
     )
 
 
@@ -7233,9 +7248,8 @@ async def announce_unannounced(db: AsyncSession, *, events: PendingEvents | None
     """
     if events is None:
         return 0
-    from sqlalchemy import exists, or_
-
     from app.services import ctem_cases_store as store
+    from sqlalchemy import exists, or_
 
     done = exists().where(
         CtemCaseEvent.case_id == CtemCase.id,

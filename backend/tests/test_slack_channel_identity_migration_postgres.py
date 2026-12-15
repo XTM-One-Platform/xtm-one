@@ -17,10 +17,9 @@ from pathlib import Path
 import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
+from app.models.user import User
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine
-
-from app.models.user import User
 from tests.scratch_database import scratch_database
 
 pytestmark = pytest.mark.integration

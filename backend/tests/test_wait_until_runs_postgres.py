@@ -17,16 +17,17 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-import pytest
-
 import app.models  # noqa: F401 - every table, for ALL_TABLES
+import pytest
 from app.models.agent import Agent
 from app.models.assignment import Assignment, AssignmentRun
 from app.models.flow import Flow
 from app.models.flow_run import FlowRun
 from app.models.user import User
 from app.models.video_studio import VideoClip, VideoProject, VideoRender
-from app.services.builtin_tools.wait import make_task_condition, watched_job_statuses, watched_run_statuses
+from app.services.builtin_tools.wait import (make_task_condition,
+                                             watched_job_statuses,
+                                             watched_run_statuses)
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -132,7 +133,13 @@ async def test_a_wait_watches_the_video_studio_jobs_the_person_may_read():
 
             def clip(owner: User, **kwargs) -> VideoClip:
                 return VideoClip(
-                    id=uuid.uuid4(), user_id=owner.id, provider="google", model="veo", prompt="A cat.", params={}, **kwargs
+                    id=uuid.uuid4(),
+                    user_id=owner.id,
+                    provider="google",
+                    model="veo",
+                    prompt="A cat.",
+                    params={},
+                    **kwargs,
                 )
 
             def render(project: VideoProject, **kwargs) -> VideoRender:

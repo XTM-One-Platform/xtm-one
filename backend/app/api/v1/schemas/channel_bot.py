@@ -19,19 +19,13 @@ group-sharing fields other entities carry (``shared_group_ids`` /
 accepted on create/update but never persisted, a trap for API consumers.
 """
 
-from pydantic import BaseModel
-
 from app.api.v1.schemas.column_limits import column_length_validator
-from app.api.v1.schemas.integration import (
-    ProviderTool,
-    SetupGuide,
-)
-from app.api.v1.schemas.vault_references import (
-    VaultSecretStatus,
-    no_vault_reference_validator,
-    vault_reference_validator,
-)
+from app.api.v1.schemas.integration import ProviderTool, SetupGuide
+from app.api.v1.schemas.vault_references import (VaultSecretStatus,
+                                                 no_vault_reference_validator,
+                                                 vault_reference_validator)
 from app.models.channel_bot import ChannelBot
+from pydantic import BaseModel
 
 
 class ChannelBotCatalogItem(BaseModel):

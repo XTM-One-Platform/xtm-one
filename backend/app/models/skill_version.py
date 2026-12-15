@@ -26,19 +26,11 @@ Design choices intentionally kept close to ``PromptVersion``:
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import (
-    Boolean,
-    CheckConstraint,
-    DateTime,
-    ForeignKey,
-    Integer,
-    Text,
-    UniqueConstraint,
-)
+from app.core.database import Base
+from sqlalchemy import (Boolean, CheckConstraint, DateTime, ForeignKey,
+                        Integer, Text, UniqueConstraint)
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
 
 
 class SkillVersion(Base):
@@ -46,17 +38,11 @@ class SkillVersion(Base):
 
     __tablename__ = "skill_versions"
     __table_args__ = (
-        UniqueConstraint(
-            "skill_id", "version_number", name="uq_skill_versions_skill_ver"
-        ),
-        CheckConstraint(
-            "version_number > 0", name="ck_skill_versions_version_positive"
-        ),
+        UniqueConstraint("skill_id", "version_number", name="uq_skill_versions_skill_ver"),
+        CheckConstraint("version_number > 0", name="ck_skill_versions_version_positive"),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
 
     skill_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),

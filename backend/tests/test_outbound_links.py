@@ -9,11 +9,9 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
-from app.services.outbound_links import (
-    bare_platform_links_as_urls,
-    markdown_links_as_plain_urls,
-    platform_origins,
-)
+from app.services.outbound_links import (bare_platform_links_as_urls,
+                                         markdown_links_as_plain_urls,
+                                         platform_origins)
 from app.services.outbound_markers import _outbound_arguments
 
 ORIGINS = platform_origins("https://copilot.example.ai", "https://api.copilot.example.ai/")

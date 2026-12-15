@@ -20,10 +20,9 @@ Create Date: 2026-09-29 23:00:00.000000
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-from sqlalchemy.dialects import postgresql
-
 from alembic import op
 from app.core.migration_ddl import set_lock_timeout
+from sqlalchemy.dialects import postgresql
 
 revision: str = "m4989mcat01"
 down_revision: str | Sequence[str] | None = "w4646upload01"

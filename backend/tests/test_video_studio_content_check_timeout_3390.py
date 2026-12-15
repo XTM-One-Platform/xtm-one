@@ -15,7 +15,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services.video_studio import quality, render_checks
 
 

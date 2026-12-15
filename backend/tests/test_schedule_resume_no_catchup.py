@@ -17,10 +17,11 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-
-from app.core.utils import describe_schedule_next_run, next_cron_run, schedule_base
+from app.core.utils import (describe_schedule_next_run, next_cron_run,
+                            schedule_base)
 from app.services import autonomous
-from app.services.assignment_pause import mark_schedule_resumed, resume_assignment
+from app.services.assignment_pause import (mark_schedule_resumed,
+                                           resume_assignment)
 
 
 def _result(items):

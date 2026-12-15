@@ -55,27 +55,20 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
 
+import app.core.config as _config
 import httpx
+from app.core.cancellation import uncancel_during_cleanup
+from app.core.egress import EgressRoute, egress_client, egress_route
+from app.core.utils import format_exception_message
+from app.services.code_interpreter import _build_sandbox_env, _sanitize_output
+from app.tools.base import (ToolCall, ToolDefinition, ToolExecutor, ToolResult,
+                            is_auth_or_permission_error, is_rate_limit_error)
 from mcp import ClientSession as _SDKClientSession
 from mcp import StdioServerParameters
 from mcp import types as mcp_types
 from mcp.client.sse import sse_client
 from mcp.client.stdio import stdio_client
 from mcp.client.streamable_http import streamablehttp_client
-
-import app.core.config as _config
-from app.core.cancellation import uncancel_during_cleanup
-from app.core.egress import EgressRoute, egress_client, egress_route
-from app.core.utils import format_exception_message
-from app.services.code_interpreter import _build_sandbox_env, _sanitize_output
-from app.tools.base import (
-    ToolCall,
-    ToolDefinition,
-    ToolExecutor,
-    ToolResult,
-    is_auth_or_permission_error,
-    is_rate_limit_error,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -96,9 +89,7 @@ async def runtime_egress_route(config: MCPServerRuntime) -> EgressRoute | None:
     key = config.server_id or config.name
     async with async_session() as db:
         routes = await load_egress_routes(db, [("mcp_server", key, group_id)])
-    return routes.get(str(key)) or EgressRoute(
-        group_id=str(group_id), source_type="mcp_server", source_id=str(key)
-    )
+    return routes.get(str(key)) or EgressRoute(group_id=str(group_id), source_type="mcp_server", source_id=str(key))
 
 
 def mcp_http_client_factory(route: EgressRoute | None, *, public_only: bool = False) -> Any:
@@ -121,12 +112,9 @@ def mcp_http_client_factory(route: EgressRoute | None, *, public_only: bool = Fa
     endpoint's origin and keeps the request method (mcp 1.30); any other one
     fails the connection, which :class:`MCPRedirectNotFollowedError` names.
     """
-    from mcp.shared._httpx_utils import (
-        MCP_DEFAULT_SSE_READ_TIMEOUT,
-        MCP_DEFAULT_TIMEOUT,
-    )
-
     from app.tools.mcp_destinations import guarded_client, public_only_client
+    from mcp.shared._httpx_utils import (MCP_DEFAULT_SSE_READ_TIMEOUT,
+                                         MCP_DEFAULT_TIMEOUT)
 
     if public_only and route is not None:
         raise ValueError("A connection limited to public addresses is never routed through a relay group")
@@ -137,8 +125,7 @@ def mcp_http_client_factory(route: EgressRoute | None, *, public_only: bool = Fa
         auth: Any = None,
     ) -> Any:
         kwargs: dict[str, Any] = {
-            "timeout": timeout
-            or httpx.Timeout(MCP_DEFAULT_TIMEOUT, read=MCP_DEFAULT_SSE_READ_TIMEOUT),
+            "timeout": timeout or httpx.Timeout(MCP_DEFAULT_TIMEOUT, read=MCP_DEFAULT_SSE_READ_TIMEOUT),
         }
         if headers is not None:
             kwargs["headers"] = headers
@@ -163,9 +150,7 @@ def _client_kwargs(route: EgressRoute | None, *, public_only: bool = False) -> d
 def _is_cancel_scope_runtime_error(exc: RuntimeError) -> bool:
     """Return True for anyio cross-task cancel-scope teardown RuntimeErrors."""
     message = str(exc).lower()
-    return "cancel scope" in message and (
-        "different task" in message or "attempted to exit" in message
-    )
+    return "cancel scope" in message and ("different task" in message or "attempted to exit" in message)
 
 
 def _is_teardown_noise_runtime_error(exc: RuntimeError) -> bool:
@@ -245,9 +230,7 @@ class MCPAuthorizationRequiredError(ConnectionError):
 # RFC 9728 §5.1. Quoted form only: that is what the RFC specifies and what
 # every MCP server emits, and a permissive unquoted pattern would happily
 # swallow the following parameter.
-_RESOURCE_METADATA_PATTERN = re.compile(
-    r'resource_metadata\s*=\s*"([^"]+)"', re.IGNORECASE
-)
+_RESOURCE_METADATA_PATTERN = re.compile(r'resource_metadata\s*=\s*"([^"]+)"', re.IGNORECASE)
 
 
 def _extract_auth_challenge(exc: BaseException) -> tuple[bool, str | None] | None:
@@ -322,9 +305,8 @@ def _unfollowed_redirect(exc: BaseException) -> tuple[int, str] | None:
     the transport's task group, so the group leaves and the ``__cause__`` /
     ``__context__`` chain are walked, as in :func:`_extract_auth_challenge`.
     """
-    from mcp.shared._httpx_utils import redirect_location
-
     from app.core.utils import redact_secret_text
+    from mcp.shared._httpx_utils import redirect_location
 
     seen: set[int] = set()
 
@@ -400,9 +382,7 @@ async def diagnose_auth_after_connect_failure(
     }
 
 
-async def probe_auth_challenge(
-    url: str, headers: dict[str, str] | None = None
-) -> tuple[bool, str | None] | None:
+async def probe_auth_challenge(url: str, headers: dict[str, str] | None = None) -> tuple[bool, str | None] | None:
     """Ask the endpoint directly whether it is refusing us for lack of a token.
 
     Needed because the MCP SDK runs its transport in an anyio task group that
@@ -439,14 +419,11 @@ async def probe_auth_challenge(
         # diagnoses, and the same redirect rule: a redirect is followed
         # only within the endpoint's origin and when it keeps the method, so a
         # 401 from a host the transport never reaches is not reported.
+        from app.tools.mcp_destinations import guarded_client
         from mcp.shared._httpx_utils import request_within_origin
 
-        from app.tools.mcp_destinations import guarded_client
-
         async with guarded_client(timeout=10.0) as client:
-            response = await request_within_origin(
-                client, "POST", url, json=body, headers=request_headers
-            )
+            response = await request_within_origin(client, "POST", url, json=body, headers=request_headers)
     except Exception:
         return None
 
@@ -487,7 +464,8 @@ async def _pending_authorization_metadata(config: MCPServerRuntime) -> str | Non
     if any(str(k).lower() == "authorization" for k in _credential_headers(config)):
         return None
 
-    from app.services.mcp_oauth_discovery import find_protected_resource_metadata
+    from app.services.mcp_oauth_discovery import \
+        find_protected_resource_metadata
 
     try:
         return await find_protected_resource_metadata(config.url)
@@ -523,9 +501,7 @@ def _connect_error_detail(exc: BaseException) -> str | None:
             if detail:
                 return detail
         return None
-    if isinstance(exc, (ConnectionError, TimeoutError)) or (
-        type(exc).__name__ in _CONNECT_ERROR_NAMES
-    ):
+    if isinstance(exc, (ConnectionError, TimeoutError)) or (type(exc).__name__ in _CONNECT_ERROR_NAMES):
         message = str(exc).strip() or type(exc).__name__
         return f"{type(exc).__name__}: {message}"
     # McpError with the CONNECTION_CLOSED code: the MCP SDK raises it when the
@@ -788,9 +764,7 @@ async def _record_mcp_auth_failure(server_key: str) -> int:
 
         redis = await _redis_client()
         redis_key = f"{_MCP_AUTH_FAILURE_KEY_PREFIX}{server_key}"
-        count = await redis.eval(
-            _MCP_FAILURE_INCR_LUA, 1, redis_key, _MCP_AUTH_FAILURE_TTL_SECS
-        )
+        count = await redis.eval(_MCP_FAILURE_INCR_LUA, 1, redis_key, _MCP_AUTH_FAILURE_TTL_SECS)
         return int(count)
     except Exception as exc:
         logger.debug(
@@ -997,9 +971,7 @@ STDIO_DISABLED = "stdio_disabled"
 
 
 #: Why a stdio MCP server is refused while ``DISABLE_STDIO_MCP_SERVERS`` is set.
-STDIO_DISABLED_MESSAGE = (
-    "stdio MCP servers are disabled on this platform. Use a Streamable HTTP or SSE server instead."
-)
+STDIO_DISABLED_MESSAGE = "stdio MCP servers are disabled on this platform. Use a Streamable HTTP or SSE server instead."
 
 
 def stdio_mcp_servers_disabled() -> bool:
@@ -1056,15 +1028,10 @@ def _resolve_stdio_command(command: str, args: list[Any]) -> tuple[str, list[str
     """
     if not isinstance(command, str):
         raise ValueError(
-            "Cannot start MCP server: the configured stdio 'command' must "
-            f"be a string, got {type(command).__name__}."
+            f"Cannot start MCP server: the configured stdio 'command' must be a string, got {type(command).__name__}."
         )
     command = command.strip()
-    args = [
-        stripped
-        for arg in args
-        if (stripped := (arg if isinstance(arg, str) else str(arg)).strip())
-    ]
+    args = [stripped for arg in args if (stripped := (arg if isinstance(arg, str) else str(arg)).strip())]
 
     if not command:
         raise ValueError(
@@ -1094,9 +1061,7 @@ def _resolve_stdio_command(command: str, args: list[Any]) -> tuple[str, list[str
     # "not in PATH" message that's wrong half the time.  We use the same
     # path-detection rule ``shutil.which`` uses internally
     # (``os.sep``/``os.altsep`` membership) so the two stay in sync.
-    is_explicit_path = os.sep in command or (
-        os.altsep is not None and os.altsep in command
-    )
+    is_explicit_path = os.sep in command or (os.altsep is not None and os.altsep in command)
     if is_explicit_path:
         raise FileNotFoundError(
             f"Cannot start MCP server: command '{command}' does not exist or "
@@ -1305,10 +1270,7 @@ def _build_mcp_error_message(
                 "settings."
             )
         elif is_company_managed is False:
-            remediation = (
-                "re-authorize or rotate the credential in the MCP server "
-                "settings."
-            )
+            remediation = "re-authorize or rotate the credential in the MCP server settings."
         else:
             remediation = (
                 "re-authorize or rotate the credential in the MCP server "
@@ -1446,9 +1408,7 @@ class ClientSession(_SDKClientSession):
     ) -> mcp_types.ReadResourceResult:
         """``resources/read``, bounded by *read_timeout_seconds* like ``call_tool``."""
         return await self.send_request(
-            mcp_types.ClientRequest(
-                mcp_types.ReadResourceRequest(params=mcp_types.ReadResourceRequestParams(uri=uri))
-            ),
+            mcp_types.ClientRequest(mcp_types.ReadResourceRequest(params=mcp_types.ReadResourceRequestParams(uri=uri))),
             mcp_types.ReadResourceResult,
             request_read_timeout_seconds=read_timeout_seconds,
         )
@@ -1482,9 +1442,7 @@ def _is_resource_link(block: Any) -> bool:
     """A ``resource_link`` content block: a URI the server points at, no content."""
     if getattr(block, "type", None) == "resource_link":
         return True
-    return bool(getattr(block, "uri", None)) and not (
-        getattr(block, "text", None) or getattr(block, "data", None)
-    )
+    return bool(getattr(block, "uri", None)) and not (getattr(block, "text", None) or getattr(block, "data", None))
 
 
 def _resource_link_line(block: Any, config: MCPServerRuntime) -> str:
@@ -1724,8 +1682,7 @@ class MCPConnection:
                     )
                 else:
                     logger.warning(
-                        "MCP cleanup runtime error while %s server '%s' "
-                        "(propagating): %s",
+                        "MCP cleanup runtime error while %s server '%s' (propagating): %s",
                         reason,
                         self.config.name,
                         msg,
@@ -1780,8 +1737,7 @@ class MCPConnection:
                 self.config.name,
             )
             raise _MCPCircuitOpenError(
-                f"MCP server '{self.config.name}' circuit breaker open — "
-                f"cooling down after repeated failures"
+                f"MCP server '{self.config.name}' circuit breaker open — cooling down after repeated failures"
             )
         task = asyncio.current_task()
         # The cancellations this task already carried before the attempt: they
@@ -1803,8 +1759,7 @@ class MCPConnection:
                 if self.config.transport == "stdio":
                     if route is not None:
                         raise ValueError(
-                            "A stdio MCP server runs on the platform itself and cannot be "
-                            "routed through a relay group"
+                            "A stdio MCP server runs on the platform itself and cannot be routed through a relay group"
                         )
                     if not self.config.command:
                         raise ValueError("stdio transport requires a 'command'")
@@ -1814,9 +1769,7 @@ class MCPConnection:
                     # appear as JSON instead of raw text.
                     self._stderr_capture = _StderrCapture(self.config.name)
                     self._stderr_capture.start()
-                    resolved_command, resolved_args = _resolve_stdio_command(
-                        self.config.command, self.config.args
-                    )
+                    resolved_command, resolved_args = _resolve_stdio_command(self.config.command, self.config.args)
 
                     read, write, *_ = await self._exit_stack.enter_async_context(
                         stdio_client(
@@ -1856,9 +1809,7 @@ class MCPConnection:
                     raw_url = self.config.url
                     url = raw_url.strip() if isinstance(raw_url, str) else ""
                     if not url:
-                        raise ValueError(
-                            "streamable_http transport requires a 'url'"
-                        )
+                        raise ValueError("streamable_http transport requires a 'url'")
                     read, write, *_ = await self._exit_stack.enter_async_context(
                         streamablehttp_client(
                             url=url,
@@ -1868,14 +1819,10 @@ class MCPConnection:
                         )
                     )
                 else:
-                    raise ValueError(
-                        f"Unsupported MCP transport: {self.config.transport}"
-                    )
+                    raise ValueError(f"Unsupported MCP transport: {self.config.transport}")
                 self._has_open_contexts = True
 
-                self._session = await self._exit_stack.enter_async_context(
-                    ClientSession(read, write)
-                )
+                self._session = await self._exit_stack.enter_async_context(ClientSession(read, write))
                 await self._session.initialize()
                 self._connected = True
 
@@ -1883,15 +1830,11 @@ class MCPConnection:
                 response = await self._session.list_tools()
             self._tools = []
             for tool in response.tools:
-                schema = getattr(
-                    tool, "inputSchema", {"type": "object", "properties": {}}
-                )
+                schema = getattr(tool, "inputSchema", {"type": "object", "properties": {}})
                 self._tools.append(
                     ToolDefinition(
                         name=tool.name,
-                        description=_enrich_tool_description(
-                            tool.description or "", schema
-                        ),
+                        description=_enrich_tool_description(tool.description or "", schema),
                         input_schema=schema,
                         source=f"mcp:{self.config.name}",
                     )
@@ -1909,9 +1852,7 @@ class MCPConnection:
             # opened stdio_client generators can be finalized later by GC in a
             # different task, triggering anyio cancel-scope RuntimeError noise.
             delivered = task.cancelling() if task is not None else 0
-            failure = await self._close_exit_stack_best_effort(
-                "connecting to", hand_back_failure=True
-            )
+            failure = await self._close_exit_stack_best_effort("connecting to", hand_back_failure=True)
             if self._stderr_capture:
                 self._stderr_capture.stop()
                 self._stderr_capture = None
@@ -1962,11 +1903,7 @@ class MCPConnection:
             logger.warning(
                 "MCP server '%s' requires authorization (HTTP 401)%s",
                 self.config.name,
-                (
-                    f"; resource metadata: {resource_metadata}"
-                    if resource_metadata
-                    else ""
-                ),
+                (f"; resource metadata: {resource_metadata}" if resource_metadata else ""),
             )
             raise MCPAuthorizationRequiredError(
                 f"MCP server '{self.config.name}' requires authorization",
@@ -2005,16 +1942,13 @@ class MCPConnection:
             # every retry. The caller still handles the raise and skips the
             # server's tools for this run.
             logger.warning(
-                "Failed to connect to MCP server '%s' — %s (server "
-                "unreachable; skipping its tools for this run)",
+                "Failed to connect to MCP server '%s' — %s (server unreachable; skipping its tools for this run)",
                 self.config.name,
                 connect_detail,
             )
             await self._count_operational_failure()
         else:
-            logger.error(
-                "Failed to connect to MCP server '%s'", self.config.name, exc_info=exc
-            )
+            logger.error("Failed to connect to MCP server '%s'", self.config.name, exc_info=exc)
 
     async def _count_operational_failure(self) -> None:
         """Count an operational connection failure; open the circuit at the threshold."""
@@ -2173,25 +2107,16 @@ class MCPConnection:
             if expected == "array" and not isinstance(value, list):
                 example = f'["{value}"]' if isinstance(value, str) else f"[{value}]"
                 mismatches.append(
-                    f"  - {param_name}: expected array, got {type(value).__name__}. "
-                    f"Wrap in an array, e.g. {example}"
+                    f"  - {param_name}: expected array, got {type(value).__name__}. Wrap in an array, e.g. {example}"
                 )
             elif expected == "object" and not isinstance(value, dict):
-                mismatches.append(
-                    f"  - {param_name}: expected object, got {type(value).__name__}"
-                )
+                mismatches.append(f"  - {param_name}: expected object, got {type(value).__name__}")
             elif expected == "integer" and not isinstance(value, int):
-                mismatches.append(
-                    f"  - {param_name}: expected integer, got {type(value).__name__}"
-                )
+                mismatches.append(f"  - {param_name}: expected integer, got {type(value).__name__}")
             elif expected == "number" and not isinstance(value, (int, float)):
-                mismatches.append(
-                    f"  - {param_name}: expected number, got {type(value).__name__}"
-                )
+                mismatches.append(f"  - {param_name}: expected number, got {type(value).__name__}")
             elif expected == "boolean" and not isinstance(value, bool):
-                mismatches.append(
-                    f"  - {param_name}: expected boolean, got {type(value).__name__}"
-                )
+                mismatches.append(f"  - {param_name}: expected boolean, got {type(value).__name__}")
 
         if not mismatches:
             return None
@@ -2243,9 +2168,7 @@ class MCPConnection:
         try:
             ref = await self._store_artifact(filename, raw, mime_type)
         except Exception as exc:
-            logger.warning(
-                "Failed to store MCP resource %s: %s", uri, format_exception_message(exc)
-            )
+            logger.warning("Failed to store MCP resource %s: %s", uri, format_exception_message(exc))
             if isinstance(text, str) and not blob:
                 return f"[Resource: {uri} ({mime_type})]\n{text}"
             return f"[Resource: {uri} ({mime_type}, {len(raw):,} bytes) - it could not be stored]"
@@ -2345,9 +2268,7 @@ class MCPConnection:
                 content=f"MCP server '{self.config.name}' returned no content for '{uri}'.",
                 is_error=True,
             )
-        return ToolResult(
-            tool_call_id=call.id, content=_sanitize_output("\n".join(parts)), files=file_refs or None
-        )
+        return ToolResult(tool_call_id=call.id, content=_sanitize_output("\n".join(parts)), files=file_refs or None)
 
     def _note_call_failure(self, exc: BaseException) -> None:
         """A request of this run failed: when the server, not the request, is
@@ -2405,9 +2326,7 @@ class MCPConnection:
                     is_error=True,
                 )
         if self._session is None:
-            return ToolResult(
-                tool_call_id=call.id, content="MCP session not connected", is_error=True
-            )
+            return ToolResult(tool_call_id=call.id, content="MCP session not connected", is_error=True)
         try:
             result = await self._session.call_tool(call.name, call.arguments)
 
@@ -2422,15 +2341,8 @@ class MCPConnection:
                     data = getattr(block, "data", None)
                     if data and isinstance(data, (bytes, str)):
                         try:
-                            raw = (
-                                base64.b64decode(data)
-                                if isinstance(data, str)
-                                else data
-                            )
-                            mime_type = (
-                                getattr(block, "mimeType", None)
-                                or "application/octet-stream"
-                            )
+                            raw = base64.b64decode(data) if isinstance(data, str) else data
+                            mime_type = getattr(block, "mimeType", None) or "application/octet-stream"
                             filename = _artifact_filename("", mime_type, call.name)
                             ref = await self._store_artifact(filename, raw, mime_type)
                             file_refs.append(ref)
@@ -2439,14 +2351,10 @@ class MCPConnection:
                                 f"- file_id={ref.file_id} [[FILE:{ref.file_id}]]]"
                             )
                         except Exception as bin_err:
-                            logger.warning(
-                                "Failed to store MCP binary content: %s", format_exception_message(bin_err)
-                            )
+                            logger.warning("Failed to store MCP binary content: %s", format_exception_message(bin_err))
                     resource = getattr(block, "resource", None)
                     if resource is not None:
-                        part = await self._embedded_resource_part(
-                            call.name, resource, file_refs
-                        )
+                        part = await self._embedded_resource_part(call.name, resource, file_refs)
                         if part:
                             parts.append(part)
                     elif _is_resource_link(block):
@@ -2457,9 +2365,7 @@ class MCPConnection:
             # Successful call — reset the cross-run auth-failure counter so
             # a rotated credential is recognised immediately.
             await _reset_mcp_auth_failures(self._failure_key)
-            return ToolResult(
-                tool_call_id=call.id, content=content, files=file_refs or None
-            )
+            return ToolResult(tool_call_id=call.id, content=content, files=file_refs or None)
         except Exception as exc:
             logger.exception(
                 "MCP tool '%s' execution failed on server '%s'",
@@ -2513,9 +2419,7 @@ class MCPManager(ToolExecutor):
 
     # -- failed-server tracking ----------------------------------------------
 
-    def record_failed_server(
-        self, name: str, *, hours: int | None = None, disabled: bool = False
-    ) -> None:
+    def record_failed_server(self, name: str, *, hours: int | None = None, disabled: bool = False) -> None:
         """Record a server name that failed its eager connect attempt.
 
         Called by ``load_mcp_tools`` when a connect attempt raises so the
@@ -2587,10 +2491,7 @@ class MCPManager(ToolExecutor):
         if not self._connections:
             return []
         counts = await asyncio.gather(
-            *(
-                _get_mcp_auth_failure_count(conn.config.failure_key)
-                for conn in self._connections
-            )
+            *(_get_mcp_auth_failure_count(conn.config.failure_key) for conn in self._connections)
         )
         return [
             conn.config.name
@@ -2600,9 +2501,7 @@ class MCPManager(ToolExecutor):
 
     # -- lifecycle -----------------------------------------------------------
 
-    async def connect_server(
-        self, config: MCPServerRuntime, *, force: bool = False
-    ) -> list[ToolDefinition]:
+    async def connect_server(self, config: MCPServerRuntime, *, force: bool = False) -> list[ToolDefinition]:
         """Connect to one MCP server and return its tools.
 
         Persistent failure tracking (Redis counter + ERROR escalation)
@@ -2640,16 +2539,12 @@ class MCPManager(ToolExecutor):
             tools.append(
                 ToolDefinition(
                     name=t["name"],
-                    description=_enrich_tool_description(
-                        t.get("description", ""), schema
-                    ),
+                    description=_enrich_tool_description(t.get("description", ""), schema),
                     input_schema=schema,
                     source=f"mcp:{config.name}",
                 )
             )
-        conn = MCPConnection(
-            config, cached_tools=tools, artifact_scope=self.artifact_scope
-        )
+        conn = MCPConnection(config, cached_tools=tools, artifact_scope=self.artifact_scope)
         self._connections.append(conn)
         logger.info(
             "Registered %d cached tool(s) from MCP server '%s' (lazy connection)",

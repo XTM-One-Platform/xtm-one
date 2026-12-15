@@ -19,7 +19,6 @@ from unittest.mock import MagicMock, patch
 
 import httpx
 import pytest
-
 from app.integrations.providers.github import build_tools
 
 _HEAD = "a" * 40
@@ -110,9 +109,7 @@ async def _run(github: _GitHub, **kwargs) -> str:
         patch("app.integrations.providers.github.pulls._MERGE_RETRY_DELAYS", (0.0, 0.0)),
         patch("app.integrations.providers.github.pulls._BASE_MODIFIED_POLL_DELAYS", (0.0, 0.0, 0.0)),
     ):
-        return await _fn()(
-            repo="acme/app", number=12, merge_method="squash", commit_title="fix(x): y (#1)", **kwargs
-        )
+        return await _fn()(repo="acme/app", number=12, merge_method="squash", commit_title="fix(x): y (#1)", **kwargs)
 
 
 @pytest.mark.asyncio

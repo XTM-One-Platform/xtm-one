@@ -5,12 +5,8 @@
 import uuid
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from pydantic import BaseModel
-from sqlalchemy import delete, func, or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.api.deps import AfterCommit, get_current_user, require_admin, run_after_commit
+from app.api.deps import (AfterCommit, get_current_user, require_admin,
+                          run_after_commit)
 from app.api.v1.helpers import parse_path_id, prune_group_grants
 from app.api.v1.schemas.column_limits import column_length_validator
 from app.core.database import get_db
@@ -24,6 +20,10 @@ from app.services import ctem_access, group_ai_access
 from app.services.audit import log_audit
 from app.services.group_managers import managed_groups, team_member_clause
 from app.services.quota import read_override_config
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from pydantic import BaseModel
+from sqlalchemy import delete, func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 router = APIRouter()
 
@@ -162,9 +162,7 @@ async def create_group(
     # Check for duplicate name
     exists = await db.execute(select(Group).where(Group.name == body.name.strip()))
     if exists.scalar_one_or_none():
-        raise HTTPException(
-            status_code=409, detail="A group with this name already exists"
-        )
+        raise HTTPException(status_code=409, detail="A group with this name already exists")
 
     group = Group(
         name=body.name.strip(),
@@ -206,12 +204,7 @@ def filter_values(raw: str | None) -> list[str]:
 
 
 def _member_count():
-    return (
-        select(func.count(GroupMember.id))
-        .where(GroupMember.group_id == Group.id)
-        .correlate(Group)
-        .scalar_subquery()
-    )
+    return select(func.count(GroupMember.id)).where(GroupMember.group_id == Group.id).correlate(Group).scalar_subquery()
 
 
 def group_sorts() -> dict[str, Any]:
@@ -298,9 +291,7 @@ async def list_groups(
     deciding: set[uuid.UUID] = set()
     if rows:
         ids = [g.id for g, _ in rows]
-        deciding = set(
-            (await db.execute(ctem_access.decide_groups_query().where(Group.id.in_(ids)))).scalars().all()
-        )
+        deciding = set((await db.execute(ctem_access.decide_groups_query().where(Group.id.in_(ids)))).scalars().all())
 
     return [
         GroupListItem(
@@ -361,9 +352,7 @@ async def get_group(
         raise HTTPException(status_code=404, detail="Group not found")
 
     member_count = (
-        await db.execute(
-            select(func.count(GroupMember.id)).where(GroupMember.group_id == group.id)
-        )
+        await db.execute(select(func.count(GroupMember.id)).where(GroupMember.group_id == group.id))
     ).scalar() or 0
 
     return GroupDetailResponse(
@@ -493,11 +482,7 @@ async def list_group_members(
         raise HTTPException(status_code=404, detail="Group not found")
 
     # Base query
-    base = (
-        select(GroupMember, User)
-        .join(User, GroupMember.user_id == User.id)
-        .where(GroupMember.group_id == group.id)
-    )
+    base = select(GroupMember, User).join(User, GroupMember.user_id == User.id).where(GroupMember.group_id == group.id)
 
     # Search filter
     if search and search.strip():
@@ -526,11 +511,7 @@ async def list_group_members(
     total = (await db.execute(count_query)).scalar() or 0
 
     # Apply pagination and ordering
-    paginated = (
-        base.order_by(*member_order(sort, direction))
-        .limit(limit)
-        .offset(offset)
-    )
+    paginated = base.order_by(*member_order(sort, direction)).limit(limit).offset(offset)
     rows = (await db.execute(paginated)).all()
     manager_ids = await _manager_ids(db, group.id)
 
@@ -732,13 +713,9 @@ async def update_group(
         if not name:
             raise HTTPException(status_code=400, detail="Group name cannot be empty")
         # Check unique name (excluding self)
-        exists = await db.execute(
-            select(Group).where(Group.name == name, Group.id != group.id)
-        )
+        exists = await db.execute(select(Group).where(Group.name == name, Group.id != group.id))
         if exists.scalar_one_or_none():
-            raise HTTPException(
-                status_code=409, detail="A group with this name already exists"
-            )
+            raise HTTPException(status_code=409, detail="A group with this name already exists")
         group.name = name
 
     if body.description is not None:
@@ -747,7 +724,9 @@ async def update_group(
     # ``null`` or an omitted field leaves the override as it is - API clients
     # send the whole group back on a rename - and ``{}`` clears it.
     if body.quota_config is not None:
-        from app.services.quota import get_xtm_agentic_ceilings, invalidate_quota_cache, normalize_override_for_write
+        from app.services.quota import (get_xtm_agentic_ceilings,
+                                        invalidate_quota_cache,
+                                        normalize_override_for_write)
 
         # An omitted type inherits; one holding no limit keeps meaning
         # Unlimited and is stored explicitly.
@@ -831,9 +810,7 @@ async def update_group(
     )
 
     member_count = (
-        await db.execute(
-            select(func.count(GroupMember.id)).where(GroupMember.group_id == group.id)
-        )
+        await db.execute(select(func.count(GroupMember.id)).where(GroupMember.group_id == group.id))
     ).scalar() or 0
     # Commit before answering: the get_db teardown only commits after the response is sent.
     await db.commit()
@@ -939,15 +916,9 @@ async def delete_group(
 
     had_quota = bool(group.quota_config)
     # Read before the cascade removes them.
-    member_ids = (
-        await db.execute(
-            select(GroupMember.user_id).where(GroupMember.group_id == group.id)
-        )
-    ).scalars().all()
-    from app.services.quota import (
-        invalidate_membership_quota_cache,
-        invalidate_quota_cache,
-    )
+    member_ids = (await db.execute(select(GroupMember.user_id).where(GroupMember.group_id == group.id))).scalars().all()
+    from app.services.quota import (invalidate_membership_quota_cache,
+                                    invalidate_quota_cache)
 
     # Once the deletion has committed.
     if had_quota:
@@ -1027,9 +998,7 @@ async def add_members(
 
         # Once the memberships have committed: a user's resolved quota includes
         # their groups' quotas.
-        after_commit.add(
-            invalidate_membership_quota_cache, [member.user_id for member in added]
-        )
+        after_commit.add(invalidate_membership_quota_cache, [member.user_id for member in added])
         from app.services.fleets import refresh_handovers_of_members
 
         await refresh_handovers_of_members(db, [uuid.UUID(m.user_id) for m in added])

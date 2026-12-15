@@ -13,15 +13,12 @@ import inspect
 
 import httpx
 import pytest
-
 from app.integrations.http import format_http_error
 from app.integrations.providers.openaev import autonomous as auto_tools
 from app.services.builtin_tools import strip_openaev_run_scoped_tools
-from app.services.persistent_memory import (
-    in_autonomous_run_context,
-    reset_autonomous_run_context,
-    set_autonomous_run_context,
-)
+from app.services.persistent_memory import (in_autonomous_run_context,
+                                            reset_autonomous_run_context,
+                                            set_autonomous_run_context)
 from app.tools.base import CallableToolExecutor, ToolCall, ToolDefinition
 
 _RUN_SCOPED = {

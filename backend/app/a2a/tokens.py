@@ -29,7 +29,6 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import jwt
-
 from app.core.config import settings
 
 #: Minutes an A2A partner token stays valid. Deliberately the same figure the

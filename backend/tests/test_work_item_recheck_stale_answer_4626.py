@@ -18,7 +18,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import work_item as wi
 from app.services import work_item_note_steering as steering
 

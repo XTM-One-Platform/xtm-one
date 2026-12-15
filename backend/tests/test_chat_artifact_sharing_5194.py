@@ -14,7 +14,6 @@ import types
 import uuid
 
 import pytest
-
 from app.api.v1 import chat_artifacts
 from app.models.chat_artifact_share import ChatArtifactShare
 from app.services import file_access

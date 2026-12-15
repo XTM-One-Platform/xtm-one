@@ -12,17 +12,18 @@ from __future__ import annotations
 
 import uuid
 
-import pytest
-from sqlalchemy import select
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
-from app.agents.fleet_seed import SEED_DEFAULT_AUDIT_ACTION, seed_builtin_fleets
+import pytest
+from app.agents.fleet_seed import (SEED_DEFAULT_AUDIT_ACTION,
+                                   seed_builtin_fleets)
 from app.models.agent import Agent
 from app.models.audit_log import AuditLog
-from app.models.fleet import FLEET_ROLE_CONNECTED, FLEET_ROLE_MEMBER, Fleet, FleetMember
+from app.models.fleet import (FLEET_ROLE_CONNECTED, FLEET_ROLE_MEMBER, Fleet,
+                              FleetMember)
 from app.models.user import User
 from app.models.workspace import Workspace
 from app.services.workspaces import create_workspace
+from sqlalchemy import select
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

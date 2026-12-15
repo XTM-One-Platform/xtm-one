@@ -10,9 +10,8 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
-
 from app.services.arcade import MAX_DURATION_MS, MAX_SCORE
+from pydantic import BaseModel, Field
 
 ArcadePeriod = Literal["day", "week", "all"]
 ArcadeMode = Literal["wait", "free"]

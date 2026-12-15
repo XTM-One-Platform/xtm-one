@@ -6,29 +6,22 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 from app.services.autonomous import STALE_ASSIGNMENT_CLEANUP_ERROR_PREFIX
-from app.services.consult_watchdog import (
-    CONSULT_CANCELLED_ERROR,
-    CONSULT_ROLLOUT_ERROR,
-    ConsultCutError,
-)
-from app.services.orchestration_adapters.assignment import WORKER_GONE_DEAD_LETTER_ERROR
-from app.services.run_outcome import (
-    HEALTH_RECENT_RUNS,
-    HEALTH_WINDOW,
-    OUTCOME_ACTIVE,
-    OUTCOME_FAILED,
-    OUTCOME_INTERRUPTED,
-    OUTCOME_OK,
-    OUTCOME_OTHER,
-    RunFact,
-    is_interruption,
-    member_verdict,
-    run_outcome,
-)
+from app.services.consult_watchdog import (CONSULT_CANCELLED_ERROR,
+                                           CONSULT_ROLLOUT_ERROR,
+                                           ConsultCutError)
+from app.services.orchestration_adapters.assignment import \
+    WORKER_GONE_DEAD_LETTER_ERROR
+from app.services.run_outcome import (HEALTH_RECENT_RUNS, HEALTH_WINDOW,
+                                      OUTCOME_ACTIVE, OUTCOME_FAILED,
+                                      OUTCOME_INTERRUPTED, OUTCOME_OK,
+                                      OUTCOME_OTHER, RunFact, is_interruption,
+                                      member_verdict, run_outcome)
 
 NOW = datetime(2026, 11, 2, 12, 0, tzinfo=UTC)
 ROLLOUT_CUT = str(ConsultCutError("child run 1", "its server process is stopping (stop, SIGTERM)"))
-STALE_CLEANUP = f"{STALE_ASSIGNMENT_CLEANUP_ERROR_PREFIX} The run sat in 'running' for ~900s because it was interrupted."
+STALE_CLEANUP = (
+    f"{STALE_ASSIGNMENT_CLEANUP_ERROR_PREFIX} The run sat in 'running' for ~900s because it was interrupted."
+)
 
 
 def _runs(*specs: tuple[str, str | None], step: timedelta = timedelta(minutes=10)) -> list[RunFact]:
@@ -37,7 +30,13 @@ def _runs(*specs: tuple[str, str | None], step: timedelta = timedelta(minutes=10
 
 
 def test_every_platform_interruption_error_is_recognised() -> None:
-    for error in (ROLLOUT_CUT, CONSULT_ROLLOUT_ERROR, CONSULT_CANCELLED_ERROR, STALE_CLEANUP, WORKER_GONE_DEAD_LETTER_ERROR):
+    for error in (
+        ROLLOUT_CUT,
+        CONSULT_ROLLOUT_ERROR,
+        CONSULT_CANCELLED_ERROR,
+        STALE_CLEANUP,
+        WORKER_GONE_DEAD_LETTER_ERROR,
+    ):
         assert is_interruption(error), error
     assert not is_interruption(None)
     assert not is_interruption("")
@@ -131,8 +130,14 @@ def test_a_delegation_carries_the_same_outcome_as_a_run() -> None:
 
     def _row(status: str, error: str | None) -> AgentDelegation:
         return AgentDelegation(
-            id=uuid.uuid4(), parent_agent_id=uuid.uuid4(), target_agent_id=uuid.uuid4(),
-            type="consult", description="d", status=status, error=error, created_at=NOW,
+            id=uuid.uuid4(),
+            parent_agent_id=uuid.uuid4(),
+            target_agent_id=uuid.uuid4(),
+            type="consult",
+            description="d",
+            status=status,
+            error=error,
+            created_at=NOW,
         )
 
     assert _serialize(_row("failed", ROLLOUT_CUT))["outcome"] == OUTCOME_INTERRUPTED

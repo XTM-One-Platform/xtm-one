@@ -35,24 +35,20 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from pydantic import BaseModel, Field
-from sqlalchemy import delete, func, or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import get_current_user, require_ai_enabled
-from app.api.v1.helpers import (
-    can_manage,
-    get_user_agent,
-    get_user_group_ids,
-    parse_path_id,
-)
+from app.api.v1.helpers import (can_manage, get_user_agent, get_user_group_ids,
+                                parse_path_id)
 from app.core.database import get_db
 from app.models.agent import Agent
 from app.models.agent_memory_entry import AgentMemoryEntry
 from app.models.user import User
 from app.services.audit import log_audit
-from app.services.persistent_memory import memory_content_restricted, memory_full_visibility
+from app.services.persistent_memory import (memory_content_restricted,
+                                            memory_full_visibility)
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from pydantic import BaseModel, Field
+from sqlalchemy import delete, func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -240,9 +236,7 @@ async def list_agent_memories(
         )
 
     # Total count (before limit)
-    count_result = await db.execute(
-        select(func.count()).select_from(AgentMemoryEntry).where(*base_filter)
-    )
+    count_result = await db.execute(select(func.count()).select_from(AgentMemoryEntry).where(*base_filter))
     total_count = count_result.scalar() or 0
 
     # Paginated entries; newest first breaks ties whatever the order asked.
@@ -253,11 +247,7 @@ async def list_agent_memories(
     else:
         order = [AgentMemoryEntry.created_at.asc() if direction == "asc" else newest]
     query = (
-        select(AgentMemoryEntry)
-        .where(*base_filter)
-        .order_by(*order, AgentMemoryEntry.id)
-        .limit(limit)
-        .offset(offset)
+        select(AgentMemoryEntry).where(*base_filter).order_by(*order, AgentMemoryEntry.id).limit(limit).offset(offset)
     )
 
     result = await db.execute(query)
@@ -307,11 +297,9 @@ async def search_agent_memory(
         )
 
     from app.llm.provider_access import ProviderNotUsableError
-    from app.services.persistent_memory import (
-        format_stored_at,
-        search_agent_memories,
-        superseded_for_reader,
-    )
+    from app.services.persistent_memory import (format_stored_at,
+                                                search_agent_memories,
+                                                superseded_for_reader)
 
     # 1. Semantic (embedding) search - refused when the embedding provider
     # excludes the caller; the text search below still runs.
@@ -329,9 +317,7 @@ async def search_agent_memory(
 
     # 2. Text (ILIKE) search — catches exact keywords that semantic misses
     scope_filters = [AgentMemoryEntry.agent_id == agent.id]
-    scope_filters.append(
-        (AgentMemoryEntry.user_id.is_(None)) | (AgentMemoryEntry.user_id == user.id)
-    )
+    scope_filters.append((AgentMemoryEntry.user_id.is_(None)) | (AgentMemoryEntry.user_id == user.id))
     superseded = superseded_for_reader(str(user.id))
     text_query = (
         select(AgentMemoryEntry, superseded.label("superseded"))
@@ -385,9 +371,7 @@ def has_full_memory_visibility(agent: Agent, user: User) -> bool:
     return _memory_scope_filter(agent, user) is None
 
 
-def import_scope_error(
-    agent: Agent, user: User, user_ids: set[uuid.UUID]
-) -> str | None:
+def import_scope_error(agent: Agent, user: User, user_ids: set[uuid.UUID]) -> str | None:
     """Why *user* may not write entries scoped to *user_ids* on *agent*, or ``None``.
 
     The read rule of ``_memory_scope_filter``, applied to a write: a caller
@@ -430,16 +414,12 @@ async def import_agent_memories(
     without full memory visibility imports only agent-level entries and
     their own. Every ``user_id`` must name a user of this platform.
     """
-    from app.services.persistent_memory import (
-        MemoryImportEntry,
-        MemoryImportError,
-        import_memories,
-    )
+    from app.services.persistent_memory import (MemoryImportEntry,
+                                                MemoryImportError,
+                                                import_memories)
 
     user_group_ids = await get_user_group_ids(db, user.id)
-    agent = await get_user_agent(
-        db, user.id, agent_id, user_group_ids, is_admin=user.is_admin
-    )
+    agent = await get_user_agent(db, user.id, agent_id, user_group_ids, is_admin=user.is_admin)
     if not can_manage(user, agent, user_group_ids):
         raise HTTPException(
             status_code=403,
@@ -650,12 +630,10 @@ async def trigger_memory_maintenance(
     """
     agent = await _managed_agent(db, user, agent_id)
 
-    from app.services.persistent_memory import (
-        consolidate_agent_facts,
-        enforce_memory_cap,
-        prune_old_memories,
-        reembed_stale_memories,
-    )
+    from app.services.persistent_memory import (consolidate_agent_facts,
+                                                enforce_memory_cap,
+                                                prune_old_memories,
+                                                reembed_stale_memories)
 
     pruned = await prune_old_memories(db, agent_id=str(agent.id))
     evicted = await enforce_memory_cap(db, agent_id=str(agent.id))

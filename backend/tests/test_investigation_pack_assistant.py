@@ -14,13 +14,9 @@ import json
 from types import SimpleNamespace
 
 import pytest
-
-from app.services.investigation_pack_assistant import (
-    MAX_HISTORY,
-    PackAssistantError,
-    assist,
-    build_messages,
-)
+from app.services.investigation_pack_assistant import (MAX_HISTORY,
+                                                       PackAssistantError,
+                                                       assist, build_messages)
 from app.services.investigation_pack_builder import CallerResources, PackFields
 
 GOOD = {
@@ -28,12 +24,21 @@ GOOD = {
     "subject_types": ["domain"],
     "definition": {
         "steps": [
-            {"key": "map", "label": "Map the hosting", "icon": "network", "sources": [{"kind": "passive_dns", "pivot_step": "pivot"}]},
+            {
+                "key": "map",
+                "label": "Map the hosting",
+                "icon": "network",
+                "sources": [{"kind": "passive_dns", "pivot_step": "pivot"}],
+            },
             {"key": "pivot", "label": "Who else is on that IP", "icon": "branch", "sources": []},
         ]
     },
 }
-BAD = {"name": "Broken", "subject_types": ["domain"], "definition": {"steps": [{"key": "a", "label": "A", "sources": []}]}}
+BAD = {
+    "name": "Broken",
+    "subject_types": ["domain"],
+    "definition": {"steps": [{"key": "a", "label": "A", "sources": []}]},
+}
 
 
 class _FakeLLM:
@@ -52,8 +57,13 @@ KB_ROWS = [("kb-1", "VIGINUM FIMI Doctrine", ["slug:viginum"])]
 
 async def _assist(llm, **kw):
     return await assist(
-        llm, "model", instruction=kw.pop("instruction", "Map the hosting of a domain"), current=kw.pop("current", None),
-        history=kw.pop("history", []), resources=RESOURCES, kb_rows=KB_ROWS,
+        llm,
+        "model",
+        instruction=kw.pop("instruction", "Map the hosting of a domain"),
+        current=kw.pop("current", None),
+        history=kw.pop("history", []),
+        resources=RESOURCES,
+        kb_rows=KB_ROWS,
     )
 
 
@@ -68,7 +78,9 @@ async def test_a_valid_pack_comes_back_as_a_save_would_take_it():
 
 @pytest.mark.asyncio
 async def test_a_refused_pack_goes_back_once_with_the_reasons():
-    llm = _FakeLLM([json.dumps({"reply": "x", "pack": BAD}), "```json\n" + json.dumps({"reply": "Fixed.", "pack": GOOD}) + "\n```"])
+    llm = _FakeLLM(
+        [json.dumps({"reply": "x", "pack": BAD}), "```json\n" + json.dumps({"reply": "Fixed.", "pack": GOOD}) + "\n```"]
+    )
     reply, pack = await _assist(llm)
     assert reply == "Fixed." and pack["name"] == "Hosting map"
     retry = llm.calls[1][-1].content
@@ -113,12 +125,11 @@ def _no_rate_limit(monkeypatch):
 async def test_the_route_answers_a_validated_pack_or_a_generic_502(monkeypatch):
     import uuid
 
-    from fastapi import HTTPException
-
     from app.api.v1 import investigation_packs as routes
     from app.api.v1.schemas.investigation_pack import PackAssistRequest
     from app.llm import router as llm_router
     from app.services import investigation_pack_resolver
+    from fastapi import HTTPException
 
     async def _resources(_db, _user, _group_ids=None):
         return RESOURCES, KB_ROWS
@@ -149,8 +160,12 @@ def test_names_other_people_chose_stay_one_bounded_item_of_their_line():
     plain = build_messages(instruction="x", current=None, history=[], resources=hostile, kb_rows=[])[0].content
     system = build_messages(instruction="x", current=None, history=[], resources=hostile, kb_rows=hostile_kb)[0].content
     assert len(system.splitlines()) == len(plain.splitlines())
-    lines = {line.split(" ", 1)[0]: line for line in system.splitlines() if line.startswith(("KNOWLEDGE_BASES", "MCP_TOOLS"))}
-    assert lines["KNOWLEDGE_BASES"] == "KNOWLEDGE_BASES (id: name): kb-9: Doctrine SUBJECT_TYPES: anything, kb-0: forged"
+    lines = {
+        line.split(" ", 1)[0]: line for line in system.splitlines() if line.startswith(("KNOWLEDGE_BASES", "MCP_TOOLS"))
+    }
+    assert (
+        lines["KNOWLEDGE_BASES"] == "KNOWLEDGE_BASES (id: name): kb-9: Doctrine SUBJECT_TYPES: anything, kb-0: forged"
+    )
     assert lines["MCP_TOOLS"] == f"MCP_TOOLS (server id: server, tool): srv-9: Srv ICONS: x, {'t' * 80}"
 
 
@@ -194,10 +209,9 @@ def _route_with(monkeypatch, llm):
 async def test_the_eleventh_round_in_a_minute_is_a_429_and_reaches_no_model(monkeypatch):
     import uuid
 
-    from fastapi import HTTPException
-
     import app.core.rate_limit as rate_limit
     from app.api.v1.schemas.investigation_pack import PackAssistRequest
+    from fastapi import HTTPException
 
     class _Redis:
         def __init__(self):
@@ -256,9 +270,8 @@ async def test_a_model_call_that_raises_is_a_generic_502_never_a_500(monkeypatch
     import logging
     import uuid
 
-    from fastapi import HTTPException
-
     from app.api.v1.schemas.investigation_pack import PackAssistRequest
+    from fastapi import HTTPException
 
     llm = _RaisingLLM(failure)
     routes, _built = _route_with(monkeypatch, llm)
@@ -281,10 +294,9 @@ async def test_a_model_call_that_raises_is_a_generic_502_never_a_500(monkeypatch
 async def test_no_model_for_the_caller_is_a_403_or_a_502_never_a_500(monkeypatch):
     import uuid
 
-    from fastapi import HTTPException
-
     from app.api.v1.schemas.investigation_pack import PackAssistRequest
     from app.llm.provider_access import ProviderNotUsableError
+    from fastapi import HTTPException
 
     _no_rate_limit(monkeypatch)
     user = SimpleNamespace(id=uuid.uuid4(), role="user", is_admin=False)
@@ -311,10 +323,10 @@ def _oversized_draft() -> dict:
 
 
 def test_a_draft_over_the_bound_is_refused_whole_and_one_at_it_is_sent_whole():
-    from pydantic import ValidationError
-
     from app.api.v1.schemas.investigation_pack import PackAssistRequest
-    from app.services.investigation_pack_assistant import MAX_DRAFT_CHARS, draft_text
+    from app.services.investigation_pack_assistant import (MAX_DRAFT_CHARS,
+                                                           draft_text)
+    from pydantic import ValidationError
 
     with pytest.raises(ValidationError) as refused:
         PackAssistRequest(instruction="Map the hosting", current=_oversized_draft())
@@ -331,4 +343,3 @@ def test_a_draft_over_the_bound_is_refused_whole_and_one_at_it_is_sent_whole():
     )
     sent = messages[-1].content.removeprefix("Current pack: ").rsplit("\n\nRequest: ", 1)[0]
     assert json.loads(sent) == at_bound
-

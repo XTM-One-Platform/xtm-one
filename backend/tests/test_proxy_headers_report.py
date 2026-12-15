@@ -22,15 +22,15 @@ import inspect
 import logging
 
 import pytest
-from starlette.requests import Request
-from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware, _TrustedHosts
-from uvicorn.protocols.utils import get_remote_addr
-
 from app.api.v1 import security_audit, webhooks
 from app.core import proxy_headers, rate_limit
 from app.core.config import settings
 from app.core.utils import request_client_ip
 from app.services.audit import _get_client_ip
+from starlette.requests import Request
+from uvicorn.middleware.proxy_headers import (ProxyHeadersMiddleware,
+                                              _TrustedHosts)
+from uvicorn.protocols.utils import get_remote_addr
 
 LOGGER = "app.core.proxy_headers"
 PROXY = "10.0.0.5"
@@ -178,9 +178,7 @@ class TestTheStartupWarning:
         assert "log_proxy_header_configuration()" in lifespan
         assert "log_proxy_header_configuration()" not in startup
         assert "log_rate_limit_configuration()" not in lifespan
-        assert startup.index("await refresh_security_options_cache()") < startup.index(
-            "log_rate_limit_configuration()"
-        )
+        assert startup.index("await refresh_security_options_cache()") < startup.index("log_rate_limit_configuration()")
 
     @pytest.mark.parametrize("value", [None, "127.0.0.1", "10.42.0.0/16, fd00::/8", "*"])
     def test_it_never_fires_while_the_flag_is_off(self, monkeypatch, caplog, value):

@@ -12,9 +12,8 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
-
 from app.api.v1 import binding_access as rule
+from fastapi import HTTPException
 
 _NO_SERVER = "00000000-0000-0000-0000-000000000000"
 
@@ -144,9 +143,7 @@ def test_a_non_admin_never_turns_the_whitelist_bypass_on():
     off = {"slack": {"channel_bot_id": bot}}
 
     def _check(value, *, user=_USER, baseline=None, agent_config=None):
-        rule.assert_whitelist_bypass_not_added(
-            value, user=user, baseline=baseline, agent_config=agent_config
-        )
+        rule.assert_whitelist_bypass_not_added(value, user=user, baseline=baseline, agent_config=agent_config)
 
     for baseline, agent_config in ((None, None), (off, None), (None, off), (off, off)):
         with pytest.raises(HTTPException) as exc:

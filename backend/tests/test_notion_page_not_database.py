@@ -34,11 +34,8 @@ from unittest.mock import patch
 
 import httpx
 import pytest
-
-from app.integrations.providers.notion import (
-    _PAGE_NOT_DATABASE_SENTINEL,
-    build_tools,
-)
+from app.integrations.providers.notion import (_PAGE_NOT_DATABASE_SENTINEL,
+                                               build_tools)
 from app.services.integration_tools import _SafeIntegrationExecutor
 
 # ── Shared constants ─────────────────────────────────────────────────────────
@@ -57,10 +54,7 @@ def _ok(payload: dict) -> tuple[httpx.Response, None]:
 
 def _page_not_db_msg(page_id: str) -> str:
     """Notion's exact error message when a page ID is used as a database ID."""
-    return (
-        f"Provided database_id {page_id.replace('-', '')} "
-        "is a page, not a database."
-    )
+    return f"Provided database_id {page_id.replace('-', '')} is a page, not a database."
 
 
 def _page_not_db_400(page_id: str = _PAGE_ID) -> tuple[httpx.Response, str]:
@@ -75,10 +69,7 @@ def _page_not_db_400(page_id: str = _PAGE_ID) -> tuple[httpx.Response, str]:
             "message": msg,
         },
     )
-    formatted = (
-        "Error: Notion rejected the request to resolve data source — "
-        f"bad request. {msg}"
-    )
+    formatted = f"Error: Notion rejected the request to resolve data source — bad request. {msg}"
     return resp, formatted
 
 
@@ -277,9 +268,7 @@ async def test_update_notion_database_relation_targeting_page_returns_error():
     ):
         result = await handler(
             database_id=_DB_ID,
-            properties_json=json.dumps(
-                {"Related": {"relation": {"database_id": _PAGE_ID}}}
-            ),
+            properties_json=json.dumps({"Related": {"relation": {"database_id": _PAGE_ID}}}),
         )
 
     assert "is a Notion page, not a database" in result
@@ -346,9 +335,7 @@ async def test_query_notion_database_no_data_source_probe_for_page_id():
 
     assert "get_notion_page" in result
     # Must not try /data_sources/ or /query at all
-    assert not any("/data_sources/" in u for u in calls), (
-        "Unexpected data_sources probe: " + str(calls)
-    )
+    assert not any("/data_sources/" in u for u in calls), "Unexpected data_sources probe: " + str(calls)
 
 
 @pytest.mark.asyncio
@@ -367,20 +354,33 @@ async def test_query_notion_database_still_works_for_real_database():
         if method == "get" and f"/databases/{_DB_ID}" in url:
             return _ok({"data_sources": [{"id": _DS_ID}]})
         if method == "post" and f"/data_sources/{_DS_ID}/query" in url:
-            return _ok({
-                "results": [
-                    {"id": "page-1", "object": "page", "url": "https://notion.so/p1",
-                     "properties": {"Name": {"type": "title", "title": [{"plain_text": "Task 1"}]}}},
-                ],
-                "has_more": False,
-            })
+            return _ok(
+                {
+                    "results": [
+                        {
+                            "id": "page-1",
+                            "object": "page",
+                            "url": "https://notion.so/p1",
+                            "properties": {"Name": {"type": "title", "title": [{"plain_text": "Task 1"}]}},
+                        },
+                    ],
+                    "has_more": False,
+                }
+            )
         if method == "get" and "/pages/page-1" in url:
             # Page metadata fetch for auto-expansion
-            return _ok({"id": "page-1", "object": "page", "url": "https://notion.so/p1",
-                        "properties": {"Name": {"type": "title", "title": [{"plain_text": "Task 1"}]}}})
+            return _ok(
+                {
+                    "id": "page-1",
+                    "object": "page",
+                    "url": "https://notion.so/p1",
+                    "properties": {"Name": {"type": "title", "title": [{"plain_text": "Task 1"}]}},
+                }
+            )
         if method == "get" and "/blocks/page-1" in url:
             return _ok({"results": [], "has_more": False})
         raise AssertionError(f"Unexpected: {method} {url}")
+
     with patch(
         "app.integrations.providers.notion._common.safe_request",
         new=fake_safe_request,

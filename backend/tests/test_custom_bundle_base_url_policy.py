@@ -19,9 +19,6 @@ from types import SimpleNamespace
 import httpcore
 import httpx
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
 from app.api import deps
 from app.api.deps import require_agentic_ai_licensed
 from app.api.v1 import integrations as integrations_api
@@ -29,18 +26,20 @@ from app.core.database import get_db
 from app.core.security import decrypt_json, encrypt_value
 from app.integrations import base_url_policy
 from app.integrations import http as integration_http
-from app.integrations.base_url_policy import (
-    REFUSED_DETAIL,
-    BaseURLRefusedError,
-    assert_base_url_allowed,
-    base_url_keys,
-)
-from app.models.custom_integration_definition import CustomIntegrationDefinition
+from app.integrations.base_url_policy import (REFUSED_DETAIL,
+                                              BaseURLRefusedError,
+                                              assert_base_url_allowed,
+                                              base_url_keys)
+from app.models.custom_integration_definition import \
+    CustomIntegrationDefinition
 from app.models.integration import Integration
 from app.services import web_fetch
-from app.services.integration_bundle_manager import build_integration_bundle_zip
+from app.services.integration_bundle_manager import \
+    build_integration_bundle_zip
 from app.services.integration_tools import _register_custom_declared_tools
 from app.tools.base import CallableToolExecutor, ToolCall
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 from tests.a2a_chat_gate import stub_chat_gate
 from tests.test_integration_bundles_api import _FakeDb
 
@@ -193,7 +192,9 @@ async def test_a_slow_resolver_is_left_to_the_connection(monkeypatch):
     assert await assert_base_url_allowed("https://slow.acme.test", routed=False) is None
 
 
-@pytest.mark.parametrize("url", ["ftp://files.acme.test", "file:///etc/passwd", "https://", "not a url", "http://h:99999"])
+@pytest.mark.parametrize(
+    "url", ["ftp://files.acme.test", "file:///etc/passwd", "https://", "not a url", "http://h:99999"]
+)
 async def test_a_url_that_is_not_http_with_a_host_is_refused(save_dns, url):
     with pytest.raises(BaseURLRefusedError) as refused:
         await assert_base_url_allowed(url, routed=False)
@@ -220,9 +221,7 @@ def test_base_url_keys_are_the_default_and_every_key_a_tool_names():
     assert base_url_keys(_metadata()) == ["base_url", "upload_url"]
     assert base_url_keys({"available_tools": [{"execution": {"base_url_key": "api"}}]}) == ["api", "base_url"]
     assert base_url_keys(None) == ["base_url"]
-    assert base_url_keys({"tools": ["junk", {"execution": "junk"}, {"execution": {"base_url_key": 3}}]}) == [
-        "base_url"
-    ]
+    assert base_url_keys({"tools": ["junk", {"execution": "junk"}, {"execution": {"base_url_key": 3}}]}) == ["base_url"]
 
 
 # ── On save: the real routes ─────────────────────────────────────────────────

@@ -11,7 +11,6 @@ every finding line must be in the failures_only answer.
 from __future__ import annotations
 
 import pytest
-
 from app.integrations import ci_logs
 
 

@@ -14,14 +14,11 @@ import json
 from typing import Any
 
 import pytest
-
 from app.channels.base import OutboundMessage, tell_cut_turn
 from app.core.shutdown_finalizers import BACKGROUND_TURN_CANCEL_MESSAGE
 from app.services import channel_continuation, chat_turn_guard
-from app.services.channel_continuation import (
-    CUT_HANDLED_META_KEY,
-    RESUMED_META_KEY,
-)
+from app.services.channel_continuation import (CUT_HANDLED_META_KEY,
+                                               RESUMED_META_KEY)
 from app.services.cut_turn_resume import MAX_AUTO_RESUMES
 from tests import test_channel_continuation as _continuation
 

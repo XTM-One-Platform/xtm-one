@@ -19,17 +19,17 @@ from __future__ import annotations
 
 import uuid
 
-import pytest
-from sqlalchemy import func, select
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
+import pytest
 from app.models.audit_log import AuditLog
 from app.models.user import User
 from app.models.video_studio import VideoProject, VideoRender
 from app.services.builtin_tools import video_studio as tool
-from app.services.video_studio import jobs, lexicon_store, projects, quality, render_checks
+from app.services.video_studio import (jobs, lexicon_store, projects, quality,
+                                       render_checks)
 from app.services.video_studio.spec import parse_video_spec
 from app.tools.base import ToolCall
+from sqlalchemy import func, select
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("video_studio_enabled")]
@@ -97,7 +97,9 @@ async def test_an_edit_previewed_then_reverted_renders_without_force() -> None:
 
         async def edit(*operations: dict) -> str:
             answer = await executor.execute_tool(
-                ToolCall(id="e", name="edit_video", arguments={"video_id": str(video_id), "operations": list(operations)})
+                ToolCall(
+                    id="e", name="edit_video", arguments={"video_id": str(video_id), "operations": list(operations)}
+                )
             )
             assert not answer.is_error, answer.content
             return answer.content
@@ -116,7 +118,9 @@ async def test_an_edit_previewed_then_reverted_renders_without_force() -> None:
         assert again.startswith("No change: video **Brand film**")
         assert "at revision 3" in again and "nothing was saved, no revision was made" in again
 
-        rendered = await executor.execute_tool(ToolCall(id="r", name="render_video", arguments={"video_id": str(video_id)}))
+        rendered = await executor.execute_tool(
+            ToolCall(id="r", name="render_video", arguments={"video_id": str(video_id)})
+        )
         assert not rendered.is_error, rendered.content
 
         async with scratch.sessions() as db:

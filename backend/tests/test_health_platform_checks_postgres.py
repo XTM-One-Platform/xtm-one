@@ -10,18 +10,21 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.config import settings
-from app.models.health_check import STATUS_OPEN, STATUS_RESOLVED, HealthCheckFinding
+from app.models.health_check import (STATUS_OPEN, STATUS_RESOLVED,
+                                     HealthCheckFinding)
 from app.models.integration import Integration
 from app.models.knowledge_base import KnowledgeBase, KnowledgeDocument
 from app.models.mcp_server import MCPServer
 from app.models.platform_settings import PlatformSettings
-from app.models.xtm_hub_registration import STATUS_LOST_CONNECTIVITY, STATUS_REGISTERED, XtmHubRegistration
+from app.models.xtm_hub_registration import (STATUS_LOST_CONNECTIVITY,
+                                             STATUS_REGISTERED,
+                                             XtmHubRegistration)
 from app.services.health import engine, platform_checks
-from app.services.quota import platform_agentic_usage as _real_platform_agentic_usage
+from app.services.quota import \
+    platform_agentic_usage as _real_platform_agentic_usage
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 from tests.test_provisioning_postgres import _temp_database
 
 pytestmark = pytest.mark.integration

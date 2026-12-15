@@ -30,10 +30,9 @@ from typing import TYPE_CHECKING, Any
 from app.core.utils import format_exception_message, safe_uuid
 
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.llm.base import FileRef
     from app.tools.base import FileContext, ToolResult
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 # Single logger shared by every submodule so log records keep the
 # historical ``app.services.builtin_tools`` logger name (the test-suite
@@ -186,9 +185,8 @@ async def _find_existing_tool_file(
     to persist. Runs on its own short-lived session, like the write, so no
     connection is pinned across the S3 upload.
     """
-    from sqlalchemy import select
-
     from app.models.file_attachment import FileAttachment
+    from sqlalchemy import select
 
     conditions = [
         FileAttachment.conversation_id == conversation_id,
@@ -202,10 +200,7 @@ async def _find_existing_tool_file(
     try:
         async with _own_session() as own_db:
             result = await own_db.execute(
-                select(FileAttachment)
-                .where(*conditions)
-                .order_by(FileAttachment.created_at)
-                .limit(1)
+                select(FileAttachment).where(*conditions).order_by(FileAttachment.created_at).limit(1)
             )
             return result.scalars().first()
     except Exception as exc:
@@ -301,8 +296,7 @@ async def _persist_generated_file(
         )
         if existing is not None:
             logger.info(
-                "Reusing file %s for byte-identical tool file '%s' in conversation %s "
-                "(sha256 %s)",
+                "Reusing file %s for byte-identical tool file '%s' in conversation %s (sha256 %s)",
                 getattr(existing, "id", "?"),
                 filename,
                 conv_uuid,
@@ -372,9 +366,8 @@ async def store_description(row: Any, description: str) -> None:
     Best effort, on its own short session: a failure leaves the file as it was.
     The row in hand is updated too, so a ``FileRef`` built from it carries the notes.
     """
-    from sqlalchemy import update
-
     from app.models.file_attachment import FileAttachment
+    from sqlalchemy import update
 
     try:
         async with _own_session() as own_db:
@@ -399,9 +392,8 @@ async def _store_image_meta(file_id: object, image_meta: dict) -> None:
     Best effort, on its own short session like every write here: a failure
     leaves the row to the deck save's backfill, never fails the tool.
     """
-    from sqlalchemy import update
-
     from app.models.file_attachment import FileAttachment
+    from sqlalchemy import update
 
     try:
         async with _own_session() as own_db:
@@ -559,10 +551,7 @@ def list_available_files(file_context: FileContext | None, limit: int = 20) -> s
     if len(refs) > limit:
         lines.append(f"- ... {len(refs) - limit} earlier file(s) not listed")
     for r in refs[-limit:]:
-        line = (
-            f'- file_id="{r.file_id}" filename="{r.filename}" ({r.content_type}, '
-            f"{format_file_size(r.size)})"
-        )
+        line = f'- file_id="{r.file_id}" filename="{r.filename}" ({r.content_type}, {format_file_size(r.size)})'
         notes = quoted_file_notes(getattr(r, "notes", None))
         if notes:
             line += f" - notes: {notes}"
@@ -635,14 +624,12 @@ def unresolved_file_message(file_context: FileContext | None, file_id: object) -
             )
         same_start = _context_files_by_prefix(file_context, _file_handle_key(file_id))
         if len(same_start) > 1:
-            from app.services.builtin_tools.id_prefix import MAX_CANDIDATES, ambiguous_text
+            from app.services.builtin_tools.id_prefix import (MAX_CANDIDATES,
+                                                              ambiguous_text)
 
             candidates = [(r.file_id, r.filename) for r in same_start[: MAX_CANDIDATES + 1]]
             return ambiguous_text(file_id, "files of this conversation", candidates)
-    return (
-        f"Error: no file '{file_id}' is attached to this conversation. "
-        f"{list_available_files(file_context)}"
-    )
+    return f"Error: no file '{file_id}' is attached to this conversation. {list_available_files(file_context)}"
 
 
 async def load_scoped_file_ref(
@@ -672,10 +659,9 @@ async def load_scoped_file_ref(
     if row_id is None or (conv_uuid is None and run_uuid is None):
         return None
 
-    from sqlalchemy import or_, select
-
     from app.llm.base import FileRef
     from app.models.file_attachment import FileAttachment
+    from sqlalchemy import or_, select
 
     scopes = []
     if conv_uuid is not None:
@@ -694,7 +680,5 @@ async def load_scoped_file_ref(
             row = result.scalars().first()
             return FileRef.from_attachment(row) if row is not None else None
     except Exception as exc:
-        logger.warning(
-            "Scoped file lookup failed for %s: %s", row_id, format_exception_message(exc)
-        )
+        logger.warning("Scoped file lookup failed for %s: %s", row_id, format_exception_message(exc))
         return None

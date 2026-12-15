@@ -2,12 +2,11 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
-from fastapi import HTTPException
-from sqlalchemy.exc import DBAPIError
-
 from app.api.v1 import chat as chat_api
 from app.models.chat import Conversation
 from app.models.user import User
+from fastapi import HTTPException
+from sqlalchemy.exc import DBAPIError
 
 
 class _FakeScalarResult:

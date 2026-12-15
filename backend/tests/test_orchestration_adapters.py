@@ -7,20 +7,14 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
-from app.services.orchestration_adapters import (
-    AdapterContext,
-    AdapterNotFoundError,
-    OrchestrationAdapter,
-    get_adapter,
-    list_adapters,
-    register_adapter,
-)
+from app.services.orchestration_adapters import (AdapterContext,
+                                                 AdapterNotFoundError,
+                                                 OrchestrationAdapter,
+                                                 get_adapter, list_adapters,
+                                                 register_adapter)
 from app.services.orchestration_adapters import registry as registry_mod
 from app.services.orchestration_adapters.assignment import (
-    AssignmentAdapter,
-    execution_dedup_key,
-)
+    AssignmentAdapter, execution_dedup_key)
 from app.services.orchestration_adapters.base import AdapterResult
 from app.services.orchestration_adapters.evaluation import EvaluationAdapter
 from app.services.orchestration_adapters.sub_agent import SubAgentAdapter
@@ -541,8 +535,10 @@ async def test_autonomous_adapter_handle_event_noops_on_terminal(monkeypatch):
     # After an operator stop/delete cancels the execution, a self-resume the prior
     # cycle already scheduled can still fire. Re-arming a terminal row would raise
     # InvalidTransitionError; the adapter must no-op instead so the run stays dead.
-    from app.services.orchestration_adapters import autonomous as autonomous_mod
-    from app.services.orchestration_adapters.autonomous import AutonomousPentestAdapter
+    from app.services.orchestration_adapters import \
+        autonomous as autonomous_mod
+    from app.services.orchestration_adapters.autonomous import \
+        AutonomousPentestAdapter
 
     called = {"rearm": False}
 
@@ -562,8 +558,10 @@ async def test_autonomous_adapter_handle_event_noops_on_terminal(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_autonomous_adapter_handle_event_rearms_when_active(monkeypatch):
-    from app.services.orchestration_adapters import autonomous as autonomous_mod
-    from app.services.orchestration_adapters.autonomous import AutonomousPentestAdapter
+    from app.services.orchestration_adapters import \
+        autonomous as autonomous_mod
+    from app.services.orchestration_adapters.autonomous import \
+        AutonomousPentestAdapter
 
     called = {"rearm": False}
 
@@ -625,9 +623,7 @@ def _patch_cycle_sequence(monkeypatch, autonomous_mod, outcomes):
         return None
 
     monkeypatch.setattr(autonomous_mod, "run_autonomous_cycle", _fake_cycle)
-    monkeypatch.setattr(
-        autonomous_mod.engine, "checkpoint_adapter_state", _noop_checkpoint
-    )
+    monkeypatch.setattr(autonomous_mod.engine, "checkpoint_adapter_state", _noop_checkpoint)
     return calls
 
 
@@ -674,11 +670,12 @@ async def test_autonomous_burst_chains_continue_cycles_in_process(monkeypatch):
     # not park + reschedule after every micro-decision. With ample burst budget,
     # three CONTINUE cycles then a COMPLETED must run as ONE execute() call that
     # never parks (no outbox resume emitted).
-    from app.services.autonomous_pentest import DECISION_COMPLETED, DECISION_CONTINUE
-    from app.services.orchestration_adapters import autonomous as autonomous_mod
-    from app.services.orchestration_adapters.autonomous import (
-        AutonomousPentestAdapter,
-    )
+    from app.services.autonomous_pentest import (DECISION_COMPLETED,
+                                                 DECISION_CONTINUE)
+    from app.services.orchestration_adapters import \
+        autonomous as autonomous_mod
+    from app.services.orchestration_adapters.autonomous import \
+        AutonomousPentestAdapter
 
     calls = _patch_cycle_sequence(
         monkeypatch,
@@ -691,17 +688,11 @@ async def test_autonomous_burst_chains_continue_cycles_in_process(monkeypatch):
         ],
     )
     emitted = _capture_outbox(monkeypatch, autonomous_mod)
-    monkeypatch.setattr(
-        autonomous_mod.settings, "autonomous_burst_max_cycles", 10
-    )
-    monkeypatch.setattr(
-        autonomous_mod.settings, "autonomous_burst_budget_seconds", 3600
-    )
+    monkeypatch.setattr(autonomous_mod.settings, "autonomous_burst_max_cycles", 10)
+    monkeypatch.setattr(autonomous_mod.settings, "autonomous_burst_budget_seconds", 3600)
 
     ctx = AdapterContext(db=_FakeDb(), worker_id="w1")
-    execution = SimpleNamespace(
-        id=uuid.uuid4(), payload={"openaev_run_id": "run-1"}, adapter_state=None
-    )
+    execution = SimpleNamespace(id=uuid.uuid4(), payload={"openaev_run_id": "run-1"}, adapter_state=None)
     result = await AutonomousPentestAdapter().execute(ctx, execution)
 
     assert result.kind == "completed"
@@ -715,19 +706,15 @@ async def test_autonomous_burst_yields_after_max_cycles(monkeypatch):
     # per-burst cycle cap is hit it yields back to the reconciler with a
     # short-delay self-resume, carrying the advanced cycle counter.
     from app.services.autonomous_pentest import DECISION_CONTINUE
-    from app.services.orchestration_adapters import autonomous as autonomous_mod
-    from app.services.orchestration_adapters.autonomous import (
-        AutonomousPentestAdapter,
-    )
+    from app.services.orchestration_adapters import \
+        autonomous as autonomous_mod
+    from app.services.orchestration_adapters.autonomous import \
+        AutonomousPentestAdapter
 
-    calls = _patch_cycle_sequence(
-        monkeypatch, autonomous_mod, [_cycle_outcome(DECISION_CONTINUE)]
-    )
+    calls = _patch_cycle_sequence(monkeypatch, autonomous_mod, [_cycle_outcome(DECISION_CONTINUE)])
     emitted = _capture_outbox(monkeypatch, autonomous_mod)
     monkeypatch.setattr(autonomous_mod.settings, "autonomous_burst_max_cycles", 2)
-    monkeypatch.setattr(
-        autonomous_mod.settings, "autonomous_burst_budget_seconds", 3600
-    )
+    monkeypatch.setattr(autonomous_mod.settings, "autonomous_burst_budget_seconds", 3600)
 
     ctx = AdapterContext(db=_FakeDb(), worker_id="w1")
     execution = SimpleNamespace(
@@ -753,22 +740,18 @@ async def test_autonomous_burst_budget_yields_before_cycle_cap(monkeypatch):
     # forces a yield after the FIRST continue cycle even though the cycle cap is
     # generous (so a single slow cycle can't monopolise a slot indefinitely).
     from app.services.autonomous_pentest import DECISION_CONTINUE
-    from app.services.orchestration_adapters import autonomous as autonomous_mod
-    from app.services.orchestration_adapters.autonomous import (
-        AutonomousPentestAdapter,
-    )
+    from app.services.orchestration_adapters import \
+        autonomous as autonomous_mod
+    from app.services.orchestration_adapters.autonomous import \
+        AutonomousPentestAdapter
 
-    calls = _patch_cycle_sequence(
-        monkeypatch, autonomous_mod, [_cycle_outcome(DECISION_CONTINUE)]
-    )
+    calls = _patch_cycle_sequence(monkeypatch, autonomous_mod, [_cycle_outcome(DECISION_CONTINUE)])
     _capture_outbox(monkeypatch, autonomous_mod)
     monkeypatch.setattr(autonomous_mod.settings, "autonomous_burst_max_cycles", 10)
     monkeypatch.setattr(autonomous_mod.settings, "autonomous_burst_budget_seconds", 0)
 
     ctx = AdapterContext(db=_FakeDb(), worker_id="w1")
-    execution = SimpleNamespace(
-        id=uuid.uuid4(), payload={"openaev_run_id": "run-1"}, adapter_state=None
-    )
+    execution = SimpleNamespace(id=uuid.uuid4(), payload={"openaev_run_id": "run-1"}, adapter_state=None)
     result = await AutonomousPentestAdapter().execute(ctx, execution)
 
     assert result.kind == "await"
@@ -782,10 +765,10 @@ async def test_autonomous_stall_guard_stops_run_after_no_progress(monkeypatch):
     # hits autonomous_max_no_progress_cycles, instead of looping to MAX_CYCLES. This
     # is the fix for "20+ decisions, 0 attack-path steps, still spinning".
     from app.services.autonomous_pentest import DECISION_CONTINUE
-    from app.services.orchestration_adapters import autonomous as autonomous_mod
-    from app.services.orchestration_adapters.autonomous import (
-        AutonomousPentestAdapter,
-    )
+    from app.services.orchestration_adapters import \
+        autonomous as autonomous_mod
+    from app.services.orchestration_adapters.autonomous import \
+        AutonomousPentestAdapter
 
     calls = _patch_cycle_sequence(
         monkeypatch,
@@ -795,17 +778,11 @@ async def test_autonomous_stall_guard_stops_run_after_no_progress(monkeypatch):
     emitted = _capture_outbox(monkeypatch, autonomous_mod)
     # Cycle cap generous so the STALL guard (not the burst bound) is what fires.
     monkeypatch.setattr(autonomous_mod.settings, "autonomous_burst_max_cycles", 50)
-    monkeypatch.setattr(
-        autonomous_mod.settings, "autonomous_burst_budget_seconds", 3600
-    )
-    monkeypatch.setattr(
-        autonomous_mod.settings, "autonomous_max_no_progress_cycles", 3
-    )
+    monkeypatch.setattr(autonomous_mod.settings, "autonomous_burst_budget_seconds", 3600)
+    monkeypatch.setattr(autonomous_mod.settings, "autonomous_max_no_progress_cycles", 3)
 
     ctx = AdapterContext(db=_FakeDb(), worker_id="w1")
-    execution = SimpleNamespace(
-        id=uuid.uuid4(), payload={"openaev_run_id": "run-1"}, adapter_state=None
-    )
+    execution = SimpleNamespace(id=uuid.uuid4(), payload={"openaev_run_id": "run-1"}, adapter_state=None)
     result = await AutonomousPentestAdapter().execute(ctx, execution)
 
     assert result.kind == "failed"
@@ -820,10 +797,10 @@ async def test_autonomous_stall_guard_resets_on_progress(monkeypatch):
     # A run that keeps AUTHORING (made_progress True) must never trip the guard,
     # however many cycles it runs: progress resets the streak every cycle.
     from app.services.autonomous_pentest import DECISION_CONTINUE
-    from app.services.orchestration_adapters import autonomous as autonomous_mod
-    from app.services.orchestration_adapters.autonomous import (
-        AutonomousPentestAdapter,
-    )
+    from app.services.orchestration_adapters import \
+        autonomous as autonomous_mod
+    from app.services.orchestration_adapters.autonomous import \
+        AutonomousPentestAdapter
 
     _patch_cycle_sequence(
         monkeypatch,
@@ -832,17 +809,11 @@ async def test_autonomous_stall_guard_resets_on_progress(monkeypatch):
     )
     emitted = _capture_outbox(monkeypatch, autonomous_mod)
     monkeypatch.setattr(autonomous_mod.settings, "autonomous_burst_max_cycles", 4)
-    monkeypatch.setattr(
-        autonomous_mod.settings, "autonomous_burst_budget_seconds", 3600
-    )
-    monkeypatch.setattr(
-        autonomous_mod.settings, "autonomous_max_no_progress_cycles", 3
-    )
+    monkeypatch.setattr(autonomous_mod.settings, "autonomous_burst_budget_seconds", 3600)
+    monkeypatch.setattr(autonomous_mod.settings, "autonomous_max_no_progress_cycles", 3)
 
     ctx = AdapterContext(db=_FakeDb(), worker_id="w1")
-    execution = SimpleNamespace(
-        id=uuid.uuid4(), payload={"openaev_run_id": "run-1"}, adapter_state=None
-    )
+    execution = SimpleNamespace(id=uuid.uuid4(), payload={"openaev_run_id": "run-1"}, adapter_state=None)
     result = await AutonomousPentestAdapter().execute(ctx, execution)
 
     # Never fails: it yields at the burst cap (4 cycles) with a reset streak.
@@ -860,10 +831,10 @@ async def test_autonomous_stall_guard_disabled_when_zero(monkeypatch):
     # Setting the cap to 0 disables the guard entirely: an all-no-progress run
     # falls back to the burst bound / MAX_CYCLES behaviour (never fails on stall).
     from app.services.autonomous_pentest import DECISION_CONTINUE
-    from app.services.orchestration_adapters import autonomous as autonomous_mod
-    from app.services.orchestration_adapters.autonomous import (
-        AutonomousPentestAdapter,
-    )
+    from app.services.orchestration_adapters import \
+        autonomous as autonomous_mod
+    from app.services.orchestration_adapters.autonomous import \
+        AutonomousPentestAdapter
 
     _patch_cycle_sequence(
         monkeypatch,
@@ -872,17 +843,11 @@ async def test_autonomous_stall_guard_disabled_when_zero(monkeypatch):
     )
     _capture_outbox(monkeypatch, autonomous_mod)
     monkeypatch.setattr(autonomous_mod.settings, "autonomous_burst_max_cycles", 3)
-    monkeypatch.setattr(
-        autonomous_mod.settings, "autonomous_burst_budget_seconds", 3600
-    )
-    monkeypatch.setattr(
-        autonomous_mod.settings, "autonomous_max_no_progress_cycles", 0
-    )
+    monkeypatch.setattr(autonomous_mod.settings, "autonomous_burst_budget_seconds", 3600)
+    monkeypatch.setattr(autonomous_mod.settings, "autonomous_max_no_progress_cycles", 0)
 
     ctx = AdapterContext(db=_FakeDb(), worker_id="w1")
-    execution = SimpleNamespace(
-        id=uuid.uuid4(), payload={"openaev_run_id": "run-1"}, adapter_state=None
-    )
+    execution = SimpleNamespace(id=uuid.uuid4(), payload={"openaev_run_id": "run-1"}, adapter_state=None)
     result = await AutonomousPentestAdapter().execute(ctx, execution)
 
     # Guard off -> yields at the burst cap instead of failing on the stall.
@@ -896,10 +861,10 @@ async def test_autonomous_stall_streak_carried_across_parks(monkeypatch):
     # cycle still converges to the guard rather than resetting each resume). It is
     # also passed into the cycle payload so the prompt can warn the orchestrator.
     from app.services.autonomous_pentest import DECISION_CONTINUE
-    from app.services.orchestration_adapters import autonomous as autonomous_mod
-    from app.services.orchestration_adapters.autonomous import (
-        AutonomousPentestAdapter,
-    )
+    from app.services.orchestration_adapters import \
+        autonomous as autonomous_mod
+    from app.services.orchestration_adapters.autonomous import \
+        AutonomousPentestAdapter
 
     seen_streaks: list[int] = []
 
@@ -911,20 +876,14 @@ async def test_autonomous_stall_streak_carried_across_parks(monkeypatch):
     _capture_outbox(monkeypatch, autonomous_mod)
     # One cycle per burst so each execute() parks; resume feeds the streak back in.
     monkeypatch.setattr(autonomous_mod.settings, "autonomous_burst_max_cycles", 1)
-    monkeypatch.setattr(
-        autonomous_mod.settings, "autonomous_burst_budget_seconds", 3600
-    )
-    monkeypatch.setattr(
-        autonomous_mod.settings, "autonomous_max_no_progress_cycles", 5
-    )
+    monkeypatch.setattr(autonomous_mod.settings, "autonomous_burst_budget_seconds", 3600)
+    monkeypatch.setattr(autonomous_mod.settings, "autonomous_max_no_progress_cycles", 5)
 
     import json
 
     adapter = AutonomousPentestAdapter()
     ctx = AdapterContext(db=_FakeDb(), worker_id="w1")
-    execution = SimpleNamespace(
-        id=uuid.uuid4(), payload={"openaev_run_id": "run-1"}, adapter_state=None
-    )
+    execution = SimpleNamespace(id=uuid.uuid4(), payload={"openaev_run_id": "run-1"}, adapter_state=None)
     # First park: streak 0 -> 1.
     result = await adapter.execute(ctx, execution)
     assert result.kind == "await"
@@ -944,23 +903,17 @@ async def test_autonomous_waiting_input_schedules_recheck(monkeypatch):
     # so a lost directive resume would strand it forever. The adapter must
     # schedule a periodic self-resume re-check as a belt-and-suspenders.
     from app.services.autonomous_pentest import DECISION_WAITING_INPUT
-    from app.services.orchestration_adapters import autonomous as autonomous_mod
-    from app.services.orchestration_adapters.autonomous import (
-        AutonomousPentestAdapter,
-    )
+    from app.services.orchestration_adapters import \
+        autonomous as autonomous_mod
+    from app.services.orchestration_adapters.autonomous import \
+        AutonomousPentestAdapter
 
-    _patch_cycle_sequence(
-        monkeypatch, autonomous_mod, [_cycle_outcome(DECISION_WAITING_INPUT)]
-    )
+    _patch_cycle_sequence(monkeypatch, autonomous_mod, [_cycle_outcome(DECISION_WAITING_INPUT)])
     emitted = _capture_outbox(monkeypatch, autonomous_mod)
-    monkeypatch.setattr(
-        autonomous_mod.settings, "autonomous_waiting_input_recheck_seconds", 3600
-    )
+    monkeypatch.setattr(autonomous_mod.settings, "autonomous_waiting_input_recheck_seconds", 3600)
 
     ctx = AdapterContext(db=_FakeDb(), worker_id="w1")
-    execution = SimpleNamespace(
-        id=uuid.uuid4(), payload={"openaev_run_id": "run-1"}, adapter_state=None
-    )
+    execution = SimpleNamespace(id=uuid.uuid4(), payload={"openaev_run_id": "run-1"}, adapter_state=None)
     result = await AutonomousPentestAdapter().execute(ctx, execution)
 
     assert result.kind == "await"
@@ -974,23 +927,17 @@ async def test_autonomous_waiting_input_recheck_disabled_when_zero(monkeypatch):
     # Setting the re-check interval to 0 disables the periodic self-resume: the
     # run still parks with no deadline, purely directive-driven.
     from app.services.autonomous_pentest import DECISION_WAITING_INPUT
-    from app.services.orchestration_adapters import autonomous as autonomous_mod
-    from app.services.orchestration_adapters.autonomous import (
-        AutonomousPentestAdapter,
-    )
+    from app.services.orchestration_adapters import \
+        autonomous as autonomous_mod
+    from app.services.orchestration_adapters.autonomous import \
+        AutonomousPentestAdapter
 
-    _patch_cycle_sequence(
-        monkeypatch, autonomous_mod, [_cycle_outcome(DECISION_WAITING_INPUT)]
-    )
+    _patch_cycle_sequence(monkeypatch, autonomous_mod, [_cycle_outcome(DECISION_WAITING_INPUT)])
     emitted = _capture_outbox(monkeypatch, autonomous_mod)
-    monkeypatch.setattr(
-        autonomous_mod.settings, "autonomous_waiting_input_recheck_seconds", 0
-    )
+    monkeypatch.setattr(autonomous_mod.settings, "autonomous_waiting_input_recheck_seconds", 0)
 
     ctx = AdapterContext(db=_FakeDb(), worker_id="w1")
-    execution = SimpleNamespace(
-        id=uuid.uuid4(), payload={"openaev_run_id": "run-1"}, adapter_state=None
-    )
+    execution = SimpleNamespace(id=uuid.uuid4(), payload={"openaev_run_id": "run-1"}, adapter_state=None)
     result = await AutonomousPentestAdapter().execute(ctx, execution)
 
     assert result.kind == "await"
@@ -1005,22 +952,16 @@ async def test_autonomous_waiting_input_plan_mode_is_bounded_by_deadline(monkeyp
     # eventually dead-lettered instead of parking forever. A LIVE run keeps NO
     # deadline (tested above) - only a build is bounded.
     from app.services.autonomous_pentest import DECISION_WAITING_INPUT
-    from app.services.orchestration_adapters import autonomous as autonomous_mod
-    from app.services.orchestration_adapters.autonomous import (
-        AutonomousPentestAdapter,
-    )
+    from app.services.orchestration_adapters import \
+        autonomous as autonomous_mod
+    from app.services.orchestration_adapters.autonomous import \
+        AutonomousPentestAdapter
 
-    _patch_cycle_sequence(
-        monkeypatch, autonomous_mod, [_cycle_outcome(DECISION_WAITING_INPUT)]
-    )
+    _patch_cycle_sequence(monkeypatch, autonomous_mod, [_cycle_outcome(DECISION_WAITING_INPUT)])
     _capture_outbox(monkeypatch, autonomous_mod)
-    monkeypatch.setattr(
-        autonomous_mod.settings, "autonomous_waiting_input_recheck_seconds", 300
-    )
+    monkeypatch.setattr(autonomous_mod.settings, "autonomous_waiting_input_recheck_seconds", 300)
     # Cap high enough that the deadline (not the recheck cap) is the bound here.
-    monkeypatch.setattr(
-        autonomous_mod.settings, "autonomous_max_waiting_input_rechecks", 1000
-    )
+    monkeypatch.setattr(autonomous_mod.settings, "autonomous_max_waiting_input_rechecks", 1000)
 
     ctx = AdapterContext(db=_FakeDb(), worker_id="w1")
     execution = SimpleNamespace(
@@ -1046,21 +987,15 @@ async def test_autonomous_waiting_input_recheck_backs_off_and_caps(monkeypatch):
     import json
 
     from app.services.autonomous_pentest import DECISION_WAITING_INPUT
-    from app.services.orchestration_adapters import autonomous as autonomous_mod
-    from app.services.orchestration_adapters.autonomous import (
-        AutonomousPentestAdapter,
-    )
+    from app.services.orchestration_adapters import \
+        autonomous as autonomous_mod
+    from app.services.orchestration_adapters.autonomous import \
+        AutonomousPentestAdapter
 
-    _patch_cycle_sequence(
-        monkeypatch, autonomous_mod, [_cycle_outcome(DECISION_WAITING_INPUT)]
-    )
+    _patch_cycle_sequence(monkeypatch, autonomous_mod, [_cycle_outcome(DECISION_WAITING_INPUT)])
     _capture_outbox(monkeypatch, autonomous_mod)
-    monkeypatch.setattr(
-        autonomous_mod.settings, "autonomous_waiting_input_recheck_seconds", 300
-    )
-    monkeypatch.setattr(
-        autonomous_mod.settings, "autonomous_waiting_input_recheck_max_seconds", 3600
-    )
+    monkeypatch.setattr(autonomous_mod.settings, "autonomous_waiting_input_recheck_seconds", 300)
+    monkeypatch.setattr(autonomous_mod.settings, "autonomous_waiting_input_recheck_max_seconds", 3600)
 
     delays: list[float] = []
 
@@ -1094,18 +1029,14 @@ async def test_autonomous_plan_build_stops_after_unanswered_recheck_cap(monkeypa
     import json
 
     from app.services.autonomous_pentest import DECISION_WAITING_INPUT
-    from app.services.orchestration_adapters import autonomous as autonomous_mod
-    from app.services.orchestration_adapters.autonomous import (
-        AutonomousPentestAdapter,
-    )
+    from app.services.orchestration_adapters import \
+        autonomous as autonomous_mod
+    from app.services.orchestration_adapters.autonomous import \
+        AutonomousPentestAdapter
 
-    _patch_cycle_sequence(
-        monkeypatch, autonomous_mod, [_cycle_outcome(DECISION_WAITING_INPUT)]
-    )
+    _patch_cycle_sequence(monkeypatch, autonomous_mod, [_cycle_outcome(DECISION_WAITING_INPUT)])
     emitted = _capture_outbox(monkeypatch, autonomous_mod)
-    monkeypatch.setattr(
-        autonomous_mod.settings, "autonomous_max_waiting_input_rechecks", 2
-    )
+    monkeypatch.setattr(autonomous_mod.settings, "autonomous_max_waiting_input_rechecks", 2)
 
     ctx = AdapterContext(db=_FakeDb(), worker_id="w1")
     execution = SimpleNamespace(
@@ -1130,10 +1061,10 @@ async def test_autonomous_waiting_input_rechecks_reset_on_operator_answer(monkey
     import json
 
     from app.services.autonomous_pentest import DECISION_WAITING_INPUT
-    from app.services.orchestration_adapters import autonomous as autonomous_mod
-    from app.services.orchestration_adapters.autonomous import (
-        AutonomousPentestAdapter,
-    )
+    from app.services.orchestration_adapters import \
+        autonomous as autonomous_mod
+    from app.services.orchestration_adapters.autonomous import \
+        AutonomousPentestAdapter
 
     _patch_cycle_sequence(
         monkeypatch,
@@ -1141,9 +1072,7 @@ async def test_autonomous_waiting_input_rechecks_reset_on_operator_answer(monkey
         [_cycle_outcome(DECISION_WAITING_INPUT, consumed_directive=True)],
     )
     _capture_outbox(monkeypatch, autonomous_mod)
-    monkeypatch.setattr(
-        autonomous_mod.settings, "autonomous_waiting_input_recheck_seconds", 300
-    )
+    monkeypatch.setattr(autonomous_mod.settings, "autonomous_waiting_input_recheck_seconds", 300)
 
     ctx = AdapterContext(db=_FakeDb(), worker_id="w1")
     execution = SimpleNamespace(
@@ -1164,11 +1093,12 @@ async def test_autonomous_burst_checkpoints_advancing_cursor(monkeypatch):
     # resumes from the last completed cycle instead of rewinding to the last park.
     import json
 
-    from app.services.autonomous_pentest import DECISION_COMPLETED, DECISION_CONTINUE
-    from app.services.orchestration_adapters import autonomous as autonomous_mod
-    from app.services.orchestration_adapters.autonomous import (
-        AutonomousPentestAdapter,
-    )
+    from app.services.autonomous_pentest import (DECISION_COMPLETED,
+                                                 DECISION_CONTINUE)
+    from app.services.orchestration_adapters import \
+        autonomous as autonomous_mod
+    from app.services.orchestration_adapters.autonomous import \
+        AutonomousPentestAdapter
 
     _patch_cycle_sequence(
         monkeypatch,
@@ -1182,14 +1112,10 @@ async def test_autonomous_burst_checkpoints_advancing_cursor(monkeypatch):
     _capture_outbox(monkeypatch, autonomous_mod)
     saved = _capture_checkpoint(monkeypatch, autonomous_mod)
     monkeypatch.setattr(autonomous_mod.settings, "autonomous_burst_max_cycles", 10)
-    monkeypatch.setattr(
-        autonomous_mod.settings, "autonomous_burst_budget_seconds", 3600
-    )
+    monkeypatch.setattr(autonomous_mod.settings, "autonomous_burst_budget_seconds", 3600)
 
     ctx = AdapterContext(db=_FakeDb(), worker_id="w1")
-    execution = SimpleNamespace(
-        id=uuid.uuid4(), payload={"openaev_run_id": "run-1"}, adapter_state=None
-    )
+    execution = SimpleNamespace(id=uuid.uuid4(), payload={"openaev_run_id": "run-1"}, adapter_state=None)
     result = await AutonomousPentestAdapter().execute(ctx, execution)
 
     assert result.kind == "completed"
@@ -1204,19 +1130,15 @@ async def test_autonomous_burst_stops_when_lease_lost_mid_burst(monkeypatch):
     # the lease out-of-band (operator cancel / steal), the burst must stop NOW
     # rather than author another cycle against a run a second worker now drives.
     from app.services.autonomous_pentest import DECISION_CONTINUE
-    from app.services.orchestration_adapters import autonomous as autonomous_mod
-    from app.services.orchestration_adapters.autonomous import (
-        AutonomousPentestAdapter,
-    )
+    from app.services.orchestration_adapters import \
+        autonomous as autonomous_mod
+    from app.services.orchestration_adapters.autonomous import \
+        AutonomousPentestAdapter
 
-    calls = _patch_cycle_sequence(
-        monkeypatch, autonomous_mod, [_cycle_outcome(DECISION_CONTINUE)]
-    )
+    calls = _patch_cycle_sequence(monkeypatch, autonomous_mod, [_cycle_outcome(DECISION_CONTINUE)])
     _capture_outbox(monkeypatch, autonomous_mod)
     monkeypatch.setattr(autonomous_mod.settings, "autonomous_burst_max_cycles", 10)
-    monkeypatch.setattr(
-        autonomous_mod.settings, "autonomous_burst_budget_seconds", 3600
-    )
+    monkeypatch.setattr(autonomous_mod.settings, "autonomous_burst_budget_seconds", 3600)
 
     async def _lost(_db, *, execution_id, worker_id, adapter_state):
         raise autonomous_mod.engine.LeaseLostError("stolen")
@@ -1224,9 +1146,7 @@ async def test_autonomous_burst_stops_when_lease_lost_mid_burst(monkeypatch):
     monkeypatch.setattr(autonomous_mod.engine, "checkpoint_adapter_state", _lost)
 
     ctx = AdapterContext(db=_FakeDb(), worker_id="w1")
-    execution = SimpleNamespace(
-        id=uuid.uuid4(), payload={"openaev_run_id": "run-1"}, adapter_state=None
-    )
+    execution = SimpleNamespace(id=uuid.uuid4(), payload={"openaev_run_id": "run-1"}, adapter_state=None)
     result = await AutonomousPentestAdapter().execute(ctx, execution)
 
     # One cycle ran, the checkpoint reported lease loss, the burst stopped.
@@ -1239,10 +1159,10 @@ async def test_autonomous_await_finding_parks_with_engagement_deadline(monkeypat
     # await_finding must still PARK (never chain in-process): it emits a
     # finding-window self-resume and re-passes the engagement deadline.
     from app.services.autonomous_pentest import DECISION_AWAIT_FINDING
-    from app.services.orchestration_adapters import autonomous as autonomous_mod
-    from app.services.orchestration_adapters.autonomous import (
-        AutonomousPentestAdapter,
-    )
+    from app.services.orchestration_adapters import \
+        autonomous as autonomous_mod
+    from app.services.orchestration_adapters.autonomous import \
+        AutonomousPentestAdapter
 
     calls = _patch_cycle_sequence(
         monkeypatch,
@@ -1272,29 +1192,25 @@ async def test_autonomous_await_finding_parks_with_engagement_deadline(monkeypat
 def test_autonomous_concurrency_limit_reads_settings(monkeypatch):
     # The autonomous adapter exposes a DEDICATED reconciler concurrency budget
     # from settings; 0 / negative falls back to the shared pool (None).
-    from app.services.orchestration_adapters import autonomous as autonomous_mod
-    from app.services.orchestration_adapters.autonomous import (
-        AutonomousPentestAdapter,
-    )
+    from app.services.orchestration_adapters import \
+        autonomous as autonomous_mod
+    from app.services.orchestration_adapters.autonomous import \
+        AutonomousPentestAdapter
 
     adapter = AutonomousPentestAdapter()
-    monkeypatch.setattr(
-        autonomous_mod.settings, "max_concurrent_autonomous_runs", 7
-    )
+    monkeypatch.setattr(autonomous_mod.settings, "max_concurrent_autonomous_runs", 7)
     assert adapter.concurrency_limit == 7
-    monkeypatch.setattr(
-        autonomous_mod.settings, "max_concurrent_autonomous_runs", 0
-    )
+    monkeypatch.setattr(autonomous_mod.settings, "max_concurrent_autonomous_runs", 0)
     assert adapter.concurrency_limit is None
 
 
 def test_autonomous_cancel_poll_seconds_reads_settings(monkeypatch):
     # The adapter opts into the reconciler's fast cancel watcher via a positive
     # poll cadence from settings; 0 / negative disables it (None -> heartbeat).
-    from app.services.orchestration_adapters import autonomous as autonomous_mod
-    from app.services.orchestration_adapters.autonomous import (
-        AutonomousPentestAdapter,
-    )
+    from app.services.orchestration_adapters import \
+        autonomous as autonomous_mod
+    from app.services.orchestration_adapters.autonomous import \
+        AutonomousPentestAdapter
 
     adapter = AutonomousPentestAdapter()
     monkeypatch.setattr(autonomous_mod.settings, "autonomous_cancel_poll_seconds", 2)
@@ -1309,22 +1225,18 @@ async def test_autonomous_burst_stops_before_cycle_when_already_cancelled(monkey
     # burst before running any cycle - no decision authored, no self-resume
     # parked (which could revive the cancelled run).
     from app.services.autonomous_pentest import DECISION_CONTINUE
-    from app.services.orchestration_adapters import autonomous as autonomous_mod
-    from app.services.orchestration_adapters.autonomous import (
-        AutonomousPentestAdapter,
-    )
+    from app.services.orchestration_adapters import \
+        autonomous as autonomous_mod
+    from app.services.orchestration_adapters.autonomous import \
+        AutonomousPentestAdapter
 
-    calls = _patch_cycle_sequence(
-        monkeypatch, autonomous_mod, [_cycle_outcome(DECISION_CONTINUE)]
-    )
+    calls = _patch_cycle_sequence(monkeypatch, autonomous_mod, [_cycle_outcome(DECISION_CONTINUE)])
     emitted = _capture_outbox(monkeypatch, autonomous_mod)
 
     cancel_event = asyncio.Event()
     cancel_event.set()
     ctx = AdapterContext(db=_FakeDb(), worker_id="w1", cancel_event=cancel_event)
-    execution = SimpleNamespace(
-        id=uuid.uuid4(), payload={"openaev_run_id": "run-1"}, adapter_state=None
-    )
+    execution = SimpleNamespace(id=uuid.uuid4(), payload={"openaev_run_id": "run-1"}, adapter_state=None)
     result = await AutonomousPentestAdapter().execute(ctx, execution)
 
     assert result.kind == "completed"
@@ -1339,10 +1251,10 @@ async def test_autonomous_burst_stops_after_cycle_cancelled_midflight(monkeypatc
     # cycle: the (now meaningless) "continue" decision is NOT acted on, so no
     # second cycle runs and no self-resume is parked.
     from app.services.autonomous_pentest import DECISION_CONTINUE
-    from app.services.orchestration_adapters import autonomous as autonomous_mod
-    from app.services.orchestration_adapters.autonomous import (
-        AutonomousPentestAdapter,
-    )
+    from app.services.orchestration_adapters import \
+        autonomous as autonomous_mod
+    from app.services.orchestration_adapters.autonomous import \
+        AutonomousPentestAdapter
 
     cancel_event = asyncio.Event()
     calls: list[int] = []
@@ -1358,14 +1270,10 @@ async def test_autonomous_burst_stops_after_cycle_cancelled_midflight(monkeypatc
     monkeypatch.setattr(autonomous_mod, "run_autonomous_cycle", _fake_cycle)
     emitted = _capture_outbox(monkeypatch, autonomous_mod)
     monkeypatch.setattr(autonomous_mod.settings, "autonomous_burst_max_cycles", 10)
-    monkeypatch.setattr(
-        autonomous_mod.settings, "autonomous_burst_budget_seconds", 3600
-    )
+    monkeypatch.setattr(autonomous_mod.settings, "autonomous_burst_budget_seconds", 3600)
 
     ctx = AdapterContext(db=_FakeDb(), worker_id="w1", cancel_event=cancel_event)
-    execution = SimpleNamespace(
-        id=uuid.uuid4(), payload={"openaev_run_id": "run-1"}, adapter_state=None
-    )
+    execution = SimpleNamespace(id=uuid.uuid4(), payload={"openaev_run_id": "run-1"}, adapter_state=None)
     result = await AutonomousPentestAdapter().execute(ctx, execution)
 
     assert result.kind == "completed"
@@ -1378,10 +1286,10 @@ async def test_autonomous_cycle_receives_cancel_event(monkeypatch):
     # execute() must thread its ctx.cancel_event into each cycle so the agent
     # loop (run_agent_chat) can abort between iterations on a cancel.
     from app.services.autonomous_pentest import DECISION_COMPLETED
-    from app.services.orchestration_adapters import autonomous as autonomous_mod
-    from app.services.orchestration_adapters.autonomous import (
-        AutonomousPentestAdapter,
-    )
+    from app.services.orchestration_adapters import \
+        autonomous as autonomous_mod
+    from app.services.orchestration_adapters.autonomous import \
+        AutonomousPentestAdapter
 
     seen: dict = {}
 
@@ -1393,9 +1301,7 @@ async def test_autonomous_cycle_receives_cancel_event(monkeypatch):
 
     cancel_event = asyncio.Event()
     ctx = AdapterContext(db=_FakeDb(), worker_id="w1", cancel_event=cancel_event)
-    execution = SimpleNamespace(
-        id=uuid.uuid4(), payload={"openaev_run_id": "run-1"}, adapter_state=None
-    )
+    execution = SimpleNamespace(id=uuid.uuid4(), payload={"openaev_run_id": "run-1"}, adapter_state=None)
     await AutonomousPentestAdapter().execute(ctx, execution)
 
     assert seen["cancel_event"] is cancel_event
@@ -1409,14 +1315,12 @@ async def test_plan_mode_completed_backstops_planned_status(monkeypatch):
     # forever - the reported "stuck, header says Waiting for input" stall. It must post PLANNED
     # (never COMPLETED) for a plan run.
     from app.services.autonomous_pentest import DECISION_COMPLETED
-    from app.services.orchestration_adapters import autonomous as autonomous_mod
-    from app.services.orchestration_adapters.autonomous import (
-        AutonomousPentestAdapter,
-    )
+    from app.services.orchestration_adapters import \
+        autonomous as autonomous_mod
+    from app.services.orchestration_adapters.autonomous import \
+        AutonomousPentestAdapter
 
-    _patch_cycle_sequence(
-        monkeypatch, autonomous_mod, [_cycle_outcome(DECISION_COMPLETED, reason="plan ready")]
-    )
+    _patch_cycle_sequence(monkeypatch, autonomous_mod, [_cycle_outcome(DECISION_COMPLETED, reason="plan ready")])
     _capture_outbox(monkeypatch, autonomous_mod)
 
     planned: list[dict] = []
@@ -1454,10 +1358,10 @@ async def test_plan_mode_completed_skips_backstop_when_already_terminal(monkeypa
     # A "completed" that came from the cross-side stop check (OpenAEV already terminal) must NOT
     # post any status - it would race a real CANCELED/FINISHED.
     from app.services.autonomous_pentest import DECISION_COMPLETED
-    from app.services.orchestration_adapters import autonomous as autonomous_mod
-    from app.services.orchestration_adapters.autonomous import (
-        AutonomousPentestAdapter,
-    )
+    from app.services.orchestration_adapters import \
+        autonomous as autonomous_mod
+    from app.services.orchestration_adapters.autonomous import \
+        AutonomousPentestAdapter
 
     _patch_cycle_sequence(
         monkeypatch,
@@ -1496,7 +1400,8 @@ def test_engagement_deadline_normalizes_naive_to_utc():
     # normalized to UTC to avoid a TypeError in sweep_deadlines / fail.
     from datetime import UTC
 
-    from app.services.orchestration_adapters.autonomous import _engagement_deadline
+    from app.services.orchestration_adapters.autonomous import \
+        _engagement_deadline
 
     naive = _engagement_deadline({"engagement_deadline": "2026-08-05T03:00:00"})
     assert naive is not None
@@ -1505,7 +1410,8 @@ def test_engagement_deadline_normalizes_naive_to_utc():
 
 
 def test_engagement_deadline_preserves_aware_offset():
-    from app.services.orchestration_adapters.autonomous import _engagement_deadline
+    from app.services.orchestration_adapters.autonomous import \
+        _engagement_deadline
 
     aware = _engagement_deadline({"engagement_deadline": "2026-08-05T03:00:00+00:00"})
     assert aware is not None
@@ -1513,7 +1419,8 @@ def test_engagement_deadline_preserves_aware_offset():
 
 
 def test_engagement_deadline_missing_or_unparseable_is_none():
-    from app.services.orchestration_adapters.autonomous import _engagement_deadline
+    from app.services.orchestration_adapters.autonomous import \
+        _engagement_deadline
 
     assert _engagement_deadline({}) is None
     assert _engagement_deadline({"engagement_deadline": ""}) is None

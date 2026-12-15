@@ -36,42 +36,30 @@ from __future__ import annotations
 import contextlib
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import get_current_user, require_admin
 from app.api.v1.helpers import get_user_group_ids, user_visible_query
 from app.core.database import get_db
 from app.models.custom_tool import CustomTool
 from app.models.user import User
 from app.services.audit import log_audit
-from app.services.hitl_whitelist import (
-    ACTION_ADD,
-    ACTION_REMOVE,
-    PlatformReadsUnavailableError,
-    clear_override,
-    default_membership,
-    gate_reach,
-    known_tool_names,
-    load_overrides,
-    platform_read_default,
-    resolve_exempt_sources,
-    resolve_whitelist,
-    set_override,
-    strip_sanitised_aliases,
-    suggest_similar,
-)
-from app.services.hitl_whitelist_default import (
-    SHIPPED_DEFAULT_WHITELIST,
-    SHIPPED_WHITELIST_VERSION,
-)
-from app.services.hitl_whitelist_platform import (
-    HAND_GATED,
-    PLATFORM_PROVIDERS,
-    provider_of,
-)
+from app.services.hitl_whitelist import (ACTION_ADD, ACTION_REMOVE,
+                                         PlatformReadsUnavailableError,
+                                         clear_override, default_membership,
+                                         gate_reach, known_tool_names,
+                                         load_overrides, platform_read_default,
+                                         resolve_exempt_sources,
+                                         resolve_whitelist, set_override,
+                                         strip_sanitised_aliases,
+                                         suggest_similar)
+from app.services.hitl_whitelist_default import (SHIPPED_DEFAULT_WHITELIST,
+                                                 SHIPPED_WHITELIST_VERSION)
+from app.services.hitl_whitelist_platform import (HAND_GATED,
+                                                  PLATFORM_PROVIDERS,
+                                                  provider_of)
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -150,57 +138,54 @@ async def list_whitelist(
     # same classifier as the platform half. Listed rather than merely
     # applied: a tool that stopped asking and appears on no screen is the one
     # state this page exists to make impossible.
-    from app.services.hitl_whitelist_derived import (
-        connected_read_tools,
-        provider_read_tools,
-    )
+    from app.services.hitl_whitelist_derived import (connected_read_tools,
+                                                     provider_read_tools)
 
     connected_reads = await connected_read_tools(db)
     reads_by_provider = provider_read_tools()
-    provider_of_read = {
-        name: provider
-        for provider, names in reads_by_provider.items()
-        for name in names
-    }
+    provider_of_read = {name: provider for provider, names in reads_by_provider.items() for name in names}
 
-    entries = [
-        {"tool_key": key, "source": "shipped_default", "recognised": True}
-        for key in sorted(SHIPPED_DEFAULT_WHITELIST - removals)
-    ] + [
-        # Attributed like the platform half, and for the same reason: nobody
-        # chose this name, a classifier did, and the operator is owed both that
-        # fact and where it came from. ``provider`` is absent for an MCP tool,
-        # whose server is per-deployment rather than a known provider key.
-        {
-            "tool_key": key,
-            "source": "connected_read",
-            "provider": provider_of_read.get(key),
-            "recognised": True,
-        }
-        for key in sorted(
-            connected_reads - removals - SHIPPED_DEFAULT_WHITELIST - platform_reads
-        )
-    ] + [
-        # Attributed to the platform that contributes them, because "why is
-        # this exempt?" has a different answer here than for a curated entry:
-        # nobody chose this name, a classifier did, and the operator is owed
-        # both that fact and the platform it came from.
-        {
-            "tool_key": key,
-            "source": "platform_read",
-            "provider": provider_of(key),
-            "recognised": True,
-        }
-        for key in sorted(platform_reads - removals - SHIPPED_DEFAULT_WHITELIST)
-    ] + [
-        {
-            "tool_key": key,
-            "source": "admin_added",
-            "recognised": key in known,
-            "suggestion": None if key in known else suggest_similar(key, known),
-        }
-        for key in sorted(additions)
-    ]
+    entries = (
+        [
+            {"tool_key": key, "source": "shipped_default", "recognised": True}
+            for key in sorted(SHIPPED_DEFAULT_WHITELIST - removals)
+        ]
+        + [
+            # Attributed like the platform half, and for the same reason: nobody
+            # chose this name, a classifier did, and the operator is owed both that
+            # fact and where it came from. ``provider`` is absent for an MCP tool,
+            # whose server is per-deployment rather than a known provider key.
+            {
+                "tool_key": key,
+                "source": "connected_read",
+                "provider": provider_of_read.get(key),
+                "recognised": True,
+            }
+            for key in sorted(connected_reads - removals - SHIPPED_DEFAULT_WHITELIST - platform_reads)
+        ]
+        + [
+            # Attributed to the platform that contributes them, because "why is
+            # this exempt?" has a different answer here than for a curated entry:
+            # nobody chose this name, a classifier did, and the operator is owed
+            # both that fact and the platform it came from.
+            {
+                "tool_key": key,
+                "source": "platform_read",
+                "provider": provider_of(key),
+                "recognised": True,
+            }
+            for key in sorted(platform_reads - removals - SHIPPED_DEFAULT_WHITELIST)
+        ]
+        + [
+            {
+                "tool_key": key,
+                "source": "admin_added",
+                "recognised": key in known,
+                "suggestion": None if key in known else suggest_similar(key, known),
+            }
+            for key in sorted(additions)
+        ]
+    )
 
     return {
         "shipped_default_version": SHIPPED_WHITELIST_VERSION,
@@ -222,12 +207,8 @@ async def list_whitelist(
         # state in which an operator needs the button that puts them back.
         "platform_reads": {
             provider: {
-                "exempt": sorted(
-                    k for k in platform_reads - removals if provider_of(k) == provider
-                ),
-                "regated": sorted(
-                    k for k in platform_reads & removals if provider_of(k) == provider
-                ),
+                "exempt": sorted(k for k in platform_reads - removals if provider_of(k) == provider),
+                "regated": sorted(k for k in platform_reads & removals if provider_of(k) == provider),
             }
             for provider in sorted(PLATFORM_PROVIDERS)
             if any(provider_of(k) == provider for k in platform_reads)
@@ -246,9 +227,7 @@ async def list_whitelist(
     }
 
 
-async def _attribution(
-    db: AsyncSession, user: User
-) -> tuple[dict, dict, dict, dict, dict]:
+async def _attribution(db: AsyncSession, user: User) -> tuple[dict, dict, dict, dict, dict]:
     """Which MCP server, integration provider, or channel bot each tool came from.
 
     Answered from what this caller can see, like everything else here. Both are
@@ -264,9 +243,7 @@ async def _attribution(
 
     mcp: dict[str, str] = {}
     try:
-        rows = await db.execute(
-            user_visible_query(MCPServer, user.id, group_ids, is_admin=is_admin)
-        )
+        rows = await db.execute(user_visible_query(MCPServer, user.id, group_ids, is_admin=is_admin))
         for server in rows.scalars().all():
             for tool in server.discovered_tools or []:
                 name = tool.get("name") if isinstance(tool, dict) else None
@@ -287,9 +264,7 @@ async def _attribution(
     try:
         from app.api.v1.integration_catalog import build_provider_tools
 
-        rows = await db.execute(
-            user_visible_query(Integration, user.id, group_ids, is_admin=is_admin)
-        )
+        rows = await db.execute(user_visible_query(Integration, user.id, group_ids, is_admin=is_admin))
         connections = [(i.provider, i.id) for i in rows.scalars().all() if i.provider]
         # Definitions are static per provider and need no credentials — the
         # same build the tool-scoping UI reads. Narrowed to providers actually
@@ -300,9 +275,7 @@ async def _attribution(
             for tool in catalogue.get(provider, []):
                 if tool.name:
                     integrations.setdefault(tool.name, provider)
-                    integration_keys.setdefault(tool.name, []).append(
-                        f"integration:{provider}:{integ_id}"
-                    )
+                    integration_keys.setdefault(tool.name, []).append(f"integration:{provider}:{integ_id}")
     except Exception:  # pragma: no cover - advisory
         with contextlib.suppress(Exception):
             await db.rollback()
@@ -326,9 +299,7 @@ async def _attribution(
         # for a non-admin while the deployment had switched it off. A
         # disconnected bot provides nothing, so counting it only made the
         # "every bot must agree" rule fail on a bot that cannot run anything.
-        rows = await db.execute(
-            select(ChannelBot).where(ChannelBot.status == "connected")
-        )
+        rows = await db.execute(select(ChannelBot).where(ChannelBot.status == "connected"))
         bots = [b for b in rows.scalars().all() if b.provider]
         catalogue = _build_catalog_tools()
         for bot in sorted(bots, key=lambda b: b.provider):
@@ -338,9 +309,7 @@ async def _attribution(
                     # The whole source, so this compares against exactly what
                     # ``resolve_exempt_sources`` emits rather than rebuilding
                     # the shape and drifting from it.
-                    channel_bots.setdefault(tool.name, []).append(
-                        f"channel_bot:{bot.provider}:{bot.id}"
-                    )
+                    channel_bots.setdefault(tool.name, []).append(f"channel_bot:{bot.provider}:{bot.id}")
     except Exception:  # pragma: no cover - advisory
         with contextlib.suppress(Exception):
             await db.rollback()
@@ -418,12 +387,10 @@ async def tool_gate_catalog(
     covering three mechanisms would say "gates: false" for a reason the reader
     cannot see.
     """
-    from app.services.builtin_tool_catalog import (
-        build_builtin_tool_catalog,
-        withhold_evaluation_tools,
-        withhold_flow_builder_tools,
-        withhold_health_tools,
-    )
+    from app.services.builtin_tool_catalog import (build_builtin_tool_catalog,
+                                                   withhold_evaluation_tools,
+                                                   withhold_flow_builder_tools,
+                                                   withhold_health_tools)
 
     # Same withholding the settings catalogue applies, for the same reason and
     # with more at stake: this is the list every user sees under Tools →
@@ -441,12 +408,7 @@ async def tool_gate_catalog(
     # Kept as name -> builtin id, not just a set: the tools list shows builtin
     # *groups* ("Work Items"), so a row there covers several names and can only
     # say what it covers by aggregating them.
-    builtin_group = {
-        d["name"]: group
-        for group, defs in _builtin_catalog.items()
-        for d in defs
-        if d.get("name")
-    }
+    builtin_group = {d["name"]: group for group, defs in _builtin_catalog.items() for d in defs if d.get("name")}
     builtin = set(builtin_group)
 
     # Scoped to what this caller may see — own, shared with them, and
@@ -457,11 +419,7 @@ async def tool_gate_catalog(
     custom: set[str] = set()
     try:
         group_ids = await get_user_group_ids(db, user.id)
-        rows = await db.execute(
-            user_visible_query(
-                CustomTool, user.id, group_ids, is_admin=user.role == "admin"
-            )
-        )
+        rows = await db.execute(user_visible_query(CustomTool, user.id, group_ids, is_admin=user.role == "admin"))
         custom = {t.name for t in rows.scalars().all() if t.name}
     except Exception:  # pragma: no cover - advisory, as in known_tool_names
         with contextlib.suppress(Exception):
@@ -530,9 +488,7 @@ async def tool_gate_catalog(
     try:
         from app.models.platform_settings import PlatformSettings
 
-        platform_off = (
-            await db.scalar(select(PlatformSettings.tool_approvals_enabled)) is False
-        )
+        platform_off = await db.scalar(select(PlatformSettings.tool_approvals_enabled)) is False
     except Exception:
         with contextlib.suppress(Exception):
             await db.rollback()
@@ -545,12 +501,7 @@ async def tool_gate_catalog(
     # whitelisting it would do nothing at all.
     known = strip_sanitised_aliases(
         known,
-        builtin
-        | custom
-        | set(platform_reads)
-        | set(mcp_by_name)
-        | set(integration_by_name)
-        | set(channel_by_name),
+        builtin | custom | set(platform_reads) | set(mcp_by_name) | set(integration_by_name) | set(channel_by_name),
     )
 
     def _source(key: str) -> str:
@@ -651,9 +602,7 @@ async def tool_gate_catalog(
         gate_source = gate_source_of_group.get(source)
         if gate_source is None:
             return True
-        return whitelist_reaches(
-            key, tool_source=gate_source, tool_entity_id=None, reach=row_reach
-        )
+        return whitelist_reaches(key, tool_source=gate_source, tool_entity_id=None, reach=row_reach)
 
     def _exempt_source(key: str, source: str) -> str | None:
         """Why a tool is exempt — the layer, not merely the fact.
@@ -705,11 +654,7 @@ async def tool_gate_catalog(
                 "source": source,
                 "group": builtin_group.get(key),
                 "provider": _origin(key, source),
-                "gates": (
-                    not platform_off
-                    and not _whitelisted(key, source)
-                    and not switched_off
-                ),
+                "gates": (not platform_off and not _whitelisted(key, source) and not switched_off),
                 # The switch is named ahead of the whitelist layer when both
                 # apply: it is the one somebody here flipped, and the one they
                 # will flip back.
@@ -727,9 +672,7 @@ async def tool_gate_catalog(
                 # answer "we ship this exempt — why does it prompt?", and the
                 # control on it would offer to whitelist a tool whose default
                 # already does.
-                "regated": (
-                    overrides.get(key) == ACTION_REMOVE and key in default_now
-                ),
+                "regated": (overrides.get(key) == ACTION_REMOVE and key in default_now),
                 # Classified a read, gated anyway by a human decision in the
                 # product. Without this the row cannot answer the question it
                 # provokes — "it says Read, so why does it pause?" — and the
@@ -790,11 +733,7 @@ async def add_to_whitelist(
         # reclassifies the tool as a write, a pinned ``add`` would keep it
         # running unattended.
         await clear_override(db, tool_key)
-        outcome = (
-            "restored_shipped_default"
-            if tool_key in SHIPPED_DEFAULT_WHITELIST
-            else "restored_platform_read"
-        )
+        outcome = "restored_shipped_default" if tool_key in SHIPPED_DEFAULT_WHITELIST else "restored_platform_read"
     else:
         await set_override(
             db,
@@ -847,11 +786,7 @@ def _default_source(tool_key: str, outcome: str) -> str:
     if outcome == "already_exempt":
         # Report the layer it is already exempt under, so the caller is not told
         # an administrator added something nobody added.
-        return (
-            "shipped_default"
-            if tool_key in SHIPPED_DEFAULT_WHITELIST
-            else "platform_read"
-        )
+        return "shipped_default" if tool_key in SHIPPED_DEFAULT_WHITELIST else "platform_read"
     return "admin_added"
 
 
@@ -885,14 +820,10 @@ async def require_approval_for_platform_reads(
 
     overrides = await load_overrides(db)
     targets = sorted(
-        key
-        for key in await _default_or_503(db)
-        if provider_of(key) == provider and overrides.get(key) != ACTION_REMOVE
+        key for key in await _default_or_503(db) if provider_of(key) == provider and overrides.get(key) != ACTION_REMOVE
     )
     for tool_key in targets:
-        await set_override(
-            db, tool_key=tool_key, action=ACTION_REMOVE, user_id=user.id
-        )
+        await set_override(db, tool_key=tool_key, action=ACTION_REMOVE, user_id=user.id)
 
     await log_audit(
         db,
@@ -909,9 +840,7 @@ async def require_approval_for_platform_reads(
         request=request,
     )
     await db.commit()
-    return PlatformReadBulk(
-        provider=provider, changed=len(targets), tool_keys=targets
-    )
+    return PlatformReadBulk(provider=provider, changed=len(targets), tool_keys=targets)
 
 
 @router.post("/platform-reads/{provider}/restore-default")
@@ -933,9 +862,7 @@ async def restore_platform_reads(
 
     overrides = await load_overrides(db)
     targets = sorted(
-        key
-        for key in await _default_or_503(db)
-        if provider_of(key) == provider and overrides.get(key) == ACTION_REMOVE
+        key for key in await _default_or_503(db) if provider_of(key) == provider and overrides.get(key) == ACTION_REMOVE
     )
     for tool_key in targets:
         await clear_override(db, tool_key)
@@ -955,9 +882,7 @@ async def restore_platform_reads(
         request=request,
     )
     await db.commit()
-    return PlatformReadBulk(
-        provider=provider, changed=len(targets), tool_keys=targets
-    )
+    return PlatformReadBulk(provider=provider, changed=len(targets), tool_keys=targets)
 
 
 @router.delete("/{tool_key}", status_code=204)
@@ -981,13 +906,9 @@ async def remove_from_whitelist(
         await clear_override(db, tool_key)
         outcome = "cleared_admin_addition"
     elif tool_key in await _default_or_503(db):
-        await set_override(
-            db, tool_key=tool_key, action=ACTION_REMOVE, user_id=user.id
-        )
+        await set_override(db, tool_key=tool_key, action=ACTION_REMOVE, user_id=user.id)
         outcome = (
-            "removed_from_shipped_default"
-            if tool_key in SHIPPED_DEFAULT_WHITELIST
-            else "removed_from_platform_read"
+            "removed_from_shipped_default" if tool_key in SHIPPED_DEFAULT_WHITELIST else "removed_from_platform_read"
         )
     else:
         # Already gated — nothing to change. Not an error: the caller's intent

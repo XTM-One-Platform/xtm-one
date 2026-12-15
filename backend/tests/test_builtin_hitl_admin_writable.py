@@ -12,11 +12,8 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
-from app.api.v1.agents import (
-    BUILTIN_WRITABLE_AGENT_FIELDS,
-    builtin_agent_edit_allowed,
-)
+from app.api.v1.agents import (BUILTIN_WRITABLE_AGENT_FIELDS,
+                               builtin_agent_edit_allowed)
 from app.api.v1.helpers import writable_assignment_error
 
 

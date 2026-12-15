@@ -15,9 +15,8 @@ from __future__ import annotations
 
 import asyncio
 
-import pytest
-
 import app.tools.agent_loop as al
+import pytest
 from app.api.v1.chat import _is_cancelled_terminal
 from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse
 
@@ -80,9 +79,9 @@ async def test_compaction_event_emitted_before_summarizer_call():
 
     assert compacted is True
     assert "event:context_compaction:summarizing" in log
-    assert log.index("event:context_compaction:summarizing") < log.index(
-        "llm_call"
-    ), "the liveness event must be emitted BEFORE the summarizer call"
+    assert log.index("event:context_compaction:summarizing") < log.index("llm_call"), (
+        "the liveness event must be emitted BEFORE the summarizer call"
+    )
 
 
 @pytest.mark.asyncio

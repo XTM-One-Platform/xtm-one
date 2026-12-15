@@ -14,9 +14,7 @@ import re
 from typing import Any
 
 from app.integrations.providers.openaev._common import (
-    _expand_findings,
-    _normalize_output_parsers,
-)
+    _expand_findings, _normalize_output_parsers)
 
 # The exact output of the Chrome/Edge check on the vulnerable host of the case.
 _VULNERABLE_OUTPUT = (

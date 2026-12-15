@@ -59,12 +59,12 @@ from contextvars import ContextVar
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import String, and_, cast, delete, exists, func, or_, select, update
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.ctem_surface_observation import CtemSurfaceObservation
+from sqlalchemy import (String, and_, cast, delete, exists, func, or_, select,
+                        update)
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -449,10 +449,9 @@ async def purge_cases(
     *removed* receives the deleted case ids by trigger path, once committed (#2880).
     *keep_manual* leaves every case made by hand (#3114).
     """
-    from sqlalchemy.exc import DBAPIError
-
     from app.models.user import User
     from app.services import ctem_case_delete as case_delete
+    from sqlalchemy.exc import DBAPIError
 
     total = 0
     tries = 0
@@ -646,7 +645,9 @@ async def clear_raised_state(db: AsyncSession) -> dict[str, int]:
     A raised port of path 5 or 7 also leaves its ``rearm_mark`` (#2634): when the resync's own
     pass does not complete, ``ctem_attack_surface.reraise_held`` raises it again from the mark.
     """
-    from app.services.ctem_attack_surface import REARM_NEW_HOST, REARMED_PATHS, SOURCE, host_key, rearm_mark
+    from app.services.ctem_attack_surface import (REARM_NEW_HOST,
+                                                  REARMED_PATHS, SOURCE,
+                                                  host_key, rearm_mark)
 
     rows = list(
         (

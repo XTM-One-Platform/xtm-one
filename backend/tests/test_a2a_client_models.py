@@ -11,16 +11,10 @@ from __future__ import annotations
 import uuid
 
 import pytest
-
-from app.models.a2a import (
-    DELEGATION_OUTCOMES,
-    DIRECTION_INBOUND,
-    DIRECTION_OUTBOUND,
-    UNUSABLE_REASONS,
-    A2AClientTarget,
-    A2ADelegation,
-    A2AIntegrationSettings,
-)
+from app.models.a2a import (DELEGATION_OUTCOMES, DIRECTION_INBOUND,
+                            DIRECTION_OUTBOUND, UNUSABLE_REASONS,
+                            A2AClientTarget, A2ADelegation,
+                            A2AIntegrationSettings)
 
 
 class TestSettingsShape:
@@ -71,9 +65,7 @@ class TestTargetShape:
         # Two rows for one card would verify the same agent twice and give a
         # calling model two tools that do one thing.
         constraint = next(
-            c
-            for c in A2AClientTarget.__table__.constraints
-            if getattr(c, "name", None) == "uq_a2a_target_card"
+            c for c in A2AClientTarget.__table__.constraints if getattr(c, "name", None) == "uq_a2a_target_card"
         )
         assert {c.name for c in constraint.columns} == {"integration_id", "card_url"}
 
@@ -97,7 +89,6 @@ class TestTargetShape:
             "declared_name",
         ):
             assert A2AClientTarget.__table__.c[name].nullable is True, name
-
 
     def test_deleting_the_integration_removes_the_row(self):
         # FR-008: deleting an integration removes its credentials AND this
@@ -194,11 +185,10 @@ class TestDelegationShape:
 class TestCascades:
     @pytest.mark.asyncio
     async def test_deleting_an_integration_removes_settings_and_delegations(self):
-        from sqlalchemy import select
-
         from app.a2a.providers import create_settings
         from app.models.integration import Integration
         from app.models.user import User
+        from sqlalchemy import select
         from tests.test_a2a_hooks_postgres import _temp_database
 
         async with _temp_database() as sm, sm() as session:
@@ -225,10 +215,12 @@ class TestCascades:
             await session.flush()
 
             rows = (
-                await session.execute(
-                    select(A2AIntegrationSettings).where(
-                        A2AIntegrationSettings.integration_id == integration.id
+                (
+                    await session.execute(
+                        select(A2AIntegrationSettings).where(A2AIntegrationSettings.integration_id == integration.id)
                     )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             assert rows == []

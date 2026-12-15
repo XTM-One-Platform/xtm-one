@@ -12,7 +12,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import work_item as wi
 
 AGENT = uuid.uuid4()

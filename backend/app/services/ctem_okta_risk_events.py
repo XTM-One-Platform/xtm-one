@@ -38,9 +38,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.services.ctem_code_findings import FindingSpec
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -206,8 +205,10 @@ def event_filter() -> str:
 async def read_risk_events(token: str, *, client: Any = None, now: datetime | None = None) -> RiskRead:
     """The identities at risk in the System Log of the last :data:`LOOKBACK_HOURS` (``org_url||token``); never raises."""
     from app.core.egress import egress_client
-    from app.integrations.http import TRANSIENT_RETRY_STATUSES, parse_compound_token, safe_request
-    from app.integrations.providers.okta import build_okta_headers, next_cursor, okta_org_url
+    from app.integrations.http import (TRANSIENT_RETRY_STATUSES,
+                                       parse_compound_token, safe_request)
+    from app.integrations.providers.okta import (build_okta_headers,
+                                                 next_cursor, okta_org_url)
 
     result = RiskRead()
     base_url, api_token = (p.strip() for p in parse_compound_token(token or "", 2, greedy_last=True))
@@ -273,7 +274,9 @@ async def sync(db: AsyncSession, organization_id: uuid.UUID, *, reader: Reader =
     """Read every connected Okta integration the source keeps and record its identities at risk. Commits."""
     from app.models.integration import Integration
     from app.services import ctem_code_findings
-    from app.services.ctem_signal_sources import excluded_integrations, integration_excluded, platform_connected_ids
+    from app.services.ctem_signal_sources import (excluded_integrations,
+                                                  integration_excluded,
+                                                  platform_connected_ids)
     from app.services.integration_tools import _get_token
 
     counts = {"recorded": 0, "closed": 0, "failed": 0}
@@ -326,7 +329,10 @@ async def _take_slot(seconds: int) -> bool:
 async def source_off() -> bool:
     """Whether ``okta:sync`` is excluded from path 10 (off by default): then no slot is taken and Okta is not read."""
     from app.core.database import async_session
-    from app.services.ctem_signal_sources import cached_exclusions, excluded_sources, is_excluded, remember_exclusions
+    from app.services.ctem_signal_sources import (cached_exclusions,
+                                                  excluded_sources,
+                                                  is_excluded,
+                                                  remember_exclusions)
     from app.services.organizations import get_primary
 
     cached = cached_exclusions()

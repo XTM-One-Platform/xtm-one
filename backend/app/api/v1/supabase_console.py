@@ -31,28 +31,27 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import get_current_user
-from app.api.v1.helpers import can_manage, get_user_group_ids, get_user_integration
+from app.api.v1.helpers import (can_manage, get_user_group_ids,
+                                get_user_integration)
 from app.api.v1.integrations import EXTRA_CONFIG_MASK
-from app.api.v1.schemas.supabase import (
-    SupabaseProbeConnection,
-    SupabaseProbeFunction,
-    SupabaseProbeProject,
-    SupabaseProbeRelation,
-    SupabaseProbeRequest,
-    SupabaseProbeResponse,
-    SupabaseProbeRole,
-)
+from app.api.v1.schemas.supabase import (SupabaseProbeConnection,
+                                         SupabaseProbeFunction,
+                                         SupabaseProbeProject,
+                                         SupabaseProbeRelation,
+                                         SupabaseProbeRequest,
+                                         SupabaseProbeResponse,
+                                         SupabaseProbeRole)
 from app.core.database import get_db
 from app.core.egress import egress_route
 from app.integrations.providers import supabase as client
 from app.integrations.providers import supabase_postgres as pg
 from app.models.integration import Integration
 from app.models.user import User
-from app.services.vault import SecretUnavailableError, reveal_field, reveal_json_field
+from app.services.vault import (SecretUnavailableError, reveal_field,
+                                reveal_json_field)
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 

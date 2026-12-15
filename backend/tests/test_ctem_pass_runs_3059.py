@@ -11,18 +11,14 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.core import database
-from app.services import (
-    ctem_attack_surface,
-    ctem_evidence_health,
-    ctem_inventory_staleness,
-    ctem_pass_runs,
-    ctem_signal_purge,
-    organizations,
-)
+from app.services import (ctem_attack_surface, ctem_evidence_health,
+                          ctem_inventory_staleness, ctem_pass_runs,
+                          ctem_signal_purge, organizations)
 from app.services.builtin_tools import ctem_admin
-from app.services.builtin_tools.ctem_admin import PASS_OUTCOMES_TOOL, RUN_PASS_TOOL, build_ctem_admin_tools
+from app.services.builtin_tools.ctem_admin import (PASS_OUTCOMES_TOOL,
+                                                   RUN_PASS_TOOL,
+                                                   build_ctem_admin_tools)
 from app.services.organization import profile as org_context
 
 ORG = uuid.uuid4()

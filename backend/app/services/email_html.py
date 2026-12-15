@@ -66,10 +66,10 @@ import re
 
 import markdown as _markdown
 import nh3
+from app.services.markdown_guards import (add_missing_table_delimiters,
+                                          escape_glued_hash)
 from bs4 import BeautifulSoup
 from bs4.element import NavigableString, PageElement, Tag
-
-from app.services.markdown_guards import add_missing_table_delimiters, escape_glued_hash
 
 logger = logging.getLogger(__name__)
 

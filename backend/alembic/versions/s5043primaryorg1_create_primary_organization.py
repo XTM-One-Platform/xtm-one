@@ -19,7 +19,6 @@ Revises: s4973inboxlane1
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-
 from alembic import op
 
 revision: str = "s5043primaryorg1"

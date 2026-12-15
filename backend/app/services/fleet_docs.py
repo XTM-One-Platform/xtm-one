@@ -71,30 +71,21 @@ from datetime import UTC, datetime
 from functools import lru_cache
 from typing import Annotated, Any, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.agent import Agent
 from app.models.fleet import Fleet, FleetMember
-from app.services.fleet_doc_findings import (
-    SETUP_FACETS,
-    clean_findings,
-    dismissal_print,
-    dismissal_record,
-    facet_key,
-    holding_dismissals,
-    is_dismissed,
-    lapsed_points,
-    member_key,
-    settled_dismissals,
-    unsettled,
-    visible_findings,
-    with_lapsed,
-    with_restored,
-    without_dismissals,
-)
+from app.services.fleet_doc_findings import (SETUP_FACETS, clean_findings,
+                                             dismissal_print, dismissal_record,
+                                             facet_key, holding_dismissals,
+                                             is_dismissed, lapsed_points,
+                                             member_key, settled_dismissals,
+                                             unsettled, visible_findings,
+                                             with_lapsed, with_restored,
+                                             without_dismissals)
 from app.services.fleets import FleetActionRefusedError, fleet_members
+from pydantic import (AfterValidator, BaseModel, ConfigDict, Field,
+                      ValidationError)
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 #: The documentation's sections, in reading order.
 DOC_SECTIONS: tuple[str, ...] = (
@@ -722,7 +713,8 @@ async def manager_suggestions(
     doc = _stored(fleet)
     if doc is None:
         return [], [], {}
-    from app.services.fleet_practice_suggestions import practice_suggestions, suggestion_editable
+    from app.services.fleet_practice_suggestions import (practice_suggestions,
+                                                         suggestion_editable)
 
     practice = await practice_suggestions(db, fleet)
     prints: dict[str, str] = {}

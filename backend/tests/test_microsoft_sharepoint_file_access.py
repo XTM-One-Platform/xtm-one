@@ -18,9 +18,9 @@ import base64
 from typing import Any
 
 import pytest
-
 from app.integrations.providers.microsoft import build_tools
-from app.integrations.providers.microsoft._drive import _encode_share_id, _split_workbook_path_and_range
+from app.integrations.providers.microsoft._drive import (
+    _encode_share_id, _split_workbook_path_and_range)
 from app.tools.base import CallableToolExecutor, ToolCall
 
 # ── _encode_share_id ──────────────────────────────────────────────────────
@@ -28,9 +28,7 @@ from app.tools.base import CallableToolExecutor, ToolCall
 
 def test_encode_share_id_matches_graph_scheme():
     url = "https://contoso.sharepoint.com/:x:/r/sites/finance/_layouts/15/Doc.aspx?sourcedoc=%7BABC%7D&file=Budget.xlsx"
-    expected = (
-        "u!" + base64.urlsafe_b64encode(url.encode()).rstrip(b"=").decode()
-    )
+    expected = "u!" + base64.urlsafe_b64encode(url.encode()).rstrip(b"=").decode()
     assert _encode_share_id(url) == expected
     # The share id must never carry base64 padding (Graph rejects it).
     assert "=" not in _encode_share_id(url)
@@ -78,9 +76,7 @@ async def _run(monkeypatch, tool_name, routes, **arguments):
     executor = CallableToolExecutor()
     build_tools(token="dummy", executor=executor)
 
-    result = await executor.execute_tool(
-        ToolCall(id="c1", name=tool_name, arguments=arguments)
-    )
+    result = await executor.execute_tool(ToolCall(id="c1", name=tool_name, arguments=arguments))
     return router, result
 
 
@@ -161,12 +157,7 @@ async def test_get_file_by_url_reads_excel(monkeypatch):
         "id": "XL1",
         "name": "Budget FY26.xlsx",
         "size": 9000,
-        "file": {
-            "mimeType": (
-                "application/vnd.openxmlformats-officedocument."
-                "spreadsheetml.sheet"
-            )
-        },
+        "file": {"mimeType": ("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
         "parentReference": {"driveId": "DRV"},
         "webUrl": url,
     }
@@ -457,11 +448,7 @@ async def test_list_sites_aggregates_search_followed_and_group_sites(monkeypatch
         ]
     }
     followed = {"value": [{"id": "SITE_B", "displayName": "Followed", "webUrl": "u/b"}]}
-    memberof = {
-        "value": [
-            {"id": "G1", "displayName": "Finance Team", "groupTypes": ["Unified"]}
-        ]
-    }
+    memberof = {"value": [{"id": "G1", "displayName": "Finance Team", "groupTypes": ["Unified"]}]}
     group_site = {"id": "SITE_A", "displayName": "Finance", "webUrl": "u/a"}
     router, result = await _run(
         monkeypatch,
@@ -501,9 +488,7 @@ async def test_list_sites_keyword_query_uses_search_only(monkeypatch):
 async def test_list_sites_skips_groups_without_a_site(monkeypatch):
     # A plain security group (no Unified/Team) must NOT trigger a /sites/root
     # lookup. If it did, the router would raise (no route registered).
-    memberof = {
-        "value": [{"id": "SG", "displayName": "Security", "groupTypes": []}]
-    }
+    memberof = {"value": [{"id": "SG", "displayName": "Security", "groupTypes": []}]}
     router, result = await _run(
         monkeypatch,
         "list_microsoft_sharepoint_sites",
@@ -534,9 +519,7 @@ async def test_list_sites_empty_points_to_by_url(monkeypatch):
 @pytest.mark.asyncio
 async def test_list_sites_degrades_when_search_index_fails(monkeypatch):
     # Search index errors, but group sites still come through.
-    memberof = {
-        "value": [{"id": "G1", "displayName": "Eng", "resourceProvisioningOptions": ["Team"]}]
-    }
+    memberof = {"value": [{"id": "G1", "displayName": "Eng", "resourceProvisioningOptions": ["Team"]}]}
     group_site = {"id": "SITE_X", "displayName": "Engineering", "webUrl": "u/x"}
     _, result = await _run(
         monkeypatch,
@@ -562,12 +545,7 @@ async def test_workbook_url_encodes_braced_worksheet_id(monkeypatch):
         "id": "ITEM1",
         "name": "Budget.xlsx",
         "size": 5000,
-        "file": {
-            "mimeType": (
-                "application/vnd.openxmlformats-officedocument"
-                ".spreadsheetml.sheet"
-            )
-        },
+        "file": {"mimeType": ("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
         "parentReference": {"driveId": "DRV"},
         "webUrl": url,
     }
@@ -627,10 +605,7 @@ async def test_list_sites_follows_group_membership_pagination(monkeypatch):
     doesn't silently lose group-backed sites beyond the first page."""
     page1 = {
         "value": [{"id": "G1", "displayName": "T1", "groupTypes": ["Unified"]}],
-        "@odata.nextLink": (
-            "https://graph.microsoft.com/v1.0/me/memberOf/"
-            "microsoft.graph.group?$skiptoken=abc"
-        ),
+        "@odata.nextLink": ("https://graph.microsoft.com/v1.0/me/memberOf/microsoft.graph.group?$skiptoken=abc"),
     }
     page2 = {"value": [{"id": "G2", "displayName": "T2", "groupTypes": ["Unified"]}]}
     group_site = {"id": "SITE_G", "displayName": "Group Site", "webUrl": "u/g"}
@@ -659,12 +634,7 @@ async def test_list_sites_resolves_all_groups_beyond_batch(monkeypatch):
     """Every eligible group's site must be resolved — even well past the old
     100-group cap — so a user in many M365 groups/Teams doesn't silently lose
     group-backed sites. Resolution is batched, not truncated."""
-    memberof = {
-        "value": [
-            {"id": f"G{i}", "displayName": f"T{i}", "groupTypes": ["Unified"]}
-            for i in range(120)
-        ]
-    }
+    memberof = {"value": [{"id": f"G{i}", "displayName": f"T{i}", "groupTypes": ["Unified"]} for i in range(120)]}
     group_site = {"id": "SITE_G", "displayName": "Group Site", "webUrl": "u/g"}
     router, result = await _run(
         monkeypatch,
@@ -730,12 +700,7 @@ async def test_workbook_fetches_only_bounded_range_for_large_sheet(monkeypatch):
         "id": "XL2",
         "name": "Huge.xlsx",
         "size": 1000,
-        "file": {
-            "mimeType": (
-                "application/vnd.openxmlformats-officedocument"
-                ".spreadsheetml.sheet"
-            )
-        },
+        "file": {"mimeType": ("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
         "parentReference": {"driveId": "DRV"},
         "webUrl": url,
     }
@@ -825,9 +790,7 @@ def test_split_workbook_path_slash_separator():
 def test_split_workbook_path_embedded_graph_path_recovers_worksheet():
     """An embedded Graph API route yields the
     clean file path AND recovers the worksheet it addressed."""
-    path, ws, rng = _split_workbook_path_and_range(
-        "file.xlsx:/workbook/worksheets/Sheet1/usedRange"
-    )
+    path, ws, rng = _split_workbook_path_and_range("file.xlsx:/workbook/worksheets/Sheet1/usedRange")
     assert path == "file.xlsx"
     assert ws == "Sheet1"
     assert rng is None
@@ -854,9 +817,7 @@ def test_split_workbook_path_xlsm():
 def test_split_workbook_path_anchors_on_last_workbook_extension():
     """A folder whose name contains '.xlsx' must not shadow the real workbook
     later in the path — the split anchors on the LAST workbook extension."""
-    path, ws, rng = _split_workbook_path_and_range(
-        "archive.xlsx_backup/report.xlsm!A1:B2"
-    )
+    path, ws, rng = _split_workbook_path_and_range("archive.xlsx_backup/report.xlsm!A1:B2")
     assert path == "archive.xlsx_backup/report.xlsm"
     assert ws is None
     assert rng == "A1:B2"
@@ -944,11 +905,7 @@ _EXCEL_ITEM = {
     "id": "XLITEM",
     "name": "Alerts List.xlsx",
     "size": 5000,
-    "file": {
-        "mimeType": (
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-        )
-    },
+    "file": {"mimeType": ("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
     "webUrl": "https://contoso.sharepoint.com/sites/eng/Alerts/Alerts%20List.xlsx",
 }
 

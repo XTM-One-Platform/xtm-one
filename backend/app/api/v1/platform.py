@@ -27,103 +27,78 @@ import os
 import re
 import time
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from collections.abc import (AsyncIterator, Awaitable, Callable, Mapping,
+                             Sequence)
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
-from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
-from sqlalchemy import case, select, update
-from sqlalchemy import text as sa_text
-from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.ext.asyncio import AsyncSession
-from starlette.datastructures import Headers
-from starlette.responses import Response as StarletteResponse
-
-from app.api.deps import (
-    get_current_user,
-    get_db,
-    require_admin,
-    require_chat_enabled,
-)
-from app.api.v1.chat import (
-    InterruptedTurnInfo,
-    MessageFeedbackResponse,
-    MessageFeedbackUpsert,
-    last_message_previews,
-)
-from app.api.v1.platform_settings_helpers import (
-    get_platform_settings as _load_ps,
-)
+from app.api.deps import (get_current_user, get_db, require_admin,
+                          require_chat_enabled)
+from app.api.v1.chat import (InterruptedTurnInfo, MessageFeedbackResponse,
+                             MessageFeedbackUpsert, last_message_previews)
+from app.api.v1.platform_settings_helpers import \
+    get_platform_settings as _load_ps
 from app.api.v1.schemas.settings import QuotaPeriodUsage
 from app.core import module_versions
 from app.core.config import settings
 from app.core.http_body import read_bounded_body
 from app.core.rate_limit import enforce_rate_limit, refund_rate_limit
-from app.core.redaction import bind_known_secrets, known_secrets_scoped, redact_known_secrets_for_display
-from app.core.registration_token import (
-    PUBLISHED_DEFAULT_REFUSED_DETAIL,
-    REGISTRATION_DISABLED_DETAIL,
-    REGISTRATION_TOKEN_GENERATE_COMMAND,
-    RegistrationTokenState,
-    configured_registration_token,
-    registration_token_matches,
-    registration_token_state,
-)
+from app.core.redaction import (bind_known_secrets, known_secrets_scoped,
+                                redact_known_secrets_for_display)
+from app.core.registration_token import (PUBLISHED_DEFAULT_REFUSED_DETAIL,
+                                         REGISTRATION_DISABLED_DETAIL,
+                                         REGISTRATION_TOKEN_GENERATE_COMMAND,
+                                         RegistrationTokenState,
+                                         configured_registration_token,
+                                         registration_token_matches,
+                                         registration_token_state)
 from app.core.security import decrypt_json, decrypt_value, encrypt_value
 from app.core.security_options import security_option
 from app.core.url_identity import url_identity
-from app.core.utils import (
-    format_exception_message,
-    if_none_match_hits,
-    is_graceful_shutdown_cancellation,
-)
+from app.core.utils import (format_exception_message, if_none_match_hits,
+                            is_graceful_shutdown_cancellation)
 from app.core.utils import is_statement_timeout as _is_statement_timeout
-from app.enterprise.licensing import (
-    DEFAULT_AGENTIC_DAILY_QUOTA,
-    DEFAULT_AGENTIC_MONTHLY_QUOTA,
-    DEFAULT_AGENTIC_YEARLY_QUOTA,
-    GLOBAL_LICENSE,
-    LicenseInfo,
-    XTMLicenseInfo,
-    license_end,
-)
+from app.enterprise.licensing import (DEFAULT_AGENTIC_DAILY_QUOTA,
+                                      DEFAULT_AGENTIC_MONTHLY_QUOTA,
+                                      DEFAULT_AGENTIC_YEARLY_QUOTA,
+                                      GLOBAL_LICENSE, LicenseInfo,
+                                      XTMLicenseInfo, license_end)
 from app.enterprise.platform_license_validator import validate_platform_license
 from app.integrations.providers.opencrq.procedure_manifest import (
-    MAX_MANIFEST_BYTES,
-    parse_registered_manifest,
-    valid_fingerprint,
-)
+    MAX_MANIFEST_BYTES, parse_registered_manifest, valid_fingerprint)
 from app.models.integration import Integration
 from app.models.platform_procedure_manifest import PlatformProcedureManifest
 from app.models.platform_registration import PlatformRegistration
 from app.models.platform_settings import PlatformSettings
 from app.models.user import User
 from app.services import platform_sign_in_clients
-from app.services.branding import (
-    BrandingAsset,
-    branding_asset_versions,
-    build_web_manifest,
-    get_branding,
-    resolve_branding_asset,
-    resolved_branding_payload,
-)
+from app.services.branding import (BrandingAsset, branding_asset_versions,
+                                   build_web_manifest, get_branding,
+                                   resolve_branding_asset,
+                                   resolved_branding_payload)
 from app.services.chat_turn_stream import AGENTIC_ACTION_STATUS
-from app.services.context_usage import CONTEXT_USAGE_META_KEYS, ContextUsageTracker
-from app.services.platform_chat_extras import (
-    list_platform_chat_prompts,
-    load_user_feedback_by_message,
-    resolve_platform_chat_quota,
-)
-from app.services.xtm_license import (
-    ee_platform_status,
-    resolve_xtm_license,
-    xtm_sublicensed_ids,
-)
+from app.services.context_usage import (CONTEXT_USAGE_META_KEYS,
+                                        ContextUsageTracker)
+from app.services.platform_chat_extras import (list_platform_chat_prompts,
+                                               load_user_feedback_by_message,
+                                               resolve_platform_chat_quota)
+from app.services.xtm_license import (ee_platform_status, resolve_xtm_license,
+                                      xtm_sublicensed_ids)
+from fastapi import (APIRouter, Depends, Header, HTTPException, Query, Request,
+                     status)
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from pydantic import (BaseModel, Field, ValidationError, field_validator,
+                      model_validator)
+from sqlalchemy import case, select
+from sqlalchemy import text as sa_text
+from sqlalchemy import update
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.datastructures import Headers
+from starlette.responses import Response as StarletteResponse
 
 if TYPE_CHECKING:
     from app.models.chat import Message
@@ -168,9 +143,7 @@ class _SSETextCoalescer:
     def _joinable(item: dict) -> bool:
         if not isinstance(item.get("content"), str):
             return False
-        return item.get("type") == "stream" or (
-            item.get("type") == "status" and item.get("status") == "thinking_text"
-        )
+        return item.get("type") == "stream" or (item.get("type") == "status" and item.get("status") == "thinking_text")
 
     def _joins_held(self, item: dict) -> bool:
         held = self._held
@@ -203,6 +176,7 @@ class _SSETextCoalescer:
         self._held = None
         self._parts = []
         return event
+
 
 # Agent that leads ``GET /chat/agents`` — and therefore the first-run default in
 # the embedded chat panel, which selects ``agents[0]`` until the user picks one.
@@ -282,18 +256,15 @@ def _enrich_page_context(
         return context
 
     enriched: dict = dict(context) if context else {}
-    enriched["host_application"] = _HOST_PRODUCT_DISPLAY_NAMES.get(
-        product.lower(), product
-    )
+    enriched["host_application"] = _HOST_PRODUCT_DISPLAY_NAMES.get(product.lower(), product)
     return enriched
+
 
 # EE license types — a platform that self-reports one of these is treated as
 # Enterprise Edition even without a server-validated enterprise license PEM.
 # ``ci`` is included because a CI-licensed OpenCTI/OpenAEV instance is still
 # an EE deployment (EE features are active; the license just expires quickly).
-_EE_LICENSE_TYPES = frozenset(
-    {"nfr", "enterprise", "ee", "standard", "lts", "trial", "ci"}
-)
+_EE_LICENSE_TYPES = frozenset({"nfr", "enterprise", "ee", "standard", "lts", "trial", "ci"})
 
 
 def _resolve_edition(
@@ -672,12 +643,8 @@ def _seed_platform_policy() -> dict[str, str]:
     setting falls back to gating rather than guessing — a typo in a deployment
     variable must not quietly disable an approval control.
     """
-    from app.tools.approval import (
-        POLICY_REQUIRE,
-        POLICY_SKIP,
-        SET_BY_DEFAULT,
-        SET_BY_DEPLOYMENT,
-    )
+    from app.tools.approval import (POLICY_REQUIRE, POLICY_SKIP,
+                                    SET_BY_DEFAULT, SET_BY_DEPLOYMENT)
 
     configured = (settings.tool_approvals_platform_default or "").strip().lower()
     if configured == POLICY_SKIP:
@@ -687,15 +654,12 @@ def _seed_platform_policy() -> dict[str, str]:
         }
     if configured and configured != POLICY_REQUIRE:
         logger.warning(
-            "Unrecognised TOOL_APPROVALS_PLATFORM_DEFAULT %r - gating this "
-            "platform's tools instead",
+            "Unrecognised TOOL_APPROVALS_PLATFORM_DEFAULT %r - gating this platform's tools instead",
             configured,
         )
     return {
         "approval_policy": POLICY_REQUIRE,
-        "approval_policy_set_by": (
-            SET_BY_DEPLOYMENT if configured == POLICY_REQUIRE else SET_BY_DEFAULT
-        ),
+        "approval_policy_set_by": (SET_BY_DEPLOYMENT if configured == POLICY_REQUIRE else SET_BY_DEFAULT),
     }
 
 
@@ -768,7 +732,9 @@ class RegisterRequest(BaseModel):
     def _platform_identifier_is_current(cls, value: str) -> str:
         # A former product identifier is refused, never translated (#5257).
         if value in FORMER_PLATFORM_IDENTIFIERS:
-            raise ValueError(f"platform_identifier '{value}' is no longer accepted, use '{FORMER_PLATFORM_IDENTIFIERS[value]}'")
+            raise ValueError(
+                f"platform_identifier '{value}' is no longer accepted, use '{FORMER_PLATFORM_IDENTIFIERS[value]}'"
+            )
         return value
 
     @field_validator("platform_url")
@@ -789,9 +755,7 @@ EE_SOURCE_XTM_SUBLICENSE: RegistrationEESource = "xtm_sublicense"
 # Why an answer whose ee_sources names the XTM sub-license carries no proof of
 # it. A closed set, declared as a Literal so it reaches the OpenAPI schema.
 LicenseWithheldReason = Literal["registration_token_published_default"]
-LICENSE_WITHHELD_PUBLISHED_DEFAULT: LicenseWithheldReason = (
-    "registration_token_published_default"
-)
+LICENSE_WITHHELD_PUBLISHED_DEFAULT: LicenseWithheldReason = "registration_token_published_default"
 
 
 class RegistrationResponse(BaseModel):
@@ -981,9 +945,7 @@ def _last_verified_at(reg: PlatformRegistration) -> datetime | None:
     return last.replace(tzinfo=UTC) if last.tzinfo is None else last.astimezone(UTC)
 
 
-def _link_status(
-    reg: PlatformRegistration | None, now: datetime
-) -> PlatformLinkStatus:
+def _link_status(reg: PlatformRegistration | None, now: datetime) -> PlatformLinkStatus:
     """Map one registration (or its absence) to a public link status."""
     if reg is None:
         return PlatformLinkStatus()
@@ -1008,15 +970,11 @@ def _build_integration_status(
     """
     now = now or datetime.now(UTC)
     by_identifier = {r.platform_identifier: r for r in regs}
-    entries = {
-        identifier: _link_status(by_identifier.get(identifier), now)
-        for identifier in PLATFORM_LINK_IDENTIFIERS
-    }
+    entries = {identifier: _link_status(by_identifier.get(identifier), now) for identifier in PLATFORM_LINK_IDENTIFIERS}
     verified = [
         v
         for identifier in PLATFORM_LINK_IDENTIFIERS
-        if (reg := by_identifier.get(identifier)) is not None
-        and (v := _last_verified_at(reg)) is not None
+        if (reg := by_identifier.get(identifier)) is not None and (v := _last_verified_at(reg)) is not None
     ]
     return PlatformIntegrationStatus(
         **entries,
@@ -1036,9 +994,7 @@ async def _load_integration_status(db: AsyncSession) -> PlatformIntegrationStatu
     mode to avoid (see ``test_platform_registration_health``).
     """
     result = await db.execute(
-        select(PlatformRegistration).where(
-            PlatformRegistration.platform_identifier.in_(PLATFORM_LINK_IDENTIFIERS)
-        )
+        select(PlatformRegistration).where(PlatformRegistration.platform_identifier.in_(PLATFORM_LINK_IDENTIFIERS))
     )
     return _build_integration_status(result.scalars().all())
 
@@ -1052,9 +1008,7 @@ async def get_deployment_edition(db: AsyncSession) -> str:
     ps = await _load_ps(db)
     xtm_info = resolve_xtm_license(ps)
     has_ee, _ = await ee_platform_status(db, xtm_info)
-    return resolve_deployment_edition(
-        True, xtm_validated=xtm_info.license_validated, has_ee=has_ee
-    )
+    return resolve_deployment_edition(True, xtm_validated=xtm_info.license_validated, has_ee=has_ee)
 
 
 async def enterprise_edition_end(db: AsyncSession) -> datetime | None:
@@ -1084,9 +1038,7 @@ async def ee_features_enabled(db: AsyncSession) -> bool:
     return await is_agentic_ai_licensed(db)
 
 
-async def is_chat_enabled(
-    db: AsyncSession, *, licensed: bool | None = None
-) -> bool:
+async def is_chat_enabled(db: AsyncSession, *, licensed: bool | None = None) -> bool:
     """Return whether chat APIs are available for any user.
 
     ``licensed`` lets a caller that has *already* resolved the licence answer
@@ -1115,9 +1067,7 @@ async def is_chat_enabled(
     return await is_chat_licensed(db, licensed=licensed)
 
 
-async def is_chat_licensed(
-    db: AsyncSession, *, licensed: bool | None = None
-) -> bool:
+async def is_chat_licensed(db: AsyncSession, *, licensed: bool | None = None) -> bool:
     """The licence half of :func:`is_chat_enabled`, ignoring the AI toggle.
 
     For **reads**. FR-008 requires every AI read to answer 200 with AI
@@ -1257,9 +1207,7 @@ async def _refuse_published_default_change(
     )
 
 
-def _registered_platform_title(
-    reg: PlatformRegistration | None, sent_title: str
-) -> str:
+def _registered_platform_title(reg: PlatformRegistration | None, sent_title: str) -> str:
     """The title a register call records for the platform.
 
     The title becomes the name of the platform's company-managed integration,
@@ -1272,9 +1220,7 @@ def _registered_platform_title(
     return sent_title
 
 
-def _registered_business_vertical(
-    reg: PlatformRegistration | None, sent_vertical: str | None
-) -> str | None:
+def _registered_business_vertical(reg: PlatformRegistration | None, sent_vertical: str | None) -> str | None:
     """The business vertical a register call records for the platform.
 
     Part of what the platform declares, with its intents: the published
@@ -1304,9 +1250,7 @@ class _RegistrationLicense:
     pem: str | None
 
 
-def _sent_registration_license(
-    body: RegisterRequest, license_info: LicenseInfo
-) -> _RegistrationLicense:
+def _sent_registration_license(body: RegisterRequest, license_info: LicenseInfo) -> _RegistrationLicense:
     validated = license_info.license_validated
     return _RegistrationLicense(
         platform_id=body.platform_id,
@@ -1411,9 +1355,7 @@ def _registered_license(
             stored_pem = decrypt_value(reg.enterprise_license_pem_enc)
         except Exception:
             stored_pem = None
-        stored_info = (
-            validate_platform_license(reg.platform_identifier, stored_pem) if stored_pem else LicenseInfo()
-        )
+        stored_info = validate_platform_license(reg.platform_identifier, stored_pem) if stored_pem else LicenseInfo()
     if stored_info is not None and stored_info.license_validated:
         stored = _RegistrationLicense(reg.platform_id, True, reg.license_type, stored_pem)
         renewal = (
@@ -1428,9 +1370,7 @@ def _registered_license(
             refusal = None if resent else "stored license kept"
     else:
         # The type a lapsed or unreadable certificate stated goes with it.
-        stored = _RegistrationLicense(
-            reg.platform_id, False, reg.license_type if stored_info is None else None, None
-        )
+        stored = _RegistrationLicense(reg.platform_id, False, reg.license_type if stored_info is None else None, None)
         renewal = sent.license_validated and _license_bound_to(sent_info, reg.platform_id)
         refusal = "not bound to the stored platform_id" if sent.license_validated and not renewal else None
     if refusal:
@@ -1484,16 +1424,12 @@ async def _sync_platform_intents(
 
     # 2. Upsert Intent rows (race-safe ON CONFLICT upsert)
     declared_names = {i.name for i in declared_intents}
-    existing_result = await db.execute(
-        select(Intent).where(Intent.name.in_(declared_names))
-    )
+    existing_result = await db.execute(select(Intent).where(Intent.name.in_(declared_names)))
     existing_intents = {i.name: i for i in existing_result.scalars().all()}
 
     for decl in declared_intents:
         if decl.name not in existing_intents:
-            intent, intent_created = await get_or_create_intent(
-                db, decl.name, decl.description or None
-            )
+            intent, intent_created = await get_or_create_intent(db, decl.name, decl.description or None)
             existing_intents[decl.name] = intent
             if intent_created:
                 logger.info(
@@ -1508,9 +1444,7 @@ async def _sync_platform_intents(
 
     # 3. Sync PlatformIntentDeclaration (add new, remove absent)
     pid_result = await db.execute(
-        select(PlatformIntentDeclaration).where(
-            PlatformIntentDeclaration.platform_identifier == platform_identifier
-        )
+        select(PlatformIntentDeclaration).where(PlatformIntentDeclaration.platform_identifier == platform_identifier)
     )
     existing_decls = {str(d.intent_id): d for d in pid_result.scalars().all()}
 
@@ -1706,9 +1640,7 @@ async def get_platform_config(db: AsyncSession = Depends(get_db)):
     if is_xtm:
         xtm_info = resolve_xtm_license(ps)
         has_ee, active_reg_count = await ee_platform_status(db, xtm_info)
-        edition = resolve_deployment_edition(
-            True, xtm_validated=xtm_info.license_validated, has_ee=has_ee
-        )
+        edition = resolve_deployment_edition(True, xtm_validated=xtm_info.license_validated, has_ee=has_ee)
         licensed = edition == EDITION_ENTERPRISE
         # Always through ``is_chat_enabled`` — never re-derived here. Two copies
         # of the rule is what left the AI short-circuit out of the payload, so
@@ -1719,9 +1651,7 @@ async def get_platform_config(db: AsyncSession = Depends(get_db)):
         chat_enabled = await is_chat_enabled(db, licensed=licensed)
 
         lic_source = (
-            "env_var"
-            if xtm_info.license_by_configuration
-            else "database" if xtm_info.license_validated else "none"
+            "env_var" if xtm_info.license_by_configuration else "database" if xtm_info.license_validated else "none"
         )
 
         if xtm_info.license_validated:
@@ -1823,9 +1753,7 @@ async def get_platform_config(db: AsyncSession = Depends(get_db)):
     chat_enabled = await is_chat_enabled(db, licensed=license_ok)
 
     copilot_lic_source = (
-        "env_var"
-        if xtm_info.license_by_configuration
-        else "database" if xtm_info.license_validated else "none"
+        "env_var" if xtm_info.license_by_configuration else "database" if xtm_info.license_validated else "none"
     )
 
     xtm_license_resp = None
@@ -1857,9 +1785,7 @@ async def get_platform_config(db: AsyncSession = Depends(get_db)):
         license_valid=license_ok,
         license_customer=(xtm_info.license_customer if license_ok else None),
         license_type=xtm_info.license_type if license_ok else None,
-        license_expiration=(
-            xtm_info.license_expiration_date.isoformat() if license_ok else None
-        ),
+        license_expiration=(xtm_info.license_expiration_date.isoformat() if license_ok else None),
         features=PlatformFeatures(
             ai_adoption=license_ok,
             all_integrations=license_ok,
@@ -1873,9 +1799,7 @@ async def get_platform_config(db: AsyncSession = Depends(get_db)):
         integration_status=integration_status,
         xtm_license=xtm_license_resp,
         agentic_enabled=license_ok,
-        agentic_quotas=(
-            AgenticQuotas.from_license(xtm_info) if license_ok else AgenticQuotas()
-        ),
+        agentic_quotas=(AgenticQuotas.from_license(xtm_info) if license_ok else AgenticQuotas()),
         agentic_source="xtm_license" if license_ok else "none",
         # Copilot mode has no XTM One edition — leave it empty. Chat in
         # Copilot mode mirrors the license gate.
@@ -1910,9 +1834,7 @@ def _xtm_sublicense_grants_ee(
     return "global" in ids or (platform_id is not None and platform_id in ids)
 
 
-def _registration_ee_sources(
-    reg: PlatformRegistration, xtm_info: XTMLicenseInfo
-) -> list[RegistrationEESource]:
+def _registration_ee_sources(reg: PlatformRegistration, xtm_info: XTMLicenseInfo) -> list[RegistrationEESource]:
     """Every path that grants a single registration EE, in a fixed order.
 
     Mirrors the per-registration half of :func:`ee_platform_status`:
@@ -1980,9 +1902,7 @@ def _registration_license_pem(
     return xtm_info.license_certificate_pem
 
 
-def _registration_ee_enabled(
-    reg: PlatformRegistration, xtm_info: XTMLicenseInfo
-) -> bool:
+def _registration_ee_enabled(reg: PlatformRegistration, xtm_info: XTMLicenseInfo) -> bool:
     """Effective EE status of a single registration, for the register response.
 
     True when any path of :func:`_registration_ee_sources` applies, so it
@@ -1993,15 +1913,14 @@ def _registration_ee_enabled(
     return bool(_registration_ee_sources(reg, xtm_info))
 
 
-def _keep_admin_extra_fields(
-    provider: str, stored_enc: str | None, registered_json: str
-) -> str:
+def _keep_admin_extra_fields(provider: str, stored_enc: str | None, registered_json: str) -> str:
     """The registration's extra config, plus the admin-set keys of the stored one.
 
     Only the catalog's ``registration_editable_extra_fields`` carry over; an
     unreadable stored config carries nothing (the registration still lands).
     """
-    from app.api.v1.integration_catalog import registration_editable_extra_fields
+    from app.api.v1.integration_catalog import \
+        registration_editable_extra_fields
 
     editable = registration_editable_extra_fields(provider)
     if not editable or not stored_enc:
@@ -2219,9 +2138,7 @@ async def register_platform(
                 )
             raise
 
-    license_info = validate_platform_license(
-        body.platform_identifier, body.enterprise_license_pem
-    )
+    license_info = validate_platform_license(body.platform_identifier, body.enterprise_license_pem)
     await _lock_platform_registration(db, body.platform_identifier)
     # Loaded up-front (not just for the response) because the Filigran license
     # sub-licensing path must feed the displayed contract/tag too, not only
@@ -2232,9 +2149,7 @@ async def register_platform(
 
     # ── Upsert platform registration ────────────────────────────────────
     result = await db.execute(
-        select(PlatformRegistration).where(
-            PlatformRegistration.platform_identifier == body.platform_identifier
-        )
+        select(PlatformRegistration).where(PlatformRegistration.platform_identifier == body.platform_identifier)
     )
     reg = result.scalar_one_or_none()
     previous_platform_url = reg.platform_url if reg else None
@@ -2265,9 +2180,7 @@ async def register_platform(
     contract = _resolve_edition(
         license_validated=recorded.license_validated,
         license_type=recorded.license_type,
-        xtm_sublicensed=_xtm_sublicense_grants_ee(
-            xtm_info, body.platform_identifier, recorded.platform_id
-        ),
+        xtm_sublicensed=_xtm_sublicense_grants_ee(xtm_info, body.platform_identifier, recorded.platform_id),
     )
 
     # Persist the platform's EE license PEM (encrypted) ONLY when it validated
@@ -2388,9 +2301,7 @@ async def register_platform(
         # (``registration_editable_extra_fields``, e.g. the OpenAEV tenant):
         # those survive every re-registration.
         company_integ.extra_config_enc = encrypt_value(
-            _keep_admin_extra_fields(
-                provider_key, company_integ.extra_config_enc, extra_config_json
-            )
+            _keep_admin_extra_fields(provider_key, company_integ.extra_config_enc, extra_config_json)
         )
         company_integ.name = platform_title
         company_integ.auth_type = "platform_managed"
@@ -2432,7 +2343,8 @@ async def register_platform(
     reg.integration_id = company_integ.id
     reg.business_vertical = business_vertical
     manifest_wanted = await _record_procedure_manifest(db, reg, body)
-    from app.services.health.snapshots import record_snapshot, registration_restarted
+    from app.services.health.snapshots import (record_snapshot,
+                                               registration_restarted)
 
     await record_snapshot(
         db,
@@ -2458,7 +2370,8 @@ async def register_platform(
     # drops out, not at the next background refresh. Registration is
     # also the heartbeat, so a known origin - or any origin while registered
     # platforms may not frame - costs no query.
-    from app.services.registered_platform_origins import refresh_for_registration
+    from app.services.registered_platform_origins import \
+        refresh_for_registration
 
     await refresh_for_registration(reg.platform_url, previous_url=previous_platform_url)
     # A known platform reporting another version: an upgrade an assignment can
@@ -2488,9 +2401,7 @@ async def register_platform(
     # this platform's declarations with whatever the call lists.
     if registration_token_state() != "published_default":
         try:
-            await _sync_platform_intents(
-                db, body.platform_identifier, body.intents, body.business_vertical
-            )
+            await _sync_platform_intents(db, body.platform_identifier, body.intents, body.business_vertical)
         except Exception as exc:
             logger.warning("Intent sync failed for '%s': %s", body.platform_identifier, format_exception_message(exc))
 
@@ -2534,9 +2445,7 @@ async def unregister_platform(
     await _lock_platform_registration(db, platform_identifier)
 
     result = await db.execute(
-        select(PlatformRegistration).where(
-            PlatformRegistration.platform_identifier == platform_identifier
-        )
+        select(PlatformRegistration).where(PlatformRegistration.platform_identifier == platform_identifier)
     )
     reg = result.scalar_one_or_none()
     if not reg:
@@ -2548,7 +2457,8 @@ async def unregister_platform(
     from app.services import agentic_gate
 
     agentic_gate.invalidate_cache()
-    from app.services.registered_platform_origins import refresh_registered_platform_origins
+    from app.services.registered_platform_origins import \
+        refresh_registered_platform_origins
 
     await refresh_registered_platform_origins()
     return {"status": "unregistered", "platform_identifier": platform_identifier}
@@ -2578,10 +2488,9 @@ async def _note_client_approval_support(product: str | None) -> None:
     if not identifier:
         return
 
-    from sqlalchemy import func, or_
-
     from app.core.database import async_session
     from app.tools.approval import platform_identifiers
+    from sqlalchemy import func, or_
 
     now = datetime.now(UTC)
     try:
@@ -2594,13 +2503,10 @@ async def _note_client_approval_support(product: str | None) -> None:
                     # from the request body, so a platform that registers as
                     # "OpenCTI" would otherwise never match its own header and
                     # its observed capability would be silently dropped.
-                    func.lower(PlatformRegistration.platform_identifier).in_(
-                        platform_identifiers(identifier)
-                    ),
+                    func.lower(PlatformRegistration.platform_identifier).in_(platform_identifiers(identifier)),
                     or_(
                         PlatformRegistration.approval_support_seen_at.is_(None),
-                        PlatformRegistration.approval_support_seen_at
-                        < now - _APPROVAL_SUPPORT_REFRESH,
+                        PlatformRegistration.approval_support_seen_at < now - _APPROVAL_SUPPORT_REFRESH,
                     ),
                 )
                 .values(approval_support_seen_at=now)
@@ -2621,7 +2527,8 @@ def _registration_out(r: PlatformRegistration) -> PlatformRegistrationOut:
     settings page and the dashboard card can never disagree about whether a
     platform's tools are gated.
     """
-    from app.tools.approval import platform_capability_nudge, platform_gates_tools
+    from app.tools.approval import (platform_capability_nudge,
+                                    platform_gates_tools)
 
     _approval = {
         "supports_approval_prompts": r.supports_approval_prompts,
@@ -2688,9 +2595,7 @@ async def set_platform_approval_policy(
     reg_uuid = parse_path_id(registration_id, not_found_detail="Registration not found")
 
     reg = (
-        await db.execute(
-            select(PlatformRegistration).where(PlatformRegistration.id == reg_uuid)
-        )
+        await db.execute(select(PlatformRegistration).where(PlatformRegistration.id == reg_uuid))
     ).scalar_one_or_none()
     if reg is None:
         raise HTTPException(status_code=404, detail="Registration not found")
@@ -2714,9 +2619,7 @@ async def list_registrations(
     user: User = Depends(get_current_user),
 ):
     """List all registered platforms. Available to all authenticated users in XTM One mode."""
-    result = await db.execute(
-        select(PlatformRegistration).order_by(PlatformRegistration.created_at)
-    )
+    result = await db.execute(select(PlatformRegistration).order_by(PlatformRegistration.created_at))
     return [_registration_out(r) for r in result.scalars().all()]
 
 
@@ -2774,23 +2677,18 @@ async def list_platform_mcp_servers(
     already returns, and the rest (description, endpoint URL, tool count) is
     static catalog data compiled into the backend.
     """
-    from app.api.v1.mcp_platform import (
-        MCP_TOOL_ALLOW_LISTS,
-        PLATFORM_MCP_DESCRIPTIONS,
-        PLATFORM_MCP_PROVIDERS,
-    )
+    from app.api.v1.mcp_platform import (MCP_TOOL_ALLOW_LISTS,
+                                         PLATFORM_MCP_DESCRIPTIONS,
+                                         PLATFORM_MCP_PROVIDERS)
     from app.api.v1.mcp_xtm import XTM_MCP_DESCRIPTION
-    from app.api.v1.platform_settings_helpers import (
-        get_platform_settings as _load_ps,
-    )
+    from app.api.v1.platform_settings_helpers import \
+        get_platform_settings as _load_ps
     from app.services.branding import get_cached_branding
 
     ps = await _load_ps(db)
     enabled = bool(getattr(ps, "platform_mcp_enabled", True))
 
-    result = await db.execute(
-        select(PlatformRegistration).where(PlatformRegistration.status == "active")
-    )
+    result = await db.execute(select(PlatformRegistration).where(PlatformRegistration.status == "active"))
     regs = {r.platform_identifier: r for r in result.scalars().all()}
     base = settings.base_url.rstrip("/")
     servers = []
@@ -2927,23 +2825,19 @@ async def _resolve_package_context(db: AsyncSession, target_key: str):
     artefacts for the same endpoint, and a gate honoured by one but not the
     other would be a way around it.
     """
-    from app.api.v1.mcp_platform import (
-        PLATFORM_MCP_PROVIDERS,
-        _get_active_registration,
-        _platform_mcp_enabled,
-    )
+    from app.api.v1.mcp_platform import (PLATFORM_MCP_PROVIDERS,
+                                         _get_active_registration,
+                                         _platform_mcp_enabled)
     from app.api.v1.mcp_xtm import xtm_mcp_enabled
-    from app.services.mcp_packages import UnknownPackageTargetError, resolve_target
+    from app.services.mcp_packages import (UnknownPackageTargetError,
+                                           resolve_target)
 
     try:
         target = resolve_target(target_key)
     except UnknownPackageTargetError as err:
         raise HTTPException(
             status_code=422,
-            detail=(
-                f"Unknown package target `{target_key}`. Use one of: "
-                "xtm, opencti, openaev, opencrq."
-            ),
+            detail=(f"Unknown package target `{target_key}`. Use one of: xtm, opencti, openaev, opencrq."),
         ) from err
 
     if target.key == "xtm":
@@ -2971,8 +2865,7 @@ async def _resolve_package_context(db: AsyncSession, target_key: str):
         raise HTTPException(
             status_code=404,
             detail=(
-                f"No {display} platform is connected. Register the platform "
-                "with XTM One to package its MCP server."
+                f"No {display} platform is connected. Register the platform with XTM One to package its MCP server."
             ),
         )
     return target, registration
@@ -3013,19 +2906,14 @@ async def build_xtm_mcp_snippet(
     Like the package route it can mint a dedicated key, which is why it is a
     POST and why it refuses while impersonating.
     """
-    from app.services.mcp_packages import (
-        SNIPPET_CLIENTS,
-        UnknownSnippetClientError,
-        build_snippet,
-    )
+    from app.services.mcp_packages import (SNIPPET_CLIENTS,
+                                           UnknownSnippetClientError,
+                                           build_snippet)
 
     if body.client not in SNIPPET_CLIENTS:
         raise HTTPException(
             status_code=422,
-            detail=(
-                f"Unknown client `{body.client}`. Use one of: "
-                f"{', '.join(sorted(SNIPPET_CLIENTS))}."
-            ),
+            detail=(f"Unknown client `{body.client}`. Use one of: {', '.join(sorted(SNIPPET_CLIENTS))}."),
         )
 
     target, _registration = await _resolve_package_context(db, body.target)
@@ -3103,12 +2991,9 @@ async def download_xtm_mcp_package(
     from app.api.v1.mcp_xtm import _build_xtm_tools
     from app.core.utils import build_content_disposition
     from app.services.branding import get_cached_branding
-    from app.services.mcp_packages import (
-        PACKAGE_FORMATS,
-        UnknownPackageFormatError,
-        build_package,
-        embeds_api_key,
-    )
+    from app.services.mcp_packages import (PACKAGE_FORMATS,
+                                           UnknownPackageFormatError,
+                                           build_package, embeds_api_key)
 
     # Validated FIRST, before anything is minted. ``embeds_api_key`` answers
     # False for any unrecognised string, so checking it first made
@@ -3119,10 +3004,7 @@ async def download_xtm_mcp_package(
     if body.package_format not in PACKAGE_FORMATS:
         raise HTTPException(
             status_code=422,
-            detail=(
-                f"Unsupported package format `{body.package_format}`. "
-                f"Use one of: {', '.join(PACKAGE_FORMATS)}."
-            ),
+            detail=(f"Unsupported package format `{body.package_format}`. Use one of: {', '.join(PACKAGE_FORMATS)}."),
         )
 
     target, registration = await _resolve_package_context(db, body.target)
@@ -3167,9 +3049,7 @@ async def download_xtm_mcp_package(
     if registration is None:
         definitions, _executor = await _build_xtm_tools(db, user)
     else:
-        definitions, _executor = await _build_platform_tools(
-            db, target.path, registration, user
-        )
+        definitions, _executor = await _build_platform_tools(db, target.path, registration, user)
 
     try:
         filename, payload = build_package(
@@ -3188,10 +3068,7 @@ async def download_xtm_mcp_package(
         # instead of serving a half-built package.
         raise HTTPException(
             status_code=422,
-            detail=(
-                f"Unsupported package format `{body.package_format}`. "
-                f"Use one of: {', '.join(PACKAGE_FORMATS)}."
-            ),
+            detail=(f"Unsupported package format `{body.package_format}`. Use one of: {', '.join(PACKAGE_FORMATS)}."),
         ) from err
 
     headers = {"Content-Disposition": build_content_disposition(filename)}
@@ -3243,18 +3120,14 @@ async def purge_registration(
     from app.services.audit import log_audit
 
     reg_uuid = parse_path_id(registration_id, not_found_detail="Platform registration not found")
-    reg_result = await db.execute(
-        select(PlatformRegistration).where(PlatformRegistration.id == reg_uuid)
-    )
+    reg_result = await db.execute(select(PlatformRegistration).where(PlatformRegistration.id == reg_uuid))
     reg = reg_result.scalar_one_or_none()
     if not reg:
         raise HTTPException(status_code=404, detail="Platform registration not found")
 
     provider_key = reg.platform_identifier
 
-    integrations_result = await db.execute(
-        select(Integration).where(Integration.provider == provider_key)
-    )
+    integrations_result = await db.execute(select(Integration).where(Integration.provider == provider_key))
     integrations_to_delete = integrations_result.scalars().all()
     integration_ids_to_remove = {str(i.id) for i in integrations_to_delete}
 
@@ -3263,14 +3136,9 @@ async def purge_registration(
         agents_result = await db.execute(select(Agent))
         for agent in agents_result.scalars().all():
             bindings = agent.integration_bindings or {}
-            if any(
-                iid in integration_ids_to_remove
-                for ids in bindings.values()
-                for iid in ids
-            ):
+            if any(iid in integration_ids_to_remove for ids in bindings.values() for iid in ids):
                 cleaned = {
-                    k: [iid for iid in ids if iid not in integration_ids_to_remove]
-                    for k, ids in bindings.items()
+                    k: [iid for iid in ids if iid not in integration_ids_to_remove] for k, ids in bindings.items()
                 }
                 agent.integration_bindings = {k: v for k, v in cleaned.items() if v}
                 agents_cleaned += 1
@@ -3319,7 +3187,8 @@ async def purge_registration(
     agentic_gate.invalidate_cache()
     # A purged platform stops framing the platform's pages now, not at the
     # next background refresh.
-    from app.services.registered_platform_origins import refresh_registered_platform_origins
+    from app.services.registered_platform_origins import \
+        refresh_registered_platform_origins
 
     await refresh_registered_platform_origins()
 
@@ -3354,6 +3223,7 @@ class InlineFile(BaseModel):
     caller still owns the *meaning* of the filename (no MIME inference
     here), but it can no longer be path-shaped, empty, or oversized.
     """
+
     filename: str = Field(min_length=1, max_length=255)
     content_type: str = Field(default="application/octet-stream", max_length=255)
     data: str  # base64-encoded bytes
@@ -3367,9 +3237,7 @@ class InlineFile(BaseModel):
             raise ValueError("filename must not contain NUL bytes")
         base = os.path.basename(value.replace("\\", "/"))
         if not base or base in (".", ".."):
-            raise ValueError(
-                "filename must be a non-empty basename, not a path component"
-            )
+            raise ValueError("filename must be a non-empty basename, not a path component")
         return base
 
 
@@ -3547,7 +3415,9 @@ async def recorded_message_agents(db: AsyncSession, rows: Sequence[Message]) -> 
     stored before authors were recorded.
     """
     from app.core.utils import safe_uuid
-    from app.services.conversation_continuity import AGENT_SWITCH_KEY, agent_labels, message_author
+    from app.services.conversation_continuity import (AGENT_SWITCH_KEY,
+                                                      agent_labels,
+                                                      message_author)
     from app.services.mention_dispatch import ANSWERED_BY_KEY
 
     found: dict[str, uuid.UUID | None] = {}
@@ -3584,9 +3454,7 @@ def _record_transfer_start(event: dict, chain: list[dict[str, str]]) -> None:
     chain.append({"agent_id": event.get("agent_id", ""), "agent_name": event["agent_name"]})
 
 
-def _completed_transfer_chain(
-    chain: list[dict[str, str]], transfer_agent_id: str | None
-) -> list[dict[str, str]]:
+def _completed_transfer_chain(chain: list[dict[str, str]], transfer_agent_id: str | None) -> list[dict[str, str]]:
     """The hops of *chain* that took the conversation, ending at *transfer_agent_id*.
 
     A hop is recorded when its handover STARTS. A target whose run then fails
@@ -3711,11 +3579,9 @@ def classify_platform_turn_failure(exc: BaseException) -> PlatformTurnFailure:
     retryable.
     """
     from app.llm.router import input_rejection, is_provider_unavailable_error
-    from app.services.failure_causes import (
-        FailureCause,
-        classify_run_failure,
-        last_provider_failure,
-    )
+    from app.services.failure_causes import (FailureCause,
+                                             classify_run_failure,
+                                             last_provider_failure)
 
     if is_graceful_shutdown_cancellation(exc):
         from app.core.worker_shutdown import drain_cut_cause
@@ -3917,9 +3783,7 @@ async def settle_platform_checkpoint(
     from app.core.shutdown_finalizers import start_shutdown_finalizer
 
     if cut and not answered:
-        start_shutdown_finalizer(
-            checkpoint.aclose(flush=True), name=f"turn-checkpoint:{conversation_id}"
-        )
+        start_shutdown_finalizer(checkpoint.aclose(flush=True), name=f"turn-checkpoint:{conversation_id}")
         return False
     if cut_queued:
         await forget_cut_platform_turn(conversation_id, user_message_id=user_message_id)
@@ -4121,13 +3985,9 @@ async def _collect_generated_attachments(
     # from a background task, or another conversation's message, is never
     # re-homed onto this reply.
     try:
-        rows = await load_attachment_rows(
-            [str(u) for u in generated_uuids], db=db, conversation_id=conversation_id
-        )
+        rows = await load_attachment_rows([str(u) for u in generated_uuids], db=db, conversation_id=conversation_id)
     except Exception:
-        logger.exception(
-            "Failed to load FileAttachment rows for platform-chat generated files"
-        )
+        logger.exception("Failed to load FileAttachment rows for platform-chat generated files")
         return [], []
 
     meta = [attachment_meta_from_file_attachment(fa) for fa in rows]
@@ -4163,8 +4023,7 @@ async def _link_generated_attachments(
             )
     except Exception:
         logger.exception(
-            "Failed to link platform-chat generated FileAttachment rows to "
-            "message %s",
+            "Failed to link platform-chat generated FileAttachment rows to message %s",
             message_id,
         )
         return []
@@ -4197,7 +4056,8 @@ async def _present_answer_artifacts(
     The stored message keeps its markers either way: the web chat renders them.
     """
     from app.services.channel_notices import notice_language
-    from app.services.platform_chat_artifacts import describe_answers, link_only_markers_as_links, markers_as_links
+    from app.services.platform_chat_artifacts import (
+        describe_answers, link_only_markers_as_links, markers_as_links)
 
     if supported:
         [artifacts] = await describe_answers(db, [text], conversation_id=conversation_id, user_id=user.id)
@@ -4226,7 +4086,8 @@ async def _present_restored_artifacts(
     *keep_dashboards* (a panel that draws dashboards: the web chat's) leaves the dashboard markers in place.
     """
     from app.services.channel_notices import notice_language
-    from app.services.platform_chat_artifacts import describe_answers, link_only_markers_as_links, markers_as_links
+    from app.services.platform_chat_artifacts import (
+        describe_answers, link_only_markers_as_links, markers_as_links)
 
     answers = [entry for entry in messages if entry.get("role") == "assistant" and "[[" in (entry.get("content") or "")]
     if not answers:
@@ -4387,7 +4248,8 @@ async def restored_message_entries(
 
     The agent that wrote each answer is stamped by :func:`attribute_message_agents`.
     """
-    from app.api.v1.chat import _answered_by_payload, _message_is_hidden, _resumed_from_payload
+    from app.api.v1.chat import (_answered_by_payload, _message_is_hidden,
+                                 _resumed_from_payload)
     from app.services.interrupted_turn import INTERRUPTED_META_KEY
     from app.services.mention_dispatch import MENTION_FAILED_KEY
 
@@ -4396,9 +4258,7 @@ async def restored_message_entries(
     _shown = [m for m in rows if m.role in _PLATFORM_CHAT_RESTORED_ROLES and not _message_is_hidden(m)]
     # The caller's own ratings of the window's answers, in one query:
     # the panel shows a thumb it already gave as given.
-    _feedback = await load_user_feedback_by_message(
-        db, [m.id for m in _shown if m.role == "assistant"], user.id
-    )
+    _feedback = await load_user_feedback_by_message(db, [m.id for m in _shown if m.role == "assistant"], user.id)
 
     messages = []
     for m in _shown:
@@ -4422,7 +4282,8 @@ async def restored_message_entries(
         # The conversations a user message referenced with @,
         # shown as chips like the web chat's.
         if m.role == "user" and m.metadata_json:
-            from app.services.conversation_references import read_conversation_refs
+            from app.services.conversation_references import \
+                read_conversation_refs
 
             try:
                 _refs = read_conversation_refs(json.loads(m.metadata_json))
@@ -4462,7 +4323,12 @@ async def restored_message_entries(
 
     await _drop_deleted_attachments(db, messages)
     await _present_restored_artifacts(
-        db, messages, supported=supports_artifacts, conversation_id=conversation_id, user=user, keep_dashboards=keep_dashboards
+        db,
+        messages,
+        supported=supports_artifacts,
+        conversation_id=conversation_id,
+        user=user,
+        keep_dashboards=keep_dashboards,
     )
     return messages
 
@@ -4561,15 +4427,9 @@ async def restore_chat_session_window(
     if _name_ids:
         _agent_names = {
             row[0]: row[1]
-            for row in (
-                await db.execute(
-                    select(Agent.id, Agent.name).where(Agent.id.in_(_name_ids))
-                )
-            ).all()
+            for row in (await db.execute(select(Agent.id, Agent.name).where(Agent.id.in_(_name_ids)))).all()
         }
-    _running_agent: str | None = (
-        _agent_names.get(_original_id) if _original_id else None
-    )
+    _running_agent: str | None = _agent_names.get(_original_id) if _original_id else None
 
     messages = await restored_message_entries(
         db, user, _rows, conversation_id=conv.id, supports_artifacts=supports_artifacts, keep_dashboards=keep_dashboards
@@ -4581,9 +4441,7 @@ async def restore_chat_session_window(
     # NULL`` clears it with its agent; ``agent_name`` is only returned
     # when that row still exists.
     conv_agent_id = str(conv.agent_id) if conv.agent_id else None
-    conv_agent_name: str | None = (
-        _agent_names.get(conv.agent_id) if conv.agent_id else None
-    )
+    conv_agent_name: str | None = _agent_names.get(conv.agent_id) if conv.agent_id else None
 
     restored = PlatformChatSessionResponse(
         conversation_id=str(conv.id),
@@ -4626,7 +4484,8 @@ async def read_message_page(
     """
     from app.api.v1.helpers import parse_conversation_id
     from app.models.chat import Message
-    from app.services.chat_messages import message_cursor_filter, read_visible_message_page
+    from app.services.chat_messages import (message_cursor_filter,
+                                            read_visible_message_page)
 
     criteria = [Message.conversation_id == conv.id, Message.role.in_(("user", "assistant"))]
     if before:
@@ -4691,8 +4550,7 @@ async def create_platform_chat_session(
         from app.models.workspace import Workspace
         from app.services.workspaces import (
             WorkspaceActionRefusedError,
-            ensure_workspace_accepts_conversations,
-        )
+            ensure_workspace_accepts_conversations)
 
         workspace = await get_manageable_entity(
             db, Workspace, user, body.workspace_id, action="use", entity_label="Workspace"
@@ -4740,9 +4598,7 @@ class PlatformConversationReferences(BaseModel):
     conversations: list[PlatformConversationReference]
 
 
-@router.get(
-    "/chat/conversation-references", response_model=PlatformConversationReferences
-)
+@router.get("/chat/conversation-references", response_model=PlatformConversationReferences)
 async def search_platform_conversation_references(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
@@ -4756,17 +4612,15 @@ async def search_platform_conversation_references(
     the caller may open.
     """
     from app.core.utils import safe_uuid as _safe_uuid
-    from app.services.conversation_references import search_reference_candidates
+    from app.services.conversation_references import \
+        search_reference_candidates
 
     rows = await search_reference_candidates(
         db, user, query=q, limit=limit, exclude=_safe_uuid(exclude) if exclude else None
     )
     return PlatformConversationReferences(
         conversations=[
-            PlatformConversationReference(
-                **{k: v for k, v in row.items() if k != "owner_name"}
-            )
-            for row in rows
+            PlatformConversationReference(**{k: v for k, v in row.items() if k != "owner_name"}) for row in rows
         ]
     )
 
@@ -4812,7 +4666,8 @@ async def download_platform_chat_artifact(
     caller's export budget; a video downloads its current render. Reached
     through the product's proxy, which mints the caller's token.
     """
-    from app.services.platform_chat_artifacts import ArtifactDownloadError, download_response
+    from app.services.platform_chat_artifacts import (ArtifactDownloadError,
+                                                      download_response)
 
     try:
         return await download_response(db, kind, artifact_id, body.format, user)
@@ -4860,12 +4715,11 @@ async def list_platform_chat_sessions(
     on a send, and a list read without it took it away again. ``channel`` is
     where the conversation was started.
     """
-    from sqlalchemy import and_, func
-    from sqlalchemy.orm import aliased
-
     from app.models.agent import Agent as AgentModel
     from app.models.chat import Conversation, Message
     from app.services.chat_messages import message_shown_clause
+    from sqlalchemy import and_, func
+    from sqlalchemy.orm import aliased
 
     # The messages the panel restores: user and assistant rows, not
     # a hidden parent wake (the web chat's sidebar reads the same
@@ -4877,9 +4731,7 @@ async def list_platform_chat_sessions(
         Message.role.in_(("user", "assistant")),
         message_shown_clause(),
     )
-    visible_count = (
-        select(func.count()).select_from(Message).where(visible).scalar_subquery()
-    )
+    visible_count = select(func.count()).select_from(Message).where(visible).scalar_subquery()
     # Outer join: an agent deleted since the conversation ran must not make
     # the conversation itself vanish from the history menu.
     conv_agent = aliased(AgentModel)
@@ -5084,7 +4936,8 @@ async def stream_platform_chat_events(
     What ``client_id`` (or ``X-Chat-Client-Id``) sent itself is never sent
     back to it. Another user's conversation answers 404.
     """
-    from app.api.v1.chat_web_stream import CLIENT_ID_HEADER, client_id_or_new, conversation_events_response
+    from app.api.v1.chat_web_stream import (CLIENT_ID_HEADER, client_id_or_new,
+                                            conversation_events_response)
     from app.api.v1.helpers import owned_conversation
 
     conv = await owned_conversation(db, user, conversation_id)
@@ -5124,7 +4977,8 @@ async def get_platform_chat_pending_approvals(
     """
     from app.api.v1.helpers import parse_path_id
     from app.models.chat import Conversation
-    from app.services.chat_turn_guard import get_pending_approvals, mark_client_seen
+    from app.services.chat_turn_guard import (get_pending_approvals,
+                                              mark_client_seen)
 
     conv_uuid = parse_path_id(conversation_id, not_found_detail="Conversation not found")
 
@@ -5289,9 +5143,7 @@ async def approve_platform_chat_tools(
     another payload on a familiar path rather than a new mechanism.
     """
     if bool(body.decisions) == (body.page_action is not None):
-        raise HTTPException(
-            status_code=400, detail="Send either decisions or a page action"
-        )
+        raise HTTPException(status_code=400, detail="Send either decisions or a page action")
 
     if body.decisions:
         decided = await apply_approval_decisions(
@@ -5308,18 +5160,12 @@ async def approve_platform_chat_tools(
 
     # A page action is not an approval decision, so it leaves no approval
     # refusal in the trail.
-    conv_uuid = await approval_conversation(
-        db, user, body.conversation_id, channel=PLATFORM_CHAT_CHANNEL, surface=None
-    )
+    conv_uuid = await approval_conversation(db, user, body.conversation_id, channel=PLATFORM_CHAT_CHANNEL, surface=None)
     await chat_turn_guard.mark_client_seen(body.conversation_id)
     # The parsed id, as the tool keys its wait: an uppercase or braced
     # spelling passes the ownership check and would miss the key.
-    if not await chat_turn_guard.push_page_action_result(
-        str(conv_uuid), body.page_action.model_dump()
-    ):
-        raise HTTPException(
-            status_code=409, detail="No page action is waiting for this answer"
-        )
+    if not await chat_turn_guard.push_page_action_result(str(conv_uuid), body.page_action.model_dump()):
+        raise HTTPException(status_code=409, detail="No page action is waiting for this answer")
     return {"status": "accepted"}
 
 
@@ -5403,9 +5249,7 @@ async def steer_platform_chat_message(
     except Exception as exc:
         await db.rollback()
         logger.warning("Steering enqueue failed for conv %s: %s", conv_uuid, format_exception_message(exc))
-        raise HTTPException(
-            status_code=503, detail="Steering is temporarily unavailable"
-        ) from exc
+        raise HTTPException(status_code=503, detail="Steering is temporarily unavailable") from exc
     if not queued:
         await db.rollback()
         raise HTTPException(
@@ -5498,9 +5342,7 @@ async def _start_detached_platform_turn(
         await chat_detached_turns.finish(turn_id, status_code=status_code, content=content, headers=headers)
 
     try:
-        await chat_detached_turns.start(
-            turn_id, user_id=user_id, conversation_id=str(conversation_id), run=_run()
-        )
+        await chat_detached_turns.start(turn_id, user_id=user_id, conversation_id=str(conversation_id), run=_run())
     except Exception as exc:
         logger.warning(
             "Platform chat turn of conversation %s answered on the request: its detached record failed: %s",
@@ -5590,7 +5432,8 @@ async def send_platform_chat_message(
         raise HTTPException(status_code=400, detail="Message cannot be empty")
 
     from app.api.v1.helpers import parse_conversation_id
-    from app.channels.router import get_conversation_history, store_message, without_current_turn
+    from app.channels.router import (get_conversation_history, store_message,
+                                     without_current_turn)
     from app.models.chat import Conversation
     from app.services.chat_turn_stream import slim_frame
 
@@ -5650,7 +5493,8 @@ async def send_platform_chat_message(
         # selected by the client).
         if conv.agent_id:
             from app.models.agent import Agent as _AgentModel
-            from app.services.autonomous_pentest import DEFAULT_ORCHESTRATOR_SLUG
+            from app.services.autonomous_pentest import \
+                DEFAULT_ORCHESTRATOR_SLUG
 
             _conv_agent_result = await db.execute(
                 select(_AgentModel).where(
@@ -5687,10 +5531,8 @@ async def send_platform_chat_message(
 
     # Conversations referenced with @ - the web chat's rule.
     from app.services.conversation_references import (
-        build_reference_brief,
-        resolve_referenced_conversations,
-        with_conversation_refs,
-    )
+        build_reference_brief, resolve_referenced_conversations,
+        with_conversation_refs)
 
     _reference_resolution = await resolve_referenced_conversations(
         db, user, body.referenced_conversation_ids, current_conversation_id=conv.id
@@ -5768,12 +5610,8 @@ async def send_platform_chat_message(
     # ── Pre-flight quota check ──────────────────────────────────────────
     # Must happen before the stream starts (HTTP 200 is sent), so the
     # client receives a proper 429 status instead of a 200 with error text.
-    from app.services.quota import (
-        QuotaExceededError,
-        check_agentic_quota,
-        quota_payer,
-        seconds_until_period_reset,
-    )
+    from app.services.quota import (QuotaExceededError, check_agentic_quota,
+                                    quota_payer, seconds_until_period_reset)
 
     try:
         # The payer of the turn: a shared agent's owner (#4093).
@@ -5820,10 +5658,7 @@ async def send_platform_chat_message(
         if len(body.files) > _MAX_INLINE_FILES_PER_REQUEST:
             raise HTTPException(
                 status_code=400,
-                detail=(
-                    f"Too many inline files: {len(body.files)} "
-                    f"(max {_MAX_INLINE_FILES_PER_REQUEST} per request)."
-                ),
+                detail=(f"Too many inline files: {len(body.files)} (max {_MAX_INLINE_FILES_PER_REQUEST} per request)."),
             )
 
         _file_refs = []
@@ -5859,10 +5694,7 @@ async def send_platform_chat_message(
             except (binascii.Error, ValueError) as exc:
                 raise HTTPException(
                     status_code=400,
-                    detail=(
-                        f"Invalid base64 payload for file #{idx} "
-                        f"({inline.filename!r}): {exc}"
-                    ),
+                    detail=(f"Invalid base64 payload for file #{idx} ({inline.filename!r}): {exc}"),
                 ) from exc
             # Defence in depth: re-check the decoded length.  The
             # pre-decode guard above is the primary protection
@@ -5916,9 +5748,7 @@ async def send_platform_chat_message(
 
     _pf_file_context = await load_conversation_files(db, str(conv_id), _file_refs)
     _pf_initial_file_ids: set[str] = {
-        ref.file_id
-        for ref in _pf_file_context.list_files()
-        if getattr(ref, "file_id", None)
+        ref.file_id for ref in _pf_file_context.list_files() if getattr(ref, "file_id", None)
     }
 
     # ── Non-streaming mode: just run the agent and return plain JSON ─────
@@ -6057,13 +5887,9 @@ async def send_platform_chat_message(
             await db.commit()
         except SQLAlchemyError as e:
             # The failure ended the transaction: nothing it held can land.
-            logger.error(
-                "Failed to persist assistant message for conv %s: %s", conv_id, format_exception_message(e)
-            )
+            logger.error("Failed to persist assistant message for conv %s: %s", conv_id, format_exception_message(e))
         except Exception as e:
-            logger.error(
-                "Failed to persist assistant message for conv %s: %s", conv_id, format_exception_message(e)
-            )
+            logger.error("Failed to persist assistant message for conv %s: %s", conv_id, format_exception_message(e))
             # The transaction outlived the failure: land what it holds before
             # answering, not in the get_db teardown after the response.
             await db.commit()
@@ -6102,11 +5928,11 @@ async def send_platform_chat_message(
     # ── Streaming mode (default): SSE with tool events + content chunks ──
     # Head+tail bounded accumulation mirrors the web chat (single source
     # of truth in chat.py — see ReasoningAccumulator, #2399).
-    from app.api.v1.chat import (
-        ReasoningAccumulator,
-        strip_reasoning_echoed_in_reply,
-    )
-    from app.services.platform_chat_fanout import CLIENT_ID_HEADER, PlatformTurnFanout, request_client_id
+    from app.api.v1.chat import (ReasoningAccumulator,
+                                 strip_reasoning_echoed_in_reply)
+    from app.services.platform_chat_fanout import (CLIENT_ID_HEADER,
+                                                   PlatformTurnFanout,
+                                                   request_client_id)
 
     # A client that follows the conversation's events stream names itself: its
     # turn is fanned out to the conversation's other clients, never back to it.
@@ -6147,9 +5973,7 @@ async def send_platform_chat_message(
             try:
                 redis = await redis_client()
             except Exception as exc:
-                logger.warning(
-                    "Steering bridge unavailable for conv %s: %s", conv_id, format_exception_message(exc)
-                )
+                logger.warning("Steering bridge unavailable for conv %s: %s", conv_id, format_exception_message(exc))
                 return
             active_key = _steer_active_key(conv_id)
             list_key = _steer_list_key(conv_id)
@@ -6169,14 +5993,10 @@ async def send_platform_chat_message(
                                 break
                             _queue_steers([item])
                     with contextlib.suppress(TimeoutError):
-                        await asyncio.wait_for(
-                            stop.wait(), timeout=_STEER_POLL_INTERVAL_S
-                        )
+                        await asyncio.wait_for(stop.wait(), timeout=_STEER_POLL_INTERVAL_S)
             finally:
                 with contextlib.suppress(Exception):
-                    _queue_steers(
-                        await redis.eval(_STEER_CLOSE_LUA, 2, active_key, list_key)
-                    )
+                    _queue_steers(await redis.eval(_STEER_CLOSE_LUA, 2, active_key, list_key))
 
         def _open_bridge() -> tuple[asyncio.Task, asyncio.Event]:
             stop = asyncio.Event()
@@ -6209,7 +6029,8 @@ async def send_platform_chat_message(
         # A client that cannot render the deck, report and video markers
         # never sees one streamed: its ``done`` carries them as links.
         # No client renders a dashboard marker: it is always left out.
-        from app.services.platform_chat_artifacts import ArtifactMarkerStreamFilter
+        from app.services.platform_chat_artifacts import \
+            ArtifactMarkerStreamFilter
 
         _marker_filter = ArtifactMarkerStreamFilter(link_only=bool(body.supports_artifacts))
 
@@ -6229,11 +6050,9 @@ async def send_platform_chat_message(
             replica), so it comes back through the conversation's Redis inbox
             rather than anything held in this process.
             """
-            from app.services.chat_turn_guard import (
-                await_approval_decision,
-                clear_pending_approvals,
-                set_pending_approvals,
-            )
+            from app.services.chat_turn_guard import (await_approval_decision,
+                                                      clear_pending_approvals,
+                                                      set_pending_approvals)
 
             # Record the pause before announcing it. This path holds no turn
             # marker, so the record is what tells the decision endpoint a turn
@@ -6256,9 +6075,7 @@ async def send_platform_chat_message(
                 # answer at all, and the turn would wait for them forever, so
                 # that case alone is bounded. Reconnecting resets it; a reviewer
                 # who is simply thinking is never on a clock.
-                return await await_approval_decision(
-                    str(conv_id), client_present=lambda: not _client_gone
-                )
+                return await await_approval_decision(str(conv_id), client_present=lambda: not _client_gone)
             finally:
                 await clear_pending_approvals(str(conv_id))
 
@@ -6296,9 +6113,7 @@ async def send_platform_chat_message(
             if event.get("status") in ("wind_down", "composing"):
                 from app.tools.agent_loop import CONTINUATION_COMPOSING_REASONS
 
-                if event.get("status") == "wind_down" or (
-                    event.get("reason") not in CONTINUATION_COMPOSING_REASONS
-                ):
+                if event.get("status") == "wind_down" or (event.get("reason") not in CONTINUATION_COMPOSING_REASONS):
                     is_truncated_seen = True
             # Accumulate reasoning prose so the embedded chatbot can surface
             # it in its reasoning-details panel ("i" button), mirroring the
@@ -6349,9 +6164,7 @@ async def send_platform_chat_message(
                     # hang with no error to explain it. Absence therefore
                     # means "end the turn instead", which any client version
                     # can render as ordinary assistant text.
-                    request_approval=(
-                        _request_approval if body.supports_tool_approval else None
-                    ),
+                    request_approval=(_request_approval if body.supports_tool_approval else None),
                     # The widget acts on its host page and answers.
                     page_actions=body.supports_page_actions,
                     # So a standing approval granted from an embedded assistant
@@ -6435,11 +6248,7 @@ async def send_platform_chat_message(
                     try:
                         item = await asyncio.wait_for(
                             stream_q.get(),
-                            timeout=(
-                                _text.deadline - _clock()
-                                if _text.holding
-                                else _SSE_KEEPALIVE_INTERVAL_SECONDS
-                            ),
+                            timeout=(_text.deadline - _clock() if _text.holding else _SSE_KEEPALIVE_INTERVAL_SECONDS),
                         )
                     except TimeoutError:
                         if _text.holding:
@@ -6466,9 +6275,7 @@ async def send_platform_chat_message(
                     for _event in _text.offer(item, _clock()):
                         yield f"data: {json.dumps(redact_known_secrets_for_display(_pf_fanout.named(_event)))}\n\n"
             except (asyncio.CancelledError, GeneratorExit) as _cut_exc:
-                logger.warning(
-                    "Platform chat stream interrupted for conv %s", conv_id
-                )
+                logger.warning("Platform chat stream interrupted for conv %s", conv_id)
                 _client_gone = True
                 # A platform stop (not the client leaving): queued for the
                 # next process, which answers the same message.
@@ -6496,9 +6303,7 @@ async def send_platform_chat_message(
                     )
                 assistant_text = None
             except Exception as e:
-                logger.error(
-                    "Platform chat task failed for conv %s: %s", conv_id, format_exception_message(e)
-                )
+                logger.error("Platform chat task failed for conv %s: %s", conv_id, format_exception_message(e))
                 assistant_text = None
             # A cut turn still unanswered keeps its work for the resume; one
             # that answered (the drain included) drops it with the answer.
@@ -6530,11 +6335,7 @@ async def send_platform_chat_message(
             # transfer happened (the follow-up would target the wrong
             # agent), or the segment budget is exhausted.
             _leftover = drain_steering_queue(steering_queue)
-            _is_final = (
-                _client_gone
-                or _platform_transfer_id is not None
-                or _seg_index >= _MAX_STEER_SEGMENTS
-            )
+            _is_final = _client_gone or _platform_transfer_id is not None or _seg_index >= _MAX_STEER_SEGMENTS
             if _is_final or not _leftover:
                 # Close the bridge before the turn ends: a steer queued
                 # since its last poll comes back with the close and is
@@ -6566,9 +6367,7 @@ async def send_platform_chat_message(
             #: held-back pre-tool text merged into the reply by
             # the deliverable rescue must not also sit in the reasoning
             # panel.
-            _reasoning_text = strip_reasoning_echoed_in_reply(
-                reasoning_acc.render(), assistant_text
-            ).strip()
+            _reasoning_text = strip_reasoning_echoed_in_reply(reasoning_acc.render(), assistant_text).strip()
             if tool_names_seen:
                 _meta_dict["tool_names"] = list(dict.fromkeys(tool_names_seen))
                 _meta_dict["tool_call_count"] = len(tool_names_seen)
@@ -6580,9 +6379,7 @@ async def send_platform_chat_message(
             if _reasoning_text:
                 _meta_dict["reasoning"] = _reasoning_text
             _final_transfer_chain = (
-                _completed_transfer_chain(_platform_transfer_chain, _platform_transfer_id)
-                if _is_final
-                else []
+                _completed_transfer_chain(_platform_transfer_chain, _platform_transfer_id) if _is_final else []
             )
             if _final_transfer_chain:
                 _meta_dict["transfer_chain"] = _final_transfer_chain
@@ -6711,9 +6508,7 @@ async def send_platform_chat_message(
             try:
                 _seg_history = await get_conversation_history(db, conv_id)
             except Exception as e:
-                logger.warning(
-                    "Fold-in history refresh failed for conv %s: %s", conv_id, format_exception_message(e)
-                )
+                logger.warning("Fold-in history refresh failed for conv %s: %s", conv_id, format_exception_message(e))
                 _seg_history = [
                     *_seg_history,
                     _LLMChatMessage(role="assistant", content=assistant_text),
@@ -6778,9 +6573,7 @@ async def _resolve_orchestrator_agent(db: AsyncSession, slug: str):
     """
     from app.models.agent import Agent
 
-    result = await db.execute(
-        select(Agent).where(Agent.slug == slug, Agent.enabled.is_(True))
-    )
+    result = await db.execute(select(Agent).where(Agent.slug == slug, Agent.enabled.is_(True)))
     agent = result.scalar_one_or_none()
     if agent is None:
         raise HTTPException(
@@ -6827,9 +6620,7 @@ async def _resolve_platform_agent(db: AsyncSession, slug: str | None):
     from app.services.autonomous_pentest import DEFAULT_ORCHESTRATOR_SLUG
 
     if slug:
-        result = await db.execute(
-            select(Agent).where(Agent.slug == slug, Agent.enabled.is_(True))
-        )
+        result = await db.execute(select(Agent).where(Agent.slug == slug, Agent.enabled.is_(True)))
         agent = result.scalar_one_or_none()
         # A precise request: return that agent (generation agents are
         # ``disable_chat`` by design) or fail loudly. The run-only orchestrator
@@ -6996,8 +6787,7 @@ async def _require_autonomous_licensing(db: AsyncSession) -> None:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=(
-                "The autonomous attack path requires a connected Enterprise "
-                "Edition platform (or a Filigran license)"
+                "The autonomous attack path requires a connected Enterprise Edition platform (or a Filigran license)"
             ),
         )
 
@@ -7095,14 +6885,10 @@ async def start_autonomous_run(
 
     from app.services import orchestration_engine as engine
     from app.services.autonomous_pentest import (
-        DEFAULT_ORCHESTRATOR_SLUG,
-        caller_may_manage_autonomous_run,
-        engagement_deadline_seconds,
-    )
+        DEFAULT_ORCHESTRATOR_SLUG, caller_may_manage_autonomous_run,
+        engagement_deadline_seconds)
     from app.services.orchestration_adapters.autonomous import (
-        ADAPTER_NAME,
-        execution_dedup_key,
-    )
+        ADAPTER_NAME, execution_dedup_key)
 
     await _require_autonomous_licensing(db)
 
@@ -7140,9 +6926,7 @@ async def start_autonomous_run(
     # fall back to the orchestrator here rather than to the generic chat agent -
     # otherwise the run is handed to xtm-one-assistant, which has no OpenAEV tools
     # and silently produces no timeline activity.
-    agent = await _resolve_orchestrator_agent(
-        db, body.agent_slug or DEFAULT_ORCHESTRATOR_SLUG
-    )
+    agent = await _resolve_orchestrator_agent(db, body.agent_slug or DEFAULT_ORCHESTRATOR_SLUG)
 
     now = datetime.now(UTC)
     # A build pass (plan mode) only designs the path and normally finishes in minutes, so cap its
@@ -7150,9 +6934,7 @@ async def start_autonomous_run(
     # multi-day dead-letter window (human-timescale steps legitimately span days). This absolute
     # deadline bounds the run even while it is parked (e.g. on waiting_input), so a build cannot
     # linger for days waiting on an operator either.
-    engagement_deadline = now + timedelta(
-        seconds=engagement_deadline_seconds(body.plan_mode)
-    )
+    engagement_deadline = now + timedelta(seconds=engagement_deadline_seconds(body.plan_mode))
     payload = {
         "openaev_run_id": body.openaev_run_id,
         "simulation_id": body.simulation_id,
@@ -7187,9 +6969,7 @@ async def start_autonomous_run(
     dedup_key = execution_dedup_key(body.openaev_run_id)
     existing = await engine.get_execution_by_dedup_key(db, dedup_key, for_update=True)
     if existing is not None:
-        if not caller_may_manage_autonomous_run(
-            user=user, payload=_execution_payload(existing)
-        ):
+        if not caller_may_manage_autonomous_run(user=user, payload=_execution_payload(existing)):
             await _audit_refused_autonomous_run_action(
                 db,
                 user=user,
@@ -7218,9 +6998,7 @@ async def start_autonomous_run(
     await db.commit()
     await engine.notify_orchestration_wake()
 
-    return AutonomousRunStartResponse(
-        session_id=str(execution.id), agent_slug=agent.slug
-    )
+    return AutonomousRunStartResponse(session_id=str(execution.id), agent_slug=agent.slug)
 
 
 @router.post("/autonomous/runs/{openaev_run_id}/wake", status_code=202)
@@ -7243,20 +7021,18 @@ async def wake_autonomous_run(
     tells a stranger that a run exists nor lets them spend its owner's cycles.
     """
     from app.services import orchestration_engine as engine
-    from app.services.autonomous_pentest import caller_may_manage_autonomous_run
-    from app.services.orchestration_adapters.autonomous import execution_dedup_key
+    from app.services.autonomous_pentest import \
+        caller_may_manage_autonomous_run
+    from app.services.orchestration_adapters.autonomous import \
+        execution_dedup_key
 
     await _require_autonomous_licensing(db)
 
     # Locked through the decision and the event insert: a re-engage either
     # lands first and is what the decision reads, or waits and then
     # neutralizes the event with the rest of the prior engagement's.
-    execution = await engine.get_execution_by_dedup_key(
-        db, execution_dedup_key(openaev_run_id), for_update=True
-    )
-    if execution is not None and not caller_may_manage_autonomous_run(
-        user=user, payload=_execution_payload(execution)
-    ):
+    execution = await engine.get_execution_by_dedup_key(db, execution_dedup_key(openaev_run_id), for_update=True)
+    if execution is not None and not caller_may_manage_autonomous_run(user=user, payload=_execution_payload(execution)):
         await _audit_refused_autonomous_run_action(
             db,
             user=user,
@@ -7334,19 +7110,16 @@ async def cancel_autonomous_run(
     """
     from app.services import orchestration_engine as engine
     from app.services.autonomous_pentest import (
-        DEFAULT_ORCHESTRATOR_SLUG,
-        caller_may_manage_autonomous_run,
-        purge_autonomous_run_state,
-    )
-    from app.services.orchestration_adapters.autonomous import execution_dedup_key
+        DEFAULT_ORCHESTRATOR_SLUG, caller_may_manage_autonomous_run,
+        purge_autonomous_run_state)
+    from app.services.orchestration_adapters.autonomous import \
+        execution_dedup_key
 
     await _require_autonomous_licensing(db)
 
     # Locked, so a re-engage cannot change who the run belongs to between the
     # decision below and the cancel it allows.
-    execution = await engine.get_execution_by_dedup_key(
-        db, execution_dedup_key(openaev_run_id), for_update=True
-    )
+    execution = await engine.get_execution_by_dedup_key(db, execution_dedup_key(openaev_run_id), for_update=True)
     exec_payload = _execution_payload(execution)
     if not caller_may_manage_autonomous_run(user=user, payload=exec_payload):
         if execution is not None:
@@ -7380,17 +7153,13 @@ async def cancel_autonomous_run(
             slug = exec_payload.get("agent_slug")
         agent_id = None
         try:
-            agent = await _resolve_orchestrator_agent(
-                db, slug or DEFAULT_ORCHESTRATOR_SLUG
-            )
+            agent = await _resolve_orchestrator_agent(db, slug or DEFAULT_ORCHESTRATOR_SLUG)
             agent_id = str(agent.id)
         except HTTPException:
             # No resolvable orchestrator (e.g. agent removed): still purge the run-scoped
             # rows; the memory clear is best-effort and simply skipped.
             agent_id = None
-        await purge_autonomous_run_state(
-            db, openaev_run_id, orchestrator_agent_id=agent_id
-        )
+        await purge_autonomous_run_state(db, openaev_run_id, orchestrator_agent_id=agent_id)
     await db.commit()
     return {
         "status": "cancelled" if execution is not None else "purged",

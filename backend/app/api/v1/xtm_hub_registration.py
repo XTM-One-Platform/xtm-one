@@ -33,10 +33,6 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response, status
-from pydantic import BaseModel, Field, field_validator
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import get_current_user, require_admin
 from app.core.config import settings
 from app.core.database import get_db
@@ -44,14 +40,16 @@ from app.integrations.providers.xtm_hub import xtm_hub_default_url
 from app.models.user import User
 from app.services import xtm_hub_registration as registration_service
 from app.services.audit import log_audit
+from fastapi import (APIRouter, BackgroundTasks, Depends, HTTPException,
+                     Request, Response, status)
+from pydantic import BaseModel, Field, field_validator
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-RegistrationStatus = Literal[
-    "unregistered", "registered", "lost_connectivity", "needs_reregistration"
-]
+RegistrationStatus = Literal["unregistered", "registered", "lost_connectivity", "needs_reregistration"]
 
 
 class RegisterParams(BaseModel):
@@ -96,9 +94,7 @@ class RegisterRequest(BaseModel):
     def _hub_url_allowed(cls, value: str) -> str:
         bound = registration_service.registration_hub_url(value)
         if not bound:
-            raise ValueError(
-                "must be an https URL (http only for an XTM Hub on this machine)"
-            )
+            raise ValueError("must be an https URL (http only for an XTM Hub on this machine)")
         return bound
 
     @field_validator("token")

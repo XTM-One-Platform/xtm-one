@@ -15,16 +15,12 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-
 from app.a2a.client import verification
 from app.a2a.client.sdk import project_card
 from app.a2a.client.verification import Refusal, Selection, select_interface
 from app.a2a.protocol import TRANSPORT_JSONRPC, TRANSPORT_REST
-from app.models.a2a import (
-    UNUSABLE_NO_COMMON_TRANSPORT,
-    UNUSABLE_ORIGIN_MISMATCH,
-    USABILITY_USABLE,
-)
+from app.models.a2a import (UNUSABLE_NO_COMMON_TRANSPORT,
+                            UNUSABLE_ORIGIN_MISMATCH, USABILITY_USABLE)
 from tests.a2a_client_stubs import StubPartner
 
 ORIGIN = "https://partner.example"
@@ -36,9 +32,7 @@ CARD_URL = f"{A2A_BASE}/v1/card"
 REST_CARD = {
     "name": "Vertex Triage Agent",
     "description": "Triages an alert.",
-    "supportedInterfaces": [
-        {"url": A2A_BASE, "protocolBinding": "HTTP+JSON", "protocolVersion": "1.0"}
-    ],
+    "supportedInterfaces": [{"url": A2A_BASE, "protocolBinding": "HTTP+JSON", "protocolVersion": "1.0"}],
     "defaultInputModes": ["text/plain"],
     "defaultOutputModes": ["text/plain"],
     "capabilities": {"streaming": False, "pushNotifications": False},
@@ -71,23 +65,14 @@ class TestChoosingAnInterface:
                 "url": f"{ORIGIN}/rest",
                 "preferredTransport": "HTTP+JSON",
                 "protocolVersions": ["1.0"],
-                "additionalInterfaces": [
-                    {"url": f"{ORIGIN}/rpc", "transport": "JSONRPC"}
-                ],
+                "additionalInterfaces": [{"url": f"{ORIGIN}/rpc", "transport": "JSONRPC"}],
             }
         )
-        assert chosen == Selection(
-            url=f"{ORIGIN}/rpc", transport=TRANSPORT_JSONRPC, version="1.0"
-        )
+        assert chosen == Selection(url=f"{ORIGIN}/rpc", transport=TRANSPORT_JSONRPC, version="1.0")
 
     def test_a_binding_we_do_not_speak_gets_its_own_reason(self):
         chosen = self._select(
-            {
-                "supportedInterfaces": [
-                    {"url": f"{ORIGIN}/grpc", "protocolBinding": "GRPC",
-                     "protocolVersion": "1.0"}
-                ]
-            }
+            {"supportedInterfaces": [{"url": f"{ORIGIN}/grpc", "protocolBinding": "GRPC", "protocolVersion": "1.0"}]}
         )
         assert isinstance(chosen, Refusal)
         # Not ``no_common_protocol_version``: 1.0 IS a version we speak, and
@@ -99,28 +84,16 @@ class TestChoosingAnInterface:
     def test_the_transport_spelling_is_read_tolerantly(self):
         for spelling in ("HTTP+JSON", "http+json", "REST", "HTTP_JSON"):
             chosen = self._select(
-                _card(
-                    supportedInterfaces=[
-                        {"url": A2A_BASE, "protocolBinding": spelling,
-                         "protocolVersion": "1.0"}
-                    ]
-                )
+                _card(supportedInterfaces=[{"url": A2A_BASE, "protocolBinding": spelling, "protocolVersion": "1.0"}])
             )
-            assert chosen == Selection(
-                url=A2A_BASE, transport=TRANSPORT_REST, version="1.0"
-            ), spelling
+            assert chosen == Selection(url=A2A_BASE, transport=TRANSPORT_REST, version="1.0"), spelling
 
     def test_a_patch_level_version_is_a_major_minor_match(self):
         # What both vendors actually publish: the reference SDK defaults
         # ``protocolVersion`` to a patch-level string, so this is the common
         # case rather than an edge one.
         chosen = self._select(
-            _card(
-                supportedInterfaces=[
-                    {"url": A2A_BASE, "protocolBinding": "HTTP+JSON",
-                     "protocolVersion": "1.0.0"}
-                ]
-            )
+            _card(supportedInterfaces=[{"url": A2A_BASE, "protocolBinding": "HTTP+JSON", "protocolVersion": "1.0.0"}])
         )
         assert chosen == Selection(url=A2A_BASE, transport=TRANSPORT_REST, version="1.0")
 
@@ -132,8 +105,7 @@ class TestChoosingAnInterface:
         chosen = self._select(
             {
                 "supportedInterfaces": [
-                    {"url": "https://elsewhere.example/a2a",
-                     "protocolBinding": "HTTP+JSON", "protocolVersion": "1.0"}
+                    {"url": "https://elsewhere.example/a2a", "protocolBinding": "HTTP+JSON", "protocolVersion": "1.0"}
                 ]
             }
         )
@@ -147,10 +119,8 @@ class TestChoosingAnInterface:
             {
                 "protocolVersions": ["9.9"],
                 "supportedInterfaces": [
-                    {"url": f"{ORIGIN}/new", "protocolBinding": "HTTP+JSON",
-                     "protocolVersion": "9.9"},
-                    {"url": A2A_BASE, "protocolBinding": "HTTP+JSON",
-                     "protocolVersion": "1.0"},
+                    {"url": f"{ORIGIN}/new", "protocolBinding": "HTTP+JSON", "protocolVersion": "9.9"},
+                    {"url": A2A_BASE, "protocolBinding": "HTTP+JSON", "protocolVersion": "1.0"},
                 ],
             }
         )
@@ -162,9 +132,7 @@ class TestVerifyingARestCard:
     async def test_the_verdict_carries_the_chosen_binding(self):
         partner = StubPartner(card=REST_CARD)
         async with partner.client() as client:
-            verdict = await verification.verify_card(
-                card_url=CARD_URL, http_client=client, resolve_dns=False
-            )
+            verdict = await verification.verify_card(card_url=CARD_URL, http_client=client, resolve_dns=False)
         assert verdict.usability == USABILITY_USABLE
         assert verdict.transport == TRANSPORT_REST
         assert verdict.invocation_url == A2A_BASE
@@ -174,17 +142,26 @@ class TestVerifyingARestCard:
     async def test_applying_it_records_the_binding_beside_the_endpoint(self):
         partner = StubPartner(card=REST_CARD)
         async with partner.client() as client:
-            verdict = await verification.verify_card(
-                card_url=CARD_URL, http_client=client, resolve_dns=False
-            )
+            verdict = await verification.verify_card(card_url=CARD_URL, http_client=client, resolve_dns=False)
         row = SimpleNamespace(
-            usability=None, unusable_reason=None, last_verified_at=None,
-            last_verification_error=None, card_url=None, invocation_url=None,
-            transport=None, pinned_origin=None, agreed_protocol_version=None,
-            signature_state=None, card_fingerprint=None,
-            accepted_card_fingerprint=None, partner_discovery_path=None,
-            declared_name=None, declared_description=None, declared_skills=None,
-            declared_input_types=None, declared_output_types=None,
+            usability=None,
+            unusable_reason=None,
+            last_verified_at=None,
+            last_verification_error=None,
+            card_url=None,
+            invocation_url=None,
+            transport=None,
+            pinned_origin=None,
+            agreed_protocol_version=None,
+            signature_state=None,
+            card_fingerprint=None,
+            accepted_card_fingerprint=None,
+            partner_discovery_path=None,
+            declared_name=None,
+            declared_description=None,
+            declared_skills=None,
+            declared_input_types=None,
+            declared_output_types=None,
         )
         verification.apply_verdict(row, verdict, card_url=CARD_URL)
         assert row.transport == TRANSPORT_REST
@@ -192,5 +169,3 @@ class TestVerifyingARestCard:
         # The endpoint is NOT the card URL: one is a discovery document, the
         # other is where work is sent.
         assert row.card_url == CARD_URL
-
-

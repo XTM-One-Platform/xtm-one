@@ -25,44 +25,27 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from anthropic.types import (
-    Message,
-    RawContentBlockDeltaEvent,
-    RawContentBlockStartEvent,
-    RawContentBlockStopEvent,
-    RawMessageDeltaEvent,
-    RawMessageStartEvent,
-    RawMessageStopEvent,
-)
-from openai.types.chat import ChatCompletion
-from openai.types.chat.chat_completion_chunk import ChatCompletionChunk
-
+from anthropic.types import (Message, RawContentBlockDeltaEvent,
+                             RawContentBlockStartEvent,
+                             RawContentBlockStopEvent, RawMessageDeltaEvent,
+                             RawMessageStartEvent, RawMessageStopEvent)
 from app.llm.anthropic_provider import AnthropicProvider
-from app.llm.base import (
-    BaseLLMProvider,
-    ChatMessage,
-    ChatResponse,
-    ModelDeclinedError,
-    StreamUsageSink,
-    declined_error,
-)
+from app.llm.base import (BaseLLMProvider, ChatMessage, ChatResponse,
+                          ModelDeclinedError, StreamUsageSink, declined_error)
 from app.llm.openai_compat import OpenAICompatibleProvider
 from app.llm.openai_provider import OpenAIProvider
 from app.llm.router import AllProvidersFailedError, FailoverLLMProvider
-from app.services.failure_causes import (
-    FailureCause,
-    FailureDetermination,
-    classify_run_failure,
-)
+from app.services.failure_causes import (FailureCause, FailureDetermination,
+                                         classify_run_failure)
 from app.services.tracing.cost_calculator import ModelPrice
 from app.tools import agent_loop as al
 from app.tools.base import ToolDefinition
 from app.tools.run_budget import RunBudget, count_usage_tokens
+from openai.types.chat import ChatCompletion
+from openai.types.chat.chat_completion_chunk import ChatCompletionChunk
 
 _MODEL = "claude-sonnet-5-5"
-_CYBER = SimpleNamespace(
-    type="refusal", category="cyber", explanation="This request could enable cyber harm."
-)
+_CYBER = SimpleNamespace(type="refusal", category="cyber", explanation="This request could enable cyber harm.")
 _TOOLS = [
     ToolDefinition(
         name="lookup",
@@ -99,9 +82,7 @@ def _declined_events(stop_details: object = _CYBER) -> list[SimpleNamespace]:
             message=SimpleNamespace(usage=SimpleNamespace(input_tokens=120, output_tokens=1)),
         ),
         SimpleNamespace(type="content_block_start", content_block=SimpleNamespace(type="text")),
-        SimpleNamespace(
-            type="content_block_delta", delta=SimpleNamespace(type="text_delta", text="Sure, the")
-        ),
+        SimpleNamespace(type="content_block_delta", delta=SimpleNamespace(type="text_delta", text="Sure, the")),
         SimpleNamespace(type="content_block_stop"),
         SimpleNamespace(
             type="message_delta",
@@ -178,9 +159,7 @@ async def test_chat_stream_with_tools_raises_the_decline_after_reporting_its_usa
     sink = StreamUsageSink()
 
     with pytest.raises(ModelDeclinedError) as caught:
-        await provider.chat_stream_with_tools(
-            messages=_messages(), tools=_TOOLS, model=_MODEL, usage_sink=sink
-        )
+        await provider.chat_stream_with_tools(messages=_messages(), tools=_TOOLS, model=_MODEL, usage_sink=sink)
 
     assert caught.value.category == "cyber"
     assert sink.take() == {"input_tokens": 120, "output_tokens": 7}
@@ -421,14 +400,10 @@ async def test_an_sdk_stream_declining_raises_with_its_category(path: str):
 
     with pytest.raises(ModelDeclinedError) as caught:
         if path == "chat_stream":
-            async for _chunk in provider.chat_stream(
-                messages=_messages(), model=_MODEL, usage_sink=sink
-            ):
+            async for _chunk in provider.chat_stream(messages=_messages(), model=_MODEL, usage_sink=sink):
                 pass
         else:
-            await provider.chat_stream_with_tools(
-                messages=_messages(), tools=_TOOLS, model=_MODEL, usage_sink=sink
-            )
+            await provider.chat_stream_with_tools(messages=_messages(), tools=_TOOLS, model=_MODEL, usage_sink=sink)
 
     assert caught.value.category == "frontier_llm"
     assert caught.value.usage == _SDK_USAGE
@@ -440,9 +415,7 @@ async def test_an_sdk_frontier_llm_decline_is_answered_by_the_fallback():
     provider.client.messages.create = AsyncMock(return_value=_sdk_message())
     fallback = _Answers()
 
-    response = await FailoverLLMProvider(primary=provider, fallbacks=[fallback]).chat(
-        _messages(), model=_MODEL
-    )
+    response = await FailoverLLMProvider(primary=provider, fallbacks=[fallback]).chat(_messages(), model=_MODEL)
 
     assert response.content == "the fallback's answer"
     assert fallback.calls == 1
@@ -520,8 +493,14 @@ def _proxy(monkeypatch):
 
 def _proxy_body(*, stream: bool) -> SimpleNamespace:
     return SimpleNamespace(
-        stream=stream, temperature=None, reasoning_effort=None, top_p=None, stop=None,
-        tools=None, tool_choice=None, model_extra=None,
+        stream=stream,
+        temperature=None,
+        reasoning_effort=None,
+        top_p=None,
+        stop=None,
+        tools=None,
+        tool_choice=None,
+        model_extra=None,
     )
 
 
@@ -549,8 +528,13 @@ def _declining_wrapper() -> FailoverLLMProvider:
 )
 async def test_the_proxy_answers_a_decline_as_content_filter(_proxy, make_provider, usage):
     response = await _proxy._proxy_via_provider_chat(
-        make_provider(), _proxy_body(stream=False), [{"role": "user", "content": "hi"}],
-        _MODEL, 100, None, user_id="u1",
+        make_provider(),
+        _proxy_body(stream=False),
+        [{"role": "user", "content": "hi"}],
+        _MODEL,
+        100,
+        None,
+        user_id="u1",
     )
 
     choice = response["choices"][0]
@@ -560,19 +544,20 @@ async def test_the_proxy_answers_a_decline_as_content_filter(_proxy, make_provid
 
 
 async def test_the_proxy_stream_ends_a_decline_on_content_filter(_proxy):
-    wrapper = FailoverLLMProvider(
-        primary=_streaming_provider(_declined_events(_BIO)), fallbacks=[]
-    )
+    wrapper = FailoverLLMProvider(primary=_streaming_provider(_declined_events(_BIO)), fallbacks=[])
 
     response = await _proxy._proxy_via_provider_chat(
-        wrapper, _proxy_body(stream=True), [{"role": "user", "content": "hi"}],
-        _MODEL, 100, None, user_id="u1",
+        wrapper,
+        _proxy_body(stream=True),
+        [{"role": "user", "content": "hi"}],
+        _MODEL,
+        100,
+        None,
+        user_id="u1",
     )
 
     frames = [frame async for frame in response.body_iterator]
-    payloads = [
-        json.loads(frame[len("data: ") :]) for frame in frames if frame.startswith("data: {")
-    ]
+    payloads = [json.loads(frame[len("data: ") :]) for frame in frames if frame.startswith("data: {")]
     assert not any("error" in payload for payload in payloads)
     assert payloads[-1]["choices"][0]["finish_reason"] == "content_filter"
     assert frames[-1] == "data: [DONE]\n\n"
@@ -627,8 +612,13 @@ async def test_the_provider_bridge_traces_a_decline_as_model_declined(_traces):
     llm_proxy, traces = _traces
 
     await llm_proxy._proxy_via_provider_chat(
-        _declining_wrapper(), _proxy_body(stream=False), [{"role": "user", "content": "hi"}],
-        _MODEL, 100, _root_trace_ctx(), user_id="u1",
+        _declining_wrapper(),
+        _proxy_body(stream=False),
+        [{"role": "user", "content": "hi"}],
+        _MODEL,
+        100,
+        _root_trace_ctx(),
+        user_id="u1",
     )
 
     [trace] = traces
@@ -637,13 +627,16 @@ async def test_the_provider_bridge_traces_a_decline_as_model_declined(_traces):
 
 async def test_the_provider_bridge_stream_traces_a_decline_as_model_declined(_traces):
     llm_proxy, traces = _traces
-    wrapper = FailoverLLMProvider(
-        primary=_streaming_provider(_declined_events(_BIO)), fallbacks=[]
-    )
+    wrapper = FailoverLLMProvider(primary=_streaming_provider(_declined_events(_BIO)), fallbacks=[])
 
     response = await llm_proxy._proxy_via_provider_chat(
-        wrapper, _proxy_body(stream=True), [{"role": "user", "content": "hi"}],
-        _MODEL, 100, _root_trace_ctx(), user_id="u1",
+        wrapper,
+        _proxy_body(stream=True),
+        [{"role": "user", "content": "hi"}],
+        _MODEL,
+        100,
+        _root_trace_ctx(),
+        user_id="u1",
     )
     _frames = [frame async for frame in response.body_iterator]
 
@@ -697,8 +690,14 @@ def _bridge_provider(final: Message) -> AnthropicProvider:
 
 def _bridge_body(*, stream: bool) -> SimpleNamespace:
     return SimpleNamespace(
-        stream=stream, temperature=None, reasoning_effort=None, top_p=None, stop=None,
-        tools=None, tool_choice=None, model_extra=None,
+        stream=stream,
+        temperature=None,
+        reasoning_effort=None,
+        top_p=None,
+        stop=None,
+        tools=None,
+        tool_choice=None,
+        model_extra=None,
     )
 
 
@@ -712,13 +711,16 @@ async def test_the_anthropic_bridge_stream_ends_on_the_finish_reason_of_its_stop
     llm_proxy, traces = _traces
 
     response = await llm_proxy._proxy_via_anthropic(
-        _bridge_provider(_bridge_final(stop_reason)), _bridge_body(stream=True),
-        [{"role": "user", "content": "hi"}], _MODEL, 1_024, _root_trace_ctx(), user_id="u1",
+        _bridge_provider(_bridge_final(stop_reason)),
+        _bridge_body(stream=True),
+        [{"role": "user", "content": "hi"}],
+        _MODEL,
+        1_024,
+        _root_trace_ctx(),
+        user_id="u1",
     )
     frames = [frame async for frame in response.body_iterator]
-    payloads = [
-        json.loads(frame[len("data: ") :]) for frame in frames if frame.startswith("data: {")
-    ]
+    payloads = [json.loads(frame[len("data: ") :]) for frame in frames if frame.startswith("data: {")]
 
     assert payloads[-1]["choices"][0]["finish_reason"] == finish_reason
     assert frames[-1] == "data: [DONE]\n\n"
@@ -734,8 +736,13 @@ async def test_the_anthropic_bridge_traces_a_decline_as_model_declined(_traces):
     llm_proxy, traces = _traces
 
     response = await llm_proxy._proxy_via_anthropic(
-        _bridge_provider(_bridge_final("refusal")), _bridge_body(stream=False),
-        [{"role": "user", "content": "hi"}], _MODEL, 1_024, _root_trace_ctx(), user_id="u1",
+        _bridge_provider(_bridge_final("refusal")),
+        _bridge_body(stream=False),
+        [{"role": "user", "content": "hi"}],
+        _MODEL,
+        1_024,
+        _root_trace_ctx(),
+        user_id="u1",
     )
 
     assert response["choices"][0]["finish_reason"] == "content_filter"
@@ -781,9 +788,7 @@ def provider_cls(request):
 
 def _oai_provider(provider_cls, create) -> BaseLLMProvider:
     provider = provider_cls(api_key="sk-test")
-    provider.client = SimpleNamespace(
-        chat=SimpleNamespace(completions=SimpleNamespace(create=create))
-    )
+    provider.client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
     return provider
 
 
@@ -807,9 +812,7 @@ def _oai_response(finish_reason: str, *, content: str | None = None, **choice) -
     )
 
 
-def _oai_stream(
-    finish_reason: str, *, text: tuple[str, ...] = (), then: str | None = None, **choice
-) -> _Chunks:
+def _oai_stream(finish_reason: str, *, text: tuple[str, ...] = (), then: str | None = None, **choice) -> _Chunks:
     def chunk(delta: dict, finish: str | None = None, **extra) -> ChatCompletionChunk:
         return ChatCompletionChunk.model_validate(
             {
@@ -901,9 +904,7 @@ async def test_an_openai_format_tool_stream_raises_the_gateway_decline_after_rep
     sink = StreamUsageSink()
 
     with pytest.raises(ModelDeclinedError) as caught:
-        await provider.chat_stream_with_tools(
-            messages=_messages(), tools=_TOOLS, model=_MODEL, usage_sink=sink
-        )
+        await provider.chat_stream_with_tools(messages=_messages(), tools=_TOOLS, model=_MODEL, usage_sink=sink)
 
     assert caught.value.model == _MODEL
     assert caught.value.category == "cyber"
@@ -924,24 +925,18 @@ async def test_an_openai_format_answer_that_was_not_filtered_is_unchanged(
     response = await chat.chat(messages=_messages(), model=_MODEL)
     assert (response.content, response.stop_reason) == ("Done.", stop_reason)
 
-    tools = _oai_provider(
-        provider_cls, AsyncMock(return_value=_oai_stream(finish_reason, text=("Done.",)))
-    )
+    tools = _oai_provider(provider_cls, AsyncMock(return_value=_oai_stream(finish_reason, text=("Done.",))))
     response = await tools.chat_stream_with_tools(messages=_messages(), tools=_TOOLS, model=_MODEL)
     assert (response.content, response.stop_reason) == ("Done.", stop_reason)
 
-    stream = _oai_provider(
-        provider_cls, AsyncMock(return_value=_oai_stream(finish_reason, text=("Done.",)))
-    )
+    stream = _oai_provider(provider_cls, AsyncMock(return_value=_oai_stream(finish_reason, text=("Done.",))))
     assert await _stream_text(stream) == ["Done."]
     # ``chat_stream`` has no tool-use stop reason: it never emits tool calls.
     assert stream.last_stop_reason == ("max_tokens" if finish_reason == "length" else "end_turn")
 
 
 async def test_a_stream_that_filters_after_some_text_delivers_it_then_declines(provider_cls):
-    create = AsyncMock(
-        return_value=_oai_stream("content_filter", text=("Sure, ", "the"), **_refusal())
-    )
+    create = AsyncMock(return_value=_oai_stream("content_filter", text=("Sure, ", "the"), **_refusal()))
     provider = _oai_provider(provider_cls, create)
     sink = StreamUsageSink()
     delivered: list[str] = []
@@ -1021,9 +1016,7 @@ async def _tool_stream_via(wrapper: FailoverLLMProvider) -> str:
 @pytest.mark.parametrize("call", [_chat_via, _tool_stream_via], ids=["chat", "tool_stream"])
 async def test_a_cyber_decline_through_the_gateway_is_answered_by_the_declared_fallback(call):
     create = _by_model({_MODEL}, **_refusal())
-    wrapper = FailoverLLMProvider(
-        primary=_oai_provider(OpenAICompatibleProvider, create), fallbacks=[]
-    )
+    wrapper = FailoverLLMProvider(primary=_oai_provider(OpenAICompatibleProvider, create), fallbacks=[])
 
     assert await call(wrapper) == "answered by claude-sonnet-5"
     assert [c.kwargs["model"] for c in create.await_args_list] == [_MODEL, "claude-sonnet-5"]
@@ -1032,9 +1025,7 @@ async def test_a_cyber_decline_through_the_gateway_is_answered_by_the_declared_f
 async def test_a_bio_decline_through_the_gateway_is_not_handed_to_another_model():
     stop_details = {"category": "bio", "explanation": "No."}
     create = _by_model({_MODEL}, stop_details=stop_details)
-    wrapper = FailoverLLMProvider(
-        primary=_oai_provider(OpenAICompatibleProvider, create), fallbacks=[]
-    )
+    wrapper = FailoverLLMProvider(primary=_oai_provider(OpenAICompatibleProvider, create), fallbacks=[])
 
     with pytest.raises(ModelDeclinedError) as caught:
         await wrapper.chat(_messages(), model=_MODEL)
@@ -1069,9 +1060,7 @@ async def _tool_stream_call(provider) -> None:
 
 
 @pytest.mark.parametrize("choice", _BARE, ids=["absent", "null", "empty", "no-category", "blank"])
-@pytest.mark.parametrize(
-    "call", [_chat_call, _stream_call, _tool_stream_call], ids=["chat", "stream", "tool_stream"]
-)
+@pytest.mark.parametrize("call", [_chat_call, _stream_call, _tool_stream_call], ids=["chat", "stream", "tool_stream"])
 async def test_a_bare_content_filter_declines_without_a_category(provider_cls, call, choice):
     create = _by_model({_MODEL}, **choice)
     provider = _oai_provider(provider_cls, create)
@@ -1086,9 +1075,7 @@ async def test_a_bare_content_filter_declines_without_a_category(provider_cls, c
 
 async def test_a_bare_content_filter_is_not_handed_to_another_model():
     create = _by_model({_MODEL})
-    wrapper = FailoverLLMProvider(
-        primary=_oai_provider(OpenAICompatibleProvider, create), fallbacks=[]
-    )
+    wrapper = FailoverLLMProvider(primary=_oai_provider(OpenAICompatibleProvider, create), fallbacks=[])
 
     with pytest.raises(ModelDeclinedError) as caught:
         await wrapper.chat(_messages(), model=_MODEL)
@@ -1105,9 +1092,7 @@ async def test_a_streamed_gateway_decline_after_some_text_is_charged_once_and_ad
 ):
     """The text that streamed out stays delivered; the declined answer is not
     added to the conversation and what it consumed is charged to the run once."""
-    create = AsyncMock(
-        return_value=_oai_stream("content_filter", text=("Sure, ", "the"), **_refusal())
-    )
+    create = AsyncMock(return_value=_oai_stream("content_filter", text=("Sure, ", "the"), **_refusal()))
     provider = _oai_provider(provider_cls, create)
     budget = RunBudget(max_total_tokens=1_000_000, price=_PRICE)
     conversation = _messages()
@@ -1139,15 +1124,18 @@ def _gateway_wrapper() -> FailoverLLMProvider:
     """A gateway refusal in a category that is never handed on (``bio``)."""
     stop_details = {"category": "bio", "explanation": "No."}
     create = _by_model({_MODEL}, stop_details=stop_details)
-    return FailoverLLMProvider(
-        primary=_oai_provider(OpenAICompatibleProvider, create), fallbacks=[]
-    )
+    return FailoverLLMProvider(primary=_oai_provider(OpenAICompatibleProvider, create), fallbacks=[])
 
 
 async def test_the_proxy_answers_a_gateway_decline_as_content_filter(_proxy):
     response = await _proxy._proxy_via_provider_chat(
-        _gateway_wrapper(), _proxy_body(stream=False), [{"role": "user", "content": "hi"}],
-        _MODEL, 100, None, user_id="u1",
+        _gateway_wrapper(),
+        _proxy_body(stream=False),
+        [{"role": "user", "content": "hi"}],
+        _MODEL,
+        100,
+        None,
+        user_id="u1",
     )
 
     choice = response["choices"][0]
@@ -1158,22 +1146,23 @@ async def test_the_proxy_answers_a_gateway_decline_as_content_filter(_proxy):
 
 async def test_the_proxy_stream_ends_a_gateway_decline_on_content_filter(_proxy):
     response = await _proxy._proxy_via_provider_chat(
-        _gateway_wrapper(), _proxy_body(stream=True), [{"role": "user", "content": "hi"}],
-        _MODEL, 100, None, user_id="u1",
+        _gateway_wrapper(),
+        _proxy_body(stream=True),
+        [{"role": "user", "content": "hi"}],
+        _MODEL,
+        100,
+        None,
+        user_id="u1",
     )
 
     frames = [frame async for frame in response.body_iterator]
-    payloads = [
-        json.loads(frame[len("data: ") :]) for frame in frames if frame.startswith("data: {")
-    ]
+    payloads = [json.loads(frame[len("data: ") :]) for frame in frames if frame.startswith("data: {")]
     assert not any("error" in payload for payload in payloads)
     assert payloads[-1]["choices"][0]["finish_reason"] == "content_filter"
     assert frames[-1] == "data: [DONE]\n\n"
 
 
-@pytest.mark.parametrize(
-    "call", [_stream_call, _tool_stream_call], ids=["stream", "tool_stream"]
-)
+@pytest.mark.parametrize("call", [_stream_call, _tool_stream_call], ids=["stream", "tool_stream"])
 async def test_a_later_finish_chunk_does_not_hide_the_content_filter(provider_cls, call):
     """A server that repeats a finish reason after ``content_filter`` is still a decline."""
     create = AsyncMock(return_value=_oai_stream("content_filter", then="stop", **_refusal()))
@@ -1212,9 +1201,7 @@ async def test_a_refusal_with_usage_on_the_finish_chunk_is_declined_and_charged(
         if path == "stream":
             await _stream_text(provider, usage_sink=sink)
         else:
-            await provider.chat_stream_with_tools(
-                messages=_messages(), tools=_TOOLS, model=_MODEL, usage_sink=sink
-            )
+            await provider.chat_stream_with_tools(messages=_messages(), tools=_TOOLS, model=_MODEL, usage_sink=sink)
 
     assert caught.value.category == "cyber"
     assert caught.value.usage["prompt_tokens"] == 120
@@ -1237,9 +1224,7 @@ async def test_a_streamed_decline_reports_its_own_usage_not_the_providers_last_o
 
     create = AsyncMock()
     provider = _oai_provider(provider_cls, create)
-    create.return_value = _ThenOtherRequestFinishes(
-        _oai_stream("content_filter", **_refusal())._items, provider
-    )
+    create.return_value = _ThenOtherRequestFinishes(_oai_stream("content_filter", **_refusal())._items, provider)
 
     with pytest.raises(ModelDeclinedError) as caught:
         await _stream_text(provider)

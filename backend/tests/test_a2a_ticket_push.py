@@ -5,7 +5,6 @@ from __future__ import annotations
 import uuid
 
 import pytest
-
 from app.a2a import push as push_svc
 from app.a2a import ticket_push as tp
 from app.core.config import settings

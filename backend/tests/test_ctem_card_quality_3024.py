@@ -11,7 +11,6 @@ from __future__ import annotations
 import uuid
 
 import pytest
-
 from app.services import ctem_gate_options, ctem_gate_order
 from app.services import ctem_remediation_decision as rd
 from app.services.ctem_card_quality import id_label_problem, refuse_low_quality

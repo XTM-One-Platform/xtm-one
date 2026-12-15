@@ -15,15 +15,15 @@ import json
 import uuid
 from types import SimpleNamespace
 
-import pytest
-
 import app.services.shared_state as shared_state_service
+import pytest
 from app.services.builtin_tools import build_shared_state_tools
 from app.services.sandbox_workspace import local
 from app.services.sandbox_workspace import session as session_module
 from app.services.sandbox_workspace.local import BlobCache
 from app.services.sandbox_workspace.store import MemoryWorkspaceStore
-from app.tools.base import WORKSPACE_PATH_ARGUMENT, CompositeToolExecutor, FileContext, ToolCall, capturing_ingest
+from app.tools.base import (WORKSPACE_PATH_ARGUMENT, CompositeToolExecutor,
+                            FileContext, ToolCall, capturing_ingest)
 
 MB = 1024 * 1024
 

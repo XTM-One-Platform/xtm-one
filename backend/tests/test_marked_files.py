@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import pytest
-
-from tests.marked_files import UNSCANNED, parse_marker, skips_file, spells_marker
+from tests.marked_files import (UNSCANNED, parse_marker, skips_file,
+                                spells_marker)
 
 
 def test_every_marked_test_lives_in_a_file_that_spells_its_marker(pytestconfig):

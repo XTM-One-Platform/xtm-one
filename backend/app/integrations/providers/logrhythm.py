@@ -35,12 +35,8 @@ import logging
 from typing import Any
 
 from app.core.egress import egress_client
-from app.integrations.http import (
-    bearer_auth_headers,
-    format_entity_list,
-    parse_compound_token,
-    safe_request,
-)
+from app.integrations.http import (bearer_auth_headers, format_entity_list,
+                                   parse_compound_token, safe_request)
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 logger = logging.getLogger(__name__)
@@ -83,9 +79,7 @@ _ALARM_STATUS_NAMES: dict[int, str] = {
     8: "Closed_Reported",
     9: "Closed_Monitor",
 }
-_ALARM_STATUS_NUMBERS: dict[str, int] = {
-    v.lower(): k for k, v in _ALARM_STATUS_NAMES.items()
-}
+_ALARM_STATUS_NUMBERS: dict[str, int] = {v.lower(): k for k, v in _ALARM_STATUS_NAMES.items()}
 
 
 # ---------------------------------------------------------------------------
@@ -201,10 +195,7 @@ def _resolve_alarm_status(value: Any) -> tuple[str, str | None]:
     key = raw.lower()
     if key in _ALARM_STATUS_NUMBERS:
         return _ALARM_STATUS_NAMES[_ALARM_STATUS_NUMBERS[key]], None
-    return "", (
-        f"Error: invalid alarm status '{raw}'. Valid: "
-        + ", ".join(_ALARM_STATUS_NAMES.values())
-    )
+    return "", (f"Error: invalid alarm status '{raw}'. Valid: " + ", ".join(_ALARM_STATUS_NAMES.values()))
 
 
 def _resolve_case_status_number(value: Any) -> tuple[int, str | None]:
@@ -228,10 +219,7 @@ def _resolve_case_status_number(value: Any) -> tuple[int, str | None]:
     key = raw.lower()
     if key in _CASE_STATUS_NUMBERS:
         return _CASE_STATUS_NUMBERS[key], None
-    return 0, (
-        f"Error: invalid case status '{raw}'. Valid: "
-        + ", ".join(_CASE_STATUS_NAMES.values())
-    )
+    return 0, (f"Error: invalid case status '{raw}'. Valid: " + ", ".join(_CASE_STATUS_NAMES.values()))
 
 
 # ---------------------------------------------------------------------------
@@ -359,10 +347,7 @@ def build_tools(
             return err
         entities = _as_list(data, "entities")
         names = ", ".join(_entity_name(e) for e in entities[:5]) or "none visible"
-        return (
-            f"Connected to LogRhythm at {base_url}.\n"
-            f"  Reachable: lr-admin-api | Entities (sample): {names}"
-        )
+        return f"Connected to LogRhythm at {base_url}.\n  Reachable: lr-admin-api | Entities (sample): {names}"
 
     # ══════════════════════════════════════════════════════════════════════
     # 1. CASES (incident management)
@@ -421,22 +406,12 @@ def build_tools(
 
     async def get_logrhythm_case(case_id: str) -> str:
         """Get full detail of a LogRhythm case by its id (number or RFC 4122 string)."""
-        data, err = await _call(
-            "get", f"/lr-case-api/cases/{case_id}", f"get case {case_id}"
-        )
+        data, err = await _call("get", f"/lr-case-api/cases/{case_id}", f"get case {case_id}")
         if err:
             return err
         c = data if isinstance(data, dict) else {}
-        collaborators = ", ".join(
-            (p.get("name") or "?")
-            for p in (c.get("collaborators") or [])
-            if isinstance(p, dict)
-        )
-        tags = ", ".join(
-            (t.get("text") or "?")
-            for t in (c.get("tags") or [])
-            if isinstance(t, dict)
-        )
+        collaborators = ", ".join((p.get("name") or "?") for p in (c.get("collaborators") or []) if isinstance(p, dict))
+        tags = ", ".join((t.get("text") or "?") for t in (c.get("tags") or []) if isinstance(t, dict))
         lines = [
             f"Case {c.get('number', case_id)}: {_trunc(c.get('name'), 200)}",
             f"id: {c.get('id', case_id)} | "
@@ -480,9 +455,7 @@ def build_tools(
         if due_date:
             body["dueDate"] = due_date
 
-        data, err = await _call(
-            "post", "/lr-case-api/cases", "create case", json=body
-        )
+        data, err = await _call("post", "/lr-case-api/cases", "create case", json=body)
         if err:
             return err
         c = data if isinstance(data, dict) else {}
@@ -527,9 +500,7 @@ def build_tools(
         if not body:
             return "Error: no fields provided to update."
 
-        data, err = await _call(
-            "put", f"/lr-case-api/cases/{case_id}", f"update case {case_id}", json=body
-        )
+        data, err = await _call("put", f"/lr-case-api/cases/{case_id}", f"update case {case_id}", json=body)
         if err:
             return err
         c = data if isinstance(data, dict) else {}
@@ -594,9 +565,7 @@ def build_tools(
         if alarm_rule_name:
             params["alarmRuleName"] = alarm_rule_name
 
-        data, err = await _call(
-            "get", "/lr-alarm-api/alarms", "list alarms", params=params
-        )
+        data, err = await _call("get", "/lr-alarm-api/alarms", "list alarms", params=params)
         if err:
             return err
         alarms = _as_list(data, "alarmsSearchDetails", "alarms")
@@ -617,9 +586,7 @@ def build_tools(
 
     async def get_logrhythm_alarm(alarm_id: int) -> str:
         """Get full detail of a LogRhythm alarm by its numeric id."""
-        data, err = await _call(
-            "get", f"/lr-alarm-api/alarms/{alarm_id}", f"get alarm {alarm_id}"
-        )
+        data, err = await _call("get", f"/lr-alarm-api/alarms/{alarm_id}", f"get alarm {alarm_id}")
         if err:
             return err
         a = _envelope(data, "alarmDetails")
@@ -640,9 +607,7 @@ def build_tools(
             lines.append(f"Associated cases: {', '.join(str(x) for x in cases[:10])}")
         return "\n".join(lines)
 
-    async def update_logrhythm_alarm_status(
-        alarm_id: int, status: str, rbp: int = -1
-    ) -> str:
+    async def update_logrhythm_alarm_status(alarm_id: int, status: str, rbp: int = -1) -> str:
         """Update a LogRhythm alarm's status (New/Opened/Working/Escalated/Closed/Closed_FalseAlarm/Closed_Resolved/Closed_Unresolved/Closed_Reported/Closed_Monitor) and optionally its Risk Based Priority (rbp, 0-100)."""
         name, serr = _resolve_alarm_status(status)
         if serr:
@@ -706,7 +671,11 @@ def build_tools(
                 f"| {e.get('logSourceName', '?')}"
                 + (f" | host: {host}" if host else "")
                 + (f" | user: {who}" if who else "")
-                + (f"\n    {_trunc(e.get('message') or e.get('originalMessage'), 200)}" if (e.get('message') or e.get('originalMessage')) else "")
+                + (
+                    f"\n    {_trunc(e.get('message') or e.get('originalMessage'), 200)}"
+                    if (e.get("message") or e.get("originalMessage"))
+                    else ""
+                )
             )
         return "\n".join(lines)
 
@@ -925,10 +894,8 @@ def build_tools(
         shown = entities[: _safe_int(limit, 50, lo=1, hi=1000)]
 
         def _fmt(e: dict) -> str:
-            return (
-                f"  entity {e.get('id', '?')} {_entity_name(e)} - "
-                f"Status: {e.get('recordStatusName', 'N/A')}"
-                + (f" | Parent: {e.get('parentEntityName')}" if e.get("parentEntityName") else "")
+            return f"  entity {e.get('id', '?')} {_entity_name(e)} - Status: {e.get('recordStatusName', 'N/A')}" + (
+                f" | Parent: {e.get('parentEntityName')}" if e.get("parentEntityName") else ""
             )
 
         return format_entity_list(shown, _fmt, noun="entity", total=len(entities))
@@ -1082,10 +1049,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="add_logrhythm_case_note",
-            description=(
-                "Add an investigation note (text evidence) to a LogRhythm case "
-                "for the audit trail."
-            ),
+            description=("Add an investigation note (text evidence) to a LogRhythm case for the audit trail."),
             input_schema={
                 "type": "object",
                 "properties": {

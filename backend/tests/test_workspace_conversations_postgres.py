@@ -26,14 +26,9 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import app.models  # noqa: F401 — registers every mapper
 import httpx
 import pytest
-from fastapi import FastAPI
-from sqlalchemy import select, text
-from sqlalchemy.exc import DBAPIError, OperationalError, ProgrammingError
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-
-import app.models  # noqa: F401 — registers every mapper
 from app.api import deps
 from app.api.v1 import chat as chat_api
 from app.api.v1 import workspaces as workspaces_api
@@ -42,11 +37,13 @@ from app.models.chat import Conversation
 from app.models.knowledge_base import KnowledgeBase
 from app.models.user import User
 from app.models.workspace import Workspace, WorkspaceKnowledgeBase
-from app.services.workspaces import (
-    create_workspace,
-    ensure_default_workspace,
-    unfile_workspace_conversations,
-)
+from app.services.workspaces import (create_workspace,
+                                     ensure_default_workspace,
+                                     unfile_workspace_conversations)
+from fastapi import FastAPI
+from sqlalchemy import select, text
+from sqlalchemy.exc import DBAPIError, OperationalError, ProgrammingError
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 # The integration job is the one CI runs with PostgreSQL: unmarked, every test
 # below skips in the unit shards and none of them ever runs.
@@ -145,9 +142,7 @@ async def _client(session, user: User) -> AsyncIterator[httpx.AsyncClient]:
         await session.commit()
 
     api.dependency_overrides[get_db] = _get_db
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=api), base_url="http://test"
-    ) as client:
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=api), base_url="http://test") as client:
         yield client
 
 
@@ -160,9 +155,7 @@ async def test_a_conversation_can_be_filed_and_listed_by_workspace() -> None:
         user = await _make_user(session, email="filer@example.com")
         await session.commit()
         async with _client(session, user) as client:
-            ws_id = (
-                await client.post("/api/v1/workspaces", json={"name": "Research"})
-            ).json()["id"]
+            ws_id = (await client.post("/api/v1/workspaces", json={"name": "Research"})).json()["id"]
 
             filed = await client.post(
                 "/api/v1/chat/conversations",
@@ -171,28 +164,22 @@ async def test_a_conversation_can_be_filed_and_listed_by_workspace() -> None:
             assert filed.status_code == 201, filed.text
             assert filed.json()["workspace_id"] == ws_id
 
-            unfiled = await client.post(
-                "/api/v1/chat/conversations", json={"title": "Unfiled"}
-            )
+            unfiled = await client.post("/api/v1/chat/conversations", json={"title": "Unfiled"})
             assert unfiled.status_code == 201
             assert unfiled.json()["workspace_id"] is None
 
-            in_ws = await client.get(
-                "/api/v1/chat/conversations", params={"workspace_id": ws_id}
-            )
+            in_ws = await client.get("/api/v1/chat/conversations", params={"workspace_id": ws_id})
             assert in_ws.status_code == 200, in_ws.text
             titles = {c["title"] for c in in_ws.json()}
             assert titles == {"Filed"}
 
-            everything = {
-                c["title"] for c in (await client.get("/api/v1/chat/conversations")).json()
-            }
+            everything = {c["title"] for c in (await client.get("/api/v1/chat/conversations")).json()}
             assert {"Filed", "Unfiled"} <= everything
 
 
 @pytest.mark.asyncio
 async def test_a_new_conversation_is_not_auto_filed() -> None:
-    """"Unfiled" must mean one thing, not two.
+    """ "Unfiled" must mean one thing, not two.
 
     Defaulting new conversations into the caller's default workspace would
     make an absent ``workspace_id`` mean "predates workspaces" on old rows and
@@ -204,9 +191,7 @@ async def test_a_new_conversation_is_not_auto_filed() -> None:
         async with _client(session, user) as client:
             # Materialise the default so it exists and could have been chosen.
             await client.get("/api/v1/workspaces")
-            created = await client.post(
-                "/api/v1/chat/conversations", json={"title": "Plain"}
-            )
+            created = await client.post("/api/v1/chat/conversations", json={"title": "Plain"})
             assert created.json()["workspace_id"] is None
 
 
@@ -242,17 +227,13 @@ async def test_the_workspace_filter_is_own_scope_and_parsed() -> None:
         user = await _make_user(session, email="filter@example.com")
         await session.commit()
         async with _client(session, user) as client:
-            ws_id = (
-                await client.post("/api/v1/workspaces", json={"name": "W"})
-            ).json()["id"]
+            ws_id = (await client.post("/api/v1/workspaces", json={"name": "W"})).json()["id"]
             shared = await client.get(
                 "/api/v1/chat/conversations",
                 params={"workspace_id": ws_id, "scope": "shared"},
             )
             assert shared.status_code == 422, shared.text
-            malformed = await client.get(
-                "/api/v1/chat/conversations", params={"workspace_id": "nope"}
-            )
+            malformed = await client.get("/api/v1/chat/conversations", params={"workspace_id": "nope"})
             assert malformed.status_code == 422, malformed.text
 
 
@@ -277,9 +258,7 @@ async def test_the_workspace_filter_lists_only_the_callers_threads() -> None:
                 "/api/v1/chat/conversations",
                 json={"title": "Alice's", "workspace_id": str(shared.id)},
             )
-            listed = await client.get(
-                "/api/v1/chat/conversations", params={"workspace_id": str(shared.id)}
-            )
+            listed = await client.get("/api/v1/chat/conversations", params={"workspace_id": str(shared.id)})
             assert {c["title"] for c in listed.json()} == {"Alice's"}
 
 
@@ -293,11 +272,7 @@ async def test_a_read_only_grantee_reads_the_bindings_but_cannot_file() -> None:
         kb.is_company_managed = True
         shared = await create_workspace(session, user_id=alice.id, name="Team")
         _share(shared, bob, "read_only")
-        session.add(
-            WorkspaceKnowledgeBase(
-                id=uuid.uuid4(), workspace_id=shared.id, knowledge_base_id=kb.id
-            )
-        )
+        session.add(WorkspaceKnowledgeBase(id=uuid.uuid4(), workspace_id=shared.id, knowledge_base_id=kb.id))
         await session.commit()
 
         async with _client(session, bob) as client:
@@ -337,17 +312,13 @@ async def test_a_binding_the_reader_cannot_see_is_neither_shown_nor_dropped() ->
         async with _client(session, alice) as client:
             shown = await client.get(url)
             assert shown.json() == []
-            replaced = await client.put(
-                url, json={"knowledge_base_ids": [str(alices_kb.id)]}
-            )
+            replaced = await client.put(url, json={"knowledge_base_ids": [str(alices_kb.id)]})
             assert replaced.status_code == 200, replaced.text
             assert [r["name"] for r in replaced.json()] == ["Alice's Corpus"]
 
         async with _client(session, bob) as client:
             # Bob can only see his own corpus of the two.
-            assert [r["name"] for r in (await client.get(url)).json()] == [
-                "Bob's Private Corpus"
-            ]
+            assert [r["name"] for r in (await client.get(url)).json()] == ["Bob's Private Corpus"]
 
 
 @pytest.mark.asyncio
@@ -356,12 +327,8 @@ async def test_filing_into_an_archived_workspace_is_refused() -> None:
         user = await _make_user(session, email="archiver@example.com")
         await session.commit()
         async with _client(session, user) as client:
-            ws_id = (
-                await client.post("/api/v1/workspaces", json={"name": "Retired"})
-            ).json()["id"]
-            await client.put(
-                f"/api/v1/workspaces/{ws_id}", json={"is_archived": True}
-            )
+            ws_id = (await client.post("/api/v1/workspaces", json={"name": "Retired"})).json()["id"]
+            await client.put(f"/api/v1/workspaces/{ws_id}", json={"is_archived": True})
             refused = await client.post(
                 "/api/v1/chat/conversations",
                 json={"title": "Nope", "workspace_id": ws_id},
@@ -379,9 +346,7 @@ async def test_deleting_a_workspace_leaves_its_conversations_unfiled() -> None:
         await session.commit()
         async with _client(session, user) as client:
             assert (await client.get("/api/v1/workspaces")).json()[0]["is_default"] is True
-            ws_id = (
-                await client.post("/api/v1/workspaces", json={"name": "Doomed"})
-            ).json()["id"]
+            ws_id = (await client.post("/api/v1/workspaces", json={"name": "Doomed"})).json()["id"]
             conv_id = (
                 await client.post(
                     "/api/v1/chat/conversations",
@@ -394,8 +359,7 @@ async def test_deleting_a_workspace_leaves_its_conversations_unfiled() -> None:
             listed = {c["id"]: c for c in (await client.get("/api/v1/chat/conversations")).json()}
             assert conv_id in listed, "the conversation must survive its workspace"
             assert listed[conv_id]["workspace_id"] is None, (
-                "a conversation whose workspace is deleted is unfiled, never "
-                "moved to the default workspace"
+                "a conversation whose workspace is deleted is unfiled, never moved to the default workspace"
             )
 
 
@@ -462,9 +426,7 @@ async def test_deleting_a_workspace_never_deletes_a_bound_knowledge_base() -> No
         kb = await _make_kb(session, owner=user, name="Reports")
         await session.commit()
         async with _client(session, user) as client:
-            ws_id = (
-                await client.post("/api/v1/workspaces", json={"name": "Doomed"})
-            ).json()["id"]
+            ws_id = (await client.post("/api/v1/workspaces", json={"name": "Doomed"})).json()["id"]
             bound = await client.put(
                 f"/api/v1/workspaces/{ws_id}/knowledge-bases",
                 json={"knowledge_base_ids": [str(kb.id)]},
@@ -477,9 +439,7 @@ async def test_deleting_a_workspace_never_deletes_a_bound_knowledge_base() -> No
         remaining = (
             (
                 await session.execute(
-                    select(WorkspaceKnowledgeBase).where(
-                        WorkspaceKnowledgeBase.knowledge_base_id == kb.id
-                    )
+                    select(WorkspaceKnowledgeBase).where(WorkspaceKnowledgeBase.knowledge_base_id == kb.id)
                 )
             )
             .scalars()
@@ -499,9 +459,7 @@ async def test_binding_replaces_rather_than_accumulates() -> None:
         two = await _make_kb(session, owner=user, name="Two")
         await session.commit()
         async with _client(session, user) as client:
-            ws_id = (
-                await client.post("/api/v1/workspaces", json={"name": "W"})
-            ).json()["id"]
+            ws_id = (await client.post("/api/v1/workspaces", json={"name": "W"})).json()["id"]
             url = f"/api/v1/workspaces/{ws_id}/knowledge-bases"
 
             first = await client.put(url, json={"knowledge_base_ids": [str(one.id)]})
@@ -529,18 +487,14 @@ async def test_binding_a_knowledge_base_you_cannot_see_is_refused() -> None:
         bobs_kb = await _make_kb(session, owner=bob, name="Bob's Corpus")
         await session.commit()
         async with _client(session, alice) as client:
-            ws_id = (
-                await client.post("/api/v1/workspaces", json={"name": "Alice's"})
-            ).json()["id"]
+            ws_id = (await client.post("/api/v1/workspaces", json={"name": "Alice's"})).json()["id"]
             refused = await client.put(
                 f"/api/v1/workspaces/{ws_id}/knowledge-bases",
                 json={"knowledge_base_ids": [str(bobs_kb.id)]},
             )
             assert refused.status_code == 404, refused.text
             # And nothing was partially applied.
-            assert (
-                await client.get(f"/api/v1/workspaces/{ws_id}/knowledge-bases")
-            ).json() == []
+            assert (await client.get(f"/api/v1/workspaces/{ws_id}/knowledge-bases")).json() == []
 
 
 @pytest.mark.asyncio
@@ -564,17 +518,10 @@ async def test_deleting_a_knowledge_base_removes_only_the_binding() -> None:
 
         assert await session.get(Workspace, workspace.id) is not None
         assert (
-            (
-                await session.execute(
-                    select(WorkspaceKnowledgeBase).where(
-                        WorkspaceKnowledgeBase.workspace_id == workspace.id
-                    )
-                )
+            await session.execute(
+                select(WorkspaceKnowledgeBase).where(WorkspaceKnowledgeBase.workspace_id == workspace.id)
             )
-            .scalars()
-            .all()
-            == []
-        )
+        ).scalars().all() == []
 
 
 # ── Filing an existing conversation (PATCH) ─────────────────────────────────
@@ -590,15 +537,11 @@ async def test_an_existing_conversation_is_filed_and_unfiled_by_its_owner() -> N
         bobs = await create_workspace(session, user_id=bob.id, name="Bob's")
         shared = await create_workspace(session, user_id=bob.id, name="Shared")
         _share(shared, alice, "read_only")
-        retired = await create_workspace(
-            session, user_id=alice.id, name="Retired", is_archived=True
-        )
+        retired = await create_workspace(session, user_id=alice.id, name="Retired", is_archived=True)
         await session.commit()
 
         async with _client(session, alice) as client:
-            conv_id = (
-                await client.post("/api/v1/chat/conversations", json={"title": "Thread"})
-            ).json()["id"]
+            conv_id = (await client.post("/api/v1/chat/conversations", json={"title": "Thread"})).json()["id"]
             url = f"/api/v1/chat/conversations/{conv_id}"
 
             filed = await client.patch(url, json={"workspace_id": str(mine.id)})

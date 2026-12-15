@@ -19,11 +19,8 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any
 
-import pytest
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
@@ -31,6 +28,8 @@ from app.models.organization_asset_record import OrganizationAssetRecord
 from app.services import ctem_case_asset_retire as retire
 from app.services import ctem_case_loop as loop
 from app.services import ctem_dependabot_gone as gone
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 NOW = datetime(2026, 12, 8, 17, 0, tzinfo=UTC)
 REPO = "FiligranHQ/scred-project"
@@ -245,12 +244,16 @@ async def test_a_code_flaw_case_of_an_archived_repository_resolves_not_exposed()
             stored = await session.get(CtemCase, case_id)
             assert stored.state == "resolved" and stored.resolution_kind == retire.RESOLUTION
             reasons = (
-                await session.execute(
-                    select(CtemCaseEvent.reason).where(
-                        CtemCaseEvent.case_id == case_id, CtemCaseEvent.kind == "issue_closed"
+                (
+                    await session.execute(
+                        select(CtemCaseEvent.reason).where(
+                            CtemCaseEvent.case_id == case_id, CtemCaseEvent.kind == "issue_closed"
+                        )
                     )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             assert len(reasons) == 1 and f"glob in {REPO}" in reasons[0]
 
 
@@ -283,12 +286,16 @@ async def test_a_multi_asset_case_closes_the_archived_repository_and_its_workflo
             assert stored.state == "remediating"
             assert stored.title == loop.first_measurement_title("Source code", 1)
             still_open = (
-                await session.execute(
-                    select(CtemCaseIssue.external_id).where(
-                        CtemCaseIssue.case_id == ids[0], CtemCaseIssue.open.is_(True)
+                (
+                    await session.execute(
+                        select(CtemCaseIssue.external_id).where(
+                            CtemCaseIssue.case_id == ids[0], CtemCaseIssue.open.is_(True)
+                        )
                     )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             assert still_open == [ids[1]]
             closes = (
                 await session.execute(

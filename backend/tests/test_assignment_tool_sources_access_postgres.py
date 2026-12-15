@@ -18,23 +18,20 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
-import pytest
-from fastapi import HTTPException
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.api.v1 import agents as agents_api
 from app.api.v1 import assignments as assignments_api
-from app.api.v1.schemas.assignment import (
-    CreateAssignmentRequest,
-    UpdateAssignmentRequest,
-)
+from app.api.v1.schemas.assignment import (CreateAssignmentRequest,
+                                           UpdateAssignmentRequest)
 from app.models.agent import Agent
 from app.models.assignment import Assignment
 from app.models.group import Group, GroupMember
 from app.models.mcp_server import MCPServer
 from app.models.user import User
+from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -98,12 +95,8 @@ async def _seed(sessions) -> _World:
         servers = {
             "own": _server("Own", user_id=writer.id),
             "company": _server("Company", user_id=None, is_company_managed=True),
-            "group": _server(
-                "Group shared", user_id=owner.id, shared_group_ids=[str(group.id)]
-            ),
-            "user": _server(
-                "User shared", user_id=owner.id, shared_user_ids=[str(writer.id)]
-            ),
+            "group": _server("Group shared", user_id=owner.id, shared_group_ids=[str(group.id)]),
+            "user": _server("User shared", user_id=owner.id, shared_user_ids=[str(writer.id)]),
             "private": _server("Private", user_id=owner.id),
             "restricted": _server(
                 "Restricted",
@@ -119,9 +112,7 @@ async def _seed(sessions) -> _World:
         await session.flush()
         ids = {key: str(s.id) for key, s in servers.items()}
 
-        writer_agent = Agent(
-            name="Writer agent", user_id=writer.id, mcp_server_ids=[ids["bound"]]
-        )
+        writer_agent = Agent(name="Writer agent", user_id=writer.id, mcp_server_ids=[ids["bound"]])
         admin_agent = Agent(name="Admin agent", user_id=admin.id)
         company_agent = Agent(
             name="Company agent",
@@ -189,13 +180,9 @@ async def test_a_non_admin_cannot_add_a_server_they_cannot_see():
         ids = world.servers
 
         private = await _refused(sessions, world.writer, world.writer_agent, [ids["private"]])
-        missing = await _refused(
-            sessions, world.writer, world.writer_agent, [str(uuid.uuid4())]
-        )
+        missing = await _refused(sessions, world.writer, world.writer_agent, [str(uuid.uuid4())])
         await _refused(sessions, world.writer, world.writer_agent, [ids["restricted"]])
-        await _refused(
-            sessions, world.writer, world.writer_agent, [ids["own"], ids["private"]]
-        )
+        await _refused(sessions, world.writer, world.writer_agent, [ids["own"], ids["private"]])
 
         # Kept: own, company-managed, group-shared, user-shared, and the
         # agent's own server the writer cannot see.
@@ -234,24 +221,21 @@ async def test_a_row_holding_a_stale_id_still_saves():
             ids["private"],
             ids["own"],
         ]
-        assert await _update(
-            sessions, world.writer, stale.id, tool_sources=[ids["private"].upper(), ids["own"]]
-        ) == [ids["private"].upper(), ids["own"]]
+        assert await _update(sessions, world.writer, stale.id, tool_sources=[ids["private"].upper(), ids["own"]]) == [
+            ids["private"].upper(),
+            ids["own"],
+        ]
         assert await _update(
             sessions,
             world.writer,
             stale.id,
             tool_sources=[ids["private"], ids["own"], ids["company"]],
         ) == [ids["private"], ids["own"], ids["company"]]
-        assert await _update(sessions, world.writer, stale.id, tool_sources=[ids["own"]]) == [
-            ids["own"]
-        ]
+        assert await _update(sessions, world.writer, stale.id, tool_sources=[ids["own"]]) == [ids["own"]]
 
         # Once removed, the stale server is an addition like any other.
         with pytest.raises(HTTPException) as exc:
-            await _update(
-                sessions, world.writer, stale.id, tool_sources=[ids["own"], ids["private"]]
-            )
+            await _update(sessions, world.writer, stale.id, tool_sources=[ids["own"], ids["private"]])
         assert exc.value.status_code == 400
 
 
@@ -263,13 +247,9 @@ async def test_admins_follow_the_agent_binding_rules():
         world = await _seed(sessions)
         ids = world.servers
 
-        assert await _create(sessions, world.admin, world.admin_agent, [ids["private"]]) == [
-            ids["private"]
-        ]
+        assert await _create(sessions, world.admin, world.admin_agent, [ids["private"]]) == [ids["private"]]
         await _refused(sessions, world.admin, world.company_agent, [ids["admin_own"]])
-        assert await _create(
-            sessions, world.admin, world.company_agent, [ids["company"]]
-        ) == [ids["company"]]
+        assert await _create(sessions, world.admin, world.company_agent, [ids["company"]]) == [ids["company"]]
 
 
 @pytest.mark.asyncio
@@ -310,13 +290,9 @@ async def test_a_duplicate_never_carries_a_server_the_copier_cannot_use():
                 _agentic_gate=None,
             )
         async with sessions() as session:
-            rows = await session.execute(
-                select(Assignment).where(Assignment.agent_id == uuid.UUID(copy.id))
-            )
+            rows = await session.execute(select(Assignment).where(Assignment.agent_id == uuid.UUID(copy.id)))
             scopes = {wf.name: wf.tool_sources for wf in rows.scalars().all()}
 
     assert scopes == {"Mixed": [ids["company"]], "Foreign only": [_NO_SERVER]}
     # The copier is told, by count only.
-    assert copy.warnings == [
-        "2 assignment MCP servers of the original agent were not copied: you cannot use them."
-    ]
+    assert copy.warnings == ["2 assignment MCP servers of the original agent were not copied: you cannot use them."]

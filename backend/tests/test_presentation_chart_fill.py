@@ -25,14 +25,11 @@ import re
 from pathlib import Path
 
 import pytest
-
 from app.services.presentation_export import LAYOUT_AUDIT_JS
-from app.services.presentation_layout import (
-    CHART_MIN_HEIGHT_PX,
-    LayoutReport,
-    findings_from_observations,
-    format_layout_report,
-)
+from app.services.presentation_layout import (CHART_MIN_HEIGHT_PX,
+                                              LayoutReport,
+                                              findings_from_observations,
+                                              format_layout_report)
 
 FRONTEND_PRESENTATION = Path(__file__).resolve().parents[2] / "frontend" / "src" / "components" / "presentation"
 

@@ -22,7 +22,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-
 from app.llm.base import FileRef
 from app.services import code_interpreter
 from app.services.builtin_tools import media

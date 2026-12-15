@@ -7,14 +7,10 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import opencti_trigger_provisioning as prov
-from app.services.organization.events import (
-    PAYLOAD_KEY,
-    annotate_payload,
-    concerned_organizations,
-    organization_ids_of,
-)
+from app.services.organization.events import (PAYLOAD_KEY, annotate_payload,
+                                              concerned_organizations,
+                                              organization_ids_of)
 
 PROVIDER = uuid.UUID("11111111-1111-4111-8111-111111111111")
 CUSTOMER = uuid.UUID("22222222-2222-4222-8222-222222222222")
@@ -22,8 +18,13 @@ CUSTOMER = uuid.UUID("22222222-2222-4222-8222-222222222222")
 
 def _org(oid, name, relationship, *, monitoring="on", identity="octi-org", role="tracked", archived=None):
     return SimpleNamespace(
-        id=oid, name=name, role=role, relationship=relationship, monitoring=monitoring,
-        opencti_organization_id=identity, archived_at=archived,
+        id=oid,
+        name=name,
+        role=role,
+        relationship=relationship,
+        monitoring=monitoring,
+        opencti_organization_id=identity,
+        archived_at=archived,
     )
 
 
@@ -34,9 +35,7 @@ def _spec(organizations):
 
 
 def test_the_default_scope_is_primary_and_changes_nothing():
-    spec = prov.read_provision_spec(
-        {"provider": "opencti", "provision": {"entity_types": ["Report"]}}
-    )
+    spec = prov.read_provision_spec({"provider": "opencti", "provision": {"entity_types": ["Report"]}})
     assert spec["organizations"] == "primary"
     assert spec["organization_refs"] == []
     assert json.loads(prov.trigger_filters(spec, [])) == {

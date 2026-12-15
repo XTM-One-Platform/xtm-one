@@ -42,17 +42,13 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from app.core.utils import format_exception_message
-from app.services.inventory.connectors.microsoft import (
-    REASON_NO_TOKEN,
-    REASON_NOT_CONNECTED,
-    EndpointRead,
-    _hostname_and_fqdn,
-    _seen,
-    _text,
-    has_credential,
-    os_family,
-    taxonomy,
-)
+from app.services.inventory.connectors.microsoft import (REASON_NO_TOKEN,
+                                                         REASON_NOT_CONNECTED,
+                                                         EndpointRead,
+                                                         _hostname_and_fqdn,
+                                                         _seen, _text,
+                                                         has_credential,
+                                                         os_family, taxonomy)
 
 if TYPE_CHECKING:
     from app.services.inventory.connectors.groups import GroupRead
@@ -497,7 +493,8 @@ async def export_assets(
     """Every asset of a Tenable asset export (``base_url||access_key||secret_key``), or the error; never raises."""
     from app.core.egress import egress_client
     from app.integrations.http import parse_compound_token, safe_request
-    from app.integrations.providers.tenable import build_tenable_headers, tenable_api_base
+    from app.integrations.providers.tenable import (build_tenable_headers,
+                                                    tenable_api_base)
 
     base_url, access_key, secret_key = (p.strip() for p in parse_compound_token(token, 3, greedy_last=True))
     if not access_key or not secret_key:
@@ -571,7 +568,8 @@ async def list_qualys_hosts(token: str, *, client: Any = None) -> tuple[list[dic
     """Every host of the Qualys host list (``base_url||username||password``), or the error; never raises."""
     from app.core.egress import egress_client
     from app.integrations.http import parse_compound_token, safe_request
-    from app.integrations.providers.qualys import build_qualys_headers, qualys_api_base
+    from app.integrations.providers.qualys import (build_qualys_headers,
+                                                   qualys_api_base)
     from app.services.branding import get_cached_branding
 
     base_url, username, password = (p.strip() for p in parse_compound_token(token, 3, greedy_last=True))
@@ -629,7 +627,8 @@ async def list_rapid7_assets(token: str, *, client: Any = None) -> tuple[list[Ma
     """Every InsightVM asset (``base_url||api_key``), or the error; never raises."""
     from app.core.egress import egress_client
     from app.integrations.http import parse_compound_token, safe_request
-    from app.integrations.providers.rapid7 import build_rapid7_headers, rapid7_api_base
+    from app.integrations.providers.rapid7 import (build_rapid7_headers,
+                                                   rapid7_api_base)
 
     base_url, api_key = (p.strip() for p in parse_compound_token(token, 2))
     if not api_key:
@@ -744,7 +743,8 @@ async def read_groups(
     source: str = TENABLE,
 ) -> GroupRead:
     """The scanner's tags as asset groups, each holding the asset ids it tags (#1556 model)."""
-    from app.services.inventory.connectors.groups import GroupRead, group_row, matches_search
+    from app.services.inventory.connectors.groups import (GroupRead, group_row,
+                                                          matches_search)
 
     result = GroupRead()
     wanted = dict(filters)

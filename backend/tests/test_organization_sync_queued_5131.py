@@ -13,7 +13,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services.inventory import asset_records as records
 from app.services.inventory import sync as osync
 
@@ -176,11 +175,10 @@ async def test_every_sync_of_run_all_meeting_the_writer_ends_queued_none_failed(
 async def test_the_syncs_are_read_by_every_ctem_reader_written_by_administrators(
     monkeypatch: pytest.MonkeyPatch, is_admin: bool, level: str | None, copilot: bool, allowed: bool
 ) -> None:
-    from fastapi import HTTPException
-
     from app.api.v1 import organization_profile as api
     from app.core.config import settings
     from app.services import ctem_access
+    from fastapi import HTTPException
 
     async def fake_level(_db: Any, _user: Any) -> str | None:
         return level

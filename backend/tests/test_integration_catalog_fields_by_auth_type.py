@@ -11,12 +11,9 @@ from __future__ import annotations
 from typing import Any, cast
 
 import pytest
-
-from app.api.v1.integration_catalog import (
-    PROVIDER_CATALOG,
-    credential_fields_by_auth_type,
-    supported_auth_types,
-)
+from app.api.v1.integration_catalog import (PROVIDER_CATALOG,
+                                            credential_fields_by_auth_type,
+                                            supported_auth_types)
 from app.api.v1.schemas.integration import ProviderCatalogItem
 
 

@@ -17,16 +17,16 @@ import re
 import uuid
 from contextlib import asynccontextmanager
 
-import pytest
-from sqlalchemy import select
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
+import pytest
 from app.models.agent import Agent
 from app.models.assignment import Assignment
-from app.models.fleet import FLEET_ROLE_CONNECTED, FLEET_ROLE_MEMBER, Fleet, FleetMember
+from app.models.fleet import (FLEET_ROLE_CONNECTED, FLEET_ROLE_MEMBER, Fleet,
+                              FleetMember)
 from app.models.user import User
 from app.services.builtin_tools.fleets import build_fleet_tools
 from app.services.fleet_fork import fork_fleet, source_changed, source_changes
+from sqlalchemy import select
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

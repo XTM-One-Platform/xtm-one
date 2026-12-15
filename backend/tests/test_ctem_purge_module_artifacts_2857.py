@@ -11,7 +11,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_case_artifacts as artifacts
 from app.services import ctem_signal_purge as purge
 

@@ -23,13 +23,8 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock
 
-import pytest
-from fastapi import HTTPException
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker
-from starlette.requests import Request
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.api.v1.assignments import followup_run, get_run_detail, list_all_runs
 from app.api.v1.helpers import ContinuedRunNotOpenableError
 from app.api.v1.schemas.assignment import FollowupRunRequest
@@ -37,6 +32,10 @@ from app.models.agent import Agent
 from app.models.assignment import Assignment, AssignmentRun
 from app.models.user import User
 from app.services import assignment_engine
+from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker
+from starlette.requests import Request
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

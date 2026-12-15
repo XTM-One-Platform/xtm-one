@@ -6,7 +6,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from app.services.video_studio import capture_rate, compositor_page, scroll_pacing
+from app.services.video_studio import (capture_rate, compositor_page,
+                                       scroll_pacing)
 
 
 def _event(step: int, *, painted: float, held: int = 0, discrete: bool = False, canvas: bool = False) -> dict:

@@ -9,9 +9,9 @@ resource not found". The uids the unified rules listing carries are served by
 from __future__ import annotations
 
 import pytest
-
 from app.api.v1.integration_catalog import build_dummy_token
-from app.integrations.providers.grafana import _PROVISIONING_RULES_PATH, build_tools
+from app.integrations.providers.grafana import (_PROVISIONING_RULES_PATH,
+                                                build_tools)
 from app.tools.base import CallableToolExecutor
 
 

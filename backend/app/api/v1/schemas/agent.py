@@ -16,13 +16,14 @@
 import json
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
-
-from app.api.v1.schemas.column_limits import column_length_validator, lone_surrogate_validator
+from app.api.v1.schemas.column_limits import (column_length_validator,
+                                              lone_surrogate_validator)
 from app.llm.agent_model import LLM_MODEL_SOURCE_ROUTING
 from app.models.agent import Agent
 from app.models.agent_template import AgentTemplate
 from app.services.element_scope import parse_scope_enforcement
+from pydantic import (BaseModel, Field, StringConstraints, field_validator,
+                      model_validator)
 
 #: The agent columns a create or update writes as sent. ``slug`` is bounded by
 #: ``validate_slug`` (a 400, after stripping), and ``template_slug`` only looks
@@ -134,8 +135,7 @@ def _normalize_kb_permissions(
         p = (perm or "").strip().lower()
         if p not in ("read", "write"):
             raise ValueError(
-                "knowledge_base_permissions values must be 'read' or 'write' "
-                f"(got {perm!r} for {kb_id!r})"
+                f"knowledge_base_permissions values must be 'read' or 'write' (got {perm!r} for {kb_id!r})"
             )
         normalized[kb_id] = p
     return normalized
@@ -175,8 +175,7 @@ def _normalize_skill_load_modes(
         m = (mode or "").strip().lower()
         if m not in ("progressive", "always"):
             raise ValueError(
-                "skill_load_modes values must be 'progressive' or 'always' "
-                f"(got {mode!r} for {skill_id!r})"
+                f"skill_load_modes values must be 'progressive' or 'always' (got {mode!r} for {skill_id!r})"
             )
         normalized[skill_id] = m
     return normalized
@@ -200,7 +199,8 @@ def _normalize_integration_template_read_only(v: list[str] | None) -> list[str] 
     """Canonical provider keys for ``integration_template_read_only``."""
     if v is None:
         return v
-    from app.services.integration_read_only import parse_integration_template_read_only
+    from app.services.integration_read_only import \
+        parse_integration_template_read_only
 
     value, error, _provided = parse_integration_template_read_only(v)
     if error:
@@ -213,9 +213,7 @@ def _normalize_integration_signatures(v: object) -> dict[str, dict[str, str]] | 
     if v is None:
         return v
     from app.services.email_signature_settings import (
-        compact_signatures,
-        parse_integration_signatures,
-    )
+        compact_signatures, parse_integration_signatures)
 
     value, error, _provided = parse_integration_signatures(v)
     if error:
@@ -230,7 +228,8 @@ def _normalize_integration_live_writes(v: object) -> dict[str, str] | None:
     """
     if v is None:
         return v
-    from app.services.integration_live_writes import parse_integration_live_writes
+    from app.services.integration_live_writes import \
+        parse_integration_live_writes
 
     value, error, _provided = parse_integration_live_writes(v)
     if error:
@@ -242,7 +241,8 @@ def _normalize_browser_profile_ids(v: list[str] | None) -> list[str] | None:
     """Canonical browser profile ids: UUIDs, deduplicated, at most ``MAX_BOUND_PROFILES``."""
     if v is None:
         return v
-    from app.services.browser_profiles.agent_access import normalize_profile_ids
+    from app.services.browser_profiles.agent_access import \
+        normalize_profile_ids
 
     return normalize_profile_ids(v) or []
 
@@ -569,12 +569,8 @@ class TransferAgentResponse(BaseModel):
 
 
 class CreateAgentRequest(BaseModel):
-    id: str | None = (
-        None  # Optional pre-generated UUID (frontend generates for webhook URLs)
-    )
-    slug: str | None = (
-        None  # Optional custom slug (auto-generated from name if not provided)
-    )
+    id: str | None = None  # Optional pre-generated UUID (frontend generates for webhook URLs)
+    slug: str | None = None  # Optional custom slug (auto-generated from name if not provided)
     template_slug: str | None = None
     name: str
     description: str | None = None
@@ -683,16 +679,12 @@ class CreateAgentRequest(BaseModel):
 
     @field_validator("knowledge_base_permissions")
     @classmethod
-    def validate_kb_permissions(
-        cls, v: dict[str, str] | None
-    ) -> dict[str, str] | None:
+    def validate_kb_permissions(cls, v: dict[str, str] | None) -> dict[str, str] | None:
         return _normalize_kb_permissions(v)
 
     @field_validator("skill_load_modes")
     @classmethod
-    def validate_skill_load_modes(
-        cls, v: dict[str, str] | None
-    ) -> dict[str, str] | None:
+    def validate_skill_load_modes(cls, v: dict[str, str] | None) -> dict[str, str] | None:
         return _normalize_skill_load_modes(v)
 
     @field_validator("integration_template_bindings")
@@ -702,18 +694,14 @@ class CreateAgentRequest(BaseModel):
 
     @field_validator("integration_element_enforcement")
     @classmethod
-    def validate_integration_element_enforcement(
-        cls, v: list[str] | None
-    ) -> list[str] | None:
+    def validate_integration_element_enforcement(cls, v: list[str] | None) -> list[str] | None:
         # Only the types a provider enforces: a switch that does nothing is
         # refused instead of stored.
         return parse_scope_enforcement(v)
 
     @field_validator("integration_read_only")
     @classmethod
-    def validate_integration_read_only(
-        cls, v: dict[str, list[str]] | None
-    ) -> dict[str, list[str]] | None:
+    def validate_integration_read_only(cls, v: dict[str, list[str]] | None) -> dict[str, list[str]] | None:
         return _normalize_integration_read_only(v)
 
     @field_validator("integration_template_read_only")
@@ -723,9 +711,7 @@ class CreateAgentRequest(BaseModel):
 
     @field_validator("integration_signatures", mode="before")
     @classmethod
-    def validate_integration_signatures(
-        cls, v: object
-    ) -> dict[str, dict[str, str]] | None:
+    def validate_integration_signatures(cls, v: object) -> dict[str, dict[str, str]] | None:
         return _normalize_integration_signatures(v)
 
     @field_validator("integration_live_writes", mode="before")
@@ -936,16 +922,12 @@ class UpdateAgentRequest(BaseModel):
 
     @field_validator("knowledge_base_permissions")
     @classmethod
-    def validate_kb_permissions(
-        cls, v: dict[str, str] | None
-    ) -> dict[str, str] | None:
+    def validate_kb_permissions(cls, v: dict[str, str] | None) -> dict[str, str] | None:
         return _normalize_kb_permissions(v)
 
     @field_validator("skill_load_modes")
     @classmethod
-    def validate_skill_load_modes(
-        cls, v: dict[str, str] | None
-    ) -> dict[str, str] | None:
+    def validate_skill_load_modes(cls, v: dict[str, str] | None) -> dict[str, str] | None:
         return _normalize_skill_load_modes(v)
 
     @field_validator("integration_template_bindings")
@@ -955,18 +937,14 @@ class UpdateAgentRequest(BaseModel):
 
     @field_validator("integration_element_enforcement")
     @classmethod
-    def validate_integration_element_enforcement(
-        cls, v: list[str] | None
-    ) -> list[str] | None:
+    def validate_integration_element_enforcement(cls, v: list[str] | None) -> list[str] | None:
         # Only the types a provider enforces: a switch that does nothing is
         # refused instead of stored.
         return parse_scope_enforcement(v)
 
     @field_validator("integration_read_only")
     @classmethod
-    def validate_integration_read_only(
-        cls, v: dict[str, list[str]] | None
-    ) -> dict[str, list[str]] | None:
+    def validate_integration_read_only(cls, v: dict[str, list[str]] | None) -> dict[str, list[str]] | None:
         return _normalize_integration_read_only(v)
 
     @field_validator("integration_template_read_only")
@@ -976,9 +954,7 @@ class UpdateAgentRequest(BaseModel):
 
     @field_validator("integration_signatures", mode="before")
     @classmethod
-    def validate_integration_signatures(
-        cls, v: object
-    ) -> dict[str, dict[str, str]] | None:
+    def validate_integration_signatures(cls, v: object) -> dict[str, dict[str, str]] | None:
         return _normalize_integration_signatures(v)
 
     @field_validator("integration_live_writes", mode="before")

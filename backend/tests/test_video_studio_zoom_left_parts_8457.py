@@ -12,7 +12,6 @@ an exact zoom in none, and the step words carry the count.
 from __future__ import annotations
 
 import numpy as np
-
 from app.services.video_studio import scroll_pacing
 
 SHAPE = (240, 320)

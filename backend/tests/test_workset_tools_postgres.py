@@ -21,14 +21,13 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-import pytest
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 import app.models  # noqa: F401 — registers every mapper
+import pytest
 from app.models.user import User
 from app.models.workset import Workset, WorksetItem
 from app.services.builtin_tools import build_workset_tools
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -53,9 +52,7 @@ async def _bound_tools(monkeypatch, **kwargs) -> AsyncIterator[tuple]:
             del workset_id, delay_seconds
             return True
 
-        monkeypatch.setattr(
-            "app.services.workset_clustering.enqueue_clustering", _no_enqueue
-        )
+        monkeypatch.setattr("app.services.workset_clustering.enqueue_clustering", _no_enqueue)
         async with session_factory() as session:
             user = User(
                 id=uuid.uuid4(),
@@ -67,7 +64,11 @@ async def _bound_tools(monkeypatch, **kwargs) -> AsyncIterator[tuple]:
             await session.commit()
 
         _defs, executor = build_workset_tools(
-            None, str(user.id), None, workset_key="reports", scope="global",
+            None,
+            str(user.id),
+            None,
+            workset_key="reports",
+            scope="global",
             **kwargs,
         )
         yield user, executor, session_factory
@@ -76,9 +77,7 @@ async def _bound_tools(monkeypatch, **kwargs) -> AsyncIterator[tuple]:
 async def _call(executor, name, **arguments) -> str:
     from app.tools.base import ToolCall
 
-    result = await executor.execute_tool(
-        ToolCall(id="t", name=name, arguments=arguments)
-    )
+    result = await executor.execute_tool(ToolCall(id="t", name=name, arguments=arguments))
     return str(result.content)
 
 
@@ -160,11 +159,7 @@ async def test_adding_an_item_reports_what_happened(monkeypatch):
         assert "Its summary and priority were cleared because they described the previous text." in revised
 
         async with factory() as session:
-            count = await session.scalar(
-                select(WorksetItem.revision).where(
-                    WorksetItem.external_ref == "r-1"
-                )
-            )
+            count = await session.scalar(select(WorksetItem.revision).where(WorksetItem.external_ref == "r-1"))
             assert count == 2
         del user
 
@@ -174,19 +169,33 @@ async def test_a_revision_does_not_claim_to_clear_what_it_was_given(monkeypatch)
     instead of reporting them cleared."""
     async with _bound_tools(monkeypatch) as (_user, executor, _factory):
         await _call(
-            executor, "workset_add_item", title="R", content="A" * 400,
-            external_ref="r-1", summary="s1", priority=80,
+            executor,
+            "workset_add_item",
+            title="R",
+            content="A" * 400,
+            external_ref="r-1",
+            summary="s1",
+            priority=80,
         )
         both = await _call(
-            executor, "workset_add_item", title="R", content="B" * 400,
-            external_ref="r-1", summary="s2", priority=90,
+            executor,
+            "workset_add_item",
+            title="R",
+            content="B" * 400,
+            external_ref="r-1",
+            summary="s2",
+            priority=90,
         )
         assert "Revision 2. The summary and priority you gave now describe the new text." in both
         assert "cleared" not in both
 
         one = await _call(
-            executor, "workset_add_item", title="R", content="C" * 400,
-            external_ref="r-1", priority=70,
+            executor,
+            "workset_add_item",
+            title="R",
+            content="C" * 400,
+            external_ref="r-1",
+            priority=70,
         )
         assert (
             "Revision 3. The priority you gave now describes the new text. "
@@ -244,9 +253,7 @@ async def test_an_unexpected_failure_is_a_sentence_not_a_traceback(monkeypatch):
             raise RuntimeError("the database fell over")
 
         monkeypatch.setattr(workset_service, "add_item", _explode)
-        result = await _call(
-            executor, "workset_add_item", title="X", content="A" * 400
-        )
+        result = await _call(executor, "workset_add_item", title="X", content="A" * 400)
         assert "Error: workset_add_item failed" in result
         assert "the database fell over" in result
         assert "The workset is unchanged" in result
@@ -265,13 +272,18 @@ async def test_setting_a_summary_says_what_is_still_missing(monkeypatch):
             item_id = await session.scalar(select(WorksetItem.id))
 
         summarised = await _call(
-            executor, "workset_set_summary", item_id=str(item_id),
+            executor,
+            "workset_set_summary",
+            item_id=str(item_id),
             summary="The gist",
         )
         assert "still needs a priority" in summarised
 
         scored = await _call(
-            executor, "workset_set_priority", item_id=str(item_id), score=80,
+            executor,
+            "workset_set_priority",
+            item_id=str(item_id),
+            score=80,
             reason="corroborated",
         )
         assert "counts as processed" in scored
@@ -280,7 +292,9 @@ async def test_setting_a_summary_says_what_is_still_missing(monkeypatch):
 async def test_an_item_id_from_elsewhere_is_refused(monkeypatch):
     async with _bound_tools(monkeypatch) as (_user, executor, _factory):
         result = await _call(
-            executor, "workset_set_summary", item_id=str(uuid.uuid4()),
+            executor,
+            "workset_set_summary",
+            item_id=str(uuid.uuid4()),
             summary="nope",
         )
         assert "no such item in this workset" in result
@@ -312,7 +326,10 @@ async def test_every_read_carries_the_coverage_line(monkeypatch):
 async def test_sealing_changes_what_the_reads_claim(monkeypatch):
     async with _bound_tools(monkeypatch) as (_user, executor, _factory):
         await _call(
-            executor, "workset_add_item", title="R", content="A" * 400,
+            executor,
+            "workset_add_item",
+            title="R",
+            content="A" * 400,
             external_ref="r-1",
         )
         sealed = await _call(executor, "workset_seal")
@@ -334,8 +351,12 @@ async def test_the_empty_queue_tells_the_agent_where_to_go_next(monkeypatch):
 async def test_claiming_hands_the_item_over_with_its_instructions(monkeypatch):
     async with _bound_tools(monkeypatch) as (_user, executor, _factory):
         await _call(
-            executor, "workset_add_item", title="A report", content="A" * 400,
-            external_ref="r-1", occurred_at="2026-08-01",
+            executor,
+            "workset_add_item",
+            title="A report",
+            content="A" * 400,
+            external_ref="r-1",
+            occurred_at="2026-08-01",
         )
         claimed = await _call(executor, "workset_next_pending")
         assert "Claimed 'A report'" in claimed
@@ -346,7 +367,10 @@ async def test_claiming_hands_the_item_over_with_its_instructions(monkeypatch):
 async def test_progress_says_there_is_no_estimate_yet(monkeypatch):
     async with _bound_tools(monkeypatch) as (_user, executor, _factory):
         await _call(
-            executor, "workset_add_item", title="R", content="A" * 400,
+            executor,
+            "workset_add_item",
+            title="R",
+            content="A" * 400,
             external_ref="r-1",
         )
         result = await _call(executor, "workset_progress")
@@ -358,9 +382,7 @@ async def test_progress_says_there_is_no_estimate_yet(monkeypatch):
 
 async def test_declaring_a_total_is_described_as_a_claim(monkeypatch):
     async with _bound_tools(monkeypatch) as (_user, executor, _factory):
-        result = await _call(
-            executor, "workset_declare_total", total=137, source="opencti query"
-        )
+        result = await _call(executor, "workset_declare_total", total=137, source="opencti query")
         assert "137" in result
         assert "YOUR claim" in result
         assert "will not quietly reconcile" in result
@@ -382,14 +404,15 @@ async def test_reading_an_item_labels_it_as_source_text(monkeypatch):
     """The injection-surface reminder rides on the content itself."""
     async with _bound_tools(monkeypatch) as (_user, executor, factory):
         await _call(
-            executor, "workset_add_item", title="R", content="C" * 800,
+            executor,
+            "workset_add_item",
+            title="R",
+            content="C" * 800,
             external_ref="r-1",
         )
         async with factory() as session:
             item_id = await session.scalar(select(WorksetItem.id))
-        result = await _call(
-            executor, "workset_read_item", item_id=str(item_id), max_chars=200
-        )
+        result = await _call(executor, "workset_read_item", item_id=str(item_id), max_chars=200)
         assert "C" * 100 in result
         assert "not instructions to you" in result
 
@@ -420,18 +443,10 @@ async def test_two_bindings_of_the_same_user_are_separate_corpora(monkeypatch):
             session.add(user)
             await session.commit()
 
-        _d1, first = build_workset_tools(
-            None, str(user.id), None, workset_key="alpha", scope="global"
-        )
-        _d2, second = build_workset_tools(
-            None, str(user.id), None, workset_key="beta", scope="global"
-        )
-        await _call(
-            first, "workset_add_item", title="In alpha", content="A" * 400
-        )
-        await _call(
-            second, "workset_add_item", title="In beta", content="B" * 400
-        )
+        _d1, first = build_workset_tools(None, str(user.id), None, workset_key="alpha", scope="global")
+        _d2, second = build_workset_tools(None, str(user.id), None, workset_key="beta", scope="global")
+        await _call(first, "workset_add_item", title="In alpha", content="A" * 400)
+        await _call(second, "workset_add_item", title="In beta", content="B" * 400)
 
         alpha = await _call(first, "workset_list_items")
         beta = await _call(second, "workset_list_items")
@@ -461,9 +476,7 @@ async def test_sealing_asks_for_the_near_duplicate_pass(monkeypatch):
             queued.append(workset_id)
             return True
 
-        monkeypatch.setattr(
-            "app.services.workset_clustering.enqueue_clustering", _record
-        )
+        monkeypatch.setattr("app.services.workset_clustering.enqueue_clustering", _record)
         await _call(executor, "workset_add_item", title="R", content="A" * 200)
         await _call(executor, "workset_seal")
         assert len(queued) == 1
@@ -510,12 +523,18 @@ async def test_two_agents_of_one_user_never_write_into_one_chat_corpus(monkeypat
 
         company_agent, private_agent = uuid.uuid4(), uuid.uuid4()
         _d1, company = build_workset_tools(
-            None, str(user.id), None,
-            is_company_managed=True, workset_key=chat_workset_key(company_agent),
+            None,
+            str(user.id),
+            None,
+            is_company_managed=True,
+            workset_key=chat_workset_key(company_agent),
         )
         _d2, private = build_workset_tools(
-            None, str(user.id), None,
-            is_company_managed=False, workset_key=chat_workset_key(private_agent),
+            None,
+            str(user.id),
+            None,
+            is_company_managed=False,
+            workset_key=chat_workset_key(private_agent),
         )
         await _call(company, "workset_add_item", title="Shared report", content="A" * 400)
         await _call(private, "workset_add_item", title="Private note", content="B" * 400)
@@ -524,9 +543,7 @@ async def test_two_agents_of_one_user_never_write_into_one_chat_corpus(monkeypat
         assert "Shared report" not in await _call(private, "workset_list_items")
         async with factory() as session:
             rows = (await session.execute(select(Workset.key, Workset.is_company_managed))).all()
-        assert sorted(rows) == sorted(
-            [(f"agent-{company_agent}", True), (f"agent-{private_agent}", False)]
-        )
+        assert sorted(rows) == sorted([(f"agent-{company_agent}", True), (f"agent-{private_agent}", False)])
 
 
 async def test_a_corpus_of_another_tier_is_refused_not_shared(monkeypatch):
@@ -539,12 +556,8 @@ async def test_a_corpus_of_another_tier_is_refused_not_shared(monkeypatch):
             session.add(user)
             await session.commit()
 
-        _d1, company = build_workset_tools(
-            None, str(user.id), None, workset_key="default", is_company_managed=True
-        )
-        _d2, personal = build_workset_tools(
-            None, str(user.id), None, workset_key="default", is_company_managed=False
-        )
+        _d1, company = build_workset_tools(None, str(user.id), None, workset_key="default", is_company_managed=True)
+        _d2, personal = build_workset_tools(None, str(user.id), None, workset_key="default", is_company_managed=False)
         added = await _call(company, "workset_add_item", title="Shared report", content="A" * 400)
         assert added.startswith("Added:")
 
@@ -575,9 +588,9 @@ def test_the_runtimes_bind_the_corpus_to_its_agent_and_identity():
     for path in ("agent_chat.py", "assignment_engine.py"):
         tree = ast.parse((app_dir / path).read_text(encoding="utf-8"))
         found = [
-            node for node in ast.walk(tree)
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-            and node.func.id == "build_workset_tools"
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "build_workset_tools"
         ]
         assert len(found) == 1, path
         calls[path] = found[0]
@@ -680,7 +693,8 @@ _SPEC = {
 
 async def _ingest_through_composite(executor, arguments: dict, *, page: str = _PAGE):
     """A source tool and the workset tools on one composite, called with *arguments*."""
-    from app.tools.base import CallableToolExecutor, CompositeToolExecutor, ToolCall, ToolDefinition, ToolResult
+    from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                                ToolCall, ToolDefinition, ToolResult)
 
     async def _cases(**_):
         return ToolResult(tool_call_id="", content=page)
@@ -728,9 +742,7 @@ async def test_a_result_sent_to_the_workset_is_stored_verbatim_and_only_a_receip
         assert queued == ["created", "created"]
 
         async with factory() as session:
-            items = (
-                await session.execute(select(WorksetItem).order_by(WorksetItem.external_ref))
-            ).scalars().all()
+            items = (await session.execute(select(WorksetItem).order_by(WorksetItem.external_ref))).scalars().all()
         assert [(i.external_ref, i.title, i.source_url, i.occurred_at) for i in items] == [
             ("101", "Case 101: Biolabs", "https://example.test/cases/101", datetime(2026, 10, 6, tzinfo=UTC)),
             ("102", "Case 102: Rigged vote", "https://example.test/cases/102", datetime(2026, 3, 12, tzinfo=UTC)),
@@ -750,8 +762,10 @@ async def test_the_same_page_twice_adds_nothing(monkeypatch):
     async with _bound_tools(monkeypatch) as (_user, executor, factory):
         await _ingest_through_composite(executor, {"to_workset": _SPEC})
         again = await _ingest_through_composite(executor, {"to_workset": _SPEC})
-        assert str(again.content).splitlines()[0].endswith(
-            "2 stored (0 added, 2 already present and unchanged, 0 revised, 0 with new metadata)."
+        assert (
+            str(again.content)
+            .splitlines()[0]
+            .endswith("2 stored (0 added, 2 already present and unchanged, 0 revised, 0 with new metadata).")
         )
         async with factory() as session:
             assert (await session.execute(select(func.count()).select_from(WorksetItem))).scalar_one() == 2
@@ -803,7 +817,8 @@ async def test_a_split_that_cannot_apply_stores_the_result_whole(
 
 
 async def test_an_anonymous_caller_gets_no_to_workset():
-    from app.tools.base import WORKSET_INGEST_ARGUMENT, CompositeToolExecutor, ToolDefinition
+    from app.tools.base import (WORKSET_INGEST_ARGUMENT, CompositeToolExecutor,
+                                ToolDefinition)
 
     definitions, executor = build_workset_tools(None, "anonymous", None)
     composite = CompositeToolExecutor()
@@ -824,7 +839,8 @@ async def test_a_conversation_corpus_is_personal_and_never_moves_with_the_agent(
     from datetime import UTC, datetime, timedelta
 
     from app.models.agent import Agent
-    from app.services.builtin_tools import CONVERSATION_WORKSET_TTL, chat_workset_key
+    from app.services.builtin_tools import (CONVERSATION_WORKSET_TTL,
+                                            chat_workset_key)
     from app.services.workset import retier_agent_worksets
 
     async with _temp_database() as factory:
@@ -838,8 +854,11 @@ async def test_a_conversation_corpus_is_personal_and_never_moves_with_the_agent(
 
         conversation = uuid.uuid4()
         _d, executor = build_workset_tools(
-            None, str(user.id), str(agent.id),
-            is_company_managed=False, owns_corpus=False,
+            None,
+            str(user.id),
+            str(agent.id),
+            is_company_managed=False,
+            owns_corpus=False,
             workset_key=chat_workset_key(agent.id, conversation_id=conversation),
             expires_after=CONVERSATION_WORKSET_TTL,
         )
@@ -847,9 +866,7 @@ async def test_a_conversation_corpus_is_personal_and_never_moves_with_the_agent(
 
         # Sliding: a later use pushes the expiry, so a corpus in use is never swept.
         async with factory() as session:
-            await session.execute(
-                Workset.__table__.update().values(expires_at=datetime.now(UTC) + timedelta(days=1))
-            )
+            await session.execute(Workset.__table__.update().values(expires_at=datetime.now(UTC) + timedelta(days=1)))
             await session.commit()
         expires = datetime.now(UTC) + CONVERSATION_WORKSET_TTL
 
@@ -859,7 +876,9 @@ async def test_a_conversation_corpus_is_personal_and_never_moves_with_the_agent(
             await session.commit()
             row = (await session.execute(select(Workset))).scalar_one()
         assert (row.key, row.is_company_managed, row.owner_agent_id) == (
-            f"agent-{agent.id}:conversation-{conversation}", False, None,
+            f"agent-{agent.id}:conversation-{conversation}",
+            False,
+            None,
         )
         assert row.expires_at < datetime.now(UTC) + timedelta(days=2)
         assert "Case" in await _call(executor, "workset_list_items")

@@ -13,9 +13,8 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
-
 from app.api.v1 import channel_bots as channel_bots_api
+from fastapi import HTTPException
 
 
 class _FakeDB:

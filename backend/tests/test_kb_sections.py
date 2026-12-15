@@ -14,24 +14,12 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-
-from app.services.kb_sections import (
-    SectionError,
-    find_section,
-    insert_after,
-    parse_outline,
-    replace_section,
-)
-from tests.test_kb_full_document_access import (
-    DOC_ID,
-    _call,
-    _doc,
-    _FakeSession,
-    _kb,
-    _patch_session,
-    _read_executor,
-    _update_executor,
-)
+from app.services.kb_sections import (SectionError, find_section, insert_after,
+                                      parse_outline, replace_section)
+from tests.test_kb_full_document_access import (DOC_ID, _call, _doc,
+                                                _FakeSession, _kb,
+                                                _patch_session, _read_executor,
+                                                _update_executor)
 
 DOC = (
     "# Runbook\n"

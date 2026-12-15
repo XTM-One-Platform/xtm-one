@@ -21,12 +21,12 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
-
 from app.api.v1 import runners as runners_api
-from app.api.v1.helpers import SHARE_PERMISSION_CONFIG, SHARE_PERMISSION_READ_ONLY
+from app.api.v1.helpers import (SHARE_PERMISSION_CONFIG,
+                                SHARE_PERMISSION_READ_ONLY)
 from app.models.audit_log import AuditLog
 from app.models.runner import Runner
+from fastapi import HTTPException
 
 OWNER_EMAIL = "owner@example.com"
 
@@ -189,9 +189,7 @@ def test_only_the_admin_role_alone_makes_an_oversight_read():
     assert not runners_api.is_admin_oversight_read(
         admin, _runner(owner=member.id, grants={str(admin.id): SHARE_PERMISSION_CONFIG}), []
     )
-    assert not runners_api.is_admin_oversight_read(
-        admin, _runner(owner=None, company_managed=True), []
-    )
+    assert not runners_api.is_admin_oversight_read(admin, _runner(owner=None, company_managed=True), [])
     # A member never reads through a bypass - the visibility query scopes them.
     assert not runners_api.is_admin_oversight_read(member, _runner(owner=admin.id), [])
 

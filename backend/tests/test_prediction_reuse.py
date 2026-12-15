@@ -1,5 +1,4 @@
-"""Prediction reuse: the input fingerprint, when a stored result may be reused, and how reuse shows.
-"""
+"""Prediction reuse: the input fingerprint, when a stored result may be reused, and how reuse shows."""
 
 from __future__ import annotations
 
@@ -9,13 +8,9 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import text
-
 from app.api.v1 import evaluations as evaluations_api
-from app.api.v1.schemas.evaluation import (
-    CreateEvaluationRequest,
-    EvaluationRunResponse,
-)
+from app.api.v1.schemas.evaluation import (CreateEvaluationRequest,
+                                           EvaluationRunResponse)
 from app.models.agent import Agent
 from app.models.dataset import Dataset, DatasetEntry
 from app.models.dataset_version import DatasetVersion, DatasetVersionEntry
@@ -23,11 +18,10 @@ from app.models.evaluation import Evaluation, EvaluationResult, EvaluationRun
 from app.models.flow import Flow
 from app.models.user import User
 from app.services import evaluation_engine as ee
-from app.services.evaluation.fingerprint import (
-    compute_input_fingerprint,
-    is_result_reusable,
-)
+from app.services.evaluation.fingerprint import (compute_input_fingerprint,
+                                                 is_result_reusable)
 from app.services.evaluation.run_mode import FALLBACK_MODE
+from sqlalchemy import text
 from tests.evaluation_helpers import rescore_as_started, run_on_postgres
 from tests.scratch_database import scratch_database
 
@@ -95,9 +89,7 @@ def test_a_skill_version_change_changes_the_fingerprint_and_no_skill_keeps_it():
 def test_an_answer_produced_behind_the_gate_is_never_reused_without_it():
     """The two approval settings never share a stored answer in Full Loop, alone or with the guard setting."""
     off = compute_input_fingerprint(execution_mode="full_loop", **_GUARD_FINGERPRINT_INPUT)
-    on = compute_input_fingerprint(
-        execution_mode="full_loop", require_tool_approval=True, **_GUARD_FINGERPRINT_INPUT
-    )
+    on = compute_input_fingerprint(execution_mode="full_loop", require_tool_approval=True, **_GUARD_FINGERPRINT_INPUT)
     guarded = compute_input_fingerprint(
         execution_mode="full_loop", apply_prompt_guards=True, **_GUARD_FINGERPRINT_INPUT
     )
@@ -185,11 +177,7 @@ def test_llm_only_ignores_the_full_loop_only_inputs(override):
 def test_a_setting_left_off_keeps_the_fingerprint_stored_before_it(base, setting, stored_digest):
     # Update a digest only when the fingerprint changes on purpose: a new value
     # here means every stored answer stops being reused.
-    assert (
-        compute_input_fingerprint(**{**base, **setting})
-        == compute_input_fingerprint(**base)
-        == stored_digest
-    )
+    assert compute_input_fingerprint(**{**base, **setting}) == compute_input_fingerprint(**base) == stored_digest
 
 
 _JSON_SCHEMA = {"type": "object", "properties": {"verdict": {"type": "string"}}}
@@ -202,9 +190,7 @@ def test_a_json_producer_never_reuses_an_answer_delivered_under_another_contract
     stored_before = compute_input_fingerprint(**base)
     no_schema = compute_input_fingerprint(**base, output_format="json")
     with_schema = compute_input_fingerprint(**base, output_format="json", output_schema=_JSON_SCHEMA)
-    other_schema = compute_input_fingerprint(
-        **base, output_format="json", output_schema={"type": "array"}
-    )
+    other_schema = compute_input_fingerprint(**base, output_format="json", output_schema={"type": "array"})
     assert len({stored_before, no_schema, with_schema, other_schema}) == 4
 
 
@@ -373,9 +359,7 @@ async def test_find_reusable_prediction_skips_an_anomaly_source(anomaly, output,
     rows = [(newest, "completed")]
     if clean_behind_it:
         rows.append((clean, "completed"))
-    picked = await ee._find_reusable_prediction(
-        _FakeReuseSession(rows), uuid.uuid4(), uuid.uuid4(), "fingerprint"
-    )
+    picked = await ee._find_reusable_prediction(_FakeReuseSession(rows), uuid.uuid4(), uuid.uuid4(), "fingerprint")
     assert picked is (clean if clean_behind_it else None)
 
 
@@ -417,7 +401,11 @@ async def test_the_lookup_skips_fallbacks_in_its_query_and_returns_the_valid_sou
         await s.flush()
         runs = [
             EvaluationRun(
-                evaluation_id=evaluation.id, agent_id=agent.id, model_id="m", status="completed", trigger_reason="manual"
+                evaluation_id=evaluation.id,
+                agent_id=agent.id,
+                model_id="m",
+                status="completed",
+                trigger_reason="manual",
             )
             for _ in range(3)
         ]
@@ -463,9 +451,8 @@ async def test_the_lookup_skips_fallbacks_in_its_query_and_returns_the_valid_sou
 @pytest.mark.integration
 async def test_an_answer_stored_before_the_agent_became_a_json_producer_is_not_reused(monkeypatch):
     """An unchanged agent reuses its answer; the same agent turned JSON producer does not."""
-    from sqlalchemy import select
-
     from app.models.dataset import EvaluationDataset
+    from sqlalchemy import select
     from tests.evaluation_helpers import seed_provider
     from tests.scratch_database import ALL_TABLES
 
@@ -519,9 +506,7 @@ async def test_an_answer_stored_before_the_agent_became_a_json_producer_is_not_r
             async with sm() as s:
                 await ee.execute_evaluation_run(s, str(run_id))
             async with sm() as s:
-                return (
-                    await s.execute(select(EvaluationResult).where(EvaluationResult.run_id == run_id))
-                ).scalar_one()
+                return (await s.execute(select(EvaluationResult).where(EvaluationResult.run_id == run_id))).scalar_one()
 
         await _run()
         unchanged = await _run()
@@ -539,12 +524,11 @@ async def test_an_answer_stored_before_the_agent_became_a_json_producer_is_not_r
 @pytest.mark.integration
 async def test_a_reused_answer_without_a_step_timeline_is_priced_from_its_source_s_spans(monkeypatch):
     """The source kept only trace ids: the reused entry records the same cost, not none."""
-    from sqlalchemy import select
-
     from app.models.dataset import EvaluationDataset
     from app.models.evaluation_metric import EvaluationMetric
     from app.models.llm_trace import LLMTrace
     from app.services.evaluation.aggregation import LLM_COST_KEY
+    from sqlalchemy import select
     from tests.evaluation_helpers import seed_provider
     from tests.scratch_database import ALL_TABLES
 
@@ -581,8 +565,12 @@ async def test_a_reused_answer_without_a_step_timeline_is_priced_from_its_source
             s.add(DatasetEntry(dataset_id=dataset.id, position=0, input_prompt="Question", expected_answer="a"))
             s.add(
                 LLMTrace(
-                    id=trace_id, source="evaluation", name="agent", started_at=datetime.now(UTC),
-                    input_tokens=1_000_000, output_tokens=500_000,
+                    id=trace_id,
+                    source="evaluation",
+                    name="agent",
+                    started_at=datetime.now(UTC),
+                    input_tokens=1_000_000,
+                    output_tokens=500_000,
                 )
             )
             await s.commit()
@@ -624,9 +612,8 @@ async def test_a_reused_answer_without_a_step_timeline_is_priced_from_its_source
 @pytest.mark.integration
 async def test_an_answer_is_judged_against_the_same_tools_fresh_reused_and_rescored(monkeypatch):
     """Reuse and rescore give the judge the tools the agent had, as the fresh pass did."""
-    from sqlalchemy import select
-
     from app.models.dataset import EvaluationDataset
+    from sqlalchemy import select
     from tests.evaluation_helpers import seed_provider
     from tests.scratch_database import ALL_TABLES
 
@@ -687,9 +674,7 @@ async def test_an_answer_is_judged_against_the_same_tools_fresh_reused_and_resco
             async with sm() as s:
                 await ee.execute_evaluation_run(s, str(run_id))
             async with sm() as s:
-                return (
-                    await s.execute(select(EvaluationResult).where(EvaluationResult.run_id == run_id))
-                ).scalar_one()
+                return (await s.execute(select(EvaluationResult).where(EvaluationResult.run_id == run_id))).scalar_one()
 
         fresh = await _run()
         reused = await _run()
@@ -713,12 +698,12 @@ async def _full_loop_evaluation_on_a_knowledge_base(monkeypatch):
     the document through the REST route, and ``agent_calls``, the prompts the agent was
     actually run on.
     """
-    from sqlalchemy import select
-
     from app.api.v1 import knowledge_bases as kb_api
-    from app.api.v1.schemas.knowledge_base import UpdateKnowledgeDocumentRequest
+    from app.api.v1.schemas.knowledge_base import \
+        UpdateKnowledgeDocumentRequest
     from app.models.dataset import EvaluationDataset
     from app.models.knowledge_base import KnowledgeBase, KnowledgeDocument
+    from sqlalchemy import select
     from tests.evaluation_helpers import seed_provider
     from tests.scratch_database import ALL_TABLES
 
@@ -747,12 +732,12 @@ async def _full_loop_evaluation_on_a_knowledge_base(monkeypatch):
     monkeypatch.setattr(ee, "score_result", _judge)
     monkeypatch.setattr(ee, "_build_run_price_rows", _no_price_rows)
 
-    async with scratch_database(
-        "reusekb", tables=ALL_TABLES, extensions=("vector",), stub_worker_queue=True
-    ) as db:
+    async with scratch_database("reusekb", tables=ALL_TABLES, extensions=("vector",), stub_worker_queue=True) as db:
         sm = db.sessions
         async with sm() as s:
-            user = User(email=f"kb-{uuid.uuid4().hex[:8]}@example.com", full_name="Owner", hashed_password="x", role="admin")
+            user = User(
+                email=f"kb-{uuid.uuid4().hex[:8]}@example.com", full_name="Owner", hashed_password="x", role="admin"
+            )
             s.add(user)
             await s.flush()
             kb = KnowledgeBase(name="Policies", user_id=user.id)
@@ -792,9 +777,7 @@ async def _full_loop_evaluation_on_a_knowledge_base(monkeypatch):
             async with sm() as s:
                 await ee.execute_evaluation_run(s, str(run_id))
             async with sm() as s:
-                return (
-                    await s.execute(select(EvaluationResult).where(EvaluationResult.run_id == run_id))
-                ).scalar_one()
+                return (await s.execute(select(EvaluationResult).where(EvaluationResult.run_id == run_id))).scalar_one()
 
         async def _edit_document() -> None:
             async with sm() as s:
@@ -891,9 +874,8 @@ async def test_an_answer_a_callback_carried_is_never_reused_by_a_run_that_waits_
 async def test_a_run_whose_reused_answer_counts_is_completed_beside_an_entry_left_out(monkeypatch):
     """A reused answer is scored, so it counts in the headlines like a fresh one: a run
     holding one beside an entry our side failed is a measurement, ``completed``."""
-    from sqlalchemy import select
-
     from app.models.dataset import EvaluationDataset
+    from sqlalchemy import select
     from tests.evaluation_helpers import seed_provider
     from tests.scratch_database import ALL_TABLES
 
@@ -962,12 +944,16 @@ async def test_a_run_whose_reused_answer_counts_is_completed_beside_an_entry_lef
         second = await _run()
         async with sm() as s:
             reused = (
-                await s.execute(
-                    select(EvaluationResult.is_reused).where(
-                        EvaluationResult.run_id == second.id, EvaluationResult.is_reused.is_(True)
+                (
+                    await s.execute(
+                        select(EvaluationResult.is_reused).where(
+                            EvaluationResult.run_id == second.id, EvaluationResult.is_reused.is_(True)
+                        )
                     )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
 
     assert agent_calls.count("Question 0") == 1, "the second run did not reuse the answer"
     assert reused == [True]
@@ -1057,7 +1043,9 @@ async def test_get_avg_sub_scores_counts_reused_and_judge_failed_entries(rows, e
         s.add_all([run, other_run])
         await s.flush()
         s.add_all(
-            EvaluationResult(run_id=run.id, agent_output="a", score=0, evaluator_reasoning="r", duration_seconds=1, **row)
+            EvaluationResult(
+                run_id=run.id, agent_output="a", score=0, evaluator_reasoning="r", duration_seconds=1, **row
+            )
             for row in rows
         )
         # Another run's entry, never counted in this one's.
@@ -1119,9 +1107,8 @@ def test_evaluation_create_defaults_reuse_on():
 async def test_an_answer_produced_in_a_degraded_state_is_scored_and_never_reused(monkeypatch, degraded, held, recorded):
     """Scored in its run with the state recorded; the next run executes the entry
     again, and that clean answer is the one a third run reuses."""
-    from sqlalchemy import select
-
     from app.models.dataset import EvaluationDataset
+    from sqlalchemy import select
     from tests.evaluation_helpers import seed_provider
     from tests.scratch_database import ALL_TABLES
 

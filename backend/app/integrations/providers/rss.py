@@ -23,7 +23,6 @@ from typing import Any
 
 import feedparser
 import httpx
-
 from app.core.egress import egress_client
 from app.core.url_identity import redact_url
 from app.integrations.http import PLATFORM_USER_AGENT, safe_request
@@ -111,9 +110,7 @@ async def _fetch_and_parse(
     # the action lands in the error ``safe_request`` logs, so it names the
     # feed without them.
     log_url = redact_url(url)
-    resp, err = await safe_request(
-        client, "get", url, _PROVIDER, f"fetch {log_url}", follow_redirects=True
-    )
+    resp, err = await safe_request(client, "get", url, _PROVIDER, f"fetch {log_url}", follow_redirects=True)
     if err:
         logger.warning("Failed to fetch RSS feed %s: %s", log_url, err)
         return url, []
@@ -131,9 +128,7 @@ async def _fetch_and_parse(
 # ---------------------------------------------------------------------------
 
 
-def build_tools(
-    token: str, executor: CallableToolExecutor, **_kwargs: Any
-) -> list[ToolDefinition]:
+def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> list[ToolDefinition]:
     """Build RSS/Atom feed tools.
 
     ``token`` is the feed URLs string (one URL per line).
@@ -157,9 +152,7 @@ def build_tools(
             return "No RSS feed URLs configured. Edit the integration and add feed URLs (one per line)."
 
         all_entries: list[tuple[str, dict]] = []
-        async with egress_client(
-            timeout=30, headers={"User-Agent": PLATFORM_USER_AGENT}
-        ) as client:
+        async with egress_client(timeout=30, headers={"User-Agent": PLATFORM_USER_AGENT}) as client:
             tasks = [_fetch_and_parse(client, url) for url in feed_urls]
             results = await asyncio.gather(*tasks, return_exceptions=True)
 
@@ -176,10 +169,7 @@ def build_tools(
                 all_entries.append((feed_title, entry))
 
         if not all_entries:
-            return (
-                f"Fetched {len(feed_urls)} feed(s) but found no entries.\n"
-                + "\n".join(feed_summaries)
-            )
+            return f"Fetched {len(feed_urls)} feed(s) but found no entries.\n" + "\n".join(feed_summaries)
 
         # Sort by published date (newest first). Use feedparser's parsed
         # struct_time fields — the raw ``published`` strings are RFC-822
@@ -197,9 +187,7 @@ def build_tools(
 
         all_entries.sort(key=_sort_key, reverse=True)
 
-        formatted = [
-            _format_entry(entry, feed_title) for feed_title, entry in all_entries
-        ]
+        formatted = [_format_entry(entry, feed_title) for feed_title, entry in all_entries]
         return (
             f"Fetched {len(feed_urls)} feed(s), {len(all_entries)} total entries:\n"
             + " | ".join(feed_summaries)
@@ -220,9 +208,7 @@ def build_tools(
         query_lower = query.lower()
         matching: list[str] = []
 
-        async with egress_client(
-            timeout=30, headers={"User-Agent": PLATFORM_USER_AGENT}
-        ) as client:
+        async with egress_client(timeout=30, headers={"User-Agent": PLATFORM_USER_AGENT}) as client:
             tasks = [_fetch_and_parse(client, url) for url in feed_urls]
             results = await asyncio.gather(*tasks, return_exceptions=True)
 
@@ -243,9 +229,7 @@ def build_tools(
                     matching.append(_format_entry(entry, feed_title))
 
         if not matching:
-            return (
-                f"No entries matching '{query}' found across {len(feed_urls)} feed(s)."
-            )
+            return f"No entries matching '{query}' found across {len(feed_urls)} feed(s)."
         return f"Found {len(matching)} entries matching '{query}':\n\n" + "\n\n".join(
             matching[:30]
         )  # Cap at 30 results
@@ -258,9 +242,7 @@ def build_tools(
             return "No RSS feed URLs configured."
 
         lines: list[str] = []
-        async with egress_client(
-            timeout=20, headers={"User-Agent": PLATFORM_USER_AGENT}
-        ) as client:
+        async with egress_client(timeout=20, headers={"User-Agent": PLATFORM_USER_AGENT}) as client:
             # Fetch all feeds concurrently (mirrors the sibling tools) —
             # a sequential loop makes status listing O(feeds x latency).
             results = await asyncio.gather(
@@ -275,15 +257,9 @@ def build_tools(
             feed_title, entries = result
             latest = ""
             if entries:
-                latest_date = (
-                    entries[0].get("published")
-                    or entries[0].get("updated")
-                    or "unknown"
-                )
+                latest_date = entries[0].get("published") or entries[0].get("updated") or "unknown"
                 latest = f" | Latest: {latest_date}"
-            lines.append(
-                f"• **{feed_title}** — {len(entries)} entries{latest}\n  {url}"
-            )
+            lines.append(f"• **{feed_title}** — {len(entries)} entries{latest}\n  {url}")
 
         return f"Configured feeds ({len(feed_urls)}):\n\n" + "\n\n".join(lines)
 

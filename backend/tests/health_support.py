@@ -8,14 +8,13 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.models.agent import Agent
 from app.models.flow import Flow
 from app.models.group import Group, GroupMember
 from app.models.user import User
 from app.services.health.settings import HealthSettings, save_health_settings
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 

@@ -9,14 +9,14 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.agent import Agent
 from app.models.assignment import Assignment, AssignmentRun
-from app.models.health_check import STATUS_OPEN, STATUS_RESOLVED, HealthCheckFinding
+from app.models.health_check import (STATUS_OPEN, STATUS_RESOLVED,
+                                     HealthCheckFinding)
 from app.models.user import User
 from app.services.health import agent_checks, engine
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 from tests.test_provisioning_postgres import _temp_database
 
 pytestmark = pytest.mark.integration

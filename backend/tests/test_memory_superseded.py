@@ -11,10 +11,11 @@ from __future__ import annotations
 from unittest.mock import AsyncMock
 
 import pytest
-
 from app.services import agent_memory
 from app.services import memory_superseded as ms
-from app.services.memory_superseded import Superseded, drop_superseded, drop_superseded_lines, states_superseded
+from app.services.memory_superseded import (Superseded, drop_superseded,
+                                            drop_superseded_lines,
+                                            states_superseded)
 
 _RULE_A = "Post the verdict as a PR review."
 _RULE_B = "Post the verdict as a work item note, never as a PR review."

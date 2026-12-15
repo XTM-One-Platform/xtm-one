@@ -10,7 +10,6 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.integrations.providers import defender as df
 from app.services.tool_classification import infer_tool_type
 from app.tools.base import CallableToolExecutor, ToolCall
@@ -325,9 +324,7 @@ async def test_a_403_names_the_permission_to_grant(monkeypatch):
     graph = _Graph((403, {}), (403, {}), (403, {}), (403, {}))
     executor = _executor(monkeypatch, graph)
 
-    write = await _call(
-        executor, "create_defender_detection_rule", display_name="x", query=_QUERY, alert_title="x"
-    )
+    write = await _call(executor, "create_defender_detection_rule", display_name="x", query=_QUERY, alert_title="x")
     read = await _call(executor, "list_defender_detection_rules")
 
     assert "CustomDetection.ReadWrite.All" in write

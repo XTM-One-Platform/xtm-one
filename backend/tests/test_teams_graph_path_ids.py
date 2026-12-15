@@ -13,12 +13,12 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.integrations.providers import graph_path
 from app.integrations.providers import microsoft as ms
 from app.integrations.providers.microsoft import build_tools
 from app.integrations.providers.microsoft import files as ms_files
-from app.integrations.providers.microsoft._teams import _parse_teams_message_link, _teams_segment
+from app.integrations.providers.microsoft._teams import (
+    _parse_teams_message_link, _teams_segment)
 from app.tools.base import CallableToolExecutor, ToolCall
 
 GRAPH = "https://graph.microsoft.com/v1.0"

@@ -8,7 +8,6 @@ import uuid
 from typing import Any
 
 import pytest
-
 from app.services import ctem_runzero_unknown_assets as unknown
 from app.services import ctem_signal_sources as sources
 from app.services import ctem_signals

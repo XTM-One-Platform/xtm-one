@@ -8,10 +8,10 @@ import asyncio
 import json
 
 import pytest
-
 from app.llm.base import ChatResponse, FileRef
 from app.services.stix_extraction import Usage, provider_structured_call
-from app.services.stix_extraction.bundle import ExtractedObject, build_bundle, default_report_name
+from app.services.stix_extraction.bundle import (ExtractedObject, build_bundle,
+                                                 default_report_name)
 from app.services.stix_extraction.iocs import find_pattern_entities
 from app.services.stix_extraction.llm import conform
 from app.tools.base import FileContext, ToolModelSpend, spending_for_tool
@@ -39,12 +39,12 @@ _SCHEMA = {
 }
 
 
-
 def _payload(answer: object) -> dict:
     """The extraction tool's answer: its ``structured`` result, or its JSON text (a failure)."""
     from app.tools.base import ToolResult
 
     return answer.structured if isinstance(answer, ToolResult) else json.loads(answer)
+
 
 class _Answers:
     """A provider answering from a list, counting its calls."""
@@ -107,8 +107,11 @@ def test_a_call_spends_the_run_and_is_not_made_once_the_run_cannot_pay() -> None
 
     spend = ToolModelSpend(record=lambda usage, served: recorded.append((usage, served)), reserve=reserve)
     # Asked of "m", served by another model (a failover): the served one is recorded.
-    llm = _Answers(ChatResponse(content=json.dumps({"entities": []}), model="served-model",
-                                usage={"input_tokens": 100, "output_tokens": 50}))
+    llm = _Answers(
+        ChatResponse(
+            content=json.dumps({"entities": []}), model="served-model", usage={"input_tokens": 100, "output_tokens": 50}
+        )
+    )
     usage = Usage()
 
     async def run() -> dict | None:
@@ -127,7 +130,8 @@ def test_a_call_spends_the_run_and_is_not_made_once_the_run_cannot_pay() -> None
 
 
 def test_a_refused_call_makes_the_tool_answer_invalid() -> None:
-    from app.services.builtin_tools.stix_extraction import build_stix_extraction_tool
+    from app.services.builtin_tools.stix_extraction import \
+        build_stix_extraction_tool
 
     _, executor = build_stix_extraction_tool(_Answers(), "m")
     handler = executor.handler("extract_stix_from_document")
@@ -327,14 +331,14 @@ def test_a_value_outside_its_enum_is_left_out_and_one_differing_in_case_is_read(
     }
 
 
-
 def test_the_extraction_tool_runs_under_its_own_timeout_within_the_runs_deadline() -> None:
     """One call reads whole reports (tens of model calls each): the loop's 300 s per-tool
     timeout would cancel calls already paid for. The tool declares its own, which the
     run's wall-clock deadline still caps."""
     import time
 
-    from app.services.builtin_tools.stix_extraction import EXECUTION_TIMEOUT_SECONDS, build_stix_extraction_tool
+    from app.services.builtin_tools.stix_extraction import (
+        EXECUTION_TIMEOUT_SECONDS, build_stix_extraction_tool)
     from app.tools import agent_loop as al
 
     (definition,), _ = build_stix_extraction_tool(None, None)
@@ -378,7 +382,8 @@ def test_a_technique_known_by_its_id_takes_attacks_name() -> None:
     names it, a sub-technique as "Parent: Sub", the report's words kept as aliases."""
     from types import SimpleNamespace
 
-    from app.services.stix_extraction.pipeline import _Candidate, _technique_names
+    from app.services.stix_extraction.pipeline import (_Candidate,
+                                                       _technique_names)
 
     catalogue = [
         SimpleNamespace(attack_id="T1083", name="File and Directory Discovery"),
@@ -406,7 +411,10 @@ def test_a_technique_known_by_its_id_takes_attacks_name() -> None:
 @pytest.mark.parametrize(
     ("answered", "named"),
     [
-        ("Italian  Spyware Vendor Linked to Chrome Zero-Day Attacks", "Italian Spyware Vendor Linked to Chrome Zero-Day Attacks"),
+        (
+            "Italian  Spyware Vendor Linked to Chrome Zero-Day Attacks",
+            "Italian Spyware Vendor Linked to Chrome Zero-Day Attacks",
+        ),
         ("Italian spyware vendor tied to Chrome 0-days", "report.pdf (d00d)"),  # rewritten: not the text's
         ("", "report.pdf (d00d)"),
     ],
@@ -414,8 +422,10 @@ def test_a_technique_known_by_its_id_takes_attacks_name() -> None:
 def test_the_report_is_named_by_the_title_its_text_writes(answered: str, named: str) -> None:
     from app.services.stix_extraction import extract_stix
 
-    text = ("October 28, 2025 07:13:47 PM\nNews Analysis\nItalian Spyware Vendor Linked to Chrome\nZero-Day Attacks\n"
-            "APT28 targeted Ukraine.")
+    text = (
+        "October 28, 2025 07:13:47 PM\nNews Analysis\nItalian Spyware Vendor Linked to Chrome\nZero-Day Attacks\n"
+        "APT28 targeted Ukraine."
+    )
 
     async def call(*, step: str, system: str, user: str, schema: dict) -> dict | None:
         return {"title": answered} if step == "title" else None
@@ -453,14 +463,19 @@ def test_a_report_the_caller_names_keeps_the_publisher_its_text_names() -> None:
 
     result = asyncio.run(extract_stix(text, call, document_name="Hospital attack", read_publisher=True))
     report = next(o for o in result.bundle["objects"] if o["type"] == "report")
-    sources = [o for o in result.bundle["objects"] if o["type"] == "identity" and o["id"] == report.get("created_by_ref")]
+    sources = [
+        o for o in result.bundle["objects"] if o["type"] == "identity" and o["id"] == report.get("created_by_ref")
+    ]
     assert result.document_name == "Hospital attack"
     assert [s["name"] for s in sources] == ["BleepingComputer"]
 
 
-def test_the_tool_reads_the_publisher_whether_or_not_the_caller_names_the_report(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_tool_reads_the_publisher_whether_or_not_the_caller_names_the_report(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import app.services.stix_extraction as extraction
-    from app.services.builtin_tools.stix_extraction import build_stix_extraction_tool
+    from app.services.builtin_tools.stix_extraction import \
+        build_stix_extraction_tool
 
     seen: list[tuple[bool, bool]] = []
     real = extraction.extract_stix
@@ -488,18 +503,27 @@ def test_products_are_named_as_analysts_name_them() -> None:
     """One product per item of an enumeration, the vendor written before it in its name and
     vendor, the update or release in version, not in the name."""
     from app.services.stix_extraction.bundle import ExtractedRelation
-    from app.services.stix_extraction.pipeline import _Candidate, _product_names, _to_object
+    from app.services.stix_extraction.pipeline import (_Candidate,
+                                                       _product_names,
+                                                       _to_object)
 
     text = "A flaw in JNC IAQS and I6 lets anyone in. Microsoft Exchange Server 2016 Cumulative Update 23 is fixed."
     pipeline = _pipeline_with(text)
     vendor = _Candidate("O1", ["organization"], "JNC", "identity", spans=[(10, 13)])
     pair = _Candidate("P1", ["product"], "IAQS and I6", "software", spans=[(14, 25)])
-    exchange = _Candidate("P2", ["product"], "Microsoft Exchange Server 2016 Cumulative Update 23", "software",
-                          spans=[(42, 93)])
+    exchange = _Candidate(
+        "P2", ["product"], "Microsoft Exchange Server 2016 Cumulative Update 23", "software", spans=[(42, 93)]
+    )
     flaw = _Candidate("V1", ["cve"], "CVE-2026-1364", "vulnerability", spans=[(2, 6)])
-    objects, relations = _product_names(pipeline, [vendor, pair, exchange, flaw], [ExtractedRelation("P1", "has", "V1")])
+    objects, relations = _product_names(
+        pipeline, [vendor, pair, exchange, flaw], [ExtractedRelation("P1", "has", "V1")]
+    )
     products = {o.name: (o.vendor, o.version) for o in objects if o.kind == "product"}
-    assert products == {"JNC IAQS": ("JNC", ""), "JNC I6": ("JNC", ""), "Microsoft Exchange Server 2016": ("", "Cumulative Update 23")}
+    assert products == {
+        "JNC IAQS": ("JNC", ""),
+        "JNC I6": ("JNC", ""),
+        "Microsoft Exchange Server 2016": ("", "Cumulative Update 23"),
+    }
     assert len([r for r in relations if r.type == "has"]) == 2, "each product keeps the relationship"
     software = build_bundle([_to_object(o) for o in objects if o.kind == "product"], [], document_name="r")
     exch = next(o for o in software["objects"] if o.get("name") == "Microsoft Exchange Server 2016")
@@ -507,7 +531,9 @@ def test_products_are_named_as_analysts_name_them() -> None:
 
 
 def test_a_brand_the_text_calls_ransomware_is_its_group_and_its_malware() -> None:
-    from app.services.stix_extraction.pipeline import _Candidate, _ransomware_twins, _to_object
+    from app.services.stix_extraction.pipeline import (_Candidate,
+                                                       _ransomware_twins,
+                                                       _to_object)
 
     text = "The BianLian ransomware gang claimed the attack. APT28 was not involved."
     pipeline = _pipeline_with(text)
@@ -526,12 +552,18 @@ def test_two_names_of_one_misp_galaxy_cluster_are_one_object_of_one_kind() -> No
     from app.services.stix_extraction.pipeline import _Candidate, _galaxy_merge
 
     alias = _Candidate("E1", ["intrusion-set"], "Secret Blizzard", "actor", spans=[(0, 15)])
-    attack = _Candidate("E2", ["intrusion-set"], "Turla", "actor", spans=[(30, 35)], external_ids=[("mitre-attack", "G0010")])
+    attack = _Candidate(
+        "E2", ["intrusion-set"], "Turla", "actor", spans=[(30, 35)], external_ids=[("mitre-attack", "G0010")]
+    )
     malware = _Candidate("E3", ["malware"], "Turla", "software", spans=[(40, 45)])
     other = _Candidate("E4", ["intrusion-set"], "APT28", "actor", spans=[(50, 55)])
     kept, merged = _galaxy_merge([alias, attack, malware, other])
     assert merged == 1
-    assert [(c.kind, c.name) for c in kept] == [("intrusion-set", "Turla"), ("malware", "Turla"), ("intrusion-set", "APT28")]
+    assert [(c.kind, c.name) for c in kept] == [
+        ("intrusion-set", "Turla"),
+        ("malware", "Turla"),
+        ("intrusion-set", "APT28"),
+    ]
     assert "Secret Blizzard" in attack.aliases and attack.spans == [(0, 15), (30, 35)]
 
 
@@ -539,11 +571,15 @@ def test_an_ioc_list_under_a_generic_heading_indicates_the_reports_one_main_subj
     from app.services.stix_extraction import ExtractionOptions
     from app.services.stix_extraction.pipeline import _Candidate, _Pipeline
 
-    text = ("APT-K-47 ran WalkerShell. APT-K-47 stole data from the defense sector over several months of access.\n"
-            "Indicators of Compromise\n74ba5883d989566a94e7c6c217b17102f054ffbe98bc9c878a7f700f9809e910\n")
+    text = (
+        "APT-K-47 ran WalkerShell. APT-K-47 stole data from the defense sector over several months of access.\n"
+        "Indicators of Compromise\n74ba5883d989566a94e7c6c217b17102f054ffbe98bc9c878a7f700f9809e910\n"
+    )
     start = text.index("74ba")
     actor = _Candidate("E1", ["intrusion-set"], "APT-K-47", "actor", spans=[(0, 8), (26, 34)])
-    digest = _Candidate("H1", ["sha256"], "74ba", "observable", spans=[(start, start + 64)], value=text[start:start + 64])
+    digest = _Candidate(
+        "H1", ["sha256"], "74ba", "observable", spans=[(start, start + 64)], value=text[start : start + 64]
+    )
     for enabled, expected in ((True, [("H1", "E1")]), (False, [])):
         pipeline = _Pipeline(text, None, Usage(), ExtractionOptions(ioc_lists_main_subject=enabled))  # type: ignore[arg-type]
         found: dict = {}
@@ -567,7 +603,8 @@ def test_a_threat_that_targets_a_city_targets_its_country() -> None:
 
 
 def test_a_product_is_named_by_the_vendor_the_report_names_and_never_by_an_unwritten_one() -> None:
-    from app.services.stix_extraction.pipeline import _Candidate, _product_names
+    from app.services.stix_extraction.pipeline import (_Candidate,
+                                                       _product_names)
 
     text = "IAQS and I6 developed by JNC have a missing authentication flaw. Log4j was also exploited."
     pipeline = _pipeline_with(text)
@@ -580,10 +617,22 @@ def test_a_product_is_named_by_the_vendor_the_report_names_and_never_by_an_unwri
 def test_a_sector_takes_opencti_s_name_and_keeps_the_text_s_as_an_alias() -> None:
     from app.services.stix_extraction.pipeline import _Candidate, _sector_names
 
-    written = ["finance", "Financial Services", "government administration", "healthcare", "telecommunications industry"]
+    written = [
+        "finance",
+        "Financial Services",
+        "government administration",
+        "healthcare",
+        "telecommunications industry",
+    ]
     sectors = [_Candidate(f"S{i}", ["sector"], name, "identity") for i, name in enumerate(written)]
     _sector_names(sectors)
-    assert [s.name for s in sectors] == ["Finance", "Finance", "Government and administrations", "Health", "Telecommunications"]
+    assert [s.name for s in sectors] == [
+        "Finance",
+        "Finance",
+        "Government and administrations",
+        "Health",
+        "Telecommunications",
+    ]
     assert sectors[1].aliases == ["Financial Services"] and sectors[0].aliases == []
 
     # The model's name may already be OpenCTI's ("health") while the report writes
@@ -619,8 +668,10 @@ def test_a_rename_drops_the_name_with_generic_words_not_another_word() -> None:
     pipeline = _Pipeline(text, None, Usage(), ExtractionOptions())  # type: ignore[arg-type]
     sector = _Candidate("S1", ["sector"], "healthcare", "identity")
     sector.surfaces = ["healthcare", "health sector"]
-    sector.spans = [(text.index("healthcare"), text.index("healthcare") + 10),
-                    (text.index("health sector"), text.index("health sector") + 13)]
+    sector.spans = [
+        (text.index("healthcare"), text.index("healthcare") + 10),
+        (text.index("health sector"), text.index("health sector") + 13),
+    ]
     pipeline._rename(sector, "health")
     assert sector.name == "health" and sector.surfaces == ["health", "healthcare"]
 
@@ -630,15 +681,19 @@ def test_retrieval_gives_the_techniques_whose_definitions_are_nearest_a_quote() 
 
     from app.services.stix_extraction.pipeline import _nearest_techniques
 
-    catalogue = [SimpleNamespace(attack_id="T1053.005", name="Scheduled Task", description="schedule a task"),
-                 SimpleNamespace(attack_id="T1059.001", name="PowerShell", description="run powershell"),
-                 SimpleNamespace(attack_id="T1486", name="Data Encrypted for Impact", description="encrypt data")]
+    catalogue = [
+        SimpleNamespace(attack_id="T1053.005", name="Scheduled Task", description="schedule a task"),
+        SimpleNamespace(attack_id="T1059.001", name="PowerShell", description="run powershell"),
+        SimpleNamespace(attack_id="T1486", name="Data Encrypted for Impact", description="encrypt data"),
+    ]
     axes = {"task": [1.0, 0.0, 0.0], "powershell": [0.0, 1.0, 0.0], "encrypt": [0.0, 0.0, 1.0]}
 
     async def embed(texts: list[str]) -> list[list[float]]:
         return [next((v for word, v in axes.items() if word in t.lower()), [0.3, 0.3, 0.3]) for t in texts]
 
-    nearest = asyncio.run(_nearest_techniques(embed, ["it created a scheduled task", "files were encrypted"], catalogue, 1))
+    nearest = asyncio.run(
+        _nearest_techniques(embed, ["it created a scheduled task", "files were encrypted"], catalogue, 1)
+    )
     assert nearest == [["T1053.005"], ["T1486"]]
 
     async def broken(texts: list[str]) -> list[list[float]]:
@@ -721,7 +776,9 @@ def test_without_a_native_format_the_schema_is_in_the_prompt_and_an_empty_answer
 
         async def chat(self, **kwargs: object) -> ChatResponse:
             seen.append(str(kwargs["messages"][0].content))
-            return ChatResponse(content=json.dumps(self.content), model="m", usage={"input_tokens": 1, "output_tokens": 1})
+            return ChatResponse(
+                content=json.dumps(self.content), model="m", usage={"input_tokens": 1, "output_tokens": 1}
+            )
 
     # A bare array fits nowhere: a failed call (retried once), counted as such.
     usage = Usage()
@@ -733,7 +790,9 @@ def test_without_a_native_format_the_schema_is_in_the_prompt_and_an_empty_answer
     asyncio.run(_call(_Plain({"objects": [{"id": "E1"}]}), usage))
     assert usage.as_dict()["off_schema_calls"] == 1
 
-    said = " ".join(_warnings({"failed_technique_checks": 44, "failed_pair_chunks": 17, "technique_catalogue_unavailable": 1}))
+    said = " ".join(
+        _warnings({"failed_technique_checks": 44, "failed_pair_chunks": 17, "technique_catalogue_unavailable": 1})
+    )
     assert "44 technique check" in said and "17 candidate pair" in said and "ATT&CK could not be loaded" in said
 
 
@@ -777,8 +836,9 @@ def test_a_declined_call_s_billed_tokens_are_the_run_s() -> None:
     from app.llm.base import ModelDeclinedError
 
     recorded: list[tuple[dict, str | None]] = []
-    spend = ToolModelSpend(record=lambda usage, served: recorded.append((usage, served)),
-                           reserve=lambda _i, _o: (lambda: None))
+    spend = ToolModelSpend(
+        record=lambda usage, served: recorded.append((usage, served)), reserve=lambda _i, _o: lambda: None
+    )
 
     class _Declines:
         async def chat(self, **_: object) -> ChatResponse:

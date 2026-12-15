@@ -19,9 +19,9 @@ from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import agent_chat
-from app.services.agent_chat import AGENTIC_ACTION_STATUS, announce_agentic_action
+from app.services.agent_chat import (AGENTIC_ACTION_STATUS,
+                                     announce_agentic_action)
 
 FRONTEND = pathlib.Path(__file__).resolve().parents[2] / "frontend" / "src"
 CHARGED = {"actions_consumed": 1, "reason": "charged"}
@@ -85,9 +85,7 @@ class TestPeriod:
         from app.services import quota as quota_module
 
         monkeypatch.setattr(quota_module, "redis_client", AsyncMock(return_value=object()))
-        monkeypatch.setattr(
-            quota_module, "_resolve_agentic_periods", AsyncMock(return_value=("daily", []))
-        )
+        monkeypatch.setattr(quota_module, "_resolve_agentic_periods", AsyncMock(return_value=("daily", [])))
         monkeypatch.setattr(quota_module, "_count_global", AsyncMock())
         monkeypatch.setattr(quota_module, "_increment", AsyncMock(return_value=1))
 
@@ -109,22 +107,16 @@ class TestPeriod:
             pytest.param(None, FRAME, id="unknown"),
         ],
     )
-    async def test_metering_records_the_period_and_the_announce_carries_it(
-        self, monkeypatch, charged_period, frame
-    ):
+    async def test_metering_records_the_period_and_the_announce_carries_it(self, monkeypatch, charged_period, frame):
         from unittest.mock import AsyncMock
 
         from app.services import quota as quota_module
 
         monkeypatch.setattr(agent_chat, "record_agentic_execution", AsyncMock())
         monkeypatch.setattr(quota_module, "check_agentic_quota", AsyncMock())
-        monkeypatch.setattr(
-            quota_module, "increment_agentic_usage", AsyncMock(return_value=charged_period)
-        )
+        monkeypatch.setattr(quota_module, "increment_agentic_usage", AsyncMock(return_value=charged_period))
         out: dict = {}
-        assert await agent_chat.enforce_agentic_quota_ex(
-            None, str(uuid.uuid4()), quota_out=out
-        ) == (None, True)
+        assert await agent_chat.enforce_agentic_quota_ex(None, str(uuid.uuid4()), quota_out=out) == (None, True)
         assert out.get("period") == charged_period
         events: list[dict] = []
         await announce_agentic_action(_recorder(events), out)
@@ -176,9 +168,7 @@ class TestAgentChat:
 async def _run_general_turn(on_event):
     from app.services import general_chat
 
-    return await general_chat.run_general_chat(
-        None, str(uuid.uuid4()), [], "hello", on_event=on_event
-    )
+    return await general_chat.run_general_chat(None, str(uuid.uuid4()), [], "hello", on_event=on_event)
 
 
 class TestGeneralChat:

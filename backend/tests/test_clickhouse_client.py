@@ -6,7 +6,6 @@ from uuid import uuid4
 
 import httpx
 import pytest
-
 from app.services.tracing.clickhouse_client import HTTPClickHouseClient
 
 
@@ -90,10 +89,7 @@ def test_the_assignment_scope_is_a_stored_column_with_skip_indexes_on_every_inst
     existing one gets it through an idempotent ALTER - while the two bloom
     filters are optional, never part of a statement the bootstrap needs."""
     from app.services.tracing.clickhouse_client import (
-        _SCHEMA_MIGRATIONS_SQL,
-        _SCHEMA_OPTIONAL_MIGRATIONS_SQL,
-        _SCHEMA_SQL,
-    )
+        _SCHEMA_MIGRATIONS_SQL, _SCHEMA_OPTIONAL_MIGRATIONS_SQL, _SCHEMA_SQL)
 
     traces_ddl = next(statement for statement in _SCHEMA_SQL if "TABLE IF NOT EXISTS llm_traces" in statement)
     declared = [line.strip().rstrip(",") for line in traces_ddl.splitlines()]
@@ -149,7 +145,9 @@ async def test_a_refused_skip_index_never_takes_the_trace_store_down(monkeypatch
     assert client._schema_key in client._schema_ready_keys
     assert executed.count(_ASSIGNMENT_COLUMN_SQL) == 1
     assert [sql for sql in executed if sql in _ASSIGNMENT_INDEXES_SQL] == _ASSIGNMENT_INDEXES_SQL
-    skipped = [record for record in caplog.records if "Optional ClickHouse schema statement skipped" in record.getMessage()]
+    skipped = [
+        record for record in caplog.records if "Optional ClickHouse schema statement skipped" in record.getMessage()
+    ]
     assert len(skipped) == 2
 
 

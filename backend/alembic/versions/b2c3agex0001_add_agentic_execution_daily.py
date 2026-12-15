@@ -25,7 +25,6 @@ Create Date: 2026-07-30 09:55:00.000000
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-
 from alembic import op
 from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
 
@@ -45,8 +44,7 @@ def _table_exists(conn, table: str) -> bool:
     return bool(
         conn.execute(
             sa.text(
-                "SELECT 1 FROM information_schema.tables "
-                "WHERE table_schema = current_schema() AND table_name = :table"
+                "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = :table"
             ),
             {"table": table},
         ).scalar()
@@ -71,9 +69,7 @@ def upgrade() -> None:
     )
     # Index on the new (still empty) table — no CONCURRENTLY needed, nothing
     # can be waiting on a relation that was created in this transaction.
-    op.execute(
-        f"CREATE INDEX IF NOT EXISTS ix_{_TABLE}_day ON {_TABLE} (day)"
-    )
+    op.execute(f"CREATE INDEX IF NOT EXISTS ix_{_TABLE}_day ON {_TABLE} (day)")
 
 
 def downgrade() -> None:

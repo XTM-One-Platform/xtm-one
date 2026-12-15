@@ -12,9 +12,11 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
-from app.integrations.providers.github.landed import commit_match, issue_match, subject_of
+from app.integrations.providers.github.landed import (commit_match,
+                                                      issue_match, subject_of)
 from app.llm.base import ChatMessage
-from app.services.turn_checkpoint import ResumedWork, in_flight_calls, resume_note
+from app.services.turn_checkpoint import (ResumedWork, in_flight_calls,
+                                          resume_note)
 from app.tools.agent_loop import run_agent_loop
 from app.tools.base import ToolDefinition, ToolResult, probe_landed
 from tests.test_turn_resume_in_flight_repeat import _round, _Script
@@ -131,8 +133,10 @@ async def test_the_loop_holds_back_once_what_the_probe_cannot_tell():
 
 
 def test_the_two_github_writes_declare_their_probe():
-    from app.integrations.providers.github.contents import register as register_contents
-    from app.integrations.providers.github.issues import register as register_issues
+    from app.integrations.providers.github.contents import \
+        register as register_contents
+    from app.integrations.providers.github.issues import \
+        register as register_issues
     from app.tools.base import CallableToolExecutor
 
     issues = {t.name: t for t in register_issues({}, CallableToolExecutor(), None)}

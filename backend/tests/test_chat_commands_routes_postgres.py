@@ -19,12 +19,9 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 
+import app.models  # noqa: F401 - registers every table on Base.metadata
 import httpx
 import pytest
-from fastapi import FastAPI
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
-import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.api import deps
 from app.api.v1 import chat_commands
 from app.core.database import get_db
@@ -33,6 +30,8 @@ from app.models.chat import Conversation, Message
 from app.models.conversation_share import ConversationShare
 from app.models.group import Group, GroupMember
 from app.models.user import User
+from fastapi import FastAPI
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -52,7 +51,13 @@ _DETAIL = {
 _READING = {
     "context_tokens": 7_000,
     "context_window": 100_000,
-    "context_breakdown": {"system": 1_000, "tools": 500, "dynamic_tools": 1_500, "tool_results": 3_000, "conversation": 1_000},
+    "context_breakdown": {
+        "system": 1_000,
+        "tools": 500,
+        "dynamic_tools": 1_500,
+        "tool_results": 3_000,
+        "conversation": 1_000,
+    },
     "context_level": "normal",
     "context_detail": _DETAIL,
     "context_model": "model-x",
@@ -125,7 +130,11 @@ async def test_the_owner_gets_the_report_of_the_latest_call_and_nobody_else_does
             await db.flush()
             # The newest reply is a mentioned agent's: its reading measures
             # that agent, so the report reads the conversation agent's.
-            foreign = {**_READING, "context_provider_tokens": 99, "answered_by": {"agent_id": str(mentioned.id), "agent_name": "Mentioned"}}
+            foreign = {
+                **_READING,
+                "context_provider_tokens": 99,
+                "answered_by": {"agent_id": str(mentioned.id), "agent_name": "Mentioned"},
+            }
             conversation = await _conversation(
                 db,
                 owner,
@@ -190,7 +199,11 @@ async def test_a_general_assistant_conversation_skips_a_mentioned_agents_reading
             db.add(mentioned)
             await db.flush()
             gauge_only = {key: _READING[key] for key in ("context_tokens", "context_window", "context_breakdown")}
-            mention = {**gauge_only, "context_tokens": 7_000, "answered_by": {"agent_id": str(mentioned.id), "agent_name": "Mentioned"}}
+            mention = {
+                **gauge_only,
+                "context_tokens": 7_000,
+                "answered_by": {"agent_id": str(mentioned.id), "agent_name": "Mentioned"},
+            }
             conversation = await _conversation(
                 db,
                 owner,
@@ -201,7 +214,9 @@ async def test_a_general_assistant_conversation_skips_a_mentioned_agents_reading
             await db.commit()
 
         async with _client(scratch.sessions, owner) as client:
-            report = (await client.post(RUN, json={"text": "/context", "conversation_id": str(conversation.id)})).json()["result"]
+            report = (
+                await client.post(RUN, json={"text": "/context", "conversation_id": str(conversation.id)})
+            ).json()["result"]
         assert (report["state"], report["used_tokens"]) == ("measured", 5_000)
 
 
@@ -218,7 +233,9 @@ async def test_the_summary_leaves_the_items_out_and_flags_an_edited_agent() -> N
             await db.commit()
 
         async with _client(scratch.sessions, owner) as client:
-            report = (await client.post(RUN, json={"text": "/context", "conversation_id": str(conversation.id)})).json()["result"]
+            report = (
+                await client.post(RUN, json={"text": "/context", "conversation_id": str(conversation.id)})
+            ).json()["result"]
         assert report["detail"] is False
         assert all(c["items"] == [] for c in report["categories"])
         assert report["agent_changed"] is True
@@ -321,7 +338,16 @@ async def test_before_a_conversation_the_agent_must_be_visible() -> None:
         {"text": "/context", "conversation_id": "not-an-id"},
         {"text": "/context", "agent_id": "not-an-id"},
     ],
-    ids=["message", "near-miss", "unknown-argument", "empty", "both-ids", "too-long", "bad-conversation-id", "bad-agent-id"],
+    ids=[
+        "message",
+        "near-miss",
+        "unknown-argument",
+        "empty",
+        "both-ids",
+        "too-long",
+        "bad-conversation-id",
+        "bad-agent-id",
+    ],
 )
 async def test_what_is_not_a_command_is_refused_as_invalid(body) -> None:
     async with _scratch("chat_commands_invalid") as scratch:

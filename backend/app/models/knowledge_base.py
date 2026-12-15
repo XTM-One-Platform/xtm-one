@@ -19,20 +19,11 @@ import uuid
 from datetime import UTC, datetime
 
 import sqlalchemy as sa
-from sqlalchemy import (
-    BigInteger,
-    Boolean,
-    DateTime,
-    ForeignKey,
-    Index,
-    Integer,
-    String,
-    Text,
-)
+from app.core.database import Base
+from sqlalchemy import (BigInteger, Boolean, DateTime, ForeignKey, Index,
+                        Integer, String, Text)
 from sqlalchemy.dialects.postgresql import JSON, UUID
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
 
 
 class KnowledgeBase(Base):
@@ -57,9 +48,7 @@ class KnowledgeBase(Base):
         ),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="CASCADE"),
@@ -73,25 +62,15 @@ class KnowledgeBase(Base):
 
     # Group sharing: list of Group UUIDs this entity is shared with.
     # Members of these groups can see (but not edit) the entity.
-    shared_group_ids: Mapped[list | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
-    shared_group_permissions: Mapped[dict | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
+    shared_group_ids: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
+    shared_group_permissions: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
 
     # Per-user sharing + company-managed narrowing. Same shape as the
     # group columns above, keyed by User UUID; see ``app.models.agent`` for the
     # rationale and ``app.api.v1.helpers.user_visible_filter`` for enforcement.
-    shared_user_ids: Mapped[list | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
-    shared_user_permissions: Mapped[dict | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
-    access_restricted: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, server_default="false", default=False
-    )
+    shared_user_ids: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
+    shared_user_permissions: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
+    access_restricted: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false", default=False)
 
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -101,17 +80,13 @@ class KnowledgeBase(Base):
     # In the Full Loop reuse fingerprint, so a content change invalidates reused
     # predictions. Metadata edits do not move it; the fingerprint reads
     # ``embedding_model`` itself.
-    revision: Mapped[int] = mapped_column(
-        Integer, default=0, server_default=sa.text("0"), nullable=False
-    )
+    revision: Mapped[int] = mapped_column(Integer, default=0, server_default=sa.text("0"), nullable=False)
 
     # Tags – free-form labels for filtering and organisation
     tags: Mapped[list | None] = mapped_column(JSON, nullable=True, default=list)
 
     # Embedding config
-    embedding_model: Mapped[str] = mapped_column(
-        String(100), default="text-embedding-3-large"
-    )
+    embedding_model: Mapped[str] = mapped_column(String(100), default="text-embedding-3-large")
     chunk_size: Mapped[int] = mapped_column(Integer, default=512)
     chunk_overlap: Mapped[int] = mapped_column(Integer, default=128)
 
@@ -128,9 +103,7 @@ class KnowledgeBase(Base):
     # `is_admin` widens WHICH entities you see, it does not turn another
     # primitive's storage into content. The owning primitive reads its own KB
     # by id; its own row is the authorization.
-    is_internal: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, server_default="false", default=False
-    )
+    is_internal: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false", default=False)
 
     # A knowledge base a workspace owns: its Sources or its
     # Conversations. Unlike ``is_internal`` it is listed in the library, but
@@ -183,9 +156,7 @@ class KnowledgeBase(Base):
     # Distinct from ``is_builtin`` (platform-seeded, nothing may touch it at all,
     # not user-settable) and from the three-tier company-managed read-only gate
     # (which is about WHO may administer the entity, not about its content).
-    is_read_only: Mapped[bool] = mapped_column(
-        Boolean, default=False, server_default=sa.text("false"), nullable=False
-    )
+    is_read_only: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa.text("false"), nullable=False)
 
     # How an HTML document is embedded: ``source`` (the default, and
     # every KB created before the setting existed) chunks the stored markup as
@@ -222,9 +193,7 @@ class KnowledgeBase(Base):
     chunk_count: Mapped[int] = mapped_column(Integer, default=0)
     query_count: Mapped[int] = mapped_column(Integer, default=0)
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),
@@ -237,9 +206,7 @@ class KBSyncSource(Base):
 
     __tablename__ = "kb_sync_sources"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     knowledge_base_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("knowledge_bases.id", ondelete="CASCADE"),
@@ -264,18 +231,12 @@ class KBSyncSource(Base):
     config: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
 
     # Schedule: "manual" | "6h" | "12h" | "daily" | "weekly"
-    sync_interval: Mapped[str] = mapped_column(
-        String(20), nullable=False, default="manual"
-    )
+    sync_interval: Mapped[str] = mapped_column(String(20), nullable=False, default="manual")
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
 
     # Sync tracking
-    last_synced_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
-    last_sync_status: Mapped[str | None] = mapped_column(
-        String(20), nullable=True
-    )  # syncing | success | error
+    last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_sync_status: Mapped[str | None] = mapped_column(String(20), nullable=True)  # syncing | success | error
     last_sync_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     last_sync_documents: Mapped[int] = mapped_column(Integer, default=0)
 
@@ -288,12 +249,8 @@ class KBSyncSource(Base):
     # of the regular interval — so a transient failure recovers promptly
     # while a persistently-failing source backs off instead of being
     # hammered every tick.
-    sync_failure_count: Mapped[int] = mapped_column(
-        Integer, default=0, server_default=sa.text("0"), nullable=False
-    )
-    sync_next_retry_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True, default=None
-    )
+    sync_failure_count: Mapped[int] = mapped_column(Integer, default=0, server_default=sa.text("0"), nullable=False)
+    sync_next_retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=None)
 
     # Liveness heartbeat for an in-flight sync. A running sync bumps this
     # every ``kb_sync_heartbeat_interval_secs`` so the stale sweeper can
@@ -303,9 +260,7 @@ class KBSyncSource(Base):
     # execution timeout (``kb_sync_timeout_secs``), so a large-repo sync is
     # never falsely reset while an orphaned sync recovers within minutes
     # instead of waiting ``timeout + 5 min``. Cleared on success / failure.
-    sync_heartbeat_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True, default=None
-    )
+    sync_heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=None)
 
     # Consecutive stale-reset counter. Incremented each time the stale
     # sweeper finds this source stuck in 'syncing' without a heartbeat
@@ -314,9 +269,7 @@ class KBSyncSource(Base):
     # heartbeat" pattern.  When it reaches ``kb_sync_stale_quarantine_threshold``
     # the scheduler disables the source so it stops consuming sync capacity
     # indefinitely.  Reset to 0 on a successful sync or via force-resync.
-    sync_stale_count: Mapped[int] = mapped_column(
-        Integer, default=0, server_default=sa.text("0"), nullable=False
-    )
+    sync_stale_count: Mapped[int] = mapped_column(Integer, default=0, server_default=sa.text("0"), nullable=False)
 
     # Consecutive permanent-error counter. Incremented each time the sync
     # fails with a permanently-unresolvable error (e.g. HTTP 404/410 —
@@ -329,9 +282,7 @@ class KBSyncSource(Base):
     # source so it stops retrying a doomed configuration indefinitely and
     # flags it as "needs reconfiguration". Reset to 0 on a successful sync,
     # via force-resync, or by re-enabling the source.
-    sync_perm_fail_count: Mapped[int] = mapped_column(
-        Integer, default=0, server_default=sa.text("0"), nullable=False
-    )
+    sync_perm_fail_count: Mapped[int] = mapped_column(Integer, default=0, server_default=sa.text("0"), nullable=False)
 
     # Consecutive partial-page-failure counter. Incremented each time a
     # sync run completes successfully (some documents synced) but at least
@@ -348,9 +299,7 @@ class KBSyncSource(Base):
         Integer, default=0, server_default=sa.text("0"), nullable=False
     )
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),
@@ -363,9 +312,7 @@ class KBActivityLog(Base):
 
     __tablename__ = "kb_activity_logs"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     knowledge_base_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("knowledge_bases.id", ondelete="CASCADE"),
@@ -385,9 +332,7 @@ class KBActivityLog(Base):
     source_type: Mapped[str | None] = mapped_column(String(30), nullable=True)
     document_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True)
 
 
 class KnowledgeDocument(Base):
@@ -400,9 +345,7 @@ class KnowledgeDocument(Base):
     # bootstrapped in ``app/core/migrations.py::_ensure_schema_extras``.)
     __table_args__ = (Index("ix_knowledge_documents_status", "status"),)
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     knowledge_base_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("knowledge_bases.id", ondelete="CASCADE"),
@@ -420,9 +363,7 @@ class KnowledgeDocument(Base):
     # same bug for the next long-name source, and Postgres ``text`` has no
     # storage/perf penalty vs ``varchar``.
     filename: Mapped[str] = mapped_column(Text, nullable=False)
-    source_type: Mapped[str] = mapped_column(
-        String(30), nullable=False
-    )  # upload | url | text | markdown
+    source_type: Mapped[str] = mapped_column(String(30), nullable=False)  # upload | url | text | markdown
     # ``Text`` (unbounded) rather than a capped VARCHAR: ``source_url`` is
     # populated from many sync sources (Notion, Microsoft Graph web_url,
     # GitHub, Drata, website crawl) whose URLs have no predictable upper
@@ -441,18 +382,14 @@ class KnowledgeDocument(Base):
     # import, a document synced before the column existed). No foreign key on
     # purpose (migration ``k5351kbdocsrc01``): a removed source leaves its id
     # behind, and ``kb_sync.owned_sync_documents`` reads it as unowned.
-    sync_source_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), nullable=True
-    )
+    sync_source_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
 
     # Content (stored for re-processing)
     content: Mapped[str | None] = mapped_column(Text, nullable=True)
     content_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
     # Processing state
-    status: Mapped[str] = mapped_column(
-        String(20), default="pending"
-    )  # pending | processing | ready | error
+    status: Mapped[str] = mapped_column(String(20), default="pending")  # pending | processing | ready | error
     chunk_count: Mapped[int] = mapped_column(Integer, default=0)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
 
@@ -467,9 +404,7 @@ class KnowledgeDocument(Base):
     # text, no content, KB deleted) leave ``embedding_next_retry_at`` NULL so
     # the doc is never auto-retried. Both fields are reset on a successful embed
     # and on any manual reprocess.
-    embedding_retry_count: Mapped[int] = mapped_column(
-        Integer, default=0, server_default=sa.text("0"), nullable=False
-    )
+    embedding_retry_count: Mapped[int] = mapped_column(Integer, default=0, server_default=sa.text("0"), nullable=False)
     embedding_next_retry_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True, default=None
     )
@@ -493,9 +428,7 @@ class KnowledgeDocument(Base):
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
     # Refreshed by a ``BEFORE UPDATE`` Postgres trigger so we always know
     # when a row was last touched — used by the autonomous scheduler to
     # detect documents stuck in ``pending``/``processing`` whose SAQ
@@ -537,9 +470,7 @@ class KBExportPackage(Base):
         Index("ix_kb_export_packages_expires", "expires_at"),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     knowledge_base_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("knowledge_bases.id", ondelete="CASCADE"),
@@ -550,9 +481,7 @@ class KBExportPackage(Base):
         ForeignKey("users.id", ondelete="CASCADE"),
         nullable=False,
     )
-    export_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), nullable=False, default=uuid.uuid4
-    )
+    export_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False, default=uuid.uuid4)
     part_number: Mapped[int] = mapped_column(Integer, nullable=False)
     total_parts: Mapped[int] = mapped_column(Integer, nullable=False)
     filename: Mapped[str] = mapped_column(Text, nullable=False)

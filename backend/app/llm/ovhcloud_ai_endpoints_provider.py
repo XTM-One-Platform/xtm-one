@@ -28,7 +28,6 @@ import logging
 from typing import Any, Literal
 
 import openai
-
 from app.core.utils import format_exception_message
 from app.llm.model_limits import reported_context_window
 from app.llm.openai_compat import OpenAICompatibleProvider

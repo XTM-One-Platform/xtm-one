@@ -24,15 +24,10 @@ from unittest.mock import patch
 
 import httpx
 import pytest
-
 from app.integrations.providers.openaev import _common
 from app.integrations.providers.openaev._common import (
-    _JWT_PROACTIVE_REFRESH_SKEW_SECONDS,
-    _api,
-    _bearer_seconds_remaining,
-    _ensure_fresh_token,
-    _headers,
-)
+    _JWT_PROACTIVE_REFRESH_SKEW_SECONDS, _api, _bearer_seconds_remaining,
+    _ensure_fresh_token, _headers)
 
 
 def _resp(status: int, url: str, *, method: str = "POST") -> httpx.Response:
@@ -74,9 +69,7 @@ async def test_refreshable_headers_remint_on_401_and_retry() -> None:
 
     call = {"n": 0}
 
-    async def _fake_request(
-        self: httpx.AsyncClient, method: str, url: str, **kwargs: Any
-    ) -> httpx.Response:
+    async def _fake_request(self: httpx.AsyncClient, method: str, url: str, **kwargs: Any) -> httpx.Response:
         seen_auth.append((kwargs.get("headers") or {}).get("Authorization"))
         call["n"] += 1
         # First physical request 401s (expired token); the retry (after the
@@ -84,17 +77,13 @@ async def test_refreshable_headers_remint_on_401_and_retry() -> None:
         return _resp(401 if call["n"] == 1 else 200, url)
 
     with patch.object(httpx.AsyncClient, "request", _fake_request):
-        resp, err = await _api(
-            base_url, headers, "post", "/api/foo", "do a thing", json={"x": 1}
-        )
+        resp, err = await _api(base_url, headers, "post", "/api/foo", "do a thing", json={"x": 1})
 
     assert err is None, "the retry after re-mint should succeed"
     assert resp is not None and resp.status_code == 200
     assert remints["n"] == 1, "exactly one re-mint on the single 401"
     assert call["n"] == 2, "the original call plus one retry"
-    assert seen_auth == ["Bearer stale-jwt", "Bearer fresh-jwt"], (
-        "the retry must carry the freshly minted token"
-    )
+    assert seen_auth == ["Bearer stale-jwt", "Bearer fresh-jwt"], "the retry must carry the freshly minted token"
     # The shared headers dict is mutated in place so later calls recover too.
     assert headers["Authorization"] == "Bearer fresh-jwt"
 
@@ -113,9 +102,7 @@ async def test_static_headers_do_not_retry_on_401() -> None:
 
     call = {"n": 0}
 
-    async def _fake_request(
-        self: httpx.AsyncClient, method: str, url: str, **kwargs: Any
-    ) -> httpx.Response:
+    async def _fake_request(self: httpx.AsyncClient, method: str, url: str, **kwargs: Any) -> httpx.Response:
         call["n"] += 1
         return _resp(401, url)
 
@@ -138,9 +125,7 @@ async def test_remint_returning_none_surfaces_original_401() -> None:
 
     call = {"n": 0}
 
-    async def _fake_request(
-        self: httpx.AsyncClient, method: str, url: str, **kwargs: Any
-    ) -> httpx.Response:
+    async def _fake_request(self: httpx.AsyncClient, method: str, url: str, **kwargs: Any) -> httpx.Response:
         call["n"] += 1
         return _resp(401, url)
 
@@ -295,17 +280,13 @@ async def test_api_sends_freshly_minted_token_without_a_401() -> None:
 
     call = {"n": 0}
 
-    async def _fake_request(
-        self: httpx.AsyncClient, method: str, url: str, **kwargs: Any
-    ) -> httpx.Response:
+    async def _fake_request(self: httpx.AsyncClient, method: str, url: str, **kwargs: Any) -> httpx.Response:
         seen_auth.append((kwargs.get("headers") or {}).get("Authorization"))
         call["n"] += 1
         return _resp(200, url)
 
     with patch.object(httpx.AsyncClient, "request", _fake_request):
-        resp, err = await _api(
-            base_url, headers, "post", "/api/foo", "do a thing", json={"x": 1}
-        )
+        resp, err = await _api(base_url, headers, "post", "/api/foo", "do a thing", json={"x": 1})
 
     assert err is None
     assert resp is not None and resp.status_code == 200
@@ -330,9 +311,7 @@ async def test_api_does_not_remint_a_healthy_token() -> None:
 
     call = {"n": 0}
 
-    async def _fake_request(
-        self: httpx.AsyncClient, method: str, url: str, **kwargs: Any
-    ) -> httpx.Response:
+    async def _fake_request(self: httpx.AsyncClient, method: str, url: str, **kwargs: Any) -> httpx.Response:
         call["n"] += 1
         return _resp(200, url)
 
@@ -372,9 +351,7 @@ async def test_retry_after_remint_does_not_replay_the_401_session_cookie() -> No
         if len(seen) == 1:
             # The expired-JWT 401: OpenAEV's request cache opens a session here and
             # returns its id, which httpx stores in the shared client's cookie jar.
-            return httpx.Response(
-                401, headers={"Set-Cookie": "JSESSIONID=sess-1; Path=/; HttpOnly"}
-            )
+            return httpx.Response(401, headers={"Set-Cookie": "JSESSIONID=sess-1; Path=/; HttpOnly"})
         return httpx.Response(200, json={"ok": True})
 
     transport = httpx.MockTransport(handler)
@@ -393,9 +370,7 @@ async def test_retry_after_remint_does_not_replay_the_401_session_cookie() -> No
     headers = _headers("stale-jwt", refresh_fn=_remint)
 
     with patch("app.integrations.http.httpx.AsyncClient", side_effect=_factory):
-        resp, err = await _api(
-            base_url, headers, "post", "/api/foo", "do a thing", json={"x": 1}
-        )
+        resp, err = await _api(base_url, headers, "post", "/api/foo", "do a thing", json={"x": 1})
 
     assert err is None, "the retry after re-mint should succeed"
     assert resp is not None and resp.status_code == 200
@@ -405,6 +380,4 @@ async def test_retry_after_remint_does_not_replay_the_401_session_cookie() -> No
         "the retry must NOT replay the JSESSIONID the 401 set, or it loses the "
         "bearer-without-cookies CSRF exemption and comes back 403"
     )
-    assert seen[1]["auth"] == "Bearer fresh-jwt", (
-        "the retry still carries the freshly minted token"
-    )
+    assert seen[1]["auth"] == "Bearer fresh-jwt", "the retry still carries the freshly minted token"

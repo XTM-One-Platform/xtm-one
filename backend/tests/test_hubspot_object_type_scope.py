@@ -16,16 +16,12 @@ from unittest.mock import patch
 
 import httpx
 import pytest
-
 from app.integrations.providers.hubspot import build_tools
 from app.integrations.providers.hubspot_scope import (
-    DROPPED_WHEN_SCOPED,
-    HUBSPOT_OBJECT_TYPE_SCOPE_KEY,
-    TOOL_OBJECT_TYPE,
-    canonical_object_type,
-    object_type_scope_from_bindings,
-)
-from app.services.element_scope import agent_run_scope, assignment_element_scope
+    DROPPED_WHEN_SCOPED, HUBSPOT_OBJECT_TYPE_SCOPE_KEY, TOOL_OBJECT_TYPE,
+    canonical_object_type, object_type_scope_from_bindings)
+from app.services.element_scope import (agent_run_scope,
+                                        assignment_element_scope)
 from app.services.integration_tools import _SafeIntegrationExecutor
 from app.tools.base import ToolCall
 
@@ -87,16 +83,33 @@ def test_a_selection_is_read_by_type_id_and_an_unusable_one_allows_nothing():
     assert object_type_scope_from_bindings({HUBSPOT_OBJECT_TYPE_SCOPE_KEY: "contact"}) == frozenset()
 
 
-@pytest.mark.parametrize(("value", "canonical"), [("contacts", "contact"), ("Contact", "contact"), ("0-1", "contact"), ("companies", "company"), ("0-3", "deal"), ("tickets", "ticket"), ("2-12345", "2-12345"), (None, "")])
+@pytest.mark.parametrize(
+    ("value", "canonical"),
+    [
+        ("contacts", "contact"),
+        ("Contact", "contact"),
+        ("0-1", "contact"),
+        ("companies", "company"),
+        ("0-3", "deal"),
+        ("tickets", "ticket"),
+        ("2-12345", "2-12345"),
+        (None, ""),
+    ],
+)
 def test_every_api_spelling_of_a_standard_type_is_the_same_type(value, canonical):
     assert canonical_object_type(value) == canonical
 
 
 def test_assignments_and_handovers_narrow_the_selection():
     agent = {HUBSPOT_OBJECT_TYPE_SCOPE_KEY: [CONTACT, DEAL]}
-    assert object_type_scope_from_bindings(assignment_element_scope(agent, {HUBSPOT_OBJECT_TYPE_SCOPE_KEY: [DEAL]})) == {"deal"}
+    assert object_type_scope_from_bindings(
+        assignment_element_scope(agent, {HUBSPOT_OBJECT_TYPE_SCOPE_KEY: [DEAL]})
+    ) == {"deal"}
     handed = {"element_scope": {HUBSPOT_OBJECT_TYPE_SCOPE_KEY: [CONTACT]}}
-    assert object_type_scope_from_bindings(agent_run_scope({HUBSPOT_OBJECT_TYPE_SCOPE_KEY: [DEAL]}, None, handed).enforced) == frozenset()
+    assert (
+        object_type_scope_from_bindings(agent_run_scope({HUBSPOT_OBJECT_TYPE_SCOPE_KEY: [DEAL]}, None, handed).enforced)
+        == frozenset()
+    )
     assert object_type_scope_from_bindings(agent_run_scope(None, None, handed).enforced) == SCOPE
 
 
@@ -128,8 +141,16 @@ def test_without_a_scope_the_toolbox_is_unchanged():
     ("tool", "arguments", "named"),
     [
         ("delete_hubspot_record", {"object_type": "deals", "record_id": "9"}, "deals"),
-        ("get_hubspot_associations", {"object_type": "contacts", "object_id": "1", "to_object_type": "companies"}, "companies"),
-        ("create_hubspot_association", {"from_type": "0-3", "from_id": "9", "to_type": "contacts", "to_id": "1"}, "0-3"),
+        (
+            "get_hubspot_associations",
+            {"object_type": "contacts", "object_id": "1", "to_object_type": "companies"},
+            "companies",
+        ),
+        (
+            "create_hubspot_association",
+            {"from_type": "0-3", "from_id": "9", "to_type": "contacts", "to_id": "1"},
+            "0-3",
+        ),
         ("get_hubspot_contact", {"contact_id": "1", "associations": "companies,deals"}, "companies"),
     ],
 )

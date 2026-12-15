@@ -11,7 +11,8 @@ pans, zooms or re-lays the view. The highlight's log says which place it chose a
 from __future__ import annotations
 
 from app.services.video_studio import capture, pointer
-from tests.test_video_studio_node_hover_check_8441 import NAMES, _Page, _Recorder
+from tests.test_video_studio_node_hover_check_8441 import (NAMES, _Page,
+                                                           _Recorder)
 
 
 def _target(point, others=(), by="highlight") -> pointer.Target:

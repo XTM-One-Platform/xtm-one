@@ -10,16 +10,14 @@ save path (``settings.py``) and the per-agent save paths (``agents.py``).
 from __future__ import annotations
 
 from app.core import config as config_module
-from app.models.general_assistant_config import (
-    CHAT_MIN_LOOP_ITERATIONS,
-    CHAT_MIN_LOOP_TIMEOUT_SECONDS,
-    CHAT_SECS_PER_ITERATION,
-    MAX_ITERATIONS_CEILING,
-    chat_loop_max_iterations,
-    chat_loop_timeout_seconds,
-    clamp_max_iterations,
-    iteration_reach,
-)
+from app.models.general_assistant_config import (CHAT_MIN_LOOP_ITERATIONS,
+                                                 CHAT_MIN_LOOP_TIMEOUT_SECONDS,
+                                                 CHAT_SECS_PER_ITERATION,
+                                                 MAX_ITERATIONS_CEILING,
+                                                 chat_loop_max_iterations,
+                                                 chat_loop_timeout_seconds,
+                                                 clamp_max_iterations,
+                                                 iteration_reach)
 
 
 def test_ceiling_is_1000():

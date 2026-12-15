@@ -12,13 +12,14 @@ from __future__ import annotations
 import logging
 
 import pytest
-from pydantic import ValidationError
-
 from app.services import investigation_queriers as queriers
 from app.services import pinned_fetch
-from app.services.investigation_pack_builder import CallerResources, PackDefinition, build_source_pack
+from app.services.investigation_pack_builder import (CallerResources,
+                                                     PackDefinition,
+                                                     build_source_pack)
 from app.services.investigation_packs import BUILTIN_PACKS, SourceDefinition
 from app.services.pinned_fetch import PinnedFetchRefusedError, PinnedResponse
+from pydantic import ValidationError
 
 
 def _definition(template: str, **extra) -> PackDefinition:
@@ -29,8 +30,15 @@ def _definition(template: str, **extra) -> PackDefinition:
 
 def _source(template: str = "https://lookup.example/{value}") -> SourceDefinition:
     pack = build_source_pack(
-        pack_id="p", name="P", description="", subject_types=["domain"], recommended=False,
-        max_iterations=5, version=1, definition=_definition(template), resources=CallerResources(),
+        pack_id="p",
+        name="P",
+        description="",
+        subject_types=["domain"],
+        recommended=False,
+        max_iterations=5,
+        version=1,
+        definition=_definition(template),
+        resources=CallerResources(),
     )
     return pack.sources[0]
 
@@ -86,7 +94,13 @@ def test_the_built_in_http_sources_keep_the_shared_fetch():
 
 def test_only_an_http_source_is_pinned():
     with pytest.raises(ValueError):
-        SourceDefinition(name="X", subject_types=("domain",), kind="site_fingerprint", fingerprint_set="wordpress-media-network", pinned=True)
+        SourceDefinition(
+            name="X",
+            subject_types=("domain",),
+            kind="site_fingerprint",
+            fingerprint_set="wordpress-media-network",
+            pinned=True,
+        )
 
 
 async def _run(monkeypatch, outcome):
@@ -109,7 +123,9 @@ async def _run(monkeypatch, outcome):
 @pytest.mark.asyncio
 async def test_a_refusal_shows_a_generic_reason_and_logs_the_precise_one(monkeypatch, caplog):
     caplog.set_level(logging.INFO, logger="app.services.investigation_queriers")
-    outcome = await _run(monkeypatch, PinnedFetchRefusedError("'lookup.example' resolves to 10.0.0.7 (private address)"))
+    outcome = await _run(
+        monkeypatch, PinnedFetchRefusedError("'lookup.example' resolves to 10.0.0.7 (private address)")
+    )
     assert (outcome.error_type, outcome.detail, outcome.detail_code) == (
         "invalid_response",
         "this address could not be read",
@@ -142,7 +158,9 @@ async def test_what_a_free_source_answered_is_a_quotable_finding(monkeypatch):
     )
     outcome = await _run(
         monkeypatch,
-        PinnedResponse(url="https://lookup.example/x.com", status_code=200, content_type="text/plain", text=text, capped=True),
+        PinnedResponse(
+            url="https://lookup.example/x.com", status_code=200, content_type="text/plain", text=text, capped=True
+        ),
     )
     assert outcome.findings_count == 1 and outcome.partial is True
     assert outcome.detail_code == "source.free_http_capped"
@@ -154,13 +172,17 @@ async def test_what_a_free_source_answered_is_a_quotable_finding(monkeypatch):
 async def test_an_empty_answer_is_empty_not_an_error(monkeypatch):
     outcome = await _run(
         monkeypatch,
-        PinnedResponse(url="https://lookup.example/x.com", status_code=200, content_type="text/plain", text="  ", capped=False),
+        PinnedResponse(
+            url="https://lookup.example/x.com", status_code=200, content_type="text/plain", text="  ", capped=False
+        ),
     )
     assert outcome.findings_count == 0 and outcome.error_type is None
 
 
 def _answer(text: str, content_type: str = "text/plain") -> PinnedResponse:
-    return PinnedResponse(url="https://lookup.example/x.com", status_code=200, content_type=content_type, text=text, capped=False)
+    return PinnedResponse(
+        url="https://lookup.example/x.com", status_code=200, content_type=content_type, text=text, capped=False
+    )
 
 
 #: A JS shell: the markup is long, the text a reader would get is not.

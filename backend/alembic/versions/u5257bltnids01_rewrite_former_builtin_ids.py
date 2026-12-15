@@ -45,7 +45,6 @@ from types import ModuleType
 from typing import Any
 
 import sqlalchemy as sa
-
 from alembic import op
 
 revision: str = "u5257bltnids01"

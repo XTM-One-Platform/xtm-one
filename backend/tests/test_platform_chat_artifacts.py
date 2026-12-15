@@ -17,10 +17,9 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from starlette.requests import Request
-
 from app.api.v1 import platform as platform_api
 from app.services import platform_chat_artifacts as artifacts
+from starlette.requests import Request
 
 DECK = uuid.UUID("11111111-1111-4111-8111-111111111111")
 REPORT = uuid.UUID("22222222-2222-4222-8222-222222222222")
@@ -129,7 +128,11 @@ async def test_an_answer_describes_its_artifacts_in_marker_order_within_its_scop
             "Report": [SimpleNamespace(id=REPORT, title="Q3 readout", block_count=9)],
             "VideoProject": [
                 SimpleNamespace(
-                    id=VIDEO, title="Explainer", scene_count=6, estimated_duration_ms=50000, latest_render_id=uuid.uuid4()
+                    id=VIDEO,
+                    title="Explainer",
+                    scene_count=6,
+                    estimated_duration_ms=50000,
+                    latest_render_id=uuid.uuid4(),
                 )
             ],
         }
@@ -139,7 +142,9 @@ async def test_an_answer_describes_its_artifacts_in_marker_order_within_its_scop
     first = f"[[REPORT:{REPORT}]] and [[PRESENTATION:{DECK}#/s-3]] and one elsewhere [[PRESENTATION:{OTHER}]]"
     second = f"the film [[VIDEO:{VIDEO}]]"
 
-    described = await artifacts.describe_answers(db, [first, second, "nothing"], conversation_id=conversation, user_id=user_id)
+    described = await artifacts.describe_answers(
+        db, [first, second, "nothing"], conversation_id=conversation, user_id=user_id
+    )
 
     assert described[0] == [
         {

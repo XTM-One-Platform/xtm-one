@@ -26,14 +26,8 @@ from urllib.parse import quote
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._common import (
-    ACCOUNT_API_VERSION,
-    PurviewClient,
-    fmt_list,
-    next_skiptoken,
-    safe_json,
-    trunc,
-)
+from ._common import (ACCOUNT_API_VERSION, PurviewClient, fmt_list,
+                      next_skiptoken, safe_json, trunc)
 
 SRC = "integration:purview"
 _DATAMAP = "/datamap/api/atlas/v2"
@@ -46,9 +40,7 @@ def _attr(entity: dict[str, Any], key: str, default: str = "") -> str:
 
 def _classifications(entity: dict[str, Any]) -> str:
     cls = entity.get("classifications") or entity.get("classification") or []
-    names = [
-        c.get("typeName") if isinstance(c, dict) else str(c) for c in cls if c
-    ]
+    names = [c.get("typeName") if isinstance(c, dict) else str(c) for c in cls if c]
     return ", ".join(n for n in names if n)
 
 
@@ -64,10 +56,7 @@ def _fmt_search_hit(h: dict[str, Any]) -> str:
 
 def _fmt_glossary(g: dict[str, Any]) -> str:
     terms = g.get("terms") or []
-    return (
-        f"- {g.get('name', 'Glossary')} | guid: {g.get('guid', '?')} | "
-        f"{len(terms)} term(s)"
-    )
+    return f"- {g.get('name', 'Glossary')} | guid: {g.get('guid', '?')} | {len(terms)} term(s)"
 
 
 def _fmt_term(t: dict[str, Any]) -> str:
@@ -80,10 +69,7 @@ def _fmt_term(t: dict[str, Any]) -> str:
 
 def _fmt_collection(c: dict[str, Any]) -> str:
     parent = (c.get("parentCollection") or {}).get("referenceName") or "-"
-    return (
-        f"- {c.get('friendlyName', c.get('name', '?'))} | name: {c.get('name', '?')} | "
-        f"parent: {parent}"
-    )
+    return f"- {c.get('friendlyName', c.get('name', '?'))} | name: {c.get('name', '?')} | parent: {parent}"
 
 
 async def _map_json_list(
@@ -104,9 +90,7 @@ async def _map_json_list(
     return [], None
 
 
-def register(
-    client: PurviewClient, executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(client: PurviewClient, executor: CallableToolExecutor) -> list[ToolDefinition]:
     async def search_purview_catalog(
         keywords: str = "*",
         entity_type: str = "",
@@ -127,9 +111,7 @@ def register(
             body["filter"] = {"and": and_clauses}
         if continuation_token:
             body["continuationToken"] = continuation_token
-        resp, err = await client.map_request(
-            "post", _SEARCH, "search the data catalog", json=body
-        )
+        resp, err = await client.map_request("post", _SEARCH, "search the data catalog", json=body)
         if err:
             return err
         data = safe_json(resp)
@@ -143,9 +125,7 @@ def register(
         )
         token = data.get("continuationToken")
         if token:
-            out += (
-                f'\n[More results available - pass continuation_token="{token}"]'
-            )
+            out += f'\n[More results available - pass continuation_token="{token}"]'
         return out
 
     async def get_purview_asset(guid: str) -> str:
@@ -171,9 +151,7 @@ def register(
             lines.append(f"classifications: {classifications}")
         return "\n".join(lines)
 
-    async def get_purview_asset_lineage(
-        guid: str, direction: str = "BOTH", depth: int = 3
-    ) -> str:
+    async def get_purview_asset_lineage(guid: str, direction: str = "BOTH", depth: int = 3) -> str:
         direction = (direction or "BOTH").upper()
         if direction not in ("INPUT", "OUTPUT", "BOTH"):
             return "Error: direction must be one of INPUT, OUTPUT, BOTH."
@@ -199,18 +177,13 @@ def register(
             f"(direction {direction}, {len(relations)} relation(s)):"
         ]
         for rel in relations[:40]:
-            lines.append(
-                f"- {_name(rel.get('fromEntityId', '?'))} -> "
-                f"{_name(rel.get('toEntityId', '?'))}"
-            )
+            lines.append(f"- {_name(rel.get('fromEntityId', '?'))} -> {_name(rel.get('toEntityId', '?'))}")
         if len(relations) > 40:
             lines.append(f"  ... and {len(relations) - 40} more relations")
         return "\n".join(lines)
 
     async def list_purview_glossaries() -> str:
-        items, err = await _map_json_list(
-            client, f"{_DATAMAP}/glossary", "list glossaries"
-        )
+        items, err = await _map_json_list(client, f"{_DATAMAP}/glossary", "list glossaries")
         if err:
             return err
         return fmt_list(
@@ -220,9 +193,7 @@ def register(
             empty_msg="No business glossaries found in this Purview account.",
         )
 
-    async def list_purview_glossary_terms(
-        glossary_guid: str, limit: int = 50
-    ) -> str:
+    async def list_purview_glossary_terms(glossary_guid: str, limit: int = 50) -> str:
         items, err = await _map_json_list(
             client,
             f"{_DATAMAP}/glossary/{quote(glossary_guid.strip(), safe='')}/terms",
@@ -247,8 +218,7 @@ def register(
             return err
         term = data or {}
         lines = [
-            f"Term: {term.get('name', '?')} | guid: {term.get('guid', '?')} | "
-            f"status: {term.get('status', '?')}",
+            f"Term: {term.get('name', '?')} | guid: {term.get('guid', '?')} | status: {term.get('status', '?')}",
         ]
         desc = term.get("longDescription") or term.get("shortDescription")
         if desc:
@@ -335,9 +305,7 @@ def register(
             ),
             input_schema={
                 "type": "object",
-                "properties": {
-                    "guid": {"type": "string", "description": "The asset GUID."}
-                },
+                "properties": {"guid": {"type": "string", "description": "The asset GUID."}},
                 "required": ["guid"],
             },
             source=SRC,
@@ -408,9 +376,7 @@ def register(
             ),
             input_schema={
                 "type": "object",
-                "properties": {
-                    "term_guid": {"type": "string", "description": "The glossary term GUID."}
-                },
+                "properties": {"term_guid": {"type": "string", "description": "The glossary term GUID."}},
                 "required": ["term_guid"],
             },
             source=SRC,

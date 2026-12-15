@@ -11,21 +11,19 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime, timedelta
 
-import pytest
-from sqlalchemy import select
-
 import app.models  # noqa: F401 - register model metadata
+import pytest
 from app.core.config import settings
 from app.models.dataset import DatasetEntry
-from app.models.evaluation import EvaluationEpisode, EvaluationResult, EvaluationRun
+from app.models.evaluation import (EvaluationEpisode, EvaluationResult,
+                                   EvaluationRun)
 from app.models.orchestration import OrchestrationExecution
 from app.services import evaluation_engine as engine
-from tests.evaluation_database import (
-    _active_runs_fixture,
-    _linked_dataset,
-    _make_db,
-    _stub_audit_and_groups,  # noqa: F401 - autouse fixture
-)
+from sqlalchemy import select
+from tests.evaluation_database import \
+    _stub_audit_and_groups  # noqa: F401 - autouse fixture
+from tests.evaluation_database import (_active_runs_fixture, _linked_dataset,
+                                       _make_db)
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -65,20 +63,28 @@ async def _failed_run_with_one_result(sm):
             s.add(DatasetEntry(dataset_id=dataset.id, position=position, expected_answer="a"))
         await s.commit()
         entries = (
-            await s.execute(
-                select(DatasetEntry.id).where(DatasetEntry.dataset_id == dataset.id).order_by(DatasetEntry.position)
+            (
+                await s.execute(
+                    select(DatasetEntry.id).where(DatasetEntry.dataset_id == dataset.id).order_by(DatasetEntry.position)
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         s.add(EvaluationResult(run_id=failed_id, entry_id=entries[0], agent_output="done", score=80))
         s.add(
             EvaluationEpisode(
-                run_id=failed_id, entry_id=entries[0], correlation_id=f"eval:{failed_id}:{entries[0]}",
+                run_id=failed_id,
+                entry_id=entries[0],
+                correlation_id=f"eval:{failed_id}:{entries[0]}",
                 status="completed",
             )
         )
         s.add(
             EvaluationEpisode(
-                run_id=failed_id, entry_id=entries[1], correlation_id=f"eval:{failed_id}:{entries[1]}",
+                run_id=failed_id,
+                entry_id=entries[1],
+                correlation_id=f"eval:{failed_id}:{entries[1]}",
                 status="failed",
             )
         )
@@ -109,12 +115,16 @@ async def test_a_failed_run_resumes_from_its_finished_entries():
             # Only the finished entry is skipped: its result and episode stay, the cut one is redone.
             assert await engine._settled_entries(s, failed_id) == {entries[0]}
             episodes = (
-                await s.execute(select(EvaluationEpisode.entry_id).where(EvaluationEpisode.run_id == failed_id))
-            ).scalars().all()
+                (await s.execute(select(EvaluationEpisode.entry_id).where(EvaluationEpisode.run_id == failed_id)))
+                .scalars()
+                .all()
+            )
             assert episodes == [entries[0]]
             results = (
-                await s.execute(select(EvaluationResult.entry_id).where(EvaluationResult.run_id == failed_id))
-            ).scalars().all()
+                (await s.execute(select(EvaluationResult.entry_id).where(EvaluationResult.run_id == failed_id)))
+                .scalars()
+                .all()
+            )
             assert results == [entries[0]]
             # The completed run beside it is not touched.
             assert (await s.get(EvaluationRun, completed_id)).status == "completed"
@@ -210,12 +220,11 @@ async def test_the_deadline_never_moves_in_nor_for_another_worker(_engine_sessio
 
 async def test_the_resume_route_finishes_the_failed_runs_and_refuses_when_none_is(monkeypatch):
     """``POST /evaluations/{id}/resume-runs``: the failed run is put back, a completed one is left as it is."""
-    from fastapi import HTTPException
-
     from app.api.v1 import evaluations as evaluations_api
     from app.api.v1.schemas.evaluation import ResumeEvaluationRunsRequest
     from app.models.agent import Agent
     from app.models.evaluation import Evaluation
+    from fastapi import HTTPException
     from tests.evaluation_database import _admin, _make_db_full
 
     async def _noop_wake():
@@ -237,12 +246,20 @@ async def test_the_resume_route_finishes_the_failed_runs_and_refuses_when_none_i
             s.add(agent)
             await s.flush()
             failed = EvaluationRun(
-                evaluation_id=evaluation.id, agent_id=agent.id, model_id="gpt-4.1", status="failed",
-                trigger_reason="manual", started_at=datetime.now(UTC), completed_at=datetime.now(UTC),
+                evaluation_id=evaluation.id,
+                agent_id=agent.id,
+                model_id="gpt-4.1",
+                status="failed",
+                trigger_reason="manual",
+                started_at=datetime.now(UTC),
+                completed_at=datetime.now(UTC),
                 error="Deadline exceeded",
             )
             completed = EvaluationRun(
-                evaluation_id=evaluation.id, agent_id=agent.id, model_id="gpt-4.1", status="completed",
+                evaluation_id=evaluation.id,
+                agent_id=agent.id,
+                model_id="gpt-4.1",
+                status="completed",
                 trigger_reason="manual",
             )
             s.add_all([failed, completed])

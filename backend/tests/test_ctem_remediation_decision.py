@@ -10,7 +10,6 @@ a user who cannot read OpenCRQ sees no expected-loss figure.
 from __future__ import annotations
 
 import pytest
-
 from app.agents.builtin_fleet_docs import CTEM_GATE_KEYS
 from app.services import ctem_remediation_decision as rd
 

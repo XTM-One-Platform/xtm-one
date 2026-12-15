@@ -10,7 +10,6 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import orchestration_reconciler as reconciler
 
 
@@ -200,30 +199,10 @@ def test_adapter_concurrency_limit_only_positive_ints():
     # A dedicated budget is a POSITIVE int; None / 0 / negative all mean "share
     # the reconciler pool" (the shared-semaphore fallback).
     assert reconciler._adapter_concurrency_limit(SimpleNamespace(name="a")) is None
-    assert (
-        reconciler._adapter_concurrency_limit(
-            SimpleNamespace(name="a", concurrency_limit=None)
-        )
-        is None
-    )
-    assert (
-        reconciler._adapter_concurrency_limit(
-            SimpleNamespace(name="a", concurrency_limit=0)
-        )
-        is None
-    )
-    assert (
-        reconciler._adapter_concurrency_limit(
-            SimpleNamespace(name="a", concurrency_limit=-3)
-        )
-        is None
-    )
-    assert (
-        reconciler._adapter_concurrency_limit(
-            SimpleNamespace(name="a", concurrency_limit=12)
-        )
-        == 12
-    )
+    assert reconciler._adapter_concurrency_limit(SimpleNamespace(name="a", concurrency_limit=None)) is None
+    assert reconciler._adapter_concurrency_limit(SimpleNamespace(name="a", concurrency_limit=0)) is None
+    assert reconciler._adapter_concurrency_limit(SimpleNamespace(name="a", concurrency_limit=-3)) is None
+    assert reconciler._adapter_concurrency_limit(SimpleNamespace(name="a", concurrency_limit=12)) == 12
 
 
 def test_available_slots_dedicated_adapter_uses_own_budget(monkeypatch):
@@ -290,14 +269,10 @@ async def test_spawn_execution_task_logs_unexpected_crash(monkeypatch):
         reconciler._spawn_execution_task(uuid.uuid4(), "assignment", "w1")
         # The task is still pending in the registry — await it (swallowing the
         # raise), then yield once so the done-callback runs.
-        await asyncio.gather(
-            *list(reconciler._execution_tasks), return_exceptions=True
-        )
+        await asyncio.gather(*list(reconciler._execution_tasks), return_exceptions=True)
         await asyncio.sleep(0)
     finally:
-        logging.getLogger("app.services.orchestration_reconciler").removeHandler(
-            handler
-        )
+        logging.getLogger("app.services.orchestration_reconciler").removeHandler(handler)
 
     assert "crashed unexpectedly" in handler.text
     assert "assignment" in handler.text
@@ -358,9 +333,7 @@ async def test_apply_result_completed(monkeypatch):
     from app.services.orchestration_adapters.base import AdapterResult
 
     db = _FakeDb()
-    await reconciler._apply_result(
-        db=db, execution_id=ex_id, worker_id="w1", result=AdapterResult.completed()
-    )
+    await reconciler._apply_result(db=db, execution_id=ex_id, worker_id="w1", result=AdapterResult.completed())
     assert calls["complete"][0] == ex_id
     assert db.commits == 1
 
@@ -395,17 +368,13 @@ def _stop_harness(monkeypatch, raiser):
     other adapter relies on the central handling in ``_do_execute``.
     """
     from app.services import orchestration_engine as engine
-    from app.services.orchestration_adapters.base import (
-        AdapterContext,
-        AdapterResult,
-        OrchestrationAdapter,
-    )
+    from app.services.orchestration_adapters.base import (AdapterContext,
+                                                          AdapterResult,
+                                                          OrchestrationAdapter)
 
     db = _FakeDb()
     monkeypatch.setattr(reconciler, "async_session", lambda: _FakeSessionCtx(db))
-    execution = SimpleNamespace(
-        state="running", lease_owner="w1", deadline_at=None, payload={}
-    )
+    execution = SimpleNamespace(state="running", lease_owner="w1", deadline_at=None, payload={})
 
     async def _get_execution(_db, _id):
         return execution
@@ -422,9 +391,7 @@ def _stop_harness(monkeypatch, raiser):
     class _StubAdapter(OrchestrationAdapter):
         name = "stub"
 
-        async def execute(
-            self, _ctx: AdapterContext, _execution
-        ) -> AdapterResult:
+        async def execute(self, _ctx: AdapterContext, _execution) -> AdapterResult:
             raise raiser()
 
     monkeypatch.setattr(reconciler, "get_adapter", lambda _name: _StubAdapter())
@@ -437,9 +404,7 @@ def _stop_harness(monkeypatch, raiser):
     [
         pytest.param(True, True, [], id="stop-racing-the-deadline-writes-nothing"),
         pytest.param(False, True, ["Execution timed out"], id="deadline-without-a-stop"),
-        pytest.param(
-            True, False, ["Execution timed out"], id="stop-racing-the-deadline-not-opted-in"
-        ),
+        pytest.param(True, False, ["Execution timed out"], id="stop-racing-the-deadline-not-opted-in"),
     ],
 )
 async def test_a_deadline_is_written_as_a_timeout_unless_a_lease_loss_stop_raced_it(
@@ -458,9 +423,7 @@ async def test_a_deadline_is_written_as_a_timeout_unless_a_lease_loss_stop_raced
         cancel_event.set()
     terminal_writes = _stop_harness(monkeypatch, TimeoutError)
 
-    await reconciler._do_execute(
-        uuid.uuid4(), "stub", "w1", cancel_event, stop_on_lease_loss=stop_on_lease_loss
-    )
+    await reconciler._do_execute(uuid.uuid4(), "stub", "w1", cancel_event, stop_on_lease_loss=stop_on_lease_loss)
 
     assert terminal_writes == expected_writes
 
@@ -490,9 +453,7 @@ async def test_a_cancellation_is_absorbed_only_as_an_opted_in_lease_loss(
         cancel_event.set()
     terminal_writes = _stop_harness(monkeypatch, asyncio.CancelledError)
 
-    run = reconciler._do_execute(
-        uuid.uuid4(), "stub", "w1", cancel_event, stop_on_lease_loss=stop_on_lease_loss
-    )
+    run = reconciler._do_execute(uuid.uuid4(), "stub", "w1", cancel_event, stop_on_lease_loss=stop_on_lease_loss)
     with caplog.at_level(logging.INFO):
         if absorbed:
             await run
@@ -514,18 +475,14 @@ async def test_do_execute_releases_connection_before_adapter_work(monkeypatch):
     # _do_execute must commit that transaction BEFORE running the adapter, so the
     # connection is returned to the pool during the long work.
     from app.services import orchestration_engine as engine
-    from app.services.orchestration_adapters.base import (
-        AdapterContext,
-        AdapterResult,
-        OrchestrationAdapter,
-    )
+    from app.services.orchestration_adapters.base import (AdapterContext,
+                                                          AdapterResult,
+                                                          OrchestrationAdapter)
 
     db = _FakeDb()
     monkeypatch.setattr(reconciler, "async_session", lambda: _FakeSessionCtx(db))
 
-    execution = SimpleNamespace(
-        state="running", lease_owner="w1", deadline_at=None, payload={}
-    )
+    execution = SimpleNamespace(state="running", lease_owner="w1", deadline_at=None, payload={})
 
     async def _get_execution(_db, _id):
         return execution
@@ -566,9 +523,7 @@ async def test_do_execute_bails_when_lease_not_ours(monkeypatch):
     db = _FakeDb()
     monkeypatch.setattr(reconciler, "async_session", lambda: _FakeSessionCtx(db))
 
-    execution = SimpleNamespace(
-        state="running", lease_owner="someone-else", deadline_at=None, payload={}
-    )
+    execution = SimpleNamespace(state="running", lease_owner="someone-else", deadline_at=None, payload={})
 
     async def _get_execution(_db, _id):
         return execution
@@ -690,9 +645,7 @@ async def test_safe_terminal_dead_letter_runs_on_dead_letter(monkeypatch):
     monkeypatch.setattr(reconciler, "run_dead_letter", _run_dl)
 
     db = _FakeDb()
-    await reconciler._safe_terminal(
-        db, ex.id, "w1", error="Execution timed out", fail=True
-    )
+    await reconciler._safe_terminal(db, ex.id, "w1", error="Execution timed out", fail=True)
     assert db.commits == 1
     assert dl_calls == [(ex, "w1")]
 
@@ -715,17 +668,13 @@ async def test_run_dead_letter_swallows_adapter_error(monkeypatch):
 
     monkeypatch.setattr(reconciler, "get_adapter", lambda _name: _BoomAdapter())
 
-    execution = SimpleNamespace(
-        id=uuid.uuid4(), adapter="assignment", payload={}, last_error=None
-    )
+    execution = SimpleNamespace(id=uuid.uuid4(), adapter="assignment", payload={}, last_error=None)
     handler = _attach_capture("app.services.orchestration_reconciler")
     try:
         # Must not raise.
         await reconciler.run_dead_letter(execution, "w1")
     finally:
-        logging.getLogger("app.services.orchestration_reconciler").removeHandler(
-            handler
-        )
+        logging.getLogger("app.services.orchestration_reconciler").removeHandler(handler)
 
     assert "on_dead_letter failed" in handler.text
     # The failing path never reaches the commit.
@@ -743,16 +692,12 @@ async def test_run_dead_letter_unknown_adapter_is_noop(monkeypatch):
 
     monkeypatch.setattr(reconciler, "get_adapter", _missing)
 
-    execution = SimpleNamespace(
-        id=uuid.uuid4(), adapter="ghost", payload={}, last_error=None
-    )
+    execution = SimpleNamespace(id=uuid.uuid4(), adapter="ghost", payload={}, last_error=None)
     handler = _attach_capture("app.services.orchestration_reconciler")
     try:
         await reconciler.run_dead_letter(execution, "w1")
     finally:
-        logging.getLogger("app.services.orchestration_reconciler").removeHandler(
-            handler
-        )
+        logging.getLogger("app.services.orchestration_reconciler").removeHandler(handler)
 
     assert "unknown adapter" in handler.text
 
@@ -783,9 +728,7 @@ async def test_run_dead_letter_retries_on_transient_error(monkeypatch):
 
     monkeypatch.setattr(reconciler, "get_adapter", lambda _name: _FlakyAdapter())
 
-    execution = SimpleNamespace(
-        id=uuid.uuid4(), adapter="assignment", payload={}, last_error=None
-    )
+    execution = SimpleNamespace(id=uuid.uuid4(), adapter="assignment", payload={}, last_error=None)
     handler = _attach_capture("app.services.orchestration_reconciler")
     try:
         await reconciler.run_dead_letter(execution, "w1")
@@ -825,9 +768,7 @@ async def test_run_dead_letter_exhausts_retries_and_swallows(monkeypatch):
 
     monkeypatch.setattr(reconciler, "get_adapter", lambda _name: _AlwaysBoom())
 
-    execution = SimpleNamespace(
-        id=uuid.uuid4(), adapter="assignment", payload={}, last_error=None
-    )
+    execution = SimpleNamespace(id=uuid.uuid4(), adapter="assignment", payload={}, last_error=None)
     handler = _attach_capture("app.services.orchestration_reconciler")
     try:
         # Must NOT raise even when all retries are exhausted.
@@ -865,13 +806,9 @@ async def test_run_dead_letter_does_not_retry_non_transient_error(monkeypatch):
             call_count += 1
             raise RuntimeError("corrupt payload")
 
-    monkeypatch.setattr(
-        reconciler, "get_adapter", lambda _name: _DeterministicBoom()
-    )
+    monkeypatch.setattr(reconciler, "get_adapter", lambda _name: _DeterministicBoom())
 
-    execution = SimpleNamespace(
-        id=uuid.uuid4(), adapter="assignment", payload={}, last_error=None
-    )
+    execution = SimpleNamespace(id=uuid.uuid4(), adapter="assignment", payload={}, last_error=None)
     handler = _attach_capture("app.services.orchestration_reconciler")
     try:
         await reconciler.run_dead_letter(execution, "w1")
@@ -891,33 +828,19 @@ def test_transient_dead_letter_error_classification():
     deterministic failures."""
     from sqlalchemy.exc import DBAPIError, OperationalError
 
-    assert reconciler._is_transient_dead_letter_error(
-        ConnectionResetError("reset")
-    )
+    assert reconciler._is_transient_dead_letter_error(ConnectionResetError("reset"))
     assert reconciler._is_transient_dead_letter_error(TimeoutError("timeout"))
-    assert reconciler._is_transient_dead_letter_error(
-        OperationalError("stmt", None, Exception("db down"))
-    )
+    assert reconciler._is_transient_dead_letter_error(OperationalError("stmt", None, Exception("db down")))
     invalidated = DBAPIError("stmt", None, Exception("gone"))
     invalidated.connection_invalidated = True
     assert reconciler._is_transient_dead_letter_error(invalidated)
-    assert not reconciler._is_transient_dead_letter_error(
-        DBAPIError("stmt", None, Exception("constraint"))
-    )
-    assert not reconciler._is_transient_dead_letter_error(
-        RuntimeError("adapter bug")
-    )
-    assert not reconciler._is_transient_dead_letter_error(
-        ValueError("corrupt payload")
-    )
+    assert not reconciler._is_transient_dead_letter_error(DBAPIError("stmt", None, Exception("constraint")))
+    assert not reconciler._is_transient_dead_letter_error(RuntimeError("adapter bug"))
+    assert not reconciler._is_transient_dead_letter_error(ValueError("corrupt payload"))
     # Deterministic OSError subclasses (filesystem/permissions) are NOT
     # transient — only the network/timeout classes qualify.
-    assert not reconciler._is_transient_dead_letter_error(
-        FileNotFoundError("missing file")
-    )
-    assert not reconciler._is_transient_dead_letter_error(
-        PermissionError("denied")
-    )
+    assert not reconciler._is_transient_dead_letter_error(FileNotFoundError("missing file"))
+    assert not reconciler._is_transient_dead_letter_error(PermissionError("denied"))
 
 
 @pytest.mark.parametrize(
@@ -992,9 +915,7 @@ async def test_watch_execution_cancel_fires_on_terminal_state(monkeypatch):
     event = asyncio.Event()
     # Tiny poll so the test is fast; the first sleep elapses then the row reads
     # terminal and the event fires.
-    await asyncio.wait_for(
-        reconciler._watch_execution_cancel(uuid.uuid4(), event, 0.01), timeout=1.0
-    )
+    await asyncio.wait_for(reconciler._watch_execution_cancel(uuid.uuid4(), event, 0.01), timeout=1.0)
     assert event.is_set()
 
 
@@ -1006,9 +927,7 @@ async def test_watch_execution_cancel_stays_unset_while_running(monkeypatch):
     monkeypatch.setattr(reconciler, "async_session", lambda: _FakeSessionCtx(db))
 
     event = asyncio.Event()
-    watcher = asyncio.create_task(
-        reconciler._watch_execution_cancel(uuid.uuid4(), event, 0.01)
-    )
+    watcher = asyncio.create_task(reconciler._watch_execution_cancel(uuid.uuid4(), event, 0.01))
     try:
         await asyncio.wait_for(event.wait(), timeout=1.0)
     finally:
@@ -1025,9 +944,7 @@ async def test_watch_execution_cancel_fires_on_missing_row(monkeypatch):
     monkeypatch.setattr(reconciler, "async_session", lambda: _FakeSessionCtx(db))
 
     event = asyncio.Event()
-    await asyncio.wait_for(
-        reconciler._watch_execution_cancel(uuid.uuid4(), event, 0.01), timeout=1.0
-    )
+    await asyncio.wait_for(reconciler._watch_execution_cancel(uuid.uuid4(), event, 0.01), timeout=1.0)
     assert event.is_set()
 
 
@@ -1152,9 +1069,7 @@ async def test_heartbeat_does_not_cancel_on_a_transient_error(monkeypatch):
     loaded CI worker waking late cannot fail it.
     """
     monkeypatch.setattr(reconciler.settings, "orchestration_lease_seconds", 3)
-    monkeypatch.setattr(
-        reconciler, "async_session", lambda: _FakeSessionCtx(_FakeDb())
-    )
+    monkeypatch.setattr(reconciler, "async_session", lambda: _FakeSessionCtx(_FakeDb()))
 
     real_sleep = asyncio.sleep
     sleeps: list[float] = []
@@ -1186,22 +1101,15 @@ async def test_heartbeat_does_not_cancel_on_a_transient_error(monkeypatch):
         with contextlib.suppress(asyncio.CancelledError):
             await task
 
-    assert calls["n"] >= 3, (
-        "the heartbeat must KEEP BEATING through a transient error, not return"
-    )
+    assert calls["n"] >= 3, "the heartbeat must KEEP BEATING through a transient error, not return"
     assert all(s == max(1, 3 // 3) for s in sleeps[: calls["n"]]), (
         f"each beat waits one interval (lease // 3), saw {sleeps}"
     )
-    assert not event.is_set(), (
-        "a transient error must not cancel — that would abandon work nobody "
-        "has taken (FR-007)"
-    )
+    assert not event.is_set(), "a transient error must not cancel — that would abandon work nobody has taken (FR-007)"
 
 
 @pytest.mark.asyncio
-async def test_a_lost_lease_stops_the_work_within_one_beat_with_no_extra_query(
-    monkeypatch, caplog
-):
+async def test_a_lost_lease_stops_the_work_within_one_beat_with_no_extra_query(monkeypatch, caplog):
     """A lost lease STOPS the work, not just the heartbeat.
 
     The beat that finds the lease gone fires the event within one interval
@@ -1214,9 +1122,7 @@ async def test_a_lost_lease_stops_the_work_within_one_beat_with_no_extra_query(
     the bound is exact and a loaded CI worker waking late cannot fail it.
     """
     monkeypatch.setattr(reconciler.settings, "orchestration_lease_seconds", 3)
-    monkeypatch.setattr(
-        reconciler, "async_session", lambda: _FakeSessionCtx(_FakeDb())
-    )
+    monkeypatch.setattr(reconciler, "async_session", lambda: _FakeSessionCtx(_FakeDb()))
 
     clock = {"now": 0.0}
     sleeps: list[float] = []
@@ -1242,9 +1148,7 @@ async def test_a_lost_lease_stops_the_work_within_one_beat_with_no_extra_query(
     event = asyncio.Event()
     started = clock["now"]
     with caplog.at_level(logging.INFO, logger=reconciler.logger.name):
-        await asyncio.wait_for(
-            reconciler._heartbeat(execution_id, "worker-xyz", event), timeout=6
-        )
+        await asyncio.wait_for(reconciler._heartbeat(execution_id, "worker-xyz", event), timeout=6)
     stopped = clock["now"]
 
     assert event.is_set(), (
@@ -1259,19 +1163,14 @@ async def test_a_lost_lease_stops_the_work_within_one_beat_with_no_extra_query(
     interval = max(1, 3 // 3)
     # Exactly one interval, never two: an implementation that burned an extra
     # beat must fail.
-    assert sleeps == [interval, interval], (
-        f"expected one sleep of {interval}s per beat, saw {sleeps}"
-    )
+    assert sleeps == [interval, interval], f"expected one sleep of {interval}s per beat, saw {sleeps}"
     assert beats[0] - started == interval
     assert stopped - beats[0] == interval, (
-        f"the stop took {stopped - beats[0]:.2f}s after the last good beat, "
-        f"beyond one interval of {interval}s"
+        f"the stop took {stopped - beats[0]:.2f}s after the last good beat, beyond one interval of {interval}s"
     )
 
     assert any(
-        r.levelno >= logging.INFO
-        and str(execution_id) in r.getMessage()
-        and "worker-xyz" in r.getMessage()
+        r.levelno >= logging.INFO and str(execution_id) in r.getMessage() and "worker-xyz" in r.getMessage()
         for r in caplog.records
     ), "the stop is not logged at INFO with the execution and the worker"
 
@@ -1314,18 +1213,12 @@ async def test_do_execute_hands_the_adapter_the_very_event_it_was_given(monkeypa
     identity does.
     """
     from app.services import orchestration_engine as engine
-    from app.services.orchestration_adapters.base import (
-        AdapterContext,
-        AdapterResult,
-        OrchestrationAdapter,
-    )
+    from app.services.orchestration_adapters.base import (AdapterContext,
+                                                          AdapterResult,
+                                                          OrchestrationAdapter)
 
-    monkeypatch.setattr(
-        reconciler, "async_session", lambda: _FakeSessionCtx(_FakeDb())
-    )
-    execution = SimpleNamespace(
-        state="running", lease_owner="w1", deadline_at=None, payload={}
-    )
+    monkeypatch.setattr(reconciler, "async_session", lambda: _FakeSessionCtx(_FakeDb()))
+    execution = SimpleNamespace(state="running", lease_owner="w1", deadline_at=None, payload={})
 
     async def _get_execution(_db, _id):
         return execution
@@ -1371,11 +1264,12 @@ def test_only_the_evaluation_adapter_opts_in_to_stopping_on_lease_loss():
     another one in is a deliberate, visible change. Read from the classes, not
     the process-wide registry, which other tests replace.
     """
-    from app.services.orchestration_adapters.assignment import AssignmentAdapter
-    from app.services.orchestration_adapters.autonomous import (
-        AutonomousPentestAdapter,
-    )
-    from app.services.orchestration_adapters.evaluation import EvaluationAdapter
+    from app.services.orchestration_adapters.assignment import \
+        AssignmentAdapter
+    from app.services.orchestration_adapters.autonomous import \
+        AutonomousPentestAdapter
+    from app.services.orchestration_adapters.evaluation import \
+        EvaluationAdapter
     from app.services.orchestration_adapters.flow import FlowAdapter
     from app.services.orchestration_adapters.sub_agent import SubAgentAdapter
 
@@ -1409,10 +1303,8 @@ async def _run_with_a_lost_lease(
     for the test and leaves the heartbeat as the only possible producer.
     """
     from app.services import orchestration_engine as engine
-    from app.services.orchestration_adapters.base import (
-        AdapterResult,
-        OrchestrationAdapter,
-    )
+    from app.services.orchestration_adapters.base import (AdapterResult,
+                                                          OrchestrationAdapter)
 
     monkeypatch.setattr(reconciler.settings, "orchestration_lease_seconds", 3)
     seen: dict = {"beats": 0}
@@ -1435,9 +1327,7 @@ async def _run_with_a_lost_lease(
 
     _Adapter.stop_on_lease_loss = stop_on_lease_loss
     _Adapter.cancel_poll_seconds = cancel_poll_seconds
-    execution = SimpleNamespace(
-        state="running", lease_owner="w1", deadline_at=None, payload={}
-    )
+    execution = SimpleNamespace(state="running", lease_owner="w1", deadline_at=None, payload={})
 
     async def _get_execution(_db, _id):
         return execution
@@ -1452,9 +1342,7 @@ async def _run_with_a_lost_lease(
     monkeypatch.setattr(engine, "get_execution", _get_execution)
     monkeypatch.setattr(engine, "extend_lease", _lost)
     monkeypatch.setattr(engine, "complete", _complete)
-    monkeypatch.setattr(
-        reconciler, "async_session", lambda: _FakeSessionCtx(_FakeDb())
-    )
+    monkeypatch.setattr(reconciler, "async_session", lambda: _FakeSessionCtx(_FakeDb()))
     monkeypatch.setattr(reconciler, "get_adapter", lambda _n: _Adapter())
 
     await asyncio.wait_for(reconciler._run_execution(uuid.uuid4(), "stub", "w1"), timeout=5)
@@ -1487,9 +1375,7 @@ async def test_a_lost_lease_does_not_stop_an_adapter_that_reads_the_event_for_ca
     event -- and a lost lease must NOT fire it. Firing the heartbeat's event for
     every adapter fails here.
     """
-    seen = await _run_with_a_lost_lease(
-        monkeypatch, stop_on_lease_loss=False, cancel_poll_seconds=30
-    )
+    seen = await _run_with_a_lost_lease(monkeypatch, stop_on_lease_loss=False, cancel_poll_seconds=30)
 
     assert seen["beats"] >= 1, "the heartbeat never ran, so this proved nothing"
     assert seen["cancel_event"] is not None
@@ -1502,5 +1388,3 @@ async def test_a_lost_lease_still_stops_an_adapter_that_opted_in(monkeypatch):
 
     assert seen["beats"] >= 1
     assert seen["stopped"] is True
-
-

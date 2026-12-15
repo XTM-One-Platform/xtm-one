@@ -15,13 +15,8 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
-from app.services.investigation_report import (
-    ReportSource,
-    artifact_key,
-    artifact_value,
-    validate,
-)
+from app.services.investigation_report import (ReportSource, artifact_key,
+                                               artifact_value, validate)
 
 
 def _investigation(**kw):
@@ -229,6 +224,4 @@ async def test_filing_happens_after_the_report_is_on_the_run(monkeypatch) -> Non
         user_id=None,
     )
 
-    assert seen["report_at_filing"] == "The report.", (
-        "filing ran before the report was on the run"
-    )
+    assert seen["report_at_filing"] == "The report.", "filing ran before the report was on the run"

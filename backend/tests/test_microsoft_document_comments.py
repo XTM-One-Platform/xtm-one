@@ -26,24 +26,21 @@ from typing import Any
 
 import httpx
 import pytest
+from app.integrations import word_comments
+from app.integrations.providers import microsoft as ms
+from app.integrations.word_comments import (CommentRequest, WordDocumentError,
+                                            add_word_comments, initials_of,
+                                            list_word_comments,
+                                            remove_word_comments)
+from app.services.chunking import extract_text_from_file
 from docx import Document
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from lxml import etree
-
-from app.integrations import word_comments
-from app.integrations.providers import microsoft as ms
-from app.integrations.word_comments import (
-    CommentRequest,
-    WordDocumentError,
-    add_word_comments,
-    initials_of,
-    list_word_comments,
-    remove_word_comments,
-)
-from app.services.chunking import extract_text_from_file
-from tests.test_microsoft_file_capabilities import FakeGraph, _call, _executor, _json
-from tests.test_microsoft_file_capabilities import graph as fake_graph  # noqa: F401 - a fixture
+from tests.test_microsoft_file_capabilities import (FakeGraph, _call,
+                                                    _executor, _json)
+from tests.test_microsoft_file_capabilities import \
+    graph as fake_graph  # noqa: F401 - a fixture
 
 DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 AUTHOR = "Ada Lovelace"
@@ -232,7 +229,9 @@ def word_authored_docx() -> bytes:
     rels = etree.fromstring(files["word/_rels/document.xml.rels"])
     for number, (part, reltype) in enumerate(EXTENSION_PARTS.items(), 901):
         rels.append(etree.Element(f"{{{RELS}}}Relationship", Id=f"rId{number}", Type=reltype, Target=f"{part}.xml"))
-    files["word/_rels/document.xml.rels"] = etree.tostring(rels, xml_declaration=True, encoding="UTF-8", standalone=True)
+    files["word/_rels/document.xml.rels"] = etree.tostring(
+        rels, xml_declaration=True, encoding="UTF-8", standalone=True
+    )
     types = etree.fromstring(files["[Content_Types].xml"])
     for part in EXTENSION_PARTS:
         types.append(
@@ -357,7 +356,7 @@ def test_a_quote_that_drifted_is_refused_with_the_exact_text():
 
     assert result.data is None
     assert result.outcomes[0].detail == (
-        'the anchor does not occur in the document as written. The document\'s exact text is '
+        "the anchor does not occur in the document as written. The document's exact text is "
         '"the quick brown fox - jumps": quote it verbatim.'
     )
 
@@ -426,7 +425,12 @@ def test_listing_reads_the_comments_the_add_placed_with_their_anchors():
         (3, AUTHOR, "AL", "Through the hyperlink."),
     ]
     # An anchor over three runs reads as one passage; through a hyperlink too.
-    assert [c.anchor_text for c in listed] == ["quick brown fox", "sentence needs a fix before", "needs a fix", "roadmap page for"]
+    assert [c.anchor_text for c in listed] == [
+        "quick brown fox",
+        "sentence needs a fix before",
+        "needs a fix",
+        "roadmap page for",
+    ]
     assert listed[1].passage_context == "...This >>sentence needs a fix before<< publication...."
     assert listed[2].passage_context == "...Another line that >>needs a fix<< too, and needs a fix again...."
     assert all(c.parent_id is None and not c.done and c.date.endswith("Z") for c in listed)
@@ -436,10 +440,20 @@ def test_listing_reads_a_reply_a_resolved_mark_and_a_point_comment_from_the_exte
     listed = {c.comment_id: c for c in list_word_comments(word_authored_docx())}
 
     assert sorted(listed) == [0, 1, 2, 3]
-    assert (listed[0].author, listed[0].anchor_text, listed[0].parent_id, listed[0].done) == (REVIEWER, "quick brown fox", None, False)
+    assert (listed[0].author, listed[0].anchor_text, listed[0].parent_id, listed[0].done) == (
+        REVIEWER,
+        "quick brown fox",
+        None,
+        False,
+    )
     assert (listed[1].anchor_text, listed[1].done) == ("TBD figure", True)
     reply = listed[2]
-    assert (reply.author, reply.text, reply.parent_id, reply.anchor_text) == (AUTHOR, "Agreed, rephrase it.", 0, "quick brown fox")
+    assert (reply.author, reply.text, reply.parent_id, reply.anchor_text) == (
+        AUTHOR,
+        "Agreed, rephrase it.",
+        0,
+        "quick brown fox",
+    )
     assert reply.date == "2026-10-09T09:02:00Z"
     point = listed[3]
     assert (point.author, point.anchor_text, point.parent_id) == ("Carol Point", "", None)
@@ -475,9 +489,19 @@ def test_removing_one_comment_takes_it_out_of_every_part_and_leaves_the_others()
         "commentReference": ["0", "2", "3"],
     }
     assert _ids_in(after["word/comments.xml"], f"{{{W}}}comment", f"{{{W}}}id") == ["0", "2", "3"]
-    assert _ids_in(after["word/commentsExtended.xml"], f"{{{W15}}}commentEx", f"{{{W15}}}paraId") == [PARA_IDS[0], PARA_IDS[2], PARA_IDS[3]]
-    assert _ids_in(after["word/commentsIds.xml"], f"{{{W16CID}}}commentId", f"{{{W16CID}}}paraId") == [PARA_IDS[0], PARA_IDS[2], PARA_IDS[3]]
-    assert _ids_in(after["word/commentsExtensible.xml"], f"{{{W16CEX}}}commentExtensible", f"{{{W16CEX}}}durableId") == [
+    assert _ids_in(after["word/commentsExtended.xml"], f"{{{W15}}}commentEx", f"{{{W15}}}paraId") == [
+        PARA_IDS[0],
+        PARA_IDS[2],
+        PARA_IDS[3],
+    ]
+    assert _ids_in(after["word/commentsIds.xml"], f"{{{W16CID}}}commentId", f"{{{W16CID}}}paraId") == [
+        PARA_IDS[0],
+        PARA_IDS[2],
+        PARA_IDS[3],
+    ]
+    assert _ids_in(
+        after["word/commentsExtensible.xml"], f"{{{W16CEX}}}commentExtensible", f"{{{W16CEX}}}durableId"
+    ) == [
         DURABLE_IDS[0],
         DURABLE_IDS[2],
         DURABLE_IDS[3],
@@ -521,7 +545,9 @@ def test_an_unknown_id_is_refused_and_alone_writes_nothing():
 
     nothing = remove_word_comments(data, [42])
     assert nothing.data is None
-    assert [(o.comment_id, o.removed, o.detail) for o in nothing.outcomes] == [(42, False, "no comment with id 42 in the document")]
+    assert [(o.comment_id, o.removed, o.detail) for o in nothing.outcomes] == [
+        (42, False, "no comment with id 42 in the document")
+    ]
     assert remove_word_comments(review_docx(), [0]).data is None  # no comments part at all
 
 
@@ -540,7 +566,11 @@ def test_the_runs_a_comment_split_are_merged_back():
         (" before publication.", None),
     ]
     assert doc.paragraphs[1].text == "This sentence needs a fix before publication."
-    assert _marker_ids(_package(result.data)["word/document.xml"]) == {"commentRangeStart": [], "commentRangeEnd": [], "commentReference": []}
+    assert _marker_ids(_package(result.data)["word/document.xml"]) == {
+        "commentRangeStart": [],
+        "commentRangeEnd": [],
+        "commentReference": [],
+    }
 
 
 def test_a_reference_run_holding_other_content_keeps_the_rest():
@@ -626,17 +656,27 @@ def footnoted_docx(footnotes: bytes | None = None) -> bytes:
             {f"{{{W15}}}paraId": FOOTNOTE_PARA_ID, f"{{{W15}}}paraIdParent": PARA_IDS[3], f"{{{W15}}}done": "0"},
         )
     )
-    files["word/commentsExtended.xml"] = etree.tostring(extended, xml_declaration=True, encoding="UTF-8", standalone=True)
-    files["word/footnotes.xml"] = footnotes if footnotes is not None else _xml(
-        f'<w:footnotes xmlns:w="{W}"><w:footnote w:id="1"><w:p>'
-        '<w:commentRangeStart w:id="4"/><w:r><w:t>Source: the 2026 audit.</w:t></w:r><w:commentRangeEnd w:id="4"/>'
-        '<w:r><w:commentReference w:id="4"/></w:r></w:p></w:footnote></w:footnotes>'
+    files["word/commentsExtended.xml"] = etree.tostring(
+        extended, xml_declaration=True, encoding="UTF-8", standalone=True
+    )
+    files["word/footnotes.xml"] = (
+        footnotes
+        if footnotes is not None
+        else _xml(
+            f'<w:footnotes xmlns:w="{W}"><w:footnote w:id="1"><w:p>'
+            '<w:commentRangeStart w:id="4"/><w:r><w:t>Source: the 2026 audit.</w:t></w:r><w:commentRangeEnd w:id="4"/>'
+            '<w:r><w:commentReference w:id="4"/></w:r></w:p></w:footnote></w:footnotes>'
+        )
     )
     rels = etree.fromstring(files["word/_rels/document.xml.rels"])
     rels.append(etree.Element(f"{{{RELS}}}Relationship", Id="rId950", Type=FOOTNOTES_REL, Target="footnotes.xml"))
-    files["word/_rels/document.xml.rels"] = etree.tostring(rels, xml_declaration=True, encoding="UTF-8", standalone=True)
+    files["word/_rels/document.xml.rels"] = etree.tostring(
+        rels, xml_declaration=True, encoding="UTF-8", standalone=True
+    )
     types = etree.fromstring(files["[Content_Types].xml"])
-    types.append(etree.Element(f"{{{CONTENT_TYPES}}}Override", PartName="/word/footnotes.xml", ContentType=FOOTNOTES_TYPE))
+    types.append(
+        etree.Element(f"{{{CONTENT_TYPES}}}Override", PartName="/word/footnotes.xml", ContentType=FOOTNOTES_TYPE)
+    )
     files["[Content_Types].xml"] = etree.tostring(types, xml_declaration=True, encoding="UTF-8", standalone=True)
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as package:
@@ -652,7 +692,9 @@ def test_a_comment_anchored_in_a_footnote_is_refused_and_nothing_is_written():
     result = remove_word_comments(data, [4])
 
     assert result.data is None
-    assert [(o.comment_id, o.removed, o.detail, o.author) for o in result.outcomes] == [(4, False, IN_FOOTNOTES, AUTHOR)]
+    assert [(o.comment_id, o.removed, o.detail, o.author) for o in result.outcomes] == [
+        (4, False, IN_FOOTNOTES, AUTHOR)
+    ]
 
 
 def test_a_parent_whose_reply_sits_in_a_footnote_is_refused_and_the_rest_is_removed():
@@ -673,7 +715,12 @@ def test_a_parent_whose_reply_sits_in_a_footnote_is_refused_and_the_rest_is_remo
     assert after["word/footnotes.xml"] == before["word/footnotes.xml"]
     assert _ids_in(after["word/comments.xml"], f"{{{W}}}comment", f"{{{W}}}id") == ["0", "2", "3", "4"]
     assert _marker_ids(after["word/document.xml"])["commentReference"] == ["0", "2", "3"]
-    assert [(c.comment_id, c.parent_id) for c in list_word_comments(result.data)] == [(0, None), (2, 0), (3, None), (4, 3)]
+    assert [(c.comment_id, c.parent_id) for c in list_word_comments(result.data)] == [
+        (0, None),
+        (2, 0),
+        (3, None),
+        (4, 3),
+    ]
 
 
 def test_a_part_holding_comment_markers_that_cannot_be_parsed_refuses_every_removal():
@@ -764,9 +811,17 @@ def _review_routes(graph: FakeGraph, data: bytes, *, meta: dict | None = None, s
     graph.on("GET", f"/v1.0/shares/{ms._encode_share_id(URL)}/driveItem", _json(meta))
     graph.on("GET", ITEM, _json(meta))
     graph.on("GET", "/v1.0/me", _json({"displayName": AUTHOR, "mail": "ada@contoso.com"}))
-    graph.on("GET", f"{ITEM}/content", httpx.Response(302, headers={"Location": "https://contoso-my.sharepoint.com/dl/memo.docx"}))
+    graph.on(
+        "GET",
+        f"{ITEM}/content",
+        httpx.Response(302, headers={"Location": "https://contoso-my.sharepoint.com/dl/memo.docx"}),
+    )
     graph.on("GET", "/dl/memo.docx", httpx.Response(200, content=data, headers={"Content-Type": DOCX_MIME}))
-    saved = dict(meta, eTag='"{11111111-2222-3333-4444-555555555555},8"', **{"@microsoft.graph.downloadUrl": "https://contoso-my.sharepoint.com/dl/memo.docx?tempauth=1"})
+    saved = dict(
+        meta,
+        eTag='"{11111111-2222-3333-4444-555555555555},8"',
+        **{"@microsoft.graph.downloadUrl": "https://contoso-my.sharepoint.com/dl/memo.docx?tempauth=1"},
+    )
     graph.on("PUT", f"{ITEM}/content", save or _json(saved, status=200))
 
 
@@ -782,7 +837,10 @@ async def test_the_comments_are_saved_as_a_new_version_with_if_match(graph):
         f"Added 4 comments to 'Board memo.docx' as {AUTHOR}, saved as a new version of the document; "
         "its text is unchanged. 1 comment was refused and left out."
     )
-    assert '- 3. "needs a fix": placed on ...Another line that >>needs a fix<< too, and needs a fix again....' in result.content
+    assert (
+        '- 3. "needs a fix": placed on ...Another line that >>needs a fix<< too, and needs a fix again....'
+        in result.content
+    )
     assert '- 5. "nowhere to be found": refused, the anchor does not occur in the document body.' in result.content
     assert f"Web URL: {WEB_URL}" in result.content
     assert "Download URL: https://contoso-my.sharepoint.com/dl/memo.docx?tempauth=1" in result.content
@@ -878,7 +936,9 @@ async def test_when_no_comment_can_be_placed_nothing_is_written(graph):
     )
 
     assert result.is_error
-    assert result.content.startswith("Error: none of the comments could be placed, so nothing was written to 'Board memo.docx':")
+    assert result.content.startswith(
+        "Error: none of the comments could be placed, so nothing was written to 'Board memo.docx':"
+    )
     assert '- 1. "needs a fix": refused, the anchor occurs 3 times' in result.content
     assert graph.paths("PUT") == []
 
@@ -901,7 +961,10 @@ async def test_a_file_that_is_not_a_docx_is_refused_without_a_download(graph):
         ({"url": URL, "comments": "not json"}, "could not be parsed"),
         ({"url": URL, "comments": [{"comment": "no anchor"}]}, "comment 1 has no 'anchor'"),
         ({"url": URL, "comments": [{"anchor": "x", "comment": ""}]}, "comment 1 has no 'comment' text"),
-        ({"url": URL, "comments": [{"anchor": "x", "comment": "y", "occurrence": 0}]}, "occurrence must be a whole number from 1"),
+        (
+            {"url": URL, "comments": [{"anchor": "x", "comment": "y", "occurrence": 0}]},
+            "occurrence must be a whole number from 1",
+        ),
         ({"comments": COMMENTS}, "by url (its SharePoint / OneDrive link) or by item_path"),
         ({"url": URL, "item_path": "a.docx", "comments": COMMENTS}, "not both"),
         ({"url": "ftp://x/a.docx", "comments": COMMENTS}, "full https:// SharePoint/OneDrive URL"),
@@ -953,7 +1016,9 @@ async def test_listing_shows_every_comment_with_its_id_and_reads_nothing_else(gr
     stamp = r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ"
     assert re.fullmatch(rf'- #0 by {REVIEWER}, {stamp}, on "quick brown fox": Rephrase this\.', lines[1]), lines[1]
     assert re.fullmatch(rf'- #1 by {REVIEWER}, {stamp}, resolved, on "TBD figure": Fill it in\.', lines[2]), lines[2]
-    assert lines[3] == f'- #2 by {AUTHOR}, 2026-10-09T09:02:00Z, reply to #0, on "quick brown fox": Agreed, rephrase it.'
+    assert (
+        lines[3] == f'- #2 by {AUTHOR}, 2026-10-09T09:02:00Z, reply to #0, on "quick brown fox": Agreed, rephrase it.'
+    )
     assert lines[4] == (
         "- #3 by Carol Point, 2026-10-09T09:03:00Z, at ...The quick brown fox jumps over the lazy dog.>><<...: "
         "A note on the dog."
@@ -979,7 +1044,9 @@ async def test_listing_a_document_in_a_sharepoint_library_by_path(graph):
     graph.on("GET", f"{base}/root:/Reviews/Board memo.docx", _json(_meta()))
     graph.on("GET", f"{base}/items/ITEM1/content", httpx.Response(200, content=word_authored_docx()))
 
-    result = await _call(_executor(), "list_microsoft_document_comments", item_path="Reviews/Board memo.docx", site_id=SITE)
+    result = await _call(
+        _executor(), "list_microsoft_document_comments", item_path="Reviews/Board memo.docx", site_id=SITE
+    )
 
     assert not result.is_error, result.content
     assert result.content.startswith("4 comments in 'Board memo.docx':")
@@ -1027,13 +1094,17 @@ async def test_another_persons_comment_is_refused_unless_include_others(graph):
     ]
     assert graph.paths("PUT") == []
 
-    removed = await _call(_executor(), "delete_microsoft_document_comments", url=URL, comment_ids="0", include_others=True)
+    removed = await _call(
+        _executor(), "delete_microsoft_document_comments", url=URL, comment_ids="0", include_others=True
+    )
 
     assert not removed.is_error, removed.content
     assert removed.content.splitlines()[0] == (
         "Removed 2 comments (1 asked for, 1 reply with them) from 'Board memo.docx', saved as a new version of the document."
     )
-    assert _delete_lines(removed.content) == [f'- #0 by {REVIEWER} on "quick brown fox": removed, with its reply #2 by {AUTHOR}']
+    assert _delete_lines(removed.content) == [
+        f'- #0 by {REVIEWER} on "quick brown fox": removed, with its reply #2 by {AUTHOR}'
+    ]
     [save] = [r for r in graph.requests if r.method == "PUT"]
     assert [c.comment_id for c in list_word_comments(save.content)] == [1, 3]
 
@@ -1144,8 +1215,14 @@ async def test_a_checked_out_document_refuses_the_delete_before_anything_is_down
 @pytest.mark.parametrize(
     ("meta", "expected"),
     [
-        (_meta(name="Board memo.doc", file={"mimeType": "application/msword"}), "'Board memo.doc' is not a .docx Word document"),
-        (_meta(size=26 * 1024 * 1024), "'Board memo.docx' is 26.0 MB; comments can only be {verb} documents of up to 25 MB."),
+        (
+            _meta(name="Board memo.doc", file={"mimeType": "application/msword"}),
+            "'Board memo.doc' is not a .docx Word document",
+        ),
+        (
+            _meta(size=26 * 1024 * 1024),
+            "'Board memo.docx' is 26.0 MB; comments can only be {verb} documents of up to 25 MB.",
+        ),
     ],
     ids=["old-word-format", "oversize"],
 )
@@ -1183,7 +1260,8 @@ async def test_a_malformed_delete_makes_no_request(graph, arguments, expected):
 
 
 def test_comment_ids_are_read_however_the_model_spells_them():
-    from app.integrations.providers.microsoft.files import _parse_comment_ids as parse
+    from app.integrations.providers.microsoft.files import \
+        _parse_comment_ids as parse
 
     assert parse("3, 7,12") == ([3, 7, 12], False, None)
     assert parse("#3 #7") == ([3, 7], False, None)

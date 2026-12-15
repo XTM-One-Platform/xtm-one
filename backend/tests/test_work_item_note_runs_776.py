@@ -20,7 +20,6 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import work_item_note_runs
 from app.services.work_item import stamped_note
 

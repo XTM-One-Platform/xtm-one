@@ -32,25 +32,22 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
+import app.models  # noqa: F401 — registers every mapper
 import httpx
 import pytest
-from fastapi import FastAPI
-from sqlalchemy import select, text
-from sqlalchemy.exc import DBAPIError, IntegrityError, OperationalError, ProgrammingError
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-
-import app.models  # noqa: F401 — registers every mapper
 from app.api import deps
 from app.api.v1 import workspaces as workspaces_api
 from app.core.database import Base, get_db
 from app.models.user import User
 from app.models.workspace import Workspace
-from app.services.workspaces import (
-    create_workspace,
-    ensure_default_workspace,
-    slugify,
-    unique_slug,
-)
+from app.services.workspaces import (create_workspace,
+                                     ensure_default_workspace, slugify,
+                                     unique_slug)
+from fastapi import FastAPI
+from sqlalchemy import select, text
+from sqlalchemy.exc import (DBAPIError, IntegrityError, OperationalError,
+                            ProgrammingError)
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 # The integration job is the one CI runs with PostgreSQL: unmarked, every test
 # below skips in the unit shards and none of them ever runs.
@@ -147,9 +144,7 @@ async def _client(session, user: User) -> AsyncIterator[httpx.AsyncClient]:
         await session.commit()
 
     api.dependency_overrides[get_db] = _get_db
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=api), base_url="http://test"
-    ) as client:
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=api), base_url="http://test") as client:
         yield client
 
 
@@ -220,21 +215,13 @@ async def test_two_owners_may_share_a_slug_but_one_owner_may_not() -> None:
         bob = await _make_user(session, email="bob@example.com")
         session.add_all(
             [
-                Workspace(
-                    id=uuid.uuid4(), user_id=alice.id, name="R", slug="research"
-                ),
-                Workspace(
-                    id=uuid.uuid4(), user_id=bob.id, name="R", slug="research"
-                ),
+                Workspace(id=uuid.uuid4(), user_id=alice.id, name="R", slug="research"),
+                Workspace(id=uuid.uuid4(), user_id=bob.id, name="R", slug="research"),
             ]
         )
         await session.flush()  # different owners: fine
 
-        session.add(
-            Workspace(
-                id=uuid.uuid4(), user_id=alice.id, name="R2", slug="research"
-            )
-        )
+        session.add(Workspace(id=uuid.uuid4(), user_id=alice.id, name="R2", slug="research"))
         with pytest.raises(IntegrityError):
             await session.flush()
 
@@ -282,15 +269,7 @@ async def test_ensure_default_is_idempotent_and_absorbs_a_lost_race() -> None:
             assert again.id == created.id
 
         async with sessions() as check:
-            rows = (
-                (
-                    await check.execute(
-                        select(Workspace).where(Workspace.user_id == user_id)
-                    )
-                )
-                .scalars()
-                .all()
-            )
+            rows = (await check.execute(select(Workspace).where(Workspace.user_id == user_id))).scalars().all()
             assert len(rows) == 1
             assert rows[0].is_default is True
 
@@ -302,7 +281,6 @@ async def test_listing_creates_the_default_once() -> None:
         user = await _make_user(session, email="lister@example.com")
         await session.commit()
         async with _client(session, user) as client:
-
             first = await client.get("/api/v1/workspaces")
             assert first.status_code == 200, first.text
             assert len(first.json()) == 1
@@ -376,9 +354,7 @@ async def test_a_workspace_readable_but_not_manageable_opens_read_only() -> None
             shared_user_ids=[str(alice.id)],
             shared_user_permissions={str(alice.id): "read_only"},
         )
-        company = await create_workspace(
-            session, user_id=bob.id, name="Company", is_company_managed=True
-        )
+        company = await create_workspace(session, user_id=bob.id, name="Company", is_company_managed=True)
         await session.commit()
 
         async with _client(session, alice) as client:
@@ -391,9 +367,7 @@ async def test_a_workspace_readable_but_not_manageable_opens_read_only() -> None
                 assert got.status_code == 200, got.text
                 assert got.json()["can_manage"] is False
 
-                edit = await client.put(
-                    f"/api/v1/workspaces/{ws.id}", json={"name": "Renamed"}
-                )
+                edit = await client.put(f"/api/v1/workspaces/{ws.id}", json={"name": "Renamed"})
                 assert edit.status_code == 403, edit.text
 
             own_default = next(w for w in listed.values() if w["is_default"])
@@ -409,9 +383,7 @@ async def test_only_a_list_that_asks_pays_for_the_counts() -> None:
         async with _client(session, user) as client:
             plain = (await client.get("/api/v1/workspaces")).json()
             assert plain and all(w["contents"] is None for w in plain)
-            counted = (
-                await client.get("/api/v1/workspaces", params={"with_contents": True})
-            ).json()
+            counted = (await client.get("/api/v1/workspaces", params={"with_contents": True})).json()
             assert counted and all(w["contents"] is not None for w in counted)
             assert counted[0]["contents"]["work_items"] == 0
 
@@ -476,9 +448,7 @@ async def test_transferring_a_default_leaves_every_owner_one_default() -> None:
             assert len(defaults) == 1
 
         async with _client(session, bob) as client:
-            defaults = [
-                w for w in (await client.get("/api/v1/workspaces")).json() if w["is_default"]
-            ]
+            defaults = [w for w in (await client.get("/api/v1/workspaces")).json() if w["is_default"]]
             assert len(defaults) == 1
             assert defaults[0]["id"] != str(bobs_default.id)
 
@@ -492,7 +462,6 @@ async def test_create_derives_a_slug_and_suffixes_a_collision() -> None:
         user = await _make_user(session, email="creator@example.com")
         await session.commit()
         async with _client(session, user) as client:
-
             first = await client.post("/api/v1/workspaces", json={"name": "Threat Research"})
             assert first.status_code == 201, first.text
             assert first.json()["slug"] == "threat-research"
@@ -510,12 +479,9 @@ async def test_renaming_does_not_re_slug() -> None:
         user = await _make_user(session, email="renamer@example.com")
         await session.commit()
         async with _client(session, user) as client:
-
             created = await client.post("/api/v1/workspaces", json={"name": "Old Name"})
             ws_id = created.json()["id"]
-            renamed = await client.put(
-                f"/api/v1/workspaces/{ws_id}", json={"name": "Totally New"}
-            )
+            renamed = await client.put(f"/api/v1/workspaces/{ws_id}", json={"name": "Totally New"})
             assert renamed.status_code == 200, renamed.text
             assert renamed.json()["name"] == "Totally New"
             assert renamed.json()["slug"] == "old-name"
@@ -527,12 +493,9 @@ async def test_the_default_cannot_be_archived_or_deleted() -> None:
         user = await _make_user(session, email="keeper@example.com")
         await session.commit()
         async with _client(session, user) as client:
-
             default_id = (await client.get("/api/v1/workspaces")).json()[0]["id"]
 
-            archived = await client.put(
-                f"/api/v1/workspaces/{default_id}", json={"is_archived": True}
-            )
+            archived = await client.put(f"/api/v1/workspaces/{default_id}", json={"is_archived": True})
             assert archived.status_code == 400
             assert "default workspace" in archived.json()["detail"]
 
@@ -558,7 +521,6 @@ async def test_setting_a_new_default_clears_the_old_one() -> None:
         user = await _make_user(session, email="switcher@example.com")
         await session.commit()
         async with _client(session, user) as client:
-
             old_id = (await client.get("/api/v1/workspaces")).json()[0]["id"]
             new_id = (await client.post("/api/v1/workspaces", json={"name": "Second"})).json()["id"]
 
@@ -566,9 +528,7 @@ async def test_setting_a_new_default_clears_the_old_one() -> None:
             assert promoted.status_code == 200, promoted.text
             assert promoted.json()["is_default"] is True
 
-            listed = {w["id"]: w["is_default"] for w in (await client.get(
-                "/api/v1/workspaces"
-            )).json()}
+            listed = {w["id"]: w["is_default"] for w in (await client.get("/api/v1/workspaces")).json()}
             assert listed[new_id] is True
             assert listed[old_id] is False
 
@@ -638,26 +598,23 @@ async def test_setting_a_default_over_two_clears_both(
         await _two_defaults(session, user)
 
         async with _client(session, user) as client:
-            new_id = (
-                await client.post("/api/v1/workspaces", json={"name": "Chosen"})
-            ).json()["id"]
+            new_id = (await client.post("/api/v1/workspaces", json={"name": "Chosen"})).json()["id"]
             with caplog.at_level(logging.ERROR, logger="app.services.workspaces"):
                 promoted = await client.post(f"/api/v1/workspaces/{new_id}/default")
             assert promoted.status_code == 200, promoted.text
             assert promoted.json()["is_default"] is True
 
         defaults = (
-            await session.execute(
-                select(Workspace.id).where(
-                    Workspace.user_id == user.id, Workspace.is_default.is_(True)
+            (
+                await session.execute(
+                    select(Workspace.id).where(Workspace.user_id == user.id, Workspace.is_default.is_(True))
                 )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         assert defaults == [uuid.UUID(new_id)]
-        violations = [
-            r for r in caplog.records
-            if r.name == "app.services.workspaces" and r.levelno == logging.ERROR
-        ]
+        violations = [r for r in caplog.records if r.name == "app.services.workspaces" and r.levelno == logging.ERROR]
         assert len(violations) == 1
         assert violations[0].args == (user.id, 2)
 
@@ -669,14 +626,8 @@ async def test_an_archived_workspace_cannot_become_the_default() -> None:
         user = await _make_user(session, email="archiver@example.com")
         await session.commit()
         async with _client(session, user) as client:
-
             ws_id = (await client.post("/api/v1/workspaces", json={"name": "Later"})).json()["id"]
-            assert (
-                (await client.put(
-                    f"/api/v1/workspaces/{ws_id}", json={"is_archived": True}
-                )).status_code
-                == 200
-            )
+            assert (await client.put(f"/api/v1/workspaces/{ws_id}", json={"is_archived": True})).status_code == 200
             refused = await client.post(f"/api/v1/workspaces/{ws_id}/default")
             assert refused.status_code == 400
             assert "archived" in refused.json()["detail"].lower()
@@ -688,7 +639,6 @@ async def test_archived_workspaces_are_hidden_unless_asked_for() -> None:
         user = await _make_user(session, email="hider@example.com")
         await session.commit()
         async with _client(session, user) as client:
-
             ws_id = (await client.post("/api/v1/workspaces", json={"name": "Old Work"})).json()["id"]
             await client.put(f"/api/v1/workspaces/{ws_id}", json={"is_archived": True})
 
@@ -696,10 +646,7 @@ async def test_archived_workspaces_are_hidden_unless_asked_for() -> None:
             assert ws_id not in visible
 
             with_archived = {
-                w["id"]
-                for w in (await client.get(
-                    "/api/v1/workspaces", params={"include_archived": True}
-                )).json()
+                w["id"] for w in (await client.get("/api/v1/workspaces", params={"include_archived": True})).json()
             }
             assert ws_id in with_archived
 
@@ -710,12 +657,9 @@ async def test_a_non_default_workspace_deletes() -> None:
         user = await _make_user(session, email="deleter@example.com")
         await session.commit()
         async with _client(session, user) as client:
-
             ws_id = (await client.post("/api/v1/workspaces", json={"name": "Scratch"})).json()["id"]
             assert (await client.delete(f"/api/v1/workspaces/{ws_id}")).status_code == 204
-            assert ws_id not in {
-                w["id"] for w in (await client.get("/api/v1/workspaces")).json()
-            }
+            assert ws_id not in {w["id"] for w in (await client.get("/api/v1/workspaces")).json()}
 
 
 # ── Migration / model parity, including indexes ──────────────────────────────
@@ -765,9 +709,7 @@ async def test_listing_works_when_the_default_slug_is_already_taken() -> None:
         user = await _make_user(session, email="collider@example.com")
         await session.commit()
         async with _client(session, user) as client:
-            created = await client.post(
-                "/api/v1/workspaces", json={"name": "General"}
-            )
+            created = await client.post("/api/v1/workspaces", json={"name": "General"})
             assert created.status_code == 201, created.text
             assert created.json()["slug"] == "general"
             assert created.json()["is_default"] is False
@@ -804,25 +746,27 @@ async def test_listing_works_when_the_default_slug_is_already_taken() -> None:
 #:
 #: The columns THIS stack added to `worksets` (`workspace_id`) are deliberately
 #: absent: they are aligned, and they must stay pinned.
-_PREEXISTING_DEFAULT_DRIFT: frozenset[tuple[str, str]] = frozenset({
-    ("worksets", "auto_calls_used"),
-    ("worksets", "content_chars"),
-    ("worksets", "evicted_count"),
-    ("worksets", "is_company_managed"),
-    ("worksets", "item_count"),
-    ("worksets", "max_auto_calls"),
-    ("worksets", "max_content_chars"),
-    ("worksets", "max_items"),
-    ("worksets", "processing"),
-    ("worksets", "scope"),
-    ("worksets", "status"),
-    ("worksets", "workers"),
-})
+_PREEXISTING_DEFAULT_DRIFT: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("worksets", "auto_calls_used"),
+        ("worksets", "content_chars"),
+        ("worksets", "evicted_count"),
+        ("worksets", "is_company_managed"),
+        ("worksets", "item_count"),
+        ("worksets", "max_auto_calls"),
+        ("worksets", "max_content_chars"),
+        ("worksets", "max_items"),
+        ("worksets", "processing"),
+        ("worksets", "scope"),
+        ("worksets", "status"),
+        ("worksets", "workers"),
+    }
+)
 
 
 @pytest.mark.asyncio
 async def test_open_work_items_counts_every_live_status() -> None:
-    """"Open" is four statuses, not one — and the amber hint depends on it.
+    """ "Open" is four statuses, not one — and the amber hint depends on it.
 
     `WORK_ITEM_OPEN_STATUSES` is `("open", "claimed", "in_progress",
     "blocked")`. A bare `status == "open"` counted the first only, so a
@@ -835,11 +779,8 @@ async def test_open_work_items_counts_every_live_status() -> None:
     a fifth non-terminal status starts counting without anyone editing this
     test. That is the whole reason the tally reads from that tuple.
     """
-    from app.models.work_item import (
-        WORK_ITEM_OPEN_STATUSES,
-        WORK_ITEM_TERMINAL_STATUSES,
-        WorkItem,
-    )
+    from app.models.work_item import (WORK_ITEM_OPEN_STATUSES,
+                                      WORK_ITEM_TERMINAL_STATUSES, WorkItem)
     from app.services.workspaces import load_workspace_contents
 
     async with _temp_database() as sessions, sessions() as session:
@@ -859,9 +800,7 @@ async def test_open_work_items_counts_every_live_status() -> None:
         await session.commit()
 
         counts = (await load_workspace_contents(session, [ws]))[str(ws.id)]
-        assert counts["work_items"] == len(WORK_ITEM_OPEN_STATUSES) + len(
-            WORK_ITEM_TERMINAL_STATUSES
-        )
+        assert counts["work_items"] == len(WORK_ITEM_OPEN_STATUSES) + len(WORK_ITEM_TERMINAL_STATUSES)
         assert counts["open_work_items"] == len(WORK_ITEM_OPEN_STATUSES)
 
 
@@ -912,20 +851,22 @@ async def test_a_workspace_of_claimed_work_is_not_reported_as_idle() -> None:
 #:
 #: The columns THIS stack added to `worksets` (`workspace_id`) are deliberately
 #: absent: they are aligned, and they must stay pinned.
-_PREEXISTING_DEFAULT_DRIFT: frozenset[tuple[str, str]] = frozenset({
-    ("worksets", "auto_calls_used"),
-    ("worksets", "content_chars"),
-    ("worksets", "evicted_count"),
-    ("worksets", "is_company_managed"),
-    ("worksets", "item_count"),
-    ("worksets", "max_auto_calls"),
-    ("worksets", "max_content_chars"),
-    ("worksets", "max_items"),
-    ("worksets", "processing"),
-    ("worksets", "scope"),
-    ("worksets", "status"),
-    ("worksets", "workers"),
-})
+_PREEXISTING_DEFAULT_DRIFT: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("worksets", "auto_calls_used"),
+        ("worksets", "content_chars"),
+        ("worksets", "evicted_count"),
+        ("worksets", "is_company_managed"),
+        ("worksets", "item_count"),
+        ("worksets", "max_auto_calls"),
+        ("worksets", "max_content_chars"),
+        ("worksets", "max_items"),
+        ("worksets", "processing"),
+        ("worksets", "scope"),
+        ("worksets", "status"),
+        ("worksets", "workers"),
+    }
+)
 
 
 @pytest.mark.asyncio
@@ -1039,10 +980,7 @@ async def test_migrated_schema_matches_create_all_including_indexes() -> None:
                     r[0]: r[1].split(" ON ", 1)[1]
                     for r in (
                         await conn.execute(
-                            text(
-                                "SELECT indexname, indexdef FROM pg_indexes "
-                                "WHERE tablename = ANY(:tables)"
-                            ),
+                            text("SELECT indexname, indexdef FROM pg_indexes WHERE tablename = ANY(:tables)"),
                             {"tables": list(PARITY_TABLES)},
                         )
                     ).all()
@@ -1079,8 +1017,7 @@ async def test_migrated_schema_matches_create_all_including_indexes() -> None:
         drift = {
             name: (migrated_cols.get(name), created_cols.get(name))
             for name in set(migrated_cols) | set(created_cols)
-            if migrated_cols.get(name) != created_cols.get(name)
-            and name not in _PREEXISTING_DEFAULT_DRIFT
+            if migrated_cols.get(name) != created_cols.get(name) and name not in _PREEXISTING_DEFAULT_DRIFT
         }
         assert not drift, f"migration and create_all disagree per column: {drift}"
 
@@ -1089,13 +1026,9 @@ async def test_migrated_schema_matches_create_all_including_indexes() -> None:
         stale = {
             name
             for name in _PREEXISTING_DEFAULT_DRIFT
-            if name in migrated_cols
-            and migrated_cols[name] == created_cols.get(name)
+            if name in migrated_cols and migrated_cols[name] == created_cols.get(name)
         }
-        assert not stale, (
-            f"these no longer drift — remove them from "
-            f"_PREEXISTING_DEFAULT_DRIFT: {sorted(stale)}"
-        )
+        assert not stale, f"these no longer drift — remove them from _PREEXISTING_DEFAULT_DRIFT: {sorted(stale)}"
         assert migrated_idx == created_idx
         # Every table in the list was actually reached — a typo'd name would
         # otherwise make this pass by comparing two empty dicts.
@@ -1109,12 +1042,8 @@ async def test_migrated_schema_matches_create_all_including_indexes() -> None:
         # per-user CONSTRAINT must be gone from both — a database still
         # carrying it would reject the very sharing the feature promises.
         for table in ("shared_states", "worksets"):
-            assert "workspace_id IS NULL" in migrated_idx[
-                f"uq_{table}_user_key_unfiled"
-            ]
-            assert "workspace_id IS NOT NULL" in migrated_idx[
-                f"uq_{table}_workspace_key"
-            ]
+            assert "workspace_id IS NULL" in migrated_idx[f"uq_{table}_user_key_unfiled"]
+            assert "workspace_id IS NOT NULL" in migrated_idx[f"uq_{table}_workspace_key"]
             assert f"uq_{table}_user_key" not in migrated_idx
             assert f"uq_{table}_user_key" not in created_idx
 

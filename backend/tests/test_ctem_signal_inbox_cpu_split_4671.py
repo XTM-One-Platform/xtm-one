@@ -18,7 +18,6 @@ from functools import partial
 from typing import Any
 
 import pytest
-
 from app.services import ctem_scope_gate_store as store
 from app.services import ctem_signal_inbox as inbox
 

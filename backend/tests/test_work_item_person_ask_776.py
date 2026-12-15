@@ -3,12 +3,8 @@
 from __future__ import annotations
 
 import pytest
-
-from app.services.work_item_ask import (
-    normalize_ask,
-    person_ask_missing,
-    refuse_incomplete_person_ask,
-)
+from app.services.work_item_ask import (normalize_ask, person_ask_missing,
+                                        refuse_incomplete_person_ask)
 
 
 def _card() -> dict:

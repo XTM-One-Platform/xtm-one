@@ -25,33 +25,21 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from fastapi import FastAPI, HTTPException
-from fastapi.routing import APIRoute
-from fastapi.testclient import TestClient
-from starlette.exceptions import HTTPException as StarletteHTTPException
-
 from app.api import deps
 from app.api.v1 import chat as chat_module
 from app.api.v1 import chat_web_stream
 from app.core.database import get_db
 from app.services import chat_turn_guard, chat_turn_stream, chat_web_transport
 from app.services.chat_messages import sent_message_text
+from fastapi import FastAPI, HTTPException
+from fastapi.routing import APIRoute
+from fastapi.testclient import TestClient
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from tests.test_chat_web_sse_transport import (  # noqa: F401 - fixtures
-    _RESPONSE_HANG_GUARD_SECONDS,
-    _Asgi,
-    _stream,
-    _wait_until,
-    web_env,
-)
+    _RESPONSE_HANG_GUARD_SECONDS, _Asgi, _stream, _wait_until, web_env)
 from tests.test_chat_web_steering import (  # noqa: F401 - fixtures
-    _FakeSession,
-    _patch_general_chat,
-    _start,
-    _steer,
-    _turn_running,
-    fake_rl,
-    ws_env,
-)
+    _FakeSession, _patch_general_chat, _start, _steer, _turn_running, fake_rl,
+    ws_env)
 
 
 # ── A client on the web chat router, as the app serves it ─────────────────
@@ -453,9 +441,7 @@ def test_pending_approvals_are_503_when_redis_cannot_say(ws_env, monkeypatch):  
 
 
 def test_pending_approvals_of_another_users_conversation_are_404():
-    response = _client(_Db(None), _user()).get(
-        f"/api/v1/web/chat/conversations/{uuid.uuid4()}/pending-approvals"
-    )
+    response = _client(_Db(None), _user()).get(f"/api/v1/web/chat/conversations/{uuid.uuid4()}/pending-approvals")
     assert response.status_code == 404
 
 
@@ -550,9 +536,7 @@ def test_an_upload_to_another_users_conversation_is_404(storage):
 
 
 def test_an_upload_without_a_file_is_422(storage):
-    response = _client(_Db(None), _user()).post(
-        "/api/v1/web/chat/upload", data={"conversation_id": str(uuid.uuid4())}
-    )
+    response = _client(_Db(None), _user()).post("/api/v1/web/chat/upload", data={"conversation_id": str(uuid.uuid4())})
     assert response.status_code == 422
 
 
@@ -745,7 +729,10 @@ def _authorship(messages: list[dict]) -> list[tuple]:
 
 @pytest.mark.parametrize("stand_in", [None, "Linked Assistant"])
 def test_a_restore_of_a_conversation_without_an_agent_names_who_answers_it(
-    ws_env, turn_state_redis, monkeypatch, stand_in  # noqa: F811
+    ws_env,
+    turn_state_redis,
+    monkeypatch,
+    stand_in,  # noqa: F811
 ):
     """No agent of its own: the conversation is answered by the agent standing in
     for the General Assistant, else by the General Assistant, and the restore
@@ -936,7 +923,9 @@ async def _redis_down(*_a, **_kw):
     _down()
 
 
-@pytest.mark.parametrize(("route", "request_name"), [("cancel", "request_turn_cancel"), ("skip-wait", "request_wait_skip")])
+@pytest.mark.parametrize(
+    ("route", "request_name"), [("cancel", "request_turn_cancel"), ("skip-wait", "request_wait_skip")]
+)
 def test_a_control_with_the_turn_elsewhere_and_redis_down_is_503(remote_turn, monkeypatch, route, request_name):
     monkeypatch.setattr(chat_turn_guard, request_name, _redis_down)
     response = _client(_Db(remote_turn.conv), _user(remote_turn.user_id)).post(
@@ -1271,7 +1260,8 @@ async def test_a_steer_the_turn_here_no_longer_reads_is_409_and_not_stored(ws_en
 
 
 async def test_a_steer_handed_over_that_the_bridge_never_read_is_answered_by_a_follow_up(
-    ws_env, monkeypatch  # noqa: F811
+    ws_env,
+    monkeypatch,  # noqa: F811
 ):
     """Handed to the turn in-process after its bridge's last read: the leftover
     check takes it and runs a follow-up pass for it, instead of the teardown
@@ -1407,7 +1397,10 @@ async def test_a_send_refused_before_its_turn_is_an_http_error(web_env, monkeypa
     [("rate limit", 429), ("account", 401), ("continuation", 409), ("unknown conversation", 404)],
 )
 async def test_a_send_refused_after_a_slow_pre_turn_phase_is_still_an_http_error(
-    web_env, monkeypatch, how, status  # noqa: F811
+    web_env,
+    monkeypatch,
+    how,
+    status,  # noqa: F811
 ):
     """A keep-alive owed before the send knows its outcome writes nothing: it
     would start a 200 stream (the refusal then a frame, its headers lost) and

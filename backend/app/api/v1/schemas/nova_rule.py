@@ -21,9 +21,8 @@ active pre-LLM guard, and only admins may create/edit those.
 
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
-
 from app.models.nova_rule import NOVA_ACTIONS
+from pydantic import BaseModel, Field
 
 # Reused literal for request validation — keeps the API in lock-step with the
 # model's CHECK constraint without importing Literal string duplicates.

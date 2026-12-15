@@ -13,9 +13,9 @@ from urllib.parse import parse_qs
 
 import httpx
 import pytest
-
-from app.integrations.providers import aws_security, kubernetes
+from app.integrations.providers import aws_security
 from app.integrations.providers import gcp_cloud as gc
+from app.integrations.providers import kubernetes
 from app.services.integration_read_only import integration_tool_access
 from app.services.integration_tools import _SafeIntegrationExecutor
 from app.tools.base import CallableToolExecutor

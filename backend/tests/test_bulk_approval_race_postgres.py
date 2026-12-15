@@ -27,15 +27,14 @@ from contextlib import asynccontextmanager
 from unittest import mock
 
 import pytest
-from fastapi import HTTPException
-from sqlalchemy import select, text
-from sqlalchemy.exc import DBAPIError, OperationalError, ProgrammingError
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-
 from app.core.database import Base
 from app.models.agent import Agent
 from app.models.assignment import Assignment, AssignmentRun
 from app.models.user import User
+from fastapi import HTTPException
+from sqlalchemy import select, text
+from sqlalchemy.exc import DBAPIError, OperationalError, ProgrammingError
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 pytestmark = pytest.mark.integration
 
@@ -187,16 +186,13 @@ async def test_the_second_reader_waits_and_then_sees_the_answered_run():
             # Exactly what answering does: decisions written, status left alone.
             # ``resume_assignment_run`` only emits an event, so the run stays
             # ``awaiting_human`` until the worker drains it.
-            locked.approval_decisions = {
-                "call-1": {"tool_call_id": "call-1", "decision": "approve"}
-            }
+            locked.approval_decisions = {"call-1": {"tool_call_id": "call-1", "decision": "approve"}}
             await a.commit()
 
             status, answered = await asyncio.wait_for(task, timeout=10)
 
     assert b_got_row_while_a_held is False, (
-        "the second reviewer read the pause while the first still held it — "
-        "the row lock is not being taken"
+        "the second reviewer read the pause while the first still held it — the row lock is not being taken"
     )
     assert (status, answered) == ("awaiting_human", True), (
         "the second reviewer read stale state after the lock was released"
@@ -219,16 +215,12 @@ async def test_the_status_alone_cannot_tell_an_answered_run_from_a_fresh_pause()
         async with session() as first:
             run_id, _ = await _seed_paused_run(first)
             run = await _locked_run(first, run_id)
-            run.approval_decisions = {
-                "call-1": {"tool_call_id": "call-1", "decision": "approve"}
-            }
+            run.approval_decisions = {"call-1": {"tool_call_id": "call-1", "decision": "approve"}}
             await first.commit()
 
         async with session() as second:
             run = await _locked_run(second, run_id)
-            assert run.status == "awaiting_human", (
-                "the fixture no longer reproduces the case this test is about"
-            )
+            assert run.status == "awaiting_human", "the fixture no longer reproduces the case this test is about"
             with pytest.raises(HTTPException) as exc:
                 _refuse_already_answered(run)
             assert exc.value.status_code == 409
@@ -253,16 +245,12 @@ async def test_a_run_answered_mid_sweep_leaves_the_by_tool_selection():
 
             async with session() as rival:
                 answered = await _locked_run(rival, run_id)
-                answered.approval_decisions = {
-                    "call-1": {"tool_call_id": "call-1", "decision": "reject"}
-                }
+                answered.approval_decisions = {"call-1": {"tool_call_id": "call-1", "decision": "reject"}}
                 await rival.commit()
 
             # The re-read the endpoint performs before acting on a candidate.
             run = await _locked_run(db, candidates[0].id)
-            assert run.approval_decisions, (
-                "the candidate was decided from the pre-lock snapshot"
-            )
+            assert run.approval_decisions, "the candidate was decided from the pre-lock snapshot"
 
 
 @pytest.mark.asyncio
@@ -303,16 +291,13 @@ async def test_the_run_is_read_fresh_when_a_request_names_it_twice():
 
             async with session() as rival:
                 answered = await _locked_run(rival, run_id)
-                answered.approval_decisions = {
-                    "call-1": {"tool_call_id": "call-1", "decision": "approve"}
-                }
+                answered.approval_decisions = {"call-1": {"tool_call_id": "call-1", "decision": "approve"}}
                 await rival.commit()
 
             second = await _locked_run(db, run_id)
             assert second is first, "expected the identity map to return the same object"
             assert second.approval_decisions, (
-                "the second pass read the attributes loaded before the lock — "
-                "populate_existing is not in effect"
+                "the second pass read the attributes loaded before the lock — populate_existing is not in effect"
             )
 
 
@@ -331,17 +316,13 @@ async def test_a_refused_member_does_not_break_the_one_after_it():
     session, the user and the loop are the same objects the request uses.
     """
     from app.api.v1.assignments import batch_respond_to_approvals
-    from app.api.v1.schemas.assignment import (
-        BatchApprovalDecision,
-        BatchApprovalRequest,
-    )
+    from app.api.v1.schemas.assignment import (BatchApprovalDecision,
+                                               BatchApprovalRequest)
 
     async with _temp_database("hitl_partial") as session, session() as db:
         run_id, admin = await _seed_paused_run(db)
         # The user must be live in this session, as ``get_current_user`` leaves it.
-        admin = (
-            await db.execute(select(User).where(User.id == admin.id))
-        ).scalar_one()
+        admin = (await db.execute(select(User).where(User.id == admin.id))).scalar_one()
 
         resumed: list = []
 
@@ -349,9 +330,7 @@ async def test_a_refused_member_does_not_break_the_one_after_it():
             resumed.append(run.id)
             await _db.commit()
 
-        with mock.patch(
-            "app.services.assignment_engine.resume_assignment_run", _resume
-        ):
+        with mock.patch("app.services.assignment_engine.resume_assignment_run", _resume):
             out = await batch_respond_to_approvals(
                 BatchApprovalRequest(
                     decisions=[
@@ -374,7 +353,5 @@ async def test_a_refused_member_does_not_break_the_one_after_it():
             )
 
     by_status = {r.status for r in out.results}
-    assert by_status == {"refused", "applied"}, (
-        f"the good member did not survive the refused one: {out.results}"
-    )
+    assert by_status == {"refused", "applied"}, f"the good member did not survive the refused one: {out.results}"
     assert resumed == [run_id]

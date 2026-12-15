@@ -20,7 +20,8 @@ The shape: a cue tied to step 14 (no label) says "XTM One"; step 13, shown 1.1 s
 
 from __future__ import annotations
 
-from app.services.video_studio import narration_cues, quality, speech_timing, timeline
+from app.services.video_studio import (narration_cues, quality, speech_timing,
+                                       timeline)
 from app.services.video_studio.spec import parse_video_spec
 
 StepWindow = narration_cues.StepWindow

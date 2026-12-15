@@ -25,13 +25,13 @@ from datetime import UTC, datetime
 from typing import Any
 
 import sqlalchemy as sa
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, UniqueConstraint, event
+from app.core.database import Base
+from app.models.visibility import VisibilityColumns
+from sqlalchemy import (DateTime, ForeignKey, Index, Integer, String,
+                        UniqueConstraint, event)
 from sqlalchemy.dialects.postgresql import JSON, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.orm.attributes import set_committed_value
-
-from app.core.database import Base
-from app.models.visibility import VisibilityColumns
 
 
 class CustomDashboard(VisibilityColumns, Base):

@@ -8,7 +8,6 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-
 from app.services import ctem_attack_surface as surface
 
 NOW = datetime(2026, 11, 29, 6, 0, tzinfo=UTC)

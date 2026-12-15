@@ -17,17 +17,8 @@ from typing import Any
 from app.integrations.http import format_pagination_hint, safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._common import (
-    _PROVIDER,
-    _SOURCE,
-    as_int,
-    attributes_of,
-    clamp,
-    client,
-    cursor_of,
-    data_of,
-    trunc,
-)
+from ._common import (_PROVIDER, _SOURCE, as_int, attributes_of, clamp, client,
+                      cursor_of, data_of, trunc)
 
 
 def _format_hit(obj: dict[str, Any]) -> str:
@@ -53,9 +44,7 @@ def _format_hit(obj: dict[str, Any]) -> str:
     return f"{head}(id: {trunc(obj_id, 80)}){verdict}"
 
 
-def register(
-    api: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     """Register search + metadata tools and return their definitions."""
 
     async def search_vt(query: str) -> str:

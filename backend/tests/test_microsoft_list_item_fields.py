@@ -12,7 +12,6 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.integrations.providers.microsoft import build_tools
 from app.tools.base import CallableToolExecutor, ToolCall
 

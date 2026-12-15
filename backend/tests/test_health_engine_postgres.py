@@ -8,16 +8,19 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import func, select
-
 from app.models.agent import Agent
 from app.models.agentic_execution import AgenticExecutionDaily
 from app.models.fleet import FLEET_ROLE_MEMBER, Fleet, FleetMember
-from app.models.health_check import STATUS_DISMISSED, STATUS_OPEN, STATUS_RESOLVED, HealthCheckFinding, HealthScoreDay
+from app.models.health_check import (STATUS_DISMISSED, STATUS_OPEN,
+                                     STATUS_RESOLVED, HealthCheckFinding,
+                                     HealthScoreDay)
 from app.models.user import User
 from app.models.workspace import Workspace
 from app.services.health import engine
-from app.services.health.engine import CheckResult, dismiss_finding, enrolled_agent_ids, record_results, run_pass
+from app.services.health.engine import (CheckResult, dismiss_finding,
+                                        enrolled_agent_ids, record_results,
+                                        run_pass)
+from sqlalchemy import func, select
 from tests.test_provisioning_postgres import _temp_database
 
 pytestmark = pytest.mark.integration
@@ -66,7 +69,9 @@ async def test_a_failure_is_one_row_resolved_after_two_passes_and_reopened_on_re
 
 
 @pytest.mark.asyncio
-async def test_a_pending_failure_is_neither_scored_nor_open_and_a_pass_drops_it(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_a_pending_failure_is_neither_scored_nor_open_and_a_pass_drops_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """#958: one failing read is a pending row the score and the open counts never see."""
     monkeypatch.setattr(engine, "OPEN_AFTER_FAILS", 2)
     async with _temp_database("he_pending") as sessions, sessions() as db:

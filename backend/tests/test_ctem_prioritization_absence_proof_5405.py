@@ -9,14 +9,9 @@ work. The other stage analysts are unchanged.
 
 from __future__ import annotations
 
-from app.agents.builtin_agents import (
-    _STAGE_AGENTS,
-    _STAGE_ASSIGNMENTS,
-    _STAGE_DEFS,
-    _stage_allowed_tools,
-    _stage_persona,
-    _stage_prompt,
-)
+from app.agents.builtin_agents import (_STAGE_AGENTS, _STAGE_ASSIGNMENTS,
+                                       _STAGE_DEFS, _stage_allowed_tools,
+                                       _stage_persona, _stage_prompt)
 
 _PRIORITIZATION = next(d for d in _STAGE_DEFS if d["key"] == "prioritization")
 

@@ -8,7 +8,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-
 from app.services import background_checkpoint, sub_agent
 from app.services.background_checkpoint import TaskReplay
 from app.services.turn_checkpoint import ResumedWork
@@ -73,13 +72,10 @@ def test_the_task_resume_passes_the_target_decision_to_the_replay():
 
 
 async def test_a_reclaimed_task_of_a_target_without_files_loads_its_replay_without_the_reader(monkeypatch):
-    from tests.test_background_edition_gate import (
-        ENTERPRISE,
-        _patch_task_collaborators,
-        _pin,
-        _task_row,
-        _TaskSession,
-    )
+    from tests.test_background_edition_gate import (ENTERPRISE,
+                                                    _patch_task_collaborators,
+                                                    _pin, _task_row,
+                                                    _TaskSession)
 
     _pin(monkeypatch, **ENTERPRISE)
     monkeypatch.setattr("app.services.quota.quota_store_out", AsyncMock(return_value=False))

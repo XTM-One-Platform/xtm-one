@@ -24,23 +24,16 @@ import wave
 
 import numpy as np
 import pytest
-
 from app.llm.router import SpeechTarget
 from app.llm.speech import PronunciationSupport, SpeechResult
 from app.llm.transcription import TranscribedWord, Transcript
-from app.services.video_studio import (
-    compositor,
-    encoder,
-    pronunciation_check,
-    render,
-    render_checks,
-    score,
-    timeline,
-    voice,
-    voice_check,
-)
+from app.services.video_studio import compositor, encoder
 from app.services.video_studio import lexicon as lex
-from app.services.video_studio.spec import QUALITY_PRESETS, parse_video_spec, validate_video_spec
+from app.services.video_studio import (pronunciation_check, render,
+                                       render_checks, score, timeline, voice,
+                                       voice_check)
+from app.services.video_studio.spec import (QUALITY_PRESETS, parse_video_spec,
+                                            validate_video_spec)
 from app.services.video_studio.themes import build_theme
 from tests.video_voice_doubles import in_memory_storage, speech_config
 
@@ -129,7 +122,13 @@ def _spec() -> object:
                 "freestyle": True,
                 "music": {"track": "deep-focus", "volume": 0.35},
                 "scenes": [
-                    {"id": "open", "type": "title", "title": "Readings", "duration": 3, "narration": NARRATIONS["open"]},
+                    {
+                        "id": "open",
+                        "type": "title",
+                        "title": "Readings",
+                        "duration": 3,
+                        "narration": NARRATIONS["open"],
+                    },
                     {
                         "id": "loop",
                         "type": "statement",
@@ -205,7 +204,14 @@ async def _render(tmp_path, monkeypatch, *, broken: dict[str, str] | None = None
     final = tmp_path / "final.mp4"
     await encoder.mux(video_path=video, audio_path=str(audio), out_path=str(final))
     checks = await render.check_render(
-        final_path=str(final), stem=stem, plan=plan, media=media, size=(640, 360), fps=30, workdir=tmp_path, bitrate="128k"
+        final_path=str(final),
+        stem=stem,
+        plan=plan,
+        media=media,
+        size=(640, 360),
+        fps=30,
+        workdir=tmp_path,
+        bitrate="128k",
     )
     return media, checks, plan
 
@@ -218,7 +224,11 @@ def needs_ffmpeg():
 
 async def test_a_three_scene_video_says_every_lexicon_term_as_the_lexicon_does(tmp_path, monkeypatch, needs_ffmpeg):
     media, checks, _plan = await _render(tmp_path, monkeypatch)
-    assert [(s.scene_id, s.status) for s in media.spoken] == [("open", "passed"), ("loop", "passed"), ("claim", "passed")]
+    assert [(s.scene_id, s.status) for s in media.spoken] == [
+        ("open", "passed"),
+        ("loop", "passed"),
+        ("claim", "passed"),
+    ]
     assert {s.scene_id: s.placed.mechanism for s in media.spoken} == dict.fromkeys(NARRATIONS, "text_rewrite")
     # Its letters sent as one word, never hyphenated.
     assert media.spoken[1].placed.sent == "Every see-tem program runs inside XTM One."
@@ -248,7 +258,9 @@ async def test_a_term_right_on_its_own_and_broken_in_the_final_voice_is_caught_a
     media, checks, plan = await _render(tmp_path, monkeypatch, broken={"loop": spoilt})
     assert all(s.status == "passed" for s in media.spoken)
     (finding,) = [f for f in checks.findings if f.kind == render_checks.PRONUNCIATION]
-    assert finding.scene_id == "loop" and finding.message.startswith("brand term mispronounced: CTEM heard as 'stem' at ")
+    assert finding.scene_id == "loop" and finding.message.startswith(
+        "brand term mispronounced: CTEM heard as 'stem' at "
+    )
     assert checks.pronunciation["terms"][1] == {"term": "CTEM", "occurrences": 1, "passed": 0, "heard": ["stem"]}
     assert checks.pronunciation["status"] == "failed" and checks.failed
     # At its time in the MP4: inside the narration of its scene, as the message says it.

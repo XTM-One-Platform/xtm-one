@@ -30,22 +30,18 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any
 
-from fastapi import HTTPException
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.config import settings
 from app.core.utils import safe_uuid
-from app.services.platform_insights.scope import (
-    COST_MASKED_NOTE,
-    CURRENT_MEMBERSHIP_NOTE,
-    InsightRefusedError,
-    InsightScope,
-    as_list,
-    group_member_ids,
-    resolve_groups,
-    resolve_period,
-    resolve_users,
-)
+from app.services.platform_insights.scope import (COST_MASKED_NOTE,
+                                                  CURRENT_MEMBERSHIP_NOTE,
+                                                  InsightRefusedError,
+                                                  InsightScope, as_list,
+                                                  group_member_ids,
+                                                  resolve_groups,
+                                                  resolve_period,
+                                                  resolve_users)
+from fastapi import HTTPException
+from sqlalchemy.ext.asyncio import AsyncSession
 
 MAX_LIMIT = 100
 DEFAULT_LIMIT = 25
@@ -55,7 +51,9 @@ ERROR_EXCERPT_CHARS = 300
 STATUSES = ("ok", "error")
 
 
-async def _user_filter(db: AsyncSession, scope: InsightScope, args: dict[str, Any]) -> tuple[list[str] | None, dict[str, Any], list[str]]:
+async def _user_filter(
+    db: AsyncSession, scope: InsightScope, args: dict[str, Any]
+) -> tuple[list[str] | None, dict[str, Any], list[str]]:
     """The ``user_ids`` the listing is narrowed to (``None`` = nobody narrowed), the filters echoed, the caveats."""
     named_users = await resolve_users(db, args.get("user_ids"), scope)
     groups = await resolve_groups(db, args.get("group_ids"), scope)
@@ -135,8 +133,11 @@ def _page(result: dict[str, Any], *, total: int, offset: int, shown: int, caveat
 
 
 async def list_platform_traces(db: AsyncSession, scope: InsightScope, args: dict[str, Any]) -> dict[str, Any]:
-    from app.services.tracing.read_store import DEFAULT_TRACE_SORT, TRACE_LIST_MAX_OFFSET, TRACE_SORT_FIELDS
-    from app.services.tracing.store import build_trace_read_store, ensure_trace_read_provider_supported
+    from app.services.tracing.read_store import (DEFAULT_TRACE_SORT,
+                                                 TRACE_LIST_MAX_OFFSET,
+                                                 TRACE_SORT_FIELDS)
+    from app.services.tracing.store import (
+        build_trace_read_store, ensure_trace_read_provider_supported)
 
     scope = scope.without_team()
     period, start, end = resolve_period(args.get("period"), args.get("date_from"), args.get("date_to"))
@@ -148,8 +149,13 @@ async def list_platform_traces(db: AsyncSession, scope: InsightScope, args: dict
     result: dict[str, Any] = {
         **scope.header(),
         "window": {"period": period, "start": start.isoformat(), "end": end.isoformat()},
-        "filters": {**echoed, "agent_ids": common["agent_id"] or [], "models": common["model"] or [],
-                    "sources": common["source"] or [], "status": common["status_filter"]},
+        "filters": {
+            **echoed,
+            "agent_ids": common["agent_id"] or [],
+            "models": common["model"] or [],
+            "sources": common["source"] or [],
+            "status": common["status_filter"],
+        },
         "sort": {"by": sort_by, "dir": sort_dir},
     }
     if user_ids is not None and not user_ids:
@@ -176,7 +182,9 @@ async def list_platform_traces(db: AsyncSession, scope: InsightScope, args: dict
         )
     except HTTPException as exc:
         raise InsightRefusedError(f"Error: {exc.detail}") from None
-    from app.services.tracing.run_rollup import PERCENTILE_FIGURES, rollup_percentiles, stored_rollup
+    from app.services.tracing.run_rollup import (PERCENTILE_FIGURES,
+                                                 rollup_percentiles,
+                                                 stored_rollup)
 
     items = []
     figures: list[dict[str, Any]] = []
@@ -187,7 +195,11 @@ async def list_platform_traces(db: AsyncSession, scope: InsightScope, args: dict
         # The run's figures as numbers only: what the run cost in time,
         # calls and tokens, never what it read or wrote.
         rollup = (
-            {name: stored[name] for name in (*PERCENTILE_FIGURES, "generations", "cache_write_tokens") if name in stored}
+            {
+                name: stored[name]
+                for name in (*PERCENTILE_FIGURES, "generations", "cache_write_tokens")
+                if name in stored
+            }
             if stored is not None
             else None
         )
@@ -224,13 +236,12 @@ async def list_platform_traces(db: AsyncSession, scope: InsightScope, args: dict
 
 
 async def list_platform_sessions(db: AsyncSession, scope: InsightScope, args: dict[str, Any]) -> dict[str, Any]:
-    from app.services.tracing.read_store import (
-        DEFAULT_TRACE_SESSION_SORT,
-        TRACE_LIST_MAX_OFFSET,
-        TRACE_SESSION_SORT_FIELDS,
-        session_user_emails,
-    )
-    from app.services.tracing.store import build_trace_read_store, ensure_trace_read_provider_supported
+    from app.services.tracing.read_store import (DEFAULT_TRACE_SESSION_SORT,
+                                                 TRACE_LIST_MAX_OFFSET,
+                                                 TRACE_SESSION_SORT_FIELDS,
+                                                 session_user_emails)
+    from app.services.tracing.store import (
+        build_trace_read_store, ensure_trace_read_provider_supported)
 
     scope = scope.without_team()
     period, start, end = resolve_period(args.get("period"), args.get("date_from"), args.get("date_to"))
@@ -242,8 +253,13 @@ async def list_platform_sessions(db: AsyncSession, scope: InsightScope, args: di
     result: dict[str, Any] = {
         **scope.header(),
         "window": {"period": period, "start": start.isoformat(), "end": end.isoformat()},
-        "filters": {**echoed, "agent_ids": common["agent_id"] or [], "models": common["model"] or [],
-                    "sources": common["source"] or [], "status": common["status_filter"]},
+        "filters": {
+            **echoed,
+            "agent_ids": common["agent_id"] or [],
+            "models": common["model"] or [],
+            "sources": common["source"] or [],
+            "status": common["status_filter"],
+        },
         "sort": {"by": sort_by, "dir": sort_dir},
     }
     if user_ids is not None and not user_ids:

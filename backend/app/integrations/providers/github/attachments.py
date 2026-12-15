@@ -23,7 +23,8 @@ from typing import Any
 from app.integrations.file_delivery import read_pipe_file
 
 from . import _common
-from ._common import _BASE_URL, _PROVIDER, _coerce_str, _enc, _json_headers, parse_repo
+from ._common import (_BASE_URL, _PROVIDER, _coerce_str, _enc, _json_headers,
+                      parse_repo)
 from .contents import _CREATE_COMMIT_MUTATION, _GIT_OBJECT_ID_RE
 
 #: The branch the files are committed to: created from the default branch's tip when missing.

@@ -26,9 +26,7 @@ Values are a ``tuple[float, float, float]`` on a 0..1 scale; callers scale to 0.
 def _validate_count(name: str, value: int) -> None:
     """Reject booleans, non-integers, and negative values for a count."""
     if isinstance(value, bool) or not isinstance(value, int):
-        raise TypeError(
-            f"{name} must be a non-boolean int, got {type(value).__name__!r}"
-        )
+        raise TypeError(f"{name} must be a non-boolean int, got {type(value).__name__!r}")
     if value < 0:
         raise ValueError(f"{name} must be non-negative, got {value!r}")
 

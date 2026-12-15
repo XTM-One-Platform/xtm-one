@@ -31,7 +31,8 @@ def is_gate_key(correlation_key: object) -> bool:
 
 def option_intent(option: Mapping[str, Any]) -> str | None:
     """``cleanup``, ``manual``, ``complete``, ``launch`` or ``None``: what *option* does (pure)."""
-    from app.services.ctem_validation_scenario import option_intent as intent_of
+    from app.services.ctem_validation_scenario import \
+        option_intent as intent_of
 
     return intent_of(option)
 

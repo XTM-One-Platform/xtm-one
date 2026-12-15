@@ -48,16 +48,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import func, select, update
-
 from app.core.utils import format_exception_message, safe_uuid
-from app.models.agent_friction import (
-    FRICTION_CLASSES,
-    FRICTION_DISPOSITIONS,
-    FRICTION_EVIDENCE_MAX_CHARS,
-    FRICTION_KINDS,
-    AgentFriction,
-)
+from app.models.agent_friction import (FRICTION_CLASSES, FRICTION_DISPOSITIONS,
+                                       FRICTION_EVIDENCE_MAX_CHARS,
+                                       FRICTION_KINDS, AgentFriction)
+from sqlalchemy import func, select, update
 
 logger = logging.getLogger(__name__)
 
@@ -190,9 +185,7 @@ def serialize_friction(row: AgentFriction) -> dict:
         "evidence": row.evidence or "",
         "count": row.count,
         "class": row.friction_class,
-        "disposition": (
-            {"kind": row.disposition_kind, "ref": row.disposition_ref} if row.disposition_kind else None
-        ),
+        "disposition": ({"kind": row.disposition_kind, "ref": row.disposition_ref} if row.disposition_kind else None),
         "recorded_at": row.recorded_at.isoformat() if row.recorded_at else None,
         "last_seen_at": row.last_seen_at.isoformat() if row.last_seen_at else None,
         "disposed_at": row.disposed_at.isoformat() if row.disposed_at else None,
@@ -387,9 +380,7 @@ def note_expected_error(tool: str, content: str | None, reason: str) -> None:
         return
     reason = (reason or "").strip() or EXPECTED_ERROR_DEFAULT_REASON
     evidence = f"expected ({reason}): {content or ''}"
-    _schedule(
-        _record_quietly(scope, "expected_error", tool, evidence, ("platform_acceptable", "accepted", reason))
-    )
+    _schedule(_record_quietly(scope, "expected_error", tool, evidence, ("platform_acceptable", "accepted", reason)))
 
 
 def note_probe_passed(tool: str, reason: str) -> None:
@@ -447,8 +438,7 @@ def note_turn_resumed(
         "turn_resumed",
         "",
         f"resumed after: {cause}; {replayed_calls} completed call(s) replayed; "
-        f"{'graceful' if graceful else 'counted'} resume"
-        + ("; wait_continued: true" if wait_continued else ""),
+        f"{'graceful' if graceful else 'counted'} resume" + ("; wait_continued: true" if wait_continued else ""),
         scope=run_scope(run),
     )
 
@@ -552,7 +542,8 @@ def checkout_source_writes(written: Any, workspace_paths: Any) -> dict[str, list
     is not a source file, nor is a Python bytecode cache an import wrote (#9518).
     Pure, for the code_interpreter read-back and its tests.
     """
-    from app.services.sandbox_workspace.checkout import is_record_name, record_root
+    from app.services.sandbox_workspace.checkout import (is_record_name,
+                                                         record_root)
     from app.services.sandbox_workspace.paths import is_bytecode_cache
 
     roots = sorted(
@@ -646,12 +637,16 @@ async def undisposed_of_run(run_id: object) -> list[str]:
         return []
     async with async_session() as db:
         rows = (
-            await db.execute(
-                select(AgentFriction.id)
-                .where(AgentFriction.run_id == rid, AgentFriction.disposed_at.is_(None))
-                .order_by(AgentFriction.recorded_at)
+            (
+                await db.execute(
+                    select(AgentFriction.id)
+                    .where(AgentFriction.run_id == rid, AgentFriction.disposed_at.is_(None))
+                    .order_by(AgentFriction.recorded_at)
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
     return [str(r) for r in rows]
 
 
@@ -668,10 +663,14 @@ async def undisposed_kinds_of_run(run_id: object) -> list[str]:
         return []
     async with async_session() as db:
         rows = (
-            await db.execute(
-                select(AgentFriction.kind).where(AgentFriction.run_id == rid, AgentFriction.disposed_at.is_(None))
+            (
+                await db.execute(
+                    select(AgentFriction.kind).where(AgentFriction.run_id == rid, AgentFriction.disposed_at.is_(None))
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
     return sorted({str(r) for r in rows if isinstance(r, str)})
 
 
@@ -723,13 +722,17 @@ async def run_frictions(db: Any, run_id: object, limit: int = RUN_PAGE_MAX_FRICT
         return None
     try:
         rows = (
-            await db.execute(
-                select(AgentFriction)
-                .where(AgentFriction.run_id == rid)
-                .order_by(AgentFriction.recorded_at, AgentFriction.id)
-                .limit(max(1, int(limit)))
+            (
+                await db.execute(
+                    select(AgentFriction)
+                    .where(AgentFriction.run_id == rid)
+                    .order_by(AgentFriction.recorded_at, AgentFriction.id)
+                    .limit(max(1, int(limit)))
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
     except Exception as exc:
         logger.debug("Frictions of run %s unread: %s", rid, format_exception_message(exc))
         return None
@@ -804,12 +807,16 @@ async def finalisation_nag(scope: FrictionScope | None = None) -> str | None:
             await asyncio.wait(pending, timeout=2)
         async with async_session() as db:
             rows = (
-                await db.execute(
-                    select(AgentFriction)
-                    .where(AgentFriction.run_id == scope.run_id, AgentFriction.disposed_at.is_(None))
-                    .order_by(AgentFriction.recorded_at)
+                (
+                    await db.execute(
+                        select(AgentFriction)
+                        .where(AgentFriction.run_id == scope.run_id, AgentFriction.disposed_at.is_(None))
+                        .order_by(AgentFriction.recorded_at)
+                    )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
     except Exception as exc:
         logger.debug("Finalisation nag of run %s unread: %s", scope.run_id, format_exception_message(exc))
         return None
@@ -982,14 +989,18 @@ async def list_frictions(
             clauses.append(AgentFriction.kind.in_(list(kinds)))
         total = (await db.execute(select(func.count()).select_from(AgentFriction).where(*clauses))).scalar() or 0
         rows = (
-            await db.execute(
-                select(AgentFriction)
-                .where(*clauses)
-                .order_by(AgentFriction.last_seen_at.desc(), AgentFriction.id)
-                .offset(offset)
-                .limit(limit)
+            (
+                await db.execute(
+                    select(AgentFriction)
+                    .where(*clauses)
+                    .order_by(AgentFriction.last_seen_at.desc(), AgentFriction.id)
+                    .offset(offset)
+                    .limit(limit)
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
     return [serialize_friction(r) for r in rows], int(total)
 
 
@@ -1038,12 +1049,10 @@ async def _filter_id(db: Any, column: Any, value: object, noun: str, visible: li
     value of the caller's frictions it starts. Several, none, or a value that
     is neither raise ``ValueError`` (the candidates named), so the listing
     never widens to every friction."""
-    from app.services.builtin_tools.id_prefix import (
-        ID_PREFIX_MIN_CHARS,
-        ambiguous_text,
-        distinct_ids_by_prefix,
-        id_prefix,
-    )
+    from app.services.builtin_tools.id_prefix import (ID_PREFIX_MIN_CHARS,
+                                                      ambiguous_text,
+                                                      distinct_ids_by_prefix,
+                                                      id_prefix)
 
     text = str(value).strip()
     full = safe_uuid(text)
@@ -1080,10 +1089,10 @@ async def _full_friction_id(
     person it acts for. An ambiguous prefix raises ``ValueError`` naming the
     candidates; anything else that names no friction raises
     :class:`FrictionNotFoundError`."""
-    from sqlalchemy import or_
-
     from app.core.database import async_session
-    from app.services.builtin_tools.id_prefix import ambiguous_text, id_prefix, ids_by_prefix
+    from app.services.builtin_tools.id_prefix import (ambiguous_text,
+                                                      id_prefix, ids_by_prefix)
+    from sqlalchemy import or_
 
     full = safe_uuid(friction_id or "")
     if full is not None:
@@ -1115,7 +1124,9 @@ async def _full_work_item_ref(ref: str, *, user_id: str | None) -> str:
     item tools resolve it (``builtin_tools/id_prefix.py``). No match leaves
     *ref* as it is (the caller answers not found); several raise
     ``ValueError`` naming the candidates."""
-    from app.services.builtin_tools.id_prefix import MAX_CANDIDATES, id_prefix, resolved_or_refused
+    from app.services.builtin_tools.id_prefix import (MAX_CANDIDATES,
+                                                      id_prefix,
+                                                      resolved_or_refused)
     from app.services.work_item import work_items_by_id_prefix
 
     prefix = id_prefix(ref)

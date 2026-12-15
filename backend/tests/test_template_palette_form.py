@@ -12,18 +12,13 @@ import re
 from pathlib import Path
 
 import pytest
-
-from app.services.presentations import (
-    BRAND_COLOR_THEME_CONFIG_KEYS,
-    CHART_THEME_CONFIG_KEYS,
-    SCHEME_BOUND_THEME_KEYS,
-    THEME_CONFIG_KEYS,
-)
-from app.services.template_containers import (
-    unsafe_theme_value_problems,
-    validate_theme_config,
-    validate_theme_variants,
-)
+from app.services.presentations import (BRAND_COLOR_THEME_CONFIG_KEYS,
+                                        CHART_THEME_CONFIG_KEYS,
+                                        SCHEME_BOUND_THEME_KEYS,
+                                        THEME_CONFIG_KEYS)
+from app.services.template_containers import (unsafe_theme_value_problems,
+                                              validate_theme_config,
+                                              validate_theme_variants)
 
 PRESENTATION_DIR = Path(__file__).resolve().parents[2] / "frontend" / "src" / "components" / "presentation"
 FORM_KEYS = (*CHART_THEME_CONFIG_KEYS, *BRAND_COLOR_THEME_CONFIG_KEYS)

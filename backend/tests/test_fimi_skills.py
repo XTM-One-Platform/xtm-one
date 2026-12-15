@@ -13,10 +13,11 @@ from __future__ import annotations
 import re
 
 import pytest
-
-from app.agents.builtin_agents import BUILTIN_AGENTS, BUILTIN_KNOWLEDGE_BASES, BUILTIN_SKILLS
+from app.agents.builtin_agents import (BUILTIN_AGENTS, BUILTIN_KNOWLEDGE_BASES,
+                                       BUILTIN_SKILLS)
 from app.agents.fimi_skills import FIMI_SKILLS
-from app.agents.seed import SEED_DATA_DIR, _resolve_seed_content, seed_matches_platform
+from app.agents.seed import (SEED_DATA_DIR, _resolve_seed_content,
+                             seed_matches_platform)
 
 _ANALYST = "fimi-analyst"
 _INVESTIGATOR = "fimi-infrastructure-investigator"
@@ -91,7 +92,12 @@ def test_every_tool_a_fimi_skill_or_persona_cites_is_registered():
     for slug in (_ANALYST, _INVESTIGATOR):
         texts[f"persona {slug}"] = _resolve_seed_content("agent_persona", slug) or ""
     unknown = sorted(
-        {f"{where}: {name}" for where, text in texts.items() for name in _TOOL_CITATION.findall(text) if name not in known}
+        {
+            f"{where}: {name}"
+            for where, text in texts.items()
+            for name in _TOOL_CITATION.findall(text)
+            if name not in known
+        }
     )
     assert unknown == []
 

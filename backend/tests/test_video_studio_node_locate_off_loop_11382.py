@@ -13,10 +13,9 @@ import threading
 
 import numpy as np
 import pytest
-from PIL import Image
-
 from app.services.video_studio import node_locate
 from app.services.video_studio.node_locate import Entry
+from PIL import Image
 
 
 @pytest.mark.parametrize("seed", range(6))

@@ -24,13 +24,14 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.organization import ORGANIZATION_CRITICALITIES, ORGANIZATION_RELATIONSHIPS, Organization
+from app.models.organization import (ORGANIZATION_CRITICALITIES,
+                                     ORGANIZATION_RELATIONSHIPS, Organization)
 from app.models.organization_profile import OrganizationProfileRecord
 from app.services.organization import profile as org_context
+from pydantic import (BaseModel, ConfigDict, Field, ValidationError,
+                      field_validator, model_validator)
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 #: The argument of ``get_organization`` that lists the tracked organizations.
 EVERY_ORGANIZATION = "*"

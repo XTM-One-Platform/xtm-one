@@ -15,7 +15,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services.health import analysis
 from app.services.health.settings import HealthAnalysisSettings
 

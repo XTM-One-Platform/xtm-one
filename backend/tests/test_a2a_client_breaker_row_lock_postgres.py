@@ -17,10 +17,9 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 import pytest
-from sqlalchemy import select
-
 from app.a2a.client import breaker, delegation, failures, registration
 from app.models.a2a import OUTCOME_UNREACHABLE, A2AClientTarget
+from sqlalchemy import select
 from tests.test_a2a_client_verdict_contention_postgres import _patch, _seed
 from tests.test_a2a_hooks_postgres import _temp_database
 

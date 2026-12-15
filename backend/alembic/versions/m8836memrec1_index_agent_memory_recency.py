@@ -25,7 +25,8 @@ Create Date: 2026-11-05 12:00:00.000000
 from collections.abc import Sequence
 
 from alembic import op
-from app.core.migration_ddl import create_index_in_place, set_lock_timeout, terminate_lock_holders
+from app.core.migration_ddl import (create_index_in_place, set_lock_timeout,
+                                    terminate_lock_holders)
 
 revision: str = "m8836memrec1"
 # NOT a constant: must always be the base branch's CURRENT head, re-pointed

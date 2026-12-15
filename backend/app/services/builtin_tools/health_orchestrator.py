@@ -33,10 +33,9 @@ import json
 import uuid
 from typing import Any, Final
 
-from sqlalchemy import func, select
-
 from app.api.v1.helpers import agent_tool_admin_bypass
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from sqlalchemy import func, select
 
 from ._shared import logger
 
@@ -271,7 +270,8 @@ def build_health_orchestrator_tools(
         The page's own reads (``api/v1/platform_health_findings.py``), so the role scope is the page's:
         every module for an administrator, the generic modules and the agents they manage otherwise.
         """
-        from app.api.v1.platform_health_findings import health_overview, list_health_findings
+        from app.api.v1.platform_health_findings import (health_overview,
+                                                         list_health_findings)
         from app.core.database import async_session
         from app.services.health.settings import load_health_settings
 

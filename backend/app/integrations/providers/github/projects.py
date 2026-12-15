@@ -14,7 +14,6 @@ from __future__ import annotations
 from typing import Any
 
 import httpx
-
 from app.core.egress import egress_client
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
@@ -76,7 +75,10 @@ async def _resolve_project_id(
     real = [e for e in errors if "could not resolve to" not in e.lower()]
     if real:
         return None, real[0]
-    return None, f"Error: No project #{num} found for '{login}' (as an org or user). Check the login and project number."
+    return (
+        None,
+        f"Error: No project #{num} found for '{login}' (as an org or user). Check the login and project number.",
+    )
 
 
 _ITEM_REPOSITORY_QUERY = (
@@ -85,9 +87,7 @@ _ITEM_REPOSITORY_QUERY = (
 )
 
 
-async def _item_scope_error(
-    client: httpx.AsyncClient, headers: dict[str, str], item_id: str
-) -> str | None:
+async def _item_scope_error(client: httpx.AsyncClient, headers: dict[str, str], item_id: str) -> str | None:
     """Under a repository Scope(s), why project item *item_id* may not change.
 
     A card is an issue or pull request of SOME repository - or a draft, which
@@ -289,7 +289,7 @@ def register(
                 else:
                     head = "(item not accessible)"
                 fvals = []
-                for fv in ((it.get("fieldValues") or {}).get("nodes") or []):
+                for fv in (it.get("fieldValues") or {}).get("nodes") or []:
                     fname = (fv.get("field") or {}).get("name")
                     if not fname or fname == "Title":
                         continue
@@ -339,9 +339,7 @@ def register(
             content_node = (issue_resp.json() or {}).get("node_id")
             if not content_node:
                 return f"Could not resolve node id for {repo}#{content_number}."
-            query = (
-                "mutation($p:ID!,$c:ID!){addProjectV2ItemById(input:{projectId:$p,contentId:$c}){item{id}}}"
-            )
+            query = "mutation($p:ID!,$c:ID!){addProjectV2ItemById(input:{projectId:$p,contentId:$c}){item{id}}}"
             data, gerr = await _common.gh_graphql(
                 client, headers, query, {"p": pid, "c": content_node}, action="add project item"
             )
@@ -401,7 +399,10 @@ def register(
             dtype = (field.get("dataType") or "").upper()
             value_obj: dict[str, Any]
             if dtype == "SINGLE_SELECT":
-                opt = next((o for o in (field.get("options") or []) if (o.get("name") or "").lower() == value.strip().lower()), None)
+                opt = next(
+                    (o for o in (field.get("options") or []) if (o.get("name") or "").lower() == value.strip().lower()),
+                    None,
+                )
                 if not opt:
                     opts = ", ".join(o.get("name", "?") for o in (field.get("options") or []))
                     return f"Error: '{value}' is not a valid option for '{field_name}'. Options: {opts}."
@@ -487,7 +488,11 @@ def register(
     executor.register("manage_github_project_item", manage_github_project_item)
 
     _target = {
-        "project_id": {"type": "string", "description": "Project node id (PVT_...); alternative to login+project_number", "default": ""},
+        "project_id": {
+            "type": "string",
+            "description": "Project node id (PVT_...); alternative to login+project_number",
+            "default": "",
+        },
         "login": {"type": "string", "description": "Org or user login that owns the project", "default": ""},
         "project_number": {"type": "integer", "description": "Project number from the project URL", "default": 0},
     }
@@ -504,7 +509,11 @@ def register(
                 "type": "object",
                 "properties": {
                     "login": {"type": "string", "description": "Org or user login (omit if using repo)", "default": ""},
-                    "repo": {"type": "string", "description": "Repository owner/name to list repo-linked projects (optional)", "default": ""},
+                    "repo": {
+                        "type": "string",
+                        "description": "Repository owner/name to list repo-linked projects (optional)",
+                        "default": "",
+                    },
                     "count": {"type": "integer", "description": "Max projects (max 50)", "default": 20},
                 },
                 "required": [],
@@ -535,7 +544,11 @@ def register(
                 "properties": {
                     **_target,
                     "count": {"type": "integer", "description": "Max items per page (max 100)", "default": 50},
-                    "after": {"type": "string", "description": "Pagination cursor from a previous call (optional)", "default": ""},
+                    "after": {
+                        "type": "string",
+                        "description": "Pagination cursor from a previous call (optional)",
+                        "default": "",
+                    },
                 },
                 "required": [],
             },
@@ -584,9 +597,18 @@ def register(
             input_schema={
                 "type": "object",
                 "properties": {
-                    "item_id": {"type": "string", "description": "Project item id (PVTI_...) from list_github_project_items"},
-                    "field_name": {"type": "string", "description": "Field name (e.g. 'Status', 'Priority', 'Iteration')"},
-                    "value": {"type": "string", "description": "The value: option label, iteration title, number, date (YYYY-MM-DD), or text"},
+                    "item_id": {
+                        "type": "string",
+                        "description": "Project item id (PVTI_...) from list_github_project_items",
+                    },
+                    "field_name": {
+                        "type": "string",
+                        "description": "Field name (e.g. 'Status', 'Priority', 'Iteration')",
+                    },
+                    "value": {
+                        "type": "string",
+                        "description": "The value: option label, iteration title, number, date (YYYY-MM-DD), or text",
+                    },
                     **_target,
                 },
                 "required": ["item_id", "field_name", "value"],

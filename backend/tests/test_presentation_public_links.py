@@ -22,36 +22,17 @@ from __future__ import annotations
 import uuid
 
 import pytest
-
 from app.core.config import settings
 from app.core.security import decrypt_value, hash_token
 from app.services.presentation_public_links import (
-    OUTCOME_CREATED,
-    OUTCOME_DISABLED,
-    OUTCOME_KEPT,
-    OUTCOME_REGENERATED,
-    PUBLIC_LINK_ROUTE,
-    format_public_link_result,
-    mint_token,
-    normalize_public_link_action,
-    public_link_path,
-    public_link_status_line,
-    public_spec,
-    resolve_public_presentation,
-    well_formed_token,
-)
-from tests.test_presentations import (
-    _account,
-    _audit_rows,
-    _build_tools,
-    _compiled,
-    _deck_lookup,
-    _FakeSession,
-    _q3_deck,
-    _Result,
-    _run_tool,
-    _session_factory,
-)
+    OUTCOME_CREATED, OUTCOME_DISABLED, OUTCOME_KEPT, OUTCOME_REGENERATED,
+    PUBLIC_LINK_ROUTE, format_public_link_result, mint_token,
+    normalize_public_link_action, public_link_path, public_link_status_line,
+    public_spec, resolve_public_presentation, well_formed_token)
+from tests.test_presentations import (_account, _audit_rows, _build_tools,
+                                      _compiled, _deck_lookup, _FakeSession,
+                                      _q3_deck, _Result, _run_tool,
+                                      _session_factory)
 
 
 @pytest.fixture
@@ -142,7 +123,8 @@ def test_the_public_spec_drops_every_speaker_note_and_keeps_the_slides():
 
 
 def test_the_public_response_is_a_whitelist_that_names_nobody():
-    from app.api.v1.schemas.presentation import PresentationResponse, PublicPresentationResponse
+    from app.api.v1.schemas.presentation import (PresentationResponse,
+                                                 PublicPresentationResponse)
 
     public = set(PublicPresentationResponse.model_fields)
     for private in (
@@ -473,7 +455,9 @@ def test_the_stored_token_decrypts_to_the_one_handed_out():
     from app.services.presentation_public_links import link_token
 
     token = mint_token()
-    link = PresentationPublicLink(presentation_id=uuid.uuid4(), token_hash=hash_token(token), token_enc=encrypt_value(token))
+    link = PresentationPublicLink(
+        presentation_id=uuid.uuid4(), token_hash=hash_token(token), token_enc=encrypt_value(token)
+    )
     assert link.token_enc != token
     assert decrypt_value(link.token_enc) == token == link_token(link)
     # A key that no longer decrypts it: the link is not shown, and nothing raises.

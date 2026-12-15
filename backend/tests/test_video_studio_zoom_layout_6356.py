@@ -19,7 +19,6 @@ import contextlib
 import os
 
 import pytest
-
 from app.services.video_studio import capture
 from app.services.video_studio.spec import parse_take_script, zoomed_window
 
@@ -40,7 +39,13 @@ class _MinWidthPage:
     async def evaluate(self, _script: str, _mark: bool) -> dict:
         spill = max(0, self.least - self.width)
         document, main = (0, spill) if self.clipped else (spill, 0)
-        return {"width": self.width, "overflow": document > capture.SPILL_TOLERANCE, "spill": document, "main_spill": main, "boxes": []}
+        return {
+            "width": self.width,
+            "overflow": document > capture.SPILL_TOLERANCE,
+            "spill": document,
+            "main_spill": main,
+            "boxes": [],
+        }
 
 
 @pytest.fixture(autouse=True)
@@ -85,7 +90,9 @@ def test_a_page_wider_than_its_window_unzoomed_is_refused_only_for_what_the_zoom
     assert fit.refused and round(fit.overflow) == 533 and fit.largest_zoom() == 100
 
 
-@pytest.mark.parametrize(("clipped", "why"), [(False, "the page scrolls sideways"), (True, "its main container overflows its width")])
+@pytest.mark.parametrize(
+    ("clipped", "why"), [(False, "the page scrolls sideways"), (True, "its main container overflows its width")]
+)
 def test_the_layout_probe_says_the_minimum_width_exactly(clipped, why):
     # Recorded at a zoom of 150: laid out at 1067 px, the page 1000 px wide at least.
     page = _MinWidthPage(1067, clipped=clipped)
@@ -156,7 +163,12 @@ def test_record_take_refuses_an_overflowing_zoom_before_its_screencast(monkeypat
     with pytest.raises(capture.TakeError) as refused:
         asyncio.run(
             capture.record_take(
-                script, workdir=str(tmp_path), profile=None, start_url="https://app.example.test/dash", policy=None, max_seconds=30
+                script,
+                workdir=str(tmp_path),
+                profile=None,
+                start_url="https://app.example.test/dash",
+                policy=None,
+                max_seconds=30,
             )
         )
     assert str(refused.value) == (
@@ -180,7 +192,9 @@ main { display: block; __MAIN__ }
 @pytest.mark.chromium
 @pytest.mark.parametrize("clipped", [False, True], ids=["document", "main container"])
 def test_a_real_three_column_dashboard_is_measured_at_its_zoom(clipped):
-    html = _DASHBOARD.replace("__BODY__", "overflow: hidden;" if clipped else "").replace("__MAIN__", "overflow: hidden;" if clipped else "")
+    html = _DASHBOARD.replace("__BODY__", "overflow: hidden;" if clipped else "").replace(
+        "__MAIN__", "overflow: hidden;" if clipped else ""
+    )
 
     async def run():
         from playwright.async_api import async_playwright
@@ -196,7 +210,9 @@ def test_a_real_three_column_dashboard_is_measured_at_its_zoom(clipped):
                 found = {}
                 for zoom in (150, 190):
                     css, ratio = zoomed_window(WINDOW, 2.0, zoom)
-                    context = await browser.new_context(viewport={"width": css[0], "height": css[1]}, device_scale_factor=ratio)
+                    context = await browser.new_context(
+                        viewport={"width": css[0], "height": css[1]}, device_scale_factor=ratio
+                    )
                     page = await context.new_page()
                     await page.set_content(html)
                     found[zoom] = await capture.zoom_fit(page, css, WINDOW, zoom), page.viewport_size

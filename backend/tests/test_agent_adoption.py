@@ -13,23 +13,16 @@ from datetime import UTC, date, datetime
 from types import SimpleNamespace
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
 from app.api import deps
 from app.api.v1 import agent_adoption as adoption_api
 from app.core.database import get_db
-from app.services.agent_adoption import (
-    AUDIENCE_COMPANY,
-    AUDIENCE_SHARED,
-    Audience,
-    UserActivity,
-    adoption_rate,
-    agentic_executions_in_window,
-    change_ratio,
-    period_bounds,
-    rank_users,
-)
+from app.services.agent_adoption import (AUDIENCE_COMPANY, AUDIENCE_SHARED,
+                                         Audience, UserActivity, adoption_rate,
+                                         agentic_executions_in_window,
+                                         change_ratio, period_bounds,
+                                         rank_users)
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 # ---------------------------------------------------------------------------
 # Quota periods against the window

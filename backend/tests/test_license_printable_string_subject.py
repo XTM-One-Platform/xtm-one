@@ -18,30 +18,19 @@ import functools
 import warnings
 
 import pytest
+from app.enterprise import license_certificate
+from app.enterprise.license_certificate import (TolerantLicenseCertificate,
+                                                load_license_certificate)
+from app.enterprise.licensing import (LicenseValidationError,
+                                      decode_xtm_license_pem,
+                                      validate_enterprise_license_for_install)
 from cryptography import x509
 from cryptography.hazmat.primitives.serialization import Encoding
 from cryptography.x509.oid import NameOID
-
-from app.enterprise import license_certificate
-from app.enterprise.license_certificate import TolerantLicenseCertificate, load_license_certificate
-from app.enterprise.licensing import (
-    LicenseValidationError,
-    decode_xtm_license_pem,
-    validate_enterprise_license_for_install,
-)
-from tests.test_license_serial_zero import (
-    _contents,
-    _der,
-    _elements,
-    _key,
-    _oid,
-    _pem,
-    _serial_zero_ca,
-    _serial_zero_license,
-    _sign,
-    _tbs_elements,
-    _tlv,
-)
+from tests.test_license_serial_zero import (_contents, _der, _elements, _key,
+                                            _oid, _pem, _serial_zero_ca,
+                                            _serial_zero_license, _sign,
+                                            _tbs_elements, _tlv)
 
 _PRINTABLE_STRING = 0x13
 _UTF8_STRING = 0x0C

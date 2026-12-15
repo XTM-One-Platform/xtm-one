@@ -17,14 +17,10 @@ from __future__ import annotations
 import base64
 
 import pytest
-from fastapi import HTTPException
-
-from app.api.v1.settings import (
-    _validate_branding_image,
-    _validate_hex_color,
-    _validate_text_length,
-)
+from app.api.v1.settings import (_validate_branding_image, _validate_hex_color,
+                                 _validate_text_length)
 from app.services.branding import decode_branding_data_url
+from fastapi import HTTPException
 
 
 def _data_url(mime: str, nbytes: int) -> str:
@@ -33,6 +29,7 @@ def _data_url(mime: str, nbytes: int) -> str:
 
 
 # ── Image field validator ────────────────────────────────────────────────────
+
 
 @pytest.mark.parametrize(
     ("field", "value"),
@@ -108,6 +105,7 @@ def test_validate_branding_image_rejects_non_strings(value) -> None:
 
 # ── Text length validator ────────────────────────────────────────────────────
 
+
 @pytest.mark.parametrize(
     ("field", "length", "should_raise"),
     [
@@ -138,6 +136,7 @@ def test_validate_text_length_rejects_non_string() -> None:
 
 # ── Hex color validator ─────────────────────────────────────────────────────
 
+
 @pytest.mark.parametrize(
     "value",
     ["#abc", "#abcdef", "#abcdef12", "#ABCDEF", "#000", "#FFFFFFFF"],
@@ -166,6 +165,7 @@ def test_validate_hex_color_rejects_non_strings(value) -> None:
 
 # ── Asset endpoint decode helper ─────────────────────────────────────────────
 
+
 @pytest.mark.parametrize(
     ("value", "expected"),
     [
@@ -178,7 +178,5 @@ def test_validate_hex_color_rejects_non_strings(value) -> None:
     ],
     ids=["png", "mime_lowercased", "http_url", "bad_base64", "garbage", "empty"],
 )
-def test_decode_branding_data_url(
-    value: str, expected: tuple[str, bytes] | None
-) -> None:
+def test_decode_branding_data_url(value: str, expected: tuple[str, bytes] | None) -> None:
     assert decode_branding_data_url(value) == expected

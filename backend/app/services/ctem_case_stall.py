@@ -52,15 +52,15 @@ from collections.abc import Callable, Iterable
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import ColumnElement, String, and_, cast, exists, func, literal, or_, select
+from app.models.ctem_case import (CLOSED_STATES, OPEN_STATES, CtemCase,
+                                  CtemCaseEvent)
+from sqlalchemy import (ColumnElement, String, and_, cast, exists, func,
+                        literal, or_, select)
 from sqlalchemy.orm import aliased
 
-from app.models.ctem_case import CLOSED_STATES, OPEN_STATES, CtemCase, CtemCaseEvent
-
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.services.ctem_case_loop import PendingEvents
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 #: The platform event a stalled case raises (registered in ``platform_events.PLATFORM_EVENTS``).
 CASE_STALLED = "ctem_case.stalled"
@@ -306,7 +306,8 @@ def _in_flight(
     """
     from app.models.assignment import AssignmentRun
     from app.models.orchestration import OrchestrationExecution
-    from app.services.assignment_engine import ACTIVE_RUN_STATUSES, QUEUED_RUN_STATUS
+    from app.services.assignment_engine import (ACTIVE_RUN_STATUSES,
+                                                QUEUED_RUN_STATUS)
 
     run = aliased(AssignmentRun)
     working = [

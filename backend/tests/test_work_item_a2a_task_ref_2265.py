@@ -19,15 +19,12 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
 import pytest
-
-from app.services.work_item_a2a_refs import a2a_task_ids, apply_outcomes, delegating_agents, end_of
-from app.services.work_item_blocked_refs import (
-    REF_KINDS,
-    BlockedRefError,
-    all_satisfied,
-    normalize_blocked_on_refs,
-    ref_label,
-)
+from app.services.work_item_a2a_refs import (a2a_task_ids, apply_outcomes,
+                                             delegating_agents, end_of)
+from app.services.work_item_blocked_refs import (REF_KINDS, BlockedRefError,
+                                                 all_satisfied,
+                                                 normalize_blocked_on_refs,
+                                                 ref_label)
 
 NOW = datetime(2026, 11, 25, 17, 30, tzinfo=UTC)
 

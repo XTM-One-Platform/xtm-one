@@ -24,110 +24,79 @@ if TYPE_CHECKING:
     from app.models.platform_settings import PlatformSettings
     from app.services.model_catalog_announcements import CatalogSnapshot
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
-from sqlalchemy import Text as SAText
-from sqlalchemy import cast as sa_cast
-from sqlalchemy import delete, desc, func, or_, select, text, update
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.api.deps import (
-    AfterCommit,
-    get_current_user,
-    require_admin,
-    require_agentic_ai,
-    require_ai_enabled,
-    run_after_commit,
-)
-from app.api.v1.helpers import (
-    EntityListScope,
-    get_user_group_ids,
-    get_user_integration,
-    list_scope_admin_bypass,
-    parse_path_id,
-    parse_uuid,
-    user_visible_filter,
-)
-from app.api.v1.media_fallback_settings import apply_media_fallbacks, media_fallback_fields
-from app.api.v1.schemas.settings import (
-    AvailableDecisionModelsResponse,
-    AvailableModelItem,
-    DecisionListing,
-    DecisionListingStatus,
-    EmbeddingModelTestRequest,
-    EmbeddingModelTestResponse,
-    GeneralAssistantConfigRequest,
-    GeneralAssistantConfigResponse,
-    LangfuseConfigRequest,
-    LangfuseConfigResponse,
-    LLMModelOverlap,
-    LLMProviderDeletionImpactResponse,
-    LLMProviderRequest,
-    LLMProviderResponse,
-    LLMProviderUpdateRequest,
-    MediaModelsInUse,
-    ModelCatalogChangeSummary,
-    OAuthDefaultRequest,
-    OAuthDefaultResponse,
-    ProviderDeletionEmbeddingRoute,
-    ProviderDeletionReferences,
-    ProviderDeletionRoute,
-    ProviderRouteTarget,
-    QuotaConfig,
-    QuotaPeriodUsage,
-    QuotaUsageEntry,
-    RefreshModelsRequest,
-    ResolveModelsRequest,
-    ResolveModelsResponse,
-    ScanContextWindowsRequest,
-    ScanContextWindowsResponse,
-    ScannableTool,
-    ScannableToolGroup,
-    ScannableToolsResponse,
-    ScannedContextWindowItem,
-    SecurityOptionItem,
-    SecurityOptionsResponse,
-    SecurityOptionsUpdateRequest,
-    SpeechVoiceItem,
-    SpeechVoicesResponse,
-    SupportCodeRedeemRequest,
-    UserPreferencesRequest,
-    UserQuotaInfoResponse,
-    ValidateProviderRequest,
-    ValidateProviderResponse,
-    VideoModelStatus,
-)
-from app.api.v1.schemas.vault_references import attach_vault_failures, vault_status
+from app.api.deps import (AfterCommit, get_current_user, require_admin,
+                          require_agentic_ai, require_ai_enabled,
+                          run_after_commit)
+from app.api.v1.helpers import (EntityListScope, get_user_group_ids,
+                                get_user_integration, list_scope_admin_bypass,
+                                parse_path_id, parse_uuid, user_visible_filter)
+from app.api.v1.media_fallback_settings import (apply_media_fallbacks,
+                                                media_fallback_fields)
+from app.api.v1.schemas.settings import (AvailableDecisionModelsResponse,
+                                         AvailableModelItem, DecisionListing,
+                                         DecisionListingStatus,
+                                         EmbeddingModelTestRequest,
+                                         EmbeddingModelTestResponse,
+                                         GeneralAssistantConfigRequest,
+                                         GeneralAssistantConfigResponse,
+                                         LangfuseConfigRequest,
+                                         LangfuseConfigResponse,
+                                         LLMModelOverlap,
+                                         LLMProviderDeletionImpactResponse,
+                                         LLMProviderRequest,
+                                         LLMProviderResponse,
+                                         LLMProviderUpdateRequest,
+                                         MediaModelsInUse,
+                                         ModelCatalogChangeSummary,
+                                         OAuthDefaultRequest,
+                                         OAuthDefaultResponse,
+                                         ProviderDeletionEmbeddingRoute,
+                                         ProviderDeletionReferences,
+                                         ProviderDeletionRoute,
+                                         ProviderRouteTarget, QuotaConfig,
+                                         QuotaPeriodUsage, QuotaUsageEntry,
+                                         RefreshModelsRequest,
+                                         ResolveModelsRequest,
+                                         ResolveModelsResponse,
+                                         ScanContextWindowsRequest,
+                                         ScanContextWindowsResponse,
+                                         ScannableTool, ScannableToolGroup,
+                                         ScannableToolsResponse,
+                                         ScannedContextWindowItem,
+                                         SecurityOptionItem,
+                                         SecurityOptionsResponse,
+                                         SecurityOptionsUpdateRequest,
+                                         SpeechVoiceItem, SpeechVoicesResponse,
+                                         SupportCodeRedeemRequest,
+                                         UserPreferencesRequest,
+                                         UserQuotaInfoResponse,
+                                         ValidateProviderRequest,
+                                         ValidateProviderResponse,
+                                         VideoModelStatus)
+from app.api.v1.schemas.vault_references import (attach_vault_failures,
+                                                 vault_status)
 from app.core.database import get_db
-from app.core.security import decrypt_stored_value, decrypt_value, encrypt_value
-from app.core.utils import format_exception_message, normalize_language, safe_uuid
+from app.core.security import (decrypt_stored_value, decrypt_value,
+                               encrypt_value)
+from app.core.utils import (format_exception_message, normalize_language,
+                            safe_uuid)
 from app.core.xtm_auth import XTM_JWKS_PATH, xtm_issuer
 from app.llm.custom_openai_provider import CustomOpenAIProvider
 from app.llm.decisions import DECISION_LISTING_TIMEOUT_SECONDS
 from app.llm.env_models import models_env_locked, models_env_var
-from app.llm.gateway_provider import (
-    FiligranGatewayProvider,
-    parse_gateway_credential,
-    redact_token,
-)
+from app.llm.gateway_provider import (FiligranGatewayProvider,
+                                      parse_gateway_credential, redact_token)
 from app.llm.identity import set_llm_caller
-from app.llm.provider_access import (
-    ProviderAccessError,
-    apply_provider_access,
-    canonical_ids,
-    is_restricted,
-    provider_routing,
-)
-from app.llm.router import (
-    EMBEDDING_DEFAULTS,
-    EMBEDDING_ONLY_PROVIDERS,
-    IMAGE_DEFAULTS,
-    is_chat_capable_model,
-    platform_video_model_problem,
-    provider_capabilities,
-    provider_for_config,
-    provider_instance,
-)
+from app.llm.provider_access import (ProviderAccessError,
+                                     apply_provider_access, canonical_ids,
+                                     is_restricted, provider_routing)
+from app.llm.router import (EMBEDDING_DEFAULTS, EMBEDDING_ONLY_PROVIDERS,
+                            IMAGE_DEFAULTS)
 from app.llm.router import PROVIDER_MAP as ROUTER_PROVIDER_MAP
+from app.llm.router import (is_chat_capable_model,
+                            platform_video_model_problem,
+                            provider_capabilities, provider_for_config,
+                            provider_instance)
 from app.models.agent import Agent
 from app.models.agent_memory_entry import AgentMemoryEntry
 from app.models.custom_tool import CustomTool
@@ -143,61 +112,52 @@ from app.models.user import User
 from app.services import ai_state, general_assistant_skills
 from app.services.audit import log_audit
 from app.services.audit_retention import audit_log_retention_days
-from app.services.branding import (
-    BRANDING_IMAGE_MAX_BYTES,
-    SAFE_BRANDING_IMAGE_MIMES,
-    estimated_base64_decoded_size,
-    parse_branding_data_url,
-)
-from app.services.builtin_tool_catalog import (
-    build_builtin_tool_catalog,
-    withhold_evaluation_tools,
-    withhold_flow_builder_tools,
-    withhold_health_tools,
-)
+from app.services.branding import (BRANDING_IMAGE_MAX_BYTES,
+                                   SAFE_BRANDING_IMAGE_MIMES,
+                                   estimated_base64_decoded_size,
+                                   parse_branding_data_url)
+from app.services.builtin_tool_catalog import (build_builtin_tool_catalog,
+                                               withhold_evaluation_tools,
+                                               withhold_flow_builder_tools,
+                                               withhold_health_tools)
 from app.services.coordination_retention import coordination_retention_days
 from app.services.ctem_verticals import normalize_vertical
 from app.services.handover_types import with_added_handover_targets
-from app.services.kb_helpers import count_provider_failures, enqueue_reembedding, retry_provider_failures_now
-from app.services.llm_provider_deletion import (
-    DeletionImpact,
-    ReplacementError,
-    RouteImpact,
-    RouteTarget,
-    apply_deletion_impact,
-    compute_deletion_impact,
-    lock_provider_configs,
-    model_reference_is_orphaned,
-    orphaned_agent_clause,
-    orphaned_user_clause,
-    pair_is_orphaned,
-    provider_reference_problem,
-)
-from app.services.llm_provider_management import ensure_llm_provider_management_allowed
+from app.services.kb_helpers import (count_provider_failures,
+                                     enqueue_reembedding,
+                                     retry_provider_failures_now)
+from app.services.llm_provider_deletion import (DeletionImpact,
+                                                ReplacementError, RouteImpact,
+                                                RouteTarget,
+                                                apply_deletion_impact,
+                                                compute_deletion_impact,
+                                                lock_provider_configs,
+                                                model_reference_is_orphaned,
+                                                orphaned_agent_clause,
+                                                orphaned_user_clause,
+                                                pair_is_orphaned,
+                                                provider_reference_problem)
+from app.services.llm_provider_management import \
+    ensure_llm_provider_management_allowed
 from app.services.tool_approval_settings import (
-    TOOL_APPROVALS_AUDIT_ENTITY,
-    apply_tool_approval_settings,
-    serialize_tool_approval_settings,
-)
+    TOOL_APPROVALS_AUDIT_ENTITY, apply_tool_approval_settings,
+    serialize_tool_approval_settings)
 from app.services.tracing.price_loader import (
-    MODEL_PRICES_PATH,
-    parse_model_prices_payload,
-    resolve_model_prices_source_path,
-    sync_model_catalog_prices,
-    sync_model_prices,
-)
-from app.services.vault import (
-    ADMIN_PRINCIPAL,
-    SecretUnavailableError,
-    reference_problem,
-    resolve_secret_text,
-    reveal_field,
-)
-from app.services.wait_settings import (
-    WaitSettingsLockedError,
-    apply_wait_settings,
-    serialize_wait_settings,
-)
+    MODEL_PRICES_PATH, parse_model_prices_payload,
+    resolve_model_prices_source_path, sync_model_catalog_prices,
+    sync_model_prices)
+from app.services.vault import (ADMIN_PRINCIPAL, SecretUnavailableError,
+                                reference_problem, resolve_secret_text,
+                                reveal_field)
+from app.services.wait_settings import (WaitSettingsLockedError,
+                                        apply_wait_settings,
+                                        serialize_wait_settings)
+from fastapi import (APIRouter, BackgroundTasks, Depends, HTTPException, Query,
+                     Request, status)
+from sqlalchemy import Text as SAText
+from sqlalchemy import cast as sa_cast
+from sqlalchemy import delete, desc, func, or_, select, text, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -337,13 +297,8 @@ def _env_managed_ga_fields() -> set[str]:
     # ``not ps.embedding_*`` guard in ``_seed_llm_providers_from_env``), so
     # env always wins → lock them, same provider-companion rule as the image
     # group below.
-    if (
-        app_settings.default_embedding_provider.strip()
-        and app_settings.default_embedding_model.strip()
-    ):
-        locked.update(
-            {"embedding_provider", "embedding_provider_id", "embedding_model"}
-        )
+    if app_settings.default_embedding_provider.strip() and app_settings.default_embedding_model.strip():
+        locked.update({"embedding_provider", "embedding_provider_id", "embedding_model"})
     elif app_settings.default_embedding_model.strip():
         locked.add("embedding_model")
     if app_settings.default_embedding_dimensions is not None:
@@ -351,10 +306,7 @@ def _env_managed_ga_fields() -> set[str]:
     # Image defaults ARE seeded unconditionally outside BYOLLM (no
     # ``not ps.image_*`` guard in ``_seed_llm_providers_from_env``), so env
     # always wins → lock them.
-    if (
-        app_settings.default_image_provider.strip()
-        and app_settings.default_image_model.strip()
-    ):
+    if app_settings.default_image_provider.strip() and app_settings.default_image_model.strip():
         locked.update({"image_provider", "image_provider_id", "image_model"})
     elif app_settings.default_image_model.strip():
         locked.add("image_model")
@@ -382,24 +334,16 @@ def _build_ga_response(
     return GeneralAssistantConfigResponse(
         linked_agent_id=str(config.linked_agent_id) if config.linked_agent_id else None,
         llm_provider=config.llm_provider,
-        llm_provider_id=(
-            str(config.llm_provider_id)
-            if getattr(config, "llm_provider_id", None)
-            else None
-        ),
+        llm_provider_id=(str(config.llm_provider_id) if getattr(config, "llm_provider_id", None) else None),
         llm_model=config.llm_model,
-        agent_default_provider=(
-            getattr(ps, "agent_default_provider", None) if ps else None
-        ),
+        agent_default_provider=(getattr(ps, "agent_default_provider", None) if ps else None),
         agent_default_provider_id=(
             str(getattr(ps, "agent_default_provider_id", None))
             if ps and getattr(ps, "agent_default_provider_id", None)
             else None
         ),
         agent_default_model=getattr(ps, "agent_default_model", None) if ps else None,
-        default_reasoning_effort=(
-            getattr(ps, "default_reasoning_effort", None) if ps else None
-        ),
+        default_reasoning_effort=(getattr(ps, "default_reasoning_effort", None) if ps else None),
         embedding_provider=getattr(ps, "embedding_provider", None) if ps else None,
         embedding_provider_id=(
             str(getattr(ps, "embedding_provider_id", None))
@@ -410,52 +354,38 @@ def _build_ga_response(
         embedding_dimensions=getattr(ps, "embedding_dimensions", None) if ps else None,
         image_provider=getattr(ps, "image_provider", None) if ps else None,
         image_provider_id=(
-            str(getattr(ps, "image_provider_id", None))
-            if ps and getattr(ps, "image_provider_id", None)
-            else None
+            str(getattr(ps, "image_provider_id", None)) if ps and getattr(ps, "image_provider_id", None) else None
         ),
         image_model=getattr(ps, "image_model", None) if ps else None,
         video_provider=getattr(ps, "video_provider", None) if ps else None,
         video_provider_id=(
-            str(getattr(ps, "video_provider_id", None))
-            if ps and getattr(ps, "video_provider_id", None)
-            else None
+            str(getattr(ps, "video_provider_id", None)) if ps and getattr(ps, "video_provider_id", None) else None
         ),
         video_model=getattr(ps, "video_model", None) if ps else None,
         video_fallback_models=list(getattr(ps, "video_fallback_models", None) or []) if ps else [],
         speech_provider=getattr(ps, "speech_provider", None) if ps else None,
         speech_provider_id=(
-            str(getattr(ps, "speech_provider_id", None))
-            if ps and getattr(ps, "speech_provider_id", None)
-            else None
+            str(getattr(ps, "speech_provider_id", None)) if ps and getattr(ps, "speech_provider_id", None) else None
         ),
         speech_model=getattr(ps, "speech_model", None) if ps else None,
         speech_voice=getattr(ps, "speech_voice", None) if ps else None,
         music_provider=getattr(ps, "music_provider", None) if ps else None,
         music_provider_id=(
-            str(getattr(ps, "music_provider_id", None))
-            if ps and getattr(ps, "music_provider_id", None)
-            else None
+            str(getattr(ps, "music_provider_id", None)) if ps and getattr(ps, "music_provider_id", None) else None
         ),
         music_model=getattr(ps, "music_model", None) if ps else None,
         **media_fallback_fields(ps),
         routing_model=getattr(ps, "routing_model", None) if ps else None,
         routing_provider_id=(
-            str(getattr(ps, "routing_provider_id", None))
-            if ps and getattr(ps, "routing_provider_id", None)
-            else None
+            str(getattr(ps, "routing_provider_id", None)) if ps and getattr(ps, "routing_provider_id", None) else None
         ),
         decision_model=getattr(ps, "decision_model", None) if ps else None,
         decision_provider_id=(
-            str(getattr(ps, "decision_provider_id", None))
-            if ps and getattr(ps, "decision_provider_id", None)
-            else None
+            str(getattr(ps, "decision_provider_id", None)) if ps and getattr(ps, "decision_provider_id", None) else None
         ),
         fallback_model=getattr(ps, "fallback_model", None) if ps else None,
         fallback_provider_id=(
-            str(getattr(ps, "fallback_provider_id", None))
-            if ps and getattr(ps, "fallback_provider_id", None)
-            else None
+            str(getattr(ps, "fallback_provider_id", None)) if ps and getattr(ps, "fallback_provider_id", None) else None
         ),
         max_iterations=config.max_iterations,
         system_prompt=config.system_prompt,
@@ -463,9 +393,7 @@ def _build_ga_response(
         mcp_server_ids=config.mcp_server_ids or [],
         custom_tool_ids=config.custom_tool_ids or [],
         builtin_tool_ids=config.builtin_tool_ids or [],
-        skill_ids=(
-            [str(sid) for sid in config.skill_ids] if getattr(config, "skill_ids", None) is not None else None
-        ),
+        skill_ids=([str(sid) for sid in config.skill_ids] if getattr(config, "skill_ids", None) is not None else None),
         default_skill_slugs=list(general_assistant_skills.GENERAL_ASSISTANT_SKILL_SLUGS),
         integration_bindings=config.integration_bindings or {},
         handover_agent_ids=config.handover_agent_ids or [],
@@ -473,18 +401,10 @@ def _build_ga_response(
         available_channel_types=config.available_channel_types,
         channel_config=config.channel_config,
         mcp_exposed_agent_ids=(ps.mcp_exposed_agent_ids or []) if ps else [],
-        mcp_global_api_key_prefix=(
-            getattr(ps, "mcp_global_api_key_prefix", None) if ps else None
-        ),
-        platform_mcp_enabled=(
-            bool(getattr(ps, "platform_mcp_enabled", True)) if ps else True
-        ),
-        xtm_mcp_enabled=(
-            bool(getattr(ps, "xtm_mcp_enabled", False)) if ps else False
-        ),
-        reply_suggestions_enabled=(
-            getattr(ps, "reply_suggestions_enabled", True) is not False if ps else True
-        ),
+        mcp_global_api_key_prefix=(getattr(ps, "mcp_global_api_key_prefix", None) if ps else None),
+        platform_mcp_enabled=(bool(getattr(ps, "platform_mcp_enabled", True)) if ps else True),
+        xtm_mcp_enabled=(bool(getattr(ps, "xtm_mcp_enabled", False)) if ps else False),
+        reply_suggestions_enabled=(getattr(ps, "reply_suggestions_enabled", True) is not False if ps else True),
         env_managed_fields=sorted(_env_managed_ga_fields()),
     )
 
@@ -643,31 +563,20 @@ async def _list_models_by_capability(
                 async with asyncio.timeout(DECISION_LISTING_TIMEOUT_SECONDS):
                     provider_models, whole = await provider.decision_listing()
                 if reports:
-                    listings[str(cfg.id)] = (
-                        "listed" if provider_models else "empty" if whole else "incomplete"
-                    )
+                    listings[str(cfg.id)] = "listed" if provider_models else "empty" if whole else "incomplete"
             else:
                 api_key = await reveal_field(cfg, "api_key_enc") or ""
                 provider = provider_instance(provider_cls, api_key, cfg.id)
                 provider_models = await getattr(provider, method_name)()
             items = [
-                AvailableModelItem(model=m, provider=cfg.provider, provider_id=str(cfg.id))
-                for m in provider_models
+                AvailableModelItem(model=m, provider=cfg.provider, provider_id=str(cfg.id)) for m in provider_models
             ]
 
             # Some embedding providers (for example TEI /embed endpoints) do not
             # expose model discovery APIs. Keep them selectable in settings by
             # surfacing a synthetic model option.
-            if (
-                capability == "embedding"
-                and not provider_models
-                and cfg.provider == "tei"
-            ):
-                fallback_model = (
-                    cfg.default_model
-                    or getattr(provider_cls, "default_model", None)
-                    or "tei-embedding"
-                )
+            if capability == "embedding" and not provider_models and cfg.provider == "tei":
+                fallback_model = cfg.default_model or getattr(provider_cls, "default_model", None) or "tei-embedding"
                 items.append(
                     AvailableModelItem(
                         model=fallback_model,
@@ -723,9 +632,7 @@ def platform_filled_models(config: LLMProviderConfig) -> dict[str, str | None]:
     if embedding is None and config.provider in EMBEDDING_ONLY_PROVIDERS:
         embedding = config.default_model
     return {
-        "agent_default_model": _first_chat_model(
-            config.default_model, config.available_models
-        ),
+        "agent_default_model": _first_chat_model(config.default_model, config.available_models),
         "embedding_model": embedding,
         "image_model": IMAGE_DEFAULTS.get(config.provider),
     }
@@ -761,14 +668,11 @@ async def _ensure_platform_default_model(
     ``replaces``: a saved agent default of this very config equal to it counts
     as unset (the gateway's ``default`` alias once it marks a chat model, #1421).
     """
-    from app.api.v1.platform_settings_helpers import (
-        get_platform_settings as _load_ps,
-    )
+    from app.api.v1.platform_settings_helpers import \
+        get_platform_settings as _load_ps
     from app.models.general_assistant_config import (
-        DEFAULT_GA_BUILTIN_TOOL_IDS,
-        GeneralAssistantConfig,
-        default_system_prompt,
-    )
+        DEFAULT_GA_BUILTIN_TOOL_IDS, GeneralAssistantConfig,
+        default_system_prompt)
 
     # Only seed the platform agent *chat* default from a chat-capable model.
     # ``model`` is the provider's first model, which on an image/embedding-only
@@ -876,9 +780,8 @@ async def _cleanup_orphaned_model_references(
 
     Returns counts of cleaned entities for audit logging.
     """
-    from app.api.v1.platform_settings_helpers import (
-        get_platform_settings as _load_ps,
-    )
+    from app.api.v1.platform_settings_helpers import \
+        get_platform_settings as _load_ps
     from app.models.general_assistant_config import GeneralAssistantConfig
 
     counts: dict[str, int] = {"agents": 0, "users": 0, "ga_fields": 0}
@@ -965,9 +868,7 @@ async def _cleanup_orphaned_model_references(
         ("fallback_model", "fallback_provider_id"),
         ("decision_model", "decision_provider_id"),
     ):
-        if model_reference_is_orphaned(
-            getattr(ps, model_attr, None), getattr(ps, ref_attr, None), **change
-        ):
+        if model_reference_is_orphaned(getattr(ps, model_attr, None), getattr(ps, ref_attr, None), **change):
             setattr(ps, model_attr, None)
             setattr(ps, ref_attr, None)
             counts["ga_fields"] += 1
@@ -975,8 +876,7 @@ async def _cleanup_orphaned_model_references(
     if any(counts.values()):
         await db.flush()
         logger.info(
-            "Cleaned orphaned model references for provider '%s': "
-            "%d agent(s), %d user(s), %d config field(s)",
+            "Cleaned orphaned model references for provider '%s': %d agent(s), %d user(s), %d config field(s)",
             provider_name,
             counts["agents"],
             counts["users"],
@@ -1005,15 +905,11 @@ async def _reset_kb_embeddings_for_new_model(
     """
     from app.core.config import settings as app_settings
 
-    timeout_secs = int(
-        getattr(app_settings, "embedding_reset_statement_timeout_secs", 600) or 0
-    )
+    timeout_secs = int(getattr(app_settings, "embedding_reset_statement_timeout_secs", 600) or 0)
     # ``0`` disables the per-statement cap entirely (Postgres treats
     # ``statement_timeout = 0`` as "no timeout"); otherwise clamp to the
     # signed-int millisecond range Postgres accepts.
-    timeout_ms = (
-        0 if timeout_secs <= 0 else min(timeout_secs * 1000, 2_147_483_647)
-    )
+    timeout_ms = 0 if timeout_secs <= 0 else min(timeout_secs * 1000, 2_147_483_647)
     try:
         conn = await db.connection()
         await conn.execute(
@@ -1025,8 +921,7 @@ async def _reset_kb_embeddings_for_new_model(
         # the purge (it may succeed on small corpora within the default
         # window). Never let timeout bookkeeping block the config save.
         logger.warning(
-            "Could not raise statement_timeout for KB embedding reset; "
-            "proceeding with the default cap.",
+            "Could not raise statement_timeout for KB embedding reset; proceeding with the default cap.",
             exc_info=True,
         )
 
@@ -1083,11 +978,9 @@ async def _run_embedding_reset_background(target_embedding_model: str | None) ->
 
     try:
         async with async_session() as bg_db:
-            deleted_chunks, requeue_doc_ids = (
-                await _reset_kb_embeddings_for_new_model(
-                    bg_db,
-                    target_embedding_model=target_embedding_model,
-                )
+            deleted_chunks, requeue_doc_ids = await _reset_kb_embeddings_for_new_model(
+                bg_db,
+                target_embedding_model=target_embedding_model,
             )
             await bg_db.commit()
         if requeue_doc_ids:
@@ -1205,9 +1098,7 @@ def _model_overlaps(
     config_id = str(config.id)
     overlaps: list[LLMModelOverlap] = []
     for model in mine:
-        sharers = [
-            other for other in owner_index.get(model, ()) if other != config_id
-        ]
+        sharers = [other for other in owner_index.get(model, ()) if other != config_id]
         if sharers:
             overlaps.append(LLMModelOverlap(model=model, provider_ids=sharers))
     return overlaps
@@ -1248,18 +1139,10 @@ def _serialize_llm_provider_response(
     """
     return LLMProviderResponse(
         access_restricted=is_restricted(config),
-        shared_group_ids=(
-            canonical_ids(getattr(config, "shared_group_ids", None)) if with_audience else []
-        ),
-        shared_user_ids=(
-            canonical_ids(getattr(config, "shared_user_ids", None)) if with_audience else []
-        ),
-        excluded_group_ids=(
-            canonical_ids(getattr(config, "excluded_group_ids", None)) if with_audience else []
-        ),
-        excluded_user_ids=(
-            canonical_ids(getattr(config, "excluded_user_ids", None)) if with_audience else []
-        ),
+        shared_group_ids=(canonical_ids(getattr(config, "shared_group_ids", None)) if with_audience else []),
+        shared_user_ids=(canonical_ids(getattr(config, "shared_user_ids", None)) if with_audience else []),
+        excluded_group_ids=(canonical_ids(getattr(config, "excluded_group_ids", None)) if with_audience else []),
+        excluded_user_ids=(canonical_ids(getattr(config, "excluded_user_ids", None)) if with_audience else []),
         id=str(config.id),
         provider=config.provider,
         gateway_url=_gateway_url(config) if with_audience else None,
@@ -1274,9 +1157,7 @@ def _serialize_llm_provider_response(
         model_overlaps=_model_overlaps(config, owner_index),
         # The key's readable location is for those who edit providers: administrators.
         vault_secrets=vault_status(config, ADMIN_PRINCIPAL if with_audience else None),
-        source_integration_id=(
-            str(source) if (source := getattr(config, "source_integration_id", None)) else None
-        ),
+        source_integration_id=(str(source) if (source := getattr(config, "source_integration_id", None)) else None),
         capabilities=provider_capabilities(config.provider),
         lists_decision_models=_lists_decision_models(config),
     )
@@ -1295,19 +1176,12 @@ async def list_llm_providers(
     # Oldest first, tie-broken by id: several configs can exist per provider, and
     # an unordered select let their order shift between requests — which the UI
     # then showed as a reshuffling list.
-    result = await db.execute(
-        select(LLMProviderConfig).order_by(
-            LLMProviderConfig.created_at, LLMProviderConfig.id
-        )
-    )
+    result = await db.execute(select(LLMProviderConfig).order_by(LLMProviderConfig.created_at, LLMProviderConfig.id))
     configs = list(result.scalars().all())
     if not user.is_admin:
         configs = (await provider_routing(db, str(user.id), configs)).usable
     owner_index = build_model_owner_index(configs)
-    responses = [
-        _serialize_llm_provider_response(c, owner_index, with_audience=user.is_admin)
-        for c in configs
-    ]
+    responses = [_serialize_llm_provider_response(c, owner_index, with_audience=user.is_admin) for c in configs]
     if user.is_admin:
         listed, followable = _listed_catalog_ids(configs), _followable_catalog_ids(configs)
         for response in responses:
@@ -1428,9 +1302,7 @@ async def create_provider_config(
     offered_before = await _snapshot_offered_models(db)
 
     # If available_models provided, ensure default_model is in the list
-    available = body.available_models or (
-        [body.default_model] if body.default_model else []
-    )
+    available = body.available_models or ([body.default_model] if body.default_model else [])
 
     config = LLMProviderConfig(
         user_id=user.id,
@@ -1482,9 +1354,7 @@ async def create_provider_config(
             "provider": config.provider,
             "available_models": config.available_models,
             **({"access": access_change["after"]} if access_change else {}),
-            "source_integration_id": (
-                str(source_integration_id) if source_integration_id else None
-            ),
+            "source_integration_id": (str(source_integration_id) if source_integration_id else None),
         },
         request=request,
     )
@@ -1506,9 +1376,7 @@ async def create_provider_config(
     return response
 
 
-async def _load_deletable_llm_provider(
-    db: AsyncSession, provider_id: str
-) -> LLMProviderConfig:
+async def _load_deletable_llm_provider(db: AsyncSession, provider_id: str) -> LLMProviderConfig:
     """The config a deletion, or its preview, acts on: 404 when absent.
 
     Env-only mode is not re-checked here: both callers ask
@@ -1535,11 +1403,7 @@ async def _load_general_assistant_config(
     # ``populate_existing``: read after the provider config lock, the row must
     # be what is committed now, not a copy the session loaded before the wait.
     return (
-        await db.execute(
-            select(GeneralAssistantConfig)
-            .limit(1)
-            .execution_options(populate_existing=True)
-        )
+        await db.execute(select(GeneralAssistantConfig).limit(1).execution_options(populate_existing=True))
     ).scalar_one_or_none()
 
 
@@ -1571,9 +1435,7 @@ async def _llm_provider_deletion_impact(
     chat is a 422, never a silent fallback to the rule's pick.
     """
     replacement_id = (
-        parse_uuid(replacement_provider_id, label="replacement_provider_id")
-        if replacement_provider_id
-        else None
+        parse_uuid(replacement_provider_id, label="replacement_provider_id") if replacement_provider_id else None
     )
     try:
         return await compute_deletion_impact(
@@ -1630,12 +1492,11 @@ async def _apply_provider_deletion(
     )
     # The cleanup reads the same singleton rows through this session, so it
     # nulled these very objects; re-seed them from the impact.
-    apply_deletion_impact(
-        impact, platform_settings=platform_settings, general_assistant=general_assistant
-    )
+    apply_deletion_impact(impact, platform_settings=platform_settings, general_assistant=general_assistant)
     # No surviving config serves the embedding model: the default is cleared
     # and indexing waits for an administrator, so tell them in the bell.
-    from app.services.llm_provider_deletion import notify_admins_embedding_cleared
+    from app.services.llm_provider_deletion import \
+        notify_admins_embedding_cleared
 
     notified = await notify_admins_embedding_cleared(db, impact, reason=notice_reason)
 
@@ -1707,12 +1568,7 @@ async def delete_provider_config_as_system(
     # ``AuditLog.user_id`` is NOT NULL: the entry is anchored on the oldest
     # admin, the system actor is what the row names as having acted.
     anchor = (
-        await db.execute(
-            select(User.id)
-            .where(User.role == "admin")
-            .order_by(User.created_at, User.id)
-            .limit(1)
-        )
+        await db.execute(select(User.id).where(User.role == "admin").order_by(User.created_at, User.id).limit(1))
     ).scalar_one_or_none()
     if anchor is None:
         logger.warning(
@@ -1766,9 +1622,7 @@ def _serialize_deletion_impact(impact: DeletionImpact) -> LLMProviderDeletionImp
         display_name=impact.deleted.display_name,
         replacement=_route_target_response(impact.replacement),
         replacement_explicit=impact.replacement_explicit,
-        default_replacement_id=(
-            str(impact.default_replacement_id) if impact.default_replacement_id else None
-        ),
+        default_replacement_id=(str(impact.default_replacement_id) if impact.default_replacement_id else None),
         candidates=[_route_target_response(c) for c in impact.candidates],
         chat_available=impact.chat_available,
         unlisted=[_route_target_response(t) for t in impact.unlisted],
@@ -1909,8 +1763,7 @@ async def delete_llm_provider(
 
     invalidate_provider_cache()
     logger.info(
-        "Admin %s deleted provider '%s' (%s): reset %d agent(s), %d user pref(s), "
-        "%d config field(s); replacement: %s",
+        "Admin %s deleted provider '%s' (%s): reset %d agent(s), %d user pref(s), %d config field(s); replacement: %s",
         user.email,
         provider_name,
         config_id,
@@ -1938,9 +1791,7 @@ async def resolve_models_with_key(
     # provider *after* enabling AI, not before.
     provider_cls = PROVIDER_MAP.get(body.provider)
     if not provider_cls:
-        raise HTTPException(
-            status_code=400, detail=f"Unsupported provider: {body.provider}"
-        )
+        raise HTTPException(status_code=400, detail=f"Unsupported provider: {body.provider}")
     _ensure_new_provider_allowed(body.provider)
     if problem := reference_problem(body.api_key):
         raise HTTPException(status_code=422, detail=f"api_key: {problem}")
@@ -1952,9 +1803,7 @@ async def resolve_models_with_key(
         set_llm_caller(user.id, user.email)
         provider = provider_cls(api_key=api_key)
         models, groups = await _list_chat_models(provider)
-        return ResolveModelsResponse(
-            provider=body.provider, models=models, model_groups=groups
-        )
+        return ResolveModelsResponse(provider=body.provider, models=models, model_groups=groups)
     except Exception as e:
         reason, hint = _discovery_failure(body.provider, body.api_key, api_key, e)
         logger.warning("Failed to resolve models for %s: %s", body.provider, reason)
@@ -1978,10 +1827,7 @@ def _discovery_failure(provider: str, typed_key: str, api_key: str, exc: Excepti
     if token:
         return reason, ""
     jwks = f"{xtm_issuer()}{XTM_JWKS_PATH}" if xtm_issuer() else f"its {XTM_JWKS_PATH} endpoint"
-    return reason, (
-        " — check that the gateway trusts this platform's BASE_URL as an "
-        f"issuer and can reach {jwks}."
-    )
+    return reason, (f" — check that the gateway trusts this platform's BASE_URL as an issuer and can reach {jwks}.")
 
 
 # Providers that can ONLY do embeddings and expose no model-discovery API, so
@@ -2131,10 +1977,7 @@ async def _normalize_probe_base_url(
 
     parsed = urlparse(base_url)
     if parsed.scheme not in {"http", "https"}:
-        return None, (
-            f"Invalid URL scheme '{parsed.scheme}'. "
-            "Only http:// and https:// endpoints are supported."
-        )
+        return None, (f"Invalid URL scheme '{parsed.scheme}'. Only http:// and https:// endpoints are supported.")
 
     if parsed.username or parsed.password:
         return None, "Userinfo is not allowed in endpoint URLs."
@@ -2160,11 +2003,7 @@ async def _probe_openai_compatible_connection(raw_api_key: str) -> tuple[bool, s
     if not base_url:
         return False, base_url_error or "Invalid endpoint URL."
 
-    base_variants = (
-        [base_url, base_url[:-3]]
-        if base_url.endswith("/v1")
-        else [base_url, f"{base_url}/v1"]
-    )
+    base_variants = [base_url, base_url[:-3]] if base_url.endswith("/v1") else [base_url, f"{base_url}/v1"]
 
     # Keep probe order deterministic and unique.
     unique_variants: list[str] = []
@@ -2179,8 +2018,7 @@ async def _probe_openai_compatible_connection(raw_api_key: str) -> tuple[bool, s
     def _auth_error_message(status_code: int, route: str) -> tuple[bool, str]:
         return (
             False,
-            "Endpoint is reachable but authentication was rejected "
-            f"(HTTP {status_code}) on {route}.",
+            f"Endpoint is reachable but authentication was rejected (HTTP {status_code}) on {route}.",
         )
 
     async with httpx.AsyncClient(timeout=httpx.Timeout(10.0, connect=10.0)) as client:
@@ -2201,10 +2039,7 @@ async def _probe_openai_compatible_connection(raw_api_key: str) -> tuple[bool, s
                 return _auth_error_message(resp.status_code, models_route)
 
             if resp.status_code == 200:
-                return True, (
-                    "Endpoint is reachable and supports model discovery via "
-                    f"{models_route}."
-                )
+                return True, (f"Endpoint is reachable and supports model discovery via {models_route}.")
 
         # If /models is unavailable, detect embedding-only routes.
         for base in unique_variants:
@@ -2288,9 +2123,7 @@ async def validate_provider_with_key(
 
     provider_cls = PROVIDER_MAP.get(body.provider)
     if not provider_cls:
-        raise HTTPException(
-            status_code=400, detail=f"Unsupported provider: {body.provider}"
-        )
+        raise HTTPException(status_code=400, detail=f"Unsupported provider: {body.provider}")
     _ensure_new_provider_allowed(body.provider)
     # A key typed as a vault reference is validated as the key it names.
     if problem := reference_problem(body.api_key):
@@ -2369,11 +2202,7 @@ async def validate_provider_with_key(
         connection_ok, message = await _probe_openai_compatible_connection(api_key)
         return ValidateProviderResponse(
             provider=body.provider,
-            capability=(
-                "embedding"
-                if body.provider in _EMBEDDING_ONLY_PROVIDERS
-                else body.capability
-            ),
+            capability=("embedding" if body.provider in _EMBEDDING_ONLY_PROVIDERS else body.capability),
             connection_ok=connection_ok,
             models_supported=False,
             models=[],
@@ -2382,8 +2211,7 @@ async def validate_provider_with_key(
                 if connection_ok
                 else (
                     "Unable to validate embedding provider connectivity. "
-                    f"{message}"
-                    + (f" Model discovery failed: {discovery_error}" if discovery_error else "")
+                    f"{message}" + (f" Model discovery failed: {discovery_error}" if discovery_error else "")
                 )
             ),
         )
@@ -2431,9 +2259,7 @@ async def list_provider_models(
 
     provider_cls = PROVIDER_MAP.get(config.provider)
     if not provider_cls:
-        raise HTTPException(
-            status_code=400, detail=f"Unsupported provider: {config.provider}"
-        )
+        raise HTTPException(status_code=400, detail=f"Unsupported provider: {config.provider}")
 
     try:
         # Attribute gateway calls to the requesting user.
@@ -2485,8 +2311,7 @@ async def scan_provider_context_windows(
     config = (
         await db.execute(
             select(LLMProviderConfig).where(
-                LLMProviderConfig.id
-                == parse_path_id(provider_id, not_found_detail="Provider config not found"),
+                LLMProviderConfig.id == parse_path_id(provider_id, not_found_detail="Provider config not found"),
             )
         )
     ).scalar_one_or_none()
@@ -2494,9 +2319,7 @@ async def scan_provider_context_windows(
         raise HTTPException(status_code=404, detail="Provider config not found")
     provider_cls = PROVIDER_MAP.get(config.provider)
     if not provider_cls:
-        raise HTTPException(
-            status_code=400, detail=f"Unsupported provider: {config.provider}"
-        )
+        raise HTTPException(status_code=400, detail=f"Unsupported provider: {config.provider}")
 
     set_llm_caller(user.id, user.email)
     api_key = await reveal_field(config, "api_key_enc") or ""
@@ -2516,9 +2339,7 @@ async def scan_provider_context_windows(
         provider=config.provider,
         live_lookup=scan.live_lookup,
         results=[
-            ScannedContextWindowItem(
-                model=item.model, context_window=item.tokens, source=item.source
-            )
+            ScannedContextWindowItem(model=item.model, context_window=item.tokens, source=item.source)
             for item in scan.results
         ],
     )
@@ -2543,14 +2364,9 @@ async def refresh_llm_provider_models(
     """
     from app.core.config import settings as app_settings
     from app.core.migrations import bootstrap_lock
-    from app.llm.env_listing import (
-        apply_listing,
-        declared_default,
-        env_provider_keys,
-        list_models_for_seed,
-        listing_platform_model,
-        replaced_alias,
-    )
+    from app.llm.env_listing import (apply_listing, declared_default,
+                                     env_provider_keys, list_models_for_seed,
+                                     listing_platform_model, replaced_alias)
     from app.main import _byollm_install_configured
     from app.services.model_catalog_announcements import model_catalog_watch
 
@@ -2561,9 +2377,7 @@ async def refresh_llm_provider_models(
         # Fresh rows even for objects the session still holds: the read before
         # the provider call ends with a commit, which expires nothing.
         configs = list(
-            (await db.execute(select(LLMProviderConfig).execution_options(populate_existing=True)))
-            .scalars()
-            .all()
+            (await db.execute(select(LLMProviderConfig).execution_options(populate_existing=True))).scalars().all()
         )
         config = next((c for c in configs if c.id == config_id), None)
         if config is None:
@@ -2667,9 +2481,7 @@ async def update_llm_provider(
 ):
     """Update an LLM provider's available models and/or default model."""
     config_id = parse_path_id(provider_id, not_found_detail="Provider config not found")
-    return await update_provider_config(
-        db, config_id=config_id, body=body, user=user, request=request
-    )
+    return await update_provider_config(db, config_id=config_id, body=body, user=user, request=request)
 
 
 async def update_provider_config(
@@ -2694,13 +2506,12 @@ async def update_provider_config(
     # misses a writer that checked its model against this config after its scan.
     await _lock_provider_configs(db)
 
-    result = await db.execute(
-        select(LLMProviderConfig).where(LLMProviderConfig.id == config_id)
-    )
+    result = await db.execute(select(LLMProviderConfig).where(LLMProviderConfig.id == config_id))
     config = result.scalar_one_or_none()
     if not config:
         raise HTTPException(status_code=404, detail="Provider config not found")
     from app.core.config import settings as app_settings
+
     # Env-only mode was already refused by
     # ``ensure_llm_provider_management_allowed()`` at the top of this
     # function; the duplicate check that used to sit here could only ever
@@ -2734,11 +2545,7 @@ async def update_provider_config(
         or body.excluded_group_ids is not None
         or body.excluded_user_ids is not None
     )
-    offered_before = (
-        await _snapshot_offered_models(db)
-        if body.available_models is not None or touches_access
-        else None
-    )
+    offered_before = await _snapshot_offered_models(db) if body.available_models is not None or touches_access else None
 
     access_change = None
     if touches_access:
@@ -2772,9 +2579,7 @@ async def update_provider_config(
     new_models = set(config.available_models or [])
     removed_models = old_models - new_models
     if removed_models:
-        await _cleanup_orphaned_model_references(
-            db, config.provider, removed_models, provider_id=config.id
-        )
+        await _cleanup_orphaned_model_references(db, config.provider, removed_models, provider_id=config.id)
 
     # Auto-populate platform defaults (GA chat model + embedding + image) when
     # this update is the first time the provider has any models. Without this,
@@ -2784,10 +2589,7 @@ async def update_provider_config(
     # in an empty state with no UI affordance to recover. The helper itself
     # short-circuits on each field that's already set, so it's safe to call on
     # every update (it never overwrites an admin's explicit choice).
-    first_model = (
-        (config.available_models[0] if config.available_models else None)
-        or config.default_model
-    )
+    first_model = (config.available_models[0] if config.available_models else None) or config.default_model
     if first_model:
         await _ensure_platform_default_model(
             db,
@@ -3131,7 +2933,10 @@ async def _chat_in_use(db: AsyncSession, usable: list, routing) -> tuple[Availab
     if config is None:
         return None, None
     model = llm_router.chat_default_model(config)
-    if config.provider == FiligranGatewayProvider.provider_name and model in (None, FiligranGatewayProvider.default_model):
+    if config.provider == FiligranGatewayProvider.provider_name and model in (
+        None,
+        FiligranGatewayProvider.default_model,
+    ):
         mark = await llm_router.gateway_mark([config], "chat")
         return (_gateway_item(mark), None) if mark.state == "marked" else (None, _mark_state(mark))
     if not model:
@@ -3244,13 +3049,12 @@ async def test_embedding_model(
     If embedding_dimensions is already configured in PlatformSettings, also
     validates that the model output matches the configured value.
     """
-    from app.api.v1.platform_settings_helpers import get_platform_settings as _load_ps
+    from app.api.v1.platform_settings_helpers import \
+        get_platform_settings as _load_ps
 
     provider_cls = PROVIDER_MAP.get(body.provider)
     if not provider_cls:
-        raise HTTPException(
-            status_code=400, detail=f"Unsupported provider: {body.provider}"
-        )
+        raise HTTPException(status_code=400, detail=f"Unsupported provider: {body.provider}")
 
     if body.provider_id:
         from app.core.utils import is_valid_uuid
@@ -3265,9 +3069,7 @@ async def test_embedding_model(
         )
         config = result.scalar_one_or_none()
     else:
-        result = await db.execute(
-            select(LLMProviderConfig).where(LLMProviderConfig.provider == body.provider)
-        )
+        result = await db.execute(select(LLMProviderConfig).where(LLMProviderConfig.provider == body.provider))
         config = result.scalars().first()
     if not config:
         raise HTTPException(
@@ -3334,9 +3136,7 @@ async def test_embedding_model(
         # Build probe detail suffix
         if requested_dimensions is not None:
             if dims == requested_dimensions:
-                probe_detail = (
-                    f"model returned {dims}-dimensional vectors as requested"
-                )
+                probe_detail = f"model returned {dims}-dimensional vectors as requested"
             else:
                 probe_detail = (
                     "endpoint accepted the requested dimensions "
@@ -3359,12 +3159,7 @@ async def test_embedding_model(
             suggested_dimensions=suggested_dimensions,
             expected_dimensions=configured_dims,
             message=(
-                success_msg
-                + (
-                    ""
-                    if configured_dims is not None
-                    else " Set Vector Dimensions to lock in this value."
-                )
+                success_msg + ("" if configured_dims is not None else " Set Vector Dimensions to lock in this value.")
             ),
         )
     except Exception as e:
@@ -3402,14 +3197,11 @@ async def get_general_assistant_config(
     ``PlatformSettings`` (moved platform-wide defaults) into a single
     backward-compatible response.
     """
-    from app.api.v1.platform_settings_helpers import (
-        get_platform_settings as _load_ps,
-    )
-    from app.models.general_assistant_config import (
-        DEFAULT_MAX_ITERATIONS,
-        GeneralAssistantConfig,
-        default_system_prompt,
-    )
+    from app.api.v1.platform_settings_helpers import \
+        get_platform_settings as _load_ps
+    from app.models.general_assistant_config import (DEFAULT_MAX_ITERATIONS,
+                                                     GeneralAssistantConfig,
+                                                     default_system_prompt)
 
     result = await db.execute(select(GeneralAssistantConfig).limit(1))
     config = result.scalar_one_or_none()
@@ -3422,68 +3214,42 @@ async def get_general_assistant_config(
             system_prompt=default_system_prompt(),
             agent_default_provider=ps.agent_default_provider,
             agent_default_provider_id=(
-                str(ps.agent_default_provider_id)
-                if getattr(ps, "agent_default_provider_id", None)
-                else None
+                str(ps.agent_default_provider_id) if getattr(ps, "agent_default_provider_id", None) else None
             ),
             agent_default_model=ps.agent_default_model,
             default_reasoning_effort=ps.default_reasoning_effort,
             embedding_provider=ps.embedding_provider,
             embedding_provider_id=(
-                str(ps.embedding_provider_id)
-                if getattr(ps, "embedding_provider_id", None)
-                else None
+                str(ps.embedding_provider_id) if getattr(ps, "embedding_provider_id", None) else None
             ),
             embedding_model=ps.embedding_model,
             embedding_dimensions=getattr(ps, "embedding_dimensions", None),
             image_provider=ps.image_provider,
-            image_provider_id=(
-                str(ps.image_provider_id)
-                if getattr(ps, "image_provider_id", None)
-                else None
-            ),
+            image_provider_id=(str(ps.image_provider_id) if getattr(ps, "image_provider_id", None) else None),
             image_model=ps.image_model,
             video_provider=getattr(ps, "video_provider", None),
-            video_provider_id=(
-                str(ps.video_provider_id)
-                if getattr(ps, "video_provider_id", None)
-                else None
-            ),
+            video_provider_id=(str(ps.video_provider_id) if getattr(ps, "video_provider_id", None) else None),
             video_model=getattr(ps, "video_model", None),
             video_fallback_models=list(getattr(ps, "video_fallback_models", None) or []),
             speech_provider=getattr(ps, "speech_provider", None),
-            speech_provider_id=(
-                str(ps.speech_provider_id)
-                if getattr(ps, "speech_provider_id", None)
-                else None
-            ),
+            speech_provider_id=(str(ps.speech_provider_id) if getattr(ps, "speech_provider_id", None) else None),
             speech_model=getattr(ps, "speech_model", None),
             speech_voice=getattr(ps, "speech_voice", None),
             music_provider=getattr(ps, "music_provider", None),
-            music_provider_id=(
-                str(ps.music_provider_id)
-                if getattr(ps, "music_provider_id", None)
-                else None
-            ),
+            music_provider_id=(str(ps.music_provider_id) if getattr(ps, "music_provider_id", None) else None),
             music_model=getattr(ps, "music_model", None),
             **media_fallback_fields(ps),
             routing_model=getattr(ps, "routing_model", None),
             routing_provider_id=(
-                str(getattr(ps, "routing_provider_id", None))
-                if getattr(ps, "routing_provider_id", None)
-                else None
+                str(getattr(ps, "routing_provider_id", None)) if getattr(ps, "routing_provider_id", None) else None
             ),
             decision_model=getattr(ps, "decision_model", None),
             decision_provider_id=(
-                str(getattr(ps, "decision_provider_id", None))
-                if getattr(ps, "decision_provider_id", None)
-                else None
+                str(getattr(ps, "decision_provider_id", None)) if getattr(ps, "decision_provider_id", None) else None
             ),
             fallback_model=getattr(ps, "fallback_model", None),
             fallback_provider_id=(
-                str(getattr(ps, "fallback_provider_id", None))
-                if getattr(ps, "fallback_provider_id", None)
-                else None
+                str(getattr(ps, "fallback_provider_id", None)) if getattr(ps, "fallback_provider_id", None) else None
             ),
             knowledge_base_ids=[],
             mcp_server_ids=[],
@@ -3496,9 +3262,7 @@ async def get_general_assistant_config(
             available_channel_types=["web"],
             mcp_exposed_agent_ids=ps.mcp_exposed_agent_ids or [],
             mcp_global_api_key_prefix=ps.mcp_global_api_key_prefix,
-            platform_mcp_enabled=bool(
-                getattr(ps, "platform_mcp_enabled", True)
-            ),
+            platform_mcp_enabled=bool(getattr(ps, "platform_mcp_enabled", True)),
             xtm_mcp_enabled=bool(getattr(ps, "xtm_mcp_enabled", False)),
             reply_suggestions_enabled=getattr(ps, "reply_suggestions_enabled", True) is not False,
             env_managed_fields=sorted(_env_managed_ga_fields()),
@@ -3514,7 +3278,8 @@ def _refuse_suites_the_ga_cannot_run(requested: list[str], stored: list | None) 
     id is refused; migration ``u5257bltnids01`` rewrote every stored row).
     *stored* is kept for the callers' shared signature with the other gates.
     """
-    from app.models.general_assistant_config import GENERAL_ASSISTANT_BUILTIN_GROUP_IDS
+    from app.models.general_assistant_config import \
+        GENERAL_ASSISTANT_BUILTIN_GROUP_IDS
 
     del stored
     runnable = set(GENERAL_ASSISTANT_BUILTIN_GROUP_IDS)
@@ -3531,9 +3296,7 @@ def _refuse_suites_the_ga_cannot_run(requested: list[str], stored: list | None) 
         )
 
 
-def _refuse_handover_types_the_ga_cannot_run(
-    requested: dict[str, str], stored: dict | None
-) -> None:
+def _refuse_handover_types_the_ga_cannot_run(requested: dict[str, str], stored: dict | None) -> None:
     """Refuse a handover type the General Assistant does not implement.
 
     Only an entry the write adds or changes is checked: a ``mandatory_transfer``
@@ -3541,15 +3304,15 @@ def _refuse_handover_types_the_ga_cannot_run(
     (``general_assistant_handover_type``), and a client that saves the whole
     map sends it back unchanged.
     """
-    from app.models.general_assistant_config import GENERAL_ASSISTANT_HANDOVER_TYPES
+    from app.models.general_assistant_config import \
+        GENERAL_ASSISTANT_HANDOVER_TYPES
 
     kept = {str(agent_id): handover_type for agent_id, handover_type in (stored or {}).items()}
     refused = sorted(
         {
             str(handover_type)
             for agent_id, handover_type in requested.items()
-            if kept.get(str(agent_id)) != handover_type
-            and handover_type not in GENERAL_ASSISTANT_HANDOVER_TYPES
+            if kept.get(str(agent_id)) != handover_type and handover_type not in GENERAL_ASSISTANT_HANDOVER_TYPES
         }
     )
     if refused:
@@ -3586,9 +3349,7 @@ async def _refuse_unreachable_ga_handover_targets(
             continue
         parsed = safe_uuid(str(raw_id))
         if parsed is None:
-            raise HTTPException(
-                status_code=422, detail=f"Invalid handover agent id: {raw_id!r}."
-            )
+            raise HTTPException(status_code=422, detail=f"Invalid handover agent id: {raw_id!r}.")
         added[str(raw_id)] = parsed
     if not added:
         return []
@@ -3607,9 +3368,7 @@ async def _refuse_unreachable_ga_handover_targets(
     for agent_id in added.values():
         row = by_id.get(agent_id)
         if row is None:
-            raise HTTPException(
-                status_code=422, detail=f"Handover agent {agent_id} was not found."
-            )
+            raise HTTPException(status_code=422, detail=f"Handover agent {agent_id} was not found.")
         if not row.is_company_managed:
             reason = "is not company-managed"
         elif row.access_restricted:
@@ -3746,9 +3505,7 @@ async def _write_decision_model(
         ps.decision_provider_id = None
         return
     if not body.decision_provider_id:
-        raise HTTPException(
-            status_code=422, detail="Pick the provider that serves the decision model."
-        )
+        raise HTTPException(status_code=422, detail="Pick the provider that serves the decision model.")
     provider_id = parse_uuid(body.decision_provider_id, label="decision_provider_id")
     config = await db.get(LLMProviderConfig, provider_id)
     if config is not None and config.provider not in decision_provider_types():
@@ -3817,15 +3574,11 @@ async def update_general_assistant_config(
     platform-wide fields (agent_default_*, embedding_*, image_*, MCP, license)
     are written to ``PlatformSettings``.
     """
-    from app.api.v1.platform_settings_helpers import (
-        get_platform_settings as _load_ps,
-    )
+    from app.api.v1.platform_settings_helpers import \
+        get_platform_settings as _load_ps
     from app.models.general_assistant_config import (
-        DEFAULT_GA_BUILTIN_TOOL_IDS,
-        GeneralAssistantConfig,
-        clamp_max_iterations,
-        default_system_prompt,
-    )
+        DEFAULT_GA_BUILTIN_TOOL_IDS, GeneralAssistantConfig,
+        clamp_max_iterations, default_system_prompt)
     from app.services.default_model_routes import mark_cause
 
     # The route changes this save commits are raised as settings_page (the
@@ -3834,9 +3587,7 @@ async def update_general_assistant_config(
     # A save that chooses a model or a provider is serialized with provider
     # deletions, which re-seed or clear these very fields: locked before
     # either singleton is read, so each side decides from what the other committed.
-    writes_provider_reference = bool(
-        _GA_PROVIDER_REFERENCE_FIELDS & body.model_fields_set
-    )
+    writes_provider_reference = bool(_GA_PROVIDER_REFERENCE_FIELDS & body.model_fields_set)
     if writes_provider_reference:
         await _lock_provider_configs(db)
     config = await _load_general_assistant_config(db)
@@ -3852,11 +3603,7 @@ async def update_general_assistant_config(
         )
         db.add(config)
 
-    ps = (
-        await _load_locked_platform_settings(db)
-        if writes_provider_reference
-        else await _load_ps(db)
-    )
+    ps = await _load_locked_platform_settings(db) if writes_provider_reference else await _load_ps(db)
     if not writes_provider_reference and _completes_a_provider_pair(ps):
         # Completing the pair below writes a provider reference too. Nothing a
         # deletion reads has been written yet (at most a new General Assistant
@@ -3892,7 +3639,8 @@ async def update_general_assistant_config(
 
     previous_default_model = ps.agent_default_model if body.agent_default_model is not None else None
     if body.announce_default_model:
-        from app.services.model_catalog_announcements import AnnouncementRefusedError, refuse_unless_emails_allowed
+        from app.services.model_catalog_announcements import (
+            AnnouncementRefusedError, refuse_unless_emails_allowed)
 
         if not body.agent_default_model:
             raise HTTPException(status_code=422, detail="announce_default_model needs the new agent_default_model.")
@@ -3922,9 +3670,7 @@ async def update_general_assistant_config(
 
             linked_uuid = safe_uuid(body.linked_agent_id)
             agent = (
-                (
-                    await db.execute(select(Agent).where(Agent.id == linked_uuid))
-                ).scalar_one_or_none()
+                (await db.execute(select(Agent).where(Agent.id == linked_uuid))).scalar_one_or_none()
                 if linked_uuid is not None
                 else None
             )
@@ -3933,11 +3679,7 @@ async def update_general_assistant_config(
             # Only a new link is checked, like a new handover target: a save
             # sending the stored link back keeps it, and a link that stopped
             # meeting the rule is simply not followed at run time.
-            refusal = (
-                stand_in_refusal(agent)
-                if agent.id != config.linked_agent_id
-                else None
-            )
+            refusal = stand_in_refusal(agent) if agent.id != config.linked_agent_id else None
             if refusal:
                 raise HTTPException(
                     status_code=422,
@@ -3969,9 +3711,7 @@ async def update_general_assistant_config(
     if body.llm_provider is not None:
         config.llm_provider = body.llm_provider or None
     if "llm_provider_id" in body.model_fields_set:
-        config.llm_provider_id = (
-            uuid.UUID(body.llm_provider_id) if body.llm_provider_id else None
-        )
+        config.llm_provider_id = uuid.UUID(body.llm_provider_id) if body.llm_provider_id else None
     if body.llm_model is not None:
         config.llm_model = body.llm_model or None
     if body.max_iterations is not None:
@@ -4010,17 +3750,13 @@ async def update_general_assistant_config(
         )
         config.handover_agent_ids = body.handover_agent_ids
     if body.handover_types is not None:
-        _refuse_handover_types_the_ga_cannot_run(
-            body.handover_types, config.handover_types
-        )
+        _refuse_handover_types_the_ga_cannot_run(body.handover_types, config.handover_types)
         config.handover_types = body.handover_types
     if added_handover_targets:
         # Recording a type next to stored targets that run every type would
         # narrow them all to delegate: the added targets join them instead.
         added = set(added_handover_targets)
-        kept_handover_targets = [
-            agent_id for agent_id in config.handover_agent_ids or [] if str(agent_id) not in added
-        ]
+        kept_handover_targets = [agent_id for agent_id in config.handover_agent_ids or [] if str(agent_id) not in added]
         config.handover_types = with_added_handover_targets(
             kept_handover_targets, config.handover_types, added_handover_targets
         )
@@ -4030,11 +3766,7 @@ async def update_general_assistant_config(
     if "channel_config" in body.model_fields_set:
         config.channel_config = body.channel_config
         if body.channel_config:
-            non_web = [
-                ch
-                for ch, cfg in body.channel_config.items()
-                if cfg and cfg.get("receive_enabled")
-            ]
+            non_web = [ch for ch, cfg in body.channel_config.items() if cfg and cfg.get("receive_enabled")]
             current = config.available_channel_types or []
             has_web = "web" in current if current else True
             synced = (["web"] if has_web else []) + non_web
@@ -4045,25 +3777,16 @@ async def update_general_assistant_config(
         ps.agent_default_provider = body.agent_default_provider or None
     if "agent_default_provider_id" in body.model_fields_set:
         ps.agent_default_provider_id = (
-            uuid.UUID(body.agent_default_provider_id)
-            if body.agent_default_provider_id
-            else None
+            uuid.UUID(body.agent_default_provider_id) if body.agent_default_provider_id else None
         )
     if body.agent_default_model is not None:
         ps.agent_default_model = body.agent_default_model or None
-    if (
-        hasattr(body, "default_reasoning_effort")
-        and body.default_reasoning_effort is not None
-    ):
+    if hasattr(body, "default_reasoning_effort") and body.default_reasoning_effort is not None:
         ps.default_reasoning_effort = body.default_reasoning_effort or None
     if body.embedding_provider is not None:
         ps.embedding_provider = body.embedding_provider or None
     if "embedding_provider_id" in body.model_fields_set:
-        ps.embedding_provider_id = (
-            uuid.UUID(body.embedding_provider_id)
-            if body.embedding_provider_id
-            else None
-        )
+        ps.embedding_provider_id = uuid.UUID(body.embedding_provider_id) if body.embedding_provider_id else None
     if body.embedding_model is not None:
         ps.embedding_model = body.embedding_model or None
     if "embedding_dimensions" in body.model_fields_set:
@@ -4071,11 +3794,7 @@ async def update_general_assistant_config(
     if body.image_provider is not None:
         ps.image_provider = body.image_provider or None
     if "image_provider_id" in body.model_fields_set:
-        ps.image_provider_id = (
-            uuid.UUID(body.image_provider_id)
-            if body.image_provider_id
-            else None
-        )
+        ps.image_provider_id = uuid.UUID(body.image_provider_id) if body.image_provider_id else None
     if body.image_model is not None:
         # A retired DALL-E id is refused, never rewritten.
         from app.llm.openai_provider import OpenAIProvider
@@ -4088,11 +3807,7 @@ async def update_general_assistant_config(
     if body.video_provider is not None:
         ps.video_provider = body.video_provider or None
     if "video_provider_id" in body.model_fields_set:
-        ps.video_provider_id = (
-            uuid.UUID(body.video_provider_id)
-            if body.video_provider_id
-            else None
-        )
+        ps.video_provider_id = uuid.UUID(body.video_provider_id) if body.video_provider_id else None
     if body.video_model is not None:
         ps.video_model = body.video_model or None
     if body.video_fallback_models is not None:
@@ -4102,11 +3817,7 @@ async def update_general_assistant_config(
     if body.speech_provider is not None:
         ps.speech_provider = body.speech_provider or None
     if "speech_provider_id" in body.model_fields_set:
-        ps.speech_provider_id = (
-            uuid.UUID(body.speech_provider_id)
-            if body.speech_provider_id
-            else None
-        )
+        ps.speech_provider_id = uuid.UUID(body.speech_provider_id) if body.speech_provider_id else None
     if body.speech_model is not None:
         ps.speech_model = body.speech_model or None
     if body.speech_voice is not None:
@@ -4114,11 +3825,7 @@ async def update_general_assistant_config(
     if body.music_provider is not None:
         ps.music_provider = body.music_provider or None
     if "music_provider_id" in body.model_fields_set:
-        ps.music_provider_id = (
-            uuid.UUID(body.music_provider_id)
-            if body.music_provider_id
-            else None
-        )
+        ps.music_provider_id = uuid.UUID(body.music_provider_id) if body.music_provider_id else None
     if body.music_model is not None:
         ps.music_model = body.music_model or None
     # Media fallbacks (#3020): checked against the configured models of their capability, never the default.
@@ -4148,16 +3855,12 @@ async def update_general_assistant_config(
         # ``get_llm_for_user`` as a ``model_override``, so a stale id here
         # breaks every mandatory-transfer routing decision.
         if body.routing_model:
-            model_error = await validate_selectable_chat_model(
-                db, body.routing_model
-            )
+            model_error = await validate_selectable_chat_model(db, body.routing_model)
             if model_error:
                 raise HTTPException(status_code=422, detail=model_error)
         ps.routing_model = body.routing_model or None
     if "routing_provider_id" in body.model_fields_set:
-        ps.routing_provider_id = (
-            uuid.UUID(body.routing_provider_id) if body.routing_provider_id else None
-        )
+        ps.routing_provider_id = uuid.UUID(body.routing_provider_id) if body.routing_provider_id else None
     if body.decision_model is not None:
         await _write_decision_model(db, ps, body)
     if body.fallback_model is not None:
@@ -4170,10 +3873,8 @@ async def update_general_assistant_config(
             # 404s on /v1/chat/completions, so persisting it makes the entire
             # redundancy chain non-functional. Same write-path guard
             # philosophy as ``validate_selectable_chat_model`` above.
-            from app.llm.router import (
-                _resolve_model_owner_config,
-                is_chat_capable_model,
-            )
+            from app.llm.router import (_resolve_model_owner_config,
+                                        is_chat_capable_model)
 
             if not is_chat_capable_model(fb_model):
                 raise HTTPException(
@@ -4196,10 +3897,7 @@ async def update_general_assistant_config(
             # configured provider could serve (so we never persist a fallback
             # ``get_llm_for_user`` can't wire up).
             fb_cfgs = await db.execute(select(LLMProviderConfig))
-            if (
-                _resolve_model_owner_config(list(fb_cfgs.scalars().all()), fb_model)
-                is None
-            ):
+            if _resolve_model_owner_config(list(fb_cfgs.scalars().all()), fb_model) is None:
                 raise HTTPException(
                     status_code=400,
                     detail=(
@@ -4211,9 +3909,7 @@ async def update_general_assistant_config(
                 )
         ps.fallback_model = fb_model
     if "fallback_provider_id" in body.model_fields_set:
-        ps.fallback_provider_id = (
-            uuid.UUID(body.fallback_provider_id) if body.fallback_provider_id else None
-        )
+        ps.fallback_provider_id = uuid.UUID(body.fallback_provider_id) if body.fallback_provider_id else None
     if body.mcp_exposed_agent_ids is not None:
         ps.mcp_exposed_agent_ids = body.mcp_exposed_agent_ids
     if body.platform_mcp_enabled is not None:
@@ -4226,10 +3922,8 @@ async def update_general_assistant_config(
     license_changed = False
     if body.enterprise_license is not None:
         from app.enterprise.licensing import (
-            LicenseValidationError,
-            clear_license_cache,
-            validate_enterprise_license_for_install,
-        )
+            LicenseValidationError, clear_license_cache,
+            validate_enterprise_license_for_install)
         from app.enterprise.xtm_ca import XTM_CA_PEM
 
         new_pem = body.enterprise_license or None
@@ -4292,9 +3986,7 @@ async def update_general_assistant_config(
         # re-enqueues docs left ``pending`` by a lost re-queue, and
         # recover_stale_documents re-embeds ``ready`` docs if the reset rolled
         # back before committing.
-        background_tasks.add_task(
-            _run_embedding_reset_background, ps.embedding_model
-        )
+        background_tasks.add_task(_run_embedding_reset_background, ps.embedding_model)
 
     default_model_announced: bool | None = None
     if body.agent_default_model is not None and (
@@ -4304,9 +3996,7 @@ async def update_general_assistant_config(
         # is dropped, and the email the admin asked for exists exactly when
         # the new default does.
         from app.services.model_catalog_announcements import (
-            AnnouncementRefusedError,
-            record_default_model_change,
-        )
+            AnnouncementRefusedError, record_default_model_change)
 
         try:
             queued = await record_default_model_change(
@@ -4385,9 +4075,7 @@ list — so any request past this is either a bug or someone trying to grow a
 """
 
 
-async def _clean_favorite_agent_ids(
-    db: AsyncSession, raw: list[str] | None
-) -> list[str]:
+async def _clean_favorite_agent_ids(db: AsyncSession, raw: list[str] | None) -> list[str]:
     """Normalize a favorite-agents selection: de-duplicate, then drop ids that
     no longer name an agent.
 
@@ -4415,9 +4103,7 @@ async def _clean_favorite_agent_ids(
     if not parsed:
         return []
 
-    existing = set(
-        (await db.execute(select(Agent.id).where(Agent.id.in_(parsed)))).scalars().all()
-    )
+    existing = set((await db.execute(select(Agent.id).where(Agent.id.in_(parsed)))).scalars().all())
     # Rebuilt from ``parsed`` so the stored strings are canonical UUID text
     # rather than whatever casing/format the client happened to send.
     return [str(aid) for aid in parsed if aid in existing]
@@ -4433,9 +4119,7 @@ row (and every ``GET /auth/me`` payload) without bound — same reasoning as
 """
 
 
-def _parse_uuid_list(
-    raw: list[str] | None, *, cap: int, plural: str, singular: str
-) -> list[uuid.UUID]:
+def _parse_uuid_list(raw: list[str] | None, *, cap: int, plural: str, singular: str) -> list[uuid.UUID]:
     """De-duplicate (first-seen order) and parse a client-sent list of ids.
 
     Shared by the per-user id-list preferences (favorite agents, closed
@@ -4461,9 +4145,7 @@ def _parse_uuid_list(
     return parsed
 
 
-async def _clean_oauth_share_dismissed_ids(
-    db: AsyncSession, user: User, raw: list[str] | None
-) -> list[str]:
+async def _clean_oauth_share_dismissed_ids(db: AsyncSession, user: User, raw: list[str] | None) -> list[str]:
     """Normalize the closed "personal OAuth token is shared" reminders.
 
     Keeps only ids naming an OAuth integration this user OWNS whose token is
@@ -4532,24 +4214,17 @@ async def _checked_ga_integration_bindings(
     if requested is None:
         return None
     from app.models.general_assistant_config import GeneralAssistantConfig
-    from app.services.integration_credentials import (
-        flatten_binding_ids,
-        visible_integration_ids,
-    )
+    from app.services.integration_credentials import (flatten_binding_ids,
+                                                      visible_integration_ids)
 
     stored = user.ga_integration_bindings if isinstance(user.ga_integration_bindings, dict) else {}
-    stored_values = [
-        item
-        for ids in stored.values()
-        for item in (ids if isinstance(ids, (list, tuple)) else [ids])
-    ]
+    stored_values = [item for ids in stored.values() for item in (ids if isinstance(ids, (list, tuple)) else [ids])]
     requested_ids = flatten_binding_ids(requested)
     malformed = [
         raw
         for ids in requested.values()
         for raw in ids
-        if (not isinstance(raw, str) or not raw or safe_uuid(raw) is None)
-        and raw not in stored_values
+        if (not isinstance(raw, str) or not raw or safe_uuid(raw) is None) and raw not in stored_values
     ]
     if malformed:
         raise HTTPException(
@@ -4557,9 +4232,7 @@ async def _checked_ga_integration_bindings(
             detail=f"Invalid integration binding: {len(malformed)} value(s) are not integration ids",
         )
 
-    ga_config = (
-        await db.execute(select(GeneralAssistantConfig).limit(1))
-    ).scalar_one_or_none()
+    ga_config = (await db.execute(select(GeneralAssistantConfig).limit(1))).scalar_one_or_none()
     known = {
         str(parsed)
         for raw in (
@@ -4620,9 +4293,7 @@ async def _refuse_profile_tool_additions(
         return
     from app.api.v1.binding_access import refused_additions
 
-    refused = await refused_additions(
-        db, user=user, model=model, value=list(requested), baseline=known
-    )
+    refused = await refused_additions(db, user=user, model=model, value=list(requested), baseline=known)
     if refused:
         raise HTTPException(
             status_code=403,
@@ -4634,7 +4305,9 @@ async def _refuse_profile_tool_additions(
         )
 
 
-async def _checked_ga_browser_profile_ids(db: AsyncSession, user: User, requested: list[str] | None) -> list[str] | None:
+async def _checked_ga_browser_profile_ids(
+    db: AsyncSession, user: User, requested: list[str] | None
+) -> list[str] | None:
     """The browser profiles a person gives their General Assistant, as stored.
 
     An id the save ADDS must be a profile the person may use (three-tier,
@@ -4643,7 +4316,8 @@ async def _checked_ga_browser_profile_ids(db: AsyncSession, user: User, requeste
     """
     from app.api.v1.binding_access import refused_additions
     from app.models.browser_profile import BrowserProfile
-    from app.services.browser_profiles.agent_access import normalize_profile_ids
+    from app.services.browser_profiles.agent_access import \
+        normalize_profile_ids
 
     try:
         ids = normalize_profile_ids(requested)
@@ -4745,26 +4419,20 @@ async def update_preferences(
     # deduplicated; an explicit null shows the notice again.
     if "organization_context_notice_dismissed" in body.model_fields_set:
         closed = body.organization_context_notice_dismissed
-        user.organization_context_notice_dismissed = (
-            list(dict.fromkeys(closed)) if closed is not None else None
-        )
+        user.organization_context_notice_dismissed = list(dict.fromkeys(closed)) if closed is not None else None
     # The fleets the command center shows (#11464), written whole, in order,
     # deduplicated; an explicit null restores the built-in CTEM fleets. Only
     # ids the person may see are kept: the list never leaks another's fleet.
     if "ctem_dashboard_fleet_ids" in body.model_fields_set:
         chosen = body.ctem_dashboard_fleet_ids
         user.ctem_dashboard_fleet_ids = (
-            await _visible_fleet_ids(db, user, list(dict.fromkeys(chosen)))
-            if chosen is not None
-            else None
+            await _visible_fleet_ids(db, user, list(dict.fromkeys(chosen))) if chosen is not None else None
         )
     # The Copilot home's own choice (#12063), the same rules; null = every fleet.
     if "copilot_dashboard_fleet_ids" in body.model_fields_set:
         chosen = body.copilot_dashboard_fleet_ids
         user.copilot_dashboard_fleet_ids = (
-            await _visible_fleet_ids(db, user, list(dict.fromkeys(chosen)))
-            if chosen is not None
-            else None
+            await _visible_fleet_ids(db, user, list(dict.fromkeys(chosen))) if chosen is not None else None
         )
     # One vertical's command center at a time, validated by the request model;
     # the other verticals' layouts are kept. They are re-read under a row lock,
@@ -4775,11 +4443,7 @@ async def update_preferences(
     if body.ctem_dashboard_layout is not None:
         layout_update = body.ctem_dashboard_layout
         stored = (
-            await db.execute(
-                select(User.ctem_dashboard_layouts)
-                .where(User.id == user.id)
-                .with_for_update()
-            )
+            await db.execute(select(User.ctem_dashboard_layouts).where(User.id == user.id).with_for_update())
         ).scalar_one_or_none()
         layouts = dict(stored or {})
         if layout_update.layout is None:
@@ -4793,9 +4457,7 @@ async def update_preferences(
     # request model; an explicit null resets the default one.
     if "copilot_dashboard_layout" in body.model_fields_set:
         user.copilot_dashboard_layout = (
-            body.copilot_dashboard_layout.model_dump()
-            if body.copilot_dashboard_layout is not None
-            else None
+            body.copilot_dashboard_layout.model_dump() if body.copilot_dashboard_layout is not None else None
         )
     # The profile's tool lists: an id a save ADDS must be one the user could
     # bind to an agent of their own.
@@ -4807,17 +4469,13 @@ async def update_preferences(
         ("ga_knowledge_base_ids", KnowledgeBase, "knowledge bases", "knowledge_base_ids"),
     )
     _sent_lists = {
-        field
-        for field, *_rest in _profile_tool_lists
-        if field in body.model_fields_set and getattr(body, field)
+        field for field, *_rest in _profile_tool_lists if field in body.model_fields_set and getattr(body, field)
     }
     _ga_defaults = None
     if any(field.startswith("ga_") for field in _sent_lists):
         from app.models.general_assistant_config import GeneralAssistantConfig
 
-        _ga_defaults = (
-            await db.execute(select(GeneralAssistantConfig).limit(1))
-        ).scalar_one_or_none()
+        _ga_defaults = (await db.execute(select(GeneralAssistantConfig).limit(1))).scalar_one_or_none()
     for _field, _model, _label, _ga_field in _profile_tool_lists:
         if _field in _sent_lists:
             await _refuse_profile_tool_additions(
@@ -4874,9 +4532,7 @@ async def update_preferences(
     if "ga_custom_tool_ids" in body.model_fields_set:
         user.ga_custom_tool_ids = body.ga_custom_tool_ids
     if "ga_integration_bindings" in body.model_fields_set:
-        user.ga_integration_bindings = await _checked_ga_integration_bindings(
-            db, user, body.ga_integration_bindings
-        )
+        user.ga_integration_bindings = await _checked_ga_integration_bindings(db, user, body.ga_integration_bindings)
     if "ga_mcp_server_ids" in body.model_fields_set:
         user.ga_mcp_server_ids = body.ga_mcp_server_ids
     if "ga_knowledge_base_ids" in body.model_fields_set:
@@ -4888,9 +4544,7 @@ async def update_preferences(
     if "mcp_exposed_agent_ids" in body.model_fields_set:
         user.mcp_exposed_agent_ids = body.mcp_exposed_agent_ids
     if "favorite_agent_ids" in body.model_fields_set:
-        user.favorite_agent_ids = await _clean_favorite_agent_ids(
-            db, body.favorite_agent_ids
-        )
+        user.favorite_agent_ids = await _clean_favorite_agent_ids(db, body.favorite_agent_ids)
     if body.notify_waiting_work_items is not None:
         user.notify_waiting_work_items = body.notify_waiting_work_items
     if body.reply_suggestions_enabled is not None:
@@ -4899,14 +4553,10 @@ async def update_preferences(
         # Written whole, duplicates dropped in first-seen order; a key naming a
         # workspace since deleted is harmless (no group draws it).
         keys = body.chat_sidebar_expanded_workspaces
-        user.chat_sidebar_expanded_workspaces = (
-            list(dict.fromkeys(keys)) if keys is not None else None
-        )
+        user.chat_sidebar_expanded_workspaces = list(dict.fromkeys(keys)) if keys is not None else None
     if "oauth_share_dismissed_integration_ids" in body.model_fields_set:
-        user.oauth_share_dismissed_integration_ids = (
-            await _clean_oauth_share_dismissed_ids(
-                db, user, body.oauth_share_dismissed_integration_ids
-            )
+        user.oauth_share_dismissed_integration_ids = await _clean_oauth_share_dismissed_ids(
+            db, user, body.oauth_share_dismissed_integration_ids
         )
     await db.flush()
     await log_audit(
@@ -4966,7 +4616,8 @@ def _merge_oauth_default_extra(existing: OAuthDefault | None, submitted: dict | 
     read a stored secret, so it sends the mask for one left untouched. A mask
     with nothing stored behind it is dropped, never stored as the secret.
     """
-    from app.api.v1.integrations import EXTRA_CONFIG_MASK, _is_sensitive_setting_name
+    from app.api.v1.integrations import (EXTRA_CONFIG_MASK,
+                                         _is_sensitive_setting_name)
 
     stored = _stored_oauth_default_extra(existing)
     merged: dict = {}
@@ -5021,9 +4672,7 @@ async def upsert_oauth_default(
     from app.api.v1.schemas.vault_references import require_vault_writer
 
     await require_vault_writer(db, user, client_secret=body.client_secret)
-    result = await db.execute(
-        select(OAuthDefault).where(OAuthDefault.provider == body.provider)
-    )
+    result = await db.execute(select(OAuthDefault).where(OAuthDefault.provider == body.provider))
     existing = result.scalar_one_or_none()
     extra_config = _merge_oauth_default_extra(existing, body.extra_config)
     extra_config_enc = encrypt_value(json.dumps(extra_config)) if extra_config else None
@@ -5069,14 +4718,10 @@ async def delete_oauth_default(
     db: AsyncSession = Depends(get_db),
 ):
     """Remove admin OAuth defaults for a provider (admin only)."""
-    result = await db.execute(
-        select(OAuthDefault).where(OAuthDefault.provider == provider)
-    )
+    result = await db.execute(select(OAuthDefault).where(OAuthDefault.provider == provider))
     d = result.scalar_one_or_none()
     if not d:
-        raise HTTPException(
-            status_code=404, detail="No OAuth default found for this provider"
-        )
+        raise HTTPException(status_code=404, detail="No OAuth default found for this provider")
     await log_audit(
         db,
         user=user,
@@ -5106,9 +4751,8 @@ async def list_disabled_providers(
     db: AsyncSession = Depends(get_db),
 ) -> list[str]:
     """List providers that are globally disabled from the integration catalog (admin only)."""
-    from app.api.v1.platform_settings_helpers import (
-        get_platform_settings as _load_ps,
-    )
+    from app.api.v1.platform_settings_helpers import \
+        get_platform_settings as _load_ps
 
     ps = await _load_ps(db)
     if ps.disabled_integration_providers is None:
@@ -5147,9 +4791,7 @@ async def list_vault_providers(
     )
 
 
-async def _purge_integrations_of_providers(
-    db: AsyncSession, user: User, providers: set[str]
-) -> int:
+async def _purge_integrations_of_providers(db: AsyncSession, user: User, providers: set[str]) -> int:
     """Delete every integration on ``providers`` and unbind it from agents.
 
     What disabling a provider costs, in one place: the whole-list PUT and the
@@ -5159,9 +4801,7 @@ async def _purge_integrations_of_providers(
     if not providers:
         return 0
 
-    integrations_result = await db.execute(
-        select(Integration).where(Integration.provider.in_(list(providers)))
-    )
+    integrations_result = await db.execute(select(Integration).where(Integration.provider.in_(list(providers))))
     integrations_to_delete = integrations_result.scalars().all()
 
     if integrations_to_delete:
@@ -5171,22 +4811,13 @@ async def _purge_integrations_of_providers(
         # integration id instead of scanning the whole agent table.
         agents_result = await db.execute(
             select(Agent).where(
-                or_(
-                    *[
-                        sa_cast(Agent.integration_bindings, SAText).contains(iid)
-                        for iid in integration_ids_to_remove
-                    ]
-                )
+                or_(*[sa_cast(Agent.integration_bindings, SAText).contains(iid) for iid in integration_ids_to_remove])
             )
         )
         for agent in agents_result.scalars().all():
             bindings = agent.integration_bindings or {}
             if any(v in integration_ids_to_remove for v in bindings.values()):
-                agent.integration_bindings = {
-                    k: v
-                    for k, v in bindings.items()
-                    if v not in integration_ids_to_remove
-                }
+                agent.integration_bindings = {k: v for k, v in bindings.items() if v not in integration_ids_to_remove}
 
         for integration in integrations_to_delete:
             await db.delete(integration)
@@ -5209,10 +4840,10 @@ async def _lock_platform_settings(db: AsyncSession) -> PlatformSettings:
     silently RE-ENABLING it. Taking the row lock makes the per-provider
     endpoints below serialise at the database instead.
     """
-    from app.api.v1.platform_settings_helpers import (
-        get_platform_settings as _load_ps,
-    )
-    from app.models.platform_settings import PlatformSettings as _PlatformSettings
+    from app.api.v1.platform_settings_helpers import \
+        get_platform_settings as _load_ps
+    from app.models.platform_settings import \
+        PlatformSettings as _PlatformSettings
 
     # Ensure the singleton exists before asking to lock it.
     await _load_ps(db)
@@ -5308,15 +4939,12 @@ async def update_disabled_providers(
     When a provider is newly disabled, all existing integrations of that provider
     are deleted and their bindings are cleaned from agents.
     """
-    from app.api.v1.platform_settings_helpers import (
-        get_platform_settings as _load_ps,
-    )
+    from app.api.v1.platform_settings_helpers import \
+        get_platform_settings as _load_ps
 
     providers = body.get("providers", [])
     if not isinstance(providers, list):
-        raise HTTPException(
-            status_code=400, detail="providers must be a list of strings"
-        )
+        raise HTTPException(status_code=400, detail="providers must be a list of strings")
 
     ps = await _load_ps(db)
 
@@ -5491,9 +5119,7 @@ async def _resolve_trace_store_health(trace_store_provider: str) -> tuple[str, s
         return "healthy", "PostgreSQL trace store is active."
 
     from app.services.tracing.clickhouse_client import (
-        HTTPClickHouseClient,
-        has_clickhouse_runtime_config,
-    )
+        HTTPClickHouseClient, has_clickhouse_runtime_config)
 
     if not has_clickhouse_runtime_config():
         return "unhealthy", "ClickHouse runtime credentials are incomplete."
@@ -5655,14 +5281,10 @@ def _serialize_model_pricing_row(row: LLMModelPrice) -> ModelPricingRowResponse:
         input_price_per_1m=float(row.input_price_per_1m),
         output_price_per_1m=float(row.output_price_per_1m),
         cache_read_price_per_1m=(
-            float(row.cache_read_price_per_1m)
-            if row.cache_read_price_per_1m is not None
-            else None
+            float(row.cache_read_price_per_1m) if row.cache_read_price_per_1m is not None else None
         ),
         cache_write_price_per_1m=(
-            float(row.cache_write_price_per_1m)
-            if row.cache_write_price_per_1m is not None
-            else None
+            float(row.cache_write_price_per_1m) if row.cache_write_price_per_1m is not None else None
         ),
         effective_from=row.effective_from.isoformat(),
         is_custom=bool(row.is_custom),
@@ -5712,24 +5334,15 @@ async def _resolve_pricing_health(
             )
         )
     )
-    pricing_last_updated_at = (
-        getattr(pricing_row, "pricing_last_updated_at", None) if pricing_row else None
-    )
+    pricing_last_updated_at = getattr(pricing_row, "pricing_last_updated_at", None) if pricing_row else None
 
     if pricing_last_updated_at is None:
         fallback_row = _first_row(
-            await db.execute(
-                select(func.max(LLMModelPrice.created_at).label("pricing_last_updated_at"))
-            )
+            await db.execute(select(func.max(LLMModelPrice.created_at).label("pricing_last_updated_at")))
         )
-        pricing_last_updated_at = (
-            getattr(fallback_row, "pricing_last_updated_at", None) if fallback_row else None
-        )
+        pricing_last_updated_at = getattr(fallback_row, "pricing_last_updated_at", None) if fallback_row else None
 
-    if (
-        pricing_last_updated_at is not None
-        and pricing_last_updated_at.tzinfo is None
-    ):
+    if pricing_last_updated_at is not None and pricing_last_updated_at.tzinfo is None:
         pricing_last_updated_at = pricing_last_updated_at.replace(tzinfo=UTC)
 
     pricing_staleness_days: int | None = None
@@ -5737,10 +5350,7 @@ async def _resolve_pricing_health(
         age = datetime.now(UTC) - pricing_last_updated_at
         pricing_staleness_days = max(0, int(age.total_seconds() // 86400))
 
-    pricing_stale = (
-        pricing_last_updated_at is None
-        or datetime.now(UTC) - pricing_last_updated_at > timedelta(days=30)
-    )
+    pricing_stale = pricing_last_updated_at is None or datetime.now(UTC) - pricing_last_updated_at > timedelta(days=30)
 
     unresolved_models_query = (
         select(
@@ -5757,14 +5367,8 @@ async def _resolve_pricing_health(
         .limit(20)
     )
     user_id = getattr(user, "id", None) if user is not None else None
-    if (
-        user is not None
-        and not bool(getattr(user, "is_admin", False))
-        and user_id is not None
-    ):
-        unresolved_models_query = unresolved_models_query.where(
-            LLMTrace.user_id == user_id
-        )
+    if user is not None and not bool(getattr(user, "is_admin", False)) and user_id is not None:
+        unresolved_models_query = unresolved_models_query.where(LLMTrace.user_id == user_id)
 
     unresolved_rows = (await db.execute(unresolved_models_query)).all()
 
@@ -5792,9 +5396,7 @@ async def _resolve_pricing_health(
         return any(pattern.search(model) for pattern in regex_patterns)
 
     models_without_pricing = [
-        str(row.model)
-        for row in unresolved_rows
-        if row.model and not _has_price_rule(str(row.model))
+        str(row.model) for row in unresolved_rows if row.model and not _has_price_rule(str(row.model))
     ]
 
     return (
@@ -5815,9 +5417,9 @@ async def _build_observability_config_response(
     last_aggregation_at = ps.last_aggregation_at
     if last_aggregation_at is not None and last_aggregation_at.tzinfo is None:
         last_aggregation_at = last_aggregation_at.replace(tzinfo=UTC)
-    aggregation_stale = last_aggregation_at is None or (
-        datetime.now(UTC) - last_aggregation_at
-    ).total_seconds() > 48 * 3600
+    aggregation_stale = (
+        last_aggregation_at is None or (datetime.now(UTC) - last_aggregation_at).total_seconds() > 48 * 3600
+    )
     (
         pricing_last_updated_at,
         pricing_stale,
@@ -5838,23 +5440,13 @@ async def _build_observability_config_response(
         trace_store_provider=trace_store_provider,
         trace_store_health_status=trace_store_health_status,
         trace_store_health_message=trace_store_health_message,
-        trace_storage_enabled=(
-            True
-            if ps.trace_storage_enabled is None
-            else bool(ps.trace_storage_enabled)
-        ),
-        trace_retention_days=(
-            90 if ps.trace_retention_days is None else int(ps.trace_retention_days)
-        ),
-        audit_log_retention_days=audit_log_retention_days(
-            getattr(ps, "audit_log_retention_days", None)
-        ),
+        trace_storage_enabled=(True if ps.trace_storage_enabled is None else bool(ps.trace_storage_enabled)),
+        trace_retention_days=(90 if ps.trace_retention_days is None else int(ps.trace_retention_days)),
+        audit_log_retention_days=audit_log_retention_days(getattr(ps, "audit_log_retention_days", None)),
         coordination_retention=CoordinationRetention(
             **coordination_retention_days(getattr(ps, "coordination_retention", None))
         ),
-        trace_store_payloads=(
-            True if ps.trace_store_payloads is None else bool(ps.trace_store_payloads)
-        ),
+        trace_store_payloads=(True if ps.trace_store_payloads is None else bool(ps.trace_store_payloads)),
         last_aggregation_at=last_aggregation_at,
         aggregation_stale=aggregation_stale,
         pricing_last_updated_at=pricing_last_updated_at,
@@ -5881,11 +5473,7 @@ def _model_pricing_examples() -> list[ModelPricingExampleSource]:
 
 
 async def _current_pricing_timestamp(db: AsyncSession) -> datetime | None:
-    row = _first_row(
-        await db.execute(
-            select(func.max(LLMModelPrice.created_at).label("pricing_last_updated_at"))
-        )
-    )
+    row = _first_row(await db.execute(select(func.max(LLMModelPrice.created_at).label("pricing_last_updated_at"))))
     value = getattr(row, "pricing_last_updated_at", None) if row else None
     if value is not None and value.tzinfo is None:
         return value.replace(tzinfo=UTC)
@@ -5926,9 +5514,7 @@ async def get_model_pricing_status(
 
     if source_exists:
         try:
-            payload = parse_model_prices_payload(
-                json.loads(source_path.read_text(encoding="utf-8"))
-            )
+            payload = parse_model_prices_payload(json.loads(source_path.read_text(encoding="utf-8")))
             source_readable = True
             detected_schema_version = payload.schema_version
             detected_updated_at = payload.updated_at
@@ -5995,10 +5581,7 @@ async def sync_model_pricing_from_seed(
         action="configure",
         entity_type="observability",
         entity_name="Model Pricing",
-        summary=(
-            f"Synced model pricing from seed ({synced_count} rows, "
-            f"{skipped_custom_count} custom skipped)"
-        ),
+        summary=(f"Synced model pricing from seed ({synced_count} rows, {skipped_custom_count} custom skipped)"),
         request=request,
     )
     # Commit before answering: the get_db teardown only commits after the response is sent.
@@ -6093,10 +5676,7 @@ async def import_model_pricing_payload(
         action="configure",
         entity_type="observability",
         entity_name="Model Pricing",
-        summary=(
-            f"Imported model pricing payload ({synced_count} rows, "
-            f"{skipped_custom_count} custom skipped)"
-        ),
+        summary=(f"Imported model pricing payload ({synced_count} rows, {skipped_custom_count} custom skipped)"),
         request=request,
     )
     # Commit before answering: the get_db teardown only commits after the response is sent.
@@ -6213,9 +5793,7 @@ async def update_model_pricing_row(
     """Update an existing model-pricing row."""
     parsed_row_id = parse_path_id(row_id, not_found_detail="Model pricing row not found")
 
-    result = await db.execute(
-        select(LLMModelPrice).where(LLMModelPrice.id == parsed_row_id)
-    )
+    result = await db.execute(select(LLMModelPrice).where(LLMModelPrice.id == parsed_row_id))
     row = result.scalar_one_or_none()
     if row is None:
         raise HTTPException(status_code=404, detail="Model pricing row not found")
@@ -6297,8 +5875,7 @@ async def _audit_interrupted_reprice(
                 entity_name="Model Pricing",
                 summary=(
                     f"Repricing of NULL-cost traces failed after {traces} traces, "
-                    f"{spans} spans were repriced"
-                    + (f", model={model}" if model else "")
+                    f"{spans} spans were repriced" + (f", model={model}" if model else "")
                 ),
                 request=request,
             )
@@ -6326,7 +5903,8 @@ async def reprice_null_cost_traces(
     carries no dated tariff history, so a tariff change since the trace ran
     can yield a different figure than the one then in force.
     """
-    from app.services.tracing.repricing import RepriceInterruptedError, reprice_null_costs
+    from app.services.tracing.repricing import (RepriceInterruptedError,
+                                                reprice_null_costs)
 
     model = _normalize_model_pricing_text(body.model)
 
@@ -6338,9 +5916,7 @@ async def reprice_null_cost_traces(
             dry_run=body.dry_run,
         )
     except Exception as exc:
-        logger.error(
-            "Trace repricing failed: %s", format_exception_message(exc), exc_info=True
-        )
+        logger.error("Trace repricing failed: %s", format_exception_message(exc), exc_info=True)
         applied = exc.result if isinstance(exc, RepriceInterruptedError) else None
         if applied is not None and (applied.traces_updated or applied.spans_updated):
             # Batches commit one by one: the ones before the failure stay applied.
@@ -6359,9 +5935,7 @@ async def reprice_null_cost_traces(
                     "reprice the rest. See server logs."
                 ),
             ) from exc
-        raise HTTPException(
-            status_code=500, detail="Failed to reprice traces; see server logs."
-        ) from exc
+        raise HTTPException(status_code=500, detail="Failed to reprice traces; see server logs.") from exc
 
     if not body.dry_run:
         await log_audit(
@@ -6372,9 +5946,7 @@ async def reprice_null_cost_traces(
             entity_name="Model Pricing",
             summary=(
                 f"Repriced NULL-cost traces ({result.traces_updated} traces, "
-                f"{result.spans_updated} spans"
-                + (f", model={model}" if model else "")
-                + ")"
+                f"{result.spans_updated} spans" + (f", model={model}" if model else "") + ")"
             ),
             request=request,
         )
@@ -6407,9 +5979,8 @@ async def get_observability_config(
     db: AsyncSession = Depends(get_db),
 ):
     """Get current observability configuration (admin only)."""
-    from app.api.v1.platform_settings_helpers import (
-        get_platform_settings as _load_ps,
-    )
+    from app.api.v1.platform_settings_helpers import \
+        get_platform_settings as _load_ps
 
     ps = await _load_ps(db)
     return await _build_observability_config_response(ps, db, user=user)
@@ -6421,7 +5992,8 @@ async def get_workspace_knowledge_config(
     db: AsyncSession = Depends(get_db),
 ):
     """The workspace knowledge settings (admin only)."""
-    from app.api.v1.platform_settings_helpers import get_platform_settings as _load_ps
+    from app.api.v1.platform_settings_helpers import \
+        get_platform_settings as _load_ps
 
     ps = await _load_ps(db)
     return WorkspaceKnowledgeConfig(
@@ -6439,7 +6011,8 @@ async def update_workspace_knowledge_config(
 ):
     """Update the workspace knowledge settings (admin only). Read on every
     turn and every indexing tick, so a change applies at once."""
-    from app.api.v1.platform_settings_helpers import get_platform_settings as _load_ps
+    from app.api.v1.platform_settings_helpers import \
+        get_platform_settings as _load_ps
 
     ps = await _load_ps(db)
     details = {
@@ -6471,16 +6044,15 @@ async def update_workspace_knowledge_config(
 async def _brand_asset_source_response(
     db: AsyncSession, sync: BrandAssetSourceSyncResult | None = None
 ) -> BrandAssetSourceResponse:
-    from app.api.v1.platform_settings_helpers import get_platform_settings as _load_ps
+    from app.api.v1.platform_settings_helpers import \
+        get_platform_settings as _load_ps
     from app.models.integration import Integration
 
     ps = await _load_ps(db)
     integration_id = ps.brand_assets_source_integration_id
     name = None
     if integration_id is not None:
-        name = (
-            await db.execute(select(Integration.name).where(Integration.id == integration_id))
-        ).scalar_one_or_none()
+        name = (await db.execute(select(Integration.name).where(Integration.id == integration_id))).scalar_one_or_none()
     return BrandAssetSourceResponse(
         url=ps.brand_assets_source_url,
         integration_id=str(integration_id) if integration_id else None,
@@ -6498,7 +6070,9 @@ async def _sync_brand_asset_source() -> BrandAssetSourceSyncResult:
     """
     from app.core.migrations import bootstrap_lock
     from app.services.ai_state import content_mode
-    from app.services.brand_asset_source import downloaded_source, seed_with_source, source_unchanged
+    from app.services.brand_asset_source import (downloaded_source,
+                                                 seed_with_source,
+                                                 source_unchanged)
 
     async with downloaded_source() as (root, sync):
         if sync is None:
@@ -6546,12 +6120,12 @@ async def update_brand_asset_source(
     that shares its account: the source is read unattended, at every boot. The
     save is committed before the download, whose outcome comes back in ``sync``.
     """
-    from app.api.v1.platform_settings_helpers import get_platform_settings as _load_ps
-    from app.services.brand_asset_source import (
-        BrandAssetSourceError,
-        parse_github_folder_url,
-        resolve_source_credential,
-    )
+    from app.api.v1.platform_settings_helpers import \
+        get_platform_settings as _load_ps
+    from app.services.brand_asset_source import (BrandAssetSourceError,
+                                                 parse_github_folder_url,
+                                                 resolve_source_credential)
+
     ps = await _load_ps(db)
     url = (body.url or "").strip() or None
     integration_uuid: uuid.UUID | None = None
@@ -6610,8 +6184,10 @@ async def get_trace_store_size(
     db: AsyncSession = Depends(get_db),
 ):
     """Trace store rows, bytes and steady-state estimate (admin only, #1535)."""
-    from app.api.v1.platform_settings_helpers import get_platform_settings as _load_ps
-    from app.services.tracing.store import build_trace_read_store, get_trace_store_provider
+    from app.api.v1.platform_settings_helpers import \
+        get_platform_settings as _load_ps
+    from app.services.tracing.store import (build_trace_read_store,
+                                            get_trace_store_provider)
     from app.services.tracing.store_size import build_report
 
     provider = get_trace_store_provider()
@@ -6637,19 +6213,15 @@ async def update_observability_config(
     change is committed, and on every other web and worker process within
     the security options poll (``services/trace_switches.py``).
     """
-    from app.api.v1.platform_settings_helpers import (
-        get_platform_settings as _load_ps,
-    )
-    from app.services.trace_switches import publish_trace_switches, switches_from_row
+    from app.api.v1.platform_settings_helpers import \
+        get_platform_settings as _load_ps
+    from app.services.trace_switches import (publish_trace_switches,
+                                             switches_from_row)
 
     ps = await _load_ps(db)
-    previous_retention_days = (
-        None if ps.trace_retention_days is None else int(ps.trace_retention_days)
-    )
+    previous_retention_days = None if ps.trace_retention_days is None else int(ps.trace_retention_days)
     previous = switches_from_row(ps.trace_storage_enabled, ps.trace_store_payloads)
-    previous_audit_retention_days = audit_log_retention_days(
-        getattr(ps, "audit_log_retention_days", None)
-    )
+    previous_audit_retention_days = audit_log_retention_days(getattr(ps, "audit_log_retention_days", None))
     from app.core.config import settings as app_settings
 
     turning_on = body.trace_archive_enabled and not getattr(ps, "trace_archive_enabled", False)
@@ -6735,7 +6307,8 @@ async def update_observability_config(
 
 
 def _security_options_response() -> SecurityOptionsResponse:
-    from app.core.security_options import describe_security_options, environment_locked_keys
+    from app.core.security_options import (describe_security_options,
+                                           environment_locked_keys)
 
     return SecurityOptionsResponse(
         options=[SecurityOptionItem(**item) for item in describe_security_options()],
@@ -6775,11 +6348,9 @@ async def update_security_options_endpoint(
     value would change nothing. An unknown option or an invalid value is a
     422, and nothing is written.
     """
-    from app.services.security_options import (
-        SecurityOptionsError,
-        publish_security_options,
-        update_security_options,
-    )
+    from app.services.security_options import (SecurityOptionsError,
+                                               publish_security_options,
+                                               update_security_options)
 
     try:
         stored = await update_security_options(db, body.values, user=user, request=request)
@@ -6827,7 +6398,8 @@ async def _scannable_tool_groups(db: AsyncSession) -> list[ScannableToolGroup]:
     custom tool, not only the administrator's: the scope applies
     platform-wide.
     """
-    from app.api.v1.integration_catalog import PROVIDER_CATALOG, build_provider_tools
+    from app.api.v1.integration_catalog import (PROVIDER_CATALOG,
+                                                build_provider_tools)
     from app.core.config import CUSTOM_TOOL_SCAN_PREFIX
     from app.core.feature_flags import is_feature_enabled
 
@@ -6937,10 +6509,7 @@ def _langfuse_env_managed() -> bool:
     # are treated as unset — they would not seed a usable config in
     # ``_seed_langfuse_from_env`` (which strips too), so they must not lock the
     # UI / 403 the PUT either.
-    return bool(
-        app_settings.langfuse_public_key.strip()
-        and app_settings.langfuse_secret_key.strip()
-    )
+    return bool(app_settings.langfuse_public_key.strip() and app_settings.langfuse_secret_key.strip())
 
 
 @router.get("/langfuse", response_model=LangfuseConfigResponse)
@@ -7075,11 +6644,9 @@ async def test_langfuse_connection(
     latest config.
     """
     from app.models.langfuse_config import LangfuseConfig
-    from app.services.langfuse_tracing import (
-        LANGFUSE_EXPORT_TIMEOUT,
-        areset_langfuse_client,
-        run_langfuse_blocking,
-    )
+    from app.services.langfuse_tracing import (LANGFUSE_EXPORT_TIMEOUT,
+                                               areset_langfuse_client,
+                                               run_langfuse_blocking)
 
     result = await db.execute(select(LangfuseConfig))
     config = result.scalar_one_or_none()
@@ -7130,14 +6697,10 @@ async def test_langfuse_connection(
                 host=host,
                 timeout=LANGFUSE_EXPORT_TIMEOUT,
             )
-            projects = client.api.projects.get(
-                request_options={"timeout_in_seconds": 10}
-            )
+            projects = client.api.projects.get(request_options={"timeout_in_seconds": 10})
             return bool(projects.data)
 
-        has_project = await asyncio.wait_for(
-            run_langfuse_blocking(_blocking_test), timeout=15
-        )
+        has_project = await asyncio.wait_for(run_langfuse_blocking(_blocking_test), timeout=15)
         if not has_project:
             logger.warning("Langfuse test connection: no project found (host=%s)", host)
             return {
@@ -7147,9 +6710,7 @@ async def test_langfuse_connection(
 
         # Reset cached client so the next real trace re-initializes
         await areset_langfuse_client()
-        logger.info(
-            "Langfuse test connection succeeded for %s (host=%s)", user.email, host
-        )
+        logger.info("Langfuse test connection succeeded for %s (host=%s)", user.email, host)
         return {
             "status": "success",
             "message": f"Connected to {host} — authentication passed.",
@@ -7171,10 +6732,7 @@ async def test_langfuse_connection(
         logger.warning("Langfuse test connection timed out (host=%s)", host)
         return {
             "status": "error",
-            "message": (
-                f"Connection to {host} timed out. "
-                "Check the host URL and network connectivity."
-            ),
+            "message": (f"Connection to {host} timed out. Check the host URL and network connectivity."),
         }
     except Exception as exc:
         error_msg = str(exc)
@@ -7221,9 +6779,7 @@ async def list_all_tags(
 
     for model in tag_models:
         result = await db.execute(
-            select(model.tags)
-            .where(user_visible_filter(model, user.id, user_group_ids))
-            .where(model.tags.is_not(None))
+            select(model.tags).where(user_visible_filter(model, user.id, user_group_ids)).where(model.tags.is_not(None))
         )
         for (row_tags,) in result.all():
             if isinstance(row_tags, list):
@@ -7264,16 +6820,12 @@ async def purge_all_memories(
 
     # ── PostgreSQL: style learning embeddings ───────────────────────────
     style_count_result = await db.execute(
-        select(func.count())
-        .select_from(Embedding)
-        .where(Embedding.source_type == "style_guide")
+        select(func.count()).select_from(Embedding).where(Embedding.source_type == "style_guide")
     )
     style_count = style_count_result.scalar() or 0
 
     if style_count:
-        await db.execute(
-            delete(Embedding).where(Embedding.source_type == "style_guide")
-        )
+        await db.execute(delete(Embedding).where(Embedding.source_type == "style_guide"))
 
     await db.flush()
     await db.commit()
@@ -7410,11 +6962,7 @@ async def get_my_memory(
     from app.models.agent import Agent as AgentModel
 
     agents_result = (
-        await db.execute(
-            select(AgentModel).where(
-                AgentModel.id.in_([uuid.UUID(a) for a in agent_ids])
-            )
-        )
+        await db.execute(select(AgentModel).where(AgentModel.id.in_([uuid.UUID(a) for a in agent_ids])))
         if agent_ids
         else None
     )
@@ -7497,15 +7045,11 @@ async def purge_my_memory(
 
     # 3. Clear persistent memory entries scoped to this user
     count_result = await db.execute(
-        select(func.count())
-        .select_from(AgentMemoryEntry)
-        .where(AgentMemoryEntry.user_id == user.id)
+        select(func.count()).select_from(AgentMemoryEntry).where(AgentMemoryEntry.user_id == user.id)
     )
     persistent_count = count_result.scalar() or 0
     if persistent_count:
-        await db.execute(
-            delete(AgentMemoryEntry).where(AgentMemoryEntry.user_id == user.id)
-        )
+        await db.execute(delete(AgentMemoryEntry).where(AgentMemoryEntry.user_id == user.id))
         await db.flush()
     # The user's own deletion purges the consolidation history at once (B19).
     from app.services.health.memory_history import purge_lane_consolidations
@@ -7537,9 +7081,7 @@ async def purge_my_user_profile(
 
     deleted = await purge_user_memory(str(user.id))
 
-    logger.info(
-        "User %s purged their user profile memory (%d keys)", user.email, deleted
-    )
+    logger.info("User %s purged their user profile memory (%d keys)", user.email, deleted)
     return {"status": "success", "redis_deleted": deleted}
 
 
@@ -7632,9 +7174,8 @@ async def generate_mcp_key(
     """
     import secrets
 
-    from app.api.v1.platform_settings_helpers import (
-        get_platform_settings as _load_ps,
-    )
+    from app.api.v1.platform_settings_helpers import \
+        get_platform_settings as _load_ps
     from app.core.security import bcrypt_hashpw_async
 
     ps = await _load_ps(db)
@@ -7671,9 +7212,8 @@ async def revoke_mcp_key(
     db: AsyncSession = Depends(get_db),
 ):
     """Revoke the global MCP API key (admin only)."""
-    from app.api.v1.platform_settings_helpers import (
-        get_platform_settings as _load_ps,
-    )
+    from app.api.v1.platform_settings_helpers import \
+        get_platform_settings as _load_ps
 
     ps = await _load_ps(db)
     if not ps.mcp_global_api_key_hash:
@@ -7734,9 +7274,7 @@ _BRANDING_IMAGE_FIELD_TO_KIND: dict[str, str] = {
 # Cap for absolute-URL branding values (``platform_logo`` and ``platform_og_image``).
 _BRANDING_URL_MAX_LEN = 2048
 
-_HEX_COLOR_RE = _branding_re.compile(
-    r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
-)
+_HEX_COLOR_RE = _branding_re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
 
 
 def _require_branding_string(field: str, value) -> str:
@@ -7853,9 +7391,7 @@ def _serialize_platform_settings(ps, app_settings) -> dict:
         # ``presentations.resolve_default_template_id``, so the admin form can
         # tell "explicitly chosen" from "inherited".
         "default_presentation_template_id": (
-            str(dpt)
-            if (dpt := getattr(ps, "default_presentation_template_id", None))
-            else None
+            str(dpt) if (dpt := getattr(ps, "default_presentation_template_id", None)) else None
         ),
         "has_db_license": bool(ps.enterprise_license),
         "has_env_license": bool(app_settings.enterprise_license),
@@ -7905,9 +7441,8 @@ async def get_platform_settings_endpoint(
     Returns license metadata (has_db_license, has_env_license) so the
     frontend can display the license management card properly.
     """
-    from app.api.v1.platform_settings_helpers import (
-        get_platform_settings as _load_ps,
-    )
+    from app.api.v1.platform_settings_helpers import \
+        get_platform_settings as _load_ps
     from app.core.config import settings as app_settings
 
     ps = await _load_ps(db)
@@ -7919,10 +7454,7 @@ def _has_env_llm_providers() -> bool:
     """Check if any LLM_PROVIDER_*_API_KEY env vars are set."""
     import os
 
-    return any(
-        k.startswith("LLM_PROVIDER_") and k.endswith("_API_KEY") and v.strip()
-        for k, v in os.environ.items()
-    )
+    return any(k.startswith("LLM_PROVIDER_") and k.endswith("_API_KEY") and v.strip() for k, v in os.environ.items())
 
 
 @router.put("/platform")
@@ -7947,10 +7479,10 @@ async def update_platform_settings_endpoint(
     Also accepts ``enterprise_license`` to install or remove the license PEM.
     Send ``null`` or ``""`` to remove the DB-stored license.
     """
-    from app.api.v1.platform_settings_helpers import (
-        get_platform_settings as _load_ps,
-    )
+    from app.api.v1.platform_settings_helpers import \
+        get_platform_settings as _load_ps
     from app.core.config import settings as app_settings
+
     ps = await _load_ps(db)
 
     branding_changed = False
@@ -8095,11 +7627,7 @@ async def update_platform_settings_endpoint(
                     detail="default_presentation_template_id: must be a template container UUID",
                 )
             template_row = (
-                await db.execute(
-                    select(TemplateContainer).where(
-                        TemplateContainer.id == uuid.UUID(raw_template)
-                    )
-                )
+                await db.execute(select(TemplateContainer).where(TemplateContainer.id == uuid.UUID(raw_template)))
             ).scalar_one_or_none()
             if template_row is None:
                 raise HTTPException(
@@ -8127,10 +7655,8 @@ async def update_platform_settings_endpoint(
     license_changed = False
     if "enterprise_license" in body:
         from app.enterprise.licensing import (
-            LicenseValidationError,
-            clear_license_cache,
-            validate_enterprise_license_for_install,
-        )
+            LicenseValidationError, clear_license_cache,
+            validate_enterprise_license_for_install)
         from app.enterprise.xtm_ca import XTM_CA_PEM
 
         new_pem = body["enterprise_license"] or None
@@ -8216,9 +7742,7 @@ async def update_platform_settings_endpoint(
 
     if branding_changed:
         from app.services.branding import (
-            refresh_branding_cache,
-            refresh_configured_branded_index_html,
-        )
+            refresh_branding_cache, refresh_configured_branded_index_html)
 
         await refresh_branding_cache(db)
         refresh_openapi_branding = getattr(
@@ -8257,11 +7781,9 @@ async def update_platform_settings_endpoint(
             # until a restart, which is the redeploy this toggle exists to avoid.
             from app.core.migrations import bootstrap_lock
             from app.services.brand_asset_source import downloaded_source
-            from app.services.provisioning import (
-                provision_builtin_content,
-                provision_env_providers,
-                wire_default_agents,
-            )
+            from app.services.provisioning import (provision_builtin_content,
+                                                   provision_env_providers,
+                                                   wire_default_agents)
 
             try:
                 # Bounded: boot may block on this lock forever, a request may
@@ -8349,9 +7871,8 @@ async def get_platform_quotas(
     In XTM One mode, also returns `agentic_source` so the frontend
     knows whether the agentic quota is license-piloted (read-only).
     """
-    from app.api.v1.platform_settings_helpers import (
-        get_platform_settings as _load_ps,
-    )
+    from app.api.v1.platform_settings_helpers import \
+        get_platform_settings as _load_ps
     from app.core.config import settings as app_settings
     from app.services.quota import normalize_quota_config
 
@@ -8383,16 +7904,14 @@ async def update_platform_quotas(
     after_commit: AfterCommit = Depends(run_after_commit, scope="function"),
 ):
     """Update platform-level quota configuration (admin only)."""
-    from app.api.v1.platform_settings_helpers import (
-        get_platform_settings as _load_ps,
-    )
-    from app.services.quota import invalidate_quota_cache, normalize_quota_config
+    from app.api.v1.platform_settings_helpers import \
+        get_platform_settings as _load_ps
+    from app.services.quota import (invalidate_quota_cache,
+                                    normalize_quota_config)
 
     ps = await _load_ps(db)
 
-    ps.quota_config = normalize_quota_config(
-        body.model_dump(exclude_none=False), for_write=True
-    )
+    ps.quota_config = normalize_quota_config(body.model_dump(exclude_none=False), for_write=True)
     await db.flush()
 
     # Once the change has committed: dropped before, a quota check landing in
@@ -8421,11 +7940,9 @@ async def get_my_quotas(
 ):
     """Get the authenticated user's resolved quota config and current usage."""
     from app.core.redis import redis_client
-    from app.services.quota import (
-        get_agentic_quota_periods,
-        get_user_quota_usage,
-        resolve_full_quota_info,
-    )
+    from app.services.quota import (get_agentic_quota_periods,
+                                    get_user_quota_usage,
+                                    resolve_full_quota_info)
 
     redis = await redis_client()
     resolved, sources = await resolve_full_quota_info(db, redis, user.id)
@@ -8482,10 +7999,8 @@ async def redeem_agent_failure_pool_code(
     same contract the license activation form relies on to render the reason
     inline.
     """
-    from app.services.agent_failure_pool import (
-        SupportCodeError,
-        redeem_pool_recharge_code,
-    )
+    from app.services.agent_failure_pool import (SupportCodeError,
+                                                 redeem_pool_recharge_code)
     from app.services.quota import QuotaClearBusyError
 
     try:
@@ -8509,10 +8024,7 @@ async def redeem_agent_failure_pool_code(
         action="configure",
         entity_type="general_assistant",
         entity_name="Agent failure pool",
-        summary=(
-            "Recharged all agent failure pools with support code "
-            f"{result['code_id']}"
-        ),
+        summary=(f"Recharged all agent failure pools with support code {result['code_id']}"),
         request=request,
     )
     await db.commit()
@@ -8543,11 +8055,8 @@ async def redeem_quota_support_code(
     """
     from app.services.agent_failure_pool import SupportCodeError
     from app.services.quota import QuotaClearBusyError
-    from app.services.support_codes import (
-        apply_support_code,
-        describe_grant,
-        verify_redeemable_code,
-    )
+    from app.services.support_codes import (apply_support_code, describe_grant,
+                                            verify_redeemable_code)
 
     try:
         verified = verify_redeemable_code(body.code)

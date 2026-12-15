@@ -15,15 +15,15 @@ import uuid
 from dataclasses import dataclass
 from unittest.mock import AsyncMock, patch
 
+import app.models  # noqa: F401 - registers every table on Base.metadata
 import httpx
 import pytest
-from sqlalchemy import select
-
-import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.api.v1 import knowledge_bases as kb_api
-from app.models.knowledge_base import KBSyncSource, KnowledgeBase, KnowledgeDocument
+from app.models.knowledge_base import (KBSyncSource, KnowledgeBase,
+                                       KnowledgeDocument)
 from app.models.user import User
 from app.services import kb_helpers, kb_sync
+from sqlalchemy import select
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -41,7 +41,11 @@ class World:
 
 def _scratch():
     return scratch_database(
-        "kbsyncowner", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True, refuse_other_databases=True
+        "kbsyncowner",
+        tables=ALL_TABLES,
+        extensions=("vector",),
+        skip_without_extensions=True,
+        refuse_other_databases=True,
     )
 
 
@@ -108,7 +112,9 @@ async def _sync_notion(
 
 async def _documents(sessions, kb_id) -> dict[str, KnowledgeDocument]:
     async with sessions() as db:
-        rows = (await db.execute(select(KnowledgeDocument).where(KnowledgeDocument.knowledge_base_id == kb_id))).scalars()
+        rows = (
+            await db.execute(select(KnowledgeDocument).where(KnowledgeDocument.knowledge_base_id == kb_id))
+        ).scalars()
         return {str(doc.id): doc for doc in rows}
 
 
@@ -189,9 +195,15 @@ async def test_a_page_both_sources_reach_is_one_document_kept_by_its_owner():
 async def test_a_source_still_sweeps_its_own_stale_documents():
     async with _scratch() as scratch:
         world = await _seed(scratch.sessions, "github")
-        kept = await _add_document(scratch.sessions, world, filename="kept.md", owner=world.source_a.id, source_type="github")
-        gone = await _add_document(scratch.sessions, world, filename="gone.md", owner=world.source_a.id, source_type="github")
-        other = await _add_document(scratch.sessions, world, filename="b.md", owner=world.source_b.id, source_type="github")
+        kept = await _add_document(
+            scratch.sessions, world, filename="kept.md", owner=world.source_a.id, source_type="github"
+        )
+        gone = await _add_document(
+            scratch.sessions, world, filename="gone.md", owner=world.source_a.id, source_type="github"
+        )
+        other = await _add_document(
+            scratch.sessions, world, filename="b.md", owner=world.source_b.id, source_type="github"
+        )
         async with scratch.sessions() as db:
             kb = await db.get(KnowledgeBase, world.kb.id)
             deleted = await kb_sync._delete_stale_documents(
@@ -311,7 +323,9 @@ async def test_a_document_whose_owner_is_no_source_of_its_knowledge_base_is_unow
                 other_kb = KnowledgeBase(name=f"other-{uuid.uuid4().hex[:8]}", user_id=world.user.id)
                 db.add(other_kb)
                 await db.flush()
-                foreign = KBSyncSource(knowledge_base_id=other_kb.id, user_id=world.user.id, source_type="notion", config={})
+                foreign = KBSyncSource(
+                    knowledge_base_id=other_kb.id, user_id=world.user.id, source_type="notion", config={}
+                )
                 db.add(foreign)
                 await db.commit()
             owner_id = foreign.id
@@ -319,9 +333,7 @@ async def test_a_document_whose_owner_is_no_source_of_its_knowledge_base_is_unow
         owned_by_b = await _add_document(scratch.sessions, world, filename="B.md", owner=world.source_b.id)
         async with scratch.sessions() as db:
             kb = await db.get(KnowledgeBase, world.kb.id)
-            deleted = await kb_sync._delete_stale_documents(
-                db, kb, "notion", set(), sync_source_id=world.source_a.id
-            )
+            deleted = await kb_sync._delete_stale_documents(db, kb, "notion", set(), sync_source_id=world.source_a.id)
             await db.commit()
         docs = await _documents(scratch.sessions, world.kb.id)
 

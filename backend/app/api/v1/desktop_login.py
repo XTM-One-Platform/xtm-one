@@ -34,12 +34,8 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
-from fastapi.responses import JSONResponse
-from pydantic import BaseModel
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.api.deps import get_current_runner, get_current_user_ungated, get_current_user_unlocked
+from app.api.deps import (get_current_runner, get_current_user_ungated,
+                          get_current_user_unlocked)
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import create_access_token
@@ -49,6 +45,10 @@ from app.models.user import User
 from app.services import desktop_login as svc
 from app.services.audit import log_audit
 from app.services.desktop_session import load_desktop_context
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -268,9 +268,7 @@ async def complete_desktop_login(
         entity_type="user",
         entity_id=user.id,
         entity_name=user.full_name,
-        summary=(
-            f"Confirmed a sign-in to XTM One Desktop on '{record.runner_name}' ({user.email})"
-        ),
+        summary=(f"Confirmed a sign-in to XTM One Desktop on '{record.runner_name}' ({user.email})"),
         details={"login_method": "desktop", "runner_id": record.runner_id, "login_id": login_id[:8]},
         request=request,
     )
@@ -290,7 +288,7 @@ async def decline_desktop_login(
     user: User = Depends(get_current_user_ungated),
     db: AsyncSession = Depends(get_db),
 ):
-    """"Not my machine": the person refused to hand their session over.
+    """ "Not my machine": the person refused to hand their session over.
 
     Drops the pending login so nobody else can complete THIS request within
     its window, and writes the refusal to the audit trail - the page tells the
@@ -312,10 +310,7 @@ async def decline_desktop_login(
         entity_type="user",
         entity_id=user.id,
         entity_name=user.full_name,
-        summary=(
-            f"Declined a sign-in request from XTM One Desktop on "
-            f"'{record.runner_name}' ({user.email})"
-        ),
+        summary=(f"Declined a sign-in request from XTM One Desktop on '{record.runner_name}' ({user.email})"),
         details={"runner_id": record.runner_id, "login_id": login_id[:8]},
         request=request,
     )

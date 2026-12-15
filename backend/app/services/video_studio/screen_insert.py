@@ -241,8 +241,11 @@ from dataclasses import dataclass, field, fields
 from typing import Any
 
 from app.core.color import format_hex
-from app.services.video_studio.pictures import fitted, perspective_coefficients, quad_size
-from app.services.video_studio.spec import HUE_NAMES, INSERT_DEFAULT_LIGHT, INSERT_DESPILL_WIDTH
+from app.services.video_studio.pictures import (fitted,
+                                                perspective_coefficients,
+                                                quad_size)
+from app.services.video_studio.spec import (HUE_NAMES, INSERT_DEFAULT_LIGHT,
+                                            INSERT_DESPILL_WIDTH)
 
 logger = logging.getLogger(__name__)
 
@@ -818,7 +821,9 @@ def _halo(bloom: Any, box: tuple[int, int, int, int]) -> Any:
     gx1, gy1 = min(bloom.width, math.ceil(x1 / GLOW_SCALE)), min(bloom.height, math.ceil(y1 / GLOW_SCALE))
     if gx1 <= gx0 or gy1 <= gy0:
         return np.zeros((y1 - y0, x1 - x0, 3), dtype=np.float32)
-    cut = bloom.crop((gx0, gy0, gx1, gy1)).resize(((gx1 - gx0) * GLOW_SCALE, (gy1 - gy0) * GLOW_SCALE), Image.Resampling.BILINEAR)
+    cut = bloom.crop((gx0, gy0, gx1, gy1)).resize(
+        ((gx1 - gx0) * GLOW_SCALE, (gy1 - gy0) * GLOW_SCALE), Image.Resampling.BILINEAR
+    )
     left, top = x0 - gx0 * GLOW_SCALE, y0 - gy0 * GLOW_SCALE
     padded = Image.new("RGBA", (x1 - x0, y1 - y0), (0, 0, 0, 0))
     padded.paste(cut.crop((left, top, left + x1 - x0, top + y1 - y0)), (0, 0))
@@ -854,11 +859,16 @@ def ambient_light(luma: Any, surface: Any, quad_px: Any) -> Any | None:
     grid = (max(2, round(width * scale)), max(2, round(height * scale)))
 
     def reduced(values: Any) -> Any:
-        return np.asarray(Image.fromarray(np.ascontiguousarray(values, dtype=np.float32), "F").resize(grid, Image.Resampling.BOX), dtype=np.float32)
+        return np.asarray(
+            Image.fromarray(np.ascontiguousarray(values, dtype=np.float32), "F").resize(grid, Image.Resampling.BOX),
+            dtype=np.float32,
+        )
 
     sigma = max(0.8, LIGHT_SIGMA * max(1.0, min(quad_w, quad_h)) * scale)
     share = ndimage.gaussian_filter(reduced(weight), sigma, mode="nearest")
-    low = ndimage.gaussian_filter(reduced(np.asarray(luma, dtype=np.float32) * weight), sigma, mode="nearest") / np.maximum(share, 1e-4)
+    low = ndimage.gaussian_filter(
+        reduced(np.asarray(luma, dtype=np.float32) * weight), sigma, mode="nearest"
+    ) / np.maximum(share, 1e-4)
     seen = reduced(weight) > 0.5
     if int(seen.sum()) < 4:
         return None
@@ -957,7 +967,6 @@ def colour_fidelity(seen: Any, source: Any, judged: Any) -> dict | None:
     import colorsys
 
     import numpy as np
-
     from app.services.video_studio import screens
 
     mask = np.asarray(judged, dtype=bool)
@@ -989,7 +998,9 @@ def colour_fidelity(seen: Any, source: Any, judged: Any) -> dict | None:
         turned = math.degrees(math.atan2(drawn_mean[1], drawn_mean[0]) - math.atan2(own_mean[1], own_mean[0]))
         out["hue_rotation"] = round(abs((turned + 180.0) % 360.0 - 180.0), 2)
         own_saturation = float(np.hypot(own_ycc[:, 1], own_ycc[:, 2]).mean())
-        out["saturation"] = round(float(np.hypot(drawn_ycc[:, 1], drawn_ycc[:, 2]).mean()) / max(own_saturation, 1e-3), 3)
+        out["saturation"] = round(
+            float(np.hypot(drawn_ycc[:, 1], drawn_ycc[:, 2]).mean()) / max(own_saturation, 1e-3), 3
+        )
         return out
     cb, cr = (float(v) for v in drawn_mean - own_mean)
     out["cast"] = round(math.hypot(cb, cr), 2)
@@ -1313,7 +1324,9 @@ def rectified(frame: Any, quad_px: Any, grid: tuple[int, int], *, rim: float = R
     corners = [tuple(p) for p in _grown(quad_px, rim)]
     coefficients = _solve(((0, 0), (gw, 0), (gw, gh), (0, gh)), corners)
     image = Image.fromarray(np.ascontiguousarray(frame), mode)
-    return np.asarray(image.transform((gw, gh), Image.Transform.PERSPECTIVE, coefficients, resample=Image.Resampling.BILINEAR))
+    return np.asarray(
+        image.transform((gw, gh), Image.Transform.PERSPECTIVE, coefficients, resample=Image.Resampling.BILINEAR)
+    )
 
 
 def _rim_mask(grid: tuple[int, int], rim: float = RIM) -> Any:
@@ -1498,7 +1511,9 @@ class Surface:
             return Occlusion(front, None, gain, spread)
         return Occlusion(front, round(float((inside & strong).sum()) / float(inside.sum()), 4), gain, spread)
 
-    def front(self, footage: Any, quad_px: Any, box: tuple[int, int, int, int], feather: float, *, full: bool = True) -> Front:
+    def front(
+        self, footage: Any, quad_px: Any, box: tuple[int, int, int, int], feather: float, *, full: bool = True
+    ) -> Front:
         """What stands in front of the surface in *footage* over *box* of the host (:class:`Front`): the share of
         the surface showing (feathered), what is in front, and how sure that is. With *full* - an unkeyed insert's -
         the grid's mask brought to the box is read again at the frame's own resolution and closed there
@@ -1535,7 +1550,13 @@ class Surface:
         corners = [tuple(p) for p in _grown(quad_px, RIM) - np.array([x0, y0], dtype=float)]
         coefficients = _solve(corners, ((0, 0), (gw, 0), (gw, gh), (0, gh)))
         image = Image.fromarray(np.ascontiguousarray(values, dtype=np.float32), "F")
-        mapped = image.transform((x1 - x0, y1 - y0), Image.Transform.PERSPECTIVE, coefficients, resample=Image.Resampling.BILINEAR, fillcolor=0.0)
+        mapped = image.transform(
+            (x1 - x0, y1 - y0),
+            Image.Transform.PERSPECTIVE,
+            coefficients,
+            resample=Image.Resampling.BILINEAR,
+            fillcolor=0.0,
+        )
         return np.asarray(mapped, dtype=np.float32)
 
     def _on_box(self, quad_px: Any, box: tuple[int, int, int, int]) -> tuple[Any, Any]:
@@ -1601,7 +1622,9 @@ class Surface:
         out[window] |= closed
         return out
 
-    def visible(self, footage: Any, quad_px: Any, box: tuple[int, int, int, int], feather: float, *, full: bool = True) -> tuple[Any, Any]:
+    def visible(
+        self, footage: Any, quad_px: Any, box: tuple[int, int, int, int], feather: float, *, full: bool = True
+    ) -> tuple[Any, Any]:
         """``(visible, foreground)`` over *box* of the host: the share of the surface showing (feathered), and what is in front."""
         front = self.front(footage, quad_px, box, feather, full=full)
         return front.visible, front.foreground
@@ -1652,7 +1675,9 @@ def still_subject(reference: Any, rim: Any) -> Any | None:
     surface = np.median(reference[inside].reshape(-1, 3), axis=0)
     distance = np.abs(reference - surface).max(axis=-1)
     spread = float(np.median(distance[inside]))
-    strong = ndimage.binary_opening((distance > max(STILL_CHANGE_MIN, STILL_CHANGE_SPREAD * spread)) & inside, iterations=1)
+    strong = ndimage.binary_opening(
+        (distance > max(STILL_CHANGE_MIN, STILL_CHANGE_SPREAD * spread)) & inside, iterations=1
+    )
     labels, count = ndimage.label(strong)
     if count == 0:
         return None
@@ -1945,10 +1970,12 @@ class FrameAudit:
 
     @property
     def misaligned(self) -> bool:
-        from app.services.video_studio.surface_refine import ALIGNMENT_MAX_SHARE
+        from app.services.video_studio.surface_refine import \
+            ALIGNMENT_MAX_SHARE
 
         worst = max(
-            (value for value in (self.alignment, self.alignment_found, self.alignment_drift) if value is not None), default=None
+            (value for value in (self.alignment, self.alignment_found, self.alignment_drift) if value is not None),
+            default=None,
         )
         return worst is not None and worst > ALIGNMENT_MAX_SHARE
 
@@ -2141,7 +2168,9 @@ class Matting:
             self.raw[frame] = now
         return now
 
-    def warp_of(self, picture: Any, quad: list[tuple[float, float]], size: tuple[int, int], fit: str, within: Any) -> Any:
+    def warp_of(
+        self, picture: Any, quad: list[tuple[float, float]], size: tuple[int, int], fit: str, within: Any
+    ) -> Any:
         """:func:`warp` of *picture* into *quad*, the last one drawn again when the picture and the quad are the same
         objects and values: a picture insert on a locked bezel warps once, not once a frame."""
         asked = (tuple(map(tuple, quad)), tuple(size), fit, tuple(map(tuple, within)))
@@ -2158,7 +2187,6 @@ class Matting:
         the last two drawn in a row, is not compared.
         """
         import numpy as np
-
         from app.services.video_studio import screens
 
         mask = np.asarray(matte) > 0.5
@@ -2231,7 +2259,6 @@ def _locked(
     is left along the bezel.
     """
     import numpy as np
-
     from app.services.video_studio import screens, surface_refine
     from app.services.video_studio.tracking import luma as grey_of
 
@@ -2283,7 +2310,6 @@ def _drift_of(
     read on every frame so the alignment gate judges every frame and not the first one on all of them.
     """
     import numpy as np
-
     from app.services.video_studio import screens
     from app.services.video_studio.tracking import luma as grey_of
 
@@ -2343,7 +2369,9 @@ class Band:
         return colours * (1.0 - taken)[..., None] + self.bezel * taken[..., None]
 
 
-def band_of(region: Any, matte: Any, inside: Any, distance: Any, margin: float, quad_px: Any, feather: float, sides: Any = None) -> Band:
+def band_of(
+    region: Any, matte: Any, inside: Any, distance: Any, margin: float, quad_px: Any, feather: float, sides: Any = None
+) -> Band:
     """The :class:`Band` of a keyed insert on *region* (``H x W x 3`` float over its box), its key's *matte* there.
 
     *inside* is the drawn quad's pixels (boolean), *distance* each pixel's distance to them, *margin* the margin's
@@ -2388,24 +2416,34 @@ def band_of(region: Any, matte: Any, inside: Any, distance: Any, margin: float, 
         colours = region[ys, xs].astype(np.float32)
         found = _sides(np.stack([xs + 0.5, ys + 0.5], axis=1), quad_px)
         overall = np.median(colours, axis=0)
-        by_side = np.stack([np.median(colours[found == s], axis=0) if int((found == s).sum()) >= 16 else overall for s in range(len(SIDES))])
+        by_side = np.stack(
+            [
+                np.median(colours[found == s], axis=0) if int((found == s).sum()) >= 16 else overall
+                for s in range(len(SIDES))
+            ]
+        )
     bezel = np.zeros(region.shape, dtype=np.float32)
     ty, tx = np.nonzero(share > 0)
     bezel[ty, tx] = by_side[_sides(np.stack([tx + 0.5, ty + 0.5], axis=1), quad_px)]
     return Band(share, edge, bezel)
 
 
-def bezel_colour(region: Any, matte: Any, inside: Any, distance: Any, margin: float, key: Any) -> tuple[float, float, float] | None:
+def bezel_colour(
+    region: Any, matte: Any, inside: Any, distance: Any, margin: float, key: Any
+) -> tuple[float, float, float] | None:
     """The bezel's colour around a keyed quad: the median of the margin's pixels nearest the quad that are not
     the key (as :func:`band_of` reads it per side), its key's spill clamped out; ``None`` with too few to read.
 
     *region*, *matte*, *inside* and *distance* are over the box, as :func:`band_of` takes them.
     """
     import numpy as np
-
     from app.services.video_studio import screens
 
-    clear = ~np.asarray(inside, dtype=bool) & (np.asarray(matte) < 0.1) & (distance <= max(2.0, margin * BEZEL_SAMPLE_SHARE))
+    clear = (
+        ~np.asarray(inside, dtype=bool)
+        & (np.asarray(matte) < 0.1)
+        & (distance <= max(2.0, margin * BEZEL_SAMPLE_SHARE))
+    )
     if int(clear.sum()) < 16:
         return None
     ys, xs = np.nonzero(clear)
@@ -2415,7 +2453,9 @@ def bezel_colour(region: Any, matte: Any, inside: Any, distance: Any, margin: fl
     return float(clamped[0]), float(clamped[1]), float(clamped[2])
 
 
-def bezel_sides(region: Any, matte: Any, inside: Any, distance: Any, margin: float, reach: float, quad_px: Any, key: Any) -> Any | None:
+def bezel_sides(
+    region: Any, matte: Any, inside: Any, distance: Any, margin: float, reach: float, quad_px: Any, key: Any
+) -> Any | None:
     """The bezel's colour on each side of a keyed quad: ``4 x 3`` float in :data:`SIDES` order - the median of
     the pixels within *reach* of the quad on that side that are not the key (under :data:`BAND_KEY_MATTE`: a bezel the
     surface's light tints is still the bezel; the margin's, *margin* wide, when too few are; the whole ring's for a
@@ -2425,7 +2465,6 @@ def bezel_sides(region: Any, matte: Any, inside: Any, distance: Any, margin: flo
     quad in the box's pixels.
     """
     import numpy as np
-
     from app.services.video_studio import screens
 
     clear = ~np.asarray(inside, dtype=bool) & (np.asarray(matte) < BAND_KEY_MATTE) & (distance <= margin)
@@ -2439,7 +2478,12 @@ def bezel_sides(region: Any, matte: Any, inside: Any, distance: Any, margin: flo
     colours = np.asarray(region, dtype=np.float32)[ys, xs]
     sides = _sides(np.stack([xs + 0.5, ys + 0.5], axis=1), quad_px)
     overall = np.median(colours, axis=0)
-    by_side = np.stack([np.median(colours[sides == s], axis=0) if int((sides == s).sum()) >= 16 else overall for s in range(len(SIDES))])
+    by_side = np.stack(
+        [
+            np.median(colours[sides == s], axis=0) if int((sides == s).sum()) >= 16 else overall
+            for s in range(len(SIDES))
+        ]
+    )
     clamped = screens.despill_clamp(by_side[None, :, :], key)[0]
     grey = clamped @ np.array([0.299, 0.587, 0.114], dtype=np.float32)
     for side in range(len(SIDES)):
@@ -2741,7 +2785,9 @@ def contained_quad(picture_size: tuple[int, int], quad_px: Any) -> Any | None:
         return None
     canvas_w, canvas_h = (width, width / target) if width / height > target else (height * target, height)
     left, top = (canvas_w - width) / 2.0, (canvas_h - height) / 2.0
-    a, b, c, d, e, f, g, h = _solve(((0, 0), (canvas_w, 0), (canvas_w, canvas_h), (0, canvas_h)), [tuple(p) for p in quad_px])
+    a, b, c, d, e, f, g, h = _solve(
+        ((0, 0), (canvas_w, 0), (canvas_w, canvas_h), (0, canvas_h)), [tuple(p) for p in quad_px]
+    )
     corners = []
     for x, y in ((left, top), (left + width, top), (left + width, top + height), (left, top + height)):
         w = g * x + h * y + 1.0
@@ -2816,7 +2862,12 @@ def screen_off(key: Any, bezel: Any) -> tuple[str, tuple[float, float, float]]:
     import numpy as np
 
     dark = bezel() if callable(bezel) else bezel
-    if dark is not None and float(np.asarray(dark, dtype=np.float32) @ np.array([0.299, 0.587, 0.114], dtype=np.float32)) <= MAX_BACKDROP_LUMA and not _keyish(dark, key):
+    if (
+        dark is not None
+        and float(np.asarray(dark, dtype=np.float32) @ np.array([0.299, 0.587, 0.114], dtype=np.float32))
+        <= MAX_BACKDROP_LUMA
+        and not _keyish(dark, key)
+    ):
         return "bezel", tuple(float(v) for v in dark)
     return "black", (0.0, 0.0, 0.0)
 
@@ -2844,7 +2895,9 @@ def band_key_colour(region: Any, banded: Any) -> tuple[str, float] | None:
     return (name, round(share, 4)) if share >= BAND_KEY_MIN_SHARE else None
 
 
-def _backdrop(flat: Any, banded: Any, picture: Any, quad_px: Any, key: Any, bezel: Any, light: Any, strength: float) -> tuple[Any, str | None, tuple | None]:
+def _backdrop(
+    flat: Any, banded: Any, picture: Any, quad_px: Any, key: Any, bezel: Any, light: Any, strength: float
+) -> tuple[Any, str | None, tuple | None]:
     """What a keyed layer draws under its source: ``(pixels, fill, colour)`` - *flat*, the keyed surface, unless
     a contain fit leaves bands (*banded*), then :func:`band_backdrop`'s colour with the footage's *light* laid over it
     at *strength* as over the source (:func:`lay_light`); ``fill`` ``None`` without bands."""
@@ -2862,7 +2915,9 @@ def _backdrop(flat: Any, banded: Any, picture: Any, quad_px: Any, key: Any, beze
     return under, fill, colour
 
 
-def _partly_shown(rgb: Any, front: Any, surface_share: Any, key: Any, bezel: Any, light: Any, strength: float, visibility: float) -> Any:
+def _partly_shown(
+    rgb: Any, front: Any, surface_share: Any, key: Any, bezel: Any, light: Any, strength: float, visibility: float
+) -> Any:
     """A keyed layer's pixels *rgb* (its insert all shown) with *visibility* of the insert shown: on the surface
     (*surface_share*) the rest is the colour it shows with nothing on it (:func:`screen_off`, *bezel* its colour or a
     callable reading it), the footage's *light* laid over it at *strength* as over the source; what stands in front
@@ -2909,7 +2964,10 @@ def key_read(frame: Any, quad_px: Any, key: Any) -> KeyRead:
     corners = np.asarray(quad_px, dtype=float)
     reach = max(1.0, RESIDUAL_MARGIN * width)
     x0, y0 = max(0, math.floor(corners[:, 0].min() - reach - 1)), max(0, math.floor(corners[:, 1].min() - reach - 1))
-    x1, y1 = min(width, math.ceil(corners[:, 0].max() + reach + 1)), min(height, math.ceil(corners[:, 1].max() + reach + 1))
+    x1, y1 = (
+        min(width, math.ceil(corners[:, 0].max() + reach + 1)),
+        min(height, math.ceil(corners[:, 1].max() + reach + 1)),
+    )
     if x1 - x0 < 2 or y1 - y0 < 2:
         return KeyRead()
     inside = _coverage(corners, (x0, y0, x1, y1)) > 0.5
@@ -2980,7 +3038,9 @@ class Subject:
         if share <= 0.0:
             return 0.0, None
         angle = np.radians(centres[within])
-        mean = math.degrees(math.atan2(float((shares[within] * np.sin(angle)).sum()), float((shares[within] * np.cos(angle)).sum())))
+        mean = math.degrees(
+            math.atan2(float((shares[within] * np.sin(angle)).sum()), float((shares[within] * np.cos(angle)).sum()))
+        )
         return round(share, 4), round(mean % 360.0, 1)
 
     def as_dict(self) -> dict:
@@ -2990,7 +3050,9 @@ class Subject:
     def from_dict(cls, data: Any) -> Subject | None:
         if not isinstance(data, dict) or not data.get("hues"):
             return None
-        return cls(tuple(float(share) for share in data["hues"]), int(data.get("pixels") or 0), int(data.get("frames") or 0))
+        return cls(
+            tuple(float(share) for share in data["hues"]), int(data.get("pixels") or 0), int(data.get("frames") or 0)
+        )
 
 
 def subject_of(readings: Any, key: Any, tolerance: float | None, *, feather: float, still: bool) -> Subject | None:
@@ -3006,9 +3068,8 @@ def subject_of(readings: Any, key: Any, tolerance: float | None, *, feather: flo
     left out: the surface's spill there is never its colour. ``None`` with fewer than :data:`SUBJECT_MIN_PIXELS` of it.
     """
     import numpy as np
-    from scipy import ndimage
-
     from app.services.video_studio import screens
+    from scipy import ndimage
 
     read = []
     for pixels, quad, within in readings:
@@ -3184,7 +3245,9 @@ def _around(mask: Any, pad: int) -> tuple[slice, slice] | None:
 
 def _within(window: tuple[slice, slice], part: tuple[slice, slice]) -> tuple[slice, slice]:
     """*part* (a window of an array cut by *window*) as a window of the whole."""
-    return tuple(slice(outer.start + inner.start, outer.start + inner.stop) for outer, inner in zip(window, part, strict=True))
+    return tuple(
+        slice(outer.start + inner.start, outer.start + inner.stop) for outer, inner in zip(window, part, strict=True)
+    )
 
 
 def _runs_on(hsv: Any, core: Any, key: Any, complement: bool, sigma: float) -> Any:
@@ -3195,13 +3258,17 @@ def _runs_on(hsv: Any, core: Any, key: Any, complement: bool, sigma: float) -> A
     from scipy import ndimage
 
     weight = ndimage.gaussian_filter(core.astype(np.float32), sigma)
-    member = (core & _hue_outliers(hsv, key, complement=complement, saturation=HALO_MIN_SATURATION - SPILL_FALLOFF)).astype(np.float32)
+    member = (
+        core & _hue_outliers(hsv, key, complement=complement, saturation=HALO_MIN_SATURATION - SPILL_FALLOFF)
+    ).astype(np.float32)
     count = ndimage.gaussian_filter(member, sigma)
     level = ndimage.gaussian_filter(member * hsv[..., 1], sigma) / np.maximum(count, 1e-6)
     return (weight > 0.02) & (count >= RUN_ON_SHARE * weight) & (level >= hsv[..., 1] - SPILL_FALLOFF)
 
 
-def edge_despill(colours: Any, edge: Edge | None, foreground: Any, key: Any, shows: Any = None) -> tuple[Any, float | None]:
+def edge_despill(
+    colours: Any, edge: Edge | None, foreground: Any, key: Any, shows: Any = None
+) -> tuple[Any, float | None]:
     """*colours* (``H x W x 3`` float, the footage's pixels as a keyed layer draws them) with the key's hue taken off the
     edge of what stands in front, and the share of that edge it recoloured (``None``: no edge).
 
@@ -3317,7 +3384,6 @@ def edge_limit(
     import colorsys
 
     import numpy as np
-
     from app.services.video_studio import screens
 
     if foreground is None or not despill.edge or despill.strength <= 0.0:
@@ -3426,7 +3492,9 @@ def treat_edge(
     ``(colours, the share the limit corrected, the share the despill recoloured)``."""
     if not despill.edge:
         return key_residue(colours, behind, matte, clear, coverage, scale), None, None
-    colours, limited = edge_limit(colours, before, foreground, inside, key, despill, despill.reach(scale, feather), own=edge, shows=shows)
+    colours, limited = edge_limit(
+        colours, before, foreground, inside, key, despill, despill.reach(scale, feather), own=edge, shows=shows
+    )
     colours, recoloured = edge_despill(colours, edge, foreground, key, shows)
     # Before the wrap: the insert's light wrapped onto the residue's grey would lift its chroma out of the residue's reach.
     colours = key_residue(colours, behind, matte, clear, coverage, scale)
@@ -3454,10 +3522,17 @@ class EdgeSpill:
     @classmethod
     def from_dict(cls, data: dict) -> EdgeSpill:
         after = data.get("after")
-        return cls(float(data["share"]), None if after is None else float(after), int(data.get("edge_px") or 0), float(data.get("width_px") or EDGE_SPILL_PX))
+        return cls(
+            float(data["share"]),
+            None if after is None else float(after),
+            int(data.get("edge_px") or 0),
+            float(data.get("width_px") or EDGE_SPILL_PX),
+        )
 
 
-def edge_spill(region: Any, matte: Any, inside: Any, key: Any, despill: Despill, *, scale: float, feather: float) -> EdgeSpill | None:
+def edge_spill(
+    region: Any, matte: Any, inside: Any, key: Any, despill: Despill, *, scale: float, feather: float
+) -> EdgeSpill | None:
     """The key's spill on the edge of what stands in front of a keyed surface, read on one footage frame before
     anything is drawn: the save's word on what a preview's halo gate will read there.
 
@@ -3491,10 +3566,19 @@ def edge_spill(region: Any, matte: Any, inside: Any, key: Any, despill: Despill,
     after = None
     if despill.edge:
         clamped = screens.despill_clamp(region, key, inside)
-        edge = edge_of(region, front, key, reach, drawn=clamped, declared=despill.spans(), extent=despill.reach(scale, feather))
-        treated, _limited, _recoloured = treat_edge(clamped, region, front, inside, key, despill, edge, None, None, scale=scale, feather=feather)
+        edge = edge_of(
+            region, front, key, reach, drawn=clamped, declared=despill.spans(), extent=despill.reach(scale, feather)
+        )
+        treated, _limited, _recoloured = treat_edge(
+            clamped, region, front, inside, key, despill, edge, None, None, scale=scale, feather=feather
+        )
         after = held(treated, edge)
-    return EdgeSpill(held(region, edge_of(region, front, key, reach, declared=despill.spans())), after, int(boundary.sum()), despill.width_px)
+    return EdgeSpill(
+        held(region, edge_of(region, front, key, reach, declared=despill.spans())),
+        after,
+        int(boundary.sum()),
+        despill.width_px,
+    )
 
 
 @dataclass
@@ -3551,9 +3635,8 @@ def static_fill(insert: InsertSource, first: Any, size: tuple[int, int]) -> Fill
     the host.
     """
     import numpy as np
-    from scipy import ndimage
-
     from app.services.video_studio import screens, surface_refine
+    from scipy import ndimage
 
     if insert.key is None or insert.track is not None:
         return None
@@ -3621,7 +3704,6 @@ def static_lock(insert: InsertSource, first: Any, size: tuple[int, int]) -> Lock
     *size*) -, read on the box :func:`compose` draws it on. ``None`` for an insert that is tracked, keyed (its
     :func:`static_fill` locks it), or whose quad is off the host."""
     import numpy as np
-
     from app.services.video_studio import surface_refine
 
     if insert.key is not None or insert.track is not None:
@@ -3733,7 +3815,11 @@ def compose(
 
     # What a frame drawn moves in the state - the edge hold's last mattes, the bezel locks' priors -, put back before
     # the same frame is drawn again: the next frame reads them as if it was drawn once.
-    held = (state.last, state.before, copy.deepcopy(state.refiner), copy.deepcopy(state.drift)) if state is not None else None
+    held = (
+        (state.last, state.before, copy.deepcopy(state.refiner), copy.deepcopy(state.drift))
+        if state is not None
+        else None
+    )
     layer = _compose(insert, picture, size, footage_frame, **arguments)
     if layer is None or not layer.audit.through_foreground or not layer.audit.through_edge or not layer.refinable:
         return layer
@@ -3791,11 +3877,10 @@ def _compose(
     - the key never shows through; an unkeyed one is drawn at that opacity.
     """
     import numpy as np
-    from PIL import Image
-    from scipy import ndimage
-
     from app.services.video_studio import screens, surface_refine
     from app.services.video_studio.pictures import content_box, cover_cuts
+    from PIL import Image
+    from scipy import ndimage
 
     quad, within = insert.quads(footage_frame)
     width, height = size
@@ -3814,7 +3899,11 @@ def _compose(
     region = footage[y0:y1, x0:x1].astype(np.float32) if matted else None
     filled = fill is not None and key is not None and region is not None and fill.box == box
     # A static unkeyed insert's lock (read once, on its first frame) where it was read on this very box.
-    held_lock = lock if key is None and insert.track is None and region is not None and lock is not None and lock.box == box else None
+    held_lock = (
+        lock
+        if key is None and insert.track is None and region is not None and lock is not None and lock.box == box
+        else None
+    )
     when = window_frame if window_frame is not None else footage_frame
     # How sure the mask of what stands in front is on this frame (``FrameAudit.front_confidence``).
     confidence = None
@@ -3834,7 +3923,9 @@ def _compose(
             read = surface.front(footage, quad_px, box, feather_px, full=key is None)
             confidence = read.confidence
             return read.visible, read.foreground
-        visible = state.reading(when, lambda: front_of(footage, when, feather_px).visible, fresh=insert.track is not None)
+        visible = state.reading(
+            when, lambda: front_of(footage, when, feather_px).visible, fresh=insert.track is not None
+        )
         confidence = state.confidence.get(when) if when is not None else None
         return visible, visible < 0.5
 
@@ -4062,12 +4153,21 @@ def _compose(
         bezel_by_side = fill.bezel_sides
         front = screens.despill_clamp(region, key, near & ~band.edge if band is not None else near)
         # Under the source: the filled surface, or what fills the bands a contain fit leaves.
-        under, band_fill, band_rgb = _backdrop(fill.flat, banded, picture, drawn_px, key, fill.bezel, light, insert.light)
+        under, band_fill, band_rgb = _backdrop(
+            fill.flat, banded, picture, drawn_px, key, fill.bezel, light, insert.light
+        )
         # The edge of what stands in front: the key's colour limited out of it, what the clamp leaves of
         # its hue given its neighbours' colour - the subject's own colours left -, the insert's light wrapped
         # onto it.
         edge = edge_of(
-            region, foreground, key, edge_reach, drawn=front, subject=insert.subject, declared=insert.despill.spans(), extent=insert.despill.reach(scale, feather)
+            region,
+            foreground,
+            key,
+            edge_reach,
+            drawn=front,
+            subject=insert.subject,
+            declared=insert.despill.spans(),
+            extent=insert.despill.reach(scale, feather),
         )
         surface_shows = lit * inner[..., None] + under * (1.0 - inner)[..., None]
         front, edge_spilled, edge_despilled = treat_edge(
@@ -4108,7 +4208,9 @@ def _compose(
         distance = ndimage.distance_transform_edt(~inside)
         near = distance <= margin
         near_alpha = np.clip((margin + 2.0 - distance) / 2.0, 0.0, 1.0)
-        bezel_by_side = bezel_sides(region, matte, inside, distance, margin, RESIDUAL_MARGIN * width, drawn_px - origin, key)
+        bezel_by_side = bezel_sides(
+            region, matte, inside, distance, margin, RESIDUAL_MARGIN * width, drawn_px - origin, key
+        )
         band = band_of(region, matte, inside, distance, margin, drawn_px - origin, feather, bezel_by_side)
         surfaced = inside & (matte > 0.99) & (soft < 0.01)
         luma = region @ weights
@@ -4135,7 +4237,14 @@ def _compose(
         # the bands a contain fit leaves - never the surface there.
         flat = screens.despill_clamp(region, key, near)
         under, band_fill, band_rgb = _backdrop(
-            flat, banded, picture, drawn_px, key, lambda: bezel_colour(region, matte, inside, distance, margin, key), light, insert.light
+            flat,
+            banded,
+            picture,
+            drawn_px,
+            key,
+            lambda: bezel_colour(region, matte, inside, distance, margin, key),
+            light,
+            insert.light,
         )
         # The edge of what stands in front: the key's colour limited out of it, what the clamp leaves of
         # its hue given its neighbours' colour - the subject's own colours left -, the insert's light wrapped
@@ -4225,7 +4334,9 @@ def _compose(
 
     # Partly shown: the surface is judged - its key, its bezel, its edge -, never what the fade does to the insert.
     whole = visibility >= 1.0
-    audit = FrameAudit(edge_hold=overlap, visibility=None if whole else round(float(visibility), 3), others_cut=cut_share)
+    audit = FrameAudit(
+        edge_hold=overlap, visibility=None if whole else round(float(visibility), 3), others_cut=cut_share
+    )
     if insert.fit == "cover":
         # A cover fit cutting the source's own content to fill the quad's shape: a sidebar, a column goes.
         quad_w, quad_h = quad_size(tuple(map(tuple, drawn_px - origin)))
@@ -4314,7 +4425,9 @@ def _compose(
             matte_hits = matte.hits
         # The key's hue past the quad on the whole footage frame: what no margin of the layer reaches.
         if whole and key is not None:
-            spill = key_spill(footage, key, drawn_px, insert.others, subject=insert.subject, declared=insert.despill.spans())
+            spill = key_spill(
+                footage, key, drawn_px, insert.others, subject=insert.subject, declared=insert.despill.spans()
+            )
             audit.key_spill, audit.key_spill_box = spill.share, spill.box
             audit.key_spill_side, audit.key_spill_to = spill.joined, spill.reaches
         # What every gate reads, once: the source's own key hue, the filled contain bands, what stands in front
@@ -4400,7 +4513,9 @@ def _compose(
             # Read on the keyed surface alone, against the footage before any despill: the footage's own grey
             # surroundings the quad overlaps are a fact, never the key's residue.
             judged_rim = inside & (source_alpha >= 0.5) & ~source_hue
-            rim = _rim_share(composed, shown, lit, alpha, clear, judged_rim, key, scale, footage=region, matte=raw_matte)
+            rim = _rim_share(
+                composed, shown, lit, alpha, clear, judged_rim, key, scale, footage=region, matte=raw_matte
+            )
             audit.rim, audit.rim_edge, audit.rim_light = rim.share, rim.edge, rim.light
             audit.rim_surroundings, audit.rim_whole, audit.rim_off = rim.surroundings, rim.whole, rim.off
             if evidence and audit.rimmed and rim.hits is not None:
@@ -4743,7 +4858,6 @@ def key_residue(colours: Any, shows: Any, matte: Any, clear: Clear | None, cover
     its part the key reads clear is never touched.
     """
     import numpy as np
-
     from app.services.video_studio import screens
 
     if clear is None or matte is None or shows is None:
@@ -4759,7 +4873,11 @@ def key_residue(colours: Any, shows: Any, matte: Any, clear: Clear | None, cover
     pixels = drawn[zone]
     ycc = screens.to_ycc(pixels)
     grey = np.clip((screens.MIN_HUE_CHROMA - np.hypot(ycc[:, 1], ycc[:, 2])) / (0.5 * screens.MIN_HUE_CHROMA), 0.0, 1.0)
-    share = np.clip((keyed[zone] - KEY_CLEAR_MATTE) / (1.0 - KEY_CLEAR_MATTE), 0.0, 1.0) * grey * np.clip(covered[zone], 0.0, 1.0)
+    share = (
+        np.clip((keyed[zone] - KEY_CLEAR_MATTE) / (1.0 - KEY_CLEAR_MATTE), 0.0, 1.0)
+        * grey
+        * np.clip(covered[zone], 0.0, 1.0)
+    )
     drawn[zone] = pixels + (np.asarray(shows, dtype=np.float32)[window][zone] - pixels) * share[:, None]
     return out
 
@@ -4836,7 +4954,6 @@ def _rim_share(
     over the insert - and gated (``off``), the footage's own grey never.
     """
     import numpy as np
-
     from app.services.video_studio import screens
 
     if clear is None:
@@ -4879,7 +4996,9 @@ def _rim_share(
         rim = rim | (grey & ~surface)
     if (share is None and off is None) or not rim.any():
         return RimRead(share, clear.edge, surroundings=surroundings, whole=whole, off=off)
-    greyed = (np.hypot(lit_ycc[:, 1], lit_ycc[:, 2]) < screens.MIN_HUE_CHROMA) & (np.asarray(drawn, dtype=np.float32)[window][band] >= 0.5)
+    greyed = (np.hypot(lit_ycc[:, 1], lit_ycc[:, 2]) < screens.MIN_HUE_CHROMA) & (
+        np.asarray(drawn, dtype=np.float32)[window][band] >= 0.5
+    )
     hits = np.zeros(np.asarray(judged).shape, dtype=bool)
     placed = np.zeros(band.shape, dtype=bool)
     placed[band] = rim
@@ -4952,7 +5071,10 @@ def _hsv(rgb: Any) -> Any:
     import numpy as np
     from PIL import Image
 
-    return np.asarray(Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8), "RGB").convert("HSV"), dtype=np.float32) / 255.0
+    return (
+        np.asarray(Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8), "RGB").convert("HSV"), dtype=np.float32)
+        / 255.0
+    )
 
 
 def _hue_outliers(hsv: Any, key: Any, *, complement: bool, saturation: float = HALO_MIN_SATURATION) -> Any:
@@ -5040,7 +5162,10 @@ def _hue_saturation(pixels: Any) -> tuple[Any, Any, Any]:
     delta = top - low
     safe = np.maximum(delta, 1e-6)
     r, g, b = pixels[:, 0], pixels[:, 1], pixels[:, 2]
-    hue = np.where(top == r, ((g - b) / safe) % 6.0, np.where(top == g, (b - r) / safe + 2.0, (r - g) / safe + 4.0)) * 60.0
+    hue = (
+        np.where(top == r, ((g - b) / safe) % 6.0, np.where(top == g, (b - r) / safe + 2.0, (r - g) / safe + 4.0))
+        * 60.0
+    )
     saturation = np.where(top > 0, delta / np.maximum(top, 1e-6), 0.0)
     return np.where(delta > 1e-6, hue, 0.0), saturation, top
 
@@ -5103,7 +5228,9 @@ def _despill_margin(rgb: Any, key: Any, where: Any, scale: float) -> Any:
     ky, kx = ys[keyed], xs[keyed]
     around = weight[ky, kx]
     local = np.where(around > 1e-3, total[ky, kx] / np.maximum(around, 1e-3), luma[ky, kx])
-    strength = np.clip((saturation[keyed] - DESPILL_MIN_SATURATION) / (RESIDUAL_MIN_SATURATION - DESPILL_MIN_SATURATION), 0.0, 1.0)
+    strength = np.clip(
+        (saturation[keyed] - DESPILL_MIN_SATURATION) / (RESIDUAL_MIN_SATURATION - DESPILL_MIN_SATURATION), 0.0, 1.0
+    )
     out = np.array(rgb, dtype=np.float32, copy=True)
     out[ky, kx] = pixels[keyed] * (1.0 - strength[:, None]) + local[:, None] * strength[:, None]
     return out
@@ -5157,7 +5284,9 @@ class HaloRead:
     hue: float | None = None
 
 
-def _halo_share(hsv: Any, foreground: Any, inside: Any, key: Any, scale: float, *, own: Edge | None = None, source: Any = None) -> HaloRead:
+def _halo_share(
+    hsv: Any, foreground: Any, inside: Any, key: Any, scale: float, *, own: Edge | None = None, source: Any = None
+) -> HaloRead:
     """Hue outliers along the foreground's edge, a share of that edge: the key's green left on a person's
     fringe, the magenta an inverted despill leaves; nothing read without a foreground. *hsv* is the composed frame's
     (:func:`_hsv`).
@@ -5193,7 +5322,11 @@ def _halo_share(hsv: Any, foreground: Any, inside: Any, key: Any, scale: float, 
     touched = counted & own.clamped if own.clamped is not None else np.zeros(band.shape, dtype=bool)
     total = float(band.sum())
     return HaloRead(
-        round(float(counted.sum()) / total, 4), left_out, length, round(float(touched.sum()) / total, 4), _mean_hue(hsv, counted)
+        round(float(counted.sum()) / total, 4),
+        left_out,
+        length,
+        round(float(touched.sum()) / total, 4),
+        _mean_hue(hsv, counted),
     )
 
 
@@ -5213,7 +5346,9 @@ def _halo_band(foreground: Any, inside: Any, scale: float, source: Any = None) -
     from scipy import ndimage
 
     reach = max(2, math.ceil(2.5 * scale))
-    band = (ndimage.binary_dilation(foreground, iterations=reach) & ~ndimage.binary_erosion(foreground, iterations=reach)) & inside
+    band = (
+        ndimage.binary_dilation(foreground, iterations=reach) & ~ndimage.binary_erosion(foreground, iterations=reach)
+    ) & inside
     boundary = foreground & ~ndimage.binary_erosion(foreground, iterations=1) & inside
     if source is not None:
         band &= ~source
@@ -5222,7 +5357,15 @@ def _halo_band(foreground: Any, inside: Any, scale: float, source: Any = None) -
 
 
 def _halo_crop(
-    composed: Any, hsv: Any, foreground: Any, inside: Any, key: Any, scale: float, *, own: Edge | None = None, source: Any = None
+    composed: Any,
+    hsv: Any,
+    foreground: Any,
+    inside: Any,
+    key: Any,
+    scale: float,
+    *,
+    own: Edge | None = None,
+    source: Any = None,
 ) -> Any:
     """The worst stretch of a halo as the frame shows it: the composed pixels (``H x W x 3`` over the box) around
     the largest cluster of the hue outliers :func:`_halo_share` counts, :data:`HALO_CROP_MARGIN_PX` of a 1080p frame
@@ -5444,7 +5587,10 @@ def key_spill(
     rows, cols = small.shape[:2]
     surfaces = Image.new("L", (cols, rows), 0)
     draw = ImageDraw.Draw(surfaces)
-    for corners in (np.asarray(quad_px, dtype=float), *(np.array([(x * width, y * height) for x, y in other], dtype=float) for other in others)):
+    for corners in (
+        np.asarray(quad_px, dtype=float),
+        *(np.array([(x * width, y * height) for x, y in other], dtype=float) for other in others),
+    ):
         draw.polygon([(float(x) / step, float(y) / step) for x, y in corners], fill=255)
     reach = (KEY_MARGIN * width + 2.0) / step
     outside = ndimage.distance_transform_edt(np.asarray(surfaces) == 0) > reach
@@ -5493,9 +5639,8 @@ def _joined_side(
     or a floor - or for one running past ``surface_refine.HIDDEN_REACH`` of the quad's span across that side: a
     key-coloured wall, which the save never widens the quad onto either."""
     import numpy as np
-    from scipy import ndimage
-
     from app.services.video_studio.surface_refine import HIDDEN_REACH
+    from scipy import ndimage
 
     region = np.asarray(region, dtype=bool)
     inside = np.asarray(inside, dtype=bool)
@@ -5567,7 +5712,9 @@ def _crop_around(composed: Any, hits: Any, scale: float, join: int) -> Any:
     return Image.fromarray(np.clip(composed[y0:y1, x0:x1], 0, 255).astype(np.uint8), "RGB")
 
 
-def draw(insert: InsertSource, picture: Any, size: tuple[int, int], footage_frame: int | None = None) -> tuple[bytes, bytes | None]:
+def draw(
+    insert: InsertSource, picture: Any, size: tuple[int, int], footage_frame: int | None = None
+) -> tuple[bytes, bytes | None]:
     """The PNG of *picture* (the insert's source frame) mapped onto its quad at *size*, and its glow's when it glows.
 
     Unmatted: the frame server draws through :func:`compose` with the footage.
@@ -5737,7 +5884,9 @@ def keyed_on(insert: InsertSource, first: Any) -> InsertSource:
     keyed = insert.key.sampled(first, [(x * width, y * height) for x, y in quad])
     used = keyed.key()
     label = insert.label or "A screen insert"
-    spread = f", spread {keyed.spread:.3f} (tolerance {keyed.matte_tolerance():.2f})" if keyed.spread is not None else ""
+    spread = (
+        f", spread {keyed.spread:.3f} (tolerance {keyed.matte_tolerance():.2f})" if keyed.spread is not None else ""
+    )
     if insert.key.color not in dict(screens.KEY_CANDIDATES):
         logger.info("%s keys on %s as written%s", label, used.hex, spread)
     elif keyed.rgb is not None:

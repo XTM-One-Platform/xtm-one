@@ -13,9 +13,9 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.integrations.providers import defender as df
-from app.integrations.providers.defender import _odata_filter_error, build_tools
+from app.integrations.providers.defender import (_odata_filter_error,
+                                                 build_tools)
 from app.tools.base import CallableToolExecutor, ToolCall
 
 

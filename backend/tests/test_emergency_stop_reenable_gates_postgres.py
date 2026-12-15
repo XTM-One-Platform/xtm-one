@@ -12,11 +12,11 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 import pytest
-from fastapi import HTTPException
-
 from app.services.assignment_pause import PANIC_STOP_REASON
+from fastapi import HTTPException
 from tests.test_agent_builder_schedule_postgres import _update
-from tests.test_assignment_update_explicit_null_postgres import _put, _seed, _stored
+from tests.test_assignment_update_explicit_null_postgres import (_put, _seed,
+                                                                 _stored)
 from tests.test_provisioning_postgres import _temp_database
 
 pytestmark = pytest.mark.integration
@@ -35,9 +35,7 @@ async def test_the_power_toggle_refuses_an_emergency_stopped_assignment():
         user, assignment_id = await _seed(sessionmaker, **_STOPPED)
 
         with pytest.raises(HTTPException) as refused:
-            await _put(
-                sessionmaker, user, assignment_id, {"enabled": True, "name": "Renamed"}
-            )
+            await _put(sessionmaker, user, assignment_id, {"enabled": True, "name": "Renamed"})
 
         assert refused.value.status_code == 409
         assert refused.value.detail["code"] == "emergency_stop"

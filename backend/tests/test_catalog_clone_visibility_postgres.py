@@ -28,12 +28,8 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
-import pytest
-from fastapi import HTTPException
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
+import pytest
 from app.api.v1 import public_catalog
 from app.core.config import settings
 from app.models.agent import Agent
@@ -48,6 +44,9 @@ from app.models.prompt import Prompt
 from app.models.prompt_version import PromptVersion
 from app.models.user import User
 from app.models.variable import Variable
+from fastapi import HTTPException
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -97,45 +96,71 @@ async def _seed(session: async_sessionmaker) -> SimpleNamespace:
         }
 
         victim_integration = Integration(
-            user_id=victim.id, provider="github", name="Victim GitHub",
-            auth_type="api_key", status="connected",
+            user_id=victim.id,
+            provider="github",
+            name="Victim GitHub",
+            auth_type="api_key",
+            status="connected",
         )
         installer_integration = Integration(
-            user_id=installer.id, provider="github", name="Installer GitHub",
-            auth_type="api_key", status="connected",
+            user_id=installer.id,
+            provider="github",
+            name="Installer GitHub",
+            auth_type="api_key",
+            status="connected",
         )
         open_integration = Integration(
-            user_id=publisher.id, provider="opencti", name="Shared OpenCTI",
-            auth_type="api_key", status="connected", is_company_managed=True,
+            user_id=publisher.id,
+            provider="opencti",
+            name="Shared OpenCTI",
+            auth_type="api_key",
+            status="connected",
+            is_company_managed=True,
         )
         restricted_integration = Integration(
-            user_id=publisher.id, provider="slack", name="Audience Slack",
-            auth_type="api_key", status="connected", **narrowed,
+            user_id=publisher.id,
+            provider="slack",
+            name="Audience Slack",
+            auth_type="api_key",
+            status="connected",
+            **narrowed,
         )
         restricted_kb = KnowledgeBase(user_id=publisher.id, name="Audience KB", **narrowed)
         restricted_server = MCPServer(
-            user_id=publisher.id, name="Audience MCP", transport="http",
-            url="https://mcp.example.invalid", **narrowed,
-        )
-        restricted_tool = CustomTool(
-            user_id=publisher.id, name="Audience tool", description="d",
-            js_function="return 1", **narrowed,
-        )
-        restricted_skill = AgentSkill(
-            user_id=publisher.id, name="Audience skill", content="c", **narrowed
-        )
-        restricted_prompt = Prompt(
-            user_id=publisher.id, name="Audience prompt", description="d", content="c",
+            user_id=publisher.id,
+            name="Audience MCP",
+            transport="http",
+            url="https://mcp.example.invalid",
             **narrowed,
         )
-        victim_variable = Variable(
-            user_id=victim.id, name="VICTIM_VAR", value="victim-value", is_secret=False
+        restricted_tool = CustomTool(
+            user_id=publisher.id,
+            name="Audience tool",
+            description="d",
+            js_function="return 1",
+            **narrowed,
         )
+        restricted_skill = AgentSkill(user_id=publisher.id, name="Audience skill", content="c", **narrowed)
+        restricted_prompt = Prompt(
+            user_id=publisher.id,
+            name="Audience prompt",
+            description="d",
+            content="c",
+            **narrowed,
+        )
+        victim_variable = Variable(user_id=victim.id, name="VICTIM_VAR", value="victim-value", is_secret=False)
         db.add_all(
             [
-                victim_integration, installer_integration, open_integration,
-                restricted_integration, restricted_kb, restricted_server,
-                restricted_tool, restricted_skill, restricted_prompt, victim_variable,
+                victim_integration,
+                installer_integration,
+                open_integration,
+                restricted_integration,
+                restricted_kb,
+                restricted_server,
+                restricted_tool,
+                restricted_skill,
+                restricted_prompt,
+                victim_variable,
             ]
         )
         await db.flush()
@@ -208,12 +233,8 @@ async def _install(session, seed, user_id, bindings=None):
         )
     async with session() as db:
         clone = await db.get(Agent, uuid.UUID(response.id))
-        [assignment] = (
-            await db.execute(select(Assignment).where(Assignment.agent_id == clone.id))
-        ).scalars().all()
-        copied_values = (
-            await db.execute(select(Variable.value).where(Variable.user_id == user_id))
-        ).scalars().all()
+        [assignment] = (await db.execute(select(Assignment).where(Assignment.agent_id == clone.id))).scalars().all()
+        copied_values = (await db.execute(select(Variable.value).where(Variable.user_id == user_id))).scalars().all()
         return clone, assignment, copied_values
 
 
@@ -262,11 +283,7 @@ async def test_a_non_admin_installer_never_gets_a_narrowed_resource_by_reference
         async with session() as db:
             for model in (MCPServer, CustomTool, AgentSkill, Prompt):
                 copies = (
-                    await db.execute(
-                        select(func.count()).select_from(model).where(
-                            model.user_id == seed.installer_id
-                        )
-                    )
+                    await db.execute(select(func.count()).select_from(model).where(model.user_id == seed.installer_id))
                 ).scalar_one()
                 assert copies == 0, model.__name__
         # The publisher's budget is carried at the installer's ceiling.
@@ -281,12 +298,10 @@ async def test_a_non_admin_installer_never_gets_a_narrowed_resource_by_reference
         assert clone.slug == "published-copy"
         async with session() as db:
             versions = (
-                await db.execute(
-                    select(PromptVersion.commit_message).where(
-                        PromptVersion.agent_id == clone.id
-                    )
-                )
-            ).scalars().all()
+                (await db.execute(select(PromptVersion.commit_message).where(PromptVersion.agent_id == clone.id)))
+                .scalars()
+                .all()
+            )
         assert versions == ["Initial version"]
 
 
@@ -330,14 +345,11 @@ async def test_an_install_says_what_it_did_not_copy_and_why():
     async with _temp_database("catalog_clone_said") as session:
         seed = await _seed(session)
 
-        member = await _install_response(
-            session, seed, seed.installer_id, {"github": [seed.installer_integration]}
-        )
+        member = await _install_response(session, seed, seed.installer_id, {"github": [seed.installer_integration]})
         admin = await _install_response(session, seed, seed.admin_id)
 
     assert member.warnings == [
-        "1 integration of the agent was not connected: it is not shared with you. "
-        "Connect your own in the copy.",
+        "1 integration of the agent was not connected: it is not shared with you. Connect your own in the copy.",
         "1 MCP server of the agent was not copied: it is not shared with you.",
         "1 knowledge base of the agent was copied as your own, empty: add its documents.",
         "1 custom tool of the agent was not copied: it is not shared with you.",
@@ -360,9 +372,7 @@ async def test_an_install_says_what_a_catalog_copy_never_carries():
             agent = await db.get(Agent, seed.agent_id)
             agent.handover_agent_ids = [str(uuid.uuid4()), str(uuid.uuid4())]
             agent.channel_config = {"telegram": {"channel_bot_id": str(uuid.uuid4())}}
-            [assignment] = (
-                await db.execute(select(Assignment).where(Assignment.agent_id == agent.id))
-            ).scalars().all()
+            [assignment] = (await db.execute(select(Assignment).where(Assignment.agent_id == agent.id))).scalars().all()
             assignment.tool_sources = [str(uuid.uuid4())]
             await db.commit()
 
@@ -389,11 +399,7 @@ async def test_the_catalog_discloses_only_what_the_owner_could_resolve():
         async with session() as db:
             installer = await db.get(User, seed.installer_id)
             detail = json.loads(
-                (
-                    await public_catalog.get_public_agent(
-                        agent_id=str(seed.agent_id), user=installer, db=db
-                    )
-                ).body
+                (await public_catalog.get_public_agent(agent_id=str(seed.agent_id), user=installer, db=db)).body
             )
             bundle = json.loads(
                 (

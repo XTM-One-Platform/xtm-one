@@ -6,7 +6,6 @@ import uuid
 from typing import Any
 
 import pytest
-
 from app.services import work_item_references as refs
 from app.services.chat_framing import message_with_briefs
 

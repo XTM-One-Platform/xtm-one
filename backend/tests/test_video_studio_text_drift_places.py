@@ -95,9 +95,8 @@ def test_run_clip_crops_each_located_place(tmp_path):
     from types import SimpleNamespace
     from unittest import mock
 
-    from PIL import Image
-
     from app.services.video_studio import runners
+    from PIL import Image
 
     paths = {}
     for name in text_drift.FRAMES:

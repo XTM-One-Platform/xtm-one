@@ -18,17 +18,16 @@ import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import httpx
-import pytest
-from sqlalchemy import select, update
-
 import app.api.oauth_callbacks as callbacks
 import app.models  # noqa: F401 - registers every table on Base.metadata
+import httpx
+import pytest
 from app.core.security import decrypt_value, encrypt_value
 from app.models.audit_log import AuditLog
 from app.models.integration import Integration
 from app.models.oauth_default import OAuthDefault
 from app.models.user import User
+from sqlalchemy import select, update
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

@@ -23,12 +23,11 @@ from urllib.parse import urlparse
 
 import numpy as np
 import pytest
-from PIL import Image
-
 from app.services import web_fetch
 from app.services.browser_profiles import browser
 from app.services.browser_profiles.browser import TargetPolicy
 from app.services.video_studio import capture, scroll_pacing, spec
+from PIL import Image
 
 pytestmark = pytest.mark.chromium
 
@@ -179,7 +178,9 @@ async def _record(start_url: str, workdir: str) -> tuple[capture.CaptureResult, 
         )
     )
     try:
-        result = await capture.record_take(script, workdir=workdir, profile=None, start_url=start_url, policy=TargetPolicy(), max_seconds=60)
+        result = await capture.record_take(
+            script, workdir=workdir, profile=None, start_url=start_url, policy=TargetPolicy(), max_seconds=60
+        )
     except Exception as exc:
         if "Executable doesn't exist" in str(exc) or "playwright install" in str(exc).lower():
             if os.environ.get("REQUIRE_CHROMIUM") == "1":
@@ -189,7 +190,9 @@ async def _record(start_url: str, workdir: str) -> tuple[capture.CaptureResult, 
     return result, script
 
 
-@pytest.mark.parametrize(("path", "context", "progress"), [("/", "webgl2", "wheel"), ("/2d", "2d", "transform")], ids=["webgl", "2d"])
+@pytest.mark.parametrize(
+    ("path", "context", "progress"), [("/", "webgl2", "wheel"), ("/2d", "2d", "transform")], ids=["webgl", "2d"]
+)
 async def test_a_scroll_step_over_a_force_graph_plays_at_the_take_s_60_fps(site, path, context, progress):
     with tempfile.TemporaryDirectory() as workdir:
         result, script = await _record(site.rstrip("/") + path, workdir)
@@ -211,7 +214,9 @@ async def test_a_scroll_step_over_a_force_graph_plays_at_the_take_s_60_fps(site,
         # past them, a few tenths of a second for a 2D canvas rastered on a loaded machine's CPU.
         turned = [t for t, _delta in sent[: next(i for i, (_t, delta) in enumerate(sent) if delta == BY) + 1]]
         paint = max(b - a for a, b in itertools.pairwise(turned))
-        assert 1.5 - 0.3 <= end - start <= 1.5 + 0.3 + paint, f"the wheel turned over the step's seconds: {end - start:.3f} s"
+        assert 1.5 - 0.3 <= end - start <= 1.5 + 0.3 + paint, (
+            f"the wheel turned over the step's seconds: {end - start:.3f} s"
+        )
         if context == "webgl2":
             assert all(tick[2] is None for tick in surface["ticks"]), "a WebGL canvas has no 2D transform to read"
         else:
@@ -219,7 +224,12 @@ async def test_a_scroll_step_over_a_force_graph_plays_at_the_take_s_60_fps(site,
             first, last = surface["ticks"][0][2], surface["ticks"][-1][2]
             assert first[0] == pytest.approx(1.5) and last[0] / first[0] == pytest.approx(2**1.2, rel=0.01)
         paced = scroll_pacing.pace(
-            result.frames, result.events, workdir=workdir, fps=script.fps, pixel_ratio=result.pixel_ratio, painted=result.painted
+            result.frames,
+            result.events,
+            workdir=workdir,
+            fps=script.fps,
+            pixel_ratio=result.pixel_ratio,
+            painted=result.painted,
         )
         [scroll] = scroll_event["scrolls"]
         assert scroll["scroller"] == "canvas" and scroll["progress"] == progress, scroll
@@ -229,7 +239,7 @@ async def test_a_scroll_step_over_a_force_graph_plays_at_the_take_s_60_fps(site,
         else:
             assert scroll["fps"] == 60.0 and scroll["painted"] < 54, scroll
             # 2 ** (600 * 0.002): how far the graph's wheel zooms 600 px of it.
-            assert scroll["zoom"] == pytest.approx(2 ** 1.2, rel=0.08), scroll
+            assert scroll["zoom"] == pytest.approx(2**1.2, rel=0.08), scroll
         during = [(t, name) for t, name in paced.frames if start <= t <= end]
         assert len(during) >= 0.9 * 60 * (end - start) - 1
         # A frame repeats the one before only where the wheel moved under a pixel between them: its last turn of a
@@ -257,4 +267,6 @@ async def test_a_scroll_step_over_a_force_graph_plays_at_the_take_s_60_fps(site,
         rate = scroll_pacing.take_rate(result.events, captured_frames=len(result.frames), duration=result.duration)
         assert rate.scrolls and rate.fps >= 54 and not rate.steps, rate
         words = scroll_pacing.scroll_steps_words(result.events)
-        assert words.startswith(f"Scroll steps: step 1 (scroll) zoomed a canvas: painted at {scroll['painted']:.1f} fps, "), words
+        assert words.startswith(
+            f"Scroll steps: step 1 (scroll) zoomed a canvas: painted at {scroll['painted']:.1f} fps, "
+        ), words

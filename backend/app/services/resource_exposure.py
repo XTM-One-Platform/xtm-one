@@ -64,9 +64,6 @@ from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Any
 
-from sqlalchemy import Text, and_, case, cast, func, or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.utils import safe_uuid
 from app.models.a2a import A2AExposure
 from app.models.agent import Agent
@@ -85,22 +82,15 @@ from app.models.prompt import Prompt
 from app.models.user import User
 from app.models.variable import Variable
 from app.services.integration_credentials import (
-    PER_USER_CREDENTIAL_MODE,
-    ShareConsentRefusedError,
-    apply_oauth_share_consent,
-    canonical_integration_ids,
-    flatten_binding_ids,
-    flow_integration_refs,
-    may_consent_to_share,
-    normalize_acting_user_id,
-    pipeline_ref_custom_tool_ids,
-    pipeline_ref_integration_ids,
-    record_token_owner_on_transfer,
-    requested_share_choice,
-    users_seeing_integration,
-    withheld_integration_ids,
-)
+    PER_USER_CREDENTIAL_MODE, ShareConsentRefusedError,
+    apply_oauth_share_consent, canonical_integration_ids, flatten_binding_ids,
+    flow_integration_refs, may_consent_to_share, normalize_acting_user_id,
+    pipeline_ref_custom_tool_ids, pipeline_ref_integration_ids,
+    record_token_owner_on_transfer, requested_share_choice,
+    users_seeing_integration, withheld_integration_ids)
 from app.services.variable_resolver import extract_variable_ids
+from sqlalchemy import Text, and_, case, cast, func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 MAX_ENTITIES_PER_KIND = 200
 MAX_LISTED_PEOPLE = 20
@@ -1263,7 +1253,8 @@ async def per_user_integrations(db: AsyncSession, pairs: Iterable[tuple[Any, Any
     the person's own rows (``truncated`` says the answer is incomplete).
     """
     from app.services.integration_tools import template_candidate_filter
-    from app.services.integration_user_credentials import CREDENTIAL_MODE_PER_USER, connected_for_clause
+    from app.services.integration_user_credentials import (
+        CREDENTIAL_MODE_PER_USER, connected_for_clause)
 
     requests: dict[int, tuple[uuid.UUID | None, set[str], bool]] = {}
     for assignment, agent in pairs:
@@ -2389,7 +2380,8 @@ async def _ids_writer_cannot_see(
     if not wanted:
         return set()
     if kind == RESOURCE_INTEGRATION:
-        from app.services.integration_credentials import integration_ids_writer_cannot_see
+        from app.services.integration_credentials import \
+            integration_ids_writer_cannot_see
 
         return await integration_ids_writer_cannot_see(db, actor_id, is_admin=is_admin, ids=wanted, stored=())
     if is_admin and kind != RESOURCE_VARIABLE:
@@ -2576,7 +2568,8 @@ async def _proposed_a2a_exposure(db: AsyncSession, stored: Any, proposed: Any) -
     """Whether *proposed* will be exposed over A2A once saved, when its
     bindings decide it: an exposure follows an inbound A2A binding
     (``app.a2a.hooks``). ``None`` leaves the live exposure the answer."""
-    from app.a2a.providers import bound_integration_ids, inbound_integration_ids
+    from app.a2a.providers import (bound_integration_ids,
+                                   inbound_integration_ids)
 
     async def inbound(agent: Any) -> set[uuid.UUID]:
         if agent is None or not bound_integration_ids(agent):

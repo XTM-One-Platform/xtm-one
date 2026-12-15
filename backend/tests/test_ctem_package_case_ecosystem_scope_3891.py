@@ -15,12 +15,11 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from sqlalchemy import select
-from sqlalchemy.dialects import postgresql
-
 from app.models.organization_asset import OrganizationAssetSoftware
 from app.services import ctem_case_versions as versions
 from app.services import ctem_version_match as version_match
+from sqlalchemy import select
+from sqlalchemy.dialects import postgresql
 
 # repo-a, repo-b: npm tar 7.5.24; repo-c, repo-d: the Rust crate tar 0.4.46.
 _INVENTORY = [

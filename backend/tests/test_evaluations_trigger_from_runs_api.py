@@ -2,13 +2,12 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
 from app.api import deps
 from app.api.v1 import evaluations as evaluations_api
 from app.core.database import get_db
 from app.models.evaluation import EvaluationRun
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 
 class _ScalarsResult:
@@ -108,9 +107,7 @@ def _stub_snapshot_check(monkeypatch):
     async def _all_resolve(_db, runs):
         return {run.id: [] for run in runs}
 
-    monkeypatch.setattr(
-        "app.services.evaluation_engine.batch_compute_run_replayability", _all_resolve
-    )
+    monkeypatch.setattr("app.services.evaluation_engine.batch_compute_run_replayability", _all_resolve)
 
 
 @pytest.fixture
@@ -220,7 +217,6 @@ async def test_trigger_from_runs_success_with_variation(monkeypatch, evaluations
     async def _get_eval(_db, _uid, _eid, _groups, *, is_admin=False):
         return evaluation
 
-
     async def _audit(*_args, **_kwargs):
         return None
 
@@ -240,14 +236,13 @@ async def test_trigger_from_runs_success_with_variation(monkeypatch, evaluations
     monkeypatch.setattr(evaluations_api, "_get_user_evaluation", _get_eval)
     monkeypatch.setattr(evaluations_api, "log_audit", _audit)
     monkeypatch.setattr(evaluations_api, "_build_run_response", _build_resp)
+
     async def _noop_enqueue(*_a, **_k):
         # Must carry an ``id``: the endpoint stamps it onto every run it
         # creates as ``owner_execution_id``, in the same commit.
         return SimpleNamespace(id=uuid.uuid4())
 
-    monkeypatch.setattr(
-        "app.services.evaluation_engine.stage_evaluation_execution", _noop_enqueue
-    )
+    monkeypatch.setattr("app.services.evaluation_engine.stage_evaluation_execution", _noop_enqueue)
 
     with evaluations_client(fake_db) as client:
         resp = client.post(
@@ -272,9 +267,7 @@ async def test_trigger_from_runs_success_with_variation(monkeypatch, evaluations
 
 
 @pytest.mark.asyncio
-async def test_trigger_from_runs_mixed_selection_creates_run_for_every_baseline(
-    monkeypatch, evaluations_client
-):
+async def test_trigger_from_runs_mixed_selection_creates_run_for_every_baseline(monkeypatch, evaluations_client):
     """A selection mixing a changed-config run and an unchanged-config
     run must create a fresh run for *every* selected baseline,
     each with a captured ``reuse=off`` manual param.
@@ -347,13 +340,11 @@ async def test_trigger_from_runs_mixed_selection_creates_run_for_every_baseline(
         _fake_capture_params_for_runs,
     )
 
-
     async def _groups(_db, _uid):
         return []
 
     async def _get_eval(_db, _uid, _eid, _groups, *, is_admin=False):
         return evaluation
-
 
     async def _audit(*_args, **_kwargs):
         return None
@@ -371,9 +362,7 @@ async def test_trigger_from_runs_mixed_selection_creates_run_for_every_baseline(
         # creates as ``owner_execution_id``, in the same commit.
         return SimpleNamespace(id=uuid.uuid4())
 
-    monkeypatch.setattr(
-        "app.services.evaluation_engine.stage_evaluation_execution", _noop_enqueue
-    )
+    monkeypatch.setattr("app.services.evaluation_engine.stage_evaluation_execution", _noop_enqueue)
 
     with evaluations_client(fake_db) as client:
         resp = client.post(
@@ -384,8 +373,7 @@ async def test_trigger_from_runs_mixed_selection_creates_run_for_every_baseline(
     assert resp.status_code == 200
     data = resp.json()
     assert len(data) == 2, (
-        f"every selected baseline must produce a run regardless of "
-        f"whether its config changed; got {len(data)} runs"
+        f"every selected baseline must produce a run regardless of whether its config changed; got {len(data)} runs"
     )
     created_runs = [obj for obj in fake_db.added if isinstance(obj, EvaluationRun)]
     assert len(created_runs) == 2
@@ -403,14 +391,8 @@ async def test_trigger_from_runs_mixed_selection_creates_run_for_every_baseline(
     # evaluation — otherwise a full re-run would silently score a different
     # dataset version than the baseline it's meant to replay.
     runs_by_agent = {run.agent_id: run for run in created_runs}
-    assert (
-        runs_by_agent[changed_agent_id].pinned_dataset_versions
-        == changed_baseline.pinned_dataset_versions
-    )
-    assert (
-        runs_by_agent[unchanged_agent_id].pinned_dataset_versions
-        == unchanged_baseline.pinned_dataset_versions
-    )
+    assert runs_by_agent[changed_agent_id].pinned_dataset_versions == changed_baseline.pinned_dataset_versions
+    assert runs_by_agent[unchanged_agent_id].pinned_dataset_versions == unchanged_baseline.pinned_dataset_versions
     assert (
         runs_by_agent[changed_agent_id].pinned_dataset_versions
         != runs_by_agent[unchanged_agent_id].pinned_dataset_versions
@@ -418,9 +400,7 @@ async def test_trigger_from_runs_mixed_selection_creates_run_for_every_baseline(
 
 
 @pytest.mark.asyncio
-async def test_trigger_from_runs_total_entries_derived_per_baseline_pin(
-    monkeypatch, evaluations_client
-):
+async def test_trigger_from_runs_total_entries_derived_per_baseline_pin(monkeypatch, evaluations_client):
     """Each new run's total_entries comes from its OWN baseline's pinned
     snapshot, not the single live entry_count shared by the whole request. Two baselines pinned to different versions
     (with different entry counts) must produce runs with different
@@ -490,7 +470,6 @@ async def test_trigger_from_runs_total_entries_derived_per_baseline_pin(
     async def _get_eval(_db, _uid, _eid, _groups, *, is_admin=False):
         return evaluation
 
-
     async def _audit(*_args, **_kwargs):
         return None
 
@@ -517,9 +496,7 @@ async def test_trigger_from_runs_total_entries_derived_per_baseline_pin(
         # creates as ``owner_execution_id``, in the same commit.
         return SimpleNamespace(id=uuid.uuid4())
 
-    monkeypatch.setattr(
-        "app.services.evaluation_engine.stage_evaluation_execution", _noop_enqueue
-    )
+    monkeypatch.setattr("app.services.evaluation_engine.stage_evaluation_execution", _noop_enqueue)
 
     with evaluations_client(fake_db) as client:
         resp = client.post(
@@ -672,7 +649,6 @@ async def test_trigger_from_runs_accepts_uppercase_uuids(monkeypatch, evaluation
     async def _get_eval(_db, _uid, _eid, _groups, *, is_admin=False):
         return evaluation
 
-
     async def _audit(*_args, **_kwargs):
         return None
 
@@ -687,14 +663,13 @@ async def test_trigger_from_runs_accepts_uppercase_uuids(monkeypatch, evaluation
     monkeypatch.setattr(evaluations_api, "_get_user_evaluation", _get_eval)
     monkeypatch.setattr(evaluations_api, "log_audit", _audit)
     monkeypatch.setattr(evaluations_api, "_build_run_response", _build_resp)
+
     async def _noop_enqueue(*_a, **_k):
         # Must carry an ``id``: the endpoint stamps it onto every run it
         # creates as ``owner_execution_id``, in the same commit.
         return SimpleNamespace(id=uuid.uuid4())
 
-    monkeypatch.setattr(
-        "app.services.evaluation_engine.stage_evaluation_execution", _noop_enqueue
-    )
+    monkeypatch.setattr("app.services.evaluation_engine.stage_evaluation_execution", _noop_enqueue)
 
     # Submit the UUID in UPPERCASE.  ``str(baseline.id)`` is
     # always lowercase, so without canonicalisation the
@@ -784,7 +759,6 @@ async def test_trigger_from_runs_dedupes_case_only_duplicates(monkeypatch, evalu
     async def _get_eval(_db, _uid, _eid, _groups, *, is_admin=False):
         return evaluation
 
-
     async def _audit(*_args, **_kwargs):
         return None
 
@@ -799,14 +773,13 @@ async def test_trigger_from_runs_dedupes_case_only_duplicates(monkeypatch, evalu
     monkeypatch.setattr(evaluations_api, "_get_user_evaluation", _get_eval)
     monkeypatch.setattr(evaluations_api, "log_audit", _audit)
     monkeypatch.setattr(evaluations_api, "_build_run_response", _build_resp)
+
     async def _noop_enqueue(*_a, **_k):
         # Must carry an ``id``: the endpoint stamps it onto every run it
         # creates as ``owner_execution_id``, in the same commit.
         return SimpleNamespace(id=uuid.uuid4())
 
-    monkeypatch.setattr(
-        "app.services.evaluation_engine.stage_evaluation_execution", _noop_enqueue
-    )
+    monkeypatch.setattr("app.services.evaluation_engine.stage_evaluation_execution", _noop_enqueue)
 
     lower = str(baseline_run_id)
     upper = lower.upper()
@@ -821,8 +794,7 @@ async def test_trigger_from_runs_dedupes_case_only_duplicates(monkeypatch, evalu
     assert resp.status_code == 200
     data = resp.json()
     assert len(data) == 1, (
-        f"case-only-duplicate UUIDs must dedup to a single run; got "
-        f"{len(data)} runs in response: {data!r}"
+        f"case-only-duplicate UUIDs must dedup to a single run; got {len(data)} runs in response: {data!r}"
     )
     # 1 EvaluationRun -- the "reuse": "off" param is a bulk upsert via
     # ``capture_params_for_runs``, not an ORM ``db.add()``, so it is
@@ -831,9 +803,7 @@ async def test_trigger_from_runs_dedupes_case_only_duplicates(monkeypatch, evalu
 
 
 @pytest.mark.asyncio
-async def test_trigger_from_runs_response_skips_per_run_snapshot_resolution(
-    monkeypatch, evaluations_client
-):
+async def test_trigger_from_runs_response_skips_per_run_snapshot_resolution(monkeypatch, evaluations_client):
     """The route resolves each selected run's snapshots once, before creating
     its replay, so the response path must NOT re-run
     ``resolve_run_snapshot_overrides()`` per created run — that doubles the
@@ -890,7 +860,6 @@ async def test_trigger_from_runs_response_skips_per_run_snapshot_resolution(
     async def _get_eval(_db, _uid, _eid, _groups, *, is_admin=False):
         return evaluation
 
-
     async def _audit(*_args, **_kwargs):
         return None
 
@@ -920,14 +889,13 @@ async def test_trigger_from_runs_response_skips_per_run_snapshot_resolution(
     monkeypatch.setattr(evaluations_api, "_get_user_evaluation", _get_eval)
     monkeypatch.setattr(evaluations_api, "log_audit", _audit)
     monkeypatch.setattr(evaluations_api, "_build_run_response", _build_resp)
+
     async def _noop_enqueue(*_a, **_k):
         # Must carry an ``id``: the endpoint stamps it onto every run it
         # creates as ``owner_execution_id``, in the same commit.
         return SimpleNamespace(id=uuid.uuid4())
 
-    monkeypatch.setattr(
-        "app.services.evaluation_engine.stage_evaluation_execution", _noop_enqueue
-    )
+    monkeypatch.setattr("app.services.evaluation_engine.stage_evaluation_execution", _noop_enqueue)
 
     with evaluations_client(fake_db) as client:
         resp = client.post(

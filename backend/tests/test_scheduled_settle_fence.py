@@ -14,7 +14,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import scheduled_work_item_runner as runner
 from app.services.attempt_charges import QUOTA_ATTEMPT_FENCE_KEY
 

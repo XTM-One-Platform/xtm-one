@@ -25,20 +25,15 @@ import time
 from typing import Any
 
 import httpx
-
 from app.core.egress import egress_client
-from app.integrations.http import (
-    TRANSIENT_RETRY_STATUSES,
-    AutoRefreshClient,
-    RefreshableHeaders,
-    bearer_seconds_remaining,
-    clip_text,
-    ensure_fresh_token,
-    mints_platform_jwt,
-    safe_request,
-)
+from app.integrations.http import (TRANSIENT_RETRY_STATUSES, AutoRefreshClient,
+                                   RefreshableHeaders,
+                                   bearer_seconds_remaining, clip_text,
+                                   ensure_fresh_token, mints_platform_jwt,
+                                   safe_request)
 from app.integrations.providers.opencti.cvss import opencti_cvss_lines
-from app.integrations.providers.opencti.draft_scope import REVOKED_DRAFT_ATTR as _REVOKED_DRAFT_ATTR
+from app.integrations.providers.opencti.draft_scope import \
+    REVOKED_DRAFT_ATTR as _REVOKED_DRAFT_ATTR
 from app.integrations.providers.opencti.draft_scope import count_draft_write
 
 logger = logging.getLogger(__name__)
@@ -500,6 +495,7 @@ def _drop_refused_selection(base_url: str, query: str, failure: str) -> str | No
             return _without_selection(query, selection)
     return None
 
+
 # Relationship fragment with from/to entity resolution
 _RELATIONSHIP_FIELDS = """
     id
@@ -700,9 +696,7 @@ def _is_auth_error(errors: Any) -> bool:
 
 
 def _format_graphql_errors(errors: list[Any]) -> str:
-    return "; ".join(
-        e.get("message", str(e)) if isinstance(e, dict) else str(e) for e in errors
-    )
+    return "; ".join(e.get("message", str(e)) if isinstance(e, dict) else str(e) for e in errors)
 
 
 # ---------------------------------------------------------------------------
@@ -723,9 +717,7 @@ def _format_graphql_errors(errors: list[Any]) -> str:
 # Named operation: ``mutation AddLabel($id: ID!, …) { … }`` -> ``AddLabel``.
 # Every query in this package is named except a handful of trigger mutations
 # in ``notifications.py``, which fall through to the root-field regex below.
-_GRAPHQL_OP_NAME_RE = re.compile(
-    r"\b(?:query|mutation|subscription)\s+([A-Za-z_][A-Za-z0-9_]*)"
-)
+_GRAPHQL_OP_NAME_RE = re.compile(r"\b(?:query|mutation|subscription)\s+([A-Za-z_][A-Za-z0-9_]*)")
 
 # First field of the top-level selection set — OpenCTI's OWN API name
 # (``stixDomainObjectEdit``, ``labelAdd``, ``userPatch`` …).  Variable
@@ -835,10 +827,7 @@ _KNOWLEDGE_ROOT_FIELD_FRAGMENTS = (
 _DELETE_FIELD_RE = re.compile(r"\bdelete\b")
 _MERGE_FIELD_RE = re.compile(r"\bmerge\b")
 
-_CAPABILITY_CHECK_HINT = (
-    "Inspect the token's role with list_opencti_capabilities / "
-    "manage_opencti_role."
-)
+_CAPABILITY_CHECK_HINT = "Inspect the token's role with list_opencti_capabilities / manage_opencti_role."
 
 
 def _operation_names(query: str) -> tuple[str, str]:
@@ -927,10 +916,7 @@ def _permission_hint(
             "integration."
         )
     lowered = message.lower()
-    if not (
-        codes & _FORBIDDEN_CODES
-        or any(marker in lowered for marker in _FORBIDDEN_MARKERS)
-    ):
+    if not (codes & _FORBIDDEN_CODES or any(marker in lowered for marker in _FORBIDDEN_MARKERS)):
         return ""
     capability = _required_capability(root_field, query)
     named = f" '{root_field}'" if root_field else ""
@@ -940,10 +926,7 @@ def _permission_hint(
             f"required for{named}, typically {capability}. "
             f"{_CAPABILITY_CHECK_HINT}"
         )
-    return (
-        f" — permission denied: the token's role lacks the capability required "
-        f"for{named}. {_CAPABILITY_CHECK_HINT}"
-    )
+    return f" — permission denied: the token's role lacks the capability required for{named}. {_CAPABILITY_CHECK_HINT}"
 
 
 def _describe_graphql_failure(
@@ -1092,9 +1075,7 @@ def _errors_text(errors: list[Any]) -> str:
     return " ".join(parts).lower()
 
 
-def _is_request_auth_failure(
-    errors: list[Any], status: int | None, draft_id: str | None
-) -> bool:
+def _is_request_auth_failure(errors: list[Any], status: int | None, draft_id: str | None) -> bool:
     """True when the request failed because the token was not accepted.
 
     *draft_id* is the draft the request carried: "User cannot be found" is the
@@ -1102,11 +1083,7 @@ def _is_request_auth_failure(
     """
     if _is_auth_error(errors):
         return True
-    return (
-        status is not None
-        and bool(draft_id)
-        and "user cannot be found" in _errors_text(errors)
-    )
+    return status is not None and bool(draft_id) and "user cannot be found" in _errors_text(errors)
 
 
 def _is_dead_draft(errors: list[Any]) -> bool:
@@ -1121,9 +1098,7 @@ _MUTATION_RE = re.compile(r"^\s*mutation\b")
 # Mutations that may run while a revoked draft awaits its replacement: creating
 # the replacement itself, and validating or deleting a draft (each names its own
 # draft by id, none writes knowledge).
-_DRAFT_LIFECYCLE_ROOT_FIELDS = frozenset(
-    {"draftWorkspaceAdd", "draftWorkspaceValidate", "draftWorkspaceDelete"}
-)
+_DRAFT_LIFECYCLE_ROOT_FIELDS = frozenset({"draftWorkspaceAdd", "draftWorkspaceValidate", "draftWorkspaceDelete"})
 
 # Root fields on draft workspaces themselves, which live in the live graph and
 # never in a draft: they run in the live graph even while the run works in a
@@ -1197,9 +1172,7 @@ def _revoked_draft_refusal(headers: Any, draft_id: str | None, query: str) -> st
     )
 
 
-def _request_headers(
-    headers: Any, draft_id: str | None, *, live: bool = False
-) -> dict[str, str]:
+def _request_headers(headers: Any, draft_id: str | None, *, live: bool = False) -> dict[str, str]:
     """The headers one request sends: the shared ones, with *draft_id* pinned.
 
     The tools of one batch run concurrently on the shared ``headers``. Copied per
@@ -1338,9 +1311,7 @@ def _log_context_failure(
             {
                 str(e["extensions"]["code"])
                 for e in errors
-                if isinstance(e, dict)
-                and isinstance(e.get("extensions"), dict)
-                and e["extensions"].get("code")
+                if isinstance(e, dict) and isinstance(e.get("extensions"), dict) and e["extensions"].get("code")
             }
         )
         detail = f"code={','.join(codes) or '-'} message={_format_graphql_errors(errors)[:300]}"
@@ -1482,9 +1453,7 @@ async def _graphql(
         if (older := _drop_refused_selection(base_url, query, _format_graphql_errors(errors))) is not None:
             logger.info("OpenCTI %s: this platform predates a selected field, sent again without it", operation)
             return await _graphql(client, base_url, headers, older, variables, live=configuration)
-        logger.warning(
-            "OpenCTI %s | query preview: %.120s", message, query.strip()[:120]
-        )
+        logger.warning("OpenCTI %s | query preview: %.120s", message, query.strip()[:120])
         return {}, message
     # OpenCTI may answer a validation failure with an HTTP 400 rather than a 200.
     if err and (older := _drop_refused_selection(base_url, query, err)) is not None:
@@ -1524,9 +1493,7 @@ async def _graphql_upload(
         await _refresh_if_stale(auth_headers)
         # Rebuilt per attempt so a re-minted Authorization header is picked up.
         upload_headers = {
-            k: v
-            for k, v in _request_headers(auth_headers, draft_id).items()
-            if k.lower() != "content-type"
+            k: v for k, v in _request_headers(auth_headers, draft_id).items() if k.lower() != "content-type"
         }
         try:
             resp = await client.post(
@@ -1543,10 +1510,7 @@ async def _graphql_upload(
                         return {}, None, errors, resp.status_code
                 return (
                     {},
-                    (
-                        f"Error: OpenCTI upload failed (HTTP {resp.status_code}): "
-                        f"{resp.text[:300]}"
-                    ),
+                    (f"Error: OpenCTI upload failed (HTTP {resp.status_code}): {resp.text[:300]}"),
                     None,
                     None,
                 )
@@ -1560,11 +1524,7 @@ async def _graphql_upload(
 
     data, err, errors, status = await _attempt()
     reminted = False
-    if (
-        errors
-        and _is_request_auth_failure(errors, status, draft_id)
-        and await _force_remint(client)
-    ):
+    if errors and _is_request_auth_failure(errors, status, draft_id) and await _force_remint(client):
         logger.info(
             "OpenCTI GraphQL upload auth error (%s) — re-minted the token, retrying once",
             _format_graphql_errors(errors),
@@ -1573,7 +1533,15 @@ async def _graphql_upload(
         data, err, errors, status = await _attempt()
     if errors:
         message = _context_failure_message(
-            errors, status, auth_headers, draft_id, operation, root_field, query, "upload error", identity_refused=reminted
+            errors,
+            status,
+            auth_headers,
+            draft_id,
+            operation,
+            root_field,
+            query,
+            "upload error",
+            identity_refused=reminted,
         )
         logger.warning("OpenCTI %s", message)
         return {}, message
@@ -1637,9 +1605,7 @@ def _format_entity(entity: dict, base_url: str = "", *, full_text: bool = False)
     entity_type = entity.get("entity_type", "Unknown")
     name = (
         entity.get("name")
-        or entity.get(
-            "sco_name"
-        )  # aliased name for SCO types (avoids String!/String conflict)
+        or entity.get("sco_name")  # aliased name for SCO types (avoids String!/String conflict)
         or entity.get("observable_value")
         or entity.get("value")
         or entity.get("persona_name")
@@ -1648,9 +1614,9 @@ def _format_entity(entity: dict, base_url: str = "", *, full_text: bool = False)
         or entity.get("id", "Unknown")
     )
     lines.append(f"[{entity_type}] {name}")
-    entity_id = entity.get('id', 'N/A')
+    entity_id = entity.get("id", "N/A")
     lines.append(f"  ID: {entity_id}")
-    if entity_id != 'N/A' and base_url:
+    if entity_id != "N/A" and base_url:
         lines.append(f"  Link: [Open in OpenCTI]({base_url}/dashboard/id/{entity_id})")
     if entity.get("standard_id"):
         lines.append(f"  STIX ID: {entity['standard_id']}")
@@ -1666,13 +1632,9 @@ def _format_entity(entity: dict, base_url: str = "", *, full_text: bool = False)
         lines.append("  Revoked: Yes")
     # Indicator
     if entity.get("pattern"):
-        lines.append(
-            f"  Pattern ({entity.get('pattern_type', '?')}): {entity['pattern']}"
-        )
+        lines.append(f"  Pattern ({entity.get('pattern_type', '?')}): {entity['pattern']}")
     if entity.get("valid_from"):
-        lines.append(
-            f"  Valid: {entity['valid_from']} → {entity.get('valid_until', 'ongoing')}"
-        )
+        lines.append(f"  Valid: {entity['valid_from']} → {entity.get('valid_until', 'ongoing')}")
     if entity.get("x_opencti_score") is not None:
         lines.append(f"  Score: {entity['x_opencti_score']}")
     # Time-range fields
@@ -1738,9 +1700,7 @@ def _format_entity(entity: dict, base_url: str = "", *, full_text: bool = False)
     if entity.get("hashes"):
         for h in entity["hashes"]:
             if isinstance(h, dict):
-                lines.append(
-                    f"  Hash ({h.get('algorithm', '?')}): {h.get('hash', 'N/A')}"
-                )
+                lines.append(f"  Hash ({h.get('algorithm', '?')}): {h.get('hash', 'N/A')}")
     # Note content
     if entity.get("content") and entity_type == "Note":
         lines.append(f"  Content: {clip_text(entity['content'], text_limit, read_call)}")
@@ -1753,23 +1713,15 @@ def _format_entity(entity: dict, base_url: str = "", *, full_text: bool = False)
         lines.append(f"  Opinion: {entity['opinion']}")
     # Observable description
     if entity.get("x_opencti_description"):
-        lines.append(
-            f"  Description: {clip_text(entity['x_opencti_description'], text_limit, read_call)}"
-        )
+        lines.append(f"  Description: {clip_text(entity['x_opencti_description'], text_limit, read_call)}")
     # Metadata
     labels = entity.get("objectLabel")
     if isinstance(labels, list) and labels:
-        label_names = [
-            lb.get("value", str(lb)) if isinstance(lb, dict) else str(lb)
-            for lb in labels
-        ]
+        label_names = [lb.get("value", str(lb)) if isinstance(lb, dict) else str(lb) for lb in labels]
         lines.append(f"  Labels: {', '.join(label_names)}")
     markings = entity.get("objectMarking")
     if isinstance(markings, list) and markings:
-        mark_names = [
-            m.get("definition", str(m)) if isinstance(m, dict) else str(m)
-            for m in markings
-        ]
+        mark_names = [m.get("definition", str(m)) if isinstance(m, dict) else str(m) for m in markings]
         lines.append(f"  Markings: {', '.join(mark_names)}")
     author = entity.get("createdBy")
     if isinstance(author, dict) and author.get("name"):
@@ -1778,9 +1730,7 @@ def _format_entity(entity: dict, base_url: str = "", *, full_text: bool = False)
     phases = entity.get("killChainPhases")
     if isinstance(phases, list) and phases:
         phase_strs = [
-            f"{p.get('kill_chain_name', '?')}:{p.get('phase_name', '?')}"
-            for p in phases
-            if isinstance(p, dict)
+            f"{p.get('kill_chain_name', '?')}:{p.get('phase_name', '?')}" for p in phases if isinstance(p, dict)
         ]
         lines.append(f"  Kill chain: {', '.join(phase_strs)}")
     # External references (connection style)
@@ -1826,32 +1776,22 @@ def _format_relationship(rel: dict, base_url: str = "", *, full_text: bool = Fal
         return "No relationship data."
     from_obj = rel.get("from") or {}
     to_obj = rel.get("to") or {}
-    from_name = (
-        from_obj.get("name")
-        or from_obj.get("observable_value")
-        or from_obj.get("id", "?")
-    )
-    to_name = (
-        to_obj.get("name") or to_obj.get("observable_value") or to_obj.get("id", "?")
-    )
+    from_name = from_obj.get("name") or from_obj.get("observable_value") or from_obj.get("id", "?")
+    to_name = to_obj.get("name") or to_obj.get("observable_value") or to_obj.get("id", "?")
     from_type = from_obj.get("entity_type", "?")
     to_type = to_obj.get("entity_type", "?")
     lines: list[str] = []
-    lines.append(
-        f"[{from_type}] {from_name} --{rel.get('relationship_type', '?')}--> [{to_type}] {to_name}"
-    )
-    rel_id = rel.get('id', 'N/A')
+    lines.append(f"[{from_type}] {from_name} --{rel.get('relationship_type', '?')}--> [{to_type}] {to_name}")
+    rel_id = rel.get("id", "N/A")
     lines.append(f"  ID: {rel_id}")
     for label, end in (("From", from_obj), ("To", to_obj)):
         if ref := _relationship_end_ref(end):
             lines.append(f"  {label}: {ref}")
-    if rel_id != 'N/A' and base_url:
+    if rel_id != "N/A" and base_url:
         lines.append(f"  Link: [Open in OpenCTI]({base_url}/dashboard/id/{rel_id})")
     if rel.get("description"):
         text_limit = None if full_text else LISTING_RELATIONSHIP_TEXT_LIMIT
-        lines.append(
-            f"  Description: {clip_text(rel['description'], text_limit, _relationship_read_call(rel))}"
-        )
+        lines.append(f"  Description: {clip_text(rel['description'], text_limit, _relationship_read_call(rel))}")
     if rel.get("confidence") is not None:
         lines.append(f"  Confidence: {rel['confidence']}")
     if rel.get("start_time"):
@@ -1862,14 +1802,10 @@ def _format_relationship(rel: dict, base_url: str = "", *, full_text: bool = Fal
         lines.append(f"  Created: {rel['created']}")
     labels = rel.get("objectLabel")
     if isinstance(labels, list) and labels:
-        lines.append(
-            f"  Labels: {', '.join(lb.get('value', str(lb)) for lb in labels if isinstance(lb, dict))}"
-        )
+        lines.append(f"  Labels: {', '.join(lb.get('value', str(lb)) for lb in labels if isinstance(lb, dict))}")
     markings = rel.get("objectMarking")
     if isinstance(markings, list) and markings:
-        lines.append(
-            f"  Markings: {', '.join(m.get('definition', str(m)) for m in markings if isinstance(m, dict))}"
-        )
+        lines.append(f"  Markings: {', '.join(m.get('definition', str(m)) for m in markings if isinstance(m, dict))}")
     author = rel.get("createdBy")
     if isinstance(author, dict) and author.get("name"):
         lines.append(f"  Author: {author['name']}")
@@ -1882,42 +1818,42 @@ def _format_relationship(rel: dict, base_url: str = "", *, full_text: bool = Fal
 
 
 __all__ = [
-    'ABSTRACT_STIX_CORE_OBJECT',
-    'ABSTRACT_STIX_CYBER_OBSERVABLE',
-    'ABSTRACT_STIX_DOMAIN_OBJECT',
-    'ABSTRACT_STIX_META_OBJECT',
-    'ENTITY_TYPE_USER',
-    'INSTANCE_REGARDING_OF',
-    'RELATIVE_DATE_RE',
-    'RULE_PREFIX',
-    '_AUTH_ERROR_MARKERS',
-    '_BASE_FIELDS',
-    '_CONTAINER_MUTATIONS',
-    '_DRAFT_REQUIRED_MSG',
-    '_DRAFT_REQUIRED_TOOLS',
-    '_ENTITY_FIELDS',
-    '_HASH_ALGORITHMS',
-    '_OBSERVABLE_TYPES',
-    '_PROVIDER',
-    '_RELATIONSHIP_FIELDS',
-    '_SCO_ENTITY_FIELDS',
-    '_SCO_INLINE_FIELDS',
-    '_SDO_ENTITY_FIELDS',
-    '_SDO_INLINE_FIELDS',
-    '_SDO_MUTATIONS',
-    '_STIX_PATTERN_MAP',
-    '_build_stix_pattern',
-    '_client',
-    '_describe_graphql_failure',
-    '_edges',
-    '_force_remint',
-    '_format_entity',
-    '_format_graphql_errors',
-    '_format_relationship',
-    '_graphql',
-    '_graphql_upload',
-    '_is_auth_error',
-    '_refresh_if_stale',
-    'format_bulk_outcome',
-    'logger',
+    "ABSTRACT_STIX_CORE_OBJECT",
+    "ABSTRACT_STIX_CYBER_OBSERVABLE",
+    "ABSTRACT_STIX_DOMAIN_OBJECT",
+    "ABSTRACT_STIX_META_OBJECT",
+    "ENTITY_TYPE_USER",
+    "INSTANCE_REGARDING_OF",
+    "RELATIVE_DATE_RE",
+    "RULE_PREFIX",
+    "_AUTH_ERROR_MARKERS",
+    "_BASE_FIELDS",
+    "_CONTAINER_MUTATIONS",
+    "_DRAFT_REQUIRED_MSG",
+    "_DRAFT_REQUIRED_TOOLS",
+    "_ENTITY_FIELDS",
+    "_HASH_ALGORITHMS",
+    "_OBSERVABLE_TYPES",
+    "_PROVIDER",
+    "_RELATIONSHIP_FIELDS",
+    "_SCO_ENTITY_FIELDS",
+    "_SCO_INLINE_FIELDS",
+    "_SDO_ENTITY_FIELDS",
+    "_SDO_INLINE_FIELDS",
+    "_SDO_MUTATIONS",
+    "_STIX_PATTERN_MAP",
+    "_build_stix_pattern",
+    "_client",
+    "_describe_graphql_failure",
+    "_edges",
+    "_force_remint",
+    "_format_entity",
+    "_format_graphql_errors",
+    "_format_relationship",
+    "_graphql",
+    "_graphql_upload",
+    "_is_auth_error",
+    "_refresh_if_stale",
+    "format_bulk_outcome",
+    "logger",
 ]

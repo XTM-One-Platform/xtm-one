@@ -19,13 +19,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
-
 from app.integrations.http import safe_request
 from app.integrations.providers.notion import build_tools
 from app.integrations.providers.notion._common import (
-    _BLOCK_WRITE_RETRY_STATUSES,
-    _DATABASE_ROW_PARENT_TYPES,
-)
+    _BLOCK_WRITE_RETRY_STATUSES, _DATABASE_ROW_PARENT_TYPES)
 from app.services.integration_tools import _SafeIntegrationExecutor
 
 _PAGE_ID = "11111111-1111-4111-8111-111111111111"

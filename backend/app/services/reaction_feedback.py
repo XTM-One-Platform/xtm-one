@@ -47,12 +47,12 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal, get_args
 
-from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
+from pydantic import (BaseModel, Field, ValidationError, field_validator,
+                      model_validator)
 
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.services.annotations import AnnotationTarget
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -286,9 +286,8 @@ async def apply_reactions(
     Serialized per target under a transaction-scoped advisory lock, so two
     notifications of the same answer never interleave their writes. Commits.
     """
-    from sqlalchemy import text
-
     from app.services import annotations as annotation_service
+    from sqlalchemy import text
 
     await db.execute(
         text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),

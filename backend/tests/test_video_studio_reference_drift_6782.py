@@ -27,18 +27,13 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from PIL import Image, ImageDraw, ImageEnhance
-
 from app.services.video_studio import clips, reference_drift, timeline
-from app.services.video_studio.quality import ContentFacts, ShotFacts, content_findings
-from app.services.video_studio.spec import (
-    VideoSpecError,
-    authored_spec,
-    consistency_of,
-    parse_video_spec,
-    references_of,
-    validate_video_spec,
-)
+from app.services.video_studio.quality import (ContentFacts, ShotFacts,
+                                               content_findings)
+from app.services.video_studio.spec import (VideoSpecError, authored_spec,
+                                            consistency_of, parse_video_spec,
+                                            references_of, validate_video_spec)
+from PIL import Image, ImageDraw, ImageEnhance
 
 pytestmark = pytest.mark.usefixtures("no_default_video_template")
 
@@ -326,7 +321,14 @@ def video(monkeypatch):
 def _held(ids, *, provider, start_frame: bool, video_id=VIDEO):
     return asyncio.run(
         clips.resolve_consistency(
-            None, None, ids, video_id=video_id, provider=provider, model="m", start_frame=start_frame, reference_images=0
+            None,
+            None,
+            ids,
+            video_id=video_id,
+            provider=provider,
+            model="m",
+            start_frame=start_frame,
+            reference_images=0,
         )
     )
 
@@ -374,7 +376,8 @@ def test_an_unknown_reference_or_no_video_is_refused_before_anything_is_paid(vid
 
 
 def test_the_generate_video_clip_tool_offers_consistency():
-    from app.services.builtin_tools.video_studio import build_video_studio_tools
+    from app.services.builtin_tools.video_studio import \
+        build_video_studio_tools
 
     tools, _executor = build_video_studio_tools(None, str(uuid.uuid4()), None)
     (tool,) = [t for t in tools if t.name == "generate_video_clip"]

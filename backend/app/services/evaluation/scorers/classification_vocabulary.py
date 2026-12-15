@@ -24,9 +24,7 @@ will score: ``Phishing`` passes against a vocabulary declaring ``phishing``.
 from __future__ import annotations
 
 from app.services.evaluation.metric_package.quality_adapter import (
-    normalize_label,
-    parse_labels,
-)
+    normalize_label, parse_labels)
 
 
 def validate_reference_labels(

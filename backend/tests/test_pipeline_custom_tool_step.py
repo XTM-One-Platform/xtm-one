@@ -13,9 +13,8 @@ import uuid
 from collections.abc import Iterator
 from unittest.mock import AsyncMock, patch
 
-import pytest
-
 import app.services.agent_chat as agent_chat_mod
+import pytest
 from app.llm.base import ChatResponse
 from app.tools.base import ToolCall, ToolDefinition, ToolResult
 from tests.test_agent_chat_evaluation import _run_turn_with_outcome

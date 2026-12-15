@@ -8,7 +8,6 @@ from typing import Any
 import httpcore
 import httpx
 import pytest
-
 from app.services import web_fetch
 from app.services.web_fetch import GuardedTransport, guarded_client_options
 
@@ -299,9 +298,7 @@ def test_the_callers_hooks_come_first_and_the_proxy_check_is_appended(monkeypatc
         ("https://other.corp.test/xrpc", "10.1.2.3", 0),
     ],
 )
-async def test_behind_a_proxy_a_private_origin_is_checked_under_the_operator_policy(
-    monkeypatch, url, ip, sent_count
-):
+async def test_behind_a_proxy_a_private_origin_is_checked_under_the_operator_policy(monkeypatch, url, ip, sent_count):
     monkeypatch.setattr(web_fetch, "_environment_proxies", lambda: dict(_PROXIED))
     monkeypatch.setattr(web_fetch.socket, "getaddrinfo", _Resolver(ip))
     sent: list[httpx.Request] = []

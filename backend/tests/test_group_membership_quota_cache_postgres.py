@@ -18,11 +18,9 @@ import types
 import uuid
 from types import SimpleNamespace
 
-import pytest
-from sqlalchemy import func, select
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
 import app.services.quota as quota_module
+import pytest
 from app.api import auth_sso
 from app.api.auth_sso import _rename_uuid_groups, _sync_user_groups, saml_acs
 from app.api.deps import AfterCommit
@@ -31,6 +29,7 @@ from app.core.config import settings
 from app.models.audit_log import AuditLog
 from app.models.group import Group, GroupMember
 from app.models.user import User
+from sqlalchemy import func, select
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -127,9 +126,7 @@ async def test_a_uuid_group_merge_reports_the_members_it_moved():
 
         moved: set[uuid.UUID] = set()
         async with scratch.sessions() as db:
-            renamed = await _rename_uuid_groups(
-                db, {entra_id: "Security Team"}, moved_members=moved
-            )
+            renamed = await _rename_uuid_groups(db, {entra_id: "Security Team"}, moved_members=moved)
             await db.commit()
 
         assert renamed == 1
@@ -142,9 +139,7 @@ async def test_a_uuid_group_merge_reports_the_members_it_moved():
 
 
 @pytest.mark.parametrize("had_quota", [False, True])
-async def test_deleting_a_group_drops_the_resolutions_it_took_part_in(
-    monkeypatch, had_quota
-):
+async def test_deleting_a_group_drops_the_resolutions_it_took_part_in(monkeypatch, had_quota):
     drops: list[object] = []
 
     async def _drop_members(user_ids):
@@ -196,9 +191,7 @@ async def test_deleting_a_group_drops_the_resolutions_it_took_part_in(
 
         # With a quota, every cached resolution goes (a member added while the
         # group was being deleted included); without one, its members'.
-        assert drops == (
-            [("every resolution", None)] if had_quota else [{first.id, second.id}]
-        )
+        assert drops == ([("every resolution", None)] if had_quota else [{first.id, second.id}])
         for member in (first, second):
             assert await _memberships(scratch.sessions, member.id) == {}
         assert await _memberships(scratch.sessions, outsider.id) == {"Responders": "manual"}

@@ -32,7 +32,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlparse
 
 import pytest
-
 from app.core import totp
 from app.models.browser_profile import SESSION_AWAITING_MFA, BrowserProfile
 from app.services import web_fetch
@@ -153,7 +152,9 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/login":
             return self._send(
                 200,
-                _page("Sign in", "<main><h1>Sign in</h1><a href='/sso/start'>Continue with your organisation</a></main>"),
+                _page(
+                    "Sign in", "<main><h1>Sign in</h1><a href='/sso/start'>Continue with your organisation</a></main>"
+                ),
             )
         if path == "/sso/start":
             return self._send(302, location=f"{s.idp}/authorize?return_to={quote(s.app + '/acs', safe='')}")

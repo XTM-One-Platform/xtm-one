@@ -12,10 +12,8 @@ from __future__ import annotations
 import uuid
 from types import SimpleNamespace
 
-import pytest
-from fastapi import HTTPException
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.api.v1 import public_chat
 from app.models.agent import Agent
 from app.models.chat import Conversation
@@ -23,6 +21,7 @@ from app.models.file_attachment import FileAttachment
 from app.models.user import User
 from app.services.file_access import authorize_file_access
 from app.tools.base import FileContext
+from fastapi import HTTPException
 from tests.test_conversation_history_postgres import _temp_database
 
 pytestmark = pytest.mark.integration
@@ -31,13 +30,35 @@ _BYTES = {"widget/chart.png": b"\x89PNG widget", "chat/report.pdf": b"%PDF user"
 
 
 async def _seed(session) -> SimpleNamespace:
-    admin = User(id=uuid.uuid4(), email=f"admin-{uuid.uuid4().hex[:8]}@test.local", full_name="Admin", hashed_password="x", role="admin")
-    member = User(id=uuid.uuid4(), email=f"member-{uuid.uuid4().hex[:8]}@test.local", full_name="Member", hashed_password="x")
+    admin = User(
+        id=uuid.uuid4(),
+        email=f"admin-{uuid.uuid4().hex[:8]}@test.local",
+        full_name="Admin",
+        hashed_password="x",
+        role="admin",
+    )
+    member = User(
+        id=uuid.uuid4(), email=f"member-{uuid.uuid4().hex[:8]}@test.local", full_name="Member", hashed_password="x"
+    )
     session.add_all([admin, member])
     await session.flush()
 
-    agent_a = Agent(id=uuid.uuid4(), name="Widget A", user_id=member.id, web_enabled=True, enabled=True, web_token=f"tok-a-{uuid.uuid4().hex}")
-    agent_b = Agent(id=uuid.uuid4(), name="Widget B", user_id=member.id, web_enabled=True, enabled=True, web_token=f"tok-b-{uuid.uuid4().hex}")
+    agent_a = Agent(
+        id=uuid.uuid4(),
+        name="Widget A",
+        user_id=member.id,
+        web_enabled=True,
+        enabled=True,
+        web_token=f"tok-a-{uuid.uuid4().hex}",
+    )
+    agent_b = Agent(
+        id=uuid.uuid4(),
+        name="Widget B",
+        user_id=member.id,
+        web_enabled=True,
+        enabled=True,
+        web_token=f"tok-b-{uuid.uuid4().hex}",
+    )
     session.add_all([agent_a, agent_b])
     await session.flush()
 
@@ -45,28 +66,55 @@ async def _seed(session) -> SimpleNamespace:
         return Conversation(id=uuid.uuid4(), user_id=None, channel="web_embed", agent_id=agent.id, title="Web chat")
 
     visitor, other_visitor, other_agent_visitor = _widget_conv(agent_a), _widget_conv(agent_a), _widget_conv(agent_b)
-    member_chat = Conversation(id=uuid.uuid4(), user_id=member.id, channel="web", agent_id=agent_a.id, title="Member chat")
+    member_chat = Conversation(
+        id=uuid.uuid4(), user_id=member.id, channel="web", agent_id=agent_a.id, title="Member chat"
+    )
     session.add_all([visitor, other_visitor, other_agent_visitor, member_chat])
     await session.flush()
 
     widget_file = FileAttachment(
-        id=uuid.uuid4(), user_id=None, conversation_id=visitor.id, filename="chart.png",
-        content_type="image/png", size=11, s3_object_name="widget/chart.png", source="mcp",
+        id=uuid.uuid4(),
+        user_id=None,
+        conversation_id=visitor.id,
+        filename="chart.png",
+        content_type="image/png",
+        size=11,
+        s3_object_name="widget/chart.png",
+        source="mcp",
     )
     member_file = FileAttachment(
-        id=uuid.uuid4(), user_id=member.id, conversation_id=member_chat.id, filename="report.pdf",
-        content_type="application/pdf", size=9, s3_object_name="chat/report.pdf", source="agent_generated",
+        id=uuid.uuid4(),
+        user_id=member.id,
+        conversation_id=member_chat.id,
+        filename="report.pdf",
+        content_type="application/pdf",
+        size=9,
+        s3_object_name="chat/report.pdf",
+        source="agent_generated",
     )
     orphan_file = FileAttachment(
-        id=uuid.uuid4(), user_id=None, conversation_id=None, filename="legacy.png",
-        content_type="image/png", size=3, s3_object_name="generated/legacy.png", source="mcp",
+        id=uuid.uuid4(),
+        user_id=None,
+        conversation_id=None,
+        filename="legacy.png",
+        content_type="image/png",
+        size=3,
+        s3_object_name="generated/legacy.png",
+        source="mcp",
     )
     session.add_all([widget_file, member_file, orphan_file])
     await session.commit()
     return SimpleNamespace(
-        admin=admin, member=member, agent_a=agent_a, agent_b=agent_b, visitor=visitor,
-        other_visitor=other_visitor, other_agent_visitor=other_agent_visitor,
-        widget_file=widget_file, member_file=member_file, orphan_file=orphan_file,
+        admin=admin,
+        member=member,
+        agent_a=agent_a,
+        agent_b=agent_b,
+        visitor=visitor,
+        other_visitor=other_visitor,
+        other_agent_visitor=other_agent_visitor,
+        widget_file=widget_file,
+        member_file=member_file,
+        orphan_file=orphan_file,
     )
 
 
@@ -90,7 +138,9 @@ async def world(monkeypatch):
 
 async def _download_answer(token: str, session_id: object, file_id: object):
     try:
-        response = await public_chat.download_session_file(token, str(session_id), str(file_id), request=SimpleNamespace())
+        response = await public_chat.download_session_file(
+            token, str(session_id), str(file_id), request=SimpleNamespace()
+        )
     except HTTPException as exc:
         return exc.status_code, exc.detail
     return response.status_code, response
@@ -115,7 +165,9 @@ async def test_everyone_else_gets_the_unknown_file_answer(world):
     # agent's token on this session, a platform user's file and an unscoped
     # legacy row reached through this session: all the same answer.
     assert await _download_answer(world.agent_a.web_token, world.other_visitor.id, world.widget_file.id) == unknown
-    assert await _download_answer(world.agent_b.web_token, world.other_agent_visitor.id, world.widget_file.id) == unknown
+    assert (
+        await _download_answer(world.agent_b.web_token, world.other_agent_visitor.id, world.widget_file.id) == unknown
+    )
     assert await _download_answer(world.agent_b.web_token, world.visitor.id, world.widget_file.id) == unknown
     assert await _download_answer(world.agent_a.web_token, world.visitor.id, world.member_file.id) == unknown
     assert await _download_answer(world.agent_a.web_token, world.visitor.id, world.orphan_file.id) == unknown

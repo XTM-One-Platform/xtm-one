@@ -322,11 +322,13 @@ async def _connection(db: Any, row: Any) -> tuple[Any, str, str] | str:
     each one reads stays visible to the write-route analysis: both only read.
     """
     if row.provider == "openaev":
-        from app.services.openaev_trigger_provisioning import integration_connection as openaev_connection
+        from app.services.openaev_trigger_provisioning import \
+            integration_connection as openaev_connection
 
         return await openaev_connection(db, str(row.integration_id), row.run_as_user_id)
     if row.provider == "opencti":
-        from app.services.opencti_trigger_provisioning import integration_connection as opencti_connection
+        from app.services.opencti_trigger_provisioning import \
+            integration_connection as opencti_connection
 
         return await opencti_connection(db, str(row.integration_id), row.run_as_user_id)
     return f"{row.provider} is not a provider XTM One provisions sources in"
@@ -390,11 +392,10 @@ async def _spec(
 
 async def pir_path_selections(db: Any) -> dict[str, list[str]]:
     """Per PIR path, the PIRs its playbook listens to (#2436): ``signal_sources.pirs`` over the enabled PIRs."""
-    from sqlalchemy import select
-
     from app.models.organization_pir import OrganizationPir
     from app.services.ctem_signal_sources import PIR_PATHS, pir_selection
     from app.services.organization import profile as org_context
+    from sqlalchemy import select
 
     row = await org_context.current_version(db)
     profile = await org_context.settings_profile(db, row)
@@ -515,7 +516,8 @@ async def _reconcile(db: Any, row: Any, now: datetime) -> dict[str, Any]:
 async def _tracked_organizations(db: Any, provider: str, spec: dict[str, Any]) -> dict[str, Any]:
     """*spec* with the tracked organizations of its scope; called by name so the session stays visible: it only reads."""
     if provider == "opencti":
-        from app.services.opencti_trigger_provisioning import with_tracked_organizations as opencti_tracked
+        from app.services.opencti_trigger_provisioning import \
+            with_tracked_organizations as opencti_tracked
 
         return await opencti_tracked(db, spec)
     return spec
@@ -588,9 +590,8 @@ async def _remove(db: Any, row: Any) -> str | None:
 
 
 async def get_or_create(db: Any, provider: str, kind: str, integration_id: uuid.UUID) -> Any:
-    from sqlalchemy import select
-
     from app.models.ctem_signal_source import CtemSignalSource
+    from sqlalchemy import select
 
     row = (
         await db.execute(
@@ -700,9 +701,8 @@ def _due(state: Any, now: datetime) -> bool:
 
 async def maintain(db: Any, *, now: datetime | None = None) -> int:
     """Scheduler pass: recheck and repair the enabled sources, finish removing the disabled ones; returns changes."""
-    from sqlalchemy import select
-
     from app.models.ctem_signal_source import CtemSignalSource
+    from sqlalchemy import select
 
     now = now or datetime.now(UTC)
     changed = 0
@@ -769,12 +769,13 @@ async def adopt_from_assignments(db: Any, *, now: datetime | None = None) -> int
     (``trigger_provisioning.maintain_trigger_provisioning``), which would
     otherwise remove a holder's objects first; the caller commits.
     """
-    from sqlalchemy import select
-
     from app.models.agent import Agent
     from app.models.assignment import Assignment
-    from app.services.openaev_trigger_provisioning import STATE_KEY as OPENAEV_STATE_KEY
-    from app.services.opencti_trigger_provisioning import STATE_KEY as OPENCTI_STATE_KEY
+    from app.services.openaev_trigger_provisioning import \
+        STATE_KEY as OPENAEV_STATE_KEY
+    from app.services.opencti_trigger_provisioning import \
+        STATE_KEY as OPENCTI_STATE_KEY
+    from sqlalchemy import select
 
     now = now or datetime.now(UTC)
     keys = {"opencti": OPENCTI_STATE_KEY, "openaev": OPENAEV_STATE_KEY}
@@ -845,9 +846,8 @@ RETIRED_HOLDERS: dict[tuple[str, str], str] = {
 
 async def source_connected(db: Any, provider: str, kind: str, integration_id: Any) -> bool:
     """Whether the platform source ``(provider, kind)`` of *integration_id* is on and connected."""
-    from sqlalchemy import select
-
     from app.models.ctem_signal_source import CtemSignalSource
+    from sqlalchemy import select
 
     try:
         integration_uuid = uuid.UUID(str(integration_id))

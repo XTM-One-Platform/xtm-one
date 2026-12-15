@@ -11,18 +11,19 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import delete, select, update
-
 from app.llm.provider_access import acting_user_id
 from app.models.agent_memory_entry import AgentMemoryEntry
-from app.models.memory_consolidation import MemoryConsolidation, MemoryLaneCheckpoint
+from app.models.memory_consolidation import (MemoryConsolidation,
+                                             MemoryLaneCheckpoint)
 from app.models.user import User
 from app.services import persistent_memory as pm
 from app.services.health import memory_history as history
 from app.services.health import memory_steward as steward
 from app.services.health import memory_steward_deps as deps
 from app.services.health.memory_steward_plan import Verdict
-from tests.memory_steward_pass_world import pass_world, run_pass, seed_owner_lane
+from sqlalchemy import delete, select, update
+from tests.memory_steward_pass_world import (pass_world, run_pass,
+                                             seed_owner_lane)
 from tests.memory_steward_world import count, entry, state
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
@@ -30,7 +31,9 @@ pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
 async def _undo(world, row_id):
     async with world.sessions() as session:
-        await history.undo_consolidation(session, row_id, actor=await session.get(User, world.owner), user_id=world.owner)
+        await history.undo_consolidation(
+            session, row_id, actor=await session.get(User, world.owner), user_id=world.owner
+        )
         await session.commit()
 
 

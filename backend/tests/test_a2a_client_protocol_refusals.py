@@ -11,16 +11,10 @@ from __future__ import annotations
 
 import httpx
 import pytest
-
 from app.a2a.client import delegation
 from app.models.a2a import OUTCOME_COMPLETED, OUTCOME_PARTNER_FAILED
-from tests.a2a_client_stubs import (
-    RecordingDb,
-    client_for,
-    integration_row,
-    rpc,
-    settings_row,
-)
+from tests.a2a_client_stubs import (RecordingDb, client_for, integration_row,
+                                    rpc, settings_row)
 
 
 @pytest.fixture(autouse=True)
@@ -38,9 +32,7 @@ def _env(monkeypatch):
 
 async def _delegate(monkeypatch, handler):
     monkeypatch.setattr(httpx, "AsyncClient", client_for(handler))
-    return await delegation.delegate(
-        RecordingDb(), integration_row(), settings_row(), message="x"
-    )
+    return await delegation.delegate(RecordingDb(), integration_row(), settings_row(), message="x")
 
 
 class TestUnrecognisedState:
@@ -71,9 +63,7 @@ class TestUnrecognisedState:
         assert result.result_text is None
 
     @pytest.mark.asyncio
-    async def test_an_absent_state_is_unrecognised_not_assumed_complete(
-        self, monkeypatch
-    ):
+    async def test_an_absent_state_is_unrecognised_not_assumed_complete(self, monkeypatch):
         result = await _delegate(monkeypatch, lambda _r: rpc({"id": "t"}))
         assert result.outcome == OUTCOME_PARTNER_FAILED
 
@@ -81,22 +71,16 @@ class TestUnrecognisedState:
 class TestMalformedEnvelopes:
     @pytest.mark.asyncio
     async def test_a_non_json_body_is_a_failure_not_a_crash(self, monkeypatch):
-        result = await _delegate(
-            monkeypatch, lambda _r: httpx.Response(200, content=b"<html>nope</html>")
-        )
+        result = await _delegate(monkeypatch, lambda _r: httpx.Response(200, content=b"<html>nope</html>"))
         # Never raises: the calling agent gets an outcome it can reason about
         # for every case.
         assert result.outcome in {"unreachable", OUTCOME_PARTNER_FAILED}
 
     @pytest.mark.asyncio
-    async def test_a_response_with_no_result_member_is_not_a_success(
-        self, monkeypatch
-    ):
+    async def test_a_response_with_no_result_member_is_not_a_success(self, monkeypatch):
         result = await _delegate(
             monkeypatch,
-            lambda _r: httpx.Response(
-                200, json={"jsonrpc": "2.0", "id": "1", "error": {"code": -32603}}
-            ),
+            lambda _r: httpx.Response(200, json={"jsonrpc": "2.0", "id": "1", "error": {"code": -32603}}),
         )
         assert result.outcome != OUTCOME_COMPLETED
 

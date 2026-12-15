@@ -12,20 +12,16 @@ import re
 import uuid
 
 import pytest
-
 from app.services.presentation_export import LAYOUT_AUDIT_JS
-from app.services.presentation_guidance import BLOCK_EXAMPLES, build_generate_presentation_description
+from app.services.presentation_guidance import (
+    BLOCK_EXAMPLES, build_generate_presentation_description)
 from app.services.presentation_layout import findings_from_observations
 from app.services.presentation_layout_switch import switch_slide_layout
-from app.services.presentation_spec import (
-    BLOCK_TYPES,
-    MAX_PROFILE_LINE_CHARS,
-    MAX_PROFILE_LINES,
-    MAX_PROFILES,
-    PresentationSpecError,
-    spec_reference,
-    validate_spec,
-)
+from app.services.presentation_spec import (BLOCK_TYPES,
+                                            MAX_PROFILE_LINE_CHARS,
+                                            MAX_PROFILE_LINES, MAX_PROFILES,
+                                            PresentationSpecError,
+                                            spec_reference, validate_spec)
 
 PHOTO = str(uuid.uuid4())
 LOGO = str(uuid.uuid4())
@@ -120,7 +116,11 @@ def test_a_profile_line_is_one_line_by_contract():
     which breaks a nowrap row in two - so a break is refused, field-addressed,
     with the fix in the message. Markup on the line stays welcome."""
     validate_spec(_deck({"type": "profiles", "items": [{"name": "A", "lines": ["**Bold** fact with `code`"]}]}))
-    for broken in ("Created OpenCTI\nat ANSSI", "Created OpenCTI\r\nat ANSSI", {"text": "two\nlines", "icon": "shield"}):
+    for broken in (
+        "Created OpenCTI\nat ANSSI",
+        "Created OpenCTI\r\nat ANSSI",
+        {"text": "two\nlines", "icon": "shield"},
+    ):
         with pytest.raises(PresentationSpecError, match=r"lines\.0.*text.*single line") as info:
             validate_spec(_deck({"type": "profiles", "items": [{"name": "A", "lines": [broken]}]}))
         assert "split it into two lines[] entries" in str(info.value)
@@ -299,9 +299,13 @@ def test_the_layout_switch_names_the_portraits_and_logos_it_drops():
         assert "profiles block" in dropped, (target, dropped)
     # No picture, nothing said about pictures.
     words_only = _deck({"type": "profiles", "items": [{"name": "A", "lines": ["x"]}, {"name": "B", "lines": ["y"]}]})
-    assert not any("portrait" in d or "logo" in d for d in switch_slide_layout(words_only["slides"][0], "takeaways").dropped)
+    assert not any(
+        "portrait" in d or "logo" in d for d in switch_slide_layout(words_only["slides"][0], "takeaways").dropped
+    )
     # A content target keeps the block whole, pictures included - nothing dropped.
     cols = _deck(_profiles(), layout="content")["slides"][0]
     cols["title"] = "Team"
-    kept_whole = switch_slide_layout({**cols, "layout": "content", "blocks": [_profiles(), {"type": "text", "content": "x"}]}, "content")
+    kept_whole = switch_slide_layout(
+        {**cols, "layout": "content", "blocks": [_profiles(), {"type": "text", "content": "x"}]}, "content"
+    )
     assert not any("portrait" in d for d in kept_whole.dropped)

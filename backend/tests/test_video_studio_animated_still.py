@@ -12,9 +12,9 @@ import shutil
 import subprocess
 
 import pytest
-
 from app.services.video_studio import compositor_page, timeline
-from app.services.video_studio.spec import VideoSpecError, parse_video_spec, validate_video_spec
+from app.services.video_studio.spec import (VideoSpecError, parse_video_spec,
+                                            validate_video_spec)
 
 IMAGE = "00000000-0000-0000-0000-00000000e001"
 EFFECTS = [

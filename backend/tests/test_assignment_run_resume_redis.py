@@ -15,7 +15,6 @@ import uuid
 
 import pytest
 import redis.asyncio as redis_asyncio
-
 from app.llm.base import ChatMessage
 from app.services import assignment_run_resume, background_checkpoint
 from app.tools.base import ToolCall

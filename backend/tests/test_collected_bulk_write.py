@@ -8,12 +8,9 @@ read the list, the created id, the update targets and the digest.
 import json
 
 from app.integrations.providers.opencti.collected_writes import (
-    collected_records,
-    indicator_id_of,
-    match_targets,
-    pattern_digest,
-)
-from app.tools.base import CallableToolExecutor, CompositeToolExecutor, ToolDefinition
+    collected_records, indicator_id_of, match_targets, pattern_digest)
+from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                            ToolDefinition)
 
 _RULES = {
     f"_item_{i}": {

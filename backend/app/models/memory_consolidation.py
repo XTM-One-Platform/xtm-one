@@ -24,11 +24,10 @@ a pass never makes that change again.
 import uuid
 from datetime import UTC, datetime
 
+from app.core.database import Base
 from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
 
 #: The operations a pass applies. ``flag`` changes nothing: a contradiction
 #: the rule could not settle, listed for the lane's owner.

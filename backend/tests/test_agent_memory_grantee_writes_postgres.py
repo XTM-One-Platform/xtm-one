@@ -11,12 +11,11 @@ from __future__ import annotations
 from unittest.mock import AsyncMock
 
 import pytest
-from fastapi import HTTPException
-from sqlalchemy import select, update
-
 from app.api.v1 import agent_memory as routes
 from app.models.agent import Agent
 from app.models.agent_memory_entry import AgentMemoryEntry
+from fastapi import HTTPException
+from sqlalchemy import select, update
 from tests.memory_steward_world import entry, make_world, user, world_database
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
@@ -97,12 +96,15 @@ async def test_a_manager_changes_the_memory(route: str, caller: str) -> None:
 
         await _call(route, world, acting, entry_id)
 
-        assert await _contents(world) == {
-            "clear": [],
-            "maintain": ["Runs every morning at 8"],
-            "update": ["Rewritten"],
-            "delete": [],
-        }[route]
+        assert (
+            await _contents(world)
+            == {
+                "clear": [],
+                "maintain": ["Runs every morning at 8"],
+                "update": ["Rewritten"],
+                "delete": [],
+            }[route]
+        )
 
 
 @pytest.mark.parametrize(

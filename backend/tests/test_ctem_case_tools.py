@@ -15,14 +15,16 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.core.config import settings
-from app.models.ctem_case import CASE_STATES, CtemCase, CtemCaseEvent, CtemCaseIssue
+from app.models.ctem_case import (CASE_STATES, CtemCase, CtemCaseEvent,
+                                  CtemCaseIssue)
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_store as store
 from app.services import ctem_cases_view as view_of
-from app.services.builtin_tools import CTEM_CASE_TOOL_NAMES, build_ctem_case_tools, offers_ctem_case_tools
+from app.services.builtin_tools import (CTEM_CASE_TOOL_NAMES,
+                                        build_ctem_case_tools)
 from app.services.builtin_tools import ctem_cases as tools_module
+from app.services.builtin_tools import offers_ctem_case_tools
 from app.tools.base import ToolCall
 
 ORG = uuid.uuid4()
@@ -735,7 +737,8 @@ def _remediation_env(
     """
     from app.services import ctem_case_routing, fleet_autonomy, fleet_runs
     from app.services import work_item as work_item_module
-    from app.services.inventory import opencrq_primary_assets as organization_context_opencrq
+    from app.services.inventory import \
+        opencrq_primary_assets as organization_context_opencrq
     from app.services.organization import profile as organization_context
 
     fleet_id = uuid.uuid4()

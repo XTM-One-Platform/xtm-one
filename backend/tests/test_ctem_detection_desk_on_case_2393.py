@@ -22,7 +22,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.agents import openaev_detection_desk as desk
 from app.models.ctem_case import CtemCaseEvent
 from app.services import ctem_case_audit as audit
@@ -285,9 +284,8 @@ async def test_a_failed_commit_withdraws_the_decision_item_and_names_the_failure
     validated: SimpleNamespace, filed: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     env = validated  # noqa: F811 (the case tools' fixture, as validated)
-    from sqlalchemy.exc import OperationalError
-
     from app.services import work_item as work_item_module
+    from sqlalchemy.exc import OperationalError
 
     cancelled: list[tuple[str, str]] = []
 

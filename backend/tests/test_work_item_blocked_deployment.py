@@ -16,21 +16,17 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-
 from app.integrations import reference_state
 from app.integrations.providers.github.reference_state import contains_commit
 from app.integrations.pull_request_events import PullRequestEvent
 from app.services import platform_builds
 from app.services import work_item_blocked_refs as refs_mod
-from app.services.work_item_blocked_refs import (
-    BlockedRefError,
-    apply_reference_event,
-    blocked_why,
-    deployed_note,
-    normalize_blocked_on_refs,
-    pending_deployments,
-    read_kind,
-)
+from app.services.work_item_blocked_refs import (BlockedRefError,
+                                                 apply_reference_event,
+                                                 blocked_why, deployed_note,
+                                                 normalize_blocked_on_refs,
+                                                 pending_deployments,
+                                                 read_kind)
 
 REPO = "xtm-one-platform/xtm-one"
 NOW = datetime(2026, 11, 4, 14, 0, tzinfo=UTC)
@@ -352,7 +348,9 @@ async def test_a_process_without_git_sha_still_checks_and_releases_at_the_write(
     }
     assert await refs_mod.check_item_deployment(item.id) == "released"
     assert item.status == "open" and deploy["reads"] == []
-    assert item.description.startswith(f"released: deployment of {REPO}#8412 (merged f168aa7) in build 1.261104.0-dev.f168aa7")
+    assert item.description.startswith(
+        f"released: deployment of {REPO}#8412 (merged f168aa7) in build 1.261104.0-dev.f168aa7"
+    )
 
 
 async def test_a_release_event_with_a_null_commit_reads_it_from_the_recorded_row(deploy, monkeypatch):

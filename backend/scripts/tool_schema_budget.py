@@ -33,17 +33,14 @@ if str(_BACKEND) not in sys.path:
 
 
 def main(argv: list[str] | None = None) -> int:
-    from app.services.builtin_tool_budget import (
-        DEFAULT_BASELINE,
-        GROUP_SCHEMA_CHARS_CEILING,
-        compute_budget,
-        format_breakdown,
-        format_budget,
-        load_baseline,
-        measure_definitions,
-        measure_schema_sizes,
-        save_baseline,
-    )
+    from app.services.builtin_tool_budget import (DEFAULT_BASELINE,
+                                                  GROUP_SCHEMA_CHARS_CEILING,
+                                                  compute_budget,
+                                                  format_breakdown,
+                                                  format_budget, load_baseline,
+                                                  measure_definitions,
+                                                  measure_schema_sizes,
+                                                  save_baseline)
 
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument(

@@ -23,19 +23,12 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-
 from app.core.config import settings
 from app.models.video_studio import JOB_READY
 from app.services.orchestration_adapters import video_studio as adapters
-from app.services.video_studio import (
-    jobs,
-    preview_routing,
-    render_answer,
-    render_preflight,
-    render_process,
-    resources,
-    runners,
-)
+from app.services.video_studio import (jobs, preview_routing, render_answer,
+                                       render_preflight, render_process,
+                                       resources, runners)
 
 _GIB = 1 << 30
 #: The preview that waited: 7.5 GiB on its two pages, a 1080p scene with screen inserts.

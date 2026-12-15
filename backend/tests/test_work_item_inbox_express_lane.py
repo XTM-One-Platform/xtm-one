@@ -11,10 +11,9 @@ from __future__ import annotations
 import uuid
 from types import SimpleNamespace
 
-import pytest
-
 import app.services.autonomous as autonomous_mod
 import app.services.work_item as wi_service
+import pytest
 from app.services import assignment_dispatch
 from app.services.builtin_tools.agent_builder import work_item_trigger_error
 
@@ -262,9 +261,8 @@ def test_invalid_express_lane_is_refused(lane):
 
 
 def test_rest_create_refuses_a_bad_express_lane():
-    from pydantic import ValidationError
-
     from app.api.v1.schemas.assignment import CreateAssignmentRequest
+    from pydantic import ValidationError
 
     with pytest.raises(ValidationError, match="express_lane"):
         CreateAssignmentRequest(

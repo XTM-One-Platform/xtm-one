@@ -6,16 +6,16 @@ Skips rather than fails when PostgreSQL is unreachable, matching the other
 
 from __future__ import annotations
 
-import pytest
-from sqlalchemy import delete, select
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
+import pytest
 from app.llm.base import ChatMessage
 from app.models.chat import ChatTurnCheckpoint, Conversation
 from app.models.user import User
 from app.services import turn_checkpoint
-from app.services.turn_checkpoint import ResumedWork, TurnCheckpoint, load_resumable
+from app.services.turn_checkpoint import (ResumedWork, TurnCheckpoint,
+                                          load_resumable)
 from app.tools.base import ToolCall
+from sqlalchemy import delete, select
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

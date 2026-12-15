@@ -16,7 +16,8 @@ import uuid
 from types import SimpleNamespace
 
 from app.api.v1.schemas.browser_profiles import BrowserProfileWrite
-from app.models.browser_profile import KEEPALIVE_MINUTES_DEFAULT, SESSION_ACTIVE, BrowserProfile
+from app.models.browser_profile import (KEEPALIVE_MINUTES_DEFAULT,
+                                        SESSION_ACTIVE, BrowserProfile)
 from app.services.browser_profiles import profiles, signin
 
 _SECRET = base64.b32encode(b"neutral-test-key-0001").decode()

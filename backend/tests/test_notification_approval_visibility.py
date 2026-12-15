@@ -19,10 +19,9 @@ import ast
 from pathlib import Path
 
 import pytest
-from fastapi import HTTPException
-
 from app.api.v1.assignments import _refuse_not_awaiting
 from app.tools.base import HumanInputRequestedError
+from fastapi import HTTPException
 from tests import app_sources
 
 BACKEND = Path(__file__).resolve().parent.parent
@@ -73,15 +72,12 @@ def test_every_proposal_raise_supplies_a_question():
             if "proposals" not in kwargs:
                 continue
             question = kwargs.get("question")
-            empty = question is None or (
-                isinstance(question, ast.Constant) and not question.value
-            )
+            empty = question is None or (isinstance(question, ast.Constant) and not question.value)
             if empty:
                 offenders.append(f"{path.relative_to(BACKEND)}:{node.lineno}")
 
     assert not offenders, (
-        "these raise a gated pause with no question, so the run never appears "
-        f"in the notification list: {offenders}"
+        f"these raise a gated pause with no question, so the run never appears in the notification list: {offenders}"
     )
 
 
@@ -162,9 +158,8 @@ def test_the_listing_endpoint_still_returns_that_model():
     from app.api.v1 import assignments
 
     src = inspect.getsource(assignments)
-    assert 'response_model=list[AssignmentRunDetailResponse]' in src, (
-        "the run listing changed shape; check the notification list still "
-        "receives pending_approvals"
+    assert "response_model=list[AssignmentRunDetailResponse]" in src, (
+        "the run listing changed shape; check the notification list still receives pending_approvals"
     )
 
 
@@ -180,9 +175,7 @@ def test_there_is_exactly_one_standing_approval_grant():
     grants = []
     for path in app_sources.python_files():
         for node in app_sources.walk(app_sources.tree(path)):
-            if isinstance(node, ast.AsyncFunctionDef | ast.FunctionDef) and (
-                node.name == "_grant_standing_approvals"
-            ):
+            if isinstance(node, ast.AsyncFunctionDef | ast.FunctionDef) and (node.name == "_grant_standing_approvals"):
                 grants.append(f"{path.relative_to(BACKEND)}:{node.lineno}")
 
     assert len(grants) == 1, (

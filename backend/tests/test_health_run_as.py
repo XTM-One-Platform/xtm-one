@@ -6,11 +6,10 @@ from __future__ import annotations
 import uuid
 
 import pytest
-from fastapi import HTTPException
-
 from app.api.v1 import platform_health
 from app.services.health import run_as
 from app.services.health.settings import HealthSettings
+from fastapi import HTTPException
 
 
 def test_the_setting_defaults_to_not_set():

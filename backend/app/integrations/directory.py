@@ -54,6 +54,7 @@ def directory_providers() -> frozenset[str]:
 
 
 def _lookups() -> dict[str, DirectoryLookup]:
-    from app.integrations.providers.hibob import lookup_directory_profile as hibob_lookup
+    from app.integrations.providers.hibob import \
+        lookup_directory_profile as hibob_lookup
 
     return {"hibob": hibob_lookup}

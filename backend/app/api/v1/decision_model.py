@@ -25,14 +25,13 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import get_current_user, require_agentic_ai
 from app.api.v1.helpers import parse_uuid
 from app.core.database import get_db
 from app.models.user import User
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy.ext.asyncio import AsyncSession
 
 router = APIRouter()
 
@@ -56,12 +55,9 @@ async def decide(
     _agentic_gate: None = Depends(require_agentic_ai),
 ) -> dict[str, Any]:
     """Ask the questions; 422 for a request that cannot be asked, 502 when no decision came back."""
-    from app.services.decision_calls import (
-        DecisionRequestError,
-        answers_json,
-        parse_questions,
-        run_decision,
-    )
+    from app.services.decision_calls import (DecisionRequestError,
+                                             answers_json, parse_questions,
+                                             run_decision)
     from app.services.flow_classifier import ClassifierError
 
     provider_id = parse_uuid(body.provider_id, label="provider_id") if body.provider_id else None

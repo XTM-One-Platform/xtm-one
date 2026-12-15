@@ -48,11 +48,19 @@ class Metric:
 #: The catalog. Adding a metric means adding its normalizer in the live data
 #: layer too (``dashboard_live.opencrq``), which reads the answer's fields.
 METRICS: dict[str, Metric] = {
-    "exposure_trend_ale": Metric("Annual loss expectancy over time", "dashboard.getExposureTrend", "series", window=True),
+    "exposure_trend_ale": Metric(
+        "Annual loss expectancy over time", "dashboard.getExposureTrend", "series", window=True
+    ),
     "exposure_trend_lef": Metric("Loss event frequency over time", "dashboard.getExposureTrend", "series", window=True),
-    "scenario_ale": Metric("Risk scenarios by annual loss expectancy", "dashboard.getScenarioSummaries", "rows", window=True),
+    "scenario_ale": Metric(
+        "Risk scenarios by annual loss expectancy", "dashboard.getScenarioSummaries", "rows", window=True
+    ),
     "risk_by_scope": Metric(
-        "Annual loss expectancy by scope", "dashboard.getRiskScopeFigures", "distribution", window=True, window_required=True
+        "Annual loss expectancy by scope",
+        "dashboard.getRiskScopeFigures",
+        "distribution",
+        window=True,
+        window_required=True,
     ),
     "tolerance_gaps": Metric("Scenarios outside risk tolerance", "dashboard.getToleranceGaps", "rows"),
     "top_controls": Metric("Controls that reduce risk the most", "dashboard.getTopControls", "rows"),
@@ -114,7 +122,12 @@ def check_native(native: object) -> NativeCheck:
 def describe(widget_type: str | None = None) -> dict:
     """OpenCRQ's metrics, or one of them with an example configuration."""
     if widget_type is None:
-        return {"types": [{"type": name, "label": m.label, "draws": m.shape, "windowDays": m.window} for name, m in METRICS.items()]}
+        return {
+            "types": [
+                {"type": name, "label": m.label, "draws": m.shape, "windowDays": m.window}
+                for name, m in METRICS.items()
+            ]
+        }
     if widget_type not in METRICS:
         raise NativeError(f"OpenCRQ metric must be one of: {', '.join(METRICS)}.")
     metric = METRICS[widget_type]
@@ -128,7 +141,9 @@ def describe(widget_type: str | None = None) -> dict:
         "example": example,
         "rules": [
             "organization_id (an OpenCRQ organization's id) narrows it to one scope; without it, every scope.",
-            "window_days (1-366) is how many days back a metric over time reads." if metric.window else "It takes no window_days.",
+            "window_days (1-366) is how many days back a metric over time reads."
+            if metric.window
+            else "It takes no window_days.",
         ],
     }
 
@@ -144,7 +159,8 @@ def form() -> dict:
         "version": 1,
         "typePath": "metric",
         "types": [
-            {"value": name, "label": metric.label, "attrs": {"window": metric.window}, "new": {"metric": name}} for name, metric in METRICS.items()
+            {"value": name, "label": metric.label, "attrs": {"window": metric.window}, "new": {"metric": name}}
+            for name, metric in METRICS.items()
         ],
         "default": {"type": next(iter(METRICS))},
         "fields": [
@@ -159,7 +175,16 @@ def form() -> dict:
                         options=[{"value": name, "label": metric.label} for name, metric in METRICS.items()],
                         onChange=[{"if": not_(truthy(attr("window"))), "then": [{"remove": "window_days"}]}],
                     ),
-                    field("number", label="Days", path="window_days", default=DEFAULT_WINDOW_DAYS, min=1, max=366, empty="min", when=truthy(attr("window"))),
+                    field(
+                        "number",
+                        label="Days",
+                        path="window_days",
+                        default=DEFAULT_WINDOW_DAYS,
+                        min=1,
+                        max=366,
+                        empty="min",
+                        when=truthy(attr("window")),
+                    ),
                 ],
             )
         ],

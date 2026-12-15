@@ -7,20 +7,13 @@ from unittest.mock import AsyncMock, MagicMock
 import anthropic
 import httpx
 import pytest
-
 from app.core.config import settings
 from app.llm.anthropic_provider import (
-    _ADAPTIVE_FORM_HEADROOM,
-    _LOWEST_EFFORT,
+    _ADAPTIVE_FORM_HEADROOM, _LOWEST_EFFORT,
     _MODELS_REFUSING_DISABLED_THINKING,
-    _MODELS_TURNING_THINKING_OFF_BETWEEN_TOOLS,
-    AnthropicProvider,
-    _apply_thinking_off,
-    _asks_for_between_tools,
-    _refuses_disabled_thinking,
-    _sanitize_input_schema,
-    _supports_structured_output,
-)
+    _MODELS_TURNING_THINKING_OFF_BETWEEN_TOOLS, AnthropicProvider,
+    _apply_thinking_off, _asks_for_between_tools, _refuses_disabled_thinking,
+    _sanitize_input_schema, _supports_structured_output)
 from app.llm.base import ChatMessage, ThinkingActivitySink
 from app.llm.model_capabilities import MODEL_PARAMETER_RULES
 from app.tools.base import ToolCall, ToolDefinition
@@ -114,9 +107,7 @@ async def test_build_messages_removes_trailing_assistant_with_tool_calls():
 async def test_build_messages_single_user_is_noop():
     provider = AnthropicProvider(api_key="test-key")
 
-    _system, conversation = await provider._build_anthropic_messages(
-        [ChatMessage(role="user", content="Hello")]
-    )
+    _system, conversation = await provider._build_anthropic_messages([ChatMessage(role="user", content="Hello")])
 
     assert conversation == [{"role": "user", "content": "Hello"}]
 
@@ -362,9 +353,7 @@ def _status_error(status: int, message: str) -> anthropic.APIStatusError:
         "type": "error",
         "error": {"type": "invalid_request_error", "message": message},
     }
-    response = httpx.Response(
-        status, json=body, request=httpx.Request("POST", _MESSAGES_API)
-    )
+    response = httpx.Response(status, json=body, request=httpx.Request("POST", _MESSAGES_API))
     err_msg = f"Error code: {status} - {body}"
     if status == 400:
         return anthropic.BadRequestError(err_msg, response=response, body=body)
@@ -501,9 +490,7 @@ async def test_chat_retries_a_between_tools_refusal_once_with_between_tools():
 
 @pytest.mark.asyncio
 async def test_between_tools_retry_sends_no_empty_output_config():
-    provider, sent = _provider_with(
-        _status_error(400, _BETWEEN_TOOLS_REFUSAL_MESSAGE), _build_chat_response_stub()
-    )
+    provider, sent = _provider_with(_status_error(400, _BETWEEN_TOOLS_REFUSAL_MESSAGE), _build_chat_response_stub())
 
     await provider.chat(
         messages=[ChatMessage(role="user", content="hi")],
@@ -565,9 +552,7 @@ async def test_chat_retries_a_refused_disabled_thinking_once_as_adaptive_low_eff
     documents, on the SAME request; the answer comes back through the normal
     path and the model is remembered.
     """
-    provider, sent = _provider_with(
-        _status_error(400, _REFUSAL_MESSAGE), _build_chat_response_stub()
-    )
+    provider, sent = _provider_with(_status_error(400, _REFUSAL_MESSAGE), _build_chat_response_stub())
 
     result = await provider.chat(
         messages=[
@@ -596,9 +581,7 @@ async def test_chat_retries_a_refused_disabled_thinking_once_as_adaptive_low_eff
     # Everything else - model, system (with its cache breakpoint), messages,
     # automatic caching - is the request that was refused.
     varied = ("thinking", "output_config", "max_tokens")
-    assert {k: v for k, v in second.items() if k not in varied} == {
-        k: v for k, v in first.items() if k not in varied
-    }
+    assert {k: v for k, v in second.items() if k not in varied} == {k: v for k, v in first.items() if k not in varied}
     assert result.usage == {"input_tokens": 1, "output_tokens": 1}
     assert set(_MODELS_REFUSING_DISABLED_THINKING) == {"claude-sonnet-5-1"}
 
@@ -674,9 +657,7 @@ async def test_chat_caps_the_adaptive_margin_at_the_configured_ceiling():
 
 @pytest.mark.asyncio
 async def test_refused_then_adaptive_retry_caps_the_margin_at_the_ceiling():
-    provider, sent = _provider_with(
-        _status_error(400, _REFUSAL_MESSAGE), _build_chat_response_stub()
-    )
+    provider, sent = _provider_with(_status_error(400, _REFUSAL_MESSAGE), _build_chat_response_stub())
     provider.max_output_tokens_overrides = {"claude-sonnet-5-1": 3000}
 
     await provider.chat(
@@ -773,9 +754,7 @@ async def test_chat_adaptive_retry_failure_propagates_for_the_router_to_fail_ove
     refusal itself was real, so the model stays remembered.
     """
     adaptive_failure = _status_error(400, "output_config.effort: unsupported value")
-    provider, sent = _provider_with(
-        _status_error(400, _REFUSAL_MESSAGE), adaptive_failure
-    )
+    provider, sent = _provider_with(_status_error(400, _REFUSAL_MESSAGE), adaptive_failure)
 
     with pytest.raises(anthropic.BadRequestError) as exc_info:
         await provider.chat(
@@ -795,9 +774,7 @@ async def test_chat_never_retries_the_adaptive_form_a_second_time():
     """A refusal answered to the adaptive form (which never carries
     ``disabled``) cannot re-enter the branch: two calls, then it propagates.
     """
-    provider, sent = _provider_with(
-        _status_error(400, _REFUSAL_MESSAGE), _status_error(400, _REFUSAL_MESSAGE)
-    )
+    provider, sent = _provider_with(_status_error(400, _REFUSAL_MESSAGE), _status_error(400, _REFUSAL_MESSAGE))
 
     with pytest.raises(anthropic.BadRequestError):
         await provider.chat(
@@ -1021,9 +998,7 @@ async def test_chat_prompt_cache_kwarg_opts_out():
     provider.client = MagicMock()
     provider.client.messages.create = AsyncMock(return_value=_build_chat_response_stub())
 
-    await provider.chat(
-        messages=list(_CACHE_MESSAGES), tools=_CACHE_TOOLS, prompt_cache=False
-    )
+    await provider.chat(messages=list(_CACHE_MESSAGES), tools=_CACHE_TOOLS, prompt_cache=False)
 
     sent_kwargs = provider.client.messages.create.call_args.kwargs
     assert "extra_body" not in sent_kwargs
@@ -1057,9 +1032,7 @@ async def test_chat_prompt_cache_true_cannot_override_global_kill_switch(monkeyp
     provider.client = MagicMock()
     provider.client.messages.create = AsyncMock(return_value=_build_chat_response_stub())
 
-    await provider.chat(
-        messages=list(_CACHE_MESSAGES), tools=_CACHE_TOOLS, prompt_cache=True
-    )
+    await provider.chat(messages=list(_CACHE_MESSAGES), tools=_CACHE_TOOLS, prompt_cache=True)
 
     sent_kwargs = provider.client.messages.create.call_args.kwargs
     assert "extra_body" not in sent_kwargs
@@ -1099,9 +1072,7 @@ async def test_chat_stream_with_tools_applies_cache_breakpoints():
     provider = AnthropicProvider(api_key="test-key")
     stream_mock = _patch_stream(provider)
 
-    await provider.chat_stream_with_tools(
-        messages=list(_CACHE_MESSAGES), tools=_CACHE_TOOLS
-    )
+    await provider.chat_stream_with_tools(messages=list(_CACHE_MESSAGES), tools=_CACHE_TOOLS)
 
     _assert_cached_params(stream_mock.call_args.kwargs)
 
@@ -1189,9 +1160,7 @@ async def test_chat_strips_top_level_combinators_from_tool_schema():
         description="Manage a family",
         input_schema=dict(_CONDITIONAL_SCHEMA),
     )
-    await provider.chat(
-        messages=[ChatMessage(role="user", content="hi")], tools=[tool]
-    )
+    await provider.chat(messages=[ChatMessage(role="user", content="hi")], tools=[tool])
 
     sent_tools = provider.client.messages.create.call_args.kwargs["tools"]
     assert len(sent_tools) == 1
@@ -1213,9 +1182,7 @@ async def test_chat_stream_with_tools_strips_top_level_combinators():
         description="Manage a family",
         input_schema=dict(_CONDITIONAL_SCHEMA),
     )
-    await provider.chat_stream_with_tools(
-        messages=[ChatMessage(role="user", content="hi")], tools=[tool]
-    )
+    await provider.chat_stream_with_tools(messages=[ChatMessage(role="user", content="hi")], tools=[tool])
 
     sent_tools = stream_mock.call_args.kwargs["tools"]
     sent_schema = sent_tools[0]["input_schema"]
@@ -1421,9 +1388,7 @@ _TWO_THINKING_BLOCKS = [
     *_thinking_block("I need the host ", "list first."),
     *_thinking_block("Reading the inventory now."),
     SimpleNamespace(type="content_block_start", content_block=SimpleNamespace(type="text")),
-    SimpleNamespace(
-        type="content_block_delta", delta=SimpleNamespace(type="text_delta", text="Done.")
-    ),
+    SimpleNamespace(type="content_block_delta", delta=SimpleNamespace(type="text_delta", text="Done.")),
     SimpleNamespace(type="content_block_stop"),
 ]
 
@@ -1434,9 +1399,7 @@ async def test_each_thinking_block_after_the_first_opens_a_new_paragraph():
     its own on Fable 5.x) must not run them together mid-sentence."""
     provider = AnthropicProvider(api_key="test-key")
     provider.client = MagicMock()
-    provider.client.messages.create = AsyncMock(
-        side_effect=lambda **_: _EventStreamCtxStub(_TWO_THINKING_BLOCKS)
-    )
+    provider.client.messages.create = AsyncMock(side_effect=lambda **_: _EventStreamCtxStub(_TWO_THINKING_BLOCKS))
     streamed: list[str] = []
 
     async def _collect(text: str) -> None:
@@ -1555,9 +1518,7 @@ async def test_mythos_utility_request_differs_from_before_only_in_thinking(monke
         return sent[0]
 
     after = await compaction_request()
-    monkeypatch.setattr(
-        "app.llm.model_capabilities.MODEL_PARAMETER_RULES", _rules_mythos_outside_thinking_off()
-    )
+    monkeypatch.setattr("app.llm.model_capabilities.MODEL_PARAMETER_RULES", _rules_mythos_outside_thinking_off())
     before = await compaction_request()
 
     assert "thinking" not in before
@@ -1566,9 +1527,7 @@ async def test_mythos_utility_request_differs_from_before_only_in_thinking(monke
     assert after["output_config"] == {"effort": _LOWEST_EFFORT}
     assert after["max_tokens"] == before["max_tokens"] + _ADAPTIVE_FORM_HEADROOM
     varied = ("thinking", "output_config", "max_tokens")
-    assert {k: v for k, v in after.items() if k not in varied} == {
-        k: v for k, v in before.items() if k not in varied
-    }
+    assert {k: v for k, v in after.items() if k not in varied} == {k: v for k, v in before.items() if k not in varied}
 
 
 @pytest.mark.asyncio
@@ -1618,9 +1577,7 @@ async def _mythos_main_requests() -> list[dict]:
     """
     provider = AnthropicProvider(api_key="test-key")
     stream_mock = _patch_stream(provider)
-    chat_create, sent = _recording_create(
-        _build_chat_response_stub(), _build_chat_response_stub()
-    )
+    chat_create, sent = _recording_create(_build_chat_response_stub(), _build_chat_response_stub())
 
     async def _create(**kwargs):
         return await (stream_mock if kwargs.get("stream") else chat_create)(**kwargs)
@@ -1657,9 +1614,7 @@ async def test_mythos_main_requests_are_identical_to_before(monkeypatch):
     and a ``thinking`` config only as the display opt-in.
     """
     after = await _mythos_main_requests()
-    monkeypatch.setattr(
-        "app.llm.model_capabilities.MODEL_PARAMETER_RULES", _rules_mythos_outside_thinking_off()
-    )
+    monkeypatch.setattr("app.llm.model_capabilities.MODEL_PARAMETER_RULES", _rules_mythos_outside_thinking_off())
     before = await _mythos_main_requests()
 
     assert after == before
@@ -1819,14 +1774,10 @@ async def test_every_request_path_sends_an_effort_the_model_accepts(
     )
 
     streamed = [call.kwargs for call in stream_mock.call_args_list]
-    assert [request.get("output_config") for request in (*sent, *streamed)] == [
-        output_config
-    ] * 3
+    assert [request.get("output_config") for request in (*sent, *streamed)] == [output_config] * 3
 
 
-@pytest.mark.parametrize(
-    "model", [*_MYTHOS_MODELS, "claude-fable-5", "claude-fable-5-1", "claude-opus-5-5"]
-)
+@pytest.mark.parametrize("model", [*_MYTHOS_MODELS, "claude-fable-5", "claude-fable-5-1", "claude-opus-5-5"])
 def test_adaptive_form_budget_fits_the_output_ceiling_of_every_model_that_takes_it(
     model: str,
 ):
@@ -1837,9 +1788,7 @@ def test_adaptive_form_budget_fits_the_output_ceiling_of_every_model_that_takes_
     from app.llm.model_limits import resolve_effective_max_output_tokens
     from app.services.conversation_memory import _COMPACTOR_MAX_TOKENS
 
-    ceiling = resolve_effective_max_output_tokens(
-        model=model, overrides=None, provider_default=None, fallback=None
-    )
+    ceiling = resolve_effective_max_output_tokens(model=model, overrides=None, provider_default=None, fallback=None)
 
     assert ceiling is not None
     assert ceiling >= 2 * _COMPACTOR_MAX_TOKENS + _ADAPTIVE_FORM_HEADROOM

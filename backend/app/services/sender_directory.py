@@ -27,12 +27,8 @@ import logging
 from typing import Any
 
 from app.core.utils import format_exception_message
-from app.integrations.directory import (
-    MAX_NAMED_REPORTS,
-    DirectoryProfile,
-    directory_lookup,
-    directory_providers,
-)
+from app.integrations.directory import (MAX_NAMED_REPORTS, DirectoryProfile,
+                                        directory_lookup, directory_providers)
 
 logger = logging.getLogger(__name__)
 

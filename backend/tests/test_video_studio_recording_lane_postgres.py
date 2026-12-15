@@ -21,18 +21,19 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
 
-import pytest
-from PIL import Image
-from sqlalchemy import select
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
+import pytest
 from app.models.orchestration import OrchestrationExecution
 from app.models.user import User
-from app.models.video_studio import JOB_CANCELLED, JOB_FAILED, JOB_PENDING, JOB_READY, VideoTake
+from app.models.video_studio import (JOB_CANCELLED, JOB_FAILED, JOB_PENDING,
+                                     JOB_READY, VideoTake)
 from app.services import orchestration_engine as engine
 from app.services.orchestration_adapters.video_studio import VideoTakeAdapter
 from app.services.orchestration_reconciler import _apply_result
-from app.services.video_studio import assets, capture, capture_rate, encoder, jobs, recording_lane, take_state, wake
+from app.services.video_studio import (assets, capture, capture_rate, encoder,
+                                       jobs, recording_lane, take_state, wake)
+from PIL import Image
+from sqlalchemy import select
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = [pytest.mark.integration]
@@ -133,10 +134,14 @@ def worker(monkeypatch) -> FixtureWorker:
 
 
 async def _take(db, *, fps: int = 60) -> VideoTake:
-    owner = User(email=f"{uuid.uuid4().hex[:8]}@filigran.io", hashed_password="x", full_name="Samuel Hassine", role="user")
+    owner = User(
+        email=f"{uuid.uuid4().hex[:8]}@filigran.io", hashed_password="x", full_name="Samuel Hassine", role="user"
+    )
     db.add(owner)
     await db.flush()
-    take = jobs.new_take(user_id=owner.id, profile_id=None, conversation_id=None, name="Graph tour", script={**SCRIPT, "fps": fps})
+    take = jobs.new_take(
+        user_id=owner.id, profile_id=None, conversation_id=None, name="Graph tour", script={**SCRIPT, "fps": fps}
+    )
     db.add(take)
     await db.flush()
     await jobs.enqueue(db, "take", take)
@@ -146,7 +151,9 @@ async def _take(db, *, fps: int = 60) -> VideoTake:
 async def _previews_on(db, fixture: FixtureWorker, count: int) -> None:
     """*count* scene previews drawing on worker w1: their executions running under its lease."""
     for _ in range(count):
-        execution = await engine.create_execution(db, adapter=jobs.PREVIEW_ADAPTER, payload={"render_id": str(uuid.uuid4())})
+        execution = await engine.create_execution(
+            db, adapter=jobs.PREVIEW_ADAPTER, payload={"render_id": str(uuid.uuid4())}
+        )
         execution.state, execution.lease_owner, execution.attempt_count = "running", "w1", 1
         fixture.previews.append(execution.id)
 
@@ -188,7 +195,9 @@ async def test_a_60_fps_take_beside_scene_previews_waits_in_the_lane_and_records
         assert worker.warm_ups == [((1600, 900), 2.0, True)] and worker.recorded == [] and worker.stored == []
         async with scratch.sessions() as db:
             row = await db.get(VideoTake, take.id)
-            assert row.status == JOB_PENDING and row.progress_at is None and row.started_at is None and row.error is None
+            assert (
+                row.status == JOB_PENDING and row.progress_at is None and row.started_at is None and row.error is None
+            )
             assert row.stage == (
                 "Waiting in the recording lane: busy: 2 scene previews on its worker (21 fps measured beside 2 scene "
                 "previews, under its 60 fps)"
@@ -223,7 +232,9 @@ async def test_a_60_fps_take_beside_scene_previews_waits_in_the_lane_and_records
             "61 fps measured once its load allowed"
         )
         # The first line of its action log says the wait, and so do its notes.
-        first_line = take_state.opened_words(row.capture["opened"], row.capture.get("fallback"), row.capture.get("waited"))
+        first_line = take_state.opened_words(
+            row.capture["opened"], row.capture.get("fallback"), row.capture.get("waited")
+        )
         assert first_line.startswith(f"opened on {START} - a new browser") and first_line.endswith(f"; {waited}")
         assert f"{waited[:1].upper()}{waited[1:]}." in (row.error or "")
         assert row.capture["preflight"]["beside"] == {"jobs": [], "said": ""}
@@ -325,7 +336,11 @@ async def test_a_take_cancelled_while_it_measures_stays_cancelled_and_records_no
         await _claim_and_run(scratch)
         async with scratch.sessions() as db:
             row = await db.get(VideoTake, take.id)
-            executions = (await db.execute(select(OrchestrationExecution).where(OrchestrationExecution.id == take.execution_id))).scalars().all()
+            executions = (
+                (await db.execute(select(OrchestrationExecution).where(OrchestrationExecution.id == take.execution_id)))
+                .scalars()
+                .all()
+            )
     assert row.status == JOB_CANCELLED and row.error == "Cancelled." and row.file_id is None
     assert [execution.state for execution in executions] == ["cancelled"]
     assert worker.recorded == [] and worker.stored == []

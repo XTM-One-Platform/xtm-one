@@ -42,7 +42,6 @@ import os
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-
 from alembic import op
 from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
 
@@ -135,9 +134,7 @@ def upgrade() -> None:
             sa.Column("revoked_at", sa.DateTime(timezone=True), nullable=True),
             sa.Column("revoked_reason", sa.String(30), nullable=True),
         )
-        op.create_index(
-            "ix_tool_approval_preferences_user_id", _PREFERENCES, ["user_id"]
-        )
+        op.create_index("ix_tool_approval_preferences_user_id", _PREFERENCES, ["user_id"])
         op.create_index(
             "ix_tool_approval_preferences_user_active",
             _PREFERENCES,
@@ -158,10 +155,7 @@ def upgrade() -> None:
         if not _column_exists(conn, "assignment_runs", "pending_approvals"):
             terminate_lock_holders(conn, "assignment_runs")
             set_lock_timeout(conn)
-            op.execute(
-                "ALTER TABLE assignment_runs "
-                "ADD COLUMN IF NOT EXISTS pending_approvals JSON"
-            )
+            op.execute("ALTER TABLE assignment_runs ADD COLUMN IF NOT EXISTS pending_approvals JSON")
         # Persists whether a human started the run. ``user_id`` cannot answer
         # that — it always resolves to someone (trigger user, run-as, or owner),
         # so only a dedicated column distinguishes a manual run from a schedule.
@@ -175,20 +169,12 @@ def upgrade() -> None:
         if not _column_exists(conn, "assignment_runs", "approval_decisions"):
             terminate_lock_holders(conn, "assignment_runs")
             set_lock_timeout(conn)
-            op.execute(
-                "ALTER TABLE assignment_runs "
-                "ADD COLUMN IF NOT EXISTS approval_decisions JSON"
-            )
+            op.execute("ALTER TABLE assignment_runs ADD COLUMN IF NOT EXISTS approval_decisions JSON")
 
-    if inspector.has_table("integrations") and not _column_exists(
-        conn, "integrations", "requires_approval"
-    ):
+    if inspector.has_table("integrations") and not _column_exists(conn, "integrations", "requires_approval"):
         terminate_lock_holders(conn, "integrations")
         set_lock_timeout(conn)
-        op.execute(
-            "ALTER TABLE integrations ADD COLUMN IF NOT EXISTS "
-            "requires_approval BOOLEAN NOT NULL DEFAULT TRUE"
-        )
+        op.execute("ALTER TABLE integrations ADD COLUMN IF NOT EXISTS requires_approval BOOLEAN NOT NULL DEFAULT TRUE")
 
     # --- HITL default flip + fleet backfill -------------------------------
     if not inspector.has_table("agents"):
@@ -217,17 +203,13 @@ def downgrade() -> None:
     if inspector.has_table("agents"):
         terminate_lock_holders(conn, "agents")
         set_lock_timeout(conn)
-        op.execute(
-            "ALTER TABLE agents ALTER COLUMN human_in_the_loop SET DEFAULT FALSE"
-        )
+        op.execute("ALTER TABLE agents ALTER COLUMN human_in_the_loop SET DEFAULT FALSE")
         # Deliberately NOT reverting row values. Downgrade restores the old
         # default for new agents; it does not un-gate agents that a human may
         # since have relied on being gated. Flipping thousands of rows back to
         # FALSE would be a silent, unlogged loosening of a compliance posture.
 
-    if inspector.has_table("integrations") and _column_exists(
-        conn, "integrations", "requires_approval"
-    ):
+    if inspector.has_table("integrations") and _column_exists(conn, "integrations", "requires_approval"):
         terminate_lock_holders(conn, "integrations")
         set_lock_timeout(conn)
         op.execute("ALTER TABLE integrations DROP COLUMN IF EXISTS requires_approval")
@@ -235,15 +217,9 @@ def downgrade() -> None:
     if inspector.has_table("assignment_runs"):
         terminate_lock_holders(conn, "assignment_runs")
         set_lock_timeout(conn)
-        op.execute(
-            "ALTER TABLE assignment_runs DROP COLUMN IF EXISTS approval_decisions"
-        )
-        op.execute(
-            "ALTER TABLE assignment_runs DROP COLUMN IF EXISTS pending_approvals"
-        )
-        op.execute(
-            "ALTER TABLE assignment_runs DROP COLUMN IF EXISTS triggered_by_user_id"
-        )
+        op.execute("ALTER TABLE assignment_runs DROP COLUMN IF EXISTS approval_decisions")
+        op.execute("ALTER TABLE assignment_runs DROP COLUMN IF EXISTS pending_approvals")
+        op.execute("ALTER TABLE assignment_runs DROP COLUMN IF EXISTS triggered_by_user_id")
 
     if inspector.has_table(_PREFERENCES):
         op.drop_table(_PREFERENCES)

@@ -13,10 +13,10 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import true
-
 from app.api.v1.schemas.fleet import FleetResponse
-from app.services.fleet_views import before_reset, fleet_card_facts, fleet_reset_at, runs_since_reset
+from app.services.fleet_views import (before_reset, fleet_card_facts,
+                                      fleet_reset_at, runs_since_reset)
+from sqlalchemy import true
 
 
 class _Result:

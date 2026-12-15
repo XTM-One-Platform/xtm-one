@@ -77,21 +77,13 @@ from typing import Any
 
 from app.core.utils import is_valid_uuid
 from app.services.presentation_chrome import merge_deck_fields
-from app.services.presentation_pictures import (
-    canonical_file_reference,
-    describe_location,
-    is_file_reference_key,
-    normalize_file_reference,
-)
-from app.services.presentation_spec import (
-    DEFAULT_SLIDE_CAP,
-    DashboardPanel,
-    clamp_slide_cap,
-    slide_cap_hint,
-    slide_model,
-    unit_noun,
-    whole_noun,
-)
+from app.services.presentation_pictures import (canonical_file_reference,
+                                                describe_location,
+                                                is_file_reference_key,
+                                                normalize_file_reference)
+from app.services.presentation_spec import (DEFAULT_SLIDE_CAP, DashboardPanel,
+                                            clamp_slide_cap, slide_cap_hint,
+                                            slide_model, unit_noun, whole_noun)
 
 #: Every operation ``edit_presentation`` accepts, in the order they are documented.
 OPERATIONS: tuple[str, ...] = (
@@ -340,9 +332,7 @@ class PatchResult:
 
     @property
     def is_noop(self) -> bool:
-        return not (
-            self.changed or self.inserted or self.deleted or self.moved or self.deck_fields
-        )
+        return not (self.changed or self.inserted or self.deleted or self.moved or self.deck_fields)
 
 
 # ── Addressing ───────────────────────────────────────────────────────────────
@@ -465,7 +455,9 @@ def _no_body_blocks(slide: Mapping[str, Any]) -> PresentationPatchError:
     """The refusal of a block address on a layout whose content is slide fields."""
     layout = slide.get("layout")
     model = slide_model(str(layout))
-    footer = "; its footer_block is block 'footer'" if model is not None and "footer_block" in model.model_fields else ""
+    footer = (
+        "; its footer_block is block 'footer'" if model is not None and "footer_block" in model.model_fields else ""
+    )
     return PresentationPatchError(
         f"a {layout} slide has no body blocks - its content is slide fields: change them with "
         f"update_slide, or the whole slide with replace_slide{footer}"
@@ -558,16 +550,13 @@ def resolve_block_slot(slide: dict, address: object, *, allow_end: bool = False)
                 # The final segment landed on the ``columns`` list of a
                 # columns BLOCK: its items are columns, not blocks.
                 raise PresentationPatchError(
-                    f"'{path}' names a column of a columns block, not a block; "
-                    f"add the block position ('{path}.1')"
+                    f"'{path}' names a column of a columns block, not a block; add the block position ('{path}.1')"
                 )
             limit = len(parent) + (1 if allow_end else 0)
             if not 1 <= position <= limit:
                 have = f"1-{len(parent)}" if parent else "none yet"
                 extra = f", or {len(parent) + 1} to append" if allow_end and parent else ""
-                raise PresentationPatchError(
-                    f"'{path}' is out of range: positions available here are {have}{extra}"
-                )
+                raise PresentationPatchError(f"'{path}' is out of range: positions available here are {have}{extra}")
             return _Slot(parent, position - 1)
         if not 1 <= position <= len(parent):
             raise PresentationPatchError(f"'{path}' is out of range (positions available: 1-{len(parent)})")
@@ -591,9 +580,7 @@ class _Tracker:
         for index, slide in enumerate(slides, start=1):
             slide_id = slide.get("id") if isinstance(slide, Mapping) else None
             if not isinstance(slide_id, str) or not slide_id:
-                raise PresentationPatchError(
-                    f"slide {index} has no id - validate the spec before patching it"
-                )
+                raise PresentationPatchError(f"slide {index} has no id - validate the spec before patching it")
             if slide_id in self.original_slides:
                 raise PresentationPatchError(f"slide id '{slide_id}' is duplicated - validate the spec first")
             self.original_slides[slide_id] = slide
@@ -872,9 +859,7 @@ def _op_insert_slide(work: dict, op: dict, tracker: _Tracker) -> None:
     elif op.get("at") is not None:
         at = _as_position(op.get("at"))
         if at is None or not 1 <= at <= len(slides) + 1:
-            raise PresentationPatchError(
-                f"'at' must be a 1-based position between 1 and {len(slides) + 1} (the end)"
-            )
+            raise PresentationPatchError(f"'at' must be a 1-based position between 1 and {len(slides) + 1} (the end)")
         position = at
     else:
         position = len(slides) + 1
@@ -976,8 +961,7 @@ def _op_insert_block(work: dict, op: dict, tracker: _Tracker) -> None:
     elif at is None:
         if isinstance(slide.get("columns"), list) and slide["columns"]:
             raise PresentationPatchError(
-                "'at' is required on a columns slide: 'column.position' (e.g. '2.3' = column 2, "
-                "position 3) or 'footer'"
+                "'at' is required on a columns slide: 'column.position' (e.g. '2.3' = column 2, position 3) or 'footer'"
             )
         blocks = slide.get("blocks")
         if not isinstance(blocks, list):
@@ -1568,14 +1552,10 @@ def apply_operations(
     for position, op in enumerate(ops, start=1):
         name = op.get("op")
         if name is None:
-            raise PresentationPatchError(
-                f"operation {position} has no 'op' key; one of {', '.join(OPERATIONS)}"
-            )
+            raise PresentationPatchError(f"operation {position} has no 'op' key; one of {', '.join(OPERATIONS)}")
         handler = _HANDLERS.get(str(name))
         if handler is None:
-            raise PresentationPatchError(
-                f"operation {position}: unknown op {name!r}; one of {', '.join(OPERATIONS)}"
-            )
+            raise PresentationPatchError(f"operation {position}: unknown op {name!r}; one of {', '.join(OPERATIONS)}")
         tracker.operations.append(str(name))
         try:
             handler(work, op, tracker)
@@ -1606,9 +1586,7 @@ def reconcile(
     both arguments being validator output.
     """
     baseline_by_id = {
-        str(slide.get("id")): slide
-        for slide in baseline.get("slides") or []
-        if isinstance(slide, Mapping)
+        str(slide.get("id")): slide for slide in baseline.get("slides") or [] if isinstance(slide, Mapping)
     }
     slides = [slide for slide in patched.get("slides") or [] if isinstance(slide, Mapping)]
     refs = {
@@ -1638,9 +1616,7 @@ def reconcile(
         for ref, old_index in result.moved
         if ref.id in refs and refs[ref.id].index != old_index
     ]
-    deck_fields = [
-        name for name in result.deck_fields if canonical(patched.get(name)) != canonical(baseline.get(name))
-    ]
+    deck_fields = [name for name in result.deck_fields if canonical(patched.get(name)) != canonical(baseline.get(name))]
     return PatchResult(
         spec=dict(patched),
         changed=sorted(changed, key=lambda r: r.index),

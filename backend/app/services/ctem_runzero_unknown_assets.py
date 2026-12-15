@@ -29,11 +29,10 @@ import uuid
 from collections.abc import Mapping
 from typing import Any
 
+from app.services.ctem_code_findings import FindingSpec
 from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
-
-from app.services.ctem_code_findings import FindingSpec
 
 logger = logging.getLogger(__name__)
 
@@ -107,7 +106,8 @@ def finding_of(
 
 async def unknown_assets(db: AsyncSession, organization_id: uuid.UUID) -> list[dict[str, Any]]:
     """The runZero source records whose inventory asset no other source record joins, as findings."""
-    from app.models.organization_asset import OrganizationAsset, OrganizationAssetSource
+    from app.models.organization_asset import (OrganizationAsset,
+                                               OrganizationAssetSource)
 
     other = aliased(OrganizationAssetSource)
     known_elsewhere = exists().where(

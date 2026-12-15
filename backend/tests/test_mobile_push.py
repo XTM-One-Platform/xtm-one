@@ -18,29 +18,16 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-
 from app.services import mobile_push
-from app.services.mobile_push import (
-    PushEndpointError,
-    Subscription,
-    VapidKeys,
-    _generate_vapid_keys,
-    device_wants,
-    encrypt_payload,
-    in_quiet_hours,
-    push_endpoint_problem,
-    push_payload,
-    send_push,
-    vapid_authorization,
-)
-from app.services.notification_feed import (
-    NotificationItem,
-    is_unread,
-    merge_items,
-    present_activity,
-    present_run,
-    summary_preview,
-)
+from app.services.mobile_push import (PushEndpointError, Subscription,
+                                      VapidKeys, _generate_vapid_keys,
+                                      device_wants, encrypt_payload,
+                                      in_quiet_hours, push_endpoint_problem,
+                                      push_payload, send_push,
+                                      vapid_authorization)
+from app.services.notification_feed import (NotificationItem, is_unread,
+                                            merge_items, present_activity,
+                                            present_run, summary_preview)
 
 # The companion is behind MOBILE_COMPANION: these run with it on.
 pytestmark = pytest.mark.usefixtures("mobile_companion_enabled")
@@ -304,9 +291,8 @@ def test_the_payload_is_encrypted_to_the_phone_alone():
 
 def test_the_vapid_token_names_the_push_service_and_expires(monkeypatch):
     import jwt
-    from cryptography.hazmat.primitives import serialization
-
     from app.core.config import settings
+    from cryptography.hazmat.primitives import serialization
 
     monkeypatch.setattr(settings, "base_url", "https://xtm.example.com")
     public, pem = _generate_vapid_keys()
@@ -326,7 +312,14 @@ def test_the_vapid_token_names_the_push_service_and_expires(monkeypatch):
 
 def test_a_payload_is_bounded_and_minimal_mode_says_nothing():
     item = NotificationItem(
-        id="i", kind="decision", source="run", created_at="", route="/runs/1", title="T" * 200, summary="S" * 1000, run_id="1"
+        id="i",
+        kind="decision",
+        source="run",
+        created_at="",
+        route="/runs/1",
+        title="T" * 200,
+        summary="S" * 1000,
+        run_id="1",
     )
     full = push_payload(item, minimal=False, actions=[{"action": "approve", "title": "Approve", "token": "x" * 40}])
     assert (len(full["title"]), len(full["body"]), full["url"], full["urgent"]) == (80, 240, "/runs/1", True)
@@ -469,7 +462,10 @@ def test_a_token_is_spent_once_and_names_exactly_what_was_pending(fake_redis):
 
 
 def test_deciding_a_run_or_unlinking_a_phone_voids_its_buttons(fake_redis):
-    from app.services.push_action_tokens import approval_actions, consume_token, void_device_tokens, void_run_tokens
+    from app.services.push_action_tokens import (approval_actions,
+                                                 consume_token,
+                                                 void_device_tokens,
+                                                 void_run_tokens)
 
     run_id, user_id = uuid.uuid4(), uuid.uuid4()
     phone_a, phone_b = uuid.uuid4(), uuid.uuid4()
@@ -530,7 +526,10 @@ def _call(executor, arguments):
         ({"title": "", "message": "x"}, "both required"),
         ({"title": "T" * 81, "message": "x"}, "under 80"),
         ({"title": "T", "message": "M" * 301}, "under 300"),
-        ({"title": "T", "message": "M", "path": "https://evil.example"}, "path must be a page of this platform's web app"),
+        (
+            {"title": "T", "message": "M", "path": "https://evil.example"},
+            "path must be a page of this platform's web app",
+        ),
         ({"title": "T", "message": "M", "path": "/api/v1/users"}, "path must be a page of this platform's web app"),
     ],
 )

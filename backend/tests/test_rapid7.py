@@ -15,13 +15,9 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.integrations.providers import rapid7 as rp
-from app.integrations.providers.rapid7 import (
-    build_rapid7_headers,
-    build_tools,
-    rapid7_api_base,
-)
+from app.integrations.providers.rapid7 import (build_rapid7_headers,
+                                               build_tools, rapid7_api_base)
 from app.tools.base import CallableToolExecutor, ToolCall
 
 _TOKEN = "https://us.api.insight.rapid7.com||key-123"
@@ -62,9 +58,7 @@ def _build(monkeypatch, router) -> tuple[CallableToolExecutor, _Recorder]:
 
 def test_build_tools_returns_definitions_with_dummy_token():
     executor = CallableToolExecutor()
-    tools = build_tools(
-        token="https://dummy.example.com||__dummy__", executor=executor
-    )
+    tools = build_tools(token="https://dummy.example.com||__dummy__", executor=executor)
     names = {t.name for t in tools}
     assert "get_rapid7_status" in names
     assert "list_rapid7_investigations" in names
@@ -83,21 +77,13 @@ def test_build_tools_returns_definitions_with_dummy_token():
 def test_build_tools_empty_without_key():
     executor = CallableToolExecutor()
     # base URL only, no API key -> no tools
-    assert (
-        build_tools(token="https://us.api.insight.rapid7.com||", executor=executor)
-        == []
-    )
+    assert build_tools(token="https://us.api.insight.rapid7.com||", executor=executor) == []
 
 
 def test_build_tools_empty_with_whitespace_only_key():
     executor = CallableToolExecutor()
     # A whitespace-only API key is stripped and treated as missing -> no tools.
-    assert (
-        build_tools(
-            token="https://us.api.insight.rapid7.com||   ", executor=executor
-        )
-        == []
-    )
+    assert build_tools(token="https://us.api.insight.rapid7.com||   ", executor=executor) == []
 
 
 @pytest.mark.asyncio
@@ -108,9 +94,7 @@ async def test_build_tools_defaults_region_when_base_url_blank(monkeypatch):
     executor = CallableToolExecutor()
     tools = build_tools(token="||key-123", executor=executor)
     assert tools, "blank base_url should fall back to the default region host"
-    result = await executor.execute_tool(
-        ToolCall(id="d1", name="get_rapid7_status", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="d1", name="get_rapid7_status", arguments={}))
     assert not result.is_error
     assert recorder.calls[0]["url"] == "https://us.api.insight.rapid7.com/validate"
 
@@ -124,16 +108,10 @@ def test_headers_and_base_url_helpers():
     assert build_rapid7_headers("  abc\n")["X-Api-Key"] == "abc"
     # default + trailing-slash normalisation
     assert rapid7_api_base("") == "https://us.api.insight.rapid7.com"
-    assert (
-        rapid7_api_base("https://eu.api.insight.rapid7.com/")
-        == "https://eu.api.insight.rapid7.com"
-    )
+    assert rapid7_api_base("https://eu.api.insight.rapid7.com/") == "https://eu.api.insight.rapid7.com"
     # Surrounding whitespace is stripped before the trailing-slash trim, and a
     # whitespace-only base_url falls back to the default region host.
-    assert (
-        rapid7_api_base("  https://eu.api.insight.rapid7.com/  ")
-        == "https://eu.api.insight.rapid7.com"
-    )
+    assert rapid7_api_base("  https://eu.api.insight.rapid7.com/  ") == "https://eu.api.insight.rapid7.com"
     assert rapid7_api_base("   ") == "https://us.api.insight.rapid7.com"
 
 
@@ -284,11 +262,7 @@ async def test_run_log_search_polls_until_events(monkeypatch):
         if url.endswith("/log_search/query/logs/log-1"):
             return {"links": [{"href": poll_href}]}
         if url.endswith("/query/poll-1"):
-            return {
-                "events": [
-                    {"timestamp": 1574208000000, "message": "FAILED login from 10.0.0.1"}
-                ]
-            }
+            return {"events": [{"timestamp": 1574208000000, "message": "FAILED login from 10.0.0.1"}]}
         return {}
 
     executor, recorder = _build(monkeypatch, router)
@@ -374,10 +348,7 @@ async def test_get_vulnerability_extracts_cves_and_cvss(monkeypatch):
     assert "Upgrade Log4j" in result.content
     # The lookup filters by vulnKey
     body = recorder.calls[-1]["json"]
-    assert (
-        body["vulnerability"]
-        == "vulnerability.vulnKey = 'apache-log4j-cve-2021-44228'"
-    )
+    assert body["vulnerability"] == "vulnerability.vulnKey = 'apache-log4j-cve-2021-44228'"
 
 
 @pytest.mark.asyncio

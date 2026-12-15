@@ -15,11 +15,10 @@ from __future__ import annotations
 import uuid
 
 import pytest
-from sqlalchemy import select
-from sqlalchemy.sql.elements import ColumnElement
-
 from app.models.user import User
 from app.services.builtin_tools.skills import build_skill_access_context
+from sqlalchemy import select
+from sqlalchemy.sql.elements import ColumnElement
 
 
 class _StubResult:

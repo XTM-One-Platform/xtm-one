@@ -38,10 +38,9 @@ import uuid
 from collections.abc import Iterable, Mapping
 from typing import Any
 
+from app.core.utils import format_exception_message
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.core.utils import format_exception_message
 
 logger = logging.getLogger(__name__)
 
@@ -116,7 +115,8 @@ async def _record_values(
     ``(name_key, id)``, so a record beyond the cap never moves the stamp and the read
     stays bounded on a large inventory.
     """
-    from app.models.organization_asset_record import OrganizationAssetGroup, OrganizationAssetRecord
+    from app.models.organization_asset_record import (OrganizationAssetGroup,
+                                                      OrganizationAssetRecord)
 
     rec = OrganizationAssetRecord
     columns = [getattr(rec, f) if f in _RECORD_COLUMNS else rec.fields[f].astext.label(f) for f in ASSET_FIELDS]

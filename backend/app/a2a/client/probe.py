@@ -58,8 +58,8 @@ _WHAT_TO_DO = {
 async def _mint_refusal(integration: Any) -> str | None:
     """Mint a fresh token for an OAuth partner; the refusal detail, or None."""
     import httpx
-
-    from app.a2a.client.registration import _VERIFY_MINTS_CREDENTIALS, test_credential
+    from app.a2a.client.registration import (_VERIFY_MINTS_CREDENTIALS,
+                                             test_credential)
 
     if getattr(integration, "provider", None) not in _VERIFY_MINTS_CREDENTIALS:
         return None
@@ -101,8 +101,7 @@ async def outbound_probe(ctx: ProbeContext) -> ProbeResult | None:
     targets = await outbound_targets(ctx.db, ctx.integration.id)
     if not targets:
         return ProbeResult.failed(
-            "No partner agent is configured. Add at least one agent card URL "
-            "in the configuration above."
+            "No partner agent is configured. Add at least one agent card URL in the configuration above."
         )
 
     # Test Connection tests the credential (#105): an OAuth partner serves its
@@ -120,9 +119,7 @@ async def outbound_probe(ctx: ProbeContext) -> ProbeResult | None:
     # wrong place. Reported as "2 of 3", naming the ones that are not working.
     # ``breaker.is_open``, not the raw column: the column is cleared only by
     # a success, so an expired pause would read as paused until one happened.
-    working = [
-        t for t in targets if t.usability == USABILITY_USABLE and not breaker.is_open(t)
-    ]
+    working = [t for t in targets if t.usability == USABILITY_USABLE and not breaker.is_open(t)]
     broken = [t for t in targets if t.usability != USABILITY_USABLE]
 
     def _name(target) -> str:
@@ -137,13 +134,10 @@ async def outbound_probe(ctx: ProbeContext) -> ProbeResult | None:
         signed = (
             "all card signatures verified"
             if not unsigned
-            else f"{len(unsigned)} of {len(targets)} cards unsigned — trusted on "
-            "transport and the URL you supplied"
+            else f"{len(unsigned)} of {len(targets)} cards unsigned — trusted on transport and the URL you supplied"
         )
         agents = "agent" if len(targets) == 1 else "agents"
-        return ProbeResult.ok(
-            f"Reaches {len(targets)} {agents} over {detail}; {signed}."
-        )
+        return ProbeResult.ok(f"Reaches {len(targets)} {agents} over {detail}; {signed}.")
 
     if working:
         trouble = [
@@ -151,20 +145,14 @@ async def outbound_probe(ctx: ProbeContext) -> ProbeResult | None:
             for t in targets
             if t not in working
         ]
-        return ProbeResult.degraded(
-            f"{len(working)} of {len(targets)} reachable. Not working: "
-            + "; ".join(trouble)
-        )
+        return ProbeResult.degraded(f"{len(working)} of {len(targets)} reachable. Not working: " + "; ".join(trouble))
 
     if not broken:
         # Every agent usable, every one paused.
         # Distinct from unusable: the partners are fine as far as we know, we
         # are simply not hammering them. Reported as degraded so an operator
         # does not go looking for a configuration problem there isn't one of.
-        return ProbeResult.degraded(
-            f"All {len(targets)} paused after repeated failures. "
-            "Test Connection to retry now."
-        )
+        return ProbeResult.degraded(f"All {len(targets)} paused after repeated failures. Test Connection to retry now.")
 
     first = broken[0]
     return ProbeResult.failed(

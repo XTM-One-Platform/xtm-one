@@ -27,12 +27,12 @@ import io
 
 import numpy as np
 import pytest
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
-
 from app.models.video_studio import JOB_READY
-from app.services.video_studio import insert_checks, insert_legibility, quality, render_checks, timeline
+from app.services.video_studio import (insert_checks, insert_legibility,
+                                       quality, render_checks, timeline)
 from app.services.video_studio.insert_legibility import Legibility, TextSize
 from app.services.video_studio.spec import parse_video_spec
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 CLIP = "00000000-0000-0000-0000-00000000c284"
 TAKE = "00000000-0000-0000-0000-00000000a284"
@@ -541,7 +541,8 @@ def test_a_quads_box_on_the_frame_is_where_the_soft_gate_places_it():
 
 
 def test_legibility_is_a_screen_inserts_and_never_changes_what_its_scene_draws():
-    from app.services.video_studio.spec import VideoSpecError, validate_video_spec
+    from app.services.video_studio.spec import (VideoSpecError,
+                                                validate_video_spec)
 
     def video(**marked) -> dict:
         return validate_video_spec(
@@ -577,7 +578,9 @@ def test_legibility_is_a_screen_inserts_and_never_changes_what_its_scene_draws()
 
 
 def test_a_browser_zoom_lays_the_page_out_as_a_zoomed_browser_on_the_same_frame():
-    from app.services.video_studio.spec import VideoSpecError, validate_take_script, zoomed_window
+    from app.services.video_studio.spec import (VideoSpecError,
+                                                validate_take_script,
+                                                zoomed_window)
 
     css, ratio = zoomed_window((1600, 900), 2, 280)
     assert css == (571, 321) and round(css[0] * ratio) == 3200 and round(css[1] * ratio) == 1799

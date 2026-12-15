@@ -9,7 +9,6 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-
 from app.models.ctem_case import CtemCase
 from app.services import ctem_ticket_behaviors as tb
 from app.services import ctem_ticketing as tk
@@ -93,7 +92,13 @@ def _case(**kw: Any) -> CtemCase:
 
 def _team(slug: str, group: str, project: str) -> tb.Behavior:
     return tb.Behavior(
-        id=slug, row_id=uuid.uuid4(), name=slug.title(), is_default=False, owner_group=group, integration="jira-2", project=project
+        id=slug,
+        row_id=uuid.uuid4(),
+        name=slug.title(),
+        is_default=False,
+        owner_group=group,
+        integration="jira-2",
+        project=project,
     )
 
 
@@ -102,7 +107,9 @@ def _profile() -> tb.TicketBehaviors:
     default = tb.Behavior(
         id=tb.DEFAULT_ID, row_id=uuid.uuid4(), name="Default", is_default=True, integration=LEGACY, project="SEC"
     )
-    return tb.TicketBehaviors(default_behavior=default, teams=(_team("apps", "g-a", "APPS"), _team("infra", "g-i", "INFRA")))
+    return tb.TicketBehaviors(
+        default_behavior=default, teams=(_team("apps", "g-a", "APPS"), _team("infra", "g-i", "INFRA"))
+    )
 
 
 @pytest.fixture

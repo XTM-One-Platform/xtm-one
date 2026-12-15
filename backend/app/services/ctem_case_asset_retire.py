@@ -65,11 +65,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
+from app.models.ctem_case import (OPEN_STATES, CtemCase, CtemCaseEvent,
+                                  CtemCaseIssue)
+from app.models.ctem_signal import CtemSignal
 from sqlalchemy import String, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent, CtemCaseIssue
-from app.models.ctem_signal import CtemSignal
 
 logger = logging.getLogger(__name__)
 
@@ -283,7 +283,8 @@ async def _retired(db: AsyncSession, organization_id: uuid.UUID, keys: list[str]
 
 
 async def _retired_own(db: AsyncSession, organization_id: uuid.UUID, keys: list[str]) -> dict[str, Retirement]:
-    from app.models.organization_asset_record import OrganizationAssetChange, OrganizationAssetRecord
+    from app.models.organization_asset_record import (OrganizationAssetChange,
+                                                      OrganizationAssetRecord)
 
     if not keys:
         return {}

@@ -36,16 +36,12 @@ import uuid
 from dataclasses import dataclass
 from typing import Any
 
+from app.models.fleet import FleetMemberPreset
+from app.services.fleets import (MEMBER_SETTING_FIELDS,
+                                 FleetActionRefusedError, check_member_setting,
+                                 check_scope_organizations)
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.fleet import FleetMemberPreset
-from app.services.fleets import (
-    MEMBER_SETTING_FIELDS,
-    FleetActionRefusedError,
-    check_member_setting,
-    check_scope_organizations,
-)
 
 #: The most stored presets a company keeps.
 MAX_PRESETS = 100

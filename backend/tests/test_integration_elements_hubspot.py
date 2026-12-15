@@ -19,11 +19,8 @@ objects are fetched best-effort from ``GET /crm/v3/schemas`` (requires the
 import logging
 
 import pytest
-
-from app.api.v1.integration_elements import (
-    HUBSPOT_STANDARD_OBJECT_TYPES,
-    _list_provider_elements,
-)
+from app.api.v1.integration_elements import (HUBSPOT_STANDARD_OBJECT_TYPES,
+                                             _list_provider_elements)
 
 _STANDARD_IDS = [obj_id for obj_id, _ in HUBSPOT_STANDARD_OBJECT_TYPES]
 

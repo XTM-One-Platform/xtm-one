@@ -53,9 +53,9 @@ from __future__ import annotations
 import re
 from typing import Annotated, Literal, Union
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
-
 from app.services.rich_text_guard import check_rich_text
+from pydantic import (BaseModel, ConfigDict, Field, ValidationError,
+                      field_validator)
 
 # ── Catalog constants ────────────────────────────────────────────────────────
 
@@ -153,13 +153,9 @@ class _Strict(BaseModel):
 Title = Annotated[str, Field(min_length=1, max_length=MAX_TITLE_CHARS)]
 OptionalTitle = Annotated[str | None, Field(default=None, max_length=MAX_TITLE_CHARS)]
 ShortText = Annotated[str, Field(min_length=1, max_length=MAX_SHORT_TEXT_CHARS)]
-OptionalShortText = Annotated[
-    str | None, Field(default=None, max_length=MAX_SHORT_TEXT_CHARS)
-]
+OptionalShortText = Annotated[str | None, Field(default=None, max_length=MAX_SHORT_TEXT_CHARS)]
 LongText = Annotated[str, Field(min_length=1, max_length=MAX_LONG_TEXT_CHARS)]
-OptionalLongText = Annotated[
-    str | None, Field(default=None, max_length=MAX_LONG_TEXT_CHARS)
-]
+OptionalLongText = Annotated[str | None, Field(default=None, max_length=MAX_LONG_TEXT_CHARS)]
 RichText = Annotated[str | None, Field(default=None, max_length=MAX_RICH_TEXT_CHARS)]
 
 
@@ -289,9 +285,7 @@ class TimelinePhase(_Strict):
     label: Title
     #: One-line summary of the phase's intent.
     headline: OptionalShortText
-    items: Annotated[
-        list[LongText], Field(default_factory=list, max_length=MAX_PHASE_ITEMS)
-    ]
+    items: Annotated[list[LongText], Field(default_factory=list, max_length=MAX_PHASE_ITEMS)]
 
 
 class FillInField(_Strict):
@@ -313,9 +307,7 @@ class BlockTable(_Strict):
     the reader has to interpret.
     """
 
-    headers: Annotated[
-        list[ShortText], Field(min_length=1, max_length=MAX_TABLE_COLUMNS)
-    ]
+    headers: Annotated[list[ShortText], Field(min_length=1, max_length=MAX_TABLE_COLUMNS)]
     rows: Annotated[
         list[Annotated[list[str], Field(max_length=MAX_TABLE_COLUMNS)]],
         Field(min_length=1, max_length=MAX_TABLE_ROWS),
@@ -323,9 +315,7 @@ class BlockTable(_Strict):
 
     @field_validator("rows")
     @classmethod
-    def _rows_match_headers(
-        cls, rows: list[list[str]], info: object
-    ) -> list[list[str]]:
+    def _rows_match_headers(cls, rows: list[list[str]], info: object) -> list[list[str]]:
         headers = getattr(info, "data", {}).get("headers")
         if not headers:
             return rows
@@ -339,10 +329,7 @@ class BlockTable(_Strict):
                 )
             for cell in row:
                 if len(cell) > MAX_LONG_TEXT_CHARS:
-                    raise ValueError(
-                        f"row {index + 1} has a cell longer than "
-                        f"{MAX_LONG_TEXT_CHARS} characters."
-                    )
+                    raise ValueError(f"row {index + 1} has a cell longer than {MAX_LONG_TEXT_CHARS} characters.")
         return rows
 
 
@@ -370,9 +357,7 @@ class MatrixRow(_Strict):
     """One row of a ``matrix``: its axis label plus one cell per column."""
 
     label: Title
-    cells: Annotated[
-        list[MatrixCell], Field(min_length=1, max_length=MAX_MATRIX_COLUMNS)
-    ]
+    cells: Annotated[list[MatrixCell], Field(min_length=1, max_length=MAX_MATRIX_COLUMNS)]
 
 
 # ── Report blocks ────────────────────────────────────────────────────────────
@@ -422,9 +407,7 @@ class ChainBlock(_BlockBase):
 
 class AssessmentTableBlock(_BlockBase):
     block: Literal["assessment_table"]
-    rows: Annotated[
-        list[AssessmentRow], Field(min_length=1, max_length=MAX_ASSESSMENT_ROWS)
-    ]
+    rows: Annotated[list[AssessmentRow], Field(min_length=1, max_length=MAX_ASSESSMENT_ROWS)]
 
 
 class ScenariosBlock(_BlockBase):
@@ -455,9 +438,7 @@ class MatrixBlock(_BlockBase):
     #: Top-left corner label, naming what the two axes are ("Profile / device").
     axis_label: OptionalTitle
     #: Column headers — the horizontal axis.
-    column_labels: Annotated[
-        list[ShortText], Field(min_length=1, max_length=MAX_MATRIX_COLUMNS)
-    ]
+    column_labels: Annotated[list[ShortText], Field(min_length=1, max_length=MAX_MATRIX_COLUMNS)]
     rows: Annotated[list[MatrixRow], Field(min_length=1, max_length=MAX_MATRIX_ROWS)]
     #: What the grading means, or what it deliberately does not claim.
     note: OptionalLongText
@@ -491,9 +472,7 @@ class CalloutBlock(_BlockBase):
 
 class TimelineBlock(_BlockBase):
     block: Literal["timeline"]
-    phases: Annotated[
-        list[TimelinePhase], Field(min_length=1, max_length=MAX_TIMELINE_PHASES)
-    ]
+    phases: Annotated[list[TimelinePhase], Field(min_length=1, max_length=MAX_TIMELINE_PHASES)]
 
 
 class ChecklistBlock(_BlockBase):
@@ -506,22 +485,16 @@ class ChecklistBlock(_BlockBase):
 
 class FillInBoxBlock(_BlockBase):
     block: Literal["fill_in_box"]
-    fields: Annotated[
-        list[FillInField], Field(min_length=1, max_length=MAX_FILL_IN_FIELDS)
-    ]
+    fields: Annotated[list[FillInField], Field(min_length=1, max_length=MAX_FILL_IN_FIELDS)]
     #: Status chips under the fields ("Status: NOT ASSESSED", "Due: 72 H").
-    notes: Annotated[
-        list[ShortText], Field(default_factory=list, max_length=MAX_FILL_IN_NOTES)
-    ]
+    notes: Annotated[list[ShortText], Field(default_factory=list, max_length=MAX_FILL_IN_NOTES)]
 
 
 class AnnexBlock(_BlockBase):
     block: Literal["annex"]
     #: The clickable summary line of the collapsible section.
     summary: Title
-    items: Annotated[
-        list[LongText], Field(default_factory=list, max_length=MAX_ANNEX_BULLETS)
-    ]
+    items: Annotated[list[LongText], Field(default_factory=list, max_length=MAX_ANNEX_BULLETS)]
     rich_text: RichText
     table: BlockTable | None = None
     note: OptionalLongText
@@ -622,10 +595,7 @@ def validate_spec(payload: object) -> dict:
     never the raw agent input.
     """
     if not isinstance(payload, dict):
-        raise ReportSpecError(
-            "The report spec must be a JSON object with a 'title', a 'header' "
-            "and a 'blocks' array."
-        )
+        raise ReportSpecError("The report spec must be a JSON object with a 'title', a 'header' and a 'blocks' array.")
     try:
         spec = ReportSpec.model_validate(payload)
     except ValidationError as exc:
@@ -662,7 +632,4 @@ def block_catalog() -> dict[str, list[str]]:
         "annex": AnnexBlock,
         "sources": SourcesBlock,
     }
-    return {
-        block: [name for name in model.model_fields if name != "block"]
-        for block, model in models.items()
-    }
+    return {block: [name for name in model.model_fields if name != "block"] for block, model in models.items()}

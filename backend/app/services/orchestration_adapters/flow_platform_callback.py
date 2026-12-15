@@ -28,7 +28,9 @@ import logging
 import uuid
 
 from app.models.orchestration import OrchestrationExecution
-from app.services.orchestration_adapters.base import AdapterContext, AdapterResult, OrchestrationAdapter
+from app.services.orchestration_adapters.base import (AdapterContext,
+                                                      AdapterResult,
+                                                      OrchestrationAdapter)
 
 logger = logging.getLogger(__name__)
 

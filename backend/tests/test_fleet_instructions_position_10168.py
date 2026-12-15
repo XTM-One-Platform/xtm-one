@@ -18,16 +18,13 @@ import pathlib
 import uuid
 
 import pytest
-
 from app.services import fleet_autonomy
-from app.services.fleet_autonomy import (
-    INSTRUCTIONS_POSITION_LABELS,
-    INSTRUCTIONS_POSITIONS,
-    ensure_instructions_change_allowed,
-    fleet_autonomy_block,
-    instructions_line,
-    normalize_instructions_position,
-)
+from app.services.fleet_autonomy import (INSTRUCTIONS_POSITION_LABELS,
+                                         INSTRUCTIONS_POSITIONS,
+                                         ensure_instructions_change_allowed,
+                                         fleet_autonomy_block,
+                                         instructions_line,
+                                         normalize_instructions_position)
 from app.services.fleets import FleetActionRefusedError
 
 _GATE = {

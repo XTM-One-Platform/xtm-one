@@ -7,7 +7,9 @@ import uuid
 
 from app.services.builtin_tools import traces as traces_module
 from app.services.tracing import prompt_chain as pc
-from tests.test_trace_builtin_tools import _call_payload_tool, _fake_span, _fake_trace, _install_payload_fixtures
+from tests.test_trace_builtin_tools import (_call_payload_tool, _fake_span,
+                                            _fake_trace,
+                                            _install_payload_fixtures)
 
 PROMPTS = [
     [{"role": "system", "content": "S"}, {"role": "user", "content": "q1"}],

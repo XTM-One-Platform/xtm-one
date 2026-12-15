@@ -47,35 +47,22 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Protocol
 
-from sqlalchemy import func, select
-
 from app.core.utils import format_exception_message
-from app.models.health_experiment import (
-    CHANGE_TYPES,
-    OPEN_STATUSES,
-    STATUS_COMPLETED,
-    STATUS_DRAFT,
-    STATUS_FAILED,
-    STATUS_INCOMPLETE,
-    STATUS_RUNNING,
-    STATUS_SKIPPED,
-    STATUS_STALE,
-    HealthExperiment,
-)
-from app.models.health_finding import (
-    STATUS_DISMISSED,
-    STATUS_EXPERIMENTING,
-    STATUS_PROPOSED,
-    STATUS_RESOLVED,
-    HealthFinding,
-)
+from app.models.health_experiment import (CHANGE_TYPES, OPEN_STATUSES,
+                                          STATUS_COMPLETED, STATUS_DRAFT,
+                                          STATUS_FAILED, STATUS_INCOMPLETE,
+                                          STATUS_RUNNING, STATUS_SKIPPED,
+                                          STATUS_STALE, HealthExperiment)
+from app.models.health_finding import (STATUS_DISMISSED, STATUS_EXPERIMENTING,
+                                       STATUS_PROPOSED, STATUS_RESOLVED,
+                                       HealthFinding)
 from app.services.health import quality_deps as deps
 from app.services.health.flow_lab_access import EXPERIMENT_COPY_PREFIX
+from sqlalchemy import func, select
 
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.models.agent import Agent
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 

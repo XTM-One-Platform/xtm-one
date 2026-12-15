@@ -14,7 +14,6 @@ from unittest.mock import patch
 
 import httpx
 import pytest
-
 from app.integrations.providers.opencti import build_tools
 from app.tools.base import CallableToolExecutor, ToolCall
 
@@ -352,7 +351,8 @@ async def _fake_gql(query: str, variables: dict | None = None):
 
 @pytest.mark.asyncio
 async def test_resolver_maps_request_access_status_id_and_keeps_unknown_ids():
-    from app.integrations.providers.opencti.workflow import resolve_status_names
+    from app.integrations.providers.opencti.workflow import \
+        resolve_status_names
 
     approved_status = "77777777-7777-4777-8777-777777777777"
     unknown = "99999999-9999-4999-8999-999999999999"
@@ -366,7 +366,8 @@ async def test_resolver_maps_request_access_status_id_and_keeps_unknown_ids():
 
 @pytest.mark.asyncio
 async def test_playbook_configuration_filters_normalised_and_change_status_kept():
-    from app.integrations.providers.opencti.workflow import resolve_configuration_filters
+    from app.integrations.providers.opencti.workflow import \
+        resolve_configuration_filters
 
     inner = json.dumps(_fg(_workflow(REPORT_STATUS_IDS["QUALIFIED"], "Qualified")))
     config = json.dumps({"filters": inner, "status_id": REPORT_STATUS_IDS["QUALIFIED"]})
@@ -379,7 +380,8 @@ async def test_playbook_configuration_filters_normalised_and_change_status_kept(
 
 @pytest.mark.asyncio
 async def test_playbook_configuration_without_workflow_filter_is_byte_for_byte():
-    from app.integrations.providers.opencti.workflow import resolve_configuration_filters
+    from app.integrations.providers.opencti.workflow import \
+        resolve_configuration_filters
 
     config = '{"status_id": "x",  "filters": "{}"}'
     out, note, err = await resolve_configuration_filters(config, _fake_gql)

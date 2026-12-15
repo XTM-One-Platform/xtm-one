@@ -17,7 +17,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
 from app.services.video_studio import encoder, kept_previews, render_checks
 
 SPEC = {
@@ -41,10 +40,14 @@ def made_from(monkeypatch):
     seen = {"whole": {"s1": "w1", "fig": "wfig", "s3": "w3", "s4": "w4"}, "voices": {}}
 
     async def digests(_db, effective, _lexicon=None):
-        return render_checks.SceneDigests(dict(seen["whole"]), {key: f"c-{value}" for key, value in seen["whole"].items()})
+        return render_checks.SceneDigests(
+            dict(seen["whole"]), {key: f"c-{value}" for key, value in seen["whole"].items()}
+        )
 
     async def estimate(_db, effective, **_kwargs):
-        return SimpleNamespace(document={"scenes": [{"id": s["id"], "start": 4.0 * i} for i, s in enumerate(effective["scenes"])]})
+        return SimpleNamespace(
+            document={"scenes": [{"id": s["id"], "start": 4.0 * i} for i, s in enumerate(effective["scenes"])]}
+        )
 
     async def nothing(*_args, **_kwargs):
         return None
@@ -90,8 +93,12 @@ def test_what_a_preview_is_made_from_moves_with_what_it_draws_and_says(made_from
 def test_a_kept_previews_checks_name_the_copies_of_its_files():
     proof, crop, strip = (str(uuid.uuid4()) for _ in range(3))
     checks = {
-        "findings": [{"kind": "insert_halo", "severity": "warn", "at": 1.0, "message": "halo", "data": {"frame_file_id": proof}}],
-        "inserts": [{"key": "fig:0", "crops": [{"word": "first", "file_id": crop}], "halo_crop": {"file_id": strip, "at": 1.0}}],
+        "findings": [
+            {"kind": "insert_halo", "severity": "warn", "at": 1.0, "message": "halo", "data": {"frame_file_id": proof}}
+        ],
+        "inserts": [
+            {"key": "fig:0", "crops": [{"word": "first", "file_id": crop}], "halo_crop": {"file_id": strip, "at": 1.0}}
+        ],
     }
     assert kept_previews._file_ids(checks) == [proof, crop, strip]
     copies = {proof: "p2", crop: "c2"}
@@ -102,7 +109,9 @@ def test_a_kept_previews_checks_name_the_copies_of_its_files():
     assert renamed["inserts"][0]["halo_crop"] == {"at": 1.0}
     # Read back as the render stores them.
     carried = render_checks.Checks.from_dict(renamed)
-    assert [f.data for f in carried.findings] == [{"frame_file_id": "p2"}] and carried.as_dict()["status"] == render_checks.FINDINGS
+    assert [f.data for f in carried.findings] == [{"frame_file_id": "p2"}] and carried.as_dict()[
+        "status"
+    ] == render_checks.FINDINGS
 
 
 @pytest.mark.skipif(not encoder.encoder_available(), reason="ffmpeg is not installed")
@@ -110,11 +119,29 @@ def test_the_encode_copies_every_frame_into_a_file_of_its_own(tmp_path: Path):
     kept = tmp_path / "kept.mp4"
     asyncio.run(
         encoder.ffmpeg(
-            ["-f", "lavfi", "-i", "testsrc=size=320x180:rate=30:duration=2", "-f", "lavfi", "-i", "sine=duration=2",
-             "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(kept)]
+            [
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=size=320x180:rate=30:duration=2",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=duration=2",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-shortest",
+                str(kept),
+            ]
         )
     )
     out = tmp_path / "served.mp4"
     asyncio.run(encoder.remux(source_path=str(kept), out_path=str(out)))
     before, after = asyncio.run(encoder.probe(str(kept))), asyncio.run(encoder.probe(str(out)))
-    assert after.frame_count == before.frame_count == 60 and after.has_audio and (after.width, after.height) == (320, 180)
+    assert (
+        after.frame_count == before.frame_count == 60 and after.has_audio and (after.width, after.height) == (320, 180)
+    )

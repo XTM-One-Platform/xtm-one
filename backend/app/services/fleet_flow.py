@@ -47,9 +47,6 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy import ColumnElement, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.utils import safe_uuid
 from app.models.agent import Agent
 from app.models.assignment import Assignment, read_trigger_config
@@ -58,11 +55,11 @@ from app.models.integration import Integration
 from app.services.fleet_doc_generation import describe_cron
 from app.services.fleet_views import DEFAULT_HANDOVER_TYPE, home_member_ids
 from app.services.fleets import fleet_members
-from app.services.integration_read_only import (
-    integration_tool_access,
-    read_only_integration_ids,
-    template_read_only_providers,
-)
+from app.services.integration_read_only import (integration_tool_access,
+                                                read_only_integration_ids,
+                                                template_read_only_providers)
+from sqlalchemy import ColumnElement, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 #: ``FlowNode.lane`` values, left to right.
 LANE_SOURCE = "source"

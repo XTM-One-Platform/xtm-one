@@ -31,9 +31,6 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import case, func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.config import settings
 from app.models.agent import Agent
 from app.models.assignment import Assignment
@@ -44,19 +41,16 @@ from app.models.knowledge_base import KnowledgeBase
 from app.models.mcp_server import MCPServer
 from app.models.runner import Runner
 from app.models.user import User
-from app.services.platform_builds import (
-    ROLLOUT_DRAINING,
-    ROLLOUT_IN_PROGRESS,
-    ROLLOUT_MIXED,
-    ROLLOUT_ROLLED_BACK,
-    ROLLOUT_SUPERSEDED,
-    ROLLOUT_UNRECORDED,
-    answering_build,
-    read_rollout,
-    release_windows,
-    running_build,
-)
+from app.services.platform_builds import (ROLLOUT_DRAINING,
+                                          ROLLOUT_IN_PROGRESS, ROLLOUT_MIXED,
+                                          ROLLOUT_ROLLED_BACK,
+                                          ROLLOUT_SUPERSEDED,
+                                          ROLLOUT_UNRECORDED, answering_build,
+                                          read_rollout, release_windows,
+                                          running_build)
 from app.services.platform_insights.scope import InsightScope
+from sqlalchemy import case, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 #: Past this, the daily aggregation reads as stale (the dashboard's threshold).
 AGGREGATION_STALE_HOURS = 48
@@ -104,7 +98,9 @@ async def sandbox_workspaces_overview(db: AsyncSession, own) -> dict[str, Any]:
             .group_by(holder)
         )
     ).all()
-    by_holder = {str(name): {"count": int(count), "bytes": int(size), "files": int(files)} for name, count, size, files in rows}
+    by_holder = {
+        str(name): {"count": int(count), "bytes": int(size), "files": int(files)} for name, count, size, files in rows
+    }
     result: dict[str, Any] = {
         "count": sum(v["count"] for v in by_holder.values()),
         "bytes": sum(v["bytes"] for v in by_holder.values()),

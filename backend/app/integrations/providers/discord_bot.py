@@ -27,13 +27,12 @@ import urllib.parse
 from typing import Any
 
 from app.core.egress import egress_client
-from app.integrations.file_delivery import deliver_file, read_pipe_file, uploaded_file_answer
-from app.integrations.http import (
-    format_entity_list,
-    is_publish_allowed,
-    safe_request,
-)
-from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.integrations.file_delivery import (deliver_file, read_pipe_file,
+                                            uploaded_file_answer)
+from app.integrations.http import (format_entity_list, is_publish_allowed,
+                                   safe_request)
+from app.tools.base import (CallableToolExecutor, FileContext, ToolDefinition,
+                            ToolResult)
 
 _PROVIDER = "Discord Bot"
 _SOURCE = "integration:discord_bot"
@@ -78,19 +77,11 @@ def build_tools(
     # ``read_channels`` when provided (blocked-publish case — see
     # ``build_channel_tools``), falling back to the publish whitelist.
     _publish_channels: list[dict] | None = _kwargs.get("publish_channels")
-    _read_channels: list[dict] | None = (
-        _kwargs.get("read_channels") or _publish_channels
-    )
+    _read_channels: list[dict] | None = _kwargs.get("read_channels") or _publish_channels
     _allowed_ids: set[str] | None = (
-        {ch["id"] for ch in _publish_channels if ch.get("id")}
-        if _publish_channels
-        else None
+        {ch["id"] for ch in _publish_channels if ch.get("id")} if _publish_channels else None
     )
-    _read_allowed_ids: set[str] | None = (
-        {ch["id"] for ch in _read_channels if ch.get("id")}
-        if _read_channels
-        else None
-    )
+    _read_allowed_ids: set[str] | None = {ch["id"] for ch in _read_channels if ch.get("id")} if _read_channels else None
     persist_file_fn = _kwargs.get("persist_file_fn")
 
     # ── Read tools ─────────────────────────────────────────────────────────
@@ -150,9 +141,7 @@ def build_tools(
 
     # ── File tools ─────────────────────────────────────────────────────────
 
-    async def download_discord_bot_attachment(
-        channel_id: str, message_id: str, attachment_id: str
-    ) -> str | ToolResult:
+    async def download_discord_bot_attachment(channel_id: str, message_id: str, attachment_id: str) -> str | ToolResult:
         """Download a message attachment into the conversation (stored file + links + file_id)."""
         if not is_publish_allowed(channel_id, _read_allowed_ids):
             return f"Access denied: channel {channel_id} is not in the allowed channels list."
@@ -217,9 +206,7 @@ def build_tools(
         """Post a file of the run to a Discord channel, with an optional message."""
         if not is_publish_allowed(channel_id, _allowed_ids):
             return f"Access denied: channel {channel_id} is not in the publish channels list."
-        piped = await read_pipe_file(
-            file_context, file_id, max_bytes=_MAX_DISCORD_FILE_BYTES, target="Discord"
-        )
+        piped = await read_pipe_file(file_context, file_id, max_bytes=_MAX_DISCORD_FILE_BYTES, target="Discord")
         if isinstance(piped, str):
             return ToolResult(tool_call_id="", content=piped, is_error=True)
         data, piped_name, mime = piped
@@ -269,9 +256,7 @@ def build_tools(
             data = resp.json()
             return f"Message sent (ID: {data.get('id', '?')})."
 
-    async def add_discord_bot_reaction(
-        channel_id: str, message_id: str, emoji: str
-    ) -> str:
+    async def add_discord_bot_reaction(channel_id: str, message_id: str, emoji: str) -> str:
         """Add a reaction to a Discord message.
 
         Use URL-encoded emoji for custom ones, or plain Unicode for standard.

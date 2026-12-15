@@ -12,9 +12,6 @@ from types import SimpleNamespace
 import h11
 import httpx
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
 from app.api import deps
 from app.api.v1 import mcp_servers as mcp_api
 from app.api.v1.schemas.mcp_server import MCPServerResponse
@@ -23,6 +20,8 @@ from app.core.http_headers import headers_problem
 from app.core.security import encrypt_value
 from app.models.mcp_server import MCPServer
 from app.services import mcp_user_credentials
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 SECRET = "s3cr3t-token"
 
@@ -112,9 +111,7 @@ class _FakeDb:
 
 
 def _client(monkeypatch):
-    user = SimpleNamespace(
-        id=uuid.uuid4(), email="owner@example.com", full_name="Owner", role="user", is_admin=False
-    )
+    user = SimpleNamespace(id=uuid.uuid4(), email="owner@example.com", full_name="Owner", role="user", is_admin=False)
     db = _FakeDb()
 
     async def _log_audit(_db, **_kwargs):

@@ -49,14 +49,14 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.flow import FLOW_STATUS_ACTIVE, Flow
-from app.models.flow_run import FLOW_RUN_ACTIVE_STATUSES, FLOW_RUN_STATUS_COMPLETED, FlowRun
+from app.models.flow_run import (FLOW_RUN_ACTIVE_STATUSES,
+                                 FLOW_RUN_STATUS_COMPLETED, FlowRun)
 from app.models.user import User
 from app.services.flow_catalog import PLATFORM_TRIGGER_KIND
 from app.services.flow_runner import find_trigger_nodes
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -331,7 +331,6 @@ async def deliver_callback(db: AsyncSession, run_id: uuid.UUID) -> CallbackDeliv
     is tried again.
     """
     import httpx
-
     from app.core.platform_identity import platform_for_issuer
     from app.core.security import decrypt_value
     from app.core.utils import format_exception_message

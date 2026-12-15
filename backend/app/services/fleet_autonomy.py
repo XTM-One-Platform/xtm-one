@@ -227,9 +227,7 @@ def gate_catalog(level: Any, gates: Iterable[Mapping[str, Any]] | None) -> list[
                 "impact": impact,
                 "source": gate.get("source") or "stored",
                 "pin": gate.get("pin") if gate.get("pin") in APPROVAL_PINS else None,
-                "tools": [
-                    str(t["name"]) for t in gate.get("tools") or () if isinstance(t, Mapping) and t.get("name")
-                ],
+                "tools": [str(t["name"]) for t in gate.get("tools") or () if isinstance(t, Mapping) and t.get("name")],
                 "gated": gate_waits(level, gate),
                 "by_level": {lvl: gate_waits(lvl, gate) for lvl in AUTONOMY_LEVELS},
             }
@@ -639,7 +637,8 @@ async def turn_fleet_id(db: Any, agent: Any, visited_agents: Iterable[str] | Non
     reached by a fleet member's delegation acts for the fleet whose case is
     running, so it is held to that fleet's gates.
     """
-    from app.services.fleet_runs import home_fleet_defaults, is_pre_existing_fleet_member
+    from app.services.fleet_runs import (home_fleet_defaults,
+                                         is_pre_existing_fleet_member)
 
     self_id = str(getattr(agent, "id", ""))
     if not is_pre_existing_fleet_member(agent):
@@ -682,9 +681,8 @@ async def fleet_instructions_for_run(db, fleet_id: Any) -> str | None:
         return None
     import logging
 
-    from sqlalchemy import select
-
     from app.models.fleet import Fleet
+    from sqlalchemy import select
 
     try:
         async with db.begin_nested():
@@ -714,9 +712,8 @@ async def fleet_enforces_at_tool_level(db: Any, fleet_id: Any) -> bool:
         return False
     import logging
 
-    from sqlalchemy import select
-
     from app.models.fleet import Fleet
+    from sqlalchemy import select
 
     try:
         async with db.begin_nested():

@@ -7,7 +7,6 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-
 from app.api import auth_sso
 from app.api.deps import require_admin
 from app.api.v1 import settings_sso

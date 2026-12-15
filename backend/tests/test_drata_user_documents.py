@@ -27,13 +27,14 @@ from __future__ import annotations
 import base64
 
 import pytest
-
 from app.integrations.providers import drata
 from app.integrations.providers.drata import _common as drata_common
 from app.llm.base import FileRef
 from app.services import pdf_render
 from app.tools.base import CallableToolExecutor, FileContext, ToolCall
-from tests.integration_file_fakes import HOSTILE_FILE_NAMES, assert_name_only_inside, fenced_and_open
+from tests.integration_file_fakes import (HOSTILE_FILE_NAMES,
+                                          assert_name_only_inside,
+                                          fenced_and_open)
 
 _TOKEN = "https://public-api.drata.com/public/v2||test-token"
 _MARKDOWN = "# Offboarding\n\n- Access revoked\n- Devices returned"
@@ -51,9 +52,7 @@ class _FakeResp:
 def _patch_capture(monkeypatch, *, payload: dict | None = None) -> dict:
     captured: dict = {}
 
-    async def _fake_safe_request(
-        client, method, url, provider, action, *, expected_statuses=None, **kwargs
-    ):
+    async def _fake_safe_request(client, method, url, provider, action, *, expected_statuses=None, **kwargs):
         captured["method"] = method
         captured["url"] = url
         captured["action"] = action
@@ -426,9 +425,7 @@ async def test_upload_uploaded_file_unsupported_extension(monkeypatch):
     captured = _patch_capture(monkeypatch)
     _no_render(monkeypatch)
 
-    executor = _executor_with_file(
-        filename="report.txt", content_type="text/plain", data=b"plain text"
-    )
+    executor = _executor_with_file(filename="report.txt", content_type="text/plain", data=b"plain text")
     result = await _call(
         executor,
         "upload_drata_user_document",

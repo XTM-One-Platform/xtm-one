@@ -13,7 +13,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.api.v1 import hitl_whitelist as api
 from app.services.hitl_whitelist import ACTION_ADD, ACTION_REMOVE
 from app.tools.approval import REACH_ANY, REACH_PRODUCT
@@ -31,9 +30,7 @@ class _DB:
     async def execute(self, stmt):
         self.statements.append(stmt)
         rows = [SimpleNamespace(name=name) for name in self._custom]
-        return SimpleNamespace(
-            scalars=lambda: SimpleNamespace(all=lambda: rows)
-        )
+        return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: rows))
 
     async def scalar(self, _stmt):
         # ``tool_approvals_enabled``: False means the platform switch is off.
@@ -136,7 +133,7 @@ async def test_a_tool_off_the_whitelist_reads_as_gating(_catalogue):
 
 @pytest.mark.asyncio
 async def test_exemption_names_the_layer_it_came_from(_catalogue):
-    """"Why is this exempt?" has three different answers, and an audit asks
+    """ "Why is this exempt?" has three different answers, and an audit asks
     about exactly one of them."""
     tools, _ = await _catalog()
 
@@ -259,11 +256,18 @@ async def test_a_name_two_bots_provide_needs_both_switched_off(_catalogue, monke
     pauses."""
 
     async def _attribution(_db, _user):
-        return ({}, {}, {"send_discord_bot_message": "discord_bot"},
-                {"send_discord_bot_message": [
+        return (
+            {},
+            {},
+            {"send_discord_bot_message": "discord_bot"},
+            {
+                "send_discord_bot_message": [
                     "channel_bot:discord_bot:bot-1",
                     "channel_bot:discord_bot:bot-2",
-                ]}, {})
+                ]
+            },
+            {},
+        )
 
     async def _one_off(_db):
         return frozenset({"channel_bot:discord_bot:bot-1"})
@@ -316,15 +320,18 @@ async def test_an_integration_switch_shows_as_not_gating(_catalogue, monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_a_name_two_connections_provide_needs_both_switched_off(
-    _catalogue, monkeypatch
-):
+async def test_a_name_two_connections_provide_needs_both_switched_off(_catalogue, monkeypatch):
     """One of three Notion connections exempted means calls through the other
     two still pause."""
 
     async def _attribution(_db, _user):
-        return ({}, {"shared_tool": "notion"}, {}, {},
-                {"shared_tool": ["integration:notion:a", "integration:notion:b"]})
+        return (
+            {},
+            {"shared_tool": "notion"},
+            {},
+            {},
+            {"shared_tool": ["integration:notion:a", "integration:notion:b"]},
+        )
 
     async def _one_off(_db):
         return frozenset({"integration:notion:a"})
@@ -338,10 +345,8 @@ async def test_a_name_two_connections_provide_needs_both_switched_off(
 
 
 @pytest.mark.asyncio
-async def test_a_re_gated_default_says_so_rather_than_looking_untouched(
-    _catalogue, monkeypatch
-):
-    """"We ship this exempt — why does it prompt?" is answerable from the row.
+async def test_a_re_gated_default_says_so_rather_than_looking_untouched(_catalogue, monkeypatch):
+    """ "We ship this exempt — why does it prompt?" is answerable from the row.
 
     A removal override and a tool nobody ever exempted both read as ``gates``,
     and the control differs: one restores a shipped default, the other makes a
@@ -394,7 +399,7 @@ async def test_an_addition_nothing_provides_is_still_listed(_catalogue, monkeypa
 
 @pytest.mark.asyncio
 async def test_a_hand_gated_read_says_it_is_hand_gated(_catalogue, monkeypatch):
-    """"It says Read, so why does it pause?" has to be answerable on the row.
+    """ "It says Read, so why does it pause?" has to be answerable on the row.
 
     Nothing an operator controls explains this one: not the whitelist, not the
     switches. Only the product decided it, so only the product can say so.
@@ -430,9 +435,7 @@ async def test_a_hand_gated_read_says_it_is_hand_gated(_catalogue, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_a_removal_whose_tool_left_the_default_is_not_re_gated(
-    _catalogue, monkeypatch
-):
+async def test_a_removal_whose_tool_left_the_default_is_not_re_gated(_catalogue, monkeypatch):
     """A stale ``remove`` override is not a re-gated default.
 
     The override outlives the membership that justified it — a platform
@@ -459,9 +462,7 @@ async def test_a_removal_whose_tool_left_the_default_is_not_re_gated(
 
 
 @pytest.mark.asyncio
-async def test_flow_builder_tools_are_withheld_while_the_flag_is_off(
-    _catalogue, monkeypatch
-):
+async def test_flow_builder_tools_are_withheld_while_the_flag_is_off(_catalogue, monkeypatch):
     """The one screen every user reads must not announce the feature.
 
     ``get_builtin_tool_catalog`` withholds ``flow_builder`` behind the flag;

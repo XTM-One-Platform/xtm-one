@@ -32,7 +32,6 @@ Create Date: 2026-07-30 12:00:00.000000
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-
 from alembic import op
 from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
 
@@ -54,8 +53,7 @@ def _table_exists(conn, table: str) -> bool:
     return bool(
         conn.execute(
             sa.text(
-                "SELECT 1 FROM information_schema.tables "
-                "WHERE table_schema = current_schema() AND table_name = :table"
+                "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = :table"
             ),
             {"table": table},
         ).scalar()
@@ -102,9 +100,7 @@ def upgrade() -> None:
     # normal path a no-op, and the relation was created in this transaction on
     # the fresh path, so nothing can be waiting on it and CONCURRENTLY is
     # unnecessary.
-    op.execute(
-        f"CREATE INDEX IF NOT EXISTS ix_{_TABLE}_user_id ON {_TABLE} (user_id)"
-    )
+    op.execute(f"CREATE INDEX IF NOT EXISTS ix_{_TABLE}_user_id ON {_TABLE} (user_id)")
 
     # Fresh installs run create_all + stamp head; the users half never
     # executes there either.
@@ -122,9 +118,7 @@ def upgrade() -> None:
         ("tou_accepted_at", "TIMESTAMPTZ"),
     ):
         if column in missing:
-            op.execute(
-                f"ALTER TABLE {_USERS} ADD COLUMN IF NOT EXISTS {column} {ddl_type}"
-            )
+            op.execute(f"ALTER TABLE {_USERS} ADD COLUMN IF NOT EXISTS {column} {ddl_type}")
 
 
 def downgrade() -> None:
@@ -136,9 +130,7 @@ def downgrade() -> None:
             terminate_lock_holders(conn, _USERS)
             set_lock_timeout(conn)
             for column in present:
-                op.execute(
-                    f"ALTER TABLE {_USERS} DROP COLUMN IF EXISTS {column}"
-                )
+                op.execute(f"ALTER TABLE {_USERS} DROP COLUMN IF EXISTS {column}")
 
     if _table_exists(conn, _TABLE):
         terminate_lock_holders(conn, _TABLE)

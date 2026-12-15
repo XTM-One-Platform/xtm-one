@@ -43,7 +43,6 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-
 from app.core.feature_flags import KNOWN_FEATURE_FLAGS, is_feature_enabled
 
 BACKEND = Path(__file__).resolve().parent.parent
@@ -121,24 +120,14 @@ def test_the_nav_entry_is_not_gated():
     nav = _read("src", "components", "layout", "nav-model.ts")
     entry = next(line for line in nav.splitlines() if 'leaf("/flows"' in line)
     assert "flowBuilder" not in entry
-    assert "flowBuilder" not in nav, (
-        "the nav no longer needs the flag — a leftover NavFlags field is dead code"
-    )
+    assert "flowBuilder" not in nav, "the nav no longer needs the flag — a leftover NavFlags field is dead code"
 
 
 def test_the_page_route_is_open_and_the_builder_route_is_gated():
     app_tsx = _read("src", "App.tsx")
-    page = next(
-        line for line in app_tsx.splitlines() if 'path="/flows/:tab?"' in line
-    )
-    builder = next(
-        line
-        for line in app_tsx.splitlines()
-        if 'path="/flows/library/:id"' in line
-    )
-    assert "FeatureFlagGate" not in page, (
-        "gating the page hides the map and the fleets too"
-    )
+    page = next(line for line in app_tsx.splitlines() if 'path="/flows/:tab?"' in line)
+    builder = next(line for line in app_tsx.splitlines() if 'path="/flows/library/:id"' in line)
+    assert "FeatureFlagGate" not in page, "gating the page hides the map and the fleets too"
     assert '<FeatureFlagGate flag="FLOW_BUILDER">' in builder, "the canvas is reachable with the flag off"
 
 
@@ -158,9 +147,7 @@ def test_only_the_library_tab_is_gated_and_the_map_is_the_default():
     flows = _read("src", "pages", "Flows.tsx")
     assert _has(flows, 'key !== "library" || flowBuilderEnabled')
     assert _has(flows, 'const DEFAULT_TAB: FlowTab = "map";')
-    assert "flowBuilderEnabled ?" not in flows, (
-        "the flag no longer changes the landing tab"
-    )
+    assert "flowBuilderEnabled ?" not in flows, "the flag no longer changes the landing tab"
     assert "tabs.some" in flows, (
         "unknown/gated tab segments must normalize to the default, so "
         "/flows/library lands on the Map instead of rendering blank"
@@ -217,16 +204,10 @@ def test_the_routes_stay_mounted_but_leave_the_published_schema():
 
     mounted = {getattr(route, "path", "") for route in application.routes}
     assert "/api/v1/flows" in mounted, "the flow routes must stay reachable"
-    assert "/api/v1/flows/node-catalog" in mounted, (
-        "the wizard's node catalog must stay reachable"
-    )
+    assert "/api/v1/flows/node-catalog" in mounted, "the wizard's node catalog must stay reachable"
 
     schema = application.openapi()
-    leaked = sorted(
-        path
-        for path in schema["paths"]
-        if path.startswith(FLOW_PATH_PREFIXES)
-    )
+    leaked = sorted(path for path in schema["paths"] if path.startswith(FLOW_PATH_PREFIXES))
     assert not leaked, f"flow endpoints still in the published schema: {leaked}"
     assert "flows" not in {tag["name"] for tag in schema.get("tags", [])}
 
@@ -271,18 +252,13 @@ def test_the_example_flow_is_not_seeded_while_the_builder_is_hidden():
         ("app/api/v1/settings.py", "seed_example_flow"),
     ):
         tree = ast.parse((BACKEND / module).read_text(encoding="utf-8"))
-        gates = [
-            node
-            for node in ast.walk(tree)
-            if isinstance(node, ast.If) and FLAG in ast.unparse(node.test)
-        ]
+        gates = [node for node in ast.walk(tree) if isinstance(node, ast.If) and FLAG in ast.unparse(node.test)]
         assert gates, f"{module} has no FLOW_BUILDER gate"
         called = {
             node.func.attr if isinstance(node.func, ast.Attribute) else node.func.id
             for gate in gates
             for node in ast.walk(gate)
-            if isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Name | ast.Attribute)
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name | ast.Attribute)
         }
         assert symbol in called, f"{module} seeds the example flow outside the gate"
 
@@ -294,7 +270,8 @@ def test_the_builtin_tools_catalog_drops_the_flow_builder_key():
     reads, which is exactly what this flag is about."""
     import inspect
 
-    from app.api.v1.settings import _offered_builtin_tool_catalog, get_builtin_tool_catalog
+    from app.api.v1.settings import (_offered_builtin_tool_catalog,
+                                     get_builtin_tool_catalog)
     from app.services.builtin_tool_catalog import build_builtin_tool_catalog
 
     # The endpoint serves the offered catalog, which the groups endpoint shares:
@@ -317,7 +294,8 @@ def test_the_builtin_tools_catalog_drops_the_flow_builder_key():
     # agent that already carries the id.
     # The registry is the member catalog: the group catalog
     # merges its former ids and passes every other key through.
-    from app.services.builtin_tool_catalog import build_builtin_tool_member_catalog
+    from app.services.builtin_tool_catalog import \
+        build_builtin_tool_member_catalog
 
     registry = inspect.getsource(build_builtin_tool_member_catalog)
     assert "build_builtin_tool_member_catalog(" in inspect.getsource(build_builtin_tool_catalog)
@@ -325,9 +303,7 @@ def test_the_builtin_tools_catalog_drops_the_flow_builder_key():
     # The call, not the word: the comment in there legitimately names the flag
     # to explain why the gate is *not* applied, and a substring test finds that
     # mention first (the same trap `test_ai_disabled_boot` documents).
-    assert "is_feature_enabled(" not in registry, (
-        "the built-in id registry must stay complete; filter at the endpoint"
-    )
+    assert "is_feature_enabled(" not in registry, "the built-in id registry must stay complete; filter at the endpoint"
     assert 'catalog["flow_builder"]' in registry
 
 
@@ -337,9 +313,7 @@ def test_an_unfetchable_config_is_not_the_same_answer_as_flag_off():
     made the gate (``FeatureFlagGate``) redirect on an outage — a real failure rendered as
     a plausible bounce to the dashboard, indistinguishable from the feature not
     existing."""
-    hook = _ts_function(
-        _read("src", "hooks", "useFeatureFlag.ts"), "useFeatureFlagResolved"
-    )
+    hook = _ts_function(_read("src", "hooks", "useFeatureFlag.ts"), "useFeatureFlagResolved")
     # Both derived from having a config, never from the query's status: v5's
     # `isError` covers refetch failures, so reading it raw tore down whatever
     # the flag gated whenever a cached-and-fine config failed to revalidate.
@@ -367,11 +341,8 @@ def test_login_reports_a_config_it_could_not_load():
     email/password form that can never succeed and says nothing."""
     login = _read("src", "pages", "Login.tsx")
     assert _has(login, "isError: authConfigFetchError")
-    assert _has(
-        login, "const authConfigError = authConfigFetchError && !authConfig;"
-    ), (
-        "the banner must not post over a working SSO list when a cached config "
-        "merely failed to revalidate"
+    assert _has(login, "const authConfigError = authConfigFetchError && !authConfig;"), (
+        "the banner must not post over a working SSO list when a cached config merely failed to revalidate"
     )
     assert _has(login, "authConfigError &&")
 
@@ -449,23 +420,14 @@ def test_every_new_user_facing_string_is_translated():
     # The `/flows` description that motivated this test is gone: the page
     # carries no subtitle any more (amendment 3), so its key left the
     # catalogs with it.
-    added = (
-        "The available sign-in options could not be loaded, so what is shown "
-        "below may be incomplete.",
-    )
+    added = ("The available sign-in options could not be loaded, so what is shown below may be incomplete.",)
     for lang in ("en", "fr", "es", "ja"):
-        catalog = json.loads(
-            (FRONTEND / "src" / "i18n" / "lang" / f"{lang}.json").read_text(
-                encoding="utf-8"
-            )
-        )
+        catalog = json.loads((FRONTEND / "src" / "i18n" / "lang" / f"{lang}.json").read_text(encoding="utf-8"))
         for string in added:
             assert string in catalog, f"{lang}.json is missing {string[:40]!r}"
         if lang != "en":
             for string in added:
-                assert catalog[string] != string, (
-                    f"{lang}.json carries {string[:40]!r} untranslated"
-                )
+                assert catalog[string] != string, f"{lang}.json carries {string[:40]!r} untranslated"
 
 
 def test_the_analytics_source_picker_drops_the_flow_option():
@@ -475,9 +437,9 @@ def test_the_analytics_source_picker_drops_the_flow_option():
     what the flag removes is the offer, not access to data that exists."""
     page = _read("src", "pages", "Analytics.tsx")
     assert _has(page, 'source !== "flow" || flowBuilderEnabled || selected.sources.includes(source)')
-    assert _has(
-        page, "const ALLOWED_SOURCES = new Set<string>(Object.keys(SOURCE_LABELS));"
-    ), "URL validation must still accept every source"
+    assert _has(page, "const ALLOWED_SOURCES = new Set<string>(Object.keys(SOURCE_LABELS));"), (
+        "URL validation must still accept every source"
+    )
     assert _has(_read("src", "pages", "analytics", "constants.ts"), 'flow: "Flows",')
 
 
@@ -489,9 +451,7 @@ def test_reading_the_flag_cannot_take_the_whole_app_down():
     replace the entire app with the error screen. It also keeps the ``isError``
     branch of ``useFeatureFlagResolved`` reachable, so a route guard cannot
     hang on a skeleton when the config never arrives."""
-    config = _ts_function(
-        _read("src", "hooks", "api", "useAuthApi.ts"), "useAuthConfig"
-    )
+    config = _ts_function(_read("src", "hooks", "api", "useAuthApi.ts"), "useAuthConfig")
     assert "throwOnError: false" in config
     # No explicit `retry`: the app default (main.tsx) is deliberately kept, so
     # two render-blocking gates do not sit through a 1s+2s+4s backoff.
@@ -520,9 +480,7 @@ def test_the_builder_docs_are_unpublished_and_the_map_docs_are_not():
         for page in UNPUBLISHED_PAGES:
             assert page not in nav, f"{page} is back in {config}'s nav"
             assert page in text, f"{page} is not excluded in {config}"
-        assert PUBLISHED_FLOW_PAGE in nav, (
-            f"{PUBLISHED_FLOW_PAGE} documents the map and the fleets, which stay live"
-        )
+        assert PUBLISHED_FLOW_PAGE in nav, f"{PUBLISHED_FLOW_PAGE} documents the map and the fleets, which stay live"
 
 
 def test_the_flag_doc_describes_the_three_tab_page():
@@ -530,9 +488,7 @@ def test_the_flag_doc_describes_the_three_tab_page():
     schedule is a view of the map. The dev-doc that says what the flag hides
     must not describe the page it replaced: a Live Map tab and a Schedule tab
     no longer exist, and the flag no longer picks the landing tab."""
-    doc = (BACKEND.parent / "dev-docs" / "flow-builder-feature-flag.md").read_text(
-        encoding="utf-8"
-    )
+    doc = (BACKEND.parent / "dev-docs" / "flow-builder-feature-flag.md").read_text(encoding="utf-8")
     assert "Live Map" not in doc
     assert "`Schedule` tabs" not in doc
     assert "landing tab |" not in doc, "the flag no longer changes the landing tab"
@@ -581,7 +537,6 @@ def test_no_published_page_links_to_an_unpublished_one():
         for page in docs.rglob("*.md")
         if page.name not in unpublished
         for target in unpublished
-        if f"]({target}" in (body := page.read_text(encoding="utf-8"))
-        or f"](../{target}" in body
+        if f"]({target}" in (body := page.read_text(encoding="utf-8")) or f"](../{target}" in body
     ]
     assert not offenders, f"links into unpublished pages: {offenders}"

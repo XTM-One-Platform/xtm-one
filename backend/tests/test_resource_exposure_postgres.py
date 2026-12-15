@@ -14,12 +14,8 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
-import pytest
-from fastapi import HTTPException
-from sqlalchemy import event, text
-from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
-
 import app.models  # noqa: F401 - every table registered
+import pytest
 from app.api.v1 import resource_exposure as routes
 from app.core.database import Base
 from app.models.a2a import A2AExposure, A2AIntegrationSettings
@@ -39,6 +35,9 @@ from app.models.prompt import Prompt
 from app.models.user import User
 from app.models.variable import Variable
 from app.services import resource_exposure as ex
+from fastapi import HTTPException
+from sqlalchemy import event, text
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from tests.scratch_database import with_referenced_tables
 
 pytestmark = pytest.mark.integration
@@ -418,7 +417,12 @@ async def test_only_what_the_agent_lends_offers_to_withhold_it(db):
     """An integration its owner holds through someone else's share is not
     lent: the confirmation offers no switch for it."""
     integ = await _add(db, _integration(user_id=DAVE, name="Dave GitHub", shared_user_ids=[str(ALICE)]))
-    agent = await _add(db, _agent(integration_bindings={"github": [str(integ.id)]}, **_team(shared_group_permissions={str(TEAM): "config"})))
+    agent = await _add(
+        db,
+        _agent(
+            integration_bindings={"github": [str(integ.id)]}, **_team(shared_group_permissions={str(TEAM): "config"})
+        ),
+    )
     items = (await _preview(db, "agent", agent, {"shared_user_ids": [str(CAROL)]}))["items"]
     for item in items:
         assert "withhold_through_agent" not in item["opt_outs"]
@@ -1054,9 +1058,7 @@ async def test_an_agent_lends_a_bound_integration_to_its_whole_audience(db, assi
     shared with the team (Bob, Carol) and Dave, who cannot see it. The
     agent's direct binding is used as bound by every run that reaches it,
     whoever it acts for: Dave included, whatever its assignments."""
-    integ = await _add(
-        db, _integration(user_id=CAROL, name="Carol GitHub", shared_user_ids=[str(ALICE), str(BOB)])
-    )
+    integ = await _add(db, _integration(user_id=CAROL, name="Carol GitHub", shared_user_ids=[str(ALICE), str(BOB)]))
     agent = await _add(
         db, _agent(integration_bindings={"github": [str(integ.id)]}, shared_user_ids=[str(DAVE)], **_team())
     )

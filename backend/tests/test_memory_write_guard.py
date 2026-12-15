@@ -21,7 +21,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-
 from app.services.builtin_tools import build_memory_store_tool
 from app.services.builtin_tools import memory as memory_tools
 from app.services.builtin_tools.memory import drain_memory_screens

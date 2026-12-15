@@ -6,13 +6,8 @@ from typing import Any
 
 from app.tools.base import ToolDefinition
 
-from ._common import (
-    _BASE_URL,
-    _PROVIDER,
-    NotionContext,
-    format_entity_list,
-    user_capability_error,
-)
+from ._common import (_BASE_URL, _PROVIDER, NotionContext, format_entity_list,
+                      user_capability_error)
 
 # Pages of 100 users a ``query`` scan reads at most (5,000 users).
 _QUERY_MAX_PAGES = 50

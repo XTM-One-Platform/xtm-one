@@ -11,9 +11,8 @@ holder that ended without finishing.
 import uuid
 from types import SimpleNamespace
 
-import pytest
-
 import app.services.work_item as wi_service
+import pytest
 from app.services.work_item import HoldingRun
 
 

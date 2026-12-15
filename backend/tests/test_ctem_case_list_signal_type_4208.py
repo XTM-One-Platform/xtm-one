@@ -16,7 +16,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.core.config import settings
 from app.models.ctem_case import CtemCaseIssue
 from app.models.ctem_signal import TRIGGER_PATHS

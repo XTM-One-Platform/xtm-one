@@ -12,11 +12,11 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
-import pytest
-
 import app.services.work_item as wi_service
+import pytest
 from app.services.builtin_tools import build_work_item_tools
-from app.services.builtin_tools.work_items import _full_item_text, _not_before_text
+from app.services.builtin_tools.work_items import (_full_item_text,
+                                                   _not_before_text)
 from app.tools.base import ToolCall
 
 FUTURE = (datetime.now(UTC) + timedelta(hours=2)).isoformat()

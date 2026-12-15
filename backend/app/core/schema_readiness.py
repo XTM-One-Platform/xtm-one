@@ -35,13 +35,12 @@ import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine
-
 from app.core._pre_squash_revisions import PRE_SQUASH_FINAL_HEAD
 from app.core.config import settings
 from app.core.startup_locks import MIGRATION_LOCK_ID
 from app.core.utils import format_exception_message
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 logger = logging.getLogger(__name__)
 
@@ -64,7 +63,6 @@ class SchemaVerdict:
 def load_code_revisions() -> CodeRevisions:
     """The heads and every revision of the migration scripts this process ships."""
     from alembic.script import ScriptDirectory
-
     from app.core.migrations import _build_alembic_config
 
     script = ScriptDirectory.from_config(_build_alembic_config())

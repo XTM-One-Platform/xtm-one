@@ -25,7 +25,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import shared_state as shared_state_service
 from app.services.assignment_activation_check import condition_met
 from app.services.builtin_tools.shared_state import build_shared_state_tools

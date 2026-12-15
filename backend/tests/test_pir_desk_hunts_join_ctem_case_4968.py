@@ -14,16 +14,12 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-
 from app.agents import opencti_pir_desk as pir
 from app.agents.builtin_agents import BUILTIN_ASSIGNMENTS
-from app.agents.builtin_fleet_docs import (
-    BUILTIN_FLEET_STRUCTURED,
-    OPENCTI_PIR_DESK_STRUCTURED,
-    PIR_DRAFT_GATE_KEYS,
-    PIR_GATE_KEYS,
-    PIR_HUNT_HITS_TRIAGE_GATE,
-)
+from app.agents.builtin_fleet_docs import (BUILTIN_FLEET_STRUCTURED,
+                                           OPENCTI_PIR_DESK_STRUCTURED,
+                                           PIR_DRAFT_GATE_KEYS, PIR_GATE_KEYS,
+                                           PIR_HUNT_HITS_TRIAGE_GATE)
 from app.services.fleet_autonomy import gate_catalog
 from app.services.work_item_ctem_case import CASE_LINK_FIELD, case_id_of
 

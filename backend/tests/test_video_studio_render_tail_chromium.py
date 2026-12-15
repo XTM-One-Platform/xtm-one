@@ -25,9 +25,9 @@ import os
 import time
 
 import pytest
-
 from app.services.builtin_tools.html_render import font_face_css
-from app.services.video_studio import compositor, encoder, page_schedule, render_preflight, resources
+from app.services.video_studio import (compositor, encoder, page_schedule,
+                                       render_preflight, resources)
 from app.services.video_studio.spec import QUALITY_PRESETS
 from tests import video_studio_render_fixture as fixture
 
@@ -68,7 +68,8 @@ def _pages(document: dict, x264_preset: str) -> int:
     held = [
         count
         for count in range(MIN_PAGES, most + 1)
-        if render_preflight.memory_budget(SIZE, pages=count, x264_preset=x264_preset, inserts=inserts, cpus=count) <= room
+        if render_preflight.memory_budget(SIZE, pages=count, x264_preset=x264_preset, inserts=inserts, cpus=count)
+        <= room
     ]
     return max(held, default=MIN_PAGES)
 
@@ -107,8 +108,12 @@ async def test_no_page_idles_more_than_60_seconds_while_the_insert_scenes_are_dr
     # What one run a page by frame count would have left each page waiting for the slowest, at the measured costs.
     costs = tracker.costs()
     prices = page_schedule.FramePrices(kinds, 0, int(document["frames"]))
-    segments = compositor.plan_segments(0, int(document["frames"]), compositor.segment_frames(int(document["frames"]), preset.fps), [])
-    before = [sum(prices.cost(a, b, costs) + costs.segment for a, b in run) for run in compositor.page_runs(segments, pages)]
+    segments = compositor.plan_segments(
+        0, int(document["frames"]), compositor.segment_frames(int(document["frames"]), preset.fps), []
+    )
+    before = [
+        sum(prices.cost(a, b, costs) + costs.segment for a, b in run) for run in compositor.page_runs(segments, pages)
+    ]
     report = (
         f"ultra, {int(document['frames'])} frames in {took:.0f} s on {work.pages} pages: idle while frames remained {idle} s; "
         f"{work.moved} pieces taken whole from another page's run, {work.cuts} cut on a frame, {tracker.warm_frames} "
@@ -122,4 +127,6 @@ async def test_no_page_idles_more_than_60_seconds_while_the_insert_scenes_are_dr
     assert plan[0][0] == 0 and plan[-1][1] == int(document["frames"]), plan
     assert all(a[1] == b[0] for a, b in itertools.pairwise(plan)), plan
     info = await encoder.probe(video)
-    assert (info.width, info.height) == SIZE and info.duration == pytest.approx(float(document["duration"]), abs=0.2), report
+    assert (info.width, info.height) == SIZE and info.duration == pytest.approx(float(document["duration"]), abs=0.2), (
+        report
+    )

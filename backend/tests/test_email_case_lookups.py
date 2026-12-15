@@ -9,13 +9,12 @@ text, so a rewritten expression cannot pass by accident.
 from __future__ import annotations
 
 import pytest
-from fastapi import HTTPException
-
 from app.api import auth_sso
 from app.api.v1.settings import UserPreferencesRequest, update_preferences
 from app.channels.router import resolve_user_by_email
 from app.core.config import Settings
 from app.models.user import User
+from fastapi import HTTPException
 
 
 class _Result:
@@ -168,10 +167,9 @@ def test_every_user_id_column_without_a_foreign_key_is_moved_by_the_merge():
     import importlib.util
     from pathlib import Path
 
-    from sqlalchemy.dialects.postgresql import UUID
-
     import app.models  # noqa: F401 - registers every table
     from app.core.database import Base
+    from sqlalchemy.dialects.postgresql import UUID
 
     path = (
         Path(__file__).resolve().parents[1]
@@ -190,6 +188,5 @@ def test_every_user_id_column_without_a_foreign_key_is_moved_by_the_merge():
                 continue
             if col.name.endswith("user_id"):
                 assert (table.name, col.name) in listed, (
-                    f"{table.name}.{col.name} holds a user id with no foreign key: "
-                    "the user merge does not move it"
+                    f"{table.name}.{col.name} holds a user id with no foreign key: the user merge does not move it"
                 )

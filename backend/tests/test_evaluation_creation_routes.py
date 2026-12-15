@@ -14,14 +14,13 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
 from app.api import deps
 from app.api.v1 import evaluations as evaluations_api
 from app.core.config import settings
 from app.core.database import get_db
 from app.services.evaluation.metric_package import metric_catalog
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 _FENCE = "`" * 3
 #: The labels of nested JSON answers, found in prose.

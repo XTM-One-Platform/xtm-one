@@ -13,21 +13,17 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from app.enterprise.licensing import (LICENSE_OID_PRODUCT, LICENSE_OID_TYPE,
+                                      LicenseValidationError,
+                                      clear_license_cache,
+                                      decode_xtm_license_pem,
+                                      get_xtm_license_info,
+                                      validate_enterprise_license_for_install)
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.serialization import Encoding
 from cryptography.x509.oid import NameOID
-
-from app.enterprise.licensing import (
-    LICENSE_OID_PRODUCT,
-    LICENSE_OID_TYPE,
-    LicenseValidationError,
-    clear_license_cache,
-    decode_xtm_license_pem,
-    get_xtm_license_info,
-    validate_enterprise_license_for_install,
-)
 
 _KEY_SIZE = 2048
 _PRODUCT = "filigran xtm"

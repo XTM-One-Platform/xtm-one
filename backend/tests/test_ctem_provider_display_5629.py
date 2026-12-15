@@ -12,7 +12,6 @@ reader names it "Microsoft Defender XDR". Pure.
 from __future__ import annotations
 
 import pytest
-
 from app.services import ctem_signals
 from app.services import ctem_version_match as matching
 

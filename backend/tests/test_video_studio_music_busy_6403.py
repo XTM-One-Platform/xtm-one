@@ -13,11 +13,11 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import pytest
-
 from app.llm.music import MusicProviderBusyError
 from app.models.video_studio import JOB_PENDING, VideoMusic
-from app.services.video_studio import jobs, runners
+from app.services.video_studio import jobs
 from app.services.video_studio import music as music_tracks
+from app.services.video_studio import runners
 
 USER_ID = uuid.uuid4()
 
@@ -77,6 +77,10 @@ def test_a_busy_provider_that_names_its_wait_holds_the_track_for_it(monkeypatch)
 @pytest.mark.parametrize("retry_after", [None, 0.0])
 def test_a_busy_provider_that_names_no_wait_is_asked_again_after_the_back_off(monkeypatch, retry_after):
     row = _row()
-    _composing(monkeypatch, row, MusicProviderBusyError("The gateway could not compose now (no answer)", retry_after=retry_after))
+    _composing(
+        monkeypatch,
+        row,
+        MusicProviderBusyError("The gateway could not compose now (no answer)", retry_after=retry_after),
+    )
     outcome = asyncio.run(runners.run_music(str(row.id)))
     assert (outcome.kind, outcome.wait) == ("retry", None)

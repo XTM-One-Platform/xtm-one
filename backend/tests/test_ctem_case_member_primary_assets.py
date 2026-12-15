@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import pytest
-
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_source as source
 from app.services import ctem_primary_assets as pa

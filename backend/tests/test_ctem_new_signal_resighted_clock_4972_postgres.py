@@ -15,15 +15,14 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
-import pytest
-from sqlalchemy import Table, select, update
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.services import ctem_scope_gate_store as store
 from app.services import ctem_signals as signals
+from sqlalchemy import Table, select, update
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import scratch_database, with_referenced_tables
 
 pytestmark = pytest.mark.integration

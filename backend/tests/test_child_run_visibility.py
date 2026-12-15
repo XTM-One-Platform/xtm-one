@@ -17,7 +17,6 @@ from __future__ import annotations
 import uuid
 
 import pytest
-
 from app.api.v1.helpers import resolve_child_run_is_company_managed
 
 
@@ -49,9 +48,7 @@ async def test_company_managed_parent_propagates_true():
     """A company-managed parent forces the child shared even if the caller's
     fallback (legacy ownerless signal) would have said private."""
     session = _Session(True)
-    result = await resolve_child_run_is_company_managed(
-        session, str(uuid.uuid4()), fallback=False
-    )
+    result = await resolve_child_run_is_company_managed(session, str(uuid.uuid4()), fallback=False)
     assert result is True
     assert session.calls == 1
 
@@ -61,9 +58,7 @@ async def test_private_parent_propagates_false():
     """A private parent forces the child private even if the fallback says
     shared — the parent flag is authoritative when it can be loaded."""
     session = _Session(False)
-    result = await resolve_child_run_is_company_managed(
-        session, str(uuid.uuid4()), fallback=True
-    )
+    result = await resolve_child_run_is_company_managed(session, str(uuid.uuid4()), fallback=True)
     assert result is False
 
 
@@ -71,27 +66,15 @@ async def test_private_parent_propagates_false():
 async def test_missing_parent_row_uses_fallback():
     """When the parent row can't be loaded, preserve the caller's legacy
     signal in both directions."""
-    assert (
-        await resolve_child_run_is_company_managed(
-            _Session(None), str(uuid.uuid4()), fallback=True
-        )
-        is True
-    )
-    assert (
-        await resolve_child_run_is_company_managed(
-            _Session(None), str(uuid.uuid4()), fallback=False
-        )
-        is False
-    )
+    assert await resolve_child_run_is_company_managed(_Session(None), str(uuid.uuid4()), fallback=True) is True
+    assert await resolve_child_run_is_company_managed(_Session(None), str(uuid.uuid4()), fallback=False) is False
 
 
 @pytest.mark.asyncio
 async def test_no_parent_run_id_skips_query():
     """No parent id → never issue a query, just return the fallback."""
     session = _Session(True)
-    result = await resolve_child_run_is_company_managed(
-        session, None, fallback=True
-    )
+    result = await resolve_child_run_is_company_managed(session, None, fallback=True)
     assert result is True
     assert session.calls == 0
 
@@ -99,18 +82,14 @@ async def test_no_parent_run_id_skips_query():
 @pytest.mark.asyncio
 async def test_accepts_uuid_object():
     session = _Session(True)
-    result = await resolve_child_run_is_company_managed(
-        session, uuid.uuid4(), fallback=False
-    )
+    result = await resolve_child_run_is_company_managed(session, uuid.uuid4(), fallback=False)
     assert result is True
 
 
 @pytest.mark.asyncio
 async def test_malformed_parent_id_falls_back_without_query():
     session = _Session(True)
-    result = await resolve_child_run_is_company_managed(
-        session, "not-a-uuid", fallback=False
-    )
+    result = await resolve_child_run_is_company_managed(session, "not-a-uuid", fallback=False)
     assert result is False
     assert session.calls == 0
 
@@ -118,9 +97,7 @@ async def test_malformed_parent_id_falls_back_without_query():
 @pytest.mark.asyncio
 async def test_query_exception_falls_back():
     session = _Session(None, raise_exc=True)
-    result = await resolve_child_run_is_company_managed(
-        session, str(uuid.uuid4()), fallback=True
-    )
+    result = await resolve_child_run_is_company_managed(session, str(uuid.uuid4()), fallback=True)
     assert result is True
 
 
@@ -140,7 +117,4 @@ class TestTheChildRunCarriesThePromptItWasGiven:
         src = inspect.getsource(create_sub_agent_task)
         made = src.index("child_run = AssignmentRun(")
         added = src.index("own_db.add(child_run)", made)
-        assert (
-            'messages=[{"role": "user", "content": task_description}]'
-            in src[made:added]
-        )
+        assert 'messages=[{"role": "user", "content": task_description}]' in src[made:added]

@@ -35,11 +35,10 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from sqlalchemy import func, select, update
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.utils import chunked
 from app.models.assignment import AssignmentRun
+from sqlalchemy import func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 #: The statuses a bulk cancel may touch: a run that has not started.
 CANCELLABLE_RUN_STATUSES: tuple[str, ...] = ("pending", "delayed", "queued")
@@ -63,9 +62,7 @@ class BulkCancelFilter:
 
     def __post_init__(self) -> None:
         if not self.statuses:
-            raise BulkCancelFilterError(
-                "statuses must name at least one of: " + ", ".join(CANCELLABLE_RUN_STATUSES)
-            )
+            raise BulkCancelFilterError("statuses must name at least one of: " + ", ".join(CANCELLABLE_RUN_STATUSES))
         unknown = sorted(set(self.statuses) - set(CANCELLABLE_RUN_STATUSES))
         if unknown:
             raise BulkCancelFilterError(
@@ -102,10 +99,7 @@ def _matching(filters: BulkCancelFilter):
 
 async def count_cancellable_runs(db: AsyncSession, filters: BulkCancelFilter) -> int:
     """How many runs ``cancel_waiting_runs`` would cancel now. Writes nothing."""
-    return int(
-        await db.scalar(select(func.count()).select_from(AssignmentRun).where(*_matching(filters)))
-        or 0
-    )
+    return int(await db.scalar(select(func.count()).select_from(AssignmentRun).where(*_matching(filters))) or 0)
 
 
 async def cancel_waiting_runs(db: AsyncSession, filters: BulkCancelFilter, *, actor: str) -> int:

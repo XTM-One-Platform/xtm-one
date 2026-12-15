@@ -59,7 +59,8 @@ def test_every_status_is_one_the_model_and_the_listing_know():
 
 
 def test_open_tasks_have_a_parked_live_execution_and_ended_ones_none():
-    from app.services.orchestration_adapters.sub_agent import ADAPTER_NAME, execution_dedup_key
+    from app.services.orchestration_adapters.sub_agent import (
+        ADAPTER_NAME, execution_dedup_key)
 
     now = datetime.now(UTC)
     for row in _plan(now):

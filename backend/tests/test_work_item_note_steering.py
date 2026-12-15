@@ -13,9 +13,9 @@ import asyncio
 import uuid
 
 import pytest
-
 from app.services import work_item_note_steering as steering
-from app.tools.agent_loop import SteeringMessage, SteeringQueue, drain_steering_queue
+from app.tools.agent_loop import (SteeringMessage, SteeringQueue,
+                                  drain_steering_queue)
 
 ITEM = str(uuid.uuid4())
 RUN = str(uuid.uuid4())

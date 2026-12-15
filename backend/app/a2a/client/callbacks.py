@@ -37,13 +37,12 @@ import logging
 import secrets
 import uuid
 
-from sqlalchemy import select, update
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.a2a.client.destinations import assert_allowed_async
 from app.core.config import settings as app_settings
 from app.core.security import decrypt_value, encrypt_value, timing_safe_str_eq
 from app.models.a2a import MECHANISM_CALLED_BACK, A2ADelegation
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -117,9 +116,7 @@ def presented_secret_matches(row: A2ADelegation, presented: str | None) -> bool:
     try:
         expected = decrypt_value(row.callback_secret)
     except Exception:
-        logger.warning(
-            "a2a.client: callback secret for delegation %s is unreadable", row.id
-        )
+        logger.warning("a2a.client: callback secret for delegation %s is unreadable", row.id)
         return False
     return timing_safe_str_eq(presented, expected)
 
@@ -155,9 +152,8 @@ async def addressed_delegation(db, delegation_id: str) -> A2ADelegation | None:
     The refusal is unchanged for a stranger: an id nobody holds still matches
     nothing, and the secret is checked after this either way.
     """
-    from sqlalchemy import and_, or_
-
     from app.models.a2a import OUTCOME_TIMEOUT
+    from sqlalchemy import and_, or_
 
     try:
         parsed = uuid.UUID(str(delegation_id))
@@ -200,9 +196,7 @@ def claim_cutoff():
     """
     from datetime import UTC, datetime, timedelta
 
-    return datetime.now(UTC) - timedelta(
-        seconds=app_settings.a2a_client_delegation_ceiling_seconds
-    )
+    return datetime.now(UTC) - timedelta(seconds=app_settings.a2a_client_delegation_ceiling_seconds)
 
 
 def unclaimed_or_stale():
@@ -299,16 +293,12 @@ def spawn_partner_finished(delegation_id) -> None:
     """Act on an authenticated callback, detached from the request."""
     import asyncio
 
-    _bg = asyncio.create_task(
-        act_on_callback(delegation_id, mechanism=MECHANISM_CALLED_BACK)
-    )
+    _bg = asyncio.create_task(act_on_callback(delegation_id, mechanism=MECHANISM_CALLED_BACK))
     BACKGROUND_CALLBACKS.add(_bg)
     _bg.add_done_callback(BACKGROUND_CALLBACKS.discard)
 
 
-async def on_partner_finished(
-    db, row: A2ADelegation, *, mechanism: str, ceiling_seconds: float | None = None
-) -> None:
+async def on_partner_finished(db, row: A2ADelegation, *, mechanism: str, ceiling_seconds: float | None = None) -> None:
     """Read the partner's task, then wake whatever was waiting for it.
 
     The callback said a state; this reads the task, because a body arriving on
@@ -355,11 +345,7 @@ async def on_partner_finished(
         # suddenly free says nobody else will.
         if not await claim(db, row):
             return
-        await db.execute(
-            update(A2ADelegation)
-            .where(A2ADelegation.id == row.id)
-            .values(callback_seen_at=None)
-        )
+        await db.execute(update(A2ADelegation).where(A2ADelegation.id == row.id).values(callback_seen_at=None))
         await db.commit()
 
     if row.outcome is not None:
@@ -415,9 +401,7 @@ async def on_partner_finished(
     from app.models.integration import Integration
 
     integration = (
-        await db.execute(
-            select(Integration).where(Integration.id == row.integration_id)
-        )
+        await db.execute(select(Integration).where(Integration.id == row.integration_id))
     ).scalar_one_or_none()
     target = await _target_of(db, row.target_id)
     if integration is None or target is None:
@@ -443,11 +427,7 @@ async def on_partner_finished(
             conversation_ref=row.conversation_ref,
         ),
     )
-    await db.execute(
-        update(A2ADelegation)
-        .where(A2ADelegation.id == row.id)
-        .values(mechanism=mechanism)
-    )
+    await db.execute(update(A2ADelegation).where(A2ADelegation.id == row.id).values(mechanism=mechanism))
     await db.commit()
 
     if result.still_running:
@@ -457,9 +437,7 @@ async def on_partner_finished(
     await _resume_caller(db, row, result, partner_name=_declared_name(target))
 
 
-async def _conclude_unreachable(
-    db, row: A2ADelegation, target, *, mechanism: str
-) -> None:
+async def _conclude_unreachable(db, row: A2ADelegation, target, *, mechanism: str) -> None:
     """End a delegation whose partner can no longer be reached at all.
 
     ``unreachable`` rather than a failure of the partner's: nothing was asked
@@ -589,9 +567,7 @@ def abandoned_cutoff():
     """
     from datetime import UTC, datetime, timedelta
 
-    return datetime.now(UTC) - timedelta(
-        seconds=app_settings.a2a_client_delegation_abandoned_seconds
-    )
+    return datetime.now(UTC) - timedelta(seconds=app_settings.a2a_client_delegation_abandoned_seconds)
 
 
 class _Unreachable:
@@ -609,16 +585,10 @@ async def _target_of(db: AsyncSession, target_id: uuid.UUID | None) -> object | 
 
     if target_id is None:
         return None
-    return (
-        await db.execute(
-            select(A2AClientTarget).where(A2AClientTarget.id == target_id)
-        )
-    ).scalar_one_or_none()
+    return (await db.execute(select(A2AClientTarget).where(A2AClientTarget.id == target_id))).scalar_one_or_none()
 
 
-async def _resume_caller(
-    db, row: A2ADelegation, result, *, partner_name: str
-) -> None:
+async def _resume_caller(db, row: A2ADelegation, result, *, partner_name: str) -> None:
     """Hand the answer back to the run or the conversation that asked.
 
     Two mechanisms because two run paths genuinely resume differently, and
@@ -638,9 +608,7 @@ async def _resume_caller(
     ``submitted_at`` before delivering.
     """
     owed = (
-        await db.execute(
-            select(A2ADelegation.cancel_pending_at).where(A2ADelegation.id == row.id)
-        )
+        await db.execute(select(A2ADelegation.cancel_pending_at).where(A2ADelegation.id == row.id))
     ).scalar_one_or_none()
     if owed is not None:
         logger.info(
@@ -651,16 +619,10 @@ async def _resume_caller(
         return
     if row.run_ref is not None:
         from app.models.assignment import AssignmentRun
-        from app.services.assignment_engine import (
-            TERMINAL_RUN_STATUSES,
-            resume_assignment_run,
-        )
+        from app.services.assignment_engine import (TERMINAL_RUN_STATUSES,
+                                                    resume_assignment_run)
 
-        run = (
-            await db.execute(
-                select(AssignmentRun).where(AssignmentRun.id == row.run_ref)
-            )
-        ).scalar_one_or_none()
+        run = (await db.execute(select(AssignmentRun).where(AssignmentRun.id == row.run_ref))).scalar_one_or_none()
         if run is not None and run.status not in TERMINAL_RUN_STATUSES:
             await resume_assignment_run(db, run)
             return

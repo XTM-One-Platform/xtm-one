@@ -8,24 +8,14 @@ from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
-
-from app.models.health_experiment import (
-    STATUS_COMPLETED,
-    STATUS_DRAFT,
-    STATUS_FAILED,
-    STATUS_INCOMPLETE,
-    STATUS_RUNNING,
-    STATUS_SKIPPED,
-    STATUS_STALE,
-)
+from app.models.health_experiment import (STATUS_COMPLETED, STATUS_DRAFT,
+                                          STATUS_FAILED, STATUS_INCOMPLETE,
+                                          STATUS_RUNNING, STATUS_SKIPPED,
+                                          STATUS_STALE)
 from app.services.health import experiments
-from app.services.health.experiments import (
-    DEFAULT_CASE_TOKENS,
-    MAX_CASES,
-    MIN_CASES,
-    filing_verdict,
-    size_to_budget,
-)
+from app.services.health.experiments import (DEFAULT_CASE_TOKENS, MAX_CASES,
+                                             MIN_CASES, filing_verdict,
+                                             size_to_budget)
 from app.services.health.quality_deps import Budget
 
 NO_CAP = Budget(tokens=None, cost_usd=None, refusal=None)
@@ -99,10 +89,17 @@ class TestFilingVerdict:
 
     def test_a_neutral_structured_variant_is_never_shorter(self) -> None:
         # A flow kind stores no variant text: its 0 characters are no gain.
-        result = {"verdict": "neutral", "base_chars": 1_000, "variant_chars": 0, "cost_usd": {"baseline": 1.0, "variant": 1.0}}
+        result = {
+            "verdict": "neutral",
+            "base_chars": 1_000,
+            "variant_chars": 0,
+            "cost_usd": {"baseline": 1.0, "variant": 1.0},
+        }
         verdict, refusal = filing_verdict(_experiment(STATUS_COMPLETED, result=result))
         assert verdict is None
-        assert refusal == "The variant measured no better, shorter or cheaper than the current text: nothing to propose."
+        assert (
+            refusal == "The variant measured no better, shorter or cheaper than the current text: nothing to propose."
+        )
 
     def test_neutral_cheaper_filed(self) -> None:
         result = {
@@ -140,7 +137,13 @@ class TestFilingVerdict:
 
     @pytest.mark.parametrize(
         ("status", "reason"),
-        [(STATUS_SKIPPED, None), (STATUS_SKIPPED, "made-up"), (STATUS_STALE, None), (STATUS_DRAFT, None), (STATUS_RUNNING, None)],
+        [
+            (STATUS_SKIPPED, None),
+            (STATUS_SKIPPED, "made-up"),
+            (STATUS_STALE, None),
+            (STATUS_DRAFT, None),
+            (STATUS_RUNNING, None),
+        ],
     )
     def test_nothing_filed(self, status: str, reason: str | None) -> None:
         verdict, refusal = filing_verdict(_experiment(status, reason=reason))

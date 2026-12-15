@@ -7,20 +7,11 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 from app.services import fleet_about
-from app.services.fleet_about import (
-    MET,
-    NOT_MET,
-    PROFILE_LABELS,
-    REASON_CODES,
-    TO_CONFIRM,
-    UNREADABLE,
-    agent_account_state,
-    can_open,
-    integration_state,
-    live_prerequisites,
-    mcp_state,
-    reason_text,
-)
+from app.services.fleet_about import (MET, NOT_MET, PROFILE_LABELS,
+                                      REASON_CODES, TO_CONFIRM, UNREADABLE,
+                                      agent_account_state, can_open,
+                                      integration_state, live_prerequisites,
+                                      mcp_state, reason_text)
 
 NOW = datetime(2026, 11, 9, 2, 0, tzinfo=UTC)
 

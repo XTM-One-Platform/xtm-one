@@ -7,7 +7,6 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import platform_event_task_watches as tw
 from app.services import platform_events as pe
 from app.tools.base import ToolCall

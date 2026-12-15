@@ -26,7 +26,8 @@ from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._common import CURSOR, LIMIT, PennylaneContext, clamp, definition, line, page_footer, text
+from ._common import (CURSOR, LIMIT, PennylaneContext, clamp, definition, line,
+                      page_footer, text)
 
 
 @dataclass(frozen=True)

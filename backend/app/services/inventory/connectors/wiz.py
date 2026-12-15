@@ -26,16 +26,13 @@ import logging
 from typing import Any
 
 from app.core.utils import format_exception_message
-from app.services.inventory.connectors.microsoft import (
-    REASON_NO_TOKEN,
-    REASON_NOT_CONNECTED,
-    EndpointRead,
-    _hostname_and_fqdn,
-    _seen,
-    _text,
-    has_credential,
-    os_family,
-)
+from app.services.inventory.connectors.microsoft import (REASON_NO_TOKEN,
+                                                         REASON_NOT_CONNECTED,
+                                                         EndpointRead,
+                                                         _hostname_and_fqdn,
+                                                         _seen, _text,
+                                                         has_credential,
+                                                         os_family)
 
 logger = logging.getLogger(__name__)
 
@@ -313,7 +310,9 @@ class _Graph:
     async def _bearer(self) -> str:
         if self.bearer:
             return self.bearer
-        from app.integrations.http import app_token_cache_key, get_cached_app_token, set_cached_app_token
+        from app.integrations.http import (app_token_cache_key,
+                                           get_cached_app_token,
+                                           set_cached_app_token)
         from app.integrations.providers.wiz import _request_access_token
 
         key = app_token_cache_key("wiz", self.endpoint, self.client_id, self.client_secret)
@@ -332,7 +331,8 @@ class _Graph:
         bearer = await self._bearer()
         if not bearer:
             return {}, f"{LABEL}: authentication failed, check the service account client id and secret"
-        from app.integrations.http import TRANSIENT_RETRY_STATUSES, safe_request
+        from app.integrations.http import (TRANSIENT_RETRY_STATUSES,
+                                           safe_request)
 
         # The shared retry: a 429 (about 3 requests per second per service account) and a
         # 502/503/504 are retried with jitter; a GraphQL query is a read, safe to repeat.

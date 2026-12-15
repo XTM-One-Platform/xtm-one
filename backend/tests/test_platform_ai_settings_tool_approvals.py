@@ -89,7 +89,8 @@ def test_an_unset_env_seed_reads_as_null(monkeypatch):
 
 
 def test_an_admin_suspends_approvals_audited_like_the_settings_page(monkeypatch):
-    from app.services.tool_approval_settings import serialize_tool_approval_settings
+    from app.services.tool_approval_settings import \
+        serialize_tool_approval_settings
 
     ps = _ps()
     _defs, handlers, session, audits = _tools(monkeypatch, admin=True, ps=ps)
@@ -178,7 +179,8 @@ def test_the_update_schema_names_both_switches(monkeypatch):
 
 
 def test_the_shared_helper_validates_before_writing():
-    from app.services.tool_approval_settings import apply_tool_approval_settings
+    from app.services.tool_approval_settings import \
+        apply_tool_approval_settings
 
     ps = _ps()
     with pytest.raises(ValueError, match="approve_tool_calls_default: must be true or false"):

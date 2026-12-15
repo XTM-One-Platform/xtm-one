@@ -15,13 +15,11 @@
 
 from __future__ import annotations
 
-from app.services.builtin_tools.ctem_cases import (
-    GAP_CONTEXT_CHARS,
-    GAP_ID_SENTENCE,
-    gap_ask,
-    gap_ask_context,
-)
-from app.services.decision_ask import CUT_MARK, FULL_CONTEXT_FIELD, normalize_ask
+from app.services.builtin_tools.ctem_cases import (GAP_CONTEXT_CHARS,
+                                                   GAP_ID_SENTENCE, gap_ask,
+                                                   gap_ask_context)
+from app.services.decision_ask import (CUT_MARK, FULL_CONTEXT_FIELD,
+                                       normalize_ask)
 
 TITLE = "Credential theft on the finance laptops"
 RULE_SENTENCE = "Then add it on rule 1795175038574 (then no_response)."

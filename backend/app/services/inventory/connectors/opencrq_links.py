@@ -41,14 +41,11 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
 
+from app.models.organization_asset_record import (OrganizationAssetIdentifier,
+                                                  OrganizationAssetRecord,
+                                                  OrganizationPrimaryAssetLink)
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.organization_asset_record import (
-    OrganizationAssetIdentifier,
-    OrganizationAssetRecord,
-    OrganizationPrimaryAssetLink,
-)
 
 #: The sync filter that turns the link import off ("false"); absent or anything else: on.
 LINK_OPTION = "link_supporting_assets"
@@ -583,7 +580,8 @@ async def sync_links_for(
     if not link_option_on(filters):
         return None
     from app.integrations.providers.opencrq._common import _resolve_tenant
-    from app.services.inventory.opencrq_primary_assets import _opencrq_connection
+    from app.services.inventory.opencrq_primary_assets import \
+        _opencrq_connection
     from app.services.organizations import get_primary
 
     primary = await get_primary(db)

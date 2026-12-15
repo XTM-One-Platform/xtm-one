@@ -14,18 +14,13 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
-from app.a2a.partner_scope import (
-    PARTNER_PRINCIPAL_PAYLOAD_KEY,
-    PARTNER_TASK_PAYLOAD_KEY,
-    PartnerPrincipal,
-    current_partner,
-    in_partner_task,
-    partner_principal_payload,
-    partner_task_scope,
-    queued_partner_principal,
-    queued_partner_task,
-)
+from app.a2a.partner_scope import (PARTNER_PRINCIPAL_PAYLOAD_KEY,
+                                   PARTNER_TASK_PAYLOAD_KEY, PartnerPrincipal,
+                                   current_partner, in_partner_task,
+                                   partner_principal_payload,
+                                   partner_task_scope,
+                                   queued_partner_principal,
+                                   queued_partner_task)
 from app.services.event_bus import EventBus
 
 pytestmark = pytest.mark.asyncio

@@ -16,16 +16,14 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-
-from app.services.stix_extraction.bundle import ExtractedObject, ExtractedRelation, build_bundle
-from app.services.stix_extraction.ontology import (
-    DERIVED_KINDS,
-    LLM_KINDS,
-    PATTERN_KINDS,
-    RELATION_TYPES,
-    resolve_relation,
-    resolve_triple,
-)
+from app.services.stix_extraction.bundle import (ExtractedObject,
+                                                 ExtractedRelation,
+                                                 build_bundle)
+from app.services.stix_extraction.ontology import (DERIVED_KINDS, LLM_KINDS,
+                                                   PATTERN_KINDS,
+                                                   RELATION_TYPES,
+                                                   resolve_relation,
+                                                   resolve_triple)
 
 _SCHEMA = json.loads((Path(__file__).parent / "fixtures/extraction/opencti_relationship_schema.json").read_text())
 _ALLOWED = {tuple(triple) for triple in _SCHEMA["allowed"]}
@@ -122,7 +120,9 @@ def test_resolve_relation_keeps_only_relationships_read_as_given():
 
 
 def _bundle(objects, relations):
-    return build_bundle(objects, relations, document_name="r", include_report=False, now=datetime(2026, 1, 1, tzinfo=UTC))
+    return build_bundle(
+        objects, relations, document_name="r", include_report=False, now=datetime(2026, 1, 1, tzinfo=UTC)
+    )
 
 
 def _relationships(bundle):

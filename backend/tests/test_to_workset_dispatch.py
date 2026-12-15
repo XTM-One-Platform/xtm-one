@@ -9,17 +9,10 @@ to the ingestor, and returns the ingestor's receipt instead of the result.
 from __future__ import annotations
 
 import pytest
-
-from app.tools.base import (
-    WORKSET_INGEST_ARGUMENT,
-    WORKSPACE_PATH_ARGUMENT,
-    CallableToolExecutor,
-    CompositeToolExecutor,
-    ToolCall,
-    ToolDefinition,
-    ToolResult,
-    offers_workset_ingest,
-)
+from app.tools.base import (WORKSET_INGEST_ARGUMENT, WORKSPACE_PATH_ARGUMENT,
+                            CallableToolExecutor, CompositeToolExecutor,
+                            ToolCall, ToolDefinition, ToolResult,
+                            offers_workset_ingest)
 
 
 def _definition(name: str, **properties) -> ToolDefinition:
@@ -280,7 +273,8 @@ async def test_without_the_workset_write_on_the_surface_to_workset_is_refused():
 
 
 def test_the_argument_is_withdrawn_from_a_surface_without_the_workset_write():
-    from app.services.builtin_tools import apply_tool_deny_list, build_workset_tools
+    from app.services.builtin_tools import (apply_tool_deny_list,
+                                            build_workset_tools)
     from app.tools.base import fit_descriptions_to_surface
 
     composite = CompositeToolExecutor()

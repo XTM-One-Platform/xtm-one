@@ -13,7 +13,6 @@ from unittest.mock import MagicMock, patch
 
 import httpx
 import pytest
-
 from app.integrations.providers.github import build_tools
 from app.integrations.providers.github import event_enrichment as gh_enrichment
 from app.integrations.providers.github.actions import no_jobs_run

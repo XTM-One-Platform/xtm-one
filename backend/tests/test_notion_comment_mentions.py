@@ -10,7 +10,6 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
-
 from app.integrations.providers.notion import build_tools
 from app.services.integration_tools import _SafeIntegrationExecutor
 from app.tools.base import ToolCall

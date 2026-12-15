@@ -12,10 +12,9 @@ import uuid
 from typing import Any, cast
 
 import pytest
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.services import exposure_distribution_openaev as aev
 from app.services import exposure_distribution_opencrq as shared
+from sqlalchemy.ext.asyncio import AsyncSession
 
 ORG = uuid.UUID("00000000-0000-4000-8000-000000000001")
 #: The session is only handed to the patched finding read and retention stamp.

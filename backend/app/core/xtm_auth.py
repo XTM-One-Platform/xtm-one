@@ -25,20 +25,16 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import jwt
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from cryptography.hazmat.primitives.hashes import SHA256
-from cryptography.hazmat.primitives.kdf.hkdf import HKDF
-from cryptography.hazmat.primitives.serialization import (
-    Encoding,
-    PublicFormat,
-)
-from jwt import PyJWK, PyJWKClient, PyJWKClientError
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.config import settings
 from app.core.platform_identity import RegisteredPlatform, platform_for_issuer
 from app.core.security import JWT_CLOCK_SKEW_LEEWAY
 from app.core.url_identity import normalize_url_identity, url_identity
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.hashes import SHA256
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+from jwt import PyJWK, PyJWKClient, PyJWKClientError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -98,9 +94,7 @@ def _derive_ed25519_keypair() -> tuple[Ed25519PrivateKey, str, bytes]:
 
     # Build the key objects
     private_key = Ed25519PrivateKey.from_private_bytes(ed25519_seed)
-    public_key_raw = private_key.public_key().public_bytes(
-        encoding=Encoding.Raw, format=PublicFormat.Raw
-    )
+    public_key_raw = private_key.public_key().public_bytes(encoding=Encoding.Raw, format=PublicFormat.Raw)
 
     return private_key, kid, public_key_raw
 
@@ -296,9 +290,7 @@ async def _resolve_platform_signing_key(platform: RegisteredPlatform, token: str
             return await asyncio.to_thread(client.get_signing_key_from_jwt, token)
         except PyJWKClientError as exc:
             failures.append(f"{source}{XTM_JWKS_PATH}: {exc}")
-    raise ValueError(
-        f"Failed to resolve signing key for {platform.identity} from " + "; ".join(failures)
-    )
+    raise ValueError(f"Failed to resolve signing key for {platform.identity} from " + "; ".join(failures))
 
 
 def _check_audience(claim: object) -> None:
@@ -371,14 +363,10 @@ async def verify_xtm_jwt(token: str, db: AsyncSession) -> CrossJWTPayload | None
         )
         return None
     except jwt.PyJWTError as exc:
-        logger.warning(
-            "XTM JWT rejected: signature/claim validation failed: %s", exc
-        )
+        logger.warning("XTM JWT rejected: signature/claim validation failed: %s", exc)
         return None
     except Exception:
-        logger.warning(
-            "XTM JWT verification failed (unexpected error)", exc_info=True
-        )
+        logger.warning("XTM JWT verification failed (unexpected error)", exc_info=True)
         return None
 
 
@@ -459,5 +447,3 @@ async def _verify_xtm_jwt(token: str, db: AsyncSession) -> CrossJWTPayload:
         jti=jti,
         platform_identifier=platform.platform_identifier,
     )
-
-

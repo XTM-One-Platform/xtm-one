@@ -10,7 +10,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_case_rescope as rescope
 from app.services import ctem_openaev_asset_redecide as repair
 from app.services import ctem_openaev_events as events

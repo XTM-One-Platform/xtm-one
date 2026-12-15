@@ -43,15 +43,14 @@ import uuid
 from pathlib import Path
 from typing import Literal
 
-from sqlalchemy import case, cast, select
-from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import defer
-
 from app.core.json_sql import when_json_parseable
 from app.models.custom_dashboard import CustomDashboard
 from app.models.dashboard_widget_pack import DashboardWidgetPack
 from app.services.dashboard_definition import summary_widgets
+from sqlalchemy import case, cast, select
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer
 
 logger = logging.getLogger(__name__)
 
@@ -110,7 +109,8 @@ async def load_pack_for(
     need: Literal["read", "manage"] = "read",
 ) -> tuple[DashboardWidgetPack, bool] | None:
     """The pack and whether *user_id* may change it, when they may *need* it; else ``None``."""
-    from app.api.v1.helpers import can_manage_as, get_user_group_ids, user_visible_filter
+    from app.api.v1.helpers import (can_manage_as, get_user_group_ids,
+                                    user_visible_filter)
 
     group_ids = await get_user_group_ids(db, user_id)
     pack = (
@@ -139,7 +139,8 @@ async def list_visible_packs(
     limit: int = 100,
 ) -> list[tuple[DashboardWidgetPack, bool]]:
     """The packs *user_id* may use, built-ins first, then the most recent (three-tier for admins too)."""
-    from app.api.v1.helpers import can_manage_as, get_user_group_ids, user_visible_filter
+    from app.api.v1.helpers import (can_manage_as, get_user_group_ids,
+                                    user_visible_filter)
 
     group_ids = await get_user_group_ids(db, user_id)
     query = select(DashboardWidgetPack).where(
@@ -378,8 +379,10 @@ async def import_dashboard(
         parsed = parse_any(data, filename=filename)
     except InteropError as exc:
         raise PackError(str(exc)) from None
-    name = (_clean_text(title, MAX_TITLE_CHARS) or _clean_text(parsed.name, MAX_TITLE_CHARS) or "Imported dashboard")
-    dashboard = await save_dashboard(db, user_id=user_id, spec_payload=empty_definition(name), source="manual", summary="imported a file")
+    name = _clean_text(title, MAX_TITLE_CHARS) or _clean_text(parsed.name, MAX_TITLE_CHARS) or "Imported dashboard"
+    dashboard = await save_dashboard(
+        db, user_id=user_id, spec_payload=empty_definition(name), source="manual", summary="imported a file"
+    )
     if parsed.widgets:
         await insert_widgets(
             db, user_id=user_id, dashboard=dashboard, widgets=parsed.widgets, inputs=parsed.inputs, bindings=bindings,
@@ -432,7 +435,9 @@ async def insert_widgets(
     operations: list[dict] = _input_operations(dashboard.spec, inputs, resolved)
     inserted: list[str] = []
     for widget in chosen:
-        bound = bind_widget(widget, resolved.get(str(widget.get("source"))) if widget.get("kind") == "platform" else None)
+        bound = bind_widget(
+            widget, resolved.get(str(widget.get("source"))) if widget.get("kind") == "platform" else None
+        )
         wid = str(bound.get("id") or "widget")
         candidate, n = wid, 2
         while candidate in taken:

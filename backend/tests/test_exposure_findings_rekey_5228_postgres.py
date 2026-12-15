@@ -15,16 +15,16 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
-import pytest
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncEngine
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.core.database import Base
 from app.models.ctem_signal import CtemSignal
 from app.models.exposure_finding import ExposureFinding
 from app.models.organization import Organization
-from tests.scratch_database import ScratchDatabase, scratch_database, with_referenced_tables
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncEngine
+from tests.scratch_database import (ScratchDatabase, scratch_database,
+                                    with_referenced_tables)
 
 pytestmark = pytest.mark.integration
 

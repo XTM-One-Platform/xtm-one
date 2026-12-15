@@ -19,18 +19,9 @@ from app.integrations.file_delivery import uploaded_file_answer
 from app.integrations.http import safe_request
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition
 
-from ._common import (
-    _PROVIDER,
-    _SOURCE,
-    ENTITY_PATHS,
-    attributes_of,
-    client,
-    data_of,
-    format_analysis_stats,
-    trunc,
-    ts,
-    url_identifier,
-)
+from ._common import (_PROVIDER, _SOURCE, ENTITY_PATHS, attributes_of, client,
+                      data_of, format_analysis_stats, trunc, ts,
+                      url_identifier)
 
 # Direct uploads above this size must go through the special upload URL
 # (the /files endpoint rejects payloads over 32 MB).
@@ -58,14 +49,10 @@ def _is_vt_upload_url(url: str) -> bool:
     except ValueError:
         return False
     host = (parts.hostname or "").lower()
-    return parts.scheme == "https" and (
-        host == "virustotal.com" or host.endswith(".virustotal.com")
-    )
+    return parts.scheme == "https" and (host == "virustotal.com" or host.endswith(".virustotal.com"))
 
 
-def register(
-    api: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     """Register submission + analysis tools and return their definitions."""
 
     async def scan_vt_url(url: str) -> str:

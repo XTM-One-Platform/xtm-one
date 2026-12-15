@@ -21,7 +21,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services.notify import _persist_notification_activity
 from app.tools.approval import evaluate_gate, fingerprint
 
@@ -260,12 +259,8 @@ async def _capture_grants(monkeypatch, run, user, db=None):
     async def _fake_grant(_db, **kwargs):
         captured.append(kwargs)
 
-    monkeypatch.setattr(
-        "app.services.tool_approval_service.grant_exception", _fake_grant
-    )
-    await module._grant_standing_approvals(
-        db, run, [_Decision("call_1", "approve_always")], user
-    )
+    monkeypatch.setattr("app.services.tool_approval_service.grant_exception", _fake_grant)
+    await module._grant_standing_approvals(db, run, [_Decision("call_1", "approve_always")], user)
     return captured
 
 
@@ -274,13 +269,9 @@ async def test_always_on_a_company_managed_run_grants_to_the_run_owner(monkeypat
     """The identity the run executes as is the one the gate will consult."""
     owner, admin = uuid.uuid4(), uuid.uuid4()
 
-    captured = await _capture_grants(
-        monkeypatch, _Run(owner, [_proposal_for()]), _User(admin)
-    )
+    captured = await _capture_grants(monkeypatch, _Run(owner, [_proposal_for()]), _User(admin))
 
-    assert captured[0]["user_id"] == owner, (
-        "granting to the clicker writes the preference where the gate never looks"
-    )
+    assert captured[0]["user_id"] == owner, "granting to the clicker writes the preference where the gate never looks"
 
 
 @pytest.mark.asyncio
@@ -288,9 +279,7 @@ async def test_an_admin_acting_for_someone_else_is_named(monkeypatch):
     """Writing onto another account is acceptable only because the trail says so."""
     owner, admin = uuid.uuid4(), uuid.uuid4()
 
-    captured = await _capture_grants(
-        monkeypatch, _Run(owner, [_proposal_for()]), _User(admin)
-    )
+    captured = await _capture_grants(monkeypatch, _Run(owner, [_proposal_for()]), _User(admin))
 
     assert captured[0]["granted_by_admin_id"] == admin
 
@@ -300,9 +289,7 @@ async def test_approving_your_own_run_names_no_administrator(monkeypatch):
     """The common case must not acquire a spurious second identity."""
     owner = uuid.uuid4()
 
-    captured = await _capture_grants(
-        monkeypatch, _Run(owner, [_proposal_for()]), _User(owner)
-    )
+    captured = await _capture_grants(monkeypatch, _Run(owner, [_proposal_for()]), _User(owner))
 
     assert captured[0]["user_id"] == owner
     assert captured[0]["granted_by_admin_id"] is None
@@ -365,11 +352,9 @@ def test_a_gated_batch_cannot_overflow_the_notification_title():
     would go unnotified: the one thing this record exists to prevent, failing
     silently on exactly the busy runs that most need it.
     """
-    from app.services.notify import (
-        _ACTIVITY_TITLE_MAX,
-        _MAX_TOOLS_NAMED_IN_TITLE,
-        _fit_activity_title,
-    )
+    from app.services.notify import (_ACTIVITY_TITLE_MAX,
+                                     _MAX_TOOLS_NAMED_IN_TITLE,
+                                     _fit_activity_title)
 
     assert _fit_activity_title("x" * 900) == "x" * (_ACTIVITY_TITLE_MAX - 1) + "…"
     assert len(_fit_activity_title("x" * 900)) == _ACTIVITY_TITLE_MAX
@@ -402,9 +387,7 @@ async def test_the_persisted_title_is_actually_capped():
         status="awaiting_human",
         is_company_managed=False,
         triggered_by_user_id=None,
-        pending_approvals=[
-            {"tool_name": f"a_very_long_platform_tool_name_{i}"} for i in range(40)
-        ],
+        pending_approvals=[{"tool_name": f"a_very_long_platform_tool_name_{i}"} for i in range(40)],
     )
     assignment = SimpleNamespace(id=uuid.uuid4(), name="A" * 600)
     agent = SimpleNamespace(id=uuid.uuid4(), name="agent")
@@ -462,10 +445,10 @@ async def test_an_ownerless_pause_is_attributed_to_the_assignment_owner():
     db = _CapturingDb()
     run = SimpleNamespace(
         id=uuid.uuid4(),
-        user_id=None,                 # nobody to attribute to
+        user_id=None,  # nobody to attribute to
         status="awaiting_human",
         is_company_managed=True,
-        triggered_by_user_id=None,    # autonomous
+        triggered_by_user_id=None,  # autonomous
         pending_approvals=[{"tool_name": "delete_entity"}],
     )
     assignment = SimpleNamespace(id=uuid.uuid4(), name="Nightly sweep", user_id=owner)

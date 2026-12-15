@@ -19,17 +19,14 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-import pytest
-from pydantic import ValidationError
-
 import app.api.v1.settings as settings_api
-from app.api.v1.schemas.settings import CtemDashboardLayout, UserPreferencesRequest
-from app.services.dashboard_layouts import (
-    CTEM_DASHBOARD_WIDGETS,
-    GRID_COLUMNS,
-    MAX_WIDGET_HEIGHT,
-    max_grid_row,
-)
+import pytest
+from app.api.v1.schemas.settings import (CtemDashboardLayout,
+                                         UserPreferencesRequest)
+from app.services.dashboard_layouts import (CTEM_DASHBOARD_WIDGETS,
+                                            GRID_COLUMNS, MAX_WIDGET_HEIGHT,
+                                            max_grid_row)
+from pydantic import ValidationError
 
 MAX_GRID_ROW = max_grid_row(CTEM_DASHBOARD_WIDGETS)
 

@@ -37,30 +37,19 @@ import re
 from dataclasses import dataclass
 
 import httpx
-from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import JSONResponse
-
-from app.channels.base import (
-    CHANNEL_MAX_CHARS,
-    DECRYPT_FAILED_CREDENTIAL,
-    FILE_ONLY_PLACEHOLDER,
-    BaseChannel,
-    ChannelType,
-    InboundFileAttachment,
-    InboundMessage,
-    OutboundMessage,
-    chunk_message,
-    get_channel_bot,
-    log_preview,
-    spawn_channel_task,
-    timing_safe_str_eq,
-    typing_keepalive,
-    warn_unauthenticated_once,
-)
+from app.channels.base import (CHANNEL_MAX_CHARS, DECRYPT_FAILED_CREDENTIAL,
+                               FILE_ONLY_PLACEHOLDER, BaseChannel, ChannelType,
+                               InboundFileAttachment, InboundMessage,
+                               OutboundMessage, chunk_message, get_channel_bot,
+                               log_preview, spawn_channel_task,
+                               timing_safe_str_eq, typing_keepalive,
+                               warn_unauthenticated_once)
 from app.channels.router import handle_message
 from app.core.utils import format_exception_message
 from app.services.channel_notices import notice, notice_language
 from app.services.vault import reveal_field, reveal_json_field
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import JSONResponse
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -157,7 +146,8 @@ class TelegramChannel(BaseChannel):
 
         sendPhoto turns a GIF into a still picture; sendAnimation keeps it moving.
         """
-        from app.channels.base import fetch_embedded_image, image_upload_filename
+        from app.channels.base import (fetch_embedded_image,
+                                       image_upload_filename)
 
         for img_info in embedded_images:
             try:
@@ -166,7 +156,9 @@ class TelegramChannel(BaseChannel):
                     continue
                 image_data, content_type = result
                 filename = image_upload_filename(img_info.get("alt_text", "image")[:50] or "image", content_type)
-                method, field = ("sendAnimation", "animation") if content_type == "image/gif" else ("sendPhoto", "photo")
+                method, field = (
+                    ("sendAnimation", "animation") if content_type == "image/gif" else ("sendPhoto", "photo")
+                )
 
                 async with httpx.AsyncClient() as client:
                     resp = await client.post(
@@ -318,9 +310,7 @@ async def _resolve_telegram_file(
     )
 
 
-async def _resolve_telegram_files(
-    bot_token: str, files: list[_TelegramFile]
-) -> list[InboundFileAttachment]:
+async def _resolve_telegram_files(bot_token: str, files: list[_TelegramFile]) -> list[InboundFileAttachment]:
     """The downloads of *files* Telegram serves, their ``getFile`` calls made concurrently.
 
     A file declared larger than ``getFile`` serves or the router stores is not
@@ -332,20 +322,14 @@ async def _resolve_telegram_files(
     requested: list[_TelegramFile] = []
     for tg_file in files:
         if tg_file.size > max_bytes:
-            logger.warning(
-                "Telegram file too large (%d bytes > %d): %s", tg_file.size, max_bytes, tg_file.content_type
-            )
+            logger.warning("Telegram file too large (%d bytes > %d): %s", tg_file.size, max_bytes, tg_file.content_type)
         else:
             requested.append(tg_file)
-    resolved = await asyncio.gather(
-        *(_resolve_telegram_file(bot_token, tg_file, max_bytes) for tg_file in requested)
-    )
+    resolved = await asyncio.gather(*(_resolve_telegram_file(bot_token, tg_file, max_bytes) for tg_file in requested))
     return [attachment for attachment in resolved if attachment]
 
 
-async def _attach_telegram_files(
-    inbound: InboundMessage, bot_token: str, files: list[_TelegramFile] | None
-) -> None:
+async def _attach_telegram_files(inbound: InboundMessage, bot_token: str, files: list[_TelegramFile] | None) -> None:
     """Add the downloads of *files* to *inbound*'s ``file_attachments``.
 
     A file Telegram cannot serve is left out and the message still goes on,
@@ -436,9 +420,7 @@ async def telegram_webhook(request: Request) -> JSONResponse:
     if expected_secret:
         provided = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
         if not timing_safe_str_eq(provided, expected_secret):
-            logger.warning(
-                "Telegram webhook rejected: invalid X-Telegram-Bot-Api-Secret-Token"
-            )
+            logger.warning("Telegram webhook rejected: invalid X-Telegram-Bot-Api-Secret-Token")
             raise HTTPException(status_code=401, detail="Invalid secret token")
     else:
         warn_unauthenticated_once(
@@ -555,9 +537,7 @@ async def telegram_webhook(request: Request) -> JSONResponse:
 
     # Process asynchronously (return 200 immediately). The files' getFile
     # round trips are made there too, off the webhook's answer.
-    spawn_channel_task(
-        _process_telegram_message(inbound, bot_token, files), name="telegram-message"
-    )
+    spawn_channel_task(_process_telegram_message(inbound, bot_token, files), name="telegram-message")
 
     return JSONResponse({"ok": True})
 

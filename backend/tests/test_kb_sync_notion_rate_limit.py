@@ -2,8 +2,8 @@
 
 import httpx
 import pytest
-
-from app.services.kb_sync import _NotionRequestController, _parse_retry_after_seconds
+from app.services.kb_sync import (_NotionRequestController,
+                                  _parse_retry_after_seconds)
 
 
 class _FakeNotionClient:

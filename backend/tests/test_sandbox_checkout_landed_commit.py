@@ -14,16 +14,14 @@ from __future__ import annotations
 
 import hashlib
 
-from app.services.sandbox_workspace.checkout import (
-    CheckoutRecord,
-    RecordedFile,
-    adopt_pending,
-    advance,
-    git_blob_sha,
-    pending_matches,
-    with_pending,
-)
-from app.services.sandbox_workspace.rebase import has_conflict_markers, merge_file, merge_text
+from app.services.sandbox_workspace.checkout import (CheckoutRecord,
+                                                     RecordedFile,
+                                                     adopt_pending, advance,
+                                                     git_blob_sha,
+                                                     pending_matches,
+                                                     with_pending)
+from app.services.sandbox_workspace.rebase import (has_conflict_markers,
+                                                   merge_file, merge_text)
 
 BASE = "a" * 40
 LANDED = "b" * 40

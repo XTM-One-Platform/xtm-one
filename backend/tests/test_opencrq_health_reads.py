@@ -7,7 +7,6 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
-
 from app.integrations.providers import opencrq
 from app.integrations.providers.opencrq import _common as opencrq_common
 from app.integrations.providers.opencrq import health_reads

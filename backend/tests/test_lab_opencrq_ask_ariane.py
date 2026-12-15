@@ -11,7 +11,6 @@ import importlib.util
 import json
 
 import pytest
-
 from tests.test_lab_seed_declarations import CHECKS, LAB, _services
 
 SCRIPT = LAB.parent / "opencrq_ask_ariane.py"

@@ -147,7 +147,8 @@ async def find(kept: Kept) -> Path | None:
 
     A store that cannot be read is a miss: the figure is drawn.
     """
-    from app.services.file_storage import FileNotFoundInStorageError, file_storage
+    from app.services.file_storage import (FileNotFoundInStorageError,
+                                           file_storage)
 
     found = whole_on_disk(kept)
     if found is not None or kept.video_id is None:
@@ -208,7 +209,8 @@ async def find_sharper(kept: Kept) -> Path | None:
     ultra render's figure serves a high one, a high one's a draft. On this worker first, else downloaded from beside
     the video; the least sharp that covers it. ``None`` when none was drawn, or the key is an older release's.
     """
-    from app.services.file_storage import FileNotFoundInStorageError, file_storage
+    from app.services.file_storage import (FileNotFoundInStorageError,
+                                           file_storage)
     from app.services.video_studio.figures import parse_key
 
     wanted = parse_key(kept.key)
@@ -301,11 +303,10 @@ async def evict(video_id: object) -> int:
 
 async def sweep_store() -> int:
     """Delete the drawings kept beside videos that no longer exist (:func:`evict` that did not run); how many."""
-    from sqlalchemy import select
-
     from app.core.database import async_session
     from app.models.video_studio import VideoProject
     from app.services.file_storage import file_storage
+    from sqlalchemy import select
 
     prefixes = await file_storage.list_object_names(f"{PREFIX}/", recursive=False)
     by_video = {uid: name for name in prefixes if (uid := safe_uuid(name.rstrip("/").rsplit("/", 1)[-1])) is not None}

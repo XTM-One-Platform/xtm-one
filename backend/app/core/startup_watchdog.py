@@ -26,12 +26,13 @@ import logging
 import time
 from collections.abc import Awaitable, Callable
 
+from app.core.config import settings
+from app.core.startup_locks import (BOOTSTRAP_LOCK_ID,
+                                    MIGRATION_APPLICATION_NAME,
+                                    MIGRATION_LOCK_ID)
+from app.core.utils import format_exception_message
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-
-from app.core.config import settings
-from app.core.startup_locks import BOOTSTRAP_LOCK_ID, MIGRATION_APPLICATION_NAME, MIGRATION_LOCK_ID
-from app.core.utils import format_exception_message
 
 logger = logging.getLogger(__name__)
 

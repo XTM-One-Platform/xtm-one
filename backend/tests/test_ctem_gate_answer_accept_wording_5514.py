@@ -17,13 +17,14 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.services import ctem_cases as rules
-from app.services import ctem_cases_store, ctem_gate_order
+from app.services import ctem_cases_store
 from app.services import ctem_gate_answer as answer
-from app.services.work_item import accepts_as_person, accepts_risk_text, answered_as_person
+from app.services import ctem_gate_order
+from app.services.work_item import (accepts_as_person, accepts_risk_text,
+                                    answered_as_person)
+from sqlalchemy.ext.asyncio import AsyncSession
 
 NOW = datetime(2026, 12, 14, 18, 0, tzinfo=UTC)
 PERSON = "6f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f"

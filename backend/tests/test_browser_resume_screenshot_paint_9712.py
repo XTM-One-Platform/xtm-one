@@ -16,9 +16,8 @@ import io
 from unittest.mock import AsyncMock
 
 import pytest
-from PIL import Image
-
 from app.services import browser_tool
+from PIL import Image
 
 KEY = "agent:assignment:run-9712"
 PAGE = "http://10.42.3.17:3100/"

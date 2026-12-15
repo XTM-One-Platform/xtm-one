@@ -16,7 +16,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_signal_resync as resync
 
 NOW = datetime(2026, 11, 26, 17, 0, tzinfo=UTC)
@@ -161,7 +160,8 @@ async def test_an_unticked_world_route_is_never_queried(monkeypatch: pytest.Monk
 
 @pytest.mark.asyncio
 async def test_unticked_passes_do_not_run(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_attack_surface, ctem_evidence_health, ctem_inventory_staleness
+    from app.services import (ctem_attack_surface, ctem_evidence_health,
+                              ctem_inventory_staleness)
 
     ran: list[str] = []
     for name, module in (

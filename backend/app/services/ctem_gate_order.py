@@ -391,11 +391,10 @@ async def open_gate_item_keys(db: Any, case_id: str) -> set[str]:
     exists (a key, never its content), the same read as the stall sweep
     (``ctem_case_stall._waits_on_someone``).
     """
-    from sqlalchemy import or_, select
-
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
     from app.services.ctem_decision_groups import GROUPED_REASON_LEAD
     from app.services.ctem_execution_failure_link import PARKED_REASON_LEAD
+    from sqlalchemy import or_, select
 
     rows = await db.execute(
         select(WorkItem.correlation_key).where(
@@ -450,9 +449,8 @@ async def mobilize_before_review_warning(
     found = gate_of(correlation_key)
     if found is None or found[0] != MOBILIZE:
         return None
-    from sqlalchemy import or_, select
-
     from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
+    from sqlalchemy import or_, select
 
     scopes = [WorkItem.user_id == user_id] if user_id is not None else []
     if workspace_id is not None:
@@ -534,9 +532,8 @@ async def case_reference_warnings(db: Any, correlation_key: object, ask: object,
     wanted = ({subject} if subject else set()) | (cited if claim else set())
     if not wanted:
         return [UNCHECKED_CASE_CLAIM_MESSAGE] if claim else []
-    from sqlalchemy import select
-
     from app.models.ctem_case import CtemCase
+    from sqlalchemy import select
 
     rows = await db.execute(select(CtemCase.id).where(CtemCase.id.in_(sorted(wanted, key=str))))
     existing = {uuid.UUID(str(row)) for row in rows.scalars().all() if row}
@@ -814,10 +811,9 @@ async def refuse_close_out_of_phase(db: Any, correlation_key: object, needs_huma
         case_id = uuid.UUID(found[1])
     except ValueError:
         return
-    from sqlalchemy import select
-
     from app.models.ctem_case import CtemCase
     from app.services import ctem_cases_store as store
+    from sqlalchemy import select
 
     state = (await db.execute(select(CtemCase.state).where(CtemCase.id == case_id))).scalars().first()
     if state is None:

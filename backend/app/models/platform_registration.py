@@ -5,11 +5,10 @@
 import uuid
 from datetime import UTC, datetime, timedelta
 
+from app.core.database import Base
 from sqlalchemy import Boolean, DateTime, ForeignKey, String, Text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
 
 # A platform re-registers periodically (its de-facto heartbeat — there is no
 # separate heartbeat endpoint, ``/register`` refreshes ``last_heartbeat_at``).
@@ -25,13 +24,9 @@ HEARTBEAT_HEALTHY_WINDOW = timedelta(minutes=15)
 class PlatformRegistration(Base):
     __tablename__ = "platform_registrations"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
 
-    platform_identifier: Mapped[str] = mapped_column(
-        String(50), nullable=False, unique=True, index=True
-    )
+    platform_identifier: Mapped[str] = mapped_column(String(50), nullable=False, unique=True, index=True)
     platform_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     # The platform's identity: the URL it registers with, which is the ``iss``
     # of the tokens it signs and the ``aud`` of the tokens addressed to it.
@@ -53,9 +48,7 @@ class PlatformRegistration(Base):
 
     contract: Mapped[str] = mapped_column(String(10), nullable=False, default="CE")
     license_type: Mapped[str | None] = mapped_column(String(50), nullable=True)
-    license_validated: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False
-    )
+    license_validated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
     # Fernet-encrypted enterprise license PEM sent by the platform at
     # registration. Persisted ONLY when ``license_validated`` is True, and
@@ -65,9 +58,7 @@ class PlatformRegistration(Base):
     # of its own) this is the sole EE credential available: the Filigran AI
     # extraction path forwards it so import-doc AI is entitled to the included
     # allowance exactly like chat is. See ``filigran_ai._resolve_pem``.
-    enterprise_license_pem_enc: Mapped[str | None] = mapped_column(
-        Text, nullable=True
-    )
+    enterprise_license_pem_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     integration_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
@@ -103,9 +94,7 @@ class PlatformRegistration(Base):
     # setting is protecting the operator or merely inherited from an
     # install-time decision nobody remembers - and so an explicit human choice
     # is never overwritten by a later automatic one.
-    supports_approval_prompts: Mapped[bool | None] = mapped_column(
-        Boolean, nullable=True
-    )
+    supports_approval_prompts: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     approval_policy: Mapped[str] = mapped_column(
         String(20), nullable=False, server_default="require", default="require"
     )
@@ -128,23 +117,15 @@ class PlatformRegistration(Base):
     # A timestamp rather than a flag: "a client said so once, in 2024" and "a
     # client said so this morning" deserve different confidence, and it is the
     # only way to notice the evidence going stale.
-    approval_support_seen_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    approval_support_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     # Business vertical of the registering platform (e.g. "fimi", "cti", "fraud").
     # Used for intent binding resolution (vertical-specific agents).
     business_vertical: Mapped[str | None] = mapped_column(String(50), nullable=True)
 
-    registered_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
-    last_heartbeat_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    registered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
+    last_heartbeat_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),

@@ -376,7 +376,9 @@ async def list_finished_runs(
     With no *tenant_id*, the account's sole tenant is used; several tenants
     without a choice is an error naming them.
     """
-    from app.integrations.providers.opencrq._common import _headers, _resolve_tenant, _trpc
+    from app.integrations.providers.opencrq._common import (_headers,
+                                                            _resolve_tenant,
+                                                            _trpc)
 
     base_url, sep, api_token = (credential or "").partition("||")
     base_url = base_url.strip().rstrip("/")

@@ -11,7 +11,6 @@ import inspect
 from pathlib import Path
 
 import pytest
-
 from app.api.v1 import platform as platform_api
 
 BACKEND = Path(__file__).resolve().parent.parent
@@ -25,25 +24,17 @@ def test_every_response_site_sets_ai_enabled():
     disagreeing with the other. Asserted structurally: a third site added later
     must set it too.
     """
-    source = (BACKEND / "app" / "api" / "v1" / "platform.py").read_text(
-        encoding="utf-8"
-    )
+    source = (BACKEND / "app" / "api" / "v1" / "platform.py").read_text(encoding="utf-8")
     tree = ast.parse(source)
 
     sites = [
         node
         for node in ast.walk(tree)
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Name)
-        and node.func.id == "PlatformConfigResponse"
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "PlatformConfigResponse"
     ]
     assert len(sites) >= 2, f"expected both response branches, found {len(sites)}"
 
-    missing = [
-        site.lineno
-        for site in sites
-        if not any(kw.arg == "ai_enabled" for kw in site.keywords)
-    ]
+    missing = [site.lineno for site in sites if not any(kw.arg == "ai_enabled" for kw in site.keywords)]
     assert not missing, (
         f"these PlatformConfigResponse sites omit ai_enabled: {missing}. The "
         "field defaults to False, so the omission reports AI as disabled on a "
@@ -82,9 +73,9 @@ async def test_the_payload_reports_ai_disabled_when_the_state_says_so(monkeypatc
     from app.services import ai_state as ai_state_mod
 
     assert "ai_enabled" in platform_api.PlatformConfigResponse.model_fields
-    assert (
-        platform_api.PlatformConfigResponse.model_fields["ai_enabled"].default is False
-    ), "the default must fail closed"
+    assert platform_api.PlatformConfigResponse.model_fields["ai_enabled"].default is False, (
+        "the default must fail closed"
+    )
 
     async def _disabled(_db):
         return False

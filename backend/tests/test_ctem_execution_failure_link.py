@@ -16,7 +16,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.agents import builtin_agents, openaev_detection_desk
 from app.services import ctem_execution_failure_link as link
 
@@ -298,9 +297,9 @@ def test_the_prompts_say_not_executed_and_name_the_link() -> None:
     assert retests and all(rule in a["prompt"] for a in retests)
     cases = [a for a in builtin_agents.BUILTIN_ASSIGNMENTS if a["name"] == builtin_agents.CTEM_CASE_ASSIGNMENT_NAME]
     assert cases and all(rule in a["prompt"] for a in cases)
-    finished = next(
-        a for a in openaev_detection_desk.DETECTION_DESK_ASSIGNMENTS if a["name"] == "Simulation finished"
-    )["prompt"]
+    finished = next(a for a in openaev_detection_desk.DETECTION_DESK_ASSIGNMENTS if a["name"] == "Simulation finished")[
+        "prompt"
+    ]
     assert "ctem_validation_gate_id" in finished
     assert openaev_detection_desk.EXECUTION_FAILURE_FIXED in finished
     assert openaev_detection_desk.EXECUTION_FAILURE_ACCEPT in finished

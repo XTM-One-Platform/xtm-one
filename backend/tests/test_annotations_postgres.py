@@ -13,10 +13,8 @@ from __future__ import annotations
 import asyncio
 import uuid
 
-import pytest
-from sqlalchemy import delete, func, select
-
 import app.core.database as database
+import pytest
 from app.models.agent import Agent
 from app.models.agent_delegation import AgentDelegation
 from app.models.annotation import Annotation
@@ -26,6 +24,7 @@ from app.models.sub_agent_task import SubAgentTask
 from app.models.user import User
 from app.services import annotations as annotation_service
 from app.services.annotations import AnnotationTarget
+from sqlalchemy import delete, func, select
 from tests.test_provisioning_postgres import _temp_database
 
 pytestmark = pytest.mark.integration
@@ -98,9 +97,7 @@ async def test_rerating_replaces_the_rating_and_concurrent_ratings_converge():
         async with sessionmaker() as session:
             first = await annotation_service.upsert_annotation(session, target, user.id, "positive", None)
         async with sessionmaker() as session:
-            second = await annotation_service.upsert_annotation(
-                session, target, user.id, "negative", "Wrong numbers"
-            )
+            second = await annotation_service.upsert_annotation(session, target, user.id, "negative", "Wrong numbers")
         assert second.id == first.id
         assert (second.rating, second.comment) == ("negative", "Wrong numbers")
 
@@ -140,9 +137,7 @@ async def test_an_agents_feedback_unions_both_storages_and_drops_deleted_targets
         async with sessionmaker() as session:
             entries, total = await annotation_service.list_agent_annotations(session, agent.id)
             summary = await annotation_service.summarize_agent_annotations(session, agent.id)
-            searched, searched_total = await annotation_service.list_agent_annotations(
-                session, agent.id, search="50%"
-            )
+            searched, searched_total = await annotation_service.list_agent_annotations(session, agent.id, search="50%")
         assert total == 4
         assert {entry.target_type for entry in entries} == {
             "message",

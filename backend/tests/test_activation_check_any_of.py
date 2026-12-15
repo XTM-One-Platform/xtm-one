@@ -10,19 +10,17 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import assignment_engine
-from app.services.assignment_activation_check import (
-    MAX_EXTRA_CHECKS,
-    SKIP_SUMMARY_PREFIX,
-    any_of_skip_summary,
-    chained_checks,
-    describe_check,
-    is_any_of,
-    parse_activation_check,
-    stored_activation_check,
-)
-from app.tools.base import CallableToolExecutor, CompositeToolExecutor, ToolDefinition, ToolResult
+from app.services.assignment_activation_check import (MAX_EXTRA_CHECKS,
+                                                      SKIP_SUMMARY_PREFIX,
+                                                      any_of_skip_summary,
+                                                      chained_checks,
+                                                      describe_check,
+                                                      is_any_of,
+                                                      parse_activation_check,
+                                                      stored_activation_check)
+from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                            ToolDefinition, ToolResult)
 
 OWN_QUEUE = {"tool": "list_work_items", "arguments": {"open_only": True}, "condition": "non_empty"}
 ALERTS = {"tool": "get_shared_state", "arguments": {"key": "alerts"}, "condition": {"path": "$.active", "in": [True]}}

@@ -52,7 +52,8 @@ from typing import Any
 from . import _common
 from ._common import _PROVIDER, _coerce_str
 from .contents import _GIT_OBJECT_ID_RE, _json_object
-from .merge_hunks import MAX_MERGE_READ_BYTES, MAX_MERGED_PATHS, PathMerge, describe_conflicts, merge_path
+from .merge_hunks import (MAX_MERGE_READ_BYTES, MAX_MERGED_PATHS, PathMerge,
+                          describe_conflicts, merge_path)
 from .merge_resolution import _read_blob, _read_side, _Side
 
 #: Modes merged line by line; anything else (a link, a submodule) changed on the branch is a conflict.
@@ -237,19 +238,25 @@ async def reconcile(
             None,
         )
         if odd is not None:
-            conflicts.append(PathMerge(path, reason=f"not a plain file on the branch (mode {odd.mode}): settle it whole"))
+            conflicts.append(
+                PathMerge(path, reason=f"not a plain file on the branch (mode {odd.mode}): settle it whole")
+            )
             continue
         if path in deletes:
             if head.entries.get(path) is None:
                 out.dropped.append(path)
             else:
-                conflicts.append(PathMerge(path, reason=f"removed in the workspace, changed on '{branch}': keep one side whole"))
+                conflicts.append(
+                    PathMerge(path, reason=f"removed in the workspace, changed on '{branch}': keep one side whole")
+                )
             continue
         theirs = await blob(head, path)
         if isinstance(theirs, str):
             return f"{theirs}\nNothing was committed to branch '{branch}' of {repo}."
         if theirs is None:
-            conflicts.append(PathMerge(path, reason=f"changed in the workspace, removed on '{branch}': keep one side whole"))
+            conflicts.append(
+                PathMerge(path, reason=f"changed in the workspace, removed on '{branch}': keep one side whole")
+            )
             continue
         if (recorded_files or {}).get(path) == hashlib.sha256(theirs).hexdigest():
             # The record holds the tip's version (an earlier commit from this checkout wrote it):

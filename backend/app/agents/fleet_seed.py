@@ -53,13 +53,13 @@ from __future__ import annotations
 import logging
 import uuid
 
-from sqlalchemy import or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.agents.builtin_fleets import SEEDED_BUILTIN_FLEETS
 from app.models.agent import Agent
 from app.models.audit_log import AuditLog
-from app.models.fleet import FLEET_DEFAULT_ICON, FLEET_ROLE_CONNECTED, FLEET_ROLE_MEMBER, Fleet, FleetMember
+from app.models.fleet import (FLEET_DEFAULT_ICON, FLEET_ROLE_CONNECTED,
+                              FLEET_ROLE_MEMBER, Fleet, FleetMember)
+from sqlalchemy import or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -340,7 +340,8 @@ async def _sync_members(db: AsyncSession, fleet: Fleet, data: dict, agents: dict
         by_agent[agents[slug].id].parent_member_id = by_agent[agents[parent].id].id if parent else None
     fleet.orchestrator_agent_id = agents[orchestrator].id if orchestrator in present else None
     if orchestrator in present:
-        from app.services.fleets import grant_fleet_health_advisory, grant_program_status
+        from app.services.fleets import (grant_fleet_health_advisory,
+                                         grant_program_status)
 
         # Every seeded orchestrator reads its programs live (#10979) and advises
         # on its fleet's health (#11700); the agent seed rewrites builtin_tool_ids
@@ -450,7 +451,8 @@ async def _with_computed_facts(db: AsyncSession, fleet: Fleet, structured: dict 
     """
     if not structured:
         return structured
-    from app.services.fleet_doc_generation import load_draft_context, with_computed_facts
+    from app.services.fleet_doc_generation import (load_draft_context,
+                                                   with_computed_facts)
 
     try:
         # A savepoint: a failed read never aborts the seed's transaction.
@@ -485,7 +487,8 @@ async def seed_builtin_fleets(db: AsyncSession, *, platform_mode: str, fleets: l
     members go back to the playground, a person's fork is kept. Idempotent: a second boot
     with the same entries creates and changes nothing.
     """
-    from app.agents.builtin_fleet_docs import builtin_fleet_documentation, builtin_fleet_structured
+    from app.agents.builtin_fleet_docs import (builtin_fleet_documentation,
+                                               builtin_fleet_structured)
     from app.api.v1.helpers import resolve_company_managed_owner_id
     from app.services.fleet_docs import seed_documentation
 

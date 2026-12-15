@@ -9,9 +9,8 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 
-import pytest
-
 import app.models  # noqa: F401 - registers every model on Base.metadata
+import pytest
 from app.core.database import Base
 
 

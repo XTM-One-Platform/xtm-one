@@ -8,7 +8,6 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
-
 from app.api.v1 import settings as settings_api
 from app.llm import router
 from app.llm.gemini_provider import GeminiProvider, _aspect_ratio_of

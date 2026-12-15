@@ -20,19 +20,14 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
-
 from app.models.training import TrainingJob
 from app.services import langfuse_tracing as lft
 from app.services.evaluation.training import data as training_data
 from app.services.evaluation.training import jobs as job_service
 from app.services.evaluation.training import trajectories
 from app.services.evaluation.training.trajectories import (
-    NoTrajectoryError,
-    Trajectory,
-    ends_on_scored_answer,
-    pairing_problem,
-    trajectory_from_trace,
-)
+    NoTrajectoryError, Trajectory, ends_on_scored_answer, pairing_problem,
+    trajectory_from_trace)
 from app.tools.base import ToolDefinition
 
 REPO = Path(__file__).resolve().parents[2]
@@ -104,7 +99,11 @@ def test_a_trace_reads_back_as_the_conversation_the_model_had():
         "type": "function",
         "function": {"name": "lookup", "description": "Look a name up.", "parameters": LOOKUP},
     }
-    assert (trajectory.assistant_turns, trajectory.called, trajectory.tool_names) == (2, ["lookup", "lookup"], ["lookup"])
+    assert (trajectory.assistant_turns, trajectory.called, trajectory.tool_names) == (
+        2,
+        ["lookup", "lookup"],
+        ["lookup"],
+    )
     assert trajectory.row() == {"messages": trajectory.messages, "tools": trajectory.tools}
 
 
@@ -165,19 +164,35 @@ def _nothing(_transcript: list[dict[str, Any]]) -> None:
 @pytest.mark.parametrize(
     ("damage", "output", "schemas", "ended_on_tool", "reason"),
     [
-        pytest.param(lambda t: t.clear(), "The bundle.", SCHEMAS, False, trajectories.NO_MODEL_CALL, id="no-transcript"),
-        pytest.param(_a_file_in_a_message, "The bundle.", SCHEMAS, False, trajectories.UNSUPPORTED_CONTENT, id="content-parts"),
-        pytest.param(_an_unknown_role, "The bundle.", SCHEMAS, False, trajectories.UNSUPPORTED_CONTENT, id="unknown-role"),
+        pytest.param(
+            lambda t: t.clear(), "The bundle.", SCHEMAS, False, trajectories.NO_MODEL_CALL, id="no-transcript"
+        ),
+        pytest.param(
+            _a_file_in_a_message, "The bundle.", SCHEMAS, False, trajectories.UNSUPPORTED_CONTENT, id="content-parts"
+        ),
+        pytest.param(
+            _an_unknown_role, "The bundle.", SCHEMAS, False, trajectories.UNSUPPORTED_CONTENT, id="unknown-role"
+        ),
         pytest.param(_nothing, "  ", SCHEMAS, False, trajectories.NO_FINAL_ANSWER, id="empty-answer"),
         pytest.param(_nothing, None, SCHEMAS, False, trajectories.NO_FINAL_ANSWER, id="no-answer"),
         pytest.param(_nothing, "The bundle.", None, False, trajectories.NO_TOOL_SCHEMAS, id="schemas-not-kept"),
         pytest.param(
-            _nothing, "The bundle.", [{"name": "lookup", "description": "d"}], False, trajectories.NO_TOOL_SCHEMAS,
+            _nothing,
+            "The bundle.",
+            [{"name": "lookup", "description": "d"}],
+            False,
+            trajectories.NO_TOOL_SCHEMAS,
             id="tool-without-parameters",
         ),
-        pytest.param(_nothing, "The bundle.", SCHEMAS[1:], False, trajectories.UNPAIRED_TOOL_CALLS, id="tool-not-offered"),
-        pytest.param(_no_result, "The bundle.", SCHEMAS, False, trajectories.UNPAIRED_TOOL_CALLS, id="call-without-result"),
-        pytest.param(_nothing, _export_call("[1]"), SCHEMAS, True, trajectories.UNSUPPORTED_CONTENT, id="arguments-not-an-object"),
+        pytest.param(
+            _nothing, "The bundle.", SCHEMAS[1:], False, trajectories.UNPAIRED_TOOL_CALLS, id="tool-not-offered"
+        ),
+        pytest.param(
+            _no_result, "The bundle.", SCHEMAS, False, trajectories.UNPAIRED_TOOL_CALLS, id="call-without-result"
+        ),
+        pytest.param(
+            _nothing, _export_call("[1]"), SCHEMAS, True, trajectories.UNSUPPORTED_CONTENT, id="arguments-not-an-object"
+        ),
     ],
 )
 def test_a_trace_that_gives_no_trajectory_says_why(damage, output, schemas, ended_on_tool, reason):
@@ -205,7 +220,9 @@ def test_only_the_ending_the_evaluation_scored_is_kept():
     assert not ends_on_scored_answer(answered, "Another answer.")
     assert not ends_on_scored_answer(answered, None)
     # A tool's result that ended the run is the scored answer itself.
-    assert ends_on_scored_answer(trajectory_from_trace(_transcript(), _export_call(), SCHEMAS, ended_on_tool=True), "{}")
+    assert ends_on_scored_answer(
+        trajectory_from_trace(_transcript(), _export_call(), SCHEMAS, ended_on_tool=True), "{}"
+    )
 
 
 # ── The row is one the trainer accepts ──────────────────────────────────────
@@ -364,9 +381,19 @@ def _entry(prompt: str) -> SimpleNamespace:
 
 def _sft_job(entries: list[SimpleNamespace], trajectory_ids: dict[str, str] | None) -> TrainingJob:
     return TrainingJob(
-        id=uuid.uuid4(), name="j", status="draft", method="sft", base_model="m", system_prompt="Be brief.",
-        dataset_family="PROSE", train_entry_ids=[str(e.id) for e in entries], eval_entry_ids=[str(e.id) for e in entries],
-        trajectory_ids=trajectory_ids, hyperparameters={}, progress={}, log_tail=[],
+        id=uuid.uuid4(),
+        name="j",
+        status="draft",
+        method="sft",
+        base_model="m",
+        system_prompt="Be brief.",
+        dataset_family="PROSE",
+        train_entry_ids=[str(e.id) for e in entries],
+        eval_entry_ids=[str(e.id) for e in entries],
+        trajectory_ids=trajectory_ids,
+        hyperparameters={},
+        progress={},
+        log_tail=[],
     )
 
 
@@ -428,9 +455,8 @@ def test_a_minimum_is_set_on_the_judge_score_or_on_a_quality_metric_where_higher
 
 
 def test_the_routes_are_for_administrators_and_building_needs_the_agentic_licence():
-    from fastapi.routing import APIRoute
-
     from app.main import application
+    from fastapi.routing import APIRoute
 
     routes = {r.path: r for r in application.routes if isinstance(r, APIRoute) and "evaluation-training" in r.path}
     dependencies = {
@@ -451,24 +477,29 @@ def _span(trace_id: uuid.UUID, position: int, kind: str, span_type: str, **field
 
     metadata = {"observation_kind": kind, **fields.pop("metadata", {})}
     return LLMSpan(
-        trace_id=trace_id, type=span_type, name=kind, position=position, metadata_json=metadata,
-        started_at=datetime.now(UTC), **fields,
+        trace_id=trace_id,
+        type=span_type,
+        name=kind,
+        position=position,
+        metadata_json=metadata,
+        started_at=datetime.now(UTC),
+        **fields,
     )
 
 
 @pytest.mark.integration
 async def test_the_runs_that_scored_well_become_a_dataset_a_job_trains_on():
-    from sqlalchemy import select
-
     import app.models  # noqa: F401 - register model metadata
     from app.models.agent import Agent
     from app.models.dataset import Dataset, DatasetEntry, EvaluationDataset
     from app.models.dataset_trajectory import DatasetTrajectory
     from app.models.dataset_version import DatasetVersionEntry
-    from app.models.evaluation import Evaluation, EvaluationResult, EvaluationResultTrace, EvaluationRun
+    from app.models.evaluation import (Evaluation, EvaluationResult,
+                                       EvaluationResultTrace, EvaluationRun)
     from app.models.llm_trace import LLMTrace
     from app.models.user import User
     from app.services.evaluation.dataset_versioning import bump_version
+    from sqlalchemy import select
     from tests.scratch_database import ALL_TABLES, scratch_database
 
     async with (
@@ -508,7 +539,10 @@ async def test_the_runs_that_scored_well_become_a_dataset_a_job_trains_on():
         }
         runs = [
             EvaluationRun(
-                evaluation_id=pool_evaluation.id, agent_id=agent.id, model_id=model, status="completed",
+                evaluation_id=pool_evaluation.id,
+                agent_id=agent.id,
+                model_id=model,
+                status="completed",
                 trigger_reason="manual",
             )
             for model in ("first-model", "second-model")
@@ -517,16 +551,29 @@ async def test_the_runs_that_scored_well_become_a_dataset_a_job_trains_on():
         await s.flush()
 
         async def result(
-            run: EvaluationRun, prompt: str, score: float, *, answer: Any = "The bundle.", schemas: Any = SCHEMAS,
-            ended_on_tool: bool = False, scored: str | None = None, **fields: Any,
+            run: EvaluationRun,
+            prompt: str,
+            score: float,
+            *,
+            answer: Any = "The bundle.",
+            schemas: Any = SCHEMAS,
+            ended_on_tool: bool = False,
+            scored: str | None = None,
+            **fields: Any,
         ) -> EvaluationResult:
             entry = frozen[prompt]
             row = EvaluationResult(
-                run_id=run.id, entry_id=entry.entry_id, version_entry_id=entry.id, score=score,
-                agent_output=scored if scored is not None else (answer if isinstance(answer, str) else "{}"), **fields,
+                run_id=run.id,
+                entry_id=entry.entry_id,
+                version_entry_id=entry.id,
+                score=score,
+                agent_output=scored if scored is not None else (answer if isinstance(answer, str) else "{}"),
+                **fields,
             )
             trace = LLMTrace(
-                source="agent-chat", name="agent-chat:extractor", started_at=datetime.now(UTC),
+                source="agent-chat",
+                name="agent-chat:extractor",
+                started_at=datetime.now(UTC),
                 input={"agent": "Extractor", **({lft.TOOL_SCHEMAS_KEY: schemas} if schemas else {})},
             )
             s.add_all([row, trace])
@@ -535,12 +582,29 @@ async def test_the_runs_that_scored_well_become_a_dataset_a_job_trains_on():
             # An earlier call of the run, then the one that ended it; a tool's own model call is not a turn.
             s.add_all(
                 [
-                    _span(trace.id, 1, lft.LLM_GENERATION_OBSERVATION_KIND, "GENERATION",
-                          input={"messages": _transcript()[:2]}, output={"content": "", "tool_calls": []}),
-                    _span(trace.id, 2, lft.LLM_GENERATION_OBSERVATION_KIND, "GENERATION",
-                          input={"messages": _transcript(), "tools": OFFERED}, output=answer),
-                    _span(trace.id, 3, "tool", "TOOL",
-                          metadata={lft.FINAL_LLM_CALL_SKIPPED_KEY: True} if ended_on_tool else {}),
+                    _span(
+                        trace.id,
+                        1,
+                        lft.LLM_GENERATION_OBSERVATION_KIND,
+                        "GENERATION",
+                        input={"messages": _transcript()[:2]},
+                        output={"content": "", "tool_calls": []},
+                    ),
+                    _span(
+                        trace.id,
+                        2,
+                        lft.LLM_GENERATION_OBSERVATION_KIND,
+                        "GENERATION",
+                        input={"messages": _transcript(), "tools": OFFERED},
+                        output=answer,
+                    ),
+                    _span(
+                        trace.id,
+                        3,
+                        "tool",
+                        "TOOL",
+                        metadata={lft.FINAL_LLM_CALL_SKIPPED_KEY: True} if ended_on_tool else {},
+                    ),
                     _span(trace.id, 4, "direct_generation", "GENERATION", input={"messages": []}, output="inner"),
                 ]
             )
@@ -588,30 +652,46 @@ async def test_the_runs_that_scored_well_become_a_dataset_a_job_trains_on():
         )
         await s.commit()
         assert (dataset.family, dataset.current_version, dataset.user_id) == ("PROSE", 1, admin.id)
-        entries = list(
-            (await s.execute(select(DatasetEntry).where(DatasetEntry.dataset_id == dataset.id))).scalars()
-        )
-        assert {(e.input_prompt, e.expected_answer) for e in entries} == {("Report one", "gold 0"), ("Report two", "gold 1")}
+        entries = list((await s.execute(select(DatasetEntry).where(DatasetEntry.dataset_id == dataset.id))).scalars())
+        assert {(e.input_prompt, e.expected_answer) for e in entries} == {
+            ("Report one", "gold 0"),
+            ("Report two", "gold 1"),
+        }
         stored = list(
             (await s.execute(select(DatasetTrajectory).where(DatasetTrajectory.dataset_id == dataset.id))).scalars()
         )
         assert {t.entry_id for t in stored} == {e.id for e in entries}
         assert {t.source_result_id for t in stored} == {kept_text.id, kept_tool.id}
         assert {(t.score, t.model, t.agent_name) for t in stored} == {
-            (90.0, "first-model", "Extractor"), (85.0, "first-model", "Extractor"),
+            (90.0, "first-model", "Extractor"),
+            (85.0, "first-model", "Extractor"),
         }
         assert await trajectories.dataset_trajectory_summary(s, dataset.id) == {
-            "entries": 2, "trajectories": 2, "assistant_turns": 4, "tool_calls": 5,
-            "tool_names": ["export", "lookup"], "longest_characters": max(t.characters for t in stored),
+            "entries": 2,
+            "trajectories": 2,
+            "assistant_turns": 4,
+            "tool_calls": 5,
+            "tool_names": ["export", "lookup"],
+            "longest_characters": max(t.characters for t in stored),
         }
 
         split = await training_data.freeze_split(s, dataset, 0.5, 42)
         assert sorted(split.trajectories) == sorted(split.train + split.eval) and len(split.trajectories) == 2
         assert (await training_data.freeze_split(s, dataset, 0.5, 42, "dpo")).trajectories == {}
         job = TrainingJob(
-            name="Runs", status="draft", method="sft", base_model="m", dataset_id=dataset.id,
-            dataset_version=split.dataset_version, dataset_family="PROSE", train_entry_ids=split.train,
-            eval_entry_ids=split.eval, trajectory_ids=split.trajectories, hyperparameters={}, progress={}, log_tail=[],
+            name="Runs",
+            status="draft",
+            method="sft",
+            base_model="m",
+            dataset_id=dataset.id,
+            dataset_version=split.dataset_version,
+            dataset_family="PROSE",
+            train_entry_ids=split.train,
+            eval_entry_ids=split.eval,
+            trajectory_ids=split.trajectories,
+            hyperparameters={},
+            progress={},
+            log_tail=[],
         )
         trainer = _trainer_data()
         rows = [*await training_data.build_rows(s, job, "train"), *await training_data.build_rows(s, job, "eval")]

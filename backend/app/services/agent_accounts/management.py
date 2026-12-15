@@ -35,53 +35,48 @@ import uuid
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
-from pydantic import ValidationError
-from sqlalchemy import func, select
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.api.v1.schemas.agent_account import (
-    AgentAccountCreate,
-    AgentAccountResponse,
-    AgentAccountSyncReport,
-    AgentAccountUpdate,
-    AgentAccountWrite,
-    SimulateRequest,
-    SimulateResponse,
-)
+from app.api.v1.schemas.agent_account import (AgentAccountCreate,
+                                              AgentAccountResponse,
+                                              AgentAccountSyncReport,
+                                              AgentAccountUpdate,
+                                              AgentAccountWrite,
+                                              SimulateRequest,
+                                              SimulateResponse)
 from app.core.utils import safe_uuid
 from app.models.agent import Agent
-from app.models.agent_account import AgentAccount, AgentAccountReply, AgentAccountSubscription
+from app.models.agent_account import (AgentAccount, AgentAccountReply,
+                                      AgentAccountSubscription)
 from app.models.integration import Integration
 from app.models.user import User
 from app.services.agent_accounts import state as account_state
 from app.services.agent_accounts import triage
 from app.services.agent_accounts.events import AccountEvent, AccountIdentity
-from app.services.agent_accounts.listening import operator_of, release_account, schedule_sync
-from app.services.agent_accounts.pipeline import (
-    AccountUnavailableError,
-    open_integration_session,
-    sender_directory,
-)
-from app.services.agent_accounts.providers import AccountProvider, ProviderError, get_provider
-from app.services.agent_accounts.reactions import resume_checks as resume_reaction_checks
-from app.services.agent_accounts.rules import (
-    AccountSettings,
-    EventState,
-    RuleError,
-    evaluate,
-    label_text,
-    listening_plan,
-    normalize_active_hours,
-    normalize_rules,
-    preset,
-    rule_group_names,
-    shows_presence,
-)
+from app.services.agent_accounts.listening import (operator_of,
+                                                   release_account,
+                                                   schedule_sync)
+from app.services.agent_accounts.pipeline import (AccountUnavailableError,
+                                                  open_integration_session,
+                                                  sender_directory)
+from app.services.agent_accounts.providers import (AccountProvider,
+                                                   ProviderError, get_provider)
+from app.services.agent_accounts.reactions import \
+    resume_checks as resume_reaction_checks
+from app.services.agent_accounts.rules import (AccountSettings, EventState,
+                                               RuleError, evaluate, label_text,
+                                               listening_plan,
+                                               normalize_active_hours,
+                                               normalize_rules, preset,
+                                               rule_group_names,
+                                               shows_presence)
 from app.services.audit import log_audit
 from app.services.email_signatures import signature_providers
 from app.services.integration_credentials import oauth_credentials_usable
-from app.services.reaction_feedback import ReactionFeedbackConfig, effective_config
+from app.services.reaction_feedback import (ReactionFeedbackConfig,
+                                            effective_config)
+from pydantic import ValidationError
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 if TYPE_CHECKING:
     from fastapi import Request
@@ -150,9 +145,7 @@ async def owner_of(db: AsyncSession, account: AgentAccount, caller: User) -> Use
     return owner
 
 
-async def load_account(
-    db: AsyncSession, account_id: str | uuid.UUID, user: User, *, is_admin: bool
-) -> AgentAccount:
+async def load_account(db: AsyncSession, account_id: str | uuid.UUID, user: User, *, is_admin: bool) -> AgentAccount:
     """The account, for its owner or (*is_admin*) an administrator; anyone else gets the unknown id's 404."""
     query = select(AgentAccount).where(AgentAccount.id == _id(account_id, NOT_FOUND))
     if not is_admin:
@@ -169,7 +162,9 @@ async def _visible_integration(db: AsyncSession, owner: User, integration_id: uu
     groups = await get_user_group_ids(db, owner.id)
     return (
         await db.execute(
-            select(Integration).where(Integration.id == integration_id, user_visible_filter(Integration, owner.id, groups))
+            select(Integration).where(
+                Integration.id == integration_id, user_visible_filter(Integration, owner.id, groups)
+            )
         )
     ).scalar_one_or_none()
 
@@ -288,9 +283,7 @@ async def claim(
         if external_id is None and integration_id is not None:
             identity = await read_identity(db, provider, owner_id=owner_id, integration_id=integration_id)
             external_id = identity.external_id if identity else None
-        operator = await operator_of(
-            db, provider.key, external_id, excluding=excluding, integration_id=integration_id
-        )
+        operator = await operator_of(db, provider.key, external_id, excluding=excluding, integration_id=integration_id)
     if operator is not None:
         raise AccountRefusedError(409, operator.message(provider.label, caller.id))
     return identity
@@ -404,12 +397,18 @@ async def serialize(db: AsyncSession, accounts: list[AgentAccount], caller: User
     }
     agent_ids = {a.agent_id for a in accounts if a.agent_id}
     owner_ids = {a.user_id for a in accounts}
-    integrations = dict(
-        (await db.execute(select(Integration.id, Integration.name).where(Integration.id.in_(integration_ids)))).all()
-    ) if integration_ids else {}
-    agents = dict(
-        (await db.execute(select(Agent.id, Agent.name).where(Agent.id.in_(agent_ids)))).all()
-    ) if agent_ids else {}
+    integrations = (
+        dict(
+            (
+                await db.execute(select(Integration.id, Integration.name).where(Integration.id.in_(integration_ids)))
+            ).all()
+        )
+        if integration_ids
+        else {}
+    )
+    agents = (
+        dict((await db.execute(select(Agent.id, Agent.name).where(Agent.id.in_(agent_ids)))).all()) if agent_ids else {}
+    )
     owners = dict((await db.execute(select(User.id, User.full_name).where(User.id.in_(owner_ids)))).all())
     out = []
     for a in accounts:

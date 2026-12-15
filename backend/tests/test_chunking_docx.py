@@ -13,10 +13,9 @@ from __future__ import annotations
 import io
 
 import pytest
-from docx import Document
-
 from app.services.attachment_extract import extract_attachment_text
 from app.services.chunking import extract_text_from_file
+from docx import Document
 
 DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
@@ -68,9 +67,7 @@ def test_the_chat_inline_path_reads_the_same_tables():
     for a Word file."""
     data = _minutes()
 
-    assert extract_attachment_text(data, "minutes.docx", DOCX_MIME) == extract_text_from_file(
-        data, "minutes.docx"
-    )
+    assert extract_attachment_text(data, "minutes.docx", DOCX_MIME) == extract_text_from_file(data, "minutes.docx")
     assert "Deploy the connector" in extract_attachment_text(data, "minutes.docx", DOCX_MIME)
 
 

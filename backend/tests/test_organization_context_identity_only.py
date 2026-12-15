@@ -24,7 +24,6 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-
 from app.core.config import settings
 from app.services.organization import categories as cats
 from app.services.organization import profile as org_context

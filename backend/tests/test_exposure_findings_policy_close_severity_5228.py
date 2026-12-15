@@ -6,9 +6,8 @@ import uuid
 from typing import Any
 
 import pytest
-from sqlalchemy.dialects import postgresql
-
 from app.services import exposure_findings as ef
+from sqlalchemy.dialects import postgresql
 
 # ── #5228: the policy keys a cloud finding ─────────────────────────────────
 

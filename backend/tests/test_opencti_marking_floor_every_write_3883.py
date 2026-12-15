@@ -14,11 +14,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-
 from app.agents import opencti_pir_desk as pir
 from app.agents.builtin_agents import BUILTIN_ASSIGNMENTS
 from app.integrations.providers.opencti import knowledge
-from app.integrations.providers.opencti.markings import draft_marking_downgrades, statements_not_carried
+from app.integrations.providers.opencti.markings import (
+    draft_marking_downgrades, statements_not_carried)
 from app.tools.base import CallableToolExecutor
 
 CLEAR = {"id": "m-clear", "standard_id": "", "definition": "TLP:CLEAR", "definition_type": "TLP", "x_opencti_order": 1}
@@ -74,13 +74,22 @@ def _tools(monkeypatch: pytest.MonkeyPatch, graph: _Graph) -> dict[str, Any]:
 
 
 _CASES = [
-    ("create_opencti_relationship", "stixCoreRelationshipAdd",
-     {"from_id": "src-strict", "to_id": "src-clear", "relationship_type": "related-to"}),
+    (
+        "create_opencti_relationship",
+        "stixCoreRelationshipAdd",
+        {"from_id": "src-strict", "to_id": "src-clear", "relationship_type": "related-to"},
+    ),
     ("create_opencti_note", "noteAdd", {"content": "quotes src-strict", "object_ids": ["src-strict"]}),
-    ("create_opencti_indicator", "indicatorAdd",
-     {"name": "i", "pattern": "[ipv4-addr:value = '1.2.3.4']", "based_on": ["src-strict"]}),
-    ("create_opencti_container", "reportAdd",
-     {"container_type": "Report", "name": "r", "published": "2026-12-05T00:00:00Z", "object_ids": ["src-strict"]}),
+    (
+        "create_opencti_indicator",
+        "indicatorAdd",
+        {"name": "i", "pattern": "[ipv4-addr:value = '1.2.3.4']", "based_on": ["src-strict"]},
+    ),
+    (
+        "create_opencti_container",
+        "reportAdd",
+        {"container_type": "Report", "name": "r", "published": "2026-12-05T00:00:00Z", "object_ids": ["src-strict"]},
+    ),
     ("create_opencti_entity", "malwareAdd", {"type": "Malware", "name": "m", "source_ids": ["src-strict"]}),
 ]
 
@@ -124,8 +133,13 @@ def _draft() -> dict[str, Any]:
         "draftWorkspaceEntities": {
             "pageInfo": {"hasNextPage": False},
             "edges": [
-                {"node": {"id": "grouping-1", "objectMarking": [CLEAR],
-                          "objects": {"edges": [{"node": {"id": "rel-strict"}}]}}},
+                {
+                    "node": {
+                        "id": "grouping-1",
+                        "objectMarking": [CLEAR],
+                        "objects": {"edges": [{"node": {"id": "rel-strict"}}]},
+                    }
+                },
                 {"node": {"id": "ind-clear", "objectMarking": [CLEAR]}},
             ],
         },

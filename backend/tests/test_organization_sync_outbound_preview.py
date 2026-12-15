@@ -7,7 +7,6 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
-
 from app.services.inventory import outbound
 from app.services.inventory import sync as osync
 from app.services.inventory.outbound import OutboundPlan

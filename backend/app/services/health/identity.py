@@ -49,10 +49,9 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Final, Literal, get_args
 
+from app.services.health.availability import health_enabled
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.services.health.availability import health_enabled
 
 #: ``log_system_audit(actor=...)``: audit rows read ``system:concierge``.
 HEALTH_ACTOR: Final = "concierge"

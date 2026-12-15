@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import pytest
-
 from app.core.config import settings
 from app.integrations.providers import wiz_webhooks
 from app.services import ctem_signal_listeners as listeners

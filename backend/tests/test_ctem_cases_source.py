@@ -12,13 +12,12 @@ from typing import Any
 
 import httpx
 import pytest
-from fastapi import FastAPI
-
 from app.api import deps
 from app.api.v1 import ctem_cases as api_module
 from app.core.database import get_db
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_source as source
+from fastapi import FastAPI
 
 
 def _write_db() -> SimpleNamespace:
@@ -150,7 +149,12 @@ def test_openaev_finding_lifecycle_is_read_from_the_finding_and_absent_from_a_se
             "finding_status": "NOT_REPRODUCED",
             "finding_last_tested": "2026-11-21T10:00:00Z",
         },
-        {"finding_id": "f-2", "finding_value": "CVE-2026-2", "finding_status": "OPEN", "finding_retest_inject_id": "inj-9"},
+        {
+            "finding_id": "f-2",
+            "finding_value": "CVE-2026-2",
+            "finding_status": "OPEN",
+            "finding_retest_inject_id": "inj-9",
+        },
         {"finding_id": "f-3", "finding_value": "CVE-2026-3"},  # a search row: no status (OpenAEV #9233)
     ]
     one, two, three = source.openaev_issues(findings)

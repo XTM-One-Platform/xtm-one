@@ -26,10 +26,12 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from app.services.video_studio import (frame_qc, logos, render_checks, runners,
+                                       tracking)
 from PIL import Image, ImageDraw
-
-from app.services.video_studio import frame_qc, logos, render_checks, runners, tracking
-from tests.test_video_studio_shot_rescue import FFMPEG, FPS, SIZE, _box, _decoded, _encode, _logo, _shoot, _world
+from tests.test_video_studio_shot_rescue import (FFMPEG, FPS, SIZE, _box,
+                                                 _decoded, _encode, _logo,
+                                                 _shoot, _world)
 
 W, H = SIZE
 
@@ -111,7 +113,9 @@ def test_a_card_carrying_the_logo_across_a_textured_table_is_followed_never_the_
         truth.append((x + 20, y + (90 - mark_height) // 2))
     video = _encode(tmp_path, frames)
     found = logos.locate(logo, frames[0])
-    [track] = asyncio.run(logos._track(video, frames[0], [found[0]], logos._working_size(SIZE, [found[0]]), FPS, [logos.Logo(logo, "x")]))
+    [track] = asyncio.run(
+        logos._track(video, frames[0], [found[0]], logos._working_size(SIZE, [found[0]]), FPS, [logos.Logo(logo, "x")])
+    )
     for index in range(36):
         corner = track[index].quad[0] * [W, H]
         assert np.abs(corner - truth[index]).max() < 3.0, (index, corner, truth[index])
@@ -166,8 +170,12 @@ def test_a_logo_on_a_cylinder_rolling_half_a_turn_shows_once_a_frame_and_nowhere
     assert found is not None
     done = asyncio.run(logos.composite(video, out, [logos.Logo(logo, "the brand logo")], frames[0]))
     assert done.duplicate is None and done.check["status"] == "passed"
-    assert any(note.startswith("The brand logo turns away from the camera: faded out over 3 frames") for note in done.notes)
-    [track] = asyncio.run(logos._track(video, frames[0], [found[0]], logos._working_size(SIZE, [found[0]]), FPS, [logos.Logo(logo, "x")]))
+    assert any(
+        note.startswith("The brand logo turns away from the camera: faded out over 3 frames") for note in done.notes
+    )
+    [track] = asyncio.run(
+        logos._track(video, frames[0], [found[0]], logos._working_size(SIZE, [found[0]]), FPS, [logos.Logo(logo, "x")])
+    )
     drawn = _decoded(out)
     start_quad = np.asarray(found[0]) * [W, H]
     for index, frame in enumerate(drawn[:_ROLL_FRAMES]):
@@ -257,7 +265,9 @@ def test_a_logo_shown_twice_in_a_frame_fails_the_gate_with_that_frame(tmp_path):
     assert duplicate is not None and sampled == 3
     # Sampled every 3 frames: frame 6 is the first sampled that shows it twice.
     assert (duplicate.frame, duplicate.count) == (6, 2) and duplicate.seconds == pytest.approx(6 / FPS)
-    assert duplicate.reason().startswith("logo duplicated at t=0.25 s (frame 6) of the shot: the brand logo shows 2 times")
+    assert duplicate.reason().startswith(
+        "logo duplicated at t=0.25 s (frame 6) of the shot: the brand logo shows 2 times"
+    )
     assert Image.open(io.BytesIO(duplicate.frame_jpeg)).size == SIZE
     # A frame that shows it once is no duplicate.
     clean = np.asarray(_frames[0])
@@ -272,8 +282,17 @@ def test_the_take_keeps_its_check_and_the_frame_with_its_frames(monkeypatch):
         return SimpleNamespace(id=uuid.UUID(int=6191))
 
     monkeypatch.setattr(runners.assets, "store_bytes", store_bytes)
-    duplicate = logos.Duplicate("the brand logo", 6, 0.25, ((0.1, 0.2, 0.3, 0.4), (0.5, 0.6, 0.7, 0.8)), b"\xff\xd8jpeg")
-    check = {"status": "duplicated", "frames_sampled": 3, "label": "the brand logo", "frame": 6, "seconds": 0.25, "count": 2}
+    duplicate = logos.Duplicate(
+        "the brand logo", 6, 0.25, ((0.1, 0.2, 0.3, 0.4), (0.5, 0.6, 0.7, 0.8)), b"\xff\xd8jpeg"
+    )
+    check = {
+        "status": "duplicated",
+        "frames_sampled": 3,
+        "label": "the brand logo",
+        "frame": 6,
+        "seconds": 0.25,
+        "count": 2,
+    }
     params: dict = {frame_qc.QC_KEY: {frame_qc.STABILISATION: {"applied": False}}}
     composited = logos.Composited(12, ["the brand logo"], [], check, duplicate)
     asyncio.run(runners._record_logo_check(composited, params, base="shot", user_id=uuid.uuid4()))
@@ -290,13 +309,26 @@ def _document() -> dict:
         "scenes": [
             {"id": "intro", "type": "title", "start": 0.0, "end": 3.0},
             {"id": "cat-cube", "type": "clip", "start": 3.0, "end": 9.0, "time_map": [[0.0, 0.5], [6.0, 6.5]]},
-            {"id": "mug", "type": "statement", "start": 9.0, "end": 12.0, "backdrop": {"time_map": [[0.0, 0.0], [3.0, 3.0]]}},
+            {
+                "id": "mug",
+                "type": "statement",
+                "start": 9.0,
+                "end": 12.0,
+                "backdrop": {"time_map": [[0.0, 0.0], [3.0, 3.0]]},
+            },
         ]
     }
 
 
 def test_a_duplicated_logo_fails_the_scene_of_every_render_playing_it_in_the_scenes_time():
-    check = {"status": "duplicated", "label": "the brand logo", "frame": 48, "seconds": 2.0, "count": 2, "frame_file_id": "f1"}
+    check = {
+        "status": "duplicated",
+        "label": "the brand logo",
+        "frame": 48,
+        "seconds": 2.0,
+        "count": 2,
+        "frame_file_id": "f1",
+    }
     shots = {"cat-cube": "clip-a", "mug": "clip-b"}
     found = logos.duplicate_findings(_document(), shots, {"clip-a": check, "clip-b": {"status": "passed"}})
     assert len(found) == 1
@@ -304,7 +336,9 @@ def test_a_duplicated_logo_fails_the_scene_of_every_render_playing_it_in_the_sce
     # Take second 2.0 is scene second 1.5 (the scene starts half a second into the take), 4.5 s into the video.
     assert finding.kind == render_checks.LOGO_DUPLICATED and finding.severity == render_checks.FAIL
     assert finding.scene_id == "cat-cube" and finding.at == pytest.approx(4.5) and frame_file == "f1"
-    assert finding.message.startswith("logo duplicated at t=0:04.50: Scene cat-cube: its AI shot shows the brand logo 2 times")
+    assert finding.message.startswith(
+        "logo duplicated at t=0:04.50: Scene cat-cube: its AI shot shows the brand logo 2 times"
+    )
     # A scene preview: in the MP4's own time, and nothing outside its window.
     preview = logos.duplicate_findings(_document(), shots, {"clip-a": check}, offset=3.0, span=(3.0, 6.0))
     assert preview[0][0].at == pytest.approx(1.5)
@@ -315,7 +349,9 @@ def test_a_duplicated_logo_fails_the_scene_of_every_render_playing_it_in_the_sce
     # Like an audio failure: the next render of the revision is refused until it is fixed.
     checks = render_checks.Checks(findings=[finding]).as_dict()
     assert render_checks.LOGO_DUPLICATED in render_checks.PICTURE_KINDS
-    assert render_checks.open_findings(checks, same_quality=False) and not render_checks.scene_passed(checks, "cat-cube")
+    assert render_checks.open_findings(checks, same_quality=False) and not render_checks.scene_passed(
+        checks, "cat-cube"
+    )
 
 
 def test_two_copies_of_one_ingredient_at_the_same_place_are_drawn_once():

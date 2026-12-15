@@ -42,16 +42,11 @@ import inspect
 import app.integrations.providers.openaev.threat_arsenal as threat_arsenal_mod
 import app.services.agent_chat as agent_chat_mod
 from app.services.builtin_tools import (
-    is_openaev_orchestrator_agent,
-    is_orchestrator_forbidden_arsenal_action,
-    narrow_orchestrator_arsenal_tools,
-    orchestrator_may_delete_action,
-    record_orchestrator_session_action,
-    reset_orchestrator_arsenal_writes,
-    reset_orchestrator_session_actions,
-    set_orchestrator_arsenal_writes,
-    set_orchestrator_session_actions,
-)
+    is_openaev_orchestrator_agent, is_orchestrator_forbidden_arsenal_action,
+    narrow_orchestrator_arsenal_tools, orchestrator_may_delete_action,
+    record_orchestrator_session_action, reset_orchestrator_arsenal_writes,
+    reset_orchestrator_session_actions, set_orchestrator_arsenal_writes,
+    set_orchestrator_session_actions)
 from app.tools.base import ToolDefinition
 
 _FULL_ARSENAL_ENUM = [
@@ -120,18 +115,10 @@ def _make_tool(name: str) -> ToolDefinition:
 
 
 def test_orchestrator_agent_is_only_the_builtin_slug():
-    assert is_openaev_orchestrator_agent(
-        "openaev-attack-path-orchestrator", is_builtin=True
-    )
-    assert not is_openaev_orchestrator_agent(
-        "openaev-attack-path-orchestrator", is_builtin=False
-    )
-    assert not is_openaev_orchestrator_agent(
-        "openaev-payload-creator", is_builtin=True
-    )
-    assert not is_openaev_orchestrator_agent(
-        "openaev-scenario-creator", is_builtin=True
-    )
+    assert is_openaev_orchestrator_agent("openaev-attack-path-orchestrator", is_builtin=True)
+    assert not is_openaev_orchestrator_agent("openaev-attack-path-orchestrator", is_builtin=False)
+    assert not is_openaev_orchestrator_agent("openaev-payload-creator", is_builtin=True)
+    assert not is_openaev_orchestrator_agent("openaev-scenario-creator", is_builtin=True)
     assert not is_openaev_orchestrator_agent(None, is_builtin=True)
 
 
@@ -247,8 +234,7 @@ def test_narrow_orchestrator_arsenal_tools_rewrites_shared_description():
     # tool-calling model follows the prose. The old "outcome-driven freedom"
     # phrasing let it always create and never fork (the exact operator complaint).
     original_desc = (
-        "REUSE OVER RE-CREATE: use action='update' with its action_id. "
-        "'create' is only for genuinely new content."
+        "REUSE OVER RE-CREATE: use action='update' with its action_id. 'create' is only for genuinely new content."
     )
     arsenal = ToolDefinition(
         name="manage_openaev_threat_arsenal",

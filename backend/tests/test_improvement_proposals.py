@@ -15,22 +15,14 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
-from app.models.improvement_proposal import (
-    OPEN_STATUSES,
-    PROPOSAL_STATUSES,
-    PROPOSAL_TYPES,
-    STATUS_APPLYING,
-    STATUS_FAILED,
-    STATUS_KEPT,
-    STATUS_PENDING_APPROVAL,
-    STATUS_REJECTED,
-    STATUS_ROLLED_BACK,
-    STATUS_SHADOW,
-    STATUS_WATCHING,
-    TARGET_OF,
-    TARGET_TYPES,
-)
+from app.models.improvement_proposal import (OPEN_STATUSES, PROPOSAL_STATUSES,
+                                             PROPOSAL_TYPES, STATUS_APPLYING,
+                                             STATUS_FAILED, STATUS_KEPT,
+                                             STATUS_PENDING_APPROVAL,
+                                             STATUS_REJECTED,
+                                             STATUS_ROLLED_BACK, STATUS_SHADOW,
+                                             STATUS_WATCHING, TARGET_OF,
+                                             TARGET_TYPES)
 from app.services import improvement_proposals as proposals
 from app.services.improvement_proposals import lifecycle
 

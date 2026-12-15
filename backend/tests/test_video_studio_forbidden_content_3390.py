@@ -9,12 +9,12 @@ hide a forbidden selector, is a blocking ``forbidden_content`` finding.
 from __future__ import annotations
 
 import pytest
-
 from app.services.video_studio import forbidden_content, timeline
 from app.services.video_studio.canvas_ocr import Word
 from app.services.video_studio.quality import ContentFacts, content_findings
 from app.services.video_studio.render_checks import BLOCKING_SEVERITIES
-from app.services.video_studio.spec import VideoSpecError, authored_spec, parse_video_spec
+from app.services.video_studio.spec import (VideoSpecError, authored_spec,
+                                            parse_video_spec)
 
 TAKE = "85171df7-0000-0000-0000-000000003392"
 

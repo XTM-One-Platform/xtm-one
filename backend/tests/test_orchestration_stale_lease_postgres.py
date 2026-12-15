@@ -24,12 +24,12 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from app.core.config import settings
+from app.models.orchestration import (OrchestrationExecution,
+                                      OrchestrationOutboxEvent)
+from app.services import orchestration_engine as engine
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker
-
-from app.core.config import settings
-from app.models.orchestration import OrchestrationExecution, OrchestrationOutboxEvent
-from app.services import orchestration_engine as engine
 from tests.scratch_database import scratch_database
 
 pytestmark = pytest.mark.integration
@@ -37,7 +37,9 @@ pytestmark = pytest.mark.integration
 
 @asynccontextmanager
 async def _temp_database() -> AsyncIterator[async_sessionmaker]:
-    async with scratch_database("stalelease", tables=[OrchestrationExecution.__table__, OrchestrationOutboxEvent.__table__]) as db:
+    async with scratch_database(
+        "stalelease", tables=[OrchestrationExecution.__table__, OrchestrationOutboxEvent.__table__]
+    ) as db:
         yield db.sessions
 
 
@@ -81,9 +83,7 @@ async def _claim(sessions, worker: str) -> list[uuid.UUID]:
 async def _row(sessions, execution_id: uuid.UUID) -> OrchestrationExecution:
     async with sessions() as db:
         return (
-            await db.execute(
-                select(OrchestrationExecution).where(OrchestrationExecution.id == execution_id)
-            )
+            await db.execute(select(OrchestrationExecution).where(OrchestrationExecution.id == execution_id))
         ).scalar_one()
 
 
@@ -92,24 +92,16 @@ async def _apply(db, transition: str, execution_id: uuid.UUID, worker: str) -> N
     if transition == "complete":
         await engine.complete(db, execution_id=execution_id, worker_id=worker)
     elif transition == "fail_retryable":
-        await engine.fail(
-            db, execution_id=execution_id, worker_id=worker, error="boom", retryable=True
-        )
+        await engine.fail(db, execution_id=execution_id, worker_id=worker, error="boom", retryable=True)
     elif transition == "fail_final":
-        await engine.fail(
-            db, execution_id=execution_id, worker_id=worker, error="boom", retryable=False
-        )
+        await engine.fail(db, execution_id=execution_id, worker_id=worker, error="boom", retryable=False)
     else:
-        await engine.await_event(
-            db, execution_id=execution_id, worker_id=worker, adapter_state="awaiting_human"
-        )
+        await engine.await_event(db, execution_id=execution_id, worker_id=worker, adapter_state="awaiting_human")
 
 
 async def _pause(sessions, execution_id: uuid.UUID, worker: str) -> None:
     async with sessions() as db:
-        await engine.await_event(
-            db, execution_id=execution_id, worker_id=worker, adapter_state="awaiting"
-        )
+        await engine.await_event(db, execution_id=execution_id, worker_id=worker, adapter_state="awaiting")
         await db.commit()
 
 
@@ -150,9 +142,7 @@ async def test_a_worker_whose_lease_lapsed_cannot_apply_its_result(monkeypatch, 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("transition", TRANSITIONS)
-async def test_the_lease_holder_still_applies_its_result_on_its_loaded_session(
-    monkeypatch, transition
-):
+async def test_the_lease_holder_still_applies_its_result_on_its_loaded_session(monkeypatch, transition):
     """The normal path through the same loaded session is unchanged."""
     clock = _Clock()
     _install(monkeypatch, clock)

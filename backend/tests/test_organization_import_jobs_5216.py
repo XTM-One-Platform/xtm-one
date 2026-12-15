@@ -9,7 +9,6 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
-
 from app.services import import_progress
 from app.services.inventory import import_jobs as jobs
 

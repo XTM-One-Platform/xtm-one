@@ -18,7 +18,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
-
 from app.services.autonomous import _refresh_stale_skills
 
 # ---------------------------------------------------------------------------
@@ -106,9 +105,7 @@ async def test_404_failure_redacts_token_from_url_in_warning(caplog):
     assert "ghp_SUPERSECRET1234567890" not in combined, (
         "token= query-string credential must be redacted from warning log output"
     )
-    assert "token=" not in combined, (
-        "token= query-string parameter must be stripped before the URL is logged"
-    )
+    assert "token=" not in combined, "token= query-string parameter must be stripped before the URL is logged"
     # The skill name, the path (without credentials), and the HTTP status
     # should still be visible for traceability.
     assert "hibob-goals" in combined
@@ -124,21 +121,14 @@ async def test_404_failure_redacts_token_from_url_in_warning(caplog):
 @pytest.mark.asyncio
 async def test_network_error_redacts_token_from_url_in_warning(caplog):
     """A generic network error for a URL with ``token=`` must not log the token."""
-    url_with_token = (
-        "https://raw.githubusercontent.com/example/repo/main/SKILL.md"
-        "?token=secret_abc123"
-    )
+    url_with_token = "https://raw.githubusercontent.com/example/repo/main/SKILL.md?token=secret_abc123"
     skill = _skill(url_with_token, name="some-skill")
     db = _FakeDB([skill])
 
     mock_client = AsyncMock()
     mock_client.__aenter__ = AsyncMock(return_value=mock_client)
     mock_client.__aexit__ = AsyncMock(return_value=False)
-    mock_client.get = AsyncMock(
-        side_effect=httpx.ConnectError(
-            f"Failed to connect to host for {url_with_token}"
-        )
-    )
+    mock_client.get = AsyncMock(side_effect=httpx.ConnectError(f"Failed to connect to host for {url_with_token}"))
 
     with (
         patch("app.core.database.release_db_connection_before_loop", new_callable=AsyncMock),
@@ -149,9 +139,7 @@ async def test_network_error_redacts_token_from_url_in_warning(caplog):
         await _refresh_stale_skills(db)
 
     combined = "\n".join(caplog.messages)
-    assert "secret_abc123" not in combined, (
-        "token value must be redacted from generic exception warning log output"
-    )
+    assert "secret_abc123" not in combined, "token value must be redacted from generic exception warning log output"
     assert "some-skill" in combined
 
 
@@ -163,10 +151,7 @@ async def test_network_error_redacts_token_from_url_in_warning(caplog):
 @pytest.mark.asyncio
 async def test_successful_refresh_redacts_token_from_url_in_debug(caplog):
     """A successful refresh of a URL with ``token=`` must not log the token in debug."""
-    url_with_token = (
-        "https://raw.githubusercontent.com/example/repo/main/SKILL.md"
-        "?token=secret_debug_token"
-    )
+    url_with_token = "https://raw.githubusercontent.com/example/repo/main/SKILL.md?token=secret_debug_token"
     skill = _skill(url_with_token, name="debug-skill")
     db = _FakeDB([skill])
 
@@ -336,9 +321,7 @@ async def test_successful_refresh_resets_failure_count():
     ):
         await _refresh_stale_skills(db)
 
-    assert skill.refresh_failure_count == 0, (
-        "refresh_failure_count must reset to 0 after a successful fetch"
-    )
+    assert skill.refresh_failure_count == 0, "refresh_failure_count must reset to 0 after a successful fetch"
 
 
 @pytest.mark.asyncio
@@ -369,9 +352,7 @@ async def test_5xx_does_not_change_failure_count():
     ):
         await _refresh_stale_skills(db)
 
-    assert skill.refresh_failure_count == 1, (
-        "5xx (transient) failures must not increment refresh_failure_count"
-    )
+    assert skill.refresh_failure_count == 1, "5xx (transient) failures must not increment refresh_failure_count"
 
 
 @pytest.mark.asyncio
@@ -402,9 +383,7 @@ async def test_429_does_not_change_failure_count():
     ):
         await _refresh_stale_skills(db)
 
-    assert skill.refresh_failure_count == 1, (
-        "429 (rate limiting) must not increment refresh_failure_count"
-    )
+    assert skill.refresh_failure_count == 1, "429 (rate limiting) must not increment refresh_failure_count"
     # Transient failures get the short ~1 h back-off, not the full 24 h window.
     from datetime import UTC, datetime, timedelta
 
@@ -433,6 +412,4 @@ async def test_network_error_does_not_change_failure_count():
     ):
         await _refresh_stale_skills(db)
 
-    assert skill.refresh_failure_count == 1, (
-        "Network timeout must not increment refresh_failure_count"
-    )
+    assert skill.refresh_failure_count == 1, "Network timeout must not increment refresh_failure_count"

@@ -24,22 +24,12 @@ from dataclasses import dataclass
 from urllib.parse import quote
 
 import httpx
-
 from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse
 from app.llm.images import ImageGenerationError, accepted_image
-from app.llm.video import (
-    JobState,
-    VideoAPIError,
-    VideoGenerationError,
-    VideoRequest,
-    VideoResult,
-    await_job,
-    download_video,
-    normalised,
-    snap_duration,
-    snap_resolution,
-    status_error,
-)
+from app.llm.video import (JobState, VideoAPIError, VideoGenerationError,
+                           VideoRequest, VideoResult, await_job,
+                           download_video, normalised, snap_duration,
+                           snap_resolution, status_error)
 from app.tools.base import ToolDefinition
 
 _DEFAULT_BASE_URL = "https://ark.ap-southeast.bytepluses.com/api/v3"
@@ -133,7 +123,9 @@ class SeedanceProvider(BaseLLMProvider):
         except VideoAPIError as exc:
             if exc.code == 401:
                 raise VideoGenerationError("ModelArk refused the API key.") from None
-            raise VideoGenerationError(f"ModelArk refused the request (HTTP {exc.code or 'error'}): {exc.message}") from None
+            raise VideoGenerationError(
+                f"ModelArk refused the request (HTTP {exc.code or 'error'}): {exc.message}"
+            ) from None
         return list(_MODELS)
 
     def _task(self, task_id: str) -> Callable[[], Awaitable[JobState]]:

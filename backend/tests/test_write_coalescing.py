@@ -12,24 +12,17 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-
 from app.core.config import settings
 from app.llm.base import ChatMessage, ChatResponse
 from app.tools import agent_loop as al
-from app.tools.base import (
-    CallableToolExecutor,
-    CompositeToolExecutor,
-    ToolCall,
-    ToolDefinition,
-    WriteCoalescing,
-)
-from app.tools.write_coalescing import coalesce_write_calls, format_coalesced_answer
-from tests.test_tool_call_dedup import (
-    _quiet_langfuse,  # noqa: F401 - pytest fixture
-    _ScriptedLLM,
-    _tool_call_response,
-    _tool_messages,
-)
+from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                            ToolCall, ToolDefinition, WriteCoalescing)
+from app.tools.write_coalescing import (coalesce_write_calls,
+                                        format_coalesced_answer)
+from tests.test_tool_call_dedup import \
+    _quiet_langfuse  # noqa: F401 - pytest fixture
+from tests.test_tool_call_dedup import (_ScriptedLLM, _tool_call_response,
+                                        _tool_messages)
 
 _UPDATE = "update_event"
 _EDIT = "edit_message"
@@ -138,7 +131,8 @@ def test_the_answer_names_the_carrier():
 
 def test_the_calendar_and_teams_update_tools_declare_their_coalescing():
     from app.integrations.providers import google, teams_bot
-    from app.integrations.providers.microsoft import calendar, teams_channels, teams_chats
+    from app.integrations.providers.microsoft import (calendar, teams_channels,
+                                                      teams_chats)
 
     sources = {
         "update_microsoft_calendar_event": calendar,
@@ -227,9 +221,7 @@ async def test_two_updates_in_one_round_send_exactly_one_patch(_quiet_langfuse, 
     assert "call c1" in absorbed.content
     (carrier,) = _tool_messages(messages, "c1")
     assert "Event E1 updated" in carrier.content
-    assert [e["coalesced_into"] for e in events if e.get("status") == "tool_done" and e.get("coalesced_into")] == [
-        "c1"
-    ]
+    assert [e["coalesced_into"] for e in events if e.get("status") == "tool_done" and e.get("coalesced_into")] == ["c1"]
 
 
 @pytest.mark.asyncio

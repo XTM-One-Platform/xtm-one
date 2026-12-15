@@ -25,9 +25,8 @@ import uuid
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.services.inventory.outbound import FINDINGS_SECTION, OutboundPlan
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -189,7 +188,9 @@ async def _run_opencti(
     total = OutboundPlan(platform="opencti")
     if organization_id is None or not cti.pushes_findings(filters):
         return total, ids
-    from app.services.exposure_distribution import encode_cursor, gate_filter, keep_finding, resume_cursor
+    from app.services.exposure_distribution import (encode_cursor, gate_filter,
+                                                    keep_finding,
+                                                    resume_cursor)
 
     assets = await _xtm_one_assets(db, organization_id)
     # #5533: every open finding is read (only the time budget cuts a read, and a cut read withdraws nothing);
@@ -265,10 +266,12 @@ def _add_page(total: OutboundPlan, part: OutboundPlan, *, withdrawals: bool = Fa
 async def _run_opencrq(
     db: AsyncSession, sync: Any, ids: dict[str, str], *, user_id: uuid.UUID, apply: bool
 ) -> tuple[OutboundPlan, dict[str, str]]:
-    from app.integrations.providers.opencrq._common import _resolve_tenant, _trpc
+    from app.integrations.providers.opencrq._common import (_resolve_tenant,
+                                                            _trpc)
     from app.services import exposure_distribution_opencrq as crq
     from app.services.inventory import outbound_opencrq as ocrq_out
-    from app.services.inventory.opencrq_primary_assets import _opencrq_connection
+    from app.services.inventory.opencrq_primary_assets import \
+        _opencrq_connection
 
     connection = await _opencrq_connection(db, str(user_id))
     if isinstance(connection, str):

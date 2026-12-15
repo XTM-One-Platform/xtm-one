@@ -10,17 +10,10 @@ provider-agnostic and never routes ambiguously.
 
 import asyncio
 
-from app.tools.base import (
-    CallableToolExecutor,
-    CompositeToolExecutor,
-    ToolCall,
-    ToolDefinition,
-    ToolNameResolver,
-    build_llm_tool_names,
-    declared_aliases,
-    normalize_tool_key,
-    visible_aliases,
-)
+from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                            ToolCall, ToolDefinition, ToolNameResolver,
+                            build_llm_tool_names, declared_aliases,
+                            normalize_tool_key, visible_aliases)
 
 #: The alias ``search_github_issues`` declares (``ToolDefinition.aliases``).
 _DECLARED = {"list_github_issues": "search_github_issues"}
@@ -138,9 +131,7 @@ def _composite(handlers: dict) -> CompositeToolExecutor:
 
 
 def test_normalize_tool_key_is_order_and_case_independent():
-    assert normalize_tool_key("jira_search_issues") == normalize_tool_key(
-        "search_jira_issues"
-    )
+    assert normalize_tool_key("jira_search_issues") == normalize_tool_key("search_jira_issues")
     assert normalize_tool_key("Search_Web") == ("search", "web")
     # Dotted / slashed names tokenize the same way.
     assert normalize_tool_key("github.repo.get") == normalize_tool_key("get_github_repo")
@@ -154,11 +145,7 @@ def test_reordered_tool_name_dispatches_to_canonical():
         return "jira results"
 
     composite = _composite({"search_jira_issues": _search})
-    result = asyncio.run(
-        composite.execute_tool(
-            ToolCall(id="t1", name="jira_search_issues", arguments={"jql": "x"})
-        )
-    )
+    result = asyncio.run(composite.execute_tool(ToolCall(id="t1", name="jira_search_issues", arguments={"jql": "x"})))
     assert not result.is_error
     assert result.content == "jira results"
 
@@ -193,14 +180,8 @@ def test_ambiguous_token_match_does_not_autodispatch():
     async def _b(**_kw):
         return "B"
 
-    composite = _composite(
-        {"search_jira_issues": _a, "issues_jira_search": _b}
-    )
-    result = asyncio.run(
-        composite.execute_tool(
-            ToolCall(id="t3", name="jira_search_issues", arguments={})
-        )
-    )
+    composite = _composite({"search_jira_issues": _a, "issues_jira_search": _b})
+    result = asyncio.run(composite.execute_tool(ToolCall(id="t3", name="jira_search_issues", arguments={})))
     assert result.is_error
     assert "No executor registered" in result.content
 
@@ -213,11 +194,7 @@ def test_one_char_typo_is_not_token_equivalent_and_still_errors():
         return "ok"
 
     composite = _composite({"create_calendar_event": _noop})
-    result = asyncio.run(
-        composite.execute_tool(
-            ToolCall(id="t4", name="create_calender_event", arguments={})
-        )
-    )
+    result = asyncio.run(composite.execute_tool(ToolCall(id="t4", name="create_calender_event", arguments={})))
     assert result.is_error
     assert "No executor registered" in result.content
 
@@ -252,11 +229,7 @@ def test_reordered_dispatch_works_across_multiple_add_tools_batches():
     _register(composite, "get_notion_page", _other)
     _register(composite, "search_jira_issues", _search)
 
-    result = asyncio.run(
-        composite.execute_tool(
-            ToolCall(id="t5", name="jira_search_issues", arguments={})
-        )
-    )
+    result = asyncio.run(composite.execute_tool(ToolCall(id="t5", name="jira_search_issues", arguments={})))
     assert not result.is_error
     assert result.content == "jira results"
 
@@ -278,14 +251,8 @@ def test_reordered_dispatch_still_unique_after_tool_replacement():
     _register(composite, "search_jira_issues", _new)  # replace, same name
 
     # Index has exactly one entry for this token key (no duplicate).
-    assert composite.name_resolver.token_matches("search_jira_issues") == [
-        "search_jira_issues"
-    ]
+    assert composite.name_resolver.token_matches("search_jira_issues") == ["search_jira_issues"]
 
-    result = asyncio.run(
-        composite.execute_tool(
-            ToolCall(id="t6", name="jira_search_issues", arguments={})
-        )
-    )
+    result = asyncio.run(composite.execute_tool(ToolCall(id="t6", name="jira_search_issues", arguments={})))
     assert not result.is_error
     assert result.content == "new"

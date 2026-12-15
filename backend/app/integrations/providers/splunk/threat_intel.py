@@ -18,14 +18,8 @@ from urllib.parse import quote
 from app.integrations.http import format_entity_list
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._common import (
-    MAX_RESULTS,
-    SOURCE,
-    THREAT_INTEL_COLLECTIONS,
-    ApiFn,
-    safe_int,
-    trunc,
-)
+from ._common import (MAX_RESULTS, SOURCE, THREAT_INTEL_COLLECTIONS, ApiFn,
+                      safe_int, trunc)
 
 _TI_ACTIONS = ("update", "delete")
 _TI_PATH = "/services/data/threat_intel/item"
@@ -49,7 +43,7 @@ def _coerce_item(item: Any) -> tuple[dict | None, str | None]:
         try:
             parsed = json.loads(s)
         except (ValueError, TypeError):
-            return None, "Error: item must be a JSON object of indicator fields, e.g. {\"ip\": \"1.2.3.4\"}."
+            return None, 'Error: item must be a JSON object of indicator fields, e.g. {"ip": "1.2.3.4"}.'
         if not isinstance(parsed, dict) or not parsed:
             return None, "Error: item must be a non-empty JSON object."
         return parsed, None
@@ -88,9 +82,7 @@ def register(base_url: str, api: ApiFn, executor: CallableToolExecutor) -> list[
         rows = _rows(data)
 
         def _fmt(r: dict) -> str:
-            fields = ", ".join(
-                f"{k}={trunc(v, 60)}" for k, v in r.items() if not k.startswith("_")
-            )
+            fields = ", ".join(f"{k}={trunc(v, 60)}" for k, v in r.items() if not k.startswith("_"))
             return f"  _key: {r.get('_key', '?')} | {fields or '(no indicator fields)'}"
 
         return format_entity_list(
@@ -152,9 +144,7 @@ def register(base_url: str, api: ApiFn, executor: CallableToolExecutor) -> list[
         path = f"{_TI_PATH}/{quote(collection, safe='')}/{quote(item_key.strip(), safe='')}"
 
         if act == "delete":
-            _, err = await api(
-                "delete", path, f"delete threat intel {item_key} from {collection}"
-            )
+            _, err = await api("delete", path, f"delete threat intel {item_key} from {collection}")
             return err or f"Indicator {item_key} deleted from '{collection}'."
 
         # update
@@ -178,9 +168,7 @@ def register(base_url: str, api: ApiFn, executor: CallableToolExecutor) -> list[
     executor.register("add_splunk_es_threat_intel", add_splunk_es_threat_intel)
     executor.register("manage_splunk_es_threat_intel", manage_splunk_es_threat_intel)
 
-    _collections_desc = "; ".join(
-        f"{name} ({fields})" for name, fields in THREAT_INTEL_COLLECTIONS.items()
-    )
+    _collections_desc = "; ".join(f"{name} ({fields})" for name, fields in THREAT_INTEL_COLLECTIONS.items())
 
     return [
         ToolDefinition(
@@ -210,9 +198,9 @@ def register(base_url: str, api: ApiFn, executor: CallableToolExecutor) -> list[
                 "Add an indicator (IOC) to a Splunk Enterprise Security threat-intel "
                 "collection so ES correlation searches match on it (creating "
                 "intelligence). Provide 'item' as a JSON object matching the "
-                "collection's fields, e.g. ip_intel -> {\"ip\": \"1.2.3.4\"}, "
-                "file_intel -> {\"file_hash\": \"...\"}, domain via http_intel/ip_intel "
-                "-> {\"domain\": \"evil.com\"}."
+                'collection\'s fields, e.g. ip_intel -> {"ip": "1.2.3.4"}, '
+                'file_intel -> {"file_hash": "..."}, domain via http_intel/ip_intel '
+                '-> {"domain": "evil.com"}.'
             ),
             input_schema={
                 "type": "object",

@@ -153,9 +153,7 @@ async def distinct_ids_by_prefix(
     return [(row[0], "") for row in (await db.execute(stmt)).all()]
 
 
-def resolved_or_refused(
-    value: Any, noun: str, candidates: Sequence[tuple[object, str]]
-) -> tuple[Any, str | None]:
+def resolved_or_refused(value: Any, noun: str, candidates: Sequence[tuple[object, str]]) -> tuple[Any, str | None]:
     """``(full id, None)`` for one candidate, ``(value, None)`` for none (the
     tool answers its usual not found), ``(value, refusal)`` for several."""
     if len(candidates) == 1:

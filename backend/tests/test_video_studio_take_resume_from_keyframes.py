@@ -14,10 +14,10 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import pytest
-
 from app.models.video_studio import JOB_PENDING, JOB_READY, VideoTake
 from app.services import orchestration_reconciler
-from app.services.video_studio import capture, jobs, runners, take_repair, take_state
+from app.services.video_studio import (capture, jobs, runners, take_repair,
+                                       take_state)
 from app.services.video_studio.spec import validate_take_script
 
 USER_ID = uuid.uuid4()

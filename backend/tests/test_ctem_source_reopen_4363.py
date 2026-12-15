@@ -21,7 +21,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.models.ctem_case import CtemCase, CtemCaseIssue
 from app.services import ctem_case_loop as loop
 from app.services import ctem_dependabot_gone as gone
@@ -110,7 +109,12 @@ async def test_a_reopened_alert_reopens_a_case_its_source_close_resolved() -> No
 
     db = ReopenSession([signal], [member, _state_event(loop.rules.SYSTEM_ACTOR)], case)
     events = loop.PendingEvents()
-    assert await loop.reopen_signal_members(db, organization_id=ORG, provider="github", external_id="1:775", events=events, now=NOW) == 1
+    assert (
+        await loop.reopen_signal_members(
+            db, organization_id=ORG, provider="github", external_id="1:775", events=events, now=NOW
+        )
+        == 1
+    )
     assert member.open is True and case.state == "new" and case.resolution_kind is None
     assert [name for name, _, _ in events.items] == [loop.CASE_REOPENED]
     assert db.events("state")[-1].to_value == "new"
@@ -121,7 +125,10 @@ async def test_a_reopened_alert_whose_member_is_open_writes_nothing() -> None:
     signal = _signal(case_id=case.id, trigger_path="code_flaw", state="case_opened")
     db = ReopenSession([signal], [None], case)  # the member read filters open=False: none
     events = loop.PendingEvents()
-    assert await loop.reopen_signal_members(db, organization_id=ORG, provider="github", external_id="1:775", events=events) == 0
+    assert (
+        await loop.reopen_signal_members(db, organization_id=ORG, provider="github", external_id="1:775", events=events)
+        == 0
+    )
     assert db.added == [] and events.items == []
     assert await loop.reopen_signal_members(db, organization_id=ORG, provider="github", external_id="") == 0
 
@@ -132,7 +139,10 @@ async def test_a_persons_close_is_never_undone() -> None:
     member = _member(case, signal, open_=False)
     db = ReopenSession([signal], [member], case)
     events = loop.PendingEvents()
-    assert await loop.reopen_signal_members(db, organization_id=ORG, provider="github", external_id="1:775", events=events) == 1
+    assert (
+        await loop.reopen_signal_members(db, organization_id=ORG, provider="github", external_id="1:775", events=events)
+        == 1
+    )
     # The member counts under open_at_source_count; the decision stands.
     assert member.open is True and case.state == "accepted_risk" and case.accepted_reason == "compensating control"
     assert events.items == [] and db.events("state") == []
@@ -213,7 +223,9 @@ async def test_reopen_at_source_commits_and_publishes(monkeypatch: pytest.Monkey
     async def _primary(_db: Any) -> SimpleNamespace:
         return SimpleNamespace(id=ORG)
 
-    async def _reopen(_db: Any, *, organization_id: Any, provider: str, external_id: str, events: Any, note: Any) -> int:
+    async def _reopen(
+        _db: Any, *, organization_id: Any, provider: str, external_id: str, events: Any, note: Any
+    ) -> int:
         calls.append(f"reopen {provider} {external_id}")
         return 1
 
@@ -256,7 +268,9 @@ async def test_the_daily_pass_reopens_a_closed_member_whose_alert_is_open(monkey
 
     reopened: list[tuple[str, str]] = []
 
-    async def _reopen(_db: Any, *, organization_id: Any, provider: str, external_id: str, events: Any, note: str) -> int:
+    async def _reopen(
+        _db: Any, *, organization_id: Any, provider: str, external_id: str, events: Any, note: str
+    ) -> int:
         reopened.append((external_id, note))
         return 1
 

@@ -9,8 +9,8 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
-from app.services.builtin_tools import build_generate_file_tool, load_custom_tools
+from app.services.builtin_tools import (build_generate_file_tool,
+                                        load_custom_tools)
 from app.services.chat_messages import parse_attachments
 from app.tools.base import FileContext, ToolCall
 
@@ -174,9 +174,7 @@ async def test_load_custom_tools_captures_output_files(monkeypatch):
 
     ctx = FileContext()
     composite.executor.file_context = ctx
-    result = await composite.executor.execute_tool(
-        ToolCall(id="call-2", name="csv_tool", arguments={})
-    )
+    result = await composite.executor.execute_tool(ToolCall(id="call-2", name="csv_tool", arguments={}))
 
     assert result.is_error is False
     assert result.content == "done"
@@ -219,9 +217,7 @@ async def test_generate_file_tool_stamps_assignment_run_id(monkeypatch):
         captured.update(kwargs)
         return created
 
-    monkeypatch.setattr(
-        "app.services.builtin_tools._persist_generated_file", _fake_persist
-    )
+    monkeypatch.setattr("app.services.builtin_tools._persist_generated_file", _fake_persist)
 
     run_id = str(uuid.uuid4())
     _defs, executor = build_generate_file_tool(
@@ -241,8 +237,7 @@ async def test_generate_file_tool_stamps_assignment_run_id(monkeypatch):
 
     assert result.is_error is False
     assert captured["assignment_run_id"] == run_id, (
-        "generate_file must persist the delegation run id so the file is "
-        "downloadable from the run detail page"
+        "generate_file must persist the delegation run id so the file is downloadable from the run detail page"
     )
     assert captured["conversation_id"] is None
 
@@ -292,13 +287,9 @@ async def test_load_custom_tools_stamps_assignment_run_id_on_output_files(monkey
             s3_object_name="assignments/run/export.csv",
         )
 
-    monkeypatch.setattr(
-        "app.services.builtin_tools.execute_tool_auto", _fake_exec, raising=False
-    )
+    monkeypatch.setattr("app.services.builtin_tools.execute_tool_auto", _fake_exec, raising=False)
     monkeypatch.setattr("app.services.custom_tool_executor.execute_tool_auto", _fake_exec)
-    monkeypatch.setattr(
-        "app.services.builtin_tools._persist_generated_file", _fake_persist
-    )
+    monkeypatch.setattr("app.services.builtin_tools._persist_generated_file", _fake_persist)
 
     run_id = str(uuid.uuid4())
     await load_custom_tools(
@@ -312,9 +303,7 @@ async def test_load_custom_tools_stamps_assignment_run_id_on_output_files(monkey
     assert composite.executor is not None
 
     composite.executor.file_context = FileContext()
-    result = await composite.executor.execute_tool(
-        ToolCall(id="call-run-2", name="csv_tool", arguments={})
-    )
+    result = await composite.executor.execute_tool(ToolCall(id="call-run-2", name="csv_tool", arguments={}))
 
     assert result.is_error is False
     assert captured["assignment_run_id"] == run_id, (
@@ -361,16 +350,10 @@ def test_run_agent_chat_links_generated_files_to_parent_run():
         if name not in targets:
             continue
         for kw in node.keywords:
-            if (
-                kw.arg == "assignment_run_id"
-                and isinstance(kw.value, ast.Name)
-                and kw.value.id == "parent_run_id"
-            ):
+            if kw.arg == "assignment_run_id" and isinstance(kw.value, ast.Name) and kw.value.id == "parent_run_id":
                 wired.add(name)
 
-    assert "build_generate_file_tool" in wired and (
-        wired & custom_loader_names
-    ), (
+    assert "build_generate_file_tool" in wired and (wired & custom_loader_names), (
         "run_agent_chat must call build_generate_file_tool AND the custom-tool "
         "loader (load_custom_and_mcp_tools or load_custom_tools) with "
         f"assignment_run_id=parent_run_id; wired={sorted(wired)}"
@@ -378,22 +361,14 @@ def test_run_agent_chat_links_generated_files_to_parent_run():
 
 
 def test_parse_attachments_uses_message_scoped_download_url():
-    msg_meta = json.dumps(
-        {
-            "attachments": [
-                {"filename": "bundle.json", "type": "json", "size": 12, "file_id": "f-1"}
-            ]
-        }
-    )
+    msg_meta = json.dumps({"attachments": [{"filename": "bundle.json", "type": "json", "size": 12, "file_id": "f-1"}]})
     parsed = parse_attachments(
         msg_meta,
         conversation_id="conv-1",
         message_id="msg-1",
     )
     assert parsed is not None
-    assert parsed[0]["download_url"] == (
-        "/api/v1/chat/conversations/conv-1/messages/msg-1/files/f-1/download"
-    )
+    assert parsed[0]["download_url"] == ("/api/v1/chat/conversations/conv-1/messages/msg-1/files/f-1/download")
 
 
 # ──────────────────────────────────────────────────────────────────────────
@@ -474,8 +449,7 @@ def test_attachment_meta_extension_fallback(filename, content_type, expected_typ
     )
     meta = attachment_meta_from_file_attachment(fa)
     assert meta["type"] == expected_type, (
-        f"filename={filename!r} content_type={content_type!r} → expected "
-        f"type={expected_type!r}, got {meta['type']!r}"
+        f"filename={filename!r} content_type={content_type!r} → expected type={expected_type!r}, got {meta['type']!r}"
     )
 
 
@@ -543,16 +517,21 @@ def test_frontend_upload_limit_is_the_upload_endpoints():
     be refused."""
     from app.services.file_storage import MAX_UPLOAD_SIZE_BYTES
 
-    constants = (
-        pathlib.Path(__file__).resolve().parents[2] / "frontend" / "src" / "lib" / "constants.ts"
-    ).read_text(encoding="utf-8")
+    constants = (pathlib.Path(__file__).resolve().parents[2] / "frontend" / "src" / "lib" / "constants.ts").read_text(
+        encoding="utf-8"
+    )
     match = re.search(r"export const MAX_CHAT_UPLOAD_SIZE_MB = (\d+);", constants)
     assert match, "MAX_CHAT_UPLOAD_SIZE_MB is no longer a plain number in constants.ts"
     assert "export const MAX_CHAT_UPLOAD_SIZE_BYTES = MAX_CHAT_UPLOAD_SIZE_MB * 1024 * 1024;" in constants
     assert int(match.group(1)) * 1024 * 1024 == MAX_UPLOAD_SIZE_BYTES
     # The composer is the chat panel's, which takes the limit for each file.
     panel = (
-        pathlib.Path(__file__).resolve().parents[2] / "frontend" / "src" / "components" / "chat-panel" / "XtmChatPanel.tsx"
+        pathlib.Path(__file__).resolve().parents[2]
+        / "frontend"
+        / "src"
+        / "components"
+        / "chat-panel"
+        / "XtmChatPanel.tsx"
     ).read_text(encoding="utf-8")
     assert "maxFileSize={MAX_CHAT_UPLOAD_SIZE_BYTES}" in panel
 
@@ -579,9 +558,7 @@ async def test_persist_generated_file_canonicalises_s3_prefix(monkeypatch):
     # NOT class — the latter is read-only on the bound method descriptor)
     # so the closure-scoped import of ``file_storage`` inside
     # ``_persist_generated_file`` resolves to our fake.
-    monkeypatch.setattr(
-        fs_module.file_storage, "upload", _fake_upload, raising=False
-    )
+    monkeypatch.setattr(fs_module.file_storage, "upload", _fake_upload, raising=False)
 
     # Uppercase UUID with mixed casing — ``safe_uuid`` parses it,
     # then ``str(uuid)`` normalises it to lowercase. ``uuid.UUID``
@@ -621,9 +598,7 @@ async def test_persist_generated_file_canonicalises_s3_prefix(monkeypatch):
         ("application/pdf", "application/pdf"),
     ],
 )
-async def test_persist_generated_file_normalizes_content_type(
-    monkeypatch, raw_content_type, expected
-):
+async def test_persist_generated_file_normalizes_content_type(monkeypatch, raw_content_type, expected):
     """``_persist_generated_file`` is the single persistence point for agent
     artifacts (``build_generate_file_tool`` + custom-tool ``$output_files``).
     A caller (notably ``$output_files``, which forwards the tool-provided MIME
@@ -642,9 +617,7 @@ async def test_persist_generated_file_normalizes_content_type(
         captured["content_type"] = content_type
         return f"{prefix}/abc123"
 
-    monkeypatch.setattr(
-        fs_module.file_storage, "upload", _fake_upload, raising=False
-    )
+    monkeypatch.setattr(fs_module.file_storage, "upload", _fake_upload, raising=False)
 
     from app.services.builtin_tools import _shared
 
@@ -711,8 +684,7 @@ async def test_generate_file_renders_pdf_via_playwright(monkeypatch):
         # The PDF rendering path MUST have replaced the raw HTML content
         # with the rendered PDF bytes before reaching _persist.
         assert _kwargs["raw_bytes"].startswith(b"%PDF-"), (
-            "raw_bytes must be the rendered PDF, not the source HTML — got "
-            f"{_kwargs['raw_bytes'][:32]!r}"
+            f"raw_bytes must be the rendered PDF, not the source HTML — got {_kwargs['raw_bytes'][:32]!r}"
         )
         assert _kwargs["content_type"] == "application/pdf"
         return created
@@ -744,8 +716,7 @@ async def test_generate_file_renders_pdf_via_playwright(monkeypatch):
     assert result.is_error is False
     assert pdf_calls, "Playwright renderer must be invoked for PDF output"
     assert "OpenCTI report" in str(pdf_calls[0]["content"]), (
-        f"Renderer must receive the original Markdown/HTML content; got: "
-        f"{pdf_calls[0]['content']!r}"
+        f"Renderer must receive the original Markdown/HTML content; got: {pdf_calls[0]['content']!r}"
     )
     # Title is the filename stem so the rendered HTML <title> isn't empty.
     assert pdf_calls[0]["title"] == "report", pdf_calls[0]["title"]
@@ -762,14 +733,10 @@ async def test_generate_file_html_stored_verbatim(monkeypatch):
     from app.services import builtin_tools, pdf_render
 
     async def _fail_render(*_args, **_kwargs):
-        raise AssertionError(
-            "_render_text_to_pdf must NOT be called for HTML file generation"
-        )
+        raise AssertionError("_render_text_to_pdf must NOT be called for HTML file generation")
 
     def _fail_markdown(*_args, **_kwargs):
-        raise AssertionError(
-            "render_markdown_to_html must NOT be called for HTML file generation"
-        )
+        raise AssertionError("render_markdown_to_html must NOT be called for HTML file generation")
 
     monkeypatch.setattr(builtin_tools, "_render_text_to_pdf", _fail_render)
     monkeypatch.setattr(pdf_render, "render_markdown_to_html", _fail_markdown)
@@ -882,14 +849,10 @@ async def test_generate_file_normalizes_pdf_content_type(monkeypatch, raw_conten
     )
 
     assert result.is_error is False
-    assert pdf_calls, (
-        f"content_type={raw_content_type!r} must route to the PDF renderer, "
-        "not be byte-encoded as text"
-    )
+    assert pdf_calls, f"content_type={raw_content_type!r} must route to the PDF renderer, not be byte-encoded as text"
     assert persisted["raw_bytes"].startswith(b"%PDF-")
     assert persisted["content_type"] == "application/pdf", (
-        "stored content_type must be the normalized base MIME; got "
-        f"{persisted['content_type']!r}"
+        f"stored content_type must be the normalized base MIME; got {persisted['content_type']!r}"
     )
 
 
@@ -941,9 +904,7 @@ async def test_generate_file_pdf_render_failure_returns_friendly_error(monkeypat
 
     assert result.is_error is True
     assert "PDF rendering failed" in result.content
-    assert persist_called["v"] is False, (
-        "Failed PDF render must NOT persist a zero-byte FileAttachment row"
-    )
+    assert persist_called["v"] is False, "Failed PDF render must NOT persist a zero-byte FileAttachment row"
 
 
 @pytest.mark.asyncio
@@ -1003,9 +964,7 @@ async def test_generate_file_pdf_base64_path_bypasses_renderer(monkeypatch):
     )
 
     assert result.is_error is False
-    assert render_called["v"] is False, (
-        "base64-encoded PDF input MUST bypass the Playwright renderer"
-    )
+    assert render_called["v"] is False, "base64-encoded PDF input MUST bypass the Playwright renderer"
 
 
 @pytest.mark.parametrize(
@@ -1046,7 +1005,7 @@ def test_wrap_content_as_html_detects_existing_html(html_input, should_wrap):
     wrapped = wrap_content_as_html(html_input, title="t")
     # The wrapper always carries our charset declaration so the renderer
     # picks up UTF-8 regardless of the source.
-    assert "charset=\"utf-8\"" in wrapped
+    assert 'charset="utf-8"' in wrapped
     assert "<title>t</title>" in wrapped
     if not should_wrap:
         # Real HTML is embedded verbatim — never Markdown-rendered, never
@@ -1055,7 +1014,7 @@ def test_wrap_content_as_html_detects_existing_html(html_input, should_wrap):
     # Markdown / plain text is rendered to HTML. The ``<pre>`` plaintext
     # block is now only the last-resort fallback when Markdown rendering
     # raises, so it must not appear for these well-formed inputs.
-    assert "<pre class=\"rendered-plaintext\">" not in wrapped
+    assert '<pre class="rendered-plaintext">' not in wrapped
 
 
 def test_wrap_content_renders_markdown_to_html():
@@ -1064,14 +1023,7 @@ def test_wrap_content_renders_markdown_to_html():
     of a wall of literal '#' and '|' characters."""
     from app.services.pdf_render import wrap_content_as_html
 
-    md = (
-        "# Report\n\n"
-        "| Field | Value |\n"
-        "|-------|-------|\n"
-        "| Author | ACME |\n\n"
-        "- one\n"
-        "- two\n"
-    )
+    md = "# Report\n\n| Field | Value |\n|-------|-------|\n| Author | ACME |\n\n- one\n- two\n"
     wrapped = wrap_content_as_html(md, title="t")
 
     assert "<h1>Report</h1>" in wrapped
@@ -1128,8 +1080,7 @@ def test_guess_content_type_covers_agent_artifacts(filename, expected_mime):
     from app.services.file_storage import guess_content_type
 
     assert guess_content_type(filename) == expected_mime, (
-        f"{filename!r} → expected {expected_mime!r}, "
-        f"got {guess_content_type(filename)!r}"
+        f"{filename!r} → expected {expected_mime!r}, got {guess_content_type(filename)!r}"
     )
 
 
@@ -1233,9 +1184,8 @@ async def test_download_file_rejects_null_user_without_any_scope_binding():
     must NOT be downloadable. The previous shape granted access to any
     authenticated user — this assertion locks that hole down for good.
     """
-    from fastapi import HTTPException
-
     from app.api.v1 import chat as chat_api
+    from fastapi import HTTPException
 
     file_att = SimpleNamespace(
         id=uuid.uuid4(),
@@ -1280,9 +1230,7 @@ async def test_download_file_grants_null_user_conversation_scope(monkeypatch):
     # check is ``conversation_access(...)``, which needs ``user_id`` and
     # ``link_access`` to tell an owner from a shared viewer from a stranger —
     # it can no longer be satisfied by a bare truthy id.
-    conv_row = SimpleNamespace(
-        id=conv_uuid, user_id=user_uuid, link_access="private"
-    )
+    conv_row = SimpleNamespace(id=conv_uuid, user_id=user_uuid, link_access="private")
     db = _DownloadStubDB([file_att, conv_row])
     user = SimpleNamespace(id=user_uuid, role="user")
 
@@ -1344,14 +1292,11 @@ async def test_download_file_rejects_null_user_run_when_run_is_company_managed_a
     NULL-user fast-path. ``require_run_access`` raises 403, the file
     download falls through to its own 403, and a non-admin user can't
     enumerate / exfiltrate run outputs they're not entitled to see."""
+    from app.api.v1 import chat as chat_api
     from fastapi import HTTPException
 
-    from app.api.v1 import chat as chat_api
-
     run_uuid = uuid.uuid4()
-    run = SimpleNamespace(
-        id=run_uuid, user_id=None, is_company_managed=True
-    )  # company-managed
+    run = SimpleNamespace(id=run_uuid, user_id=None, is_company_managed=True)  # company-managed
     file_att = SimpleNamespace(
         id=uuid.uuid4(),
         user_id=None,
@@ -1425,9 +1370,7 @@ class _RunDetailDB:
         return self._queue.pop(0)
 
 
-def _make_run_detail_fixtures(
-    *, run_user_id, attachment_source="agent_download", is_company_managed=None
-):
+def _make_run_detail_fixtures(*, run_user_id, attachment_source="agent_download", is_company_managed=None):
     """Build the run / agent / assignment / attachment stubs shared by the
     ``get_run_detail`` visibility tests below.
 
@@ -1450,9 +1393,7 @@ def _make_run_detail_fixtures(
         # A run with no owner is company-managed under the always-set-owner
         # model; a run with an owner is personal — unless explicitly
         # overridden (company-managed run carrying a run-as owner).
-        is_company_managed=(
-            (run_user_id is None) if is_company_managed is None else is_company_managed
-        ),
+        is_company_managed=((run_user_id is None) if is_company_managed is None else is_company_managed),
         status="completed",
         messages=None,
         notification_sent=False,
@@ -1481,9 +1422,7 @@ def _make_run_detail_fixtures(
         created_at=datetime.datetime(2026, 5, 29, tzinfo=datetime.UTC),
     )
     agent = SimpleNamespace(name="Agent", icon="Bot")
-    assignment = SimpleNamespace(
-        name="Assignment", notify_on_complete=False, show_in_digest=False
-    )
+    assignment = SimpleNamespace(name="Assignment", notify_on_complete=False, show_in_digest=False)
     attachment = SimpleNamespace(
         id=uuid.uuid4(),
         filename="cm-run.csv",
@@ -1540,9 +1479,7 @@ async def test_get_run_detail_surfaces_attachments_to_admin_on_company_managed_r
     assert resp.attachments is not None
     assert len(resp.attachments) == 1
     assert resp.attachments[0].filename == "cm-run.csv"
-    assert resp.attachments[0].download_url.endswith(
-        f"/chat/files/{attachment.id}/download"
-    )
+    assert resp.attachments[0].download_url.endswith(f"/chat/files/{attachment.id}/download")
     # ``agent_download`` provenance → ``download_file`` render intent.
     assert resp.attachments[0].file_tag == "download_file"
 
@@ -1556,9 +1493,7 @@ async def test_get_run_detail_maps_working_file_tag_from_source():
     ``attachment_meta_from_file_attachment`` in ``chat.py``."""
     from app.api.v1 import assignments as assignments_api
 
-    run, agent, assignment, attachment = _make_run_detail_fixtures(
-        run_user_id=None, attachment_source="agent_working"
-    )
+    run, agent, assignment, attachment = _make_run_detail_fixtures(run_user_id=None, attachment_source="agent_working")
     db = _RunDetailDB(
         [
             _RunDetailResult(scalar=run),
@@ -1583,9 +1518,7 @@ async def test_get_run_detail_surfaces_attachments_to_run_owner():
     from app.api.v1 import assignments as assignments_api
 
     owner_uuid = uuid.uuid4()
-    run, agent, assignment, attachment = _make_run_detail_fixtures(
-        run_user_id=owner_uuid
-    )
+    run, agent, assignment, attachment = _make_run_detail_fixtures(run_user_id=owner_uuid)
     db = _RunDetailDB(
         [
             _RunDetailResult(scalar=run),
@@ -1615,9 +1548,7 @@ async def test_get_run_detail_hides_attachments_from_run_as_user_on_company_mana
 
     viewer_id = uuid.uuid4()
     # Company-managed run that carries a run-as owner = the (non-admin) viewer.
-    run, agent, assignment, _attachment = _make_run_detail_fixtures(
-        run_user_id=viewer_id
-    )
+    run, agent, assignment, _attachment = _make_run_detail_fixtures(run_user_id=viewer_id)
     run.is_company_managed = True
     # No attachment result queued: the gate must short-circuit before querying.
     db = _RunDetailDB(
@@ -1733,15 +1664,9 @@ async def test_output_files_skip_warnings_include_idx_and_filename(
             s3_object_name="key/x",
         )
 
-    monkeypatch.setattr(
-        "app.services.builtin_tools.execute_tool_auto", _fake_exec, raising=False
-    )
-    monkeypatch.setattr(
-        "app.services.custom_tool_executor.execute_tool_auto", _fake_exec
-    )
-    monkeypatch.setattr(
-        "app.services.builtin_tools._persist_generated_file", _fake_persist
-    )
+    monkeypatch.setattr("app.services.builtin_tools.execute_tool_auto", _fake_exec, raising=False)
+    monkeypatch.setattr("app.services.custom_tool_executor.execute_tool_auto", _fake_exec)
+    monkeypatch.setattr("app.services.builtin_tools._persist_generated_file", _fake_persist)
 
     await load_custom_tools(
         db,
@@ -1754,14 +1679,12 @@ async def test_output_files_skip_warnings_include_idx_and_filename(
     composite.executor.file_context = FileContext()
 
     with caplog.at_level(_logging.WARNING, logger=builtin_tools.logger.name):
-        await composite.executor.execute_tool(
-            ToolCall(id="call-multi", name="multi_output_tool", arguments={})
-        )
+        await composite.executor.execute_tool(ToolCall(id="call-multi", name="multi_output_tool", arguments={}))
 
     warning_records = [
-        record for record in caplog.records
-        if record.levelno == _logging.WARNING
-        and "Skipping $output_files entry" in record.message
+        record
+        for record in caplog.records
+        if record.levelno == _logging.WARNING and "Skipping $output_files entry" in record.message
     ]
     assert warning_records, (
         f"expected a 'Skipping $output_files entry' WARNING containing "
@@ -1772,10 +1695,9 @@ async def test_output_files_skip_warnings_include_idx_and_filename(
     # ``0`` and the offender is always the second item in the test
     # fixtures above).
     matched = [
-        r for r in warning_records
-        if expected_marker in r.message
-        and expected_filename in r.message
-        and "entry 1" in r.message
+        r
+        for r in warning_records
+        if expected_marker in r.message and expected_filename in r.message and "entry 1" in r.message
     ]
     assert matched, (
         f"WARNING must include entry index AND filename {expected_filename!r}; "
@@ -1833,8 +1755,7 @@ def test_ctem_assistant_wires_generate_file_by_default():
     assert ctem is not None, "ctem-assistant must exist in BUILTIN_AGENTS"
     # ``generate_file`` is a function of the ``files`` group (#5257: stored ids are groups).
     assert "files" in ctem["builtin_tool_ids"], (
-        "ctem-assistant must wire ``generate_file`` (group ``files``) by default; got "
-        f"{ctem['builtin_tool_ids']!r}"
+        f"ctem-assistant must wire ``generate_file`` (group ``files``) by default; got {ctem['builtin_tool_ids']!r}"
     )
 
     xtm_one = by_slug.get("xtm-one-assistant")
@@ -1885,9 +1806,7 @@ def test_general_assistant_seeds_generate_file_by_default():
 
     # The env-driven boot seed (DEFAULT_GENERAL_ASSISTANT_MODEL) constructs
     # the row too, in main.py, and must not fall behind the API sites.
-    main_source = (
-        pathlib.Path(__file__).resolve().parents[1] / "app" / "main.py"
-    ).read_text(encoding="utf-8")
+    main_source = (pathlib.Path(__file__).resolve().parents[1] / "app" / "main.py").read_text(encoding="utf-8")
     assert "_GAConfig(" in main_source
     assert "builtin_tool_ids=list(_GA_DEFAULT_TOOLS)" in main_source
     assert 'builtin_tool_ids=["generate_file"]' not in main_source
@@ -1939,13 +1858,9 @@ def test_general_chat_does_not_shadow_caller_provided_file_context():
 
     for assignment in assignments:
         prefix = source[: assignment.start()]
-        prior_lines = [
-            line for line in prefix.splitlines()
-            if line.strip() and not line.strip().startswith("#")
-        ]
+        prior_lines = [line for line in prefix.splitlines() if line.strip() and not line.strip().startswith("#")]
         assert prior_lines, (
-            "no statements before load_conversation_files? source dump:\n"
-            + source[: assignment.start() + 200]
+            "no statements before load_conversation_files? source dump:\n" + source[: assignment.start() + 200]
         )
         guard_line = prior_lines[-1]
         assert "if file_context is None" in guard_line, (
@@ -1977,14 +1892,12 @@ def test_general_chat_does_not_shadow_caller_provided_file_context():
     [
         "Base64",  # common typo — base64 with a capital B
         "BASE64",  # capital
-        "hex",     # caller mistakenly thinks hex is supported
+        "hex",  # caller mistakenly thinks hex is supported
         "binary",  # caller mistakenly thinks binary is supported
         "latin-1",  # any other encoding
     ],
 )
-async def test_output_files_skips_entries_with_unsupported_encoding(
-    monkeypatch, caplog, bad_encoding
-):
+async def test_output_files_skips_entries_with_unsupported_encoding(monkeypatch, caplog, bad_encoding):
     """Mirrors ``build_generate_file_tool``'s accepted-encoding set.
 
     A typo'd or otherwise unknown ``encoding`` value MUST cause the
@@ -2034,15 +1947,9 @@ async def test_output_files_skips_entries_with_unsupported_encoding(
             s3_object_name="key/x",
         )
 
-    monkeypatch.setattr(
-        "app.services.builtin_tools.execute_tool_auto", _fake_exec, raising=False
-    )
-    monkeypatch.setattr(
-        "app.services.custom_tool_executor.execute_tool_auto", _fake_exec
-    )
-    monkeypatch.setattr(
-        "app.services.builtin_tools._persist_generated_file", _fake_persist
-    )
+    monkeypatch.setattr("app.services.builtin_tools.execute_tool_auto", _fake_exec, raising=False)
+    monkeypatch.setattr("app.services.custom_tool_executor.execute_tool_auto", _fake_exec)
+    monkeypatch.setattr("app.services.builtin_tools._persist_generated_file", _fake_persist)
 
     await load_custom_tools(
         db,
@@ -2055,16 +1962,15 @@ async def test_output_files_skips_entries_with_unsupported_encoding(
     composite.executor.file_context = FileContext()
 
     with caplog.at_level(_logging.WARNING, logger=builtin_tools.logger.name):
-        await composite.executor.execute_tool(
-            ToolCall(id="call-bad-enc", name="bad_encoding_tool", arguments={})
-        )
+        await composite.executor.execute_tool(ToolCall(id="call-bad-enc", name="bad_encoding_tool", arguments={}))
 
     # The skip WARNING must include all of: the entry index, the
     # filename, the literal ``unsupported encoding`` phrase, and the
     # repr of the bad encoding value (so a tool author grepping for
     # the typo immediately finds the rejected entry).
     matched = [
-        record for record in caplog.records
+        record
+        for record in caplog.records
         if record.levelno == _logging.WARNING
         and "Skipping $output_files entry 1" in record.message
         and "bad.bin" in record.message
@@ -2102,10 +2008,10 @@ def test_output_files_accepted_encoding_set_matches_generate_file(
     # 1. The agent-facing tool's accepted-encoding tuple must include
     # this value.
     agent_src = inspect.getsource(builtin_tools.build_generate_file_tool)
-    assert "(None, \"\", \"utf-8\", \"text\")" in agent_src, (
+    assert '(None, "", "utf-8", "text")' in agent_src, (
         "build_generate_file_tool's accepted-encoding tuple shape "
         "drifted away from the canonical "
-        "(None, \"\", \"utf-8\", \"text\") form — update this test "
+        '(None, "", "utf-8", "text") form — update this test '
         "AND the $output_files matching tuple in load_custom_tools "
         "together"
     )
@@ -2116,11 +2022,11 @@ def test_output_files_accepted_encoding_set_matches_generate_file(
     # We assert the literal token shape rather than parsing the AST
     # because the tuple is inline inside the loop.
     custom_src = inspect.getsource(builtin_tools.load_custom_tools)
-    expected = "(None, \"\", \"utf-8\", \"text\", \"base64\")"
+    expected = '(None, "", "utf-8", "text", "base64")'
     assert expected in custom_src, (
         f"$output_files loop in load_custom_tools must gate encodings via "
         f"the literal tuple {expected!r} (a typo'd "
-        f"encoding like \"Base64\" must NOT "
+        f'encoding like "Base64" must NOT '
         f"fall through to the utf-8 branch)"
     )
     # Sanity: the accepted-encoding parameter under test is one of the
@@ -2239,12 +2145,8 @@ async def test_download_message_file_streams_bytes_not_redirect(monkeypatch):
 
     from app.services import file_storage as file_storage_module
 
-    monkeypatch.setattr(
-        file_storage_module.file_storage, "download", _fake_download
-    )
-    monkeypatch.setattr(
-        file_storage_module.file_storage, "presigned_url", _fail_if_called
-    )
+    monkeypatch.setattr(file_storage_module.file_storage, "download", _fake_download)
+    monkeypatch.setattr(file_storage_module.file_storage, "presigned_url", _fail_if_called)
 
     response = await chat_api.download_message_file(
         conversation_id=str(conv_uuid),
@@ -2262,11 +2164,9 @@ async def test_download_message_file_streams_bytes_not_redirect(monkeypatch):
     # legacy and modern clients render the right name. ``export.csv``
     # is pure ASCII, so the two forms render identically.
     assert response.headers["content-disposition"] == (
-        'attachment; filename="export.csv"; filename*=UTF-8\'\'export.csv'
+        "attachment; filename=\"export.csv\"; filename*=UTF-8''export.csv"
     )
-    assert presigned_called["v"] is False, (
-        "presigned_url MUST NOT be called by download_message_file"
-    )
+    assert presigned_called["v"] is False, "presigned_url MUST NOT be called by download_message_file"
 
 
 def test_download_message_file_does_not_import_redirect_response():
@@ -2333,9 +2233,7 @@ def test_send_message_user_attachment_linkage_logs_on_failure():
     # And both sites must include a logger.exception call mentioning
     # the user-uploaded file linkage failure, so a regression that
     # restores the silent suppress trips on the missing log call too.
-    assert (
-        source.count("Failed to link user-uploaded file") >= 2
-    ), (
+    assert source.count("Failed to link user-uploaded file") >= 2, (
         "Both the REST send_message and WS chat handler must log at "
         "ERROR with 'Failed to link user-uploaded file ...' when the "
         "linkage UPDATE raises."
@@ -2376,20 +2274,14 @@ async def test_run_custom_normalises_no_output_files_result_to_string(monkeypatc
         # ``-> str | ToolResult`` annotation.
         return json.dumps({"result": {"counts": {"a": 1, "b": 2}}})
 
-    monkeypatch.setattr(
-        "app.services.builtin_tools.execute_tool_auto", _fake_exec, raising=False
-    )
-    monkeypatch.setattr(
-        "app.services.custom_tool_executor.execute_tool_auto", _fake_exec
-    )
+    monkeypatch.setattr("app.services.builtin_tools.execute_tool_auto", _fake_exec, raising=False)
+    monkeypatch.setattr("app.services.custom_tool_executor.execute_tool_auto", _fake_exec)
 
     await load_custom_tools(db, [tool_id], composite)
     assert composite.executor is not None
 
     composite.executor.file_context = FileContext()
-    result = await composite.executor.execute_tool(
-        ToolCall(id="call-norm", name="dict_result_tool", arguments={})
-    )
+    result = await composite.executor.execute_tool(ToolCall(id="call-norm", name="dict_result_tool", arguments={}))
 
     assert result.is_error is False
     assert isinstance(result.content, str), (
@@ -2419,16 +2311,14 @@ def test_run_custom_source_pins_no_output_files_normalisation():
 
     source = inspect.getsource(bt.load_custom_tools)
     # The bare return must be gone.
-    assert "return parsed_output.get(\"result\", raw_output)" not in source, (
+    assert 'return parsed_output.get("result", raw_output)' not in source, (
         "_run_custom must normalise the no-$output_files ``result`` "
         "payload via json.dumps; a "
         "regression to ``return parsed_output.get('result', raw_output)`` "
         "trips this assertion."
     )
     # And the normalisation block must be present.
-    assert (
-        "json.dumps(result_payload, default=str)" in source
-    ), (
+    assert "json.dumps(result_payload, default=str)" in source, (
         "_run_custom must call json.dumps(result_payload, default=str) "
         "for the no-$output_files non-string result path so the "
         "``-> str | ToolResult`` annotation is honoured."
@@ -2445,6 +2335,7 @@ def test_run_custom_source_pins_no_output_files_normalisation():
 # attacker-influenceable. Pin that the chat download endpoints use
 # ``build_content_disposition`` instead of raw f-string interpolation.
 
+
 def test_build_content_disposition_strips_crlf_injection_attempt():
     """``\\r\\n`` in a filename MUST be stripped before reaching the
     Content-Disposition header — otherwise an attacker-controlled
@@ -2453,7 +2344,7 @@ def test_build_content_disposition_strips_crlf_injection_attempt():
     """
     from app.core.utils import build_content_disposition
 
-    malicious = 'evil.csv\r\nSet-Cookie: stolen=1\r\n'
+    malicious = "evil.csv\r\nSet-Cookie: stolen=1\r\n"
     header = build_content_disposition(malicious)
     assert "\r" not in header, "CR must be stripped (header injection vector)"
     assert "\n" not in header, "LF must be stripped (header injection vector)"
@@ -2511,9 +2402,7 @@ def test_chat_download_endpoints_use_build_content_disposition_helper():
     src = (app_dir / "api" / "v1" / "chat.py").read_text(encoding="utf-8")
     helper_src = (app_dir / "services" / "file_responses.py").read_text(encoding="utf-8")
     for source in (src, helper_src):
-        assert (
-            'f\'attachment; filename="{file_att.filename}"\'' not in source
-        ), (
+        assert "f'attachment; filename=\"{file_att.filename}\"'" not in source, (
             "File routes must NOT interpolate raw filenames into "
             "Content-Disposition — use ``build_content_disposition`` from "
             "``app.core.utils`` (CRLF-safe + RFC 5987 UTF-8 form)."
@@ -2571,9 +2460,7 @@ def test_is_missing_object_error_detects_missing_key_codes():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("s3_code", ["NoSuchKey", "NoSuchBucket"])
-async def test_file_storage_download_maps_missing_key_to_domain_error(
-    monkeypatch, s3_code
-):
+async def test_file_storage_download_maps_missing_key_to_domain_error(monkeypatch, s3_code):
     """``file_storage.download`` must translate an S3 ``NoSuchKey`` *or*
     ``NoSuchBucket`` into a decoupled ``FileNotFoundInStorageError`` carrying
     the object name — callers should never need to import ``minio.error`` to
@@ -2604,9 +2491,8 @@ async def test_file_storage_download_reraises_non_missing_s3_errors(monkeypatch)
     """Non-"gone" S3 failures (e.g. ``AccessDenied``) must keep propagating
     as the raw ``S3Error`` so they still map to a ``500`` — only genuinely
     missing keys are downgraded to the friendly 404 path."""
-    from minio.error import S3Error
-
     from app.services import file_storage as fs_module
+    from minio.error import S3Error
 
     class _FakeClient:
         def get_object(self, _bucket, _name):
@@ -2624,10 +2510,9 @@ async def test_download_file_returns_friendly_404_when_storage_key_missing(
 ):
     """``GET /files/{id}/download`` must return a friendly ``404`` (not a
     ``500``) when the underlying object is gone from storage."""
-    from fastapi import HTTPException
-
     from app.api.v1 import chat as chat_api
     from app.services.file_storage import FileNotFoundInStorageError
+    from fastapi import HTTPException
 
     user_uuid = uuid.uuid4()
     file_att = SimpleNamespace(
@@ -2662,9 +2547,8 @@ async def test_download_file_still_maps_other_failures_to_500(monkeypatch):
     """A non-missing download failure must still surface as the existing
     ``500 File download failed`` — the friendly-404 path must not swallow
     genuine errors."""
-    from fastapi import HTTPException
-
     from app.api.v1 import chat as chat_api
+    from fastapi import HTTPException
 
     user_uuid = uuid.uuid4()
     file_att = SimpleNamespace(
@@ -2700,10 +2584,9 @@ async def test_download_message_file_returns_friendly_404_when_storage_key_missi
 ):
     """The message-scoped download endpoint must mirror ``download_file``'s
     friendly ``404`` for a missing object key."""
-    from fastapi import HTTPException
-
     from app.api.v1 import chat as chat_api
     from app.services.file_storage import FileNotFoundInStorageError
+    from fastapi import HTTPException
 
     user_uuid = uuid.uuid4()
     conv_uuid = uuid.uuid4()
@@ -2753,11 +2636,10 @@ async def test_get_file_public_returns_friendly_404_when_storage_key_missing(
     """The public-token endpoint (`get_file_public`) is the third download path
     that maps a missing object key to the friendly ``404`` — pin its runtime
     behaviour too, not just the source-level guard."""
-    from fastapi import HTTPException
-
     import app.core.security as security_module
     from app.api.v1 import chat as chat_api
     from app.services.file_storage import FileNotFoundInStorageError
+    from fastapi import HTTPException
 
     file_uuid = uuid.uuid4()
     file_att = SimpleNamespace(
@@ -2774,9 +2656,7 @@ async def test_get_file_public_returns_friendly_404_when_storage_key_missing(
 
     # get_file_public imports verify_image_token from app.core.security at call
     # time, so patch it on the source module; bypass the signed-token gate.
-    monkeypatch.setattr(
-        security_module, "verify_image_token", lambda *_a, **_k: True
-    )
+    monkeypatch.setattr(security_module, "verify_image_token", lambda *_a, **_k: True)
 
     from app.services import file_storage as file_storage_module
 
@@ -2786,9 +2666,7 @@ async def test_get_file_public_returns_friendly_404_when_storage_key_missing(
     monkeypatch.setattr(file_storage_module.file_storage, "download", _fake_download)
 
     with pytest.raises(HTTPException) as exc_info:
-        await chat_api.get_file_public(
-            file_id=str(file_uuid), token="tok", expires=9999999999, db=db
-        )
+        await chat_api.get_file_public(file_id=str(file_uuid), token="tok", expires=9999999999, db=db)
 
     assert exc_info.value.status_code == 404
     assert exc_info.value.detail == chat_api.FILE_UNAVAILABLE_DETAIL
@@ -2891,9 +2769,7 @@ def test_chat_download_endpoints_decoupled_from_minio_error():
     share one missing-key contract."""
     from pathlib import Path
 
-    src = (
-        Path(__file__).parent.parent / "app" / "api" / "v1" / "chat.py"
-    ).read_text(encoding="utf-8")
+    src = (Path(__file__).parent.parent / "app" / "api" / "v1" / "chat.py").read_text(encoding="utf-8")
     assert "FileNotFoundInStorageError" in src, (
         "chat.py must catch ``FileNotFoundInStorageError`` from the storage "
         "layer to map missing keys to a friendly 404."
@@ -2933,10 +2809,7 @@ async def test_custom_tool_unresolved_placeholder_fails_fast_before_execution(mo
     fake_tool = SimpleNamespace(
         id=tool_id,
         name="renovate_tool",
-        js_function=(
-            "const token = '" + placeholder + "'; "
-            "const retry = '" + placeholder + "'; /* unresolved */"
-        ),
+        js_function=("const token = '" + placeholder + "'; const retry = '" + placeholder + "'; /* unresolved */"),
         input_schema=_EMPTY_SCHEMA,
         enabled=True,
         language="javascript",
@@ -2953,25 +2826,19 @@ async def test_custom_tool_unresolved_placeholder_fails_fast_before_execution(mo
         executed.append(True)
         return "should not reach here"
 
-    monkeypatch.setattr(
-        "app.services.custom_tool_executor.execute_tool_auto", _should_not_be_called
-    )
+    monkeypatch.setattr("app.services.custom_tool_executor.execute_tool_auto", _should_not_be_called)
 
     # No variables provided — the placeholder is left unresolved.
     await load_custom_tools(db, [tool_id], composite, variables={})
     assert composite.executor is not None
 
     composite.executor.file_context = FileContext()
-    result = await composite.executor.execute_tool(
-        ToolCall(id="call-unresolved-1", name="renovate_tool", arguments={})
-    )
+    result = await composite.executor.execute_tool(ToolCall(id="call-unresolved-1", name="renovate_tool", arguments={}))
 
     # Must return an error string mentioning the placeholder — not execute the code.
     content = result.content if hasattr(result, "content") else str(result)
     assert "unresolved" in content.lower(), f"Expected 'unresolved' in error, got: {content!r}"
-    assert "var_id" in content or "variable" in content.lower(), (
-        f"Expected placeholder info in error, got: {content!r}"
-    )
+    assert "var_id" in content or "variable" in content.lower(), f"Expected placeholder info in error, got: {content!r}"
     # The same placeholder referenced twice must be reported once (deduped).
     assert "1 unresolved" in content, f"Expected deduped count of 1, got: {content!r}"
     assert executed == [], "execute_tool_auto must NOT be called when placeholders remain unresolved"
@@ -3000,19 +2867,13 @@ async def test_custom_tool_resolved_placeholder_executes_normally(monkeypatch):
     async def _fake_exec(*_args, **_kwargs):
         return resolved_token
 
-    monkeypatch.setattr(
-        "app.services.custom_tool_executor.execute_tool_auto", _fake_exec
-    )
+    monkeypatch.setattr("app.services.custom_tool_executor.execute_tool_auto", _fake_exec)
 
     await load_custom_tools(db, [tool_id], composite)
     assert composite.executor is not None
 
     composite.executor.file_context = FileContext()
-    result = await composite.executor.execute_tool(
-        ToolCall(id="call-resolved-1", name="resolved_tool", arguments={})
-    )
+    result = await composite.executor.execute_tool(ToolCall(id="call-resolved-1", name="resolved_tool", arguments={}))
 
     content = result.content if hasattr(result, "content") else str(result)
-    assert "unresolved" not in content.lower(), (
-        f"Resolved tool must not trigger placeholder guard; got: {content!r}"
-    )
+    assert "unresolved" not in content.lower(), f"Resolved tool must not trigger placeholder guard; got: {content!r}"

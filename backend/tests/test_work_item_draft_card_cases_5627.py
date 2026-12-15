@@ -11,7 +11,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.core.config import settings
 from app.services import ctem_gate_order
 from app.services import work_item_ctem_case as ctem_case

@@ -94,30 +94,21 @@ from typing import Any
 from urllib.parse import quote
 
 import httpx
-
 from app.core.egress import egress_client
 from app.core.utils import format_exception_message
 from app.integrations.base import BaseIntegration, OAuthDefaults
-from app.integrations.file_delivery import (
-    PersistFileFn,
-    deliver_file,
-    fetch_file,
-    file_content_type,
-    read_pipe_file,
-    uploaded_file_answer,
-)
-from app.integrations.http import (
-    TRANSIENT_RETRY_STATUSES,
-    app_token_cache_key,
-    format_entity_list,
-    format_pagination_hint,
-    get_cached_app_token,
-    parse_compound_token,
-    safe_request,
-    set_cached_app_token,
-)
+from app.integrations.file_delivery import (PersistFileFn, deliver_file,
+                                            fetch_file, file_content_type,
+                                            read_pipe_file,
+                                            uploaded_file_answer)
+from app.integrations.http import (TRANSIENT_RETRY_STATUSES,
+                                   app_token_cache_key, format_entity_list,
+                                   format_pagination_hint,
+                                   get_cached_app_token, parse_compound_token,
+                                   safe_request, set_cached_app_token)
 from app.services.content_safety import single_line
-from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.base import (CallableToolExecutor, FileContext, ToolDefinition,
+                            ToolResult)
 
 logger = logging.getLogger(__name__)
 
@@ -177,9 +168,7 @@ _SQL_TERMINAL_STATES = frozenset({"SUCCEEDED", "FAILED", "CANCELED", "CLOSED"})
 
 # --- Read-only SQL guard ---------------------------------------------------
 # Statements whose leading keyword makes them a pure read.
-_READ_ONLY_LEADING = frozenset(
-    {"SELECT", "WITH", "SHOW", "DESCRIBE", "DESC", "EXPLAIN", "VALUES", "TABLE"}
-)
+_READ_ONLY_LEADING = frozenset({"SELECT", "WITH", "SHOW", "DESCRIBE", "DESC", "EXPLAIN", "VALUES", "TABLE"})
 # Keywords that must not survive comment/literal stripping in a read-only
 # statement. Identifiers legitimately named after one of these are protected by
 # the backtick stripping in ``_strip_sql_noise``.
@@ -320,9 +309,7 @@ def _auth_error(client_id: str) -> str:
     )
 
 
-async def request_oauth_token(
-    host: str, client_id: str, client_secret: str
-) -> tuple[str | None, int]:
+async def request_oauth_token(host: str, client_id: str, client_secret: str) -> tuple[str | None, int]:
     """Exchange service-principal credentials for a workspace OAuth token.
 
     Posts a ``client_credentials`` grant to ``{host}/oidc/v1/token`` with the
@@ -351,9 +338,7 @@ async def request_oauth_token(
         )
         return None, 0
     if not resp.is_success:
-        logger.warning(
-            "Databricks OAuth token request returned HTTP %s", resp.status_code
-        )
+        logger.warning("Databricks OAuth token request returned HTTP %s", resp.status_code)
         return None, 0
     try:
         data = resp.json()
@@ -371,9 +356,7 @@ async def request_oauth_token(
     return token, ttl
 
 
-async def validate_connection(
-    workspace_url: str, client_id: str, secret: str
-) -> tuple[bool, str]:
+async def validate_connection(workspace_url: str, client_id: str, secret: str) -> tuple[bool, str]:
     """Verify Databricks credentials against a workspace.
 
     Returns ``(ok, message)``. When *client_id* is set the OAuth M2M exchange
@@ -417,8 +400,7 @@ async def validate_connection(
             )
     except httpx.HTTPError as exc:
         return False, (
-            "Could not reach the Databricks workspace "
-            f"({format_exception_message(exc)}) - check the workspace URL."
+            f"Could not reach the Databricks workspace ({format_exception_message(exc)}) - check the workspace URL."
         )
     if resp.status_code in (401, 403):
         return False, (
@@ -442,10 +424,7 @@ async def validate_connection(
             "login page or proxy."
         )
     if not isinstance(body, dict):
-        return False, (
-            "Reached the URL, but the response was not a Databricks API "
-            "object - check the workspace URL."
-        )
+        return False, ("Reached the URL, but the response was not a Databricks API object - check the workspace URL.")
     who = body.get("userName") or body.get("displayName") or ""
     suffix = f" (authenticated as {who})" if who else ""
     return True, f"Databricks is connected and authenticated{suffix}."
@@ -476,9 +455,7 @@ class DatabricksIntegration(BaseIntegration):
         return None
 
     async def validate_connection(self, token: str) -> bool:
-        host, client_id, _warehouse_id, secret = parse_compound_token(
-            token, 4, greedy_last=True
-        )
+        host, client_id, _warehouse_id, secret = parse_compound_token(token, 4, greedy_last=True)
         ok, _msg = await validate_connection(host, client_id, secret)
         return ok
 
@@ -549,10 +526,7 @@ def check_read_only_sql(sql: str) -> str | None:
     stripped = _strip_sql_noise(sql)
     words = _SQL_WORD_RE.findall(stripped)
     if not words:
-        return (
-            "Error: no SQL statement found (the input is only comments or "
-            "string literals)."
-        )
+        return "Error: no SQL statement found (the input is only comments or string literals)."
     leading = words[0].upper()
     if leading not in _READ_ONLY_LEADING:
         return (
@@ -661,9 +635,7 @@ def _parse_json_arg(raw: str, param: str) -> tuple[Any, str | None]:
     try:
         return json.loads(text), None
     except ValueError as exc:
-        return None, (
-            f"Error: {param} must be valid JSON ({format_exception_message(exc)})."
-        )
+        return None, (f"Error: {param} must be valid JSON ({format_exception_message(exc)}).")
 
 
 def _sql_parameters(raw: dict[str, Any]) -> list[dict[str, Any]]:
@@ -699,10 +671,7 @@ def format_statement_result(payload: dict[str, Any], max_rows: int) -> str:
     state = str(status.get("state") or "UNKNOWN")
     if state != "SUCCEEDED":
         detail = _statement_error(payload)
-        return (
-            f"Statement {statement_id} finished with state {state}."
-            + (f"\n{detail}" if detail else "")
-        )
+        return f"Statement {statement_id} finished with state {state}." + (f"\n{detail}" if detail else "")
 
     manifest = payload.get("manifest") if isinstance(payload.get("manifest"), dict) else {}
     schema = manifest.get("schema") if isinstance(manifest.get("schema"), dict) else {}
@@ -714,18 +683,13 @@ def format_statement_result(payload: dict[str, Any], max_rows: int) -> str:
         # DML/DDL and other statements that return no result set.
         return f"Statement {statement_id} succeeded (no rows returned)."
 
-    header = " | ".join(
-        f"{c.get('name', '?')} ({c.get('type_text', '?')})" for c in columns
-    ) or "(no columns)"
+    header = " | ".join(f"{c.get('name', '?')} ({c.get('type_text', '?')})" for c in columns) or "(no columns)"
     shown = rows[:max_rows]
-    body = "\n".join(
-        "  " + " | ".join(_trunc(cell) for cell in row) for row in shown
-    )
+    body = "\n".join("  " + " | ".join(_trunc(cell) for cell in row) for row in shown)
     total = manifest.get("total_row_count")
     total_text = total if isinstance(total, int) and total >= 0 else len(rows)
     lines = [
-        f"Statement {statement_id} succeeded - {total_text} row(s), "
-        f"{len(columns)} column(s).",
+        f"Statement {statement_id} succeeded - {total_text} row(s), {len(columns)} column(s).",
         f"Columns: {header}",
     ]
     if body:
@@ -733,14 +697,10 @@ def format_statement_result(payload: dict[str, Any], max_rows: int) -> str:
     else:
         lines.append("  (no rows)")
     if len(rows) > len(shown):
-        lines.append(
-            f"[Showing {len(shown)} of {len(rows)} fetched rows - raise limit "
-            "or narrow the query.]"
-        )
+        lines.append(f"[Showing {len(shown)} of {len(rows)} fetched rows - raise limit or narrow the query.]")
     if manifest.get("truncated") or result.get("next_chunk_internal_link"):
         lines.append(
-            "[Databricks truncated the result set - add a LIMIT or a more "
-            "selective WHERE clause to see the rest.]"
+            "[Databricks truncated the result set - add a LIMIT or a more selective WHERE clause to see the rest.]"
         )
     return "\n".join(lines)
 
@@ -878,17 +838,14 @@ def build_tools(
                 **kwargs,
             )
 
-    async def _api_dict(
-        method: str, path: str, action: str, **kwargs: Any
-    ) -> tuple[dict[str, Any], str | None]:
+    async def _api_dict(method: str, path: str, action: str, **kwargs: Any) -> tuple[dict[str, Any], str | None]:
         """``_api`` variant that also enforces a JSON *object* response."""
         data, err = await _api(method, path, action, **kwargs)
         if err:
             return {}, err
         if not isinstance(data, dict):
             return {}, (
-                f"Error: {_PROVIDER} returned an unexpected response shape for "
-                f"'{action}' (expected a JSON object)."
+                f"Error: {_PROVIDER} returned an unexpected response shape for '{action}' (expected a JSON object)."
             )
         return data, None
 
@@ -903,9 +860,7 @@ def build_tools(
             )
         return chosen, None
 
-    async def _await_statement(
-        payload: dict[str, Any], action: str
-    ) -> tuple[dict[str, Any], str | None]:
+    async def _await_statement(payload: dict[str, Any], action: str) -> tuple[dict[str, Any], str | None]:
         """Poll a statement to a terminal state (bounded), returning its payload."""
         waited = 0.0
         while True:
@@ -917,10 +872,7 @@ def build_tools(
                 return payload, None
             statement_id = str(payload.get("statement_id") or "").strip()
             if not statement_id:
-                return {}, (
-                    f"Error: {_PROVIDER} did not return a statement id for "
-                    f"'{action}'."
-                )
+                return {}, (f"Error: {_PROVIDER} did not return a statement id for '{action}'.")
             if waited >= _SQL_MAX_POLL_SECONDS:
                 return {}, (
                     f"The statement is still {state or 'running'} after "
@@ -1010,9 +962,7 @@ def build_tools(
 
     async def list_databricks_warehouses() -> str:
         """List the SQL warehouses that can execute statements."""
-        data, err = await _api_dict(
-            "get", "/api/2.0/sql/warehouses", "list SQL warehouses"
-        )
+        data, err = await _api_dict("get", "/api/2.0/sql/warehouses", "list SQL warehouses")
         if err:
             return err
         warehouses = [w for w in (data.get("warehouses") or []) if isinstance(w, dict)]
@@ -1049,9 +999,7 @@ def build_tools(
         guard = check_read_only_sql(statement)
         if guard:
             return guard
-        return await _run_statement(
-            statement, warehouse_id, catalog, schema, limit, parameters, "run SQL query"
-        )
+        return await _run_statement(statement, warehouse_id, catalog, schema, limit, parameters, "run SQL query")
 
     async def execute_databricks_sql(
         statement: str = "",
@@ -1074,9 +1022,7 @@ def build_tools(
             "execute SQL statement",
         )
 
-    async def get_databricks_statement(
-        statement_id: str = "", limit: int = _MAX_ROWS
-    ) -> str:
+    async def get_databricks_statement(statement_id: str = "", limit: int = _MAX_ROWS) -> str:
         """Fetch the status and result of a previously started statement."""
         if not statement_id.strip():
             return "Error: statement_id is required."
@@ -1095,9 +1041,7 @@ def build_tools(
                 "tool again in a few seconds, or cancel it with "
                 "cancel_databricks_statement."
             )
-        return format_statement_result(
-            payload, _clamp(limit, _MAX_ROWS, hi=_MAX_ROWS_HARD)
-        )
+        return format_statement_result(payload, _clamp(limit, _MAX_ROWS, hi=_MAX_ROWS_HARD))
 
     async def cancel_databricks_statement(statement_id: str = "") -> str:
         """Cancel a running SQL statement."""
@@ -1122,9 +1066,7 @@ def build_tools(
         params: dict[str, Any] = {"max_results": _clamp(limit, 50)}
         if page_token.strip():
             params["page_token"] = page_token.strip()
-        data, err = await _api_dict(
-            "get", "/api/2.1/unity-catalog/catalogs", "list catalogs", params=params
-        )
+        data, err = await _api_dict("get", "/api/2.1/unity-catalog/catalogs", "list catalogs", params=params)
         if err:
             return err
         catalogs = [c for c in (data.get("catalogs") or []) if isinstance(c, dict)]
@@ -1145,9 +1087,7 @@ def build_tools(
         )
         return out + format_pagination_hint(data.get("next_page_token"), "page_token")
 
-    async def list_databricks_schemas(
-        catalog_name: str = "", limit: int = 50, page_token: str = ""
-    ) -> str:
+    async def list_databricks_schemas(catalog_name: str = "", limit: int = 50, page_token: str = "") -> str:
         """List the schemas (databases) inside a Unity Catalog catalog."""
         if not catalog_name.strip():
             return "Error: catalog_name is required (see list_databricks_catalogs)."
@@ -1157,18 +1097,15 @@ def build_tools(
         }
         if page_token.strip():
             params["page_token"] = page_token.strip()
-        data, err = await _api_dict(
-            "get", "/api/2.1/unity-catalog/schemas", "list schemas", params=params
-        )
+        data, err = await _api_dict("get", "/api/2.1/unity-catalog/schemas", "list schemas", params=params)
         if err:
             return err
         schemas = [s for s in (data.get("schemas") or []) if isinstance(s, dict)]
 
         def _fmt(sch: dict) -> str:
             comment = _trunc(sch.get("comment"), 120) if sch.get("comment") else ""
-            return (
-                f"  {sch.get('full_name') or sch.get('name', 'Unnamed')} - owner "
-                f"{sch.get('owner', 'N/A')}" + (f"\n    {comment}" if comment else "")
+            return f"  {sch.get('full_name') or sch.get('name', 'Unnamed')} - owner {sch.get('owner', 'N/A')}" + (
+                f"\n    {comment}" if comment else ""
             )
 
         out = format_entity_list(
@@ -1203,9 +1140,7 @@ def build_tools(
         }
         if page_token.strip():
             params["page_token"] = page_token.strip()
-        data, err = await _api_dict(
-            "get", "/api/2.1/unity-catalog/tables", "list tables", params=params
-        )
+        data, err = await _api_dict("get", "/api/2.1/unity-catalog/tables", "list tables", params=params)
         if err:
             return err
         tables = [t for t in (data.get("tables") or []) if isinstance(t, dict)]
@@ -1215,8 +1150,7 @@ def build_tools(
             return (
                 f"  {tbl.get('full_name') or tbl.get('name', 'Unnamed')} "
                 f"[{tbl.get('table_type', '?')}/{tbl.get('data_source_format', '?')}] "
-                f"- owner {tbl.get('owner', 'N/A')}"
-                + (f"\n    {comment}" if comment else "")
+                f"- owner {tbl.get('owner', 'N/A')}" + (f"\n    {comment}" if comment else "")
             )
 
         out = format_entity_list(
@@ -1250,8 +1184,7 @@ def build_tools(
             for c in columns
         )
         lines = [
-            f"{data.get('full_name', name)} "
-            f"[{data.get('table_type', '?')}/{data.get('data_source_format', '?')}]",
+            f"{data.get('full_name', name)} [{data.get('table_type', '?')}/{data.get('data_source_format', '?')}]",
             f"Owner: {data.get('owner', 'N/A')} | "
             f"Created: {_ms(data.get('created_at'))} | "
             f"Updated: {_ms(data.get('updated_at'))}",
@@ -1268,18 +1201,14 @@ def build_tools(
     # 2. JOBS & WORKFLOWS
     # =====================================================================
 
-    async def list_databricks_jobs(
-        name_filter: str = "", limit: int = 25, page_token: str = ""
-    ) -> str:
+    async def list_databricks_jobs(name_filter: str = "", limit: int = 25, page_token: str = "") -> str:
         """List Jobs (Workflows) defined in the workspace."""
         params: dict[str, Any] = {"limit": _clamp(limit, 25)}
         if name_filter.strip():
             params["name"] = name_filter.strip()
         if page_token.strip():
             params["page_token"] = page_token.strip()
-        data, err = await _api_dict(
-            "get", "/api/2.2/jobs/list", "list jobs", params=params
-        )
+        data, err = await _api_dict("get", "/api/2.2/jobs/list", "list jobs", params=params)
         if err:
             return err
         jobs = [j for j in (data.get("jobs") or []) if isinstance(j, dict)]
@@ -1289,11 +1218,7 @@ def build_tools(
             schedule = settings.get("schedule") if isinstance(settings.get("schedule"), dict) else {}
             cron = schedule.get("quartz_cron_expression")
             paused = schedule.get("pause_status") == "PAUSED"
-            trigger = (
-                f"cron {cron} ({'paused' if paused else 'active'})"
-                if cron
-                else "manual / triggered"
-            )
+            trigger = f"cron {cron} ({'paused' if paused else 'active'})" if cron else "manual / triggered"
             tasks = settings.get("tasks") or []
             return (
                 f"  {settings.get('name', 'Unnamed job')}\n"
@@ -1319,9 +1244,7 @@ def build_tools(
         """Get a job's definition: tasks, dependencies, schedule and compute."""
         if not job_id.strip():
             return "Error: job_id is required (see list_databricks_jobs)."
-        data, err = await _api_dict(
-            "get", "/api/2.2/jobs/get", "get job", params={"job_id": job_id.strip()}
-        )
+        data, err = await _api_dict("get", "/api/2.2/jobs/get", "get job", params={"job_id": job_id.strip()})
         if err:
             return err
         settings = data.get("settings") if isinstance(data.get("settings"), dict) else {}
@@ -1337,15 +1260,8 @@ def build_tools(
                 ),
                 "unknown",
             )
-            depends = ", ".join(
-                str(d.get("task_key"))
-                for d in (task.get("depends_on") or [])
-                if isinstance(d, dict)
-            )
-            return (
-                f"  {task.get('task_key', '?')} [{kind}]"
-                + (f" - after {depends}" if depends else "")
-            )
+            depends = ", ".join(str(d.get("task_key")) for d in (task.get("depends_on") or []) if isinstance(d, dict))
+            return f"  {task.get('task_key', '?')} [{kind}]" + (f" - after {depends}" if depends else "")
 
         lines = [
             f"{settings.get('name', 'Unnamed job')} (job ID {data.get('job_id', '?')})",
@@ -1365,19 +1281,13 @@ def build_tools(
         if params:
             lines.append(
                 "Job parameters: "
-                + ", ".join(
-                    f"{p.get('name')}={p.get('default')!r}"
-                    for p in params
-                    if isinstance(p, dict)
-                )
+                + ", ".join(f"{p.get('name')}={p.get('default')!r}" for p in params if isinstance(p, dict))
             )
         lines.append(f"Tasks ({len(tasks)}):")
         lines.append("\n".join(_task_line(t) for t in tasks) or "  (none)")
         return "\n".join(lines)
 
-    async def run_databricks_job(
-        job_id: str = "", job_parameters: str = "", notebook_params: str = ""
-    ) -> str:
+    async def run_databricks_job(job_id: str = "", job_parameters: str = "", notebook_params: str = "") -> str:
         """Trigger a job run now, optionally with parameters."""
         if not job_id.strip():
             return "Error: job_id is required (see list_databricks_jobs)."
@@ -1398,9 +1308,7 @@ def build_tools(
             if not isinstance(parsed, dict):
                 return f"Error: {key} must be a JSON object of name/value pairs."
             body[api_key] = {str(k): str(v) for k, v in parsed.items()}
-        data, err = await _api_dict(
-            "post", "/api/2.2/jobs/run-now", "run job", json=body, idempotent=False
-        )
+        data, err = await _api_dict("post", "/api/2.2/jobs/run-now", "run job", json=body, idempotent=False)
         if err:
             return err
         run_id = data.get("run_id", "?")
@@ -1432,9 +1340,7 @@ def build_tools(
             params["completed_only"] = "true"
         if page_token.strip():
             params["page_token"] = page_token.strip()
-        data, err = await _api_dict(
-            "get", "/api/2.2/jobs/runs/list", "list job runs", params=params
-        )
+        data, err = await _api_dict("get", "/api/2.2/jobs/runs/list", "list job runs", params=params)
         if err:
             return err
         runs = [r for r in (data.get("runs") or []) if isinstance(r, dict)]
@@ -1443,9 +1349,7 @@ def build_tools(
             state = run.get("state") if isinstance(run.get("state"), dict) else {}
             life_cycle = str(state.get("life_cycle_state") or "?")
             result_state = str(state.get("result_state") or "")
-            icon = _JOB_RESULT_STATE_ICONS.get(
-                result_state
-            ) or _JOB_RUN_LIFE_CYCLE_ICONS.get(life_cycle, "⚪")
+            icon = _JOB_RESULT_STATE_ICONS.get(result_state) or _JOB_RUN_LIFE_CYCLE_ICONS.get(life_cycle, "⚪")
             outcome = f"{life_cycle}" + (f"/{result_state}" if result_state else "")
             return (
                 f"  {icon} {run.get('run_name') or 'Run'} - {outcome}\n"
@@ -1469,24 +1373,18 @@ def build_tools(
             out += format_pagination_hint(data.get("next_page_token"), "page_token")
         return out
 
-    async def get_databricks_job_run(
-        run_id: str = "", include_output: bool = True
-    ) -> str:
+    async def get_databricks_job_run(run_id: str = "", include_output: bool = True) -> str:
         """Get a run's per-task outcome, and the failing task's error message."""
         if not run_id.strip():
             return "Error: run_id is required (see list_databricks_job_runs)."
-        data, err = await _api_dict(
-            "get", "/api/2.2/jobs/runs/get", "get job run", params={"run_id": run_id.strip()}
-        )
+        data, err = await _api_dict("get", "/api/2.2/jobs/runs/get", "get job run", params={"run_id": run_id.strip()})
         if err:
             return err
         state = data.get("state") if isinstance(data.get("state"), dict) else {}
         tasks = [t for t in (data.get("tasks") or []) if isinstance(t, dict)]
         life_cycle = str(state.get("life_cycle_state") or "?")
         result_state = str(state.get("result_state") or "")
-        icon = _JOB_RESULT_STATE_ICONS.get(result_state) or _JOB_RUN_LIFE_CYCLE_ICONS.get(
-            life_cycle, "⚪"
-        )
+        icon = _JOB_RESULT_STATE_ICONS.get(result_state) or _JOB_RUN_LIFE_CYCLE_ICONS.get(life_cycle, "⚪")
         lines = [
             f"{icon} {data.get('run_name') or 'Run'} (run ID "
             f"{data.get('run_id', '?')}, job ID {data.get('job_id', '?')})",
@@ -1507,9 +1405,7 @@ def build_tools(
                 t_state = task.get("state") if isinstance(task.get("state"), dict) else {}
                 t_result = str(t_state.get("result_state") or "")
                 t_life = str(t_state.get("life_cycle_state") or "?")
-                t_icon = _JOB_RESULT_STATE_ICONS.get(
-                    t_result
-                ) or _JOB_RUN_LIFE_CYCLE_ICONS.get(t_life, "⚪")
+                t_icon = _JOB_RESULT_STATE_ICONS.get(t_result) or _JOB_RUN_LIFE_CYCLE_ICONS.get(t_life, "⚪")
                 lines.append(
                     f"  {t_icon} {task.get('task_key', '?')} - {t_life}"
                     + (f"/{t_result}" if t_result else "")
@@ -1557,9 +1453,7 @@ def build_tools(
         params: dict[str, Any] = {"page_size": _clamp(limit, 25)}
         if page_token.strip():
             params["page_token"] = page_token.strip()
-        data, err = await _api_dict(
-            "get", "/api/2.1/clusters/list", "list clusters", params=params
-        )
+        data, err = await _api_dict("get", "/api/2.1/clusters/list", "list clusters", params=params)
         if err:
             return err
         clusters = [c for c in (data.get("clusters") or []) if isinstance(c, dict)]
@@ -1568,10 +1462,7 @@ def build_tools(
             workers = cluster.get("num_workers")
             autoscale = cluster.get("autoscale")
             if isinstance(autoscale, dict):
-                size = (
-                    f"{autoscale.get('min_workers', '?')}-"
-                    f"{autoscale.get('max_workers', '?')} workers (autoscale)"
-                )
+                size = f"{autoscale.get('min_workers', '?')}-{autoscale.get('max_workers', '?')} workers (autoscale)"
             else:
                 size = f"{workers if workers is not None else '?'} workers"
             return (
@@ -1603,14 +1494,9 @@ def build_tools(
         if err:
             return err
         lines = [
-            f"{data.get('cluster_name', 'Unnamed')} (cluster ID "
-            f"{data.get('cluster_id', '?')})",
+            f"{data.get('cluster_name', 'Unnamed')} (cluster ID {data.get('cluster_id', '?')})",
             f"State: {data.get('state', '?')}"
-            + (
-                f" - {_trunc(data.get('state_message'), 300)}"
-                if data.get("state_message")
-                else ""
-            ),
+            + (f" - {_trunc(data.get('state_message'), 300)}" if data.get("state_message") else ""),
             f"Runtime: {data.get('spark_version', '?')} | Node type: "
             f"{data.get('node_type_id', '?')} | Driver: "
             f"{data.get('driver_node_type_id', '?')}",
@@ -1633,9 +1519,7 @@ def build_tools(
 
     async def list_databricks_serving_endpoints() -> str:
         """List Mosaic AI Model Serving endpoints."""
-        data, err = await _api_dict(
-            "get", "/api/2.0/serving-endpoints", "list serving endpoints"
-        )
+        data, err = await _api_dict("get", "/api/2.0/serving-endpoints", "list serving endpoints")
         if err:
             return err
         endpoints = [e for e in (data.get("endpoints") or []) if isinstance(e, dict)]
@@ -1672,9 +1556,7 @@ def build_tools(
         state = data.get("state") if isinstance(data.get("state"), dict) else {}
         config = data.get("config") if isinstance(data.get("config"), dict) else {}
         entities = [
-            e
-            for e in (config.get("served_entities") or config.get("served_models") or [])
-            if isinstance(e, dict)
+            e for e in (config.get("served_entities") or config.get("served_models") or []) if isinstance(e, dict)
         ]
         traffic = config.get("traffic_config") if isinstance(config.get("traffic_config"), dict) else {}
         lines = [
@@ -1722,7 +1604,7 @@ def build_tools(
             if not isinstance(body, dict):
                 return (
                     "Error: payload must be a JSON object matching the "
-                    "endpoint's signature (e.g. {\"inputs\": [...]} or "
+                    'endpoint\'s signature (e.g. {"inputs": [...]} or '
                     '{"messages": [...]}).'
                 )
         elif prompt.strip():
@@ -1823,10 +1705,7 @@ def build_tools(
             if parse_err:
                 return parse_err
             if not isinstance(parsed, dict):
-                return (
-                    "Error: filters must be a JSON object, e.g. "
-                    '{"year >=": 2024, "category": "security"}.'
-                )
+                return 'Error: filters must be a JSON object, e.g. {"year >=": 2024, "category": "security"}.'
             body["filters_json"] = json.dumps(parsed)
         data, err = await _api_dict(
             "post",
@@ -1839,19 +1718,14 @@ def build_tools(
             return err
         result = data.get("result") if isinstance(data.get("result"), dict) else {}
         manifest = data.get("manifest") if isinstance(data.get("manifest"), dict) else {}
-        col_names = [
-            str(c.get("name", "?"))
-            for c in (manifest.get("columns") or [])
-            if isinstance(c, dict)
-        ]
+        col_names = [str(c.get("name", "?")) for c in (manifest.get("columns") or []) if isinstance(c, dict)]
         rows = [r for r in (result.get("data_array") or []) if isinstance(r, list)]
         if not rows:
             return "No matching documents found."
         lines = [f"Found {len(rows)} match(es) in {index_name.strip()}:"]
         for row in rows:
             pairs = [
-                f"{col_names[i] if i < len(col_names) else f'col{i}'}={_trunc(cell, 400)}"
-                for i, cell in enumerate(row)
+                f"{col_names[i] if i < len(col_names) else f'col{i}'}={_trunc(cell, 400)}" for i, cell in enumerate(row)
             ]
             lines.append("  " + " | ".join(pairs))
         return "\n".join(lines)
@@ -1970,11 +1844,7 @@ def build_tools(
         def _fmt(entry: dict) -> str:
             kind = "dir " if entry.get("is_directory") else "file"
             size = "" if entry.get("is_directory") else f" ({entry.get('file_size', 0)} bytes)"
-            modified = (
-                f" - modified {_ms(entry.get('last_modified'))}"
-                if entry.get("last_modified")
-                else ""
-            )
+            modified = f" - modified {_ms(entry.get('last_modified'))}" if entry.get("last_modified") else ""
             return f"  [{kind}] {entry.get('path', entry.get('name', '?'))}{size}{modified}"
 
         out = format_entity_list(
@@ -2086,16 +1956,11 @@ def build_tools(
             return _render_file(target, resp.content, cap)
 
     def _too_large(target: str, size: int, limit: int) -> str:
-        return (
-            f"{target} is {round(size / 1024 / 1024, 1)} MB, over the "
-            f"{limit // 1024 // 1024} MB transfer limit."
-        )
+        return f"{target} is {round(size / 1024 / 1024, 1)} MB, over the {limit // 1024 // 1024} MB transfer limit."
 
     async def _read_dbfs(path: str) -> tuple[bytes | None, str | None]:
         """Read a whole DBFS file in 1 MB blocks (``/api/2.0/dbfs/read``)."""
-        status, err = await _api_dict(
-            "get", "/api/2.0/dbfs/get-status", "get DBFS file status", params={"path": path}
-        )
+        status, err = await _api_dict("get", "/api/2.0/dbfs/get-status", "get DBFS file status", params={"path": path})
         if err:
             return None, err
         if status.get("is_dir"):
@@ -2129,9 +1994,7 @@ def build_tools(
             )
         return b"".join(chunks), None
 
-    async def download_databricks_file(
-        path: str = "", format: str = "SOURCE"
-    ) -> str | ToolResult:
+    async def download_databricks_file(path: str = "", format: str = "SOURCE") -> str | ToolResult:
         """Store a whole volume, DBFS or workspace file (a notebook exported) as a file of the run."""
         target = (path or "").strip()
         if not target:
@@ -2148,7 +2011,7 @@ def build_tools(
             if err:
                 return err
             if dbfs_path.startswith("/FileStore/"):
-                links.append(("Download URL", f"{host}/files/{dbfs_path[len('/FileStore/'):]}"))
+                links.append(("Download URL", f"{host}/files/{dbfs_path[len('/FileStore/') :]}"))
         elif _is_volume_path(target):
             url_path = f"/api/2.0/fs/files{_file_path(target)}"
             creds_err = _creds_error()
@@ -2193,8 +2056,7 @@ def build_tools(
             links.append(
                 (
                     "Download URL",
-                    f"{host}/api/2.0/workspace/export?path={quote(target, safe='/')}"
-                    f"&format={fmt}&direct_download=true",
+                    f"{host}/api/2.0/workspace/export?path={quote(target, safe='/')}&format={fmt}&direct_download=true",
                 )
             )
         if len(data) > _MAX_TRANSFER_BYTES:
@@ -2324,15 +2186,9 @@ def build_tools(
     executor.register("cancel_databricks_job_run", cancel_databricks_job_run)
     executor.register("list_databricks_clusters", list_databricks_clusters)
     executor.register("get_databricks_cluster", get_databricks_cluster)
-    executor.register(
-        "list_databricks_serving_endpoints", list_databricks_serving_endpoints
-    )
-    executor.register(
-        "get_databricks_serving_endpoint", get_databricks_serving_endpoint
-    )
-    executor.register(
-        "query_databricks_serving_endpoint", query_databricks_serving_endpoint
-    )
+    executor.register("list_databricks_serving_endpoints", list_databricks_serving_endpoints)
+    executor.register("get_databricks_serving_endpoint", get_databricks_serving_endpoint)
+    executor.register("query_databricks_serving_endpoint", query_databricks_serving_endpoint)
     executor.register("list_databricks_vector_indexes", list_databricks_vector_indexes)
     executor.register("query_databricks_vector_index", query_databricks_vector_index)
     executor.register("list_databricks_volumes", list_databricks_volumes)
@@ -2384,10 +2240,7 @@ def build_tools(
                     },
                     "warehouse_id": {
                         "type": "string",
-                        "description": (
-                            "SQL warehouse to run on (see "
-                            "list_databricks_warehouses)." + _warehouse_hint
-                        ),
+                        "description": ("SQL warehouse to run on (see list_databricks_warehouses)." + _warehouse_hint),
                     },
                     "catalog": {
                         "type": "string",
@@ -2405,8 +2258,7 @@ def build_tools(
                     "parameters": {
                         "type": "string",
                         "description": (
-                            "JSON object binding :name parameter markers, e.g. "
-                            '{"since": "2026-01-01", "min_count": 10}'
+                            'JSON object binding :name parameter markers, e.g. {"since": "2026-01-01", "min_count": 10}'
                         ),
                     },
                 },
@@ -2434,9 +2286,7 @@ def build_tools(
                     },
                     "warehouse_id": {
                         "type": "string",
-                        "description": (
-                            "SQL warehouse to run on." + _warehouse_hint
-                        ),
+                        "description": ("SQL warehouse to run on." + _warehouse_hint),
                     },
                     "catalog": {"type": "string"},
                     "schema": {"type": "string"},
@@ -2472,10 +2322,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="cancel_databricks_statement",
-            description=(
-                "Cancel a running Databricks SQL statement by its statement_id, "
-                "freeing the warehouse."
-            ),
+            description=("Cancel a running Databricks SQL statement by its statement_id, freeing the warehouse."),
             input_schema={
                 "type": "object",
                 "properties": {"statement_id": {"type": "string"}},
@@ -2508,10 +2355,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_databricks_schemas",
-            description=(
-                "List the schemas (databases) inside a Unity Catalog catalog, "
-                "with owner and comment."
-            ),
+            description=("List the schemas (databases) inside a Unity Catalog catalog, with owner and comment."),
             input_schema={
                 "type": "object",
                 "properties": {
@@ -2557,10 +2401,7 @@ def build_tools(
                 "properties": {
                     "full_name": {
                         "type": "string",
-                        "description": (
-                            "Three-level name catalog.schema.table, e.g. "
-                            "main.default.events"
-                        ),
+                        "description": ("Three-level name catalog.schema.table, e.g. main.default.events"),
                     }
                 },
                 "required": ["full_name"],
@@ -2583,8 +2424,7 @@ def build_tools(
                     "name_filter": {
                         "type": "string",
                         "description": (
-                            "Exact job name, case-insensitive - the Jobs API "
-                            "matches the whole name, not a substring"
+                            "Exact job name, case-insensitive - the Jobs API matches the whole name, not a substring"
                         ),
                     },
                     "limit": {"type": "integer", "default": 25},
@@ -2624,17 +2464,11 @@ def build_tools(
                     "job_id": {"type": "string"},
                     "job_parameters": {
                         "type": "string",
-                        "description": (
-                            "JSON object of job-level parameter overrides, e.g. "
-                            '{"env": "prod"}'
-                        ),
+                        "description": ('JSON object of job-level parameter overrides, e.g. {"env": "prod"}'),
                     },
                     "notebook_params": {
                         "type": "string",
-                        "description": (
-                            "JSON object of notebook widget parameters for "
-                            "notebook tasks"
-                        ),
+                        "description": ("JSON object of notebook widget parameters for notebook tasks"),
                     },
                 },
                 "required": ["job_id"],
@@ -2773,10 +2607,7 @@ def build_tools(
                     },
                     "payload": {
                         "type": "string",
-                        "description": (
-                            "Raw JSON request body (overrides prompt) for "
-                            "custom-signature endpoints"
-                        ),
+                        "description": ("Raw JSON request body (overrides prompt) for custom-signature endpoints"),
                     },
                     "max_tokens": {"type": "integer", "default": 512},
                     "temperature": {"type": "number", "default": 0.0},
@@ -2817,9 +2648,7 @@ def build_tools(
                 "properties": {
                     "index_name": {
                         "type": "string",
-                        "description": (
-                            "Three-level index name catalog.schema.index"
-                        ),
+                        "description": ("Three-level index name catalog.schema.index"),
                     },
                     "query_text": {"type": "string"},
                     "columns": {
@@ -2829,10 +2658,7 @@ def build_tools(
                     "num_results": {"type": "integer", "default": 10},
                     "filters": {
                         "type": "string",
-                        "description": (
-                            "JSON object of metadata filters, e.g. "
-                            '{"year >=": 2024}'
-                        ),
+                        "description": ('JSON object of metadata filters, e.g. {"year >=": 2024}'),
                     },
                 },
                 "required": ["index_name", "query_text"],
@@ -3009,10 +2835,7 @@ def _render_file(path: str, raw: bytes, cap: int) -> str:
     # the (up to 500 kB) decoded text just to measure it.
     rendered = len(sample)
     if b"\x00" in sample[:4096]:
-        return (
-            f"{path} looks like a binary file ({len(raw)} bytes read) - it "
-            "cannot be rendered as text."
-        )
+        return f"{path} looks like a binary file ({len(raw)} bytes read) - it cannot be rendered as text."
     try:
         text = sample.decode("utf-8")
     except UnicodeDecodeError as exc:
@@ -3028,10 +2851,7 @@ def _render_file(path: str, raw: bytes, cap: int) -> str:
             text = sample[: exc.start].decode("utf-8")
             rendered = exc.start
         else:
-            return (
-                f"{path} is not valid UTF-8 text ({len(raw)} bytes read) - it "
-                "cannot be rendered as text."
-            )
+            return f"{path} is not valid UTF-8 text ({len(raw)} bytes read) - it cannot be rendered as text."
     header = f"{path} ({rendered} bytes shown"
     header += ", truncated):" if truncated else "):"
     return f"{header}\n{text}"

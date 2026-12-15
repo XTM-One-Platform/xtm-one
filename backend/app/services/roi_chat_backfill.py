@@ -59,12 +59,12 @@ from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
+from app.services import roi_chat
+from app.services.roi_chat_records import (DOCUMENT_CONTENT_TYPES,
+                                           report_pages, video_minutes)
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.services import roi_chat
-from app.services.roi_chat_records import DOCUMENT_CONTENT_TYPES, report_pages, video_minutes
 
 logger = logging.getLogger(__name__)
 

@@ -18,7 +18,6 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 import httpx
-
 from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse
 from app.tools.base import ToolDefinition
 
@@ -98,9 +97,7 @@ class TEIEmbeddingProvider(BaseLLMProvider):
             ):
                 return [float(v) for v in embeddings[0]]
 
-        raise ValueError(
-            "Unexpected TEI embedding response format. Expected a numeric vector."
-        )
+        raise ValueError("Unexpected TEI embedding response format. Expected a numeric vector.")
 
     async def embed(self, text: str, model: str | None = None) -> list[float]:
         """Create an embedding using TEI's native ``POST /embed`` route."""

@@ -34,12 +34,11 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select, text
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.utils import format_exception_message
 from app.models.ctem_case import CtemCase
 from app.models.ctem_signal import CtemSignal
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -146,7 +145,8 @@ async def _read_again(row: CtemSignal) -> str:
     """Read one stored finding again; answers ``read``, ``gone`` or ``unread``. Never raises."""
     from app.integrations.providers.openaev._common import parse_finding
     from app.services.ctem_openaev_events import GONE, with_inject_source
-    from app.services.ctem_openaev_finding_relabel import _integration_of, _read, relabelled
+    from app.services.ctem_openaev_finding_relabel import (_integration_of,
+                                                           _read, relabelled)
 
     evidence = row.evidence if isinstance(row.evidence, dict) else {}
     integration_id = _integration_of(evidence)
@@ -164,7 +164,8 @@ async def _read_again(row: CtemSignal) -> str:
     if finding is None:
         return "unread"
     finding = await with_inject_source(integration_id, finding)
-    from app.services.ctem_signal_listeners import FINDING_CLASS_KEYS, finding_meta
+    from app.services.ctem_signal_listeners import (FINDING_CLASS_KEYS,
+                                                    finding_meta)
 
     name, merged = relabelled(finding, evidence, row.subject_label)
     meta = finding_meta(finding)
@@ -260,7 +261,9 @@ def _redecide(rows: list[CtemSignal], classes: list[str], at: datetime) -> None:
         row.updated_at = at
 
 
-async def _set_aside(db: AsyncSession, case: CtemCase, rows: list[CtemSignal], classes: list[str], at: datetime) -> bool:
+async def _set_aside(
+    db: AsyncSession, case: CtemCase, rows: list[CtemSignal], classes: list[str], at: datetime
+) -> bool:
     """Close on *case* the members of *rows* (notes, passive, orphan, unlinked) and re-decide them by class.
 
     The case itself stays open with its weakness members. Answers whether anything was set aside.

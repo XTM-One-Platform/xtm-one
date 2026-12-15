@@ -10,11 +10,7 @@ from __future__ import annotations
 import json
 
 import pytest
-
-from app.services.mcp_config_import import (
-    ConfigImportError,
-    parse_mcp_config,
-)
+from app.services.mcp_config_import import ConfigImportError, parse_mcp_config
 
 
 def _only(preview):
@@ -353,9 +349,7 @@ def test_a_bare_string_package_transport_is_read_as_its_type():
     assert _only(stdio).command == "npx"
 
     served = parse_mcp_config(
-        json.dumps(
-            {"packages": [{"identifier": "@acme/mcp", "registryType": "npm", "transport": "streamable-http"}]}
-        )
+        json.dumps({"packages": [{"identifier": "@acme/mcp", "registryType": "npm", "transport": "streamable-http"}]})
     )
     assert served.candidates == []
     assert "served over streamable-http" in served.warnings[0]

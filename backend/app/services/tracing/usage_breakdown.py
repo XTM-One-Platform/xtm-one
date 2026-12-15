@@ -40,13 +40,12 @@ from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy import and_, func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.utils import safe_uuid
 from app.models.group import Group, GroupMember
 from app.models.user import User
 from app.services.group_managers import team_member_clause
+from sqlalchemy import and_, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 #: Ids per ``IN (...)`` lookup: asyncpg caps one statement at 32767 parameters.
 _LOOKUP_CHUNK = 5000
@@ -121,9 +120,7 @@ class _Account:
 async def _load_accounts(db: AsyncSession, user_ids: Sequence[uuid.UUID]) -> dict[str, _Account]:
     accounts: dict[str, _Account] = {}
     for chunk in _chunks(user_ids):
-        result = await db.execute(
-            select(User.id, User.email, User.full_name, User.is_active).where(User.id.in_(chunk))
-        )
+        result = await db.execute(select(User.id, User.email, User.full_name, User.is_active).where(User.id.in_(chunk)))
         for user_id, email, full_name, is_active in result.all():
             accounts[str(user_id)] = _Account(email=email, full_name=full_name, is_active=bool(is_active))
     return accounts

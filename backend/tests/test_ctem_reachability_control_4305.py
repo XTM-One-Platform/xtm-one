@@ -15,7 +15,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
 from app.agents import builtin_agents as ba
 from app.models.ctem_case import CtemCase
 from app.services import ctem_case_loop as loop

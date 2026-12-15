@@ -27,7 +27,6 @@ from typing import Any
 from urllib.parse import quote
 
 import httpx
-
 from app.core.egress import egress_client
 
 _PROVIDER = "CrowdSec"
@@ -178,10 +177,7 @@ def validate_iso_datetime(value: str, param: str) -> str | None:
     try:
         datetime.fromisoformat(raw.replace("Z", "+00:00"))
     except ValueError:
-        return (
-            f"Error: '{param}' must be an ISO 8601 datetime like "
-            f"'2026-12-31T00:00:00Z' - got '{value}'."
-        )
+        return f"Error: '{param}' must be an ISO 8601 datetime like '2026-12-31T00:00:00Z' - got '{value}'."
     return None
 
 
@@ -208,8 +204,7 @@ def validate_cti_duration(value: str, param: str = "since") -> str | None:
     """
     if not _CTI_DURATION_RE.fullmatch(str(value or "").strip()):
         return (
-            f"Error: '{param}' must be a duration like '24h' (hours), "
-            f"'7d' (days) or '30m' (minutes) - got '{value}'."
+            f"Error: '{param}' must be a duration like '24h' (hours), '7d' (days) or '30m' (minutes) - got '{value}'."
         )
     return None
 
@@ -221,10 +216,7 @@ def validate_service_duration(value: str, param: str = "since") -> str | None:
     (days), e.g. ``24h``, ``7d``.
     """
     if not _SERVICE_DURATION_RE.fullmatch(str(value or "").strip()):
-        return (
-            f"Error: '{param}' must be a duration like '24h' (hours) or "
-            f"'7d' (days) - got '{value}'."
-        )
+        return f"Error: '{param}' must be a duration like '24h' (hours) or '7d' (days) - got '{value}'."
     return None
 
 
@@ -274,11 +266,7 @@ def format_cti_ip(entry: dict[str, Any]) -> str:
     lines = [head]
 
     location = entry.get("location") or {}
-    geo = ", ".join(
-        str(part)
-        for part in (location.get("country"), location.get("city"))
-        if part
-    )
+    geo = ", ".join(str(part) for part in (location.get("country"), location.get("city")) if part)
     as_name = entry.get("as_name")
     context = (
         f"  AS: {as_name or '?'}"
@@ -291,9 +279,7 @@ def format_cti_ip(entry: dict[str, Any]) -> str:
     if entry.get("ip_range") or entry.get("ip_range_24"):
         range_bits: list[str] = []
         if entry.get("ip_range"):
-            range_bits.append(
-                f"range {entry['ip_range']} (score {entry.get('ip_range_score', '?')}/5)"
-            )
+            range_bits.append(f"range {entry['ip_range']} (score {entry.get('ip_range_score', '?')}/5)")
         if entry.get("ip_range_24"):
             range_bits.append(
                 f"/24 {entry['ip_range_24']} - "
@@ -305,11 +291,7 @@ def format_cti_ip(entry: dict[str, Any]) -> str:
     if entry.get("background_noise"):
         lines.append(
             f"  Background noise: {entry['background_noise']}"
-            + (
-                f" ({entry['background_noise_score']}/10)"
-                if entry.get("background_noise_score") is not None
-                else ""
-            )
+            + (f" ({entry['background_noise_score']}/10)" if entry.get("background_noise_score") is not None else "")
         )
 
     history = entry.get("history") or {}
@@ -339,9 +321,7 @@ def format_cti_ip(entry: dict[str, Any]) -> str:
     mitre = entry.get("mitre_techniques")
     if isinstance(mitre, list) and mitre:
         techniques = ", ".join(
-            f"{t.get('name', '?')} ({t.get('label', '?')})"
-            for t in mitre[:6]
-            if isinstance(t, dict)
+            f"{t.get('name', '?')} ({t.get('label', '?')})" for t in mitre[:6] if isinstance(t, dict)
         )
         extra = f" (+{len(mitre) - 6} more)" if len(mitre) > 6 else ""
         lines.append(f"  MITRE techniques: {techniques}{extra}")
@@ -366,10 +346,7 @@ def format_cti_ip(entry: dict[str, Any]) -> str:
     targets = entry.get("target_countries")
     if isinstance(targets, dict) and targets:
         top = sorted(targets.items(), key=lambda kv: kv[1], reverse=True)[:5]
-        lines.append(
-            "  Top targeted countries: "
-            + ", ".join(f"{country} ({share}%)" for country, share in top)
-        )
+        lines.append("  Top targeted countries: " + ", ".join(f"{country} ({share}%)" for country, share in top))
 
     # Fire (community blocklist) entries carry two extra fields.
     if entry.get("state"):

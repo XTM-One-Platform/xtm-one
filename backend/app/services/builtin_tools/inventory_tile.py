@@ -70,7 +70,8 @@ def build_inventory_tile_tools(
 ) -> tuple[list[ToolDefinition], CallableToolExecutor]:
     """The tile's functions acting for *user_id*; the writes refuse per call unless an administrator."""
     from .ctem_findings import build_ctem_finding_tools
-    from .ctem_settings import INVENTORY_SUMMARY_TOOL, build_ctem_settings_tools
+    from .ctem_settings import (INVENTORY_SUMMARY_TOOL,
+                                build_ctem_settings_tools)
     from .inventory_query import build_inventory_query_tools
     from .organization_write import build_inventory_write_tools
 

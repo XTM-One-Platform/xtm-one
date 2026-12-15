@@ -30,10 +30,9 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
+from app.core.utils import format_exception_message
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import SQLAlchemyError
-
-from app.core.utils import format_exception_message
 
 logger = logging.getLogger(__name__)
 

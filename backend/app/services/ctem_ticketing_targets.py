@@ -28,7 +28,8 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
-from app.services.ctem_ticket_behaviors import DEFAULT_ID, Behavior, TicketBehaviors
+from app.services.ctem_ticket_behaviors import (DEFAULT_ID, Behavior,
+                                                TicketBehaviors)
 
 #: A per-target correlation suffix keeps one ticket per (case, target): ``xtm-ctem-<case16>`` + ``-<target>``.
 TARGET_SEPARATOR = "-"
@@ -190,10 +191,9 @@ async def case_asset_facts(db: Any, case: Any) -> list[AssetFacts]:
     """
     import logging
 
-    from sqlalchemy import select
-
     from app.models.ctem_signal import CtemSignal
     from app.services.ctem_case_owner import case_signal_asset_names
+    from sqlalchemy import select
 
     case_id = getattr(case, "id", None)
     if case_id is None:
@@ -227,13 +227,13 @@ async def _with_inventory(db: Any, organization_id: Any, assets: list[AssetFacts
     """*assets* with the owner group, owner label, asset groups and type the inventory holds for each name."""
     from dataclasses import replace
 
-    from sqlalchemy import select
-
     from app.models.group import Group
     from app.models.organization_asset import OrganizationAsset
-    from app.models.organization_asset_record import OrganizationAssetGroupMember, OrganizationAssetRecord
+    from app.models.organization_asset_record import (
+        OrganizationAssetGroupMember, OrganizationAssetRecord)
     from app.models.user import User
     from app.services.inventory.asset_owners import effective_owners
+    from sqlalchemy import select
 
     if organization_id is None:
         return assets
@@ -323,19 +323,15 @@ async def rebind_ticketing_capability(db: Any, ticketing: TicketBehaviors | None
     out; a non-company-managed one is skipped on a company-managed agent (named in
     ``skipped``). The audit trail is the behaviour write's audit entry.
     """
-    from sqlalchemy import select
-
     from app.api.v1.integration_catalog import PROVIDER_CATALOG
     from app.models.agent import Agent
     from app.models.fleet import FLEET_ROLE_MEMBER, FleetMember
     from app.models.integration import Integration
-    from app.services.fleet_capability_slots import (
-        IntegrationRef,
-        bound_ids,
-        slots_for_role,
-        ticketing_bindings,
-        ticketing_managed,
-    )
+    from app.services.fleet_capability_slots import (IntegrationRef, bound_ids,
+                                                     slots_for_role,
+                                                     ticketing_bindings,
+                                                     ticketing_managed)
+    from sqlalchemy import select
 
     out = Rebound()
     managed = ticketing_managed(ticketing)["ticketing"]

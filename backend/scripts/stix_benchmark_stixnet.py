@@ -51,12 +51,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from stix_benchmark_doccano import doccano_to_stix, label_kind
-
-from app.services.evaluation.metric_package.quality_adapter import stix_reference_error
-from app.services.stix_extraction.bundle import REGION_VOCABULARY, _country_code
+from app.services.evaluation.metric_package.quality_adapter import \
+    stix_reference_error
+from app.services.stix_extraction.bundle import (REGION_VOCABULARY,
+                                                 _country_code)
 from app.services.stix_extraction.grounding import surface_key
 from app.services.stix_extraction.ontology import resolve_relation
+from stix_benchmark_doccano import doccano_to_stix, label_kind
 
 PROMPT = "Extract the report as a STIX 2.1 bundle."
 SOURCE = "https://github.com/Mhackiori/STIXnet/blob/main/Dataset/Annotations.json"
@@ -81,25 +82,56 @@ _LABELS = {
 #: name of it: ``build_bundle`` tells a country by OpenCTI's name only and leaves out one
 #: it cannot tell.
 _PLACES = {
-    "russia": "Russian Federation", "russian": "Russian Federation",
-    "iran": "Iran (Islamic Republic of)", "iranian": "Iran (Islamic Republic of)",
-    "north korea": "Democratic People's Republic of Korea", "north korean": "Democratic People's Republic of Korea",
-    "south korea": "Republic of Korea", "south korean": "Republic of Korea",
-    "us": "United States of America", "u.s.": "United States of America", "u.s": "United States of America",
-    "usa": "United States of America", "united states": "United States of America",
+    "russia": "Russian Federation",
+    "russian": "Russian Federation",
+    "iran": "Iran (Islamic Republic of)",
+    "iranian": "Iran (Islamic Republic of)",
+    "north korea": "Democratic People's Republic of Korea",
+    "north korean": "Democratic People's Republic of Korea",
+    "south korea": "Republic of Korea",
+    "south korean": "Republic of Korea",
+    "us": "United States of America",
+    "u.s.": "United States of America",
+    "u.s": "United States of America",
+    "usa": "United States of America",
+    "united states": "United States of America",
     "american": "United States of America",
     "uk": "United Kingdom of Great Britain and Northern Ireland",
     "united kingdom": "United Kingdom of Great Britain and Northern Ireland",
     "british": "United Kingdom of Great Britain and Northern Ireland",
-    "vietnam": "Viet Nam", "vietnamese": "Viet Nam", "laos": "Lao People's Democratic Republic",
-    "syria": "Syrian Arab Republic", "turkish": "Turkey",
-    "czech republic": "Czechia", "hong kong": "Hong Kong Special Administrative Region", "swiss": "Switzerland",
-    "uae": "United Arab Emirates", "emirati": "United Arab Emirates",
-    "chinese": "China", "japanese": "Japan", "israeli": "Israel", "saudi": "Saudi Arabia",
-    "pakistani": "Pakistan", "indian": "India", "ukrainian": "Ukraine",
-    "middle eastern": "Middle East", "european": "Europe", "north american": "North America",
+    "vietnam": "Viet Nam",
+    "vietnamese": "Viet Nam",
+    "laos": "Lao People's Democratic Republic",
+    "syria": "Syrian Arab Republic",
+    "turkish": "Turkey",
+    "czech republic": "Czechia",
+    "hong kong": "Hong Kong Special Administrative Region",
+    "swiss": "Switzerland",
+    "uae": "United Arab Emirates",
+    "emirati": "United Arab Emirates",
+    "chinese": "China",
+    "japanese": "Japan",
+    "israeli": "Israel",
+    "saudi": "Saudi Arabia",
+    "pakistani": "Pakistan",
+    "indian": "India",
+    "ukrainian": "Ukraine",
+    "middle eastern": "Middle East",
+    "european": "Europe",
+    "north american": "North America",
 }
-_CONTINENTS = ("asia", "europe", "africa", "america", "americas", "oceania", "middle east", "asean", "caribbean", "caucasus")
+_CONTINENTS = (
+    "asia",
+    "europe",
+    "africa",
+    "america",
+    "americas",
+    "oceania",
+    "middle east",
+    "asean",
+    "caribbean",
+    "caucasus",
+)
 #: (from, to) swapped, verb: STIXnet's passive verbs and its own spellings.
 _VERBS = {
     "used-by": (True, "uses"),
@@ -174,8 +206,10 @@ def task_document(task: dict, left_out: Counter) -> dict:
             continue
         parts = [(start, end)]
         if label == "url":
-            parts = [(start + m.start(), start + m.start() + len(m.group().rstrip(".,;)'\"")))
-                     for m in _LINK.finditer(surface)]
+            parts = [
+                (start + m.start(), start + m.start() + len(m.group().rstrip(".,;)'\"")))
+                for m in _LINK.finditer(surface)
+            ]
             if not parts:
                 left_out["entity:url-without-link"] += 1
                 continue
@@ -185,8 +219,9 @@ def task_document(task: dict, left_out: Counter) -> dict:
             if kind in ("country", "region") and place(text[s:e]) != " ".join(text[s:e].split()):
                 # Another name of the place: the span is kept, the object takes OpenCTI's
                 # name (:func:`_with_places`).
-                entities.append({"id": entity_id, "label": kind, "start_offset": s, "end_offset": e,
-                                 "name": place(text[s:e])})
+                entities.append(
+                    {"id": entity_id, "label": kind, "start_offset": s, "end_offset": e, "name": place(text[s:e])}
+                )
             else:
                 entities.append({"id": entity_id, "label": kind, "start_offset": s, "end_offset": e})
     relations: list[dict] = []
@@ -216,7 +251,7 @@ def _with_places(document: dict) -> dict:
         return document
     shift, pieces, cursor, moved = 0, [], 0, {}
     for entity in renamed:
-        pieces.append(text[cursor:entity["start_offset"]])
+        pieces.append(text[cursor : entity["start_offset"]])
         start = entity["start_offset"] + shift
         pieces.append(entity["name"])
         shift += len(entity["name"]) - (entity["end_offset"] - entity["start_offset"])
@@ -225,8 +260,11 @@ def _with_places(document: dict) -> dict:
     pieces.append(text[cursor:])
 
     def shifted(entity: dict) -> tuple[int, int]:
-        start = entity["start_offset"] + sum(len(r["name"]) - (r["end_offset"] - r["start_offset"])
-                                             for r in renamed if r["end_offset"] <= entity["start_offset"])
+        start = entity["start_offset"] + sum(
+            len(r["name"]) - (r["end_offset"] - r["start_offset"])
+            for r in renamed
+            if r["end_offset"] <= entity["start_offset"]
+        )
         return start, start + entity["end_offset"] - entity["start_offset"]
 
     entities = []
@@ -284,17 +322,18 @@ def description(entries: list[dict], left_out: Counter, unresolved: Counter) -> 
         "- Relationships go through the STIX extraction's relationship matrix, as for the other research "
         "datasets (doccano_to_stix).",
         "- Locations are typed region (OpenCTI's regions, the STIX region vocabulary, a continent) or "
-        "country, and named as OpenCTI's geography names them: \"Russia\" and \"Russian\" become "
-        "\"Russian Federation\", \"US\" becomes \"United States of America\", a demonym the country it names.",
+        'country, and named as OpenCTI\'s geography names them: "Russia" and "Russian" become '
+        '"Russian Federation", "US" becomes "United States of America", a demonym the country it names.',
         "- Identities are typed sector when OpenCTI's sectors name them or they are written in lower case "
-        "(\"healthcare\", \"universities\"), else organization.",
+        '("healthcare", "universities"), else organization.',
         "- Passive relations are read the active way (used-by and used-in become uses, targeted-by becomes "
         "targets), a relation annotated right-to-left is read from its target, deliver becomes delivers, "
         "have becomes has.",
         "- intrusion-set and threat-actor are both intrusion sets; a vulnerability is a CVE when it is one; "
         "sha256s become files by SHA-256, file_paths files by name; a url span holding several links is "
         "one url per link.",
-        "- Left out: " + ", ".join(f"{n} {_DROPPED.get(label, label + ' span(s)')}" for label, n in sorted(dropped.items()))
+        "- Left out: "
+        + ", ".join(f"{n} {_DROPPED.get(label, label + ' span(s)')}" for label, n in sorted(dropped.items()))
         + f", and the {dropped_relations} relation(s) that pointed to them."
         + (f" Not named as a country by OpenCTI, hence left out: {', '.join(unnamed)}." if unnamed else ""),
         f"- Kept as annotated although outside the relationship matrix: {sum(unresolved.values())} of "
@@ -313,7 +352,9 @@ def main() -> None:
     parser.add_argument("--jsonl", type=Path, help="also write {id, text, reference} lines")
     args = parser.parse_args()
 
-    tasks = sorted(json.loads(args.annotations.read_text(encoding="utf-8")), key=lambda t: t["file_upload"].split("-", 1)[-1])
+    tasks = sorted(
+        json.loads(args.annotations.read_text(encoding="utf-8")), key=lambda t: t["file_upload"].split("-", 1)[-1]
+    )
     left_out: Counter = Counter()
     unresolved: Counter = Counter()
     entries, files, blobs, lines = [], [], {}, []
@@ -325,26 +366,47 @@ def main() -> None:
             raise SystemExit(f"{document['id']}: {error}")
         unresolved += _unresolved(document)
         for entity in document["entities"]:
-            name = entity.get("name") or " ".join(document["text"][entity["start_offset"]:entity["end_offset"]].split())
+            name = entity.get("name") or " ".join(
+                document["text"][entity["start_offset"] : entity["end_offset"]].split()
+            )
             if entity["label"] == "country" and _country_code("", name) is None:
                 left_out[f"country-not-in-opencti:{name}"] += 1
         data = document["text"].encode("utf-8")
         fid, filename = f"f{position}", document["id"]
         blobs[f"files/{fid}_{filename}"] = data
-        files.append({"id": fid, "filename": filename, "content_type": "text/plain", "size": len(data),
-                      "sha256": hashlib.sha256(data).hexdigest(), "path": f"files/{fid}_{filename}"})
+        files.append(
+            {
+                "id": fid,
+                "filename": filename,
+                "content_type": "text/plain",
+                "size": len(data),
+                "sha256": hashlib.sha256(data).hexdigest(),
+                "path": f"files/{fid}_{filename}",
+            }
+        )
         objects = [o for o in bundle["objects"] if o["type"] != "relationship"]
         relationships = len(bundle["objects"]) - len(objects)
-        entries.append({"position": position, "input_prompt": PROMPT, "expected_answer": json.dumps(bundle),
-                        "description": f"{Path(filename).stem}: {len(objects)} objects, {relationships} relationships",
-                        "files": [fid]})
+        entries.append(
+            {
+                "position": position,
+                "input_prompt": PROMPT,
+                "expected_answer": json.dumps(bundle),
+                "description": f"{Path(filename).stem}: {len(objects)} objects, {relationships} relationships",
+                "files": [fid],
+            }
+        )
         lines.append({"id": document["id"], "text": document["text"], "reference": bundle})
 
     manifest = {
-        "format": "filigran-dataset-v1", "version": 2,
-        "dataset": {"name": f"STIX extraction - STIXnet ({len(entries)} ATT&CK group reports)", "family": "STIX_BUNDLE",
-                    "description": description(entries, left_out, unresolved)},
-        "entries": entries, "files": files,
+        "format": "filigran-dataset-v1",
+        "version": 2,
+        "dataset": {
+            "name": f"STIX extraction - STIXnet ({len(entries)} ATT&CK group reports)",
+            "family": "STIX_BUNDLE",
+            "description": description(entries, left_out, unresolved),
+        },
+        "entries": entries,
+        "files": files,
     }
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as z:

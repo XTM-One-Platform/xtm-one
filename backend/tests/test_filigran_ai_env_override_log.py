@@ -28,9 +28,8 @@ import uuid
 from types import SimpleNamespace
 from typing import Any
 
-import pytest
-
 import app.services.integration_tools as integration_tools
+import pytest
 
 _OWNER_ID = uuid.uuid4()
 
@@ -143,6 +142,7 @@ def _call_get_token(monkeypatch, _stub_decrypt, _stub_settings):
         "decrypt_value",
         lambda _blob: "fake-access-token",
     )
+
     # Skip the refresh logic entirely. ``_try_sm_jwt_refresh`` was deleted
     # alongside the SaaS Manager provider — we only need to stub
     # the generic ``_try_inline_refresh`` path that ``_get_token`` now
@@ -210,9 +210,7 @@ async def test_logs_info_when_env_override_diverges_from_integration_stix(
 
 
 @pytest.mark.asyncio
-async def test_no_log_when_env_and_integration_agree(
-    _call_get_token, caplog: pytest.LogCaptureFixture
-):
+async def test_no_log_when_env_and_integration_agree(_call_get_token, caplog: pytest.LogCaptureFixture):
     """Silent agreement — when both sides carry the same URL,
     no operator action is needed and a log line would be noise.
     """
@@ -225,11 +223,7 @@ async def test_no_log_when_env_and_integration_agree(
             extra_ttp=same_url,
         )
 
-    override_records = [
-        r
-        for r in caplog.records
-        if "overridden" in r.getMessage().lower()
-    ]
+    override_records = [r for r in caplog.records if "overridden" in r.getMessage().lower()]
     assert not override_records, (
         "no override log should fire when env and integration row "
         f"agree; observed {[r.getMessage() for r in override_records]}"
@@ -237,9 +231,7 @@ async def test_no_log_when_env_and_integration_agree(
 
 
 @pytest.mark.asyncio
-async def test_no_log_when_only_env_is_set(
-    _call_get_token, caplog: pytest.LogCaptureFixture
-):
+async def test_no_log_when_only_env_is_set(_call_get_token, caplog: pytest.LogCaptureFixture):
     """If only the env is set and the integration row has no value
     for that URL, the env isn't "overriding" anything — it's the
     sole source.  No log should fire.
@@ -252,11 +244,7 @@ async def test_no_log_when_only_env_is_set(
             extra_ttp="https://integration.ttp.example.com",
         )
 
-    override_records = [
-        r
-        for r in caplog.records
-        if "overridden" in r.getMessage().lower()
-    ]
+    override_records = [r for r in caplog.records if "overridden" in r.getMessage().lower()]
     assert not override_records, (
         "no override log should fire when the integration row has no "
         f"value to override; observed {[r.getMessage() for r in override_records]}"
@@ -264,9 +252,7 @@ async def test_no_log_when_only_env_is_set(
 
 
 @pytest.mark.asyncio
-async def test_logs_info_for_both_urls_when_both_diverge(
-    _call_get_token, caplog: pytest.LogCaptureFixture
-):
+async def test_logs_info_for_both_urls_when_both_diverge(_call_get_token, caplog: pytest.LogCaptureFixture):
     """Both URLs diverging should produce TWO INFO records (one per
     URL).  A single combined log would be harder for operators to
     grep and would couple unrelated override events.
@@ -279,11 +265,7 @@ async def test_logs_info_for_both_urls_when_both_diverge(
             extra_ttp="https://integration.ttp.example.com",
         )
 
-    override_records = [
-        r
-        for r in caplog.records
-        if "overridden" in r.getMessage().lower()
-    ]
+    override_records = [r for r in caplog.records if "overridden" in r.getMessage().lower()]
     assert len(override_records) == 2, (
         f"expected exactly 2 override records (one per URL); observed "
         f"{len(override_records)}: {[r.getMessage() for r in override_records]}"
@@ -295,9 +277,7 @@ async def test_logs_info_for_both_urls_when_both_diverge(
 
 
 @pytest.mark.asyncio
-async def test_no_log_when_only_trailing_slash_differs(
-    _call_get_token, caplog: pytest.LogCaptureFixture
-):
+async def test_no_log_when_only_trailing_slash_differs(_call_get_token, caplog: pytest.LogCaptureFixture):
     """Cosmetic trailing-slash difference is NOT a real divergence.
 
     The effective ``base_url_*`` value is computed by ``rstrip("/")``,
@@ -343,11 +323,7 @@ async def test_no_log_when_only_trailing_slash_differs(
         with caplog.at_level(logging.INFO, logger=integration_tools.logger.name):
             await _call_get_token(**scenario)
 
-        override_records = [
-            r
-            for r in caplog.records
-            if "overridden" in r.getMessage().lower()
-        ]
+        override_records = [r for r in caplog.records if "overridden" in r.getMessage().lower()]
         assert not override_records, (
             "no override log should fire for cosmetic trailing-slash "
             f"differences; scenario={scenario}, observed="

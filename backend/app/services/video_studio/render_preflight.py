@@ -94,17 +94,12 @@ from typing import TYPE_CHECKING, Any
 from app.core.config import settings
 from app.core.utils import format_exception_message, safe_uuid
 from app.services.video_studio import reuse_index
-from app.services.video_studio.render_history import (
-    ERRORS_READ,
-    VIDEO_RENDERS_READ,
-    Missed,
-    OwnRender,
-    Shape,
-    estimate_error,
-    estimate_errors,
-    own_render,
-    read_back,
-)
+from app.services.video_studio.render_history import (ERRORS_READ,
+                                                      VIDEO_RENDERS_READ,
+                                                      Missed, OwnRender, Shape,
+                                                      estimate_error,
+                                                      estimate_errors,
+                                                      own_render, read_back)
 
 if TYPE_CHECKING:
     from app.services.video_studio import page_schedule
@@ -281,7 +276,9 @@ class InsertLoad:
         scene and the next: of each kind, the most a scene alone or two in a
         row show (an upper bound of every moment).
         """
-        loads = [cls(sum(kind == "video" for kind in kinds), sum(kind != "video" for kind in kinds)) for kinds in scenes]
+        loads = [
+            cls(sum(kind == "video" for kind in kinds), sum(kind != "video" for kind in kinds)) for kinds in scenes
+        ]
         moments = [*loads, *(cls(a.videos + b.videos, a.pictures + b.pictures) for a, b in itertools.pairwise(loads))]
         return cls(max((m.videos for m in moments), default=0), max((m.pictures for m in moments), default=0))
 
@@ -289,7 +286,10 @@ class InsertLoad:
     def of(cls, document: dict) -> InsertLoad:
         """The most a planned *document* shows at once (each insert's ``kind`` as the plan placed it)."""
         return cls.of_scenes(
-            [[str(item.get("kind") or "image") for item in scene.get("inserts") or []] for scene in document.get("scenes") or []]
+            [
+                [str(item.get("kind") or "image") for item in scene.get("inserts") or []]
+                for scene in document.get("scenes") or []
+            ]
         )
 
     @classmethod
@@ -313,7 +313,11 @@ class InsertLoad:
         parts = timeline.insert_sources(timeline.with_quads(spec, {}, stand_in=True))
         return cls.of_scenes(
             [
-                ["image" if part.kind == "asset" else "video" for key, part in parts.items() if timeline.insert_scene(key) == scene.id]
+                [
+                    "image" if part.kind == "asset" else "video"
+                    for key, part in parts.items()
+                    if timeline.insert_scene(key) == scene.id
+                ]
                 for scene in scenes
             ]
         )
@@ -371,7 +375,10 @@ class PagePeak:
         if inserts:
             videos = max(0, inserts.videos - self.inserts.videos)
             pictures = max(0, inserts.pictures - self.inserts.pictures)
-            need += videos * (INSERT_VIDEO_BASE + pixels * INSERT_BYTES_PER_PIXEL) + pictures * pixels * INSERT_BYTES_PER_PIXEL
+            need += (
+                videos * (INSERT_VIDEO_BASE + pixels * INSERT_BYTES_PER_PIXEL)
+                + pictures * pixels * INSERT_BYTES_PER_PIXEL
+            )
         if threads:
             need += (int(threads) - self.threads) * pixels * ENCODER_THREAD_BYTES_PER_PIXEL
         return max(PAGE_BASE, math.ceil(need))
@@ -405,7 +412,9 @@ def page_peaks() -> tuple[PagePeak, ...]:
             for item in raw.get("peaks") or []
         )
     except (OSError, ValueError, KeyError, TypeError, IndexError) as exc:
-        logger.warning("Render page peaks not read (%s): every page's memory is modelled", format_exception_message(exc))
+        logger.warning(
+            "Render page peaks not read (%s): every page's memory is modelled", format_exception_message(exc)
+        )
         return ()
 
 
@@ -541,7 +550,9 @@ def scene_classes(spec: Any) -> dict[str, str]:
     for scene in getattr(spec, "scenes", None) or []:
         backdrop = getattr(scene, "backdrop", None)
         under = None if backdrop is None else ("clip" if getattr(backdrop, "clip_id", None) else "file")
-        inserted = any(getattr(overlay, "type", None) == "screen_insert" for overlay in getattr(scene, "overlays", None) or [])
+        inserted = any(
+            getattr(overlay, "type", None) == "screen_insert" for overlay in getattr(scene, "overlays", None) or []
+        )
         found[str(scene.id or "")] = scene_class(scene.type, backdrop=under, inserted=inserted)
     return found
 
@@ -600,7 +611,9 @@ class FrameKinds:
             if name is None:
                 backdrop = scene.get("backdrop") if isinstance(scene.get("backdrop"), dict) else {}
                 under = {"video": "clip", "image": "file"}.get(str(backdrop.get("kind") or "")) if backdrop else None
-                name = scene_class(str(scene.get("type") or ""), backdrop=under, inserted=any(a < end and b > start for a, b in placed))
+                name = scene_class(
+                    str(scene.get("type") or ""), backdrop=under, inserted=any(a < end and b > start for a, b in placed)
+                )
             spans.append((start, end, name))
         return cls(
             float(document.get("fps") or 30.0),
@@ -995,7 +1008,11 @@ def page_costs(
         for kind in FRAME_KINDS
     }
     sources = {
-        kind: "video" if kind in rates.video_kinds else "platform" if kind in rates.kind_rates or rates.measured else "default"
+        kind: "video"
+        if kind in rates.video_kinds
+        else "platform"
+        if kind in rates.kind_rates or rates.measured
+        else "default"
         for kind in FRAME_KINDS
     }
     return page_schedule.FrameCosts(seconds, rates.segment_per_megapixel * size[0] * size[1] / 1e6, sources)
@@ -1038,9 +1055,7 @@ def frame_costs(rates: Rates, *, size: tuple[int, int], quality: str, pages: int
     return each
 
 
-def drawing_seconds(
-    rates: Rates, *, kinds: dict, size: tuple[int, int], quality: str, pages: int, cpus: int
-) -> float:
+def drawing_seconds(rates: Rates, *, kinds: dict, size: tuple[int, int], quality: str, pages: int, cpus: int) -> float:
     """How long *pages* pages draw frames of *kinds* (``{kind: frames}``, :meth:`FrameKinds.counts`; ``None``: frames
     of no known kind, at :attr:`Rates.page_rate`) side by side."""
     return sum(
@@ -1122,7 +1137,12 @@ def measurement(
         **({"insert_frames": dict(insert_frames)} if insert_frames else {}),
         **({"frames_inherited": int(frames_inherited)} if frames_inherited else {}),
         **(
-            {"inherited": [{key: run[key] for key in ("render", "revision", "frames", "segments", "scenes")} for run in inherited]}
+            {
+                "inherited": [
+                    {key: run[key] for key in ("render", "revision", "frames", "segments", "scenes")}
+                    for run in inherited
+                ]
+            }
             if inherited
             else {}
         ),
@@ -1154,7 +1174,9 @@ def inherited_scenes(measured: dict) -> str:
         for scene, count in (run.get("scenes") or {}).items():
             scenes[scene] = scenes.get(scene, 0) + int(count)
     return "; ".join(
-        f"revision {revision}, render `{render}`: " + ", ".join(f"{scene} {count:,}" for scene, count in scenes.items()) + " frames"
+        f"revision {revision}, render `{render}`: "
+        + ", ".join(f"{scene} {count:,}" for scene, count in scenes.items())
+        + " frames"
         for (render, revision), scenes in by_render.items()
     )
 
@@ -1181,7 +1203,9 @@ def reused_line(reused: dict | None, *, compact: bool = False) -> str:
             if run.get("attempt"):
                 attempts.add(str(run["attempt"]))
         by = f" by {len(attempts)} earlier attempt{'s' if len(attempts) != 1 else ''}" if attempts else ""
-        return f"{frames:,} frames in {segments} segment{'s' if segments != 1 else ''}{by}, each listed in the full report"
+        return (
+            f"{frames:,} frames in {segments} segment{'s' if segments != 1 else ''}{by}, each listed in the full report"
+        )
     runs = []
     for run in reused["segments"]:
         first, end = (run.get("frames") or [0, 0])[:2]
@@ -1458,7 +1482,12 @@ class Preflight:
     def kinds_line(self) -> str:
         """``Of its 7,317 frames, 4,120 are plain, 397 in transitions and 2,800 with a screen insert (0.93, 1.49 and 1.86 s
         each on a page); about 6 min for its inserts' preparation, 3 min for its checks.``"""
-        words = {"plain": "plain", "transition": "in transitions", "insert": "with a screen insert", "transition_insert": "with an insert in a transition"}
+        words = {
+            "plain": "plain",
+            "transition": "in transitions",
+            "insert": "with a screen insert",
+            "transition_insert": "with an insert in a transition",
+        }
         shown = [(kind, int(self.kinds.get(kind) or 0)) for kind in FRAME_KINDS if self.kinds.get(kind)]
         if not shown:
             return ""
@@ -1470,7 +1499,10 @@ class Preflight:
             said += f", those {_joined(own)} at what the previous render of this video measured"
         stages = [
             f"about {_duration(seconds)} {what}"
-            for seconds, what in ((self.insert_seconds, "for its inserts' preparation"), (self.check_seconds, "for its checks"))
+            for seconds, what in (
+                (self.insert_seconds, "for its inserts' preparation"),
+                (self.check_seconds, "for its checks"),
+            )
             if seconds >= 30
         ]
         return said + ("; " + ", ".join(stages) if stages else "") + "."
@@ -1552,7 +1584,9 @@ class Preflight:
             "model": ESTIMATE_MODEL,
             "raw_seconds": round(self.raw_seconds),
             "correction": round(self.correction, 3),
-            "errors": [[round(item[0]), round(item[1]), *([str(item[2])] if len(item) > 2 else [])] for item in self.errors],
+            "errors": [
+                [round(item[0]), round(item[1]), *([str(item[2])] if len(item) > 2 else [])] for item in self.errors
+            ],
             "costs_from": self.costs_from,
             "own_render": self.own_render or None,
             "own_pages": self.own_pages or None,
@@ -1593,7 +1627,11 @@ def unlearned_words(quality: str, own_render: str, unlearned: Any) -> str:
     said = []
     for name, item in sorted(unlearned.items(), key=lambda entry: -int((entry[1] or {}).get("frames") or 0)):
         item = item if isinstance(item, dict) else {}
-        why = "drew on a shared worker, its measure the worker's share as much as its cost" if item.get("why") == "shared" else "did not draw"
+        why = (
+            "drew on a shared worker, its measure the worker's share as much as its cost"
+            if item.get("why") == "shared"
+            else "did not draw"
+        )
         said.append(
             f"{scene_words(str(name))} ({int(item.get('frames') or 0):,} frames, which {last} {why}) - "
             f"{item.get('basis') or UNMEASURED_SCENE}"
@@ -1768,7 +1806,9 @@ def estimate(
 
     def drawing_on(count: int) -> float:
         if placed is not None:
-            scheduled = max(page_run_seconds(placed, rates, size=size, quality=quality, pages=count, cpus=drawn.cpus), default=0.0)
+            scheduled = max(
+                page_run_seconds(placed, rates, size=size, quality=quality, pages=count, cpus=drawn.cpus), default=0.0
+            )
             if not rates.efficiency:
                 return scheduled
             # The pages as the video's own last render had them over its whole run: its frames' page-seconds
@@ -1776,7 +1816,11 @@ def estimate(
             each = frame_costs(rates, size=size, quality=quality, pages=count, cpus=drawn.cpus)
             spent = sum(drawn_frames * each(kind, name) for (kind, name), drawn_frames in scene_counts.items())
             return max(scheduled, spent / (count * rates.efficiency))
-        shared = drawing_seconds(rates, kinds=counted, size=size, quality=quality, pages=count, cpus=drawn.cpus) * frames / counted_frames
+        shared = (
+            drawing_seconds(rates, kinds=counted, size=size, quality=quality, pages=count, cpus=drawn.cpus)
+            * frames
+            / counted_frames
+        )
         return shared + math.ceil(segments / max(1, count)) * per_segment
 
     per_page = frames_per_second(rates, size=size, quality=quality, pages=1, cpus=drawn.cpus)
@@ -1816,7 +1860,9 @@ def estimate(
                 scene_frames[name] = scene_frames.get(name, 0) + count
                 scene_time[name] = scene_time.get(name, 0.0) + count * each(kind, name)
     samples = max(1, placed.samples if placed is not None else 1)
-    scene_seconds = {name: correction * scene_time[name] * samples / max(count, 1) for name, count in scene_frames.items()}
+    scene_seconds = {
+        name: correction * scene_time[name] * samples / max(count, 1) for name, count in scene_frames.items()
+    }
     # A drawn frame's cost before the correction: what its render's own measure of each scene type is set against.
     scene_raw = {name: scene_time[name] / max(count, 1) for name, count in scene_frames.items()}
     slowest = max(scene_seconds, key=scene_seconds.__getitem__) if scene_seconds else ""
@@ -1833,7 +1879,9 @@ def estimate(
         if own is not None and name not in own.scene_rates
     }
     # What the video's frames cost against the average frame's: the CPUs it needs are counted on the frames it has.
-    average = frames / max(frames_per_second(rates, size=size, quality=quality, pages=drawn.pages, cpus=drawn.cpus), 1e-9)
+    average = frames / max(
+        frames_per_second(rates, size=size, quality=quality, pages=drawn.pages, cpus=drawn.cpus), 1e-9
+    )
     weight = raw_drawing / max(average, 1e-9) if counts and raw_drawing > 0 else 1.0
     threads = encoder_threads(drawn.pages, drawn.cpus)
     memory = memory_needed(size, pages=drawn.pages, x264_preset=preset.x264_preset, inserts=inserts, cpus=drawn.cpus)
@@ -1855,8 +1903,12 @@ def estimate(
             f"needs the memory - {memory_to_give(one_page, quality)}."
         )
     elif drawn.pages < drawn.wanted:
-        every = memory_budget(size, pages=drawn.wanted, x264_preset=preset.x264_preset, inserts=inserts, cpus=drawn.cpus)
-        held = "its encoder's lookahead and its screen inserts included" if inserts else "its encoder's lookahead included"
+        every = memory_budget(
+            size, pages=drawn.wanted, x264_preset=preset.x264_preset, inserts=inserts, cpus=drawn.cpus
+        )
+        held = (
+            "its encoder's lookahead and its screen inserts included" if inserts else "its encoder's lookahead included"
+        )
         plural = "s" if drawn.pages != 1 else ""
         notes.append(
             f"It draws on {drawn.pages} page{plural} at {size[0]}x{size[1]}, as many as its memory ceiling holds "
@@ -2006,15 +2058,16 @@ def with_infra_said(said: Preflight, before: set[str]) -> Preflight:
     advice the last pre-flight that gave any recorded (:func:`infra_said_before`)."""
     import dataclasses
 
-    return dataclasses.replace(said, infra=[dataclasses.replace(item, said=item.key not in before) for item in said.infra])
+    return dataclasses.replace(
+        said, infra=[dataclasses.replace(item, said=item.key not in before) for item in said.infra]
+    )
 
 
 async def infra_said_before(db: Any, quality: str) -> set[str]:
     """The keys of the advice on the platform's sizing (:class:`Infra`) the latest whole render at *quality* whose
     pre-flight gave any recorded: what a new pre-flight does not say again."""
-    from sqlalchemy import select
-
     from app.models.video_studio import VideoRender
+    from sqlalchemy import select
 
     rows = (
         await db.execute(
@@ -2039,9 +2092,8 @@ async def record_preview_infra(db: Any, render_id: str, advice: Infra) -> None:
     writes it."""
     import dataclasses
 
-    from sqlalchemy import select
-
     from app.models.video_studio import VideoRender
+    from sqlalchemy import select
 
     key = safe_uuid(render_id)
     row = await db.get(VideoRender, key) if key is not None else None
@@ -2077,7 +2129,9 @@ def infra_of(render: Any) -> list[str]:
     preview's admission - was the first to need."""
     recorded = getattr(render, "preflight", None)
     items = recorded.get("infra") if isinstance(recorded, dict) else None
-    return [str(item["text"]) for item in items or [] if isinstance(item, dict) and item.get("said") and item.get("text")]
+    return [
+        str(item["text"]) for item in items or [] if isinstance(item, dict) and item.get("said") and item.get("text")
+    ]
 
 
 def _measured_page_rate(kind: str, width: int, height: int, measured: Any) -> float | None:
@@ -2167,7 +2221,9 @@ def stage_rates(measured: dict, width: int, height: int, duration: float) -> dic
     found = {"other": sum(float(stages.get(name) or 0) for name in ("media", "audio", "mux", "store")) / duration}
     if float(measured.get("insert_seconds") or 0) > 0 and "inserts" in stages:
         found["inserts"] = float(stages["inserts"]) / float(measured["insert_seconds"])
-    watched = sum(int(measured.get(key) or 0) for key in ("frames", "frames_reused", "frames_joined", "frames_inherited"))
+    watched = sum(
+        int(measured.get(key) or 0) for key in ("frames", "frames_reused", "frames_joined", "frames_inherited")
+    )
     if watched and "checks" in stages:
         found["checks"] = float(stages["checks"]) / (watched * width * height / 1e6)
     spent = [
@@ -2198,9 +2254,8 @@ async def measured_rates(
     priced at what they measured (:attr:`Rates.scene_here`): what a render's estimate of a scene type learns
     from, before the median across qualities and previews.
     """
-    from sqlalchemy import select
-
     from app.models.video_studio import JOB_READY, VideoRender
+    from sqlalchemy import select
 
     previews = (
         await db.execute(
@@ -2275,7 +2330,10 @@ async def measured_rates(
         rendered_here += kind == quality
         if not isinstance(measured, dict):
             continue
-        timed = (measured_scene_rates(kind, width, height, measured), measured_figure_rate(kind, width, height, measured))
+        timed = (
+            measured_scene_rates(kind, width, height, measured),
+            measured_figure_rate(kind, width, height, measured),
+        )
         if read_back(measured):
             # Its insert frames read back drawn: its scene types left them out, its whole rate and its time did not.
             by_scene.append((*timed, regime_of(measured), on_shape(kind, measured)))
@@ -2419,9 +2477,8 @@ async def video_kind_rates(db: Any, video_id: object) -> dict[str, float]:
     """``{kind: weighted pixel-frames a second}`` of each of :data:`VIDEO_KINDS` the newest whole render of
     *video_id* that drew :data:`_MIN_KIND_FRAMES` frames of it measured, at any quality: a rate is per
     weighted pixel, so a 1080p render of the video prices its 2160p one. ``{}`` when none did."""
-    from sqlalchemy import select
-
     from app.models.video_studio import JOB_READY, VideoRender
+    from sqlalchemy import select
 
     project_id = safe_uuid(str(video_id)) if video_id is not None else None
     if project_id is None:
@@ -2475,11 +2532,16 @@ def with_own_render(rates: Rates | None, own: OwnRender | None) -> Rates | None:
     timed = "other" in stages
     return dataclasses.replace(
         base,
-        scene_rates={**base.scene_rates, **{name: _in_regime(rate, own.contended, regime) for name, rate in own.scene_rates.items()}},
+        scene_rates={
+            **base.scene_rates,
+            **{name: _in_regime(rate, own.contended, regime) for name, rate in own.scene_rates.items()},
+        },
         own=own,
         other_per_second=stages["other"] if timed else base.other_per_second,
         insert_per_second=stages.get("inserts", base.insert_per_second) if timed else base.insert_per_second,
-        check_per_megapixel_frame=stages.get("checks", base.check_per_megapixel_frame) if timed else base.check_per_megapixel_frame,
+        check_per_megapixel_frame=stages.get("checks", base.check_per_megapixel_frame)
+        if timed
+        else base.check_per_megapixel_frame,
         segment_per_megapixel=stages.get("segments", base.segment_per_megapixel),
         figure_rate=own.figure_rate or base.figure_rate,
         figure_measured=max(base.figure_measured, 1) if own.figure_rate else base.figure_measured,
@@ -2682,7 +2744,8 @@ async def with_load(db: Any, said: Preflight) -> Preflight:
     there, and the jobs of its own process running there (assignment runs, sub-agent tasks), at their measured
     CPU (``cpu_share.committed_load``), beside the CPUs its pages reserve, in the render lane the worker gives
     (``cpu_share.priced``, ``cpu_lanes``). As it is on an idle worker, or where the load cannot be read."""
-    from app.services.video_studio import cpu_lanes, cpu_share, jobs, render_process
+    from app.services.video_studio import (cpu_lanes, cpu_share, jobs,
+                                           render_process)
 
     found = await cpu_share.committed_load(db, preview_cpus=float(render_process.preview_cpus()))
     if not found:
@@ -2793,7 +2856,11 @@ def _expected_line(expected: dict) -> str:
     from app.services.video_studio.cpu_share import Shared
 
     shared = Shared.of(expected.get("load"))
-    took = shared.headline() if shared is not None and shared.jobs else f"about {_duration(float(expected['expected_seconds']))}"
+    took = (
+        shared.headline()
+        if shared is not None and shared.jobs
+        else f"about {_duration(float(expected['expected_seconds']))}"
+    )
     said = f"The pre-flight expected {took}"
     inputs: list[str] = []
     if expected.get("frames"):
@@ -2822,7 +2889,9 @@ def _expected_line(expected: dict) -> str:
             f" Its slowest scenes, {scene_words(str(slowest))} ({count:,} frames), were expected at "
             f"{float(expected['slowest_seconds']):.2f} s a frame on a page ({(expected.get('scene_basis') or {}).get(slowest) or UNMEASURED_SCENE})."
         )
-    if unlearned := unlearned_words(str(expected.get("quality") or ""), str(expected.get("own_render") or ""), expected.get("unlearned_scenes")):
+    if unlearned := unlearned_words(
+        str(expected.get("quality") or ""), str(expected.get("own_render") or ""), expected.get("unlearned_scenes")
+    ):
         said += " " + unlearned
     if int(expected.get("ranges") or 1) > 1:
         said += (
@@ -2863,13 +2932,19 @@ def said_of(render: Any, *, compact: bool = False) -> str:
     measured = getattr(render, "measured", None)
     parts: list[str] = []
     eta = render_pace.eta_of(render)
-    if eta is not None and eta["source"] == "measured" and (paced_line := render_pace.pace_line(eta, getattr(render, "started_at", None))):
+    if (
+        eta is not None
+        and eta["source"] == "measured"
+        and (paced_line := render_pace.pace_line(eta, getattr(render, "started_at", None)))
+    ):
         parts.append(paced_line)
     elif isinstance(expected, dict) and expected.get("expected_seconds") is not None:
         parts.append(_expected_line(expected))
     if eta is not None and isinstance(expected, dict) and (slow := render_pace.slow_words(expected.get("slow"))):
         parts.append(slow)
-    if isinstance(measured, dict) and (measured.get("frames") or measured.get("frames_reused") or measured.get("frames_inherited")):
+    if isinstance(measured, dict) and (
+        measured.get("frames") or measured.get("frames_reused") or measured.get("frames_inherited")
+    ):
         drawn = int(measured.get("frames") or 0)
         seconds = float(measured.get("seconds") or 0)
         speed = f" in {math.ceil(seconds / 60)} min, {drawn / seconds:.2f} frames/s" if seconds > 0 and drawn else ""
@@ -2884,7 +2959,9 @@ def said_of(render: Any, *, compact: bool = False) -> str:
             kept += f"; {int(measured['frames_joined']):,} were drawn by the workers of its other scene ranges"
         if measured.get("frames_inherited"):
             kept += f"; {int(measured['frames_inherited']):,} were kept from the render it replaced ({inherited_scenes(measured)})"
-        parts.append(f"It drew {drawn:,} frames on {measured.get('pages')} pages ({measured.get('cpus')} CPUs){speed}{kept}.")
+        parts.append(
+            f"It drew {drawn:,} frames on {measured.get('pages')} pages ({measured.get('cpus')} CPUs){speed}{kept}."
+        )
     if isinstance(measured, dict) and (measured.get("figure_frames") or measured.get("figure_frames_reused")):
         parts.append(
             f"Its figures: {int(measured.get('figure_frames') or 0):,} frames drawn, "
@@ -2902,7 +2979,12 @@ def said_of(render: Any, *, compact: bool = False) -> str:
         priced = expected.get("scene_raw_seconds") if isinstance(expected, dict) else None
         priced = priced if isinstance(priced, dict) else {}
         shown = timed[:4]
-        listed = _joined([f"{scene_words(name)} {seconds:.2f} s ({frames:,} frames{_against(priced.get(name), seconds)})" for name, frames, seconds in shown])
+        listed = _joined(
+            [
+                f"{scene_words(name)} {seconds:.2f} s ({frames:,} frames{_against(priced.get(name), seconds)})"
+                for name, frames, seconds in shown
+            ]
+        )
         parts.append(f"A frame took a page, by scene type: {listed}.")
         if any(priced.get(name) for name, _frames, _seconds in shown):
             at = getattr(render, "quality", None)
@@ -2913,7 +2995,9 @@ def said_of(render: Any, *, compact: bool = False) -> str:
     if isinstance(measured, dict) and (slow := render_pace.slow_words(measured.get("pace"), finished=True)):
         parts.append(slow)
     if isinstance(measured, dict) and (
-        shared := cpu_share.contention_words(measured.get("contention"), float(measured.get("total_seconds") or 0.0), expected)
+        shared := cpu_share.contention_words(
+            measured.get("contention"), float(measured.get("total_seconds") or 0.0), expected
+        )
     ):
         # The CPUs its pages got beside the jobs sharing its worker, and its time on an idle worker.
         parts.append(shared)

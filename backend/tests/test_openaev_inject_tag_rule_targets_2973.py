@@ -14,9 +14,9 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.integrations.providers.openaev import build_tools
-from app.integrations.providers.openaev._common import extra_target_ids, inject_targets_line
+from app.integrations.providers.openaev._common import (extra_target_ids,
+                                                        inject_targets_line)
 from app.tools.base import CallableToolExecutor, ToolCall
 
 TOKEN = "https://demo.openaev.io||test-token"

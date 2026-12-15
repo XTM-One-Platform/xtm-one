@@ -19,13 +19,9 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import app.models  # noqa: F401 - registers every table on Base.metadata
 import httpx
 import pytest
-from fastapi import FastAPI
-from sqlalchemy import select, text
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-
-import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.api import deps
 from app.api.v1 import security_audit
 from app.core.config import settings
@@ -36,6 +32,9 @@ from app.models.channel_bot import ChannelBot
 from app.models.integration import Integration
 from app.models.runner import Runner
 from app.models.user import User
+from fastapi import FastAPI
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -137,7 +136,13 @@ async def test_the_audit_reads_output_schema_references_from_the_stored_text() -
             remote = {"type": "object", "properties": {"q": {"$ref": "https://example.com/s.json"}}}
             db.add_all(
                 [
-                    Agent(name=name, slug=f"a-{uuid.uuid4().hex[:8]}", user_id=admin.id, enabled=enabled, output_schema=schema)
+                    Agent(
+                        name=name,
+                        slug=f"a-{uuid.uuid4().hex[:8]}",
+                        user_id=admin.id,
+                        enabled=enabled,
+                        output_schema=schema,
+                    )
                     for name, enabled, schema in (
                         ("Remote", True, remote),
                         ("Dynamic", True, {"properties": {"q": {"$dynamicRef": "file:///etc/passwd"}}}),
@@ -159,7 +164,10 @@ async def test_the_audit_reads_output_schema_references_from_the_stored_text() -
             passed = (await client.get("/api/v1/security-audit")).json()["findings"]
 
     findings = {finding["id"]: finding for finding in warned}
-    assert findings["agents.output_schema_remote_references"]["title"] == "2 agent output schema(s) reference another document"
+    assert (
+        findings["agents.output_schema_remote_references"]["title"]
+        == "2 agent output schema(s) reference another document"
+    )
     assert findings["agents.output_schema_remote_references"]["description"].startswith("Dynamic, Remote:")
     assert "agents.output_schema_references_local" not in findings
     findings = {finding["id"]: finding for finding in passed}
@@ -231,7 +239,9 @@ async def test_the_audit_answers_when_an_assignment_holds_a_lone_surrogate(monke
     assert len(secretless) == 1 and secretless[0].startswith("2 webhook-triggered assignment(s) without a")
     # The integration-event rows are counted too, read from their stored text.
     assert findings["integrations.slack_events_unverified"]["description"].startswith("1 active assignment(s)")
-    assert findings["integrations.linkedin_notifications_unverified"]["description"].startswith("1 active assignment(s)")
+    assert findings["integrations.linkedin_notifications_unverified"]["description"].startswith(
+        "1 active assignment(s)"
+    )
 
 
 async def test_the_audit_reads_lent_credentials_and_stored_token_urls_from_the_schema(monkeypatch) -> None:

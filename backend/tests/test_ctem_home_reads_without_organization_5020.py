@@ -13,12 +13,11 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from fastapi import HTTPException
-
 from app.api.v1 import ctem_cases as cases_route
 from app.api.v1 import ctem_signals as signals_route
 from app.api.v1 import exposure_findings as findings_route
 from app.services import ctem_signals
+from fastapi import HTTPException
 
 
 async def _no_primary(_db: Any) -> None:
@@ -40,7 +39,10 @@ def no_organization(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.mark.usefixtures("no_organization")
 async def test_the_counts_answer_an_empty_count_without_an_organization() -> None:
     answer = await signals_route.count_ctem_signals(
-        group_by=["state", "source", "state"], recorded_since=None, db=None, user=None  # type: ignore[arg-type]
+        group_by=["state", "source", "state"],
+        recorded_since=None,
+        db=None,
+        user=None,  # type: ignore[arg-type]
     )
     assert answer == {"total": 0, "group_by": ["state", "source"], "rows": []}
 
@@ -48,7 +50,10 @@ async def test_the_counts_answer_an_empty_count_without_an_organization() -> Non
 @pytest.mark.usefixtures("no_organization")
 async def test_the_hourly_tiles_read_answers_an_empty_count_without_an_organization() -> None:
     answer = await signals_route.count_ctem_signals(
-        group_by=["recorded_hour", "state"], recorded_since=None, db=None, user=None  # type: ignore[arg-type]
+        group_by=["recorded_hour", "state"],
+        recorded_since=None,
+        db=None,
+        user=None,  # type: ignore[arg-type]
     )
     assert answer["total"] == 0 and answer["rows"] == []
 

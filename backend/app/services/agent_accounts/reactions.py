@@ -47,26 +47,20 @@ import time
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import or_, select
-
 from app.core.database import async_session
-from app.models.agent_account import AgentAccount, AgentAccountReply, AgentAccountSubscription
+from app.models.agent_account import (AgentAccount, AgentAccountReply,
+                                      AgentAccountSubscription)
 from app.services.agent_accounts import state
-from app.services.agent_accounts.pipeline import AccountUnavailableError, open_session
-from app.services.agent_accounts.providers import (
-    AccountProvider,
-    ProviderError,
-    UpdatedMessage,
-    get_provider,
-)
-from app.services.reaction_feedback import (
-    REACTION_WINDOW,
-    answer_target,
-    apply_reactions,
-    effective_config,
-    ratings_by_rater,
-    within_window,
-)
+from app.services.agent_accounts.pipeline import (AccountUnavailableError,
+                                                  open_session)
+from app.services.agent_accounts.providers import (AccountProvider,
+                                                   ProviderError,
+                                                   UpdatedMessage,
+                                                   get_provider)
+from app.services.reaction_feedback import (REACTION_WINDOW, answer_target,
+                                            apply_reactions, effective_config,
+                                            ratings_by_rater, within_window)
+from sqlalchemy import or_, select
 
 logger = logging.getLogger(__name__)
 
@@ -104,9 +98,7 @@ def posted_at(reply: AgentAccountReply) -> datetime | None:
 def reactions_wanted(account: AgentAccount, provider: AccountProvider | None) -> bool:
     """Whether the account's reactions are read at all."""
     return (
-        provider is not None
-        and provider.capabilities.reactions
-        and effective_config(account.reaction_feedback).enabled
+        provider is not None and provider.capabilities.reactions and effective_config(account.reaction_feedback).enabled
     )
 
 
@@ -130,16 +122,20 @@ async def resume_checks(db, account: AgentAccount) -> int:
         return 0
     cutoff = datetime.now(UTC) - REACTION_WINDOW
     ids = (
-        await db.execute(
-            select(AgentAccountReply.id).where(
-                AgentAccountReply.account_id == account.id,
-                AgentAccountReply.status == "sent",
-                AgentAccountReply.sent_message_id.is_not(None),
-                # Posted (``posted_at``) within the window; approved later than drafted.
-                or_(AgentAccountReply.decided_at >= cutoff, AgentAccountReply.created_at >= cutoff),
+        (
+            await db.execute(
+                select(AgentAccountReply.id).where(
+                    AgentAccountReply.account_id == account.id,
+                    AgentAccountReply.status == "sent",
+                    AgentAccountReply.sent_message_id.is_not(None),
+                    # Posted (``posted_at``) within the window; approved later than drafted.
+                    or_(AgentAccountReply.decided_at >= cutoff, AgentAccountReply.created_at >= cutoff),
+                )
             )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     now = time.time()
     await state.schedule_reaction_checks({str(reply_id): now for reply_id in ids})
     return len(ids)
@@ -222,12 +218,14 @@ async def on_updated_message(account_id: str, updated: UpdatedMessage) -> None:
 async def _find_reply(db, account_id: uuid.UUID, updated: UpdatedMessage) -> uuid.UUID | None:
     """The account's sent answer *updated* names (``ix_agent_account_replies_sent_message``)."""
     return await db.scalar(
-        select(AgentAccountReply.id).where(
+        select(AgentAccountReply.id)
+        .where(
             AgentAccountReply.account_id == account_id,
             AgentAccountReply.sent_message_id == updated.message_id,
             AgentAccountReply.conversation_id == updated.conversation_id,
             AgentAccountReply.status == "sent",
-        ).limit(1)
+        )
+        .limit(1)
     )
 
 

@@ -13,13 +13,10 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-
 from app.llm.base import FileRef
 from app.services import conversation_files as cf
-from app.services.conversation_files import (
-    conversation_file_refs,
-    register_conversation_files,
-)
+from app.services.conversation_files import (conversation_file_refs,
+                                             register_conversation_files)
 from app.tools.base import PROMPT_BY_REFERENCE_FILES_LIMIT, FileContext
 
 
@@ -114,7 +111,8 @@ async def test_file_of_a_compacted_turn_still_resolves(store, monkeypatch):
 
 
 async def test_microsoft_attachment_forwarding_resolves_after_compaction(store, monkeypatch):
-    from app.integrations.providers.microsoft._common import _resolve_platform_file
+    from app.integrations.providers.microsoft._common import \
+        _resolve_platform_file
 
     conv_id = uuid.uuid4()
     pdf = _row(conv_id, "Memorandum.pdf", minutes=0)

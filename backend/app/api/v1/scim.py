@@ -46,14 +46,8 @@ from collections.abc import Callable, Coroutine
 from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
-from fastapi.responses import JSONResponse, Response
-from fastapi.routing import APIRoute
-from pydantic import BaseModel, Field
-from sqlalchemy import func, select, update
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.api.deps import licence_required_detail, require_admin, require_agentic_ai_licensed
+from app.api.deps import (licence_required_detail, require_admin,
+                          require_agentic_ai_licensed)
 from app.api.v1.helpers import parse_path_id
 from app.core.config import settings
 from app.core.database import get_db
@@ -66,6 +60,12 @@ from app.models.scim_token import SCIM_TOKEN_PREFIX, ScimToken
 from app.models.user import User, admin_email_change_refusal
 from app.services import scim as s
 from app.services.audit import log_audit, log_system_audit
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.responses import JSONResponse, Response
+from fastapi.routing import APIRoute
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -143,9 +143,7 @@ async def _authenticate(request: Request, db: AsyncSession, *, licence_required:
     from app.core.database import async_session
 
     async with async_session() as stamp:
-        await stamp.execute(
-            update(ScimToken).where(ScimToken.id == token.id).values(last_used_at=datetime.now(UTC))
-        )
+        await stamp.execute(update(ScimToken).where(ScimToken.id == token.id).values(last_used_at=datetime.now(UTC)))
         await stamp.commit()
     if licence_required and not await _scim_licensed(db):
         raise s.ScimError(403, licence_required_detail())

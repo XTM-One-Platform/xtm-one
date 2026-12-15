@@ -15,13 +15,9 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.integrations.providers import picus
-from app.integrations.providers.picus import (
-    build_tools,
-    resolve_base_url,
-    validate_connection,
-)
+from app.integrations.providers.picus import (build_tools, resolve_base_url,
+                                              validate_connection)
 from app.tools.base import CallableToolExecutor, ToolCall
 
 _TOKEN = "https://api.picussecurity.com||refresh-abc"
@@ -30,9 +26,7 @@ _TOKEN = "https://api.picussecurity.com||refresh-abc"
 class _StubResponse:
     """Minimal ``httpx.Response`` stand-in (status_code, content, json)."""
 
-    def __init__(
-        self, payload: Any, status_code: int = 200, content: bytes = b"{}"
-    ):
+    def __init__(self, payload: Any, status_code: int = 200, content: bytes = b"{}"):
         self._payload = payload
         self.status_code = status_code
         self.content = content
@@ -92,9 +86,7 @@ def test_csv_normalises_multi_value_filters():
     assert picus._csv("High, Medium") == "High,Medium"
     # Values may legitimately contain spaces (MITRE tactics, actor names) -
     # only commas separate entries.
-    assert picus._csv("Credential Access, Defense Evasion") == (
-        "Credential Access,Defense Evasion"
-    )
+    assert picus._csv("Credential Access, Defense Evasion") == ("Credential Access,Defense Evasion")
     assert picus._csv("") == ""
 
 
@@ -146,9 +138,7 @@ async def test_request_access_token_normalises_ms_expire_at(monkeypatch):
             return _Resp()
 
     monkeypatch.setattr(picus.httpx, "AsyncClient", _Client)
-    token, ttl = await picus._request_access_token(
-        "https://api.picussecurity.com", "refresh"
-    )
+    token, ttl = await picus._request_access_token("https://api.picussecurity.com", "refresh")
     assert token == "access-token"
     assert 7000 < ttl <= 7200
 
@@ -189,13 +179,12 @@ async def test_request_access_token_expired_expire_at_yields_tiny_ttl(monkeypatc
             return _Resp()
 
     monkeypatch.setattr(picus.httpx, "AsyncClient", _Client)
-    token, ttl = await picus._request_access_token(
-        "https://api.picussecurity.com", "refresh"
-    )
+    token, ttl = await picus._request_access_token("https://api.picussecurity.com", "refresh")
     assert token == "access-token"
     assert ttl == 1
     # The shared cache must refuse to cache such a short-lived token.
-    from app.integrations.http import get_cached_app_token, set_cached_app_token
+    from app.integrations.http import (get_cached_app_token,
+                                       set_cached_app_token)
 
     set_cached_app_token("picus-test-expired-ttl", token, ttl)
     assert get_cached_app_token("picus-test-expired-ttl") is None
@@ -227,9 +216,7 @@ async def test_request_access_token_non_json_response(monkeypatch):
             return _Resp()
 
     monkeypatch.setattr(picus.httpx, "AsyncClient", _Client)
-    token, ttl = await picus._request_access_token(
-        "https://api.picussecurity.com", "refresh"
-    )
+    token, ttl = await picus._request_access_token("https://api.picussecurity.com", "refresh")
     assert token is None
     assert ttl == 0
 
@@ -260,9 +247,7 @@ async def test_request_access_token_missing_token_key(monkeypatch):
             return _Resp()
 
     monkeypatch.setattr(picus.httpx, "AsyncClient", _Client)
-    token, ttl = await picus._request_access_token(
-        "https://api.picussecurity.com", "refresh"
-    )
+    token, ttl = await picus._request_access_token("https://api.picussecurity.com", "refresh")
     assert token is None
     assert ttl == 0
 
@@ -281,14 +266,10 @@ async def test_api_non_json_2xx_body_surfaces_error(monkeypatch):
     """
 
     def router(method, url):
-        return _StubResponse(
-            ValueError("not JSON"), status_code=200, content=b"<html>blocked</html>"
-        )
+        return _StubResponse(ValueError("not JSON"), status_code=200, content=b"<html>blocked</html>")
 
     executor, _ = _build(monkeypatch, router)
-    result = await executor.execute_tool(
-        ToolCall(id="pj1", name="list_picus_simulations", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="pj1", name="list_picus_simulations", arguments={}))
     assert "non-JSON response" in result.content
     assert "Error" in result.content
 
@@ -396,9 +377,7 @@ async def test_get_simulation_result_latest_path_and_analytics(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_get_simulation_result_specific_run_path(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: {"simulation_id": 1, "simulation_run_id": 9}
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: {"simulation_id": 1, "simulation_run_id": 9})
     await executor.execute_tool(
         ToolCall(
             id="p3",
@@ -557,9 +536,7 @@ async def test_list_threats_formats_severity_and_mitre(monkeypatch):
         }
 
     executor, _ = _build(monkeypatch, router)
-    result = await executor.execute_tool(
-        ToolCall(id="p9", name="list_picus_threats", arguments={"severities": "High"})
-    )
+    result = await executor.execute_tool(ToolCall(id="p9", name="list_picus_threats", arguments={"severities": "High"}))
     assert not result.is_error
     assert "Mimikatz" in result.content
     assert "Credential Access" in result.content
@@ -761,12 +738,8 @@ async def test_build_tools_strips_compound_token_whitespace(monkeypatch):
     # A refresh token unique to this test: the app-token cache is process
     # global and keyed by the credentials, so reusing another test's token
     # would hit the cache and skip the capture.
-    build_tools(
-        token=" https://api.picussecurity.com ||refresh-strip\n", executor=executor
-    )
-    result = await executor.execute_tool(
-        ToolCall(id="pw", name="list_picus_integrations", arguments={})
-    )
+    build_tools(token=" https://api.picussecurity.com ||refresh-strip\n", executor=executor)
+    result = await executor.execute_tool(ToolCall(id="pw", name="list_picus_integrations", arguments={}))
     assert not result.is_error
     assert seen["base_url"] == "https://api.picussecurity.com"
     assert seen["refresh_token"] == "refresh-strip"

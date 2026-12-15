@@ -35,7 +35,8 @@ def test_the_rolling_items_overflow_and_evict_the_lowest_one():
 def test_the_rolling_corpus_carries_a_key_the_list_reads_as_implicit():
     import uuid
 
-    from app.services.builtin_tools.workset import chat_workset_key, is_implicit_workset_key
+    from app.services.builtin_tools.workset import (chat_workset_key,
+                                                    is_implicit_workset_key)
 
     assert is_implicit_workset_key(chat_workset_key(uuid.uuid4()))
 

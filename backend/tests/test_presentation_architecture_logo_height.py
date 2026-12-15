@@ -10,8 +10,9 @@ reference. Every fixture is synthetic, its file ids placeholders.
 from __future__ import annotations
 
 import pytest
-
-from app.services.presentation_spec import LOGO_HEIGHT_PX, PresentationSpecError, spec_reference, validate_spec
+from app.services.presentation_spec import (LOGO_HEIGHT_PX,
+                                            PresentationSpecError,
+                                            spec_reference, validate_spec)
 
 NODE_LOGO = "00000000-0000-4000-8000-00000000b002"
 

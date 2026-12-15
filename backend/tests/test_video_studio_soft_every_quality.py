@@ -23,19 +23,11 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import pytest
-
 from app.models.video_studio import JOB_READY
 from app.services.builtin_tools import video_studio as tool
-from app.services.video_studio import (
-    insert_checks,
-    insert_legibility,
-    jobs,
-    projects,
-    quality,
-    render_checks,
-    screen_insert,
-    timeline,
-)
+from app.services.video_studio import (insert_checks, insert_legibility, jobs,
+                                       projects, quality, render_checks,
+                                       screen_insert, timeline)
 from app.services.video_studio.spec import parse_video_spec
 from app.tools.base import ToolCall
 
@@ -59,7 +51,9 @@ def _raw(**overlay) -> dict:
                 "id": "s1",
                 "type": "clip",
                 "clip_id": CLIP,
-                "overlays": [{"type": "screen_insert", "source": {"take_id": TAKE}, "quad": QUAD, "duration": 6, **overlay}],
+                "overlays": [
+                    {"type": "screen_insert", "source": {"take_id": TAKE}, "quad": QUAD, "duration": 6, **overlay}
+                ],
             }
         ],
     }
@@ -175,15 +169,27 @@ def test_the_advisory_is_said_once_per_insert_and_again_once_it_is_soft_elsewher
     monkeypatch.setattr(render_cache, "put_json", put_json)
 
     def report(identity: str) -> quality.QualityReport:
-        finding = quality.QualityFinding(0, "s1", "clip", "", "insert_resolution", "advisory", "words", "content", insert=identity)
+        finding = quality.QualityFinding(
+            0, "s1", "clip", "", "insert_resolution", "advisory", "words", "content", insert=identity
+        )
         return quality.QualityReport(scene_count=1, findings=(finding,))
 
     ultra = f"insert/s1.0|take:{TAKE}|ultra"
     assert len(asyncio.run(insert_legibility.said_once(VIDEO, report(ultra), shown=8)).findings) == 1
     assert asyncio.run(insert_legibility.said_once(VIDEO, report(ultra), shown=8)).findings == ()
     # A larger quad soft at 1080p too is said again; so is a new recording on the same insert.
-    assert len(asyncio.run(insert_legibility.said_once(VIDEO, report(f"{ultra[:-6]}|standard,high,ultra"), shown=8)).findings) == 1
-    assert len(asyncio.run(insert_legibility.said_once(VIDEO, report("insert/s1.0|take:another|ultra"), shown=8)).findings) == 1
+    assert (
+        len(
+            asyncio.run(
+                insert_legibility.said_once(VIDEO, report(f"{ultra[:-6]}|standard,high,ultra"), shown=8)
+            ).findings
+        )
+        == 1
+    )
+    assert (
+        len(asyncio.run(insert_legibility.said_once(VIDEO, report("insert/s1.0|take:another|ultra"), shown=8)).findings)
+        == 1
+    )
 
 
 def test_a_recording_is_sized_for_the_quad_and_the_gate_passes_it():
@@ -195,16 +201,29 @@ def test_a_recording_is_sized_for_the_quad_and_the_gate_passes_it():
     assert recording.viewport == (1699, 956) and recording.frame == (3398, 1912)
     assert recording.browser_zoom == 106 and recording.css_width >= 1600
     assert not recording.density.soft
-    assert insert_checks.soft_before(
-        spec, (3840, 2160), sources={("take", TAKE): recording.frame}, footage={"s1": SHOT}, pixel_ratios={TAKE: 2.0}, screens_replaced={}
-    ) == []
+    assert (
+        insert_checks.soft_before(
+            spec,
+            (3840, 2160),
+            sources={("take", TAKE): recording.frame},
+            footage={"s1": SHOT},
+            pixel_ratios={TAKE: 2.0},
+            screens_replaced={},
+        )
+        == []
+    )
     # For a 1080p render the 1600 px window at 1.5x is enough (1x paints 0.75 per pixel); asked at 2x, it stays 2x.
     standard = insert_checks.surfaces_at(spec, (1920, 1080), {"s1": SHOT}, scene_id="s1")
     assert insert_checks.recording_for(standard, (1600, 900)).pixel_ratio == 1.5
     assert insert_checks.recording_for(standard, (1600, 900), least_ratio=2.0).pixel_ratio == 2.0
     # A push of 4x on the whole quad at 4K: no window a recording takes is large enough.
     pushed = parse_video_spec(_raw(zoom={"end": 2, "scale": 4}))
-    assert insert_checks.recording_for(insert_checks.surfaces_at(pushed, (3840, 2160), {"s1": SHOT}, scene_id="s1"), (1600, 900)) is None
+    assert (
+        insert_checks.recording_for(
+            insert_checks.surfaces_at(pushed, (3840, 2160), {"s1": SHOT}, scene_id="s1"), (1600, 900)
+        )
+        is None
+    )
 
 
 def _async(value):
@@ -251,7 +270,9 @@ async def test_record_browser_demo_with_target_render_records_a_take_sized_for_t
     async def call(**arguments):
         steps = [{"action": "goto", "url": "https://app.example.com/dashboard"}]
         base = {"steps": steps, "start_url": "https://app.example.com", "video_id": VIDEO, "scene": "s1"}
-        return await executor.execute_tool(ToolCall(id="c1", name="record_browser_demo", arguments={**base, **arguments}))
+        return await executor.execute_tool(
+            ToolCall(id="c1", name="record_browser_demo", arguments={**base, **arguments})
+        )
 
     result = await call(target_render="ultra", insert=0)
     script = recorded["script"]
@@ -272,6 +293,10 @@ async def test_record_browser_demo_with_target_render_records_a_take_sized_for_t
     refused = await call(target_render="ultra", insert=3)
     assert refused.is_error and "has no screen insert 3" in refused.content
     alone = await executor.execute_tool(
-        ToolCall(id="c2", name="record_browser_demo", arguments={"steps": [{"action": "wait", "seconds": 1}], "target_render": "ultra"})
+        ToolCall(
+            id="c2",
+            name="record_browser_demo",
+            arguments={"steps": [{"action": "wait", "seconds": 1}], "target_render": "ultra"},
+        )
     )
     assert alone.is_error and "give its video_id and scene" in alone.content

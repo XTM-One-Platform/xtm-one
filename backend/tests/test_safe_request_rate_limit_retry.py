@@ -26,15 +26,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
-
 from app.integrations import http as http_mod
-from app.integrations.http import (
-    _RATE_LIMIT_MAX_DELAY,
-    _RATE_LIMIT_MAX_RETRIES,
-    TRANSIENT_RETRY_STATUSES,
-    _parse_retry_after,
-    safe_request,
-)
+from app.integrations.http import (_RATE_LIMIT_MAX_DELAY,
+                                   _RATE_LIMIT_MAX_RETRIES,
+                                   TRANSIENT_RETRY_STATUSES,
+                                   _parse_retry_after, safe_request)
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -212,10 +208,12 @@ async def test_retry_after_decorrelated_jitter_spreads_concurrent_callers():
         sleep_args.append(secs)
 
     async def _run_once() -> None:
-        client = _FakeClient([
-            _make_response(429, headers={"Retry-After": "5"}),
-            _make_response(200),
-        ])
+        client = _FakeClient(
+            [
+                _make_response(429, headers={"Retry-After": "5"}),
+                _make_response(200),
+            ]
+        )
         await safe_request(client, "get", "https://example.com/burst", "TestProvider", "burst call")
 
     with patch("app.integrations.http.asyncio.sleep", side_effect=_capture_sleep):
@@ -673,7 +671,8 @@ async def test_microsoft_concurrency_semaphore_limits_parallel_calls():
     Graph API calls run simultaneously.  We verify that 10 concurrent tool calls
     never exceed the configured limit in-flight at the same time."""
     from app.integrations.providers.microsoft import build_tools
-    from app.integrations.providers.microsoft._common import _MICROSOFT_CONCURRENCY
+    from app.integrations.providers.microsoft._common import \
+        _MICROSOFT_CONCURRENCY
     from app.tools.base import CallableToolExecutor, ToolCall
 
     active: list[int] = []

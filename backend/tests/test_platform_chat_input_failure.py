@@ -19,11 +19,11 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from starlette.requests import Request
-
 from app.api.v1 import platform as platform_api
-from app.llm.base import ContextOverflowError, overflow_api_message, overflow_friendly_message
+from app.llm.base import (ContextOverflowError, overflow_api_message,
+                          overflow_friendly_message)
 from app.llm.router import REQUEST_TOO_LARGE_STREAMING_MESSAGE
+from starlette.requests import Request
 
 
 def _overflow(*, tool_dominated: bool = False) -> ContextOverflowError:

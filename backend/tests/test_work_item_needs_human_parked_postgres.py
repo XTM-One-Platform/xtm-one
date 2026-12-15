@@ -8,16 +8,13 @@ items only, and ``answer_work_item`` reopens it with the answer.
 
 from __future__ import annotations
 
-import pytest
-
 import app.services.work_item as wi_service
+import pytest
 from app.services.company_managed_writes import agent_writer, person_writer
-from tests.test_work_item_workspace_scope_postgres import (
-    _make_agent,
-    _make_user,
-    _pointed_at_db,
-    _temp_database,
-)
+from tests.test_work_item_workspace_scope_postgres import (_make_agent,
+                                                           _make_user,
+                                                           _pointed_at_db,
+                                                           _temp_database)
 
 pytestmark = pytest.mark.integration
 

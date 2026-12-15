@@ -31,31 +31,24 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 
+import app.models  # noqa: F401 - registers every table on Base.metadata
 import httpx
 import pytest
-from fastapi import FastAPI
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
-import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.api import deps
 from app.api.v1 import video_studio
 from app.core.database import get_db
 from app.models.audit_log import AuditLog
 from app.models.file_attachment import FileAttachment
 from app.models.user import User
-from app.models.video_studio import (
-    JOB_CANCELLED,
-    JOB_FAILED,
-    JOB_READY,
-    JOB_RUNNING,
-    JOB_TERMINAL_STATUSES,
-    VideoProject,
-    VideoRender,
-)
+from app.models.video_studio import (JOB_CANCELLED, JOB_FAILED, JOB_READY,
+                                     JOB_RUNNING, JOB_TERMINAL_STATUSES,
+                                     VideoProject, VideoRender)
 from app.services.builtin_tools.video_studio import build_video_studio_tools
 from app.services.video_studio import public_links, render_retention
 from app.tools.base import ToolCall
+from fastapi import FastAPI
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("video_studio_enabled")]
@@ -126,7 +119,9 @@ class Film:
     async def file(self, name: str, size: int) -> FileAttachment:
         key = f"renders/{uuid.uuid4().hex}/{name}"
         self.objects[key] = b"x" * size
-        row = FileAttachment(user_id=self.owner.id, filename=name, content_type="application/octet-stream", size=size, s3_object_name=key)
+        row = FileAttachment(
+            user_id=self.owner.id, filename=name, content_type="application/octet-stream", size=size, s3_object_name=key
+        )
         self.db.add(row)
         await self.db.flush()
         return row
@@ -195,7 +190,9 @@ class Film:
             mp4=1_500,
             error="Deadline exceeded",
             checks={
-                "findings": [{"kind": "frozen", "severity": "fail", "at": 1.0, "data": {"frame_file_id": str(finding.id)}}],
+                "findings": [
+                    {"kind": "frozen", "severity": "fail", "at": 1.0, "data": {"frame_file_id": str(finding.id)}}
+                ],
                 "inserts": [{"key": "screen", "crops": [{"file_id": str(crop.id)}]}],
             },
         )
@@ -237,7 +234,9 @@ async def test_the_default_cleanup_leaves_the_newest_1080p_and_frees_every_file_
         project, film = await _seed(scratch, store, owner)
         gone = [film.ultra, film.rev28, film.failed, film.cancelled, *film.previews]
 
-        answer = await _tool(owner, "delete_video_renders", video_id=str(project.id), select="all_but_latest_ready", keep_quality="high")
+        answer = await _tool(
+            owner, "delete_video_renders", video_id=str(project.id), select="all_but_latest_ready", keep_quality="high"
+        )
         assert not answer.is_error, answer.content
         data = _answer(answer.content)
         assert data["freed"] == {"renders": 24, "bytes": film.freed_by(*gone)}
@@ -314,7 +313,9 @@ async def test_the_render_the_public_link_plays_goes_with_confirm_and_the_link_t
         assert f"the link then plays render `{film.rev31.id}` (high rev 31)" in first.content
         assert {r.id for r in await _left(scratch, project)} == {film.ultra.id, film.rev31.id}
 
-        confirmed = await _tool(owner, "delete_video_renders", video_id=str(project.id), render_ids=[str(film.ultra.id)], confirm=True)
+        confirmed = await _tool(
+            owner, "delete_video_renders", video_id=str(project.id), render_ids=[str(film.ultra.id)], confirm=True
+        )
         assert not confirmed.is_error, confirmed.content
         assert (
             f"The video plays render `{film.rev31.id}` (high rev 31) (it was moved from the render deleted) - and so does "
@@ -326,12 +327,20 @@ async def test_the_render_the_public_link_plays_goes_with_confirm_and_the_link_t
             assert stored.latest_render_id == film.rev31.id
             assert (await public_links.current_render(db, stored)).id == film.rev31.id
             audits = (
-                (await db.execute(select(AuditLog).where(AuditLog.entity_id == str(project.id)).order_by(AuditLog.created_at)))
+                (
+                    await db.execute(
+                        select(AuditLog).where(AuditLog.entity_id == str(project.id)).order_by(AuditLog.created_at)
+                    )
+                )
                 .scalars()
                 .all()
             )
         last = audits[-1].details
-        assert (last["confirmed"], last["confirmed_for"], last["current_render_id"]) == (True, ["public_link"], str(film.rev31.id))
+        assert (last["confirmed"], last["confirmed_for"], last["current_render_id"]) == (
+            True,
+            ["public_link"],
+            str(film.rev31.id),
+        )
         assert "past their protection (public_link)" in audits[-1].summary
 
 
@@ -383,20 +392,35 @@ async def test_the_nightly_sweep_deletes_exactly_the_renders_past_the_days_an_ad
 
         async with _client(scratch.sessions, owner) as client:
             seen = (await client.get("/api/v1/video-studio/render-retention")).json()
-            assert seen == {"failed_cancelled_days": 1, "previews_days": 7, "superseded_ready_days": 30, "can_edit": False}
-            assert (await client.put("/api/v1/video-studio/render-retention", json={"previews_days": 0})).status_code == 403
+            assert seen == {
+                "failed_cancelled_days": 1,
+                "previews_days": 7,
+                "superseded_ready_days": 30,
+                "can_edit": False,
+            }
+            assert (
+                await client.put("/api/v1/video-studio/render-retention", json={"previews_days": 0})
+            ).status_code == 403
         async with _client(scratch.sessions, admin) as client:
             saved = await client.put("/api/v1/video-studio/render-retention", json={"previews_days": 0})
             assert saved.status_code == 200 and saved.json()["previews_days"] == 0
-            assert (await client.put("/api/v1/video-studio/render-retention", json={"previews_days": -1})).status_code == 422
+            assert (
+                await client.put("/api/v1/video-studio/render-retention", json={"previews_days": -1})
+            ).status_code == 422
 
         async with scratch.sessions() as db:
             swept = await render_retention.sweep(db)
         assert swept.renders == 3 and swept.freed[0].bytes == film.freed_by(*aged.values())
-        assert {r.id for r in await _left(scratch, project)} == {newest.id, *(r.id for r in kept.values()), *(r.id for r in old_previews.values())}
+        assert {r.id for r in await _left(scratch, project)} == {
+            newest.id,
+            *(r.id for r in kept.values()),
+            *(r.id for r in old_previews.values()),
+        }
 
         async with _client(scratch.sessions, admin) as client:
-            assert (await client.put("/api/v1/video-studio/render-retention", json={"previews_days": 7})).status_code == 200
+            assert (
+                await client.put("/api/v1/video-studio/render-retention", json={"previews_days": 7})
+            ).status_code == 200
         async with scratch.sessions() as db:
             assert (await render_retention.sweep(db)).renders == 2
         async with scratch.sessions() as db:
@@ -405,7 +429,9 @@ async def test_the_nightly_sweep_deletes_exactly_the_renders_past_the_days_an_ad
         for render in [*aged.values(), *old_previews.values()]:
             assert not film.keys[render.id] & set(store), "a swept render's files and segments leave the store"
         async with scratch.sessions() as db:
-            changes = (await db.execute(select(AuditLog).where(AuditLog.entity_type == "platform_settings"))).scalars().all()
+            changes = (
+                (await db.execute(select(AuditLog).where(AuditLog.entity_type == "platform_settings"))).scalars().all()
+            )
         assert sorted(c.details["render_retention"]["previews_days"]["to"] for c in changes) == [0, 7]
 
 
@@ -458,7 +484,9 @@ async def test_on_a_video_shared_to_watch_only_the_studio_cleanup_deletes_only_t
                 str(film.cancelled.id): ("refuse", "not_yours"),
             }
             assert (await client.post(url, json={"select": "all"})).status_code == 422
-            assert (await client.post(url, json={"select": "previews", "render_ids": [str(mine.id)]})).status_code == 422
+            assert (
+                await client.post(url, json={"select": "previews", "render_ids": [str(mine.id)]})
+            ).status_code == 422
         async with _client(scratch.sessions, outsider) as client:
             assert (await client.post(url, json={})).status_code == 404
         left = {r.id for r in await _left(scratch, project)}

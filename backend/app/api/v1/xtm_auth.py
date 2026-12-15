@@ -15,26 +15,19 @@ issuer of the token a platform forwards to another one for that user.
 import logging
 
 import jwt
+from app.core.database import get_db
+from app.core.platform_identity import platform_for_issuer
+from app.core.rate_limit import enforce_rate_limit
+from app.core.url_identity import url_identity
+from app.core.xtm_auth import (XTM_JWT_TTL_SECONDS, CrossJWTPayload,
+                               accepted_audiences, get_auth_metadata,
+                               get_jwks_payload, issue_xtm_jwt, verify_xtm_jwt)
+from app.models.user import User
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.core.database import get_db
-from app.core.platform_identity import platform_for_issuer
-from app.core.rate_limit import enforce_rate_limit
-from app.core.url_identity import url_identity
-from app.core.xtm_auth import (
-    XTM_JWT_TTL_SECONDS,
-    CrossJWTPayload,
-    accepted_audiences,
-    get_auth_metadata,
-    get_jwks_payload,
-    issue_xtm_jwt,
-    verify_xtm_jwt,
-)
-from app.models.user import User
 
 logger = logging.getLogger(__name__)
 

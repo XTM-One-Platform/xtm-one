@@ -8,7 +8,6 @@ import json
 from types import SimpleNamespace
 
 import pytest
-
 from app.api.v1.integration_catalog import PROVIDER_CATALOG
 from app.services import notion_webhooks as nw
 

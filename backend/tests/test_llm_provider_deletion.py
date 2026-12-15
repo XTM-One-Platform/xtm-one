@@ -17,24 +17,21 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
-
 from app.llm import router
 from app.llm.openai_provider import OpenAIProvider
 from app.models.agent import Agent
 from app.models.llm_config import LLMProviderConfig
 from app.models.user import User
-from app.services.llm_provider_deletion import (
-    MAX_LISTED_NAMES,
-    ReplacementError,
-    apply_deletion_impact,
-    compute_deletion_impact,
-    listed_default_model,
-    pick_image_target,
-    pick_replacement,
-    replacement_candidates,
-    replacement_model_for,
-)
+from app.services.llm_provider_deletion import (MAX_LISTED_NAMES,
+                                                ReplacementError,
+                                                apply_deletion_impact,
+                                                compute_deletion_impact,
+                                                listed_default_model,
+                                                pick_image_target,
+                                                pick_replacement,
+                                                replacement_candidates,
+                                                replacement_model_for)
+from fastapi import HTTPException
 
 _T0 = datetime(2026, 1, 1, tzinfo=UTC)
 
@@ -256,7 +253,9 @@ def test_an_env_owned_image_model_is_only_kept_never_switched():
     openai = _cfg("openai", models=["gpt-4o"], created=2)
 
     assert (
-        pick_image_target([replacement, gemini], replacement=replacement, image_model="gpt-image-1", keep_model_only=True)
+        pick_image_target(
+            [replacement, gemini], replacement=replacement, image_model="gpt-image-1", keep_model_only=True
+        )
         is None
     )
     assert pick_image_target(
@@ -390,9 +389,7 @@ async def test_every_route_of_the_deleted_config_is_named_before_anything_is_wri
         indexed_kbs=3,
     )
 
-    impact = await compute_deletion_impact(
-        db, fleet.deleted, platform_settings=fleet.ps, general_assistant=fleet.ga
-    )
+    impact = await compute_deletion_impact(db, fleet.deleted, platform_settings=fleet.ps, general_assistant=fleet.ga)
 
     # The rule: the oldest chat-capable survivor (the older TEI config cannot chat).
     assert impact.replacement.provider_id == fleet.anthropic.id
@@ -484,9 +481,7 @@ async def test_the_rule_picked_replacement_keeps_a_model_it_offers():
     # Without the older Anthropic config, the rule picks Backup.
     db = _Session([fleet.deleted, fleet.backup, fleet.tei])
 
-    impact = await compute_deletion_impact(
-        db, fleet.deleted, platform_settings=fleet.ps, general_assistant=fleet.ga
-    )
+    impact = await compute_deletion_impact(db, fleet.deleted, platform_settings=fleet.ps, general_assistant=fleet.ga)
 
     assert impact.replacement_explicit is False
     assert impact.agent_default.after.model == "gpt-5.1"
@@ -502,9 +497,7 @@ async def test_each_chat_route_decides_on_its_own_model():
     fleet.ps.agent_default_model = "o3-pro"
     db = _Session([fleet.deleted, fleet.backup])
 
-    impact = await compute_deletion_impact(
-        db, fleet.deleted, platform_settings=fleet.ps, general_assistant=fleet.ga
-    )
+    impact = await compute_deletion_impact(db, fleet.deleted, platform_settings=fleet.ps, general_assistant=fleet.ga)
 
     # Backup offers the assistant's gpt-5.1 but not the platform default's o3-pro.
     assert (impact.agent_default.after.model, impact.agent_default.model_kept) == ("gpt-4o", False)
@@ -524,9 +517,7 @@ async def test_routes_on_other_configs_are_left_alone():
     )
     db = _Session([fleet.deleted, fleet.anthropic])
 
-    impact = await compute_deletion_impact(
-        db, fleet.deleted, platform_settings=ps, general_assistant=_ga()
-    )
+    impact = await compute_deletion_impact(db, fleet.deleted, platform_settings=ps, general_assistant=_ga())
 
     assert impact.agent_default.action == "unchanged"
     assert impact.agent_default.after.provider_id == fleet.anthropic.id
@@ -566,9 +557,7 @@ async def test_deleting_the_last_chat_provider_reseeds_nothing():
     fleet = _fleet()
     db = _Session([fleet.deleted, fleet.tei])
 
-    impact = await compute_deletion_impact(
-        db, fleet.deleted, platform_settings=fleet.ps, general_assistant=fleet.ga
-    )
+    impact = await compute_deletion_impact(db, fleet.deleted, platform_settings=fleet.ps, general_assistant=fleet.ga)
 
     assert impact.chat_available is False
     assert impact.replacement is None
@@ -586,9 +575,7 @@ async def test_a_survivor_serving_the_embedding_model_keeps_the_embedding_defaul
     fleet.ps.embedding_model = router.EMBEDDING_DEFAULTS["openai"]
     db = _Session([fleet.deleted, fleet.backup])
 
-    impact = await compute_deletion_impact(
-        db, fleet.deleted, platform_settings=fleet.ps, general_assistant=None
-    )
+    impact = await compute_deletion_impact(db, fleet.deleted, platform_settings=fleet.ps, general_assistant=None)
 
     route = impact.embedding_default
     assert route.action == "reseeded"
@@ -638,9 +625,7 @@ async def test_routing_and_fallback_keep_their_model_on_a_survivor_offering_it()
 async def test_apply_writes_the_reseeded_routes_with_their_provider_id():
     fleet = _fleet()
     db = _Session([fleet.deleted, fleet.backup, fleet.anthropic])
-    impact = await compute_deletion_impact(
-        db, fleet.deleted, platform_settings=fleet.ps, general_assistant=fleet.ga
-    )
+    impact = await compute_deletion_impact(db, fleet.deleted, platform_settings=fleet.ps, general_assistant=fleet.ga)
     # What the cleanup leaves behind before the re-seed.
     ps = _ps()
     ga = _ga()
@@ -667,9 +652,7 @@ async def test_the_audit_details_record_where_traffic_moved():
     fleet = _fleet()
     db = _Session([fleet.deleted, fleet.backup, fleet.anthropic], agents=["Triage"])
 
-    impact = await compute_deletion_impact(
-        db, fleet.deleted, platform_settings=fleet.ps, general_assistant=fleet.ga
-    )
+    impact = await compute_deletion_impact(db, fleet.deleted, platform_settings=fleet.ps, general_assistant=fleet.ga)
     details = impact.audit_details()
 
     assert details["provider_id"] == str(fleet.deleted.id)
@@ -748,7 +731,10 @@ async def test_with_no_chat_capable_survivor_the_preview_names_where_chat_still_
     image_only = _cfg("openai", models=["gpt-image-1"], created=3, display_name="Images")
 
     landing = await compute_deletion_impact(
-        _Session([fleet.deleted, fleet.tei, image_only]), fleet.deleted, platform_settings=fleet.ps, general_assistant=fleet.ga
+        _Session([fleet.deleted, fleet.tei, image_only]),
+        fleet.deleted,
+        platform_settings=fleet.ps,
+        general_assistant=fleet.ga,
     )
     assert landing.chat_available is False
     assert (landing.implicit_chat_fallback.provider_id, landing.implicit_chat_fallback.model) == (
@@ -786,9 +772,7 @@ async def test_with_no_chat_default_the_preview_says_where_implicit_chat_moves()
     configs = [oldest, fleet.tei, fleet.anthropic, fleet.backup]
     assert router.implicit_chat_config(configs) is oldest
 
-    impact = await compute_deletion_impact(
-        _Session(configs), oldest, platform_settings=_ps(), general_assistant=_ga()
-    )
+    impact = await compute_deletion_impact(_Session(configs), oldest, platform_settings=_ps(), general_assistant=_ga())
     assert impact.implicit_chat_moves is True
     assert impact.previous_implicit_chat.provider_id == oldest.id
     assert (impact.implicit_chat_fallback.provider_id, impact.implicit_chat_fallback.model) == (
@@ -822,25 +806,41 @@ async def test_the_preview_announces_where_implicit_embeddings_move():
     fleet = _fleet()
     gemini = _cfg("gemini", models=["gemini-3.8-flash"], created=3)
     # No embedding default stored: embeddings fall back to OpenAI > Gemini > ...
-    ps = _ps(agent_default_provider="anthropic", agent_default_provider_id=fleet.anthropic.id, agent_default_model="claude-sonnet-5")
+    ps = _ps(
+        agent_default_provider="anthropic",
+        agent_default_provider_id=fleet.anthropic.id,
+        agent_default_model="claude-sonnet-5",
+    )
 
     moving = await compute_deletion_impact(
-        _Session([fleet.deleted, fleet.anthropic, gemini], indexed_kbs=2), fleet.deleted, platform_settings=ps, general_assistant=None
+        _Session([fleet.deleted, fleet.anthropic, gemini], indexed_kbs=2),
+        fleet.deleted,
+        platform_settings=ps,
+        general_assistant=None,
     )
     embedding = moving.embedding_default
     assert (embedding.action, embedding.fallback_moves, embedding.affected) == ("unchanged", True, True)
     assert embedding.previous_fallback.provider_id == fleet.deleted.id
-    assert (embedding.fallback.provider_id, embedding.fallback.model) == (gemini.id, router.EMBEDDING_DEFAULTS["gemini"])
+    assert (embedding.fallback.provider_id, embedding.fallback.model) == (
+        gemini.id,
+        router.EMBEDDING_DEFAULTS["gemini"],
+    )
     assert embedding.fallback_same_model is False
     assert embedding.knowledge_base_count == 2
-    assert moving.fingerprint() != (
-        await compute_deletion_impact(
-            _Session([fleet.deleted, fleet.anthropic, gemini, _cfg("openai", models=["gpt-4o"], created=5)], indexed_kbs=2),
-            fleet.deleted,
-            platform_settings=ps,
-            general_assistant=None,
-        )
-    ).fingerprint()
+    assert (
+        moving.fingerprint()
+        != (
+            await compute_deletion_impact(
+                _Session(
+                    [fleet.deleted, fleet.anthropic, gemini, _cfg("openai", models=["gpt-4o"], created=5)],
+                    indexed_kbs=2,
+                ),
+                fleet.deleted,
+                platform_settings=ps,
+                general_assistant=None,
+            )
+        ).fingerprint()
+    )
 
     # Embeddings fall back to the newer OpenAI config, not the deleted one: nothing moves.
     newer_openai = _cfg("openai", models=["gpt-4o"], created=5)

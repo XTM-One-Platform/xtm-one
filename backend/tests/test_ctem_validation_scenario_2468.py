@@ -11,7 +11,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.integrations.providers.openaev._common import _aev_link, aev_ui_url
 from app.services import ctem_cases as rules
 from app.services import ctem_validation_scenario as scenario_mod

@@ -86,7 +86,8 @@ async def _read_detail(integration_id: str, path: str) -> Mapping[str, Any] | No
     import uuid
 
     from app.core.database import async_session
-    from app.integrations.providers.aikido._client import AikidoClient, parse_aikido_token
+    from app.integrations.providers.aikido._client import (AikidoClient,
+                                                           parse_aikido_token)
     from app.models.integration import Integration
     from app.services.integration_tools import _get_token
 

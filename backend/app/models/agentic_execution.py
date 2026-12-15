@@ -21,11 +21,10 @@ is tiny (one row per day per source, a handful per day).
 import uuid
 from datetime import UTC, date, datetime
 
+from app.core.database import Base
 from sqlalchemy import Date, DateTime, Integer, String, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
 
 # Storage width of the ``source`` column.  Exported so the writer can normalize
 # a source to this width BEFORE it becomes part of a storage key — two sources
@@ -44,9 +43,7 @@ class AgenticExecutionDaily(Base):
         ),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
 
     # UTC day the executions were performed on.
     day: Mapped[date] = mapped_column(Date, nullable=False, index=True)

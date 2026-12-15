@@ -10,9 +10,8 @@ here, on the statements the database runs.
 
 from __future__ import annotations
 
-import pytest
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.api.v1 import security_audit
 from app.models.platform_registration import PlatformRegistration
 from tests.scratch_database import ALL_TABLES, scratch_database

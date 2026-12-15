@@ -10,14 +10,9 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-
-from app.agents.builtin_agents import (
-    BUILTIN_AGENTS,
-    BUILTIN_ASSIGNMENTS,
-    CTEM_FLEET_AGENTS,
-    CTEM_LOOP_ROLE_LEADS,
-    CTEM_SIDE_FINDING_COVERAGE_RULE,
-)
+from app.agents.builtin_agents import (BUILTIN_AGENTS, BUILTIN_ASSIGNMENTS,
+                                       CTEM_FLEET_AGENTS, CTEM_LOOP_ROLE_LEADS,
+                                       CTEM_SIDE_FINDING_COVERAGE_RULE)
 from app.agents.builtin_fleets import BUILTIN_FLEETS
 from app.agents.builtin_roi_units import BUILTIN_ROI_UNITS
 from app.services.opencti_trigger_provisioning import read_provision_spec
@@ -214,7 +209,8 @@ def test_the_opencti_threat_seeds_provision_and_only_listen(name):
 
 def test_the_threat_signal_run_listens_to_both_signal_events_with_an_explicit_cap():
     from app.agents.gate_answered import INHERIT_SWITCH_FROM_KEY
-    from app.services.assignment_dispatch import assignment_concurrency_cap, seeded_trigger_config
+    from app.services.assignment_dispatch import (assignment_concurrency_cap,
+                                                  seeded_trigger_config)
     from app.services.ctem_signals import SIGNAL_EVENTS
 
     run = _f1_assignments()["Threat signal recorded"]

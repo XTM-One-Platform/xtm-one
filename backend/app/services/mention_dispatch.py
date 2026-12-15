@@ -62,16 +62,17 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.utils import format_exception_message
 from app.llm.base import ChatMessage
 from app.models.general_assistant_config import CHAT_MIN_LOOP_TIMEOUT_SECONDS
-from app.services.channel_notices import DEFAULT_LANGUAGE, localized_reply, notice
+from app.services.channel_notices import (DEFAULT_LANGUAGE, localized_reply,
+                                          notice)
 from app.services.content_safety import prompt_label
-from app.services.integration_credentials import UNAVAILABLE_INTEGRATIONS_META_KEY
+from app.services.integration_credentials import \
+    UNAVAILABLE_INTEGRATIONS_META_KEY
 from app.services.output_format import CONTENT_FORMAT_META_KEY
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -458,11 +459,10 @@ async def resolve_mention_targets(
     if not ids:
         return []
 
-    from fastapi import HTTPException
-
     from app.api.v1.helpers import get_user_agent, get_user_group_ids
     from app.api.v1.platform import is_agentic_ai_licensed
     from app.models.user import User
+    from fastapi import HTTPException
 
     if not await is_agentic_ai_licensed(db):
         return []
@@ -487,9 +487,7 @@ async def resolve_mention_targets(
                     agent_id=agent_id,
                     name=name,
                     icon=icon,
-                    refusal=notice(
-                        "mention_over_limit", language, name=name, limit=MAX_MENTIONED_AGENTS
-                    ),
+                    refusal=notice("mention_over_limit", language, name=name, limit=MAX_MENTIONED_AGENTS),
                     over_limit=True,
                 )
             )
@@ -559,17 +557,13 @@ async def conversation_agent_target(db: AsyncSession, agent_id: Any) -> MentionT
         return MentionTarget(agent_id="", name=None)
     from app.models.agent import Agent
 
-    row = (
-        await db.execute(select(Agent.name, Agent.icon).where(Agent.id == agent_id))
-    ).one_or_none()
+    row = (await db.execute(select(Agent.name, Agent.icon).where(Agent.id == agent_id))).one_or_none()
     if row is None:
         return MentionTarget(agent_id=str(agent_id), name=None)
     return MentionTarget(agent_id=str(agent_id), name=row[0], icon=row[1] or None)
 
 
-async def run_on_own_session(
-    agent: Any, run: Callable[[AsyncSession, Any], Awaitable[str]]
-) -> str:
+async def run_on_own_session(agent: Any, run: Callable[[AsyncSession, Any], Awaitable[str]]) -> str:
     """Run one mentioned agent on a database session of its own.
 
     The request's session is never handed to a mentioned run: a run that fails
@@ -827,9 +821,7 @@ def _is_cancellation(text: str) -> bool:
     return (text or "").strip() == _cancelled_message()
 
 
-async def _await_run(
-    run_task: asyncio.Future, cancel: asyncio.Event, remaining: float, grace_seconds: float
-) -> bool:
+async def _await_run(run_task: asyncio.Future, cancel: asyncio.Event, remaining: float, grace_seconds: float) -> bool:
     """Wait for one run; True when it finished, False when it must be cut.
 
     The run has the remaining budget, and ``grace_seconds`` more once

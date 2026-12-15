@@ -36,8 +36,8 @@ import asyncio
 from dataclasses import dataclass
 
 import httpx
-
-from app.core.pinned_request import PinnedDestinationError, pinned_client, send_pinned
+from app.core.pinned_request import (PinnedDestinationError, pinned_client,
+                                     send_pinned)
 
 #: Redirects followed before the fetch gives up.
 MAX_REDIRECTS = 3

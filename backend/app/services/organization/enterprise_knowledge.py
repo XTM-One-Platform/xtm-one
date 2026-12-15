@@ -28,10 +28,9 @@ import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
+from app.services.organization.profile import OrganizationProfile
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.services.organization.profile import OrganizationProfile
 
 #: Passages one query answers by default, and at most.
 DEFAULT_PASSAGES = 5
@@ -97,9 +96,7 @@ def render_links(links: list[LinkedKnowledgeBase]) -> str:
     for link in links:
         state = "searchable" if link.readable else "not readable by you"
         lines.append(f"- {link.label} ({link.kind}): {state}")
-    lines.append(
-        'Ask: get_organization(category="enterprise_knowledge", query="the procedure or policy you need").'
-    )
+    lines.append('Ask: get_organization(category="enterprise_knowledge", query="the procedure or policy you need").')
     return "\n".join(lines)
 
 

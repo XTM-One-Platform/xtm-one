@@ -9,10 +9,9 @@ import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import app.api.v1.knowledge_bases as kb_mod
 import pytest
 from sqlalchemy.dialects import postgresql
-
-import app.api.v1.knowledge_bases as kb_mod
 
 
 class _Rows:

@@ -8,9 +8,8 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.services.health import snapshots
+from sqlalchemy.ext.asyncio import AsyncSession
 
 
 def test_a_snapshot_of_another_format_or_not_an_object_is_ignored() -> None:

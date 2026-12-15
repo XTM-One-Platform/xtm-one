@@ -17,19 +17,12 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import jwt as pyjwt
 import pytest
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-
 from app.core import platform_identity, xtm_auth
 from app.core.config import Settings, settings
 from app.core.url_identity import URLSettingError
-from app.core.xtm_auth import (
-    _kid,
-    _private_key,
-    _public_key_raw,
-    accepted_audiences,
-    verify_xtm_jwt,
-    xtm_issuer,
-)
+from app.core.xtm_auth import (_kid, _private_key, _public_key_raw,
+                               accepted_audiences, verify_xtm_jwt, xtm_issuer)
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 _PUBLIC = "http://localhost:8080"
 
@@ -211,15 +204,11 @@ def _openaev_reached_internally(monkeypatch) -> dict[str, object]:
         ("_report_run_planned", {"reason": "plan ready"}, "PLANNED"),
     ],
 )
-async def test_the_worker_run_status_is_addressed_to_openaev_and_sent_internally(
-    monkeypatch, report, extra, status
-):
+async def test_the_worker_run_status_is_addressed_to_openaev_and_sent_internally(monkeypatch, report, extra, status):
     from app.services.orchestration_adapters import autonomous
 
     sent = _openaev_reached_internally(monkeypatch)
-    await getattr(autonomous, report)(
-        base_url=_PUBLIC, openaev_run_id="run-1", user_id=str(uuid.uuid4()), **extra
-    )
+    await getattr(autonomous, report)(base_url=_PUBLIC, openaev_run_id="run-1", user_id=str(uuid.uuid4()), **extra)
     assert sent["url"] == "http://openaev:8080/api/autonomous-runs/run-1/status"
     assert sent["aud"] == _PUBLIC
     assert sent["body"]["status"] == status

@@ -27,26 +27,17 @@ def test_multiline_no_answer_collapses_to_single_clean_line():
 
 
 def test_plain_no_answer():
-    assert (
-        _format_skip_summary("NO")
-        == "Skipped: activation check returned 'NO'"
-    )
+    assert _format_skip_summary("NO") == "Skipped: activation check returned 'NO'"
 
 
 def test_no_with_trailing_explanation_drops_junk():
     # The model isn't supposed to justify a NO; any trailing text is dropped.
     answer = "NO - the issue was already labelled correctly so nothing to do"
-    assert (
-        _format_skip_summary(answer)
-        == "Skipped: activation check returned 'NO'"
-    )
+    assert _format_skip_summary(answer) == "Skipped: activation check returned 'NO'"
 
 
 def test_skip_without_reason():
-    assert (
-        _format_skip_summary("SKIP")
-        == "Skipped: activation check returned 'SKIP'"
-    )
+    assert _format_skip_summary("SKIP") == "Skipped: activation check returned 'SKIP'"
 
 
 def test_skip_with_reason_is_preserved_and_single_line():
@@ -58,10 +49,7 @@ def test_skip_with_reason_is_preserved_and_single_line():
 
 def test_skip_reason_strips_leading_separators():
     # "SKIP - reason" and "SKIP : reason" both yield the bare reason.
-    assert (
-        _format_skip_summary("SKIP - not applicable")
-        == "Skipped: activation check returned 'SKIP' (not applicable)"
-    )
+    assert _format_skip_summary("SKIP - not applicable") == "Skipped: activation check returned 'SKIP' (not applicable)"
 
 
 def test_summary_is_always_single_line():

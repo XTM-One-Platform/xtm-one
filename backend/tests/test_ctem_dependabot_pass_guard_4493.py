@@ -19,13 +19,13 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.models.ctem_case import CtemCaseIssue
 from app.services import ctem_case_loop as loop
 from app.services import ctem_case_versions as case_versions
-from app.services import ctem_cases_store, ctem_gate_order
+from app.services import ctem_cases_store
 from app.services import ctem_dependabot_close_guard as close_guard
 from app.services import ctem_dependabot_gone as gone
+from app.services import ctem_gate_order
 from tests.test_ctem_case_loop import NOW, ORG, CloseSession, _case, _signal
 
 REPO = "FiligranHQ/example"

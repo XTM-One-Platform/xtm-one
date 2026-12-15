@@ -71,7 +71,13 @@ def register(
             params["sort"] = sort
         async with egress_client(timeout=30) as client:
             resp, err = await _common.safe_request(
-                client, "get", f"{_BASE_URL}/search/repositories", _PROVIDER, "search repositories", headers=headers, params=params
+                client,
+                "get",
+                f"{_BASE_URL}/search/repositories",
+                _PROVIDER,
+                "search repositories",
+                headers=headers,
+                params=params,
             )
             if err:
                 return err
@@ -94,7 +100,13 @@ def register(
             q += f" type:{user_type}"
         async with egress_client(timeout=30) as client:
             resp, err = await _common.safe_request(
-                client, "get", f"{_BASE_URL}/search/users", _PROVIDER, "search users", headers=headers, params={"q": q, "per_page": max(1, min(count, 50))}
+                client,
+                "get",
+                f"{_BASE_URL}/search/users",
+                _PROVIDER,
+                "search users",
+                headers=headers,
+                params={"q": q, "per_page": max(1, min(count, 50))},
             )
             if err:
                 return err
@@ -112,7 +124,13 @@ def register(
         async with egress_client(timeout=30) as client:
             q = f"repo:{repo} {query}" if repo else query
             resp, err = await _common.safe_request(
-                client, "get", f"{_BASE_URL}/search/commits", _PROVIDER, "search commits", headers=headers, params={"q": q, "per_page": max(1, min(count, 50))}
+                client,
+                "get",
+                f"{_BASE_URL}/search/commits",
+                _PROVIDER,
+                "search commits",
+                headers=headers,
+                params={"q": q, "per_page": max(1, min(count, 50))},
             )
             if err:
                 return err
@@ -143,8 +161,15 @@ def register(
             input_schema={
                 "type": "object",
                 "properties": {
-                    "query": {"type": "string", "description": "Search keywords (e.g. 'TODO fixme', 'class AuthService')"},
-                    "repo": {"type": "string", "description": "Scope search to a specific repo (owner/name). Leave empty to search all accessible repos.", "default": ""},
+                    "query": {
+                        "type": "string",
+                        "description": "Search keywords (e.g. 'TODO fixme', 'class AuthService')",
+                    },
+                    "repo": {
+                        "type": "string",
+                        "description": "Scope search to a specific repo (owner/name). Leave empty to search all accessible repos.",
+                        "default": "",
+                    },
                     "count": {"type": "integer", "description": "Number of results (max 30)", "default": 15},
                 },
                 "required": ["query"],
@@ -159,7 +184,11 @@ def register(
                 "type": "object",
                 "properties": {
                     "query": {"type": "string", "description": "Repository search query with qualifiers"},
-                    "sort": {"type": "string", "enum": ["best-match", "stars", "forks", "updated", "help-wanted-issues"], "default": "best-match"},
+                    "sort": {
+                        "type": "string",
+                        "enum": ["best-match", "stars", "forks", "updated", "help-wanted-issues"],
+                        "default": "best-match",
+                    },
                     "count": {"type": "integer", "description": "Number of results (max 50)", "default": 20},
                 },
                 "required": ["query"],

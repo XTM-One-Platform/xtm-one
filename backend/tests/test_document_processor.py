@@ -4,10 +4,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from sqlalchemy.orm.exc import StaleDataError
-
 from app.models.knowledge_base import KnowledgeBase, KnowledgeDocument
 from app.services import document_processor
+from sqlalchemy.orm.exc import StaleDataError
 
 
 @pytest.fixture(autouse=True)
@@ -224,9 +223,7 @@ async def test_no_chunks_produced_during_preprocessing_marks_document_as_error(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("embedding", [[], [0.0, 0.0, 0.0]])
-async def test_empty_or_zero_embedding_vectors_handled_gracefully(
-    monkeypatch, embedding
-):
+async def test_empty_or_zero_embedding_vectors_handled_gracefully(monkeypatch, embedding):
     doc, kb = _build_doc_and_kb()
     session = _FakeSession(doc=doc, kb=kb)
     log_mock = AsyncMock()
@@ -275,9 +272,7 @@ async def test_dimension_mismatch_marks_non_retryable_error(monkeypatch):
         provider_name="test",
         embedding_dimensions=1536,
     )
-    get_embedding_provider = AsyncMock(
-        return_value=(provider, "text-embedding-3-large", str(uuid.uuid4()))
-    )
+    get_embedding_provider = AsyncMock(return_value=(provider, "text-embedding-3-large", str(uuid.uuid4())))
 
     monkeypatch.setattr(document_processor, "async_session", lambda: session)
     monkeypatch.setattr(
@@ -440,6 +435,7 @@ async def test_process_document_survives_multi_minute_ddl_wave(monkeypatch):
     document_id = str(uuid.uuid4())
     mark_error = AsyncMock()
     sleep_mock = AsyncMock()
+
     # Exact production shape: SQLAlchemy wrapper with the asyncpg
     # QueryCanceledError (sqlstate 57014) buried in __cause__.
     def _wave_error() -> Exception:
@@ -467,9 +463,7 @@ async def test_process_document_survives_multi_minute_ddl_wave(monkeypatch):
     assert sleep_mock.await_count == 4
     # Delays must follow the exponential schedule (jittered ±25 %, capped).
     delays = [call.args[0] for call in sleep_mock.await_args_list]
-    for delay, (low, high) in zip(
-        delays, [(7.5, 12.5), (15.0, 25.0), (30.0, 50.0), (45.0, 60.0)], strict=True
-    ):
+    for delay, (low, high) in zip(delays, [(7.5, 12.5), (15.0, 25.0), (30.0, 50.0), (45.0, 60.0)], strict=True):
         assert low <= delay <= high, f"delay {delay} outside [{low}, {high}]"
     mark_error.assert_not_awaited()
 
@@ -700,8 +694,7 @@ async def test_process_document_treats_stale_data_error_as_benign_regardless_of_
     # it here.
     impl_mock = AsyncMock(
         side_effect=StaleDataError(
-            f"UPDATE statement expected to update 1 row(s); 0 were "
-            f"matched. (source={stale_origin})",
+            f"UPDATE statement expected to update 1 row(s); 0 were matched. (source={stale_origin})",
             None,
             None,
         )
@@ -722,15 +715,11 @@ async def test_process_document_treats_stale_data_error_as_benign_regardless_of_
     mark_error.assert_not_awaited()
     assert "stale row update" in caplog.text
     assert document_id in caplog.text
-    assert not any(
-        record.levelname == "ERROR" for record in caplog.records
-    )
+    assert not any(record.levelname == "ERROR" for record in caplog.records)
 
 
 @pytest.mark.asyncio
-async def test_process_document_impl_skips_a_missing_document_at_debug(
-    monkeypatch, caplog: pytest.LogCaptureFixture
-):
+async def test_process_document_impl_skips_a_missing_document_at_debug(monkeypatch, caplog: pytest.LogCaptureFixture):
     """A document deleted while its job waited is an expected outcome, not an operator matter.
 
     Deleting a knowledge base leaves its already-dequeued jobs to find their
@@ -750,9 +739,7 @@ async def test_process_document_impl_skips_a_missing_document_at_debug(
 
 
 @pytest.mark.asyncio
-async def test_process_document_impl_reenqueues_when_document_is_locked(
-    monkeypatch, caplog: pytest.LogCaptureFixture
-):
+async def test_process_document_impl_reenqueues_when_document_is_locked(monkeypatch, caplog: pytest.LogCaptureFixture):
     """SKIP-LOCKED gap must re-enqueue the job (regression for stuck-pending docs).
 
     Before this fix, the ``FOR UPDATE SKIP LOCKED`` arm hitting a
@@ -818,9 +805,7 @@ async def test_reenqueue_after_lock_schedules_in_the_future(monkeypatch):
         queue = _FakeQueue()
 
     monkeypatch.setitem(sys.modules, "app.worker", _FakeWorkerModule)
-    monkeypatch.setattr(
-        document_processor, "_LOCKED_DOC_REENQUEUE_DELAY_SECONDS", 42
-    )
+    monkeypatch.setattr(document_processor, "_LOCKED_DOC_REENQUEUE_DELAY_SECONDS", 42)
 
     before = int(_time.time())
     await document_processor._reenqueue_document_after_lock(document_id)
@@ -970,9 +955,7 @@ class _ReLockContendedSession:
         "error",
     ],
 )
-async def test_process_document_impl_skips_when_status_already_advanced(
-    monkeypatch, caplog, advanced_status
-):
+async def test_process_document_impl_skips_when_status_already_advanced(monkeypatch, caplog, advanced_status):
     """Sweeper-induced duplicate jobs must NOT re-embed an already-processed doc.
 
     Regression: under worker
@@ -1008,9 +991,7 @@ async def test_process_document_impl_skips_when_status_already_advanced(
         "_reenqueue_document_after_lock",
         reenqueue_mock,
     )
-    monkeypatch.setattr(
-        "app.llm.router.get_embedding_provider", get_embedding_provider
-    )
+    monkeypatch.setattr("app.llm.router.get_embedding_provider", get_embedding_provider)
 
     with caplog.at_level("INFO"):
         result = await document_processor._process_document_impl(str(doc.id))
@@ -1045,9 +1026,7 @@ async def test_process_document_impl_skips_when_status_already_advanced(
 
 
 @pytest.mark.asyncio
-async def test_process_document_impl_relock_skip_locked_exits_cleanly(
-    monkeypatch, caplog: pytest.LogCaptureFixture
-):
+async def test_process_document_impl_relock_skip_locked_exits_cleanly(monkeypatch, caplog: pytest.LogCaptureFixture):
     """Re-lock SKIP LOCKED must roll back and return 0 when the row is unavailable.
 
     Previously the re-lock used ``nowait=True``: under contention one
@@ -1219,14 +1198,10 @@ async def test_process_document_impl_internal_retry_bypasses_duplicate_guard(
     monkeypatch.setattr(document_processor, "async_session", lambda: session)
     monkeypatch.setattr(document_processor, "chunk_text", _empty_chunks)
     monkeypatch.setattr(document_processor, "log_kb_activity", log_mock)
-    monkeypatch.setattr(
-        "app.llm.router.get_embedding_provider", get_embedding_provider
-    )
+    monkeypatch.setattr("app.llm.router.get_embedding_provider", get_embedding_provider)
 
     with caplog.at_level("INFO"):
-        result = await document_processor._process_document_impl(
-            str(doc.id), attempt=2
-        )
+        result = await document_processor._process_document_impl(str(doc.id), attempt=2)
 
     # Proof the guard was BYPASSED, not skipped:
     #   * Function reached the chunking branch and committed at least
@@ -1247,8 +1222,7 @@ async def test_process_document_impl_internal_retry_bypasses_duplicate_guard(
     assert log_mock.await_count == 1
     assert log_mock.await_args.args[2] == "embedding_failed"
     assert "duplicate job" not in caplog.text.lower(), (
-        "guard short-circuited the internal retry — bypass on attempt > 1 "
-        "is broken (retry-defeat regression)"
+        "guard short-circuited the internal retry — bypass on attempt > 1 is broken (retry-defeat regression)"
     )
 
 
@@ -1345,14 +1319,10 @@ async def test_process_document_end_to_end_retry_through_real_impl(monkeypatch):
     def _real_chunks(*_args, **_kwargs):
         return ["this chunk is long enough to pass the ten-character filter"]
 
-    monkeypatch.setattr(
-        document_processor, "async_session", lambda: next(sessions_iter)
-    )
+    monkeypatch.setattr(document_processor, "async_session", lambda: next(sessions_iter))
     monkeypatch.setattr(document_processor, "chunk_text", _real_chunks)
     monkeypatch.setattr(document_processor, "log_kb_activity", log_mock)
-    monkeypatch.setattr(
-        "app.llm.router.get_embedding_provider", _provider_side_effect
-    )
+    monkeypatch.setattr("app.llm.router.get_embedding_provider", _provider_side_effect)
     monkeypatch.setattr(document_processor.asyncio, "sleep", sleep_mock)
 
     result = await document_processor.process_document(str(doc.id))
@@ -1491,9 +1461,7 @@ async def _reembed_job_kwargs(monkeypatch, doc_id: str) -> dict:
             return job
 
     monkeypatch.setattr("app.worker.queue", _Queue())
-    monkeypatch.setattr(
-        kb_helpers, "_resolve_embedding_enqueue_state", AsyncMock(return_value=(True, None))
-    )
+    monkeypatch.setattr(kb_helpers, "_resolve_embedding_enqueue_state", AsyncMock(return_value=(True, None)))
     with acting_for(uuid.uuid4()):
         await kb_helpers.enqueue_reembedding([doc_id])
     assert len(queued) == 1
@@ -1544,16 +1512,12 @@ async def test_a_reembed_in_a_company_managed_kb_still_embeds_an_allowed_persons
     await document_processor._process_document_impl(**kwargs)
 
     get_embedding_provider.assert_awaited_once_with(session, user_id=allowed)
-    provider.embed.assert_awaited_once_with(
-        "This chunk has enough content to be embedded.", model="embed-model"
-    )
+    provider.embed.assert_awaited_once_with("This chunk has enough content to be embedded.", model="embed-model")
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("excluded_one", ["editor", "owner"])
-async def test_a_reembed_refuses_a_document_when_its_person_or_its_owner_is_excluded(
-    monkeypatch, excluded_one
-):
+async def test_a_reembed_refuses_a_document_when_its_person_or_its_owner_is_excluded(monkeypatch, excluded_one):
     """In an owned knowledge base too, a document a shared editor was refused
     for is not re-embedded for its allowed owner, nor the other way round."""
     from app.services.kb_document_errors import EMBEDDING_NOT_AVAILABLE_MESSAGE

@@ -12,11 +12,11 @@ Synthetic fixtures only - no provider, no browser, no database.
 from __future__ import annotations
 
 import numpy as np
-
 from app.services.video_studio import insert_checks, quality, screen_insert
 from app.services.video_studio.render_checks import FAIL, INSERT_DROPPED
 from app.services.video_studio.screens import Key
-from tests.test_video_studio_insert_transitions import CROSSFADE, _document, _join_frames, _Render
+from tests.test_video_studio_insert_transitions import (CROSSFADE, _document,
+                                                        _join_frames, _Render)
 from tests.video_studio_insert_fixture import SCREEN, H, W
 
 GREEN = Key("green", (0, 177, 64))

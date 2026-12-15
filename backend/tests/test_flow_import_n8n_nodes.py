@@ -22,12 +22,13 @@ import io
 import json
 
 import pytest
-
 from app.services import flow_import_n8n_scripts as n8n_scripts
-from app.services.flow_graph import normalize_graph, pending_import_review, validate_graph
+from app.services.flow_graph import (normalize_graph, pending_import_review,
+                                     validate_graph)
 from app.services.flow_import import import_flow_document
 from app.services.flow_import_n8n import parse_reference
-from app.services.flow_import_n8n_apps import CTEM_CANDIDATES, N8N_APPS, outside_catalog_hint
+from app.services.flow_import_n8n_apps import (CTEM_CANDIDATES, N8N_APPS,
+                                               outside_catalog_hint)
 
 BASE = "n8n-nodes-base."
 LC = "@n8n/n8n-nodes-langchain."

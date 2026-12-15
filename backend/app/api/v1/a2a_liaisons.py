@@ -22,25 +22,22 @@ integration the caller cannot see contributes nothing.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
-from pydantic import BaseModel
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.a2a.liaisons import (
-    LiaisonAgent,
-    LiaisonIntegration,
-    LiaisonTarget,
-    build_liaisons,
-)
-from app.a2a.providers import ALL_A2A_PROVIDERS, bound_integration_ids, directions_of
-from app.api.deps import get_current_user, get_current_user_ungated, require_agentic_ai_licensed
+from app.a2a.liaisons import (LiaisonAgent, LiaisonIntegration, LiaisonTarget,
+                              build_liaisons)
+from app.a2a.providers import (ALL_A2A_PROVIDERS, bound_integration_ids,
+                               directions_of)
+from app.api.deps import (get_current_user, get_current_user_ungated,
+                          require_agentic_ai_licensed)
 from app.api.v1.helpers import get_user_group_ids, user_visible_filter
 from app.core.database import get_db
 from app.models.a2a import A2AClientTarget
 from app.models.agent import Agent
 from app.models.integration import Integration
 from app.models.user import User
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 # A read the agent graphs draw, browsable with AI switched off (FR-008): the
 # licence gate alone, never the AI state that gates the A2A write routers.

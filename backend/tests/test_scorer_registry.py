@@ -6,8 +6,8 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
-from app.services.evaluation.scorers.registry import invalid_keys, judge_enabled
+from app.services.evaluation.scorers.registry import (invalid_keys,
+                                                      judge_enabled)
 from tests.evaluation_helpers import HeadlinesFake, selects_run_status
 
 # ── Judge gating (single source of truth) ────────────────────────────────

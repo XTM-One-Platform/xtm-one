@@ -58,7 +58,8 @@ from typing import TYPE_CHECKING
 
 from app.core.config import settings
 from app.core.utils import build_content_disposition
-from app.services.file_responses import INLINE_FILE_CONTENT_TYPES, file_cache_control, file_etag
+from app.services.file_responses import (INLINE_FILE_CONTENT_TYPES,
+                                         file_cache_control, file_etag)
 
 if TYPE_CHECKING:
     from PIL import Image

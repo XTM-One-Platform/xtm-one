@@ -11,7 +11,6 @@ from __future__ import annotations
 import uuid
 
 import pytest
-
 from app.a2a import contexts
 from app.a2a import tasks as task_svc
 from tests.a2a_server_stubs import FakeDb, run, task

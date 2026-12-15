@@ -58,14 +58,14 @@ from dataclasses import dataclass
 from typing import Any
 
 import httpx
-
 from app.core.config import settings
 from app.core.log_once import log_once_soon
 from app.core.redis import redis_client
 from app.core.security import decrypt_stored_value
 from app.core.utils import format_exception_message
 from app.integrations.providers.github._common import GITHUB_API, _headers
-from app.services.vault import SecretOwner, SecretUnavailableError, reveal_ciphertext
+from app.services.vault import (SecretOwner, SecretUnavailableError,
+                                reveal_ciphertext)
 
 logger = logging.getLogger(__name__)
 
@@ -394,9 +394,7 @@ def _warn_unusable(candidate: TokenCandidate, why: str) -> None:
     )
 
 
-_semaphores: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = (
-    weakref.WeakKeyDictionary()
-)
+_semaphores: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = weakref.WeakKeyDictionary()
 #: Lookups in flight, by (integration id, fingerprint): one at a time for the same credentials.
 _pending: dict[tuple[str, str], asyncio.Task[None]] = {}
 _failed_until: dict[tuple[str, str], float] = {}
@@ -504,9 +502,7 @@ async def installation_reach(candidates: Iterable[TokenCandidate], installation_
             known.append(candidate)
             continue
         reach[candidate.integration_id] = False
-        _warn_unusable(
-            candidate, "its token cannot be decrypted" if candidate.token_enc else "it holds no token"
-        )
+        _warn_unusable(candidate, "its token cannot be decrypted" if candidate.token_enc else "it holds no token")
     if not known:
         return reach
     cached = await _read(known, installation_id)
@@ -523,9 +519,7 @@ async def installation_reach(candidates: Iterable[TokenCandidate], installation_
             _schedule_lookup(candidate)
             continue
         outdated = changed_at is not None and answer.read_at < changed_at
-        reach[candidate.integration_id] = (
-            installation_id in answer.ids or outdated or not answer.complete
-        )
+        reach[candidate.integration_id] = installation_id in answer.ids or outdated or not answer.complete
         if outdated or now - answer.read_at >= FRESH_SECONDS:
             _schedule_lookup(candidate)
     return reach

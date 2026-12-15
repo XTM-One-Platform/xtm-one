@@ -5,18 +5,14 @@ from __future__ import annotations
 import base64
 import re
 from dataclasses import dataclass
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl
 from urllib.parse import quote as _url_encode
 from urllib.parse import unquote as _url_decode
+from urllib.parse import urlencode, urlsplit, urlunsplit
 
 from app.integrations.http import AutoRefreshClient
 
-from ._common import (
-    _BASE_URL,
-    _PROVIDER,
-    MicrosoftContext,
-    _coerce_int,
-)
+from ._common import _BASE_URL, _PROVIDER, MicrosoftContext, _coerce_int
 
 # ── Drive-item / file-reading limits ──────────────────────────────────────
 # Shared by the OneDrive, SharePoint, and "open file by URL" reading tools so
@@ -222,9 +218,7 @@ def _bounded_range_address(used_range_address: str, rows: int, cols: int) -> str
 # else (quotes, spaces, braces, slashes) would break out of the OData
 # function-call segment or make httpx raise ``InvalidURL``. Row numbers are
 # 1-based ("A0" is not a valid A1 address), so require a non-zero first digit.
-_CELL_RANGE_RE = re.compile(
-    r"^\$?[A-Za-z]{1,3}\$?[1-9]\d*(?::\$?[A-Za-z]{1,3}\$?[1-9]\d*)?$"
-)
+_CELL_RANGE_RE = re.compile(r"^\$?[A-Za-z]{1,3}\$?[1-9]\d*(?::\$?[A-Za-z]{1,3}\$?[1-9]\d*)?$")
 
 # Extracts the worksheet (and optional range) from an embedded Graph workbook
 # path suffix — a production variant of the malformed-item_path bug
@@ -369,6 +363,7 @@ def _encode_drive_filename(name: str) -> str:
     """
     return _url_encode(_url_decode(name), safe="")
 
+
 # ── OneDrive / Files Tools ─────────────────────────────────────────
 
 # What the URL resolvers read of a driveItem: its identity and links, and its
@@ -422,9 +417,7 @@ def _parse_sharing_link(url: str) -> _SharingLink | None:
     query, _, appended = parts.query.partition("/")
     segments = [s for s in parts.path[match.end() :].split("/") if s]
     segments += [s for s in appended.split("/") if s]
-    return _SharingLink(
-        f"{parts.scheme}://{parts.netloc}", parts.path[: match.end() - 1], tuple(segments), query
-    )
+    return _SharingLink(f"{parts.scheme}://{parts.netloc}", parts.path[: match.end() - 1], tuple(segments), query)
 
 
 def _sharing_link_splits(url: str) -> list[tuple[str, str]]:
@@ -686,9 +679,7 @@ async def _list_folder(
     return "\n".join(lines)
 
 
-async def _read_workbook(
-    ctx: MicrosoftContext, client: AutoRefreshClient, item_base: str, file_name: str
-) -> str:
+async def _read_workbook(ctx: MicrosoftContext, client: AutoRefreshClient, item_base: str, file_name: str) -> str:
     """Read an Excel workbook's worksheets as tab-separated text.
 
     Uses the Graph Excel API (``/workbook/worksheets``). For each sheet it
@@ -748,14 +739,9 @@ async def _read_workbook(
         # 2. Fetch only the bounded display window. If the used-range
         #    address can't be parsed, fall back to the full ``usedRange``
         #    text so we never lose data on an unexpected address shape.
-        bounded = _bounded_range_address(
-            meta.get("address", ""), row_count, col_count
-        )
+        bounded = _bounded_range_address(meta.get("address", ""), row_count, col_count)
         if bounded:
-            text_path = (
-                f"{item_base}/workbook/worksheets/{ws_ref}"
-                f"/range(address='{bounded}')"
-            )
+            text_path = f"{item_base}/workbook/worksheets/{ws_ref}/range(address='{bounded}')"
         else:
             text_path = f"{item_base}/workbook/worksheets/{ws_ref}/usedRange"
         range_resp, range_err = await ctx.request(
@@ -773,10 +759,7 @@ async def _read_workbook(
         if not rows:
             sections.append(f"## {ws_name}\n(empty)")
             continue
-        lines = [
-            "\t".join(str(cell) for cell in row[:_MAX_WORKBOOK_COLS])
-            for row in rows[:_MAX_WORKBOOK_ROWS]
-        ]
+        lines = ["\t".join(str(cell) for cell in row[:_MAX_WORKBOOK_COLS]) for row in rows[:_MAX_WORKBOOK_ROWS]]
         note = ""
         if row_count > _MAX_WORKBOOK_ROWS or col_count > _MAX_WORKBOOK_COLS:
             note = (
@@ -789,9 +772,7 @@ async def _read_workbook(
     if len(worksheets) > _MAX_WORKBOOK_SHEETS:
         hidden = len(worksheets) - _MAX_WORKBOOK_SHEETS
         extra = f"\n\n(+{hidden} more worksheet(s) not shown)"
-    return (
-        f"File: {file_name} (Excel workbook)\n\n" + "\n\n".join(sections) + extra
-    )
+    return f"File: {file_name} (Excel workbook)\n\n" + "\n\n".join(sections) + extra
 
 
 async def _read_workbook_worksheet(
@@ -846,17 +827,11 @@ async def _read_workbook_worksheet(
         m_end = _CELL_REF_RE.match(end_ref)
         if m_start and m_end:
             req_rows = abs(int(m_end.group(2)) - int(m_start.group(2))) + 1
-            req_cols = (
-                abs(_col_to_index(m_end.group(1)) - _col_to_index(m_start.group(1)))
-                + 1
-            )
+            req_cols = abs(_col_to_index(m_end.group(1)) - _col_to_index(m_start.group(1))) + 1
         fetch_range = clean_range
         note = ""
         if req_rows > _MAX_WORKBOOK_ROWS or req_cols > _MAX_WORKBOOK_COLS:
-            fetch_range = (
-                _bounded_range_address(plain_range, req_rows, req_cols)
-                or clean_range
-            )
+            fetch_range = _bounded_range_address(plain_range, req_rows, req_cols) or clean_range
             note = (
                 f" (showing {min(req_rows, _MAX_WORKBOOK_ROWS)}/{req_rows} "
                 f"rows × {min(req_cols, _MAX_WORKBOOK_COLS)}/{req_cols} cols "
@@ -874,18 +849,9 @@ async def _read_workbook_worksheet(
             return range_err
         rows = range_resp.json().get("text") or []
         if not rows:
-            return (
-                f"File: {file_name} (Excel workbook)\n"
-                f"## {worksheet} [{clean_range}]\n(empty)"
-            )
-        lines = [
-            "\t".join(str(cell) for cell in row[:_MAX_WORKBOOK_COLS])
-            for row in rows[:_MAX_WORKBOOK_ROWS]
-        ]
-        return (
-            f"File: {file_name} (Excel workbook)\n\n"
-            f"## {worksheet} [{clean_range}]{note}\n" + "\n".join(lines)
-        )
+            return f"File: {file_name} (Excel workbook)\n## {worksheet} [{clean_range}]\n(empty)"
+        lines = ["\t".join(str(cell) for cell in row[:_MAX_WORKBOOK_COLS]) for row in rows[:_MAX_WORKBOOK_ROWS]]
+        return f"File: {file_name} (Excel workbook)\n\n## {worksheet} [{clean_range}]{note}\n" + "\n".join(lines)
 
     # Worksheet specified but no range: read the bounded used range for that sheet
     # (same metadata + bounded-range pattern as _read_workbook, but for one sheet).
@@ -906,9 +872,7 @@ async def _read_workbook_worksheet(
         return f"File: {file_name} (Excel workbook)\n## {worksheet}\n(empty)"
     bounded = _bounded_range_address(meta.get("address", ""), row_count, col_count)
     if bounded:
-        text_path = (
-            f"{item_base}/workbook/worksheets/{ws_ref}/range(address='{bounded}')"
-        )
+        text_path = f"{item_base}/workbook/worksheets/{ws_ref}/range(address='{bounded}')"
     else:
         text_path = f"{item_base}/workbook/worksheets/{ws_ref}/usedRange"
     range_resp, range_err = await ctx.request(
@@ -924,25 +888,17 @@ async def _read_workbook_worksheet(
     rows = range_resp.json().get("text") or []
     if not rows:
         return f"File: {file_name} (Excel workbook)\n## {worksheet}\n(empty)"
-    lines = [
-        "\t".join(str(cell) for cell in row[:_MAX_WORKBOOK_COLS])
-        for row in rows[:_MAX_WORKBOOK_ROWS]
-    ]
+    lines = ["\t".join(str(cell) for cell in row[:_MAX_WORKBOOK_COLS]) for row in rows[:_MAX_WORKBOOK_ROWS]]
     note = ""
     if row_count > _MAX_WORKBOOK_ROWS or col_count > _MAX_WORKBOOK_COLS:
         note = (
             f" (showing {min(row_count, _MAX_WORKBOOK_ROWS)}/{row_count} "
             f"rows × {min(col_count, _MAX_WORKBOOK_COLS)}/{col_count} cols)"
         )
-    return (
-        f"File: {file_name} (Excel workbook)\n\n"
-        f"## {worksheet}{note}\n" + "\n".join(lines)
-    )
+    return f"File: {file_name} (Excel workbook)\n\n## {worksheet}{note}\n" + "\n".join(lines)
 
 
-async def _read_drive_item(
-    ctx: MicrosoftContext, client: AutoRefreshClient, item_base: str, meta: dict
-) -> str:
+async def _read_drive_item(ctx: MicrosoftContext, client: AutoRefreshClient, item_base: str, meta: dict) -> str:
     """Render a drive item's content from its addressing base + metadata.
 
     Excel workbooks are read cell-by-cell via the Excel API, small text
@@ -960,18 +916,14 @@ async def _read_drive_item(
 
     if _is_folder(meta):
         lister = (
-            f'list_microsoft_folder_by_url(url="{web_url}")'
-            if web_url
-            else "list_microsoft_folder_by_url and its URL"
+            f'list_microsoft_folder_by_url(url="{web_url}")' if web_url else "list_microsoft_folder_by_url and its URL"
         )
         return "\n".join(
             [f"'{file_name}' is a folder, not a file: list its items with {lister}.", *_drive_item_link_lines(meta)]
         )
 
     if lower_name.endswith(_WORKBOOK_EXTS):
-        return _with_drive_links(
-            await _read_workbook(ctx, client, item_base, file_name), meta, hint=True
-        )
+        return _with_drive_links(await _read_workbook(ctx, client, item_base, file_name), meta, hint=True)
 
     # Every answer carries the links Graph returned - the inline ones too:
     # agents and assignment prompts hand them on.
@@ -979,8 +931,7 @@ async def _read_drive_item(
 
     def _not_inline(reason: str) -> str:
         parts = [
-            f"File: {file_name} ({file_size} bytes, "
-            f"{mime_type or 'unknown type'})",
+            f"File: {file_name} ({file_size} bytes, {mime_type or 'unknown type'})",
             f"This file is {reason}.",
             _download_tool_hint(web_url),
             *link_lines,
@@ -1013,9 +964,7 @@ async def _read_drive_item(
         )
         return _with_drive_links(answer, meta)
 
-    is_text = any(
-        mime_type.startswith(prefix) for prefix in _TEXT_MIME_PREFIXES
-    ) or lower_name.endswith(_TEXT_EXTS)
+    is_text = any(mime_type.startswith(prefix) for prefix in _TEXT_MIME_PREFIXES) or lower_name.endswith(_TEXT_EXTS)
 
     if not is_text:
         return _not_inline("not text-readable inline")

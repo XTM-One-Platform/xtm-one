@@ -14,23 +14,17 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 
-import pytest
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 import app.models  # noqa: F401 — registers every mapper on Base.metadata
+import pytest
 from app.core.config import settings
 from app.models.user import User
 from app.models.workset import Workset, WorksetItem
 from app.services.builtin_tools import build_workset_tools
-from app.services.workset import (
-    add_item,
-    budget_spent,
-    resolve,
-    resolve_workset,
-    sweep_worksets,
-)
+from app.services.workset import (add_item, budget_spent, resolve,
+                                  resolve_workset, sweep_worksets)
 from app.services.workset_read import coverage_of
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

@@ -169,7 +169,8 @@ class ModuleAnalystCeilingLLM:
                 if self._price_resolver is not None:
                     self._price = await self._price_resolver(db, model)
                 else:
-                    from app.services.tracing.cost_calculator import resolve_model_price_any
+                    from app.services.tracing.cost_calculator import \
+                        resolve_model_price_any
 
                     self._price = await resolve_model_price_any(db, model)
         return self._price

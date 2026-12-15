@@ -50,32 +50,26 @@ import uuid
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import select
-
 from app.api.v1.helpers import get_user_group_ids, writable_agent_error
 from app.core.database import release_db_connection_before_loop
 from app.core.utils import format_exception_message
 from app.llm.base import ChatMessage
 from app.models.agent import Agent
 from app.models.dataset import DatasetEntry
-from app.models.evaluation import Evaluation, EvaluationAgent, EvaluationResult, EvaluationRun
-from app.models.improvement_proposal import (
-    TARGET_AGENT,
-    TYPE_PERSONA,
-    ImprovementProposal,
-)
+from app.models.evaluation import (Evaluation, EvaluationAgent,
+                                   EvaluationResult, EvaluationRun)
+from app.models.improvement_proposal import (TARGET_AGENT, TYPE_PERSONA,
+                                             ImprovementProposal)
 from app.models.user import User
 from app.services.evaluation_comparison import QUALITY_METRIC
-from app.services.improvement_proposals import (
-    ProposalError,
-    ProposalSpec,
-    blocking_proposal_on,
-    file_proposal,
-)
-from app.services.improvement_proposals import approval_error as proposal_approval_error
-from app.services.prompt_versioning import (
-    get_active_agent_persona_version_number,
-)
+from app.services.improvement_proposals import ProposalError, ProposalSpec
+from app.services.improvement_proposals import \
+    approval_error as proposal_approval_error
+from app.services.improvement_proposals import (blocking_proposal_on,
+                                                file_proposal)
+from app.services.prompt_versioning import \
+    get_active_agent_persona_version_number
+from sqlalchemy import select
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -126,9 +120,7 @@ def approval_error(agent: Agent, user: User, user_group_ids: list[str] | None) -
     return proposal_approval_error(PERSONA, agent, user, user_group_ids)
 
 
-def baseline_problem(
-    run: EvaluationRun | None, metric: str, active_version: int | None
-) -> str | None:
+def baseline_problem(run: EvaluationRun | None, metric: str, active_version: int | None) -> str | None:
     """Why *run* cannot be the baseline of a rewrite, or ``None``."""
     if run is None:
         return (
@@ -190,9 +182,7 @@ async def open_improvement(db: AsyncSession, agent_id: uuid.UUID) -> Improvement
     return await blocking_proposal_on(db, TARGET_AGENT, agent_id)
 
 
-async def latest_baseline_run(
-    db: AsyncSession, evaluation_id: uuid.UUID, agent_id: uuid.UUID
-) -> EvaluationRun | None:
+async def latest_baseline_run(db: AsyncSession, evaluation_id: uuid.UUID, agent_id: uuid.UUID) -> EvaluationRun | None:
     return await db.scalar(
         select(EvaluationRun)
         .where(
@@ -208,9 +198,7 @@ async def latest_baseline_run(
     )
 
 
-async def gather_evidence(
-    db: AsyncSession, agent: Agent, baseline: EvaluationRun, metric: str
-) -> dict[str, Any]:
+async def gather_evidence(db: AsyncSession, agent: Agent, baseline: EvaluationRun, metric: str) -> dict[str, Any]:
     """What the rewrite is based on: the baseline's weakest cases and the human feedback."""
     from app.services import annotations as annotation_service
 
@@ -253,9 +241,7 @@ async def gather_evidence(
             for stats in criteria.statistics
             if stats.count
         ],
-        "negative_comments": [
-            _clip(entry.comment, _COMMENT_CHARS) for entry in negatives if entry.comment
-        ],
+        "negative_comments": [_clip(entry.comment, _COMMENT_CHARS) for entry in negatives if entry.comment],
     }
 
 
@@ -314,9 +300,7 @@ async def propose(
     if await open_improvement(db, agent.id) is not None:
         raise ProposalError(409, "This agent already has a persona rewrite in progress.")
     if len(agent.persona or "") > MAX_PERSONA_CHARS:
-        raise ProposalError(
-            422, f"The persona is longer than the {MAX_PERSONA_CHARS:,} characters a rewrite handles."
-        )
+        raise ProposalError(422, f"The persona is longer than the {MAX_PERSONA_CHARS:,} characters a rewrite handles.")
     linked = await db.scalar(
         select(EvaluationAgent.id).where(
             EvaluationAgent.evaluation_id == evaluation.id, EvaluationAgent.agent_id == agent.id

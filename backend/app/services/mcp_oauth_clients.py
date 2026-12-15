@@ -72,12 +72,11 @@ import unicodedata
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
-from fastapi import HTTPException, Request
-
 from app.core.rate_limit import enforce_rate_limit
 from app.core.redis import redis_client
 from app.core.utils import format_exception_message
 from app.models.oauth_client import OAuthClient
+from fastapi import HTTPException, Request
 
 logger = logging.getLogger(__name__)
 
@@ -299,14 +298,10 @@ def validate_metadata_document(client_id: str, document: object) -> dict[str, An
     if auth_method != "none":
         raise ClientMetadataError("only public clients (token_endpoint_auth_method none) are accepted")
     grant_types = document.get("grant_types")
-    if grant_types is not None and (
-        not isinstance(grant_types, list) or "authorization_code" not in grant_types
-    ):
+    if grant_types is not None and (not isinstance(grant_types, list) or "authorization_code" not in grant_types):
         raise ClientMetadataError("grant_types must include authorization_code")
     response_types = document.get("response_types")
-    if response_types is not None and (
-        not isinstance(response_types, list) or "code" not in response_types
-    ):
+    if response_types is not None and (not isinstance(response_types, list) or "code" not in response_types):
         raise ClientMetadataError("response_types must include code")
 
     return {
@@ -395,7 +390,6 @@ def _json_media_type(content_type: str | None) -> bool:
 async def _fetch(client_id: str) -> tuple[object, str | None]:
     """The parsed document at *client_id* and its ``Cache-Control``."""
     import httpx
-
     from app.integrations.http import PLATFORM_USER_AGENT
 
     parsed = urlsplit(client_id)

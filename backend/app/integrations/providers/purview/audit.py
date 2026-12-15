@@ -21,7 +21,8 @@ from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._common import PurviewClient, dt, fmt_list, next_skiptoken, safe_json, trunc
+from ._common import (PurviewClient, dt, fmt_list, next_skiptoken, safe_json,
+                      trunc)
 
 SRC = "integration:purview"
 # The audit query API is only available under the Graph beta endpoint.
@@ -37,9 +38,7 @@ def _iso(value: str, field: str) -> str:
     try:
         parsed = datetime.fromisoformat(raw)
     except ValueError as exc:
-        raise ValueError(
-            f"{field} must be an ISO 8601 timestamp like 2026-06-01T00:00:00Z."
-        ) from exc
+        raise ValueError(f"{field} must be an ISO 8601 timestamp like 2026-06-01T00:00:00Z.") from exc
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=UTC)
     return parsed.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -139,8 +138,7 @@ def _fmt_record(r: dict[str, Any], data_chars: int) -> tuple[str, bool]:
     record_type = r.get("auditLogRecordType") or r.get("recordType") or "?"
     object_id = r.get("objectId") or data.get("ObjectId") or "-"
     lines = [
-        f"- {dt(r.get('createdDateTime'))} | {r.get('operation', '?')} "
-        f"({r.get('service', '?')})",
+        f"- {dt(r.get('createdDateTime'))} | {r.get('operation', '?')} ({r.get('service', '?')})",
         f"  id: {r.get('id', '?')} | recordType: {record_type}",
         f"  user: {r.get('userPrincipalName') or r.get('userId') or '?'} | "
         f"ip: {r.get('clientIp') or data.get('ClientIP') or '-'} | object: {object_id}",
@@ -162,9 +160,7 @@ def _fmt_record(r: dict[str, Any], data_chars: int) -> tuple[str, bool]:
     return "\n".join(lines), cut
 
 
-def register(
-    client: PurviewClient, executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(client: PurviewClient, executor: CallableToolExecutor) -> list[ToolDefinition]:
     async def search_purview_audit_log(
         display_name: str = "",
         start_date: str = "",
@@ -179,15 +175,9 @@ def register(
             start_iso = (
                 _iso(start_date, "start_date")
                 if start_date
-                else (datetime.now(UTC) - timedelta(days=7)).strftime(
-                    "%Y-%m-%dT%H:%M:%SZ"
-                )
+                else (datetime.now(UTC) - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
             )
-            end_iso = (
-                _iso(end_date, "end_date")
-                if end_date
-                else datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-            )
+            end_iso = _iso(end_date, "end_date") if end_date else datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         except ValueError as exc:
             return f"Error: {exc}"
 
@@ -207,9 +197,7 @@ def register(
         if ip_addresses:
             body["ipAddressFilters"] = _csv(ip_addresses)
 
-        resp, err = await client.graph_request(
-            "post", _QUERIES, "create audit log query", version=_BETA, json=body
-        )
+        resp, err = await client.graph_request("post", _QUERIES, "create audit log query", version=_BETA, json=body)
         if err:
             return err
         q = safe_json(resp)
@@ -222,9 +210,7 @@ def register(
         )
 
     async def get_purview_audit_query(query_id: str) -> str:
-        data, err = await client.graph_get_json(
-            f"{_QUERIES}/{query_id.strip()}", "get audit query", version=_BETA
-        )
+        data, err = await client.graph_get_json(f"{_QUERIES}/{query_id.strip()}", "get audit query", version=_BETA)
         if err:
             return err
         q = data or {}
@@ -255,16 +241,12 @@ def register(
         if order or created_after or created_before:
             try:
                 after = (
-                    datetime.fromisoformat(
-                        _iso(created_after, "created_after").replace("Z", "+00:00")
-                    )
+                    datetime.fromisoformat(_iso(created_after, "created_after").replace("Z", "+00:00"))
                     if created_after
                     else None
                 )
                 before = (
-                    datetime.fromisoformat(
-                        _iso(created_before, "created_before").replace("Z", "+00:00")
-                    )
+                    datetime.fromisoformat(_iso(created_before, "created_before").replace("Z", "+00:00"))
                     if created_before
                     else None
                 )
@@ -407,9 +389,7 @@ def register(
         params: dict[str, Any] = {"$top": top}
         if skiptoken:
             params["$skiptoken"] = skiptoken
-        data, err = await client.graph_get_json(
-            _QUERIES, "list audit queries", version=_BETA, params=params
-        )
+        data, err = await client.graph_get_json(_QUERIES, "list audit queries", version=_BETA, params=params)
         if err:
             return err
         queries = list((data or {}).get("value", []) or [])
@@ -500,9 +480,7 @@ def register(
             ),
             input_schema={
                 "type": "object",
-                "properties": {
-                    "query_id": {"type": "string", "description": "The audit query id."}
-                },
+                "properties": {"query_id": {"type": "string", "description": "The audit query id."}},
                 "required": ["query_id"],
             },
             source=SRC,

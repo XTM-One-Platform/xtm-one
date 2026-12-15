@@ -45,12 +45,12 @@ async def _configured_source() -> tuple[str, str]:
     """``(source_url, version)`` of the most recently updated company-managed MITRE ATT&CK
     integration, sanitized as its own tools read them; the official latest release when
     there is none or its configuration cannot be read."""
-    from sqlalchemy import select
-
     from app.core.database import async_session
-    from app.integrations.providers.mitre_attack import DEFAULT_SOURCE_URL, parse_attack_config
+    from app.integrations.providers.mitre_attack import (DEFAULT_SOURCE_URL,
+                                                         parse_attack_config)
     from app.models.integration import Integration
     from app.services.vault import reveal_json_field
+    from sqlalchemy import select
 
     try:
         async with async_session() as db:
@@ -96,7 +96,8 @@ def attack_functions(
     source. Each source is skipped for :data:`_KNOWLEDGE_RETRY_SECONDS` after a failure;
     both return ``None`` while it cannot be loaded (an enrichment, never a failure)."""
     from app.core.egress import egress_route
-    from app.integrations.providers.mitre_attack import attack_techniques, lookup_attack_names
+    from app.integrations.providers.mitre_attack import (attack_techniques,
+                                                         lookup_attack_names)
 
     async def _where() -> tuple[str, str, EgressRoute | None]:
         if source is not None:

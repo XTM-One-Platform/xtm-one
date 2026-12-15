@@ -10,9 +10,8 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime
 
-import pytest
-
 import app.services.work_item as wi_service
+import pytest
 from app.services.work_item import WorkItemOrigin, creator_claim_columns
 
 NOW = datetime(2026, 11, 5, 6, 40, tzinfo=UTC)

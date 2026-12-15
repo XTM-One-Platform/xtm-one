@@ -10,7 +10,6 @@ from __future__ import annotations
 import uuid
 
 import pytest
-
 from app.services import workspace_knowledge as wk
 
 
@@ -23,10 +22,7 @@ async def test_a_stand_in_conversation_id_never_touches_the_database():
 
 @pytest.mark.parametrize("user_id", [None, "", "anonymous", "anon-participant"])
 async def test_an_anonymous_participant_gets_no_workspace_knowledge(user_id):
-    assert (
-        await wk.resolve_turn_workspace_knowledge(object(), user_id=user_id, workspace_id=uuid.uuid4())
-        is None
-    )
+    assert await wk.resolve_turn_workspace_knowledge(object(), user_id=user_id, workspace_id=uuid.uuid4()) is None
 
 
 async def test_no_workspace_means_no_knowledge():

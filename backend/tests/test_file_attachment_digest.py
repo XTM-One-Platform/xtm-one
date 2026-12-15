@@ -156,9 +156,7 @@ def _is_file_attachment_call(call: ast.Call, names: set[str]) -> bool:
     )
 
 
-def _writes_in_source(
-    source: str, path: str, companion: str = DIGEST, tree: ast.Module | None = None
-) -> list[_Write]:
+def _writes_in_source(source: str, path: str, companion: str = DIGEST, tree: ast.Module | None = None) -> list[_Write]:
     """Every write of ``s3_object_name`` in *source*; ``records_digest`` says
     whether it sets *companion* with it (the digest, or another field that
     describes the bytes the key names)."""
@@ -196,9 +194,7 @@ def _writes_in_source(
                     writes.append(
                         _Write(path, scope, node.lineno, "constructor", ast.unparse(node.func), companion in fields)
                     )
-        writes.extend(
-            _Write(path, scope, node.lineno, kind, row, row in digested) for row, node, kind in keyed
-        )
+        writes.extend(_Write(path, scope, node.lineno, kind, row, row in digested) for row, node, kind in keyed)
     return writes
 
 
@@ -277,7 +273,9 @@ def test_every_template_asset_write_records_its_geometry():
         assert at_site, f"{site} no longer writes {KEY}: update this list"
         assert all(w.records_digest for w in at_site), [str(w) for w in at_site if not w.records_digest]
     # The scan sees a key written without the geometry.
-    (write,) = _writes_in_source("def write():\n    row.s3_object_name = key\n    row.sha256 = d\n", "case.py", "image_meta")
+    (write,) = _writes_in_source(
+        "def write():\n    row.s3_object_name = key\n    row.sha256 = d\n", "case.py", "image_meta"
+    )
     assert not write.records_digest
 
 
@@ -305,17 +303,14 @@ def test_the_checker_catches_every_shape_of_write():
         (write,) = _writes_in_source(source, "case.py")
         assert write.records_digest is accepted, body
 
-    aliased = "from app.models.file_attachment import FileAttachment as FA\n\ndef write():\n    FA(s3_object_name=key)\n"
+    aliased = (
+        "from app.models.file_attachment import FileAttachment as FA\n\ndef write():\n    FA(s3_object_name=key)\n"
+    )
     (write,) = _writes_in_source(aliased, "case.py")
     assert write.kind == "constructor" and not write.records_digest
 
     # A digest written in a nested function answers nothing in its caller.
-    nested = (
-        "def write():\n"
-        "    row.s3_object_name = key\n"
-        "    def later():\n"
-        "        row.sha256 = digest\n"
-    )
+    nested = "def write():\n    row.s3_object_name = key\n    def later():\n        row.sha256 = digest\n"
     (write,) = _writes_in_source(nested, "case.py")
     assert write.scope == "write" and not write.records_digest
     assert _writes_in_source("def read():\n    return row.s3_object_name\n", "case.py") == []

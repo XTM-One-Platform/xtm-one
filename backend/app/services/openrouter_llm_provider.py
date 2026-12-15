@@ -32,24 +32,20 @@ import logging
 import uuid
 from typing import TYPE_CHECKING
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.integrations.lifecycle import register_lifecycle
 from app.models.integration import Integration
 from app.models.llm_config import LLMProviderConfig
 from app.services import integration_llm_provider as feeds
-from app.services.integration_llm_provider import (
-    LinkRefusedError,
-    linked_configs,
-    merged_context_windows,
-    unlink_provider,
-)
+from app.services.integration_llm_provider import (LinkRefusedError,
+                                                   linked_configs,
+                                                   merged_context_windows,
+                                                   unlink_provider)
+from sqlalchemy.ext.asyncio import AsyncSession
 
 if TYPE_CHECKING:
-    from fastapi import Request
-
     from app.api.v1.schemas.settings import LLMProviderResponse
     from app.models.user import User
+    from fastapi import Request
 
 logger = logging.getLogger(__name__)
 

@@ -12,21 +12,16 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import get_current_user
 from app.core.database import get_db
 from app.models.user import User
-from app.services.notification_feed import (
-    FEED_WINDOW,
-    MAX_DISMISSED_IDS,
-    WORK_ITEM_WAITING_PREFIX,
-    build_feed,
-    load_read_state,
-    save_read_state,
-)
+from app.services.notification_feed import (FEED_WINDOW, MAX_DISMISSED_IDS,
+                                            WORK_ITEM_WAITING_PREFIX,
+                                            build_feed, load_read_state,
+                                            save_read_state)
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.ext.asyncio import AsyncSession
 
 router = APIRouter()
 

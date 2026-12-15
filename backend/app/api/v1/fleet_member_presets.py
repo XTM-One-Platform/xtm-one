@@ -24,16 +24,18 @@ The rules live in ``app.services.fleet_member_presets``.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.api.deps import get_current_user, require_admin, require_agentic_ai_licensed
-from app.api.v1.schemas.fleet import FleetMemberPresetCreate, FleetMemberPresetResponse, FleetMemberPresetUpdate
+from app.api.deps import (get_current_user, require_admin,
+                          require_agentic_ai_licensed)
+from app.api.v1.schemas.fleet import (FleetMemberPresetCreate,
+                                      FleetMemberPresetResponse,
+                                      FleetMemberPresetUpdate)
 from app.core.database import get_db
 from app.models.user import User
 from app.services import fleet_member_presets as presets
 from app.services.audit import log_audit
 from app.services.fleets import FleetActionRefusedError
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from sqlalchemy.ext.asyncio import AsyncSession
 
 router = APIRouter()
 

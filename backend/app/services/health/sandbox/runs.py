@@ -41,19 +41,14 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Literal
 
+from app.models.sandbox_copy import (PURPOSE_EXPERIMENT, RUN_COMPLETED,
+                                     RUN_FAILED, RUN_RUNNING, SandboxCopy,
+                                     SandboxRun)
+from app.services.health.sandbox.replay import RecordedCall
+from app.services.health.sandbox.session import (SandboxReport, SandboxSession,
+                                                 sandbox_session)
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.sandbox_copy import (
-    PURPOSE_EXPERIMENT,
-    RUN_COMPLETED,
-    RUN_FAILED,
-    RUN_RUNNING,
-    SandboxCopy,
-    SandboxRun,
-)
-from app.services.health.sandbox.replay import RecordedCall
-from app.services.health.sandbox.session import SandboxReport, SandboxSession, sandbox_session
 
 logger = logging.getLogger(__name__)
 
@@ -138,7 +133,8 @@ async def sandbox_case(
     when the turn raised); the caller commits.
     """
     from app.services.health.sandbox.session import current_sandbox_session
-    from app.services.health.sandbox.turns import build_sandbox_session, copy_recordings
+    from app.services.health.sandbox.turns import (build_sandbox_session,
+                                                   copy_recordings)
 
     if current_sandbox_session() is not None:
         # Refused before anything is recorded: no case ran.
@@ -226,13 +222,13 @@ async def _graph_reach_refusal(
     """
     from app.api.v1.helpers import agent_tool_admin_bypass
     from app.models.user import User
-    from app.services.flow_references import (
-        check_integration_references,
-        check_source_references,
-        check_three_tier_references,
-        check_tool_references,
-    )
-    from app.services.health.flow_lab_access import copy_subject, node_config_ids, sandbox_reach
+    from app.services.flow_references import (check_integration_references,
+                                              check_source_references,
+                                              check_three_tier_references,
+                                              check_tool_references)
+    from app.services.health.flow_lab_access import (copy_subject,
+                                                     node_config_ids,
+                                                     sandbox_reach)
 
     user = await db.get(User, runner_id)
     if user is None:
@@ -287,7 +283,8 @@ async def start_sandbox_flow_run(
     caller commits, then calls ``orchestration_engine.notify_orchestration_wake()``.
     """
     from app.models.flow import Flow
-    from app.services.assignment_pause import FLOW_OWNER_DEACTIVATED_MESSAGE, is_paused_by_deactivated_owner
+    from app.services.assignment_pause import (FLOW_OWNER_DEACTIVATED_MESSAGE,
+                                               is_paused_by_deactivated_owner)
     from app.services.flow_runner import create_flow_run
     from app.services.health.sandbox.flows import ENTRY_KEY, SANDBOX_RUN_SOURCE
 

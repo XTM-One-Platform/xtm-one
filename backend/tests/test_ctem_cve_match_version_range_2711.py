@@ -11,7 +11,6 @@ repositories, and a CVE naming ``FFmpeg 8.0`` was verified on FFmpeg 9.0 and 9.0
 from __future__ import annotations
 
 import pytest
-
 from app.services import ctem_primary_assets as pa
 
 WORKSTATIONS = "Employee workstations"

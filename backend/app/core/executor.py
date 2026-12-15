@@ -113,9 +113,7 @@ def configure_default_executor(thread_name_prefix: str) -> ThreadPoolExecutor:
         if _executor is not None and _executor_loop is loop:
             return _executor
         max_workers = resolve_default_thread_pool_size()
-        executor = ThreadPoolExecutor(
-            max_workers=max_workers, thread_name_prefix=thread_name_prefix
-        )
+        executor = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix=thread_name_prefix)
         loop.set_default_executor(executor)
         _executor = executor
         _executor_loop = loop
@@ -146,10 +144,7 @@ def default_executor_state() -> str:
         threads = len(executor._threads)
         idle = executor._idle_semaphore._value
         queued = executor._work_queue.qsize()
-        return (
-            f"default_executor={threads}/{executor._max_workers} "
-            f"idle={idle} queued={queued}"
-        )
+        return f"default_executor={threads}/{executor._max_workers} idle={idle} queued={queued}"
     except Exception as exc:  # diagnostics only
         return f"default_executor=unknown ({type(exc).__name__})"
 

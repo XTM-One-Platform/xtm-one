@@ -8,9 +8,9 @@ origin A, while the document was back on origin B, the origin the session was on
 from __future__ import annotations
 
 import pytest
-
 from app.services import browser_tool
-from tests.test_browser_evaluate_after_navigate_10013 import KEY, LaggingPage, env  # noqa: F401  (fixture)
+from tests.test_browser_evaluate_after_navigate_10013 import (  # noqa: F401  (fixture)
+    KEY, LaggingPage, env)
 
 ORIGIN_A = "http://10.0.1.57:3100/operations/state?vis=all"
 ORIGIN_B = "http://10.0.1.200:3100/operations/state?vis=all"

@@ -18,7 +18,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_background_passes as passes
 from app.services import ctem_pass_runs
 from app.services import ctem_scope_gate_store as gate_store
@@ -322,7 +321,8 @@ async def test_the_signal_inbox_pass_is_tracked_with_its_counts(monkeypatch: pyt
 
 
 async def test_the_pass_outcomes_answer_the_inbox_depth(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_attack_surface, ctem_evidence_health, ctem_inventory_staleness
+    from app.services import (ctem_attack_surface, ctem_evidence_health,
+                              ctem_inventory_staleness)
     from app.services.builtin_tools import ctem_admin
 
     async def none(*_a: Any, **_k: Any) -> Any:

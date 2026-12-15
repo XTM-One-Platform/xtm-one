@@ -29,11 +29,10 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.user import User
 from app.models.video_studio import VideoProject
 from app.services.video_studio.spec import spec_summary
+from sqlalchemy.ext.asyncio import AsyncSession
 
 #: Built-in tool ids every video studio turn carries, on top of the agent's own:
 #: the video tools, and the template lookup that reads a brand's assets.
@@ -80,7 +79,8 @@ async def load_video_studio_context(
 
     if video_project_id is None or not is_feature_enabled("VIDEO_STUDIO"):
         return None
-    from app.services.video_studio.projects import can_manage_project, load_visible_project
+    from app.services.video_studio.projects import (can_manage_project,
+                                                    load_visible_project)
 
     user = await db.get(User, user_id)
     if user is None:

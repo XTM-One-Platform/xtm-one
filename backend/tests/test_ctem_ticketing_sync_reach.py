@@ -16,13 +16,13 @@ from datetime import timedelta
 from typing import Any, cast
 
 import pytest
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.ctem_case import CtemCase
 from app.services import ctem_ticket_behaviors as tb
 from app.services import ctem_ticketing as tk
 from app.services import ctem_ticketing_targets as tt
-from tests.test_ctem_ticketing import NOW, FakeAdapter, _case, _CommitSession, _ticketed
+from sqlalchemy.ext.asyncio import AsyncSession
+from tests.test_ctem_ticketing import (NOW, FakeAdapter, _case, _CommitSession,
+                                       _ticketed)
 
 #: The adapter latency of the acceptance test: each ticket read costs this much of the pass clock.
 LATENCY = 0.3

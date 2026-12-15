@@ -56,16 +56,12 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    head = json.loads(
-        _get(f"https://api.github.com/repos/{REPO}/commits?path={UPSTREAM_PATH}&per_page=1")
-    )[0]
+    head = json.loads(_get(f"https://api.github.com/repos/{REPO}/commits?path={UPSTREAM_PATH}&per_page=1"))[0]
     sha = head["sha"]
     date = head["commit"]["committer"]["date"]
     print(f"upstream {REPO}@{sha} ({date}) {UPSTREAM_PATH}")
 
-    listing = json.loads(
-        _get(f"https://api.github.com/repos/{REPO}/contents/{UPSTREAM_PATH}?ref={sha}")
-    )
+    listing = json.loads(_get(f"https://api.github.com/repos/{REPO}/contents/{UPSTREAM_PATH}?ref={sha}"))
     remote = {
         entry["name"]: entry["download_url"]
         for entry in listing

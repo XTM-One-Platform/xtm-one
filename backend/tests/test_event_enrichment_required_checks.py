@@ -10,7 +10,6 @@ places the head's latest check runs and statuses against them.
 from __future__ import annotations
 
 import pytest
-
 from app.integrations.providers.github import event_enrichment as gh_enrichment
 from app.services.integration_event_filters import payload_filter_reason
 

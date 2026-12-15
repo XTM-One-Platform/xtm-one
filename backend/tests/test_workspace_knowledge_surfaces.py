@@ -14,15 +14,11 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
-
 from app.services.flow_runner import FlowWalker
 from tests.agentic_gate_stub import stub_agentic_gate
-from tests.test_sub_agent_result_files import (
-    _exec_db,
-    _FakeSessionCM,
-    _incremental_writer,
-    _task_and_agent,
-)
+from tests.test_sub_agent_result_files import (_exec_db, _FakeSessionCM,
+                                               _incremental_writer,
+                                               _task_and_agent)
 
 
 @pytest.fixture(autouse=True)

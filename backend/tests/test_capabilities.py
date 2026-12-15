@@ -10,9 +10,8 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
-
 from app.services import capabilities as caps
+from fastapi import HTTPException
 
 
 class _Rows:

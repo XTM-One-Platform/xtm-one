@@ -21,7 +21,6 @@ import itertools
 from pathlib import Path
 
 import pytest
-
 from app.services.video_studio import preview_picture
 
 

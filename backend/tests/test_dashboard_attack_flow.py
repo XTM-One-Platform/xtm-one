@@ -37,9 +37,15 @@ def test_an_attack_flow_bundle_is_read_as_its_graph():
     assert set(nodes) == {"attack-flow--1", "attack-action--1", "attack-condition--1", "attack-operator--1",
                           "attack-action--2", "attack-action--3", "attack-asset--1"}  # fmt: skip
     assert nodes["attack-flow--1"]["kind"] == "start"
-    assert nodes["attack-action--1"].items() >= {"label": "Spearphishing Link", "kind": "action", "technique": "T1566.002", "tactic": "TA0001"}.items()
+    assert (
+        nodes["attack-action--1"].items()
+        >= {"label": "Spearphishing Link", "kind": "action", "technique": "T1566.002", "tactic": "TA0001"}.items()
+    )
     # An action naming its technique and tactic by reference reads their names.
-    assert nodes["attack-action--2"].items() >= {"label": "User Execution", "technique": "T1204", "tactic": "Execution"}.items()
+    assert (
+        nodes["attack-action--2"].items()
+        >= {"label": "User Execution", "technique": "T1204", "tactic": "Execution"}.items()
+    )
     assert nodes["attack-operator--1"].items() >= {"label": "AND", "kind": "operator", "operator": "AND"}.items()
     edges = {(e["source"], e["target"], e["label"]) for e in graph["edges"]}
     assert ("attack-condition--1", "attack-operator--1", "true") in edges
@@ -53,7 +59,12 @@ def test_an_attack_flow_bundle_is_read_as_its_graph():
 def test_a_flow_node_keeps_only_its_closed_details():
     graph = closed_static_data(
         "graph",
-        {"nodes": [{"id": "x", "label": "X", "kind": "exploit", "operator": "XOR", "technique": "T" * 50, "secret": "s"}], "edges": []},
+        {
+            "nodes": [
+                {"id": "x", "label": "X", "kind": "exploit", "operator": "XOR", "technique": "T" * 50, "secret": "s"}
+            ],
+            "edges": [],
+        },
     )
     assert graph["nodes"] == [{"id": "x", "label": "X", "group": None, "value": None, "technique": "T" * 20}]
 
@@ -67,7 +78,9 @@ def test_a_flow_step_lays_out_techniques_by_ranked_tactic_joined_by_or():
             {"name": "Scanning", "x_mitre_id": "T1595", "killChainPhases": [{"label": "reconnaissance", "rank": 1}]},
         ],
     }  # fmt: skip
-    shape, graph = run_pipeline([FlowStep(op="flow", stage="killChainPhases", label="name", technique="x_mitre_id")], "rows", rows)
+    shape, graph = run_pipeline(
+        [FlowStep(op="flow", stage="killChainPhases", label="name", technique="x_mitre_id")], "rows", rows
+    )
     assert shape == "graph"
     actions = [(n["tactic"], n["label"], n["technique"]) for n in graph["nodes"] if n.get("kind") == "action"]
     assert actions == [
@@ -85,6 +98,7 @@ def test_a_flow_step_lays_out_techniques_by_ranked_tactic_joined_by_or():
 def test_a_flow_orders_tactics_within_each_kill_chain_never_across():
     """Two kill chains number their tactics each their own way (a mobile one starts at initial-access 0, the
     enterprise one at reconnaissance 0): mixing their numbers put initial-access before reconnaissance."""
+
     def phases(*items):
         return [{"label": label, "group": chain, "rank": rank} for label, chain, rank in items]
 
@@ -104,7 +118,10 @@ def test_a_flow_orders_tactics_within_each_kill_chain_never_across():
             tactics.append(node["tactic"])
     assert tactics == ["reconnaissance", "initial-access", "execution"]
     # A technique in a tactic of two chains is one action there.
-    assert [n["label"] for n in graph["nodes"] if n.get("tactic") == "initial-access"] == ["Phishing", "Recon then access"]
+    assert [n["label"] for n in graph["nodes"] if n.get("tactic") == "initial-access"] == [
+        "Phishing",
+        "Recon then access",
+    ]
 
 
 def test_an_opencti_technique_lists_its_tactics_with_their_kill_chain_and_rank():
@@ -121,5 +138,7 @@ def test_an_opencti_technique_lists_its_tactics_with_their_kill_chain_and_rank()
     assert live_opencti._cell(node, "killChainPhases") == chips
     assert live_opencti._kind("killChainPhases") == "chips"
     # The rank and the chain survive the closed rows a derived source reads.
-    closed = closed_static_data("rows", {"columns": [{"key": "k", "label": "K", "kind": "chips"}], "rows": [{"k": chips}]})
+    closed = closed_static_data(
+        "rows", {"columns": [{"key": "k", "label": "K", "kind": "chips"}], "rows": [{"k": chips}]}
+    )
     assert closed["rows"][0]["k"] == chips

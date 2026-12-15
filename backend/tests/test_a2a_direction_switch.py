@@ -16,15 +16,9 @@ from __future__ import annotations
 import uuid
 
 import pytest
-
-from app.a2a.providers import (
-    DirectionChangeRefusedError,
-    change_direction,
-    create_settings,
-    get_settings,
-    outbound_targets,
-    sync_targets,
-)
+from app.a2a.providers import (DirectionChangeRefusedError, change_direction,
+                               create_settings, get_settings, outbound_targets,
+                               sync_targets)
 from app.models.a2a import DIRECTION_INBOUND, DIRECTION_OUTBOUND
 from app.models.agent import Agent
 from app.models.integration import Integration
@@ -32,9 +26,7 @@ from app.models.user import User
 from tests.test_a2a_hooks_postgres import _temp_database
 
 
-async def _seed(
-    session, *, direction=DIRECTION_INBOUND, bind_to_agent=False, card_urls=()
-):
+async def _seed(session, *, direction=DIRECTION_INBOUND, bind_to_agent=False, card_urls=()):
     """A user, an A2A integration, and optionally an agent binding it.
 
     ``card_urls`` seeds the partner agents an OUTBOUND registration can task,
@@ -139,9 +131,8 @@ class TestDirectionChange:
         direction check. Left behind, a registration flipped outbound and
         rebound still accepts the old partner's tasks.
         """
-        from sqlalchemy import select
-
         from app.models.oauth_client import OAuthClient
+        from sqlalchemy import select
 
         async with _temp_database() as sm, sm() as session:
             _, integration, _ = await _seed(session)
@@ -158,12 +149,10 @@ class TestDirectionChange:
             await change_direction(session, integration, DIRECTION_OUTBOUND)
 
             rows = (
-                await session.execute(
-                    select(OAuthClient).where(
-                        OAuthClient.a2a_integration_id == integration.id
-                    )
-                )
-            ).scalars().all()
+                (await session.execute(select(OAuthClient).where(OAuthClient.a2a_integration_id == integration.id)))
+                .scalars()
+                .all()
+            )
             assert rows == []
 
     @pytest.mark.asyncio

@@ -16,11 +16,11 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.models.ctem_case import CtemCaseEvent
 from app.services import ctem_cases_store as store
 from app.services import ctem_remediation_decision as rd
-from tests.test_ctem_case_tools import SUMMARY, _remediation_env, env  # noqa: F401 - fixture
+from tests.test_ctem_case_tools import (SUMMARY,  # noqa: F401 - fixture
+                                        _remediation_env, env)
 
 _UNPRICED = [
     {"key": "A", "label": "Upgrade the browser", "not_priced_reason": "No OpenCRQ figure read for this case yet"},

@@ -67,13 +67,13 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.services.inventory.asset_owners import FROM_ASSET as ASSET_FROM_ASSET
-from app.services.inventory.asset_owners import FROM_DEFAULT as ASSET_FROM_DEFAULT
+from app.services.inventory.asset_owners import \
+    FROM_DEFAULT as ASSET_FROM_DEFAULT
 from app.services.inventory.asset_owners import FROM_GROUP as ASSET_FROM_GROUP
 from app.services.inventory.asset_owners import EffectiveOwner, OwnerRef
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -660,7 +660,8 @@ async def _case_assets(
     group) never takes that group's owner (#5114, :func:`foreign_member`): an asset all of whose
     records in a group are foreign there is excluded from it.
     """
-    from app.models.organization_asset_record import OrganizationAssetGroupMember, OrganizationAssetRecord
+    from app.models.organization_asset_record import (
+        OrganizationAssetGroupMember, OrganizationAssetRecord)
 
     record, member = OrganizationAssetRecord, OrganizationAssetGroupMember
     keys = [n[:200] for n in names]
@@ -710,6 +711,7 @@ async def _case_assets(
                 if not keep:
                     exclude.setdefault(asset_id, set()).add(g)
     return list(dict.fromkeys(asset_of.values())), rank, exclude
+
 
 def owner_event(case_id: uuid.UUID, route: Route, *, now: Any, actor: str, previous: str | None = None) -> Any:
     """The ``owner`` case event a routing writes: the reason, and the routing version and contributors as evidence.
@@ -935,10 +937,9 @@ async def route_open_cases(db: AsyncSession, *, now: Any, actor: str = "system",
     the open cases, and a sync that rewrote the same owners routes nothing. No
     platform event, no notification, no agent run: at most *limit* cases.
     """
-    from sqlalchemy import and_, exists, or_
-
     from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
     from app.models.ctem_signal import CtemSignal
+    from sqlalchemy import and_, exists, or_
 
     event = CtemCaseEvent
     by_person = exists().where(event.case_id == CtemCase.id, event.kind == "owner", event.actor != actor)

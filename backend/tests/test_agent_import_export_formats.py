@@ -19,9 +19,6 @@ from types import SimpleNamespace
 
 import pytest
 import yaml
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
 from app.api import deps
 from app.api.v1 import agent_import as agent_import_mod
 from app.api.v1 import agents as agents_api
@@ -29,6 +26,8 @@ from app.api.v1.schemas.agent import AgentResponse
 from app.core.database import get_db
 from app.services import persistent_memory
 from app.services.agentschema import schema_problems
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 # ---------------------------------------------------------------------------
 # Fixtures / doubles
@@ -234,8 +233,14 @@ def test_export_defaults_to_the_native_json_bundle(monkeypatch):
 def test_native_export_carries_the_owners_agent_memory(monkeypatch):
     user = _user()
     agent = _agent_row(user.id)
-    entry = {"content": "c", "memory_type": "fact", "subject_key": None,
-             "source": "chat", "user_id": None, "created_at": "2026-01-01T00:00:00+00:00"}
+    entry = {
+        "content": "c",
+        "memory_type": "fact",
+        "subject_key": None,
+        "source": "chat",
+        "user_id": None,
+        "created_at": "2026-01-01T00:00:00+00:00",
+    }
     client, _db, audit = _client(monkeypatch, user=user, agent=agent, memories=[entry])
 
     response = client.get(f"/api/v1/agents/{agent.id}/export")
@@ -285,9 +290,7 @@ def test_portability_preview_lists_the_non_portable_fields(monkeypatch):
     agent = _agent_row(user.id)
     client, _db, _audit = _client(monkeypatch, user=user, agent=agent)
 
-    response = client.get(
-        f"/api/v1/agents/{agent.id}/export/portability?format=agentschema"
-    )
+    response = client.get(f"/api/v1/agents/{agent.id}/export/portability?format=agentschema")
 
     assert response.status_code == 200
     body = response.json()
@@ -381,12 +384,7 @@ def test_import_detects_an_agentschema_yaml_document(monkeypatch):
     client, _db, _audit = _client(monkeypatch, user=user)
     calls = _stub_import(monkeypatch)
 
-    document = (
-        "kind: prompt\n"
-        "name: External Assistant\n"
-        "model:\n  id: gpt-4o\n"
-        "instructions: Be helpful.\n"
-    )
+    document = "kind: prompt\nname: External Assistant\nmodel:\n  id: gpt-4o\ninstructions: Be helpful.\n"
     response = _upload(client, document.encode(), "external.agent.yaml")
 
     assert response.status_code == 201
@@ -427,9 +425,7 @@ def test_import_rejects_the_unsupported_agent_kinds(monkeypatch, kind):
     client, _db, audit = _client(monkeypatch, user=user)
     _stub_import(monkeypatch)
 
-    response = _upload(
-        client, f"kind: {kind}\nname: n\nmodel: m\n".encode(), "other.yaml"
-    )
+    response = _upload(client, f"kind: {kind}\nname: n\nmodel: m\n".encode(), "other.yaml")
 
     assert response.status_code == 400
     assert "only import 'kind: prompt'" in response.json()["detail"]
@@ -522,10 +518,7 @@ def test_check_reports_the_failing_stage_without_erroring(monkeypatch):
     assert by_key["parse"]["status"] == "passed"
     assert by_key["detect"]["status"] == "passed"
     assert by_key["schema"]["status"] == "failed"
-    assert any(
-        "unsupported export version 99" in problem
-        for problem in by_key["schema"]["problems"]
-    )
+    assert any("unsupported export version 99" in problem for problem in by_key["schema"]["problems"])
     assert by_key["references"]["status"] == "skipped"
     assert body["bundle"] is None
     assert audit == []
@@ -589,9 +582,7 @@ def test_check_offers_corrections_for_placeholder_entries(monkeypatch):
     user = _user()
     client, _db, _audit = _client(monkeypatch, user=user)
 
-    response = _check(
-        client, _AGENTSCHEMA_WITH_PLACEHOLDERS.encode(), "analyst.yaml"
-    )
+    response = _check(client, _AGENTSCHEMA_WITH_PLACEHOLDERS.encode(), "analyst.yaml")
 
     assert response.status_code == 200
     body = response.json()
@@ -645,9 +636,7 @@ def test_confirm_applies_selected_corrections_server_side(monkeypatch):
     client, _db, _audit = _client(monkeypatch, user=user)
     calls = _stub_import(monkeypatch)
 
-    checked = _check(
-        client, _AGENTSCHEMA_WITH_PLACEHOLDERS.encode(), "analyst.yaml"
-    ).json()
+    checked = _check(client, _AGENTSCHEMA_WITH_PLACEHOLDERS.encode(), "analyst.yaml").json()
     response = client.post(
         "/api/v1/agents/import/confirm",
         json={
@@ -673,9 +662,7 @@ def test_confirm_rejects_a_correction_the_check_would_not_offer(monkeypatch):
     # An implemented tool is not a placeholder — dropping it via the
     # correction mechanism must not be possible.
     bundle = _export_bundle(_agent_row(user.id))
-    bundle["custom_tools"] = [
-        {"name": "real_tool", "js_function": "return 1;", "tags": []}
-    ]
+    bundle["custom_tools"] = [{"name": "real_tool", "js_function": "return 1;", "tags": []}]
     response = client.post(
         "/api/v1/agents/import/confirm",
         json={"bundle": bundle, "corrections": ["drop_custom_tool:real_tool"]},
@@ -687,14 +674,8 @@ def test_confirm_rejects_a_correction_the_check_would_not_offer(monkeypatch):
 
 def _stub_advisor(monkeypatch, *, skill=True):
     """Stub the platform-agent + seeded-skill resolution; return run calls."""
-    advisor_agent = SimpleNamespace(
-        id=uuid.uuid4(), slug="xtm-one-assistant", skill_ids=["existing-skill-id"]
-    )
-    advisor_skill = (
-        SimpleNamespace(id=uuid.uuid4(), name="Agent Import Fix Suggestions")
-        if skill
-        else None
-    )
+    advisor_agent = SimpleNamespace(id=uuid.uuid4(), slug="xtm-one-assistant", skill_ids=["existing-skill-id"])
+    advisor_skill = SimpleNamespace(id=uuid.uuid4(), name="Agent Import Fix Suggestions") if skill else None
 
     async def _resolve(_db):
         return advisor_agent, advisor_skill
@@ -704,9 +685,7 @@ def _stub_advisor(monkeypatch, *, skill=True):
     calls: list[dict] = []
 
     async def _run(db, *, user_id, agent, history, user_message, **kwargs):
-        calls.append(
-            {"agent": agent, "user_message": user_message, "kwargs": kwargs}
-        )
+        calls.append({"agent": agent, "user_message": user_message, "kwargs": kwargs})
         return "- Implement get_weather.\n", None
 
     monkeypatch.setattr(agents_api, "run_agent_chat", _run)
@@ -795,9 +774,7 @@ def test_suggest_import_fixes_requires_warnings(monkeypatch):
     user = _user()
     client, _db, _audit = _client(monkeypatch, user=user)
 
-    response = client.post(
-        "/api/v1/agents/import-file/suggest", json={"warnings": []}
-    )
+    response = client.post("/api/v1/agents/import-file/suggest", json={"warnings": []})
 
     assert response.status_code == 400
 
@@ -847,19 +824,15 @@ def test_confirm_rejects_a_malformed_bundle_envelope(monkeypatch):
 
 def test_default_builtin_tools_are_applied_when_the_bundle_is_silent():
     """A bundle that names no built-in tools gets the platform default."""
-    assert agent_import_mod._resolve_builtin_tool_ids({"name": "n"}) == [
-        "observability"
-    ]
+    assert agent_import_mod._resolve_builtin_tool_ids({"name": "n"}) == ["observability"]
 
 
 def test_an_explicit_builtin_tool_list_is_honoured_including_empty():
-    """"No built-in tools" must stay a choice the bundle can express."""
-    assert agent_import_mod._resolve_builtin_tool_ids(
-        {"name": "n", "builtin_tool_ids": []}
-    ) == []
-    assert agent_import_mod._resolve_builtin_tool_ids(
-        {"name": "n", "builtin_tool_ids": ["code_interpreter"]}
-    ) == ["code_interpreter"]
+    """ "No built-in tools" must stay a choice the bundle can express."""
+    assert agent_import_mod._resolve_builtin_tool_ids({"name": "n", "builtin_tool_ids": []}) == []
+    assert agent_import_mod._resolve_builtin_tool_ids({"name": "n", "builtin_tool_ids": ["code_interpreter"]}) == [
+        "code_interpreter"
+    ]
 
 
 def test_a_former_builtin_id_in_a_bundle_is_refused():
@@ -941,9 +914,7 @@ async def test_import_seeds_the_initial_version_history():
             reasoning_effort="high",
             max_iterations=None,
         )
-        await agent_import_mod._seed_initial_versions(
-            _FakeDb(), agent=agent, author_id=uuid.uuid4()
-        )
+        await agent_import_mod._seed_initial_versions(_FakeDb(), agent=agent, author_id=uuid.uuid4())
     finally:
         versioning.create_agent_persona_version = original_persona
         versioning.create_agent_config_version = original_config

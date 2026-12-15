@@ -25,9 +25,8 @@ import uuid
 from types import SimpleNamespace
 from typing import Any
 
-import pytest
-
 import app.services.integration_tools as integration_tools
+import pytest
 from app.integrations.http import parse_compound_token
 
 _API_TOKEN = "s1-management-token-xyz"
@@ -72,9 +71,7 @@ def _resolve(monkeypatch):
     """Invoke ``_get_token`` for a SentinelOne integration whose
     ``extra_config`` dict the test controls.
     """
-    monkeypatch.setattr(
-        integration_tools, "decrypt_value", lambda _blob: _API_TOKEN
-    )
+    monkeypatch.setattr(integration_tools, "decrypt_value", lambda _blob: _API_TOKEN)
     monkeypatch.setattr("app.core.security.decrypt_stored_value", lambda _blob: _API_TOKEN)
 
     async def _no_refresh(*_args, **_kwargs):
@@ -86,9 +83,7 @@ def _resolve(monkeypatch):
         if extra is None:
             integ = _FakeIntegration(extra_config_enc=None)
         else:
-            monkeypatch.setattr(
-                integration_tools, "decrypt_json", lambda _blob, _e=extra: dict(_e)
-            )
+            monkeypatch.setattr(integration_tools, "decrypt_json", lambda _blob, _e=extra: dict(_e))
             # extra_config is read through the vault resolver (#6080), which decrypts in app.core.security.
             monkeypatch.setattr("app.core.security.decrypt_json", integration_tools.decrypt_json)
             integ = _FakeIntegration(extra_config_enc=b"blob")
@@ -143,9 +138,7 @@ async def test_missing_base_url_surfaces_base_url_error_not_token_error(_resolve
     executor = CallableToolExecutor()
     build_tools(token=token, executor=executor)
 
-    result = await executor.execute_tool(
-        ToolCall(id="1", name="list_sentinelone_threats", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="1", name="list_sentinelone_threats", arguments={}))
     text = result.content.lower()
     assert "base url" in text or "console" in text
     assert "api token is not configured" not in text

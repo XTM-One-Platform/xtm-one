@@ -61,9 +61,8 @@ from app.core.security_options import snapshot_ticket
 from app.core.utils import format_exception_message
 
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.services.tracing.base import SpanData, TraceData
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -108,9 +107,8 @@ def switches_from_row(storage_enabled: bool | None, store_payloads: bool | None)
 
 async def read_trace_switches(db: AsyncSession) -> TraceSwitches:
     """The stored switches (the defaults while the singleton row does not exist)."""
-    from sqlalchemy import select
-
     from app.models.platform_settings import PlatformSettings
+    from sqlalchemy import select
 
     row = (
         await db.execute(
@@ -243,7 +241,8 @@ async def _reachable_objects(values: list[Any]) -> set[str] | None:
     ``None`` when an offloaded value could not be read: what it points at is then unknown.
     """
     from app.services.tracing.media_offload import collect_media_object_names
-    from app.services.tracing.payload_offload import is_offload_envelope, resolve_payload
+    from app.services.tracing.payload_offload import (is_offload_envelope,
+                                                      resolve_payload)
 
     reachable: set[str] = set()
     for value in values:
@@ -253,7 +252,9 @@ async def _reachable_objects(values: list[Any]) -> set[str] | None:
                 reachable.update(collect_media_object_names(await resolve_payload(value)))
             except Exception as exc:
                 logger.warning(
-                    "Could not read the offloaded object %s: %s", value.get("object_name"), format_exception_message(exc)
+                    "Could not read the offloaded object %s: %s",
+                    value.get("object_name"),
+                    format_exception_message(exc),
                 )
                 return None
     return reachable
@@ -283,11 +284,9 @@ async def discard_switched_off_objects(
     if kept is not None and all(new is old for new, old in zip(after, before, strict=True)):
         return 0
     try:
-        from app.services.tracing.payload_offload import (
-            delete_object_names,
-            delete_trace_objects,
-            list_trace_objects,
-        )
+        from app.services.tracing.payload_offload import (delete_object_names,
+                                                          delete_trace_objects,
+                                                          list_trace_objects)
 
         if kept is None:
             if any(

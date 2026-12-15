@@ -13,23 +13,19 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime, timedelta
 
-import pytest
-from sqlalchemy import delete, select, update
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
+import pytest
 from app.models.chat import Conversation
 from app.models.sandbox_workspace import SandboxWorkspace, SandboxWorkspaceFile
 from app.models.user import User
 from app.services.sandbox_workspace import gc
-from app.services.sandbox_workspace.manifest import Limits, ManifestEntry, QuotaExceededError
-from app.services.sandbox_workspace.store import (
-    OBJECT_PREFIX,
-    MemoryBlobs,
-    WorkspaceAccessError,
-    WorkspaceScope,
-    WorkspaceStore,
-    blob_key,
-)
+from app.services.sandbox_workspace.manifest import (Limits, ManifestEntry,
+                                                     QuotaExceededError)
+from app.services.sandbox_workspace.store import (OBJECT_PREFIX, MemoryBlobs,
+                                                  WorkspaceAccessError,
+                                                  WorkspaceScope,
+                                                  WorkspaceStore, blob_key)
+from sqlalchemy import delete, select, update
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -53,7 +49,9 @@ async def _conversation(scratch, email: str) -> tuple[uuid.UUID, uuid.UUID]:
 
 
 async def test_the_store_keeps_one_workspace_per_conversation_and_holds_it_to_its_limits():
-    async with scratch_database("sandbox_ws", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True) as scratch:
+    async with scratch_database(
+        "sandbox_ws", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True
+    ) as scratch:
         user_id, conv_id = await _conversation(scratch, "ws@example.com")
         blobs = MemoryBlobs()
         store = WorkspaceStore(session_factory=scratch.sessions, blobs=blobs)
@@ -91,7 +89,9 @@ async def test_the_store_keeps_one_workspace_per_conversation_and_holds_it_to_it
 
 
 async def test_the_sweep_deletes_archived_deleted_idle_and_orphaned_workspaces():
-    async with scratch_database("sandbox_gc", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True) as scratch:
+    async with scratch_database(
+        "sandbox_gc", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True
+    ) as scratch:
         blobs = MemoryBlobs()
         store = WorkspaceStore(session_factory=scratch.sessions, blobs=blobs)
         ids = {}
@@ -175,13 +175,21 @@ async def test_the_sweep_deletes_the_workspace_of_every_ended_run_and_says_what_
     monkeypatch.setattr(gc, "_record_sweep", _sweep_done)
     monkeypatch.setattr(gc, "_renew_lease", _renew)
     monkeypatch.setattr(gc, "SWEEP_BATCH", 2)
-    async with scratch_database("sandbox_gc_runs", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True) as scratch:
+    async with scratch_database(
+        "sandbox_gc_runs", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True
+    ) as scratch:
         blobs = MemoryBlobs()
         store = WorkspaceStore(session_factory=scratch.sessions, blobs=blobs)
-        ended = [await _run_workspace(scratch, store, status) for status in ("completed", "failed", "cancelled", "skipped")]
+        ended = [
+            await _run_workspace(scratch, store, status) for status in ("completed", "failed", "cancelled", "skipped")
+        ]
         running, _ = await _run_workspace(scratch, store, "running")
-        stale, _ = await _run_workspace(scratch, store, "running", used_hours_ago=gc.run_idle_ttl().total_seconds() / 3600 + 1)
-        waiting, _ = await _run_workspace(scratch, store, "awaiting_human", used_hours_ago=gc.run_idle_ttl().total_seconds() / 3600 + 1)
+        stale, _ = await _run_workspace(
+            scratch, store, "running", used_hours_ago=gc.run_idle_ttl().total_seconds() / 3600 + 1
+        )
+        waiting, _ = await _run_workspace(
+            scratch, store, "awaiting_human", used_hours_ago=gc.run_idle_ttl().total_seconds() / 3600 + 1
+        )
 
         report = await gc.sweep(store=store, session_factory=scratch.sessions)
         # Four ended runs over batches of two: the passes collect the whole backlog in one sweep.
@@ -206,7 +214,9 @@ async def test_collect_runs_deletes_an_ended_run_workspace_and_keeps_a_live_one(
         return None
 
     monkeypatch.setattr(gc, "_record_freed", _record)
-    async with scratch_database("sandbox_gc_collect", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True) as scratch:
+    async with scratch_database(
+        "sandbox_gc_collect", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True
+    ) as scratch:
         blobs = MemoryBlobs()
         store = WorkspaceStore(session_factory=scratch.sessions, blobs=blobs)
         done_ws, done_run = await _run_workspace(scratch, store, "completed")
@@ -265,7 +275,9 @@ async def test_the_next_run_of_a_work_item_adopts_the_workspace_its_earlier_run_
     monkeypatch.setattr(gc, "_record_freed", _record)
     monkeypatch.setattr(gc, "_record_sweep", _sweep_done)
     monkeypatch.setattr(gc, "_renew_lease", _renew)
-    async with scratch_database("sandbox_ws_item", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True) as scratch:
+    async with scratch_database(
+        "sandbox_ws_item", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True
+    ) as scratch:
         async with scratch.sessions() as db:
             user = User(email="item-ws@example.com", full_name="Item")
             other_user = User(email="item-ws-other@example.com", full_name="Other")

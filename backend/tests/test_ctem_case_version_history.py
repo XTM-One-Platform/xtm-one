@@ -10,10 +10,9 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.services import ctem_case_version_history as history
 from app.services import ctem_case_versions as versions
+from sqlalchemy.ext.asyncio import AsyncSession
 
 T0 = datetime(2026, 11, 24, 6, 0, tzinfo=UTC)
 

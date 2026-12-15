@@ -32,14 +32,9 @@ import logging
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-
 from alembic import op
-from app.core.migration_ddl import (
-    DEFAULT_LOCK_TIMEOUT,
-    column_exists,
-    set_lock_timeout,
-    terminate_lock_holders,
-)
+from app.core.migration_ddl import (DEFAULT_LOCK_TIMEOUT, column_exists,
+                                    set_lock_timeout, terminate_lock_holders)
 
 # revision identifiers, used by Alembic.
 revision: str = "s5257legcols1"

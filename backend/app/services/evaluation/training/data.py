@@ -44,16 +44,19 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.dataset import Dataset
 from app.models.dataset_version import DatasetVersionEntry
 from app.models.evaluation import EvaluationResult
 from app.models.training import TrainingJob
-from app.services.evaluation.dataset_versioning import bump_version, get_version, load_version_entries
-from app.services.evaluation.metric_package.families import STIX_BUNDLE, STRUCTURED_JSON
-from app.services.evaluation.training.trajectories import frozen_trajectory_ids, trajectory_rows
+from app.services.evaluation.dataset_versioning import (bump_version,
+                                                        get_version,
+                                                        load_version_entries)
+from app.services.evaluation.metric_package.families import (STIX_BUNDLE,
+                                                             STRUCTURED_JSON)
+from app.services.evaluation.training.trajectories import (
+    frozen_trajectory_ids, trajectory_rows)
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 #: Default ceiling of a rejected answer's score (0-100) for DPO.
 DEFAULT_DPO_MAX_SCORE = 50.0
@@ -118,9 +121,7 @@ def sft_row(system_prompt: str | None, family: str | None, entry: DatasetVersion
     }
 
 
-def dpo_row(
-    system_prompt: str | None, family: str | None, entry: DatasetVersionEntry, rejected: str
-) -> dict[str, Any]:
+def dpo_row(system_prompt: str | None, family: str | None, entry: DatasetVersionEntry, rejected: str) -> dict[str, Any]:
     return {
         "prompt": _prompt_messages(system_prompt, entry.input_prompt or ""),
         "chosen": [{"role": "assistant", "content": target_text(family, entry.expected_answer)}],
@@ -128,9 +129,7 @@ def dpo_row(
     }
 
 
-async def freeze_split(
-    db: AsyncSession, dataset: Dataset, eval_ratio: float, seed: int, method: str = "sft"
-) -> Split:
+async def freeze_split(db: AsyncSession, dataset: Dataset, eval_ratio: float, seed: int, method: str = "sft") -> Split:
     """Pin the dataset's current version (cutting one if it has none) and split it.
 
     An SFT job also freezes which entries hold a trajectory; a DPO job trains

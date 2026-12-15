@@ -9,7 +9,6 @@ import logging
 from collections.abc import Iterator
 
 import pytest
-
 from app import main as main_module
 from app.core import startup_watchdog
 from app.core.config import settings

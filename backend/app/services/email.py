@@ -185,7 +185,9 @@ def _build_message(
         maintype, _, subtype = attachment.content_type.partition("/")
         # A name folded to one line: never a header break.
         name = " ".join(attachment.filename.split()) or "attachment"
-        msg.add_attachment(attachment.data, maintype=maintype or "application", subtype=subtype or "octet-stream", filename=name)
+        msg.add_attachment(
+            attachment.data, maintype=maintype or "application", subtype=subtype or "octet-stream", filename=name
+        )
     return msg
 
 
@@ -836,9 +838,7 @@ def email_changed_email(*, old_email: str, new_email: str) -> tuple[str, str]:
         title=title,
         preheader=f"The email address of your {name} account changed.",
         body_html=body,
-        fine_print_html=html_escape(
-            "If you didn't expect this change, contact your administrator."
-        ),
+        fine_print_html=html_escape("If you didn't expect this change, contact your administrator."),
     )
     text = (
         f"An administrator changed the email address of your {name} account "

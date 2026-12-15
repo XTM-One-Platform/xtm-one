@@ -15,14 +15,13 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import Select
-from sqlalchemy.sql.dml import Insert
-
 from app.api import deps
 from app.core import xtm_auth
 from app.services.agent_memory import store_short_term_memory
 from app.services.memory_tombstones import account_tombstone, bury
 from app.services.user_memory import store_user_memory
+from sqlalchemy import Select
+from sqlalchemy.sql.dml import Insert
 from tests.memory_redis_double import MemoryRedis, use_memory_redis
 
 _ISS = "https://opencti.example.test"

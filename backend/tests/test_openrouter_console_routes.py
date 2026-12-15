@@ -10,18 +10,18 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
-from fastapi.routing import APIRoute
-from pydantic import ValidationError
-
 from app.api.deps import require_admin, require_ai_enabled
 from app.api.v1 import integration_testing
 from app.api.v1 import openrouter as console
 from app.api.v1.integrations import _is_sensitive_setting_name
-from app.api.v1.schemas.openrouter import LinkProviderRequest, ProviderModelsRequest
+from app.api.v1.schemas.openrouter import (LinkProviderRequest,
+                                           ProviderModelsRequest)
 from app.integrations import lifecycle
 from app.integrations.providers import openrouter as client
 from app.services import openrouter_llm_provider as llm_link
+from fastapi import HTTPException
+from fastapi.routing import APIRoute
+from pydantic import ValidationError
 
 _ADMIN = SimpleNamespace(id=uuid.uuid4(), role="admin", is_admin=True)
 
@@ -190,7 +190,11 @@ async def test_test_connection_without_a_management_key_checks_the_api_key(monke
     ("failing", "kind", "message"),
     [
         ("key", "auth", "The API key was refused - it may be invalid, revoked or expired"),
-        ("credits", "management_key_required", "The management key was refused - it may be invalid, revoked or expired"),
+        (
+            "credits",
+            "management_key_required",
+            "The management key was refused - it may be invalid, revoked or expired",
+        ),
         ("key", "unavailable", f"OpenRouter: {client._PUBLIC_MESSAGES['unavailable']}"),
     ],
 )
@@ -284,9 +288,12 @@ def test_a_newly_enabled_model_gets_openrouter_s_window():
 
 
 def test_a_window_already_set_is_kept_and_an_old_model_is_not_refilled():
-    assert llm_link.merged_context_windows(
-        {"a/one": 64}, ["a/one", "a/two"], ["a/one", "a/two", "a/three", "x/unknown"], _CATALOG
-    ) is None
+    assert (
+        llm_link.merged_context_windows(
+            {"a/one": 64}, ["a/one", "a/two"], ["a/one", "a/two", "a/three", "x/unknown"], _CATALOG
+        )
+        is None
+    )
     assert llm_link.merged_context_windows({"a/one": 64}, ["a/one"], ["a/one", "a/two"], _CATALOG) == {
         "a/one": 64,
         "a/two": 200,
@@ -312,9 +319,7 @@ def test_a_stored_window_keyed_by_no_model_id_is_dropped_so_the_update_validates
 def test_a_listed_window_past_the_platform_bound_is_not_stored():
     catalog = {"a/huge": {"context_length": 100_000_001}, "a/text": {"context_length": "128K"}}
     assert llm_link.merged_context_windows(None, [], ["a/huge", "a/text"], catalog) is None
-    assert llm_link.merged_context_windows(
-        {"a/huge": 100_000_001}, [], ["a/two"], _CATALOG
-    ) == {"a/two": 200}
+    assert llm_link.merged_context_windows({"a/huge": 100_000_001}, [], ["a/two"], _CATALOG) == {"a/two": 200}
 
 
 # ---------------------------------------------------------------------------
@@ -339,10 +344,13 @@ async def test_every_console_call_runs_on_the_integration_s_relay_route(monkeypa
         async def _call(*args, **kwargs):
             seen[name] = current_route()
             return answer
+
         return _call
 
     monkeypatch.setattr(client, "get_key_info", _recorder("key", {"label": "k"}))
-    monkeypatch.setattr(client, "get_credits", _recorder("credits", {"total_credits": 1.0, "total_usage": 0.0, "remaining": 1.0}))
+    monkeypatch.setattr(
+        client, "get_credits", _recorder("credits", {"total_credits": 1.0, "total_usage": 0.0, "remaining": 1.0})
+    )
     monkeypatch.setattr(client, "cached_models", _recorder("models", []))
     monkeypatch.setattr(client, "list_model_endpoints", _recorder("endpoints", []))
     monkeypatch.setattr(client, "get_activity", _recorder("activity", []))

@@ -10,7 +10,6 @@ never surfaced or filtered on it. These tests pin that it now does.
 from __future__ import annotations
 
 import pytest
-
 from app.integrations.providers import drata
 from app.integrations.providers.drata import _common as drata_common
 from app.tools.base import CallableToolExecutor, ToolCall
@@ -31,9 +30,7 @@ class _Resp:
 def _patch(monkeypatch, payload: dict, status_code: int = 200) -> list[dict]:
     calls: list[dict] = []
 
-    async def _fake_safe_request(
-        client, method, url, provider, action, *, expected_statuses=None, **kwargs
-    ):
+    async def _fake_safe_request(client, method, url, provider, action, *, expected_statuses=None, **kwargs):
         calls.append({"method": method, "url": url, "kwargs": kwargs})
         return _Resp(payload, status_code), None
 
@@ -85,9 +82,7 @@ _TWO_CONTROLS = {
 async def test_list_controls_sends_is_archived_scope_filter(monkeypatch):
     calls = _patch(monkeypatch, {"data": [], "pagination": {}})
     executor = _build_executor()
-    result = await _call(
-        executor, "list_drata_controls", {"is_archived": "false"}
-    )
+    result = await _call(executor, "list_drata_controls", {"is_archived": "false"})
 
     assert result.is_error is False
     params = calls[0]["kwargs"]["params"]
@@ -148,9 +143,7 @@ async def test_list_controls_new_bool_filters_sent(monkeypatch):
 async def test_list_controls_framework_tag_filters_client_side(monkeypatch):
     _patch(monkeypatch, _TWO_CONTROLS)
     executor = _build_executor()
-    result = await _call(
-        executor, "list_drata_controls", {"framework_tag": "gdpr"}
-    )
+    result = await _call(executor, "list_drata_controls", {"framework_tag": "gdpr"})
 
     assert result.is_error is False
     assert "DCF-542" in result.content
@@ -202,9 +195,7 @@ async def test_get_control_surfaces_in_scope(monkeypatch):
         {"id": 1, "code": "DCF-1", "name": "Access", "archivedAt": None, "flags": {}},
     )
     executor = _build_executor()
-    result = await _call(
-        executor, "get_drata_control", {"workspace_id": 1, "control_id": 1}
-    )
+    result = await _call(executor, "get_drata_control", {"workspace_id": 1, "control_id": 1})
     assert result.is_error is False
     assert "Scope: IN SCOPE" in result.content
 

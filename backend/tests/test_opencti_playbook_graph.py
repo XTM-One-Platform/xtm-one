@@ -20,7 +20,8 @@ import asyncio
 import json
 
 import app.integrations.providers.opencti.playbooks as playbooks_mod
-from app.tools.base import CallableToolExecutor, ToolCall, is_error_shaped_result
+from app.tools.base import (CallableToolExecutor, ToolCall,
+                            is_error_shaped_result)
 
 ENTRY = "PLAYBOOK_INTERNAL_DATA_STREAM"
 

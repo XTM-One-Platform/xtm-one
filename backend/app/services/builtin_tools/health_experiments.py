@@ -30,15 +30,16 @@ import json
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
-from app.services.health import text_kinds  # noqa: F401 - registers level 6's kinds
+from app.services.health import \
+    text_kinds  # noqa: F401 - registers level 6's kinds
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from .health_quality import RefusalError, build_group, finding_for, parse_uuid, untrusted_json
+from .health_quality import (RefusalError, build_group, finding_for,
+                             parse_uuid, untrusted_json)
 
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.services.health.access import Reader
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 #: Its functions belong to Platform Health's one internal group (#1943).
 EXPERIMENTS_GROUP_ID = "health_specialists"
@@ -63,10 +64,10 @@ async def _experiment_for(db: AsyncSession, reader: Reader, experiment_id: Any):
 async def _list_experiments(
     db: AsyncSession, reader: Reader, finding_id: str = "", status: str = "", limit: int = 20
 ) -> str:
-    from sqlalchemy import select
-
-    from app.models.health_experiment import EXPERIMENT_STATUSES, HealthExperiment
+    from app.models.health_experiment import (EXPERIMENT_STATUSES,
+                                              HealthExperiment)
     from app.services.health.experiments import experiment_payload
+    from sqlalchemy import select
 
     finding, access = await finding_for(db, reader, finding_id)
     query = select(HealthExperiment).where(HealthExperiment.finding_id == finding.id)

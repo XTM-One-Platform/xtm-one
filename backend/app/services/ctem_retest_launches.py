@@ -30,10 +30,9 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 
+from app.agents.openaev_detection_desk import LAUNCH_PREFIX
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.agents.openaev_detection_desk import LAUNCH_PREFIX
 
 #: The payload lists a launch approval carries: the re-test items and the gaps one run re-tests.
 COVERED_LISTS: tuple[str, ...] = ("retest_ids", "gap_keys")

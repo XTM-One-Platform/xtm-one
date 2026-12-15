@@ -11,14 +11,9 @@ import asyncio
 import uuid
 
 import pytest
-
 from app.services import investigation_state as state
 from app.services.investigation_orchestrator import (
-    MAX_LEAD_STEPS,
-    DeepInvestigationOrchestrator,
-    Evidence,
-    SourceOutcome,
-)
+    MAX_LEAD_STEPS, DeepInvestigationOrchestrator, Evidence, SourceOutcome)
 from app.services.investigation_packs import SourceDefinition, SourcePack
 
 
@@ -894,9 +889,7 @@ async def test_one_lead_found_twice_past_the_cap_is_dropped_once(monkeypatch):
     dropped = getattr(result.investigation, "leads_dropped", None)
     if dropped is None:
         reason = result.investigation.end_reason or ""
-        assert "1 further lead(s) dropped" in reason, (
-            f"one distinct lead was lost, not two — got {reason!r}"
-        )
+        assert "1 further lead(s) dropped" in reason, f"one distinct lead was lost, not two — got {reason!r}"
     else:
         assert dropped == 1, f"one distinct lead was lost, not {dropped}"
 
@@ -914,6 +907,7 @@ async def test_an_explicit_zero_budget_queries_nothing(monkeypatch):
     assert "budget spent (0)" in (result.investigation.end_reason or "")
     assert result.investigation.end_reason_code == "run.budget_spent"
     assert result.investigation.end_reason_params == {"budget": 0}
+
 
 # A run always reaches a terminal state
 #
@@ -994,9 +988,7 @@ async def test_the_original_exception_is_never_replaced_by_the_cleanup(monkeypat
         raise RuntimeError("rollback failed too")
 
     db.rollback = _no_rollback
-    orch = DeepInvestigationOrchestrator(
-        db, _exploding_querier(_NotAnException())
-    )
+    orch = DeepInvestigationOrchestrator(db, _exploding_querier(_NotAnException()))
 
     with pytest.raises(_NotAnException):  # not RuntimeError
         await orch.run(subject_value="APT29")
@@ -1045,9 +1037,7 @@ async def test_a_run_that_already_finished_is_not_reopened(monkeypatch):
     with pytest.raises(RuntimeError):
         await orch.run(subject_value="APT29")
 
-    assert db._run_row().status == "completed", (
-        "a finished run must not be rewritten as aborted by a later failure"
-    )
+    assert db._run_row().status == "completed", "a finished run must not be rewritten as aborted by a later failure"
 
 
 def test_run_and_the_loop_it_wraps_take_the_same_arguments():
@@ -1069,12 +1059,12 @@ def test_run_and_the_loop_it_wraps_take_the_same_arguments():
 
     # ...and every one of them is actually forwarded.
     source = inspect.getsource(DeepInvestigationOrchestrator.run)
-    call = source[source.index("await self._run("):]
+    call = source[source.index("await self._run(") :]
     for name in list(inner.parameters)[1:]:  # skip `self`
         assert f"{name}={name}," in call, (
-            f"`run` accepts {name!r} but does not pass it on — it would be "
-            "silently dropped"
+            f"`run` accepts {name!r} but does not pass it on — it would be silently dropped"
         )
+
 
 # ── The declared params are the emitted params ──────────────────────────────
 #
@@ -1105,9 +1095,7 @@ async def test_a_run_that_queried_everything_says_so_with_no_params(monkeypatch)
 async def test_a_spent_budget_reports_the_budget_it_spent(monkeypatch):
     _install(monkeypatch, _pack(_source("A"), _source("B")))
     db = _StubSession()
-    result = await DeepInvestigationOrchestrator(db, _querier({})).run(
-        subject_value="x", max_iterations=1
-    )
+    result = await DeepInvestigationOrchestrator(db, _querier({})).run(subject_value="x", max_iterations=1)
     inv = result.investigation
     assert inv.end_reason_code == "run.budget_spent"
     assert set(inv.end_reason_params or {}) == _declared("run.budget_spent")
@@ -1121,9 +1109,7 @@ async def test_a_subject_no_pack_covers_reports_its_type(monkeypatch):
     without anything noticing."""
     _install(monkeypatch, _pack(_source("A", types=("ip",))))
     db = _StubSession()
-    result = await DeepInvestigationOrchestrator(db, _querier({})).run(
-        subject_value="x", subject_type="file_hash"
-    )
+    result = await DeepInvestigationOrchestrator(db, _querier({})).run(subject_value="x", subject_type="file_hash")
     inv = result.investigation
     assert inv.end_reason_code == "run.no_covering_source"
     assert set(inv.end_reason_params or {}) == _declared("run.no_covering_source")
@@ -1136,9 +1122,7 @@ async def test_a_cancelled_run_reports_the_cancellation_with_no_params(monkeypat
     db = _StubSession()
     cancel = asyncio.Event()
     cancel.set()
-    result = await DeepInvestigationOrchestrator(db, _querier({})).run(
-        subject_value="x", cancel_event=cancel
-    )
+    result = await DeepInvestigationOrchestrator(db, _querier({})).run(subject_value="x", cancel_event=cancel)
     inv = result.investigation
     assert inv.end_reason_code == "run.cancelled"
     assert set(inv.end_reason_params or {}) == _declared("run.cancelled")
@@ -1181,9 +1165,7 @@ async def test_an_interrupted_run_keeps_the_leads_it_dropped(monkeypatch):
     _install(monkeypatch, _pack(_source("A"), _source("B")))
 
     db = _StubSession()
-    orch = DeepInvestigationOrchestrator(
-        db, _querier({"A": SourceOutcome(findings_count=1, leads=(lead,))})
-    )
+    orch = DeepInvestigationOrchestrator(db, _querier({"A": SourceOutcome(findings_count=1, leads=(lead,))}))
     original = orch._checkpoint_and_emit
     seen = {"n": 0}
 
@@ -1201,9 +1183,8 @@ async def test_an_interrupted_run_keeps_the_leads_it_dropped(monkeypatch):
 
     inv = db._run_row()
     assert inv.status == "aborted"
-    assert inv.leads_dropped == 1, (
-        f"the run dropped a lead and the close erased it (got {inv.leads_dropped})"
-    )
+    assert inv.leads_dropped == 1, f"the run dropped a lead and the close erased it (got {inv.leads_dropped})"
+
 
 # `_StubSession` gains `rollback` / `get` further up the stack, where
 # `_RecoverableSession` is folded into it. Bind whichever class this branch
@@ -1262,9 +1243,7 @@ async def test_a_second_cancellation_does_not_stop_the_close(monkeypatch):
     # The shield lets the close finish after the task itself has gone.
     await asyncio.sleep(0.2)
     run = db._run_row()
-    assert run.status == "cancelled", (
-        f"the close was cut short and the run stayed {run.status!r}"
-    )
+    assert run.status == "cancelled", f"the close was cut short and the run stayed {run.status!r}"
     assert run.completed_at is not None
 
 
@@ -1302,6 +1281,7 @@ async def test_finalize_itself_never_raises() -> None:
     an aborting exception; this one stops a failure INSIDE the close escaping
     at all.
     """
+
     class _Hostile(_CloseableSession):
         async def rollback(self):
             self.rollbacks += 1
@@ -1345,15 +1325,9 @@ async def test_lead_positions_stay_contiguous_without_asking_the_database(
     ).run(subject_value="x")
 
     positions = [s.position for s in result.steps]
-    assert positions == list(range(len(positions))), (
-        f"positions must be contiguous from 0, got {positions}"
-    )
-    assert [s.source_name for s in result.steps][:2] == ["Seed", "Other"], (
-        "planned steps keep their order"
-    )
-    assert queries["n"] == 0, (
-        "the loop knows the next position; it must not ask the database for it"
-    )
+    assert positions == list(range(len(positions))), f"positions must be contiguous from 0, got {positions}"
+    assert [s.source_name for s in result.steps][:2] == ["Seed", "Other"], "planned steps keep their order"
+    assert queries["n"] == 0, "the loop knows the next position; it must not ask the database for it"
 
 
 @pytest.mark.asyncio
@@ -1362,9 +1336,7 @@ async def test_a_caller_without_a_position_still_gets_one(monkeypatch):
     from app.services.investigation_state import append_lead_step
 
     db = _StubSession()
-    run = await state.create_investigation(
-        db, subject_type="unknown", subject_value="x", source_pack_slugs=["p"]
-    )
+    run = await state.create_investigation(db, subject_type="unknown", subject_value="x", source_pack_slugs=["p"])
     await state.plan_steps(db, run, [state.PlannedStep(source_name="A", source_pack_slug="p")])
     lead = await append_lead_step(db, run, source_name="L", source_pack_slug="p")
     assert lead.position == 1
@@ -1416,9 +1388,9 @@ async def test_the_close_finishes_before_the_caller_unwinds(monkeypatch):
     await asyncio.sleep(0.02)
     task.cancel()
     await asyncio.sleep(0.01)
-    task.cancel()          # again, while the close is awaiting
+    task.cancel()  # again, while the close is awaiting
     await asyncio.sleep(0.01)
-    task.cancel()          # and again
+    task.cancel()  # and again
 
     with pytest.raises(asyncio.CancelledError):
         await task
@@ -1426,13 +1398,9 @@ async def test_the_close_finishes_before_the_caller_unwinds(monkeypatch):
     # The caller has unwound. No sleep: the close must already be complete.
     db.open = False
     run = db._run_row()
-    assert run.status == "cancelled", (
-        f"the close had not finished when the caller unwound (status {run.status!r})"
-    )
+    assert run.status == "cancelled", f"the close had not finished when the caller unwound (status {run.status!r})"
     assert run.completed_at is not None
 
     # And nothing may touch the session afterwards.
     await asyncio.sleep(0.2)
-    assert db.touched_after_close is False, (
-        "a detached close raced the caller's session teardown"
-    )
+    assert db.touched_after_close is False, "a detached close raced the caller's session teardown"

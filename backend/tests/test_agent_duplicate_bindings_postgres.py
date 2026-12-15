@@ -17,11 +17,8 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
-import pytest
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.api.v1 import agents as agents_api
 from app.models.agent import Agent
 from app.models.agent_skill import AgentSkill
@@ -34,6 +31,8 @@ from app.models.knowledge_base import KnowledgeBase
 from app.models.mcp_server import MCPServer
 from app.models.prompt import Prompt
 from app.models.user import User
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -88,9 +87,7 @@ async def _seed(sessions) -> _World:
             "srv_company": _mcp("Company server", user_id=None, is_company_managed=True),
             "srv_member": _mcp("Member server", user_id=member.id),
             "int_private": Integration(provider="github", name="Owner GitHub", user_id=owner.id),
-            "int_company": Integration(
-                provider="github", name="Company GitHub", user_id=None, is_company_managed=True
-            ),
+            "int_company": Integration(provider="github", name="Company GitHub", user_id=None, is_company_managed=True),
             "int_member": Integration(provider="slack", name="Member Slack", user_id=member.id),
             "kb_private": KnowledgeBase(name="Owner KB", user_id=owner.id),
             "kb_company": KnowledgeBase(name="Company KB", user_id=None, is_company_managed=True),
@@ -149,9 +146,7 @@ async def _seed(sessions) -> _World:
                     trigger_type="manual",
                     prompt="Work",
                     integration_bindings={"github": [ids["int_private"]]},
-                    channel_config={
-                        "teams": {"channel_bot_id": ids["bot_private"], "publish_enabled": True}
-                    },
+                    channel_config={"teams": {"channel_bot_id": ids["bot_private"], "publish_enabled": True}},
                 ),
                 Assignment(
                     agent_id=shared.id,
@@ -196,9 +191,7 @@ async def _duplicate(sessions, user_id, agent_id):
     async with sessions() as session:
         copy = await session.get(Agent, uuid.UUID(response.id))
         rows = await session.execute(select(Assignment).where(Assignment.agent_id == copy.id))
-        scopes = {
-            wf.name: (wf.integration_bindings, wf.channel_config) for wf in rows.scalars().all()
-        }
+        scopes = {wf.name: (wf.integration_bindings, wf.channel_config) for wf in rows.scalars().all()}
         source = await session.get(Agent, agent_id)
     return response, copy, scopes, source
 
@@ -207,9 +200,7 @@ async def _duplicate(sessions, user_id, agent_id):
 async def test_a_group_member_copy_leaves_out_what_the_member_cannot_use():
     async with _temp_database() as sessions:
         world = await _seed(sessions)
-        response, copy, scopes, _source = await _duplicate(
-            sessions, world.member, world.shared_agent
-        )
+        response, copy, scopes, _source = await _duplicate(sessions, world.member, world.shared_agent)
     ids = world.ids
 
     assert copy.mcp_server_ids == [ids["srv_company"], ids["srv_member"]]
@@ -242,9 +233,7 @@ async def test_a_group_member_copy_leaves_out_what_the_member_cannot_use():
 async def test_an_owner_or_admin_copy_is_unchanged(who):
     async with _temp_database() as sessions:
         world = await _seed(sessions)
-        response, copy, scopes, source = await _duplicate(
-            sessions, getattr(world, who), world.shared_agent
-        )
+        response, copy, scopes, source = await _duplicate(sessions, getattr(world, who), world.shared_agent)
 
     for field in _BINDING_FIELDS:
         assert getattr(copy, field) == getattr(source, field), field

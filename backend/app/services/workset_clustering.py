@@ -55,14 +55,12 @@ import uuid
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from app.core.utils import format_exception_message
 from sqlalchemy import select
 
-from app.core.utils import format_exception_message
-
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.models.workset import Workset, WorksetItem
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -220,27 +218,23 @@ async def _document_vectors(
     the split only matters across a provider or model change, which is exactly
     when a silently meaningless similarity would be hardest to notice.
     """
-    from sqlalchemy import tuple_
-
     from app.models.embedding import Embedding
     from app.models.knowledge_base import KnowledgeDocument
+    from sqlalchemy import tuple_
 
     if not document_ids:
         return {}, 0
 
     homes = (
         await db.execute(
-            select(KnowledgeDocument.id, KnowledgeDocument.knowledge_base_id)
-            .where(KnowledgeDocument.id.in_(list(document_ids)))
+            select(KnowledgeDocument.id, KnowledgeDocument.knowledge_base_id).where(
+                KnowledgeDocument.id.in_(list(document_ids))
+            )
         )
     ).all()
     # A row-value IN over `(knowledge_base_id, source_id)`, which is also the
     # shape of `ix_embeddings_kb_source`.
-    pairs = [
-        (kb_id, str(document_id))
-        for document_id, kb_id in homes
-        if kb_id is not None
-    ]
+    pairs = [(kb_id, str(document_id)) for document_id, kb_id in homes if kb_id is not None]
     if not pairs:
         return {}, 0
 
@@ -252,11 +246,7 @@ async def _document_vectors(
                 Embedding.embedding_dimensions,
                 Embedding.embedding,
             )
-            .where(
-                tuple_(Embedding.knowledge_base_id, Embedding.source_id).in_(
-                    pairs
-                )
-            )
+            .where(tuple_(Embedding.knowledge_base_id, Embedding.source_id).in_(pairs))
             .order_by(Embedding.source_id, Embedding.id)
             .limit(_MAX_VECTORS + 1)
         )
@@ -284,11 +274,7 @@ async def _document_vectors(
     if truncated:
         # Everything the budget kept out: the document the cut landed in, and
         # everything ordered after it.
-        return by_space, len({
-            str(document_id)
-            for document_id, _kb in homes
-            if str(document_id) not in read
-        })
+        return by_space, len({str(document_id) for document_id, _kb in homes if str(document_id) not in read})
 
     unembedded = len(pairs) - len(read)
     if unembedded > 0:
@@ -376,9 +362,7 @@ def _apply(item: WorksetItem, *, corroboration: int) -> bool:
     return changed
 
 
-async def recompute_clusters(
-    db: AsyncSession, workset: Workset
-) -> ClusterOutcome:
+async def recompute_clusters(db: AsyncSession, workset: Workset) -> ClusterOutcome:
     """Cluster *workset*'s items and fold corroboration into their scores.
 
     Idempotent: it recomputes every item's grouping from the current corpus,
@@ -392,9 +376,7 @@ async def recompute_clusters(
             await db.execute(
                 select(WorksetItem).where(
                     WorksetItem.workset_id == workset.id,
-                    WorksetItem.status.not_in(
-                        (WORKSET_ITEM_EVICTED_STATUS, "discarded")
-                    ),
+                    WorksetItem.status.not_in((WORKSET_ITEM_EVICTED_STATUS, "discarded")),
                 )
             )
         )
@@ -404,21 +386,13 @@ async def recompute_clusters(
     if not items:
         return ClusterOutcome()
 
-    by_document = {
-        str(item.knowledge_document_id): item
-        for item in items
-        if item.knowledge_document_id is not None
-    }
+    by_document = {str(item.knowledge_document_id): item for item in items if item.knowledge_document_id is not None}
 
     outcome = ClusterOutcome(documents=len(by_document))
     try:
         by_space, outcome.skipped = await _document_vectors(
             db,
-            [
-                item.knowledge_document_id
-                for item in items
-                if item.knowledge_document_id is not None
-            ],
+            [item.knowledge_document_id for item in items if item.knowledge_document_id is not None],
         )
     except Exception as exc:  # pragma: no cover — defensive
         logger.warning(
@@ -469,9 +443,7 @@ async def recompute_clusters(
         outcome.clusters += 1
         for member in members:
             member.cluster_id = cluster_id
-            member.duplicate_of = (
-                None if member.id == representative.id else representative.id
-            )
+            member.duplicate_of = None if member.id == representative.id else representative.id
             if _apply(member, corroboration=len(members) - 1):
                 outcome.rescored += 1
             clustered.add(member.id)
@@ -482,9 +454,7 @@ async def recompute_clusters(
             continue
         item.cluster_id = None
         item.duplicate_of = None
-        if item.corroboration_count or (item.priority_components or {}).get(
-            "corroboration"
-        ):
+        if item.corroboration_count or (item.priority_components or {}).get("corroboration"):
             if _apply(item, corroboration=0):
                 outcome.rescored += 1
         else:
@@ -506,11 +476,7 @@ async def cluster_workset(workset_id: str | uuid.UUID) -> ClusterOutcome:
     from app.models.workset import Workset
 
     try:
-        parsed = (
-            workset_id
-            if isinstance(workset_id, uuid.UUID)
-            else uuid.UUID(str(workset_id))
-        )
+        parsed = workset_id if isinstance(workset_id, uuid.UUID) else uuid.UUID(str(workset_id))
     except (ValueError, AttributeError, TypeError):
         return ClusterOutcome(error="Not a workset id.")
 
@@ -523,8 +489,7 @@ async def cluster_workset(workset_id: str | uuid.UUID) -> ClusterOutcome:
             await db.commit()
             if outcome.skipped:
                 logger.warning(
-                    "Workset %s clustered %d document(s) and skipped %d: the "
-                    "vector budget of %d was reached.",
+                    "Workset %s clustered %d document(s) and skipped %d: the vector budget of %d was reached.",
                     parsed,
                     outcome.documents - outcome.skipped,
                     outcome.skipped,
@@ -556,11 +521,10 @@ async def enqueue_clustering(workset_id: uuid.UUID, *, delay_seconds: int = 5) -
     import time
 
     try:
-        from saq import Job
-
         from app.core.config import settings as app_settings
         from app.services import kb_helpers
         from app.worker import queue
+        from saq import Job
 
         await asyncio.wait_for(
             queue.enqueue(

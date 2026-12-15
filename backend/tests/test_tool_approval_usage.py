@@ -14,10 +14,10 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.api.v1 import tool_approvals as api
 from app.services.hitl_whitelist import agent_asks, install_default_asks
-from app.services.tool_approval_usage import approvals_in_use, summarize_approval_usage
+from app.services.tool_approval_usage import (approvals_in_use,
+                                              summarize_approval_usage)
 
 
 class _SavepointDb:

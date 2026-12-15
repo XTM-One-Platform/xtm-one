@@ -16,14 +16,14 @@ import json
 from collections.abc import AsyncIterator
 from typing import Any
 
-import pytest
-
 import app.integrations.providers.opencti.security_coverage as sc_mod
+import pytest
 from app.agents.builtin_fleet_docs import BUILTIN_FLEET_STRUCTURED
 from app.agents.fleet_seed import SEEDED_FLEET_AUTONOMY_LEVEL
 from app.agents.seed import SEED_DATA_DIR
 from app.integrations.providers.opencti import build_tools
-from app.integrations.providers.opencti.capabilities import required_capabilities
+from app.integrations.providers.opencti.capabilities import \
+    required_capabilities
 from app.services.fleet_autonomy import effective_gates, gated_tool_rules
 from app.tools.base import CallableToolExecutor, ToolCall
 

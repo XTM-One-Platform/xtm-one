@@ -6,19 +6,8 @@ from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._common import (
-    LIMIT,
-    OFFSET,
-    PROJECT,
-    REGION,
-    OvhClient,
-    clamp,
-    list_with_details,
-    page_note,
-    render,
-    seg,
-    tool,
-)
+from ._common import (LIMIT, OFFSET, PROJECT, REGION, OvhClient, clamp,
+                      list_with_details, page_note, render, seg, tool)
 
 _DB_ENGINES = (
     "cassandra",

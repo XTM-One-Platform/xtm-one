@@ -9,7 +9,6 @@ matches does not take the two for the whole set.
 from __future__ import annotations
 
 import pytest
-
 from app.integrations.http import format_entity_list, plural_noun
 
 

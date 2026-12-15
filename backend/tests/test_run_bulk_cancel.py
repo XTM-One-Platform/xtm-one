@@ -7,16 +7,12 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import run_bulk_cancel
-from app.services.run_bulk_cancel import (
-    CANCELLABLE_RUN_STATUSES,
-    BulkCancelFilter,
-    BulkCancelFilterError,
-    cancel_reason,
-    cancel_waiting_runs,
-    count_cancellable_runs,
-)
+from app.services.run_bulk_cancel import (CANCELLABLE_RUN_STATUSES,
+                                          BulkCancelFilter,
+                                          BulkCancelFilterError, cancel_reason,
+                                          cancel_waiting_runs,
+                                          count_cancellable_runs)
 
 
 class _Result:
@@ -165,15 +161,12 @@ async def test_large_backlogs_are_written_in_bounded_batches(monkeypatch):
 def test_the_endpoint_is_admin_only_and_registered():
     import inspect
 
-    from fastapi.routing import APIRoute
-
     from app.api.deps import require_admin
     from app.api.v1 import assignments
+    from fastapi.routing import APIRoute
 
     route = next(
-        r
-        for r in assignments.router.routes
-        if isinstance(r, APIRoute) and r.path.endswith("/runs/bulk-cancel")
+        r for r in assignments.router.routes if isinstance(r, APIRoute) and r.path.endswith("/runs/bulk-cancel")
     )
     assert route.methods == {"POST"}
     signature = inspect.signature(assignments.bulk_cancel_runs)
@@ -181,9 +174,8 @@ def test_the_endpoint_is_admin_only_and_registered():
 
 
 def test_the_request_rejects_a_started_status():
-    from pydantic import ValidationError
-
     from app.api.v1.schemas.assignment import BulkCancelRunsRequest
+    from pydantic import ValidationError
 
     assert BulkCancelRunsRequest(assignment_id=str(uuid.uuid4())).status == ["pending", "delayed", "queued"]
     with pytest.raises(ValidationError):
@@ -191,10 +183,9 @@ def test_the_request_rejects_a_started_status():
 
 
 async def test_the_endpoint_refuses_a_filter_without_scope():
-    from fastapi import HTTPException
-
     from app.api.v1 import assignments
     from app.api.v1.schemas.assignment import BulkCancelRunsRequest
+    from fastapi import HTTPException
 
     with pytest.raises(HTTPException) as raised:
         await assignments.bulk_cancel_runs(

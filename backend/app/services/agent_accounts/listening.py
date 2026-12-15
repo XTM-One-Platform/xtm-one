@@ -34,38 +34,30 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
 
-from sqlalchemy import and_, delete, or_, select, update
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.config import settings
 from app.core.database import async_session
 from app.core.security import decrypt_value, encrypt_value, timing_safe_str_eq
-from app.models.agent_account import AgentAccount, AgentAccountReply, AgentAccountSubscription
+from app.models.agent_account import (AgentAccount, AgentAccountReply,
+                                      AgentAccountSubscription)
 from app.services.agent_accounts import activity, state, turns
-from app.services.agent_accounts.pipeline import (
-    AccountUnavailableError,
-    dispatch,
-    open_session,
-    process_event,
-)
+from app.services.agent_accounts.pipeline import (AccountUnavailableError,
+                                                  dispatch, open_session,
+                                                  process_event)
 from app.services.agent_accounts.problems import Problem, report
-from app.services.agent_accounts.providers import (
-    AccountProvider,
-    DesiredSubscription,
-    ExistingSubscription,
-    InboundNotification,
-    ProviderError,
-    ProviderSession,
-    UnheardConversation,
-    get_provider,
-)
-from app.services.agent_accounts.rules import (
-    AccountSettings,
-    hears_channel_in_full,
-    listening_plan,
-    plan_hears,
-    presence_wanted,
-)
+from app.services.agent_accounts.providers import (AccountProvider,
+                                                   DesiredSubscription,
+                                                   ExistingSubscription,
+                                                   InboundNotification,
+                                                   ProviderError,
+                                                   ProviderSession,
+                                                   UnheardConversation,
+                                                   get_provider)
+from app.services.agent_accounts.rules import (AccountSettings,
+                                               hears_channel_in_full,
+                                               listening_plan, plan_hears,
+                                               presence_wanted)
+from sqlalchemy import and_, delete, or_, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -156,9 +148,7 @@ async def operator_of(
     """
     same = []
     if external_id:
-        same.append(
-            and_(AgentAccount.provider == provider_key, AgentAccount.account_external_id == external_id)
-        )
+        same.append(and_(AgentAccount.provider == provider_key, AgentAccount.account_external_id == external_id))
     if integration_id is not None:
         same.append(and_(AgentAccount.provider == provider_key, AgentAccount.integration_id == integration_id))
     if not same:
@@ -297,8 +287,10 @@ async def _sync_subscriptions(
     syncs keeping the fallback rather than recreating it every time.
     """
     existing = (
-        await db.execute(select(AgentAccountSubscription).where(AgentAccountSubscription.account_id == account.id))
-    ).scalars().all()
+        (await db.execute(select(AgentAccountSubscription).where(AgentAccountSubscription.account_id == account.id)))
+        .scalars()
+        .all()
+    )
     now = datetime.now(UTC)
     active: set[str] = set()
     problems: list[Problem] = []
@@ -359,9 +351,7 @@ async def _sync_subscriptions(
             if desired.fallback_change_type is None or exc.kind not in FALLBACK_KINDS:
                 problems.append(await refusals.explain(exc, desired, started))
                 continue
-            logger.info(
-                "Agent account %s: a subscription with its changes was refused: %r", account.id, str(exc)[:300]
-            )
+            logger.info("Agent account %s: a subscription with its changes was refused: %r", account.id, str(exc)[:300])
             change_type = desired.fallback_change_type
             started = time.time()
             try:
@@ -625,7 +615,11 @@ async def _sync_account(db: AsyncSession, account: AgentAccount, *, poll: bool) 
     # Chats the integration's own webhook delivers are heard in real time, with no subscription.
     webhook_chats = bool(plan.chats) and provider.capabilities.inbound_webhook
     events = 0
-    if poll_chats and poll and (not fallback or await state.take_lease(f"fallback-poll:{account.id}", FALLBACK_POLL_SECONDS)):
+    if (
+        poll_chats
+        and poll
+        and (not fallback or await state.take_lease(f"fallback-poll:{account.id}", FALLBACK_POLL_SECONDS))
+    ):
         try:
             events = await _poll_into_pipeline(account, provider, session, plan)
         except ProviderError as exc:
@@ -697,8 +691,10 @@ async def release_account(db: AsyncSession, account: AgentAccount) -> None:
     await clear_presence(db, account)
     provider = get_provider(account.provider)
     subs = (
-        await db.execute(select(AgentAccountSubscription).where(AgentAccountSubscription.account_id == account.id))
-    ).scalars().all()
+        (await db.execute(select(AgentAccountSubscription).where(AgentAccountSubscription.account_id == account.id)))
+        .scalars()
+        .all()
+    )
     if provider is not None and subs:
         try:
             session = await open_session(db, account, provider)
@@ -734,8 +730,12 @@ async def accept_notifications(
     async with async_session() as db:
         rows = (
             await db.execute(
-                select(AgentAccountSubscription.external_id, AgentAccountSubscription.account_id,
-                       AgentAccountSubscription.client_state_enc, AgentAccount.provider)
+                select(
+                    AgentAccountSubscription.external_id,
+                    AgentAccountSubscription.account_id,
+                    AgentAccountSubscription.client_state_enc,
+                    AgentAccount.provider,
+                )
                 .join(AgentAccount, AgentAccount.id == AgentAccountSubscription.account_id)
                 .where(AgentAccountSubscription.external_id.in_(ids))
             )
@@ -769,8 +769,9 @@ async def _changes_to_answers_only(
     if not changes:
         return accepted
     rows = await db.execute(
-        select(AgentAccountReply.account_id, AgentAccountReply.conversation_id, AgentAccountReply.sent_message_id)
-        .where(
+        select(
+            AgentAccountReply.account_id, AgentAccountReply.conversation_id, AgentAccountReply.sent_message_id
+        ).where(
             AgentAccountReply.account_id.in_({uuid.UUID(account_id) for account_id, _, _ in changes.values()}),
             AgentAccountReply.sent_message_id.in_({message_id for _, _, message_id in changes.values()}),
             AgentAccountReply.status == "sent",
@@ -1001,10 +1002,12 @@ async def _due(db: AsyncSession, account: AgentAccount) -> bool:
     soon = datetime.now(UTC) + RENEW_BEFORE
     expiring = (
         await db.execute(
-            select(AgentAccountSubscription.id).where(
+            select(AgentAccountSubscription.id)
+            .where(
                 AgentAccountSubscription.account_id == account.id,
                 AgentAccountSubscription.expires_at < soon,
-            ).limit(1)
+            )
+            .limit(1)
         )
     ).first()
     return expiring is not None

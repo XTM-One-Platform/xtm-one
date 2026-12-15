@@ -17,7 +17,6 @@ from pathlib import Path
 
 import pytest
 import yaml
-
 from app.core.config import Settings
 from app.core.security_options import SECURITY_OPTIONS
 

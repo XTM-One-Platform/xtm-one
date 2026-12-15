@@ -24,18 +24,13 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 from app.core.utils import format_exception_message
-from app.services.inventory.connectors.microsoft import (
-    REASON_NO_TOKEN,
-    REASON_NOT_CONNECTED,
-    EndpointRead,
-    _hostname_and_fqdn,
-    _mac,
-    _seen,
-    _text,
-    has_credential,
-    os_family,
-    taxonomy,
-)
+from app.services.inventory.connectors.microsoft import (REASON_NO_TOKEN,
+                                                         REASON_NOT_CONNECTED,
+                                                         EndpointRead,
+                                                         _hostname_and_fqdn,
+                                                         _mac, _seen, _text,
+                                                         has_credential,
+                                                         os_family, taxonomy)
 
 if TYPE_CHECKING:
     from app.services.inventory.connectors.groups import GroupRead
@@ -195,7 +190,8 @@ def map_groups(
     limit: int,
 ) -> GroupRead:
     """The sites and groups as asset groups, each holding the agents the console places in it (#1556 model)."""
-    from app.services.inventory.connectors.groups import GroupRead, matches_search
+    from app.services.inventory.connectors.groups import (GroupRead,
+                                                          matches_search)
 
     by_site: dict[str, list[str]] = {}
     by_group: dict[str, list[str]] = {}

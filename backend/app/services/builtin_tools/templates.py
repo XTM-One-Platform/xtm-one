@@ -41,10 +41,12 @@ from typing import TYPE_CHECKING
 
 from app.core.utils import format_exception_message, safe_uuid
 from app.models.template_container import ASSET_ROLES
-from app.services.presentation_chrome import describe_template_chrome, template_chrome
+from app.services.presentation_chrome import (describe_template_chrome,
+                                              template_chrome)
 from app.services.presentation_spec import DEFAULT_SLIDE_CAP, TEMPLATE_HEROES
 from app.services.presentations import template_heroes, template_slide_cap
-from app.services.template_containers import PRESENTATION_KIND, TEMPLATE_KINDS, VIDEO_KIND
+from app.services.template_containers import (PRESENTATION_KIND,
+                                              TEMPLATE_KINDS, VIDEO_KIND)
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 from ._shared import logger
@@ -161,10 +163,7 @@ def _format_header(container: dict) -> list[str]:
     """What identifies a template and what it dresses: name, id, kind, description,
     the deck themes it supports, aspect ratio, tags and its layout labels -
     everything but the assets, which each surface lists on its own budget."""
-    lines = [
-        f"Template **{container['name']}** (id: `{container['id']}`, "
-        f"kind: {container['kind']})"
-    ]
+    lines = [f"Template **{container['name']}** (id: `{container['id']}`, kind: {container['kind']})"]
     if container.get("kind") == VIDEO_KIND:
         lines.append(
             "  - a video template: pass its id as template_id of create_video / edit_video, "
@@ -222,9 +221,7 @@ def _format_header(container: dict) -> list[str]:
         # what an agent needs to pick a layout, and the full spec is one
         # get_template call away.
         labels = [
-            str(item.get("id") or item.get("name") or f"#{idx}")
-            if isinstance(item, dict)
-            else str(item)
+            str(item.get("id") or item.get("name") or f"#{idx}") if isinstance(item, dict) else str(item)
             for idx, item in enumerate(layouts)
         ]
         lines.append(f"  - layouts ({len(labels)}): {', '.join(labels[:20])}")
@@ -233,13 +230,18 @@ def _format_header(container: dict) -> list[str]:
 
 def _describe_video_rules(extra_metadata: object) -> list[str]:
     """What a video template presets, adds and locks, one line each."""
-    from app.services.video_studio.templates import VIDEO_STYLE_KEY, parse_style
+    from app.services.video_studio.templates import (VIDEO_STYLE_KEY,
+                                                     parse_style)
 
     style = parse_style(extra_metadata.get(VIDEO_STYLE_KEY) if isinstance(extra_metadata, dict) else None)
     if style is None:
         return ["  - video rules: none (its palette, fonts and logo only)"]
     lines = [f"  - video formats: {', '.join(style.aspect_ratios)}"]
-    added = [name for name, bookend in (("an intro card", style.intro), ("an outro card", style.outro)) if bookend and bookend.required]
+    added = [
+        name
+        for name, bookend in (("an intro card", style.intro), ("an outro card", style.outro))
+        if bookend and bookend.required
+    ]
     if added:
         lines.append(f"  - adds {' and '.join(added)} when the video has none")
     if style.locked:
@@ -261,7 +263,7 @@ def _format_summary(container: dict) -> str:
     else:
         lines.append(
             f"  - assets ({len(assets)}): {_format_asset_counts(assets)} — "
-            f"get_template(template_id=\"{container['id']}\") lists them; role= or "
+            f'get_template(template_id="{container["id"]}") lists them; role= or '
             "query= narrows to one role or name"
         )
     return "\n".join(lines)
@@ -311,10 +313,10 @@ def _format_detail_assets(container: dict) -> list[str]:
     counts = ", ".join(f"{len(by_role[role])} {role}" for role in collapsed)
     named = [role for role in collapsed if role in ASSET_ROLES]
     unnamed = [role for role in collapsed if role not in ASSET_ROLES]
-    call = f"get_template(template_id=\"{container['id']}\""
+    call = f'get_template(template_id="{container["id"]}"'
     by_label = " / ".join(f'query="{role}"' for role in unnamed)
     if named:
-        pointer = f"{call}, role=\"{named[0]}\") lists one role, query=\"WORD\" one name"
+        pointer = f'{call}, role="{named[0]}") lists one role, query="WORD" one name'
         if unnamed:
             pointer += f" ({by_label} the rest: role= takes catalog roles)"
     else:
@@ -331,10 +333,7 @@ def _asset_matches(asset: dict, *, role: str | None, query: str | None) -> bool:
         # or ``unlabelled`` - so the ``query="<label>"`` call the collapsed
         # listing points at returns the group even when no filename or
         # description carries the word (``[mockup] slide-1.png``).
-        haystack = (
-            f"{_asset_role(asset)} {asset.get('filename') or ''} "
-            f"{asset.get('description') or ''}"
-        ).casefold()
+        haystack = (f"{_asset_role(asset)} {asset.get('filename') or ''} {asset.get('description') or ''}").casefold()
         return query.casefold() in haystack
     return True
 
@@ -349,9 +348,7 @@ def _format_filtered_assets(container: dict, *, role: str | None, query: str | N
     """
     assets = container.get("assets") or []
     matching = [a for a in assets if _asset_matches(a, role=role, query=query)]
-    applied = ", ".join(
-        f"{label}={value!r}" for label, value in (("role", role), ("query", query)) if value
-    )
+    applied = ", ".join(f"{label}={value!r}" for label, value in (("role", role), ("query", query)) if value)
     lines = [
         f"Template **{container['name']}** (id: `{container['id']}`, kind: {container['kind']})",
     ]
@@ -398,20 +395,11 @@ def _format_detail(container: dict) -> str:
             guidance = guidance[:_GUIDANCE_BUDGET] + f"… (truncated, {len(guidance)} chars total)"
         lines.append(f"  - guidance: {guidance}")
     if container.get("theme_config"):
-        lines.append(
-            "  - theme config: "
-            f"{_truncate_json(container['theme_config'], _THEME_CONFIG_BUDGET)}"
-        )
+        lines.append(f"  - theme config: {_truncate_json(container['theme_config'], _THEME_CONFIG_BUDGET)}")
     if container.get("layouts"):
-        lines.append(
-            "  - layout definitions: "
-            f"{_truncate_json(container['layouts'], _LAYOUTS_BUDGET)}"
-        )
+        lines.append(f"  - layout definitions: {_truncate_json(container['layouts'], _LAYOUTS_BUDGET)}")
     if extra_metadata:
-        lines.append(
-            "  - extra metadata: "
-            f"{_truncate_json(extra_metadata, _EXTRA_METADATA_BUDGET)}"
-        )
+        lines.append(f"  - extra metadata: {_truncate_json(extra_metadata, _EXTRA_METADATA_BUDGET)}")
     return "\n".join(lines)
 
 
@@ -448,22 +436,16 @@ def build_template_search_tools(
     ) -> str:
         from app.api.v1.helpers import get_user_group_ids
         from app.core.database import async_session
-        from app.services.template_containers import (
-            load_assets,
-            record_lookups,
-            search_containers,
-            serialize_container,
-        )
+        from app.services.template_containers import (load_assets,
+                                                      record_lookups,
+                                                      search_containers,
+                                                      serialize_container)
 
         tag_list = [t.strip() for t in (tags or "").split(",") if t.strip()]
         try:
             async with async_session() as db_session:
                 user_uuid = safe_uuid(acting_user_id) if acting_user_id else None
-                group_ids = (
-                    await get_user_group_ids(db_session, user_uuid)
-                    if user_uuid
-                    else None
-                )
+                group_ids = await get_user_group_ids(db_session, user_uuid) if user_uuid else None
                 containers = await search_containers(
                     db_session,
                     user_id=user_uuid,
@@ -476,12 +458,7 @@ def build_template_search_tools(
                     match_all_tags=bool(match_all_tags),
                     limit=int(limit or _DEFAULT_LIMIT),
                 )
-                payloads = [
-                    serialize_container(
-                        c, assets=await load_assets(db_session, c.id)
-                    )
-                    for c in containers
-                ]
+                payloads = [serialize_container(c, assets=await load_assets(db_session, c.id)) for c in containers]
                 await record_lookups(db_session, containers)
                 await db_session.commit()
         except Exception as exc:
@@ -522,15 +499,14 @@ def build_template_search_tools(
         return "\n".join([header, *[_format_summary(p) for p in payloads]])
 
     async def _get_template(template_id: str = "", role: str = "", query: str = "") -> str:
-        from app.api.v1.helpers import caller_visible_filter, get_user_group_ids
+        from app.api.v1.helpers import (caller_visible_filter,
+                                        get_user_group_ids)
         from app.core.database import async_session
         from app.models.template_container import TemplateContainer
         from app.services.presentations import resolve_default_template_id
-        from app.services.template_containers import (
-            load_assets,
-            record_lookups,
-            serialize_container,
-        )
+        from app.services.template_containers import (load_assets,
+                                                      record_lookups,
+                                                      serialize_container)
 
         requested = (template_id or "").strip()
         target_id = safe_uuid(requested) if requested else None
@@ -564,26 +540,16 @@ def build_template_search_tools(
                             "templates you can use."
                         )
                 user_uuid = safe_uuid(acting_user_id) if acting_user_id else None
-                group_ids = (
-                    await get_user_group_ids(db_session, user_uuid)
-                    if user_uuid is not None
-                    else []
-                )
-                query = select(TemplateContainer).where(
-                    caller_visible_filter(TemplateContainer, user_uuid, group_ids)
-                )
-                result = await db_session.execute(
-                    query.where(TemplateContainer.id == target_id)
-                )
+                group_ids = await get_user_group_ids(db_session, user_uuid) if user_uuid is not None else []
+                query = select(TemplateContainer).where(caller_visible_filter(TemplateContainer, user_uuid, group_ids))
+                result = await db_session.execute(query.where(TemplateContainer.id == target_id))
                 container = result.scalar_one_or_none()
                 if container is None:
                     return (
                         f"No template found with id `{target_id}` that is visible "
                         "to you. Use search_templates to list the ones you can use."
                     )
-                payload = serialize_container(
-                    container, assets=await load_assets(db_session, container.id)
-                )
+                payload = serialize_container(container, assets=await load_assets(db_session, container.id))
                 await record_lookups(db_session, [container])
                 await db_session.commit()
         except Exception as exc:
@@ -639,10 +605,7 @@ def build_template_search_tools(
                     },
                     "tags": {
                         "type": "string",
-                        "description": (
-                            "Comma-separated tags, e.g. 'quarterly,executive'. "
-                            "Any-of by default."
-                        ),
+                        "description": ("Comma-separated tags, e.g. 'quarterly,executive'. Any-of by default."),
                     },
                     # A plain string, not an enum of the two schemes: the legacy
                     # free-text label is a legal value too, and an enum

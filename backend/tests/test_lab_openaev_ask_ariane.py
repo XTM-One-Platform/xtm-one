@@ -10,7 +10,6 @@ from __future__ import annotations
 import importlib.util
 
 import pytest
-
 from tests.test_lab_seed_declarations import CHECKS, LAB, _services
 
 SCRIPT = LAB.parent / "openaev_ask_ariane.py"

@@ -110,8 +110,11 @@ def fits(spec: Any, document: dict, takes: Mapping[str, Any], narration: Mapping
     dynamic video a recording longer than its narration - *narration*: ``scene id -> (start, end)`` in seconds
     of the video - is sped up to end with it."""
     from app.services.video_studio.pace import DYNAMIC, FASTEST_FIT_SPEED
-    from app.services.video_studio.quality import HELD_FRAME_SECONDS, held_seconds
-    from app.services.video_studio.timeline import EXTEND_MIN, NARRATION_TAIL, recording_seconds, speed_to_fill
+    from app.services.video_studio.quality import (HELD_FRAME_SECONDS,
+                                                   held_seconds)
+    from app.services.video_studio.timeline import (EXTEND_MIN, NARRATION_TAIL,
+                                                    recording_seconds,
+                                                    speed_to_fill)
 
     planned_by_id = {scene.get("id"): scene for scene in document.get("scenes") or []}
     dynamic = getattr(spec, "pace", None) == DYNAMIC

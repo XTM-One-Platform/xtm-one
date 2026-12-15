@@ -35,36 +35,24 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
-from fastapi.responses import PlainTextResponse
-from sqlalchemy import func, or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import get_current_user
-from app.api.v1.helpers import (
-    ENTITY_LIST_SCOPE_DESCRIPTION,
-    EntityListScope,
-    list_scope_admin_bypass,
-    parse_path_id,
-)
-from app.api.v1.schemas.agent_account import (
-    AgentAccountActivity,
-    AgentAccountCatalog,
-    AgentAccountCreate,
-    AgentAccountDecisionItem,
-    AgentAccountDecisionPage,
-    AgentAccountReplyPage,
-    AgentAccountReplyResponse,
-    AgentAccountResponse,
-    AgentAccountUpdate,
-    ApproveReplyRequest,
-    PickerConversation,
-    PickerIdentity,
-    PickerPerson,
-    ProviderCatalogItem,
-    SimulateRequest,
-    SimulateResponse,
-)
+from app.api.v1.helpers import (ENTITY_LIST_SCOPE_DESCRIPTION, EntityListScope,
+                                list_scope_admin_bypass, parse_path_id)
+from app.api.v1.schemas.agent_account import (AgentAccountActivity,
+                                              AgentAccountCatalog,
+                                              AgentAccountCreate,
+                                              AgentAccountDecisionItem,
+                                              AgentAccountDecisionPage,
+                                              AgentAccountReplyPage,
+                                              AgentAccountReplyResponse,
+                                              AgentAccountResponse,
+                                              AgentAccountUpdate,
+                                              ApproveReplyRequest,
+                                              PickerConversation,
+                                              PickerIdentity, PickerPerson,
+                                              ProviderCatalogItem,
+                                              SimulateRequest,
+                                              SimulateResponse)
 from app.core.database import get_db
 from app.core.http_body import read_bounded_body
 from app.models.agent_account import AgentAccount, AgentAccountReply
@@ -73,28 +61,25 @@ from app.models.user import User
 from app.services import inbound_claims
 from app.services.agent_accounts import activity, management, state, triage
 from app.services.agent_accounts.events import AccountIdentity
-from app.services.agent_accounts.listening import (
-    accept_notifications,
-    handle_notification,
-    notification_url,
-    operator_of,
-    push_reachable,
-)
-from app.services.agent_accounts.pipeline import (
-    AccountUnavailableError,
-    open_integration_session,
-    send_pending,
-)
-from app.services.agent_accounts.providers import (
-    AccountProvider,
-    ProviderError,
-    ProviderSession,
-    get_provider,
-    providers,
-)
+from app.services.agent_accounts.listening import (accept_notifications,
+                                                   handle_notification,
+                                                   notification_url,
+                                                   operator_of, push_reachable)
+from app.services.agent_accounts.pipeline import (AccountUnavailableError,
+                                                  open_integration_session,
+                                                  send_pending)
+from app.services.agent_accounts.providers import (AccountProvider,
+                                                   ProviderError,
+                                                   ProviderSession,
+                                                   get_provider, providers)
 from app.services.agent_accounts.rules import DEFAULT_LABEL, MODES, preset
 from app.services.audit import log_audit
 from app.services.email_signatures import signature_providers
+from fastapi import (APIRouter, Depends, HTTPException, Query, Request,
+                     Response, status)
+from fastapi.responses import PlainTextResponse
+from sqlalchemy import func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -323,14 +308,10 @@ async def list_agent_account_replies(
     if status_filter:
         query = query.where(AgentAccountReply.status == status_filter)
     if account_id:
-        query = query.where(
-            AgentAccountReply.account_id == parse_path_id(account_id, not_found_detail=_NOT_FOUND)
-        )
+        query = query.where(AgentAccountReply.account_id == parse_path_id(account_id, not_found_detail=_NOT_FOUND))
     rows = (await db.execute(query)).all()
     ratings = await _reply_ratings(db, [reply.id for reply, _name, _provider in rows])
-    return [
-        _serialize_reply(reply, name, ratings.get(reply.id), provider=provider) for reply, name, provider in rows
-    ]
+    return [_serialize_reply(reply, name, ratings.get(reply.id), provider=provider) for reply, name, provider in rows]
 
 
 async def _load_reply(db: AsyncSession, reply_id: str, user: User) -> tuple[AgentAccountReply, AgentAccount]:
@@ -608,9 +589,7 @@ async def list_account_replies(
         order.insert(0, (name.asc() if direction == "asc" else name.desc()).nulls_last())
     elif direction == "asc":
         order = [AgentAccountReply.created_at.asc(), AgentAccountReply.id.asc()]
-    replies = (
-        await db.execute(query.order_by(*order).limit(limit).offset(offset))
-    ).scalars().all()
+    replies = (await db.execute(query.order_by(*order).limit(limit).offset(offset))).scalars().all()
     ratings = await _reply_ratings(db, [reply.id for reply in replies])
     return AgentAccountReplyPage(
         items=[
@@ -679,7 +658,5 @@ async def agent_account_notifications(provider_key: str, request: Request) -> Re
     except (ValueError, RecursionError):
         raise HTTPException(status_code=400, detail="Invalid notification payload") from None
     for account_id, entry in await accept_notifications(provider, entries):
-        spawn_channel_task(
-            handle_notification(account_id, provider.key, entry), name="agent-account-notification"
-        )
+        spawn_channel_task(handle_notification(account_id, provider.key, entry), name="agent-account-notification")
     return Response(status_code=status.HTTP_202_ACCEPTED)

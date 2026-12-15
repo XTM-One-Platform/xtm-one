@@ -26,7 +26,8 @@ from typing import Any
 from app.core.module_versions import RegisteredVersionFn, version_answer
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._common import PlatformCapabilities, _api, _search_body, is_not_found_error, json_answer
+from ._common import (PlatformCapabilities, _api, _search_body,
+                      is_not_found_error, json_answer)
 from .engine_schema import engine_entity_of, engine_filter_keys
 
 
@@ -405,9 +406,7 @@ def register(
         action = (action or "list").strip().lower()
 
         if action == "list":
-            resp, err = await _api(
-                base_url, headers, "get", "/api/catalog-connector", "list catalog"
-            )
+            resp, err = await _api(base_url, headers, "get", "/api/catalog-connector", "list catalog")
             if err:
                 return err
             items = resp.json() or []
@@ -464,13 +463,9 @@ def register(
             lines.append(f"  catalog_connector_id: {c.get('catalog_connector_id')}")
             lines.append(f"  type: {c.get('catalog_connector_type')}")
             if c.get("catalog_connector_description"):
-                lines.append(
-                    f"  description: {c['catalog_connector_description'][:400]}"
-                )
+                lines.append(f"  description: {c['catalog_connector_description'][:400]}")
             deployable = c.get("catalog_connector_manager_supported")
-            lines.append(
-                "  deployable: " + ("yes" if deployable else "no (not manager-supported)")
-            )
+            lines.append("  deployable: " + ("yes" if deployable else "no (not manager-supported)"))
             if not configs:
                 lines.append("  (no configurable parameters)")
                 return "\n".join(lines)
@@ -500,9 +495,7 @@ def register(
             )
             return "\n".join(lines)
 
-        return (
-            f"Unknown action '{action}'. Valid actions: list, get."
-        )
+        return f"Unknown action '{action}'. Valid actions: list, get."
 
     async def manage_openaev_connector_instance(
         action: str = "",
@@ -624,10 +617,7 @@ def register(
 
         if action == "deploy":
             if not catalog_connector_id:
-                return (
-                    "catalog_connector_id is required for action 'deploy'. Get it "
-                    "from query_openaev_catalog."
-                )
+                return "catalog_connector_id is required for action 'deploy'. Get it from query_openaev_catalog."
             body = {
                 "catalog_connector_id": catalog_connector_id,
                 "connector_instance_configurations": _config_payload(),
@@ -662,9 +652,7 @@ def register(
             if err:
                 return _instance_err(err)
             data = resp.json() or {}
-            lines = [
-                f"Connector instance {data.get('connector_instance_id')}{resolved_from}"
-            ]
+            lines = [f"Connector instance {data.get('connector_instance_id')}{resolved_from}"]
             lines.extend(_instance_status_lines(data))
             lines.extend(_instance_runtime_lines(data))
             lines.extend(_raw_scalar_lines(data, _INSTANCE_SHOWN_KEYS))
@@ -772,10 +760,7 @@ def register(
                 return _instance_err(err)
             return f"Deleted connector instance {connector_instance_id}."
 
-        return (
-            f"Unknown action '{action}'. Valid actions: deploy, get, update_config, "
-            "start, stop, logs, delete."
-        )
+        return f"Unknown action '{action}'. Valid actions: deploy, get, update_config, start, stop, logs, delete."
 
     async def manage_openaev_settings(
         action: str = "",
@@ -801,9 +786,7 @@ def register(
             lines.append(f"  Version: {version or 'unknown'}")
             lines.append(f"  Default tenant id: {tenant_id or 'unavailable'}")
             if capabilities.has_all_features_wildcard(features):
-                lines.append(
-                    "  Preview features: ALL enabled (FEATURE_FLAG_ALL '*' is set)"
-                )
+                lines.append("  Preview features: ALL enabled (FEATURE_FLAG_ALL '*' is set)")
             elif features:
                 lines.append(f"  Preview features enabled: {', '.join(features)}")
             else:
@@ -823,9 +806,13 @@ def register(
                     "Scenario, Finding, Vulnerability, InjectExpectation."
                 )
             resp, err = await _api(
-                base_url, headers, "post", f"/api/schemas/{class_name}",
+                base_url,
+                headers,
+                "post",
+                f"/api/schemas/{class_name}",
                 "list filterable attributes",
-                params={"filterableOnly": "true"}, json=[],
+                params={"filterableOnly": "true"},
+                json=[],
             )
             schemas = (resp.json() or []) if resp is not None and not err else []
             if not schemas:
@@ -839,8 +826,7 @@ def register(
                     "the class name (it is the OpenAEV model class, e.g. Asset)."
                 )
             lines = [
-                f"Filterable attributes of {class_name} ({len(schemas)}) - use these "
-                "verbatim as filter 'key' values:"
+                f"Filterable attributes of {class_name} ({len(schemas)}) - use these verbatim as filter 'key' values:"
             ]
             for s in schemas:
                 if not isinstance(s, dict):
@@ -902,9 +888,7 @@ def register(
             return "Updated runtime settings.\n" + _runtime_settings_answer(resp.json() if resp is not None else None)
 
         if action == "version":
-            resp, err = await _api(
-                base_url, headers, "get", "/api/settings/version", "get version"
-            )
+            resp, err = await _api(base_url, headers, "get", "/api/settings/version", "get version")
             version = "" if err else _version_from_body(resp.text if resp is not None else "")[:200]
             if err:
                 answer = err
@@ -923,7 +907,11 @@ def register(
             if not extra:
                 return "config (JSON of policy fields) is required for 'update_policies'."
             _, err = await _api(
-                base_url, headers, "put", "/api/settings/policies", "update policies",
+                base_url,
+                headers,
+                "put",
+                "/api/settings/policies",
+                "update policies",
                 json=extra,
             )
             if err:
@@ -932,10 +920,14 @@ def register(
 
         if action == "update_enterprise":
             if not extra:
-                return "config (JSON, e.g. {\"platform_enterprise_license\": \"...\"}) is required."
+                return 'config (JSON, e.g. {"platform_enterprise_license": "..."}) is required.'
             _, err = await _api(
-                base_url, headers, "put", "/api/settings/enterprise-edition",
-                "update enterprise edition", json=extra,
+                base_url,
+                headers,
+                "put",
+                "/api/settings/enterprise-edition",
+                "update enterprise edition",
+                json=extra,
             )
             if err:
                 return err
@@ -949,9 +941,7 @@ def register(
 
     executor.register("query_openaev_connectors", query_openaev_connectors)
     executor.register("query_openaev_catalog", query_openaev_catalog)
-    executor.register(
-        "manage_openaev_connector_instance", manage_openaev_connector_instance
-    )
+    executor.register("manage_openaev_connector_instance", manage_openaev_connector_instance)
     executor.register("manage_openaev_settings", manage_openaev_settings)
 
     return [
@@ -1072,7 +1062,7 @@ def register(
                         "type": "string",
                         "description": (
                             "JSON object of the connector's configuration "
-                            "parameters, e.g. {\"ALIENVAULT_API_KEY\": \"...\"}. "
+                            'parameters, e.g. {"ALIENVAULT_API_KEY": "..."}. '
                             "Keys come from query_openaev_catalog get."
                         ),
                     },
@@ -1109,9 +1099,14 @@ def register(
                     "action": {
                         "type": "string",
                         "enum": [
-                            "capabilities", "filter_keys", "get", "get_runtime",
-                            "update_runtime", "version",
-                            "update_policies", "update_enterprise",
+                            "capabilities",
+                            "filter_keys",
+                            "get",
+                            "get_runtime",
+                            "update_runtime",
+                            "version",
+                            "update_policies",
+                            "update_enterprise",
                         ],
                     },
                     "class_name": {

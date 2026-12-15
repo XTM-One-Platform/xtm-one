@@ -11,13 +11,15 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
 import pytest
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.health_check import STATUS_DISMISSED, STATUS_OPEN, STATUS_RESOLVED, HealthCheckFinding
+from app.models.health_check import (STATUS_DISMISSED, STATUS_OPEN,
+                                     STATUS_RESOLVED, HealthCheckFinding)
 from app.models.health_module_analyst import HealthModuleCheckReport
 from app.services.health import check_reports
-from app.services.health.check_reports import CheckReportError, apply_verdicts, clean_checks, counts
+from app.services.health.check_reports import (CheckReportError,
+                                               apply_verdicts, clean_checks,
+                                               counts)
 from app.services.health.engine import finding_key
+from sqlalchemy.ext.asyncio import AsyncSession
 
 NOW = datetime(2026, 11, 22, 12, 0, tzinfo=UTC)
 REG = uuid.UUID("00000000-0000-4000-8000-000000000001")

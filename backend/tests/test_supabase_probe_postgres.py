@@ -11,10 +11,8 @@ import json
 import uuid
 from typing import Any
 
-import pytest
-from fastapi import HTTPException
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
+import pytest
 from app.api.v1 import supabase_console as console
 from app.api.v1.integrations import EXTRA_CONFIG_MASK
 from app.api.v1.schemas.supabase import SupabaseProbeRequest
@@ -23,6 +21,7 @@ from app.integrations.providers import supabase as client
 from app.integrations.providers import supabase_postgres as pg
 from app.models.integration import Integration
 from app.models.user import User
+from fastapi import HTTPException
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -126,7 +125,9 @@ async def _status(coro) -> int:
 async def test_the_probe_follows_the_manage_rule_and_offers_the_choices(monkeypatch):
     fakes = _Fakes(monkeypatch)
     async with (
-        scratch_database("supabaseprobe", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True) as db,
+        scratch_database(
+            "supabaseprobe", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True
+        ) as db,
         db.sessions() as session,
     ):
         owner, admin = _user("owner"), _user("admin", role="admin")
@@ -151,7 +152,10 @@ async def test_the_probe_follows_the_manage_rule_and_offers_the_choices(monkeypa
             response = await _probe(user)
             payload = response.model_dump(by_alias=True)
             assert [project["ref"] for project in payload["projects"]] == [_REF]
-            assert payload["roles"] == [{"name": "agent_reader", "bypass_rls": False}, {"name": "etl", "bypass_rls": True}]
+            assert payload["roles"] == [
+                {"name": "agent_reader", "bypass_rls": False},
+                {"name": "etl", "bypass_rls": True},
+            ]
             assert payload["databases"] == ["postgres"]
             assert payload["role_bypasses_rls"] is False
             assert payload["functions"][0]["schema"] == "public"

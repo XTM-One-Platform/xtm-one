@@ -23,12 +23,11 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
+from app.core.config import settings
+from app.models.llm_model_price import LLMModelPrice
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.core.config import settings
-from app.models.llm_model_price import LLMModelPrice
 
 MODEL_PRICES_PATH = Path(__file__).resolve().parents[2] / "data" / "model_prices.json"
 _ONE_MILLION = Decimal("1000000")
@@ -143,12 +142,7 @@ def _convert_litellm_payload(raw: dict[str, Any]) -> ModelPricesPayload:
         )
 
         # Skip rows with no token pricing signal at all.
-        if (
-            input_per_token == 0
-            and output_per_token == 0
-            and cache_read_per_token == 0
-            and cache_write_per_token == 0
-        ):
+        if input_per_token == 0 and output_per_token == 0 and cache_read_per_token == 0 and cache_write_per_token == 0:
             continue
 
         prices.append(
@@ -285,11 +279,7 @@ async def sync_model_prices(
     data = payload or load_model_prices_payload(path)
     existing_prices = await _load_existing_prices(db)
 
-    custom_keys = {
-        (row.provider, row.model_id)
-        for row in existing_prices
-        if bool(getattr(row, "is_custom", False))
-    }
+    custom_keys = {(row.provider, row.model_id) for row in existing_prices if bool(getattr(row, "is_custom", False))}
     non_custom_by_key: dict[tuple[str, str], LLMModelPrice] = {}
     for row in existing_prices:
         if bool(getattr(row, "is_custom", False)):

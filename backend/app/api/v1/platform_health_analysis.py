@@ -29,11 +29,6 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import require_admin, require_ai_enabled
 from app.api.v1.platform_health_findings import present_modules
 from app.core.database import get_db
@@ -41,6 +36,10 @@ from app.models.health_analysis import HealthModuleAnalysis
 from app.models.user import User
 from app.services.health import analysis
 from app.services.health.settings import load_health_settings
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 router = APIRouter()
 

@@ -17,29 +17,17 @@
 marks each of them ``invalid``: a missing metric then always means "not computed".
 """
 
-from app.evaluation_metrics.performance.metrics.cost import COST_META, estimated_llm_cost
+from app.evaluation_metrics.performance.metrics.cost import (
+    COST_META, estimated_llm_cost)
 from app.evaluation_metrics.performance.metrics.counts import (
-    MODEL_CALL_COUNT_META,
-    RETRY_COUNT_META,
-    TOOL_CALL_COUNT_META,
-    call_counts,
-    retry_count,
-)
+    MODEL_CALL_COUNT_META, RETRY_COUNT_META, TOOL_CALL_COUNT_META, call_counts,
+    retry_count)
 from app.evaluation_metrics.performance.metrics.latency import (
-    TTFT_META,
-    WALL_CLOCK_META,
-    time_to_first_token,
-    wall_clock_latency,
-)
+    TTFT_META, WALL_CLOCK_META, time_to_first_token, wall_clock_latency)
 from app.evaluation_metrics.performance.metrics.reliability import (
-    COMPLETION_RATE_META,
-    TOOL_ERROR_RATE_META,
-    reliability,
-)
+    COMPLETION_RATE_META, TOOL_ERROR_RATE_META, reliability)
 from app.evaluation_metrics.performance.metrics.tokens import (
-    TOTAL_TOKENS_META,
-    token_usage_total,
-)
+    TOTAL_TOKENS_META, token_usage_total)
 from app.evaluation_metrics.performance.results import PerformanceMetadata
 
 METRIC_METADATA: tuple[PerformanceMetadata, ...] = (

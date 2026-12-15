@@ -32,10 +32,9 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.models.organization_asset_owner import OrganizationAssetOwner
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.organization_asset_owner import OrganizationAssetOwner
 
 #: Where an effective owner comes from.
 FROM_ASSET = "asset"
@@ -464,10 +463,8 @@ async def effective_owners(
     """
     from app.models.organization_asset import OrganizationAsset
     from app.models.organization_asset_record import (
-        OrganizationAssetGroup,
-        OrganizationAssetGroupMember,
-        OrganizationAssetRecord,
-    )
+        OrganizationAssetGroup, OrganizationAssetGroupMember,
+        OrganizationAssetRecord)
     from app.services.inventory.asset_records import group_member_counts
 
     ids = list(dict.fromkeys(asset_ids))
@@ -552,10 +549,9 @@ def _unresolved_query(
     and kind filters (the facets count it), and the subject id and name columns. *dismissed* lists the dismissed
     suggestions instead of the open ones.
     """
-    from sqlalchemy import String, and_, cast, or_
-
     from app.models.organization_asset import OrganizationAsset
     from app.models.organization_asset_record import OrganizationAssetGroup
+    from sqlalchemy import String, and_, cast, or_
 
     owner = OrganizationAssetOwner
     asset_id = OrganizationAsset.id
@@ -632,9 +628,7 @@ async def unresolved_owners(
     )
     total = int((await db.execute(select(func.count()).select_from(joined.subquery()))).scalar_one())
     every_dismissed, _, _, _ = _unresolved_query(organization_id, dismissed=True)
-    dismissed_total = int(
-        (await db.execute(select(func.count()).select_from(every_dismissed.subquery()))).scalar_one()
-    )
+    dismissed_total = int((await db.execute(select(func.count()).select_from(every_dismissed.subquery()))).scalar_one())
     facets: dict[str, dict[str, int]] = {"source": {}, "kind": {}}
     for column, name in ((owner.suggested_by, "source"), (owner.subject_kind, "kind")):
         rows = await db.execute(searched.with_only_columns(column, func.count()).group_by(column))
@@ -789,10 +783,9 @@ async def drop_gone_subjects(
     An asset's owner a person set is kept (a rebuild gives the asset back its key); a suggestion (dismissed or not)
     and every owner of a deleted group go.
     """
-    from sqlalchemy import String, cast, delete, exists
-
     from app.models.organization_asset import OrganizationAsset
     from app.models.organization_asset_record import OrganizationAssetGroup
+    from sqlalchemy import String, cast, delete, exists
 
     owner = OrganizationAssetOwner
     removed = 0

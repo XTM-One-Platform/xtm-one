@@ -23,11 +23,8 @@ from unittest.mock import patch
 
 import httpx
 import pytest
-
 from app.integrations.providers.notion import (
-    _is_filter_properties_invalid_400,
-    build_tools,
-)
+    _is_filter_properties_invalid_400, build_tools)
 from app.services.integration_tools import _SafeIntegrationExecutor
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -167,9 +164,7 @@ async def test_query_resolves_names_to_ids_and_names_the_unknown_ones():
 
     assert len(schema_fetches) == 1
     assert len(queries) == 2
-    assert queries[1].endswith(
-        "?filter_properties[]=%5EOE%40&filter_properties[]=BJXS"
-    )
+    assert queries[1].endswith("?filter_properties[]=%5EOE%40&filter_properties[]=BJXS")
     assert result.startswith("Note: filter_properties left out Name")
     assert "its properties: Brief, Owner, Status" in result
     assert "ID: p1" in result

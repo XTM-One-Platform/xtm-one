@@ -9,17 +9,12 @@ answered or marked.
 
 from __future__ import annotations
 
+import app.main as main_module
+from app.api.v1 import (platform_health, platform_health_companion,
+                        platform_health_cycles, platform_health_findings)
+from app.main import HEALTH_API_PREFIX, application
 from fastapi.routing import APIRoute
 from starlette.testclient import TestClient
-
-import app.main as main_module
-from app.api.v1 import (
-    platform_health,
-    platform_health_companion,
-    platform_health_cycles,
-    platform_health_findings,
-)
-from app.main import HEALTH_API_PREFIX, application
 
 FORMER_PREFIX = "/api/v1/concierge"
 

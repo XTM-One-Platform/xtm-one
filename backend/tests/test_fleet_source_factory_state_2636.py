@@ -13,7 +13,6 @@ from typing import Any, cast
 from unittest.mock import AsyncMock, patch
 
 import pytest
-
 from app.services import fleet_reset
 from app.services import opencti_trigger_provisioning as prov
 from app.services.fleet_run_as import NO_RUN_AS_REASON

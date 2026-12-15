@@ -20,13 +20,10 @@ import json
 from typing import Any
 
 import pytest
-
 from app.llm.base import ChatMessage, ChatResponse
-from app.services.conversation_memory import (
-    _TITLE_SCHEMA,
-    _parse_generated_title,
-    generate_conversation_title,
-)
+from app.services.conversation_memory import (_TITLE_SCHEMA,
+                                              _parse_generated_title,
+                                              generate_conversation_title)
 
 
 def _answer(title: str) -> str:

@@ -30,19 +30,16 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
 from app.api import deps
 from app.api.v1 import knowledge_bases as kb_api
 from app.core.database import get_db
-from app.services.builtin_tools import (
-    build_kb_document_read_tools,
-    build_kb_document_update_tool,
-    build_kb_store_tool,
-)
+from app.services.builtin_tools import (build_kb_document_read_tools,
+                                        build_kb_document_update_tool,
+                                        build_kb_store_tool)
 from app.services.builtin_tools import kb as kb_tools
 from app.tools.base import ToolCall
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 KB_ID = str(uuid.uuid4())
 DOC_ID = str(uuid.uuid4())
@@ -153,9 +150,7 @@ def _doc(*, content="baseline", status="ready", content_hash="hash-abc"):
 
 
 async def _call(executor, name, arguments):
-    out = await executor.execute_tool(
-        ToolCall(id="call-1", name=name, arguments=arguments)
-    )
+    out = await executor.execute_tool(ToolCall(id="call-1", name=name, arguments=arguments))
     return out.content
 
 
@@ -175,9 +170,7 @@ async def test_update_document_refuses_a_read_only_kb(monkeypatch):
         "app.services.kb_helpers.enqueue_document_processing",
         AsyncMock(return_value=True),
     )
-    monkeypatch.setattr(
-        "app.services.kb_helpers.log_kb_activity", AsyncMock(return_value=None)
-    )
+    monkeypatch.setattr("app.services.kb_helpers.log_kb_activity", AsyncMock(return_value=None))
     monkeypatch.setattr(
         "app.api.v1.helpers.is_package_origin_knowledge_base",
         AsyncMock(return_value=False),
@@ -224,9 +217,7 @@ async def test_store_knowledge_refuses_a_read_only_kb(monkeypatch):
     assert result is not None
     _, executor = result
 
-    out = await _call(
-        executor, "store_knowledge", {"title": "new.md", "content": "hello world"}
-    )
+    out = await _call(executor, "store_knowledge", {"title": "new.md", "content": "hello world"})
 
     assert "READ-ONLY" in out
     embed.assert_not_awaited()
@@ -257,9 +248,7 @@ async def test_store_knowledge_refuses_a_built_in_kb(monkeypatch):
     assert result is not None
     _, executor = result
 
-    out = await _call(
-        executor, "store_knowledge", {"title": "new.md", "content": "hello world"}
-    )
+    out = await _call(executor, "store_knowledge", {"title": "new.md", "content": "hello world"})
 
     assert "is a built-in knowledge base" in out
     embed.assert_not_awaited()
@@ -364,9 +353,7 @@ def _oversized(monkeypatch):
 
     monkeypatch.setattr("app.services.work_item.create_work_item", _create_work_item)
     monkeypatch.setattr("app.services.work_item.list_work_items", _list_work_items)
-    return SimpleNamespace(
-        doc=doc, session=session, created=created, listed=listed
-    )
+    return SimpleNamespace(doc=doc, session=session, created=created, listed=listed)
 
 
 def _read_tools():
@@ -390,9 +377,7 @@ def _read_tools():
         (False, False),  # a personal agent
     ],
 )
-async def test_the_offload_item_is_written_as_the_agent_itself(
-    _oversized, company_managed_agent, is_company_managed
-):
+async def test_the_offload_item_is_written_as_the_agent_itself(_oversized, company_managed_agent, is_company_managed):
     """The item's writer is the acting agent's own tier, never the tier the
     new item is asked to have."""
     _, executor = build_kb_document_read_tools(
@@ -555,9 +540,7 @@ async def test_oversized_falls_back_to_a_warned_window_without_an_identity(
     monkeypatch.setattr("app.services.work_item.create_work_item", _fail)
     monkeypatch.setattr("app.services.work_item.list_work_items", _fail)
 
-    result = build_kb_document_read_tools(
-        None, "anonymous", [(KB_ID, "Policies")], agent_id=AGENT_ID
-    )
+    result = build_kb_document_read_tools(None, "anonymous", [(KB_ID, "Policies")], agent_id=AGENT_ID)
     assert result is not None
     _, executor = result
 
@@ -639,9 +622,7 @@ def _api_client(api_db, kb, monkeypatch):
     monkeypatch.setattr(kb_api, "assert_knowledge_base_not_package_origin", _noop)
     monkeypatch.setattr(kb_api, "_assert_kb_manageable", _noop)
     monkeypatch.setattr(kb_api, "log_kb_activity", _noop)
-    monkeypatch.setattr(
-        kb_api, "enqueue_document_processing", AsyncMock(return_value=True)
-    )
+    monkeypatch.setattr(kb_api, "enqueue_document_processing", AsyncMock(return_value=True))
     # Reprocessing enqueues on the SAQ queue: a unit test has no Redis to hold it.
     monkeypatch.setattr(kb_api, "enqueue_documents", AsyncMock(return_value=None))
     monkeypatch.setattr(kb_api, "enqueue_reembedding", AsyncMock(return_value=None))
@@ -710,9 +691,7 @@ def test_read_only_kb_still_allows_reprocessing(monkeypatch):
     api_db = _ApiDb(_doc())
 
     with _api_client(api_db, _kb(is_read_only=True), monkeypatch) as client:
-        resp = client.post(
-            f"/api/v1/knowledge-bases/{KB_ID}/documents/{DOC_ID}/reprocess"
-        )
+        resp = client.post(f"/api/v1/knowledge-bases/{KB_ID}/documents/{DOC_ID}/reprocess")
 
     assert resp.status_code == 200
     # Re-embedding existing content, attributed to no one.

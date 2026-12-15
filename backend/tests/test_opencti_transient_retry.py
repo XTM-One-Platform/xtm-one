@@ -19,14 +19,10 @@ from unittest.mock import patch
 
 import httpx
 import pytest
-
 from app.integrations import http as integration_http
 from app.integrations.http import RefreshableHeaders
-from app.integrations.providers.opencti._common import (
-    _client,
-    _graphql,
-    _is_read_document,
-)
+from app.integrations.providers.opencti._common import (_client, _graphql,
+                                                        _is_read_document)
 
 BASE_URL = "https://demo.opencti.io"
 

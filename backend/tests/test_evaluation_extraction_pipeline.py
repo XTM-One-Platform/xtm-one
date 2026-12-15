@@ -10,20 +10,19 @@ import uuid
 from typing import Any
 
 import pytest
-
 from app.services.evaluation.aggregation import reduce_grouped_metrics
-from app.services.evaluation.extraction import (
-    EXTRACTED_PREDICTION_KEY,
-    EXTRACTION_FAILED_KEY,
-    ExtractedPrediction,
-    ExtractionFailure,
-    count_extraction_failures,
-    failure_metric_blob,
-    item_count,
-    record_extracted_prediction,
-)
+from app.services.evaluation.extraction import (EXTRACTED_PREDICTION_KEY,
+                                                EXTRACTION_FAILED_KEY,
+                                                ExtractedPrediction,
+                                                ExtractionFailure,
+                                                count_extraction_failures,
+                                                failure_metric_blob,
+                                                item_count,
+                                                record_extracted_prediction)
 from app.services.evaluation.extraction.pipeline import quality_with_extraction
-from app.services.evaluation.metric_package import build_quality_config, is_performance_key, is_quality_key
+from app.services.evaluation.metric_package import (build_quality_config,
+                                                    is_performance_key,
+                                                    is_quality_key)
 from app.services.evaluation.metrics import extract_metrics
 from tests.fixtures.extraction import adverse, traces
 
@@ -96,7 +95,8 @@ def test_no_extractor_scores_the_raw_output_through_the_unchanged_path() -> None
     Compared, serialised, against ``run_quality`` followed by ``to_persistable``, so
     a changed shape is caught and not merely a changed score.
     """
-    from app.services.evaluation.metric_package import run_quality, to_persistable
+    from app.services.evaluation.metric_package import (run_quality,
+                                                        to_persistable)
 
     reference = REFERENCE_LABELS
     through_the_seam = _score(extractor=None, agent_output=reference)
@@ -110,9 +110,7 @@ def test_no_extractor_scores_the_raw_output_through_the_unchanged_path() -> None
         )
     )
 
-    assert json.dumps(through_the_seam, sort_keys=True) == json.dumps(
-        without_the_seam, sort_keys=True
-    )
+    assert json.dumps(through_the_seam, sort_keys=True) == json.dumps(without_the_seam, sort_keys=True)
     assert EXTRACTION_FAILED_KEY not in through_the_seam
     assert through_the_seam["classification.micro_prf"]["status"] == "scored"
     assert through_the_seam["classification.micro_prf"]["value"] == 100.0
@@ -172,9 +170,7 @@ def _tool_score(trace_list: list[dict[str, Any]], payload: str) -> dict[str, dic
             "type": "json_schema",
             "definition": {"type": "object", "properties": {"name": {"type": "string"}}},
         },
-        config=build_quality_config(
-            family="STRUCTURED_JSON", evaluation=None, dataset_refs=[payload]
-        ),
+        config=build_quality_config(family="STRUCTURED_JSON", evaluation=None, dataset_refs=[payload]),
         agent_id="agent-1",
     ).metric_results
 
@@ -370,7 +366,8 @@ def test_a_stix_answer_with_no_bundle_to_find_is_the_extraction_failure_it_was()
 
 def test_a_json_family_extractor_still_scores_every_metric_on_what_it_extracted() -> None:
     """The form metrics read the source text for the STIX family only."""
-    from app.services.evaluation.metric_package.registry import SOURCE_TEXT_QUALITY_KEYS
+    from app.services.evaluation.metric_package.registry import \
+        SOURCE_TEXT_QUALITY_KEYS
 
     assert set(SOURCE_TEXT_QUALITY_KEYS) == {"STIX_BUNDLE"}
     results = _score(
@@ -527,15 +524,11 @@ SCENARIO = {
 
 
 def _classification(refs: list[str]):
-    return build_quality_config(
-        family="CLASSIFICATION", evaluation=None, dataset_refs=refs
-    )
+    return build_quality_config(family="CLASSIFICATION", evaluation=None, dataset_refs=refs)
 
 
 def _structured(refs: list[str]):
-    return build_quality_config(
-        family="STRUCTURED_JSON", evaluation=None, dataset_refs=refs
-    )
+    return build_quality_config(family="STRUCTURED_JSON", evaluation=None, dataset_refs=refs)
 
 
 def _schema(properties: dict[str, Any]) -> dict[str, Any]:
@@ -602,9 +595,7 @@ def _tool_case(extractor: dict, tool_name: str, payload: str) -> dict:
         reference=reference,
         # The answer itself is prose — the deliverable is only in the tool call.
         agent_output="I have created the artefact as requested.",
-        execution_details={
-            "traces": [traces.tool_trace(tool_name=tool_name, tool_output=payload)]
-        },
+        execution_details={"traces": [traces.tool_trace(tool_name=tool_name, tool_output=payload)]},
         output_schema=_schema({"name": {"type": "string"}}),
         config=_structured([reference]),
     ).metric_results
@@ -618,9 +609,7 @@ def _tool_case(extractor: dict, tool_name: str, payload: str) -> dict:
     ],
     ids=["dashboard-creator", "scenario-creator"],
 )
-def test_a_markdown_agent_scores_its_tool_payload(
-    extractor: dict[str, Any], tool_name: str, payload: str
-) -> None:
+def test_a_markdown_agent_scores_its_tool_payload(extractor: dict[str, Any], tool_name: str, payload: str) -> None:
     results = _tool_case(extractor, tool_name, payload)
     assert EXTRACTION_FAILED_KEY not in results
     assert results["json.field_accuracy"]["status"] == "scored"
@@ -655,9 +644,7 @@ def _record_score(*, extractor: dict[str, Any] | None, agent_output: str = OUTPU
         agent_output=agent_output,
         execution_details={"traces": []},
         output_schema=None,
-        config=build_quality_config(
-            family="CLASSIFICATION", evaluation=None, dataset_refs=[REFERENCE]
-        ),
+        config=build_quality_config(family="CLASSIFICATION", evaluation=None, dataset_refs=[REFERENCE]),
         agent_id="agent-1",
     )
 
@@ -824,10 +811,8 @@ def test_failure_count_tolerates_missing_or_malformed_details() -> None:
 
 def test_the_detail_response_declares_the_count_and_the_list_does_not() -> None:
     """The count is on the detail response, where results are already loaded."""
-    from app.api.v1.schemas.evaluation import (
-        EvaluationRunDetailResponse,
-        EvaluationRunResponse,
-    )
+    from app.api.v1.schemas.evaluation import (EvaluationRunDetailResponse,
+                                               EvaluationRunResponse)
 
     assert "extraction_failure_count" in EvaluationRunDetailResponse.model_fields
     assert "extraction_failure_count" not in EvaluationRunResponse.model_fields

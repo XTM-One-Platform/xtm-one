@@ -15,17 +15,8 @@ import uuid
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._common import (
-    OFFSET_PROP,
-    TENANT_PROP,
-    _client,
-    _fmt_assessment,
-    _one_line,
-    _page,
-    _quarantined,
-    _resolve_tenant,
-    _trpc,
-)
+from ._common import (OFFSET_PROP, TENANT_PROP, _client, _fmt_assessment,
+                      _one_line, _page, _quarantined, _resolve_tenant, _trpc)
 
 logger = logging.getLogger(__name__)
 
@@ -72,9 +63,7 @@ def _fmt_requirement_answer(node: dict, answer: dict | None) -> str:
     )
 
 
-def register(
-    base_url: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(base_url: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     async def list_opencrq_compliance_assessments(offset: int = 0, tenant_id: str = "") -> str:
         if offset < 0:
             return "offset must be >= 0."
@@ -82,8 +71,11 @@ def register(
         if err:
             return err
         assessments, err = await _trpc(
-            base_url, headers, "complianceAssessments.getAssessments",
-            "list compliance assessments", tenant_id=tenant,
+            base_url,
+            headers,
+            "complianceAssessments.getAssessments",
+            "list compliance assessments",
+            tenant_id=tenant,
         )
         if err:
             return err
@@ -113,9 +105,12 @@ def register(
         if err:
             return err
         detail, err = await _trpc(
-            base_url, headers, "complianceAssessments.getAssessment",
+            base_url,
+            headers,
+            "complianceAssessments.getAssessment",
             "get compliance assessment",
-            input={"id": assessment_id}, tenant_id=tenant,
+            input={"id": assessment_id},
+            tenant_id=tenant,
         )
         if err:
             return err
@@ -126,9 +121,7 @@ def register(
         nodes = detail.get("nodes") or []
         requirements = [n for n in nodes if n.get("isRequirement")]
         if include_requirements:
-            answers = {
-                a.get("requirementId"): a for a in (detail.get("answers") or [])
-            }
+            answers = {a.get("requirementId"): a for a in (detail.get("answers") or [])}
             shown, more = _page(requirements, offset, 100)
             out += f"\n\nRequirements ({len(requirements)}):\n" + "\n".join(
                 _fmt_requirement_answer(n, answers.get(n.get("id"))) for n in shown
@@ -148,9 +141,7 @@ def register(
             notes.append(more and f"Control links: {more}")
         return _quarantined("", out, "compliance assessment", *notes)
 
-    async def create_opencrq_compliance_assessment(
-        framework_id: str = "", name: str = "", tenant_id: str = ""
-    ) -> str:
+    async def create_opencrq_compliance_assessment(framework_id: str = "", name: str = "", tenant_id: str = "") -> str:
         name = (name or "").strip()
         if not framework_id or not name:
             return "framework_id and name are required."
@@ -160,17 +151,17 @@ def register(
         if err:
             return err
         assessment_id, err = await _trpc(
-            base_url, headers, "complianceAssessments.createAssessment",
+            base_url,
+            headers,
+            "complianceAssessments.createAssessment",
             "create compliance assessment",
             input={"name": name, "frameworkId": framework_id},
-            mutation=True, tenant_id=tenant,
+            mutation=True,
+            tenant_id=tenant,
         )
         if err:
             return err
-        return (
-            f"Created compliance assessment '{name}' as a draft "
-            f"(id: {assessment_id})."
-        )
+        return f"Created compliance assessment '{name}' as a draft (id: {assessment_id})."
 
     async def manage_opencrq_compliance_assessment(
         action: str = "",
@@ -194,15 +185,23 @@ def register(
             return err
         if action == "rename":
             _, err = await _trpc(
-                base_url, headers, "complianceAssessments.renameAssessment",
+                base_url,
+                headers,
+                "complianceAssessments.renameAssessment",
                 "rename compliance assessment",
-                input={"id": assessment_id, "name": name}, mutation=True, tenant_id=tenant,
+                input={"id": assessment_id, "name": name},
+                mutation=True,
+                tenant_id=tenant,
             )
         else:
             _, err = await _trpc(
-                base_url, headers, _ASSESSMENT_STATUS_PROCEDURES[action],
+                base_url,
+                headers,
+                _ASSESSMENT_STATUS_PROCEDURES[action],
                 f"{action} compliance assessment",
-                input={"id": assessment_id}, mutation=True, tenant_id=tenant,
+                input={"id": assessment_id},
+                mutation=True,
+                tenant_id=tenant,
             )
         if err:
             return err
@@ -232,45 +231,42 @@ def register(
                 return "owner_id must be a user UUID, or empty to remove the owner."
         if due_date and not _is_iso_date(due_date):
             return "due_date must be a date as YYYY-MM-DD, or empty to remove it."
-        if level is not None and (
-            isinstance(level, bool) or not isinstance(level, int) or not 0 <= level <= 5
-        ):
+        if level is not None and (isinstance(level, bool) or not isinstance(level, int) or not 0 <= level <= 5):
             return "level must be an integer between 0 and 5."
         if sum((level is not None, not_applicable, clear)) > 1:
             return "Provide only one of level, not_applicable=true and clear=true."
         if (
-            level is None and not not_applicable and not clear
-            and comment is None and owner_id is None and due_date is None
+            level is None
+            and not not_applicable
+            and not clear
+            and comment is None
+            and owner_id is None
+            and due_date is None
         ):
-            return (
-                "Provide level (0-5), not_applicable=true, clear=true, a comment, "
-                "an owner_id or a due_date."
-            )
+            return "Provide level (0-5), not_applicable=true, clear=true, a comment, an owner_id or a due_date."
         if comment is not None and len(comment) > 10_000:
             return "comment must be at most 10000 characters."
         # The upsert replaces the whole answer: omitted fields must be read
         # back so the owner, due date and previous answer survive.
         async with _client(headers, timeout=30) as client:
-            tenant, err = await _resolve_tenant(
-                base_url, headers, tenant_id, client=client
-            )
+            tenant, err = await _resolve_tenant(base_url, headers, tenant_id, client=client)
             if err:
                 return err
             detail, err = await _trpc(
-                base_url, headers, "complianceAssessments.getAssessment",
+                base_url,
+                headers,
+                "complianceAssessments.getAssessment",
                 "get compliance assessment",
-                input={"id": assessment_id}, tenant_id=tenant, client=client,
+                input={"id": assessment_id},
+                tenant_id=tenant,
+                client=client,
             )
             if err:
                 return err
             if not detail:
                 return f"Compliance assessment {assessment_id} not found."
             current = next(
-                (
-                    a
-                    for a in (detail.get("answers") or [])
-                    if a.get("requirementId") == requirement_id
-                ),
+                (a for a in (detail.get("answers") or []) if a.get("requirementId") == requirement_id),
                 {},
             )
             if level is not None:
@@ -282,27 +278,25 @@ def register(
             else:
                 new_level = current.get("level")
                 new_na = bool(current.get("notApplicable"))
-            new_comment = (
-                current.get("comment") if comment is None else (comment or None)
-            )
+            new_comment = current.get("comment") if comment is None else (comment or None)
             _, err = await _trpc(
-                base_url, headers, "complianceAssessments.answerRequirement",
+                base_url,
+                headers,
+                "complianceAssessments.answerRequirement",
                 "answer requirement",
                 input={
                     "assessmentId": assessment_id,
                     "requirementId": requirement_id,
-                    "ownerId": (
-                        (current.get("owner") or {}).get("id")
-                        if owner_id is None
-                        else owner_id or None
-                    ),
+                    "ownerId": ((current.get("owner") or {}).get("id") if owner_id is None else owner_id or None),
                     "dueDate": current.get("dueDate") if due_date is None else due_date or None,
                     "level": new_level,
                     "notApplicable": new_na,
                     "comment": new_comment,
                     "updatedAt": current.get("updatedAt"),
                 },
-                mutation=True, tenant_id=tenant, client=client,
+                mutation=True,
+                tenant_id=tenant,
+                client=client,
             )
             if getattr(err, "reason", None) == "STALE_WRITE":
                 return (
@@ -322,40 +316,20 @@ def register(
                 )
             if err:
                 return err
-        answer = (
-            "not applicable"
-            if new_na
-            else f"level {new_level}" if new_level is not None else "not answered"
-        )
+        answer = "not applicable" if new_na else f"level {new_level}" if new_level is not None else "not answered"
         return (
             f"Recorded requirement {requirement_id} of compliance assessment "
             f"{assessment_id} as {answer}"
             + (", with a comment" if new_comment else "")
-            + (
-                f", owner {owner_id or 'removed'}"
-                if owner_id is not None
-                else ""
-            )
-            + (
-                f", due date {due_date or 'removed'}"
-                if due_date is not None
-                else ""
-            )
+            + (f", owner {owner_id or 'removed'}" if owner_id is not None else "")
+            + (f", due date {due_date or 'removed'}" if due_date is not None else "")
             + "."
         )
 
-    executor.register(
-        "list_opencrq_compliance_assessments", list_opencrq_compliance_assessments
-    )
-    executor.register(
-        "get_opencrq_compliance_assessment", get_opencrq_compliance_assessment
-    )
-    executor.register(
-        "create_opencrq_compliance_assessment", create_opencrq_compliance_assessment
-    )
-    executor.register(
-        "manage_opencrq_compliance_assessment", manage_opencrq_compliance_assessment
-    )
+    executor.register("list_opencrq_compliance_assessments", list_opencrq_compliance_assessments)
+    executor.register("get_opencrq_compliance_assessment", get_opencrq_compliance_assessment)
+    executor.register("create_opencrq_compliance_assessment", create_opencrq_compliance_assessment)
+    executor.register("manage_opencrq_compliance_assessment", manage_opencrq_compliance_assessment)
     executor.register("update_opencrq_requirement_answer", update_opencrq_requirement_answer)
 
     _tenant_prop = TENANT_PROP
@@ -419,10 +393,7 @@ def register(
                 "properties": {
                     "framework_id": {
                         "type": "string",
-                        "description": (
-                            "Assessment-catalog framework UUID "
-                            "(list_opencrq_frameworks)."
-                        ),
+                        "description": ("Assessment-catalog framework UUID (list_opencrq_frameworks)."),
                     },
                     "name": {
                         "type": "string",
@@ -484,9 +455,7 @@ def register(
                     "requirement_id": {
                         "type": "string",
                         "description": (
-                            "Requirement UUID "
-                            "(get_opencrq_compliance_assessment with "
-                            "include_requirements)."
+                            "Requirement UUID (get_opencrq_compliance_assessment with include_requirements)."
                         ),
                     },
                     "level": {

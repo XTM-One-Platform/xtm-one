@@ -39,7 +39,6 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import jwt
-
 from app.core.config import settings
 from app.core.security import JWT_CLOCK_SKEW_LEEWAY
 
@@ -343,9 +342,8 @@ async def serve_file(row: Any, range_header: str | None, headers: dict[str, str]
     are added here. Raises ``FileNotFoundInStorageError`` when the object is
     gone, for the route to answer its own 404.
     """
-    from fastapi.responses import Response, StreamingResponse
-
     from app.services.file_storage import file_storage
+    from fastapi.responses import Response, StreamingResponse
 
     size = int(row.size or 0)
     headers = {**headers, "Accept-Ranges": "bytes"}

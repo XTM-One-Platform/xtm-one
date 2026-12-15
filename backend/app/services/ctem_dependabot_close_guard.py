@@ -649,7 +649,8 @@ async def read_manifest(
 ) -> tuple[str, str | None]:
     """``(commit sha, text)`` of *manifest* on *branch* (the default branch when empty); text ``None`` when absent."""
     from app.core.egress import egress_client
-    from app.services.inventory.connectors.code import GITHUB, GITHUB_API, _get, _headers
+    from app.services.inventory.connectors.code import (GITHUB, GITHUB_API,
+                                                        _get, _headers)
 
     repo = "/".join(quote(part, safe="") for part in repository.split("/", 1))
     headers = _headers(GITHUB, token)

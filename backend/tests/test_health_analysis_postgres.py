@@ -9,13 +9,13 @@ from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import func, select
-
 from app.models.agentic_execution import AgenticExecutionDaily
-from app.models.health_analysis import HealthAnalysisSpend, HealthModuleAnalysis
+from app.models.health_analysis import (HealthAnalysisSpend,
+                                        HealthModuleAnalysis)
 from app.services.health import analysis
 from app.services.health.engine import CheckResult, record_results
 from app.services.health.settings import HealthAnalysisSettings
+from sqlalchemy import func, select
 from tests.test_provisioning_postgres import _temp_database
 
 pytestmark = pytest.mark.integration

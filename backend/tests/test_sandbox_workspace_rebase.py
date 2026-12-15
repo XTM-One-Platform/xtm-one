@@ -10,18 +10,13 @@ from __future__ import annotations
 
 import hashlib
 
-from app.services.sandbox_workspace.checkout import CheckoutRecord, RecordedFile
-from app.services.sandbox_workspace.rebase import (
-    OURS_LABEL,
-    THEIRS_LABEL,
-    FileStep,
-    RebaseSummary,
-    Step,
-    merge_file,
-    merge_text,
-    plan,
-    rebased_record,
-)
+from app.services.sandbox_workspace.checkout import (CheckoutRecord,
+                                                     RecordedFile)
+from app.services.sandbox_workspace.rebase import (OURS_LABEL, THEIRS_LABEL,
+                                                   FileStep, RebaseSummary,
+                                                   Step, merge_file,
+                                                   merge_text, plan,
+                                                   rebased_record)
 
 BASE = "a\nb\nc\nd\ne\n"
 

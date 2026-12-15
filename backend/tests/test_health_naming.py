@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import pytest
-from pydantic import ValidationError
-
 from app.core.config import settings
 from app.services.health import naming
 from app.services.health.cycles import CycleStart
-from app.services.health.naming import default_health_agent_name, health_agent_name
+from app.services.health.naming import (default_health_agent_name,
+                                        health_agent_name)
 from app.services.health.settings import MAX_NAME_LENGTH, HealthSettings
+from pydantic import ValidationError
 
 
 @pytest.mark.parametrize(

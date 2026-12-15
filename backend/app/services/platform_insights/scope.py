@@ -33,15 +33,15 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.v1.helpers import agent_tool_admin_bypass, get_user_group_ids
 from app.core.utils import safe_uuid
 from app.models.group import Group, GroupMember
 from app.models.user import User
-from app.services.group_managers import ManagedGroup, managed_groups, members_of
+from app.services.group_managers import (ManagedGroup, managed_groups,
+                                         members_of)
 from app.services.tracing.read_store import ANALYTICS_PERIODS
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 PLATFORM_SCOPE = "platform"
 SELF_SCOPE = "self"
@@ -234,9 +234,7 @@ class ResolvedUser:
     email: str
 
 
-async def resolve_users(
-    db: AsyncSession, refs: Any, scope: InsightScope, *, team: bool = False
-) -> list[ResolvedUser]:
+async def resolve_users(db: AsyncSession, refs: Any, scope: InsightScope, *, team: bool = False) -> list[ResolvedUser]:
     """The people *refs* name, by id or email; one that matches nobody refuses the call.
 
     Outside the platform scope only the caller - and, for a usage read

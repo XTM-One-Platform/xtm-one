@@ -35,10 +35,9 @@ import logging
 import uuid
 from typing import Any
 
+from app.tools.base import CallableToolExecutor, ToolDefinition
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.tools.base import CallableToolExecutor, ToolDefinition
 
 logger = logging.getLogger(__name__)
 
@@ -77,7 +76,8 @@ async def subject_refusal(db: AsyncSession, source_type: str | None, source_id: 
     """
     from app.models.agent import Agent
     from app.models.flow import Flow
-    from app.services.health.consent import content_readable, in_supervision_scope
+    from app.services.health.consent import (content_readable,
+                                             in_supervision_scope)
     from app.services.health.identity import is_health_agent
 
     if source_type not in ("agent", "flow") or source_id is None:

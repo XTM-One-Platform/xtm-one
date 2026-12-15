@@ -17,17 +17,16 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-import pytest
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.services import ctem_family_key_repair as repair
 from app.services import ctem_primary_assets as pa
 from app.services import ctem_signal_listeners as listeners
 from app.services import ctem_signals as signals
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 CVE = "CVE-2026-443801"

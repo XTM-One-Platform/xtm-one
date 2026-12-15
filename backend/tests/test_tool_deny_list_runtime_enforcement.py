@@ -33,14 +33,9 @@ import inspect
 import app.services.agent_chat as agent_chat_mod
 import app.services.assignment_engine as assignment_engine_mod
 from app.services.builtin_tools import apply_tool_deny_list
-from app.tools.base import (
-    CallableToolExecutor,
-    CompositeToolExecutor,
-    HumanInputRequestedError,
-    ScopedToolExecutor,
-    ToolCall,
-    ToolDefinition,
-)
+from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                            HumanInputRequestedError, ScopedToolExecutor,
+                            ToolCall, ToolDefinition)
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -90,15 +85,11 @@ async def test_denied_tool_blocked_at_execution_time():
     )
 
     # The composite alone would happily execute the denied tool.
-    raw = await composite.execute_tool(
-        ToolCall(id="t0", name="github_delete_repo", arguments={})
-    )
+    raw = await composite.execute_tool(ToolCall(id="t0", name="github_delete_repo", arguments={}))
     assert raw.is_error is False
 
     # The scoped executor (what the agent loop actually receives) refuses it.
-    denied = await scoped.execute_tool(
-        ToolCall(id="t1", name="github_delete_repo", arguments={})
-    )
+    denied = await scoped.execute_tool(ToolCall(id="t1", name="github_delete_repo", arguments={}))
     assert denied.is_error is True
     assert "not available" in denied.content
 
@@ -109,9 +100,7 @@ async def test_allowed_tool_executes_through_scoped_executor():
         deny_list=["github_delete_repo"],
     )
 
-    allowed = await scoped.execute_tool(
-        ToolCall(id="t1", name="github_list_issues", arguments={})
-    )
+    allowed = await scoped.execute_tool(ToolCall(id="t1", name="github_list_issues", arguments={}))
     assert allowed.is_error is False
     assert allowed.content == "ok"
 
@@ -134,9 +123,7 @@ async def test_multi_tool_call_parity():
     assert results[0].is_error is False
     assert results[1].is_error is True
     assert results[2].is_error is True
-    assert all(
-        r.tool_call_id == c.id for r, c in zip(results, calls, strict=True)
-    )
+    assert all(r.tool_call_id == c.id for r, c in zip(results, calls, strict=True))
 
 
 async def test_reordered_name_of_denied_tool_is_blocked():
@@ -146,9 +133,7 @@ async def test_reordered_name_of_denied_tool_is_blocked():
         deny_list=["github_delete_repo"],
     )
 
-    denied = await scoped.execute_tool(
-        ToolCall(id="t1", name="delete_github_repo", arguments={})
-    )
+    denied = await scoped.execute_tool(ToolCall(id="t1", name="delete_github_repo", arguments={}))
     assert denied.is_error is True
     assert "not available" in denied.content
 
@@ -159,9 +144,7 @@ async def test_reordered_name_of_allowed_tool_still_recovers():
         deny_list=["github_delete_repo"],
     )
 
-    allowed = await scoped.execute_tool(
-        ToolCall(id="t1", name="list_github_issues", arguments={})
-    )
+    allowed = await scoped.execute_tool(ToolCall(id="t1", name="list_github_issues", arguments={}))
     assert allowed.is_error is False
 
 
@@ -179,9 +162,7 @@ async def test_hitl_signal_propagates_through_scoped_executor():
     scoped = ScopedToolExecutor(composite, composite.all_tools)
 
     try:
-        await scoped.execute_tool(
-            ToolCall(id="tc-1", name="request_human_input", arguments={})
-        )
+        await scoped.execute_tool(ToolCall(id="tc-1", name="request_human_input", arguments={}))
         raise AssertionError("HumanInputRequestedError did not propagate")
     except HumanInputRequestedError as exc:
         assert exc.question == "Need approval"
@@ -195,30 +176,16 @@ async def test_hitl_signal_propagates_through_scoped_executor():
 
 class TestExecutionPathsUseScopedExecutor:
     AGENT_CHAT_SOURCE = inspect.getsource(agent_chat_mod.run_agent_chat)
-    ASSIGNMENT_SOURCE = inspect.getsource(
-        assignment_engine_mod.execute_assignment_run
-    )
+    ASSIGNMENT_SOURCE = inspect.getsource(assignment_engine_mod.execute_assignment_run)
 
     def test_agent_chat_wraps_composite_in_scoped_executor(self):
-        assert (
-            "ScopedToolExecutor(composite, effective_tools)"
-            in self.AGENT_CHAT_SOURCE
-        )
+        assert "ScopedToolExecutor(composite, effective_tools)" in self.AGENT_CHAT_SOURCE
 
     def test_agent_chat_never_passes_raw_composite_to_loop(self):
-        assert (
-            "executor=composite if effective_tools else None"
-            not in self.AGENT_CHAT_SOURCE
-        )
+        assert "executor=composite if effective_tools else None" not in self.AGENT_CHAT_SOURCE
 
     def test_assignment_engine_wraps_composite_in_scoped_executor(self):
-        assert (
-            "ScopedToolExecutor(composite, effective_tools)"
-            in self.ASSIGNMENT_SOURCE
-        )
+        assert "ScopedToolExecutor(composite, effective_tools)" in self.ASSIGNMENT_SOURCE
 
     def test_assignment_engine_never_passes_raw_composite_to_loop(self):
-        assert (
-            "composite if effective_tools else None"
-            not in self.ASSIGNMENT_SOURCE
-        )
+        assert "composite if effective_tools else None" not in self.ASSIGNMENT_SOURCE

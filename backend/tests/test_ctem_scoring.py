@@ -1,12 +1,7 @@
 """Unit tests for the pure CTEM scoring module (no I/O)."""
 
-from app.services.ctem_scoring import (
-    STAGE_KEYS,
-    band,
-    compute_posture,
-    pct,
-    score_stage,
-)
+from app.services.ctem_scoring import (STAGE_KEYS, band, compute_posture, pct,
+                                       score_stage)
 
 
 def test_pct_basic_and_edge_cases():

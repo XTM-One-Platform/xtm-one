@@ -17,16 +17,15 @@ from __future__ import annotations
 import logging
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
-from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import get_current_user_ungated
 from app.core.database import get_db
 from app.core.rate_limit import enforce_rate_limit
 from app.models.user import User
 from app.services import app_lock
 from app.services.audit import log_audit
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -75,7 +74,9 @@ async def _status(db: AsyncSession, user: User) -> AppLockStatus:
     return AppLockStatus(**{k: getattr(state, k) for k in AppLockStatus.model_fields if hasattr(state, k)})
 
 
-async def _require_current_pin_on_companion(db: AsyncSession, user: User, current_pin: str | None, request: Request) -> None:
+async def _require_current_pin_on_companion(
+    db: AsyncSession, user: User, current_pin: str | None, request: Request
+) -> None:
     """From a companion session, a change needs the current PIN (a phone in the wrong hands): checked like an
     unlock - the same per-person budget, refused when unsure, and a wrong one counted, the last ending the session."""
     state = await app_lock.lock_state(db, user)
@@ -105,7 +106,8 @@ async def _require_current_pin_on_companion(db: AsyncSession, user: User, curren
     if ended:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail={"code": app_lock.ENDED})
     raise HTTPException(
-        status_code=status.HTTP_403_FORBIDDEN, detail={"code": "app_pin_wrong", "attempts_left": max(after.attempts_left, 0)}
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail={"code": "app_pin_wrong", "attempts_left": max(after.attempts_left, 0)},
     )
 
 

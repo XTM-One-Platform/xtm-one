@@ -52,14 +52,17 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.docs_links import docs_url
-from app.services.health.engine import Check, CheckResult, close_out, register_check
-from app.services.health.opencti_checks import _registrations, with_restart_grace
-from app.services.health.platform_checks import PLATFORM_CHECK_INTERVAL, _platform_check
-from app.services.health.settings import HealthOpenAEVThresholds, load_health_settings
+from app.services.health.engine import (Check, CheckResult, close_out,
+                                        register_check)
+from app.services.health.opencti_checks import (_registrations,
+                                                with_restart_grace)
+from app.services.health.platform_checks import (PLATFORM_CHECK_INTERVAL,
+                                                 _platform_check)
+from app.services.health.settings import (HealthOpenAEVThresholds,
+                                          load_health_settings)
 from app.services.health.snapshots import tenant_evidence, tenant_subject
+from sqlalchemy.ext.asyncio import AsyncSession
 
 MODULE = "openaev"
 PLATFORM_IDENTIFIER = "openaev"

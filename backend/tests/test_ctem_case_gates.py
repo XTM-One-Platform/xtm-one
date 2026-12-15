@@ -11,7 +11,6 @@ import uuid
 from datetime import UTC, datetime
 
 import pytest
-
 from app.agents.builtin_fleet_docs import CTEM_GATE_KEYS, CTEM_MOBILIZE_GATE
 from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.services import ctem_case_loop as loop

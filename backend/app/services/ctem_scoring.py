@@ -30,14 +30,10 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from app.services.ctem_verticals import (
-    DEFAULT_VERTICAL,
-    METHODOLOGY,
-    STAGE_LABELS_BY_VERTICAL,
-    STAGE_PRODUCTS,
-    STAGE_WEIGHTS,
-    normalize_vertical,
-)
+from app.services.ctem_verticals import (DEFAULT_VERTICAL, METHODOLOGY,
+                                         STAGE_LABELS_BY_VERTICAL,
+                                         STAGE_PRODUCTS, STAGE_WEIGHTS,
+                                         normalize_vertical)
 
 # ── Stage identifiers ────────────────────────────────────────────────────────
 STAGE_SCOPING = "scoping"

@@ -21,7 +21,6 @@ import wave
 from types import SimpleNamespace
 
 import numpy as np
-
 from app.llm.transcription import TranscribedWord, Transcript
 from app.services.video_studio import audio_qc, encoder
 
@@ -81,7 +80,9 @@ class _Hearing:
 
     def heard(self, samples: np.ndarray) -> list[tuple[str, float, float]]:
         frame = round(0.005 * RATE)
-        loud = np.array([np.sqrt(np.mean(samples[i : i + frame] ** 2)) > 0.02 for i in range(0, len(samples) - frame + 1, frame)])
+        loud = np.array(
+            [np.sqrt(np.mean(samples[i : i + frame] ** 2)) > 0.02 for i in range(0, len(samples) - frame + 1, frame)]
+        )
         words, start = [], None
         for index, on in enumerate([*loud, False]):
             if on and start is None:
@@ -105,7 +106,9 @@ class _Hearing:
         return Transcript(" ".join(w for w, _s, _e in said), tuple(TranscribedWord(w, s, e) for w, s, e in said))
 
 
-def _check(monkeypatch, tmp_path, voice: np.ndarray, *, span: tuple[float, float] | None, scene_id: str | None, spans: dict):
+def _check(
+    monkeypatch, tmp_path, voice: np.ndarray, *, span: tuple[float, float] | None, scene_id: str | None, spans: dict
+):
     """The audio check of the whole render (*span* ``None``) or of a scene preview cut to *span*, as ``check_render``
     asks it: the narrations it grades and the parts it transcribes (``audio_qc.graded_narrations``)."""
     cut = voice if span is None else voice[round(span[0] * RATE) : round((span[0] + span[1]) * RATE)]

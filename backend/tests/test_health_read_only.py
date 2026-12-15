@@ -19,11 +19,14 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
-from app.api.v1.helpers import can_manage_as, writable_agent_error, writable_assignment_error
+from app.api.v1.helpers import (can_manage_as, writable_agent_error,
+                                writable_assignment_error)
 from app.core.config import settings
-from app.services.fleets import BUILTIN_FLEET_WRITABLE_FIELDS, FleetActionRefusedError, ensure_builtin_fleet_writable
-from app.services.health.read_only import HEALTH_READ_ONLY_REFUSAL, is_health_agent, is_health_fleet
+from app.services.fleets import (BUILTIN_FLEET_WRITABLE_FIELDS,
+                                 FleetActionRefusedError,
+                                 ensure_builtin_fleet_writable)
+from app.services.health.read_only import (HEALTH_READ_ONLY_REFUSAL,
+                                           is_health_agent, is_health_fleet)
 
 
 def _agent(**kw):
@@ -88,10 +91,9 @@ async def test_the_health_fleet_is_never_forked():
 
 
 async def test_a_health_agent_is_never_duplicated(monkeypatch):
-    from fastapi import HTTPException
-
     from app.api.v1 import agents as agents_api
     from app.services import llm_provider_deletion
+    from fastapi import HTTPException
 
     agent = _agent()
 

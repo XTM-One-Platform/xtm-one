@@ -38,7 +38,8 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from typing import Any
 
-from app.services.work_item_programs import PROGRAM_KEY_PREFIX, is_program_root, program_key
+from app.services.work_item_programs import (PROGRAM_KEY_PREFIX,
+                                             is_program_root, program_key)
 
 #: Items one graph draws: the largest page ``list_work_items`` serves.
 MAX_GRAPH_ITEMS = 500

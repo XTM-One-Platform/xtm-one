@@ -17,9 +17,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
-
 from app.api.v1.schemas.vault_references import vault_reference_validator
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class _Body(BaseModel):

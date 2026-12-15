@@ -67,17 +67,18 @@ import re
 from collections.abc import Sequence
 from typing import Any
 
+from app.services.presentation_markup import LINK_URL_PATTERN
+from app.services.presentation_notes import notes_plain_text
+from app.services.presentation_spec import \
+    CANVAS_SIZES_PX as _SPEC_CANVAS_SIZES_PX
+from app.services.presentation_spec import (LEGEND_POSITIONS,
+                                            PRESENTATION_TRANSITIONS)
 from pptx import Presentation
 from pptx.dml.color import RGBColor
 from pptx.enum.shapes import MSO_SHAPE
 from pptx.enum.text import MSO_ANCHOR, MSO_AUTO_SIZE, PP_ALIGN
 from pptx.oxml.ns import qn
 from pptx.util import Emu, Pt
-
-from app.services.presentation_markup import LINK_URL_PATTERN
-from app.services.presentation_notes import notes_plain_text
-from app.services.presentation_spec import CANVAS_SIZES_PX as _SPEC_CANVAS_SIZES_PX
-from app.services.presentation_spec import LEGEND_POSITIONS, PRESENTATION_TRANSITIONS
 
 logger = logging.getLogger(__name__)
 
@@ -420,11 +421,7 @@ def _add_rect(slide, item: dict, geometry, background: tuple[int, int, int]) -> 
         for side, (ex, ey, ew, eh) in sides.items():
             if ew <= 0 or eh <= 0:
                 continue
-            edge_rgb = (
-                blend(colors[side], background, item.get("opacity", 1.0))
-                if colors.get(side)
-                else fallback_rgb
-            )
+            edge_rgb = blend(colors[side], background, item.get("opacity", 1.0)) if colors.get(side) else fallback_rgb
             if edge_rgb is None:
                 continue
             bar = slide.shapes.add_shape(
@@ -457,7 +454,11 @@ def _add_oval(target, item: dict, geometry, background: tuple[int, int, int]) ->
     if (fill is None and line_rgb is None) or w <= 0 or h <= 0:
         return
     shape = target.shapes.add_shape(
-        MSO_SHAPE.OVAL, Emu(int(x * emu_per_px)), Emu(int(y * emu_per_px)), Emu(int(w * emu_per_px)), Emu(int(h * emu_per_px))
+        MSO_SHAPE.OVAL,
+        Emu(int(x * emu_per_px)),
+        Emu(int(y * emu_per_px)),
+        Emu(int(w * emu_per_px)),
+        Emu(int(h * emu_per_px)),
     )
     shape.shadow.inherit = False
     if fill is not None:
@@ -1078,30 +1079,19 @@ def _add_chart(
     left series stored negative and every label and tick written without the
     sign (``mirrored_number_format``); its categories go on the left axis,
     which the log says when the viewer wrote them on its spine."""
+    from app.services.chart_export import (EMULATED_CHART_KINDS,
+                                           MIRRORED_CHART_KINDS,
+                                           axis_number_format, axis_view,
+                                           chart_tick_px, chart_value_px,
+                                           drawn_kind, emulation_note,
+                                           label_number_format,
+                                           mirrored_number_format,
+                                           series_values, spine_note)
     from pptx.chart.data import CategoryChartData
-    from pptx.enum.chart import (
-        XL_LABEL_POSITION,
-        XL_LEGEND_POSITION,
-        XL_MARKER_STYLE,
-        XL_TICK_LABEL_POSITION,
-        XL_TICK_MARK,
-    )
+    from pptx.enum.chart import (XL_LABEL_POSITION, XL_LEGEND_POSITION,
+                                 XL_MARKER_STYLE, XL_TICK_LABEL_POSITION,
+                                 XL_TICK_MARK)
     from pptx.enum.dml import MSO_LINE_DASH_STYLE
-
-    from app.services.chart_export import (
-        EMULATED_CHART_KINDS,
-        MIRRORED_CHART_KINDS,
-        axis_number_format,
-        axis_view,
-        chart_tick_px,
-        chart_value_px,
-        drawn_kind,
-        emulation_note,
-        label_number_format,
-        mirrored_number_format,
-        series_values,
-        spine_note,
-    )
 
     _slide_w, _slide_h, emu_per_px, pt_per_px = geometry
     chart: dict = item.get("chart") if isinstance(item.get("chart"), dict) else {}
@@ -1796,10 +1786,9 @@ def _add_segment_labels(
     segment too thin for its value stays as clean as on screen. Inked as the
     viewer inks it, from the segment's own colour (``_segment_ink``).
     """
+    from app.services.chart_export import label_number_format, series_values
     from lxml import etree
     from pptx.enum.chart import XL_LABEL_POSITION
-
-    from app.services.chart_export import label_number_format, series_values
 
     written: dict[int, set[int]] = {}
     for label in measured:
@@ -1863,7 +1852,11 @@ def _value_places(measured: list[dict]) -> dict[tuple[int, int], str]:
     places: dict[tuple[int, int], str] = {}
     for label in measured:
         series_index, category = label.get("series"), label.get("category")
-        if label.get("role") == "value" and isinstance(series_index, (int, float)) and isinstance(category, (int, float)):
+        if (
+            label.get("role") == "value"
+            and isinstance(series_index, (int, float))
+            and isinstance(category, (int, float))
+        ):
             places[(int(series_index), int(category))] = str(label.get("placement") or "above")
     return places
 
@@ -1906,7 +1899,11 @@ def _label_widths(measured: list[dict]) -> dict[tuple[int, int], float]:
     widths: dict[tuple[int, int], float] = {}
     for label in measured:
         series_index, category = label.get("series"), label.get("category")
-        if label.get("role") == "value" and isinstance(series_index, (int, float)) and isinstance(category, (int, float)):
+        if (
+            label.get("role") == "value"
+            and isinstance(series_index, (int, float))
+            and isinstance(category, (int, float))
+        ):
             widths[(int(series_index), int(category))] = _number(label.get("w"))
     return widths
 
@@ -2015,7 +2012,11 @@ def _add_fitted_bar_labels(
     lifts: dict[tuple[int, int], float] = {}
     for label in measured:
         series_index, category = label.get("series"), label.get("category")
-        if label.get("role") == "value" and isinstance(series_index, (int, float)) and isinstance(category, (int, float)):
+        if (
+            label.get("role") == "value"
+            and isinstance(series_index, (int, float))
+            and isinstance(category, (int, float))
+        ):
             lifts[(int(series_index), int(category))] = _number(label.get("lift"))
     width = max(1.0, _number(chart_size[0], 1.0))
     height = max(1.0, _number(chart_size[1], 1.0))
@@ -2421,7 +2422,9 @@ def build_native_pptx(
             for members in _subgroup_runs(run):
                 # A seat of an org chart: its shape, its words and its badge,
                 # one group inside the chart's.
-                inner = target.shapes.add_group_shape() if members[0].get("subgroup") and target is not slide else target
+                inner = (
+                    target.shapes.add_group_shape() if members[0].get("subgroup") and target is not slide else target
+                )
                 for item in members:
                     _add_primitive(
                         inner, item, geometry, background, captures, log, slide_number=index + 1, movies=movies

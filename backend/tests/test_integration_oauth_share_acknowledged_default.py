@@ -27,14 +27,13 @@ import contextlib
 import uuid
 from datetime import UTC, datetime
 
+import app.models as _models  # noqa: F401 — side-effect: register all models
 import pytest
+from app.api.v1.integrations import _to_response
+from app.models.integration import Integration
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-
-import app.models as _models  # noqa: F401 — side-effect: register all models
-from app.api.v1.integrations import _to_response
-from app.models.integration import Integration
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

@@ -205,45 +205,37 @@ from app.core.utils import format_exception_message
 from app.services.video_studio import screen_insert, screens
 from app.services.video_studio.frame_owners import FrameOwners
 from app.services.video_studio.pictures import quad_size
-from app.services.video_studio.render_checks import (
-    FAIL,
-    HARNESS_MAX_FRAMES,
-    INSERT_ALIGNMENT,
-    INSERT_BAND_KEY_COLOUR,
-    INSERT_COLOUR_SHIFT,
-    INSERT_CROPPED,
-    INSERT_DROPPED,
-    INSERT_FLATNESS,
-    INSERT_FLICKER,
-    INSERT_FOREGROUND,
-    INSERT_GAP,
-    INSERT_GHOST,
-    INSERT_HALO,
-    INSERT_JITTER,
-    INSERT_MATTE_HALO,
-    INSERT_MATTE_LAG,
-    INSERT_MEASUREMENT_LOST,
-    INSERT_MISSING,
-    INSERT_OCCLUDED,
-    INSERT_PADDED,
-    INSERT_RESIDUAL_KEY,
-    INSERT_RIM,
-    INSERT_SOFT,
-    INSERT_THROUGH_FOREGROUND,
-    KEY_SPILL_OUTSIDE_QUAD,
-    KIND_FIXES,
-    LOGO_LOST,
-    SAME_FRAMES_SECONDS,
-    SURFACE_LOST,
-    UNEXPLAINED_ACTION,
-    WARN,
-    Finding,
-    clock,
-    findings_of,
-    harness_of,
-    insert_reports,
-)
-from app.services.video_studio.spec import INSERT_DEFAULT_LIGHT, INSERT_FADE_SECONDS
+from app.services.video_studio.render_checks import (FAIL, HARNESS_MAX_FRAMES,
+                                                     INSERT_ALIGNMENT,
+                                                     INSERT_BAND_KEY_COLOUR,
+                                                     INSERT_COLOUR_SHIFT,
+                                                     INSERT_CROPPED,
+                                                     INSERT_DROPPED,
+                                                     INSERT_FLATNESS,
+                                                     INSERT_FLICKER,
+                                                     INSERT_FOREGROUND,
+                                                     INSERT_GAP, INSERT_GHOST,
+                                                     INSERT_HALO,
+                                                     INSERT_JITTER,
+                                                     INSERT_MATTE_HALO,
+                                                     INSERT_MATTE_LAG,
+                                                     INSERT_MEASUREMENT_LOST,
+                                                     INSERT_MISSING,
+                                                     INSERT_OCCLUDED,
+                                                     INSERT_PADDED,
+                                                     INSERT_RESIDUAL_KEY,
+                                                     INSERT_RIM, INSERT_SOFT,
+                                                     INSERT_THROUGH_FOREGROUND,
+                                                     KEY_SPILL_OUTSIDE_QUAD,
+                                                     KIND_FIXES, LOGO_LOST,
+                                                     SAME_FRAMES_SECONDS,
+                                                     SURFACE_LOST,
+                                                     UNEXPLAINED_ACTION, WARN,
+                                                     Finding, clock,
+                                                     findings_of, harness_of,
+                                                     insert_reports)
+from app.services.video_studio.spec import (INSERT_DEFAULT_LIGHT,
+                                            INSERT_FADE_SECONDS)
 from app.services.video_studio.surface_refine import ALIGNMENT_MAX_SHARE
 
 # ── What a finding recommends, and what it left out ──
@@ -257,7 +249,12 @@ from app.services.video_studio.surface_refine import ALIGNMENT_MAX_SHARE
 #: insert kept off the transition its missing frames all lie in (:func:`join_action`), or nothing (by design,
 #: its reason said).
 REGENERATE_FLAT, REGENERATE_SHOT, RERECORD_VIEWPORT = "regenerate_flat_screen", "regenerate_shot", "rerecord_viewport"
-GIVE_QUAD, REPLACE_SOURCE, LOWER_LIGHT, NOTHING = "give_quad_corners", "replace_source", "lower_light", UNEXPLAINED_ACTION
+GIVE_QUAD, REPLACE_SOURCE, LOWER_LIGHT, NOTHING = (
+    "give_quad_corners",
+    "replace_source",
+    "lower_light",
+    UNEXPLAINED_ACTION,
+)
 WIDEN_DESPILL, DECLARE_OWN_HUES, AVOID_TRANSITION = "widen_despill", "declare_own_hues", "avoid_transition"
 #: Two inserts back to back on one surface leaving it bare between them (:func:`insert_gaps`): overlap them.
 OVERLAP_INSERTS = "overlap_inserts"
@@ -332,7 +329,11 @@ def excluded_shares(audit: dict) -> dict[str, float]:
     """The mask shares a frame's gates left out of what they judged (``screen_insert.GateMasks``): the source's
     own key hue, what stands in front (``coverage``) and the contain bands, each a share of the quad, those measured."""
     out = {}
-    for name, field in (("source_keyhue", "source_key_hue"), ("coverage", "foreground_share"), ("contain_band", "band_share")):
+    for name, field in (
+        ("source_keyhue", "source_key_hue"),
+        ("coverage", "foreground_share"),
+        ("contain_band", "band_share"),
+    ):
         if audit.get(field) is not None:
             out[name] = round(float(audit[field]), 4)
     return out
@@ -341,7 +342,13 @@ def excluded_shares(audit: dict) -> dict[str, float]:
 def _gate_data(gate: str, audit: dict, value: float, threshold: float, chosen: dict) -> dict:
     """What every frame-by-frame finding carries besides its own: its gate, its value against its threshold,
     the mask shares left out on its worst frame and its one action."""
-    return {"gate": gate, "value": round(float(value), 5), "threshold": threshold, "excluded": excluded_shares(audit), "action": chosen}
+    return {
+        "gate": gate,
+        "value": round(float(value), 5),
+        "threshold": threshold,
+        "excluded": excluded_shares(audit),
+        "action": chosen,
+    }
 
 
 @dataclass(frozen=True)
@@ -463,7 +470,11 @@ class Placed:
     def whole_frames(self, frame_range: tuple[int, int] | None = None) -> list[int]:
         """The output frames it shows whole on (:attr:`whole`), within *frame_range* when given."""
         low, high = frame_range if frame_range is not None else (0, None)
-        return [frame for first, end in self.whole for frame in range(max(first, low), end if high is None else min(end, high))]
+        return [
+            frame
+            for first, end in self.whole
+            for frame in range(max(first, low), end if high is None else min(end, high))
+        ]
 
     def owns_frame(self, frame: int, placements: dict[int, Any] | None = None) -> bool:
         """Whether output *frame* is its scene's for its checks: the one table its flicker, its flicker fact and
@@ -480,7 +491,9 @@ class Placed:
         spot = (placements or {}).get(frame)
         return spot is not None and placed_share(spot) >= PRESENCE_MIN_SHOWN
 
-    def judged_frames(self, placements: dict[int, Any] | None = None, frame_range: tuple[int, int] | None = None) -> list[int]:
+    def judged_frames(
+        self, placements: dict[int, Any] | None = None, frame_range: tuple[int, int] | None = None
+    ) -> list[int]:
         """The output frames its layer is judged drawn on (:func:`missing_frames`): those the page draws it
         on (:attr:`expected`) that are its scene's (:meth:`owns_frame`), within *frame_range* when given."""
         return [frame for frame in self.expected_frames(frame_range) if self.owns_frame(frame, placements)]
@@ -596,8 +609,17 @@ def rest_digest(part: Any) -> str:
     """What a screen insert (*part*, ``timeline.InsertPart``) is drawn by, but its key, its light and its edge despill:
     its source, its quad, its pane and every other field of its overlay, hashed."""
     overlay = part.overlay
-    fields = overlay.model_dump(mode="json", exclude={"key", "light", "despill"}) if hasattr(overlay, "model_dump") else repr(overlay)
-    shown = {"source": [str(part.kind), str(part.ref)], "quad": [list(point) for point in part.quad], "pane": part.pane, "overlay": fields}
+    fields = (
+        overlay.model_dump(mode="json", exclude={"key", "light", "despill"})
+        if hasattr(overlay, "model_dump")
+        else repr(overlay)
+    )
+    shown = {
+        "source": [str(part.kind), str(part.ref)],
+        "quad": [list(point) for point in part.quad],
+        "pane": part.pane,
+        "overlay": fields,
+    }
     return hashlib.sha256(json.dumps(shown, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:16]
 
 
@@ -605,7 +627,11 @@ def key_settings(key: Any) -> dict | None:
     """A screen insert's key as the author set it (``screen_insert.KeySpec``): ``{color, tolerance, feather}``; ``None``."""
     if key is None:
         return None
-    return {"color": str(key.color), "tolerance": round(float(key.tolerance), 4), "feather": round(float(key.feather), 4)}
+    return {
+        "color": str(key.color),
+        "tolerance": round(float(key.tolerance), 4),
+        "feather": round(float(key.feather), 4),
+    }
 
 
 def placed_inserts(
@@ -729,11 +755,21 @@ def _cropped_message(where: Placed, worst: float, when: str, count: int) -> str:
 #: same audits in :func:`_compositing_findings`): the audit field, the evidence kind the frame server keeps the worst
 #: frame under, whether a higher value is worse, when a value fails, the finding's words and its fix.
 _PIXEL_CHECKS: tuple[tuple[str, str, str, bool, Any, Any, str], ...] = (
-    (INSERT_CROPPED, "cropped", "cropped", True, lambda v: v > screen_insert.MAX_CONTENT_CUT, _cropped_message, _CROPPED_FIX),
+    (
+        INSERT_CROPPED,
+        "cropped",
+        "cropped",
+        True,
+        lambda v: v > screen_insert.MAX_CONTENT_CUT,
+        _cropped_message,
+        _CROPPED_FIX,
+    ),
 )
 
 
-def _pixel_findings(where: Placed, frames: dict[int, dict], evidence: dict, at: Any) -> list[tuple[Finding, str | None]]:
+def _pixel_findings(
+    where: Placed, frames: dict[int, dict], evidence: dict, at: Any
+) -> list[tuple[Finding, str | None]]:
     """The findings of :data:`_PIXEL_CHECKS` over the audited *frames* of *where*, each with its worst frame's path."""
     out: list[tuple[Finding, str | None]] = []
     for kind, field, proof_kind, higher_is_worse, fails, message, fix in _PIXEL_CHECKS:
@@ -742,7 +778,11 @@ def _pixel_findings(where: Placed, frames: dict[int, dict], evidence: dict, at: 
             continue
         proof = _worst(evidence.get(proof_kind) or [])
         pick = max if higher_is_worse else min
-        worst_frame = int(proof["frame"]) if proof and int(proof["frame"]) in frames else pick(bad, key=lambda n: frames[n][field])
+        worst_frame = (
+            int(proof["frame"])
+            if proof and int(proof["frame"]) in frames
+            else pick(bad, key=lambda n: frames[n][field])
+        )
         worst = float(frames[worst_frame][field])
         out.append(
             (
@@ -753,7 +793,12 @@ def _pixel_findings(where: Placed, frames: dict[int, dict], evidence: dict, at: 
                     where.scene_id,
                     message(where, worst, clock(at(worst_frame)), len(bad)),
                     FAIL,
-                    {"insert": where.key, "frames": len(bad), "worst": round(worst, 5), "worst_at": round(at(worst_frame), 3)},
+                    {
+                        "insert": where.key,
+                        "frames": len(bad),
+                        "worst": round(worst, 5),
+                        "worst_at": round(at(worst_frame), 3),
+                    },
                     fix=fix,
                 ),
                 proof.get("path") if proof else None,
@@ -802,7 +847,10 @@ def colour_numbers(record: dict) -> str:
         parts.append(f"hue turned {float(record['hue_rotation']):.1f} degrees")
     if record.get("cast") is not None:
         named = screen_insert.hue_name(record.get("cast_hue"))
-        parts.append(f"cast {float(record['cast']):.1f} grey levels" + (f" ({named})" if named and float(record["cast"]) >= 1.0 else ""))
+        parts.append(
+            f"cast {float(record['cast']):.1f} grey levels"
+            + (f" ({named})" if named and float(record["cast"]) >= 1.0 else "")
+        )
     if record.get("saturation") is not None:
         parts.append(f"saturation {float(record['saturation']):.2f}x")
     if record.get("contrast") is not None:
@@ -838,7 +886,10 @@ def _colour_action(where: Placed, record: dict, still: dict | None = None) -> di
             REGENERATE_SHOT,
             "the matte leaves the footage showing through it: generate the shot again with the surface one flat key colour",
         )
-    return action(REPLACE_SOURCE, "the footage shows through the source's translucent pixels: give the insert a source opaque there")
+    return action(
+        REPLACE_SOURCE,
+        "the footage shows through the source's translucent pixels: give the insert a source opaque there",
+    )
 
 
 #: An insert fades in and out over this long (the page's ``insertShown``): a crop is cut once it is whole.
@@ -864,7 +915,9 @@ def crop_window(where: Placed) -> tuple[float, float]:
     return first, last
 
 
-def crop_frames(placed: dict[str, Placed], *, fps: float, frame_range: tuple[int, int] | None = None) -> dict[str, set[int]]:
+def crop_frames(
+    placed: dict[str, Placed], *, fps: float, frame_range: tuple[int, int] | None = None
+) -> dict[str, set[int]]:
     """The output frames whose insert region is kept as a 100 % crop: each insert's first, middle and last
     frame within its :func:`crop_window` - whole, its scene on screen alone -, within *frame_range* (a scene
     preview's window) when given."""
@@ -940,7 +993,10 @@ def _quad_on_frame(box: Any, payload: dict, audit: dict, size: tuple[int, int]) 
     x0, y0, x1, y1 = (float(value) for value in box)
     width, height = size
     return [
-        ((x0 + (float(x) - left) / (right - left) * (x1 - x0)) * width, (y0 + (float(y) - top) / (bottom - top) * (y1 - y0)) * height)
+        (
+            (x0 + (float(x) - left) / (right - left) * (x1 - x0)) * width,
+            (y0 + (float(y) - top) / (bottom - top) * (y1 - y0)) * height,
+        )
         for x, y in quad
     ]
 
@@ -972,9 +1028,13 @@ async def dropped(
         return []
     out_dir = Path(workdir) / "guard"
     out_dir.mkdir(parents=True, exist_ok=True)
-    read = await encoder.extract_frames(video_path, [frame - first_frame for frame in wanted], fps=rate, out_dir=str(out_dir))
+    read = await encoder.extract_frames(
+        video_path, [frame - first_frame for frame in wanted], fps=rate, out_dir=str(out_dir)
+    )
     encoded = {frame: path for frame in wanted if (path := read.get(frame - first_frame)) is not None}
-    return await asyncio.to_thread(judge_dropped, encoded, audits, placed, guard, document, keys, fps=rate, offset=offset)
+    return await asyncio.to_thread(
+        judge_dropped, encoded, audits, placed, guard, document, keys, fps=rate, offset=offset
+    )
 
 
 def key_where_text(where: dict[str, float] | None) -> str:
@@ -1026,9 +1086,8 @@ def judge_dropped(
     failure.
     """
     import numpy as np
-    from PIL import Image
-
     from app.services.video_studio import screen_insert
+    from PIL import Image
 
     rate = max(float(fps), 1.0)
     payloads = {
@@ -1091,7 +1150,9 @@ def judge_dropped(
                 keyed = screen_insert.key_read(picture, corners, keys[key])
                 if keyed.inside > allowed:
                     own = round(allowed - screen_insert.RESIDUAL_FAIL_SHARE, 5)
-                    hits.setdefault(key, []).append((frame, keyed.inside, path, read_on, {**keyed.as_dict(), "source_key_hue": own}))
+                    hits.setdefault(key, []).append(
+                        (frame, keyed.inside, path, read_on, {**keyed.as_dict(), "source_key_hue": own})
+                    )
             if not read:
                 unread.setdefault(key, []).append(frame)
     out: list[tuple[Finding, str | None]] = []
@@ -1289,7 +1350,11 @@ def own_blocks(picture: Any, toned: tuple[Any, Any], corners: list[tuple[float, 
 
     black, white = toned
     weight = np.clip((white - black).mean(axis=2) / 255.0, 0.0, 1.0)
-    own = np.clip((np.asarray(picture, dtype=np.float32)[..., :3] - black) / np.maximum(weight, 1.0 / 255.0)[..., None], 0.0, 255.0)
+    own = np.clip(
+        (np.asarray(picture, dtype=np.float32)[..., :3] - black) / np.maximum(weight, 1.0 / 255.0)[..., None],
+        0.0,
+        255.0,
+    )
     blocks = frame_blocks(own, corners)
     columns, rows = PRESENCE_BLOCKS
     xs = np.linspace(0, weight.shape[1], columns + 1).round().astype(int)
@@ -1450,7 +1515,12 @@ def lost_words(lost: dict) -> str:
             f"(SSIM {float(lost.get('ssim') or 0.0):.2f}) - the gate read another region than the one the page drew it on"
         )
     found = "; ".join(
-        StoredBezel(float(bezel["alignment"]), (int(bezel["measured_at"][0]), int(bezel["measured_at"][1])), str(bezel["by"]), bezel.get("where")).words()
+        StoredBezel(
+            float(bezel["alignment"]),
+            (int(bezel["measured_at"][0]), int(bezel["measured_at"][1])),
+            str(bezel["by"]),
+            bezel.get("where"),
+        ).words()
         for bezel in lost.get("earlier") or []
     )
     drawn, audited = lost.get("drawn_at"), int(lost.get("audited") or 0)
@@ -1543,15 +1613,24 @@ class PresenceGate:
                     self.starts[str(payload["src"])] = float(scene.get("start") or 0.0)
         self.whole = {key: set(where.whole_frames(frame_range)) for key, where in placed.items()}
         self._placed = {key: placements_of(audits.get(key) or {}) for key in placed}
-        self._audits = {key: {int(n): a for n, a in ((audits.get(key) or {}).get("frames") or {}).items()} for key in placed}
+        self._audits = {
+            key: {int(n): a for n, a in ((audits.get(key) or {}).get("frames") or {}).items()} for key in placed
+        }
         #: ``key -> frame -> {"black": path, "white": path}``: its scene painted black and white on a frame blending it.
-        self._blends = {key: {int(n): dict(toned) for n, toned in ((audits.get(key) or {}).get("blend") or {}).items()} for key in placed}
+        self._blends = {
+            key: {int(n): dict(toned) for n, toned in ((audits.get(key) or {}).get("blend") or {}).items()}
+            for key in placed
+        }
         #: ``key -> frame -> [[x0, y0, x1, y1], ...]``, 0-1 of the frame: what its scene draws over it there.
-        self._over = {key: {int(n): list(boxes) for n, boxes in ((audits.get(key) or {}).get("over") or {}).items()} for key in placed}
+        self._over = {
+            key: {int(n): list(boxes) for n, boxes in ((audits.get(key) or {}).get("over") or {}).items()}
+            for key in placed
+        }
         #: ``key -> the frames`` the page draws its layer on that the frame server drew none of (the page log):
         #: those read missing off the encoded frame, shown whole, are its ``insert flickers``.
         self.undrawn = {
-            key: set(missing_frames(where, self._audits[key], frame_range, self._placed[key])) for key, where in placed.items()
+            key: set(missing_frames(where, self._audits[key], frame_range, self._placed[key]))
+            for key, where in placed.items()
         }
         #: ``key -> how many`` frames left too little of its quad uncovered by what its scene draws over it to judge.
         self.covered: dict[str, int] = {}
@@ -1579,7 +1658,10 @@ class PresenceGate:
             near = {
                 frame
                 for first, end, _what in where.blends
-                for frame in (*range(first - PRESENCE_REFERENCE_FRAMES, first), *range(end, end + PRESENCE_REFERENCE_FRAMES))
+                for frame in (
+                    *range(first - PRESENCE_REFERENCE_FRAMES, first),
+                    *range(end, end + PRESENCE_REFERENCE_FRAMES),
+                )
             }
             self.references[key] = {frame for frame in near & self.whole[key] if where.blend_at(frame) is None}
         self.clean: dict[str, dict[int, tuple[float, Any]]] = {}
@@ -1593,7 +1675,9 @@ class PresenceGate:
         #: lost: ``key -> {why, frame, box, read_at, ...}`` (``why``: ``unmeasured``, given, or ``moved``,
         #: :meth:`_looked_around`) - none of their readings said, all of them of another region.
         self.first: dict[str, list[_Read]] = {}
-        self.lost: dict[str, dict] = {key: {"why": "unmeasured", **record} for key, record in (unmeasured or {}).items() if key in placed}
+        self.lost: dict[str, dict] = {
+            key: {"why": "unmeasured", **record} for key, record in (unmeasured or {}).items() if key in placed
+        }
         #: The size the encoded frames are read at, ``(w, h)``: the decoded frame's own.
         self.size: tuple[int, int] | None = None
 
@@ -1620,7 +1704,10 @@ class PresenceGate:
         coarse = np.arange(-MEASURE_SEARCH, MEASURE_SEARCH + 1e-9, MEASURE_STEP)
         best = max(((score(dx, dy), dx, dy) for dx in coarse for dy in coarse), key=lambda hit: hit[0])
         fine = np.arange(-MEASURE_STEP, MEASURE_STEP + 1e-9, MEASURE_STEP / 3)
-        best = max(((score(best[1] + a, best[2] + b), best[1] + a, best[2] + b) for a in fine for b in fine), key=lambda hit: hit[0])
+        best = max(
+            ((score(best[1] + a, best[2] + b), best[1] + a, best[2] + b) for a in fine for b in fine),
+            key=lambda hit: hit[0],
+        )
         found, dx, dy = best
         if found < MEASURE_FOUND_SSIM or found - here < MEASURE_GAIN or max(abs(dx), abs(dy)) < MEASURE_STEP / 2:
             return None
@@ -1684,7 +1771,9 @@ class PresenceGate:
             return 0
         t = frame / self.rate - self.starts.get(key, 0.0)
         at = map_forward([tuple(point) for point in payload["time_map"]], t)
-        return min(max(round(at * float(payload.get("src_fps") or 24.0)), 0), max(int(payload.get("src_frames") or 1) - 1, 0))
+        return min(
+            max(round(at * float(payload.get("src_fps") or 24.0)), 0), max(int(payload.get("src_frames") or 1) - 1, 0)
+        )
 
     def needs(self, frame: int) -> list[tuple[str, int]]:
         """``(insert, source frame)`` the reading of output *frame* compares with: the one expected, and either side."""
@@ -1693,16 +1782,19 @@ class PresenceGate:
             if frame not in self.whole.get(key, ()):
                 continue
             index = self.source_index(key, frame)
-            out.extend((key, n) for n in ((index - 1, index, index + 1) if self.payloads.get(key, {}).get("kind") == "video" else (0,)) if n >= 0)
+            out.extend(
+                (key, n)
+                for n in ((index - 1, index, index + 1) if self.payloads.get(key, {}).get("kind") == "video" else (0,))
+                if n >= 0
+            )
         return out
 
     def _expected(self, key: str, picture: Any, grid: tuple[int, int], frame: int) -> tuple[Any, Any] | None:
         """``(luma, mask)`` of the source *picture* (Pillow) as its quad shows it on output *frame*, on *grid*: pushed,
         fitted as drawn - a contain fit's bands out of the mask."""
         import numpy as np
-        from PIL import Image
-
         from app.services.video_studio.pictures import fitted
+        from PIL import Image
 
         source = self.inserts.get(key)
         payload = self.payloads.get(key) or {}
@@ -1712,7 +1804,9 @@ class PresenceGate:
             into = frame / self.rate - self.starts.get(key, 0.0) - float(payload.get("t0") or 0.0)
             shown = screen_insert.zoomed(shown, zoom, min(max(into, zoom.start), zoom.end))
         fit = str(getattr(source, "fit", None) or payload.get("fit") or "cover")
-        shaped = fitted(shown, grid[0], grid[1], fit, pad=screen_insert.LETTERBOX).resize(grid, Image.Resampling.BILINEAR)
+        shaped = fitted(shown, grid[0], grid[1], fit, pad=screen_insert.LETTERBOX).resize(
+            grid, Image.Resampling.BILINEAR
+        )
         rgba = np.asarray(shaped, dtype=np.float32)
         return _luma(rgba), rgba[..., 3] > 127
 
@@ -1733,7 +1827,14 @@ class PresenceGate:
         return str(path)
 
     def _miss(
-        self, key: str, frame: int, why: str, value: float | None, colour: str | None, picture: Any, alpha: float | None = None
+        self,
+        key: str,
+        frame: int,
+        why: str,
+        value: float | None,
+        colour: str | None,
+        picture: Any,
+        alpha: float | None = None,
     ) -> None:
         kept = self.missing.setdefault(key, [])
         # The first frame of each finding it may make kept as its evidence: its layer not drawn, its source missing.
@@ -1799,10 +1900,17 @@ class PresenceGate:
             if picture.size != size:
                 picture = picture.resize(size, Image.Resampling.BILINEAR)
             whole.append(np.asarray(picture, dtype=np.float32))
-            read.append(np.asarray(screen_insert.rectified(np.ascontiguousarray(np.asarray(picture)), corners, grid, rim=0.0), dtype=np.float32))
+            read.append(
+                np.asarray(
+                    screen_insert.rectified(np.ascontiguousarray(np.asarray(picture)), corners, grid, rim=0.0),
+                    dtype=np.float32,
+                )
+            )
         black, white = read
         weight = np.clip((white - black).mean(axis=2) / 255.0, 0.0, 1.0)
-        rgb = np.clip((np.asarray(seen_rgb, dtype=np.float32) - black) / np.maximum(weight, 1.0 / 255.0)[..., None], 0.0, 255.0)
+        rgb = np.clip(
+            (np.asarray(seen_rgb, dtype=np.float32) - black) / np.maximum(weight, 1.0 / 255.0)[..., None], 0.0, 255.0
+        )
         return rgb, weight >= PRESENCE_MIN_SHOWN, float(weight.mean()), (whole[0], whole[1])
 
     def read(self, frame: int, picture: Any, sources: dict[tuple[str, int], Any] | None = None) -> None:
@@ -1825,7 +1933,12 @@ class PresenceGate:
                 # Unmeasured: nothing read of it is of the region it is drawn on - its first frame of its own
                 # shown whole is what its finding names and shows, cut from this decoded frame.
                 if "frame" not in lost and spot is not None and whole and owned and placed_share(spot) >= BLEND_WHOLE:
-                    lost.update(frame=frame, box=[round(float(v), 5) for v in spot[:4]], read_at=list(size), path=self._keep(frame, picture))
+                    lost.update(
+                        frame=frame,
+                        box=[round(float(v), 5) for v in spot[:4]],
+                        read_at=list(size),
+                        path=self._keep(frame, picture),
+                    )
                 continue
             if spot is None:
                 # Shown whole there and placed on the frame beside it: the page drew no layer of it on this one.
@@ -1865,7 +1978,9 @@ class PresenceGate:
                     # Most of it gone into the scene beside it: not judged, said as a fact.
                     self.faint[key] = self.faint.get(key, 0) + 1
                 continue
-            if float(audit.get("foreground_share") or 0.0) > PRESENCE_MAX_FOREGROUND or (payload.get("track") and not audit.get("refined")):
+            if float(audit.get("foreground_share") or 0.0) > PRESENCE_MAX_FOREGROUND or (
+                payload.get("track") and not audit.get("refined")
+            ):
                 self.unjudged[key] = self.unjudged.get(key, 0) + 1
                 continue
             quad_w, quad_h = quad_size(tuple(tuple(point) for point in corners))
@@ -1916,11 +2031,28 @@ class PresenceGate:
             if alpha is None and shown >= BLEND_WHOLE and len(first) < MEASURE_FRAMES:
                 # One of its first frames read whole: what the gate's own measurement is checked on.
                 kept = [(luma, mask) for (luma, _m), mask in zip(expected, masks, strict=True)]
-                first.append(_Read(frame, picture, [tuple(point) for point in corners], grid, kept, [round(float(v), 5) for v in spot[:4]]))
+                first.append(
+                    _Read(
+                        frame,
+                        picture,
+                        [tuple(point) for point in corners],
+                        grid,
+                        kept,
+                        [round(float(v), 5) for v in spot[:4]],
+                    )
+                )
             seen_detail = detail_variance(seen, masks[0])
-            scores = [s for (luma, _m), mask in zip(expected, masks, strict=True) if (s := structural_similarity(seen, luma, mask)) is not None]
+            scores = [
+                s
+                for (luma, _m), mask in zip(expected, masks, strict=True)
+                if (s := structural_similarity(seen, luma, mask)) is not None
+            ]
             recognised = bool(scores) and max(scores) >= PRESENCE_SSIM_MIN
-            if seen_detail < FLAT_VAR_MIN and max(detail_variance(luma, mask) for (luma, _m), mask in zip(expected, masks, strict=True)) >= FLAT_VAR_MIN:
+            if (
+                seen_detail < FLAT_VAR_MIN
+                and max(detail_variance(luma, mask) for (luma, _m), mask in zip(expected, masks, strict=True))
+                >= FLAT_VAR_MIN
+            ):
                 window = self.placed[key].blend_at(frame)
                 if recognised:
                     # Its source's structure is there: a dark UI of dim text, dimmed further by a crossfade or an
@@ -1938,8 +2070,12 @@ class PresenceGate:
                 if window is not None:
                     # Read unblended, the scene beside it is taken away: its own layer - its quad and the frame
                     # around it - is what the transition dims or blurs, never the bright text of the scene coming in.
-                    blocks = own_blocks(picture, toned, corners) if toned is not None else frame_blocks(picture, corners)
-                    self.pending.setdefault(key, []).append(_Dimmed(frame, window, seen_detail, colour, blocks, picture, alpha))
+                    blocks = (
+                        own_blocks(picture, toned, corners) if toned is not None else frame_blocks(picture, corners)
+                    )
+                    self.pending.setdefault(key, []).append(
+                        _Dimmed(frame, window, seen_detail, colour, blocks, picture, alpha)
+                    )
                     self._settle(key)
                     _unrecord(first, frame)
                     continue
@@ -1963,7 +2099,11 @@ class PresenceGate:
         kept = []
         for held in self.pending.get(key, []):
             first, end, what = held.window
-            beside = [n for n in self.clean.get(key, {}) if first - PRESENCE_REFERENCE_FRAMES <= n < first or end <= n < end + PRESENCE_REFERENCE_FRAMES]
+            beside = [
+                n
+                for n in self.clean.get(key, {})
+                if first - PRESENCE_REFERENCE_FRAMES <= n < first or end <= n < end + PRESENCE_REFERENCE_FRAMES
+            ]
             if not beside and not final:
                 kept.append(held)
                 continue
@@ -2000,7 +2140,14 @@ class PresenceGate:
                 # Shown whole on none of the frames read here: nothing of it is measured, nothing is said of it.
                 continue
             # Its measurement lost: a block of its own, never its readings of another region.
-            out.by_key[key] = {"frames": 0, "missing": 0, "unjudged": 0, "joins": 0, "joins_missing": 0, "lost": dict(lost)}
+            out.by_key[key] = {
+                "frames": 0,
+                "missing": 0,
+                "unjudged": 0,
+                "joins": 0,
+                "joins_missing": 0,
+                "lost": dict(lost),
+            }
             out.findings.append((self._lost_finding(key, lost), lost.get("path")))
         for key, where in self.placed.items():
             if key in self.lost:
@@ -2063,11 +2210,17 @@ class PresenceGate:
             frame, why, value, colour, _path, alpha = lost[0]
             path = next((hit[4] for hit in lost if hit[4]), None)
             lost_joins = [hit for hit in lost if where.at_join(hit[0])]
-            chosen = join_action(self.document, where, [hit[0] for hit in lost], fps=self.rate) or action(NOTHING, unexplained)
+            chosen = join_action(self.document, where, [hit[0] for hit in lost], fps=self.rate) or action(
+                NOTHING, unexplained
+            )
             fix = chosen["text"]
             words = self._missing_words(where, lost[0])
             # On a transition's frame, the insert's alpha there: a real loss and a blend are told apart.
-            blend = f" (the insert at alpha {alpha:.2f} there, blended with the scene beside it)" if alpha is not None else ""
+            blend = (
+                f" (the insert at alpha {alpha:.2f} there, blended with the scene beside it)"
+                if alpha is not None
+                else ""
+            )
             at = max(0.0, frame / self.rate - self.offset)
             out.findings.append(
                 (
@@ -2089,11 +2242,17 @@ class PresenceGate:
                             **({"value": round(float(value), 5)} if value is not None else {}),
                             **({"colour": colour} if colour else {}),
                             **({"alpha": round(float(alpha), 3)} if alpha is not None else {}),
-                            **({"key_where": placed_where} if (placed_where := self.key_where.get(key, {}).get(frame)) else {}),
+                            **(
+                                {"key_where": placed_where}
+                                if (placed_where := self.key_where.get(key, {}).get(frame))
+                                else {}
+                            ),
                             "transition": bool(lost_joins),
                             "span": _plan_span(frame, lost[-1][0], self.rate),
                             "gate": "presence",
-                            "threshold": {"flat": FLAT_VAR_MIN, "absent": PRESENCE_SSIM_MIN}.get(why, screen_insert.RESIDUAL_FAIL_SHARE),
+                            "threshold": {"flat": FLAT_VAR_MIN, "absent": PRESENCE_SSIM_MIN}.get(
+                                why, screen_insert.RESIDUAL_FAIL_SHARE
+                            ),
                             "action": chosen,
                         },
                         fix=fix,
@@ -2115,7 +2274,9 @@ class PresenceGate:
             "not_placed": "the page placed no layer of it",
         }[why]
         if why == "flat" and (window := where.blend_at(frame)) is not None:
-            words += f", inside the {window[2]}: flat against the frame around it, which the transition dims or blurs less"
+            words += (
+                f", inside the {window[2]}: flat against the frame around it, which the transition dims or blurs less"
+            )
         return words
 
     def _not_drawn_finding(self, key: str, where: Placed, gone: list[tuple]) -> tuple[Finding, str | None]:
@@ -2128,7 +2289,9 @@ class PresenceGate:
         chosen = action(NOTHING, "nothing in the video causes it: render again, and report the render if it stays")
         on_joins = f", {len(joined)} on its scene's join with another" if joined else ""
         named = (
-            f"frames {', '.join(str(n) for n in frames[:-1])} and {last}" if 1 < len(frames) <= MAX_NAMED_FRAMES else f"frame {first}"
+            f"frames {', '.join(str(n) for n in frames[:-1])} and {last}"
+            if 1 < len(frames) <= MAX_NAMED_FRAMES
+            else f"frame {first}"
         )
         lost = len(frames) > HARNESS_MAX_FRAMES
         at = max(0.0, first / self.rate - self.offset)
@@ -2182,9 +2345,8 @@ class _SourceFrames:
     async def get(self, wanted: list[tuple[str, int]]) -> dict[tuple[str, int], Any]:
         import asyncio
 
-        from PIL import Image
-
         from app.services.video_studio import encoder
+        from PIL import Image
 
         out: dict[tuple[str, int], Any] = {}
         for key, index in wanted:
@@ -2435,7 +2597,9 @@ async def _store_place(place: PresencePlace) -> None:
     except asyncio.CancelledError:
         raise
     except Exception as exc:  # best effort: the next place goes again
-        logging.getLogger(__name__).info("Presence gate: its place not stored beside the render: %s", format_exception_message(exc))
+        logging.getLogger(__name__).info(
+            "Presence gate: its place not stored beside the render: %s", format_exception_message(exc)
+        )
 
 
 async def presence(
@@ -2477,7 +2641,6 @@ async def presence(
     from pathlib import Path
 
     import numpy as np
-
     from app.services.video_studio import encoder
 
     gate = PresenceGate(
@@ -2544,16 +2707,24 @@ def _meeting(spans: list, others: list) -> list[list]:
     return [
         span
         for span in spans
-        if any(float(span[0]) <= float(o[1]) + SAME_FRAMES_SECONDS and float(o[0]) <= float(span[1]) + SAME_FRAMES_SECONDS for o in others)
+        if any(
+            float(span[0]) <= float(o[1]) + SAME_FRAMES_SECONDS and float(o[0]) <= float(span[1]) + SAME_FRAMES_SECONDS
+            for o in others
+        )
     ]
 
 
 def _within(span: list, spans: list) -> bool:
     """Whether *span* lies inside one of *spans* (plan seconds), to ``render_checks.SAME_FRAMES_SECONDS``."""
-    return any(float(s[0]) - SAME_FRAMES_SECONDS <= float(span[0]) and float(span[1]) <= float(s[1]) + SAME_FRAMES_SECONDS for s in spans)
+    return any(
+        float(s[0]) - SAME_FRAMES_SECONDS <= float(span[0]) and float(span[1]) <= float(s[1]) + SAME_FRAMES_SECONDS
+        for s in spans
+    )
 
 
-def agree_on_joins(found: Presence, earlier: dict[str, list[dict]], placed: dict[str, Placed], *, offset: float = 0.0) -> list[str]:
+def agree_on_joins(
+    found: Presence, earlier: dict[str, list[dict]], placed: dict[str, Placed], *, offset: float = 0.0
+) -> list[str]:
     """*found* held to what earlier drawings of the same joins read of each insert (*earlier*,
     ``render_checks.join_readings``). Two drawings of one join - the preview of each scene beside it, a whole render -
     read the same frames of the plan: where one reads an insert present and the other missing, the measure sits on its
@@ -2582,11 +2753,17 @@ def agree_on_joins(found: Presence, earlier: dict[str, list[dict]], placed: dict
                 said += ", not a finding" if key in dropped else "; its other missing frames stay a finding"
             notes.append(f"{said} - the two drawings disagree on a measure at its threshold there.")
             break
-    found.findings = [hit for hit in found.findings if not (hit[0].data.get("gate") == "presence" and hit[0].data.get("insert") in dropped)]
+    found.findings = [
+        hit
+        for hit in found.findings
+        if not (hit[0].data.get("gate") == "presence" and hit[0].data.get("insert") in dropped)
+    ]
     return notes
 
 
-def overruns(audits: dict[str, dict], placed: dict[str, Placed], document: dict, *, fps: float, offset: float = 0.0) -> list[Finding]:
+def overruns(
+    audits: dict[str, dict], placed: dict[str, Placed], document: dict, *, fps: float, offset: float = 0.0
+) -> list[Finding]:
     """An ``insert_missing`` finding for each insert that runs to its scene's end whose scene a frame painted at or
     past its painted end, or asked partly shown once in (``overrun`` in *audits*, the page's and the frame
     server's - ``timeline.whole_frames``): naming the scene, the second, its length and its painted end."""
@@ -2619,7 +2796,9 @@ def overruns(audits: dict[str, dict], placed: dict[str, Placed], document: dict,
             )
         else:
             what = f"its scene's footage painted at t={t:.3f} s of the scene, at or past its painted end"
-        fix = "nothing in the spec causes it and rendering again draws the same frame: report the render with this frame"
+        fix = (
+            "nothing in the spec causes it and rendering again draws the same frame: report the render with this frame"
+        )
         out.append(
             Finding(
                 INSERT_MISSING,
@@ -2693,13 +2872,21 @@ def insert_gaps(
         if not isinstance(scene, dict):
             continue
         start, end = float(scene.get("start") or 0.0), float(scene.get("end") or 0.0)
-        payloads = [p for p in scene.get("inserts") or [] if isinstance(p, dict) and (placed is None or str(p.get("src")) in placed)]
+        payloads = [
+            p
+            for p in scene.get("inserts") or []
+            if isinstance(p, dict) and (placed is None or str(p.get("src")) in placed)
+        ]
         ordered = sorted(payloads, key=lambda p: float(p.get("t0") or 0.0))
         for index, first in enumerate(ordered):
             if first.get("to_end"):
                 continue
             t1 = float(first.get("t1") or 0.0)
-            after = [p for p in ordered[index + 1 :] if _same_surface(first, p) and float(p.get("t0") or 0.0) >= t1 - INSERT_FADE_SECONDS]
+            after = [
+                p
+                for p in ordered[index + 1 :]
+                if _same_surface(first, p) and float(p.get("t0") or 0.0) >= t1 - INSERT_FADE_SECONDS
+            ]
             if not after:
                 continue
             nxt = after[0]
@@ -2781,7 +2968,14 @@ def _runs(frames: list[int]) -> list[tuple[int, int]]:
 #: The fields of a frame's audit that are the bezel finder's reading on it (:func:`bezel_readings`): set aside
 #: together, the frame then read as one where no bezel was found - the bezel read against a static insert's lock
 #: (``alignment_drift``) among them.
-BEZEL_READING_FIELDS = ("alignment", "alignment_found", "alignment_sides", "alignment_drift", "drift_sides", "bezel_found")
+BEZEL_READING_FIELDS = (
+    "alignment",
+    "alignment_found",
+    "alignment_sides",
+    "alignment_drift",
+    "drift_sides",
+    "bezel_found",
+)
 
 
 @dataclass(frozen=True)
@@ -2828,7 +3022,9 @@ def stored_bezel(records: list[dict]) -> StoredBezel | None:
     return None
 
 
-def earlier_bezels(key: str, measured: dict[str, Any] | None, passed: dict[str, list[dict]] | None) -> list[StoredBezel]:
+def earlier_bezels(
+    key: str, measured: dict[str, Any] | None, passed: dict[str, list[dict]] | None
+) -> list[StoredBezel]:
     """Every measure of the insert *key*'s bezel kept before this render: each drawing of the same shot and spec
     that found it (*passed*, :func:`stored_bezel`) and its save's (*measured*, ``insert_bezels.Measured``) - how far off
     it the quad was, and the size each read it at."""
@@ -2864,11 +3060,19 @@ def unmeasured(
         if any(_alignment_of(audit) is not None for audit in frames.values()):
             continue
         placements = placements_of(part)
-        if not any(placed_share(placements[n]) >= BLEND_WHOLE for n in where.judged_frames(placements, frame_range) if n in placements):
+        if not any(
+            placed_share(placements[n]) >= BLEND_WHOLE
+            for n in where.judged_frames(placements, frame_range)
+            if n in placements
+        ):
             continue
         earlier = earlier_bezels(key, measured, passed)
         if earlier:
-            out[key] = {"earlier": [bezel.as_dict() for bezel in earlier], "audited": len(frames), "drawn_at": _size_of(frames)}
+            out[key] = {
+                "earlier": [bezel.as_dict() for bezel in earlier],
+                "audited": len(frames),
+                "drawn_at": _size_of(frames),
+            }
     return out
 
 
@@ -2925,7 +3129,13 @@ def bezel_readings(
             continue
         size = _size_of({n: frames[n] for n in joined})
         stored = stored_bezel(passed_records(passed, key))
-        if scene_id is not None and where.scene_id != scene_id and stored is not None and size and tuple(size) != stored.size:
+        if (
+            scene_id is not None
+            and where.scene_id != scene_id
+            and stored is not None
+            and size
+            and tuple(size) != stored.size
+        ):
             out.audits[key] = _set_aside(part, joined, bezel_stored=stored.as_dict())
             out.facts.append(
                 f"{where.label}, drawn on this preview's join with scene {where.scene_id} at {size[0]}x{size[1]}: "
@@ -2940,13 +3150,16 @@ def bezel_readings(
         lower = {
             n
             for n in joined
-            if 0 < _pixels(frames[n].get("size")) < _pixels(read_at) and abs(off_bezel(frames[n]) - reference) > ALIGNMENT_MAX_SHARE
+            if 0 < _pixels(frames[n].get("size")) < _pixels(read_at)
+            and abs(off_bezel(frames[n]) - reference) > ALIGNMENT_MAX_SHARE
         }
         if not lower:
             continue
         worst = max(lower, key=lambda n: off_bezel(frames[n]))
         drawn = frames[worst]["size"]
-        out.audits[key] = _set_aside(part, lower, bezel_discarded={"frames": len(lower), "worst": round(off_bezel(frames[worst]), 5)})
+        out.audits[key] = _set_aside(
+            part, lower, bezel_discarded={"frames": len(lower), "worst": round(off_bezel(frames[worst]), 5)}
+        )
         out.infra.append(
             f"bezel finder, {where.label}: {len(lower)} frame{'s' if len(lower) != 1 else ''} of its scene's joins drawn at "
             f"{int(drawn[0])}x{int(drawn[1])} read its quad up to {off_bezel(frames[worst]) * 100:.2f}% of the frame's width "
@@ -3008,7 +3221,9 @@ def findings(
         evidence = part.get("evidence") or {}
         earlier_of_key = (earlier or {}).get(key)
         # On any frame: the insert drawn where the mask every gate reads says something stands in front.
-        over = sorted(n for n, audit in frames.items() if (audit.get("covered") or 0.0) > screen_insert.MAX_COVERED_SHARE)
+        over = sorted(
+            n for n, audit in frames.items() if (audit.get("covered") or 0.0) > screen_insert.MAX_COVERED_SHARE
+        )
         if over:
             proof = _worst(evidence.get("covered") or [])
             worst_frame = int(proof["frame"]) if proof else max(over, key=lambda n: frames[n]["covered"])
@@ -3080,13 +3295,21 @@ def findings(
         # On MIN_FAILING_FRAMES frames at least: a frame of noise never shifts an insert's colours.
         if enough(shifted, len(frames)):
             proof = _worst(evidence.get("colour") or [])
-            worst_frame = int(proof["frame"]) if proof and int(proof["frame"]) in frames else max(shifted, key=lambda n: colour_bad(frames[n]))
+            worst_frame = (
+                int(proof["frame"])
+                if proof and int(proof["frame"]) in frames
+                else max(shifted, key=lambda n: colour_bad(frames[n]))
+            )
             worst = frames[worst_frame]
             value = max(colour_bad(frames[n]) for n in shifted)
             still = unchanged(where, "colour", value, earlier_of_key)
             chosen = _colour_action(where, worst, still)
             crossing = worst.get("foreground_share")
-            covered = f"; what stands in front covers {float(crossing):.0%} of the quad there and is left out" if crossing else ""
+            covered = (
+                f"; what stands in front covers {float(crossing):.0%} of the quad there and is left out"
+                if crossing
+                else ""
+            )
             mine.append(
                 (
                     Finding(
@@ -3457,10 +3680,16 @@ def _front_findings(
     ``key_spill_outside_quad`` - the key's hue past the quad on more than ``screen_insert.SPILL_MIN_SHARE`` of the
     frame, on any frame, the whole frame kept."""
     out: list[tuple[Finding, str | None]] = []
-    through = sorted(n for n, audit in frames.items() if (audit.get("through") or 0.0) > screen_insert.MAX_THROUGH_SHARE)
+    through = sorted(
+        n for n, audit in frames.items() if (audit.get("through") or 0.0) > screen_insert.MAX_THROUGH_SHARE
+    )
     if through:
         proof = _worst(evidence.get("through") or [])
-        worst_frame = int(proof["frame"]) if proof and int(proof["frame"]) in frames else max(through, key=lambda n: float(frames[n]["through"]))
+        worst_frame = (
+            int(proof["frame"])
+            if proof and int(proof["frame"]) in frames
+            else max(through, key=lambda n: float(frames[n]["through"]))
+        )
         worst = float(frames[worst_frame].get("through") or 0.0)
         kept = "; its worst stretch kept at 100%" if _worst(evidence.get("through_crop") or []) is not None else ""
         chosen = action(REGENERATE_SHOT, _told_apart(where))
@@ -3502,7 +3731,9 @@ def _front_findings(
     if ghosts and (len(ghosts) > GHOST_FRAME_SHARE * len(frames) or run_long):
         proof = _worst(evidence.get("ghost") or [])
         worst_frame = (
-            int(proof["frame"]) if proof and int(proof["frame"]) in ghosts else min(ghosts, key=lambda n: float(frames[n]["front_confidence"]))
+            int(proof["frame"])
+            if proof and int(proof["frame"]) in ghosts
+            else min(ghosts, key=lambda n: float(frames[n]["front_confidence"]))
         )
         run = run or (ghosts[0], ghosts[0])
         run_words = (
@@ -3545,10 +3776,16 @@ def _front_findings(
                 proof.get("path") if proof else None,
             )
         )
-    spilled = sorted(n for n, audit in frames.items() if (audit.get("key_spill") or 0.0) > screen_insert.SPILL_MIN_SHARE)
+    spilled = sorted(
+        n for n, audit in frames.items() if (audit.get("key_spill") or 0.0) > screen_insert.SPILL_MIN_SHARE
+    )
     if spilled:
         proof = _worst(evidence.get("spill") or [])
-        worst_frame = int(proof["frame"]) if proof and int(proof["frame"]) in frames else max(spilled, key=lambda n: float(frames[n]["key_spill"]))
+        worst_frame = (
+            int(proof["frame"])
+            if proof and int(proof["frame"]) in frames
+            else max(spilled, key=lambda n: float(frames[n]["key_spill"]))
+        )
         worst = float(frames[worst_frame].get("key_spill") or 0.0)
         box = frames[worst_frame].get("key_spill_box")
         around = f" around {_box_words(box)}" if isinstance(box, list | tuple) and len(box) == 4 else ""
@@ -3678,9 +3915,14 @@ def disagreeing(
             continue
         named = f"{record.get('stage') or 'drawing'} {record.get('id') or ''}".strip()
         cause = disagreement_cause(record, fps)
-        data = {**finding.data, "disagrees": {"stage": record.get("stage"), "id": record.get("id"), "gate": gate, "cause": cause}}
+        data = {
+            **finding.data,
+            "disagrees": {"stage": record.get("stage"), "id": record.get("id"), "gate": gate, "cause": cause},
+        }
         message = f"disagrees with {named}: {finding.message}; they disagree because {cause}"
-        out.append((dataclasses.replace(finding, severity=WARN, message=message, data=data, code=None, params=None), proof))
+        out.append(
+            (dataclasses.replace(finding, severity=WARN, message=message, data=data, code=None, params=None), proof)
+        )
     return out
 
 
@@ -3740,14 +3982,20 @@ def soft(placed: dict[str, Placed], *, offset: float = 0.0, span: tuple[float, f
                 f"{int(quad[0])}x{int(quad[1])} px at the render's size: {float(value):.2f} source pixels per pixel "
                 f"(at least {screen_insert.MIN_DENSITY:g}) - {fix}",
                 FAIL,
-                {"insert": where.key, **record, **({"source_kind": where.source[0], "source_id": where.source[1]} if where.source else {})},
+                {
+                    "insert": where.key,
+                    **record,
+                    **({"source_kind": where.source[0], "source_id": where.source[1]} if where.source else {}),
+                },
                 fix=fix,
             )
         )
     return out
 
 
-def _points_on_frame(quad: Any, footage: tuple[int, int] | None, size: tuple[int, int]) -> tuple[tuple[float, float], ...]:
+def _points_on_frame(
+    quad: Any, footage: tuple[int, int] | None, size: tuple[int, int]
+) -> tuple[tuple[float, float], ...]:
     """*quad*'s corners (0-1 across its footage) in render pixels of a frame of *size* the footage, of *footage* size
     (the frame's when unknown), covers, from the footage's top left corner."""
     width, height = size
@@ -3762,7 +4010,9 @@ def quad_on_frame(quad: Any, footage: tuple[int, int] | None, size: tuple[int, i
     return quad_size(_points_on_frame(quad, footage, size))
 
 
-def box_on_frame(quad: Any, footage: tuple[int, int] | None, size: tuple[int, int]) -> tuple[float, float, float, float]:
+def box_on_frame(
+    quad: Any, footage: tuple[int, int] | None, size: tuple[int, int]
+) -> tuple[float, float, float, float]:
     """``(left, top, right, bottom)`` of *quad* on a frame of *size*, as :func:`quad_on_frame` places it: where two
     surfaces stand to each other."""
     points = _points_on_frame(quad, footage, size)
@@ -3874,7 +4124,12 @@ def _soft_surfaces(
     for scene in spec.scenes:
         shot = scene.clip_id if scene.type == "clip" else None
         record = screens_replaced.get(shot or "") if shot else None
-        if not isinstance(record, dict) or not record.get("picture_size") or not record.get("quad") or not record.get("start_size"):
+        if (
+            not isinstance(record, dict)
+            or not record.get("picture_size")
+            or not record.get("quad")
+            or not record.get("start_size")
+        ):
             continue
         start_w, start_h = (max(float(v), 1.0) for v in record["start_size"])
         src_w, src_h = footage.get(scene.id or "") or (start_w, start_h)
@@ -3986,7 +4241,8 @@ def soft_by_quality(
     read at the largest - a source the size it names there is sharp at every
     quality.
     """
-    from app.services.video_studio.spec import QUALITY_PRESETS, RENDER_QUALITIES, output_size
+    from app.services.video_studio.spec import (QUALITY_PRESETS,
+                                                RENDER_QUALITIES, output_size)
 
     ordered = sorted(dict.fromkeys(qualities or RENDER_QUALITIES), key=lambda name: QUALITY_PRESETS[name].short_side)
     found: dict[str, tuple[Soft, list[str]]] = {}
@@ -4039,14 +4295,14 @@ def quad_window(surfaces: list[Surface], viewport: tuple[int, int]) -> tuple[int
     """The window a recording drawn on *surfaces* is made at: *viewport*'s width, its height from the proportions
     of the largest surface's quad - its frames fill the quad, a contain fit leaves no band -, held within the windows a
     recording takes (``spec``'s, its width given way where its height reaches a bound)."""
-    from app.services.video_studio.spec import (
-        MAX_VIEWPORT_HEIGHT,
-        MAX_VIEWPORT_WIDTH,
-        MIN_VIEWPORT_HEIGHT,
-        MIN_VIEWPORT_WIDTH,
-    )
+    from app.services.video_studio.spec import (MAX_VIEWPORT_HEIGHT,
+                                                MAX_VIEWPORT_WIDTH,
+                                                MIN_VIEWPORT_HEIGHT,
+                                                MIN_VIEWPORT_WIDTH)
 
-    quad_w, quad_h = max(surfaces, key=lambda surface: surface.quad[0] * surface.quad[1]).quad if surfaces else (0.0, 0.0)
+    quad_w, quad_h = (
+        max(surfaces, key=lambda surface: surface.quad[0] * surface.quad[1]).quad if surfaces else (0.0, 0.0)
+    )
     if quad_w <= 0 or quad_h <= 0:
         return viewport
     aspect = quad_w / quad_h
@@ -4073,7 +4329,9 @@ def recording_for(
     gate's own measure: what it sizes is what the gate passes.
     """
     from app.services.video_studio.insert_legibility import RECORD_RATIOS
-    from app.services.video_studio.spec import MAX_BROWSER_ZOOM, MAX_VIEWPORT_HEIGHT, MAX_VIEWPORT_WIDTH
+    from app.services.video_studio.spec import (MAX_BROWSER_ZOOM,
+                                                MAX_VIEWPORT_HEIGHT,
+                                                MAX_VIEWPORT_WIDTH)
 
     width, height = viewport
 
@@ -4124,7 +4382,11 @@ class SoftTake:
         soft, recording = self.soft, self.recording
         source_w, source_h = soft.density.source if soft.density is not None else (0, 0)
         quad_w, quad_h = soft.surface.quad if soft.surface is not None else (0.0, 0.0)
-        pushed = f", pushed in {soft.surface.push:g}x by its zoom" if soft.surface is not None and soft.surface.push > 1 else ""
+        pushed = (
+            f", pushed in {soft.surface.push:g}x by its zoom"
+            if soft.surface is not None and soft.surface.push > 1
+            else ""
+        )
         value = soft.density.value if soft.density is not None else 0.0
         head = (
             f"{timeline.insert_label(soft.where)} draws take `{soft.source[1]}` ({source_w}x{source_h} px) on a quad "
@@ -4170,7 +4432,9 @@ def soft_takes(
 
     soft = [
         item
-        for item in _soft_surfaces(spec, size, sources=sources, footage=footage, pixel_ratios=pixel_ratios, screens_replaced={})
+        for item in _soft_surfaces(
+            spec, size, sources=sources, footage=footage, pixel_ratios=pixel_ratios, screens_replaced={}
+        )
         if item.source[0] == "take"
     ]
     if not soft:
@@ -4215,7 +4479,12 @@ def soft_screens(
         scene_id = scene.get("id")
         shot = shots.get(scene_id or "")
         record = screens_replaced.get(shot or "") if shot else None
-        if not isinstance(record, dict) or not record.get("picture_size") or not record.get("quad") or not record.get("start_size"):
+        if (
+            not isinstance(record, dict)
+            or not record.get("picture_size")
+            or not record.get("quad")
+            or not record.get("start_size")
+        ):
             continue
         start = float(scene.get("start") or 0.0)
         end = float(scene.get("end") or start)
@@ -4250,7 +4519,9 @@ def soft_screens(
     return out
 
 
-def _worst_of(frames: dict[int, dict], failing: list[int], field: str, evidence: dict, kind: str, *, lowest: bool = False) -> tuple[int, float, str | None]:
+def _worst_of(
+    frames: dict[int, dict], failing: list[int], field: str, evidence: dict, kind: str, *, lowest: bool = False
+) -> tuple[int, float, str | None]:
     """The worst of *failing* frames by *field* (the lowest with *lowest*), its value and the evidence kept for *kind*."""
     proof = _worst(evidence.get(kind) or [])
     worst_frame = int(proof["frame"]) if proof and int(proof["frame"]) in frames else None
@@ -4288,7 +4559,10 @@ def flicker_frames(frames: dict[int, dict]) -> list[int]:
             if any(other != frame and abs(other - frame) <= FLICKER_SPAN for other in neighbours):
                 found.add(frame)
 
-    reversals({n: float(a["coverage"]) for n, a in frames.items() if a.get("coverage") is not None}, screen_insert.FLICKER_COVERAGE)
+    reversals(
+        {n: float(a["coverage"]) for n, a in frames.items() if a.get("coverage") is not None},
+        screen_insert.FLICKER_COVERAGE,
+    )
     reversals(
         {
             n: float(a["luma"]) - float(a["source_luma"])
@@ -4301,7 +4575,9 @@ def flicker_frames(frames: dict[int, dict]) -> list[int]:
     # (``screen_insert.FrameAudit.edge_hold``): the key blinks at its edge, whatever the coverage and the luma average to.
     from app.services.video_studio import screens
 
-    found.update(n for n, a in frames.items() if a.get("edge_hold") is not None and float(a["edge_hold"]) < screens.MIN_EDGE_HOLD)
+    found.update(
+        n for n, a in frames.items() if a.get("edge_hold") is not None and float(a["edge_hold"]) < screens.MIN_EDGE_HOLD
+    )
     return sorted(found)
 
 
@@ -4310,7 +4586,11 @@ def _alignment_of(audit: dict) -> float | None:
     rejected for it when that is worse - a bezel that really stepped is off its quad while the prior settles -, or
     how far the bezel this frame shows has moved from under a static insert's lock (``alignment_drift``): a
     quad locked on the first frame is judged on every frame."""
-    values = [float(audit[name]) for name in ("alignment", "alignment_found", "alignment_drift") if audit.get(name) is not None]
+    values = [
+        float(audit[name])
+        for name in ("alignment", "alignment_found", "alignment_drift")
+        if audit.get(name) is not None
+    ]
     return max(values) if values else None
 
 
@@ -4319,7 +4599,9 @@ def _drifted(audit: dict) -> bool:
     drift = audit.get("alignment_drift")
     if drift is None:
         return False
-    still = max((float(audit[name]) for name in ("alignment", "alignment_found") if audit.get(name) is not None), default=0.0)
+    still = max(
+        (float(audit[name]) for name in ("alignment", "alignment_found") if audit.get(name) is not None), default=0.0
+    )
     return float(drift) > ALIGNMENT_MAX_SHARE and float(drift) > still
 
 
@@ -4395,7 +4677,10 @@ def quad_jitter(frames: dict[int, dict]) -> Jitter | None:
             continue
         if previous is None or n != previous + 1:
             runs.append([(n, n, corners)])
-        elif max(abs(a - b) for p, q in zip(runs[-1][-1][2], corners, strict=True) for a, b in zip(p, q, strict=True)) <= _SAME_QUAD:
+        elif (
+            max(abs(a - b) for p, q in zip(runs[-1][-1][2], corners, strict=True) for a, b in zip(p, q, strict=True))
+            <= _SAME_QUAD
+        ):
             runs[-1][-1] = (runs[-1][-1][0], n, runs[-1][-1][2])
         else:
             runs[-1].append((n, n, corners))
@@ -4407,7 +4692,8 @@ def quad_jitter(frames: dict[int, dict]) -> Jitter | None:
             positions, positions[1:], positions[2:], strict=False
         ):
             share = sum(
-                math.dist(point, ((p[0] + q[0]) / 2, (p[1] + q[1]) / 2)) for point, p, q in zip(here, prev, after, strict=True)
+                math.dist(point, ((p[0] + q[0]) / 2, (p[1] + q[1]) / 2))
+                for point, p, q in zip(here, prev, after, strict=True)
             ) / len(here)
             if share > JITTER_MAX_SHARE:
                 past.append(frame)
@@ -4465,7 +4751,12 @@ def _side_by_side(paths: list[str], spots: list[Any], target: Any) -> bool:
         x0, y0 = min(float(s[0]) for s in known) * width, min(float(s[1]) for s in known) * height
         x1, y1 = max(float(s[2]) for s in known) * width, max(float(s[3]) for s in known) * height
         grow_x, grow_y = max((x1 - x0) * JITTER_CROP_MARGIN, 16.0), max((y1 - y0) * JITTER_CROP_MARGIN, 16.0)
-        box = (max(0, int(x0 - grow_x)), max(0, int(y0 - grow_y)), min(width, int(x1 + grow_x)), min(height, int(y1 + grow_y)))
+        box = (
+            max(0, int(x0 - grow_x)),
+            max(0, int(y0 - grow_y)),
+            min(width, int(x1 + grow_x)),
+            min(height, int(y1 + grow_y)),
+        )
     else:
         box = (0, 0, width, height)
     if box[2] - box[0] < 2 or box[3] - box[1] < 2:
@@ -4507,7 +4798,9 @@ async def jitter_proofs(
     out_dir = Path(workdir) / "jitter"
     out_dir.mkdir(parents=True, exist_ok=True)
     try:
-        read = await encoder.extract_frames(video_path, [n - first_frame for n in wanted], fps=fps, out_dir=str(out_dir))
+        read = await encoder.extract_frames(
+            video_path, [n - first_frame for n in wanted], fps=fps, out_dir=str(out_dir)
+        )
     except (OSError, RuntimeError):
         return shown
     out: list[tuple[Finding, str | None]] = []
@@ -4546,7 +4839,12 @@ def frame_flatness(audit: dict) -> Any | None:
     width, height = float(size[0]), float(size[1])
     corners = [(float(x) * width, float(y) * height) for x, y in refined]
     return surface_refine.flatness(
-        corners, bows, audit.get("edge_inliers"), audit.get("edge_residuals"), (width, height), audit.get("edge_visible")
+        corners,
+        bows,
+        audit.get("edge_inliers"),
+        audit.get("edge_residuals"),
+        (width, height),
+        audit.get("edge_visible"),
     )
 
 
@@ -4686,7 +4984,8 @@ def _alignment_remedy(
         )
     if off[0] - first >= surface_refine.ALIGNMENT_MIN_RUN:
         return "", action(
-            GIVE_QUAD, f"the surface moves under it from t={clock(at(off[0]))}: give its corners frame by frame (track: true)"
+            GIVE_QUAD,
+            f"the surface moves under it from t={clock(at(off[0]))}: give its corners frame by frame (track: true)",
         )
     return "", action(
         GIVE_QUAD,
@@ -4721,14 +5020,18 @@ def gate_frames(frames: dict[int, dict], saved: Any = None) -> dict[str, list[in
     if any(a.get("residual_key") is not None for a in audits):
         out["residual_key"] = sorted(n for n, a in frames.items() if residual_past(a))
     if any(a.get("halo") is not None for a in audits):
-        out["halo"] = sorted(n for n, a in frames.items() if a.get("halo") is not None and a["halo"] > screen_insert.MAX_HALO_SHARE)
+        out["halo"] = sorted(
+            n for n, a in frames.items() if a.get("halo") is not None and a["halo"] > screen_insert.MAX_HALO_SHARE
+        )
     if any(a.get("rim") is not None or a.get("rim_off") is not None for a in audits):
         out["rim"] = sorted(n for n, a in frames.items() if rim_past(a))
     if any(a.get("black_lift") is not None for a in audits):
         out["colour_shift"] = sorted(n for n, a in frames.items() if colour_bad(a) > 1.0)
     if any(a.get("sharpness") is not None for a in audits):
         out["sharpness"] = sorted(
-            n for n, a in frames.items() if a.get("sharpness") is not None and a["sharpness"] < screen_insert.MIN_SHARPNESS
+            n
+            for n, a in frames.items()
+            if a.get("sharpness") is not None and a["sharpness"] < screen_insert.MIN_SHARPNESS
         )
     out["flicker"] = flicker_frames(frames)
     return out
@@ -4785,13 +5088,21 @@ def verdicts(
     if where is not None:
         failing["flicker"] = [n for n in failing["flicker"] if where.owns_frame(n, placements)]
     return {
-        gate: not gate_fails(gate, frames_failing, len(frames), joined=[n for n in frames_failing if where is not None and where.at_join(n)])
+        gate: not gate_fails(
+            gate,
+            frames_failing,
+            len(frames),
+            joined=[n for n in frames_failing if where is not None and where.at_join(n)],
+        )
         for gate, frames_failing in failing.items()
     }
 
 
 def missing_frames(
-    where: Placed, frames: dict[int, dict], frame_range: tuple[int, int] | None = None, placements: dict[int, Any] | None = None
+    where: Placed,
+    frames: dict[int, dict],
+    frame_range: tuple[int, int] | None = None,
+    placements: dict[int, Any] | None = None,
 ) -> list[int]:
     """The output frames the page draws an insert's layer on that the frame server drew no frame of: the page
     log's account of an insert present on one frame and absent on the next - its keyed surface left raw there. Judged
@@ -4891,7 +5202,9 @@ def _compositing_findings(
             else ""
         )
         covered = f"; {shape.covered_words()}, not judged" if shape.covered_words() else ""
-        chosen = action(REGENERATE_FLAT, "generate the shot again with a flat screen: a planar insert cannot cover a curved one")
+        chosen = action(
+            REGENERATE_FLAT, "generate the shot again with a flat screen: a planar insert cannot cover a curved one"
+        )
         out.append(
             (
                 Finding(
@@ -5001,14 +5314,22 @@ def _compositing_findings(
         sits = frames[worst_frame].get("residual_where") or None
         said = residual_where_text(sits)
         # The same residual on an earlier drawing at another key or light: no setting moves it.
-        still = unchanged(where, "residual_key", max(float(frames[n]["residual_key"]) for n in residue), earlier, inside=inside_share(sits))
+        still = unchanged(
+            where,
+            "residual_key",
+            max(float(frames[n]["residual_key"]) for n in residue),
+            earlier,
+            inside=inside_share(sits),
+        )
         chosen = _residual_action(sits, still=still, now=where)
         # A seam straight across the quad: the compositing's, no key, light or shot moves it.
         seamed = [n for n in residue if frames[n].get("residual_seam")]
         if seamed:
             chosen = action(NOTHING, "nothing in the video causes it: report the render with this frame")
         through = (
-            f"; {len(joined)} on its scene's join with another (a transition or a cut), where one frame blocks" if joined else ""
+            f"; {len(joined)} on its scene's join with another (a transition or a cut), where one frame blocks"
+            if joined
+            else ""
         )
         if seamed:
             through += (
@@ -5058,7 +5379,9 @@ def _compositing_findings(
                         **({"edge": edges} if edges else {}),
                         **({"where": sits} if sits else {}),
                         **({"unchanged": still} if still else {}),
-                        **_gate_data("residual_key", frames[worst_frame], worst, screen_insert.RESIDUAL_FAIL_SHARE, chosen),
+                        **_gate_data(
+                            "residual_key", frames[worst_frame], worst, screen_insert.RESIDUAL_FAIL_SHARE, chosen
+                        ),
                     },
                     fix=chosen["text"],
                 ),
@@ -5070,7 +5393,10 @@ def _compositing_findings(
         still = unchanged(where, "flicker", float(len(flicker)), earlier)
         cause = "the footage under the insert changes from frame to frame"
         fix = "generate the shot again with the surface evenly lit"
-        chosen = action(REGENERATE_SHOT, _not_a_setting(FOREGROUND, f"{cause} - {fix}", still, where) if still else f"{cause}: {fix}")
+        chosen = action(
+            REGENERATE_SHOT,
+            _not_a_setting(FOREGROUND, f"{cause} - {fix}", still, where) if still else f"{cause}: {fix}",
+        )
         out.append(
             (
                 Finding(
@@ -5099,7 +5425,9 @@ def _compositing_findings(
     soft = failing.get("sharpness", [])
     if gate_fails("sharpness", soft, total):
         worst_frame, worst, proof = _worst_of(frames, soft, "sharpness", evidence, "soft", lowest=True)
-        chosen = action(REPLACE_SOURCE, "use a source at least the size of the quad at the render's resolution, or a sharper one")
+        chosen = action(
+            REPLACE_SOURCE, "use a source at least the size of the quad at the render's resolution, or a sharper one"
+        )
         out.append(
             (
                 Finding(
@@ -5133,7 +5461,11 @@ def _compositing_findings(
         # What the footage itself shows of that hue on the edge is left out of it: said, never blamed; what was
         # counted where the compositor's clamp touched the edge is said apart: the clamp's colour, not the shot's.
         mine = f"; {own * 100:.1f}% of the edge is the footage's own colour there and is not counted" if own > 0 else ""
-        clamp = f"; {clamped * 100:.1f}% of the edge is counted where the compositor's clamp touched it" if clamped > 0 else ""
+        clamp = (
+            f"; {clamped * 100:.1f}% of the edge is counted where the compositor's clamp touched it"
+            if clamped > 0
+            else ""
+        )
         still = unchanged(where, "halo", max(float(frames[n]["halo"]) for n in halo), earlier)
         spill, chosen = _halo_said(where, still, clamp=clamped * 2.0 >= worst, hue=frames[worst_frame].get("halo_hue"))
         cropped = "; its worst stretch kept at 100%" if (evidence.get("halo_crop") or []) else ""
@@ -5178,7 +5510,11 @@ def _compositing_findings(
         light = float(frames[worst_frame].get("rim_light") or 0.0)
         # The share on the keyed surface (gated) and on the footage's own surroundings (a fact).
         around = frames[worst_frame].get("rim_surroundings")
-        apart = f"; {float(around) * 100:.1f}% on the surroundings off the keyed surface, not gated" if around is not None else ""
+        apart = (
+            f"; {float(around) * 100:.1f}% on the surroundings off the keyed surface, not gated"
+            if around is not None
+            else ""
+        )
         off = frames[worst_frame].get("rim_off")
         still = unchanged(where, "rim", max(float(frames[n].get(field) or 0.0) for n in rim), earlier)
         chosen = _rim_action(where, still, light=light, off=off_only)
@@ -5281,15 +5617,22 @@ def _halo_said(where: Placed, still: dict | None, *, clamp: bool = False, hue: f
     elif not despill.edge:
         spill = "with the edge despill off (despill.edge: false)"
     else:
-        spill = f"after despill width {despill.width_px:g} px" + (f" at strength {despill.strength:g}" if despill.strength < 1.0 else "")
+        spill = f"after despill width {despill.width_px:g} px" + (
+            f" at strength {despill.strength:g}" if despill.strength < 1.0 else ""
+        )
     if still is not None and not clamp:
         named = screen_insert.hue_name(hue)
-        return spill, action(DECLARE_OWN_HUES, _not_a_setting(OWN_COLOUR, "declare it with insert.despill.own_hues or accept", still, where, named=named))
+        return spill, action(
+            DECLARE_OWN_HUES,
+            _not_a_setting(OWN_COLOUR, "declare it with insert.despill.own_hues or accept", still, where, named=named),
+        )
     if still is not None:
         clamped = "the key's colour on the edge of what stands in front, which the compositor's clamp turns"
         return spill, action(REGENERATE_SHOT, _not_a_setting(FOREGROUND, f"{clamped} - {regenerate}", still, where))
     if where.despill is not None and not despill.edge:
-        return spill, action(WIDEN_DESPILL, "turn the edge despill on (despill: {edge: true}) before generating the shot again")
+        return spill, action(
+            WIDEN_DESPILL, "turn the edge despill on (despill: {edge: true}) before generating the shot again"
+        )
     if where.despill is not None and (despill.width_px < MAX_INSERT_DESPILL_WIDTH or despill.strength < 1.0):
         wider = min(MAX_INSERT_DESPILL_WIDTH, max(2.0 * despill.width_px, despill.width_px + 2.0))
         full = "" if despill.strength >= 1.0 else ", its strength to 1"
@@ -5355,13 +5698,17 @@ def band_fill_text(band: dict | None) -> str:
     if not isinstance(band, dict) or not band.get("share"):
         return ""
     words = _BAND_FILL_WORDS.get(str(band.get("filled_with")), "filled with {colour}")
-    return f"contain bands {float(band['share']) * 100:.1f}% of the quad, " + words.format(colour=band.get("colour") or "")
+    return f"contain bands {float(band['share']) * 100:.1f}% of the quad, " + words.format(
+        colour=band.get("colour") or ""
+    )
 
 
 def inside_share(where: dict | None) -> float:
     """How much of a residual key sits inside the quad - where the source is drawn and in the contain bands - a share of
     the quad (``FrameAudit.residual_where``)."""
-    return round(sum(float(share) for region in ("inside", "contain") for share in ((where or {}).get(region) or {}).values()), 5)
+    return round(
+        sum(float(share) for region in ("inside", "contain") for share in ((where or {}).get(region) or {}).values()), 5
+    )
 
 
 def _settings_text(settings: dict | None, light: float | None = None, despill: dict | None = None) -> str:
@@ -5386,12 +5733,16 @@ def _same_settings(first: dict | None, second: dict | None) -> bool:
     if not isinstance(first, dict) or not isinstance(second, dict):
         return first is None and second is None
     return all(
-        (str(first.get(name)) == str(second.get(name))) if name == "color" else abs(float(first.get(name) or 0.0) - float(second.get(name) or 0.0)) < 1e-4
+        (str(first.get(name)) == str(second.get(name)))
+        if name == "color"
+        else abs(float(first.get(name) or 0.0) - float(second.get(name) or 0.0)) < 1e-4
         for name in ("color", "tolerance", "feather")
     )
 
 
-def unchanged(where: Placed, measure: str, value: float, earlier: list[dict] | None, *, inside: float | None = None) -> dict | None:
+def unchanged(
+    where: Placed, measure: str, value: float, earlier: list[dict] | None, *, inside: float | None = None
+) -> dict | None:
     """The newest earlier drawing of *where* that differs from it in its key, its light or its edge despill alone and
     measured *measure* (a key of :func:`reports`' ``measures``) at *value* to :data:`UNCHANGED_DECIMALS` decimals:
     ``{render_id, key_settings, light, despill?, value}``; ``None`` when none.
@@ -5428,7 +5779,11 @@ def _not_a_setting(cause: str, detail: str, still: dict, where: Placed, *, named
     if cause not in NOT_A_SETTING_CAUSES:
         raise ValueError(f"not a cause: {cause}")
     # The despill is said only where the two drawings differ in it.
-    now, then = (None, None) if _same_despill(where.despill, still.get("despill")) else (where.despill, still.get("despill") or {})
+    now, then = (
+        (None, None)
+        if _same_despill(where.despill, still.get("despill"))
+        else (where.despill, still.get("despill") or {})
+    )
     said = f"{cause} ({named})" if named else cause
     return (
         f"not a setting: {said} - {detail} (the same {float(still['value']):.3f} at "
@@ -5439,7 +5794,11 @@ def _not_a_setting(cause: str, detail: str, still: dict, where: Placed, *, named
 
 def _residual_items(where: dict | None) -> list[tuple[float, str, str]]:
     return sorted(
-        ((float(share), region, side) for region, sides in (where or {}).items() for side, share in (sides or {}).items()),
+        (
+            (float(share), region, side)
+            for region, sides in (where or {}).items()
+            for side, share in (sides or {}).items()
+        ),
         reverse=True,
     )
 
@@ -5449,7 +5808,8 @@ def residual_where_text(where: dict | None, *, most: int = 4) -> str:
     sits (``FrameAudit.residual_where``), the most first; empty for nothing known."""
     items = _residual_items(where)
     return ", ".join(
-        f"{share * 100:.2f}% {_RESIDUAL_PLACES.get(region, region + ' {side}').format(side=side)}" for share, region, side in items[:most]
+        f"{share * 100:.2f}% {_RESIDUAL_PLACES.get(region, region + ' {side}').format(side=side)}"
+        for share, region, side in items[:most]
     )
 
 
@@ -5509,7 +5869,9 @@ def _edge_spill_report(frames: dict[int, dict], despill: dict | None) -> dict | 
     shares = [float(frames[n]["edge_spill"]) for n in sorted(frames) if frames[n].get("edge_spill") is not None]
     drawn = screen_insert.Despill.of(despill).as_dict() if despill is not None else None
     if not shares:
-        return {**drawn, "max": None, "mean": None, "frames": 0, "frames_read": 0} if drawn and not drawn["edge"] else None
+        return (
+            {**drawn, "max": None, "mean": None, "frames": 0, "frames_read": 0} if drawn and not drawn["edge"] else None
+        )
     return {
         **(drawn or {}),
         "max": round(max(shares), 4),
@@ -5593,7 +5955,14 @@ def _flatness_report(frames: dict[int, dict], saved: Any = None) -> dict | None:
         out["covered"] = covered
     if curved:
         _n, worst = max(curved, key=lambda item: item[1].error)
-        out.update({"curved": worst.words(), "bow": round(worst.error, 4), "frames_curved": len(curved), "edges": worst.edges()})
+        out.update(
+            {
+                "curved": worst.words(),
+                "bow": round(worst.error, 4),
+                "frames_curved": len(curved),
+                "edges": worst.edges(),
+            }
+        )
         drawn_over = sum(1 for n, shape in curved if not _curved(shape, frames[n]))
         if drawn_over:
             out["frames_covered"] = drawn_over
@@ -5703,7 +6072,9 @@ def _spill_report(frames: dict[int, dict], rate: float, offset: float) -> dict |
 
 def _size_of(frames: dict[int, dict]) -> list[int] | None:
     """The size an insert's frames were composited and measured at: the largest, ``[w, h]``; ``None`` unknown."""
-    sizes = [tuple(a["size"]) for a in frames.values() if isinstance(a.get("size"), list | tuple) and len(a["size"]) == 2]
+    sizes = [
+        tuple(a["size"]) for a in frames.values() if isinstance(a.get("size"), list | tuple) and len(a["size"]) == 2
+    ]
     return [int(v) for v in max(sizes, key=lambda s: s[0] * s[1])] if sizes else None
 
 
@@ -5743,7 +6114,14 @@ def failing_frames(frames: dict[int, dict], *, legible: bool = False) -> dict[in
     return {n: sorted(set(gates)) for n, gates in sorted(out.items())}
 
 
-def coverage(where: Placed, frames: dict[int, dict], *, rate: float, offset: float = 0.0, placements: dict[int, Any] | None = None) -> dict:
+def coverage(
+    where: Placed,
+    frames: dict[int, dict],
+    *,
+    rate: float,
+    offset: float = 0.0,
+    placements: dict[int, Any] | None = None,
+) -> dict:
     """What an insert's gates read of it (dev:video-render-wide-insert-gate): ``{mode, checked, of, over, worst_frame?,
     worst_at?, worst_gates?, run?, run_at?}`` - *mode* :data:`EVERY_FRAME` when every frame that is its scene's its layer
     is drawn on (:meth:`Placed.judged_frames`) was audited, else :data:`SAMPLED`; *over* the frames failing a gate on
@@ -5753,7 +6131,12 @@ def coverage(where: Placed, frames: dict[int, dict], *, rate: float, offset: flo
     of = len(judged) or len(frames)
     checked = len([n for n in judged if n in frames]) if where.expected else len(frames)
     failing = failing_frames(frames, legible=bool(getattr(where, "legible", False)))
-    out: dict[str, Any] = {"mode": EVERY_FRAME if checked >= of else SAMPLED, "checked": checked, "of": of, "over": len(failing)}
+    out: dict[str, Any] = {
+        "mode": EVERY_FRAME if checked >= of else SAMPLED,
+        "checked": checked,
+        "of": of,
+        "over": len(failing),
+    }
     if failing:
         worst = min(failing, key=lambda n: (-len(failing[n]), n))
         run = longest_run(list(failing)) or (worst, worst)
@@ -5823,7 +6206,12 @@ def reconcile_coverage(reports: list[dict], findings: list[Finding]) -> list[str
             continue
         for kind in sorted(found):
             gate = GATE_OF.get(kind)
-            if gate is not None and gate != "flicker" and gate not in counted and int(read.get("over") or 0) < COVERAGE_MAX_FRAMES:
+            if (
+                gate is not None
+                and gate != "flicker"
+                and gate not in counted
+                and int(read.get("over") or 0) < COVERAGE_MAX_FRAMES
+            ):
                 out.append(
                     f"{label}: its {kind} finding names frames no frame of its coverage fails on its own ({gate}) - the "
                     "render's two readings of the insert disagree; the finding stands."
@@ -5973,7 +6361,11 @@ def reports(
         spilled = [n for n in ordered if (frames[n].get("despilled") or 0.0) > 0.0]
         if spilled:
             worst = max(spilled, key=lambda n: float(frames[n]["despilled"]))
-            report["despilled"] = {"share": float(frames[worst]["despilled"]), "frames": len(spilled), "sides": frames[worst].get("despilled_where") or {}}
+            report["despilled"] = {
+                "share": float(frames[worst]["despilled"]),
+                "frames": len(spilled),
+                "sides": frames[worst].get("despilled_where") or {},
+            }
         # The frames past the alignment gate, and those the bezel lock's prior held on the last frames' bezel.
         off = _off_bezel(frames)
         if off:
@@ -6023,11 +6415,16 @@ def reports(
         if joined or spans:
             report["joins"] = {
                 "frames": len(joined),
-                "residual_key": round(max(float(frames[n].get("residual_key") or 0.0) for n in joined), 5) if joined else 0.0,
+                "residual_key": round(max(float(frames[n].get("residual_key") or 0.0) for n in joined), 5)
+                if joined
+                else 0.0,
             }
             if spans:
                 report["joins"]["read"] = {
-                    side: [[round(max(0.0, float(a) - offset), 3), round(max(0.0, float(b) - offset), 3)] for a, b in spans.get(side) or []]
+                    side: [
+                        [round(max(0.0, float(a) - offset), 3), round(max(0.0, float(b) - offset), 3)]
+                        for a, b in spans.get(side) or []
+                    ]
                     for side in ("present", "missing")
                 }
         if read is not None:
@@ -6035,7 +6432,9 @@ def reports(
         # The bezel side by side on the frame worst off it, and what the edges' points say of the surface.
         aligned = [n for n in ordered if frames[n].get("alignment_sides")]
         if aligned:
-            report["alignment_sides"] = frames[max(aligned, key=lambda n: _alignment_of(frames[n]) or 0.0)]["alignment_sides"]
+            report["alignment_sides"] = frames[max(aligned, key=lambda n: _alignment_of(frames[n]) or 0.0)][
+                "alignment_sides"
+            ]
         if (shape := _flatness_report(frames, saved)) is not None:
             report["flatness"] = shape
         # The source's own key hue, left out of the residual key and the halo; what stands in front, left out of the
@@ -6058,7 +6457,11 @@ def reports(
         through = [n for n in ordered if (frames[n].get("through") or 0.0) > 0.0]
         if through:
             worst = max(through, key=lambda n: float(frames[n]["through"]))
-            report["through"] = {"max": round(float(frames[worst]["through"]), 5), "frame": worst, "frames": len(through)}
+            report["through"] = {
+                "max": round(float(frames[worst]["through"]), 5),
+                "frame": worst,
+                "frames": len(through),
+            }
         strokes = _worst((part.get("evidence") or {}).get("through_crop") or [])
         if strokes is not None and strokes.get("path") and int(strokes["frame"]) in frames:
             n = int(strokes["frame"])
@@ -6073,7 +6476,11 @@ def reports(
         # nothing counted, the frame that left the most of it out.
         if haloed:
             worst = max(haloed, key=lambda n: (float(frames[n]["halo"]), float(frames[n].get("halo_own") or 0.0)))
-            report["halo_parts"] = {"frame": worst, "at": round(max(0.0, worst / rate - offset), 3), **_halo_parts(frames[worst])}
+            report["halo_parts"] = {
+                "frame": worst,
+                "at": round(max(0.0, worst / rate - offset), 3),
+                **_halo_parts(frames[worst]),
+            }
         # The share of the foreground's edge the edge despill corrected, frame by frame: its most and mean,
         # and the frames it corrected anything on.
         if (spill := _edge_spill_report(frames, where.despill)) is not None:
@@ -6113,7 +6520,12 @@ def reports(
         if strip is not None and strip.get("path") and int(strip["frame"]) in frames:
             n = int(strip["frame"])
             side = screen_insert.worst_side(frames[n].get("residual_where"))
-            report["residual_crop"] = {"frame": n, "at": round(max(0.0, n / rate - offset), 3), "side": side, "path": strip["path"]}
+            report["residual_crop"] = {
+                "frame": n,
+                "at": round(max(0.0, n / rate - offset), 3),
+                "side": side,
+                "path": strip["path"],
+            }
         out.append(report)
     return out
 
@@ -6189,7 +6601,11 @@ def classify(report: dict, found: set[str] | frozenset[str] = frozenset()) -> li
     error = report.get("seed_error")
     discarded = report.get("bezel_discarded") if isinstance(report.get("bezel_discarded"), dict) else None
     present = report.get("presence") if isinstance(report.get("presence"), dict) else None
-    lost = present.get("lost") if present is not None and isinstance(present.get("lost"), dict) and present["lost"].get("frame") is not None else None
+    lost = (
+        present.get("lost")
+        if present is not None and isinstance(present.get("lost"), dict) and present["lost"].get("frame") is not None
+        else None
+    )
     if lost is not None:
         # Its measurement lost: what it read is of another region than it is drawn on - its presence, its bezel and
         # the frames it says not drawn are never said as facts.
@@ -6220,8 +6636,14 @@ def classify(report: dict, found: set[str] | frozenset[str] = frozenset()) -> li
     if shape:
         # Seen at an angle is the perspective warp's to draw: by design, never a fault; a confirmed bow is one.
         # Said in degrees; a report older than them by its opposite sides.
-        seen_at = shape.get("seen_at") if "seen_at" in shape else (
-            f"seen at an angle: {shape.get('angle_words')}" if float(shape.get("angle") or 0.0) > ANGLE_FACT_SHARE else None
+        seen_at = (
+            shape.get("seen_at")
+            if "seen_at" in shape
+            else (
+                f"seen at an angle: {shape.get('angle_words')}"
+                if float(shape.get("angle") or 0.0) > ANGLE_FACT_SHARE
+                else None
+            )
         )
         if seen_at:
             out.append(
@@ -6236,18 +6658,29 @@ def classify(report: dict, found: set[str] | frozenset[str] = frozenset()) -> li
             if shape.get("covered_by_insert"):
                 # A bow the insert drawn on it covers: on its bezel, no key left past it - nothing of it shows.
                 out.append(
-                    Measured(FACT, f"surface curved {on}: {shape['curved']}, which the insert drawn on its bezel covers - no key left past it")
+                    Measured(
+                        FACT,
+                        f"surface curved {on}: {shape['curved']}, which the insert drawn on its bezel covers - no key left past it",
+                    )
                 )
             else:
                 out.append(held("flatness", f"surface curved {on}: {shape['curved']}"))
         covered = shape.get("covered") if isinstance(shape.get("covered"), dict) else {}
         for side, count in covered.items():
             # An edge mostly behind what stands in front: its bow is not judged there - a fact.
-            out.append(Measured(FACT, f"{side} edge mostly covered by what stands in front on {int(count)} frame(s): its bow not judged there"))
+            out.append(
+                Measured(
+                    FACT,
+                    f"{side} edge mostly covered by what stands in front on {int(count)} frame(s): its bow not judged there",
+                )
+            )
     if report.get("held_frames"):
         # The bezel lock's prior: an inner edge the refiner caught, the lock of the frames around kept.
         out.append(
-            Measured(FACT, f"bezel lock held on the frames around it on {int(report['held_frames'])} frame(s) where an inner edge was caught")
+            Measured(
+                FACT,
+                f"bezel lock held on the frames around it on {int(report['held_frames'])} frame(s) where an inner edge was caught",
+            )
         )
     if report.get("drift_max") is not None:
         # The bezel read on every frame against the lock: how far it moved at most, and when.
@@ -6265,7 +6698,11 @@ def classify(report: dict, found: set[str] | frozenset[str] = frozenset()) -> li
         out.append(held("alignment", f"{int(report['alignment_frames'])} frame(s) past the alignment gate"))
     if report.get("jitter_max") is not None:
         # Its quad held to the frames around it (:func:`quad_jitter`): what the mean alignment averages away.
-        pair = report.get("jitter_at") if isinstance(report.get("jitter_at"), list) and len(report["jitter_at"]) == 2 else None
+        pair = (
+            report.get("jitter_at")
+            if isinstance(report.get("jitter_at"), list) and len(report["jitter_at"]) == 2
+            else None
+        )
         between = f", between {float(pair[0]):.3f} s and {float(pair[1]):.3f} s" if pair else ""
         out.append(
             held(
@@ -6294,7 +6731,11 @@ def classify(report: dict, found: set[str] | frozenset[str] = frozenset()) -> li
                 if past
                 else " - advisory, under the gate's share: nothing to fix"
             )
-        out.append(held("residual_key", f"residual key {float(report['residual_key']) * 100:.2f}% of the quad{shown}{advisory}"))
+        out.append(
+            held(
+                "residual_key", f"residual key {float(report['residual_key']) * 100:.2f}% of the quad{shown}{advisory}"
+            )
+        )
     if report.get("source_key_hue"):
         # The key's hue inside the drawn source is what it shows: by design, never the key left.
         out.append(
@@ -6332,7 +6773,11 @@ def classify(report: dict, found: set[str] | frozenset[str] = frozenset()) -> li
     # a footage of a chroma key colour, which ``insert_band_key_colour`` fails.
     band = report.get("contain_band") if isinstance(report.get("contain_band"), dict) else None
     if banded := ("" if band is not None and band.get("key") else band_fill_text(band)):
-        out.append(Measured(BY_DESIGN, banded, because=f"fit {drawn_by.get('fit') or 'contain'}, {_keyed_text(drawn_by.get('key'))}"))
+        out.append(
+            Measured(
+                BY_DESIGN, banded, because=f"fit {drawn_by.get('fit') or 'contain'}, {_keyed_text(drawn_by.get('key'))}"
+            )
+        )
     # The frames its flicker check fails on, on those that are its scene's: its layer not drawn there counted in
     # it, never said apart - the note of a frame not drawn is never said beside a flicker of 0.
     out.append(held("flicker", f"flicker {int(report.get('flicker_frames') or 0)} frame(s)"))
@@ -6429,7 +6874,13 @@ def classify(report: dict, found: set[str] | frozenset[str] = frozenset()) -> li
     spill = report.get("edge_spill") if isinstance(report.get("edge_spill"), dict) else {}
     despill = screen_insert.Despill.of(drawn_by["despill"]) if isinstance(drawn_by.get("despill"), dict) else None
     if despill is not None and not despill.edge:
-        out.append(Measured(BY_DESIGN, "the foreground's edge drawn as the footage shows it, the key's clamp alone taken out", because="despill.edge false"))
+        out.append(
+            Measured(
+                BY_DESIGN,
+                "the foreground's edge drawn as the footage shows it, the key's clamp alone taken out",
+                because="despill.edge false",
+            )
+        )
     elif despill is not None and spill.get("max"):
         out.append(
             Measured(
@@ -6449,18 +6900,26 @@ def classify(report: dict, found: set[str] | frozenset[str] = frozenset()) -> li
             text
             for text in (
                 f"{float(parts['own']) * 100:.1f}% the subject's own colour, not counted" if parts.get("own") else "",
-                f"{float(parts['clamped']) * 100:.1f}% counted where the clamp touched it" if parts.get("clamped") else "",
+                f"{float(parts['clamped']) * 100:.1f}% counted where the clamp touched it"
+                if parts.get("clamped")
+                else "",
             )
             if text
         ]
         apart = f" ({'; '.join(told)})" if told else ""
-        out.append(held("halo", f"halo {float(report['halo']) * 100:.1f}% of the foreground's edge{edge}{after}{apart}{shown}"))
+        out.append(
+            held("halo", f"halo {float(report['halo']) * 100:.1f}% of the foreground's edge{edge}{after}{apart}{shown}")
+        )
     if report.get("rim") is not None:
         # The key's residue a dark edge leaves past what stands in front: grey where the insert is not.
         parts = report.get("rim_parts") if isinstance(report.get("rim_parts"), dict) else {}
         crop = report.get("rim_crop") if isinstance(report.get("rim_crop"), dict) else {}
         edge = f" ({int(parts['edge_px'])} px of its edge)" if parts.get("edge_px") else ""
-        lit = f"; {float(parts['light']) * 100:.0f}% of it where the insert's light took its colour" if parts.get("light") else ""
+        lit = (
+            f"; {float(parts['light']) * 100:.0f}% of it where the insert's light took its colour"
+            if parts.get("light")
+            else ""
+        )
         shown = f"; its worst stretch at 100%: file `{crop['file_id']}`" if crop.get("file_id") else ""
         out.append(
             held(
@@ -6473,7 +6932,10 @@ def classify(report: dict, found: set[str] | frozenset[str] = frozenset()) -> li
         # The footage's own grey past what stands in front, off the keyed surface: never the key's residue.
         said = [
             f"{float(report[name]) * 100:.1f}% {words}"
-            for name, words in (("rim_surroundings", "on the surroundings off the keyed surface"), ("rim_whole", "on the whole band"))
+            for name, words in (
+                ("rim_surroundings", "on the surroundings off the keyed surface"),
+                ("rim_whole", "on the whole band"),
+            )
             if report.get(name) is not None
         ]
         out.append(Measured(FACT, f"grey past what stands in front, not gated: {'; '.join(said)}"))
@@ -6528,13 +6990,19 @@ def classify(report: dict, found: set[str] | frozenset[str] = frozenset()) -> li
         head = f"colour at light {float(light):g}" if light is not None else "colour"
         tail = f" ({failed} frame(s) past the colour gate)" if failed else ""
         out.append(
-            held("colour", f"{head}: {colour_numbers(colour)}{tail}", because=f"light {float(light):g}" if light is not None else None)
+            held(
+                "colour",
+                f"{head}: {colour_numbers(colour)}{tail}",
+                because=f"light {float(light):g}" if light is not None else None,
+            )
         )
     # What its gates read of it (dev:video-render-wide-insert-gate): every frame or a sample, and the worst of them. A
     # worst frame past a gate a finding of the insert holds is that finding's, never a fact.
     if (covered := coverage_words(report)) is not None:
         read = report.get("coverage") if isinstance(report.get("coverage"), dict) else {}
-        kinds = (_MEASURED_BY.get("colour" if gate == "colour_shift" else gate) for gate in read.get("worst_gates") or [])
+        kinds = (
+            _MEASURED_BY.get("colour" if gate == "colour_shift" else gate) for gate in read.get("worst_gates") or []
+        )
         held_by = next((kind for kind in kinds if kind is not None and kind in found), None)
         out.append(Measured(FINDING, covered, kind=held_by) if held_by else Measured(FACT, covered))
     return out
@@ -6549,7 +7017,9 @@ def contradictions(checks: dict | None) -> list[str]:
     for said in [*findings_of(checks), *harness_of(checks)]:
         key = str((said.get("data") or {}).get("insert") or "")
         if said.get("kind") == INSERT_FLICKER and counted.get(key) == 0:
-            out.append(f"insert {key}: insert_flicker at t={clock(said.get('at'))} beside its report's flicker of 0 frames")
+            out.append(
+                f"insert {key}: insert_flicker at t={clock(said.get('at'))} beside its report's flicker of 0 frames"
+            )
     return out
 
 
@@ -6613,5 +7083,8 @@ def surface_lost(error: Any, document: dict, *, offset: float = 0.0) -> Finding:
         scene_id,
         str(error),
         FAIL,
-        {"footage_frame": getattr(error, "frame", None), "footage_seconds": round(float(getattr(error, "seconds", 0.0)), 3)},
+        {
+            "footage_frame": getattr(error, "frame", None),
+            "footage_seconds": round(float(getattr(error, "seconds", 0.0)), 3),
+        },
     )

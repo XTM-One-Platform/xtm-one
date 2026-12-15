@@ -12,7 +12,6 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-
 from app.core import database as core_db
 from app.core.config import settings
 from app.services import evaluation_engine as ee
@@ -34,9 +33,7 @@ def _patch(monkeypatch, *, evaluation):
         yield SimpleNamespace(get=_get, commit=_commit)
 
     async def _create(session, *, adapter, payload, deadline_at=None, **kwargs):
-        created.append(
-            {"adapter": adapter, "payload": payload, "deadline_at": deadline_at}
-        )
+        created.append({"adapter": adapter, "payload": payload, "deadline_at": deadline_at})
         return SimpleNamespace(id=uuid.uuid4())
 
     async def _wake():

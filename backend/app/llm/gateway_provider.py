@@ -44,47 +44,27 @@ from urllib.parse import quote
 
 import httpx
 import openai
-
 from app.core.utils import format_exception_message
 from app.core.xtm_auth import _normalize_url, issue_xtm_jwt
 from app.llm.anthropic_provider import build_cache_control
 from app.llm.base import ChatMessage, ModelRetirement
 from app.llm.decisions import DECISIONS_OPENAI
-from app.llm.elevenlabs_provider import (
-    PHONEME_MODELS,
-    VOICES_TTL_SECONDS,
-    account_voice,
-    ignores_speed,
-    own_voices_first,
-)
+from app.llm.elevenlabs_provider import (PHONEME_MODELS, VOICES_TTL_SECONDS,
+                                         account_voice, ignores_speed,
+                                         own_voices_first)
 from app.llm.file_resolver import native_file_key
 from app.llm.identity import LLMCallerIdentity, resolve_llm_caller
 from app.llm.model_capabilities import is_claude_model, is_gemini_model
-from app.llm.music import (
-    MusicGenerationError,
-    MusicProviderBusyError,
-    MusicRequest,
-    MusicResult,
-    clamp_seconds,
-    status_error,
-)
-from app.llm.openai_compat import (
-    Endpoint,
-    OpenAICompatibleProvider,
-    declared_model_types,
-    endpoint_of,
-    gateway_upstream_refusal,
-    marked_not_retryable,
-    stream_document_tool_inputs,
-)
-from app.llm.speech import (
-    PronunciationSupport,
-    SpeechRequest,
-    SpeechResult,
-    Voice,
-    _speaks_openai_voices,
-    pick_voice,
-)
+from app.llm.music import (MusicGenerationError, MusicProviderBusyError,
+                           MusicRequest, MusicResult, clamp_seconds,
+                           status_error)
+from app.llm.openai_compat import (Endpoint, OpenAICompatibleProvider,
+                                   declared_model_types, endpoint_of,
+                                   gateway_upstream_refusal,
+                                   marked_not_retryable,
+                                   stream_document_tool_inputs)
+from app.llm.speech import (PronunciationSupport, SpeechRequest, SpeechResult,
+                            Voice, _speaks_openai_voices, pick_voice)
 from app.llm.system_prompt_split import split_system_prompt
 
 logger = logging.getLogger(__name__)
@@ -146,8 +126,7 @@ class GatewayCredential(NamedTuple):
         # The default repr prints the token when the tuple itself is logged or formatted.
         token = "***" if self.token else None
         return (
-            f"GatewayCredential(base_url={self.base_url!r}, "
-            f"target_provider={self.target_provider!r}, token={token!r})"
+            f"GatewayCredential(base_url={self.base_url!r}, target_provider={self.target_provider!r}, token={token!r})"
         )
 
 
@@ -219,9 +198,7 @@ async def _obey_retryable_false(response: httpx.Response) -> None:
         response.headers["x-should-retry"] = "false"
 
 
-def _gateway_http_client(
-    auth: httpx.Auth, token: str | None, **kwargs
-) -> httpx.AsyncClient:
+def _gateway_http_client(auth: httpx.Auth, token: str | None, **kwargs) -> httpx.AsyncClient:
     """The provider's client: the auth hook, ``retryable: false`` obeyed, and the token redacted from error bodies."""
     hooks = [_redact_error_bodies(token)] if token else []
     return httpx.AsyncClient(
@@ -241,9 +218,7 @@ class _GatewayAuth(httpx.Auth):
     def _bearer(self) -> tuple[str, LLMCallerIdentity | None]:
         raise NotImplementedError
 
-    def auth_flow(
-        self, request: httpx.Request
-    ) -> Generator[httpx.Request, httpx.Response]:
+    def auth_flow(self, request: httpx.Request) -> Generator[httpx.Request, httpx.Response]:
         bearer, ident = self._bearer()
         # Overwrites the OpenAI SDK's placeholder Authorization header.
         request.headers["Authorization"] = f"Bearer {bearer}"
@@ -407,9 +382,7 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
         if self._target:
             return self._target
         try:
-            owner = await self._owner_of(
-                model, self.client.with_options(max_retries=0, timeout=_OWNER_LISTING_TIMEOUT)
-            )
+            owner = await self._owner_of(model, self.client.with_options(max_retries=0, timeout=_OWNER_LISTING_TIMEOUT))
         except RuntimeError:
             # A failed listing must not fail the chat call, nor be retried on every one.
             self._owner_misses[model] = time.monotonic() + _OWNER_MISS_TTL_SECONDS
@@ -487,9 +460,7 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
             return out
         self._listing_published = started
         self._listed_defaults = defaults
-        self._listed_retirements = {
-            m.id: ModelRetirement(m.retires_at, m.replacement) for m in out if m.deprecated
-        }
+        self._listed_retirements = {m.id: ModelRetirement(m.retires_at, m.replacement) for m in out if m.deprecated}
         self._image_edit_masks = edit_masks
         self._listed_decline_fallbacks = {
             category: tuple(model for _, _, model in sorted(marks)) for category, marks in decline_marks.items()
@@ -682,7 +653,9 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
             )
             data = response.json().get("data")
         except Exception as e:
-            failure = f"ElevenLabs voices not read from the gateway: {redact_token(format_exception_message(e), self._token)}"
+            failure = (
+                f"ElevenLabs voices not read from the gateway: {redact_token(format_exception_message(e), self._token)}"
+            )
             self._account_voice_misses[model] = (time.monotonic() + _OWNER_MISS_TTL_SECONDS, failure)
             raise RuntimeError(failure) from None
         voices = own_voices_first([v for item in data or [] if (v := account_voice(item))])
@@ -760,9 +733,7 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
             ) from None
         options["headers"].update(headers)
         try:
-            response = await self.client.post(
-                "/audio/music", cast_to=httpx.Response, body=body, options=options
-            )
+            response = await self.client.post("/audio/music", cast_to=httpx.Response, body=body, options=options)
         except openai.APIStatusError as exc:
             raise _music_failure(exc.status_code, exc.response) from None
         except (openai.APITimeoutError, openai.APIConnectionError) as exc:
@@ -816,7 +787,9 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
                 self._owner_misses[m] = time.monotonic() + _OWNER_MISS_TTL_SECONDS
                 logger.warning(
                     "Gateway owner of %s not read, tool cap left at %d: %s",
-                    m, self.max_tools, format_exception_message(exc),
+                    m,
+                    self.max_tools,
+                    format_exception_message(exc),
                 )
                 return self.max_tools
         # The platform's own provider for that upstream; one it has none for gets the default.
@@ -851,9 +824,7 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
                 self._refused_dimensions.add((m, dims))
         return list(response.data[0].embedding)
 
-    async def generate_image(
-        self, prompt: str, model: str | None = None, size: str = "1024x1024"
-    ) -> bytes:
+    async def generate_image(self, prompt: str, model: str | None = None, size: str = "1024x1024") -> bytes:
         """Generate an image via the gateway's /v1/images/generations."""
         import base64
 
@@ -904,7 +875,8 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
 
         m = model or self.default_model
         response = await self.client.images.edit(
-            **OpenAIProvider.image_edit_params(prompt, images, mask, m, size), extra_headers=await self._target_headers(m)
+            **OpenAIProvider.image_edit_params(prompt, images, mask, m, size),
+            extra_headers=await self._target_headers(m),
         )
         return base64.b64decode(response.data[0].b64_json)
 
@@ -942,7 +914,10 @@ def mark_claude_cache_breakpoints(params: dict, cache_control: dict | None) -> N
             # As the Anthropic provider: the breakpoint ends the stable prefix, the clock line on rides unmarked.
             stable, volatile = split_system_prompt(content)
             if volatile.strip():
-                parts = [{"type": "text", "text": stable, "cache_control": cache_control}, {"type": "text", "text": volatile}]
+                parts = [
+                    {"type": "text", "text": stable, "cache_control": cache_control},
+                    {"type": "text", "text": volatile},
+                ]
             else:
                 parts = [{"type": "text", "text": content, "cache_control": cache_control}]
         elif isinstance(content, list) and content and content[-1].get("type") == "text" and content[-1].get("text"):
@@ -987,7 +962,9 @@ def _music_failure(code: int, response: httpx.Response) -> RuntimeError:
         or (code == 503 and kind == "gateway_overloaded")
         or (code == 502 and kind == "provider_error" and error.get("retryable") is True)
     ):
-        return status_error(code, reason, vendor="The music provider" if code == 502 else "The gateway", retry_after=wait)
+        return status_error(
+            code, reason, vendor="The music provider" if code == 502 else "The gateway", retry_after=wait
+        )
     if code == 502 and kind == "provider_error" and error.get("retryable") is False:
         return MusicGenerationError(f"The music provider refused the request{detail}")
     if code >= 500:

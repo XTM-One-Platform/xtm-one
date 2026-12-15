@@ -18,12 +18,11 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
-
 from app.api.v1 import chat as chat_api
 from app.api.v1.runners import RUNNER_HISTORY_OVERSIGHT_AUDIT_WINDOW_SECONDS
 from app.models.agent_delegation import AgentDelegation
 from app.models.audit_log import AuditLog
+from fastapi import HTTPException
 
 AGENT_NAME = "Support Relay"
 OWNER_EMAIL = "owner@example.com"

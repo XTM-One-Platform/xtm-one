@@ -20,10 +20,9 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-from fastapi import HTTPException
-
 from app.api.v1 import a2a_admin
 from app.models.a2a import A2AExposure
+from fastapi import HTTPException
 
 
 class _Result:

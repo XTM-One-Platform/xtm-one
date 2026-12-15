@@ -3,16 +3,15 @@ from __future__ import annotations
 import uuid
 from typing import get_args
 
-import pytest
-from sqlalchemy import select
-from sqlalchemy.dialects import postgresql
-
 # Importing the model registry populates ``Base.metadata`` with every table.
 import app.models  # noqa: F401
+import pytest
 from app.api.v1.helpers import VisibilityQueryable, user_visible_filter
 from app.core.database import Base
 from app.models.agent import Agent
 from app.models.integration import Integration
+from sqlalchemy import select
+from sqlalchemy.dialects import postgresql
 
 
 def _rendered_where(model_cls, user_id, user_group_ids) -> str:
@@ -23,11 +22,7 @@ def _rendered_where(model_cls, user_id, user_group_ids) -> str:
     part of the WHERE clause — which makes any per-column assertion below
     vacuously true.
     """
-    return str(
-        user_visible_filter(model_cls, user_id, user_group_ids).compile(
-            dialect=postgresql.dialect()
-        )
-    )
+    return str(user_visible_filter(model_cls, user_id, user_group_ids).compile(dialect=postgresql.dialect()))
 
 
 def test_user_visible_filter_uses_jsonb_has_any_for_shared_groups():
@@ -56,14 +51,11 @@ def test_user_visible_filter_binds_text_array_not_varchar_array():
     user_id = uuid.uuid4()
     user_group_ids = [str(uuid.uuid4()) for _ in range(3)]
 
-    statement = select(Integration).where(
-        user_visible_filter(Integration, user_id, user_group_ids)
-    )
+    statement = select(Integration).where(user_visible_filter(Integration, user_id, user_group_ids))
     rendered = str(statement.compile(dialect=postgresql.dialect()))
 
     assert "TEXT[]" in rendered.upper(), (
-        "shared_group_ids overlap bind must be text[] for direct ?| operator "
-        f"match; got: {rendered}"
+        f"shared_group_ids overlap bind must be text[] for direct ?| operator match; got: {rendered}"
     )
     assert "VARCHAR[]" not in rendered.upper(), (
         "shared_group_ids overlap bind must NOT be varchar[] — implicit "
@@ -80,9 +72,7 @@ def test_user_visible_filter_jsonb_has_any_for_multiple_models(model_cls):
     user_id = uuid.uuid4()
     user_group_ids = [str(uuid.uuid4()) for _ in range(5)]
 
-    statement = select(model_cls).where(
-        user_visible_filter(model_cls, user_id, user_group_ids)
-    )
+    statement = select(model_cls).where(user_visible_filter(model_cls, user_id, user_group_ids))
     rendered = str(statement.compile(dialect=postgresql.dialect()))
 
     assert "?|" in rendered
@@ -105,12 +95,9 @@ def test_user_visible_filter_empty_groups_returns_no_overlap_predicate():
     rendered = _rendered_where(Integration, user_id, [])
 
     assert "shared_group_ids" not in rendered, (
-        "empty user_group_ids must short-circuit, not emit a group predicate; "
-        f"got: {rendered}"
+        f"empty user_group_ids must short-circuit, not emit a group predicate; got: {rendered}"
     )
-    assert rendered.count("?|") == 1, (
-        "only the per-user grant predicate should remain; got: " + rendered
-    )
+    assert rendered.count("?|") == 1, "only the per-user grant predicate should remain; got: " + rendered
     assert "shared_user_ids" in rendered
 
 
@@ -209,13 +196,9 @@ def _visibility_union_models() -> list[type]:
     return models
 
 
-@pytest.mark.parametrize(
-    "model_cls", _visibility_union_models(), ids=lambda m: m.__tablename__
-)
+@pytest.mark.parametrize("model_cls", _visibility_union_models(), ids=lambda m: m.__tablename__)
 def test_visibility_union_models_declare_the_full_column_set(model_cls):
-    missing = [
-        col for col in _REQUIRED_VISIBILITY_COLUMNS if not hasattr(model_cls, col)
-    ]
+    missing = [col for col in _REQUIRED_VISIBILITY_COLUMNS if not hasattr(model_cls, col)]
     assert not missing, (
         f"{model_cls.__name__} is in VisibilityQueryable but declares none of "
         f"{missing} — user_visible_filter reads them unconditionally on the "
@@ -224,9 +207,7 @@ def test_visibility_union_models_declare_the_full_column_set(model_cls):
     )
 
 
-@pytest.mark.parametrize(
-    "model_cls", _visibility_union_models(), ids=lambda m: m.__tablename__
-)
+@pytest.mark.parametrize("model_cls", _visibility_union_models(), ids=lambda m: m.__tablename__)
 def test_user_visible_filter_builds_for_every_union_model(model_cls):
     """The non-admin predicate must actually compile for every union member.
 
@@ -248,11 +229,7 @@ def test_every_shared_group_table_is_either_queried_or_hand_filtered():
     from the union, so nothing typed or tested the mismatch.
     """
     union_tables = {m.__tablename__ for m in _visibility_union_models()}
-    with_group_columns = {
-        name
-        for name, table in Base.metadata.tables.items()
-        if "shared_group_ids" in table.columns
-    }
+    with_group_columns = {name for name, table in Base.metadata.tables.items() if "shared_group_ids" in table.columns}
 
     unaccounted = with_group_columns - union_tables - _HAND_FILTERED_TABLES
 
@@ -265,9 +242,7 @@ def test_every_shared_group_table_is_either_queried_or_hand_filtered():
     )
 
 
-@pytest.mark.parametrize(
-    ("table", "columns"), sorted(_HAND_FILTERED_AUDIENCE_COLUMNS.items())
-)
+@pytest.mark.parametrize(("table", "columns"), sorted(_HAND_FILTERED_AUDIENCE_COLUMNS.items()))
 def test_hand_filtered_tables_carry_the_audience_they_must_evaluate(table, columns):
     """Exempt from the helper, not from the rule.
 

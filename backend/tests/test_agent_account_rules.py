@@ -6,27 +6,19 @@ from dataclasses import replace
 from datetime import UTC, datetime
 
 import pytest
-
 from app.services.agent_accounts.events import AccountEvent
 from app.services.agent_accounts.providers import get_provider
-from app.services.agent_accounts.rules import (
-    AccountSettings,
-    EventState,
-    RuleError,
-    apply_ai_label,
-    evaluate,
-    follows_channel_threads,
-    hears_channel_in_full,
-    label_text,
-    listening_plan,
-    normalize_active_hours,
-    normalize_rule,
-    normalize_rules,
-    plan_hears,
-    preset,
-    rule_group_names,
-    within_active_hours,
-)
+from app.services.agent_accounts.rules import (AccountSettings, EventState,
+                                               RuleError, apply_ai_label,
+                                               evaluate,
+                                               follows_channel_threads,
+                                               hears_channel_in_full,
+                                               label_text, listening_plan,
+                                               normalize_active_hours,
+                                               normalize_rule, normalize_rules,
+                                               plan_hears, preset,
+                                               rule_group_names,
+                                               within_active_hours)
 
 NOW = datetime(2026, 10, 6, 12, 0, tzinfo=UTC)  # a Tuesday
 
@@ -100,8 +92,15 @@ def test_an_ai_user_answers_at_once_without_a_label():
 
 def test_a_fully_monitored_channel_hands_every_message_to_the_agent_to_decide():
     rules = normalize_rules(
-        [{"id": "watch", "conversation_types": ["channel"], "conversations": [{"id": "ch-1"}],
-          "trigger": "any", "reply": "decide"}]
+        [
+            {
+                "id": "watch",
+                "conversation_types": ["channel"],
+                "conversations": [{"id": "ch-1"}],
+                "trigger": "any",
+                "reply": "decide",
+            }
+        ]
     )
     settings = _settings("ai_user", rules=rules)
     decision = evaluate(settings, _event(conversation_type="channel", conversation_id="ch-1"), _state())
@@ -116,8 +115,13 @@ def test_a_fully_monitored_channel_hands_every_message_to_the_agent_to_decide():
 def test_a_rule_focused_on_people_answers_them_and_lets_the_next_rule_decide_for_others():
     rules = normalize_rules(
         [
-            {"id": "boss", "senders": [{"id": "boss-id"}], "trigger": "any", "response_mode": "auto",
-             "instructions": "Be formal."},
+            {
+                "id": "boss",
+                "senders": [{"id": "boss-id"}],
+                "trigger": "any",
+                "response_mode": "auto",
+                "instructions": "Be formal.",
+            },
             {"id": "rest", "conversation_types": ["direct"], "trigger": "any", "response_mode": "approval"},
         ]
     )
@@ -139,7 +143,9 @@ def test_a_sender_matches_by_any_address_the_provider_knows_them_by():
     rules = normalize_rules([{"senders": [{"id": "x", "email": "alice.smith@corp.example"}], "trigger": "any"}])
     event = _event(sender_id="other", sender_emails=("alice@example.com", "Alice.Smith@corp.example"))
     assert evaluate(_settings(rules=rules), event, _state()).respond
-    excluded = normalize_rules([{"exclude_senders": [{"id": "x", "email": "alice.smith@corp.example"}], "trigger": "any"}])
+    excluded = normalize_rules(
+        [{"exclude_senders": [{"id": "x", "email": "alice.smith@corp.example"}], "trigger": "any"}]
+    )
     assert evaluate(_settings(rules=excluded), event, _state()).reason == "no_matching_rule"
 
 
@@ -181,8 +187,13 @@ def test_an_automated_message_skips_the_rules_that_did_not_opt_in():
     rules = normalize_rules(
         [
             {"id": "people", "conversation_types": ["direct"], "trigger": "any"},
-            {"id": "club", "senders": [{"id": "@club.example"}], "trigger": "any", "include_automated": True,
-             "response_mode": "shadow"},
+            {
+                "id": "club",
+                "senders": [{"id": "@club.example"}],
+                "trigger": "any",
+                "include_automated": True,
+                "response_mode": "shadow",
+            },
         ]
     )
     invitation = _event(sender_id="", sender_email="events@club.example", from_application=True)
@@ -269,9 +280,15 @@ def test_the_account_wide_hourly_limit_counts_every_conversation_together():
     assert evaluate(_settings(max_turns_per_hour=0), _event(), _state(turns_last_hour=999)).respond
 
 
-@pytest.mark.parametrize(("mode", "kind", "turns"), [
-    ("on_behalf", "chat", 0), ("ai_user", "chat", 0), ("on_behalf", "mailbox", 60), ("ai_user", "mailbox", 60),
-])
+@pytest.mark.parametrize(
+    ("mode", "kind", "turns"),
+    [
+        ("on_behalf", "chat", 0),
+        ("ai_user", "chat", 0),
+        ("on_behalf", "mailbox", 60),
+        ("ai_user", "mailbox", 60),
+    ],
+)
 def test_a_mailbox_starts_with_an_account_wide_turn_limit_and_every_account_with_a_recipient_limit(mode, kind, turns):
     base = preset(mode, kind)
     assert base["max_turns_per_hour"] == turns
@@ -294,7 +311,9 @@ def test_what_is_never_answered(event_fields, settings_fields, reason):
 
 
 def test_rule_overrides_replace_the_account_defaults():
-    rules = normalize_rules([{"trigger": "any", "ai_label": False, "grace_period_seconds": 5, "response_mode": "shadow"}])
+    rules = normalize_rules(
+        [{"trigger": "any", "ai_label": False, "grace_period_seconds": 5, "response_mode": "shadow"}]
+    )
     decision = evaluate(_settings(rules=rules), _event(), _state())
     assert (decision.ai_label, decision.grace_period_seconds, decision.response_mode) == (False, 5, "shadow")
 
@@ -391,8 +410,11 @@ def test_a_named_channel_waiting_for_mentions_listens_to_mentions_only_threads_f
     for continue_threads in (True, False):
         rules = normalize_rules(
             [
-                {"conversation_types": ["channel"], "conversations": [{"id": "ch-1", "team_id": "t-1", "name": "Ops > A"}],
-                 "continue_threads": continue_threads},
+                {
+                    "conversation_types": ["channel"],
+                    "conversations": [{"id": "ch-1", "team_id": "t-1", "name": "Ops > A"}],
+                    "continue_threads": continue_threads,
+                },
                 {"action": "ignore", "conversation_types": ["channel"], "conversations": [{"id": "ch-2"}]},
             ]
         )
@@ -414,7 +436,9 @@ def test_a_rule_answering_every_message_hears_its_channels_in_full():
     )
     plan = listening_plan(_settings(rules=named))
     assert hears_channel_in_full(plan, "ch-1") and not hears_channel_in_full(plan, "ch-2")
-    everywhere = listening_plan(_settings(rules=normalize_rules([{"conversation_types": ["channel"], "trigger": "any"}])))
+    everywhere = listening_plan(
+        _settings(rules=normalize_rules([{"conversation_types": ["channel"], "trigger": "any"}]))
+    )
     assert everywhere.all_channels and hears_channel_in_full(everywhere, "ch-9")
     assert not hears_channel_in_full(listening_plan(_settings(rules=normalize_rules([]))), "ch-9")
 
@@ -517,8 +541,12 @@ def test_a_sender_rule_can_name_a_whole_domain():
     rules = normalize_rules(
         [
             {"name": "Not the vendor", "action": "ignore", "trigger": "any", "senders": [{"id": "@vendor.example"}]},
-            {"name": "Internal", "trigger": "any", "senders": [{"id": "@example.com"}],
-             "exclude_senders": [{"id": "@noreply.example.com"}]},
+            {
+                "name": "Internal",
+                "trigger": "any",
+                "senders": [{"id": "@example.com"}],
+                "exclude_senders": [{"id": "@noreply.example.com"}],
+            },
         ]
     )
     settings = _settings(rules=rules, owner_takeover_minutes=0)

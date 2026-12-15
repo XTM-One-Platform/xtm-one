@@ -29,7 +29,6 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 import httpx
-
 from app.core.egress import egress_client
 from app.integrations.http import safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition

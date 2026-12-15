@@ -13,13 +13,9 @@ from app.integrations.providers.github.merge_hunks import merge_path
 from app.services.sandbox_workspace import structured
 from app.services.sandbox_workspace.filediff import three_way
 from app.services.sandbox_workspace.jsonmerge import conflicting_keys
-from app.services.sandbox_workspace.rebase import (
-    OnConflict,
-    RebaseSummary,
-    has_conflict_markers,
-    merge_file,
-    merge_text,
-)
+from app.services.sandbox_workspace.rebase import (OnConflict, RebaseSummary,
+                                                   has_conflict_markers,
+                                                   merge_file, merge_text)
 
 CATALOG = "frontend/src/i18n/lang/fr.json"
 BASE = '{\n  "Agents": "Agents",\n  "Settings": "Paramètres"\n}\n'
@@ -150,7 +146,8 @@ def test_sandbox_diff_files_three_way_names_a_broken_clean_merge() -> None:
 
 
 def test_a_given_yaml_resolution_with_a_duplicate_key_is_refused() -> None:
-    from app.integrations.providers.github.merge_resolution import _broken_resolutions
+    from app.integrations.providers.github.merge_resolution import \
+        _broken_resolutions
 
     refused = _broken_resolutions({"values.yaml": b"a: 1\na: 2\n"}, {"values.yaml": b"a: 1\n"})
     assert refused is not None and "values.yaml" in refused and "key 'a' written twice" in refused
@@ -158,7 +155,8 @@ def test_a_given_yaml_resolution_with_a_duplicate_key_is_refused() -> None:
 
 
 def test_a_given_json_resolution_that_drops_keys_both_sides_hold_is_refused() -> None:
-    from app.integrations.providers.github.merge_resolution import _broken_resolutions
+    from app.integrations.providers.github.merge_resolution import \
+        _broken_resolutions
 
     branch = b'{\n  "a": "1",\n  "mine": "m"\n}\n'
     ref = b'{\n  "a": "1",\n  "main": "x",\n  "nested": {\n    "k": "v"\n  }\n}\n'

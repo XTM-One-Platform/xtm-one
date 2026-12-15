@@ -15,11 +15,10 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy.dialects import postgresql
-
 from app.services.builtin_tools import video_studio as tool
 from app.services.video_studio import jobs
 from app.tools.base import ToolCall
+from sqlalchemy.dialects import postgresql
 
 USER_ID = uuid.UUID("11111111-2222-4333-8444-555555555555")
 FULL = "48b4e177-0b0c-4d1e-9f00-1234567890ab"

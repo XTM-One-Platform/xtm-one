@@ -7,9 +7,8 @@ them - breaking the long-poll fallback and the download manifest. These tests
 pin the resolution so the ordering can't silently regress.
 """
 
-from starlette.routing import Match
-
 from app.api.v1.runners import router
+from starlette.routing import Match
 
 
 def _match_endpoint(method: str, path: str) -> str | None:
@@ -51,17 +50,11 @@ def test_download_platform_routes_resolve():
 
 
 def test_dist_asset_route_resolves():
-    assert (
-        _match_endpoint("GET", "/dist/xtm-one-runner-windows-x64-setup.exe")
-        == "download_dist_asset"
-    )
+    assert _match_endpoint("GET", "/dist/xtm-one-runner-windows-x64-setup.exe") == "download_dist_asset"
 
 
 def test_updater_route_resolves():
-    assert (
-        _match_endpoint("GET", "/updater/linux-x86_64/x86_64/1.260101.0")
-        == "runner_updater"
-    )
+    assert _match_endpoint("GET", "/updater/linux-x86_64/x86_64/1.260101.0") == "runner_updater"
 
 
 def test_runner_id_still_resolves_for_a_real_segment():

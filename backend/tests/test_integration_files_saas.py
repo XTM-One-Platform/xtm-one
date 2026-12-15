@@ -16,28 +16,14 @@ from urllib.parse import parse_qs
 
 import httpx
 import pytest
-
 from app.integrations import file_delivery
-from app.integrations.providers import (
-    ashby,
-    concord,
-    grafana,
-    hibob,
-    hubspot,
-    metabase,
-    perk,
-    youtrack,
-)
+from app.integrations.providers import (ashby, concord, grafana, hibob,
+                                        hubspot, metabase, perk, youtrack)
 from app.services.integration_tools import _SafeIntegrationExecutor
-from tests.integration_file_fakes import (
-    HOSTILE_FILE_NAMES,
-    RecordingPersist,
-    assert_name_only_inside,
-    call,
-    fake_api,
-    fenced_and_open,
-    file_context_with,
-)
+from tests.integration_file_fakes import (HOSTILE_FILE_NAMES, RecordingPersist,
+                                          assert_name_only_inside, call,
+                                          fake_api, fenced_and_open,
+                                          file_context_with)
 
 _PDF = b"%PDF-1.4 signed agreement"
 _PNG = b"\x89PNG\r\n\x1a\npanel"
@@ -242,7 +228,12 @@ async def test_past_the_origin_no_client_credential_follows_the_download():
     with fake_api(responder) as sent:
         async with AutoRefreshClient({"Authorization": "Bearer t"}, refresh_fn=refresh) as auto:
             refused = await file_delivery.fetch_file(
-                auto, "get", "https://api.provider.example/rec", provider="Acme", action="download", max_bytes=1024,
+                auto,
+                "get",
+                "https://api.provider.example/rec",
+                provider="Acme",
+                action="download",
+                max_bytes=1024,
                 follow_redirects=True,
             )
         async with httpx.AsyncClient(headers={"X-API-KEY": "secret"}, follow_redirects=True) as plain:
@@ -278,8 +269,13 @@ async def test_a_chain_that_returns_to_its_start_origin_is_checked_again(monkeyp
     with fake_api(responder) as sent:
         async with httpx.AsyncClient() as client:
             result = await file_delivery.fetch_file(
-                client, "get", "https://api.provider.example/doc", provider="Acme", action="download",
-                max_bytes=1024, follow_redirects=True,
+                client,
+                "get",
+                "https://api.provider.example/doc",
+                provider="Acme",
+                action="download",
+                max_bytes=1024,
+                follow_redirects=True,
             )
     assert isinstance(result, str) and "private or non-routable address" in result
     assert [r.url.host for r in sent] == ["api.provider.example", "bounce.example"]
@@ -296,8 +292,14 @@ async def test_an_explicit_default_port_is_the_same_origin():
     with fake_api(responder) as sent:
         async with httpx.AsyncClient() as client:
             result = await file_delivery.fetch_file(
-                client, "get", "https://api.provider.example/doc", provider="Acme", action="download",
-                max_bytes=1024, headers={"X-API-KEY": "secret"}, follow_redirects=True,
+                client,
+                "get",
+                "https://api.provider.example/doc",
+                provider="Acme",
+                action="download",
+                max_bytes=1024,
+                headers={"X-API-KEY": "secret"},
+                follow_redirects=True,
             )
     assert result.data == _PDF
     assert sent[1].headers["x-api-key"] == "secret"
@@ -476,7 +478,9 @@ async def test_hibob_uploads_any_file_of_the_run_to_a_folder():
     ctx, file_id = file_context_with(_PDF, "signed.pdf", "application/pdf")
     executor.file_context = ctx
     with fake_api(_hibob) as sent:
-        shared = await call(executor, "upload_hibob_document", employee_id="e1", file_id=file_id, document_name="Signed offer")
+        shared = await call(
+            executor, "upload_hibob_document", employee_id="e1", file_id=file_id, document_name="Signed offer"
+        )
         custom = await call(
             executor, "upload_hibob_document", employee_id="e1", file_id=file_id, folder_type="custom", folder_id="f9"
         )
@@ -497,7 +501,10 @@ async def test_hibob_a_url_upload_sends_the_documented_body():
     executor = _executor(hibob.build_tools, "svc||key")
     with fake_api(_hibob) as sent:
         result = await call(
-            executor, "upload_hibob_document_url", employee_id="e1", url="https://files.example/policies/Policy%202026.pdf"
+            executor,
+            "upload_hibob_document_url",
+            employee_id="e1",
+            url="https://files.example/policies/Policy%202026.pdf",
         )
     assert "Doc ID: 502" in result.content
     assert json.loads(sent[0].content) == {
@@ -846,7 +853,9 @@ def _grafana(renderer: bool):
                 json={
                     "dashboard": {
                         "title": "API health",
-                        "panels": [{"type": "row", "panels": [{"id": 2, "title": "Latency p95", "type": "timeseries"}]}],
+                        "panels": [
+                            {"type": "row", "panels": [{"id": 2, "title": "Latency p95", "type": "timeseries"}]}
+                        ],
                     },
                     "meta": {"slug": "api-health"},
                 },
@@ -864,7 +873,12 @@ async def test_grafana_renders_a_panel_as_a_stored_image():
     executor = _executor(grafana.build_tools, "https://grafana.example||glsa_key", persist)
     with fake_api(_grafana(renderer=True)) as sent:
         result = await call(
-            executor, "export_grafana_panel_image", dashboard_uid="abc", panel_id=2, from_time="now-24h", variables="env=prod"
+            executor,
+            "export_grafana_panel_image",
+            dashboard_uid="abc",
+            panel_id=2,
+            from_time="now-24h",
+            variables="env=prod",
         )
     _, name, content_type = _stored(result, persist, _PNG)
     assert (name, content_type) == ("API-health-Latency-p95.png", "image/png")
@@ -930,7 +944,9 @@ def _youtrack(request: httpx.Request) -> httpx.Response:
     if path == "/api/issues/PROJ-1/attachments" and request.method == "GET":
         return httpx.Response(200, json=[_YT_ATTACHMENT])
     if path == "/api/issues/PROJ-1/attachments" and request.method == "POST":
-        return httpx.Response(200, json=[{"id": "7-9", "name": "report.pdf", "url": "/api/files/7-9?sign=x", "size": len(_PDF)}])
+        return httpx.Response(
+            200, json=[{"id": "7-9", "name": "report.pdf", "url": "/api/files/7-9?sign=x", "size": len(_PDF)}]
+        )
     if path == "/api/files/7-2":
         return httpx.Response(200, content=_LOG, headers={"content-type": "application/octet-stream"})
     return httpx.Response(404, json={})
@@ -981,18 +997,39 @@ def _concord(request: httpx.Request) -> httpx.Response:
     if url == f"{_CONCORD}/versions":
         return httpx.Response(
             200,
-            json=[{"id": 3, "version": 2, "displayVersion": "2.0", "type": "PDF", "date": 1456763982000, "user": {"name": "Ana"}}],
+            json=[
+                {
+                    "id": 3,
+                    "version": 2,
+                    "displayVersion": "2.0",
+                    "type": "PDF",
+                    "date": 1456763982000,
+                    "user": {"name": "Ana"},
+                }
+            ],
         )
     if url == f"{_CONCORD}/attachments" and request.method == "GET":
         return httpx.Response(
             200,
-            json={"attachments": [{"id": "a1", "name": "Signed copy", "fileName": "signed.pdf", "description": "", "url": "https://secure.concordnow.com/a1"}]},
+            json={
+                "attachments": [
+                    {
+                        "id": "a1",
+                        "name": "Signed copy",
+                        "fileName": "signed.pdf",
+                        "description": "",
+                        "url": "https://secure.concordnow.com/a1",
+                    }
+                ]
+            },
         )
     if url == f"{_CONCORD}/attachments" and request.method == "POST":
         return httpx.Response(201, json={"id": "a2"})
     if url == f"{_CONCORD}.pdf":
         return httpx.Response(
-            200, content=_PDF, headers={"content-type": "application/pdf", "content-disposition": 'attachment; filename="MSA.pdf"'}
+            200,
+            content=_PDF,
+            headers={"content-type": "application/pdf", "content-disposition": 'attachment; filename="MSA.pdf"'},
         )
     if url == f"{_CONCORD}/attachments/a1":
         return httpx.Response(200, content=_PDF, headers={"content-type": "application/force-download;charset=UTF-8"})
@@ -1036,7 +1073,9 @@ async def test_concord_uploads_a_new_version_and_an_attachment_from_a_file_id():
     notes_ctx, notes_id = file_context_with(b"notes", "notes.txt", "text/plain")
     executor.file_context = ctx
     with fake_api(_concord) as sent:
-        version = await call(executor, "upload_concord_agreement_version", organization_id=12, agreement_uid="ag-1", file_id=pdf_id)
+        version = await call(
+            executor, "upload_concord_agreement_version", organization_id=12, agreement_uid="ag-1", file_id=pdf_id
+        )
         signed = await call(
             executor,
             "upload_concord_attachment",
@@ -1053,7 +1092,9 @@ async def test_concord_uploads_a_new_version_and_an_attachment_from_a_file_id():
     assert b'name="isSignedContract"' in attachment_post.content and b"true" in attachment_post.content
     executor.file_context = notes_ctx
     with fake_api(_concord) as sent:
-        refused = await call(executor, "upload_concord_agreement_version", organization_id=12, agreement_uid="ag-1", file_id=notes_id)
+        refused = await call(
+            executor, "upload_concord_agreement_version", organization_id=12, agreement_uid="ag-1", file_id=notes_id
+        )
     assert refused.is_error and "not a PDF or Word document" in refused.content
     assert sent == []
 
@@ -1140,11 +1181,17 @@ async def test_concord_uploads_name_the_file_by_its_id(hostile):
     notes_ctx, notes_id = file_context_with(b"notes", name, "text/plain")
     executor.file_context = ctx
     with fake_api(_concord):
-        version = await call(executor, "upload_concord_agreement_version", organization_id=12, agreement_uid="ag-1", file_id=pdf_id)
-        attached = await call(executor, "upload_concord_attachment", organization_id=12, agreement_uid="ag-1", file_id=pdf_id)
+        version = await call(
+            executor, "upload_concord_agreement_version", organization_id=12, agreement_uid="ag-1", file_id=pdf_id
+        )
+        attached = await call(
+            executor, "upload_concord_attachment", organization_id=12, agreement_uid="ag-1", file_id=pdf_id
+        )
     executor.file_context = notes_ctx
     with fake_api(_concord):
-        refused = await call(executor, "upload_concord_agreement_version", organization_id=12, agreement_uid="ag-1", file_id=notes_id)
+        refused = await call(
+            executor, "upload_concord_agreement_version", organization_id=12, agreement_uid="ag-1", file_id=notes_id
+        )
     assert not version.is_error, version.content
     assert assert_name_only_inside(version.content, name) == (
         f"Uploaded file {pdf_id} as a new version of agreement ag-1 (version 3).\n"

@@ -24,10 +24,10 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-
 # Aliased so pytest does not collect the imported route handler (its name
 # starts with ``test_``) as a test item of this module.
-from app.api.v1.settings import test_langfuse_connection as _test_connection_route
+from app.api.v1.settings import \
+    test_langfuse_connection as _test_connection_route
 from app.services import langfuse_tracing as lt
 
 
@@ -62,9 +62,7 @@ def test_export_timeout_is_tolerant_of_slow_tls_handshakes():
 
 def test_blocking_init_passes_export_timeout_to_constructor(monkeypatch):
     captured: dict = {}
-    monkeypatch.setattr(
-        "langfuse.Langfuse", _make_fake_langfuse(captured, project_data=[object()])
-    )
+    monkeypatch.setattr("langfuse.Langfuse", _make_fake_langfuse(captured, project_data=[object()]))
 
     client = lt._blocking_init_and_auth("pk", "sk", "https://langfuse.example")
 
@@ -78,15 +76,11 @@ def test_blocking_init_bounds_auth_check_with_short_per_request_timeout(monkeypa
     ``_LANGFUSE_AUTH_TIMEOUT``, so the blocking ``projects.get()`` must be
     bounded by the same value via per-request options."""
     captured: dict = {}
-    monkeypatch.setattr(
-        "langfuse.Langfuse", _make_fake_langfuse(captured, project_data=[object()])
-    )
+    monkeypatch.setattr("langfuse.Langfuse", _make_fake_langfuse(captured, project_data=[object()]))
 
     lt._blocking_init_and_auth("pk", "sk", "https://langfuse.example")
 
-    assert captured["request_options"] == {
-        "timeout_in_seconds": lt._LANGFUSE_AUTH_TIMEOUT
-    }
+    assert captured["request_options"] == {"timeout_in_seconds": lt._LANGFUSE_AUTH_TIMEOUT}
 
 
 def test_blocking_init_leaves_client_running_when_no_project(monkeypatch):
@@ -94,9 +88,7 @@ def test_blocking_init_leaves_client_running_when_no_project(monkeypatch):
     SDK's process-wide one for the key, which the next attempt reuses
     (``test_langfuse_failed_init_threads``)."""
     captured: dict = {}
-    monkeypatch.setattr(
-        "langfuse.Langfuse", _make_fake_langfuse(captured, project_data=[])
-    )
+    monkeypatch.setattr("langfuse.Langfuse", _make_fake_langfuse(captured, project_data=[]))
 
     with pytest.raises(lt._LangfuseAuthError):
         lt._blocking_init_and_auth("pk", "sk", "https://langfuse.example")
@@ -128,9 +120,7 @@ async def test_admin_test_connection_uses_same_constructor_timeout(monkeypatch):
     ``Langfuse(...)`` construction runs first pins the OTLP span exporter
     timeout for the whole process."""
     captured: dict = {}
-    monkeypatch.setattr(
-        "langfuse.Langfuse", _make_fake_langfuse(captured, project_data=[object()])
-    )
+    monkeypatch.setattr("langfuse.Langfuse", _make_fake_langfuse(captured, project_data=[object()]))
     monkeypatch.setattr("app.core.security.decrypt_value", lambda value: value)
     monkeypatch.setattr("app.core.security.decrypt_stored_value", lambda value: value)
 

@@ -16,15 +16,14 @@ from __future__ import annotations
 import uuid
 from types import SimpleNamespace
 
-import pytest
-from fastapi import HTTPException
-from sqlalchemy.exc import IntegrityError
-
 import app.api.v1.settings as settings_api
 import app.api.v1.users as users_api
+import pytest
 from app.api.v1.schemas.settings import UserPreferencesRequest
 from app.models.user import User
 from app.services import token_store
+from fastapi import HTTPException
+from sqlalchemy.exc import IntegrityError
 
 _REQUEST = SimpleNamespace(headers={}, client=None)
 
@@ -132,9 +131,7 @@ class TestTheProfileNeverChangesTheEmail:
 
 
 class TestAnAdministratorChangesIt:
-    async def test_the_change_is_normalised_audited_and_announced_to_both_addresses(
-        self, audits, mail, open_domains
-    ):
+    async def test_the_change_is_normalised_audited_and_announced_to_both_addresses(self, audits, mail, open_domains):
         target = _user()
         db = _AdminDB(target)
 

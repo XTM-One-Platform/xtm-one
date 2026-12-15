@@ -10,13 +10,10 @@ error outside a guarded integration stays a ``tool_error``.
 from __future__ import annotations
 
 import pytest
-
 from app.services import frictions
-from app.services.integration_auth_guard import (
-    AUTH_FAILURE_RECORDED_REF,
-    AuthGuardedExecutor,
-    IntegrationAuthGuard,
-)
+from app.services.integration_auth_guard import (AUTH_FAILURE_RECORDED_REF,
+                                                 AuthGuardedExecutor,
+                                                 IntegrationAuthGuard)
 from app.tools import agent_loop
 from app.tools.base import ToolCall, ToolDefinition, ToolResult
 

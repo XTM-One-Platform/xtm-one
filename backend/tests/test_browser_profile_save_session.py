@@ -15,12 +15,13 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-
 from app.models.browser_profile import BrowserProfile
 from app.services import browser_tool
 from app.services.browser_profiles import agent_access, agent_sessions, signin
 from app.services.browser_profiles.agent_access import ProfileAccess
-from app.services.browser_profiles.agent_sessions import ProfileSessionError, ProfileSessionInfo, SessionMark
+from app.services.browser_profiles.agent_sessions import (ProfileSessionError,
+                                                          ProfileSessionInfo,
+                                                          SessionMark)
 from app.services.browser_profiles.browser import SESSION_STORAGE_KEY
 from app.services.browser_profiles.signin import ProbeResult
 from app.services.browser_tool import CapturedSession
@@ -71,11 +72,15 @@ def saved(monkeypatch):
         calls["audits"].append(saved)
 
     async def resolved(profile):
-        return agent_sessions.ProfileSnapshot(id=str(profile.id), name=profile.name, start_url=profile.start_url, login_url=None)
+        return agent_sessions.ProfileSnapshot(
+            id=str(profile.id), name=profile.name, start_url=profile.start_url, login_url=None
+        )
 
     async def probe(snap):
         calls["probed"].append(snap.storage_state)
-        return calls.get("probe", ProbeResult(authenticated=True, url=snap.start_url, reason="the application rendered"))
+        return calls.get(
+            "probe", ProbeResult(authenticated=True, url=snap.start_url, reason="the application rendered")
+        )
 
     monkeypatch.setattr(agent_sessions, "_may_manage", may_manage)
     monkeypatch.setattr(agent_sessions, "_store_saved_session", store)
@@ -122,7 +127,7 @@ async def test_a_signed_in_session_is_saved_scoped_and_checked(saved):
     text = await agent_sessions.save_browser_session(_profile(), _captured(), access=ACCESS)
     assert "Saved the browser's session into the browser profile 'Licensing'" in text
     assert "2 cookie(s), 1 origin(s)" in text
-    (profile_id, state, probe, message), = saved["stored"]
+    ((profile_id, state, probe, message),) = saved["stored"]
     assert profile_id == A and probe.authenticated
     assert {c["domain"] for c in state["cookies"]} == {"app.example.com", ".example.com"}
     assert saved["probed"] == [state]  # the probe ran on exactly what is saved
@@ -330,10 +335,13 @@ async def test_capture_reads_the_context_state_the_url_and_the_session_storage()
     async def evaluate(_script):
         return {"msal": "s"}
 
-    page = SimpleNamespace(on=lambda *_a, **_k: None, url="https://app.example.com/home", evaluate=evaluate,
-                           is_closed=lambda: False)
+    page = SimpleNamespace(
+        on=lambda *_a, **_k: None, url="https://app.example.com/home", evaluate=evaluate, is_closed=lambda: False
+    )
     session = browser_tool.BrowserSession(
-        pw=None, browser=SimpleNamespace(is_connected=lambda: True), context=SimpleNamespace(storage_state=storage_state),
+        pw=None,
+        browser=SimpleNamespace(is_connected=lambda: True),
+        context=SimpleNamespace(storage_state=storage_state),
         page=page,
     )
     key = f"agent:{uuid.uuid4()}"
@@ -359,10 +367,13 @@ async def test_capture_reads_indexed_db_when_playwright_can():
     async def evaluate(_script):
         return {}
 
-    page = SimpleNamespace(on=lambda *_a, **_k: None, url="https://app.example.com/home", evaluate=evaluate,
-                           is_closed=lambda: False)
+    page = SimpleNamespace(
+        on=lambda *_a, **_k: None, url="https://app.example.com/home", evaluate=evaluate, is_closed=lambda: False
+    )
     session = browser_tool.BrowserSession(
-        pw=None, browser=SimpleNamespace(is_connected=lambda: True), context=SimpleNamespace(storage_state=storage_state),
+        pw=None,
+        browser=SimpleNamespace(is_connected=lambda: True),
+        context=SimpleNamespace(storage_state=storage_state),
         page=page,
     )
     key = f"agent:{uuid.uuid4()}"

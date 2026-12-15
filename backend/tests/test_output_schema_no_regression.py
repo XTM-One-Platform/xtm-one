@@ -21,13 +21,22 @@ from pathlib import Path
 
 import jsonschema
 import pytest
-
 from app.services.structured_output import validate_and_parse
-from app.tools.agent_loop import _terminal_tool_decision, coerce_tool_arguments, validate_tool_arguments
+from app.tools.agent_loop import (_terminal_tool_decision,
+                                  coerce_tool_arguments,
+                                  validate_tool_arguments)
 from app.tools.base import ToolResult
-from tests.test_cti_stix_bundle_schema import _CUSTOM_SDOS, _MUST_REJECT, _STANDARD_OBJECTS, _bundle
+from tests.test_cti_stix_bundle_schema import (_CUSTOM_SDOS, _MUST_REJECT,
+                                               _STANDARD_OBJECTS, _bundle)
 
-_HARVESTER = Path(__file__).resolve().parents[1] / "app" / "agents" / "seed_data" / "agent_output_schema" / "cti-stix-harvester.json"
+_HARVESTER = (
+    Path(__file__).resolve().parents[1]
+    / "app"
+    / "agents"
+    / "seed_data"
+    / "agent_output_schema"
+    / "cti-stix-harvester.json"
+)
 _DRAFT_2020 = "https://json-schema.org/draft/2020-12/schema"
 
 
@@ -85,7 +94,10 @@ _CASES = {
         [{"q": "ab"}, {"q": "abcdef"}, {"q": 1}],
     ),
     "local-defs-ref-chain": (
-        {"$defs": {"a": {"$ref": "#/$defs/b"}, "b": {"type": "integer", "minimum": 2}}, **_object({"n": {"$ref": "#/$defs/a"}})},
+        {
+            "$defs": {"a": {"$ref": "#/$defs/b"}, "b": {"type": "integer", "minimum": 2}},
+            **_object({"n": {"$ref": "#/$defs/a"}}),
+        },
         [{"n": 3}, {"n": 1}, {"n": "x"}],
     ),
     "stix-id-and-timestamp-patterns": (
@@ -105,7 +117,12 @@ _CASES = {
         [{"title": "Opération Sandworm, café"}, {"title": "rm -rf /"}],
     ),
     "pattern-properties-and-additional-false": (
-        {"type": "object", "properties": {"id": {}}, "patternProperties": {"^x_": {"type": "string"}}, "additionalProperties": False},
+        {
+            "type": "object",
+            "properties": {"id": {}},
+            "patternProperties": {"^x_": {"type": "string"}},
+            "additionalProperties": False,
+        },
         [{"id": 1, "x_a": "s"}, {"id": 1, "x_a": 2}, {"id": 1, "extra": True}],
     ),
     "pattern-properties-and-additional-schema": (
@@ -117,19 +134,41 @@ _CASES = {
         [{"ok_key": 1}, {"Bad-Key": 1}],
     ),
     "unevaluated-beside-same-node-pattern-properties": (
-        {"$schema": _DRAFT_2020, "type": "object", "properties": {"id": {}}, "patternProperties": {"^x-": {"type": "string"}}, "unevaluatedProperties": False},
+        {
+            "$schema": _DRAFT_2020,
+            "type": "object",
+            "properties": {"id": {}},
+            "patternProperties": {"^x-": {"type": "string"}},
+            "unevaluatedProperties": False,
+        },
         [{"id": 1, "x-a": "s"}, {"id": 1, "x-a": "s", "y": 2}, {"x-a": 3}],
     ),
     "unevaluated-beside-unrelated-pattern-properties": (
-        {"$schema": _DRAFT_2020, "type": "object", "properties": {"a": {}, "n": {"type": "object", "patternProperties": {"^x": {}}}}, "unevaluatedProperties": False},
+        {
+            "$schema": _DRAFT_2020,
+            "type": "object",
+            "properties": {"a": {}, "n": {"type": "object", "patternProperties": {"^x": {}}}},
+            "unevaluatedProperties": False,
+        },
         [{"a": 1}, {"a": 1, "zzz": 2}],
     ),
     "unevaluated-through-all-of-and-pattern-properties": (
-        {"$schema": _DRAFT_2020, "type": "object", "allOf": [{"patternProperties": {"^meta_": {}}}], "properties": {"a": {}}, "unevaluatedProperties": {"type": "string"}},
+        {
+            "$schema": _DRAFT_2020,
+            "type": "object",
+            "allOf": [{"patternProperties": {"^meta_": {}}}],
+            "properties": {"a": {}},
+            "unevaluatedProperties": {"type": "string"},
+        },
         [{"a": 1, "meta_x": 1, "b": "s"}, {"a": 1, "b": 2}],
     ),
     "unevaluated-draft-2019": (
-        {"$schema": "https://json-schema.org/draft/2019-09/schema", "type": "object", "patternProperties": {"^x-": {}}, "unevaluatedProperties": False},
+        {
+            "$schema": "https://json-schema.org/draft/2019-09/schema",
+            "type": "object",
+            "patternProperties": {"^x-": {}},
+            "unevaluatedProperties": False,
+        },
         [{"x-a": 1}, {"x-a": 1, "y": 2}],
     ),
     "draft-07-dialect": (
@@ -149,7 +188,9 @@ _CASES = {
         [{"q": "ab"}, {"q": "b"}],
     ),
     "unknown-keywords": (
-        _object({"q": {"type": "string", "x-custom": 1, "discriminator": {"propertyName": "k"}, "format": "not-a-format"}}),
+        _object(
+            {"q": {"type": "string", "x-custom": 1, "discriminator": {"propertyName": "k"}, "format": "not-a-format"}}
+        ),
         [{"q": "s"}, {"q": 1}],
     ),
     "structure-only": (
@@ -157,7 +198,11 @@ _CASES = {
         [{"items": ["a"]}, {"items": []}, {"items": ["c"]}, {}],
     ),
 }
-_PAIRS = [pytest.param(schema, output, id=f"{name}-{index}") for name, (schema, outputs) in _CASES.items() for index, output in enumerate(outputs)]
+_PAIRS = [
+    pytest.param(schema, output, id=f"{name}-{index}")
+    for name, (schema, outputs) in _CASES.items()
+    for index, output in enumerate(outputs)
+]
 
 
 @pytest.mark.parametrize(("schema", "output"), _PAIRS)
@@ -183,7 +228,8 @@ def _harvester_bundles() -> list:
     # The last object of a large bundle, judged by the timestamp pattern.
     next(o for o in reversed(late["objects"]) if o.get("type") == "malware")["created"] = "2026-99-01T00:00:00Z"
     return [pytest.param(valid, False, id="valid-280-objects"), pytest.param(late, True, id="invalid-late-object")] + [
-        pytest.param(_bundle(case.values[0]), True, id=f"must-reject-{index}") for index, case in enumerate(_MUST_REJECT)
+        pytest.param(_bundle(case.values[0]), True, id=f"must-reject-{index}")
+        for index, case in enumerate(_MUST_REJECT)
     ]
 
 
@@ -194,7 +240,9 @@ def test_the_harvester_schema_judges_bundles_as_main_did(bundle, refused):
     schema = json.loads(_HARVESTER.read_text(encoding="utf-8"))
     assert (_stock_first_error(schema, bundle) is not None) is refused
     data, errors = _parse(schema, bundle)
-    assert sorted({e.split(":")[0] for e in errors}) == sorted({e.split(":")[0] for e in _stock_parse_errors(schema, data)})
+    assert sorted({e.split(":")[0] for e in errors}) == sorted(
+        {e.split(":")[0] for e in _stock_parse_errors(schema, data)}
+    )
     assert (_terminal(schema, bundle).reason == "final_llm_call_skipped") is not refused
 
 
@@ -227,8 +275,15 @@ _TOOL_CASES = [
         True,
         id="local-reference",
     ),
-    pytest.param({"type": "object", "properties": {"a": {"not": {"pattern": "^x"}}}}, {"a": "xy"}, False, id="regex-beside-not"),
-    pytest.param({"type": "object", "properties": {"a": {"$ref": "https://example.com/s.json"}}}, {"a": 1}, False, id="remote-reference"),
+    pytest.param(
+        {"type": "object", "properties": {"a": {"not": {"pattern": "^x"}}}}, {"a": "xy"}, False, id="regex-beside-not"
+    ),
+    pytest.param(
+        {"type": "object", "properties": {"a": {"$ref": "https://example.com/s.json"}}},
+        {"a": 1},
+        False,
+        id="remote-reference",
+    ),
 ]
 
 
@@ -241,11 +296,15 @@ def test_tool_argument_pre_validation_answers_as_on_main(schema, arguments, refu
 _UNIONS = [
     pytest.param({"anyOf": [{"pattern": "^[0-9]+$"}, {"type": "integer"}]}, "42", "42", id="pattern-admits"),
     pytest.param({"anyOf": [{"pattern": "^x"}, {"type": "integer"}]}, "42", 42, id="pattern-refuses"),
-    pytest.param({"anyOf": [{"pattern": "(?i)^ID-[0-9]+$"}, {"type": "integer"}]}, "id-7", "id-7", id="case-insensitive"),
+    pytest.param(
+        {"anyOf": [{"pattern": "(?i)^ID-[0-9]+$"}, {"type": "integer"}]}, "id-7", "id-7", id="case-insensitive"
+    ),
     pytest.param({"anyOf": [{"pattern": r"^\w+$"}, {"type": "integer"}]}, "café", "café", id="word-class-accented"),
     pytest.param({"anyOf": [{"pattern": r"^\w+$"}, {"type": "integer"}]}, "42", "42", id="word-class-digits"),
     pytest.param({"anyOf": [{"pattern": "^T"}, {"type": "boolean"}]}, "true", True, id="boolean"),
-    pytest.param({"anyOf": [{"type": "string", "pattern": "^[a-z]+$"}, {"type": "integer"}]}, "5", "5", id="string-alternative"),
+    pytest.param(
+        {"anyOf": [{"type": "string", "pattern": "^[a-z]+$"}, {"type": "integer"}]}, "5", "5", id="string-alternative"
+    ),
     pytest.param({"anyOf": [{"type": "integer"}, {"type": "null"}]}, "42", 42, id="no-pattern"),
 ]
 

@@ -8,7 +8,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-
 from app.services import kb_sync_scheduler
 
 
@@ -184,9 +183,7 @@ async def test_process_scheduled_kb_syncs_uses_configured_timeout(monkeypatch):
         source_type="github_public",
         sync_next_retry_at=None,
     )
-    current_source = SimpleNamespace(
-        id=source_id, source_type="github_public", last_sync_status=None
-    )
+    current_source = SimpleNamespace(id=source_id, source_type="github_public", last_sync_status=None)
     kb = SimpleNamespace(id=kb_id, name="KB", user_id=None)
     timed_out_source = SimpleNamespace(
         id=source_id,
@@ -306,9 +303,7 @@ def test_source_timeout_secs_override_parsing():
     # No config / no key / None value -> global default.
     assert kb_sync_scheduler._source_timeout_secs(src(None), default_timeout_secs=default) == default
     assert kb_sync_scheduler._source_timeout_secs(src({}), default_timeout_secs=default) == default
-    assert (
-        kb_sync_scheduler._source_timeout_secs(src({"timeout_secs": None}), default_timeout_secs=default) == default
-    )
+    assert kb_sync_scheduler._source_timeout_secs(src({"timeout_secs": None}), default_timeout_secs=default) == default
 
     # Valid int and numeric string (UI config values are strings) are honored.
     assert kb_sync_scheduler._source_timeout_secs(src({"timeout_secs": 7200}), default_timeout_secs=default) == 7200
@@ -318,8 +313,7 @@ def test_source_timeout_secs_override_parsing():
     assert kb_sync_scheduler._source_timeout_secs(src({"timeout_secs": 0}), default_timeout_secs=default) == 1
     assert kb_sync_scheduler._source_timeout_secs(src({"timeout_secs": -5}), default_timeout_secs=default) == 1
     assert (
-        kb_sync_scheduler._source_timeout_secs(src({"timeout_secs": 1_000_000}), default_timeout_secs=default)
-        == 86_400
+        kb_sync_scheduler._source_timeout_secs(src({"timeout_secs": 1_000_000}), default_timeout_secs=default) == 86_400
     )
 
     # Invalid values fall back to the default instead of raising.
@@ -331,20 +325,15 @@ def test_source_timeout_secs_override_parsing():
     )
     # Booleans must be rejected: int(True) == 1 would otherwise clamp the
     # sync to a 1-second timeout.
-    assert (
-        kb_sync_scheduler._source_timeout_secs(src({"timeout_secs": True}), default_timeout_secs=default) == default
-    )
+    assert kb_sync_scheduler._source_timeout_secs(src({"timeout_secs": True}), default_timeout_secs=default) == default
     # Floats must be rejected too: the contract is ints and numeric strings
     # only, and int(1.5) would otherwise silently truncate to 1.
-    assert (
-        kb_sync_scheduler._source_timeout_secs(src({"timeout_secs": 1.5}), default_timeout_secs=default) == default
-    )
+    assert kb_sync_scheduler._source_timeout_secs(src({"timeout_secs": 1.5}), default_timeout_secs=default) == default
     assert (
         kb_sync_scheduler._source_timeout_secs(src({"timeout_secs": 2400.0}), default_timeout_secs=default) == default
     )
     assert (
-        kb_sync_scheduler._source_timeout_secs(src({"timeout_secs": "7200.5"}), default_timeout_secs=default)
-        == default
+        kb_sync_scheduler._source_timeout_secs(src({"timeout_secs": "7200.5"}), default_timeout_secs=default) == default
     )
 
 
@@ -359,9 +348,7 @@ def test_source_timeout_secs_override_parsing():
         ({"repo": "org/repo"}, 1200),
     ],
 )
-async def test_execute_sync_source_manual_path_honors_source_timeout(
-    monkeypatch, config, expected_timeout
-):
+async def test_execute_sync_source_manual_path_honors_source_timeout(monkeypatch, config, expected_timeout):
     """When the caller passes no ``timeout_secs`` (manual "Sync now" /
     "Force re-sync" background path), ``execute_sync_source`` must fall back
     to the per-source ``config.timeout_secs`` override — not the raw global
@@ -398,9 +385,7 @@ async def test_execute_sync_source_manual_path_honors_source_timeout(
         return None
 
     monkeypatch.setattr(kb_sync_scheduler.settings, "kb_sync_timeout_secs", 1200)
-    monkeypatch.setattr(
-        kb_sync_scheduler, "_run_sync_in_isolated_session", _fake_isolated_run
-    )
+    monkeypatch.setattr(kb_sync_scheduler, "_run_sync_in_isolated_session", _fake_isolated_run)
     monkeypatch.setattr(kb_sync_scheduler, "_run_sync_heartbeat", _noop_heartbeat)
     import app.services.kb_helpers as kb_helpers
 
@@ -428,29 +413,18 @@ def test_stale_window_is_decoupled_from_per_sync_timeout(monkeypatch):
     # Runtime clamp guards monkeypatched out-of-range values.
     monkeypatch.setattr(kb_sync_scheduler.settings, "kb_sync_stale_after_secs", 0)
     assert kb_sync_scheduler._stale_sync_window() == timedelta(seconds=60)
-    monkeypatch.setattr(
-        kb_sync_scheduler.settings, "kb_sync_stale_after_secs", 10_000_000
-    )
+    monkeypatch.setattr(kb_sync_scheduler.settings, "kb_sync_stale_after_secs", 10_000_000)
     assert kb_sync_scheduler._stale_sync_window() == timedelta(seconds=86_400)
 
 
 # ── Auto-retry with exponential backoff ──────────────────
 
 
-def _set_retry_settings(monkeypatch, *, base=600, max_delay=86_400, jitter=0,
-                        alert=5):
-    monkeypatch.setattr(
-        kb_sync_scheduler.settings, "kb_sync_retry_base_delay_seconds", base
-    )
-    monkeypatch.setattr(
-        kb_sync_scheduler.settings, "kb_sync_retry_max_delay_seconds", max_delay
-    )
-    monkeypatch.setattr(
-        kb_sync_scheduler.settings, "kb_sync_retry_jitter_seconds", jitter
-    )
-    monkeypatch.setattr(
-        kb_sync_scheduler.settings, "kb_sync_retry_alert_threshold", alert
-    )
+def _set_retry_settings(monkeypatch, *, base=600, max_delay=86_400, jitter=0, alert=5):
+    monkeypatch.setattr(kb_sync_scheduler.settings, "kb_sync_retry_base_delay_seconds", base)
+    monkeypatch.setattr(kb_sync_scheduler.settings, "kb_sync_retry_max_delay_seconds", max_delay)
+    monkeypatch.setattr(kb_sync_scheduler.settings, "kb_sync_retry_jitter_seconds", jitter)
+    monkeypatch.setattr(kb_sync_scheduler.settings, "kb_sync_retry_alert_threshold", alert)
 
 
 def test_sync_retry_delay_is_exponential_and_capped(monkeypatch):
@@ -567,10 +541,7 @@ def test_record_sync_failure_no_escalation_below_threshold(monkeypatch, caplog):
             source_type="website",
         )
 
-    assert not [
-        r for r in caplog.records
-        if r.levelno == logging.ERROR and "consecutive" in r.getMessage()
-    ]
+    assert not [r for r in caplog.records if r.levelno == logging.ERROR and "consecutive" in r.getMessage()]
 
 
 def test_record_sync_failure_escalates_only_once_on_crossing(monkeypatch, caplog):
@@ -601,10 +572,9 @@ def test_record_sync_failure_escalates_only_once_on_crossing(monkeypatch, caplog
         )
 
     assert source.sync_failure_count == 6
-    assert not [
-        r for r in caplog.records
-        if r.levelno == logging.ERROR and "consecutive" in r.getMessage()
-    ], "must not re-escalate once already above the threshold"
+    assert not [r for r in caplog.records if r.levelno == logging.ERROR and "consecutive" in r.getMessage()], (
+        "must not re-escalate once already above the threshold"
+    )
 
 
 @pytest.mark.asyncio
@@ -660,9 +630,7 @@ async def test_error_source_retries_on_backoff_not_interval(monkeypatch):
         source_type="github_public",
         sync_next_retry_at=now - timedelta(seconds=5),  # retry is due
     )
-    current_source = SimpleNamespace(
-        id=source_id, source_type="github_public", last_sync_status="error"
-    )
+    current_source = SimpleNamespace(id=source_id, source_type="github_public", last_sync_status="error")
     kb = SimpleNamespace(id=kb_id, name="KB", user_id=None)
 
     db = SimpleNamespace(
@@ -748,9 +716,7 @@ async def test_timeout_schedules_backoff_retry(monkeypatch):
         source_type="github_public",
         sync_next_retry_at=None,
     )
-    current_source = SimpleNamespace(
-        id=source_id, source_type="github_public", last_sync_status=None
-    )
+    current_source = SimpleNamespace(id=source_id, source_type="github_public", last_sync_status=None)
     kb = SimpleNamespace(id=kb_id, name="KB", user_id=None)
     timed_out_source = SimpleNamespace(
         id=source_id,
@@ -796,9 +762,7 @@ async def test_timeout_schedules_backoff_retry(monkeypatch):
     # backoff is exactly their difference — assert that delta (jitter 0)
     # rather than a wall-clock window against the test's ``now``, which
     # could flake on a slow/loaded CI runner.
-    backoff = (
-        timed_out_source.sync_next_retry_at - timed_out_source.last_synced_at
-    ).total_seconds()
+    backoff = (timed_out_source.sync_next_retry_at - timed_out_source.last_synced_at).total_seconds()
     assert backoff == 2400
 
 
@@ -824,9 +788,7 @@ async def test_timeout_emits_sync_failed_activity(monkeypatch):
         source_type="notion",
         sync_next_retry_at=None,
     )
-    current_source = SimpleNamespace(
-        id=source_id, source_type="notion", last_sync_status=None
-    )
+    current_source = SimpleNamespace(id=source_id, source_type="notion", last_sync_status=None)
     kb = SimpleNamespace(id=kb_id, name="KB", user_id=None)
     timed_out_source = SimpleNamespace(
         id=source_id,
@@ -867,9 +829,7 @@ async def test_timeout_emits_sync_failed_activity(monkeypatch):
     count = await kb_sync_scheduler.process_scheduled_kb_syncs(db)
 
     assert count == 1
-    sync_failed = [
-        c for c in log_activity.await_args_list if c.args[2] == "sync_failed"
-    ]
+    sync_failed = [c for c in log_activity.await_args_list if c.args[2] == "sync_failed"]
     assert len(sync_failed) == 1, "timeout must emit exactly one sync_failed event"
     assert sync_failed[0].kwargs["details"] == "Sync timed out after 1800s"
     assert sync_failed[0].kwargs["source_type"] == "notion"
@@ -914,9 +874,7 @@ async def test_execute_sync_source_failure_emits_activity_and_raises(monkeypatch
 
     assert source.last_sync_status == "error"
     assert source.sync_failure_count == 1
-    sync_failed = [
-        c for c in log_activity.await_args_list if c.args[2] == "sync_failed"
-    ]
+    sync_failed = [c for c in log_activity.await_args_list if c.args[2] == "sync_failed"]
     assert len(sync_failed) == 1
     assert "notion exploded" in sync_failed[0].kwargs["details"]
 
@@ -1029,16 +987,12 @@ def test_sync_retry_delay_override_lowers_cap(monkeypatch):
     assert kb_sync_scheduler._sync_retry_delay_seconds(5) == 300 * 2**4  # 4800
 
     # With a 1800s override the same failure is capped at 30 min.
-    assert (
-        kb_sync_scheduler._sync_retry_delay_seconds(5, max_delay_override=1800) == 1800
-    )
+    assert kb_sync_scheduler._sync_retry_delay_seconds(5, max_delay_override=1800) == 1800
 
     # The override can only LOWER the ceiling, never raise it above the
     # hard ``max_delay`` cap.
     _set_retry_settings(monkeypatch, base=300, max_delay=600, jitter=0)
-    assert (
-        kb_sync_scheduler._sync_retry_delay_seconds(10, max_delay_override=86_400) == 600
-    )
+    assert kb_sync_scheduler._sync_retry_delay_seconds(10, max_delay_override=86_400) == 600
 
 
 def test_default_retry_backoff_avoids_three_hour_jump(monkeypatch):
@@ -1048,9 +1002,7 @@ def test_default_retry_backoff_avoids_three_hour_jump(monkeypatch):
     # 80 min, not the old ~2.7 h.
     assert kb_sync_scheduler.settings.kb_sync_retry_base_delay_seconds == 300
     monkeypatch.setattr(kb_sync_scheduler.settings, "kb_sync_retry_jitter_seconds", 0)
-    monkeypatch.setattr(
-        kb_sync_scheduler.settings, "kb_sync_retry_max_delay_seconds", 86_400
-    )
+    monkeypatch.setattr(kb_sync_scheduler.settings, "kb_sync_retry_max_delay_seconds", 86_400)
     error_delay = kb_sync_scheduler._sync_retry_delay_seconds(5)
     assert error_delay == 4_800
     assert error_delay < 10_800  # < 3 h
@@ -1058,9 +1010,7 @@ def test_default_retry_backoff_avoids_three_hour_jump(monkeypatch):
     # Stale-reset path with the shipped 30 min cap never exceeds 1800s.
     stale_cap = kb_sync_scheduler.settings.kb_sync_stale_retry_max_delay_seconds
     assert stale_cap == 1800
-    stale_delay = kb_sync_scheduler._sync_retry_delay_seconds(
-        5, max_delay_override=stale_cap
-    )
+    stale_delay = kb_sync_scheduler._sync_retry_delay_seconds(5, max_delay_override=stale_cap)
     assert stale_delay == 1800
 
 
@@ -1069,9 +1019,7 @@ async def test_reset_stale_syncs_caps_backoff_with_stale_cap(monkeypatch):
     """``reset_stale_syncs`` applies the lower stale cap so a repeatedly
     orphaned-but-healthy source never lands in a multi-hour backoff."""
     _set_retry_settings(monkeypatch, base=300, max_delay=86_400, jitter=0)
-    monkeypatch.setattr(
-        kb_sync_scheduler.settings, "kb_sync_stale_retry_max_delay_seconds", 1800
-    )
+    monkeypatch.setattr(kb_sync_scheduler.settings, "kb_sync_stale_retry_max_delay_seconds", 1800)
     monkeypatch.setattr(kb_sync_scheduler.settings, "kb_sync_stale_after_secs", 600)
 
     stale_source = SimpleNamespace(
@@ -1098,9 +1046,7 @@ async def test_reset_stale_syncs_caps_backoff_with_stale_cap(monkeypatch):
         flush=AsyncMock(),
     )
     # Suppress the (best-effort) alert so we isolate the backoff assertion.
-    monkeypatch.setattr(
-        kb_sync_scheduler, "_emit_persistent_failure_alert", AsyncMock()
-    )
+    monkeypatch.setattr(kb_sync_scheduler, "_emit_persistent_failure_alert", AsyncMock())
 
     count = await kb_sync_scheduler.reset_stale_syncs(db)
 
@@ -1108,9 +1054,7 @@ async def test_reset_stale_syncs_caps_backoff_with_stale_cap(monkeypatch):
     assert stale_source.sync_failure_count == 5
     # Uncapped this would be 300 * 2^4 = 4800s; the stale cap holds it at
     # 1800s. last_synced_at and sync_next_retry_at share the same ``now``.
-    backoff = (
-        stale_source.sync_next_retry_at - stale_source.last_synced_at
-    ).total_seconds()
+    backoff = (stale_source.sync_next_retry_at - stale_source.last_synced_at).total_seconds()
     assert backoff == 1800
     # The reset clears the now-meaningless liveness heartbeat.
     assert stale_source.sync_heartbeat_at is None
@@ -1138,20 +1082,32 @@ def test_record_sync_failure_returns_escalation_flag(monkeypatch):
     now = datetime.now(UTC)
     # 4 → 5 crosses the threshold → escalates.
     crossed = kb_sync_scheduler._record_sync_failure(
-        _src(4), prior_failure_count=4, error_message="x", now=now,
-        source_id="s", source_type="github",
+        _src(4),
+        prior_failure_count=4,
+        error_message="x",
+        now=now,
+        source_id="s",
+        source_type="github",
     )
     assert crossed is True
     # Below threshold → no escalation.
     below = kb_sync_scheduler._record_sync_failure(
-        _src(0), prior_failure_count=0, error_message="x", now=now,
-        source_id="s", source_type="github",
+        _src(0),
+        prior_failure_count=0,
+        error_message="x",
+        now=now,
+        source_id="s",
+        source_type="github",
     )
     assert below is False
     # Already above → no re-escalation.
     above = kb_sync_scheduler._record_sync_failure(
-        _src(5), prior_failure_count=5, error_message="x", now=now,
-        source_id="s", source_type="github",
+        _src(5),
+        prior_failure_count=5,
+        error_message="x",
+        now=now,
+        source_id="s",
+        source_type="github",
     )
     assert above is False
 
@@ -1204,9 +1160,7 @@ async def test_emit_persistent_failure_alert_is_best_effort(monkeypatch):
     the SSE broadcast both fail — alerting cannot break a scheduler tick."""
     import app.services.kb_helpers as kb_helpers
 
-    monkeypatch.setattr(
-        kb_helpers, "log_kb_activity", AsyncMock(side_effect=RuntimeError("boom"))
-    )
+    monkeypatch.setattr(kb_helpers, "log_kb_activity", AsyncMock(side_effect=RuntimeError("boom")))
 
     async def _boom_redis():
         raise RuntimeError("redis down")
@@ -1431,14 +1385,10 @@ async def test_reset_stale_syncs_increments_stale_count(monkeypatch):
     """Each stale reset increments ``sync_stale_count`` independently of
     ``sync_failure_count``."""
     monkeypatch.setattr(kb_sync_scheduler.settings, "kb_sync_stale_after_secs", 600)
-    monkeypatch.setattr(
-        kb_sync_scheduler.settings, "kb_sync_stale_quarantine_threshold", 5
-    )
+    monkeypatch.setattr(kb_sync_scheduler.settings, "kb_sync_stale_quarantine_threshold", 5)
     _set_retry_settings(monkeypatch, base=300, max_delay=1800, jitter=0)
 
-    source = _make_stale_source(
-        sync_stale_count=2, sync_failure_count=0, sync_perm_fail_count=3
-    )
+    source = _make_stale_source(sync_stale_count=2, sync_failure_count=0, sync_perm_fail_count=3)
 
     class _FetchResult:
         def scalars(self):
@@ -1462,9 +1412,7 @@ async def test_reset_stale_syncs_quarantines_at_threshold(monkeypatch):
     """When ``sync_stale_count`` reaches the quarantine threshold the source
     is disabled and receives an explanatory error message."""
     monkeypatch.setattr(kb_sync_scheduler.settings, "kb_sync_stale_after_secs", 600)
-    monkeypatch.setattr(
-        kb_sync_scheduler.settings, "kb_sync_stale_quarantine_threshold", 3
-    )
+    monkeypatch.setattr(kb_sync_scheduler.settings, "kb_sync_stale_quarantine_threshold", 3)
     _set_retry_settings(monkeypatch, base=300, max_delay=1800, jitter=0)
 
     # count=2 → third reset crosses threshold (≥ threshold after increment)
@@ -1487,9 +1435,7 @@ async def test_reset_stale_syncs_quarantines_at_threshold(monkeypatch):
     # The force-resync endpoint detects quarantine by this prefix (to tell an
     # auto-disabled source apart from a manually disabled one) — pin the
     # contract so the message and the detection can never drift apart.
-    assert source.last_sync_error.startswith(
-        kb_sync_scheduler.QUARANTINE_ERROR_PREFIX
-    )
+    assert source.last_sync_error.startswith(kb_sync_scheduler.QUARANTINE_ERROR_PREFIX)
 
 
 @pytest.mark.asyncio
@@ -1498,9 +1444,7 @@ async def test_reset_stale_syncs_quarantines_emits_alert(monkeypatch):
     kb_id = uuid.uuid4()
     source_id = uuid.uuid4()
     monkeypatch.setattr(kb_sync_scheduler.settings, "kb_sync_stale_after_secs", 600)
-    monkeypatch.setattr(
-        kb_sync_scheduler.settings, "kb_sync_stale_quarantine_threshold", 3
-    )
+    monkeypatch.setattr(kb_sync_scheduler.settings, "kb_sync_stale_quarantine_threshold", 3)
     _set_retry_settings(monkeypatch, base=300, max_delay=1800, jitter=0)
 
     source = _make_stale_source(
@@ -1532,9 +1476,7 @@ async def test_reset_stale_syncs_quarantines_emits_alert(monkeypatch):
 async def test_reset_stale_syncs_below_threshold_no_quarantine(monkeypatch):
     """Sources below the quarantine threshold are reset normally (not disabled)."""
     monkeypatch.setattr(kb_sync_scheduler.settings, "kb_sync_stale_after_secs", 600)
-    monkeypatch.setattr(
-        kb_sync_scheduler.settings, "kb_sync_stale_quarantine_threshold", 5
-    )
+    monkeypatch.setattr(kb_sync_scheduler.settings, "kb_sync_stale_quarantine_threshold", 5)
     _set_retry_settings(monkeypatch, base=300, max_delay=1800, jitter=0)
 
     source = _make_stale_source(sync_stale_count=1)
@@ -1560,9 +1502,7 @@ async def test_reset_stale_syncs_zero_threshold_disables_quarantine(monkeypatch)
     """Setting ``kb_sync_stale_quarantine_threshold = 0`` disables quarantine
     entirely — sources are never disabled no matter how many stale resets occur."""
     monkeypatch.setattr(kb_sync_scheduler.settings, "kb_sync_stale_after_secs", 600)
-    monkeypatch.setattr(
-        kb_sync_scheduler.settings, "kb_sync_stale_quarantine_threshold", 0
-    )
+    monkeypatch.setattr(kb_sync_scheduler.settings, "kb_sync_stale_quarantine_threshold", 0)
     _set_retry_settings(monkeypatch, base=300, max_delay=1800, jitter=0)
 
     source = _make_stale_source(sync_stale_count=999)
@@ -1647,9 +1587,7 @@ async def test_handle_sync_failure_quarantines_at_threshold(monkeypatch):
     the source is disabled and the error message is set to the quarantine
     prefix so Force Re-sync can detect and clear it."""
     _set_retry_settings(monkeypatch, base=600, max_delay=86_400, jitter=0, alert=5)
-    monkeypatch.setattr(
-        kb_sync_scheduler.settings, "kb_sync_failure_quarantine_threshold", 10
-    )
+    monkeypatch.setattr(kb_sync_scheduler.settings, "kb_sync_failure_quarantine_threshold", 10)
     source = _make_error_source(sync_failure_count=9)  # 10th failure triggers quarantine
     db = SimpleNamespace(flush=AsyncMock(), rollback=AsyncMock())
     monkeypatch.setattr("app.services.kb_helpers.log_kb_activity", AsyncMock())
@@ -1685,9 +1623,7 @@ async def test_handle_sync_failure_quarantines_at_threshold(monkeypatch):
 async def test_handle_sync_failure_no_quarantine_below_threshold(monkeypatch):
     """Sources below the failure quarantine threshold are NOT disabled."""
     _set_retry_settings(monkeypatch, base=600, max_delay=86_400, jitter=0, alert=5)
-    monkeypatch.setattr(
-        kb_sync_scheduler.settings, "kb_sync_failure_quarantine_threshold", 10
-    )
+    monkeypatch.setattr(kb_sync_scheduler.settings, "kb_sync_failure_quarantine_threshold", 10)
     source = _make_error_source(sync_failure_count=8)  # 9th failure — one short
     db = SimpleNamespace(flush=AsyncMock(), rollback=AsyncMock())
     monkeypatch.setattr("app.services.kb_helpers.log_kb_activity", AsyncMock())
@@ -1716,9 +1652,7 @@ async def test_handle_sync_failure_zero_threshold_disables_error_quarantine(monk
     """Setting ``kb_sync_failure_quarantine_threshold = 0`` disables error-based
     quarantine entirely — sources failing repeatedly are never auto-disabled."""
     _set_retry_settings(monkeypatch, base=600, max_delay=86_400, jitter=0, alert=5)
-    monkeypatch.setattr(
-        kb_sync_scheduler.settings, "kb_sync_failure_quarantine_threshold", 0
-    )
+    monkeypatch.setattr(kb_sync_scheduler.settings, "kb_sync_failure_quarantine_threshold", 0)
     source = _make_error_source(sync_failure_count=99)  # far above any threshold
     db = SimpleNamespace(flush=AsyncMock(), rollback=AsyncMock())
     monkeypatch.setattr("app.services.kb_helpers.log_kb_activity", AsyncMock())
@@ -1747,9 +1681,7 @@ async def test_handle_sync_failure_quarantine_emits_alert_with_correct_args(monk
     """Quarantine triggers ``_emit_failure_quarantine_alert`` with the right
     kb_id, source_type, failure_count, and error_message."""
     _set_retry_settings(monkeypatch, base=600, max_delay=86_400, jitter=0, alert=5)
-    monkeypatch.setattr(
-        kb_sync_scheduler.settings, "kb_sync_failure_quarantine_threshold", 3
-    )
+    monkeypatch.setattr(kb_sync_scheduler.settings, "kb_sync_failure_quarantine_threshold", 3)
     kb_id = uuid.uuid4()
     source = _make_error_source(
         knowledge_base_id=kb_id,
@@ -1792,9 +1724,7 @@ async def test_handle_sync_failure_no_alerts_when_persistence_fails(monkeypatch)
     # alert=10 so this 10th failure would BOTH escalate and quarantine —
     # proving suppression covers both alert kinds.
     _set_retry_settings(monkeypatch, base=600, max_delay=86_400, jitter=0, alert=10)
-    monkeypatch.setattr(
-        kb_sync_scheduler.settings, "kb_sync_failure_quarantine_threshold", 10
-    )
+    monkeypatch.setattr(kb_sync_scheduler.settings, "kb_sync_failure_quarantine_threshold", 10)
     source = _make_error_source(sync_failure_count=9)  # would quarantine AND escalate
     db = SimpleNamespace(flush=AsyncMock(), rollback=AsyncMock())
     # The activity log raises → the whole try block rolls back.
@@ -1830,9 +1760,7 @@ async def test_handle_sync_failure_quarantine_at_above_threshold(monkeypatch):
     (the source is disabled, but the alert fires once per call when above
     the threshold, mirroring the stale-reset quarantine pattern)."""
     _set_retry_settings(monkeypatch, base=600, max_delay=86_400, jitter=0, alert=5)
-    monkeypatch.setattr(
-        kb_sync_scheduler.settings, "kb_sync_failure_quarantine_threshold", 3
-    )
+    monkeypatch.setattr(kb_sync_scheduler.settings, "kb_sync_failure_quarantine_threshold", 3)
     source = _make_error_source(sync_failure_count=5)  # already above threshold
     db = SimpleNamespace(flush=AsyncMock(), rollback=AsyncMock())
     monkeypatch.setattr("app.services.kb_helpers.log_kb_activity", AsyncMock())
@@ -1954,9 +1882,7 @@ async def test_execute_sync_source_config_error_emits_alert_exactly_once(monkeyp
 
     # The handler must NOT log its own sync_config_error activity — the
     # single event comes from _emit_config_error_alert (no duplicates).
-    config_error_events = [
-        c for c in log_activity.await_args_list if c.args[2] == "sync_config_error"
-    ]
+    config_error_events = [c for c in log_activity.await_args_list if c.args[2] == "sync_config_error"]
     assert config_error_events == [], "handler must not duplicate the activity event"
 
     # _emit_config_error_alert must be called exactly once with the right context
@@ -2055,8 +1981,7 @@ def test_is_permanent_sync_error_detects_404():
     a permanent, unresolvable configuration error."""
     # Exact httpx error format surfaced in the issue.
     assert kb_sync_scheduler._is_permanent_sync_error(
-        "Client error '404 Not Found' for url "
-        "'https://graph.microsoft.com/v1.0/me/drive/root:/CloudStorage/:/children'"
+        "Client error '404 Not Found' for url 'https://graph.microsoft.com/v1.0/me/drive/root:/CloudStorage/:/children'"
     )
     # Bare status-text variants.
     assert kb_sync_scheduler._is_permanent_sync_error("404 Not Found")
@@ -2067,9 +1992,7 @@ def test_is_permanent_sync_error_detects_404():
 
 def test_is_permanent_sync_error_detects_410():
     """HTTP 410 Gone is also detected as permanent (resource permanently removed)."""
-    assert kb_sync_scheduler._is_permanent_sync_error(
-        "Client error '410 Gone' for url '...'"
-    )
+    assert kb_sync_scheduler._is_permanent_sync_error("Client error '410 Gone' for url '...'")
     assert kb_sync_scheduler._is_permanent_sync_error("410 Gone")
     assert kb_sync_scheduler._is_permanent_sync_error("410 gone")
 
@@ -2094,17 +2017,11 @@ def test_is_permanent_sync_error_ignores_transient():
     """Transient errors (5xx, timeouts, rate limits, 403) must NOT be
     classified as permanent so a brief provider outage or a fixable
     permission problem cannot count toward the perm-fail quarantine."""
-    assert not kb_sync_scheduler._is_permanent_sync_error(
-        "Server error '500 Internal Server Error'"
-    )
-    assert not kb_sync_scheduler._is_permanent_sync_error(
-        "Client error '429 Too Many Requests'"
-    )
+    assert not kb_sync_scheduler._is_permanent_sync_error("Server error '500 Internal Server Error'")
+    assert not kb_sync_scheduler._is_permanent_sync_error("Client error '429 Too Many Requests'")
     assert not kb_sync_scheduler._is_permanent_sync_error("Sync timed out after 1800s")
     assert not kb_sync_scheduler._is_permanent_sync_error("Connection reset by peer")
-    assert not kb_sync_scheduler._is_permanent_sync_error(
-        "Client error '403 Forbidden' for url '...'"
-    )
+    assert not kb_sync_scheduler._is_permanent_sync_error("Client error '403 Forbidden' for url '...'")
 
 
 def test_is_permanent_sync_error_detects_website_all_permanent_marker():
@@ -2118,14 +2035,10 @@ def test_is_permanent_sync_error_detects_website_all_permanent_marker():
         f"{WEBSITE_ALL_PERMANENT_FAILURES_MARKER} (3 URL(s) hit 404/403/401, "
         "a malformed URL, or a redirect loop)"
     )
-    assert kb_sync_scheduler._is_permanent_sync_error(
-        message, source_type="website"
-    )
+    assert kb_sync_scheduler._is_permanent_sync_error(message, source_type="website")
     # The marker is scoped to website sources — it must not leak into the
     # classification of other source types.
-    assert not kb_sync_scheduler._is_permanent_sync_error(
-        message, source_type="notion"
-    )
+    assert not kb_sync_scheduler._is_permanent_sync_error(message, source_type="notion")
     assert not kb_sync_scheduler._is_permanent_sync_error(message)
 
 
@@ -2145,12 +2058,8 @@ def _patch_perm_fail_thresholds(monkeypatch, *, perm=5, general=100):
     """Set the perm-fail threshold and park the general error-count
     quarantine far away so it cannot interfere with the
     perm-fail-specific assertions."""
-    monkeypatch.setattr(
-        kb_sync_scheduler.settings, "kb_sync_perm_fail_quarantine_threshold", perm
-    )
-    monkeypatch.setattr(
-        kb_sync_scheduler.settings, "kb_sync_failure_quarantine_threshold", general
-    )
+    monkeypatch.setattr(kb_sync_scheduler.settings, "kb_sync_perm_fail_quarantine_threshold", perm)
+    monkeypatch.setattr(kb_sync_scheduler.settings, "kb_sync_failure_quarantine_threshold", general)
 
 
 @pytest.mark.asyncio
@@ -2198,9 +2107,7 @@ async def test_handle_sync_failure_quarantines_at_perm_fail_threshold(monkeypatc
     db = SimpleNamespace(flush=AsyncMock(), rollback=AsyncMock())
     monkeypatch.setattr("app.services.kb_helpers.log_kb_activity", AsyncMock())
     perm_alert = AsyncMock()
-    monkeypatch.setattr(
-        kb_sync_scheduler, "_emit_perm_fail_quarantine_alert", perm_alert
-    )
+    monkeypatch.setattr(kb_sync_scheduler, "_emit_perm_fail_quarantine_alert", perm_alert)
     monkeypatch.setattr(kb_sync_scheduler, "_emit_persistent_failure_alert", AsyncMock())
 
     await kb_sync_scheduler._handle_sync_failure(
@@ -2243,9 +2150,7 @@ async def test_handle_sync_failure_transient_error_resets_perm_fail_count(monkey
     db = SimpleNamespace(flush=AsyncMock(), rollback=AsyncMock())
     monkeypatch.setattr("app.services.kb_helpers.log_kb_activity", AsyncMock())
     perm_alert = AsyncMock()
-    monkeypatch.setattr(
-        kb_sync_scheduler, "_emit_perm_fail_quarantine_alert", perm_alert
-    )
+    monkeypatch.setattr(kb_sync_scheduler, "_emit_perm_fail_quarantine_alert", perm_alert)
 
     await kb_sync_scheduler._handle_sync_failure(
         db,
@@ -2277,9 +2182,7 @@ async def test_handle_sync_failure_zero_threshold_disables_perm_quarantine(monke
     db = SimpleNamespace(flush=AsyncMock(), rollback=AsyncMock())
     monkeypatch.setattr("app.services.kb_helpers.log_kb_activity", AsyncMock())
     perm_alert = AsyncMock()
-    monkeypatch.setattr(
-        kb_sync_scheduler, "_emit_perm_fail_quarantine_alert", perm_alert
-    )
+    monkeypatch.setattr(kb_sync_scheduler, "_emit_perm_fail_quarantine_alert", perm_alert)
 
     await kb_sync_scheduler._handle_sync_failure(
         db,
@@ -2315,12 +2218,8 @@ async def test_handle_sync_failure_perm_message_wins_when_both_quarantine(monkey
     monkeypatch.setattr("app.services.kb_helpers.log_kb_activity", AsyncMock())
     general_alert = AsyncMock()
     perm_alert = AsyncMock()
-    monkeypatch.setattr(
-        kb_sync_scheduler, "_emit_failure_quarantine_alert", general_alert
-    )
-    monkeypatch.setattr(
-        kb_sync_scheduler, "_emit_perm_fail_quarantine_alert", perm_alert
-    )
+    monkeypatch.setattr(kb_sync_scheduler, "_emit_failure_quarantine_alert", general_alert)
+    monkeypatch.setattr(kb_sync_scheduler, "_emit_perm_fail_quarantine_alert", perm_alert)
     monkeypatch.setattr(kb_sync_scheduler, "_emit_persistent_failure_alert", AsyncMock())
 
     await kb_sync_scheduler._handle_sync_failure(
@@ -2336,9 +2235,7 @@ async def test_handle_sync_failure_perm_message_wins_when_both_quarantine(monkey
     )
 
     assert source.enabled is False
-    assert (source.last_sync_error or "").startswith(
-        kb_sync_scheduler.PERM_FAIL_ERROR_PREFIX
-    )
+    assert (source.last_sync_error or "").startswith(kb_sync_scheduler.PERM_FAIL_ERROR_PREFIX)
     assert general_alert.await_count == 1
     assert perm_alert.await_count == 1
 
@@ -2363,9 +2260,7 @@ async def test_handle_sync_failure_no_perm_alert_when_persistence_fails(monkeypa
         AsyncMock(side_effect=RuntimeError("db degraded")),
     )
     perm_alert = AsyncMock()
-    monkeypatch.setattr(
-        kb_sync_scheduler, "_emit_perm_fail_quarantine_alert", perm_alert
-    )
+    monkeypatch.setattr(kb_sync_scheduler, "_emit_perm_fail_quarantine_alert", perm_alert)
     monkeypatch.setattr(kb_sync_scheduler, "_emit_persistent_failure_alert", AsyncMock())
 
     await kb_sync_scheduler._handle_sync_failure(
@@ -2424,9 +2319,7 @@ async def test_handle_sync_failure_perm_fail_count_survives_post_rollback_expiry
     # the quarantine path would run the real notification plumbing (redis,
     # DB lookups) inside a unit test.
     perm_alert = AsyncMock()
-    monkeypatch.setattr(
-        kb_sync_scheduler, "_emit_perm_fail_quarantine_alert", perm_alert
-    )
+    monkeypatch.setattr(kb_sync_scheduler, "_emit_perm_fail_quarantine_alert", perm_alert)
     monkeypatch.setattr(kb_sync_scheduler, "_emit_persistent_failure_alert", AsyncMock())
 
     configurer_id = str(uuid.uuid4())
@@ -2447,9 +2340,7 @@ async def test_handle_sync_failure_perm_fail_count_survives_post_rollback_expiry
     # Counter must use the passed value (4 -> 5), NOT a default 0 (-> 1).
     assert source.sync_perm_fail_count == 5
     assert source.enabled is False, "5th consecutive 404 must quarantine the source"
-    assert (source.last_sync_error or "").startswith(
-        kb_sync_scheduler.PERM_FAIL_ERROR_PREFIX
-    )
+    assert (source.last_sync_error or "").startswith(kb_sync_scheduler.PERM_FAIL_ERROR_PREFIX)
     assert perm_alert.await_count == 1
     call_kwargs = perm_alert.await_args.kwargs
     assert call_kwargs["perm_fail_count"] == 5
@@ -2464,9 +2355,7 @@ async def test_emit_perm_fail_quarantine_alert_is_best_effort(monkeypatch):
     best-effort ``_emit_sync_notification`` helper)."""
     import app.services.kb_helpers as kb_helpers
 
-    monkeypatch.setattr(
-        kb_helpers, "log_kb_activity", AsyncMock(side_effect=RuntimeError("boom"))
-    )
+    monkeypatch.setattr(kb_helpers, "log_kb_activity", AsyncMock(side_effect=RuntimeError("boom")))
 
     async def _boom_redis():
         raise RuntimeError("redis down")
@@ -2479,9 +2368,7 @@ async def test_emit_perm_fail_quarantine_alert_is_best_effort(monkeypatch):
         kb_id=uuid.uuid4(),
         source_type="microsoft-drive",
         perm_fail_count=5,
-        quarantine_message=(
-            "Source needs reconfiguration after 5 consecutive 'not found' errors"
-        ),
+        quarantine_message=("Source needs reconfiguration after 5 consecutive 'not found' errors"),
     )
     assert result is None  # swallowed both failures
 
@@ -2530,9 +2417,7 @@ def test_perm_fail_error_prefix_contract():
     and the re-enable recovery path both match on this prefix to detect
     quarantined sources.  A silent change would break quarantine detection
     without a test failure."""
-    assert (
-        kb_sync_scheduler.PERM_FAIL_ERROR_PREFIX == "Source needs reconfiguration after"
-    )
+    assert kb_sync_scheduler.PERM_FAIL_ERROR_PREFIX == "Source needs reconfiguration after"
 
 
 # ── KB identifiers in log context (actionable sync logs) ──────────────
@@ -2545,7 +2430,6 @@ def test_kb_sync_log_context_binds_and_restores():
     the deep provider-level warnings in ``kb_sync.py``) carries the KB id
     and name needed to act on it."""
     import structlog
-
     from app.services.kb_helpers import kb_sync_log_context
 
     kb_id = uuid.uuid4()
@@ -2574,7 +2458,6 @@ def test_kb_sync_log_context_skips_none_values():
     """``None`` identifiers are skipped (partial context is fine) instead of
     binding a literal 'None' string."""
     import structlog
-
     from app.services.kb_helpers import kb_sync_log_context
 
     with kb_sync_log_context(kb_id=uuid.uuid4(), kb_name=None, source_type=None):
@@ -2644,9 +2527,7 @@ async def test_reset_stale_syncs_logs_include_kb_id(monkeypatch, caplog):
     import logging
 
     monkeypatch.setattr(kb_sync_scheduler.settings, "kb_sync_stale_after_secs", 600)
-    monkeypatch.setattr(
-        kb_sync_scheduler.settings, "kb_sync_stale_quarantine_threshold", 0
-    )
+    monkeypatch.setattr(kb_sync_scheduler.settings, "kb_sync_stale_quarantine_threshold", 0)
     _set_retry_settings(monkeypatch, base=600, max_delay=86_400, jitter=0)
 
     kb_id = uuid.uuid4()
@@ -2661,9 +2542,7 @@ async def test_reset_stale_syncs_logs_include_kb_id(monkeypatch, caplog):
         reset = await kb_sync_scheduler.reset_stale_syncs(db)
 
     assert reset == 1
-    warnings = [
-        r.getMessage() for r in caplog.records if "Reset stale" in r.getMessage()
-    ]
+    warnings = [r.getMessage() for r in caplog.records if "Reset stale" in r.getMessage()]
     assert warnings, "expected a stale-reset warning"
     assert any(str(kb_id) in m for m in warnings), warnings
 

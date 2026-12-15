@@ -14,14 +14,11 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-
 from app.models.assignment import AssignmentRun
 from app.services.sandbox_workspace.store import WorkspaceScope
-from app.services.sub_agent import (
-    RUN_ONCE_TRIGGER_TYPE,
-    RUN_TRIGGER_TYPE_KEY,
-    create_sub_agent_task,
-)
+from app.services.sub_agent import (RUN_ONCE_TRIGGER_TYPE,
+                                    RUN_TRIGGER_TYPE_KEY,
+                                    create_sub_agent_task)
 
 
 class _SessionCM:

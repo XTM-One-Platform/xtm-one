@@ -25,15 +25,13 @@ from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
 from app.core.utils import format_exception_message
-from app.services.inventory.connectors.aws import _environment, _tag_list, _values
-from app.services.inventory.connectors.microsoft import (
-    REASON_NO_TOKEN,
-    REASON_NOT_CONNECTED,
-    EndpointRead,
-    _text,
-    has_credential,
-    os_family,
-)
+from app.services.inventory.connectors.aws import (_environment, _tag_list,
+                                                   _values)
+from app.services.inventory.connectors.microsoft import (REASON_NO_TOKEN,
+                                                         REASON_NOT_CONNECTED,
+                                                         EndpointRead, _text,
+                                                         has_credential,
+                                                         os_family)
 
 if TYPE_CHECKING:
     from app.services.inventory.connectors.groups import GroupRead

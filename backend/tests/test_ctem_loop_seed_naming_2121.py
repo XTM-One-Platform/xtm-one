@@ -8,7 +8,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.agents.builtin_agents import CTEM_F1_ASSIGNMENTS
 from app.agents.builtin_fleets import CTEM_LOOP_FLEET
 from app.services import opencti_trigger_provisioning as prov
@@ -66,7 +65,9 @@ class _Db:
 
 @pytest.mark.asyncio
 async def test_an_existing_health_check_follows_a_renamed_fleet() -> None:
-    from app.services.fleets import ensure_fleet_health_check, fleet_health_check_gate, fleet_health_check_prompt
+    from app.services.fleets import (ensure_fleet_health_check,
+                                     fleet_health_check_gate,
+                                     fleet_health_check_prompt)
 
     fleet = SimpleNamespace(id=uuid.uuid4(), name="Threat-informed exposure response", health_check=None)
     check = SimpleNamespace(

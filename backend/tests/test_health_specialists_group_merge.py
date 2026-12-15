@@ -11,7 +11,6 @@ import importlib.util
 from pathlib import Path
 
 import pytest
-
 from app.services.builtin_tool_catalog import build_builtin_tool_catalog
 from app.services.builtin_tool_groups import BUILTIN_TOOL_GROUPS
 

@@ -17,10 +17,10 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.models.video_studio import JOB_PENDING, JOB_READY
 from app.services.video_studio import encoder, music, projects, timeline
-from app.services.video_studio.spec import Music, parse_video_spec, validate_video_spec
+from app.services.video_studio.spec import (Music, parse_video_spec,
+                                            validate_video_spec)
 
 SHOTS = [f"00000000-0000-0000-0000-0000000001{i:02d}" for i in range(8)]
 

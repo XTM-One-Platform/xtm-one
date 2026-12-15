@@ -14,7 +14,6 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import ctem_remediation_decision as rd
 from app.services import ctem_ticketing as tk
 

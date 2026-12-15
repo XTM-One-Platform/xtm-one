@@ -15,10 +15,9 @@ Revises: c5cnc8254051
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-from sqlalchemy.dialects import postgresql
-
 from alembic import op
 from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
+from sqlalchemy.dialects import postgresql
 
 revision: str = "c6cnc8254061"
 # The last migration of the nearest lower Concierge level, else main's head;
@@ -47,6 +46,8 @@ _PATTERN_KINDS = (
     "behaviour",
 )
 _FINDING_STATUSES = ("open", "experimenting", "proposed", "resolved", "dismissed")
+
+
 def _has_table(conn, name: str) -> bool:
     return bool(
         conn.execute(

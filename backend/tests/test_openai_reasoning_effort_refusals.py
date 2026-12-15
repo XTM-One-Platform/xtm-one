@@ -17,14 +17,11 @@ from typing import Any
 import httpx
 import openai
 import pytest
-
 from app.llm.base import BaseLLMProvider, ChatMessage
 from app.llm.model_capabilities import lowest_effort, refuses_effort_none
-from app.llm.openai_compat import (
-    _log_effort_refused,
-    create_with_effort_retry,
-    normalize_openai_reasoning_effort,
-)
+from app.llm.openai_compat import (_log_effort_refused,
+                                   create_with_effort_retry,
+                                   normalize_openai_reasoning_effort)
 from app.llm.openai_provider import OpenAIProvider
 from app.llm.router import FailoverLLMProvider
 from app.tools.base import ToolDefinition

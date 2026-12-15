@@ -17,7 +17,6 @@ import time
 from typing import Any
 
 import pytest
-
 from app.services import autonomous
 from app.services import ctem_background_passes as passes
 

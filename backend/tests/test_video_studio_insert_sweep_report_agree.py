@@ -4,9 +4,10 @@ findings of the render's report (issue #9065)."""
 from __future__ import annotations
 
 import numpy as np
-
-from app.services.video_studio import insert_checks, insert_sweep, screen_insert
-from app.services.video_studio.render_checks import FAIL, INSERT_ALIGNMENT, INSERT_GAP, Finding
+from app.services.video_studio import (insert_checks, insert_sweep,
+                                       screen_insert)
+from app.services.video_studio.render_checks import (FAIL, INSERT_ALIGNMENT,
+                                                     INSERT_GAP, Finding)
 
 # ── a. one source of truth between the sweep and the report ──
 

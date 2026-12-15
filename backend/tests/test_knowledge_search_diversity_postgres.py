@@ -16,9 +16,8 @@ from __future__ import annotations
 
 import uuid
 
-import pytest
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
+import pytest
 from app.models.embedding import Embedding
 from app.models.knowledge_base import KnowledgeBase
 from app.models.user import User

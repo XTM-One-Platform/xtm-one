@@ -15,7 +15,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.models.agent import Agent
 from app.models.assignment import Assignment
 from app.services import assignment_engine as ae
@@ -77,9 +76,7 @@ class _FakeSession:
 
     def lock_scopes(self) -> list[str]:
         return [
-            (params or {}).get("scope", "")
-            for stmt, params in self.statements
-            if "pg_advisory_xact_lock" in str(stmt)
+            (params or {}).get("scope", "") for stmt, params in self.statements if "pg_advisory_xact_lock" in str(stmt)
         ]
 
     def add(self, obj):
@@ -172,7 +169,9 @@ async def test_a_first_mail_run_starts_and_records_its_key(monkeypatch, _engine)
     _patch_duplicate(monkeypatch, None, asked)
     session = _FakeSession()
 
-    run_id = await ae.trigger_assignment(assignment, agent, _mail_payload(), db=session, trigger_context=dict(MAIL_CONTEXT))
+    run_id = await ae.trigger_assignment(
+        assignment, agent, _mail_payload(), db=session, trigger_context=dict(MAIL_CONTEXT)
+    )
 
     assert run_id is not None
     run = session.added[0]
@@ -249,7 +248,11 @@ async def test_a_delegated_pick_up_of_the_mail_is_refused_too(monkeypatch, _engi
     run_id = await ae.trigger_assignment(
         pick_up,
         agent,
-        {"trigger_type": "delegation", "task": "Reply to <KNOX@mail.example> on the interview thread", "delegated_by_agent_id": "x"},
+        {
+            "trigger_type": "delegation",
+            "task": "Reply to <KNOX@mail.example> on the interview thread",
+            "delegated_by_agent_id": "x",
+        },
         db=session,
         triggered_by_user_id=user,
     )

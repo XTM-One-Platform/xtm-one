@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import pytest
-
 from app.services import ctem_module_preflight as pf
 
 

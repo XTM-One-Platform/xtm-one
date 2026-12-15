@@ -23,19 +23,11 @@ from collections.abc import Callable
 from app.integrations.file_delivery import deliver_file
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
 
-from ._common import (
-    REPORTING_CONTEXT_TYPES,
-    REPORTING_FORMATS,
-    REPORTING_MODULE_TYPES,
-    REPORTING_SCHEDULE_PERIODS,
-    REPORTING_TIME_RANGES,
-    PersistFileFn,
-    _api,
-    _fmt_reporting,
-    _fmt_reporting_generation,
-    _search_body,
-    json_answer,
-)
+from ._common import (REPORTING_CONTEXT_TYPES, REPORTING_FORMATS,
+                      REPORTING_MODULE_TYPES, REPORTING_SCHEDULE_PERIODS,
+                      REPORTING_TIME_RANGES, PersistFileFn, _api,
+                      _fmt_reporting, _fmt_reporting_generation, _search_body,
+                      json_answer)
 
 logger = logging.getLogger(__name__)
 
@@ -62,9 +54,7 @@ def _schedule_body(
     if name:
         body["reporting_schedule_name"] = name
     if schedule_period:
-        value, err = validate(
-            schedule_period, REPORTING_SCHEDULE_PERIODS, "schedule_period"
-        )
+        value, err = validate(schedule_period, REPORTING_SCHEDULE_PERIODS, "schedule_period")
         if err:
             return {}, err
         body["reporting_schedule_period"] = value
@@ -113,7 +103,10 @@ def register(
 
         if action == "list_templates":
             resp, err = await _api(
-                base_url, headers, "get", "/api/lessons_templates",
+                base_url,
+                headers,
+                "get",
+                "/api/lessons_templates",
                 "list lessons templates",
             )
             if err:
@@ -134,8 +127,11 @@ def register(
             if not template_id:
                 return "template_id is required for 'apply_template'."
             _, err = await _api(
-                base_url, headers, "post",
-                f"{base}/lessons_apply_template/{template_id}", "apply lessons template",
+                base_url,
+                headers,
+                "post",
+                f"{base}/lessons_apply_template/{template_id}",
+                "apply lessons template",
             )
             if err:
                 return err
@@ -143,7 +139,10 @@ def register(
 
         if action == "list_categories":
             resp, err = await _api(
-                base_url, headers, "get", f"{base}/lessons_categories",
+                base_url,
+                headers,
+                "get",
+                f"{base}/lessons_categories",
                 "list lessons categories",
             )
             if err:
@@ -154,8 +153,12 @@ def register(
             if not extra:
                 return "config (JSON with lessons_category_name, ...) is required."
             resp, err = await _api(
-                base_url, headers, "post", f"{base}/lessons_categories",
-                "create lessons category", json=extra,
+                base_url,
+                headers,
+                "post",
+                f"{base}/lessons_categories",
+                "create lessons category",
+                json=extra,
             )
             if err:
                 return err
@@ -165,8 +168,12 @@ def register(
             if not extra:
                 return "config (JSON with lessons_category, lessons_question_content, ...) is required."
             resp, err = await _api(
-                base_url, headers, "post", f"{base}/lessons_questions",
-                "create lessons question", json=extra,
+                base_url,
+                headers,
+                "post",
+                f"{base}/lessons_questions",
+                "create lessons question",
+                json=extra,
             )
             if err:
                 return err
@@ -176,8 +183,12 @@ def register(
             if not extra:
                 return "config (JSON with the answer fields) is required."
             resp, err = await _api(
-                base_url, headers, "post", f"{base}/lessons_answers",
-                "create lessons answer", json=extra,
+                base_url,
+                headers,
+                "post",
+                f"{base}/lessons_answers",
+                "create lessons answer",
+                json=extra,
             )
             if err:
                 return err
@@ -185,7 +196,11 @@ def register(
 
         if action == "send":
             _, err = await _api(
-                base_url, headers, "post", f"{base}/lessons_send", "send lessons",
+                base_url,
+                headers,
+                "post",
+                f"{base}/lessons_send",
+                "send lessons",
                 json=extra or {},
             )
             if err:
@@ -193,9 +208,7 @@ def register(
             return f"Sent lessons questionnaire for {scope} {parent_id}."
 
         if action == "stats":
-            resp, err = await _api(
-                base_url, headers, "get", f"{base}/lessons_stats", "lessons stats"
-            )
+            resp, err = await _api(base_url, headers, "get", f"{base}/lessons_stats", "lessons stats")
             if err:
                 return err
             return json_answer(resp.json(), 2000)
@@ -243,9 +256,7 @@ def register(
                 return "", ""
             upper = value.strip().upper()
             if upper not in allowed:
-                return "", (
-                    f"{label} must be one of: {', '.join(allowed)} (got '{value}')."
-                )
+                return "", (f"{label} must be one of: {', '.join(allowed)} (got '{value}').")
             return upper, ""
 
         def _template_body() -> tuple[dict, str]:
@@ -255,18 +266,14 @@ def register(
             if description:
                 body["reporting_description"] = description
             if context_type:
-                value, err = _validated(
-                    context_type, REPORTING_CONTEXT_TYPES, "context_type"
-                )
+                value, err = _validated(context_type, REPORTING_CONTEXT_TYPES, "context_type")
                 if err:
                     return {}, err
                 body["reporting_context_type"] = value
             if context_id:
                 body["reporting_context_id"] = context_id
             if output_format:
-                value, err = _validated(
-                    output_format, REPORTING_FORMATS, "output_format"
-                )
+                value, err = _validated(output_format, REPORTING_FORMATS, "output_format")
                 if err:
                     return {}, err
                 body["reporting_default_format"] = value
@@ -287,7 +294,10 @@ def register(
 
         if action == "list":
             resp, err = await _api(
-                base_url, headers, "post", "/api/reportings/search",
+                base_url,
+                headers,
+                "post",
+                "/api/reportings/search",
                 "search reportings",
                 json=_search_body(size=min(limit, 50), text_search=search or None),
             )
@@ -297,27 +307,18 @@ def register(
             items = data.get("content", data) if isinstance(data, dict) else data
             if not items:
                 return "No reporting templates found."
-            return f"Reporting templates ({len(items)}):\n\n" + "\n\n".join(
-                _fmt_reporting(r) for r in items
-            )
+            return f"Reporting templates ({len(items)}):\n\n" + "\n\n".join(_fmt_reporting(r) for r in items)
 
         if action == "context":
-            value, verr = _validated(
-                context_type, REPORTING_CONTEXT_TYPES, "context_type"
-            )
+            value, verr = _validated(context_type, REPORTING_CONTEXT_TYPES, "context_type")
             if verr:
                 return verr
             if not value:
-                return (
-                    "context_type is required for action 'context' (one of: "
-                    f"{', '.join(REPORTING_CONTEXT_TYPES)})."
-                )
+                return f"context_type is required for action 'context' (one of: {', '.join(REPORTING_CONTEXT_TYPES)})."
             path = f"/api/reportings/context/{value}"
             if context_id:
                 path = f"{path}/{context_id}"
-            resp, err = await _api(
-                base_url, headers, "get", path, "list reportings for subject"
-            )
+            resp, err = await _api(base_url, headers, "get", path, "list reportings for subject")
             if err:
                 return err
             items = resp.json() or []
@@ -331,7 +332,10 @@ def register(
             if not reporting_id:
                 return "reporting_id is required for action 'get'."
             resp, err = await _api(
-                base_url, headers, "get", f"/api/reportings/{reporting_id}",
+                base_url,
+                headers,
+                "get",
+                f"/api/reportings/{reporting_id}",
                 "get reporting",
             )
             if err:
@@ -348,7 +352,11 @@ def register(
                     f"one of: {', '.join(REPORTING_CONTEXT_TYPES)})."
                 )
             resp, err = await _api(
-                base_url, headers, "post", "/api/reportings", "create reporting",
+                base_url,
+                headers,
+                "post",
+                "/api/reportings",
+                "create reporting",
                 json=body,
             )
             if err:
@@ -368,8 +376,12 @@ def register(
                     "or config)."
                 )
             resp, err = await _api(
-                base_url, headers, "put", f"/api/reportings/{reporting_id}",
-                "update reporting", json=body,
+                base_url,
+                headers,
+                "put",
+                f"/api/reportings/{reporting_id}",
+                "update reporting",
+                json=body,
             )
             if err:
                 return err
@@ -379,7 +391,10 @@ def register(
             if not reporting_id:
                 return "reporting_id is required for action 'delete'."
             _, err = await _api(
-                base_url, headers, "delete", f"/api/reportings/{reporting_id}",
+                base_url,
+                headers,
+                "delete",
+                f"/api/reportings/{reporting_id}",
                 "delete reporting",
             )
             if err:
@@ -391,15 +406,16 @@ def register(
                 return "reporting_id is required for action 'generate'."
             body: dict = {}
             if output_format:
-                value, verr = _validated(
-                    output_format, REPORTING_FORMATS, "output_format"
-                )
+                value, verr = _validated(output_format, REPORTING_FORMATS, "output_format")
                 if verr:
                     return verr
                 body["reporting_generation_format"] = value
             resp, err = await _api(
-                base_url, headers, "post",
-                f"/api/reportings/{reporting_id}/generate", "generate reporting",
+                base_url,
+                headers,
+                "post",
+                f"/api/reportings/{reporting_id}/generate",
+                "generate reporting",
                 json=body or None,
             )
             if err:
@@ -415,24 +431,28 @@ def register(
             if not reporting_id:
                 return "reporting_id is required for action 'generations'."
             resp, err = await _api(
-                base_url, headers, "get",
-                f"/api/reportings/{reporting_id}/generations", "list generations",
+                base_url,
+                headers,
+                "get",
+                f"/api/reportings/{reporting_id}/generations",
+                "list generations",
             )
             if err:
                 return err
             items = resp.json() or []
             if not items:
                 return "No generations for this reporting template yet."
-            return f"Generations ({len(items)}):\n\n" + "\n\n".join(
-                _fmt_reporting_generation(g) for g in items
-            )
+            return f"Generations ({len(items)}):\n\n" + "\n\n".join(_fmt_reporting_generation(g) for g in items)
 
         if action == "generation":
             if not generation_id:
                 return "generation_id is required for action 'generation'."
             resp, err = await _api(
-                base_url, headers, "get",
-                f"/api/reportings/generations/{generation_id}", "get generation",
+                base_url,
+                headers,
+                "get",
+                f"/api/reportings/generations/{generation_id}",
+                "get generation",
             )
             if err:
                 return err
@@ -442,8 +462,11 @@ def register(
             if not generation_id:
                 return "generation_id is required for action 'delete_generation'."
             _, err = await _api(
-                base_url, headers, "delete",
-                f"/api/reportings/generations/{generation_id}", "delete generation",
+                base_url,
+                headers,
+                "delete",
+                f"/api/reportings/generations/{generation_id}",
+                "delete generation",
             )
             if err:
                 return err
@@ -453,7 +476,9 @@ def register(
             if not generation_id:
                 return "generation_id is required for action 'download'."
             resp, err = await _api(
-                base_url, headers, "get",
+                base_url,
+                headers,
+                "get",
                 f"/api/reportings/generations/{generation_id}/file",
                 "download generated report",
             )
@@ -488,19 +513,25 @@ def register(
             if not reporting_id:
                 return "reporting_id is required for action 'create_schedule'."
             body, serr = _schedule_body(
-                extra, name, output_format, schedule_period, schedule_time,
-                schedule_enabled, recipient_emails, _validated,
+                extra,
+                name,
+                output_format,
+                schedule_period,
+                schedule_time,
+                schedule_enabled,
+                recipient_emails,
+                _validated,
             )
             if serr:
                 return serr
             if not body:
-                return (
-                    "Provide at least schedule_period (HOUR/DAY/WEEK/MONTH) for "
-                    "'create_schedule'."
-                )
+                return "Provide at least schedule_period (HOUR/DAY/WEEK/MONTH) for 'create_schedule'."
             resp, err = await _api(
-                base_url, headers, "post",
-                f"/api/reportings/{reporting_id}/schedules", "create schedule",
+                base_url,
+                headers,
+                "post",
+                f"/api/reportings/{reporting_id}/schedules",
+                "create schedule",
                 json=body,
             )
             if err:
@@ -513,13 +544,16 @@ def register(
 
         if action == "update_schedule":
             if not reporting_id or not schedule_id:
-                return (
-                    "reporting_id and schedule_id are required for "
-                    "'update_schedule'."
-                )
+                return "reporting_id and schedule_id are required for 'update_schedule'."
             body, serr = _schedule_body(
-                extra, name, output_format, schedule_period, schedule_time,
-                schedule_enabled, recipient_emails, _validated,
+                extra,
+                name,
+                output_format,
+                schedule_period,
+                schedule_time,
+                schedule_enabled,
+                recipient_emails,
+                _validated,
             )
             if serr:
                 return serr
@@ -530,9 +564,12 @@ def register(
                     "recipient_emails, or config)."
                 )
             _, err = await _api(
-                base_url, headers, "put",
+                base_url,
+                headers,
+                "put",
                 f"/api/reportings/{reporting_id}/schedules/{schedule_id}",
-                "update schedule", json=body,
+                "update schedule",
+                json=body,
             )
             if err:
                 return err
@@ -540,12 +577,11 @@ def register(
 
         if action == "delete_schedule":
             if not reporting_id or not schedule_id:
-                return (
-                    "reporting_id and schedule_id are required for "
-                    "'delete_schedule'."
-                )
+                return "reporting_id and schedule_id are required for 'delete_schedule'."
             _, err = await _api(
-                base_url, headers, "delete",
+                base_url,
+                headers,
+                "delete",
                 f"/api/reportings/{reporting_id}/schedules/{schedule_id}",
                 "delete schedule",
             )
@@ -578,9 +614,14 @@ def register(
                     "action": {
                         "type": "string",
                         "enum": [
-                            "list_templates", "apply_template", "list_categories",
-                            "create_category", "create_question", "create_answer",
-                            "send", "stats",
+                            "list_templates",
+                            "apply_template",
+                            "list_categories",
+                            "create_category",
+                            "create_question",
+                            "create_answer",
+                            "send",
+                            "stats",
                         ],
                     },
                     "scope": {"type": "string", "enum": ["simulation", "scenario"], "default": "simulation"},
@@ -619,16 +660,29 @@ def register(
                     "action": {
                         "type": "string",
                         "enum": [
-                            "list", "context", "get", "create", "update", "delete",
-                            "generate", "generations", "generation",
-                            "delete_generation", "download", "create_schedule",
-                            "update_schedule", "delete_schedule",
+                            "list",
+                            "context",
+                            "get",
+                            "create",
+                            "update",
+                            "delete",
+                            "generate",
+                            "generations",
+                            "generation",
+                            "delete_generation",
+                            "download",
+                            "create_schedule",
+                            "update_schedule",
+                            "delete_schedule",
                         ],
                     },
                     "reporting_id": {"type": "string", "description": "Reporting template ID."},
                     "generation_id": {"type": "string", "description": "Generation (rendered report) ID."},
                     "schedule_id": {"type": "string", "description": "Schedule ID."},
-                    "name": {"type": "string", "description": "Template name, or schedule name for the *_schedule actions."},
+                    "name": {
+                        "type": "string",
+                        "description": "Template name, or schedule name for the *_schedule actions.",
+                    },
                     "description": {"type": "string"},
                     "context_type": {
                         "type": "string",
@@ -639,7 +693,10 @@ def register(
                             "entity id in context_id."
                         ),
                     },
-                    "context_id": {"type": "string", "description": "ID of the subject entity (simulation, scenario, endpoint, team, ...)."},
+                    "context_id": {
+                        "type": "string",
+                        "description": "ID of the subject entity (simulation, scenario, endpoint, team, ...).",
+                    },
                     "output_format": {
                         "type": "string",
                         "enum": REPORTING_FORMATS,
@@ -664,10 +721,23 @@ def register(
                         "enum": REPORTING_SCHEDULE_PERIODS,
                         "description": "Recurrence granularity for the *_schedule actions.",
                     },
-                    "schedule_time": {"type": "string", "description": "Time of day / offset within the period (schedule actions)."},
-                    "schedule_enabled": {"type": "boolean", "description": "Enable or pause a schedule. Omit to leave unchanged."},
-                    "recipient_emails": {"type": "array", "items": {"type": "string"}, "description": "Email recipients for a schedule."},
-                    "config": {"type": "string", "description": "JSON object of raw reporting_* / reporting_schedule_* fields merged into the body (e.g. reporting_branding, full module objects)."},
+                    "schedule_time": {
+                        "type": "string",
+                        "description": "Time of day / offset within the period (schedule actions).",
+                    },
+                    "schedule_enabled": {
+                        "type": "boolean",
+                        "description": "Enable or pause a schedule. Omit to leave unchanged.",
+                    },
+                    "recipient_emails": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Email recipients for a schedule.",
+                    },
+                    "config": {
+                        "type": "string",
+                        "description": "JSON object of raw reporting_* / reporting_schedule_* fields merged into the body (e.g. reporting_branding, full module objects).",
+                    },
                     "search": {"type": "string"},
                     "limit": {"type": "integer", "default": 20},
                 },

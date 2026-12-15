@@ -21,11 +21,11 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-
 from app.core import security_options
 from app.models.audit_log import AuditLog
 from app.services import nova_engine, prompt_guards
-from app.services.prompt_guards import MODEL_OUTPUT_WITHHELD_MESSAGE, guard_model_output
+from app.services.prompt_guards import (MODEL_OUTPUT_WITHHELD_MESSAGE,
+                                        guard_model_output)
 from tests.test_prompt_guards import _CANARY, _Database, _rule_row
 
 pytestmark = pytest.mark.asyncio

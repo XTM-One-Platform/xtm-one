@@ -14,13 +14,12 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
-import pytest
-from sqlalchemy.dialects import postgresql
-
 import app.services.work_item as wi_service
+import pytest
 from app.models.work_item import WorkItem, stamp_completion
 from app.services.builtin_tools import build_work_item_tools
 from app.tools.base import ToolCall
+from sqlalchemy.dialects import postgresql
 
 T = datetime(2026, 11, 4, 22, 0, tzinfo=UTC)
 

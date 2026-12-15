@@ -13,13 +13,12 @@ import uuid
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
-import pytest
-from sqlalchemy.dialects import postgresql
-
 import app.services.work_item as wi_service
+import pytest
 from app.services.builtin_tools import build_work_item_tools
 from app.services.builtin_tools.work_items import LIST_QUERY_MAX_CHARS
 from app.tools.base import ToolCall
+from sqlalchemy.dialects import postgresql
 
 SCOPE_CLAUSE = object()
 

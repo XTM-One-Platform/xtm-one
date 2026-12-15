@@ -40,13 +40,12 @@ from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select
-from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.channels.base import strip_artifact_markers
 from app.models.notification_read_state import NotificationReadState
 from app.services.decision_links import decision_link, flow_run_link, run_link
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession
 
 #: Activity types an integration auth failure is recorded under (#3218).
 AUTH_FAILURE_ACTIVITY_TYPES: tuple[str, ...] = ("assignment_auth_quarantine", "assignment_auth_failure")
@@ -509,7 +508,8 @@ async def build_feed(
     ``None`` past the last; *decisions_only* leaves the runs and activity out.
     """
     from app.core.feature_flags import is_feature_enabled
-    from app.services.work_item import list_work_items_waiting_for_person, work_items_waiting_for_person
+    from app.services.work_item import (list_work_items_waiting_for_person,
+                                        work_items_waiting_for_person)
 
     offset = max(0, int(offset or 0))
     items: list[NotificationItem] = []

@@ -15,9 +15,8 @@ from email.message import EmailMessage
 from types import SimpleNamespace
 from typing import Any
 
-import pytest
-
 import app.integrations.providers.microsoft as ms
+import pytest
 from app.integrations.file_delivery import FetchedFile
 from app.integrations.providers.microsoft import _signature_images as images
 from app.integrations.providers.microsoft import mail

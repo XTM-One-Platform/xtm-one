@@ -17,25 +17,23 @@ manifest is read from the instance at the first OpenCRQ call of a conversation o
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import get_current_user
 from app.api.v1.helpers import get_user_group_ids, get_user_integration
-from app.api.v1.schemas.opencrq import (
-    CompatibilityResponse,
-    HiddenToolResponse,
-    LimitedFieldResponse,
-    LimitedToolResponse,
-    ManifestState,
-)
+from app.api.v1.schemas.opencrq import (CompatibilityResponse,
+                                        HiddenToolResponse,
+                                        LimitedFieldResponse,
+                                        LimitedToolResponse, ManifestState)
 from app.core.database import get_db
-from app.core.platform_identity import ProcedureManifestStatus, procedure_manifest_status
+from app.core.platform_identity import (ProcedureManifestStatus,
+                                        procedure_manifest_status)
 from app.core.registration_token import registration_token_state
 from app.integrations.providers.opencrq.input_contract import limited_fields
-from app.integrations.providers.opencrq.procedure_manifest import availability, load_tool_procedures
+from app.integrations.providers.opencrq.procedure_manifest import (
+    availability, load_tool_procedures)
 from app.models.integration import Integration
 from app.models.user import User
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.ext.asyncio import AsyncSession
 
 router = APIRouter()
 

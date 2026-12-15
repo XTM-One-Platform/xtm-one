@@ -15,12 +15,13 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-
 from app.models.ctem_case import CtemCase
 from app.services import ctem_case_loop as loop
 from app.services import ctem_case_stall as stall
 from app.services import ctem_decision_retarget as retarget
-from tests.test_ctem_case_retarget_decisions_3484 import NOW, PAIRS, _apply_add_keys, _decision
+from tests.test_ctem_case_retarget_decisions_3484 import (NOW, PAIRS,
+                                                          _apply_add_keys,
+                                                          _decision)
 from tests.test_ctem_case_upgrade_family_3197 import _db, _Session, _signal
 
 
@@ -151,8 +152,11 @@ async def test_the_recompute_add_keys_path_queues_the_event_too(
 
 
 def test_the_event_is_registered_viewer_checked_labelled_and_heard_by_both_case_listeners() -> None:
-    from app.agents.builtin_agents import CTEM_F1_CASE_ASSIGNMENT, CTEM_F2_CASE_ASSIGNMENT
-    from app.services.platform_events import PLATFORM_EVENTS, PLATFORM_WIDE_EVENTS, VIEWER_CHECKED_EVENTS
+    from app.agents.builtin_agents import (CTEM_F1_CASE_ASSIGNMENT,
+                                           CTEM_F2_CASE_ASSIGNMENT)
+    from app.services.platform_events import (PLATFORM_EVENTS,
+                                              PLATFORM_WIDE_EVENTS,
+                                              VIEWER_CHECKED_EVENTS)
 
     name = loop.CASE_RETARGETED
     assert name == "ctem_case.retargeted" and name in loop.CASE_EVENTS

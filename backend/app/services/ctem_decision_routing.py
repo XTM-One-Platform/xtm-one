@@ -178,9 +178,8 @@ async def _group_deciders(db: Any, group_id: uuid.UUID | None) -> list[uuid.UUID
 
 
 async def _grants_decide(db: Any, group_id: uuid.UUID) -> bool:
-    from sqlalchemy import select
-
     from app.models.group import Group
+    from sqlalchemy import select
 
     access = (await db.execute(select(Group.ctem_access).where(Group.id == group_id))).scalar_one_or_none()
     return bool(access == "decide")
@@ -240,11 +239,10 @@ async def move_pending_cards(db: Any, case: Any, *, now: datetime) -> int:
 
 
 async def _move_pending_cards(db: Any, case: Any, *, now: datetime) -> int:
-    from sqlalchemy import select
-
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
     from app.services.work_item_case_decision_fold import prepend_note
     from app.services.work_item_group_reroute import sync_open_decision
+    from sqlalchemy import select
 
     route = await route_decision(db, case)
     if not route.recipient:

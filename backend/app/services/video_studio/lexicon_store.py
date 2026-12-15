@@ -42,17 +42,20 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from app.core.utils import format_exception_message
+from app.services.video_studio.lexicon import (MAX_ENTRIES, Entry, Lexicon,
+                                               entry_of, load_seed, merge,
+                                               same_form)
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
-
-from app.core.utils import format_exception_message
-from app.services.video_studio.lexicon import MAX_ENTRIES, Entry, Lexicon, entry_of, load_seed, merge, same_form
 
 logger = logging.getLogger(__name__)
 
 SEED_NOTE = "Seeded from the platform's data file."
 #: The note of a version that gave seeded terms their data file's reading back (:func:`seed_readings_lost`).
-SEED_READINGS_NOTE = "The platform's data file's readings given back to {terms}: the version before held them without their IPA."
+SEED_READINGS_NOTE = (
+    "The platform's data file's readings given back to {terms}: the version before held them without their IPA."
+)
 #: How many times a save racing another for the next version number tries again.
 _SAVE_TRIES = 3
 _PARSED: dict[tuple[int, str], tuple[Entry, ...]] = {}
@@ -88,7 +91,9 @@ def _of(row: Any) -> PlatformLexicon:
     key = (int(row.version), str(row.id))
     entries = _PARSED.get(key)
     if entries is None:
-        entries = tuple(e for e in (entry_of(item) for item in row.entries or [] if isinstance(item, dict)) if e.text and e.say)
+        entries = tuple(
+            e for e in (entry_of(item) for item in row.entries or [] if isinstance(item, dict)) if e.text and e.say
+        )
         _PARSED[key] = entries
     return PlatformLexicon(row.version, entries, row.note, row.created_at, row.created_by_label, row.id)
 
@@ -117,9 +122,8 @@ async def for_voiceover(db: Any, voiceover: Any) -> Lexicon:
 
 def validated(entries: Iterable[Any]) -> list[dict]:
     """*entries* as stored: each one a valid ``spec.Pronunciation``, one per written form (:class:`LexiconError`)."""
-    from pydantic import ValidationError
-
     from app.services.video_studio.spec import Pronunciation
+    from pydantic import ValidationError
 
     out: list[dict] = []
     kept: list[Entry] = []
@@ -219,7 +223,11 @@ def seed_readings_lost(entries: Sequence[Entry], seeded: Sequence[Entry]) -> lis
         if not mine.ipa:
             continue
         for index, theirs in enumerate(out):
-            if not same_form(theirs, mine) or theirs.ipa or _bare(theirs.say) not in (_bare(mine.say), _bare(theirs.text)):
+            if (
+                not same_form(theirs, mine)
+                or theirs.ipa
+                or _bare(theirs.say) not in (_bare(mine.say), _bare(theirs.text))
+            ):
                 continue
             out[index], changed = mine, True
     return out if changed else []

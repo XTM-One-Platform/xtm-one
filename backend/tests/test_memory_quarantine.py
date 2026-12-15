@@ -20,22 +20,19 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import pytest
-
 from app.llm.base import ChatMessage
 from app.models.agent import Agent
 from app.models.assignment import Assignment
 from app.services.agent_memory import format_memory_for_prompt
-from app.services.content_safety import (
-    MEMORY_HEADER,
-    UNTRUSTED_CONTENT_POLICY,
-    UNTRUSTED_HEADER,
-    untrusted_block_spans,
-    wrap_memory,
-    wrap_untrusted,
-)
+from app.services.content_safety import (MEMORY_HEADER,
+                                         UNTRUSTED_CONTENT_POLICY,
+                                         UNTRUSTED_HEADER,
+                                         untrusted_block_spans, wrap_memory,
+                                         wrap_untrusted)
 from app.services.prompt_guard import SAFETY_SYSTEM_PROMPT
 from app.services.user_memory import format_user_memory_for_prompt
-from app.tools.agent_loop import _emergency_prune_session_context, _emergency_truncate_text
+from app.tools.agent_loop import (_emergency_prune_session_context,
+                                  _emergency_truncate_text)
 from tests.memory_redis_double import profile_memory
 
 _OPEN_RE = re.compile(r"<<MEMORY-([0-9a-f]{8})>>")
@@ -288,10 +285,8 @@ class TestAssignmentPrompt:
 
     async def test_the_combined_cap_runs_before_the_fence(self):
         from app.services.assignment_helpers import (
-            _MAX_ASSIGNMENT_MEMORY_CHARS,
-            _load_memory_context,
-            _self_heal_tasks,
-        )
+            _MAX_ASSIGNMENT_MEMORY_CHARS, _load_memory_context,
+            _self_heal_tasks)
 
         agent = Agent(
             name="BigMemory",
@@ -435,7 +430,12 @@ _BACKEND = Path(__file__).resolve().parents[1]
 # What renders memory for a system prompt. A new caller renders memory into a
 # prompt nobody has fenced yet: fence it with ``wrap_memory`` and list it here.
 _MEMORY_RENDERERS = frozenset(
-    {"format_memory_for_prompt", "format_user_memory_for_prompt", "load_persistent_context", "format_persistent_context"}
+    {
+        "format_memory_for_prompt",
+        "format_user_memory_for_prompt",
+        "load_persistent_context",
+        "format_persistent_context",
+    }
 )
 _FENCED_PATHS = {
     "app/services/agent_chat.py",

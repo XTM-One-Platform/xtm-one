@@ -66,21 +66,14 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import and_, delete, or_, select, update
-
 from app.core.config import settings
 from app.core.database import async_session
 from app.core.utils import format_exception_message, safe_uuid
-from app.models.video_studio import (
-    JOB_CANCELLED,
-    JOB_FAILED,
-    JOB_PENDING,
-    JOB_READY,
-    JOB_RUNNING,
-    JOB_TERMINAL_STATUSES,
-    VideoRender,
-    VideoRenderRange,
-)
+from app.models.video_studio import (JOB_CANCELLED, JOB_FAILED, JOB_PENDING,
+                                     JOB_READY, JOB_RUNNING,
+                                     JOB_TERMINAL_STATUSES, VideoRender,
+                                     VideoRenderRange)
+from sqlalchemy import and_, delete, or_, select, update
 
 logger = logging.getLogger(__name__)
 
@@ -321,7 +314,8 @@ async def publish(
 
 async def read(render_id: str, digest: str) -> Bundle:
     """The bundle *render_id* published under *digest*; :class:`BundleError` when it is gone or of another release."""
-    from app.services.file_storage import FileNotFoundInStorageError, file_storage
+    from app.services.file_storage import (FileNotFoundInStorageError,
+                                           file_storage)
 
     name = f"{prefix_of(render_id, digest)}bundle.json"
     try:
@@ -362,7 +356,9 @@ async def fetch(bundle: Bundle, workdir: Path) -> Any:
     """Download what *bundle* draws from into *workdir* - once: a resumed range keeps what it has - as compositor assets."""
     from app.services.video_studio import compositor
     from app.services.video_studio.insert_tracking import InsertTrack
-    from app.services.video_studio.screen_insert import Despill, Footage, InsertSource, KeySpec, Subject, Zoom
+    from app.services.video_studio.screen_insert import (Despill, Footage,
+                                                         InsertSource, KeySpec,
+                                                         Subject, Zoom)
     from app.services.video_studio.spec import INSERT_DEFAULT_LIGHT
 
     inputs = workdir / "inputs"
@@ -445,10 +441,10 @@ async def open_ranges(render_id: str, digest: str, planned: list[Range], *, qual
     The first range has no execution: the render draws it itself. Ranges drawn from another digest (the render
     planned anew between two attempts) are cancelled with their executions, and their segments left to the sweep.
     """
-    from sqlalchemy.dialects.postgresql import insert as pg_insert
-
-    from app.services.orchestration_engine import cancel_execution, create_execution
+    from app.services.orchestration_engine import (cancel_execution,
+                                                   create_execution)
     from app.services.video_studio import jobs
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
 
     rid = uuid.UUID(str(render_id))
     async with async_session() as db:

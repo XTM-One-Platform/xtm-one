@@ -23,10 +23,10 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from PIL import Image
-
-from app.services.video_studio import insert_checks, screen_insert, surface_refine
+from app.services.video_studio import (insert_checks, screen_insert,
+                                       surface_refine)
 from app.services.video_studio.render_checks import INSERT_ALIGNMENT
+from PIL import Image
 
 W, H = 640, 360
 QUAD = ((0.30, 0.22), (0.72, 0.22), (0.72, 0.62), (0.30, 0.62))
@@ -46,7 +46,13 @@ def _room(shift: int = 0, *, green: bool = False) -> np.ndarray:
 
 
 def _insert(**fields) -> screen_insert.InsertSource:
-    values = {"path": "insert.png", "kind": "image", "quad": QUAD, "label": "Scene s1: its screen insert 0", "fit": "contain"}
+    values = {
+        "path": "insert.png",
+        "kind": "image",
+        "quad": QUAD,
+        "label": "Scene s1: its screen insert 0",
+        "fit": "contain",
+    }
     values.update(fields)
     insert = screen_insert.InsertSource(**values)
     return dataclasses.replace(insert, box=tuple(screen_insert.grown_box(insert.quad, W / H)))
@@ -86,14 +92,28 @@ def _drawn(insert: screen_insert.InsertSource, shifts: list[int], *, green: bool
     audits = {}
     for n, shift in enumerate(shifts):
         layer = screen_insert.compose(
-            insert, _picture(), (W, H), n, footage=_room(shift, green=green), surface=surface, fill=fill, lock=lock, state=state, window_frame=n
+            insert,
+            _picture(),
+            (W, H),
+            n,
+            footage=_room(shift, green=green),
+            surface=surface,
+            fill=fill,
+            lock=lock,
+            state=state,
+            window_frame=n,
         )
         audits[str(n)] = layer.audit.as_dict()
     return audits
 
 
 def _findings(insert: screen_insert.InsertSource, audits: dict) -> list:
-    return [finding for finding, _proof in insert_checks.findings({KEY: {"frames": audits, "evidence": {}}}, _placed(insert), fps=24.0)]
+    return [
+        finding
+        for finding, _proof in insert_checks.findings(
+            {KEY: {"frames": audits, "evidence": {}}}, _placed(insert), fps=24.0
+        )
+    ]
 
 
 def _report(insert: screen_insert.InsertSource, audits: dict) -> dict:
@@ -109,7 +129,10 @@ def test_a_still_camera_reads_the_lock_on_every_frame_and_fails_nothing():
     assert {kind.kind for kind in _findings(insert, audits)} == set()
     report = _report(insert, audits)
     assert report["verdicts"]["alignment"] is True and report["drift_max"] < surface_refine.ALIGNMENT_MAX_SHARE / 10
-    assert any(line.cls == insert_checks.FACT and "bezel read on every frame against the lock" in line.text for line in insert_checks.classify(report))
+    assert any(
+        line.cls == insert_checks.FACT and "bezel read on every frame against the lock" in line.text
+        for line in insert_checks.classify(report)
+    )
 
 
 def test_a_bezel_moving_from_under_the_lock_is_measured_on_every_frame_and_never_drawn_after():
@@ -141,16 +164,27 @@ def test_a_bezel_moving_from_under_the_lock_fails_the_alignment_gate_naming_the_
     assert report["verdicts"]["alignment"] is False
     assert report["drift_max"] == pytest.approx(finding.data["worst"], abs=0.001) and report["drift_frame"] == 11
     lines = insert_checks.classify(report, {INSERT_ALIGNMENT})
-    assert any(line.cls == insert_checks.FINDING and "moves at most 3.4" in line.text for line in lines), [line.text for line in lines]
+    assert any(line.cls == insert_checks.FINDING and "moves at most 3.4" in line.text for line in lines), [
+        line.text for line in lines
+    ]
 
 
 def test_a_drift_the_save_never_measured_blocks_whatever_the_save_passed():
     insert = _insert()
     audits = _drawn(insert, [n * DRIFT_PX for n in range(12)])
     passed = {KEY: [{"stage": "save", "id": "revision 3", "gates": {"alignment": True, "flatness": True}}]}
-    found = [f for f, _p in insert_checks.findings({KEY: {"frames": audits, "evidence": {}}}, _placed(insert), fps=24.0, passed=passed)]
+    found = [
+        f
+        for f, _p in insert_checks.findings(
+            {KEY: {"frames": audits, "evidence": {}}}, _placed(insert), fps=24.0, passed=passed
+        )
+    ]
     [finding] = [f for f in found if f.kind == INSERT_ALIGNMENT]
-    assert finding.severity == insert_checks.FAIL and finding.data["drifted"] is True and "disagrees" not in finding.message
+    assert (
+        finding.severity == insert_checks.FAIL
+        and finding.data["drifted"] is True
+        and "disagrees" not in finding.message
+    )
 
 
 def test_a_keyed_static_insert_reads_its_drift_on_the_key_s_matte():
@@ -168,14 +202,20 @@ def test_a_tracked_insert_and_an_unmatted_one_carry_no_drift():
     first = _room()
     lock = screen_insert.static_lock(insert, first, (W, H))
     surface = screen_insert.Surface.of(first, [(x * W, y * H) for x, y in QUAD])
-    tracked = dataclasses.replace(insert, track=SimpleNamespace(quad_at=lambda _frame: list(QUAD), box_quad=lambda: list(insert.box)))
-    layer = screen_insert.compose(tracked, _picture(), (W, H), 0, footage=first, surface=surface, lock=lock, state=screen_insert.Matting())
+    tracked = dataclasses.replace(
+        insert, track=SimpleNamespace(quad_at=lambda _frame: list(QUAD), box_quad=lambda: list(insert.box))
+    )
+    layer = screen_insert.compose(
+        tracked, _picture(), (W, H), 0, footage=first, surface=surface, lock=lock, state=screen_insert.Matting()
+    )
     assert layer.audit.alignment_drift is None and layer.audit.bezel_found is None
     assert screen_insert.compose(insert, _picture(), (W, H)).audit.alignment_drift is None
 
 
 def test_the_drift_is_in_the_audit_s_record_and_moved_the_drawing_version():
-    audit = screen_insert.FrameAudit(alignment=0.001, alignment_drift=0.02, drift_sides={"left": 0.02}, bezel_found=[[0.3, 0.2]] * 4)
+    audit = screen_insert.FrameAudit(
+        alignment=0.001, alignment_drift=0.02, drift_sides={"left": 0.02}, bezel_found=[[0.3, 0.2]] * 4
+    )
     record = audit.as_dict()
     assert record["alignment_drift"] == 0.02 and record["drift_sides"] == {"left": 0.02} and record["bezel_found"]
     assert screen_insert.FrameAudit.from_dict(record).misaligned

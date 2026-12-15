@@ -10,13 +10,12 @@ import asyncio
 from collections.abc import Iterator
 from typing import Any
 
-import pytest
-from starlette.types import ASGIApp, Message, Receive, Scope, Send
-
 import app.main as main_module
+import pytest
 from app.core import worker_shutdown
 from app.core.utils import is_graceful_shutdown_cancellation
 from app.main import GracefulShutdownDrainMiddleware
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 
 @pytest.fixture(autouse=True)

@@ -3,14 +3,12 @@
 from unittest.mock import AsyncMock, patch
 
 import pytest
-
-from app.channels.base import ChannelType, InboundFileAttachment, InboundMessage, OutboundMessage
-from app.channels.teams import (
-    TeamsChannel,
-    _apply_teams_attachment_auth_headers,
-    _is_botframework_attachment_url,
-    _process_teams_message,
-)
+from app.channels.base import (ChannelType, InboundFileAttachment,
+                               InboundMessage, OutboundMessage)
+from app.channels.teams import (TeamsChannel,
+                                _apply_teams_attachment_auth_headers,
+                                _is_botframework_attachment_url,
+                                _process_teams_message)
 
 
 class TestIsBotframeworkAttachmentUrl:
@@ -83,24 +81,16 @@ class TestIsBotframeworkAttachmentUrl:
             "https://user:pass@smba.trafficmanager.net/v3/attachments/x",
         ]
         for url in attacks:
-            assert not _is_botframework_attachment_url(url), (
-                f"userinfo-injection URL must be rejected: {url}"
-            )
+            assert not _is_botframework_attachment_url(url), f"userinfo-injection URL must be rejected: {url}"
 
     def test_rejects_lookalike_domain_with_trafficmanager_substring(self):
         """Hostname-suffix check must require a literal ``.``-separated
         boundary so a lookalike domain like ``not-trafficmanager.net``
         or ``faketrafficmanager.net`` cannot impersonate the real one.
         """
-        assert not _is_botframework_attachment_url(
-            "https://not-trafficmanager.net/v3/attachments/x"
-        )
-        assert not _is_botframework_attachment_url(
-            "https://faketrafficmanager.net/v3/attachments/x"
-        )
-        assert not _is_botframework_attachment_url(
-            "https://eviltrafficmanager.net/v3/attachments/x"
-        )
+        assert not _is_botframework_attachment_url("https://not-trafficmanager.net/v3/attachments/x")
+        assert not _is_botframework_attachment_url("https://faketrafficmanager.net/v3/attachments/x")
+        assert not _is_botframework_attachment_url("https://eviltrafficmanager.net/v3/attachments/x")
 
     def test_rejects_attacker_registered_trafficmanager_profile(self):
         """Critical security regression: ``*.trafficmanager.net`` profiles
@@ -207,9 +197,7 @@ class TestApplyTeamsAttachmentAuthHeaders:
         applied = _apply_teams_attachment_auth_headers(attachments, "bot-token")
         assert applied == 0
         for att in attachments:
-            assert "Authorization" not in att.auth_headers, (
-                f"Bot bearer token must not leak to {att.url}"
-            )
+            assert "Authorization" not in att.auth_headers, f"Bot bearer token must not leak to {att.url}"
 
     def test_never_applies_bearer_to_attacker_registered_trafficmanager_profile(self):
         """End-to-end security regression — the bot bearer token must
@@ -239,9 +227,7 @@ class TestApplyTeamsAttachmentAuthHeaders:
         applied = _apply_teams_attachment_auth_headers(attachments, "bot-token")
         assert applied == 0
         for att in attachments:
-            assert "Authorization" not in att.auth_headers, (
-                f"Bot bearer token must not leak to {att.url}"
-            )
+            assert "Authorization" not in att.auth_headers, f"Bot bearer token must not leak to {att.url}"
 
 
 @pytest.mark.asyncio
@@ -290,9 +276,7 @@ async def test_process_teams_message_adds_bot_auth_to_botframework_attachments()
             "19:conversation-id",
         )
 
-    assert inbound.file_attachments[0].auth_headers == {
-        "Authorization": "Bearer bot-token"
-    }
+    assert inbound.file_attachments[0].auth_headers == {"Authorization": "Bearer bot-token"}
     assert inbound.file_attachments[1].auth_headers == {}
 
 
@@ -369,9 +353,7 @@ async def test_send_message_interactive_card_in_channel_uses_summary_not_text():
 
     assert result == "act-1"
     activity = captured["activity"]
-    assert "text" not in activity, (
-        "`text` alongside `attachments` triggers the multi-skype-activity 400"
-    )
+    assert "text" not in activity, "`text` alongside `attachments` triggers the multi-skype-activity 400"
     assert activity["summary"] == "Approval needed"
     content = activity["attachments"][0]["content"]
     assert content["msteams"]["width"] == "Full"
@@ -402,9 +384,7 @@ async def test_send_message_display_card_in_chat_becomes_full_width_text():
         await channel.send_message(msg)
 
     activity = captured["activity"]
-    assert "attachments" not in activity, (
-        "display cards in chats must downgrade to full-width Markdown text"
-    )
+    assert "attachments" not in activity, "display cards in chats must downgrade to full-width Markdown text"
     assert "Daily digest" in activity["text"]
     assert "summary" not in activity
 
@@ -431,13 +411,8 @@ async def test_send_message_display_card_in_channel_without_type_stays_card():
         await channel.send_message(msg)
 
     activity = captured["activity"]
-    assert "text" not in activity, (
-        "a real channel card (inferred from the id suffix) must stay a card"
-    )
-    assert (
-        activity["attachments"][0]["contentType"]
-        == "application/vnd.microsoft.card.adaptive"
-    )
+    assert "text" not in activity, "a real channel card (inferred from the id suffix) must stay a card"
+    assert activity["attachments"][0]["contentType"] == "application/vnd.microsoft.card.adaptive"
 
 
 @pytest.mark.asyncio
@@ -488,14 +463,8 @@ async def test_send_message_unknown_conversation_type_falls_back_to_suffix():
         await channel.send_message(msg)
 
     activity = captured["activity"]
-    assert "text" not in activity, (
-        "an unknown conversation_type must not force a chat downgrade on a "
-        "channel id"
-    )
-    assert (
-        activity["attachments"][0]["contentType"]
-        == "application/vnd.microsoft.card.adaptive"
-    )
+    assert "text" not in activity, "an unknown conversation_type must not force a chat downgrade on a channel id"
+    assert activity["attachments"][0]["contentType"] == "application/vnd.microsoft.card.adaptive"
 
 
 @pytest.mark.asyncio
@@ -520,10 +489,7 @@ async def test_send_message_interactive_card_in_chat_stays_card():
     activity = captured["activity"]
     assert "text" not in activity
     assert activity["summary"] == "Approval needed"
-    assert (
-        activity["attachments"][0]["contentType"]
-        == "application/vnd.microsoft.card.adaptive"
-    )
+    assert activity["attachments"][0]["contentType"] == "application/vnd.microsoft.card.adaptive"
 
 
 @pytest.mark.asyncio

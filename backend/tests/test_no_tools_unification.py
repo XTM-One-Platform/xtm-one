@@ -28,7 +28,6 @@ import ast
 import inspect
 
 import pytest
-
 from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse
 from app.tools.agent_loop import run_agent_loop
 from app.tools.base import ToolCall
@@ -143,9 +142,7 @@ def _code_identifiers(tree: ast.AST) -> set[str]:
                 names.add(alias.name.split(".")[-1])
                 if alias.asname:
                     names.add(alias.asname)
-        elif isinstance(
-            node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
-        ):
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             names.add(node.name)
     return names
 
@@ -233,15 +230,12 @@ def test_services_clear_executor_when_no_tools(module_name):
             and len(node.value.values) == 2
             and _is_none_constant(node.value.values[1])
         ):
-            normalized_names.update(
-                target.id for target in node.targets if isinstance(target, ast.Name)
-            )
+            normalized_names.update(target.id for target in node.targets if isinstance(target, ast.Name))
 
     all_executor_calls = [
         node
         for node in ast.walk(tree)
-        if isinstance(node, ast.Call)
-        and any(kw.arg == "executor" for kw in node.keywords)
+        if isinstance(node, ast.Call) and any(kw.arg == "executor" for kw in node.keywords)
     ]
 
     # The contract below is loop-shaped: it demands a ``tools=`` keyword gated
@@ -256,8 +250,7 @@ def test_services_clear_executor_when_no_tools(module_name):
         or (isinstance(node.func, ast.Attribute) and node.func.attr == "run_agent_loop")
     ]
     assert executor_calls, (
-        f"{module_name} must build a run_agent_loop call (or its kwargs "
-        "dict) with an explicit executor= keyword"
+        f"{module_name} must build a run_agent_loop call (or its kwargs dict) with an explicit executor= keyword"
     )
 
     # Every other consumer of an executor in these modules — the approval
@@ -279,9 +272,7 @@ def test_services_clear_executor_when_no_tools(module_name):
         kwargs = {kw.arg: kw.value for kw in call.keywords}
 
         executor = kwargs["executor"]
-        assert isinstance(executor, ast.IfExp) and _is_none_constant(
-            executor.orelse
-        ), (
+        assert isinstance(executor, ast.IfExp) and _is_none_constant(executor.orelse), (
             f"{module_name} must pass executor=<executor> if <tools> else "
             "None to run_agent_loop, so hallucinated tool calls can never "
             "be executed when the chat has no effective tools"
@@ -292,14 +283,9 @@ def test_services_clear_executor_when_no_tools(module_name):
         )
 
         tools = kwargs.get("tools")
-        assert tools is not None, (
-            f"{module_name}: the call passing executor= must also pass the "
-            "tools= keyword"
-        )
+        assert tools is not None, f"{module_name}: the call passing executor= must also pass the tools= keyword"
         tools_gate = _or_none_gate_name(tools) or (
-            tools.id
-            if isinstance(tools, ast.Name) and tools.id in normalized_names
-            else None
+            tools.id if isinstance(tools, ast.Name) and tools.id in normalized_names else None
         )
         assert tools_gate is not None, (
             f"{module_name} must normalize the advertised tool list to None "
@@ -500,12 +486,9 @@ async def test_no_tools_hallucinated_tool_call_is_not_executed():
 
     assert response.content == "clean answer"
     assert llm.chat_calls == 2
-    dry_run_results = [
-        m for m in messages if m.role == "tool" and "[dry-run]" in (m.content or "")
-    ]
+    dry_run_results = [m for m in messages if m.role == "tool" and "[dry-run]" in (m.content or "")]
     assert dry_run_results, (
-        "a hallucinated tool call without an executor must produce a "
-        "synthetic [dry-run] tool result, not an execution"
+        "a hallucinated tool call without an executor must produce a synthetic [dry-run] tool result, not an execution"
     )
 
 
@@ -545,9 +528,7 @@ async def test_no_tools_empty_stream_recovers_via_streaming_retry():
 
     assert response.content == recovered
     assert "".join(tokens) == recovered
-    assert llm.stream_calls == 2, (
-        "an empty no-tools stream must be retried once before any backstop"
-    )
+    assert llm.stream_calls == 2, "an empty no-tools stream must be retried once before any backstop"
     # The retry recovered, so the backstop (and its composing event) never ran.
     assert "composing" not in [e.get("status") for e in events]
 

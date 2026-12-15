@@ -5,15 +5,12 @@ from __future__ import annotations
 import ssl
 
 import pytest
-
 from app.integrations import client_certificate as cc
-from app.integrations.client_certificate import (
-    ClientCertificateError,
-    certificate_id,
-    certificate_info,
-    client_ssl_context,
-    parse_client_certificate,
-)
+from app.integrations.client_certificate import (ClientCertificateError,
+                                                 certificate_id,
+                                                 certificate_info,
+                                                 client_ssl_context,
+                                                 parse_client_certificate)
 from tests.client_certificates import make_client_certificate
 
 
@@ -99,6 +96,8 @@ def test_contexts_are_built_once_per_pair():
     assert client_ssl_context({}) is None
     assert certificate_info(extra).subject == "CN=agent.acme.test"
     assert certificate_info({"client_certificate": certificate}) is None
-    assert certificate_id(extra) and certificate_id(extra) != certificate_id({**extra, "client_private_key_password": "x"})
+    assert certificate_id(extra) and certificate_id(extra) != certificate_id(
+        {**extra, "client_private_key_password": "x"}
+    )
     with pytest.raises(ClientCertificateError):
         client_ssl_context({**extra, "client_private_key_password": "wrong"})

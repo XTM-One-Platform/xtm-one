@@ -7,15 +7,20 @@ import uuid
 from pathlib import Path
 
 import pytest
-
 from app.services.sandbox_workspace import affected
 from app.services.sandbox_workspace import checkout as checkout_mod
-from app.services.sandbox_workspace.checkout import CheckoutRecord, advance, build_record, changes_since
-from app.services.sandbox_workspace.checks import ChecksError, describe_checks, load_checks
+from app.services.sandbox_workspace.checkout import (CheckoutRecord, advance,
+                                                     build_record,
+                                                     changes_since)
+from app.services.sandbox_workspace.checks import (ChecksError,
+                                                   describe_checks,
+                                                   load_checks)
 from app.services.sandbox_workspace.manifest import Limits
 from app.services.sandbox_workspace.rebase import rebased_record
 from app.services.sandbox_workspace.session import WorkspaceSession
-from app.services.sandbox_workspace.store import MemoryWorkspaceStore, WorkspaceScope
+from app.services.sandbox_workspace.store import (MemoryWorkspaceStore,
+                                                  WorkspaceScope)
+
 from scripts import format_changed
 
 UNFORMATTED = b"x = {  'a':1 }\n\n\ndef f( a ):\n    return a\n\n\ny=[1,2]\n"

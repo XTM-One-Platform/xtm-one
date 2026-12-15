@@ -12,10 +12,9 @@ from __future__ import annotations
 import uuid
 
 import pytest
-from fastapi import FastAPI
-
 from app.a2a.client import callbacks as callback_svc
 from app.api.v1 import a2a_callbacks
+from fastapi import FastAPI
 from tests.a2a_server_stubs import partner_client
 
 
@@ -65,6 +64,7 @@ class TestEveryRefusalLooksTheSame:
     def test_a_wrong_secret_is_not_found(self, client, monkeypatch):
         """Identical to an unknown delegation, so a partner cannot learn which
         delegations exist by asking."""
+
         async def _row(*_a, **_k):
             return _delegation()
 
@@ -95,12 +95,8 @@ class TestNothingIsReadBeforeAuthentication:
         import inspect
 
         src = inspect.getsource(a2a_callbacks.receive_callback)
-        assert src.index("presented_secret_matches") < src.index(
-            "spawn_partner_finished"
-        )
-        assert src.index("_enforce_preauth_rate_limit") < src.index(
-            "addressed_delegation"
-        )
+        assert src.index("presented_secret_matches") < src.index("spawn_partner_finished")
+        assert src.index("_enforce_preauth_rate_limit") < src.index("addressed_delegation")
 
 
 class TestAnAcceptedCallback:
@@ -113,9 +109,7 @@ class TestAnAcceptedCallback:
 
         monkeypatch.setattr(callback_svc, "addressed_delegation", _row)
         monkeypatch.setattr(callback_svc, "presented_secret_matches", lambda *_a: True)
-        monkeypatch.setattr(
-            callback_svc, "spawn_partner_finished", lambda i: spawned.append(i)
-        )
+        monkeypatch.setattr(callback_svc, "spawn_partner_finished", lambda i: spawned.append(i))
         monkeypatch.setattr(a2a_callbacks, "async_session", _FakeSession)
         r = _post(client)
         assert r.status_code == 200
@@ -152,6 +146,7 @@ class TestActingOnItDetached:
     async def test_a_failure_acting_is_swallowed(self, monkeypatch):
         """The partner has its 200 and there is no caller left to raise at;
         the polling floor concludes the delegation either way."""
+
         async def _boom(*_a, **_k):
             raise RuntimeError("resume failed")
 
@@ -195,28 +190,18 @@ class TestTheBodyIsNotTheAnswer:
 
     def test_the_callback_base_wins_over_the_browser_address(self, monkeypatch):
         """The address a partner reaches is not always the one a browser does."""
-        monkeypatch.setattr(
-            callback_svc.app_settings, "base_url", "https://copilot.example"
-        )
+        monkeypatch.setattr(callback_svc.app_settings, "base_url", "https://copilot.example")
         monkeypatch.setattr(
             callback_svc.app_settings,
             "a2a_client_callback_base_url",
             "https://partners.example/",
         )
-        assert callback_svc.callback_url(uuid.UUID(int=1)).startswith(
-            "https://partners.example/a2a/callbacks/"
-        )
+        assert callback_svc.callback_url(uuid.UUID(int=1)).startswith("https://partners.example/a2a/callbacks/")
 
     def test_without_one_the_configured_address_is_used(self, monkeypatch):
-        monkeypatch.setattr(
-            callback_svc.app_settings, "base_url", "https://copilot.example"
-        )
-        monkeypatch.setattr(
-            callback_svc.app_settings, "a2a_client_callback_base_url", ""
-        )
-        assert callback_svc.callback_url(uuid.UUID(int=1)).startswith(
-            "https://copilot.example/a2a/callbacks/"
-        )
+        monkeypatch.setattr(callback_svc.app_settings, "base_url", "https://copilot.example")
+        monkeypatch.setattr(callback_svc.app_settings, "a2a_client_callback_base_url", "")
+        assert callback_svc.callback_url(uuid.UUID(int=1)).startswith("https://copilot.example/a2a/callbacks/")
 
 
 class TestTheTokenIsReadWhereOurOwnSenderPutsIt:

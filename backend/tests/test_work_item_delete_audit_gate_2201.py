@@ -13,15 +13,12 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
+from app.services.work_item_delete_audit import (DELETED_REASON, audit_details,
+                                                 audit_summary)
 from sqlalchemy import select
-
-from app.services.work_item_delete_audit import DELETED_REASON, audit_details, audit_summary
-from tests.test_work_item_workspace_scope_postgres import (
-    _PERSON,
-    _make_user,
-    _pointed_at_db,
-    _temp_database,
-)
+from tests.test_work_item_workspace_scope_postgres import (_PERSON, _make_user,
+                                                           _pointed_at_db,
+                                                           _temp_database)
 
 _ASK = {
     "question": "Cancel the run?",

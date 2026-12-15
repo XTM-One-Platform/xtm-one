@@ -13,9 +13,9 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 import pytest
-
 from app.services.inventory import asset_identity as ident
-from app.services.inventory.connectors.code import github_repo_row, gitlab_project_row
+from app.services.inventory.connectors.code import (github_repo_row,
+                                                    gitlab_project_row)
 from app.services.organization.profile import AssetEntry, AssetIdentity
 
 

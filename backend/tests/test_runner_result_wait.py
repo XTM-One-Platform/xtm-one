@@ -23,23 +23,18 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-
 from app.core.config import settings
 from app.models.runner import Runner
 from app.services import runner_transport
 from app.services.builtin_tools import computer_use
 from app.services.builtin_tools.computer_use import (
-    TOOL_ANSWER_RESERVE_SECONDS,
-    build_computer_use_tools,
-)
-from app.services.runner_transport import (
-    RUNNER_UPLOAD_RETRY_BUDGET_SECONDS,
-    _command_lease_seconds,
-    await_result,
-    default_result_wait_seconds,
-    runner_execution_ceiling_seconds,
-    runner_report_window_seconds,
-)
+    TOOL_ANSWER_RESERVE_SECONDS, build_computer_use_tools)
+from app.services.runner_transport import (RUNNER_UPLOAD_RETRY_BUDGET_SECONDS,
+                                           _command_lease_seconds,
+                                           await_result,
+                                           default_result_wait_seconds,
+                                           runner_execution_ceiling_seconds,
+                                           runner_report_window_seconds)
 from app.tools.base import ToolCall
 from app.tools.tool_events import bind_tool_event_sink, reset_tool_event_sink
 

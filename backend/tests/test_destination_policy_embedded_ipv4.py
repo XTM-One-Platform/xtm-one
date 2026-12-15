@@ -9,8 +9,8 @@ refusing the prefix outright would refuse every IPv4-only public site.
 import ipaddress
 
 import pytest
-
-from app.core.destination_policy import forbidden_address_reason, is_metadata_address
+from app.core.destination_policy import (forbidden_address_reason,
+                                         is_metadata_address)
 
 
 @pytest.mark.parametrize(

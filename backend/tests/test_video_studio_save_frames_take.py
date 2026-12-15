@@ -15,10 +15,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from PIL import Image
-
 from app.models.video_studio import JOB_READY, VideoTake
 from app.services.video_studio import assets, encoder, projects
+from PIL import Image
 
 OWNER = uuid.UUID("00000000-0000-0000-0000-00000000a001")
 STRANGER = uuid.UUID("00000000-0000-0000-0000-00000000b002")

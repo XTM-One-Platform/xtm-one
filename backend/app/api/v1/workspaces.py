@@ -26,63 +26,41 @@ flows make (FR-014).
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import get_current_user, require_agentic_ai_licensed
-from app.api.v1.helpers import (
-    ENTITY_LIST_SCOPE_DESCRIPTION,
-    EntityListScope,
-    apply_group_share_fields,
-    apply_owner_transfer,
-    apply_user_share_fields,
-    can_manage,
-    get_manageable_entity,
-    get_user_group_ids,
-    handle_company_managed_toggle,
-    list_scope_admin_bypass,
-    parse_path_id,
-    parse_uuid_list,
-    require_admin_for_company_managed,
-    resolve_owner_names,
-    user_visible_filter,
-    user_visible_query,
-    wants_access_restriction,
-)
-from app.api.v1.schemas.workspace import (
-    WorkspaceContents,
-    WorkspaceCreate,
-    WorkspaceHostedFleet,
-    WorkspaceKnowledgeBaseRef,
-    WorkspaceKnowledgeBasesUpdate,
-    WorkspaceResponse,
-    WorkspaceUpdate,
-)
+from app.api.v1.helpers import (ENTITY_LIST_SCOPE_DESCRIPTION, EntityListScope,
+                                apply_group_share_fields, apply_owner_transfer,
+                                apply_user_share_fields, can_manage,
+                                get_manageable_entity, get_user_group_ids,
+                                handle_company_managed_toggle,
+                                list_scope_admin_bypass, parse_path_id,
+                                parse_uuid_list,
+                                require_admin_for_company_managed,
+                                resolve_owner_names, user_visible_filter,
+                                user_visible_query, wants_access_restriction)
+from app.api.v1.schemas.workspace import (WorkspaceContents, WorkspaceCreate,
+                                          WorkspaceHostedFleet,
+                                          WorkspaceKnowledgeBaseRef,
+                                          WorkspaceKnowledgeBasesUpdate,
+                                          WorkspaceResponse, WorkspaceUpdate)
 from app.core.database import get_db
 from app.core.utils import safe_uuid
 from app.models.fleet import Fleet
 from app.models.user import User
-from app.models.workspace import (
-    WORKSPACE_DEFAULT_ICON,
-    Workspace,
-)
+from app.models.workspace import WORKSPACE_DEFAULT_ICON, Workspace
 from app.services.audit import log_audit
-from app.services.workspaces import (
-    HostedFleets,
-    WorkspaceActionRefusedError,
-    create_workspace,
-    ensure_can_be_company_managed,
-    ensure_default_workspace,
-    hosted_fleets_of,
-    load_workspace_contents,
-    make_default_workspace,
-    rebind_workspace_knowledge_bases,
-    remove_workspace,
-    set_workspace_archived,
-    unique_slug,
-    visible_bound_knowledge_bases,
-)
+from app.services.workspaces import (HostedFleets, WorkspaceActionRefusedError,
+                                     create_workspace,
+                                     ensure_can_be_company_managed,
+                                     ensure_default_workspace,
+                                     hosted_fleets_of, load_workspace_contents,
+                                     make_default_workspace,
+                                     rebind_workspace_knowledge_bases,
+                                     remove_workspace, set_workspace_archived,
+                                     unique_slug,
+                                     visible_bound_knowledge_bases)
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 router = APIRouter()
 
@@ -127,9 +105,7 @@ async def get_visible_workspace(
         await db.execute(
             select(Workspace).where(
                 Workspace.id == workspace_uuid,
-                user_visible_filter(
-                    Workspace, user.id, user_group_ids, is_admin=user.is_admin
-                ),
+                user_visible_filter(Workspace, user.id, user_group_ids, is_admin=user.is_admin),
             )
         )
     ).scalar_one_or_none()
@@ -172,9 +148,7 @@ def _to_response(
         # see `WorkspaceContents`.
         contents=WorkspaceContents(**contents) if contents is not None else None,
         hosted_fleets=[
-            WorkspaceHostedFleet(
-                id=str(f.id), name=f.name, slug=f.slug, is_archived=f.is_archived
-            )
+            WorkspaceHostedFleet(id=str(f.id), name=f.name, slug=f.slug, is_archived=f.is_archived)
             for f in hosted.visible
         ],
         hosted_fleet_count=hosted.total,
@@ -198,11 +172,7 @@ async def _respond(
     if user_group_ids is None:
         user_group_ids = await get_user_group_ids(db, user.id)
     owner_names = await resolve_owner_names(db, workspaces)
-    contents = (
-        await load_workspace_contents(db, workspaces, user_id=user.id)
-        if with_contents
-        else {}
-    )
+    contents = await load_workspace_contents(db, workspaces, user_id=user.id) if with_contents else {}
     # One query for every row: the fleets each workspace hosts, named
     # only where the caller can see the fleet.
     hosted = await hosted_fleets_of(
@@ -225,9 +195,7 @@ async def _respond(
 @router.get("", response_model=list[WorkspaceResponse])
 async def list_workspaces(
     include_archived: bool = False,
-    with_contents: bool = Query(
-        False, description="Count what each workspace holds (the management view)."
-    ),
+    with_contents: bool = Query(False, description="Count what each workspace holds (the management view)."),
     scope: EntityListScope = Query("visible", description=ENTITY_LIST_SCOPE_DESCRIPTION),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -279,9 +247,7 @@ async def create_workspace_endpoint(
     _gate: None = Depends(require_agentic_ai_licensed),
 ):
     """Create a workspace (admins only for company-managed)."""
-    require_admin_for_company_managed(
-        body, user, "Only admins can create company-managed workspaces"
-    )
+    require_admin_for_company_managed(body, user, "Only admins can create company-managed workspaces")
     workspace = await create_workspace(
         db,
         user_id=user.id,
@@ -309,9 +275,7 @@ async def create_workspace_endpoint(
     )
     await db.commit()
     await db.refresh(workspace)
-    return _to_response(
-        workspace, can_manage=can_manage(user, workspace), owner_name=user.full_name
-    )
+    return _to_response(workspace, can_manage=can_manage(user, workspace), owner_name=user.full_name)
 
 
 @router.get("/{workspace_id}", response_model=WorkspaceResponse)
@@ -462,9 +426,7 @@ async def delete_workspace(
       workspace must never delete tracked work, so ``RESTRICT`` is surfaced
       here as a 409 with the count rather than left to surface as a 500.
     """
-    workspace = await get_manageable_entity(
-        db, Workspace, user, workspace_id, action="delete", entity_label=_LABEL
-    )
+    workspace = await get_manageable_entity(db, Workspace, user, workspace_id, action="delete", entity_label=_LABEL)
     try:
         deletion = await remove_workspace(db, workspace)
     except WorkspaceActionRefusedError as exc:
@@ -555,9 +517,7 @@ async def _bound_refs(
     user: User,
     user_group_ids: list[str],
 ) -> list[WorkspaceKnowledgeBaseRef]:
-    rows = await visible_bound_knowledge_bases(
-        db, workspace, user.id, user_group_ids, is_admin=user.is_admin
-    )
+    rows = await visible_bound_knowledge_bases(db, workspace, user.id, user_group_ids, is_admin=user.is_admin)
     return [
         WorkspaceKnowledgeBaseRef(
             knowledge_base_id=str(kb.id),
@@ -612,9 +572,7 @@ async def set_workspace_knowledge_bases(
     were shown: a knowledge base another manager bound and this caller cannot
     see is kept, not unbound by a list that could never have named it.
     """
-    workspace = await get_manageable_entity(
-        db, Workspace, user, workspace_id, action="edit", entity_label=_LABEL
-    )
+    workspace = await get_manageable_entity(db, Workspace, user, workspace_id, action="edit", entity_label=_LABEL)
     user_group_ids = await get_user_group_ids(db, user.id)
     wanted = set(parse_uuid_list(body.knowledge_base_ids, "knowledge base"))
     try:

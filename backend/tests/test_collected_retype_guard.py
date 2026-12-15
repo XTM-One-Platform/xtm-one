@@ -9,14 +9,14 @@ candidate paths by index. Before the collect, a long argument on a field of a
 completed task is refused.
 """
 
-from app.services.builtin_tools.handover import _collected_summary, long_text_fields
-from app.tools.agent_loop import (
-    UNCOLLECTED_FIELDS_KEY,
-    collected_literal_check,
-    resolve_collected_ref_object,
-    uncollected_literal_error,
-)
-from app.tools.base import CallableToolExecutor, CompositeToolExecutor, ToolDefinition
+from app.services.builtin_tools.handover import (_collected_summary,
+                                                 long_text_fields)
+from app.tools.agent_loop import (UNCOLLECTED_FIELDS_KEY,
+                                  collected_literal_check,
+                                  resolve_collected_ref_object,
+                                  uncollected_literal_error)
+from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                            ToolDefinition)
 
 _PATTERN = (
     "title: Suspicious PowerShell download cradle\n"

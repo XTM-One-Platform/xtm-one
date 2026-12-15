@@ -39,12 +39,11 @@ import logging
 import uuid
 from typing import Any
 
-from fastapi import HTTPException
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.decision import Decision
 from app.services.channel_notices import notice
 from app.services.decision_ask import without_recommended_mark
+from fastapi import HTTPException
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -181,7 +180,8 @@ def _body(view: Any, ask: dict[str, Any], language: str, *, answerable: bool) ->
 
 
 def _compose(view: Any, ask: dict[str, Any], language: str, *, answerable: bool, arguments: bool) -> list[str]:
-    from app.services.decision_cards import _decides_unshown_calls, _label, _page_base, _utc
+    from app.services.decision_cards import (_decides_unshown_calls, _label,
+                                             _page_base, _utc)
 
     kind = view.decision.kind
     closed = view.decision.status != "open"
@@ -321,7 +321,8 @@ async def decision_message_for_tool(raw_id: str) -> dict[str, Any] | str:
 async def answer_reply(db: AsyncSession, channel_user_id: str, raw_reply_id: str, language: str) -> str:
     """Answer the decision a button reply names, as the sender's linked account; the reply text to send back."""
     from app.channels.router import resolve_user_by_channel_identity
-    from app.services.decision_cards import _option_label, _refusal_key, load_view
+    from app.services.decision_cards import (_option_label, _refusal_key,
+                                             load_view)
     from app.services.decision_router import answer_decision
 
     parsed = parse_reply_id(raw_reply_id)

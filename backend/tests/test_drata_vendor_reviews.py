@@ -20,7 +20,6 @@ from __future__ import annotations
 import json
 
 import pytest
-
 from app.integrations.providers import drata
 from app.integrations.providers.drata import _common as drata_common
 from app.tools.base import CallableToolExecutor, ToolCall
@@ -40,9 +39,7 @@ class _Resp:
 def _patch(monkeypatch, payload: dict) -> list[dict]:
     calls: list[dict] = []
 
-    async def _fake_safe_request(
-        client, method, url, provider, action, *, expected_statuses=None, **kwargs
-    ):
+    async def _fake_safe_request(client, method, url, provider, action, *, expected_statuses=None, **kwargs):
         calls.append({"method": method, "url": url, "kwargs": kwargs})
         return _Resp(payload), None
 
@@ -98,9 +95,7 @@ async def test_create_security_review_sends_required_v2_fields(monkeypatch):
 async def test_create_security_review_requires_deadline(monkeypatch):
     calls = _patch(monkeypatch, {})
     executor = _build_executor()
-    result = await _call(
-        executor, "create_drata_vendor_security_review", {"vendor_id": 1}
-    )
+    result = await _call(executor, "create_drata_vendor_security_review", {"vendor_id": 1})
     assert "review_deadline_at is required" in result.content
     assert not calls
 
@@ -474,9 +469,7 @@ async def test_get_vendor_document_expands_download_url(monkeypatch):
         },
     )
     executor = _build_executor()
-    result = await _call(
-        executor, "get_drata_vendor_document", {"vendor_id": 1, "document_id": 7}
-    )
+    result = await _call(executor, "get_drata_vendor_document", {"vendor_id": 1, "document_id": 7})
 
     assert result.is_error is False
     assert calls[0]["url"].endswith("/vendors/1/documents/7")
@@ -751,9 +744,7 @@ def _patch_status(monkeypatch, status_code: int) -> list[dict]:
     """Mirror safe_request's expected_statuses contract for status-branching tools."""
     calls: list[dict] = []
 
-    async def _fake_safe_request(
-        client, method, url, provider, action, *, expected_statuses=None, **kwargs
-    ):
+    async def _fake_safe_request(client, method, url, provider, action, *, expected_statuses=None, **kwargs):
         calls.append({"method": method, "url": url, "expected_statuses": expected_statuses})
         resp = _StatusResp(status_code)
         if resp.is_success:

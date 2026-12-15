@@ -14,7 +14,6 @@ import time
 
 import httpx
 import pytest
-
 from app.api.v1 import integration_testing
 from app.integrations.providers import ashby
 from app.integrations.providers.ashby import _common

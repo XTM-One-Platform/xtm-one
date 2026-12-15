@@ -36,11 +36,8 @@ from typing import Any
 from urllib.parse import quote
 
 from app.core.egress import egress_client
-from app.integrations.http import (
-    format_entity_list,
-    parse_compound_token,
-    safe_request,
-)
+from app.integrations.http import (format_entity_list, parse_compound_token,
+                                   safe_request)
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 _PROVIDER = "HarfangLab"
@@ -54,9 +51,7 @@ _LEVELS: frozenset[str] = frozenset({"low", "medium", "high", "critical"})
 _EVENT_STATUSES: frozenset[str] = frozenset(
     {"new", "investigating", "probable_false_positive", "false_positive", "closed"}
 )
-_UPDATE_STATUSES: frozenset[str] = frozenset(
-    {"new", "investigating", "false_positive", "closed"}
-)
+_UPDATE_STATUSES: frozenset[str] = frozenset({"new", "investigating", "false_positive", "closed"})
 
 # IOC rule statuses accepted by POST /api/data/threat_intelligence/IOCRule/.
 _IOC_STATUSES: frozenset[str] = frozenset({"enabled", "disabled", "testing"})
@@ -167,10 +162,7 @@ def _offset_hint(resp: dict | None, offset: int, fetched: int) -> str:
     """Return an offset-pagination hint when more results exist."""
     total = _count(resp)
     if total is not None and offset + fetched < total:
-        return (
-            f"\n[More results available — {total} total, pass "
-            f'offset={offset + fetched}]'
-        )
+        return f"\n[More results available — {total} total, pass offset={offset + fetched}]"
     return ""
 
 
@@ -199,10 +191,7 @@ def _hash_param(value: str) -> str | None:
     return _HASH_KEYS.get(len(value))
 
 
-_INVALID_HASH_MSG = (
-    "Error: invalid file_hash '{value}' — expected an MD5 (32), SHA1 (40), "
-    "or SHA256 (64) hex digest."
-)
+_INVALID_HASH_MSG = "Error: invalid file_hash '{value}' — expected an MD5 (32), SHA1 (40), or SHA256 (64) hex digest."
 
 
 def _fmt_generic(item: dict) -> str:
@@ -232,8 +221,7 @@ def _fmt_generic(item: dict) -> str:
         parts.append(f"user: {item['username']}")
     if item.get("saddr") or item.get("daddr"):
         parts.append(
-            f"{item.get('saddr', '?')}:{item.get('sport', '?')} → "
-            f"{item.get('daddr', '?')}:{item.get('dport', '?')}"
+            f"{item.get('saddr', '?')}:{item.get('sport', '?')} → {item.get('daddr', '?')}:{item.get('dport', '?')}"
         )
     if item.get("ip_addresses"):
         parts.append(f"resolved: {item['ip_addresses']}")
@@ -300,14 +288,10 @@ def build_tools(
         """
         if not base_url:
             return None, (
-                "Error: HarfangLab manager URL is not configured. "
-                "Edit the integration and set the manager base URL."
+                "Error: HarfangLab manager URL is not configured. Edit the integration and set the manager base URL."
             )
         if not api_token:
-            return None, (
-                "Error: HarfangLab API token is not configured. Edit the "
-                "integration and set the API token."
-            )
+            return None, ("Error: HarfangLab API token is not configured. Edit the integration and set the API token.")
         async with egress_client(timeout=timeout) as client:
             resp, err = await safe_request(
                 client,
@@ -321,11 +305,7 @@ def build_tools(
                 expected_statuses=expected_statuses,
             )
             if err:
-                if (
-                    expected_statuses
-                    and resp is not None
-                    and resp.status_code in expected_statuses
-                ):
+                if expected_statuses and resp is not None and resp.status_code in expected_statuses:
                     return None, None
                 return None, err
             # An empty 2xx body is legitimate (204 deletes, the threat-note
@@ -381,19 +361,14 @@ def build_tools(
             levels = {v.strip().lower() for v in level.split(",") if v.strip()}
             invalid = levels - _LEVELS
             if invalid:
-                return (
-                    f"Error: invalid level value(s) {', '.join(sorted(invalid))}. "
-                    f"Use: {', '.join(sorted(_LEVELS))}."
-                )
+                return f"Error: invalid level value(s) {', '.join(sorted(invalid))}. Use: {', '.join(sorted(_LEVELS))}."
             params["level"] = ",".join(sorted(levels))
         if alert_type:
             params["alert_type"] = alert_type
         if threat_id:
             params["threat_key"] = threat_id
 
-        resp, err = await _api(
-            "get", "/api/data/alert/alert/Alert/", "list security events", params=params
-        )
+        resp, err = await _api("get", "/api/data/alert/alert/Alert/", "list security events", params=params)
         if err:
             return err
         events = _results(resp)
@@ -409,11 +384,8 @@ def build_tools(
                 f"    Time: {_dt(a.get('alert_time'))}"
             )
 
-        return (
-            format_entity_list(
-                events, _fmt, noun="security event", total=_count(resp)
-            )
-            + _offset_hint(resp, params["offset"], len(events))
+        return format_entity_list(events, _fmt, noun="security event", total=_count(resp)) + _offset_hint(
+            resp, params["offset"], len(events)
         )
 
     async def get_harfanglab_security_event(event_id: str) -> str:
@@ -436,8 +408,7 @@ def build_tools(
             f"ID: {alert.get('id', event_id)}",
             f"Level: {alert.get('level', 'N/A')} | Status: {alert.get('status', 'N/A')} | "
             f"Type: {alert.get('alert_type', 'N/A')} | Maturity: {alert.get('maturity', 'N/A')}",
-            f"Time: {_dt(alert.get('alert_time'))} | "
-            f"Last update: {_dt(alert.get('last_update'))}",
+            f"Time: {_dt(alert.get('alert_time'))} | Last update: {_dt(alert.get('last_update'))}",
             f"Endpoint: {agent.get('hostname', 'N/A')} "
             f"({agent.get('osproducttype') or agent.get('ostype', 'N/A')}) | "
             f"Agent ID: {agent.get('agentid', 'N/A')} | "
@@ -447,29 +418,21 @@ def build_tools(
         if alert.get("msg"):
             lines.append(f"Message: {_trunc(alert.get('msg'), 400)}")
         if process:
-            lines.append(
-                f"Process: {process.get('image_name', 'N/A')} | "
-                f"User: {process.get('username', 'N/A')}"
-            )
+            lines.append(f"Process: {process.get('image_name', 'N/A')} | User: {process.get('username', 'N/A')}")
             if process.get("commandline"):
                 lines.append(f"Command line: {_trunc(process.get('commandline'), 300)}")
             if hashes.get("sha256"):
                 lines.append(f"SHA256: {hashes['sha256']}")
         return "\n".join(lines)
 
-    async def update_harfanglab_security_event_status(
-        event_ids: str, status: str
-    ) -> str:
+    async def update_harfanglab_security_event_status(event_ids: str, status: str) -> str:
         """Set the status of one or more HarfangLab security events.
 
         ``status`` is one of: new, investigating, false_positive, closed.
         """
         status = (status or "").strip().lower()
         if status not in _UPDATE_STATUSES:
-            return (
-                f"Error: invalid status '{status}'. Use one of: "
-                f"{', '.join(sorted(_UPDATE_STATUSES))}."
-            )
+            return f"Error: invalid status '{status}'. Use one of: {', '.join(sorted(_UPDATE_STATUSES))}."
         ids = [i.strip() for i in (event_ids or "").split(",") if i.strip()]
         if not ids:
             return "Error: event_ids is required (comma-separated security event IDs)."
@@ -511,10 +474,7 @@ def build_tools(
             levels = {v.strip().lower() for v in level.split(",") if v.strip()}
             invalid = levels - _LEVELS
             if invalid:
-                return (
-                    f"Error: invalid level value(s) {', '.join(sorted(invalid))}. "
-                    f"Use: {', '.join(sorted(_LEVELS))}."
-                )
+                return f"Error: invalid level value(s) {', '.join(sorted(invalid))}. Use: {', '.join(sorted(_LEVELS))}."
             params["level"] = ",".join(sorted(levels))
         if status:
             statuses = {s.strip().lower() for s in status.split(",") if s.strip()}
@@ -526,9 +486,7 @@ def build_tools(
                 )
             params["status"] = ",".join(sorted(statuses))
 
-        resp, err = await _api(
-            "get", "/api/data/alert/alert/Threat/", "list threats", params=params
-        )
+        resp, err = await _api("get", "/api/data/alert/alert/Threat/", "list threats", params=params)
         if err:
             return err
         threats = _results(resp)
@@ -544,9 +502,8 @@ def build_tools(
                 f"Last seen: {_dt(t.get('last_seen'))}"
             )
 
-        return (
-            format_entity_list(threats, _fmt, noun="threat", total=_count(resp))
-            + _offset_hint(resp, params["offset"], len(threats))
+        return format_entity_list(threats, _fmt, noun="threat", total=_count(resp)) + _offset_hint(
+            resp, params["offset"], len(threats)
         )
 
     async def get_harfanglab_threat(threat_id: str) -> str:
@@ -585,9 +542,7 @@ def build_tools(
             lines.append(f"Note: {_trunc(resp.get('note'), 300)}")
         return "\n".join(lines)
 
-    async def update_harfanglab_threat_status(
-        threat_id: str, status: str, update_security_events: bool = True
-    ) -> str:
+    async def update_harfanglab_threat_status(threat_id: str, status: str, update_security_events: bool = True) -> str:
         """Set the status of a HarfangLab threat.
 
         ``status`` is one of: new, investigating, false_positive, closed.
@@ -599,10 +554,7 @@ def build_tools(
             return "Error: threat_id is required (see list_harfanglab_threats)."
         status = (status or "").strip().lower()
         if status not in _UPDATE_STATUSES:
-            return (
-                f"Error: invalid status '{status}'. Use one of: "
-                f"{', '.join(sorted(_UPDATE_STATUSES))}."
-            )
+            return f"Error: invalid status '{status}'. Use one of: {', '.join(sorted(_UPDATE_STATUSES))}."
         _, err = await _api(
             "patch",
             "/api/data/alert/alert/Threat/status/",
@@ -643,9 +595,7 @@ def build_tools(
         )
         if note_err:
             return note_err
-        has_note = isinstance(note, dict) and bool(
-            note.get("content") or note.get("title")
-        )
+        has_note = isinstance(note, dict) and bool(note.get("content") or note.get("title"))
         method = "patch" if has_note else "post"
         _, err = await _api(
             method,
@@ -684,9 +634,7 @@ def build_tools(
         if search:
             params["search"] = search
 
-        resp, err = await _api(
-            "get", "/api/data/endpoint/Agent/", "list endpoints", params=params
-        )
+        resp, err = await _api("get", "/api/data/endpoint/Agent/", "list endpoints", params=params)
         if err:
             return err
         agents = _results(resp)
@@ -702,9 +650,8 @@ def build_tools(
                 f"Last seen: {_dt(a.get('lastseen'))}"
             )
 
-        return (
-            format_entity_list(agents, _fmt, noun="endpoint", total=_count(resp))
-            + _offset_hint(resp, params["offset"], len(agents))
+        return format_entity_list(agents, _fmt, noun="endpoint", total=_count(resp)) + _offset_hint(
+            resp, params["offset"], len(agents)
         )
 
     async def get_harfanglab_endpoint(agent_id: str) -> str:
@@ -729,15 +676,12 @@ def build_tools(
         lines = [
             f"Endpoint: {resp.get('hostname', 'Unknown')}",
             f"Agent ID: {resp.get('agentid') or resp.get('id', agent_id)}",
-            f"OS: {resp.get('osproducttype') or resp.get('ostype', 'N/A')} "
-            f"{resp.get('osversion', '')}".rstrip(),
-            f"Domain: {resp.get('domainname', 'N/A')} | "
-            f"IP: {resp.get('ipaddress') or resp.get('ip', 'N/A')}",
+            f"OS: {resp.get('osproducttype') or resp.get('ostype', 'N/A')} {resp.get('osversion', '')}".rstrip(),
+            f"Domain: {resp.get('domainname', 'N/A')} | IP: {resp.get('ipaddress') or resp.get('ip', 'N/A')}",
             f"Agent version: {resp.get('version', 'N/A')} | "
             f"Status: {resp.get('status', 'N/A')} | Isolation: {isolation}",
             f"Policy: {policy.get('name', 'N/A')} | Groups: {group_names}",
-            f"First seen: {_dt(resp.get('firstseen'))} | "
-            f"Last seen: {_dt(resp.get('lastseen'))}",
+            f"First seen: {_dt(resp.get('firstseen'))} | Last seen: {_dt(resp.get('lastseen'))}",
         ]
         return "\n".join(lines)
 
@@ -763,16 +707,10 @@ def build_tools(
         requested = (resp or {}).get("requested") or []
         not_allowed = (resp or {}).get("policy_not_allowed") or []
         if agent_id in not_allowed:
-            return (
-                f"Isolation of endpoint {agent_id} was refused: the agent's "
-                "policy does not allow isolation."
-            )
+            return f"Isolation of endpoint {agent_id} was refused: the agent's policy does not allow isolation."
         if agent_id in requested:
             return f"Isolation of endpoint {agent_id} successfully requested."
-        return (
-            f"Isolation request for endpoint {agent_id} returned no "
-            f"confirmation (requested: {requested or 'none'})."
-        )
+        return f"Isolation request for endpoint {agent_id} returned no confirmation (requested: {requested or 'none'})."
 
     async def deisolate_harfanglab_endpoint(agent_id: str) -> str:
         """Remove network isolation from a HarfangLab endpoint and reconnect
@@ -791,8 +729,7 @@ def build_tools(
         if agent_id in requested:
             return f"Deisolation of endpoint {agent_id} successfully requested."
         return (
-            f"Deisolation request for endpoint {agent_id} returned no "
-            f"confirmation (requested: {requested or 'none'})."
+            f"Deisolation request for endpoint {agent_id} returned no confirmation (requested: {requested or 'none'})."
         )
 
     async def list_harfanglab_policies(search: str = "", count: int = 25) -> str:
@@ -800,9 +737,7 @@ def build_tools(
         params: dict[str, Any] = {"limit": min(count, 100)}
         if search:
             params["search"] = search
-        resp, err = await _api(
-            "get", "/api/data/endpoint/Policy/", "list policies", params=params
-        )
+        resp, err = await _api("get", "/api/data/endpoint/Policy/", "list policies", params=params)
         if err:
             return err
         policies = _results(resp)
@@ -810,10 +745,7 @@ def build_tools(
             return "No policies found."
 
         def _fmt(p: dict) -> str:
-            return (
-                f"  - {p.get('name', 'Unknown')} (id: {p.get('id', '?')}) | "
-                f"Agents: {p.get('agent_count', 'N/A')}"
-            )
+            return f"  - {p.get('name', 'Unknown')} (id: {p.get('id', '?')}) | Agents: {p.get('agent_count', 'N/A')}"
 
         # format_entity_list only appends "s" — "policy" needs "policies".
         total = _count(resp)
@@ -849,10 +781,7 @@ def build_tools(
         event_type = (event_type or "").strip().lower()
         path = _TELEMETRY_TYPES.get(event_type)
         if not path:
-            return (
-                f"Error: invalid event_type '{event_type}'. Use one of: "
-                f"{', '.join(sorted(_TELEMETRY_TYPES))}."
-            )
+            return f"Error: invalid event_type '{event_type}'. Use one of: {', '.join(sorted(_TELEMETRY_TYPES))}."
         params: dict[str, Any] = {"limit": min(count, 100)}
         if hostname:
             params["agent.hostname"] = hostname
@@ -873,9 +802,7 @@ def build_tools(
         if to_date:
             params["@event_create_date__lte"] = to_date
 
-        resp, err = await _api(
-            "get", path, f"search {event_type} telemetry", params=params
-        )
+        resp, err = await _api("get", path, f"search {event_type} telemetry", params=params)
         if err:
             return err
         events = _results(resp)
@@ -914,10 +841,7 @@ def build_tools(
         else:
             items = _results(running)
             total = _count(running)
-            lines.append(
-                f"Running processes matching the hash: "
-                f"{total if total is not None else len(items)}"
-            )
+            lines.append(f"Running processes matching the hash: {total if total is not None else len(items)}")
             lines.extend(_fmt_generic(i) for i in items[:limit])
 
         executed, err = await _api(
@@ -931,10 +855,7 @@ def build_tools(
         else:
             items = _results(executed)
             total = _count(executed)
-            lines.append(
-                f"\nExecuted processes matching the hash: "
-                f"{total if total is not None else len(items)}"
-            )
+            lines.append(f"\nExecuted processes matching the hash: {total if total is not None else len(items)}")
             lines.extend(_fmt_generic(i) for i in items[:limit])
 
         return "\n".join(lines)
@@ -968,9 +889,7 @@ def build_tools(
 
         return format_entity_list(sources, _fmt, noun="IOC source", total=_count(resp))
 
-    async def search_harfanglab_iocs(
-        search: str = "", source_id: str = "", count: int = 25
-    ) -> str:
+    async def search_harfanglab_iocs(search: str = "", source_id: str = "", count: int = 25) -> str:
         """Search IOC rules in the HarfangLab threat intelligence database
         by value substring, optionally scoped to a source."""
         params: dict[str, Any] = {"limit": min(count, 100)}
@@ -1014,16 +933,10 @@ def build_tools(
         """
         ioc_type = (ioc_type or "").strip().lower()
         if ioc_type not in _IOC_TYPES:
-            return (
-                f"Error: invalid ioc_type '{ioc_type}'. Use one of: "
-                f"{', '.join(sorted(_IOC_TYPES))}."
-            )
+            return f"Error: invalid ioc_type '{ioc_type}'. Use one of: {', '.join(sorted(_IOC_TYPES))}."
         status = (status or "enabled").strip().lower()
         if status not in _IOC_STATUSES:
-            return (
-                f"Error: invalid status '{status}'. Use one of: "
-                f"{', '.join(sorted(_IOC_STATUSES))}."
-            )
+            return f"Error: invalid status '{status}'. Use one of: {', '.join(sorted(_IOC_STATUSES))}."
         # Normalize once and use the stripped values everywhere below —
         # otherwise stray whitespace bypasses the duplicate guard and sends
         # a different IOC value than intended.
@@ -1032,10 +945,7 @@ def build_tools(
         if not value:
             return "Error: IOC value is required."
         if not source_id:
-            return (
-                "Error: source_id is required — list sources with "
-                "list_harfanglab_ioc_sources first."
-            )
+            return "Error: source_id is required — list sources with list_harfanglab_ioc_sources first."
         # Duplicate guard: adding the same value twice fails server-side with
         # an opaque error, so surface a friendly message instead.
         existing, err = await _api(
@@ -1062,10 +972,7 @@ def build_tools(
         )
         if err:
             return err
-        return (
-            f"IOC '{value}' ({ioc_type}) added to source {source_id} "
-            f"with status '{status}'."
-        )
+        return f"IOC '{value}' ({ioc_type}) added to source {source_id} with status '{status}'."
 
     async def delete_harfanglab_ioc(ioc_id: str) -> str:
         """Delete an IOC rule from the HarfangLab threat intelligence
@@ -1099,10 +1006,7 @@ def build_tools(
         job_type = (job_type or "").strip().lower()
         entry = _HUNT_JOBS.get(job_type)
         if not entry:
-            return (
-                f"Error: invalid job_type '{job_type}'. Use one of: "
-                f"{', '.join(sorted(_HUNT_JOBS))}."
-            )
+            return f"Error: invalid job_type '{job_type}'. Use one of: {', '.join(sorted(_HUNT_JOBS))}."
         agent_id = (agent_id or "").strip()
         if not agent_id:
             return "Error: agent_id is required (see list_harfanglab_endpoints)."
@@ -1141,9 +1045,7 @@ def build_tools(
         job_id = (job_id or "").strip()
         if not job_id:
             return "Error: job_id is required (see run_harfanglab_hunt_job)."
-        resp, err = await _api(
-            "get", f"/api/data/Job/{_seg(job_id)}", f"get job {job_id} status"
-        )
+        resp, err = await _api("get", f"/api/data/Job/{_seg(job_id)}", f"get job {job_id} status")
         if err:
             return err
         if not isinstance(resp, dict) or "instance" not in resp:
@@ -1172,9 +1074,7 @@ def build_tools(
             f"Created: {_dt(resp.get('creationtime'))}"
         )
 
-    async def get_harfanglab_job_results(
-        job_id: str, job_type: str, count: int = 50
-    ) -> str:
+    async def get_harfanglab_job_results(job_id: str, job_type: str, count: int = 50) -> str:
         """Fetch the results of a finished HarfangLab investigation job.
 
         ``job_type`` must match the type passed to run_harfanglab_hunt_job
@@ -1187,10 +1087,7 @@ def build_tools(
         job_type = (job_type or "").strip().lower()
         entry = _HUNT_JOBS.get(job_type)
         if not entry:
-            return (
-                f"Error: invalid job_type '{job_type}'. Use one of: "
-                f"{', '.join(sorted(_HUNT_JOBS))}."
-            )
+            return f"Error: invalid job_type '{job_type}'. Use one of: {', '.join(sorted(_HUNT_JOBS))}."
         _action, _params, result_path = entry
         resp, err = await _api(
             "get",
@@ -1216,9 +1113,7 @@ def build_tools(
     # Registration
     # ══════════════════════════════════════════════════════════════════════
 
-    executor.register(
-        "list_harfanglab_security_events", list_harfanglab_security_events
-    )
+    executor.register("list_harfanglab_security_events", list_harfanglab_security_events)
     executor.register("get_harfanglab_security_event", get_harfanglab_security_event)
     executor.register(
         "update_harfanglab_security_event_status",
@@ -1441,10 +1336,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="deisolate_harfanglab_endpoint",
-            description=(
-                "Remove network isolation from a HarfangLab endpoint and "
-                "reconnect it to the network."
-            ),
+            description=("Remove network isolation from a HarfangLab endpoint and reconnect it to the network."),
             input_schema={
                 "type": "object",
                 "properties": {"agent_id": {"type": "string"}},
@@ -1455,10 +1347,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_harfanglab_policies",
-            description=(
-                "List HarfangLab agent policies (protection configurations) "
-                "with their IDs and agent counts."
-            ),
+            description=("List HarfangLab agent policies (protection configurations) with their IDs and agent counts."),
             input_schema={
                 "type": "object",
                 "properties": {

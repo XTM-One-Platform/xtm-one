@@ -21,36 +21,37 @@ import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import pytest
-
 import app.services.agent_chat as agent_chat_module
 import app.services.sub_agent_files as sub_agent_files_module
+import pytest
 from app.api.v1 import chat as chat_module
 from app.api.v1 import chat_web_stream
 from app.llm.base import FileRef
 from app.services import chat_turn_guard, chat_turn_stream, mention_dispatch
 from app.services.agent_chat import QUOTA_EXCEEDED_MESSAGE
-from app.services.chat_turn_stream import TURN_FRAME_TYPES, public_turn_id, turn_channel
+from app.services.chat_turn_stream import (TURN_FRAME_TYPES, public_turn_id,
+                                           turn_channel)
 from app.services.context_usage import CONTEXT_USAGE_META_KEYS
 from app.services.integration_credentials import INTEGRATION_NOT_VISIBLE_REASON
-from app.services.mention_dispatch import MentionTarget, parse_mentioned_agent_ids
+from app.services.mention_dispatch import (MentionTarget,
+                                           parse_mentioned_agent_ids)
 from app.tools.agent_loop import steering_text
 from tests.test_channel_mentions import patch_chat_gate, run_through_gate
-from tests.test_chat_turn_fanout import (  # noqa: F401
-    _patch_general_chat,
-    _wait_until,
-    fake_rl,
-    fanout_redis,
-    ws_env,
-)
-from tests.test_chat_web_steering import _FakeConnection, _FakeSession, _run_connection, _send, _wait_for_frame
+from tests.test_chat_turn_fanout import (_patch_general_chat,  # noqa: F401
+                                         _wait_until, fake_rl, fanout_redis,
+                                         ws_env)
+from tests.test_chat_web_steering import (_FakeConnection, _FakeSession,
+                                          _run_connection, _send,
+                                          _wait_for_frame)
 
 B = str(uuid.uuid4())
 C = str(uuid.uuid4())
 
 
 def _file(file_id: str) -> FileRef:
-    return FileRef(file_id=file_id, filename=f"{file_id}.txt", content_type="text/plain", size=1, s3_object_name=file_id)
+    return FileRef(
+        file_id=file_id, filename=f"{file_id}.txt", content_type="text/plain", size=1, s3_object_name=file_id
+    )
 
 
 @pytest.fixture
@@ -84,7 +85,9 @@ def mention_env(monkeypatch, ws_env):  # noqa: F811
     monkeypatch.setattr(chat_module, "load_latest_langfuse_ids", _langfuse_ids)
     monkeypatch.setattr(chat_module, "store_message", _store)
     monkeypatch.setattr(sub_agent_files_module, "load_attachment_rows", _load_rows)
-    monkeypatch.setattr(sub_agent_files_module, "bind_attachment_rows", AsyncMock(side_effect=lambda _db, rows, **_kw: rows))
+    monkeypatch.setattr(
+        sub_agent_files_module, "bind_attachment_rows", AsyncMock(side_effect=lambda _db, rows, **_kw: rows)
+    )
     monkeypatch.setattr(
         chat_module,
         "attachment_meta_from_file_attachment",
@@ -125,9 +128,7 @@ async def test_a_quota_refusal_of_the_conversation_run_asks_no_mentioned_agent(m
     assert "answered_by" not in done[0]
 
 
-async def test_a_mentioned_agent_is_charged_its_own_action_and_keeps_its_own_trace_and_files(
-    monkeypatch, mention_env
-):
+async def test_a_mentioned_agent_is_charged_its_own_action_and_keeps_its_own_trace_and_files(monkeypatch, mention_env):
     gate = patch_chat_gate(monkeypatch)
     ga_trace, beta_trace = str(uuid.uuid4()), str(uuid.uuid4())
 
@@ -440,9 +441,7 @@ async def _fold_and_wait(conv_id: str, steering_queue) -> str:
     return steering_text(await asyncio.wait_for(steering_queue.get(), timeout=2))
 
 
-async def test_a_send_folded_into_a_running_turn_carries_the_agents_it_mentions(
-    monkeypatch, mention_env, known_agents
-):
+async def test_a_send_folded_into_a_running_turn_carries_the_agents_it_mentions(monkeypatch, mention_env, known_agents):
     """The fold carries the agents the message mentions and names the
     turn that took it: that turn answers the message, and its agents."""
     conv_id = str(mention_env.env.conv.id)
@@ -530,9 +529,7 @@ async def test_a_quota_refusal_asks_no_agent_a_folded_message_mentions(monkeypat
     assert await chat_turn_guard.drain_steering_inbox(conv_id) == []
 
 
-async def test_a_fold_stranded_at_the_end_of_a_turn_is_answered_by_the_next_one(
-    monkeypatch, mention_env, known_agents
-):
+async def test_a_fold_stranded_at_the_end_of_a_turn_is_answered_by_the_next_one(monkeypatch, mention_env, known_agents):
     """A fold landing after the turn's last drain is stranded at its release:
     the message shapes the next turn through its history, and the agent it
     mentions is handed back to the inbox and answers it after that turn -
@@ -904,4 +901,3 @@ async def test_a_message_naming_no_other_agent_carries_no_line_up(monkeypatch, m
     await _answers(mention_env, surface, "what do you think?", [])
 
     assert runs == [("General Assistant", [])]
-

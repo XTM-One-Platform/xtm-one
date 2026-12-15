@@ -28,7 +28,6 @@ Create Date: 2026-10-24 12:00:00.000000
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-
 from alembic import op
 from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
 
@@ -63,12 +62,7 @@ def upgrade() -> None:
         return
     terminate_lock_holders(conn, _TABLE)
     set_lock_timeout(conn)
-    conn.execute(
-        sa.text(
-            f"ALTER TABLE {_TABLE} ADD COLUMN IF NOT EXISTS {_COLUMN} "
-            "BOOLEAN NOT NULL DEFAULT false"
-        )
-    )
+    conn.execute(sa.text(f"ALTER TABLE {_TABLE} ADD COLUMN IF NOT EXISTS {_COLUMN} BOOLEAN NOT NULL DEFAULT false"))
     conn.execute(
         sa.text(
             "UPDATE general_assistant_config SET linked_agent_configured = true "

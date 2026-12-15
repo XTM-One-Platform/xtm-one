@@ -15,19 +15,14 @@ import json
 import uuid
 from types import SimpleNamespace
 
+import app.api.v1.platform as platform_api
 import pytest
 from starlette.requests import Request
-
-import app.api.v1.platform as platform_api
 
 
 def _events(chunks: list[str]) -> list[dict]:
     body = "".join(chunks)
-    return [
-        json.loads(line[len("data: ") :])
-        for line in body.split("\n")
-        if line.startswith("data: ")
-    ]
+    return [json.loads(line[len("data: ") :]) for line in body.split("\n") if line.startswith("data: ")]
 
 
 class _DB:
@@ -150,9 +145,7 @@ async def test_text_is_joined_in_order_and_heavy_payloads_stay_on_the_server(mon
     assert not {"tool_output", "tool_output_full", "tool_input_full"} & set(events[4])
     assert events[4]["tool"] == "search"
     trace = events[6]["tool_call_trace"]
-    assert trace == [
-        {"name": "search", "input": '{"q": "apt28"}', "output": "3 campaigns", "success": True}
-    ]
+    assert trace == [{"name": "search", "input": '{"q": "apt28"}', "output": "3 campaigns", "success": True}]
     assert events[6]["content"] == "Found three campaigns."
 
 

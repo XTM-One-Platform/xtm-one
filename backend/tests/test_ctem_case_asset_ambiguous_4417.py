@@ -14,7 +14,6 @@ import uuid
 from typing import Any, cast
 
 import pytest
-
 from app.services import ctem_case_assets as case_assets
 
 ORG = uuid.uuid4()

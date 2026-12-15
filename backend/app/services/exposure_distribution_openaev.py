@@ -41,9 +41,8 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.services import exposure_distribution_opencrq as shared
+from sqlalchemy.ext.asyncio import AsyncSession
 
 #: OpenAEV's ingest and withdrawal routes (openaev#10472); ``_api`` scopes them to the tenant.
 INGEST_PATH = "/api/findings/external"

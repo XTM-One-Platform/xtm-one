@@ -12,7 +12,6 @@ import asyncio
 import uuid
 
 import pytest
-
 from app.models.agent_friction import FRICTION_EVIDENCE_MAX_CHARS
 from app.services import frictions
 from app.services.builtin_tools import build_friction_tools
@@ -69,7 +68,9 @@ def test_the_agent_loop_reports_both_error_shapes(monkeypatch):
     agent_loop._log_tool_result(
         ToolCall(id="1", name="a", arguments={}), ToolResult(tool_call_id="1", content="bad", is_error=True)
     )
-    agent_loop._log_tool_result(ToolCall(id="2", name="b", arguments={}), ToolResult(tool_call_id="2", content="Error: x"))
+    agent_loop._log_tool_result(
+        ToolCall(id="2", name="b", arguments={}), ToolResult(tool_call_id="2", content="Error: x")
+    )
     agent_loop._log_tool_result(ToolCall(id="3", name="c", arguments={}), ToolResult(tool_call_id="3", content="fine"))
     assert seen == [("a", "bad"), ("b", "Error: x")]
 
@@ -213,9 +214,13 @@ def test_the_tools_record_list_and_dispose(store, monkeypatch):
         recorded = await call("record_friction", what="applied a rule from memory", where="skill section 16")
         fid = store.rows[0].id
         listed = await call("list_frictions", undisposed=True)
-        missing = await call("dispose_friction", id=str(fid), friction_class="procedure", disposition="work_item", ref=str(uuid.uuid4()))
+        missing = await call(
+            "dispose_friction", id=str(fid), friction_class="procedure", disposition="work_item", ref=str(uuid.uuid4())
+        )
         no_ref = await call("dispose_friction", id=str(fid), friction_class="procedure", disposition="skill_edit")
-        done = await call("dispose_friction", id=str(fid), friction_class="procedure", disposition="work_item", ref=item_id)
+        done = await call(
+            "dispose_friction", id=str(fid), friction_class="procedure", disposition="work_item", ref=item_id
+        )
         after = await call("list_frictions", undisposed=True)
         return recorded, listed, missing, no_ref, done, after
 
@@ -403,7 +408,9 @@ def test_a_resumed_turn_is_a_friction_of_the_run(monkeypatch):
 def _capture(monkeypatch):
     seen = []
     monkeypatch.setattr(
-        frictions, "note_friction", lambda kind, tool="", evidence="", *, scope=None: seen.append((kind, tool, evidence))
+        frictions,
+        "note_friction",
+        lambda kind, tool="", evidence="", *, scope=None: seen.append((kind, tool, evidence)),
     )
     return seen
 
@@ -630,7 +637,9 @@ def test_run_frictions_lists_the_run_ledger_for_the_run_page():
     assert listed[0]["kind"] == "tool_error" and listed[0]["count"] == 2
     assert listed[0]["disposition"] == {"kind": "work_item", "ref": "item-1"}
     assert len(db.statements) == 1
-    assert str(frictions.RUN_PAGE_MAX_FRICTIONS) in str(db.statements[0].compile(compile_kwargs={"literal_binds": True}))
+    assert str(frictions.RUN_PAGE_MAX_FRICTIONS) in str(
+        db.statements[0].compile(compile_kwargs={"literal_binds": True})
+    )
 
 
 def test_run_frictions_is_none_without_frictions_a_run_or_a_readable_store():
@@ -703,7 +712,9 @@ def test_the_agent_loop_routes_a_probe_by_outcome(monkeypatch):
     agent_loop._log_tool_result(
         ToolCall(id="2", name="b", arguments={}), ToolResult(tool_call_id="2", content="Error: x"), "probe"
     )
-    agent_loop._log_tool_result(ToolCall(id="3", name="c", arguments={}), ToolResult(tool_call_id="3", content="fine"), "probe")
+    agent_loop._log_tool_result(
+        ToolCall(id="3", name="c", arguments={}), ToolResult(tool_call_id="3", content="fine"), "probe"
+    )
     agent_loop._log_tool_result(
         ToolCall(id="4", name="d", arguments={}), ToolResult(tool_call_id="4", content="bad", is_error=True)
     )
@@ -715,7 +726,9 @@ def test_a_declared_probe_error_is_written_disposed_and_raises_no_event(store, p
 
     async def go():
         with frictions.binding_friction_scope(scope):
-            frictions.note_expected_error("get_shared_state", "Error: no entry probe-nonexistent-key-xyz", "no such key")
+            frictions.note_expected_error(
+                "get_shared_state", "Error: no entry probe-nonexistent-key-xyz", "no such key"
+            )
             await asyncio.gather(*list(frictions._PENDING))
 
     asyncio.run(go())

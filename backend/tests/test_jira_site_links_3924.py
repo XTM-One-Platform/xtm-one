@@ -11,7 +11,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.core.security import decrypt_json, encrypt_value
 from app.integrations.providers.jira import _common as jira
 from app.services import ctem_case_loop as case_loop

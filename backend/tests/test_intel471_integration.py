@@ -14,14 +14,10 @@ from __future__ import annotations
 import base64
 
 import pytest
-
 from app.integrations.providers import intel471
-from app.integrations.providers.intel471 import (
-    Intel471Integration,
-    _common,
-    build_basic_headers,
-    build_tools,
-)
+from app.integrations.providers.intel471 import (Intel471Integration, _common,
+                                                 build_basic_headers,
+                                                 build_tools)
 from app.services.integration_tools import _SafeIntegrationExecutor
 
 # api_username||api_key (HTTP Basic compound token: email + Titan API key)
@@ -85,9 +81,7 @@ def _handlers() -> dict:
 
 def test_basic_headers_encode_email_and_key():
     headers = build_basic_headers("analyst@example.com", "titan-key-value")
-    expected = "Basic " + base64.b64encode(
-        b"analyst@example.com:titan-key-value"
-    ).decode("ascii")
+    expected = "Basic " + base64.b64encode(b"analyst@example.com:titan-key-value").decode("ascii")
     assert headers["Authorization"] == expected
     assert "application/json" in headers["Accept"]
 
@@ -95,9 +89,7 @@ def test_basic_headers_encode_email_and_key():
 def test_basic_headers_strip_whitespace():
     """A pasted email/key with trailing newline must not corrupt the header."""
     headers = build_basic_headers(" analyst@example.com\n", " titan-key-value \n")
-    expected = "Basic " + base64.b64encode(
-        b"analyst@example.com:titan-key-value"
-    ).decode("ascii")
+    expected = "Basic " + base64.b64encode(b"analyst@example.com:titan-key-value").decode("ascii")
     assert headers["Authorization"] == expected
 
 
@@ -231,9 +223,7 @@ async def test_reports_search_maps_report_title_camelcase(monkeypatch):
         monkeypatch,
         {"reportTotalCount": 1, "reports": [{"uid": "r1", "subject": "APT report"}]},
     )
-    result = await _handlers()["search_intel471_reports"](
-        report_title="ransomware", document_type="Malware Report"
-    )
+    result = await _handlers()["search_intel471_reports"](report_title="ransomware", document_type="Malware Report")
     assert "APT report" in result
     _method, _url, kwargs = holder["client"].requests[0]
     params = kwargs["params"]
@@ -244,9 +234,7 @@ async def test_reports_search_maps_report_title_camelcase(monkeypatch):
 @pytest.mark.asyncio
 async def test_get_report_routes_by_type(monkeypatch):
     holder = _patch(monkeypatch, {"uid": "b1", "data": {"breachAlert": {"title": "Acme breach"}}})
-    result = await _handlers()["get_intel471_report"](
-        uid="b1", report_type="breach_alert"
-    )
+    result = await _handlers()["get_intel471_report"](uid="b1", report_type="breach_alert")
     assert "Acme breach" in result
     _method, url, _kwargs = holder["client"].requests[0]
     assert url.endswith("/breachAlerts/b1")
@@ -269,9 +257,7 @@ async def test_entities_search_sends_entity_and_type(monkeypatch):
         monkeypatch,
         {"entityTotalCount": 1, "entities": [{"value": "a@b.com", "type": "EmailAddress"}]},
     )
-    result = await _handlers()["search_intel471_entities"](
-        entity="a@b.com", entity_type="EmailAddress"
-    )
+    result = await _handlers()["search_intel471_entities"](entity="a@b.com", entity_type="EmailAddress")
     assert "a@b.com" in result
     _method, url, kwargs = holder["client"].requests[0]
     assert url.endswith("/entities")
@@ -359,9 +345,7 @@ async def test_credentials_dataset_routes_to_path(monkeypatch):
         monkeypatch,
         {"credentialSetTotalCount": 1, "credentialSets": [{"uid": "cs1", "data": {"name": "Acme breach"}}]},
     )
-    result = await _handlers()["search_intel471_credentials"](
-        dataset="credential_sets", domain="acme.com"
-    )
+    result = await _handlers()["search_intel471_credentials"](dataset="credential_sets", domain="acme.com")
     assert "Acme breach" in result
     _method, url, kwargs = holder["client"].requests[0]
     assert url.endswith("/credentialSets")
@@ -377,9 +361,7 @@ async def test_indicators_stream_mode_uses_cursor(monkeypatch):
             "cursorNext": "CURSOR2",
         },
     )
-    result = await _handlers()["search_intel471_indicators"](
-        malware_family="trickbot", stream=True, cursor="CURSOR1"
-    )
+    result = await _handlers()["search_intel471_indicators"](malware_family="trickbot", stream=True, cursor="CURSOR1")
     assert "1.2.3.4" in result
     assert "CURSOR2" in result  # surfaces the next cursor
     _method, url, kwargs = holder["client"].requests[0]
@@ -392,7 +374,10 @@ async def test_indicators_stream_mode_uses_cursor(monkeypatch):
 async def test_cve_reports_map_camelcase(monkeypatch):
     holder = _patch(
         monkeypatch,
-        {"cveReportTotalCount": 1, "cveReports": [{"uid": "c1", "data": {"cveReport": {"name": "CVE-2021-44228", "riskLevel": "high"}}}]},
+        {
+            "cveReportTotalCount": 1,
+            "cveReports": [{"uid": "c1", "data": {"cveReport": {"name": "CVE-2021-44228", "riskLevel": "high"}}}],
+        },
     )
     result = await _handlers()["search_intel471_cve_reports"](
         cve_name="CVE-2021-44228", risk_level="high", vendor_name="Apache"
@@ -410,9 +395,7 @@ async def test_marketplaces_products_dataset(monkeypatch):
         monkeypatch,
         {"productTotalCount": 1, "products": [{"uid": "p1", "data": {"title": "Stolen DB"}}]},
     )
-    result = await _handlers()["search_intel471_marketplaces"](
-        dataset="products", text="database", product_type="data"
-    )
+    result = await _handlers()["search_intel471_marketplaces"](dataset="products", text="database", product_type="data")
     assert "Stolen DB" in result
     _method, url, kwargs = holder["client"].requests[0]
     assert url.endswith("/marketplaces/products")
@@ -473,17 +456,13 @@ async def test_create_watcher_group_requires_name():
 
 @pytest.mark.asyncio
 async def test_create_search_watcher_requires_pattern():
-    result = await _handlers()["create_intel471_watcher"](
-        group_uid="g1", watcher_type="search"
-    )
+    result = await _handlers()["create_intel471_watcher"](group_uid="g1", watcher_type="search")
     assert "free_text_pattern" in result
 
 
 @pytest.mark.asyncio
 async def test_create_thread_watcher_requires_thread_uid():
-    result = await _handlers()["create_intel471_watcher"](
-        group_uid="g1", watcher_type="thread"
-    )
+    result = await _handlers()["create_intel471_watcher"](group_uid="g1", watcher_type="thread")
     assert "thread_uid" in result
 
 
@@ -578,9 +557,7 @@ async def test_manage_watchers_rejects_unknown_action():
 @pytest.mark.asyncio
 async def test_manage_watchers_delete_group_is_destructive_path(monkeypatch):
     holder = _patch(monkeypatch, {})
-    result = await _handlers()["manage_intel471_watchers"](
-        action="delete_group", group_uid="g1"
-    )
+    result = await _handlers()["manage_intel471_watchers"](action="delete_group", group_uid="g1")
     assert "Deleted watcher group g1" in result
     method, url, _kwargs = holder["client"].requests[0]
     assert method == "DELETE"
@@ -589,15 +566,11 @@ async def test_manage_watchers_delete_group_is_destructive_path(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_manage_watchers_delete_watcher_requires_uid():
-    result = await _handlers()["manage_intel471_watchers"](
-        action="delete_watcher", group_uid="g1", watcher_uid=""
-    )
+    result = await _handlers()["manage_intel471_watchers"](action="delete_watcher", group_uid="g1", watcher_uid="")
     assert "watcher_uid" in result
 
 
 @pytest.mark.asyncio
 async def test_manage_watchers_rejects_group_uid_traversal():
-    result = await _handlers()["manage_intel471_watchers"](
-        action="delete_group", group_uid="../g1"
-    )
+    result = await _handlers()["manage_intel471_watchers"](action="delete_group", group_uid="../g1")
     assert "path separators" in result

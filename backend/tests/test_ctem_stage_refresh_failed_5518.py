@@ -15,7 +15,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.api.v1 import ctem_metrics
 
 NOW = datetime(2026, 12, 14, 18, 0, tzinfo=UTC)

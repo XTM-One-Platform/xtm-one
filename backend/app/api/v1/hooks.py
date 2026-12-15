@@ -15,40 +15,30 @@ import uuid
 from datetime import UTC, datetime
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Request, status
-from pydantic import BaseModel, HttpUrl
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import get_current_user, require_admin
 from app.api.v1.helpers import parse_path_id
 from app.core.database import get_db
 from app.models.user import User
 from app.services.audit import log_audit
 from app.services.capabilities import require_capability
-from app.services.event_bus import (
-    AGENT_CHAT_RESPONSE,
-    AGENT_CREATED,
-    AGENT_DELETED,
-    AGENT_UPDATED,
-    ASSIGNMENT_RUN_COMPLETED,
-    ASSIGNMENT_RUN_FAILED,
-    ASSIGNMENT_RUN_STARTED,
-    CHANNEL_MESSAGE_RECEIVED,
-    CHANNEL_MESSAGE_SENT,
-    INTEGRATION_CONNECTED,
-    INTEGRATION_DISCONNECTED,
-    INTEGRATION_ERROR,
-    KNOWLEDGE_BASE_DOCUMENT_ADDED,
-    KNOWLEDGE_BASE_UPDATED,
-    MEMORY_PERSISTED,
-    SUB_AGENT_TASK_COMPLETED,
-    TOOL_EXECUTED,
-    TOOL_FAILED,
-    USER_CREATED,
-    USER_LOGIN,
-    Event,
-    event_bus,
-)
+from app.services.event_bus import (AGENT_CHAT_RESPONSE, AGENT_CREATED,
+                                    AGENT_DELETED, AGENT_UPDATED,
+                                    ASSIGNMENT_RUN_COMPLETED,
+                                    ASSIGNMENT_RUN_FAILED,
+                                    ASSIGNMENT_RUN_STARTED,
+                                    CHANNEL_MESSAGE_RECEIVED,
+                                    CHANNEL_MESSAGE_SENT,
+                                    INTEGRATION_CONNECTED,
+                                    INTEGRATION_DISCONNECTED,
+                                    INTEGRATION_ERROR,
+                                    KNOWLEDGE_BASE_DOCUMENT_ADDED,
+                                    KNOWLEDGE_BASE_UPDATED, MEMORY_PERSISTED,
+                                    SUB_AGENT_TASK_COMPLETED, TOOL_EXECUTED,
+                                    TOOL_FAILED, USER_CREATED, USER_LOGIN,
+                                    Event, event_bus)
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from pydantic import BaseModel, HttpUrl
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -253,9 +243,7 @@ def _record_hook_delivery_failure(hook: dict, *, status_code: int | None = None)
     failures = int(hook.get("consecutive_failures", 0)) + 1
     hook["consecutive_failures"] = failures
     exponent = min(failures - 1, _HOOK_BACKOFF_MAX_EXPONENT)
-    delay = min(
-        _HOOK_BACKOFF_BASE_SECONDS * (2**exponent), _HOOK_BACKOFF_MAX_SECONDS
-    )
+    delay = min(_HOOK_BACKOFF_BASE_SECONDS * (2**exponent), _HOOK_BACKOFF_MAX_SECONDS)
     hook["next_attempt_at"] = datetime.now(UTC).timestamp() + delay
 
     if status_code in (404, 410):
@@ -310,9 +298,7 @@ def _register_hook_listeners(hook_id: str, hook: dict) -> None:
                 return
 
             next_attempt_at = active_hook.get("next_attempt_at")
-            if next_attempt_at and datetime.now(UTC).timestamp() < float(
-                next_attempt_at
-            ):
+            if next_attempt_at and datetime.now(UTC).timestamp() < float(next_attempt_at):
                 return
 
             payload = {
@@ -340,9 +326,7 @@ def _register_hook_listeners(hook_id: str, hook: dict) -> None:
                     _reset_hook_delivery_state(active_hook)
                     return
 
-                failures = _record_hook_delivery_failure(
-                    active_hook, status_code=resp.status_code
-                )
+                failures = _record_hook_delivery_failure(active_hook, status_code=resp.status_code)
                 not_found_failures = int(active_hook.get("consecutive_not_found", 0))
                 if not_found_failures >= _HOOK_DISABLE_NOT_FOUND_THRESHOLD:
                     logger.warning(

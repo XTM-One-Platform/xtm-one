@@ -7,14 +7,11 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-
 from app.api.v1.integration_catalog import PROVIDER_CATALOG
 from app.services import event_poller, jira_events
-from app.services.integration_event_filters import (
-    FILTER_SIGNALS_KEY,
-    event_filter_reason,
-    filter_expression_error,
-)
+from app.services.integration_event_filters import (FILTER_SIGNALS_KEY,
+                                                    event_filter_reason,
+                                                    filter_expression_error)
 
 SINCE = datetime(2026, 11, 11, 8, 0, tzinfo=UTC)
 ME = "acc-me"

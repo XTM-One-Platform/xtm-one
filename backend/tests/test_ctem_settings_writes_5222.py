@@ -13,18 +13,13 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.core import database
 from app.core.config import settings
 from app.services import audit
 from app.services.builtin_tools import ctem_settings
 from app.services.builtin_tools.ctem_settings import (
-    CASES_SETTINGS_UPDATE_TOOL,
-    SIGNALS_SETTINGS_UPDATE_TOOL,
-    build_ctem_settings_tools,
-    owned_field_refusal,
-    settings_owner,
-)
+    CASES_SETTINGS_UPDATE_TOOL, SIGNALS_SETTINGS_UPDATE_TOOL,
+    build_ctem_settings_tools, owned_field_refusal, settings_owner)
 from app.services.organization import profile_changes
 
 ADMIN = str(uuid.uuid4())
@@ -143,7 +138,8 @@ async def test_update_organization_refuses_before_any_write(monkeypatch: pytest.
 
 
 def test_each_tile_carries_its_write() -> None:
-    from app.services.builtin_tools.ctem import cases_tool_names, signals_tool_names
+    from app.services.builtin_tools.ctem import (cases_tool_names,
+                                                 signals_tool_names)
 
     assert SIGNALS_SETTINGS_UPDATE_TOOL in signals_tool_names()
     assert CASES_SETTINGS_UPDATE_TOOL in cases_tool_names()

@@ -32,7 +32,6 @@ Create Date: 2026-08-15 18:00:00.000000
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-
 from alembic import op
 from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
 
@@ -78,8 +77,7 @@ def _table_exists(conn, table: str) -> bool:
     return bool(
         conn.execute(
             sa.text(
-                "SELECT 1 FROM information_schema.tables "
-                "WHERE table_schema = current_schema() AND table_name = :table"
+                "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = :table"
             ),
             {"table": table},
         ).scalar()
@@ -298,9 +296,7 @@ def upgrade() -> None:
             continue
         terminate_lock_holders(conn, table)
         set_lock_timeout(conn)
-        op.execute(
-            f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column} {ddl_type}"
-        )
+        op.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column} {ddl_type}")
 
     # ── 6. Indexes ────────────────────────────────────────────────────────────
     with op.get_context().autocommit_block():
@@ -308,10 +304,7 @@ def upgrade() -> None:
         for index_name, table, column_expr, guard in _INDEXES:
             if not _column_exists(conn, table, guard):
                 continue
-            op.execute(
-                f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {index_name} "
-                f"ON {table} ({column_expr})"
-            )
+            op.execute(f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {index_name} ON {table} ({column_expr})")
 
 
 def downgrade() -> None:

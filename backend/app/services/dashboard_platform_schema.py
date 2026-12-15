@@ -56,11 +56,10 @@ import uuid
 from typing import Any
 from urllib.parse import quote
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.services.dashboard_live import LiveError, text
 from app.services.dashboard_live._http import request_json
 from app.services.dashboard_live.opencti_entities import entity_label
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -142,7 +141,11 @@ async def _cti(client, query: str, variables: dict | None = None) -> dict:
     from app.services.dashboard_live.opencti import _is_auth_error
 
     answer = await request_json(
-        "POST", f"{client.base_url}/graphql", client.headers, json_body={"query": query, "variables": variables or {}}, what="OpenCTI"
+        "POST",
+        f"{client.base_url}/graphql",
+        client.headers,
+        json_body={"query": query, "variables": variables or {}},
+        what="OpenCTI",
     )
     if not isinstance(answer, dict):
         raise LiveError("upstream_error")
@@ -211,7 +214,10 @@ async def _cti_filter_keys(client, perspective: str) -> dict[str, dict]:
                 if value and value not in known["search"] and len(known["search"]) < 50:
                     known["search"].append(value)
     if perspective == "entities":
-        keys.setdefault("entity_type", {"key": "entity_type", "label": "Entity type", "type": "string", "multiple": True, "search": []})
+        keys.setdefault(
+            "entity_type",
+            {"key": "entity_type", "label": "Entity type", "type": "string", "multiple": True, "search": []},
+        )
     elif perspective == "relationships":
         keys.pop("entity_type", None)
     return dict(sorted(keys.items())[:MAX_ITEMS])
@@ -222,16 +228,24 @@ async def _cti_values(client, perspective: str, key: str, search: str) -> list[d
     if key == "regardingOf.id":
         data = await _cti(client, _CTI_SEARCH["core"], {"search": search or None, "types": ["Stix-Core-Object"]})
         return _options(
-            _option(n.get("id"), (n.get("representative") or {}).get("main"), n.get("entity_type")) for n in _edges(data.get("stixCoreObjects"))
+            _option(n.get("id"), (n.get("representative") or {}).get("main"), n.get("entity_type"))
+            for n in _edges(data.get("stixCoreObjects"))
         )
     if key == "regardingOf.relationship_type":
         key = "relationship_type"
     if key in ("entity_type", "fromTypes", "toTypes", "relationship_type"):
         data = await _cti(client, _CTI_TYPES)
-        kinds = {"relationship_type": ("scrs",), "entity_type": ("sdos", "scos") if perspective != "relationships" else ("scrs",)}
+        kinds = {
+            "relationship_type": ("scrs",),
+            "entity_type": ("sdos", "scos") if perspective != "relationships" else ("scrs",),
+        }
         groups = kinds.get(key, ("sdos", "scos", "scrs"))
         # Shown by OpenCTI's names of the types (``entity_<type>``, ``relationship_<type>``), as its own picker.
-        found = [_option(n.get("id"), entity_label(n.get("label")), group) for group in groups for n in _edges(data.get(group))]
+        found = [
+            _option(n.get("id"), entity_label(n.get("label")), group)
+            for group in groups
+            for n in _edges(data.get(group))
+        ]
         if key == "relationship_type":
             found.append(_option("stix-sighting-relationship", "Sighting"))
         return _options(o for o in found if o and search.lower() in o["label"].lower())[:MAX_VALUES]
@@ -244,7 +258,11 @@ async def _cti_values(client, perspective: str, key: str, search: str) -> list[d
     if kind == "enum":
         return _options(_option(e) for e in elements if search.lower() in e.lower())[:MAX_VALUES]
     if kind == "vocabulary" and elements:
-        filters = {"mode": "or", "filters": [{"key": "category", "values": elements[:1], "operator": "eq", "mode": "or"}], "filterGroups": []}
+        filters = {
+            "mode": "or",
+            "filters": [{"key": "category", "values": elements[:1], "operator": "eq", "mode": "or"}],
+            "filterGroups": [],
+        }
         data = await _cti(client, _CTI_SEARCH["vocabulary"], {"search": search or None, "filters": filters})
         return _options(_option(n.get("name")) for n in _edges(data.get("vocabularies")))[:MAX_VALUES]
     if kind != "id":
@@ -256,22 +274,34 @@ async def _cti_values(client, perspective: str, key: str, search: str) -> list[d
         data = await _cti(client, _CTI_SEARCH["markings"])
         markings = ((data.get("me") or {}).get("allowed_marking")) or []
         return _options(
-            _option(m.get("id"), m.get("definition")) for m in markings if isinstance(m, dict) and search.lower() in str(m.get("definition") or "").lower()
+            _option(m.get("id"), m.get("definition"))
+            for m in markings
+            if isinstance(m, dict) and search.lower() in str(m.get("definition") or "").lower()
         )[:MAX_VALUES]
     if key == "killChainPhases":
         data = await _cti(client, _CTI_SEARCH["kill_chain"], {"search": search or None})
         return _options(
-            _option(n.get("id"), f"{n.get('kill_chain_name')}: {n.get('phase_name')}") for n in _edges(data.get("killChainPhases"))
+            _option(n.get("id"), f"{n.get('kill_chain_name')}: {n.get('phase_name')}")
+            for n in _edges(data.get("killChainPhases"))
         )
     if key == "creator_id":
         data = await _cti(client, _CTI_SEARCH["creators"], {"entityTypes": []})
-        return _options(_option(n.get("id"), n.get("name")) for n in _edges(data.get("creators")) if search.lower() in str(n.get("name") or "").lower())[:MAX_VALUES]
+        return _options(
+            _option(n.get("id"), n.get("name"))
+            for n in _edges(data.get("creators"))
+            if search.lower() in str(n.get("name") or "").lower()
+        )[:MAX_VALUES]
     if key == "createdBy":
         data = await _cti(client, _CTI_SEARCH["identities"], {"search": search or None, "types": elements or None})
-        return _options(_option(n.get("id"), n.get("name"), n.get("entity_type")) for n in _edges(data.get("identities")))
-    data = await _cti(client, _CTI_SEARCH["core"], {"search": search or None, "types": elements or ["Stix-Core-Object"]})
+        return _options(
+            _option(n.get("id"), n.get("name"), n.get("entity_type")) for n in _edges(data.get("identities"))
+        )
+    data = await _cti(
+        client, _CTI_SEARCH["core"], {"search": search or None, "types": elements or ["Stix-Core-Object"]}
+    )
     return _options(
-        _option(n.get("id"), (n.get("representative") or {}).get("main"), n.get("entity_type")) for n in _edges(data.get("stixCoreObjects"))
+        _option(n.get("id"), (n.get("representative") or {}).get("main"), n.get("entity_type"))
+        for n in _edges(data.get("stixCoreObjects"))
     )
 
 
@@ -295,13 +325,19 @@ async def _opencti(client, kind: str, params: dict) -> list[dict]:
         # The person's own and those shared with them, as OpenCTI lists them; only those of the widget's perspective.
         data = await _cti(client, _CTI_SAVED_FILTERS)
         return _options(
-            _option(n.get("id"), n.get("name")) for n in _edges(data.get("savedFilters")) if _saved_filter_fits(str(n.get("scope") or ""), perspective)
+            _option(n.get("id"), n.get("name"))
+            for n in _edges(data.get("savedFilters"))
+            if _saved_filter_fits(str(n.get("scope") or ""), perspective)
         )
     if kind == "entity_types":
         data = await _cti(client, _CTI_TYPES)
         groups = ("scrs",) if perspective == "relationships" else ("sdos", "scos")
         # Shown by OpenCTI's names of the types (``entity_<type>``, ``relationship_<type>``), as its own picker.
-        found = [_option(n.get("id"), entity_label(n.get("label")), group) for group in groups for n in _edges(data.get(group))]
+        found = [
+            _option(n.get("id"), entity_label(n.get("label")), group)
+            for group in groups
+            for n in _edges(data.get(group))
+        ]
         if perspective == "relationships":
             found.append(_option("stix-sighting-relationship", "Sighting", "scrs"))
         return _options(found)
@@ -326,22 +362,42 @@ async def _opencti(client, kind: str, params: dict) -> list[dict]:
         return await _cti_values(client, perspective, params["key"], params.get("search") or "")
     if kind == "entities":
         ids = params.get("ids") or []
-        variables = {"types": params.get("types") or ["Stix-Core-Object"], "search": None if ids else (params.get("search") or None)}
+        variables = {
+            "types": params.get("types") or ["Stix-Core-Object"],
+            "search": None if ids else (params.get("search") or None),
+        }
         if ids:
-            variables["filters"] = {"mode": "and", "filters": [{"key": ["id"], "values": ids, "operator": "eq", "mode": "or"}], "filterGroups": []}
+            variables["filters"] = {
+                "mode": "and",
+                "filters": [{"key": ["id"], "values": ids, "operator": "eq", "mode": "or"}],
+                "filterGroups": [],
+            }
         data = await _cti(client, _CTI_ENTITIES, variables)
         return _options(
-            _option(n.get("id"), (n.get("representative") or {}).get("main"), n.get("entity_type")) for n in _edges(data.get("stixCoreObjects"))
+            _option(n.get("id"), (n.get("representative") or {}).get("main"), n.get("entity_type"))
+            for n in _edges(data.get("stixCoreObjects"))
         )
     # labels: the stored values of one key, named.
     if params["key"] == "regardingOf.id":
         # OpenCTI names the ids of a regardingOf filter (its nested ``id`` values) like any other.
         values: list = [{"key": "id", "values": params["ids"]}]
-        filters = {"mode": "and", "filters": [{"key": ["regardingOf"], "values": values, "operator": "eq", "mode": "or"}], "filterGroups": []}
+        filters = {
+            "mode": "and",
+            "filters": [{"key": ["regardingOf"], "values": values, "operator": "eq", "mode": "or"}],
+            "filterGroups": [],
+        }
     else:
-        filters = {"mode": "and", "filters": [{"key": [params["key"]], "values": params["ids"], "operator": "eq", "mode": "or"}], "filterGroups": []}
+        filters = {
+            "mode": "and",
+            "filters": [{"key": [params["key"]], "values": params["ids"], "operator": "eq", "mode": "or"}],
+            "filterGroups": [],
+        }
     data = await _cti(client, _CTI_REPRESENTATIVES, {"filters": filters})
-    return _options(_option(r.get("id"), r.get("value"), r.get("entity_type")) for r in data.get("filtersRepresentatives") or [] if isinstance(r, dict))
+    return _options(
+        _option(r.get("id"), r.get("value"), r.get("entity_type"))
+        for r in data.get("filtersRepresentatives") or []
+        if isinstance(r, dict)
+    )
 
 
 # ── OpenAEV ──────────────────────────────────────────────────────────────────
@@ -364,13 +420,21 @@ AEV_VALUE_ENDPOINTS: dict[str, tuple[str, dict[str, str]]] = {
 
 
 def _aev_prefix(client) -> str:
-    return f"{client.base_url}/api/tenants/{quote(client.tenant_id, safe='')}" if client.tenant_id else f"{client.base_url}/api"
+    return (
+        f"{client.base_url}/api/tenants/{quote(client.tenant_id, safe='')}"
+        if client.tenant_id
+        else f"{client.base_url}/api"
+    )
 
 
 async def _aev_properties(client, entities: list[str]) -> list[dict]:
     params = [("classNames", e) for e in entities if e in AEV_ENTITIES]
     answer = await request_json(
-        "GET", f"{_aev_prefix(client)}/engine/schemas", client.headers, params=params or None, what="OpenAEV"  # type: ignore[arg-type]
+        "GET",
+        f"{_aev_prefix(client)}/engine/schemas",
+        client.headers,
+        params=params or None,
+        what="OpenAEV",  # type: ignore[arg-type]
     )
     out = []
     for item in answer if isinstance(answer, list) else []:
@@ -420,10 +484,16 @@ async def _openaev(client, kind: str, params: dict) -> list[dict]:
     path, extra = AEV_VALUE_ENDPOINTS[key]
     url = f"{_aev_prefix(client)}/{path}/options"
     if kind == "values":
-        answer = await request_json("GET", url, client.headers, params={**extra, "searchText": params.get("search") or ""}, what="OpenAEV")
+        answer = await request_json(
+            "GET", url, client.headers, params={**extra, "searchText": params.get("search") or ""}, what="OpenAEV"
+        )
     else:
         answer = await request_json("POST", url, client.headers, json_body=params["ids"], what="OpenAEV")
-    return _options(_option(o.get("id"), o.get("label")) for o in (answer if isinstance(answer, list) else []) if isinstance(o, dict))
+    return _options(
+        _option(o.get("id"), o.get("label"))
+        for o in (answer if isinstance(answer, list) else [])
+        if isinstance(o, dict)
+    )
 
 
 # ── OpenCRQ ──────────────────────────────────────────────────────────────────
@@ -435,7 +505,10 @@ async def _opencrq(client, kind: str, params: dict) -> list[dict]:
 
     if kind != "entity_types":
         raise LiveError("unsupported")
-    return [{"value": name, "label": metric.label, "group": metric.shape, "window": metric.window} for name, metric in METRICS.items()]
+    return [
+        {"value": name, "label": metric.label, "group": metric.shape, "window": metric.window}
+        for name, metric in METRICS.items()
+    ]
 
 
 # ── Entry point ──────────────────────────────────────────────────────────────
@@ -451,8 +524,10 @@ async def read_schema(
 ) -> dict:
     """``{"status": "ok", "items": [...]}`` or ``{"status": "error", "code"}`` (see the module docstring)."""
     from app.core.egress import egress_route
-    from app.services.dashboard_live import _cache_get, _cache_set, _enforce_rate, _Slot
-    from app.services.platform_access import PlatformAccessError, resolve_platform_client
+    from app.services.dashboard_live import (_cache_get, _cache_set,
+                                             _enforce_rate, _Slot)
+    from app.services.platform_access import (PlatformAccessError,
+                                              resolve_platform_client)
 
     try:
         client = await resolve_platform_client(db, user_id, integration_id, source)
@@ -507,7 +582,10 @@ async def entity_input_names(db: AsyncSession, user_id: uuid.UUID, definition: d
         source = options.get("source")
         if not ids or integration is None or source not in ("opencti", "openaev", "opencrq"):
             continue
-        params = {"types": [str(t) for t in options.get("entityTypes") or []][:10] or None, "ids": [str(i) for i in ids][:50]}
+        params = {
+            "types": [str(t) for t in options.get("entityTypes") or []][:10] or None,
+            "ids": [str(i) for i in ids][:50],
+        }
         result = await read_schema(db, user_id, integration, source, "entities", {k: v for k, v in params.items() if v})
         for item in result.get("items") or [] if result.get("status") == "ok" else []:
             if isinstance(item, dict) and item.get("value") in ids and item.get("label"):

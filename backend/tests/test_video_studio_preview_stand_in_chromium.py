@@ -103,10 +103,9 @@ def _document(keyed: bool) -> dict[str, Any]:
 
 
 async def _with_page(work: Callable[[Any], Awaitable[Any]]) -> Any:
-    from playwright.async_api import async_playwright
-
     from app.services.builtin_tools.html_render import font_face_css
     from app.services.video_studio.compositor_page import ORIGIN, page_html
+    from playwright.async_api import async_playwright
 
     html = page_html(font_face_css()).encode("utf-8")
     index = f"{ORIGIN}/index.html"
@@ -216,8 +215,10 @@ async def test_a_tracked_stand_in_takes_the_quad_the_render_followed_on_the_fram
 def test_a_preview_attaches_the_key_and_the_render_s_track_and_says_approximate_only_without_a_track(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from app.services.video_studio import insert_builds, insert_tracking, media, render_cache, timeline
-    from app.services.video_studio.spec import parse_video_spec, validate_video_spec
+    from app.services.video_studio import (insert_builds, insert_tracking,
+                                           media, render_cache, timeline)
+    from app.services.video_studio.spec import (parse_video_spec,
+                                                validate_video_spec)
 
     clip, take = str(uuid.uuid4()), str(uuid.uuid4())
     spec = parse_video_spec(

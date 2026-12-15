@@ -36,9 +36,8 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.services.ctem_code_findings import FindingSpec
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -205,8 +204,11 @@ def project_names(rows: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, str]
 async def read_issues(token: str, *, client: Any = None) -> SnykRead:
     """The open issues of every org the token reaches (``base_url||api_token``); never raises."""
     from app.core.egress import egress_client
-    from app.integrations.http import TRANSIENT_RETRY_STATUSES, parse_compound_token, safe_request
-    from app.integrations.providers.snyk import REST_VERSION, build_snyk_headers, next_cursor, snyk_base_url
+    from app.integrations.http import (TRANSIENT_RETRY_STATUSES,
+                                       parse_compound_token, safe_request)
+    from app.integrations.providers.snyk import (REST_VERSION,
+                                                 build_snyk_headers,
+                                                 next_cursor, snyk_base_url)
 
     result = SnykRead()
     if "||" in (token or ""):
@@ -281,7 +283,9 @@ async def sync(db: AsyncSession, organization_id: uuid.UUID, *, reader: Reader =
     """Read every connected Snyk integration the source keeps and record its open issues. Commits."""
     from app.models.integration import Integration
     from app.services import ctem_code_findings
-    from app.services.ctem_signal_sources import excluded_integrations, integration_excluded, platform_connected_ids
+    from app.services.ctem_signal_sources import (excluded_integrations,
+                                                  integration_excluded,
+                                                  platform_connected_ids)
     from app.services.integration_tools import _get_token
 
     counts = {"recorded": 0, "closed": 0, "failed": 0}
@@ -335,7 +339,10 @@ async def _take_slot(seconds: int) -> bool:
 async def source_off() -> bool:
     """Whether ``snyk:sync`` is excluded from path 3 (off by default): then no slot is taken and Snyk is not read."""
     from app.core.database import async_session
-    from app.services.ctem_signal_sources import cached_exclusions, excluded_sources, is_excluded, remember_exclusions
+    from app.services.ctem_signal_sources import (cached_exclusions,
+                                                  excluded_sources,
+                                                  is_excluded,
+                                                  remember_exclusions)
     from app.services.organizations import get_primary
 
     cached = cached_exclusions()

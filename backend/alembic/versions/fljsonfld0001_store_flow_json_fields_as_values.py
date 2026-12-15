@@ -28,7 +28,6 @@ import json
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-
 from alembic import op
 
 revision: str = "fljsonfld0001"

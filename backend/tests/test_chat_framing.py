@@ -7,16 +7,13 @@ delegate to ``build_turn_framings`` so any divergence is caught here.
 """
 
 import pytest
-
-from app.services.chat_framing import (
-    build_turn_framings,
-    channel_thread_framing,
-    current_turn_attachment_framing,
-    current_turn_framing,
-    interrupted_turn_framing,
-    is_continue_request,
-    message_with_briefs,
-)
+from app.services.chat_framing import (build_turn_framings,
+                                       channel_thread_framing,
+                                       current_turn_attachment_framing,
+                                       current_turn_framing,
+                                       interrupted_turn_framing,
+                                       is_continue_request,
+                                       message_with_briefs)
 
 # ── Individual framing builders ─────────────────────────────────────
 

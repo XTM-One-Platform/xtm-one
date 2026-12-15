@@ -10,7 +10,6 @@ response as the OpenAEV ``AutonomousRunApi`` expects.
 from __future__ import annotations
 
 import pytest
-
 from app.integrations.providers.openaev import autonomous as auto_tools
 from app.tools.base import CallableToolExecutor, ToolCall
 
@@ -292,9 +291,7 @@ async def test_update_status_reports_ignored_noop_transition(monkeypatch):
 
     monkeypatch.setattr(auto_tools, "_api", fake_api)
     executor, _ = _build()
-    out = await _run(
-        executor, "update_openaev_run_status", run_id="r1", status="COMPLETED"
-    )
+    out = await _run(executor, "update_openaev_run_status", run_id="r1", status="COMPLETED")
     assert "still RUNNING" in out
     assert "did NOT apply" in out
     assert "COMPLETED" in out
@@ -309,9 +306,7 @@ async def test_update_status_benign_noop_already_in_state_is_ok(monkeypatch):
 
     monkeypatch.setattr(auto_tools, "_api", fake_api)
     executor, _ = _build()
-    out = await _run(
-        executor, "update_openaev_run_status", run_id="r1", status="WAITING_INPUT"
-    )
+    out = await _run(executor, "update_openaev_run_status", run_id="r1", status="WAITING_INPUT")
     assert "status set to WAITING_INPUT" in out
     assert "did NOT apply" not in out
 
@@ -331,9 +326,7 @@ async def test_update_status_unreadable_body_degrades_to_success(monkeypatch):
 
     monkeypatch.setattr(auto_tools, "_api", fake_api)
     executor, _ = _build()
-    out = await _run(
-        executor, "update_openaev_run_status", run_id="r1", status="COMPLETED"
-    )
+    out = await _run(executor, "update_openaev_run_status", run_id="r1", status="COMPLETED")
     assert "status set to COMPLETED" in out
     assert "did NOT apply" not in out
 
@@ -541,12 +534,8 @@ async def test_author_attack_path_step_accepts_email_trigger_primitive(monkeypat
             "mappings": [{"input_key": "target", "key_type": "email"}],
         },
     )
-    assert captured["body"]["trigger"]["filters"] == [
-        {"key_type": "email", "operator": "EQ", "value": "v@corp.tld"}
-    ]
-    assert captured["body"]["trigger"]["mappings"] == [
-        {"input_key": "target", "key_type": "email"}
-    ]
+    assert captured["body"]["trigger"]["filters"] == [{"key_type": "email", "operator": "EQ", "value": "v@corp.tld"}]
+    assert captured["body"]["trigger"]["mappings"] == [{"input_key": "target", "key_type": "email"}]
     assert "finding-driven" in out
 
 
@@ -942,9 +931,7 @@ async def test_idempotent_autonomous_calls_opt_into_transient_retry(monkeypatch,
     # error the orchestrator re-issues many times. evaluate also reads state back,
     # so BOTH of its calls are checked by the "all calls" assertion.
     calls: list[dict] = []
-    monkeypatch.setattr(
-        auto_tools, "_api", _capture_api(calls, {"step_template_id": "st-1"})
-    )
+    monkeypatch.setattr(auto_tools, "_api", _capture_api(calls, {"step_template_id": "st-1"}))
     executor, _ = _build()
     await _run(executor, name, **args)
     assert calls, f"{name} made no _api call"
@@ -958,9 +945,7 @@ async def test_set_run_scope_opts_put_and_reread_into_transient_retry(monkeypatc
     # set_openaev_run_scope does a PUT (the exact scope-500 the operator hit) then a
     # confirming GET re-read; both must be resilient to a transient 5xx.
     calls: list[dict] = []
-    monkeypatch.setattr(
-        auto_tools, "_api", _capture_api(calls, {"allowlist": [], "denylist": []})
-    )
+    monkeypatch.setattr(auto_tools, "_api", _capture_api(calls, {"allowlist": [], "denylist": []}))
     executor, _ = _build()
     await _run(executor, "set_openaev_run_scope", run_id="r1", asset_ids=["a1"])
     puts = [c for c in calls if c["method"] == "put"]
@@ -977,9 +962,7 @@ async def test_set_run_scope_opts_put_and_reread_into_transient_retry(monkeypatc
     ],
 )
 @pytest.mark.asyncio
-async def test_non_idempotent_autonomous_calls_do_not_retry_transient(
-    monkeypatch, name, args, payload
-):
+async def test_non_idempotent_autonomous_calls_do_not_retry_transient(monkeypatch, name, args, payload):
     # A double-applied record/consume would double-post an event or drop a
     # directive, so these NON-idempotent mutations must NOT opt into retry.
     calls: list[dict] = []
@@ -1033,9 +1016,7 @@ async def test_author_step_accepts_is_not_null_without_value(monkeypatch):
             "filters": [{"key_type": "port", "operator": "IS_NOT_NULL"}],
         },
     )
-    assert captured["body"]["trigger"]["filters"] == [
-        {"key_type": "port", "operator": "IS_NOT_NULL"}
-    ]
+    assert captured["body"]["trigger"]["filters"] == [{"key_type": "port", "operator": "IS_NOT_NULL"}]
     assert "finding-driven" in out
 
 
@@ -1045,8 +1026,7 @@ def test_degrade_after_transient_retry_appends_antispin_hint_to_5xx():
     from app.integrations.providers.openaev import _common
 
     hinted = _common._degrade_after_transient_retry(
-        "Error: OpenAEV server error (500) while trying to set run scope. "
-        "The service may be temporarily unavailable."
+        "Error: OpenAEV server error (500) while trying to set run scope. The service may be temporarily unavailable."
     )
     assert "already retried automatically" in hinted
     assert "immediately re-issue" in hinted
@@ -1151,15 +1131,10 @@ async def test_state_render_caps_and_truncates_traces(monkeypatch):
 def test_state_wiring_helpers_are_pure_and_inert_safe():
     # The compact summaries used by the state render, exercised directly.
     assert (
-        auto_tools._summarize_trigger_filters(
-            [{"key_type": "port", "operator": "eq", "value": "445"}]
-        )
-        == "port EQ 445"
+        auto_tools._summarize_trigger_filters([{"key_type": "port", "operator": "eq", "value": "445"}]) == "port EQ 445"
     )
     # No operator in the DTO summary -> shown as IS_NOT_NULL (fire-on-exists).
-    assert (
-        auto_tools._summarize_trigger_filters([{"key_type": "host"}]) == "host IS_NOT_NULL"
-    )
+    assert auto_tools._summarize_trigger_filters([{"key_type": "host"}]) == "host IS_NOT_NULL"
     assert (
         auto_tools._summarize_trigger_mappings(
             [{"input_key": "host", "key_type": "host"}, {"input_key": "p", "key_type": "port"}]
@@ -1185,10 +1160,7 @@ def test_state_wiring_helpers_accept_openaev_string_shape():
         auto_tools._summarize_trigger_filters(["port EQ 445", "service IS_NOT_NULL"])
         == "port EQ 445, service IS_NOT_NULL"
     )
-    assert (
-        auto_tools._summarize_trigger_mappings(["ipv4 -> target_host"])
-        == "ipv4 -> target_host"
-    )
+    assert auto_tools._summarize_trigger_mappings(["ipv4 -> target_host"]) == "ipv4 -> target_host"
     # Empty / blank string elements are skipped (never emitted as bare separators).
     assert auto_tools._summarize_trigger_filters(["port EQ 445", "", "  "]) == "port EQ 445"
     assert auto_tools._summarize_trigger_mappings([""]) == ""
@@ -1248,9 +1220,7 @@ def test_update_tool_description_is_finding_driven_not_linear_parent():
     assert "finding-driven" in desc
     assert "trigger" in desc  # the in-place trigger edit is taught
     # The update tool schema now accepts a trigger.
-    schema = next(
-        d.input_schema for d in defs if d.name == "update_openaev_attack_path_step"
-    )
+    schema = next(d.input_schema for d in defs if d.name == "update_openaev_attack_path_step")
     assert "trigger" in schema["properties"]
 
 
@@ -1293,9 +1263,7 @@ async def test_update_step_posts_cleaned_trigger_and_relieves_gate(monkeypatch):
     assert captured["path"] == "/api/autonomous-runs/r1/attack-path/steps/st-1"
     # The trigger is cleaned and posted alongside the inject.
     assert captured["body"]["trigger"]["event_name"] == "SMB service exposed"
-    assert captured["body"]["trigger"]["filters"] == [
-        {"key_type": "port", "operator": "EQ", "value": "445"}
-    ]
+    assert captured["body"]["trigger"]["filters"] == [{"key_type": "port", "operator": "EQ", "value": "445"}]
     assert gate_calls["n"] == 1  # phase gate relieved on the successful update
     assert "trigger was updated" in out
 
@@ -1323,9 +1291,7 @@ async def test_delete_step_happy_path(monkeypatch):
 
     monkeypatch.setattr(auto_tools, "_api", fake_api)
     executor, _ = _build()
-    out = await _run(
-        executor, "delete_openaev_attack_path_step", run_id="r1", step_template_id="st-9"
-    )
+    out = await _run(executor, "delete_openaev_attack_path_step", run_id="r1", step_template_id="st-9")
     assert captured["method"] == "delete"
     assert captured["path"] == "/api/autonomous-runs/r1/attack-path/steps/st-9"
     assert captured["retry"] is True  # idempotent -> transient retry
@@ -1336,7 +1302,8 @@ def test_delete_tool_in_orchestrator_allow_list():
     # A registered tool the orchestrator can never call is dead weight; the delete
     # tool must be in the orchestrator's OpenAEV allow-list (BASE - editing logic is
     # valid in build and live modes, like update).
-    from app.services.autonomous_pentest import _ORCHESTRATOR_OPENAEV_TOOLS_BASE
+    from app.services.autonomous_pentest import \
+        _ORCHESTRATOR_OPENAEV_TOOLS_BASE
 
     assert "delete_openaev_attack_path_step" in _ORCHESTRATOR_OPENAEV_TOOLS_BASE
 
@@ -1349,9 +1316,7 @@ def test_delete_tool_in_orchestrator_allow_list():
 def test_author_description_carries_consumption_and_precondition_rules():
     executor = CallableToolExecutor()
     defs = auto_tools.register("https://oaev.example", {}, executor)
-    desc = next(
-        d.description for d in defs if d.name == "author_openaev_attack_path_step"
-    )
+    desc = next(d.description for d in defs if d.name == "author_openaev_attack_path_step")
     assert "CONSUMPTION" in desc
     assert "PRECONDITION IS NOT A SEED" in desc
     assert "seeded beside it" in desc  # the exact anti-pattern
@@ -1422,9 +1387,7 @@ async def test_trigger_value_without_operator_defaults_to_eq(monkeypatch):
         injector_contract_id="c1",
         trigger={"filters": [{"key_type": "port", "value": "445"}]},
     )
-    assert captured["body"]["trigger"]["filters"] == [
-        {"key_type": "port", "operator": "EQ", "value": "445"}
-    ]
+    assert captured["body"]["trigger"]["filters"] == [{"key_type": "port", "operator": "EQ", "value": "445"}]
 
 
 @pytest.mark.asyncio
@@ -1454,9 +1417,7 @@ def test_orchestrator_persona_is_lean_and_keeps_every_rule():
 
     persona = _resolve_seed_content("agent_persona", "openaev-attack-path-orchestrator")
     assert persona, "orchestrator persona must resolve from seed_data/agent_persona/"
-    assert len(persona) < 48_000, (
-        f"orchestrator persona regrew to {len(persona)} chars - trim it (invariant #15)"
-    )
+    assert len(persona) < 48_000, f"orchestrator persona regrew to {len(persona)} chars - trim it (invariant #15)"
     assert len(persona) // 3 < 16_000, "persona est. tokens must stay well under the 20K warning"
     for anchor in (
         "OpenAEV Attack Path Orchestrator",  # identity
@@ -1489,9 +1450,7 @@ def test_orchestrator_persona_is_lean_and_keeps_every_rule():
         "tradecraft",  # cross-run learning
         "Never name a target",
     ):
-        assert anchor in persona, (
-            f"orchestrator persona lost the rule anchored by: {anchor!r}"
-        )
+        assert anchor in persona, f"orchestrator persona lost the rule anchored by: {anchor!r}"
 
 
 # --------------------------------------------------------------------------- #
@@ -1682,27 +1641,19 @@ def test_trigger_schema_exposes_optional_event_id_on_author_and_update():
         assert "event_id" in trigger_props
         assert "OPTIONAL" in trigger_props["event_id"]["description"]
     # event_id is never a required trigger field (reuse is a choice, not an obligation).
-    author_schema = next(
-        d.input_schema for d in defs if d.name == "author_openaev_attack_path_step"
-    )
-    assert "event_id" not in (
-        author_schema["properties"]["trigger"].get("required") or []
-    )
+    author_schema = next(d.input_schema for d in defs if d.name == "author_openaev_attack_path_step")
+    assert "event_id" not in (author_schema["properties"]["trigger"].get("required") or [])
 
 
 def test_author_and_update_descriptions_teach_optional_event_reuse():
     executor = CallableToolExecutor()
     defs = auto_tools.register("https://oaev.example", {}, executor)
-    author_desc = next(
-        d.description for d in defs if d.name == "author_openaev_attack_path_step"
-    )
+    author_desc = next(d.description for d in defs if d.name == "author_openaev_attack_path_step")
     # Author: reuse by trigger.event_id, and it is never required; standalone = no event.
     assert "trigger.event_id" in author_desc
     assert "event_id is never required" in author_desc
     assert "standalone action legitimately has NO event" in author_desc
-    update_desc = next(
-        d.description for d in defs if d.name == "update_openaev_attack_path_step"
-    )
+    update_desc = next(d.description for d in defs if d.name == "update_openaev_attack_path_step")
     # Update: re-point onto an existing event, still OPTIONAL.
     assert "To re-point this step onto an event that ALREADY" in update_desc
     assert "trigger.event_id" in update_desc
@@ -1731,9 +1682,7 @@ def test_cycle_prompt_teaches_optional_event_reuse():
     # seeds/standalone actions have NO event.
     from app.services.autonomous_pentest import _build_cycle_prompt
 
-    prompt = _build_cycle_prompt(
-        {"objective": "own the domain", "openaev_run_id": "r1"}, 1
-    )
+    prompt = _build_cycle_prompt({"objective": "own the domain", "openaev_run_id": "r1"}, 1)
     assert "To SHARE one event across several reactors" in prompt
     assert 'trigger={"event_id"' in prompt
     assert "event_id is OPTIONAL" in prompt

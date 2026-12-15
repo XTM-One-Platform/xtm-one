@@ -25,13 +25,8 @@ and sending XTM One agent responses across multiple platforms:
 - **google_chat** – Google Chat app (HTTP events)
 """
 
-from app.channels.base import (
-    BaseChannel,
-    ChannelType,
-    InboundMessage,
-    OutboundMessage,
-    get_channel_bot,
-)
+from app.channels.base import (BaseChannel, ChannelType, InboundMessage,
+                               OutboundMessage, get_channel_bot)
 
 __all__ = [
     "BaseChannel",

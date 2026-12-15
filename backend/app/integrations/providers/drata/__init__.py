@@ -117,13 +117,8 @@ from typing import Any
 from app.integrations.http import parse_compound_token
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._common import (
-    DEFAULT_BASE_URL,
-    _headers,
-    _upload_headers,
-    resolve_base_url,
-    resolve_base_url_v1,
-)
+from ._common import (DEFAULT_BASE_URL, _headers, _upload_headers,
+                      resolve_base_url, resolve_base_url_v1)
 from .access import register as register_access
 from .account import register as register_account
 from .assets import register as register_assets
@@ -161,9 +156,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
     tools += register_personnel(base_url, headers, upload_headers, executor)
     tools += register_vendors(base_url, headers, upload_headers, executor)
     tools += register_assets(base_url, headers, upload_headers, executor)
-    tools += register_evidence(
-        base_url, headers, upload_headers, executor, persist_file_fn=persist_file_fn
-    )
+    tools += register_evidence(base_url, headers, upload_headers, executor, persist_file_fn=persist_file_fn)
     tools += register_monitoring(base_url, headers, upload_headers, executor)
     tools += register_user_identities(base_url, headers, upload_headers, executor)
     tools += register_account(base_url, headers, upload_headers, executor)

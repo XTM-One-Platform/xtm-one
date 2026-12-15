@@ -31,7 +31,8 @@ from PIL import Image, ImageDraw
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from app.services.health.pets import CELL_HEIGHT, CELL_WIDTH, COLUMNS, ROWS_BY_VERSION, STATES
+from app.services.health.pets import (CELL_HEIGHT, CELL_WIDTH, COLUMNS,
+                                      ROWS_BY_VERSION, STATES)
 
 OUT_DIR = ROOT / "app" / "agents" / "seed_data" / "health_pets" / "butler"
 GRID_W, GRID_H = 48, 52

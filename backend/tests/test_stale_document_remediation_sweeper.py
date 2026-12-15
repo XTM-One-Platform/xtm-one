@@ -23,7 +23,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-
 from app.models.knowledge_base import KnowledgeDocument
 from app.services import kb_helpers
 
@@ -101,9 +100,7 @@ def _make_stale_ready_doc() -> KnowledgeDocument:
 
 
 @pytest.mark.asyncio
-async def test_recover_stale_reembeds_ready_doc(
-    fake_settings, configured_platform, monkeypatch
-):
+async def test_recover_stale_reembeds_ready_doc(fake_settings, configured_platform, monkeypatch):
     doc = _make_stale_ready_doc()
     session = _FakeSession([doc])
     enqueue_mock = AsyncMock(return_value=True)
@@ -149,9 +146,7 @@ async def test_recover_stale_disabled_short_circuits(fake_settings, monkeypatch)
 
 
 @pytest.mark.asyncio
-async def test_recover_stale_skips_when_platform_unconfigured(
-    fake_settings, monkeypatch
-):
+async def test_recover_stale_skips_when_platform_unconfigured(fake_settings, monkeypatch):
     """When the platform embedding target is not fully configured (no model or
     no dimension), stale cannot be evaluated — bail before touching docs."""
     monkeypatch.setattr(
@@ -180,9 +175,7 @@ async def test_recover_stale_skips_when_platform_unconfigured(
 
 
 @pytest.mark.asyncio
-async def test_recover_stale_skips_when_embedding_unconfigured(
-    fake_settings, configured_platform, monkeypatch, caplog
-):
+async def test_recover_stale_skips_when_embedding_unconfigured(fake_settings, configured_platform, monkeypatch, caplog):
     """The target is configured but no usable embedding provider exists right
     now — leave the docs ``ready`` and release the row locks via rollback."""
     doc = _make_stale_ready_doc()
@@ -203,16 +196,12 @@ async def test_recover_stale_skips_when_embedding_unconfigured(
     # Untouched — still ready, no purge committed.
     assert doc.status == "ready"
     assert session.commits == 0
-    assert session.rollbacks == 1, (
-        "must release FOR UPDATE SKIP LOCKED row locks before returning"
-    )
+    assert session.rollbacks == 1, "must release FOR UPDATE SKIP LOCKED row locks before returning"
     assert "Stale-document remediation skipped" in caplog.text
 
 
 @pytest.mark.asyncio
-async def test_recover_stale_empty_returns_zero(
-    fake_settings, configured_platform, monkeypatch
-):
+async def test_recover_stale_empty_returns_zero(fake_settings, configured_platform, monkeypatch):
     session = _FakeSession([])
     enqueue_mock = AsyncMock()
     resolver = AsyncMock()
@@ -229,14 +218,10 @@ async def test_recover_stale_empty_returns_zero(
 
 
 @pytest.mark.asyncio
-async def test_recover_stale_uses_for_update_skip_locked(
-    fake_settings, configured_platform, monkeypatch
-):
+async def test_recover_stale_uses_for_update_skip_locked(fake_settings, configured_platform, monkeypatch):
     doc = _make_stale_ready_doc()
     session = _FakeSession([doc])
-    monkeypatch.setattr(
-        kb_helpers, "enqueue_document_processing", AsyncMock(return_value=True)
-    )
+    monkeypatch.setattr(kb_helpers, "enqueue_document_processing", AsyncMock(return_value=True))
     monkeypatch.setattr(
         kb_helpers,
         "_resolve_embedding_enqueue_state",

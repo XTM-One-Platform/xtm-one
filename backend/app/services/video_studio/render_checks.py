@@ -889,7 +889,8 @@ def check_lines(checks: dict | None) -> list[str]:
             line += f"; {len(unjudged)} window{'s' if len(unjudged) != 1 else ''} not judged: {shown}{more}"
         lines.append(line + ".")
     if isinstance(checks.get("cuts"), dict):
-        from app.services.video_studio.cut_blend import summary_line as cuts_line
+        from app.services.video_studio.cut_blend import \
+            summary_line as cuts_line
 
         if said := cuts_line(checks["cuts"]):
             lines.append(said)
@@ -1208,15 +1209,13 @@ async def digest_scenes(db: Any, effective: dict, lexicon: Any = None) -> SceneD
     from app.models.video_studio import VideoClip, VideoMusic, VideoTake
     from app.services.video_studio import lexicon as lexicons
     from app.services.video_studio.projects import preview_transitions
-    from app.services.video_studio.spec import (
-        HEARD_SCENE_FIELDS,
-        HEARD_VOICEOVER_FIELDS,
-        UNDRAWN_INSERT_FIELDS,
-        UNDRAWN_SCENE_FIELDS,
-        clip_sound_choice,
-        parse_video_spec,
-        referenced_ids,
-    )
+    from app.services.video_studio.spec import (HEARD_SCENE_FIELDS,
+                                                HEARD_VOICEOVER_FIELDS,
+                                                UNDRAWN_INSERT_FIELDS,
+                                                UNDRAWN_SCENE_FIELDS,
+                                                clip_sound_choice,
+                                                parse_video_spec,
+                                                referenced_ids)
 
     if lexicon is None:
         lexicon = lexicons.merge((), (effective.get("voiceover") or {}).get("pronunciations") or ())
@@ -2526,11 +2525,10 @@ async def target_quality(db: Any, project: Any, *, default: str | None = None) -
     the quality its author renders it at; *default* (``spec.DEFAULT_QUALITY`` unless given) before its first, or when
     it cannot be read. A save holds its recordings to the quality a final is rendered at
     (``spec.FINAL_QUALITY``)."""
-    from sqlalchemy import select
-
     from app.core.utils import format_exception_message
     from app.models.video_studio import VideoRender
     from app.services.video_studio.spec import DEFAULT_QUALITY, QUALITY_PRESETS
+    from sqlalchemy import select
 
     fallback = default if default in QUALITY_PRESETS else DEFAULT_QUALITY
     if project is None or getattr(project, "id", None) is None:
@@ -2575,7 +2573,8 @@ async def insert_geometry(db: Any, spec: Any) -> InsertGeometry:
     from app.models.video_studio import VideoClip, VideoTake
     from app.services.video_studio import preview, timeline
     from app.services.video_studio.clips import SCREEN, take_params
-    from app.services.video_studio.spec import browser_zoom, painted_size, recorded_ratio
+    from app.services.video_studio.spec import (browser_zoom, painted_size,
+                                                recorded_ratio)
 
     sources: dict[tuple[str, str], tuple[int, int]] = {}
     pixel_ratios: dict[str, float] = {}
@@ -2790,13 +2789,9 @@ async def size_recording(
     the author asked one. Raises ``VideoSpecError`` for a scene or an insert the video does not have, or one whose quad
     is still left to the render."""
     from app.services.video_studio import insert_checks, projects
-    from app.services.video_studio.spec import (
-        QUALITY_PRESETS,
-        SpecProblem,
-        VideoSpecError,
-        output_size,
-        parse_video_spec,
-    )
+    from app.services.video_studio.spec import (QUALITY_PRESETS, SpecProblem,
+                                                VideoSpecError, output_size,
+                                                parse_video_spec)
 
     applied = await projects.effective_spec(db, project, user)
     scene_id = projects.resolve_scene(dict(project.spec or {}), applied.spec, scene)
@@ -2935,11 +2930,10 @@ def _by_scene(hits: list[Any]) -> dict[str, list[Any]]:
 async def gate(db: Any, project: Any, user: Any, effective: dict, *, quality: str) -> list[GateReason]:
     """Why a whole render of *project* at *quality* should not start now (empty: it may): the pre-render lint
     (:func:`static_reasons`), then what its previews and earlier renders left."""
-    from sqlalchemy import select
-
     from app.models.video_studio import JOB_FAILED, JOB_READY, VideoRender
     from app.services.video_studio import lexicon_store, voice, voice_check
     from app.services.video_studio.spec import parse_video_spec
+    from sqlalchemy import select
 
     spec = parse_video_spec(effective)
     lexicon = await lexicon_store.for_voiceover(db, spec.voiceover)
@@ -3033,7 +3027,8 @@ async def gate(db: Any, project: Any, user: Any, effective: dict, *, quality: st
             for f in found[:4]
         ]
         listed = ", ".join(
-            f"{f.get('kind')} at {clock(f.get('at'))}" + (f" ({holder})" if f.get("kind") in REJUDGED_BY_PREVIEW else "")
+            f"{f.get('kind')} at {clock(f.get('at'))}"
+            + (f" ({holder})" if f.get("kind") in REJUDGED_BY_PREVIEW else "")
             for f, holder in zip(found[:4], holders, strict=True)
         )
         reasons.append(
@@ -3098,9 +3093,8 @@ async def _drawing_report_versions(db: Any, drawings: Any) -> dict[str, int | No
     render id: the one it recorded, else - a drawing kept before it recorded one - its render's stored checks'."""
     import uuid
 
-    from sqlalchemy import select
-
     from app.models.video_studio import VideoRender
+    from sqlalchemy import select
 
     # A render id no row answers for (purged, replaced) stays None: its version is unknown, not current.
     versions: dict[str, int | None] = {}

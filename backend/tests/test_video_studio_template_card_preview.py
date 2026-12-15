@@ -27,23 +27,14 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
 from app.models.user import User
-from app.models.video_studio import JOB_PENDING, JOB_READY, VideoProject, VideoRender
+from app.models.video_studio import (JOB_PENDING, JOB_READY, VideoProject,
+                                     VideoRender)
 from app.services.template_container_seed import BUILTIN_TEMPLATE_CONTAINERS
-from app.services.video_studio import (
-    assets,
-    compositor,
-    encoder,
-    jobs,
-    lexicon_store,
-    projects,
-    render,
-    render_checks,
-    render_retention,
-    templates,
-    timeline,
-)
+from app.services.video_studio import (assets, compositor, encoder, jobs,
+                                       lexicon_store, projects, render,
+                                       render_checks, render_retention,
+                                       templates, timeline)
 from app.services.video_studio.spec import authored_spec, parse_video_spec
 
 FPS = 30

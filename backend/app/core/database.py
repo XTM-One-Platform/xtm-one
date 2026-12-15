@@ -20,24 +20,20 @@ import traceback
 from collections.abc import AsyncGenerator, Callable
 from typing import Any
 
-from sqlalchemy import event
-from sqlalchemy import inspect as sa_inspect
-from sqlalchemy import types as sqltypes
-from sqlalchemy.engine import Engine
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-from sqlalchemy.orm import DeclarativeBase, Session
-
 from app.core.cancellation import run_cleanup_to_completion
 from app.core.config import settings
 from app.core.db_availability import retrying_connect
 from app.core.json_sql import REFUSED_ESCAPE_PATTERN
 from app.core.redaction import current_known_secrets, redact_known_secrets
-from app.core.utils import (
-    null_non_finite_numbers,
-    sanitize_json_strings,
-    storable_text,
-    strip_null_bytes,
-)
+from app.core.utils import (null_non_finite_numbers, sanitize_json_strings,
+                            storable_text, strip_null_bytes)
+from sqlalchemy import event
+from sqlalchemy import inspect as sa_inspect
+from sqlalchemy import types as sqltypes
+from sqlalchemy.engine import Engine
+from sqlalchemy.ext.asyncio import (AsyncSession, async_sessionmaker,
+                                    create_async_engine)
+from sqlalchemy.orm import DeclarativeBase, Session
 
 _pool_logger = logging.getLogger("app.pool")
 
@@ -68,9 +64,7 @@ def json_serializer(value: object) -> str:
     writes them back. Nulled here for the same reason: one place, not every
     caller.
     """
-    return json.dumps(
-        null_non_finite_numbers(sanitize_json_strings(redact_known_secrets(value)))
-    )
+    return json.dumps(null_non_finite_numbers(sanitize_json_strings(redact_known_secrets(value))))
 
 
 #: A ``\\u0000`` or surrogate escape in stored JSON text: the only way a
@@ -216,7 +210,12 @@ def _redact_content_parameters(parameters: Any, executemany: bool, context: Any)
             return tuple(cleaned) if isinstance(row, tuple) else cleaned
         return row
 
-    if executemany and isinstance(parameters, list | tuple) and parameters and isinstance(parameters[0], dict | list | tuple):
+    if (
+        executemany
+        and isinstance(parameters, list | tuple)
+        and parameters
+        and isinstance(parameters[0], dict | list | tuple)
+    ):
         return type(parameters)(_row(row) for row in parameters)
     return _row(parameters)
 
@@ -274,11 +273,7 @@ def _strip_null_bytes_before_flush(session, flush_context, instances):
                 if stored is not value:
                     value = stored
                     setattr(obj, attr.key, value)
-            if (
-                attr.key in json_keys
-                and value is not None
-                and state.attrs[attr.key].history.has_changes()
-            ):
+            if attr.key in json_keys and value is not None and state.attrs[attr.key].history.has_changes():
                 clean = sanitize_json_strings(redact_known_secrets(value))
                 if clean is not value:
                     setattr(obj, attr.key, clean)
@@ -407,26 +402,18 @@ def _log_context() -> str:
         import structlog.contextvars as _scv
 
         ctx = _scv.get_contextvars()
-        parts = [
-            f"{k}={ctx[k]}"
-            for k in ("source", "agent", "conversation_id", "assignment_id")
-            if ctx.get(k)
-        ]
+        parts = [f"{k}={ctx[k]}" for k in ("source", "agent", "conversation_id", "assignment_id") if ctx.get(k)]
         return ",".join(parts)
     except Exception:  # pragma: no cover
         return ""
 
 
 def _format_oldest_holders(now: float) -> str:
-    oldest = sorted(_holders.values(), key=lambda h: h["since"])[
-        :_TOP_HOLDERS_IN_WARNING
-    ]
+    oldest = sorted(_holders.values(), key=lambda h: h["since"])[:_TOP_HOLDERS_IN_WARNING]
     rendered = []
     for h in oldest:
         ctx = f" [{h['ctx']}]" if h.get("ctx") else ""
-        rendered.append(
-            f"{h['task']} @{h['where']}{ctx} held {now - h['since']:.1f}s"
-        )
+        rendered.append(f"{h['task']} @{h['where']}{ctx} held {now - h['since']:.1f}s")
     return "; ".join(rendered)
 
 
@@ -449,8 +436,7 @@ def _on_checkout(dbapi_conn, connection_record, connection_proxy):
             return
         _on_checkout._last_warn_monotonic = now
         _pool_logger.warning(
-            "Pool near exhaustion: %d/%d connections checked out "
-            "(pool_size=%d, overflow=%d). Oldest holders: %s",
+            "Pool near exhaustion: %d/%d connections checked out (pool_size=%d, overflow=%d). Oldest holders: %s",
             checked_out,
             _pool_capacity,
             settings.db_pool_size,
@@ -638,6 +624,4 @@ async def get_db() -> AsyncGenerator[AsyncSession]:
             # A non-cancellation close failure is logged, not propagated, so
             # it never masks the exception already unwinding through this
             # finally.
-            _pool_logger.debug(
-                "Error closing DB session during cleanup", exc_info=True
-            )
+            _pool_logger.debug("Error closing DB session during cleanup", exc_info=True)

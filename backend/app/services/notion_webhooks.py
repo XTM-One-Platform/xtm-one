@@ -173,9 +173,11 @@ async def _mention_reader(db: Any, integration_id: str, assignment: Any, agent: 
     import uuid
 
     from app.core.egress import egress_client
-    from app.integrations.providers.notion._common import NOTION_API, NOTION_VERSION
+    from app.integrations.providers.notion._common import (NOTION_API,
+                                                           NOTION_VERSION)
     from app.models.integration import Integration
-    from app.services.fleet_run_as import NO_RUN_AS_REASON, provisioning_user_id
+    from app.services.fleet_run_as import (NO_RUN_AS_REASON,
+                                           provisioning_user_id)
     from app.services.integration_tools import _get_token
 
     integration = await db.get(Integration, uuid.UUID(str(integration_id)))
@@ -217,20 +219,17 @@ async def mentions_bot(read: CommentReader, comment_id: str) -> bool | None:
 
 async def dispatch_delivery(integration_id: str, payload: Any) -> dict[str, Any]:
     """Start or queue a run per assignment of the delivery's event (the caller verified the signature)."""
-    from fastapi import HTTPException
-
     from app.core.database import async_session
     from app.core.redis import redis_client
     from app.services.agentic_gate import refusal_code
     from app.services.assignment_engine import trigger_or_queue_assignment
     from app.services.assignment_pause import AssignmentOwnerDeactivatedError
     from app.services.docusign_connect import provider_assignments
-    from app.services.integration_event_filters import (
-        event_filter_reason,
-        record_filtered_events,
-        trigger_filter,
-    )
+    from app.services.integration_event_filters import (event_filter_reason,
+                                                        record_filtered_events,
+                                                        trigger_filter)
     from app.services.slack_events import claim_seen, release_seen
+    from fastapi import HTTPException
 
     if not isinstance(payload, Mapping):
         return _answer("ignored", reason="not a Notion webhook event (a JSON object)")

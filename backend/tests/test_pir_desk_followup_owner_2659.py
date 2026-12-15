@@ -11,11 +11,11 @@ from __future__ import annotations
 import uuid
 from types import SimpleNamespace
 
-import pytest
-
 import app.services.work_item as wi_service
+import pytest
 from app.agents import opencti_pir_desk as pir
-from app.agents.builtin_agents import ADMIN_OPT_IN_BUILTIN_ASSIGNMENTS, BUILTIN_ASSIGNMENTS
+from app.agents.builtin_agents import (ADMIN_OPT_IN_BUILTIN_ASSIGNMENTS,
+                                       BUILTIN_ASSIGNMENTS)
 from app.agents.gate_answered import INHERIT_SWITCH_FROM_KEY
 from app.services import work_item_context as ctx
 from app.services.builtin_tools import build_work_item_tools

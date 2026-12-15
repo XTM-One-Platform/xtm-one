@@ -39,12 +39,8 @@ from urllib.parse import quote
 
 from app.core.egress import egress_client
 from app.integrations.base import BaseIntegration, OAuthDefaults
-from app.integrations.http import (
-    format_entity_list,
-    format_pagination_hint,
-    parse_compound_token,
-    safe_request,
-)
+from app.integrations.http import (format_entity_list, format_pagination_hint,
+                                   parse_compound_token, safe_request)
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 logger = logging.getLogger(__name__)
@@ -155,12 +151,7 @@ class MISPIntegration(BaseIntegration):
         # (missing base_url yields a ``||key`` compound token) must surface a
         # clear configuration error, not a relative-URL request failure.
         if not base_url:
-            return {
-                "error": (
-                    "MISP base URL is not configured - set base_url in the "
-                    "integration's extra config."
-                )
-            }
+            return {"error": ("MISP base URL is not configured - set base_url in the integration's extra config.")}
         if not (api_key or "").strip():
             return {"error": "MISP API key is not configured."}
         async with egress_client(timeout=15) as client:
@@ -207,9 +198,7 @@ def _clamp(limit: Any, default: int = 25) -> int:
 
 def _page_hint(count: int, limit: int, page: int) -> str:
     """Pagination hint when a full page came back (MISP has no cursor/total)."""
-    return format_pagination_hint(
-        str(page + 1) if count >= limit else None, param_name="page"
-    )
+    return format_pagination_hint(str(page + 1) if count >= limit else None, param_name="page")
 
 
 def _tag_names(container: dict) -> list[str]:
@@ -239,9 +228,7 @@ def _fmt_event(event: dict, *, detail: bool = False) -> str:
     orgc = (event.get("Orgc") or {}).get("name", "?")
 
     lines = [f"Event {ev_id}: {info}"]
-    lines.append(
-        f"  Date: {date} | Threat: {threat} | Analysis: {analysis} | {published}"
-    )
+    lines.append(f"  Date: {date} | Threat: {threat} | Analysis: {analysis} | {published}")
     lines.append(f"  Org: {orgc} | Attributes: {attr_count} | UUID: {uuid}")
     tags = _tag_names(event)
     if tags:
@@ -333,9 +320,7 @@ def _error_detail(data: Any) -> str:
 # ---------------------------------------------------------------------------
 
 
-def build_tools(
-    token: str, executor: CallableToolExecutor, **_kwargs: Any
-) -> list[ToolDefinition]:
+def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> list[ToolDefinition]:
     base_raw, api_key = parse_compound_token(token, 2, greedy_last=True)
     base_url = misp_api_base(base_raw)
 
@@ -386,8 +371,7 @@ def build_tools(
             role = data.get("Role", {})
             lines = [
                 f"Authenticated as: {user.get('email', '?')}",
-                f"  User ID: {user.get('id', '?')} | Org: {org.get('name', '?')} "
-                f"(id {user.get('org_id', '?')})",
+                f"  User ID: {user.get('id', '?')} | Org: {org.get('name', '?')} (id {user.get('org_id', '?')})",
                 f"  Role: {role.get('name', '?')}",
             ]
             if role.get("perm_admin") or role.get("perm_site_admin"):
@@ -459,8 +443,7 @@ def build_tools(
             attrs = _extract_attributes(resp.json())
             result = format_entity_list(
                 attrs,
-                lambda a: _fmt_attribute(a, compact=True)
-                + f" [event {a.get('event_id', '?')}]",
+                lambda a: _fmt_attribute(a, compact=True) + f" [event {a.get('event_id', '?')}]",
                 noun="attribute",
                 empty_msg="No attributes found for the given filters.",
             )
@@ -512,9 +495,7 @@ def build_tools(
         if threat_level:
             level = _THREAT_LEVEL_INPUT.get(threat_level.strip().lower())
             if not level:
-                return (
-                    "Error: threat_level must be one of: high, medium, low, undefined."
-                )
+                return "Error: threat_level must be one of: high, medium, low, undefined."
             body["threat_level_id"] = level
         if published_only:
             body["published"] = 1
@@ -629,9 +610,7 @@ def build_tools(
         if threat_level:
             level = _THREAT_LEVEL_INPUT.get(threat_level.strip().lower())
             if not level:
-                return (
-                    "Error: threat_level must be one of: high, medium, low, undefined."
-                )
+                return "Error: threat_level must be one of: high, medium, low, undefined."
             event_body["threat_level_id"] = level
         if analysis:
             analysis_id = _ANALYSIS_INPUT.get(analysis.strip().lower())
@@ -751,22 +730,14 @@ def build_tools(
                 types = mappings.get(category)
                 if types is None:
                     available = ", ".join(sorted(mappings.keys()))
-                    return (
-                        f"Unknown category '{category}'. "
-                        f"Available categories: {available}"
-                    )
-                return (
-                    f"Attribute types valid in category '{category}' "
-                    f"({len(types)}):\n  " + ", ".join(types)
-                )
+                    return f"Unknown category '{category}'. Available categories: {available}"
+                return f"Attribute types valid in category '{category}' ({len(types)}):\n  " + ", ".join(types)
             categories = result.get("categories", sorted(mappings.keys()))
             lines = [f"MISP attribute categories ({len(categories)}):"]
             for cat in categories:
                 n = len(mappings.get(cat, []))
                 lines.append(f"  {cat} ({n} types)")
-            lines.append(
-                "\nCall again with a category to list its valid attribute types."
-            )
+            lines.append("\nCall again with a category to list its valid attribute types.")
             return "\n".join(lines)
 
     async def add_misp_attribute(
@@ -982,10 +953,7 @@ def build_tools(
         """Record a sighting for an IOC (by value, or attribute id/UUID)."""
         stype = _SIGHTING_TYPES.get((sighting_type or "sighting").strip().lower())
         if stype is None:
-            return (
-                "Error: sighting_type must be one of: sighting, false_positive, "
-                "expiration."
-            )
+            return "Error: sighting_type must be one of: sighting, false_positive, expiration."
         if not value and not attribute_id:
             return "Error: provide either value or attribute_id."
         body: dict[str, Any] = {"type": stype}
@@ -1139,8 +1107,7 @@ def build_tools(
                 galaxies = [
                     g
                     for g in galaxies
-                    if needle in str(g.get("name", "")).lower()
-                    or needle in str(g.get("type", "")).lower()
+                    if needle in str(g.get("name", "")).lower() or needle in str(g.get("type", "")).lower()
                 ]
             galaxies = galaxies[:limit]
             return format_entity_list(
@@ -1154,9 +1121,7 @@ def build_tools(
                 empty_msg="No galaxies found.",
             )
 
-    async def list_misp_galaxy_clusters(
-        galaxy_id: str, search: str = "", limit: int = 50
-    ) -> str:
+    async def list_misp_galaxy_clusters(galaxy_id: str, search: str = "", limit: int = 50) -> str:
         """List the clusters of a galaxy (e.g. the threat actor entries).
 
         Call list_misp_galaxies first to find the galaxy_id. Cluster tag names
@@ -1192,10 +1157,7 @@ def build_tools(
             clusters = clusters[:limit]
             return format_entity_list(
                 clusters,
-                lambda c: (
-                    f"  Cluster {c.get('id', '?')}: {c.get('value', '?')} "
-                    f"(tag: {c.get('tag_name', '?')})"
-                ),
+                lambda c: f"  Cluster {c.get('id', '?')}: {c.get('value', '?')} (tag: {c.get('tag_name', '?')})",
                 noun="cluster",
                 empty_msg=f"No clusters found in galaxy {galaxy_id}.",
             )
@@ -1219,9 +1181,7 @@ def build_tools(
             if err:
                 return err
             data = resp.json()
-            raw = (
-                data.get("Warninglists", data) if isinstance(data, dict) else data
-            )
+            raw = data.get("Warninglists", data) if isinstance(data, dict) else data
             lists: list[dict] = []
             if isinstance(raw, list):
                 for entry in raw:
@@ -1229,9 +1189,7 @@ def build_tools(
                         lists.append(entry.get("Warninglist", entry))
             if search:
                 needle = search.lower()
-                lists = [
-                    w for w in lists if needle in str(w.get("name", "")).lower()
-                ]
+                lists = [w for w in lists if needle in str(w.get("name", "")).lower()]
             lists = lists[:limit]
             return format_entity_list(
                 lists,
@@ -1273,12 +1231,8 @@ def build_tools(
             for val in values:
                 hits = data.get(val)
                 if isinstance(hits, list) and hits:
-                    names = ", ".join(
-                        str(h.get("name", "?")) for h in hits if isinstance(h, dict)
-                    )
-                    lines.append(
-                        f"  {val}: HIT ({names}) - likely benign / false positive"
-                    )
+                    names = ", ".join(str(h.get("name", "?")) for h in hits if isinstance(h, dict))
+                    lines.append(f"  {val}: HIT ({names}) - likely benign / false positive")
                 else:
                     lines.append(f"  {val}: no hits")
             return "Warninglist check results:\n" + "\n".join(lines)
@@ -1420,9 +1374,7 @@ def build_tools(
                 for entry in data:
                     if isinstance(entry, dict):
                         user = dict(entry.get("User", {}))
-                        user["_org"] = (entry.get("Organisation") or {}).get(
-                            "name", "?"
-                        )
+                        user["_org"] = (entry.get("Organisation") or {}).get("name", "?")
                         user["_role"] = (entry.get("Role") or {}).get("name", "?")
                         users.append(user)
             users = users[:limit]
@@ -1804,10 +1756,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="delete_misp_event",
-            description=(
-                "Delete a MISP event and all of its attributes permanently. "
-                "This action cannot be undone."
-            ),
+            description=("Delete a MISP event and all of its attributes permanently. This action cannot be undone."),
             input_schema={
                 "type": "object",
                 "properties": {
@@ -2046,10 +1995,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="remove_misp_tag",
-            description=(
-                "Remove a tag from a MISP event OR attribute, addressed by its "
-                "UUID."
-            ),
+            description=("Remove a tag from a MISP event OR attribute, addressed by its UUID."),
             input_schema={
                 "type": "object",
                 "properties": {

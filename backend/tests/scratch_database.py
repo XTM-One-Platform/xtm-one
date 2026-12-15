@@ -56,14 +56,14 @@ from dataclasses import dataclass
 from typing import Any
 
 import pytest
+from app.core import database
+from app.core.database import Base
 from sqlalchemy import Table, event, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import DBAPIError, OperationalError, ProgrammingError
-from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import (AsyncEngine, async_sessionmaker,
+                                    create_async_engine)
 from sqlalchemy.pool import NullPool
-
-from app.core import database
-from app.core.database import Base
 
 DEFAULT_DATABASE_URL = "postgresql+asyncpg://copilot:copilot@localhost:5432/copilot"
 
@@ -205,9 +205,7 @@ def other_databases_refused(name: str) -> Iterator[list[str]]:
         if target == name:
             return None
         refused.append(f"{target!r} from {database._first_app_frame()}")
-        raise OtherDatabaseRefusedError(
-            f"connection to database {target!r} refused while {name!r} is bound"
-        )
+        raise OtherDatabaseRefusedError(f"connection to database {target!r} refused while {name!r} is bound")
 
     def _fail_on_refusals() -> None:
         if refused:
@@ -327,7 +325,9 @@ def _schema_key(tables: Sequence[Table] | AllTables, extensions: Sequence[str]) 
     handed at this moment (``ALL_TABLES`` grows as modules register models)
     and the extensions created before them."""
     selected = (
-        Base.metadata.sorted_tables if isinstance(tables, AllTables) else with_referenced_tables(with_request_tables(tables))
+        Base.metadata.sorted_tables
+        if isinstance(tables, AllTables)
+        else with_referenced_tables(with_request_tables(tables))
     )
     return (
         tuple(extensions),
@@ -417,9 +417,7 @@ async def scratch_database(
         skip_without_extensions=skip_without_extensions,
         skip_when_unreachable=skip_when_unreachable,
     )
-    await _create_database(
-        admin_url, name, skip_when_unreachable=skip_when_unreachable, template=template
-    )
+    await _create_database(admin_url, name, skip_when_unreachable=skip_when_unreachable, template=template)
     try:
         engine = create_async_engine(url)
         try:

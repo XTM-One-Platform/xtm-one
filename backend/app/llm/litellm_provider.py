@@ -17,7 +17,6 @@ Common base URLs:
 from __future__ import annotations
 
 import openai
-
 from app.llm.openai_compat import OpenAICompatibleProvider
 
 

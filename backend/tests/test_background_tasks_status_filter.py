@@ -12,14 +12,13 @@ unknown status and the routes' declaration order.
 from __future__ import annotations
 
 import pytest
+from app.api.v1 import chat as chat_api
+from app.models.sub_agent_task import SubAgentTask
+from app.services import sub_agent
 from fastapi import HTTPException
 from fastapi.routing import APIRoute
 from sqlalchemy import select
 from sqlalchemy.dialects import postgresql
-
-from app.api.v1 import chat as chat_api
-from app.models.sub_agent_task import SubAgentTask
-from app.services import sub_agent
 
 _ADMIN = {"requester_id": "00000000-0000-0000-0000-000000000001", "is_admin": True, "scope": "all"}
 

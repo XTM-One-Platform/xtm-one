@@ -17,14 +17,14 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-
 from app.core.config import settings
 from app.services import orchestration_engine, orchestration_reconciler
 from app.services.orchestration_adapters import video_studio as adapters
 from app.services.orchestration_engine import _take_back, infra_relaunches
 from app.services.video_studio import capture, capture_rate, recording_lane
 from app.services.video_studio.capture_rate import CapturePlan
-from app.services.video_studio.spec import parse_take_script, validate_take_script
+from app.services.video_studio.spec import (parse_take_script,
+                                            validate_take_script)
 
 _TAKE = adapters.VideoTakeAdapter.name
 

@@ -17,17 +17,12 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
-
 from app.api.v1.schemas.column_limits import column_length_validator
 from app.models.custom_tool import CustomTool
 from app.services.custom_tool_code_generation import (
-    BRIEF_MAX_CHARS,
-    CURRENT_CODE_MAX_CHARS,
-    MAX_PARAMETERS,
-    PARAMETER_DESCRIPTION_MAX_CHARS,
-    TOOL_DESCRIPTION_MAX_CHARS,
-)
+    BRIEF_MAX_CHARS, CURRENT_CODE_MAX_CHARS, MAX_PARAMETERS,
+    PARAMETER_DESCRIPTION_MAX_CHARS, TOOL_DESCRIPTION_MAX_CHARS)
+from pydantic import BaseModel, Field, field_validator
 
 
 class CustomToolCreate(BaseModel):

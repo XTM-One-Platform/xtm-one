@@ -6,7 +6,6 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-
 from app.core.config import Settings, settings
 from app.services.sandbox_workspace import registry_mirror
 

@@ -39,15 +39,14 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.v1.helpers import get_user_group_ids, user_visible_filter
 from app.models.agent import Agent
 from app.models.flow_event import FlowEventType
 from app.models.user import User
 from app.services.flow_runner import declared_parameters, wired_capabilities
 from app.services.output_format import effective_output_contract
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 EVENT_KINDS = frozenset({"trigger.event", "util.wait_event"})
 
@@ -149,9 +148,7 @@ def resolved_schema(schema: dict[str, Any]) -> dict[str, Any]:
             if key in ("$ref", "allOf", "$defs", "definitions"):
                 continue
             if key == "properties" and isinstance(value, dict):
-                out[key] = {
-                    name: resolve(child, depth + 1, refs) for name, child in value.items()
-                }
+                out[key] = {name: resolve(child, depth + 1, refs) for name, child in value.items()}
             elif key in _SUBSCHEMA_KEYS and isinstance(value, dict):
                 out[key] = resolve(value, depth + 1, refs)
             elif key in _BRANCH_KEYS and isinstance(value, list):
@@ -189,9 +186,7 @@ def _is_object_schema(schema: Any) -> bool:
     for key in _BRANCH_KEYS:
         raw = schema.get(key)
         branches = [
-            b
-            for b in (raw if isinstance(raw, list) else [])
-            if not (isinstance(b, dict) and b.get("type") == "null")
+            b for b in (raw if isinstance(raw, list) else []) if not (isinstance(b, dict) and b.get("type") == "null")
         ]
         if branches and all(_is_object_schema(b) for b in branches):
             return True
@@ -242,13 +237,9 @@ async def declared_output_schemas(
     def config_id(node: dict, key: str) -> uuid.UUID | None:
         return _uuid_or_none(node["config"].get(key))
 
-    agent_ids = {
-        aid for n in nodes.values() if n.get("kind") == "agent" and (aid := config_id(n, "agent_id"))
-    }
+    agent_ids = {aid for n in nodes.values() if n.get("kind") == "agent" and (aid := config_id(n, "agent_id"))}
     event_type_ids = {
-        tid
-        for n in nodes.values()
-        if n.get("kind") in EVENT_KINDS and (tid := config_id(n, "event_type_id"))
+        tid for n in nodes.values() if n.get("kind") in EVENT_KINDS and (tid := config_id(n, "event_type_id"))
     }
     group_ids = await get_user_group_ids(db, user.id) if agent_ids or event_type_ids else []
     agents: dict[uuid.UUID, Agent] = {}

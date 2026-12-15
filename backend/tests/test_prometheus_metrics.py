@@ -27,9 +27,7 @@ def _patch_common(monkeypatch, platform_mode: str) -> list[str]:
         "app.api.v1.platform_settings_helpers.get_platform_settings",
         AsyncMock(return_value=fake_ps),
     )
-    monkeypatch.setattr(
-        metrics_module, "redis_client", AsyncMock(return_value=MagicMock())
-    )
+    monkeypatch.setattr(metrics_module, "redis_client", AsyncMock(return_value=MagicMock()))
 
     seen_usage_types: list[str] = []
 

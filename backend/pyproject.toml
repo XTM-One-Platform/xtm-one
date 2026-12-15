@@ -190,6 +190,7 @@ dev = [
   # keeps both in step.
   "pydantic",
   "pydantic-settings",
+  "isort>=9.0.2",
 ]
 # The native OpenSandbox server the dev scripts start (OPENSANDBOX_SERVER_MODE=
 # native): `uv sync --group opensandbox-server`. Never in the images. A plain

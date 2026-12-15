@@ -27,7 +27,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-
 from app.core.config import settings
 from app.services import ai_hold, orchestration_engine
 from tests.test_background_edition_gate import _Session
@@ -153,9 +152,7 @@ async def test_a_week_long_hold_keeps_its_whole_runnable_budget(monkeypatch):
     clock = _Clock()
     _install(monkeypatch, clock)
     execution = _claimed_execution(clock)
-    monkeypatch.setattr(
-        orchestration_engine, "_locked_get", AsyncMock(return_value=execution)
-    )
+    monkeypatch.setattr(orchestration_engine, "_locked_get", AsyncMock(return_value=execution))
     bound = settings.ai_unavailable_hold_max_seconds
     began = clock.now
 
@@ -179,9 +176,7 @@ async def test_a_deferral_without_a_deadline_never_gains_one(monkeypatch):
     clock = _Clock()
     _install(monkeypatch, clock)
     execution = _claimed_execution(clock, budget=None)
-    monkeypatch.setattr(
-        orchestration_engine, "_locked_get", AsyncMock(return_value=execution)
-    )
+    monkeypatch.setattr(orchestration_engine, "_locked_get", AsyncMock(return_value=execution))
     for _ in range(5):
         await _hold(execution)
         _wait_until_due(execution, clock)
@@ -197,9 +192,7 @@ async def test_blips_during_a_hold_never_use_up_its_attempts(monkeypatch):
     clock = _Clock()
     _install(monkeypatch, clock)
     execution = _claimed_execution(clock)
-    monkeypatch.setattr(
-        orchestration_engine, "_locked_get", AsyncMock(return_value=execution)
-    )
+    monkeypatch.setattr(orchestration_engine, "_locked_get", AsyncMock(return_value=execution))
 
     await _hold(execution)
     assert execution.attempt_count == 0
@@ -230,9 +223,7 @@ async def test_a_worker_lost_mid_check_never_dead_letters_held_work_at_its_last_
     _install(monkeypatch, clock)
     execution = _claimed_execution(clock)
     execution.attempt_count = 3
-    monkeypatch.setattr(
-        orchestration_engine, "_locked_get", AsyncMock(return_value=execution)
-    )
+    monkeypatch.setattr(orchestration_engine, "_locked_get", AsyncMock(return_value=execution))
     await _hold(execution)
     assert execution.attempt_count == 2
     _wait_until_due(execution, clock)
@@ -240,9 +231,7 @@ async def test_a_worker_lost_mid_check_never_dead_letters_held_work_at_its_last_
     assert execution.attempt_count == execution.max_attempts
 
     clock.advance(61)
-    dead = await orchestration_engine.reclaim_expired_leases(
-        _Session([[execution]]), limit=10
-    )
+    dead = await orchestration_engine.reclaim_expired_leases(_Session([[execution]]), limit=10)
 
     assert dead == []
     assert execution.state == "pending"
@@ -259,9 +248,7 @@ async def test_a_worker_lost_during_the_real_run_still_counts(monkeypatch):
     execution = _claimed_execution(clock)
     execution.attempt_count = 3
     clock.advance(61)
-    dead = await orchestration_engine.reclaim_expired_leases(
-        _Session([[execution]]), limit=10
-    )
+    dead = await orchestration_engine.reclaim_expired_leases(_Session([[execution]]), limit=10)
     assert dead == [execution]
     assert execution.state == "dead_letter"
 
@@ -273,9 +260,7 @@ async def test_a_state_that_stays_unreadable_still_ends_in_dead_letter(monkeypat
     clock = _Clock()
     _install(monkeypatch, clock)
     execution = _claimed_execution(clock)
-    monkeypatch.setattr(
-        orchestration_engine, "_locked_get", AsyncMock(return_value=execution)
-    )
+    monkeypatch.setattr(orchestration_engine, "_locked_get", AsyncMock(return_value=execution))
 
     await _hold(execution)
     _wait_until_due(execution, clock)
@@ -295,9 +280,7 @@ async def _held_six_days_then_claimed(monkeypatch, clock: _Clock, payload: dict)
 
     execution = _claimed_execution(clock)
     execution.payload = payload
-    monkeypatch.setattr(
-        orchestration_engine, "_locked_get", AsyncMock(return_value=execution)
-    )
+    monkeypatch.setattr(orchestration_engine, "_locked_get", AsyncMock(return_value=execution))
     await _hold(execution)
     record = orchestration_engine.hold_record(execution)
     record["since"] = (clock.now - timedelta(days=6)).isoformat()
@@ -322,14 +305,13 @@ async def _a_later_hold_starts_its_own_bound(execution, clock: _Clock) -> None:
 @pytest.mark.asyncio
 async def test_the_hold_ends_when_a_held_run_starts(monkeypatch):
     from app.services import assignment_engine
-    from app.services.orchestration_adapters import assignment as assignment_adapter
+    from app.services.orchestration_adapters import \
+        assignment as assignment_adapter
     from app.services.orchestration_adapters.base import AdapterContext
 
     clock = _Clock()
     _install(monkeypatch, clock)
-    execution = await _held_six_days_then_claimed(
-        monkeypatch, clock, {"run_id": str(uuid.uuid4())}
-    )
+    execution = await _held_six_days_then_claimed(monkeypatch, clock, {"run_id": str(uuid.uuid4())})
     execute = AsyncMock(return_value=None)
     monkeypatch.setattr(assignment_engine, "execute_assignment_run", execute)
     monkeypatch.setattr(assignment_adapter, "_bind_memory_chain", AsyncMock(return_value=None))
@@ -359,7 +341,8 @@ async def test_the_hold_ends_when_a_held_run_starts(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_the_hold_ends_when_a_held_delegation_starts(monkeypatch):
-    from app.services.orchestration_adapters import sub_agent as sub_agent_adapter
+    from app.services.orchestration_adapters import \
+        sub_agent as sub_agent_adapter
     from app.services.orchestration_adapters.base import AdapterContext
     from app.services.sub_agent import SubAgentTaskOutcome
 
@@ -390,14 +373,13 @@ async def test_the_hold_ends_when_a_held_delegation_starts(monkeypatch):
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("evaluation_enabled")
 async def test_the_hold_ends_when_a_held_evaluation_starts(monkeypatch):
-    from app.services.orchestration_adapters import evaluation as evaluation_adapter
+    from app.services.orchestration_adapters import \
+        evaluation as evaluation_adapter
     from app.services.orchestration_adapters.base import AdapterContext
 
     clock = _Clock()
     _install(monkeypatch, clock)
-    execution = await _held_six_days_then_claimed(
-        monkeypatch, clock, {"evaluation_id": str(uuid.uuid4())}
-    )
+    execution = await _held_six_days_then_claimed(monkeypatch, clock, {"evaluation_id": str(uuid.uuid4())})
     execute = AsyncMock()
     monkeypatch.setattr("app.services.evaluation_engine.execute_evaluation", execute)
     monkeypatch.setattr(evaluation_adapter, "_flush_langfuse", AsyncMock())
@@ -424,9 +406,7 @@ async def test_an_execution_never_held_pays_nothing_to_close_a_hold(monkeypatch)
         AsyncMock(side_effect=AssertionError("asked the gate")),
     )
     session = _Session(strict=True)
-    await ai_hold.close_hold_if_ai_is_back(
-        SimpleNamespace(db=session, worker_id="w1"), execution
-    )
+    await ai_hold.close_hold_if_ai_is_back(SimpleNamespace(db=session, worker_id="w1"), execution)
     assert session.commits == 0
 
 
@@ -436,9 +416,8 @@ async def test_a_user_with_a_held_fanout_run_gets_no_catch_up_run(monkeypatch):
     older than the dedup window: the held run IS the catch-up. Same single
     dedup statement; which old runs count is checked against PostgreSQL in
     test_ai_hold_readers_postgres."""
-    from sqlalchemy.dialects import postgresql
-
     from app.services import assignment_engine, autonomous
+    from sqlalchemy.dialects import postgresql
     from tests.test_background_edition_gate import ENTERPRISE, _pin
 
     _pin(monkeypatch, **ENTERPRISE)
@@ -461,9 +440,7 @@ async def test_a_user_with_a_held_fanout_run_gets_no_catch_up_run(monkeypatch):
 
     assert fanned == 1
     assert trigger.await_args.kwargs["triggered_by_user_id"] == fresh_user
-    dedup = " ".join(
-        str(statements[-1].compile(dialect=postgresql.dialect())).split()
-    ).lower()
+    dedup = " ".join(str(statements[-1].compile(dialect=postgresql.dialect())).split()).lower()
     assert "assignment_runs.created_at >=" in dedup
     assert "assignment_runs.status in" in dedup
     assert "assignment_runs.trigger_context ->" in dedup
@@ -494,9 +471,7 @@ async def test_a_deferral_on_the_outbox_path_gives_back_no_attempt(monkeypatch):
     execution = _claimed_execution(clock)
     execution.lease_owner = None
     execution.lease_expires_at = None
-    monkeypatch.setattr(
-        orchestration_engine, "_locked_get", AsyncMock(return_value=execution)
-    )
+    monkeypatch.setattr(orchestration_engine, "_locked_get", AsyncMock(return_value=execution))
 
     await orchestration_engine.defer(
         _Session(),

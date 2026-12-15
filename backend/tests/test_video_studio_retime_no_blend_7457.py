@@ -19,9 +19,10 @@ import subprocess
 
 import numpy as np
 import pytest
-
-from app.services.video_studio import compositor_page, quality, screen_insert, timeline
-from app.services.video_studio.scroll_pacing import DOUBLE_IMAGE_SHARE, double_image_score
+from app.services.video_studio import (compositor_page, quality, screen_insert,
+                                       timeline)
+from app.services.video_studio.scroll_pacing import (DOUBLE_IMAGE_SHARE,
+                                                     double_image_score)
 from app.services.video_studio.spec import authored_spec, parse_video_spec
 
 TAKE = "00000000-0000-0000-0000-000000007457"
@@ -80,7 +81,9 @@ def _plan(speed: float) -> dict:
     raw = {
         "title": "Retime",
         "freestyle": True,
-        "scenes": [{"id": "r", "type": "recording", "take_id": TAKE, "speed": speed, "fit": "off", "camera": {"mode": "auto"}}],
+        "scenes": [
+            {"id": "r", "type": "recording", "take_id": TAKE, "speed": speed, "fit": "off", "camera": {"mode": "auto"}}
+        ],
     }
     return timeline.estimate_plan(parse_video_spec(authored_spec(raw)), {TAKE: take}).document["scenes"][0]
 

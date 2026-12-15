@@ -31,22 +31,23 @@ import uuid
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from sqlalchemy import select
-
 from app.api.v1.helpers import writable_assignment_error
 from app.models.agent import Agent
 from app.models.assignment import Assignment
-from app.models.improvement_proposal import (
-    STATUS_WATCHING,
-    TARGET_ASSIGNMENT,
-    TYPE_ASSIGNMENT_PROMPT,
-    ImprovementProposal,
-)
+from app.models.improvement_proposal import (STATUS_WATCHING,
+                                             TARGET_ASSIGNMENT,
+                                             TYPE_ASSIGNMENT_PROMPT,
+                                             ImprovementProposal)
 from app.models.user import User
 from app.services.audit import log_audit, log_system_audit
-from app.services.improvement_proposals.lifecycle import SYSTEM_ACTOR, ProposalError, ProposalSpec, existing_user_id
-from app.services.improvement_proposals.registry import Applied, TargetInfo, locked, register_proposal_type
+from app.services.improvement_proposals.lifecycle import (SYSTEM_ACTOR,
+                                                          ProposalError,
+                                                          ProposalSpec,
+                                                          existing_user_id)
+from app.services.improvement_proposals.registry import (
+    Applied, TargetInfo, locked, register_proposal_type)
 from app.services.improvement_proposals.text_change import check_text_change
+from sqlalchemy import select
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -127,9 +128,7 @@ class AssignmentPromptHandler:
         )
         return Applied(version_number=None, status=STATUS_WATCHING)
 
-    async def is_still_applied(
-        self, db: AsyncSession, proposal: ImprovementProposal, target: AssignmentTarget
-    ) -> bool:
+    async def is_still_applied(self, db: AsyncSession, proposal: ImprovementProposal, target: AssignmentTarget) -> bool:
         return (target.assignment.prompt or "") == proposal.proposed_content
 
     async def rollback(

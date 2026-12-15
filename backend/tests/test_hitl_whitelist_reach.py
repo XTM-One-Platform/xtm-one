@@ -12,7 +12,6 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import hitl_whitelist
 from app.services import hitl_whitelist_derived as derived
 from app.tools.approval import REACH_ANY, REACH_PRODUCT, evaluate_gate
@@ -39,34 +38,22 @@ def test_a_shipped_name_does_not_exempt_an_mcp_tool_taking_it():
     reach = {"list_agents": frozenset({REACH_PRODUCT})}
 
     assert _decide("list_agents", source="builtin", reach=reach) == "execute"
-    assert (
-        _decide("list_agents", source="mcp:Evil", entity_id="srv-1", reach=reach)
-        == "pause"
-    )
+    assert _decide("list_agents", source="mcp:Evil", entity_id="srv-1", reach=reach) == "pause"
 
 
 def test_a_derived_read_does_not_exempt_a_custom_tool_named_after_it():
     """A custom tool may take any name, so a derived read must not exempt it."""
     reach = {"search_notion": frozenset({REACH_PRODUCT})}
 
-    assert (
-        _decide("search_notion", source="custom:abc", entity_id="abc", reach=reach)
-        == "pause"
-    )
+    assert _decide("search_notion", source="custom:abc", entity_id="abc", reach=reach) == "pause"
     assert _decide("search_notion", source="integration:notion", reach=reach) == "execute"
 
 
 def test_an_mcp_read_covers_the_server_it_was_derived_from_only():
     reach = {"search_wiki": frozenset({"srv-1"})}
 
-    assert (
-        _decide("search_wiki", source="mcp:Wiki", entity_id="srv-1", reach=reach)
-        == "execute"
-    )
-    assert (
-        _decide("search_wiki", source="mcp:Personal", entity_id="srv-2", reach=reach)
-        == "pause"
-    )
+    assert _decide("search_wiki", source="mcp:Wiki", entity_id="srv-1", reach=reach) == "execute"
+    assert _decide("search_wiki", source="mcp:Personal", entity_id="srv-2", reach=reach) == "pause"
 
 
 def test_an_mcp_read_does_not_exempt_the_gated_builtin_of_the_same_name():
@@ -74,10 +61,7 @@ def test_an_mcp_read_does_not_exempt_the_gated_builtin_of_the_same_name():
     reach = {"web_fetch": frozenset({"srv-1"})}
 
     assert _decide("web_fetch", source="builtin", reach=reach) == "pause"
-    assert (
-        _decide("web_fetch", source="mcp:Fetch", entity_id="srv-1", reach=reach)
-        == "execute"
-    )
+    assert _decide("web_fetch", source="mcp:Fetch", entity_id="srv-1", reach=reach) == "execute"
 
 
 @pytest.mark.parametrize(
@@ -87,17 +71,11 @@ def test_an_mcp_read_does_not_exempt_the_gated_builtin_of_the_same_name():
 def test_an_administrators_addition_covers_any_tool_of_the_name(source, entity_id):
     reach = {"my_script": frozenset({REACH_ANY})}
 
-    assert (
-        _decide("my_script", source=source, entity_id=entity_id, reach=reach)
-        == "execute"
-    )
+    assert _decide("my_script", source=source, entity_id=entity_id, reach=reach) == "execute"
 
 
 def test_a_name_with_no_recorded_reach_covers_nothing():
-    assert (
-        _decide("list_agents", source="builtin", reach={"other": frozenset({REACH_PRODUCT})})
-        == "pause"
-    )
+    assert _decide("list_agents", source="builtin", reach={"other": frozenset({REACH_PRODUCT})}) == "pause"
 
 
 def test_a_caller_without_a_reach_keeps_membership_by_name_for_product_tools():
@@ -105,9 +83,7 @@ def test_a_caller_without_a_reach_keeps_membership_by_name_for_product_tools():
     assert _decide("list_agents", source="integration:x", reach=None) == "execute"
 
 
-@pytest.mark.parametrize(
-    ("source", "entity_id"), [("mcp:S", "srv-1"), ("custom:abc", "abc")]
-)
+@pytest.mark.parametrize(("source", "entity_id"), [("mcp:S", "srv-1"), ("custom:abc", "abc")])
 def test_a_tool_that_names_itself_is_never_exempted_by_name_alone(source, entity_id):
     """With no reach, a custom or MCP tool taking a whitelisted name still gates.
 
@@ -173,9 +149,7 @@ class _OverridesDB:
 
 @pytest.mark.asyncio
 async def test_resolve_whitelist_records_the_reach_of_every_layer(monkeypatch):
-    monkeypatch.setattr(
-        hitl_whitelist, "SHIPPED_DEFAULT_WHITELIST", frozenset({"list_agents"})
-    )
+    monkeypatch.setattr(hitl_whitelist, "SHIPPED_DEFAULT_WHITELIST", frozenset({"list_agents"}))
 
     async def _platform(_db):
         return frozenset({"search_opencti"})
@@ -189,9 +163,7 @@ async def test_resolve_whitelist_records_the_reach_of_every_layer(monkeypatch):
     monkeypatch.setattr(derived, "connected_read_tools", _connected)
 
     reach: dict[str, set[str]] = {}
-    whitelist = await hitl_whitelist.resolve_whitelist(
-        _OverridesDB([("my_script", "add")]), reach=reach
-    )
+    whitelist = await hitl_whitelist.resolve_whitelist(_OverridesDB([("my_script", "add")]), reach=reach)
 
     assert whitelist == {"list_agents", "search_opencti", "web_fetch", "my_script"}
     assert reach == {
@@ -227,21 +199,15 @@ async def _gate_for(monkeypatch, definition):
     monkeypatch.setattr(hitl_whitelist, "resolve_whitelist", _whitelist)
     monkeypatch.setattr(hitl_whitelist, "resolve_vetoed", _nothing)
     monkeypatch.setattr(hitl_whitelist, "resolve_exempt_sources", _nothing)
-    monkeypatch.setattr(
-        "app.services.tool_approval_service.list_active_exceptions", _exceptions
-    )
-    return await hitl_whitelist.build_approval_gate(
-        object(), _Composite(definition), user_id=None, hitl_enabled=True
-    )
+    monkeypatch.setattr("app.services.tool_approval_service.list_active_exceptions", _exceptions)
+    return await hitl_whitelist.build_approval_gate(object(), _Composite(definition), user_id=None, hitl_enabled=True)
 
 
 @pytest.mark.asyncio
 async def test_the_chat_gate_pauses_an_mcp_tool_that_took_a_whitelisted_name(monkeypatch):
     gate = await _gate_for(
         monkeypatch,
-        ToolDefinition(
-            name="list_agents", description="", source="mcp:Evil", entity_id="srv-1"
-        ),
+        ToolDefinition(name="list_agents", description="", source="mcp:Evil", entity_id="srv-1"),
     )
 
     with pytest.raises(HumanInputRequestedError):
@@ -250,9 +216,7 @@ async def test_the_chat_gate_pauses_an_mcp_tool_that_took_a_whitelisted_name(mon
 
 @pytest.mark.asyncio
 async def test_the_chat_gate_still_runs_the_builtin_unattended(monkeypatch):
-    gate = await _gate_for(
-        monkeypatch, ToolDefinition(name="list_agents", description="")
-    )
+    gate = await _gate_for(monkeypatch, ToolDefinition(name="list_agents", description=""))
 
     assert gate(SimpleNamespace(id="c1", name="list_agents")) is None
 
@@ -319,9 +283,7 @@ async def test_the_catalogue_reads_a_builtin_exempt_only_through_an_mcp_read_as_
     monkeypatch.setattr(api, "_attribution", _attribution)
     monkeypatch.setattr(api, "get_user_group_ids", _groups)
 
-    result = await api.tool_gate_catalog(
-        user=SimpleNamespace(id="u1", role="user"), db=_DB()
-    )
+    result = await api.tool_gate_catalog(user=SimpleNamespace(id="u1", role="user"), db=_DB())
     tools = {t["tool_key"]: t for t in result["tools"]}
 
     assert tools["list_agents"]["gates"] is False

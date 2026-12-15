@@ -12,9 +12,9 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
-
 from app.services.inventory import platform_import as imp
-from app.services.inventory.asset_identity import BUILTIN_SOURCE_CLASSES, dedupe_section
+from app.services.inventory.asset_identity import (BUILTIN_SOURCE_CLASSES,
+                                                   dedupe_section)
 from app.services.inventory.connectors import scanners
 from app.services.inventory.sources import DISPLAY_NAMES
 from app.services.organization.profile import AssetEntry, AssetGroupEntry

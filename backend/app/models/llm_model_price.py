@@ -6,11 +6,10 @@ import uuid
 from datetime import UTC, date, datetime
 
 import sqlalchemy as sa
+from app.core.database import Base
 from sqlalchemy import Date, DateTime, Index, Numeric, String
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
 
 
 class LLMModelPrice(Base):

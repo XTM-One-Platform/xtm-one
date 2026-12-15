@@ -35,11 +35,12 @@ from datetime import UTC, datetime, time
 from html import escape as html_escape
 from typing import Any
 
-from sqlalchemy import func, select
-
-from app.integrations.connectivity import ProbeContext, ProbeResult, register_connectivity
+from app.integrations.connectivity import (ProbeContext, ProbeResult,
+                                           register_connectivity)
 from app.integrations.file_delivery import read_pipe_file
-from app.tools.base import CallableToolExecutor, FileContext, SendGuard, ToolDefinition, ToolResult
+from app.tools.base import (CallableToolExecutor, FileContext, SendGuard,
+                            ToolDefinition, ToolResult)
+from sqlalchemy import func, select
 
 logger = logging.getLogger(__name__)
 

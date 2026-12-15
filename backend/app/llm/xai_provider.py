@@ -13,7 +13,6 @@ still need an embedding-capable provider alongside it.
 from __future__ import annotations
 
 import openai
-
 from app.llm.openai_compat import OpenAICompatibleProvider
 
 # The SpaceXAI catalog also lists image/video generation ("grok-imagine-*")

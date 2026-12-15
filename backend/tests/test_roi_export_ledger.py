@@ -15,20 +15,14 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
-
 from app.api.v1 import roi as roi_api
 from app.services import roi, roi_export, roi_report
-from app.services.roi_figures import (
-    ROW_NO_AGENT,
-    ROW_OTHER,
-    SCOPE_AGENT,
-    SCOPE_FLEET,
-    SCOPE_MINE,
-    SCOPE_ORGANIZATION,
-    Viewer,
-    compute,
-)
-from tests.test_roi_ledger_invariants import ADMIN, BIG_FLEET, FIRST, LAST, PEOPLE, SEEDS, SHARED, _fixture, _viewer
+from app.services.roi_figures import (ROW_NO_AGENT, ROW_OTHER, SCOPE_AGENT,
+                                      SCOPE_FLEET, SCOPE_MINE,
+                                      SCOPE_ORGANIZATION, Viewer, compute)
+from tests.test_roi_ledger_invariants import (ADMIN, BIG_FLEET, FIRST, LAST,
+                                              PEOPLE, SEEDS, SHARED, _fixture,
+                                              _viewer)
 
 NOW = datetime(2026, 11, 9, 12, 0, tzinfo=UTC)
 NAMES = {str(SHARED): "Shared triage", str(BIG_FLEET): "=CTEM"}

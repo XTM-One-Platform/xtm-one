@@ -43,35 +43,19 @@ from typing import Any
 from urllib.parse import quote
 
 import httpx
-
 from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse
-from app.llm.images import ImageGenerationError, accepted_image, nearest_aspect_ratio
-from app.llm.music import MusicGenerationError, MusicRequest, MusicResult, clamp_seconds, status_error
-from app.llm.speech import (
-    PronunciationSupport,
-    SpeechGenerationError,
-    SpeechRequest,
-    SpeechResult,
-    Voice,
-    clamp_speed,
-    pick_voice,
-)
-from app.llm.video import (
-    JobState,
-    VideoAPIError,
-    VideoCredits,
-    VideoGenerationError,
-    VideoProviderBusyError,
-    VideoRequest,
-    VideoResult,
-    await_job,
-    download_video,
-    fetch_signed_media,
-    is_transient,
-    normalised,
-    snap_duration,
-    snap_resolution,
-)
+from app.llm.images import (ImageGenerationError, accepted_image,
+                            nearest_aspect_ratio)
+from app.llm.music import (MusicGenerationError, MusicRequest, MusicResult,
+                           clamp_seconds, status_error)
+from app.llm.speech import (PronunciationSupport, SpeechGenerationError,
+                            SpeechRequest, SpeechResult, Voice, clamp_speed,
+                            pick_voice)
+from app.llm.video import (JobState, VideoAPIError, VideoCredits,
+                           VideoGenerationError, VideoProviderBusyError,
+                           VideoRequest, VideoResult, await_job,
+                           download_video, fetch_signed_media, is_transient,
+                           normalised, snap_duration, snap_resolution)
 from app.llm.video import status_error as video_status_error
 from app.tools.base import ToolDefinition
 
@@ -135,7 +119,22 @@ _VIDEO_MODELS: dict[str, _VideoModel] = {
     "bytedance-seedance-v2-fast": _VideoModel(tuple(range(4, 16)), ("720p",)),
     "bytedance-seedance-v2-mini": _VideoModel(tuple(range(4, 16)), ("720p",)),
 }
-_GPT_IMAGE_2_RATIOS = ("1:1", "4:5", "5:4", "3:4", "4:3", "2:3", "3:2", "1:2", "2:1", "9:16", "16:9", "21:9", "1:3", "3:1")
+_GPT_IMAGE_2_RATIOS = (
+    "1:1",
+    "4:5",
+    "5:4",
+    "3:4",
+    "4:3",
+    "2:3",
+    "3:2",
+    "1:2",
+    "2:1",
+    "9:16",
+    "16:9",
+    "21:9",
+    "1:3",
+    "3:1",
+)
 _GEMINI_IMAGE_RATIOS = ("1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9")
 #: The image models the API serves and the aspect ratios each draws at.
 _IMAGE_MODELS: dict[str, tuple[str, ...]] = {
@@ -287,7 +286,9 @@ class ElevenLabsProvider(BaseLLMProvider):
         if request.lexicons:
             body["pronunciation_dictionary_locators"] = [
                 {"pronunciation_dictionary_id": dictionary, "version_id": version}
-                for dictionary, _sep, version in (locator.partition(":") for locator in request.lexicons[:_MAX_DICTIONARIES])
+                for dictionary, _sep, version in (
+                    locator.partition(":") for locator in request.lexicons[:_MAX_DICTIONARIES]
+                )
             ]
         if request.style:
             notes.append("ElevenLabs takes no written delivery instruction: the voice carries the delivery.")
@@ -402,7 +403,9 @@ class ElevenLabsProvider(BaseLLMProvider):
             if status == "completed":
                 return JobState(True, url=data.get("content_url") or None, error="ElevenLabs returned no file")
             if status == "failed":
-                reason = " - ".join(str(part) for part in (data.get("failure_reason"), data.get("error_message")) if part)
+                reason = " - ".join(
+                    str(part) for part in (data.get("failure_reason"), data.get("error_message")) if part
+                )
                 return JobState(True, error=reason or "ElevenLabs gave no reason")
             return JobState(False, state="queued" if status == "pending" else str(status or "generating"))
 
@@ -507,7 +510,9 @@ class ElevenLabsProvider(BaseLLMProvider):
         try:
             created = await self._flows("POST", "/v1/flows/image", body)
         except VideoAPIError as exc:
-            raise ImageGenerationError(f"ElevenLabs refused the image (HTTP {exc.code or 'error'}): {exc.message}") from None
+            raise ImageGenerationError(
+                f"ElevenLabs refused the image (HTTP {exc.code or 'error'}): {exc.message}"
+            ) from None
         generation_id = str(created.get("id") or "")
         if not generation_id:
             raise ImageGenerationError("ElevenLabs started no image generation it can be asked about.")
@@ -519,12 +524,16 @@ class ElevenLabsProvider(BaseLLMProvider):
                 state = await read()
             except VideoAPIError as exc:
                 if not is_transient(exc.code) or time.monotonic() > deadline:
-                    raise ImageGenerationError(f"ElevenLabs failed the image (HTTP {exc.code or 'error'}): {exc.message}") from None
+                    raise ImageGenerationError(
+                        f"ElevenLabs failed the image (HTTP {exc.code or 'error'}): {exc.message}"
+                    ) from None
                 continue
             if state.finished:
                 break
             if time.monotonic() > deadline:
-                raise ImageGenerationError(f"ElevenLabs did not draw the image within {_IMAGE_TIMEOUT_SECONDS // 60} minutes.")
+                raise ImageGenerationError(
+                    f"ElevenLabs did not draw the image within {_IMAGE_TIMEOUT_SECONDS // 60} minutes."
+                )
         if not state.url:
             raise ImageGenerationError(f"The image was not drawn: {state.error}.")
         try:

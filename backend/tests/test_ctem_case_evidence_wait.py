@@ -9,12 +9,11 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
 import pytest
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.services import ctem_case_loop as loop
 from app.services import ctem_case_status as status
 from app.services import ctem_gate_order as order
+from sqlalchemy.ext.asyncio import AsyncSession
 
 _T0 = datetime(2026, 12, 4, 9, 0, tzinfo=UTC)
 _WHAT = "Confirm tar is installed on build-01 at its source"

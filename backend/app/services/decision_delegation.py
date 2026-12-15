@@ -39,10 +39,10 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
+from app.models.decision_delegation import (DELEGATION_SCOPES,
+                                            DecisionDelegation)
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.decision_delegation import DELEGATION_SCOPES, DecisionDelegation
 
 #: The surface an answer given by a delegated agent is recorded under.
 DELEGATE_SURFACE = "delegate"

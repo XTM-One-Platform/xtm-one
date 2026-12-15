@@ -19,7 +19,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import fleet_doc_generation as gen
 from app.services.fleet_docs import DOC_SECTIONS
 

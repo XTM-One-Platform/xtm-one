@@ -20,7 +20,6 @@ from __future__ import annotations
 import json
 
 import pytest
-
 from app.integrations.providers import drata
 from app.integrations.providers.drata import _common as drata_common
 from app.tools.agent_loop import validate_tool_arguments

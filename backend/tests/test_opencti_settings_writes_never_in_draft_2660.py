@@ -19,16 +19,13 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
-import pytest
-
 import app.integrations.providers.opencti.customization as customization_mod
-from app.agents.builtin_agents import (
-    BUILTIN_AGENTS,
-    CTEM_FLEET_AGENTS,
-    OPENCTI_SETTINGS_WRITE_TOOLS,
-)
+import pytest
+from app.agents.builtin_agents import (BUILTIN_AGENTS, CTEM_FLEET_AGENTS,
+                                       OPENCTI_SETTINGS_WRITE_TOOLS)
 from app.integrations.providers.opencti import build_tools
-from app.tools.base import CallableToolExecutor, ToolCall, ToolDefinition, ToolResult
+from app.tools.base import (CallableToolExecutor, ToolCall, ToolDefinition,
+                            ToolResult)
 
 TOKEN = "https://demo.opencti.io||test-token"
 _DRAFT = {"opencti-draft-id": "draft--2660"}

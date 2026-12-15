@@ -17,7 +17,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
 from app.models.video_studio import JOB_FAILED, JOB_READY
 from app.services.file_storage import FileNotFoundInStorageError
 from app.services.video_studio import render_segments
@@ -108,7 +107,9 @@ def test_a_render_that_passed_or_stored_no_segment_keeps_nothing(store):
     # Passed: nothing kept, its attempt's end forgets what it stored, as before.
     _drawn(store, "passed")
     assert asyncio.run(render_segments.forget_unless_kept("passed", NOW)) == 3 and store.objects == {}
-    ready = SimpleNamespace(status=JOB_READY, drawing={render_segments.FRAMES_KEPT_UNTIL: (NOW + timedelta(hours=2)).isoformat()})
+    ready = SimpleNamespace(
+        status=JOB_READY, drawing={render_segments.FRAMES_KEPT_UNTIL: (NOW + timedelta(hours=2)).isoformat()}
+    )
     assert render_segments.frames_kept_until(ready, NOW) is None
     # Failed before drawing: no segment stored, no marker.
     assert _keep("early") is None and store.objects == {}
@@ -133,12 +134,16 @@ def test_a_render_drawn_from_something_else_ignores_the_kept_frames_and_they_are
     _drawn(store, "failed")
     _keep("failed")
     other = "e" * 64
-    assert asyncio.run(render_segments.adopt_kept("next", ["failed"], other, fps=30, size=(1920, 1080), now=NOW)) is None
+    assert (
+        asyncio.run(render_segments.adopt_kept("next", ["failed"], other, fps=30, size=(1920, 1080), now=NOW)) is None
+    )
     assert store.objects == {}
     # Same digest, another size: ignored too.
     _drawn(store, "failed2")
     _keep("failed2")
-    assert asyncio.run(render_segments.adopt_kept("next", ["failed2"], DIGEST, fps=30, size=(3840, 2160), now=NOW)) is None
+    assert (
+        asyncio.run(render_segments.adopt_kept("next", ["failed2"], DIGEST, fps=30, size=(3840, 2160), now=NOW)) is None
+    )
     assert store.objects == {}
 
 
@@ -150,12 +155,17 @@ def test_kept_frames_expire_after_24_h(store, caplog):
     with caplog.at_level(logging.INFO, logger=render_segments.__name__):
         assert asyncio.run(render_segments.expire_kept(["failed"], NOW + timedelta(hours=24, seconds=1))) == set()
     assert store.objects == {}
-    assert any("failed" in record.getMessage() and DIGEST in record.getMessage() and "expired" in record.getMessage() for record in caplog.records)
+    assert any(
+        "failed" in record.getMessage() and DIGEST in record.getMessage() and "expired" in record.getMessage()
+        for record in caplog.records
+    )
     # Past their time a later render finds nothing to resume from.
     _drawn(store, "late")
     _keep("late")
     late = NOW + timedelta(days=2)
-    assert asyncio.run(render_segments.adopt_kept("next", ["late"], DIGEST, fps=30, size=(1920, 1080), now=late)) is None
+    assert (
+        asyncio.run(render_segments.adopt_kept("next", ["late"], DIGEST, fps=30, size=(1920, 1080), now=late)) is None
+    )
     assert asyncio.run(render_segments.forget_unless_kept("late", late)) == 4 and store.objects == {}
 
 

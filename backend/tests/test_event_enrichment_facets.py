@@ -13,8 +13,8 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
-from app.integrations.event_enrichment import PermanentEnrichmentError, event_enricher
+from app.integrations.event_enrichment import (PermanentEnrichmentError,
+                                               event_enricher)
 from app.integrations.providers.github import event_enrichment as gh_enrichment
 from app.services import event_enrichment
 from app.services.integration_event_filters import payload_filter_reason

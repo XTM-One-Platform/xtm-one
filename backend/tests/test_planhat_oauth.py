@@ -18,8 +18,8 @@ from urllib.parse import parse_qs, urlparse
 
 import httpx
 import pytest
-
-from app.api.v1.integration_catalog import PROVIDER_CATALOG, supported_auth_types
+from app.api.v1.integration_catalog import (PROVIDER_CATALOG,
+                                            supported_auth_types)
 from app.core.security import encrypt_value
 from app.integrations import oauth as oauth_module
 from app.integrations.providers.planhat import build_tools
@@ -85,11 +85,7 @@ async def test_planhat_authorize_url_asks_the_inclusive_scope(monkeypatch):
     # kept with the state so the callback sends it at the token exchange.
     assert query["code_challenge_method"] == "S256"
     verifier = state["code_verifier"]
-    expected = (
-        base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("ascii")).digest())
-        .rstrip(b"=")
-        .decode("ascii")
-    )
+    expected = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("ascii")).digest()).rstrip(b"=").decode("ascii")
     assert query["code_challenge"] == expected
 
 
@@ -98,15 +94,9 @@ async def test_planhat_tools_send_the_oauth_access_token_as_bearer():
     executor = MagicMock()
     executor.register = MagicMock()
     build_tools("oauth-access-token", executor)
-    search = next(
-        call[0][1]
-        for call in executor.register.call_args_list
-        if call[0][0] == "search_planhat_companies"
-    )
+    search = next(call[0][1] for call in executor.register.call_args_list if call[0][0] == "search_planhat_companies")
 
-    with patch(
-        "app.integrations.providers.planhat.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.planhat.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (httpx.Response(200, json=[]), None)
         await search(query="Acme")
 

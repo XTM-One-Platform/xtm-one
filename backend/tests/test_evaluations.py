@@ -19,38 +19,27 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import pytest
-from fastapi import HTTPException
-from sqlalchemy import select, update
-
 import app.models  # noqa: F401 - register model metadata
+import pytest
 from app.api.v1 import evaluations as evaluations_api
-from app.api.v1.schemas.evaluation import (
-    TriggerEvaluationFromRunsRequest,
-    TriggerEvaluationRequest,
-)
+from app.api.v1.schemas.evaluation import (TriggerEvaluationFromRunsRequest,
+                                           TriggerEvaluationRequest)
 from app.models.agent import Agent
 from app.models.dataset import DatasetEntry
 from app.models.dataset_version import DatasetVersion, DatasetVersionEntry
-from app.models.evaluation import (
-    Evaluation,
-    EvaluationAgent,
-    EvaluationEpisode,
-    EvaluationResult,
-    EvaluationRun,
-)
+from app.models.evaluation import (Evaluation, EvaluationAgent,
+                                   EvaluationEpisode, EvaluationResult,
+                                   EvaluationRun)
 from app.models.evaluation_param import EvaluationRunParam
 from app.models.user import User
 from app.services.evaluation.resume_secret import stored_trigger_config
-from tests.evaluation_database import (
-    _admin,
-    _linked_dataset,
-    _make_db,
-    _make_db_full,
-    _run_status,
-    _stranded_fixture,
-    _stub_audit_and_groups,  # noqa: F401 - autouse fixture
-)
+from fastapi import HTTPException
+from sqlalchemy import select, update
+from tests.evaluation_database import \
+    _stub_audit_and_groups  # noqa: F401 - autouse fixture
+from tests.evaluation_database import (_admin, _linked_dataset, _make_db,
+                                       _make_db_full, _run_status,
+                                       _stranded_fixture)
 from tests.evaluation_helpers import seed_provider
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
@@ -65,9 +54,7 @@ async def _enqueue_noop(monkeypatch):
 
     # The trigger and replay endpoints stage the execution on the caller's own
     # session.
-    monkeypatch.setattr(
-        "app.services.evaluation_engine.stage_evaluation_execution", _noop
-    )
+    monkeypatch.setattr("app.services.evaluation_engine.stage_evaluation_execution", _noop)
 
 
 # ------------------------------------------------------------------- trigger_evaluation
@@ -75,9 +62,7 @@ async def _enqueue_noop(monkeypatch):
 
 @pytest.mark.parametrize("family", [None, "STIX_BUNDLE"], ids=["family_unset", "family_set"])
 @pytest.mark.parametrize("endpoint", ["trigger", "replay", "rescore"])
-async def test_every_launch_endpoint_is_gated_on_the_dataset_family(
-    monkeypatch, endpoint, family
-):
+async def test_every_launch_endpoint_is_gated_on_the_dataset_family(monkeypatch, endpoint, family):
     """Trigger, replay and rescore refuse while a linked dataset has no family.
 
     The refusal is a 400 naming the dataset. Once the family is set, each endpoint
@@ -113,15 +98,11 @@ async def test_every_launch_endpoint_is_gated_on_the_dataset_family(
             await s.commit()
 
             if endpoint == "trigger":
-                call = evaluations_api.trigger_evaluation(
-                    evaluation_id=str(evaluation.id), body=None, user=admin, db=s
-                )
+                call = evaluations_api.trigger_evaluation(evaluation_id=str(evaluation.id), body=None, user=admin, db=s)
             elif endpoint == "replay":
                 call = evaluations_api.replay_run(run_id=str(run.id), user=admin, db=s)
             else:
-                call = evaluations_api.rescore_evaluation_run(
-                    run_id=str(run.id), user=admin, db=s
-                )
+                call = evaluations_api.rescore_evaluation_run(run_id=str(run.id), user=admin, db=s)
 
             if family is None:
                 with pytest.raises(HTTPException) as exc:
@@ -241,7 +222,9 @@ async def test_a_trigger_refuses_a_model_no_provider_of_the_owner_would_answer(m
             body = TriggerEvaluationRequest(model_ids=case["extra"]) if "extra" in case else TriggerEvaluationRequest()
             # The HTTP route binds the authenticated admin as the acting user.
             with acting_for(admin.id):
-                trigger = evaluations_api.trigger_evaluation(evaluation_id=str(evaluation.id), body=body, user=admin, db=s)
+                trigger = evaluations_api.trigger_evaluation(
+                    evaluation_id=str(evaluation.id), body=body, user=admin, db=s
+                )
                 if refusal:
                     with pytest.raises(HTTPException) as exc:
                         await trigger
@@ -368,10 +351,9 @@ async def _owner_admin_and_providers(s) -> tuple[User, User]:
 async def test_create_refuses_a_model_no_provider_of_its_creator_offers(models, refusal):
     """The creator owns the evaluation, so their providers decide, with the launch's
     rule and wording; a refused create saves nothing."""
-    from sqlalchemy import func
-
     from app.api.v1.schemas.evaluation import CreateEvaluationRequest
     from app.llm.provider_access import acting_for
+    from sqlalchemy import func
 
     sm, cleanup = await _make_db_full()
     try:
@@ -578,16 +560,8 @@ async def test_replay_total_entries_comes_from_the_pinned_snapshot_not_the_live_
             )
             s.add(version)
             await s.flush()
-            s.add(
-                DatasetVersionEntry(
-                    version_id=version.id, position=0, expected_answer="a"
-                )
-            )
-            s.add(
-                DatasetVersionEntry(
-                    version_id=version.id, position=1, expected_answer="b"
-                )
-            )
+            s.add(DatasetVersionEntry(version_id=version.id, position=0, expected_answer="a"))
+            s.add(DatasetVersionEntry(version_id=version.id, position=1, expected_answer="b"))
             s.add(DatasetEntry(dataset_id=ds.id, position=1, expected_answer="c"))
             await s.commit()
 
@@ -605,9 +579,7 @@ async def test_replay_total_entries_comes_from_the_pinned_snapshot_not_the_live_
             s.add(original)
             await s.commit()
 
-            resp = await evaluations_api.replay_run(
-                run_id=str(original.id), user=admin, db=s
-            )
+            resp = await evaluations_api.replay_run(run_id=str(original.id), user=admin, db=s)
             assert resp["status"] == "pending"
             assert resp["total_entries"] == 2
     finally:
@@ -644,9 +616,7 @@ async def test_rescore_refused_while_run_already_in_progress(in_progress_status)
             await s.commit()
 
             with pytest.raises(HTTPException) as exc:
-                await evaluations_api.rescore_evaluation_run(
-                    run_id=str(run.id), user=admin, db=s
-                )
+                await evaluations_api.rescore_evaluation_run(run_id=str(run.id), user=admin, db=s)
             assert exc.value.status_code == 409
             assert "already in progress" in exc.value.detail
             # Refused before any mutation -- status is untouched.
@@ -688,29 +658,21 @@ async def test_trigger_evaluation_reuse_param_collision_is_deduplicated(monkeypa
             s.add(EvaluationAgent(evaluation_id=evaluation.id, agent_id=agent.id))
             await s.commit()
 
-            body = TriggerEvaluationRequest(
-                params={"reuse": "on", "note": "manual-note"}, reuse="on"
-            )
-            await evaluations_api.trigger_evaluation(
-                evaluation_id=str(evaluation.id), body=body, user=admin, db=s
-            )
+            body = TriggerEvaluationRequest(params={"reuse": "on", "note": "manual-note"}, reuse="on")
+            await evaluations_api.trigger_evaluation(evaluation_id=str(evaluation.id), body=body, user=admin, db=s)
 
             runs = (
-                await s.execute(
-                    select(EvaluationRun).where(
-                        EvaluationRun.evaluation_id == evaluation.id
-                    )
-                )
-            ).scalars().all()
+                (await s.execute(select(EvaluationRun).where(EvaluationRun.evaluation_id == evaluation.id)))
+                .scalars()
+                .all()
+            )
             assert len(runs) == 1
 
             rows = (
-                await s.execute(
-                    select(EvaluationRunParam).where(
-                        EvaluationRunParam.run_id == runs[0].id
-                    )
-                )
-            ).scalars().all()
+                (await s.execute(select(EvaluationRunParam).where(EvaluationRunParam.run_id == runs[0].id)))
+                .scalars()
+                .all()
+            )
             by_key = {r.key: r for r in rows}
             # One row per key. Both values are "on" here; the source must still
             # reflect the single merged write.
@@ -747,19 +709,11 @@ async def test_trigger_tags_drop_the_reserved_baseline_key_and_stringify_values(
             s.add(EvaluationAgent(evaluation_id=evaluation.id, agent_id=agent.id))
             await s.commit()
 
-            body = TriggerEvaluationRequest(
-                tags={"baseline": True, "sprint": 12, "nightly": False}
-            )
-            await evaluations_api.trigger_evaluation(
-                evaluation_id=str(evaluation.id), body=body, user=admin, db=s
-            )
+            body = TriggerEvaluationRequest(tags={"baseline": True, "sprint": 12, "nightly": False})
+            await evaluations_api.trigger_evaluation(evaluation_id=str(evaluation.id), body=body, user=admin, db=s)
 
             run = (
-                await s.execute(
-                    select(EvaluationRun).where(
-                        EvaluationRun.evaluation_id == evaluation.id
-                    )
-                )
+                await s.execute(select(EvaluationRun).where(EvaluationRun.evaluation_id == evaluation.id))
             ).scalar_one()
             assert run.tags == {"sprint": "12", "nightly": "false"}
     finally:
@@ -811,8 +765,10 @@ async def test_a_trigger_refuses_params_and_reuse_its_contract_does_not_take(mon
 
         async with sm() as s:
             runs = (
-                await s.execute(select(EvaluationRun).where(EvaluationRun.evaluation_id == evaluation_id))
-            ).scalars().all()
+                (await s.execute(select(EvaluationRun).where(EvaluationRun.evaluation_id == evaluation_id)))
+                .scalars()
+                .all()
+            )
 
         assert refused.value.status_code == 422
         assert refused.value.detail == detail
@@ -848,26 +804,20 @@ async def test_trigger_evaluation_reuse_override_wins_over_conflicting_params_va
             await s.commit()
 
             body = TriggerEvaluationRequest(params={"reuse": "off"}, reuse="on")
-            await evaluations_api.trigger_evaluation(
-                evaluation_id=str(evaluation.id), body=body, user=admin, db=s
-            )
+            await evaluations_api.trigger_evaluation(evaluation_id=str(evaluation.id), body=body, user=admin, db=s)
 
             runs = (
-                await s.execute(
-                    select(EvaluationRun).where(
-                        EvaluationRun.evaluation_id == evaluation.id
-                    )
-                )
-            ).scalars().all()
+                (await s.execute(select(EvaluationRun).where(EvaluationRun.evaluation_id == evaluation.id)))
+                .scalars()
+                .all()
+            )
             assert len(runs) == 1
 
             rows = (
-                await s.execute(
-                    select(EvaluationRunParam).where(
-                        EvaluationRunParam.run_id == runs[0].id
-                    )
-                )
-            ).scalars().all()
+                (await s.execute(select(EvaluationRunParam).where(EvaluationRunParam.run_id == runs[0].id)))
+                .scalars()
+                .all()
+            )
             by_key = {r.key: r for r in rows}
             assert by_key["reuse"].value == "on"
     finally:
@@ -910,12 +860,10 @@ async def test_stage_evaluation_execution_only_flushes_not_commits():
 
             # Visible within the same uncommitted transaction (flushed) ...
             staged = (
-                await s.execute(
-                    select(OrchestrationExecution).where(
-                        OrchestrationExecution.adapter == "evaluation"
-                    )
-                )
-            ).scalars().all()
+                (await s.execute(select(OrchestrationExecution).where(OrchestrationExecution.adapter == "evaluation")))
+                .scalars()
+                .all()
+            )
             assert len(staged) == 1
 
             # ... and discarded with its run on rollback: one transaction, no
@@ -923,21 +871,13 @@ async def test_stage_evaluation_execution_only_flushes_not_commits():
             await s.rollback()
 
         async with sm() as s2:
-            evaluations = (
-                await s2.execute(select(Evaluation).where(Evaluation.id == evaluation.id))
-            ).scalars().all()
-            runs = (
-                await s2.execute(
-                    select(EvaluationRun).where(EvaluationRun.id == run.id)
-                )
-            ).scalars().all()
+            evaluations = (await s2.execute(select(Evaluation).where(Evaluation.id == evaluation.id))).scalars().all()
+            runs = (await s2.execute(select(EvaluationRun).where(EvaluationRun.id == run.id))).scalars().all()
             executions = (
-                await s2.execute(
-                    select(OrchestrationExecution).where(
-                        OrchestrationExecution.adapter == "evaluation"
-                    )
-                )
-            ).scalars().all()
+                (await s2.execute(select(OrchestrationExecution).where(OrchestrationExecution.adapter == "evaluation")))
+                .scalars()
+                .all()
+            )
             assert evaluations == []
             assert runs == []
             assert executions == []
@@ -955,18 +895,15 @@ async def test_trigger_evaluation_stages_execution_atomically_with_the_run(
     A ``pending`` run with no owner would be swept by any other execution's cleanup.
     """
     from app.models.orchestration import OrchestrationExecution
-    from app.services.evaluation_engine import (
-        stage_evaluation_execution as real_stage_evaluation_execution,
-    )
+    from app.services.evaluation_engine import \
+        stage_evaluation_execution as real_stage_evaluation_execution
 
     # notify_orchestration_wake() is best-effort, but this environment has no
     # Redis: stub it.
     async def _noop_wake():
         return None
 
-    monkeypatch.setattr(
-        "app.services.orchestration_engine.notify_orchestration_wake", _noop_wake
-    )
+    monkeypatch.setattr("app.services.orchestration_engine.notify_orchestration_wake", _noop_wake)
 
     # The end state alone would also come from a two-phase commit through the
     # isolated ``enqueue_evaluation`` wrapper. The spy proves staging
@@ -991,9 +928,7 @@ async def test_trigger_evaluation_stages_execution_atomically_with_the_run(
             "not fall back to the isolated enqueue_evaluation wrapper"
         )
 
-    monkeypatch.setattr(
-        "app.services.evaluation_engine.enqueue_evaluation", _fail_if_called
-    )
+    monkeypatch.setattr("app.services.evaluation_engine.enqueue_evaluation", _fail_if_called)
 
     sm, cleanup = await _make_db_full()
     try:
@@ -1014,28 +949,22 @@ async def test_trigger_evaluation_stages_execution_atomically_with_the_run(
             s.add(EvaluationAgent(evaluation_id=evaluation.id, agent_id=agent.id))
             await s.commit()
 
-            await evaluations_api.trigger_evaluation(
-                evaluation_id=str(evaluation.id), body=None, user=admin, db=s
-            )
+            await evaluations_api.trigger_evaluation(evaluation_id=str(evaluation.id), body=None, user=admin, db=s)
 
             assert stage_calls == [s]
 
             runs = (
-                await s.execute(
-                    select(EvaluationRun).where(
-                        EvaluationRun.evaluation_id == evaluation.id
-                    )
-                )
-            ).scalars().all()
+                (await s.execute(select(EvaluationRun).where(EvaluationRun.evaluation_id == evaluation.id)))
+                .scalars()
+                .all()
+            )
             assert len(runs) == 1
 
             executions = (
-                await s.execute(
-                    select(OrchestrationExecution).where(
-                        OrchestrationExecution.adapter == "evaluation"
-                    )
-                )
-            ).scalars().all()
+                (await s.execute(select(OrchestrationExecution).where(OrchestrationExecution.adapter == "evaluation")))
+                .scalars()
+                .all()
+            )
             assert len(executions) == 1
             assert executions[0].payload["evaluation_id"] == str(evaluation.id)
             assert executions[0].deadline_at is not None
@@ -1043,20 +972,16 @@ async def test_trigger_evaluation_stages_execution_atomically_with_the_run(
         # Both rows and the owner are committed: visible from a fresh session.
         async with sm() as s2:
             executions = (
-                await s2.execute(
-                    select(OrchestrationExecution).where(
-                        OrchestrationExecution.adapter == "evaluation"
-                    )
-                )
-            ).scalars().all()
+                (await s2.execute(select(OrchestrationExecution).where(OrchestrationExecution.adapter == "evaluation")))
+                .scalars()
+                .all()
+            )
             assert len(executions) == 1
             runs = (
-                await s2.execute(
-                    select(EvaluationRun).where(
-                        EvaluationRun.evaluation_id == evaluation.id
-                    )
-                )
-            ).scalars().all()
+                (await s2.execute(select(EvaluationRun).where(EvaluationRun.evaluation_id == evaluation.id)))
+                .scalars()
+                .all()
+            )
             assert runs
             assert all(r.owner_execution_id == staged[0].id for r in runs)
     finally:
@@ -1077,16 +1002,13 @@ async def test_rescore_evaluation_run_stages_execution_atomically_with_the_run(
     rescore's correct scores.
     """
     from app.models.orchestration import OrchestrationExecution
-    from app.services.evaluation_engine import (
-        stage_rescore_execution as real_stage_rescore_execution,
-    )
+    from app.services.evaluation_engine import \
+        stage_rescore_execution as real_stage_rescore_execution
 
     async def _noop_wake():
         return None
 
-    monkeypatch.setattr(
-        "app.services.orchestration_engine.notify_orchestration_wake", _noop_wake
-    )
+    monkeypatch.setattr("app.services.orchestration_engine.notify_orchestration_wake", _noop_wake)
 
     # The end state alone would also come from a two-phase commit through the
     # isolated ``enqueue_rescore`` wrapper. The spy proves staging runs
@@ -1132,38 +1054,26 @@ async def test_rescore_evaluation_run_stages_execution_atomically_with_the_run(
             )
             s.add(run)
             await s.flush()
-            s.add(
-                EvaluationResult(
-                    run_id=run.id, agent_output="hi", score=80.0
-                )
-            )
+            s.add(EvaluationResult(run_id=run.id, agent_output="hi", score=80.0))
             await s.commit()
 
-            await evaluations_api.rescore_evaluation_run(
-                run_id=str(run.id), user=admin, db=s
-            )
+            await evaluations_api.rescore_evaluation_run(run_id=str(run.id), user=admin, db=s)
 
             assert stage_calls == [s]
 
         # Fresh session: the status flip, the owner and the execution are all
         # committed.
         async with sm() as s2:
-            reloaded_run = (
-                await s2.execute(
-                    select(EvaluationRun).where(EvaluationRun.id == run.id)
-                )
-            ).scalar_one()
+            reloaded_run = (await s2.execute(select(EvaluationRun).where(EvaluationRun.id == run.id))).scalar_one()
             assert reloaded_run.status == "running"
             assert reloaded_run.owner_execution_id == staged[0].id
             assert reloaded_run.owner_execution_id != previous_owner
 
             executions = (
-                await s2.execute(
-                    select(OrchestrationExecution).where(
-                        OrchestrationExecution.adapter == "evaluation"
-                    )
-                )
-            ).scalars().all()
+                (await s2.execute(select(OrchestrationExecution).where(OrchestrationExecution.adapter == "evaluation")))
+                .scalars()
+                .all()
+            )
             assert len(executions) == 1
             assert executions[0].payload["kind"] == "rescore_runs"
             assert executions[0].payload["run_ids"] == [str(run.id)]
@@ -1187,9 +1097,7 @@ async def test_trigger_evaluation_commit_failure_leaves_nothing_persisted(
     async def _noop_wake():
         return None
 
-    monkeypatch.setattr(
-        "app.services.orchestration_engine.notify_orchestration_wake", _noop_wake
-    )
+    monkeypatch.setattr("app.services.orchestration_engine.notify_orchestration_wake", _noop_wake)
 
     sm, cleanup = await _make_db_full()
     try:
@@ -1219,28 +1127,22 @@ async def test_trigger_evaluation_commit_failure_leaves_nothing_persisted(
             s.commit = _failing_commit
 
             with pytest.raises(RuntimeError, match="simulated commit failure"):
-                await evaluations_api.trigger_evaluation(
-                    evaluation_id=str(evaluation_id), body=None, user=admin, db=s
-                )
+                await evaluations_api.trigger_evaluation(evaluation_id=str(evaluation_id), body=None, user=admin, db=s)
 
         # Had the run been committed on its own first, it would be visible here.
         async with sm() as s2:
             runs = (
-                await s2.execute(
-                    select(EvaluationRun).where(
-                        EvaluationRun.evaluation_id == evaluation_id
-                    )
-                )
-            ).scalars().all()
+                (await s2.execute(select(EvaluationRun).where(EvaluationRun.evaluation_id == evaluation_id)))
+                .scalars()
+                .all()
+            )
             assert runs == []
 
             executions = (
-                await s2.execute(
-                    select(OrchestrationExecution).where(
-                        OrchestrationExecution.adapter == "evaluation"
-                    )
-                )
-            ).scalars().all()
+                (await s2.execute(select(OrchestrationExecution).where(OrchestrationExecution.adapter == "evaluation")))
+                .scalars()
+                .all()
+            )
             assert executions == []
     finally:
         await cleanup()
@@ -1260,9 +1162,7 @@ async def test_rescore_evaluation_run_commit_failure_leaves_nothing_persisted(
     async def _noop_wake():
         return None
 
-    monkeypatch.setattr(
-        "app.services.orchestration_engine.notify_orchestration_wake", _noop_wake
-    )
+    monkeypatch.setattr("app.services.orchestration_engine.notify_orchestration_wake", _noop_wake)
 
     sm, cleanup = await _make_db_full()
     try:
@@ -1299,27 +1199,19 @@ async def test_rescore_evaluation_run_commit_failure_leaves_nothing_persisted(
             s.commit = _failing_commit
 
             with pytest.raises(RuntimeError, match="simulated commit failure"):
-                await evaluations_api.rescore_evaluation_run(
-                    run_id=str(run_id), user=admin, db=s
-                )
+                await evaluations_api.rescore_evaluation_run(run_id=str(run_id), user=admin, db=s)
 
         # A separate commit of the status flip would show "running" here; the
         # run must still be "completed".
         async with sm() as s2:
-            reloaded_run = (
-                await s2.execute(
-                    select(EvaluationRun).where(EvaluationRun.id == run_id)
-                )
-            ).scalar_one()
+            reloaded_run = (await s2.execute(select(EvaluationRun).where(EvaluationRun.id == run_id))).scalar_one()
             assert reloaded_run.status == "completed"
 
             executions = (
-                await s2.execute(
-                    select(OrchestrationExecution).where(
-                        OrchestrationExecution.adapter == "evaluation"
-                    )
-                )
-            ).scalars().all()
+                (await s2.execute(select(OrchestrationExecution).where(OrchestrationExecution.adapter == "evaluation")))
+                .scalars()
+                .all()
+            )
             assert executions == []
     finally:
         await cleanup()
@@ -1338,16 +1230,13 @@ async def test_scheduled_evaluation_staging_failure_does_not_kill_the_loop(
     evaluation never expires, so this needs real rows and a real session.
     """
     from app.services import autonomous
-    from app.services.evaluation_engine import (
-        stage_evaluation_execution as real_stage,
-    )
+    from app.services.evaluation_engine import \
+        stage_evaluation_execution as real_stage
 
     async def _noop_wake():
         return None
 
-    monkeypatch.setattr(
-        "app.services.orchestration_engine.notify_orchestration_wake", _noop_wake
-    )
+    monkeypatch.setattr("app.services.orchestration_engine.notify_orchestration_wake", _noop_wake)
 
     calls: list[str] = []
     fail_for: dict[str, str] = {}
@@ -1387,9 +1276,7 @@ async def test_scheduled_evaluation_staging_failure_does_not_kill_the_loop(
             await s.flush()
             for evaluation in (evaluation_a, evaluation_b):
                 await _linked_dataset(s, evaluation, family="STIX_BUNDLE")
-                s.add(
-                    EvaluationAgent(evaluation_id=evaluation.id, agent_id=agent.id)
-                )
+                s.add(EvaluationAgent(evaluation_id=evaluation.id, agent_id=agent.id))
             await s.commit()
             evaluation_a_id, evaluation_b_id = str(evaluation_a.id), str(evaluation_b.id)
             # Keyed to evaluation A's id, not call order: the query has no ORDER
@@ -1474,11 +1361,7 @@ async def test_a_bulk_re_run_of_no_baseline_is_refused_before_creating_anything(
             assert exc.value.detail == "No baseline runs selected"
             await s.rollback()
 
-            runs = (
-                await s.execute(
-                    select(EvaluationRun.id).where(EvaluationRun.evaluation_id == evaluation_id)
-                )
-            ).all()
+            runs = (await s.execute(select(EvaluationRun.id).where(EvaluationRun.evaluation_id == evaluation_id))).all()
             assert runs == []
     finally:
         await cleanup()
@@ -1502,9 +1385,7 @@ async def test_cancelling_a_run_cancels_the_execution_doing_the_work():
     sm, cleanup = await _make_db()
     try:
         # A live run owned by a running execution: the state a user cancels.
-        run_id, execution_id, _ = await _stranded_fixture(
-            sm, execution_state="running", execution_age_seconds=10
-        )
+        run_id, execution_id, _ = await _stranded_fixture(sm, execution_state="running", execution_age_seconds=10)
         async with sm() as s:
             run = await s.get(EvaluationRun, run_id)
             run.status = "running"
@@ -1525,8 +1406,7 @@ async def test_cancelling_a_run_cancels_the_execution_doing_the_work():
             "user is billed for work they cancelled"
         )
         assert execution.lease_owner is None, (
-            "the cancelled execution still carries a lease, so it can be "
-            "heartbeated as though it were live"
+            "the cancelled execution still carries a lease, so it can be heartbeated as though it were live"
         )
     finally:
         await cleanup()
@@ -1542,9 +1422,7 @@ async def test_cancelling_a_run_cancels_the_execution_doing_the_work():
         pytest.param("failed", "failed", False, id="a_run_with_no_recorded_end"),
     ],
 )
-async def test_cancelling_a_rescore_hands_the_run_back_as_it_was(
-    previous_status, expected_status, finished
-):
+async def test_cancelling_a_rescore_hands_the_run_back_as_it_was(previous_status, expected_status, finished):
     """A rescore re-judges a finished run's stored answers: cancelling it leaves the run
     as it was, its status, the timing of the run it re-judged and the failure of
     an earlier rescore included."""
@@ -1626,9 +1504,7 @@ async def test_cancelling_one_run_of_a_bulk_rescore_leaves_the_others_rescoring(
             await cancel_run(run_id=str(run_id), user=None, db=s)
 
         async with sm() as s:
-            statuses = {
-                rid: (await s.get(EvaluationRun, rid)).status for rid in (run_id, sibling_id)
-            }
+            statuses = {rid: (await s.get(EvaluationRun, rid)).status for rid in (run_id, sibling_id)}
             state = (await s.get(OrchestrationExecution, execution_id)).state
         assert statuses == {run_id: "completed", sibling_id: "running"}
         assert state == "running", "the cancel of one run stopped the whole batch"
@@ -1676,9 +1552,7 @@ async def test_deleting_a_run_stops_the_work_it_shares_with_no_other_run():
 
     sm, cleanup = await _make_db()
     try:
-        run_id, execution_id, _ = await _stranded_fixture(
-            sm, execution_state="running", execution_age_seconds=10
-        )
+        run_id, execution_id, _ = await _stranded_fixture(sm, execution_state="running", execution_age_seconds=10)
         async with sm() as s:
             admin = (await s.execute(select(User).where(User.email == "a@x.io"))).scalar_one()
             await evaluations_api.delete_run(run_id=str(run_id), user=admin, db=s)
@@ -1698,9 +1572,7 @@ async def test_deleting_an_evaluation_or_all_its_runs_stops_their_work(what):
 
     sm, cleanup = await _make_db()
     try:
-        run_id, owner_id, _ = await _stranded_fixture(
-            sm, execution_state="running", execution_age_seconds=10
-        )
+        run_id, owner_id, _ = await _stranded_fixture(sm, execution_state="running", execution_age_seconds=10)
         dispatch_id = uuid.uuid4()
         async with sm() as s:
             evaluation_id = (await s.get(EvaluationRun, run_id)).evaluation_id
@@ -1722,15 +1594,10 @@ async def test_deleting_an_evaluation_or_all_its_runs_stops_their_work(what):
                     evaluation_id=str(evaluation_id), user=admin, db=s, _ai_gate=None
                 )
             else:
-                await evaluations_api.delete_all_runs(
-                    evaluation_id=str(evaluation_id), user=admin, db=s
-                )
+                await evaluations_api.delete_all_runs(evaluation_id=str(evaluation_id), user=admin, db=s)
 
         async with sm() as s:
-            states = {
-                eid: (await s.get(OrchestrationExecution, eid)).state
-                for eid in (owner_id, dispatch_id)
-            }
+            states = {eid: (await s.get(OrchestrationExecution, eid)).state for eid in (owner_id, dispatch_id)}
         assert states == {owner_id: "cancelled", dispatch_id: "cancelled"}
     finally:
         await cleanup()
@@ -1782,16 +1649,12 @@ async def test_cancelling_a_run_closes_the_entries_it_stops(episode_status):
 
     sm, cleanup = await _make_db()
     try:
-        run_id, _, _ = await _stranded_fixture(
-            sm, execution_state="running", episodes=(episode_status,)
-        )
+        run_id, _, _ = await _stranded_fixture(sm, execution_state="running", episodes=(episode_status,))
         async with sm() as s:
             run = await s.get(EvaluationRun, run_id)
             run.status = "running"
             episode = (
-                await s.execute(
-                    select(EvaluationEpisode).where(EvaluationEpisode.run_id == run_id)
-                )
+                await s.execute(select(EvaluationEpisode).where(EvaluationEpisode.run_id == run_id))
             ).scalar_one()
             episode.callback_deadline = datetime.now(UTC) + timedelta(hours=1)
             episode.waiting_since = datetime.now(UTC)
@@ -1802,9 +1665,7 @@ async def test_cancelling_a_run_closes_the_entries_it_stops(episode_status):
 
         async with sm() as s:
             episode = (
-                await s.execute(
-                    select(EvaluationEpisode).where(EvaluationEpisode.run_id == run_id)
-                )
+                await s.execute(select(EvaluationEpisode).where(EvaluationEpisode.run_id == run_id))
             ).scalar_one()
 
         assert episode.status == "failed", (
@@ -1818,8 +1679,7 @@ async def test_cancelling_a_run_closes_the_entries_it_stops(episode_status):
         )
         assert episode.completed_at is not None
         assert episode.callback_deadline is None, (
-            "a terminal episode still carries a callback deadline, so the "
-            "timeout janitor can pick it up afterwards"
+            "a terminal episode still carries a callback deadline, so the timeout janitor can pick it up afterwards"
         )
     finally:
         await cleanup()
@@ -1831,22 +1691,16 @@ async def test_a_callback_arriving_after_a_cancellation_is_told_it_was_discarded
     """
     from app.api.v1.evaluations import cancel_run
     from app.services.evaluation_continuation import (
-        CallbackOutcome,
-        ConversationContinuationService,
-    )
+        CallbackOutcome, ConversationContinuationService)
 
     sm, cleanup = await _make_db()
     try:
-        run_id, _, _ = await _stranded_fixture(
-            sm, execution_state="running", episodes=("waiting_callback",)
-        )
+        run_id, _, _ = await _stranded_fixture(sm, execution_state="running", episodes=("waiting_callback",))
         async with sm() as s:
             run = await s.get(EvaluationRun, run_id)
             run.status = "running"
             episode = (
-                await s.execute(
-                    select(EvaluationEpisode).where(EvaluationEpisode.run_id == run_id)
-                )
+                await s.execute(select(EvaluationEpisode).where(EvaluationEpisode.run_id == run_id))
             ).scalar_one()
             episode.callback_deadline = datetime.now(UTC) + timedelta(hours=1)
             correlation_id = episode.correlation_id
@@ -1916,9 +1770,7 @@ async def test_a_claim_landing_during_a_cancellation_is_cancelled_too():
                 result = await inner_execute(statement, *args, **kwargs)
                 rendered = str(statement).lower()
                 # Right after the endpoint's own unlocked read of the run.
-                if not claimed and "from evaluation_runs" in rendered and (
-                    "for update" not in rendered
-                ):
+                if not claimed and "from evaluation_runs" in rendered and ("for update" not in rendered):
                     claimed.append(True)
                     async with sm() as worker:
                         await worker.execute(
@@ -1936,9 +1788,7 @@ async def test_a_claim_landing_during_a_cancellation_is_cancelled_too():
             request_session.execute = execute_then_let_the_claim_land
             await cancel_run(run_id=str(run_id), user=None, db=request_session)
 
-        assert claimed, (
-            "the claim never ran — this test is not exercising the race it names"
-        )
+        assert claimed, "the claim never ran — this test is not exercising the race it names"
 
         async with sm() as s:
             run = await s.get(EvaluationRun, run_id)
@@ -1967,9 +1817,7 @@ async def test_a_rescore_landing_after_a_cancellation_is_not_mistaken_for_the_cl
 
     sm, cleanup = await _make_db()
     try:
-        run_id, original_execution, _ = await _stranded_fixture(
-            sm, execution_state="running"
-        )
+        run_id, original_execution, _ = await _stranded_fixture(sm, execution_state="running")
         rescorer = uuid.uuid4()
         async with sm() as s:
             run = await s.get(EvaluationRun, run_id)
@@ -2011,8 +1859,7 @@ async def test_a_rescore_landing_after_a_cancellation_is_not_mistaken_for_the_cl
             original = await s.get(OrchestrationExecution, original_execution)
 
         assert original.state == "cancelled", (
-            "the run's own execution was not cancelled, so this test is not "
-            "exercising a real cancellation"
+            "the run's own execution was not cancelled, so this test is not exercising a real cancellation"
         )
         assert rescore_execution.state == "running", (
             f"the deliberate rescore's execution was {rescore_execution.state!r}: "
@@ -2052,9 +1899,7 @@ async def test_cancel_takes_the_execution_lock_before_it_touches_the_run():
                 emitted.append("EXECUTION")
             elif "evaluation_episodes" in sql and locks:
                 emitted.append("EPISODE")
-            elif "evaluation_runs" in sql and (
-                locks or sql.lstrip().startswith("update evaluation_runs")
-            ):
+            elif "evaluation_runs" in sql and (locks or sql.lstrip().startswith("update evaluation_runs")):
                 emitted.append("RUN")
 
         async with sm() as request_session:
@@ -2067,9 +1912,7 @@ async def test_cancel_takes_the_execution_lock_before_it_touches_the_run():
             try:
                 await cancel_run(run_id=str(run_id), user=None, db=request_session)
             finally:
-                sqlalchemy.event.remove(
-                    sync_engine, "before_cursor_execute", record
-                )
+                sqlalchemy.event.remove(sync_engine, "before_cursor_execute", record)
 
         # Collapse repeats; only the FIRST acquisition of each matters.
         seen: list[str] = []
@@ -2100,9 +1943,7 @@ async def test_cancelling_one_run_of_a_batch_does_not_stop_its_siblings():
 
     sm, cleanup = await _make_db()
     try:
-        run_id, execution_id, _ = await _stranded_fixture(
-            sm, execution_state="running", execution_age_seconds=10
-        )
+        run_id, execution_id, _ = await _stranded_fixture(sm, execution_state="running", execution_age_seconds=10)
         # The second run of the matrix: same evaluation, same execution, a
         # different model. Nobody cancelled this one.
         async with sm() as s:
@@ -2130,8 +1971,7 @@ async def test_cancelling_one_run_of_a_batch_does_not_stop_its_siblings():
             execution = await s.get(OrchestrationExecution, execution_id)
 
         assert run.status == "cancelled", (
-            f"the cancelled run reads {run.status!r} — the endpoint must still "
-            "mark the run the user actually cancelled"
+            f"the cancelled run reads {run.status!r} — the endpoint must still mark the run the user actually cancelled"
         )
         assert execution.state == "running", (
             f"the shared execution was {execution.state!r}. Cancelling it fires "
@@ -2140,8 +1980,7 @@ async def test_cancelling_one_run_of_a_batch_does_not_stop_its_siblings():
             "cancelled."
         )
         assert sibling.status == "running", (
-            f"the sibling reads {sibling.status!r}; cancelling a different run "
-            "must not touch it"
+            f"the sibling reads {sibling.status!r}; cancelling a different run must not touch it"
         )
     finally:
         await cleanup()
@@ -2206,7 +2045,9 @@ async def test_the_always_ask_route_reports_the_given_agents_and_skips_unknown_i
             )
 
         assert [a.id for a in seen] == [agent.id]
-        assert answer == {"agents": [{"agent_id": str(agent.id), "agent_name": "Analyst", "tools": ["search_knowledge"]}]}
+        assert answer == {
+            "agents": [{"agent_id": str(agent.id), "agent_name": "Analyst", "tools": ["search_knowledge"]}]
+        }
     finally:
         await cleanup()
 
@@ -2228,11 +2069,10 @@ async def test_the_always_ask_route_says_when_the_marks_cannot_be_read(monkeypat
 
 
 def test_the_always_ask_route_takes_a_bounded_number_of_agents():
-    from fastapi import FastAPI
-    from fastapi.testclient import TestClient
-
     from app.api.deps import require_admin
     from app.core.database import get_db
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
 
     app = FastAPI()
     app.include_router(evaluations_api.router, prefix="/evaluations")

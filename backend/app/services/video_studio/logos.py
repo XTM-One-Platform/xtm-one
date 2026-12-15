@@ -303,7 +303,9 @@ def locate(logo: Any, picture: Any) -> tuple[tuple[tuple[float, float], ...], fl
     sample = picture.convert("RGB")
     scale = min(1.0, FIND_SIDE / max(sample.size))
     if scale < 1.0:
-        sample = sample.resize((max(1, round(sample.width * scale)), max(1, round(sample.height * scale))), Image.Resampling.BOX)
+        sample = sample.resize(
+            (max(1, round(sample.width * scale)), max(1, round(sample.height * scale))), Image.Resampling.BOX
+        )
     pixels = np.asarray(sample, dtype=np.float64)
     grey = pixels @ np.array([0.299, 0.587, 0.114])
     height, width = grey.shape
@@ -346,9 +348,7 @@ def locate(logo: Any, picture: Any) -> tuple[tuple[tuple[float, float], ...], fl
 def _working_size(size: tuple[int, int], quads: list[Any]) -> tuple[int, int]:
     """The size the take is tracked at: each logo's longer side about :data:`TRACK_LOGO_SIDE`, within the take's own."""
     width, height = size
-    longest = min(
-        max(math.dist(q[0], q[1]) * width, math.dist(q[0], q[3]) * height, 1.0) for q in quads
-    )
+    longest = min(max(math.dist(q[0], q[1]) * width, math.dist(q[0], q[3]) * height, 1.0) for q in quads)
     scale = min(1.0, max(TRACK_LOGO_SIDE / longest, 0.25), TRACK_MAX_SIDE / max(width, height))
     return max(16, round(width * scale / 2) * 2), max(16, round(height * scale / 2) * 2)
 
@@ -461,9 +461,8 @@ def _local_warp(tracker: Any, homography: Any, origin: Any, size: tuple[int, int
     (:func:`_folds`) is no surface at all: one quad draws either.
     """
     import numpy as np
-    from scipy.interpolate import RBFInterpolator
-
     from app.services.video_studio.tracking import project
+    from scipy.interpolate import RBFInterpolator
 
     reference, current = np.asarray(tracker.reference_points, dtype=float), np.asarray(tracker.points, dtype=float)
     if len(reference) < 12:
@@ -471,13 +470,17 @@ def _local_warp(tracker: Any, homography: Any, origin: Any, size: tuple[int, int
     residual = current - project(homography, reference)
     vertices = _mesh_vertices(origin, MESH_CELLS).reshape(-1, 2)
     try:
-        field_ = RBFInterpolator(reference, residual, kernel="thin_plate_spline", smoothing=float(len(reference)), degree=1)
+        field_ = RBFInterpolator(
+            reference, residual, kernel="thin_plate_spline", smoothing=float(len(reference)), degree=1
+        )
         shift = field_(vertices)
     except (np.linalg.LinAlgError, ValueError):
         return None
     if float(np.abs(shift).max(initial=0.0)) < FLAT_RESIDUAL:
         return None
-    moved = ((project(homography, vertices) + shift) / np.array(size, dtype=float)).reshape(MESH_CELLS + 1, MESH_CELLS + 1, 2)
+    moved = ((project(homography, vertices) + shift) / np.array(size, dtype=float)).reshape(
+        MESH_CELLS + 1, MESH_CELLS + 1, 2
+    )
     return None if _folds(moved) else moved
 
 
@@ -555,7 +558,6 @@ def _on_logo(tracker: Any, origin: Any) -> int:
 def _following(start_rgb: Any, reference: Any, quad: Any, logo: Logo) -> _Following:
     """A logo to follow from its *quad* (working pixels) on the start frame (*start_rgb*, its grey *reference*)."""
     import numpy as np
-
     from app.services.video_studio.pictures import quad_size
 
     width, height = quad_size(tuple((float(x), float(y)) for x, y in quad))
@@ -582,8 +584,8 @@ def _rectified(pixels: Any, quad: Any, size: tuple[int, int]) -> Any:
     grey (answered as float grey levels); ``None`` for a quad in a line.
     """
     import numpy as np
-
-    from app.services.video_studio.tracking import fit_homography, project, sample
+    from app.services.video_studio.tracking import (fit_homography, project,
+                                                    sample)
 
     width, height = size
     rectangle = np.array([[0.0, 0.0], [width, 0.0], [width, height], [0.0, height]])
@@ -643,9 +645,8 @@ def _search(rgb: Any, one: _Following, *, whole: bool) -> tuple[Any, float] | No
     :data:`MIN_MATCH` is not it.
     """
     import numpy as np
-    from PIL import Image
-
     from app.services.video_studio.pictures import quad_size
+    from PIL import Image
 
     if one.colours is None:
         return None
@@ -662,7 +663,9 @@ def _search(rgb: Any, one: _Following, *, whole: bool) -> tuple[Any, float] | No
     shrink = SEARCH_SHRINK if whole else 1.0
     window = Image.fromarray(np.ascontiguousarray(rgb[y0:y1, x0:x1]), "RGB")
     if shrink < 1.0:
-        window = window.resize((max(1, round(window.width * shrink)), max(1, round(window.height * shrink))), Image.Resampling.BOX)
+        window = window.resize(
+            (max(1, round(window.width * shrink)), max(1, round(window.height * shrink))), Image.Resampling.BOX
+        )
     pixels = np.asarray(window, dtype=np.float64)
     source = Image.fromarray(one.colours, "RGB").convert("RGBA")
     best: tuple[float, int, int, tuple[int, int], tuple[float, float], float] | None = None
@@ -690,7 +693,9 @@ def _search(rgb: Any, one: _Following, *, whole: bool) -> tuple[Any, float] | No
     centre = np.array([(x + template_w / 2) / shrink + x0, (y + template_h / 2) / shrink + y0])
     a = math.radians(angle)
     rotation = np.array([[math.cos(a), math.sin(a)], [-math.sin(a), math.cos(a)]])
-    half = np.array([[-quad_w / 2, -quad_h / 2], [quad_w / 2, -quad_h / 2], [quad_w / 2, quad_h / 2], [-quad_w / 2, quad_h / 2]])
+    half = np.array(
+        [[-quad_w / 2, -quad_h / 2], [quad_w / 2, -quad_h / 2], [quad_w / 2, quad_h / 2], [-quad_w / 2, quad_h / 2]]
+    )
     return centre + half @ rotation.T, round(score, 3)
 
 
@@ -707,9 +712,8 @@ def _follow(one: _Following, rgb: Any, grey: Any, index: int, size: tuple[int, i
     take; one turning away fades out on where it was going.
     """
     import numpy as np
-    from PIL import Image
-
     from app.services.video_studio.tracking import convex, project
+    from PIL import Image
 
     scale = np.array(size, dtype=float)
     chosen: tuple[Any, Any] | None = None
@@ -798,10 +802,9 @@ async def _track(
     its surface; one that turned away fades out and is drawn nowhere.
     """
     import numpy as np
-    from PIL import Image
-
     from app.services.video_studio import encoder
     from app.services.video_studio.tracking import luma
+    from PIL import Image
 
     width, height = size
     start_rgb = np.asarray(start.convert("RGB").resize(size, Image.Resampling.BOX))
@@ -853,7 +856,8 @@ def _settled(track: list[Placement | None], size: tuple[int, int]) -> tuple[list
             locked = None
         ahead = out[index : index + REST_FRAMES]
         if len(ahead) == REST_FRAMES and all(
-            other is not None and _corner_shift(other.quad * scale, place.quad * scale) <= REST_PIXELS for other in ahead
+            other is not None and _corner_shift(other.quad * scale, place.quad * scale) <= REST_PIXELS
+            for other in ahead
         ):
             locked = place
     return out, kept
@@ -867,10 +871,9 @@ def _signed_area(corners: Any) -> float:
 def _mesh_layer(picture: Any, mesh: Any, size: tuple[int, int]) -> Any:
     """*picture* drawn cell by cell onto *mesh* (0-1 vertices) in a frame of *size*: a ``screen_insert.Warped``, or ``None``."""
     import numpy as np
-    from PIL import Image, ImageDraw
-
     from app.services.video_studio import screen_insert
     from app.services.video_studio.pictures import perspective_coefficients
+    from PIL import Image, ImageDraw
 
     width, height = size
     points = np.asarray(mesh, dtype=float) * np.array([width, height], dtype=float)
@@ -884,7 +887,12 @@ def _mesh_layer(picture: Any, mesh: Any, size: tuple[int, int]) -> Any:
     layer = Image.new("RGBa", (x1 - x0, y1 - y0), (0, 0, 0, 0))
     for row in range(cells):
         for column in range(cells):
-            corners = [points[row, column], points[row, column + 1], points[row + 1, column + 1], points[row + 1, column]]
+            corners = [
+                points[row, column],
+                points[row, column + 1],
+                points[row + 1, column + 1],
+                points[row + 1, column],
+            ]
             low = np.floor(np.min(corners, axis=0)).astype(int)
             high = np.ceil(np.max(corners, axis=0)).astype(int) + 1
             bx0, by0 = max(int(low[0]), x0), max(int(low[1]), y0)
@@ -895,9 +903,15 @@ def _mesh_layer(picture: Any, mesh: Any, size: tuple[int, int]) -> Any:
             if abs(_signed_area(local)) < 0.5:
                 # A cell folded flat (its corners in a line) covers nothing to draw.
                 continue
-            coefficients = screen_insert.shift_source(perspective_coefficients(local, cell_w, cell_h), column * cell_w, row * cell_h)
+            coefficients = screen_insert.shift_source(
+                perspective_coefficients(local, cell_w, cell_h), column * cell_w, row * cell_h
+            )
             piece = source.transform(
-                (bx1 - bx0, by1 - by0), Image.Transform.PERSPECTIVE, coefficients, resample=Image.Resampling.BILINEAR, fillcolor=(0, 0, 0, 0)
+                (bx1 - bx0, by1 - by0),
+                Image.Transform.PERSPECTIVE,
+                coefficients,
+                resample=Image.Resampling.BILINEAR,
+                fillcolor=(0, 0, 0, 0),
             )
             mask = Image.new("L", piece.size, 0)
             ImageDraw.Draw(mask).polygon(list(local), fill=255, outline=255)
@@ -917,7 +931,9 @@ def _thumbnail(frame: Any, box: tuple[int, int, int, int], alpha: Any | None = N
     grey = np.asarray(region.resize(size, Image.Resampling.BOX), dtype=np.float64)
     if alpha is None:
         return grey, None
-    weight = np.asarray(Image.fromarray(np.ascontiguousarray(alpha), "L").resize(size, Image.Resampling.BOX), dtype=np.float64)
+    weight = np.asarray(
+        Image.fromarray(np.ascontiguousarray(alpha), "L").resize(size, Image.Resampling.BOX), dtype=np.float64
+    )
     return grey, weight / 255.0
 
 
@@ -949,7 +965,6 @@ async def _verify(
     the logo check's ``similarity``.
     """
     import numpy as np
-
     from app.services.video_studio import encoder
 
     index = compared = 0
@@ -995,8 +1010,8 @@ async def composite(video_path: str, out_path: str, logos: list[Logo], start: An
     failing it.
     """
     import numpy as np
-
-    from app.services.video_studio import encoder, logo_integration, screen_insert
+    from app.services.video_studio import (encoder, logo_integration,
+                                           screen_insert)
 
     info = await encoder.probe(video_path)
     width, height = int(getattr(info, "width", 0) or 0), int(getattr(info, "height", 0) or 0)
@@ -1021,7 +1036,9 @@ async def composite(video_path: str, out_path: str, logos: list[Logo], start: An
     if not placed or width < 16 or height < 16:
         return Composited(0, [], notes)
     size = _working_size((width, height), [quad for _logo, quad in placed])
-    followed = await _track(video_path, start, [quad for _logo, quad in placed], size, fps, [logo for logo, _q in placed])
+    followed = await _track(
+        video_path, start, [quad for _logo, quad in placed], size, fps, [logo for logo, _q in placed]
+    )
     settled = [_settled(track, size) for track in followed]
     tracks = [track for track, _kept in settled]
     curved = [sum(1 for place in track if place is not None and place.mesh is not None) for track in tracks]
@@ -1059,7 +1076,9 @@ async def composite(video_path: str, out_path: str, logos: list[Logo], start: An
         return frame.tobytes()
 
     frames = await encoder.transform_frames(video_path, out_path, draw, width=width, height=height, fps=fps)
-    compared, lowest = await _verify(out_path, expected, [logo for logo, _q in placed], width=width, height=height, fps=fps)
+    compared, lowest = await _verify(
+        out_path, expected, [logo for logo, _q in placed], width=width, height=height, fps=fps
+    )
     duplicate, sampled = await find_duplicates(
         out_path, [logo for logo, _q in placed], tracks, width=width, height=height, fps=fps
     )
@@ -1087,7 +1106,9 @@ async def composite(video_path: str, out_path: str, logos: list[Logo], start: An
                 f"and not drawn while it faces away ({turned} frame{'s' if turned != 1 else ''})."
             )
         if kept:
-            notes.append(f"{name} rests: kept where its first still frame shows it ({kept} frame{'s' if kept != 1 else ''}).")
+            notes.append(
+                f"{name} rests: kept where its first still frame shows it ({kept} frame{'s' if kept != 1 else ''})."
+            )
     shown_frames = sum(1 for track in tracks for place in track if place is not None and place.opacity > 0)
     measures = {
         "presence": {"frames": frames, "drawn_frames": shown_frames, "logos": len(placed)},
@@ -1130,7 +1151,9 @@ def _drawn_already(logo: Logo, quad: Any, placed: list[tuple[Logo, Any]]) -> str
     box = np.asarray(quad, dtype=float)
     low, high = box.min(axis=0), box.max(axis=0)
     for other, other_quad in placed:
-        if other.picture.size != logo.picture.size or not np.array_equal(np.asarray(other.picture.convert("RGBA")), pixels):
+        if other.picture.size != logo.picture.size or not np.array_equal(
+            np.asarray(other.picture.convert("RGBA")), pixels
+        ):
             continue
         corners = np.asarray(other_quad, dtype=float)
         other_low, other_high = corners.min(axis=0), corners.max(axis=0)
@@ -1144,9 +1167,8 @@ def _drawn_already(logo: Logo, quad: Any, placed: list[tuple[Logo, Any]]) -> str
 def _faded(warped: Any, opacity: float) -> Any:
     """*warped* (``screen_insert.Warped``) drawn at *opacity*: its alpha scaled."""
     import numpy as np
-    from PIL import Image
-
     from app.services.video_studio import screen_insert
+    from PIL import Image
 
     pixels = np.asarray(warped.image.convert("RGBA")).copy()
     pixels[..., 3] = np.round(pixels[..., 3].astype(np.float32) * float(opacity)).astype(np.uint8)
@@ -1180,9 +1202,8 @@ def matches(frame: Any, logo: Any, quad: Any) -> list[tuple[tuple[float, float, 
     by its shape from :data:`MIN_SHAPE_MATCH`, as :func:`locate` finds it.
     """
     import numpy as np
-    from PIL import Image
-
     from app.services.video_studio.pictures import quad_size
+    from PIL import Image
 
     width, height = quad_size(tuple((float(x), float(y)) for x, y in quad))
     scale = min(2.0, DUPLICATE_LOGO_SIDE / max(width, height, 1.0))
@@ -1219,7 +1240,6 @@ async def find_duplicates(
     show twice). The duplicate carries that frame, every place outlined.
     """
     import numpy as np
-
     from app.services.video_studio import encoder
 
     drawn = [[index for index, place in enumerate(track) if place is not None] for track in tracks]
@@ -1240,7 +1260,12 @@ async def find_duplicates(
                     if len(places) > 1:
                         boxes = tuple(tuple(round(v, 4) for v in box) for box, _score in places)
                         outlines = [
-                            [(x0 * width, y0 * height), (x1 * width, y0 * height), (x1 * width, y1 * height), (x0 * width, y1 * height)]
+                            [
+                                (x0 * width, y0 * height),
+                                (x1 * width, y0 * height),
+                                (x1 * width, y1 * height),
+                                (x0 * width, y1 * height),
+                            ]
                             for x0, y0, x1, y1 in boxes
                         ]
                         shown = await asyncio.to_thread(_frame_jpeg, frame, *outlines)
@@ -1258,7 +1283,9 @@ def _played_at(scene: dict, seconds: float, *, offset: float, span: tuple[float,
     """
     from app.services.video_studio import timeline
 
-    footage = scene.get("backdrop") if scene.get("type") == "statement" and isinstance(scene.get("backdrop"), dict) else scene
+    footage = (
+        scene.get("backdrop") if scene.get("type") == "statement" and isinstance(scene.get("backdrop"), dict) else scene
+    )
     time_map = [tuple(point) for point in footage.get("time_map") or []]
     if time_map and not time_map[0][1] - 1e-3 <= seconds <= time_map[-1][1] + 1e-3:
         return None
@@ -1272,7 +1299,12 @@ def _played_at(scene: dict, seconds: float, *, offset: float, span: tuple[float,
 
 
 def integration_findings(
-    document: dict, shots: dict[str, str], checks: dict[str, dict], *, offset: float = 0.0, span: tuple[float, float] | None = None
+    document: dict,
+    shots: dict[str, str],
+    checks: dict[str, dict],
+    *,
+    offset: float = 0.0,
+    span: tuple[float, float] | None = None,
 ) -> list[tuple[Any, str | None]]:
     """A ``logo_not_integrated`` finding for each scene of *document* playing a take whose logo reads as a sticker.
 
@@ -1285,7 +1317,9 @@ def integration_findings(
     audio's: the next render is refused.
     """
     from app.services.video_studio import logo_integration
-    from app.services.video_studio.render_checks import FAIL, LOGO_NOT_INTEGRATED, Finding, clock
+    from app.services.video_studio.render_checks import (FAIL,
+                                                         LOGO_NOT_INTEGRATED,
+                                                         Finding, clock)
 
     out: list[tuple[Any, str | None]] = []
     for scene in document.get("scenes") or []:
@@ -1310,7 +1344,7 @@ def integration_findings(
                     f"({logo_integration.MEASURE_WORDS.get(measure, measure)}, integration score "
                     f"{float(integration.get('score') or 0.0):.2f} under {logo_integration.MIN_SCORE:g}; frame "
                     f"{integration.get('frame')} of the shot, {seconds:.2f} s) - generate the shot again with a model "
-                    "that takes the logo as a picture, or accept it flat (ingredients_quality: \"flat\")",
+                    'that takes the logo as a picture, or accept it flat (ingredients_quality: "flat")',
                     FAIL,
                     {
                         "clip_id": shots.get(sid or ""),
@@ -1555,7 +1589,9 @@ def brand_marks_on(
     sample = _rgb(frame)
     scale = min(1.0, FIND_SIDE / max(sample.size))
     if scale < 1.0:
-        sample = sample.resize((max(1, round(sample.width * scale)), max(1, round(sample.height * scale))), Image.Resampling.BOX)
+        sample = sample.resize(
+            (max(1, round(sample.width * scale)), max(1, round(sample.height * scale))), Image.Resampling.BOX
+        )
     pixels = np.asarray(sample, dtype=np.float64)
     spectra = _FrameSpectra(pixels, templates)
     smaller: list[tuple[int, _FrameSpectra]] = []
@@ -1699,7 +1735,9 @@ def watermark_on(
         w, h = round(mark_w * zoom * factor), round(mark_h * zoom * factor)
         if w < 8 or h < 8 or w >= width or h >= height:
             continue
-        scores = _correlation(grey, _grey_over_neutral(mark, (w, h))) if flat else _colour_correlation(pixels, mark, (w, h))
+        scores = (
+            _correlation(grey, _grey_over_neutral(mark, (w, h))) if flat else _colour_correlation(pixels, mark, (w, h))
+        )
         if scores is None:
             continue
         index = int(np.argmax(scores))
@@ -1779,7 +1817,9 @@ def mark_matched_in(frame: Any, mark: Any, box: tuple[float, float, float, float
         h = round(w * mark.height / max(mark.width, 1))
         if w < 8 or h < 8 or w > width or h > height:
             continue
-        scores = _correlation(grey, _grey_over_neutral(mark, (w, h))) if flat else _colour_correlation(pixels, mark, (w, h))
+        scores = (
+            _correlation(grey, _grey_over_neutral(mark, (w, h))) if flat else _colour_correlation(pixels, mark, (w, h))
+        )
         if scores is None:
             continue
         scores = np.nan_to_num(scores, nan=-1.0, posinf=-1.0, neginf=-1.0)
@@ -1810,8 +1850,10 @@ def page_draws_brand(document: dict, scene: dict, *, overlay: str | None = None)
     if overlay or scene_watermarked(document, scene):
         return True
     kind = scene.get("type")
-    return kind in ("title", "outro") or bool(kind == "statement" and scene.get("show_logo")) or bool(
-        kind == "motion" and scene.get("brands")
+    return (
+        kind in ("title", "outro")
+        or bool(kind == "statement" and scene.get("show_logo"))
+        or bool(kind == "motion" and scene.get("brands"))
     )
 
 
@@ -1882,7 +1924,8 @@ def duplicate_logo_finding(
     ``mark``) that overlay dropped, else the watermark off on that scene when it is on, else, when a place sits over a
     kept region, that region named (the start picture itself shows the mark there: a new take re-applies it), else the
     shot generated again with one logo; ``None`` with one place or none."""
-    from app.services.video_studio.render_checks import DUPLICATE_LOGO, FAIL, Finding, clock
+    from app.services.video_studio.render_checks import (DUPLICATE_LOGO, FAIL,
+                                                         Finding, clock)
 
     if len(places) < 2:
         return None
@@ -1951,7 +1994,10 @@ def boxed_frame_jpeg(frame: Any, boxes: list[tuple[float, float, float, float]])
 
     rgb = np.asarray(frame.convert("RGB")) if hasattr(frame, "convert") else np.asarray(frame)
     height, width = rgb.shape[:2]
-    outlines = [((x0 * width, y0 * height), (x1 * width, y0 * height), (x1 * width, y1 * height), (x0 * width, y1 * height)) for x0, y0, x1, y1 in boxes]
+    outlines = [
+        ((x0 * width, y0 * height), (x1 * width, y0 * height), (x1 * width, y1 * height), (x0 * width, y1 * height))
+        for x0, y0, x1, y1 in boxes
+    ]
     boxed = Image.open(io.BytesIO(_frame_jpeg(rgb, *outlines))).convert("RGB")
     picture = Image.fromarray(np.ascontiguousarray(rgb), "RGB")
     crops = []
@@ -1986,7 +2032,12 @@ def boxed_frame_jpeg(frame: Any, boxes: list[tuple[float, float, float, float]])
 
 
 def duplicate_findings(
-    document: dict, shots: dict[str, str], checks: dict[str, dict], *, offset: float = 0.0, span: tuple[float, float] | None = None
+    document: dict,
+    shots: dict[str, str],
+    checks: dict[str, dict],
+    *,
+    offset: float = 0.0,
+    span: tuple[float, float] | None = None,
 ) -> list[tuple[Any, str | None]]:
     """A ``logo_duplicated`` finding for each scene of *document* playing a take whose logo shows twice.
 
@@ -1999,7 +2050,8 @@ def duplicate_findings(
     file id of the take's frame (``frame_file_id``), stored again as a file
     of the render. A failure like the audio's: the next render is refused.
     """
-    from app.services.video_studio.render_checks import FAIL, LOGO_DUPLICATED, Finding, clock
+    from app.services.video_studio.render_checks import (FAIL, LOGO_DUPLICATED,
+                                                         Finding, clock)
 
     out: list[tuple[Any, str | None]] = []
     for scene in document.get("scenes") or []:
@@ -2034,5 +2086,3 @@ def duplicate_findings(
             )
         )
     return out
-
-

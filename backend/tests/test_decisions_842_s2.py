@@ -12,13 +12,12 @@ import uuid
 from pathlib import Path
 
 import pytest
-from fastapi import HTTPException
-
 from app.models import decision_hooks as hooks
 from app.models.decision import DECISION_KINDS, SOURCE_TYPES, public_id
 from app.services import decision_links as links
 from app.services import decision_router as router
 from app.services.notification_feed import NOTIFICATION_KINDS
+from fastapi import HTTPException
 
 APP_TSX = Path(__file__).resolve().parents[2] / "frontend" / "src" / "App.tsx"
 # Fixed, so pytest-xdist workers collect the same parametrize ids.
@@ -271,9 +270,8 @@ async def test_the_flow_run_engine_receives_the_actor(monkeypatch: pytest.Monkey
     from types import SimpleNamespace
     from typing import Any, cast
 
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.api.v1 import flow_runs as flow_runs_api
+    from sqlalchemy.ext.asyncio import AsyncSession
 
     seen: list[tuple[str, str, str | None]] = []
 

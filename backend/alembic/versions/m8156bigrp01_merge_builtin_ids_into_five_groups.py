@@ -34,7 +34,6 @@ import json
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-
 from alembic import op
 
 revision: str = "m8156bigrp01"
@@ -130,7 +129,8 @@ def downgrade_selection(ids: list[str], allowed: dict | None) -> tuple[list[str]
     as they are. Pure, so ````app.core.migration_builtin_fold`` (frozen; the runtime refuses former ids since #5257)`` pins it
     against the upgrade.
     """
-    from app.core.migration_builtin_fold import alias_scoped_functions, runtime_builtin_tool_ids
+    from app.core.migration_builtin_fold import (alias_scoped_functions,
+                                                 runtime_builtin_tool_ids)
 
     allowed = dict(allowed or {})
     out: list[str] = []

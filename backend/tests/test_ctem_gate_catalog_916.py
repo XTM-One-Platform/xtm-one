@@ -21,19 +21,17 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
-from app.agents.builtin_fleet_docs import (
-    BUILTIN_FLEET_STRUCTURED,
-    CTEM_GATE_KEYS,
-    CTEM_MOBILIZE_GATE,
-    CTEM_SCOPING_GATE,
-    CTEM_VALIDATION_GATE,
-    PIR_GATE_KEYS,
-)
-from app.agents.fleet_seed import SEEDED_FLEET_AUTONOMY_LEVEL, _seed_approval_gates
+from app.agents.builtin_fleet_docs import (BUILTIN_FLEET_STRUCTURED,
+                                           CTEM_GATE_KEYS, CTEM_MOBILIZE_GATE,
+                                           CTEM_SCOPING_GATE,
+                                           CTEM_VALIDATION_GATE, PIR_GATE_KEYS)
+from app.agents.fleet_seed import (SEEDED_FLEET_AUTONOMY_LEVEL,
+                                   _seed_approval_gates)
 from app.agents.seed import SEED_DATA_DIR
-from app.services.fleet_autonomy import AUTONOMY_LEVELS, effective_gates, gate_catalog, gated_tool_rules
-from app.services.fleets import BUILTIN_FLEET_WRITABLE_FIELDS, ensure_builtin_fleet_writable
+from app.services.fleet_autonomy import (AUTONOMY_LEVELS, effective_gates,
+                                         gate_catalog, gated_tool_rules)
+from app.services.fleets import (BUILTIN_FLEET_WRITABLE_FIELDS,
+                                 ensure_builtin_fleet_writable)
 
 _LOOP_FLEETS = ("ctem-loop", "ctem-vuln-prioritization", "ctem-ai-security", "ctem-third-party-risk")
 _TICKET_TOOLS = {"create_jira_issue", "create_servicenow_incident", "create_servicenow_change", "sync_ctem_case_ticket"}

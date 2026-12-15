@@ -14,13 +14,13 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
-import pytest
-
 import app.models  # noqa: F401 - every table, for ALL_TABLES
+import pytest
 from app.models.agent import Agent
 from app.models.user import User
 from app.services import work_item as wi_service
-from app.services.company_managed_writes import CompanyManagedWriter, agent_writer, person_writer
+from app.services.company_managed_writes import (CompanyManagedWriter,
+                                                 agent_writer, person_writer)
 from app.services.workspaces import create_workspace
 from tests.scratch_database import ALL_TABLES, scratch_database
 

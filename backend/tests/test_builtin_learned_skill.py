@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import pytest
-
 from app.services import builtin_learned_skill as learned
 
 
@@ -156,7 +155,9 @@ def test_name_tags_and_freeze():
 
 async def test_tool_is_offered_to_built_ins_only(monkeypatch):
     from app.core.config import settings
-    from app.services.builtin_tools import LEARNED_LESSON_TOOL, build_learned_lesson_tool, offers_learned_lesson_tool
+    from app.services.builtin_tools import (LEARNED_LESSON_TOOL,
+                                            build_learned_lesson_tool,
+                                            offers_learned_lesson_tool)
 
     monkeypatch.setattr(type(settings), "is_copilot_like", property(lambda self: False), raising=False)
     assert await offers_learned_lesson_tool(is_builtin=True)
@@ -172,7 +173,8 @@ async def test_learned_skill_is_owned_by_the_company_owner_not_the_author(monkey
     from types import SimpleNamespace
 
     from app.api.v1 import helpers
-    from app.services import builtin_customer_layer, organizations, skill_versioning
+    from app.services import (builtin_customer_layer, organizations,
+                              skill_versioning)
 
     owner_id, author_id = uuid.uuid4(), uuid.uuid4()
     versions: list = []

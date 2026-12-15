@@ -15,10 +15,9 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from app.models.assignment import AssignmentRun
 from sqlalchemy import select
 from sqlalchemy.dialects import postgresql
-
-from app.models.assignment import AssignmentRun
 
 _APP = Path(__file__).resolve().parents[1] / "app"
 

@@ -11,12 +11,13 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.agents.builtin_fleets import BUILTIN_FLEETS
 from app.api.v1.integration_catalog import PROVIDER_CATALOG
-from app.integrations.providers.defender import build_tools as defender_build_tools
+from app.integrations.providers.defender import \
+    build_tools as defender_build_tools
 from app.services import fleet_capability_slots as slots
-from app.services.fleet_capability_slots import IntegrationRef, SlotBindingRefusedError
+from app.services.fleet_capability_slots import (IntegrationRef,
+                                                 SlotBindingRefusedError)
 from app.tools.base import CallableToolExecutor
 
 _CATALOG = {
@@ -206,7 +207,9 @@ def test_the_web_research_skill_and_personas_are_seeded() -> None:
     """#2728: the skill is bound to every slot holder, and each persona points to it."""
     from pathlib import Path
 
-    from app.agents.builtin_agents import _BUILTIN_WEB_SEARCH_AGENT_SLUGS, BUILTIN_SKILLS, CTEM_WEB_RESEARCH_AGENT_SLUGS
+    from app.agents.builtin_agents import (_BUILTIN_WEB_SEARCH_AGENT_SLUGS,
+                                           BUILTIN_SKILLS,
+                                           CTEM_WEB_RESEARCH_AGENT_SLUGS)
 
     skill = next(s for s in BUILTIN_SKILLS if s["slug"] == "ctem-web-research")
     assert set(skill["bind_to_agent_slugs"]) == set(CTEM_WEB_RESEARCH_AGENT_SLUGS)

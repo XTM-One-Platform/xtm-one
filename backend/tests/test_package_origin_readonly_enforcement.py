@@ -3,16 +3,15 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
-import pytest
-from fastapi import HTTPException
-from sqlalchemy.dialects import postgresql
-
 import app.api.v1.custom_tools as custom_tools_mod
 import app.api.v1.helpers as api_helpers
 import app.api.v1.knowledge_bases as kb_mod
+import pytest
 from app.api.v1 import platform_settings_helpers
 from app.api.v1.schemas.custom_tool import CustomToolUpdate
 from app.api.v1.schemas.knowledge_base import CreateSyncSourceRequest
+from fastapi import HTTPException
+from sqlalchemy.dialects import postgresql
 
 
 class _Rows:
@@ -62,9 +61,7 @@ class _ScriptedDB:
         ),
     ],
 )
-async def test_the_shared_gate_refuses_only_a_package_installed_entity(
-    error_gate, assert_gate, subject
-):
+async def test_the_shared_gate_refuses_only_a_package_installed_entity(error_gate, assert_gate, subject):
     """One gate for every write surface: the string the agent tools
     return and the 403 the REST routes raise are the same answer."""
     entity_id = uuid.uuid4()
@@ -88,9 +85,7 @@ async def test_create_sync_source_blocks_package_origin_kb(monkeypatch):
     db = AsyncMock()
 
     monkeypatch.setattr(kb_mod, "get_user_knowledge_base", AsyncMock(return_value=kb))
-    monkeypatch.setattr(
-        api_helpers, "is_package_origin_knowledge_base", AsyncMock(return_value=True)
-    )
+    monkeypatch.setattr(api_helpers, "is_package_origin_knowledge_base", AsyncMock(return_value=True))
     monkeypatch.setattr(kb_mod, "require_admin_for_company_managed", MagicMock())
 
     body = CreateSyncSourceRequest(
@@ -117,9 +112,7 @@ async def test_update_custom_tool_blocks_package_origin(monkeypatch):
         "get_manageable_entity",
         AsyncMock(return_value=tool),
     )
-    monkeypatch.setattr(
-        api_helpers, "is_package_origin_custom_tool", AsyncMock(return_value=True)
-    )
+    monkeypatch.setattr(api_helpers, "is_package_origin_custom_tool", AsyncMock(return_value=True))
 
     with pytest.raises(HTTPException, match="imported from skill packages cannot be modified"):
         await custom_tools_mod.update_custom_tool(
@@ -143,9 +136,7 @@ async def test_delete_custom_tool_blocks_package_origin(monkeypatch):
         "get_manageable_entity",
         AsyncMock(return_value=tool),
     )
-    monkeypatch.setattr(
-        api_helpers, "is_package_origin_custom_tool", AsyncMock(return_value=True)
-    )
+    monkeypatch.setattr(api_helpers, "is_package_origin_custom_tool", AsyncMock(return_value=True))
 
     with pytest.raises(HTTPException, match="imported from skill packages cannot be deleted"):
         await custom_tools_mod.delete_custom_tool(
@@ -198,10 +189,11 @@ async def test_global_documents_say_which_rows_a_skill_package_installed(monkeyp
 
     page = await _global_documents(db)
 
-    assert [
-        (item.knowledge_base_id, item.knowledge_base_is_package_origin)
-        for item in page.items
-    ] == [(str(package_kb), True), (str(package_kb), True), (str(plain_kb), False)]
+    assert [(item.knowledge_base_id, item.knowledge_base_is_package_origin) for item in page.items] == [
+        (str(package_kb), True),
+        (str(package_kb), True),
+        (str(plain_kb), False),
+    ]
     assert len(db.statements) == 3  # count, page, one origin lookup
 
     empty = _ScriptedDB(_Rows([0]), _Rows([]))
@@ -214,9 +206,7 @@ def _stub_reembed_all(monkeypatch) -> AsyncMock:
     monkeypatch.setattr(
         platform_settings_helpers,
         "get_platform_settings",
-        AsyncMock(
-            return_value=SimpleNamespace(embedding_model="model", embedding_dimensions=768)
-        ),
+        AsyncMock(return_value=SimpleNamespace(embedding_model="model", embedding_dimensions=768)),
     )
     monkeypatch.setattr(kb_mod, "get_user_group_ids", AsyncMock(return_value=[]))
     enqueued = AsyncMock()
@@ -226,9 +216,7 @@ def _stub_reembed_all(monkeypatch) -> AsyncMock:
 
 
 async def _reembed_all(db: _ScriptedDB) -> dict:
-    return await kb_mod.reprocess_all_stale(
-        user=SimpleNamespace(id=uuid.uuid4(), is_admin=True), db=db, _ai_gate=None
-    )
+    return await kb_mod.reprocess_all_stale(user=SimpleNamespace(id=uuid.uuid4(), is_admin=True), db=db, _ai_gate=None)
 
 
 @pytest.mark.asyncio

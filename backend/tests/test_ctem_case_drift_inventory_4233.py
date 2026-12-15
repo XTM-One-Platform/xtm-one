@@ -9,7 +9,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_case_drift_declared as drift
 from app.services import ctem_case_rescope as rescope
 from app.services import ctem_scope_gate_store as gate_store

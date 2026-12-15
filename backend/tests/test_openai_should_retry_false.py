@@ -3,7 +3,6 @@
 import httpx
 import openai
 import pytest
-
 from app.llm import base
 from app.llm.base import retry_llm_call
 from app.llm.openai_compat import is_retryable_openai
@@ -22,8 +21,15 @@ def _status_error(cls, status: int, headers: dict | None = None, body: object = 
         (_status_error(openai.RateLimitError, 429, {"x-should-retry": "false", "retry-after": "86400"}), False),
         (_status_error(openai.RateLimitError, 429, {"X-Should-Retry": "False"}), False),
         # The gateway's long circuit-open: the body says retryable, the header says not to bother.
-        (_status_error(openai.InternalServerError, 502, {"x-should-retry": "false", "retry-after": "120"},
-                       {"code": "provider_error", "retryable": True}), False),
+        (
+            _status_error(
+                openai.InternalServerError,
+                502,
+                {"x-should-retry": "false", "retry-after": "120"},
+                {"code": "provider_error", "retryable": True},
+            ),
+            False,
+        ),
         (_status_error(openai.RateLimitError, 429), True),
         (_status_error(openai.RateLimitError, 429, {"x-should-retry": "true"}), True),
         (_status_error(openai.InternalServerError, 503, {"retry-after": "2"}), True),

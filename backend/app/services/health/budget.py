@@ -51,14 +51,13 @@ from datetime import UTC, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Literal
 
-from sqlalchemy import func, select
-from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.health import HealthBudgetMonth, HealthBudgetWork, HealthCycle
 from app.services.health.availability import health_active
 from app.services.health.identity import HEALTH_ROLES
 from app.services.health.settings import HealthBudgetCaps, load_health_settings
+from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 

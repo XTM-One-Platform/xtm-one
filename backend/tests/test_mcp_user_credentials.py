@@ -12,15 +12,16 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
-
 from app.api.v1.helpers import build_mcp_runtime
 from app.core.security import encrypt_value
 from app.models.mcp_server import MCPServer
 from app.models.mcp_server_user_credential import MCPServerUserCredential
 from app.services import mcp_user_credentials
-from app.services.mcp_user_credentials import is_per_user, load_mcp_holder, mcp_holder_key, server_of
+from app.services.mcp_user_credentials import (is_per_user, load_mcp_holder,
+                                               mcp_holder_key, server_of)
 from app.services.token_refresh import _mcp_refresh_still_due, _sendable_token
-from app.tools.mcp_client import _auth_escalation_fix_hint, _build_mcp_error_message
+from app.tools.mcp_client import (_auth_escalation_fix_hint,
+                                  _build_mcp_error_message)
 
 
 def _server(mode: str = "shared", **values) -> MCPServer:
@@ -145,9 +146,7 @@ async def test_a_person_credential_stops_resolving_once_the_server_is_shared_aga
 
 @pytest.mark.parametrize("company_managed", [True, False, None])
 def test_a_credential_failure_on_a_per_user_server_asks_the_person_to_connect(company_managed):
-    message = _build_mcp_error_message(
-        "list_issues", RuntimeError("401 Unauthorized"), None, company_managed, True
-    )
+    message = _build_mcp_error_message("list_issues", RuntimeError("401 Unauthorized"), None, company_managed, True)
     assert "connect (or reconnect) their account" in message
     assert "administrator" not in _auth_escalation_fix_hint(company_managed, True)
 

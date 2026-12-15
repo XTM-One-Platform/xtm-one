@@ -20,8 +20,6 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from fastapi import FastAPI
-
 from app.api import deps
 from app.api.v1 import platform as platform_api
 from app.api.v1 import settings as settings_api
@@ -29,6 +27,7 @@ from app.core import redis as redis_module
 from app.core.database import get_db
 from app.services import platform_chat_extras as extras
 from app.services import quota as quota_module
+from fastapi import FastAPI
 
 _FIXTURE = (
     Path(__file__).resolve().parents[2] / "frontend" / "tests_e2e" / "fixtures" / "agentic-quota-count-cases.json"

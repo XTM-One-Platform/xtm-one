@@ -10,13 +10,8 @@ from __future__ import annotations
 
 import uuid
 
-from app.a2a.liaisons import (
-    LiaisonAgent,
-    LiaisonIntegration,
-    LiaisonTarget,
-    build_liaisons,
-    partner_node_id,
-)
+from app.a2a.liaisons import (LiaisonAgent, LiaisonIntegration, LiaisonTarget,
+                              build_liaisons, partner_node_id)
 
 AGENT_IN = uuid.UUID("00000000-0000-0000-0000-0000000000a1")
 AGENT_OUT = uuid.UUID("00000000-0000-0000-0000-0000000000a2")

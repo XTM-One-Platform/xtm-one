@@ -27,14 +27,9 @@ from typing import Any
 from urllib.parse import quote
 
 import httpx
-
 from app.core.egress import egress_client
-from app.integrations.http import (
-    TRANSIENT_RETRY_STATUSES,
-    clip_text,
-    format_entity_list,
-    safe_request,
-)
+from app.integrations.http import (TRANSIENT_RETRY_STATUSES, clip_text,
+                                   format_entity_list, safe_request)
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 _PROVIDER = "SecurityScorecard"
@@ -48,9 +43,7 @@ _MAX_LIMIT = 100
 
 # A domain is a scorecard's identifier and is put in the path: hostname
 # labels only, so it can carry no ``/``, ``?``, ``#`` or ``..``.
-_DOMAIN_RE = re.compile(
-    r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}"
-)
+_DOMAIN_RE = re.compile(r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}")
 _PORTFOLIO_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _SLUG_RE = re.compile(r"[a-z0-9][a-z0-9_.-]{0,99}")
 
@@ -132,18 +125,14 @@ def _format_company(data: dict[str, Any]) -> str:
 
 
 def _format_factor(factor: dict[str, Any]) -> str:
-    lines = [
-        f"- {_clean(factor.get('name'))}: score {factor.get('score', '?')} "
-        f"(grade {_clean(factor.get('grade'))})"
-    ]
+    lines = [f"- {_clean(factor.get('name'))}: score {factor.get('score', '?')} (grade {_clean(factor.get('grade'))})"]
     for issue in factor.get("issue_summary") or []:
         if not isinstance(issue, dict):
             continue
         impact = issue.get("total_score_impact")
         lines.append(
             f"    {_clean(issue.get('type'), 100)}: {issue.get('count', '?')} finding(s), "
-            f"severity {_clean(issue.get('severity'), 20)}"
-            + (f", score impact {impact}" if impact is not None else "")
+            f"severity {_clean(issue.get('severity'), 20)}" + (f", score impact {impact}" if impact is not None else "")
         )
     return "\n".join(lines)
 
@@ -170,17 +159,11 @@ _FINDING_FIELDS = (
 
 
 def _format_finding(entry: dict[str, Any]) -> str:
-    parts = [
-        f"{name}: {_clean(entry[name], 120)}"
-        for name in _FINDING_FIELDS
-        if entry.get(name) not in (None, "", [])
-    ]
+    parts = [f"{name}: {_clean(entry[name], 120)}" for name in _FINDING_FIELDS if entry.get(name) not in (None, "", [])]
     return "- " + (" | ".join(parts) if parts else "(no detail)")
 
 
-def build_tools(
-    token: str, executor: CallableToolExecutor, **_kwargs: Any
-) -> list[ToolDefinition]:
+def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> list[ToolDefinition]:
     api_token = (token or "").strip()
     if not api_token:
         return []
@@ -244,9 +227,7 @@ def build_tools(
             f"findings with list_securityscorecard_issues):\n{body}"
         )
 
-    async def list_securityscorecard_issues(
-        domain: str, issue_type: str, limit: int = _DEFAULT_LIMIT
-    ) -> str:
+    async def list_securityscorecard_issues(domain: str, issue_type: str, limit: int = _DEFAULT_LIMIT) -> str:
         d = normalize_domain(domain)
         if not d:
             return _domain_error(domain)
@@ -256,9 +237,7 @@ def build_tools(
                 "Error: issue_type must be an issue type key as listed by "
                 "list_securityscorecard_factors (e.g. patching_cadence_high)."
             )
-        resp, err = await _get(
-            f"/companies/{d}/issues/{kind}", f"list the {kind} findings of {d}"
-        )
+        resp, err = await _get(f"/companies/{d}/issues/{kind}", f"list the {kind} findings of {d}")
         if err:
             return err
         findings = _entries(_json(resp))
@@ -293,9 +272,7 @@ def build_tools(
         d = normalize_domain(domain)
         if not d:
             return _domain_error(domain)
-        resp, err = await _get(
-            f"/companies/{d}/history/factors/score", f"read the factor history of {d}"
-        )
+        resp, err = await _get(f"/companies/{d}/history/factors/score", f"read the factor history of {d}")
         if err:
             return err
         entries = _entries(_json(resp))
@@ -334,16 +311,12 @@ def build_tools(
             portfolios,
             lambda p: (
                 f"- {_clean(p.get('name'))} (id: {_clean(p.get('id'), 64)}, "
-                f"privacy: {_clean(p.get('privacy'), 20)}"
-                + (", read-only" if p.get("read_only") else "")
-                + ")"
+                f"privacy: {_clean(p.get('privacy'), 20)}" + (", read-only" if p.get("read_only") else "") + ")"
             ),
             noun="portfolio",
         )
 
-    async def list_securityscorecard_portfolio_companies(
-        portfolio_id: str, limit: int = _DEFAULT_LIMIT
-    ) -> str:
+    async def list_securityscorecard_portfolio_companies(portfolio_id: str, limit: int = _DEFAULT_LIMIT) -> str:
         pid = str(portfolio_id or "").strip()
         if not _PORTFOLIO_ID_RE.fullmatch(pid):
             return "Error: portfolio_id must be a portfolio id from list_securityscorecard_portfolios."
@@ -365,9 +338,7 @@ def build_tools(
             out += f"\n[{len(companies) - n} more not shown: raise limit (max {_MAX_LIMIT}).]"
         return out
 
-    async def create_securityscorecard_portfolio(
-        name: str, description: str = "", privacy: str = "private"
-    ) -> str:
+    async def create_securityscorecard_portfolio(name: str, description: str = "", privacy: str = "private") -> str:
         title = " ".join(str(name or "").split())
         if not title:
             return "Error: name is required."
@@ -396,9 +367,7 @@ def build_tools(
         d = normalize_domain(domain)
         if not d:
             return _domain_error(domain)
-        _resp, err = await _send(
-            "put", f"/portfolios/{pid}/companies/{d}", f"add {d} to portfolio {pid}"
-        )
+        _resp, err = await _send("put", f"/portfolios/{pid}/companies/{d}", f"add {d} to portfolio {pid}")
         return err or f"Added {d} to portfolio {pid}."
 
     async def remove_securityscorecard_portfolio_company(portfolio_id: str, domain: str) -> str:
@@ -408,9 +377,7 @@ def build_tools(
         d = normalize_domain(domain)
         if not d:
             return _domain_error(domain)
-        _resp, err = await _send(
-            "delete", f"/portfolios/{pid}/companies/{d}", f"remove {d} from portfolio {pid}"
-        )
+        _resp, err = await _send("delete", f"/portfolios/{pid}/companies/{d}", f"remove {d} from portfolio {pid}")
         return err or f"Removed {d} from portfolio {pid}."
 
     # -- Reports ----------------------------------------------------------

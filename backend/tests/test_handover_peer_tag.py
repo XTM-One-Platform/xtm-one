@@ -11,9 +11,9 @@ import inspect
 import pathlib
 
 import pytest
-
 from app.services import agent_chat, assignment_engine, general_chat
-from app.services.builtin_tools import handover_peer_tag, offered_handover_types
+from app.services.builtin_tools import (handover_peer_tag,
+                                        offered_handover_types)
 from app.services.builtin_tools.handover import EVERY_TYPE_TAG
 from app.services.mention_dispatch import MENTIONED_AGENT_HANDOVER_TYPES
 

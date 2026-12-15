@@ -16,14 +16,14 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-
 from app.api.v1 import ctem_cases as api_module
 from app.services import ctem_case_loop as loop
 from app.services import ctem_case_owner as owner_of
 from app.services import ctem_cases_store as store
 from app.services import ctem_cases_view as view_of
 from tests.test_ctem_case_owner import Session
-from tests.test_ctem_cases_api import VISIBLE, _view, api  # noqa: F401 (the shared API fixture)
+from tests.test_ctem_cases_api import (  # noqa: F401 (the shared API fixture)
+    VISIBLE, _view, api)
 from tests.test_ctem_loop_close_cancels_work_3337 import NOW, _case
 from tests.test_ctem_recompute_close_cancels_work_3560 import _Db
 

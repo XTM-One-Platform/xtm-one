@@ -12,7 +12,6 @@ import json
 from typing import Any
 
 import pytest
-
 from app.services import ctem_signal_listeners as listeners
 from app.services import exposure_findings as ef
 

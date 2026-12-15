@@ -14,21 +14,19 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-import pytest
-
 import app.services.work_item as wi_service
-from app.agents.openaev_detection_desk import LAUNCH_PREFIX, ORCHESTRATOR, REMEDIATION_PREFIX
+import pytest
+from app.agents.openaev_detection_desk import (LAUNCH_PREFIX, ORCHESTRATOR,
+                                               REMEDIATION_PREFIX)
 from app.models.fleet import Fleet, FleetMember
 from app.models.group import Group, GroupMember
 from app.models.role import GroupRole, Role
 from app.services.company_managed_writes import agent_writer
 from app.services.workspaces import create_workspace
-from tests.test_work_item_workspace_scope_postgres import (
-    _make_agent,
-    _make_user,
-    _pointed_at_db,
-    _temp_database,
-)
+from tests.test_work_item_workspace_scope_postgres import (_make_agent,
+                                                           _make_user,
+                                                           _pointed_at_db,
+                                                           _temp_database)
 
 pytestmark = pytest.mark.integration
 

@@ -22,7 +22,6 @@ import time
 from pathlib import Path
 
 import pytest
-
 from app.services.video_studio import compositor, render_process
 
 pytestmark = pytest.mark.skipif(not hasattr(signal, "SIGUSR1"), reason="POSIX signals only")

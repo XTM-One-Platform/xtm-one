@@ -12,10 +12,10 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import whatsapp_inbound
 from app.services.agent_accounts.providers import whatsapp as wa
-from app.services.agent_accounts.rules import AccountSettings, EventState, evaluate
+from app.services.agent_accounts.rules import (AccountSettings, EventState,
+                                               evaluate)
 from app.services.whatsapp_gateway_inbound import parse_whapi
 
 OWN = "33611111111"

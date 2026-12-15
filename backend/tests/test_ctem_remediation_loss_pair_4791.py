@@ -12,7 +12,6 @@ what-if reads as before, and :func:`case_expected_loss` never takes an unpaired 
 from __future__ import annotations
 
 import pytest
-
 from app.services import ctem_remediation_decision as rd
 
 _LONE = {

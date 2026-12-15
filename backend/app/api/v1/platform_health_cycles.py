@@ -27,26 +27,22 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from pydantic import BaseModel, ConfigDict
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import get_current_user, require_admin, require_agentic_ai
 from app.api.v1.helpers import get_user_group_ids, parse_path_id
 from app.core.database import get_db
 from app.models.health import HealthCycle
 from app.models.health_cycle import HealthCycleRun, HealthScheduleMark
 from app.models.user import User
-from app.services.health.cycle_access import (
-    TARGET_NOT_FOUND,
-    evidence_links,
-    may_read_cycle,
-    may_read_cycle_narrative,
-    readable_proposals,
-    resolve_target,
-)
+from app.services.health.cycle_access import (TARGET_NOT_FOUND, evidence_links,
+                                              may_read_cycle,
+                                              may_read_cycle_narrative,
+                                              readable_proposals,
+                                              resolve_target)
 from app.services.health.naming import load_health_agent_name
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from pydantic import BaseModel, ConfigDict
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 router = APIRouter()
 
@@ -290,7 +286,8 @@ async def investigate_module(
     cycle is the analyst's own (its quota exemption and ceiling apply), a
     registration already under investigation answers its open cycle.
     """
-    from app.api.v1.platform_health_findings import ANALYST_MODULES, present_modules
+    from app.api.v1.platform_health_findings import (ANALYST_MODULES,
+                                                     present_modules)
     from app.services.audit import log_audit
     from app.services.health.cycles import start_cycle
     from app.services.health.fleet_seed import CHECKS_KEY_BY_PROVIDER
@@ -358,7 +355,8 @@ async def list_module_check_reports(
     Stored rows only, no model: readable with AI off. A registration whose checker never
     stored a report is absent; a module of another mode answers 404.
     """
-    from app.api.v1.platform_health_findings import ANALYST_MODULES, present_modules
+    from app.api.v1.platform_health_findings import (ANALYST_MODULES,
+                                                     present_modules)
     from app.models.health_module_analyst import HealthModuleCheckReport
     from app.services.health.run_as import run_as_state
 

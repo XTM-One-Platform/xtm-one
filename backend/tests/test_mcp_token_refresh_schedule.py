@@ -16,17 +16,16 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-
 from app.integrations.oauth import apply_mcp_token_expiry
 from app.services import token_refresh
-from app.services.token_refresh import (
-    _AUTH_FAIL_COOLDOWN,
-    _TRANSIENT_FAIL_COOLDOWN,
-    mcp_refresh_due_at,
-    mcp_transient_refresh_cooldown,
-)
-from tests.test_mcp_token_refresh_race import SERVER_ID, _HttpClient, _TickSession
-from tests.test_token_refresh_rotation_race import _FakeRedis, _StoredRow, _TrackedSession
+from app.services.token_refresh import (_AUTH_FAIL_COOLDOWN,
+                                        _TRANSIENT_FAIL_COOLDOWN,
+                                        mcp_refresh_due_at,
+                                        mcp_transient_refresh_cooldown)
+from tests.test_mcp_token_refresh_race import (SERVER_ID, _HttpClient,
+                                               _TickSession)
+from tests.test_token_refresh_rotation_race import (_FakeRedis, _StoredRow,
+                                                    _TrackedSession)
 
 LIFETIME = 600  # seconds: the authorization server's 10-minute tokens
 
@@ -142,7 +141,9 @@ _NOW = datetime(2026, 10, 24, 12, 0, tzinfo=UTC)
     [
         pytest.param(_NOW, _NOW + timedelta(minutes=10), _NOW + timedelta(minutes=5), id="10-minute token: halfway"),
         pytest.param(_NOW, _NOW + timedelta(hours=1), _NOW + timedelta(minutes=45), id="1-hour token: 15 min ahead"),
-        pytest.param(_NOW, _NOW + timedelta(days=1), _NOW + timedelta(days=1, minutes=-15), id="1-day token: 15 min ahead"),
+        pytest.param(
+            _NOW, _NOW + timedelta(days=1), _NOW + timedelta(days=1, minutes=-15), id="1-day token: 15 min ahead"
+        ),
         pytest.param(_NOW, _NOW + timedelta(minutes=1), _NOW + timedelta(minutes=2), id="1-minute token: 2 min floor"),
         pytest.param(_NOW, _NOW + timedelta(seconds=1), _NOW + timedelta(minutes=2), id="stamped expired: 2 min floor"),
         pytest.param(None, _NOW + timedelta(minutes=10), _NOW - timedelta(minutes=5), id="unknown issue: 15 min ahead"),
@@ -181,7 +182,11 @@ async def test_a_10_minute_token_is_refreshed_once_per_half_lifetime(world):
     assert await _tick(world) == 1
     assert world.endpoint.presented == ["rt-1"]
     values = world.row.values
-    assert (values["access_token_enc"], values["refresh_token_enc"], values["oauth_status"]) == ("at-2", "rt-2", "connected")
+    assert (values["access_token_enc"], values["refresh_token_enc"], values["oauth_status"]) == (
+        "at-2",
+        "rt-2",
+        "connected",
+    )
     lifetime = values["token_expires_at"] - values["token_issued_at"]
     assert lifetime.total_seconds() == pytest.approx(LIFETIME, abs=2)
 

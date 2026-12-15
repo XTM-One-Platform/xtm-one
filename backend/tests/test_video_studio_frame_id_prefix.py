@@ -13,10 +13,9 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy.dialects import postgresql
-
 from app.models.video_studio import JOB_READY, VideoClip
 from app.services.video_studio import clips
+from sqlalchemy.dialects import postgresql
 
 OWNER = uuid.UUID("00000000-0000-0000-0000-00000000a001")
 CLIP_ID = "48b4e177-0b0c-4d1e-9f00-1234567890ab"

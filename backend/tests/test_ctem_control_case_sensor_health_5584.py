@@ -23,7 +23,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_case_loop as loop
 from app.services import ctem_case_side_findings as side
 

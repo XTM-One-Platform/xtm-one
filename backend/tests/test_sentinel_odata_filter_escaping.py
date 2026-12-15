@@ -12,7 +12,6 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.integrations.providers import sentinel as sn
 from app.integrations.providers.sentinel import _odata_quote, build_tools
 from app.tools.base import CallableToolExecutor, ToolCall
@@ -73,8 +72,7 @@ async def test_list_threat_indicators_escapes_source_quote(monkeypatch):
 
     assert not result.is_error
     assert recorder.calls[0]["params"]["$filter"] == (
-        "properties/patternType eq 'ipv4-addr' and "
-        "properties/source eq 'Acme''s Feed'"
+        "properties/patternType eq 'ipv4-addr' and properties/source eq 'Acme''s Feed'"
     )
 
 

@@ -11,15 +11,11 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any
 
-import pytest
-
 import app.integrations.providers.microsoft as ms
+import pytest
 from app.integrations.providers.microsoft import mail
 from app.integrations.providers.microsoft._internet_headers import (
-    MAX_HEADER_VALUE_CHARS,
-    MAX_HEADERS,
-    format_internet_headers,
-)
+    MAX_HEADER_VALUE_CHARS, MAX_HEADERS, format_internet_headers)
 from app.tools.base import CallableToolExecutor, ToolCall
 
 MESSAGE_ID = "AAMkAGI2NGVhZTVlLTI1OGMtNDI4My1iZmVmLTI1ZmM5OWM5MTIwNgBGAAAAAADUuTJK1K9aTpCdqXop_4NaBwCd9nJ-tVys"

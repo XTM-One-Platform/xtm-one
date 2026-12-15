@@ -13,7 +13,6 @@ from __future__ import annotations
 import os
 
 import pytest
-
 from app.services.template_container_seed import BUILTIN_TEMPLATE_CONTAINERS
 from app.services.video_studio.spec import Frame
 from app.services.video_studio.themes import build_theme
@@ -64,11 +63,11 @@ def _document(width: int, height: int, *, frame: dict, cues: list[list]) -> dict
 
 async def _boxes(document: dict) -> dict:
     """The window's, its page's and the subtitle pill's boxes on frame 30, as the page lays them out."""
-    from playwright.async_api import async_playwright
-
     from app.services.builtin_tools.html_render import font_face_css
-    from app.services.headless_render import RENDER_CHROMIUM_ARGS, RENDER_SERVICE_WORKERS
+    from app.services.headless_render import (RENDER_CHROMIUM_ARGS,
+                                              RENDER_SERVICE_WORKERS)
     from app.services.video_studio.compositor_page import ORIGIN, page_html
+    from playwright.async_api import async_playwright
 
     html = page_html(font_face_css()).encode("utf-8")
     index = f"{ORIGIN}/index.html"

@@ -19,17 +19,11 @@ import logging
 
 import httpx
 import pytest
-
 from app.a2a import metrics
 from app.a2a.client import delegation, registration
 from app.api.v1 import a2a_client, integrations
-from tests.a2a_client_stubs import (
-    RecordingDb,
-    client_for,
-    integration_row,
-    rpc,
-    settings_row,
-)
+from tests.a2a_client_stubs import (RecordingDb, client_for, integration_row,
+                                    rpc, settings_row)
 
 
 class TestAFailedDelegationSaysWhyInTheLog:
@@ -57,9 +51,7 @@ class TestAFailedDelegationSaysWhyInTheLog:
         delegation.logger.setLevel(logging.INFO)
         delegation.logger.addHandler(handler)
         try:
-            delegation._log_outcome(
-                SimpleNamespace(id="int-1"), SimpleNamespace(id="tgt-1"), result
-            )
+            delegation._log_outcome(SimpleNamespace(id="int-1"), SimpleNamespace(id="tgt-1"), result)
         finally:
             delegation.logger.removeHandler(handler)
             delegation.logger.setLevel(previous)
@@ -93,9 +85,7 @@ class TestAFailedDelegationSaysWhyInTheLog:
         # Untrusted content of unknown sensitivity. The machine-readable
         # reason, our diagnostics and the task id are enough to act on.
         secret = "the CEO's home address is ..."
-        result = delegation.DelegationResult(
-            outcome="completed", result_text=secret, question=secret
-        )
+        result = delegation.DelegationResult(outcome="completed", result_text=secret, question=secret)
         [record] = self._log(result)
         assert record.levelno == logging.INFO
         assert secret not in record.getMessage()
@@ -135,9 +125,7 @@ class TestSinglePlaceIncrements:
         import pathlib
 
         backend = pathlib.Path(__file__).resolve().parents[1]
-        source = "".join(
-            p.read_text(encoding="utf-8") for p in (backend / "app").rglob("*.py")
-        )
+        source = "".join(p.read_text(encoding="utf-8") for p in (backend / "app").rglob("*.py"))
         for helper in (
             "record_delegation_refused(",
             "record_card_verification(",
@@ -173,9 +161,7 @@ class TestSinglePlaceIncrements:
             "record_delegation_refused",
             lambda target, reason: refused.append((target, reason)),
         )
-        monkeypatch.setattr(
-            metrics, "record_delegation", lambda target, outcome: delegated.append((target, outcome))
-        )
+        monkeypatch.setattr(metrics, "record_delegation", lambda target, outcome: delegated.append((target, outcome)))
         monkeypatch.setattr(httpx, "AsyncClient", client_for(lambda _r: rpc({})))
         result = await delegation.delegate(
             RecordingDb(),
@@ -202,9 +188,7 @@ class TestSinglePlaceIncrements:
 
         monkeypatch.setattr(delegation, "outbound_headers", _headers)
         counted: list[tuple[str, str]] = []
-        monkeypatch.setattr(
-            metrics, "record_delegation", lambda target, outcome: counted.append((target, outcome))
-        )
+        monkeypatch.setattr(metrics, "record_delegation", lambda target, outcome: counted.append((target, outcome)))
 
         def handler(_request):
             return rpc(
@@ -218,9 +202,7 @@ class TestSinglePlaceIncrements:
             )
 
         monkeypatch.setattr(httpx, "AsyncClient", client_for(handler))
-        result = await delegation.delegate(
-            RecordingDb(), integration_row(), settings_row(), message="triage"
-        )
+        result = await delegation.delegate(RecordingDb(), integration_row(), settings_row(), message="triage")
         assert result.needs_input
         assert counted == [("oauth_a2a", result.outcome)]
 
@@ -285,9 +267,7 @@ class TestTheActivityListIsScopedByRecordedAttribution:
         assert "_load(db, user, integration_id" in src
         # The chat gate is a router-level dependency, so it covers this route
         # without a line of its own.
-        assert any(
-            d.dependency is require_chat_enabled for d in a2a_client.router.dependencies
-        )
+        assert any(d.dependency is require_chat_enabled for d in a2a_client.router.dependencies)
 
     def test_it_is_bounded(self):
         # An unbounded list is a slow page and a memory risk on a busy

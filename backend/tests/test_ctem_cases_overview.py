@@ -9,17 +9,17 @@ from typing import Any
 
 import httpx
 import pytest
-from fastapi import FastAPI
-
 from app.api import deps
 from app.api.v1 import ctem_cases as api_module
 from app.core.database import get_db
-from app.models.ctem_case import CASE_STATES, CtemCase, CtemCaseEvent, CtemCaseIssue
+from app.models.ctem_case import (CASE_STATES, CtemCase, CtemCaseEvent,
+                                  CtemCaseIssue)
 from app.services import ctem_case_audit as audit
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_overview as overview
 from app.services import ctem_cases_store as store
 from app.services import ctem_cases_view as view_of
+from fastapi import FastAPI
 
 ORG = uuid.uuid4()
 NOW = datetime(2026, 11, 24, 12, 0, tzinfo=UTC)

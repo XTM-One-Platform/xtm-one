@@ -9,7 +9,6 @@ import uuid
 from typing import Any
 
 import pytest
-
 from app.services import ctem_case_versions as cv
 
 
@@ -32,14 +31,36 @@ def test_same_results_as_matches_case():
     rng = random.Random(1)  # noqa: S311 - seeded test data, not crypto
     vendors = ["Google LLC", "Microsoft Corporation", "Mozilla", "Apple Inc.", "", "Oracle, Inc", "google"]
     products = [
-        "Chrome", "Google Chrome", "Google LLC Google Chrome", "Windows", "Microsoft Windows",
-        "Firefox", "Mozilla Firefox", "VirtualBox", "Oracle VirtualBox", "chrome", "Microsoft Edge WebView2",
+        "Chrome",
+        "Google Chrome",
+        "Google LLC Google Chrome",
+        "Windows",
+        "Microsoft Windows",
+        "Firefox",
+        "Mozilla Firefox",
+        "VirtualBox",
+        "Oracle VirtualBox",
+        "chrome",
+        "Microsoft Edge WebView2",
     ]
     rows = [
-        (rng.choice(vendors), rng.choice(products), rng.choice(["1.0", "2.0", "unknown", ""]), [str(rng.randint(1, 40))])
+        (
+            rng.choice(vendors),
+            rng.choice(products),
+            rng.choice(["1.0", "2.0", "unknown", ""]),
+            [str(rng.randint(1, 40))],
+        )
         for _ in range(2000)
     ]
-    labels = ["Google Chrome", "Firefox", "Mozilla Firefox", "Chrome", "Oracle VirtualBox", "Microsoft Edge", "google chrome"]
+    labels = [
+        "Google Chrome",
+        "Firefox",
+        "Mozilla Firefox",
+        "Chrome",
+        "Oracle VirtualBox",
+        "Microsoft Edge",
+        "google chrome",
+    ]
     assert cv.inventory_version_counts(rows, {}, labels) == _brute(rows, labels)
 
 

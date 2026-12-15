@@ -17,10 +17,8 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any
 
-import pytest
-from sqlalchemy import select
-
 import app.models  # noqa: F401 - every table, for ALL_TABLES
+import pytest
 from app.agents.openaev_detection_desk import EXECUTION_FAILURE_PREFIX
 from app.models import decision_hooks
 from app.models.user import User
@@ -28,6 +26,7 @@ from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
 from app.services import ctem_execution_failure_link as link
 from app.services import work_item as wi_service
 from app.services.company_managed_writes import person_writer
+from sqlalchemy import select
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.work_item_owner import add_owner, owner_of
 

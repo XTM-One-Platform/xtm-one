@@ -19,20 +19,13 @@ from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._common import (
-    FINDINGS_KEPT_AS_HISTORY,
-    _api,
-    _normalize_output_parsers,
-    _relation_ids,
-    _search_body,
-    delete_with_read_back,
-    inject_content_expectations_refusal,
-    inject_targets_line,
-    json_answer,
-    mirror_content_targets,
-    stored_targets_line,
-)
-from .copy_naming import NAMING_RULE, PURPOSE_PARAM, copy_answer, json_of, names_of, rename_copy
+from ._common import (FINDINGS_KEPT_AS_HISTORY, _api,
+                      _normalize_output_parsers, _relation_ids, _search_body,
+                      delete_with_read_back,
+                      inject_content_expectations_refusal, inject_targets_line,
+                      json_answer, mirror_content_targets, stored_targets_line)
+from .copy_naming import (NAMING_RULE, PURPOSE_PARAM, copy_answer, json_of,
+                          names_of, rename_copy)
 from .read_scope import area_scope, count_text, with_scope
 from .threat_arsenal import _normalize_carried_output_parsers
 
@@ -454,9 +447,7 @@ def contract_mandatory_fields(contract: Any) -> list[str]:
     return out
 
 
-def register(
-    base_url: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(base_url: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     async def manage_openaev_atomic_testing(
         action: str = "",
         inject_id: str = "",
@@ -527,7 +518,10 @@ def register(
 
         if action == "list":
             resp, err = await _api(
-                base_url, headers, "post", "/api/atomic-testings/search",
+                base_url,
+                headers,
+                "post",
+                "/api/atomic-testings/search",
                 "search atomic tests",
                 json=_search_body(size=min(limit, 50), text_search=search or None),
             )
@@ -545,16 +539,17 @@ def register(
                 )
             lines = [f"Atomic tests ({len(items)}):"]
             for i in items:
-                lines.append(
-                    f"- {i.get('inject_title', '?')} (id: {i.get('inject_id')})"
-                )
+                lines.append(f"- {i.get('inject_title', '?')} (id: {i.get('inject_id')})")
             return "\n".join(lines)
 
         if action == "get":
             if not inject_id:
                 return "inject_id is required for action 'get'."
             resp, err = await _api(
-                base_url, headers, "get", f"/api/atomic-testings/{inject_id}",
+                base_url,
+                headers,
+                "get",
+                f"/api/atomic-testings/{inject_id}",
                 "get atomic test",
             )
             if err:
@@ -611,13 +606,21 @@ def register(
                     return refusal
             if action == "create":
                 resp, err = await _api(
-                    base_url, headers, "post", "/api/atomic-testings",
-                    "create atomic test", json=body,
+                    base_url,
+                    headers,
+                    "post",
+                    "/api/atomic-testings",
+                    "create atomic test",
+                    json=body,
                 )
             else:
                 resp, err = await _api(
-                    base_url, headers, "put", f"/api/atomic-testings/{inject_id}",
-                    "update atomic test", json=body,
+                    base_url,
+                    headers,
+                    "put",
+                    f"/api/atomic-testings/{inject_id}",
+                    "update atomic test",
+                    json=body,
                 )
             if err:
                 return err
@@ -672,15 +675,16 @@ def register(
             return (
                 f"Deleted atomic test {inject_id}{confirmed}. Its queued agent jobs went with "
                 "it, so a job not yet fetched never runs; an execution an agent or "
-                "injector already picked up is NOT stopped by the delete. "
-                + FINDINGS_KEPT_AS_HISTORY
+                "injector already picked up is NOT stopped by the delete. " + FINDINGS_KEPT_AS_HISTORY
             )
 
         if action in ("launch", "relaunch", "duplicate"):
             if not inject_id:
                 return f"inject_id is required for action '{action}'."
             resp, err = await _api(
-                base_url, headers, "post",
+                base_url,
+                headers,
+                "post",
                 f"/api/atomic-testings/{inject_id}/{action}",
                 f"{action} atomic test",
             )
@@ -766,9 +770,12 @@ def register(
                     "the schedule."
                 )
             resp, err = await _api(
-                base_url, headers, "put",
+                base_url,
+                headers,
+                "put",
                 f"/api/atomic-testings/{inject_id}/recurrence",
-                "set atomic test recurrence", json=body,
+                "set atomic test recurrence",
+                json=body,
             )
             if err:
                 return err
@@ -828,7 +835,11 @@ def register(
 
         if action == "list":
             resp, err = await _api(
-                base_url, headers, "post", "/api/payloads/search", "search payloads",
+                base_url,
+                headers,
+                "post",
+                "/api/payloads/search",
+                "search payloads",
                 json=_search_body(size=min(limit, 50), text_search=search or None),
             )
             if err:
@@ -840,17 +851,14 @@ def register(
             lines = [f"Payloads ({len(items)}):"]
             for p in items:
                 lines.append(
-                    f"- {p.get('payload_name', '?')} [{p.get('payload_type', '?')}] "
-                    f"(id: {p.get('payload_id')})"
+                    f"- {p.get('payload_name', '?')} [{p.get('payload_type', '?')}] (id: {p.get('payload_id')})"
                 )
             return "\n".join(lines)
 
         if action == "get":
             if not payload_id:
                 return "payload_id is required for action 'get'."
-            resp, err = await _api(
-                base_url, headers, "get", f"/api/payloads/{payload_id}", "get payload"
-            )
+            resp, err = await _api(base_url, headers, "get", f"/api/payloads/{payload_id}", "get payload")
             if err:
                 return err
             return json_answer(resp.json())
@@ -889,8 +897,13 @@ def register(
             if refusal:
                 return refusal
             resp, err = await _api(
-                base_url, headers, "put", f"/api/payloads/{payload_id}",
-                "update payload", json=body, quote_server_error=True,
+                base_url,
+                headers,
+                "put",
+                f"/api/payloads/{payload_id}",
+                "update payload",
+                json=body,
+                quote_server_error=True,
             )
             if err:
                 return err
@@ -925,7 +938,10 @@ def register(
             if not payload_id:
                 return "payload_id is required for action 'delete'."
             _, err = await _api(
-                base_url, headers, "delete", f"/api/payloads/{payload_id}",
+                base_url,
+                headers,
+                "delete",
+                f"/api/payloads/{payload_id}",
                 "delete payload",
             )
             if err:
@@ -936,7 +952,10 @@ def register(
             if not payload_id:
                 return "payload_id is required for action 'duplicate'."
             resp, err = await _api(
-                base_url, headers, "post", f"/api/payloads/{payload_id}/duplicate",
+                base_url,
+                headers,
+                "post",
+                f"/api/payloads/{payload_id}/duplicate",
                 "duplicate payload",
             )
             if err:
@@ -992,7 +1011,11 @@ def register(
             if parser_err:
                 return parser_err
             resp, err = await _api(
-                base_url, headers, "post", "/api/payloads/upsert", "upsert payload",
+                base_url,
+                headers,
+                "post",
+                "/api/payloads/upsert",
+                "upsert payload",
                 json=body,
             )
             if err:
@@ -1039,8 +1062,16 @@ def register(
                     "action": {
                         "type": "string",
                         "enum": [
-                            "list", "get", "create", "update", "delete", "launch",
-                            "relaunch", "stop", "duplicate", "recurrence",
+                            "list",
+                            "get",
+                            "create",
+                            "update",
+                            "delete",
+                            "launch",
+                            "relaunch",
+                            "stop",
+                            "duplicate",
+                            "recurrence",
                         ],
                     },
                     "inject_id": {"type": "string"},

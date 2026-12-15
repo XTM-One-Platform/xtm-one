@@ -13,7 +13,6 @@ Create Date: 2026-08-12 15:00:00.000000
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-
 from alembic import op
 from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
 
@@ -48,17 +47,14 @@ _FOREIGN_KEYS: tuple[tuple[str, str, str, str, str], ...] = (
     ),
 )
 
-_INDEXES: tuple[tuple[str, str, str], ...] = (
-    ("ix_nova_rule_sources_integration_id", _TABLE, "integration_id"),
-)
+_INDEXES: tuple[tuple[str, str, str], ...] = (("ix_nova_rule_sources_integration_id", _TABLE, "integration_id"),)
 
 
 def _table_exists(conn, table: str) -> bool:
     return bool(
         conn.execute(
             sa.text(
-                "SELECT 1 FROM information_schema.tables "
-                "WHERE table_schema = current_schema() AND table_name = :table"
+                "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = :table"
             ),
             {"table": table},
         ).scalar()
@@ -130,10 +126,7 @@ def upgrade() -> None:
         for index_name, table, column in _INDEXES:
             if not _column_exists(conn, table, column):
                 continue
-            op.execute(
-                f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {index_name} "
-                f"ON {table} ({column})"
-            )
+            op.execute(f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {index_name} ON {table} ({column})")
 
 
 def downgrade() -> None:

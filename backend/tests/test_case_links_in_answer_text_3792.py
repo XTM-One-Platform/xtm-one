@@ -10,9 +10,9 @@ import asyncio
 import json
 
 import pytest
-
 from app.core.config import settings
-from app.services.url_guard import finalize_platform_links, guard_json_urls, guard_urls
+from app.services.url_guard import (finalize_platform_links, guard_json_urls,
+                                    guard_urls)
 
 CASE = "11111111-2222-3333-4444-555555555555"
 GOOD = f"https://one.example/ctem/cases/{CASE}"

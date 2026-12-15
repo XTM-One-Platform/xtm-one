@@ -41,24 +41,19 @@ from datetime import UTC, datetime
 from functools import partial
 from typing import Any
 
-from sqlalchemy import String, and_, cast, func, insert, or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.organization_asset import (
-    OrganizationAsset,
-    OrganizationAssetDecision,
-    OrganizationAssetSbom,
-    OrganizationAssetSoftware,
-    OrganizationAssetSource,
-    OrganizationSoftwareVersion,
-)
-from app.models.organization_asset_record import (
-    OrganizationAssetGroup,
-    OrganizationAssetGroupMember,
-    OrganizationAssetRecord,
-)
+from app.models.organization_asset import (OrganizationAsset,
+                                           OrganizationAssetDecision,
+                                           OrganizationAssetSbom,
+                                           OrganizationAssetSoftware,
+                                           OrganizationAssetSource,
+                                           OrganizationSoftwareVersion)
+from app.models.organization_asset_record import (OrganizationAssetGroup,
+                                                  OrganizationAssetGroupMember,
+                                                  OrganizationAssetRecord)
 from app.models.organization_profile import OrganizationProfileRecord
 from app.services.inventory import asset_identity as identity
+from sqlalchemy import String, and_, cast, func, insert, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -1029,9 +1024,8 @@ def _forget_upgrade_rebuild(organization_id: uuid.UUID, done: asyncio.Task[None]
 
 
 async def _upgrade_rebuild(organization_id: uuid.UUID) -> None:
-    from sqlalchemy import text
-
     from app.core.database import async_session
+    from sqlalchemy import text
 
     try:
         async with asyncio.timeout(UPGRADE_REBUILD_SECONDS), async_session() as db:

@@ -31,10 +31,9 @@ from datetime import UTC, datetime
 from typing import Any
 
 import sqlalchemy as sa
-from sqlalchemy.engine import Connection
-
 from app.services import ctem_case_status as case_status
 from app.services.ctem_gate_order import open_evidence_requests
+from sqlalchemy.engine import Connection
 
 logger = logging.getLogger(__name__)
 

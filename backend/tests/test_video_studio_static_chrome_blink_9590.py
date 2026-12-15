@@ -18,9 +18,9 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from app.services.video_studio import (capture_rate, render_checks,
+                                       static_chrome)
 from PIL import Image
-
-from app.services.video_studio import capture_rate, render_checks, static_chrome
 
 DATA = Path(__file__).parent / "data" / "video_studio" / "hover_dim_blink_9590.png"
 RECORDING = {"duration": 2.0, "scenes": [{"id": "graph", "type": "recording", "start": 0.0, "end": 2.0}]}

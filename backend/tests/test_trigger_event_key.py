@@ -11,11 +11,11 @@ import importlib.util
 from pathlib import Path
 
 import pytest
-from pydantic import ValidationError
-
-from app.api.v1.schemas.assignment import CreateAssignmentRequest, UpdateAssignmentRequest
+from app.api.v1.schemas.assignment import (CreateAssignmentRequest,
+                                           UpdateAssignmentRequest)
 from app.models import assignment as assignment_model
 from app.models.assignment import new_trigger_config, read_trigger_config
+from pydantic import ValidationError
 
 BACKEND = Path(__file__).resolve().parents[1]
 _MIGRATION = BACKEND / "alembic/versions/s5257nolegacy01_move_former_identifiers_and_event_type.py"
@@ -96,15 +96,17 @@ def test_the_migration_is_main_s_single_new_head():
 
 
 def test_the_agent_builder_documents_the_key_the_readers_use():
-    from app.services.builtin_tools.agent_builder import build_agent_builder_tool
+    from app.services.builtin_tools.agent_builder import \
+        build_agent_builder_tool
 
     definitions, _ = build_agent_builder_tool(None, "")
     by_name = {d.name: d for d in definitions}
     for name in ("create_assignment", "update_assignment"):
         description = by_name[name].input_schema["properties"]["trigger_config"]["description"]
         assert '"event_type"' not in description
-    assert '"event": "new_email"' in (
-        by_name["create_assignment"].input_schema["properties"]["trigger_config"]["description"]
+    assert (
+        '"event": "new_email"'
+        in (by_name["create_assignment"].input_schema["properties"]["trigger_config"]["description"])
     )
 
 

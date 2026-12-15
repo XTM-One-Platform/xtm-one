@@ -11,17 +11,12 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
-from app.services.fleets import (
-    HEALTH_CHECK_DEFAULT,
-    HEALTH_CHECK_OFF,
-    HEALTH_CHECK_OWN,
-    FleetActionRefusedError,
-    ensure_fleet_health_check,
-    fleet_health_check_mode,
-    record_health_check_deleted,
-    set_fleet_health_check,
-)
+from app.services.fleets import (HEALTH_CHECK_DEFAULT, HEALTH_CHECK_OFF,
+                                 HEALTH_CHECK_OWN, FleetActionRefusedError,
+                                 ensure_fleet_health_check,
+                                 fleet_health_check_mode,
+                                 record_health_check_deleted,
+                                 set_fleet_health_check)
 
 
 class _Db:

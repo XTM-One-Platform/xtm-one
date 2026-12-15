@@ -22,22 +22,18 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from fastapi import HTTPException
-from sqlalchemy import true
-
 from app.models.agent import Agent
 from app.models.assignment import Assignment
 from app.models.integration import Integration
 from app.models.knowledge_base import KBSyncSource
-from app.services.integration_credentials import OAUTH_CREDENTIALS_NOT_SHARED_DETAIL
+from app.services.integration_credentials import \
+    OAUTH_CREDENTIALS_NOT_SHARED_DETAIL
 from app.tools.base import CallableToolExecutor
-from tests.integration_credential_fakes import (
-    COLLEAGUE_ID,
-    OWNER_ID,
-    SHARING_CASES,
-    FakeSession,
-    make_integration,
-)
+from fastapi import HTTPException
+from sqlalchemy import true
+from tests.integration_credential_fakes import (COLLEAGUE_ID, OWNER_ID,
+                                                SHARING_CASES, FakeSession,
+                                                make_integration)
 
 CASES = [pytest.param(case, usable, id=case) for case, (_, usable) in SHARING_CASES.items()]
 REFUSED = [c for c in CASES if not c.values[1]]
@@ -68,9 +64,7 @@ def _poller_fixture(monkeypatch, integration: Integration, *, agent_owner):
     from tests.agentic_gate_stub import stub_agentic_gate
 
     stub_agentic_gate(monkeypatch)
-    agent = SimpleNamespace(
-        id=uuid.uuid4(), user_id=agent_owner, enabled=True, integration_bindings={}
-    )
+    agent = SimpleNamespace(id=uuid.uuid4(), user_id=agent_owner, enabled=True, integration_bindings={})
     assignment = SimpleNamespace(
         id=uuid.uuid4(),
         agent_id=agent.id,
@@ -95,23 +89,15 @@ def _poller_fixture(monkeypatch, integration: Integration, *, agent_owner):
     monkeypatch.setattr(event_poller, "redis_client", AsyncMock(return_value=redis))
     monkeypatch.setattr(event_poller, "decrypt_value", lambda value: f"plain:{value}")
     monkeypatch.setattr(event_poller, "_poll_provider", _poll)
-    monkeypatch.setattr(
-        "app.core.database.release_db_connection_before_loop", AsyncMock()
-    )
-    db = FakeSession(
-        {Assignment: [assignment], Agent: [agent], Integration: [integration]}
-    )
+    monkeypatch.setattr("app.core.database.release_db_connection_before_loop", AsyncMock())
+    db = FakeSession({Assignment: [assignment], Agent: [agent], Integration: [integration]})
     return event_poller, db, polled
 
 
 @pytest.mark.parametrize(("case", "usable"), CASES)
-async def test_event_poller_polls_only_with_a_token_the_agent_owner_may_use(
-    monkeypatch, case, usable
-):
+async def test_event_poller_polls_only_with_a_token_the_agent_owner_may_use(monkeypatch, case, usable):
     integration = _case_integration(case, provider="microsoft")
-    event_poller, db, polled = _poller_fixture(
-        monkeypatch, integration, agent_owner=COLLEAGUE_ID
-    )
+    event_poller, db, polled = _poller_fixture(monkeypatch, integration, agent_owner=COLLEAGUE_ID)
 
     await event_poller.poll_integration_events(db)
 
@@ -124,9 +110,7 @@ async def test_event_poller_for_an_ownerless_agent_needs_an_acknowledged_share(m
     await event_poller.poll_integration_events(db)
     assert polled == []
 
-    shared = make_integration(
-        provider="microsoft", is_company_managed=True, oauth_share_acknowledged=True
-    )
+    shared = make_integration(provider="microsoft", is_company_managed=True, oauth_share_acknowledged=True)
     event_poller, db, polled = _poller_fixture(monkeypatch, shared, agent_owner=None)
     await event_poller.poll_integration_events(db)
     assert polled == ["plain:enc-access-token"]
@@ -138,9 +122,7 @@ async def test_event_poller_for_an_ownerless_agent_needs_an_acknowledged_share(m
 
 
 @pytest.mark.parametrize(("case", "usable"), CASES)
-async def test_graph_notification_enriches_only_with_a_token_the_agent_owner_may_use(
-    monkeypatch, case, usable
-):
+async def test_graph_notification_enriches_only_with_a_token_the_agent_owner_may_use(monkeypatch, case, usable):
     from app.api.v1 import integration_notifications as notifications
 
     integration = _case_integration(case, provider="microsoft")
@@ -207,9 +189,7 @@ async def test_graph_notification_enriches_only_with_a_token_the_agent_owner_may
 
 
 @pytest.mark.parametrize(("case", "usable"), CASES)
-async def test_listing_integration_elements_needs_a_token_the_caller_may_use(
-    monkeypatch, case, usable
-):
+async def test_listing_integration_elements_needs_a_token_the_caller_may_use(monkeypatch, case, usable):
     from app.api.v1 import integration_elements
 
     integration = _case_integration(case)
@@ -219,9 +199,7 @@ async def test_listing_integration_elements_needs_a_token_the_caller_may_use(
         listed_with.append(token)
         return []
 
-    monkeypatch.setattr(
-        integration_elements, "get_user_integration", AsyncMock(return_value=integration)
-    )
+    monkeypatch.setattr(integration_elements, "get_user_integration", AsyncMock(return_value=integration))
     monkeypatch.setattr(integration_elements, "decrypt_value", lambda value: f"plain:{value}")
     monkeypatch.setattr(integration_elements, "_list_provider_elements", _list)
 
@@ -277,9 +255,7 @@ def _github_webhooks(monkeypatch, integration, extra_config: dict):
 
 
 @pytest.mark.parametrize(("case", "usable"), CASES)
-async def test_creating_a_github_webhook_needs_a_token_the_caller_may_use(
-    monkeypatch, case, usable
-):
+async def test_creating_a_github_webhook_needs_a_token_the_caller_may_use(monkeypatch, case, usable):
     integration = _case_integration(case, provider="github")
     webhooks, calls = _github_webhooks(monkeypatch, integration, {})
 
@@ -301,9 +277,7 @@ async def test_creating_a_github_webhook_needs_a_token_the_caller_may_use(
 
 
 @pytest.mark.parametrize(("case", "usable"), REFUSED)
-async def test_deleting_a_github_webhook_needs_a_token_the_caller_may_use(
-    monkeypatch, case, usable
-):
+async def test_deleting_a_github_webhook_needs_a_token_the_caller_may_use(monkeypatch, case, usable):
     integration = _case_integration(case, provider="github")
     hook = {"hook_id": 42, "repo": "acme/app", "events": ["push"], "target": "integration"}
     webhooks, calls = _github_webhooks(monkeypatch, integration, {"managed_webhooks": [hook]})
@@ -339,9 +313,7 @@ async def test_the_owner_still_deletes_their_github_webhook(monkeypatch):
 
 
 @pytest.mark.parametrize(("case", "usable"), CASES)
-async def test_the_connectivity_test_needs_a_token_the_caller_may_use(
-    monkeypatch, case, usable
-):
+async def test_the_connectivity_test_needs_a_token_the_caller_may_use(monkeypatch, case, usable):
     from app.api.v1 import integrations as integrations_api
 
     integration = _case_integration(case)
@@ -352,15 +324,11 @@ async def test_the_connectivity_test_needs_a_token_the_caller_may_use(
         return {"status": "ok", "message": "fine"}
 
     monkeypatch.setattr(integrations_api, "get_user_group_ids", AsyncMock(return_value=[]))
-    monkeypatch.setattr(
-        integrations_api, "get_user_integration", AsyncMock(return_value=integration)
-    )
+    monkeypatch.setattr(integrations_api, "get_user_integration", AsyncMock(return_value=integration))
     monkeypatch.setattr(integrations_api, "decrypt_value", lambda value: f"plain:{value}")
     monkeypatch.setattr(integrations_api, "test_provider_connectivity", _probe)
 
-    call = integrations_api.test_integration(
-        integration_id=str(integration.id), user=_user(), db=FakeSession()
-    )
+    call = integrations_api.test_integration(integration_id=str(integration.id), user=_user(), db=FakeSession())
     if usable:
         assert (await call)["status"] == "ok"
         assert tested_with == ["plain:enc-access-token"]
@@ -378,9 +346,7 @@ async def test_the_tool_test_needs_a_token_the_caller_may_use(monkeypatch, case,
     integration = _case_integration(case)
     build = AsyncMock(return_value=([], CallableToolExecutor()))
     monkeypatch.setattr(integrations_api, "get_user_group_ids", AsyncMock(return_value=[]))
-    monkeypatch.setattr(
-        integrations_api, "get_user_integration", AsyncMock(return_value=integration)
-    )
+    monkeypatch.setattr(integrations_api, "get_user_integration", AsyncMock(return_value=integration))
     monkeypatch.setattr("app.services.integration_tools.build_integration_tools", build)
 
     call = integrations_api.test_integration_tool(
@@ -405,9 +371,7 @@ async def test_the_tool_test_needs_a_token_the_caller_may_use(monkeypatch, case,
 
 
 @pytest.mark.parametrize(("case", "usable"), CASES)
-async def test_flow_operations_listing_needs_a_token_the_caller_may_use(
-    monkeypatch, case, usable
-):
+async def test_flow_operations_listing_needs_a_token_the_caller_may_use(monkeypatch, case, usable):
     from app.api.v1 import flows as flows_api
 
     integration = _case_integration(case)
@@ -451,17 +415,13 @@ async def _run_integration_node(monkeypatch, integration, *, present=True):
 
 _NODE_CASES = [
     *CASES,
-    pytest.param(
-        "strangers_api_key", True, id="an_integration_nobody_on_the_flow_can_see"
-    ),
+    pytest.param("strangers_api_key", True, id="an_integration_nobody_on_the_flow_can_see"),
     pytest.param("restricted_company", True, id="a_restricted_company_integration"),
 ]
 
 
 @pytest.mark.parametrize(("case", "_usable"), _NODE_CASES)
-async def test_worked_on_main_a_flow_integration_node_runs_with_the_integration_it_names(
-    monkeypatch, case, _usable
-):
+async def test_worked_on_main_a_flow_integration_node_runs_with_the_integration_it_names(monkeypatch, case, _usable):
     """The node loads the integration it names by id and runs it; the
     graph write checks the writer (``check_integration_references``)."""
     integration = {
@@ -479,9 +439,7 @@ async def test_worked_on_main_a_flow_integration_node_runs_with_the_integration_
 
 
 async def test_a_flow_integration_node_whose_integration_is_gone_says_so(monkeypatch):
-    result, build = await _run_integration_node(
-        monkeypatch, make_integration(auth_type="api_key"), present=False
-    )
+    result, build = await _run_integration_node(monkeypatch, make_integration(auth_type="api_key"), present=False)
 
     assert result.error == "The configured integration no longer exists."
     build.assert_not_awaited()
@@ -495,9 +453,7 @@ _SKILL_URL = "https://github.com/acme/skills/blob/main/SKILL.md"
 
 
 @pytest.mark.parametrize(("case", "usable"), CASES)
-async def test_binding_a_skill_source_needs_a_token_the_caller_may_use(
-    monkeypatch, case, usable
-):
+async def test_binding_a_skill_source_needs_a_token_the_caller_may_use(monkeypatch, case, usable):
     import app.api.v1.agent_skills as agent_skills
 
     integration = _case_integration(case, provider="github")
@@ -505,9 +461,7 @@ async def test_binding_a_skill_source_needs_a_token_the_caller_may_use(
     monkeypatch.setattr(agent_skills, "get_user_integration", AsyncMock(return_value=integration))
     monkeypatch.setattr(agent_skills, "resolve_skill_credential", resolve)
 
-    call = agent_skills._resolve_source_credential(
-        None, _user(), str(integration.id), _SKILL_URL
-    )
+    call = agent_skills._resolve_source_credential(None, _user(), str(integration.id), _SKILL_URL)
     if usable:
         assert await call == "credential"
         resolve.assert_awaited_once()
@@ -540,18 +494,14 @@ def _shareable(owner, **overrides) -> SimpleNamespace:
         pytest.param({"user_id": uuid.uuid4()}, id="a_token_whose_owner_cannot_edit_the_skill"),
     ],
 )
-async def test_worked_on_main_a_skill_refreshes_with_the_credential_it_is_bound_to(
-    monkeypatch, integration
-):
+async def test_worked_on_main_a_skill_refreshes_with_the_credential_it_is_bound_to(monkeypatch, integration):
     """Whoever's token it is, the bound source keeps refreshing."""
     from app.services import skill_source
 
     bound = make_integration(provider="github", **integration)
     monkeypatch.setattr(skill_source, "decrypt_value", lambda value: f"plain:{value}")
 
-    credential = await skill_source.resolve_skill_credential(
-        FakeSession({Integration: [bound]}), bound.id
-    )
+    credential = await skill_source.resolve_skill_credential(FakeSession({Integration: [bound]}), bound.id)
 
     assert credential.token == "plain:enc-access-token"
 
@@ -565,17 +515,13 @@ async def test_worked_on_main_an_admin_binds_any_visible_skill_credential(monkey
     monkeypatch.setattr(agent_skills, "resolve_skill_credential", resolve)
 
     assert (
-        await agent_skills._resolve_source_credential(
-            None, _user(is_admin=True), str(colleagues.id), _SKILL_URL
-        )
+        await agent_skills._resolve_source_credential(None, _user(is_admin=True), str(colleagues.id), _SKILL_URL)
         == "credential"
     )
 
 
 @pytest.mark.parametrize(("case", "_usable"), CASES)
-async def test_re_reading_a_credential_the_skill_already_holds_is_not_re_checked(
-    monkeypatch, case, _usable
-):
+async def test_re_reading_a_credential_the_skill_already_holds_is_not_re_checked(monkeypatch, case, _usable):
     """A URL edit by a co-manager re-reads the source with the credential the
     skill holds: only a credential the request binds is checked."""
     import app.api.v1.agent_skills as agent_skills
@@ -586,41 +532,31 @@ async def test_re_reading_a_credential_the_skill_already_holds_is_not_re_checked
     monkeypatch.setattr(agent_skills, "resolve_skill_credential", resolve)
 
     assert (
-        await agent_skills._resolve_source_credential(
-            None, _user(), str(integration.id), _SKILL_URL, newly_bound=False
-        )
+        await agent_skills._resolve_source_credential(None, _user(), str(integration.id), _SKILL_URL, newly_bound=False)
         == "credential"
     )
 
 
 @pytest.mark.parametrize(("case", "_usable"), CASES)
-async def test_worked_on_main_a_skill_refresh_reads_with_its_bound_credential(
-    monkeypatch, case, _usable
-):
+async def test_worked_on_main_a_skill_refresh_reads_with_its_bound_credential(monkeypatch, case, _usable):
     from app.services import skill_source
 
     integration = _case_integration(case, provider="github")
     monkeypatch.setattr(skill_source, "decrypt_value", lambda value: f"plain:{value}")
 
-    credential = await skill_source.resolve_skill_credential(
-        FakeSession({Integration: [integration]}), integration.id
-    )
+    credential = await skill_source.resolve_skill_credential(FakeSession({Integration: [integration]}), integration.id)
 
     assert credential.token == "plain:enc-access-token"
 
 
 @pytest.mark.parametrize(("case", "_usable"), CASES)
-async def test_worked_on_main_the_skill_refresh_scheduler_reads_with_the_bound_credential(
-    monkeypatch, case, _usable
-):
+async def test_worked_on_main_the_skill_refresh_scheduler_reads_with_the_bound_credential(monkeypatch, case, _usable):
     from app.services import skill_source
     from app.services.autonomous import _build_skill_fetch_plans
 
     integration = _case_integration(case, provider="github")
     monkeypatch.setattr(skill_source, "decrypt_value", lambda value: f"plain:{value}")
-    skill = _shareable(
-        COLLEAGUE_ID, url=_SKILL_URL, source_integration_id=integration.id, source_ref=None
-    )
+    skill = _shareable(COLLEAGUE_ID, url=_SKILL_URL, source_integration_id=integration.id, source_ref=None)
 
     (plan,) = await _build_skill_fetch_plans(FakeSession({Integration: [integration]}), [skill])
 
@@ -659,9 +595,7 @@ async def test_worked_on_main_a_manual_skill_refresh_uses_the_bound_credential(m
 
 
 @pytest.mark.parametrize(("case", "_usable"), CASES)
-async def test_worked_on_main_a_kb_sync_explicit_binding_is_used_as_bound(
-    monkeypatch, case, _usable
-):
+async def test_worked_on_main_a_kb_sync_explicit_binding_is_used_as_bound(monkeypatch, case, _usable):
     from app.services import kb_sync
 
     integration = _case_integration(case, provider="notion")
@@ -671,9 +605,7 @@ async def test_worked_on_main_a_kb_sync_explicit_binding_is_used_as_bound(
         integration.api_key_enc, integration.access_token_enc = "enc-access-token", None
     db = FakeSession({Integration: [integration]})
 
-    token = await kb_sync._get_integration_token(
-        db, COLLEAGUE_ID, "notion", integration_id=str(integration.id)
-    )
+    token = await kb_sync._get_integration_token(db, COLLEAGUE_ID, "notion", integration_id=str(integration.id))
 
     assert token == "plain:enc-access-token"
 
@@ -684,16 +616,10 @@ async def test_kb_sync_company_fallback_needs_an_acknowledged_share(monkeypatch)
     monkeypatch.setattr(kb_sync, "decrypt_value", lambda value: f"plain:{value}")
     unshared = make_integration(provider="notion", is_company_managed=True)
     with pytest.raises(ValueError, match="No connected notion integration"):
-        await kb_sync._get_integration_token(
-            FakeSession({Integration: [unshared]}), COLLEAGUE_ID, "notion"
-        )
+        await kb_sync._get_integration_token(FakeSession({Integration: [unshared]}), COLLEAGUE_ID, "notion")
 
-    shared = make_integration(
-        provider="notion", is_company_managed=True, oauth_share_acknowledged=True
-    )
-    token = await kb_sync._get_integration_token(
-        FakeSession({Integration: [shared]}), COLLEAGUE_ID, "notion"
-    )
+    shared = make_integration(provider="notion", is_company_managed=True, oauth_share_acknowledged=True)
+    token = await kb_sync._get_integration_token(FakeSession({Integration: [shared]}), COLLEAGUE_ID, "notion")
     assert token == "plain:enc-access-token"
 
 
@@ -740,28 +666,20 @@ def _kb_routes(monkeypatch):
         access_restricted=False,
     )
     monkeypatch.setattr(knowledge_bases, "get_user_knowledge_base", AsyncMock(return_value=kb))
-    monkeypatch.setattr(
-        knowledge_bases, "assert_knowledge_base_not_package_origin", AsyncMock()
-    )
+    monkeypatch.setattr(knowledge_bases, "assert_knowledge_base_not_package_origin", AsyncMock())
     monkeypatch.setattr(knowledge_bases, "_assert_sync_sources_licensed", AsyncMock())
     monkeypatch.setattr(knowledge_bases, "_assert_kb_manageable", AsyncMock())
-    monkeypatch.setattr(
-        knowledge_bases, "_sync_source_to_response", lambda source, **_k: source
-    )
+    monkeypatch.setattr(knowledge_bases, "_sync_source_to_response", lambda source, **_k: source)
     return knowledge_bases, kb
 
 
 @pytest.mark.parametrize(("case", "usable"), CASES)
-async def test_binding_a_kb_sync_source_needs_a_token_the_caller_may_use(
-    monkeypatch, case, usable
-):
+async def test_binding_a_kb_sync_source_needs_a_token_the_caller_may_use(monkeypatch, case, usable):
     from app.api.v1.schemas.knowledge_base import CreateSyncSourceRequest
 
     knowledge_bases, kb = _kb_routes(monkeypatch)
     integration = _case_integration(case, provider="notion")
-    body = CreateSyncSourceRequest(
-        source_type="notion", config={}, integration_id=str(integration.id)
-    )
+    body = CreateSyncSourceRequest(source_type="notion", config={}, integration_id=str(integration.id))
 
     call = knowledge_bases.create_sync_source(
         kb_id=str(kb.id),
@@ -793,9 +711,7 @@ def _bound_source(kb, integration) -> SimpleNamespace:
 
 
 @pytest.mark.parametrize(("case", "usable"), CASES)
-async def test_rebinding_a_kb_sync_source_needs_a_token_the_caller_may_use(
-    monkeypatch, case, usable
-):
+async def test_rebinding_a_kb_sync_source_needs_a_token_the_caller_may_use(monkeypatch, case, usable):
     from app.api.v1.schemas.knowledge_base import UpdateSyncSourceRequest
 
     knowledge_bases, kb = _kb_routes(monkeypatch)
@@ -893,9 +809,7 @@ async def test_a_kb_member_binding_their_own_token_keeps_the_source_s_owner(monk
     assert source.integration_id == editors_own.id
     assert source.user_id == OWNER_ID
     monkeypatch.setattr(kb_sync, "decrypt_value", lambda value: f"plain:{value}")
-    token = await kb_sync._get_integration_token(
-        db, str(OWNER_ID), "notion", integration_id=str(source.integration_id)
-    )
+    token = await kb_sync._get_integration_token(db, str(OWNER_ID), "notion", integration_id=str(source.integration_id))
     assert token == "plain:enc-access-token"
 
 
@@ -906,9 +820,7 @@ async def test_a_kb_member_binding_their_own_token_keeps_the_source_s_owner(monk
         pytest.param({"oauth_share_acknowledged": True}, id="acknowledged_oauth"),
     ],
 )
-async def test_worked_on_main_rebinding_to_a_usable_integration_keeps_the_sync_identity(
-    monkeypatch, overrides
-):
+async def test_worked_on_main_rebinding_to_a_usable_integration_keeps_the_sync_identity(monkeypatch, overrides):
     """The identity also decides the source's lifecycle (``ON DELETE CASCADE``):
     it only moves to the binder when it could not use the new credential."""
     from app.api.v1.schemas.knowledge_base import UpdateSyncSourceRequest
@@ -940,9 +852,7 @@ async def test_worked_on_main_rebinding_to_a_usable_integration_keeps_the_sync_i
         pytest.param(uuid.uuid4(), id="a_token_nobody_on_the_kb_owns"),
     ],
 )
-async def test_worked_on_main_a_bound_kb_source_keeps_syncing_whoever_s_token_it_is(
-    monkeypatch, owner
-):
+async def test_worked_on_main_a_bound_kb_source_keeps_syncing_whoever_s_token_it_is(monkeypatch, owner):
     from app.services import kb_sync
 
     monkeypatch.setattr(kb_sync, "decrypt_value", lambda value: f"plain:{value}")

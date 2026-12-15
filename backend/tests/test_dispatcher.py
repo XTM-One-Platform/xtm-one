@@ -6,14 +6,10 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
-
 from app.services.tracing.base import SpanData, TraceData
-from app.services.tracing.dispatcher import (
-    OVERFLOW_KEY,
-    TracingDispatcher,
-    _deserialize_trace,
-    _serialize_trace,
-)
+from app.services.tracing.dispatcher import (OVERFLOW_KEY, TracingDispatcher,
+                                             _deserialize_trace,
+                                             _serialize_trace)
 
 
 def _trace(name: str) -> TraceData:

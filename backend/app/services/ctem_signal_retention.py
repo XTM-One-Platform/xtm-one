@@ -40,10 +40,9 @@ import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import String, cast, delete, exists, or_, select
-
 from app.models.ctem_case import CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
+from sqlalchemy import String, cast, delete, exists, or_, select
 
 logger = logging.getLogger(__name__)
 
@@ -195,7 +194,8 @@ async def audit_signal_retention_pass(deleted: dict[str, int], windows: dict[str
 
 async def run_pass() -> tuple[dict[str, int], bool]:
     """The pass the hourly tick runs: skipped during a purge, audited when it deleted anything."""
-    from app.services.coordination_retention import effective_coordination_retention
+    from app.services.coordination_retention import \
+        effective_coordination_retention
 
     if await purge_running():
         logger.info("CTEM signal retention skipped: a purge of the signals is running")

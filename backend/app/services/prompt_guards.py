@@ -52,9 +52,8 @@ from typing import TYPE_CHECKING, Any
 from app.core.utils import format_exception_message
 
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.services.nova_guard import NovaMatch
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -331,12 +330,11 @@ async def _audit_model_output(
     (a widget visitor, an anonymous channel user) is audited as the guard,
     anchored on *audit_anchor_user_id*, else on the platform admin.
     """
-    from sqlalchemy import func, select
-
     from app.core.config import settings
     from app.core.database import async_session
     from app.models.user import User
     from app.services.audit import log_security_event, log_system_audit
+    from sqlalchemy import func, select
 
     entry = {
         "action": "security_alert",
@@ -363,9 +361,12 @@ async def _audit_model_output(
             if user is not None:
                 await log_security_event(audit_db, user_id=user, **entry)
             else:
-                anchor = audit_anchor_user_id or (
-                    await audit_db.execute(select(User.id).where(func.lower(User.email) == settings.admin_email))
-                ).scalar_one_or_none()
+                anchor = (
+                    audit_anchor_user_id
+                    or (
+                        await audit_db.execute(select(User.id).where(func.lower(User.email) == settings.admin_email))
+                    ).scalar_one_or_none()
+                )
                 if anchor is None:
                     logger.warning(
                         "Prompt guard '%s' matched a model answer (rules=%s) with no user to audit it under",

@@ -58,14 +58,10 @@ import json
 from typing import TYPE_CHECKING
 
 from app.core.utils import format_exception_message, safe_uuid
-from app.services.report_spec import (
-    MAX_BLOCKS,
-    REPORT_BLOCKS,
-    REPORT_CONFIDENCE_LEVELS,
-    REPORT_RISK_LEVELS,
-    REPORT_THEMES,
-    ReportSpecError,
-)
+from app.services.report_spec import (MAX_BLOCKS, REPORT_BLOCKS,
+                                      REPORT_CONFIDENCE_LEVELS,
+                                      REPORT_RISK_LEVELS, REPORT_THEMES,
+                                      ReportSpecError)
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
 
 from ._shared import TurnExport, export_result, logger
@@ -195,8 +191,7 @@ def build_report_tools(
                 return ToolResult(
                     tool_call_id="",
                     content=(
-                        "report_id must be the UUID of a report you generated "
-                        "earlier (omit it to create a new report)."
+                        "report_id must be the UUID of a report you generated earlier (omit it to create a new report)."
                     ),
                     is_error=True,
                 )
@@ -238,15 +233,12 @@ def build_report_tools(
                             is_error=True,
                         )
                 if target_id is not None:
-                    existing = await load_owned_report(
-                        own_db, target_id, user_id=user_uuid
-                    )
+                    existing = await load_owned_report(own_db, target_id, user_id=user_uuid)
                     if existing is None:
                         return ToolResult(
                             tool_call_id="",
                             content=(
-                                f"No report `{report_id}` of yours was found. Omit "
-                                "report_id to create a new report."
+                                f"No report `{report_id}` of yours was found. Omit report_id to create a new report."
                             ),
                             is_error=True,
                         )
@@ -326,17 +318,12 @@ def build_report_tools(
                 spec = report.spec or {}
                 revision = report.revision
         except Exception as exc:
-            logger.error(
-                "get_report failed: %s", format_exception_message(exc), exc_info=True
-            )
+            logger.error("get_report failed: %s", format_exception_message(exc), exc_info=True)
             return "Error: failed to read the report. Please try again."
 
         payload = json.dumps(spec, ensure_ascii=False, separators=(",", ":"))
         if len(payload) > _SPEC_READBACK_BUDGET:
-            payload = (
-                payload[:_SPEC_READBACK_BUDGET]
-                + f"… (truncated, {len(payload)} chars total)"
-            )
+            payload = payload[:_SPEC_READBACK_BUDGET] + f"… (truncated, {len(payload)} chars total)"
         return (
             f"Report **{spec.get('title')}** (revision {revision}, "
             f"{len(spec.get('blocks') or [])} blocks):\n"
@@ -348,7 +335,8 @@ def build_report_tools(
         from app.core.database import async_session
         from app.llm.base import FileRef
         from app.services.report_export import ReportRenderError, export_report
-        from app.services.reports import load_owned_report, resolve_report_export_stamp
+        from app.services.reports import (load_owned_report,
+                                          resolve_report_export_stamp)
 
         from ._shared import _persist_generated_file
         from .id_prefix import id_prefix
@@ -366,9 +354,7 @@ def build_report_tools(
                 is_error=True,
             )
         if user_uuid is None:
-            return ToolResult(
-                tool_call_id="", content="Reports are only available to signed-in users.", is_error=True
-            )
+            return ToolResult(tool_call_id="", content="Reports are only available to signed-in users.", is_error=True)
 
         try:
             async with async_session() as own_db:
@@ -499,7 +485,7 @@ def build_report_tools(
         "- annex: summary (required, the clickable line), items ([str]), "
         "rich_text, table {headers, rows}, note, open (bool)\n"
         "- sources: intro, items (1-30 of {label, url, note, ref}) — 'ref' is a "
-        "citation handle like \"S01\" or \"S04 · FIELD REPORT\" so body text can "
+        'citation handle like "S01" or "S04 · FIELD REPORT" so body text can '
         "point at an entry — plus limits "
         "(rich_text), open (bool)"
     )
@@ -536,10 +522,7 @@ def build_report_tools(
                 "properties": {
                     "title": {
                         "type": "string",
-                        "description": (
-                            "Report title, shown on the chat card and in the "
-                            "browser tab."
-                        ),
+                        "description": ("Report title, shown on the chat card and in the browser tab."),
                     },
                     "header": {
                         "type": "object",
@@ -559,16 +542,12 @@ def build_report_tools(
                                 "type": "array",
                                 "items": {"type": "string"},
                                 "description": (
-                                    "Framing chips: as-of date, classification, "
-                                    "audience, analytic confidence."
+                                    "Framing chips: as-of date, classification, audience, analytic confidence."
                                 ),
                             },
                             "verdict": {
                                 "type": "object",
-                                "description": (
-                                    "The bottom line: {grade (short, shown large), "
-                                    "label, rich_text}."
-                                ),
+                                "description": ("The bottom line: {grade (short, shown large), label, rich_text}."),
                             },
                         },
                         "required": ["title"],
@@ -586,10 +565,7 @@ def build_report_tools(
                                 "block": {
                                     "type": "string",
                                     "enum": list(REPORT_BLOCKS),
-                                    "description": (
-                                        "Which controlled block renders this "
-                                        "section."
-                                    ),
+                                    "description": ("Which controlled block renders this section."),
                                 },
                                 "title": {
                                     "type": "string",
@@ -646,25 +622,17 @@ def build_report_tools(
                                 },
                                 "phases": {
                                     "type": "array",
-                                    "description": (
-                                        "timeline: {label, headline, items: [str]}."
-                                    ),
+                                    "description": ("timeline: {label, headline, items: [str]}."),
                                     "items": {"type": "object"},
                                 },
                                 "fields": {
                                     "type": "array",
-                                    "description": (
-                                        "fill_in_box: {label, value} — omit 'value' "
-                                        "for a blank rule."
-                                    ),
+                                    "description": ("fill_in_box: {label, value} — omit 'value' for a blank rule."),
                                     "items": {"type": "object"},
                                 },
                                 "lead": {
                                     "type": "string",
-                                    "description": (
-                                        "prose: opening paragraph, rendered larger "
-                                        "(sanitized HTML)."
-                                    ),
+                                    "description": ("prose: opening paragraph, rendered larger (sanitized HTML)."),
                                 },
                                 "rich_text": {
                                     "type": "string",
@@ -676,29 +644,21 @@ def build_report_tools(
                                 },
                                 "alert": {
                                     "type": "object",
-                                    "description": (
-                                        "prose: called-out caveat {label, "
-                                        "rich_text}."
-                                    ),
+                                    "description": ("prose: called-out caveat {label, rich_text}."),
                                 },
                                 "summary": {
                                     "type": "string",
-                                    "description": (
-                                        "annex: the clickable summary line."
-                                    ),
+                                    "description": ("annex: the clickable summary line."),
                                 },
                                 "table": {
                                     "type": "object",
                                     "description": (
-                                        "annex: {headers: [str], rows: [[str]]} — "
-                                        "every row needs one cell per header."
+                                        "annex: {headers: [str], rows: [[str]]} — every row needs one cell per header."
                                     ),
                                 },
                                 "score": {
                                     "type": "string",
-                                    "description": (
-                                        "callout: headline figure, e.g. '4/5'."
-                                    ),
+                                    "description": ("callout: headline figure, e.g. '4/5'."),
                                 },
                                 "score_label": {
                                     "type": "string",
@@ -706,10 +666,7 @@ def build_report_tools(
                                 },
                                 "note": {
                                     "type": "string",
-                                    "description": (
-                                        "chain / annex / matrix: caveat line under "
-                                        "the block."
-                                    ),
+                                    "description": ("chain / annex / matrix: caveat line under the block."),
                                 },
                                 "notes": {
                                     "type": "array",
@@ -722,24 +679,17 @@ def build_report_tools(
                                 },
                                 "limits": {
                                     "type": "string",
-                                    "description": (
-                                        "sources: closing note on limits "
-                                        "(sanitized HTML)."
-                                    ),
+                                    "description": ("sources: closing note on limits (sanitized HTML)."),
                                 },
                                 "columns": {
                                     "type": "integer",
                                     "enum": [1, 2],
-                                    "description": (
-                                        "checklist: print in 1 or 2 columns "
-                                        "(default 2)."
-                                    ),
+                                    "description": ("checklist: print in 1 or 2 columns (default 2)."),
                                 },
                                 "open": {
                                     "type": "boolean",
                                     "description": (
-                                        "annex / sources: start expanded on screen "
-                                        "(every one prints open)."
+                                        "annex / sources: start expanded on screen (every one prints open)."
                                     ),
                                 },
                             },
@@ -749,24 +699,16 @@ def build_report_tools(
                     "theme": {
                         "type": "string",
                         "enum": list(REPORT_THEMES),
-                        "description": (
-                            "Visual theme (default: light — a report is meant to "
-                            "be printed)."
-                        ),
+                        "description": ("Visual theme (default: light — a report is meant to be printed)."),
                         "default": "light",
                     },
                     "footer": {
                         "type": "string",
-                        "description": (
-                            "Single line at the foot of every printed page."
-                        ),
+                        "description": ("Single line at the foot of every printed page."),
                     },
                     "template_id": {
                         "type": "string",
-                        "description": (
-                            "Template id (search_templates); omit it to get the "
-                            "platform's brand."
-                        ),
+                        "description": ("Template id (search_templates); omit it to get the platform's brand."),
                     },
                     "report_id": {
                         "type": "string",

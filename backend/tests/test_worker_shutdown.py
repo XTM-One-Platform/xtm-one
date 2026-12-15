@@ -15,23 +15,14 @@ import signal
 import time
 
 import pytest
-
 from app.core import shutdown_finalizers, worker_shutdown
-from app.core.worker_shutdown import (
-    RECYCLE,
-    STOP,
-    RunningTurn,
-    ShutdownRequest,
-    agent_work_in_flight,
-    background_grace_deadline,
-    cut_cause,
-    describe_turns,
-    graceful_timeout,
-    install_stop_signal_hook,
-    log_stop_requested,
-    note_shutdown,
-    running_turns,
-)
+from app.core.worker_shutdown import (RECYCLE, STOP, RunningTurn,
+                                      ShutdownRequest, agent_work_in_flight,
+                                      background_grace_deadline, cut_cause,
+                                      describe_turns, graceful_timeout,
+                                      install_stop_signal_hook,
+                                      log_stop_requested, note_shutdown,
+                                      running_turns)
 from app.services import chat_turn_guard
 from tests.test_chat_web_steering import _FakeRedisKV
 
@@ -194,9 +185,7 @@ async def test_the_recycles_own_sigterm_is_not_a_stop(monkeypatch):
 def test_the_stop_names_the_turns_it_is_about_to_cut(monkeypatch, caplog: pytest.LogCaptureFixture):
     monkeypatch.setenv(worker_shutdown.GRACEFUL_TIMEOUT_ENV, "120")
     worker_shutdown._turns["t"] = RunningTurn(CONV, time.monotonic() - 3120)
-    monkeypatch.setattr(
-        worker_shutdown, "_request", ShutdownRequest(STOP, "SIGTERM", time.monotonic())
-    )
+    monkeypatch.setattr(worker_shutdown, "_request", ShutdownRequest(STOP, "SIGTERM", time.monotonic()))
 
     with caplog.at_level(logging.WARNING, logger="app.core.worker_shutdown"):
         log_stop_requested()
@@ -209,9 +198,7 @@ def test_the_stop_names_the_turns_it_is_about_to_cut(monkeypatch, caplog: pytest
 
 
 def test_a_stop_with_nothing_running_says_so(monkeypatch, caplog: pytest.LogCaptureFixture):
-    monkeypatch.setattr(
-        worker_shutdown, "_request", ShutdownRequest(STOP, "SIGINT", time.monotonic())
-    )
+    monkeypatch.setattr(worker_shutdown, "_request", ShutdownRequest(STOP, "SIGINT", time.monotonic()))
 
     with caplog.at_level(logging.WARNING, logger="app.core.worker_shutdown"):
         log_stop_requested()

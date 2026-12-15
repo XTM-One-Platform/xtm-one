@@ -35,7 +35,6 @@ from types import SimpleNamespace
 from urllib.parse import urlparse
 
 import pytest
-
 from app.services import web_fetch
 from app.services.browser_profiles import browser, signin
 from app.services.browser_profiles.browser import TargetPolicy
@@ -126,7 +125,9 @@ def _signed_in(app: str, *local: tuple[str, str], session: dict | None = None) -
     return state
 
 
-def _profile(app: str, state: dict, *, keep: tuple[str, ...] = ("auth",), sign_in_timeout: float = 20.0) -> ProfileSnapshot:
+def _profile(
+    app: str, state: dict, *, keep: tuple[str, ...] = ("auth",), sign_in_timeout: float = 20.0
+) -> ProfileSnapshot:
     config: dict = {"signed_in_selector": "#graph"}
     if keep:
         config["keep_storage_keys"] = list(keep)
@@ -145,7 +146,14 @@ def _profile(app: str, state: dict, *, keep: tuple[str, ...] = ("auth",), sign_i
 def _script(steps: list[dict], **fields) -> spec.TakeScript:
     return spec.parse_take_script(
         spec.validate_take_script(
-            {"viewport": {"width": 1280, "height": 720}, "pixel_ratio": 1, "settle_ms": 0, "end_hold_ms": 200, "steps": steps, **fields}
+            {
+                "viewport": {"width": 1280, "height": 720},
+                "pixel_ratio": 1,
+                "settle_ms": 0,
+                "end_hold_ms": 200,
+                "steps": steps,
+                **fields,
+            }
         )
     )
 
@@ -153,7 +161,13 @@ def _script(steps: list[dict], **fields) -> spec.TakeScript:
 async def _take(profile: ProfileSnapshot, script: spec.TakeScript, workdir: str, **options) -> capture.CaptureResult:
     try:
         return await capture.record_take(
-            script, workdir=workdir, profile=profile, start_url=profile.start_url, policy=profile.policy, max_seconds=60, **options
+            script,
+            workdir=workdir,
+            profile=profile,
+            start_url=profile.start_url,
+            policy=profile.policy,
+            max_seconds=60,
+            **options,
         )
     except capture.TakeError:
         raise
@@ -182,7 +196,11 @@ async def test_a_second_take_on_a_profile_left_radial_finds_layered_layout_or_sa
     assert first.storage_state[browser.SESSION_STORAGE_KEY] == {app: {"graphState": "centred"}}
     take_1 = str(uuid.uuid4())
     earlier = take_state.earlier_finds(
-        [SimpleNamespace(id=take_1, name="Radial take", script=spec.stored_take_script(first_script), events=first.events)]
+        [
+            SimpleNamespace(
+                id=take_1, name="Radial take", script=spec.stored_take_script(first_script), events=first.events
+            )
+        ]
     )
 
     # Take 2 with the default reset: the clean layout, its "Layered layout" found.
@@ -202,7 +220,9 @@ async def test_a_second_take_on_a_profile_left_radial_finds_layered_layout_or_sa
     # Take 2 with reset_state false: the radial layout the session carried, the step failing in it.
     with tempfile.TemporaryDirectory() as workdir:
         with pytest.raises(capture.StepFailedError) as failed:
-            await _take(_profile(app, first.storage_state), _script(second_steps, reset_state=False), workdir, earlier=earlier)
+            await _take(
+                _profile(app, first.storage_state), _script(second_steps, reset_state=False), workdir, earlier=earlier
+            )
         picks = capture.failure_sheet_frames(failed.value)
         assert picks[-1][2] == "step 0 failed: Layered layout" and (Path(workdir) / picks[-1][1]).exists()
     said = str(failed.value)
@@ -235,7 +255,9 @@ async def test_the_reset_keeps_the_profile_s_session_keys_and_the_session_still_
 
     # A profile that keeps none of its keys: the reset signs the page out, and says so.
     with tempfile.TemporaryDirectory() as workdir, pytest.raises(capture.ResetSignedOutError) as signed_out:
-        await _take(_profile(app, state, keep=(), sign_in_timeout=3.0), _script([{"action": "wait", "seconds": 0.2}]), workdir)
+        await _take(
+            _profile(app, state, keep=(), sign_in_timeout=3.0), _script([{"action": "wait", "seconds": 0.2}]), workdir
+        )
     said = str(signed_out.value)
     assert said.startswith("The page state reset signed the application out: start_url rendered it signed in before")
     assert "auth" in said and "keep_storage_keys" in said and "The profile's saved session is untouched" in said
@@ -247,7 +269,11 @@ async def test_a_goto_resets_its_page_mid_take(app):
         result = await _take(_profile(app, _signed_in(app)), _script(steps), workdir)
     assert all(event["ok"] for event in result.events)
     reset = result.events[1]["reset"]
-    assert reset["local_storage"] == ["layoutMode"] and reset["session_storage"] == ["graphState"] and reset["kept"] == ["auth"]
+    assert (
+        reset["local_storage"] == ["layoutMode"]
+        and reset["session_storage"] == ["graphState"]
+        and reset["kept"] == ["auth"]
+    )
     assert result.events[2]["url_before"] == f"{app}/graph"
 
 
@@ -273,11 +299,23 @@ async def test_a_60_fps_take_records_at_the_largest_window_the_worker_sustains_w
 
     monkeypatch.setattr(capture_rate, "warm_up", warm_up)
     monkeypatch.setattr(capture_rate, "_TABLE", {})
-    script = _script([{"action": "wait", "seconds": 0.3}], viewport={"width": 1600, "height": 900}, pixel_ratio=1.5, fps=60, fps_fallback="size")
+    script = _script(
+        [{"action": "wait", "seconds": 0.3}],
+        viewport={"width": 1600, "height": 900},
+        pixel_ratio=1.5,
+        fps=60,
+        fps_fallback="size",
+    )
     with tempfile.TemporaryDirectory() as workdir:
         try:
             result = await capture.record_take(
-                script, workdir=workdir, profile=None, start_url=f"{app}/graph", policy=TargetPolicy(), max_seconds=30, warm_up=True
+                script,
+                workdir=workdir,
+                profile=None,
+                start_url=f"{app}/graph",
+                policy=TargetPolicy(),
+                max_seconds=30,
+                warm_up=True,
             )
         except capture.TakeError:
             raise
@@ -289,4 +327,6 @@ async def test_a_60_fps_take_records_at_the_largest_window_the_worker_sustains_w
     assert result.frame_size is not None and abs(result.frame_size[0] - round(width * 1.5)) <= 1
     assert result.script is not None and (result.script.viewport.width, result.script.fps) == (width, 60)
     assert result.capture["fallback"].startswith(f"recorded at a {width}x{height} window at pixel ratio 1.5")
-    assert "fps_fallback size" in result.capture["fallback"] and any("fps_fallback size" in note for note in result.notes)
+    assert "fps_fallback size" in result.capture["fallback"] and any(
+        "fps_fallback size" in note for note in result.notes
+    )

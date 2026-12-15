@@ -160,9 +160,7 @@ def _routed(relative: str) -> bool:
 
 def test_routed_code_builds_no_bare_http_client():
     offenders = {
-        relative: lines
-        for relative, path in _modules().items()
-        if _routed(relative) and (lines := _client_calls(path))
+        relative: lines for relative, path in _modules().items() if _routed(relative) and (lines := _client_calls(path))
     }
     assert not offenders, (
         "Outbound HTTP in a routable code path must use app.core.egress.egress_client "

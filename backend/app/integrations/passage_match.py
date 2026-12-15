@@ -67,11 +67,7 @@ def exact_matches(texts: list[str], needle: str) -> list[tuple[int, int, int]]:
     if not needle:
         return []
     pattern = re.compile(re.escape(needle))
-    return [
-        (index, match.start(), match.end())
-        for index, text in enumerate(texts)
-        for match in pattern.finditer(text)
-    ]
+    return [(index, match.start(), match.end()) for index, text in enumerate(texts) for match in pattern.finditer(text)]
 
 
 def passage_context(text: str, start: int, end: int, width: int = 60) -> str:

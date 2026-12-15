@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
-from app.services.agent_accounts.conversation import account_brief, build_turn, message_context
+from app.services.agent_accounts.conversation import (account_brief,
+                                                      build_turn,
+                                                      message_context)
 from app.services.agent_accounts.events import AccountEvent, ContextMessage
 from app.services.agent_accounts.rules import Decision
 from app.services.message_context import render_message_context
@@ -95,18 +97,23 @@ def test_a_message_the_turn_absorbed_is_in_the_prompt_even_when_the_context_left
 
 def test_a_merged_turn_says_how_many_messages_it_answers():
     brief = account_brief(
-        mode="on_behalf", platform_label="Microsoft Teams", account_name="Sam", conversation_name=None,
-        instructions="", merged=2,
+        mode="on_behalf",
+        platform_label="Microsoft Teams",
+        account_name="Sam",
+        conversation_name=None,
+        instructions="",
+        merged=2,
     )
     assert "2 messages merged" in brief and "answer the last one" not in brief
     single = account_brief(
-        mode="on_behalf", platform_label="Microsoft Teams", account_name="Sam", conversation_name=None,
+        mode="on_behalf",
+        platform_label="Microsoft Teams",
+        account_name="Sam",
+        conversation_name=None,
         instructions="",
     )
     assert "messages merged" not in single and "answer the last one" in single
-    context = message_context(
-        _event(), _decision(), platform="teams", brief=brief, merged_message_ids=["s1"]
-    )
+    context = message_context(_event(), _decision(), platform="teams", brief=brief, merged_message_ids=["s1"])
     assert context["coalesced_count"] == 2 and context["coalesced_message_ids"] == ["s1", "m9"]
     section, _quarantined = render_message_context(context)
     assert "coalesced_count: 2" in section and "coalesced_message_ids" not in section
@@ -174,12 +181,18 @@ def test_the_message_reference_reaches_the_turn_as_structural_ids():
 
 def test_the_brief_says_whose_voice_to_use():
     delegate = account_brief(
-        mode="on_behalf", platform_label="Microsoft Teams", account_name="Sam", conversation_name=None,
+        mode="on_behalf",
+        platform_label="Microsoft Teams",
+        account_name="Sam",
+        conversation_name=None,
         instructions="Keep it short.",
     )
     assert "as Sam, on their behalf" in delegate and delegate.endswith("Keep it short.")
     ai_user = account_brief(
-        mode="ai_user", platform_label="Microsoft Teams", account_name="Ada", conversation_name="#incidents",
+        mode="ai_user",
+        platform_label="Microsoft Teams",
+        account_name="Ada",
+        conversation_name="#incidents",
         instructions="",
     )
     assert "You are Ada, an AI colleague" in ai_user and "Conversation: #incidents." in ai_user

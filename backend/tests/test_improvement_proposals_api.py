@@ -14,15 +14,14 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-from fastapi import FastAPI, HTTPException
-from fastapi.testclient import TestClient
-from sqlalchemy import select
-
 from app.api import deps
 from app.api.v1 import improvement_proposals as api
 from app.core.database import get_db
 from app.services import improvement_proposals as proposals
 from app.services.evaluation.availability import require_evaluation
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 
 class _Db:
@@ -358,7 +357,9 @@ def test_an_over_long_rejection_reason_is_422(harness):
     assert resp.status_code == 422
 
 
-@pytest.mark.parametrize(("method", "path", "body"), [("post", "approve", None), ("post", "reject", {}), ("get", "", None)])
+@pytest.mark.parametrize(
+    ("method", "path", "body"), [("post", "approve", None), ("post", "reject", {}), ("get", "", None)]
+)
 def test_a_malformed_proposal_id_answers_like_an_unknown_one(harness, monkeypatch, method, path, body):
     async def _unreached(*_args, **_kwargs):  # pragma: no cover - the id never gets this far
         raise AssertionError("a malformed id reached the lifecycle")

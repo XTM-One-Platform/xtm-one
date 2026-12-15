@@ -18,16 +18,15 @@ import asyncio
 import uuid
 from types import SimpleNamespace
 
-import pytest
-from fastapi import HTTPException
-
 import app.api.v1.helpers as api_helpers
 import app.core.database as database
 import app.services.builtin_tools as builtin_tools_module
+import pytest
 from app.api.v1 import agent_memory as agent_memory_api
 from app.api.v1 import agents as agents_module
 from app.services import agent_deletion, agent_memory
 from app.tools.base import ToolCall
+from fastapi import HTTPException
 from tests.memory_redis_double import MemoryRedis, ParkedLLM, use_memory_redis
 
 
@@ -42,26 +41,20 @@ async def _noop(*_a, **_kw):
 async def _seed_lanes(agent_id: str, user_id: str) -> None:
     """The agent's own lane and one user's lane with it, ready to consolidate."""
     for scope_id in (None, user_id):
-        await agent_memory.store_short_term_memory(
-            agent_id, source="chat", summary="did a thing", scope_id=scope_id
-        )
+        await agent_memory.store_short_term_memory(agent_id, source="chat", summary="did a thing", scope_id=scope_id)
 
 
 def _park_consolidations(agent_id: str, user_id: str, llm: ParkedLLM):
     return [
         asyncio.create_task(
-            agent_memory.consolidate_memory(
-                agent_id, llm, force=True, scope_id=scope_id, scope_is_user_id=False
-            )
+            agent_memory.consolidate_memory(agent_id, llm, force=True, scope_id=scope_id, scope_is_user_id=False)
         )
         for scope_id in (None, user_id)
     ]
 
 
 def _agent_keys(agent_id: str, user_id: str) -> set[str]:
-    return set(agent_memory.lane_keys(agent_id)) | set(
-        agent_memory.lane_keys(agent_id, user_id)
-    )
+    return set(agent_memory.lane_keys(agent_id)) | set(agent_memory.lane_keys(agent_id, user_id))
 
 
 def _stub_rest_delete(monkeypatch, agent, *, delete=_noop) -> None:
@@ -126,9 +119,7 @@ async def test_a_failed_rest_delete_keeps_the_agent_memory_and_sets_no_tombstone
     async def _deadlocked():
         raise RuntimeError("the delete transaction failed")
 
-    _stub_rest_delete(
-        monkeypatch, SimpleNamespace(id=uuid.UUID(agent_id)), delete=_deadlocked
-    )
+    _stub_rest_delete(monkeypatch, SimpleNamespace(id=uuid.UUID(agent_id)), delete=_deadlocked)
 
     with pytest.raises(HTTPException) as exc:
         await agents_module.delete_agent(
@@ -200,15 +191,11 @@ async def test_agent_builder_delete_leaves_no_memory_for_a_consolidation_to_writ
     monkeypatch.setattr(database, "async_session", _session)
     monkeypatch.setattr(agent_deletion, "_delete_runs_in_batches", _noop)
     monkeypatch.setattr(agent_deletion, "_delete_agent_rows", _noop)
-    monkeypatch.setattr(
-        builtin_tools_module, "_load_writable_agent_for_builder", _writable
-    )
+    monkeypatch.setattr(builtin_tools_module, "_load_writable_agent_for_builder", _writable)
     monkeypatch.setattr(builtin_tools_module, "_load_caller_user_for_builder", _caller)
 
     _, executor = builtin_tools_module.build_agent_builder_tool(None, user_id)
-    result = await executor.execute_tool(
-        ToolCall(id="call-1", name="delete_agent", arguments={"agent_id": agent_id})
-    )
+    result = await executor.execute_tool(ToolCall(id="call-1", name="delete_agent", arguments={"agent_id": agent_id}))
     llm.release()
     await asyncio.gather(*in_flight)
 
@@ -231,16 +218,12 @@ async def test_a_removed_built_in_agent_memory_goes_once_the_seed_committed(
     use_memory_redis(monkeypatch, redis)
     await _seed_lanes(agent_id, user_id)
     # A seeded built-in: company-managed, the only kind the sweep deletes.
-    stale = SimpleNamespace(
-        id=uuid.UUID(agent_id), slug="retired-agent", is_company_managed=True
-    )
+    stale = SimpleNamespace(id=uuid.UUID(agent_id), slug="retired-agent", is_company_managed=True)
     memory_at_commit: list[set[str]] = []
 
     class _SeedSession:
         async def execute(self, *_a, **_kw):
-            return SimpleNamespace(
-                scalars=lambda: SimpleNamespace(all=lambda: [stale])
-            )
+            return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: [stale]))
 
         async def delete(self, _obj):
             return None
@@ -266,9 +249,7 @@ async def _later_memory_lands(agent_id: str, user_id: str) -> None:
     llm = ParkedLLM("- a new summary")
     llm.release()
     await _seed_lanes(agent_id, user_id)
-    await agent_memory.consolidate_memory(
-        agent_id, llm, force=True, scope_is_user_id=False
-    )
+    await agent_memory.consolidate_memory(agent_id, llm, force=True, scope_is_user_id=False)
 
 
 async def test_the_memory_tab_clear_lets_later_memories_land(monkeypatch):
@@ -328,9 +309,7 @@ async def test_the_autonomous_run_purge_lets_later_memories_land(monkeypatch):
         async def execute(self, *_a, **_kw):
             return None
 
-    await autonomous_pentest.purge_autonomous_run_state(
-        _PurgeSession(), "run-1", orchestrator_agent_id=agent_id
-    )
+    await autonomous_pentest.purge_autonomous_run_state(_PurgeSession(), "run-1", orchestrator_agent_id=agent_id)
     assert not _agent_keys(agent_id, user_id) & redis.memory()
 
     # The orchestrator lives on: its next engagement's memory must land.

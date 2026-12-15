@@ -6,18 +6,17 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.core import database
 from app.models.agent import Agent
 from app.services.builtin_tools import agent_builder as builtin_tools_module
 from app.services.builtin_tools.agent_builder import build_agent_builder_tool
-from app.services.skill_edits import SkillEditError, partial_mode_args, partial_text_update
-from tests.test_agent_builder_crud_tools import _call, _session_factory, _stub_writable_agent
-from tests.test_agent_builder_tool import (
-    _DedicatedAssignmentSession,
-    _SharedSession,
-    _writable_assignment_from_session,
-)
+from app.services.skill_edits import (SkillEditError, partial_mode_args,
+                                      partial_text_update)
+from tests.test_agent_builder_crud_tools import (_call, _session_factory,
+                                                 _stub_writable_agent)
+from tests.test_agent_builder_tool import (_DedicatedAssignmentSession,
+                                           _SharedSession,
+                                           _writable_assignment_from_session)
 
 
 @pytest.fixture(autouse=True)
@@ -63,7 +62,9 @@ def test_mode_args_refuse_an_unknown_mode_or_field_and_a_field_passed_whole():
 
 def test_edit_changes_one_string_and_answers_the_diff():
     new, read_back = partial_text_update(
-        "edit", PROMPT, field="prompt",
+        "edit",
+        PROMPT,
+        field="prompt",
         edits=[{"find": "Run summary:", "replace": "FRICTIONS block, then Run summary:"}],
     )
     assert new == PROMPT.replace("Run summary:", "FRICTIONS block, then Run summary:")
@@ -76,7 +77,9 @@ def test_edit_changes_one_string_and_answers_the_diff():
 def test_a_find_absent_or_ambiguous_refuses_the_whole_edit():
     with pytest.raises(SkillEditError, match="not found"):
         partial_text_update(
-            "edit", PROMPT, field="prompt",
+            "edit",
+            PROMPT,
+            field="prompt",
             edits=[{"find": "Do it.", "replace": "Done."}, {"find": "absent", "replace": "x"}],
         )
     with pytest.raises(SkillEditError, match="2"):
@@ -115,7 +118,11 @@ async def test_update_agent_appends_to_the_persona(monkeypatch, version_history)
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
 
     result = await _call(
-        executor, "update_agent", agent_id=str(agent.id), mode="append", field="persona",
+        executor,
+        "update_agent",
+        agent_id=str(agent.id),
+        mode="append",
+        field="persona",
         content="## Frictions\n\nFile each one.",
     )
 
@@ -136,7 +143,11 @@ async def test_update_agent_edit_on_guardrails_refused_saves_nothing(monkeypatch
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
 
     result = await _call(
-        executor, "update_agent", agent_id=str(agent.id), mode="edit", field="guardrails",
+        executor,
+        "update_agent",
+        agent_id=str(agent.id),
+        mode="edit",
+        field="guardrails",
         edits=[{"find": "No A.", "replace": "No B."}],
     )
 
@@ -167,15 +178,21 @@ def _assignment_executor(monkeypatch, **fields):
     assignment_id = uuid.uuid4()
     assignments = {
         assignment_id: SimpleNamespace(
-            id=assignment_id, name="Daily", prompt=PROMPT, activation_prompt=None,
-            description=None, trigger_type="manual", trigger_config={}, delay=None,
-            enabled=True, user_id=uuid.UUID(user_id), **fields,
+            id=assignment_id,
+            name="Daily",
+            prompt=PROMPT,
+            activation_prompt=None,
+            description=None,
+            trigger_type="manual",
+            trigger_config={},
+            delay=None,
+            enabled=True,
+            user_id=uuid.UUID(user_id),
+            **fields,
         )
     }
     sessions: list = []
-    monkeypatch.setattr(
-        database, "async_session", lambda: _DedicatedAssignmentSession(sessions, assignments)
-    )
+    monkeypatch.setattr(database, "async_session", lambda: _DedicatedAssignmentSession(sessions, assignments))
     monkeypatch.setattr(
         builtin_tools_module, "_load_writable_assignment_for_builder", _writable_assignment_from_session
     )
@@ -188,7 +205,11 @@ async def test_update_assignment_edit_changes_only_that_string(monkeypatch):
     executor, assignment, sessions = _assignment_executor(monkeypatch)
 
     result = await _call(
-        executor, "update_assignment", assignment_id=str(assignment.id), mode="edit", field="prompt",
+        executor,
+        "update_assignment",
+        assignment_id=str(assignment.id),
+        mode="edit",
+        field="prompt",
         edits=[{"find": "Run summary:", "replace": "FRICTIONS block, then Run summary:"}],
     )
 
@@ -203,7 +224,10 @@ async def test_update_assignment_ambiguous_find_refuses_with_the_count(monkeypat
     executor, assignment, sessions = _assignment_executor(monkeypatch)
 
     result = await _call(
-        executor, "update_assignment", assignment_id=str(assignment.id), mode="edit",
+        executor,
+        "update_assignment",
+        assignment_id=str(assignment.id),
+        mode="edit",
         edits=[{"find": "\n\n", "replace": "\n"}],
     )
 
@@ -217,8 +241,12 @@ async def test_update_assignment_replace_section_of_the_prompt(monkeypatch):
     executor, assignment, _ = _assignment_executor(monkeypatch)
 
     result = await _call(
-        executor, "update_assignment", assignment_id=str(assignment.id), mode="replace_section",
-        section="Steps", content="## Steps\n\nDo less.\n",
+        executor,
+        "update_assignment",
+        assignment_id=str(assignment.id),
+        mode="replace_section",
+        section="Steps",
+        content="## Steps\n\nDo less.\n",
     )
 
     assert not result.is_error, result.content
@@ -230,8 +258,12 @@ async def test_update_assignment_refuses_a_field_passed_whole_with_a_partial_mod
     executor, assignment, sessions = _assignment_executor(monkeypatch)
 
     result = await _call(
-        executor, "update_assignment", assignment_id=str(assignment.id), mode="append",
-        prompt="whole", content="more",
+        executor,
+        "update_assignment",
+        assignment_id=str(assignment.id),
+        mode="append",
+        prompt="whole",
+        content="more",
     )
 
     assert "do not pass 'prompt' whole" in result.content

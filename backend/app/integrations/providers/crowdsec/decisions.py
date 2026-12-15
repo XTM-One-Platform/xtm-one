@@ -17,18 +17,9 @@ from typing import Any
 from app.integrations.http import format_entity_list, safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._common import (
-    _PROVIDER,
-    _SOURCE,
-    MISSING_SERVICE_KEY_MSG,
-    SERVICE_API,
-    clamp,
-    client,
-    dt,
-    is_valid_decision_duration,
-    is_valid_ip,
-    page_footer,
-)
+from ._common import (_PROVIDER, _SOURCE, MISSING_SERVICE_KEY_MSG, SERVICE_API,
+                      clamp, client, dt, is_valid_decision_duration,
+                      is_valid_ip, page_footer)
 
 _DECISION_TYPES = ("ban", "captcha", "throttle")
 _TARGET_TYPES = ("org", "tag", "entity")
@@ -56,8 +47,7 @@ def _format_aggregated(d: dict[str, Any]) -> str:
         f" | target: {target.get('type', '?')}={target.get('value', '?')}"
         f" | scenario: {d.get('scenario', '?')}"
         + (
-            f" | first: {dt(d.get('first_created_at'))} / last expires: "
-            f"{dt(d.get('last_expiration'))}"
+            f" | first: {dt(d.get('first_created_at'))} / last expires: {dt(d.get('last_expiration'))}"
             if d.get("first_created_at")
             else ""
         )
@@ -91,11 +81,7 @@ def register(
             return f"Error: invalid IP filter value(s): {', '.join(invalid[:10])}."
         if cleaned_ips:
             params["ips"] = cleaned_ips
-        cleaned_types = [
-            str(t).strip().lower()
-            for t in (remediation_types or [])
-            if str(t or "").strip()
-        ]
+        cleaned_types = [str(t).strip().lower() for t in (remediation_types or []) if str(t or "").strip()]
         unknown_types = [t for t in cleaned_types if t not in _DECISION_TYPES]
         if unknown_types:
             return (
@@ -147,10 +133,7 @@ def register(
             return f"Error: '{value}' is not a valid IP address to remediate."
         duration = str(duration or "24h").strip()
         if not is_valid_decision_duration(duration):
-            return (
-                f"Error: duration must be like '24h', '30m', '1h30m' or '7d' - "
-                f"got '{duration}'."
-            )
+            return f"Error: duration must be like '24h', '30m', '1h30m' or '7d' - got '{duration}'."
         decision_type = str(decision_type or "ban").strip().lower()
         if decision_type not in _DECISION_TYPES:
             return f"Error: decision_type must be one of {', '.join(_DECISION_TYPES)}."
@@ -181,10 +164,7 @@ def register(
                     return info_err
                 target_value = (info_resp.json() or {}).get("organization_id") or ""
                 if not target_value:
-                    return (
-                        "Error: could not resolve the organization id from "
-                        "GET /info - pass target_value explicitly."
-                    )
+                    return "Error: could not resolve the organization id from GET /info - pass target_value explicitly."
             body = {
                 "duration": duration,
                 "origin": "console",
@@ -213,9 +193,7 @@ def register(
             "Engines pick the decision up on their next console sync."
         )
 
-    async def delete_crowdsec_decision(
-        decision_uuid: str, aggregated: bool = False
-    ) -> str:
+    async def delete_crowdsec_decision(decision_uuid: str, aggregated: bool = False) -> str:
         """Revoke a console decision (permanent, cannot be undone)."""
         if service_headers is None:
             return MISSING_SERVICE_KEY_MSG
@@ -223,11 +201,7 @@ def register(
         # Decision uuids/ids are opaque strings; forbid path-breaking chars.
         if not decision_uuid or any(c in decision_uuid for c in "/?#% \t"):
             return "Error: a valid decision_uuid is required (from list_crowdsec_decisions)."
-        path = (
-            f"/decisions/aggregated/{decision_uuid}"
-            if aggregated
-            else f"/decisions/{decision_uuid}"
-        )
+        path = f"/decisions/aggregated/{decision_uuid}" if aggregated else f"/decisions/{decision_uuid}"
         async with client() as http:
             _, err = await safe_request(
                 http,
@@ -239,10 +213,7 @@ def register(
             )
             if err:
                 return err
-        return (
-            f"Console decision {decision_uuid} permanently deleted - engines "
-            "drop it on their next sync."
-        )
+        return f"Console decision {decision_uuid} permanently deleted - engines drop it on their next sync."
 
     executor.register("list_crowdsec_decisions", list_crowdsec_decisions)
     executor.register("create_crowdsec_decision", create_crowdsec_decision)
@@ -328,15 +299,13 @@ def register(
                         "enum": list(_TARGET_TYPES),
                         "default": "org",
                         "description": (
-                            "Fleet scope: org (whole organization), tag (a tag "
-                            "of engines), or entity (one engine)"
+                            "Fleet scope: org (whole organization), tag (a tag of engines), or entity (one engine)"
                         ),
                     },
                     "target_value": {
                         "type": "string",
                         "description": (
-                            "Org id / tag id / engine id - optional for org "
-                            "(auto-resolved from the Service API key)"
+                            "Org id / tag id / engine id - optional for org (auto-resolved from the Service API key)"
                         ),
                     },
                 },

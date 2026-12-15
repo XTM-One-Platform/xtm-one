@@ -119,13 +119,12 @@ from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import String, and_, cast, func, not_, or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.utils import next_cron_run, schedule_timezone
 from app.models.fleet import Fleet
 from app.services.fleet_health_dismissals import finding_id, split_findings
 from app.services.run_outcome import OUTCOME_FAILED, OUTCOME_OK, run_outcome
+from sqlalchemy import String, and_, cast, func, not_, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 #: Judged runs in a row that make an assignment failing.
 FAILING_RUNS = 3
@@ -506,7 +505,8 @@ def blocked_without_blocker(
     else to release it. An open pull request bound in *payload* is a blocker
     the platform releases (its CI completion or its closing hands it back).
     """
-    from app.services.work_item_blocked_refs import blocked_defects, bound_open_pull_request
+    from app.services.work_item_blocked_refs import (blocked_defects,
+                                                     bound_open_pull_request)
 
     bound = bound_open_pull_request(payload)
     if blocked_defects(
@@ -785,7 +785,8 @@ def _hears_case_events(trigger: object, config: object) -> bool:
 
 async def _cancelled_pass_findings() -> list[FleetFinding]:
     """#4049, #4076: the CTEM passes cancelled past their budget in the rolling hour, each with its count and last time."""
-    from app.services.ctem_background_passes import cancel_note, cancelled_passes, pass_id
+    from app.services.ctem_background_passes import (cancel_note,
+                                                     cancelled_passes, pass_id)
 
     cancelled = await cancelled_passes()
     if not cancelled:
@@ -850,13 +851,10 @@ async def _work_item_findings(
 ) -> list[FleetFinding]:
     from app.core.utils import safe_uuid
     from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
-    from app.services.work_item import (
-        CLAIM_HELD_STATUSES,
-        _holder_alive_clause,
-        _visible_clause,
-        _workspace_tiers,
-        fleet_work_item_clause,
-    )
+    from app.services.work_item import (CLAIM_HELD_STATUSES,
+                                        _holder_alive_clause, _visible_clause,
+                                        _workspace_tiers,
+                                        fleet_work_item_clause)
 
     readable, _ = await _workspace_tiers(db, user_id)
     scope = and_(
@@ -889,7 +887,8 @@ async def _work_item_findings(
     past_due = [wid for wid, human in overdue if not human]
     if past_due:
         # Late only because it waits on its case's open decision: not an owner's question (#4388).
-        from app.services.work_item_case_decision_fold import items_waiting_on_case_decision
+        from app.services.work_item_case_decision_fold import \
+            items_waiting_on_case_decision
 
         behind = await items_waiting_on_case_decision(db, past_due)
         past_due = [wid for wid in past_due if wid not in behind]
@@ -1111,9 +1110,7 @@ def answered_findings(unapplied: list[uuid.UUID], queued: list[uuid.UUID]) -> li
     return out
 
 
-async def _answered_unapplied(
-    db: AsyncSession, scope: Any, now: datetime
-) -> tuple[list[uuid.UUID], list[uuid.UUID]]:
+async def _answered_unapplied(db: AsyncSession, scope: Any, now: datetime) -> tuple[list[uuid.UUID], list[uuid.UUID]]:
     """Open, unclaimed answered items idle :data:`UNAPPLIED_AFTER` or more: (unapplied, queued) (#3127, #5416).
 
     Unapplied: the answer was stamped ``unapplied`` (no consumer at answer
@@ -1125,11 +1122,8 @@ async def _answered_unapplied(
     """
     from app.models.work_item import WorkItem
     from app.services.work_item_answer_consumers import (
-        has_answer_consumer,
-        items_with_runs_in_flight,
-        unapplied_answer,
-        waiting_answer,
-    )
+        has_answer_consumer, items_with_runs_in_flight, unapplied_answer,
+        waiting_answer)
 
     rows = (
         await db.execute(
@@ -1258,12 +1252,9 @@ async def _wait_graph_findings(
 
     The chains waiting on a person's open decision go to *person_waits* (#2326).
     """
-    from app.services.work_item_wait_cycles import (
-        find_cycles,
-        load_nodes,
-        person_wait_chains,
-        stalled_chains,
-    )
+    from app.services.work_item_wait_cycles import (find_cycles, load_nodes,
+                                                    person_wait_chains,
+                                                    stalled_chains)
 
     nodes = await load_nodes(db, scope=scope)
     cycles = find_cycles(nodes)
@@ -1315,7 +1306,8 @@ async def _shared_state_findings(
     from app.core.config import settings
     from app.core.utils import safe_uuid
     from app.models.shared_state import SHARED_STATE_ACTIVE_STATUS, SharedState
-    from app.services.shared_state import ARCHIVE_STAMP, _workspace_tiers, shared_state_visible_clause
+    from app.services.shared_state import (ARCHIVE_STAMP, _workspace_tiers,
+                                           shared_state_visible_clause)
 
     limit = int(settings.shared_state_value_soft_limit_chars)
     hard = int(settings.shared_state_value_hard_limit_chars or 0)
@@ -1355,9 +1347,7 @@ async def _shared_state_findings(
 
 def archive_keys(policies: Iterable[object]) -> set[str]:
     """The keys the retention policies roll into (their ``archive_key``)."""
-    return {
-        p["archive_key"] for p in policies if isinstance(p, dict) and isinstance(p.get("archive_key"), str)
-    }
+    return {p["archive_key"] for p in policies if isinstance(p, dict) and isinstance(p.get("archive_key"), str)}
 
 
 def oversize_state_keys(rows: Iterable[Sequence[Any]], archives: set[str], *, hard: int) -> list[str]:
@@ -1396,11 +1386,8 @@ async def _lending_findings(db: AsyncSession, ids: Sequence[uuid.UUID]) -> list[
     from app.models.agent import Agent
     from app.models.integration import Integration
     from app.services.integration_credentials import (
-        PER_USER_CREDENTIAL_MODE,
-        canonical_integration_ids,
-        flatten_binding_ids,
-        lent_integration_ids,
-    )
+        PER_USER_CREDENTIAL_MODE, canonical_integration_ids,
+        flatten_binding_ids, lent_integration_ids)
 
     if not ids:
         return []

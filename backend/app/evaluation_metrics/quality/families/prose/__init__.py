@@ -19,19 +19,11 @@ verification, entailment, or hallucination detection.
 
 from app.evaluation_metrics.quality.families.prose.config import ProseConfig
 from app.evaluation_metrics.quality.families.prose.metrics import (
-    prose_exact_match,
-    prose_forbidden_phrase_absence,
-    prose_required_phrase_coverage,
-    prose_rouge_l,
-    prose_token_prf,
-)
+    prose_exact_match, prose_forbidden_phrase_absence,
+    prose_required_phrase_coverage, prose_rouge_l, prose_token_prf)
 from app.evaluation_metrics.quality.normalization.prose import (
-    CaseMode,
-    ProseNormalizationPolicy,
-    PunctuationMode,
-    UnicodeForm,
-    WhitespaceMode,
-)
+    CaseMode, ProseNormalizationPolicy, PunctuationMode, UnicodeForm,
+    WhitespaceMode)
 
 __all__ = [
     "CaseMode",

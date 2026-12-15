@@ -7,7 +7,6 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-
 from app.agents import builtin_agents as ba
 
 _PERSONAS = Path(ba.__file__).parent / "seed_data" / "agent_persona"

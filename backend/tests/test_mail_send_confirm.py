@@ -12,7 +12,6 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-
 from app.integrations.providers.microsoft import _send_confirm as send_confirm
 from app.tools.base import CallableToolExecutor
 

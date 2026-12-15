@@ -14,8 +14,8 @@ names the MCP whitelist derivation must never exempt.
 from __future__ import annotations
 
 import pytest
-
-from app.api.v1.integration_catalog import build_dummy_token, build_provider_tools
+from app.api.v1.integration_catalog import (build_dummy_token,
+                                            build_provider_tools)
 from app.services.integration_tools import CHANNEL_BOT_TOOLS, PROVIDER_TOOLS
 from app.tools.base import CallableToolExecutor
 
@@ -25,10 +25,7 @@ _NO_STATIC_TOOLS = {"openapi"}
 
 
 def _tool_names(builder, provider: str) -> list[str]:
-    return [
-        d.name
-        for d in builder(build_dummy_token(provider), CallableToolExecutor(), refresh_fn=lambda: None)
-    ]
+    return [d.name for d in builder(build_dummy_token(provider), CallableToolExecutor(), refresh_fn=lambda: None)]
 
 
 @pytest.mark.parametrize("provider", sorted(set(PROVIDER_TOOLS) - _NO_STATIC_TOOLS))

@@ -9,7 +9,6 @@ import logging
 from typing import cast
 
 import pytest
-
 from app.tools import base as base_mod
 from app.tools.base import CompositeToolExecutor, ToolDefinition, ToolExecutor
 

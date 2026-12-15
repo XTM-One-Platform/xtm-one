@@ -154,10 +154,12 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 
 from app.services.sandbox_workspace import reading
-from app.services.sandbox_workspace.checkout import CheckoutChanges, CheckoutRecord
+from app.services.sandbox_workspace.checkout import (CheckoutChanges,
+                                                     CheckoutRecord)
 from app.services.sandbox_workspace.manifest import format_size
 from app.services.sandbox_workspace.paths import is_under
-from app.services.sandbox_workspace.session import WorkspaceFileUnreadableError, WorkspaceSession
+from app.services.sandbox_workspace.session import (
+    WorkspaceFileUnreadableError, WorkspaceSession)
 
 #: Changed source files read for their identifiers; the rest are named in the answer.
 MAX_SOURCES = 60
@@ -174,7 +176,22 @@ MIN_IDENTIFIER_CHARS = 4
 MIN_PLAIN_WORD_CHARS = 7
 #: Names too common to select a test by.
 COMMON_NAMES = frozenset(
-    {"self", "None", "True", "False", "main", "test", "tests", "setup", "teardown", "name", "value", "data", "type", "path"}
+    {
+        "self",
+        "None",
+        "True",
+        "False",
+        "main",
+        "test",
+        "tests",
+        "setup",
+        "teardown",
+        "name",
+        "value",
+        "data",
+        "type",
+        "path",
+    }
 )
 #: Shortest string literal without an underscore searched: ``sources`` or ``currency``-like dict keys are in every test.
 MIN_LITERAL_CHARS = 8
@@ -424,7 +441,11 @@ def names_file(text: str, repo_path: str) -> bool:
 def _kept(name: str) -> bool:
     if _PLAIN_WORD.fullmatch(name) and len(name) < MIN_PLAIN_WORD_CHARS:
         return False
-    return len(name) >= MIN_IDENTIFIER_CHARS and name not in COMMON_NAMES and not (name.startswith("__") and name.endswith("__"))
+    return (
+        len(name) >= MIN_IDENTIFIER_CHARS
+        and name not in COMMON_NAMES
+        and not (name.startswith("__") and name.endswith("__"))
+    )
 
 
 def _searchable(found: list[reading.Symbol]) -> list[reading.Symbol]:
@@ -858,7 +879,9 @@ class Selection:
         return [path for path in self.tests if path not in self.outside]
 
     def describe(self, *, shown: int = 25, names: int = 12) -> str:
-        ids = sorted(self.identifiers | {n for defined in self.scoped.values() for n in defined}, key=lambda n: (-len(n), n))
+        ids = sorted(
+            self.identifiers | {n for defined in self.scoped.values() for n in defined}, key=lambda n: (-len(n), n)
+        )
         head = (
             f"Affected tests: {len(self.tests)} test file(s) of {self.scanned} read, selected by "
             f"{len(ids)} identifier(s) from {len(self.sources)} changed file(s): "
@@ -951,13 +974,17 @@ async def affected_tests(
     started = clock()
     prefix = record.path + "/"
     base = cwd[len(prefix) :] if cwd.startswith(prefix) else ("" if cwd == record.path else cwd)
-    marked = [(p, "M") for p in changes.modified] + [(p, "A") for p in changes.added] + [(p, "D") for p in changes.removed]
+    marked = (
+        [(p, "M") for p in changes.modified] + [(p, "A") for p in changes.added] + [(p, "D") for p in changes.removed]
+    )
     prose = sorted(p for p, _mark in marked if is_prose_file(p))
     if prose:
         # A heading ("API", "Decisions") selected 25 unrelated test files: prose names no test.
         marked = [(p, m) for p, m in marked if not is_prose_file(p)]
     if len(marked) > MAX_SOURCES:
-        out.notes.append(f"{len(marked) - MAX_SOURCES} changed file(s) past {MAX_SOURCES} were not read for identifiers.")
+        out.notes.append(
+            f"{len(marked) - MAX_SOURCES} changed file(s) past {MAX_SOURCES} were not read for identifiers."
+        )
         marked = marked[:MAX_SOURCES]
     gate = asyncio.Semaphore(READ_AT_ONCE)
     unread_bases: list[str] = []
@@ -988,7 +1015,9 @@ async def affected_tests(
             if replaced is not None:
                 worded[repo_path] = replaced
                 return replaced
-        return changed_identifiers(repo_path, before, after, base=base, generic=words, literals=literals, defined=definitions)
+        return changed_identifiers(
+            repo_path, before, after, base=base, generic=words, literals=literals, defined=definitions
+        )
 
     found = await asyncio.gather(*(one(p, m) for p, m in marked))
     own_names = 0

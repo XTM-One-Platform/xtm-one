@@ -29,7 +29,6 @@ import json
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-
 from alembic import op
 
 revision: str = "u5257dashviews01"
@@ -80,7 +79,9 @@ def replacement(viz_type: str, source: object, native: object = None) -> str:
 
 
 def _defaults(holder: dict) -> bool:
-    defaults = (holder.get("defaults") or {}).get("visualizations") if isinstance(holder.get("defaults"), dict) else None
+    defaults = (
+        (holder.get("defaults") or {}).get("visualizations") if isinstance(holder.get("defaults"), dict) else None
+    )
     changed = False
     if isinstance(defaults, dict):
         for legacy, new in LEGACY_TYPES.items():
@@ -107,7 +108,9 @@ def migrate_spec(spec: object) -> object:
     if isinstance(spec.get("widgets"), dict) and isinstance(extension, dict):
         widgets = spec["widgets"]
         sources = extension.get("sources") if isinstance(extension.get("sources"), dict) else {}
-        for vid, entry in (extension.get("widgets") or {}).items() if isinstance(extension.get("widgets"), dict) else []:
+        for vid, entry in (
+            (extension.get("widgets") or {}).items() if isinstance(extension.get("widgets"), dict) else []
+        ):
             viz = entry.get("visualization") if isinstance(entry, dict) else None
             if isinstance(viz, dict) and viz.get("type") in LEGACY_TYPES:
                 sid = _primary(viz)

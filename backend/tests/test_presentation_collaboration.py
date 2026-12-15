@@ -233,7 +233,8 @@ def test_retention_deletes_only_the_oldest_beyond_the_cap():
 def test_save_presentation_records_a_version_and_the_editor(monkeypatch):
     """The single write funnel snapshots history on every save, for agents and
     humans alike, and stamps who touched the deck last."""
-    from app.models.presentation import VERSION_SOURCE_MANUAL, PresentationVersion
+    from app.models.presentation import (VERSION_SOURCE_MANUAL,
+                                         PresentationVersion)
     from app.services.presentations import save_presentation
 
     owner, editor = uuid.uuid4(), uuid.uuid4()
@@ -319,11 +320,10 @@ def test_restoring_a_revision_that_names_an_existing_file_the_restorer_cannot_re
     """The restore keeps the grant check: the restored revision's ids are
     carried, but a carried id that still has a row is vouched for against the
     person restoring - carrying it never hands a foreign file to the readers."""
-    from fastapi import HTTPException
-
     import app.services.file_access as file_access
     from app.services.presentation_spec import PresentationSpecError
     from app.services.presentation_versions import restore_presentation_version
+    from fastapi import HTTPException
 
     owner = uuid.uuid4()
     deck = _deck(owner, slides=1)
@@ -358,7 +358,8 @@ def test_manual_edit_summary_names_the_touched_fields():
 def test_manual_edit_summary_is_derived_from_what_changed_not_what_was_sent():
     """The editor PATCHes the whole spec; the history must name the real diff."""
     from app.services.presentation_spec import validate_spec
-    from app.services.presentation_versions import changed_spec_fields, summarize_manual_edit
+    from app.services.presentation_versions import (changed_spec_fields,
+                                                    summarize_manual_edit)
 
     stored = validate_spec({"title": "Quarterly review", "transition": "fade", "slides": _slides(2)})
 
@@ -384,7 +385,9 @@ def test_manual_edit_summary_names_the_slides_it_touched() -> None:
     inserted / deleted / moved apart, positions read from the revision the
     change is about. ``Edited slides`` alone told a reader nothing."""
     from app.services.presentation_spec import validate_spec
-    from app.services.presentation_versions import changed_spec_fields, describe_slide_changes, summarize_manual_edit
+    from app.services.presentation_versions import (changed_spec_fields,
+                                                    describe_slide_changes,
+                                                    summarize_manual_edit)
 
     stored = validate_spec({"title": "Deck", "slides": _slides(5)})
     ids = [s["id"] for s in stored["slides"]]
@@ -513,7 +516,8 @@ def test_a_manual_save_opens_an_edit_session_that_the_next_save_moves_forward():
     would evict the 30 kept revisions within minutes of typing."""
     from app.models.presentation import VERSION_SOURCE_MANUAL
     from app.services.presentation_spec import validate_spec
-    from app.services.presentation_versions import open_edit_session, record_presentation_version
+    from app.services.presentation_versions import (
+        open_edit_session, record_presentation_version)
 
     owner = uuid.uuid4()
     deck = _deck(owner)
@@ -524,13 +528,21 @@ def test_a_manual_save_opens_an_edit_session_that_the_next_save_moves_forward():
     deck.revision = 2
     opened = asyncio.run(
         record_presentation_version(
-            _FakeSession(), deck, author_id=owner, source=VERSION_SOURCE_MANUAL, summary="Edited slide 1", opens_edit_session=True
+            _FakeSession(),
+            deck,
+            author_id=owner,
+            source=VERSION_SOURCE_MANUAL,
+            summary="Edited slide 1",
+            opens_edit_session=True,
         )
     )
     assert opened.updated_at is not None and opened.created_at is not None
 
     # The next save by the same person finds it open...
-    assert asyncio.run(open_edit_session(_FakeSession(results=[_Result(rows=[opened, under])]), deck, author_id=owner)) is opened
+    assert (
+        asyncio.run(open_edit_session(_FakeSession(results=[_Result(rows=[opened, under])]), deck, author_id=owner))
+        is opened
+    )
 
     # ...and moves it to the new revision instead of adding a row.
     slides = [dict(s) for s in deck.spec["slides"]]
@@ -554,10 +566,8 @@ def test_a_manual_save_opens_an_edit_session_that_the_next_save_moves_forward():
 
 def test_an_edit_session_is_closed_by_a_pause_its_length_another_kind_of_entry_or_a_single_save():
     from app.services.presentation_versions import (
-        MANUAL_EDIT_SESSION_IDLE_SECONDS,
-        MANUAL_EDIT_SESSION_MAX_SECONDS,
-        open_edit_session,
-    )
+        MANUAL_EDIT_SESSION_IDLE_SECONDS, MANUAL_EDIT_SESSION_MAX_SECONDS,
+        open_edit_session)
 
     me, colleague = uuid.uuid4(), uuid.uuid4()
     deck = _deck(me)
@@ -571,9 +581,13 @@ def test_an_edit_session_is_closed_by_a_pause_its_length_another_kind_of_entry_o
     theirs = _session_entry(deck, colleague, revision=5, started=timedelta(minutes=1), last=timedelta(seconds=2))
     assert found(theirs, fresh) is fresh
     # A pause past the idle window, or a session past its length: a new entry.
-    idle = _session_entry(deck, me, revision=4, started=timedelta(minutes=8), last=timedelta(seconds=MANUAL_EDIT_SESSION_IDLE_SECONDS + 1))
+    idle = _session_entry(
+        deck, me, revision=4, started=timedelta(minutes=8), last=timedelta(seconds=MANUAL_EDIT_SESSION_IDLE_SECONDS + 1)
+    )
     assert found(idle) is None
-    long = _session_entry(deck, me, revision=4, started=timedelta(seconds=MANUAL_EDIT_SESSION_MAX_SECONDS + 1), last=timedelta(seconds=1))
+    long = _session_entry(
+        deck, me, revision=4, started=timedelta(seconds=MANUAL_EDIT_SESSION_MAX_SECONDS + 1), last=timedelta(seconds=1)
+    )
     assert found(long) is None
     # An agent edit (or a restore) after it stays a point to go back to.
     agent = _version(deck, 5, source="agent")
@@ -610,7 +624,9 @@ def test_the_edit_route_continues_a_session_and_audits_only_the_save_that_opened
     restore = inspect.getsource(routes.restore_presentation_version_endpoint)
     assert 'action="restore", for_update=True)' in restore
     save = inspect.getsource(decks.save_presentation)
-    assert save.index("gone = await verify_file_references(") < save.index("await open_edit_session(db, presentation, author_id=editor)")
+    assert save.index("gone = await verify_file_references(") < save.index(
+        "await open_edit_session(db, presentation, author_id=editor)"
+    )
 
 
 def test_save_presentation_continues_the_authors_session_and_says_so(monkeypatch):
@@ -652,7 +668,8 @@ def test_save_presentation_continues_the_authors_session_and_says_so(monkeypatch
 
 
 def test_version_serializer_carries_author_name_and_optional_spec():
-    from app.services.presentation_versions import serialize_presentation_version
+    from app.services.presentation_versions import \
+        serialize_presentation_version
 
     deck = _deck(uuid.uuid4())
     author = uuid.uuid4()
@@ -804,7 +821,8 @@ def test_comment_serializer_reports_position_title_and_detached_slides():
 
 
 def test_open_comment_digest_for_the_agent_is_bounded_and_skips_resolved():
-    from app.services.presentation_comments import format_open_comments_for_agent
+    from app.services.presentation_comments import \
+        format_open_comments_for_agent
 
     author = uuid.uuid4()
     deck = _deck(author)
@@ -834,12 +852,10 @@ def test_comment_digest_carries_ids_and_lists_resolved_threads_or_one_slide_on_r
     ``add_presentation_comment(reply_to=...)`` take, so closing a note never
     means describing it. ``status`` widens the read to resolved threads,
     ``slide_id`` narrows it to one slide."""
-    from app.services.presentation_comments import (
-        COMMENT_STATUSES,
-        CommentError,
-        format_comments_for_agent,
-        resolve_slide_anchor,
-    )
+    from app.services.presentation_comments import (COMMENT_STATUSES,
+                                                    CommentError,
+                                                    format_comments_for_agent,
+                                                    resolve_slide_anchor)
 
     author, closer = uuid.uuid4(), uuid.uuid4()
     deck = _deck(author)
@@ -889,11 +905,9 @@ def test_comment_digest_caps_replies_per_thread_and_its_total_size():
     Only the most recent replies ride under a root (the earlier ones are
     counted), and the whole block stops at a character budget - every bound
     reported as a count, never a silent cut."""
-    from app.services.presentation_comments import (
-        MAX_DIGEST_CHARS,
-        MAX_REPLIES_PER_THREAD,
-        format_comments_for_agent,
-    )
+    from app.services.presentation_comments import (MAX_DIGEST_CHARS,
+                                                    MAX_REPLIES_PER_THREAD,
+                                                    format_comments_for_agent)
 
     author = uuid.uuid4()
     deck = _deck(author)
@@ -909,7 +923,9 @@ def test_comment_digest_caps_replies_per_thread_and_its_total_size():
     assert "Reply number 0" not in text and "Reply number 2" not in text  # the oldest go
     assert "Reply number 3" in text and f"Reply number {MAX_REPLIES_PER_THREAD + 2}" in text  # the latest stay
     assert text.count("reply from") == MAX_REPLIES_PER_THREAD
-    assert "(1 earlier reply not shown)" in format_comments_for_agent([root, *replies], spec=deck.spec, max_replies=MAX_REPLIES_PER_THREAD + 2)
+    assert "(1 earlier reply not shown)" in format_comments_for_agent(
+        [root, *replies], spec=deck.spec, max_replies=MAX_REPLIES_PER_THREAD + 2
+    )
 
     # A total budget: roots past it are counted, and at least one is printed
     # even when the first alone blows the budget, so the agent has an id.
@@ -935,14 +951,12 @@ def test_comment_messages_speak_the_presentation_kind():
     labels, the anchor errors and the draft context all follow the kind."""
     from app.services import presentation_spec
     from app.services.presentation_comment_drafts import slide_context
-    from app.services.presentation_comments import (
-        CommentError,
-        create_comment,
-        format_comments_for_agent,
-        resolve_slide_anchor,
-        unknown_slide_error,
-        whole_noun,
-    )
+    from app.services.presentation_comments import (CommentError,
+                                                    create_comment,
+                                                    format_comments_for_agent,
+                                                    resolve_slide_anchor,
+                                                    unknown_slide_error,
+                                                    whole_noun)
 
     assert whole_noun is presentation_spec.whole_noun  # one vocabulary module, next to unit_noun
     author = uuid.uuid4()
@@ -962,7 +976,10 @@ def test_comment_messages_speak_the_presentation_kind():
     with pytest.raises(CommentError, match="Page 'nope' is not part of this presentation, which has 3 pages") as exc:
         resolve_slide_anchor(pages.spec, slide_id="nope")
     assert exc.value.status_code == 404
-    assert str(unknown_slide_error(_deck(author).spec, "nope")) == "Slide 'nope' is not part of this deck, which has 3 slides."
+    assert (
+        str(unknown_slide_error(_deck(author).spec, "nope"))
+        == "Slide 'nope' is not part of this deck, which has 3 slides."
+    )
     assert str(unknown_slide_error(_deck(author, slides=1).spec, "x")).endswith("which has 1 slide.")
     with pytest.raises(CommentError, match="Page 'nope' is not part of this presentation, which has 3 pages"):
         asyncio.run(create_comment(_FakeSession(), pages, author_id=author, body="x", slide_id="nope", parent_id=None))
@@ -1044,16 +1061,17 @@ def test_presence_says_where_an_editor_works_and_the_room_answers_the_revision(m
     the editor writes - nothing that reads as free text gets in."""
     import inspect
 
-    from pydantic import ValidationError
-
     from app.api.v1 import presentations as routes
     from app.api.v1.schemas.presentation import PresentationPresenceHeartbeat
     from app.services import presentation_presence as mod
+    from pydantic import ValidationError
 
     _patch_redis(monkeypatch, _FakeRedis())
     deck_id = uuid.uuid4()
     alice, bob = uuid.uuid4(), uuid.uuid4()
-    asyncio.run(mod.heartbeat_presence(deck_id, user_id=alice, name="Alice", editing=True, slide_id="a1b2c3", block="blocks.2"))
+    asyncio.run(
+        mod.heartbeat_presence(deck_id, user_id=alice, name="Alice", editing=True, slide_id="a1b2c3", block="blocks.2")
+    )
     room = asyncio.run(mod.heartbeat_presence(deck_id, user_id=bob, name="Bob"))
     entries = {entry["name"]: entry for entry in room}
     assert entries["Alice"]["slide_id"] == "a1b2c3"
@@ -1061,7 +1079,7 @@ def test_presence_says_where_an_editor_works_and_the_room_answers_the_revision(m
     assert entries["Bob"]["slide_id"] is None and entries["Bob"]["block"] is None
 
     assert PresentationPresenceHeartbeat(slide_id="a1b2c3", block="columns.1.0.items.3").block == "columns.1.0.items.3"
-    for bad in ({"block": "blocks.2\"] , *"}, {"block": "<img>"}, {"slide_id": "a b"}, {"slide_id": "x" * 65}):
+    for bad in ({"block": 'blocks.2"] , *'}, {"block": "<img>"}, {"slide_id": "a b"}, {"slide_id": "x" * 65}):
         with pytest.raises(ValidationError):
             PresentationPresenceHeartbeat(**bad)
 
@@ -1170,8 +1188,12 @@ def test_presence_decodes_entries_written_before_activity_existed(monkeypatch):
     now = datetime.now(UTC).timestamp()
     legacy_editor, legacy_reader, odd = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     fake.hashes[key] = {
-        str(legacy_editor): json.dumps({"user_id": str(legacy_editor), "name": "Old editor", "editing": True, "ts": now}),
-        str(legacy_reader): json.dumps({"user_id": str(legacy_reader), "name": "Old reader", "editing": False, "ts": now}),
+        str(legacy_editor): json.dumps(
+            {"user_id": str(legacy_editor), "name": "Old editor", "editing": True, "ts": now}
+        ),
+        str(legacy_reader): json.dumps(
+            {"user_id": str(legacy_reader), "name": "Old reader", "editing": False, "ts": now}
+        ),
         str(odd): json.dumps({"user_id": str(odd), "name": "Odd", "activity": "dancing", "editing": True, "ts": now}),
     }
     room = {e["name"]: e for e in asyncio.run(mod.list_presence(deck_id))}
@@ -1258,7 +1280,8 @@ def test_presence_heartbeat_route_reads_the_turn_itself():
     import inspect
 
     from app.api.v1 import presentations as routes
-    from app.api.v1.schemas.presentation import PresentationPresenceEntry, PresentationPresenceHeartbeat
+    from app.api.v1.schemas.presentation import (PresentationPresenceEntry,
+                                                 PresentationPresenceHeartbeat)
 
     src = inspect.getsource(routes.presentation_presence_heartbeat)
     assert "studio_turn_active(db, presentation_id=presentation.id, user_id=user.id)" in src
@@ -1343,7 +1366,7 @@ def _comment_tools(owner: uuid.UUID):
 
 
 def test_agent_comment_tools_read_add_and_close_notes_as_the_calling_user(monkeypatch):
-    """"implement this comment and close it" is one conversation. The
+    """ "implement this comment and close it" is one conversation. The
     three tools run AS THE USER on the same service as the Comments panel —
     the list carries ids, a note is posted under the user's name, a thread is
     closed (optionally with the reply that says what was done) and every write
@@ -1392,7 +1415,9 @@ def test_agent_comment_tools_read_add_and_close_notes_as_the_calling_user(monkey
     assert "No open review comments on slide 3" in result.content
     use(_Result(rows=[]), _Result(one=deck), _Result(rows=[note]), _Result(rows=[]))
     assert "out of range" in run("list_presentation_comments", presentation_id=str(deck.id), slide_position=7).content
-    assert "status must be one of" in run("list_presentation_comments", presentation_id=str(deck.id), status="x").content
+    assert (
+        "status must be one of" in run("list_presentation_comments", presentation_id=str(deck.id), status="x").content
+    )
 
     # Write: a note on slide 2 (1-based, as the outline shows it), as the user.
     session = use(_Result(rows=[]), _Result(one=deck), _Result(one=_user(owner)))
@@ -1454,7 +1479,9 @@ def test_agent_comment_tools_read_add_and_close_notes_as_the_calling_user(monkey
 
     # Reopen: `resolved=false`, also when the model spells the boolean as text.
     use(_Result(rows=[]), _Result(one=deck), _Result(one=note), _Result(one=_user(owner)), _Result(rows=[(deck.id, 1)]))
-    result = run("resolve_presentation_comment", presentation_id=str(deck.id), comment_id=str(note.id), resolved="false")
+    result = run(
+        "resolve_presentation_comment", presentation_id=str(deck.id), comment_id=str(note.id), resolved="false"
+    )
     assert not result.is_error, result.content
     assert note.resolved_at is None and "Reopened" in result.content and "left: 1" in result.content
 
@@ -1521,7 +1548,9 @@ def test_resolving_an_already_resolved_thread_changes_nothing(monkeypatch):
     _by_name, run = _comment_tools(owner)
 
     # Tool: nothing written, the count still answers, the reply is redirected.
-    session = _FakeSession(results=[_Result(rows=[]), _Result(one=deck), _Result(one=note), _Result(rows=[(deck.id, 2)])])
+    session = _FakeSession(
+        results=[_Result(rows=[]), _Result(one=deck), _Result(one=note), _Result(rows=[(deck.id, 2)])]
+    )
     monkeypatch.setattr(database, "async_session", lambda: session)
     result = run("resolve_presentation_comment", presentation_id=str(deck.id), comment_id=str(note.id), reply="Done")
     assert not result.is_error, result.content
@@ -1632,7 +1661,9 @@ def test_comment_draft_is_built_from_the_deck_not_the_client():
     """The composer's "Generate with AI" sends a brief and an anchor; the slide
     under review, its neighbours and the thread being answered are read from
     the deck server-side, so the model drafts about THIS slide."""
-    from app.services.presentation_comment_drafts import build_draft_messages, clean_draft, slide_context
+    from app.services.presentation_comment_drafts import (build_draft_messages,
+                                                          clean_draft,
+                                                          slide_context)
 
     deck = _deck(uuid.uuid4(), slides=3)
     deck.spec["slides"][1]["title"] = "Revenue by region"
@@ -1662,7 +1693,8 @@ def test_comment_draft_is_built_from_the_deck_not_the_client():
 
     # A long-lived thread is quoted by its root and its most recent replies;
     # the rest is a count, so the request never grows with the history.
-    from app.services.presentation_comment_drafts import THREAD_MAX_QUOTED_MESSAGES
+    from app.services.presentation_comment_drafts import \
+        THREAD_MAX_QUOTED_MESSAGES
 
     long_thread = [("Ada", "Tighten this headline")] + [("Bob", f"Reply {n}") for n in range(20)]
     long_prompt = build_draft_messages(
@@ -1689,7 +1721,8 @@ def test_comment_draft_endpoint_is_deck_scoped_ai_gated_and_bounded():
     from app.api.v1 import presentations as api
     from app.api.v1.schemas.presentation import PresentationCommentDraftRequest
     from app.models.presentation import COMMENT_MAX_CHARS
-    from app.services.presentation_comment_drafts import DRAFT_BRIEF_MAX_CHARS, CommentDraftError, draft_comment
+    from app.services.presentation_comment_drafts import (
+        DRAFT_BRIEF_MAX_CHARS, CommentDraftError, draft_comment)
 
     paths = {(route.path, m) for route in api.router.routes for m in getattr(route, "methods", set())}
     assert ("/{presentation_id}/comments/draft", "POST") in paths
@@ -1760,7 +1793,8 @@ def test_collaboration_routes_exist_and_are_scoped_to_a_deck():
 
 
 def test_list_and_detail_responses_carry_the_collaboration_fields():
-    from app.api.v1.schemas.presentation import PresentationResponse, PresentationSummaryResponse
+    from app.api.v1.schemas.presentation import (PresentationResponse,
+                                                 PresentationSummaryResponse)
 
     for schema in (PresentationResponse, PresentationSummaryResponse):
         fields = set(schema.model_fields)

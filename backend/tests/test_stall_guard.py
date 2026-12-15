@@ -9,7 +9,6 @@ import textwrap
 from pathlib import Path
 
 import pytest
-
 from tests import stall_guard
 
 BACKEND = Path(__file__).resolve().parents[1]

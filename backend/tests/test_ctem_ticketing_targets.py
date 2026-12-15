@@ -11,7 +11,6 @@ import uuid
 from typing import Any
 
 import pytest
-
 from app.services import ctem_ticket_behaviors as tb
 from app.services import ctem_ticketing_targets as tt
 from app.services.ctem_ticket_behaviors import TicketBehaviorFields
@@ -22,7 +21,12 @@ TEAM_CLOUD = str(uuid.uuid4())
 
 def _behaviors() -> tb.TicketBehaviors:
     default = tb.Behavior(
-        id=tb.DEFAULT_ID, row_id=uuid.uuid4(), name=tb.DEFAULT_NAME, is_default=True, integration="jira-1", project="SEC"
+        id=tb.DEFAULT_ID,
+        row_id=uuid.uuid4(),
+        name=tb.DEFAULT_NAME,
+        is_default=True,
+        integration="jira-1",
+        project="SEC",
     )
     cloud = tb.Behavior(
         id="cloud",

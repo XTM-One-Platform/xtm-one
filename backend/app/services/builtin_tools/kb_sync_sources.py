@@ -44,9 +44,8 @@ from . import agent_builder as _builder
 from ._shared import logger
 
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.models.user import User
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 LIST_TOOL = "get_knowledge_base_sources"
 UPDATE_TOOL = "update_knowledge_base_source"
@@ -237,7 +236,8 @@ def build_kb_sync_source_tools(
     # -- resync ------------------------------------------------------------------
 
     async def _resync_knowledge_base(knowledge_base_id: str, full: object = False, source_id: str = "") -> str:
-        from app.api.v1.knowledge_bases import force_resync_source, trigger_sync_source
+        from app.api.v1.knowledge_bases import (force_resync_source,
+                                                trigger_sync_source)
         from app.core.database import async_session
 
         kb_ref = (knowledge_base_id or "").strip()

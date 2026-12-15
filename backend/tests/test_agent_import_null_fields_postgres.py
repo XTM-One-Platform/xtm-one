@@ -16,9 +16,6 @@ import json
 import uuid
 
 import pytest
-from fastapi import HTTPException, Request, UploadFile
-from sqlalchemy import select
-
 from app.api.v1 import agents as agents_api
 from app.api.v1.schemas.agent import ImportAgentRequest
 from app.models.agent import Agent
@@ -29,6 +26,8 @@ from app.models.mcp_server import MCPServer
 from app.models.prompt import Prompt
 from app.models.user import User
 from app.models.variable import Variable
+from fastapi import HTTPException, Request, UploadFile
+from sqlalchemy import select
 from tests.test_provisioning_postgres import _temp_database
 
 pytestmark = pytest.mark.integration
@@ -42,6 +41,7 @@ def _allow_stdio_servers(monkeypatch):
     from app.core.config import settings
 
     monkeypatch.setattr(settings, "disable_stdio_mcp_servers", False)
+
 
 _BUNDLE = {
     "version": 3,
@@ -78,8 +78,14 @@ _NOT_NULL_FIELDS = [
 
 def test_the_table_covers_every_not_null_column_a_bundle_entry_feeds():
     """A NOT NULL column added without a default must be added here too."""
-    models = {Assignment: {"agent_id"}, CustomTool: set(), MCPServer: set(),
-              AgentSkill: set(), Prompt: set(), Variable: set()}
+    models = {
+        Assignment: {"agent_id"},
+        CustomTool: set(),
+        MCPServer: set(),
+        AgentSkill: set(),
+        Prompt: set(),
+        Variable: set(),
+    }
     covered = {(model, field) for _key, field, model, _default in _NOT_NULL_FIELDS}
     for model, set_by_the_pipeline in models.items():
         for column in model.__table__.c:
@@ -109,9 +115,7 @@ def _request() -> Request:
 
 async def _import_json(sessionmaker, user: User, bundle: dict) -> None:
     async with sessionmaker() as db:
-        await agents_api.import_agent(
-            ImportAgentRequest(**bundle), _request(), await db.get(User, user.id), db
-        )
+        await agents_api.import_agent(ImportAgentRequest(**bundle), _request(), await db.get(User, user.id), db)
 
 
 async def _import_file(sessionmaker, user: User, bundle: dict) -> None:
@@ -126,9 +130,7 @@ _ROUTES = {"import": _import_json, "import-file": _import_file}
 @pytest.mark.asyncio
 @pytest.mark.parametrize("route", sorted(_ROUTES))
 @pytest.mark.parametrize(("key", "field", "model", "default"), _NOT_NULL_FIELDS)
-async def test_a_null_not_null_field_imports_with_the_absent_key_default(
-    route, key, field, model, default
-):
+async def test_a_null_not_null_field_imports_with_the_absent_key_default(route, key, field, model, default):
     bundle = copy.deepcopy(_BUNDLE)
     bundle[key][0][field] = None
     async with _temp_database("imp_null") as sessionmaker:

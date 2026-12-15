@@ -9,12 +9,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from app.core.feature_flags import (
-    FLAG_CONDITIONS,
-    KNOWN_FEATURE_FLAGS,
-    is_feature_enabled,
-    resolve_enabled_feature_flags,
-)
+from app.core.feature_flags import (FLAG_CONDITIONS, KNOWN_FEATURE_FLAGS,
+                                    is_feature_enabled,
+                                    resolve_enabled_feature_flags)
 
 FLAG = "FILIGRAN_EXPERIENCE"
 REPO = Path(__file__).resolve().parents[2]

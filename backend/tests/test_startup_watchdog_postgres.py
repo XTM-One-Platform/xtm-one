@@ -14,17 +14,17 @@ import contextlib
 
 import pytest
 import sqlalchemy.ext.asyncio
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import create_async_engine
-from sqlalchemy.pool import NullPool
-
 from alembic import command
 from app.core.config import settings
 from app.core.db_availability import retrying_connect
 from app.core.migrations import _build_alembic_config, alembic_server_settings
 from app.core.schema_readiness import read_migration_in_progress
-from app.core.startup_locks import MIGRATION_APPLICATION_NAME, MIGRATION_LOCK_ID
+from app.core.startup_locks import (MIGRATION_APPLICATION_NAME,
+                                    MIGRATION_LOCK_ID)
 from app.core.startup_watchdog import describe_startup_sessions
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.pool import NullPool
 from tests.scratch_database import scratch_database
 
 pytestmark = pytest.mark.integration

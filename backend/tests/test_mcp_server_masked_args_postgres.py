@@ -23,12 +23,9 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import app.models  # noqa: F401 - registers every table on Base.metadata
 import httpx
 import pytest
-from fastapi import Depends, FastAPI
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-
-import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.api import deps
 from app.api.v1 import mcp_servers as mcp_servers_api
 from app.core.database import get_db
@@ -36,6 +33,8 @@ from app.core.utils import mask_secret_arg, redact_secret_args
 from app.models.group import Group, GroupMember
 from app.models.mcp_server import MCPServer
 from app.models.user import User
+from fastapi import Depends, FastAPI
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -49,6 +48,7 @@ def _allow_stdio_servers(monkeypatch):
     from app.core.config import settings
 
     monkeypatch.setattr(settings, "disable_stdio_mcp_servers", False)
+
 
 TOKEN = "ghp_" + "a" * 36
 #: Same first characters as ``TOKEN``, hence the same mask.
@@ -140,9 +140,7 @@ async def _server(sessions: async_sessionmaker, **fields) -> uuid.UUID:
         return srv.id
 
 
-async def _owner_and_server(
-    sessions: async_sessionmaker, args: list[str]
-) -> tuple[User, uuid.UUID]:
+async def _owner_and_server(sessions: async_sessionmaker, args: list[str]) -> tuple[User, uuid.UUID]:
     """An ordinary user and the stdio server they own."""
     user = await _user(sessions)
     return user, await _server(sessions, user_id=user.id, args=args)
@@ -217,9 +215,7 @@ async def test_a_read_only_grantee_reads_every_credential_masked():
 
         # Nor can the grantee write it.
         async with _client(sessions, grantee) as client:
-            refused = await client.put(
-                f"/api/v1/mcp-servers/{server_id}", json={"name": "Taken"}
-            )
+            refused = await client.put(f"/api/v1/mcp-servers/{server_id}", json={"name": "Taken"})
         assert refused.status_code == 403
         assert (await _stored(sessions, server_id)).args == ALL_MASKED_ARGS
 
@@ -308,8 +304,7 @@ async def test_each_masked_form_sent_back_as_read_keeps_the_stored_value():
                 # field was touched: every field, the arguments as shown.
                 saved = await client.put(
                     f"/api/v1/mcp-servers/{server_id}",
-                    json={"name": f"{form} (renamed)", "transport": "stdio",
-                          "command": "npx", "args": shown},
+                    json={"name": f"{form} (renamed)", "transport": "stdio", "command": "npx", "args": shown},
                 )
                 assert saved.status_code == 200, form
                 assert saved.json()["args"] == shown, form
@@ -365,8 +360,13 @@ async def test_a_rename_sending_the_arguments_back_as_read_keeps_the_token():
 
             saved = await client.put(
                 f"/api/v1/mcp-servers/{server_id}",
-                json={"name": "GitHub (renamed)", "tags": ["scm"], "transport": "stdio",
-                      "command": "npx", "args": shown},
+                json={
+                    "name": "GitHub (renamed)",
+                    "tags": ["scm"],
+                    "transport": "stdio",
+                    "command": "npx",
+                    "args": shown,
+                },
             )
 
         assert saved.status_code == 200
@@ -469,9 +469,7 @@ async def test_a_mask_that_cannot_be_put_back_is_refused_with_nothing_written(st
 async def test_a_url_edited_around_its_mask_is_refused_with_nothing_written():
     async with _database() as sessions:
         owner = await _user(sessions)
-        server_id = await _server(
-            sessions, user_id=owner.id, transport="sse", command=None, url=REMOTE_URLS["url"]
-        )
+        server_id = await _server(sessions, user_id=owner.id, transport="sse", command=None, url=REMOTE_URLS["url"])
         async with _client(sessions, owner) as client:
             refused = await client.put(
                 f"/api/v1/mcp-servers/{server_id}",
@@ -480,10 +478,7 @@ async def test_a_url_edited_around_its_mask_is_refused_with_nothing_written():
 
         assert refused.status_code == 422
         assert refused.json() == {
-            "detail": (
-                "The URL is still masked and does not match the stored one. "
-                "Type the full URL again."
-            )
+            "detail": ("The URL is still masked and does not match the stored one. Type the full URL again.")
         }
         srv = await _stored(sessions, server_id)
         assert srv.name == "GitHub"
@@ -500,9 +495,7 @@ async def test_a_stored_literal_equal_to_the_tokens_mask_survives_a_rename():
         async with _client(sessions, user) as client:
             shown = (await client.get(f"/api/v1/mcp-servers/{server_id}")).json()["args"]
             assert shown == [mask_secret_arg(TOKEN), "--placeholder", mask_secret_arg(TOKEN)]
-            saved = await client.put(
-                f"/api/v1/mcp-servers/{server_id}", json={"name": "Renamed", "args": shown}
-            )
+            saved = await client.put(f"/api/v1/mcp-servers/{server_id}", json={"name": "Renamed", "args": shown})
             refused = await client.put(
                 f"/api/v1/mcp-servers/{server_id}",
                 json={"name": "Renamed again", "args": shown[:2]},
@@ -528,9 +521,7 @@ async def test_masked_arguments_sent_back_are_not_a_repoint_of_a_retained_refere
         user, server_id = await _owner_and_server(sessions, STORED_ARGS)
         async with _client(sessions, user) as client:
             shown = (await client.get(f"/api/v1/mcp-servers/{server_id}")).json()["args"]
-            saved = await client.put(
-                f"/api/v1/mcp-servers/{server_id}", json={"name": "Renamed", "args": shown}
-            )
+            saved = await client.put(f"/api/v1/mcp-servers/{server_id}", json={"name": "Renamed", "args": shown})
             # The ``--token ***`` pair moved to the front: restored, it is
             # another argument list than the stored one.
             moved = await client.put(

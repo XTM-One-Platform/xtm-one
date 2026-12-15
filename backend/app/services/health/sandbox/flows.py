@@ -41,12 +41,14 @@ import uuid
 from collections.abc import Sequence
 from typing import Any
 
+from app.services.health.sandbox.replay import (MAX_RECORDED_CALLS,
+                                                SANDBOX_OUTCOME_KEY,
+                                                RecordedCall)
+from app.services.health.sandbox.session import SandboxReport, SandboxSession
+from app.services.health.sandbox.side_effects import (node_effect,
+                                                      node_tool_vouched)
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.services.health.sandbox.replay import MAX_RECORDED_CALLS, SANDBOX_OUTCOME_KEY, RecordedCall
-from app.services.health.sandbox.session import SandboxReport, SandboxSession
-from app.services.health.sandbox.side_effects import node_effect, node_tool_vouched
 
 logger = logging.getLogger(__name__)
 
@@ -147,7 +149,8 @@ ENTRY_KEY = "evaluation_entry_id"
 async def _entry_source_run(db: AsyncSession, entry_id: uuid.UUID) -> tuple[uuid.UUID, uuid.UUID | None] | None:
     """``(flow run, its flow)`` an entry was built from, ``None`` for an entry
     built from anything else."""
-    from app.models.health_dataset import SOURCE_FLOW_RUN, HealthDatasetEntrySource
+    from app.models.health_dataset import (SOURCE_FLOW_RUN,
+                                           HealthDatasetEntrySource)
 
     row = (
         await db.execute(
@@ -202,9 +205,7 @@ async def flow_burst_session(db: AsyncSession, run: Any, user: Any) -> SandboxSe
     recordings = await _entry_recordings(db, run) if sandbox_flow_id == run.flow_id else None
     if recordings is None:
         copy = await sandbox_copy_of(db, flow_id=run.flow_id) if sandbox_flow_id == run.flow_id else None
-        recordings = (
-            await load_recorded_steps(db, copy.source_run_ids or [], flow_id=copy.source_id) if copy else []
-        )
+        recordings = await load_recorded_steps(db, copy.source_run_ids or [], flow_id=copy.source_id) if copy else []
     state = run.state if isinstance(run.state, dict) else {}
     previous = state.get(STATE_KEY) if isinstance(state.get(STATE_KEY), dict) else {}
     session = build_sandbox_session(
@@ -225,7 +226,8 @@ async def record_flow_report(db: AsyncSession, run: Any, report: dict) -> None:
     has one (flushed with the burst)."""
     from datetime import UTC, datetime
 
-    from app.models.flow_run import FLOW_RUN_ACTIVE_STATUSES, FLOW_RUN_STATUS_COMPLETED
+    from app.models.flow_run import (FLOW_RUN_ACTIVE_STATUSES,
+                                     FLOW_RUN_STATUS_COMPLETED)
     from app.models.sandbox_copy import RUN_COMPLETED, RUN_FAILED, SandboxRun
 
     row = (await db.execute(select(SandboxRun).where(SandboxRun.flow_run_id == run.id))).scalar_one_or_none()

@@ -70,10 +70,9 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import Text, cast, or_, select
-
 from app.core.utils import format_exception_message, safe_uuid
 from app.integrations.pull_request_events import PullRequestEvent
+from sqlalchemy import Text, cast, or_, select
 
 logger = logging.getLogger(__name__)
 
@@ -264,11 +263,9 @@ def _matching(rows: list[Row], event: PullRequestEvent, number: int) -> list[Row
 async def _resolve_entry(state_id: uuid.UUID, event: PullRequestEvent, number: int, now: datetime) -> bool:
     """Resolve one entry on its locked row when it still tracks the pull request and is active."""
     from app.core.database import async_session
-    from app.models.shared_state import (
-        SHARED_STATE_ACTIVE_STATUS,
-        SHARED_STATE_RESOLVED_STATUS,
-        SharedState,
-    )
+    from app.models.shared_state import (SHARED_STATE_ACTIVE_STATUS,
+                                         SHARED_STATE_RESOLVED_STATUS,
+                                         SharedState)
     from app.services.shared_state import _MAX_NOTES
 
     async with async_session() as db:
@@ -324,10 +321,9 @@ def leases_naming(rows: list[tuple[str, Any, Any]], bindings: list[dict]) -> lis
 
 async def _held_rows(user_id: Any) -> list[tuple[str, Any, Any]]:
     """``(key, value, held_by_run_id)`` of the active held entries *user_id* or the company owns."""
-    from sqlalchemy import or_
-
     from app.core.database import async_session
     from app.models.shared_state import SHARED_STATE_ACTIVE_STATUS, SharedState
+    from sqlalchemy import or_
 
     owner = safe_uuid(user_id) if user_id else None
     scope = SharedState.is_company_managed.is_(True)

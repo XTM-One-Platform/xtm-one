@@ -9,7 +9,6 @@ import zipfile
 from pathlib import Path
 
 import pytest
-
 from app.services.sandbox_workspace import playwright_trace as pt
 
 

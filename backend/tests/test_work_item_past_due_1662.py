@@ -13,16 +13,11 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import platform_events, work_item_past_due
-from app.services.work_item_past_due import (
-    PAST_DUE_EVENT,
-    PAST_DUE_MARK_KEY,
-    carry_past_due_mark,
-    clear_past_due_mark,
-    past_due_data,
-    past_due_event_id,
-)
+from app.services.work_item_past_due import (PAST_DUE_EVENT, PAST_DUE_MARK_KEY,
+                                             carry_past_due_mark,
+                                             clear_past_due_mark,
+                                             past_due_data, past_due_event_id)
 
 _NOW = datetime(2026, 11, 24, 6, 0, tzinfo=UTC)
 
@@ -223,13 +218,11 @@ def _orchestrator():
 @pytest.mark.asyncio
 async def test_an_orchestrator_with_the_health_check_hears_its_members_overdue_items():
     from app.services.assignment_pause import CREATED_DISABLED_REASON
-    from app.services.fleets import (
-        FLEET_HEALTH_ASSIGNMENT_NAMES,
-        FLEET_PAST_DUE_NAME,
-        ensure_fleet_health_check,
-        ensure_fleet_past_due_listener,
-        is_fleet_past_due_listener,
-    )
+    from app.services.fleets import (FLEET_HEALTH_ASSIGNMENT_NAMES,
+                                     FLEET_PAST_DUE_NAME,
+                                     ensure_fleet_health_check,
+                                     ensure_fleet_past_due_listener,
+                                     is_fleet_past_due_listener)
 
     db, fleet, agent = _AssignmentDb(), _fleet(), _orchestrator()
     # No seeded check (opted out): no listener either.
@@ -256,7 +249,8 @@ async def test_an_orchestrator_with_the_health_check_hears_its_members_overdue_i
 
 @pytest.mark.asyncio
 async def test_the_listener_of_a_running_check_is_born_on_as_its_run_as():
-    from app.services.fleets import ensure_fleet_health_check, ensure_fleet_past_due_listener
+    from app.services.fleets import (ensure_fleet_health_check,
+                                     ensure_fleet_past_due_listener)
 
     db, fleet, agent = _AssignmentDb(), _fleet(), _orchestrator()
     await ensure_fleet_health_check(db, fleet, agent)

@@ -19,10 +19,11 @@ import uuid
 from typing import get_args
 
 import pytest
-
-from app.services.video_studio import demo_grammar, recording_fit, templates, timeline
+from app.services.video_studio import (demo_grammar, recording_fit, templates,
+                                       timeline)
 from app.services.video_studio.quality import ContentFacts, content_findings
-from app.services.video_studio.spec import TakeStep, VideoSpecError, authored_spec, parse_video_spec
+from app.services.video_studio.spec import (TakeStep, VideoSpecError,
+                                            authored_spec, parse_video_spec)
 
 TAKE = "00000000-0000-0000-0000-000000006619"
 DEMO_KINDS = {"demo_narration", "demo_camera", "demo_speed"}
@@ -73,7 +74,8 @@ def _findings(
 
 
 def _filigran() -> templates.VideoTemplate:
-    from app.services.template_container_seed import BUILTIN_TEMPLATE_CONTAINERS
+    from app.services.template_container_seed import \
+        BUILTIN_TEMPLATE_CONTAINERS
 
     [entry] = [c for c in BUILTIN_TEMPLATE_CONTAINERS if c["slug"] == "filigran-video"]
     style = templates.VideoTemplateStyle.model_validate(entry["extra_metadata"]["video"])

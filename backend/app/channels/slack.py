@@ -26,34 +26,25 @@ import re
 from typing import TYPE_CHECKING, Any
 
 import httpx
-from fastapi import APIRouter, HTTPException, Request
-
-from app.channels.base import (
-    CHANNEL_MAX_CHARS,
-    DECRYPT_FAILED_CREDENTIAL,
-    BaseChannel,
-    ChannelType,
-    InboundFileAttachment,
-    InboundMessage,
-    OutboundMessage,
-    chunk_message,
-    get_channel_bot,
-    log_preview,
-    spawn_channel_task,
-    tell_cut_turn,
-    typing_keepalive,
-)
+from app.channels.base import (CHANNEL_MAX_CHARS, DECRYPT_FAILED_CREDENTIAL,
+                               BaseChannel, ChannelType, InboundFileAttachment,
+                               InboundMessage, OutboundMessage, chunk_message,
+                               get_channel_bot, log_preview,
+                               spawn_channel_task, tell_cut_turn,
+                               typing_keepalive)
 from app.channels.router import handle_message
 from app.core.security import verify_slack_signature
-from app.core.utils import format_exception_message, is_graceful_shutdown_cancellation, markdown_to_slack
+from app.core.utils import (format_exception_message,
+                            is_graceful_shutdown_cancellation,
+                            markdown_to_slack)
 from app.services.agent_posts import record_slack_post
 from app.services.channel_notices import notice, notice_language
 from app.services.vault import reveal_field, reveal_json_field
+from fastapi import APIRouter, HTTPException, Request
 
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.models.user import User
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -114,9 +105,7 @@ class SlackChannel(BaseChannel):
         # ~40k characters with ``msg_too_long``, so an oversized agent reply
         # was previously dropped entirely.  Chunk on the original Markdown
         # (code-fence-aware) and convert each chunk to mrkdwn.
-        chunks = chunk_message(
-            message.text or "", max_chars=CHANNEL_MAX_CHARS.get("slack", 39000)
-        )
+        chunks = chunk_message(message.text or "", max_chars=CHANNEL_MAX_CHARS.get("slack", 39000))
 
         first_ts: str | None = None
         async with httpx.AsyncClient(timeout=30) as client:
@@ -137,11 +126,7 @@ class SlackChannel(BaseChannel):
 
                 # If threading fails, retry without thread_ts (post to the
                 # channel directly) and keep it off for the later chunks.
-                if (
-                    not data.get("ok")
-                    and data.get("error") == "cannot_reply_to_message"
-                    and thread_ts
-                ):
+                if not data.get("ok") and data.get("error") == "cannot_reply_to_message" and thread_ts:
                     logger.warning(
                         "Slack cannot_reply_to_message for thread_ts=%s, retrying without thread",
                         thread_ts,
@@ -177,7 +162,8 @@ class SlackChannel(BaseChannel):
         upload URL) + raw POST of the bytes + ``files.completeUploadExternal``
         (finalize and share to the channel/thread).
         """
-        from app.channels.base import fetch_embedded_image, image_upload_filename
+        from app.channels.base import (fetch_embedded_image,
+                                       image_upload_filename)
 
         for img_info in embedded_images:
             try:
@@ -311,9 +297,7 @@ class SlackChannel(BaseChannel):
             logger.warning("Slack clear typing status failed", exc_info=True)
 
 
-async def _resolve_slack_user(
-    bot_token: str, slack_user_id: str
-) -> tuple[str | None, str]:
+async def _resolve_slack_user(bot_token: str, slack_user_id: str) -> tuple[str | None, str]:
     """Resolve a Slack user's email and display name via the ``users.info`` API.
 
     Returns ``(email, display_name)`` — both may be empty/None when the
@@ -332,15 +316,11 @@ async def _resolve_slack_user(
                 profile = data.get("user", {}).get("profile", {})
                 email = profile.get("email")
                 display_name = (
-                    profile.get("real_name")
-                    or profile.get("display_name")
-                    or data.get("user", {}).get("real_name", "")
+                    profile.get("real_name") or profile.get("display_name") or data.get("user", {}).get("real_name", "")
                 )
                 return email, display_name
     except Exception as exc:
-        logger.warning(
-            "Failed to resolve Slack user info for %s: %s", slack_user_id, format_exception_message(exc)
-        )
+        logger.warning("Failed to resolve Slack user info for %s: %s", slack_user_id, format_exception_message(exc))
     return None, ""
 
 
@@ -407,11 +387,7 @@ async def fetch_slack_thread_context(
             if not lines:
                 return None
 
-            return (
-                "--- Prior Slack thread messages ---\n"
-                + "\n".join(lines)
-                + "\n--- End of thread context ---"
-            )
+            return "--- Prior Slack thread messages ---\n" + "\n".join(lines) + "\n--- End of thread context ---"
     except Exception as exc:
         logger.debug("Failed to fetch Slack thread context: %s", format_exception_message(exc))
         return None
@@ -448,12 +424,10 @@ async def open_slack_dm_thread(user_email: str, text: str) -> str:
     message posted to their member id lands in their DM with the bot
     (``chat:write``).
     """
-    from app.services.channel_continuation import (
-        REASON_DELIVERY_FAILED,
-        REASON_NOT_CONFIGURED,
-        REASON_USER_NOT_FOUND,
-        ChannelContinuationError,
-    )
+    from app.services.channel_continuation import (REASON_DELIVERY_FAILED,
+                                                   REASON_NOT_CONFIGURED,
+                                                   REASON_USER_NOT_FOUND,
+                                                   ChannelContinuationError)
 
     creds = await _get_slack_bot_creds()
     bot_token = creds[0] if creds else ""
@@ -470,9 +444,7 @@ async def open_slack_dm_thread(user_email: str, text: str) -> str:
             lookup_data = lookup.json()
             if not isinstance(lookup_data, dict):
                 lookup_data = {}
-            slack_user_id = (
-                (lookup_data.get("user") or {}).get("id") if lookup_data.get("ok") else None
-            )
+            slack_user_id = (lookup_data.get("user") or {}).get("id") if lookup_data.get("ok") else None
             if not slack_user_id:
                 lookup_error = str(lookup_data.get("error") or "unknown")
                 if lookup_error == "users_not_found":
@@ -562,9 +534,7 @@ async def slack_events(request: Request):
         event_type = event.get("type", "unknown")
 
         if event.get("bot_id") or event.get("subtype") == "bot_message":
-            logger.debug(
-                "Slack webhook: ignoring bot message (bot_id=%s)", event.get("bot_id")
-            )
+            logger.debug("Slack webhook: ignoring bot message (bot_id=%s)", event.get("bot_id"))
             return {"ok": True}
 
         if event_type in ("message", "app_mention"):
@@ -584,11 +554,7 @@ async def slack_events(request: Request):
                 bot_user_id = authorizations[0].get("user_id", "")
 
             # Build a regex to match bot mentions: <@U123> or <@U123|name>
-            bot_mention_re = (
-                re.compile(rf"<@{re.escape(bot_user_id)}(?:\|[^>]*)?>")
-                if bot_user_id
-                else None
-            )
+            bot_mention_re = re.compile(rf"<@{re.escape(bot_user_id)}(?:\|[^>]*)?>") if bot_user_id else None
 
             # Detect bot mention: app_mention event OR <@BOT_ID> in text
             bot_was_mentioned = event_type == "app_mention"
@@ -614,11 +580,7 @@ async def slack_events(request: Request):
             # processing.  Slack fires both ``app_mention`` and ``message``
             # events for @mentions when both subscriptions are active.
             message_ts = event.get("ts", "")
-            if (
-                channel_id
-                and message_ts
-                and await _is_duplicate_event(channel_id, message_ts)
-            ):
+            if channel_id and message_ts and await _is_duplicate_event(channel_id, message_ts):
                 logger.info(
                     "Slack webhook: skipping duplicate event — channel=%s "
                     "ts=%s event_type=%s (already processing from a prior "
@@ -643,15 +605,11 @@ async def slack_events(request: Request):
 
             # After stripping mentions, the text may be empty (bare @mention)
             if not text:
-                logger.info(
-                    "Slack message: text empty after stripping mentions — skipping"
-                )
+                logger.info("Slack message: text empty after stripping mentions — skipping")
                 return {"ok": True}
 
             # Resolve Slack user → Copilot email + display name
-            email, slack_display_name = await _resolve_slack_user(
-                bot_token, slack_user_id
-            )
+            email, slack_display_name = await _resolve_slack_user(bot_token, slack_user_id)
             logger.info(
                 "Slack message: resolved has_email=%s, has_name=%s for slack_user=%s",
                 bool(email),
@@ -698,9 +656,7 @@ async def slack_events(request: Request):
                 # resolve every member of the channel as one user.
                 # Replies target the channel of ``channel_thread_id``.
                 channel_user_id=slack_user_id,
-                channel_thread_id=(
-                    f"{channel_id}:{thread_ts}" if thread_ts else channel_id
-                ),
+                channel_thread_id=(f"{channel_id}:{thread_ts}" if thread_ts else channel_id),
                 channel_message_id=raw_ts,
                 file_attachments=slack_file_attachments,
                 raw=event,
@@ -823,9 +779,7 @@ async def _process_slack_message(
                 )
                 await SlackChannel(bot_token).send_message(error_outbound)
             except Exception:
-                logger.debug(
-                    "Slack processing: failed to send error notice", exc_info=True
-                )
+                logger.debug("Slack processing: failed to send error notice", exc_info=True)
 
 
 async def run_queued_message(inbound: InboundMessage) -> None:
@@ -835,7 +789,8 @@ async def run_queued_message(inbound: InboundMessage) -> None:
     queued, and the router loads them. No Slack bot connected any more is a
     ``QueuedMessageUndeliverableError``: the drain starts it again, then drops it.
     """
-    from app.services.channel_continuation import QueuedMessageUndeliverableError
+    from app.services.channel_continuation import \
+        QueuedMessageUndeliverableError
 
     creds = await _get_slack_bot_creds()
     bot_token = creds[0] if creds else ""
@@ -902,7 +857,8 @@ async def _verified_form(request: Request) -> tuple[dict[str, Any] | None, str]:
 
 async def _interaction_user(db: AsyncSession, bot_token: str, slack_user_id: str) -> User | None:
     """The platform user behind a click: by Slack email, then by the linked Slack identity."""
-    from app.channels.router import resolve_user_by_channel_identity, resolve_user_by_email
+    from app.channels.router import (resolve_user_by_channel_identity,
+                                     resolve_user_by_email)
 
     if not slack_user_id:
         return None

@@ -12,12 +12,13 @@ from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 
 import pytest
-
-from app.api.v1.integration_catalog import PROVIDER_CATALOG, supported_auth_types
+from app.api.v1.integration_catalog import (PROVIDER_CATALOG,
+                                            supported_auth_types)
 from app.core.security import decrypt_value, encrypt_value
 from app.integrations import oauth as oauth_module
 from app.services import integration_oauth_registration as registration_module
-from app.services.mcp_oauth_discovery import DynamicClient, MCPOAuthDiscoveryError
+from app.services.mcp_oauth_discovery import (DynamicClient,
+                                              MCPOAuthDiscoveryError)
 
 
 class _FakeRedis:

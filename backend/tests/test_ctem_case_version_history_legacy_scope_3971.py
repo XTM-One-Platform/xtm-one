@@ -15,7 +15,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_case_version_history as history
 
 T0 = datetime(2026, 12, 5, 19, 0, tzinfo=UTC)

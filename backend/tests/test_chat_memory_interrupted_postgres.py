@@ -18,9 +18,8 @@ import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
-import pytest
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.core.shutdown_finalizers import drain_shutdown_finalizers
 from app.models.agent import Agent
 from app.models.user import User

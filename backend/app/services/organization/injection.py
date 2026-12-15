@@ -207,15 +207,13 @@ def render_summary(
 
     from app.services.content_safety import wrap_untrusted
     from app.services.organization import categories as cats
-    from app.services.organization.profile import (
-        CONTRACT_FIELDS,
-        brief_notice_instruction,
-        cached_profile,
-        identity_only,
-        missing_fields,
-        missing_for_run,
-        rate_notice,
-    )
+    from app.services.organization.profile import (CONTRACT_FIELDS,
+                                                   brief_notice_instruction,
+                                                   cached_profile,
+                                                   identity_only,
+                                                   missing_fields,
+                                                   missing_for_run,
+                                                   rate_notice)
 
     if row is None:
         return ""
@@ -316,7 +314,8 @@ def render_inventory_line(sizes: dict[str, int] | None) -> str:
     named from ``inventory_query.INVENTORY_QUERY_TOOLS``, so a renamed
     function cannot leave a stale name in the prompt.
     """
-    from app.services.builtin_tools.inventory_query import INVENTORY_QUERY_TOOLS
+    from app.services.builtin_tools.inventory_query import \
+        INVENTORY_QUERY_TOOLS
 
     if not sizes:
         return ""
@@ -413,7 +412,9 @@ async def organization_summary_for(
     try:
         if not await effective_for(db, agent=agent, assignment=assignment):
             return ""
-        from app.services.organization.profile import agent_list_counts, ctem_work_for, current_version
+        from app.services.organization.profile import (agent_list_counts,
+                                                       ctem_work_for,
+                                                       current_version)
 
         row = await current_version(db)
         if row is None:

@@ -82,9 +82,8 @@ def _http_error(exc: Any) -> str:
 
 
 async def _admin(db: Any, user_id: str) -> Any | None:
-    from sqlalchemy import select
-
     from app.models.user import User
+    from sqlalchemy import select
 
     parsed = safe_uuid(user_id) if user_id else None
     if parsed is None:
@@ -110,9 +109,8 @@ def _default_model_env_locked() -> bool:
 
 
 async def _provider_configs(db: Any) -> list[Any]:
-    from sqlalchemy import select
-
     from app.models.llm_config import LLMProviderConfig
+    from sqlalchemy import select
 
     return list((await db.execute(select(LLMProviderConfig))).scalars().all())
 
@@ -253,7 +251,8 @@ def _snapshot(
     default_routes: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     from app.core.config import settings
-    from app.services.tool_approval_settings import serialize_tool_approval_settings
+    from app.services.tool_approval_settings import \
+        serialize_tool_approval_settings
     from app.services.wait_settings import serialize_wait_settings
 
     return {
@@ -310,7 +309,8 @@ def build_platform_admin_tools(
         return {"assignment_run_id": assignment_run_id, "conversation_id": conversation_id}
 
     from app.tools.base import ToolDefinition
-    from app.tools.wait_policy import MAXIMUM_TOTAL_WAIT_TIME_CEILING, MAXIMUM_WAIT_TIME_CEILING
+    from app.tools.wait_policy import (MAXIMUM_TOTAL_WAIT_TIME_CEILING,
+                                       MAXIMUM_WAIT_TIME_CEILING)
 
     async def _get(**_args: Any) -> str:
         from app.api.v1.platform_settings_helpers import get_platform_settings
@@ -330,9 +330,7 @@ def build_platform_admin_tools(
                 )
                 model = getattr(ps, "agent_default_model", None)
                 serving = (
-                    _serving_providers(configs, model, getattr(ps, "agent_default_provider_id", None))
-                    if model
-                    else []
+                    _serving_providers(configs, model, getattr(ps, "agent_default_provider_id", None)) if model else []
                 )
                 routes = _default_routes(ps, configs, _locked_fields())
                 return json.dumps(_snapshot(ps, serving, routes), ensure_ascii=False, default=str)
@@ -345,12 +343,10 @@ def build_platform_admin_tools(
         from app.core.config import settings
         from app.services.audit import log_audit
         from app.services.tool_approval_settings import (
-            TOOL_APPROVAL_DEFAULTS,
-            TOOL_APPROVALS_AUDIT_ENTITY,
-            apply_tool_approval_settings,
-            validate_tool_approval_settings,
-        )
-        from app.services.wait_settings import WaitSettingsLockedError, apply_wait_settings
+            TOOL_APPROVAL_DEFAULTS, TOOL_APPROVALS_AUDIT_ENTITY,
+            apply_tool_approval_settings, validate_tool_approval_settings)
+        from app.services.wait_settings import (WaitSettingsLockedError,
+                                                apply_wait_settings)
 
         body = {key: value for key, value in args.items() if key != "file_context"}
         routes = body.pop("default_routes", None)
@@ -359,14 +355,11 @@ def build_platform_admin_tools(
                 return "Error: change the default routes in a call of their own, without the other settings."
             return await _set_default_routes(routes)
         # null on these leaves the default as it is, like a switch.
-        default_model_fields = {
-            f: v for f in _DEFAULT_MODEL_FIELDS if (v := body.pop(f, None)) is not None
-        }
+        default_model_fields = {f: v for f in _DEFAULT_MODEL_FIELDS if (v := body.pop(f, None)) is not None}
         if default_model_fields:
             if body:
                 return (
-                    "Error: change the default model and provider in a call of their own, without the other "
-                    "settings."
+                    "Error: change the default model and provider in a call of their own, without the other settings."
                 )
             return await _set_default_model(default_model_fields)
         # null on a switch leaves it as it is: a switch has no "reset".
@@ -395,9 +388,13 @@ def build_platform_admin_tools(
                 if "default_reasoning_effort" in body:
                     effort = body["default_reasoning_effort"] or None
                     if effort is not None and effort not in _REASONING_EFFORTS:
-                        return f"Error: default_reasoning_effort must be one of {', '.join(_REASONING_EFFORTS)} or none."
+                        return (
+                            f"Error: default_reasoning_effort must be one of {', '.join(_REASONING_EFFORTS)} or none."
+                        )
                     if settings.default_reasoning_effort.strip():
-                        return "Error 403: default_reasoning_effort is set by DEFAULT_REASONING_EFFORT and is read-only."
+                        return (
+                            "Error 403: default_reasoning_effort is set by DEFAULT_REASONING_EFFORT and is read-only."
+                        )
                     if ps.default_reasoning_effort != effort:
                         ps.default_reasoning_effort = effort
                         changes["default_reasoning_effort"] = effort
@@ -427,20 +424,17 @@ def build_platform_admin_tools(
                     )
                 if changes:
                     await db.commit()
-                return json.dumps(
-                    {"changed": changes, "settings": _snapshot(ps)}, ensure_ascii=False, default=str
-                )
+                return json.dumps({"changed": changes, "settings": _snapshot(ps)}, ensure_ascii=False, default=str)
         except Exception as exc:
             logger.error("update_platform_ai_settings failed: %s", format_exception_message(exc), exc_info=True)
             return "Error: the platform AI settings could not be changed right now."
 
     async def _set_default_model(fields: dict[str, Any]) -> str:
         """Move the platform default chat model / provider through the Settings page handler."""
-        from fastapi import BackgroundTasks, HTTPException
-
         from app.api.v1.platform_settings_helpers import get_platform_settings
         from app.api.v1.schemas.settings import GeneralAssistantConfigRequest
         from app.api.v1.settings import update_general_assistant_config
+        from fastapi import BackgroundTasks, HTTPException
 
         wanted_provider = str(fields.get("agent_default_provider") or "").strip()
         wanted_model = str(fields.get("agent_default_model") or "").strip()
@@ -505,13 +499,12 @@ def build_platform_admin_tools(
 
     async def _set_default_routes(routes: Any) -> str:
         """Move default routes through the Settings page handler, all or nothing."""
-        from fastapi import BackgroundTasks, HTTPException
-
         from app.api.v1.platform_settings_helpers import get_platform_settings
         from app.api.v1.schemas.settings import GeneralAssistantConfigRequest
         from app.api.v1.settings import update_general_assistant_config
         from app.services.audit import log_audit
         from app.services.default_model_routes import mark_cause, route_state
+        from fastapi import BackgroundTasks, HTTPException
 
         if not isinstance(routes, dict) or not routes:
             return "Error: default_routes is an object {route: {provider, model?}} naming at least one route."
@@ -699,11 +692,10 @@ def build_platform_admin_tools(
             return "Error: the OAuth defaults could not be read right now."
 
     async def _upsert_oauth_default(**args: Any) -> str:
-        from fastapi import HTTPException
-        from pydantic import ValidationError
-
         from app.api.v1.schemas.settings import OAuthDefaultRequest
         from app.api.v1.settings import upsert_oauth_default
+        from fastapi import HTTPException
+        from pydantic import ValidationError
 
         try:
             body = OAuthDefaultRequest(
@@ -733,9 +725,8 @@ def build_platform_admin_tools(
             return "Error: the OAuth default could not be saved right now."
 
     async def _delete_oauth_default(**args: Any) -> str:
-        from fastapi import HTTPException
-
         from app.api.v1.settings import delete_oauth_default
+        from fastapi import HTTPException
 
         provider = str(args.get("provider") or "").strip()
         if not provider:

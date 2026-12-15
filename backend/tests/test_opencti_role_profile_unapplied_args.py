@@ -7,9 +7,8 @@ nothing is sent to OpenCTI.
 
 from typing import Any
 
-import pytest
-
 import app.integrations.providers.opencti.access as access_mod
+import pytest
 from app.integrations.providers.opencti import build_tools
 from app.tools.base import CallableToolExecutor, ToolCall, ToolResult
 

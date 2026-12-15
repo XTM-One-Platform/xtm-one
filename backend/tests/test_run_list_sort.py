@@ -1,12 +1,11 @@
 """The ``sort`` parameter of the assignment runs lists (#9365, UX round 1 B4 on #9369)."""
 
 import pytest
+from app.api.v1 import assignments
+from app.api.v1.assignments import _RUN_SORT_PATTERN, _run_order
 from fastapi.routing import APIRoute
 from pydantic import ValidationError
 from sqlalchemy.dialects import postgresql
-
-from app.api.v1 import assignments
-from app.api.v1.assignments import _RUN_SORT_PATTERN, _run_order
 
 
 def _sql(sort: str | None) -> list[str]:

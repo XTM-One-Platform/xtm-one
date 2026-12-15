@@ -11,11 +11,10 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from fastapi import HTTPException
-
 from app.services import ctem_code_findings_sync as sync
 from app.services import ctem_signal_sources as sources
 from app.services import exposure_findings as ef
+from fastapi import HTTPException
 
 IID = uuid.UUID("9f0c0000-0000-4000-8000-000000000042")
 OTHER = "9f0c0000-0000-4000-8000-000000000043"
@@ -246,7 +245,8 @@ async def test_the_route_maps_a_refusal_to_its_status_with_the_job(monkeypatch: 
 
 def test_the_agent_tool_is_an_administrator_write_of_the_signals_tile() -> None:
     from app.services.builtin_tools.ctem import signals_tool_names
-    from app.services.builtin_tools.ctem_admin import FINDINGS_READER_TOOL, build_ctem_admin_tools
+    from app.services.builtin_tools.ctem_admin import (FINDINGS_READER_TOOL,
+                                                       build_ctem_admin_tools)
 
     defs, executor = build_ctem_admin_tools(user_id=str(uuid.uuid4()))
     (tool,) = [d for d in defs if d.name == FINDINGS_READER_TOOL]

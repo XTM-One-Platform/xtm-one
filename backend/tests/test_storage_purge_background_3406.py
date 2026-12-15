@@ -76,7 +76,8 @@ def _world(monkeypatch: Any) -> tuple[_Redis, list[dict[str, Any]], list[dict[st
 
 
 def test_a_purge_is_a_durable_execution_one_at_a_time_with_progress(monkeypatch: Any) -> None:
-    from app.services.orchestration_adapters.storage_purge import StoragePurgeAdapter
+    from app.services.orchestration_adapters.storage_purge import \
+        StoragePurgeAdapter
 
     redis, queued, audits = _world(monkeypatch)
     seen: list[dict[str, Any] | None] = []
@@ -127,7 +128,8 @@ def test_a_purge_is_a_durable_execution_one_at_a_time_with_progress(monkeypatch:
 
 
 def test_a_failed_or_dead_lettered_purge_is_written_failed_and_frees_the_slot(monkeypatch: Any) -> None:
-    from app.services.orchestration_adapters.storage_purge import StoragePurgeAdapter
+    from app.services.orchestration_adapters.storage_purge import \
+        StoragePurgeAdapter
 
     redis, queued, _audits = _world(monkeypatch)
 
@@ -162,7 +164,8 @@ def test_a_failed_or_dead_lettered_purge_is_written_failed_and_frees_the_slot(mo
 
 
 def test_a_run_cut_mid_category_keeps_the_batches_it_committed(monkeypatch: Any) -> None:
-    from app.services.orchestration_adapters.storage_purge import StoragePurgeAdapter
+    from app.services.orchestration_adapters.storage_purge import \
+        StoragePurgeAdapter
 
     _redis, queued, _audits = _world(monkeypatch)
 

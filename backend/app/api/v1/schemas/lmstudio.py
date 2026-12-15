@@ -7,21 +7,16 @@ from __future__ import annotations
 import uuid
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
-
-from app.api.v1.schemas.openrouter import (
-    MAX_SELECTED_MODELS,
-    ConsoleError,
-    LinkableProvider,
-    ProviderModelsRequest,
-)
+from app.api.v1.schemas.openrouter import (MAX_SELECTED_MODELS, ConsoleError,
+                                           LinkableProvider,
+                                           ProviderModelsRequest)
 from app.api.v1.schemas.settings import LLMProviderResponse
-from app.integrations.providers.lmstudio import (
-    QUANTIZATION_RE,
-    is_valid_download_source,
-    is_valid_model_key,
-)
+from app.integrations.providers.lmstudio import (QUANTIZATION_RE,
+                                                 is_valid_download_source,
+                                                 is_valid_model_key)
 from app.llm.model_limits import MAX_MODEL_ID_LENGTH, is_model_id
+from pydantic import (AfterValidator, BaseModel, ConfigDict, Field,
+                      model_validator)
 
 __all__ = [
     "ConsoleError",
@@ -210,9 +205,7 @@ class LinkProviderRequest(BaseModel):
 
     @model_validator(mode="after")
     def _consistent(self) -> LinkProviderRequest:
-        if self.provider_config_id is not None and (
-            self.available_models or self.default_model or self.display_name
-        ):
+        if self.provider_config_id is not None and (self.available_models or self.default_model or self.display_name):
             raise ValueError("adopting a provider keeps its own models and name")
         if self.default_model and self.default_model not in self.available_models:
             raise ValueError("default_model must be one of available_models")

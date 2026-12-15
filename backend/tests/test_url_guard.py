@@ -13,14 +13,10 @@ from __future__ import annotations
 import json
 
 import pytest
-
 from app.core.config import settings
 from app.services import url_guard
-from app.services.url_guard import (
-    URLGuardStats,
-    guard_urls,
-    reset_manifest_cache,
-)
+from app.services.url_guard import (URLGuardStats, guard_urls,
+                                    reset_manifest_cache)
 
 BASE = "https://demo.opencti.io"
 UUID = "9a614a83-3bcd-4b62-91d0-d1b7e0a9f6b1"
@@ -143,10 +139,7 @@ def test_singular_to_plural_correction():
 def test_query_string_preserved_on_correction():
     text = f"[IOC]({BASE}/dashboard/threats/indicators/{UUID}?tab=overview)"
     out = guard_urls(text, [BASE])
-    assert (
-        out
-        == f"[IOC]({BASE}/dashboard/observations/indicators/{UUID}?tab=overview)"
-    )
+    assert out == f"[IOC]({BASE}/dashboard/observations/indicators/{UUID}?tab=overview)"
 
 
 # ---------------------------------------------------------------------------
@@ -181,10 +174,7 @@ def test_uuid_fallback_preserves_query_suffix():
 def test_unverifiable_markdown_link_becomes_search_link():
     text = f"[APT28 Activity Report]({BASE}/dashboard/bogus/section)"
     out = guard_urls(text, [BASE])
-    assert out == (
-        f"[APT28 Activity Report]({BASE}/dashboard/search/"
-        "APT28%20Activity%20Report)"
-    )
+    assert out == (f"[APT28 Activity Report]({BASE}/dashboard/search/APT28%20Activity%20Report)")
 
 
 def test_meaningless_link_text_degrades_to_plain_text():
@@ -483,9 +473,7 @@ def test_openaev_stale_v2_routes_are_corrected():
     cases = {
         f"/admin/exercises/{UUID}": f"/admin/simulations/{UUID}",
         f"/admin/reports/{UUID}": f"/admin/reporting/{UUID}",
-        f"/admin/workspaces/dashboards/{UUID}": (
-            f"/admin/workspaces/custom_dashboards/{UUID}"
-        ),
+        f"/admin/workspaces/dashboards/{UUID}": (f"/admin/workspaces/custom_dashboards/{UUID}"),
     }
     for bad, good in cases.items():
         out = guard_urls(f"[x]({AEV}{bad})", [AEV])
@@ -548,9 +536,7 @@ def test_openaev_raw_unknown_route_becomes_inline_code():
 
 def test_openaev_relative_admin_path_is_guarded():
     # The relative alternative previously matched only /dashboard/.
-    assert guard_urls(f"Go to /admin/simulations/{UUID}", []) == (
-        f"Go to /admin/simulations/{UUID}"
-    )
+    assert guard_urls(f"Go to /admin/simulations/{UUID}", []) == (f"Go to /admin/simulations/{UUID}")
     out = guard_urls(f"Go to /admin/payloads/{UUID}", [])
     assert "/admin/threat-arsenal" in out
 

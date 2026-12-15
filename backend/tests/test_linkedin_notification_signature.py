@@ -20,11 +20,10 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
 from app.api.v1 import integration_notifications as notifications
 from app.core.security import encrypt_value
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 URL = "/api/v1/integrations/notifications/linkedin"
 SECRET = "linkedin-client-secret"
@@ -153,9 +152,20 @@ def _post_batch(client_for, batch: dict, signed: bool):
 @pytest.mark.parametrize(
     "notifications",
     [
-        [1], ["a"], [None], [[]], [{"action": "LIKE"}, 2], "not a list", {"action": "LIKE"}, 5, True,
+        [1],
+        ["a"],
+        [None],
+        [[]],
+        [{"action": "LIKE"}, 2],
+        "not a list",
+        {"action": "LIKE"},
+        5,
+        True,
         # Falsy ones too: malformed, however empty.
-        "", {}, 0, False,
+        "",
+        {},
+        0,
+        False,
     ],
 )
 @pytest.mark.parametrize("signed", [True, False], ids=["secret-configured", "no-secret"])
@@ -169,7 +179,11 @@ def test_notifications_that_are_not_a_list_of_objects_are_a_400(client_for, noti
 
 @pytest.mark.parametrize(
     "batch",
-    [{"type": "ORGANIZATION_SOCIAL_ACTION_NOTIFICATIONS", "notifications": []}, {"type": "OTHER"}, {"notifications": None}],
+    [
+        {"type": "ORGANIZATION_SOCIAL_ACTION_NOTIFICATIONS", "notifications": []},
+        {"type": "OTHER"},
+        {"notifications": None},
+    ],
     ids=["empty-list", "absent", "null"],
 )
 @pytest.mark.parametrize("signed", [True, False], ids=["secret-configured", "no-secret"])
@@ -226,9 +240,7 @@ def test_a_malformed_field_of_a_notification_reads_as_absent(monkeypatch):
         integration_bindings={"linkedin": [str(integration_id)]},
     )
     session = _FanOutSession(
-        SimpleNamespace(
-            id=uuid.uuid4(), trigger_config={"provider": "linkedin"}, agent_id=agent.id, name="WF"
-        ),
+        SimpleNamespace(id=uuid.uuid4(), trigger_config={"provider": "linkedin"}, agent_id=agent.id, name="WF"),
         agent,
         (integration_id, "linkedin", owner, "oauth", False, encrypt_value(ADMIN_CLIENT_ID), None),
     )

@@ -12,7 +12,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.a2a.providers import OAUTH_A2A_PROVIDER
 from app.api.v1 import integrations
 from app.api.v1.schemas.integration import IntegrationResponse

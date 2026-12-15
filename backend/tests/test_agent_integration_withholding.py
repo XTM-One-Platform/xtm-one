@@ -16,18 +16,13 @@ import uuid
 from types import SimpleNamespace
 from typing import NamedTuple
 
-import pytest
-from fastapi import HTTPException
-
 import app.services.integration_credentials as integration_credentials
+import pytest
 from app.services.integration_credentials import (
-    INTEGRATION_NOT_VISIBLE_REASON,
-    checked_integration_withholding,
-    drop_withheld_bindings,
-    lent_integration_ids,
-    shared_agent_personal_integrations,
-    withheld_integration_ids,
-)
+    INTEGRATION_NOT_VISIBLE_REASON, checked_integration_withholding,
+    drop_withheld_bindings, lent_integration_ids,
+    shared_agent_personal_integrations, withheld_integration_ids)
+from fastapi import HTTPException
 
 
 class _Row(NamedTuple):
@@ -221,7 +216,12 @@ async def test_an_integration_not_bound_yet_can_be_withheld():
     """The share confirmation withholds an integration the same change binds."""
     held = str(uuid.uuid4())
     value = await checked_integration_withholding(
-        actor_id=uuid.uuid4(), agent_owner_id=uuid.uuid4(), current=None, integration_ids=[held], bindings={}, now_iso=_NOW
+        actor_id=uuid.uuid4(),
+        agent_owner_id=uuid.uuid4(),
+        current=None,
+        integration_ids=[held],
+        bindings={},
+        now_iso=_NOW,
     )
     assert value is not None and value["integration_ids"] == [held]
 
@@ -387,9 +387,7 @@ async def test_the_owners_own_run_keeps_what_it_withholds(visible, acting):
     agent = _agent(owner, {"jira": [held]}, [held])
     effective = {"jira": held}
 
-    dropped = await drop_withheld_bindings(
-        None, agent, effective, acting_user_id=owner if acting == "owner" else None
-    )
+    dropped = await drop_withheld_bindings(None, agent, effective, acting_user_id=owner if acting == "owner" else None)
 
     assert dropped == []
     assert effective == {"jira": held}

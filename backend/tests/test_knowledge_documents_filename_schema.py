@@ -15,7 +15,6 @@ trips loudly without needing a live database.
 from __future__ import annotations
 
 import sqlalchemy as sa
-
 from app.models.knowledge_base import KnowledgeDocument
 
 # ── Model contract ──────────────────────────────────────────────────────
@@ -29,13 +28,9 @@ def test_filename_model_column_is_unbounded_text() -> None:
     ``Text`` type and the absence of a length cap.
     """
     col_type = KnowledgeDocument.__table__.c.filename.type
-    assert isinstance(col_type, sa.Text), (
-        f"filename must be Text/unbounded, got {col_type!r}"
-    )
+    assert isinstance(col_type, sa.Text), f"filename must be Text/unbounded, got {col_type!r}"
     # ``Text`` carries ``length is None``; a bounded ``String(n)`` would not.
-    assert getattr(col_type, "length", None) is None, (
-        "filename must not declare a length cap"
-    )
+    assert getattr(col_type, "length", None) is None, "filename must not declare a length cap"
 
 
 def test_filename_column_is_not_nullable() -> None:

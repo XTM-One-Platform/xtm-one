@@ -9,7 +9,6 @@ fails, naming its starved seconds. Synthetic frames only: no browser, no databas
 from __future__ import annotations
 
 import pytest
-
 from app.services.video_studio import capture_rate, insert_floor, perceptual
 from app.services.video_studio.perceptual import MIN_INSERT_PAINTED_FPS
 

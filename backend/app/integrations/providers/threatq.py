@@ -51,32 +51,23 @@ from datetime import UTC, datetime
 from typing import Any
 
 import httpx
-
 from app.core.egress import egress_client
 from app.core.utils import format_exception_message
 from app.integrations.base import BaseIntegration, OAuthDefaults
-from app.integrations.file_delivery import (
-    FetchedFile,
-    PersistFileFn,
-    deliver_file,
-    deliver_live_artefact,
-    fetch_file,
-    file_content_type,
-    live_artefact_links,
-    read_pipe_file,
-    untrusted_file_facts,
-    uploaded_file_answer,
-)
-from app.integrations.http import (
-    app_token_cache_key,
-    format_entity_list,
-    get_cached_app_token,
-    parse_compound_token,
-    safe_request,
-    set_cached_app_token,
-)
+from app.integrations.file_delivery import (FetchedFile, PersistFileFn,
+                                            deliver_file,
+                                            deliver_live_artefact, fetch_file,
+                                            file_content_type,
+                                            live_artefact_links,
+                                            read_pipe_file,
+                                            untrusted_file_facts,
+                                            uploaded_file_answer)
+from app.integrations.http import (app_token_cache_key, format_entity_list,
+                                   get_cached_app_token, parse_compound_token,
+                                   safe_request, set_cached_app_token)
 from app.services.content_safety import single_line
-from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.base import (CallableToolExecutor, FileContext, ToolDefinition,
+                            ToolResult)
 
 logger = logging.getLogger(__name__)
 
@@ -95,9 +86,7 @@ _AUTH_ERROR = (
 # Canonical Threat Library object collections (URL path segments). The ThreatQ
 # API exposes the same generic context endpoints (attributes, comments,
 # sources, tags, watchlist, relationships) for every collection.
-_SYSTEM_OBJECTS: frozenset[str] = frozenset(
-    {"indicators", "events", "adversaries", "attachments", "signatures"}
-)
+_SYSTEM_OBJECTS: frozenset[str] = frozenset({"indicators", "events", "adversaries", "attachments", "signatures"})
 _STIX_OBJECTS: frozenset[str] = frozenset(
     {
         "attack_pattern",
@@ -158,10 +147,7 @@ def _normalize_object_type(object_type: str) -> str | None:
 
 
 def _object_type_error(object_type: str) -> str:
-    return (
-        f"Error: unknown ThreatQ object type '{object_type}'. "
-        f"Valid types: {_OBJECT_TYPE_HINT}."
-    )
+    return f"Error: unknown ThreatQ object type '{object_type}'. Valid types: {_OBJECT_TYPE_HINT}."
 
 
 def _trunc(text: Any, max_len: int = 300) -> str:
@@ -239,9 +225,7 @@ def _bearer(access_token: str) -> dict[str, str]:
     }
 
 
-async def _mint_token(
-    base_url: str, client_id: str, email: str, password: str
-) -> tuple[str | None, int]:
+async def _mint_token(base_url: str, client_id: str, email: str, password: str) -> tuple[str | None, int]:
     """Exchange ThreatQ credentials for a bearer token via the password grant.
 
     Returns ``(access_token, expires_in_seconds)`` on success or ``(None, 0)``
@@ -273,9 +257,7 @@ async def _mint_token(
     return None, 0
 
 
-async def _get_access_token(
-    base_url: str, client_id: str, email: str, password: str
-) -> str | None:
+async def _get_access_token(base_url: str, client_id: str, email: str, password: str) -> str | None:
     """Return a valid bearer token, minting + caching in-process as needed."""
     cache_key = app_token_cache_key("threatq", base_url, client_id, email, password)
     cached = get_cached_app_token(cache_key)
@@ -287,9 +269,7 @@ async def _get_access_token(
     return access
 
 
-async def validate_connection(
-    base_url: str, client_id: str, email: str, password: str
-) -> tuple[bool, str]:
+async def validate_connection(base_url: str, client_id: str, email: str, password: str) -> tuple[bool, str]:
     """Verify ThreatQ credentials via a token exchange + a whoami call."""
     if not (base_url and client_id and email and password):
         return False, (
@@ -342,16 +322,12 @@ class ThreatQIntegration(BaseIntegration):
         return None
 
     async def validate_connection(self, token: str) -> bool:
-        base_url, client_id, email, password = parse_compound_token(
-            token, 4, greedy_last=True
-        )
+        base_url, client_id, email, password = parse_compound_token(token, 4, greedy_last=True)
         ok, _ = await validate_connection(base_url, client_id, email, password)
         return ok
 
     async def get_user_info(self, token: str) -> dict:
-        base_url, client_id, email, password = parse_compound_token(
-            token, 4, greedy_last=True
-        )
+        base_url, client_id, email, password = parse_compound_token(token, 4, greedy_last=True)
         access = await _get_access_token(base_url, client_id, email, password)
         if not access:
             return {}
@@ -387,9 +363,7 @@ def build_tools(
     actionable call-time error instead of the tools silently disappearing
     (mirrors sumologic / servicenow).
     """
-    base_url, client_id, email, password = parse_compound_token(
-        token, 4, greedy_last=True
-    )
+    base_url, client_id, email, password = parse_compound_token(token, 4, greedy_last=True)
     base_url = base_url.rstrip("/")
     if not base_url:
         logger.debug(
@@ -437,9 +411,7 @@ def build_tools(
         if json_body is not None:
             kwargs["json"] = json_body
         async with egress_client(timeout=timeout) as client:
-            return await safe_request(
-                client, method, f"{api}{path}", _PROVIDER, action, **kwargs
-            )
+            return await safe_request(client, method, f"{api}{path}", _PROVIDER, action, **kwargs)
 
     async def _file_request(
         method: str, path: str, action: str, **kwargs: Any
@@ -484,15 +456,11 @@ def build_tools(
 
     # -- name → id resolution helpers (types/statuses are appliance-specific) --
 
-    async def _resolve_named_id(
-        path: str, name: str, noun: str
-    ) -> tuple[dict[str, Any] | None, str | None]:
+    async def _resolve_named_id(path: str, name: str, noun: str) -> tuple[dict[str, Any] | None, str | None]:
         """Resolve a type/status *name* to its record via a list endpoint."""
         # Explicit high limit: the appliance's default page size could
         # otherwise truncate the list and miss the wanted name.
-        resp, err = await _request(
-            "get", path, f"list {noun}s", params={"limit": 500}
-        )
+        resp, err = await _request("get", path, f"list {noun}s", params={"limit": 500})
         if err:
             return None, err
         items, _ = _data_list(resp)
@@ -501,9 +469,7 @@ def build_tools(
             if str(item.get("name", "")).strip().lower() == wanted:
                 return item, None
         options = ", ".join(str(i.get("name")) for i in items[:30])
-        return None, (
-            f"Error: unknown ThreatQ {noun} '{name}'. Available: {options or 'none'}."
-        )
+        return None, (f"Error: unknown ThreatQ {noun} '{name}'. Available: {options or 'none'}.")
 
     # ══════════════════════════════════════════════════════════════════════
     # 0. CONNECTION / IDENTITY
@@ -525,9 +491,7 @@ def build_tools(
     # 1. SEARCH
     # ══════════════════════════════════════════════════════════════════════
 
-    async def search_threatq_objects(
-        query: str, object_types: str = "", limit: int = 25
-    ) -> str:
+    async def search_threatq_objects(query: str, object_types: str = "", limit: int = 25) -> str:
         """Basic cross-object search of the Threat Library by value/name."""
         params: dict[str, Any] = {
             "query": query,
@@ -535,18 +499,13 @@ def build_tools(
         }
         if object_types:
             params["with"] = object_types
-        resp, err = await _request(
-            "get", "/search", f"search objects for '{_trunc(query, 60)}'", params=params
-        )
+        resp, err = await _request("get", "/search", f"search objects for '{_trunc(query, 60)}'", params=params)
         if err:
             return err
         items, total = _data_list(resp)
 
         def _fmt(o: dict) -> str:
-            return (
-                f"  #{o.get('id', '?')} [{o.get('type', '?')}] "
-                f"{_trunc(o.get('value'), 120)}"
-            )
+            return f"  #{o.get('id', '?')} [{o.get('type', '?')}] {_trunc(o.get('value'), 120)}"
 
         return format_entity_list(
             items,
@@ -640,23 +599,17 @@ def build_tools(
 
     def _fmt_indicator(i: dict) -> str:
         itype = (i.get("type") or {}).get("name") if isinstance(i.get("type"), dict) else i.get("type")
-        istatus = (
-            (i.get("status") or {}).get("name")
-            if isinstance(i.get("status"), dict)
-            else i.get("status")
-        )
+        istatus = (i.get("status") or {}).get("name") if isinstance(i.get("status"), dict) else i.get("status")
         return (
             f"  #{i.get('id', '?')} {_trunc(i.get('value'), 100)} "
-            f"[{itype or f'type {i.get('type_id', '?')}'}] — "
-            f"status: {istatus or f'id {i.get('status_id', '?')}'} | "
+            f"[{itype or f'type {i.get("type_id", "?")}'}] — "
+            f"status: {istatus or f'id {i.get("status_id", "?")}'} | "
             f"score: {_score_str(i.get('score'))} | "
             f"expires: {i.get('expires_at') or 'never'} | "
             f"updated: {i.get('updated_at', '?')}"
         )
 
-    async def list_threatq_indicators(
-        limit: int = 25, offset: int = 0, sort: str = "-updated_at"
-    ) -> str:
+    async def list_threatq_indicators(limit: int = 25, offset: int = 0, sort: str = "-updated_at") -> str:
         """List Threat Library indicators (paginated, newest first)."""
         resp, err = await _request(
             "get",
@@ -672,9 +625,7 @@ def build_tools(
         if err:
             return err
         items, total = _data_list(resp)
-        result = format_entity_list(
-            items, _fmt_indicator, noun="indicator", total=total
-        )
+        result = format_entity_list(items, _fmt_indicator, noun="indicator", total=total)
         if total and total > len(items) + max(0, int(offset or 0)):
             result += f"\n[More results available — pass offset={int(offset or 0) + len(items)}]"
         return result
@@ -685,23 +636,16 @@ def build_tools(
             "get",
             f"/indicators/{int(indicator_id)}",
             f"get indicator {indicator_id}",
-            params={
-                "with": "type,status,score,sources,tags,attributes,adversaries,comments"
-            },
+            params={"with": "type,status,score,sources,tags,attributes,adversaries,comments"},
         )
         if err:
             return err
         i = _data_obj(resp)
         itype = (i.get("type") or {}).get("name", "?") if isinstance(i.get("type"), dict) else i.get("type_id")
-        istatus = (
-            (i.get("status") or {}).get("name", "?")
-            if isinstance(i.get("status"), dict)
-            else i.get("status_id")
-        )
+        istatus = (i.get("status") or {}).get("name", "?") if isinstance(i.get("status"), dict) else i.get("status_id")
         lines = [
             f"Indicator #{i.get('id', indicator_id)}: {i.get('value', '?')}",
-            f"Type: {itype} | Class: {i.get('class', '?')} | Status: {istatus} | "
-            f"Score: {_score_str(i.get('score'))}",
+            f"Type: {itype} | Class: {i.get('class', '?')} | Status: {istatus} | Score: {_score_str(i.get('score'))}",
             f"Created: {i.get('created_at', '?')} | Updated: {i.get('updated_at', '?')} | "
             f"Last detected: {i.get('last_detected_at') or 'never'} | "
             f"Expires: {i.get('expires_at') or 'never'}",
@@ -710,9 +654,7 @@ def build_tools(
             lines.append(f"Description: {_trunc(i.get('description'), 400)}")
         sources = i.get("sources") or []
         if sources:
-            lines.append(
-                "Sources: " + ", ".join(str(s.get("name", "?")) for s in sources[:10])
-            )
+            lines.append("Sources: " + ", ".join(str(s.get("name", "?")) for s in sources[:10]))
         tags = i.get("tags") or []
         if tags:
             lines.append("Tags: " + ", ".join(str(t.get("name", "?")) for t in tags[:15]))
@@ -725,11 +667,7 @@ def build_tools(
         adversaries = i.get("adversaries") or []
         if adversaries:
             lines.append(
-                "Adversaries: "
-                + ", ".join(
-                    f"#{a.get('id', '?')} {a.get('name', '?')}"
-                    for a in adversaries[:10]
-                )
+                "Adversaries: " + ", ".join(f"#{a.get('id', '?')} {a.get('name', '?')}" for a in adversaries[:10])
             )
         comments = i.get("comments") or []
         if comments:
@@ -744,27 +682,19 @@ def build_tools(
         items, _ = _data_list(resp)
 
         def _fmt(t: dict) -> str:
-            return (
-                f"  #{t.get('id', '?')} {t.get('name', '?')} "
-                f"(class: {t.get('class', '?')})"
-            )
+            return f"  #{t.get('id', '?')} {t.get('name', '?')} (class: {t.get('class', '?')})"
 
         return format_entity_list(items, _fmt, noun="indicator type")
 
     async def list_threatq_indicator_statuses() -> str:
         """List indicator statuses (Active, Expired, Review, Whitelisted, custom...)."""
-        resp, err = await _request(
-            "get", "/indicator/statuses", "list indicator statuses"
-        )
+        resp, err = await _request("get", "/indicator/statuses", "list indicator statuses")
         if err:
             return err
         items, _ = _data_list(resp)
 
         def _fmt(s: dict) -> str:
-            return (
-                f"  #{s.get('id', '?')} {s.get('name', '?')} — "
-                f"{_trunc(s.get('description'), 100)}"
-            )
+            return f"  #{s.get('id', '?')} {s.get('name', '?')} — {_trunc(s.get('description'), 100)}"
 
         return format_entity_list(items, _fmt, noun="indicator status")
 
@@ -777,14 +707,10 @@ def build_tools(
         tlp: str = "",
     ) -> str:
         """Create an indicator; type/status names are resolved to appliance ids."""
-        type_rec, err = await _resolve_named_id(
-            "/indicator/types", indicator_type, "indicator type"
-        )
+        type_rec, err = await _resolve_named_id("/indicator/types", indicator_type, "indicator type")
         if err:
             return err
-        status_rec, err = await _resolve_named_id(
-            "/indicator/statuses", status, "indicator status"
-        )
+        status_rec, err = await _resolve_named_id("/indicator/statuses", status, "indicator status")
         if err:
             return err
         item: dict[str, Any] = {
@@ -800,18 +726,13 @@ def build_tools(
             if tlp:
                 src["tlp"] = {"name": tlp.upper()}
             item["sources"] = [src]
-        resp, err = await _request(
-            "post", "/indicators", "create indicator", json_body=[item]
-        )
+        resp, err = await _request("post", "/indicators", "create indicator", json_body=[item])
         if err:
             return err
         created, _ = _data_list(resp)
         rec = created[0] if created else {}
         existing = " (already existed)" if rec.get("existing") == "Y" else ""
-        return (
-            f"Created indicator #{rec.get('id', '?')}{existing}: {value} "
-            f"[{indicator_type}] with status {status}."
-        )
+        return f"Created indicator #{rec.get('id', '?')}{existing}: {value} [{indicator_type}] with status {status}."
 
     async def update_threatq_indicator(
         indicator_id: int,
@@ -827,17 +748,13 @@ def build_tools(
         if description:
             body["description"] = description
         if indicator_type:
-            type_rec, err = await _resolve_named_id(
-                "/indicator/types", indicator_type, "indicator type"
-            )
+            type_rec, err = await _resolve_named_id("/indicator/types", indicator_type, "indicator type")
             if err:
                 return err
             body["type_id"] = type_rec.get("id")
             body["class"] = type_rec.get("class") or "network"
         if status:
-            status_rec, err = await _resolve_named_id(
-                "/indicator/statuses", status, "indicator status"
-            )
+            status_rec, err = await _resolve_named_id("/indicator/statuses", status, "indicator status")
             if err:
                 return err
             body["status_id"] = status_rec.get("id")
@@ -852,16 +769,11 @@ def build_tools(
         if err:
             return err
         rec = _data_obj(resp)
-        return (
-            f"Updated indicator #{rec.get('id', indicator_id)}: "
-            + ", ".join(sorted(body)) + " set."
-        )
+        return f"Updated indicator #{rec.get('id', indicator_id)}: " + ", ".join(sorted(body)) + " set."
 
     async def set_threatq_indicator_status(indicator_id: int, status: str) -> str:
         """Set an indicator's status by name (triage / deprecate)."""
-        status_rec, err = await _resolve_named_id(
-            "/indicator/statuses", status, "indicator status"
-        )
+        status_rec, err = await _resolve_named_id("/indicator/statuses", status, "indicator status")
         if err:
             return err
         _, err = await _request(
@@ -917,13 +829,11 @@ def build_tools(
         etype = (e.get("type") or {}).get("name") if isinstance(e.get("type"), dict) else None
         return (
             f"  #{e.get('id', '?')} {_trunc(e.get('title'), 100)} "
-            f"[{etype or f'type {e.get('type_id', '?')}'}] — "
+            f"[{etype or f'type {e.get("type_id", "?")}'}] — "
             f"happened: {e.get('happened_at', '?')} | updated: {e.get('updated_at', '?')}"
         )
 
-    async def list_threatq_events(
-        limit: int = 25, offset: int = 0, sort: str = "-happened_at"
-    ) -> str:
+    async def list_threatq_events(limit: int = 25, offset: int = 0, sort: str = "-happened_at") -> str:
         """List Threat Library events (spearphish, sightings, incidents...)."""
         resp, err = await _request(
             "get",
@@ -962,9 +872,7 @@ def build_tools(
             lines.append(f"Description: {_trunc(e.get('description'), 400)}")
         sources = e.get("sources") or []
         if sources:
-            lines.append(
-                "Sources: " + ", ".join(str(s.get("name", "?")) for s in sources[:10])
-            )
+            lines.append("Sources: " + ", ".join(str(s.get("name", "?")) for s in sources[:10]))
         tags = e.get("tags") or []
         if tags:
             lines.append("Tags: " + ", ".join(str(t.get("name", "?")) for t in tags[:15]))
@@ -976,11 +884,7 @@ def build_tools(
         adversaries = e.get("adversaries") or []
         if adversaries:
             lines.append(
-                "Adversaries: "
-                + ", ".join(
-                    f"#{a.get('id', '?')} {a.get('name', '?')}"
-                    for a in adversaries[:10]
-                )
+                "Adversaries: " + ", ".join(f"#{a.get('id', '?')} {a.get('name', '?')}" for a in adversaries[:10])
             )
         return "\n".join(lines)
 
@@ -1012,8 +916,7 @@ def build_tools(
         item: dict[str, Any] = {
             "title": title,
             "type_id": type_rec.get("id"),
-            "happened_at": happened_at
-            or datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S"),
+            "happened_at": happened_at or datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S"),
         }
         if description:
             item["description"] = description
@@ -1030,9 +933,7 @@ def build_tools(
     # 4. ADVERSARIES
     # ══════════════════════════════════════════════════════════════════════
 
-    async def list_threatq_adversaries(
-        limit: int = 25, offset: int = 0, sort: str = "-updated_at"
-    ) -> str:
+    async def list_threatq_adversaries(limit: int = 25, offset: int = 0, sort: str = "-updated_at") -> str:
         """List tracked adversaries (threat actors)."""
         resp, err = await _request(
             "get",
@@ -1078,9 +979,7 @@ def build_tools(
             lines.append(f"Description: {_trunc(description, 400)}")
         sources = a.get("sources") or []
         if sources:
-            lines.append(
-                "Sources: " + ", ".join(str(s.get("name", "?")) for s in sources[:10])
-            )
+            lines.append("Sources: " + ", ".join(str(s.get("name", "?")) for s in sources[:10]))
         tags = a.get("tags") or []
         if tags:
             lines.append("Tags: " + ", ".join(str(t.get("name", "?")) for t in tags[:15]))
@@ -1102,16 +1001,12 @@ def build_tools(
                 lines.append(f"  - #{e.get('id', '?')} {_trunc(e.get('title'), 90)}")
         return "\n".join(lines)
 
-    async def create_threatq_adversary(
-        name: str, description: str = "", source: str = ""
-    ) -> str:
+    async def create_threatq_adversary(name: str, description: str = "", source: str = "") -> str:
         """Create an adversary (threat actor) to track in the Threat Library."""
         item: dict[str, Any] = {"name": name}
         if source:
             item["sources"] = [{"name": source}]
-        resp, err = await _request(
-            "post", "/adversaries", "create adversary", json_body=[item]
-        )
+        resp, err = await _request("post", "/adversaries", "create adversary", json_body=[item])
         if err:
             return err
         created, _ = _data_list(resp)
@@ -1125,19 +1020,14 @@ def build_tools(
                 json_body={"value": description},
             )
             if derr:
-                return (
-                    f"Created adversary #{adv_id}: {name}, but setting the "
-                    f"description failed: {derr}"
-                )
+                return f"Created adversary #{adv_id}: {name}, but setting the description failed: {derr}"
         return f"Created adversary #{adv_id or '?'}: {name}."
 
     # ══════════════════════════════════════════════════════════════════════
     # 5. ATTACHMENTS (FILES)
     # ══════════════════════════════════════════════════════════════════════
 
-    async def list_threatq_files(
-        limit: int = 25, offset: int = 0, sort: str = "-updated_at"
-    ) -> str:
+    async def list_threatq_files(limit: int = 25, offset: int = 0, sort: str = "-updated_at") -> str:
         """List attachments/files (malware samples, reports, evidence)."""
         resp, err = await _request(
             "get",
@@ -1182,17 +1072,14 @@ def build_tools(
         ftype = (f.get("type") or {}).get("name", "?") if isinstance(f.get("type"), dict) else f.get("type_id")
         lines = [
             f"File #{f.get('id', attachment_id)}: {f.get('name') or f.get('title', '?')}",
-            f"Type: {ftype} | Hash: {f.get('hash', '?')} | "
-            f"Malware locked: {f.get('malware_locked', '?')}",
+            f"Type: {ftype} | Hash: {f.get('hash', '?')} | Malware locked: {f.get('malware_locked', '?')}",
             f"Created: {f.get('created_at', '?')} | Updated: {f.get('updated_at', '?')}",
         ]
         if f.get("title") and f.get("name") and f.get("title") != f.get("name"):
             lines.append(f"Title: {f.get('title')}")
         sources = f.get("sources") or []
         if sources:
-            lines.append(
-                "Sources: " + ", ".join(str(s.get("name", "?")) for s in sources[:10])
-            )
+            lines.append("Sources: " + ", ".join(str(s.get("name", "?")) for s in sources[:10]))
         tags = f.get("tags") or []
         if tags:
             lines.append("Tags: " + ", ".join(str(t.get("name", "?")) for t in tags[:15]))
@@ -1234,9 +1121,7 @@ def build_tools(
                 f"{_MAX_FILE_BYTES // 1024 // 1024} MB download limit.\n"
                 + untrusted_file_facts(source=_PROVIDER, filename=name, links=links)
             )
-        fetched = await _fetch(
-            f"/attachments/{int(attachment_id)}/download", f"download file {attachment_id}"
-        )
+        fetched = await _fetch(f"/attachments/{int(attachment_id)}/download", f"download file {attachment_id}")
         if isinstance(fetched, str):
             return f"{fetched}\nDownload URL: {download_url}"
         details = [f"Type: {type_name}"] if type_name else []
@@ -1267,9 +1152,7 @@ def build_tools(
         file_context: FileContext | None = None,
     ) -> str | ToolResult:
         """Add a file of the run to the Threat Library as an attachment (upload, then create)."""
-        piped = await read_pipe_file(
-            file_context, file_id, max_bytes=_MAX_FILE_BYTES, target=_PROVIDER
-        )
+        piped = await read_pipe_file(file_context, file_id, max_bytes=_MAX_FILE_BYTES, target=_PROVIDER)
         if isinstance(piped, str):
             return ToolResult(tool_call_id="", content=piped, is_error=True)
         data, filename, content_type = piped
@@ -1307,9 +1190,7 @@ def build_tools(
             "type_id": (ftype or {}).get("id"),
             "malware_locked": 1 if locked else 0,
         }
-        resp, err = await _request(
-            "post", "/attachments", f"create the attachment of file {file_id}", json_body=body
-        )
+        resp, err = await _request("post", "/attachments", f"create the attachment of file {file_id}", json_body=body)
         if err:
             return err
         created = _data_obj(resp)
@@ -1331,9 +1212,7 @@ def build_tools(
     # 6. SIGNATURES
     # ══════════════════════════════════════════════════════════════════════
 
-    async def list_threatq_signatures(
-        limit: int = 25, offset: int = 0, sort: str = "-updated_at"
-    ) -> str:
+    async def list_threatq_signatures(limit: int = 25, offset: int = 0, sort: str = "-updated_at") -> str:
         """List detection signatures (YARA, Snort, Suricata, OpenIOC...)."""
         resp, err = await _request(
             "get",
@@ -1352,11 +1231,7 @@ def build_tools(
 
         def _fmt(s: dict) -> str:
             stype = (s.get("type") or {}).get("name") if isinstance(s.get("type"), dict) else s.get("type_id")
-            sstatus = (
-                (s.get("status") or {}).get("name")
-                if isinstance(s.get("status"), dict)
-                else s.get("status_id")
-            )
+            sstatus = (s.get("status") or {}).get("name") if isinstance(s.get("status"), dict) else s.get("status_id")
             return (
                 f"  #{s.get('id', '?')} {_trunc(s.get('name'), 90)} "
                 f"[{stype or '?'}] — status: {sstatus or '?'} | "
@@ -1377,11 +1252,7 @@ def build_tools(
             return err
         s = _data_obj(resp)
         stype = (s.get("type") or {}).get("name", "?") if isinstance(s.get("type"), dict) else s.get("type_id")
-        sstatus = (
-            (s.get("status") or {}).get("name", "?")
-            if isinstance(s.get("status"), dict)
-            else s.get("status_id")
-        )
+        sstatus = (s.get("status") or {}).get("name", "?") if isinstance(s.get("status"), dict) else s.get("status_id")
         lines = [
             f"Signature #{s.get('id', signature_id)}: {s.get('name', '?')}",
             f"Type: {stype} | Status: {sstatus} | "
@@ -1393,9 +1264,7 @@ def build_tools(
             lines.append(f"Rule body:\n{_trunc(s.get('value'), 2000)}")
         sources = s.get("sources") or []
         if sources:
-            lines.append(
-                "Sources: " + ", ".join(str(src.get("name", "?")) for src in sources[:10])
-            )
+            lines.append("Sources: " + ", ".join(str(src.get("name", "?")) for src in sources[:10]))
         return "\n".join(lines)
 
     async def create_threatq_signature(
@@ -1407,14 +1276,10 @@ def build_tools(
         source: str = "",
     ) -> str:
         """Create a detection signature; type/status names resolved to ids."""
-        type_rec, err = await _resolve_named_id(
-            "/signature/types", signature_type, "signature type"
-        )
+        type_rec, err = await _resolve_named_id("/signature/types", signature_type, "signature type")
         if err:
             return err
-        status_rec, err = await _resolve_named_id(
-            "/signature/statuses", status, "signature status"
-        )
+        status_rec, err = await _resolve_named_id("/signature/statuses", status, "signature status")
         if err:
             return err
         item: dict[str, Any] = {
@@ -1427,17 +1292,12 @@ def build_tools(
             item["description"] = description
         if source:
             item["sources"] = [{"name": source}]
-        resp, err = await _request(
-            "post", "/signatures", "create signature", json_body=[item]
-        )
+        resp, err = await _request("post", "/signatures", "create signature", json_body=[item])
         if err:
             return err
         created, _ = _data_list(resp)
         rec = created[0] if created else {}
-        return (
-            f"Created signature #{rec.get('id', '?')}: {name} "
-            f"[{signature_type}] with status {status}."
-        )
+        return f"Created signature #{rec.get('id', '?')}: {name} [{signature_type}] with status {status}."
 
     # ══════════════════════════════════════════════════════════════════════
     # 7. GENERIC STIX-STYLE OBJECTS (ttp, malware, campaign, ...)
@@ -1445,14 +1305,9 @@ def build_tools(
 
     def _fmt_generic(o: dict) -> str:
         label = o.get("value") or o.get("name") or o.get("title") or "?"
-        return (
-            f"  #{o.get('id', '?')} {_trunc(label, 100)} — "
-            f"updated: {o.get('updated_at', '?')}"
-        )
+        return f"  #{o.get('id', '?')} {_trunc(label, 100)} — updated: {o.get('updated_at', '?')}"
 
-    async def list_threatq_objects(
-        object_type: str, limit: int = 25, offset: int = 0
-    ) -> str:
+    async def list_threatq_objects(object_type: str, limit: int = 25, offset: int = 0) -> str:
         """List objects of any Threat Library collection (ttp, malware...)."""
         collection = _normalize_object_type(object_type)
         if not collection:
@@ -1499,9 +1354,7 @@ def build_tools(
                 lines.append(f"{key}: {o.get(key)}")
         return "\n".join(lines)
 
-    async def create_threatq_object(
-        object_type: str, value: str, description: str = "", source: str = ""
-    ) -> str:
+    async def create_threatq_object(object_type: str, value: str, description: str = "", source: str = "") -> str:
         """Create a STIX-style Threat Library object (ttp, malware, campaign...)."""
         collection = _normalize_object_type(object_type)
         if not collection:
@@ -1517,9 +1370,7 @@ def build_tools(
             item["description"] = description
         if source:
             item["sources"] = [{"name": source}]
-        resp, err = await _request(
-            "post", f"/{collection}", f"create {collection}", json_body=[item]
-        )
+        resp, err = await _request("post", f"/{collection}", f"create {collection}", json_body=[item])
         if err:
             return err
         created, _ = _data_list(resp)
@@ -1536,9 +1387,7 @@ def build_tools(
         "events": "title",
     }
 
-    async def update_threatq_object(
-        object_type: str, object_id: int, value: str = "", description: str = ""
-    ) -> str:
+    async def update_threatq_object(object_type: str, object_id: int, value: str = "", description: str = "") -> str:
         """Update a STIX-style object's value and/or description."""
         collection = _normalize_object_type(object_type)
         if not collection:
@@ -1566,9 +1415,7 @@ def build_tools(
     # 8. OBJECT CONTEXT (attributes, comments, sources, tags, relationships)
     # ══════════════════════════════════════════════════════════════════════
 
-    async def list_threatq_related_objects(
-        object_type: str, object_id: int, related_type: str, limit: int = 25
-    ) -> str:
+    async def list_threatq_related_objects(object_type: str, object_id: int, related_type: str, limit: int = 25) -> str:
         """List objects related to a given object (pivot on relationships)."""
         src = _normalize_object_type(object_type)
         if not src:
@@ -1589,10 +1436,7 @@ def build_tools(
         def _fmt(o: dict) -> str:
             label = o.get("value") or o.get("name") or o.get("title") or "?"
             link_id = (o.get("pivot") or {}).get("id", "?")
-            return (
-                f"  #{o.get('id', '?')} {_trunc(label, 100)} "
-                f"(relationship link id {link_id})"
-            )
+            return f"  #{o.get('id', '?')} {_trunc(label, 100)} (relationship link id {link_id})"
 
         return format_entity_list(
             items,
@@ -1602,9 +1446,7 @@ def build_tools(
             empty_msg=f"No {dest} related to {src} #{object_id}.",
         )
 
-    async def link_threatq_objects(
-        object_type: str, object_id: int, related_type: str, related_id: int
-    ) -> str:
+    async def link_threatq_objects(object_type: str, object_id: int, related_type: str, related_id: int) -> str:
         """Create a relationship between two Threat Library objects."""
         src = _normalize_object_type(object_type)
         if not src:
@@ -1622,9 +1464,7 @@ def build_tools(
             return err
         return f"Linked {src} #{object_id} to {dest} #{related_id}."
 
-    async def list_threatq_object_comments(
-        object_type: str, object_id: int, limit: int = 25
-    ) -> str:
+    async def list_threatq_object_comments(object_type: str, object_id: int, limit: int = 25) -> str:
         """List analyst comments on any Threat Library object."""
         collection = _normalize_object_type(object_type)
         if not collection:
@@ -1640,10 +1480,7 @@ def build_tools(
         items, total = _data_list(resp)
 
         def _fmt(c: dict) -> str:
-            return (
-                f"  #{c.get('id', '?')} ({c.get('created_at', '?')}): "
-                f"{_trunc(c.get('value'), 200)}"
-            )
+            return f"  #{c.get('id', '?')} ({c.get('created_at', '?')}): {_trunc(c.get('value'), 200)}"
 
         return format_entity_list(
             items,
@@ -1653,9 +1490,7 @@ def build_tools(
             empty_msg=f"No comments on {collection} #{object_id}.",
         )
 
-    async def add_threatq_comment(
-        object_type: str, object_id: int, comment: str
-    ) -> str:
+    async def add_threatq_comment(object_type: str, object_id: int, comment: str) -> str:
         """Add an analyst comment to any Threat Library object."""
         collection = _normalize_object_type(object_type)
         if not collection:
@@ -1670,9 +1505,7 @@ def build_tools(
             return err
         return f"Comment added to {collection} #{object_id}."
 
-    async def list_threatq_object_attributes(
-        object_type: str, object_id: int, limit: int = 50
-    ) -> str:
+    async def list_threatq_object_attributes(object_type: str, object_id: int, limit: int = 50) -> str:
         """List contextual attributes of any Threat Library object."""
         collection = _normalize_object_type(object_type)
         if not collection:
@@ -1699,9 +1532,7 @@ def build_tools(
             empty_msg=f"No attributes on {collection} #{object_id}.",
         )
 
-    async def add_threatq_attributes(
-        object_type: str, object_id: int, attributes: str, source: str = ""
-    ) -> str:
+    async def add_threatq_attributes(object_type: str, object_id: int, attributes: str, source: str = "") -> str:
         """Attach attributes (JSON object of name → value pairs) to an object."""
         collection = _normalize_object_type(object_type)
         if not collection:
@@ -1711,7 +1542,7 @@ def build_tools(
         except (TypeError, ValueError) as exc:
             return f"Error: attributes must be a JSON object of name/value pairs — {exc}"
         if not isinstance(parsed, dict) or not parsed:
-            return "Error: attributes must be a non-empty JSON object like {\"Confidence\": \"High\"}."
+            return 'Error: attributes must be a non-empty JSON object like {"Confidence": "High"}.'
         body = []
         for name, value in parsed.items():
             item: dict[str, Any] = {"name": str(name), "value": str(value)}
@@ -1726,10 +1557,7 @@ def build_tools(
         )
         if err:
             return err
-        return (
-            f"Added {len(body)} attribute(s) to {collection} #{object_id}: "
-            + ", ".join(parsed)
-        )
+        return f"Added {len(body)} attribute(s) to {collection} #{object_id}: " + ", ".join(parsed)
 
     async def list_threatq_object_sources(object_type: str, object_id: int) -> str:
         """List provenance sources of any Threat Library object."""
@@ -1746,10 +1574,7 @@ def build_tools(
         items, total = _data_list(resp)
 
         def _fmt(s: dict) -> str:
-            return (
-                f"  #{s.get('id', '?')} {s.get('name', '?')} — "
-                f"published: {s.get('published_at') or '?'}"
-            )
+            return f"  #{s.get('id', '?')} {s.get('name', '?')} — published: {s.get('published_at') or '?'}"
 
         return format_entity_list(
             items,
@@ -1759,9 +1584,7 @@ def build_tools(
             empty_msg=f"No sources on {collection} #{object_id}.",
         )
 
-    async def add_threatq_source(
-        object_type: str, object_id: int, source: str, tlp: str = ""
-    ) -> str:
+    async def add_threatq_source(object_type: str, object_id: int, source: str, tlp: str = "") -> str:
         """Record a provenance source (with optional TLP) on an object."""
         collection = _normalize_object_type(object_type)
         if not collection:
@@ -1857,10 +1680,7 @@ def build_tools(
         items, total = _data_list(resp)
 
         def _fmt(c: dict) -> str:
-            return (
-                f"  {c.get('name', '(unnamed)')} — hash: {c.get('hash', '?')} | "
-                f"updated: {c.get('updated_at', '?')}"
-            )
+            return f"  {c.get('name', '(unnamed)')} — hash: {c.get('hash', '?')} | updated: {c.get('updated_at', '?')}"
 
         return format_entity_list(items, _fmt, noun="data collection", total=total)
 
@@ -1876,9 +1696,7 @@ def build_tools(
         c = _data_obj(resp)
         query_json = c.get("json") or {}
         api_query = query_json.get("api_query") or {}
-        objects = ((query_json.get("ui_query") or {}).get("objects") or {}).get(
-            "selected"
-        )
+        objects = ((query_json.get("ui_query") or {}).get("objects") or {}).get("selected")
         lines = [
             f"Data collection: {c.get('name', '(unnamed)')} (hash {c.get('hash', collection_hash)})",
             f"Created: {c.get('created_at', '?')} | Updated: {c.get('updated_at', '?')}",
@@ -1891,9 +1709,7 @@ def build_tools(
 
     async def get_threatq_score_configuration() -> str:
         """Inspect the indicator scoring algorithm configuration."""
-        resp, err = await _request(
-            "get", "/score/configuration", "get score configuration"
-        )
+        resp, err = await _request("get", "/score/configuration", "get score configuration")
         if err:
             return err
         cfg = _data_obj(resp)
@@ -1903,9 +1719,7 @@ def build_tools(
             if entries:
                 lines.append(f"{section} ({len(entries)} weighted):")
                 for entry in entries[:15]:
-                    label = entry.get("name") or entry.get("value") or entry.get(
-                        "id", "?"
-                    )
+                    label = entry.get("name") or entry.get("value") or entry.get("id", "?")
                     lines.append(f"  - {label}: score {entry.get('score', '?')}")
         if len(lines) == 1:
             lines.append("  (no weighted criteria configured)")
@@ -1925,10 +1739,7 @@ def build_tools(
 
         def _fmt(e: dict) -> str:
             enabled = "enabled" if e.get("is_enabled") in (1, "1", "Y", True) else "disabled"
-            line = (
-                f"  #{e.get('id', '?')} {e.get('name', '?')} — {enabled} | "
-                f"updated: {e.get('updated_at', '?')}"
-            )
+            line = f"  #{e.get('id', '?')} {e.get('name', '?')} — {enabled} | updated: {e.get('updated_at', '?')}"
             if e.get("url"):
                 line += f"\n    Export URL: {api}/export/{e['url']} (plus the export's token)"
             return line
@@ -1967,13 +1778,9 @@ def build_tools(
         if isinstance(fetched, str):
             return fetched
         content_type = (
-            str(config.get("contenttype") or "")
-            or fetched.content_type.split(";")[0].strip()
-            or "text/plain"
+            str(config.get("contenttype") or "") or fetched.content_type.split(";")[0].strip() or "text/plain"
         )
-        extension = {"text/csv": "csv", "application/json": "json", "application/xml": "xml"}.get(
-            content_type, "txt"
-        )
+        extension = {"text/csv": "csv", "application/json": "json", "application/xml": "xml"}.get(content_type, "txt")
         name = "".join(c if c.isalnum() or c in "-_" else "-" for c in str(exporter.get("name") or feed))
         return await deliver_file(
             data=fetched.data,
@@ -2018,9 +1825,7 @@ def build_tools(
         oid = int(object_id)
 
         if act == "delete_object":
-            _, err = await _request(
-                "delete", f"/{collection}/{oid}", f"delete {collection} {oid}"
-            )
+            _, err = await _request("delete", f"/{collection}/{oid}", f"delete {collection} {oid}")
             return err or f"{collection} #{oid} permanently deleted."
         if act == "remove_tag":
             if not target_id:
@@ -2063,10 +1868,7 @@ def build_tools(
                 f"/{collection}/{oid}/{dest}/{int(target_id)}",
                 f"unlink {dest} link {target_id} from {collection} {oid}",
             )
-            return err or (
-                f"Relationship link #{target_id} ({dest}) removed from "
-                f"{collection} #{oid}."
-            )
+            return err or (f"Relationship link #{target_id} ({dest}) removed from {collection} #{oid}.")
         if act == "watchlist_add":
             _, err = await _request(
                 "post",
@@ -2103,15 +1905,11 @@ def build_tools(
     executor.register("list_threatq_indicators", list_threatq_indicators)
     executor.register("get_threatq_indicator", get_threatq_indicator)
     executor.register("list_threatq_indicator_types", list_threatq_indicator_types)
-    executor.register(
-        "list_threatq_indicator_statuses", list_threatq_indicator_statuses
-    )
+    executor.register("list_threatq_indicator_statuses", list_threatq_indicator_statuses)
     executor.register("create_threatq_indicator", create_threatq_indicator)
     executor.register("update_threatq_indicator", update_threatq_indicator)
     executor.register("set_threatq_indicator_status", set_threatq_indicator_status)
-    executor.register(
-        "set_threatq_indicator_expiration", set_threatq_indicator_expiration
-    )
+    executor.register("set_threatq_indicator_expiration", set_threatq_indicator_expiration)
     executor.register("set_threatq_indicator_score", set_threatq_indicator_score)
     executor.register("list_threatq_events", list_threatq_events)
     executor.register("get_threatq_event", get_threatq_event)
@@ -2144,9 +1942,7 @@ def build_tools(
     executor.register("list_threatq_sources", list_threatq_sources)
     executor.register("list_threatq_data_collections", list_threatq_data_collections)
     executor.register("get_threatq_data_collection", get_threatq_data_collection)
-    executor.register(
-        "get_threatq_score_configuration", get_threatq_score_configuration
-    )
+    executor.register("get_threatq_score_configuration", get_threatq_score_configuration)
     executor.register("list_threatq_exports", list_threatq_exports)
     executor.register("download_threatq_export", download_threatq_export)
     executor.register("manage_threatq_object", manage_threatq_object)
@@ -2290,8 +2086,7 @@ def build_tools(
         ToolDefinition(
             name="list_threatq_indicator_statuses",
             description=(
-                "List indicator statuses (Active, Expired, Indirect, Review, "
-                "Whitelisted + custom) with descriptions."
+                "List indicator statuses (Active, Expired, Indirect, Review, Whitelisted + custom) with descriptions."
             ),
             input_schema={"type": "object", "properties": {}, "required": []},
             source=_SOURCE,
@@ -2326,10 +2121,7 @@ def build_tools(
                     },
                     "tlp": {
                         "type": "string",
-                        "description": (
-                            "TLP marking for the source: RED, AMBER, GREEN, or "
-                            "WHITE (case-insensitive)"
-                        ),
+                        "description": ("TLP marking for the source: RED, AMBER, GREEN, or WHITE (case-insensitive)"),
                     },
                 },
                 "required": ["value", "indicator_type"],
@@ -2418,8 +2210,7 @@ def build_tools(
         ToolDefinition(
             name="list_threatq_events",
             description=(
-                "List Threat Library events (spearphish, sightings, incidents, "
-                "watering holes...), newest first."
+                "List Threat Library events (spearphish, sightings, incidents, watering holes...), newest first."
             ),
             input_schema={
                 "type": "object",
@@ -2875,10 +2666,7 @@ def build_tools(
                     "source": {"type": "string", "description": "Source name"},
                     "tlp": {
                         "type": "string",
-                        "description": (
-                            "TLP marking: RED, AMBER, GREEN, or WHITE "
-                            "(case-insensitive)"
-                        ),
+                        "description": ("TLP marking: RED, AMBER, GREEN, or WHITE (case-insensitive)"),
                     },
                 },
                 "required": ["object_type", "object_id", "source"],
@@ -2933,8 +2721,7 @@ def build_tools(
         ToolDefinition(
             name="list_threatq_data_collections",
             description=(
-                "List Threat Library data collections (saved searches) the API "
-                "user can access, with their hashes."
+                "List Threat Library data collections (saved searches) the API user can access, with their hashes."
             ),
             input_schema={
                 "type": "object",

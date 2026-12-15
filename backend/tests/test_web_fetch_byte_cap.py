@@ -12,7 +12,6 @@ import socket
 
 import httpx
 import pytest
-
 from app.services import web_fetch
 
 CHUNK = 64 * 1024

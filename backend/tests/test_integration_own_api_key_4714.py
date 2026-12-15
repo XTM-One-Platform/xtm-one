@@ -11,15 +11,15 @@ import uuid
 from types import SimpleNamespace
 from typing import Any
 
-import pytest
-from fastapi import HTTPException
-
 import app.api.v1.integrations as integrations_api
 import app.services.integration_user_credentials as user_credentials
+import pytest
 from app.api.v1.schemas.integration import MyCredentialRequest
 from app.core.security import decrypt_value
 from app.models.integration_user_credential import IntegrationUserCredential
-from tests.integration_credential_fakes import COLLEAGUE_ID, OWNER_ID, make_integration
+from fastapi import HTTPException
+from tests.integration_credential_fakes import (COLLEAGUE_ID, OWNER_ID,
+                                                make_integration)
 
 
 class _Db:

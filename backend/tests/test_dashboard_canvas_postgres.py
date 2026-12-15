@@ -17,12 +17,9 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import app.models  # noqa: F401 - registers every table on Base.metadata
 import httpx
 import pytest
-from fastapi import Depends, FastAPI
-from sqlalchemy.ext.asyncio import AsyncSession
-
-import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.api import deps
 from app.api.v1 import custom_dashboards
 from app.core.database import get_db
@@ -30,6 +27,8 @@ from app.models.custom_dashboard import CustomDashboard
 from app.models.group import Group, GroupMember
 from app.models.user import User
 from app.services.dashboard_definition import validate_definition
+from fastapi import Depends, FastAPI
+from sqlalchemy.ext.asyncio import AsyncSession
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 # Every dashboard route is behind DASHBOARD_STUDIO: on for the module.
@@ -123,7 +122,11 @@ def _add_ellipse() -> list[dict]:
         {"item": "dot", "type": "block", "position": {"x": 400, "y": 0, "w": 80, "h": 80}}
     )
     return [
-        {"op": "set", "path": "visualizations.dot", "value": {"type": "xtm.shape.ellipse", "options": {"fillOpacity": 0.5}}},
+        {
+            "op": "set",
+            "path": "visualizations.dot",
+            "value": {"type": "xtm.shape.ellipse", "options": {"fillOpacity": 0.5}},
+        },
         {"op": "set", "path": "layout", "value": layout},
         {"op": "set", "path": "theme", "value": "light"},
     ]
@@ -144,7 +147,9 @@ def _add_ellipse() -> list[dict]:
 )
 async def test_who_may_edit_a_canvas(who, key, status) -> None:
     async with _world() as (scratch, ids), _client(scratch.sessions, ids[who]) as client:
-        answer = await client.patch(f"/api/v1/custom-dashboards/{ids[key]}", json={"revision": 1, "operations": _add_ellipse()})
+        answer = await client.patch(
+            f"/api/v1/custom-dashboards/{ids[key]}", json={"revision": 1, "operations": _add_ellipse()}
+        )
         stored = (await client.get(f"/api/v1/custom-dashboards/{ids[key]}")).json() if status != 404 else None
     assert answer.status_code == status, answer.text
     if status == 200:
@@ -165,7 +170,16 @@ async def test_an_invalid_canvas_edit_is_a_422_naming_the_field() -> None:
     async with _world() as (scratch, ids), _client(scratch.sessions, ids["owner"]) as client:
         answer = await client.patch(
             f"/api/v1/custom-dashboards/{ids['dashboard']}",
-            json={"revision": 1, "operations": [{"op": "set", "path": "visualizations.box", "value": {"type": "xtm.shape.rectangle", "options": {"fillColor": "red"}}}]},
+            json={
+                "revision": 1,
+                "operations": [
+                    {
+                        "op": "set",
+                        "path": "visualizations.box",
+                        "value": {"type": "xtm.shape.rectangle", "options": {"fillColor": "red"}},
+                    }
+                ],
+            },
         )
     assert answer.status_code == 422
     assert "visualizations.box: options: fillColor: a colour is #rgb, #rrggbb or #rrggbbaa" in answer.json()["detail"]
@@ -180,7 +194,9 @@ async def test_moves_on_a_canvas_are_one_version_and_an_added_element_is_its_own
             layout["layoutDefinitions"]["wall"]["structure"][0]["position"]["x"] = x
             # A move on a canvas, and a change of the stacking order: placements both.
             layout["layoutDefinitions"]["wall"]["structure"].reverse()
-            moved = await client.patch(url, json={"revision": revision, "operations": [{"op": "set", "path": "layout", "value": layout}]})
+            moved = await client.patch(
+                url, json={"revision": revision, "operations": [{"op": "set", "path": "layout", "value": layout}]}
+            )
             assert moved.status_code == 200, moved.text
             revision = moved.json()["revision"]
         added = await client.patch(url, json={"revision": revision, "operations": _add_ellipse()})

@@ -18,7 +18,6 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
-
 from app.integrations.providers.notion import _parse_json_arg, build_tools
 from app.services.integration_tools import _SafeIntegrationExecutor
 from app.tools.base import ToolCall
@@ -170,9 +169,7 @@ async def test_create_notion_page_accepts_dict_properties_json():
                     "title": "Test page",
                     # The LLM-emitted shape that triggered the production crash:
                     # a parsed dict, NOT a JSON-encoded string.
-                    "properties_json": {
-                        "Status": {"status": {"name": "In Progress"}}
-                    },
+                    "properties_json": {"Status": {"status": {"name": "In Progress"}}},
                 },
             )
         )
@@ -320,9 +317,7 @@ async def test_create_notion_database_accepts_dict_properties_json():
         "app.integrations.providers.notion._common.safe_request",
         new_callable=AsyncMock,
     ) as mock_request:
-        mock_request.return_value = _ok(
-            {"id": "db-new", "url": "https://notion.so/db-new"}
-        )
+        mock_request.return_value = _ok({"id": "db-new", "url": "https://notion.so/db-new"})
 
         result = await executor.execute_tool(
             ToolCall(
@@ -342,9 +337,7 @@ async def test_create_notion_database_accepts_dict_properties_json():
     assert not result.is_error, result.content
     body = mock_request.call_args.kwargs["json"]
     # Either initial_data_source.properties (new format) or properties (legacy)
-    sent_props = body.get("initial_data_source", {}).get("properties") or body.get(
-        "properties"
-    )
+    sent_props = body.get("initial_data_source", {}).get("properties") or body.get("properties")
     assert sent_props == {"Name": {"title": {}}, "Done": {"checkbox": {}}}
 
 
@@ -368,9 +361,7 @@ async def test_append_notion_blocks_json_accepts_list_directly():
                     "children_json": [
                         {
                             "type": "heading_2",
-                            "heading_2": {
-                                "rich_text": [{"text": {"content": "My heading"}}]
-                            },
+                            "heading_2": {"rich_text": [{"text": {"content": "My heading"}}]},
                         }
                     ],
                 },
@@ -400,11 +391,7 @@ async def test_update_notion_block_accepts_dict_block_json():
                 name="update_notion_block",
                 arguments={
                     "block_id": "block-1",
-                    "block_json": {
-                        "paragraph": {
-                            "rich_text": [{"text": {"content": "Updated text"}}]
-                        }
-                    },
+                    "block_json": {"paragraph": {"rich_text": [{"text": {"content": "Updated text"}}]}},
                 },
             )
         )

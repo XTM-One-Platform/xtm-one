@@ -8,7 +8,6 @@ fall through to the generic error.
 from __future__ import annotations
 
 import pytest
-
 from app.api.v1.llm_proxy import _provider_client_error
 
 

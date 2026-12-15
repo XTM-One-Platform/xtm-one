@@ -11,15 +11,14 @@ from __future__ import annotations
 
 import uuid
 
-import pytest
-from sqlalchemy import select
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.api.v1 import chat as chat_api
 from app.api.v1 import chat_web_stream
 from app.models.chat import Conversation
 from app.models.user import User
 from app.services.sandbox_workspace import gc as workspace_gc
+from sqlalchemy import select
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

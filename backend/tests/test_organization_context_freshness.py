@@ -6,7 +6,9 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.services.inventory import asset_identity as identity
-from app.services.inventory.platform_import import ReadResult, openaev_asset, openaev_last_seen, plan_import
+from app.services.inventory.platform_import import (ReadResult, openaev_asset,
+                                                    openaev_last_seen,
+                                                    plan_import)
 from app.services.organization.profile import AssetEntry, OrganizationProfile
 
 

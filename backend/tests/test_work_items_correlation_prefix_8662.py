@@ -10,14 +10,13 @@ import uuid
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
-import pytest
-from sqlalchemy import create_engine, func, select, text
-from sqlalchemy.dialects import postgresql
-
 import app.services.work_item as wi_service
+import pytest
 from app.models.work_item import WorkItem
 from app.services.builtin_tools import build_work_item_tools
 from app.tools.base import ToolCall
+from sqlalchemy import create_engine, func, select, text
+from sqlalchemy.dialects import postgresql
 
 
 def _clauses(**kwargs):

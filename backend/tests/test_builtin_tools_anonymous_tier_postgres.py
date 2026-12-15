@@ -24,22 +24,23 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
-import pytest
-from fastapi import HTTPException
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 import app.core.database as database
 import app.models  # noqa: F401 - registers every table on Base.metadata
-from app.api.v1.helpers import company_managed_run_scoped, mark_company_managed_run
+import pytest
+from app.api.v1.helpers import (company_managed_run_scoped,
+                                mark_company_managed_run)
 from app.models.agent import Agent
 from app.models.assignment import Assignment, AssignmentRun
 from app.models.runner import Runner
 from app.models.template_container import TemplateContainer
 from app.models.user import User
 from app.services import action_register, presentations, template_containers
-from app.services.builtin_tools import computer_use, document_vision, template_authoring, templates
+from app.services.builtin_tools import (computer_use, document_vision,
+                                        template_authoring, templates)
 from app.services.builtin_tools import work_items as work_item_tools
 from app.tools.base import ToolCall
+from fastapi import HTTPException
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -109,15 +110,10 @@ async def _seed(session_factory: async_sessionmaker) -> World:
             return f"{prefix}-{kind}-{uuid.uuid4().hex[:8]}"
 
         agents = {
-            kind: Agent(
-                name=name("agent", kind), slug=name("agent", kind), persona="p", **_tiered(kind, users)
-            )
+            kind: Agent(name=name("agent", kind), slug=name("agent", kind), persona="p", **_tiered(kind, users))
             for kind in KINDS
         }
-        templates_ = {
-            kind: TemplateContainer(name=name("template", kind), **_tiered(kind, users))
-            for kind in KINDS
-        }
+        templates_ = {kind: TemplateContainer(name=name("template", kind), **_tiered(kind, users)) for kind in KINDS}
         runners = {
             kind: Runner(
                 name=name("runner", kind),
@@ -177,9 +173,7 @@ def _uuid_or_none(user_id: str | None) -> uuid.UUID | None:
 
 
 async def _run(executor, tool: str, **arguments) -> str:
-    result = await executor.execute_tool(
-        ToolCall(id=str(uuid.uuid4()), name=tool, arguments=arguments)
-    )
+    result = await executor.execute_tool(ToolCall(id=str(uuid.uuid4()), name=tool, arguments=arguments))
     return result.content
 
 
@@ -240,9 +234,7 @@ async def test_presentation_template_lookups_give_each_caller_its_tier(use_db):
     ],
     ids=["get_template", "validate_presentation", "compare_palette"],
 )
-async def test_template_tools_answer_a_hidden_template_like_a_missing_one(
-    use_db, builder, tool, extra
-):
+async def test_template_tools_answer_a_hidden_template_like_a_missing_one(use_db, builder, tool, extra):
     async with _temp_database("anonbt_tpltool") as session_factory:
         use_db(session_factory)
         world = await _seed(session_factory)
@@ -420,9 +412,7 @@ async def _no_account_reads(world: World, session_factory) -> dict[str, set[str]
     on_missing = _masked(await _run(template_tools, "get_template", template_id=str(missing)), missing)
     readable_templates = set()
     for kind, template in world.templates.items():
-        answer = _masked(
-            await _run(template_tools, "get_template", template_id=str(template.id)), template.id
-        )
+        answer = _masked(await _run(template_tools, "get_template", template_id=str(template.id)), template.id)
         if answer != on_missing:
             readable_templates.add(kind)
 
@@ -461,9 +451,7 @@ async def test_an_ownerless_company_managed_run_keeps_its_restricted_templates(u
         assert outside == {read: {"open"} for read in outside}
 
         # What the agent's own configuration names is the same in and out of it.
-        configured_inside = await _as_that_run(
-            session_factory, assignment_id, run_id, lambda: _configured_reads(world)
-        )
+        configured_inside = await _as_that_run(session_factory, assignment_id, run_id, lambda: _configured_reads(world))
         assert configured_inside == await _configured_reads(world)
         assert configured_inside == {read: CONFIGURED_REACH for read in configured_inside}
 
@@ -492,7 +480,8 @@ async def test_an_ownerless_company_managed_run_delegates_as_on_main(use_db):
 
 
 async def test_the_security_audit_lists_exactly_the_ownerless_company_managed_assignments(use_db):
-    from app.api.v1.security_audit import _check_ownerless_company_managed_assignments
+    from app.api.v1.security_audit import \
+        _check_ownerless_company_managed_assignments
 
     async with _temp_database("anonbt_audit") as session_factory:
         use_db(session_factory)
@@ -522,9 +511,7 @@ async def test_the_security_audit_lists_exactly_the_ownerless_company_managed_as
                 "manual": assignment("manual", trigger_type="manual"),
                 "run-as": assignment("run-as", run_as_user_id=world.users["audience"].id),
                 "disabled": assignment("disabled", enabled=False),
-                "personal": assignment(
-                    "personal", user_id=world.users["owner"].id, is_company_managed=False
-                ),
+                "personal": assignment("personal", user_id=world.users["owner"].id, is_company_managed=False),
             }
             db.add_all(rows.values())
             await db.commit()
@@ -541,12 +528,9 @@ async def test_the_security_audit_lists_exactly_the_ownerless_company_managed_as
 
 
 async def test_the_security_audit_is_silent_without_a_restricted_resource(use_db):
-    from sqlalchemy import update
-
     from app.api.v1.security_audit import (
-        _RESTRICTABLE_MODELS,
-        _check_ownerless_company_managed_assignments,
-    )
+        _RESTRICTABLE_MODELS, _check_ownerless_company_managed_assignments)
+    from sqlalchemy import update
 
     async with _temp_database("anonbt_audit0") as session_factory:
         use_db(session_factory)
@@ -591,9 +575,8 @@ def _chat_that_reads(monkeypatch, world: World, session_factory, seen: list) -> 
 
 
 def _mcp_request(token: str, tool: str):
-    from starlette.requests import Request
-
     from app.api.v1 import mcp_transport
+    from starlette.requests import Request
 
     version = mcp_transport.LATEST_PROTOCOL_VERSION
     body = json.dumps(
@@ -634,7 +617,6 @@ def _mcp_request(token: str, tool: str):
 
 async def _expose_on_the_global_endpoint(session_factory, agent: Agent) -> None:
     import bcrypt
-
     from app.api.v1.platform_settings_helpers import get_platform_settings
 
     async with session_factory() as db:
@@ -700,9 +682,7 @@ async def test_the_per_user_mcp_endpoint_does_not_keep_mains_tier(use_db, monkey
         monkeypatch.setattr(mcp_endpoint, "authenticate_user", _authenticated)
         monkeypatch.setattr(mcp_endpoint, "_get_user_agents", _agents)
         async with session_factory() as db:
-            await mcp_endpoint.mcp_user_endpoint(
-                _mcp_request("fcp-token", world.agents["open"].slug), db=db
-            )
+            await mcp_endpoint.mcp_user_endpoint(_mcp_request("fcp-token", world.agents["open"].slug), db=db)
         assert seen == [(None, {read: {"open"} for read in seen[0][1]})]
 
 
@@ -737,9 +717,7 @@ async def test_an_ownerless_evaluation_keeps_mains_tier_and_an_owned_one_does_no
         for owner in (None, world.users["owner"]):
             evaluation = await _evaluation(session_factory, owner=owner)
             async with session_factory() as db:
-                await evaluation_engine._execute_agent_full_loop(
-                    db, agent, "model-x", "prompt", evaluation=evaluation
-                )
+                await evaluation_engine._execute_agent_full_loop(db, agent, "model-x", "prompt", evaluation=evaluation)
 
         ownerless, owned = seen
         assert ownerless == (OWNERLESS_EVALUATION, {read: COMPANY_RUN for read in ownerless[1]})
@@ -747,10 +725,8 @@ async def test_an_ownerless_evaluation_keeps_mains_tier_and_an_owned_one_does_no
 
 
 async def test_the_security_audit_lists_the_platform_key_agents_and_ownerless_evaluations(use_db):
-    from app.api.v1.security_audit import (
-        _check_global_mcp_key_reach,
-        _check_ownerless_evaluations,
-    )
+    from app.api.v1.security_audit import (_check_global_mcp_key_reach,
+                                           _check_ownerless_evaluations)
 
     async with _temp_database("anonbt_audit2") as session_factory:
         use_db(session_factory)
@@ -782,7 +758,4 @@ async def test_the_security_audit_lists_the_platform_key_agents_and_ownerless_ev
         mcp = by_id["access.global_mcp_key_restricted_reach"]
         assert {k for k, a in world.agents.items() if str(a.id) in mcp.description} == {"open"}
         evals = by_id["access.ownerless_evaluations_restricted_reach"]
-        assert {k for k, e in evaluations.items() if str(e.id) in evals.description} == {
-            "ownerless full loop"
-        }
-
+        assert {k for k, e in evaluations.items() if str(e.id) in evals.description} == {"ownerless full loop"}

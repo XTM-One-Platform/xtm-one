@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 
 import pytest
-
 from tests.conftest import PARAM_ID_MAX_CHARS, pytest_make_parametrize_id
 
 

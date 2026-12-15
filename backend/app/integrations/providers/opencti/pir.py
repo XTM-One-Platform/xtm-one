@@ -70,11 +70,11 @@ _CRITERION_HINT = (
     "Each pir_criteria entry needs an integer 'weight' >= 1 and a 'filters' "
     "FilterGroup whose 'filters' array contains BOTH an 'entity_type' filter "
     "(the relationship type to match, e.g. 'targets') AND a 'toId' filter "
-    "(OpenCTI internal IDs of the related entity). Example: {\"weight\": 1, "
-    "\"filters\": {\"mode\": \"and\", \"filterGroups\": [], \"filters\": ["
-    "{\"key\": [\"entity_type\"], \"values\": [\"targets\"], \"operator\": "
-    "\"eq\", \"mode\": \"or\"}, {\"key\": [\"toId\"], \"values\": "
-    "[\"ENTITY_UUID\"], \"operator\": \"eq\", \"mode\": \"or\"}]}}"
+    '(OpenCTI internal IDs of the related entity). Example: {"weight": 1, '
+    '"filters": {"mode": "and", "filterGroups": [], "filters": ['
+    '{"key": ["entity_type"], "values": ["targets"], "operator": '
+    '"eq", "mode": "or"}, {"key": ["toId"], "values": '
+    '["ENTITY_UUID"], "operator": "eq", "mode": "or"}]}}'
 )
 
 
@@ -103,11 +103,7 @@ def _normalize_filter_group(obj: object) -> dict | None:
         key = item["key"]
         if isinstance(key, str):
             key = [key]
-        if (
-            not isinstance(key, list)
-            or not key
-            or not all(isinstance(k, str) for k in key)
-        ):
+        if not isinstance(key, list) or not key or not all(isinstance(k, str) for k in key):
             return None
         values = item["values"]
         if not isinstance(values, list):
@@ -135,10 +131,7 @@ def _normalize_filter_group(obj: object) -> dict | None:
         item_mode = item.get("mode")
         if item_mode is None or item_mode == "":
             item_mode = "or"
-        elif (
-            not isinstance(item_mode, str)
-            or item_mode.strip().lower() not in ("and", "or")
-        ):
+        elif not isinstance(item_mode, str) or item_mode.strip().lower() not in ("and", "or"):
             return None
         else:
             item_mode = item_mode.strip().lower()
@@ -171,10 +164,7 @@ def _criterion_contract_error(filters_obj: dict) -> str | None:
     rel_filter = next((f for f in flat if "entity_type" in f["key"]), None)
     to_id_filter = next((f for f in flat if "toId" in f["key"]), None)
     if rel_filter is None or to_id_filter is None:
-        return (
-            "Invalid pir_criteria: a criterion is missing its 'entity_type' "
-            f"and/or 'toId' filter. {_CRITERION_HINT}"
-        )
+        return f"Invalid pir_criteria: a criterion is missing its 'entity_type' and/or 'toId' filter. {_CRITERION_HINT}"
     if not rel_filter["values"]:
         return "Invalid pir_criteria: the 'entity_type' filter has no values."
     if not to_id_filter["values"]:
@@ -195,10 +185,7 @@ def _criterion_contract_error(filters_obj: dict) -> str | None:
 def _normalize_criteria(criteria_obj: object) -> tuple[list[dict] | None, str | None]:
     """Normalize and validate a pir_criteria array. Returns (criteria, error)."""
     if not isinstance(criteria_obj, list) or not criteria_obj:
-        return None, (
-            "pir_criteria must be a non-empty JSON array of {weight, filters}. "
-            + _CRITERION_HINT
-        )
+        return None, ("pir_criteria must be a non-empty JSON array of {weight, filters}. " + _CRITERION_HINT)
     normalized: list[dict] = []
     for entry in criteria_obj:
         if (
@@ -210,10 +197,7 @@ def _normalize_criteria(criteria_obj: object) -> tuple[list[dict] | None, str | 
             return None, _CRITERION_HINT
         filters_obj = _normalize_filter_group(entry.get("filters"))
         if filters_obj is None:
-            return None, (
-                f"Invalid pir_criteria: 'filters' must be {_FILTER_GROUP_HINT}. "
-                + _CRITERION_HINT
-            )
+            return None, (f"Invalid pir_criteria: 'filters' must be {_FILTER_GROUP_HINT}. " + _CRITERION_HINT)
         contract_error = _criterion_contract_error(filters_obj)
         if contract_error:
             return None, contract_error
@@ -292,11 +276,7 @@ def _format_filters_in_pir_context(filter_group: dict, pir_id: str) -> dict:
         else:
             formatted.append(f)
     raw_groups = filter_group.get("filterGroups", [])
-    groups = [
-        _format_filters_in_pir_context(g, pir_id)
-        for g in raw_groups
-        if isinstance(g, dict)
-    ]
+    groups = [_format_filters_in_pir_context(g, pir_id) for g in raw_groups if isinstance(g, dict)]
     return {
         "mode": filter_group.get("mode", "and"),
         "filters": formatted,
@@ -312,9 +292,7 @@ def _build_pir_context_filters(pir_id: str, user_filters: object) -> dict:
     FilterGroup is PIR-context-formatted and nested as an additional group.
     """
     nested: list[dict] = []
-    if isinstance(user_filters, dict) and (
-        user_filters.get("filters") or user_filters.get("filterGroups")
-    ):
+    if isinstance(user_filters, dict) and (user_filters.get("filters") or user_filters.get("filterGroups")):
         nested.append(_format_filters_in_pir_context(user_filters, pir_id))
     return {
         "mode": "and",
@@ -380,23 +358,15 @@ def _format_pir_entity(node: dict, base_url: str, rank: int) -> str:
 
     node_id = node.get("id")
     if node_id and base_url:
-        lines.append(
-            f"   ID: {node_id} | Link: [Open in OpenCTI]({base_url}/dashboard/id/{node_id})"
-        )
+        lines.append(f"   ID: {node_id} | Link: [Open in OpenCTI]({base_url}/dashboard/id/{node_id})")
     elif node_id:
         lines.append(f"   ID: {node_id}")
 
-    labels = [
-        lbl.get("value") for lbl in (node.get("objectLabel") or []) if lbl.get("value")
-    ]
+    labels = [lbl.get("value") for lbl in (node.get("objectLabel") or []) if lbl.get("value")]
     if labels:
         lines.append(f"   Labels: {', '.join(labels)}")
 
-    markings = [
-        m.get("definition")
-        for m in (node.get("objectMarking") or [])
-        if m.get("definition")
-    ]
+    markings = [m.get("definition") for m in (node.get("objectMarking") or []) if m.get("definition")]
     if markings:
         lines.append(f"   Markings: {', '.join(markings)}")
 
@@ -417,9 +387,7 @@ def _format_pir_entity(node: dict, base_url: str, rank: int) -> str:
     return "\n".join(lines)
 
 
-def register(
-    base_url: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(base_url: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     async def _gql(query: str, variables: dict | None = None) -> tuple[dict, str | None]:
         async with _client(headers, timeout=30) as client:
             return await _graphql(client, base_url, headers, query, variables)
@@ -472,9 +440,7 @@ def register(
                 "    orderMode: asc) { edges { node { id name pir_type description"
                 "    pir_rescan_days } } } }"
             )
-            data, err = await _gql(
-                query, {"first": min(max(limit, 1), 200), "search": search or None}
-            )
+            data, err = await _gql(query, {"first": min(max(limit, 1), 200), "search": search or None})
             if err:
                 return err
             nodes = _edges(data, "pirs")
@@ -483,8 +449,7 @@ def register(
             lines = [f"PIRs ({len(nodes)}):"]
             for n in nodes:
                 lines.append(
-                    f"- {n.get('name')} [{n.get('pir_type')}] "
-                    f"rescan={n.get('pir_rescan_days')}d (id: {n.get('id')})"
+                    f"- {n.get('name')} [{n.get('pir_type')}] rescan={n.get('pir_rescan_days')}d (id: {n.get('id')})"
                 )
                 if n.get("description"):
                     lines.append(f"    {n['description']}")
@@ -541,10 +506,7 @@ def register(
             criteria_obj, criteria_error = _normalize_criteria(raw_criteria)
             if criteria_error:
                 return criteria_error
-            query = (
-                "mutation PirAdd($input: PirAddInput!) {"
-                "  pirAdd(input: $input) { id name } }"
-            )
+            query = "mutation PirAdd($input: PirAddInput!) {  pirAdd(input: $input) { id name } }"
             inp = {
                 "name": name,
                 "pir_type": pir_type,
@@ -606,8 +568,7 @@ def register(
             if crit_error:
                 return crit_error.replace("pir_criteria", "matching_criteria")
             query = (
-                "mutation PirFlag($id: ID!, $input: PirFlagElementInput!) {"
-                "  pirFlagElement(id: $id, input: $input) }"
+                "mutation PirFlag($id: ID!, $input: PirFlagElementInput!) {  pirFlagElement(id: $id, input: $input) }"
             )
             inp = {
                 "relationshipId": relationship_id,
@@ -638,10 +599,7 @@ def register(
                 return err
             return f"Unflagged element {source_id} from PIR {pir_id}."
 
-        return (
-            f"Unknown action '{action}'. Valid actions: list, get, create, update, "
-            "delete, flag, unflag."
-        )
+        return f"Unknown action '{action}'. Valid actions: list, get, create, update, delete, flag, unflag."
 
     async def query_opencti_pir_entities(
         pir_id: str = "",
@@ -711,11 +669,7 @@ def register(
         nodes = _edges(data, "stixDomainObjects")
         if not nodes:
             return f"No entities are flagged into PIR {pir_id}."
-        total = (
-            data.get("stixDomainObjects", {})
-            .get("pageInfo", {})
-            .get("globalCount", len(nodes))
-        )
+        total = data.get("stixDomainObjects", {}).get("pageInfo", {}).get("globalCount", len(nodes))
         header = (
             f"PIR {pir_id} flagged entities ({len(nodes)} shown of {total}, "
             f"ordered by {order} {'asc' if order_mode == 'asc' else 'desc'}):"
@@ -793,10 +747,7 @@ def register(
         for n in nodes:
             source = (n.get("from") or {}).get("representative") or {}
             name = source.get("main") or n.get("fromId")
-            lines.append(
-                f"- [{n.get('fromType')}] {name} "
-                f"score={n.get('pir_score')} since {n.get('created_at')}"
-            )
+            lines.append(f"- [{n.get('fromType')}] {name} score={n.get('pir_score')} since {n.get('created_at')}")
         if page.get("hasNextPage") and page.get("endCursor"):
             lines.append(f"\nNext page: call again with after='{page['endCursor']}'.")
         lines.append(
@@ -807,9 +758,7 @@ def register(
 
     executor.register("manage_opencti_pir", manage_opencti_pir)
     executor.register("query_opencti_pir_entities", query_opencti_pir_entities)
-    executor.register(
-        "query_opencti_pir_relationships", query_opencti_pir_relationships
-    )
+    executor.register("query_opencti_pir_relationships", query_opencti_pir_relationships)
 
     return [
         ToolDefinition(
@@ -824,15 +773,15 @@ def register(
                 "description/pir_rescan_days), 'delete' (pir_id), 'flag'/'unflag' "
                 "(pir_id + relationship_id + source_id; flag also needs "
                 "matching_criteria). PIRs match RELATIONSHIP events, so each "
-                "pir_criteria entry is {\"weight\": int, \"filters\": FILTER_GROUP} "
+                'pir_criteria entry is {"weight": int, "filters": FILTER_GROUP} '
                 "whose filters MUST contain BOTH an 'entity_type' filter (the "
                 "relationship type, e.g. 'targets') AND a 'toId' filter (OpenCTI "
                 "internal IDs - resolve entities with search_opencti first, names "
-                "are rejected). Example criterion: {\"weight\": 1, \"filters\": "
-                "{\"mode\": \"and\", \"filterGroups\": [], \"filters\": [{\"key\": "
-                "[\"entity_type\"], \"values\": [\"targets\"], \"operator\": \"eq\", "
-                "\"mode\": \"or\"}, {\"key\": [\"toId\"], \"values\": "
-                "[\"ENTITY_UUID\"], \"operator\": \"eq\", \"mode\": \"or\"}]}}. "
+                'are rejected). Example criterion: {"weight": 1, "filters": '
+                '{"mode": "and", "filterGroups": [], "filters": [{"key": '
+                '["entity_type"], "values": ["targets"], "operator": "eq", '
+                '"mode": "or"}, {"key": ["toId"], "values": '
+                '["ENTITY_UUID"], "operator": "eq", "mode": "or"}]}}. '
                 "pir_filters is a scope FilterGroup (e.g. confidence gte 60, values "
                 "as strings) that excludes non-matching relationships. Pass "
                 "pir_filters and pir_criteria as JSON strings."
@@ -852,12 +801,24 @@ def register(
                         "enum": ["THREAT_LANDSCAPE", "THREAT_ORIGIN", "THREAT_CUSTOM"],
                         "default": "THREAT_LANDSCAPE",
                     },
-                    "pir_rescan_days": {"type": "integer", "description": "Rescan period in days (create default 30; on update, omit to keep current)."},
-                    "pir_filters": {"type": "string", "description": "Scope FilterGroup for create (e.g. confidence gte), serialized as a JSON string. Filter values must be strings."},
-                    "pir_criteria": {"type": "string", "description": "JSON string: array of {weight, filters(FilterGroup)} for create. Each criterion's filters must contain an 'entity_type' filter (relationship type, e.g. 'targets') and a 'toId' filter (entity UUIDs resolved via search_opencti)."},
+                    "pir_rescan_days": {
+                        "type": "integer",
+                        "description": "Rescan period in days (create default 30; on update, omit to keep current).",
+                    },
+                    "pir_filters": {
+                        "type": "string",
+                        "description": "Scope FilterGroup for create (e.g. confidence gte), serialized as a JSON string. Filter values must be strings.",
+                    },
+                    "pir_criteria": {
+                        "type": "string",
+                        "description": "JSON string: array of {weight, filters(FilterGroup)} for create. Each criterion's filters must contain an 'entity_type' filter (relationship type, e.g. 'targets') and a 'toId' filter (entity UUIDs resolved via search_opencti).",
+                    },
                     "relationship_id": {"type": "string", "description": "Relationship ID (flag/unflag)."},
                     "source_id": {"type": "string", "description": "Flagged source entity ID (flag/unflag)."},
-                    "matching_criteria": {"type": "string", "description": "JSON string: array of {weight, filters} (flag). Same shape as pir_criteria (entity_type + toId filters)."},
+                    "matching_criteria": {
+                        "type": "string",
+                        "description": "JSON string: array of {weight, filters} (flag). Same shape as pir_criteria (entity_type + toId filters).",
+                    },
                     "relationship_author_id": {"type": "string", "description": "Optional author ID (flag)."},
                     "search": {"type": "string"},
                     "limit": {"type": "integer", "default": 20},
@@ -886,10 +847,21 @@ def register(
                 "type": "object",
                 "properties": {
                     "pir_id": {"type": "string", "description": "PIR ID (required)."},
-                    "entity_types": {"type": "array", "items": {"type": "string"}, "description": "Restrict to these flagged entity types (e.g. ['Intrusion-Set','Malware'])."},
+                    "entity_types": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Restrict to these flagged entity types (e.g. ['Intrusion-Set','Malware']).",
+                    },
                     "search": {"type": "string"},
-                    "filters": {"type": "string", "description": "Extra FilterGroup JSON string to narrow the flagged entities (advanced; merged with the PIR scope). pir_score / last_pir_score_date keys are auto-scoped to this PIR."},
-                    "order_by": {"type": "string", "enum": ["pir_score", "last_pir_score_date", "created_at", "created", "name", "entity_type"], "default": "pir_score"},
+                    "filters": {
+                        "type": "string",
+                        "description": "Extra FilterGroup JSON string to narrow the flagged entities (advanced; merged with the PIR scope). pir_score / last_pir_score_date keys are auto-scoped to this PIR.",
+                    },
+                    "order_by": {
+                        "type": "string",
+                        "enum": ["pir_score", "last_pir_score_date", "created_at", "created", "name", "entity_type"],
+                        "default": "pir_score",
+                    },
                     "order_mode": {"type": "string", "enum": ["asc", "desc"], "default": "desc"},
                     "limit": {"type": "integer", "default": 25},
                 },
@@ -915,14 +887,31 @@ def register(
                 "type": "object",
                 "properties": {
                     "pir_id": {"type": "string", "description": "PIR ID (required)."},
-                    "from_types": {"type": "array", "items": {"type": "string"}, "description": "Filter by source entity types."},
-                    "from_id": {"type": "array", "items": {"type": "string"}, "description": "Filter by specific source entity IDs."},
-                    "confidences": {"type": "array", "items": {"type": "integer"}, "description": "Filter by confidence levels."},
+                    "from_types": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Filter by source entity types.",
+                    },
+                    "from_id": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Filter by specific source entity IDs.",
+                    },
+                    "confidences": {
+                        "type": "array",
+                        "items": {"type": "integer"},
+                        "description": "Filter by confidence levels.",
+                    },
                     "search": {"type": "string"},
                     "filters": {"type": "string", "description": "FilterGroup JSON string (advanced)."},
                     "start_date": {"type": "string", "description": "ISO 8601 start (optional)."},
                     "end_date": {"type": "string", "description": "ISO 8601 end (optional)."},
-                    "order_by": {"type": "string", "enum": ["created_at", "updated_at"], "default": "created_at", "description": "pir_score is not sortable on relationships; use query_opencti_pir_entities to rank by score."},
+                    "order_by": {
+                        "type": "string",
+                        "enum": ["created_at", "updated_at"],
+                        "default": "created_at",
+                        "description": "pir_score is not sortable on relationships; use query_opencti_pir_entities to rank by score.",
+                    },
                     "order_mode": {"type": "string", "enum": ["asc", "desc"], "default": "desc"},
                     "limit": {"type": "integer", "default": 25},
                     "after": {

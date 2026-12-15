@@ -18,11 +18,13 @@ import json
 from unittest.mock import patch
 
 import pytest
-
 from app.integrations.providers.github.merge_hunks import merge_path
-from app.integrations.providers.github.merge_resolution import parse_resolutions
-from app.services.sandbox_workspace.checkout import CheckoutRecord, RecordedFile
-from app.services.sandbox_workspace.rebase import Step, base_files_of, merge_text, plan
+from app.integrations.providers.github.merge_resolution import \
+    parse_resolutions
+from app.services.sandbox_workspace.checkout import (CheckoutRecord,
+                                                     RecordedFile)
+from app.services.sandbox_workspace.rebase import (Step, base_files_of,
+                                                   merge_text, plan)
 from tests.test_github_merge_hunks import _SAFE_REQUEST, FakeGitHub, _tool
 
 # ---------------------------------------------------------------------------

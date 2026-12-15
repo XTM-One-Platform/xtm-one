@@ -16,7 +16,6 @@ import logging
 from pathlib import Path
 
 import pytest
-
 from app.services.video_studio import render_segments
 
 

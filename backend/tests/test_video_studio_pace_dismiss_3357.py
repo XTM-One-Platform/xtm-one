@@ -18,10 +18,10 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.services.video_studio import pace, quality_dismiss, timeline
 from app.services.video_studio.quality import ContentFacts, content_findings
-from app.services.video_studio.spec import VideoSpecError, authored_spec, parse_video_spec
+from app.services.video_studio.spec import (VideoSpecError, authored_spec,
+                                            parse_video_spec)
 
 TAKES = [f"00000000-0000-0000-0000-00000000335{i}" for i in range(4)]
 

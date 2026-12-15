@@ -48,27 +48,18 @@ import time
 from typing import Any
 
 import httpx
-from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse
-
-from app.channels.base import (
-    CHANNEL_MAX_CHARS,
-    DECRYPT_FAILED_CREDENTIAL,
-    BaseChannel,
-    ChannelType,
-    InboundFileAttachment,
-    InboundMessage,
-    OutboundMessage,
-    chunk_message,
-    get_channel_bot,
-    spawn_channel_task,
-    typing_keepalive,
-    warn_unauthenticated_once,
-)
+from app.channels.base import (CHANNEL_MAX_CHARS, DECRYPT_FAILED_CREDENTIAL,
+                               BaseChannel, ChannelType, InboundFileAttachment,
+                               InboundMessage, OutboundMessage, chunk_message,
+                               get_channel_bot, spawn_channel_task,
+                               typing_keepalive, warn_unauthenticated_once)
 from app.channels.router import handle_message
 from app.core.utils import format_exception_message
 from app.services.channel_notices import notice, notice_language
-from app.services.vault import invalidate_entity_secrets, reveal_field, reveal_json_field
+from app.services.vault import (invalidate_entity_secrets, reveal_field,
+                                reveal_json_field)
+from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -144,7 +135,8 @@ class DiscordChannel(BaseChannel):
         embedded_images: list[dict],
     ) -> str | None:
         """Send a message with image file attachments to Discord."""
-        from app.channels.base import fetch_embedded_image, image_upload_filename
+        from app.channels.base import (fetch_embedded_image,
+                                       image_upload_filename)
 
         files_data: list[tuple[str, tuple[str, bytes, str]]] = []
         for i, img_info in enumerate(embedded_images):
@@ -246,6 +238,7 @@ async def _claim_discord_message(message_id: str) -> bool:
             format_exception_message(exc),
         )
         return True
+
 
 __all__ = ["_gateway_stop_event", "_gateway_task"]
 
@@ -364,10 +357,7 @@ async def _run_discord_gateway(token: str) -> bool:
             return
 
         # Ignore system messages
-        if (
-            message.type != discord.MessageType.default
-            and message.type != discord.MessageType.reply
-        ):
+        if message.type != discord.MessageType.default and message.type != discord.MessageType.reply:
             return
 
         # Extract text content
@@ -383,11 +373,7 @@ async def _run_discord_gateway(token: str) -> bool:
 
         # Strip bot mention from text
         if client.user and bot_was_mentioned:
-            text = (
-                text.replace(f"<@{client.user.id}>", "")
-                .replace(f"<@!{client.user.id}>", "")
-                .strip()
-            )
+            text = text.replace(f"<@{client.user.id}>", "").replace(f"<@!{client.user.id}>", "").strip()
 
         if not text:
             return  # Empty after stripping mention
@@ -526,12 +512,11 @@ async def _process_discord_message(
 # ── HTTP endpoint (optional — for Interactions) ──────────────────────────────
 
 
-def _verify_discord_signature(
-    public_key_hex: str, signature_hex: str, timestamp: str, body: bytes
-) -> bool:
+def _verify_discord_signature(public_key_hex: str, signature_hex: str, timestamp: str, body: bytes) -> bool:
     """Verify Discord's mandatory Ed25519 interaction signature."""
     from cryptography.exceptions import InvalidSignature
-    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import \
+        Ed25519PublicKey
 
     try:
         public_key = Ed25519PublicKey.from_public_bytes(bytes.fromhex(public_key_hex))
@@ -559,11 +544,7 @@ async def discord_interactions(request: Request) -> JSONResponse:
     if public_key:
         signature = request.headers.get("X-Signature-Ed25519", "")
         timestamp = request.headers.get("X-Signature-Timestamp", "")
-        if not (
-            signature
-            and timestamp
-            and _verify_discord_signature(public_key, signature, timestamp, body)
-        ):
+        if not (signature and timestamp and _verify_discord_signature(public_key, signature, timestamp, body)):
             logger.warning("Discord interaction rejected: invalid Ed25519 signature")
             return JSONResponse({"error": "Invalid request signature"}, status_code=401)
     else:

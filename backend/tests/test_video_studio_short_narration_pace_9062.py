@@ -10,7 +10,6 @@ length for both checks says so with the fix that is not its speed.
 from __future__ import annotations
 
 import pytest
-
 from app.services.video_studio import mix_check, quality, render_checks
 
 SHORT_44 = "Configure the ingestion connector instantly"  # 5 words, 43 characters

@@ -65,24 +65,16 @@ import json
 from typing import TYPE_CHECKING
 
 from app.core.utils import format_exception_message, safe_uuid
-from app.services.custom_dashboard_spec import (
-    DASHBOARD_STAGE_STATES,
-    DASHBOARD_TONES,
-    DASHBOARD_WIDGET_KINDS,
-    DASHBOARD_WIDTHS,
-    MAX_WIDGETS,
-    DashboardSpecError,
-)
+from app.services.custom_dashboard_spec import (DASHBOARD_STAGE_STATES,
+                                                DASHBOARD_TONES,
+                                                DASHBOARD_WIDGET_KINDS,
+                                                DASHBOARD_WIDTHS, MAX_WIDGETS,
+                                                DashboardSpecError)
 from app.services.dashboard_definition import DATA_TYPES
-from app.services.dashboard_platform import (
-    IMPORT_FORMS,
-    PLATFORM_SOURCES,
-    PLATFORM_VIEWS,
-    PUBLISH_NOTE,
-    PUBLISH_TARGETS,
-    native_forms,
-    platform_list,
-)
+from app.services.dashboard_platform import (IMPORT_FORMS, PLATFORM_SOURCES,
+                                             PLATFORM_VIEWS, PUBLISH_NOTE,
+                                             PUBLISH_TARGETS, native_forms,
+                                             platform_list)
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
 from app.tools.tool_events import DASHBOARD_SAVED_EVENT, emit_tool_event
 
@@ -214,6 +206,7 @@ def build_custom_dashboard_tools(
     def _record(dashboard_id: object) -> None:
         if dashboard_sink is not None:
             dashboard_sink.append(str(dashboard_id))
+
     del db  # every operation opens its own short-lived session
 
     def _scope() -> dict:
@@ -232,7 +225,8 @@ def build_custom_dashboard_tools(
         **_kw: object,
     ) -> ToolResult:
         from app.core.database import async_session
-        from app.services.custom_dashboards import load_dashboard_for, save_dashboard
+        from app.services.custom_dashboards import (load_dashboard_for,
+                                                    save_dashboard)
 
         widgets, problem = _parse_json_arg("widgets", widgets)
         if problem:
@@ -275,9 +269,7 @@ def build_custom_dashboard_tools(
             async with async_session() as own_db:
                 existing = None
                 if target is not None:
-                    found = await load_dashboard_for(
-                        own_db, target, user_id=user_uuid, need="edit", for_update=True
-                    )
+                    found = await load_dashboard_for(own_db, target, user_id=user_uuid, need="edit", for_update=True)
                     if found is None:
                         return _error(
                             f"No dashboard `{dashboard_id}` you can edit was found. Omit dashboard_id to create one."
@@ -313,7 +305,8 @@ def build_custom_dashboard_tools(
         **_kw: object,
     ) -> ToolResult:
         from app.core.database import async_session
-        from app.services.custom_dashboards import edit_dashboard, load_dashboard_for
+        from app.services.custom_dashboards import (edit_dashboard,
+                                                    load_dashboard_for)
 
         operations, problem = _parse_json_arg("operations", operations if operations is not None else [])
         if problem:
@@ -387,7 +380,15 @@ def build_custom_dashboard_tools(
             element = spec.get(group)
             if eid and isinstance(element, dict):
                 element = element.get(eid)
-            if element is None or group not in ("dataSources", "visualizations", "inputs", "layout", "defaults", "expressions", "applicationProperties"):
+            if element is None or group not in (
+                "dataSources",
+                "visualizations",
+                "inputs",
+                "layout",
+                "defaults",
+                "expressions",
+                "applicationProperties",
+            ):
                 return _error(
                     "part is a whole element: layout, defaults, expressions, applicationProperties, dataSources, "
                     "visualizations, inputs, or one of them by id (visualizations.ID, dataSources.ID, inputs.ID)."
@@ -395,14 +396,20 @@ def build_custom_dashboard_tools(
             text = json.dumps(element, ensure_ascii=False, separators=(",", ":"))
             if len(text) > _SPEC_READBACK_BUDGET:
                 text = text[:_SPEC_READBACK_BUDGET] + f"… (truncated, {len(text)} chars total)"
-            return ToolResult(tool_call_id="", content=f"`{part}` of dashboard **{spec.get('title')}** (revision {current}):\n{text}")
+            return ToolResult(
+                tool_call_id="", content=f"`{part}` of dashboard **{spec.get('title')}** (revision {current}):\n{text}"
+            )
         payload = json.dumps(spec, ensure_ascii=False, separators=(",", ":"))
         if len(payload) > _SPEC_READBACK_BUDGET:
             payload = payload[:_SPEC_READBACK_BUDGET] + (
                 f"… (truncated, {len(payload)} chars total: read one element with get_dashboard part, "
                 "such as part='layout' or part='visualizations.ID')"
             )
-        access = "you can edit it" if tier in ("owner", "manage", "config") else "shared with you to read: you cannot change it"
+        access = (
+            "you can edit it"
+            if tier in ("owner", "manage", "config")
+            else "shared with you to read: you cannot change it"
+        )
         return ToolResult(
             tool_call_id="",
             content=(
@@ -464,7 +471,8 @@ def build_custom_dashboard_tools(
         from app.core.database import async_session
         from app.services.content_safety import wrap_untrusted
         from app.services.custom_dashboard_spec import validate_widget
-        from app.services.dashboard_live import ALL_TIME, RANGES, read_widget_data, request_for
+        from app.services.dashboard_live import (ALL_TIME, RANGES,
+                                                 read_widget_data, request_for)
 
         widget, problem = _parse_json_arg("widget", widget)
         if problem:
@@ -568,7 +576,9 @@ def build_custom_dashboard_tools(
     ) -> ToolResult:
         from app.core.database import async_session
         from app.services.custom_dashboards import load_dashboard_for
-        from app.services.dashboard_widget_packs import PackError, insert_pack_widgets, load_pack_for
+        from app.services.dashboard_widget_packs import (PackError,
+                                                         insert_pack_widgets,
+                                                         load_pack_for)
 
         widget_ids, problem = _parse_json_arg("widget_ids", widget_ids)
         if problem:
@@ -586,7 +596,9 @@ def build_custom_dashboard_tools(
             return _error(_SIGNED_OUT)
         if pack_uuid is None or dashboard_uuid is None:
             return _error("pack_id and dashboard_id must be ids the other dashboard tools returned.")
-        if widget_ids is not None and (not isinstance(widget_ids, list) or not all(isinstance(w, str) for w in widget_ids)):
+        if widget_ids is not None and (
+            not isinstance(widget_ids, list) or not all(isinstance(w, str) for w in widget_ids)
+        ):
             return _error("widget_ids must be a list of widget ids of the pack.")
         if bindings is not None and not isinstance(bindings, dict):
             return _error(f"bindings must map a platform ({', '.join(PLATFORM_SOURCES)}) to an integration_id.")
@@ -595,7 +607,9 @@ def build_custom_dashboard_tools(
                 found_pack = await load_pack_for(own_db, pack_uuid, user_id=user_uuid)
                 if found_pack is None:
                     return _error(f"No widget pack `{pack_id}` you can use was found.")
-                found = await load_dashboard_for(own_db, dashboard_uuid, user_id=user_uuid, need="edit", for_update=True)
+                found = await load_dashboard_for(
+                    own_db, dashboard_uuid, user_id=user_uuid, need="edit", for_update=True
+                )
                 if found is None:
                     return _error(f"No dashboard `{dashboard_id}` you can edit was found.")
                 dashboard = found[0]
@@ -625,7 +639,8 @@ def build_custom_dashboard_tools(
     ) -> ToolResult:
         from app.core.database import async_session
         from app.services.custom_dashboards import load_dashboard_for
-        from app.services.dashboard_widget_packs import PackError, pack_from_dashboard
+        from app.services.dashboard_widget_packs import (PackError,
+                                                         pack_from_dashboard)
 
         widget_ids, problem = _parse_json_arg("widget_ids", widget_ids)
         if problem:
@@ -652,7 +667,9 @@ def build_custom_dashboard_tools(
         except Exception as exc:
             logger.error("save_dashboard_as_pack failed: %s", format_exception_message(exc), exc_info=True)
             return _error("Error: the widget pack could not be saved. Please try again.")
-        return ToolResult(tool_call_id="", content=f"Saved widget pack `{pack_id}` ({count} widgets), private to the user.")
+        return ToolResult(
+            tool_call_id="", content=f"Saved widget pack `{pack_id}` ({count} widgets), private to the user."
+        )
 
     async def _import_widget_pack(file_id: str, name: str | None = None, **_kw: object) -> ToolResult:
         from app.core.database import async_session
@@ -693,7 +710,8 @@ def build_custom_dashboard_tools(
     ) -> ToolResult:
         from app.core.database import async_session
         from app.services.custom_dashboards import load_dashboard_for
-        from app.services.dashboard_publish import PublishError, publish_dashboard
+        from app.services.dashboard_publish import (PublishError,
+                                                    publish_dashboard)
 
         user_uuid = safe_uuid(user_id)
         dashboard_uuid = safe_uuid(str(dashboard_id or "").strip())
@@ -724,12 +742,15 @@ def build_custom_dashboard_tools(
             said += "\nLeft out (the platform cannot hold them):\n" + "\n".join(f"- {n}" for n in notes[:10])
         return ToolResult(tool_call_id="", content=said)
 
-    async def _export_dashboard(dashboard_id: str, format: str = "pdf", tabs: object = None, **_kw: object) -> ToolResult:
+    async def _export_dashboard(
+        dashboard_id: str, format: str = "pdf", tabs: object = None, **_kw: object
+    ) -> ToolResult:
         from app.core.database import async_session
         from app.llm.base import FileRef
         from app.services.custom_dashboards import load_dashboard_for
         from app.services.dashboard_definition import upgrade
-        from app.services.dashboard_export import DashboardRenderError, export_dashboard
+        from app.services.dashboard_export import (DashboardRenderError,
+                                                   export_dashboard)
 
         from ._shared import _persist_generated_file
 
@@ -782,7 +803,8 @@ def build_custom_dashboard_tools(
         tabs: object = None,
         **_kw: object,
     ) -> ToolResult:
-        from app.services.dashboard_export import MAX_RECIPIENTS, send_dashboard_export
+        from app.services.dashboard_export import (MAX_RECIPIENTS,
+                                                   send_dashboard_export)
 
         export_format = (format or "pdf").strip().lower()
         if export_format not in ("pdf", "png"):
@@ -791,7 +813,9 @@ def build_custom_dashboard_tools(
         if doc_id is None or user_uuid is None:
             return _error("dashboard_id must be the id of a dashboard you can open.")
         if not isinstance(recipients, list) or not recipients:
-            return _error(f"recipients is a list of email addresses of people with an account (at most {MAX_RECIPIENTS}).")
+            return _error(
+                f"recipients is a list of email addresses of people with an account (at most {MAX_RECIPIENTS})."
+            )
         layout_ids = [str(t) for t in tabs][:10] if isinstance(tabs, list) and tabs else None
         try:
             report = await send_dashboard_export(
@@ -1010,7 +1034,13 @@ def build_custom_dashboard_tools(
                             "properties": {
                                 "op": {
                                     "type": "string",
-                                    "enum": ["upsert", "remove", "move", "layout", *(["set", "delete"] if studio else [])],
+                                    "enum": [
+                                        "upsert",
+                                        "remove",
+                                        "move",
+                                        "layout",
+                                        *(["set", "delete"] if studio else []),
+                                    ],
                                 },
                                 "layoutId": {"type": "string"},
                                 "path": {"type": "string"},
@@ -1020,7 +1050,10 @@ def build_custom_dashboard_tools(
                                 "after": {"type": "string"},
                                 "items": {
                                     "type": "array",
-                                    "items": {**_LAYOUT_SCHEMA, "properties": {"id": {"type": "string"}, **_LAYOUT_SCHEMA["properties"]}},
+                                    "items": {
+                                        **_LAYOUT_SCHEMA,
+                                        "properties": {"id": {"type": "string"}, **_LAYOUT_SCHEMA["properties"]},
+                                    },
                                 },
                             },
                             "required": ["op"],
@@ -1074,7 +1107,10 @@ def build_custom_dashboard_tools(
                 input_schema={
                     "type": "object",
                     "properties": {
-                        "widget": {"type": "object", "description": "A full platform widget (build_dashboard's shape)."},
+                        "widget": {
+                            "type": "object",
+                            "description": "A full platform widget (build_dashboard's shape).",
+                        },
                         "range": {"type": "string", "enum": [*RANGES, ALL_TIME]},
                     },
                     "required": ["widget"],
@@ -1120,7 +1156,10 @@ def build_custom_dashboard_tools(
                             "type": "object",
                             "description": "One entry per platform the pack reads: the platform's source -> an integration_id.",
                         },
-                        "after": {"type": "string", "description": "Insert after this widget id ('start': at the top)."},
+                        "after": {
+                            "type": "string",
+                            "description": "Insert after this widget id ('start': at the top).",
+                        },
                         "revision": {"type": "integer", "description": "The dashboard revision you read."},
                     },
                     "required": ["pack_id", "dashboard_id"],
@@ -1185,7 +1224,11 @@ def build_custom_dashboard_tools(
                     "properties": {
                         "dashboard_id": {"type": "string"},
                         "format": {"type": "string", "enum": ["pdf", "png"]},
-                        "tabs": {"type": "array", "items": {"type": "string"}, "description": "Layout ids of the tabs (default: all)."},
+                        "tabs": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "Layout ids of the tabs (default: all).",
+                        },
                     },
                     "required": ["dashboard_id"],
                 },
@@ -1206,7 +1249,11 @@ def build_custom_dashboard_tools(
                         "format": {"type": "string", "enum": ["pdf", "png"]},
                         "subject": {"type": "string", "description": "Default: the dashboard's title."},
                         "message": {"type": "string", "description": "A short text above the link."},
-                        "tabs": {"type": "array", "items": {"type": "string"}, "description": "Layout ids of the tabs (default: all)."},
+                        "tabs": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "Layout ids of the tabs (default: all).",
+                        },
                     },
                     "required": ["dashboard_id", "recipients"],
                 },

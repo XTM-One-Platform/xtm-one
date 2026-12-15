@@ -42,18 +42,9 @@ import uuid
 from collections.abc import Mapping
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
-from sqlalchemy import ColumnElement, and_, func, or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import get_current_user
-from app.api.v1.chat import (
-    LINK_ACCESS_ORG_READ,
-    _conversation_file_origin,
-    _listed_file_predicate,
-    _origin_sql_predicate,
-)
+from app.api.v1.chat import (LINK_ACCESS_ORG_READ, _conversation_file_origin,
+                             _listed_file_predicate, _origin_sql_predicate)
 from app.api.v1.helpers import parse_path_id, parse_uuid, require_run_access
 from app.core.database import get_db
 from app.models.agent import Agent
@@ -66,7 +57,12 @@ from app.models.template_container import TEMPLATE_ASSET_SOURCE
 from app.models.user import User
 from app.services.audit import log_audit
 from app.services.chat_messages import attachment_download_url
-from app.services.visibility import SegmentCounts, Visibility, resolve_visibility, segment_counts
+from app.services.visibility import (SegmentCounts, Visibility,
+                                     resolve_visibility, segment_counts)
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
+from sqlalchemy import ColumnElement, and_, func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -260,9 +256,7 @@ def mine_files_filter(user_id: uuid.UUID):
         ),
         and_(
             FileAttachment.assignment_run_id.is_not(None),
-            FileAttachment.assignment_run_id.in_(
-                select(AssignmentRun.id).where(AssignmentRun.user_id == user_id)
-            ),
+            FileAttachment.assignment_run_id.in_(select(AssignmentRun.id).where(AssignmentRun.user_id == user_id)),
         ),
     )
 

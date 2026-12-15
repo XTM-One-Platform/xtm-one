@@ -11,10 +11,9 @@ from __future__ import annotations
 import inspect
 import typing
 
+from app.api.v1 import knowledge_bases as kb_mod
 from sqlalchemy import ColumnElement
 from sqlalchemy.dialects import postgresql
-
-from app.api.v1 import knowledge_bases as kb_mod
 
 
 def _sql(clause: ColumnElement[bool]) -> str:

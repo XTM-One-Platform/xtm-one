@@ -15,13 +15,12 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
 from app.api import deps
 from app.api.v1 import integrations as integrations_api
 from app.core.database import get_db
 from app.models.integration import Integration
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 ACTING_ID = uuid.uuid4()
 COLLEAGUE_ID = uuid.uuid4()
@@ -98,9 +97,7 @@ def _client(integrations: list[Integration], monkeypatch):
 
     app = FastAPI()
     app.include_router(integrations_api.router, prefix="/api/v1/integrations")
-    app.dependency_overrides[deps.get_current_user] = lambda: SimpleNamespace(
-        id=ACTING_ID, role="user"
-    )
+    app.dependency_overrides[deps.get_current_user] = lambda: SimpleNamespace(id=ACTING_ID, role="user")
     app.dependency_overrides[get_db] = _get_db
     return TestClient(app)
 
@@ -113,8 +110,7 @@ def _get(client) -> dict[str, dict]:
 
 def test_company_managed_instance_is_reported_as_a_fallback(monkeypatch):
     client = _client(
-        [_integ(provider="notion", user_id=ADMIN_ID, is_company_managed=True,
-                auth_type="api_key")],
+        [_integ(provider="notion", user_id=ADMIN_ID, is_company_managed=True, auth_type="api_key")],
         monkeypatch,
     )
     entry = _get(client)["notion"]
@@ -130,9 +126,14 @@ def test_colleagues_shared_personal_instance_is_not_a_fallback(monkeypatch):
     account, group-shared. Per-user mode resolves to nothing, and the owner is
     named so an admin can promote a real company-managed instance."""
     client = _client(
-        [_integ(provider="microsoft", user_id=COLLEAGUE_ID,
+        [
+            _integ(
+                provider="microsoft",
+                user_id=COLLEAGUE_ID,
                 shared_group_ids=[str(uuid.uuid4())],
-                oauth_share_acknowledged=True)],
+                oauth_share_acknowledged=True,
+            )
+        ],
         monkeypatch,
     )
     entry = _get(client)["microsoft"]
@@ -154,8 +155,15 @@ def test_unacknowledged_shared_oauth_is_not_counted_as_a_fallback(monkeypatch):
     """A shared OAuth row without the owner's acknowledgement has had its token
     stripped, so it is not usable by anyone but its owner."""
     client = _client(
-        [_integ(provider="google", user_id=ADMIN_ID, is_company_managed=True,
-                auth_type="oauth", oauth_share_acknowledged=False)],
+        [
+            _integ(
+                provider="google",
+                user_id=ADMIN_ID,
+                is_company_managed=True,
+                auth_type="oauth",
+                oauth_share_acknowledged=False,
+            )
+        ],
         monkeypatch,
     )
     entry = _get(client)["google"]
@@ -180,8 +188,7 @@ def test_de_facto_owners_suppressed_once_a_company_instance_exists(monkeypatch):
     group = [str(uuid.uuid4())]
     client = _client(
         [
-            _integ(provider="hubspot", user_id=ADMIN_ID, is_company_managed=True,
-                   auth_type="api_key"),
+            _integ(provider="hubspot", user_id=ADMIN_ID, is_company_managed=True, auth_type="api_key"),
             _integ(provider="hubspot", user_id=COLLEAGUE_ID, shared_group_ids=group),
         ],
         monkeypatch,
@@ -193,8 +200,11 @@ def test_de_facto_owners_suppressed_once_a_company_instance_exists(monkeypatch):
 
 def test_disconnected_instances_are_ignored(monkeypatch):
     client = _client(
-        [_integ(provider="notion", user_id=ADMIN_ID, is_company_managed=True,
-                auth_type="api_key", status="disconnected")],
+        [
+            _integ(
+                provider="notion", user_id=ADMIN_ID, is_company_managed=True, auth_type="api_key", status="disconnected"
+            )
+        ],
         monkeypatch,
     )
     assert _get(client) == {}
@@ -206,15 +216,17 @@ def test_every_visible_provider_is_reported(monkeypatch, provider):
     answered by the endpoint covering every provider the user can see."""
     client = _client(
         [
-            _integ(provider="microsoft", user_id=COLLEAGUE_ID,
-                   shared_group_ids=[str(uuid.uuid4())], oauth_share_acknowledged=True),
-            _integ(provider="notion", user_id=ADMIN_ID, is_company_managed=True,
-                   auth_type="api_key"),
+            _integ(
+                provider="microsoft",
+                user_id=COLLEAGUE_ID,
+                shared_group_ids=[str(uuid.uuid4())],
+                oauth_share_acknowledged=True,
+            ),
+            _integ(provider="notion", user_id=ADMIN_ID, is_company_managed=True, auth_type="api_key"),
         ],
         monkeypatch,
     )
     assert provider in _get(client)
-
 
 
 def test_openapi_integrations_have_no_per_user_readiness(monkeypatch):

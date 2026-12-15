@@ -15,8 +15,8 @@ import asyncio
 from pathlib import Path
 
 import pytest
-
-from app.services.video_studio import assets, canvas_ocr, forbidden_content, render_cache, render_checks, timeline
+from app.services.video_studio import (assets, canvas_ocr, forbidden_content,
+                                       render_cache, render_checks, timeline)
 from app.services.video_studio.canvas_ocr import Word
 from app.services.video_studio.spec import authored_spec, parse_video_spec
 

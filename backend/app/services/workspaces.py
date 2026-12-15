@@ -20,17 +20,13 @@ import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from app.models.fleet import Fleet
+from app.models.workspace import (WORKSPACE_DEFAULT_NAME,
+                                  WORKSPACE_DEFAULT_SLUG, Workspace,
+                                  WorkspaceKnowledgeBase)
 from sqlalchemy import Select, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.fleet import Fleet
-from app.models.workspace import (
-    WORKSPACE_DEFAULT_NAME,
-    WORKSPACE_DEFAULT_SLUG,
-    Workspace,
-    WorkspaceKnowledgeBase,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -79,9 +75,7 @@ def slugify(name: str) -> str:
     return (slug or "workspace")[:SLUG_MAX_LENGTH]
 
 
-async def unique_slug(
-    db: AsyncSession, user_id: uuid.UUID | None, base: str
-) -> str:
+async def unique_slug(db: AsyncSession, user_id: uuid.UUID | None, base: str) -> str:
     """A slug free for this owner, suffixed if the base is taken.
 
     Advisory, not a guarantee: this reads, and a concurrent insert can take
@@ -90,15 +84,7 @@ async def unique_slug(
     :func:`create_workspace`.
     """
     base = slugify(base)
-    taken = set(
-        (
-            await db.execute(
-                select(Workspace.slug).where(Workspace.user_id == user_id)
-            )
-        )
-        .scalars()
-        .all()
-    )
+    taken = set((await db.execute(select(Workspace.slug).where(Workspace.user_id == user_id))).scalars().all())
     if base not in taken:
         return base
     for n in range(2, _MAX_SLUG_ATTEMPTS + 2):
@@ -133,9 +119,7 @@ async def create_workspace(
     for attempt in (1, 2):
         candidate = slug if attempt == 1 and slug else None
         candidate = candidate or await unique_slug(db, user_id, name)
-        workspace = Workspace(
-            user_id=user_id, name=name, slug=candidate, **fields
-        )
+        workspace = Workspace(user_id=user_id, name=name, slug=candidate, **fields)
         try:
             async with db.begin_nested():
                 db.add(workspace)
@@ -234,9 +218,7 @@ async def ensure_default_workspace(db: AsyncSession, user_id: uuid.UUID) -> Work
     if winner is None:
         # Not the race, not the slug. Surface it rather than returning None
         # into a caller that has no branch for it.
-        raise RuntimeError(
-            f"Could not create or find a default workspace for user {user_id}"
-        )
+        raise RuntimeError(f"Could not create or find a default workspace for user {user_id}")
     return winner
 
 
@@ -253,9 +235,8 @@ async def unfile_workspace_conversations(db: AsyncSession, workspace: Workspace)
     explicitly, in the delete's transaction, so the count reaches the audit
     entry and the assistant's answer.
     """
-    from sqlalchemy import update
-
     from app.models.chat import Conversation
+    from sqlalchemy import update
 
     result = await db.execute(
         update(Conversation)
@@ -333,15 +314,9 @@ async def resolve_workspace_scope(
             "Pick a workspace on the node, or file the conversation into one.",
         )
     try:
-        workspace_id = (
-            workspace_ref
-            if isinstance(workspace_ref, uuid.UUID)
-            else uuid.UUID(str(workspace_ref))
-        )
+        workspace_id = workspace_ref if isinstance(workspace_ref, uuid.UUID) else uuid.UUID(str(workspace_ref))
     except (ValueError, AttributeError, TypeError):
-        raise WorkspaceScopeError(
-            "not_found", f"'{workspace_ref}' is not a valid workspace id."
-        ) from None
+        raise WorkspaceScopeError("not_found", f"'{workspace_ref}' is not a valid workspace id.") from None
 
     if user_group_ids is None:
         user_group_ids = await get_user_group_ids(db, user.id)
@@ -350,9 +325,7 @@ async def resolve_workspace_scope(
         await db.execute(
             select(Workspace).where(
                 Workspace.id == workspace_id,
-                user_visible_filter(
-                    Workspace, user.id, user_group_ids, is_admin=user.is_admin
-                ),
+                user_visible_filter(Workspace, user.id, user_group_ids, is_admin=user.is_admin),
             )
         )
     ).scalar_one_or_none()
@@ -369,8 +342,7 @@ async def resolve_workspace_scope(
     if workspace.is_archived:
         raise WorkspaceScopeError(
             "archived",
-            f"Workspace '{workspace.name}' is archived. Restore it before "
-            "using it as a scope.",
+            f"Workspace '{workspace.name}' is archived. Restore it before using it as a scope.",
         )
     return workspace
 
@@ -381,17 +353,12 @@ async def count_workspace_work_items(db: AsyncSession, workspace: Workspace) -> 
     All of them, not only the open ones: the foreign key is RESTRICT, so a
     closed work item blocks the delete exactly as a live one does.
     """
-    from sqlalchemy import func
-
     from app.models.work_item import WorkItem
+    from sqlalchemy import func
 
     return int(
         (
-            await db.execute(
-                select(func.count())
-                .select_from(WorkItem)
-                .where(WorkItem.workspace_id == workspace.id)
-            )
+            await db.execute(select(func.count()).select_from(WorkItem).where(WorkItem.workspace_id == workspace.id))
         ).scalar()
         or 0
     )
@@ -422,15 +389,7 @@ async def purge_workspace_worksets(db: AsyncSession, workspace: Workspace) -> in
     from app.models.workset import Workset
     from app.services.workset import purge_workset
 
-    worksets = (
-        (
-            await db.execute(
-                select(Workset).where(Workset.workspace_id == workspace.id)
-            )
-        )
-        .scalars()
-        .all()
-    )
+    worksets = (await db.execute(select(Workset).where(Workset.workspace_id == workspace.id))).scalars().all()
     for workset in worksets:
         await purge_workset(db, workset)
     return len(worksets)
@@ -455,9 +414,7 @@ async def purge_workspace_worksets(db: AsyncSession, workspace: Workspace) -> in
 # reusing it is what keeps the two from drifting.
 
 
-async def _visible_workspaces(
-    db: AsyncSession, user
-) -> tuple[list[Workspace], list[str]]:
+async def _visible_workspaces(db: AsyncSession, user) -> tuple[list[Workspace], list[str]]:
     """Every workspace visible to *user*, plus their group ids.
 
     The group ids ride out with the rows because `can_manage` needs them and
@@ -470,11 +427,7 @@ async def _visible_workspaces(
     rows = (
         (
             await db.execute(
-                select(Workspace).where(
-                    user_visible_filter(
-                        Workspace, user.id, group_ids, is_admin=user.is_admin
-                    )
-                )
+                select(Workspace).where(user_visible_filter(Workspace, user.id, group_ids, is_admin=user.is_admin))
             )
         )
         .scalars()
@@ -483,9 +436,7 @@ async def _visible_workspaces(
     return list(rows), group_ids
 
 
-async def workspace_scope_ids(
-    db: AsyncSession, user, *, writable: bool
-) -> list[uuid.UUID]:
+async def workspace_scope_ids(db: AsyncSession, user, *, writable: bool) -> list[uuid.UUID]:
     """Ids of the workspaces this caller may read state from, or write to.
 
     Returns a LIST, meant for an ``IN`` clause. Empty means "no workspace
@@ -502,9 +453,7 @@ async def workspace_scope_ids(
     return writable_ids if writable else readable
 
 
-async def _scope_tiers_for(
-    db: AsyncSession, user
-) -> tuple[list[uuid.UUID], list[uuid.UUID]]:
+async def _scope_tiers_for(db: AsyncSession, user) -> tuple[list[uuid.UUID], list[uuid.UUID]]:
     from app.api.v1.helpers import can_manage
 
     workspaces, group_ids = await _visible_workspaces(db, user)
@@ -515,9 +464,7 @@ async def _scope_tiers_for(
     )
 
 
-async def workspace_scope_tiers(
-    db: AsyncSession, user_id: str | None
-) -> tuple[list[uuid.UUID], list[uuid.UUID]]:
+async def workspace_scope_tiers(db: AsyncSession, user_id: str | None) -> tuple[list[uuid.UUID], list[uuid.UUID]]:
     """``(readable, writable)`` workspace ids for a coordination caller.
 
     One pass for both: the visible workspaces are loaded once and the write
@@ -573,12 +520,11 @@ async def load_workspace_contents(
     items FILED in it, the ones that block a delete (RESTRICT). Without
     *user_id* only what is filed is counted.
     """
-    from sqlalchemy import func
-
     from app.models.chat import Conversation
     from app.models.shared_state import SharedState
     from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
     from app.models.workset import Workset
+    from sqlalchemy import func
 
     ids = [w.id for w in workspaces]
     empty = {
@@ -609,9 +555,7 @@ async def load_workspace_contents(
     await _tally(WorkItem, "work_items")
     # The total blocks a delete (RESTRICT); the live ones are every
     # non-terminal status, not only `open` - picked-up work is live work.
-    await _tally(
-        WorkItem, "open_work_items", WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES)
-    )
+    await _tally(WorkItem, "open_work_items", WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES))
     await _tally(SharedState, "shared_states")
     await _tally(Workset, "worksets")
     await _tally(WorkspaceKnowledgeBase, "knowledge_bases")
@@ -636,8 +580,6 @@ async def _add_fleet_produced(
     under the same rule as its Operations list. ``COUNT(DISTINCT id)``: an
     item a member owns and another created counts once.
     """
-    from sqlalchemy import or_
-
     from app.core.utils import safe_uuid
     from app.models.fleet import FLEET_ROLE_MEMBER, FleetMember
     from app.models.shared_state import SharedState
@@ -645,6 +587,7 @@ async def _add_fleet_produced(
     from app.models.workset import Workset
     from app.services.shared_state import shared_state_visible_clause
     from app.services.work_item import work_item_visible_clause
+    from sqlalchemy import or_
 
     uid = user_id if isinstance(user_id, uuid.UUID) else safe_uuid(str(user_id))
     if uid is None:
@@ -712,7 +655,6 @@ async def _add_fleet_produced(
     )
 
 
-
 # ── One set of write rules for every surface ─────────────────────────
 #
 # The REST routes and the agent-builder workspace tools (a person asking their
@@ -725,20 +667,13 @@ async def _add_fleet_produced(
 # re-spells them.
 
 #: Refusal wording shared by every surface.
-DEFAULT_ARCHIVE_REFUSED = (
-    "The default workspace cannot be archived. Make another workspace the "
-    "default first."
-)
-DEFAULT_DELETE_REFUSED = (
-    "The default workspace cannot be deleted. Make another workspace the "
-    "default first."
-)
+DEFAULT_ARCHIVE_REFUSED = "The default workspace cannot be archived. Make another workspace the default first."
+DEFAULT_DELETE_REFUSED = "The default workspace cannot be deleted. Make another workspace the default first."
 ARCHIVED_FILING_REFUSED = "That workspace is archived."
 FOREIGN_DEFAULT_REFUSED = "Only a workspace you own can be your default."
 ARCHIVED_DEFAULT_REFUSED = "An archived workspace cannot be the default."
 DEFAULT_COMPANY_MANAGED_REFUSED = (
-    "The default workspace is personal and cannot be company-managed. Make "
-    "another workspace the default first."
+    "The default workspace is personal and cannot be company-managed. Make another workspace the default first."
 )
 COMPANY_MANAGED_DEFAULT_REFUSED = "A company-managed workspace cannot be the default."
 
@@ -757,10 +692,7 @@ def hosted_fleets_refusal(count: int) -> str:
 
     The workspaces menu shows the same words before the click."""
     if count == 1:
-        return (
-            "This workspace hosts 1 fleet: it is its coordination. "
-            "Move it to another workspace or delete it first."
-        )
+        return "This workspace hosts 1 fleet: it is its coordination. Move it to another workspace or delete it first."
     return (
         f"This workspace hosts {count} fleets: it is their coordination. "
         "Move them to another workspace or delete them first."
@@ -814,17 +746,11 @@ async def hosted_fleets_of(
     ids = list(dict.fromkeys(i for i in workspace_ids if i is not None))
     if not ids:
         return {}
-    visible_column = (
-        visible_filter.label("visible") if visible_filter is not None else None
-    )
+    visible_column = visible_filter.label("visible") if visible_filter is not None else None
     columns = [Fleet.workspace_id, Fleet.id, Fleet.name, Fleet.slug, Fleet.is_archived]
     if visible_column is not None:
         columns.append(visible_column)
-    rows = (
-        await db.execute(
-            select(*columns).where(Fleet.workspace_id.in_(ids)).order_by(Fleet.name, Fleet.id)
-        )
-    ).all()
+    rows = (await db.execute(select(*columns).where(Fleet.workspace_id.in_(ids)).order_by(Fleet.name, Fleet.id))).all()
     grouped: dict[uuid.UUID, list] = {}
     for row in rows:
         grouped.setdefault(row[0], []).append(row)
@@ -860,9 +786,7 @@ async def lock_workspace_for_hosting(db: AsyncSession, workspace: Workspace) -> 
     bound concurrently, and a bind never accepts a workspace archived after
     the caller loaded it.
     """
-    await db.execute(
-        select(Workspace.id).where(Workspace.id == workspace.id).with_for_update()
-    )
+    await db.execute(select(Workspace.id).where(Workspace.id == workspace.id).with_for_update())
     await db.refresh(workspace, attribute_names=["is_archived", "is_company_managed"])
     return workspace
 
@@ -884,9 +808,7 @@ async def set_workspace_archived(db: AsyncSession, workspace: Workspace, archive
         await lock_workspace_for_hosting(db, workspace)
         live = (
             await db.execute(
-                select(func.count(Fleet.id)).where(
-                    Fleet.workspace_id == workspace.id, Fleet.is_archived.is_(False)
-                )
+                select(func.count(Fleet.id)).where(Fleet.workspace_id == workspace.id, Fleet.is_archived.is_(False))
             )
         ).scalar() or 0
         if live:
@@ -917,9 +839,7 @@ def ensure_workspace_accepts_conversations(workspace: Workspace) -> None:
         raise WorkspaceActionRefusedError(400, ARCHIVED_FILING_REFUSED)
 
 
-async def make_default_workspace(
-    db: AsyncSession, user_id: uuid.UUID, workspace: Workspace
-) -> bool:
+async def make_default_workspace(db: AsyncSession, user_id: uuid.UUID, workspace: Workspace) -> bool:
     """Make *workspace* the default of *user_id*. Returns whether it changed.
 
     Two statements, ordered: clear the current default first, then set the
@@ -986,9 +906,7 @@ async def remove_workspace(db: AsyncSession, workspace: Workspace) -> WorkspaceD
         raise WorkspaceActionRefusedError(400, DEFAULT_DELETE_REFUSED)
     # `fleets.workspace_id` is RESTRICT: a fleet is never left without its
     # coordination, and the refusal says why rather than surfacing a 500.
-    hosted = (
-        await db.execute(select(func.count(Fleet.id)).where(Fleet.workspace_id == workspace.id))
-    ).scalar() or 0
+    hosted = (await db.execute(select(func.count(Fleet.id)).where(Fleet.workspace_id == workspace.id))).scalar() or 0
     if hosted:
         raise WorkspaceActionRefusedError(409, hosted_fleets_refusal(hosted))
     held_items = await count_workspace_work_items(db, workspace)
@@ -1070,11 +988,10 @@ async def count_visible_links(
 ) -> tuple[int, int]:
     """``(bound knowledge bases, linked skills)`` the caller can see, counted
     in the database rather than loaded."""
-    from sqlalchemy import func
-
     from app.models.agent_skill import AgentSkill
     from app.models.knowledge_base import KnowledgeBase
     from app.models.workspace import WorkspaceSkill
+    from sqlalchemy import func
 
     counts = []
     for link_model, link_column, target_model in (
@@ -1165,19 +1082,11 @@ async def _relink(
     """
     from app.api.v1.helpers import user_visible_filter
 
-    await db.execute(
-        select(Workspace.id).where(Workspace.id == workspace.id).with_for_update()
-    )
+    await db.execute(select(Workspace.id).where(Workspace.id == workspace.id).with_for_update())
     current = {
         getattr(row, link_column.key): row
         for row in (
-            (
-                await db.execute(
-                    select(link_model).where(link_model.workspace_id == workspace.id)
-                )
-            )
-            .scalars()
-            .all()
+            (await db.execute(select(link_model).where(link_model.workspace_id == workspace.id))).scalars().all()
         )
     }
     if wanted is None:
@@ -1190,17 +1099,14 @@ async def _relink(
     if target_clause is not None:
         clauses.append(target_clause)
     visible_ids = (
-        set((await db.execute(select(target_model.id).where(*clauses))).scalars().all())
-        if candidates
-        else set()
+        set((await db.execute(select(target_model.id).where(*clauses))).scalars().all()) if candidates else set()
     )
     added = wanted - set(current)
     missing = added - visible_ids
     if missing:
         raise WorkspaceActionRefusedError(
             404,
-            f"{label} not found or not visible to you: "
-            + ", ".join(sorted(str(m) for m in missing)),
+            f"{label} not found or not visible to you: " + ", ".join(sorted(str(m) for m in missing)),
         )
     removed = {target for target in current if target in visible_ids and target not in wanted}
 
@@ -1281,9 +1187,7 @@ async def ensure_workspace_kb(db: AsyncSession, workspace: Workspace, role: str)
     existing = await workspace_kb(db, workspace.id, role)
     if existing is not None:
         return existing
-    await db.execute(
-        select(Workspace.id).where(Workspace.id == workspace.id).with_for_update()
-    )
+    await db.execute(select(Workspace.id).where(Workspace.id == workspace.id).with_for_update())
     existing = await workspace_kb(db, workspace.id, role)
     if existing is not None:
         return existing
@@ -1300,10 +1204,7 @@ async def ensure_workspace_kb(db: AsyncSession, workspace: Workspace, role: str)
         owner_workspace_id=workspace.id,
         workspace_role=role,
         name=fit_copy_name(workspace.name, KnowledgeBase.__table__.c.name, suffix=f" — {label}"),
-        description=(
-            f"{label} of a workspace. Managed from the workspace: it is shared, "
-            "changed and deleted with it."
-        ),
+        description=(f"{label} of a workspace. Managed from the workspace: it is shared, changed and deleted with it."),
         embedding_model=embedding_model,
         is_internal=role == WORKSPACE_KB_CONVERSATIONS,
     )
@@ -1374,29 +1275,20 @@ async def purge_workspace_knowledge(db: AsyncSession, workspace: Workspace) -> i
     jobs of those documents (cancelled once the delete commits, never under its
     lock) and the files of export packages in object storage.
     """
-    from app.models.knowledge_base import KBExportPackage, KnowledgeBase, KnowledgeDocument
+    from app.models.knowledge_base import (KBExportPackage, KnowledgeBase,
+                                           KnowledgeDocument)
     from app.services.file_storage import file_storage
     from app.services.kb_helpers import cancel_document_jobs_after_commit
 
     owned = select(KnowledgeBase.id).where(KnowledgeBase.owner_workspace_id == workspace.id)
     doc_ids = (
-        (
-            await db.execute(
-                select(KnowledgeDocument.id).where(KnowledgeDocument.knowledge_base_id.in_(owned))
-            )
-        )
+        (await db.execute(select(KnowledgeDocument.id).where(KnowledgeDocument.knowledge_base_id.in_(owned))))
         .scalars()
         .all()
     )
     cancel_document_jobs_after_commit(db, doc_ids)
     objects = (
-        (
-            await db.execute(
-                select(KBExportPackage.s3_object_name).where(
-                    KBExportPackage.knowledge_base_id.in_(owned)
-                )
-            )
-        )
+        (await db.execute(select(KBExportPackage.s3_object_name).where(KBExportPackage.knowledge_base_id.in_(owned))))
         .scalars()
         .all()
     )

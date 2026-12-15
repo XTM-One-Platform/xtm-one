@@ -15,29 +15,19 @@ own tests.
 from datetime import UTC, datetime, timedelta
 
 import pytest
-
-from app.models.investigation import (
-    MAX_END_REASON_LENGTH,
-    MAX_STATUS_DETAIL_LENGTH,
-    MAX_SUBJECT_LENGTH,
-    Investigation,
-    InvestigationStep,
-)
-from app.services.investigation_state import (
-    InvalidStepTransitionError,
-    PlannedStep,
-    append_lead_step,
-    create_investigation,
-    duration_seconds,
-    finish_run,
-    mark_step_active,
-    mark_step_skipped,
-    plan_steps,
-    record_step_error,
-    record_step_result,
-    start_run,
-    summarize,
-)
+from app.models.investigation import (MAX_END_REASON_LENGTH,
+                                      MAX_STATUS_DETAIL_LENGTH,
+                                      MAX_SUBJECT_LENGTH, Investigation,
+                                      InvestigationStep)
+from app.services.investigation_state import (InvalidStepTransitionError,
+                                              PlannedStep, append_lead_step,
+                                              create_investigation,
+                                              duration_seconds, finish_run,
+                                              mark_step_active,
+                                              mark_step_skipped, plan_steps,
+                                              record_step_error,
+                                              record_step_result, start_run,
+                                              summarize)
 
 
 class _Result:
@@ -138,9 +128,7 @@ async def test_findings_produce_completed():
         evidence=[{"kind": "url", "label": "https://example.test/a", "href": "https://example.test/a"}],
     )
     assert status == "completed"
-    assert step.evidence == [
-        {"kind": "url", "label": "https://example.test/a", "href": "https://example.test/a"}
-    ]
+    assert step.evidence == [{"kind": "url", "label": "https://example.test/a", "href": "https://example.test/a"}]
 
 
 @pytest.mark.asyncio
@@ -519,9 +507,7 @@ async def test_an_over_long_status_detail_is_clamped_on_every_writer():
     long = "x" * (MAX_STATUS_DETAIL_LENGTH + 500)
 
     db, run, step = _StubSession(), _run(), _step()
-    await record_step_result(
-        db, run, step, findings_count=0, error_type="timeout", detail=long
-    )
+    await record_step_result(db, run, step, findings_count=0, error_type="timeout", detail=long)
     assert len(step.status_detail) == MAX_STATUS_DETAIL_LENGTH
 
     db, run, step = _StubSession(), _run(), _step()
@@ -534,9 +520,7 @@ async def test_an_over_long_end_reason_is_clamped():
     """The abort path builds this one out of an exception message, so it is the
     likeliest to be long and the least affordable to lose."""
     db, run = _StubSession(), _run()
-    await finish_run(
-        db, run, status="aborted", end_reason="y" * (MAX_END_REASON_LENGTH + 400)
-    )
+    await finish_run(db, run, status="aborted", end_reason="y" * (MAX_END_REASON_LENGTH + 400))
     assert len(run.end_reason) == MAX_END_REASON_LENGTH
 
 
@@ -545,9 +529,7 @@ async def test_a_short_value_is_left_exactly_as_it_is():
     """The clamp must not normalise, pad or otherwise touch a value that fits —
     a truncation that fires early would silently corrupt the common case."""
     db, run, step = _StubSession(), _run(), _step()
-    await record_step_result(
-        db, run, step, findings_count=0, error_type="timeout", detail="no response"
-    )
+    await record_step_result(db, run, step, findings_count=0, error_type="timeout", detail="no response")
     assert step.status_detail == "no response"
 
     db, run, step = _StubSession(), _run(), _step()
@@ -561,7 +543,4 @@ def test_the_limits_are_read_off_the_columns_they_protect():
     behind."""
     assert Investigation.__table__.c.subject_value.type.length == MAX_SUBJECT_LENGTH
     assert Investigation.__table__.c.end_reason.type.length == MAX_END_REASON_LENGTH
-    assert (
-        InvestigationStep.__table__.c.status_detail.type.length
-        == MAX_STATUS_DETAIL_LENGTH
-    )
+    assert InvestigationStep.__table__.c.status_detail.type.length == MAX_STATUS_DETAIL_LENGTH

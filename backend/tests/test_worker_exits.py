@@ -16,9 +16,9 @@ import os
 import tempfile
 
 import pytest
-
 from app.core import launch_marker, worker_exits
-from app.core.worker_exits import register_worker_and_report_lost, unregister_worker
+from app.core.worker_exits import (register_worker_and_report_lost,
+                                   unregister_worker)
 
 LAUNCH = "0123456789abcdef0123456789abcdef"
 OWN_START = 4242

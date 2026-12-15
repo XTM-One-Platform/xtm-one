@@ -8,17 +8,11 @@ guesses.
 """
 
 import pytest
-
-from app.services.investigation_packs import (
-    WEB_GENERAL,
-    SourceDefinition,
-    SourcePack,
-    UnknownSourcePackError,
-    classify_subject,
-    get_pack,
-    plan_for,
-    recommend_packs,
-)
+from app.services.investigation_packs import (WEB_GENERAL, SourceDefinition,
+                                              SourcePack,
+                                              UnknownSourcePackError,
+                                              classify_subject, get_pack,
+                                              plan_for, recommend_packs)
 
 
 @pytest.mark.parametrize(
@@ -267,8 +261,7 @@ def test_these_are_domains(subject):
 )
 def test_these_are_not_domains(subject):
     assert classify_subject(subject) != "domain", (
-        f"{subject!r} classified as a domain; a wrong type spends the whole "
-        "budget on sources that cannot answer"
+        f"{subject!r} classified as a domain; a wrong type spends the whole budget on sources that cannot answer"
     )
 
 
@@ -276,9 +269,5 @@ def test_the_three_rdap_sources_are_distinguishable_by_name():
     """They are never in one run — `plan_for` filters by the run's single
     subject type — but the same name against three different endpoints is
     still ambiguous to anyone comparing two runs."""
-    names = {
-        s.name
-        for s in WEB_GENERAL.sources
-        if s.url_template.startswith("https://rdap.org/")
-    }
+    names = {s.name for s in WEB_GENERAL.sources if s.url_template.startswith("https://rdap.org/")}
     assert len(names) == 3, f"RDAP sources must not share a display name: {names}"

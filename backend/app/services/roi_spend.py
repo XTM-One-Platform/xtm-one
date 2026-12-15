@@ -43,9 +43,8 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.services import roi
+from sqlalchemy.ext.asyncio import AsyncSession
 
 #: Where the AI cost of a report comes from, as the Value page's footnote and the exports name it.
 COST_SOURCE = "llm_analytics_by_agent"

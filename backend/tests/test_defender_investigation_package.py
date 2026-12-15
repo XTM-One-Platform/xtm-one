@@ -18,7 +18,6 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-
 from app.integrations.providers import defender
 from app.llm.base import FileRef
 from app.services import integration_tools, web_fetch
@@ -155,7 +154,9 @@ async def test_a_package_over_the_cap_keeps_only_its_link(api, monkeypatch):
     persisted = Persisted()
     api.on(MDE, "/api/machineactions/A1", _json(_action()))
     api.on(MDE, "/api/machineactions/A1/GetPackageUri", _json({"value": SAS}))
-    api.on(SAS_HOST, "/safedownload/WDATP_Investigation_Package.zip", httpx.Response(200, content=b"P" * (1024 * 1024 + 1)))
+    api.on(
+        SAS_HOST, "/safedownload/WDATP_Investigation_Package.zip", httpx.Response(200, content=b"P" * (1024 * 1024 + 1))
+    )
 
     result = await _call(_executor(persist_file_fn=persisted), action_id="A1")
 

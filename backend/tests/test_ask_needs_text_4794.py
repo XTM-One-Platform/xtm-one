@@ -16,17 +16,13 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from fastapi import HTTPException
-
-from app.services.decision_ask import (
-    NEEDS_TEXT_MESSAGE,
-    cut_warnings,
-    needs_text,
-    normalize_ask,
-    typed_value_warning,
-)
-from app.services.decision_cards import missing_typed_value, text_field_hint, typed_option
+from app.services.decision_ask import (NEEDS_TEXT_MESSAGE, cut_warnings,
+                                       needs_text, normalize_ask,
+                                       typed_value_warning)
+from app.services.decision_cards import (missing_typed_value, text_field_hint,
+                                         typed_option)
 from app.services.decision_router import run_response
+from fastapi import HTTPException
 
 
 def _ask(raw: dict[str, Any]) -> dict[str, Any]:

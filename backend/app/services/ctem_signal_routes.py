@@ -32,14 +32,10 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.models.ctem_signal_route import ALL_INTEGRATIONS
-from app.services.ctem_signal_sources import (
-    INVENTORY_PASS,
-    PATH_SOURCES,
-    _key_tuple,
-    parse_excluded,
-    parse_excluded_integrations,
-    source_key,
-)
+from app.services.ctem_signal_sources import (INVENTORY_PASS, PATH_SOURCES,
+                                              _key_tuple, parse_excluded,
+                                              parse_excluded_integrations,
+                                              source_key)
 
 #: The providers whose sources need no integration: XTM One's own records (the inventory evaluation).
 NO_INTEGRATION_PROVIDERS: frozenset[str] = frozenset({INVENTORY_PASS[0]})

@@ -67,9 +67,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select, text
-
 from app.core.utils import format_exception_message
+from sqlalchemy import select, text
 
 logger = logging.getLogger(__name__)
 
@@ -183,9 +182,8 @@ def unowned_dated_clause(now: datetime | None = None) -> Any:
     cards already past due (``work_item._waits_for_person_clause``); without, every such card,
     due or not yet (the fold and the boot repair, which act before the due date).
     """
-    from sqlalchemy import and_
-
     from app.models.work_item import WorkItem
+    from sqlalchemy import and_
 
     due = WorkItem.due_at.isnot(None) if now is None else WorkItem.due_at < now
     return and_(WorkItem.owner_agent_id.is_(None), WorkItem.status == "open", due)
@@ -193,9 +191,8 @@ def unowned_dated_clause(now: datetime | None = None) -> Any:
 
 def waits_for_a_person_clause() -> Any:
     """SQL twin of :func:`waits_for_a_person`: ``needs_human``, or :func:`unowned_dated_clause`."""
-    from sqlalchemy import or_
-
     from app.models.work_item import WorkItem
+    from sqlalchemy import or_
 
     return or_(WorkItem.needs_human.is_(True), unowned_dated_clause())
 
@@ -240,7 +237,8 @@ async def case_of_key(db: Any, key: object, payload: object = None) -> uuid.UUID
     """
     from app.models.ctem_case import CtemCase
     from app.models.work_item import WorkItem
-    from app.services.fleet_health_cards import PAST_DUE_CARD_SEGMENT, is_past_due_card
+    from app.services.fleet_health_cards import (PAST_DUE_CARD_SEGMENT,
+                                                 is_past_due_card)
     from app.services.work_item_ctem_case import case_id_of
 
     direct = case_id_of(key, payload)
@@ -293,9 +291,8 @@ async def open_case_decisions(db: Any, case_id: uuid.UUID) -> list[Any]:
     Read by the key (``ctem:<what>:<case id>``), the payload naming the case, and the rule production
     change decisions listing it; a decision naming its case only in its payload is found too.
     """
-    from sqlalchemy import String, cast, or_
-
     from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
+    from sqlalchemy import String, cast, or_
 
     rows = (
         (
@@ -442,7 +439,8 @@ def _with_folded_line(ask: object, artefacts: Sequence[Mapping[str, Any]]) -> ob
     The card's context keeps its cap; ``context_full`` (#2800) carries the line, the decision's
     own whole context, then each folded draft, so the person reads the texts they approve.
     """
-    from app.services.decision_ask import FULL_CONTEXT_FIELD, MAX_FULL_CONTEXT_CHARS
+    from app.services.decision_ask import (FULL_CONTEXT_FIELD,
+                                           MAX_FULL_CONTEXT_CHARS)
 
     line = folded_context_line(artefacts)
     if not isinstance(ask, Mapping) or line is None:
@@ -651,7 +649,8 @@ async def refile_folded_changes(db: Any, decision: Any, *, now: datetime) -> lis
     listing what the answer decided and what was re-filed. Once per key
     (:data:`FOLDED_SETTLED_KEY`); a key already open as a card is left to it.
     """
-    from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WORK_ITEM_TERMINAL_STATUSES, WorkItem
+    from app.models.work_item import (WORK_ITEM_OPEN_STATUSES,
+                                      WORK_ITEM_TERMINAL_STATUSES, WorkItem)
 
     if decision is None or decision.status not in WORK_ITEM_TERMINAL_STATUSES:
         return []
@@ -804,9 +803,8 @@ async def refile_after_decision(decision_id: object, *, now: datetime | None = N
 
 async def refile_ended_decisions(db: Any, *, now: datetime) -> list[Any]:
     """Boot repair (#5611): the ended ``ctem:`` decisions still holding unsettled folded changes. The caller commits."""
-    from sqlalchemy import String, cast
-
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
+    from sqlalchemy import String, cast
 
     decisions = (
         (
@@ -890,10 +888,9 @@ async def absorb_joined_case(decision_id: object, case_id: object, *, now: datet
 
 async def _absorb_case(db: Any, decision: Any, case_id: uuid.UUID, now: datetime) -> int:
     """The open cards of *case_id* folded into *decision*; how many (:func:`absorb_into_new_decision`)."""
-    from sqlalchemy import String, cast
-
     from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
     from app.services.fleet_health_cards import card_in_hand
+    from sqlalchemy import String, cast
 
     rows = (
         (
@@ -1073,9 +1070,8 @@ async def restore_folded_artefacts(db: Any) -> int:
     with no :data:`FOLDED_ARTEFACTS_KEY` entry yet is read back from the card the platform
     cancelled under that key and kept whole on the decision.
     """
-    from sqlalchemy import String, cast
-
     from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
+    from sqlalchemy import String, cast
 
     decisions = (
         (
@@ -1221,7 +1217,8 @@ async def reword_rule_decisions(db: Any, *, now: datetime) -> int:
     """
     from app.models.ctem_case import CtemCase
     from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
-    from app.services.builtin_tools.ctem_cases import PRODUCTION_CHANGE_RULE_PREFIX, rule_change_texts
+    from app.services.builtin_tools.ctem_cases import (
+        PRODUCTION_CHANGE_RULE_PREFIX, rule_change_texts)
     from app.services.fleet_health_cards import card_in_hand
 
     rows = (

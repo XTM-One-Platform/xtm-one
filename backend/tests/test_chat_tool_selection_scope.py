@@ -17,7 +17,8 @@ import uuid
 
 import pytest
 
-from .test_chat_web_steering import _patch_general_chat, _send, fake_rl, ws_env  # noqa: F401
+from .test_chat_web_steering import (_patch_general_chat, _send,  # noqa: F401
+                                     fake_rl, ws_env)
 
 
 def _recording(calls: list[dict]):
@@ -99,7 +100,7 @@ async def test_an_agent_conversation_saves_its_selection(monkeypatch, ws_env):  
     # Committed before the agent runs, not left to the turn's first autoflush.
     timeline = ws_env.timeline
     saved_at = timeline.index(("selection saved",))
-    assert ("commit",) in timeline[saved_at:timeline.index(("agent ran",))]
+    assert ("commit",) in timeline[saved_at : timeline.index(("agent ran",))]
 
 
 @pytest.mark.asyncio
@@ -138,7 +139,8 @@ def test_a_rest_send_folded_into_a_running_turn_keeps_the_saved_selection(monkey
     from app.api.v1 import chat as chat_api
     from app.services import chat_turn_guard
 
-    from .test_malformed_conversation_id import _client, _conversation_url, _FakeDB, _user
+    from .test_malformed_conversation_id import (_client, _conversation_url,
+                                                 _FakeDB, _user)
 
     user = _user()
     conversation = SimpleNamespace(

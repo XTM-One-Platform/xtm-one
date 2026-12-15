@@ -15,10 +15,10 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from sqlalchemy.dialects import postgresql
-
-from app.services import ctem_pass_runs, ctem_signals
+from app.services import ctem_pass_runs
 from app.services import ctem_signal_inbox_metrics as metrics
+from app.services import ctem_signals
+from sqlalchemy.dialects import postgresql
 
 NOW = datetime(2026, 12, 8, 12, 0, tzinfo=UTC)
 
@@ -332,12 +332,8 @@ async def test_a_steady_or_small_source_never_alerts(redis: _Redis) -> None:
 
 
 async def test_the_pass_outcomes_answer_the_inbox_summary(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import (
-        ctem_attack_surface,
-        ctem_evidence_health,
-        ctem_inventory_staleness,
-        ctem_signal_inbox,
-    )
+    from app.services import (ctem_attack_surface, ctem_evidence_health,
+                              ctem_inventory_staleness, ctem_signal_inbox)
     from app.services.builtin_tools import ctem_admin
 
     async def none(*_a: Any, **_k: Any) -> Any:

@@ -15,7 +15,6 @@ import uuid
 from pathlib import Path
 
 import pytest
-
 from app.services.agent_failure_pool import _cause_breakdown
 from app.services.failure_causes import FailureCause
 from tests.ast_helpers import call_lines, function_node
@@ -107,9 +106,7 @@ def test_an_overshoot_is_clamped_rather_than_shown_negative():
     breakdown can transiently run ahead of a total that has not flushed yet.
     The parts are capped at the headline they decompose, the smallest causes
     trimmed first, so the card never shows more causes than credits."""
-    assert _cause_breakdown({"provider_overloaded": 9}, 4) == [
-        {"cause": "provider_overloaded", "count": 4}
-    ]
+    assert _cause_breakdown({"provider_overloaded": 9}, 4) == [{"cause": "provider_overloaded", "count": 4}]
     assert _cause_breakdown({"a": 5, "b": 3, "c": 1}, 6) == [
         {"cause": "a", "count": 5},
         {"cause": "b", "count": 1},
@@ -223,10 +220,7 @@ _FREE_COUNTER = "quota:usage:user:agentic_free_refund:_total:2026:agent"
 
 @pytest.mark.asyncio
 async def test_a_cause_is_tallied_under_its_window_kind_and_user():
-    from app.services.quota import (
-        _record_refund_cause,
-        _refund_cause_key,
-    )
+    from app.services.quota import _record_refund_cause, _refund_cause_key
 
     redis = _FakeRedis()
     redis.store.update({_POOL_COUNTER: 2, _FREE_COUNTER: 1})
@@ -346,12 +340,11 @@ async def test_the_breakdown_sums_the_users_it_is_asked_about(monkeypatch):
         return redis
 
     monkeypatch.setattr(quota_mod, "redis_client", _redis)
-    assert await quota_mod.read_refund_causes(
-        "agentic_failure_pool", "2026", user_ids=[str(_USER)]
-    ) == {"unknown": 3, "tool_error": 1}
-    assert await quota_mod.read_refund_causes("agentic_failure_pool", "2026") == {
-        "unknown": 1
+    assert await quota_mod.read_refund_causes("agentic_failure_pool", "2026", user_ids=[str(_USER)]) == {
+        "unknown": 3,
+        "tool_error": 1,
     }
+    assert await quota_mod.read_refund_causes("agentic_failure_pool", "2026") == {"unknown": 1}
 
 
 @pytest.mark.asyncio
@@ -363,9 +356,7 @@ async def test_the_breakdown_read_is_batched(monkeypatch):
     redis = _FakeRedis()
     users = [uuid.uuid4() for _ in range(5)]
     for user in users:
-        redis.hashes[quota_mod._refund_cause_key("agentic_free_refund", "2026", user)] = {
-            "provider_unreachable": 1
-        }
+        redis.hashes[quota_mod._refund_cause_key("agentic_free_refund", "2026", user)] = {"provider_unreachable": 1}
     batches: list[int] = []
 
     class _CountingPipeline(_FakePipeline):
@@ -380,9 +371,9 @@ async def test_the_breakdown_read_is_batched(monkeypatch):
 
     monkeypatch.setattr(quota_mod, "redis_client", _redis)
     monkeypatch.setattr(quota_mod, "_CAUSE_KEY_BATCH", 2)
-    assert await quota_mod.read_refund_causes(
-        "agentic_free_refund", "2026", user_ids=users
-    ) == {"provider_unreachable": 5}
+    assert await quota_mod.read_refund_causes("agentic_free_refund", "2026", user_ids=users) == {
+        "provider_unreachable": 5
+    }
     # The epochs (the platform's plus five users'), then the tallies (the
     # platform-wide one plus five users'), two at a time.
     assert batches == [2, 2, 2, 2, 2, 2]
@@ -413,9 +404,7 @@ async def test_non_integer_tally_values_are_skipped(monkeypatch):
         return redis
 
     monkeypatch.setattr(quota_mod, "redis_client", _redis)
-    assert await quota_mod.read_refund_causes("agentic_failure_pool", "2026") == {
-        "provider_overloaded": 3
-    }
+    assert await quota_mod.read_refund_causes("agentic_failure_pool", "2026") == {"provider_overloaded": 3}
 
 
 # ── The cause reaches the refund API ─────────────────────────────────────────
@@ -458,9 +447,7 @@ async def test_the_free_refund_forwards_its_cause(monkeypatch):
     monkeypatch.setattr(quota_mod, "refund_agentic_usage", _refund)
     # One free credit counted in the window, while the user's epoch is 2.
     monkeypatch.setattr(quota_mod, "_count_free_credit", lambda *_a, **_k: _coro((1, 2)))
-    monkeypatch.setattr(
-        "app.services.agent_failure_pool.resolve_pool_window", _resolve_pool_window
-    )
+    monkeypatch.setattr("app.services.agent_failure_pool.resolve_pool_window", _resolve_pool_window)
 
     user_id, agent_id = uuid.uuid4(), uuid.uuid4()
     granted = await quota_mod._apply_free_refund(
@@ -524,8 +511,7 @@ def test_the_cause_hash_never_breaks_the_quota_flush():
             _refund_cause_key(usage_type, "2026", _USER),
         ):
             assert not key.startswith(_USAGE_PREFIX), (
-                f"{key} sits in the string-only counter keyspace; the quota "
-                "flush will GET it and die on WRONGTYPE"
+                f"{key} sits in the string-only counter keyspace; the quota flush will GET it and die on WRONGTYPE"
             )
 
 
@@ -536,11 +522,8 @@ def test_the_cause_hash_is_not_swept_by_the_counter_sweep():
     redundant AND the flush is broken."""
     import fnmatch
 
-    from app.services.quota import (
-        _POOL_USAGE_TYPE,
-        _USAGE_PREFIX,
-        _refund_cause_key,
-    )
+    from app.services.quota import (_POOL_USAGE_TYPE, _USAGE_PREFIX,
+                                    _refund_cause_key)
 
     sweep = f"{_USAGE_PREFIX}*:{_POOL_USAGE_TYPE}:*"
     assert not fnmatch.fnmatch(_refund_cause_key(_POOL_USAGE_TYPE, "2026"), sweep)
@@ -552,7 +535,8 @@ async def test_a_recharge_clears_the_pool_breakdown():
     """After a support-code recharge the pool total is zero, so its breakdown
     must be too — otherwise the card shows a full pre-recharge decomposition
     against a zeroed headline."""
-    from app.services.quota import _POOL_USAGE_TYPE, _refund_cause_key, clear_refund_causes
+    from app.services.quota import (_POOL_USAGE_TYPE, _refund_cause_key,
+                                    clear_refund_causes)
 
     redis = _FakeRedis()
     redis.hashes[_refund_cause_key(_POOL_USAGE_TYPE, "2026")] = {"provider_overloaded": 4}
@@ -582,9 +566,7 @@ async def test_a_recharge_deletes_the_tallies_in_bounded_batches(monkeypatch):
 
     redis = _FakeRedis()
     for _ in range(5):
-        redis.hashes[
-            quota_mod._refund_cause_key(quota_mod._POOL_USAGE_TYPE, "2026", uuid.uuid4())
-        ] = {"tool_error": 1}
+        redis.hashes[quota_mod._refund_cause_key(quota_mod._POOL_USAGE_TYPE, "2026", uuid.uuid4())] = {"tool_error": 1}
     monkeypatch.setattr(quota_mod, "_CAUSE_KEY_BATCH", 2)
 
     assert await quota_mod.clear_refund_causes(redis, quota_mod._POOL_USAGE_TYPE) == 5
@@ -601,9 +583,7 @@ async def test_the_tallies_go_while_the_scan_runs(monkeypatch):
 
     redis = _FakeRedis()
     for _ in range(5):
-        redis.hashes[
-            quota_mod._refund_cause_key(quota_mod._POOL_USAGE_TYPE, "2026", uuid.uuid4())
-        ] = {"tool_error": 1}
+        redis.hashes[quota_mod._refund_cause_key(quota_mod._POOL_USAGE_TYPE, "2026", uuid.uuid4())] = {"tool_error": 1}
     events: list[str] = []
     scan, delete = redis.scan_iter, redis.delete
 
@@ -623,9 +603,7 @@ async def test_the_tallies_go_while_the_scan_runs(monkeypatch):
     assert events[:3] == ["scanned", "scanned", "deleted 2"]
 
     for window in ("2024", "2025", "2026"):
-        redis.hashes[
-            quota_mod._refund_cause_key(quota_mod._POOL_USAGE_TYPE, window, _USER)
-        ] = {"tool_error": 1}
+        redis.hashes[quota_mod._refund_cause_key(quota_mod._POOL_USAGE_TYPE, window, _USER)] = {"tool_error": 1}
     events.clear()
 
     assert await quota_mod.forget_user_refund_causes(redis, _USER) == 3
@@ -637,12 +615,9 @@ async def test_forgetting_a_user_leaves_everyone_else_alone():
     """A quota reset forgets the user's own tallies (every window, both kinds)
     and the platform-wide tally of the windows it removed credits from - which
     cannot say whose its causes were - and nothing else."""
-    from app.services.quota import (
-        _FREE_REFUND_USAGE_TYPE,
-        _POOL_USAGE_TYPE,
-        _refund_cause_key,
-        forget_user_refund_causes,
-    )
+    from app.services.quota import (_FREE_REFUND_USAGE_TYPE, _POOL_USAGE_TYPE,
+                                    _refund_cause_key,
+                                    forget_user_refund_causes)
 
     redis = _FakeRedis()
     kept = {
@@ -659,9 +634,7 @@ async def test_forgetting_a_user_leaves_everyone_else_alone():
     redis.hashes.update(kept)
     redis.hashes.update(gone)
 
-    removed = await forget_user_refund_causes(
-        redis, _USER, {(_POOL_USAGE_TYPE, "2026")}
-    )
+    removed = await forget_user_refund_causes(redis, _USER, {(_POOL_USAGE_TYPE, "2026")})
 
     assert redis.hashes == kept
     assert removed == len(gone)
@@ -672,12 +645,7 @@ async def test_forgetting_never_fails_the_reset():
     """The counters are already deleted by this point: the reset must finish."""
     from app.services.quota import _POOL_USAGE_TYPE, forget_user_refund_causes
 
-    assert (
-        await forget_user_refund_causes(
-            _FakeRedis(fail=True), _USER, {(_POOL_USAGE_TYPE, "2026")}
-        )
-        == 0
-    )
+    assert await forget_user_refund_causes(_FakeRedis(fail=True), _USER, {(_POOL_USAGE_TYPE, "2026")}) == 0
 
 
 @pytest.mark.asyncio

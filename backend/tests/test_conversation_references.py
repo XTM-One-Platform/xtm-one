@@ -8,14 +8,9 @@ import json
 import uuid
 
 from app.services.conversation_references import (
-    CONVERSATION_REFS_META_KEY,
-    ReferencedConversation,
-    ReferenceResolution,
-    conversation_reference_key,
-    parse_referenced_conversation_ids,
-    read_conversation_refs,
-    with_conversation_refs,
-)
+    CONVERSATION_REFS_META_KEY, ReferencedConversation, ReferenceResolution,
+    conversation_reference_key, parse_referenced_conversation_ids,
+    read_conversation_refs, with_conversation_refs)
 
 
 def test_a_key_is_the_title_as_a_slug():
@@ -40,8 +35,13 @@ def _resolution(cid: uuid.UUID) -> ReferenceResolution:
     return ReferenceResolution(
         references=[
             ReferencedConversation(
-                id=cid, title="Q3 threat report", key="q3-threat-report", is_own=True,
-                owner_name=None, agent_name=None, updated_at=None,
+                id=cid,
+                title="Q3 threat report",
+                key="q3-threat-report",
+                is_own=True,
+                owner_name=None,
+                agent_name=None,
+                updated_at=None,
             )
         ]
     )
@@ -60,7 +60,12 @@ def test_the_references_join_a_message_s_metadata_and_read_back_validated():
     # and a key that is not a slug is rebuilt from the title.
     assert read_conversation_refs({CONVERSATION_REFS_META_KEY: "x"}) == []
     assert read_conversation_refs(
-        {CONVERSATION_REFS_META_KEY: [{"conversation_id": "nope"}, {"conversation_id": str(cid), "title": "A B", "key": "<b>"}]}
+        {
+            CONVERSATION_REFS_META_KEY: [
+                {"conversation_id": "nope"},
+                {"conversation_id": str(cid), "title": "A B", "key": "<b>"},
+            ]
+        }
     ) == [{"conversation_id": str(cid), "title": "A B", "key": "a-b"}]
 
 
@@ -69,9 +74,8 @@ def test_references_next_to_approval_decisions_are_refused():
     references it would carry have nowhere to be recorded and the brief nowhere
     to be read: refused, like files, rather than dropped."""
     import pytest
-    from pydantic import ValidationError
-
     from app.api.v1.chat import SendMessageRequest
+    from pydantic import ValidationError
 
     decisions = [{"tool_call_id": "a", "decision": "approve"}]
     with pytest.raises(ValidationError, match="approval decision"):

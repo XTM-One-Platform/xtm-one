@@ -9,14 +9,16 @@ switches are read off a real ``platform_settings`` row.
 from __future__ import annotations
 
 import pytest
-from sqlalchemy import func, select
-
 from app.models.llm_trace import LLMScore, LLMSpan, LLMTrace
 from app.models.platform_settings import PlatformSettings
-from app.services.trace_switches import DEFAULT_TRACE_SWITCHES, publish_trace_switches, read_trace_switches
+from app.services.trace_switches import (DEFAULT_TRACE_SWITCHES,
+                                         publish_trace_switches,
+                                         read_trace_switches)
 from app.services.tracing.local_sink import LocalPGSink
+from sqlalchemy import func, select
 from tests.test_provisioning_postgres import _temp_database
-from tests.test_trace_switches import PAYLOADS_OFF, STORAGE_OFF, _tool_span, _trace
+from tests.test_trace_switches import (PAYLOADS_OFF, STORAGE_OFF, _tool_span,
+                                       _trace)
 
 pytestmark = pytest.mark.integration
 

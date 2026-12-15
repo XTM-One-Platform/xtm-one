@@ -9,12 +9,11 @@ which case applies.
 
 from __future__ import annotations
 
-from app.integrations.providers.openaev import build_tools, expectations, injects, simulations
+from app.integrations.providers.openaev import (build_tools, expectations,
+                                                injects, simulations)
 from app.integrations.providers.openaev._common import (
-    _fmt_expectation_results_by_type,
-    _inject_row_executed,
-    _simulation_no_results_message,
-)
+    _fmt_expectation_results_by_type, _inject_row_executed,
+    _simulation_no_results_message)
 from app.tools.base import CallableToolExecutor, ToolCall
 
 TOKEN = "https://demo.openaev.io||test-token"

@@ -22,12 +22,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
-from tests.test_integration_admin_oauth_credentials import (
-    _client,
-    _create,
-    _FakeDb,
-)
+from tests.test_integration_admin_oauth_credentials import (_client, _create,
+                                                            _FakeDb)
 
 BACKEND = Path(__file__).resolve().parent.parent
 V1 = BACKEND / "app" / "api" / "v1"

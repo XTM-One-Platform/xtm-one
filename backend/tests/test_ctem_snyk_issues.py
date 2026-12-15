@@ -10,7 +10,6 @@ from typing import Any
 
 import httpx
 import pytest
-
 from app.services import ctem_signal_sources as sources
 from app.services import ctem_signals
 from app.services import ctem_snyk_issues as snyk

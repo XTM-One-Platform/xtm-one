@@ -9,19 +9,16 @@ client_secret) are Fernet-encrypted before storage.
 import uuid
 from datetime import UTC, datetime
 
+from app.core.database import Base
 from sqlalchemy import Boolean, DateTime, String, Text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
 
 
 class SSOConfig(Base):
     __tablename__ = "sso_config"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
 
     # ── OpenID Connect ──────────────────────────────────────────────
     oidc_enabled: Mapped[bool] = mapped_column(Boolean, default=False)

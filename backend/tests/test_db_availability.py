@@ -17,19 +17,16 @@ from typing import Any
 import asyncpg
 import httpx
 import pytest
+from app.core import db_availability
+from app.core.db_availability import (DATABASE_UNAVAILABLE_RETRY_AFTER_SECONDS,
+                                      connect_with_retry,
+                                      database_unavailable_reason,
+                                      install_database_unavailable_handler,
+                                      is_transient_connect_error,
+                                      retrying_connect)
 from fastapi import FastAPI
 from sqlalchemy import exc as sa_exc
 from sqlalchemy.ext.asyncio import create_async_engine
-
-from app.core import db_availability
-from app.core.db_availability import (
-    DATABASE_UNAVAILABLE_RETRY_AFTER_SECONDS,
-    connect_with_retry,
-    database_unavailable_reason,
-    install_database_unavailable_handler,
-    is_transient_connect_error,
-    retrying_connect,
-)
 
 
 @pytest.mark.parametrize(

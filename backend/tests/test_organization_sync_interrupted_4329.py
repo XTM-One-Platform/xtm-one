@@ -17,10 +17,9 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from sqlalchemy.exc import InterfaceError, PendingRollbackError
-
 from app.models.organization_profile import OrganizationContextSync
 from app.services.inventory import sync as osync
+from sqlalchemy.exc import InterfaceError, PendingRollbackError
 
 NOW = datetime(2026, 12, 8, 15, 21, tzinfo=UTC)
 

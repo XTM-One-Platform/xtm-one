@@ -20,11 +20,9 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-import pytest
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-
 import app.core.database as database
 import app.models  # noqa: F401 - registers every table on Base.metadata
+import pytest
 from app.a2a.partner_scope import PartnerPrincipal, partner_task_scope
 from app.models.a2a import A2AContext, A2AExposure, A2ATask
 from app.models.agent import Agent
@@ -32,6 +30,7 @@ from app.models.assignment import AssignmentRun
 from app.models.user import User
 from app.services.builtin_tools import build_agent_builder_tool
 from app.tools.base import ToolCall
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

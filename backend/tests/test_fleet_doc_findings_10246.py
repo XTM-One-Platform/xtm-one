@@ -14,17 +14,13 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import fleet_doc_generation as gen
-from app.services.fleet_doc_findings import (
-    FINDINGS_MAX,
-    clean_findings,
-    dismissal_record,
-    is_meta_comment,
-    move_meta_comments,
-    visible_findings,
-)
-from app.services.fleet_docs import DOC_SECTIONS, documentation_history, documentation_view, save_documentation
+from app.services.fleet_doc_findings import (FINDINGS_MAX, clean_findings,
+                                             dismissal_record, is_meta_comment,
+                                             move_meta_comments,
+                                             visible_findings)
+from app.services.fleet_docs import (DOC_SECTIONS, documentation_history,
+                                     documentation_view, save_documentation)
 from app.services.fleets import FleetActionRefusedError
 
 # The two sentences of the CEO Office fleet's version 8 Sam pointed at (9 Nov 2026).

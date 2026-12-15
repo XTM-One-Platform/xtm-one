@@ -29,13 +29,13 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.config import settings
 from app.models.runner import Runner
 from app.models.training import TrainingComponent
-from app.services.runners import authorize_command, is_runner_online, runner_version_below
+from app.services.runners import (authorize_command, is_runner_online,
+                                  runner_version_below)
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -247,9 +247,7 @@ async def auto_update_sweep(now: datetime | None = None) -> int:
     sent = 0
     async with async_session() as db:
         rows = (
-            await db.execute(
-                select(TrainingComponent, Runner).join(Runner, Runner.id == TrainingComponent.runner_id)
-            )
+            await db.execute(select(TrainingComponent, Runner).join(Runner, Runner.id == TrainingComponent.runner_id))
         ).all()
         for component, runner in rows:
             if not is_runner_online(runner, now) or not _due_for_auto_update(component, release, now):

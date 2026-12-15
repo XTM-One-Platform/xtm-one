@@ -48,23 +48,16 @@ from typing import Any
 from urllib.parse import urlparse
 
 import httpx
-
 from app.core.egress import egress_client
 from app.core.utils import is_valid_uuid
 from app.integrations.base import BaseIntegration, OAuthDefaults
-from app.integrations.file_delivery import (
-    SEALED_ARCHIVE_PASSWORD,
-    PersistFileFn,
-    deliver_file,
-    deliver_live_artefact,
-    fetch_file,
-    uploaded_file_answer,
-)
-from app.integrations.http import (
-    format_entity_list,
-    safe_request,
-)
-from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.integrations.file_delivery import (SEALED_ARCHIVE_PASSWORD,
+                                            PersistFileFn, deliver_file,
+                                            deliver_live_artefact, fetch_file,
+                                            uploaded_file_answer)
+from app.integrations.http import format_entity_list, safe_request
+from app.tools.base import (CallableToolExecutor, FileContext, ToolDefinition,
+                            ToolResult)
 
 logger = logging.getLogger(__name__)
 
@@ -273,9 +266,7 @@ def _format_artifacts(analysis: dict) -> list[str]:
     content = _as_dict(analysis.get("content"))
     reports = _as_dict(analysis.get("reports"))
     lines: list[str] = []
-    formats = " | ".join(
-        f"{key} {reports[key]}" for key in ("HTML", "STIX", "MISP", "IOC") if reports.get(key)
-    )
+    formats = " | ".join(f"{key} {reports[key]}" for key in ("HTML", "STIX", "MISP", "IOC") if reports.get(key))
     if formats:
         lines.append(f"Reports: {formats}")
     for label, key in (("PCAP", "pcap"), ("SSL keys", "sslkeys"), ("Video", "video")):
@@ -293,13 +284,9 @@ def _format_artifacts(analysis: dict) -> list[str]:
         )
     main = _as_dict(content.get("mainObject"))
     if main.get("type") == "file" and main.get("permanentUrl"):
-        lines.append(
-            f"Sample (ZIP, password '{SEALED_ARCHIVE_PASSWORD}'): {main['permanentUrl']}"
-        )
+        lines.append(f"Sample (ZIP, password '{SEALED_ARCHIVE_PASSWORD}'): {main['permanentUrl']}")
     if lines:
-        lines.append(
-            "Store any of them as a file with download_anyrun_analysis_file(task_uuid, artifact)."
-        )
+        lines.append("Store any of them as a file with download_anyrun_analysis_file(task_uuid, artifact).")
     return lines
 
 
@@ -329,11 +316,7 @@ def _format_report(payload: dict) -> str:
         lines.append(f"Object: {obj_type or '?'} {_trunc(obj_name, 120)}".strip())
     hashes = _as_dict(main.get("hashes"))
     if hashes:
-        parts = [
-            f"{algo}: {hashes[algo]}"
-            for algo in ("md5", "sha1", "sha256")
-            if hashes.get(algo)
-        ]
+        parts = [f"{algo}: {hashes[algo]}" for algo in ("md5", "sha1", "sha256") if hashes.get(algo)]
         if parts:
             lines.append("Hashes: " + " | ".join(parts))
 
@@ -368,10 +351,7 @@ def _format_report(payload: dict) -> str:
             level = _coerce_threat_level(p_verdict.get("threatLevel"))
             if level is not None and level > 0:
                 flagged += 1
-        lines.append(
-            f"Processes: {len(processes)} observed"
-            + (f" ({flagged} flagged)" if flagged else "")
-        )
+        lines.append(f"Processes: {len(processes)} observed" + (f" ({flagged} flagged)" if flagged else ""))
 
     # IOC / network counters when present.
     counters = analysis.get("counters") or {}
@@ -391,9 +371,7 @@ def _format_report(payload: dict) -> str:
 
     lines.append(f"Interactive report: {_task_link(uuid)}")
     lines.extend(_format_artifacts(analysis))
-    lines.append(
-        "Use get_anyrun_analysis_iocs with this UUID to pull the extracted IOCs."
-    )
+    lines.append("Use get_anyrun_analysis_iocs with this UUID to pull the extracted IOCs.")
     return "\n".join(lines)
 
 
@@ -543,9 +521,7 @@ def build_tools(
     # 1. SANDBOX READS
     # ══════════════════════════════════════════════════════════════════════
 
-    async def list_anyrun_analyses(
-        team: bool = False, skip: int = 0, limit: int = 25
-    ) -> str:
+    async def list_anyrun_analyses(team: bool = False, skip: int = 0, limit: int = 25) -> str:
         """List recent submissions from the analysis history (task UUID + verdict)."""
         params = {
             "team": "true" if team else "false",
@@ -593,9 +569,7 @@ def build_tools(
             payload = resp.json() or {}
         return _format_report(payload)
 
-    async def get_anyrun_analysis_iocs(
-        task_uuid: str, reputation: str = "suspicious"
-    ) -> str:
+    async def get_anyrun_analysis_iocs(task_uuid: str, reputation: str = "suspicious") -> str:
         """Get the extracted IOCs for a finished analysis (filtered by reputation)."""
         task_uuid = (task_uuid or "").strip()
         if not is_valid_uuid(task_uuid):
@@ -621,9 +595,7 @@ def build_tools(
             iocs = [i for i in iocs if isinstance(i, dict) and i.get("reputation") in keep]
 
         def _fmt(ioc: dict) -> str:
-            rep = {0: "unknown", 1: "suspicious", 2: "malicious"}.get(
-                ioc.get("reputation"), "?"
-            )
+            rep = {0: "unknown", 1: "suspicious", 2: "malicious"}.get(ioc.get("reputation"), "?")
             return (
                 f"  [{ioc.get('category') or ioc.get('type') or '?'}] "
                 f"{_trunc(ioc.get('ioc') or ioc.get('value'), 200)} "
@@ -642,14 +614,11 @@ def build_tools(
         )
         if len(iocs) > _MAX_IOCS_SHOWN:
             result += (
-                f"\n  ... showing the first {_MAX_IOCS_SHOWN} of {len(iocs)} IOCs "
-                "(narrow with reputation='malicious')."
+                f"\n  ... showing the first {_MAX_IOCS_SHOWN} of {len(iocs)} IOCs (narrow with reputation='malicious')."
             )
         return result
 
-    async def download_anyrun_analysis_file(
-        task_uuid: str, artifact: str, index: int = 1
-    ) -> str | ToolResult:
+    async def download_anyrun_analysis_file(task_uuid: str, artifact: str, index: int = 1) -> str | ToolResult:
         """Store one artefact of an analysis (report, PCAP, video, screenshot, sample...) as a file."""
         task_uuid = (task_uuid or "").strip()
         if not is_valid_uuid(task_uuid):
@@ -730,10 +699,7 @@ def build_tools(
                 return err
             payload = resp.json() or {}
         data = payload.get("data") if isinstance(payload, dict) else payload
-        return (
-            "ANY.RUN available sandbox environments (OS versions, bitness, "
-            "software sets):\n" + _trunc(data, 3000)
-        )
+        return "ANY.RUN available sandbox environments (OS versions, bitness, software sets):\n" + _trunc(data, 3000)
 
     # ══════════════════════════════════════════════════════════════════════
     # 2. SANDBOX DETONATION (WRITE)
@@ -830,10 +796,7 @@ def build_tools(
         # obj_type=file is sent as a multipart form field alongside the file.
         # Booleans must be the lowercase strings the form API documents
         # ("true"/"false"), not Python's str(True) == "True".
-        form = {
-            k: ("true" if v is True else "false" if v is False else str(v))
-            for k, v in body.items()
-        }
+        form = {k: ("true" if v is True else "false" if v is False else str(v)) for k, v in body.items()}
         async with _client(timeout=120) as client:
             resp, err = await safe_request(
                 client,
@@ -954,9 +917,7 @@ def build_tools(
         }
         if not raw_query:
             clauses = [
-                f'{_TI_FILTER_FIELDS[k]}:"{str(v).strip()}"'
-                for k, v in structured.items()
-                if str(v or "").strip()
+                f'{_TI_FILTER_FIELDS[k]}:"{str(v).strip()}"' for k, v in structured.items() if str(v or "").strip()
             ]
             if not clauses:
                 return (
@@ -1050,13 +1011,7 @@ def build_tools(
             if isinstance(info, dict):
                 status = str(info.get("status") or "").lower()
             data = payload.get("data") if isinstance(payload.get("data"), dict) else payload
-            raw = (
-                payload.get("matches")
-                or data.get("matches")
-                or data.get("results")
-                or data.get("tasks")
-                or []
-            )
+            raw = payload.get("matches") or data.get("matches") or data.get("results") or data.get("tasks") or []
             if isinstance(raw, list):
                 matches = raw
         elif isinstance(payload, list):
@@ -1299,7 +1254,7 @@ def build_tools(
                 "single indicator via the structured filters (sha256/sha1/md5/"
                 "domain/ip/url/threat_name/mitre - AND-combined) OR a raw 'query' "
                 "using ANY.RUN's query language with AND/OR/NOT and parentheses "
-                "(e.g. 'domainName:\"evil.top\" AND threatName:\"Phishing\"'). "
+                '(e.g. \'domainName:"evil.top" AND threatName:"Phishing"\'). '
                 "Returns the threat verdict, tags, related IOCs, and linked "
                 "sample tasks. Use to enrich an indicator with real-world "
                 "detonation context."
@@ -1502,9 +1457,7 @@ def _format_ti_lookup(payload: dict, query: str) -> str:
     source_tasks = _as_list(payload.get("sourceTasks"))
     industries = _as_list(payload.get("industries"))
 
-    has_data = any(
-        [related_files, related_ips, related_dns, related_urls, source_tasks]
-    )
+    has_data = any([related_files, related_ips, related_dns, related_urls, source_tasks])
     if not has_data and threat_level is None:
         return (
             f"ANY.RUN TI Lookup: no matches for query: {query}\n"
@@ -1520,11 +1473,7 @@ def _format_ti_lookup(payload: dict, query: str) -> str:
     if tags:
         lines.append(f"Tags: {', '.join(str(t) for t in tags)[:400]}")
     if industries:
-        names = [
-            f"{i.get('industryName')} ({i.get('confidence')}%)"
-            for i in industries[:8]
-            if isinstance(i, dict)
-        ]
+        names = [f"{i.get('industryName')} ({i.get('confidence')}%)" for i in industries[:8] if isinstance(i, dict)]
         if names:
             lines.append(f"Targeted industries: {', '.join(names)}")
 
@@ -1551,7 +1500,5 @@ def _format_ti_lookup(payload: dict, query: str) -> str:
     if source_tasks:
         shown = [str(t.get("related")) for t in source_tasks[:5] if isinstance(t, dict)]
         lines.append(f"Linked sandbox tasks: {', '.join(shown)}")
-        lines.append(
-            "  Inspect any of these with get_anyrun_analysis_report (task UUID)."
-        )
+        lines.append("  Inspect any of these with get_anyrun_analysis_report (task UUID).")
     return "\n".join(lines)

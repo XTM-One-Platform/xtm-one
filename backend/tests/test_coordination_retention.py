@@ -9,15 +9,14 @@ import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import pytest
-from pydantic import ValidationError
-from sqlalchemy.dialects import postgresql
-
 import app.services.autonomous as autonomous
 import app.services.coordination_retention as cr
 import app.services.work_item as wi_service
+import pytest
 from app.core.config import Settings
 from app.services.platform_insights.overview import _coordination_retention
+from pydantic import ValidationError
+from sqlalchemy.dialects import postgresql
 
 
 def _sql(statement) -> str:

@@ -89,12 +89,7 @@ def example_triage_graph() -> dict:
                 "kind": "util.stop",
                 "label": "Bad input",
                 "position": {"x": 360, "y": 240},
-                "config": {
-                    "result": (
-                        "The input must be a JSON object like "
-                        '{"severity": "high", "title": "..."}.'
-                    )
-                },
+                "config": {"result": ('The input must be a JSON object like {"severity": "high", "title": "..."}.')},
             },
             {
                 "id": "sw",
@@ -111,9 +106,7 @@ def example_triage_graph() -> dict:
                 "kind": "util.stop",
                 "label": "Page the on-call",
                 "position": {"x": 1020, "y": -120},
-                "config": {
-                    "result": "URGENT — page the on-call about “{{b1.fields.title}}”."
-                },
+                "config": {"result": "URGENT — page the on-call about “{{b1.fields.title}}”."},
             },
             {
                 "id": "st_med",
@@ -127,24 +120,14 @@ def example_triage_graph() -> dict:
                 "kind": "util.stop",
                 "label": "Log and watch",
                 "position": {"x": 1020, "y": 160},
-                "config": {
-                    "result": (
-                        "Logged — “{{b1.fields.title}}” goes into the "
-                        "morning sweep."
-                    )
-                },
+                "config": {"result": ("Logged — “{{b1.fields.title}}” goes into the morning sweep.")},
             },
             {
                 "id": "st_def",
                 "kind": "util.stop",
                 "label": "Unknown severity",
                 "position": {"x": 1020, "y": 300},
-                "config": {
-                    "result": (
-                        "Unknown severity “{{b1.fields.severity}}” — use "
-                        "high, medium or low."
-                    )
-                },
+                "config": {"result": ("Unknown severity “{{b1.fields.severity}}” — use high, medium or low.")},
             },
         ],
         "edges": [
@@ -207,7 +190,6 @@ def example_triage_graph() -> dict:
         ],
         "viewport": {"x": 60, "y": 220, "zoom": 0.85},
     }
-
 
 
 # ─── Graph-building helpers (compact node/edge literals) ─────────────────────
@@ -279,7 +261,9 @@ def example_loops_graph() -> dict:
     return {
         "nodes": [
             _note(
-                "note", -320, -40,
+                "note",
+                -320,
+                -40,
                 "LOOPS & VARIABLES — the While re-checks its condition before "
                 "every pass, so the body must move the value it reads: here "
                 "Set variable increments a counter and wires BACK into Get "
@@ -288,28 +272,59 @@ def example_loops_graph() -> dict:
             ),
             _n("t1", "trigger.manual", 40, 40),
             _n(
-                "init", "util.set_variable", 300, 40, label="counter = 0",
-                name="counter", mode="set", value="0",
+                "init",
+                "util.set_variable",
+                300,
+                40,
+                label="counter = 0",
+                name="counter",
+                mode="set",
+                value="0",
             ),
             _n(
-                "get", "util.get_variable", 560, 40, label="Read counter",
-                name="counter", default="0",
+                "get",
+                "util.get_variable",
+                560,
+                40,
+                label="Read counter",
+                name="counter",
+                default="0",
             ),
             _n(
-                "w1", "util.while", 820, 40, label="counter < 3",
-                left="{{get.value}}", operator="lt", right="3",
+                "w1",
+                "util.while",
+                820,
+                40,
+                label="counter < 3",
+                left="{{get.value}}",
+                operator="lt",
+                right="3",
                 max_iterations=25,
             ),
             _n(
-                "inc", "util.set_variable", 820, 260, label="counter + 1",
-                name="counter", mode="increment", value="1",
+                "inc",
+                "util.set_variable",
+                820,
+                260,
+                label="counter + 1",
+                name="counter",
+                mode="increment",
+                value="1",
             ),
             _n(
-                "expr", "util.expression", 1120, 40, label="× 10",
+                "expr",
+                "util.expression",
+                1120,
+                40,
+                label="× 10",
                 expression="{{get.value}} * 10",
             ),
             _n(
-                "done", "util.stop", 1380, 40, label="Done",
+                "done",
+                "util.stop",
+                1380,
+                40,
+                label="Done",
                 result=(
                     "Counted to {{get.value}} — and the Expression node "
                     "computed {{get.value}} × 10 = {{expr.value}} without "
@@ -335,7 +350,9 @@ def example_event_emitter_graph(event_type_id: str) -> dict:
     return {
         "nodes": [
             _note(
-                "note", -320, -40,
+                "note",
+                -320,
+                -40,
                 "TYPED EVENTS (1/2) — an event is DECLARED once (a name plus "
                 "typed fields), then emitters and listeners bind to the same "
                 "declaration, so the payload is always well-formed. Run this "
@@ -343,22 +360,34 @@ def example_event_emitter_graph(event_type_id: str) -> dict:
                 "at its run history: one run per emission.",
             ),
             _n(
-                "t1", "trigger.manual", 40, 40, label="Ticket (typed inputs)",
+                "t1",
+                "trigger.manual",
+                40,
+                40,
+                label="Ticket (typed inputs)",
                 parameters=[
                     {"name": "title", "type": "string", "required": True},
                     {"name": "severity", "type": "number", "required": False},
                 ],
             ),
             _n(
-                "emit", "action.emit_event", 340, 40, label="Emit the event",
-                event_type_id=event_type_id, scope="global",
+                "emit",
+                "action.emit_event",
+                340,
+                40,
+                label="Emit the event",
+                event_type_id=event_type_id,
+                scope="global",
                 mappings={
                     "title": "{{t1.payload.title}}",
                     "severity": "{{t1.payload.severity}}",
                 },
             ),
             _n(
-                "done", "util.stop", 640, 40,
+                "done",
+                "util.stop",
+                640,
+                40,
                 result=(
                     "Emitted “{{t1.payload.title}}” — {{emit.listeners_started}} "
                     "listener run(s) started. Open the listener example's "
@@ -376,7 +405,9 @@ def example_event_listener_graph(event_type_id: str) -> dict:
     return {
         "nodes": [
             _note(
-                "note", -320, -40,
+                "note",
+                -320,
+                -40,
                 "TYPED EVENTS (2/2) — this flow is ACTIVE and bound to the "
                 "same declaration as the emitter: every emission starts a "
                 "run here, with the typed fields available as "
@@ -384,16 +415,27 @@ def example_event_listener_graph(event_type_id: str) -> dict:
                 "you see it fire.",
             ),
             _n(
-                "t1", "trigger.event", 40, 40, label="On “Ticket escalated”",
+                "t1",
+                "trigger.event",
+                40,
+                40,
+                label="On “Ticket escalated”",
                 event_type_id=event_type_id,
             ),
             _n(
-                "notif", "action.notify", 340, 40, label="Ring the bell",
+                "notif",
+                "action.notify",
+                340,
+                40,
+                label="Ring the bell",
                 title="Ticket escalated: {{t1.fields.title}}",
                 message="Severity {{t1.fields.severity}} — delivered by the listener example.",
             ),
             _n(
-                "done", "util.stop", 640, 40,
+                "done",
+                "util.stop",
+                640,
+                40,
                 result="Handled “{{t1.fields.title}}”.",
             ),
         ],
@@ -407,19 +449,30 @@ def example_subflow_child_graph() -> dict:
     return {
         "nodes": [
             _note(
-                "note", -320, -40,
+                "note",
+                -320,
+                -40,
                 "SUB-FLOW (the callee) — the Manual trigger DECLARES a typed "
                 "parameter, so calling flows pass arguments like a function "
                 "call and mismatches fail before the run starts. The Stop "
                 "node's result is what the caller receives.",
             ),
             _n(
-                "t1", "trigger.manual", 40, 40, label="text (declared param)",
+                "t1",
+                "trigger.manual",
+                40,
+                40,
+                label="text (declared param)",
                 parameters=[{"name": "text", "type": "string", "required": True}],
             ),
             _n(
-                "up", "util.cast", 340, 40, label="Analyze",
-                value="ANALYZED — {{t1.payload.text}}", to="text",
+                "up",
+                "util.cast",
+                340,
+                40,
+                label="Analyze",
+                value="ANALYZED — {{t1.payload.text}}",
+                to="text",
             ),
             _n("done", "util.stop", 640, 40, result="{{up.value}}"),
         ],
@@ -436,7 +489,9 @@ def example_subflow_parent_graph(child_flow_id: str) -> dict:
     return {
         "nodes": [
             _note(
-                "note", -320, -40,
+                "note",
+                -320,
+                -40,
                 "CALLING A SUB-FLOW — the Flow node passes typed arguments "
                 "to the child's declared parameters, this run pauses, and "
                 "{{call.output}} carries the child's result when it "
@@ -444,16 +499,28 @@ def example_subflow_parent_graph(child_flow_id: str) -> dict:
                 "sub-flow” to create callees from existing graphs.",
             ),
             _n(
-                "t1", "trigger.manual", 40, 40, label="subject",
+                "t1",
+                "trigger.manual",
+                40,
+                40,
+                label="subject",
                 parameters=[{"name": "subject", "type": "string", "required": True}],
             ),
             _n(
-                "call", "flow.call", 340, 40, label="Call the analyzer",
-                flow_id=child_flow_id, input="analyze",
+                "call",
+                "flow.call",
+                340,
+                40,
+                label="Call the analyzer",
+                flow_id=child_flow_id,
+                input="analyze",
                 arguments={"text": "{{t1.payload.subject}}"},
             ),
             _n(
-                "done", "util.stop", 640, 40,
+                "done",
+                "util.stop",
+                640,
+                40,
                 result="The sub-flow returned: {{call.output}}",
             ),
         ],
@@ -467,7 +534,9 @@ def example_hitl_graph() -> dict:
     return {
         "nodes": [
             _note(
-                "note", -320, -40,
+                "note",
+                -320,
+                -40,
                 "HUMAN IN THE LOOP — Ask user pauses the run and rings the "
                 "notification bell with the question (urgent, orange). "
                 "Clicking the notification deep-links back here with an "
@@ -476,17 +545,29 @@ def example_hitl_graph() -> dict:
             ),
             _n("t1", "trigger.manual", 40, 40),
             _n(
-                "ask", "action.ask_user", 300, 40, label="Ask for approval",
+                "ask",
+                "action.ask_user",
+                300,
+                40,
+                label="Ask for approval",
                 title="Approval needed (example)",
                 question="Approve publishing this report? Answer freely — your words flow into the graph.",
             ),
             _n(
-                "dec", "util.cast", 620, 40, label="The decision",
+                "dec",
+                "util.cast",
+                620,
+                40,
+                label="The decision",
                 value="Decision by {{ask.responded_by}}: {{ask.response}}",
                 to="text",
             ),
             _n(
-                "notif", "action.notify", 920, 40, label="Confirm",
+                "notif",
+                "action.notify",
+                920,
+                40,
+                label="Confirm",
                 title="Decision received",
                 message="{{dec.value}}",
             ),
@@ -507,7 +588,9 @@ def example_primitives_graph() -> dict:
     return {
         "nodes": [
             _note(
-                "note", -320, -60,
+                "note",
+                -320,
+                -60,
                 "CONSTANTS & DATA WIRES — Value nodes sit OUTSIDE control "
                 "flow (they never execute): reference them anywhere as "
                 "{{node.value}}. The dotted wires into a node's Values pin "
@@ -516,24 +599,48 @@ def example_primitives_graph() -> dict:
                 "Variable instead of a literal.",
             ),
             _n(
-                "p_name", "util.primitive", 40, 300, label="company",
-                value_type="text", value="Acme Corp",
+                "p_name",
+                "util.primitive",
+                40,
+                300,
+                label="company",
+                value_type="text",
+                value="Acme Corp",
             ),
             _n(
-                "p_thr", "util.primitive", 300, 300, label="threshold",
-                value_type="number", value="3",
+                "p_thr",
+                "util.primitive",
+                300,
+                300,
+                label="threshold",
+                value_type="number",
+                value="3",
             ),
             _n("t1", "trigger.manual", 40, 60),
             _n(
-                "cond", "condition.if", 340, 60, label="threshold > 2 ?",
-                left="{{p_thr.value}}", operator="gt", right="2",
+                "cond",
+                "condition.if",
+                340,
+                60,
+                label="threshold > 2 ?",
+                left="{{p_thr.value}}",
+                operator="gt",
+                right="2",
             ),
             _n(
-                "yes", "util.stop", 680, -20, label="Above",
+                "yes",
+                "util.stop",
+                680,
+                -20,
+                label="Above",
                 result="{{p_name.value}}: threshold {{p_thr.value}} is above 2.",
             ),
             _n(
-                "no", "util.stop", 680, 160, label="Not above",
+                "no",
+                "util.stop",
+                680,
+                160,
+                label="Not above",
                 result="{{p_name.value}}: threshold {{p_thr.value}} is 2 or less.",
             ),
         ],
@@ -554,7 +661,9 @@ def example_object_values_graph(event_type_id: str) -> dict:
     return {
         "nodes": [
             _note(
-                "note", -320, -60,
+                "note",
+                -320,
+                -60,
                 "OBJECT VALUES — a Value node can be a typed OBJECT: pick a "
                 "declared type (the same declarations events bind to) and "
                 "fill its fields — they are coerced against the signature, "
@@ -563,7 +672,11 @@ def example_object_values_graph(event_type_id: str) -> dict:
                 "{{ticket.value.title}}, {{ticket.value.severity}}.",
             ),
             _n(
-                "ticket", "util.primitive", 40, 280, label="ticket",
+                "ticket",
+                "util.primitive",
+                40,
+                280,
+                label="ticket",
                 value_type="object",
                 object_type_id=event_type_id,
                 object_type_name="Example: Ticket escalated",
@@ -571,22 +684,30 @@ def example_object_values_graph(event_type_id: str) -> dict:
             ),
             _n("t1", "trigger.manual", 40, 60),
             _n(
-                "cond", "condition.if", 340, 60, label="severity > 1 ?",
-                left="{{ticket.value.severity}}", operator="gt", right="1",
+                "cond",
+                "condition.if",
+                340,
+                60,
+                label="severity > 1 ?",
+                left="{{ticket.value.severity}}",
+                operator="gt",
+                right="1",
             ),
             _n(
-                "hot", "util.stop", 680, -20, label="Escalate",
-                result=(
-                    "Escalate “{{ticket.value.title}}” — severity "
-                    "{{ticket.value.severity}} is above 1."
-                ),
+                "hot",
+                "util.stop",
+                680,
+                -20,
+                label="Escalate",
+                result=("Escalate “{{ticket.value.title}}” — severity {{ticket.value.severity}} is above 1."),
             ),
             _n(
-                "cold", "util.stop", 680, 160, label="Routine",
-                result=(
-                    "Routine: “{{ticket.value.title}}” (severity "
-                    "{{ticket.value.severity}})."
-                ),
+                "cold",
+                "util.stop",
+                680,
+                160,
+                label="Routine",
+                result=("Routine: “{{ticket.value.title}}” (severity {{ticket.value.severity}})."),
             ),
         ],
         "edges": [
@@ -627,7 +748,9 @@ def example_stix_pipeline_graph() -> dict:
     return {
         "nodes": [
             _note(
-                "note", -320, -60,
+                "note",
+                -320,
+                -60,
                 "STIX PIPELINE — a JSON Value holds the bundle, the Call "
                 "tool node runs the built-in STIX 2.1 validator (its "
                 "arguments form is generated from the tool's signature), "
@@ -637,41 +760,64 @@ def example_stix_pipeline_graph() -> dict:
                 "branch fire.",
             ),
             _n(
-                "bundle", "util.primitive", 40, 320, label="bundle",
-                value_type="json", value=_STIX_EXAMPLE_BUNDLE,
+                "bundle",
+                "util.primitive",
+                40,
+                320,
+                label="bundle",
+                value_type="json",
+                value=_STIX_EXAMPLE_BUNDLE,
             ),
             _n("t1", "trigger.manual", 40, 60),
             _n(
-                "tool", "action.call_tool", 320, 60, label="Validate STIX 2.1",
+                "tool",
+                "action.call_tool",
+                320,
+                60,
+                label="Validate STIX 2.1",
                 tool_name="stix_bundle_validator",
                 arguments={"bundle_json": "{{bundle.value}}"},
                 arguments_schema=_STIX_TOOL_SCHEMA,
             ),
             _n(
-                "parse", "util.break", 620, 60, label="Parse the verdict",
+                "parse",
+                "util.break",
+                620,
+                60,
+                label="Parse the verdict",
                 value="{{tool.result}}",
             ),
             _n(
-                "sw", "condition.switch", 920, 60, label="Valid?",
+                "sw",
+                "condition.switch",
+                920,
+                60,
+                label="Valid?",
                 value="{{parse.fields.valid}}",
                 cases={"true": "true", "false": "false"},
             ),
             _n(
-                "ok", "util.stop", 1240, -40, label="Accepted",
-                result=(
-                    "Valid STIX 2.1 — the bundle passed with "
-                    "{{parse.fields.error_count}} error(s)."
-                ),
+                "ok",
+                "util.stop",
+                1240,
+                -40,
+                label="Accepted",
+                result=("Valid STIX 2.1 — the bundle passed with {{parse.fields.error_count}} error(s)."),
             ),
             _n(
-                "bad", "util.stop", 1240, 120, label="Rejected",
-                result=(
-                    "Rejected — {{parse.fields.error_count}} error(s): "
-                    "{{parse.fields.errors}}"
-                ),
+                "bad",
+                "util.stop",
+                1240,
+                120,
+                label="Rejected",
+                result=("Rejected — {{parse.fields.error_count}} error(s): {{parse.fields.errors}}"),
             ),
             _n(
-                "odd", "util.stop", 1240, 280, label="Unexpected verdict",
+                "odd",
+                "util.stop",
+                1240,
+                280,
+                label="Unexpected verdict",
                 result="The validator answered: {{parse.text}}",
             ),
         ],
@@ -688,14 +834,14 @@ def example_stix_pipeline_graph() -> dict:
     }
 
 
-def example_cti_delegate_join_graph(
-    event_type_id: str, assistant_agent_id: str, child_flow_id: str
-) -> dict:
+def example_cti_delegate_join_graph(event_type_id: str, assistant_agent_id: str, child_flow_id: str) -> dict:
     """The complete delegate story: spawn, branch, and JOIN the result."""
     return {
         "nodes": [
             _note(
-                "note", -340, -120,
+                "note",
+                -340,
+                -120,
                 "CTI DELEGATE & JOIN — the full delegation how-to, on "
                 "OpenCTI. (1) The OpenCTI Assistant DELEGATES an insight "
                 "analysis to its Entity Insights peer "
@@ -712,13 +858,19 @@ def example_cti_delegate_join_graph(
                 "registration (Integrations).",
             ),
             _n(
-                "t1", "trigger.manual", 40, 40, label="entity",
-                parameters=[
-                    {"name": "entity", "type": "string", "required": True}
-                ],
+                "t1",
+                "trigger.manual",
+                40,
+                40,
+                label="entity",
+                parameters=[{"name": "entity", "type": "string", "required": True}],
             ),
             _n(
-                "ag", "agent", 360, 40, label="OpenCTI Assistant",
+                "ag",
+                "agent",
+                360,
+                40,
+                label="OpenCTI Assistant",
                 agent_id=assistant_agent_id,
                 prompt=(
                     "Delegate exactly one background task to the OpenCTI "
@@ -730,9 +882,13 @@ def example_cti_delegate_join_graph(
                 ),
             ),
             _n(
-                "cap", "capability.on_delegate", 360, 320,
+                "cap",
+                "capability.on_delegate",
+                360,
+                320,
                 label="Emit result on completion",
-                event_type_id=event_type_id, emit_on="completion",
+                event_type_id=event_type_id,
+                emit_on="completion",
                 scope="run",
                 mappings={
                     "task": "{{delegation.task}}",
@@ -741,35 +897,56 @@ def example_cti_delegate_join_graph(
                 },
             ),
             _n(
-                "trace", "flow.call", 740, -120, label="Trace the spawn",
+                "trace",
+                "flow.call",
+                740,
+                -120,
+                label="Trace the spawn",
                 flow_id=child_flow_id,
                 input="delegate continuation",
                 arguments={"text": "Delegated: {{ag.handover.task}}"},
             ),
             _n(
-                "wait", "util.wait_event", 740, 40, label="Join the result",
+                "wait",
+                "util.wait_event",
+                740,
+                40,
+                label="Join the result",
                 event_type_id=event_type_id,
             ),
             _n(
-                "ok", "condition.if", 1040, 40, label="completed ?",
-                left="{{wait.fields.status}}", operator="equals",
+                "ok",
+                "condition.if",
+                1040,
+                40,
+                label="completed ?",
+                left="{{wait.fields.status}}",
+                operator="equals",
                 right="completed",
             ),
             _n(
-                "notif", "action.notify", 1340, -40, label="Insight ready",
+                "notif",
+                "action.notify",
+                1340,
+                -40,
+                label="Insight ready",
                 title="CTI insight: {{t1.payload.entity}}",
                 message="{{wait.fields.result}}",
             ),
             _n(
-                "done", "util.stop", 1620, -40,
+                "done",
+                "util.stop",
+                1620,
+                -40,
                 result="{{wait.fields.result}}",
             ),
             _n(
-                "failed", "util.stop", 1340, 140, label="Delegation failed",
-                result=(
-                    "Delegated analysis ended \u201c{{wait.fields.status}}\u201d: "
-                    "{{wait.fields.result}}"
-                ),
+                "failed",
+                "util.stop",
+                1340,
+                140,
+                label="Delegation failed",
+                result=("Delegated analysis ended \u201c{{wait.fields.status}}\u201d: {{wait.fields.result}}"),
             ),
         ],
         "edges": [
@@ -791,7 +968,9 @@ def example_handover_graph(child_flow_id: str) -> dict:
     return {
         "nodes": [
             _note(
-                "note", -320, -80,
+                "note",
+                -320,
+                -80,
                 "AGENT HANDOVER (transfer) — pick one of YOUR agents in "
                 "the Agent node (the yellow warning disappears) and give "
                 "it a peer typed `transfer`. When it hands the "
@@ -801,7 +980,9 @@ def example_handover_graph(child_flow_id: str) -> dict:
                 "is Detached — a parallel life, `out` immediate.",
             ),
             _note(
-                "note2", -320, 420,
+                "note2",
+                -320,
+                420,
                 "Edge labels ROUTE: a `consult` edge fires only when a "
                 "consult occurred, `delegate` on a delegation, unlabelled "
                 "edges on any handover — each occurrence is published as "
@@ -810,30 +991,50 @@ def example_handover_graph(child_flow_id: str) -> dict:
                 "Delegation events”).",
             ),
             _n(
-                "t1", "trigger.manual", 40, 40, label="subject",
+                "t1",
+                "trigger.manual",
+                40,
+                40,
+                label="subject",
                 parameters=[{"name": "subject", "type": "string", "required": True}],
             ),
             _n(
-                "ag", "agent", 320, 40, label="Pick one of your agents",
+                "ag",
+                "agent",
+                320,
+                40,
+                label="Pick one of your agents",
                 agent_id="",
                 prompt=(
-                    "Work on: {{t1.payload.subject}}. If your instructions "
-                    "say to transfer, call transfer_to_agent."
+                    "Work on: {{t1.payload.subject}}. If your instructions say to transfer, call transfer_to_agent."
                 ),
                 handover_mode="wait",
             ),
             _n(
-                "call", "flow.call", 660, 260, label="The relay",
-                flow_id=child_flow_id, input="analyze",
+                "call",
+                "flow.call",
+                660,
+                260,
+                label="The relay",
+                flow_id=child_flow_id,
+                input="analyze",
                 arguments={"text": "{{ag.output}}"},
             ),
             _n(
-                "relay_done", "action.notify", 980, 260, label="Relay returned",
+                "relay_done",
+                "action.notify",
+                980,
+                260,
+                label="Relay returned",
                 title="Relay returned (example)",
                 message="{{call.output}}",
             ),
             _n(
-                "fin", "util.cast", 660, -80, label="After the return",
+                "fin",
+                "util.cast",
+                660,
+                -80,
+                label="After the return",
                 value="out fired after the relay returned — agent said: {{ag.output}}",
                 to="text",
             ),
@@ -855,7 +1056,9 @@ def example_delegation_graph(event_type_id: str) -> dict:
     return {
         "nodes": [
             _note(
-                "note", -320, -40,
+                "note",
+                -320,
+                -40,
                 "DELEGATION EVENTS — a DELEGATE handover is a background "
                 "task: the handover branch fires with the task "
                 "({{ag.handover.task}}), but the RESULT arrives later. The "
@@ -867,11 +1070,19 @@ def example_delegation_graph(event_type_id: str) -> dict:
                 "your agents (with delegate-typed peers) to try it.",
             ),
             _n(
-                "t1", "trigger.manual", 40, 40, label="topic",
+                "t1",
+                "trigger.manual",
+                40,
+                40,
+                label="topic",
                 parameters=[{"name": "topic", "type": "string", "required": True}],
             ),
             _n(
-                "ag", "agent", 340, 40, label="Pick one of your agents",
+                "ag",
+                "agent",
+                340,
+                40,
+                label="Pick one of your agents",
                 agent_id="",
                 prompt=(
                     "Split the work about {{t1.payload.topic}} into "
@@ -881,15 +1092,23 @@ def example_delegation_graph(event_type_id: str) -> dict:
                 ),
             ),
             _n(
-                "cap", "capability.on_delegate", 340, 320, label="Signal delegations",
-                event_type_id=event_type_id, scope="global",
+                "cap",
+                "capability.on_delegate",
+                340,
+                320,
+                label="Signal delegations",
+                event_type_id=event_type_id,
+                scope="global",
                 mappings={
                     "task": "{{delegation.task}}",
                     "target": "{{delegation.target_agent_name}}",
                 },
             ),
             _n(
-                "done", "util.stop", 700, 40,
+                "done",
+                "util.stop",
+                700,
+                40,
                 result=(
                     "{{ag.output}} — {{ag.delegation_events}} delegation "
                     "event(s) emitted; see the Delegation handler flow."
@@ -909,17 +1128,27 @@ def example_delegation_listener_graph(event_type_id: str) -> dict:
     return {
         "nodes": [
             _note(
-                "note", -320, -40,
+                "note",
+                -320,
+                -40,
                 "DELEGATION HANDLER — ACTIVE and bound to “Example: Task "
                 "delegated”: every delegation the instrumented agent makes "
                 "starts a run here, in parallel with the delegating flow.",
             ),
             _n(
-                "t1", "trigger.event", 40, 40, label="On “Task delegated”",
+                "t1",
+                "trigger.event",
+                40,
+                40,
+                label="On “Task delegated”",
                 event_type_id=event_type_id,
             ),
             _n(
-                "notif", "action.notify", 340, 40, label="Ring the bell",
+                "notif",
+                "action.notify",
+                340,
+                40,
+                label="Ring the bell",
                 title="Delegated: {{t1.fields.task}}",
                 message="Assigned to {{t1.fields.target}}.",
             ),
@@ -955,7 +1184,9 @@ def example_clm_alert_intake_graph(event_type_id: str) -> dict:
     return {
         "nodes": [
             _note(
-                "note", -360, -200,
+                "note",
+                -360,
+                -200,
                 "FAN-OUT, no dispatcher agent (1/2) — TheHive calls this "
                 "webhook once per new alert (a notification on AlertCreated "
                 "that calls a webhook). The flow emits one typed event per "
@@ -967,12 +1198,21 @@ def example_clm_alert_intake_graph(event_type_id: str) -> dict:
                 "Schedule instead? Loop over them and emit one event each.",
             ),
             _n(
-                "t1", "trigger.webhook", 40, 40, label="TheHive: alert created",
+                "t1",
+                "trigger.webhook",
+                40,
+                40,
+                label="TheHive: alert created",
                 path="thehive-alert-created",
             ),
             _n(
-                "emit", "action.emit_event", 360, 40, label="One event per alert",
-                event_type_id=event_type_id, scope="global",
+                "emit",
+                "action.emit_event",
+                360,
+                40,
+                label="One event per alert",
+                event_type_id=event_type_id,
+                scope="global",
                 mappings={
                     "alert_id": "{{t1.payload.object._id}}",
                     "title": "{{t1.payload.object.title}}",
@@ -980,11 +1220,11 @@ def example_clm_alert_intake_graph(event_type_id: str) -> dict:
                 },
             ),
             _n(
-                "done", "util.stop", 680, 40,
-                result=(
-                    "Alert {{t1.payload.object._id}} handed to "
-                    "{{emit.listeners_started}} triage run(s)."
-                ),
+                "done",
+                "util.stop",
+                680,
+                40,
+                result=("Alert {{t1.payload.object._id}} handed to {{emit.listeners_started}} triage run(s)."),
             ),
         ],
         "edges": [_e("t1", "emit"), _e("emit", "done")],
@@ -998,7 +1238,9 @@ def example_clm_alert_triage_graph(event_type_id: str) -> dict:
     return {
         "nodes": [
             _note(
-                "note", -360, -220,
+                "note",
+                -360,
+                -220,
                 "CLM TRIAGE (2/2) — a classifier language model (Jev, Clef, "
                 "...) reads the alert and picks a label in milliseconds, for "
                 "a fraction of an agent's cost. Only `investigate` and "
@@ -1011,7 +1253,9 @@ def example_clm_alert_triage_graph(event_type_id: str) -> dict:
                 "providers are configured), then activate both flows.",
             ),
             _note(
-                "note2", -360, 380,
+                "note2",
+                -360,
+                380,
                 "Every “Example: TheHive alert received” event starts its "
                 "own run of this flow, and runs execute in parallel: 50 "
                 "alerts are 50 runs, each spending agent tokens only if the "
@@ -1019,17 +1263,22 @@ def example_clm_alert_triage_graph(event_type_id: str) -> dict:
                 "the alert is flagged to a person, never dropped.",
             ),
             _n(
-                "t1", "trigger.event", 40, 40, label="On “TheHive alert received”",
+                "t1",
+                "trigger.event",
+                40,
+                40,
+                label="On “TheHive alert received”",
                 event_type_id=event_type_id,
             ),
             _n(
-                "clm", "condition.classify", 360, 40, label="Worth an analyst? (CLM)",
+                "clm",
+                "condition.classify",
+                360,
+                40,
+                label="Worth an analyst? (CLM)",
                 model="typesafe/jev-1.13",
                 input="{{t1.fields.alert}}",
-                question=(
-                    "Does this TheHive alert need a SOC analyst to "
-                    "investigate it?"
-                ),
+                question=("Does this TheHive alert need a SOC analyst to investigate it?"),
                 cases={
                     "investigate": (
                         "A plausible true positive: suspicious activity on "
@@ -1044,7 +1293,11 @@ def example_clm_alert_triage_graph(event_type_id: str) -> dict:
                 min_confidence=0.7,
             ),
             _n(
-                "ag", "agent", 760, -120, label="Pick your TheHive Case Manager",
+                "ag",
+                "agent",
+                760,
+                -120,
+                label="Pick your TheHive Case Manager",
                 agent_id="",
                 prompt=(
                     "A new TheHive alert needs triage (CLM label: "
@@ -1056,28 +1309,36 @@ def example_clm_alert_triage_graph(event_type_id: str) -> dict:
                 ),
             ),
             _n(
-                "comment", "integration", 760, 160, label="Comment: noise",
+                "comment",
+                "integration",
+                760,
+                160,
+                label="Comment: noise",
                 integration_id="",
                 operation="add_thehive_comment",
                 parameters={
                     "alert_id": alert_id,
                     "message": (
-                        "Auto-triage: classified as noise by the CLM "
-                        "(confidence {{clm.confidence}}). No analyst run."
+                        "Auto-triage: classified as noise by the CLM (confidence {{clm.confidence}}). No analyst run."
                     ),
                 },
             ),
             _n(
-                "noise_done", "util.stop", 1100, 160, label="Filtered",
+                "noise_done",
+                "util.stop",
+                1100,
+                160,
+                label="Filtered",
                 result="Noise — no agent run (confidence {{clm.confidence}}).",
             ),
             _n(
-                "failed", "action.notify", 760, 380, label="Triage it by hand",
+                "failed",
+                "action.notify",
+                760,
+                380,
+                label="Triage it by hand",
                 title="Alert triage failed",
-                message=(
-                    "The CLM could not classify TheHive alert " + alert_id
-                    + " — triage it by hand."
-                ),
+                message=("The CLM could not classify TheHive alert " + alert_id + " — triage it by hand."),
             ),
         ],
         "edges": [
@@ -1106,7 +1367,8 @@ def example_training_plan_graph() -> dict:
     """The Training planning board, delivered by a flow: the training_job.* events drive it."""
     job = "{{t.payload.job_id}}"
     doctor_prompt = (
-        "You deliver the Training planning board. Read training job " + job
+        "You deliver the Training planning board. Read training job "
+        + job
         + " with get_training_job: its objective, settings, runner and GPUs, "
         "error, log tail and next_action. {reason}\n\n"
         "Act on it with the training tools: rerun_training_job (with a lower "
@@ -1118,7 +1380,9 @@ def example_training_plan_graph() -> dict:
     return {
         "nodes": [
             _note(
-                "note", 40, -260,
+                "note",
+                40,
+                -260,
                 "TRAINING PLAN DELIVERY — the planning board's events drive this "
                 "flow (Evaluations > Training > Planning). Due: start the job. "
                 "A job ended: its runner is free, start the next planned job "
@@ -1127,12 +1391,20 @@ def example_training_plan_graph() -> dict:
                 "the agent decides. Activate it as an administrator (scope all).",
             ),
             _n(
-                "t", "trigger.platform_event", 40, 40, label="Training plan events",
+                "t",
+                "trigger.platform_event",
+                40,
+                40,
+                label="Training plan events",
                 events=["training_job.due", "training_job.status_changed", "training_job.scored"],
                 scope="all",
             ),
             _n(
-                "sw", "condition.switch", 360, 40, label="Which event?",
+                "sw",
+                "condition.switch",
+                360,
+                40,
+                label="Which event?",
                 value="{{t.event}}",
                 cases={
                     "due": "training_job.due",
@@ -1142,39 +1414,90 @@ def example_training_plan_graph() -> dict:
             ),
             # Due: start it (a busy or offline runner takes Fail: the job waits
             # for its runner's next status change).
-            _n("start_due", "action.training_control", 720, -220, label="Start the due job", job_id=job, operation="start"),
             _n(
-                "started", "action.notify", 1060, -220, label="Started",
+                "start_due",
+                "action.training_control",
+                720,
+                -220,
+                label="Start the due job",
+                job_id=job,
+                operation="start",
+            ),
+            _n(
+                "started",
+                "action.notify",
+                1060,
+                -220,
+                label="Started",
                 title="Training started",
                 message="{{start_due.job.name}} is training on {{start_due.job.runner.name}}.",
             ),
             # A job ended: its runner is free.
             _n(
-                "ended", "condition.if", 720, 40, label="Did a job end?",
-                left="{{t.payload.status}}", operator="matches", right="^(completed|failed|cancelled)$",
-            ),
-            _n("next", "action.training_next", 1060, -40, label="Next job on this runner", runner_id="{{t.payload.runner_id}}"),
-            _n(
-                "start_next", "action.training_control", 1380, -40, label="Start it",
-                job_id="{{next.job_id}}", operation="start",
-            ),
-            _n(
-                "failed", "condition.if", 1060, 120, label="Failed?",
-                left="{{t.payload.status}}", operator="equals", right="failed",
+                "ended",
+                "condition.if",
+                720,
+                40,
+                label="Did a job end?",
+                left="{{t.payload.status}}",
+                operator="matches",
+                right="^(completed|failed|cancelled)$",
             ),
             _n(
-                "doctor", "agent", 1380, 120, label="Pick your Training doctor agent",
+                "next",
+                "action.training_next",
+                1060,
+                -40,
+                label="Next job on this runner",
+                runner_id="{{t.payload.runner_id}}",
+            ),
+            _n(
+                "start_next",
+                "action.training_control",
+                1380,
+                -40,
+                label="Start it",
+                job_id="{{next.job_id}}",
+                operation="start",
+            ),
+            _n(
+                "failed",
+                "condition.if",
+                1060,
+                120,
+                label="Failed?",
+                left="{{t.payload.status}}",
+                operator="equals",
+                right="failed",
+            ),
+            _n(
+                "doctor",
+                "agent",
+                1380,
+                120,
+                label="Pick your Training doctor agent",
                 agent_id="",
                 prompt=doctor_prompt.format(reason="It failed: find why from the error and the log tail."),
             ),
             # Scored: deliver when accepted, else the agent decides.
             _n(
-                "accepted", "condition.if", 720, 300, label="Verdict accepted?",
-                left="{{t.payload.accepted}}", operator="equals", right="true",
+                "accepted",
+                "condition.if",
+                720,
+                300,
+                label="Verdict accepted?",
+                left="{{t.payload.accepted}}",
+                operator="equals",
+                right="true",
             ),
             _n(
-                "deliver", "action.training_control", 1060, 260, label="Deliver it",
-                job_id=job, operation="deliver",
+                "deliver",
+                "action.training_control",
+                1060,
+                260,
+                label="Deliver it",
+                job_id=job,
+                operation="deliver",
                 note=(
                     "Delivered by the Training plan flow: held-out verdict "
                     "{{t.payload.verdict}}. Serve the adapter with the vllm serve "
@@ -1182,12 +1505,20 @@ def example_training_plan_graph() -> dict:
                 ),
             ),
             _n(
-                "delivered", "action.notify", 1380, 260, label="Delivered",
+                "delivered",
+                "action.notify",
+                1380,
+                260,
+                label="Delivered",
                 title="Training delivered",
                 message="{{deliver.job.name}}: verdict {{t.payload.verdict}}, adapter ready to serve.",
             ),
             _n(
-                "review", "agent", 1060, 420, label="Pick your Training doctor agent",
+                "review",
+                "agent",
+                1060,
+                420,
+                label="Pick your Training doctor agent",
                 agent_id="",
                 prompt=doctor_prompt.format(
                     reason=(
@@ -1320,9 +1651,7 @@ async def seed_example_flow(db: AsyncSession) -> int:
     ticket_type = await _seed_event_type(db, EXAMPLE_EVENT_TYPES["ticket"])
     delegation_type = await _seed_event_type(db, EXAMPLE_EVENT_TYPES["delegation"])
     cti_done_type = await _seed_event_type(db, EXAMPLE_EVENT_TYPES["cti_analysis"])
-    thehive_alert_type = await _seed_event_type(
-        db, EXAMPLE_EVENT_TYPES["thehive_alert"]
-    )
+    thehive_alert_type = await _seed_event_type(db, EXAMPLE_EVENT_TYPES["thehive_alert"])
 
     # The analyzer sub-flow is a callee: seed (or find) it first so the
     # callers can reference its id.
@@ -1339,13 +1668,7 @@ async def seed_example_flow(db: AsyncSession) -> int:
         graph=example_subflow_child_graph(),
         status=FLOW_STATUS_DRAFT,
     )
-    child_id = str(
-        await db.scalar(
-            select(Flow.id).where(
-                Flow.name == child_name, Flow.is_company_managed.is_(True)
-            )
-        )
-    )
+    child_id = str(await db.scalar(select(Flow.id).where(Flow.name == child_name, Flow.is_company_managed.is_(True))))
 
     examples: list[dict] = [
         {
@@ -1489,9 +1812,7 @@ async def seed_example_flow(db: AsyncSession) -> int:
                 "for event JOIN the result from the event payload. Needs "
                 "the OpenCTI platform registration."
             ),
-            "graph": example_cti_delegate_join_graph(
-                cti_done_type, cti_assistant_id, child_id
-            ),
+            "graph": example_cti_delegate_join_graph(cti_done_type, cti_assistant_id, child_id),
             "status": FLOW_STATUS_DRAFT,
         },
     ]

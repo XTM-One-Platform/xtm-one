@@ -19,10 +19,8 @@ from __future__ import annotations
 import uuid
 from unittest.mock import AsyncMock, MagicMock
 
-import pytest
-from sqlalchemy import select
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.llm import router
 from app.llm.base import BaseLLMProvider, ChatResponse
 from app.models.agent import Agent
@@ -31,6 +29,7 @@ from app.models.evaluation import Evaluation, EvaluationResult, EvaluationRun
 from app.models.user import User
 from app.services import evaluation_engine as ee
 from app.services.evaluation.framing import ANOMALY_KIND_PLATFORM_ERROR
+from sqlalchemy import select
 from tests.evaluation_helpers import seed_provider
 from tests.scratch_database import ALL_TABLES, scratch_database
 
@@ -65,9 +64,7 @@ class _CreditBalanceError(Exception):
     status_code = 400
 
     def __init__(self, model: str | None) -> None:
-        super().__init__(
-            "Error code: 400 - invalid_request_error: Your credit balance is too low to access the API."
-        )
+        super().__init__("Error code: 400 - invalid_request_error: Your credit balance is too low to access the API.")
 
 
 class _SpyProvider(BaseLLMProvider):
@@ -175,7 +172,9 @@ async def _run_on_a_denied_model(
 
     async with scratch_database("evalpin", tables=ALL_TABLES, extensions=("vector",)) as db:
         async with db.sessions() as s:
-            owner = User(id=uuid.uuid4(), email="owner@example.com", full_name="Owner", hashed_password="x", role="admin")
+            owner = User(
+                id=uuid.uuid4(), email="owner@example.com", full_name="Owner", hashed_password="x", role="admin"
+            )
             s.add(owner)
             await s.flush()
             await seed_provider(s, [_EVALUATED], provider="filigran_gateway")
@@ -251,7 +250,9 @@ async def test_a_model_whose_provider_account_is_out_of_credits_scores_no_zero(m
     assert run.score is None
     assert run.anomaly_count == _ENTRIES
     assert [r.execution_anomaly_kind for r in results] == [ANOMALY_KIND_PLATFORM_ERROR] * _ENTRIES
-    assert [r.execution_details["agent_run_failure"]["failure_cause"] for r in results] == ["provider_auth_rejected"] * _ENTRIES
+    assert [r.execution_details["agent_run_failure"]["failure_cause"] for r in results] == [
+        "provider_auth_rejected"
+    ] * _ENTRIES
 
 
 async def test_the_same_turn_outside_evaluation_still_fails_over(monkeypatch):
@@ -297,4 +298,3 @@ async def test_the_same_turn_outside_evaluation_still_fails_over(monkeypatch):
     assert set(spies["filigran_gateway"].models) == {_EVALUATED}
     assert spies["openai"].models == [_OTHER]
     assert output == "An answer."
-

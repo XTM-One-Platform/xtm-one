@@ -16,10 +16,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from PIL import Image
-
 from app.services.video_studio import assets, clips, encoder
 from app.services.video_studio.render_checks import clock
+from PIL import Image
 
 OWNER = uuid.UUID("00000000-0000-0000-0000-00000000a001")
 CONVERSATION = uuid.UUID("00000000-0000-0000-0000-0000000000f1")
@@ -186,7 +185,10 @@ def tool(video, monkeypatch):
 
     async def persist(**saved):
         row = SimpleNamespace(
-            id=uuid.uuid4(), size=len(saved["raw_bytes"]), s3_object_name="s3", **{k: v for k, v in saved.items() if k != "raw_bytes"}
+            id=uuid.uuid4(),
+            size=len(saved["raw_bytes"]),
+            s3_object_name="s3",
+            **{k: v for k, v in saved.items() if k != "raw_bytes"},
         )
         stored.append(row)
         return row
@@ -234,7 +236,9 @@ def test_the_tool_attaches_one_sheet_and_names_every_frame(tool):
 
 
 def test_the_tool_cuts_a_region_and_says_its_box(tool):
-    result = _call(tool, file_id=RENDER_FILE, at_seconds=[1, 2], region={"box": [0.25, 0.5, 0.75, 1.0]}, keep_frames=True)
+    result = _call(
+        tool, file_id=RENDER_FILE, at_seconds=[1, 2], region={"box": [0.25, 0.5, 0.75, 1.0]}, keep_frames=True
+    )
     assert not result.is_error, result.content
     assert "cut at 100% (960x540 px of the 1920x1080 frame)" in result.content
     assert tool.stored[0].filename.endswith(" - region.png")
@@ -248,7 +252,8 @@ def test_the_tool_refuses_what_cannot_be_swept(tool):
 
 
 def test_the_tool_declares_its_moments_as_positions():
-    from app.services.builtin_tools.video_studio import build_video_studio_tools
+    from app.services.builtin_tools.video_studio import \
+        build_video_studio_tools
 
     definitions, _executor = build_video_studio_tools(user_id="")
     frames = next(d for d in definitions if d.name == "save_video_frames")

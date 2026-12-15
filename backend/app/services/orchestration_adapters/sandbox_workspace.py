@@ -28,7 +28,9 @@ import asyncio
 import time
 
 from app.models.orchestration import OrchestrationExecution
-from app.services.orchestration_adapters.base import AdapterContext, AdapterResult, OrchestrationAdapter
+from app.services.orchestration_adapters.base import (AdapterContext,
+                                                      AdapterResult,
+                                                      OrchestrationAdapter)
 
 ADAPTER_NAME = "sandbox_workspace_sweep"
 

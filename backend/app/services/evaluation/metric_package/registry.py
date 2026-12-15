@@ -39,8 +39,10 @@ from types import MappingProxyType, ModuleType
 from typing import Final, Literal
 
 from app.services.evaluation.metric_package import families
-from app.services.evaluation.metric_package.availability import guard_package_call
-from app.services.evaluation.metric_package.traversal import walk_metric_metadata_by_module
+from app.services.evaluation.metric_package.availability import \
+    guard_package_call
+from app.services.evaluation.metric_package.traversal import \
+    walk_metric_metadata_by_module
 
 logger = logging.getLogger(__name__)
 
@@ -208,8 +210,7 @@ def build_registry(quality_root: ModuleType, performance_root: ModuleType) -> Re
     for (half, key), seen in sorted(rollups_seen.items()):
         if len(seen) > 1:
             logger.warning(
-                "evaluation_metrics declares the %s metric %s with conflicting roll-ups %s; "
-                "it composes no headline",
+                "evaluation_metrics declares the %s metric %s with conflicting roll-ups %s; it composes no headline",
                 half,
                 key,
                 sorted(str(r) for r in seen),
@@ -299,7 +300,8 @@ def build_registry(quality_root: ModuleType, performance_root: ModuleType) -> Re
 
 def _collect() -> Registry:
     from app.evaluation_metrics import quality
-    from app.evaluation_metrics.performance import metrics as performance_metrics
+    from app.evaluation_metrics.performance import \
+        metrics as performance_metrics
 
     return build_registry(quality, performance_metrics)
 

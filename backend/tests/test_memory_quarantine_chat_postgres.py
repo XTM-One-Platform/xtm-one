@@ -20,13 +20,14 @@ import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
-import pytest
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.models.agent import Agent
 from app.models.user import User
 from app.services.agent_memory import format_memory_for_prompt
-from app.services.content_safety import MEMORY_HEADER, UNTRUSTED_CONTENT_POLICY, untrusted_block_spans
+from app.services.content_safety import (MEMORY_HEADER,
+                                         UNTRUSTED_CONTENT_POLICY,
+                                         untrusted_block_spans)
 from app.services.prompt_guard import build_security_policy
 from app.services.user_memory import format_user_memory_for_prompt
 from tests.memory_redis_double import profile_memory

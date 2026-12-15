@@ -9,7 +9,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_code_findings as ccf
 from app.services import ctem_code_findings_sync as sync
 from app.services import ctem_signal_sources as sources

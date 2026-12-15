@@ -11,13 +11,15 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-
 from app.api.v1.integration_catalog import PROVIDER_CATALOG
 from app.integrations.granted_scopes import missing_scopes
 from app.services.agent_accounts import listening, state
-from app.services.agent_accounts.providers import ProviderError, ProviderSession, get_provider
+from app.services.agent_accounts.providers import (ProviderError,
+                                                   ProviderSession,
+                                                   get_provider)
 from app.services.agent_accounts.providers import microsoft_teams as teams
-from app.services.agent_accounts.rules import AccountSettings, presence_wanted, shows_presence
+from app.services.agent_accounts.rules import (AccountSettings,
+                                               presence_wanted, shows_presence)
 
 APP_ID = "22553876-f5ab-4529-bffb-cfe50aa89f87"
 ME = "fa8bf3dc-eca7-46b7-bad1-db199b62afc3"

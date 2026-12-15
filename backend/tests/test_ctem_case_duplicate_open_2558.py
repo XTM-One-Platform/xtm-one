@@ -15,15 +15,13 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
-
 from app.models.ctem_case import CtemCase
 from app.services import ctem_case_loop as loop
 from app.services import ctem_cases as rules
 
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.models.ctem_signal import CtemSignal
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 NOW = datetime(2026, 11, 27, 5, 0, tzinfo=UTC)
 ORG = uuid.uuid4()
@@ -264,14 +262,10 @@ async def test_merge_open_duplicates_merges_a_seeded_pair_into_the_oldest(monkey
 
 async def _sweep_with_lock(monkeypatch: pytest.MonkeyPatch, taken: bool) -> tuple[list[str], dict[str, int]]:
     """Run the sweep on PostgreSQL with the writer lock *taken* or busy; the passes it ran."""
-    from app.services import (
-        ctem_case_asset_retire,
-        ctem_case_demo,
-        ctem_case_drift_declared,
-        ctem_case_owner,
-        ctem_case_stall,
-    )
+    from app.services import (ctem_case_asset_retire, ctem_case_demo,
+                              ctem_case_drift_declared)
     from app.services import ctem_case_opening as case_opening
+    from app.services import ctem_case_owner, ctem_case_stall
 
     ran: list[str] = []
 

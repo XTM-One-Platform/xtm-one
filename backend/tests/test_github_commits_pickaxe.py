@@ -12,7 +12,6 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
-
 from app.integrations.providers.github import build_tools
 from app.integrations.providers.github.commits import pickaxe_hits
 from app.tools.base import ToolDefinition

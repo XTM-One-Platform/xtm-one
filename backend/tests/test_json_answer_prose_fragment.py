@@ -23,14 +23,9 @@ from collections.abc import Callable
 from types import CodeType
 
 import pytest
-
 from app.services import structured_output
-from app.services.structured_output import (
-    emit_bare_json,
-    emit_repaired_json,
-    extract_json_text,
-    reads_as_prose,
-)
+from app.services.structured_output import (emit_bare_json, emit_repaired_json,
+                                            extract_json_text, reads_as_prose)
 
 _STRINGS_SCHEMA: dict = {"type": "array", "items": {"type": "string"}}
 _OBJECT_SCHEMA: dict = {"type": "object"}

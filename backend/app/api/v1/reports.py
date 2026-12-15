@@ -32,25 +32,24 @@ from __future__ import annotations
 import logging
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import get_current_user
 from app.api.v1.helpers import parse_path_id, parse_uuid
 from app.api.v1.schemas.report import ReportResponse, ReportSummaryResponse
 from app.core.database import get_db, release_db_connection_before_loop
-from app.core.utils import build_content_disposition, format_exception_message, safe_uuid
+from app.core.utils import (build_content_disposition,
+                            format_exception_message, safe_uuid)
 from app.models.report import Report
 from app.models.user import User
-from app.services.presentation_export import RenderTokenError, enforce_export_rate_limit
-from app.services.report_export import (
-    ReportRenderClaims,
-    ReportRenderError,
-    decode_report_render_token,
-    export_report,
-)
+from app.services.presentation_export import (RenderTokenError,
+                                              enforce_export_rate_limit)
+from app.services.report_export import (ReportRenderClaims, ReportRenderError,
+                                        decode_report_render_token,
+                                        export_report)
 from app.services.reports import resolve_report_theme, serialize_report
+from fastapi import (APIRouter, Depends, HTTPException, Query, Request,
+                     Response, status)
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -71,14 +70,10 @@ EXPORT_UNAVAILABLE_DETAIL = (
 def _assert_readable(report: Report, user: User) -> None:
     """Owner-or-admin gate (same contract as ``GET /presentations/{id}``)."""
     if report.user_id and report.user_id != user.id and user.role != "admin":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail="Access denied"
-        )
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
     if report.user_id is None and user.role != "admin":
         # Owner deleted: keep the artifact readable for auditing, admins only.
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail="Access denied"
-        )
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
 
 
 @router.get("", response_model=list[ReportSummaryResponse])
@@ -91,10 +86,7 @@ async def list_reports(
     """List the caller's reports, most recently updated first."""
     query = select(Report).where(Report.user_id == user.id)
     if conversation_id:
-        query = query.where(
-            Report.conversation_id
-            == parse_uuid(conversation_id, label="conversation ID")
-        )
+        query = query.where(Report.conversation_id == parse_uuid(conversation_id, label="conversation ID"))
     result = await db.execute(query.order_by(Report.updated_at.desc()).limit(limit))
     return [
         ReportSummaryResponse(
@@ -117,9 +109,7 @@ async def _load_readable(db: AsyncSession, user: User, report_id: str | uuid.UUI
     result = await db.execute(select(Report).where(Report.id == doc_id))
     report = result.scalar_one_or_none()
     if report is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Report not found"
-        )
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report not found")
     _assert_readable(report, user)
     return report
 

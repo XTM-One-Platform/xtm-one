@@ -19,16 +19,10 @@ credential (invariant 2): stored Fernet-encrypted as
 sends it in clear as ``trigger_config.resume_secret``.
 """
 
-from cryptography.fernet import InvalidToken
-
 from app.core.secret_refs import holds_secret_reference
-from app.core.security import (
-    SecretReferenceError,
-    UnusableSecretError,
-    configured_secret,
-    decrypt_value,
-    encrypt_value,
-)
+from app.core.security import (SecretReferenceError, UnusableSecretError,
+                               configured_secret, decrypt_value, encrypt_value)
+from cryptography.fernet import InvalidToken
 
 RESUME_SECRET_KEY = "resume_secret"  # noqa: S105 - config key name, not a secret
 RESUME_SECRET_ENC_KEY = "resume_secret_enc"  # noqa: S105 - config key name, not a secret

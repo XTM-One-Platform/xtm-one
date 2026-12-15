@@ -19,14 +19,12 @@ import subprocess
 import sys
 import textwrap
 
-from app.services._sandbox_utils import (
-    _MAKE_SAFE_IMPORT_SRC,
-    ALWAYS_BLOCKED_MODULES,
-    BLOCKED_MODULES,
-    _blocked_modules_repr,
-    build_sandbox_security_src,
-    effective_blocked_modules,
-)
+from app.services._sandbox_utils import (_MAKE_SAFE_IMPORT_SRC,
+                                         ALWAYS_BLOCKED_MODULES,
+                                         BLOCKED_MODULES,
+                                         _blocked_modules_repr,
+                                         build_sandbox_security_src,
+                                         effective_blocked_modules)
 
 
 def _run_sandbox_script(script: str) -> tuple[int, str, str]:
@@ -65,7 +63,7 @@ _CODE_INTERPRETER_HEADER = (
     "import builtins\n"
     f"_BLOCKED = {_BLOCKED_REPR}\n\n"
     + _MAKE_SAFE_IMPORT_SRC
-    + "\nbuiltins.__import__ = _make_safe_import(builtins.__import__, _BLOCKED, \"code interpreter sandbox\")\n\n"
+    + '\nbuiltins.__import__ = _make_safe_import(builtins.__import__, _BLOCKED, "code interpreter sandbox")\n\n'
 )
 
 # custom_tool_executor uses 'import builtins as _builtins' alias
@@ -73,7 +71,7 @@ _CUSTOM_TOOL_HEADER = (
     "import builtins as _builtins\n"
     f"_BLOCKED = {_BLOCKED_REPR}\n\n"
     + _MAKE_SAFE_IMPORT_SRC
-    + "\n_builtins.__import__ = _make_safe_import(_builtins.__import__, _BLOCKED, \"custom tool sandbox\")\n\n"
+    + '\n_builtins.__import__ = _make_safe_import(_builtins.__import__, _BLOCKED, "custom tool sandbox")\n\n'
 )
 
 
@@ -105,8 +103,7 @@ def test_test_blocklist_matches_production():
     inner = _BLOCKED_REPR.removeprefix("frozenset(").removesuffix(")")
     parsed = frozenset(ast.literal_eval(inner))
     assert parsed == BLOCKED_MODULES, (
-        "Test blocklist diverges from production BLOCKED_MODULES.  "
-        "Update _sandbox_utils.BLOCKED_MODULES."
+        "Test blocklist diverges from production BLOCKED_MODULES.  Update _sandbox_utils.BLOCKED_MODULES."
     )
 
 
@@ -252,9 +249,7 @@ def test_custom_tool_cannot_bypass_via_globals():
 def _run_with_security_src(user_code: str, allow=None) -> tuple[int, str, str]:
     """Run *user_code* under a sandbox header built by the production factory."""
     header = (
-        "import builtins\n"
-        + build_sandbox_security_src("builtins", "code interpreter sandbox", allow=allow)
-        + "\n"
+        "import builtins\n" + build_sandbox_security_src("builtins", "code interpreter sandbox", allow=allow) + "\n"
     )
     return _run_sandbox_script(header + textwrap.dedent(user_code))
 
@@ -291,9 +286,7 @@ def test_allow_override_is_scoped_socket_blocked_by_default():
 
 def test_allow_override_does_not_unblock_other_modules():
     # Allowing socket must NOT incidentally allow other blocked modules.
-    rc, _stdout, _stderr = _run_with_security_src(
-        "import subprocess", allow=frozenset({"socket"})
-    )
+    rc, _stdout, _stderr = _run_with_security_src("import subprocess", allow=frozenset({"socket"}))
     assert rc != 0, "subprocess must stay blocked even when socket is allowed"
 
 
@@ -337,9 +330,7 @@ def test_resolve_allowed_modules_normalizes_dotted_paths(monkeypatch):
     from app.core.config import settings
     from app.services.code_interpreter import _resolve_allowed_modules
 
-    monkeypatch.setattr(
-        settings, "code_interpreter_extra_allowed_modules", "urllib.request, http.client"
-    )
+    monkeypatch.setattr(settings, "code_interpreter_extra_allowed_modules", "urllib.request, http.client")
     assert _resolve_allowed_modules() == frozenset({"urllib", "http"})
 
 
@@ -366,7 +357,8 @@ def test_build_wrapper_applies_allow_to_embedded_blocklist():
 
 def test_custom_tool_allowed_modules_parses_setting(monkeypatch):
     from app.core.config import settings
-    from app.services.custom_tool_executor import _resolve_custom_tool_allowed_modules
+    from app.services.custom_tool_executor import \
+        _resolve_custom_tool_allowed_modules
 
     monkeypatch.setattr(settings, "custom_tool_extra_allowed_modules", "requests, urllib , http")
     assert _resolve_custom_tool_allowed_modules() == frozenset({"requests", "urllib", "http"})
@@ -374,7 +366,8 @@ def test_custom_tool_allowed_modules_parses_setting(monkeypatch):
 
 def test_custom_tool_allowed_modules_empty_by_default(monkeypatch):
     from app.core.config import settings
-    from app.services.custom_tool_executor import _resolve_custom_tool_allowed_modules
+    from app.services.custom_tool_executor import \
+        _resolve_custom_tool_allowed_modules
 
     monkeypatch.setattr(settings, "custom_tool_extra_allowed_modules", "")
     assert _resolve_custom_tool_allowed_modules() == frozenset()
@@ -386,22 +379,20 @@ def test_custom_tool_allowed_modules_drops_degenerate_entries(monkeypatch):
     # dropped entirely - an empty string in the allow-list would never match
     # an import name, but it must not survive parsing either.
     from app.core.config import settings
-    from app.services.custom_tool_executor import _resolve_custom_tool_allowed_modules
+    from app.services.custom_tool_executor import \
+        _resolve_custom_tool_allowed_modules
 
-    monkeypatch.setattr(
-        settings, "custom_tool_extra_allowed_modules", ".requests, ., ,requests"
-    )
+    monkeypatch.setattr(settings, "custom_tool_extra_allowed_modules", ".requests, ., ,requests")
     assert _resolve_custom_tool_allowed_modules() == frozenset({"requests"})
 
 
 def test_custom_tool_allowed_modules_normalizes_dotted_paths(monkeypatch):
     # "urllib.request" pasted from an ImportError must re-enable "urllib".
     from app.core.config import settings
-    from app.services.custom_tool_executor import _resolve_custom_tool_allowed_modules
+    from app.services.custom_tool_executor import \
+        _resolve_custom_tool_allowed_modules
 
-    monkeypatch.setattr(
-        settings, "custom_tool_extra_allowed_modules", "urllib.request, requests"
-    )
+    monkeypatch.setattr(settings, "custom_tool_extra_allowed_modules", "urllib.request, requests")
     assert _resolve_custom_tool_allowed_modules() == frozenset({"urllib", "requests"})
 
 
@@ -425,7 +416,8 @@ def test_build_python_sandbox_header_applies_allow_to_embedded_blocklist():
 def test_custom_tool_sandbox_allows_requests_when_configured(monkeypatch):
     """Custom tool sandbox unblocks 'requests' when CUSTOM_TOOL_EXTRA_ALLOWED_MODULES includes it."""
     from app.core.config import settings
-    from app.services.custom_tool_executor import _build_python_sandbox_header, _resolve_custom_tool_allowed_modules
+    from app.services.custom_tool_executor import (
+        _build_python_sandbox_header, _resolve_custom_tool_allowed_modules)
 
     monkeypatch.setattr(settings, "custom_tool_extra_allowed_modules", "requests")
     allow = _resolve_custom_tool_allowed_modules()
@@ -476,9 +468,7 @@ def test_always_blocked_modules_is_subset_of_blocklist():
 
 def test_effective_blocked_modules_never_drops_escape_primitives():
     # Even when explicitly allowed, escape primitives stay blocked.
-    effective = effective_blocked_modules(
-        frozenset({"subprocess", "ctypes", "importlib", "pickle", "requests"})
-    )
+    effective = effective_blocked_modules(frozenset({"subprocess", "ctypes", "importlib", "pickle", "requests"}))
     assert "subprocess" in effective
     assert "ctypes" in effective
     assert "importlib" in effective
@@ -490,10 +480,7 @@ def test_effective_blocked_modules_never_drops_escape_primitives():
 def test_effective_blocked_modules_only_escape_allow_is_noop():
     # An allow-list consisting solely of hard-floor modules must leave the
     # production blocklist entirely unchanged (no partial relaxation).
-    assert (
-        effective_blocked_modules(frozenset({"subprocess", "importlib"}))
-        == BLOCKED_MODULES
-    )
+    assert effective_blocked_modules(frozenset({"subprocess", "importlib"})) == BLOCKED_MODULES
 
 
 def test_build_wrapper_cannot_unblock_subprocess_via_allow():
@@ -523,13 +510,9 @@ def test_custom_tool_sandbox_keeps_subprocess_blocked_even_when_allowed(monkeypa
     """End-to-end: a subprocess import stays blocked even if the admin lists it."""
     from app.core.config import settings
     from app.services.custom_tool_executor import (
-        _build_python_sandbox_header,
-        _resolve_custom_tool_allowed_modules,
-    )
+        _build_python_sandbox_header, _resolve_custom_tool_allowed_modules)
 
-    monkeypatch.setattr(
-        settings, "custom_tool_extra_allowed_modules", "requests,subprocess"
-    )
+    monkeypatch.setattr(settings, "custom_tool_extra_allowed_modules", "requests,subprocess")
     allow = _resolve_custom_tool_allowed_modules()
     header = _build_python_sandbox_header(allow)
     rc, stdout, stderr = _run_sandbox_script(header + "\nimport subprocess\n")

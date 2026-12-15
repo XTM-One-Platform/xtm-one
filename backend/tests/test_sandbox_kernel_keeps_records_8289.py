@@ -10,7 +10,6 @@ from __future__ import annotations
 import uuid
 
 import pytest
-
 from app.services import code_interpreter
 from app.services.sandbox_workspace import kernel as kernel_module
 from app.services.sandbox_workspace import local
@@ -18,7 +17,8 @@ from app.services.sandbox_workspace.kernel import KernelPool
 from app.services.sandbox_workspace.local import BlobCache
 from app.services.sandbox_workspace.manifest import Limits
 from app.services.sandbox_workspace.session import WorkspaceSession
-from app.services.sandbox_workspace.store import MemoryWorkspaceStore, WorkspaceScope
+from app.services.sandbox_workspace.store import (MemoryWorkspaceStore,
+                                                  WorkspaceScope)
 
 MB = 1024 * 1024
 LAB = {"pod": "lab-0123456789ab", "port": 3000, "pod_ip": "10.42.3.17"}

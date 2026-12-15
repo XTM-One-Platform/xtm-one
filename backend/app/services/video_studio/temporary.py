@@ -44,10 +44,10 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from app.models.video_studio import (VideoClip, VideoProject, VideoRender,
+                                     VideoTake)
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.video_studio import VideoClip, VideoProject, VideoRender, VideoTake
 
 logger = logging.getLogger(__name__)
 

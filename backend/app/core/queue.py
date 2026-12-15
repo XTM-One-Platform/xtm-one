@@ -9,10 +9,9 @@ import socket
 from contextlib import suppress
 from typing import Any
 
-from saq import Queue
-
 from app.core.config import settings
 from app.core.redis_key_prefix import prefixed_pattern_pubsub_class
+from saq import Queue
 
 logger = logging.getLogger(__name__)
 
@@ -131,8 +130,7 @@ def _teardown_safe_queue_cls() -> type:
                     # traceback this class exists to prevent).
                     if any(sig in str(exc) for sig in _TEARDOWN_RACE_SIGNATURES):
                         logger.debug(
-                            "Suppressed benign Redis teardown error during "
-                            "SAQ queue disconnect",
+                            "Suppressed benign Redis teardown error during SAQ queue disconnect",
                             exc_info=True,
                         )
                     else:

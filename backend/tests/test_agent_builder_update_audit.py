@@ -9,7 +9,8 @@ fields it changed.
 
 from __future__ import annotations
 
-from tests.test_agent_builder_catalog_personal_tools import _record_audit, _update
+from tests.test_agent_builder_catalog_personal_tools import (_record_audit,
+                                                             _update)
 from tests.test_agent_builder_crud_tools import _admin_caller
 from tests.test_catalog_personal_tools_download import _published
 

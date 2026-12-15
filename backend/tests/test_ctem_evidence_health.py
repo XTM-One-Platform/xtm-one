@@ -9,10 +9,9 @@ from datetime import UTC, datetime
 from typing import Any, cast
 
 import pytest
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.services import ctem_evidence_health as health
 from app.services.organization import profile as oc
+from sqlalchemy.ext.asyncio import AsyncSession
 
 NOW = datetime(2026, 11, 22, 11, 0, tzinfo=UTC)
 SCENARIO = {"id": "s-1", "name": "Data theft extortion"}

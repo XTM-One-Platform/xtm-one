@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 
 import pytest
-
 from app.services.sandbox_workspace import jsonkeys
 
 EN = '{\n  "Save": "Save",\n  "Cancel": "Cancel"\n}\n'

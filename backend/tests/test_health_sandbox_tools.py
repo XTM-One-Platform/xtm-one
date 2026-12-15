@@ -12,8 +12,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-
-from app.services.health.identity import HealthPrincipal, acting_as_health_principal
+from app.services.health.identity import (HealthPrincipal,
+                                          acting_as_health_principal)
 from app.services.health.sandbox import tools
 from app.tools.base import ToolCall
 
@@ -222,7 +222,8 @@ async def test_a_prototype_with_no_recorded_basis_never_runs(world, monkeypatch)
 
 
 async def test_a_new_flow_experiments_arm_stands_for_the_experiments_agent():
-    from app.services.health.flow_lab_access import EXPERIMENT_COPY_PREFIX, copy_subject
+    from app.services.health.flow_lab_access import (EXPERIMENT_COPY_PREFIX,
+                                                     copy_subject)
 
     agent_id, experiment_id = uuid.uuid4(), uuid.uuid4()
     db = MagicMock()

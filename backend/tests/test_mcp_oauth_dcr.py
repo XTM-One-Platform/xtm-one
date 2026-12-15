@@ -25,17 +25,14 @@ from urllib.parse import parse_qs, urlparse
 
 import httpx
 import pytest
-
-from app.services.mcp_oauth_discovery import (
-    MCPOAuthDiscoveryError,
-    OAuthEndpoints,
-    _well_known_candidates,
-    discover_oauth_endpoints,
-    fallback_registration_url,
-    generate_pkce_pair,
-    is_safe_endpoint,
-    register_dynamic_client,
-)
+from app.services.mcp_oauth_discovery import (MCPOAuthDiscoveryError,
+                                              OAuthEndpoints,
+                                              _well_known_candidates,
+                                              discover_oauth_endpoints,
+                                              fallback_registration_url,
+                                              generate_pkce_pair,
+                                              is_safe_endpoint,
+                                              register_dynamic_client)
 
 
 def _async_runtime(build):
@@ -341,9 +338,7 @@ async def test_register_dynamic_client_registers_a_public_client():
     # No secret issued -> none stored, so the token request omits the field.
     assert registered.client_secret is None
     assert seen[0]["token_endpoint_auth_method"] == "none"
-    assert seen[0]["redirect_uris"] == [
-        "https://copilot.example.com/api/oauth/callback"
-    ]
+    assert seen[0]["redirect_uris"] == ["https://copilot.example.com/api/oauth/callback"]
     assert seen[0]["grant_types"] == ["authorization_code", "refresh_token"]
     assert seen[0]["scope"] == "mcp:read"
 
@@ -356,9 +351,7 @@ async def test_register_dynamic_client_retries_when_a_public_client_is_refused()
         seen.append(body)
         if body.get("token_endpoint_auth_method") == "none":
             return httpx.Response(400, json={"error": "invalid_client_metadata"})
-        return httpx.Response(
-            201, json={"client_id": "dyn-2", "client_secret": "s3cr3t"}
-        )
+        return httpx.Response(201, json={"client_id": "dyn-2", "client_secret": "s3cr3t"})
 
     async with _client(handler) as http:
         registered = await register_dynamic_client(
@@ -420,11 +413,7 @@ def test_generate_pkce_pair_matches_rfc7636():
 
     verifier, challenge = generate_pkce_pair()
     assert 43 <= len(verifier) <= 128
-    expected = (
-        base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("ascii")).digest())
-        .rstrip(b"=")
-        .decode("ascii")
-    )
+    expected = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("ascii")).digest()).rstrip(b"=").decode("ascii")
     assert challenge == expected
     assert "=" not in challenge
 
@@ -517,9 +506,7 @@ async def test_authorize_url_carries_pkce_and_resource_for_a_public_client(
     import hashlib
 
     assert challenge == (
-        base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("ascii")).digest())
-        .rstrip(b"=")
-        .decode("ascii")
+        base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("ascii")).digest()).rstrip(b"=").decode("ascii")
     )
 
 
@@ -528,9 +515,7 @@ async def test_authorize_url_leaves_a_confidential_client_unchanged(fake_redis):
     from app.core.security import encrypt_value
     from app.integrations.oauth import build_authorize_url_for_mcp_server
 
-    srv = _mcp_server(
-        client_secret_enc=encrypt_value("shhh"), oauth_resource=None
-    )
+    srv = _mcp_server(client_secret_enc=encrypt_value("shhh"), oauth_resource=None)
     url = await build_authorize_url_for_mcp_server(srv, "user-1")
 
     params = parse_qs(urlparse(url).query)
@@ -565,9 +550,7 @@ def stub_branding(monkeypatch):
     monkeypatch.setattr(branding_module, "get_branding", _get_branding)
 
 
-async def test_ensure_client_discovers_and_registers_from_the_url_alone(
-    fake_redis, stub_branding, monkeypatch
-):
+async def test_ensure_client_discovers_and_registers_from_the_url_alone(fake_redis, stub_branding, monkeypatch):
     """The headline case: a server configured with nothing but its URL."""
     import app.services.mcp_oauth_discovery as discovery_module
     from app.core.security import decrypt_value
@@ -636,9 +619,7 @@ async def test_ensure_client_is_a_no_op_for_a_fully_configured_server(fake_redis
     assert db.commits == 0
 
 
-async def test_ensure_client_reports_a_server_with_no_discoverable_endpoints(
-    fake_redis, stub_branding, monkeypatch
-):
+async def test_ensure_client_reports_a_server_with_no_discoverable_endpoints(fake_redis, stub_branding, monkeypatch):
     import app.services.mcp_oauth_discovery as discovery_module
 
     class _Client(httpx.AsyncClient):
@@ -676,9 +657,7 @@ async def test_ensure_client_honours_the_operator_kill_switch(fake_redis, monkey
         await discovery_module.ensure_mcp_oauth_client(_FakeDB(), srv)
 
 
-async def test_concurrent_registration_is_serialized(
-    fake_redis, stub_branding, monkeypatch
-):
+async def test_concurrent_registration_is_serialized(fake_redis, stub_branding, monkeypatch):
     import app.services.mcp_oauth_discovery as discovery_module
 
     _no_discovery_network(monkeypatch, discovery_module)
@@ -700,9 +679,7 @@ async def test_forget_dynamic_client_only_discards_a_registered_one():
 
     from datetime import UTC, datetime
 
-    dynamic = _mcp_server(
-        dcr_registered_at=datetime.now(UTC), oauth_status="connected"
-    )
+    dynamic = _mcp_server(dcr_registered_at=datetime.now(UTC), oauth_status="connected")
     assert await forget_dynamic_client(_FakeDB(), dynamic) is True
     assert dynamic.client_id_enc is None
     assert dynamic.dcr_registered_at is None
@@ -811,9 +788,7 @@ def _taskgroup_wrapped_401(www_authenticate: str | None = None):
         headers=headers,
         request=httpx.Request("POST", MCP_URL),
     )
-    http_error = httpx.HTTPStatusError(
-        "Client error '401 Unauthorized'", request=response.request, response=response
-    )
+    http_error = httpx.HTTPStatusError("Client error '401 Unauthorized'", request=response.request, response=response)
     return BaseExceptionGroup("unhandled errors in a TaskGroup", [http_error])
 
 
@@ -827,14 +802,11 @@ def test_auth_challenge_is_found_inside_a_task_group():
     found = _extract_auth_challenge(exc)
 
     assert found is not None, (
-        "a 401 buried in a TaskGroup must still be recognised — otherwise it "
-        "surfaces as an opaque transport failure"
+        "a 401 buried in a TaskGroup must still be recognised — otherwise it surfaces as an opaque transport failure"
     )
     is_401, metadata_url = found
     assert is_401 is True
-    assert metadata_url == (
-        "https://auth.example.com/.well-known/oauth-protected-resource/tenant-7"
-    )
+    assert metadata_url == ("https://auth.example.com/.well-known/oauth-protected-resource/tenant-7")
 
 
 def test_auth_challenge_survives_a_cancellation_wrapper():
@@ -869,9 +841,7 @@ def test_challenge_parsing_stops_at_the_closing_quote():
     """A greedy pattern would swallow the following challenge parameter."""
     from app.tools.mcp_client import _extract_auth_challenge
 
-    found = _extract_auth_challenge(
-        _taskgroup_wrapped_401('Bearer resource_metadata="https://a/prm", error="x"')
-    )
+    found = _extract_auth_challenge(_taskgroup_wrapped_401('Bearer resource_metadata="https://a/prm", error="x"'))
     assert found[1] == "https://a/prm"
 
 
@@ -896,9 +866,7 @@ async def test_challenge_url_outranks_the_well_known_guess():
         },
     }
     async with _client(_json_routes(routes)) as http:
-        found = await discover_oauth_endpoints(
-            server_url=MCP_URL, metadata_url=off_path, http=http
-        )
+        found = await discover_oauth_endpoints(server_url=MCP_URL, metadata_url=off_path, http=http)
 
     assert found.authorize_url == f"{AS_ORIGIN}/authorize"
     assert found.registration_url == f"{AS_ORIGIN}/register"
@@ -949,9 +917,7 @@ async def test_pending_authorization_detected_when_no_credential_is_held(monkeyp
     async def _found(url, **_kw):
         return "https://mcp.example.com/.well-known/oauth-protected-resource/mcp"
 
-    monkeypatch.setattr(
-        discovery_module, "find_protected_resource_metadata", _found
-    )
+    monkeypatch.setattr(discovery_module, "find_protected_resource_metadata", _found)
 
     assert await _pending_authorization_metadata(_runtime()) is not None
 
@@ -1039,18 +1005,14 @@ def _install_probe(monkeypatch, *, status=401, challenge=None, raises=None):
     _ProbeClient.calls = []
     _ProbeClient.raises = raises
     headers = {"WWW-Authenticate": challenge} if challenge else {}
-    _ProbeClient.response = httpx.Response(
-        status, headers=headers, request=httpx.Request("POST", MCP_URL)
-    )
+    _ProbeClient.response = httpx.Response(status, headers=headers, request=httpx.Request("POST", MCP_URL))
     monkeypatch.setattr(httpx_module, "AsyncClient", _ProbeClient)
 
 
 async def test_probe_recovers_the_challenge_from_a_live_401(monkeypatch):
     from app.tools.mcp_client import probe_auth_challenge
 
-    _install_probe(
-        monkeypatch, challenge='Bearer resource_metadata="https://a.example/prm"'
-    )
+    _install_probe(monkeypatch, challenge='Bearer resource_metadata="https://a.example/prm"')
     assert await probe_auth_challenge(MCP_URL) == (True, "https://a.example/prm")
 
 
@@ -1071,9 +1033,7 @@ async def test_probe_swallows_transport_errors(monkeypatch):
 async def test_diagnosis_turns_a_hidden_401_into_auth_required(monkeypatch):
     from app.tools.mcp_client import diagnose_auth_after_connect_failure
 
-    _install_probe(
-        monkeypatch, challenge='Bearer resource_metadata="https://a.example/prm"'
-    )
+    _install_probe(monkeypatch, challenge='Bearer resource_metadata="https://a.example/prm"')
     result = await diagnose_auth_after_connect_failure(_runtime())
 
     assert result is not None
@@ -1091,9 +1051,7 @@ async def test_diagnosis_clears_the_spurious_cancellation(monkeypatch):
     """
     from app.tools.mcp_client import diagnose_auth_after_connect_failure
 
-    _install_probe(
-        monkeypatch, challenge='Bearer resource_metadata="https://a.example/prm"'
-    )
+    _install_probe(monkeypatch, challenge='Bearer resource_metadata="https://a.example/prm"')
 
     task = asyncio.current_task()
     task.cancel()  # simulate anyio's delivered cancellation
@@ -1103,8 +1061,7 @@ async def test_diagnosis_clears_the_spurious_cancellation(monkeypatch):
 
     assert result is not None and result["status"] == "auth_required"
     assert task.cancelling() == 0, (
-        "a confirmed 401 must clear the spurious cancellation, otherwise the "
-        "caller's next await dies"
+        "a confirmed 401 must clear the spurious cancellation, otherwise the caller's next await dies"
     )
     # Proves the task is genuinely usable again.
     await asyncio.sleep(0)
@@ -1147,9 +1104,7 @@ def _discovery_payload(endpoints, *, dcr_enabled=True):
     """
     from app.api.v1.schemas.mcp_server import MCPOAuthDiscoveryResponse
 
-    registration_url = endpoints.registration_url or fallback_registration_url(
-        endpoints
-    )
+    registration_url = endpoints.registration_url or fallback_registration_url(endpoints)
     return MCPOAuthDiscoveryResponse(
         authorize_url=endpoints.authorize_url,
         token_url=endpoints.token_url,
@@ -1176,24 +1131,20 @@ def test_discovery_never_claims_registration_without_naming_the_endpoint():
         token_url=f"{AS_ORIGIN}/token",
         registration_url=f"{AS_ORIGIN}/register",
     )
-    conventional = OAuthEndpoints(
-        authorize_url=f"{AS_ORIGIN}/authorize", token_url=f"{AS_ORIGIN}/token"
-    )
+    conventional = OAuthEndpoints(authorize_url=f"{AS_ORIGIN}/authorize", token_url=f"{AS_ORIGIN}/token")
     nothing = OAuthEndpoints()
 
     for endpoints in (advertised, conventional, nothing):
         payload = _discovery_payload(endpoints)
-        assert payload.supports_dynamic_registration == bool(
-            payload.registration_url
-        ), f"inconsistent payload for {endpoints}"
+        assert payload.supports_dynamic_registration == bool(payload.registration_url), (
+            f"inconsistent payload for {endpoints}"
+        )
 
 
 def test_discovery_flags_a_conventional_registration_url_as_unadvertised():
     """A guessed endpoint must not be presented as one the server published."""
     conventional = _discovery_payload(
-        OAuthEndpoints(
-            authorize_url=f"{AS_ORIGIN}/authorize", token_url=f"{AS_ORIGIN}/token"
-        )
+        OAuthEndpoints(authorize_url=f"{AS_ORIGIN}/authorize", token_url=f"{AS_ORIGIN}/token")
     )
     assert conventional.registration_url == f"{AS_ORIGIN}/register"
     assert conventional.registration_url_advertised is False
@@ -1241,14 +1192,10 @@ def stub_post_auth_discovery(monkeypatch):
     async def _release(_db):
         return None
 
-    monkeypatch.setattr(
-        database_module, "release_db_connection_before_loop", _release
-    )
+    monkeypatch.setattr(database_module, "release_db_connection_before_loop", _release)
 
 
-async def test_tools_are_discovered_right_after_authorization(
-    monkeypatch, stub_post_auth_discovery
-):
+async def test_tools_are_discovered_right_after_authorization(monkeypatch, stub_post_auth_discovery):
     """Otherwise the flow ends on a connected server showing no tools at all."""
     import app.api.oauth_callbacks as callbacks
     import app.tools.mcp_client as mcp_client_module
@@ -1265,8 +1212,7 @@ async def test_tools_are_discovered_right_after_authorization(
         _async_runtime(lambda srv: SimpleNamespace()),
     )
 
-    srv = _mcp_server(transport="streamable_http", discovered_tools=None,
-                      tools_discovered_at=None)
+    srv = _mcp_server(transport="streamable_http", discovered_tools=None, tools_discovered_at=None)
     db = _CallbackDB()
 
     await callbacks._discover_tools_after_authorization(db, srv)
@@ -1276,9 +1222,7 @@ async def test_tools_are_discovered_right_after_authorization(
     assert db.commits == 1
 
 
-async def test_post_auth_discovery_replaces_a_pre_authorization_catalog(
-    monkeypatch, stub_post_auth_discovery
-):
+async def test_post_auth_discovery_replaces_a_pre_authorization_catalog(monkeypatch, stub_post_auth_discovery):
     """A catalog listed before authorization may be reduced or stubbed."""
     import app.api.oauth_callbacks as callbacks
     import app.tools.mcp_client as mcp_client_module
@@ -1305,9 +1249,7 @@ async def test_post_auth_discovery_replaces_a_pre_authorization_catalog(
     assert srv.discovered_tools == full
 
 
-async def test_a_failed_discovery_never_breaks_the_callback(
-    monkeypatch, stub_post_auth_discovery
-):
+async def test_a_failed_discovery_never_breaks_the_callback(monkeypatch, stub_post_auth_discovery):
     """The authorization is the irreplaceable part; the catalog is one click."""
     import app.api.oauth_callbacks as callbacks
     import app.tools.mcp_client as mcp_client_module
@@ -1322,8 +1264,7 @@ async def test_a_failed_discovery_never_breaks_the_callback(
         _async_runtime(lambda srv: SimpleNamespace()),
     )
 
-    srv = _mcp_server(transport="streamable_http", discovered_tools=None,
-                      tools_discovered_at=None)
+    srv = _mcp_server(transport="streamable_http", discovered_tools=None, tools_discovered_at=None)
     db = _CallbackDB()
 
     await callbacks._discover_tools_after_authorization(db, srv)  # must not raise
@@ -1349,8 +1290,7 @@ async def test_post_auth_discovery_is_bounded(monkeypatch, stub_post_auth_discov
     )
     monkeypatch.setattr(callbacks, "_POST_AUTH_DISCOVERY_TIMEOUT_SECS", 0.05)
 
-    srv = _mcp_server(transport="streamable_http", discovered_tools=None,
-                      tools_discovered_at=None)
+    srv = _mcp_server(transport="streamable_http", discovered_tools=None, tools_discovered_at=None)
     await callbacks._discover_tools_after_authorization(_CallbackDB(), srv)
 
     assert srv.discovered_tools is None

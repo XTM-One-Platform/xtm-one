@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import pytest
-
 from app.services.sandbox_workspace import checks, commands, detect
 
 DBT_WORKFLOW = r"""

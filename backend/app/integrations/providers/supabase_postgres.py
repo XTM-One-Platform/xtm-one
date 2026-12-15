@@ -55,7 +55,6 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import asyncpg
-
 from app.core.destination_policy import forbidden_address_reason
 from app.core.egress import current_route
 

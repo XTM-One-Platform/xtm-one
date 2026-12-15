@@ -6,31 +6,22 @@ import io
 import zipfile
 
 import pytest
-
-from app.services.skill_package_manager import (
-    SkillPackageResource,
-    SkillPackageVersion,
-    build_skill_package_zip,
-    complete_package_frontmatter,
-    derive_package_root_name,
-    package_skill_name,
-    parse_skill_bulk_package_zip,
-    parse_skill_import_upload,
-    parse_skill_markdown,
-    parse_skill_package_zip,
-    rewrite_frontmatter_name,
-    validate_frontmatter_warnings,
-)
+from app.services.skill_package_manager import (SkillPackageResource,
+                                                SkillPackageVersion,
+                                                build_skill_package_zip,
+                                                complete_package_frontmatter,
+                                                derive_package_root_name,
+                                                package_skill_name,
+                                                parse_skill_bulk_package_zip,
+                                                parse_skill_import_upload,
+                                                parse_skill_markdown,
+                                                parse_skill_package_zip,
+                                                rewrite_frontmatter_name,
+                                                validate_frontmatter_warnings)
 
 
 def _skill_md(name: str, description: str, body: str = "Do work") -> str:
-    return (
-        "---\n"
-        f"name: {name}\n"
-        f"description: {description}\n"
-        "---\n\n"
-        f"{body}\n"
-    )
+    return f"---\nname: {name}\ndescription: {description}\n---\n\n{body}\n"
 
 
 def _zip(entries: dict[str, bytes]) -> bytes:
@@ -263,13 +254,7 @@ def test_parse_package_rejects_active_version_that_is_not_latest():
 def test_parse_package_rejects_manifest_active_mismatch():
     root = _skill_md("my-skill", "Useful skill", "root body")
     v1 = _skill_md("my-skill", "Useful skill", "v1 body")
-    manifest = (
-        "{"
-        '"schema_version":1,'
-        '"active_version":1,'
-        '"versions":[{"number":1,"path":"0001/SKILL.md"}]'
-        "}"
-    )
+    manifest = '{"schema_version":1,"active_version":1,"versions":[{"number":1,"path":"0001/SKILL.md"}]}'
     raw = _zip(
         {
             "my-skill/SKILL.md": root.encode("utf-8"),
@@ -383,47 +368,30 @@ def test_package_skill_name(display_name, expected):
 
 def test_complete_package_frontmatter_adds_both_to_a_bare_body():
     content = "Review the diff.\n\n## Steps\n"
-    completed = complete_package_frontmatter(
-        content, name="Code Review", description="Reviews a diff"
-    )
-    assert completed == (
-        "---\nname: code-review\ndescription: Reviews a diff\n---\n\n" + content
-    )
+    completed = complete_package_frontmatter(content, name="Code Review", description="Reviews a diff")
+    assert completed == ("---\nname: code-review\ndescription: Reviews a diff\n---\n\n" + content)
     assert validate_frontmatter_warnings(completed) == []
 
 
 def test_complete_package_frontmatter_fills_only_what_is_missing():
     content = "---\ncompatibility: any\n---\n\nBody\n"
-    completed = complete_package_frontmatter(
-        content, name="Code Review", description="Reviews a diff"
-    )
-    assert completed == (
-        "---\nname: code-review\ndescription: Reviews a diff\ncompatibility: any\n---\n\nBody\n"
-    )
-    only_name_missing = _skill_md("kept-name", "kept description").replace(
-        "name: kept-name\n", ""
-    )
+    completed = complete_package_frontmatter(content, name="Code Review", description="Reviews a diff")
+    assert completed == ("---\nname: code-review\ndescription: Reviews a diff\ncompatibility: any\n---\n\nBody\n")
+    only_name_missing = _skill_md("kept-name", "kept description").replace("name: kept-name\n", "")
     meta = parse_skill_markdown(
-        complete_package_frontmatter(
-            only_name_missing, name="Other Name", description="Ignored"
-        ).encode()
+        complete_package_frontmatter(only_name_missing, name="Other Name", description="Ignored").encode()
     )
     assert (meta.name, meta.description) == ("other-name", "kept description")
 
 
 def test_complete_package_frontmatter_never_overrides_the_frontmatter():
     content = _skill_md("kept-name", "kept description")
-    assert (
-        complete_package_frontmatter(content, name="Display", description="Column")
-        == content
-    )
+    assert complete_package_frontmatter(content, name="Display", description="Column") == content
 
 
 def test_complete_package_frontmatter_replaces_empty_entries():
     content = "---\nname:\ndescription: \n---\n\nBody\n"
-    completed = complete_package_frontmatter(
-        content, name="Code Review", description="Reviews a diff"
-    )
+    completed = complete_package_frontmatter(content, name="Code Review", description="Reviews a diff")
     assert completed.count("name:") == 1
     assert completed.count("description:") == 1
     assert validate_frontmatter_warnings(completed) == []
@@ -431,44 +399,32 @@ def test_complete_package_frontmatter_replaces_empty_entries():
 
 def test_complete_package_frontmatter_keeps_a_risky_description_parseable():
     description = 'Reviews: diffs # fast\nand "safe"'
-    completed = complete_package_frontmatter(
-        "Body\n", name="Code Review", description=description
-    )
+    completed = complete_package_frontmatter("Body\n", name="Code Review", description=description)
     parsed = parse_skill_markdown(completed.encode())
     assert parsed.description == 'Reviews: diffs # fast and "safe"'
 
 
 def test_complete_package_frontmatter_keeps_crlf_line_endings():
     content = "---\r\ncompatibility: any\r\n---\r\n\r\nBody\r\n"
-    completed = complete_package_frontmatter(
-        content, name="Code Review", description="Reviews a diff"
-    )
+    completed = complete_package_frontmatter(content, name="Code Review", description="Reviews a diff")
     assert "\n" not in completed.replace("\r\n", "")
     assert validate_frontmatter_warnings(completed) == []
 
 
 def test_complete_package_frontmatter_leaves_the_gap_without_a_usable_name():
     completed = complete_package_frontmatter("Body\n", name="日本語", description="d")
-    assert validate_frontmatter_warnings(completed) == [
-        "SKILL.md frontmatter is missing required `name`."
-    ]
+    assert validate_frontmatter_warnings(completed) == ["SKILL.md frontmatter is missing required `name`."]
 
 
 def test_completed_export_round_trips_through_the_package_import():
-    completed = complete_package_frontmatter(
-        "Review the diff.\n", name="Code Review", description="Reviews a diff"
-    )
+    completed = complete_package_frontmatter("Review the diff.\n", name="Code Review", description="Reviews a diff")
     root = derive_package_root_name(completed, fallback="Code Review")
     assert root == "code-review"
     archive = build_skill_package_zip(
         root_dir_name=root,
         root_skill_content=completed,
         resources=[],
-        versions=[
-            SkillPackageVersion(
-                number=1, content=completed, description="Reviews a diff", compatibility=None
-            )
-        ],
+        versions=[SkillPackageVersion(number=1, content=completed, description="Reviews a diff", compatibility=None)],
     )
     parsed = parse_skill_package_zip(archive)
     assert (parsed.name, parsed.description) == ("code-review", "Reviews a diff")
@@ -476,9 +432,7 @@ def test_completed_export_round_trips_through_the_package_import():
 
 @pytest.mark.parametrize("description", ["Yes", "true", "Null", "2024", "1.5", "1_000", "off"])
 def test_complete_package_frontmatter_quotes_yaml_ambiguous_descriptions(description):
-    completed = complete_package_frontmatter(
-        "Body\n", name="Code Review", description=description
-    )
+    completed = complete_package_frontmatter("Body\n", name="Code Review", description=description)
     # A folded block always reads back as a string in a YAML reader.
     assert f"description: >-\n  {description}\n" in completed
     assert parse_skill_markdown(completed.encode()).description == description
@@ -486,9 +440,7 @@ def test_complete_package_frontmatter_quotes_yaml_ambiguous_descriptions(descrip
 
 def test_complete_package_frontmatter_keeps_indented_lines_of_another_key():
     content = "---\ncompatibility: |\n  name:\n  description:\n---\n\nBody\n"
-    completed = complete_package_frontmatter(
-        content, name="Code Review", description="Reviews a diff"
-    )
+    completed = complete_package_frontmatter(content, name="Code Review", description="Reviews a diff")
     assert "compatibility: |\n  name:\n  description:\n---" in completed
     assert completed.startswith("---\nname: code-review\ndescription: Reviews a diff\n")
 
@@ -496,17 +448,17 @@ def test_complete_package_frontmatter_keeps_indented_lines_of_another_key():
 def test_validate_frontmatter_warnings_judges_the_fallbacks_like_the_export():
     assert validate_frontmatter_warnings("Body\n") != []
     assert (
-        validate_frontmatter_warnings(
-            "Body\n", fallback_name="Code Review", fallback_description="Reviews a diff"
-        )
+        validate_frontmatter_warnings("Body\n", fallback_name="Code Review", fallback_description="Reviews a diff")
         == []
     )
-    assert validate_frontmatter_warnings(
-        "Body\n", fallback_name="日本語", fallback_description="Reviews a diff"
-    ) == ["SKILL.md frontmatter is missing required `name`."]
-    assert validate_frontmatter_warnings(
-        "Body\n", fallback_name="Code Review", fallback_description="x" * 1025
-    ) == ["`description` exceeds max length (1024)."]
+    assert validate_frontmatter_warnings("Body\n", fallback_name="日本語", fallback_description="Reviews a diff") == [
+        "SKILL.md frontmatter is missing required `name`."
+    ]
+    assert validate_frontmatter_warnings("Body\n", fallback_name="Code Review", fallback_description="x" * 1025) == [
+        "`description` exceeds max length (1024)."
+    ]
+
+
 # ── Members read within a bound, not as they declare ─────────────────
 
 

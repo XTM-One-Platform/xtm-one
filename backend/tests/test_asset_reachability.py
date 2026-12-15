@@ -9,23 +9,17 @@ reachable.
 from __future__ import annotations
 
 import pytest
-
-from app.services.asset_reachability import (
-    REACHABLE,
-    REASON_ENDPOINT,
-    REASON_GROUP,
-    REASON_INTERNET_FACING,
-    REASON_UNKNOWN,
-    REASON_UNREACHABLE,
-    UNKNOWN,
-    UNREACHABLE,
-    asset_reachability,
-    exposed_count,
-    is_user_endpoint,
-    reachability_split,
-    unreachable_keys,
-)
-from app.services.organization.profile import ASSET_TAXONOMY, AssetEntry, AssetGroupEntry
+from app.services.asset_reachability import (REACHABLE, REASON_ENDPOINT,
+                                             REASON_GROUP,
+                                             REASON_INTERNET_FACING,
+                                             REASON_UNKNOWN,
+                                             REASON_UNREACHABLE, UNKNOWN,
+                                             UNREACHABLE, asset_reachability,
+                                             exposed_count, is_user_endpoint,
+                                             reachability_split,
+                                             unreachable_keys)
+from app.services.organization.profile import (ASSET_TAXONOMY, AssetEntry,
+                                               AssetGroupEntry)
 
 
 def _asset(name: str, category: str, subcategory: str = "", internet_facing: str = "no", **extra) -> AssetEntry:

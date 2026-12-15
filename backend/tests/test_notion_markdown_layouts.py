@@ -18,19 +18,13 @@ from urllib.parse import urlparse
 
 import httpx
 import pytest
-
 from app.integrations.providers.notion import build_tools
-from app.integrations.providers.notion._common import (
-    NotionContext,
-    _block_to_text,
-    _parse_json_arg,
-    _split_request_nesting,
-)
+from app.integrations.providers.notion._common import (NotionContext,
+                                                       _block_to_text,
+                                                       _parse_json_arg,
+                                                       _split_request_nesting)
 from app.integrations.providers.notion.formatting import (
-    MarkdownBlockError,
-    _normalize_table_row_cells,
-    _text_to_blocks,
-)
+    MarkdownBlockError, _normalize_table_row_cells, _text_to_blocks)
 from app.services.integration_tools import _SafeIntegrationExecutor
 from app.tools.base import ToolCall
 
@@ -75,9 +69,7 @@ def test_a_table_hint_sets_both_flags():
     assert table["table"]["has_row_header"] is True
     assert table["table"]["has_column_header"] is True
 
-    (table,) = _text_to_blocks(
-        "<!-- table: row_header, no_column_header -->\n\n| Date | Friday |\n| Room | 4 |"
-    )
+    (table,) = _text_to_blocks("<!-- table: row_header, no_column_header -->\n\n| Date | Friday |\n| Room | 4 |")
     assert table["table"]["has_row_header"] is True
     assert table["table"]["has_column_header"] is False
     assert len(table["table"]["children"]) == 2
@@ -307,9 +299,7 @@ def test_a_table_that_would_be_too_deep_is_cut_with_its_siblings_after_a_placeho
     (column_list,) = _text_to_blocks("::: columns\n| a | b |\n| c | d |\nafter\n::: column\nright\n:::")
     sendable, deferred = _split_request_nesting([column_list])
     first_column = sendable[0]["column_list"]["children"][0]["column"]
-    assert first_column["children"] == [
-        {"object": "block", "type": "paragraph", "paragraph": {"rich_text": []}}
-    ]
+    assert first_column["children"] == [{"object": "block", "type": "paragraph", "paragraph": {"rich_text": []}}]
     (entry,) = deferred
     assert entry.path == (0, 0)
     assert entry.drop_placeholder is True
@@ -476,9 +466,7 @@ async def test_create_notion_page_builds_the_nested_layout_under_the_new_page():
     build_tools("fake-token", executor)
     fake = FakeNotion()
     with patch(SAFE_REQUEST, new=fake.request):
-        result = await _call(
-            executor, "create_notion_page", parent_id="parent-page", title="Plan", content=TWO_COLUMNS
-        )
+        result = await _call(executor, "create_notion_page", parent_id="parent-page", title="Plan", content=TWO_COLUMNS)
     assert not result.is_error, result.content
     assert "Page created" in result.content and "but" not in result.content
     left_column = fake.children[fake.children["page-new"][0]][0]
@@ -506,9 +494,7 @@ def _live(block_type: str, text: str, **fields) -> dict:
         "id": "blk",
         "type": block_type,
         block_type: {
-            "rich_text": [
-                {"type": "text", "text": {"content": text}, "plain_text": text, "annotations": {}}
-            ],
+            "rich_text": [{"type": "text", "text": {"content": text}, "plain_text": text, "annotations": {}}],
             **fields,
         },
     }

@@ -29,14 +29,11 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
 from app.api.v1 import helpers
-from app.api.v1.helpers import (
-    ContinuedRunNotOpenableError,
-    can_open_continued_run,
-    continuing_run_is_company_managed,
-    resolve_child_run_is_company_managed,
-)
+from app.api.v1.helpers import (ContinuedRunNotOpenableError,
+                                can_open_continued_run,
+                                continuing_run_is_company_managed,
+                                resolve_child_run_is_company_managed)
 from app.services import assignment_engine
 
 APP_ROOT = Path(__file__).resolve().parents[1] / "app"

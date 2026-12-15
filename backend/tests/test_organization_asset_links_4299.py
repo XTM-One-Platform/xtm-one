@@ -5,16 +5,11 @@
 from types import SimpleNamespace
 
 import pytest
-
 from app.services.inventory import asset_links as links
-from app.services.inventory.asset_links import (
-    has_source,
-    module_bases,
-    opencrq_tenant,
-    record_url,
-    safe_http_url,
-    with_record_urls,
-)
+from app.services.inventory.asset_links import (has_source, module_bases,
+                                                opencrq_tenant, record_url,
+                                                safe_http_url,
+                                                with_record_urls)
 
 BASES = {"opencti": "https://cti.example/", "openaev": "https://aev.example"}
 
@@ -152,7 +147,8 @@ async def test_opencrq_tenant_is_none_when_the_syncs_name_several():
 
 async def test_opencrq_tenant_falls_back_to_the_sole_tenant_of_the_connection(monkeypatch):
     from app.integrations.providers.opencrq import _common
-    from app.services.inventory import opencrq_primary_assets as organization_context_opencrq
+    from app.services.inventory import \
+        opencrq_primary_assets as organization_context_opencrq
 
     async def connection(_db, _user):
         return "https://crq.example", {}
@@ -166,7 +162,8 @@ async def test_opencrq_tenant_falls_back_to_the_sole_tenant_of_the_connection(mo
 
 
 async def test_opencrq_tenant_never_raises(monkeypatch):
-    from app.services.inventory import opencrq_primary_assets as organization_context_opencrq
+    from app.services.inventory import \
+        opencrq_primary_assets as organization_context_opencrq
 
     async def boom(_db, _user):
         raise RuntimeError("down")

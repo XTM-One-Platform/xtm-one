@@ -190,7 +190,7 @@ def _labels_arg(value: Any) -> dict[str, str]:
     if value in (None, ""):
         return {}
     if not isinstance(value, dict):
-        raise InsightRefusedError("Error: 'labels' is an object of exact label values, e.g. {\"version\": \"abc\"}.")
+        raise InsightRefusedError('Error: \'labels\' is an object of exact label values, e.g. {"version": "abc"}.')
     return {str(key): str(item) for key, item in value.items()}
 
 
@@ -214,7 +214,9 @@ def read_metrics(
         return {"view": view, "series": listed, "caveats": _caveats(view)}
     family = _find(registry, series)
     if family.type not in _SERVED_TYPES:
-        raise InsightRefusedError(f"Error: '{series}' is a {family.type}; only counters, gauges and histograms are served.")
+        raise InsightRefusedError(
+            f"Error: '{series}' is a {family.type}; only counters, gauges and histograms are served."
+        )
     wanted = labels or {}
     rows = _histogram_rows(family, wanted) if family.type == "histogram" else _value_rows(family, wanted)
     rows.sort(key=lambda row: sorted(row["labels"].items()))

@@ -12,9 +12,8 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
-
 from app.services import app_lock
+from fastapi import HTTPException
 
 # The companion is behind MOBILE_COMPANION: these run with it on.
 pytestmark = pytest.mark.usefixtures("mobile_companion_enabled")
@@ -97,7 +96,9 @@ EXPIRED = NOW - timedelta(seconds=1)
         ("s", _row(ended=True, unlocked_until=UNLOCKED), _pin(True), False, (401, app_lock.ENDED)),
     ],
 )
-async def test_a_locked_companion_session_is_refused_and_nothing_else_is(monkeypatch, sid, row, pin, required, expected):
+async def test_a_locked_companion_session_is_refused_and_nothing_else_is(
+    monkeypatch, sid, row, pin, required, expected
+):
     async def _load_pin(_db, _user_id):
         return pin
 

@@ -11,7 +11,6 @@ from typing import Any
 
 import httpx
 import pytest
-
 from app.services import ctem_okta_risk_events as risk
 from app.services import ctem_signal_sources as sources
 from app.services import ctem_signals

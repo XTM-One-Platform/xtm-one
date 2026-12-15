@@ -12,7 +12,6 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.integrations.providers import qradar as q
 from app.integrations.providers.qradar import _ts, build_tools
 from app.tools.base import CallableToolExecutor, ToolCall
@@ -136,8 +135,6 @@ async def test_delete_reference_set_value_url_encodes_name_and_value(monkeypatch
     url = recorder.calls[0]["url"]
     # Both the set name (space) and the IOC value (slashes) must be encoded so
     # the DELETE targets the intended entry instead of a wrong/!malformed path.
-    assert url.endswith(
-        "/reference_data/sets/Bad%20Hosts/http%3A%2F%2Fevil.test%2Fpath"
-    )
+    assert url.endswith("/reference_data/sets/Bad%20Hosts/http%3A%2F%2Fevil.test%2Fpath")
     # The raw, unencoded IOC value must never appear in the path.
     assert "evil.test/path" not in url

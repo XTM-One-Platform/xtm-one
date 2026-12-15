@@ -23,27 +23,15 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from PIL import Image
-
-from app.services.video_studio import (
-    capture,
-    capture_rate,
-    pace,
-    pointer,
-    recording_fit,
-    take_preflight,
-    templates,
-    timeline,
-    voice,
-)
+from app.services.video_studio import (capture, capture_rate, pace, pointer,
+                                       recording_fit, take_preflight,
+                                       templates, timeline, voice)
 from app.services.video_studio.quality import ContentFacts, content_findings
-from app.services.video_studio.spec import (
-    VideoSpecError,
-    authored_spec,
-    parse_take_script,
-    parse_video_spec,
-    validate_take_script,
-)
+from app.services.video_studio.spec import (VideoSpecError, authored_spec,
+                                            parse_take_script,
+                                            parse_video_spec,
+                                            validate_take_script)
+from PIL import Image
 
 TAKE = "00000000-0000-0000-0000-000000006435"
 
@@ -59,7 +47,11 @@ def test_pointer_steps_take_a_point_a_node_a_release_and_keys():
                     {"action": "click", "node": {"label": "Copper Lantern"}},
                     {"action": "right_click", "node": {"label": "Copper Lantern"}},
                     {"action": "click", "node": {"label": "APT-X"}, "modifiers": ["Control"]},
-                    {"action": "drag", "at": {"x": 0.2, "y": 0.2, "in": "canvas"}, "to": {"x": 0.6, "y": 0.6, "in": "canvas"}},
+                    {
+                        "action": "drag",
+                        "at": {"x": 0.2, "y": 0.2, "in": "canvas"},
+                        "to": {"x": 0.6, "y": 0.6, "in": "canvas"},
+                    },
                     {"action": "drag", "node": {"label": "A"}, "to": {"node": {"label": "B"}}},
                     {"action": "wheel", "by": -480, "at": {"x": 800, "y": 450}},
                     {"action": "hover", "at": {"x": 10, "y": 10}, "hover_ms": 600},
@@ -155,19 +147,33 @@ def _clicked_node_take() -> timeline.TakeMedia:
         },
         {"step": 2, "action": "wait", "t0": 4.2, "ta": 4.2, "t1": 8.0, "ok": True},
     ]
-    return timeline.TakeMedia(TAKE, 9.0, 1600, 900, 2.0, 60, 540, events=events, cursor=[(0.0, 960.0, 558.0), (4.0, 1200.0, 300.0)])
+    return timeline.TakeMedia(
+        TAKE, 9.0, 1600, 900, 2.0, 60, 540, events=events, cursor=[(0.0, 960.0, 558.0), (4.0, 1200.0, 300.0)]
+    )
 
 
 def test_the_camera_zooms_toward_the_node_clicked_at_its_step():
     take = _clicked_node_take()
     time_map = timeline.build_time_map(
-        duration=take.duration, trim_start=0.0, trim_end=None, speed=1.0, idle_mode="off", idle_threshold=1.2,
-        idle_speed=6.0, events=take.events,
+        duration=take.duration,
+        trim_start=0.0,
+        trim_end=None,
+        speed=1.0,
+        idle_mode="off",
+        idle_threshold=1.2,
+        idle_speed=6.0,
+        events=take.events,
     )
     for action in ("click", "right_click", "drag"):
         take.events[1]["action"] = action
         camera = timeline.plan_camera(
-            mode="auto", max_zoom=1.8, zoom_on=["click"], keyframes=[], media=take, time_map=time_map, trim_start=0.0,
+            mode="auto",
+            max_zoom=1.8,
+            zoom_on=["click"],
+            keyframes=[],
+            media=take,
+            time_map=time_map,
+            trim_start=0.0,
             out_duration=time_map[-1][0],
         )
         zoomed = [frame for frame in camera if frame[3] > 1.2]
@@ -183,12 +189,24 @@ def test_a_wheel_keeps_the_camera_wide_while_its_canvas_zooms():
     take = _clicked_node_take()
     take.events[1].update(action="wheel")
     time_map = timeline.build_time_map(
-        duration=take.duration, trim_start=0.0, trim_end=None, speed=1.0, idle_mode="off", idle_threshold=1.2,
-        idle_speed=6.0, events=take.events,
+        duration=take.duration,
+        trim_start=0.0,
+        trim_end=None,
+        speed=1.0,
+        idle_mode="off",
+        idle_threshold=1.2,
+        idle_speed=6.0,
+        events=take.events,
     )
     camera = timeline.plan_camera(
-        mode="auto", max_zoom=1.8, zoom_on=["click", "hover"], keyframes=[], media=take, time_map=time_map,
-        trim_start=0.0, out_duration=time_map[-1][0],
+        mode="auto",
+        max_zoom=1.8,
+        zoom_on=["click", "hover"],
+        keyframes=[],
+        media=take,
+        time_map=time_map,
+        trim_start=0.0,
+        out_duration=time_map[-1][0],
     )
     assert all(frame[3] == 1.0 for frame in camera)
 
@@ -253,7 +271,11 @@ def test_each_step_logs_its_rate_while_its_page_painted():
 
 def _script(pixel_ratio: float = 2, fps: int = 30) -> SimpleNamespace:
     return SimpleNamespace(
-        pixel_ratio=pixel_ratio, fps=fps, fps_fallback="refuse", browser_zoom=None, viewport=SimpleNamespace(width=1600, height=900)
+        pixel_ratio=pixel_ratio,
+        fps=fps,
+        fps_fallback="refuse",
+        browser_zoom=None,
+        viewport=SimpleNamespace(width=1600, height=900),
     )
 
 
@@ -263,13 +285,17 @@ def test_the_warm_up_keeps_lowers_or_refuses():
 
     lowered = capture_rate.decide(_script(), (1600, 900), 2.0, 17.0, 31.0)
     assert lowered.pixel_ratio == 1.5 and lowered.ratio == 1.5 and lowered.refused is None
-    assert "captured 3200x1800 frames at 17 fps" in lowered.note and "pixel ratio 1.5 (2400x1350, 31 fps" in lowered.note
+    assert (
+        "captured 3200x1800 frames at 17 fps" in lowered.note and "pixel ratio 1.5 (2400x1350, 31 fps" in lowered.note
+    )
     assert lowered.record()["pixel_ratio"] == {"asked": 2.0, "recorded": 1.5}
 
     # The window that would is the one measured (test_video_studio_take_state_6563.py): none found, none named.
     refused = capture_rate.decide(_script(), (1600, 900), 2.0, 4.7, 9.0, shape=(4, 0))
     assert refused.refused.startswith("Refused before recording: this worker captures 3200x1800 frames at 5 fps")
-    assert "no window a recording takes sustains 30 fps on this worker (4 CPUs), even at pixel ratio 1" in refused.refused
+    assert (
+        "no window a recording takes sustains 30 fps on this worker (4 CPUs), even at pixel ratio 1" in refused.refused
+    )
 
     # A browser zoom lays the page out narrower at a higher ratio: lowered, it keeps its zoom.
     zoomed = capture_rate.decide(_script(), (842, 474), 3.8, 17.0, 31.0)
@@ -280,7 +306,11 @@ def test_a_slowed_scene_plans_the_painted_instants_of_a_sparse_stretch_never_a_b
     take = timeline.TakeMedia(TAKE, 6.0, 1600, 900, 2.0, 60, 360, sparse=[[1.0, 2.5, [1.0, 1.2, 1.4, 2.5]]])
     for speed, slowed in ((0.5, True), (1.0, False)):
         authored = authored_spec(
-            {"title": "Pick", "freestyle": True, "scenes": [{"id": "r", "type": "recording", "take_id": TAKE, "speed": speed, "fit": "off"}]}
+            {
+                "title": "Pick",
+                "freestyle": True,
+                "scenes": [{"id": "r", "type": "recording", "take_id": TAKE, "speed": speed, "fit": "off"}],
+            }
         )
         planned = timeline.estimate_plan(parse_video_spec(authored), {TAKE: take}).document["scenes"][0]
         # The compositor picks the nearest painted instant; nothing is planned to cross-dissolve.
@@ -296,17 +326,41 @@ def test_a_slowed_scene_plans_the_painted_instants_of_a_sparse_stretch_never_a_b
 def _slow_take(take_id: str) -> timeline.TakeMedia:
     """A click, a 6 s wait for the page, a click, then the 1.2 s end hold the recorder kept."""
     events = [
-        {"step": 0, "action": "click", "t0": 0.5, "ta": 1.0, "t1": 1.1, "ok": True, "box": {"x": 100, "y": 100, "w": 80, "h": 30}},
+        {
+            "step": 0,
+            "action": "click",
+            "t0": 0.5,
+            "ta": 1.0,
+            "t1": 1.1,
+            "ok": True,
+            "box": {"x": 100, "y": 100, "w": 80, "h": 30},
+        },
         {"step": 1, "action": "wait", "t0": 1.2, "ta": 1.2, "t1": 7.2, "ok": True},
-        {"step": 2, "action": "click", "t0": 7.3, "ta": 7.8, "t1": 7.9, "ok": True, "box": {"x": 300, "y": 200, "w": 80, "h": 30}},
+        {
+            "step": 2,
+            "action": "click",
+            "t0": 7.3,
+            "ta": 7.8,
+            "t1": 7.9,
+            "ok": True,
+            "box": {"x": 300, "y": 200, "w": 80, "h": 30},
+        },
     ]
     return timeline.TakeMedia(take_id, 10.0, 1600, 900, 2.0, 60, 600, events=events)
 
 
 def _demo(pace_name: str | None) -> tuple[dict, dict[str, timeline.TakeMedia]]:
-    takes = {f"00000000-0000-0000-0000-00000000643{i}": _slow_take(f"00000000-0000-0000-0000-00000000643{i}") for i in range(5)}
+    takes = {
+        f"00000000-0000-0000-0000-00000000643{i}": _slow_take(f"00000000-0000-0000-0000-00000000643{i}")
+        for i in range(5)
+    }
     scenes = [
-        {"id": f"s{i}", "type": "recording", "take_id": take_id, "narration": "Open the graph and lay it out by category."}
+        {
+            "id": f"s{i}",
+            "type": "recording",
+            "take_id": take_id,
+            "narration": "Open the graph and lay it out by category.",
+        }
         for i, take_id in enumerate(takes)
     ]
     raw = {"title": "Pace", "freestyle": True, "scenes": scenes, **({"pace": pace_name} if pace_name else {})}
@@ -339,7 +393,15 @@ def test_a_dynamic_demo_plays_a_fifth_shorter_than_the_defaults_and_reads_well()
 def _busy_take(seconds: float) -> timeline.TakeMedia:
     """A take acting all along: a click every second for *seconds*."""
     events = [
-        {"step": i, "action": "click", "t0": i + 0.1, "ta": i + 0.5, "t1": i + 0.6, "ok": True, "box": {"x": 100, "y": 100, "w": 80, "h": 30}}
+        {
+            "step": i,
+            "action": "click",
+            "t0": i + 0.1,
+            "ta": i + 0.5,
+            "t1": i + 0.6,
+            "ok": True,
+            "box": {"x": 100, "y": 100, "w": 80, "h": 30},
+        }
         for i in range(int(seconds))
     ]
     return timeline.TakeMedia(TAKE, seconds + 1.2, 1600, 900, 2.0, 60, int((seconds + 1.2) * 60), events=events)
@@ -385,8 +447,20 @@ def test_the_pace_presets_fill_only_what_the_author_and_the_template_leave():
             "pace": "dynamic",
             "default_transition": {"type": "crossfade"},
             "scenes": [
-                {"id": "r", "type": "recording", "take_id": TAKE, "idle": {"mode": "off"}, "camera": {"move_seconds": 1.0}},
-                {"id": "s", "type": "statement", "lines": ["Fast."], "reveal": "together", "transition": {"type": "auto"}},
+                {
+                    "id": "r",
+                    "type": "recording",
+                    "take_id": TAKE,
+                    "idle": {"mode": "off"},
+                    "camera": {"move_seconds": 1.0},
+                },
+                {
+                    "id": "s",
+                    "type": "statement",
+                    "lines": ["Fast."],
+                    "reveal": "together",
+                    "transition": {"type": "auto"},
+                },
             ],
         }
     )
@@ -396,10 +470,16 @@ def test_the_pace_presets_fill_only_what_the_author_and_the_template_leave():
             "scene_defaults": {"recording": {"idle": {"mode": "compress"}, "camera": {"pace": "calm"}}},
         }
     )
-    effective = templates.apply_template(authored, templates.VideoTemplate(id="t", name="T", kind="video", style=style)).spec
+    effective = templates.apply_template(
+        authored, templates.VideoTemplate(id="t", name="T", kind="video", style=style)
+    ).spec
     recording, statement = effective["scenes"]
     assert effective["default_transition"]["type"] == "crossfade"
-    assert recording["idle"]["mode"] == "off" and recording["camera"] == {**recording["camera"], "pace": "dynamic", "move_seconds": 1.0}
+    assert recording["idle"]["mode"] == "off" and recording["camera"] == {
+        **recording["camera"],
+        "pace": "dynamic",
+        "move_seconds": 1.0,
+    }
     assert statement["reveal"] == "together" and statement["transition"] == {"type": "auto", "pace": "dynamic"}
     # A template presetting the pace brings it to a spec that names none.
     led = templates.VideoTemplateStyle.model_validate({"defaults": {"pace": "dynamic"}})
@@ -428,7 +508,9 @@ def test_the_pace_advisory_lists_the_still_screen_of_a_scene_waiting_10_s_under_
         {
             "title": "Still",
             "freestyle": True,
-            "scenes": [{"id": "idle", "type": "recording", "take_id": TAKE, "idle": {"mode": "off"}, "narration": words}],
+            "scenes": [
+                {"id": "idle", "type": "recording", "take_id": TAKE, "idle": {"mode": "off"}, "narration": words}
+            ],
         }
     )
     spec = parse_video_spec(authored)
@@ -449,7 +531,9 @@ def test_the_pace_advisory_lists_the_still_screen_of_a_scene_waiting_10_s_under_
 def test_a_take_captured_too_slowly_is_said_where_a_video_shows_that_stretch():
     take = _slow_take(TAKE)
     take.low = [{"t": [7.8, 9.1], "fps": 9.4, "step": 2}]
-    authored = authored_spec({"title": "Low", "freestyle": True, "scenes": [{"id": "r", "type": "recording", "take_id": TAKE}]})
+    authored = authored_spec(
+        {"title": "Low", "freestyle": True, "scenes": [{"id": "r", "type": "recording", "take_id": TAKE}]}
+    )
     spec = parse_video_spec(authored)
     plan = timeline.estimate_plan(spec, {TAKE: take})
     facts = ContentFacts(takes={TAKE: take}, ready_takes={TAKE})
@@ -457,7 +541,11 @@ def test_a_take_captured_too_slowly_is_said_where_a_video_shows_that_stretch():
     assert "low capture rate at step 2 (9 fps for 1.3 s)" in found.message and found.severity == "dense"
     # Trimmed away, it is not shown: nothing said.
     trimmed = authored_spec(
-        {"title": "Low", "freestyle": True, "scenes": [{"id": "r", "type": "recording", "take_id": TAKE, "trim_end": 7.0}]}
+        {
+            "title": "Low",
+            "freestyle": True,
+            "scenes": [{"id": "r", "type": "recording", "take_id": TAKE, "trim_end": 7.0}],
+        }
     )
     spec = parse_video_spec(trimmed)
     plan = timeline.estimate_plan(spec, {TAKE: take})
@@ -473,24 +561,38 @@ def test_frame_fill_draws_the_window_edge_to_edge_and_a_lock_leaves_it_open():
     )
     style = templates.VideoTemplateStyle.model_validate(
         {
-            "scene_defaults": {"recording": {"frame": {"style": "window", "url_bar": True, "padding": 0.055, "shadow": True}}},
+            "scene_defaults": {
+                "recording": {"frame": {"style": "window", "url_bar": True, "padding": 0.055, "shadow": True}}
+            },
             "locked": ["scenes.recording.frame"],
         }
     )
     applied = templates.apply_template(authored, templates.VideoTemplate(id="t", name="T", kind="video", style=style))
     assert applied.spec["scenes"][0]["frame"]["fill"] is True and applied.notes == []
     drawn = timeline.drawn_frame(parse_video_spec(applied.spec).scenes[0].frame)
-    assert drawn == {**drawn, "style": "window", "url_bar": False, "padding": 0.0, "radius": 0, "shadow": False, "fill": True}
+    assert drawn == {
+        **drawn,
+        "style": "window",
+        "url_bar": False,
+        "padding": 0.0,
+        "radius": 0,
+        "shadow": False,
+        "fill": True,
+    }
     # A template locking it off names it in its locked frame.
     off = templates.VideoTemplateStyle.model_validate(
-        {"scene_defaults": {"recording": {"frame": {"style": "window", "fill": False}}}, "locked": ["scenes.recording.frame"]}
+        {
+            "scene_defaults": {"recording": {"frame": {"style": "window", "fill": False}}},
+            "locked": ["scenes.recording.frame"],
+        }
     )
     turned_off = templates.apply_template(authored, templates.VideoTemplate(id="t", name="T", kind="video", style=off))
     assert turned_off.spec["scenes"][0]["frame"]["fill"] is False and turned_off.notes
 
 
 def test_the_filigran_product_video_template_is_calm_and_leaves_fill_open():
-    from app.services.template_container_seed import BUILTIN_TEMPLATE_CONTAINERS
+    from app.services.template_container_seed import \
+        BUILTIN_TEMPLATE_CONTAINERS
 
     [filigran] = [c for c in BUILTIN_TEMPLATE_CONTAINERS if c["slug"] == "filigran-video"]
     rules = filigran["extra_metadata"]["video"]
@@ -511,7 +613,13 @@ def test_a_scene_says_its_narration_at_its_own_speed():
             "voiceover": {"speed": 1.0},
             "scenes": [
                 {"id": "a", "type": "title", "title": "A", "narration": " ".join(["word"] * 26)},
-                {"id": "b", "type": "title", "title": "B", "narration": " ".join(["word"] * 26), "narration_speed": 1.3},
+                {
+                    "id": "b",
+                    "type": "title",
+                    "title": "B",
+                    "narration": " ".join(["word"] * 26),
+                    "narration_speed": 1.3,
+                },
             ],
         }
     )

@@ -26,7 +26,6 @@ Create Date: 2026-11-02 11:30:00.000000
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-
 from alembic import op
 from app.core.integration_tool_slug import derive_tool_slug
 from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
@@ -63,10 +62,7 @@ def upgrade() -> None:
         op.execute("ALTER TABLE integrations ADD COLUMN IF NOT EXISTS tool_slug VARCHAR(32)")
     while True:
         rows = conn.execute(
-            sa.text(
-                "SELECT id, provider, name FROM integrations "
-                "WHERE tool_slug IS NULL ORDER BY id LIMIT :limit"
-            ),
+            sa.text("SELECT id, provider, name FROM integrations WHERE tool_slug IS NULL ORDER BY id LIMIT :limit"),
             {"limit": _BATCH_SIZE},
         ).fetchall()
         if not rows:

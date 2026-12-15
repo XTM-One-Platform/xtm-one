@@ -19,22 +19,12 @@ import uuid
 from datetime import UTC, datetime
 
 import sqlalchemy as sa
-from sqlalchemy import (
-    BigInteger,
-    Boolean,
-    DateTime,
-    Float,
-    ForeignKey,
-    Index,
-    Integer,
-    String,
-    Text,
-)
-from sqlalchemy.dialects.postgresql import JSON, UUID
-from sqlalchemy.orm import Mapped, mapped_column
-
 from app.core.database import Base
 from app.models.visibility import VisibilityColumns
+from sqlalchemy import (BigInteger, Boolean, DateTime, Float, ForeignKey,
+                        Index, Integer, String, Text)
+from sqlalchemy.dialects.postgresql import JSON, UUID
+from sqlalchemy.orm import Mapped, mapped_column
 
 # ── Vocabularies (single source of truth) ───────────────────────────────────
 
@@ -201,8 +191,6 @@ class TrainingComponent(Base):
     last_install_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     running_job_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     # Off: this runner is updated only on a click.
-    auto_update: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=True, server_default=sa.true()
-    )
+    auto_update: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=sa.true())
     reported_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)

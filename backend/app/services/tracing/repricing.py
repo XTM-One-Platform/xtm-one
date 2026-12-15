@@ -39,18 +39,14 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 
+from app.core.utils import format_exception_message
+from app.models.llm_trace import LLMSpan, LLMTrace
+from app.services.tracing.cost_calculator import (ModelPrice, calculate_costs,
+                                                  resolve_model_price,
+                                                  resolve_model_price_any)
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only
-
-from app.core.utils import format_exception_message
-from app.models.llm_trace import LLMSpan, LLMTrace
-from app.services.tracing.cost_calculator import (
-    ModelPrice,
-    calculate_costs,
-    resolve_model_price,
-    resolve_model_price_any,
-)
 
 logger = logging.getLogger(__name__)
 

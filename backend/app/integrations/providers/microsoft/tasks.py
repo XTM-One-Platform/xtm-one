@@ -9,11 +9,7 @@ from app.integrations.http import format_entity_list
 from app.services.agent_posts import record_todo_write
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._common import (
-    _BASE_URL,
-    _PROVIDER,
-    MicrosoftContext,
-)
+from ._common import _BASE_URL, _PROVIDER, MicrosoftContext
 
 #: The statuses a To Do task can be given (``completed`` through complete_microsoft_task).
 TASK_STATUSES = ("notStarted", "inProgress", "waitingOnOthers", "deferred", "completed")

@@ -13,7 +13,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-
 from app.services import browser_tool
 
 KEY = "agent:assignment:run"
@@ -111,9 +110,7 @@ async def test_a_session_whose_shared_copy_is_still_its_own_is_kept(redis, proce
     process.launch.assert_not_awaited()
 
 
-async def test_a_session_started_from_a_shared_copy_is_kept_until_another_one_is_written(
-    redis, process, monkeypatch
-):
+async def test_a_session_started_from_a_shared_copy_is_kept_until_another_one_is_written(redis, process, monkeypatch):
     # Process B shared /css; process A started its session from that copy.
     await _kept_by(monkeypatch, "process-b", BEHIND, f"{LAB}/css")
     browser_tool._known_stamps[("process-a", KEY)] = ("process-b", BEHIND)

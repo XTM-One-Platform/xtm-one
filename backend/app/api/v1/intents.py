@@ -22,17 +22,19 @@ from __future__ import annotations
 import logging
 import uuid
 
+from app.api.deps import (get_current_user, get_db, require_admin,
+                          require_ai_enabled)
+from app.api.v1.helpers import parse_path_id, parse_uuid
+from app.api.v1.schemas.column_limits import column_length_validator
+from app.models.intent import (Intent, IntentBinding,
+                               PlatformIntentDeclaration, Vertical)
+from app.models.user import User
+from app.services.intent_binding_writes import \
+    agent_shared_scope_filter as _agent_shared_scope_filter
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.api.deps import get_current_user, get_db, require_admin, require_ai_enabled
-from app.api.v1.helpers import parse_path_id, parse_uuid
-from app.api.v1.schemas.column_limits import column_length_validator
-from app.models.intent import Intent, IntentBinding, PlatformIntentDeclaration, Vertical
-from app.models.user import User
-from app.services.intent_binding_writes import agent_shared_scope_filter as _agent_shared_scope_filter
 
 logger = logging.getLogger(__name__)
 
@@ -153,9 +155,7 @@ async def _intent_to_out(
 
     # Platforms that declared this intent
     decl_result = await db.execute(
-        select(PlatformIntentDeclaration.platform_identifier).where(
-            PlatformIntentDeclaration.intent_id == intent.id
-        )
+        select(PlatformIntentDeclaration.platform_identifier).where(PlatformIntentDeclaration.intent_id == intent.id)
     )
     platforms = [r for r in decl_result.scalars().all()]
 
@@ -168,9 +168,7 @@ async def _intent_to_out(
 
     # Filter agents by user visibility when user_id provided (admins see all)
     if user_id is not None and not is_admin:
-        query = query.where(
-            user_visible_filter(Agent, user_id, user_group_ids or [])
-        )
+        query = query.where(user_visible_filter(Agent, user_id, user_group_ids or []))
 
     query = query.order_by(IntentBinding.priority, Agent.name)
     bind_result = await db.execute(query)
@@ -247,9 +245,7 @@ async def _intents_to_out_batch(
         .where(IntentBinding.intent_id.in_(intent_ids))
     )
     if user_id is not None and not is_admin:
-        bind_query = bind_query.where(
-            user_visible_filter(Agent, user_id, user_group_ids or [])
-        )
+        bind_query = bind_query.where(user_visible_filter(Agent, user_id, user_group_ids or []))
     bind_query = bind_query.order_by(IntentBinding.priority, Agent.name)
     bind_result = await db.execute(bind_query)
     bindings_by_intent: dict[uuid.UUID, list[IntentBindingOut]] = {}
@@ -379,9 +375,7 @@ async def get_intent_catalog(
 
         # Additionally apply per-user visibility for non-admins
         if not user.is_admin:
-            bind_query = bind_query.where(
-                user_visible_filter(Agent, user.id, user_group_ids)
-            )
+            bind_query = bind_query.where(user_visible_filter(Agent, user.id, user_group_ids))
 
         bind_result = await db.execute(bind_query)
         rows = bind_result.all()
@@ -460,18 +454,13 @@ async def list_intents(
 
     # Batch declarations + bindings across all intents (2 queries total)
     # instead of 2 per intent.
-    intent_outs = await _intents_to_out_batch(
-        db, list(intents), user.id, user_group_ids, is_admin=user.is_admin
-    )
+    intent_outs = await _intents_to_out_batch(db, list(intents), user.id, user_group_ids, is_admin=user.is_admin)
 
     out = []
     for intent_out in intent_outs:
         # Filter by vertical (must have at least one binding with this vertical)
         if vertical:
-            has_vertical = any(
-                b.vertical == vertical or b.vertical is None
-                for b in intent_out.bindings
-            )
+            has_vertical = any(b.vertical == vertical or b.vertical is None for b in intent_out.bindings)
             if not has_vertical:
                 continue
 
@@ -503,9 +492,7 @@ async def get_intent(
     if not intent:
         raise HTTPException(status_code=404, detail="Intent not found")
     user_group_ids = await get_user_group_ids(db, user.id)
-    return await _intent_to_out(
-        db, intent, user.id, user_group_ids, is_admin=user.is_admin
-    )
+    return await _intent_to_out(db, intent, user.id, user_group_ids, is_admin=user.is_admin)
 
 
 @router.post("/intents", response_model=IntentOut, status_code=201)
@@ -519,9 +506,7 @@ async def create_intent(
     # Check uniqueness
     existing = await db.execute(select(Intent).where(Intent.name == body.name))
     if existing.scalar_one_or_none():
-        raise HTTPException(
-            status_code=409, detail=f"Intent '{body.name}' already exists"
-        )
+        raise HTTPException(status_code=409, detail=f"Intent '{body.name}' already exists")
 
     intent = Intent(name=body.name, description=body.description or None)
     db.add(intent)
@@ -549,13 +534,9 @@ async def update_intent(
 
     if body.name is not None:
         # Check uniqueness
-        dup = await db.execute(
-            select(Intent).where(Intent.name == body.name, Intent.id != intent.id)
-        )
+        dup = await db.execute(select(Intent).where(Intent.name == body.name, Intent.id != intent.id))
         if dup.scalar_one_or_none():
-            raise HTTPException(
-                status_code=409, detail=f"Intent '{body.name}' already exists"
-            )
+            raise HTTPException(status_code=409, detail=f"Intent '{body.name}' already exists")
         intent.name = body.name
 
     if body.description is not None:
@@ -583,9 +564,7 @@ async def delete_intent(
 
     # Check if it has bindings
     binding_count = await db.execute(
-        select(func.count())
-        .select_from(IntentBinding)
-        .where(IntentBinding.intent_id == intent.id)
+        select(func.count()).select_from(IntentBinding).where(IntentBinding.intent_id == intent.id)
     )
     if binding_count.scalar_one() > 0:
         raise HTTPException(
@@ -630,15 +609,14 @@ async def upsert_binding(
     # ``parse_uuid`` runs first so a malformed ``body.agent_id`` returns HTTP 422
     # with a structured error instead of crashing in PostgreSQL with a 500.
     agent_uuid = parse_uuid(body.agent_id, label="agent ID")
-    agent = await get_user_agent(
-        db, user.id, str(agent_uuid), is_admin=user.is_admin
-    )
+    agent = await get_user_agent(db, user.id, str(agent_uuid), is_admin=user.is_admin)
 
     # Admins write the global binding, anyone else a personal override; a
     # global binding to a private agent, an override of a locked default and
     # the lock switch for a non-admin are refused by the single writer the
     # agent tools share (``services/intent_binding_writes.py``).
-    from app.services.intent_binding_writes import IntentBindingRefusedError, upsert_intent_binding
+    from app.services.intent_binding_writes import (IntentBindingRefusedError,
+                                                    upsert_intent_binding)
 
     try:
         binding = await upsert_intent_binding(
@@ -694,7 +672,8 @@ async def delete_binding(
         raise HTTPException(status_code=404, detail="Binding not found")
 
     # Non-admin can only delete their own overrides
-    from app.services.intent_binding_writes import IntentBindingRefusedError, check_intent_binding_delete
+    from app.services.intent_binding_writes import (
+        IntentBindingRefusedError, check_intent_binding_delete)
 
     try:
         check_intent_binding_delete(user, binding)
@@ -719,9 +698,7 @@ async def list_verticals(
     verticals = result.scalars().all()
 
     bc_result = await db.execute(
-        select(IntentBinding.vertical, func.count().label("count")).group_by(
-            IntentBinding.vertical
-        )
+        select(IntentBinding.vertical, func.count().label("count")).group_by(IntentBinding.vertical)
     )
     binding_counts = {vertical: count for vertical, count in bc_result}
 
@@ -749,9 +726,7 @@ async def create_vertical(
     """Create a custom vertical (admin only)."""
     existing = await db.execute(select(Vertical).where(Vertical.name == body.name))
     if existing.scalar_one_or_none():
-        raise HTTPException(
-            status_code=409, detail=f"Vertical '{body.name}' already exists"
-        )
+        raise HTTPException(status_code=409, detail=f"Vertical '{body.name}' already exists")
 
     vertical = Vertical(name=body.name, source="manual")
     db.add(vertical)
@@ -787,13 +762,9 @@ async def update_vertical(
         raise HTTPException(status_code=404, detail="Vertical not found")
 
     # Check uniqueness
-    dup = await db.execute(
-        select(Vertical).where(Vertical.name == body.name, Vertical.id != vertical.id)
-    )
+    dup = await db.execute(select(Vertical).where(Vertical.name == body.name, Vertical.id != vertical.id))
     if dup.scalar_one_or_none():
-        raise HTTPException(
-            status_code=409, detail=f"Vertical '{body.name}' already exists"
-        )
+        raise HTTPException(status_code=409, detail=f"Vertical '{body.name}' already exists")
 
     old_name = vertical.name
     vertical.name = body.name
@@ -801,19 +772,13 @@ async def update_vertical(
     # Cascade rename to bindings
     from sqlalchemy import update as sa_update
 
-    await db.execute(
-        sa_update(IntentBinding)
-        .where(IntentBinding.vertical == old_name)
-        .values(vertical=body.name)
-    )
+    await db.execute(sa_update(IntentBinding).where(IntentBinding.vertical == old_name).values(vertical=body.name))
 
     await db.commit()
     await db.refresh(vertical)
 
     bc = await db.execute(
-        select(func.count())
-        .select_from(IntentBinding)
-        .where(IntentBinding.vertical == vertical.name)
+        select(func.count()).select_from(IntentBinding).where(IntentBinding.vertical == vertical.name)
     )
 
     return VerticalOut(
@@ -844,9 +809,7 @@ async def delete_vertical(
 
     # Check if in use
     bc = await db.execute(
-        select(func.count())
-        .select_from(IntentBinding)
-        .where(IntentBinding.vertical == vertical.name)
+        select(func.count()).select_from(IntentBinding).where(IntentBinding.vertical == vertical.name)
     )
     count = bc.scalar_one()
     if count > 0:

@@ -9,9 +9,8 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.services import ctem_case_versions as versions
+from sqlalchemy.ext.asyncio import AsyncSession
 
 
 def _row(
@@ -117,9 +116,8 @@ def test_running_versions_count_the_publisher_prefixed_rows() -> None:
 
 
 def test_the_product_read_also_binds_the_publisher_prefixed_pattern() -> None:
-    from sqlalchemy.dialects import postgresql
-
     from app.models.organization_asset import OrganizationAssetSoftware
+    from sqlalchemy.dialects import postgresql
 
     clause = versions.product_filter(OrganizationAssetSoftware.product_key, ("google_chrome%", "x"))
     compiled = clause.compile(dialect=postgresql.dialect())  # type: ignore[no-untyped-call]

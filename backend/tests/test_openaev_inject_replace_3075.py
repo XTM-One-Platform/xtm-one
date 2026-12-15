@@ -14,7 +14,6 @@ import json
 from typing import Any
 
 import pytest
-
 from app.integrations.providers.openaev import build_tools
 from app.tools.base import CallableToolExecutor, ToolCall
 

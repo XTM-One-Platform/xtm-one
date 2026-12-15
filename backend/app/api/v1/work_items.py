@@ -42,27 +42,19 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
-
 from app.api.deps import get_current_user, require_agentic_ai
-from app.api.v1.helpers import (
-    combine_scopes,
-    fleet_filter,
-    parse_uuid,
-    resolve_list_ownership,
-    workspace_filter,
-)
+from app.api.v1.helpers import (combine_scopes, fleet_filter, parse_uuid,
+                                resolve_list_ownership, workspace_filter)
 from app.models.user import User
 from app.services import scheduled_work_items as scheduled_service
 from app.services import work_item as work_item_service
 from app.services import work_item_context, work_item_ctem_case
 from app.services.company_managed_writes import (
-    CompanyManagedWriteRefusedError,
-    person_writer,
-)
+    CompanyManagedWriteRefusedError, person_writer)
 from app.services.scheduled_work_items import ScheduledWorkItemError
 from app.services.visibility import SegmentCounts, Visibility, segment_counts
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel
 
 router = APIRouter()
 
@@ -79,9 +71,7 @@ def _workspace_scope(workspace: str | None, fleet: str | None = None):
     from app.services.coordination_scope import fleet_work_items_clause
 
     in_workspace = (
-        workspace_filter(
-            workspace, WorkItem.workspace_id, WorkItem.owner_agent_id, WorkItem.created_by_agent_id
-        )
+        workspace_filter(workspace, WorkItem.workspace_id, WorkItem.owner_agent_id, WorkItem.created_by_agent_id)
         if workspace is not None
         else None
     )
@@ -421,11 +411,10 @@ async def list_scheduled_work_items(
     assignment schedule. Declared before ``GET /{work_item_id}`` so
     ``scheduled`` is never read as an id.
     """
-    from sqlalchemy import select
-
     from app.core.database import async_session
     from app.models.agent import Agent
     from app.models.work_item import WorkItem
+    from sqlalchemy import select
 
     owner_scope = fleet_filter(WorkItem.owner_agent_id, fleet) if fleet is not None else None
     try:
@@ -438,9 +427,7 @@ async def list_scheduled_work_items(
     agents: dict[str, tuple[str, str | None]] = {}
     if agent_ids:
         async with async_session() as db:
-            rows = await db.execute(
-                select(Agent.id, Agent.name, Agent.icon).where(Agent.id.in_(agent_ids))
-            )
+            rows = await db.execute(select(Agent.id, Agent.name, Agent.icon).where(Agent.id.in_(agent_ids)))
             agents = {str(row[0]): (row[1], row[2]) for row in rows.all()}
     for item in items:
         name, icon = agents.get(item.get("owner_agent_id") or "", (None, None))
@@ -456,9 +443,7 @@ async def cancel_scheduled_work_item(
 ) -> dict:
     """Cancel one of the caller's scheduled work items before it runs (audited)."""
     try:
-        item = await scheduled_service.cancel_scheduled_work_item(
-            work_item_id, user_id=str(user.id), via="rest"
-        )
+        item = await scheduled_service.cancel_scheduled_work_item(work_item_id, user_id=str(user.id), via="rest")
     except ScheduledWorkItemError as exc:
         raise _scheduled_refusal(exc) from exc
     if item is None:
@@ -492,11 +477,10 @@ async def edit_scheduled_action(
     user: User = Depends(get_current_user),
 ) -> dict:
     """Replace the action of one of the caller's waiting scheduled items (audited)."""
-    from sqlalchemy import select
-
     from app.core.database import async_session
     from app.models.agent import Agent
     from app.services.scheduled_work_item_runner import check_exact_action
+    from sqlalchemy import select
 
     current = await scheduled_service.get_scheduled_work_item(work_item_id, user_id=str(user.id))
     if current is None:
@@ -522,9 +506,7 @@ async def edit_scheduled_action(
                 action, refusal = await check_exact_action(db, agent, str(user.id), action)
             if refusal:
                 raise ScheduledWorkItemError(refusal, status_code=422)
-        item = await scheduled_service.edit_scheduled_action(
-            work_item_id, action, user_id=str(user.id), via="rest"
-        )
+        item = await scheduled_service.edit_scheduled_action(work_item_id, action, user_id=str(user.id), via="rest")
     except ScheduledWorkItemError as exc:
         raise _scheduled_refusal(exc) from exc
     if item is None:
@@ -626,9 +608,7 @@ async def stale_work_item_count(
     vis: str | None = None,
     user: User = Depends(get_current_user),
 ) -> dict:
-    count = await work_item_service.count_stale_work_items(
-        user_id=str(user.id), ownership=resolve_list_ownership(vis)
-    )
+    count = await work_item_service.count_stale_work_items(user_id=str(user.id), ownership=resolve_list_ownership(vis))
     return {"count": count}
 
 

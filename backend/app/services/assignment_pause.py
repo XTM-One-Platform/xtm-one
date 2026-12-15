@@ -85,13 +85,12 @@ from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 from typing import Any, Literal, Protocol
 
-from fastapi import HTTPException, Request, status
-from sqlalchemy import ColumnElement, exists, or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.assignment import Assignment
 from app.models.flow import Flow
 from app.models.user import User
+from fastapi import HTTPException, Request, status
+from sqlalchemy import ColumnElement, exists, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -300,8 +299,7 @@ def pause_assignment(
     """
     if reason not in PAUSE_REASONS:
         logger.warning(
-            "Unknown assignment pause reason %r for assignment '%s' — stored "
-            "truncated to the column width",
+            "Unknown assignment pause reason %r for assignment '%s' — stored truncated to the column width",
             reason,
             assignment.name,
         )
@@ -325,9 +323,7 @@ def pause_assignment(
     # lose the entire pause record — the exact outcome the tolerant branch
     # above exists to avoid.
     assignment.paused_reason = str(reason)[:32] if reason else None
-    assignment.paused_by_user_id = (
-        uuid.UUID(str(actor_user_id)) if actor_user_id else None
-    )
+    assignment.paused_by_user_id = uuid.UUID(str(actor_user_id)) if actor_user_id else None
     # String(320) column: truncate rather than let an oversized label abort
     # the very write that records why the assignment stopped.
     assignment.paused_by_label = actor_label[:320] if actor_label else None
@@ -502,10 +498,7 @@ async def record_pause_audit(
         assignment=assignment,
         user=user,
         action="pause",
-        summary=(
-            f"Paused assignment '{assignment.name}' "
-            f"({PAUSE_REASONS.get(reason, reason)})"
-        ),
+        summary=(f"Paused assignment '{assignment.name}' ({PAUSE_REASONS.get(reason, reason)})"),
         reason=reason,
         details=details,
         request=request,
@@ -554,8 +547,7 @@ async def record_pause_audits(
             await db.flush()
     except Exception:
         logger.warning(
-            "Could not write the 'pause' audit entries of %d assignment(s) — the "
-            "pauses themselves are unaffected",
+            "Could not write the 'pause' audit entries of %d assignment(s) — the pauses themselves are unaffected",
             len(assignments),
             exc_info=True,
         )
@@ -585,10 +577,7 @@ async def record_system_pause_audit(
         system_actor=actor,
         anchor_user_id=anchor_user_id,
         action="pause",
-        summary=(
-            f"Paused assignment '{assignment.name}' "
-            f"({PAUSE_REASONS.get(reason, reason)})"
-        ),
+        summary=(f"Paused assignment '{assignment.name}' ({PAUSE_REASONS.get(reason, reason)})"),
         reason=reason,
         details=details,
         request=None,
@@ -638,7 +627,8 @@ async def resume_assignment(
     )
     # An answer recorded while nothing of this agent could apply it is applied now (#3127),
     # once the resume commits: Enable fleet, Resume, the toggle all pass here.
-    from app.services.work_item_answer_consumers import schedule_replay_after_commit
+    from app.services.work_item_answer_consumers import \
+        schedule_replay_after_commit
 
     schedule_replay_after_commit(db, assignment)
 
@@ -723,8 +713,7 @@ async def _log_transition(
                 )
     except Exception:
         logger.warning(
-            "Could not write the '%s' audit entry for assignment '%s' — the "
-            "state change itself is unaffected",
+            "Could not write the '%s' audit entry for assignment '%s' — the state change itself is unaffected",
             action,
             assignment.name,
             exc_info=True,
@@ -766,8 +755,7 @@ async def _log_transition(
 OWNER_DEACTIVATED_CODE = "owner_deactivated"
 
 OWNER_DEACTIVATED_MESSAGE = (
-    "This assignment is paused because its owner's account is deactivated. "
-    "It resumes when the account is reactivated."
+    "This assignment is paused because its owner's account is deactivated. It resumes when the account is reactivated."
 )
 
 #: ``error`` of a run that existed before the deactivation and was ended when it
@@ -787,8 +775,7 @@ OWNER_DEACTIVATED_RESUME_ERROR = (
 
 
 FLOW_OWNER_DEACTIVATED_MESSAGE = (
-    "This flow is paused because its owner's account is deactivated. "
-    "It resumes when the account is reactivated."
+    "This flow is paused because its owner's account is deactivated. It resumes when the account is reactivated."
 )
 
 #: ``result_summary`` of a flow run that was queued before the deactivation and
@@ -859,9 +846,7 @@ def _owner_pausable(entity: OwnedEntity) -> bool:
     return not entity.is_company_managed and entity.user_id is not None
 
 
-async def paused_entity_ids(
-    db: AsyncSession, entities: Iterable[OwnedEntity]
-) -> set[uuid.UUID]:
+async def paused_entity_ids(db: AsyncSession, entities: Iterable[OwnedEntity]) -> set[uuid.UUID]:
     """The ids of the *entities* the rule pauses (batch form).
 
     One query per model, running :func:`owner_not_deactivated` itself; none
@@ -874,16 +859,12 @@ async def paused_entity_ids(
             candidates.setdefault(model, set()).add(entity.id)
     paused: set[uuid.UUID] = set()
     for model, ids in candidates.items():
-        rows = await db.execute(
-            select(model.id).where(model.id.in_(ids), ~owner_not_deactivated(model))
-        )
+        rows = await db.execute(select(model.id).where(model.id.in_(ids), ~owner_not_deactivated(model)))
         paused.update(row[0] for row in rows.all())
     return paused
 
 
-async def is_paused_by_deactivated_owner(
-    db: AsyncSession, entity: OwnedEntity
-) -> bool:
+async def is_paused_by_deactivated_owner(db: AsyncSession, entity: OwnedEntity) -> bool:
     """Instance form of the rule: the batch form for one entity."""
     if not _owner_pausable(entity):
         return False
@@ -894,8 +875,7 @@ async def refuse_if_owner_deactivated(db: AsyncSession, assignment: Assignment) 
     """Raise :class:`AssignmentOwnerDeactivatedError` when the rule applies."""
     if await is_paused_by_deactivated_owner(db, assignment):
         logger.info(
-            "Assignment '%s' (%s) not triggered: its owner's account %s is "
-            "deactivated",
+            "Assignment '%s' (%s) not triggered: its owner's account %s is deactivated",
             assignment.name,
             assignment.id,
             assignment.user_id,
@@ -915,11 +895,7 @@ async def refuse_flow_if_owner_deactivated(db: AsyncSession, flow: Flow) -> None
         raise FlowOwnerDeactivatedError(flow)
 
 
-async def is_flow_paused_by_deactivated_owner(
-    db: AsyncSession, flow_id: uuid.UUID
-) -> bool:
+async def is_flow_paused_by_deactivated_owner(db: AsyncSession, flow_id: uuid.UUID) -> bool:
     """The rule for a flow known by id, in one statement (the run gate)."""
-    paused = await db.execute(
-        select(Flow.id).where(Flow.id == flow_id, ~owner_not_deactivated(Flow))
-    )
+    paused = await db.execute(select(Flow.id).where(Flow.id == flow_id, ~owner_not_deactivated(Flow)))
     return paused.first() is not None

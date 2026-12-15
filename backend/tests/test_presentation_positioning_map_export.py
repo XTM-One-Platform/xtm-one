@@ -6,7 +6,6 @@ and every mark sits where the page drew it. Fictional vendors only."""
 from __future__ import annotations
 
 import pytest
-
 from tests.test_presentation_export import _deck_stylesheet
 
 # The block as `blocks/PositioningMap.tsx` renders it once its plot is
@@ -90,10 +89,9 @@ def test_a_positioning_map_reaches_the_editable_pptx_as_shapes_and_text():
 
 
 def test_a_turned_text_box_is_laid_out_upright_and_turned_in_the_pptx():
+    from app.services.pptx_writer import _add_text
     from pptx import Presentation
     from pptx.util import Emu
-
-    from app.services.pptx_writer import _add_text
 
     deck = Presentation()
     slide = deck.slides.add_slide(deck.slide_layouts[6])

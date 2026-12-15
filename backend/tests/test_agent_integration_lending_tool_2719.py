@@ -15,14 +15,11 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import fleet_health_signals as signals
 from app.services.builtin_tools import agent_builder
 from app.services.integration_credentials import (
-    PER_USER_CREDENTIAL_MODE,
-    WITHHELD_INTEGRATION_RELEND_DETAIL,
-    lendable_integration_ids,
-)
+    PER_USER_CREDENTIAL_MODE, WITHHELD_INTEGRATION_RELEND_DETAIL,
+    lendable_integration_ids)
 
 
 class _Result:
@@ -107,9 +104,7 @@ async def test_an_editor_may_withhold():
     mine = uuid.uuid4()
     agent = _agent(owner, {"grafana": [str(mine)]})
 
-    error = await agent_builder._apply_integration_lending(
-        _SequencedDB([(mine, "shared")]), agent, editor, "false"
-    )
+    error = await agent_builder._apply_integration_lending(_SequencedDB([(mine, "shared")]), agent, editor, "false")
 
     assert error is None
     assert agent.integration_withholding["set_by"] == str(editor)
@@ -160,9 +155,7 @@ async def test_false_with_nothing_lendable_is_refused():
     owner = uuid.uuid4()
     agent = _agent(owner, {"grafana": [str(uuid.uuid4())]})
 
-    error = await agent_builder._apply_integration_lending(
-        _SequencedDB([]), agent, owner, "false"
-    )
+    error = await agent_builder._apply_integration_lending(_SequencedDB([]), agent, owner, "false")
 
     assert error == agent_builder.INTEGRATION_LENDING_NOTHING_TO_WITHHOLD
     assert agent.integration_withholding is None
@@ -173,9 +166,7 @@ async def test_a_value_other_than_true_or_false_is_refused():
     owner = uuid.uuid4()
     agent = _agent(owner, {})
 
-    error = await agent_builder._apply_integration_lending(
-        _SequencedDB(), agent, owner, "maybe"
-    )
+    error = await agent_builder._apply_integration_lending(_SequencedDB(), agent, owner, "maybe")
 
     assert error == agent_builder.INTEGRATION_LENDING_VALUE_ERROR
 
@@ -341,9 +332,7 @@ async def test_false_adds_to_what_is_already_withheld():
     mine, theirs = uuid.uuid4(), str(uuid.uuid4())
     agent = _agent(owner, {"grafana": [str(mine)], "jira": [theirs]}, {"integration_ids": [theirs]})
 
-    error = await agent_builder._apply_integration_lending(
-        _SequencedDB([(mine, "shared")]), agent, editor, "false"
-    )
+    error = await agent_builder._apply_integration_lending(_SequencedDB([(mine, "shared")]), agent, editor, "false")
 
     assert error is None
     assert agent.integration_withholding["integration_ids"] == sorted([str(mine), theirs])

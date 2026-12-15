@@ -11,20 +11,14 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
-
 from app.api import deps
 from app.llm import provider_access
-from app.llm.provider_access import (
-    ProviderAudience,
-    ProviderNotUsableError,
-    bind_acting_user,
-    ensure_not_excluded,
-    load_provider_audience,
-    provider_usable_by,
-    routing_for,
-)
+from app.llm.provider_access import (ProviderAudience, ProviderNotUsableError,
+                                     bind_acting_user, ensure_not_excluded,
+                                     load_provider_audience,
+                                     provider_usable_by, routing_for)
 from app.services import agentic_gate, ai_state, group_ai_access
+from fastapi import HTTPException
 
 GROUP = str(uuid.uuid4())
 PERSON = str(uuid.uuid4())

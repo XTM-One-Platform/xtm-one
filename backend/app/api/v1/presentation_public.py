@@ -39,28 +39,23 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from pydantic import BaseModel, Field
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.v1.helpers import parse_path_id
 from app.api.v1.schemas.presentation import PublicPresentationResponse
 from app.core.database import get_db
 from app.core.rate_limit import enforce_rate_limit
 from app.core.utils import build_content_disposition, format_exception_message
-from app.services.presentation_export import PDF_CONTENT_TYPE, PresentationRenderError
+from app.services.presentation_export import (PDF_CONTENT_TYPE,
+                                              PresentationRenderError)
 from app.services.presentation_public_links import (
-    PDF_DOWNLOAD_OFF_DETAIL,
-    PUBLIC_PDF_DOWNLOADS_PER_ADDRESS,
-    PUBLIC_PDF_WINDOW_SECONDS,
-    public_asset_ids,
-    public_links_enabled,
-    public_pdf,
-    public_presentation_payload,
-    resolve_public_link,
-    resolve_public_presentation,
-)
+    PDF_DOWNLOAD_OFF_DETAIL, PUBLIC_PDF_DOWNLOADS_PER_ADDRESS,
+    PUBLIC_PDF_WINDOW_SECONDS, public_asset_ids, public_links_enabled,
+    public_pdf, public_presentation_payload, resolve_public_link,
+    resolve_public_presentation)
+from fastapi import (APIRouter, Depends, HTTPException, Request, Response,
+                     status)
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -168,7 +163,8 @@ async def get_public_presentation_asset(
     from app.models.file_attachment import FileAttachment
     from app.services.file_access import FILE_NOT_FOUND_DETAIL
     from app.services.file_responses import file_response_headers
-    from app.services.file_storage import FileNotFoundInStorageError, file_storage
+    from app.services.file_storage import (FileNotFoundInStorageError,
+                                           file_storage)
 
     await enforce_rate_limit(
         request, "presentation_public_asset", limit=PUBLIC_ASSET_RATE_LIMIT, window_seconds=RATE_WINDOW_SECONDS

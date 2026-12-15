@@ -23,22 +23,13 @@ import asyncio
 import uuid
 from datetime import UTC, datetime, timedelta
 
-import pytest
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
+import pytest
 from app.models.user import User
-from app.models.video_studio import (
-    JOB_CANCELLED,
-    JOB_FAILED,
-    JOB_PENDING,
-    JOB_READY,
-    JOB_RUNNING,
-    VideoClip,
-    VideoMusic,
-    VideoProject,
-    VideoRender,
-    VideoTake,
-)
+from app.models.video_studio import (JOB_CANCELLED, JOB_FAILED, JOB_PENDING,
+                                     JOB_READY, JOB_RUNNING, VideoClip,
+                                     VideoMusic, VideoProject, VideoRender,
+                                     VideoTake)
 from app.services import parent_wake
 from app.services.builtin_tools import video_studio as tool
 from app.services.video_studio import jobs, wake

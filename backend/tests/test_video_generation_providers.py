@@ -15,21 +15,16 @@ import json
 
 import httpx
 import pytest
-
 from app.llm import router
 from app.llm.elevenlabs_provider import ElevenLabsProvider
-from app.llm.images import ImageGenerationError, accepted_image, nearest_aspect_ratio
+from app.llm.images import (ImageGenerationError, accepted_image,
+                            nearest_aspect_ratio)
 from app.llm.kling_provider import KlingProvider
 from app.llm.runway_provider import RunwayProvider
 from app.llm.seedance_provider import SeedanceProvider
-from app.llm.video import (
-    VideoAPIError,
-    VideoGenerationError,
-    VideoProviderBusyError,
-    VideoRequest,
-    download_video,
-    fetch_signed_media,
-)
+from app.llm.video import (VideoAPIError, VideoGenerationError,
+                           VideoProviderBusyError, VideoRequest,
+                           download_video, fetch_signed_media)
 
 _REAL_CLIENT = httpx.AsyncClient
 #: The host of the signed URLs providers answer with in these tests.
@@ -123,7 +118,10 @@ def test_a_job_says_where_it_stands_at_every_poll(api):
             httpx.Response(200, json={"code": 0, "data": {"task_id": "t5", "task_status": "processing"}}),
             httpx.Response(
                 200,
-                json={"code": 0, "data": {"task_id": "t5", "task_status": "succeed", "task_result": {"videos": [{"url": _SIGNED}]}}},
+                json={
+                    "code": 0,
+                    "data": {"task_id": "t5", "task_status": "succeed", "task_result": {"videos": [{"url": _SIGNED}]}},
+                },
             ),
         ]
     )
@@ -141,7 +139,9 @@ def test_a_job_says_where_it_stands_at_every_poll(api):
     async def on_state(state) -> None:
         states.append((state.state, state.progress))
 
-    asyncio.run(KlingProvider(api_key="k").generate_video(VideoRequest(model="kling-v3", prompt="x"), on_state=on_state))
+    asyncio.run(
+        KlingProvider(api_key="k").generate_video(VideoRequest(model="kling-v3", prompt="x"), on_state=on_state)
+    )
     assert states == [
         ("queued", None),
         ("queued", None),
@@ -214,13 +214,17 @@ def test_a_failed_elevenlabs_generation_says_why(api):
 
     api(handler)
     with pytest.raises(VideoGenerationError, match="moderated - Blocked"):
-        asyncio.run(ElevenLabsProvider(api_key="k").generate_video(VideoRequest(model="veo-3.1-generate-001", prompt="x")))
+        asyncio.run(
+            ElevenLabsProvider(api_key="k").generate_video(VideoRequest(model="veo-3.1-generate-001", prompt="x"))
+        )
 
 
 def test_a_busy_elevenlabs_api_is_asked_again_later_and_a_forgotten_job_says_so(api):
     api(lambda _r: httpx.Response(429, json={"detail": {"message": "slow down"}}))
     with pytest.raises(VideoProviderBusyError):
-        asyncio.run(ElevenLabsProvider(api_key="k").generate_video(VideoRequest(model="veo-3.1-generate-001", prompt="x")))
+        asyncio.run(
+            ElevenLabsProvider(api_key="k").generate_video(VideoRequest(model="veo-3.1-generate-001", prompt="x"))
+        )
 
     methods: list[str] = []
 
@@ -353,7 +357,11 @@ def test_kling_starts_from_an_image_on_its_own_endpoint_and_resumes_there(api):
     assert "aspect_ratio" not in seen["body"] and "sound" not in seen["body"]
 
     seen.clear()
-    asyncio.run(KlingProvider(api_key="k").generate_video(VideoRequest(model="kling-v3", prompt="x"), resume_job="image2video:t9"))
+    asyncio.run(
+        KlingProvider(api_key="k").generate_video(
+            VideoRequest(model="kling-v3", prompt="x"), resume_job="image2video:t9"
+        )
+    )
     assert seen["polled"] == "/v1/videos/image2video/t9" and "path" not in seen
 
 
@@ -425,7 +433,9 @@ def test_seedance_makes_a_video_within_its_models_limits(api):
 
     api(handler)
     jobs, on_job = _collect()
-    request = VideoRequest(model="seedance-1-0-pro-250528", prompt="Waves", duration_seconds=20, negative_prompt="boats")
+    request = VideoRequest(
+        model="seedance-1-0-pro-250528", prompt="Waves", duration_seconds=20, negative_prompt="boats"
+    )
     result = asyncio.run(SeedanceProvider(api_key="ark-key").generate_video(request, on_job=on_job))
 
     assert result.data == VIDEO and result.job_id == "cgt-1" and jobs == ["cgt-1"]
@@ -467,7 +477,9 @@ def test_a_failed_seedance_task_and_a_refused_key_say_why(api):
 
     api(handler)
     with pytest.raises(VideoGenerationError, match="sensitive content"):
-        asyncio.run(SeedanceProvider(api_key="k").generate_video(VideoRequest(model="dreamina-seedance-2-0-260128", prompt="x")))
+        asyncio.run(
+            SeedanceProvider(api_key="k").generate_video(VideoRequest(model="dreamina-seedance-2-0-260128", prompt="x"))
+        )
 
     error = {"code": "AuthenticationError", "message": "The API key is invalid"}
     api(lambda _r: httpx.Response(401, json={"error": error}))
@@ -569,7 +581,12 @@ def test_runway_refusals_and_failed_tasks_say_why(api):
     def failed(request: httpx.Request) -> httpx.Response:
         if request.method == "POST":
             return httpx.Response(200, json={"id": "task-2"})
-        body = {"id": "task-2", "status": "FAILED", "failureCode": "SAFETY.INPUT.TEXT", "failure": "The prompt was flagged"}
+        body = {
+            "id": "task-2",
+            "status": "FAILED",
+            "failureCode": "SAFETY.INPUT.TEXT",
+            "failure": "The prompt was flagged",
+        }
         return httpx.Response(200, json=body)
 
     api(failed)

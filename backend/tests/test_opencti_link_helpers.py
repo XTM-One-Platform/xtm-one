@@ -20,19 +20,12 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
 
-from app.integrations.providers.openaev import (
-    _aev_link,
-    _fmt_asset,
-    _fmt_finding,
-    _fmt_payload,
-    _fmt_player,
-    _fmt_scenario,
-    _fmt_team,
-)
-from app.integrations.providers.opencti import (
-    _format_entity,
-    _format_relationship,
-)
+from app.integrations.providers.openaev import (_aev_link, _fmt_asset,
+                                                _fmt_finding, _fmt_payload,
+                                                _fmt_player, _fmt_scenario,
+                                                _fmt_team)
+from app.integrations.providers.opencti import (_format_entity,
+                                                _format_relationship)
 from app.services.integration_tools import get_integration_public_url
 
 # ---------------------------------------------------------------------------
@@ -92,9 +85,7 @@ def test_format_relationship_emits_absolute_url_when_base_url_set():
         "to": {"id": "b", "name": "B", "entity_type": "Malware"},
     }
     out = _format_relationship(rel, base_url="https://opencti.example.com")
-    assert (
-        "[Open in OpenCTI](https://opencti.example.com/dashboard/id/r9999)" in out
-    )
+    assert "[Open in OpenCTI](https://opencti.example.com/dashboard/id/r9999)" in out
     assert "(/dashboard/id/" not in out
 
 
@@ -249,9 +240,7 @@ def test_get_integration_public_url_rejects_non_http_schemes():
     ):
         integ = _make_integ("opencti", {"base_url": scheme_url})
         with _patched_url(integ, scheme_url):
-            assert get_integration_public_url(integ) is None, (
-                f"scheme {scheme_url!r} must not be surfaced"
-            )
+            assert get_integration_public_url(integ) is None, f"scheme {scheme_url!r} must not be surfaced"
 
 
 def test_get_integration_public_url_rejects_userinfo():
@@ -278,9 +267,7 @@ def test_get_integration_public_url_rejects_control_characters():
     ):
         integ = _make_integ("opencti", {"base_url": poisoned})
         with _patched_url(integ, poisoned):
-            assert get_integration_public_url(integ) is None, (
-                f"control-char URL {poisoned!r} must not be surfaced"
-            )
+            assert get_integration_public_url(integ) is None, f"control-char URL {poisoned!r} must not be surfaced"
 
 
 def test_get_integration_public_url_strips_query_and_fragment():
@@ -327,9 +314,7 @@ def test_aev_link_emits_absolute_link_for_known_entity_types():
     cases = {
         "asset": f"  Link: [Open in OpenAEV]({base}/admin/assets/e1)",
         "asset_group": f"  Link: [Open in OpenAEV]({base}/admin/asset_groups/g1)",
-        "security_platform": (
-            f"  Link: [Open in OpenAEV]({base}/admin/security_platforms/sp1)"
-        ),
+        "security_platform": (f"  Link: [Open in OpenAEV]({base}/admin/security_platforms/sp1)"),
         "team": f"  Link: [Open in OpenAEV]({base}/admin/teams/t1)",
         "player": f"  Link: [Open in OpenAEV]({base}/admin/persons/p1)",
         "organization": f"  Link: [Open in OpenAEV]({base}/admin/organizations/o1)",
@@ -339,9 +324,16 @@ def test_aev_link_emits_absolute_link_for_known_entity_types():
         "finding": f"  Link: [Open in OpenAEV]({base}/admin/findings/f1)",
     }
     id_map = {
-        "asset": "e1", "asset_group": "g1", "security_platform": "sp1",
-        "team": "t1", "player": "p1", "organization": "o1", "scenario": "s1",
-        "exercise": "x1", "atomic_testing": "a1", "finding": "f1",
+        "asset": "e1",
+        "asset_group": "g1",
+        "security_platform": "sp1",
+        "team": "t1",
+        "player": "p1",
+        "organization": "o1",
+        "scenario": "s1",
+        "exercise": "x1",
+        "atomic_testing": "a1",
+        "finding": "f1",
     }
     for etype, expected in cases.items():
         assert _aev_link(base, etype, id_map[etype]) == expected, (
@@ -460,6 +452,4 @@ def test_fmt_openaev_formatters_omit_link_when_base_url_empty():
     ]
     for fmt, data in cases:
         out = fmt(data, base_url="")  # type: ignore[arg-type]
-        assert "Open in OpenAEV" not in out, (
-            f"{fmt.__name__} must omit the link when base_url is empty"
-        )
+        assert "Open in OpenAEV" not in out, f"{fmt.__name__} must omit the link when base_url is empty"

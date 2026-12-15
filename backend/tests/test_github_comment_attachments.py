@@ -10,7 +10,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
-
 from app.integrations.providers.github import attachments, build_tools
 
 _SAFE_REQUEST = "app.integrations.providers.github._common.safe_request"

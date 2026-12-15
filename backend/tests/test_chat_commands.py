@@ -9,39 +9,26 @@ neither reaches a frame.
 from __future__ import annotations
 
 import pytest
-from markdown_it import MarkdownIt
-
 from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse
 from app.services import chat_turn_stream
-from app.services.chat_commands import (
-    ARGUMENT_DETAIL,
-    COMMAND_CONTEXT,
-    COMMAND_HELP,
-    COMMANDS,
-    SURFACE_WEB,
-    commands_for,
-    parse_command,
-    usage,
-)
-from app.services.chat_commands.context_report import (
-    CATEGORY_KEYS,
-    ContextCategory,
-    ContextReport,
-    _categories,
-    _scaled,
-)
-from app.services.chat_commands.render import markdown_text, render_context_report, render_help
-from app.services.context_usage import (
-    CONTEXT_COMMAND_META_KEYS,
-    CONTEXT_USAGE_META_KEYS,
-    ContextUsage,
-    ContextUsageTracker,
-    provider_prompt_usage,
-    split_tokens,
-)
+from app.services.chat_commands import (ARGUMENT_DETAIL, COMMAND_CONTEXT,
+                                        COMMAND_HELP, COMMANDS, SURFACE_WEB,
+                                        commands_for, parse_command, usage)
+from app.services.chat_commands.context_report import (CATEGORY_KEYS,
+                                                       ContextCategory,
+                                                       ContextReport,
+                                                       _categories, _scaled)
+from app.services.chat_commands.render import (markdown_text,
+                                               render_context_report,
+                                               render_help)
+from app.services.context_usage import (CONTEXT_COMMAND_META_KEYS,
+                                        CONTEXT_USAGE_META_KEYS, ContextUsage,
+                                        ContextUsageTracker,
+                                        provider_prompt_usage, split_tokens)
 from app.services.prompt_budget import section_chars
 from app.tools.agent_loop import run_agent_loop
 from app.tools.base import ToolDefinition
+from markdown_it import MarkdownIt
 
 # ── The registry ────────────────────────────────────────────────────────────
 
@@ -169,9 +156,7 @@ def test_a_hostile_name_stays_one_literal_cell(name):
     # Nothing but text: no link, image, code span, emphasis or raw HTML.
     assert {child.type for child in children} <= {"text"}
     rendered = "".join(child.content for child in children)
-    expected = " ".join(
-        "".join(" " if ch in "\n\r\t ‮​" else ch for ch in name).split()
-    )
+    expected = " ".join("".join(" " if ch in "\n\r\t ‮​" else ch for ch in name).split())
     assert rendered == expected
 
 
@@ -270,8 +255,21 @@ def test_split_tokens_sums_exactly_and_drops_empty_shares():
 @pytest.mark.parametrize(
     ("usage", "prompt", "cached"),
     [
-        ({"input_tokens": 1_000, "output_tokens": 50, "cache_read_input_tokens": 9_000, "cache_creation_input_tokens": 500}, 10_500, 9_000),
-        ({"prompt_tokens": 12_000, "completion_tokens": 30, "prompt_tokens_details": {"cached_tokens": 8_000}}, 12_000, 8_000),
+        (
+            {
+                "input_tokens": 1_000,
+                "output_tokens": 50,
+                "cache_read_input_tokens": 9_000,
+                "cache_creation_input_tokens": 500,
+            },
+            10_500,
+            9_000,
+        ),
+        (
+            {"prompt_tokens": 12_000, "completion_tokens": 30, "prompt_tokens_details": {"cached_tokens": 8_000}},
+            12_000,
+            8_000,
+        ),
         ({"prompt_tokens": 4_000, "completion_tokens": 30}, 4_000, 0),
     ],
     ids=["anthropic-cache", "openai-gemini-cached-details", "no-cache"],
@@ -445,7 +443,14 @@ def test_the_report_renders_tables_whose_rows_keep_their_cells():
     assert len(tables) == 4
     for t in tokens:
         if t.type == "inline":
-            assert {c.type for c in t.children or []} <= {"text", "softbreak", "em_open", "em_close", "strong_open", "strong_close"}
+            assert {c.type for c in t.children or []} <= {
+                "text",
+                "softbreak",
+                "em_open",
+                "em_close",
+                "strong_open",
+                "strong_close",
+            }
     assert "Persona" in markdown
 
 
@@ -461,11 +466,7 @@ def test_the_compaction_level_and_its_caveat_are_two_paragraphs():
         free_tokens=2,
     )
     tokens = _MD.parse(render_context_report(_report(compaction=compaction)))
-    paragraphs = [
-        "".join(c.content for c in t.children or [])
-        for t in tokens
-        if t.type == "inline" and t.level == 1
-    ]
+    paragraphs = ["".join(c.content for c in t.children or []) for t in tokens if t.type == "inline" and t.level == 1]
     assert "Current level: normal" in paragraphs
     assert any(p.startswith("Compaction measures") for p in paragraphs)
 
@@ -485,4 +486,3 @@ def test_help_lists_every_command_and_argument():
 def test_the_report_flags_an_agent_edited_since_the_reading():
     assert "edited since" in render_context_report(_report(agent_changed=True))
     assert "edited since" not in render_context_report(_report())
-

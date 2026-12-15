@@ -16,11 +16,11 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.models.ctem_case import CtemCase, CtemCaseIssue
-from app.services import ctem_case_delete, ctem_gate_order, roi_records
+from app.services import ctem_case_delete
 from app.services import ctem_case_loop as loop
 from app.services import ctem_case_versions as case_versions
+from app.services import ctem_gate_order, roi_records
 from app.services import work_item as work_item_service
 from tests.test_ctem_case_loop import CloseSession, _signal
 

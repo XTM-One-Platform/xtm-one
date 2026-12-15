@@ -35,31 +35,20 @@ from dataclasses import dataclass
 from typing import Any
 
 import httpx
-from fastapi import APIRouter, HTTPException, Query, Request
-from fastapi.responses import JSONResponse
-
-from app.channels.base import (
-    CHANNEL_MAX_CHARS,
-    DECRYPT_FAILED_CREDENTIAL,
-    FILE_ONLY_PLACEHOLDER,
-    BaseChannel,
-    ChannelType,
-    InboundFileAttachment,
-    InboundMessage,
-    OutboundMessage,
-    chunk_message,
-    get_channel_bot,
-    log_id,
-    spawn_channel_task,
-    timing_safe_str_eq,
-    warn_unauthenticated_once,
-)
+from app.channels.base import (CHANNEL_MAX_CHARS, DECRYPT_FAILED_CREDENTIAL,
+                               FILE_ONLY_PLACEHOLDER, BaseChannel, ChannelType,
+                               InboundFileAttachment, InboundMessage,
+                               OutboundMessage, chunk_message, get_channel_bot,
+                               log_id, spawn_channel_task, timing_safe_str_eq,
+                               warn_unauthenticated_once)
 from app.channels.router import handle_message
 from app.core.utils import format_exception_message
 from app.services import whatsapp_inbound
 from app.services.channel_notices import notice, notice_language
 from app.services.outbound_links import markdown_links_as_plain_urls
 from app.services.vault import reveal_field, reveal_json_field
+from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import JSONResponse
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -248,9 +237,7 @@ async def _resolve_whatsapp_media(
             resp.raise_for_status()
             meta = resp.json()
     except httpx.HTTPStatusError as exc:
-        logger.warning(
-            "Failed to resolve WhatsApp media: %s (HTTP %d)", media.content_type, exc.response.status_code
-        )
+        logger.warning("Failed to resolve WhatsApp media: %s (HTTP %d)", media.content_type, exc.response.status_code)
         return None
     except Exception as exc:
         # The lookup URL carries the media id only, never the token (a header).
@@ -265,9 +252,7 @@ async def _resolve_whatsapp_media(
         logger.warning("WhatsApp media too large (%d bytes > %d): %s", size, max_bytes, media.content_type)
         return None
     content_type = (
-        media.content_type
-        or _str_field(meta.get("mime_type")).split(";", 1)[0].strip()
-        or "application/octet-stream"
+        media.content_type or _str_field(meta.get("mime_type")).split(";", 1)[0].strip() or "application/octet-stream"
     )
     return InboundFileAttachment(
         url=url,
@@ -333,9 +318,7 @@ def _verify_meta_signature(body: bytes, app_secret: str, signature: str) -> bool
     """Verify Meta's ``X-Hub-Signature-256`` HMAC over the raw POST body."""
     if not signature.startswith("sha256="):
         return False
-    expected = (
-        "sha256=" + hmac.new(app_secret.encode(), body, hashlib.sha256).hexdigest()
-    )
+    expected = "sha256=" + hmac.new(app_secret.encode(), body, hashlib.sha256).hexdigest()
     # timing_safe_str_eq (not hmac.compare_digest on str): the header value is
     # attacker-controlled and non-ASCII input must yield a mismatch, not a 500.
     return timing_safe_str_eq(expected, signature)
@@ -363,15 +346,11 @@ async def whatsapp_verify(
         matched = timing_safe_str_eq(hub_verify_token or "", token) or matched
     if hub_mode == "subscribe" and matched:
         if not hub_challenge:
-            raise HTTPException(
-                status_code=400, detail="Missing hub.challenge parameter"
-            )
+            raise HTTPException(status_code=400, detail="Missing hub.challenge parameter")
         try:
             return int(hub_challenge)
         except ValueError:
-            raise HTTPException(
-                status_code=400, detail="Invalid hub.challenge parameter"
-            ) from None
+            raise HTTPException(status_code=400, detail="Invalid hub.challenge parameter") from None
     raise HTTPException(status_code=403, detail="Verification failed")
 
 
@@ -474,9 +453,7 @@ async def whatsapp_webhook(request: Request):
         isinstance(e, dict) and e.get("changes") for e in data.get("entry") or []
     )
     if has_changes:
-        bot_changes = await _route_to_integrations(
-            body, data, request.headers.get("X-Hub-Signature-256", "")
-        )
+        bot_changes = await _route_to_integrations(body, data, request.headers.get("X-Hub-Signature-256", ""))
         if not bot_changes:
             return {"ok": True}
         data = {**data, "entry": [{"changes": bot_changes}]}
@@ -538,9 +515,7 @@ async def whatsapp_webhook(request: Request):
 
                 # Detect group messages — the Cloud API includes group_id
                 # at the message level or inside the context object.
-                group_id = msg.get("group_id") or (
-                    (msg.get("context") or {}).get("group_id")
-                )
+                group_id = msg.get("group_id") or ((msg.get("context") or {}).get("group_id"))
                 is_group = bool(group_id)
 
                 contact_name = ""
@@ -576,9 +551,7 @@ async def whatsapp_webhook(request: Request):
 
                 # The media's ``GET /{media-id}`` is made there too, off the
                 # webhook's answer.
-                spawn_channel_task(
-                    _process_whatsapp_message(inbound, media), name="whatsapp-message"
-                )
+                spawn_channel_task(_process_whatsapp_message(inbound, media), name="whatsapp-message")
 
     return {"ok": True}
 
@@ -616,9 +589,7 @@ async def _answer_decision_reply(from_number: str, raw_reply_id: str) -> None:
     await WhatsAppChannel(creds[1], creds[0]).send_message(OutboundMessage(text=text, channel_user_id=from_number))
 
 
-async def _process_whatsapp_message(
-    inbound: InboundMessage, media: list[_WhatsAppMedia] | None = None
-) -> None:
+async def _process_whatsapp_message(inbound: InboundMessage, media: list[_WhatsAppMedia] | None = None) -> None:
     """Process a WhatsApp message in the background.
 
     *media* is the message's media: its download is resolved here and handed
@@ -637,9 +608,7 @@ async def _process_whatsapp_message(
     try:
         creds = await _get_whatsapp_creds()
         if not creds:
-            logger.warning(
-                "WhatsApp processing: FAILED — no whatsapp_bot channel bot configured"
-            )
+            logger.warning("WhatsApp processing: FAILED — no whatsapp_bot channel bot configured")
             return
 
         access_token, phone_number_id = creds[0], creds[1]

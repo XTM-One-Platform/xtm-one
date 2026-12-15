@@ -8,20 +8,16 @@ import subprocess
 from pathlib import Path
 
 import pytest
-
 from app.services.sandbox_workspace import history
 from app.services.sandbox_workspace.checkout import CHECKOUT_FILES, RECORD_NAME
-from app.services.sandbox_workspace.history import (
-    BUNDLE_NAME,
-    HISTORY_PRELUDE,
-    HistoryError,
-    bundle_path,
-    holds_bundle,
-    is_bundle_name,
-    make_bundle,
-    stale_bundle_paths,
-    with_history,
-)
+from app.services.sandbox_workspace.history import (BUNDLE_NAME,
+                                                    HISTORY_PRELUDE,
+                                                    HistoryError, bundle_path,
+                                                    holds_bundle,
+                                                    is_bundle_name,
+                                                    make_bundle,
+                                                    stale_bundle_paths,
+                                                    with_history)
 
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
 

@@ -26,32 +26,26 @@ ephemeral.
 import json
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import get_current_user, get_db, require_chat_enabled
 from app.api.v1.helpers import get_user_group_ids, user_visible_filter
 from app.api.v1.schemas.extension import ExtensionTaskRequest
-from app.core.redaction import known_secrets_scoped, redact_known_secrets_for_display
+from app.core.redaction import (known_secrets_scoped,
+                                redact_known_secrets_for_display)
 from app.core.utils import format_exception_message
 from app.llm.router import is_provider_unavailable_error
 from app.models.agent import Agent
 from app.models.user import User
 from app.services.agent_chat import run_agent_chat
-from app.services.agentic_executions import (
-    SOURCE_EXTENSION,
-    record_agentic_execution,
-)
-from app.services.quota import (
-    QuotaExceededError,
-    check_agentic_quota,
-    increment_agentic_usage,
-    quota_payer,
-    refund_agentic_usage_for_failure,
-    refund_agentic_usage_for_provider_outage,
-    seconds_until_period_reset,
-)
+from app.services.agentic_executions import (SOURCE_EXTENSION,
+                                             record_agentic_execution)
+from app.services.quota import (QuotaExceededError, check_agentic_quota,
+                                increment_agentic_usage, quota_payer,
+                                refund_agentic_usage_for_failure,
+                                refund_agentic_usage_for_provider_outage,
+                                seconds_until_period_reset)
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -145,13 +139,9 @@ async def execute_extension_task(
         # to ration), otherwise from this agent's bounded failure pool. Neither
         # helper raises, so the 500 below is what the caller sees either way.
         if is_provider_unavailable_error(e):
-            await refund_agentic_usage_for_provider_outage(
-                payer, agent.id, db=db, reason="extension task"
-            )
+            await refund_agentic_usage_for_provider_outage(payer, agent.id, db=db, reason="extension task")
         else:
-            await refund_agentic_usage_for_failure(
-                payer, agent.id, db=db, reason="extension task"
-            )
+            await refund_agentic_usage_for_failure(payer, agent.id, db=db, reason="extension task")
         raise HTTPException(
             status_code=500,
             detail=f"Error executing task '{body.agent_slug}'",
@@ -168,7 +158,8 @@ async def execute_extension_task(
     # ── Prompt guards on the answer ── ``run_agent_chat`` guards
     # only a metered turn, and this one was metered above. A no-op unless the
     # security option turns it on.
-    from app.services.prompt_guards import MODEL_OUTPUT_WITHHELD_MESSAGE, guard_model_output
+    from app.services.prompt_guards import (MODEL_OUTPUT_WITHHELD_MESSAGE,
+                                            guard_model_output)
 
     result_text = await guard_model_output(
         result_text,
@@ -194,9 +185,7 @@ async def execute_extension_task(
     try:
         data = json.loads(raw)
     except json.JSONDecodeError:
-        logger.warning(
-            "Agent '%s' returned non-JSON: %.200s", body.agent_slug, raw
-        )
+        logger.warning("Agent '%s' returned non-JSON: %.200s", body.agent_slug, raw)
         return {"data": None, "error": "Agent produced invalid JSON."}
 
     # LLMs sometimes wrap output in {"response": {...}} — unwrap so the

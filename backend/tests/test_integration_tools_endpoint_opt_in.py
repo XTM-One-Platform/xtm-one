@@ -11,10 +11,10 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-
 from app.api.v1 import integrations as integrations_api
 from app.services import tool_scope_names
-from app.services.tool_scope_names import provider_catalog_definitions, provider_tool_names
+from app.services.tool_scope_names import (provider_catalog_definitions,
+                                           provider_tool_names)
 
 LIVE_WRITE_TOOLS = {"apply_opencti_draft", "create_opencti_label", "manage_opencti_label"}
 

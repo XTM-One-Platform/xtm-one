@@ -13,12 +13,12 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
-
 from app.agents.builtin_agents import FLEET_OPT_IN_ASSIGNMENTS
 from app.agents.fleet_opt_in import ENABLED_BY_DEFAULT_ALLOWLIST
 from app.services import fleet_control
 from app.services.assignment_pause import FLEET_PAUSE_REASON
-from app.services.fleet_views import AutomationCounts, automation_counts, is_dashboard_schedule
+from app.services.fleet_views import (AutomationCounts, automation_counts,
+                                      is_dashboard_schedule)
 
 _FLEET = sorted(FLEET_OPT_IN_ASSIGNMENTS)
 _DASHBOARD = sorted(ENABLED_BY_DEFAULT_ALLOWLIST)

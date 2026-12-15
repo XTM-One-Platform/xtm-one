@@ -12,7 +12,6 @@ import json
 import uuid
 
 import pytest
-
 from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse
 from app.services.builtin_tools import build_stix_bundle_validator_tool
 from app.services.builtin_tools.stix import CANDIDATE_REFERENCE

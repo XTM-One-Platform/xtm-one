@@ -7,7 +7,6 @@ import json
 from typing import Any
 
 import pytest
-
 from app.services import ctem_crypto_inventory as inv
 from app.services import ctem_crypto_sync
 

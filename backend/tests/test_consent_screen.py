@@ -11,18 +11,11 @@ from __future__ import annotations
 from unittest.mock import AsyncMock
 
 import pytest
-
 from app.services.builtin_tools.workspace_filing import _needs_consent
 from app.tools.approval import no_approval_channel_message
-from app.tools.base import (
-    CallableToolExecutor,
-    CompositeToolExecutor,
-    HumanInputRequestedError,
-    ToolCall,
-    ToolDefinition,
-    consent_approved,
-    consent_screened,
-)
+from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                            HumanInputRequestedError, ToolCall, ToolDefinition,
+                            consent_approved, consent_screened)
 
 
 def _composite(seen: list) -> CompositeToolExecutor:

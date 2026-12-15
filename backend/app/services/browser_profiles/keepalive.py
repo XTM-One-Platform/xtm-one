@@ -24,11 +24,11 @@ import logging
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import or_, select
-
 from app.core.database import async_session
 from app.core.utils import format_exception_message
-from app.models.browser_profile import SESSION_ACTIVE, SESSION_EXPIRED, SESSION_UNVERIFIED, BrowserProfile
+from app.models.browser_profile import (SESSION_ACTIVE, SESSION_EXPIRED,
+                                        SESSION_UNVERIFIED, BrowserProfile)
+from sqlalchemy import or_, select
 
 logger = logging.getLogger(__name__)
 
@@ -54,7 +54,9 @@ async def keepalive_sweep() -> None:
     """
     from app.services.browser_profiles import signin
     from app.services.browser_profiles.browser import profile_browser
-    from app.services.browser_profiles.profiles import record_probe, resolved_snapshot, save_storage_state
+    from app.services.browser_profiles.profiles import (record_probe,
+                                                        resolved_snapshot,
+                                                        save_storage_state)
 
     try:
         from app.core.redis import redis_client

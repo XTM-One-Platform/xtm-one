@@ -12,11 +12,10 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from fastapi import HTTPException
-
 from app.api.v1 import ctem_cases as api
 from app.services import ctem_case_loop
 from app.services import ctem_ticketing as tk
+from fastapi import HTTPException
 
 
 class _Db:

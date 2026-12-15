@@ -14,11 +14,11 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from sqlalchemy import select
-
 from app.models import decision_hooks as hooks
 from app.services import work_item_notify as notify_mod
-from tests.test_work_item_workspace_scope_postgres import _make_user, _temp_database
+from sqlalchemy import select
+from tests.test_work_item_workspace_scope_postgres import (_make_user,
+                                                           _temp_database)
 
 _ASK_A = {"question": "Ship A?", "options": [{"key": "A", "label": "Yes"}, {"key": "B", "label": "No"}]}
 _ASK_B = {"question": "Ship B?", "options": [{"key": "A", "label": "Yes"}, {"key": "B", "label": "No"}]}

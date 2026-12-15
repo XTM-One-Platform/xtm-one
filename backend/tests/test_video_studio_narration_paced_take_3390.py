@@ -17,11 +17,12 @@ the cue before it is said, and the planner keeps that hold as footage."""
 from __future__ import annotations
 
 import pytest
-
 from app.services.video_studio import take_script
 from app.services.video_studio.narration_cues import CUE_GAP, CuePacer
-from app.services.video_studio.spec import VideoSpecError, parse_take_script, validate_take_script
-from app.services.video_studio.timeline import _event_active_windows, estimate_narration_seconds
+from app.services.video_studio.spec import (VideoSpecError, parse_take_script,
+                                            validate_take_script)
+from app.services.video_studio.timeline import (_event_active_windows,
+                                                estimate_narration_seconds)
 
 _STEPS = [
     {"action": "goto", "url": "https://example.test/"},

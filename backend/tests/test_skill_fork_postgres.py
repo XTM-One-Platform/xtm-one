@@ -13,10 +13,8 @@ import re
 import uuid
 from contextlib import asynccontextmanager
 
-import pytest
-from sqlalchemy import select
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
+import pytest
 from app.models.agent import Agent
 from app.models.agent_skill import AgentSkill
 from app.models.agent_skill_resource import AgentSkillResource
@@ -25,7 +23,9 @@ from app.models.skill_version import SkillVersion
 from app.models.user import User
 from app.services.builtin_tools.fleets import build_fleet_tools
 from app.services.fleets import FleetActionRefusedError
-from app.services.skill_fork import fork_skill, fork_tags, repoint_skill_ids, seed_slug
+from app.services.skill_fork import (fork_skill, fork_tags, repoint_skill_ids,
+                                     seed_slug)
+from sqlalchemy import select
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -67,9 +67,7 @@ async def _builtin_skill(session) -> AgentSkill:
     session.add(skill)
     await session.flush()
     session.add(
-        AgentSkillResource(
-            skill_id=skill.id, path="references/steps.md", content=b"step 1", size=6, sha256="0" * 64
-        )
+        AgentSkillResource(skill_id=skill.id, path="references/steps.md", content=b"step 1", size=6, sha256="0" * 64)
     )
     session.add(SkillVersion(skill_id=skill.id, version_number=3, content=skill.content))
     await session.flush()

@@ -16,7 +16,6 @@
 from __future__ import annotations
 
 import pytest
-
 from app.services.video_studio import preview, timeline, voice
 from app.services.video_studio.spec import VideoSpec, parse_video_spec
 

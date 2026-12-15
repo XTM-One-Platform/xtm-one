@@ -14,8 +14,6 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.services import exposure_distribution as distribution
 from app.services import exposure_findings as ef
 from app.services.inventory import platform_import as imp
@@ -23,6 +21,7 @@ from app.services.inventory import sync as syncs
 from app.services.inventory.connectors import microsoft
 from app.services.inventory.outbound import OutboundPlan
 from app.services.inventory.outbound_opencti import plan_opencti_findings
+from sqlalchemy.ext.asyncio import AsyncSession
 
 ORG = uuid.uuid4()
 M1 = {"id": "a" * 40, "computerDnsName": "ws-1.corp.example", "aadDeviceId": "11111111-1111-1111-1111-111111111111"}

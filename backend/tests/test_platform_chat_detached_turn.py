@@ -17,11 +17,10 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
-from starlette.requests import Request
-
 from app.api.v1 import platform as platform_api
 from app.services import chat_detached_turns
+from fastapi import HTTPException
+from starlette.requests import Request
 
 
 class _FakeRedis:
@@ -147,7 +146,9 @@ def _patch_turn_session(monkeypatch, user, agent) -> list:
 
 async def _send(user, *, wait: bool):
     return await platform_api.send_platform_chat_message(
-        platform_api.PlatformChatRequest(content="Summarise.", agent_slug="cti-stix-transformer", stream=False, wait=wait),
+        platform_api.PlatformChatRequest(
+            content="Summarise.", agent_slug="cti-stix-transformer", stream=False, wait=wait
+        ),
         request=_request(),
         db=_DB(),  # type: ignore[arg-type]
         user=user,  # type: ignore[arg-type]

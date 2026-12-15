@@ -14,12 +14,9 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
+import app.models  # noqa: F401 - registers every table on Base.metadata
 import httpx
 import pytest
-from fastapi import FastAPI
-from sqlalchemy import select
-
-import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.api import deps
 from app.api.v1 import platform_health_findings as routes
 from app.core.config import settings
@@ -29,6 +26,8 @@ from app.models.audit_log import AuditLog
 from app.models.health_check import STATUS_DISMISSED, HealthCheckFinding
 from app.models.user import User
 from app.services.health.engine import CheckResult, record_results
+from fastapi import FastAPI
+from sqlalchemy import select
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

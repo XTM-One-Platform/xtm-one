@@ -58,27 +58,16 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from app.core.utils import format_exception_message
-from app.services.kb_figures import (
-    DESCRIPTION_CUT,
-    MODE_FIGURES,
-    MODE_PAGE,
-    READING_VERSION,
-    STATUS_COMPLETE,
-    STATUS_FAILED,
-    STATUS_PARTIAL,
-    STATUS_PENDING,
-    PageCandidate,
-    clean_description,
-    content_digest,
-    reading_of,
-    scan_pdf,
-    select_pages,
-)
+from app.services.kb_figures import (DESCRIPTION_CUT, MODE_FIGURES, MODE_PAGE,
+                                     READING_VERSION, STATUS_COMPLETE,
+                                     STATUS_FAILED, STATUS_PARTIAL,
+                                     STATUS_PENDING, PageCandidate,
+                                     clean_description, content_digest,
+                                     reading_of, scan_pdf, select_pages)
 
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.models.knowledge_base import KnowledgeBase
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -120,12 +109,10 @@ NOTE_SOURCE_NOT_KEPT = (
     "so the document is indexed as text only. Upload it again to describe its figures."
 )
 NOTE_UNREADABLE = (
-    "Figures were not described: the page renderer could not open this PDF, so the "
-    "document is indexed as text only."
+    "Figures were not described: the page renderer could not open this PDF, so the document is indexed as text only."
 )
 NOTE_NO_RENDERER = (
-    "Figures were not described: this deployment cannot render PDF pages, so the "
-    "document is indexed as text only."
+    "Figures were not described: this deployment cannot render PDF pages, so the document is indexed as text only."
 )
 
 #: Why a page selected for the pass was not described, worded for its note.
@@ -223,7 +210,9 @@ async def stash_source(
     }
 
 
-def _failed(digest: str, note: str, *, source: dict | None = None, retry: bool = False, previous: dict | None = None) -> dict:
+def _failed(
+    digest: str, note: str, *, source: dict | None = None, retry: bool = False, previous: dict | None = None
+) -> dict:
     """A reading that described nothing new: what a previous pass described stays."""
     pages = list((previous or {}).get("pages") or [])
     return {
@@ -328,7 +317,8 @@ async def run_figure_pass(
     The caller holds no transaction open meanwhile.
     """
     from app.core.parse_offload import run_parse
-    from app.services.file_storage import FileNotFoundInStorageError, file_storage
+    from app.services.file_storage import (FileNotFoundInStorageError,
+                                           file_storage)
 
     digest = content_digest(content)
     source = reading.get("source") if isinstance(reading.get("source"), dict) else None
@@ -384,7 +374,9 @@ async def run_figure_pass(
                 return
             done.add(candidate.page)
             if text:
-                described.append({"page": candidate.page, "offset": candidate.offset, "mode": candidate.mode, "text": text})
+                described.append(
+                    {"page": candidate.page, "offset": candidate.offset, "mode": candidate.mode, "text": text}
+                )
 
     await asyncio.gather(*(_one(candidate) for candidate in todo))
 
@@ -468,10 +460,9 @@ async def sweep_sources(db: AsyncSession, *, now: datetime | None = None) -> int
     :data:`SOURCE_RETENTION`. A document whose PDF goes then reads "no longer
     kept" on its next pass.
     """
-    from sqlalchemy import select
-
     from app.models.knowledge_base import KnowledgeDocument
     from app.services.file_storage import file_storage
+    from sqlalchemy import select
 
     moment = now or datetime.now(UTC)
     objects = await file_storage.list_objects_modified(f"{SOURCE_PREFIX}/")

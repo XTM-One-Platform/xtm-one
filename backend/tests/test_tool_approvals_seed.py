@@ -13,15 +13,12 @@ the failure this product cannot have.
 
 from __future__ import annotations
 
-import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-
 import app.models as _models  # noqa: F401 — side-effect: register all models
-from app.api.v1.platform_settings_helpers import (
-    _seed_tool_approvals,
-    get_platform_settings,
-)
+import pytest
+from app.api.v1.platform_settings_helpers import (_seed_tool_approvals,
+                                                  get_platform_settings)
 from app.core.config import settings
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from tests.test_approval_upgrade_migration import _temporary_database
 
 

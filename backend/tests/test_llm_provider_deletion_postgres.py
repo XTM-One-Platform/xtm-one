@@ -16,38 +16,36 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 
-import pytest
-from fastapi import BackgroundTasks, HTTPException
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 import app.models  # noqa: F401 — registers every mapper
+import pytest
 from app.api.v1 import agents as agents_api
 from app.api.v1 import settings as settings_api
-from app.api.v1.platform_settings_helpers import get_platform_settings, peek_platform_settings
+from app.api.v1.platform_settings_helpers import (get_platform_settings,
+                                                  peek_platform_settings)
 from app.api.v1.schemas.agent import CreateAgentRequest, UpdateAgentRequest
-from app.api.v1.schemas.settings import (
-    GeneralAssistantConfigRequest,
-    LLMProviderRequest,
-    LLMProviderUpdateRequest,
-)
-from app.api.v1.settings import delete_llm_provider, get_llm_provider_deletion_impact
+from app.api.v1.schemas.settings import (GeneralAssistantConfigRequest,
+                                         LLMProviderRequest,
+                                         LLMProviderUpdateRequest)
+from app.api.v1.settings import (delete_llm_provider,
+                                 get_llm_provider_deletion_impact)
 from app.core.security import encrypt_value
 from app.llm import router
 from app.models.activity import Activity
 from app.models.agent import Agent
 from app.models.audit_log import AuditLog
 from app.models.embedding import Embedding
-from app.models.general_assistant_config import (
-    DEFAULT_GA_BUILTIN_TOOL_IDS,
-    GeneralAssistantConfig,
-    default_system_prompt,
-)
+from app.models.general_assistant_config import (DEFAULT_GA_BUILTIN_TOOL_IDS,
+                                                 GeneralAssistantConfig,
+                                                 default_system_prompt)
 from app.models.knowledge_base import KnowledgeBase
 from app.models.llm_config import LLMProviderConfig
 from app.models.platform_settings import PlatformSettings
 from app.models.user import User
-from app.services.llm_provider_deletion import clear_deleted_embedding_provider_references
+from app.services.llm_provider_deletion import \
+    clear_deleted_embedding_provider_references
+from fastapi import BackgroundTasks, HTTPException
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -121,9 +119,7 @@ async def _seed(session_factory):
         pinned = Agent(name="Pinned", llm_provider="openai", llm_provider_id=doomed.id, llm_model="gpt-5.1")
         # A choice saved before provider references existed: the name is all it has.
         legacy = Agent(name="Legacy", llm_provider="openai", llm_model="gpt-5.1")
-        elsewhere = Agent(
-            name="Elsewhere", llm_provider="openai", llm_provider_id=backup.id, llm_model="gpt-4o"
-        )
+        elsewhere = Agent(name="Elsewhere", llm_provider="openai", llm_provider_id=backup.id, llm_model="gpt-4o")
         user = User(
             email=f"user-{uuid.uuid4().hex[:8]}@example.com",
             hashed_password="x",
@@ -189,9 +185,7 @@ async def _state(session_factory):
         audit = (
             (
                 await db.execute(
-                    select(AuditLog).where(
-                        AuditLog.entity_type == "llm_provider", AuditLog.action == "delete"
-                    )
+                    select(AuditLog).where(AuditLog.entity_type == "llm_provider", AuditLog.action == "delete")
                 )
             )
             .scalars()
@@ -467,9 +461,7 @@ async def test_concurrent_deletions_never_reseed_onto_a_deleted_provider(monkeyp
             "fallback_model": ps.fallback_provider_id,
             "decision_model": ps.decision_provider_id,
         }
-        dangling = {
-            route: ref for route, ref in references.items() if ref is not None and ref not in existing
-        }
+        dangling = {route: ref for route, ref in references.items() if ref is not None and ref not in existing}
         assert dangling == {}
         assert first_result is None
         if explicit:
@@ -595,11 +587,7 @@ async def test_the_env_prune_applies_the_deletion_rule_and_audits_it(monkeypatch
         assert (ga.llm_provider_id, ga.llm_model) == (anthropic.id, "claude-sonnet-5")
         assert agents["Pinned"].llm_provider_id is None
         async with session_factory() as db:
-            [entry] = (
-                (await db.execute(select(AuditLog).where(AuditLog.entity_type == "llm_provider")))
-                .scalars()
-                .all()
-            )
+            [entry] = (await db.execute(select(AuditLog).where(AuditLog.entity_type == "llm_provider"))).scalars().all()
         assert entry.user_email == "system:env_provider_prune"
         assert entry.user_id == rows["admin"].id
         assert entry.details["replacement"]["provider_id"] == str(anthropic.id)
@@ -869,9 +857,7 @@ async def _save_agent_model(session_factory, rows, agent_name: str, config_id, m
         agent = (await db.execute(select(Agent).where(Agent.name == agent_name))).scalar_one()
         await agents_api.update_agent(
             agent_id=str(agent.id),
-            body=UpdateAgentRequest(
-                llm_provider="openai", llm_provider_id=str(config_id), llm_model=model
-            ),
+            body=UpdateAgentRequest(llm_provider="openai", llm_provider_id=str(config_id), llm_model=model),
             request=None,
             user=admin,
             db=db,
@@ -894,9 +880,7 @@ async def _dangling_references(session_factory) -> dict[str, uuid.UUID]:
         **{f"agent:{name}": agent.llm_provider_id for name, agent in agents.items()},
         **{f"user:{name}": user.preferred_llm_provider_id for name, user in users.items()},
     }
-    return {
-        route: ref for route, ref in references.items() if ref is not None and ref not in existing
-    }
+    return {route: ref for route, ref in references.items() if ref is not None and ref not in existing}
 
 
 @pytest.mark.asyncio
@@ -928,16 +912,12 @@ async def test_a_general_assistant_save_racing_a_deletion_never_pins_the_deleted
             _save_general_assistant(
                 session_factory,
                 rows,
-                GeneralAssistantConfigRequest(
-                    fallback_model="gpt-5.1", fallback_provider_id=str(doomed.id)
-                ),
+                GeneralAssistantConfigRequest(fallback_model="gpt-5.1", fallback_provider_id=str(doomed.id)),
             )
         )
         await asyncio.wait({save}, timeout=2)
         release_deletion.set()
-        deletion_result, save_result = await asyncio.gather(
-            deletion, save, return_exceptions=True
-        )
+        deletion_result, save_result = await asyncio.gather(deletion, save, return_exceptions=True)
 
         assert deletion_result is None
         assert isinstance(save_result, HTTPException)
@@ -969,9 +949,7 @@ def _hold_deletion_after_cleanup(monkeypatch) -> tuple[asyncio.Event, asyncio.Ev
     [("Elsewhere", "backup"), ("Pinned", None)],
     ids=["pinned-elsewhere", "pinned-to-the-doomed-config"],
 )
-async def test_an_agent_save_racing_a_deletion_never_pins_the_deleted_config(
-    monkeypatch, agent_name, kept_provider
-):
+async def test_an_agent_save_racing_a_deletion_never_pins_the_deleted_config(monkeypatch, agent_name, kept_provider):
     """The deletion has reset the agents pinned to the doomed config and is held
     before it commits; meanwhile an agent is pinned to that config. Racing, the
     pin lands after the reset and outlives the config. Serialized, the save
@@ -984,14 +962,10 @@ async def test_an_agent_save_racing_a_deletion_never_pins_the_deleted_config(
 
         deletion = asyncio.create_task(_delete(session_factory, rows))
         await asyncio.wait_for(deletion_applied.wait(), timeout=10)
-        save = asyncio.create_task(
-            _save_agent_model(session_factory, rows, agent_name, doomed.id, "gpt-5.1")
-        )
+        save = asyncio.create_task(_save_agent_model(session_factory, rows, agent_name, doomed.id, "gpt-5.1"))
         await asyncio.wait({save}, timeout=2)
         release_deletion.set()
-        deletion_result, save_result = await asyncio.gather(
-            deletion, save, return_exceptions=True
-        )
+        deletion_result, save_result = await asyncio.gather(deletion, save, return_exceptions=True)
 
         assert deletion_result is None
         assert isinstance(save_result, HTTPException)
@@ -1106,9 +1080,7 @@ async def test_a_catalog_install_racing_a_deletion_never_copies_the_deleted_conf
 
         assert await _dangling_references(session_factory) == {}
         *_, agents, _users, _audit, _configs = await _state(session_factory)
-        [clone] = [
-            agent for name, agent in agents.items() if name not in {"Pinned", "Legacy", "Elsewhere"}
-        ]
+        [clone] = [agent for name, agent in agents.items() if name not in {"Pinned", "Legacy", "Elsewhere"}]
         # The whole reset, not just the id: the existence check alone drops the
         # pin but keeps the model only the deleted config served.
         assert (clone.llm_provider, clone.llm_provider_id, clone.llm_model) == (None, None, None)
@@ -1227,9 +1199,7 @@ async def test_a_provider_is_committed_before_its_creation_is_answered():
         async with session_factory() as creating:
             admin = await creating.get(User, rows["admin"].id)
             created = await settings_api.create_llm_provider(
-                body=LLMProviderRequest(
-                    provider="openai", api_key="sk-new", available_models=["gpt-4o"]
-                ),
+                body=LLMProviderRequest(provider="openai", api_key="sk-new", available_models=["gpt-4o"]),
                 request=None,
                 user=admin,
                 db=creating,
@@ -1291,12 +1261,11 @@ async def test_a_general_assistant_save_releases_the_lock_before_its_embedding_r
     until its statement timeout. Driven through FastAPI so the order is the
     framework's own; the reset asks for the lock the way an agent save does."""
     import httpx
+    from app.api.deps import require_admin
+    from app.services.llm_provider_deletion import lock_provider_configs
     from fastapi import FastAPI
     from sqlalchemy import text
     from sqlalchemy.exc import DBAPIError
-
-    from app.api.deps import require_admin
-    from app.services.llm_provider_deletion import lock_provider_configs
 
     async with _temp_database() as session_factory:
         rows = await _seed(session_factory)
@@ -1314,16 +1283,12 @@ async def test_a_general_assistant_save_releases_the_lock_before_its_embedding_r
                 else:
                     lock_granted_to_the_reset.append(True)
 
-        monkeypatch.setattr(
-            settings_api, "_run_embedding_reset_background", reset_asking_for_the_lock
-        )
+        monkeypatch.setattr(settings_api, "_run_embedding_reset_background", reset_asking_for_the_lock)
         app = FastAPI()
         app.include_router(settings_api.router, prefix="/api/v1/settings")
         app.dependency_overrides[require_admin] = lambda: admin
 
-        async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app), base_url="http://test"
-        ) as client:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
             response = await client.put(
                 "/api/v1/settings/general-assistant",
                 json={
@@ -1349,10 +1314,9 @@ async def test_the_exclusive_provider_lock_lets_embedding_writes_through():
     UPDATE``, every embedding write stalled for as long as a deletion, a catalog
     edit or a platform defaults save was open. ``FOR NO KEY UPDATE`` lets it
     through and still stops an update of the config row itself."""
+    from app.services.llm_provider_deletion import lock_provider_configs
     from sqlalchemy import text, update
     from sqlalchemy.exc import DBAPIError
-
-    from app.services.llm_provider_deletion import lock_provider_configs
 
     async with _temp_database() as session_factory:
         rows = await _seed(session_factory)
@@ -1397,12 +1361,9 @@ async def test_a_lock_wait_past_the_statement_timeout_is_a_clear_refusal():
     failed with the raw cancellation, a 500. It is refused with a 503 saying
     another provider change is in progress, and a retry once that change has
     committed goes through."""
+    from app.services.llm_provider_deletion import (ProviderLockBusyError,
+                                                    lock_provider_configs)
     from sqlalchemy import text
-
-    from app.services.llm_provider_deletion import (
-        ProviderLockBusyError,
-        lock_provider_configs,
-    )
 
     async with _temp_database() as session_factory:
         await _seed(session_factory)
@@ -1440,9 +1401,7 @@ async def test_a_save_completing_a_stored_default_waits_for_a_deletion(monkeypat
         deletion = asyncio.create_task(_delete(session_factory, rows))
         await asyncio.wait_for(deletion_applied.wait(), timeout=10)
         save = asyncio.create_task(
-            _save_general_assistant(
-                session_factory, rows, GeneralAssistantConfigRequest(system_prompt="Triage first.")
-            )
+            _save_general_assistant(session_factory, rows, GeneralAssistantConfigRequest(system_prompt="Triage first."))
         )
         await asyncio.wait({save}, timeout=2)
         release_deletion.set()
@@ -1586,7 +1545,6 @@ async def test_a_deletion_never_misses_a_provider_only_import_in_flight(monkeypa
 def _isolate_env_seed(monkeypatch, **overrides) -> None:
     """Run the env provider seed on these settings alone, whatever the machine's environment holds."""
     import dotenv
-
     from app.core.config import settings as app_settings
 
     monkeypatch.setattr(dotenv, "load_dotenv", lambda *_args, **_kwargs: False)
@@ -1707,9 +1665,7 @@ async def _seed_chunks(session_factory, rows) -> dict[str, list[uuid.UUID]]:
 
 async def _chunk_providers(session_factory) -> dict[uuid.UUID, tuple[str | None, uuid.UUID | None]]:
     async with session_factory() as db:
-        result = await db.execute(
-            select(Embedding.id, Embedding.embedding_provider, Embedding.embedding_provider_id)
-        )
+        result = await db.execute(select(Embedding.id, Embedding.embedding_provider, Embedding.embedding_provider_id))
         return {row.id: (row.embedding_provider, row.embedding_provider_id) for row in result}
 
 
@@ -1717,9 +1673,7 @@ async def _chunk_providers(session_factory) -> dict[uuid.UUID, tuple[str | None,
 async def _chunk_held(session_factory, chunk_id: uuid.UUID) -> AsyncIterator[None]:
     """Another transaction holding one chunk row, as an ingestion rewriting it does."""
     async with session_factory() as holder:
-        await holder.execute(
-            select(Embedding.id).where(Embedding.id == chunk_id).with_for_update()
-        )
+        await holder.execute(select(Embedding.id).where(Embedding.id == chunk_id).with_for_update())
         try:
             yield
         finally:

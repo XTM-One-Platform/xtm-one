@@ -30,15 +30,12 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
-
-from app.services.kb_sync import (
-    _NOTION_CHILD_DB_PRUNE_DAYS,
-    _NOTION_CHILD_DB_RECHECK_DAYS,
-    _NOTION_CHILD_DB_STALE_THRESHOLD,
-    _is_notion_child_db_stale,
-    _prune_stale_child_db_entries,
-    _record_child_db_404,
-)
+from app.services.kb_sync import (_NOTION_CHILD_DB_PRUNE_DAYS,
+                                  _NOTION_CHILD_DB_RECHECK_DAYS,
+                                  _NOTION_CHILD_DB_STALE_THRESHOLD,
+                                  _is_notion_child_db_stale,
+                                  _prune_stale_child_db_entries,
+                                  _record_child_db_404)
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -59,7 +56,9 @@ def test_is_stale_returns_false_when_entry_missing():
 
 
 def test_is_stale_returns_false_below_threshold():
-    stale = {_CHILD_DB_ID: {"count": _NOTION_CHILD_DB_STALE_THRESHOLD - 1, "last_failed_at": datetime.now(UTC).isoformat()}}
+    stale = {
+        _CHILD_DB_ID: {"count": _NOTION_CHILD_DB_STALE_THRESHOLD - 1, "last_failed_at": datetime.now(UTC).isoformat()}
+    }
     assert _is_notion_child_db_stale(stale, _CHILD_DB_ID) is False
 
 
@@ -139,7 +138,13 @@ def test_record_404_starts_count_at_one_for_new_entry():
 
 
 def test_record_404_increments_existing_count():
-    stale = {_CHILD_DB_ID: {"count": 2, "first_failed_at": "2026-01-01T00:00:00+00:00", "last_failed_at": "2026-01-02T00:00:00+00:00"}}
+    stale = {
+        _CHILD_DB_ID: {
+            "count": 2,
+            "first_failed_at": "2026-01-01T00:00:00+00:00",
+            "last_failed_at": "2026-01-02T00:00:00+00:00",
+        }
+    }
     count = _record_child_db_404(stale, _CHILD_DB_ID)
     assert count == 3
     assert stale[_CHILD_DB_ID]["count"] == 3
@@ -379,9 +384,7 @@ async def test_child_db_skipped_when_stale(caplog):
         "Re-logging 'marking as stale' would re-introduce the noise"
     )
     debug_msgs = [r.message for r in caplog.records if r.levelno == logging.DEBUG]
-    assert any("skipping known-stale" in m for m in debug_msgs), (
-        "Expected a DEBUG 'skipping known-stale' message"
-    )
+    assert any("skipping known-stale" in m for m in debug_msgs), "Expected a DEBUG 'skipping known-stale' message"
     # Count must not increase (the DB was never attempted, so no new 404)
     assert stale[_CHILD_DB_ID]["count"] == count_before
 
@@ -409,9 +412,7 @@ async def test_child_db_recheck_allowed_after_window_expires(caplog):
     assert _CHILD_DB_ID not in stale, "Recovered child DB should be cleared from stale_child_dbs"
     # And an INFO about recovery should have been logged
     info_msgs = [r.message for r in caplog.records if r.levelno == logging.INFO]
-    assert any("recovered" in m for m in info_msgs), (
-        f"Expected 'recovered' INFO message. Got info: {info_msgs}"
-    )
+    assert any("recovered" in m for m in info_msgs), f"Expected 'recovered' INFO message. Got info: {info_msgs}"
 
 
 @pytest.mark.asyncio
@@ -453,7 +454,9 @@ async def test_non_404_error_does_not_accumulate_stale_count(caplog):
         raise httpx.HTTPStatusError(
             "Server Error '500 Internal Server Error'",
             request=httpx.Request("POST", "https://api.notion.com/v1/data_sources/x/query"),
-            response=httpx.Response(500, request=httpx.Request("POST", "https://api.notion.com/v1/data_sources/x/query")),
+            response=httpx.Response(
+                500, request=httpx.Request("POST", "https://api.notion.com/v1/data_sources/x/query")
+            ),
         )
 
     with (
@@ -514,7 +517,9 @@ async def test_non_404_error_resets_prior_stale_count(caplog):
         raise httpx.HTTPStatusError(
             "Server Error '500 Internal Server Error'",
             request=httpx.Request("POST", "https://api.notion.com/v1/data_sources/x/query"),
-            response=httpx.Response(500, request=httpx.Request("POST", "https://api.notion.com/v1/data_sources/x/query")),
+            response=httpx.Response(
+                500, request=httpx.Request("POST", "https://api.notion.com/v1/data_sources/x/query")
+            ),
         )
 
     with (
@@ -668,8 +673,7 @@ async def test_no_pre_seeding_when_404_entry_already_exists() -> None:
 
     # Must be incremented by exactly 1 (not 1 + 2 = 3)
     assert stale_404.get(_CHILD_DB_ID, {}).get("count") == 2, (
-        "Pre-seeding must be skipped when an existing 404 entry is present; "
-        "the counter should only increment by 1."
+        "Pre-seeding must be skipped when an existing 404 entry is present; the counter should only increment by 1."
     )
 
 
@@ -684,10 +688,7 @@ async def test_partial_non_404_streak_requires_additional_404_runs(caplog) -> No
     """
     non_404_prior = _NOTION_CHILD_DB_STALE_THRESHOLD - 2  # 1 prior non-404 failure
     if non_404_prior <= 0:
-        pytest.skip(
-            "Requires _NOTION_CHILD_DB_STALE_THRESHOLD >= 3 for a meaningful "
-            "partial-streak scenario"
-        )
+        pytest.skip("Requires _NOTION_CHILD_DB_STALE_THRESHOLD >= 3 for a meaningful partial-streak scenario")
 
     stale_404: dict = {}
     stale_non404: dict = {_CHILD_DB_ID: non_404_prior}
@@ -805,4 +806,3 @@ async def test_pre_seeding_clamps_oversized_non_404_count(caplog) -> None:
         "The clamped pre-seed must not overshoot into the re-check branch."
     )
     assert stale_404.get(_CHILD_DB_ID, {}).get("count") == _NOTION_CHILD_DB_STALE_THRESHOLD
-

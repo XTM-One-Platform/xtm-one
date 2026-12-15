@@ -19,12 +19,12 @@ from datetime import timedelta
 from typing import Any
 
 import pytest
-
 from app.services import ctem_case_asset_retire as retire
 from app.services import ctem_case_loop as loop
 from app.services import ctem_case_routing as routing
 from app.services import ctem_cases_store as store
-from tests.test_ctem_case_routing import _NOW, _OLD, LOOP, _case, _Db, _fleets, _loop
+from tests.test_ctem_case_routing import (_NOW, _OLD, LOOP, _case, _Db,
+                                          _fleets, _loop)
 from tests.test_ctem_loop_close_cancels_work_3337 import NOW
 from tests.test_ctem_loop_close_cancels_work_3337 import _case as _store_case
 from tests.test_ctem_recompute_close_cancels_work_3560 import _Db as _StoreDb

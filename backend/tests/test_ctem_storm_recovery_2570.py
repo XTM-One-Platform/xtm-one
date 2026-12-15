@@ -14,7 +14,6 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.services import ctem_case_opening as case_opening
 from app.services import platform_events as pe
 

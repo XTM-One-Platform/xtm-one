@@ -27,17 +27,14 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.models.inventory_primary_assets import (InventoryPrimaryAsset,
+                                                 InventoryPrimaryAssetRecord)
+from app.services.inventory.primary_assets import (MERGED_FIELDS,
+                                                   MergedPrimaryAsset,
+                                                   SourceRecord, name_key)
+from app.services.organization.profile import is_platform_source
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.inventory_primary_assets import InventoryPrimaryAsset, InventoryPrimaryAssetRecord
-from app.services.inventory.primary_assets import (
-    MERGED_FIELDS,
-    MergedPrimaryAsset,
-    SourceRecord,
-    name_key,
-)
-from app.services.organization.profile import is_platform_source
 
 logger = logging.getLogger(__name__)
 

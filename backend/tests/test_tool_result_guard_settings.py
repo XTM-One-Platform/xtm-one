@@ -17,9 +17,8 @@ import re
 from pathlib import Path
 from types import SimpleNamespace
 
-import pytest
-
 import app.core.config as config_module
+import pytest
 from app.api.v1 import security_audit
 from app.api.v1 import settings as settings_api
 from app.core import security_options as so
@@ -273,7 +272,9 @@ async def test_the_candidates_offer_built_ins_mcp_tools_and_integration_tools(mo
     assert groups[f"mcp:{server_id}"].label == "MCP: Docs"
     assert "mcp:another" not in groups
     # Every integration tool is offered under its own name.
-    assert any(tool.entry == tool.name for key, group in groups.items() if key not in ("builtin",) for tool in group.tools)
+    assert any(
+        tool.entry == tool.name for key, group in groups.items() if key not in ("builtin",) for tool in group.tools
+    )
     assert all(len(tool.description) <= 160 for group in groups.values() for tool in group.tools)
     # No custom tool: no group for them.
     assert "custom" not in groups

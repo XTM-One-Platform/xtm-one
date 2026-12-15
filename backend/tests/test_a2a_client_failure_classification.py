@@ -12,15 +12,10 @@ from __future__ import annotations
 import dataclasses
 
 import pytest
-
 from app.a2a.client import failures
 from app.a2a.client.destinations import DestinationRefusedError
-from app.models.a2a import (
-    FAILURE_DURABLE,
-    FAILURE_TRANSIENT,
-    UNUSABLE_CREDENTIAL_REJECTED,
-    UNUSABLE_REASONS,
-)
+from app.models.a2a import (FAILURE_DURABLE, FAILURE_TRANSIENT,
+                            UNUSABLE_CREDENTIAL_REJECTED, UNUSABLE_REASONS)
 
 
 class TestClosedReasonSet:
@@ -81,16 +76,12 @@ class TestHttpStatus:
         # ...and names the REQUEST, not the card. Reported as
         # ``card_malformed``, a request-shaping bug sends operators to
         # re-check a card URL that is fine.
-        assert (
-            failures.classify_http_status(400).reason == "request_rejected_by_partner"
-        )
+        assert failures.classify_http_status(400).reason == "request_rejected_by_partner"
         assert failures.classify_http_status(422).reason == "request_rejected_by_partner"
 
 
 class TestExceptions:
-    @pytest.mark.parametrize(
-        "exc", [TimeoutError("x"), ConnectionError("x"), OSError("x")]
-    )
+    @pytest.mark.parametrize("exc", [TimeoutError("x"), ConnectionError("x"), OSError("x")])
     def test_transport_failures_are_transient(self, exc):
         assert failures.classify_exception(exc).is_transient
 
@@ -103,9 +94,7 @@ class TestExceptions:
             "transport_unverified",
             "card_unfetchable",
         ):
-            c = failures.classify_exception(
-                DestinationRefusedError("nope", reason=reason)
-            )
+            c = failures.classify_exception(DestinationRefusedError("nope", reason=reason))
             assert c.is_durable
             assert c.reason == reason
 
@@ -158,11 +147,8 @@ class TestTheMechanismIsInvisibleInTheResult:
     def test_what_the_model_sees_carries_no_mechanism(self):
         from app.a2a.client.delegation import DelegationResult
         from app.a2a.client.tool import render_result
-        from app.models.a2a import (
-            DELEGATION_MECHANISMS,
-            OUTCOME_COMPLETED,
-            OUTCOME_TIMEOUT,
-        )
+        from app.models.a2a import (DELEGATION_MECHANISMS, OUTCOME_COMPLETED,
+                                    OUTCOME_TIMEOUT)
 
         for outcome in (OUTCOME_COMPLETED, OUTCOME_TIMEOUT):
             rendered = render_result(

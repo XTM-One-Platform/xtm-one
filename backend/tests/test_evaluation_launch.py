@@ -10,25 +10,22 @@ from __future__ import annotations
 import logging
 import uuid
 
-import pytest
-from fastapi import HTTPException
-from sqlalchemy import func, select
-
 import app.models  # noqa: F401 - register model metadata
+import pytest
 from app.api.v1 import evaluations as evaluations_api
-from app.api.v1.schemas.evaluation import RunSearchRequest, TriggerEvaluationFromRunsRequest
+from app.api.v1.schemas.evaluation import (RunSearchRequest,
+                                           TriggerEvaluationFromRunsRequest)
 from app.models.agent import Agent
 from app.models.evaluation import Evaluation, EvaluationAgent, EvaluationRun
 from app.models.orchestration import OrchestrationExecution
 from app.models.user import User
 from app.services import autonomous
 from app.services.evaluation.resume_secret import stored_trigger_config
-from tests.evaluation_database import (
-    _admin,
-    _linked_dataset,
-    _make_db_full,
-    _stub_audit_and_groups,  # noqa: F401 - autouse fixture
-)
+from fastapi import HTTPException
+from sqlalchemy import func, select
+from tests.evaluation_database import \
+    _stub_audit_and_groups  # noqa: F401 - autouse fixture
+from tests.evaluation_database import _admin, _linked_dataset, _make_db_full
 from tests.evaluation_helpers import seed_provider
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
@@ -84,9 +81,7 @@ async def _scheduled(
 async def _runs(sm, evaluation_id) -> list[EvaluationRun]:
     async with sm() as s:
         return list(
-            (
-                await s.execute(select(EvaluationRun).where(EvaluationRun.evaluation_id == evaluation_id))
-            ).scalars()
+            (await s.execute(select(EvaluationRun).where(EvaluationRun.evaluation_id == evaluation_id))).scalars()
         )
 
 
@@ -258,7 +253,11 @@ async def test_a_queued_run_stops_once_its_owner_may_no_longer_run_it(change):
         async with sm() as s:
             owner, agent, evaluation = await _scheduled(s)
             run = EvaluationRun(
-                evaluation_id=evaluation.id, agent_id=agent.id, model_id="model-a", status="pending", trigger_reason="manual"
+                evaluation_id=evaluation.id,
+                agent_id=agent.id,
+                model_id="model-a",
+                status="pending",
+                trigger_reason="manual",
             )
             s.add(run)
             for column, value in change.items():
@@ -546,7 +545,8 @@ async def test_a_schedule_runs_only_agents_its_owner_can_see(caplog, fields, run
 
 
 async def test_the_run_button_checks_the_owner_not_who_presses_it():
-    from app.services.evaluation.launch import HiddenSubject, subject_not_visible
+    from app.services.evaluation.launch import (HiddenSubject,
+                                                subject_not_visible)
 
     sm, cleanup = await _make_db_full()
     try:
@@ -570,7 +570,8 @@ async def test_the_run_button_checks_the_owner_not_who_presses_it():
 
 async def test_a_queued_run_stops_once_an_agent_is_unshared_from_its_owner():
     from app.services import evaluation_engine as ee
-    from app.services.evaluation.launch import HiddenSubject, subject_not_visible
+    from app.services.evaluation.launch import (HiddenSubject,
+                                                subject_not_visible)
 
     sm, cleanup = await _make_db_full()
     try:
@@ -579,7 +580,11 @@ async def test_a_queued_run_stops_once_an_agent_is_unshared_from_its_owner():
             agent = await _colleague_agent(s, await _colleague(s), shared_user_ids=[str(owner.id)])
             s.add(EvaluationAgent(evaluation_id=evaluation.id, agent_id=agent.id))
             run = EvaluationRun(
-                evaluation_id=evaluation.id, agent_id=agent.id, model_id="model-a", status="pending", trigger_reason="manual"
+                evaluation_id=evaluation.id,
+                agent_id=agent.id,
+                model_id="model-a",
+                status="pending",
+                trigger_reason="manual",
             )
             s.add(run)
             await s.commit()
@@ -713,7 +718,8 @@ async def test_a_rerun_of_a_run_whose_agent_its_owner_no_longer_sees_is_refused(
 
 
 async def test_unsharing_one_agent_stops_its_runs_and_leaves_the_others_running():
-    from app.services.evaluation.launch import HiddenSubject, owner_refusal, subject_not_visible
+    from app.services.evaluation.launch import (HiddenSubject, owner_refusal,
+                                                subject_not_visible)
 
     sm, cleanup = await _make_db_full()
     try:
@@ -731,14 +737,17 @@ async def test_unsharing_one_agent_stops_its_runs_and_leaves_the_others_running(
                 [HiddenSubject("agent", "agent 'Colleague's agent'")]
             )
             # A launch still runs every linked subject, so it stops.
-            assert await owner_refusal(s, evaluation) == subject_not_visible([HiddenSubject("agent", "agent 'Colleague's agent'")])
+            assert await owner_refusal(s, evaluation) == subject_not_visible(
+                [HiddenSubject("agent", "agent 'Colleague's agent'")]
+            )
     finally:
         await cleanup()
 
 
 async def test_a_flow_its_owner_cannot_see_stops_the_evaluation_and_its_copy():
     from app.models.flow import Flow
-    from app.services.evaluation.launch import HiddenSubject, owner_refusal, subject_not_visible
+    from app.services.evaluation.launch import (HiddenSubject, owner_refusal,
+                                                subject_not_visible)
 
     sm, cleanup = await _make_db_full()
     try:
@@ -751,7 +760,9 @@ async def test_a_flow_its_owner_cannot_see_stops_the_evaluation_and_its_copy():
             s.add(EvaluationAgent(evaluation_id=evaluation.id, flow_id=flow.id))
             await s.commit()
 
-            assert await owner_refusal(s, evaluation) == subject_not_visible([HiddenSubject("flow", "flow 'Colleague's flow'")])
+            assert await owner_refusal(s, evaluation) == subject_not_visible(
+                [HiddenSubject("flow", "flow 'Colleague's flow'")]
+            )
             flow.shared_user_ids = [str(owner.id)]
             await s.commit()
             assert await owner_refusal(s, evaluation) is None

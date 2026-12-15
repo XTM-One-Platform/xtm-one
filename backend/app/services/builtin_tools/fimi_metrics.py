@@ -24,9 +24,8 @@ import math
 from collections import defaultdict
 from datetime import UTC, datetime
 
-from dateutil import parser as dtparser
-
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from dateutil import parser as dtparser
 
 from ._shared import normalize_tool_error
 
@@ -71,6 +70,7 @@ def _extract_sources(obj: dict) -> list[str]:
 # ---------------------------------------------------------------------------
 # Metric implementations
 # ---------------------------------------------------------------------------
+
 
 def _narrative_propagation(objects: list[dict], time_window_days: int) -> dict:
     """Track how narrative-type objects propagate across time windows."""
@@ -131,9 +131,13 @@ def _narrative_propagation(objects: list[dict], time_window_days: int) -> dict:
         "score": round(propagation_rate, 6),
         "interpretation": (
             f"Average propagation rate = {propagation_rate:+.2f} narratives/window. "
-            + ("Increasing narrative production." if propagation_rate > 0.5
-               else "Decreasing narrative production." if propagation_rate < -0.5
-               else "Stable narrative production.")
+            + (
+                "Increasing narrative production."
+                if propagation_rate > 0.5
+                else "Decreasing narrative production."
+                if propagation_rate < -0.5
+                else "Stable narrative production."
+            )
         ),
     }
 
@@ -170,13 +174,15 @@ def _source_divergence(objects: list[dict]) -> dict:
             union = a_set | b_set
             jaccard = len(intersection) / len(union) if union else 0.0
             jaccard_values.append(jaccard)
-            pairwise.append({
-                "source_a": source_names[i],
-                "source_b": source_names[j],
-                "overlap": round(jaccard, 4),
-                "shared_entities": len(intersection),
-                "union_size": len(union),
-            })
+            pairwise.append(
+                {
+                    "source_a": source_names[i],
+                    "source_b": source_names[j],
+                    "overlap": round(jaccard, 4),
+                    "shared_entities": len(intersection),
+                    "union_size": len(union),
+                }
+            )
 
     avg_overlap = sum(jaccard_values) / len(jaccard_values) if jaccard_values else 0.0
 
@@ -195,9 +201,13 @@ def _source_divergence(objects: list[dict]) -> dict:
         "score": round(avg_overlap, 6),
         "interpretation": (
             f"Average source overlap = {avg_overlap:.4f}. "
-            + ("Sources are highly convergent (> 0.7)." if avg_overlap > 0.7
-               else "Sources are moderately aligned." if avg_overlap > 0.3
-               else "Sources are divergent (< 0.3) — covering different entities.")
+            + (
+                "Sources are highly convergent (> 0.7)."
+                if avg_overlap > 0.7
+                else "Sources are moderately aligned."
+                if avg_overlap > 0.3
+                else "Sources are divergent (< 0.3) — covering different entities."
+            )
         ),
     }
 
@@ -245,15 +255,17 @@ def _confidence_drift(
             if ca != cb:
                 delta = (cb or 0.0) - (ca or 0.0)
                 obj_a = index_a.get(stix_id, {})
-                drifts.append({
-                    "id": stix_id,
-                    "type": obj_a.get("type"),
-                    "name": obj_a.get("name"),
-                    "old_confidence": ca,
-                    "new_confidence": cb,
-                    "delta": delta,
-                    "anomaly": abs(delta) > anomaly_threshold,
-                })
+                drifts.append(
+                    {
+                        "id": stix_id,
+                        "type": obj_a.get("type"),
+                        "name": obj_a.get("name"),
+                        "old_confidence": ca,
+                        "new_confidence": cb,
+                        "delta": delta,
+                        "anomaly": abs(delta) > anomaly_threshold,
+                    }
+                )
 
         anomaly_count = sum(1 for d in drifts if d.get("anomaly"))
         return {
@@ -288,37 +300,39 @@ def _confidence_drift(
         mean_conf = sum(confidence_values) / len(confidence_values) if confidence_values else 0
         std_conf = (
             math.sqrt(sum((x - mean_conf) ** 2 for x in confidence_values) / len(confidence_values))
-            if len(confidence_values) > 1 else 0
+            if len(confidence_values) > 1
+            else 0
         )
 
         for obj in objects:
             conf = obj.get("confidence")
             if conf is None:
-                flagged.append({
-                    "id": obj["id"],
-                    "type": obj.get("type"),
-                    "name": obj.get("name"),
-                    "confidence": None,
-                    "flag": "missing",
-                })
-            elif isinstance(conf, (int, float)) and std_conf > 0:
-                z_score = (conf - mean_conf) / std_conf
-                if abs(z_score) > 2:
-                    flagged.append({
+                flagged.append(
+                    {
                         "id": obj["id"],
                         "type": obj.get("type"),
                         "name": obj.get("name"),
-                        "confidence": conf,
-                        "z_score": round(z_score, 4),
-                        "flag": "outlier",
-                    })
+                        "confidence": None,
+                        "flag": "missing",
+                    }
+                )
+            elif isinstance(conf, (int, float)) and std_conf > 0:
+                z_score = (conf - mean_conf) / std_conf
+                if abs(z_score) > 2:
+                    flagged.append(
+                        {
+                            "id": obj["id"],
+                            "type": obj.get("type"),
+                            "name": obj.get("name"),
+                            "confidence": conf,
+                            "z_score": round(z_score, 4),
+                            "flag": "outlier",
+                        }
+                    )
 
         return {
             "metric": "confidence_drift",
-            "method": (
-                "Single-bundle analysis. Flags missing confidence and "
-                "statistical outliers (|z| > 2)."
-            ),
+            "method": ("Single-bundle analysis. Flags missing confidence and statistical outliers (|z| > 2)."),
             "intermediate_values": {
                 "total_objects": len(objects),
                 "objects_with_confidence": len(confidence_values),
@@ -328,8 +342,7 @@ def _confidence_drift(
             "flagged": flagged[:50],
             "flagged_count": len(flagged),
             "interpretation": (
-                f"{len(flagged)} objects flagged "
-                f"(mean confidence = {mean_conf:.1f}, σ = {std_conf:.1f})."
+                f"{len(flagged)} objects flagged (mean confidence = {mean_conf:.1f}, σ = {std_conf:.1f})."
             ),
         }
 
@@ -353,8 +366,8 @@ def _similarity_score(objects_a: list[dict], objects_b: list[dict]) -> dict:
 
     all_types = set(types_a) | set(types_b)
     dot = sum(types_a.get(t, 0) * types_b.get(t, 0) for t in all_types)
-    mag_a = math.sqrt(sum(v ** 2 for v in types_a.values()))
-    mag_b = math.sqrt(sum(v ** 2 for v in types_b.values()))
+    mag_a = math.sqrt(sum(v**2 for v in types_a.values()))
+    mag_b = math.sqrt(sum(v**2 for v in types_b.values()))
     type_cosine = dot / (mag_a * mag_b) if mag_a > 0 and mag_b > 0 else 0.0
 
     # Combined score (equal weight)
@@ -382,9 +395,13 @@ def _similarity_score(objects_a: list[dict], objects_b: list[dict]) -> dict:
         "interpretation": (
             f"Similarity = {combined:.4f} "
             f"(ID overlap: {id_jaccard:.4f}, type distribution: {type_cosine:.4f}). "
-            + ("Very similar snapshots." if combined > 0.8
-               else "Moderately similar." if combined > 0.4
-               else "Substantially different snapshots.")
+            + (
+                "Very similar snapshots."
+                if combined > 0.8
+                else "Moderately similar."
+                if combined > 0.4
+                else "Substantially different snapshots."
+            )
         ),
     }
 
@@ -412,18 +429,22 @@ def build_fimi_metrics_tool() -> tuple[list[ToolDefinition], CallableToolExecuto
         errors: list[str] = []
 
         if not metric:
-            return json.dumps({
-                "error": True,
-                "message": "Provide a 'metric' parameter.",
-                "available_metrics": _METRIC_TYPES,
-            })
+            return json.dumps(
+                {
+                    "error": True,
+                    "message": "Provide a 'metric' parameter.",
+                    "available_metrics": _METRIC_TYPES,
+                }
+            )
 
         if metric not in _METRIC_TYPES:
-            return json.dumps({
-                "error": True,
-                "message": f"Unknown metric '{metric}'.",
-                "available_metrics": _METRIC_TYPES,
-            })
+            return json.dumps(
+                {
+                    "error": True,
+                    "message": f"Unknown metric '{metric}'.",
+                    "available_metrics": _METRIC_TYPES,
+                }
+            )
 
         def _parse(raw: str, parsed: dict | None, label: str) -> dict | None:
             if parsed is not None:
@@ -466,17 +487,17 @@ def build_fimi_metrics_tool() -> tuple[list[ToolDefinition], CallableToolExecuto
             result = _confidence_drift(objects_a, objects_b, anomaly_threshold)
         elif metric == "similarity_score":
             if objects_b is None:
-                return json.dumps({
-                    "error": True,
-                    "message": "similarity_score requires two bundles.",
-                })
+                return json.dumps(
+                    {
+                        "error": True,
+                        "message": "similarity_score requires two bundles.",
+                    }
+                )
             result = _similarity_score(objects_a, objects_b)
         else:
             return json.dumps({"error": True, "message": f"Unimplemented: {metric}"})
 
-        return json.dumps(
-            normalize_tool_error(result), ensure_ascii=False, default=str
-        )
+        return json.dumps(normalize_tool_error(result), ensure_ascii=False, default=str)
 
     executor = CallableToolExecutor()
     executor.register("compute_fimi_derived_metrics", _compute_fimi_derived_metrics)

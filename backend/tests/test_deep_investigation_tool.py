@@ -9,8 +9,8 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-
-from app.services.builtin_tools.investigation import build_deep_investigation_tool
+from app.services.builtin_tools.investigation import \
+    build_deep_investigation_tool
 
 
 def _run(monkeypatch, *, text: str, result=None, capture: dict | None = None):
@@ -38,9 +38,7 @@ async def _call(tool, **kwargs):
     from app.tools.base import ToolCall
 
     _defs, executor = tool
-    result = await executor.execute_tool(
-        ToolCall(id=str(uuid.uuid4()), name="deep_investigation", arguments=kwargs)
-    )
+    result = await executor.execute_tool(ToolCall(id=str(uuid.uuid4()), name="deep_investigation", arguments=kwargs))
     return str(result.content or "")
 
 
@@ -232,9 +230,7 @@ def test_the_agent_and_its_handover_are_seeded() -> None:
 
     # `consult`, not `transfer`: the investigation is work handed back, not a
     # change of who the user is talking to.
-    assert by_slug["ctem-assistant"]["handover_type_slugs"][
-        "deep-investigation-agent"
-    ] == "consult"
+    assert by_slug["ctem-assistant"]["handover_type_slugs"]["deep-investigation-agent"] == "consult"
 
 
 def test_the_persona_forbids_answering_from_memory() -> None:
@@ -243,7 +239,10 @@ def test_the_persona_forbids_answering_from_memory() -> None:
 
     persona = (
         Path(__file__).resolve().parents[1]
-        / "app" / "agents" / "seed_data" / "agent_persona"
+        / "app"
+        / "agents"
+        / "seed_data"
+        / "agent_persona"
         / "deep-investigation-agent.md"
     ).read_text(encoding="utf-8")
 
@@ -294,9 +293,7 @@ def test_every_investigation_frame_status_is_in_the_forwarded_set() -> None:
     from app.services import investigation_events
     from app.services.investigation_events import INVESTIGATION_FRAME_STATUSES
 
-    emitted = set(
-        re.findall(r'"status":\s*"(investigation_\w+)"', inspect.getsource(investigation_events))
-    )
+    emitted = set(re.findall(r'"status":\s*"(investigation_\w+)"', inspect.getsource(investigation_events)))
     assert emitted == set(INVESTIGATION_FRAME_STATUSES)
 
 
@@ -335,8 +332,7 @@ def test_the_consulting_persona_carries_the_same_rule() -> None:
     from pathlib import Path
 
     persona = (
-        Path(__file__).resolve().parents[1]
-        / "app" / "agents" / "seed_data" / "agent_persona" / "ctem-assistant.md"
+        Path(__file__).resolve().parents[1] / "app" / "agents" / "seed_data" / "agent_persona" / "ctem-assistant.md"
     ).read_text(encoding="utf-8")
 
     assert "Deep Investigation Agent" in persona
@@ -360,14 +356,10 @@ def test_a_marker_the_run_does_not_back_stops_looking_checkable() -> None:
     The sentence WAS presented as sourced. Quietly removing the marker would
     hide that a claim lost its support instead of showing it.
     """
-    from app.services.investigation_report import (
-        UNRESOLVED_MARKER,
-        reconcile_citations,
-    )
+    from app.services.investigation_report import (UNRESOLVED_MARKER,
+                                                   reconcile_citations)
 
-    text, replaced = reconcile_citations(
-        "Attributed to the FSB [4]. Invented [14]. Also invented [16].", {1, 2, 3, 4}
-    )
+    text, replaced = reconcile_citations("Attributed to the FSB [4]. Invented [14]. Also invented [16].", {1, 2, 3, 4})
     assert text == f"Attributed to the FSB [4]. Invented {UNRESOLVED_MARKER}. Also invented {UNRESOLVED_MARKER}."
     assert replaced == (14, 16)
 
@@ -397,10 +389,8 @@ def test_nothing_is_rewritten_without_a_key_to_check_against() -> None:
 def test_the_reader_is_told_how_many_were_neutralised() -> None:
     """Disclosed, not silently fixed: a message that quietly lost citations
     reads as one that never had them."""
-    from app.services.investigation_report import (
-        UNRESOLVED_MARKER,
-        unresolved_disclosure,
-    )
+    from app.services.investigation_report import (UNRESOLVED_MARKER,
+                                                   unresolved_disclosure)
 
     line = unresolved_disclosure((14, 16, 16))
     assert "2 citation(s)" in line
@@ -435,10 +425,7 @@ async def test_a_lookup_failure_costs_the_check_not_the_reply(monkeypatch) -> No
 
     import uuid as _uuid
 
-    assert (
-        await _reconcile_investigation_citations(_Boom(), text, [str(_uuid.uuid4())])
-        == text
-    )
+    assert await _reconcile_investigation_citations(_Boom(), text, [str(_uuid.uuid4())]) == text
 
 
 def test_a_renumbered_answer_gets_the_runs_own_source_list() -> None:
@@ -452,10 +439,12 @@ def test_a_renumbered_answer_gets_the_runs_own_source_list() -> None:
     """
     from app.services.investigation_report import render_source_key
 
-    key = render_source_key([
-        {"n": 1, "label": "MITRE ATT&CK", "href": "https://m/", "source_name": "Web research"},
-        {"n": 2, "label": "doctrine.md", "source_name": "VIGINUM FIMI Doctrine"},
-    ])
+    key = render_source_key(
+        [
+            {"n": 1, "label": "MITRE ATT&CK", "href": "https://m/", "source_name": "Web research"},
+            {"n": 2, "label": "doctrine.md", "source_name": "VIGINUM FIMI Doctrine"},
+        ]
+    )
     assert "not this investigation's" in key
     assert "[1] [MITRE ATT&CK](https://m/)" in key
     # No address: named, never linked — the reader may have no access to it.
@@ -484,15 +473,11 @@ async def test_the_key_is_appended_only_when_nothing_resolves(monkeypatch) -> No
 
     inv = [str(_uuid.uuid4())]
 
-    renumbered = await _reconcile_investigation_citations(
-        _DB(), "Attributed to the GRU. [A1]", inv
-    )
+    renumbered = await _reconcile_investigation_citations(_DB(), "Attributed to the GRU. [A1]", inv)
     assert "sources it actually queried" in renumbered
     assert "[1] [MITRE](https://m/)" in renumbered
 
-    intact = await _reconcile_investigation_citations(
-        _DB(), "Attributed to the GRU [1].", inv
-    )
+    intact = await _reconcile_investigation_citations(_DB(), "Attributed to the GRU [1].", inv)
     assert "sources it actually queried" not in intact
     assert intact == "Attributed to the GRU [1]."
 
@@ -587,7 +572,10 @@ def test_the_tool_description_and_persona_both_state_the_rule() -> None:
 
     persona = (
         Path(__file__).resolve().parents[1]
-        / "app" / "agents" / "seed_data" / "agent_persona"
+        / "app"
+        / "agents"
+        / "seed_data"
+        / "agent_persona"
         / "deep-investigation-agent.md"
     ).read_text(encoding="utf-8")
     assert "One run, one subject" in persona
@@ -614,9 +602,7 @@ def test_a_consulted_run_keeps_the_conversation_it_was_started_from() -> None:
     assert "investigations_conversation_id=_consult_conversation_id" in consult
     assert "_consult_conversation_id = investigations_conversation_id or conversation_id" in source
     # ...and the tool prefers it over the (absent) nested one.
-    assert (
-        "conversation_id=investigations_conversation_id or conversation_id" in source
-    )
+    assert "conversation_id=investigations_conversation_id or conversation_id" in source
 
 
 # ── The cap has to survive a nested consult ─────────────────────────────────
@@ -711,9 +697,7 @@ async def test_the_tool_hands_back_a_report_that_still_has_its_key(
     body = await _call(build_deep_investigation_tool(None, "u"), subject="APT28")
 
     assert len(body) <= MAX_RESULT_CHARS
-    assert body.endswith(key), (
-        "the calling model received markers with no key to resolve them"
-    )
+    assert body.endswith(key), "the calling model received markers with no key to resolve them"
 
 
 def test_a_long_report_keeps_its_source_key() -> None:
@@ -777,17 +761,12 @@ async def test_a_marker_is_never_resolved_against_another_runs_key() -> None:
     db = _TwoRunDB(_sources("Alpha", 13), _sources("Bravo", 9))
     ids = [str(_uuid.uuid4()), str(_uuid.uuid4())]
 
-    out = await _reconcile_investigation_citations(
-        db, "Infrastructure overlaps with the 2024 cluster [9].", ids
-    )
+    out = await _reconcile_investigation_citations(db, "Infrastructure overlaps with the 2024 cluster [9].", ids)
 
     # The prose is everything before the first rendered key line; the keys
     # themselves are numbered by construction, so assert on the prose alone.
     prose = out.split("\n\n")[0]
-    assert "[9]" not in prose, (
-        "a bare [9] cannot belong to either key and must not be validated "
-        "against their union"
-    )
+    assert "[9]" not in prose, "a bare [9] cannot belong to either key and must not be validated against their union"
     assert "[?]" in prose
     # Both keys are shown, each labelled, so the reader can see why the
     # marker was dropped and which list is which.

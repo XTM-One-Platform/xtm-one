@@ -9,7 +9,6 @@ from types import SimpleNamespace
 import httpx
 import openai
 import pytest
-
 from app.llm import router, video
 from app.llm.video import OpenAIVideosMixin, VideoGenerationError, VideoRequest
 
@@ -430,7 +429,11 @@ def test_litellm_reads_the_mode_its_proxy_declares(monkeypatch):
             )
         assert request.url.path == "/v1/models"
         return httpx.Response(
-            200, json={"object": "list", "data": [{"id": "veo", "object": "model"}, {"id": "runwayml/gen4_turbo", "object": "model"}]}
+            200,
+            json={
+                "object": "list",
+                "data": [{"id": "veo", "object": "model"}, {"id": "runwayml/gen4_turbo", "object": "model"}],
+            },
         )
 
     provider = LiteLLMProvider(api_key="sk||http://proxy:4000")
@@ -491,9 +494,8 @@ def test_veo_runs_as_a_long_operation(monkeypatch):
 
 
 def test_veo_settings_a_model_refuses_are_relaxed_in_turn_and_said():
-    from google.genai import errors as genai_errors
-
     from app.llm.gemini_provider import GeminiProvider
+    from google.genai import errors as genai_errors
 
     asked: list = []
     done = SimpleNamespace(
@@ -521,9 +523,8 @@ def test_veo_settings_a_model_refuses_are_relaxed_in_turn_and_said():
 
 
 def test_veo_refusing_every_setting_says_why_and_an_outage_is_retried():
-    from google.genai import errors as genai_errors
-
     from app.llm.gemini_provider import GeminiProvider
+    from google.genai import errors as genai_errors
 
     async def refuse(**_kwargs):
         raise genai_errors.ClientError(400, {"error": {"message": "The prompt was blocked"}})
@@ -541,9 +542,8 @@ def test_veo_refusing_every_setting_says_why_and_an_outage_is_retried():
 
 
 def test_veo_stops_relaxing_at_a_refusal_about_something_else():
-    from google.genai import errors as genai_errors
-
     from app.llm.gemini_provider import GeminiProvider
+    from google.genai import errors as genai_errors
 
     asked: list = []
 
@@ -559,9 +559,8 @@ def test_veo_stops_relaxing_at_a_refusal_about_something_else():
 
 
 def test_veo_polls_and_downloads_through_transient_failures_never_made_twice():
-    from google.genai import errors as genai_errors
-
     from app.llm.gemini_provider import GeminiProvider
+    from google.genai import errors as genai_errors
 
     made: list = []
     stored = SimpleNamespace(video_bytes=None)
@@ -609,7 +608,10 @@ def _veo(*, polls=(), downloads=(), stored_bytes=None):
 
     stored = SimpleNamespace(video_bytes=stored_bytes)
     done = SimpleNamespace(
-        done=True, error=None, name="operations/9", response=SimpleNamespace(generated_videos=[SimpleNamespace(video=stored)])
+        done=True,
+        error=None,
+        name="operations/9",
+        response=SimpleNamespace(generated_videos=[SimpleNamespace(video=stored)]),
     )
     queue = {"polls": [*polls, done], "downloads": list(downloads)}
     made: list = []
@@ -673,7 +675,9 @@ def test_veo_resumes_a_known_operation_and_says_when_the_provider_forgot_it():
     gone = genai_errors.ClientError(404, {"error": {"message": "Operation not found"}})
     provider, made = _veo(polls=[gone])
     with pytest.raises(VideoGenerationError, match="no longer knows the generation"):
-        asyncio.run(provider.generate_video(VideoRequest(model="veo-3.1-generate-preview", prompt="x"), resume_job="op/1"))
+        asyncio.run(
+            provider.generate_video(VideoRequest(model="veo-3.1-generate-preview", prompt="x"), resume_job="op/1")
+        )
 
 
 def test_a_refusal_without_param_is_read_from_its_words_and_google_errors_from_their_details():
@@ -682,7 +686,9 @@ def test_a_refusal_without_param_is_read_from_its_words_and_google_errors_from_t
     words = _bad_request("The requested duration is not supported by this model")
     assert video.names_a_field(words, ("duration",)) is True
     assert video.names_a_field(_bad_request("The prompt was flagged"), ("duration", "size")) is False
-    google = genai_errors.ClientError(400, {"error": {"message": "resolution 1080p is not supported", "param": "resolution"}})
+    google = genai_errors.ClientError(
+        400, {"error": {"message": "resolution 1080p is not supported", "param": "resolution"}}
+    )
     assert video.api_error_message(google) == "resolution 1080p is not supported"
     assert video.names_a_field(google, ("resolution",)) is True
 
@@ -845,7 +851,9 @@ def _stubs(monkeypatch, stubs: dict):
 
 def test_a_retired_built_in_model_gives_way_to_the_next_live_provider(monkeypatch, _resolution):
     openai_config, gemini = _config("openai"), _config("gemini")
-    _stubs(monkeypatch, {"openai": _Stub("openai", retired={router.VIDEO_DEFAULTS["openai"]}), "gemini": _Stub("gemini")})
+    _stubs(
+        monkeypatch, {"openai": _Stub("openai", retired={router.VIDEO_DEFAULTS["openai"]}), "gemini": _Stub("gemini")}
+    )
     _p, model, config = asyncio.run(router.get_video_provider(_Db([openai_config, gemini])))
     assert (model, config) == (router.VIDEO_DEFAULTS["gemini"], gemini)
 
@@ -864,7 +872,9 @@ def test_a_retired_platform_choice_or_a_retired_named_model_is_refused_never_rep
     with pytest.raises(ValueError, match="sora-2-pro was retired by its provider on 2026-09-24: pick another"):
         asyncio.run(router.get_video_provider(_Db([openai_config, gemini]), provider_id=openai_config.id))
     # Its provider removed: said too, never another provider's.
-    with pytest.raises(router.VideoModelUnusableError, match="The provider sora-2-pro was chosen on is no longer configured"):
+    with pytest.raises(
+        router.VideoModelUnusableError, match="The provider sora-2-pro was chosen on is no longer configured"
+    ):
         asyncio.run(router.get_video_provider(_Db([gemini])))
 
 
@@ -909,7 +919,8 @@ def test_a_gateway_listing_a_live_video_model_is_used_when_no_built_in_one_is(mo
 
 def test_the_setting_is_a_provider_reference_like_the_image_one():
     from app.api.v1 import settings as settings_api
-    from app.api.v1.schemas.settings import GeneralAssistantConfigRequest, GeneralAssistantConfigResponse
+    from app.api.v1.schemas.settings import (GeneralAssistantConfigRequest,
+                                             GeneralAssistantConfigResponse)
     from app.models.platform_settings import PlatformSettings
 
     for column in ("video_provider", "video_provider_id", "video_model"):

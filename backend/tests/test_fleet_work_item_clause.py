@@ -9,9 +9,9 @@ home member.
 
 import uuid
 
+from app.services.work_item import (fleet_member_attribution,
+                                    fleet_work_item_clause, fold_fleet_counts)
 from sqlalchemy.dialects import postgresql
-
-from app.services.work_item import fleet_member_attribution, fleet_work_item_clause, fold_fleet_counts
 
 
 def _sql(clause) -> str:
@@ -44,9 +44,7 @@ def test_an_item_counts_for_its_member_owner_else_its_member_creator() -> None:
     member = uuid.uuid4()
     sql = _sql(fleet_member_attribution([member]))
     owner_at = sql.index(f"WHEN (work_items.owner_agent_id IN ('{member}')) THEN work_items.owner_agent_id")
-    creator_at = sql.index(
-        f"WHEN (work_items.created_by_agent_id IN ('{member}')) THEN work_items.created_by_agent_id"
-    )
+    creator_at = sql.index(f"WHEN (work_items.created_by_agent_id IN ('{member}')) THEN work_items.created_by_agent_id")
     assert owner_at < creator_at, "the owner wins over the creator"
     assert " ELSE " not in sql, "anything else is NULL: the unattributed group"
 

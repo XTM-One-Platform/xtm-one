@@ -13,10 +13,10 @@ from typing import Any
 
 import httpx
 import pytest
-
 from app.api.v1.integration_catalog import build_tools_for_provider
 from app.integrations.providers import microsoft as ms
-from app.services.integration_read_only import integration_tool_access, withhold_write_tools
+from app.services.integration_read_only import (integration_tool_access,
+                                                withhold_write_tools)
 from app.services.tool_classification import classify_tool_name
 from app.tools.base import CallableToolExecutor, ToolCall, ToolResult
 

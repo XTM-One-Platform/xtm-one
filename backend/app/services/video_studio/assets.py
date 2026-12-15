@@ -34,13 +34,12 @@ import uuid
 from collections.abc import Iterable
 from pathlib import Path
 
-from sqlalchemy import delete, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.database import async_session
 from app.core.utils import format_exception_message, safe_uuid
 from app.models.file_attachment import FileAttachment
 from app.services.file_storage import file_storage, guess_content_type
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 

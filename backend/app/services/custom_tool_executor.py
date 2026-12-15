@@ -63,12 +63,12 @@ import time
 import uuid
 from typing import TYPE_CHECKING
 
-from prometheus_client import Gauge
-
 from app.core.log_once import log_once
 from app.services._sandbox_selector import _probe_opensandbox_available
-from app.services._sandbox_utils import build_sandbox_security_src as _build_sandbox_security_src
+from app.services._sandbox_utils import \
+    build_sandbox_security_src as _build_sandbox_security_src
 from app.services.code_interpreter import _build_sandbox_env
+from prometheus_client import Gauge
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -290,7 +290,9 @@ def _build_js_script(
     # The network cause of a failed fetch ("fetch failed" says nothing): its
     # code lets the executor name a denied egress (_explain_network_failure).
     lines.append("    const cause = err && err.cause ? (err.cause.code || err.cause.message || '') : '';")
-    lines.append("    process.stderr.write(JSON.stringify({ error: (err && err.message) || String(err), cause: String(cause) }));")
+    lines.append(
+        "    process.stderr.write(JSON.stringify({ error: (err && err.message) || String(err), cause: String(cause) }));"
+    )
     lines.append("    process.exit(1);")
     lines.append("  }")
     # The tool has returned: exit now. A handle left open (a keep-alive socket,
@@ -304,7 +306,9 @@ def _build_js_script(
     lines.append("})().then((value) => {")
     lines.append("  if (value !== undefined && !__xtmWrote) {")
     lines.append("    let out;")
-    lines.append("    try { out = typeof value === 'string' ? value : JSON.stringify(value); } catch (e) { out = String(value); }")
+    lines.append(
+        "    try { out = typeof value === 'string' ? value : JSON.stringify(value); } catch (e) { out = String(value); }"
+    )
     lines.append("    if (out !== undefined) __xtmWrite(out);")
     lines.append("  }")
     lines.append("  __xtmWrite('', () => process.exit(process.exitCode ?? 0));")
@@ -697,8 +701,6 @@ async def _resolve_node_permission_flags() -> tuple[str, ...]:
                 "fallback run without it (Node 24+ required)."
             )
         return _node_permission_flags
-
-
 
 
 async def node_permission_active() -> bool:
@@ -1464,7 +1466,8 @@ class _StageClock:
         fields["custom_tool.total_ms"] = f"{(time.monotonic() - self.started) * 1000.0:.0f}"
         fields["custom_tool.outcome"] = outcome
         with contextlib.suppress(Exception):
-            from app.services.langfuse_tracing import annotate_current_tool_span
+            from app.services.langfuse_tracing import \
+                annotate_current_tool_span
 
             annotate_current_tool_span(fields)
 
@@ -1573,9 +1576,7 @@ async def _bounded_stage(
             # The kill fits in the margin, so a short timeout is not overrun
             # by cleanup; the sandbox's TTL is the backstop.
             with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(
-                    kill_sandbox_best_effort(sandbox), timeout=max(1, _deadline_margin(timeout))
-                )
+                await asyncio.wait_for(kill_sandbox_best_effort(sandbox), timeout=max(1, _deadline_margin(timeout)))
         elapsed = time.monotonic() - lifetime_started
         raise _StageTimeoutError(
             f"Tool execution timed out after {int(deadline)}s (stage {stage}, {elapsed:.0f}s into the "
@@ -1606,9 +1607,7 @@ async def _run_bounded(
     remaining = _command_deadline(timeout, lifetime_started, time.monotonic())
     if remaining < 1:
         with contextlib.suppress(TimeoutError):
-            await asyncio.wait_for(
-                kill_sandbox_best_effort(sandbox), timeout=max(1, _deadline_margin(timeout))
-            )
+            await asyncio.wait_for(kill_sandbox_best_effort(sandbox), timeout=max(1, _deadline_margin(timeout)))
         elapsed = time.monotonic() - lifetime_started
         raise _StageTimeoutError(
             f"Tool execution timed out (stage setup, {elapsed:.0f}s into the call, timeout "
@@ -1687,11 +1686,9 @@ async def _run_js_tool_opensandbox(
     """The stages of :func:`execute_js_tool_opensandbox`, each timed on *clock*."""
     from app.core.config import settings
     from app.services._sandbox_selector import _create_opensandbox
-    from app.services.sandbox_call_logging import (
-        kill_sandbox_best_effort,
-        log_execution_errors,
-        log_sandbox_call,
-    )
+    from app.services.sandbox_call_logging import (kill_sandbox_best_effort,
+                                                   log_execution_errors,
+                                                   log_sandbox_call)
 
     lifetime_started = clock.started
     effective_quota_user_id = quota_user_id if quota_user_id is not None else user_id
@@ -1703,13 +1700,11 @@ async def _run_js_tool_opensandbox(
     # crash. Called unconditionally, even when effective_quota_user_id is
     # None (no attributable user) — the platform-wide hard cap inside still
     # applies in that case; only the per-user limit is skipped.
-    from app.services.quota import (
-        QUOTA_EXCEEDED_MESSAGE,
-        QUOTA_UNAVAILABLE_MESSAGE,
-        QuotaCheckUnavailableError,
-        QuotaExceededError,
-        enforce_combined_sandbox_quota,
-    )
+    from app.services.quota import (QUOTA_EXCEEDED_MESSAGE,
+                                    QUOTA_UNAVAILABLE_MESSAGE,
+                                    QuotaCheckUnavailableError,
+                                    QuotaExceededError,
+                                    enforce_combined_sandbox_quota)
 
     try:
         await enforce_combined_sandbox_quota(effective_quota_user_id)
@@ -1849,11 +1844,10 @@ async def execute_python_tool_opensandbox(
         raise RuntimeError(CUSTOM_TOOLS_DISABLED_MSG)
 
     from app.services._sandbox_selector import _create_opensandbox
-    from app.services.sandbox_call_logging import (
-        kill_sandbox_best_effort,
-        log_execution_errors,
-        log_sandbox_call,
-    )
+    from app.services.sandbox_call_logging import (kill_sandbox_best_effort,
+                                                   log_execution_errors,
+                                                   log_sandbox_call)
+
     # Combined agentic+sandbox quota check — see the identical block (and its
     # rationale comment) in execute_js_tool_opensandbox above. Called
     # unconditionally — see that same block's comment on why.
@@ -1861,13 +1855,11 @@ async def execute_python_tool_opensandbox(
     # from here: the quota check, the create and the upload all spend it.
     lifetime_started = time.monotonic()
     effective_quota_user_id = quota_user_id if quota_user_id is not None else user_id
-    from app.services.quota import (
-        QUOTA_EXCEEDED_MESSAGE,
-        QUOTA_UNAVAILABLE_MESSAGE,
-        QuotaCheckUnavailableError,
-        QuotaExceededError,
-        enforce_combined_sandbox_quota,
-    )
+    from app.services.quota import (QUOTA_EXCEEDED_MESSAGE,
+                                    QUOTA_UNAVAILABLE_MESSAGE,
+                                    QuotaCheckUnavailableError,
+                                    QuotaExceededError,
+                                    enforce_combined_sandbox_quota)
 
     try:
         await enforce_combined_sandbox_quota(effective_quota_user_id)

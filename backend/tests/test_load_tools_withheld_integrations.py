@@ -12,12 +12,10 @@ from __future__ import annotations
 from typing import Any
 
 from app.services.integration_credentials import (
-    INTEGRATION_NOT_VISIBLE_REASON,
-    NOT_COMPANY_MANAGED_REASON,
-    OAUTH_NOT_SHARED_REASON,
-    unavailable_integration_reasons,
-)
-from app.tools.base import CallableToolExecutor, CompositeToolExecutor, ScopedToolExecutor, ToolDefinition
+    INTEGRATION_NOT_VISIBLE_REASON, NOT_COMPANY_MANAGED_REASON,
+    OAUTH_NOT_SHARED_REASON, unavailable_integration_reasons)
+from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                            ScopedToolExecutor, ToolDefinition)
 from app.tools.tool_gating import build_tool_gate
 
 

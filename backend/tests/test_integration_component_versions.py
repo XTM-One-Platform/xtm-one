@@ -12,7 +12,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import integration_component_versions as icv
 from app.services.integration_versions import INTEGRATION_VERSION_CHANGED_EVENT
 

@@ -14,10 +14,9 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
-
 from app.api.v1 import integration_exposure as routes
 from app.services import integration_exposure as adapter
+from fastapi import HTTPException
 
 ALICE = uuid.uuid4()
 BOB = uuid.uuid4()

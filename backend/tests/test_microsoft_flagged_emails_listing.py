@@ -12,14 +12,10 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.integrations.providers import microsoft as ms
 from app.integrations.providers.microsoft import build_tools
 from app.integrations.providers.microsoft.mail import (
-    format_email_line,
-    format_flagged_email,
-    format_flagged_email_line,
-)
+    format_email_line, format_flagged_email, format_flagged_email_line)
 from app.services.integration_tools import _SafeIntegrationExecutor
 from app.tools.base import ToolCall
 

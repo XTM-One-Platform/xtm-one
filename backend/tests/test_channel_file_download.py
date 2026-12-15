@@ -26,9 +26,9 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-
 from app.channels import router
-from app.channels.base import ChannelType, InboundFileAttachment, InboundMessage
+from app.channels.base import (ChannelType, InboundFileAttachment,
+                               InboundMessage)
 from app.services import file_storage
 
 LIMIT = 1000

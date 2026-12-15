@@ -13,7 +13,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.core.config import settings
 from app.models.decision_hooks import work_item_opening
 from app.services import decision_answer_links as links
@@ -57,7 +56,8 @@ def test_every_ctem_gate_key_names_its_case(key: str) -> None:
 
 def test_every_gate_prefix_of_both_fleets_names_its_case() -> None:
     """A gate added to the fleets' catalog names its case without another edit (#2370 follow-up)."""
-    from app.agents.builtin_agents import CTEM_F1_GATE_PREFIXES, CTEM_F2_GATE_PREFIXES
+    from app.agents.builtin_agents import (CTEM_F1_GATE_PREFIXES,
+                                           CTEM_F2_GATE_PREFIXES)
 
     prefixes = {*CTEM_F1_GATE_PREFIXES, *CTEM_F2_GATE_PREFIXES}
     assert {"ctem:production-change:", "ctem:accept-risk:", "ctem:close-without-retest:"} <= prefixes

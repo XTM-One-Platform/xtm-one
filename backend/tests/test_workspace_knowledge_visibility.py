@@ -15,20 +15,16 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from fastapi import HTTPException
-
 from app.api.v1 import helpers
-from app.api.v1.helpers import (
-    KB_WRITE_WORKSPACE,
-    bindable_knowledge_base_clause,
-    company_wide_visible_filter,
-    knowledge_base_content_lock,
-    knowledge_base_write_refusal,
-    owning_workspace_id,
-    user_visible_filter,
-)
+from app.api.v1.helpers import (KB_WRITE_WORKSPACE,
+                                bindable_knowledge_base_clause,
+                                company_wide_visible_filter,
+                                knowledge_base_content_lock,
+                                knowledge_base_write_refusal,
+                                owning_workspace_id, user_visible_filter)
 from app.models.agent import Agent
 from app.models.knowledge_base import KnowledgeBase
+from fastapi import HTTPException
 
 
 def _sql(clause) -> str:
@@ -83,9 +79,7 @@ def test_a_caller_with_no_account_never_sees_a_workspace_kb():
 
 def test_the_bindable_clause_excludes_workspace_and_internal_kbs():
     sql = _sql(bindable_knowledge_base_clause())
-    assert sql == (
-        "knowledge_bases.owner_workspace_id IS NULL AND knowledge_bases.is_internal IS false"
-    )
+    assert sql == ("knowledge_bases.owner_workspace_id IS NULL AND knowledge_bases.is_internal IS false")
 
 
 # ── The lock ─────────────────────────────────────────────────────────────────
@@ -133,7 +127,6 @@ async def test_the_route_guard_raises_403_for_a_workspace_kb_only():
     db.execute.reset_mock()
     await helpers.assert_knowledge_base_not_workspace_managed(db, _kb())
     db.execute.assert_not_awaited()
-
 
 
 def test_the_parent_is_declared_on_the_model_not_spelled_in_the_filter():

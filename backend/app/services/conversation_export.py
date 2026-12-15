@@ -25,12 +25,11 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.chat import Message
 from app.services.chat_charts import charts_as_tables
 from app.services.chat_messages import parse_message_metadata
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 #: The roles an export writes: what the chat shows as the conversation.
 EXPORT_ROLES = ("user", "assistant")
@@ -43,13 +42,17 @@ EXPORT_FORMATS = ("markdown", "pdf")
 async def export_messages(db: AsyncSession, conversation_id: uuid.UUID) -> tuple[list[Message], bool]:
     """The conversation's messages, chronological, and whether older ones were left out."""
     rows = (
-        await db.execute(
-            select(Message)
-            .where(Message.conversation_id == conversation_id, Message.role.in_(EXPORT_ROLES))
-            .order_by(Message.sequence.desc(), Message.created_at.desc(), Message.id.desc())
-            .limit(MAX_EXPORT_MESSAGES + 1)
+        (
+            await db.execute(
+                select(Message)
+                .where(Message.conversation_id == conversation_id, Message.role.in_(EXPORT_ROLES))
+                .order_by(Message.sequence.desc(), Message.created_at.desc(), Message.id.desc())
+                .limit(MAX_EXPORT_MESSAGES + 1)
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     truncated = len(rows) > MAX_EXPORT_MESSAGES
     kept = [row for row in rows[:MAX_EXPORT_MESSAGES] if not parse_message_metadata(row.metadata_json).get("hidden")]
     kept.reverse()

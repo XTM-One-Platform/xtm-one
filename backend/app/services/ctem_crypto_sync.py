@@ -145,7 +145,8 @@ async def read_crowdstrike(token: str, *, client: Any = None) -> CryptoRead:
     """The TLS cryptography of the Falcon external assets (``base_url||client_id||secret``); never raises."""
     from app.core.egress import egress_client
     from app.integrations.http import parse_compound_token, safe_request
-    from app.integrations.providers.crowdstrike import request_falcon_token, resolve_base_url
+    from app.integrations.providers.crowdstrike import (request_falcon_token,
+                                                        resolve_base_url)
     from app.services.ctem_crypto_inventory import unique
 
     result = CryptoRead()
@@ -371,7 +372,8 @@ async def read_openaev(token: str, *, client: Any = None) -> CryptoRead:
     OpenAEV that does not expose structured outputs stops the read (nothing erased).
     """
     from app.integrations.http import parse_compound_token
-    from app.integrations.providers.openaev._common import _api, _headers, _search_body
+    from app.integrations.providers.openaev._common import (_api, _headers,
+                                                            _search_body)
 
     result = CryptoRead()
     try:
@@ -487,7 +489,9 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
     """Read every connected integration of *provider* and store its components once; the counts. Commits."""
     from app.models.integration import Integration
     from app.services import ctem_crypto_store
-    from app.services.ctem_signal_sources import excluded_integrations, integration_excluded, platform_connected_ids
+    from app.services.ctem_signal_sources import (excluded_integrations,
+                                                  integration_excluded,
+                                                  platform_connected_ids)
     from app.services.integration_tools import _get_token
 
     counts = {"read": 0, "failed": 0, "components": 0}
@@ -553,7 +557,8 @@ async def _keep_slot(provider: str, seconds: int) -> None:
 
 async def source_off(provider: str) -> bool:
     """Whether ``<provider>:sync`` is excluded (the scanner sync's rule): then nothing is read."""
-    from app.services.ctem_scanner_findings import source_off as scanner_source_off
+    from app.services.ctem_scanner_findings import \
+        source_off as scanner_source_off
 
     return await scanner_source_off(provider)
 

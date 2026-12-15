@@ -21,11 +21,11 @@ from __future__ import annotations
 import ipaddress
 import logging
 
-from fastapi import HTTPException, Request, status
-
 from app.core.redis import redis_client
-from app.core.security_options import option_reference, security_option, where_to_set
+from app.core.security_options import (option_reference, security_option,
+                                       where_to_set)
 from app.core.utils import canonical_ip, request_client_ip
+from fastapi import HTTPException, Request, status
 
 logger = logging.getLogger(__name__)
 
@@ -229,8 +229,7 @@ async def enforce_rate_limit(
         # must refuse rather than admit.
         if _rate_limit_fail_closed() if fail_closed is None else fail_closed:
             (logger.debug if quiet else logger.error)(
-                "Rate-limit check failed for %s; failing closed "
-                "(RATE_LIMIT_FAIL_MODE=closed)",
+                "Rate-limit check failed for %s; failing closed (RATE_LIMIT_FAIL_MODE=closed)",
                 name,
                 exc_info=True,
             )
@@ -241,17 +240,13 @@ async def enforce_rate_limit(
                     "is configured to fail closed. Please try again shortly."
                 ),
             ) from None
-        (logger.debug if quiet else logger.warning)(
-            "Rate-limit check failed for %s; failing open", name, exc_info=True
-        )
+        (logger.debug if quiet else logger.warning)("Rate-limit check failed for %s; failing open", name, exc_info=True)
         return
     if count > limit:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="Too many requests. Please slow down and try again shortly.",
-            headers={
-                "Retry-After": str(await _window_retry_after(r, key, window_seconds))
-            },
+            headers={"Retry-After": str(await _window_retry_after(r, key, window_seconds))},
         )
 
 

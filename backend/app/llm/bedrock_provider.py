@@ -26,37 +26,21 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
 from app.core.log_once import fingerprint, log_once_soon
-from app.llm.base import (
-    TOOL_RESULT_IMAGE_DATA_NOTE,
-    BaseLLMProvider,
-    ChatMessage,
-    ChatResponse,
-    FileRef,
-    parse_tool_arguments,
-    retry_llm_call,
-    tool_results_in_call_order,
-    usage_sink_of,
-)
-from app.llm.file_resolver import (
-    FallbackText,
-    NativeFile,
-    PayloadFilePlan,
-    file_kind,
-    prepare_tool_result_attachments,
-    resolve_file,
-    resolve_payload_files,
-)
-from app.llm.model_capabilities import (
-    is_claude_model,
-    omit_temperature,
-    streams_tool_input_eagerly,
-    supports_bedrock_structured_output,
-)
-from app.llm.tool_markup_recovery import (
-    LeakedToolMarkupStream,
-    recover_leaked_tool_calls,
-)
-from app.tools.artifact_stream import STREAMED_INPUT_TOOLS, report_tool_call_delta, tool_call_deltas_wanted
+from app.llm.base import (TOOL_RESULT_IMAGE_DATA_NOTE, BaseLLMProvider,
+                          ChatMessage, ChatResponse, FileRef,
+                          parse_tool_arguments, retry_llm_call,
+                          tool_results_in_call_order, usage_sink_of)
+from app.llm.file_resolver import (FallbackText, NativeFile, PayloadFilePlan,
+                                   file_kind, prepare_tool_result_attachments,
+                                   resolve_file, resolve_payload_files)
+from app.llm.model_capabilities import (is_claude_model, omit_temperature,
+                                        streams_tool_input_eagerly,
+                                        supports_bedrock_structured_output)
+from app.llm.tool_markup_recovery import (LeakedToolMarkupStream,
+                                          recover_leaked_tool_calls)
+from app.tools.artifact_stream import (STREAMED_INPUT_TOOLS,
+                                       report_tool_call_delta,
+                                       tool_call_deltas_wanted)
 from app.tools.base import ToolCall, ToolDefinition
 
 logger = logging.getLogger(__name__)
@@ -170,9 +154,7 @@ def _bedrock_cache_usage(usage_info: dict) -> dict:
     return usage
 
 
-def _build_inference_config(
-    model: str, temperature: float, max_tokens: int
-) -> dict[str, float | int]:
+def _build_inference_config(model: str, temperature: float, max_tokens: int) -> dict[str, float | int]:
     config: dict[str, float | int] = {"maxTokens": max_tokens}
     if not omit_temperature(model):
         config["temperature"] = temperature
@@ -359,12 +341,8 @@ class BedrockProvider(BaseLLMProvider):
             "bedrock",
             context_window=self._resolve_context_window(model),
         )
-        system_parts, converse_messages = await self._build_converse_messages(
-            messages, file_plan=plan
-        )
-        text_chars, image_count, native_file_bytes = self._measure_bedrock_payload(
-            system_parts, converse_messages
-        )
+        system_parts, converse_messages = await self._build_converse_messages(messages, file_plan=plan)
+        text_chars, image_count, native_file_bytes = self._measure_bedrock_payload(system_parts, converse_messages)
         self._check_resolved_overflow(
             text_chars=text_chars,
             image_count=image_count,
@@ -424,9 +402,7 @@ class BedrockProvider(BaseLLMProvider):
                                     {
                                         "document": {
                                             "name": _document_name(file_ref),
-                                            "format": _BEDROCK_DOC_FORMATS[
-                                                resolved.content_type
-                                            ],
+                                            "format": _BEDROCK_DOC_FORMATS[resolved.content_type],
                                             "source": {"bytes": resolved.data},
                                         }
                                     }
@@ -464,9 +440,8 @@ class BedrockProvider(BaseLLMProvider):
                         source=f"bedrock:tool_result:{msg.tool_call_id}",
                     )
                     if extra_texts:
-                        result_content[0]["text"] = (
-                            (msg.content + "\n\n" if msg.content else "")
-                            + "\n\n".join(extra_texts)
+                        result_content[0]["text"] = (msg.content + "\n\n" if msg.content else "") + "\n\n".join(
+                            extra_texts
                         )
                     for img in images:
                         fmt = "jpeg"
@@ -486,9 +461,7 @@ class BedrockProvider(BaseLLMProvider):
                         )
                     if images and TOOL_RESULT_IMAGE_DATA_NOTE:
                         first = result_content[0]["text"]
-                        result_content[0]["text"] = (
-                            (first + "\n\n" if first else "") + TOOL_RESULT_IMAGE_DATA_NOTE
-                        )
+                        result_content[0]["text"] = (first + "\n\n" if first else "") + TOOL_RESULT_IMAGE_DATA_NOTE
                 tool_result = {
                     "toolResult": {
                         "toolUseId": msg.tool_call_id,
@@ -503,9 +476,7 @@ class BedrockProvider(BaseLLMProvider):
                 ):
                     converse_messages[-1]["content"].append(tool_result)
                 else:
-                    converse_messages.append(
-                        {"role": "user", "content": [tool_result]}
-                    )
+                    converse_messages.append({"role": "user", "content": [tool_result]})
 
         return system_parts, _alternating(converse_messages)
 
@@ -542,9 +513,7 @@ class BedrockProvider(BaseLLMProvider):
                             image_count += 1
                             source = inner["image"].get("source", {})
                             data = source.get("bytes", b"")
-                            native_file_bytes += (
-                                len(data) if isinstance(data, bytes) else 0
-                            )
+                            native_file_bytes += len(data) if isinstance(data, bytes) else 0
 
         return text_chars, image_count, native_file_bytes
 
@@ -566,9 +535,7 @@ class BedrockProvider(BaseLLMProvider):
 
         client = await self._get_client()
 
-        system_parts, converse_messages = await self._prepare_request(
-            messages, tools, model
-        )
+        system_parts, converse_messages = await self._prepare_request(messages, tools, model)
 
         converse_params: dict = {
             "modelId": model,
@@ -599,9 +566,7 @@ class BedrockProvider(BaseLLMProvider):
         # Run synchronous boto3 call in executor
         async def _call():
             loop = asyncio.get_running_loop()
-            return await loop.run_in_executor(
-                None, lambda: client.converse(**converse_params)
-            )
+            return await loop.run_in_executor(None, lambda: client.converse(**converse_params))
 
         response = await retry_llm_call(_call, is_retryable=_is_retryable_bedrock)
 
@@ -637,11 +602,7 @@ class BedrockProvider(BaseLLMProvider):
         # other families Bedrock serves (Llama, Mistral, Nova) are left alone.
         content = "\n".join(text_parts)
         leaked_unrecovered = False
-        recovery = (
-            recover_leaked_tool_calls(content, tool_calls_list, tools)
-            if is_claude_model(model)
-            else None
-        )
+        recovery = recover_leaked_tool_calls(content, tool_calls_list, tools) if is_claude_model(model) else None
         if recovery is not None:
             content = recovery.content
             if recovery.tool_calls:
@@ -679,9 +640,7 @@ class BedrockProvider(BaseLLMProvider):
 
         client = await self._get_client()
 
-        system_parts, converse_messages = await self._prepare_request(
-            messages, tools, model
-        )
+        system_parts, converse_messages = await self._prepare_request(messages, tools, model)
 
         params: dict = {
             "modelId": model,
@@ -697,13 +656,9 @@ class BedrockProvider(BaseLLMProvider):
         loop = asyncio.get_running_loop()
 
         async def _initiate_stream():
-            return await loop.run_in_executor(
-                None, lambda: client.converse_stream(**params)
-            )
+            return await loop.run_in_executor(None, lambda: client.converse_stream(**params))
 
-        response = await retry_llm_call(
-            _initiate_stream, is_retryable=_is_retryable_bedrock
-        )
+        response = await retry_llm_call(_initiate_stream, is_retryable=_is_retryable_bedrock)
 
         self.last_stop_reason = None
         self.last_usage = None
@@ -724,9 +679,7 @@ class BedrockProvider(BaseLLMProvider):
             if event is None:
                 break
             if "metadata" in event:
-                self.last_usage = _usage_from_bedrock(
-                    event["metadata"].get("usage", {})
-                )
+                self.last_usage = _usage_from_bedrock(event["metadata"].get("usage", {}))
                 if usage_sink is not None:
                     usage_sink.report(self.last_usage)
             elif "contentBlockDelta" in event:
@@ -772,9 +725,7 @@ class BedrockProvider(BaseLLMProvider):
 
         client = await self._get_client()
 
-        system_parts, converse_messages = await self._prepare_request(
-            messages, tools, model
-        )
+        system_parts, converse_messages = await self._prepare_request(messages, tools, model)
 
         params: dict = {
             "modelId": model,
@@ -802,13 +753,9 @@ class BedrockProvider(BaseLLMProvider):
         loop = asyncio.get_running_loop()
 
         async def _initiate_stream():
-            return await loop.run_in_executor(
-                None, lambda: client.converse_stream(**params)
-            )
+            return await loop.run_in_executor(None, lambda: client.converse_stream(**params))
 
-        response = await retry_llm_call(
-            _initiate_stream, is_retryable=_is_retryable_bedrock
-        )
+        response = await retry_llm_call(_initiate_stream, is_retryable=_is_retryable_bedrock)
 
         text_parts: list[str] = []
         tool_calls: list[ToolCall] = []
@@ -891,9 +838,7 @@ class BedrockProvider(BaseLLMProvider):
         # it is delivered.
         content = "".join(text_parts)
         leaked_unrecovered = False
-        recovery = (
-            recover_leaked_tool_calls(content, tool_calls, tools) if claude else None
-        )
+        recovery = recover_leaked_tool_calls(content, tool_calls, tools) if claude else None
         if recovery is not None:
             content = recovery.content
             if recovery.tool_calls:
@@ -955,9 +900,7 @@ class BedrockProvider(BaseLLMProvider):
         # HTTP calls) — keep it off the event loop like the runtime client.
         bedrock_client = await asyncio.to_thread(_build_bedrock_client)
         loop = asyncio.get_running_loop()
-        response = await loop.run_in_executor(
-            None, bedrock_client.list_foundation_models
-        )
+        response = await loop.run_in_executor(None, bedrock_client.list_foundation_models)
 
         models: list[str] = []
         for m in response.get("modelSummaries", []):

@@ -41,11 +41,6 @@ import uuid
 from contextlib import suppress
 from typing import Any
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
-from fastapi.responses import JSONResponse
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.a2a import protocol as proto
 from app.a2a.audit import audit_actor
 from app.a2a.card import build_agent_card, card_url
@@ -57,6 +52,10 @@ from app.core.database import get_db
 from app.core.security import JWT_CLOCK_SKEW_LEEWAY
 from app.core.utils import external_base
 from app.models.agent import Agent
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi.responses import JSONResponse
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -158,9 +157,7 @@ async def _credential_integration(request: Request, db: AsyncSession):
     client_id = payload.get("client_id")
     if not client_id:
         return None
-    client = (
-        await db.execute(select(OAuthClient).where(OAuthClient.client_id == client_id))
-    ).scalar_one_or_none()
+    client = (await db.execute(select(OAuthClient).where(OAuthClient.client_id == client_id))).scalar_one_or_none()
     if client is None or minted_before_rotation(payload, client):
         return None
     return getattr(client, "a2a_integration_id", None)
@@ -220,9 +217,7 @@ async def get_agent_card(
     if exposure is None:
         return _not_found()
 
-    agent = (
-        await db.execute(select(Agent).where(Agent.id == exposure.agent_id))
-    ).scalar_one_or_none()
+    agent = (await db.execute(select(Agent).where(Agent.id == exposure.agent_id))).scalar_one_or_none()
     # A disabled or deleted agent is indistinguishable from an unknown token.
     if agent is None or not agent.enabled:
         return _not_found()
@@ -327,11 +322,7 @@ async def _enforce_a2a_rate_limit(client_id: str, op: str | None) -> None:
     from app.core.rate_limit import enforce_rate_limit
 
     is_create = op == "send"
-    limit = (
-        settings.a2a_task_create_rate_limit
-        if is_create
-        else settings.a2a_task_read_rate_limit
-    )
+    limit = settings.a2a_task_create_rate_limit if is_create else settings.a2a_task_read_rate_limit
     await enforce_rate_limit(
         None,
         f"a2a:{'create' if is_create else 'read'}",
@@ -383,9 +374,7 @@ async def _audit_refusal(
         logger.warning("A2A refusal audit write failed (reason=%s)", reason, exc_info=True)
 
 
-async def _authenticate(
-    request: Request, db: AsyncSession, exposure
-) -> tuple[str | None, str, str | None]:
+async def _authenticate(request: Request, db: AsyncSession, exposure) -> tuple[str | None, str, str | None]:
     """Resolve the caller: ``(client_id, refusal_reason, provider)``.
 
     ``provider`` is the A2A provider whose credential form actually verified —
@@ -456,11 +445,7 @@ async def _authenticate(
     if not client_id:
         return refused
 
-    client = (
-        await db.execute(
-            select(OAuthClient).where(OAuthClient.client_id == client_id)
-        )
-    ).scalar_one_or_none()
+    client = (await db.execute(select(OAuthClient).where(OAuthClient.client_id == client_id))).scalar_one_or_none()
     if (
         client is None
         or minted_before_rotation(payload, client)
@@ -494,17 +479,13 @@ async def _client_covers_exposure(db: AsyncSession, client, exposure) -> bool:
 
     from app.a2a.providers import OAUTH_A2A_PROVIDER, bound_integration_ids
 
-    agent = (
-        await db.execute(select(Agent).where(Agent.id == agent_id))
-    ).scalar_one_or_none()
+    agent = (await db.execute(select(Agent).where(Agent.id == agent_id))).scalar_one_or_none()
     if agent is None:
         return False
     return integration_id in bound_integration_ids(agent, OAUTH_A2A_PROVIDER)
 
 
-async def _authenticate_federated(
-    db: AsyncSession, exposure, token: str
-) -> tuple[str | None, str, str | None]:
+async def _authenticate_federated(db: AsyncSession, exposure, token: str) -> tuple[str | None, str, str | None]:
     """Route a non-platform bearer to the federation that could admit it.
 
     Both federated mechanisms verify an RS256 token signed by an external
@@ -521,13 +502,10 @@ async def _authenticate_federated(
     already had one.
     """
     import jwt as _jwt
-
     from app.a2a import google_federation
 
     try:
-        claimed_issuer = _jwt.decode(token, options={"verify_signature": False}).get(
-            "iss"
-        )
+        claimed_issuer = _jwt.decode(token, options={"verify_signature": False}).get("iss")
     except _jwt.PyJWTError:
         claimed_issuer = None
 
@@ -536,9 +514,7 @@ async def _authenticate_federated(
     return await _authenticate_entra(db, exposure, token)
 
 
-async def _authenticate_google(
-    db: AsyncSession, exposure, token: str
-) -> tuple[str | None, str, str | None]:
+async def _authenticate_google(db: AsyncSession, exposure, token: str) -> tuple[str | None, str, str | None]:
     """The Google federated credential form — opt-in per agent.
 
     The opt-in is an inbound ``google_a2a`` integration bound through the
@@ -584,9 +560,7 @@ async def _authenticate_google(
     )
 
 
-async def _authenticate_entra(
-    db: AsyncSession, exposure, token: str
-) -> tuple[str | None, str, str | None]:
+async def _authenticate_entra(db: AsyncSession, exposure, token: str) -> tuple[str | None, str, str | None]:
     """The federated credential form — an Entra token, opt-in per agent.
 
     The opt-in is an ``entra_a2a`` integration bound through the agent's
@@ -655,7 +629,6 @@ async def _authenticate_entra(
         "",
         providers.ENTRA_A2A_PROVIDER,
     )
-
 
 
 @router.post("/{card_token}/jsonrpc")
@@ -730,11 +703,7 @@ async def a2a_jsonrpc(
     # limit says. A chunked request declares no length and slips past this —
     # ``validate_submission``'s character cap is what bounds that one.
     declared_length = request.headers.get("content-length")
-    if (
-        declared_length
-        and declared_length.isdigit()
-        and int(declared_length) > settings.a2a_max_request_bytes
-    ):
+    if declared_length and declared_length.isdigit() and int(declared_length) > settings.a2a_max_request_bytes:
         return JSONResponse(
             status_code=413,
             content=proto.jsonrpc_error(
@@ -747,11 +716,7 @@ async def a2a_jsonrpc(
     try:
         body = await request.json()
     except Exception:
-        return JSONResponse(
-            content=proto.jsonrpc_error(
-                None, proto.JSONRPC_PARSE_ERROR, "Malformed JSON"
-            )
-        )
+        return JSONResponse(content=proto.jsonrpc_error(None, proto.JSONRPC_PARSE_ERROR, "Malformed JSON"))
 
     # Shape checks before any ``.get``: a well-formed JSON document that is
     # not a single request object (a batch array, a string, a number) must be
@@ -771,19 +736,13 @@ async def a2a_jsonrpc(
     params = body.get("params") or {}
     if not isinstance(params, dict):
         return JSONResponse(
-            content=proto.jsonrpc_error(
-                req_id, proto.JSONRPC_INVALID_PARAMS, "params must be an object"
-            )
+            content=proto.jsonrpc_error(req_id, proto.JSONRPC_INVALID_PARAMS, "params must be an object")
         )
 
     try:
         version = proto.negotiate_version(a2a_version)
     except proto.UnsupportedVersionError as exc:
-        return JSONResponse(
-            content=proto.jsonrpc_error(
-                req_id, proto.VERSION_NOT_SUPPORTED, str(exc)
-            )
-        )
+        return JSONResponse(content=proto.jsonrpc_error(req_id, proto.VERSION_NOT_SUPPORTED, str(exc)))
 
     # The METHOD NAME outranks the header from here on. The two versions
     # have disjoint method vocabularies, and the reference SDK's v1.0 client
@@ -802,9 +761,7 @@ async def a2a_jsonrpc(
     if exposure is None:
         return JSONResponse(content=proto.not_found_error(req_id))
 
-    client_id, refusal, credential_provider = await _authenticate(
-        request, db, exposure
-    )
+    client_id, refusal, credential_provider = await _authenticate(request, db, exposure)
     if client_id is None:
         a2a_metrics.record_refusal(refusal)
         if refusal == "rejected_platform_key":
@@ -831,9 +788,7 @@ async def a2a_jsonrpc(
         # and the metric label know the difference.
         return JSONResponse(
             status_code=401,
-            content=proto.jsonrpc_error(
-                req_id, proto.JSONRPC_INVALID_REQUEST, "Unauthenticated"
-            ),
+            content=proto.jsonrpc_error(req_id, proto.JSONRPC_INVALID_REQUEST, "Unauthenticated"),
         )
 
     # Authenticated: this request belongs to the per-registration budget
@@ -864,9 +819,7 @@ async def a2a_jsonrpc(
         )
         return _limit_response(req_id, exc)
 
-    agent = (
-        await db.execute(select(Agent).where(Agent.id == exposure.agent_id))
-    ).scalar_one_or_none()
+    agent = (await db.execute(select(Agent).where(Agent.id == exposure.agent_id))).scalar_one_or_none()
     if agent is None or not agent.enabled:
         return JSONResponse(content=proto.not_found_error(req_id))
 
@@ -878,23 +831,17 @@ async def a2a_jsonrpc(
         message = params.get("message") or {}
         if not isinstance(message, dict):
             return JSONResponse(
-                content=proto.jsonrpc_error(
-                    req_id, proto.JSONRPC_INVALID_PARAMS, "message must be an object"
-                )
+                content=proto.jsonrpc_error(req_id, proto.JSONRPC_INVALID_PARAMS, "message must be an object")
             )
         message_id = message.get("messageId") or message.get("message_id")
         parts = message.get("parts") or []
         if not isinstance(parts, list):
             return JSONResponse(
-                content=proto.jsonrpc_error(
-                    req_id, proto.JSONRPC_INVALID_PARAMS, "parts must be an array"
-                )
+                content=proto.jsonrpc_error(req_id, proto.JSONRPC_INVALID_PARAMS, "parts must be an array")
             )
         if not message_id:
             return JSONResponse(
-                content=proto.jsonrpc_error(
-                    req_id, proto.JSONRPC_INVALID_PARAMS, "messageId is required"
-                )
+                content=proto.jsonrpc_error(req_id, proto.JSONRPC_INVALID_PARAMS, "messageId is required")
             )
         message_id = str(message_id)
         # Bounded on the way in, because the column is String(128): a longer
@@ -918,27 +865,17 @@ async def a2a_jsonrpc(
         # to ``create_task``: a different task id comes back for what it
         # believed was a follow-up, its quota is spent, and the task it was
         # answering is left asking forever.
-        declared_task = (
-            params.get("taskId")
-            or message.get("taskId")
-            or message.get("task_id")
-        )
+        declared_task = params.get("taskId") or message.get("taskId") or message.get("task_id")
         if declared_task:
             try:
-                asking = await task_svc.get_task(
-                    db, uuid.UUID(str(declared_task)), client_id
-                )
+                asking = await task_svc.get_task(db, uuid.UUID(str(declared_task)), client_id)
             except (ValueError, TypeError, AttributeError):
                 asking = None
             if asking is None:
                 # Never issued, or another client's: the uniform not-found
                 # every other task lookup gives, so ownership is not probeable.
                 a2a_metrics.record_refusal("task_not_found")
-                return JSONResponse(
-                    content=proto.jsonrpc_error(
-                        req_id, proto.TASK_NOT_FOUND, "Task not found"
-                    )
-                )
+                return JSONResponse(content=proto.jsonrpc_error(req_id, proto.TASK_NOT_FOUND, "Task not found"))
             if asking.exposure_id != exposure.id:
                 # One registration spans every card it reaches, so the partner
                 # owns this task — but a continuation EXECUTES, and this card's
@@ -950,8 +887,7 @@ async def a2a_jsonrpc(
                     content=proto.jsonrpc_error(
                         req_id,
                         proto.UNSUPPORTED_OPERATION,
-                        "This task belongs to another agent card; answer it "
-                        "there",
+                        "This task belongs to another agent card; answer it there",
                     )
                 )
             if asking.caller_question is None and asking.message_id == message_id:
@@ -963,9 +899,7 @@ async def a2a_jsonrpc(
                 if proto.blocking_requested(params.get("configuration"), version):
                     await task_svc.wait_until_terminal(db, asking)
                 return JSONResponse(
-                    content=proto.jsonrpc_result(
-                        req_id, await _render_task(db, asking, agent, version)
-                    )
+                    content=proto.jsonrpc_result(req_id, await _render_task(db, asking, agent, version))
                 )
             try:
                 await task_svc.answer_question(
@@ -982,17 +916,9 @@ async def a2a_jsonrpc(
                 # The client owns it and it is not asking anything — a fact
                 # about its own task, so it gets the reason.
                 a2a_metrics.record_refusal("task_not_asking")
-                return JSONResponse(
-                    content=proto.jsonrpc_error(
-                        req_id, proto.UNSUPPORTED_OPERATION, str(exc)
-                    )
-                )
+                return JSONResponse(content=proto.jsonrpc_error(req_id, proto.UNSUPPORTED_OPERATION, str(exc)))
             except task_svc.TaskRejectedError as exc:
-                return JSONResponse(
-                    content=proto.jsonrpc_error(
-                        req_id, proto.JSONRPC_INVALID_PARAMS, str(exc)
-                    )
-                )
+                return JSONResponse(content=proto.jsonrpc_error(req_id, proto.JSONRPC_INVALID_PARAMS, str(exc)))
             await db.commit()
             _spawn_task_run(asking.id)
             # An answer is a send like any other, so a partner that asked for a
@@ -1002,11 +928,7 @@ async def a2a_jsonrpc(
             # the cap on ``input-required``.
             if proto.blocking_requested(params.get("configuration"), version):
                 await task_svc.wait_until_terminal(db, asking)
-            return JSONResponse(
-                content=proto.jsonrpc_result(
-                    req_id, await _render_task(db, asking, agent, version)
-                )
-            )
+            return JSONResponse(content=proto.jsonrpc_result(req_id, await _render_task(db, asking, agent, version)))
 
         # A follow-up names a context, and the agent that context records is
         # what answers it — that is transfer's contract, which was
@@ -1024,11 +946,7 @@ async def a2a_jsonrpc(
                 # both, so the existence of a context is not probeable. The
                 # same uniform not-found ``tasks/get`` already returns.
                 a2a_metrics.record_refusal("context_not_found")
-                return JSONResponse(
-                    content=proto.jsonrpc_error(
-                        req_id, proto.TASK_NOT_FOUND, "Task not found"
-                    )
-                )
+                return JSONResponse(content=proto.jsonrpc_error(req_id, proto.TASK_NOT_FOUND, "Task not found"))
 
             if context.exposure_id != exposure.id:
                 # The card is frozen on the context precisely so a follow-up
@@ -1041,14 +959,11 @@ async def a2a_jsonrpc(
                     content=proto.jsonrpc_error(
                         req_id,
                         proto.UNSUPPORTED_OPERATION,
-                        "This conversation belongs to another agent card; "
-                        "continue it there",
+                        "This conversation belongs to another agent card; continue it there",
                     )
                 )
 
-            responsible = await ctx_svc.responsible_agent_if_reachable(
-                db, context, client_id
-            )
+            responsible = await ctx_svc.responsible_agent_if_reachable(db, context, client_id)
             if responsible is None:
                 # The operator has unbound that agent from this partner since
                 # the transfer. Responsibility recorded once is not consent
@@ -1059,8 +974,7 @@ async def a2a_jsonrpc(
                     content=proto.jsonrpc_error(
                         req_id,
                         proto.UNSUPPORTED_OPERATION,
-                        "The agent responsible for this conversation is no "
-                        "longer available to this client",
+                        "The agent responsible for this conversation is no longer available to this client",
                     )
                 )
 
@@ -1119,11 +1033,10 @@ async def a2a_jsonrpc(
         # fail-open like the platform default, because the executor's own
         # metering (which also catches an exhaustion racing this gate) is
         # the layer that actually charges.
-        from app.services.quota import QuotaExceededError, check_agentic_quota, quota_payer
+        from app.services.quota import (QuotaExceededError,
+                                        check_agentic_quota, quota_payer)
 
-        existing = await task_svc.find_existing_task(
-            db, client_id, message_id
-        )
+        existing = await task_svc.find_existing_task(db, client_id, message_id)
         if existing is None:
             try:
                 await check_agentic_quota(db, quota_payer(agent, exposure.run_as_user_id))
@@ -1145,15 +1058,10 @@ async def a2a_jsonrpc(
                     request=request,
                 )
                 await db.commit()
-                return JSONResponse(
-                    content=proto.jsonrpc_error(
-                        req_id, proto.QUOTA_EXHAUSTED, str(exc)
-                    )
-                )
+                return JSONResponse(content=proto.jsonrpc_error(req_id, proto.QUOTA_EXHAUSTED, str(exc)))
             except Exception:  # quota backend outage: defer to the executor
                 logger.warning(
-                    "A2A quota pre-check unavailable; deferring to the "
-                    "executor's own metering",
+                    "A2A quota pre-check unavailable; deferring to the executor's own metering",
                     exc_info=True,
                 )
 
@@ -1170,11 +1078,7 @@ async def a2a_jsonrpc(
                 await push_svc.validate_declared(declared_push)
             except push_svc.PushConfigRefusedError as exc:
                 a2a_metrics.record_refusal("push_config_refused")
-                return JSONResponse(
-                    content=proto.jsonrpc_error(
-                        req_id, proto.JSONRPC_INVALID_PARAMS, str(exc)
-                    )
-                )
+                return JSONResponse(content=proto.jsonrpc_error(req_id, proto.JSONRPC_INVALID_PARAMS, str(exc)))
 
         try:
             task, created = await task_svc.create_task(
@@ -1200,20 +1104,14 @@ async def a2a_jsonrpc(
             )
             await db.commit()
             a2a_metrics.record_refusal(exc.reason)
-            return JSONResponse(
-                content=proto.jsonrpc_error(
-                    req_id, proto.CONTENT_TYPE_NOT_SUPPORTED, str(exc)
-                )
-            )
+            return JSONResponse(content=proto.jsonrpc_error(req_id, proto.CONTENT_TYPE_NOT_SUPPORTED, str(exc)))
 
         if created and declared_push:
             # A partner has no task id to register against until this call
             # returns, so the submission is where it says where to be told.
             # Already validated above; what is left is the per-task count,
             # which a task created moments ago cannot have reached.
-            await push_svc.register_declared(
-                db, task=task, client_id=client_id, declared=declared_push
-            )
+            await push_svc.register_declared(db, task=task, client_id=client_id, declared=declared_push)
 
         await log_audit(
             db,
@@ -1232,9 +1130,7 @@ async def a2a_jsonrpc(
             details={"client_id": client_id, "duplicate": not created},
             request=request,
         )
-        a2a_metrics.record_submission(
-            agent.is_company_managed, duplicate=not created
-        )
+        a2a_metrics.record_submission(agent.is_company_managed, duplicate=not created)
         await db.commit()
 
         if created:
@@ -1251,9 +1147,7 @@ async def a2a_jsonrpc(
         return JSONResponse(
             content=proto.jsonrpc_result(
                 req_id,
-                proto.send_result(
-                    await _render_task(db, task, agent, version), version
-                ),
+                proto.send_result(await _render_task(db, task, agent, version), version),
             )
         )
 
@@ -1262,27 +1156,19 @@ async def a2a_jsonrpc(
     # unlike send there is no envelope step.
     if op == "get":
         try:
-            task = await task_svc.get_task(
-                db, uuid.UUID(str(params.get("id"))), client_id
-            )
+            task = await task_svc.get_task(db, uuid.UUID(str(params.get("id"))), client_id)
         except (ValueError, TypeError):
             task = None
         if task is None:
             return JSONResponse(content=proto.not_found_error(req_id))
-        return JSONResponse(
-            content=proto.jsonrpc_result(
-                req_id, await _render_task(db, task, agent, version)
-            )
-        )
+        return JSONResponse(content=proto.jsonrpc_result(req_id, await _render_task(db, task, agent, version)))
 
     # ── cancel: v0.3 tasks/cancel · v1.0 CancelTask ───────────────────────
     if op == "cancel":
         from app.a2a.client.delegation import spawn_run_cancel
 
         try:
-            task = await task_svc.get_task(
-                db, uuid.UUID(str(params.get("id"))), client_id
-            )
+            task = await task_svc.get_task(db, uuid.UUID(str(params.get("id"))), client_id)
         except (ValueError, TypeError):
             task = None
         if task is None:
@@ -1291,9 +1177,7 @@ async def a2a_jsonrpc(
         cancelled_runs: list = []
         if not await task_svc.request_cancel(db, task, cancelled_out=cancelled_runs):
             return JSONResponse(
-                content=proto.jsonrpc_error(
-                    req_id, proto.TASK_NOT_CANCELABLE, "Task is already terminal"
-                )
+                content=proto.jsonrpc_error(req_id, proto.TASK_NOT_CANCELABLE, "Task is already terminal")
             )
         await db.commit()
         spawn_run_cancel(cancelled_runs)
@@ -1301,11 +1185,7 @@ async def a2a_jsonrpc(
         # announcement is skipped — without this a partner registered for
         # notification is never told the task ended.
         _spawn_announce(task.id)
-        return JSONResponse(
-            content=proto.jsonrpc_result(
-                req_id, await _render_task(db, task, agent, version)
-            )
-        )
+        return JSONResponse(content=proto.jsonrpc_result(req_id, await _render_task(db, task, agent, version)))
 
     if op in proto.PUSH_OPERATIONS:
         from app.a2a import push as push_svc
@@ -1333,26 +1213,18 @@ async def a2a_jsonrpc(
                     "pushNotificationConfig must be an object",
                 )
             )
-        task_id = (
-            params.get("taskId")
-            or params.get("id")
-            or (declared_config or {}).get("taskId")
-        )
+        task_id = params.get("taskId") or params.get("id") or (declared_config or {}).get("taskId")
 
         if op == "push_get" and config_id:
             config = await push_svc.get(db, config_id=str(config_id), client_id=client_id)
             if config is None:
                 return JSONResponse(content=proto.not_found_error(req_id))
-            return JSONResponse(
-                content=proto.jsonrpc_result(req_id, push_svc.render(config, version))
-            )
+            return JSONResponse(content=proto.jsonrpc_result(req_id, push_svc.render(config, version)))
 
         # ``(db, task_id, client_id)``, and the id parsed — the client is a
         # predicate in the query, not the thing being looked up.
         try:
-            task = await task_svc.get_task(
-                db, uuid.UUID(str(task_id)), client_id
-            )
+            task = await task_svc.get_task(db, uuid.UUID(str(task_id)), client_id)
         except (ValueError, TypeError, AttributeError):
             task = None
         if task is None:
@@ -1369,23 +1241,13 @@ async def a2a_jsonrpc(
             except push_svc.PushConfigRefusedError as exc:
                 a2a_metrics.record_refusal("push_config_refused")
                 await db.commit()
-                return JSONResponse(
-                    content=proto.jsonrpc_error(
-                        req_id, proto.JSONRPC_INVALID_PARAMS, str(exc)
-                    )
-                )
+                return JSONResponse(content=proto.jsonrpc_error(req_id, proto.JSONRPC_INVALID_PARAMS, str(exc)))
             await db.commit()
-            return JSONResponse(
-                content=proto.jsonrpc_result(req_id, push_svc.render(config, version))
-            )
+            return JSONResponse(content=proto.jsonrpc_result(req_id, push_svc.render(config, version)))
 
         if op == "push_list":
             configs = await push_svc.list_for_task(db, task=task, client_id=client_id)
-            return JSONResponse(
-                content=proto.jsonrpc_result(
-                    req_id, [push_svc.render(c, version) for c in configs]
-                )
-            )
+            return JSONResponse(content=proto.jsonrpc_result(req_id, [push_svc.render(c, version) for c in configs]))
 
         if op == "push_get":
             # Reached only without a config id — the task's own registration,
@@ -1394,11 +1256,7 @@ async def a2a_jsonrpc(
             configs = await push_svc.list_for_task(db, task=task, client_id=client_id)
             if not configs:
                 return JSONResponse(content=proto.not_found_error(req_id))
-            return JSONResponse(
-                content=proto.jsonrpc_result(
-                    req_id, push_svc.render(configs[0], version)
-                )
-            )
+            return JSONResponse(content=proto.jsonrpc_result(req_id, push_svc.render(configs[0], version)))
 
         # push_delete
         config = await push_svc.get(db, config_id=str(config_id or ""), client_id=client_id)
@@ -1409,9 +1267,7 @@ async def a2a_jsonrpc(
         return JSONResponse(content=proto.jsonrpc_result(req_id, {}))
 
     return JSONResponse(
-        content=proto.jsonrpc_error(
-            req_id, proto.UNSUPPORTED_OPERATION, f"Unsupported method: {method}"
-        )
+        content=proto.jsonrpc_error(req_id, proto.UNSUPPORTED_OPERATION, f"Unsupported method: {method}")
     )
 
 
@@ -1480,21 +1336,13 @@ async def _render_task(db, task, agent, version: str) -> dict:
         # least that distinction to be machine-visible.
         detail = await task_svc.failure_detail(db, task)
         if detail:
-            status["message"] = proto.status_message(
-                detail, version, message_id=str(_uuid.uuid4())
-            )
+            status["message"] = proto.status_message(detail, version, message_id=str(_uuid.uuid4()))
     elif state is proto.A2AState.INPUT_REQUIRED and task.caller_question:
         # The question IS the status message — where a client reads what is
         # being asked of it. The task's own answer, if it produced a partial
         # one before asking, is not sent: it would read as a result.
-        status["message"] = proto.status_message(
-            task.caller_question, version, message_id=str(_uuid.uuid4())
-        )
-    artifacts = (
-        await task_svc.build_artifacts(db, task, agent, version)
-        if state is proto.A2AState.COMPLETED
-        else []
-    )
+        status["message"] = proto.status_message(task.caller_question, version, message_id=str(_uuid.uuid4()))
+    artifacts = await task_svc.build_artifacts(db, task, agent, version) if state is proto.A2AState.COMPLETED else []
     rendered: dict = {
         "id": str(task.id),
         "contextId": str(task.context_id),

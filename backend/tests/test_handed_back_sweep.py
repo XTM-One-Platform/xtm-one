@@ -10,7 +10,6 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import handed_back_sweep as sweep
 from app.services.orchestration_adapters.assignment import execution_dedup_key
 

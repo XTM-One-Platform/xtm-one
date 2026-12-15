@@ -12,19 +12,18 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
-
 from app.api.v1.integration_catalog import PROVIDER_CATALOG
 from app.integrations.providers import wordsmith
-from app.integrations.providers.wordsmith import (
-    build_tools,
-    redact_secrets,
-    resolve_base_url,
-    split_token,
-    validate_connection,
-)
-from app.integrations.providers.wordsmith.operations import GROUPS, IDEMPOTENT_STARTS, covered_routes
+from app.integrations.providers.wordsmith import (build_tools, redact_secrets,
+                                                  resolve_base_url,
+                                                  split_token,
+                                                  validate_connection)
+from app.integrations.providers.wordsmith.operations import (GROUPS,
+                                                             IDEMPOTENT_STARTS,
+                                                             covered_routes)
 from app.services.integration_read_only import integration_tool_access
-from app.services.integration_tools import _PERSIST_FILE_PROVIDERS, PROVIDER_TOOLS
+from app.services.integration_tools import (_PERSIST_FILE_PROVIDERS,
+                                            PROVIDER_TOOLS)
 
 MATRIX = Path(__file__).resolve().parents[2] / "dev-docs" / "reference" / "wordsmith-api-coverage.md"
 

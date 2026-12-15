@@ -17,30 +17,19 @@ from collections.abc import AsyncIterator
 from typing import Any, NamedTuple
 
 import httpx
-
 from app.core.egress import egress_client
 from app.core.utils import format_exception_message
-from app.integrations.file_delivery import (
-    Link,
-    PersistFileFn,
-    deliver_file,
-    link_lines,
-    read_pipe_file,
-)
+from app.integrations.file_delivery import (Link, PersistFileFn, deliver_file,
+                                            link_lines, read_pipe_file)
 from app.integrations.http import app_token_cache_key
 from app.services.sandbox_workspace import editing
-from app.tools.base import (
-    CallableToolExecutor,
-    FileContext,
-    ToolDefinition,
-    ToolResult,
-    current_workspace,
-    register_fetched_file,
-    workspace_ingest_requested,
-)
+from app.tools.base import (CallableToolExecutor, FileContext, ToolDefinition,
+                            ToolResult, current_workspace,
+                            register_fetched_file, workspace_ingest_requested)
 
 from . import _common, full_ci_gate
-from ._common import _BASE_URL, _GRAPHQL_URL, _PROVIDER, _coerce_int, _coerce_str, _enc, _json_headers, parse_repo
+from ._common import (_BASE_URL, _GRAPHQL_URL, _PROVIDER, _coerce_int,
+                      _coerce_str, _enc, _json_headers, parse_repo)
 from .landed import commit_probe
 
 logger = logging.getLogger(__name__)
@@ -84,7 +73,9 @@ def _file_window(path: str, branch: str, content: str, links: str, *, offset: in
     """The window of *content* the model asked for, with what remains counted."""
     total = len(content)
     if offset >= total and total:
-        return f"File: {path} ({total:,} chars, branch: {branch}){links}\n\noffset {offset:,} is past the end of the file."
+        return (
+            f"File: {path} ({total:,} chars, branch: {branch}){links}\n\noffset {offset:,} is past the end of the file."
+        )
     chunk = content[offset : offset + max_chars]
     end = offset + len(chunk)
     header = f"File: {path} (size: {total:,} chars, branch: {branch})"
@@ -106,6 +97,8 @@ def _file_links(meta: dict[str, Any]) -> list[Link]:
 def _file_links_text(meta: dict[str, Any]) -> str:
     """The file's links, one per line, each preceded by a line break."""
     return "".join(f"\n{line}" for line in link_lines(_file_links(meta)))
+
+
 # How long to cache a 404 "file not found" response for get_github_file.
 # Convention-file probes (AGENTS.md, .github/copilot-instructions.md, …) that
 # target repositories without those files generate repeated WARN log noise and
@@ -432,8 +425,12 @@ async def _sweep_stale_scratch_branches(
     """Delete the scratch branches a previous split left on *repo* over a day ago. Best effort, never raises."""
     try:
         resp, err = await _common.safe_request(
-            client, "get", f"{repo_url}/git/matching-refs/heads/{_SCRATCH_PREFIX.rstrip('/')}", _PROVIDER,
-            f"list leftover scratch branches of {repo}", headers=headers,
+            client,
+            "get",
+            f"{repo_url}/git/matching-refs/heads/{_SCRATCH_PREFIX.rstrip('/')}",
+            _PROVIDER,
+            f"list leftover scratch branches of {repo}",
+            headers=headers,
         )
         if err or resp is None:
             return
@@ -446,8 +443,12 @@ async def _sweep_stale_scratch_branches(
         names = [str(ref.get("ref", "")) for ref in refs if isinstance(ref, dict)]
         for stale in _stale_scratch_branches(names, now):
             await _common.safe_request(
-                client, "delete", f"{repo_url}/git/refs/heads/{_enc(stale)}", _PROVIDER,
-                f"delete leftover scratch branch {stale} of {repo}", headers=headers,
+                client,
+                "delete",
+                f"{repo_url}/git/refs/heads/{_enc(stale)}",
+                _PROVIDER,
+                f"delete leftover scratch branch {stale} of {repo}",
+                headers=headers,
             )
     except Exception as exc:  # a sweep never blocks the commit it precedes
         logger.warning("scratch branch sweep of %s failed: %s", repo, format_exception_message(exc))
@@ -553,16 +554,22 @@ def _parse_commit_changes(
         return [], [], "Error: nothing to commit - give 'files' to write and/or 'delete_paths' to remove."
     change_count = len(raw_files) + len(raw_deletes)
     if change_count > _MAX_COMMIT_CHANGES:
-        return [], [], (
-            f"Error: {change_count} changes exceed the {_MAX_COMMIT_CHANGES} one commit may carry; "
-            "split them into several commits."
+        return (
+            [],
+            [],
+            (
+                f"Error: {change_count} changes exceed the {_MAX_COMMIT_CHANGES} one commit may carry; "
+                "split them into several commits."
+            ),
         )
     writes: list[tuple[str, str | _FileRef | _WorkspaceBytes | _Edits, bool | None]] = []
     seen: set[str] = set()
     total_bytes = 0
     for item in raw_files:
         file_id = _coerce_str(item.get("file_id")).strip() if isinstance(item, dict) else ""
-        workspace = item.get("content") if isinstance(item, dict) and isinstance(item.get("content"), _WorkspaceBytes) else None
+        workspace = (
+            item.get("content") if isinstance(item, dict) and isinstance(item.get("content"), _WorkspaceBytes) else None
+        )
         has_content = isinstance(item, dict) and (isinstance(item.get("content"), str) or workspace is not None)
         raw_edits = item.get("edits") if isinstance(item, dict) else None
         if raw_edits is not None:
@@ -572,9 +579,13 @@ def _parse_commit_changes(
             if err:
                 return [], [], err
             if has_content or file_id:
-                return [], [], (
-                    f"Error: '{path}' gives 'edits' and also 'content' or 'file_id'; give one source per file "
-                    "('edits' change the file as it is on the branch)."
+                return (
+                    [],
+                    [],
+                    (
+                        f"Error: '{path}' gives 'edits' and also 'content' or 'file_id'; give one source per file "
+                        "('edits' change the file as it is on the branch)."
+                    ),
                 )
             try:
                 edits = editing.parse_edits(raw_edits)
@@ -589,21 +600,31 @@ def _parse_commit_changes(
             writes.append((path, _Edits(edits), executable))
             continue
         if has_content == bool(file_id):
-            return [], [], (
-                "Error: each entry of 'files' needs a 'path' and either its full 'content' as plain text or a "
-                "'file_id' (a file of this conversation), not both; or 'edits' alone (find/replace on the file "
-                "as it is on the branch)."
+            return (
+                [],
+                [],
+                (
+                    "Error: each entry of 'files' needs a 'path' and either its full 'content' as plain text or a "
+                    "'file_id' (a file of this conversation), not both; or 'edits' alone (find/replace on the file "
+                    "as it is on the branch)."
+                ),
             )
         path, err = _commit_path(item.get("path"), "files")
         if err:
             return [], [], err
         encoding = item.get("encoding")
-        if has_content and encoding is not None and (
-            not isinstance(encoding, str) or encoding.strip().lower() not in _PLAIN_TEXT_ENCODINGS
+        if (
+            has_content
+            and encoding is not None
+            and (not isinstance(encoding, str) or encoding.strip().lower() not in _PLAIN_TEXT_ENCODINGS)
         ):
-            return [], [], (
-                f"Error: '{path}' is given as {encoding!r}; only plain-text content can be committed, or a file "
-                "of this conversation by 'file_id'."
+            return (
+                [],
+                [],
+                (
+                    f"Error: '{path}' is given as {encoding!r}; only plain-text content can be committed, or a file "
+                    "of this conversation by 'file_id'."
+                ),
             )
         executable = item.get("executable")
         if executable is not None and not isinstance(executable, bool):
@@ -641,9 +662,13 @@ def _parse_commit_changes(
         for depth in range(1, len(segments)):
             ancestor = "/".join(segments[:depth])
             if ancestor in seen:
-                return [], [], (
-                    f"Error: '{ancestor}' and '{path}' are both in this commit; a path cannot be a file and a "
-                    "directory at once. Commit them separately."
+                return (
+                    [],
+                    [],
+                    (
+                        f"Error: '{ancestor}' and '{path}' are both in this commit; a path cannot be a file and a "
+                        "directory at once. Commit them separately."
+                    ),
                 )
     # Two names that differ only in case collide on a case-insensitive checkout
     # (Windows, macOS). A deleted path is not in the commit's tree, so writing
@@ -655,9 +680,13 @@ def _parse_commit_changes(
             prefix = "/".join(segments[:depth])
             first = spellings.setdefault(prefix.casefold(), prefix)
             if first != prefix:
-                return [], [], (
-                    f"Error: '{first}' and '{prefix}' differ only in case, so they collide on a case-insensitive "
-                    "checkout (Windows, macOS). Use one spelling."
+                return (
+                    [],
+                    [],
+                    (
+                        f"Error: '{first}' and '{prefix}' differ only in case, so they collide on a case-insensitive "
+                        "checkout (Windows, macOS). Use one spelling."
+                    ),
                 )
     return writes, deletes, None
 
@@ -847,8 +876,7 @@ def _graphql_signing_note(verdict: _SignatureVerdict | None) -> str:
     """Whether the commit ``createCommitOnBranch`` made is signed, as GitHub reports it."""
     if verdict is None:
         return (
-            "GitHub built this commit itself, which it signs; its answer did not say whether the signature is "
-            "verified."
+            "GitHub built this commit itself, which it signs; its answer did not say whether the signature is verified."
         )
     if verdict.verified:
         return "GitHub built and signed this commit itself, and reports it as verified."
@@ -1138,7 +1166,11 @@ async def _changes_from_checkout(
                 "most one call splits into signed commits; narrow it with 'paths' or commit in several calls."
             )
         files.append({"path": repo_path, "content": _WorkspaceBytes(data)})
-    note = f"From the checkout of {origin} at {directory}: {changes.describe()}." + changes.untracked_note(record.path) + changes.ignored_note()
+    note = (
+        f"From the checkout of {origin} at {directory}: {changes.describe()}."
+        + changes.untracked_note(record.path)
+        + changes.ignored_note()
+    )
     # A pre-push guard (tsc, knip) the change touches and the sandbox did not see pass on this tree: said first.
     guard = getattr(workspace, "prepush_warning", None)
     warned = await guard(record, changes) if guard is not None else ""
@@ -1434,9 +1466,7 @@ async def _advance_checkout(
     return str(await advance(record, commit=commit, ref=branch, written=written, removed=list(delete_paths or [])))
 
 
-def _split_files_change_set(
-    staged: list[tuple[str, Any, bool | None]], total_bytes: int
-) -> list[dict[str, Any]] | str:
+def _split_files_change_set(staged: list[tuple[str, Any, bool | None]], total_bytes: int) -> list[dict[str, Any]] | str:
     """The ``files[]`` writes of a change set over the byte cap, ready for the split path; or the refusal.
 
     An ``edits`` entry is resolved against the branch tip of one commit, and a
@@ -1624,14 +1654,11 @@ def register(
                 return err
             data = resp.json()
             if isinstance(data, list):
-                entry_names = [
-                    str(entry.get("name", "?")) for entry in data[:20] if isinstance(entry, dict)
-                ]
+                entry_names = [str(entry.get("name", "?")) for entry in data[:20] if isinstance(entry, dict)]
                 listing = ", ".join(entry_names) if entry_names else "(empty)"
                 suffix = f" (and {len(data) - 20} more)" if len(data) > 20 else ""
                 return (
-                    f"{path} is a directory, not a file. Contents: "
-                    f"{listing}{suffix}. Use a specific file path instead."
+                    f"{path} is a directory, not a file. Contents: {listing}{suffix}. Use a specific file path instead."
                 )
             if data.get("type") != "file":
                 return f"{path} is not a file (type: {data.get('type')})."
@@ -1725,7 +1752,8 @@ def register(
         left out, their total bytes)``, or the error."""
         import tempfile
 
-        from app.services.sandbox_workspace.repository import ArchiveTooLargeError, narrow_archive
+        from app.services.sandbox_workspace.repository import (
+            ArchiveTooLargeError, narrow_archive)
 
         url = f"{_BASE_URL}/repos/{owner}/{name}/tarball/{_enc(ref)}"
         if err := _common.request_path_error(url):
@@ -1782,7 +1810,9 @@ def register(
         run routed through a relay group gets no history (git would leave from the platform, not the relay)."""
         from app.core.egress import current_route
         from app.llm.base import FileRef
-        from app.services.sandbox_workspace.history import BUNDLE_NAME, HistoryError, make_bundle
+        from app.services.sandbox_workspace.history import (BUNDLE_NAME,
+                                                            HistoryError,
+                                                            make_bundle)
 
         if current_route() is not None:
             return None, " No history: this integration is routed through a relay group, which git cannot use."
@@ -1960,7 +1990,9 @@ def register(
             if prefix:
                 entries = [e for e in entries if str(e.get("path", "")).startswith(prefix)]
             if not entries:
-                return f"No tree entries found for {tree_ref} in {repo}" + (f" under '{prefix}'" if prefix else "") + "."
+                return (
+                    f"No tree entries found for {tree_ref} in {repo}" + (f" under '{prefix}'" if prefix else "") + "."
+                )
             # Same tool-test-endpoint exposure as ref/path above: a non-int
             # count (null, string) must not crash min()/max() - coerce first.
             raw_count = _coerce_int(count)
@@ -2017,9 +2049,7 @@ def register(
                     content="Error: provide either content (text) or file_id (a file of this conversation), not both.",
                     is_error=True,
                 )
-            piped = await read_pipe_file(
-                file_context, file_id, max_bytes=_MAX_COMMIT_BYTES, target="GitHub"
-            )
+            piped = await read_pipe_file(file_context, file_id, max_bytes=_MAX_COMMIT_BYTES, target="GitHub")
             if isinstance(piped, str):
                 return ToolResult(tool_call_id="", content=piped, is_error=True)
             raw_bytes = piped[0]
@@ -2228,8 +2258,15 @@ def register(
             over_count = len(files) + len(delete_paths or []) > _MAX_COMMIT_CHANGES
             if over_count or sum(sizes.values()) > _MAX_COMMIT_CONTENT_BYTES:
                 return await _commit_checkout_in_batches(
-                    repo, message, files, list(delete_paths or []), branch, checkout_note, checkout_record,
-                    checkout_rewrites, keep_record_commit=keep_record_commit,
+                    repo,
+                    message,
+                    files,
+                    list(delete_paths or []),
+                    branch,
+                    checkout_note,
+                    checkout_record,
+                    checkout_rewrites,
+                    keep_record_commit=keep_record_commit,
                 )
         parsed, deletes, change_err = _parse_commit_changes(files, delete_paths)
         if change_err:
@@ -2313,10 +2350,14 @@ def register(
             )
             if err:
                 if resp is not None and resp.status_code == 404:
-                    return f"Error: branch '{branch}' does not exist in {repo}. Create it with create_github_branch first."
-                if resp is not None and resp.status_code == 409 and "empty" in _coerce_str(
-                    _json_object(resp).get("message")
-                ).lower():
+                    return (
+                        f"Error: branch '{branch}' does not exist in {repo}. Create it with create_github_branch first."
+                    )
+                if (
+                    resp is not None
+                    and resp.status_code == 409
+                    and "empty" in _coerce_str(_json_object(resp).get("message")).lower()
+                ):
                     # The Git Data API cannot build on a repository with no
                     # commit; the contents API can make the first one.
                     return (
@@ -2589,8 +2630,7 @@ def register(
                 if entry is None or blocking:
                     near = f" (it has '{twins[0]}', which differs only in case)" if twins else ""
                     return (
-                        f"Error: '{path}' does not exist on branch '{branch}' of {repo}{near}, so it cannot be "
-                        "deleted."
+                        f"Error: '{path}' does not exist on branch '{branch}' of {repo}{near}, so it cannot be deleted."
                     )
                 refusal = _undeletable(entry, path, repo)
                 if refusal:
@@ -2633,7 +2673,9 @@ def register(
                 # Every written path exists with this content, so a cached 404
                 # for one of them is stale all the same.
                 await _forget_cached_404s(headers, owner, name, branch, [path for path, _, _ in writes])
-                no_change = f"No change: branch '{branch}' of {repo} already has this content, so nothing was committed."
+                no_change = (
+                    f"No change: branch '{branch}' of {repo} already has this content, so nothing was committed."
+                )
                 # The branch already holds the checkout's change set: the
                 # record moves to its tip, so it is no longer a change.
                 moved = await _advance_checkout(
@@ -2689,9 +2731,8 @@ def register(
                     "message": message_input,
                     "fileChanges": file_changes,
                 }
-                unknown = (
-                    f"\nWhether branch '{branch}' of {repo} now carries this change is not known. "
-                    + _retry_note("the commit landed", deletes)
+                unknown = f"\nWhether branch '{branch}' of {repo} now carries this change is not known. " + _retry_note(
+                    "the commit landed", deletes
                 )
                 retried = False
                 while True:
@@ -2752,7 +2793,9 @@ def register(
                         if not _signing_unavailable(error_text, kinds):
                             refusal = _graphql_commit_refusal(error_text, kinds, branch, repo, tip)
                             return f"{refusal}{_NO_UNSIGNED_FALLBACK}"
-                        unsigned_reason = "this GitHub server does not offer createCommitOnBranch, the call GitHub signs"
+                        unsigned_reason = (
+                            "this GitHub server does not offer createCommitOnBranch, the call GitHub signs"
+                        )
                     else:
                         return f"Error: GitHub did not return the new commit for {repo}.{unknown}"
             if not new_commit:
@@ -2851,7 +2894,12 @@ def register(
         if checkout_note:
             lines.append(checkout_note)
             moved = await _advance_checkout(
-                checkout_record, "" if keep_record_commit else new_commit, branch, files, delete_paths, checkout_rewrites
+                checkout_record,
+                "" if keep_record_commit else new_commit,
+                branch,
+                files,
+                delete_paths,
+                checkout_rewrites,
             )
             if moved:
                 lines.append(moved)
@@ -2913,8 +2961,12 @@ def register(
             if name_err:
                 return name_err
             resp, err = await _common.safe_request(
-                client, "get", f"{repo_url}/git/ref/heads/{_enc(target)}", _PROVIDER,
-                f"read branch {target} of {repo}", headers=headers,
+                client,
+                "get",
+                f"{repo_url}/git/ref/heads/{_enc(target)}",
+                _PROVIDER,
+                f"read branch {target} of {repo}",
+                headers=headers,
             )
             if err:
                 return f"{err}\nNothing was committed."
@@ -2929,8 +2981,13 @@ def register(
             await _sweep_stale_scratch_branches(client, headers, repo_url, repo, now)
             scratch = _scratch_branch_name(tip, now)
             _, err = await _common.safe_request(
-                client, "post", f"{repo_url}/git/refs", _PROVIDER, f"create scratch branch {scratch} in {repo}",
-                headers=_json_headers(headers), json={"ref": f"refs/heads/{scratch}", "sha": tip},
+                client,
+                "post",
+                f"{repo_url}/git/refs",
+                _PROVIDER,
+                f"create scratch branch {scratch} in {repo}",
+                headers=_json_headers(headers),
+                json={"ref": f"refs/heads/{scratch}", "sha": tip},
             )
             if err:
                 return f"{err}\nThe scratch branch the split commits on could not be made; nothing was committed."
@@ -2939,11 +2996,17 @@ def register(
             try:
                 async with egress_client(timeout=30) as drop_client:
                     await _common.safe_request(
-                        drop_client, "delete", f"{repo_url}/git/refs/heads/{_enc(scratch)}", _PROVIDER,
-                        f"delete scratch branch {scratch} of {repo}", headers=headers,
+                        drop_client,
+                        "delete",
+                        f"{repo_url}/git/refs/heads/{_enc(scratch)}",
+                        _PROVIDER,
+                        f"delete scratch branch {scratch} of {repo}",
+                        headers=headers,
                     )
             except Exception as exc:  # best effort: the next split sweeps it after a day
-                logger.warning("could not delete scratch branch %s of %s: %s", scratch, repo, format_exception_message(exc))
+                logger.warning(
+                    "could not delete scratch branch %s of %s: %s", scratch, repo, format_exception_message(exc)
+                )
 
         # The scratch branch is deleted on every way out (a failed part, a refused
         # move, an exception or a cancelled run included) except one: a move the
@@ -2985,7 +3048,9 @@ def register(
                         + (f" ({signing})" if signing else "")
                     )
                 elif isinstance(result, ToolResult) and result.no_op:
-                    landed.append(f"  {number}. no change (the branch already has it): {_batch_line(batch, batch_deletes)}")
+                    landed.append(
+                        f"  {number}. no change (the branch already has it): {_batch_line(batch, batch_deletes)}"
+                    )
                 else:
                     return (
                         f"Commit {number} of {count} failed, so branch '{target}' of {repo} was not moved and is "
@@ -2997,16 +3062,24 @@ def register(
                 return "\n".join([f"Branch '{target}' of {repo} already has every change:", *landed, checkout_note])
             async with egress_client(timeout=60) as client:
                 resp, err = await _common.safe_request(
-                    client, "get", f"{repo_url}/git/ref/heads/{_enc(target)}", _PROVIDER,
-                    f"re-read branch {target} of {repo}", headers=headers,
+                    client,
+                    "get",
+                    f"{repo_url}/git/ref/heads/{_enc(target)}",
+                    _PROVIDER,
+                    f"re-read branch {target} of {repo}",
+                    headers=headers,
                 )
                 current_object = _json_object(resp).get("object") if not err else None
                 current = _coerce_str(current_object.get("sha")) if isinstance(current_object, dict) else ""
                 if current != tip:
                     return _moved_tip_refusal(target, repo, current)
                 _, err = await _common.safe_request(
-                    client, "patch", f"{repo_url}/git/refs/heads/{_enc(target)}", _PROVIDER,
-                    f"move branch {target} of {repo} to the last split commit", headers=_json_headers(headers),
+                    client,
+                    "patch",
+                    f"{repo_url}/git/refs/heads/{_enc(target)}",
+                    _PROVIDER,
+                    f"move branch {target} of {repo} to the last split commit",
+                    headers=_json_headers(headers),
                     json={"sha": last_commit, "force": False},
                 )
             if err:
@@ -3087,7 +3160,10 @@ def register(
                 "properties": {
                     "repo": {"type": "string", "description": "Repository in format owner/name"},
                     "path": {"type": "string", "description": "File path relative to repo root"},
-                    "branch": {"type": "string", "description": "Branch name (default: the repository's default branch)"},
+                    "branch": {
+                        "type": "string",
+                        "description": "Branch name (default: the repository's default branch)",
+                    },
                     "offset": {"type": "integer", "description": "Character offset to start from (default 0)."},
                     "max_chars": {
                         "type": "integer",
@@ -3113,7 +3189,10 @@ def register(
                 "properties": {
                     "repo": {"type": "string", "description": "Repository in format owner/name"},
                     "path": {"type": "string", "description": "File path relative to repo root"},
-                    "branch": {"type": "string", "description": "Branch, tag or commit SHA (default: the repository's default branch)"},
+                    "branch": {
+                        "type": "string",
+                        "description": "Branch, tag or commit SHA (default: the repository's default branch)",
+                    },
                 },
                 "required": ["repo", "path"],
             },
@@ -3133,7 +3212,10 @@ def register(
                 "type": "object",
                 "properties": {
                     "repo": {"type": "string", "description": "Repository in format owner/name"},
-                    "ref": {"type": "string", "description": "Branch, tag or commit SHA (default: the repository's default branch)"},
+                    "ref": {
+                        "type": "string",
+                        "description": "Branch, tag or commit SHA (default: the repository's default branch)",
+                    },
                     "paths": {
                         "type": "array",
                         "items": {"type": "string"},
@@ -3159,8 +3241,16 @@ def register(
                 "type": "object",
                 "properties": {
                     "repo": {"type": "string", "description": "Repository in format owner/name"},
-                    "ref": {"type": "string", "description": "Branch, tag, or commit SHA (default: the repo's default branch)", "default": ""},
-                    "path": {"type": "string", "description": "Only show entries under this directory prefix (optional)", "default": ""},
+                    "ref": {
+                        "type": "string",
+                        "description": "Branch, tag, or commit SHA (default: the repo's default branch)",
+                        "default": "",
+                    },
+                    "path": {
+                        "type": "string",
+                        "description": "Only show entries under this directory prefix (optional)",
+                        "default": "",
+                    },
                     "count": {"type": "integer", "description": "Max entries to show (max 500)", "default": 200},
                 },
                 "required": ["repo"],
@@ -3182,8 +3272,14 @@ def register(
                 "properties": {
                     "repo": {"type": "string", "description": "Repository in format owner/name"},
                     "path": {"type": "string", "description": "File path within the repository (e.g. 'docs/guide.md')"},
-                    "content": {"type": "string", "description": "Full file content as plain text (instead of file_id)"},
-                    "file_id": {"type": "string", "description": "A file of this conversation to commit as-is (instead of content)"},
+                    "content": {
+                        "type": "string",
+                        "description": "Full file content as plain text (instead of file_id)",
+                    },
+                    "file_id": {
+                        "type": "string",
+                        "description": "A file of this conversation to commit as-is (instead of content)",
+                    },
                     "message": {"type": "string", "description": "Git commit message describing the change"},
                     "branch": {
                         "type": "string",

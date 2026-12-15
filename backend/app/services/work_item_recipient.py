@@ -60,11 +60,10 @@ import uuid
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import String, and_, cast, exists, func, or_, select
-from sqlalchemy.dialects.postgresql import JSONB
-
 from app.core.json_sql import when_json_parseable
 from app.core.utils import safe_uuid
+from sqlalchemy import String, and_, cast, exists, func, or_, select
+from sqlalchemy.dialects.postgresql import JSONB
 
 logger = logging.getLogger(__name__)
 
@@ -261,7 +260,8 @@ async def _home_fleet(db: Any, agent: Any) -> Any:
 
 
 def _is_ctem(agent: Any, fleet: Any) -> bool:
-    from app.services.organization.profile import holds_ctem_tools, is_ctem_fleet
+    from app.services.organization.profile import (holds_ctem_tools,
+                                                   is_ctem_fleet)
 
     return holds_ctem_tools(agent) or (
         fleet is not None and is_ctem_fleet(slug=fleet[0], is_builtin=fleet[1], forked_from=fleet[2])
@@ -412,7 +412,8 @@ async def recipient_line(item: dict[str, Any]) -> str | None:
     if not item.get("needs_human"):
         return None
     from app.core.database import async_session
-    from app.services.work_item_decision_reach import inactive_reason, warning_line
+    from app.services.work_item_decision_reach import (inactive_reason,
+                                                       warning_line)
 
     groups = item.get("waits_for_group_ids")
     if groups:

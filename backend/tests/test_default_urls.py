@@ -11,7 +11,6 @@ import ipaddress
 from urllib.parse import urlsplit
 
 import pytest
-
 from app.core.config import Settings
 
 URL_DEFAULTS = ("base_url", "frontend_url", "cors_origins")

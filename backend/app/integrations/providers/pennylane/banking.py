@@ -9,29 +9,13 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from app.integrations.file_delivery import read_pipe_file, uploaded_file_answer
-from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.base import (CallableToolExecutor, FileContext, ToolDefinition,
+                            ToolResult)
 
-from ._common import (
-    CURSOR,
-    DATE_FROM,
-    DATE_TO,
-    LIMIT,
-    PROVIDER,
-    PennylaneContext,
-    categories_label,
-    clamp,
-    definition,
-    filters,
-    id_list,
-    id_schema,
-    ids_schema,
-    line,
-    money,
-    page_footer,
-    ref_label,
-    text,
-    to_date,
-)
+from ._common import (CURSOR, DATE_FROM, DATE_TO, LIMIT, PROVIDER,
+                      PennylaneContext, categories_label, clamp, definition,
+                      filters, id_list, id_schema, ids_schema, line, money,
+                      page_footer, ref_label, text, to_date)
 
 #: Tools that show bank account data: one group a binding can withhold.
 BANK_ACCOUNT_TOOLS = frozenset({"list_pennylane_bank_accounts"})

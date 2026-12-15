@@ -43,10 +43,9 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import and_, select
 
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.models.user import User
     from app.models.video_studio import VideoProject
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 #: The key of a studio user message's metadata holding the scene on screen.
 STUDIO_SCENE_META_KEY = "studio_scene"
@@ -111,8 +110,10 @@ class _Request:
 
 async def _requests(db: AsyncSession, user: User, project: VideoProject) -> tuple[list[_Request], int]:
     from app.models.chat import Conversation, Message
-    from app.services.builtin_tools.conversation_history import listed_message_filter
-    from app.services.chat_messages import message_order_asc, parse_message_metadata
+    from app.services.builtin_tools.conversation_history import \
+        listed_message_filter
+    from app.services.chat_messages import (message_order_asc,
+                                            parse_message_metadata)
     from app.services.workspace_knowledge import private_thread_clause
 
     conversations = list(

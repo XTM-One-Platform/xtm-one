@@ -16,14 +16,16 @@ from collections import OrderedDict
 from types import SimpleNamespace
 from typing import Any
 
-import pytest
-
 import app.integrations.providers.microsoft as ms
+import pytest
 from app.core.security import encrypt_value
 from app.integrations.providers.microsoft import build_tools, mail
-from app.integrations.providers.microsoft._outlook import _extract_signature_block, signature_block
+from app.integrations.providers.microsoft._outlook import (
+    _extract_signature_block, signature_block)
 from app.services import email_signatures
-from app.services.email_signatures import EmailSignature, SignatureUnavailableError, read_signature
+from app.services.email_signatures import (EmailSignature,
+                                           SignatureUnavailableError,
+                                           read_signature)
 from app.tools.base import CallableToolExecutor, ToolCall
 
 INTEGRATION_ID = uuid.uuid4()
@@ -51,7 +53,10 @@ class _Db:
 
 def _integration(provider: str = "fake_signatures", key: str | None = "key") -> SimpleNamespace:
     return SimpleNamespace(
-        id=INTEGRATION_ID, provider=provider, name="Signatures", relay_group_id=None,
+        id=INTEGRATION_ID,
+        provider=provider,
+        name="Signatures",
+        relay_group_id=None,
         api_key_enc=encrypt_value(key) if key else None,
     )
 
@@ -153,7 +158,8 @@ def test_a_whole_document_becomes_the_outlook_signature_block():
 
 def test_a_sent_reply_with_a_flattened_quote_never_lends_that_quote_to_the_signature():
     """The Lightrock leak: a sent reply whose quote was text, its signature read as signature + quote."""
-    from app.integrations.providers.microsoft._outlook import sent_mail_signature
+    from app.integrations.providers.microsoft._outlook import \
+        sent_mail_signature
 
     sent = (
         '<html><body><p>Thanks</p><div id="Signature"><table><tr><td>Sam</td>'
@@ -177,7 +183,10 @@ def test_a_signature_already_in_a_signature_block_keeps_one_block():
     block = signature_block('<div id="x_Signature"><p>Sam</p></div>')
     assert block == '<div id="Signature"><p>Sam</p></div>'
     assert signature_block("") == signature_block("<p>  </p>") == ""
-    assert signature_block('<img src="https://cdn/logo.png">') == '<div id="Signature"><img src="https://cdn/logo.png"/></div>'
+    assert (
+        signature_block('<img src="https://cdn/logo.png">')
+        == '<div id="Signature"><img src="https://cdn/logo.png"/></div>'
+    )
 
 
 # -- the Outlook mail tools ---------------------------------------------------
@@ -208,7 +217,9 @@ def graph(monkeypatch):
         if url.endswith("/me"):
             return _Ok({"mail": "sam@example.com"}), None
         if "sentitems" in url:
-            return _Ok({"value": [{"body": {"content": f"<html><body><p>Old</p>{SENT_SIGNATURE}</body></html>"}}]}), None
+            return _Ok(
+                {"value": [{"body": {"content": f"<html><body><p>Old</p>{SENT_SIGNATURE}</body></html>"}}]}
+            ), None
         return _Ok({"id": "draft-2"}), None
 
     async def _quiet(*_args, **_kwargs):
@@ -262,7 +273,11 @@ async def test_without_a_signature_integration_a_draft_reply_still_copies_the_se
 async def test_a_new_email_is_signed_only_with_a_signature_integration(graph):
     executor, tools = _executor(_signature_of)
     await executor.execute_tool(
-        ToolCall(id="c1", name="send_microsoft_email", arguments={"to": "alice@example.com", "subject": "Hi", "body": "**Hello**"})
+        ToolCall(
+            id="c1",
+            name="send_microsoft_email",
+            arguments={"to": "alice@example.com", "subject": "Hi", "body": "**Hello**"},
+        )
     )
     (send,) = [kwargs for _m, url, kwargs in graph if url.endswith("/sendMail")]
     content = send["json"]["message"]["body"]["content"]
@@ -273,7 +288,11 @@ async def test_a_new_email_is_signed_only_with_a_signature_integration(graph):
     graph.clear()
     executor, _ = _executor()
     await executor.execute_tool(
-        ToolCall(id="c2", name="send_microsoft_email", arguments={"to": "alice@example.com", "subject": "Hi", "body": "Hello"})
+        ToolCall(
+            id="c2",
+            name="send_microsoft_email",
+            arguments={"to": "alice@example.com", "subject": "Hi", "body": "Hello"},
+        )
     )
     (send,) = [kwargs for _m, url, kwargs in graph if url.endswith("/sendMail")]
     assert "Signature" not in send["json"]["message"]["body"]["content"]
@@ -289,7 +308,9 @@ async def test_a_signature_integration_holding_none_falls_back_for_replies_only(
     )
     assert SENT_SIGNATURE in _patched_body(graph)
     await executor.execute_tool(
-        ToolCall(id="c2", name="create_microsoft_draft_email", arguments={"to": "a@example.com", "subject": "S", "body": "B"})
+        ToolCall(
+            id="c2", name="create_microsoft_draft_email", arguments={"to": "a@example.com", "subject": "S", "body": "B"}
+        )
     )
     (draft,) = [kwargs for m, url, kwargs in graph if m == "post" and url.endswith("/me/messages")]
     assert "Signature" not in draft["json"]["body"]["content"]

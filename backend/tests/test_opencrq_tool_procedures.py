@@ -14,21 +14,18 @@ import json
 from pathlib import Path
 
 import pytest
-
 from app.integrations.providers.opencrq import build_tools
 from app.integrations.providers.opencrq.procedure_manifest import PROCEDURE
 from app.tools.base import CallableToolExecutor
-from scripts.dump_opencrq_tool_procedures import KEYS_SNAPSHOT, SNAPSHOT, render, render_keys
 from tests import app_sources, opencrq_trpc_resolution
-from tests.opencrq_trpc_resolution import (
-    PROVIDER,
-    _definitions,
-    _provider_imports,
-    _provider_modules,
-    called_procedures,
-    tool_input_keys,
-    tool_procedures,
-)
+from tests.opencrq_trpc_resolution import (PROVIDER, _definitions,
+                                           _provider_imports,
+                                           _provider_modules,
+                                           called_procedures, tool_input_keys,
+                                           tool_procedures)
+
+from scripts.dump_opencrq_tool_procedures import (KEYS_SNAPSHOT, SNAPSHOT,
+                                                  render, render_keys)
 
 _PINNED = Path(__file__).with_name("data") / "opencrq_trpc_procedures.json"
 

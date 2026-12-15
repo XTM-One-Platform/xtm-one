@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import uuid
 
-from app.services.sandbox_workspace.checkout import RECORD_NAME, build_record, outside_record_note
-from tests.test_sandbox_workspace_tools import _call, _composite, _put, store  # noqa: F401
+from app.services.sandbox_workspace.checkout import (RECORD_NAME, build_record,
+                                                     outside_record_note)
+from tests.test_sandbox_workspace_tools import (_call,  # noqa: F401
+                                                _composite, _put, store)
 
 
 def _record(path: str = "repo", sub_paths: tuple[str, ...] = ("docs",)):

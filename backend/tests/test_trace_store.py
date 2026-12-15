@@ -1,11 +1,9 @@
 from app.core.config import settings
 from app.services.tracing.local_sink import LocalPGSink
-from app.services.tracing.store import (
-    MirrorTracingSink,
-    build_trace_read_store,
-    build_trace_write_sink,
-    ensure_trace_read_provider_supported,
-)
+from app.services.tracing.store import (MirrorTracingSink,
+                                        build_trace_read_store,
+                                        build_trace_write_sink,
+                                        ensure_trace_read_provider_supported)
 
 
 def test_postgres_trace_store_provider_builds_pg_sink(monkeypatch):

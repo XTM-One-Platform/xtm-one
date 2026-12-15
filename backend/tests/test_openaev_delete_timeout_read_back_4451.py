@@ -10,9 +10,9 @@ from __future__ import annotations
 
 import httpx
 import pytest
-
 from app.integrations.http import format_network_error
-from app.integrations.providers.openaev import build_tools, simulations, testing
+from app.integrations.providers.openaev import (build_tools, simulations,
+                                                testing)
 from app.tools.base import CallableToolExecutor, ToolCall
 
 TOKEN = "https://demo.openaev.io||test-token"

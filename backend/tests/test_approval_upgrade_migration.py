@@ -16,14 +16,13 @@ import urllib.parse
 import uuid
 from pathlib import Path
 
+import app.models as _models  # noqa: F401 — side-effect: register all models
 import pytest
+from app.core.database import Base
+from app.services.hitl_whitelist import resolve_approve_tool_calls
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, OperationalError, ProgrammingError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-
-import app.models as _models  # noqa: F401 — side-effect: register all models
-from app.core.database import Base
-from app.services.hitl_whitelist import resolve_approve_tool_calls
 
 pytestmark = pytest.mark.integration
 
@@ -271,7 +270,8 @@ async def test_the_in_use_query_agrees_with_the_full_read(install, monkeypatch):
     from app.api.v1.platform_settings_helpers import get_platform_settings
     from app.models.agent import Agent
     from app.models.user import User
-    from app.services.tool_approval_usage import approvals_in_use, load_approval_usage
+    from app.services.tool_approval_usage import (approvals_in_use,
+                                                  load_approval_usage)
 
     chat = {"enabled": False}
 
@@ -347,7 +347,9 @@ async def test_the_opt_in_migration_turns_the_column_default_off_and_keeps_every
         await session.commit()
     # The column as j1atc0173 left it on a fresh install.
     async with engine.begin() as conn:
-        await conn.execute(text("ALTER TABLE platform_settings ALTER COLUMN approve_tool_calls_default SET DEFAULT TRUE"))
+        await conn.execute(
+            text("ALTER TABLE platform_settings ALTER COLUMN approve_tool_calls_default SET DEFAULT TRUE")
+        )
 
     for _ in range(2):
         async with engine.begin() as conn:

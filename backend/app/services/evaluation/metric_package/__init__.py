@@ -24,66 +24,34 @@ upstream API change is absorbed here.
 from __future__ import annotations
 
 from app.services.evaluation.metric_package.availability import (
-    MetadataNestedTooDeeplyError,
-    MetricPackageUnavailableError,
-    guard_package_call,
-    metric_suite_version,
-)
+    MetadataNestedTooDeeplyError, MetricPackageUnavailableError,
+    guard_package_call, metric_suite_version)
 from app.services.evaluation.metric_package.catalog import (
-    metric_catalog,
-    performance_catalog,
-    quality_catalog,
-)
+    metric_catalog, performance_catalog, quality_catalog)
 from app.services.evaluation.metric_package.directions import (
-    HIGHER_IS_BETTER,
-    LOWER_IS_BETTER,
-    is_performance_key,
-    is_quality_key,
-    metric_direction,
-    performance_directions,
-    quality_directions,
-)
-from app.services.evaluation.metric_package.entry_view import EntryView, metric_entry_view
-from app.services.evaluation.metric_package.families import (
-    family_is_valid,
-    list_families,
-)
+    HIGHER_IS_BETTER, LOWER_IS_BETTER, is_performance_key, is_quality_key,
+    metric_direction, performance_directions, quality_directions)
+from app.services.evaluation.metric_package.entry_view import (
+    EntryView, metric_entry_view)
+from app.services.evaluation.metric_package.families import (family_is_valid,
+                                                             list_families)
 from app.services.evaluation.metric_package.performance_adapter import (
-    RETRY_COUNT_KEY,
-    ChainInputs,
-    PerformanceConfig,
-    run_performance,
-)
+    RETRY_COUNT_KEY, ChainInputs, PerformanceConfig, run_performance)
 from app.services.evaluation.metric_package.quality_adapter import (
-    QualityConfig,
-    QualityConfigError,
-    build_quality_config,
-    failed_answer_outcomes,
-    normalize_field_scoring_overrides,
-    resolve_declared_vocabulary,
-    run_quality,
-    run_source_text_quality,
-    to_persistable,
-    unscorable_outcomes,
-    validate_field_scoring_overrides,
-)
+    QualityConfig, QualityConfigError, build_quality_config,
+    failed_answer_outcomes, normalize_field_scoring_overrides,
+    resolve_declared_vocabulary, run_quality, run_source_text_quality,
+    to_persistable, unscorable_outcomes, validate_field_scoring_overrides)
 from app.services.evaluation.metric_package.reference_view import (
-    CanonicalBundle,
-    canonical_stix_bundle,
-    reference_key,
-    stix_backend_available,
-)
-from app.services.evaluation.metric_package.results import MetricOutcome, MetricStatus
+    CanonicalBundle, canonical_stix_bundle, reference_key,
+    stix_backend_available)
+from app.services.evaluation.metric_package.results import (MetricOutcome,
+                                                            MetricStatus)
 from app.services.evaluation.metric_package.rollups import (
-    MACRO_CLASSES,
-    MACRO_COUNT_KEYS,
-    POOLED_DENOMINATOR,
-    POOLED_NUMERATOR,
-    is_macro_key,
-    is_pooled_key,
-    macro_f1_from_counts,
-)
-from app.services.evaluation.metric_package.units import metric_unit, performance_units
+    MACRO_CLASSES, MACRO_COUNT_KEYS, POOLED_DENOMINATOR, POOLED_NUMERATOR,
+    is_macro_key, is_pooled_key, macro_f1_from_counts)
+from app.services.evaluation.metric_package.units import (metric_unit,
+                                                          performance_units)
 
 __all__ = [
     "HIGHER_IS_BETTER",

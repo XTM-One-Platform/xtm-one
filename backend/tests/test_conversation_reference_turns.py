@@ -16,29 +16,18 @@ from __future__ import annotations
 import json
 import uuid
 
-import pytest
-
 import app.services.agent_chat as agent_chat_module
+import pytest
 from app.api.v1 import chat as chat_module
 from app.services import conversation_references, mention_dispatch
-from app.services.conversation_references import (
-    CONVERSATION_REFS_META_KEY,
-    ReferencedConversation,
-    ReferenceResolution,
-)
-from tests.test_chat_turn_fanout import (  # noqa: F401
-    _patch_general_chat,
-    fake_rl,
-    fanout_redis,
-    ws_env,
-)
+from app.services.conversation_references import (CONVERSATION_REFS_META_KEY,
+                                                  ReferencedConversation,
+                                                  ReferenceResolution)
+from tests.test_chat_turn_fanout import (_patch_general_chat,  # noqa: F401
+                                         fake_rl, fanout_redis, ws_env)
 from tests.test_chat_web_steering import _send
-from tests.test_mention_turn import (  # noqa: F401
-    B,
-    _mentioned_run,
-    _rest_send,
-    mention_env,
-)
+from tests.test_mention_turn import (B, _mentioned_run,  # noqa: F401
+                                     _rest_send, mention_env)
 
 REFERENCED = uuid.uuid4()
 BRIEF = "[Conversations the user referenced in this message] (brief)"
@@ -80,7 +69,9 @@ def _stored_user_meta(state) -> dict:
 
 
 async def test_a_web_send_stores_its_references_and_every_answering_agent_reads_the_brief(
-    monkeypatch, mention_env, references  # noqa: F811
+    monkeypatch,
+    mention_env,
+    references,  # noqa: F811
 ):
     general_calls: list[dict] = []
 
@@ -111,7 +102,9 @@ async def test_a_web_send_stores_its_references_and_every_answering_agent_reads_
 
 
 async def test_a_web_send_without_references_is_answered_as_before(
-    monkeypatch, mention_env, references  # noqa: F811
+    monkeypatch,
+    mention_env,
+    references,  # noqa: F811
 ):
     general_calls: list[dict] = []
 
@@ -129,7 +122,9 @@ async def test_a_web_send_without_references_is_answered_as_before(
 
 
 async def test_a_rest_send_returns_its_references_and_the_agent_reads_the_brief(
-    monkeypatch, mention_env, references  # noqa: F811
+    monkeypatch,
+    mention_env,
+    references,  # noqa: F811
 ):
     general_calls: list[dict] = []
 

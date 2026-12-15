@@ -21,24 +21,15 @@ from copy import deepcopy
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import (
-    Boolean,
-    DateTime,
-    ForeignKey,
-    Index,
-    Integer,
-    String,
-    Text,
-    event,
-    text,
-)
+from app.core.database import Base
+from app.core.security_options import security_option
+from sqlalchemy import (Boolean, DateTime, ForeignKey, Index, Integer, String,
+                        Text, event)
 from sqlalchemy import inspect as sa_inspect
+from sqlalchemy import text
 from sqlalchemy.dialects.postgresql import JSON, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.orm.attributes import set_committed_value
-
-from app.core.database import Base
-from app.core.security_options import security_option
 
 #: The ``trigger_config`` key an integration-event trigger names its event in.
 #: The former ``event_type`` key is not read (#5257): revision
@@ -117,9 +108,7 @@ def _event_selection(config: Any) -> tuple[Any, ...]:
     return tuple(config.get(key) or None for key in EVENT_SELECTION_KEYS)
 
 
-def settle_event_matching(
-    previous_type: Any, previous_config: Any, trigger_type: Any, config: Any
-) -> Any:
+def settle_event_matching(previous_type: Any, previous_config: Any, trigger_type: Any, config: Any) -> Any:
     """The ``trigger_config`` a save stores, in the matching mode it keeps or takes.
 
     A save keeps the stored trigger's mode through anything that does not
@@ -177,9 +166,7 @@ class Assignment(Base):
         ),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     agent_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("agents.id", ondelete="CASCADE"),
@@ -287,27 +274,21 @@ class Assignment(Base):
     #   NULL  → inherit ALL integration bindings from the parent agent (default).
     #   {}    → explicitly no integrations (the assignment gets zero integration tools).
     #   {...} → custom subset of the agent's integrations.
-    integration_bindings: Mapped[dict | None] = mapped_column(
-        JSON, nullable=True, default=None
-    )
+    integration_bindings: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=None)
 
     # Per-provider tool allow lists for this assignment.
     # Maps provider key → list of tool names (or null to allow all).
     # NULL means no assignment-level restriction (use agent-level scoping only).
     # When set, the effective tools are the INTERSECTION of agent-level and
     # assignment-level allowed tools.
-    integration_allowed_tools: Mapped[dict | None] = mapped_column(
-        JSON, nullable=True, default=None
-    )
+    integration_allowed_tools: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=None)
 
     # Per-group built-in function allow lists for this assignment.
     # Maps built-in tool group id → list of function names (or null to allow
     # all). NULL means no assignment-level restriction; when set, the
     # effective functions are the INTERSECTION with the agent's
     # ``builtin_allowed_tools`` (filtering.merge_tool_allow_lists).
-    builtin_allowed_tools: Mapped[dict | None] = mapped_column(
-        JSON, nullable=True, default=None
-    )
+    builtin_allowed_tools: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=None)
 
     # Integration element bindings: scope this assignment to specific sub-elements
     # within an integration (e.g. specific Teams channels, Slack channels, GitHub repos).
@@ -315,26 +296,20 @@ class Assignment(Base):
     # Each element has: id, name, group, metadata (provider-specific).
     # Example: {"microsoft:teams_channel": [{"id": "team:ch", "name": "General", ...}]}
     # NULL = no element binding (assignment operates on all elements, default).
-    integration_element_bindings: Mapped[dict | None] = mapped_column(
-        JSON, nullable=True, default=None
-    )
+    integration_element_bindings: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=None)
     # The element types whose selection above is a hard boundary on the
     # integration tools rather than prompt guidance, as on the agent.
     # A type the agent enforces is a boundary for its assignments whatever
     # this says: the stricter of the two wins.
     # NULL = every selection is guidance (default, and every existing row).
-    integration_element_enforcement: Mapped[list | None] = mapped_column(
-        JSON, nullable=True, default=None
-    )
+    integration_element_enforcement: Mapped[list | None] = mapped_column(JSON, nullable=True, default=None)
 
     # Unified channel/bot configuration for this assignment.
     # Same structure as Agent.channel_config.
     # NULL = inherit from parent agent (default).
     # {} = explicitly no channels for this assignment.
     # Partial dict = assignment-specific config (must be subset of agent config).
-    channel_config: Mapped[dict | None] = mapped_column(
-        JSON, nullable=True, default=None
-    )
+    channel_config: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=None)
 
     # Runner refinement for this assignment (native OS-control daemons).
     # Non-destructive refinement of the parent agent's runner access (mirrors
@@ -364,9 +339,7 @@ class Assignment(Base):
     #             dropped at resolution time).
     #   []      → explicitly none (the assignment never writes, even if the
     #             agent could).
-    write_knowledge_base_ids: Mapped[list | None] = mapped_column(
-        JSON, nullable=True
-    )
+    write_knowledge_base_ids: Mapped[list | None] = mapped_column(JSON, nullable=True)
 
     # --- Output behavior ---
     # ai_label: Prepend "[AI-generated]" or similar to outgoing messages
@@ -431,9 +404,7 @@ class Assignment(Base):
     # --- Human in the loop ---
     # NULL = inherit from agent.  True/False = explicit override.
     # Resolution: assignment override → agent default → False.
-    human_in_the_loop: Mapped[bool | None] = mapped_column(
-        Boolean, nullable=True, default=None
-    )
+    human_in_the_loop: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=None)
 
     # Custom system prompt for HITL. NULL = use platform default.
     human_in_the_loop_prompt: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -456,9 +427,7 @@ class Assignment(Base):
     # (integration, repo, issue/PR number) is recorded; an incoming event for a
     # target with a live marker is treated as the agent's own echo and skipped.
     # Default OFF — opt-in per assignment. See services/github_echo.py.
-    ignore_self_triggered_events: Mapped[bool] = mapped_column(
-        Boolean, default=False
-    )
+    ignore_self_triggered_events: Mapped[bool] = mapped_column(Boolean, default=False)
 
     # --- Manual trigger parameters ---
     # Defines input parameters shown in the UI when manually triggering.
@@ -487,9 +456,7 @@ class Assignment(Base):
     # assignment. The historical trail (every pause AND resume, with IP) lives
     # in ``audit_logs`` under the ``pause`` / ``resume`` actions; these columns
     # are what the assignment page can render without a join.
-    paused_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    paused_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # One of ``services/assignment_pause.PAUSE_REASONS`` — the machine-readable
     # cause. The actor class is derivable from it (user toggle / agent tool /
     # system quarantine), which is why there is no separate actor column.
@@ -529,28 +496,20 @@ class Assignment(Base):
     # the columns above, KEPT when it is resumed. A failure streak that
     # pauses the assignment counts only the runs created after it, so resuming
     # starts a fresh streak instead of re-pausing on the next failing run.
-    last_paused_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    last_paused_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     execution_count: Mapped[int] = mapped_column(Integer, default=0)
     # Integration events the trigger's filter dropped before any run was
     # created (``services/integration_event_filters.py``). NULL reads as 0.
     events_filtered_count: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
-    last_triggered_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    last_triggered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # When a schedule assignment was last enabled again (resume, re-enable).
     # The cron advances from the later of this and ``last_triggered_at``
     # (``core.utils.schedule_base``), so enabling never fires a run by itself:
     # no catch-up of the occurrences missed while it was off or never ran.
-    schedule_resumed_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    schedule_resumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),
@@ -577,7 +536,6 @@ def _load_trigger_config(target: Assignment, _context: Any) -> None:
 def _refresh_trigger_config(target: Assignment, _context: Any, attrs: Any) -> None:
     if attrs is None or "trigger_config" in attrs or "trigger_type" in attrs:
         _read_stored_trigger_config(target)
-
 
 
 _UNKNOWN = object()
@@ -608,15 +566,11 @@ def _saved_trigger_keeps_its_matching(_mapper: Any, _connection: Any, target: As
     type_history = attrs.trigger_type.history
     if not (config_history.has_changes() or type_history.has_changes()):
         return
-    previous_config = _previous_value(
-        config_history, target.__dict__.get("_stored_trigger_config", _UNKNOWN)
-    )
+    previous_config = _previous_value(config_history, target.__dict__.get("_stored_trigger_config", _UNKNOWN))
     if previous_config is _UNKNOWN:
         return
     previous_type = type_history.deleted[0] if type_history.deleted else target.trigger_type
-    settled = settle_event_matching(
-        previous_type, previous_config, target.trigger_type, target.trigger_config
-    )
+    settled = settle_event_matching(previous_type, previous_config, target.trigger_type, target.trigger_config)
     if settled is not target.trigger_config:
         target.trigger_config = settled
 
@@ -668,9 +622,7 @@ class AssignmentRun(Base):
         ),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     assignment_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("assignments.id", ondelete="CASCADE"),
@@ -733,9 +685,7 @@ class AssignmentRun(Base):
     messages: Mapped[list | None] = mapped_column(JSON, nullable=True)
 
     # Actions taken by the AI during this run
-    actions_taken: Mapped[list | None] = mapped_column(
-        JSON, nullable=True, default=list
-    )
+    actions_taken: Mapped[list | None] = mapped_column(JSON, nullable=True, default=list)
 
     # Result summary
     result_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -743,9 +693,7 @@ class AssignmentRun(Base):
     # --- Observability / usage accounting (OBS-5 / OBS-6) ---
     # Langfuse trace id of the workflow root trace, persisted when tracing
     # is active so the run detail UI can deep-link to the trace.
-    langfuse_trace_id: Mapped[str | None] = mapped_column(
-        String(128), nullable=True
-    )
+    langfuse_trace_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     # Local trace id written to ``llm_traces`` asynchronously — no FK to
     # avoid a race between the synchronous commit and the async dispatcher.
     llm_trace_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -774,9 +722,7 @@ class AssignmentRun(Base):
     # expected to admit structural determinations only, so it must be able to
     # tell them apart.
     failure_cause: Mapped[str | None] = mapped_column(String(48), nullable=True)
-    failure_determination: Mapped[str | None] = mapped_column(
-        String(16), nullable=True
-    )
+    failure_determination: Mapped[str | None] = mapped_column(String(16), nullable=True)
 
     # --- Unfinished completion ---
     # A ``completed`` run whose agent loop stopped before the task was done:
@@ -856,15 +802,9 @@ class AssignmentRun(Base):
     # when it left none (a run with no friction is unchanged).
     frictions_undisposed: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
-    started_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
-    completed_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
 
 
 class AssignmentRunConversationNotice(Base):

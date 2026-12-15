@@ -13,11 +13,12 @@ import json
 
 import httpx
 import pytest
-
 from app.integrations.providers import hubspot
 from app.integrations.providers.hubspot_activity import TOOL_SCOPES
-from app.integrations.providers.hubspot_line_items import format_line_item, line_items_sum
-from app.integrations.providers.hubspot_records import association_label, association_type_text
+from app.integrations.providers.hubspot_line_items import (format_line_item,
+                                                           line_items_sum)
+from app.integrations.providers.hubspot_records import (association_label,
+                                                        association_type_text)
 from app.integrations.providers.hubspot_scope import TOOL_OBJECT_TYPE
 from app.services.integration_tools import _SafeIntegrationExecutor
 from app.services.tool_classification import infer_tool_type

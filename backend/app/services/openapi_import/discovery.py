@@ -28,14 +28,11 @@ from typing import Any
 from urllib.parse import urlparse
 
 import httpx
-
 from app.services.openapi_import.document import SpecDocument
 from app.services.openapi_import.schema import RefResolver, UnresolvedRefError
-from app.services.openapi_import.security import (
-    absolute_url,
-    is_secure_oauth_url,
-    security_scheme_definitions,
-)
+from app.services.openapi_import.security import (absolute_url,
+                                                  is_secure_oauth_url,
+                                                  security_scheme_definitions)
 
 logger = logging.getLogger(__name__)
 
@@ -74,9 +71,7 @@ def discovery_urls(document: SpecDocument, url_base: str | None) -> list[tuple[s
 
 
 def _is_metadata(data: Any) -> bool:
-    return isinstance(data, dict) and bool(
-        data.get("authorization_endpoint") or data.get("token_endpoint")
-    )
+    return isinstance(data, dict) and bool(data.get("authorization_endpoint") or data.get("token_endpoint"))
 
 
 async def _fetch_json(url: str) -> dict[str, Any]:

@@ -14,12 +14,9 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.integrations.providers.openaev import build_tools, simulations
 from app.integrations.providers.openaev._common import (
-    destructive_command_markers,
-    destructive_without_cleanup,
-)
+    destructive_command_markers, destructive_without_cleanup)
 from app.tools.base import CallableToolExecutor, ToolCall
 
 TOKEN = "https://demo.openaev.io||test-token"

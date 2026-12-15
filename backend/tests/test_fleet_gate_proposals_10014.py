@@ -14,17 +14,13 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.api.v1.schemas.fleet import FleetApprovalGatesUpdateRequest
 from app.services.fleet_autonomy import fleet_gates, gated_tool_rules, is_gated
 from app.services.fleet_docs import GATES_MAX, DocGate, clean_structured
-from app.services.fleet_gate_proposals import (
-    GATE_TOOLS_MAX,
-    existing_approvals,
-    propose_gates,
-    removes_a_gate,
-    tool_impact,
-)
+from app.services.fleet_gate_proposals import (GATE_TOOLS_MAX,
+                                               existing_approvals,
+                                               propose_gates, removes_a_gate,
+                                               tool_impact)
 
 
 @pytest.mark.parametrize(

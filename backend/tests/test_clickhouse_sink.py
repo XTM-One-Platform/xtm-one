@@ -4,7 +4,6 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
-
 from app.services.tracing.base import SpanData, TraceData
 from app.services.tracing.clickhouse_sink import ClickHouseSink
 

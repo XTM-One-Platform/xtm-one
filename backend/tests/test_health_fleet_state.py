@@ -13,24 +13,19 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.agent import Agent
 from app.models.fleet import Fleet
-from app.services.fleet_views import (
-    HEALTH_FLEET_AUTOMATION,
-    HEALTH_SETTINGS_ROUTE,
-    AutomationCounts,
-    automation_counts,
-    fleet_automation_counts,
-    fleet_automation_state,
-    health_fleet_counts,
-    health_fleet_starts,
-    opt_in_state,
-)
+from app.services.fleet_views import (HEALTH_FLEET_AUTOMATION,
+                                      HEALTH_SETTINGS_ROUTE, AutomationCounts,
+                                      automation_counts,
+                                      fleet_automation_counts,
+                                      fleet_automation_state,
+                                      health_fleet_counts, health_fleet_starts,
+                                      opt_in_state)
 from app.services.fleets import ensure_fleet_health_check
 from app.services.health.read_only import HEALTH_FLEET_SLUG
 from app.services.health.settings import HealthSettings
+from sqlalchemy.ext.asyncio import AsyncSession
 
 
 def _health_fleet() -> Fleet:
@@ -133,8 +128,10 @@ def test_schedules_off_and_copilot_mode() -> None:
 
 
 def test_the_shipped_documentation_validates_and_names_no_fleet_action() -> None:
-    from app.agents.builtin_fleet_docs import PLATFORM_HEALTH_DOC, PLATFORM_HEALTH_STRUCTURED
-    from app.services.fleet_docs import DOC_SECTIONS, clean_sections, clean_structured
+    from app.agents.builtin_fleet_docs import (PLATFORM_HEALTH_DOC,
+                                               PLATFORM_HEALTH_STRUCTURED)
+    from app.services.fleet_docs import (DOC_SECTIONS, clean_sections,
+                                         clean_structured)
 
     assert set(clean_sections(PLATFORM_HEALTH_DOC)) == set(DOC_SECTIONS)
     parts = clean_structured(PLATFORM_HEALTH_STRUCTURED)

@@ -3,18 +3,13 @@
 from __future__ import annotations
 
 from app.agents.builtin_agents import BUILTIN_ASSIGNMENTS
-from app.agents.gate_answered import (
-    GATE_ANSWERED,
-    GATE_ANSWERED_CONCURRENCY,
-    GATE_ANSWERED_ORDERING_KEY,
-)
-from app.services.assignment_dispatch import (
-    ORDERING_KEY_CONTEXT,
-    assignment_concurrency_cap,
-    resolve_ordering_key,
-    seeded_trigger_config,
-    with_ordering_key,
-)
+from app.agents.gate_answered import (GATE_ANSWERED, GATE_ANSWERED_CONCURRENCY,
+                                      GATE_ANSWERED_ORDERING_KEY)
+from app.services.assignment_dispatch import (ORDERING_KEY_CONTEXT,
+                                              assignment_concurrency_cap,
+                                              resolve_ordering_key,
+                                              seeded_trigger_config,
+                                              with_ordering_key)
 
 
 def _gate_assignments() -> list[dict]:

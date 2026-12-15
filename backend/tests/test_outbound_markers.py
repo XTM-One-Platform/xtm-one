@@ -13,15 +13,13 @@ from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, patch
 
 import pytest
-
 from app.services import outbound_markers
-from app.services.outbound_markers import (
-    has_artifact_marker,
-    markers_as_outbound_links,
-    outbound_text_arguments,
-    send_markers_as_links,
-)
-from app.tools.base import CallableToolExecutor, SendGuard, ToolCall, ToolDefinition
+from app.services.outbound_markers import (has_artifact_marker,
+                                           markers_as_outbound_links,
+                                           outbound_text_arguments,
+                                           send_markers_as_links)
+from app.tools.base import (CallableToolExecutor, SendGuard, ToolCall,
+                            ToolDefinition)
 
 DECK = uuid.uuid4()
 CONVERSATION = uuid.uuid4()

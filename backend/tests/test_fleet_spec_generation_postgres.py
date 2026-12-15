@@ -14,14 +14,13 @@ import uuid
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
-import pytest
-from sqlalchemy import func, select
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
+import pytest
 from app.models.agent import Agent
 from app.models.fleet import Fleet
 from app.models.user import User
 from app.services.builtin_tools.fleets import build_fleet_tools
+from sqlalchemy import func, select
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -60,9 +59,10 @@ _ANSWER = {
 
 @asynccontextmanager
 async def _database():
-    async with scratch_database(
-        "fleetgen", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True
-    ) as db, db.sessions() as session:
+    async with (
+        scratch_database("fleetgen", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True) as db,
+        db.sessions() as session,
+    ):
         yield session
 
 
@@ -111,7 +111,9 @@ async def test_a_fleet_from_one_prompt_is_applied_exported_deleted_and_reapplied
         assert preview.startswith("Generated fleet spec, previewed as a dry run"), preview
         assert "create fleet" in preview and preview.count("create agent") == 4, preview
         assert "llm_model left out" in preview, preview
-        assert (await _count(session, Agent), await _count(session, Fleet)) == before_counts, "generating writes nothing"
+        assert (await _count(session, Agent), await _count(session, Fleet)) == before_counts, (
+            "generating writes nothing"
+        )
 
         spec = _spec_of(preview)
         applied = await _call(alice, "apply_fleet_spec", spec=spec, dry_run=False)

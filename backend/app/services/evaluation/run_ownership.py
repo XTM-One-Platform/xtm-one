@@ -66,11 +66,10 @@ from __future__ import annotations
 
 import uuid
 
+from app.models.evaluation import EvaluationRun
 from sqlalchemy import String, and_, cast, or_, select
 from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
-
-from app.models.evaluation import EvaluationRun
 
 __all__ = [
     "run_owned_by_execution_join",
@@ -83,9 +82,7 @@ __all__ = [
 ]
 
 
-def runs_this_execution_may_touch(
-    execution_id: uuid.UUID, *, repeating_is_harmless: bool
-) -> ColumnElement[bool]:
+def runs_this_execution_may_touch(execution_id: uuid.UUID, *, repeating_is_harmless: bool) -> ColumnElement[bool]:
     """Ownership arm for *execution_id*. Combine with the call site's own filters.
 
     *repeating_is_harmless* is the caller stating what a second write would
@@ -132,18 +129,15 @@ def runs_no_other_live_execution_may_hold(
     Aliased, so a query that already joins ``orchestration_executions`` to the
     owner does not correlate the subquery to that row.
     """
-    from app.models.orchestration import (
-        NON_TERMINAL_EXECUTION_STATES,
-        OrchestrationExecution,
-    )
+    from app.models.orchestration import (NON_TERMINAL_EXECUTION_STATES,
+                                          OrchestrationExecution)
 
     live = aliased(OrchestrationExecution, name="live_execution")
     conditions = [
         live.adapter == "evaluation",
         live.state.in_(NON_TERMINAL_EXECUTION_STATES),
         # ``->>``, as ``is_callback_pending_for_run`` spells it.
-        live.payload.op("->>")("evaluation_id")
-        == cast(EvaluationRun.evaluation_id, String),
+        live.payload.op("->>")("evaluation_id") == cast(EvaluationRun.evaluation_id, String),
     ]
     if execution_id is not None:
         conditions.append(live.id != execution_id)

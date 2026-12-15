@@ -31,33 +31,26 @@ import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.agent import Agent
-from app.models.evaluation import Evaluation, EvaluationPlaceboComparison, EvaluationRun
+from app.models.evaluation import (Evaluation, EvaluationPlaceboComparison,
+                                   EvaluationRun)
 from app.models.evaluation_metric import EvaluationMetric
 from app.services.evaluation.fanout import resolve_effective_models
 from app.services.evaluation.launch import LaunchPlan
-from app.services.evaluation.placebo_arms import (
-    ARM_REAL,
-    MAX_COMPARISON_EXECUTIONS,
-    ComparisonPlan,
-    PlannedRun,
-    placebo_seed,
-    plan_comparison,
-    target_sources,
-    write_tool_sources,
-)
-from app.services.evaluation_placebo import (
-    CHARACTER_MEASURER,
-    MAX_RESCALE_ROUNDS,
-    PlaceboConfig,
-    PlaceboLeakError,
-    build_placebo,
-    parse_placebo_config,
-    placebo_mode_error,
-)
+from app.services.evaluation.placebo_arms import (ARM_REAL,
+                                                  MAX_COMPARISON_EXECUTIONS,
+                                                  ComparisonPlan, PlannedRun,
+                                                  placebo_seed,
+                                                  plan_comparison,
+                                                  target_sources,
+                                                  write_tool_sources)
+from app.services.evaluation_placebo import (CHARACTER_MEASURER,
+                                             MAX_RESCALE_ROUNDS, PlaceboConfig,
+                                             PlaceboLeakError, build_placebo,
+                                             parse_placebo_config,
+                                             placebo_mode_error)
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 #: The metric a comparison's token cost and its estimate read (FR-22).
 TOKENS_METRIC = "performance.tokens.total"
@@ -103,7 +96,8 @@ async def plan_placebo_launch(
     build again in tokens. A model-independent agent gets no arm: no model call
     to influence (FR-3).
     """
-    from app.services.evaluation.placebo_runs import load_placebo_target_sources
+    from app.services.evaluation.placebo_runs import \
+        load_placebo_target_sources
     from app.services.evaluation_engine import evaluation_owner_id
 
     config = parse_placebo_config(evaluation.placebo_config)
@@ -187,7 +181,9 @@ async def plan_placebo_launch(
     return placebo
 
 
-def new_comparison(evaluation: Evaluation, placebo: PlaceboLaunch, *, created_by: uuid.UUID | None) -> EvaluationPlaceboComparison:
+def new_comparison(
+    evaluation: Evaluation, placebo: PlaceboLaunch, *, created_by: uuid.UUID | None
+) -> EvaluationPlaceboComparison:
     """The comparison row of a launch, with its frozen configuration and warnings. Not added.
 
     Every warning is one object with a ``code``: ``sequential_run_mode``, or

@@ -10,7 +10,6 @@ from __future__ import annotations
 from unittest.mock import MagicMock, patch
 
 import pytest
-
 from app.integrations.providers.github import build_tools
 
 _SAFE_REQUEST = "app.integrations.providers.github._common.safe_request"

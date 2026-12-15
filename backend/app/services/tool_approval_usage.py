@@ -29,10 +29,9 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 
+from app.services.hitl_whitelist import agent_asks, install_default_asks
 from sqlalchemy import exists, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.services.hitl_whitelist import agent_asks, install_default_asks
 
 logger = logging.getLogger(__name__)
 
@@ -87,8 +86,7 @@ class ApprovalUsage:
             "general_assistant_available": self.general_assistant_available,
             "general_assistant_asks": self.general_assistant_asks,
             "asking_agents": [
-                {"id": a.id, "name": a.name, "follows_default": a.own is None}
-                for a in self.asking_agents
+                {"id": a.id, "name": a.name, "follows_default": a.own is None} for a in self.asking_agents
             ],
             "agents_following_default": sum(1 for a in self.agents if a.own is None),
             "agents_set_to_ask": sum(1 for a in self.agents if a.own is True),
@@ -177,9 +175,7 @@ async def load_approval_usage(db: AsyncSession) -> ApprovalUsage:
     approvals_enabled, install_default = await _stored_switches(db)
     agents = (
         await db.execute(
-            select(Agent.id, Agent.name, Agent.approve_tool_calls)
-            .where(Agent.enabled.is_(True))
-            .order_by(Agent.name)
+            select(Agent.id, Agent.name, Agent.approve_tool_calls).where(Agent.enabled.is_(True)).order_by(Agent.name)
         )
     ).all()
     return summarize_approval_usage(

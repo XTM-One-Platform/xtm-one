@@ -44,16 +44,11 @@ from typing import Any
 from urllib.parse import parse_qs, quote, urlsplit
 
 import httpx
-
 from app.core.egress import egress_client
 from app.integrations.base import BaseIntegration, OAuthDefaults
-from app.integrations.http import (
-    EmptyBearerTokenError,
-    bearer_auth_headers,
-    format_entity_list,
-    format_pagination_hint,
-    safe_request,
-)
+from app.integrations.http import (EmptyBearerTokenError, bearer_auth_headers,
+                                   format_entity_list, format_pagination_hint,
+                                   safe_request)
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 logger = logging.getLogger(__name__)
@@ -133,9 +128,7 @@ def _encode_path(segment: str) -> str:
 def _ms_to_date(ms: Any) -> str:
     """Render a Feedly epoch-milliseconds timestamp as a UTC date-time."""
     try:
-        return datetime.fromtimestamp(int(ms) / 1000, tz=UTC).strftime(
-            "%Y-%m-%d %H:%M UTC"
-        )
+        return datetime.fromtimestamp(int(ms) / 1000, tz=UTC).strftime("%Y-%m-%d %H:%M UTC")
     except (TypeError, ValueError, OSError, OverflowError):
         return "?"
 
@@ -159,10 +152,7 @@ def _trunc(text: Any, max_len: int = 300) -> str:
 def _article_summary_text(entry: dict) -> str:
     """Best-available short text for an article (Leo summary > summary)."""
     leo = entry.get("leoSummary") or {}
-    sentences = [
-        s.get("text") if isinstance(s, dict) else str(s)
-        for s in (leo.get("sentences") or [])
-    ]
+    sentences = [s.get("text") if isinstance(s, dict) else str(s) for s in (leo.get("sentences") or [])]
     sentences = [s for s in sentences if s]
     if sentences:
         return " ".join(sentences[:2])
@@ -180,8 +170,7 @@ def _format_article(entry: dict) -> str:
     lines = [
         f"{_trunc(entry.get('title'), 140) or '(untitled)'}",
         f"  Source: {origin.get('title') or '?'} | "
-        f"Published: {_ms_to_date(entry.get('published'))}"
-        + (f" | {url}" if url else ""),
+        f"Published: {_ms_to_date(entry.get('published'))}" + (f" | {url}" if url else ""),
         f"  entryId: {entry.get('id', '?')}",
     ]
     summary = _article_summary_text(entry)
@@ -189,9 +178,7 @@ def _format_article(entry: dict) -> str:
         lines.append(f"  Summary: {_trunc(summary, 280)}")
     entities = entry.get("entities") or []
     if entities:
-        shown = ", ".join(
-            f"{e.get('label', '?')} [{e.get('type', '?')}]" for e in entities[:6]
-        )
+        shown = ", ".join(f"{e.get('label', '?')} [{e.get('type', '?')}]" for e in entities[:6])
         extra = f" (+{len(entities) - 6} more)" if len(entities) > 6 else ""
         lines.append(f"  AI entities: {shown}{extra}")
     ioc = entry.get("indicatorsOfCompromise") or {}
@@ -212,9 +199,7 @@ def _format_cve_card(entity: dict) -> str:
         lines.append(f"  {_trunc(desc, 320)}")
     products = entity.get("vulnerableProducts") or {}
     if products:
-        vendors = products.get("vendors") or (
-            [products["vendor"]] if products.get("vendor") else []
-        )
+        vendors = products.get("vendors") or ([products["vendor"]] if products.get("vendor") else [])
         shown_products = ", ".join((products.get("products") or [])[:6])
         lines.append(
             "  Affected: "
@@ -249,12 +234,7 @@ def _format_cve_card(entity: dict) -> str:
         lines.append("  Exploit/patch: " + " | ".join(flags))
     cwes = entity.get("cweIds") or entity.get("cweIdsEstimate") or []
     if cwes:
-        lines.append(
-            "  CWE: "
-            + ", ".join(
-                f"{c.get('cweID', '?')} ({_trunc(c.get('name'), 60)})" for c in cwes[:3]
-            )
-        )
+        lines.append("  CWE: " + ", ".join(f"{c.get('cweID', '?')} ({_trunc(c.get('name'), 60)})" for c in cwes[:3]))
     # "relationhsips" is NOT a typo to fix: some Feedly CVE card payloads
     # really ship the misspelled key, so both spellings are read.
     relationships = entity.get("relationships") or entity.get("relationhsips") or []
@@ -298,10 +278,7 @@ def _summarize_stix_bundle(bundle: dict) -> list[str]:
     for obj in objects:
         obj_type = obj.get("type", "?")
         counts[obj_type] = counts.get(obj_type, 0) + 1
-    lines = [
-        "STIX bundle: "
-        + ", ".join(f"{count} {t}" for t, count in sorted(counts.items()))
-    ]
+    lines = ["STIX bundle: " + ", ".join(f"{count} {t}" for t, count in sorted(counts.items()))]
     observable_types = {
         "ipv4-addr",
         "ipv6-addr",
@@ -329,10 +306,7 @@ def _summarize_stix_bundle(bundle: dict) -> list[str]:
         for report in reports[:8]:
             refs = report.get("external_references") or []
             source_url = next((r.get("url") for r in refs if r.get("url")), "")
-            lines.append(
-                f"  {_trunc(report.get('name'), 120)}"
-                + (f" - {source_url}" if source_url else "")
-            )
+            lines.append(f"  {_trunc(report.get('name'), 120)}" + (f" - {source_url}" if source_url else ""))
         if len(reports) > 8:
             lines.append(f"  (+{len(reports) - 8} more)")
     return lines
@@ -444,9 +418,7 @@ def build_tools(
             if err:
                 return err
             data = resp.json() or {}
-        parts = [
-            f"Connected to Feedly as {data.get('fullName') or data.get('email') or data.get('id', '?')}."
-        ]
+        parts = [f"Connected to Feedly as {data.get('fullName') or data.get('email') or data.get('id', '?')}."]
         details = []
         if data.get("email"):
             details.append(f"email: {data['email']}")
@@ -524,11 +496,7 @@ def build_tools(
                 + (" [archived]" if board.get("tagArchived") else "")
                 + f"\n    streamId: {board.get('id', '?')}"
                 + f"\n    {board.get('totalEntries', 0)} article(s)"
-                + (
-                    f" | last added: {_ms_to_date(board['lastEntryAdded'])}"
-                    if board.get("lastEntryAdded")
-                    else ""
-                )
+                + (f" | last added: {_ms_to_date(board['lastEntryAdded'])}" if board.get("lastEntryAdded") else "")
             )
 
         return format_entity_list(
@@ -568,11 +536,7 @@ def build_tools(
                 f"  {feed.get('label', '(unnamed)')}"
                 + f"\n    streamId: {feed.get('feedId', '?')}"
                 + (f"\n    Watching: {shown}{extra}" if terms else "")
-                + (
-                    f"\n    ~{feed['velocity']} article(s)/day"
-                    if feed.get("velocity")
-                    else ""
-                )
+                + (f"\n    ~{feed['velocity']} article(s)/day" if feed.get("velocity") else "")
             )
 
         return format_entity_list(
@@ -657,22 +621,14 @@ def build_tools(
         lines = [_format_article(entry)]
         topics = entry.get("commonTopics") or []
         if topics:
-            lines.append(
-                "Topics: "
-                + ", ".join(t.get("label", "?") for t in topics[:8])
-            )
+            lines.append("Topics: " + ", ".join(t.get("label", "?") for t in topics[:8]))
         boards = entry.get("categories") or []
         if boards:
-            lines.append(
-                "In folders/boards: "
-                + ", ".join(c.get("label", "?") for c in boards[:8])
-            )
+            lines.append("In folders/boards: " + ", ".join(c.get("label", "?") for c in boards[:8]))
         ioc = entry.get("indicatorsOfCompromise") or {}
         mentions = ioc.get("mentions") or []
         if mentions:
-            shown = ", ".join(
-                f"{m.get('text', '?')} ({m.get('type', '?')})" for m in mentions[:15]
-            )
+            shown = ", ".join(f"{m.get('text', '?')} ({m.get('type', '?')})" for m in mentions[:15])
             extra = f" (+{len(mentions) - 15} more)" if len(mentions) > 15 else ""
             lines.append(f"IoCs mentioned: {shown}{extra}")
         nav = entry.get("attackNavigator") or {}
@@ -713,19 +669,14 @@ def build_tools(
         severity = str(severity or "").strip().upper()
         if severity:
             if severity not in _SEARCH_SEVERITIES:
-                return (
-                    "Error: severity must be one of "
-                    f"{', '.join(sorted(_SEARCH_SEVERITIES))}."
-                )
+                return f"Error: severity must be one of {', '.join(sorted(_SEARCH_SEVERITIES))}."
             layers.append({"type": "security", "severities": [severity]})
         language = str(language or "").strip().lower()
         if language:
             layers.append({"type": "language", "languages": [language]})
         body: dict[str, Any] = {"layers": layers}
         if stream_ids:
-            body["source"] = {
-                "items": [{"type": "stream", "id": s} for s in stream_ids]
-            }
+            body["source"] = {"items": [{"type": "stream", "id": s} for s in stream_ids]}
         params: dict[str, Any] = {"count": max(1, min(int(count or 10), _MAX_ARTICLE_COUNT))}
         newer_than = _hours_to_newer_than(newer_than_hours)
         if newer_than is not None:
@@ -779,21 +730,13 @@ def build_tools(
             if err:
                 return err
             data = resp.json() or {}
-        entities = (
-            data
-            if isinstance(data, list)
-            else data.get("entities") or data.get("items") or []
-        )
+        entities = data if isinstance(data, list) else data.get("entities") or data.get("items") or []
 
         def _fmt(entity: dict) -> str:
             return (
                 f"  {entity.get('label', '(unnamed)')} [{entity.get('type', '?')}]"
                 f"\n    entityId: {entity.get('id', '?')}"
-                + (
-                    f"\n    {_trunc(entity.get('description'), 140)}"
-                    if entity.get("description")
-                    else ""
-                )
+                + (f"\n    {_trunc(entity.get('description'), 140)}" if entity.get("description") else "")
             )
 
         return format_entity_list(
@@ -835,9 +778,7 @@ def build_tools(
         stats = entity.get("stats") or {}
         refs = stats.get("referenceEntries") or {}
         if refs:
-            ref_counts = ", ".join(
-                f"{len(v)} {k}" for k, v in refs.items() if isinstance(v, list) and v
-            )
+            ref_counts = ", ".join(f"{len(v)} {k}" for k, v in refs.items() if isinstance(v, list) and v)
             if ref_counts:
                 lines.append(f"References: {ref_counts}")
         return "\n".join(lines)
@@ -853,10 +794,7 @@ def build_tools(
         """Bulk entity/CVE metadata lookup (up to 100 ids in one call)."""
         entity_ids = [str(e).strip() for e in (entity_ids or []) if str(e or "").strip()]
         if not entity_ids:
-            return (
-                "Error: entity_ids is required (a list of Feedly entity ids "
-                "and/or CVE ids, max 100)."
-            )
+            return "Error: entity_ids is required (a list of Feedly entity ids and/or CVE ids, max 100)."
         if len(entity_ids) > _MAX_ENTITY_IDS:
             return f"Error: at most {_MAX_ENTITY_IDS} entity ids per call."
         async with _client(timeout=60) as client:
@@ -904,16 +842,12 @@ def build_tools(
             )
         interval = str(interval or "FOREVER").strip().upper()
         if interval not in _RELATIONSHIP_INTERVALS:
-            return (
-                "Error: interval must be one of "
-                f"{', '.join(_RELATIONSHIP_INTERVALS)}."
-            )
+            return f"Error: interval must be one of {', '.join(_RELATIONSHIP_INTERVALS)}."
         async with _client(timeout=60) as client:
             resp, err = await safe_request(
                 client,
                 "get",
-                f"{FEEDLY_API}/v3/ml/relationships/{entity_type}/"
-                f"{_encode_path(entity_id)}",
+                f"{FEEDLY_API}/v3/ml/relationships/{entity_type}/{_encode_path(entity_id)}",
                 _PROVIDER,
                 f"get {entity_type} relationships",
                 headers=headers,
@@ -932,11 +866,7 @@ def build_tools(
             label = entity.get("label", "?")
             eid = entity.get("id", "")
             count = item.get("count") or item.get("articleCount")
-            return (
-                f"  {label}"
-                + (f" - {count} article(s)" if count is not None else "")
-                + (f" [{eid}]" if eid else "")
-            )
+            return f"  {label}" + (f" - {count} article(s)" if count is not None else "") + (f" [{eid}]" if eid else "")
 
         for key, noun in (
             ("actors", "Threat actors"),
@@ -961,10 +891,7 @@ def build_tools(
                     + (f" - trend: {ttp['trend']}" if ttp.get("trend") else "")
                     + (
                         " - mitigations: "
-                        + ", ".join(
-                            f"{m.get('mitreId', '?')} {m.get('label', '')}".strip()
-                            for m in mitigations[:3]
-                        )
+                        + ", ".join(f"{m.get('mitreId', '?')} {m.get('label', '')}".strip() for m in mitigations[:3])
                         if mitigations
                         else ""
                     )
@@ -973,8 +900,7 @@ def build_tools(
                 lines.append(f"  (+{len(ttps) - 15} more)")
         if len(lines) == 1:
             return (
-                f"No relationships found for {entity_type} {entity_id} "
-                f"in interval {interval}. Try interval='FOREVER'."
+                f"No relationships found for {entity_type} {entity_id} in interval {interval}. Try interval='FOREVER'."
             )
         return "\n".join(lines)
 
@@ -1021,10 +947,7 @@ def build_tools(
             next_token = _parse_link_continuation(resp.headers.get("Link", ""))
         lines = _summarize_stix_bundle(bundle)
         if not lines:
-            return (
-                f"No IoCs found in stream {stream_id} for this window. "
-                "Try a larger newer_than_hours."
-            )
+            return f"No IoCs found in stream {stream_id} for this window. Try a larger newer_than_hours."
         out = "\n".join(lines)
         out += format_pagination_hint(next_token or None, param_name="continuation")
         return out
@@ -1036,10 +959,7 @@ def build_tools(
         """Threat Landscape dashboard: trending CVEs, attackers, or new malware."""
         kind = str(kind or "vulnerabilities").strip().lower()
         if kind not in {"vulnerabilities", "threat_actors", "new_malware"}:
-            return (
-                "Error: kind must be 'vulnerabilities', 'threat_actors', "
-                "or 'new_malware'."
-            )
+            return "Error: kind must be 'vulnerabilities', 'threat_actors', or 'new_malware'."
         if kind == "vulnerabilities":
             url = f"{FEEDLY_API}/v3/memes/vulnerabilities/en"
             params: dict[str, Any] = {"count": max(1, min(int(count or 10), 25))}
@@ -1071,11 +991,7 @@ def build_tools(
                 return (
                     f"  #{meme.get('rank', '?')} {meme.get('label', '?')}"
                     + (f" | CVSS {meta['cvss']}" if meta.get("cvss") else "")
-                    + (
-                        f" | vendor: {', '.join(meta['vendors'][:3])}"
-                        if meta.get("vendors")
-                        else ""
-                    )
+                    + (f" | vendor: {', '.join(meta['vendors'][:3])}" if meta.get("vendors") else "")
                     + (f"\n    {_trunc(summary[0], 220)}" if summary else "")
                     + f"\n    {len(meme.get('items') or [])} related article(s)"
                 )
@@ -1101,11 +1017,7 @@ def build_tools(
         return format_entity_list(
             items,
             _fmt_trend,
-            noun=(
-                "trending threat actor"
-                if kind == "threat_actors"
-                else "trending new malware"
-            ),
+            noun=("trending threat actor" if kind == "threat_actors" else "trending new malware"),
             empty_msg=f"No trending {kind.replace('_', ' ')} right now.",
         )
 
@@ -1132,9 +1044,7 @@ def build_tools(
         sort_order = str(sort_order or "desc").strip().lower()
         if sort_order not in {"asc", "desc"}:
             return "Error: sort_order must be 'asc' or 'desc'."
-        layers: list[dict[str, Any]] = [
-            {"filters": [{"field": "period", "value": {"type": period}}]}
-        ]
+        layers: list[dict[str, Any]] = [{"filters": [{"field": "period", "value": {"type": period}}]}]
         # Boolean signal filters live in ONE layer so they are OR'd together
         # (filters within a layer are OR'd, layers are AND'd).
         signal_filters = [
@@ -1152,13 +1062,7 @@ def build_tools(
         if trending:
             layers.append({"filters": [{"field": "trending", "value": True}]})
         if cvss_min and float(cvss_min) > 0:
-            layers.append(
-                {
-                    "filters": [
-                        {"field": "cvssScore", "value": {"gte": float(cvss_min)}}
-                    ]
-                }
-            )
+            layers.append({"filters": [{"field": "cvssScore", "value": {"gte": float(cvss_min)}}]})
         body: dict[str, Any] = {
             "layers": layers,
             "sort": {"field": sort_field, "order": sort_order},
@@ -1238,11 +1142,7 @@ def build_tools(
 
         def _fmt_attack(attack: dict) -> str:
             victim = attack.get("victim") or {}
-            victim_label = (
-                victim.get("label")
-                or victim.get("name")
-                or attack.get("victimName", "?")
-            )
+            victim_label = victim.get("label") or victim.get("name") or attack.get("victimName", "?")
             actor = attack.get("threatActor") or attack.get("actor") or {}
             malware = attack.get("malwareFamily") or attack.get("malware") or {}
             parts = [f"  {victim_label}"]
@@ -1259,9 +1159,7 @@ def build_tools(
                 details.append(f"country: {attack['victimCountry']}")
             if attack.get("victimIndustry"):
                 industry = attack["victimIndustry"]
-                label = (
-                    industry.get("label") if isinstance(industry, dict) else industry
-                )
+                label = industry.get("label") if isinstance(industry, dict) else industry
                 if label:
                     details.append(f"industry: {label}")
             date = attack.get("date") or attack.get("attackDate")
@@ -1297,15 +1195,10 @@ def build_tools(
         period = str(period or "Last6Months").strip()
         if period not in _TREND_PERIODS:
             return f"Error: period must be one of {', '.join(_TREND_PERIODS)}."
-        growth_stages = [
-            str(g).strip().capitalize() for g in (growth_stages or []) if str(g).strip()
-        ]
+        growth_stages = [str(g).strip().capitalize() for g in (growth_stages or []) if str(g).strip()]
         invalid = [g for g in growth_stages if g not in _TREND_GROWTH_STAGES]
         if invalid:
-            return (
-                "Error: growth_stages values must be among "
-                f"{', '.join(_TREND_GROWTH_STAGES)}."
-            )
+            return f"Error: growth_stages values must be among {', '.join(_TREND_GROWTH_STAGES)}."
         sizes = [str(s).strip().capitalize() for s in (sizes or []) if str(s).strip()]
         invalid = [s for s in sizes if s not in _TREND_SIZES]
         if invalid:
@@ -1342,11 +1235,7 @@ def build_tools(
             if err:
                 return err
             data = resp.json() or {}
-        trends = (
-            data
-            if isinstance(data, list)
-            else data.get("trends") or data.get("items") or []
-        )
+        trends = data if isinstance(data, list) else data.get("trends") or data.get("items") or []
 
         def _fmt_trend(trend: dict) -> str:
             entity = trend.get("entity") or trend
@@ -1358,16 +1247,8 @@ def build_tools(
             return (
                 f"  {entity.get('label', '(unnamed)')}"
                 + (f" ({' | '.join(details)})" if details else "")
-                + (
-                    f"\n    entityId: {entity.get('id')}"
-                    if entity.get("id")
-                    else ""
-                )
-                + (
-                    f"\n    {_trunc(entity.get('description'), 180)}"
-                    if entity.get("description")
-                    else ""
-                )
+                + (f"\n    entityId: {entity.get('id')}" if entity.get("id") else "")
+                + (f"\n    {_trunc(entity.get('description'), 180)}" if entity.get("description") else "")
             )
 
         return format_entity_list(
@@ -1390,9 +1271,7 @@ def build_tools(
         stream_ids = [str(s).strip() for s in (stream_ids or []) if str(s or "").strip()]
         body: dict[str, Any] = {"query": question}
         if stream_ids:
-            body["source"] = {
-                "items": [{"type": "stream", "id": s} for s in stream_ids]
-            }
+            body["source"] = {"items": [{"type": "stream", "id": s} for s in stream_ids]}
         entity_id = str(entity_id or "").strip()
         if entity_id:
             # Unlike /v3/entities/{id} (which accepts plain CVE ids), Ask AI
@@ -1468,11 +1347,7 @@ def build_tools(
                 + (f" <{user['email']}>" if user.get("email") else "")
                 + f" - role: {user.get('role', '?')}"
                 + (" [admin]" if user.get("isAdmin") else "")
-                + (
-                    f" | last active: {_ms_to_date(user['lastActivity'])}"
-                    if user.get("lastActivity")
-                    else ""
-                )
+                + (f" | last active: {_ms_to_date(user['lastActivity'])}" if user.get("lastActivity") else "")
             )
 
         return format_entity_list(
@@ -1540,16 +1415,12 @@ def build_tools(
         board_stream_id = str(board_stream_id or "").strip()
         entry_id = str(entry_id or "").strip()
         if not board_stream_id or not entry_id:
-            return (
-                "Error: board_stream_id (from list_feedly_boards) and entry_id "
-                "are both required."
-            )
+            return "Error: board_stream_id (from list_feedly_boards) and entry_id are both required."
         async with _client() as client:
             _resp, err = await safe_request(
                 client,
                 "delete",
-                f"{FEEDLY_API}/v3/tags/{_encode_path(board_stream_id)}/"
-                f"{_encode_path(entry_id)}",
+                f"{FEEDLY_API}/v3/tags/{_encode_path(board_stream_id)}/{_encode_path(entry_id)}",
                 _PROVIDER,
                 "remove article from board",
                 headers=headers,
@@ -1573,23 +1444,17 @@ def build_tools(
     executor.register("lookup_feedly_entity", lookup_feedly_entity)
     executor.register("get_feedly_cve", get_feedly_cve)
     executor.register("get_feedly_entities", get_feedly_entities)
-    executor.register(
-        "get_feedly_entity_relationships", get_feedly_entity_relationships
-    )
+    executor.register("get_feedly_entity_relationships", get_feedly_entity_relationships)
     executor.register("get_feedly_stream_iocs", get_feedly_stream_iocs)
     executor.register("get_feedly_trending_threats", get_feedly_trending_threats)
-    executor.register(
-        "query_feedly_vulnerability_dashboard", query_feedly_vulnerability_dashboard
-    )
+    executor.register("query_feedly_vulnerability_dashboard", query_feedly_vulnerability_dashboard)
     executor.register("query_feedly_cyberattacks", query_feedly_cyberattacks)
     executor.register("get_feedly_emerging_trends", get_feedly_emerging_trends)
     executor.register("ask_feedly_ai", ask_feedly_ai)
     executor.register("list_feedly_team_users", list_feedly_team_users)
     executor.register("add_feedly_article_to_board", add_feedly_article_to_board)
     executor.register("annotate_feedly_article", annotate_feedly_article)
-    executor.register(
-        "remove_feedly_article_from_board", remove_feedly_article_from_board
-    )
+    executor.register("remove_feedly_article_from_board", remove_feedly_article_from_board)
 
     return [
         ToolDefinition(
@@ -1673,10 +1538,7 @@ def build_tools(
                     "newer_than_hours": {
                         "type": "number",
                         "default": 0,
-                        "description": (
-                            "Only articles from the last N hours (0 = no filter; "
-                            "max 744 = 31 days)"
-                        ),
+                        "description": ("Only articles from the last N hours (0 = no filter; max 744 = 31 days)"),
                     },
                     "continuation": {
                         "type": "string",
@@ -1736,8 +1598,7 @@ def build_tools(
                         "type": "array",
                         "items": {"type": "string"},
                         "description": (
-                            "Feedly entity ids to match, e.g. "
-                            "'nlp/f/entity/gz:ta:UUID' (use search_feedly_entities)"
+                            "Feedly entity ids to match, e.g. 'nlp/f/entity/gz:ta:UUID' (use search_feedly_entities)"
                         ),
                     },
                     "stream_ids": {
@@ -1765,10 +1626,7 @@ def build_tools(
                     "newer_than_hours": {
                         "type": "number",
                         "default": 0,
-                        "description": (
-                            "Only articles from the last N hours (0 = no filter; "
-                            "max 744 = 31 days)"
-                        ),
+                        "description": ("Only articles from the last N hours (0 = no filter; max 744 = 31 days)"),
                     },
                     "continuation": {
                         "type": "string",
@@ -1797,8 +1655,7 @@ def build_tools(
                     "query": {
                         "type": "string",
                         "description": (
-                            "Name or keyword to resolve, e.g. 'Scattered Spider', "
-                            "'Log4Shell', 'Microsoft'"
+                            "Name or keyword to resolve, e.g. 'Scattered Spider', 'Log4Shell', 'Microsoft'"
                         ),
                     },
                     "count": {
@@ -1831,8 +1688,7 @@ def build_tools(
                     "entity_id": {
                         "type": "string",
                         "description": (
-                            "Feedly entity id from search_feedly_entities, or a "
-                            "CVE id like 'CVE-2021-26084'"
+                            "Feedly entity id from search_feedly_entities, or a CVE id like 'CVE-2021-26084'"
                         ),
                     },
                     "with_stats": {
@@ -1867,10 +1723,7 @@ def build_tools(
                     "with_stats": {
                         "type": "boolean",
                         "default": False,
-                        "description": (
-                            "Include references (vendor advisories, TI reports) "
-                            "and chatter stats"
-                        ),
+                        "description": ("Include references (vendor advisories, TI reports) and chatter stats"),
                     },
                 },
                 "required": ["cve_id"],
@@ -1920,24 +1773,18 @@ def build_tools(
                     "entity_type": {
                         "type": "string",
                         "description": (
-                            "Whether the entity is a threat actor or malware: "
-                            "'actor' or 'malware' (case-insensitive)"
+                            "Whether the entity is a threat actor or malware: 'actor' or 'malware' (case-insensitive)"
                         ),
                     },
                     "entity_id": {
                         "type": "string",
-                        "description": (
-                            "Feedly entity id, e.g. 'nlp/f/entity/gz:ta:...' or "
-                            "'nlp/f/entity/gz:mal:...'"
-                        ),
+                        "description": ("Feedly entity id, e.g. 'nlp/f/entity/gz:ta:...' or 'nlp/f/entity/gz:mal:...'"),
                     },
                     "interval": {
                         "type": "string",
                         "default": "FOREVER",
                         "description": (
-                            "Evidence time window: "
-                            + ", ".join(_RELATIONSHIP_INTERVALS)
-                            + " (case-insensitive)"
+                            "Evidence time window: " + ", ".join(_RELATIONSHIP_INTERVALS) + " (case-insensitive)"
                         ),
                     },
                 },
@@ -1963,16 +1810,13 @@ def build_tools(
                     "stream_id": {
                         "type": "string",
                         "description": (
-                            "Stream id from list_feedly_folders / "
-                            "list_feedly_boards / list_feedly_ai_feeds"
+                            "Stream id from list_feedly_folders / list_feedly_boards / list_feedly_ai_feeds"
                         ),
                     },
                     "newer_than_hours": {
                         "type": "number",
                         "default": 24,
-                        "description": (
-                            "Only articles from the last N hours (max 744 = 31 days)"
-                        ),
+                        "description": ("Only articles from the last N hours (max 744 = 31 days)"),
                     },
                     "count": {
                         "type": "integer",
@@ -2082,9 +1926,7 @@ def build_tools(
                     "sort_order": {
                         "type": "string",
                         "default": "desc",
-                        "description": (
-                            "Sort direction: 'asc' or 'desc' (case-insensitive)"
-                        ),
+                        "description": ("Sort direction: 'asc' or 'desc' (case-insensitive)"),
                     },
                     "count": {
                         "type": "integer",
@@ -2129,8 +1971,7 @@ def build_tools(
                     "victim_industry_id": {
                         "type": "string",
                         "description": (
-                            "Feedly industry topic id, e.g. 'nlp/f/topic/4017' "
-                            "(resolve with search_feedly_entities)"
+                            "Feedly industry topic id, e.g. 'nlp/f/topic/4017' (resolve with search_feedly_entities)"
                         ),
                     },
                     "threat_actor": {
@@ -2143,10 +1984,7 @@ def build_tools(
                     },
                     "attack_type": {
                         "type": "string",
-                        "description": (
-                            "Attack type, e.g. 'Ransomware', "
-                            "'DataBreachesAndExfiltration'"
-                        ),
+                        "description": ("Attack type, e.g. 'Ransomware', 'DataBreachesAndExfiltration'"),
                     },
                     "continuation": {
                         "type": "string",
@@ -2254,8 +2092,7 @@ def build_tools(
                         "type": "number",
                         "default": 0,
                         "description": (
-                            "Only consider articles from the last N hours "
-                            "(0 = no filter; max 744 = 31 days)"
+                            "Only consider articles from the last N hours (0 = no filter; max 744 = 31 days)"
                         ),
                     },
                 },
@@ -2289,9 +2126,7 @@ def build_tools(
                 "properties": {
                     "board_stream_id": {
                         "type": "string",
-                        "description": (
-                            "Board stream id, e.g. 'enterprise/acme/tag/UUID'"
-                        ),
+                        "description": ("Board stream id, e.g. 'enterprise/acme/tag/UUID'"),
                     },
                     "entry_id": {
                         "type": "string",
@@ -2341,9 +2176,7 @@ def build_tools(
                 "properties": {
                     "board_stream_id": {
                         "type": "string",
-                        "description": (
-                            "Board stream id, e.g. 'enterprise/acme/tag/UUID'"
-                        ),
+                        "description": ("Board stream id, e.g. 'enterprise/acme/tag/UUID'"),
                     },
                     "entry_id": {
                         "type": "string",

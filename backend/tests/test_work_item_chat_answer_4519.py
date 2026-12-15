@@ -5,7 +5,6 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.services import work_item_chat_answer as chat_answer
 from app.services.builtin_tools import decision_chat_answer
 from app.services.decision_router import SURFACES

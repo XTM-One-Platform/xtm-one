@@ -85,7 +85,8 @@ import logging
 from collections.abc import Sequence
 from typing import Any
 
-from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult, finalize_turn_calls
+from app.tools.base import (CallableToolExecutor, ToolDefinition, ToolResult,
+                            finalize_turn_calls)
 
 logger = logging.getLogger(__name__)
 
@@ -93,7 +94,8 @@ TOOL_NAME = "ctem_relevance_score"
 
 
 def _weights() -> tuple[dict[str, int], int]:
-    from app.agents.builtin_agents import CTEM_RELEVANCE_MIN_SCORE, CTEM_RELEVANCE_WEIGHTS
+    from app.agents.builtin_agents import (CTEM_RELEVANCE_MIN_SCORE,
+                                           CTEM_RELEVANCE_WEIGHTS)
 
     return CTEM_RELEVANCE_WEIGHTS, CTEM_RELEVANCE_MIN_SCORE
 
@@ -172,7 +174,8 @@ def search_bound(bindings: Any) -> bool:
         return False
     try:
         from app.api.v1.integration_catalog import PROVIDER_CATALOG
-        from app.services.fleet_capability_slots import bound_ids, providers_for
+        from app.services.fleet_capability_slots import (bound_ids,
+                                                         providers_for)
 
         held = {provider for provider, ids in bound_ids(bindings).items() if ids}
         return bool(held & providers_for("search_engine", PROVIDER_CATALOG))

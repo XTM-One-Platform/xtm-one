@@ -76,7 +76,9 @@ class Shape:
     def words(self) -> str:
         """``8 pages of 9 CPUs, a 30.0 GiB memory ceiling``."""
         said = f"{self.pages} page{'s' if self.pages != 1 else ''} of {self.cpus} CPU{'s' if self.cpus != 1 else ''}"
-        return said + (f", a {self.memory_mib / 1024:.1f} GiB memory ceiling" if self.memory_mib else ", no memory ceiling known")
+        return said + (
+            f", a {self.memory_mib / 1024:.1f} GiB memory ceiling" if self.memory_mib else ", no memory ceiling known"
+        )
 
 
 class Missed(NamedTuple):
@@ -222,10 +224,9 @@ async def estimate_errors(db: Any, quality: str, *, shape: Shape, costs_from: st
     renders at *quality*, newest first, filtered in the database and read for what an error is made of only: the
     model, the shape and the history it was priced from in its ``preflight``, the pages and CPUs it drew on in its
     ``measured`` - each row checked again as it is read."""
-    from sqlalchemy import func, select
-
     from app.models.video_studio import JOB_READY, VideoRender
     from app.services.video_studio.render_preflight import ESTIMATE_MODEL
+    from sqlalchemy import func, select
 
     recorded, drew = VideoRender.preflight, VideoRender.measured
     rows = (
@@ -266,7 +267,12 @@ async def estimate_errors(db: Any, quality: str, *, shape: Shape, costs_from: st
     for row in rows:
         render_id, pages, cpus, reused, inherited, ranges, total, inserts, pace, contention = row[:10]
         model, kept_shape, priced, raw_seconds = row[10:]
-        preflight = {"model": _number(model), "shape": kept_shape, "costs_from": priced, "raw_seconds": _number(raw_seconds)}
+        preflight = {
+            "model": _number(model),
+            "shape": kept_shape,
+            "costs_from": priced,
+            "raw_seconds": _number(raw_seconds),
+        }
         measured = {
             "pages": _number(pages),
             "cpus": _number(cpus),
@@ -308,9 +314,8 @@ def _number(value: Any) -> Any:
 async def own_render(db: Any, video_id: object, quality: str) -> OwnRender | None:
     """What the newest whole render of *video_id* at *quality* that timed its scene types measured
     (:class:`OwnRender`); ``None`` when none did."""
-    from sqlalchemy import select
-
     from app.models.video_studio import JOB_READY, VideoRender
+    from sqlalchemy import select
 
     project_id = safe_uuid(str(video_id)) if video_id is not None else None
     if project_id is None:

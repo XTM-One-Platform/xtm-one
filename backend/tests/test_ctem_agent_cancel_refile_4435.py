@@ -17,7 +17,6 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
-
 from app.models.ctem_case import CtemCase
 from app.services import ctem_case_loop as loop
 from app.services import ctem_decision_executor as executor
@@ -82,9 +81,8 @@ async def test_a_persons_cancel_still_holds() -> None:
 
 
 def test_the_stall_clause_leaves_out_a_cancel_of_a_flagged_decision() -> None:
-    from sqlalchemy import String, select
-
     from app.services import ctem_case_stall as stall
+    from sqlalchemy import String, select
 
     clause = stall._cancel_holds(CtemCase.id.cast(String))
     assert executor.FLAG_KEY in _sql(select(CtemCase.id).where(clause))

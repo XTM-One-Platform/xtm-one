@@ -17,11 +17,12 @@ from __future__ import annotations
 
 import uuid
 
+from app.a2a.partner_runs import (partner_fleet_work_items_clause,
+                                  partner_work_items_clause)
+from app.a2a.partner_scope import (PartnerPrincipal, current_partner,
+                                   partner_task_scope)
 from sqlalchemy import ColumnElement
 from sqlalchemy.dialects import postgresql
-
-from app.a2a.partner_runs import partner_fleet_work_items_clause, partner_work_items_clause
-from app.a2a.partner_scope import PartnerPrincipal, current_partner, partner_task_scope
 
 
 def _sql(clause: ColumnElement[bool]) -> str:

@@ -10,7 +10,8 @@ from __future__ import annotations
 
 import base64
 
-from app.services.declarative_http_executor import _AuthParts, _resolve_auth, _with_auth_scheme
+from app.services.declarative_http_executor import (_AuthParts, _resolve_auth,
+                                                    _with_auth_scheme)
 from app.services.openapi_import.document import parse_spec_document
 from app.services.openapi_import.operations import analyze_spec
 from app.services.openapi_import.service import effective_tools

@@ -28,7 +28,6 @@ Revises: a2a9announce1
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-
 from alembic import op
 from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
 
@@ -74,10 +73,7 @@ def upgrade() -> None:
     terminate_lock_holders(conn, _TABLE)
     set_lock_timeout(conn)
     for column in missing:
-        op.execute(
-            f"ALTER TABLE {_TABLE} "
-            f"ADD COLUMN IF NOT EXISTS {column} {_COLUMNS[column]}"
-        )
+        op.execute(f"ALTER TABLE {_TABLE} ADD COLUMN IF NOT EXISTS {column} {_COLUMNS[column]}")
     if "conversation_ref" in missing:
         # Outside the belt above: both take SHARE UPDATE EXCLUSIVE, which
         # blocks neither reads nor writes. NOT VALID first so the ALTER does
@@ -89,9 +85,7 @@ def upgrade() -> None:
             "ON DELETE CASCADE NOT VALID"
         )
         op.execute(f"ALTER TABLE {_TABLE} VALIDATE CONSTRAINT {_FK}")
-        op.execute(
-            f"CREATE INDEX IF NOT EXISTS {_IX} ON {_TABLE} (conversation_ref)"
-        )
+        op.execute(f"CREATE INDEX IF NOT EXISTS {_IX} ON {_TABLE} (conversation_ref)")
 
 
 def downgrade() -> None:

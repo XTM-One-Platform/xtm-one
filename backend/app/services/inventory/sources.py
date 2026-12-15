@@ -30,10 +30,10 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.services.organization.profile import (AGENT_SOURCE_PREFIX,
+                                               OrganizationProfile)
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.services.organization.profile import AGENT_SOURCE_PREFIX, OrganizationProfile
 
 #: The profile lists that carry a row source, with the section key the syncs and the UI use. The software
 #: is no profile list since #5261: the Software entities hold it, with their own origin and sources.

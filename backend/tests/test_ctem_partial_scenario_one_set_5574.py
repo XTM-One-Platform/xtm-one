@@ -17,7 +17,6 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-
 from app.services import ctem_case_loop as case_loop
 from app.services import ctem_validation_scenario as scenario_mod
 from app.services import ctem_validation_window as window_mod

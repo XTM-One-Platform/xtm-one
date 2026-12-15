@@ -39,22 +39,20 @@ and bounded like every unauthenticated surface:
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.v1.schemas.video_studio import PublicVideoResponse
 from app.core.database import get_db
 from app.core.rate_limit import enforce_rate_limit
 from app.core.utils import build_content_disposition
 from app.services.video_studio import media
-from app.services.video_studio.public_links import (
-    DOWNLOADABLE_ASSETS,
-    PUBLIC_ASSETS,
-    current_render,
-    public_file_id,
-    public_video_payload,
-    resolve_public_link,
-)
+from app.services.video_studio.public_links import (DOWNLOADABLE_ASSETS,
+                                                    PUBLIC_ASSETS,
+                                                    current_render,
+                                                    public_file_id,
+                                                    public_video_payload,
+                                                    resolve_public_link)
+from fastapi import (APIRouter, Depends, HTTPException, Request, Response,
+                     status)
+from sqlalchemy.ext.asyncio import AsyncSession
 
 router = APIRouter()
 

@@ -11,17 +11,16 @@ import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-import pytest
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 import app.models  # noqa: F401 - registers every mapper
+import pytest
 from app.api.v1.platform_settings_helpers import get_platform_settings
 from app.core.config import settings
 from app.llm.gateway_provider import FiligranGatewayProvider
 from app.models.llm_config import LLMProviderConfig
 from app.models.user import User
 from app.services import model_catalog_announcements as mca
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -178,7 +177,6 @@ async def test_a_models_list_in_the_environment_is_not_replaced(monkeypatch):
 
         assert (await _gateway_row(sessions)).available_models == ["gpt-5.4"]
         assert gateway.calls == 0
-
 
 
 @pytest.mark.asyncio

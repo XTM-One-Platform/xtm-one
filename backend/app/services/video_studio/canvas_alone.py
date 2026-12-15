@@ -98,14 +98,10 @@ from pathlib import Path
 from typing import Any
 
 from app.core.utils import format_exception_message
-from app.services.video_studio.capture_rate import (
-    CANVAS_FRAMES,
-    CANVAS_SECONDS,
-    COMPOSITED_PREFIX,
-    RUN_GAP,
-    paced_spans,
-    step_at,
-)
+from app.services.video_studio.capture_rate import (CANVAS_FRAMES,
+                                                    CANVAS_SECONDS,
+                                                    COMPOSITED_PREFIX, RUN_GAP,
+                                                    paced_spans, step_at)
 
 logger = logging.getLogger(__name__)
 
@@ -717,7 +713,8 @@ def tap_script(
     """The script every document of a take runs first (:data:`_TAP_JS`): its canvases copied at most *fps* times a
     second at pixel ratio *ratio* (at most the page's own) and JPEG *quality* on *encoders* threads, named by
     *name_js* (``capture._NAME_JS``, as the take's log names elements)."""
-    from app.services.video_studio.page_settle import MIN_CANVAS_SIDE, MOST_CANVASES
+    from app.services.video_studio.page_settle import (MIN_CANVAS_SIDE,
+                                                       MOST_CANVASES)
 
     values = {
         "__FPS__": str(int(fps)),
@@ -1442,7 +1439,8 @@ def moved_rate(run: AloneRun, frames: Sequence[tuple[float, str]], *, workdir: s
     frames), a second. A screencast handing over a frame at the take's rate while the canvas changed on one of two
     counted as painted at its rate (#9266, investigate step 6: canvas moved at 14.1 fps, kept "painted at its rate");
     *greys* keeps the frames read, by name."""
-    from app.services.video_studio.capture_rate import MOVING_SHARE, moved_share
+    from app.services.video_studio.capture_rate import (MOVING_SHARE,
+                                                        moved_share)
 
     times = [t for t, _name in frames]
     first = max(bisect.bisect_left(times, run.start - 1e-6) - 1, 0)
@@ -1488,7 +1486,8 @@ def composite(
     copies *alone* the screencast fell short on composited in (see the module's docstring), at *fps*. *pixel_ratio*
     is the frames' device px a CSS px; *offsets* the window's scroll offset each painted frame stood at; *skips* the
     copies the page skipped, every encoder behind (``Tap.skips``), said on the run or the step they fell in."""
-    from app.services.video_studio.scroll_pacing import PAINTED_ENOUGH, FrameWriter
+    from app.services.video_studio.scroll_pacing import (PAINTED_ENOUGH,
+                                                         FrameWriter)
 
     frames = sorted(painted)
     if not alone or not frames:

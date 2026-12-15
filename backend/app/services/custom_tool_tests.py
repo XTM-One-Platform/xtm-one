@@ -46,7 +46,8 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
+from pydantic import (BaseModel, Field, ValidationError, field_validator,
+                      model_validator)
 from sqlalchemy.ext.asyncio import AsyncSession
 
 #: Most data cases one tool may declare.
@@ -187,8 +188,7 @@ def json_subset_matches(expected: Any, actual: Any) -> bool:
     """
     if isinstance(expected, dict):
         return isinstance(actual, dict) and all(
-            key in actual and json_subset_matches(value, actual[key])
-            for key, value in expected.items()
+            key in actual and json_subset_matches(value, actual[key]) for key, value in expected.items()
         )
     if isinstance(expected, list):
         if not isinstance(actual, list):
@@ -534,8 +534,13 @@ async def run_tool_tests(
         dry_run = bool(case.get("dry_run"))
         if dry_run_only and not dry_run:
             results.append(
-                {"kind": "case", "name": name, "status": "skipped", "dry_run": False,
-                 "message": "Not a dry run: skipped by a dry-run-only run."}
+                {
+                    "kind": "case",
+                    "name": name,
+                    "status": "skipped",
+                    "dry_run": False,
+                    "message": "Not a dry run: skipped by a dry-run-only run.",
+                }
             )
             continue
         inputs = dict(case.get("inputs") or {})
@@ -545,9 +550,7 @@ async def run_tool_tests(
         output: str | None = None
         error: str | None = None
         try:
-            output = await execute_tool_auto(
-                code, inputs, language=language, timeout=timeout, user_id=user_id, db=db
-            )
+            output = await execute_tool_auto(code, inputs, language=language, timeout=timeout, user_id=user_id, db=db)
         except Exception as exc:  # the tool's failure is the case's outcome
             error = _failure_message(exc)
         failures: list[str]
@@ -589,21 +592,34 @@ async def run_tool_tests(
             )
         except Exception as exc:
             results.append(
-                {"kind": "code", "name": "(test code)", "status": "error",
-                 "message": _clip(_failure_message(exc)),
-                 "duration_ms": int((time.monotonic() - code_started) * 1000)}
+                {
+                    "kind": "code",
+                    "name": "(test code)",
+                    "status": "error",
+                    "message": _clip(_failure_message(exc)),
+                    "duration_ms": int((time.monotonic() - code_started) * 1000),
+                }
             )
         else:
             parsed = parse_harness_output(output)
             if parsed is None:
                 results.append(
-                    {"kind": "code", "name": "(test code)", "status": "error",
-                     "message": "The test code printed no results.", "output": _clip(output)}
+                    {
+                        "kind": "code",
+                        "name": "(test code)",
+                        "status": "error",
+                        "message": "The test code printed no results.",
+                        "output": _clip(output),
+                    }
                 )
             elif not parsed:
                 results.append(
-                    {"kind": "code", "name": "(test code)", "status": "skipped",
-                     "message": "The test code declares no tests."}
+                    {
+                        "kind": "code",
+                        "name": "(test code)",
+                        "status": "skipped",
+                        "message": "The test code declares no tests.",
+                    }
                 )
             else:
                 results.extend(parsed)

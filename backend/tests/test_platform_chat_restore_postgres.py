@@ -17,22 +17,19 @@ from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from datetime import UTC, datetime, timedelta
 
-import pytest
-from sqlalchemy import delete, event
-from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
-
 import app.models  # noqa: F401 — registers every mapper on Base.metadata
-from app.api.v1.platform import (
-    _PLATFORM_CHAT_RESTORE_LIMIT,
-    PLATFORM_CHAT_CHANNEL,
-    PlatformChatSessionRequest,
-    PlatformChatSessionResponse,
-    create_platform_chat_session,
-)
+import pytest
+from app.api.v1.platform import (_PLATFORM_CHAT_RESTORE_LIMIT,
+                                 PLATFORM_CHAT_CHANNEL,
+                                 PlatformChatSessionRequest,
+                                 PlatformChatSessionResponse,
+                                 create_platform_chat_session)
 from app.models.agent import Agent
 from app.models.chat import Conversation, Message, MessageFeedback
 from app.models.user import User
 from app.services.parent_wake import PARENT_WAKE_SOURCE
+from sqlalchemy import delete, event
+from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -141,9 +138,7 @@ async def _conversation(
         return conv.id
 
 
-async def _restore(
-    sessionmaker, user: User, conversation_id, *, slug: str
-) -> PlatformChatSessionResponse:
+async def _restore(sessionmaker, user: User, conversation_id, *, slug: str) -> PlatformChatSessionResponse:
     async with sessionmaker() as session:
         return await create_platform_chat_session(
             PlatformChatSessionRequest(conversation_id=str(conversation_id), agent_slug=slug),
@@ -154,10 +149,7 @@ async def _restore(
 
 def _thread(count: int) -> list[dict]:
     """``count`` messages, user and assistant alternating, named m0, m1, ..."""
-    return [
-        {"role": "user" if i % 2 == 0 else "assistant", "content": f"m{i}"}
-        for i in range(count)
-    ]
+    return [{"role": "user" if i % 2 == 0 else "assistant", "content": f"m{i}"} for i in range(count)]
 
 
 def _assistant_names(resp: PlatformChatSessionResponse) -> list[str | None]:
@@ -188,16 +180,12 @@ async def test_the_window_at_every_boundary():
         agents = await _agents(sessionmaker, "Alpha")
         user = await _user(sessionmaker)
         for count in (0, 1, LIMIT - 1, LIMIT, LIMIT + 1, 2 * LIMIT):
-            conv_id = await _conversation(
-                sessionmaker, user, agent=agents["Alpha"], rows=_thread(count)
-            )
+            conv_id = await _conversation(sessionmaker, user, agent=agents["Alpha"], rows=_thread(count))
             resp = await _restore(sessionmaker, user, conv_id, slug="alpha")
 
             kept = min(count, LIMIT)
             assert resp.conversation_id == str(conv_id)
-            assert [m["content"] for m in resp.messages] == [
-                f"m{i}" for i in range(count - kept, count)
-            ], count
+            assert [m["content"] for m in resp.messages] == [f"m{i}" for i in range(count - kept, count)], count
             names = _assistant_names(resp)
             assert names == ["Alpha" if count <= LIMIT else None] * len(names), count
             assert resp.agent_name == "Alpha"
@@ -216,16 +204,12 @@ async def test_tied_sequences_keep_the_newest_window_in_order():
         user = await _user(sessionmaker)
 
         legacy = [dict(row, sequence=0) for row in _thread(LIMIT + 10)]
-        conv_id = await _conversation(
-            sessionmaker, user, agent=agents["Alpha"], rows=legacy, shuffle=True
-        )
+        conv_id = await _conversation(sessionmaker, user, agent=agents["Alpha"], rows=legacy, shuffle=True)
         resp = await _restore(sessionmaker, user, conv_id, slug="alpha")
         assert [m["content"] for m in resp.messages] == [f"m{i}" for i in range(10, LIMIT + 10)]
 
         short = [dict(row, sequence=0) for row in _thread(10)]
-        conv_id = await _conversation(
-            sessionmaker, user, agent=agents["Alpha"], rows=short, shuffle=True
-        )
+        conv_id = await _conversation(sessionmaker, user, agent=agents["Alpha"], rows=short, shuffle=True)
         resp = await _restore(sessionmaker, user, conv_id, slug="alpha")
         assert [m["content"] for m in resp.messages] == [f"m{i}" for i in range(10)]
         assert _assistant_names(resp) == ["Alpha"] * 5
@@ -292,7 +276,12 @@ async def test_a_transferred_thread_is_named_with_one_name_query():
         with _statements(engine) as short:
             resp = await _restore(sessionmaker, user, conv_id, slug="alpha")
         assert [m.get("agent_name") for m in resp.messages] == [
-            None, "Alpha", None, "Beta", None, "Beta",
+            None,
+            "Alpha",
+            None,
+            "Beta",
+            None,
+            "Beta",
         ]
         assert resp.agent_id == str(agents["Beta"].id)
         assert resp.agent_name == "Beta"

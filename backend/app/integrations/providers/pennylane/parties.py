@@ -8,20 +8,9 @@ from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._common import (
-    CURSOR,
-    LIMIT,
-    PennylaneContext,
-    clamp,
-    definition,
-    filters,
-    id_schema,
-    line,
-    money,
-    page_footer,
-    ref_label,
-    text,
-)
+from ._common import (CURSOR, LIMIT, PennylaneContext, clamp, definition,
+                      filters, id_schema, line, money, page_footer, ref_label,
+                      text)
 
 
 def mask_iban(value: Any) -> str:

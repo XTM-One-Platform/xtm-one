@@ -30,17 +30,14 @@ from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
+import app.services.template_containers as tpl_service
 import pytest
+from app.models.template_container import (MAX_ASSET_DESCRIPTION_CHARS,
+                                           MAX_ASSETS_PER_CONTAINER,
+                                           TEMPLATE_ASSET_SOURCE,
+                                           TemplateContainer)
 from sqlalchemy import select
 from sqlalchemy.dialects import postgresql
-
-import app.services.template_containers as tpl_service
-from app.models.template_container import (
-    MAX_ASSET_DESCRIPTION_CHARS,
-    MAX_ASSETS_PER_CONTAINER,
-    TEMPLATE_ASSET_SOURCE,
-    TemplateContainer,
-)
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 
@@ -156,9 +153,7 @@ def _run_tool(executor, name: str, arguments: dict):
     """Run one built-in tool through the real executor and return the result."""
     from app.tools.base import ToolCall
 
-    return asyncio.run(
-        executor.execute_tool(ToolCall(id="call-1", name=name, arguments=arguments))
-    )
+    return asyncio.run(executor.execute_tool(ToolCall(id="call-1", name=name, arguments=arguments)))
 
 
 def _call_tool(executor, name: str, arguments: dict) -> str:
@@ -198,9 +193,7 @@ def test_scheme_theme_filter_is_not_pushed_to_sql():
     ``theme`` clause and the caller applies ``filter_by_theme`` to the rows."""
     for scheme in ("dark", "Light"):
         assert tpl_service.is_scheme_filter(scheme) is True
-        sql = _compiled(
-            tpl_service.apply_structured_filters(select(TemplateContainer), theme=scheme)
-        )
+        sql = _compiled(tpl_service.apply_structured_filters(select(TemplateContainer), theme=scheme))
         assert "WHERE" not in sql.upper(), sql
         assert "lower(template_containers.theme)" not in sql, sql
     assert tpl_service.is_scheme_filter("corporate") is False
@@ -212,12 +205,8 @@ def test_scheme_theme_filter_reads_the_supported_schemes():
     ``supported_schemes`` include it - the same list the deck editor restricts
     its theme picker to - and never an asset library or a report skin, which
     dress no deck."""
-    dark_only = _container(
-        name="Dark only", theme=None, theme_config={"background": "#0b1020"}
-    )
-    light_only = _container(
-        name="Light only", theme=None, theme_config={"background": "#ffffff"}
-    )
+    dark_only = _container(name="Dark only", theme=None, theme_config={"background": "#0b1020"})
+    light_only = _container(name="Light only", theme=None, theme_config={"background": "#ffffff"})
     both = _container(
         name="Both",
         theme=None,
@@ -225,12 +214,8 @@ def test_scheme_theme_filter_reads_the_supported_schemes():
         extra_metadata={"theme_variants": {"light": {"background": "#ffffff"}}},
     )
     bare = _container(name="Bare", theme=None, theme_config={}, extra_metadata={})
-    logos = _container(
-        name="Partner logos", kind="asset-library", theme=None, theme_config={}
-    )
-    report = _container(
-        name="Report skin", kind="report", theme=None, theme_config={"background": "#fff"}
-    )
+    logos = _container(name="Partner logos", kind="asset-library", theme=None, theme_config={})
+    report = _container(name="Report skin", kind="report", theme=None, theme_config={"background": "#fff"})
     rows = [dark_only, light_only, both, bare, logos, report]
 
     names = lambda theme: [c.name for c in tpl_service.filter_by_theme(rows, theme)]  # noqa: E731
@@ -248,9 +233,7 @@ def test_scheme_theme_filter_reads_the_supported_schemes():
 def test_legacy_theme_label_still_matches_exactly():
     """A saved filter written against the old free-text label keeps working -
     for a value that is NOT a scheme. Exact, case-insensitive, no substring."""
-    labelled = _container(
-        name="Labelled", theme="acme-dark", theme_config={"background": "#ffffff"}
-    )
+    labelled = _container(name="Labelled", theme="acme-dark", theme_config={"background": "#ffffff"})
     assert tpl_service.theme_filter_matches(labelled, "ACME-dark") is True
     assert tpl_service.theme_filter_matches(labelled, "acme") is False
     # A scheme word is not a label lookup: it reads the palette (light here).
@@ -270,15 +253,11 @@ def test_scheme_filter_never_consults_the_legacy_label():
     is a free-text tag, not a fact about the palette. Conversely a template
     whose palette reads dark is found for ``dark`` whatever its label says.
     """
-    mislabelled = _container(
-        name="Mislabelled", theme="dark", theme_config={"background": "#ffffff"}
-    )
+    mislabelled = _container(name="Mislabelled", theme="dark", theme_config={"background": "#ffffff"})
     assert tpl_service.theme_filter_matches(mislabelled, "dark") is False
     assert tpl_service.theme_filter_matches(mislabelled, "Light") is True
 
-    dark_capable = _container(
-        name="Dark capable", theme="corporate", theme_config={"background": "#0b1020"}
-    )
+    dark_capable = _container(name="Dark capable", theme="corporate", theme_config={"background": "#0b1020"})
     assert tpl_service.theme_filter_matches(dark_capable, "dark") is True
     assert tpl_service.theme_filter_matches(dark_capable, "light") is False
     # The label still answers a non-scheme value on the same container.
@@ -304,11 +283,15 @@ def test_rest_list_and_search_tool_share_the_theme_filter(monkeypatch):
 
     user = _user()
     mislabelled = _container(
-        name="Mislabelled", user_id=user.id, theme="dark",
+        name="Mislabelled",
+        user_id=user.id,
+        theme="dark",
         theme_config={"background": "#ffffff"},
     )
     dark_capable = _container(
-        name="Dark capable", user_id=user.id, theme=None,
+        name="Dark capable",
+        user_id=user.id,
+        theme=None,
         theme_config={"background": "#0b1020"},
     )
     rows = [mislabelled, dark_capable]
@@ -354,35 +337,24 @@ def test_search_containers_cuts_to_the_limit_after_the_scheme_filter():
     """A scheme filter fetches the ordered candidates WITHOUT the SQL limit and
     slices after filtering - a page of light-only templates must not leave a
     ``theme="dark"`` search empty while dark ones exist further down."""
-    light = [
-        _container(name=f"Light {i}", theme=None, theme_config={"background": "#ffffff"})
-        for i in range(3)
-    ]
+    light = [_container(name=f"Light {i}", theme=None, theme_config={"background": "#ffffff"}) for i in range(3)]
     dark = _container(name="Dark", theme=None, theme_config={"background": "#0b1020"})
     session = _FakeSession([_Result(rows=[*light, dark])])
 
     found = asyncio.run(
-        tpl_service.search_containers(
-            session, user_id=uuid.uuid4(), user_group_ids=[], theme="dark", limit=2
-        )
+        tpl_service.search_containers(session, user_id=uuid.uuid4(), user_group_ids=[], theme="dark", limit=2)
     )
     assert [c.name for c in found] == ["Dark"]
     assert "LIMIT" not in _compiled(session.statements[0]).upper()
 
     # A non-scheme filter keeps the SQL limit (nothing to post-filter).
     session = _FakeSession([_Result(rows=[dark])])
-    asyncio.run(
-        tpl_service.search_containers(
-            session, user_id=uuid.uuid4(), user_group_ids=[], theme="acme", limit=2
-        )
-    )
+    asyncio.run(tpl_service.search_containers(session, user_id=uuid.uuid4(), user_group_ids=[], theme="acme", limit=2))
     assert "LIMIT 2" in _compiled(session.statements[0]).upper()
 
 
 def test_name_filter_is_case_insensitive_substring():
-    sql = _compiled(
-        tpl_service.apply_structured_filters(select(TemplateContainer), name="Quarterly")
-    )
+    sql = _compiled(tpl_service.apply_structured_filters(select(TemplateContainer), name="Quarterly"))
     # ``ILIKE`` is PostgreSQL's case-insensitive LIKE — the substring match is
     # intentional here (a human names a template loosely), unlike the exact
     # controlled labels above.
@@ -391,25 +363,19 @@ def test_name_filter_is_case_insensitive_substring():
 
 def test_tag_filter_quotes_the_token_so_it_cannot_match_a_neighbour():
     """A bare token would make tag ``dark`` match a ``darkroom`` tag."""
-    sql = _compiled(
-        tpl_service.apply_structured_filters(select(TemplateContainer), tags=["Dark"])
-    )
+    sql = _compiled(tpl_service.apply_structured_filters(select(TemplateContainer), tags=["Dark"]))
     # The token is matched QUOTED, which is what prevents the substring false
     # positive, and the whole JSON column is lower-cased first.
     assert "lower(CAST(template_containers.tags AS TEXT)) LIKE" in sql
-    assert '\'"dark"\'' in sql
+    assert "'\"dark\"'" in sql
 
 
 def test_tag_filter_any_of_by_default_and_all_of_on_request():
     any_of = _compiled(
-        tpl_service.apply_structured_filters(
-            select(TemplateContainer), tags=["a", "b"], match_all_tags=False
-        )
+        tpl_service.apply_structured_filters(select(TemplateContainer), tags=["a", "b"], match_all_tags=False)
     )
     all_of = _compiled(
-        tpl_service.apply_structured_filters(
-            select(TemplateContainer), tags=["a", "b"], match_all_tags=True
-        )
+        tpl_service.apply_structured_filters(select(TemplateContainer), tags=["a", "b"], match_all_tags=True)
     )
     assert " OR " in any_of
     assert " OR " not in all_of
@@ -420,7 +386,8 @@ def test_blank_and_empty_tags_are_ignored():
     """Empty strings must not become a `LIKE '%""%'` clause matching everything."""
     sql = _compiled(
         tpl_service.apply_structured_filters(
-            select(TemplateContainer), tags=["", "   ", None]  # type: ignore[list-item]
+            select(TemplateContainer),
+            tags=["", "   ", None],  # type: ignore[list-item]
         )
     )
     # No WHERE clause at all: every supplied tag was blank, so no filter applies.
@@ -474,14 +441,10 @@ def test_stored_tags_are_findable_by_the_filter_that_reads_them():
     # What the DB would hold, as the filter's CAST(... AS TEXT) would see it.
     serialized = json.dumps(stored).lower()
 
-    sql = _compiled(
-        tpl_service.apply_structured_filters(
-            select(TemplateContainer), tags=["Executive"]
-        )
-    )
+    sql = _compiled(tpl_service.apply_structured_filters(select(TemplateContainer), tags=["Executive"]))
     # Pull the quoted token the predicate searches for, and check it is present
     # in the serialised column value.
-    assert '\'"executive"\'' in sql
+    assert "'\"executive\"'" in sql
     assert '"executive"' in serialized
 
 
@@ -502,7 +465,9 @@ def test_search_containers_never_calls_a_vector_or_embedding_path(monkeypatch):
     monkeypatch.setattr(memory_mod, "embed_text", _boom, raising=False)
 
     container = _container()
-    session = _FakeSession([_Result(rows=[])], )
+    session = _FakeSession(
+        [_Result(rows=[])],
+    )
 
     async def _run():
         return await tpl_service.search_containers(
@@ -520,9 +485,7 @@ def test_search_result_is_capped_at_the_service_ceiling():
     session = _FakeSession([_Result(rows=[])])
 
     async def _run(limit):
-        await tpl_service.search_containers(
-            session, user_id=uuid.uuid4(), user_group_ids=[], limit=limit
-        )
+        await tpl_service.search_containers(session, user_id=uuid.uuid4(), user_group_ids=[], limit=limit)
         return _compiled(session.statements[-1])
 
     over = asyncio.run(_run(10_000))
@@ -626,9 +589,7 @@ def test_record_lookups_is_best_effort_and_never_raises():
     survivor = _container(lookup_count=5)
 
     # No exception escapes even though the first container's write raises.
-    asyncio.run(
-        tpl_service.record_lookups(_FakeSession([]), [_Unsettable(), survivor])
-    )
+    asyncio.run(tpl_service.record_lookups(_FakeSession([]), [_Unsettable(), survivor]))
 
     # The failure aborts the (best-effort) loop rather than corrupting state —
     # the search result itself is already built and is what the caller returns.
@@ -689,12 +650,7 @@ def test_template_modules_never_import_the_vector_pipeline(rel_path):
     vectorize a template without this test failing first.
     """
     modules = _imported_modules(BACKEND_ROOT / rel_path)
-    offenders = [
-        m
-        for m in modules
-        for bad in _FORBIDDEN_IMPORT_MODULES
-        if m == bad or m.startswith(f"{bad}.")
-    ]
+    offenders = [m for m in modules for bad in _FORBIDDEN_IMPORT_MODULES if m == bad or m.startswith(f"{bad}.")]
     assert not offenders, f"{rel_path} imports RAG machinery: {sorted(set(offenders))}"
 
 
@@ -707,13 +663,7 @@ def test_template_modules_never_reference_rag_entry_points(rel_path):
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
             func = node.func
-            name = (
-                func.id
-                if isinstance(func, ast.Name)
-                else func.attr
-                if isinstance(func, ast.Attribute)
-                else None
-            )
+            name = func.id if isinstance(func, ast.Name) else func.attr if isinstance(func, ast.Attribute) else None
             if name:
                 called.add(name)
     offenders = sorted(called & set(_FORBIDDEN_NAMES))
@@ -731,9 +681,7 @@ def test_knowledge_base_search_paths_never_reference_template_containers():
     ):
         source = (BACKEND_ROOT / rel_path).read_text(encoding="utf-8")
         assert "TemplateContainer" not in source, f"{rel_path} references TemplateContainer"
-        assert "template_container" not in source, (
-            f"{rel_path} references template_container"
-        )
+        assert "template_container" not in source, f"{rel_path} references template_container"
 
 
 def test_create_and_update_endpoints_do_not_enqueue_document_processing():
@@ -743,9 +691,7 @@ def test_create_and_update_endpoints_do_not_enqueue_document_processing():
     docstring deliberately *names* ``enqueue_document_processing`` to state that
     it is not called.
     """
-    tree = ast.parse(
-        (BACKEND_ROOT / "app/api/v1/template_containers.py").read_text(encoding="utf-8")
-    )
+    tree = ast.parse((BACKEND_ROOT / "app/api/v1/template_containers.py").read_text(encoding="utf-8"))
     identifiers = {
         node.id if isinstance(node, ast.Name) else node.attr
         for node in ast.walk(tree)
@@ -753,9 +699,7 @@ def test_create_and_update_endpoints_do_not_enqueue_document_processing():
     }
     assert "enqueue_document_processing" not in identifiers
     assert "enqueue_documents" not in identifiers
-    assert "document_processor" not in _imported_modules(
-        BACKEND_ROOT / "app/api/v1/template_containers.py"
-    )
+    assert "document_processor" not in _imported_modules(BACKEND_ROOT / "app/api/v1/template_containers.py")
 
 
 # ── Built-in tool contract ────────────────────────────────────────────────────
@@ -801,7 +745,8 @@ def test_get_template_takes_an_optional_template_id():
 def test_the_template_tools_are_reached_through_the_design_group_id():
     """The template tools ship in ``design``: the agent builder accepts the
     group and refuses the former ``template_search`` id (#5257)."""
-    from app.services.builtin_tools.agent_builder import _VALID_BUILTIN_TOOL_IDS
+    from app.services.builtin_tools.agent_builder import \
+        _VALID_BUILTIN_TOOL_IDS
 
     assert "design" in _VALID_BUILTIN_TOOL_IDS
     assert "template_search" not in _VALID_BUILTIN_TOOL_IDS
@@ -837,12 +782,8 @@ def _run_search_tool(monkeypatch, containers, *, user_id: str, **kwargs) -> str:
 
     monkeypatch.setattr(tpl_service, "search_containers", _fake_search)
     monkeypatch.setattr(tpl_service, "load_assets", _fake_load_assets)
-    monkeypatch.setattr(
-        "app.api.v1.helpers.get_user_group_ids", _fake_groups, raising=False
-    )
-    monkeypatch.setattr(
-        "app.core.database.async_session", lambda: _FakeSession([]), raising=False
-    )
+    monkeypatch.setattr("app.api.v1.helpers.get_user_group_ids", _fake_groups, raising=False)
+    monkeypatch.setattr("app.core.database.async_session", lambda: _FakeSession([]), raising=False)
 
     _defs, executor = build_template_search_tools(db=None, user_id=user_id)  # type: ignore[arg-type]
     return _call_tool(executor, "search_templates", kwargs), calls
@@ -851,9 +792,7 @@ def _run_search_tool(monkeypatch, containers, *, user_id: str, **kwargs) -> str:
 def test_search_tool_returns_metadata_and_asset_references(monkeypatch):
     """AC1 end-to-end through the tool: metadata + asset refs come back."""
     container = _container()
-    output, _calls = _run_search_tool(
-        monkeypatch, [container], user_id=str(container.user_id), theme="dark"
-    )
+    output, _calls = _run_search_tool(monkeypatch, [container], user_id=str(container.user_id), theme="dark")
 
     assert "Quarterly Deck" in output
     assert str(container.id) in output
@@ -886,9 +825,7 @@ def test_search_tool_parses_comma_separated_tags(monkeypatch):
 
 def test_search_tool_empty_result_explains_the_exact_match_semantics(monkeypatch):
     """Grounding: an over-specified filter is the usual cause, not a missing template."""
-    output, _calls = _run_search_tool(
-        monkeypatch, [], user_id=str(uuid.uuid4()), kind="deck", theme="light"
-    )
+    output, _calls = _run_search_tool(monkeypatch, [], user_id=str(uuid.uuid4()), kind="deck", theme="light")
 
     assert "No templates matched" in output
     assert "matched exactly" in output
@@ -923,9 +860,7 @@ def test_search_tool_theme_argument_accepts_both_filter_forms():
 
 def test_search_tool_never_leaks_the_storage_key(monkeypatch):
     container = _container()
-    output, _calls = _run_search_tool(
-        monkeypatch, [container], user_id=str(container.user_id)
-    )
+    output, _calls = _run_search_tool(monkeypatch, [container], user_id=str(container.user_id))
     assert "template-asset/abc/def.ttf" not in output
     assert "s3_object_name" not in output
 
@@ -1005,9 +940,7 @@ def test_get_template_without_an_id_reads_the_default_brand_template(monkeypatch
 
 
 def test_get_template_without_an_id_and_no_default_points_at_search(monkeypatch):
-    result, session = _run_get_template(
-        monkeypatch, container=None, assets=[], default_id=None, arguments={}
-    )
+    result, session = _run_get_template(monkeypatch, container=None, assets=[], default_id=None, arguments={})
     assert not result.is_error
     assert "no default brand template" in result.content
     assert "search_templates" in result.content
@@ -1188,7 +1121,7 @@ def test_get_template_without_a_filter_is_bounded_on_a_brand_sized_template(monk
         assert not any(line.startswith(f"    - [{role}]") for line in asset_lines), role
     assert "42 partner_logo, 66 integration_logo, 24 customer_logo not listed" in result.content
     assert f'get_template(template_id="{container.id}", role="partner_logo")' in result.content
-    assert 'query=' in result.content
+    assert "query=" in result.content
     # The design is still served: this is the unfiltered reading.
     assert "theme config" in result.content
     assert "layout definitions" in result.content
@@ -1469,9 +1402,7 @@ def test_a_legacy_non_presentation_row_is_described_generically(monkeypatch):
     """A row created under the retired open ``kind`` still reads, and the agent is
     told the one thing that matters: it dresses no deck."""
     container = _container(kind="asset-library", supported_schemes=[])
-    output, _calls = _run_search_tool(
-        monkeypatch, [container], user_id=str(container.user_id)
-    )
+    output, _calls = _run_search_tool(monkeypatch, [container], user_id=str(container.user_id))
     assert "not a presentation template (kind: asset-library)" in output
     assert "never pass its id as template_id" in output
     assert "deck themes supported" not in output
@@ -1491,9 +1422,7 @@ def test_tool_visibility_has_no_admin_bypass():
     assert "is_admin" not in inspect.signature(build_template_search_tools).parameters
     assert "is_admin" not in inspect.signature(tpl_service.search_containers).parameters
 
-    source = (
-        BACKEND_ROOT / "app/services/builtin_tools/templates.py"
-    ).read_text(encoding="utf-8")
+    source = (BACKEND_ROOT / "app/services/builtin_tools/templates.py").read_text(encoding="utf-8")
     assert "is_admin=" not in source
 
 
@@ -1508,9 +1437,7 @@ def test_search_containers_query_has_no_admin_bypass_branch():
     user_id = uuid.uuid4()
 
     async def _run():
-        await tpl_service.search_containers(
-            session, user_id=user_id, user_group_ids=[]
-        )
+        await tpl_service.search_containers(session, user_id=user_id, user_group_ids=[])
         return _compiled(session.statements[-1])
 
     sql = asyncio.run(_run())
@@ -1524,12 +1451,11 @@ def test_search_containers_query_has_no_admin_bypass_branch():
 
 
 def _api_client(user, *, session_factory=None):
-    from fastapi import FastAPI
-    from fastapi.testclient import TestClient
-
     from app.api import deps
     from app.api.v1 import template_containers as api_mod
     from app.core.database import get_db
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
 
     app = FastAPI()
     app.include_router(api_mod.router, prefix="/api/v1/template-containers")
@@ -1687,8 +1613,7 @@ def test_adding_an_asset_leaves_container_metadata_untouched(asset_api):
     client, state = asset_api
 
     resp = client.post(
-        f"/api/v1/template-containers/{state['container'].id}/assets"
-        "?asset_role=Font",
+        f"/api/v1/template-containers/{state['container'].id}/assets?asset_role=Font",
         files={"file": ("Inter-Bold.ttf", io.BytesIO(b"font-bytes"), "font/ttf")},
     )
 
@@ -1824,9 +1749,7 @@ def test_a_replaced_asset_is_served_fresh_on_the_next_request(asset_api, monkeyp
     assert again.headers["etag"] == held
     assert len(reads) == 1, "a 304 must not read the object store"
 
-    replaced = client.put(
-        f"{base}/{asset_id}", files={"file": ("logo.png", io.BytesIO(b"new-logo"), "image/png")}
-    )
+    replaced = client.put(f"{base}/{asset_id}", files={"file": ("logo.png", io.BytesIO(b"new-logo"), "image/png")})
     assert replaced.status_code == 200, replaced.text
     assert replaced.json()["id"] == asset_id
     assert replaced.json()["size"] == created.json()["size"]
@@ -1916,7 +1839,13 @@ def test_asset_description_is_stored_normalized_and_cleared_explicitly(asset_api
 
     resp = client.post(
         base + "?description=" + "OpenAEV%20architecture%3A%0A%20%20agents%20and%20collectors.",
-        files={"file": ("openaev-architecture.svg", io.BytesIO(b"<svg xmlns='http://www.w3.org/2000/svg'/>"), "image/svg+xml")},
+        files={
+            "file": (
+                "openaev-architecture.svg",
+                io.BytesIO(b"<svg xmlns='http://www.w3.org/2000/svg'/>"),
+                "image/svg+xml",
+            )
+        },
     )
     assert resp.status_code == 201, resp.text
     assert resp.json()["description"] == "OpenAEV architecture: agents and collectors."
@@ -1943,9 +1872,7 @@ def test_removing_an_asset_leaves_the_container_and_its_metadata_intact(asset_ap
     existing = _asset()
     state["assets"] = [existing]
 
-    resp = client.delete(
-        f"/api/v1/template-containers/{state['container'].id}/assets/{existing.id}"
-    )
+    resp = client.delete(f"/api/v1/template-containers/{state['container'].id}/assets/{existing.id}")
 
     assert resp.status_code == 204
     assert state["assets"] == []
@@ -1961,9 +1888,7 @@ def test_asset_lookup_is_scoped_to_its_container(asset_api):
     client, state = asset_api
     state["assets"] = []  # the requested asset is not in this container
 
-    resp = client.delete(
-        f"/api/v1/template-containers/{state['container'].id}/assets/{uuid.uuid4()}"
-    )
+    resp = client.delete(f"/api/v1/template-containers/{state['container'].id}/assets/{uuid.uuid4()}")
     assert resp.status_code == 404
 
 
@@ -2239,9 +2164,7 @@ def test_update_saves_the_other_fields_of_a_legacy_kind_row_that_echoes_its_kind
     url = f"/api/v1/template-containers/{container.id}"
 
     # The echo, exactly as ``ConfigTab`` lower-cases it, alongside a real edit.
-    resp = client.put(
-        url, json={"kind": "asset-library", "name": "Partner logos (ours)", "tags": ["Logos"]}
-    )
+    resp = client.put(url, json={"kind": "asset-library", "name": "Partner logos (ours)", "tags": ["Logos"]})
     assert resp.status_code == 200, resp.text
     assert container.name == "Partner logos (ours)"
     assert container.tags == ["logos"]
@@ -2277,9 +2200,7 @@ def test_update_and_the_agent_tool_share_the_echo_rule():
     assert "resolve_kind_update(container.kind, body.kind)" in update_body
     assert "normalize_kind(body.kind)" not in update_body
 
-    tool_source = (BACKEND_ROOT / "app/services/builtin_tools/template_authoring.py").read_text(
-        encoding="utf-8"
-    )
+    tool_source = (BACKEND_ROOT / "app/services/builtin_tools/template_authoring.py").read_text(encoding="utf-8")
     update_tool = tool_source.split("async def _update_template", 1)[1].split("\n    async def ", 1)[0]
     assert "resolve_kind_update(container.kind, kind)" in update_tool
     assert "normalize_kind(kind)" not in update_tool
@@ -2291,9 +2212,7 @@ def test_company_managed_toggle_skips_the_agent_reference_sweep():
     The update endpoint must therefore pass ``agent_field=None`` — passing a real
     agent list field would sweep an unrelated binding.
     """
-    source = (BACKEND_ROOT / "app/api/v1/template_containers.py").read_text(
-        encoding="utf-8"
-    )
+    source = (BACKEND_ROOT / "app/api/v1/template_containers.py").read_text(encoding="utf-8")
     assert "agent_field=None" in source
 
 
@@ -2355,9 +2274,8 @@ def _png_with_a_broken_chunk() -> bytes:
 
 
 def _thumbnail(data: bytes, size: int = 128):
-    from PIL import Image
-
     from app.services.template_thumbnails import render_thumbnail
+    from PIL import Image
 
     image = Image.open(io.BytesIO(render_thumbnail(data, size)))
     assert image.format == "PNG"
@@ -2463,9 +2381,8 @@ def test_every_decoded_mode_becomes_rgb_or_rgba_on_purpose():
 def test_only_the_raster_decoders_ever_run_whatever_the_row_declares():
     """The declared type is the uploader's word: a TIFF, an icon or a Photoshop
     file named ``image/png`` never reaches another Pillow decoder."""
-    from PIL import Image
-
     import app.services.template_thumbnails as thumbs
+    from PIL import Image
 
     for fmt in ("TIFF", "ICO", "PCX", "TGA"):
         with pytest.raises(thumbs.ThumbnailRefusedError):
@@ -2794,7 +2711,8 @@ def test_the_tiles_that_list_assets_draw_thumbnails_and_keep_every_original_prev
     """A tile draws the thumbnail of a type the route decodes and, for every
     other type or a thumbnail refused, the original exactly as before:
     nothing a template showed before shows less now."""
-    from app.services.template_thumbnails import THUMBNAIL_DECODERS, THUMBNAIL_SIZES
+    from app.services.template_thumbnails import (THUMBNAIL_DECODERS,
+                                                  THUMBNAIL_SIZES)
 
     hooks = (BACKEND_ROOT.parent / "frontend/src/hooks/api/useTemplateContainerApi.ts").read_text(encoding="utf-8")
     sizes = ", ".join(str(size) for size in THUMBNAIL_SIZES)

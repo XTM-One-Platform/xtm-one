@@ -12,8 +12,8 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
-
-from app.services.vault.config import WRITERS_ADMINS, VaultConfigError, VaultProviderConfig
+from app.services.vault.config import (WRITERS_ADMINS, VaultConfigError,
+                                       VaultProviderConfig)
 from app.services.vault.errors import VaultReadError
 
 #: A secret as a vault holds it: one value, or entries by key.
@@ -39,6 +39,7 @@ class SecretListing:
     entries: list[ListedSecret] = field(default_factory=list)
     #: Opaque: hand it back to get the next page; ``None`` on the last one.
     next_page_token: str | None = None
+
 
 #: How long one request to a vault may take.
 REQUEST_TIMEOUT_SECONDS = 10.0
@@ -225,7 +226,7 @@ def child_entries(prefix: str, names: list[str]) -> list[ListedSecret]:
     for full in names:
         if not full.startswith(base) or full == base:
             continue
-        rest = full[len(base):]
+        rest = full[len(base) :]
         head, slash, _ = rest.partition("/")
         if not head:
             continue

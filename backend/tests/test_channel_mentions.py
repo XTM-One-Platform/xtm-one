@@ -10,22 +10,16 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-
 from app.channels.base import ChannelType
 from app.services import mention_dispatch
 from app.services.agent_chat import QUOTA_EXCEEDED_MESSAGE
-from app.services.mention_dispatch import (
-    ANSWERED_BY_KEY,
-    MENTION_FAILED_KEY,
-    MENTIONED_AGENT_HANDOVER_TYPES,
-    MentionReply,
-    MentionTarget,
-    TurnMetering,
-    agent_mention_key,
-    compose_channel_reply,
-    mentioned_agent_ids_from_text,
-    parse_mention_tokens,
-)
+from app.services.mention_dispatch import (ANSWERED_BY_KEY, MENTION_FAILED_KEY,
+                                           MENTIONED_AGENT_HANDOVER_TYPES,
+                                           MentionReply, MentionTarget,
+                                           TurnMetering, agent_mention_key,
+                                           compose_channel_reply,
+                                           mentioned_agent_ids_from_text,
+                                           parse_mention_tokens)
 from app.services.output_format import CONTENT_FORMAT_META_KEY, SLACK_MRKDWN
 
 A, B, C = (str(uuid.uuid4()) for _ in range(3))
@@ -93,7 +87,9 @@ def test_an_agent_is_mentioned_by_its_slug_else_its_hyphenated_name():
     assert agent_mention_key(None, "Deal  Desk Agent") == "deal-desk-agent"
 
 
-@pytest.mark.parametrize(("channel", "marker"), [("slack", "*"), ("google_chat", "*"), ("teams", "**"), ("discord", "**")])
+@pytest.mark.parametrize(
+    ("channel", "marker"), [("slack", "*"), ("google_chat", "*"), ("teams", "**"), ("discord", "**")]
+)
 def test_the_combined_reply_labels_each_agent_in_the_channel_format(channel, marker):
     replies = [
         MentionReply(MentionTarget(agent_id="", name=None), "assistant says"),
@@ -267,10 +263,9 @@ async def _route(
     ``general_assistant``: no agent receives on the channel and none stands
     in, so the General Assistant answers, with this text.
     """
-    from fastapi import HTTPException
-
     from app.channels import base as channel_base
     from app.channels import router
+    from fastapi import HTTPException
     from tests.agentic_gate_stub import stub_agentic_gate
 
     if mentions_enabled is not None:
@@ -325,9 +320,7 @@ async def _route(
 
         conversation = SimpleNamespace(id=uuid.uuid4(), agent_id=None)
         monkeypatch.setattr(router, "get_conversation_history", AsyncMock(return_value=list(history)))
-        monkeypatch.setattr(
-            "app.services.agent_chat.load_conversation_files", AsyncMock(return_value=FileContext())
-        )
+        monkeypatch.setattr("app.services.agent_chat.load_conversation_files", AsyncMock(return_value=FileContext()))
         monkeypatch.setattr(router, "_compact_history", AsyncMock(side_effect=lambda _db, h, **_k: h))
     monkeypatch.setattr(router, "_find_existing_external_conversation", AsyncMock(return_value=conversation))
     monkeypatch.setattr(router, "_find_bound_conversation", AsyncMock(return_value=None))
@@ -703,9 +696,7 @@ async def test_a_failed_line_up_lookup_leaves_the_routed_agent_without_one(monke
     lookup = AsyncMock(side_effect=RuntimeError("database gone"))
     monkeypatch.setattr(mention_dispatch, "resolve_mention_targets", lookup)
 
-    after = await router._channel_mention_targets(
-        MagicMock(), SimpleNamespace(id=uuid.uuid4()), [B], ROUTED_ID, "en"
-    )
+    after = await router._channel_mention_targets(MagicMock(), SimpleNamespace(id=uuid.uuid4()), [B], ROUTED_ID, "en")
 
     assert after == []
     lookup.assert_awaited_once()
@@ -768,9 +759,7 @@ async def test_when_the_routed_agent_and_a_named_agent_stay_silent_the_next_name
 
 @pytest.mark.asyncio
 async def test_a_routed_agent_silent_with_no_agent_named_stays_silent(monkeypatch):
-    out, run, finalize = await _route(
-        monkeypatch, _slack("what do you think?"), [_agent("Beta")], run=_silent_alpha()
-    )
+    out, run, finalize = await _route(monkeypatch, _slack("what do you think?"), [_agent("Beta")], run=_silent_alpha())
 
     assert out.suppress is True
     assert [call.args[2].name for call in run.await_args_list] == ["Alpha"]
@@ -1086,7 +1075,9 @@ def test_an_agent_without_bypass_whitelist_is_refused_where_the_bot_whitelist_fa
     from app.channels import router
 
     def agent(**slack):
-        return SimpleNamespace(channel_config={"slack": {"receive_enabled": True, **slack}}, available_channel_types=None)
+        return SimpleNamespace(
+            channel_config={"slack": {"receive_enabled": True, **slack}}, available_channel_types=None
+        )
 
     inbound = _inbound()
     assert router._agent_allows_channel(agent(), ChannelType.SLACK, inbound, None, bot_whitelist_passed=False) is False

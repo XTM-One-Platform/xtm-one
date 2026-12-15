@@ -19,20 +19,16 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
+import app.services.brand_asset_source as mod
 import httpx
 import pytest
-from fastapi import HTTPException
-
-import app.services.brand_asset_source as mod
-from app.services.brand_asset_source import (
-    BrandAssetSourceError,
-    BrandAssetSourceSync,
-    GitHubFolder,
-    extract_packs,
-    parse_github_folder_url,
-    zipball_url,
-)
+from app.services.brand_asset_source import (BrandAssetSourceError,
+                                             BrandAssetSourceSync,
+                                             GitHubFolder, extract_packs,
+                                             parse_github_folder_url,
+                                             zipball_url)
 from app.services.skill_source import SkillCredential
+from fastapi import HTTPException
 
 INTEGRATION_ID = uuid4()
 TOKEN = "ghp_BRANDSOURCETOKEN123456"

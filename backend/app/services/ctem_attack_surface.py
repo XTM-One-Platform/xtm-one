@@ -46,13 +46,12 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
-from sqlalchemy import Text, cast, func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.ctem_surface_observation import CtemSurfaceObservation
 from app.models.ctem_surface_pass import CtemSurfacePass
 from app.services import ctem_surface_crypto as crypto
 from app.services.ctem_surface_crypto import TlsPosture
+from sqlalchemy import Text, cast, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -1189,7 +1188,8 @@ async def _record_findings(
     *hold* (#3950, the per-pass cap): a new signal is put on the watchlist with the reason code
     :data:`CAP_HELD_REASON_CODE`, no gate run and no case opened, counted under ``pass_cap_held`` and
     ``pass_cap_held_by_path``; :func:`release_pass_held` sends them to the gate."""
-    from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals
+    from app.services import (ctem_case_loop, ctem_scope_gate_store,
+                              ctem_signals)
 
     pending = ctem_case_loop.PendingEvents()
     counts.setdefault("recorded", 0)
@@ -2464,7 +2464,9 @@ _CENSYS_PAGE_SIZE = 100
 _CENSYS_CHAIN_MAX = 1000
 
 
-def _located(posture: TlsPosture | None, ip: str, provider: str, names: list[str], cert: dict[str, Any]) -> TlsPosture | None:
+def _located(
+    posture: TlsPosture | None, ip: str, provider: str, names: list[str], cert: dict[str, Any]
+) -> TlsPosture | None:
     """*posture* stamped with where it was read (#3956): the provider scans the address without
     SNI, so the reading is the address's; a default certificate it presented is never lent to the
     names behind the address (its key exchange and versions stay, the terminator's)."""
@@ -2495,7 +2497,9 @@ def _censys_port(
         (str(s.get("product")) for s in software if isinstance(s, dict) and s.get("product")),
         str(service.get("protocol") or ""),
     )
-    posture = _located(crypto.from_censys(service, chain_keys), ip, "censys", names or [], crypto.obj(service.get("cert")))
+    posture = _located(
+        crypto.from_censys(service, chain_keys), ip, "censys", names or [], crypto.obj(service.get("cert"))
+    )
     return Port(number, transport, product[:100], posture)
 
 
@@ -2522,8 +2526,12 @@ class CensysSurfaceReader:
 
     async def _call(self, method: str, path: str, action: str, body: Any = None, accept: str = "") -> Any:
         from app.core.egress import egress_client
-        from app.integrations.http import DEFAULT_TIMEOUT, TRANSIENT_RETRY_STATUSES, safe_request
-        from app.integrations.providers.censys import CENSYS_API, build_censys_headers, censys_params
+        from app.integrations.http import (DEFAULT_TIMEOUT,
+                                           TRANSIENT_RETRY_STATUSES,
+                                           safe_request)
+        from app.integrations.providers.censys import (CENSYS_API,
+                                                       build_censys_headers,
+                                                       censys_params)
 
         kwargs: dict[str, Any] = {
             "headers": build_censys_headers(self._secret, accept or "application/json"),
@@ -2744,7 +2752,8 @@ class GtiAsmSurfaceReader:
     async def observe(self, domains: list[str], ranges: list[str]) -> list[Observation]:
         from urllib.parse import quote
 
-        from app.integrations.providers.gti.asm import _next_token, _result_list
+        from app.integrations.providers.gti.asm import (_next_token,
+                                                        _result_list)
 
         projects = _result_list(await self._get("/projects", "list the ASM projects"))
         hosts: dict[str, Observation] = {}

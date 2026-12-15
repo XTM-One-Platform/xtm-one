@@ -25,7 +25,6 @@ import uuid
 from typing import Any
 
 import httpx
-
 from app.llm.custom_openai_provider import CustomOpenAIProvider
 from app.llm.openai_compat import OpenAICompatibleProvider
 
@@ -55,7 +54,8 @@ class LMStudioProvider(CustomOpenAIProvider):
     }
 
     def __init__(self, api_key: str, *, provider_config_id: Any = None, **kwargs: Any) -> None:
-        from app.services.lmstudio_llm_provider import PLACEHOLDER_ROOT, integration_http_client
+        from app.services.lmstudio_llm_provider import (
+            PLACEHOLDER_ROOT, integration_http_client)
 
         # The config the transport reads its integration through
         # (``router.provider_instance``); ``None`` refuses every request.
@@ -73,7 +73,9 @@ class LMStudioProvider(CustomOpenAIProvider):
         from app.integrations.providers.lmstudio import parse_models
         from app.services.lmstudio_llm_provider import PLACEHOLDER_ROOT
 
-        async with self._http.stream("GET", f"{PLACEHOLDER_ROOT}/api/v1/models", headers={"Accept-Encoding": "identity"}) as response:
+        async with self._http.stream(
+            "GET", f"{PLACEHOLDER_ROOT}/api/v1/models", headers={"Accept-Encoding": "identity"}
+        ) as response:
             chunks: list[bytes] = []
             total = 0
             async for chunk in response.aiter_raw():

@@ -6,12 +6,11 @@ import json
 from pathlib import Path
 
 import pytest
-from jsonschema import Draft7Validator
-
 from app.agents import openaev_detection_desk as desk
 from app.agents.builtin_roi_units import BUILTIN_ROI_UNITS
 from app.services import roi
 from app.services.structured_output import coerce_types, validate_and_parse
+from jsonschema import Draft7Validator
 
 _CONTROLS = ("prevention", "detection", "logging")
 _PERSONAS = Path(desk.__file__).resolve().parent / "seed_data" / "agent_persona"

@@ -11,20 +11,12 @@ from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._common import (
-    _SOURCE,
-    build_encoded_query,
-    disp,
-    get_record,
-    list_table,
-    truncate,
-    update_record,
-)
+from ._common import (_SOURCE, build_encoded_query, disp, get_record,
+                      list_table, truncate, update_record)
 
 _TABLE = "task"
 _LIST_FIELDS = (
-    "number,short_description,state,priority,assigned_to,assignment_group,"
-    "sys_class_name,sys_updated_on,sys_id"
+    "number,short_description,state,priority,assigned_to,assignment_group,sys_class_name,sys_updated_on,sys_id"
 )
 
 
@@ -54,9 +46,7 @@ def _detail(rec: dict[str, Any]) -> str:
     )
 
 
-def register(
-    base: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(base: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     async def list_servicenow_tasks(
         assigned_to: str = "",
         assignment_group: str = "",
@@ -79,9 +69,7 @@ def register(
                 "assigned_to": assigned_to,
                 "assignment_group": assignment_group,
                 "state": state,
-                "active": (
-                    None if active is None else ("true" if active else "false")
-                ),
+                "active": (None if active is None else ("true" if active else "false")),
             },
             raw_query=query,
             text=text,
@@ -102,13 +90,9 @@ def register(
 
     async def get_servicenow_task(task: str) -> str:
         """Get the base-task view of any task by number or sys_id (any task type)."""
-        return await get_record(
-            base, headers, _TABLE, task, f"get task {task}", _detail
-        )
+        return await get_record(base, headers, _TABLE, task, f"get task {task}", _detail)
 
-    async def add_servicenow_task_work_note(
-        task: str, note: str, public: bool = False
-    ) -> str:
+    async def add_servicenow_task_work_note(task: str, note: str, public: bool = False) -> str:
         """Add a work note (internal) or comment (public=true) to any task."""
         if not note or not note.strip():
             return "Error: a non-empty note is required."
@@ -120,10 +104,7 @@ def register(
             task,
             f"add note to task {task}",
             {field: note.strip()},
-            lambda rec: (
-                f"Added {'comment' if public else 'work note'} to "
-                f"{disp(rec.get('number')) or task}."
-            ),
+            lambda rec: f"Added {'comment' if public else 'work note'} to {disp(rec.get('number')) or task}.",
         )
 
     executor.register("list_servicenow_tasks", list_servicenow_tasks)
@@ -170,9 +151,7 @@ def register(
             ),
             input_schema={
                 "type": "object",
-                "properties": {
-                    "task": {"type": "string", "description": "Task number or sys_id"}
-                },
+                "properties": {"task": {"type": "string", "description": "Task number or sys_id"}},
                 "required": ["task"],
             },
             source=_SOURCE,

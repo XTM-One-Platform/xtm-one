@@ -11,13 +11,13 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 
 import pytest
-from fastapi import HTTPException
-from sqlalchemy import update
-
 from app.api.v1 import memory_consolidations as routes
 from app.models.agent import Agent
 from app.models.memory_consolidation import MemoryConsolidation
-from tests.memory_steward_world import applied, entry, make_world, state, user, world_database
+from fastapi import HTTPException
+from sqlalchemy import update
+from tests.memory_steward_world import (applied, entry, make_world, state,
+                                        user, world_database)
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -79,7 +79,9 @@ async def test_nobody_else_sees_or_undoes_a_users_consolidations(who: str) -> No
             # Nor through the agent lane route: the row is a user lane's.
             async with world.sessions() as session:
                 with pytest.raises(HTTPException) as agent_route:
-                    await routes.undo_agent_memory_consolidation(str(world.agent), str(world.merge), user=caller, db=session)
+                    await routes.undo_agent_memory_consolidation(
+                        str(world.agent), str(world.merge), user=caller, db=session
+                    )
             assert agent_route.value.status_code == 404
         async with world.sessions() as session:
             assert (await session.get(MemoryConsolidation, world.merge)).undone_at is None

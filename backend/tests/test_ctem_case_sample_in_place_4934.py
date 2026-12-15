@@ -21,9 +21,9 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.integrations.providers.openaev import build_tools, simulations
-from app.services import ctem_copy_simulation, ctem_openaev_copy_repair, ctem_validation_scenario
+from app.services import (ctem_copy_simulation, ctem_openaev_copy_repair,
+                          ctem_validation_scenario)
 from app.tools.base import CallableToolExecutor, ToolCall
 
 TOKEN = "https://demo.openaev.io||test-token"

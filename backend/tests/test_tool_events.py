@@ -20,26 +20,17 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-
 from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse
 from app.tools import tool_events
 from app.tools.agent_loop import run_agent_loop
-from app.tools.base import (
-    CallableToolExecutor,
-    CompositeToolExecutor,
-    ToolCall,
-    ToolDefinition,
-)
-from app.tools.tool_events import (
-    MAX_TOOL_EVENT_PAYLOAD_CHARS,
-    PRESENTATION_SAVED_EVENT,
-    TOOL_PROGRESS_STATUS,
-    bind_tool_event_sink,
-    current_tool_deadline,
-    emit_tool_event,
-    reset_tool_event_sink,
-    tool_event_sink_bound,
-)
+from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                            ToolCall, ToolDefinition)
+from app.tools.tool_events import (MAX_TOOL_EVENT_PAYLOAD_CHARS,
+                                   PRESENTATION_SAVED_EVENT,
+                                   TOOL_PROGRESS_STATUS, bind_tool_event_sink,
+                                   current_tool_deadline, emit_tool_event,
+                                   reset_tool_event_sink,
+                                   tool_event_sink_bound)
 
 
 class _ToolThenAnswerLLM(BaseLLMProvider):
@@ -460,9 +451,7 @@ async def test_a_tool_call_knows_when_the_loop_cancels_it(calls):
     a parallel batch alike."""
     seen: dict[str, float] = {}
     definitions, composite = _timed_executor(seen)
-    llm = _ToolThenAnswerLLM(
-        [ToolCall(id=f"tc-{i}", name="timed_tool", arguments={"i": i}) for i in range(calls)]
-    )
+    llm = _ToolThenAnswerLLM([ToolCall(id=f"tc-{i}", name="timed_tool", arguments={"i": i}) for i in range(calls)])
 
     response = await run_agent_loop(
         llm=llm,

@@ -23,10 +23,10 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
-
-from app.services.investigation_pack_assistant import MAX_DRAFT_CHARS, draft_text
+from app.services.investigation_pack_assistant import (MAX_DRAFT_CHARS,
+                                                       draft_text)
 from app.services.investigation_pack_builder import PackFields
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class _Sharing(BaseModel):

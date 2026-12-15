@@ -9,12 +9,14 @@ from typing import Any
 
 import httpx
 import pytest
-
 from app.services import ctem_signal_purge as purge
 from app.services import ctem_signal_resync as resync
-from app.services.builtin_tools.ctem_admin import RESUME_RESYNC_TOOL, build_ctem_admin_tools
-from tests.test_ctem_purge_module_artifacts_2857 import ADMIN, _sessions, job  # noqa: F401 (fixture)
-from tests.test_ctem_signal_purge import OPERATOR, client, redis  # noqa: F401 (fixtures)
+from app.services.builtin_tools.ctem_admin import (RESUME_RESYNC_TOOL,
+                                                   build_ctem_admin_tools)
+from tests.test_ctem_purge_module_artifacts_2857 import (  # noqa: F401 (fixture)
+    ADMIN, _sessions, job)
+from tests.test_ctem_signal_purge import (OPERATOR,  # noqa: F401 (fixtures)
+                                          client, redis)
 
 
 class _Source:

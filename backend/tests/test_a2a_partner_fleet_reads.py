@@ -20,7 +20,6 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 import pytest
-
 from app.a2a import partner_fleet, partner_owner_reads
 from app.a2a.partner_scope import PartnerPrincipal, partner_task_scope
 from app.tools.base import CallableToolExecutor, ToolDefinition

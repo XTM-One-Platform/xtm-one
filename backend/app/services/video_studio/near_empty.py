@@ -42,8 +42,8 @@ from itertools import pairwise
 from typing import Any
 
 import numpy as np
-
-from app.services.video_studio.render_checks import NEAR_EMPTY, WARN, Finding, clock
+from app.services.video_studio.render_checks import (NEAR_EMPTY, WARN, Finding,
+                                                     clock)
 
 #: The scenes read: only a recording plays a product canvas that a step can empty.
 READ_TYPES = frozenset({"recording"})

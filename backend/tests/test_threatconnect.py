@@ -16,22 +16,17 @@ import hmac
 from typing import Any
 
 import pytest
-
 from app.integrations.providers import threatconnect as tc
-from app.integrations.providers.threatconnect import (
-    build_tc_headers,
-    build_tools,
-    threatconnect_api_base,
-)
+from app.integrations.providers.threatconnect import (build_tc_headers,
+                                                      build_tools,
+                                                      threatconnect_api_base)
 from app.tools.base import CallableToolExecutor, ToolCall
 
 _TOKEN = "https://demo.threatconnect.com||access-123||secret-456"
 
 
 class _StubResponse:
-    def __init__(
-        self, payload: Any, status_code: int = 200, content: bytes = b"{}"
-    ):
+    def __init__(self, payload: Any, status_code: int = 200, content: bytes = b"{}"):
         self._payload = payload
         self.status_code = status_code
         self.content = content
@@ -71,9 +66,7 @@ def test_build_tools_returns_definitions_with_dummy_token():
     # The catalog introspection dummy is the 2-part URL compound — the secret
     # key is runtime-only, so introspection must still yield the full tool set.
     executor = CallableToolExecutor()
-    tools = build_tools(
-        token="https://dummy.example.com||__dummy__", executor=executor
-    )
+    tools = build_tools(token="https://dummy.example.com||__dummy__", executor=executor)
     names = {t.name for t in tools}
     assert "list_threatconnect_owners" in names
     assert "query_threatconnect" in names
@@ -110,19 +103,10 @@ def test_build_tools_empty_without_base_url_or_access_id():
 
 
 def test_api_base_normalisation():
-    assert (
-        threatconnect_api_base("https://demo.threatconnect.com")
-        == "https://demo.threatconnect.com/api"
-    )
+    assert threatconnect_api_base("https://demo.threatconnect.com") == "https://demo.threatconnect.com/api"
     # A pasted URL already carrying /api must not double the suffix.
-    assert (
-        threatconnect_api_base("https://demo.threatconnect.com/api/")
-        == "https://demo.threatconnect.com/api"
-    )
-    assert (
-        threatconnect_api_base("  https://demo.threatconnect.com/  ")
-        == "https://demo.threatconnect.com/api"
-    )
+    assert threatconnect_api_base("https://demo.threatconnect.com/api/") == "https://demo.threatconnect.com/api"
+    assert threatconnect_api_base("  https://demo.threatconnect.com/  ") == "https://demo.threatconnect.com/api"
     assert threatconnect_api_base("") == ""
 
 
@@ -135,9 +119,7 @@ def test_hmac_signature_matches_reference_implementation():
         timestamp=1513703787,
     )
     message = "/api/v3/indicators?resultLimit=25:GET:1513703787"
-    expected = base64.b64encode(
-        hmac.new(b"secret-456", message.encode(), hashlib.sha256).digest()
-    ).decode()
+    expected = base64.b64encode(hmac.new(b"secret-456", message.encode(), hashlib.sha256).digest()).decode()
     assert headers["Authorization"] == f"TC access-123:{expected}"
     assert headers["Timestamp"] == "1513703787"
     assert headers["Accept"] == "application/json"
@@ -213,9 +195,7 @@ async def test_get_indicator_detail_includes_tags_and_associations(monkeypatch):
                 "falsePositiveFlag": False,
                 "tags": {"data": [{"name": "Targeted Attack"}]},
                 "securityLabels": {"data": [{"name": "TLP:AMBER"}]},
-                "associatedGroups": {
-                    "data": [{"id": 12, "type": "Adversary", "name": "Bad Guy"}]
-                },
+                "associatedGroups": {"data": [{"id": 12, "type": "Adversary", "name": "Bad Guy"}]},
                 "webLink": "https://demo.threatconnect.com/#/details/indicators/4/overview",
             },
             "status": "Success",
@@ -279,9 +259,7 @@ async def test_create_file_indicator_detects_hash_field(monkeypatch):
 @pytest.mark.asyncio
 async def test_create_indicator_maps_type_specific_value_fields(monkeypatch):
     # Single-field non-core types map ``value`` onto the documented v3 field.
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: {"data": {"id": 1}, "status": "Success"}
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: {"data": {"id": 1}, "status": "Success"})
     for itype, field, value in (
         ("ASN", "AS Number", "ASN204288"),
         ("CIDR", "Block", "10.10.1.0/24"),
@@ -315,9 +293,7 @@ async def test_create_indicator_maps_type_specific_value_fields(monkeypatch):
 async def test_create_registry_key_indicator_without_value(monkeypatch):
     # Registry Key takes extra_fields only — ``value`` is not schema-required,
     # so a caller can omit it entirely instead of sending a dummy value.
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: {"data": {"id": 3}, "status": "Success"}
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: {"data": {"id": 3}, "status": "Success"})
     tools = build_tools(token=_TOKEN, executor=CallableToolExecutor())
     create = next(t for t in tools if t.name == "create_threatconnect_indicator")
     assert create.input_schema["required"] == ["indicator_type"]
@@ -476,9 +452,7 @@ async def test_create_case_validates_severity(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_manage_workflow_add_note_and_invalid_action(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: {"data": {"id": 77}, "status": "Success"}
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: {"data": {"id": 77}, "status": "Success"})
     result = await executor.execute_tool(
         ToolCall(
             id="c10",
@@ -589,9 +563,7 @@ async def test_error_envelope_is_surfaced(monkeypatch):
         monkeypatch,
         lambda m, u: {"status": "Error", "message": "TQL parse failure"},
     )
-    result = await executor.execute_tool(
-        ToolCall(id="c16", name="list_threatconnect_owners", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="c16", name="list_threatconnect_owners", arguments={}))
     assert "TQL parse failure" in result.content
 
 
@@ -599,9 +571,7 @@ async def test_error_envelope_is_surfaced(monkeypatch):
 async def test_validate_connection_routes_through_safe_request(monkeypatch):
     recorder = _Recorder(lambda m, u: {"data": [{"id": 1}], "status": "Success"})
     monkeypatch.setattr(tc, "safe_request", recorder)
-    ok, message = await tc.validate_connection(
-        "https://demo.threatconnect.com", "access-123", "secret-456"
-    )
+    ok, message = await tc.validate_connection("https://demo.threatconnect.com", "access-123", "secret-456")
     assert ok
     assert "connected" in message
     call = recorder.calls[0]
@@ -615,13 +585,9 @@ async def test_validate_connection_routes_through_safe_request(monkeypatch):
 async def test_validate_connection_rejects_error_envelope(monkeypatch):
     # A 2xx response that still carries a v3 error envelope must not be
     # reported as a successful connection.
-    recorder = _Recorder(
-        lambda m, u: {"status": "Error", "message": "Invalid signature"}
-    )
+    recorder = _Recorder(lambda m, u: {"status": "Error", "message": "Invalid signature"})
     monkeypatch.setattr(tc, "safe_request", recorder)
-    ok, message = await tc.validate_connection(
-        "https://demo.threatconnect.com", "access-123", "secret-456"
-    )
+    ok, message = await tc.validate_connection("https://demo.threatconnect.com", "access-123", "secret-456")
     assert not ok
     assert "Invalid signature" in message
 
@@ -632,9 +598,7 @@ async def test_validate_connection_rejects_non_json_response(monkeypatch):
     # be reported as a successful connection.
     recorder = _Recorder(lambda m, u: ValueError("not json"))
     monkeypatch.setattr(tc, "safe_request", recorder)
-    ok, message = await tc.validate_connection(
-        "https://demo.threatconnect.com", "access-123", "secret-456"
-    )
+    ok, message = await tc.validate_connection("https://demo.threatconnect.com", "access-123", "secret-456")
     assert not ok
     assert "non-JSON" in message
 
@@ -656,9 +620,7 @@ async def test_api_non_json_body_is_error_but_empty_body_is_success(monkeypatch)
     monkeypatch.setattr(tc, "safe_request", fake)
     executor = CallableToolExecutor()
     build_tools(token=_TOKEN, executor=executor)
-    bad = await executor.execute_tool(
-        ToolCall(id="nj1", name="list_threatconnect_owners", arguments={})
-    )
+    bad = await executor.execute_tool(ToolCall(id="nj1", name="list_threatconnect_owners", arguments={}))
     assert "non-JSON" in bad.content
     ok = await executor.execute_tool(
         ToolCall(
@@ -674,9 +636,7 @@ async def test_api_non_json_body_is_error_but_empty_body_is_success(monkeypatch)
 async def test_validate_connection_missing_credentials():
     ok, message = await tc.validate_connection("", "access-123", "secret")
     assert not ok and "base URL" in message
-    ok, message = await tc.validate_connection(
-        "https://demo.threatconnect.com", "", "secret"
-    )
+    ok, message = await tc.validate_connection("https://demo.threatconnect.com", "", "secret")
     assert not ok and "Access ID" in message
 
 
@@ -687,11 +647,7 @@ async def test_missing_secret_key_surfaces_actionable_error(monkeypatch):
     recorder = _Recorder(lambda m, u: {})
     monkeypatch.setattr(tc, "safe_request", recorder)
     executor = CallableToolExecutor()
-    build_tools(
-        token="https://demo.threatconnect.com||access-123||", executor=executor
-    )
-    result = await executor.execute_tool(
-        ToolCall(id="c17", name="list_threatconnect_owners", arguments={})
-    )
+    build_tools(token="https://demo.threatconnect.com||access-123||", executor=executor)
+    result = await executor.execute_tool(ToolCall(id="c17", name="list_threatconnect_owners", arguments={}))
     assert "Secret Key is not configured" in result.content
     assert recorder.calls == []

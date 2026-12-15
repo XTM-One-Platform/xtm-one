@@ -24,18 +24,16 @@ from unittest.mock import patch
 
 import httpx
 import pytest
-
 from app.integrations.http import RefreshableHeaders
 from app.integrations.providers.opencti import build_tools
-from app.integrations.providers.opencti._common import (
-    _DRAFT_REQUIRED_MSG,
-    _UI_DRAFT_UNUSABLE_MSG,
-    _client,
-    _drop_dead_draft,
-    _graphql,
-    _graphql_upload,
-)
-from app.tools.base import CallableToolExecutor, ToolCall, is_error_shaped_result
+from app.integrations.providers.opencti._common import (_DRAFT_REQUIRED_MSG,
+                                                        _UI_DRAFT_UNUSABLE_MSG,
+                                                        _client,
+                                                        _drop_dead_draft,
+                                                        _graphql,
+                                                        _graphql_upload)
+from app.tools.base import (CallableToolExecutor, ToolCall,
+                            is_error_shaped_result)
 
 BASE_URL = "https://octi.test"
 QUERY = "query ReadThing($id: String!) { stixCoreObject(id: $id) { id } }"
@@ -64,9 +62,7 @@ def _error_body(message: str, code: str) -> dict:
     return {"errors": [{"message": message, "extensions": {"code": code}}]}
 
 
-DRAFT_LOCKED = _error_body(
-    "Cannot execute request in a draft that is not in an open state", "DRAFT_LOCKED"
-)
+DRAFT_LOCKED = _error_body("Cannot execute request in a draft that is not in an open state", "DRAFT_LOCKED")
 DRAFT_MISSING = _error_body("Could not find draft workspace", "DRAFT_LOCKED")
 DRAFT_FORBIDDEN = _error_body(
     "Draft draft-1 cannot be found, consider switching the user associated to your "
@@ -104,7 +100,9 @@ async def _run_graphql(headers: RefreshableHeaders, answer) -> tuple[dict, str |
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("body", [DRAFT_LOCKED, DRAFT_MISSING, DRAFT_FORBIDDEN], ids=["not-open", "missing", "no-access"])
+@pytest.mark.parametrize(
+    "body", [DRAFT_LOCKED, DRAFT_MISSING, DRAFT_FORBIDDEN], ids=["not-open", "missing", "no-access"]
+)
 async def test_a_dead_draft_is_named_and_dropped(body):
     headers = _headers(_jwt(600))
     data, err, seen = await _run_graphql(headers, lambda n, _h: (body, 500))
@@ -272,9 +270,11 @@ async def test_upload_handles_a_dead_draft_and_an_expired_login():
     headers = _headers(stale, refresh_fn=_remint)
     data, err = await _call(
         headers,
-        lambda h: (USER_NOT_FOUND, 500)
-        if h.get("Authorization") == f"Bearer {stale}"
-        else ({"data": {"stixCoreObjectEdit": {"importPush": {"id": "f"}}}}, 200),
+        lambda h: (
+            (USER_NOT_FOUND, 500)
+            if h.get("Authorization") == f"Bearer {stale}"
+            else ({"data": {"stixCoreObjectEdit": {"importPush": {"id": "f"}}}}, 200)
+        ),
     )
     assert err is None and data == {"stixCoreObjectEdit": {"importPush": {"id": "f"}}}
 
@@ -316,9 +316,7 @@ async def test_a_200_graphql_error_is_unchanged():
 async def _change(kind: str, client: Any, headers: RefreshableHeaders) -> tuple[dict, str | None]:
     if kind == "graphql":
         return await _graphql(client, BASE_URL, headers, MUTATION, {"id": "x"})
-    return await _graphql_upload(
-        client, BASE_URL, headers, UPLOAD, {}, "file", "r.pdf", b"%PDF", "application/pdf"
-    )
+    return await _graphql_upload(client, BASE_URL, headers, UPLOAD, {}, "file", "r.pdf", b"%PDF", "application/pdf")
 
 
 @pytest.mark.asyncio
@@ -613,9 +611,7 @@ def test_the_draft_gate_keeps_argument_filtering_when_a_draft_is_active():
 # Draft workspace operations run outside any draft
 # ---------------------------------------------------------------------------
 
-UNSUPPORTED_IN_DRAFT = _error_body(
-    "Cannot index unsupported element in draft context", "UNSUPPORTED_ERROR"
-)
+UNSUPPORTED_IN_DRAFT = _error_body("Cannot index unsupported element in draft context", "UNSUPPORTED_ERROR")
 
 
 def _opencti_with_a_ui_draft(*new_ids: str):
@@ -772,7 +768,9 @@ async def test_a_file_download_runs_where_the_run_works(ui_draft, expected):
 
     async def _fake(self, method, url, **kwargs):
         sent.append((kwargs.get("headers") or {}).get("opencti-draft-id"))
-        return httpx.Response(200, text="hello", headers={"content-type": "text/plain"}, request=httpx.Request(method, url))
+        return httpx.Response(
+            200, text="hello", headers={"content-type": "text/plain"}, request=httpx.Request(method, url)
+        )
 
     with patch.object(httpx.AsyncClient, "request", _fake):
         await executor.execute_tool(

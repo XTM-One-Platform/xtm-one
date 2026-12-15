@@ -58,9 +58,6 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, TypeGuard
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.llm.base import ChatMessage, retry_llm_call, told_not_to_retry
 from app.llm.cut_answers import answer_was_cut
 from app.llm.model_limits import resolve_provider_max_output_tokens
@@ -68,38 +65,26 @@ from app.llm.provider_errors import api_error_message, error_status
 from app.models.agent import Agent
 from app.models.assignment import Assignment
 from app.models.fleet import Fleet, FleetMember
-from app.services.fleet_doc_findings import (
-    GATES_PRINT_KEY,
-    clean_findings,
-    decided_points,
-    drop_bound_integrations,
-    drop_contradicted,
-    gates_print,
-    member_key,
-    merge_findings,
-    move_meta_comments,
-    role_findings,
-    stable_findings,
-    with_role_findings,
-)
-from app.services.fleet_docs import (
-    AUTOMATIONS_CHECK,
-    BLOCK_NAMES,
-    DOC_MODULES,
-    DOC_SECTIONS,
-    PREREQUISITE_CHECKS,
-    SECTION_MAX_CHARS,
-    STRUCTURED_FIELDS,
-    _stored,
-    clean_structured,
-    clean_structured_fields,
-    doc_modules,
-    doc_note,
-    field_limit,
-    prerequisite_check_known,
-    save_documentation,
-)
-from app.services.fleets import FleetActionRefusedError, effective_member_settings, fleet_members
+from app.services.fleet_doc_findings import (GATES_PRINT_KEY, clean_findings,
+                                             decided_points,
+                                             drop_bound_integrations,
+                                             drop_contradicted, gates_print,
+                                             member_key, merge_findings,
+                                             move_meta_comments, role_findings,
+                                             stable_findings,
+                                             with_role_findings)
+from app.services.fleet_docs import (AUTOMATIONS_CHECK, BLOCK_NAMES,
+                                     DOC_MODULES, DOC_SECTIONS,
+                                     PREREQUISITE_CHECKS, SECTION_MAX_CHARS,
+                                     STRUCTURED_FIELDS, _stored,
+                                     clean_structured, clean_structured_fields,
+                                     doc_modules, doc_note, field_limit,
+                                     prerequisite_check_known,
+                                     save_documentation)
+from app.services.fleets import (FleetActionRefusedError,
+                                 effective_member_settings, fleet_members)
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -609,9 +594,8 @@ async def observed_runs(db: AsyncSession, assignment_ids: list[uuid.UUID]) -> di
         return {}
     from datetime import UTC, datetime, timedelta
 
-    from sqlalchemy import func
-
     from app.models.assignment import AssignmentRun
+    from sqlalchemy import func
 
     since = datetime.now(UTC) - timedelta(days=QUOTA_DAYS)
     rows = (
@@ -1011,7 +995,9 @@ def derived_prerequisites(context: dict[str, Any], notes: list[dict[str, Any]] |
     for key in providers:
         entry = PROVIDER_CATALOG.get(key)
         brand = str(entry.get("name") or key) if isinstance(entry, dict) else key
-        out.append({"check": f"integration:{key}", "label": f"{brand} connected"[:200], "fix_route": INTEGRATIONS_ROUTE})
+        out.append(
+            {"check": f"integration:{key}", "label": f"{brand} connected"[:200], "fix_route": INTEGRATIONS_ROUTE}
+        )
     off = sum(1 for a in context.get("automations") or [] if isinstance(a, dict) and not a.get("enabled"))
     manual = (
         [
@@ -1042,9 +1028,7 @@ def derived_prerequisites(context: dict[str, Any], notes: list[dict[str, Any]] |
     return out + manual
 
 
-def with_derived_parts(
-    parts: dict[str, Any], context: dict[str, Any], notes: list[dict[str, Any]]
-) -> dict[str, Any]:
+def with_derived_parts(parts: dict[str, Any], context: dict[str, Any], notes: list[dict[str, Any]]) -> dict[str, Any]:
     """*parts* with the triggers, steps, gates and prerequisites derived from the configuration where the model gave none.
 
     A section with a structured kind always draws its block (#9979): the page
@@ -1720,7 +1704,8 @@ async def regenerate_fleet_documentation(
         # This regeneration read every member as it is now (#12181): a former record is moved to its facet
         # print, and a dismissal lapsed by a change of its member that the new findings no longer raise is
         # dropped, so a fixed point never comes back as a lapsed suggestion.
-        from app.services.fleet_doc_findings import settled_dismissals, without_unraised_lapsed
+        from app.services.fleet_doc_findings import (settled_dismissals,
+                                                     without_unraised_lapsed)
 
         records = [d for d in previous_doc.get("dismissed_findings") or [] if isinstance(d, dict)]
         settled, _ = settled_dismissals(records, prints)

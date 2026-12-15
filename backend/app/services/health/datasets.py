@@ -47,9 +47,6 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Literal
 
-from sqlalchemy import delete, func, or_, select, update
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.agent import Agent
 from app.models.annotation import Annotation
 from app.models.assignment import Assignment, AssignmentRun
@@ -58,24 +55,19 @@ from app.models.dataset import Dataset, DatasetEntry
 from app.models.dataset_version import DatasetVersion, DatasetVersionEntry
 from app.models.evaluation import EvaluationResult, EvaluationRun
 from app.models.flow import Flow
-from app.models.flow_run import FLOW_RUN_STATUS_COMPLETED, FLOW_RUN_STATUS_FAILED, FlowRun
-from app.models.health_dataset import (
-    CASE_NON_REGRESSION,
-    CASE_TO_FIX,
-    SOURCE_ASSIGNMENT_RUN,
-    SOURCE_FLOW_RUN,
-    SOURCE_MESSAGE,
-    HealthDatasetEntrySource,
-)
-from app.services.health.consent import (
-    ConsentDeniedError,
-    Revocation,
-    consent_filter,
-    content_readable,
-    in_supervision_scope,
-    register_revocation_handler,
-    require_content_read,
-)
+from app.models.flow_run import (FLOW_RUN_STATUS_COMPLETED,
+                                 FLOW_RUN_STATUS_FAILED, FlowRun)
+from app.models.health_dataset import (CASE_NON_REGRESSION, CASE_TO_FIX,
+                                       SOURCE_ASSIGNMENT_RUN, SOURCE_FLOW_RUN,
+                                       SOURCE_MESSAGE,
+                                       HealthDatasetEntrySource)
+from app.services.health.consent import (ConsentDeniedError, Revocation,
+                                         consent_filter, content_readable,
+                                         in_supervision_scope,
+                                         register_revocation_handler,
+                                         require_content_read)
+from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 

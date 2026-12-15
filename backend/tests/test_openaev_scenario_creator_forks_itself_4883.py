@@ -15,8 +15,7 @@ from pathlib import Path
 
 from app.services.builtin_tools.filtering import (
     _OPENAEV_ADVISORY_FORBIDDEN_ARSENAL_ACTIONS,
-    is_openaev_arsenal_advisory_agent,
-)
+    is_openaev_arsenal_advisory_agent)
 
 _PERSONAS = Path(__file__).resolve().parents[1] / "app/agents/seed_data/agent_persona"
 

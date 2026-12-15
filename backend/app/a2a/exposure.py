@@ -41,13 +41,12 @@ from __future__ import annotations
 import secrets
 import uuid
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.v1.helpers import get_user_group_ids, writable_agent_error
 from app.models.a2a import A2AExposure
 from app.models.agent import Agent
 from app.models.user import User
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 #: Card tokens are 32 bytes of URL-safe randomness. They are opaque
 #: identifiers, not secrets that gate access - the task surface is what
@@ -57,9 +56,7 @@ from app.models.user import User
 _CARD_TOKEN_BYTES = 32
 
 
-async def user_can_expose(
-    db: AsyncSession, user: User, agent: Agent
-) -> bool:
+async def user_can_expose(db: AsyncSession, user: User, agent: Agent) -> bool:
     """Return True when *user* may change *agent*'s exposure state.
 
     Delegates to ``writable_agent_error`` — the SAME gate every other
@@ -90,12 +87,7 @@ async def user_can_expose(
     the exposure and the seed pass does not touch it.
     """
     group_ids = await get_user_group_ids(db, user.id)
-    return (
-        writable_agent_error(
-            agent, user, group_ids, action="expose", allow_builtin=True
-        )
-        is None
-    )
+    return writable_agent_error(agent, user, group_ids, action="expose", allow_builtin=True) is None
 
 
 class RunAsRequiredError(ValueError):
@@ -143,9 +135,7 @@ def _mint_card_token() -> str:
     return secrets.token_urlsafe(_CARD_TOKEN_BYTES)[:64]
 
 
-async def get_live_exposure(
-    db: AsyncSession, agent_id: uuid.UUID
-) -> A2AExposure | None:
+async def get_live_exposure(db: AsyncSession, agent_id: uuid.UUID) -> A2AExposure | None:
     result = await db.execute(
         select(A2AExposure).where(
             A2AExposure.agent_id == agent_id,
@@ -189,9 +179,7 @@ def _resolvable_exposures():
     )
 
 
-async def get_exposure_by_token(
-    db: AsyncSession, card_token: str
-) -> A2AExposure | None:
+async def get_exposure_by_token(db: AsyncSession, card_token: str) -> A2AExposure | None:
     """Resolve a live exposure by card token.
 
     A revoked exposure's token resolves to ``None``, not to the revoked row.
@@ -203,9 +191,7 @@ async def get_exposure_by_token(
     the same reason and through the same uniform not-found — see
     :func:`_resolvable_exposures`.
     """
-    result = await db.execute(
-        _resolvable_exposures().where(A2AExposure.card_token == card_token)
-    )
+    result = await db.execute(_resolvable_exposures().where(A2AExposure.card_token == card_token))
     return result.scalar_one_or_none()
 
 
@@ -226,9 +212,7 @@ async def resolvable_exposures_for_integration(
     agent_ids = [a.id for a in await agents_binding(db, integration_id, provider)]
     if not agent_ids:
         return []
-    result = await db.execute(
-        _resolvable_exposures().where(A2AExposure.agent_id.in_(agent_ids))
-    )
+    result = await db.execute(_resolvable_exposures().where(A2AExposure.agent_id.in_(agent_ids)))
     return list(result.scalars().all())
 
 

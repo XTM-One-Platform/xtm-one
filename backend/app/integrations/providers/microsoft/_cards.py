@@ -23,7 +23,8 @@ import uuid
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from app.services.teams_format import MessageImage, build_graph_chat_body, ensure_full_width_card
+from app.services.teams_format import (MessageImage, build_graph_chat_body,
+                                       ensure_full_width_card)
 
 ADAPTIVE_CARD_CONTENT_TYPE = "application/vnd.microsoft.card.adaptive"
 

@@ -40,10 +40,13 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
-from app.services.sandbox_workspace.checkout import CheckoutRecord, changes_since, record_root
+from app.services.sandbox_workspace.checkout import (CheckoutRecord,
+                                                     changes_since,
+                                                     record_root)
 from app.services.sandbox_workspace.checks import RUNS_DIR
 from app.services.sandbox_workspace.gitignore import GitIgnore
-from app.services.sandbox_workspace.paths import display, is_bytecode_cache, is_under
+from app.services.sandbox_workspace.paths import (display, is_bytecode_cache,
+                                                  is_under)
 
 #: The provider says the recorded ref no longer exists (a merged branch deleted).
 REF_GONE = "gone"

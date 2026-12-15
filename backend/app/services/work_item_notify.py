@@ -59,11 +59,10 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func, select
-
 from app.core.config import settings
 from app.core.utils import format_exception_message, safe_uuid
 from app.models.work_item import WorkItem
+from sqlalchemy import func, select
 
 logger = logging.getLogger(__name__)
 
@@ -194,8 +193,7 @@ def _clean_target(spec: Mapping[str, Any], channel: str) -> dict[str, str]:
     chat_id = str(spec.get("chat_id") or "").strip()
     if user and chat_id:
         raise NotifyError(
-            "payload.notify names either user (a person's email) or chat_id "
-            "(an existing Teams chat), not both"
+            "payload.notify names either user (a person's email) or chat_id (an existing Teams chat), not both"
         )
     if chat_id:
         if not _is_teams_id(chat_id):
@@ -312,9 +310,7 @@ def normalize_notify_payload(
     target = _clean_target(spec, channel)
     integration = str(spec.get("integration") or "").strip()
     if not integration and channel != GOOGLE_CHAT:
-        raise NotifyError(
-            "payload.notify.integration must name the Microsoft integration that sends it"
-        )
+        raise NotifyError("payload.notify.integration must name the Microsoft integration that sends it")
     # Google Chat sends as the Chat app; the integration (a Google account) is
     # the fallback that posts as a user where the app is not.
     cleaned: dict[str, Any] = {**target, **({"integration": integration} if integration else {})}
@@ -421,9 +417,7 @@ def record_attempt(
             delivery["gave_up_at"] = now.isoformat()
             delivery.pop("next_attempt_at", None)
         else:
-            delivery["next_attempt_at"] = (
-                now + _FIRST_BACKOFF * (2 ** (attempts - 1))
-            ).isoformat()
+            delivery["next_attempt_at"] = (now + _FIRST_BACKOFF * (2 ** (attempts - 1))).isoformat()
     updated[DELIVERY_KEY] = delivery
     return updated
 
@@ -446,7 +440,8 @@ async def _resolve_integration(db: Any, item: Any, reference: str, provider: str
     from app.models.integration import Integration
 
     visible = await integration_visible_filter(db, item.user_id)
-    from app.services.builtin_tools.id_prefix import id_prefix, id_prefix_clause
+    from app.services.builtin_tools.id_prefix import (id_prefix,
+                                                      id_prefix_clause)
 
     prefix = id_prefix(reference)
     if prefix is not None:
@@ -481,9 +476,7 @@ async def _resolve_integration(db: Any, item: Any, reference: str, provider: str
         if matches:
             return str(matches[0])
     clause = (
-        Integration.id == safe_uuid(reference)
-        if safe_uuid(reference) is not None
-        else Integration.name == reference
+        Integration.id == safe_uuid(reference) if safe_uuid(reference) is not None else Integration.name == reference
     )
     found = (
         await db.execute(
@@ -513,9 +506,7 @@ async def _usable_agent(db: Any, item: Any, agent_id: Any) -> Any:
     if agent is None or not agent.enabled:
         raise NotifyError("the agent that created the item was deleted or disabled")
     user = (
-        (await db.execute(select(User).where(User.id == item.user_id))).scalar_one_or_none()
-        if item.user_id
-        else None
+        (await db.execute(select(User).where(User.id == item.user_id))).scalar_one_or_none() if item.user_id else None
     )
     if user is None or not user.is_active:
         raise NotifyError("the account the item belongs to is missing or deactivated")
@@ -581,10 +572,8 @@ async def agent_graph_caller(item: Any, integration_ref: str, provider: str = "m
     ``id``, ``user_id``, ``created_by_agent_id`` and ``owner_agent_id``.
     """
     from app.core.database import async_session
-    from app.services.scheduled_work_item_runner import (
-        approval_refusal,
-        resolve_exact_toolset,
-    )
+    from app.services.scheduled_work_item_runner import (approval_refusal,
+                                                         resolve_exact_toolset)
     from app.tools.base import ToolCall
 
     agent_id = item.created_by_agent_id or item.owner_agent_id
@@ -593,9 +582,7 @@ async def agent_graph_caller(item: Any, integration_ref: str, provider: str = "m
     async with async_session() as db:
         agent = await _usable_agent(db, item, agent_id)
         integration_id = await _resolve_integration(db, item, integration_ref, provider)
-        toolset = await resolve_exact_toolset(
-            db, agent, str(item.user_id), pinned={provider: integration_id}
-        )
+        toolset = await resolve_exact_toolset(db, agent, str(item.user_id), pinned={provider: integration_id})
 
         async def _call(tool: str, arguments: dict[str, Any]) -> tuple[bool, str]:
             # The tool of THAT integration: with two Microsoft accounts bound the
@@ -656,9 +643,7 @@ async def _send_teams_dm(item: Any, spec: Mapping[str, Any], text: str) -> None:
         if not sent and tool == _CHAT_TOOL and _SELF_RECIPIENT in content.lower():
             # The recipient is the sending account: its own chat is the 1:1.
             try:
-                sent, content = await _call(
-                    _CHAT_MESSAGE_TOOL, {"chat_id": SELF_CHAT_ID, "message": text}
-                )
+                sent, content = await _call(_CHAT_MESSAGE_TOOL, {"chat_id": SELF_CHAT_ID, "message": text})
             except NotifyError as exc:
                 raise PermanentNotifyError(
                     f"{spec.get('user')} is the sending account itself, and its own chat "
@@ -701,7 +686,8 @@ async def _send_google_chat(item: Any, spec: Mapping[str, Any], text: str) -> No
 
 async def _bot_target(spec: Mapping[str, Any]) -> dict[str, str] | None:
     """The Teams bot's conversation for the ask's target, or ``None`` when the bot is not there."""
-    from app.services.decision_card_delivery import bot_conversation, personal_bot_conversation
+    from app.services.decision_card_delivery import (bot_conversation,
+                                                     personal_bot_conversation)
 
     if spec.get("channel") == "teams_channel":
         return await bot_conversation(str(spec.get("channel_id") or ""))
@@ -723,7 +709,8 @@ async def _send_decision_card(item: Any, spec: Mapping[str, Any]) -> bool:
         return False
     from app.core.database import async_session
     from app.services.channel_notices import notice_language
-    from app.services.decision_card_delivery import open_decision, send_decision_card
+    from app.services.decision_card_delivery import (open_decision,
+                                                     send_decision_card)
 
     try:
         conversation = await _bot_target(spec)
@@ -755,9 +742,7 @@ async def _give_up_on_web(db: Any, item: Any, spec: Mapping[str, Any], error: st
     )
 
 
-async def deliver_pending_notifications(
-    *, limit: int = _BATCH, send: Sender | None = None
-) -> int:
+async def deliver_pending_notifications(*, limit: int = _BATCH, send: Sender | None = None) -> int:
     """Send every notify ask of an ended work item that is due; returns the number sent.
 
     Called by the scheduler tick (step 3b). Each item is taken under
@@ -773,20 +758,24 @@ async def deliver_pending_notifications(
     sent = 0
     async with async_session() as db:
         candidates = (
-            await db.execute(
-                select(WorkItem)
-                .where(
-                    WorkItem.status.in_(_ENDING_STATUSES),
-                    WorkItem.updated_at >= now - _WINDOW,
-                    func.json_typeof(WorkItem.payload[NOTIFY_KEY]) == "object",
-                    WorkItem.payload[NOTIFY_KEY][DELIVERY_KEY]["sent_at"].as_string().is_(None),
-                    WorkItem.payload[NOTIFY_KEY][DELIVERY_KEY]["gave_up_at"].as_string().is_(None),
+            (
+                await db.execute(
+                    select(WorkItem)
+                    .where(
+                        WorkItem.status.in_(_ENDING_STATUSES),
+                        WorkItem.updated_at >= now - _WINDOW,
+                        func.json_typeof(WorkItem.payload[NOTIFY_KEY]) == "object",
+                        WorkItem.payload[NOTIFY_KEY][DELIVERY_KEY]["sent_at"].as_string().is_(None),
+                        WorkItem.payload[NOTIFY_KEY][DELIVERY_KEY]["gave_up_at"].as_string().is_(None),
+                    )
+                    .order_by(WorkItem.updated_at.asc())
+                    .limit(limit)
+                    .with_for_update(skip_locked=True)
                 )
-                .order_by(WorkItem.updated_at.asc())
-                .limit(limit)
-                .with_for_update(skip_locked=True)
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         for item in candidates:
             spec = due_for_delivery(item, now)
             if spec is None:

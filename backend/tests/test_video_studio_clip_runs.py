@@ -14,12 +14,12 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
 from app.llm import identity
 from app.llm.video import VideoResult
 from app.models.user import User
 from app.models.video_studio import JOB_PENDING, JOB_READY, VideoClip
-from app.services.video_studio import assets, clips, content_drift, encoder, jobs, runners
+from app.services.video_studio import (assets, clips, content_drift, encoder,
+                                       jobs, runners)
 
 
 class _Provider:

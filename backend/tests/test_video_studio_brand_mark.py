@@ -24,7 +24,6 @@ from __future__ import annotations
 import os
 
 import pytest
-
 from app.services.video_studio import quality, timeline
 from app.services.video_studio.spec import card_draws_logo, parse_video_spec
 from app.services.video_studio.themes import build_theme
@@ -84,7 +83,9 @@ def test_the_rule_is_one_function_of_the_card_its_switch_and_the_watermark():
 
 
 def test_an_image_overlay_of_a_brand_mark_is_planned_as_one():
-    spec = _spec(proof={"show_logo": False, "overlays": [{"type": "image", "asset": "logo_mark", "position": "bottom_left"}]})
+    spec = _spec(
+        proof={"show_logo": False, "overlays": [{"type": "image", "asset": "logo_mark", "position": "bottom_left"}]}
+    )
     (overlay,) = _scenes(_document(spec))["proof"]["overlays"]
     assert overlay["brand"] == "logo_mark" and overlay["src"] == "overlay/logo_mark"
 
@@ -127,11 +128,10 @@ def _skip_without_chromium(exc: Exception) -> None:
 
 async def _marks_per_frame(document: dict, step: int = 3) -> dict[int, list[dict]]:
     """The brand marks every *step*-th frame of *document* draws, played in the compositor page as the quality check plays it."""
-    from playwright.async_api import async_playwright
-
     from app.services.builtin_tools.html_render import font_face_css
     from app.services.headless_render import RENDER_CHROMIUM_ARGS
     from app.services.video_studio.compositor_page import ORIGIN, page_html
+    from playwright.async_api import async_playwright
 
     html = page_html(font_face_css()).encode("utf-8")
     index = f"{ORIGIN}/index.html"
@@ -146,7 +146,9 @@ async def _marks_per_frame(document: dict, step: int = 3) -> dict[int, list[dict
         async with async_playwright() as pw:
             browser = await pw.chromium.launch(headless=True, args=list(RENDER_CHROMIUM_ARGS))
             try:
-                context = await browser.new_context(viewport={"width": int(document["width"]), "height": int(document["height"])})
+                context = await browser.new_context(
+                    viewport={"width": int(document["width"]), "height": int(document["height"])}
+                )
                 await context.route("**/*", handle)
                 page = await context.new_page()
                 await page.goto(index, wait_until="load")
@@ -195,7 +197,13 @@ async def test_two_cards_showing_their_logo_through_a_slow_slide_are_reported_dr
             "default_transition": {"type": "slide_left", "duration": 2.0},
             "scenes": [
                 {"id": "open", "type": "title", "title": "Know your adversaries", "show_logo": True},
-                {"id": "proof", "type": "statement", "lines": ["Six thousand teams"], "align": "left", "show_logo": True},
+                {
+                    "id": "proof",
+                    "type": "statement",
+                    "lines": ["Six thousand teams"],
+                    "align": "left",
+                    "show_logo": True,
+                },
             ],
         }
     )
@@ -203,7 +211,9 @@ async def test_two_cards_showing_their_logo_through_a_slow_slide_are_reported_dr
     frames = await _marks_per_frame(document, step=1)
     doubled = [marks for marks in frames.values() if len(marks) > 1]
     assert doubled and all(sorted(m["scene"] for m in marks) == ["open", "proof"] for marks in doubled)
-    found = [f for f in quality.findings_from_audit(await _audit(document), document, None) if f.kind == "brand_mark_twice"]
+    found = [
+        f for f in quality.findings_from_audit(await _audit(document), document, None) if f.kind == "brand_mark_twice"
+    ]
     assert [f.scene_id for f in found] == ["proof"]
     assert "scene open's logo and its logo draw the brand on the same frame" in found[0].message
     assert "keep one (show_logo: false on scene open; show_logo: false)" in found[0].message
@@ -220,6 +230,8 @@ async def test_an_overlay_of_the_mark_under_the_watermark_is_reported_drawn_twic
     proof = _scenes(document)["proof"]
     assert proof["start"] + 0.5 <= observed["proof"]["video_at"] <= proof["start"] + 3.0
     found = {f.scene_id: f for f in quality.findings_from_audit(audit, document, None) if f.kind == "brand_mark_twice"}
-    assert set(found) == set(observed) and found["proof"].message.startswith("brand mark drawn twice on the frame at 0:")
+    assert set(found) == set(observed) and found["proof"].message.startswith(
+        "brand mark drawn twice on the frame at 0:"
+    )
     assert "keep one (drop its image overlay of the logo_mark; theme.watermark: none)" in found["proof"].message
     assert all("scene proof's image overlay" in f.message for scene_id, f in found.items() if scene_id != "proof")

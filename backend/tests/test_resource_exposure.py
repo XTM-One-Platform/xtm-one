@@ -14,7 +14,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.api.v1.helpers import user_visible_filter
 from app.models.integration import Integration
 from app.models.mcp_server import MCPServer
@@ -477,7 +476,9 @@ _ANOTHER_OWNER = uuid.uuid4()
             id="attached_knowledge_base",
         ),
         # Per user, every chat already acts with each person's own.
-        pytest.param(ex.RESOURCE_INTEGRATION, {ex.REASON_BINDING}, "per_user", "owner", False, "callers", id="per_user"),
+        pytest.param(
+            ex.RESOURCE_INTEGRATION, {ex.REASON_BINDING}, "per_user", "owner", False, "callers", id="per_user"
+        ),
         # Its chats run what else it carries for everyone.
         pytest.param(ex.RESOURCE_MCP_SERVER, {ex.REASON_BINDING}, "shared", "other", False, "all", id="mcp_server"),
     ],

@@ -14,15 +14,12 @@ from datetime import timedelta
 
 from app.services import ctem_case_rescope as rescope
 from app.services import ctem_case_version_history as history
-from tests.test_ctem_blind_spot_silent_everywhere_4803 import (
-    THRESHOLD,
-    _agent_gap,
-    _days,
-    _decide,
-    _executor_ctx,
-    _host_only_gap,
-    _no_edr_ctx,
-)
+from tests.test_ctem_blind_spot_silent_everywhere_4803 import (THRESHOLD,
+                                                               _agent_gap,
+                                                               _days, _decide,
+                                                               _executor_ctx,
+                                                               _host_only_gap,
+                                                               _no_edr_ctx)
 from tests.test_ctem_case_rescope_4181 import NOW
 
 

@@ -5,7 +5,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services.builtin_tools import build_stix_bundle_validator_tool
 from app.services.builtin_tools.stix import stix_validator_strict_refs
 from app.tools.base import ToolCall

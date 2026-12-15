@@ -74,9 +74,11 @@ class Usage:
             return
         # Prompt tokens served from a provider's cache are reported apart (Anthropic):
         # they are still read, and billed at their own rate.
-        self.input_tokens += int(usage.get("input_tokens") or usage.get("prompt_tokens") or 0) + int(
-            usage.get("cache_read_input_tokens") or 0
-        ) + int(usage.get("cache_creation_input_tokens") or 0)
+        self.input_tokens += (
+            int(usage.get("input_tokens") or usage.get("prompt_tokens") or 0)
+            + int(usage.get("cache_read_input_tokens") or 0)
+            + int(usage.get("cache_creation_input_tokens") or 0)
+        )
         self.output_tokens += int(usage.get("output_tokens") or usage.get("completion_tokens") or 0)
 
     def as_dict(self) -> dict:
@@ -111,7 +113,9 @@ def provider_structured_call(
     from app.llm.base import ChatMessage, ModelDeclinedError
     from app.llm.cut_answers import answer_was_cut
     from app.services.langfuse_tracing import traced_generation
-    from app.services.structured_output import build_native_structured_output, build_schema_prompt, validate_and_parse
+    from app.services.structured_output import (build_native_structured_output,
+                                                build_schema_prompt,
+                                                validate_and_parse)
     from app.tools.base import current_tool_model_spend
 
     gate = asyncio.Semaphore(max_concurrency)
@@ -186,7 +190,9 @@ def provider_structured_call(
             conformed = conform(parsed, schema)
             if isinstance(conformed, dict):
                 if errors:
-                    logger.info("stix extraction %s answer off its schema, kept what fits: %s", step, "; ".join(errors)[:300])
+                    logger.info(
+                        "stix extraction %s answer off its schema, kept what fits: %s", step, "; ".join(errors)[:300]
+                    )
                     if not any(conformed.get(key) for key in (schema.get("properties") or {})):
                         usage.off_schema_calls += 1
                 return conformed

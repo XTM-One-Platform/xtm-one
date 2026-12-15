@@ -20,23 +20,17 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
+from app.api.v1.platform import (PLATFORM_LINK_CONNECTED,
+                                 PLATFORM_LINK_DISCONNECTED,
+                                 PLATFORM_LINK_IDENTIFIERS,
+                                 PLATFORM_LINK_NOT_REGISTERED,
+                                 PlatformConfigResponse,
+                                 PlatformIntegrationStatus, PlatformLinkStatus,
+                                 _build_integration_status,
+                                 _load_integration_status)
+from app.models.platform_registration import (HEARTBEAT_HEALTHY_WINDOW,
+                                              PlatformRegistration)
 from pydantic import ValidationError
-
-from app.api.v1.platform import (
-    PLATFORM_LINK_CONNECTED,
-    PLATFORM_LINK_DISCONNECTED,
-    PLATFORM_LINK_IDENTIFIERS,
-    PLATFORM_LINK_NOT_REGISTERED,
-    PlatformConfigResponse,
-    PlatformIntegrationStatus,
-    PlatformLinkStatus,
-    _build_integration_status,
-    _load_integration_status,
-)
-from app.models.platform_registration import (
-    HEARTBEAT_HEALTHY_WINDOW,
-    PlatformRegistration,
-)
 
 NOW = datetime(2026, 7, 30, 12, 0, tzinfo=UTC)
 

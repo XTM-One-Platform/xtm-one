@@ -16,15 +16,14 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 
-import pytest
-from sqlalchemy import func, select, update
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 import app.models  # noqa: F401 — registers every mapper on Base.metadata
+import pytest
 from app.models.knowledge_base import KnowledgeBase, KnowledgeDocument
 from app.models.user import User
 from app.models.workset import Workset, WorksetItem
 from app.services.workset import WorksetSourceError, add_item, resolve_workset
+from sqlalchemy import func, select, update
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -53,13 +52,7 @@ async def _seed_user(session) -> User:
 
 async def _documents(session, kb_id):
     return (
-        (
-            await session.execute(
-                select(KnowledgeDocument).where(
-                    KnowledgeDocument.knowledge_base_id == kb_id
-                )
-            )
-        )
+        (await session.execute(select(KnowledgeDocument).where(KnowledgeDocument.knowledge_base_id == kb_id)))
         .scalars()
         .all()
     )
@@ -76,9 +69,7 @@ async def test_a_new_workset_has_no_corpus_until_content_arrives():
         await session.commit()
 
         assert ws.knowledge_base_id is None
-        assert (
-            await session.scalar(select(func.count()).select_from(KnowledgeBase))
-        ) == 0
+        assert (await session.scalar(select(func.count()).select_from(KnowledgeBase))) == 0
 
 
 async def test_resolving_the_same_key_twice_returns_the_same_workset():
@@ -95,12 +86,8 @@ async def test_scope_isolates_two_runs_of_the_same_flow():
     share a corpus just because the key matches."""
     async with _temp_database() as session_factory, session_factory() as session:
         user = await _seed_user(session)
-        run_a = await resolve_workset(
-            session, user, key="reports", scope="run", scope_ref="run-a"
-        )
-        run_b = await resolve_workset(
-            session, user, key="reports", scope="run", scope_ref="run-b"
-        )
+        run_a = await resolve_workset(session, user, key="reports", scope="run", scope_ref="run-a")
+        run_b = await resolve_workset(session, user, key="reports", scope="run", scope_ref="run-b")
         await session.commit()
         assert run_a.id != run_b.id
 
@@ -129,11 +116,7 @@ async def test_content_lands_in_an_internal_corpus_and_is_queued():
         assert ws.item_count == 1
         assert ws.content_chars == 500
 
-        kb = (
-            await session.execute(
-                select(KnowledgeBase).where(KnowledgeBase.id == ws.knowledge_base_id)
-            )
-        ).scalar_one()
+        kb = (await session.execute(select(KnowledgeBase).where(KnowledgeBase.id == ws.knowledge_base_id))).scalar_one()
         # Never a user-facing collection.
         assert kb.is_internal is True
         docs = await _documents(session, kb.id)
@@ -149,14 +132,10 @@ async def test_re_adding_identical_content_changes_nothing():
     async with _temp_database() as session_factory, session_factory() as session:
         user = await _seed_user(session)
         ws = await resolve_workset(session, user, key="reports", scope="global")
-        await add_item(
-            session, ws, user, title="R", content="B" * 200, external_ref="r-1"
-        )
+        await add_item(session, ws, user, title="R", content="B" * 200, external_ref="r-1")
         await session.commit()
 
-        outcome = await add_item(
-            session, ws, user, title="R", content="B" * 200, external_ref="r-1"
-        )
+        outcome = await add_item(session, ws, user, title="R", content="B" * 200, external_ref="r-1")
         await session.commit()
 
         assert outcome.action == "unchanged"
@@ -171,9 +150,7 @@ async def test_changed_content_is_a_revision_not_a_duplicate():
     async with _temp_database() as session_factory, session_factory() as session:
         user = await _seed_user(session)
         ws = await resolve_workset(session, user, key="reports", scope="global")
-        first = await add_item(
-            session, ws, user, title="R", content="C" * 200, external_ref="r-1"
-        )
+        first = await add_item(session, ws, user, title="R", content="C" * 200, external_ref="r-1")
         item_id = first.item.id
         document_id = first.item.knowledge_document_id
         # An agent had already summarised and ranked it.
@@ -219,9 +196,7 @@ async def test_a_metadata_only_re_add_leaves_derived_state_alone():
     async with _temp_database() as session_factory, session_factory() as session:
         user = await _seed_user(session)
         ws = await resolve_workset(session, user, key="reports", scope="global")
-        first = await add_item(
-            session, ws, user, title="R", content="E" * 200, external_ref="r-1"
-        )
+        first = await add_item(session, ws, user, title="R", content="E" * 200, external_ref="r-1")
         first.item.summary = "Kept"
         first.item.summary_source = "agent"
         await session.commit()
@@ -249,16 +224,31 @@ async def test_a_revision_keeps_what_the_same_call_gives_for_the_new_text():
         user = await _seed_user(session)
         ws = await resolve_workset(session, user, key="reports", scope="global")
         first = await add_item(
-            session, ws, user, title="t", content="A" * 200, external_ref="x",
-            summary="s1", priority=80, tags=["a"],
+            session,
+            ws,
+            user,
+            title="t",
+            content="A" * 200,
+            external_ref="x",
+            summary="s1",
+            priority=80,
+            tags=["a"],
         )
         await session.commit()
         later = datetime(2026, 9, 1, tzinfo=UTC)
 
         outcome = await add_item(
-            session, ws, user, title="t", content="B" * 200, external_ref="x",
-            summary="s2", priority=90, tags=["b"],
-            source_url="https://example.test/x", occurred_at=later,
+            session,
+            ws,
+            user,
+            title="t",
+            content="B" * 200,
+            external_ref="x",
+            summary="s2",
+            priority=90,
+            tags=["b"],
+            source_url="https://example.test/x",
+            occurred_at=later,
         )
         await session.commit()
 
@@ -285,13 +275,24 @@ async def test_a_revision_given_one_value_still_clears_the_other():
         user = await _seed_user(session)
         ws = await resolve_workset(session, user, key="reports", scope="global")
         await add_item(
-            session, ws, user, title="t", content="A" * 200, external_ref="x",
-            summary="s1", priority=80,
+            session,
+            ws,
+            user,
+            title="t",
+            content="A" * 200,
+            external_ref="x",
+            summary="s1",
+            priority=80,
         )
         await session.commit()
 
         outcome = await add_item(
-            session, ws, user, title="t", content="B" * 200, external_ref="x",
+            session,
+            ws,
+            user,
+            title="t",
+            content="B" * 200,
+            external_ref="x",
             summary="s2",
         )
         await session.commit()
@@ -312,16 +313,32 @@ async def test_an_unchanged_re_add_still_takes_the_metadata_it_gives():
         ws = await resolve_workset(session, user, key="reports", scope="global")
         earlier = datetime(2026, 9, 1, tzinfo=UTC)
         await add_item(
-            session, ws, user, title="t", content="A" * 200, external_ref="x",
-            occurred_at=earlier, tags=["a"], summary="s1", priority=80,
+            session,
+            ws,
+            user,
+            title="t",
+            content="A" * 200,
+            external_ref="x",
+            occurred_at=earlier,
+            tags=["a"],
+            summary="s1",
+            priority=80,
         )
         await session.commit()
         later = earlier + timedelta(days=2)
 
         outcome = await add_item(
-            session, ws, user, title="t", content="A" * 200, external_ref="x",
-            occurred_at=later, tags=["b"], source_url="https://example.test/x",
-            summary="s2", priority=10,
+            session,
+            ws,
+            user,
+            title="t",
+            content="A" * 200,
+            external_ref="x",
+            occurred_at=later,
+            tags=["b"],
+            source_url="https://example.test/x",
+            summary="s2",
+            priority=10,
         )
         await session.commit()
 
@@ -342,15 +359,24 @@ async def test_a_revision_is_weighed_for_eviction_at_the_score_it_is_given():
     async with _temp_database() as session_factory, session_factory() as session:
         user = await _seed_user(session)
         ws = await resolve_workset(
-            session, user, key="reports", scope="global",
-            max_items=100, max_content_chars=250,
+            session,
+            user,
+            key="reports",
+            scope="global",
+            max_items=100,
+            max_content_chars=250,
         )
         other = await _add_scored(session, ws, user, ref="other", score=50)
         await _add_scored(session, ws, user, ref="x", score=90)
         await session.commit()
 
         outcome = await add_item(
-            session, ws, user, title="x", content="Y" * 200, external_ref="x",
+            session,
+            ws,
+            user,
+            title="x",
+            content="Y" * 200,
+            external_ref="x",
             priority=10,
         )
         await session.commit()
@@ -419,16 +445,12 @@ async def _add_scored(session, ws, user, *, ref, score, chars=100, pinned=False)
 async def test_the_lowest_scored_item_loses_its_content_first():
     async with _temp_database() as session_factory, session_factory() as session:
         user = await _seed_user(session)
-        ws = await resolve_workset(
-            session, user, key="reports", scope="global", max_items=2
-        )
+        ws = await resolve_workset(session, user, key="reports", scope="global", max_items=2)
         low = await _add_scored(session, ws, user, ref="low", score=10)
         high = await _add_scored(session, ws, user, ref="high", score=90)
         await session.commit()
 
-        outcome = await add_item(
-            session, ws, user, title="new", content="H" * 100, external_ref="new"
-        )
+        outcome = await add_item(session, ws, user, title="new", content="H" * 100, external_ref="new")
         await session.commit()
 
         assert outcome.ok
@@ -449,18 +471,12 @@ async def test_the_lowest_scored_item_loses_its_content_first():
 async def test_a_pinned_item_is_never_evicted():
     async with _temp_database() as session_factory, session_factory() as session:
         user = await _seed_user(session)
-        ws = await resolve_workset(
-            session, user, key="reports", scope="global", max_items=2
-        )
-        pinned = await _add_scored(
-            session, ws, user, ref="pinned", score=1, pinned=True
-        )
+        ws = await resolve_workset(session, user, key="reports", scope="global", max_items=2)
+        pinned = await _add_scored(session, ws, user, ref="pinned", score=1, pinned=True)
         other = await _add_scored(session, ws, user, ref="other", score=50)
         await session.commit()
 
-        outcome = await add_item(
-            session, ws, user, title="new", content="H" * 100, external_ref="new"
-        )
+        outcome = await add_item(session, ws, user, title="new", content="H" * 100, external_ref="new")
         await session.commit()
 
         assert outcome.ok
@@ -476,9 +492,7 @@ async def test_nothing_is_evicted_for_an_incoming_item_worth_less():
     failure mode this guard exists for."""
     async with _temp_database() as session_factory, session_factory() as session:
         user = await _seed_user(session)
-        ws = await resolve_workset(
-            session, user, key="reports", scope="global", max_items=1
-        )
+        ws = await resolve_workset(session, user, key="reports", scope="global", max_items=1)
         keeper = await _add_scored(session, ws, user, ref="keeper", score=90)
         await session.commit()
 
@@ -506,9 +520,7 @@ async def test_an_unscored_item_outlives_a_known_low_one():
     most important one in the window."""
     async with _temp_database() as session_factory, session_factory() as session:
         user = await _seed_user(session)
-        ws = await resolve_workset(
-            session, user, key="reports", scope="global", max_items=2
-        )
+        ws = await resolve_workset(session, user, key="reports", scope="global", max_items=2)
         scored_low = await _add_scored(session, ws, user, ref="low", score=5)
         unscored = await add_item(
             session,
@@ -520,9 +532,7 @@ async def test_an_unscored_item_outlives_a_known_low_one():
         )
         await session.commit()
 
-        outcome = await add_item(
-            session, ws, user, title="new", content="J" * 100, external_ref="new"
-        )
+        outcome = await add_item(session, ws, user, title="new", content="J" * 100, external_ref="new")
         await session.commit()
 
         assert outcome.evicted == [scored_low.id]
@@ -545,9 +555,7 @@ async def test_the_content_budget_evicts_on_size_not_only_count():
         await _add_scored(session, ws, user, ref="high", score=90, chars=100)
         await session.commit()
 
-        outcome = await add_item(
-            session, ws, user, title="new", content="K" * 200, external_ref="new"
-        )
+        outcome = await add_item(session, ws, user, title="new", content="K" * 200, external_ref="new")
         await session.commit()
 
         assert outcome.ok
@@ -558,22 +566,16 @@ async def test_the_content_budget_evicts_on_size_not_only_count():
 async def test_evicting_removes_the_document_from_the_corpus():
     async with _temp_database() as session_factory, session_factory() as session:
         user = await _seed_user(session)
-        ws = await resolve_workset(
-            session, user, key="reports", scope="global", max_items=1
-        )
+        ws = await resolve_workset(session, user, key="reports", scope="global", max_items=1)
         low = await _add_scored(session, ws, user, ref="low", score=10)
         document_id = low.knowledge_document_id
         await session.commit()
 
-        await add_item(
-            session, ws, user, title="new", content="L" * 100, external_ref="new"
-        )
+        await add_item(session, ws, user, title="new", content="L" * 100, external_ref="new")
         await session.commit()
 
         remaining = (
-            await session.execute(
-                select(KnowledgeDocument).where(KnowledgeDocument.id == document_id)
-            )
+            await session.execute(select(KnowledgeDocument).where(KnowledgeDocument.id == document_id))
         ).scalar_one_or_none()
         assert remaining is None
 
@@ -592,9 +594,7 @@ async def test_items_without_a_ref_never_collide():
         await session.commit()
 
         count = await session.scalar(
-            select(func.count()).select_from(WorksetItem).where(
-                WorksetItem.workset_id == ws.id
-            )
+            select(func.count()).select_from(WorksetItem).where(WorksetItem.workset_id == ws.id)
         )
         assert count == 2
         assert ws.item_count == 2
@@ -605,12 +605,8 @@ async def test_two_worksets_may_hold_the_same_external_ref():
         user = await _seed_user(session)
         first = await resolve_workset(session, user, key="a", scope="global")
         second = await resolve_workset(session, user, key="b", scope="global")
-        await add_item(
-            session, first, user, title="R", content="O" * 100, external_ref="r-1"
-        )
-        await add_item(
-            session, second, user, title="R", content="O" * 100, external_ref="r-1"
-        )
+        await add_item(session, first, user, title="R", content="O" * 100, external_ref="r-1")
+        await add_item(session, second, user, title="R", content="O" * 100, external_ref="r-1")
         await session.commit()
 
         count = await session.scalar(select(func.count()).select_from(Workset))
@@ -682,9 +678,7 @@ async def test_a_document_you_cannot_read_cannot_be_referenced():
     async with _temp_database() as session_factory, session_factory() as session:
         owner = await _seed_user(session)
         stranger = await _seed_user(session)
-        private_kb = KnowledgeBase(
-            id=uuid.uuid4(), user_id=owner.id, name="Private"
-        )
+        private_kb = KnowledgeBase(id=uuid.uuid4(), user_id=owner.id, name="Private")
         session.add(private_kb)
         await session.flush()
         private_doc = KnowledgeDocument(
@@ -716,9 +710,7 @@ async def test_one_workset_cannot_borrow_anothers_internal_corpus():
     async with _temp_database() as session_factory, session_factory() as session:
         user = await _seed_user(session)
         theirs = await resolve_workset(session, user, key="theirs", scope="global")
-        seeded = await add_item(
-            session, theirs, user, title="R", content="A" * 200
-        )
+        seeded = await add_item(session, theirs, user, title="R", content="A" * 200)
         await session.commit()
 
         mine = await resolve_workset(session, user, key="mine", scope="global")
@@ -763,9 +755,7 @@ async def test_ingesting_a_stored_file_is_refused_until_it_works():
     async with _temp_database() as session_factory, session_factory() as session:
         user = await _seed_user(session)
         ws = await resolve_workset(session, user, key="reports", scope="global")
-        outcome = await add_item(
-            session, ws, user, title="A PDF", file_attachment_id=uuid.uuid4()
-        )
+        outcome = await add_item(session, ws, user, title="A PDF", file_attachment_id=uuid.uuid4())
         assert not outcome.ok
         assert "not implemented yet" in outcome.error
 
@@ -850,9 +840,7 @@ async def test_the_item_budget_can_evict_rows_that_hold_no_content():
             docs.append(doc)
         await session.flush()
 
-        ws = await resolve_workset(
-            session, user, key="reports", scope="global", max_items=2
-        )
+        ws = await resolve_workset(session, user, key="reports", scope="global", max_items=2)
         for index, doc in enumerate(docs):
             await add_item(
                 session,
@@ -865,9 +853,7 @@ async def test_the_item_budget_can_evict_rows_that_hold_no_content():
         await session.commit()
         assert ws.item_count == 2
 
-        outcome = await add_item(
-            session, ws, user, title="new", content="Y" * 100, external_ref="new"
-        )
+        outcome = await add_item(session, ws, user, title="new", content="Y" * 100, external_ref="new")
         await session.commit()
 
         assert outcome.ok, outcome.error
@@ -878,18 +864,12 @@ async def test_the_item_budget_can_evict_rows_that_hold_no_content():
 async def test_revising_the_only_item_at_the_limit_does_not_evict_itself():
     async with _temp_database() as session_factory, session_factory() as session:
         user = await _seed_user(session)
-        ws = await resolve_workset(
-            session, user, key="reports", scope="global", max_items=1
-        )
-        first = await add_item(
-            session, ws, user, title="R", content="A" * 200, external_ref="r-1"
-        )
+        ws = await resolve_workset(session, user, key="reports", scope="global", max_items=1)
+        first = await add_item(session, ws, user, title="R", content="A" * 200, external_ref="r-1")
         item_id = first.item.id
         await session.commit()
 
-        outcome = await add_item(
-            session, ws, user, title="R", content="B" * 300, external_ref="r-1"
-        )
+        outcome = await add_item(session, ws, user, title="R", content="B" * 300, external_ref="r-1")
         await session.commit()
 
         assert outcome.action == "revised"
@@ -915,9 +895,7 @@ async def test_a_non_global_scope_without_its_reference_is_refused():
 async def test_the_corpus_keeps_the_knowledge_bases_document_count_honest():
     async with _temp_database() as session_factory, session_factory() as session:
         user = await _seed_user(session)
-        ws = await resolve_workset(
-            session, user, key="reports", scope="global", max_items=1
-        )
+        ws = await resolve_workset(session, user, key="reports", scope="global", max_items=1)
         await _add_scored(session, ws, user, ref="first", score=10)
         await session.commit()
 
@@ -925,9 +903,7 @@ async def test_the_corpus_keeps_the_knowledge_bases_document_count_honest():
         assert kb.document_count == 1
 
         # The second add evicts the first, so the count nets back to one.
-        await add_item(
-            session, ws, user, title="second", content="B" * 200, external_ref="second"
-        )
+        await add_item(session, ws, user, title="second", content="B" * 200, external_ref="second")
         await session.commit()
         await session.refresh(kb)
         assert kb.document_count == 1
@@ -946,9 +922,7 @@ async def test_resolving_the_same_key_concurrently_yields_one_workset():
         async def _resolve():
             async with session_factory() as session:
                 loaded = await session.get(User, user_id)
-                ws = await resolve_workset(
-                    session, loaded, key="shared", scope="global"
-                )
+                ws = await resolve_workset(session, loaded, key="shared", scope="global")
                 await session.commit()
                 return ws.id
 
@@ -975,9 +949,7 @@ async def test_revising_the_lowest_scored_item_at_the_limit_is_not_self_eviction
     """
     async with _temp_database() as session_factory, session_factory() as session:
         user = await _seed_user(session)
-        ws = await resolve_workset(
-            session, user, key="reports", scope="global", max_items=2
-        )
+        ws = await resolve_workset(session, user, key="reports", scope="global", max_items=2)
         low = await _add_scored(session, ws, user, ref="low", score=5, chars=100)
         await _add_scored(session, ws, user, ref="high", score=90, chars=100)
         await session.commit()
@@ -1023,15 +995,11 @@ async def test_eviction_covers_a_size_deficit_spread_over_many_small_items():
             max_content_chars=1000,
         )
         for index in range(10):
-            await _add_scored(
-                session, ws, user, ref=f"s-{index}", score=index, chars=100
-            )
+            await _add_scored(session, ws, user, ref=f"s-{index}", score=index, chars=100)
         await session.commit()
         assert ws.content_chars == 1000
 
-        outcome = await add_item(
-            session, ws, user, title="new", content="Q" * 500, external_ref="new"
-        )
+        outcome = await add_item(session, ws, user, title="new", content="Q" * 500, external_ref="new")
         await session.commit()
 
         assert outcome.ok, outcome.error
@@ -1054,9 +1022,7 @@ async def test_coverage_never_calls_an_unsealed_workset_complete():
     async with _temp_database() as session_factory, session_factory() as session:
         user = await _seed_user(session)
         ws = await resolve_workset(session, user, key="reports", scope="global")
-        outcome = await add_item(
-            session, ws, user, title="R", content="A" * 200, external_ref="r-1"
-        )
+        outcome = await add_item(session, ws, user, title="R", content="A" * 200, external_ref="r-1")
         outcome.item.status = "ready"
         await session.commit()
 
@@ -1101,13 +1067,9 @@ async def test_coverage_says_evicted_items_are_not_searchable():
 
     async with _temp_database() as session_factory, session_factory() as session:
         user = await _seed_user(session)
-        ws = await resolve_workset(
-            session, user, key="reports", scope="global", max_items=1
-        )
+        ws = await resolve_workset(session, user, key="reports", scope="global", max_items=1)
         await _add_scored(session, ws, user, ref="low", score=1)
-        await add_item(
-            session, ws, user, title="new", content="B" * 100, external_ref="new"
-        )
+        await add_item(session, ws, user, title="new", content="B" * 100, external_ref="new")
         await session.commit()
 
         cov = await coverage_of(session, ws)
@@ -1125,21 +1087,21 @@ async def test_reading_by_chunk_widens_a_hit_by_whole_chunks():
         ws = await resolve_workset(session, user, key="reports", scope="global")
         # Distinct paragraphs so chunk boundaries are legible in the assert.
         content = "\n\n".join(f"Paragraph {i}. " + ("word " * 200) for i in range(12))
-        outcome = await add_item(
-            session, ws, user, title="Long report", content=content
-        )
+        outcome = await add_item(session, ws, user, title="Long report", content=content)
         await session.commit()
 
-        resolved = await chunks_for_document(
-            session, outcome.item.knowledge_document_id
-        )
+        resolved = await chunks_for_document(session, outcome.item.knowledge_document_id)
         # Chunked with the parameters the corpus actually embedded it under.
         assert resolved is not None and resolved.exact
         chunks = resolved.chunks
         assert len(chunks) > 3, "the fixture must actually produce several chunks"
 
         narrow = await read_item(
-            session, ws, user=user, item_id=outcome.item.id, chunk_index=2,
+            session,
+            ws,
+            user=user,
+            item_id=outcome.item.id,
+            chunk_index=2,
             max_chars=20000,
         )
         widened = await read_item(
@@ -1194,14 +1156,10 @@ async def test_an_out_of_range_chunk_index_is_clamped_not_refused():
     async with _temp_database() as session_factory, session_factory() as session:
         user = await _seed_user(session)
         ws = await resolve_workset(session, user, key="reports", scope="global")
-        outcome = await add_item(
-            session, ws, user, title="R", content="word " * 300
-        )
+        outcome = await add_item(session, ws, user, title="R", content="word " * 300)
         await session.commit()
 
-        result = await read_item(
-            session, ws, user=user, item_id=outcome.item.id, chunk_index=9999
-        )
+        result = await read_item(session, ws, user=user, item_id=outcome.item.id, chunk_index=9999)
         assert result.error is None
         assert result.chunk_index == result.chunk_count - 1
 
@@ -1216,16 +1174,18 @@ async def test_paging_by_offset_reports_what_remains():
         await session.commit()
 
         first = await read_item(
-            session, ws, user=user, item_id=outcome.item.id, offset=0,
+            session,
+            ws,
+            user=user,
+            item_id=outcome.item.id,
+            offset=0,
             max_chars=1000,
         )
         assert first.text == "C" * 1000
         assert first.truncated is True
         assert "offset=1000" in first.note
 
-        past_end = await read_item(
-            session, ws, user=user, item_id=outcome.item.id, offset=99999
-        )
+        past_end = await read_item(session, ws, user=user, item_id=outcome.item.id, offset=99999)
         assert past_end.error is not None
         assert "past the end" in past_end.error
 
@@ -1237,16 +1197,12 @@ async def test_reading_an_evicted_item_returns_its_summary_and_says_so():
 
     async with _temp_database() as session_factory, session_factory() as session:
         user = await _seed_user(session)
-        ws = await resolve_workset(
-            session, user, key="reports", scope="global", max_items=1
-        )
+        ws = await resolve_workset(session, user, key="reports", scope="global", max_items=1)
         low = await _add_scored(session, ws, user, ref="low", score=1)
         low.summary = "The gist survived"
         low.summary_source = "agent"
         await session.commit()
-        await add_item(
-            session, ws, user, title="new", content="D" * 100, external_ref="new"
-        )
+        await add_item(session, ws, user, title="new", content="D" * 100, external_ref="new")
         await session.commit()
 
         result = await read_item(session, ws, user=user, item_id=low.id)
@@ -1262,9 +1218,7 @@ async def test_an_item_from_another_workset_is_not_readable():
         user = await _seed_user(session)
         mine = await resolve_workset(session, user, key="mine", scope="global")
         theirs = await resolve_workset(session, user, key="theirs", scope="global")
-        outcome = await add_item(
-            session, theirs, user, title="R", content="E" * 200
-        )
+        outcome = await add_item(session, theirs, user, title="R", content="E" * 200)
         await session.commit()
 
         result = await read_item(session, mine, user=user, item_id=outcome.item.id)
@@ -1305,9 +1259,7 @@ async def test_the_digest_says_what_it_left_out():
         user = await _seed_user(session)
         ws = await resolve_workset(session, user, key="reports", scope="global")
         for index in range(8):
-            item = await _add_scored(
-                session, ws, user, ref=f"r-{index}", score=index * 10
-            )
+            item = await _add_scored(session, ws, user, ref=f"r-{index}", score=index * 10)
             item.summary = f"Summary {index}"
         await session.commit()
 
@@ -1393,26 +1345,16 @@ async def test_a_borrowed_document_is_chunked_with_its_own_collections_settings(
             knowledge_document_id=foreign_doc.id,
             external_ref="wiki-1",
         )
-        owned = await add_item(
-            session, ws, user, title="Owned", content=content, external_ref="own-1"
-        )
+        owned = await add_item(session, ws, user, title="Owned", content=content, external_ref="own-1")
         await session.commit()
 
-        borrowed_chunks = await chunks_for_document(
-            session, borrowed.item.knowledge_document_id
-        )
-        owned_chunks = await chunks_for_document(
-            session, owned.item.knowledge_document_id
-        )
+        borrowed_chunks = await chunks_for_document(session, borrowed.item.knowledge_document_id)
+        owned_chunks = await chunks_for_document(session, owned.item.knowledge_document_id)
 
         # Same text, two collections, two chunkings — and each is the one its
         # own collection would have embedded.
-        assert borrowed_chunks.chunks == chunk_text(
-            content, chunk_size=512, chunk_overlap=128
-        )
-        assert owned_chunks.chunks == chunk_text(
-            content, chunk_size=384, chunk_overlap=96
-        )
+        assert borrowed_chunks.chunks == chunk_text(content, chunk_size=512, chunk_overlap=128)
+        assert owned_chunks.chunks == chunk_text(content, chunk_size=384, chunk_overlap=96)
         assert borrowed_chunks.chunks != owned_chunks.chunks
         assert borrowed_chunks.exact and owned_chunks.exact
 
@@ -1465,9 +1407,8 @@ async def test_locating_a_hit_works_for_a_borrowed_document():
 async def test_approximate_chunking_is_declared_instead_of_asserted():
     """When the parameters cannot be established the window is still useful —
     but the ordinal must not be reported as if it were real."""
-    from sqlalchemy import text as sa_text
-
     from app.services.workset_read import read_item
+    from sqlalchemy import text as sa_text
 
     async with _temp_database() as session_factory, session_factory() as session:
         user = await _seed_user(session)
@@ -1499,16 +1440,17 @@ async def test_approximate_chunking_is_declared_instead_of_asserted():
         # A collection with no recorded chunking — the one case the list cannot
         # be trusted to match what was embedded.
         await session.execute(
-            sa_text(
-                "UPDATE knowledge_bases SET chunk_size = 0, chunk_overlap = 0 "
-                "WHERE id = :id"
-            ),
+            sa_text("UPDATE knowledge_bases SET chunk_size = 0, chunk_overlap = 0 WHERE id = :id"),
             {"id": kb.id},
         )
         await session.commit()
 
         result = await read_item(
-            session, ws, user=user, item_id=outcome.item.id, chunk_index=2,
+            session,
+            ws,
+            user=user,
+            item_id=outcome.item.id,
+            chunk_index=2,
             max_chars=20000,
         )
 
@@ -1538,9 +1480,7 @@ async def _borrowed_ready_document(session, user, *, chunk_size, chunk_overlap):
     content = "\n\n".join(f"Para {i}. " + ("word " * 200) for i in range(10))
     embedded = [
         chunk
-        for chunk in chunk_text(
-            content, chunk_size=chunk_size, chunk_overlap=chunk_overlap
-        )
+        for chunk in chunk_text(content, chunk_size=chunk_size, chunk_overlap=chunk_overlap)
         if len(chunk.strip()) >= 10
     ]
     doc = KnowledgeDocument(
@@ -1575,23 +1515,21 @@ async def test_a_collection_rechunked_since_embedding_is_not_reported_as_exact()
     built-in KB sync can change them under documents it does not re-embed.
     The recomputed list then matches no embedding, so no ordinal may be
     reported as if it were real."""
+    from app.services.workset_read import (_locate_chunk, chunks_for_document,
+                                           read_item)
     from sqlalchemy import text as sa_text
-
-    from app.services.workset_read import (
-        _locate_chunk,
-        chunks_for_document,
-        read_item,
-    )
 
     async with _temp_database() as session_factory, session_factory() as session:
         user = await _seed_user(session)
-        kb, doc = await _borrowed_ready_document(
-            session, user, chunk_size=512, chunk_overlap=128
-        )
+        kb, doc = await _borrowed_ready_document(session, user, chunk_size=512, chunk_overlap=128)
         ws = await resolve_workset(session, user, key="reports", scope="global")
         outcome = await add_item(
-            session, ws, user, title="Wiki",
-            knowledge_document_id=doc.id, external_ref="wiki-1",
+            session,
+            ws,
+            user,
+            title="Wiki",
+            knowledge_document_id=doc.id,
+            external_ref="wiki-1",
         )
         await session.commit()
 
@@ -1600,7 +1538,11 @@ async def test_a_collection_rechunked_since_embedding_is_not_reported_as_exact()
         embedded = await chunks_for_document(session, doc.id)
         assert embedded.exact
         before = await read_item(
-            session, ws, user=user, item_id=outcome.item.id, chunk_index=2,
+            session,
+            ws,
+            user=user,
+            item_id=outcome.item.id,
+            chunk_index=2,
             max_chars=20000,
         )
         assert before.chunk_index == 2
@@ -1608,17 +1550,18 @@ async def test_a_collection_rechunked_since_embedding_is_not_reported_as_exact()
 
         # The collection is re-parameterised without re-embedding.
         await session.execute(
-            sa_text(
-                "UPDATE knowledge_bases SET chunk_size = 2048, chunk_overlap = 256 "
-                "WHERE id = :id"
-            ),
+            sa_text("UPDATE knowledge_bases SET chunk_size = 2048, chunk_overlap = 256 WHERE id = :id"),
             {"id": kb.id},
         )
         await session.commit()
 
         assert not (await chunks_for_document(session, doc.id)).exact
         after = await read_item(
-            session, ws, user=user, item_id=outcome.item.id, chunk_index=2,
+            session,
+            ws,
+            user=user,
+            item_id=outcome.item.id,
+            chunk_index=2,
             max_chars=20000,
         )
         assert after.error is None
@@ -1639,36 +1582,33 @@ async def test_a_zero_overlap_collection_is_addressed_exactly():
 
     async with _temp_database() as session_factory, session_factory() as session:
         user = await _seed_user(session)
-        _kb, doc = await _borrowed_ready_document(
-            session, user, chunk_size=512, chunk_overlap=0
-        )
+        _kb, doc = await _borrowed_ready_document(session, user, chunk_size=512, chunk_overlap=0)
         ws = await resolve_workset(session, user, key="reports", scope="global")
         outcome = await add_item(
-            session, ws, user, title="Wiki",
-            knowledge_document_id=doc.id, external_ref="wiki-1",
+            session,
+            ws,
+            user,
+            title="Wiki",
+            knowledge_document_id=doc.id,
+            external_ref="wiki-1",
         )
         await session.commit()
 
         resolved = await chunks_for_document(session, doc.id)
         assert resolved.exact
-        assert resolved.chunks == chunk_text(
-            doc.content, chunk_size=512, chunk_overlap=0
-        )
+        assert resolved.chunks == chunk_text(doc.content, chunk_size=512, chunk_overlap=0)
         assert await _locate_chunk(session, outcome.item, resolved.chunks[3]) == 3
 
 
 async def test_the_same_chunk_count_with_other_boundaries_is_not_exact():
     """Equal counts do not prove equal boundaries: the check compares the
     stored chunk texts, not how many there are."""
-    from sqlalchemy import text as sa_text
-
     from app.services.workset_read import chunks_for_document
+    from sqlalchemy import text as sa_text
 
     async with _temp_database() as session_factory, session_factory() as session:
         user = await _seed_user(session)
-        _kb, doc = await _borrowed_ready_document(
-            session, user, chunk_size=512, chunk_overlap=128
-        )
+        _kb, doc = await _borrowed_ready_document(session, user, chunk_size=512, chunk_overlap=128)
         await session.commit()
         assert (await chunks_for_document(session, doc.id)).exact
 
@@ -1706,12 +1646,8 @@ async def test_a_sealed_workset_with_failed_items_is_not_complete():
     async with _temp_database() as session_factory, session_factory() as session:
         user = await _seed_user(session)
         ws = await resolve_workset(session, user, key="reports", scope="global")
-        ready = await add_item(
-            session, ws, user, title="ok", content="A" * 200, external_ref="ok"
-        )
-        broken = await add_item(
-            session, ws, user, title="bad", content="B" * 200, external_ref="bad"
-        )
+        ready = await add_item(session, ws, user, title="ok", content="A" * 200, external_ref="ok")
+        broken = await add_item(session, ws, user, title="bad", content="B" * 200, external_ref="bad")
         ready.item.status = "ready"
         broken.item.status = "failed"
         ws.sealed_at = datetime.now(UTC)
@@ -1733,9 +1669,7 @@ async def test_settled_and_complete_answer_different_questions():
     async with _temp_database() as session_factory, session_factory() as session:
         user = await _seed_user(session)
         ws = await resolve_workset(session, user, key="reports", scope="global")
-        first = await add_item(
-            session, ws, user, title="ok", content="A" * 200, external_ref="ok"
-        )
+        first = await add_item(session, ws, user, title="ok", content="A" * 200, external_ref="ok")
         await session.commit()
 
         # Still processing: neither settled nor complete.
@@ -1793,12 +1727,14 @@ async def test_the_automatic_pass_never_overwrites_what_an_agent_wrote():
 
         # The background pass comes along afterwards and fills gaps only.
         await set_summary(
-            session, ws, outcome.item.id, "Machine's reading",
-            source="auto", overwrite=False,
+            session,
+            ws,
+            outcome.item.id,
+            "Machine's reading",
+            source="auto",
+            overwrite=False,
         )
-        await set_priority(
-            session, ws, outcome.item.id, 10, source="auto", overwrite=False
-        )
+        await set_priority(session, ws, outcome.item.id, 10, source="auto", overwrite=False)
         await session.commit()
 
         assert outcome.item.summary == "Agent's reading"
@@ -1816,8 +1752,12 @@ async def test_the_automatic_pass_does_fill_an_empty_value():
         await session.commit()
 
         await set_summary(
-            session, ws, outcome.item.id, "Machine's reading",
-            source="auto", overwrite=False,
+            session,
+            ws,
+            outcome.item.id,
+            "Machine's reading",
+            source="auto",
+            overwrite=False,
         )
         await session.commit()
         assert outcome.item.summary == "Machine's reading"
@@ -1995,9 +1935,7 @@ async def test_a_failed_item_becomes_terminal_so_a_waiter_can_stop():
         for attempt in range(1, 4):
             claimed = await claim_next_pending(session, ws, agent_id=None)
             assert claimed is not None, f"attempt {attempt} found nothing to claim"
-            await fail_item(
-                session, ws, claimed.id, error="provider exploded", max_attempts=3
-            )
+            await fail_item(session, ws, claimed.id, error="provider exploded", max_attempts=3)
             await session.commit()
             claimed.claimed_at = None  # the next claim is not blocked by staleness
 
@@ -2023,9 +1961,7 @@ async def test_discarding_keeps_the_row_and_the_reason():
         outcome = await add_item(session, ws, user, title="Noise", content="A" * 200)
         await session.commit()
 
-        await discard_item(
-            session, ws, outcome.item.id, reason="marketing, not intelligence"
-        )
+        await discard_item(session, ws, outcome.item.id, reason="marketing, not intelligence")
         await session.commit()
 
         assert outcome.item.status == "discarded"
@@ -2033,9 +1969,7 @@ async def test_discarding_keeps_the_row_and_the_reason():
         # Kept, not deleted: a corpus that forgets what it rejected cannot
         # explain its own coverage.
         count = await session.scalar(
-            select(func.count()).select_from(WorksetItem).where(
-                WorksetItem.workset_id == ws.id
-            )
+            select(func.count()).select_from(WorksetItem).where(WorksetItem.workset_id == ws.id)
         )
         assert count == 1
 
@@ -2210,9 +2144,7 @@ async def _complete_items(session, ws, count, *, seconds_each):
         await set_summary(session, ws, item.id, f"summary {offset}")
         await set_priority(session, ws, item.id, 50)
         item.processing_started_at = base + timedelta(seconds=offset * 60)
-        item.processing_completed_at = item.processing_started_at + timedelta(
-            seconds=seconds_each
-        )
+        item.processing_completed_at = item.processing_started_at + timedelta(seconds=seconds_each)
     await session.commit()
     return items
 
@@ -2270,9 +2202,7 @@ async def test_the_eta_divides_by_the_worker_count():
 
     async with _temp_database() as session_factory, session_factory() as session:
         user = await _seed_user(session)
-        ws = await resolve_workset(
-            session, user, key="reports", scope="global", workers=3
-        )
+        ws = await resolve_workset(session, user, key="reports", scope="global", workers=3)
         for index in range(10):
             await _add_scored(session, ws, user, ref=f"r-{index}", score=None)
         await session.commit()
@@ -2439,9 +2369,7 @@ async def test_a_purge_deletes_the_owned_corpus_but_never_a_borrowed_document():
         await session.flush()
 
         ws = await resolve_workset(session, user, key="reports", scope="global")
-        owned = await add_item(
-            session, ws, user, title="Owned", content="A" * 400, external_ref="own"
-        )
+        owned = await add_item(session, ws, user, title="Owned", content="A" * 400, external_ref="own")
         await add_item(
             session,
             ws,
@@ -2461,9 +2389,7 @@ async def test_a_purge_deletes_the_owned_corpus_but_never_a_borrowed_document():
         assert await session.get(Workset, ws.id) is None
         assert await session.get(KnowledgeDocument, owned_document_id) is None
         assert await session.get(KnowledgeBase, corpus_id) is None
-        remaining = await session.scalar(
-            select(func.count()).select_from(WorksetItem)
-        )
+        remaining = await session.scalar(select(func.count()).select_from(WorksetItem))
         assert remaining == 0
         # ...and the borrowed document, in someone else's collection, is not.
         survivor = await session.get(KnowledgeDocument, foreign_doc.id)
@@ -2473,9 +2399,8 @@ async def test_a_purge_deletes_the_owned_corpus_but_never_a_borrowed_document():
 
 
 async def test_another_users_workset_is_not_reachable():
-    from fastapi import HTTPException
-
     from app.api.v1.worksets import _load
+    from fastapi import HTTPException
 
     async with _temp_database() as session_factory, session_factory() as session:
         owner = await _seed_user(session)
@@ -2497,17 +2422,14 @@ async def test_a_company_managed_workset_is_visible_to_everyone():
     async with _temp_database() as session_factory, session_factory() as session:
         owner = await _seed_user(session)
         reader = await _seed_user(session)
-        ws = await resolve_workset(
-            session, owner, key="shared", scope="global", is_company_managed=True
-        )
+        ws = await resolve_workset(session, owner, key="shared", scope="global", is_company_managed=True)
         await session.commit()
         assert (await _load(session, reader, str(ws.id))).id == ws.id
 
 
 async def test_a_malformed_id_is_a_404_not_a_crash():
-    from fastapi import HTTPException
-
     from app.api.v1.worksets import _load
+    from fastapi import HTTPException
 
     async with _temp_database() as session_factory, session_factory() as session:
         user = await _seed_user(session)
@@ -2525,9 +2447,7 @@ async def test_the_detail_endpoint_shows_what_the_agents_see():
         user = await _seed_user(session)
         ws = await resolve_workset(session, user, key="reports", scope="global")
         ws.declared_total = 5
-        await add_item(
-            session, ws, user, title="R", content="A" * 400, external_ref="r-1"
-        )
+        await add_item(session, ws, user, title="R", content="A" * 400, external_ref="r-1")
         await session.commit()
 
         payload = await get_workset(str(ws.id), user=user, db=session)
@@ -2577,11 +2497,11 @@ async def test_the_items_endpoint_returns_summaries_not_source_text():
 
 
 async def test_an_unfiltered_bulk_delete_is_refused():
-    """"Delete everything visible" is never what someone means, and a corpus
+    """ "Delete everything visible" is never what someone means, and a corpus
     mid-run is somebody's job."""
+    from app.api.v1.worksets import (WorksetBulkDeleteRequest,
+                                     bulk_delete_worksets)
     from fastapi import HTTPException
-
-    from app.api.v1.worksets import WorksetBulkDeleteRequest, bulk_delete_worksets
 
     async with _temp_database() as session_factory, session_factory() as session:
         user = await _seed_user(session)
@@ -2589,9 +2509,7 @@ async def test_an_unfiltered_bulk_delete_is_refused():
         await session.commit()
 
         with pytest.raises(HTTPException) as caught:
-            await bulk_delete_worksets(
-                WorksetBulkDeleteRequest(), user=user, db=session
-            )
+            await bulk_delete_worksets(WorksetBulkDeleteRequest(), user=user, db=session)
         assert caught.value.status_code == 400
         assert "rather than deleting everything" in str(caught.value.detail)
         # And nothing was touched.
@@ -2599,7 +2517,8 @@ async def test_an_unfiltered_bulk_delete_is_refused():
 
 
 async def test_bulk_delete_can_target_resolved_worksets():
-    from app.api.v1.worksets import WorksetBulkDeleteRequest, bulk_delete_worksets
+    from app.api.v1.worksets import (WorksetBulkDeleteRequest,
+                                     bulk_delete_worksets)
     from app.services.workset import resolve as resolve_status
 
     async with _temp_database() as session_factory, session_factory() as session:
@@ -2609,16 +2528,15 @@ async def test_bulk_delete_can_target_resolved_worksets():
         await resolve_status(session, done, note="delivered")
         await session.commit()
 
-        result = await bulk_delete_worksets(
-            WorksetBulkDeleteRequest(resolved_only=True), user=user, db=session
-        )
+        result = await bulk_delete_worksets(WorksetBulkDeleteRequest(resolved_only=True), user=user, db=session)
         assert result["deleted"] == 1
         remaining = (await session.execute(select(Workset.key))).scalars().all()
         assert remaining == ["live"]
 
 
 async def test_resolving_through_the_api_records_the_note():
-    from app.api.v1.worksets import WorksetResolveRequest, resolve_workset_endpoint
+    from app.api.v1.worksets import (WorksetResolveRequest,
+                                     resolve_workset_endpoint)
 
     async with _temp_database() as session_factory, session_factory() as session:
         user = await _seed_user(session)
@@ -2648,12 +2566,8 @@ async def _seed_company_workset(session):
     admin = await _seed_user(session)
     admin.role = "admin"
     member = await _seed_user(session)
-    ws = await resolve_workset(
-        session, admin, key="fleet", scope="global", is_company_managed=True
-    )
-    await add_item(
-        session, ws, admin, title="R", content="A" * 400, external_ref="r-1"
-    )
+    ws = await resolve_workset(session, admin, key="fleet", scope="global", is_company_managed=True)
+    await add_item(session, ws, admin, title="R", content="A" * 400, external_ref="r-1")
     await session.commit()
     return admin, member, ws
 
@@ -2669,34 +2583,29 @@ async def test_a_member_can_read_a_company_managed_workset():
 
 
 async def test_a_member_cannot_resolve_a_company_managed_workset():
+    from app.api.v1.worksets import (WorksetResolveRequest,
+                                     resolve_workset_endpoint)
     from fastapi import HTTPException
-
-    from app.api.v1.worksets import WorksetResolveRequest, resolve_workset_endpoint
 
     async with _temp_database() as session_factory, session_factory() as session:
         admin, member, ws = await _seed_company_workset(session)
 
         with pytest.raises(HTTPException) as caught:
-            await resolve_workset_endpoint(
-                str(ws.id), WorksetResolveRequest(), user=member, db=session
-            )
+            await resolve_workset_endpoint(str(ws.id), WorksetResolveRequest(), user=member, db=session)
         assert caught.value.status_code == 403
         assert "Only admins can resolve" in str(caught.value.detail)
         await session.refresh(ws)
         assert ws.status == "active"
 
         # The admin can.
-        await resolve_workset_endpoint(
-            str(ws.id), WorksetResolveRequest(), user=admin, db=session
-        )
+        await resolve_workset_endpoint(str(ws.id), WorksetResolveRequest(), user=admin, db=session)
         await session.refresh(ws)
         assert ws.status == "resolved"
 
 
 async def test_a_member_cannot_delete_a_company_managed_workset():
-    from fastapi import HTTPException
-
     from app.api.v1.worksets import delete_workset
+    from fastapi import HTTPException
 
     async with _temp_database() as session_factory, session_factory() as session:
         _admin, member, ws = await _seed_company_workset(session)
@@ -2706,18 +2615,16 @@ async def test_a_member_cannot_delete_a_company_managed_workset():
         assert caught.value.status_code == 403
         # And nothing was purged on the way to the refusal.
         assert await session.get(Workset, ws.id) is not None
-        items = await session.scalar(
-            select(func.count()).select_from(WorksetItem)
-        )
+        items = await session.scalar(select(func.count()).select_from(WorksetItem))
         assert items == 1
 
 
 async def test_bulk_delete_refuses_rather_than_skipping_what_is_not_yours():
     """Reporting "deleted 1" for a request that named 2 would hide the one that
     was not the caller's to purge."""
+    from app.api.v1.worksets import (WorksetBulkDeleteRequest,
+                                     bulk_delete_worksets)
     from fastapi import HTTPException
-
-    from app.api.v1.worksets import WorksetBulkDeleteRequest, bulk_delete_worksets
 
     async with _temp_database() as session_factory, session_factory() as session:
         _admin, member, fleet = await _seed_company_workset(session)
@@ -2737,26 +2644,25 @@ async def test_bulk_delete_refuses_rather_than_skipping_what_is_not_yours():
 
 
 async def test_a_member_can_bulk_delete_their_own():
-    from app.api.v1.worksets import WorksetBulkDeleteRequest, bulk_delete_worksets
+    from app.api.v1.worksets import (WorksetBulkDeleteRequest,
+                                     bulk_delete_worksets)
 
     async with _temp_database() as session_factory, session_factory() as session:
         member = await _seed_user(session)
         mine = await resolve_workset(session, member, key="mine", scope="global")
         await session.commit()
 
-        result = await bulk_delete_worksets(
-            WorksetBulkDeleteRequest(ids=[str(mine.id)]), user=member, db=session
-        )
+        result = await bulk_delete_worksets(WorksetBulkDeleteRequest(ids=[str(mine.id)]), user=member, db=session)
         assert result["deleted"] == 1
 
 
 async def test_resolved_only_bulk_delete_still_spares_fleet_corpora():
     """The `resolved_only` path reaches rows the caller never named, so it needs
     the same guard as an explicit id list."""
-    from fastapi import HTTPException
-
-    from app.api.v1.worksets import WorksetBulkDeleteRequest, bulk_delete_worksets
+    from app.api.v1.worksets import (WorksetBulkDeleteRequest,
+                                     bulk_delete_worksets)
     from app.services.workset import resolve as resolve_status
+    from fastapi import HTTPException
 
     async with _temp_database() as session_factory, session_factory() as session:
         admin, member, fleet = await _seed_company_workset(session)
@@ -2803,11 +2709,19 @@ async def test_two_long_source_ids_do_not_dedup_against_each_other():
 
         prefix = "https://intel.example.test/reports/" + "y" * 200
         first = await add_item(
-            session, ws, user, title="First", content="A" * 200,
+            session,
+            ws,
+            user,
+            title="First",
+            content="A" * 200,
             external_ref=f"{prefix}/report-0001",
         )
         second = await add_item(
-            session, ws, user, title="Second", content="B" * 200,
+            session,
+            ws,
+            user,
+            title="Second",
+            content="B" * 200,
             external_ref=f"{prefix}/report-0002",
         )
         await session.commit()
@@ -2857,7 +2771,10 @@ async def test_an_agent_can_recover_an_item_the_automatic_pass_failed():
         await session.commit()
 
         await fail_item(
-            session, ws, outcome.item.id, error="provider exploded",
+            session,
+            ws,
+            outcome.item.id,
+            error="provider exploded",
             max_attempts=1,
         )
         assert outcome.item.status == "failed"
@@ -2880,8 +2797,11 @@ async def _borrowed_setup(session):
     """A workset holding one borrowed document from a collection of its own."""
     user = await _seed_user(session)
     foreign_kb = KnowledgeBase(
-        id=uuid.uuid4(), user_id=user.id, name="Team wiki",
-        chunk_size=512, chunk_overlap=128,
+        id=uuid.uuid4(),
+        user_id=user.id,
+        name="Team wiki",
+        chunk_size=512,
+        chunk_overlap=128,
     )
     session.add(foreign_kb)
     await session.flush()
@@ -2898,16 +2818,19 @@ async def _borrowed_setup(session):
 
     ws = await resolve_workset(session, user, key="reports", scope="global")
     borrowed = await add_item(
-        session, ws, user, title="Wiki page",
-        knowledge_document_id=foreign_doc.id, external_ref="wiki-1",
+        session,
+        ws,
+        user,
+        title="Wiki page",
+        knowledge_document_id=foreign_doc.id,
+        external_ref="wiki-1",
         summary="What the wiki said.",
     )
     await session.commit()
     return user, ws, borrowed.item, foreign_kb
 
 
-async def test_losing_access_to_a_borrowed_collection_stops_its_content(
-):
+async def test_losing_access_to_a_borrowed_collection_stops_its_content():
     """Authorization at ingest is a SNAPSHOT. Unshare the collection and
     the workset was still a readable copy of content its reader could no longer
     open anywhere else."""
@@ -2951,9 +2874,7 @@ async def test_a_revoked_borrowed_document_is_not_searched_either(monkeypatch):
         assert scope.document_ids == [], "a revoked document stayed in scope"
         assert scope.withheld == 1
 
-        result = await workset_read.search(
-            session, ws, user=user, query="incident"
-        )
+        result = await workset_read.search(session, ws, user=user, query="incident")
         # Not silence: an empty result that says nothing reads as "nothing
         # matches", and that is the failure this module exists to refuse.
         assert result.hits == []
@@ -2969,9 +2890,7 @@ async def test_an_owned_document_is_not_re_authorized_against_its_own_corpus():
     async with _temp_database() as session_factory, session_factory() as session:
         user = await _seed_user(session)
         ws = await resolve_workset(session, user, key="reports", scope="global")
-        outcome = await add_item(
-            session, ws, user, title="Owned", content="Verbatim content here. " * 20
-        )
+        outcome = await add_item(session, ws, user, title="Owned", content="Verbatim content here. " * 20)
         await session.commit()
 
         result = await read_item(session, ws, user=user, item_id=outcome.item.id)
@@ -3000,9 +2919,7 @@ def _stub_search(monkeypatch, captured: dict, results: list | None = None):
         return list(results or [])
 
     monkeypatch.setattr("app.llm.router.get_embedding_provider", _provider)
-    monkeypatch.setattr(
-        "app.services.hybrid_search.hybrid_search_embeddings", _hybrid
-    )
+    monkeypatch.setattr("app.services.hybrid_search.hybrid_search_embeddings", _hybrid)
 
 
 async def test_search_names_this_worksets_documents_in_the_query(monkeypatch):
@@ -3034,8 +2951,12 @@ async def test_search_names_this_worksets_documents_in_the_query(monkeypatch):
 
         ws = await resolve_workset(session, user, key="reports", scope="global")
         borrowed = await add_item(
-            session, ws, user, title="One page",
-            knowledge_document_id=documents[3].id, external_ref="p3",
+            session,
+            ws,
+            user,
+            title="One page",
+            knowledge_document_id=documents[3].id,
+            external_ref="p3",
         )
         await session.commit()
 
@@ -3046,9 +2967,7 @@ async def test_search_names_this_worksets_documents_in_the_query(monkeypatch):
         assert str(wiki.id) in captured["knowledge_base_ids"]
         # The restriction is IN the query, and names only what this workset
         # holds — not the other nineteen pages of the collection.
-        assert captured["source_ids"] == [
-            str(borrowed.item.knowledge_document_id)
-        ]
+        assert captured["source_ids"] == [str(borrowed.item.knowledge_document_id)]
         # And with the filter pushed down, `top_k` is a count of rows that can
         # actually be returned rather than a guess to be thinned afterwards.
         assert captured["top_k"] == 10
@@ -3064,9 +2983,7 @@ async def test_a_priority_filter_that_hides_every_match_says_so(monkeypatch):
     async with _temp_database() as session_factory, session_factory() as session:
         user = await _seed_user(session)
         ws = await resolve_workset(session, user, key="reports", scope="global")
-        outcome = await add_item(
-            session, ws, user, title="Low", content="A" * 400, priority=10
-        )
+        outcome = await add_item(session, ws, user, title="Low", content="A" * 400, priority=10)
         await session.commit()
 
         captured: dict = {}
@@ -3084,9 +3001,7 @@ async def test_a_priority_filter_that_hides_every_match_says_so(monkeypatch):
                 )
             ],
         )
-        result = await search(
-            session, ws, user=user, query="anything", min_priority=80
-        )
+        result = await search(session, ws, user=user, query="anything", min_priority=80)
 
         assert result.hits == []
         assert result.error is None
@@ -3130,11 +3045,7 @@ async def test_the_sweep_purges_a_resolved_corpus_but_spares_a_live_one(
             # The corpus went with it — documents, chunks and the internal KB.
             assert await _documents(session, done_kb) == []
             assert (
-                await session.scalar(
-                    select(func.count()).select_from(KnowledgeBase).where(
-                        KnowledgeBase.id == done_kb
-                    )
-                )
+                await session.scalar(select(func.count()).select_from(KnowledgeBase).where(KnowledgeBase.id == done_kb))
                 == 0
             )
 
@@ -3187,13 +3098,15 @@ async def test_the_sweep_purges_an_expired_corpus_nobody_resolved(monkeypatch):
         async with session_factory() as session:
             user = await _seed_user(session)
             abandoned = await resolve_workset(
-                session, user, key="abandoned", scope="run", scope_ref="run-1",
+                session,
+                user,
+                key="abandoned",
+                scope="run",
+                scope_ref="run-1",
                 expires_at=datetime.now(UTC) - timedelta(hours=1),
             )
             await add_item(session, abandoned, user, title="R", content="A" * 200)
-            forever = await resolve_workset(
-                session, user, key="recurring", scope="flow", scope_ref="flow-1"
-            )
+            forever = await resolve_workset(session, user, key="recurring", scope="flow", scope_ref="flow-1")
             await session.commit()
             abandoned_id, forever_id = abandoned.id, forever.id
 
@@ -3221,7 +3134,8 @@ async def test_the_sweep_never_deletes_a_borrowed_document(monkeypatch):
             document_id = _item.knowledge_document_id
 
         assert await sweep_worksets(resolved_after=None) == {
-            "resolved": 0, "expired": 1,
+            "resolved": 0,
+            "expired": 1,
         }
 
         async with session_factory() as session:
@@ -3240,12 +3154,8 @@ async def test_an_evicted_item_does_not_make_a_corpus_incomplete():
     async with _temp_database() as session_factory, session_factory() as session:
         user = await _seed_user(session)
         ws = await resolve_workset(session, user, key="reports", scope="global")
-        kept = await add_item(
-            session, ws, user, title="ok", content="A" * 200, external_ref="ok"
-        )
-        reclaimed = await add_item(
-            session, ws, user, title="old", content="B" * 200, external_ref="old"
-        )
+        kept = await add_item(session, ws, user, title="ok", content="A" * 200, external_ref="ok")
+        reclaimed = await add_item(session, ws, user, title="old", content="B" * 200, external_ref="old")
         kept.item.status = "ready"
         reclaimed.item.status = "ready"
         reclaimed.item.summary = "What it said, before its content went."

@@ -311,8 +311,8 @@ async def record_matches(
         return counts
     try:
         import httpx
-
-        from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals
+        from app.services import (ctem_case_loop, ctem_scope_gate_store,
+                                  ctem_signals)
         from app.services.ctem_code_findings import _publish_after_commit
         from app.services.ctem_metrics_collector import _user_creds
 

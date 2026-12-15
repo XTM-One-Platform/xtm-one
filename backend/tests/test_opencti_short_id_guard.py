@@ -6,7 +6,8 @@ import asyncio
 from typing import Any
 
 from app.integrations.providers.opencti import build_tools
-from app.integrations.providers.opencti.ids import install_short_id_guard, short_id_refusal
+from app.integrations.providers.opencti.ids import (install_short_id_guard,
+                                                    short_id_refusal)
 from app.tools.base import CallableToolExecutor, ToolCall
 
 

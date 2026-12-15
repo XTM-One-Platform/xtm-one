@@ -43,11 +43,10 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.models.a2a import A2AIntegrationSettings
     from app.models.agent import Agent
     from app.models.integration import Integration
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 #: Provider keys of the integrations-catalog entries. Mirrored in the
 #: frontend (``hooks/api/useA2AApi.ts``) and in ``integration_catalog``.
@@ -82,9 +81,7 @@ GOOGLE_A2A_PROVIDER = "google_a2a"
 #: set holds three (``google_a2a`` postdates that migration), and
 #: ``test_migration_predicate_matches_binds_a2a`` pins that the predicate
 #: never names a key this set lacks.
-A2A_PROVIDERS = frozenset(
-    {OAUTH_A2A_PROVIDER, ENTRA_A2A_PROVIDER, GOOGLE_A2A_PROVIDER}
-)
+A2A_PROVIDERS = frozenset({OAUTH_A2A_PROVIDER, ENTRA_A2A_PROVIDER, GOOGLE_A2A_PROVIDER})
 
 #: Every provider key that is A2A at all, in either direction. Equal to
 #: :data:`A2A_PROVIDERS` today, because every shipped mechanism can serve both
@@ -202,9 +199,8 @@ async def registration_integration_id(db, client_id: str | None) -> uuid.UUID | 
     if derived is not None:
         return derived
 
-    from sqlalchemy import select
-
     from app.models.oauth_client import OAuthClient
+    from sqlalchemy import select
 
     return (
         await db.execute(
@@ -258,9 +254,8 @@ def directions_for(session, integration_ids: list[uuid.UUID]) -> dict[uuid.UUID,
     """
     if not integration_ids:
         return {}
-    from sqlalchemy import select
-
     from app.models.a2a import A2AIntegrationSettings
+    from sqlalchemy import select
 
     stmt = select(
         A2AIntegrationSettings.integration_id,
@@ -313,9 +308,7 @@ def binds_a2a(session, agent: Agent) -> bool:
     return bool(inbound_integration_ids(session, agent))
 
 
-async def agents_binding(
-    db, integration_id: uuid.UUID, provider: str
-) -> list[Agent]:
+async def agents_binding(db, integration_id: uuid.UUID, provider: str) -> list[Agent]:
     """Every agent that binds *integration_id* under *provider*'s key.
 
     The one spelling of that question, shared by the auth path's exposure
@@ -325,26 +318,15 @@ async def agents_binding(
     provider's own key — an id echoed under a different provider is not a
     binding, and only that second step knows the difference.
     """
+    from app.models.agent import Agent
     from sqlalchemy import Text, cast, select
 
-    from app.models.agent import Agent
-
     candidates = (
-        (
-            await db.execute(
-                select(Agent).where(
-                    cast(Agent.integration_bindings, Text).contains(
-                        str(integration_id)
-                    )
-                )
-            )
-        )
+        (await db.execute(select(Agent).where(cast(Agent.integration_bindings, Text).contains(str(integration_id)))))
         .scalars()
         .all()
     )
-    return [
-        a for a in candidates if integration_id in bound_integration_ids(a, provider)
-    ]
+    return [a for a in candidates if integration_id in bound_integration_ids(a, provider)]
 
 
 def partner_integration_id(client_id: str | None) -> uuid.UUID | None:
@@ -389,18 +371,11 @@ async def partner_client_ids(db, integration) -> list[str]:
     The per-exposure registration of the old explicit toggle is gone (#5257,
     no legacy), so no exposure-owned id is attributed to any partner.
     """
+    from app.models.oauth_client import OAuthClient
     from sqlalchemy import select
 
-    from app.models.oauth_client import OAuthClient
-
     client_ids: list[str] = list(
-        (
-            await db.execute(
-                select(OAuthClient.client_id).where(
-                    OAuthClient.a2a_integration_id == integration.id
-                )
-            )
-        )
+        (await db.execute(select(OAuthClient.client_id).where(OAuthClient.a2a_integration_id == integration.id)))
         .scalars()
         .all()
     )
@@ -413,9 +388,7 @@ async def partner_client_ids(db, integration) -> list[str]:
     return client_ids
 
 
-async def resolve_submitter_providers(
-    db, contexts: dict[object, dict | None]
-) -> dict[object, str]:
+async def resolve_submitter_providers(db, contexts: dict[object, dict | None]) -> dict[object, str]:
     """Which A2A provider submitted each run, keyed as *contexts* was.
 
     Resolved ONCE, server-side, from what each registration is **owned by** —
@@ -442,10 +415,9 @@ async def resolve_submitter_providers(
     Two batched queries at most, and none at all when every run is stamped —
     which is every run submitted since the stamp existed.
     """
-    from sqlalchemy import select
-
     from app.models.integration import Integration
     from app.models.oauth_client import OAuthClient
+    from sqlalchemy import select
 
     out: dict[object, str] = {}
     pending: dict[object, str] = {}
@@ -484,9 +456,7 @@ async def resolve_submitter_providers(
     providers = dict(
         (
             await db.execute(
-                select(Integration.id, Integration.provider).where(
-                    Integration.id.in_(set(owners.values()))
-                )
+                select(Integration.id, Integration.provider).where(Integration.id.in_(set(owners.values())))
             )
         ).all()
     )
@@ -514,10 +484,7 @@ class DirectionChangeRefusedError(ValueError):
     def __init__(self, agent_names: list[str]):
         self.agent_names = agent_names
         joined = ", ".join(agent_names) if agent_names else "one or more agents"
-        super().__init__(
-            "Unbind this integration before changing its direction. "
-            f"Currently bound to: {joined}."
-        )
+        super().__init__(f"Unbind this integration before changing its direction. Currently bound to: {joined}.")
 
 
 async def create_settings(db, integration_id: uuid.UUID, direction: str):
@@ -528,13 +495,12 @@ async def create_settings(db, integration_id: uuid.UUID, direction: str):
     and never delegate — inert in a way an operator would read as a bug in
     the feature rather than a missing row.
     """
-    from app.models.a2a import DIRECTION_INBOUND, DIRECTION_OUTBOUND, A2AIntegrationSettings
+    from app.models.a2a import (DIRECTION_INBOUND, DIRECTION_OUTBOUND,
+                                A2AIntegrationSettings)
 
     if direction not in (DIRECTION_INBOUND, DIRECTION_OUTBOUND):
         raise ValueError(f"direction must be inbound or outbound, got {direction!r}")
-    settings = A2AIntegrationSettings(
-        integration_id=integration_id, direction=direction
-    )
+    settings = A2AIntegrationSettings(integration_id=integration_id, direction=direction)
     db.add(settings)
     await db.flush()
     return settings
@@ -582,7 +548,8 @@ def federation_config_problem(provider: str, direction: str | None, extra_config
         except EntraPinsError as exc:
             return str(exc)
     elif provider == GOOGLE_A2A_PROVIDER:
-        from app.a2a.google_federation import GooglePinsError, parse_google_pins
+        from app.a2a.google_federation import (GooglePinsError,
+                                               parse_google_pins)
 
         try:
             parse_google_pins(extra_config)
@@ -632,9 +599,8 @@ async def _converge_inbound(db, integration_id: uuid.UUID, direction: str) -> No
 
 async def directions_of(db: AsyncSession, integration_ids: Iterable[uuid.UUID]) -> dict[str, str]:
     """The direction of each integration that has a settings row, by id."""
-    from sqlalchemy import select
-
     from app.models.a2a import A2AIntegrationSettings
+    from sqlalchemy import select
 
     ids = list(integration_ids)
     if not ids:
@@ -649,14 +615,11 @@ async def directions_of(db: AsyncSession, integration_ids: Iterable[uuid.UUID]) 
 
 async def get_settings(db, integration_id: uuid.UUID):
     """The settings row for one integration, or ``None``."""
+    from app.models.a2a import A2AIntegrationSettings
     from sqlalchemy import select
 
-    from app.models.a2a import A2AIntegrationSettings
-
     result = await db.execute(
-        select(A2AIntegrationSettings).where(
-            A2AIntegrationSettings.integration_id == integration_id
-        )
+        select(A2AIntegrationSettings).where(A2AIntegrationSettings.integration_id == integration_id)
     )
     return result.scalar_one_or_none()
 
@@ -720,13 +683,10 @@ async def change_direction(db, integration, new_direction: str) -> None:
     # authenticates (FR-058). ``_client_covers_exposure`` admits it on binding
     # alone, with no direction check, so a registration flipped and rebound
     # would otherwise still take the old partner's tasks.
+    from app.models.oauth_client import OAuthClient
     from sqlalchemy import delete as _delete
 
-    from app.models.oauth_client import OAuthClient
-
-    await db.execute(
-        _delete(OAuthClient).where(OAuthClient.a2a_integration_id == integration.id)
-    )
+    await db.execute(_delete(OAuthClient).where(OAuthClient.a2a_integration_id == integration.id))
     await db.flush()
 
 
@@ -736,9 +696,8 @@ async def outbound_targets(db, integration_id: uuid.UUID) -> list:
     Stable order because it decides the order tools reach a model, and a set
     that reshuffles between runs makes a prompt cache miss for no reason.
     """
-    from sqlalchemy import select
-
     from app.models.a2a import A2AClientTarget
+    from sqlalchemy import select
 
     result = await db.execute(
         select(A2AClientTarget)
@@ -750,19 +709,14 @@ async def outbound_targets(db, integration_id: uuid.UUID) -> list:
 
 async def get_target(db, target_id: uuid.UUID):
     """One target by id, or ``None``."""
+    from app.models.a2a import A2AClientTarget
     from sqlalchemy import select
 
-    from app.models.a2a import A2AClientTarget
-
-    result = await db.execute(
-        select(A2AClientTarget).where(A2AClientTarget.id == target_id)
-    )
+    result = await db.execute(select(A2AClientTarget).where(A2AClientTarget.id == target_id))
     return result.scalar_one_or_none()
 
 
-async def reconcile_configured_targets(
-    db, integration_id: uuid.UUID, *, previous, current
-) -> tuple[int, int]:
+async def reconcile_configured_targets(db, integration_id: uuid.UUID, *, previous, current) -> tuple[int, int]:
     """Apply an edit to the operator's card-URL list, and only that edit.
 
     :func:`sync_targets` matches the table to one list, which is right on
@@ -773,11 +727,7 @@ async def reconcile_configured_targets(
     ``previous`` and not in ``current``, adds the reverse, and leaves the rest.
     """
     removed = {str(u).strip() for u in previous} - {str(u).strip() for u in current}
-    kept = [
-        t.card_url
-        for t in await outbound_targets(db, integration_id)
-        if t.card_url not in removed
-    ]
+    kept = [t.card_url for t in await outbound_targets(db, integration_id) if t.card_url not in removed]
     return await sync_targets(db, integration_id, [*current, *kept])
 
 
@@ -796,9 +746,8 @@ async def sync_targets(db, integration_id: uuid.UUID, card_urls) -> tuple[int, i
     its row with it, because a target an operator removed must stop
     contributing a tool immediately rather than at the next sweep.
     """
-    from sqlalchemy import select
-
     from app.models.a2a import A2AClientTarget
+    from sqlalchemy import select
 
     wanted: list[str] = []
     for raw in card_urls or []:
@@ -811,13 +760,7 @@ async def sync_targets(db, integration_id: uuid.UUID, card_urls) -> tuple[int, i
 
     existing = {
         t.card_url: t
-        for t in (
-            await db.execute(
-                select(A2AClientTarget).where(
-                    A2AClientTarget.integration_id == integration_id
-                )
-            )
-        )
+        for t in (await db.execute(select(A2AClientTarget).where(A2AClientTarget.integration_id == integration_id)))
         .scalars()
         .all()
     }

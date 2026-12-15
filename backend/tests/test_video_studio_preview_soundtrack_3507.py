@@ -21,7 +21,6 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-
 from app.services.video_studio import media, preview_soundtrack, stitch
 from app.services.video_studio.music import Bed
 from app.services.video_studio.speech_timing import read_wav

@@ -23,11 +23,10 @@ import uuid
 from collections.abc import Mapping
 from typing import Any
 
+from app.models.domain_settings import DOMAIN_SETTINGS_MODELS
 from pydantic import BaseModel
 from sqlalchemy import literal, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.domain_settings import DOMAIN_SETTINGS_MODELS
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +53,7 @@ DOMAIN_FIELDS: dict[str, tuple[str, ...]] = {
         "case_decision_fallback",
     ),
 }
+
 
 class StaleSettingsError(Exception):
     """A save named a revision another save already replaced (answered 409)."""

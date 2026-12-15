@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-
 from app.services.video_studio import page_settle
 from app.services.video_studio.page_settle import PageRead, PageWatch
 

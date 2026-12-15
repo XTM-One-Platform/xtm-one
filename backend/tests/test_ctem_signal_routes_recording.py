@@ -16,10 +16,8 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-import pytest
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.models.integration import Integration
 from app.models.organization import Organization
 from app.services import ctem_added_sources as added
@@ -28,6 +26,7 @@ from app.services import ctem_signal_routes as routes_mod
 from app.services import ctem_signal_routes_upgrade as upgrade
 from app.services import ctem_signal_sources as sources
 from app.services.organization import profile as oc
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 _A = "11111111-1111-4111-8111-111111111111"

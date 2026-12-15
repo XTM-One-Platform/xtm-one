@@ -13,11 +13,11 @@ import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
 
-from sqlalchemy import BigInteger, DateTime, Index, Numeric, String, Text, func, text
+from app.core.database import Base
+from sqlalchemy import (BigInteger, DateTime, Index, Numeric, String, Text,
+                        func, text)
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
 
 #: Cost columns: dollars to the micro-dollar, like ``llm_traces.total_cost``'s scale.
 _COST = Numeric(16, 6)

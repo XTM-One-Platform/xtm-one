@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from app.services.sandbox_workspace.rebase import OnConflict, has_conflict_markers, merge_file, merge_text
+from app.services.sandbox_workspace.rebase import (OnConflict,
+                                                   has_conflict_markers,
+                                                   merge_file, merge_text)
 
 #: The workspace added a line after a line the ref rewrote: the case markers made a hand edit of.
 BASE = "a\nold()\nc\n"

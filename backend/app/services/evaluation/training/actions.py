@@ -33,14 +33,13 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import HTTPException
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.training import TrainingJob
 from app.models.user import User
 from app.services.evaluation.training import jobs as job_service
 from app.services.evaluation.training import plan as training_plan
+from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 #: Most items one listing returns.
 MAX_LIST = 200
@@ -209,8 +208,13 @@ async def start(user_id: Any, job_id: Any) -> dict[str, Any]:
             await db.rollback()
             raise TrainingActionError(str(exc)) from exc
         await _audit(
-            db, user, job, "trigger", f"Started training job '{job.name}'",
-            runner_id=str(job.runner_id), trainer_version=job.trainer_version,
+            db,
+            user,
+            job,
+            "trigger",
+            f"Started training job '{job.name}'",
+            runner_id=str(job.runner_id),
+            trainer_version=job.trainer_version,
         )
         await db.commit()
         await db.refresh(job)
@@ -235,7 +239,9 @@ async def cancel(user_id: Any, job_id: Any) -> dict[str, Any]:
         return await training_plan.plan_item(db, job)
 
 
-async def rerun(user_id: Any, job_id: Any, *, start_now: bool = True, changes: dict[str, Any] | None = None) -> dict[str, Any]:
+async def rerun(
+    user_id: Any, job_id: Any, *, start_now: bool = True, changes: dict[str, Any] | None = None
+) -> dict[str, Any]:
     """Duplicate a job as a draft (its settings, split and plan), optionally with plan changes, and start it.
 
     The copy is returned whether or not it started: ``started`` says, and

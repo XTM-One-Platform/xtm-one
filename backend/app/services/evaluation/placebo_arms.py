@@ -31,7 +31,8 @@ import hashlib
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
-from app.services.evaluation_placebo import PlaceboConfig, PlaceboSource, PlaceboTarget
+from app.services.evaluation_placebo import (PlaceboConfig, PlaceboSource,
+                                             PlaceboTarget)
 
 ARM_REAL = "real"
 ARM_PLACEBO = "placebo"

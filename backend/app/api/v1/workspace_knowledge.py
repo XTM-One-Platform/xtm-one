@@ -33,28 +33,19 @@ except the attachment ingestion, which queues embedding work.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.api.deps import get_current_user, require_agentic_ai_licensed, require_ai_enabled
-from app.api.v1.helpers import (
-    can_manage,
-    enqueue_document_processing,
-    get_manageable_entity,
-    get_user_group_ids,
-    parse_uuid_list,
-)
-from app.api.v1.schemas.workspace import (
-    WorkspaceConversationCounts,
-    WorkspaceKnowledgeSummary,
-    WorkspaceSkillRef,
-    WorkspaceSkillsUpdate,
-    WorkspaceSourceAdded,
-    WorkspaceSourceFromAttachment,
-    WorkspaceSourcesCounts,
-    WorkspaceSourcesKnowledgeBase,
-)
+from app.api.deps import (get_current_user, require_agentic_ai_licensed,
+                          require_ai_enabled)
+from app.api.v1.helpers import (can_manage, enqueue_document_processing,
+                                get_manageable_entity, get_user_group_ids,
+                                parse_uuid_list)
+from app.api.v1.schemas.workspace import (WorkspaceConversationCounts,
+                                          WorkspaceKnowledgeSummary,
+                                          WorkspaceSkillRef,
+                                          WorkspaceSkillsUpdate,
+                                          WorkspaceSourceAdded,
+                                          WorkspaceSourceFromAttachment,
+                                          WorkspaceSourcesCounts,
+                                          WorkspaceSourcesKnowledgeBase)
 from app.api.v1.workspaces import get_visible_workspace
 from app.core.database import get_db
 from app.models.chat import Conversation
@@ -64,15 +55,14 @@ from app.models.workspace import Workspace
 from app.services import kb_documents
 from app.services.audit import log_audit
 from app.services.workspace_conversation_index import index_counts
-from app.services.workspaces import (
-    WORKSPACE_KB_SOURCES,
-    WorkspaceActionRefusedError,
-    count_visible_links,
-    ensure_workspace_kb,
-    relink_workspace_skills,
-    visible_linked_skills,
-    workspace_kb,
-)
+from app.services.workspaces import (WORKSPACE_KB_SOURCES,
+                                     WorkspaceActionRefusedError,
+                                     count_visible_links, ensure_workspace_kb,
+                                     relink_workspace_skills,
+                                     visible_linked_skills, workspace_kb)
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 router = APIRouter()
 
@@ -80,9 +70,7 @@ _LABEL = "Workspace"
 
 
 async def _manageable(db: AsyncSession, user: User, workspace_id: str) -> Workspace:
-    return await get_manageable_entity(
-        db, Workspace, user, workspace_id, action="edit", entity_label=_LABEL
-    )
+    return await get_manageable_entity(db, Workspace, user, workspace_id, action="edit", entity_label=_LABEL)
 
 
 @router.get("/{workspace_id}/knowledge", response_model=WorkspaceKnowledgeSummary)
@@ -112,9 +100,7 @@ async def get_workspace_knowledge(
             pending=by_status.get("pending", 0) + by_status.get("processing", 0),
             failed=by_status.get("error", 0),
         )
-    bound, skills = await count_visible_links(
-        db, workspace, user.id, group_ids, is_admin=user.is_admin
-    )
+    bound, skills = await count_visible_links(db, workspace, user.id, group_ids, is_admin=user.is_admin)
     return WorkspaceKnowledgeSummary(
         conversations=WorkspaceConversationCounts(**await index_counts(db, workspace.id)),
         instructions=workspace.instructions or "",
@@ -187,19 +173,19 @@ async def add_workspace_source_from_attachment(
 
     workspace = await _manageable(db, user, workspace_id)
     attachment = await load_readable_file(db, body.file_attachment_id, user)
-    filed_here = attachment.conversation_id is not None and (
-        await db.execute(
-            select(Conversation.workspace_id).where(Conversation.id == attachment.conversation_id)
-        )
-    ).scalar_one_or_none() == workspace.id
+    filed_here = (
+        attachment.conversation_id is not None
+        and (
+            await db.execute(select(Conversation.workspace_id).where(Conversation.id == attachment.conversation_id))
+        ).scalar_one_or_none()
+        == workspace.id
+    )
     if not filed_here:
         raise file_not_found()
     try:
         data = await file_storage.download(attachment.s3_object_name)
     except Exception:
-        raise HTTPException(
-            status_code=404, detail="The file's content could not be loaded."
-        ) from None
+        raise HTTPException(status_code=404, detail="The file's content could not be loaded.") from None
 
     kb = await ensure_workspace_kb(db, workspace, WORKSPACE_KB_SOURCES)
     doc = await kb_documents.add_file_document(
@@ -229,9 +215,7 @@ async def add_workspace_source_from_attachment(
 async def _skill_refs(db: AsyncSession, workspace: Workspace, user: User, group_ids: list[str]):
     return [
         WorkspaceSkillRef(skill_id=str(s.id), name=s.name, description=s.description or "")
-        for s in await visible_linked_skills(
-            db, workspace, user.id, group_ids, is_admin=user.is_admin
-        )
+        for s in await visible_linked_skills(db, workspace, user.id, group_ids, is_admin=user.is_admin)
     ]
 
 

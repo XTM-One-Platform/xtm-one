@@ -10,10 +10,8 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any, cast
 
-import pytest
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.models.ctem_case import CtemCase, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
@@ -26,6 +24,7 @@ from app.services import ctem_openaev_asset_redecide as redecide
 from app.services.decision_ask import MAX_OPTIONS
 from app.services.inventory import asset_identity as identity
 from app.services.inventory import asset_store as store
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 NOW = datetime(2026, 12, 8, 21, 0, tzinfo=UTC)
 SHARED_IP = "198.51.100.40"

@@ -44,22 +44,18 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import sqlalchemy as sa
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.dataset import Dataset
 from app.models.evaluation import Evaluation
 from app.models.runner import Runner
-from app.models.training import (
-    TRAINING_ACCEPTANCE_VERDICTS,
-    TRAINING_ACTIVE_STATUSES,
-    TRAINING_PRIORITIES,
-    TrainingComponent,
-    TrainingJob,
-)
+from app.models.training import (TRAINING_ACCEPTANCE_VERDICTS,
+                                 TRAINING_ACTIVE_STATUSES, TRAINING_PRIORITIES,
+                                 TrainingComponent, TrainingJob)
 from app.services.evaluation.training import held_out
-from app.services.evaluation.training.component import can_start_jobs, component_state
+from app.services.evaluation.training.component import (can_start_jobs,
+                                                        component_state)
 from app.services.runners import is_runner_online
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -309,11 +305,15 @@ class _Context:
                     ctx.active[active.runner_id] = active
         dataset_ids = {j.dataset_id for j in jobs if j.dataset_id}
         if dataset_ids:
-            ctx.datasets = dict((await db.execute(select(Dataset.id, Dataset.name).where(Dataset.id.in_(dataset_ids)))).tuples().all())
+            ctx.datasets = dict(
+                (await db.execute(select(Dataset.id, Dataset.name).where(Dataset.id.in_(dataset_ids)))).tuples().all()
+            )
         evaluation_ids = {j.evaluation_id for j in jobs if j.evaluation_id}
         if evaluation_ids:
             ctx.evaluations = dict(
-                (await db.execute(select(Evaluation.id, Evaluation.name).where(Evaluation.id.in_(evaluation_ids)))).tuples().all()
+                (await db.execute(select(Evaluation.id, Evaluation.name).where(Evaluation.id.in_(evaluation_ids))))
+                .tuples()
+                .all()
             )
         return ctx
 
@@ -469,7 +469,9 @@ async def next_startable(
 # ── Events ──────────────────────────────────────────────────────────────────
 
 
-def event_data(job: TrainingJob, *, previous_status: str | None = None, scoring: dict[str, Any] | None = None) -> dict[str, Any]:
+def event_data(
+    job: TrainingJob, *, previous_status: str | None = None, scoring: dict[str, Any] | None = None
+) -> dict[str, Any]:
     """The payload of a ``training_job.*`` event about *job* (routing and plan fields only)."""
     stage = stage_of(job, scoring)
     return {
@@ -517,17 +519,21 @@ async def due_sweep(now: datetime | None = None) -> int:
     due: list[TrainingJob] = []
     async with async_session() as db:
         jobs = (
-            await db.execute(
-                select(TrainingJob)
-                .where(
-                    TrainingJob.status == "draft",
-                    TrainingJob.planned_start_at.is_not(None),
-                    TrainingJob.planned_start_at <= now,
-                    TrainingJob.due_event_at.is_(None),
+            (
+                await db.execute(
+                    select(TrainingJob)
+                    .where(
+                        TrainingJob.status == "draft",
+                        TrainingJob.planned_start_at.is_not(None),
+                        TrainingJob.planned_start_at <= now,
+                        TrainingJob.due_event_at.is_(None),
+                    )
+                    .with_for_update(skip_locked=True)
                 )
-                .with_for_update(skip_locked=True)
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         for job in jobs:
             job.due_event_at = now
             due.append(job)
@@ -549,17 +555,21 @@ async def scored_sweep(now: datetime | None = None) -> int:
     raised = 0
     async with async_session() as db:
         jobs = (
-            await db.execute(
-                select(TrainingJob)
-                .where(
-                    TrainingJob.status == "completed",
-                    TrainingJob.evaluation_id.is_not(None),
-                    TrainingJob.finished_at >= now - SCORED_LOOKBACK,
-                    sa.func.json_extract_path(TrainingJob.held_out_scoring, "final").is_(None),
+            (
+                await db.execute(
+                    select(TrainingJob)
+                    .where(
+                        TrainingJob.status == "completed",
+                        TrainingJob.evaluation_id.is_not(None),
+                        TrainingJob.finished_at >= now - SCORED_LOOKBACK,
+                        sa.func.json_extract_path(TrainingJob.held_out_scoring, "final").is_(None),
+                    )
+                    .with_for_update(skip_locked=True)
                 )
-                .with_for_update(skip_locked=True)
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         ended: list[tuple[TrainingJob, dict[str, Any]]] = []
         for job in jobs:
             if announced_scoring(job) is not None:

@@ -1,5 +1,4 @@
 import pytest
-
 from app.api.v1.settings import _resolve_trace_store_health
 
 

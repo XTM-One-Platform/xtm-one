@@ -44,20 +44,16 @@ from pathlib import Path
 from urllib.parse import quote, unquote, urlparse
 
 import httpx
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.archive_reading import ArchiveBudget, ArchiveTooLargeError
 from app.core.egress import egress_client, egress_route
 from app.integrations.providers.github import GITHUB_API
 from app.models.platform_settings import PlatformSettings
-from app.services.skill_source import (
-    SkillCredential,
-    SkillCredentialError,
-    classify_github_failure,
-    resolve_skill_credential,
-)
+from app.services.skill_source import (SkillCredential, SkillCredentialError,
+                                       classify_github_failure,
+                                       resolve_skill_credential)
 from app.services.template_asset_seed import MAX_SEED_ASSET_BYTES, PACK_NAME_RE
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 

@@ -15,7 +15,6 @@ from typing import Any
 
 import httpx
 import pytest
-
 from app.a2a import refusals
 from app.a2a.client import credential_state, credentials, registration
 from app.api.v1.a2a_server import minted_before_rotation

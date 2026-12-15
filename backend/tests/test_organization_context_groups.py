@@ -6,7 +6,6 @@ import asyncio
 from typing import Any, cast
 
 import pytest
-
 from app.services.inventory import platform_import as imp
 from app.services.inventory.connectors import groups
 from app.services.organization.profile import AssetGroupEntry

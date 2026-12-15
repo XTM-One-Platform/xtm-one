@@ -7,17 +7,14 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
-
-from app.services.declarative_http_executor import (
-    _build_body,
-    _build_query_params,
-    _extract_response,
-    _interpolate_path,
-    _resolve_auth_header,
-    _resolve_base_url,
-    execute_declarative_tool,
-    validate_execution_spec,
-)
+from app.services.declarative_http_executor import (_build_body,
+                                                    _build_query_params,
+                                                    _extract_response,
+                                                    _interpolate_path,
+                                                    _resolve_auth_header,
+                                                    _resolve_base_url,
+                                                    execute_declarative_tool,
+                                                    validate_execution_spec)
 
 # ── Unit helpers ─────────────────────────────────────────────────────────────
 
@@ -106,9 +103,7 @@ class TestBuildBody:
             "query": {"value": "query Q { a }"},
             "variables": {"from": "variables", "required": True},
         }
-        body = _build_body(
-            mapping, {"query": "mutation M { b }", "variables": {"x": 1}}
-        )
+        body = _build_body(mapping, {"query": "mutation M { b }", "variables": {"x": 1}})
         assert body == {"query": "query Q { a }", "variables": {"x": 1}}
 
     def test_constant_survives_a_double_serialized_mapping(self):
@@ -315,9 +310,7 @@ async def test_bodyless_post_omits_content_type():
             json={"ok": True},
             request=httpx.Request("POST", "http://host/v1/trigger"),
         )
-        with patch(
-            "app.services.declarative_http_executor.httpx.AsyncClient"
-        ) as mock_client_cls:
+        with patch("app.services.declarative_http_executor.httpx.AsyncClient") as mock_client_cls:
             mock_client = AsyncMock()
             mock_client.request = AsyncMock(return_value=mock_response)
             mock_client.__aenter__ = AsyncMock(return_value=mock_client)
@@ -352,9 +345,7 @@ async def test_delete_with_body_mapping_sends_json_body():
         json={"deleted": 2},
         request=httpx.Request("DELETE", "http://host/v1/items"),
     )
-    with patch(
-        "app.services.declarative_http_executor.httpx.AsyncClient"
-    ) as mock_client_cls:
+    with patch("app.services.declarative_http_executor.httpx.AsyncClient") as mock_client_cls:
         mock_client = AsyncMock()
         mock_client.request = AsyncMock(return_value=mock_response)
         mock_client.__aenter__ = AsyncMock(return_value=mock_client)
@@ -385,9 +376,7 @@ async def test_path_with_incidental_whitespace_is_stripped():
         json={"ok": True},
         request=httpx.Request("GET", "http://host/health"),
     )
-    with patch(
-        "app.services.declarative_http_executor.httpx.AsyncClient"
-    ) as mock_client_cls:
+    with patch("app.services.declarative_http_executor.httpx.AsyncClient") as mock_client_cls:
         mock_client = AsyncMock()
         mock_client.request = AsyncMock(return_value=mock_response)
         mock_client.__aenter__ = AsyncMock(return_value=mock_client)
@@ -508,8 +497,7 @@ class TestValidateExecutionSpec:
             "body_mapping": {"query": {"value": "q", "from": "query"}},
         }
         assert validate_execution_spec(spec, tool_index=2) == [
-            "tools[2].execution.body_mapping['query'] is a constant 'value' and "
-            "takes no other key (got ['from'])."
+            "tools[2].execution.body_mapping['query'] is a constant 'value' and takes no other key (got ['from'])."
         ]
 
     @pytest.mark.parametrize("value", [None, {"a": 1}, [1]], ids=["null", "object", "array"])
@@ -712,7 +700,8 @@ def _registration_metadata(execution) -> dict:
 
 class TestRegisterCustomDeclaredTools:
     def _register(self, execution):
-        from app.services.integration_tools import _register_custom_declared_tools
+        from app.services.integration_tools import \
+            _register_custom_declared_tools
         from app.tools.base import CallableToolExecutor
 
         executor = CallableToolExecutor()
@@ -742,9 +731,7 @@ class TestRegisterCustomDeclaredTools:
             "getaddrinfo",
             lambda *a, **k: [(web_fetch.socket.AF_INET, web_fetch.socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))],
         )
-        executor, definitions = self._register(
-            {"method": "GET", "path": "/health"}
-        )
+        executor, definitions = self._register({"method": "GET", "path": "/health"})
         assert [d.name for d in definitions] == ["demo_tool"]
 
         mock_response = httpx.Response(
@@ -752,9 +739,7 @@ class TestRegisterCustomDeclaredTools:
             json={"ok": True},
             request=httpx.Request("GET", "http://host/health"),
         )
-        with patch(
-            "app.services.declarative_http_executor.httpx.AsyncClient"
-        ) as mock_client_cls:
+        with patch("app.services.declarative_http_executor.httpx.AsyncClient") as mock_client_cls:
             mock_client = AsyncMock()
             mock_client.request = AsyncMock(return_value=mock_response)
             mock_client.__aenter__ = AsyncMock(return_value=mock_client)
@@ -768,9 +753,7 @@ class TestRegisterCustomDeclaredTools:
 
     @pytest.mark.asyncio
     async def test_invalid_dict_spec_registers_error_handler(self):
-        executor, _definitions = self._register(
-            {"method": "INVALID", "path": "no-leading-slash"}
-        )
+        executor, _definitions = self._register({"method": "INVALID", "path": "no-leading-slash"})
         result = await executor.execute_tool(self._call())
         assert result.is_error
         assert "invalid execution spec" in result.content
@@ -779,9 +762,7 @@ class TestRegisterCustomDeclaredTools:
     async def test_non_dict_spec_registers_error_handler(self):
         """A double-serialized (string) spec must surface a configuration
         error, not the misleading metadata-only 'no implementation' stub."""
-        executor, _definitions = self._register(
-            '{"method": "GET", "path": "/health"}'
-        )
+        executor, _definitions = self._register('{"method": "GET", "path": "/health"}')
         result = await executor.execute_tool(self._call())
         assert result.is_error
         assert "invalid execution spec" in result.content
@@ -898,9 +879,18 @@ async def test_a_trusted_answer_is_returned_as_before(monkeypatch):
     ("extra", "message"),
     [
         ({"untrusted_response": "yes"}, "tools[0].execution.untrusted_response must be true or false."),
-        ({"max_response_bytes": 0}, "tools[0].execution.max_response_bytes must be a whole number of bytes, at most 20971520."),
-        ({"max_response_bytes": True}, "tools[0].execution.max_response_bytes must be a whole number of bytes, at most 20971520."),
-        ({"max_response_bytes": 20971521}, "tools[0].execution.max_response_bytes must be a whole number of bytes, at most 20971520."),
+        (
+            {"max_response_bytes": 0},
+            "tools[0].execution.max_response_bytes must be a whole number of bytes, at most 20971520.",
+        ),
+        (
+            {"max_response_bytes": True},
+            "tools[0].execution.max_response_bytes must be a whole number of bytes, at most 20971520.",
+        ),
+        (
+            {"max_response_bytes": 20971521},
+            "tools[0].execution.max_response_bytes must be a whole number of bytes, at most 20971520.",
+        ),
     ],
     ids=["flag-not-bool", "zero", "bool", "over-cap"],
 )
@@ -991,8 +981,7 @@ async def test_a_binary_answer_is_an_error_string(monkeypatch, caplog, path, bod
     assert len(sent) == 1
     assert result == _UNREADABLE
     assert [r.getMessage() for r in caplog.records if r.name == "app.services.declarative_http_executor"] == [
-        "Example: the answer to execute tool 'list_items' is not read: "
-        f"binary content under {(content_type or '')!r}"
+        f"Example: the answer to execute tool 'list_items' is not read: binary content under {(content_type or '')!r}"
     ]
 
 

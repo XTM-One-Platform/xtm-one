@@ -454,8 +454,24 @@ def redact_known_secrets_for_display(data: Any) -> Any:
 #: rewritten, even by a secret variable equal to one of their values (``cancelled``).
 PROTOCOL_KEYS = frozenset(
     {
-        "type", "status", "event", "kind", "role", "tool", "tool_name", "tool_call_id", "call_id", "id",
-        "message_id", "turn_id", "run_id", "conversation_id", "agent_id", "relayed", "intermediate", "origin",
+        "type",
+        "status",
+        "event",
+        "kind",
+        "role",
+        "tool",
+        "tool_name",
+        "tool_call_id",
+        "call_id",
+        "id",
+        "message_id",
+        "turn_id",
+        "run_id",
+        "conversation_id",
+        "agent_id",
+        "relayed",
+        "intermediate",
+        "origin",
     }
 )
 
@@ -482,7 +498,9 @@ def defuse_secret_markers(data: Any) -> Any:
     conversation included: restoring it would hand them the value the platform
     holds back. The model reads :data:`SECRET_DISPLAY_TEXT` in its place.
     """
-    return _walk(data, lambda text: SECRET_MARKER_RE.sub(SECRET_DISPLAY_TEXT, text) if "[[SECRET_VARIABLE:" in text else text)
+    return _walk(
+        data, lambda text: SECRET_MARKER_RE.sub(SECRET_DISPLAY_TEXT, text) if "[[SECRET_VARIABLE:" in text else text
+    )
 
 
 def restore_known_secrets(data: Any) -> Any:

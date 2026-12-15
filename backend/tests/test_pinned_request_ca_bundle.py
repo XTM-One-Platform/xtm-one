@@ -22,18 +22,14 @@ from pathlib import Path
 
 import httpx
 import pytest
+from app.core import pinned_request
+from app.core.pinned_request import (environment_proxy_variables,
+                                     log_environment_proxy_bypass,
+                                     pinned_client, send_pinned)
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
-
-from app.core import pinned_request
-from app.core.pinned_request import (
-    environment_proxy_variables,
-    log_environment_proxy_bypass,
-    pinned_client,
-    send_pinned,
-)
 
 HOST = "pinned.example"
 _ENV = (
@@ -55,9 +51,7 @@ def _name(common_name: str) -> x509.Name:
     return x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, common_name)])
 
 
-def _certificate(
-    subject: str, key, issuer: str, issuer_key, *, ca: bool, san: str | None = None
-) -> x509.Certificate:
+def _certificate(subject: str, key, issuer: str, issuer_key, *, ca: bool, san: str | None = None) -> x509.Certificate:
     now = datetime.datetime.now(datetime.UTC)
     builder = (
         x509.CertificateBuilder()
@@ -69,9 +63,7 @@ def _certificate(
         .not_valid_after(now + datetime.timedelta(days=1))
         .add_extension(x509.BasicConstraints(ca=ca, path_length=None), critical=True)
         .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
-        .add_extension(
-            x509.AuthorityKeyIdentifier.from_issuer_public_key(issuer_key.public_key()), critical=False
-        )
+        .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(issuer_key.public_key()), critical=False)
     )
     if ca:
         builder = builder.add_extension(
@@ -139,7 +131,9 @@ async def tls_server(private_ca):
         try:
             head = await reader.readuntil(b"\r\n\r\n")
             requests.append(head)
-            writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+            writer.write(
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+            )
             await writer.drain()
         except (ssl.SSLError, ConnectionError, asyncio.IncompleteReadError):
             pass  # the client refused the certificate
@@ -194,9 +188,7 @@ async def test_the_ca_named_by_ssl_cert_file_is_trusted_and_the_environment_prox
 
 
 @pytest.mark.asyncio
-async def test_without_ssl_cert_file_the_private_ca_is_not_trusted(
-    private_ca, tls_server, resolves_to_loopback
-):
+async def test_without_ssl_cert_file_the_private_ca_is_not_trusted(private_ca, tls_server, resolves_to_loopback):
     with pytest.raises(httpx.ConnectError) as refused:
         await _get(tls_server["port"])
     assert pinned_request._tls_failure(refused.value)

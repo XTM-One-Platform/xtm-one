@@ -9,7 +9,8 @@ is replayed.
 
 from __future__ import annotations
 
-from app.integrations.providers.github.reference_state import head_ci_decision, head_ci_verdict, status_runs
+from app.integrations.providers.github.reference_state import (
+    head_ci_decision, head_ci_verdict, status_runs)
 from app.services import work_item_pull_requests as wipr
 
 SHA = "5" * 40

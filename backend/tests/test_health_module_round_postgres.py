@@ -15,10 +15,8 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-import pytest
-from sqlalchemy import select
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
+import pytest
 from app.core.config import settings
 from app.models.agent import Agent
 from app.models.assignment import AssignmentRun
@@ -32,7 +30,9 @@ from app.services.builtin_tools import health_modules
 from app.services.health import budget, fleet_seed, module_analyst
 from app.services.health.access import Reader
 from app.services.health.cycles import CYCLE_CONTEXT_KEY
-from app.services.health.identity import CHECKER_ROLE_BY_PROVIDER, HealthPrincipal
+from app.services.health.identity import (CHECKER_ROLE_BY_PROVIDER,
+                                          HealthPrincipal)
+from sqlalchemy import select
 from tests.health_support import configure, health_database, make_user
 
 pytestmark = pytest.mark.integration
@@ -199,11 +199,10 @@ async def test_a_second_pass_the_same_day_starts_no_round(xtm_one: None, monkeyp
 @pytest.mark.asyncio
 async def test_the_fleet_data_flow_draws_each_checker_reading_its_modules_integration(xtm_one: None) -> None:
     """#101 S15f-1, section 13.8: the checkers' inputs are the module integrations, drawn read."""
-    from sqlalchemy import true
-
     from app.models.fleet import Fleet
     from app.services.fleet_flow import EDGE_READ, build_fleet_flow
     from app.services.health.read_only import HEALTH_FLEET_SLUG
+    from sqlalchemy import true
 
     admin = make_user("admin", admin=True)
     async with health_database() as sessions, sessions() as db:
@@ -221,9 +220,7 @@ async def test_the_fleet_data_flow_draws_each_checker_reading_its_modules_integr
                 await db.execute(select(Agent).where(Agent.health_role.in_(CHECKER_ROLE_BY_PROVIDER.values())))
             ).scalars()
         }
-        integrations = {
-            p: (await db.get(PlatformRegistration, rid)).integration_id for p, rid in registrations.items()
-        }
+        integrations = {p: (await db.get(PlatformRegistration, rid)).integration_id for p, rid in registrations.items()}
 
     assert {role: [p for p, _ in pairs] for role, pairs in reads.items()} == {
         CHECKER_ROLE_BY_PROVIDER[p]: [p] for p in module_analyst.MODULE_PROVIDERS
@@ -239,13 +236,12 @@ async def test_the_fleet_data_flow_draws_each_checker_reading_its_modules_integr
 @pytest.mark.asyncio
 async def test_the_seeded_fleet_delegates_to_each_checker_and_each_holds_its_playbook(xtm_one: None) -> None:
     """#101 S15f-2, 13.9 (n): the orchestrator's delegate handovers, the checkers' skills, the graph edges."""
-    from sqlalchemy import true
-
     from app.agents.seed import seed_builtin_skills
     from app.models.agent_skill import AgentSkill
     from app.models.fleet import Fleet
     from app.services.fleet_flow import EDGE_HANDOVER, build_fleet_flow
     from app.services.health.read_only import HEALTH_FLEET_SLUG
+    from sqlalchemy import true
 
     admin = make_user("admin", admin=True)
     async with health_database() as sessions, sessions() as db:

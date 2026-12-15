@@ -7,10 +7,7 @@ from app.integrations.http import format_entity_list
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 from . import _common
-from ._common import (
-    _PROVIDER,
-    _empty,
-)
+from ._common import _PROVIDER, _empty
 
 
 def register(

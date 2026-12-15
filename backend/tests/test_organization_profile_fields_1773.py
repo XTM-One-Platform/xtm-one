@@ -12,7 +12,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services.organization import categories as cats
 from app.services.organization import injection as inj
 from app.services.organization import profile as oc

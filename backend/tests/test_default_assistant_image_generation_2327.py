@@ -12,12 +12,12 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.agents.builtin_agents import BUILTIN_AGENTS, DEFAULT_ASSISTANT_SLUGS
 from app.agents.seed import _sync_agent_fields
 from app.models.agent import Agent
 from app.services.builtin_allowed_tools import implicit_scope_groups
-from app.services.builtin_tool_wiring import builtin_wiring_keys, seed_selection
+from app.services.builtin_tool_wiring import (builtin_wiring_keys,
+                                              seed_selection)
 
 
 def _definition(slug: str) -> dict[str, Any]:

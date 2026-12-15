@@ -12,18 +12,13 @@ import contextlib
 import urllib.parse
 
 import pytest
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import create_async_engine
-
 from app.core import database
 from app.models.user import User
 from app.services.tracing import local_sink
-from tests.scratch_database import (
-    ALL_TABLES,
-    OtherDatabaseRefusedError,
-    database_url,
-    scratch_database,
-)
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import create_async_engine
+from tests.scratch_database import (ALL_TABLES, OtherDatabaseRefusedError,
+                                    database_url, scratch_database)
 
 pytestmark = pytest.mark.integration
 
@@ -44,9 +39,7 @@ async def _database_exists(name: str) -> bool:
     )
     try:
         async with admin.connect() as conn:
-            found = await conn.execute(
-                text("SELECT 1 FROM pg_database WHERE datname = :name"), {"name": name}
-            )
+            found = await conn.execute(text("SELECT 1 FROM pg_database WHERE datname = :name"), {"name": name})
             return found.scalar() is not None
     finally:
         await admin.dispose()
@@ -88,9 +81,7 @@ async def test_an_empty_database_holds_no_table_and_leaves_the_app_alone():
     async with scratch_database("scratchempty", tables=(), bind_app_sessions=False) as db:
         assert database.async_session.kw["bind"] is database.engine
         async with db.engine.connect() as conn:
-            tables = await conn.execute(
-                text("SELECT count(*) FROM pg_tables WHERE schemaname = 'public'")
-            )
+            tables = await conn.execute(text("SELECT count(*) FROM pg_tables WHERE schemaname = 'public'"))
             assert tables.scalar_one() == 0
     assert not await _database_exists(db.name)
 
@@ -112,9 +103,7 @@ async def test_another_database_is_refused_and_fails_the_test_even_when_swallowe
     # A caller expecting the body's own error must not absorb the refusal.
     expected = pytest.raises(_BodyError) if body_raises else contextlib.nullcontext()
     with pytest.raises(pytest.fail.Exception, match="'postgres'"), expected:
-        async with scratch_database(
-            "scratchrefuse", tables=(), refuse_other_databases=True
-        ) as db:
+        async with scratch_database("scratchrefuse", tables=(), refuse_other_databases=True) as db:
             name = db.name
             async with db.engine.connect() as conn:
                 await conn.execute(text("SELECT 1"))
@@ -137,7 +126,5 @@ async def test_an_unreachable_server_skips_or_fails_as_asked():
         async with scratch_database("scratchnone", tables=(), base_url=nowhere):
             pass
     with pytest.raises(OSError):
-        async with scratch_database(
-            "scratchnone", tables=(), base_url=nowhere, skip_when_unreachable=False
-        ):
+        async with scratch_database("scratchnone", tables=(), base_url=nowhere, skip_when_unreachable=False):
             pass

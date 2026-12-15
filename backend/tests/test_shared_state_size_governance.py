@@ -11,19 +11,14 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
-import pytest
-
 import app.services.shared_state as shared_state_service
+import pytest
 from app.services.builtin_tools import build_shared_state_tools
-from app.services.shared_state import (
-    ARCHIVE_STAMP,
-    drop_archived_before,
-    serialize_state,
-    size_limit_refusal,
-    size_warning,
-    value_size,
-)
-from tests.test_shared_state_list_ops import COMPANY_AGENT, _call, _Session, _state
+from app.services.shared_state import (ARCHIVE_STAMP, drop_archived_before,
+                                       serialize_state, size_limit_refusal,
+                                       size_warning, value_size)
+from tests.test_shared_state_list_ops import (COMPANY_AGENT, _call, _Session,
+                                              _state)
 
 
 @pytest.fixture

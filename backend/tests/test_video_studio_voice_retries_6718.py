@@ -22,19 +22,16 @@ from types import SimpleNamespace
 from app.llm.router import SpeechTarget
 from app.llm.speech import PronunciationSupport, SpeechRequest
 from app.models.video_studio import JOB_FAILED
-from app.services.video_studio import audio_qc, frame_freeze, render, render_checks, voice, voice_check
+from app.services.video_studio import audio_qc, frame_freeze
 from app.services.video_studio import lexicon as lex
+from app.services.video_studio import render, render_checks, voice, voice_check
 from app.services.video_studio.render_checks import FAIL, PASSED
-from app.services.video_studio.spec import Voiceover, parse_video_spec, validate_video_spec
+from app.services.video_studio.spec import (Voiceover, parse_video_spec,
+                                            validate_video_spec)
 from tests.test_video_studio_pronunciation_voice import (  # noqa: F401 - pipeline is a fixture
-    LEXICON,
-    PLAIN,
-    _gate_failures_of,
-    _Transcriber,
-    _Voice,
-    pipeline,
-)
-from tests.test_video_studio_render_checks import whole  # noqa: F401 - a fixture
+    LEXICON, PLAIN, _gate_failures_of, _Transcriber, _Voice, pipeline)
+from tests.test_video_studio_render_checks import \
+    whole  # noqa: F401 - a fixture
 from tests.video_voice_doubles import speech_config
 
 DEMO = "Run the drills with OpenAEV every week."

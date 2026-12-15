@@ -15,9 +15,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-
 from app.integrations.providers.opencti import knowledge
-from app.integrations.providers.opencti.markings import marking_floor, stricter_than
+from app.integrations.providers.opencti.markings import (marking_floor,
+                                                         stricter_than)
 from app.tools.base import CallableToolExecutor
 
 TOOL = "create_opencti_indicators_from_collected"

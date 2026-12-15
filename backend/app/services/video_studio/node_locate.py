@@ -77,11 +77,11 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
-
 from app.core.utils import format_exception_message
 from app.services.video_studio import canvas_ocr
 from app.services.video_studio.page_settle import NOISE
-from app.services.video_studio.pointer import Target, TargetNotFoundError, closest_labels
+from app.services.video_studio.pointer import (Target, TargetNotFoundError,
+                                               closest_labels)
 
 logger = logging.getLogger(__name__)
 
@@ -1024,10 +1024,14 @@ async def _highlight(page: Any, entry: Entry, before: _Shot) -> tuple[Highlight 
             if active["text"] != entry.text:
                 stopped = active["text"].split(",", 1)[0][:60]
                 return (
-                    f"the list's active entry stopped on {stopped!r}, not on the node's ({entry.head[:60]!r})"
-                    if active["pos"] >= 0
-                    else "the list's keys made no entry active"
-                ), None, logged
+                    (
+                        f"the list's active entry stopped on {stopped!r}, not on the node's ({entry.head[:60]!r})"
+                        if active["pos"] >= 0
+                        else "the list's keys made no entry active"
+                    ),
+                    None,
+                    logged,
+                )
             node = await _painted(page, before.box)
             if shots and sides is not None:
                 active, pressed = await _move_to(page, entry, sides[1], active)
@@ -1197,7 +1201,13 @@ async def _by_highlight(page: Any, label: str, identity: Identity, shot: _Shot, 
         place = (round(cx, 1), round(cy, 1))
         if _inside(*place, viewport) and place != (x, y) and place not in others:
             others.append(place)
-    chosen = "links converge" if highlight.links else "thickest place drawn like a node" if highlight.node_shaped else "thickest place"
+    chosen = (
+        "links converge"
+        if highlight.links
+        else "thickest place drawn like a node"
+        if highlight.node_shaped
+        else "thickest place"
+    )
     if labelled and not highlight.node_shaped and others and others[0] == labelled[0]:
         # No part of the highlight is drawn like a node: its label's node is surer.
         (x, y), others = others[0], [(x, y), *others[1:]]

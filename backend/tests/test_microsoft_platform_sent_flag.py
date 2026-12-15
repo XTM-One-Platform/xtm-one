@@ -13,17 +13,11 @@ import base64
 from typing import Any
 
 import pytest
-
 from app.integrations.providers import microsoft as ms
 from app.integrations.providers.microsoft import build_tools
 from app.integrations.providers.microsoft._platform_sent import (
-    PLATFORM_SENT_EXPAND,
-    PLATFORM_SENT_HEADER,
-    PLATFORM_SENT_PROPERTY_ID,
-    is_platform_sent,
-    platform_sent_properties,
-    stamp_platform_sent,
-)
+    PLATFORM_SENT_EXPAND, PLATFORM_SENT_HEADER, PLATFORM_SENT_PROPERTY_ID,
+    is_platform_sent, platform_sent_properties, stamp_platform_sent)
 from app.integrations.providers.microsoft.mail import format_email_line
 from app.services.integration_tools import _SafeIntegrationExecutor
 from app.tools.base import ToolCall

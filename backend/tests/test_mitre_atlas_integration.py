@@ -19,14 +19,11 @@ from typing import Any
 
 import pytest
 import yaml
-
 from app.integrations.providers import mitre_atlas as atlas_mod
-from app.integrations.providers.mitre_atlas import (
-    ATLAS_DEFAULT_SOURCE_URL,
-    MitreAtlasIntegration,
-    build_tools,
-    resolve_atlas_source_url,
-)
+from app.integrations.providers.mitre_atlas import (ATLAS_DEFAULT_SOURCE_URL,
+                                                    MitreAtlasIntegration,
+                                                    build_tools,
+                                                    resolve_atlas_source_url)
 from app.tools.base import CallableToolExecutor, ToolCall
 
 _SOURCE_URL = "https://mirror.example.com/dist/v6/ATLAS-latest.yaml"
@@ -75,9 +72,7 @@ _SAMPLE_DATA: dict[str, Any] = {
             "maturity": "Demonstrated",
             "platforms": ["Predictive AI", "Generative AI"],
             "modified-date": "2026-05-27",
-            "references": [
-                {"title": "Example paper", "url": "https://example.com/paper"}
-            ],
+            "references": [{"title": "Example paper", "url": "https://example.com/paper"}],
         },
         "AML.T0005.000": {
             "id": "AML.T0005.000",
@@ -256,9 +251,7 @@ def _yaml_router(url: str) -> str | None:
 
 
 async def _call(executor: CallableToolExecutor, name: str, **arguments: Any):
-    return await executor.execute_tool(
-        ToolCall(id="c1", name=name, arguments=arguments)
-    )
+    return await executor.execute_tool(ToolCall(id="c1", name=name, arguments=arguments))
 
 
 # ---------------------------------------------------------------------------
@@ -296,25 +289,18 @@ def test_resolve_atlas_source_url():
     assert resolve_atlas_source_url(None) == ATLAS_DEFAULT_SOURCE_URL
     assert resolve_atlas_source_url("__dummy__") == ATLAS_DEFAULT_SOURCE_URL
     assert resolve_atlas_source_url("__no_auth__") == ATLAS_DEFAULT_SOURCE_URL
-    assert resolve_atlas_source_url("  https://mirror.local/ATLAS.yaml  ") == (
-        "https://mirror.local/ATLAS.yaml"
-    )
+    assert resolve_atlas_source_url("  https://mirror.local/ATLAS.yaml  ") == ("https://mirror.local/ATLAS.yaml")
     # Malformed overrides fall back to the official default: userinfo
     # credentials, control characters, and host-less URLs are rejected.
-    assert (
-        resolve_atlas_source_url("https://user:s3cret@mirror.local/ATLAS.yaml")
-        == ATLAS_DEFAULT_SOURCE_URL
-    )
-    assert (
-        resolve_atlas_source_url("https://mirror.local/A\r\nTLAS.yaml")
-        == ATLAS_DEFAULT_SOURCE_URL
-    )
+    assert resolve_atlas_source_url("https://user:s3cret@mirror.local/ATLAS.yaml") == ATLAS_DEFAULT_SOURCE_URL
+    assert resolve_atlas_source_url("https://mirror.local/A\r\nTLAS.yaml") == ATLAS_DEFAULT_SOURCE_URL
     assert resolve_atlas_source_url("http:///ATLAS.yaml") == ATLAS_DEFAULT_SOURCE_URL
     # Query / fragment are stripped so tokens never reach fetch logs and
     # the per-URL cache key stays canonical.
-    assert resolve_atlas_source_url(
-        "https://mirror.local/ATLAS.yaml?token=s3cret#frag"
-    ) == "https://mirror.local/ATLAS.yaml"
+    assert (
+        resolve_atlas_source_url("https://mirror.local/ATLAS.yaml?token=s3cret#frag")
+        == "https://mirror.local/ATLAS.yaml"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -472,9 +458,7 @@ async def test_list_tactics_without_description_has_clean_punctuation(monkeypatc
     assert not result.is_error
     # A tactic without a description ends at the technique count - never
     # the dangling ". ." a blank summary suffix would produce.
-    assert "[AML.TA0001] AI Attack Staging - 2 technique(s).\n" in (
-        result.content + "\n"
-    )
+    assert "[AML.TA0001] AI Attack Staging - 2 technique(s).\n" in (result.content + "\n")
     assert ". ." not in result.content
 
 
@@ -545,9 +529,7 @@ async def test_get_technique_full_dossier(monkeypatch):
 @pytest.mark.asyncio
 async def test_get_technique_shows_parent_and_attack_reference(monkeypatch):
     executor, _ = _build(monkeypatch, _yaml_router)
-    result = await _call(
-        executor, "get_atlas_technique", technique_id="AML.T0005.000"
-    )
+    result = await _call(executor, "get_atlas_technique", technique_id="AML.T0005.000")
     assert "Sub-technique of: [AML.T0005]" in result.content
 
     result = await _call(executor, "get_atlas_technique", technique_id="AML.T0040")
@@ -585,15 +567,11 @@ async def test_search_matches_case_study_actor_and_target(monkeypatch):
 @pytest.mark.asyncio
 async def test_search_object_type_filter_and_validation(monkeypatch):
     executor, _ = _build(monkeypatch, _yaml_router)
-    result = await _call(
-        executor, "search_atlas", query="proxy", object_types="technique"
-    )
+    result = await _call(executor, "search_atlas", query="proxy", object_types="technique")
     assert "AML.T0005" in result.content
     assert "AML.CS0000" not in result.content
 
-    result = await _call(
-        executor, "search_atlas", query="proxy", object_types="banana"
-    )
+    result = await _call(executor, "search_atlas", query="proxy", object_types="banana")
     assert "not a valid object type" in result.content
 
 
@@ -617,9 +595,7 @@ async def test_list_mitigations_filters(monkeypatch):
     assert "[AML.M0000] Limit Public Release of Information" in result.content
     assert "mitigates 1 technique(s)" in result.content
 
-    result = await _call(
-        executor, "list_atlas_mitigations", category="Technical - AI"
-    )
+    result = await _call(executor, "list_atlas_mitigations", category="Technical - AI")
     assert "No ATLAS mitigations match" in result.content
     assert "Policy, Technical - AI, Technical - Cyber" in result.content
 
@@ -630,14 +606,10 @@ async def test_list_mitigations_filters(monkeypatch):
     )
     assert "AML.M0000" in result.content
 
-    result = await _call(
-        executor, "list_atlas_mitigations", technique_id="AML.T0005"
-    )
+    result = await _call(executor, "list_atlas_mitigations", technique_id="AML.T0005")
     assert "AML.M0000" in result.content
 
-    result = await _call(
-        executor, "list_atlas_mitigations", technique_id="AML.T0040"
-    )
+    result = await _call(executor, "list_atlas_mitigations", technique_id="AML.T0040")
     assert "No ATLAS mitigations match" in result.content
 
 
@@ -657,9 +629,7 @@ async def test_get_mitigation_shows_mitigated_techniques_with_use(monkeypatch):
 @pytest.mark.asyncio
 async def test_get_mitigation_rejects_invalid_id(monkeypatch):
     executor, _ = _build(monkeypatch, _yaml_router)
-    result = await _call(
-        executor, "get_atlas_mitigation", mitigation_id="AML.T0005"
-    )
+    result = await _call(executor, "get_atlas_mitigation", mitigation_id="AML.T0005")
     assert "not a valid ATLAS mitigation id" in result.content
 
 
@@ -685,9 +655,7 @@ async def test_list_case_studies_filters(monkeypatch):
     result = await _call(executor, "list_atlas_case_studies", case_type="banana")
     assert "not a valid case study type" in result.content
 
-    result = await _call(
-        executor, "list_atlas_case_studies", technique_id="AML.T0005"
-    )
+    result = await _call(executor, "list_atlas_case_studies", technique_id="AML.T0005")
     assert "AML.CS0000" in result.content
 
     result = await _call(executor, "list_atlas_case_studies", keyword="palo alto")
@@ -719,9 +687,7 @@ async def test_get_case_study_orders_attack_chain(monkeypatch):
 @pytest.mark.asyncio
 async def test_get_case_study_rejects_invalid_id(monkeypatch):
     executor, _ = _build(monkeypatch, _yaml_router)
-    result = await _call(
-        executor, "get_atlas_case_study", case_study_id="AML.T0005"
-    )
+    result = await _call(executor, "get_atlas_case_study", case_study_id="AML.T0005")
     assert "not a valid ATLAS case-study id" in result.content
 
 
@@ -733,9 +699,7 @@ async def test_get_case_study_rejects_invalid_id(monkeypatch):
 @pytest.mark.asyncio
 async def test_related_objects_both_directions(monkeypatch):
     executor, _ = _build(monkeypatch, _yaml_router)
-    result = await _call(
-        executor, "get_atlas_related_objects", object_id="AML.T0005"
-    )
+    result = await _call(executor, "get_atlas_related_objects", object_id="AML.T0005")
     content = result.content
     # outgoing: achieves the tactic
     assert "--achieves--> [AML.TA0001] AI Attack Staging (tactic)" in content
@@ -770,9 +734,7 @@ async def test_related_objects_type_filter(monkeypatch):
 @pytest.mark.asyncio
 async def test_related_objects_unknown_id(monkeypatch):
     executor, _ = _build(monkeypatch, _yaml_router)
-    result = await _call(
-        executor, "get_atlas_related_objects", object_id="AML.T9999"
-    )
+    result = await _call(executor, "get_atlas_related_objects", object_id="AML.T9999")
     assert "was not found in ATLAS release" in result.content
 
 
@@ -942,9 +904,7 @@ async def test_oversized_dataset_is_rejected(monkeypatch):
 async def test_malformed_section_shapes_are_rejected(monkeypatch):
     # A section with the wrong container type must fail the (index, err)
     # contract with a user-facing error - never raise out of _build_index().
-    bad_tactics = yaml.safe_dump(
-        {"format-version": "6.0.0", "tactics": ["not", "a", "mapping"]}
-    )
+    bad_tactics = yaml.safe_dump({"format-version": "6.0.0", "tactics": ["not", "a", "mapping"]})
     executor, _ = _build(monkeypatch, lambda url: bad_tactics)
     result = await _call(executor, "get_atlas_matrix")
     assert "malformed dataset" in result.content
@@ -993,9 +953,7 @@ async def test_connectivity_tolerates_non_dict_extra(monkeypatch):
 
     recorder = _Recorder(_yaml_router)
     monkeypatch.setattr(atlas_mod, "safe_request", recorder)
-    result = await test_provider_connectivity(
-        "mitre_atlas", "", ["not", "a", "dict"], "MITRE ATLAS"
-    )
+    result = await test_provider_connectivity("mitre_atlas", "", ["not", "a", "dict"], "MITRE ATLAS")
     assert result["status"] == "ok"
     assert "release 2026.06" in result["message"]
 

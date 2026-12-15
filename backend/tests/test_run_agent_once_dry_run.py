@@ -11,9 +11,10 @@ import inspect
 import uuid
 
 import pytest
-
 from app.services import sub_agent
-from app.services.health.sandbox.session import DRY_RUN_NOTICE, SandboxSession, sandbox_session
+from app.services.health.sandbox.session import (DRY_RUN_NOTICE,
+                                                 SandboxSession,
+                                                 sandbox_session)
 from app.tools.base import ToolCall, ToolDefinition, ToolResult
 from tests.test_emt_agent_builder_gaps import _call, _run_once
 

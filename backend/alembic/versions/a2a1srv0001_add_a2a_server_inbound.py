@@ -26,10 +26,9 @@ Create Date: 2026-08-18 12:00:00.000000
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-from sqlalchemy.dialects import postgresql
-
 from alembic import op
 from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
+from sqlalchemy.dialects import postgresql
 
 revision: str = "a2a1srv0001"
 # This revision was born as the merge point of main's then-forked heads
@@ -45,8 +44,7 @@ def _has_table(conn, name: str) -> bool:
     return bool(
         conn.execute(
             sa.text(
-                "SELECT 1 FROM information_schema.tables "
-                "WHERE table_schema = current_schema() AND table_name = :n"
+                "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = :n"
             ),
             {"n": name},
         ).scalar()
@@ -105,15 +103,9 @@ def upgrade() -> None:
             sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
             sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
         )
-        op.create_index(
-            "ix_a2a_exposures_agent_id", "a2a_exposures", ["agent_id"]
-        )
-        op.create_index(
-            "ix_a2a_exposures_run_as_user_id", "a2a_exposures", ["run_as_user_id"]
-        )
-        op.create_index(
-            "ix_a2a_exposures_card_token", "a2a_exposures", ["card_token"], unique=True
-        )
+        op.create_index("ix_a2a_exposures_agent_id", "a2a_exposures", ["agent_id"])
+        op.create_index("ix_a2a_exposures_run_as_user_id", "a2a_exposures", ["run_as_user_id"])
+        op.create_index("ix_a2a_exposures_card_token", "a2a_exposures", ["card_token"], unique=True)
         # Partial unique index: at most one LIVE exposure per agent. Enforced
         # here rather than in application code so two concurrent grants on
         # different replicas cannot both win.
@@ -146,15 +138,9 @@ def upgrade() -> None:
             sa.Column("message_id", sa.String(128), nullable=False),
             sa.Column("inbound_parts", postgresql.JSON(), nullable=True),
             sa.Column("rejected_reason", sa.String(40), nullable=True),
-            sa.Column(
-                "cancel_requested_at", sa.DateTime(timezone=True), nullable=True
-            ),
-            sa.Column(
-                "lease_heartbeat_at", sa.DateTime(timezone=True), nullable=True
-            ),
-            sa.Column(
-                "reaped", sa.Boolean(), nullable=False, server_default=sa.false()
-            ),
+            sa.Column("cancel_requested_at", sa.DateTime(timezone=True), nullable=True),
+            sa.Column("lease_heartbeat_at", sa.DateTime(timezone=True), nullable=True),
+            sa.Column("reaped", sa.Boolean(), nullable=False, server_default=sa.false()),
             sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
             sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
         )
@@ -162,9 +148,7 @@ def upgrade() -> None:
         op.create_index("ix_a2a_tasks_exposure_id", "a2a_tasks", ["exposure_id"])
         op.create_index("ix_a2a_tasks_client_id", "a2a_tasks", ["client_id"])
         op.create_index("ix_a2a_tasks_run_id", "a2a_tasks", ["run_id"])
-        op.create_index(
-            "ix_a2a_tasks_lease_heartbeat_at", "a2a_tasks", ["lease_heartbeat_at"]
-        )
+        op.create_index("ix_a2a_tasks_lease_heartbeat_at", "a2a_tasks", ["lease_heartbeat_at"])
         # Durable deduplication guarantee. Redis is the fast path and may be
         # lost; this constraint is what actually prevents a partner retry from
         # starting a second billable run.
@@ -179,9 +163,7 @@ def upgrade() -> None:
             unique=True,
             postgresql_where=sa.text("rejected_reason IS NULL"),
         )
-        op.create_index(
-            "ix_a2a_tasks_client_id_task", "a2a_tasks", ["client_id", "id"]
-        )
+        op.create_index("ix_a2a_tasks_client_id_task", "a2a_tasks", ["client_id", "id"])
 
     # Entra federation columns, added while this feature branch was still
     # unmerged — guarded separately from the CREATE TABLE above so a dev
@@ -232,9 +214,7 @@ def downgrade() -> None:
     if _has_column(conn, "mcp_oauth_clients", "a2a_exposure_id"):
         terminate_lock_holders(conn, "mcp_oauth_clients")
         set_lock_timeout(conn)
-        op.drop_index(
-            "ix_mcp_oauth_clients_a2a_exposure_id", table_name="mcp_oauth_clients"
-        )
+        op.drop_index("ix_mcp_oauth_clients_a2a_exposure_id", table_name="mcp_oauth_clients")
         op.drop_column("mcp_oauth_clients", "a2a_exposure_id")
 
     if _has_table(conn, "a2a_tasks"):

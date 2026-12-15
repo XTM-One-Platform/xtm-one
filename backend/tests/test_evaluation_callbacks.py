@@ -12,26 +12,18 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
-import pytest
-from sqlalchemy import func, select, text
-
 import app.models  # noqa: F401 - register model metadata
+import pytest
 from app.models.agent import Agent
 from app.models.dataset import Dataset, DatasetEntry
-from app.models.evaluation import (
-    Evaluation,
-    EvaluationEpisode,
-    EvaluationResult,
-    EvaluationRun,
-)
+from app.models.evaluation import (Evaluation, EvaluationEpisode,
+                                   EvaluationResult, EvaluationRun)
 from app.models.user import User
 from app.services.evaluation.resume_secret import stored_trigger_config
-from tests.evaluation_database import (
-    _admin,
-    _make_db,
-    _stranded_fixture,
-    _stub_audit_and_groups,  # noqa: F401 - autouse fixture
-)
+from sqlalchemy import func, select, text
+from tests.evaluation_database import \
+    _stub_audit_and_groups  # noqa: F401 - autouse fixture
+from tests.evaluation_database import _admin, _make_db, _stranded_fixture
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -107,9 +99,7 @@ async def test_a_judge_off_run_reconciled_through_a_callback_has_no_judge_headli
             await s.commit()
 
         async with sm() as s:
-            after = (
-                await s.execute(select(EvaluationRun).where(EvaluationRun.id == run_id))
-            ).scalar_one()
+            after = (await s.execute(select(EvaluationRun).where(EvaluationRun.id == run_id))).scalar_one()
             assert after.status == "completed"
             assert after.score is None, (
                 f"judge-off run got a fabricated judge headline of {after.score!r} "
@@ -203,21 +193,13 @@ async def test_reconcile_does_not_rewrite_a_cancelled_run():
             run_id = run.id
 
         async with sm() as s:
-            await _reconcile_run_status(
-                s, run_id=run_id, fallback_error="Execution abandoned"
-            )
+            await _reconcile_run_status(s, run_id=run_id, fallback_error="Execution abandoned")
             await s.commit()
 
         async with sm() as s:
-            after = (
-                await s.execute(select(EvaluationRun).where(EvaluationRun.id == run_id))
-            ).scalar_one()
-            assert after.status == "cancelled", (
-                f"the user's cancellation was rewritten to {after.status!r}"
-            )
-            assert after.error == "Cancelled by user", (
-                f"the cancellation reason was replaced with {after.error!r}"
-            )
+            after = (await s.execute(select(EvaluationRun).where(EvaluationRun.id == run_id))).scalar_one()
+            assert after.status == "cancelled", f"the user's cancellation was rewritten to {after.status!r}"
+            assert after.error == "Cancelled by user", f"the cancellation reason was replaced with {after.error!r}"
     finally:
         await cleanup()
 
@@ -236,10 +218,8 @@ async def test_the_timeout_sweep_does_not_overwrite_an_accepted_callback():
     Otherwise the run fails with the callback's payload in the row.
     """
     from app.services.evaluation_continuation import (
-        CallbackOutcome,
-        ConversationContinuationService,
-        timeout_waiting_episodes,
-    )
+        CallbackOutcome, ConversationContinuationService,
+        timeout_waiting_episodes)
 
     sm, cleanup = await _make_db()
     try:
@@ -279,11 +259,7 @@ async def test_the_timeout_sweep_does_not_overwrite_an_accepted_callback():
             )
             await s.commit()
             episode_id = (
-                await s.execute(
-                    select(EvaluationEpisode.id).where(
-                        EvaluationEpisode.correlation_id == correlation_id
-                    )
-                )
+                await s.execute(select(EvaluationEpisode.id).where(EvaluationEpisode.correlation_id == correlation_id))
             ).scalar_one()
 
         # The callback lands in the GAP, between the sweep's batch read, which
@@ -293,20 +269,17 @@ async def test_the_timeout_sweep_does_not_overwrite_an_accepted_callback():
         # never the run.
         async def _land_callback():
             async with sm() as s2:
-                episode, outcome = (
-                    await ConversationContinuationService.resume_from_callback(
-                        s2,
-                        correlation_id=correlation_id,
-                        idempotency_key="accepted-key",
-                        payload={"answer": "landed"},
-                    )
+                episode, outcome = await ConversationContinuationService.resume_from_callback(
+                    s2,
+                    correlation_id=correlation_id,
+                    idempotency_key="accepted-key",
+                    payload={"answer": "landed"},
                 )
                 # Compare to the enum, not truthiness: every StrEnum outcome is
                 # truthy.
                 assert episode is not None
                 assert outcome is CallbackOutcome.ACCEPTED, (
-                    f"the callback was not accepted ({outcome}) — this test's "
-                    "premise is that it lands before the sweep"
+                    f"the callback was not accepted ({outcome}) — this test's premise is that it lands before the sweep"
                 )
                 await s2.commit()
 
@@ -326,11 +299,7 @@ async def test_the_timeout_sweep_does_not_overwrite_an_accepted_callback():
             await timeout_waiting_episodes(s)
 
         async with sm() as s:
-            after = (
-                await s.execute(
-                    select(EvaluationEpisode).where(EvaluationEpisode.id == episode_id)
-                )
-            ).scalar_one()
+            after = (await s.execute(select(EvaluationEpisode).where(EvaluationEpisode.id == episode_id))).scalar_one()
             assert after.status == "resumed", (
                 f"the sweep overwrote an accepted callback (status={after.status}) "
                 "— the status must be re-checked under the lock"
@@ -515,13 +484,9 @@ async def test_penalized_mean_has_one_caller_writing_run_headlines():
                 name = getattr(fn, "id", None) or getattr(fn, "attr", None)
                 if name != "_penalized_mean":
                     continue
-                enclosing = [
-                    n for n, lo, hi in spans if lo <= node.lineno <= hi
-                ]
+                enclosing = [n for n, lo, hi in spans if lo <= node.lineno <= hi]
                 if "_compute_run_headlines" not in enclosing:
-                    offenders.append(
-                        f"{path.name}:{node.lineno} inside {enclosing or ['<module>']}"
-                    )
+                    offenders.append(f"{path.name}:{node.lineno} inside {enclosing or ['<module>']}")
 
     assert not offenders, (
         "_penalized_mean composes run headlines and must be called only from "
@@ -587,14 +552,9 @@ async def test_headlines_never_write_a_run_of_another_evaluation():
             await _compute_run_headlines(s, eval_a_id, batch_run_ids=[str(run_b_id)])
 
         async with sm() as s:
-            after = (
-                await s.execute(
-                    select(EvaluationRun).where(EvaluationRun.id == run_b_id)
-                )
-            ).scalar_one()
+            after = (await s.execute(select(EvaluationRun).where(EvaluationRun.id == run_b_id))).scalar_one()
             assert after.score == 42.0, (
-                f"a run of another evaluation was rescored to {after.score!r} "
-                "with the caller's configuration"
+                f"a run of another evaluation was rescored to {after.score!r} with the caller's configuration"
             )
     finally:
         await cleanup()
@@ -614,9 +574,7 @@ async def test_headline_writes_roll_back_with_the_callers_transaction():
     try:
         async with sm() as s:
             admin = await _admin(s)
-            evaluation = Evaluation(
-                name="Eval-rollback", family="STIX_BUNDLE", penalty_factor=0.5
-            )
+            evaluation = Evaluation(name="Eval-rollback", family="STIX_BUNDLE", penalty_factor=0.5)
             s.add(evaluation)
             await s.flush()
             agent = Agent(user_id=admin.id, name="Agent-rollback")
@@ -661,22 +619,12 @@ async def test_headline_writes_roll_back_with_the_callers_transaction():
                 commit=False,
             )
             # Visible inside this transaction: the flush happened.
-            pending = (
-                await s.execute(
-                    select(EvaluationRun.score).where(EvaluationRun.id == run_id)
-                )
-            ).scalar_one()
-            assert pending is not None, (
-                "commit=False must still FLUSH, so the caller's own reads see it"
-            )
+            pending = (await s.execute(select(EvaluationRun.score).where(EvaluationRun.id == run_id))).scalar_one()
+            assert pending is not None, "commit=False must still FLUSH, so the caller's own reads see it"
             await s.rollback()
 
         async with sm() as s:
-            after = (
-                await s.execute(
-                    select(EvaluationRun.score).where(EvaluationRun.id == run_id)
-                )
-            ).scalar_one()
+            after = (await s.execute(select(EvaluationRun.score).where(EvaluationRun.id == run_id))).scalar_one()
             assert after is None, (
                 f"the headline write survived the caller's rollback (score={after!r}) "
                 "— commit=False committed independently instead of flushing"
@@ -705,9 +653,7 @@ async def test_a_result_landing_after_a_run_went_terminal_still_reaches_the_head
     try:
         async with sm() as s:
             admin = await _admin(s)
-            evaluation = Evaluation(
-                name="Eval-late", family="STIX_BUNDLE", penalty_factor=0.5
-            )
+            evaluation = Evaluation(name="Eval-late", family="STIX_BUNDLE", penalty_factor=0.5)
             s.add(evaluation)
             await s.flush()
             agent = Agent(user_id=admin.id, name="Agent-late")
@@ -764,12 +710,8 @@ async def test_a_result_landing_after_a_run_went_terminal_still_reaches_the_head
             await s.commit()
 
         async with sm() as s:
-            after = (
-                await s.execute(select(EvaluationRun).where(EvaluationRun.id == run_id))
-            ).scalar_one()
-            assert after.status == "failed", (
-                f"the terminal status must still be frozen, got {after.status!r}"
-            )
+            after = (await s.execute(select(EvaluationRun).where(EvaluationRun.id == run_id))).scalar_one()
+            assert after.status == "failed", f"the terminal status must still be frozen, got {after.status!r}"
             assert after.error == "Execution abandoned"
             assert after.score is not None and after.score > 20.0, (
                 f"the headline still averages a subset of the run's results "
@@ -782,9 +724,7 @@ async def test_a_result_landing_after_a_run_went_terminal_still_reaches_the_head
 
 @pytest.mark.parametrize("failure", ["top_level", "python", "database"])
 @pytest.mark.asyncio
-async def test_a_headline_failure_deep_in_the_writer_is_still_contained(
-    monkeypatch, caplog, failure
-):
+async def test_a_headline_failure_deep_in_the_writer_is_still_contained(monkeypatch, caplog, failure):
     """A failing headline recompute does not stop the run terminalising.
 
     Reconcile exists to get a run OUT of ``"running"``, and the canonical writer
@@ -857,9 +797,7 @@ async def test_a_headline_failure_deep_in_the_writer_is_still_contained(
         else:
             monkeypatch.setattr(ee, "compute_quality_headline", _boom)
 
-        with caplog.at_level(
-            logging.WARNING, logger="app.services.evaluation_continuation"
-        ):
+        with caplog.at_level(logging.WARNING, logger="app.services.evaluation_continuation"):
             async with sm() as s:
                 await ec._reconcile_run_status(s, run_id=run_id)
                 # The caller's commit still works: a bare try/except would break it.
@@ -870,17 +808,11 @@ async def test_a_headline_failure_deep_in_the_writer_is_still_contained(
         # silent if the call site moves to a local import or the helper is
         # renamed.
         assert calls, "the injected failure was never reached — nothing was tested"
-        assert "Headline recompute failed for run" in caplog.text, (
-            "the failure did not take the best-effort branch"
-        )
+        assert "Headline recompute failed for run" in caplog.text, "the failure did not take the best-effort branch"
 
         async with sm() as s:
-            after = (
-                await s.execute(select(EvaluationRun).where(EvaluationRun.id == run_id))
-            ).scalar_one()
-            assert after.status == "completed", (
-                f"a headline failure escaped and left the run at {after.status!r}"
-            )
+            after = (await s.execute(select(EvaluationRun).where(EvaluationRun.id == run_id))).scalar_one()
+            assert after.status == "completed", f"a headline failure escaped and left the run at {after.status!r}"
             assert after.completed_at is not None
             # The savepoint's rollback keeps the progress counter: a
             # terminal run is never reconciled again.
@@ -916,9 +848,7 @@ async def test_a_headline_failure_deep_in_the_writer_is_still_contained(
         ),
     ],
 )
-async def test_a_callback_for_an_already_closed_episode_is_not_a_duplicate(
-    terminal_status, expected, why
-):
+async def test_a_callback_for_an_already_closed_episode_is_not_a_duplicate(terminal_status, expected, why):
     """A callback for an episode closed without one is discarded, not a duplicate.
 
     A terminal episode says nothing about whether THIS caller's work was handled.
@@ -928,18 +858,14 @@ async def test_a_callback_for_an_already_closed_episode_is_not_a_duplicate(
     paths write ``failed``.
     """
     from app.services.evaluation_continuation import (
-        CallbackOutcome,
-        ConversationContinuationService,
-    )
+        CallbackOutcome, ConversationContinuationService)
 
     sm, cleanup = await _make_db()
     try:
         run_id, _, _ = await _stranded_fixture(sm, episodes=("running",))
         async with sm() as s:
             episode = (
-                await s.execute(
-                    select(EvaluationEpisode).where(EvaluationEpisode.run_id == run_id)
-                )
+                await s.execute(select(EvaluationEpisode).where(EvaluationEpisode.run_id == run_id))
             ).scalar_one()
             correlation_id = episode.correlation_id
             # The repair wins the race: the episode is terminal before the
@@ -957,8 +883,7 @@ async def test_a_callback_for_an_already_closed_episode_is_not_a_duplicate(
             )
 
         assert outcome is CallbackOutcome(expected), (
-            f"an episode {terminal_status!r} reported {outcome!r} to its "
-            f"caller — {why}"
+            f"an episode {terminal_status!r} reported {outcome!r} to its caller — {why}"
         )
     finally:
         await cleanup()
@@ -969,20 +894,14 @@ async def test_a_repeat_of_the_same_callback_stays_a_duplicate():
     terminal: that payload WAS handled.
     """
     from app.services.evaluation_continuation import (
-        CallbackOutcome,
-        ConversationContinuationService,
-    )
+        CallbackOutcome, ConversationContinuationService)
 
     sm, cleanup = await _make_db()
     try:
         run_id, _, _ = await _stranded_fixture(sm, episodes=("waiting_callback",))
         async with sm() as s:
             correlation_id = (
-                await s.execute(
-                    select(EvaluationEpisode.correlation_id).where(
-                        EvaluationEpisode.run_id == run_id
-                    )
-                )
+                await s.execute(select(EvaluationEpisode.correlation_id).where(EvaluationEpisode.run_id == run_id))
             ).scalar_one()
 
         async with sm() as s:
@@ -999,9 +918,7 @@ async def test_a_repeat_of_the_same_callback_stays_a_duplicate():
         # retry arrives.
         async with sm() as s:
             episode = (
-                await s.execute(
-                    select(EvaluationEpisode).where(EvaluationEpisode.run_id == run_id)
-                )
+                await s.execute(select(EvaluationEpisode).where(EvaluationEpisode.run_id == run_id))
             ).scalar_one()
             episode.status = "failed"
             await s.commit()
@@ -1028,20 +945,14 @@ async def test_a_replay_of_an_earlier_callback_is_a_duplicate():
     stays; a new key is still accepted.
     """
     from app.services.evaluation_continuation import (
-        CallbackOutcome,
-        ConversationContinuationService,
-    )
+        CallbackOutcome, ConversationContinuationService)
 
     sm, cleanup = await _make_db()
     try:
         run_id, _, _ = await _stranded_fixture(sm, episodes=("waiting_callback",))
         async with sm() as s:
             correlation_id = (
-                await s.execute(
-                    select(EvaluationEpisode.correlation_id).where(
-                        EvaluationEpisode.run_id == run_id
-                    )
-                )
+                await s.execute(select(EvaluationEpisode.correlation_id).where(EvaluationEpisode.run_id == run_id))
             ).scalar_one()
 
         async def deliver(key: str) -> CallbackOutcome:
@@ -1058,9 +969,7 @@ async def test_a_replay_of_an_earlier_callback_is_a_duplicate():
         async def stored() -> tuple[dict | None, list[str]]:
             async with sm() as s:
                 episode = (
-                    await s.execute(
-                        select(EvaluationEpisode).where(EvaluationEpisode.run_id == run_id)
-                    )
+                    await s.execute(select(EvaluationEpisode).where(EvaluationEpisode.run_id == run_id))
                 ).scalar_one()
             return episode.callback_payload, episode.accepted_idempotency_keys
 
@@ -1083,20 +992,16 @@ async def test_a_replay_of_an_earlier_callback_is_a_duplicate():
         (
             True,
             True,
-            "the repair closed the episode first, so this payload is dropped "
-            "and the caller must be told so",
+            "the repair closed the episode first, so this payload is dropped and the caller must be told so",
         ),
         (
             False,
             False,
-            "the callback got there first, so it is accepted and the repair "
-            "must leave it alone",
+            "the callback got there first, so it is accepted and the repair must leave it alone",
         ),
     ],
 )
-async def test_the_callback_endpoint_tells_its_caller_which_side_won(
-    repair_first, expect_gone, why
-):
+async def test_the_callback_endpoint_tells_its_caller_which_side_won(repair_first, expect_gone, why):
     """The callback endpoint answers ``410 Gone`` when a repair won, 200 when the
     callback did.
 
@@ -1109,14 +1014,11 @@ async def test_the_callback_endpoint_tells_its_caller_which_side_won(
     import hmac
     import json
 
-    from fastapi import HTTPException
-
     from app.api.v1.evaluations import resume_evaluation_episode
     from app.api.v1.schemas.evaluation import ResumeEvaluationEpisodeRequest
     from app.services.evaluation_continuation import (
-        TERMINAL_EPISODE_STATUSES,
-        timeout_waiting_episodes,
-    )
+        TERMINAL_EPISODE_STATUSES, timeout_waiting_episodes)
+    from fastapi import HTTPException
 
     sm, cleanup = await _make_db()
     try:
@@ -1127,9 +1029,7 @@ async def test_the_callback_endpoint_tells_its_caller_which_side_won(
             evaluation = await s.get(Evaluation, run.evaluation_id)
             evaluation.trigger_config = stored_trigger_config({"resume_secret": secret})
             episode = (
-                await s.execute(
-                    select(EvaluationEpisode).where(EvaluationEpisode.run_id == run_id)
-                )
+                await s.execute(select(EvaluationEpisode).where(EvaluationEpisode.run_id == run_id))
             ).scalar_one()
             correlation_id = episode.correlation_id
             await s.commit()
@@ -1139,9 +1039,7 @@ async def test_the_callback_endpoint_tells_its_caller_which_side_won(
         # deadline not yet passed.
         async with sm() as s:
             episode = (
-                await s.execute(
-                    select(EvaluationEpisode).where(EvaluationEpisode.run_id == run_id)
-                )
+                await s.execute(select(EvaluationEpisode).where(EvaluationEpisode.run_id == run_id))
             ).scalar_one()
             episode.waiting_since = datetime.now(UTC) - timedelta(hours=2)
             episode.callback_deadline = datetime.now(UTC) - timedelta(hours=1)
@@ -1152,10 +1050,7 @@ async def test_the_callback_endpoint_tells_its_caller_which_side_won(
             # hand-stamped row: a REPAIR gets there first.
             async with sm() as s:
                 took = await timeout_waiting_episodes(s)
-            assert took, (
-                "the repair took no episode, so this ordering is not the one "
-                "the test means to exercise"
-            )
+            assert took, "the repair took no episode, so this ordering is not the one the test means to exercise"
 
         payload = {
             "correlation_id": correlation_id,
@@ -1180,12 +1075,10 @@ async def test_the_callback_endpoint_tells_its_caller_which_side_won(
                 with pytest.raises(HTTPException) as caught:
                     await call
                 assert caught.value.status_code == 410, (
-                    f"the losing callback got {caught.value.status_code}, not "
-                    f"410 — {why}"
+                    f"the losing callback got {caught.value.status_code}, not 410 — {why}"
                 )
                 assert "not a duplicate" in caught.value.detail, (
-                    f"the 410 does not distinguish abandonment from a "
-                    f"duplicate: {caught.value.detail!r}"
+                    f"the 410 does not distinguish abandonment from a duplicate: {caught.value.detail!r}"
                 )
             else:
                 result = await call
@@ -1200,11 +1093,7 @@ async def test_the_callback_endpoint_tells_its_caller_which_side_won(
                 took = await timeout_waiting_episodes(s)
             async with sm() as s:
                 episode = (
-                    await s.execute(
-                        select(EvaluationEpisode).where(
-                            EvaluationEpisode.run_id == run_id
-                        )
-                    )
+                    await s.execute(select(EvaluationEpisode).where(EvaluationEpisode.run_id == run_id))
                 ).scalar_one()
             assert took == 0, (
                 f"the repair took {took} episode(s) after the callback was "
@@ -1233,19 +1122,15 @@ async def test_a_callback_that_reported_an_error_is_not_blamed_on_a_repair():
     sole writer, so its presence means a callback was applied here.
     """
     from app.services.evaluation_continuation import (
-        CallbackOutcome,
-        ConversationContinuationService,
-        process_resume_episode,
-    )
+        CallbackOutcome, ConversationContinuationService,
+        process_resume_episode)
 
     sm, cleanup = await _make_db()
     try:
         run_id, _, _ = await _stranded_fixture(sm, episodes=("waiting_callback",))
         async with sm() as s:
             episode = (
-                await s.execute(
-                    select(EvaluationEpisode).where(EvaluationEpisode.run_id == run_id)
-                )
+                await s.execute(select(EvaluationEpisode).where(EvaluationEpisode.run_id == run_id))
             ).scalar_one()
             correlation_id, episode_id = episode.correlation_id, episode.id
 
@@ -1294,20 +1179,16 @@ async def test_an_unknown_correlation_id_returns_an_outcome_not_a_bool():
     direct caller of the service never gets a fourth, non-enum value.
     """
     from app.services.evaluation_continuation import (
-        CallbackOutcome,
-        ConversationContinuationService,
-    )
+        CallbackOutcome, ConversationContinuationService)
 
     sm, cleanup = await _make_db()
     try:
         async with sm() as s:
-            episode, outcome = (
-                await ConversationContinuationService.resume_from_callback(
-                    s,
-                    correlation_id="nothing-has-this-correlation-id",
-                    idempotency_key="k",
-                    payload={},
-                )
+            episode, outcome = await ConversationContinuationService.resume_from_callback(
+                s,
+                correlation_id="nothing-has-this-correlation-id",
+                idempotency_key="k",
+                payload={},
             )
         assert episode is None
         assert isinstance(outcome, CallbackOutcome), (
@@ -1329,19 +1210,15 @@ async def test_the_locked_reread_sees_a_repair_that_landed_after_the_preload():
     repair committed from another, re-read on the first. No patching.
     """
     from app.services.evaluation_continuation import (
-        CallbackOutcome,
-        ConversationContinuationService,
-        timeout_waiting_episodes,
-    )
+        CallbackOutcome, ConversationContinuationService,
+        timeout_waiting_episodes)
 
     sm, cleanup = await _make_db()
     try:
         run_id, _, _ = await _stranded_fixture(sm, episodes=("waiting_callback",))
         async with sm() as s:
             episode = (
-                await s.execute(
-                    select(EvaluationEpisode).where(EvaluationEpisode.run_id == run_id)
-                )
+                await s.execute(select(EvaluationEpisode).where(EvaluationEpisode.run_id == run_id))
             ).scalar_one()
             episode.waiting_since = datetime.now(UTC) - timedelta(hours=2)
             episode.callback_deadline = datetime.now(UTC) - timedelta(hours=1)
@@ -1352,14 +1229,11 @@ async def test_the_locked_reread_sees_a_repair_that_landed_after_the_preload():
             # 1. What the endpoint does before it ever calls the service.
             preloaded = (
                 await request_session.execute(
-                    select(EvaluationEpisode).where(
-                        EvaluationEpisode.correlation_id == correlation_id
-                    )
+                    select(EvaluationEpisode).where(EvaluationEpisode.correlation_id == correlation_id)
                 )
             ).scalar_one()
             assert preloaded.status == "waiting_callback", (
-                f"setup: preloaded {preloaded.status!r} — the row must be open "
-                "at this point for the race to exist"
+                f"setup: preloaded {preloaded.status!r} — the row must be open at this point for the race to exist"
             )
 
             # 2. A repair closes it, from a different session, and commits.
@@ -1415,8 +1289,7 @@ async def test_the_locked_reread_sees_a_repair_that_landed_after_the_preload():
             "waiting_callback",
             None,
             False,
-            "parked with no deadline at all: the sweep cannot close it, so "
-            "polling on it would never end",
+            "parked with no deadline at all: the sweep cannot close it, so polling on it would never end",
         ),
     ],
 )
@@ -1429,20 +1302,17 @@ async def test_the_callback_window_is_open_only_while_one_can_still_land(
     deadline bounds it: ``timeout_waiting_episodes`` terminalises the episode
     once it passes, whether or not the outside system answers.
     """
-    from app.services.evaluation_continuation import is_callback_pending_for_run
+    from app.services.evaluation_continuation import \
+        is_callback_pending_for_run
 
     sm, cleanup = await _make_db()
     try:
         run_id, _, _ = await _stranded_fixture(sm, episodes=(episode_status,))
         async with sm() as s:
             episode = (
-                await s.execute(
-                    select(EvaluationEpisode).where(EvaluationEpisode.run_id == run_id)
-                )
+                await s.execute(select(EvaluationEpisode).where(EvaluationEpisode.run_id == run_id))
             ).scalar_one()
-            episode.callback_deadline = (
-                None if deadline_offset is None else datetime.now(UTC) + deadline_offset
-            )
+            episode.callback_deadline = None if deadline_offset is None else datetime.now(UTC) + deadline_offset
             # ``resume_from_callback`` always stamps this when it accepts. The
             # resumed arm reads it, and treats NULL as not pending: fail-safe,
             # not unbounded.
@@ -1453,8 +1323,7 @@ async def test_the_callback_window_is_open_only_while_one_can_still_land(
             pending = await is_callback_pending_for_run(s, str(run_id))
 
         assert pending is expected, (
-            f"an episode {episode_status!r} with deadline_offset="
-            f"{deadline_offset} reported {pending} — {why}"
+            f"an episode {episode_status!r} with deadline_offset={deadline_offset} reported {pending} — {why}"
         )
     finally:
         await cleanup()
@@ -1466,7 +1335,8 @@ async def test_a_run_with_no_episode_at_all_does_not_hold_the_poll_open():
     Most runs never park. A flag defaulting true would make the page poll every
     terminal run forever.
     """
-    from app.services.evaluation_continuation import is_callback_pending_for_run
+    from app.services.evaluation_continuation import \
+        is_callback_pending_for_run
 
     sm, cleanup = await _make_db()
     try:
@@ -1513,9 +1383,7 @@ async def test_every_headline_field_a_callback_writes_is_refreshed():
 
         async with sm() as request_session:
             stale = (
-                await request_session.execute(
-                    select(EvaluationRun).where(EvaluationRun.id == run_id)
-                )
+                await request_session.execute(select(EvaluationRun).where(EvaluationRun.id == run_id))
             ).scalar_one()
             assert stale.score == 10.0, "setup: the run must start stale-able"
 
@@ -1559,31 +1427,21 @@ async def test_every_headline_field_a_callback_writes_is_refreshed():
                 )
                 await other.commit()
 
-            served = await get_run(
-                run_id=str(run_id), user=None, db=request_session
-            )
+            served = await get_run(run_id=str(run_id), user=None, db=request_session)
 
         # What the endpoint should serve, from a session that never saw the
         # stale row.
         async with sm() as clean:
-            truth_run = (
-                await clean.execute(
-                    select(EvaluationRun).where(EvaluationRun.id == run_id)
-                )
-            ).scalar_one()
+            truth_run = (await clean.execute(select(EvaluationRun).where(EvaluationRun.id == run_id))).scalar_one()
             truth = await _build_run_response(clean, truth_run)
 
         stale_fields = {
-            key: (served.get(key), truth[key])
-            for key in truth
-            if key in served and served.get(key) != truth[key]
+            key: (served.get(key), truth[key]) for key in truth if key in served and served.get(key) != truth[key]
         }
         assert not stale_fields, (
             "the re-read left these fields at their pre-callback values, so "
             "its hand-listed set is incomplete: "
-            + ", ".join(
-                f"{k} served={v[0]!r} actual={v[1]!r}" for k, v in stale_fields.items()
-            )
+            + ", ".join(f"{k} served={v[0]!r} actual={v[1]!r}" for k, v in stale_fields.items())
         )
     finally:
         await cleanup()
@@ -1595,8 +1453,7 @@ async def test_every_headline_field_a_callback_writes_is_refreshed():
         (
             True,
             True,
-            "a resume execution is still in flight, and the headline it will "
-            "write is the whole reason to keep polling",
+            "a resume execution is still in flight, and the headline it will write is the whole reason to keep polling",
         ),
         (
             False,
@@ -1612,9 +1469,7 @@ async def test_every_headline_field_a_callback_writes_is_refreshed():
     ],
     ids=["resume-in-flight", "no-execution-coming"],
 )
-async def test_a_resumed_episode_holds_the_poll_only_while_its_resume_is_live(
-    with_live_execution, expected, why
-):
+async def test_a_resumed_episode_holds_the_poll_only_while_its_resume_is_live(with_live_execution, expected, why):
     """A ``resumed`` episode holds the poll only while its resume execution is live.
 
     Acceptance clears ``callback_deadline``, so ``resumed`` must count as pending
@@ -1624,16 +1479,15 @@ async def test_a_resumed_episode_holds_the_poll_only_while_its_resume_is_live(
     dead-letter or deadline each end this arm.
     """
     from app.models.orchestration import OrchestrationExecution
-    from app.services.evaluation_continuation import is_callback_pending_for_run
+    from app.services.evaluation_continuation import \
+        is_callback_pending_for_run
 
     sm, cleanup = await _make_db()
     try:
         run_id, _, _ = await _stranded_fixture(sm, episodes=("resumed",))
         async with sm() as s:
             episode = (
-                await s.execute(
-                    select(EvaluationEpisode).where(EvaluationEpisode.run_id == run_id)
-                )
+                await s.execute(select(EvaluationEpisode).where(EvaluationEpisode.run_id == run_id))
             ).scalar_one()
             # What acceptance leaves behind: resumed, deadline cleared.
             episode.callback_deadline = None
@@ -1682,7 +1536,8 @@ async def test_accepting_a_callback_and_queueing_its_resume_are_one_transaction(
     from app.api.v1.evaluations import resume_evaluation_episode
     from app.api.v1.schemas.evaluation import ResumeEvaluationEpisodeRequest
     from app.models.orchestration import OrchestrationExecution
-    from app.services.evaluation_continuation import is_callback_pending_for_run
+    from app.services.evaluation_continuation import \
+        is_callback_pending_for_run
 
     sm, cleanup = await _make_db()
     try:
@@ -1693,9 +1548,7 @@ async def test_accepting_a_callback_and_queueing_its_resume_are_one_transaction(
             evaluation = await s.get(Evaluation, run.evaluation_id)
             evaluation.trigger_config = stored_trigger_config({"resume_secret": secret})
             episode = (
-                await s.execute(
-                    select(EvaluationEpisode).where(EvaluationEpisode.run_id == run_id)
-                )
+                await s.execute(select(EvaluationEpisode).where(EvaluationEpisode.run_id == run_id))
             ).scalar_one()
             episode.callback_deadline = datetime.now(UTC) + timedelta(hours=1)
             correlation_id = episode.correlation_id
@@ -1724,16 +1577,13 @@ async def test_accepting_a_callback_and_queueing_its_resume_are_one_transaction(
 
         async with sm() as s:
             episode = (
-                await s.execute(
-                    select(EvaluationEpisode).where(EvaluationEpisode.run_id == run_id)
-                )
+                await s.execute(select(EvaluationEpisode).where(EvaluationEpisode.run_id == run_id))
             ).scalar_one()
             queued = (
                 await s.execute(
                     select(func.count(OrchestrationExecution.id)).where(
                         OrchestrationExecution.adapter == "evaluation",
-                        OrchestrationExecution.payload.op("->>")("episode_id")
-                        == str(episode.id),
+                        OrchestrationExecution.payload.op("->>")("episode_id") == str(episode.id),
                     )
                 )
             ).scalar_one()
@@ -1779,9 +1629,7 @@ async def test_a_failed_enqueue_does_not_leave_a_callback_accepted(monkeypatch):
             evaluation = await s.get(Evaluation, run.evaluation_id)
             evaluation.trigger_config = stored_trigger_config({"resume_secret": secret})
             episode = (
-                await s.execute(
-                    select(EvaluationEpisode).where(EvaluationEpisode.run_id == run_id)
-                )
+                await s.execute(select(EvaluationEpisode).where(EvaluationEpisode.run_id == run_id))
             ).scalar_one()
             episode.callback_deadline = datetime.now(UTC) + timedelta(hours=1)
             correlation_id = episode.correlation_id
@@ -1816,9 +1664,7 @@ async def test_a_failed_enqueue_does_not_leave_a_callback_accepted(monkeypatch):
 
         async with sm() as s:
             episode = (
-                await s.execute(
-                    select(EvaluationEpisode).where(EvaluationEpisode.run_id == run_id)
-                )
+                await s.execute(select(EvaluationEpisode).where(EvaluationEpisode.run_id == run_id))
             ).scalar_one()
 
         assert episode.status == "waiting_callback", (
@@ -1858,9 +1704,8 @@ async def test_the_timeout_sweep_skips_a_run_another_transaction_holds(held_epis
     """
     import asyncio
 
-    from sqlalchemy import update
-
     from app.services.evaluation_continuation import timeout_waiting_episodes
+    from sqlalchemy import update
 
     sm, cleanup = await _make_db()
     try:
@@ -1903,13 +1748,10 @@ async def test_a_resume_holds_no_run_lock_while_the_judge_runs(monkeypatch):
     and the emergency stop never wait on a model call. The answer is still
     judged, stored and its episode finalized.
     """
-    from sqlalchemy.exc import DBAPIError
-
     from app.services import evaluation_engine as ee
     from app.services.evaluation_continuation import (
-        ConversationContinuationService,
-        process_resume_episode,
-    )
+        ConversationContinuationService, process_resume_episode)
+    from sqlalchemy.exc import DBAPIError
 
     sm, cleanup = await _make_db()
     try:
@@ -1948,9 +1790,7 @@ async def test_a_resume_holds_no_run_lock_while_the_judge_runs(monkeypatch):
         assert run_free_during_judge == [True], "the run was locked while the judge ran"
         async with sm() as s:
             after = await s.get(EvaluationEpisode, episode_id)
-            result = (
-                await s.execute(select(EvaluationResult).where(EvaluationResult.run_id == run_id))
-            ).scalar_one()
+            result = (await s.execute(select(EvaluationResult).where(EvaluationResult.run_id == run_id))).scalar_one()
         assert after.status == "completed"
         assert (result.agent_output, result.score, result.is_judge_failure) == ("the answer", 90, False)
     finally:
@@ -1959,7 +1799,8 @@ async def test_a_resume_holds_no_run_lock_while_the_judge_runs(monkeypatch):
 
 async def _a_resumed_episode(sm) -> tuple[uuid.UUID, uuid.UUID]:
     """A run whose one episode a callback resumed with an answer. Returns ``(run_id, episode_id)``."""
-    from app.services.evaluation_continuation import ConversationContinuationService
+    from app.services.evaluation_continuation import \
+        ConversationContinuationService
 
     run_id, _, _ = await _stranded_fixture(sm, episodes=("waiting_callback",))
     async with sm() as s:
@@ -2012,7 +1853,8 @@ async def test_a_resume_whose_owner_may_no_longer_run_it_judges_nothing(monkeypa
 
 async def _cancel_the_run(sm, run_id: uuid.UUID) -> None:
     """What cancelling a run writes: its status, then its open episodes closed."""
-    from app.services.evaluation_continuation import close_episodes_for_cancelled_run
+    from app.services.evaluation_continuation import \
+        close_episodes_for_cancelled_run
 
     async with sm() as other:
         run = await other.get(EvaluationRun, run_id)
@@ -2087,10 +1929,8 @@ async def test_a_newer_callback_landing_while_the_judge_runs_wins(monkeypatch):
     callback's resume, which applies and scores the newer answer."""
     from app.services import evaluation_engine as ee
     from app.services.evaluation_continuation import (
-        CallbackOutcome,
-        ConversationContinuationService,
-        process_resume_episode,
-    )
+        CallbackOutcome, ConversationContinuationService,
+        process_resume_episode)
 
     sm, cleanup = await _make_db()
     try:
@@ -2104,7 +1944,10 @@ async def test_a_newer_callback_landing_while_the_judge_runs_wins(monkeypatch):
             if not outcomes:  # the newer callback lands during the first judge call
                 async with sm() as other:
                     _, outcome = await ConversationContinuationService.resume_from_callback(
-                        other, correlation_id=correlation_id, idempotency_key="newer-key", payload={"final_output": "second"}
+                        other,
+                        correlation_id=correlation_id,
+                        idempotency_key="newer-key",
+                        payload={"final_output": "second"},
                     )
                     await other.commit()
                     outcomes.append(outcome)
@@ -2135,7 +1978,8 @@ async def test_a_newer_callback_landing_while_the_judge_runs_wins(monkeypatch):
 
 async def _land_a_newer_callback(sm, episode_id: uuid.UUID, final_output: str = "second") -> None:
     """A callback with a new key for the episode, accepted and committed."""
-    from app.services.evaluation_continuation import ConversationContinuationService
+    from app.services.evaluation_continuation import \
+        ConversationContinuationService
 
     async with sm() as other:
         correlation_id = (await other.get(EvaluationEpisode, episode_id)).correlation_id

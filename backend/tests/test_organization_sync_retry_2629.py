@@ -12,7 +12,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.models.organization_asset_record import OrganizationPrimaryAssetLink
 from app.services.inventory import sync as osync
 from app.services.inventory.connectors import opencrq_links as links

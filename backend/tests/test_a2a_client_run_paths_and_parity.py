@@ -18,16 +18,10 @@ import uuid
 
 import httpx
 import pytest
-
 from app.a2a.client import delegation
 from app.models.a2a import OUTCOME_COMPLETED
-from tests.a2a_client_stubs import (
-    RecordingDb,
-    client_for,
-    integration_row,
-    rpc,
-    settings_row,
-)
+from tests.a2a_client_stubs import (RecordingDb, client_for, integration_row,
+                                    rpc, settings_row)
 
 
 @pytest.fixture(autouse=True)
@@ -70,9 +64,7 @@ class TestBothRunPaths:
         [uuid.uuid4(), None],
         ids=["with-a-run-record", "before-run-resolution"],
     )
-    async def test_delegation_behaves_identically_whatever_the_run(
-        self, monkeypatch, run_ref
-    ):
+    async def test_delegation_behaves_identically_whatever_the_run(self, monkeypatch, run_ref):
         # ``assignment_runs`` is the universal run record — the chat path
         # creates one too — so one reference covers both paths. A delegation
         # must work whether or not that row exists yet.
@@ -87,9 +79,7 @@ class TestBothRunPaths:
             integration_row(),
             settings_row(),
             message="x",
-            calling=delegation.CallingRun(
-                agent_id=uuid.uuid4(), user_id=uuid.uuid4(), run_ref=run_ref
-            ),
+            calling=delegation.CallingRun(agent_id=uuid.uuid4(), user_id=uuid.uuid4(), run_ref=run_ref),
         )
         assert result.outcome == OUTCOME_COMPLETED
         assert db.added[0].run_ref == run_ref
@@ -114,9 +104,7 @@ class TestBothRunPaths:
                 )
             ),
         )
-        result = await delegation.delegate(
-            RecordingDb(), integration_row(), settings_row(), message="x"
-        )
+        result = await delegation.delegate(RecordingDb(), integration_row(), settings_row(), message="x")
         assert result.needs_input
         src = inspect.getsource(delegation)
         for parking in ("human_input", "await_human", "park", "wait_for_user"):
@@ -126,9 +114,7 @@ class TestBothRunPaths:
 class TestProtocolParity:
     @pytest.mark.asyncio
     @pytest.mark.parametrize("version", ["1.0"])
-    async def test_the_same_delegation_works_on_either_version(
-        self, monkeypatch, version
-    ):
+    async def test_the_same_delegation_works_on_either_version(self, monkeypatch, version):
         # SC-018: measured on a partner serving v1.0 and one serving only the
         # preceding version, with no code change between them. The parametrize
         # IS the "no code change" claim.
@@ -157,9 +143,7 @@ class TestProtocolParity:
     @pytest.mark.asyncio
     @pytest.mark.parametrize("version", ["1.0"])
     async def test_failures_are_identical_across_versions(self, monkeypatch, version):
-        monkeypatch.setattr(
-            httpx, "AsyncClient", client_for(lambda _r: httpx.Response(401))
-        )
+        monkeypatch.setattr(httpx, "AsyncClient", client_for(lambda _r: httpx.Response(401)))
         result = await delegation.delegate(
             RecordingDb(), integration_row(), settings_row(agreed_protocol_version=version), message="x"
         )

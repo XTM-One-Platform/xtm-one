@@ -29,11 +29,10 @@ import logging
 import uuid
 from typing import Any
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.utils import format_exception_message
 from app.models.decision import Decision
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -152,12 +151,11 @@ async def decision_card_for_tool(raw_id: str) -> tuple[dict[str, Any], str] | st
     agent posts a decision without writing card JSON (I.2). The answer is the
     error text the tool returns when the id names no decision.
     """
-    from fastapi import HTTPException
-
     from app.core.database import async_session
     from app.services.channel_notices import notice_language
     from app.services.decision_cards import load_view, render_decision_card
     from app.services.decision_router import resolve
+    from fastapi import HTTPException
 
     language = notice_language()
     try:

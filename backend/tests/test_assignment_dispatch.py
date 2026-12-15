@@ -18,7 +18,6 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 import pytest
-
 from app.services import assignment_dispatch as dispatch
 from app.services.assignment_dispatch import QueuedRun, QueueState
 
@@ -503,7 +502,6 @@ async def test_retry_llm_call_reports_a_429_and_still_retries(monkeypatch):
 @pytest.mark.asyncio
 async def test_safe_request_reports_each_429_and_still_retries(monkeypatch):
     import httpx
-
     from app.integrations import http as http_mod
 
     noted: list[str] = []

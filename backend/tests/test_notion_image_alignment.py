@@ -30,16 +30,12 @@ import json
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
+import app.integrations.providers.notion as notion
 import httpx
 import pytest
-
-import app.integrations.providers.notion as notion
 from app.integrations.providers.notion._common import (
-    _NOTION_ALIGNMENT_NOTE,
-    _NOTION_ALIGNMENT_UI_ONLY,
-    _NOTION_ALIGNMENT_VERIFIED_VERSIONS,
-    _NOTION_VERSION,
-)
+    _NOTION_ALIGNMENT_NOTE, _NOTION_ALIGNMENT_UI_ONLY,
+    _NOTION_ALIGNMENT_VERIFIED_VERSIONS, _NOTION_VERSION)
 from app.integrations.providers.notion.formatting import _find_block_alignment
 from app.llm.base import FileRef
 from app.services.integration_tools import _SafeIntegrationExecutor
@@ -88,9 +84,7 @@ async def _update(executor: _SafeIntegrationExecutor, block_json: str) -> ToolRe
 
 
 async def _upload(executor: _SafeIntegrationExecutor, **arguments: Any) -> ToolResult:
-    return await executor.execute_tool(
-        ToolCall(id="up1", name="upload_notion_file", arguments=arguments)
-    )
+    return await executor.execute_tool(ToolCall(id="up1", name="upload_notion_file", arguments=arguments))
 
 
 # ── The claim is pinned to the API versions it was verified against ───────
@@ -272,9 +266,7 @@ async def test_update_block_alignment_inside_the_file_source_is_refused() -> Non
     field of any block type is named ``alignment``, so the key is refused
     wherever it sits - and the path tells the agent exactly where."""
     executor, _ = _executor()
-    payload = json.dumps(
-        {"image": {"external": {"url": "https://example.com/wide.png", "alignment": "left"}}}
-    )
+    payload = json.dumps({"image": {"external": {"url": "https://example.com/wide.png", "alignment": "left"}}})
 
     with patch(_SAFE_REQUEST, new_callable=AsyncMock) as mock_request:
         result = await _update(executor, payload)
@@ -290,9 +282,7 @@ async def test_update_image_caption_without_alignment_still_patches() -> None:
     """The guard must not over-trigger: a legitimate image edit (caption only)
     still runs the pre-flight GET and the PATCH."""
     executor, _ = _executor()
-    payload = json.dumps(
-        {"image": {"caption": [{"type": "text", "text": {"content": "Diagram"}}]}}
-    )
+    payload = json.dumps({"image": {"caption": [{"type": "text", "text": {"content": "Diagram"}}]}})
 
     with patch(_SAFE_REQUEST, new_callable=AsyncMock) as mock_request:
         mock_request.side_effect = [
@@ -351,9 +341,7 @@ async def test_append_blocks_json_nested_alignment_is_refused() -> None:
                     "children": [
                         {
                             "type": "column",
-                            "column": {
-                                "children": [{"type": "image", "image": {"alignment": "left"}}]
-                            },
+                            "column": {"children": [{"type": "image", "image": {"alignment": "left"}}]},
                         }
                     ]
                 },
@@ -372,10 +360,7 @@ async def test_append_blocks_json_nested_alignment_is_refused() -> None:
 
     assert result.is_error
     assert _NOTION_ALIGNMENT_UI_ONLY in result.content
-    assert (
-        "`children[0].column_list.children[0].column.children[0].image.alignment`"
-        in result.content
-    )
+    assert "`children[0].column_list.children[0].column.children[0].image.alignment`" in result.content
     mock_request.assert_not_called()
 
 
@@ -392,9 +377,7 @@ _BLOCK_WRITE_CALLS: list[tuple[str, dict[str, Any], str]] = [
         "append_notion_blocks_json",
         {
             "block_id": "page-1",
-            "children_json": json.dumps(
-                [{"type": "image", "image": {"external": {"url": "https://x/a.png"}}}]
-            ),
+            "children_json": json.dumps([{"type": "image", "image": {"external": {"url": "https://x/a.png"}}}]),
         },
         "nothing has been appended",
     ),
@@ -421,9 +404,7 @@ async def test_block_write_tools_refuse_an_alignment_argument_without_any_http_c
     executor, _ = _executor()
 
     with patch(_SAFE_REQUEST, new_callable=AsyncMock) as mock_request:
-        result = await executor.execute_tool(
-            ToolCall(id="k1", name=name, arguments={**arguments, "alignment": "left"})
-        )
+        result = await executor.execute_tool(ToolCall(id="k1", name=name, arguments={**arguments, "alignment": "left"}))
 
     assert result.content.startswith("Error:"), result.content
     # Flagged like ``upload_notion_file``'s refusal: the integration executor
@@ -443,9 +424,7 @@ async def test_update_block_blank_alignment_argument_still_patches() -> None:
     trip the refusal on the block tools either: the pre-flight GET and
     the PATCH still run, with nothing alignment-shaped in the body."""
     executor, _ = _executor()
-    payload = json.dumps(
-        {"image": {"caption": [{"type": "text", "text": {"content": "Diagram"}}]}}
-    )
+    payload = json.dumps({"image": {"caption": [{"type": "text", "text": {"content": "Diagram"}}]}})
 
     with patch(_SAFE_REQUEST, new_callable=AsyncMock) as mock_request:
         mock_request.side_effect = [
@@ -479,9 +458,7 @@ async def test_upload_notion_file_alignment_argument_refused_before_any_upload()
     executor = _executor_with_file(b"\x89PNG wide", "diagram.png", "image/png")
 
     with patch(_SAFE_REQUEST, new_callable=AsyncMock) as mock_request:
-        result = await _upload(
-            executor, page_id="page-1", file_id="file-1", alignment="left"
-        )
+        result = await _upload(executor, page_id="page-1", file_id="file-1", alignment="left")
 
     assert result.is_error
     assert _NOTION_ALIGNMENT_UI_ONLY in result.content
@@ -503,9 +480,7 @@ async def test_upload_notion_file_blank_alignment_is_not_an_alignment() -> None:
             _ok({"id": "fu-1", "status": "uploaded"}),
             _ok({"results": [{"id": "block-1"}]}),
         ]
-        result = await _upload(
-            executor, page_id="page-1", file_id="file-1", alignment="  "
-        )
+        result = await _upload(executor, page_id="page-1", file_id="file-1", alignment="  ")
 
     assert not result.is_error, result.content
     assert mock_request.call_count == 3

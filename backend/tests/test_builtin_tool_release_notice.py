@@ -14,7 +14,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import builtin_tool_release_notice as notice_mod
 
 _FIXTURE_TOOL = "fixture_new_platform_tool"

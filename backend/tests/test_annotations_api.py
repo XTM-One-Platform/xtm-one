@@ -18,15 +18,14 @@ from types import SimpleNamespace
 from urllib.parse import urlencode
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-from sqlalchemy.dialects import postgresql
-
 from app.api import deps
 from app.api.v1 import annotations as annotations_api
 from app.core.database import get_db
 from app.services import annotations as annotation_service
 from app.services.feedback_criteria import ValidatedScore
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from sqlalchemy.dialects import postgresql
 
 # ---------------------------------------------------------------------------
 # Fakes
@@ -145,9 +144,7 @@ def _client(fake_db, user, monkeypatch, *, langfuse=None):
     async def _get_langfuse_client(_db):
         return langfuse
 
-    monkeypatch.setattr(
-        "app.services.langfuse_tracing.get_langfuse_client", _get_langfuse_client
-    )
+    monkeypatch.setattr("app.services.langfuse_tracing.get_langfuse_client", _get_langfuse_client)
     app = FastAPI()
     app.include_router(annotations_api.router, prefix="/api/v1/annotations")
     app.dependency_overrides[deps.get_current_user] = lambda: user
@@ -486,7 +483,11 @@ def test_the_callers_ratings_of_a_page_come_in_one_request(monkeypatch):
 
     assert resp.status_code == 200, resp.text
     [annotation] = resp.json()
-    assert (annotation["target_id"], annotation["rating"], annotation["comment"]) == (str(rated), "negative", "Too long")
+    assert (annotation["target_id"], annotation["rating"], annotation["comment"]) == (
+        str(rated),
+        "negative",
+        "Too long",
+    )
     # One query for the ratings and one for their scores, whatever the page size.
     assert len(fake_db.statements) == 2
     sql = _sql(fake_db.statements[0])
@@ -1024,9 +1025,7 @@ def test_the_summary_reports_every_target_type(monkeypatch):
     assert data["total"] == 10
     assert data["positive_ratio"] == 60.0
     by_type = {item["target_type"]: item for item in data["by_target_type"]}
-    assert set(by_type) == {
-        "message", "assignment_run", "sub_agent_task", "agent_delegation", "agent_account_reply"
-    }
+    assert set(by_type) == {"message", "assignment_run", "sub_agent_task", "agent_delegation", "agent_account_reply"}
     assert by_type["message"]["positive_ratio"] == 75.0
     assert by_type["assignment_run"] == {
         "target_type": "assignment_run",

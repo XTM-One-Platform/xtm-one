@@ -19,7 +19,6 @@ from collections.abc import AsyncIterator
 from types import SimpleNamespace
 
 import pytest
-
 from app.llm import router as router_module
 from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse
 from app.llm.router import FailoverLLMProvider
@@ -31,9 +30,7 @@ class _AlwaysFailPrimary(BaseLLMProvider):
     async def chat(self, messages, model=None, temperature=0.7, max_tokens=4096, tools=None, **kwargs):
         raise RuntimeError("overloaded_error: primary rate limited")
 
-    async def chat_stream(
-        self, messages, model=None, temperature=0.7, max_tokens=4096, **kwargs
-    ) -> AsyncIterator[str]:
+    async def chat_stream(self, messages, model=None, temperature=0.7, max_tokens=4096, **kwargs) -> AsyncIterator[str]:
         if False:
             yield ""
         raise RuntimeError("overloaded_error: primary rate limited")
@@ -59,9 +56,7 @@ class _RecordingFallback(BaseLLMProvider):
         self.chat_calls.append({"model": model, "max_tokens": max_tokens})
         return ChatResponse(content="ok", model=model or self.default_model, usage={})
 
-    async def chat_stream(
-        self, messages, model=None, temperature=0.7, max_tokens=4096, **kwargs
-    ) -> AsyncIterator[str]:
+    async def chat_stream(self, messages, model=None, temperature=0.7, max_tokens=4096, **kwargs) -> AsyncIterator[str]:
         self.stream_calls.append({"model": model, "max_tokens": max_tokens})
         yield "ok"
 
@@ -79,9 +74,7 @@ async def test_explicit_fallback_model_tried_first(monkeypatch):
 
     # ``_iter_fallback_targets`` builds the explicit provider via
     # ``_get_cached_provider`` — return the recording provider for it.
-    monkeypatch.setattr(
-        router_module, "_get_cached_provider", lambda cfg: explicit
-    )
+    monkeypatch.setattr(router_module, "_get_cached_provider", lambda cfg: explicit)
 
     failover = FailoverLLMProvider(
         primary=_AlwaysFailPrimary(),
@@ -139,9 +132,7 @@ async def test_explicit_fallback_skips_same_provider_default(monkeypatch):
 
     # Both the explicit fallback config and the generic chain entry resolve to
     # the same provider instance.
-    monkeypatch.setattr(
-        router_module, "_get_cached_provider", lambda cfg: explicit
-    )
+    monkeypatch.setattr(router_module, "_get_cached_provider", lambda cfg: explicit)
 
     failover = FailoverLLMProvider(
         primary=_AlwaysFailPrimary(),
@@ -150,9 +141,7 @@ async def test_explicit_fallback_skips_same_provider_default(monkeypatch):
         fallback_model_config=fake_config,
     )
 
-    await failover.chat(
-        [ChatMessage(role="user", content="Hello")], model="claude-sonnet-4", max_tokens=4096
-    )
+    await failover.chat([ChatMessage(role="user", content="Hello")], model="claude-sonnet-4", max_tokens=4096)
 
     # Exactly one attempt — the explicit model — not a second default-model retry.
     assert explicit.chat_calls == [{"model": "gpt-4o-mini", "max_tokens": 4096}]
@@ -164,9 +153,7 @@ async def test_no_explicit_fallback_uses_provider_default():
     explicit = _RecordingFallback(name="openai")
     failover = FailoverLLMProvider(primary=_AlwaysFailPrimary(), fallbacks=[explicit])
 
-    await failover.chat(
-        [ChatMessage(role="user", content="Hello")], model="claude-sonnet-4", max_tokens=4096
-    )
+    await failover.chat([ChatMessage(role="user", content="Hello")], model="claude-sonnet-4", max_tokens=4096)
 
     assert explicit.chat_calls == [{"model": None, "max_tokens": 4096}]
 
@@ -253,12 +240,11 @@ def test_settings_api_rejects_non_chat_fallback_model(monkeypatch):
     """
     import uuid as _uuid
 
-    from fastapi import FastAPI
-    from fastapi.testclient import TestClient
-
     from app.api.deps import require_admin
     from app.api.v1 import settings as settings_api
     from app.core.database import get_db
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
 
     class _ScalarOneResult:
         def __init__(self, value):
@@ -291,9 +277,7 @@ def test_settings_api_rejects_non_chat_fallback_model(monkeypatch):
         image_provider=None,
         image_provider_id=None,
     )
-    fake_db = _SeqDB(
-        [_ScalarOneResult(ga_config), _ScalarOneResult(platform_settings)]
-    )
+    fake_db = _SeqDB([_ScalarOneResult(ga_config), _ScalarOneResult(platform_settings)])
 
     # Neutralize env locks so the test is independent of local DEFAULT_* vars.
     monkeypatch.setattr(settings_api, "_env_managed_ga_fields", set)
@@ -337,8 +321,7 @@ def test_env_seed_guards_fallback_model_chat_capability():
     assign_idx = source.find("ps.fallback_model = fallback_default_model")
     assert assign_idx > 0, "fallback model assignment not found"
     assert guard_idx < assign_idx, (
-        "the chat-capability guard must run before the fallback model is "
-        "persisted to PlatformSettings"
+        "the chat-capability guard must run before the fallback model is persisted to PlatformSettings"
     )
 
 
@@ -386,11 +369,15 @@ def test_resolve_owner_config_deterministic_across_duplicate_provider_rows():
 def _configs():
     return [
         SimpleNamespace(
-            id=1, provider="openai", available_models=["gpt-4o", "gpt-4o-mini"],
+            id=1,
+            provider="openai",
+            available_models=["gpt-4o", "gpt-4o-mini"],
             created_at=None,
         ),
         SimpleNamespace(
-            id=2, provider="anthropic", available_models=["claude-opus-4-8"],
+            id=2,
+            provider="anthropic",
+            available_models=["claude-opus-4-8"],
             created_at=None,
         ),
     ]
@@ -428,9 +415,10 @@ def test_resolve_configured_fallback_rejects_unusable_values(monkeypatch):
     from app.llm import router as r
 
     monkeypatch.setattr(r, "_warned_fallback_model", set())
-    assert r.resolve_configured_fallback(
-        _configs(), SimpleNamespace(fallback_model=None), current_model="gpt-4o"
-    ) == (None, None)
+    assert r.resolve_configured_fallback(_configs(), SimpleNamespace(fallback_model=None), current_model="gpt-4o") == (
+        None,
+        None,
+    )
     assert r.resolve_configured_fallback(
         _configs(),
         SimpleNamespace(fallback_model="gpt-3.5-turbo-instruct"),
@@ -453,9 +441,7 @@ async def test_resolve_fallback_model_provider_never_raises(monkeypatch):
         raise RuntimeError("db is down")
 
     monkeypatch.setattr(r, "resolve_configured_fallback", _boom)
-    assert await r.resolve_fallback_model_provider(
-        SimpleNamespace(execute=_boom), current_model="gpt-4o"
-    ) is None
+    assert await r.resolve_fallback_model_provider(SimpleNamespace(execute=_boom), current_model="gpt-4o") is None
 
 
 def test_resolve_configured_fallback_prefers_the_stored_reference():
@@ -481,9 +467,7 @@ def test_resolve_configured_fallback_prefers_the_stored_reference():
     ps = SimpleNamespace(fallback_model="gpt-4o-mini", fallback_provider_id="older")
 
     for ordering in ([older, newer], [newer, older]):
-        model, owner = resolve_configured_fallback(
-            ordering, ps, current_model="claude-opus-4-8"
-        )
+        model, owner = resolve_configured_fallback(ordering, ps, current_model="claude-opus-4-8")
         assert model == "gpt-4o-mini"
         assert owner is older  # the reference, not the recency winner
 
@@ -494,9 +478,7 @@ def test_resolve_configured_fallback_ignores_a_dangling_reference():
     from app.llm.router import resolve_configured_fallback
 
     ps = SimpleNamespace(fallback_model="gpt-4o-mini", fallback_provider_id="deleted")
-    model, owner = resolve_configured_fallback(
-        _configs(), ps, current_model="claude-opus-4-8"
-    )
+    model, owner = resolve_configured_fallback(_configs(), ps, current_model="claude-opus-4-8")
     assert model == "gpt-4o-mini"
     assert owner is not None and owner.provider == "openai"
 
@@ -508,9 +490,7 @@ def test_resolve_configured_fallback_ignores_a_reference_that_cannot_serve():
 
     configs = _configs()  # id=1 openai owns gpt-4o-mini, id=2 anthropic does not
     ps = SimpleNamespace(fallback_model="gpt-4o-mini", fallback_provider_id=2)
-    model, owner = resolve_configured_fallback(
-        configs, ps, current_model="claude-opus-4-8"
-    )
+    model, owner = resolve_configured_fallback(configs, ps, current_model="claude-opus-4-8")
     assert model == "gpt-4o-mini"
     assert owner is not None and owner.provider == "openai"
 
@@ -522,22 +502,16 @@ def test_resolve_configured_fallback_honours_a_prefix_inferred_reference():
     exactly the setup the API documents as supported."""
     from app.llm.router import resolve_configured_fallback
 
-    gateway = SimpleNamespace(
-        id="gateway", provider="anthropic", available_models=[], created_at=None
-    )
+    gateway = SimpleNamespace(id="gateway", provider="anthropic", available_models=[], created_at=None)
     direct = SimpleNamespace(
         id="direct",
         provider="anthropic",
         available_models=["claude-sonnet-4-6"],
         created_at=None,
     )
-    ps = SimpleNamespace(
-        fallback_model="claude-opus-4-8", fallback_provider_id="gateway"
-    )
+    ps = SimpleNamespace(fallback_model="claude-opus-4-8", fallback_provider_id="gateway")
 
-    model, owner = resolve_configured_fallback(
-        [gateway, direct], ps, current_model="gpt-4o"
-    )
+    model, owner = resolve_configured_fallback([gateway, direct], ps, current_model="gpt-4o")
     assert model == "claude-opus-4-8"
     assert owner is gateway  # not the catalog-carrying row
 
@@ -551,9 +525,7 @@ def test_resolve_configured_fallback_logs_a_reference_it_cannot_use(monkeypatch,
     caplog.set_level("WARNING", logger="app.llm.router")
 
     ps = SimpleNamespace(fallback_model="gpt-4o-mini", fallback_provider_id="deleted")
-    model, owner = r.resolve_configured_fallback(
-        _configs(), ps, current_model="claude-opus-4-8"
-    )
+    model, owner = r.resolve_configured_fallback(_configs(), ps, current_model="claude-opus-4-8")
     assert model == "gpt-4o-mini"
     assert owner is not None and owner.provider == "openai"
     assert "cannot serve" in caplog.text
@@ -624,9 +596,7 @@ def test_env_seed_writes_the_fallback_reference_only_where_it_writes_the_model()
 
     from app import main as app_main
 
-    tree = ast.parse(
-        textwrap.dedent(inspect.getsource(app_main._seed_llm_providers_from_env))
-    )
+    tree = ast.parse(textwrap.dedent(inspect.getsource(app_main._seed_llm_providers_from_env)))
 
     # Which statement list each assignment lives in, keyed by id() of the list.
     blocks: dict[str, set[int]] = {"fallback_model": set(), "fallback_provider_id": set()}

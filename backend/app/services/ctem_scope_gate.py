@@ -37,27 +37,18 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
 
-from app.services.ctem_primary_assets import (
-    PrimaryAssetIndex,
-    ProductIndex,
-    contains_word,
-    is_family_word,
-    is_generic_word,
-    is_placeholder_software,
-    is_url_like,
-    link_basis,
-    match_kind,
-    one_word_in_title,
-    reference_names,
-)
-from app.services.organization.profile import (
-    PROFILE_ASSET_CAP,
-    AssetEntry,
-    OrganizationProfile,
-    ShippedProduct,
-    effective_criticality,
-    groups_of,
-)
+from app.services.ctem_primary_assets import (PrimaryAssetIndex, ProductIndex,
+                                              contains_word, is_family_word,
+                                              is_generic_word,
+                                              is_placeholder_software,
+                                              is_url_like, link_basis,
+                                              match_kind, one_word_in_title,
+                                              reference_names)
+from app.services.organization.profile import (PROFILE_ASSET_CAP, AssetEntry,
+                                               OrganizationProfile,
+                                               ShippedProduct,
+                                               effective_criticality,
+                                               groups_of)
 
 #: Version of the decision record; a reader keys on it.
 DECISION_VERSION = 1

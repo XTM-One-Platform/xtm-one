@@ -14,10 +14,9 @@ import logging
 import uuid
 from typing import Any
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.utils import format_exception_message
 from app.services.organization.profile import OrganizationProfile
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -35,9 +34,7 @@ query XtmOrganizationPirs($first: Int, $after: ID) {
 MAX_PIR_PAGES = 50
 
 
-async def read_all_pirs(
-    client: Any, base_url: str, headers: dict[str, str]
-) -> tuple[dict[str, Any], str | None]:
+async def read_all_pirs(client: Any, base_url: str, headers: dict[str, str]) -> tuple[dict[str, Any], str | None]:
     """Every PIR of OpenCTI, page after page (#11589: the first 100 only left the rest unnamed).
 
     Answers ``({"pirs": {"edges": [...]}}, None)``, or ``({}, error)`` when a page fails.
@@ -138,10 +135,9 @@ async def backfill_pir_names(db: AsyncSession, rows: list[dict[str, str]]) -> in
     ``updated_at`` is what the scope gate recheck and the agent context read as the
     profile's last change. Answers how many names were stored.
     """
-    from sqlalchemy import update
-
     from app.models.organization_profile import OrganizationProfileRecord
     from app.services.organization import profile as org_context
+    from sqlalchemy import update
 
     row = await org_context.current_version(db)
     if row is None:

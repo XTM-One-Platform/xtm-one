@@ -35,18 +35,14 @@ from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-
-from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse, retry_llm_call, usage_sink_of
+from app.llm.base import (BaseLLMProvider, ChatMessage, ChatResponse,
+                          retry_llm_call, usage_sink_of)
 from app.services import langfuse_tracing as lft
 from app.services.tracing.cost_calculator import ModelPrice, calculate_costs
 from app.services.tracing.local_sink import LocalPGSink
 from app.tools import agent_loop as al
-from app.tools.base import (
-    CallableToolExecutor,
-    CompositeToolExecutor,
-    ToolCall,
-    ToolDefinition,
-)
+from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                            ToolCall, ToolDefinition)
 from app.tools.run_budget import RunBudget, count_usage_tokens
 
 # Long enough (>= ``_MIN_FORCED_ANSWER_CHARS``) for the backstop to keep it.

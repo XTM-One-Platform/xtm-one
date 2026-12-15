@@ -44,28 +44,27 @@ import uuid
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.agent import Agent
 from app.models.dataset import Dataset, DatasetEntry
-from app.models.evaluation import Evaluation, EvaluationExternalSubject, EvaluationResult, EvaluationRun
+from app.models.evaluation import (Evaluation, EvaluationExternalSubject,
+                                   EvaluationResult, EvaluationRun)
 from app.models.evaluation_metric import EvaluationMetric
 from app.models.flow import Flow
-from app.services.evaluation.answer_facts import is_unreadable, judge_score, metric_counts
+from app.services.evaluation.answer_facts import (is_unreadable, judge_score,
+                                                  metric_counts)
 from app.services.evaluation.cost_visibility import served_value
 from app.services.evaluation.cross_comparison import COST_KEY
 from app.services.evaluation.framing import scored_for_info
-from app.services.evaluation.metric_package import (
-    canonical_stix_bundle,
-    is_macro_key,
-    is_pooled_key,
-    metric_suite_version,
-    quality_catalog,
-    reference_key,
-)
+from app.services.evaluation.metric_package import (canonical_stix_bundle,
+                                                    is_macro_key,
+                                                    is_pooled_key,
+                                                    metric_suite_version,
+                                                    quality_catalog,
+                                                    reference_key)
 from app.services.evaluation.metric_package.families import STIX_BUNDLE
 from app.services.evaluation.subjects import external_subject_of, subject_id
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 EXPECTED = "expected"
 #: Object types the review pairs with each other when their names match: an actor modelled
@@ -109,11 +108,7 @@ def describe(obj: Mapping[str, Any]) -> dict[str, Any]:
         name = f"{algo} {str(hashes[algo])[:10]}…"
     ext = obj.get("x_mitre_id")
     for ref in obj.get("external_references") or []:
-        if (
-            isinstance(ref, Mapping)
-            and str(ref.get("source_name", "")).startswith("mitre")
-            and ref.get("external_id")
-        ):
+        if isinstance(ref, Mapping) and str(ref.get("source_name", "")).startswith("mitre") and ref.get("external_id"):
             ext = ref["external_id"]
     out: dict[str, Any] = {"t": obj["type"], "n": str(name or obj["type"])[:_NAME_CHARS], "c": obj["id"]}
     aliases = obj.get("aliases") or obj.get("x_opencti_aliases")
@@ -407,7 +402,9 @@ async def load_bundle_review(
     flow_ids = {run.flow_id for _, run, _ in ordered if run.flow_id}
     external_ids = {external for _, run, _ in ordered if (external := external_subject_of(run))}
     if agent_ids:
-        subject_names.update((await db.execute(select(Agent.id, Agent.name).where(Agent.id.in_(agent_ids)))).tuples().all())
+        subject_names.update(
+            (await db.execute(select(Agent.id, Agent.name).where(Agent.id.in_(agent_ids)))).tuples().all()
+        )
     if flow_ids:
         subject_names.update((await db.execute(select(Flow.id, Flow.name).where(Flow.id.in_(flow_ids)))).tuples().all())
     if external_ids:
@@ -426,7 +423,8 @@ async def load_bundle_review(
     pages, file_name, text_source = await _entry_pages(db, entry) if include_text else ([], None, None)
     return {
         "entry": {
-            "label": (getattr(entry, "description", None) or "").strip() or f"Entry {getattr(entry, 'position', 0) + 1}",
+            "label": (getattr(entry, "description", None) or "").strip()
+            or f"Entry {getattr(entry, 'position', 0) + 1}",
             "key": key,
             "position": getattr(entry, "position", 0) or 0,
             "entry_count": entry_count,
@@ -452,7 +450,8 @@ async def load_bundle_review(
                 "created_at": run.created_at.isoformat() if run.created_at else None,
                 # An answer scored for information only shows its judge score too.
                 "judge_score": judge_score(
-                    result.score, scorer_selection=run.scorer_selection,
+                    result.score,
+                    scorer_selection=run.scorer_selection,
                     is_judge_failure=result.is_judge_failure,
                     anomaly=None if scored_for_info(result.execution_details) else result.execution_anomaly_kind,
                 ),

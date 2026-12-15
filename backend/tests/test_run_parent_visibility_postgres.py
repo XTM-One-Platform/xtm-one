@@ -16,13 +16,13 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
-import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
-from app.api.v1.assignments import get_run_descendants, get_run_detail, list_all_runs
+import pytest
+from app.api.v1.assignments import (get_run_descendants, get_run_detail,
+                                    list_all_runs)
 from app.models.assignment import AssignmentRun
 from app.tools.base import ToolCall
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

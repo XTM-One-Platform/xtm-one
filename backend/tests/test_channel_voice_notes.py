@@ -14,9 +14,9 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.channels import router, teams
-from app.channels.base import FILE_ONLY_PLACEHOLDER, ChannelType, InboundFileAttachment, InboundMessage
+from app.channels.base import (FILE_ONLY_PLACEHOLDER, ChannelType,
+                               InboundFileAttachment, InboundMessage)
 from app.llm import transcription
 from app.llm.transcription import Transcript, TranscriptionUnavailableError
 from app.services import file_storage as storage_module

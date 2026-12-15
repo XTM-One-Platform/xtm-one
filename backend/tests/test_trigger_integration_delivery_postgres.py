@@ -20,16 +20,15 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from unittest.mock import AsyncMock
 
-import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.models.agent import Agent
 from app.models.assignment import Assignment
 from app.models.flow import FLOW_STATUS_ACTIVE, Flow
 from app.models.group import Group, GroupMember
 from app.models.integration import Integration
 from app.models.user import User
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -105,9 +104,7 @@ async def _seed(sessions) -> _World:
         rows = {
             "own": (_integration("Own mailbox", user_id=owner.id), True),
             "group_visible": (
-                _integration(
-                    "Team mailbox", user_id=colleague.id, shared_group_ids=[str(owner_group.id)], **ack
-                ),
+                _integration("Team mailbox", user_id=colleague.id, shared_group_ids=[str(owner_group.id)], **ack),
                 True,
             ),
             "group_visible_restricted": (
@@ -121,9 +118,7 @@ async def _seed(sessions) -> _World:
                 True,
             ),
             "user_grant": (
-                _integration(
-                    "Granted mailbox", user_id=colleague.id, shared_user_ids=[str(owner.id)], **ack
-                ),
+                _integration("Granted mailbox", user_id=colleague.id, shared_user_ids=[str(owner.id)], **ack),
                 True,
             ),
             "company": (
@@ -189,9 +184,7 @@ async def _seed(sessions) -> _World:
         for key, (_row, seen) in rows.items():
             created.append((_assignment(f"Pinned {key}", personal, key, user_id=owner.id), seen))
         created.append((_assignment("Fallback hidden", fallback, user_id=owner.id), False))
-        ownerless = _assignment(
-            "Ownerless restricted", company, "hidden_restricted_company", is_company_managed=True
-        )
+        ownerless = _assignment("Ownerless restricted", company, "hidden_restricted_company", is_company_managed=True)
         created.append((ownerless, True))
         created.append(
             (
@@ -292,9 +285,7 @@ def _unseen_lines(caplog) -> list[str]:
 
 
 @pytest.mark.asyncio
-async def test_worked_on_main_the_event_poller_delivers_whoever_sees_the_integration(
-    monkeypatch, caplog
-):
+async def test_worked_on_main_the_event_poller_delivers_whoever_sees_the_integration(monkeypatch, caplog):
     from app.services import trigger_integration_access as access
     from app.services.event_poller import poll_integration_events
 
@@ -318,9 +309,7 @@ async def test_worked_on_main_the_event_poller_delivers_whoever_sees_the_integra
 
 
 @pytest.mark.asyncio
-async def test_worked_on_main_the_flow_poller_delivers_whoever_sees_the_integration(
-    monkeypatch, caplog
-):
+async def test_worked_on_main_the_flow_poller_delivers_whoever_sees_the_integration(monkeypatch, caplog):
     from app.services import trigger_integration_access as access
     from app.services.flow_triggers import poll_flow_integration_events
 
@@ -341,9 +330,7 @@ async def test_worked_on_main_the_flow_poller_delivers_whoever_sees_the_integrat
 async def test_the_security_audit_warns_about_exactly_the_triggers_their_user_cannot_see():
     from app.api.v1 import security_audit
     from app.services.trigger_integration_access import (
-        assignment_trigger_visibility,
-        flow_trigger_visibility,
-    )
+        assignment_trigger_visibility, flow_trigger_visibility)
 
     async with _temp_database() as sessions:
         world = await _seed(sessions)

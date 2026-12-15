@@ -36,19 +36,18 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from sqlalchemy import func, or_, select
-
 from app.models.dataset import DatasetEntry, EvaluationDataset
 from app.models.evaluation import Evaluation, EvaluationRun
 from app.models.improvement_proposal import OPEN_STATUSES, ImprovementProposal
 from app.models.sandbox_copy import SOURCE_AGENT, SandboxCopy
 from app.services.health.sandbox.copies import register_sandbox_reference_check
-from app.services.improvement_proposals.lifecycle import AUDIT_ENTITY, ProposalError
+from app.services.improvement_proposals.lifecycle import (AUDIT_ENTITY,
+                                                          ProposalError)
+from sqlalchemy import func, or_, select
 
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.models.agent import Agent
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,7 +137,8 @@ async def _fresh_copy(
     the baseline's copy replayed: ``(copy agent id, None)``, or ``(None, why)``
     with nothing left behind when Platform Health may not evaluate it."""
     from app.services.health.evaluations import evaluation_subject_refusal
-    from app.services.health.sandbox.copies import SandboxCopyError, create_sandbox_copy
+    from app.services.health.sandbox.copies import (SandboxCopyError,
+                                                    create_sandbox_copy)
 
     try:
         async with db.begin_nested():
@@ -190,7 +190,9 @@ async def queue_candidate(
     # The checks of every launch, before the target changes: an approval
     # whose candidate run would be refused, or fail at once, is not taken.
     # A copy has its source's model and model independence.
-    from app.services.evaluation.launch import LaunchRefusedError, check_launchable, check_runs_served
+    from app.services.evaluation.launch import (LaunchRefusedError,
+                                                check_launchable,
+                                                check_runs_served)
 
     try:
         await check_launchable(db, evaluation)
@@ -199,7 +201,8 @@ async def queue_candidate(
         raise ProposalError(refused.status_code, refused.detail) from None
 
     async def stage() -> StagedCandidate:
-        from app.services.agent_version_snapshots import resolve_agent_version_snapshot
+        from app.services.agent_version_snapshots import \
+            resolve_agent_version_snapshot
         from app.services.evaluation_engine import stage_evaluation_execution
 
         subject_id: uuid.UUID | None = agent.id

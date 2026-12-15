@@ -9,16 +9,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-
 from app.agents import builtin_agents as ba
 from app.services import ctem_gate_order as order
-from app.services.decision_ask import (
-    CUT_MARK,
-    MAX_CONTEXT_CHARS,
-    MAX_EFFECT_CHARS,
-    cut_warnings,
-    normalize_ask,
-)
+from app.services.decision_ask import (CUT_MARK, MAX_CONTEXT_CHARS,
+                                       MAX_EFFECT_CHARS, cut_warnings,
+                                       normalize_ask)
 
 _PERSONAS = Path(ba.__file__).parent / "seed_data" / "agent_persona"
 _ORCHESTRATORS = ("ctem-threat-response-orchestrator.md", "ctem-vuln-prioritization-orchestrator.md")

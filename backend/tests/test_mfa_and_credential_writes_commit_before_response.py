@@ -23,12 +23,11 @@ from types import SimpleNamespace
 
 import pyotp
 import pytest
-from fastapi import HTTPException
-
 from app.api.v1 import api_keys as api_keys_module
 from app.api.v1 import auth as auth_module
 from app.api.v1 import settings as settings_module
 from app.services import mfa
+from fastapi import HTTPException
 
 
 class _Result:
@@ -92,8 +91,7 @@ def _assert_committed_last(session: _RecordingSession, *before: str) -> None:
     calls = session.calls
     assert calls.count("commit") == 1, f"expected exactly one commit: {calls}"
     assert calls[-1] == "commit", (
-        "the commit must be the route's last session call, so the answer only "
-        f"ever describes committed state: {calls}"
+        f"the commit must be the route's last session call, so the answer only ever describes committed state: {calls}"
     )
     for call in before:
         assert call in calls, f"expected {call!r} before the commit: {calls}"
@@ -104,9 +102,7 @@ def _request():
 
 
 def _code(secret: str) -> str:
-    return pyotp.TOTP(
-        secret, digits=mfa.TOTP_DIGITS, interval=mfa.TOTP_PERIOD_SECONDS
-    ).generate_otp(mfa.current_step())
+    return pyotp.TOTP(secret, digits=mfa.TOTP_DIGITS, interval=mfa.TOTP_PERIOD_SECONDS).generate_otp(mfa.current_step())
 
 
 def _user(**overrides):
@@ -176,9 +172,7 @@ async def test_mfa_verify_commits_before_issuing_the_session(monkeypatch):
     session = _RecordingSession(row=user)
 
     response = await auth_module.mfa_verify(
-        body=auth_module.MfaVerifyRequest(
-            mfa_token=mfa.create_challenge_token(user.id), code=_code(secret)
-        ),
+        body=auth_module.MfaVerifyRequest(mfa_token=mfa.create_challenge_token(user.id), code=_code(secret)),
         request=_request(),
         db=session,
     )
@@ -199,17 +193,13 @@ async def test_mfa_verify_commits_a_consumed_recovery_code_before_issuing_the_se
     session = _RecordingSession(row=user)
 
     response = await auth_module.mfa_verify(
-        body=auth_module.MfaVerifyRequest(
-            mfa_token=mfa.create_challenge_token(user.id), code=plaintext[0]
-        ),
+        body=auth_module.MfaVerifyRequest(mfa_token=mfa.create_challenge_token(user.id), code=plaintext[0]),
         request=_request(),
         db=session,
     )
 
     _assert_committed_last(session, "lock", "flush", "audit")
-    assert mfa.count_unused_recovery_codes(user.mfa_recovery_codes) == (
-        mfa.RECOVERY_CODE_COUNT - 1
-    )
+    assert mfa.count_unused_recovery_codes(user.mfa_recovery_codes) == (mfa.RECOVERY_CODE_COUNT - 1)
     assert response.access_token
 
 
@@ -272,9 +262,7 @@ async def test_mfa_enable_refuses_when_a_concurrent_enable_committed_first():
     secret = mfa.generate_secret()
     user = _user(mfa_secret=mfa.encrypt_secret(secret))
     first_codes = ["hash-of-the-set-the-user-was-shown"]
-    session = _ConcurrentlyChangedSession(
-        user, mfa_enabled=True, mfa_recovery_codes=first_codes
-    )
+    session = _ConcurrentlyChangedSession(user, mfa_enabled=True, mfa_recovery_codes=first_codes)
 
     with pytest.raises(HTTPException) as exc:
         await auth_module.mfa_enable(
@@ -292,9 +280,7 @@ async def test_mfa_enable_refuses_when_a_concurrent_enable_committed_first():
 async def test_mfa_setup_refuses_when_a_concurrent_enable_committed_first():
     active_secret = mfa.encrypt_secret(mfa.generate_secret())
     user = _user()
-    session = _ConcurrentlyChangedSession(
-        user, mfa_enabled=True, mfa_secret=active_secret
-    )
+    session = _ConcurrentlyChangedSession(user, mfa_enabled=True, mfa_secret=active_secret)
 
     with pytest.raises(HTTPException) as exc:
         await auth_module.mfa_setup(request=_request(), user=user, db=session)
@@ -356,9 +342,7 @@ async def test_delete_api_key_commits_before_answering(monkeypatch):
     key = SimpleNamespace(id=uuid.uuid4(), name="CI key", is_from_env=False)
     session = _RecordingSession(row=key)
 
-    await api_keys_module.delete_api_key(
-        key_id=str(key.id), request=_request(), user=_user(), db=session
-    )
+    await api_keys_module.delete_api_key(key_id=str(key.id), request=_request(), user=_user(), db=session)
 
     _assert_committed_last(session, "audit", "delete")
 
@@ -394,9 +378,7 @@ async def test_revoke_mcp_key_commits_before_answering(platform_settings):
     platform_settings.mcp_global_api_key_prefix = "mcp-1234..."
     session = _RecordingSession()
 
-    await settings_module.revoke_mcp_key(
-        request=_request(), user=_user(role="admin"), db=session
-    )
+    await settings_module.revoke_mcp_key(request=_request(), user=_user(role="admin"), db=session)
 
     _assert_committed_last(session, "flush", "audit")
     assert platform_settings.mcp_global_api_key_hash is None

@@ -19,16 +19,13 @@ from __future__ import annotations
 import asyncio
 
 import pytest
-
 from app.services.video_studio import insert_checks, render
-from app.services.video_studio.render import (
-    READBACK_PACE_MIN_FRAMES,
-    READBACK_STALL_FLOOR_SECONDS,
-    ReadbackStalledError,
-    ReadbackWhere,
-    reading_back,
-)
-from tests.test_render_presence_resume_8958 import _run, _setup, _verdict, decoder  # noqa: F401  (the fixture)
+from app.services.video_studio.render import (READBACK_PACE_MIN_FRAMES,
+                                              READBACK_STALL_FLOOR_SECONDS,
+                                              ReadbackStalledError,
+                                              ReadbackWhere, reading_back)
+from tests.test_render_presence_resume_8958 import (  # noqa: F401  (the fixture)
+    _run, _setup, _verdict, decoder)
 from tests.test_render_readback_handover_9143 import _gate
 
 

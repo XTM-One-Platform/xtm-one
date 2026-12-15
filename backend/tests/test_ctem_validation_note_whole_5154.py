@@ -16,7 +16,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_case_loop as loop
 from app.services import ctem_validation_scenario as scenario_mod
 from tests.test_ctem_case_tools import env  # noqa: F401 (fixture)

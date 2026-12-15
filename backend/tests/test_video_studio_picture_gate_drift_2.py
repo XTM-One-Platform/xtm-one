@@ -14,9 +14,9 @@ from __future__ import annotations
 import io
 
 import numpy as np
+from app.services.video_studio import (insert_checks, logos, quality,
+                                       render_checks, screen_insert)
 from PIL import Image, ImageDraw, ImageFont
-
-from app.services.video_studio import insert_checks, logos, quality, render_checks, screen_insert
 
 READY = "5eb54d60-0373-447c-8e19-f260a1f11d2c"
 

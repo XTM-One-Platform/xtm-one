@@ -13,9 +13,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
-import pytest
-
 import app.integrations.providers.opencti.knowledge as knowledge_mod
+import pytest
 from app.integrations.providers.opencti import background_tasks, build_tools
 from app.integrations.providers.opencti._common import _operation_names
 from app.integrations.providers.opencti.markings import ordered_raise

@@ -16,12 +16,11 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from pydantic import ValidationError
-
 from app.services import ctem_case_loop as loop
 from app.services import ctem_cases as rules
 from app.services.builtin_tools.ctem_cases import _validation_scope
 from app.services.organization import profile as oc
+from pydantic import ValidationError
 
 
 def test_no_sample_group_is_the_default() -> None:

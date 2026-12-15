@@ -129,9 +129,8 @@ async def _conversation_agents(db: Any, conversation_ids: set[uuid.UUID]) -> lis
     """The agents of *conversation_ids*: the one they are routed to and the one they started with."""
     if not conversation_ids:
         return []
-    from sqlalchemy import select
-
     from app.models.chat import Conversation
+    from sqlalchemy import select
 
     rows = (
         await db.execute(

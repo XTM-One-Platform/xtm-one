@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import pytest
-
 from app.services import ctem_case_versions as versions
 
 
@@ -63,9 +62,8 @@ def test_suffixed_rows_match_their_product_and_nothing_else() -> None:
 
 
 def test_the_database_filter_reads_the_suffixed_rows() -> None:
-    from sqlalchemy.dialects import postgresql
-
     from app.models.organization_asset import OrganizationAssetSoftware
+    from sqlalchemy.dialects import postgresql
 
     keys = versions.product_keys("Mozilla Thunderbird")
     clause = versions.product_filter(OrganizationAssetSoftware.product_key, keys)

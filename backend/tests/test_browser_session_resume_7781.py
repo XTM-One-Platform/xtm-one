@@ -12,7 +12,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-
 from app.services import browser_tool
 
 
@@ -116,7 +115,7 @@ def launch(monkeypatch):
 async def test_the_kept_state_is_shared_encrypted_with_its_ttl(redis, fresh_process):
     await browser_tool._remember_state("agent:assignment:run", _plain_session(viewport={"width": 1440, "height": 900}))
 
-    (key, token), = redis.data.items()
+    ((key, token),) = redis.data.items()
     assert key == "browser:kept_state:agent:assignment:run"
     assert redis.ttl[key] == int(browser_tool.KEPT_STATE_SECONDS)
     # Credentials never sit in Redis in clear (invariant 2).

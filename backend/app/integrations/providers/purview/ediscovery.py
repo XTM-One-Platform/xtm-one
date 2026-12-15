@@ -87,10 +87,7 @@ def _fmt_hold(h: dict[str, Any]) -> str:
 
 
 def _fmt_review_set(r: dict[str, Any]) -> str:
-    return (
-        f"- {r.get('displayName', 'Untitled')} | id: {r.get('id', '?')} | "
-        f"created: {dt(r.get('createdDateTime'))}"
-    )
+    return f"- {r.get('displayName', 'Untitled')} | id: {r.get('id', '?')} | created: {dt(r.get('createdDateTime'))}"
 
 
 # The counts an estimate operation carries (ediscoveryEstimateOperation).
@@ -183,12 +180,8 @@ def _operation_id(resp: Any) -> str:
     return str(safe_json(resp).get("id") or "")
 
 
-def register(
-    client: PurviewClient, executor: CallableToolExecutor
-) -> list[ToolDefinition]:
-    async def list_purview_ediscovery_cases(
-        status: str = "", top: int = 25, skiptoken: str = ""
-    ) -> str:
+def register(client: PurviewClient, executor: CallableToolExecutor) -> list[ToolDefinition]:
+    async def list_purview_ediscovery_cases(status: str = "", top: int = 25, skiptoken: str = "") -> str:
         params: dict[str, Any] = {"$orderby": "createdDateTime desc"}
         if status:
             params["$filter"] = f"status eq '{odata_quote(status)}'"
@@ -208,24 +201,18 @@ def register(
         )
 
     async def get_purview_ediscovery_case(case_id: str) -> str:
-        data, err = await client.graph_get_json(
-            f"{_CASES}/{_case_id(case_id)}", "get eDiscovery case"
-        )
+        data, err = await client.graph_get_json(f"{_CASES}/{_case_id(case_id)}", "get eDiscovery case")
         if err:
             return err
         return _fmt_case(data or {})
 
-    async def create_purview_ediscovery_case(
-        display_name: str, description: str = "", external_id: str = ""
-    ) -> str:
+    async def create_purview_ediscovery_case(display_name: str, description: str = "", external_id: str = "") -> str:
         body: dict[str, Any] = {"displayName": display_name}
         if description:
             body["description"] = description
         if external_id:
             body["externalId"] = external_id
-        resp, err = await client.graph_request(
-            "post", _CASES, "create eDiscovery case", json=body
-        )
+        resp, err = await client.graph_request("post", _CASES, "create eDiscovery case", json=body)
         if err:
             return err
         c = safe_json(resp)
@@ -243,17 +230,13 @@ def register(
     ) -> str:
         cid = _case_id(case_id)
         if action == "close":
-            _, err = await client.graph_request(
-                "post", f"{_CASES}/{cid}/close", "close eDiscovery case"
-            )
+            _, err = await client.graph_request("post", f"{_CASES}/{cid}/close", "close eDiscovery case")
             return err or (
                 f"Closing eDiscovery case {case_id} (an async operation - poll "
                 f"with list_purview_ediscovery_operations)."
             )
         if action == "reopen":
-            _, err = await client.graph_request(
-                "post", f"{_CASES}/{cid}/reopen", "reopen eDiscovery case"
-            )
+            _, err = await client.graph_request("post", f"{_CASES}/{cid}/reopen", "reopen eDiscovery case")
             return err or f"Reopening eDiscovery case {case_id}."
         if action == "update":
             patch: dict[str, Any] = {}
@@ -265,23 +248,14 @@ def register(
                 patch["externalId"] = external_id
             if not patch:
                 return "Error: provide display_name, description, or external_id to update."
-            _, err = await client.graph_request(
-                "patch", f"{_CASES}/{cid}", "update eDiscovery case", json=patch
-            )
+            _, err = await client.graph_request("patch", f"{_CASES}/{cid}", "update eDiscovery case", json=patch)
             return err or f"Updated eDiscovery case {case_id}."
         if action == "delete":
-            _, err = await client.graph_request(
-                "delete", f"{_CASES}/{cid}", "delete eDiscovery case"
-            )
-            return err or (
-                f"Deleted eDiscovery case {case_id}. This is permanent and cannot "
-                f"be undone."
-            )
+            _, err = await client.graph_request("delete", f"{_CASES}/{cid}", "delete eDiscovery case")
+            return err or (f"Deleted eDiscovery case {case_id}. This is permanent and cannot be undone.")
         return "Error: unknown action. Valid actions: close, reopen, update, delete."
 
-    async def list_purview_ediscovery_custodians(
-        case_id: str, top: int = 50, skiptoken: str = ""
-    ) -> str:
+    async def list_purview_ediscovery_custodians(case_id: str, top: int = 50, skiptoken: str = "") -> str:
         params: dict[str, Any] = {}
         if skiptoken:
             params["$skiptoken"] = skiptoken
@@ -333,9 +307,7 @@ def register(
             return err or f"Requested to {verb} custodian {custodian_id} (async)."
         return "Error: unknown action. Valid actions: add, release, activate."
 
-    async def list_purview_ediscovery_searches(
-        case_id: str, top: int = 50, skiptoken: str = ""
-    ) -> str:
+    async def list_purview_ediscovery_searches(case_id: str, top: int = 50, skiptoken: str = "") -> str:
         params: dict[str, Any] = {}
         if skiptoken:
             params["$skiptoken"] = skiptoken
@@ -385,9 +357,7 @@ def register(
                 body["description"] = description
             if scopes:
                 body["dataSourceScopes"] = scopes
-            resp, err = await client.graph_request(
-                "post", base, "create search", json=body
-            )
+            resp, err = await client.graph_request("post", base, "create search", json=body)
             if err:
                 return err
             s = safe_json(resp)
@@ -528,9 +498,7 @@ def register(
             "add_source, list_sources, estimate_statistics, last_estimate, purge."
         )
 
-    async def list_purview_ediscovery_holds(
-        case_id: str, top: int = 50, skiptoken: str = ""
-    ) -> str:
+    async def list_purview_ediscovery_holds(case_id: str, top: int = 50, skiptoken: str = "") -> str:
         params: dict[str, Any] = {}
         if skiptoken:
             params["$skiptoken"] = skiptoken
@@ -550,9 +518,7 @@ def register(
             empty_msg="No legal holds on this case.",
         )
 
-    async def list_purview_ediscovery_review_sets(
-        case_id: str, top: int = 50, skiptoken: str = ""
-    ) -> str:
+    async def list_purview_ediscovery_review_sets(case_id: str, top: int = 50, skiptoken: str = "") -> str:
         params: dict[str, Any] = {}
         if skiptoken:
             params["$skiptoken"] = skiptoken
@@ -572,9 +538,7 @@ def register(
             empty_msg="No review sets on this case.",
         )
 
-    async def list_purview_ediscovery_operations(
-        case_id: str, top: int = 25, skiptoken: str = ""
-    ) -> str:
+    async def list_purview_ediscovery_operations(case_id: str, top: int = 25, skiptoken: str = "") -> str:
         params: dict[str, Any] = {}
         if skiptoken:
             params["$skiptoken"] = skiptoken
@@ -642,9 +606,7 @@ def register(
             ),
             input_schema={
                 "type": "object",
-                "properties": {
-                    "case_id": {"type": "string", "description": "The eDiscovery case id."}
-                },
+                "properties": {"case_id": {"type": "string", "description": "The eDiscovery case id."}},
                 "required": ["case_id"],
             },
             source=SRC,
@@ -803,7 +765,7 @@ def register(
                     "display_name": {"type": "string"},
                     "content_query": {
                         "type": "string",
-                        "description": "KQL content query, e.g. \"subject:contract AND date>=2024-01-01\".",
+                        "description": 'KQL content query, e.g. "subject:contract AND date>=2024-01-01".',
                     },
                     "description": {"type": "string"},
                     "expected_items": {

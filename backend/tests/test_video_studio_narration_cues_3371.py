@@ -20,10 +20,10 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from pydantic import ValidationError
-
-from app.services.video_studio import narration_cues, quality, speech_timing, timeline
+from app.services.video_studio import (narration_cues, quality, speech_timing,
+                                       timeline)
 from app.services.video_studio.spec import parse_video_spec
+from pydantic import ValidationError
 
 TAKE = "0f3c4a55-8a5b-4d2e-9a3a-2b1b4c5d6e7f"
 THEME = {"logo": None}

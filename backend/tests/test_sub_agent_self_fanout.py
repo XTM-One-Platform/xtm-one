@@ -26,11 +26,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-
-from app.services.builtin_tools import (
-    build_sub_agent_tools,
-    format_self_fanout_prompt,
-)
+from app.services.builtin_tools import (build_sub_agent_tools,
+                                        format_self_fanout_prompt)
 from app.services.sub_agent import HandoverCycleError, create_sub_agent_task
 
 

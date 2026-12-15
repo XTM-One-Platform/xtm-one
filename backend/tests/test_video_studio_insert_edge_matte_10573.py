@@ -29,9 +29,8 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import numpy as np
-from scipy import ndimage
-
 from app.services.video_studio import screen_insert, screens
+from scipy import ndimage
 
 KEY = screens.Key("green", (32, 255, 30))
 SKIN = np.array((205.0, 150.0, 120.0), dtype=np.float32)

@@ -23,19 +23,16 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 import pytest
-from sqlalchemy import select, text
-from sqlalchemy.exc import DBAPIError, OperationalError, ProgrammingError
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-
 from app.core.database import Base
 from app.models.audit_log import AuditLog
 from app.models.tool_approval import ToolApprovalPreference
 from app.models.user import User
-from app.services.tool_approval_service import (
-    REASON_TOOL_CHANGED,
-    grant_exception,
-    invalidate_stale_approvals,
-)
+from app.services.tool_approval_service import (REASON_TOOL_CHANGED,
+                                                grant_exception,
+                                                invalidate_stale_approvals)
+from sqlalchemy import select, text
+from sqlalchemy.exc import DBAPIError, OperationalError, ProgrammingError
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from tests.scratch_database import with_referenced_tables
 
 pytestmark = pytest.mark.integration
@@ -142,8 +139,7 @@ async def test_a_later_grant_does_not_erase_the_administrator():
             )
         )
         assert row.granted_by_admin_id == admin_id, (
-            "the administrator behind the original grant must survive a "
-            "re-grant that knows nothing about impersonation"
+            "the administrator behind the original grant must survive a re-grant that knows nothing about impersonation"
         )
         # And it really was the same row, re-consented to the new shape.
         assert row.schema_fingerprint == FP_B
@@ -194,25 +190,13 @@ async def test_an_invalidation_still_names_the_administrator():
         )
         await db.commit()
 
-        await invalidate_stale_approvals(
-            db, user_id=user_id, tool_keys={TOOL}, reason=REASON_TOOL_CHANGED
-        )
+        await invalidate_stale_approvals(db, user_id=user_id, tool_keys={TOOL}, reason=REASON_TOOL_CHANGED)
         await db.commit()
 
-        row = await db.scalar(
-            select(ToolApprovalPreference).where(
-                ToolApprovalPreference.user_id == user_id
-            )
-        )
+        row = await db.scalar(select(ToolApprovalPreference).where(ToolApprovalPreference.user_id == user_id))
         assert row.revoked_reason == REASON_TOOL_CHANGED
 
-        audits = (
-            await db.scalars(
-                select(AuditLog).where(
-                    AuditLog.entity_type == "tool_approval_preference"
-                )
-            )
-        ).all()
+        audits = (await db.scalars(select(AuditLog).where(AuditLog.entity_type == "tool_approval_preference"))).all()
         invalidation = [a for a in audits if "invalidated" in (a.summary or "")]
         assert invalidation, "FR-019b: an invalidation belongs in the trail"
         assert invalidation[0].details["impersonated_by"] == str(admin_id)

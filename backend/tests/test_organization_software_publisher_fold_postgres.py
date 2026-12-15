@@ -9,17 +9,18 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
-import pytest
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.models.organization import Organization
-from app.models.organization_asset import OrganizationAssetSoftware, OrganizationSoftware, OrganizationSoftwareVersion
+from app.models.organization_asset import (OrganizationAssetSoftware,
+                                           OrganizationSoftware,
+                                           OrganizationSoftwareVersion)
 from app.models.organization_profile import OrganizationProfileRecord
 from app.services.inventory import asset_store as store
 from app.services.inventory import query
 from app.services.inventory import software_store as sw
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -173,9 +174,8 @@ async def test_a_read_answers_while_another_writer_holds_the_organization_lock(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """#4138: a rebuild running under the organization lock no longer makes a read wait for the lock."""
-    from sqlalchemy import text
-
     from app.services.inventory import asset_records as records
+    from sqlalchemy import text
 
     monkeypatch.setattr(store, "schedule_upgrade_rebuild", lambda org: None)
     async with _database() as sessions:

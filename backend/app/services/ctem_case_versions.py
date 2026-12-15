@@ -39,11 +39,12 @@ from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
+from app.models.organization_asset import (OrganizationAsset,
+                                           OrganizationAssetSoftware,
+                                           OrganizationSoftware)
+from app.services import ctem_fixed_version as fixed_versions
 from sqlalchemy import ColumnElement, Select, and_, func, not_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.organization_asset import OrganizationAsset, OrganizationAssetSoftware, OrganizationSoftware
-from app.services import ctem_fixed_version as fixed_versions
 
 logger = logging.getLogger(__name__)
 
@@ -2097,9 +2098,7 @@ async def assets_for_case(db: AsyncSession, case: Any, issues: Iterable[Mapping[
     except Exception:  # the inventory never breaks a case read
         logger.info("CTEM case asset versions unavailable", exc_info=True)
         return answer
-    counted_assets = {
-        str(r["asset_id"]) for r in found if matches_case(label, r.get("vendor"), r.get("product"))
-    }
+    counted_assets = {str(r["asset_id"]) for r in found if matches_case(label, r.get("vendor"), r.get("product"))}
     found = [*found, *os_rows(os_assets, product_label=label, skip=counted_assets)]
     # #4360: the same vulnerable ranges as the Running versions card, read at view time.
     ranges = signal_fix_ranges(await _signal_evidences(db, case) or [])

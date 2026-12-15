@@ -15,15 +15,11 @@ import dataclasses
 import hashlib
 import json
 
-from app.services.sandbox_workspace.checkout import CheckoutRecord, RecordedFile
-from app.services.sandbox_workspace.rebase import (
-    RebaseSummary,
-    Step,
-    base_files_of,
-    merge_file,
-    plan,
-    stale_branch_sides,
-)
+from app.services.sandbox_workspace.checkout import (CheckoutRecord,
+                                                     RecordedFile)
+from app.services.sandbox_workspace.rebase import (RebaseSummary, Step,
+                                                   base_files_of, merge_file,
+                                                   plan, stale_branch_sides)
 
 
 def _sha(data: bytes) -> str:

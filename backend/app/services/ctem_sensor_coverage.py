@@ -228,7 +228,8 @@ async def evaluate(
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Record the blind spots of the inventory's devices, committed page by page; the counts."""
-    from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals
+    from app.services import (ctem_case_loop, ctem_scope_gate_store,
+                              ctem_signals)
     from app.services.ctem_signal_sources import excluded_for, is_excluded
 
     at = now or datetime.now(UTC)

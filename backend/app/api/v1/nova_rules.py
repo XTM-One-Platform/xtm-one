@@ -27,38 +27,26 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.api.deps import (
-    get_current_user,
-    require_agentic_ai,
-    require_agentic_ai_licensed,
-)
-from app.api.v1.helpers import (
-    apply_group_share_fields,
-    apply_owner_transfer,
-    get_manageable_entity,
-    get_user_group_ids,
-    handle_company_managed_toggle,
-    parse_path_id,
-    require_admin_for_company_managed,
-    resolve_owner_names,
-    user_visible_query,
-)
-from app.api.v1.schemas.nova_rule import (
-    NovaRuleCreate,
-    NovaRuleResponse,
-    NovaRuleUpdate,
-    NovaRuleValidateRequest,
-    NovaRuleValidateResponse,
-    valid_actions,
-)
+from app.api.deps import (get_current_user, require_agentic_ai,
+                          require_agentic_ai_licensed)
+from app.api.v1.helpers import (apply_group_share_fields, apply_owner_transfer,
+                                get_manageable_entity, get_user_group_ids,
+                                handle_company_managed_toggle, parse_path_id,
+                                require_admin_for_company_managed,
+                                resolve_owner_names, user_visible_query)
+from app.api.v1.schemas.nova_rule import (NovaRuleCreate, NovaRuleResponse,
+                                          NovaRuleUpdate,
+                                          NovaRuleValidateRequest,
+                                          NovaRuleValidateResponse,
+                                          valid_actions)
 from app.core.database import get_db
 from app.models.nova_rule import NovaRule
 from app.models.user import User
 from app.services.audit import log_audit
-from app.services.nova_guard import NovaRuleError, ParsedRule, has_semantic_patterns, parse_rule
+from app.services.nova_guard import (NovaRuleError, ParsedRule,
+                                     has_semantic_patterns, parse_rule)
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -78,18 +66,12 @@ _SYNC_TAG_PREFIX = "nova-source:"
 
 def _client_tags(tags: list[str] | None) -> list[str]:
     """Client-supplied tags with the reserved sync tags stripped out."""
-    return [
-        t
-        for t in (tags or [])
-        if isinstance(t, str) and not t.startswith(_SYNC_TAG_PREFIX)
-    ]
+    return [t for t in (tags or []) if isinstance(t, str) and not t.startswith(_SYNC_TAG_PREFIX)]
 
 
 def _owned_sync_tags(rule: NovaRule) -> list[str]:
     """The sync-ownership tags already on *rule* (preserved across edits)."""
-    return [
-        t for t in (rule.tags or []) if isinstance(t, str) and t.startswith(_SYNC_TAG_PREFIX)
-    ]
+    return [t for t in (rule.tags or []) if isinstance(t, str) and t.startswith(_SYNC_TAG_PREFIX)]
 
 
 def _to_response(rule: NovaRule, *, owner_name: str | None = None) -> NovaRuleResponse:
@@ -155,17 +137,10 @@ async def list_nova_rules(
 ):
     """List Nova rules visible to the caller (own + group-shared + company)."""
     user_group_ids = await get_user_group_ids(db, user.id)
-    result = await db.execute(
-        user_visible_query(NovaRule, user.id, user_group_ids, is_admin=user.is_admin)
-    )
+    result = await db.execute(user_visible_query(NovaRule, user.id, user_group_ids, is_admin=user.is_admin))
     rules = list(result.scalars().all())
     owner_names = await resolve_owner_names(db, rules)
-    return [
-        _to_response(
-            r, owner_name=owner_names.get(str(r.user_id)) if r.user_id else None
-        )
-        for r in rules
-    ]
+    return [_to_response(r, owner_name=owner_names.get(str(r.user_id)) if r.user_id else None) for r in rules]
 
 
 @router.post(
@@ -192,9 +167,7 @@ async def validate_nova_rule(
     )
 
 
-@router.post(
-    "", response_model=NovaRuleResponse, status_code=status.HTTP_201_CREATED
-)
+@router.post("", response_model=NovaRuleResponse, status_code=status.HTTP_201_CREATED)
 async def create_nova_rule(
     body: NovaRuleCreate,
     request: Request,
@@ -203,9 +176,7 @@ async def create_nova_rule(
     _agentic_gate: None = Depends(require_agentic_ai),
 ):
     """Create a Nova rule (admins only for company-managed)."""
-    require_admin_for_company_managed(
-        body, user, "Only admins can create company-managed Nova rules"
-    )
+    require_admin_for_company_managed(body, user, "Only admins can create company-managed Nova rules")
     _check_action(body.action)
     parsed = _validate_rule_text(body.rule_text)
     # Default the category from the rule's meta when the caller left it blank,
@@ -294,7 +265,8 @@ async def _semantic_override_provider(db: AsyncSession, model: str) -> str:
     the platform embedding provider changes.
     """
     from app.core.utils import format_exception_message, is_zero_norm_vector
-    from app.llm.router import EmbeddingConfigurationError, get_embedding_provider
+    from app.llm.router import (EmbeddingConfigurationError,
+                                get_embedding_provider)
 
     try:
         provider, _default_model, provider_id = await get_embedding_provider(db)
@@ -342,10 +314,9 @@ async def update_nova_models(
     """
     import json as _json
 
-    from sqlalchemy import select
-
     from app.core.security import decrypt_json, encrypt_value
     from app.models.integration import Integration
+    from sqlalchemy import select
 
     _require_admin(user)
     row = (
@@ -404,9 +375,8 @@ async def list_nova_sources(
 ):
     """List the Nova rule-sync sources (admin)."""
     _require_admin(user)
-    from sqlalchemy import select
-
     from app.models.nova_rule_source import NovaRuleSource
+    from sqlalchemy import select
 
     rows = (await db.execute(select(NovaRuleSource))).scalars().all()
     return [_source_to_dict(s, can_manage=user.is_admin) for s in rows]
@@ -480,13 +450,9 @@ async def get_nova_rule(
     _agentic_gate: None = Depends(require_agentic_ai_licensed),
 ):
     """Get a single Nova rule (own, group-shared, company-managed, or admin)."""
-    rule = await get_manageable_entity(
-        db, NovaRule, user, rule_id, action="view", entity_label="Nova rule"
-    )
+    rule = await get_manageable_entity(db, NovaRule, user, rule_id, action="view", entity_label="Nova rule")
     owner_names = await resolve_owner_names(db, [rule])
-    return _to_response(
-        rule, owner_name=owner_names.get(str(rule.user_id)) if rule.user_id else None
-    )
+    return _to_response(rule, owner_name=owner_names.get(str(rule.user_id)) if rule.user_id else None)
 
 
 @router.put("/{rule_id}", response_model=NovaRuleResponse)
@@ -499,9 +465,7 @@ async def update_nova_rule(
     _agentic_gate: None = Depends(require_agentic_ai),
 ):
     """Update a Nova rule (creator or admin only)."""
-    rule = await get_manageable_entity(
-        db, NovaRule, user, rule_id, action="edit", entity_label="Nova rule"
-    )
+    rule = await get_manageable_entity(db, NovaRule, user, rule_id, action="edit", entity_label="Nova rule")
 
     if body.name is not None:
         rule.name = body.name
@@ -562,9 +526,7 @@ async def update_nova_rule(
     await db.commit()
     await db.refresh(rule)
     owner_names = await resolve_owner_names(db, [rule])
-    return _to_response(
-        rule, owner_name=owner_names.get(str(rule.user_id)) if rule.user_id else None
-    )
+    return _to_response(rule, owner_name=owner_names.get(str(rule.user_id)) if rule.user_id else None)
 
 
 @router.delete("/{rule_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -576,9 +538,7 @@ async def delete_nova_rule(
     _agentic_gate: None = Depends(require_agentic_ai),
 ):
     """Delete a Nova rule (creator or admin only)."""
-    rule = await get_manageable_entity(
-        db, NovaRule, user, rule_id, action="delete", entity_label="Nova rule"
-    )
+    rule = await get_manageable_entity(db, NovaRule, user, rule_id, action="delete", entity_label="Nova rule")
     await log_audit(
         db,
         user=user,
@@ -610,17 +570,13 @@ def _source_to_dict(source, *, can_manage: bool) -> dict:
 
     return {
         "id": str(source.id),
-        "integration_id": str(source.integration_id)
-        if source.integration_id
-        else None,
+        "integration_id": str(source.integration_id) if source.integration_id else None,
         "repo": source.repo,
         "branch": source.branch,
         "path": source.path,
         "sync_interval": source.sync_interval,
         "enabled": source.enabled,
-        "last_synced_at": source.last_synced_at.isoformat()
-        if source.last_synced_at
-        else None,
+        "last_synced_at": source.last_synced_at.isoformat() if source.last_synced_at else None,
         "last_sync_status": source.last_sync_status,
         "last_sync_error": served_sync_error(source.last_sync_error, can_manage=can_manage),
         "last_sync_rules": source.last_sync_rules,

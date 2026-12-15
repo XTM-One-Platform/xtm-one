@@ -10,20 +10,12 @@ warns, and every read-back states the size against the soft and hard limits.
 
 import uuid
 
-import pytest
-
 import app.services.shared_state as shared_state_service
-from app.services.shared_state import (
-    OVERFLOW_POINTER,
-    append_at_path,
-    apply_list_ops,
-    parse_overflow_pointer,
-    retention_shape,
-    size_caps,
-    spill_items,
-    unmatched_archive_rule,
-    value_size,
-)
+import pytest
+from app.services.shared_state import (OVERFLOW_POINTER, append_at_path,
+                                       apply_list_ops, parse_overflow_pointer,
+                                       retention_shape, size_caps, spill_items,
+                                       unmatched_archive_rule, value_size)
 from tests.test_shared_state_list_ops import COMPANY_AGENT, _Session, _state
 
 

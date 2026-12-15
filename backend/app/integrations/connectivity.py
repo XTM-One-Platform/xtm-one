@@ -50,9 +50,8 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.models.integration import Integration
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -164,9 +163,7 @@ async def dispatch_connectivity(ctx: ProbeContext) -> ProbeResult | None:
         result = await asyncio.wait_for(probe(ctx), timeout=PROBE_TIMEOUT)
     except TimeoutError:
         logger.warning("Connectivity probe timed out for provider %s", ctx.provider)
-        return ProbeResult.failed(
-            f"{ctx.name} health check timed out after {PROBE_TIMEOUT}s."
-        )
+        return ProbeResult.failed(f"{ctx.name} health check timed out after {PROBE_TIMEOUT}s.")
     except Exception:
         logger.exception("Connectivity probe failed for provider %s", ctx.provider)
         return ProbeResult.failed(f"{ctx.name} health check failed unexpectedly.")

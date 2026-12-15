@@ -13,9 +13,8 @@ import uuid
 from pathlib import Path
 
 import pytest
-from sqlalchemy import func, select
-
 from app.services.report_spec import REPORT_BLOCKS, validate_spec
+from sqlalchemy import func, select
 
 SEED = Path(__file__).resolve().parents[1].parent / ".xtm-one" / "lab" / "seed_report.py"
 

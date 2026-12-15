@@ -14,7 +14,6 @@ footage moved smoothly (``insert_tracking.blended``, ``insert_checks._jitter_act
 from __future__ import annotations
 
 import numpy as np
-
 from app.services.video_studio import insert_checks, insert_tracking
 from app.services.video_studio.surface_refine import ALIGNMENT_MAX_SHARE
 

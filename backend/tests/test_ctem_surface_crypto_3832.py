@@ -10,12 +10,11 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-from cryptography.hazmat.primitives.asymmetric import ec
-
 from app.services import ctem_attack_surface as surface
 from app.services import ctem_surface_crypto as crypto
 from app.services.ctem_surface_crypto import TlsPosture
 from app.services.organization import profile as oc
+from cryptography.hazmat.primitives.asymmetric import ec
 
 NOW = datetime(2026, 12, 4, 7, 0, tzinfo=UTC)
 READ = "shodan|corp.example"
@@ -401,7 +400,8 @@ async def test_a_failed_censys_scope_is_unread_and_a_refused_credential_stops(mo
 
 
 def test_censys_is_a_supported_reader_and_its_token_carries_the_organization() -> None:
-    from app.integrations.providers.censys import censys_params, parse_censys_token
+    from app.integrations.providers.censys import (censys_params,
+                                                   parse_censys_token)
 
     assert "censys" in surface.SUPPORTED_PROVIDERS and surface.READERS["censys"] is surface.CensysSurfaceReader
     assert parse_censys_token("org-1||p|a||t") == ("org-1", "p|a||t")

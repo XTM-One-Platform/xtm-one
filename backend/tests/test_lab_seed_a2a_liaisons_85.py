@@ -68,7 +68,8 @@ def test_every_lab_runs_the_seed_after_the_fleets():
 
 def test_the_seeded_shape_draws_the_edges_the_read_back_expects():
     """The product's own builder, fed the shape the seed writes, draws what the seed reads back."""
-    from app.a2a.liaisons import LiaisonAgent, LiaisonIntegration, LiaisonTarget, build_liaisons
+    from app.a2a.liaisons import (LiaisonAgent, LiaisonIntegration,
+                                  LiaisonTarget, build_liaisons)
 
     urls = _constant("A2A_LIAISON_CARD_URLS")
     inbound, outbound = uuid.uuid4(), uuid.uuid4()

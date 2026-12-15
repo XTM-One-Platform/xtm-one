@@ -21,7 +21,6 @@ import subprocess
 import sys
 
 import pytest
-
 from app.services.sandbox_workspace import commands
 from app.services.sandbox_workspace.checkout import RECORD_VERSION
 from app.services.sandbox_workspace.gitignore import build_output_patterns

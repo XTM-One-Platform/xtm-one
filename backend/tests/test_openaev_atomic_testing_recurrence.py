@@ -10,9 +10,9 @@ stored and what it cleared (the three fields are replaced together).
 from __future__ import annotations
 
 import pytest
-
 from app.integrations.providers.openaev import build_tools, testing
-from app.integrations.providers.openaev.testing import recurrence_answer, recurrence_refusal
+from app.integrations.providers.openaev.testing import (recurrence_answer,
+                                                        recurrence_refusal)
 from app.tools.base import CallableToolExecutor, ToolCall
 
 TOKEN = "https://demo.openaev.io||test-token"

@@ -300,14 +300,20 @@ def parse_screen(raw: Any) -> ScreenSpec:
     quad = raw.get("quad")
     if quad is None:
         return ScreenSpec(file_id, (), fit, light)
-    if not isinstance(quad, list) or len(quad) != 4 or not all(isinstance(p, list | tuple) and len(p) == 2 for p in quad):
+    if (
+        not isinstance(quad, list)
+        or len(quad) != 4
+        or not all(isinstance(p, list | tuple) and len(p) == 2 for p in quad)
+    ):
         raise ScreenError(
             "screen.quad is the screen's four corners [x, y] in the start picture's pixels: "
             "top left, top right, bottom right, bottom left."
         )
     points = tuple((_number(p[0], "screen.quad"), _number(p[1], "screen.quad")) for p in quad)
     if not _convex(points):
-        raise ScreenError("screen.quad is not a convex quadrilateral: give the four corners in order, around the screen.")
+        raise ScreenError(
+            "screen.quad is not a convex quadrilateral: give the four corners in order, around the screen."
+        )
     return ScreenSpec(file_id, points, fit, light)
 
 
@@ -335,7 +341,8 @@ def check_content_fit(spec: ScreenSpec, picture: Any) -> None:
     of it). ``contain`` keeps the content whole, letterboxed in the
     screenshot's own background colour.
     """
-    from app.services.video_studio.pictures import content_box, cover_cuts, quad_size
+    from app.services.video_studio.pictures import (content_box, cover_cuts,
+                                                    quad_size)
 
     if spec.fit != "cover" or not spec.quad:
         return
@@ -601,11 +608,15 @@ def despill_clamp(rgb: Any, key: Key, where: Any = None) -> Any:
     if secondary:
         # A secondary (magenta): its weak channel lifted to the lesser of the two it is made of.
         lifted = np.maximum(out[..., weakest], np.minimum(out[..., strongest], out[..., second]))
-        out[..., weakest] = lifted if where is None else np.where(np.asarray(where, dtype=bool), lifted, out[..., weakest])
+        out[..., weakest] = (
+            lifted if where is None else np.where(np.asarray(where, dtype=bool), lifted, out[..., weakest])
+        )
         return out
     others = np.maximum(out[..., second], out[..., weakest])
     clamped = np.minimum(out[..., strongest], others)
-    out[..., strongest] = clamped if where is None else np.where(np.asarray(where, dtype=bool), clamped, out[..., strongest])
+    out[..., strongest] = (
+        clamped if where is None else np.where(np.asarray(where, dtype=bool), clamped, out[..., strongest])
+    )
     return out
 
 
@@ -683,9 +694,8 @@ def expected_start(data: bytes, picture: Any, spec: ScreenSpec, start_size: tupl
     import io
 
     import numpy as np
-    from PIL import Image
-
     from app.services.video_studio.pictures import quad_size
+    from PIL import Image
 
     key = _key_of(spec)
     with Image.open(io.BytesIO(data)) as opened:
@@ -861,7 +871,9 @@ def _surfaces(
     import numpy as np
     from scipy import ndimage
 
-    candidate = in_hue_band(hsv[..., 0] * 360.0, band) & (hsv[..., 1] >= FIND_MIN_SATURATION) & (hsv[..., 2] >= FIND_MIN_VALUE)
+    candidate = (
+        in_hue_band(hsv[..., 0] * 360.0, band) & (hsv[..., 1] >= FIND_MIN_SATURATION) & (hsv[..., 2] >= FIND_MIN_VALUE)
+    )
     labels, count = ndimage.label(candidate)
     if count == 0:
         return
@@ -953,7 +965,9 @@ def _key_hued(colour: Any, band: tuple[float, float]) -> bool:
     return bool(in_hue_band(h * 360.0, band)) and s >= FIND_MIN_SATURATION and v >= FIND_MIN_VALUE
 
 
-def _not_a_screen(surface: Any, points: Any, corners: Any, pixels: Any, luma: Any, band: tuple[float, float]) -> str | None:
+def _not_a_screen(
+    surface: Any, points: Any, corners: Any, pixels: Any, luma: Any, band: tuple[float, float]
+) -> str | None:
     """Why the *surface* found (its outline *points*, its quad *corners*) is no screen; ``None`` when it is one.
 
     A screen is four straight edges (:data:`MIN_EDGE_STRAIGHTNESS`) around a key-coloured or dark fill that is not
@@ -1129,7 +1143,6 @@ def residual_key_share(frame: Any, corners: Any, key: Key, *, band: float = SPIL
     Past :data:`MAX_SPILL_SHARE` the screen - or the insert - spills its key.
     """
     import numpy as np
-
     from app.services.video_studio.pictures import quad_size
 
     points = np.asarray(corners, dtype=float)
@@ -1219,7 +1232,9 @@ def _to_plane(values: Any, corners: Any, grid: tuple[int, int]) -> Any:
         targets.append(v)
     coefficients = [float(c) for c in np.linalg.solve(np.array(rows, dtype=float), np.array(targets, dtype=float))]
     image = Image.fromarray(np.ascontiguousarray(values, dtype=np.float32), "F")
-    return np.asarray(image.transform((gw, gh), Image.Transform.PERSPECTIVE, coefficients, resample=Image.Resampling.BILINEAR))
+    return np.asarray(
+        image.transform((gw, gh), Image.Transform.PERSPECTIVE, coefficients, resample=Image.Resampling.BILINEAR)
+    )
 
 
 def _from_plane(values: Any, corners: Any, shape: tuple[int, int]) -> Any:
@@ -1238,7 +1253,13 @@ def _from_plane(values: Any, corners: Any, shape: tuple[int, int]) -> Any:
     image = Image.fromarray(np.ascontiguousarray(values, dtype=np.float32), "F")
     height, width = shape
     return np.asarray(
-        image.transform((width, height), Image.Transform.PERSPECTIVE, coefficients, resample=Image.Resampling.BILINEAR, fillcolor=0.0)
+        image.transform(
+            (width, height),
+            Image.Transform.PERSPECTIVE,
+            coefficients,
+            resample=Image.Resampling.BILINEAR,
+            fillcolor=0.0,
+        )
     )
 
 
@@ -1268,7 +1289,6 @@ class MatteSmoother:
     def smooth(self, matte: Any, corners: Any) -> tuple[Any, float | None]:
         """``(the matte as drawn, how much of it holds from the frame before)`` for *matte* over the quad *corners* (its pixels)."""
         import numpy as np
-
         from app.services.video_studio.pictures import quad_size
 
         if self.grid is None:
@@ -1317,7 +1337,6 @@ def content_overflow(content: tuple[int, int, int, int], picture_size: tuple[int
     smaller than what it shows, puts it past the bezel.
     """
     import numpy as np
-
     from app.services.video_studio.pictures import perspective_coefficients
 
     points = np.asarray(corners, dtype=float)
@@ -1459,14 +1478,15 @@ def composite(
     smoother, or on its first frames).
     """
     import numpy as np
+    from app.services.video_studio.pictures import perspective_coefficients
     from PIL import Image
     from scipy import ndimage
 
-    from app.services.video_studio.pictures import perspective_coefficients
-
     height, width = frame.shape[:2]
     # To the bezel, or a little past the fitted edges: the matte keeps what is in front, no rim of the key is left.
-    corners = np.asarray(bezel, dtype=float) if bezel is not None else _grown(np.asarray(corners, dtype=float), _EDGE_GROW)
+    corners = (
+        np.asarray(bezel, dtype=float) if bezel is not None else _grown(np.asarray(corners, dtype=float), _EDGE_GROW)
+    )
     low, high = corners.min(axis=0), corners.max(axis=0)
     x0, y0 = max(0, math.floor(low[0]) - 2), max(0, math.floor(low[1]) - 2)
     x1, y1 = min(width, math.ceil(high[0]) + 3), min(height, math.ceil(high[1]) + 3)
@@ -1475,7 +1495,9 @@ def composite(
     local = tuple((float(x - x0), float(y - y0)) for x, y in corners)
     coefficients = perspective_coefficients(local, picture.width, picture.height)
     warped = np.asarray(
-        picture.transform((x1 - x0, y1 - y0), Image.Transform.PERSPECTIVE, coefficients, resample=Image.Resampling.BICUBIC),
+        picture.transform(
+            (x1 - x0, y1 - y0), Image.Transform.PERSPECTIVE, coefficients, resample=Image.Resampling.BICUBIC
+        ),
         dtype=np.float32,
     )
     coverage = warped[..., 3] / 255.0
@@ -1521,7 +1543,8 @@ def content_fitted(picture: Any, quad_w: float, quad_h: float, fit: str) -> tupl
     shape as before; ``stretch`` keeps it as it is. The content box is
     returned in the shaped picture's pixels, for :func:`content_overflow`.
     """
-    from app.services.video_studio.pictures import content_box, fitted, letterboxed
+    from app.services.video_studio.pictures import (content_box, fitted,
+                                                    letterboxed)
 
     source = picture.convert("RGBA")
     x0, y0, x1, y1 = content_box(source) or (0, 0, source.width, source.height)
@@ -1588,7 +1611,6 @@ async def replace(
     (:func:`bezel_corners`), smoothed over time like the corners themselves.
     """
     import numpy as np
-
     from app.services.video_studio import encoder
     from app.services.video_studio.pictures import quad_size
 
@@ -1645,7 +1667,6 @@ async def replace(
 def _bezel_of(frame: Any, corners: Any, key: Key) -> Any:
     """*corners* carried to the bezel in *frame* (:func:`bezel_corners`): the key by chroma read around the quad."""
     import numpy as np
-
     from app.services.video_studio.pictures import quad_size
 
     points = np.asarray(corners, dtype=float)

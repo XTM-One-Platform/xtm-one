@@ -8,10 +8,11 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import workset_read
-from app.services.workset import SPENT_BUDGET_LEAD, spent_budget_message, waits_for_budget
-from app.services.workset_read import Coverage, Progress, contains_verbatim, looks_like_identifier
+from app.services.workset import (SPENT_BUDGET_LEAD, spent_budget_message,
+                                  waits_for_budget)
+from app.services.workset_read import (Coverage, Progress, contains_verbatim,
+                                       looks_like_identifier)
 
 
 @pytest.mark.parametrize("query", ["CVE-2025-0411", "JIRA-123", "a1b2c3d4", "T1059.001"])

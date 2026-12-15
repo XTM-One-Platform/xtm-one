@@ -14,10 +14,9 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from fastapi import HTTPException
-
 from app.api.v1 import organization_profile as api
 from app.services.organization import profile as oc
+from fastapi import HTTPException
 
 _ORG = uuid.uuid4()
 _SYNCED = {"name": "Laptop-1", "source": "intune", "external_id": "dev-1", "last_seen": "2026-11-20T00:00:00Z"}

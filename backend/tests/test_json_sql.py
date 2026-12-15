@@ -16,11 +16,8 @@ import re
 import uuid
 from typing import get_args
 
-import pytest
-from sqlalchemy import JSON
-from sqlalchemy.dialects import postgresql
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
+import pytest
 from app.api.v1 import helpers, webhooks
 from app.core import json_sql
 from app.core.database import Base, json_deserializer, json_serializer
@@ -28,6 +25,8 @@ from app.core.utils import sanitize_json_strings, strip_null_bytes
 from app.models.agent import Agent
 from app.models.integration import Integration
 from app.services import integration_notification_auth
+from sqlalchemy import JSON
+from sqlalchemy.dialects import postgresql
 from tests.app_sources import BACKEND_DIR, modules, parents, source, walk
 
 # -- the write side ----------------------------------------------------------
@@ -88,10 +87,9 @@ def test_the_deserializer_reads_what_the_serializer_would_store(stored, expected
 
 def test_the_flush_hook_sees_every_json_column_a_decorator_included():
     """``Presentation.spec`` is a ``TypeDecorator`` over JSON: its written value is kept in step too."""
-    from sqlalchemy.orm import configure_mappers
-
     from app.core.database import _json_attribute_keys
     from app.models.presentation import Presentation, PresentationVersion
+    from sqlalchemy.orm import configure_mappers
 
     configure_mappers()
     assert "spec" in _json_attribute_keys(Presentation.__mapper__)
@@ -288,9 +286,7 @@ def _guarded(module: ast.Module, cast_node: ast.AST, function: ast.AST | None) -
                     if isinstance(target, ast.Name) and target.id not in tainted:
                         tainted.add(target.id)
                         changed = True
-    return any(
-        isinstance(node, ast.Name) and node.id in tainted and inside_guard(node) for node in ast.walk(function)
-    )
+    return any(isinstance(node, ast.Name) and node.id in tainted and inside_guard(node) for node in ast.walk(function))
 
 
 @pytest.mark.parametrize(

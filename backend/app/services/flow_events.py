@@ -49,26 +49,18 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from app.models.flow import FLOW_STATUS_ACTIVE, Flow
+from app.models.flow_event import (EVENT_CHAIN_MAX_DEPTH, EVENT_SCOPE_FLOW,
+                                   EVENT_SCOPE_GLOBAL, EVENT_SCOPE_RUN,
+                                   FlowEvent, FlowEventType)
+from app.services.sub_agent_result_text import clipped
 from sqlalchemy import Text, cast, delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.flow import FLOW_STATUS_ACTIVE, Flow
-from app.models.flow_event import (
-    EVENT_CHAIN_MAX_DEPTH,
-    EVENT_SCOPE_FLOW,
-    EVENT_SCOPE_GLOBAL,
-    EVENT_SCOPE_RUN,
-    FlowEvent,
-    FlowEventType,
-)
-from app.services.sub_agent_result_text import clipped
 
 logger = logging.getLogger(__name__)
 
 
-def coerce_event_fields(
-    declared: list[dict], values: dict[str, str]
-) -> tuple[dict, list[str]]:
+def coerce_event_fields(declared: list[dict], values: dict[str, str]) -> tuple[dict, list[str]]:
     """Coerce rendered (string) mappings to the declaration's types.
 
     Returns ``(payload, errors)`` — a non-empty errors list means the emit
@@ -104,30 +96,18 @@ def coerce_event_fields(
             else:
                 payload[name] = text
         except (ValueError, json.JSONDecodeError):
-            errors.append(
-                f"Field `{name}` expects {ftype}, got {text[:80]!r}."
-            )
+            errors.append(f"Field `{name}` expects {ftype}, got {text[:80]!r}.")
     return payload, errors
 
 
-async def get_event_type(
-    db: AsyncSession, event_type_id: str | uuid.UUID | None
-) -> FlowEventType | None:
+async def get_event_type(db: AsyncSession, event_type_id: str | uuid.UUID | None) -> FlowEventType | None:
     if not event_type_id:
         return None
     try:
-        type_uuid = (
-            event_type_id
-            if isinstance(event_type_id, uuid.UUID)
-            else uuid.UUID(str(event_type_id))
-        )
+        type_uuid = event_type_id if isinstance(event_type_id, uuid.UUID) else uuid.UUID(str(event_type_id))
     except ValueError:
         return None
-    return (
-        await db.execute(
-            select(FlowEventType).where(FlowEventType.id == type_uuid)
-        )
-    ).scalar_one_or_none()
+    return (await db.execute(select(FlowEventType).where(FlowEventType.id == type_uuid))).scalar_one_or_none()
 
 
 def _debounce_seconds(config: dict) -> int:
@@ -141,9 +121,7 @@ def _debounce_seconds(config: dict) -> int:
         return 0
 
 
-async def _debounce_allows(
-    flow_id: uuid.UUID, node_id: object, config: dict
-) -> bool:
+async def _debounce_allows(flow_id: uuid.UUID, node_id: object, config: dict) -> bool:
     """Whether this trigger node may start a run, or is inside its window.
 
     A per-node rate limit, not a payload-aware suppressor: ``debounce_seconds``
@@ -196,14 +174,10 @@ async def _release_debounce(flow_id: uuid.UUID, node_id: object, config: dict) -
         redis = await redis_client()
         await redis.delete(f"flow_event_debounce:{flow_id}:{node_id or '-'}")
     except Exception:
-        logger.debug(
-            "Flow event debounce release unavailable for node %s", node_id, exc_info=True
-        )
+        logger.debug("Flow event debounce release unavailable for node %s", node_id, exc_info=True)
 
 
-async def purge_old_flow_events(
-    *, older_than: timedelta | None = None, limit: int | None = None
-) -> int:
+async def purge_old_flow_events(*, older_than: timedelta | None = None, limit: int | None = None) -> int:
     """Delete emissions past the retention window. Returns rows removed.
 
     ``flow_events`` is append-only and, since durable memory writes started
@@ -255,11 +229,7 @@ async def purge_old_flow_events(
         # that chose the ids — the same guard the shared-state sweep uses, so
         # the statement that actually removes rows is the one enforcing the
         # retention predicate.
-        result = await db.execute(
-            delete(FlowEvent).where(
-                FlowEvent.id.in_(target_ids), FlowEvent.created_at < cutoff
-            )
-        )
+        result = await db.execute(delete(FlowEvent).where(FlowEvent.id.in_(target_ids), FlowEvent.created_at < cutoff))
         await db.commit()
     return result.rowcount or 0
 
@@ -316,8 +286,7 @@ async def emit_flow_event(
     if chain_depth > EVENT_CHAIN_MAX_DEPTH:
         result.chain_capped = True
         logger.warning(
-            "Flow event %s (type '%s') hit the chain-depth cap (%d) — "
-            "no listener runs started.",
+            "Flow event %s (type '%s') hit the chain-depth cap (%d) — no listener runs started.",
             event.id,
             event_type.name,
             EVENT_CHAIN_MAX_DEPTH,
@@ -326,15 +295,10 @@ async def emit_flow_event(
 
     # Imported here: flow_runner imports this module from an executor, and
     # flow_triggers imports flow_runner — a module-level import would cycle.
-    from app.services.assignment_pause import (
-        FlowOwnerDeactivatedError,
-        owner_not_deactivated,
-    )
-    from app.services.flow_runner import (
-        create_flow_run,
-        find_trigger_nodes,
-        matches_event_filter,
-    )
+    from app.services.assignment_pause import (FlowOwnerDeactivatedError,
+                                               owner_not_deactivated)
+    from app.services.flow_runner import (create_flow_run, find_trigger_nodes,
+                                          matches_event_filter)
 
     # A deactivated owner's listener is not started unless company-managed; the
     # emission itself is still recorded, like one nobody listens to.
@@ -426,8 +390,7 @@ async def emit_flow_event(
                 # history with an instant failure. Mirrors the
                 # ``_skip_ownerless`` contract in flow_triggers.
                 logger.warning(
-                    "Skipping event listener run for flow %s: neither the "
-                    "flow nor the emission has an owning user.",
+                    "Skipping event listener run for flow %s: neither the flow nor the emission has an owning user.",
                     flow.id,
                 )
                 continue
@@ -512,20 +475,12 @@ async def find_matching_event(
         return None
     query = select(FlowEvent).where(FlowEvent.event_type_id == type_uuid)
     if after_iso:
-        query = query.where(
-            FlowEvent.created_at > datetime.fromisoformat(after_iso)
-        )
-    rows = (
-        (await db.execute(query.order_by(FlowEvent.created_at))).scalars().all()
-    )
+        query = query.where(FlowEvent.created_at > datetime.fromisoformat(after_iso))
+    rows = (await db.execute(query.order_by(FlowEvent.created_at))).scalars().all()
     for event in rows:
         if event.scope == EVENT_SCOPE_RUN and run_id and event.run_id == run_id:
             return event
-        if (
-            event.scope == EVENT_SCOPE_FLOW
-            and flow_id
-            and event.flow_id == flow_id
-        ):
+        if event.scope == EVENT_SCOPE_FLOW and flow_id and event.flow_id == flow_id:
             return event
         if event.scope == EVENT_SCOPE_GLOBAL and (
             # Same-owner emissions — a user's global events stay theirs.
@@ -544,9 +499,7 @@ async def find_matching_event(
 _DELEGATION_TEMPLATE = re.compile(r"\{\{\s*delegation\.([a-z_]+)\s*\}\}")
 
 
-async def emit_delegation_completion_events(
-    db: AsyncSession, task: Any, status: str
-) -> int:
+async def emit_delegation_completion_events(db: AsyncSession, task: Any, status: str) -> int:
     """Fire the completion-mode "On delegate" events stamped on *task*.
 
     Called by the sub-agent completion path when a delegated background task
@@ -576,9 +529,7 @@ async def emit_delegation_completion_events(
     def _render(template: Any) -> str:
         if not isinstance(template, str):
             return "" if template is None else str(template)
-        return _DELEGATION_TEMPLATE.sub(
-            lambda m: str(delegation.get(m.group(1), "")), template
-        )
+        return _DELEGATION_TEMPLATE.sub(lambda m: str(delegation.get(m.group(1), "")), template)
 
     emitted = 0
     for spec in specs:
@@ -588,12 +539,9 @@ async def emit_delegation_completion_events(
                 continue
             mappings = spec.get("mappings") or {}
             rendered = {
-                (f.get("name") or "").strip(): _render(
-                    mappings.get((f.get("name") or "").strip())
-                )
+                (f.get("name") or "").strip(): _render(mappings.get((f.get("name") or "").strip()))
                 for f in event_type.fields or []
-                if (f.get("name") or "").strip()
-                and mappings.get((f.get("name") or "").strip()) is not None
+                if (f.get("name") or "").strip() and mappings.get((f.get("name") or "").strip()) is not None
             }
             payload, errors = coerce_event_fields(event_type.fields or [], rendered)
             if errors:
@@ -614,7 +562,5 @@ async def emit_delegation_completion_events(
             )
             emitted += 1
         except Exception as exc:
-            logger.warning(
-                "Delegation completion event emission failed: %s", exc
-            )
+            logger.warning("Delegation completion event emission failed: %s", exc)
     return emitted

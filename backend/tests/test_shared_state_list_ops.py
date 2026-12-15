@@ -11,14 +11,11 @@ import uuid
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
-import pytest
-
 import app.services.shared_state as shared_state_service
+import pytest
 from app.services.builtin_tools import build_shared_state_tools
 from app.services.company_managed_writes import (
-    CompanyManagedWriteRefusedError,
-    agent_writer,
-)
+    CompanyManagedWriteRefusedError, agent_writer)
 from app.services.shared_state import apply_list_ops, unset_archive
 from app.tools.base import ToolCall
 
@@ -106,9 +103,7 @@ PERSONAL_AGENT = agent_writer(is_company_managed=False)
 
 
 async def _call(executor, name, /, **arguments):
-    return await executor.execute_tool(
-        ToolCall(id=str(uuid.uuid4()), name=name, arguments=arguments)
-    )
+    return await executor.execute_tool(ToolCall(id=str(uuid.uuid4()), name=name, arguments=arguments))
 
 
 # ── apply_list_ops ─────────────────────────────────────────────────────────
@@ -136,9 +131,7 @@ def test_remove_by_equality_and_by_object_fields():
         ],
         "tags": ["a", "b", "a"],
     }
-    out, changes = apply_list_ops(
-        value, remove={"prs": [{"repo": "o/r", "number": 1}], "tags": ["a"]}
-    )
+    out, changes = apply_list_ops(value, remove={"prs": [{"repo": "o/r", "number": 1}], "tags": ["a"]})
     assert out["prs"] == [{"repo": "o/r", "number": 2}, {"repo": "o/x", "number": 1}]
     assert out["tags"] == ["b"]
     assert changes["prs"]["removed"] == 1
@@ -387,6 +380,7 @@ async def test_a_retry_reads_the_workspace_tiers_again(monkeypatch):
 async def test_a_retry_that_finds_a_row_again_never_writes_it(monkeypatch):
     """The row a retry finds after a delete is another physical row, even in
     the same scope: refused, nothing written, no endless re-lock."""
+
     class _AlwaysDeleted(_Session):
         async def execute(self, statement):
             self.statements.append(statement)
@@ -721,9 +715,7 @@ async def test_tool_refuses_an_archive_without_unset_or_onto_itself(monkeypatch,
 
     monkeypatch.setattr(shared_state_service, "upsert_state", _upsert)
     _, executor = build_shared_state_tools(SimpleNamespace(), str(uuid.uuid4()), str(uuid.uuid4()))
-    result = await _call(
-        executor, "set_shared_state", key="watches", update_json=update_json, archive_key=archive_key
-    )
+    result = await _call(executor, "set_shared_state", key="watches", update_json=update_json, archive_key=archive_key)
     assert expected in result.content
     assert calls == []
 
@@ -758,7 +750,9 @@ async def test_tool_refuses_bad_list_ops_before_any_write(monkeypatch, argument,
 @pytest.mark.asyncio
 async def test_tool_answers_a_refused_non_list_key(monkeypatch):
     async def _upsert(**kwargs):
-        raise ValueError("the value under 'owner' is not a list, so it cannot be appended to or removed from; nothing was written")
+        raise ValueError(
+            "the value under 'owner' is not a list, so it cannot be appended to or removed from; nothing was written"
+        )
 
     monkeypatch.setattr(shared_state_service, "upsert_state", _upsert)
     _, executor = build_shared_state_tools(SimpleNamespace(), str(uuid.uuid4()), str(uuid.uuid4()))
@@ -881,17 +875,13 @@ def test_a_guarded_first_cap_on_a_long_list_is_refused_naming_the_count():
 
 
 def test_an_unguarded_first_cap_trims_the_long_list():
-    out, changes = apply_list_ops(
-        {"runs": list(range(522))}, append={"runs": [522]}, keep_last={"runs": 200}
-    )
+    out, changes = apply_list_ops({"runs": list(range(522))}, append={"runs": [522]}, keep_last={"runs": 200})
     assert out["runs"] == list(range(323, 523))
     assert changes["runs"]["trimmed"] == 323
 
 
 def test_a_guarded_rolling_cap_trims_what_it_appends():
-    out, changes = apply_list_ops(
-        {"runs": [1, 2, 3]}, append={"runs": [4, 5]}, keep_last={"runs": 3}, guard_trim=True
-    )
+    out, changes = apply_list_ops({"runs": [1, 2, 3]}, append={"runs": [4, 5]}, keep_last={"runs": 3}, guard_trim=True)
     assert out["runs"] == [3, 4, 5]
     assert changes["runs"] == {"appended": 2, "removed": 0, "trimmed": 2}
 
@@ -909,7 +899,12 @@ async def test_tool_guards_the_trim_unless_confirmed(monkeypatch, confirm, guard
     _, executor = build_shared_state_tools(SimpleNamespace(), str(uuid.uuid4()), str(uuid.uuid4()))
     extra = {} if confirm is None else {"confirm_trim": confirm}
     result = await _call(
-        executor, "set_shared_state", key="metrics", append_json='{"runs": [1]}', keep_last_json='{"runs": 200}', **extra
+        executor,
+        "set_shared_state",
+        key="metrics",
+        append_json='{"runs": [1]}',
+        keep_last_json='{"runs": 200}',
+        **extra,
     )
     assert not result.is_error, result.content
     assert captured["guard_trim"] is guarded
@@ -956,7 +951,9 @@ def test_unique_by_collapses_existing_duplicates_of_the_key():
 
 
 def test_unique_by_an_identical_item_counts_nothing():
-    out, changes = apply_list_ops({"prs": [{"number": 1}]}, append={"prs": [{"number": 1}]}, unique_by={"prs": "number"})
+    out, changes = apply_list_ops(
+        {"prs": [{"number": 1}]}, append={"prs": [{"number": 1}]}, unique_by={"prs": "number"}
+    )
     assert out["prs"] == [{"number": 1}]
     assert changes == {"prs": {"appended": 0, "removed": 0, "replaced": 0}}
 
@@ -1299,9 +1296,7 @@ def test_update_unset_drops_fields_of_the_matched_item_only():
 
 
 def test_update_unset_of_an_absent_field_counts_zero():
-    out, changes = apply_list_ops(
-        {"e": [{"key": "a"}]}, update={"e": {"match": {"key": "a"}, "unset": ["long"]}}
-    )
+    out, changes = apply_list_ops({"e": [{"key": "a"}]}, update={"e": {"match": {"key": "a"}, "unset": ["long"]}})
     assert out["e"] == [{"key": "a"}]
     assert changes["e"]["updated"] == 0
 
@@ -1376,8 +1371,16 @@ def test_unset_archive_is_empty_without_unset_or_list():
     [
         ({"gaps": [{"slug": "x"}]}, {"gaps": {"match": {"slug": "y"}, "set": {"a": 1}}}, "no item of the list matches"),
         ({}, {"gaps": {"match": {"slug": "y"}, "set": {"a": 1}}}, "no item of the list matches"),
-        ({"gaps": [{"slug": "x", "count": "3"}]}, {"gaps": {"match": {"slug": "x"}, "increment": {"count": 1}}}, "not a number"),
-        ({"gaps": [{"slug": "x", "runs": "r"}]}, {"gaps": {"match": {"slug": "x"}, "append": {"runs": ["s"]}}}, "not a list"),
+        (
+            {"gaps": [{"slug": "x", "count": "3"}]},
+            {"gaps": {"match": {"slug": "x"}, "increment": {"count": 1}}},
+            "not a number",
+        ),
+        (
+            {"gaps": [{"slug": "x", "runs": "r"}]},
+            {"gaps": {"match": {"slug": "x"}, "append": {"runs": ["s"]}}},
+            "not a list",
+        ),
         ({"gaps": {"slug": "x"}}, {"gaps": {"match": {"slug": "x"}, "set": {"a": 1}}}, "not a list"),
     ],
 )

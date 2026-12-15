@@ -19,10 +19,9 @@ database.
 
 from __future__ import annotations
 
-import pytest
-
 # Importing the model registry populates ``Base.metadata`` with every table.
 import app.models  # noqa: F401
+import pytest
 from app.core.database import Base
 
 # (table, column) pairs that must round-trip ``None`` -> SQL NULL.

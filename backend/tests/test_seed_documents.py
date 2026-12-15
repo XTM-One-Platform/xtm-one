@@ -3,7 +3,6 @@ import uuid
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-
 from app.agents import seed
 from app.models.knowledge_base import KnowledgeBase, KnowledgeDocument
 
@@ -58,9 +57,7 @@ async def test_seed_updates_preserve_document_count(tmp_path, monkeypatch):
     assert kb.document_count == 11
 
     assert existing_doc.content == updated_content
-    assert existing_doc.content_hash == hashlib.sha256(
-        updated_content.encode()
-    ).hexdigest()
+    assert existing_doc.content_hash == hashlib.sha256(updated_content.encode()).hexdigest()
     assert existing_doc.status == "pending"
     # The processor keeps a document's vectors until it replaces them, so a
     # content change drops the old ones itself.

@@ -140,7 +140,9 @@ def locked_refusal(fields: Iterable[str]) -> str:
     names = sorted(fields)
     if not names:
         return "Built-in agents cannot be modified"
-    return f"Built-in agents cannot be modified: {', '.join(names)} {'is' if len(names) == 1 else 'are'} {LOCKED_REASON}"
+    return (
+        f"Built-in agents cannot be modified: {', '.join(names)} {'is' if len(names) == 1 else 'are'} {LOCKED_REASON}"
+    )
 
 
 def record_customer_fields(agent: Any, changed: Iterable[str]) -> None:

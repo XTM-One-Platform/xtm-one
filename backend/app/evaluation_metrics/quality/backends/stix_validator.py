@@ -39,7 +39,8 @@ except ImportError as exc:  # pragma: no cover - exercised via sys.modules patch
         "missing. It is declared in backend/pyproject.toml."
     ) from exc
 
-from app.evaluation_metrics.quality.families.stix_bundle import StixValidationReport
+from app.evaluation_metrics.quality.families.stix_bundle import \
+    StixValidationReport
 from app.evaluation_metrics.quality.results import MetricError
 
 # STIX 2.1 SDOs and SROs (and the language-content and extension-definition objects): each

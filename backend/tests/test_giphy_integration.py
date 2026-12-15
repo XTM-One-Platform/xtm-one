@@ -16,7 +16,6 @@ from typing import Any
 
 import httpx
 import pytest
-
 from app.integrations.providers import giphy
 from app.integrations.providers.microsoft._cards import parse_card
 from app.services.integration_tools import PROVIDER_MEDIA_HOSTS, PROVIDER_TOOLS

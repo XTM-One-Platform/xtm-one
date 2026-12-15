@@ -44,7 +44,8 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from app.services.video_studio.spec import MotionElement, MotionScene, MotionStyle
+from app.services.video_studio.spec import (MotionElement, MotionScene,
+                                            MotionStyle)
 
 # ── The tokens ────────────────────────────────────────────────────────────
 
@@ -189,7 +190,13 @@ def blur_samples(value: Any, quality: str | None) -> int:
     """
     if quality not in BLUR_QUALITIES or value is None:
         return 1
-    blur = value.motion_blur if isinstance(value, MotionStyle) else value.get("motion_blur") if isinstance(value, dict) else None
+    blur = (
+        value.motion_blur
+        if isinstance(value, MotionStyle)
+        else value.get("motion_blur")
+        if isinstance(value, dict)
+        else None
+    )
     return BLUR_SAMPLES if blur == "on" else 1
 
 
@@ -253,8 +260,10 @@ def _enter_payload(enter: Any, tokens: dict, *, split: bool) -> dict | None:
         return None
     preset = enter.preset
     emphasis = preset in ("pop", "scale")
-    duration = enter.duration if enter.duration is not None else (
-        tokens["title"]["duration"] if split else tokens["block"]["duration"]
+    duration = (
+        enter.duration
+        if enter.duration is not None
+        else (tokens["title"]["duration"] if split else tokens["block"]["duration"])
     )
     return {
         "preset": preset,
@@ -271,7 +280,12 @@ def _exit_payload(exit_: Any, tokens: dict, length: float) -> dict | None:
         return None
     duration = exit_.duration if exit_.duration is not None else tokens["block"]["duration"] * 0.6
     at = exit_.at if exit_.at is not None else max(0.0, length - duration)
-    return {"preset": exit_.preset, "at": round(float(at), 4), "duration": round(float(duration), 4), "ease": exit_.ease or "exit"}
+    return {
+        "preset": exit_.preset,
+        "at": round(float(at), 4),
+        "duration": round(float(duration), 4),
+        "ease": exit_.ease or "exit",
+    }
 
 
 def element_payload(element: MotionElement, tokens: dict, *, length: float) -> dict:
@@ -516,7 +530,10 @@ def _camera(tokens: dict, length: float) -> dict | None:
     drift = float(tokens["card"]["drift"])
     if drift <= 0.0:
         return None
-    keys = [{"t": 0.0, "zoom": 1.0}, {"t": round(max(length, 0.1), 4), "zoom": round(1.0 + drift * 1.6, 4), "ease": "linear"}]
+    keys = [
+        {"t": 0.0, "zoom": 1.0},
+        {"t": round(max(length, 0.1), 4), "zoom": round(1.0 + drift * 1.6, 4), "ease": "linear"},
+    ]
     if tokens["personality"] == "cinematic":
         keys[0].update({"rotate_y": -3.0, "rotate_x": 1.5})
         keys[1].update({"rotate_y": 2.0, "rotate_x": -0.5})
@@ -544,25 +561,55 @@ def _texts_block(
     above: str | None = None
     if scene.kicker:
         out.append(
-            {"id": "kicker", "kind": "text", "role": "kicker", "text": scene.kicker, "x": x, "y": top, "anchor": anchor,
-             "size": round(24 * frame.small_scale, 1), "enter": _kicker_enter(tokens, round(kicker_at, 4))}
+            {
+                "id": "kicker",
+                "kind": "text",
+                "role": "kicker",
+                "text": scene.kicker,
+                "x": x,
+                "y": top,
+                "anchor": anchor,
+                "size": round(24 * frame.small_scale, 1),
+                "enter": _kicker_enter(tokens, round(kicker_at, 4)),
+            }
         )
         above = "kicker"
     title_at = round(title_at, 4)
     title_end = title_at
     if scene.title:
         out.append(
-            {"id": "title", "kind": "text", "role": "headline", "text": scene.title, "x": x, "y": top, "anchor": anchor,
-             "size": round(title_size * frame.type_scale, 1), "max_width": 0.84, "split": tokens["title"]["split"],
-             "enter": _title_enter(tokens, title_at), **({"below": above, "gap": 0.025} if above else {})}
+            {
+                "id": "title",
+                "kind": "text",
+                "role": "headline",
+                "text": scene.title,
+                "x": x,
+                "y": top,
+                "anchor": anchor,
+                "size": round(title_size * frame.type_scale, 1),
+                "max_width": 0.84,
+                "split": tokens["title"]["split"],
+                "enter": _title_enter(tokens, title_at),
+                **({"below": above, "gap": 0.025} if above else {}),
+            }
         )
         title_end = _title_end(tokens, title_at, scene.title)
         above = "title"
     if scene.subtitle:
         out.append(
-            {"id": "subtitle", "kind": "text", "role": "body", "text": scene.subtitle, "x": x, "y": top, "anchor": anchor,
-             "size": round(34 * frame.small_scale, 1), "max_width": 0.7, "enter": _enter("rise", title_end + 0.15 * t),
-             **({"below": above, "gap": 0.035} if above else {})}
+            {
+                "id": "subtitle",
+                "kind": "text",
+                "role": "body",
+                "text": scene.subtitle,
+                "x": x,
+                "y": top,
+                "anchor": anchor,
+                "size": round(34 * frame.small_scale, 1),
+                "max_width": 0.7,
+                "enter": _enter("rise", title_end + 0.15 * t),
+                **({"below": above, "gap": 0.035} if above else {}),
+            }
         )
         above = "subtitle"
     return out, title_end
@@ -578,19 +625,49 @@ def _kinetic_title(scene: MotionScene, tokens: dict, frame: Frame, theme: dict, 
     branded = bool(scene.show_logo and theme.get("logo"))
     if branded:
         width = 0.36 if frame.portrait else 0.2
-        out.append({"id": "logo", "kind": "image", "asset": "logo", "x": x, "y": 0.12 if frame.portrait else 0.14,
-                    "anchor": anchor, "width": width, "height": round(frame.square(0.11)[1], 4),
-                    "enter": _logo_enter(tokens, 0.05 * t)})
+        out.append(
+            {
+                "id": "logo",
+                "kind": "image",
+                "asset": "logo",
+                "x": x,
+                "y": 0.12 if frame.portrait else 0.14,
+                "anchor": anchor,
+                "width": width,
+                "height": round(frame.square(0.11)[1], 4),
+                "enter": _logo_enter(tokens, 0.05 * t),
+            }
+        )
     # The logo first: the kicker and the title start once its reveal is complete.
-    texts, title_end = _texts_block(scene, tokens, frame, x=x, anchor=anchor,
-                                    top=(0.34 if branded else 0.32) if not scene.kicker else (0.31 if branded else 0.28),
-                                    title_size=132, lead=0.05 * t + _logo_seconds(tokens) + LOGO_SETTLE if branded else None)
+    texts, title_end = _texts_block(
+        scene,
+        tokens,
+        frame,
+        x=x,
+        anchor=anchor,
+        top=(0.34 if branded else 0.32) if not scene.kicker else (0.31 if branded else 0.28),
+        title_size=132,
+        lead=0.05 * t + _logo_seconds(tokens) + LOGO_SETTLE if branded else None,
+    )
     out.extend(texts)
     if tokens["card"]["rule"] == "draw" and not center:
-        out.append({"id": "rule", "kind": "shape", "shape": "line", "stroke": "gradient", "stroke_width": 4.0,
-                    "x": 0.09, "y": 0.8, "anchor": "top_left", "width": 0.12, "height": 0.004,
-                    "below": texts[-1]["id"], "gap": 0.05,
-                    "enter": _enter("draw", title_end, duration=0.8 * t, ease="move")})
+        out.append(
+            {
+                "id": "rule",
+                "kind": "shape",
+                "shape": "line",
+                "stroke": "gradient",
+                "stroke_width": 4.0,
+                "x": 0.09,
+                "y": 0.8,
+                "anchor": "top_left",
+                "width": 0.12,
+                "height": 0.004,
+                "below": texts[-1]["id"],
+                "gap": 0.05,
+                "enter": _enter("draw", title_end, duration=0.8 * t, ease="move"),
+            }
+        )
     if (tokens["card"]["accent"] == "sweep" or branded) and scene.title:
         title = next(element for element in out if element["id"] == "title")
         title["loop"] = {"preset": "shimmer", "period": 3.6, "amount": 0.6, "at": round(title_end + 0.2 * t, 4)}
@@ -602,38 +679,97 @@ def _logo_reveal(scene: MotionScene, tokens: dict, frame: Frame, theme: dict, le
     ring_w, ring_h = frame.square(0.62)
     out = [
         _glow(frame, size=0.8),
-        {"id": "ring", "kind": "shape", "shape": "ring", "stroke": "gradient", "stroke_width": 3.0, "x": 0.5, "y": 0.46,
-         "width": ring_w, "height": ring_h, "enter": _enter("draw", 0.1 * t, duration=1.1 * t, ease="move"),
-         "keys": [{"t": round(1.15 * t, 4), "scale": 1.0, "opacity": 1.0},
-                  {"t": round(2.0 * t, 4), "scale": 1.35, "opacity": 0.0, "ease": "out"}]},
+        {
+            "id": "ring",
+            "kind": "shape",
+            "shape": "ring",
+            "stroke": "gradient",
+            "stroke_width": 3.0,
+            "x": 0.5,
+            "y": 0.46,
+            "width": ring_w,
+            "height": ring_h,
+            "enter": _enter("draw", 0.1 * t, duration=1.1 * t, ease="move"),
+            "keys": [
+                {"t": round(1.15 * t, 4), "scale": 1.0, "opacity": 1.0},
+                {"t": round(2.0 * t, 4), "scale": 1.35, "opacity": 0.0, "ease": "out"},
+            ],
+        },
     ]
     has_logo = bool(theme.get("logo"))
     tagline = scene.title if has_logo else scene.subtitle
     if has_logo:
         w, h = frame.square(0.16)
-        out.append({"id": "logo", "kind": "image", "asset": "logo", "x": 0.5, "y": 0.46, "width": min(0.6, w * 4.5),
-                    "height": h, "enter": _logo_enter(tokens, 0.45 * t),
-                    "loop": {"preset": "shimmer", "period": 3.4, "amount": 0.7, "at": round(1.5 * t, 4)}})
+        out.append(
+            {
+                "id": "logo",
+                "kind": "image",
+                "asset": "logo",
+                "x": 0.5,
+                "y": 0.46,
+                "width": min(0.6, w * 4.5),
+                "height": h,
+                "enter": _logo_enter(tokens, 0.45 * t),
+                "loop": {"preset": "shimmer", "period": 3.4, "amount": 0.7, "at": round(1.5 * t, 4)},
+            }
+        )
         tagline_at = 1.05 * t
     else:
         wordmark = scene.title or ""
         if wordmark:
-            out.append({"id": "wordmark", "kind": "text", "role": "headline", "text": wordmark, "x": 0.5, "y": 0.46,
-                        "size": round(120 * frame.type_scale, 1), "max_width": 0.8, "split": "letters",
-                        "enter": _title_enter(tokens, 0.45 * t)})
+            out.append(
+                {
+                    "id": "wordmark",
+                    "kind": "text",
+                    "role": "headline",
+                    "text": wordmark,
+                    "x": 0.5,
+                    "y": 0.46,
+                    "size": round(120 * frame.type_scale, 1),
+                    "max_width": 0.8,
+                    "split": "letters",
+                    "enter": _title_enter(tokens, 0.45 * t),
+                }
+            )
         tagline_at = _title_end(tokens, 0.45 * t, wordmark or " ") + 0.1 * t
     if tagline:
-        out.append({"id": "tagline", "kind": "text", "role": "label", "text": tagline, "x": 0.5, "y": 0.74, "anchor": "top",
-                    "size": round(40 * frame.small_scale, 1), "max_width": 0.8, "split": tokens["title"]["split"],
-                    "enter": _enter("rise", tagline_at, duration=tokens["title"]["duration"],
-                                    stagger=round(tokens["title"]["stagger"] * 0.7, 4))})
+        out.append(
+            {
+                "id": "tagline",
+                "kind": "text",
+                "role": "label",
+                "text": tagline,
+                "x": 0.5,
+                "y": 0.74,
+                "anchor": "top",
+                "size": round(40 * frame.small_scale, 1),
+                "max_width": 0.8,
+                "split": tokens["title"]["split"],
+                "enter": _enter(
+                    "rise",
+                    tagline_at,
+                    duration=tokens["title"]["duration"],
+                    stagger=round(tokens["title"]["stagger"] * 0.7, 4),
+                ),
+            }
+        )
         # The brand's opening sweeps its tagline's accent word, as the cards do, whatever the personality.
         if tokens["card"]["accent"] == "sweep" or has_logo:
             tagline_end = _title_end(tokens, tagline_at, tagline)
             out[-1]["loop"] = {"preset": "shimmer", "period": 3.6, "amount": 0.6, "at": round(tagline_end + 0.2 * t, 4)}
     if scene.kicker:
-        out.append({"id": "kicker", "kind": "text", "role": "kicker", "text": scene.kicker, "x": 0.5, "y": 0.16,
-                    "anchor": "top", "enter": _kicker_enter(tokens, 0.2 * t)})
+        out.append(
+            {
+                "id": "kicker",
+                "kind": "text",
+                "role": "kicker",
+                "text": scene.kicker,
+                "x": 0.5,
+                "y": 0.16,
+                "anchor": "top",
+                "enter": _kicker_enter(tokens, 0.2 * t),
+            }
+        )
     return out
 
 
@@ -647,22 +783,74 @@ def _stat_counter(scene: MotionScene, tokens: dict, frame: Frame, theme: dict, l
     cy = 0.47
     out = [
         _glow(frame, y=cy, size=0.7),
-        {"id": "track", "kind": "shape", "shape": "ring", "stroke": "muted", "stroke_width": 10.0, "x": 0.5, "y": cy,
-         "width": w, "height": h, "opacity": 0.22, "enter": _enter("fade", 0.0, duration=0.5 * t)},
-        {"id": "arc", "kind": "path", "d": _RING_D, "view_box": [100.0, 100.0], "stroke": "gradient", "stroke_width": 10.0,
-         "x": 0.5, "y": cy, "width": w, "height": h,
-         "keys": [{"t": round(0.3 * t, 4), "draw": 0.0}, {"t": round(1.9 * t, 4), "draw": 1.0, "ease": "out_expo"}]},
-        {"id": "figure", "kind": "text", "role": "figure", "text": scene.figure, "x": 0.5, "y": cy, "count": True,
-         "size": round(150 * frame.type_scale, 1), "max_width": round(w * 0.86, 4),
-         "enter": _enter("pop" if tokens["title"]["style"] == "pop" else "rise", 0.3 * t, duration=0.7 * t)},
+        {
+            "id": "track",
+            "kind": "shape",
+            "shape": "ring",
+            "stroke": "muted",
+            "stroke_width": 10.0,
+            "x": 0.5,
+            "y": cy,
+            "width": w,
+            "height": h,
+            "opacity": 0.22,
+            "enter": _enter("fade", 0.0, duration=0.5 * t),
+        },
+        {
+            "id": "arc",
+            "kind": "path",
+            "d": _RING_D,
+            "view_box": [100.0, 100.0],
+            "stroke": "gradient",
+            "stroke_width": 10.0,
+            "x": 0.5,
+            "y": cy,
+            "width": w,
+            "height": h,
+            "keys": [{"t": round(0.3 * t, 4), "draw": 0.0}, {"t": round(1.9 * t, 4), "draw": 1.0, "ease": "out_expo"}],
+        },
+        {
+            "id": "figure",
+            "kind": "text",
+            "role": "figure",
+            "text": scene.figure,
+            "x": 0.5,
+            "y": cy,
+            "count": True,
+            "size": round(150 * frame.type_scale, 1),
+            "max_width": round(w * 0.86, 4),
+            "enter": _enter("pop" if tokens["title"]["style"] == "pop" else "rise", 0.3 * t, duration=0.7 * t),
+        },
     ]
     if scene.kicker:
-        out.append({"id": "kicker", "kind": "text", "role": "kicker", "text": scene.kicker, "x": 0.5,
-                    "y": round(max(0.04, cy - h / 2 - 0.05), 4), "anchor": "bottom", "enter": _kicker_enter(tokens, 0.1 * t)})
+        out.append(
+            {
+                "id": "kicker",
+                "kind": "text",
+                "role": "kicker",
+                "text": scene.kicker,
+                "x": 0.5,
+                "y": round(max(0.04, cy - h / 2 - 0.05), 4),
+                "anchor": "bottom",
+                "enter": _kicker_enter(tokens, 0.1 * t),
+            }
+        )
     if scene.label:
-        out.append({"id": "label", "kind": "text", "role": "label", "text": scene.label, "x": 0.5,
-                    "y": round(cy + h / 2 + 0.05, 4), "anchor": "top", "size": round(40 * frame.small_scale, 1),
-                    "max_width": 0.8, "color": "muted", "enter": _enter("rise", 1.3 * t)})
+        out.append(
+            {
+                "id": "label",
+                "kind": "text",
+                "role": "label",
+                "text": scene.label,
+                "x": 0.5,
+                "y": round(cy + h / 2 + 0.05, 4),
+                "anchor": "top",
+                "size": round(40 * frame.small_scale, 1),
+                "max_width": 0.8,
+                "color": "muted",
+                "enter": _enter("rise", 1.3 * t),
+            }
+        )
     return out
 
 
@@ -672,22 +860,54 @@ def _list_build(scene: MotionScene, tokens: dict, frame: Frame, theme: dict, len
     out: list[dict] = []
     above: str | None = None
     if scene.kicker:
-        out.append({"id": "kicker", "kind": "text", "role": "kicker", "text": scene.kicker, "x": x, "y": 0.16,
-                    "anchor": "top_left", "enter": _kicker_enter(tokens, 0.1 * t)})
+        out.append(
+            {
+                "id": "kicker",
+                "kind": "text",
+                "role": "kicker",
+                "text": scene.kicker,
+                "x": x,
+                "y": 0.16,
+                "anchor": "top_left",
+                "enter": _kicker_enter(tokens, 0.1 * t),
+            }
+        )
         above = "kicker"
     if scene.title:
-        out.append({"id": "title", "kind": "text", "role": "title", "text": scene.title, "x": x, "y": 0.16,
-                    "anchor": "top_left", "size": round(72 * frame.type_scale, 1), "max_width": 0.8,
-                    "split": tokens["title"]["split"], "enter": _title_enter(tokens, 0.2 * t),
-                    **({"below": above, "gap": 0.02} if above else {})})
+        out.append(
+            {
+                "id": "title",
+                "kind": "text",
+                "role": "title",
+                "text": scene.title,
+                "x": x,
+                "y": 0.16,
+                "anchor": "top_left",
+                "size": round(72 * frame.type_scale, 1),
+                "max_width": 0.8,
+                "split": tokens["title"]["split"],
+                "enter": _title_enter(tokens, 0.2 * t),
+                **({"below": above, "gap": 0.02} if above else {}),
+            }
+        )
         above = "title"
     start = (_title_end(tokens, 0.2 * t, scene.title) if scene.title else 0.3 * t) + 0.1 * t
     gap = tokens["block"]["step"] * 0.8
     preset = "slide_right" if tokens["personality"] in ("energetic", "playful") else "rise"
     for index, item in enumerate(scene.items):
-        element = {"id": f"item-{index + 1}", "kind": "text", "role": "label", "text": item, "x": x, "y": 0.4,
-                   "anchor": "top_left", "size": round(42 * frame.small_scale, 1), "max_width": 0.8, "marker": "dot",
-                   "enter": _enter(preset, start + index * gap)}
+        element = {
+            "id": f"item-{index + 1}",
+            "kind": "text",
+            "role": "label",
+            "text": item,
+            "x": x,
+            "y": 0.4,
+            "anchor": "top_left",
+            "size": round(42 * frame.small_scale, 1),
+            "max_width": 0.8,
+            "marker": "dot",
+            "enter": _enter(preset, start + index * gap),
+        }
         if above:
             element.update({"below": above, "gap": 0.06 if index == 0 else 0.03})
         out.append(element)
@@ -705,18 +925,42 @@ def _split_statement(scene: MotionScene, tokens: dict, frame: Frame, theme: dict
     step = tokens["block"]["step"]
     above: str | None = None
     for index, line in enumerate(scene.lines):
-        element = {"id": f"line-{index + 1}", "kind": "text", "role": "headline", "text": line, "x": 0.5,
-                   "y": round(top, 4), "anchor": "top", "size": round(size, 1), "max_width": 0.88,
-                   "enter": _enter("mask_up" if index % 2 == 0 else "mask_down", 0.2 * t + index * step,
-                                   duration=tokens["block"]["duration"])}
+        element = {
+            "id": f"line-{index + 1}",
+            "kind": "text",
+            "role": "headline",
+            "text": line,
+            "x": 0.5,
+            "y": round(top, 4),
+            "anchor": "top",
+            "size": round(size, 1),
+            "max_width": 0.88,
+            "enter": _enter(
+                "mask_up" if index % 2 == 0 else "mask_down",
+                0.2 * t + index * step,
+                duration=tokens["block"]["duration"],
+            ),
+        }
         if above:
             element.update({"below": above, "gap": 0.012})
         out.append(element)
         above = element["id"]
     if scene.subtitle:
-        out.append({"id": "subtitle", "kind": "text", "role": "body", "text": scene.subtitle, "x": 0.5, "y": 0.8,
-                    "anchor": "top", "max_width": 0.7, "below": above, "gap": 0.045,
-                    "enter": _enter("fade", 0.2 * t + count * step + 0.2 * t)})
+        out.append(
+            {
+                "id": "subtitle",
+                "kind": "text",
+                "role": "body",
+                "text": scene.subtitle,
+                "x": 0.5,
+                "y": 0.8,
+                "anchor": "top",
+                "max_width": 0.7,
+                "below": above,
+                "gap": 0.045,
+                "enter": _enter("fade", 0.2 * t + count * step + 0.2 * t),
+            }
+        )
     return out
 
 
@@ -736,35 +980,100 @@ def _quote(scene: MotionScene, tokens: dict, frame: Frame, theme: dict, length: 
     words = len([w for w in (scene.title or "").split() if w])
     end = at + tokens["title"]["duration"] + max(words - 1, 0) * tokens["block"]["word"]
     out = [
-        {"id": "mark", "kind": "path", "d": _QUOTE_D, "view_box": [100.0, 80.0], "fill": "gradient", "stroke": "none",
-         "x": x, "y": 0.18, "anchor": anchor, "width": mark_w, "height": round(mark_h * 0.8, 4),
-         "enter": _enter("pop", 0.05 * t, duration=0.6 * t)},
-        {"id": "quote", "kind": "text", "role": "title", "text": scene.title, "x": x, "y": 0.32, "anchor": anchor,
-         "size": round(62 * frame.type_scale, 1), "weight": 600, "max_width": 0.78, "split": "words", "below": "mark",
-         "gap": 0.04, "enter": _enter("rise", at, duration=tokens["title"]["duration"], stagger=tokens["block"]["word"])},
+        {
+            "id": "mark",
+            "kind": "path",
+            "d": _QUOTE_D,
+            "view_box": [100.0, 80.0],
+            "fill": "gradient",
+            "stroke": "none",
+            "x": x,
+            "y": 0.18,
+            "anchor": anchor,
+            "width": mark_w,
+            "height": round(mark_h * 0.8, 4),
+            "enter": _enter("pop", 0.05 * t, duration=0.6 * t),
+        },
+        {
+            "id": "quote",
+            "kind": "text",
+            "role": "title",
+            "text": scene.title,
+            "x": x,
+            "y": 0.32,
+            "anchor": anchor,
+            "size": round(62 * frame.type_scale, 1),
+            "weight": 600,
+            "max_width": 0.78,
+            "split": "words",
+            "below": "mark",
+            "gap": 0.04,
+            "enter": _enter("rise", at, duration=tokens["title"]["duration"], stagger=tokens["block"]["word"]),
+        },
     ]
     if scene.subtitle:
-        out.append({"id": "rule", "kind": "shape", "shape": "line", "stroke": "accent", "stroke_width": 3.0, "x": x,
-                    "y": 0.8, "anchor": anchor, "width": 0.04, "height": 0.003, "below": "quote", "gap": 0.05,
-                    "enter": _enter("draw", end, duration=0.5 * t, ease="move")})
-        out.append({"id": "author", "kind": "text", "role": "label", "text": scene.subtitle, "x": x, "y": 0.83,
-                    "anchor": anchor, "color": "muted", "max_width": 0.7, "below": "rule", "gap": 0.02,
-                    "enter": _enter("rise", end + 0.2 * t)})
+        out.append(
+            {
+                "id": "rule",
+                "kind": "shape",
+                "shape": "line",
+                "stroke": "accent",
+                "stroke_width": 3.0,
+                "x": x,
+                "y": 0.8,
+                "anchor": anchor,
+                "width": 0.04,
+                "height": 0.003,
+                "below": "quote",
+                "gap": 0.05,
+                "enter": _enter("draw", end, duration=0.5 * t, ease="move"),
+            }
+        )
+        out.append(
+            {
+                "id": "author",
+                "kind": "text",
+                "role": "label",
+                "text": scene.subtitle,
+                "x": x,
+                "y": 0.83,
+                "anchor": anchor,
+                "color": "muted",
+                "max_width": 0.7,
+                "below": "rule",
+                "gap": 0.02,
+                "enter": _enter("rise", end + 0.2 * t),
+            }
+        )
     return out
 
 
 def _constellation(scene: MotionScene, tokens: dict, frame: Frame, theme: dict, length: float) -> list[dict]:
     t = tokens["time"]
     out = [
-        {"id": "field", "kind": "particles", "number": 70 if frame.portrait else 96, "seed": 11, "connect": 0.12,
-         "drift": 0.35, "twinkle": 0.5, "size": 3.0, "color": "accent", "x": 0.5, "y": 0.5, "width": 1.0, "height": 1.0,
-         "enter": _enter("fade", 0.0, duration=1.4 * t)},
+        {
+            "id": "field",
+            "kind": "particles",
+            "number": 70 if frame.portrait else 96,
+            "seed": 11,
+            "connect": 0.12,
+            "drift": 0.35,
+            "twinkle": 0.5,
+            "size": 3.0,
+            "color": "accent",
+            "x": 0.5,
+            "y": 0.5,
+            "width": 1.0,
+            "height": 1.0,
+            "enter": _enter("fade", 0.0, duration=1.4 * t),
+        },
         _glow(frame, size=0.7),
     ]
     center = scene.align != "left"
     x, anchor = (0.5, "top") if center else (0.09, "top_left")
-    texts, _end = _texts_block(scene, tokens, frame, x=x, anchor=anchor, top=0.36 if not scene.kicker else 0.32,
-                               title_size=120)
+    texts, _end = _texts_block(
+        scene, tokens, frame, x=x, anchor=anchor, top=0.36 if not scene.kicker else 0.32, title_size=120
+    )
     out.extend(texts)
     return out
 
@@ -872,11 +1181,15 @@ def check_lottie(data: bytes) -> LottieCheck:
     the page's or drawn as glyphs, or the file is refused.
     """
     if len(data) > MAX_LOTTIE_BYTES:
-        return LottieCheck(f"the Lottie file is {len(data) / 1048576:.1f} MB; a motion scene plays {MAX_LOTTIE_BYTES // 1048576} MB at most")
+        return LottieCheck(
+            f"the Lottie file is {len(data) / 1048576:.1f} MB; a motion scene plays {MAX_LOTTIE_BYTES // 1048576} MB at most"
+        )
     try:
         doc = json.loads(data.decode("utf-8-sig"))
     except (UnicodeDecodeError, ValueError):
-        return LottieCheck("the file is not a Lottie animation (Lottie JSON, exported from After Effects with Bodymovin)")
+        return LottieCheck(
+            "the file is not a Lottie animation (Lottie JSON, exported from After Effects with Bodymovin)"
+        )
     if not isinstance(doc, dict) or not isinstance(doc.get("layers"), list):
         return LottieCheck("the file is not a Lottie animation: it has no layers")
     try:
@@ -888,7 +1201,9 @@ def check_lottie(data: bytes) -> LottieCheck:
     if width <= 0 or height <= 0 or rate <= 0 or last <= first:
         return LottieCheck("the Lottie file has no size, frame rate or frames")
     if len(doc["layers"]) > MAX_LOTTIE_LAYERS:
-        return LottieCheck(f"the Lottie file has {len(doc['layers'])} layers; a motion scene plays {MAX_LOTTIE_LAYERS} at most")
+        return LottieCheck(
+            f"the Lottie file has {len(doc['layers'])} layers; a motion scene plays {MAX_LOTTIE_LAYERS} at most"
+        )
     for asset in doc.get("assets") or []:
         if not isinstance(asset, dict) or "p" not in asset or "layers" in asset:
             continue
@@ -933,7 +1248,9 @@ async def read_lottie(db: Any, file_id: object) -> LottieCheck | None:
     if row is None:
         return None
     if (row.size or 0) > MAX_LOTTIE_BYTES:
-        found = LottieCheck(f"the Lottie file is {row.size / 1048576:.1f} MB; a motion scene plays {MAX_LOTTIE_BYTES // 1048576} MB at most")
+        found = LottieCheck(
+            f"the Lottie file is {row.size / 1048576:.1f} MB; a motion scene plays {MAX_LOTTIE_BYTES // 1048576} MB at most"
+        )
     else:
         try:
             found = check_lottie(await file_storage.download(row.s3_object_name))
@@ -943,5 +1260,3 @@ async def read_lottie(db: Any, file_id: object) -> LottieCheck | None:
         _CHECKED.pop(next(iter(_CHECKED)))
     _CHECKED[key] = found
     return found
-
-

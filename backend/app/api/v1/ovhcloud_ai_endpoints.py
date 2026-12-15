@@ -28,14 +28,15 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import get_current_user, require_admin, require_ai_enabled
 from app.api.v1 import integration_llm_feed as feed_routes
-from app.api.v1.helpers import can_manage, get_user_group_ids, get_user_integration
-from app.api.v1.schemas.integration_llm_feed import LinkProviderRequest, ProviderModelsRequest
-from app.api.v1.schemas.ovhcloud_ai_endpoints import ConsoleError, Model, ModelsResponse, OverviewResponse
+from app.api.v1.helpers import (can_manage, get_user_group_ids,
+                                get_user_integration)
+from app.api.v1.schemas.integration_llm_feed import (LinkProviderRequest,
+                                                     ProviderModelsRequest)
+from app.api.v1.schemas.ovhcloud_ai_endpoints import (ConsoleError, Model,
+                                                      ModelsResponse,
+                                                      OverviewResponse)
 from app.api.v1.schemas.settings import LLMProviderResponse
 from app.core.database import get_db
 from app.core.egress import EgressRoute, egress_route
@@ -44,6 +45,9 @@ from app.models.integration import Integration
 from app.models.user import User
 from app.services.ovhcloud_ai_endpoints_llm_provider import FEED
 from app.services.vault import reveal_field
+from fastapi import (APIRouter, Depends, HTTPException, Request, Response,
+                     status)
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 

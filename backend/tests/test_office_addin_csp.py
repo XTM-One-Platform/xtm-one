@@ -11,7 +11,6 @@ break the pane, only flood the reports; this pins what the panel needs.
 from __future__ import annotations
 
 import pytest
-
 from app.core import csp
 from app.core.csp import page_policy_for
 
@@ -47,4 +46,3 @@ def _office_directives() -> dict[str, list[str]]:
 )
 def test_the_office_page_policy_admits_the_chat_panel(directive, source):
     assert source in _office_directives()[directive]
-

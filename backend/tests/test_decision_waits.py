@@ -9,11 +9,10 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from sqlalchemy.dialects import postgresql
-
 from app.core.config import settings
 from app.models.assignment import AssignmentRun
 from app.services import decision_waits as dw
+from sqlalchemy.dialects import postgresql
 
 
 def _ask(recommendation: str | None = None) -> dict[str, Any]:

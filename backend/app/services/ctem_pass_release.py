@@ -61,7 +61,8 @@ FINGERPRINT_KEY = "ctem:pass-release:fingerprint:{name}"
 
 
 def _modules() -> dict[str, Any]:
-    from app.services import ctem_attack_surface, ctem_evidence_health, ctem_inventory_staleness
+    from app.services import (ctem_attack_surface, ctem_evidence_health,
+                              ctem_inventory_staleness)
 
     return {
         "attack_surface": ctem_attack_surface,

@@ -15,21 +15,16 @@ from datetime import UTC, date, datetime, time, timedelta
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy.dialects import postgresql
-
 from app.api.v1 import chat
 from app.models.llm_trace import LLM_TRACE_SOURCES
 from app.services import telemetry, trace_storage
 from app.services.tracing import feedback_scores, read_store
 from app.services.tracing.feedback_scores import (
-    FEEDBACK_PER_TRACE_SQL_CLICKHOUSE,
-    FEEDBACK_PER_TRACE_SQL_POSTGRES,
-    FEEDBACK_PER_TRACE_SQL_POSTGRES_ONE_DAY,
-    feedback_per_trace_subquery,
-    new_score_id,
-    score_lock_key,
-)
+    FEEDBACK_PER_TRACE_SQL_CLICKHOUSE, FEEDBACK_PER_TRACE_SQL_POSTGRES,
+    FEEDBACK_PER_TRACE_SQL_POSTGRES_ONE_DAY, feedback_per_trace_subquery,
+    new_score_id, score_lock_key)
 from app.services.tracing.local_sink import write_score_row
+from sqlalchemy.dialects import postgresql
 
 
 def test_clickhouse_takes_the_latest_row_as_a_tuple_so_a_null_retraction_is_not_skipped():

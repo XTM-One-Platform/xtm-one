@@ -36,11 +36,6 @@ import uuid
 from collections.abc import AsyncIterator
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, Request, UploadFile, status
-from pydantic import BaseModel, Field, model_validator
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import get_current_user, require_chat_enabled
 from app.api.v1 import chat as chat_api
 from app.api.v1 import platform as platform_api
@@ -48,23 +43,25 @@ from app.api.v1 import platform_chat_workspaces as workspaces_api
 from app.api.v1.helpers import owned_conversation
 from app.core.database import get_db, release_db_connection_before_loop
 from app.core.redaction import known_secrets_scoped
-from app.core.sessions import SESSION_EXPIRED_CODE, SESSION_RECHECK_SECONDS, SessionEndedError, recheck_session
+from app.core.sessions import (SESSION_EXPIRED_CODE, SESSION_RECHECK_SECONDS,
+                               SessionEndedError, recheck_session)
 from app.llm.provider_access import bind_acting_user
 from app.models.chat import Conversation
 from app.models.user import User
 from app.services import chat_turn_guard, chat_turn_stream
 from app.services.chat_messages import sent_message_text
-from app.services.chat_web_transport import (
-    APP_LOCKED_FRAME_TYPE,
-    SSE_KEEPALIVE,
-    DetachedTurnStreamResponse,
-    EventStreamResponse,
-    HeadlessTurnConnection,
-    keepalive_delay,
-    live_connection,
-    session_lock_state,
-    sse_data,
-)
+from app.services.chat_web_transport import (APP_LOCKED_FRAME_TYPE,
+                                             SSE_KEEPALIVE,
+                                             DetachedTurnStreamResponse,
+                                             EventStreamResponse,
+                                             HeadlessTurnConnection,
+                                             keepalive_delay, live_connection,
+                                             session_lock_state, sse_data)
+from fastapi import (APIRouter, Depends, File, Form, Header, HTTPException,
+                     Query, Request, UploadFile, status)
+from pydantic import BaseModel, Field, model_validator
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -183,7 +180,8 @@ class WebChatSendRequest(BaseModel):
     def _builtin_ids_are_groups(self) -> WebChatSendRequest:
         """A session's built-in selection names built-in groups only (#5257: no former id folds)."""
         if self.builtin_tool_ids is not None:
-            from app.services.builtin_allowed_tools import validate_builtin_tool_ids
+            from app.services.builtin_allowed_tools import \
+                validate_builtin_tool_ids
 
             self.builtin_tool_ids = validate_builtin_tool_ids(self.builtin_tool_ids)
         return self
@@ -568,9 +566,7 @@ async def conversation_events_response(
             return True
 
         relay = asyncio.create_task(
-            chat_turn_stream.relay_turn_frames(
-                conversation_id, origin=client_id, send=_send, is_closed=lambda: closed
-            ),
+            chat_turn_stream.relay_turn_frames(conversation_id, origin=client_id, send=_send, is_closed=lambda: closed),
             name=f"chat-web-events:{conversation_id}",
         )
         loop = asyncio.get_running_loop()
@@ -663,7 +659,9 @@ def picker_language(user: Any, accept_language: str | None) -> str:
     Their own preference, else the platform default, else the first catalog
     language of the browser's ``Accept-Language``, else English.
     """
-    from app.services.channel_notices import DEFAULT_LANGUAGE, LANGUAGES, catalog_language, platform_language
+    from app.services.channel_notices import (DEFAULT_LANGUAGE, LANGUAGES,
+                                              catalog_language,
+                                              platform_language)
 
     chosen = catalog_language(getattr(user, "language", None)) or platform_language()
     if chosen:
@@ -746,7 +744,8 @@ async def _answering_agent_name(db: AsyncSession, conv) -> str:
 
 async def _general_assistant_carries(db: AsyncSession, user: User, job: tuple[str, str | None]) -> bool:
     """Whether the General Assistant's tools carry *job* for *user* (its ids carry no allow list)."""
-    from app.models.general_assistant_config import GeneralAssistantConfig, general_assistant_builtin_tool_ids
+    from app.models.general_assistant_config import (
+        GeneralAssistantConfig, general_assistant_builtin_tool_ids)
 
     platform_tool_ids = None
     if user.ga_builtin_tool_ids is None:
@@ -1051,12 +1050,8 @@ async def upload_web_chat_file(
 
 
 # ── The package's other reads, served by the existing handlers ────────
-router.add_api_route(
-    "/chat/quota", platform_api.get_platform_chat_quota, methods=["GET"], response_model=None
-)
-router.add_api_route(
-    "/chat/prompts", platform_api.list_platform_chat_prompts_route, methods=["GET"]
-)
+router.add_api_route("/chat/quota", platform_api.get_platform_chat_quota, methods=["GET"], response_model=None)
+router.add_api_route("/chat/prompts", platform_api.list_platform_chat_prompts_route, methods=["GET"])
 router.add_api_route(
     "/chat/suggestions",
     chat_api.get_chat_suggestions,
@@ -1078,9 +1073,7 @@ router.add_api_route(
     platform_api.download_platform_chat_artifact,
     methods=["POST"],
 )
-router.add_api_route(
-    "/chat/workspaces", workspaces_api.list_platform_chat_workspaces, methods=["GET"]
-)
+router.add_api_route("/chat/workspaces", workspaces_api.list_platform_chat_workspaces, methods=["GET"])
 router.add_api_route(
     "/chat/workspaces",
     workspaces_api.create_platform_chat_workspace,

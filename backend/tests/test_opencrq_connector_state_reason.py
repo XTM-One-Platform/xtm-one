@@ -10,7 +10,6 @@ connector without a person opening OpenCRQ.
 from __future__ import annotations
 
 import pytest
-
 from app.integrations.providers.opencrq.connectors import _state_reason
 
 

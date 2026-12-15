@@ -11,21 +11,13 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from PIL import Image, ImageDraw
-
 from app.llm.video import VideoResult
-from app.models.video_studio import JOB_FAILED, JOB_PENDING, JOB_READY, VideoClip
-from app.services.video_studio import (
-    assets,
-    clips,
-    content_drift,
-    encoder,
-    jobs,
-    pictures,
-    runners,
-    screens,
-    text_drift,
-)
+from app.models.video_studio import (JOB_FAILED, JOB_PENDING, JOB_READY,
+                                     VideoClip)
+from app.services.video_studio import (assets, clips, content_drift, encoder,
+                                       jobs, pictures, runners, screens,
+                                       text_drift)
+from PIL import Image, ImageDraw
 
 USER = SimpleNamespace(id=uuid.UUID("00000000-0000-0000-0000-00000000c001"), role="user")
 ROOM_ID = "00000000-0000-0000-0000-0000000000c1"
@@ -171,7 +163,9 @@ def _shot(tmp_path, frames: list[np.ndarray], fps: int = 24) -> str:
         names.append((index / fps, name))
     out = str(tmp_path / "shot.mp4")
     asyncio.run(
-        encoder.frames_to_mezzanine(names, end_time=len(frames) / fps, out_path=out, fps=fps, crf=12, preset="ultrafast", workdir=str(tmp_path))
+        encoder.frames_to_mezzanine(
+            names, end_time=len(frames) / fps, out_path=out, fps=fps, crf=12, preset="ultrafast", workdir=str(tmp_path)
+        )
     )
     return out
 
@@ -199,7 +193,9 @@ def test_a_shot_whose_model_drew_on_the_screen_is_screen_lost(tmp_path):
     video = _shot(tmp_path, frames)
     spec = screens.ScreenSpec("f", QUAD, key=GREEN)
     with pytest.raises(screens.ScreenLostError, match=r"found in 4 of 2\d frames"):
-        asyncio.run(screens.replace(video, str(tmp_path / "out.mp4"), Image.new("RGBA", (10, 10)), spec, start_size=SIZE))
+        asyncio.run(
+            screens.replace(video, str(tmp_path / "out.mp4"), Image.new("RGBA", (10, 10)), spec, start_size=SIZE)
+        )
 
 
 @pytest.fixture
@@ -218,7 +214,9 @@ def readable(monkeypatch):
 
 def _resolve(raw, *, reference=None, aspect_ratio="16:9"):
     return asyncio.run(
-        clips.resolve_screen(None, USER, raw, reference=reference or {"reference_file_id": ROOM_ID}, aspect_ratio=aspect_ratio)
+        clips.resolve_screen(
+            None, USER, raw, reference=reference or {"reference_file_id": ROOM_ID}, aspect_ratio=aspect_ratio
+        )
     )
 
 
@@ -354,7 +352,12 @@ def made(monkeypatch):
         provider="gemini",
         model="veo-3.1-generate-preview",
         prompt="A slow push-in on a laptop on a desk at dusk",
-        params={"provider_id": str(uuid.uuid4()), "duration_seconds": 8, "reference_file_id": ROOM_ID, clips.SCREEN: screen},
+        params={
+            "provider_id": str(uuid.uuid4()),
+            "duration_seconds": 8,
+            "reference_file_id": ROOM_ID,
+            clips.SCREEN: screen,
+        },
         status=JOB_PENDING,
     )
     world = SimpleNamespace(

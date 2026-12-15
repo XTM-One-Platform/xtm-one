@@ -15,7 +15,6 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-
 from app.integrations.providers import letsignit
 from app.services import hitl_whitelist
 from app.services.hitl_whitelist_derived import provider_read_tools
@@ -23,20 +22,16 @@ from app.services.hitl_whitelist_platform import HAND_GATED
 from app.services.integration_tools import _SafeIntegrationExecutor
 from app.services.scheduled_work_item_runner import approval_refusal
 from app.services.tool_classification import infer_tool_type
-from app.tools.approval import (
-    OUTCOME_APPROVALS_DISABLED,
-    OUTCOME_INSTALL_DEFAULT_OFF,
-    OUTCOME_PAUSED_TOOL_CHANGED,
-    OUTCOME_STANDING_EXCEPTION,
-    OUTCOME_USER_ALLOWS_ALL,
-    OUTCOME_WHITELISTED,
-    REACH_ANY,
-    definition_always_asks,
-    fingerprint,
-    no_approval_channel_message,
-    resolve_log_outcome,
-)
-from app.tools.base import CompositeToolExecutor, HumanInputRequestedError, ToolCall, ToolDefinition
+from app.tools.approval import (OUTCOME_APPROVALS_DISABLED,
+                                OUTCOME_INSTALL_DEFAULT_OFF,
+                                OUTCOME_PAUSED_TOOL_CHANGED,
+                                OUTCOME_STANDING_EXCEPTION,
+                                OUTCOME_USER_ALLOWS_ALL, OUTCOME_WHITELISTED,
+                                REACH_ANY, definition_always_asks, fingerprint,
+                                no_approval_channel_message,
+                                resolve_log_outcome)
+from app.tools.base import (CompositeToolExecutor, HumanInputRequestedError,
+                            ToolCall, ToolDefinition)
 
 READS = ("get_letsignit_signature", "get_letsignit_user")
 WRITES = ("create_letsignit_user", "update_letsignit_user_variables", "delete_letsignit_user")

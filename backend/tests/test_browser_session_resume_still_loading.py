@@ -14,9 +14,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from playwright.async_api import TimeoutError as PlaywrightTimeoutError
-
 from app.services import browser_tool
+from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 LAB = "http://10.0.1.125:3100"
 SIGN_IN = f"{LAB}/login#token=lab-t0ken"

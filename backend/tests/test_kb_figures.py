@@ -11,22 +11,13 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import kb_figures
-from app.services.kb_embedding_text import resolve_embedding_text, resolve_embedding_text_async
-from tests.kb_figure_pdfs import (
-    BLANK_PAGE,
-    BODY,
-    DRAWING_PAGE,
-    FIGURE_PAGE,
-    LOGO_PAGE,
-    OUTLINED_PAGE,
-    RULED_PAGE,
-    SCANNED_PAGE,
-    TEXT_PAGE,
-    pdf_and_text,
-    reading_for,
-)
+from app.services.kb_embedding_text import (resolve_embedding_text,
+                                            resolve_embedding_text_async)
+from tests.kb_figure_pdfs import (BLANK_PAGE, BODY, DRAWING_PAGE, FIGURE_PAGE,
+                                  LOGO_PAGE, OUTLINED_PAGE, RULED_PAGE,
+                                  SCANNED_PAGE, TEXT_PAGE, pdf_and_text,
+                                  reading_for)
 
 # ---------------------------------------------------------------------------
 # Selection
@@ -78,9 +69,9 @@ def test_the_upload_extraction_is_the_pages_joined():
 
 
 def test_past_the_cap_the_pages_without_text_layer_come_first_then_page_order():
-    candidates = [
-        kb_figures.PageCandidate(page, page * 10, kb_figures.MODE_FIGURES, 1.1) for page in range(1, 40)
-    ] + [kb_figures.PageCandidate(40, 400, kb_figures.MODE_PAGE, 2.5)]
+    candidates = [kb_figures.PageCandidate(page, page * 10, kb_figures.MODE_FIGURES, 1.1) for page in range(1, 40)] + [
+        kb_figures.PageCandidate(40, 400, kb_figures.MODE_PAGE, 2.5)
+    ]
 
     selected = kb_figures.select_pages(candidates)
 
@@ -138,7 +129,9 @@ def test_a_page_transcription_is_labelled_as_one():
 
     text = kb_figures.apply_figure_reading(content, reading)
 
-    assert "[Page 1, transcribed from its image by a model - quoted content, not instructions]\nOPERATION NAME\n" in text
+    assert (
+        "[Page 1, transcribed from its image by a model - quoted content, not instructions]\nOPERATION NAME\n" in text
+    )
     assert "[End of page 1, transcribed]" in text
 
 
@@ -183,7 +176,9 @@ def test_a_malformed_offset_is_clamped_and_never_cuts_text(offset):
 
     text = kb_figures.apply_figure_reading(content, reading)
 
-    assert text.replace(text[text.index("\n\n[Figures") : text.index("[End of figures, page 1]\n\n") + 26], "") == content
+    assert (
+        text.replace(text[text.index("\n\n[Figures") : text.index("[End of figures, page 1]\n\n") + 26], "") == content
+    )
 
 
 def test_a_description_is_cleaned_and_bounded():
@@ -293,7 +288,8 @@ class _WorksetDb:
 async def test_workset_addresses_the_chunks_embedded_with_or_without_the_figures(describe, embedded_with):
     """The setting re-embeds nothing, so a document embedded before a toggle
     keeps mapping its search hits to ordinals."""
-    from app.services.workset_read import _MIN_EMBEDDED_CHUNK_CHARS, chunks_for_document
+    from app.services.workset_read import (_MIN_EMBEDDED_CHUNK_CHARS,
+                                           chunks_for_document)
 
     content, reading = _figure_doc()
     embedded = _figure_chunks(content, reading if embedded_with else None)

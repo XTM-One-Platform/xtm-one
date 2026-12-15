@@ -22,14 +22,13 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.models.group import Group
+from app.models.ticket_behaviors import TicketBehavior
+from app.services.organization.profile import TicketingSync
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.group import Group
-from app.models.ticket_behaviors import TicketBehavior
-from app.services.organization.profile import TicketingSync
 
 #: The id the Default answers to in routing, ticket records and the API.
 DEFAULT_ID = "default"

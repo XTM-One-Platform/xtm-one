@@ -98,7 +98,9 @@ def installed_path(path: str) -> bool:
 def _held_images(state: dict[str, Any] | None) -> list[str]:
     """The image keys whose command container ``kernel_state`` records, the most recently started first."""
     held = (state or {}).get("commands") or {}
-    rows = [(str(info.get("started_at") or ""), image) for image, info in held.items() if (info or {}).get("sandbox_id")]
+    rows = [
+        (str(info.get("started_at") or ""), image) for image, info in held.items() if (info or {}).get("sandbox_id")
+    ]
     return [image for _at, image in sorted(rows, reverse=True)]
 
 
@@ -114,13 +116,16 @@ async def _connect(state: dict[str, Any] | None, image: str, api: Any) -> Any | 
 
 
 def _default_api(user_id: Any) -> Any:
-    from app.services.sandbox_workspace.commands import _default_api as commands_api
+    from app.services.sandbox_workspace.commands import \
+        _default_api as commands_api
 
     return commands_api(user_id)
 
 
 async def _helper(sandbox: Any, action: str, *args: str) -> None:
-    from app.services.sandbox_workspace.remote import REMOTE_WORKSPACE, TOOL_PATH, _run, install_tool
+    from app.services.sandbox_workspace.remote import (REMOTE_WORKSPACE,
+                                                       TOOL_PATH, _run,
+                                                       install_tool)
 
     await install_tool(sandbox)
     await _run(sandbox, " ".join(["python", TOOL_PATH, action, shlex.quote(REMOTE_WORKSPACE), *args]))

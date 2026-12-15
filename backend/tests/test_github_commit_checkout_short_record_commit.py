@@ -13,17 +13,11 @@ from unittest.mock import patch
 
 import httpx
 import pytest
-
 from app.integrations.providers.github import contents
 from tests.test_github_commit import _SAFE_REQUEST, API, _commit_tool
-from tests.test_github_commit_checkout_drift import (
-    BASE_TEXT,
-    BRANCH_TEXT,
-    RECORDED,
-    _committed,
-    _DriftSink,
-    _MovedBranch,
-)
+from tests.test_github_commit_checkout_drift import (BASE_TEXT, BRANCH_TEXT,
+                                                     RECORDED, _committed,
+                                                     _DriftSink, _MovedBranch)
 
 SHORT = RECORDED[:7]
 

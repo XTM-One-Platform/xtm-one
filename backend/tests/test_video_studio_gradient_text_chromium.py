@@ -20,7 +20,6 @@ from __future__ import annotations
 import os
 
 import pytest
-
 from app.services.template_container_seed import BUILTIN_TEMPLATE_CONTAINERS
 from app.services.video_studio.themes import HEADING_FONT, build_theme
 
@@ -41,7 +40,15 @@ _HEADING_FONTS = sorted(
 
 
 def _scene(sid: str, kind: str, start: float, end: float, **fields) -> dict:
-    return {"id": sid, "type": kind, "transition_in": {"type": "cut", "duration": 0}, "overlays": [], "start": start, "end": end, **fields}
+    return {
+        "id": sid,
+        "type": kind,
+        "transition_in": {"type": "cut", "duration": 0},
+        "overlays": [],
+        "start": start,
+        "end": end,
+        **fields,
+    }
 
 
 def _statement(sid: str, start: float, end: float, figure: str) -> dict:
@@ -65,11 +72,30 @@ def _statement(sid: str, start: float, end: float, figure: str) -> dict:
 #: Each scene, and the texts it draws in the gradient.
 _SCENES = [
     (
-        _scene("intro", "title", 0, 4, title="eXtended Threat\n*Management*", kicker="XTM Platform", style="gradient", align="center", show_logo=False),
+        _scene(
+            "intro",
+            "title",
+            0,
+            4,
+            title="eXtended Threat\n*Management*",
+            kicker="XTM Platform",
+            style="gradient",
+            align="center",
+            show_logo=False,
+        ),
         ["Management"],
     ),
     (
-        _scene("reach", "title", 4, 8, title="Équipe Ångström *jazz gypsy staff*", style="gradient", align="left", show_logo=False),
+        _scene(
+            "reach",
+            "title",
+            4,
+            8,
+            title="Équipe Ångström *jazz gypsy staff*",
+            style="gradient",
+            align="left",
+            show_logo=False,
+        ),
         ["jazz", "gypsy", "staff"],
     ),
     (_scene("close", "outro", 8, 12, title="Know your Ågency", url="filigran.io"), ["Ågency"]),
@@ -134,11 +160,10 @@ _READ = """
 
 async def _gradient_texts(document: dict, indexes: list[int]) -> list[list[dict]]:
     """What each frame of *indexes* paints with ``background-clip: text``, drawn by the compositor page."""
-    from playwright.async_api import async_playwright
-
     from app.services.builtin_tools.html_render import font_face_css
     from app.services.headless_render import RENDER_CHROMIUM_ARGS
     from app.services.video_studio.compositor_page import ORIGIN, page_html
+    from playwright.async_api import async_playwright
 
     html = page_html(font_face_css()).encode("utf-8")
     index_url = f"{ORIGIN}/index.html"
@@ -197,7 +222,9 @@ async def test_text_drawn_in_the_gradient_keeps_its_whole_glyphs(heading_font):
         assert [item["text"] for item in drawn] == expected, scene["id"]
         for item in drawn:
             cut = [glyph for glyph in item["glyphs"] if not any(_inside(glyph, box) for box in item["painted"])]
-            assert not cut, f'{scene["id"]}: the gradient of "{item["text"]}" is painted in {item["painted"]}, its glyphs reach {cut}'
+            assert not cut, (
+                f'{scene["id"]}: the gradient of "{item["text"]}" is painted in {item["painted"]}, its glyphs reach {cut}'
+            )
             assert _inside(item["ink"], _bounds(item["painted"])), (
                 f'{scene["id"]}: the ink of "{item["text"]}" reaches {item["ink"]}, its gradient is painted in {item["painted"]}'
             )

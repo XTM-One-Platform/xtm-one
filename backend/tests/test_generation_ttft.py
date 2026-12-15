@@ -9,11 +9,11 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 import pytest
-
 from app.services import langfuse_tracing
 from app.services.langfuse_tracing import end_generation, mark_first_output
 from app.services.tracing.background_run import _span_from_payload
-from app.services.tracing.run_rollup import rollup_from_spans, rollup_percentiles
+from app.services.tracing.run_rollup import (rollup_from_spans,
+                                             rollup_percentiles)
 
 
 def _root(started_seconds_ago: float = 3.0) -> dict:

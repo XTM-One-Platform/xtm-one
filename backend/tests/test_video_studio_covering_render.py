@@ -19,10 +19,10 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-
 from app.models.video_studio import JOB_READY, VideoRender
-from app.services.video_studio import jobs, lexicon_store, projects, render, render_checks
+from app.services.video_studio import jobs, lexicon_store, projects
 from app.services.video_studio import quality as quality_report
+from app.services.video_studio import render, render_checks
 from app.services.video_studio.spec import validate_video_spec
 
 USER = SimpleNamespace(id=uuid.UUID("00000000-0000-0000-0000-000000006354"), role="user", email="maker@example.com")
@@ -32,7 +32,9 @@ DECK = "00000000-0000-0000-0000-0000000063d3"
 
 
 def _deck(*, notes: str = "Say the number.", revision: int = 1) -> SimpleNamespace:
-    return SimpleNamespace(revision=revision, spec={"slides": [{"title": "Q3", "notes": notes}]}, theme="dark", template_container_id=None)
+    return SimpleNamespace(
+        revision=revision, spec={"slides": [{"title": "Q3", "notes": notes}]}, theme="dark", template_container_id=None
+    )
 
 
 def _film(*, trim: float = 0.0, audio: bool = False, legibility: str | None = None) -> dict:
@@ -50,7 +52,9 @@ def _film(*, trim: float = 0.0, audio: bool = False, legibility: str | None = No
         shot,
         {"id": "deck", "type": "slide", "presentation_id": DECK, "slide": 1},
     ]
-    return validate_video_spec({"title": "Covered", "freestyle": True, "voiceover": {"voice": "marin"}, "scenes": scenes})
+    return validate_video_spec(
+        {"title": "Covered", "freestyle": True, "voiceover": {"voice": "marin"}, "scenes": scenes}
+    )
 
 
 class _Db:
@@ -124,7 +128,9 @@ def world(monkeypatch):
     return state
 
 
-def _ready(effective: dict, deck: SimpleNamespace, *, quality: str = "high", revision: int = 12, checks=None, heard=True) -> VideoRender:
+def _ready(
+    effective: dict, deck: SimpleNamespace, *, quality: str = "high", revision: int = 12, checks=None, heard=True
+) -> VideoRender:
     """A whole render of *effective* finished ready, recording what it drew and played as a render does
     (``render.drawing_of``)."""
     marks = asyncio.run(render_checks.digest_scenes(_Db(None, deck), effective))
@@ -216,12 +222,18 @@ def test_f52_a_ready_render_drawn_at_an_older_drawing_version_is_drawn_again_wit
     built = _ready(_film(), deck)
     built.drawing["release"] = {**now, "insert_build": now["insert_build"] - 1}
     again = _start(world, built, deck)
-    assert again.covered_from is None and f"insert build version {now['insert_build'] - 1}, now {now['insert_build']}" in again.redrawn
+    assert (
+        again.covered_from is None
+        and f"insert build version {now['insert_build'] - 1}, now {now['insert_build']}" in again.redrawn
+    )
     # A render made before renders recorded their release: drawn again, said unrecorded.
     unrecorded = _ready(_film(), deck)
     unrecorded.drawing.pop("release")
     said = _start(world, unrecorded, deck).redrawn
-    assert "drawn at screen-insert drawing version unrecorded, now" in said and "insert build version unrecorded, now" in said
+    assert (
+        "drawn at screen-insert drawing version unrecorded, now" in said
+        and "insert build version unrecorded, now" in said
+    )
     # This release's covers it, nothing said.
     current = _start(world, _ready(_film(), deck), deck)
     assert current.covered_from == 12 and current.redrawn is None
@@ -248,7 +260,9 @@ def test_a_ready_render_judged_under_an_older_quality_report_is_drawn_again_with
     both = _ready(_film(), deck, checks={"status": "passed", "findings": [], "quality_report_version": running - 1})
     both.drawing["release"] = {**both.drawing["release"], "drawing": both.drawing["release"]["drawing"] - 1}
     said = _start(world, both, deck).redrawn
-    assert "drawn at screen-insert drawing version" in said and f", and judged under quality report v{running - 1}" in said
+    assert (
+        "drawn at screen-insert drawing version" in said and f", and judged under quality report v{running - 1}" in said
+    )
     # Drawn by this release and judged under the running report: covered, nothing queued.
     queued = len(world.enqueued)
     current = _start(world, _ready(_film(), deck), deck)
@@ -377,4 +391,8 @@ def test_render_video_says_the_ready_render_covers_the_revision(monkeypatch):
     call = ToolCall(id="r", name="render_video", arguments={"video_id": str(project.id), "quality": "high"})
     said = asyncio.run(executor.execute_tool(call)).content
     assert f"Render `{ready.id}` already covers revision 13, nothing to draw" in said
-    assert "(drawn for revision 12)" in said and "Nothing was queued" in said and "render_video(force: true) renders it again" in said
+    assert (
+        "(drawn for revision 12)" in said
+        and "Nothing was queued" in said
+        and "render_video(force: true) renders it again" in said
+    )

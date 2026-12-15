@@ -17,23 +17,11 @@ import logging
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import (
-    JSON,
-    Boolean,
-    CheckConstraint,
-    DateTime,
-    ForeignKey,
-    Index,
-    Integer,
-    String,
-    Text,
-    UniqueConstraint,
-    event,
-)
+from app.core.database import Base
+from sqlalchemy import (JSON, Boolean, CheckConstraint, DateTime, ForeignKey,
+                        Index, Integer, String, Text, UniqueConstraint, event)
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
-
-from app.core.database import Base
 
 logger = logging.getLogger(__name__)
 
@@ -71,9 +59,7 @@ class Conversation(Base):
         ),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="CASCADE"),
@@ -205,9 +191,7 @@ class Conversation(Base):
     ctem_case_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
 
     # Human-readable title (auto-generated from first message)
-    title: Mapped[str] = mapped_column(
-        String(500), nullable=False, default="New conversation"
-    )
+    title: Mapped[str] = mapped_column(String(500), nullable=False, default="New conversation")
 
     is_archived: Mapped[bool] = mapped_column(Boolean, default=False)
 
@@ -230,9 +214,7 @@ class Conversation(Base):
     # reachable *by URL only*. They are deliberately excluded from the
     # "shared with me" listing, because every user being able to open a
     # conversation is not the same as every user wanting it in their sidebar.
-    link_access: Mapped[str] = mapped_column(
-        String(20), nullable=False, default="private", server_default="private"
-    )
+    link_access: Mapped[str] = mapped_column(String(20), nullable=False, default="private", server_default="private")
 
     # Per-conversation tool overrides (General Assistant only).
     # JSON blob: {"builtin_tool_ids": [...], "custom_tool_ids": [...], "integration_ids": [...]}
@@ -257,13 +239,9 @@ class Conversation(Base):
     # this with the delegation's submission and delivers nothing the user
     # stopped. Never read by a turn the user starts, so it blocks nothing
     # later. NULL = never stopped.
-    stopped_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    stopped_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),
@@ -301,14 +279,13 @@ class Conversation(Base):
 #   loud enough to surface a regression in any code path that
 #   accidentally tries to mutate the column.
 
+
 def _conversation_set_original_agent_on_insert(_mapper, _connection, target: "Conversation") -> None:
     if target.original_agent_id is None and target.agent_id is not None:
         target.original_agent_id = target.agent_id
 
 
-def _conversation_protect_original_agent_on_update(
-    _mapper, _connection, target: "Conversation"
-) -> None:
+def _conversation_protect_original_agent_on_update(_mapper, _connection, target: "Conversation") -> None:
     # ``History.deleted`` carries the prior value(s) for any attribute
     # whose change SQLAlchemy is about to flush. If the column is
     # unchanged this round, ``deleted`` is empty and we noop.
@@ -352,9 +329,7 @@ class Message(Base):
         Index("ix_messages_conversation_sequence", "conversation_id", "sequence"),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     conversation_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("conversations.id", ondelete="CASCADE"),
@@ -393,13 +368,9 @@ class Message(Base):
     # Ordering within conversation
     sequence: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True)
 
-    conversation: Mapped[Conversation] = relationship(
-        "Conversation", back_populates="messages"
-    )
+    conversation: Mapped[Conversation] = relationship("Conversation", back_populates="messages")
     feedback_entries: Mapped[list["MessageFeedback"]] = relationship(
         "MessageFeedback",
         back_populates="message",
@@ -423,9 +394,7 @@ class MessageFeedback(Base):
         ),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     message_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("messages.id", ondelete="CASCADE"),

@@ -11,10 +11,12 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
-
 from app.integrations.providers.github.rebase import Resolution
-from app.integrations.providers.github.rebase_state import RebaseState, merge_resolutions, state_key
-from tests.test_github_rebase_branch import _SAFE_REQUEST, FakeGitHub, _own_messages, _tool
+from app.integrations.providers.github.rebase_state import (RebaseState,
+                                                            merge_resolutions,
+                                                            state_key)
+from tests.test_github_rebase_branch import (_SAFE_REQUEST, FakeGitHub,
+                                             _own_messages, _tool)
 
 
 class _Redis:

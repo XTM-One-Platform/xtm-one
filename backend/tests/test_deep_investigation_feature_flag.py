@@ -21,9 +21,9 @@ from pathlib import Path
 
 import httpx
 import pytest
-
 from app.agents import seed as seed_module
-from app.agents.builtin_agents import BUILTIN_AGENTS, FEATURE_GATED_BUILTIN_AGENTS
+from app.agents.builtin_agents import (BUILTIN_AGENTS,
+                                       FEATURE_GATED_BUILTIN_AGENTS)
 from app.core.feature_flags import KNOWN_FEATURE_FLAGS, is_feature_enabled
 
 BACKEND = Path(__file__).resolve().parent.parent

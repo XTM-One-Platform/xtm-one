@@ -13,7 +13,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import ctem_case_audit as audit
 from app.services import ctem_patch_case_title as titles
 

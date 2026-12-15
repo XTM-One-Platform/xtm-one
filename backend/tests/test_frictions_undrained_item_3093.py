@@ -13,11 +13,11 @@ import asyncio
 import uuid
 
 import pytest
-
 from app.services import frictions, work_item_context
 from app.services.builtin_tools import build_friction_tools
 from app.tools.base import ToolCall
-from tests.test_frictions import AGENT, RUN, USER, published, store  # noqa: F401  (fixtures)
+from tests.test_frictions import (AGENT, RUN, USER,  # noqa: F401  (fixtures)
+                                  published, store)
 
 OWNER = str(uuid.uuid4())
 

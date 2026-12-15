@@ -5,7 +5,6 @@ from __future__ import annotations
 import uuid
 
 import pytest
-
 from app.models.platform_timer import TIMER_FIRED, TIMER_FIRED_UNHEARD
 from app.services import platform_events, platform_timers
 from app.services.platform_timers import TIMER_DUE_EVENT, timer_due_data

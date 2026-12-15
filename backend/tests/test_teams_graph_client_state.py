@@ -40,18 +40,17 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 
+import app.core.config as config_module
 import httpx
 import pytest
-from cryptography.fernet import Fernet
-from fastapi import FastAPI
-
-import app.core.config as config_module
 from app.channels import base as channel_base
 from app.channels import teams, teams_graph_verdict, teams_graph_worker
 from app.core import security_options
 from app.core.parse_offload import WEBHOOK_THREAD_NAME_PREFIX
 from app.core.security import decrypt_value, encrypt_value
 from app.services import integration_notification_auth
+from cryptography.fernet import Fernet
+from fastapi import FastAPI
 
 TEAM = "team-1"
 CHANNEL = "19:channel@thread.tacv2"
@@ -486,9 +485,7 @@ async def test_the_validation_handshake_echoes_the_token_as_plain_text(client, r
     assert redis.calls == [] and reads == []
 
 
-async def test_without_a_record_the_legacy_value_is_refused_when_verification_is_required(
-    client, redis, reads, strict
-):
+async def test_without_a_record_the_legacy_value_is_refused_when_verification_is_required(client, redis, reads, strict):
     """The forgery: a team id is all it took."""
     response = await _deliver(client, {"value": [_notification(f"copilot_{TEAM}")]})
     assert response.status_code == 202
@@ -872,7 +869,10 @@ async def test_the_task_still_marks_the_gap_best_effort(redis):
     """Only the route needs the marker before answering: a task that finds the record gone keeps going."""
     redis.sets["teams:priv_ch_subs"] = {f"{TEAM}:{CHANNEL}"}
     _gap_writes_fail(redis)
-    assert await teams._graph_notification_accepted(_notification("random-state-of-the-lost-record"), TEAM, CHANNEL) is False
+    assert (
+        await teams._graph_notification_accepted(_notification("random-state-of-the-lost-record"), TEAM, CHANNEL)
+        is False
+    )
 
 
 async def test_each_channel_s_client_state_is_decrypted_once_per_batch(
@@ -1088,9 +1088,7 @@ async def test_only_a_large_post_is_decided_in_the_worker_process(
         pytest.param(_empty_objects_of, id="empty-objects"),
     ],
 )
-async def test_in_the_worker_process_a_4_mib_post_never_stalls_the_event_loop(
-    redis, reads, spawned, caplog, make_body
-):
+async def test_in_the_worker_process_a_4_mib_post_never_stalls_the_event_loop(redis, reads, spawned, caplog, make_body):
     """The parse and the decision hold another interpreter's GIL: the loop's
     longest stall stays well under what deciding the POST here costs, which is
     the stall the loop took when it decided it inline.
@@ -1130,7 +1128,9 @@ async def test_in_the_worker_process_a_4_mib_post_never_stalls_the_event_loop(
     finally:
         ticker.cancel()
     assert response.status_code == 202 and spawned == [] and reads == []
-    assert max(gaps) < inline / 4, f"longest stall {max(gaps) * 1000:.0f} ms of CPU, deciding here {inline * 1000:.0f} ms"
+    assert max(gaps) < inline / 4, (
+        f"longest stall {max(gaps) * 1000:.0f} ms of CPU, deciding here {inline * 1000:.0f} ms"
+    )
     decided = [r.getMessage() for r in caplog.records if " in one POST " in r.getMessage()]
     assert [f"{entries} of the {entries}" in message for message in decided] == [True]
 
@@ -1450,9 +1450,7 @@ async def test_a_missing_record_is_recreated_even_when_its_subscription_is_still
     assert json.loads(redis.values[SUB_KEY])["subscription_id"] == "sub-new-1"
 
 
-async def test_by_default_a_missing_record_waits_for_an_earlier_release_s_subscription_to_expire(
-    client, redis, graph
-):
+async def test_by_default_a_missing_record_waits_for_an_earlier_release_s_subscription_to_expire(client, redis, graph):
     """Its notifications prove nothing meanwhile (#5257); the pass creates one once Graph has room."""
     graph.add("sub-orphan", f"copilot_{TEAM}")
     graph.messages["m-1"] = {"id": "m-1", "body": {"content": ""}}
@@ -1624,7 +1622,9 @@ def _reply_notification_of(client_state: str, reply_id: str, root: str = "root-1
 @pytest.mark.parametrize(
     "resource",
     [
-        pytest.param(f"teams('{TEAM}')/channels('{CHANNEL}')/messages('root-1')/replies('reply-1')", id="parenthesized"),
+        pytest.param(
+            f"teams('{TEAM}')/channels('{CHANNEL}')/messages('root-1')/replies('reply-1')", id="parenthesized"
+        ),
         pytest.param(f"teams/{TEAM}/channels/{CHANNEL}/messages/root-1/replies/reply-1", id="slash"),
     ],
 )
@@ -1782,9 +1782,7 @@ def test_an_id_that_could_leave_its_path_segment_is_not_parsed(position, unsafe)
     assert teams._parse_graph_resource(slashed) == ("", "", "", None)
 
 
-@pytest.mark.parametrize(
-    "channel", ["19:2a3b4c5d6e7f80910a1b2c3d4e5f6071@thread.tacv2", "19:abc_DEF-012@thread.skype"]
-)
+@pytest.mark.parametrize("channel", ["19:2a3b4c5d6e7f80910a1b2c3d4e5f6071@thread.tacv2", "19:abc_DEF-012@thread.skype"])
 def test_real_teams_ids_are_parsed(channel):
     team = "fbe2bf47-16c8-47cf-b4a5-4b9b187c508b"
     reply = f"teams('{team}')/channels('{channel}')/messages('1612289765949')/replies('1612289802572')"
@@ -1927,9 +1925,7 @@ async def test_a_reply_notified_before_the_catch_up_is_not_processed_again(clien
 
     # Graph then removes the subscription; one more reply lands before the new one exists.
     graph.post_reply(ROOT, "r-unnotified", now - timedelta(seconds=10))
-    await _deliver(
-        client, {"value": [_lifecycle("subscriptionRemoved", "random-state")]}, params=LIFECYCLE_PARAMS
-    )
+    await _deliver(client, {"value": [_lifecycle("subscriptionRemoved", "random-state")]}, params=LIFECYCLE_PARAMS)
     await _drain()
     assert routed == ["r-notified", "r-unnotified"]
     assert json.loads(redis.values[SUB_KEY])["subscription_id"] == "sub-new-1"
@@ -2042,7 +2038,9 @@ async def test_by_default_a_reply_refused_like_before_is_caught_up_once_graph_ha
     graph.add("sub-orphan", "random-state-of-the-lost-record")
     _monitored(redis, None)
     graph.post_reply(ROOT, "r-refused", datetime.now(UTC))
-    await _deliver(client, {"value": [_reply_notification("random-state-of-the-lost-record", "sub-orphan", "r-refused")]})
+    await _deliver(
+        client, {"value": [_reply_notification("random-state-of-the-lost-record", "sub-orphan", "r-refused")]}
+    )
     assert routed == [] and GAP_KEY in redis.values
 
     await teams.renew_private_channel_subscriptions()

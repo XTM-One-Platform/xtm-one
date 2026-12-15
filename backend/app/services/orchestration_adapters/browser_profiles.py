@@ -25,7 +25,9 @@ import asyncio
 import time
 
 from app.models.orchestration import OrchestrationExecution
-from app.services.orchestration_adapters.base import AdapterContext, AdapterResult, OrchestrationAdapter
+from app.services.orchestration_adapters.base import (AdapterContext,
+                                                      AdapterResult,
+                                                      OrchestrationAdapter)
 
 ADAPTER_NAME = "browser_profile_sessions"
 
@@ -41,7 +43,8 @@ class BrowserProfileSessionsAdapter(OrchestrationAdapter):
         return AdapterResult.failed(f"{self.name} runs no executions", retryable=False)
 
     async def periodic(self, ctx: AdapterContext) -> None:
-        from app.services.browser_profiles.keepalive import SWEEP_INTERVAL_SECONDS, keepalive_sweep
+        from app.services.browser_profiles.keepalive import (
+            SWEEP_INTERVAL_SECONDS, keepalive_sweep)
 
         if self._sweep_task is not None and not self._sweep_task.done():
             return

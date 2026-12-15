@@ -26,22 +26,15 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
 from app.llm.video import VideoRequest, VideoResult
-from app.models.video_studio import JOB_FAILED, JOB_PENDING, JOB_READY, JOB_RUNNING, VideoClip
-from app.services.video_studio import (
-    assets,
-    clips,
-    content_drift,
-    encoder,
-    jobs,
-    projects,
-    runners,
-    text_drift,
-    timeline,
-    voice,
-)
-from app.services.video_studio.spec import TakeStep, VideoSpecError, parse_video_spec, validate_video_spec
+from app.models.video_studio import (JOB_FAILED, JOB_PENDING, JOB_READY,
+                                     JOB_RUNNING, VideoClip)
+from app.services.video_studio import (assets, clips, content_drift, encoder,
+                                       jobs, projects, runners, text_drift,
+                                       timeline, voice)
+from app.services.video_studio.spec import (TakeStep, VideoSpecError,
+                                            parse_video_spec,
+                                            validate_video_spec)
 from app.tools.base import ToolCall
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
@@ -96,9 +89,8 @@ def test_any_other_picture_is_re_encoded_as_png_and_a_large_one_bounded():
 
 def test_an_svg_start_picture_is_drawn_by_the_bounded_rasteriser(monkeypatch):
     """The template assets that failed the brand film's shots: the G2 visual, the product mockup, the logo."""
-    from PIL import Image
-
     from app.services import svg_raster
+    from PIL import Image
 
     asked: list[dict] = []
 
@@ -159,7 +151,9 @@ def test_an_unreadable_picture_fails_the_save_and_an_animation_is_asked_silent(m
     started, notes = asyncio.run(projects.start_animations(None, _user(), authored, authored))
     assert started == 1 and notes == [] and asked[0]["sound"] is False
     # A picture no provider can read: the save fails, naming the scene - never a still played quietly at render.
-    outcome["refusal"] = clips.StartPictureError("The start picture could not be read as an image (UnidentifiedImageError).")
+    outcome["refusal"] = clips.StartPictureError(
+        "The start picture could not be read as an image (UnidentifiedImageError)."
+    )
     authored["scenes"][0]["animate"] = {}
     with pytest.raises(VideoSpecError) as refused:
         asyncio.run(projects.start_animations(None, _user(), authored, authored))
@@ -313,7 +307,9 @@ def test_a_shot_whose_text_holds_is_ready_and_one_not_checked_says_so(worker):
     worker.clip = _shot(reference_file_id=FILE_ID)
     asyncio.run(runners.run_clip(str(worker.clip.id)))
     ready = worker.marks[-1]
-    assert ready["status"] == JOB_READY and ready["params"]["notes"] == ["The text of the shot was not checked: no chat model."]
+    assert ready["status"] == JOB_READY and ready["params"]["notes"] == [
+        "The text of the shot was not checked: no chat model."
+    ]
     # A shot meant to change its words is not checked; one made from a prompt alone has nothing to check against.
     for params in ({"reference_file_id": FILE_ID, "text_check": False}, {}):
         worker.checked = None
@@ -421,7 +417,14 @@ def test_a_frame_of_a_recording_is_saved_as_a_picture_of_the_conversation(monkey
     from app.services.builtin_tools import video_studio as tool
 
     user = _user()
-    source = {"kind": "recording", "id": TAKE_ID, "file_id": FILE_ID, "name": "openaev-live-take.mp4", "at_seconds": 12.5, "step": 4}
+    source = {
+        "kind": "recording",
+        "id": TAKE_ID,
+        "file_id": FILE_ID,
+        "name": "openaev-live-take.mp4",
+        "at_seconds": 12.5,
+        "step": 4,
+    }
     persisted: list[dict] = []
 
     async def resolve_frame(_db, _user, **asked):
@@ -448,7 +451,9 @@ def test_a_frame_of_a_recording_is_saved_as_a_picture_of_the_conversation(monkey
     monkeypatch.setattr(tool, "_user", find_user)
     _definitions, executor = tool.build_video_studio_tools(None, str(user.id), str(CONVERSATION))
     result = asyncio.run(
-        executor.execute_tool(ToolCall(id="f1", name="save_video_frame", arguments={"recording_id": TAKE_ID, "at_step": 4}))
+        executor.execute_tool(
+            ToolCall(id="f1", name="save_video_frame", arguments={"recording_id": TAKE_ID, "at_step": 4})
+        )
     )
     assert not result.is_error and persisted[0]["conversation_id"] == str(CONVERSATION)
     assert persisted[0]["raw_bytes"] == b"PNG-FRAME" and persisted[0]["filename"] == "openaev-live-take - step 4.png"
@@ -575,7 +580,12 @@ def test_setting_one_source_of_an_object_drops_its_siblings():
     spec = {
         "title": "Brand film",
         "scenes": [
-            {"id": "s1", "type": "statement", "lines": ["We see it all."], "backdrop": {"file_id": file_a, "trim_start": 2}},
+            {
+                "id": "s1",
+                "type": "statement",
+                "lines": ["We see it all."],
+                "backdrop": {"file_id": file_a, "trim_start": 2},
+            },
             {"id": "c1", "type": "clip", "file_id": file_a},
             {"id": "d1", "type": "slide", "presentation_id": str(uuid.uuid4()), "slide": 3},
         ],
@@ -638,7 +648,9 @@ def _tool_with(monkeypatch, db, conversation: uuid.UUID | None = None):
 
     monkeypatch.setattr(tool, "async_session", lambda: _session_of(db))
     monkeypatch.setattr(tool, "_user", find_user)
-    _definitions, executor = tool.build_video_studio_tools(None, str(USER_ID), str(conversation) if conversation else None)
+    _definitions, executor = tool.build_video_studio_tools(
+        None, str(USER_ID), str(conversation) if conversation else None
+    )
     return executor
 
 
@@ -647,8 +659,16 @@ def test_a_render_past_the_persons_limit_lists_the_renders_in_flight(monkeypatch
 
     project = SimpleNamespace(id=uuid.uuid4(), title="Brand film", revision=3)
     in_flight = [
-        (VideoRender(id=uuid.uuid4(), project_id=uuid.uuid4(), status=JOB_RUNNING, progress=40, stage="Drawing frames"), "Launch film"),
-        (VideoRender(id=uuid.uuid4(), project_id=uuid.uuid4(), status=JOB_PENDING, progress=0, stage="Queued"), "Event loop"),
+        (
+            VideoRender(
+                id=uuid.uuid4(), project_id=uuid.uuid4(), status=JOB_RUNNING, progress=40, stage="Drawing frames"
+            ),
+            "Launch film",
+        ),
+        (
+            VideoRender(id=uuid.uuid4(), project_id=uuid.uuid4(), status=JOB_PENDING, progress=0, stage="Queued"),
+            "Event loop",
+        ),
     ]
 
     async def visible(*_args, **_kwargs):
@@ -704,7 +724,9 @@ def test_the_bound_is_the_configured_one(monkeypatch):
 
 
 def test_get_video_jobs_without_ids_lists_what_is_in_flight_at_once(monkeypatch):
-    shot = VideoClip(id=uuid.UUID(CLIP_ID), user_id=USER_ID, status=JOB_RUNNING, progress=30, stage="Generating at the provider")
+    shot = VideoClip(
+        id=uuid.UUID(CLIP_ID), user_id=USER_ID, status=JOB_RUNNING, progress=30, stage="Generating at the provider"
+    )
     waits: list[float] = []
 
     async def in_flight(user_id):

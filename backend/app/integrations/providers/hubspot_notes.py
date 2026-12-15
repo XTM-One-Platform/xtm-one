@@ -17,7 +17,6 @@ from datetime import UTC, datetime
 from typing import Any
 
 import httpx
-
 from app.core.egress import egress_client
 from app.integrations.providers.hubspot_records import parse_hubspot_time
 from app.integrations.providers.hubspot_scope import api_object_type

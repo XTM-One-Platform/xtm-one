@@ -293,7 +293,9 @@ PATH_SOURCES: dict[str, tuple[Source, ...]] = {
             for p, k in _ATTACK_SURFACE
         ),
         # #2642: the inventory as it stands, daily and at the resync of a purge (ctem_inventory_staleness).
-        Source("xtm_one", "pass", "The inventory evaluation finds an asset unseen past the threshold or no longer synced"),
+        Source(
+            "xtm_one", "pass", "The inventory evaluation finds an asset unseen past the threshold or no longer synced"
+        ),
     ),
     "surface_drift": (
         *(Source(p, k, "The attack-surface pass sees an undeclared host or a new port") for p, k in _ATTACK_SURFACE),
@@ -768,10 +770,9 @@ async def note_delivery(provider: str, integration_id: str | None, *, session_fa
     _delivery_written[key] = now
     from datetime import UTC, datetime
 
-    from sqlalchemy.dialects.postgresql import insert as pg_insert
-
     from app.core.database import async_session
     from app.models.ctem_integration_delivery import CtemIntegrationDelivery
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
 
     stamp = datetime.now(UTC)
     statement = pg_insert(CtemIntegrationDelivery).values(
@@ -989,7 +990,11 @@ async def bound_sources(db: AsyncSession, user_id: Any) -> BoundSources:
             profile.evidence_health, await evidence_health.connected_integration_ids(db)
         )
         # #2739: a run-as user who cannot read the integration is the pass's error, with its reason.
-        refusal = await evidence_health.run_as_refusal(db, profile.evidence_health, picked) if state == evidence_health.PASS_ON else None
+        refusal = (
+            await evidence_health.run_as_refusal(db, profile.evidence_health, picked)
+            if state == evidence_health.PASS_ON
+            else None
+        )
         for provider in EVIDENCE_HEALTH_PROVIDERS:
             if refusal and picked in platform.get(provider, set()):
                 from app.services.ctem_platform_sources import error_detail
@@ -1123,9 +1128,12 @@ async def provisioned_pairs(
     to *not_configured* when given, and reads Not configured (#2637)."""
     from app.models.assignment import Assignment
     from app.models.ctem_signal_source import CtemSignalSource
-    from app.services.ctem_platform_sources import error_detail, is_connected, status_of
-    from app.services.openaev_trigger_provisioning import STATE_KEY as OPENAEV_STATE_KEY
-    from app.services.opencti_trigger_provisioning import STATE_KEY as OPENCTI_STATE_KEY
+    from app.services.ctem_platform_sources import (error_detail, is_connected,
+                                                    status_of)
+    from app.services.openaev_trigger_provisioning import \
+        STATE_KEY as OPENAEV_STATE_KEY
+    from app.services.opencti_trigger_provisioning import \
+        STATE_KEY as OPENCTI_STATE_KEY
 
     out: set[tuple[str, str]] = set()
     if not ({provider for provider, _ in PROVISIONED_PAIRS} & set(connected)):

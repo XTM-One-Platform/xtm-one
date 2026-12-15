@@ -46,11 +46,10 @@ from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from app.models.assignment import AssignmentRun
 from sqlalchemy import String, cast, delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
-
-from app.models.assignment import AssignmentRun
 
 logger = logging.getLogger(__name__)
 

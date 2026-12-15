@@ -44,13 +44,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.agents.builtin_fleet_docs import (
-    PIR_DRAFT_VALIDATION_GATE,
-    PIR_DRAFT_VALIDATION_HIGH_GATE,
-    PIR_HUNT_HITS_TRIAGE_GATE,
-)
+from app.agents.builtin_fleet_docs import (PIR_DRAFT_VALIDATION_GATE,
+                                           PIR_DRAFT_VALIDATION_HIGH_GATE,
+                                           PIR_HUNT_HITS_TRIAGE_GATE)
 from app.agents.fleet_opt_in import SEEDED_FLEET_OPT_IN
-from app.agents.gate_answered import INHERIT_SWITCH_FROM_KEY, gate_answered_assignment
+from app.agents.gate_answered import (INHERIT_SWITCH_FROM_KEY,
+                                      gate_answered_assignment)
 from app.services.builtin_tool_wiring import seed_selection
 from app.services.builtin_tools.ctem_settings import INVENTORY_SUMMARY_TOOL
 from app.services.builtin_tools.inventory_query import INVENTORY_QUERY_TOOLS

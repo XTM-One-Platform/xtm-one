@@ -21,9 +21,8 @@ import uuid
 from collections import Counter
 from types import SimpleNamespace
 
-import pytest
-
 import app.core.config as config_module
+import pytest
 from app.core import security_controls
 from app.core.config import Settings
 from app.services import nova_engine, nova_rule_sync
@@ -485,9 +484,7 @@ async def test_a_ceiling_orders_conditions_with_and_without_a_temperature(monkey
     _use_llm(monkeypatch, llm)
     rules = [_Rule(llms=_CONDITIONS[:3], llm_threshold=None), _Rule(llms=_CONDITIONS[:3])]
 
-    await nova_engine._precompute_llm(
-        None, "hello", rules, None, "u1", ask_first={_key(_CONDITIONS[2], None)}
-    )
+    await nova_engine._precompute_llm(None, "hello", rules, None, "u1", ask_first={_key(_CONDITIONS[2], None)})
 
     asked = [(user.split("\n", 1)[0].removeprefix("Condition: "), t) for _s, user, _m, _model, t in llm.requests]
     assert sorted(asked, key=nova_engine._condition_order) == [

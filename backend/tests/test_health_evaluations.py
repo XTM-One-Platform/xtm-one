@@ -14,11 +14,11 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import select
-
 from app.core.config import settings
 from app.services.health import evaluation_tools, identity
-from app.services.health.evaluation_tools import REFUSED, evaluation_tool_refusal
+from app.services.health.evaluation_tools import (REFUSED,
+                                                  evaluation_tool_refusal)
+from sqlalchemy import select
 
 
 class _Db:
@@ -265,7 +265,8 @@ async def test_a_launch_marks_its_evaluation_and_runs_agents_and_flows(monkeypat
 async def test_a_launch_is_refused_before_anything_is_written(case):
     import app.models  # noqa: F401
     from app.models.evaluation import Evaluation
-    from app.services.health.evaluations import HealthEvaluationError, launch_health_evaluation
+    from app.services.health.evaluations import (HealthEvaluationError,
+                                                 launch_health_evaluation)
     from tests.scratch_database import ALL_TABLES, scratch_database
 
     async with (
@@ -304,7 +305,8 @@ async def test_a_launch_is_refused_before_anything_is_written(case):
 )
 async def test_a_comparison_states_its_verdict_or_why_there_is_none(candidate, verdict, reason):
     import app.models  # noqa: F401
-    from app.models.evaluation import Evaluation, EvaluationResult, EvaluationRun
+    from app.models.evaluation import (Evaluation, EvaluationResult,
+                                       EvaluationRun)
     from app.services.health.evaluations import compare_health_runs
     from tests.scratch_database import ALL_TABLES, scratch_database
 
@@ -352,11 +354,9 @@ async def test_a_comparison_states_its_verdict_or_why_there_is_none(candidate, v
 async def test_a_person_s_evaluation_is_never_read_or_compared():
     import app.models  # noqa: F401
     from app.models.evaluation import Evaluation, EvaluationRun
-    from app.services.health.evaluations import (
-        HealthEvaluationError,
-        compare_health_runs,
-        health_evaluation_runs,
-    )
+    from app.services.health.evaluations import (HealthEvaluationError,
+                                                 compare_health_runs,
+                                                 health_evaluation_runs)
     from tests.scratch_database import ALL_TABLES, scratch_database
 
     async with (
@@ -412,11 +412,9 @@ async def test_a_launch_holds_its_reservation_past_its_cycle_and_is_charged_when
     from app.models.health import HealthBudgetMonth, HealthCycle
     from app.services import orchestration_engine
     from app.services.health import budget
-    from app.services.health.evaluations import (
-        ENTRY_TOKENS_ESTIMATE,
-        launch_health_evaluation,
-        settle_health_evaluations,
-    )
+    from app.services.health.evaluations import (ENTRY_TOKENS_ESTIMATE,
+                                                 launch_health_evaluation,
+                                                 settle_health_evaluations)
     from tests.scratch_database import ALL_TABLES, scratch_database
 
     monkeypatch.setattr(orchestration_engine, "notify_orchestration_wake", _no_wake)
@@ -461,12 +459,10 @@ async def test_an_evaluation_past_a_cap_is_stopped_and_reads_budget_reached(monk
     from app.models.health import HealthCycle
     from app.services import orchestration_engine
     from app.services.health import budget
-    from app.services.health.evaluations import (
-        BUDGET_STOP_ERROR,
-        compare_health_runs,
-        launch_health_evaluation,
-        settle_health_evaluations,
-    )
+    from app.services.health.evaluations import (BUDGET_STOP_ERROR,
+                                                 compare_health_runs,
+                                                 launch_health_evaluation,
+                                                 settle_health_evaluations)
     from tests.scratch_database import ALL_TABLES, scratch_database
 
     monkeypatch.setattr(orchestration_engine, "notify_orchestration_wake", _no_wake)

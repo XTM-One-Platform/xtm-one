@@ -24,7 +24,9 @@ never left ``running``.
 from __future__ import annotations
 
 from app.models.orchestration import OrchestrationExecution
-from app.services.orchestration_adapters.base import AdapterContext, AdapterResult, OrchestrationAdapter
+from app.services.orchestration_adapters.base import (AdapterContext,
+                                                      AdapterResult,
+                                                      OrchestrationAdapter)
 
 ADAPTER_NAME = "storage_purge"
 

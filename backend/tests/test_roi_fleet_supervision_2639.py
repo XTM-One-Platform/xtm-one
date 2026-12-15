@@ -21,18 +21,11 @@ from __future__ import annotations
 import uuid
 from datetime import date
 
-from app.services.roi_figures import (
-    BASIS_FLEET_MEMBERS,
-    BASIS_ORGANIZATION,
-    CLASS_AUTOMATION,
-    SCOPE_AGENT,
-    SCOPE_FLEET,
-    SCOPE_ORGANIZATION,
-    LedgerFact,
-    Viewer,
-    compute,
-    compute_subjects,
-)
+from app.services.roi_figures import (BASIS_FLEET_MEMBERS, BASIS_ORGANIZATION,
+                                      CLASS_AUTOMATION, SCOPE_AGENT,
+                                      SCOPE_FLEET, SCOPE_ORGANIZATION,
+                                      LedgerFact, Viewer, compute,
+                                      compute_subjects)
 
 DAY = date(2026, 11, 27)
 FLEET = uuid.UUID(int=100)

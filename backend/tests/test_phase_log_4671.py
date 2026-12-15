@@ -12,7 +12,6 @@ import inspect
 import logging
 
 import pytest
-
 from app.api.v1 import activity, roi
 from app.core.phase_log import PhaseLog
 

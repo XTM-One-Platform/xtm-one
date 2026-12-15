@@ -23,10 +23,10 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.services.vault import (ENTITY_KINDS, REFERENCE_COLUMNS,
+                                reference_fingerprint, scan_stored_references)
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.services.vault import ENTITY_KINDS, REFERENCE_COLUMNS, reference_fingerprint, scan_stored_references
 
 #: How each kind of entity is named in a finding or a drill-down.
 KIND_LABELS = {

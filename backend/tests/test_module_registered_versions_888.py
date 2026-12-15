@@ -15,19 +15,15 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
-
-from app.core.module_versions import (
-    SUPPORTED_MINIMUM,
-    RegisteredVersion,
-    build_commit,
-    parse_version,
-    supported_range_line,
-    version_answer,
-)
-from app.integrations.providers.opencrq import build_tools as build_opencrq_tools
+from app.core.module_versions import (SUPPORTED_MINIMUM, RegisteredVersion,
+                                      build_commit, parse_version,
+                                      supported_range_line, version_answer)
+from app.integrations.providers.opencrq import \
+    build_tools as build_opencrq_tools
 from app.integrations.providers.opencrq import frameworks as opencrq_frameworks
 from app.integrations.providers.opencti import access as opencti_access
-from app.integrations.providers.opencti import build_tools as build_opencti_tools
+from app.integrations.providers.opencti import \
+    build_tools as build_opencti_tools
 from app.tools.base import CallableToolExecutor, ToolCall
 
 HEARTBEAT = datetime(2026, 11, 21, 12, 50, tzinfo=UTC)
@@ -167,7 +163,8 @@ async def test_opencrq_tool_keeps_the_live_value_in_its_quarantine(monkeypatch: 
 @pytest.mark.asyncio
 async def test_openaev_tool_names_the_registered_version(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.integrations.providers.openaev import _common as openaev_common
-    from app.integrations.providers.openaev import build_tools as build_openaev_tools
+    from app.integrations.providers.openaev import \
+        build_tools as build_openaev_tools
 
     class _Resp:
         status_code = 200

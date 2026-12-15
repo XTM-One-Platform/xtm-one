@@ -12,12 +12,8 @@ import inspect
 from types import SimpleNamespace
 
 import pytest
-
-from app.services.hitl_whitelist import (
-    build_approval_gate,
-    gate_off_outcome,
-    resolve_approve_tool_calls,
-)
+from app.services.hitl_whitelist import (build_approval_gate, gate_off_outcome,
+                                         resolve_approve_tool_calls)
 from app.tools.approval import OUTCOME_INSTALL_DEFAULT_OFF
 
 

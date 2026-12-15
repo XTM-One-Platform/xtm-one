@@ -8,22 +8,13 @@ from unittest.mock import patch
 
 import httpx
 import pytest
-
 from app.integrations.providers.github import contents
-from tests.test_github_commit import (
-    _SAFE_REQUEST,
-    API,
-    GRAPHQL,
-    NEW_COMMIT,
-    TIP,
-    FakeGitHub,
-    _commit_tool,
-    _committed_paths,
-    _CountingGitHub,
-)
+from tests.test_github_commit import (_SAFE_REQUEST, API, GRAPHQL, NEW_COMMIT,
+                                      TIP, FakeGitHub, _commit_tool,
+                                      _committed_paths, _CountingGitHub)
 
 #: The text every edited file has on the branch unless a test says otherwise.
-_README = "# App\n\nversion: \"0.4.3\"\nmore: text\n"
+_README = '# App\n\nversion: "0.4.3"\nmore: text\n'
 
 
 class EditingGitHub(FakeGitHub):

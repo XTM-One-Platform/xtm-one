@@ -23,16 +23,15 @@ import contextlib
 import logging
 from datetime import date, timedelta
 
-from fastapi import APIRouter, Depends, Query
-from sqlalchemy import func, literal_column, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import require_admin
 from app.api.v1.helpers import parse_uuid
 from app.core.database import get_db
 from app.models.ai_adoption_metric import AiAdoptionMetric
 from app.models.group import GroupMember
 from app.models.user import User
+from fastapi import APIRouter, Depends, Query
+from sqlalchemy import func, literal_column, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -101,9 +100,7 @@ async def get_ai_adoption_overview(
     prev_start = start - timedelta(days=days)
     group_user_ids = await _group_user_ids(db, group_id)
 
-    total_users = (
-        await db.execute(select(func.count(User.id)).where(User.is_active.is_(True)))
-    ).scalar() or 0
+    total_users = (await db.execute(select(func.count(User.id)).where(User.is_active.is_(True)))).scalar() or 0
     total_metrics = (
         await db.execute(
             _platform_metrics(func.count(AiAdoptionMetric.id), user_ids=group_user_ids).where(

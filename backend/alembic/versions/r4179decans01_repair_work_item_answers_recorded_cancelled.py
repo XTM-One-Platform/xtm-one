@@ -43,7 +43,6 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import sqlalchemy as sa
-
 from alembic import op
 
 revision: str = "r4179decans01"

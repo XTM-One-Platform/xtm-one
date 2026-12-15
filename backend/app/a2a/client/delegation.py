@@ -43,74 +43,38 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 import httpx
-
 from app.a2a.client import breaker, credential_state
-from app.a2a.client.credentials import (
-    CredentialError,
-    forget_token,
-    outbound_headers,
-    sends_instance_identity,
-)
-from app.a2a.client.destinations import (
-    DestinationRefusedError,
-    assert_same_origin,
-    origin_of,
-)
-from app.a2a.client.failures import (
-    CREDENTIAL_CANNOT_MINT,
-    Classification,
-    classify_exception,
-    classify_http_status,
-    durable,
-    refuses_the_named_task,
-)
-from app.a2a.client.registration import (
-    VerdictWriteContendedError,
-    reverify_before_delegating,
-    verdict_is_stale,
-)
-from app.a2a.protocol import (
-    DIALECT_PROTO_V10,
-    TASK_NOT_FOUND,
-    TERMINAL_STATES,
-    TRANSPORT_JSONRPC,
-    TRANSPORT_REST,
-    A2AState,
-    dialect_for,
-    instance_metadata,
-    method_for,
-    normalise_transport,
-    outbound_configuration,
-    outbound_message,
-    outbound_push_field,
-    read_parts,
-    read_send_result,
-    read_state,
-    rest_alternate_prefix,
-    rest_cancel_path,
-    rest_prefix,
-    rest_send_path,
-    rest_task_path,
-)
+from app.a2a.client.credentials import (CredentialError, forget_token,
+                                        outbound_headers,
+                                        sends_instance_identity)
+from app.a2a.client.destinations import (DestinationRefusedError,
+                                         assert_same_origin, origin_of)
+from app.a2a.client.failures import (CREDENTIAL_CANNOT_MINT, Classification,
+                                     classify_exception, classify_http_status,
+                                     durable, refuses_the_named_task)
+from app.a2a.client.registration import (VerdictWriteContendedError,
+                                         reverify_before_delegating,
+                                         verdict_is_stale)
+from app.a2a.protocol import (DIALECT_PROTO_V10, TASK_NOT_FOUND,
+                              TERMINAL_STATES, TRANSPORT_JSONRPC,
+                              TRANSPORT_REST, A2AState, dialect_for,
+                              instance_metadata, method_for,
+                              normalise_transport, outbound_configuration,
+                              outbound_message, outbound_push_field,
+                              read_parts, read_send_result, read_state,
+                              rest_alternate_prefix, rest_cancel_path,
+                              rest_prefix, rest_send_path, rest_task_path)
 from app.core.config import settings as app_settings
-from app.models.a2a import (
-    MECHANISM_ASKED,
-    MECHANISM_CALLED_BACK,
-    OUTCOME_CANCELLED,
-    OUTCOME_COMPLETED,
-    OUTCOME_CONTENT_TYPE_MISMATCH,
-    OUTCOME_CREDENTIAL_REJECTED,
-    OUTCOME_PARTNER_FAILED,
-    OUTCOME_REFUSED_PREFLIGHT,
-    OUTCOME_STILL_RUNNING,
-    OUTCOME_TIMEOUT,
-    OUTCOME_UNREACHABLE,
-    UNUSABLE_CARD_MALFORMED,
-    UNUSABLE_CREDENTIAL_NO_TOKEN,
-    UNUSABLE_NEVER_VERIFIED,
-    USABILITY_UNUSABLE,
-    USABILITY_USABLE,
-)
+from app.models.a2a import (MECHANISM_ASKED, MECHANISM_CALLED_BACK,
+                            OUTCOME_CANCELLED, OUTCOME_COMPLETED,
+                            OUTCOME_CONTENT_TYPE_MISMATCH,
+                            OUTCOME_CREDENTIAL_REJECTED,
+                            OUTCOME_PARTNER_FAILED, OUTCOME_REFUSED_PREFLIGHT,
+                            OUTCOME_STILL_RUNNING, OUTCOME_TIMEOUT,
+                            OUTCOME_UNREACHABLE, UNUSABLE_CARD_MALFORMED,
+                            UNUSABLE_CREDENTIAL_NO_TOKEN,
+                            UNUSABLE_NEVER_VERIFIED, USABILITY_UNUSABLE,
+                            USABILITY_USABLE)
 
 if TYPE_CHECKING:
     from sqlalchemy import Select
@@ -148,9 +112,7 @@ def _connect_timeout_context() -> str:
         import anyio.to_thread
 
         limiter = anyio.to_thread.current_default_thread_limiter()
-        parts.append(
-            f"thread_limiter={limiter.borrowed_tokens}/{limiter.total_tokens}"
-        )
+        parts.append(f"thread_limiter={limiter.borrowed_tokens}/{limiter.total_tokens}")
     except Exception as exc:  # diagnostics only
         parts.append(f"thread_limiter=unknown ({type(exc).__name__})")
     try:
@@ -314,8 +276,7 @@ async def _check_freshness(db, integration, target) -> None:
     if target.usability != USABILITY_USABLE:
         raise PreflightRefusedError(
             target.unusable_reason or UNUSABLE_NEVER_VERIFIED,
-            "Re-verification before delegating failed: "
-            f"{target.last_verification_error or target.unusable_reason}",
+            f"Re-verification before delegating failed: {target.last_verification_error or target.unusable_reason}",
         )
 
 
@@ -355,11 +316,10 @@ async def _chat_available(db: Any) -> bool:
     refused as :data:`OUTCOME_CHAT_STATE_UNREADABLE`, a retryable reason, never
     as ``chat_unavailable``; a switch or licence read as off still is.
     """
-    from sqlalchemy.exc import SQLAlchemyError
-
     from app.api.v1.platform import is_chat_enabled
     from app.core.database import async_session
     from app.services import ai_state
+    from sqlalchemy.exc import SQLAlchemyError
 
     try:
         async with async_session() as own:
@@ -391,9 +351,7 @@ async def preflight(db, integration, target) -> None:
     # so having one IS the direction check. Asking the database again would
     # buy nothing and cost a query on every delegation.
     if target is None:
-        raise PreflightRefusedError(
-            "not_outbound", "This integration does not face outward."
-        )
+        raise PreflightRefusedError("not_outbound", "This integration does not face outward.")
     if target.usability != USABILITY_USABLE:
         reason = target.unusable_reason or UNUSABLE_NEVER_VERIFIED
         detail = f"Registration is {target.usability}."
@@ -404,14 +362,10 @@ async def preflight(db, integration, target) -> None:
     if breaker.is_open(target):
         raise PreflightRefusedError(
             "circuit_open",
-            f"Paused after {target.consecutive_transient_failures} "
-            "consecutive failures.",
+            f"Paused after {target.consecutive_transient_failures} consecutive failures.",
         )
     await _check_freshness(db, integration, target)
-    if (
-        target.accepted_card_fingerprint is not None
-        and target.card_fingerprint != target.accepted_card_fingerprint
-    ):
+    if target.accepted_card_fingerprint is not None and target.card_fingerprint != target.accepted_card_fingerprint:
         raise PreflightRefusedError(
             "card_change_unaccepted",
             "The partner changed its card; accept the change to resume.",
@@ -423,8 +377,7 @@ async def preflight(db, integration, target) -> None:
     if not target.invocation_url:
         raise PreflightRefusedError(
             "endpoint_unknown",
-            "This registration has no recorded invocation endpoint. Use Test "
-            "Connection to re-read the partner's card.",
+            "This registration has no recorded invocation endpoint. Use Test Connection to re-read the partner's card.",
         )
     _check_content_types(target)
 
@@ -456,20 +409,12 @@ def _part_text(part: object) -> str | None:
 
 def _parts_text(container: object) -> list[str]:
     """Every part of one Message or Artifact that renders as text."""
-    return [
-        rendered
-        for part in read_parts(container)
-        if (rendered := _part_text(part))
-    ]
+    return [rendered for part in read_parts(container) if (rendered := _part_text(part))]
 
 
 def _artifact_text(payload: dict) -> list[str]:
     """What the partner PRODUCED: the text of every artifact on a task."""
-    return [
-        rendered
-        for artifact in payload.get("artifacts") or []
-        for rendered in _parts_text(artifact)
-    ]
+    return [rendered for artifact in payload.get("artifacts") or [] for rendered in _parts_text(artifact)]
 
 
 def _status_text(payload: dict) -> list[str]:
@@ -752,14 +697,10 @@ class _Wire:
             # partner does when told nothing, so declining it has to be said.
             configuration = {**(configuration or {}), "returnImmediately": True}
         else:
-            configuration = {
-                k: v for k, v in (configuration or {}).items() if k != "blocking"
-            }
+            configuration = {k: v for k, v in (configuration or {}).items() if k != "blocking"}
         return {**configuration, outbound_push_field(dialect): self.push_config}
 
-    async def submit(
-        self, client, *, text: str, submission_id: str, task_id: str | None = None
-    ) -> _Answer:
+    async def submit(self, client, *, text: str, submission_id: str, task_id: str | None = None) -> _Answer:
         raise NotImplementedError
 
     async def fetch(self, client, task_id: str) -> _Answer:
@@ -792,14 +733,8 @@ class _JsonRpcWire(_Wire):
         result = envelope.get("result")
         return result if isinstance(result, dict) else {}
 
-    async def submit(
-        self, client, *, text: str, submission_id: str, task_id: str | None = None
-    ) -> _Answer:
-        params: dict = {
-            "message": self.message(
-                text, submission_id=submission_id, task_id=task_id
-            )
-        }
+    async def submit(self, client, *, text: str, submission_id: str, task_id: str | None = None) -> _Answer:
+        params: dict = {"message": self.message(text, submission_id=submission_id, task_id=task_id)}
         configuration = self.configuration()
         if configuration:
             params["configuration"] = configuration
@@ -808,11 +743,7 @@ class _JsonRpcWire(_Wire):
         return _Answer(task=task, message=immediate)
 
     async def fetch(self, client, task_id: str) -> _Answer:
-        return _Answer(
-            task=await self._call(
-                client, method_for("get", self.version), {"id": task_id}
-            )
-        )
+        return _Answer(task=await self._call(client, method_for("get", self.version), {"id": task_id}))
 
     async def cancel(self, client, task_id: str) -> None:
         await self._call(client, method_for("cancel", self.version), {"id": task_id})
@@ -889,18 +820,14 @@ class _RestWire(_Wire):
             )
         return _read_body(response)
 
-    async def submit(
-        self, client, *, text: str, submission_id: str, task_id: str | None = None
-    ) -> _Answer:
+    async def submit(self, client, *, text: str, submission_id: str, task_id: str | None = None) -> _Answer:
         body = await self._request(
             client,
             "POST",
             lambda prefix: rest_send_path(self.version, prefix=prefix),
             json_body=_without_none(
                 {
-                    "message": self.message(
-                        text, submission_id=submission_id, task_id=task_id
-                    ),
+                    "message": self.message(text, submission_id=submission_id, task_id=task_id),
                     "configuration": self.configuration(),
                 }
             ),
@@ -1036,9 +963,7 @@ async def _poll_to_outcome(
         payload = answer.task or {}
         state = _task_state(payload)
         if state is None:
-            raise UnrecognisedPartnerStateError(
-                str((payload.get("status") or {}).get("state") or "<absent>")
-            )
+            raise UnrecognisedPartnerStateError(str((payload.get("status") or {}).get("state") or "<absent>"))
         if state in TERMINAL_STATES or state is A2AState.INPUT_REQUIRED:
             return payload
         if last_read:
@@ -1065,8 +990,7 @@ def _log_outcome(integration, target, result) -> None:
     target_id = getattr(target, "id", None)
     if result.outcome == OUTCOME_COMPLETED:
         logger.info(
-            "a2a.client: delegation completed - integration=%s target=%s "
-            "task=%s version=%s",
+            "a2a.client: delegation completed - integration=%s target=%s task=%s version=%s",
             integration_id,
             target_id,
             result.partner_task_id or "-",
@@ -1074,8 +998,7 @@ def _log_outcome(integration, target, result) -> None:
         )
         return
     logger.warning(
-        "a2a.client: delegation %s - integration=%s target=%s task=%s "
-        "reason=%s detail=%s",
+        "a2a.client: delegation %s - integration=%s target=%s task=%s reason=%s detail=%s",
         result.outcome,
         integration_id,
         target_id,
@@ -1085,9 +1008,7 @@ def _log_outcome(integration, target, result) -> None:
     )
 
 
-async def _outstanding_row(
-    db, integration, partner_task_id: str | None, *, calling=None
-):
+async def _outstanding_row(db, integration, partner_task_id: str | None, *, calling=None):
     """The unconcluded row for this exchange, or ``None``.
 
     Keyed on the partner's task id within the integration, which is what a
@@ -1103,9 +1024,8 @@ async def _outstanding_row(
     """
     if not partner_task_id:
         return None
-    from sqlalchemy import select
-
     from app.models.a2a import A2ADelegation
+    from sqlalchemy import select
 
     stmt = select(A2ADelegation).where(
         A2ADelegation.integration_id == integration.id,
@@ -1132,11 +1052,10 @@ def _scoped_to_caller(stmt: Select[Any], calling: object) -> Select[Any]:
     running. Another agent, another user, another conversation's or another
     work item's run still going stays refused.
     """
-    from sqlalchemy import and_, or_, select
-
     from app.models.a2a import A2ADelegation
     from app.models.assignment import AssignmentRun
     from app.services.assignment_engine import TERMINAL_RUN_STATUSES
+    from sqlalchemy import and_, or_, select
 
     user_id = getattr(calling, "user_id", None)
     if user_id is not None:
@@ -1208,8 +1127,16 @@ def _who(
 
 
 async def _publish_pending_row(
-    *, row_id, integration, target, calling, task_id: str, secret: str, version: str,
-    signature_state: str, submitted_at,
+    *,
+    row_id,
+    integration,
+    target,
+    calling,
+    task_id: str,
+    secret: str,
+    version: str,
+    signature_state: str,
+    submitted_at,
 ) -> None:
     """Commit the delegation row as soon as a callback could arrive.
 
@@ -1290,24 +1217,17 @@ async def _release_pending_claim(row_id) -> bool:
     has been acted on at that point, so leaving it set would spawn a collect on
     every later release for as long as the row lived.
     """
-    from sqlalchemy import select, update
-
     from app.core.database import async_session
     from app.models.a2a import A2ADelegation
+    from sqlalchemy import select, update
 
     try:
         async with async_session() as own_db:
             seen = (
-                await own_db.execute(
-                    select(A2ADelegation.callback_seen_at).where(
-                        A2ADelegation.id == row_id
-                    )
-                )
+                await own_db.execute(select(A2ADelegation.callback_seen_at).where(A2ADelegation.id == row_id))
             ).scalar_one_or_none()
             await own_db.execute(
-                update(A2ADelegation)
-                .where(A2ADelegation.id == row_id)
-                .values(callback_claimed_at=None)
+                update(A2ADelegation).where(A2ADelegation.id == row_id).values(callback_claimed_at=None)
             )
             if seen is not None:
                 await own_db.execute(
@@ -1409,9 +1329,7 @@ def _spawn_collect(delegation_id) -> None:
     """Collect a delegation whose partner called while we held the claim."""
     from app.a2a.client.callbacks import act_on_callback
 
-    _bg = asyncio.create_task(
-        act_on_callback(delegation_id, mechanism=MECHANISM_CALLED_BACK)
-    )
+    _bg = asyncio.create_task(act_on_callback(delegation_id, mechanism=MECHANISM_CALLED_BACK))
     _BACKGROUND_COLLECTS.add(_bg)
     _bg.add_done_callback(_BACKGROUND_COLLECTS.discard)
 
@@ -1450,9 +1368,7 @@ async def _record_outstanding(
 
     try:
         async with db.begin_nested():
-            existing = await _outstanding_row(
-                db, integration, result.partner_task_id, calling=calling
-            )
+            existing = await _outstanding_row(db, integration, result.partner_task_id, calling=calling)
             if existing is not None:
                 # Published before the grace poll, and claimed by it. This
                 # attempt has stopped now, so the claim goes back — in its own
@@ -1474,9 +1390,7 @@ async def _record_outstanding(
                         signature_state=result.signature_state,
                     ),
                     mechanism=mechanism,
-                    callback_secret=(
-                        store_secret(callback_secret) if callback_secret else None
-                    ),
+                    callback_secret=(store_secret(callback_secret) if callback_secret else None),
                     continuation_count=result.continuation_count,
                     submitted_at=submitted_at,
                 )
@@ -1523,9 +1437,7 @@ async def _record(db, integration, target, calling, result, *, submitted_at) -> 
 
     try:
         async with db.begin_nested():
-            existing = await _outstanding_row(
-                db, integration, result.partner_task_id, calling=calling
-            )
+            existing = await _outstanding_row(db, integration, result.partner_task_id, calling=calling)
             if existing is not None:
                 # Handed back earlier and now concluded: the same exchange, so
                 # the same row. A second would make one delegation look like
@@ -1600,10 +1512,9 @@ _GONE = "gone"
 
 async def _write_target_now(target_id: Any, changed: dict[str, Any]) -> str:
     """Claim the target row with ``SKIP LOCKED`` in a session of its own and write *changed*."""
-    from sqlalchemy import select
-
     from app.core.database import async_session
     from app.models.a2a import A2AClientTarget
+    from sqlalchemy import select
 
     async with async_session() as own_db:
         row = (
@@ -1629,10 +1540,9 @@ async def _write_target_when_free(target_id: Any, changed: dict[str, Any]) -> No
     Detached from the delegation: the wait is this task's, never the run's.
     Never raises; a write that cannot land loses these counts, logged.
     """
-    from sqlalchemy import select, text
-
     from app.core.database import async_session
     from app.models.a2a import A2AClientTarget
+    from sqlalchemy import select, text
 
     try:
         async with async_session() as own_db:
@@ -1727,9 +1637,7 @@ async def _conclude(
 
     await _commit_target_outcome(target)
     if result.outcome == OUTCOME_REFUSED_PREFLIGHT:
-        a2a_metrics.record_delegation_refused(
-            integration.provider, result.partner_reason or "unknown"
-        )
+        a2a_metrics.record_delegation_refused(integration.provider, result.partner_reason or "unknown")
     else:
         a2a_metrics.record_delegation(integration.provider, result.outcome)
     await _record(db, integration, target, calling, result, submitted_at=submitted_at)
@@ -1814,10 +1722,9 @@ async def _outstanding_rows(
     """
     if run_ref is None and conversation_ref is None and delegation_id is None:
         return []
-    from sqlalchemy import select
-
     from app.models.a2a import A2ADelegation
     from app.models.integration import Integration
+    from sqlalchemy import select
 
     conditions = [
         A2ADelegation.outcome.is_(None),
@@ -1826,9 +1733,7 @@ async def _outstanding_rows(
     if delegation_id is not None:
         conditions.append(A2ADelegation.id == delegation_id)
     else:
-        scope = (
-            A2ADelegation.run_ref if run_ref is not None else A2ADelegation.conversation_ref
-        )
+        scope = A2ADelegation.run_ref if run_ref is not None else A2ADelegation.conversation_ref
         conditions.append(scope == (run_ref if run_ref is not None else conversation_ref))
     if partner_task_id is not None:
         conditions.append(A2ADelegation.partner_task_id == str(partner_task_id))
@@ -1848,9 +1753,7 @@ async def _outstanding_rows(
     )
 
 
-async def outstanding_for_listing(
-    db, *, run_ref=None, conversation_ref=None
-) -> list[dict]:
+async def outstanding_for_listing(db, *, run_ref=None, conversation_ref=None) -> list[dict]:
     """Partner work this run or conversation still has running.
 
     For the background-task list: a delegation is not a ``SubAgentTask``, so
@@ -1864,9 +1767,7 @@ async def outstanding_for_listing(
             "status": "running",
             "submitted_at": row.submitted_at.isoformat() if row.submitted_at else None,
         }
-        for row, integration in await _outstanding_rows(
-            db, run_ref=run_ref, conversation_ref=conversation_ref
-        )
+        for row, integration in await _outstanding_rows(db, run_ref=run_ref, conversation_ref=conversation_ref)
     ]
 
 
@@ -1914,8 +1815,7 @@ async def cancel_outstanding_for(
         told = False
         if target is None:
             logger.warning(
-                "a2a.client: no target left for outstanding task %s; "
-                "concluding it locally",
+                "a2a.client: no target left for outstanding task %s; concluding it locally",
                 row.partner_task_id,
             )
         else:
@@ -1924,8 +1824,7 @@ async def cancel_outstanding_for(
                 told = True
             except Exception:
                 logger.warning(
-                    "a2a.client: could not cancel outstanding task %s at the "
-                    "partner; concluding it locally",
+                    "a2a.client: could not cancel outstanding task %s at the partner; concluding it locally",
                     row.partner_task_id,
                     exc_info=True,
                 )
@@ -1943,9 +1842,7 @@ async def cancel_outstanding_for(
     return CancelOutcome(cancelled=cancelled, concluded=concluded)
 
 
-async def mark_cancel_owed(
-    db, *, run_refs=None, conversation_ref=None, submitted_before=None
-) -> int:
+async def mark_cancel_owed(db, *, run_refs=None, conversation_ref=None, submitted_before=None) -> int:
     """Record that the outstanding partner tasks in scope are owed a cancel.
 
     The partner is told later, off the path that decided (``spawn_run_cancel``
@@ -1961,9 +1858,8 @@ async def mark_cancel_owed(
     ``submitted_before`` leaves out work sent after the decision, as in
     ``cancel_outstanding_for``.
     """
-    from sqlalchemy import update
-
     from app.models.a2a import A2ADelegation
+    from sqlalchemy import update
 
     if run_refs is not None:
         refs = [r for r in run_refs if r is not None]
@@ -2013,13 +1909,10 @@ async def _target_for(db, target_id):
     """The registration an outstanding delegation was sent under, or ``None``."""
     if target_id is None:
         return None
+    from app.models.a2a import A2AClientTarget
     from sqlalchemy import select
 
-    from app.models.a2a import A2AClientTarget
-
-    return (
-        await db.execute(select(A2AClientTarget).where(A2AClientTarget.id == target_id))
-    ).scalar_one_or_none()
+    return (await db.execute(select(A2AClientTarget).where(A2AClientTarget.id == target_id))).scalar_one_or_none()
 
 
 async def _sibling_owner_run(db: Any, integration: Any, target: Any, calling: Any, task_id: str) -> uuid.UUID | None:
@@ -2031,9 +1924,8 @@ async def _sibling_owner_run(db: Any, integration: Any, target: Any, calling: An
     agent or user owns. ``None`` when there is no such run or it cannot be
     read: the refusal then stays generic.
     """
-    from sqlalchemy import select
-
     from app.models.a2a import A2ADelegation
+    from sqlalchemy import select
 
     agent_id = getattr(calling, "agent_id", None)
     user_id = getattr(calling, "user_id", None)
@@ -2096,9 +1988,8 @@ async def _resolve_owned_prefix(db: Any, integration: Any, target: Any, calling:
     """
     if len(task_id) < _TASK_ID_PREFIX_MIN:
         return None
-    from sqlalchemy import select
-
     from app.models.a2a import A2ADelegation
+    from sqlalchemy import select
 
     stmt = select(A2ADelegation.partner_task_id).where(
         A2ADelegation.integration_id == integration.id,
@@ -2125,9 +2016,8 @@ async def _may_continue(db, integration, target, calling, task_id: str) -> bool:
     the same agent and user may also collect a task whose starting run has
     ended (``_scoped_to_caller``, #12079).
     """
-    from sqlalchemy import select
-
     from app.models.a2a import A2ADelegation
+    from sqlalchemy import select
 
     stmt = select(A2ADelegation.id).where(
         A2ADelegation.integration_id == integration.id,
@@ -2168,9 +2058,8 @@ async def _recorded_conclusion(
     ``circuit_open``): the partner's task may still be running or finished, so
     the collect goes to the partner again.
     """
-    from sqlalchemy import select
-
     from app.models.a2a import A2ADelegation
+    from sqlalchemy import select
 
     stmt = select(A2ADelegation).where(
         A2ADelegation.integration_id == integration.id,
@@ -2236,9 +2125,7 @@ async def delegate(
         # it is: a pre-flight refusal of a collect — the circuit opening, a
         # verdict going stale — has to be able to conclude the row it was
         # collecting, and it cannot do that without knowing the id is ours.
-        continuation_owned = await _may_continue(
-            db, integration, target, calling, continue_task_id
-        )
+        continuation_owned = await _may_continue(db, integration, target, calling, continue_task_id)
         if not continuation_owned:
             # #978: a unique prefix of the caller's own task id names it.
             resolved = await _resolve_owned_prefix(db, integration, target, calling, continue_task_id)
@@ -2320,11 +2207,7 @@ async def delegate(
     # ``is None``, not ``or``: zero is a legitimate bound — hand back at once,
     # no grace — and would otherwise restore the full ceiling on exactly the
     # collect this argument exists to shorten.
-    ceiling = (
-        app_settings.a2a_client_delegation_ceiling_seconds
-        if ceiling_seconds is None
-        else ceiling_seconds
-    )
+    ceiling = app_settings.a2a_client_delegation_ceiling_seconds if ceiling_seconds is None else ceiling_seconds
     deadline = asyncio.get_running_loop().time() + ceiling
     task_id = continue_task_id
 
@@ -2365,10 +2248,7 @@ async def delegate(
             breaker.record_failure(target, classify_exception(exc))
             unreachable = DelegationResult(
                 outcome=OUTCOME_UNREACHABLE,
-                detail=(
-                    "Could not mint a token for this partner — "
-                    f"{type(exc).__name__}: {exc}"
-                ),
+                detail=(f"Could not mint a token for this partner — {type(exc).__name__}: {exc}"),
                 protocol_version=version,
                 signature_state=signature_state,
             )
@@ -2480,11 +2360,7 @@ async def delegate(
                     wire,
                     task_id=task_id,
                     deadline=deadline,
-                    grace=(
-                        app_settings.a2a_client_grace_seconds
-                        if callback_secret
-                        else None
-                    ),
+                    grace=(app_settings.a2a_client_grace_seconds if callback_secret else None),
                     # Evidence the task exists, which is what separates "the
                     # partner has not finished" from "there may be nothing
                     # there". A submission returned the id; a collect owns the
@@ -2524,11 +2400,7 @@ async def delegate(
                     continuation_count=1 if continue_task_id else 0,
                 )
                 return await conclude(done)
-            outcome = (
-                OUTCOME_CANCELLED
-                if state is A2AState.CANCELED
-                else OUTCOME_PARTNER_FAILED
-            )
+            outcome = OUTCOME_CANCELLED if state is A2AState.CANCELED else OUTCOME_PARTNER_FAILED
             result = DelegationResult(
                 outcome=outcome,
                 partner_reason=_terminal_reason(payload),
@@ -2580,10 +2452,7 @@ async def delegate(
             result = DelegationResult(
                 outcome=OUTCOME_PARTNER_FAILED,
                 partner_reason=str(exc) or None,
-                detail=(
-                    "Partner reported an unrecognised task state — one no "
-                    "supported A2A version defines."
-                ),
+                detail=("Partner reported an unrecognised task state — one no supported A2A version defines."),
                 partner_task_id=task_id,
                 protocol_version=version,
                 signature_state=signature_state,
@@ -2612,11 +2481,7 @@ async def delegate(
                     target.unusable_reason = exc.classification.reason
                 if exc.status in (401, 403):
                     forget_token(integration)
-                outcome = (
-                    OUTCOME_CREDENTIAL_REJECTED
-                    if exc.status in (401, 403)
-                    else OUTCOME_UNREACHABLE
-                )
+                outcome = OUTCOME_CREDENTIAL_REJECTED if exc.status in (401, 403) else OUTCOME_UNREACHABLE
                 result = DelegationResult(
                     outcome=outcome,
                     partner_reason=exc.partner_said or None,
@@ -2652,9 +2517,7 @@ async def delegate(
                 calling,
                 running,
                 submitted_at=submitted_at,
-                mechanism=(
-                    MECHANISM_CALLED_BACK if callback_secret else MECHANISM_ASKED
-                ),
+                mechanism=(MECHANISM_CALLED_BACK if callback_secret else MECHANISM_ASKED),
                 row_id=delegation_id,
                 callback_secret=callback_secret,
             )
@@ -2732,17 +2595,13 @@ async def cancel(integration, target, task_id: str) -> None:
         )
         return
     version = target.agreed_protocol_version or ""
-    async with httpx.AsyncClient(
-        timeout=_CANCEL_TIMEOUT_SECONDS, follow_redirects=False
-    ) as client:
+    async with httpx.AsyncClient(timeout=_CANCEL_TIMEOUT_SECONDS, follow_redirects=False) as client:
         try:
             headers = await outbound_headers(integration, client)
         except Exception:
             # Best effort, like the cancel itself: the partner's own timeouts
             # retire the task, and the run teardown must not fail over it.
-            logger.info(
-                "a2a.client: could not mint a token to cancel task %s", task_id
-            )
+            logger.info("a2a.client: could not mint a token to cancel task %s", task_id)
             return
         headers["A2A-Version"] = version
         await _cancel_at_partner(

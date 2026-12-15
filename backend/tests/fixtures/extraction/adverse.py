@@ -128,10 +128,5 @@ def expanding_payload(keys: int, per_key: int) -> str:
     back under the bound — which is the case a final-only check would miss.
     """
     return json.dumps(
-        {
-            f"file{k}.pdf": {
-                "predictions": {f"T{k:04d}.{i:03d}": 0.5 for i in range(per_key)}
-            }
-            for k in range(keys)
-        }
+        {f"file{k}.pdf": {"predictions": {f"T{k:04d}.{i:03d}": 0.5 for i in range(per_key)}} for k in range(keys)}
     )

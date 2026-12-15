@@ -52,10 +52,9 @@ from . import agent_builder as _builder
 from ._shared import _platform_label, logger
 
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.models.user import User
     from app.models.workspace import Workspace
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 #: The most conversations one call moves, and the most it lists.
 MAX_CONVERSATIONS_PER_CALL = 50
@@ -135,9 +134,7 @@ def _held_with(conversation, agents: dict) -> str:
     agent, the agent a deletion took from it, the object it is about."""
     current = agents.get(conversation.agent_id) if conversation.agent_id else None
     deleted = agents.get(conversation.deleted_agent_id) if conversation.deleted_agent_id else None
-    gone = (
-        f"{_shown_name(deleted.name)} (deleted agent `{conversation.deleted_agent_id}`)" if deleted else None
-    )
+    gone = f"{_shown_name(deleted.name)} (deleted agent `{conversation.deleted_agent_id}`)" if deleted else None
     if conversation.agent_id is None:
         held = f"agent: {gone}" if gone else "agent: General Assistant"
     else:
@@ -158,8 +155,7 @@ def _contents_line(counts: dict[str, int] | None) -> str:
     parts = [
         f"conversations: {counts.get('conversations', 0)}",
         f"knowledge bases: {counts.get('knowledge_bases', 0)}",
-        f"open work items: {open_items}"
-        + (f" (of {work_items})" if work_items != open_items else ""),
+        f"open work items: {open_items}" + (f" (of {work_items})" if work_items != open_items else ""),
         f"shared-state entries: {counts.get('shared_states', 0)}",
     ]
     if counts.get("worksets"):
@@ -208,8 +204,7 @@ def build_workspace_tools(
         rows = await _workspaces_named(_db, user, group_ids, ref.casefold())
         if not rows:
             return None, (
-                f"No workspace named '{ref[:_NAME_MAX]}'. Call `list_workspaces` "
-                "to see the workspaces you can use."
+                f"No workspace named '{ref[:_NAME_MAX]}'. Call `list_workspaces` to see the workspaces you can use."
             )
         if len(rows) > 1:
             own = [w for w in rows if w.user_id == user.id]
@@ -217,18 +212,17 @@ def build_workspace_tools(
                 return own[0].id, None
             listed = ", ".join(f"`{w.id}`" for w in rows[:10])
             return None, (
-                f"Several workspaces are named '{ref[:_NAME_MAX]}': {listed}. "
-                "Name the one you mean by its id."
+                f"Several workspaces are named '{ref[:_NAME_MAX]}': {listed}. Name the one you mean by its id."
             )
         return rows[0].id, None
 
     async def _visible_workspace(
         _db: AsyncSession, user, group_ids: list[str], workspace_uuid: uuid.UUID
     ) -> Workspace | None:
-        from sqlalchemy import select
-
-        from app.api.v1.helpers import agent_tool_admin_bypass, user_visible_filter
+        from app.api.v1.helpers import (agent_tool_admin_bypass,
+                                        user_visible_filter)
         from app.models.workspace import Workspace
+        from sqlalchemy import select
 
         return (
             await _db.execute(
@@ -244,14 +238,11 @@ def build_workspace_tools(
             )
         ).scalar_one_or_none()
 
-    async def _workspaces_named(
-        _db: AsyncSession, user, group_ids: list[str], folded: str
-    ) -> list[Workspace]:
+    async def _workspaces_named(_db: AsyncSession, user, group_ids: list[str], folded: str) -> list[Workspace]:
         """The workspaces the caller sees (three tiers) whose name or slug is *folded*."""
-        from sqlalchemy import func, or_, select
-
         from app.api.v1.helpers import user_visible_filter
         from app.models.workspace import Workspace
+        from sqlalchemy import func, or_, select
 
         return list(
             (
@@ -309,9 +300,8 @@ def build_workspace_tools(
 
     async def _current_workspace_id(_db: AsyncSession, uid: uuid.UUID) -> uuid.UUID | None:
         """Where the conversation of this turn is filed, if it is the caller's."""
-        from sqlalchemy import select
-
         from app.models.chat import Conversation
+        from sqlalchemy import select
 
         if current_conversation is None:
             return None
@@ -327,17 +317,14 @@ def build_workspace_tools(
     # ── list_workspaces ───────────────────────────────────────────────
 
     async def _list_workspaces(include_archived: object = False) -> str:
-        from sqlalchemy import select
-
-        from app.api.v1.helpers import (
-            can_manage,
-            get_user_group_ids,
-            resolve_owner_names,
-            user_visible_filter,
-        )
+        from app.api.v1.helpers import (can_manage, get_user_group_ids,
+                                        resolve_owner_names,
+                                        user_visible_filter)
         from app.core.database import async_session as _session
         from app.models.workspace import Workspace
-        from app.services.workspaces import ensure_default_workspace, load_workspace_contents
+        from app.services.workspaces import (ensure_default_workspace,
+                                             load_workspace_contents)
+        from sqlalchemy import select
 
         uid = _caller_id()
         if uid is None:
@@ -356,9 +343,7 @@ def build_workspace_tools(
             group_ids = await get_user_group_ids(_db, uid)
             # The three tiers for admins too, as the library list:
             # an admin bypass would list one "General" per account.
-            query = select(Workspace).where(
-                user_visible_filter(Workspace, uid, group_ids, is_admin=False)
-            )
+            query = select(Workspace).where(user_visible_filter(Workspace, uid, group_ids, is_admin=False))
             if not include_archived:
                 query = query.where(Workspace.is_archived.is_(False))
             query = query.order_by(Workspace.is_default.desc(), Workspace.name.asc())
@@ -391,20 +376,14 @@ def build_workspace_tools(
     # ── get_workspace ─────────────────────────────────────────────────
 
     async def _get_workspace(workspace_id: str) -> str:
-        from sqlalchemy import select
-
-        from app.api.v1.helpers import (
-            agent_tool_admin_bypass,
-            can_manage,
-            get_user_group_ids,
-            resolve_owner_names,
-        )
+        from app.api.v1.helpers import (agent_tool_admin_bypass, can_manage,
+                                        get_user_group_ids,
+                                        resolve_owner_names)
         from app.core.database import async_session as _session
         from app.models.chat import Conversation
-        from app.services.workspaces import (
-            load_workspace_contents,
-            visible_bound_knowledge_bases,
-        )
+        from app.services.workspaces import (load_workspace_contents,
+                                             visible_bound_knowledge_bases)
+        from sqlalchemy import select
 
         uid = _caller_id()
         if uid is None:
@@ -423,9 +402,7 @@ def build_workspace_tools(
             counts = (await load_workspace_contents(_db, [w], user_id=uid)).get(str(w.id))
             owner = (await resolve_owner_names(_db, [w])).get(str(w.user_id)) if w.user_id else None
             manageable = can_manage(user, w, group_ids)
-            kbs = await visible_bound_knowledge_bases(
-                _db, w, uid, group_ids, is_admin=agent_tool_admin_bypass(user)
-            )
+            kbs = await visible_bound_knowledge_bases(_db, w, uid, group_ids, is_admin=agent_tool_admin_bypass(user))
             recent = list(
                 (
                     await _db.execute(
@@ -444,8 +421,7 @@ def build_workspace_tools(
             filed_in = await _current_workspace_id(_db, uid)
 
             parts = [
-                f"**{w.name}**"
-                + _flags(w, manageable=manageable, owner_name=owner, uid=uid),
+                f"**{w.name}**" + _flags(w, manageable=manageable, owner_name=owner, uid=uid),
                 f"  • ID: `{w.id}`",
                 f"  • Slug: {w.slug}",
                 f"  • Description: {w.description or 'None'}",
@@ -464,13 +440,8 @@ def build_workspace_tools(
                 parts.append("No knowledge base you can see is bound to it.")
             parts.append("")
             if recent:
-                parts.append(
-                    f"Your most recent conversations filed here (up to {_RECENT_CONVERSATIONS_SHOWN}):"
-                )
-                parts.extend(
-                    f"  • {c.title} (id: `{c.id}`, updated {c.updated_at:%Y-%m-%d})"
-                    for c in recent
-                )
+                parts.append(f"Your most recent conversations filed here (up to {_RECENT_CONVERSATIONS_SHOWN}):")
+                parts.extend(f"  • {c.title} (id: `{c.id}`, updated {c.updated_at:%Y-%m-%d})" for c in recent)
             else:
                 parts.append("None of your conversations is filed here.")
             return "\n".join(parts)
@@ -555,7 +526,8 @@ def build_workspace_tools(
         from app.api.v1.helpers import get_user_group_ids
         from app.core.database import async_session as _session
         from app.models.workspace import WORKSPACE_DEFAULT_ICON
-        from app.services.workspaces import WorkspaceActionRefusedError, set_workspace_archived
+        from app.services.workspaces import (WorkspaceActionRefusedError,
+                                             set_workspace_archived)
 
         uid = _caller_id()
         if uid is None:
@@ -571,9 +543,7 @@ def build_workspace_tools(
             if user is None:
                 return "User not found."
             group_ids = await get_user_group_ids(_db, uid)
-            workspace, err = await _manageable_workspace(
-                _db, user, group_ids, workspace_id, action="edit"
-            )
+            workspace, err = await _manageable_workspace(_db, user, group_ids, workspace_id, action="edit")
             if err is not None or workspace is None:
                 return err or "Workspace not found."
 
@@ -647,15 +617,12 @@ def build_workspace_tools(
         _db: AsyncSession, user: User, workspace: Workspace, company: bool
     ) -> str | None:
         """Toggle *workspace* company-managed as `PUT /workspaces/{id}` does; a refusal text, else None (#398)."""
-        from sqlalchemy import func, select
-
         from app.api.v1.helpers import handle_company_managed_toggle
         from app.models.fleet import Fleet
-        from app.services.workspaces import (
-            WorkspaceActionRefusedError,
-            ensure_can_be_company_managed,
-            lock_workspace_for_hosting,
-        )
+        from app.services.workspaces import (WorkspaceActionRefusedError,
+                                             ensure_can_be_company_managed,
+                                             lock_workspace_for_hosting)
+        from sqlalchemy import func, select
 
         if not user.is_admin:
             return "Only admins can change whether a workspace is company-managed."
@@ -693,7 +660,8 @@ def build_workspace_tools(
     async def _delete_workspace(workspace_id: str) -> str:
         from app.api.v1.helpers import get_user_group_ids
         from app.core.database import async_session as _session
-        from app.services.workspaces import WorkspaceActionRefusedError, remove_workspace
+        from app.services.workspaces import (WorkspaceActionRefusedError,
+                                             remove_workspace)
 
         uid = _caller_id()
         if uid is None:
@@ -703,9 +671,7 @@ def build_workspace_tools(
             if user is None:
                 return "User not found."
             group_ids = await get_user_group_ids(_db, uid)
-            workspace, err = await _manageable_workspace(
-                _db, user, group_ids, workspace_id, action="delete"
-            )
+            workspace, err = await _manageable_workspace(_db, user, group_ids, workspace_id, action="delete")
             if err is not None or workspace is None:
                 return err or "Workspace not found."
             name = workspace.name
@@ -733,8 +699,7 @@ def build_workspace_tools(
             lines = [f"Workspace **{name}** has been deleted."]
             if deletion.conversations_unfiled:
                 lines.append(
-                    f"  • {deletion.conversations_unfiled} conversation(s) filed in it "
-                    "are now in no workspace."
+                    f"  • {deletion.conversations_unfiled} conversation(s) filed in it are now in no workspace."
                 )
             if deletion.worksets_purged:
                 lines.append(f"  • {deletion.worksets_purged} workset(s) purged.")
@@ -744,8 +709,7 @@ def build_workspace_tools(
                     f"({deletion.knowledge_documents_deleted} document(s))."
                 )
             lines.append(
-                "  • Knowledge bases bound to it and skills linked to it were not "
-                "touched; only the links went."
+                "  • Knowledge bases bound to it and skills linked to it were not touched; only the links went."
             )
             return "\n".join(lines)
 
@@ -754,7 +718,8 @@ def build_workspace_tools(
     async def _set_default_workspace(workspace_id: str) -> str:
         from app.api.v1.helpers import get_user_group_ids
         from app.core.database import async_session as _session
-        from app.services.workspaces import WorkspaceActionRefusedError, make_default_workspace
+        from app.services.workspaces import (WorkspaceActionRefusedError,
+                                             make_default_workspace)
 
         uid = _caller_id()
         if uid is None:
@@ -766,9 +731,7 @@ def build_workspace_tools(
             group_ids = await get_user_group_ids(_db, uid)
             # Locked like `POST /workspaces/{id}/default`: the company-managed
             # rule is checked against the row as stored.
-            workspace, err = await _manageable_workspace(
-                _db, user, group_ids, workspace_id, action="edit", lock=True
-            )
+            workspace, err = await _manageable_workspace(_db, user, group_ids, workspace_id, action="edit", lock=True)
             if err is not None or workspace is None:
                 return err or "Workspace not found."
             try:
@@ -799,13 +762,12 @@ def build_workspace_tools(
         add_knowledge_base_ids: str = "",
         remove_knowledge_base_ids: str = "",
     ) -> str:
-        from app.api.v1.helpers import agent_tool_admin_bypass, get_user_group_ids
+        from app.api.v1.helpers import (agent_tool_admin_bypass,
+                                        get_user_group_ids)
         from app.core.database import async_session as _session
-        from app.services.workspaces import (
-            WorkspaceActionRefusedError,
-            rebind_workspace_knowledge_bases,
-            visible_bound_knowledge_bases,
-        )
+        from app.services.workspaces import (WorkspaceActionRefusedError,
+                                             rebind_workspace_knowledge_bases,
+                                             visible_bound_knowledge_bases)
 
         uid = _caller_id()
         if uid is None:
@@ -817,10 +779,7 @@ def build_workspace_tools(
         if err:
             return err
         if not add and not remove:
-            return (
-                "Name the knowledge bases to bind (add_knowledge_base_ids) or unbind "
-                "(remove_knowledge_base_ids)."
-            )
+            return "Name the knowledge bases to bind (add_knowledge_base_ids) or unbind (remove_knowledge_base_ids)."
         if set(add) & set(remove):
             return "The same knowledge base cannot be both added and removed."
         async with _session() as _db:
@@ -828,9 +787,7 @@ def build_workspace_tools(
             if user is None:
                 return "User not found."
             group_ids = await get_user_group_ids(_db, uid)
-            workspace, err = await _manageable_workspace(
-                _db, user, group_ids, workspace_id, action="edit"
-            )
+            workspace, err = await _manageable_workspace(_db, user, group_ids, workspace_id, action="edit")
             if err is not None or workspace is None:
                 return err or "Workspace not found."
             is_admin = agent_tool_admin_bypass(user)
@@ -865,22 +822,15 @@ def build_workspace_tools(
                 )
                 await _db.rollback()
                 return "Failed to update the workspace's knowledge bases. Please try again."
-            bound = await visible_bound_knowledge_bases(
-                _db, workspace, uid, group_ids, is_admin=is_admin
-            )
-            lines = [
-                f"Workspace **{workspace.name}**: {len(added)} knowledge base(s) bound, "
-                f"{len(removed)} unbound."
-            ]
+            bound = await visible_bound_knowledge_bases(_db, workspace, uid, group_ids, is_admin=is_admin)
+            lines = [f"Workspace **{workspace.name}**: {len(added)} knowledge base(s) bound, {len(removed)} unbound."]
             not_removed = set(remove) - removed
             if not_removed:
                 lines.append(
                     "  • Not bound to it, or not visible to you (nothing removed): "
                     + ", ".join(f"`{k}`" for k in sorted(str(k) for k in not_removed))
                 )
-            lines.append(
-                "Now bound: " + (", ".join(f"{kb.name} (`{kb.id}`)" for kb in bound) or "none")
-            )
+            lines.append("Now bound: " + (", ".join(f"{kb.name} (`{kb.id}`)" for kb in bound) or "none"))
             return "\n".join(lines)
 
     # ── list_conversations ────────────────────────────────────────────
@@ -888,13 +838,12 @@ def build_workspace_tools(
     async def _agents_named(_db: AsyncSession, uid: uuid.UUID, ref: str) -> list[uuid.UUID]:
         """The agents *ref* names among those the caller's own conversations were held
         with: an id, or a name the agent bears or bore when it was deleted."""
-        from sqlalchemy import select, union
-
         from app.api.v1.users import escape_like
         from app.models.agent import Agent
         from app.models.agent_tombstone import AgentTombstone
         from app.models.chat import Conversation
         from app.models.llm_trace import LLMTrace
+        from sqlalchemy import select, union
 
         parsed = safe_uuid(ref)
         if parsed is not None:
@@ -924,10 +873,9 @@ def build_workspace_tools(
     def _held_with_clause(uid: uuid.UUID, agent_ids: list[uuid.UUID]):
         """The caller's conversations those agents were held with, or answered in
         (a mention, a transfer: their traces, while kept)."""
-        from sqlalchemy import or_, select
-
         from app.models.chat import Conversation
         from app.models.llm_trace import LLMTrace
+        from sqlalchemy import or_, select
 
         return or_(
             Conversation.agent_id.in_(agent_ids),
@@ -944,10 +892,9 @@ def build_workspace_tools(
 
     def _carries_clause(text: str):
         """The conversations whose messages carry *text* (an id, a marker's opening)."""
-        from sqlalchemy import or_, select
-
         from app.api.v1.users import escape_like
         from app.models.chat import Conversation, Message
+        from sqlalchemy import or_, select
 
         pattern = f"%{escape_like(text)}%"
         return (
@@ -973,8 +920,6 @@ def build_workspace_tools(
         object_id: str = "",
         object_type: str = "",
     ) -> str:
-        from sqlalchemy import false, or_, select
-
         from app.api.v1.helpers import get_user_group_ids, user_visible_filter
         from app.api.v1.users import escape_like
         from app.channels.base import ARTIFACT_MARKER_OPENINGS
@@ -982,6 +927,7 @@ def build_workspace_tools(
         from app.models.chat import Conversation
         from app.models.workspace import Workspace
         from app.services.conversation_continuity import agent_labels
+        from sqlalchemy import false, or_, select
 
         uid = _caller_id()
         if uid is None:
@@ -1018,9 +964,7 @@ def build_workspace_tools(
                 Conversation.is_archived == archived,
             )
             if (workspace_id or "").strip():
-                workspace_uuid, err = await _resolve_workspace_id(
-                    _db, user, group_ids, workspace_id
-                )
+                workspace_uuid, err = await _resolve_workspace_id(_db, user, group_ids, workspace_id)
                 if err is not None or workspace_uuid is None:
                     return err or "workspace_id is required."
                 # An id answers like a name: a workspace the caller no longer
@@ -1034,16 +978,11 @@ def build_workspace_tools(
             elif unfiled_only:
                 query = query.where(Conversation.workspace_id.is_(None))
             if (search or "").strip():
-                query = query.where(
-                    Conversation.title.ilike(f"%{escape_like(search.strip())}%", escape="\\")
-                )
+                query = query.where(Conversation.title.ilike(f"%{escape_like(search.strip())}%", escape="\\"))
             if (agent or "").strip():
                 agent_ids = await _agents_named(_db, uid, agent.strip())
                 if not agent_ids:
-                    return (
-                        f"None of your conversations was held with an agent named "
-                        f"'{_shown_name(agent)}'."
-                    )
+                    return f"None of your conversations was held with an agent named '{_shown_name(agent)}'."
                 query = query.where(_held_with_clause(uid, agent_ids))
             if object_uuid is not None:
                 query = query.where(
@@ -1060,13 +999,7 @@ def build_workspace_tools(
                 }.get(kind, false())
                 query = query.where(or_(bound, _carries_clause(ARTIFACT_MARKER_OPENINGS[kind])))
             conversations = list(
-                (
-                    await _db.execute(
-                        query.order_by(Conversation.updated_at.desc()).limit(limit + 1)
-                    )
-                )
-                .scalars()
-                .all()
+                (await _db.execute(query.order_by(Conversation.updated_at.desc()).limit(limit + 1))).scalars().all()
             )
             more = len(conversations) > limit
             conversations = conversations[:limit]
@@ -1087,9 +1020,7 @@ def build_workspace_tools(
                 if workspace_ids
                 else {}
             )
-            agents = await agent_labels(
-                _db, {a for c in conversations for a in (c.agent_id, c.deleted_agent_id)}
-            )
+            agents = await agent_labels(_db, {a for c in conversations for a in (c.agent_id, c.deleted_agent_id)})
             parts = [f"{len(conversations)} of your conversation(s), most recent first:"]
             for c in conversations:
                 if c.workspace_id is None:
@@ -1118,16 +1049,13 @@ def build_workspace_tools(
         workspace_id: str | None,
         conversation_ids: str = "",
     ) -> str:
-        from sqlalchemy import select
-
         from app.api.v1.helpers import get_user_group_ids
         from app.core.database import async_session as _session
         from app.models.chat import Conversation
         from app.services.workspaces import (
             WorkspaceActionRefusedError,
-            ensure_workspace_accepts_conversations,
-            workspace_reaches_others,
-        )
+            ensure_workspace_accepts_conversations, workspace_reaches_others)
+        from sqlalchemy import select
 
         uid = _caller_id()
         if uid is None:
@@ -1147,16 +1075,10 @@ def build_workspace_tools(
                 wanted.append(parsed)
         if not wanted:
             if current_conversation is None:
-                return (
-                    "Name the conversations to move (conversation_ids): this call runs "
-                    "outside a conversation."
-                )
+                return "Name the conversations to move (conversation_ids): this call runs outside a conversation."
             wanted = [current_conversation]
         if len(wanted) > MAX_CONVERSATIONS_PER_CALL:
-            return (
-                f"At most {MAX_CONVERSATIONS_PER_CALL} conversations per call "
-                f"({len(wanted)} named)."
-            )
+            return f"At most {MAX_CONVERSATIONS_PER_CALL} conversations per call ({len(wanted)} named)."
 
         async with _session() as _db:
             user = await _caller(_db, uid)
@@ -1183,9 +1105,7 @@ def build_workspace_tools(
                 # Filing takes the MANAGE right, as on REST: a filed thread
                 # works in the workspace's coordination scope, which a
                 # read_only grantee may not write to.
-                target, err = await _manageable_workspace(
-                    _db, user, group_ids, workspace_id, action="use"
-                )
+                target, err = await _manageable_workspace(_db, user, group_ids, workspace_id, action="use")
                 if err is not None or target is None:
                     return err or "Workspace not found."
                 try:
@@ -1250,9 +1170,7 @@ def build_workspace_tools(
                 try:
                     await _db.commit()
                 except Exception:
-                    logger.exception(
-                        "Agent builder move_conversations_to_workspace failed for user %s", uid
-                    )
+                    logger.exception("Agent builder move_conversations_to_workspace failed for user %s", uid)
                     await _db.rollback()
                     return "Failed to move the conversation(s). Please try again."
 
@@ -1273,8 +1191,7 @@ def build_workspace_tools(
                     "This conversation's move takes effect from the next message: agents "
                     "then work with "
                     + (
-                        "this workspace's instructions, sources, skills, shared state and "
-                        "work items."
+                        "this workspace's instructions, sources, skills, shared state and work items."
                         if target is not None
                         else "no workspace's shared state or work items."
                     )
@@ -1283,9 +1200,7 @@ def build_workspace_tools(
 
     # ── Definitions ───────────────────────────────────────────────────
 
-    workspace_ref = (
-        "The workspace's id (from list_workspaces), or its exact name."
-    )
+    workspace_ref = "The workspace's id (from list_workspaces), or its exact name."
     about = (
         f"{platform} workspaces are the platform's own named environments that "
         "group a person's conversations, the knowledge bases bound to them and "
@@ -1556,6 +1471,7 @@ def build_workspace_tools(
             source=_source(),
         ),
     ]
+
     async def _file_this_conversation(workspace_id: str = "") -> str:
         """File the conversation the turn runs in (spec 032 FR-027b).
 
@@ -1564,11 +1480,10 @@ def build_workspace_tools(
         channel thread, which never works with a workspace (FR-027c): filing it
         would promise a knowledge and a search it never gets.
         """
-        from sqlalchemy import select
-
         from app.core.database import async_session as _session
         from app.models.chat import Conversation
         from app.services.workspace_knowledge import private_thread_clause
+        from sqlalchemy import select
 
         uid = _caller_id()
         if uid is None:

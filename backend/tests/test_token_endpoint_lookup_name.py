@@ -24,17 +24,14 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-from fastapi import HTTPException
-
 from app.api.v1 import helpers as api_helpers
 from app.core import config
 from app.core.security import encrypt_value
 from app.integrations import token_endpoint
-from app.integrations.token_endpoint import (
-    TokenEndpointRefusedError,
-    assert_token_endpoint_allowed,
-)
+from app.integrations.token_endpoint import (TokenEndpointRefusedError,
+                                             assert_token_endpoint_allowed)
 from app.services import token_refresh
+from fastapi import HTTPException
 
 UNENCODABLE_HOSTS = ["idp..example", f"{'a' * 64}.example"]
 

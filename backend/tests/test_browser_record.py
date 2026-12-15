@@ -12,7 +12,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-
 from app.services import browser_tool
 from app.services.builtin_tools import build_browser_tool
 from app.services.video_studio import encoder

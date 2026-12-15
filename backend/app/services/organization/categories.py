@@ -41,9 +41,9 @@ import json
 from dataclasses import dataclass
 from typing import Any, get_origin
 
+from app.services.organization.profile import (CONTRACT_FIELDS,
+                                               OrganizationProfile)
 from pydantic import BaseModel
-
-from app.services.organization.profile import CONTRACT_FIELDS, OrganizationProfile
 
 #: List fields of the profile that are identity or bookkeeping, never a category.
 #: ``fx_rates`` (#1383) is a handful of rates shown with the currency in the basic block.
@@ -388,7 +388,6 @@ def render_page(
         else "End of the category."
     )
     return "\n".join([head + ".", wrap_untrusted(json.dumps(page, ensure_ascii=False), "organization profile"), tail])
-
 
 
 def render_categories(counts: dict[str, int]) -> str:

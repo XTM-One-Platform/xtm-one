@@ -8,13 +8,12 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.services import ctem_pass_runs
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
 from app.services.inventory import sync as osync
 from app.services.inventory.connectors import code
+from sqlalchemy.ext.asyncio import AsyncSession
 
 
 class _Savepoint:

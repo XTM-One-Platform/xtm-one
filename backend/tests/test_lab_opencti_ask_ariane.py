@@ -11,7 +11,6 @@ import json
 import re
 
 import pytest
-
 from app.services.sandbox_workspace import checks
 from tests.test_lab_seed_declarations import CHECKS, LAB, _services
 

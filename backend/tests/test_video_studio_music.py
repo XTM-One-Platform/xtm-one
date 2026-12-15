@@ -20,11 +20,14 @@ from typing import Any
 import httpx
 import numpy as np
 import pytest
-
 from app.llm import router
-from app.llm.music import MusicGenerationError, MusicProviderBusyError, MusicRequest
-from app.services.video_studio import encoder, media, music, score, stitch, templates, timeline
-from app.services.video_studio.spec import Music, VideoSpecError, authored_spec, parse_video_spec, referenced_ids
+from app.llm.music import (MusicGenerationError, MusicProviderBusyError,
+                           MusicRequest)
+from app.services.video_studio import (encoder, media, music, score, stitch,
+                                       templates, timeline)
+from app.services.video_studio.spec import (Music, VideoSpecError,
+                                            authored_spec, parse_video_spec,
+                                            referenced_ids)
 
 _REAL_CLIENT = httpx.AsyncClient
 TAKE_ID = "00000000-0000-0000-0000-000000000001"
@@ -230,7 +233,8 @@ def test_a_music_model_the_person_may_not_use_is_never_used(_routing):
 
 def test_the_setting_is_a_provider_reference_like_the_speech_one():
     from app.api.v1 import settings as settings_api
-    from app.api.v1.schemas.settings import GeneralAssistantConfigRequest, GeneralAssistantConfigResponse
+    from app.api.v1.schemas.settings import (GeneralAssistantConfigRequest,
+                                             GeneralAssistantConfigResponse)
     from app.models.platform_settings import PlatformSettings
 
     for column in ("music_provider", "music_provider_id", "music_model"):
@@ -930,7 +934,8 @@ def test_a_score_bed_survives_its_token_and_is_prepared_from_every_cue(
 
 
 def test_the_tools_offer_music():
-    from app.services.builtin_tools.video_studio import _definitions, build_video_studio_tools
+    from app.services.builtin_tools.video_studio import (
+        _definitions, build_video_studio_tools)
 
     names = {d.name for d in _definitions(["high"])}
     assert {"generate_music", "get_video_jobs", "video_studio_capabilities"} <= names

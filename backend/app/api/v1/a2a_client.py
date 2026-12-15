@@ -30,22 +30,19 @@ import logging
 import time
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.a2a.client.verification import accept_card
-from app.a2a.providers import (
-    ALL_A2A_PROVIDERS,
-    get_settings,
-    get_target,
-    outbound_targets,
-)
-from app.api.deps import get_current_user, get_current_user_ungated, require_chat_enabled
-from app.api.v1.helpers import can_manage, get_user_group_ids, get_user_integration
+from app.a2a.providers import (ALL_A2A_PROVIDERS, get_settings, get_target,
+                               outbound_targets)
+from app.api.deps import (get_current_user, get_current_user_ungated,
+                          require_chat_enabled)
+from app.api.v1.helpers import (can_manage, get_user_group_ids,
+                                get_user_integration)
 from app.core.database import get_db
 from app.models.a2a import DIRECTION_OUTBOUND
 from app.models.user import User
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -122,9 +119,7 @@ async def _load(db: AsyncSession, user: User, integration_id: str, *, manage: bo
     agent's name and timings to every user who can see the integration.
     """
     group_ids = await get_user_group_ids(db, user.id)
-    integration = await get_user_integration(
-        db, user.id, integration_id, group_ids, is_admin=user.is_admin
-    )
+    integration = await get_user_integration(db, user.id, integration_id, group_ids, is_admin=user.is_admin)
     if integration.provider not in ALL_A2A_PROVIDERS:
         raise HTTPException(status_code=404, detail="Not Found")
     if manage and not can_manage(user, integration, group_ids):
@@ -172,7 +167,8 @@ async def _discover_tolerantly(db, integration) -> bool:
         await db.rollback()
         await db.refresh(integration)
         logger.warning(
-            "a2a.client: discovery failed for integration %s", integration.id,
+            "a2a.client: discovery failed for integration %s",
+            integration.id,
             exc_info=True,
         )
         return False
@@ -380,22 +376,16 @@ async def verify_now(
         entity_type="integration",
         entity_id=integration.id,
         entity_name=integration.name,
-        summary=(
-            f"Verified {len(targets)} A2A partner card(s) for '{integration.name}'"
-        ),
+        summary=(f"Verified {len(targets)} A2A partner card(s) for '{integration.name}'"),
         request=request,
         details={
             "targets": [
-                {"card_url": t.card_url, "usability": t.usability,
-                 "reason": t.unusable_reason}
-                for t in targets
+                {"card_url": t.card_url, "usability": t.usability, "reason": t.unusable_reason} for t in targets
             ]
         },
     )
     await db.commit()
-    states, cancel = _states(
-        integration, await outbound_targets(db, integration.id)
-    )
+    states, cancel = _states(integration, await outbound_targets(db, integration.id))
     return RegistrationState(
         targets=states,
         callbacks_reachable=await _callbacks_reachable(),
@@ -450,10 +440,9 @@ async def list_delegations(
     names the agent that delegated, and the join that resolves that name
     applies no agent visibility of its own.
     """
-    from sqlalchemy import select
-
     from app.models.a2a import A2ADelegation
     from app.models.agent import Agent
+    from sqlalchemy import select
 
     integration, _, _ = await _load(db, user, integration_id)
 
@@ -530,10 +519,7 @@ async def accept_card_change(
     if body.fingerprint != row.card_fingerprint:
         raise HTTPException(
             status_code=409,
-            detail=(
-                "That fingerprint is not the card currently observed. "
-                "Re-read the change before accepting it."
-            ),
+            detail=("That fingerprint is not the card currently observed. Re-read the change before accepting it."),
         )
 
     accept_card(row)
@@ -544,10 +530,7 @@ async def accept_card_change(
         entity_type="integration",
         entity_id=integration.id,
         entity_name=integration.name,
-        summary=(
-            f"Accepted a changed partner card for '{integration.name}' "
-            f"({row.declared_name or row.card_url})"
-        ),
+        summary=(f"Accepted a changed partner card for '{integration.name}' ({row.declared_name or row.card_url})"),
         request=request,
         details={"card_url": row.card_url, "fingerprint": row.card_fingerprint},
     )

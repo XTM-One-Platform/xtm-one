@@ -396,8 +396,10 @@ async def openaev_integration_id(db: Any, assignment: Any, agent: Any) -> tuple[
     A direct binding first; else the agent's ``openaev`` template binding,
     resolved for the provisioning run-as user (never the seed owner, #9188).
     """
-    from app.services.fleet_run_as import NO_RUN_AS_REASON, provisioning_user_id
-    from app.services.trigger_provisioning import template_integration_id, uses_template
+    from app.services.fleet_run_as import (NO_RUN_AS_REASON,
+                                           provisioning_user_id)
+    from app.services.trigger_provisioning import (template_integration_id,
+                                                   uses_template)
 
     integration_id = bound_integration_id(assignment, agent)
     if integration_id:
@@ -415,7 +417,8 @@ async def _connection(db: Any, assignment: Any, agent: Any) -> tuple[Api, str, s
     integration_id, reason = await openaev_integration_id(db, assignment, agent)
     if not integration_id:
         return reason
-    from app.services.fleet_run_as import NO_RUN_AS_REASON, provisioning_user_id
+    from app.services.fleet_run_as import (NO_RUN_AS_REASON,
+                                           provisioning_user_id)
 
     # A fleet automation never provisions as the seed owner (#9188).
     user_id = provisioning_user_id(assignment, agent)
@@ -432,7 +435,8 @@ async def integration_connection(db: Any, integration_id: str, user_id: Any) -> 
     (``services/ctem_platform_sources.py``, #2434), which name their integration
     and run-as themselves.
     """
-    from app.integrations.providers.openaev._common import _api, _headers, is_not_found_error
+    from app.integrations.providers.openaev._common import (_api, _headers,
+                                                            is_not_found_error)
     from app.models.integration import Integration
     from app.services.integration_tools import _get_token
     from app.services.trigger_provisioning import receiver_secret
@@ -511,7 +515,11 @@ async def provision_one(db: Any, assignment: Any, agent: Any, *, now: datetime |
     api, integration_id, secret = conn
     if spec is None:
         error = await remove(api, state or {})
-        new_state = None if error is None else {**(state or {}), "status": "error", "error": error, "checked_at": now.isoformat()}
+        new_state = (
+            None
+            if error is None
+            else {**(state or {}), "status": "error", "error": error, "checked_at": now.isoformat()}
+        )
         assignment.trigger_config = _with_state(config, new_state)
         return new_state
     url = receiver_url(settings.base_url, integration_id, str(assignment.id))
@@ -545,10 +553,9 @@ async def deprovision(db: Any, assignment: Any) -> None:
 
 async def maintain(db: Any, *, now: datetime | None = None) -> int:
     """Scheduler pass: reconcile every due OpenAEV assignment; returns how many changed."""
-    from sqlalchemy import select
-
     from app.models.agent import Agent
     from app.models.assignment import Assignment
+    from sqlalchemy import select
 
     now = now or datetime.now(UTC)
     rows = (

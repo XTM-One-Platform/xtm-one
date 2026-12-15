@@ -12,7 +12,8 @@ from types import SimpleNamespace
 
 def in_memory_storage(monkeypatch) -> dict[str, bytes]:
     """Object storage as a dictionary (``name -> bytes``), for the methods the voice cache calls."""
-    from app.services.file_storage import FileNotFoundInStorageError, file_storage
+    from app.services.file_storage import (FileNotFoundInStorageError,
+                                           file_storage)
     from app.services.video_studio import voice
 
     objects: dict[str, bytes] = {}

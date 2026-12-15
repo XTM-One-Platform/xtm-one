@@ -29,10 +29,20 @@ def test_contents_are_absent_rather_than_zero_when_nobody_counted() -> None:
     from app.api.v1.schemas.workspace import WorkspaceResponse
 
     row = WorkspaceResponse(
-        id=str(uuid.uuid4()), user_id=None, name="W", slug="w", description="",
-        icon="Layers", color="cyan", is_default=False, is_archived=False,
-        is_company_managed=False, shared_group_ids=None,
-        shared_group_permissions=None, can_manage=False, created_at="",
+        id=str(uuid.uuid4()),
+        user_id=None,
+        name="W",
+        slug="w",
+        description="",
+        icon="Layers",
+        color="cyan",
+        is_default=False,
+        is_archived=False,
+        is_company_managed=False,
+        shared_group_ids=None,
+        shared_group_permissions=None,
+        can_manage=False,
+        created_at="",
         updated_at="",
     )
     assert row.contents is None
@@ -82,9 +92,7 @@ async def test_the_counts_cost_the_same_for_one_workspace_or_fifty() -> None:
     await load_workspace_contents(one, [SimpleNamespace(id=uuid.uuid4())])
 
     fifty = _CountingDB()
-    await load_workspace_contents(
-        fifty, [SimpleNamespace(id=uuid.uuid4()) for _ in range(50)]
-    )
+    await load_workspace_contents(fifty, [SimpleNamespace(id=uuid.uuid4()) for _ in range(50)])
 
     assert one.queries == fifty.queries
     # One per scoped thing, and nothing else.
@@ -103,8 +111,13 @@ async def test_an_empty_workspace_still_gets_every_key() -> None:
     ws = SimpleNamespace(id=uuid.uuid4())
     counts = await load_workspace_contents(_DB(), [ws])
     assert counts[str(ws.id)] == {
-        "conversations": 0, "work_items": 0, "held_work_items": 0, "open_work_items": 0,
-        "shared_states": 0, "worksets": 0, "knowledge_bases": 0,
+        "conversations": 0,
+        "work_items": 0,
+        "held_work_items": 0,
+        "open_work_items": 0,
+        "shared_states": 0,
+        "worksets": 0,
+        "knowledge_bases": 0,
     }
 
 

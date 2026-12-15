@@ -2,7 +2,6 @@ import json
 import uuid
 
 import pytest
-
 from app.services.builtin_tools import build_stix_comparator_tool
 from app.tools.base import ToolCall
 

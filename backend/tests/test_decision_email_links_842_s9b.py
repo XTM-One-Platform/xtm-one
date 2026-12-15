@@ -18,21 +18,11 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.services import decision_graph_cards as cards
 from app.services import work_item_notify as notify
 from tests.test_decision_graph_cards_842_s9b import (  # noqa: F401  (the autouse secret fixture)
-    AGENT,
-    ALICE,
-    OWNER,
-    _caller,
-    _Db,
-    _decision,
-    _item,
-    _secret,
-    _tick,
-    _TickDb,
-)
+    AGENT, ALICE, OWNER, _caller, _Db, _decision, _item, _secret, _tick,
+    _TickDb)
 
 EMAIL = {"channel": "email", "user": "alice@example.com", "integration": "Office account"}
 SENT = "Email sent to alice@example.com. Subject: 'Merge the pull request now?'."

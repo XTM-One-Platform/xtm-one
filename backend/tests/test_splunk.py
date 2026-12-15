@@ -14,14 +14,11 @@ import json
 from typing import Any
 
 import pytest
-
 from app.integrations.providers.splunk import _common, build_tools
-from app.integrations.providers.splunk._common import (
-    build_splunk_headers,
-    normalize_spl,
-    spl_quote,
-    splunk_api_base,
-)
+from app.integrations.providers.splunk._common import (build_splunk_headers,
+                                                       normalize_spl,
+                                                       spl_quote,
+                                                       splunk_api_base)
 from app.tools.base import CallableToolExecutor, ToolCall
 
 _BASE = "https://splunk.example.com:8089"
@@ -51,13 +48,9 @@ class _Router:
         if url.endswith("/services/search/jobs") and m == "post":
             return _Stub({"sid": "SID1"}), None
         if url.rstrip("/").endswith("/services/search/jobs/SID1"):
-            return _Stub(
-                {"entry": [{"content": {"isDone": True, "dispatchState": "DONE", "resultCount": 1}}]}
-            ), None
+            return _Stub({"entry": [{"content": {"isDone": True, "dispatchState": "DONE", "resultCount": 1}}]}), None
         if "/services/search/v2/jobs/SID1/results" in url:
-            return _Stub(
-                {"results": [{"_time": "2024-01-01T00:00:00", "user": "alice", "count": "5"}]}
-            ), None
+            return _Stub({"results": [{"_time": "2024-01-01T00:00:00", "user": "alice", "count": "5"}]}), None
         if url.endswith("/services/notable_update") and m == "post":
             return _Stub({"success": True, "message": "1 event updated"}), None
         if "/storage/collections/data/" in url and m == "post":
@@ -130,9 +123,7 @@ async def test_basic_auth_compound_token_sends_basic_header(monkeypatch):
     # end-to-end (token parsing -> make_api -> build_splunk_headers), not just at
     # the header-builder unit level.
     executor, router = _build(monkeypatch, token=_TOKEN_BASIC)
-    await executor.execute_tool(
-        ToolCall(id="c1", name="list_splunk_indexes", arguments={})
-    )
+    await executor.execute_tool(ToolCall(id="c1", name="list_splunk_indexes", arguments={}))
     auth = router.calls[0]["headers"]["Authorization"]
     assert auth == "Basic " + base64.b64encode(b"admin:pw").decode()
 
@@ -156,9 +147,7 @@ async def test_make_api_forces_output_mode_json(monkeypatch):
 
 def test_normalize_spl_prefixes_bare_search():
     assert normalize_spl("index=main error") == "search index=main error"
-    assert normalize_spl("| tstats count where index=main by host") == (
-        "| tstats count where index=main by host"
-    )
+    assert normalize_spl("| tstats count where index=main by host") == ("| tstats count where index=main by host")
     assert normalize_spl("`notable`") == "`notable`"
     assert normalize_spl("search index=x") == "search index=x"
 
@@ -183,9 +172,7 @@ async def test_run_search_creates_job_and_formats_results(monkeypatch):
         ToolCall(id="c1", name="run_splunk_search", arguments={"query": "index=main error"})
     )
     assert "alice" in res.content
-    create = next(
-        c for c in router.calls if c["url"].endswith("/services/search/jobs") and c["method"] == "post"
-    )
+    create = next(c for c in router.calls if c["url"].endswith("/services/search/jobs") and c["method"] == "post")
     # Bare SPL is auto-prefixed; default lookback applied.
     assert create["data"]["search"] == "search index=main error"
     assert create["data"]["earliest_time"] == "-24h"
@@ -194,9 +181,7 @@ async def test_run_search_creates_job_and_formats_results(monkeypatch):
 @pytest.mark.asyncio
 async def test_creds_error_without_secret(monkeypatch):
     executor, _ = _build(monkeypatch, token=f"{_BASE}||||")
-    res = await executor.execute_tool(
-        ToolCall(id="c1", name="run_splunk_search", arguments={"query": "index=main"})
-    )
+    res = await executor.execute_tool(ToolCall(id="c1", name="run_splunk_search", arguments={"query": "index=main"}))
     assert "credentials are not configured" in res.content
 
 
@@ -254,9 +239,7 @@ async def test_add_threat_intel_sends_item_json(monkeypatch):
             arguments={"collection": "ip_intel", "item": {"ip": "1.2.3.4"}},
         )
     )
-    call = next(
-        c for c in router.calls if "/threat_intel/item/ip_intel" in c["url"] and c["method"] == "post"
-    )
+    call = next(c for c in router.calls if "/threat_intel/item/ip_intel" in c["url"] and c["method"] == "post")
     assert json.loads(call["data"]["item"]) == {"ip": "1.2.3.4"}
     assert "added" in res.content.lower()
 
@@ -289,11 +272,7 @@ async def test_kvstore_add_uses_json_body_and_returns_key(monkeypatch):
             arguments={"action": "add", "collection": "threatlist", "record": {"ip": "1.2.3.4"}},
         )
     )
-    call = next(
-        c
-        for c in router.calls
-        if "/storage/collections/data/threatlist" in c["url"] and c["method"] == "post"
-    )
+    call = next(c for c in router.calls if "/storage/collections/data/threatlist" in c["url"] and c["method"] == "post")
     assert call["json"] == {"ip": "1.2.3.4"}
     assert "K1" in res.content
 
@@ -301,11 +280,7 @@ async def test_kvstore_add_uses_json_body_and_returns_key(monkeypatch):
 @pytest.mark.asyncio
 async def test_get_saved_search_url_encodes_name(monkeypatch):
     executor, router = _build(monkeypatch)
-    await executor.execute_tool(
-        ToolCall(
-            id="c1", name="get_splunk_saved_search", arguments={"name": "My Search/Foo"}
-        )
-    )
+    await executor.execute_tool(ToolCall(id="c1", name="get_splunk_saved_search", arguments={"name": "My Search/Foo"}))
     url = router.calls[0]["url"]
     assert url.endswith("/services/saved/searches/My%20Search%2FFoo")
     assert "My Search/Foo" not in url

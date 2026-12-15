@@ -5,15 +5,12 @@ from __future__ import annotations
 import uuid
 
 import pytest
-
-from app.models.fleet import FLEET_ROLE_CONNECTED, FLEET_ROLE_MEMBER, Fleet, FleetMember
+from app.models.fleet import (FLEET_ROLE_CONNECTED, FLEET_ROLE_MEMBER, Fleet,
+                              FleetMember)
 from app.models.workspace import Workspace
-from app.services.fleets import (
-    FleetActionRefusedError,
-    ensure_workspace_can_host,
-    exposed_agent_ids,
-    normalize_accepted_handover_types,
-)
+from app.services.fleets import (FleetActionRefusedError,
+                                 ensure_workspace_can_host, exposed_agent_ids,
+                                 normalize_accepted_handover_types)
 
 
 def test_accepted_handover_types_none_is_all_and_unknown_is_refused() -> None:

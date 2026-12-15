@@ -16,16 +16,13 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from sqlalchemy.dialects import postgresql
-
-from app.services import cut_turn_resume, parent_wake, turn_checkpoint
+from app.services import cut_turn_resume
 from app.services import langfuse_tracing as lft
-from app.services.cut_turn_resume import (
-    MAX_TOTAL_AUTO_RESUMES,
-    RESUMED_AS_TRACE_KEY,
-    RESUMED_FROM_META_KEY,
-    CutTurn,
-)
+from app.services import parent_wake, turn_checkpoint
+from app.services.cut_turn_resume import (MAX_TOTAL_AUTO_RESUMES,
+                                          RESUMED_AS_TRACE_KEY,
+                                          RESUMED_FROM_META_KEY, CutTurn)
+from sqlalchemy.dialects import postgresql
 
 CONV = uuid.UUID("11111111-1111-1111-1111-111111111111")
 USER = uuid.UUID("22222222-2222-2222-2222-222222222222")
@@ -193,9 +190,7 @@ def runner(monkeypatch):
     conv = SimpleNamespace(
         id=CONV, user_id=USER, agent_id=None, channel="web", channel_thread_id=None, tool_overrides_json=None
     )
-    msg = SimpleNamespace(
-        id=MSG, role="user", content="research the quarterly risks", sequence=7, created_at=MSG_AT
-    )
+    msg = SimpleNamespace(id=MSG, role="user", content="research the quarterly risks", sequence=7, created_at=MSG_AT)
     state = SimpleNamespace(links=[], opened=None, cancelled=False, not_before=None)
 
     @asynccontextmanager

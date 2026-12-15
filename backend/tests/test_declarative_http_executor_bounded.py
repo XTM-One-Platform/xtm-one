@@ -17,11 +17,10 @@ import json
 import ssl
 from collections.abc import AsyncIterator, Callable
 
-import httpx
-import pytest
-
 import app.integrations.http as http_module
 import app.services.declarative_http_executor as executor_module
+import httpx
+import pytest
 from app.services.declarative_http_executor import execute_declarative_tool
 
 _ACTION = "execute tool 'list_items'"

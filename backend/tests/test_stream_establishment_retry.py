@@ -24,14 +24,11 @@ import anthropic
 import httpx
 import openai
 import pytest
-
 from app.llm.anthropic_provider import AnthropicProvider
 from app.llm.base import ChatMessage
 from app.llm.gemini_provider import GeminiProvider
-from app.llm.openai_compat import (
-    OpenAICompatibleProvider,
-    consume_openai_stream_with_tools,
-)
+from app.llm.openai_compat import (OpenAICompatibleProvider,
+                                   consume_openai_stream_with_tools)
 
 
 @pytest.fixture(autouse=True)
@@ -95,15 +92,11 @@ class _StreamCtx:
 
 
 def _openai_conn_error() -> openai.APIConnectionError:
-    return openai.APIConnectionError(
-        request=httpx.Request("POST", "https://api.test/v1/chat/completions")
-    )
+    return openai.APIConnectionError(request=httpx.Request("POST", "https://api.test/v1/chat/completions"))
 
 
 def _anthropic_conn_error() -> anthropic.APIConnectionError:
-    return anthropic.APIConnectionError(
-        request=httpx.Request("POST", "https://api.test/v1/messages")
-    )
+    return anthropic.APIConnectionError(request=httpx.Request("POST", "https://api.test/v1/messages"))
 
 
 def _openai_text_chunk(text: str):
@@ -168,9 +161,7 @@ async def test_openai_stream_error_after_first_emitted_chunk_not_retried():
     """Once a token has been delivered to the caller, errors must propagate."""
     client = MagicMock()
     client.chat.completions.create = AsyncMock(
-        return_value=_ExplodingAsyncIterator(
-            [_openai_text_chunk("Hi ")], _openai_conn_error()
-        )
+        return_value=_ExplodingAsyncIterator([_openai_text_chunk("Hi ")], _openai_conn_error())
     )
 
     tokens: list[str] = []
@@ -235,10 +226,7 @@ async def test_openai_compat_plain_chat_stream_open_retries_then_succeeds():
     )
 
     collected = [
-        chunk
-        async for chunk in provider.chat_stream(
-            [ChatMessage(role="user", content="hi")], model="gpt-4o"
-        )
+        chunk async for chunk in provider.chat_stream([ChatMessage(role="user", content="hi")], model="gpt-4o")
     ]
 
     assert "".join(collected) == "Hello world"
@@ -322,9 +310,7 @@ async def test_anthropic_stream_error_after_first_emitted_chunk_not_retried():
     ]
     provider.client = MagicMock()
     provider.client.messages.create = AsyncMock(
-        return_value=_StreamCtx(
-            _ExplodingAsyncIterator(events, _anthropic_conn_error())
-        )
+        return_value=_StreamCtx(_ExplodingAsyncIterator(events, _anthropic_conn_error()))
     )
 
     tokens: list[str] = []
@@ -359,9 +345,7 @@ async def test_anthropic_plain_chat_stream_open_retries_then_succeeds():
 
     collected = [
         chunk
-        async for chunk in provider.chat_stream(
-            [ChatMessage(role="user", content="hi")], model="claude-sonnet-4-6"
-        )
+        async for chunk in provider.chat_stream([ChatMessage(role="user", content="hi")], model="claude-sonnet-4-6")
     ]
 
     assert "".join(collected) == "Hello world"
@@ -375,9 +359,7 @@ async def test_anthropic_plain_chat_stream_open_retries_then_succeeds():
 
 def _gemini_text_chunk(text: str):
     part = SimpleNamespace(text=text, thought=False, function_call=None)
-    candidate = SimpleNamespace(
-        finish_reason=None, content=SimpleNamespace(parts=[part])
-    )
+    candidate = SimpleNamespace(finish_reason=None, content=SimpleNamespace(parts=[part]))
     return SimpleNamespace(candidates=[candidate], usage_metadata=None)
 
 
@@ -407,9 +389,7 @@ async def test_gemini_stream_open_retries_then_succeeds():
 async def test_gemini_stream_open_non_retryable_fails_immediately():
     provider = GeminiProvider(api_key="test-key")
     provider.client = MagicMock()
-    provider.client.aio.models.generate_content_stream = AsyncMock(
-        side_effect=ValueError("bad request")
-    )
+    provider.client.aio.models.generate_content_stream = AsyncMock(side_effect=ValueError("bad request"))
 
     with pytest.raises(ValueError):
         await provider.chat_stream_with_tools(
@@ -425,9 +405,7 @@ async def test_gemini_stream_error_after_first_emitted_chunk_not_retried():
     provider = GeminiProvider(api_key="test-key")
     provider.client = MagicMock()
     provider.client.aio.models.generate_content_stream = AsyncMock(
-        return_value=_ExplodingAsyncIterator(
-            [_gemini_text_chunk("Hi ")], ConnectionError("boom")
-        )
+        return_value=_ExplodingAsyncIterator([_gemini_text_chunk("Hi ")], ConnectionError("boom"))
     )
 
     tokens: list[str] = []

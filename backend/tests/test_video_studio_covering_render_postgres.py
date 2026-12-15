@@ -11,21 +11,22 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
+import app.models  # noqa: F401 - registers every table on Base.metadata
 import httpx
 import pytest
-from fastapi import FastAPI
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
-import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.api import deps
 from app.api.v1 import video_studio
 from app.core.database import get_db
 from app.models.audit_log import AuditLog
 from app.models.user import User
-from app.models.video_studio import JOB_PENDING, JOB_READY, VideoProject, VideoRender
-from app.services.video_studio import jobs, lexicon_store, projects, quality, render, render_checks
+from app.models.video_studio import (JOB_PENDING, JOB_READY, VideoProject,
+                                     VideoRender)
+from app.services.video_studio import (jobs, lexicon_store, projects, quality,
+                                       render, render_checks)
 from app.services.video_studio.spec import parse_video_spec
+from fastapi import FastAPI
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("video_studio_enabled")]
@@ -91,11 +92,15 @@ async def test_the_ready_render_of_an_unchanged_revision_is_answered_and_force_r
             covered = await client.post(url, json={"quality": "high"})
             assert covered.status_code == 202, covered.text
             body = covered.json()
-            assert body["id"] == str(ready.id) and body["covered_from"] == project.revision and body["status"] == JOB_READY
+            assert (
+                body["id"] == str(ready.id) and body["covered_from"] == project.revision and body["status"] == JOB_READY
+            )
 
             async with scratch.sessions() as db:
                 renders = (await db.execute(select(func.count()).select_from(VideoRender))).scalar_one()
-                audits = (await db.execute(select(func.count()).select_from(AuditLog).where(AuditLog.action == "trigger"))).scalar_one()
+                audits = (
+                    await db.execute(select(func.count()).select_from(AuditLog).where(AuditLog.action == "trigger"))
+                ).scalar_one()
             assert (renders, audits) == (1, 0)
 
             forced = await client.post(url, json={"quality": "high", "force": True})

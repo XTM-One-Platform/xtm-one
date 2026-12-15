@@ -11,8 +11,8 @@ import uuid
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-
-from app.services.health.identity import HealthPrincipal, acting_as_health_principal
+from app.services.health.identity import (HealthPrincipal,
+                                          acting_as_health_principal)
 from app.services.health.sandbox import guards
 from app.services.tool_classification import infer_tool_type
 from app.tools.base import ToolCall

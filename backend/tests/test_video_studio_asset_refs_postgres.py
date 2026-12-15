@@ -26,26 +26,28 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import app.models  # noqa: F401 - registers every table on Base.metadata
 import httpx
 import pytest
-from fastapi import FastAPI
-from sqlalchemy import select, update
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
-import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.api import deps
 from app.api.v1 import video_studio
 from app.core.database import get_db
 from app.models.user import User
-from app.models.video_studio import JOB_FAILED, JOB_READY, VideoClip, VideoMusic, VideoProject, VideoTake
+from app.models.video_studio import (JOB_FAILED, JOB_READY, VideoClip,
+                                     VideoMusic, VideoProject, VideoTake)
 from app.services.video_studio import projects, retention
 from app.services.video_studio.spec import asset_refs
+from fastapi import FastAPI
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("video_studio_enabled")]
 
 _BASE = "/api/v1/video-studio"
-_REVISION = Path(__file__).resolve().parents[1] / "alembic" / "versions" / "v5921arefs01_add_video_project_asset_refs.py"
+_REVISION = (
+    Path(__file__).resolve().parents[1] / "alembic" / "versions" / "v5921arefs01_add_video_project_asset_refs.py"
+)
 
 
 def _load_revision():
@@ -138,7 +140,9 @@ async def test_every_write_indexes_the_video_and_the_migration_indexes_existing_
             stored = (await db.execute(select(VideoProject.asset_refs).where(VideoProject.id == video.id))).scalar_one()
             assert stored == [f"take:{take}"]
             # Rows an older replica wrote: the migration's backfill indexes them as its rule did.
-            await db.execute(update(VideoProject).values(asset_refs=None, asset_refs_version=None, spec=VideoProject.spec))
+            await db.execute(
+                update(VideoProject).values(asset_refs=None, asset_refs_version=None, spec=VideoProject.spec)
+            )
             await db.execute(update(VideoProject).where(VideoProject.id == video.id).values(spec=spec, asset_refs=None))
             await db.commit()
         revision = _load_revision()
@@ -168,7 +172,9 @@ async def test_the_sweep_indexes_a_row_left_unindexed_without_touching_when_it_c
             db.add(failed)
             await db.flush()
             video = VideoProject(
-                user_id=owner.id, title="Old", spec={"title": "Old", "scenes": [{"type": "clip", "clip_id": str(failed.id)}]}
+                user_id=owner.id,
+                title="Old",
+                spec={"title": "Old", "scenes": [{"type": "clip", "clip_id": str(failed.id)}]},
             )
             db.add(video)
             await db.commit()
@@ -180,7 +186,9 @@ async def test_the_sweep_indexes_a_row_left_unindexed_without_touching_when_it_c
             await retention.sweep(db, now=changed + timedelta(days=2))
         async with scratch.sessions() as db:
             refs, updated_at = (
-                await db.execute(select(VideoProject.asset_refs, VideoProject.updated_at).where(VideoProject.id == video.id))
+                await db.execute(
+                    select(VideoProject.asset_refs, VideoProject.updated_at).where(VideoProject.id == video.id)
+                )
             ).one()
             # Indexed before the purge read it, so the failed shot it uses is kept.
             assert refs == [f"clip:{failed.id}"] and updated_at == changed
@@ -195,7 +203,9 @@ async def test_a_shared_video_shares_its_media_however_many_videos_the_reader_se
             db.add_all([owner, reader, outsider])
             await db.flush()
             take = VideoTake(user_id=owner.id, name="Flow", status=JOB_READY, script={})
-            track = VideoMusic(user_id=owner.id, provider="eleven", model="m", prompt="Calm", params={}, status=JOB_READY)
+            track = VideoMusic(
+                user_id=owner.id, provider="eleven", model="m", prompt="Calm", params={}, status=JOB_READY
+            )
             db.add_all([take, track])
             await db.flush()
             old = datetime(2026, 1, 1, tzinfo=UTC)

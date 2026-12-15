@@ -61,20 +61,15 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select, update
-from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.utils import format_exception_message
 from app.models.roi import RoiRunRecord
 from app.services import roi_records
-from app.services.roi_records import (
-    COUNT_PER_WORK_ITEM,
-    SUBJECT_AGENT,
-    SUBJECT_ASSIGNMENT,
-    SUBJECT_FLEET,
-    ResolvedDeclaration,
-)
+from app.services.roi_records import (COUNT_PER_WORK_ITEM, SUBJECT_AGENT,
+                                      SUBJECT_ASSIGNMENT, SUBJECT_FLEET,
+                                      ResolvedDeclaration)
+from sqlalchemy import select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -414,11 +409,10 @@ async def enqueue_backfill(subject_type: str, subject_id: uuid.UUID) -> bool:
     import asyncio
 
     try:
-        from saq import Job
-
         from app.core.config import settings as app_settings
         from app.services import kb_helpers
         from app.worker import queue
+        from saq import Job
 
         await asyncio.wait_for(
             queue.enqueue(

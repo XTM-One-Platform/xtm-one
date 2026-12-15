@@ -22,13 +22,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-
 from app.api.v1 import knowledge_bases as kb_api
-from app.services.kb_sync_scheduler import (
-    CONFIG_ERROR_PREFIX,
-    PERM_FAIL_ERROR_PREFIX,
-    QUARANTINE_ERROR_PREFIX,
-)
+from app.services.kb_sync_scheduler import (CONFIG_ERROR_PREFIX,
+                                            PERM_FAIL_ERROR_PREFIX,
+                                            QUARANTINE_ERROR_PREFIX)
 
 
 class _ScalarResult:
@@ -63,9 +60,7 @@ class _SeqDB:
         return None
 
 
-def _make_source(
-    last_sync_error: str | None, config: dict | None = None
-) -> SimpleNamespace:
+def _make_source(last_sync_error: str | None, config: dict | None = None) -> SimpleNamespace:
     return SimpleNamespace(
         id=uuid.uuid4(),
         source_type="microsoft-drive",
@@ -81,14 +76,10 @@ def _make_source(
 
 
 async def _run_force_resync(monkeypatch, source):
-    kb = SimpleNamespace(
-        id=uuid.uuid4(), name="KB", is_builtin=False, document_count=0, chunk_count=0
-    )
+    kb = SimpleNamespace(id=uuid.uuid4(), name="KB", is_builtin=False, document_count=0, chunk_count=0)
     user = SimpleNamespace(id=uuid.uuid4(), is_admin=True, role="admin")
 
-    monkeypatch.setattr(
-        kb_api, "get_user_knowledge_base", AsyncMock(return_value=kb)
-    )
+    monkeypatch.setattr(kb_api, "get_user_knowledge_base", AsyncMock(return_value=kb))
     monkeypatch.setattr(kb_api, "assert_knowledge_base_not_package_origin", AsyncMock())
     monkeypatch.setattr(kb_api, "_assert_sync_sources_licensed", AsyncMock())
     monkeypatch.setattr(kb_api, "_assert_kb_manageable", AsyncMock())
@@ -97,9 +88,7 @@ async def _run_force_resync(monkeypatch, source):
 
     # execute #1: source lookup; execute #2: doc rows (none synced yet)
     db = _SeqDB([_ScalarResult(source), _RowsResult([])])
-    return await kb_api.force_resync_source(
-        str(kb.id), str(source.id), user=user, db=db
-    )
+    return await kb_api.force_resync_source(str(kb.id), str(source.id), user=user, db=db)
 
 
 @pytest.mark.asyncio
@@ -134,9 +123,7 @@ async def test_force_resync_reenables_quarantined_source(monkeypatch):
 async def test_force_resync_reenables_perm_fail_quarantined_source(monkeypatch):
     """A source quarantined after consecutive permanent 404/410 errors
     must be re-enabled by Force Re-sync."""
-    source = _make_source(
-        f"{PERM_FAIL_ERROR_PREFIX} 5 consecutive 'not found' errors"
-    )
+    source = _make_source(f"{PERM_FAIL_ERROR_PREFIX} 5 consecutive 'not found' errors")
 
     response = await _run_force_resync(monkeypatch, source)
 
@@ -173,9 +160,7 @@ async def test_force_resync_clears_skipped_child_db_ids(monkeypatch):
 
     await _run_force_resync(monkeypatch, source)
 
-    assert "skipped_child_db_ids" not in source.config, (
-        "force re-sync must clear the stale child-database skip list"
-    )
+    assert "skipped_child_db_ids" not in source.config, "force re-sync must clear the stale child-database skip list"
     # The rest of the source configuration must be preserved untouched.
     assert source.config["page_id"] == "abc123"
     assert source.config["recursive"] == "true"
@@ -203,9 +188,7 @@ async def test_force_resync_clears_stale_child_dbs_tracking(monkeypatch):
 
     await _run_force_resync(monkeypatch, source)
 
-    assert "stale_child_dbs" not in source.config, (
-        "force re-sync must clear the counted stale child-database tracking"
-    )
+    assert "stale_child_dbs" not in source.config, "force re-sync must clear the counted stale child-database tracking"
     assert source.config["page_id"] == "abc123"
 
 
@@ -217,6 +200,4 @@ async def test_force_resync_leaves_config_untouched_when_no_skip_list(monkeypatc
 
     await _run_force_resync(monkeypatch, source)
 
-    assert source.config is original_config, (
-        "config must not be rewritten when there is nothing to clear"
-    )
+    assert source.config is original_config, "config must not be rewritten when there is nothing to clear"

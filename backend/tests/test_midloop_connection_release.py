@@ -42,15 +42,11 @@ def test_persist_generated_file_never_writes_on_caller_session():
 
     source = _source(_shared._persist_generated_file)
     assert "del db" in source, (
-        "_persist_generated_file must not use the caller session — writes go "
-        "through a dedicated short-lived session"
+        "_persist_generated_file must not use the caller session — writes go through a dedicated short-lived session"
     )
-    assert "_own_session()" in source, (
-        "_persist_generated_file must open its own session via _own_session()"
-    )
+    assert "_own_session()" in source, "_persist_generated_file must open its own session via _own_session()"
     assert "own_db.commit()" in source, (
-        "_persist_generated_file must commit its own session so the pooled "
-        "connection is returned immediately"
+        "_persist_generated_file must commit its own session so the pooled connection is returned immediately"
     )
 
 
@@ -64,12 +60,8 @@ def test_generate_image_closure_never_writes_on_caller_session():
     source = _source(build_image_generation_tool)
     # Bare ``db.add(`` = the captured caller session; ``img_db.add(`` (the
     # dedicated session) is fine.
-    assert not re.search(r"(?<![A-Za-z_])db\.add\(", source), (
-        "generate_image must not add rows to the caller session"
-    )
-    assert "_own_session()" in source, (
-        "generate_image must persist via the dedicated short-lived session"
-    )
+    assert not re.search(r"(?<![A-Za-z_])db\.add\(", source), "generate_image must not add rows to the caller session"
+    assert "_own_session()" in source, "generate_image must persist via the dedicated short-lived session"
 
 
 # ---------------------------------------------------------------------------
@@ -85,13 +77,10 @@ def test_proxy_chat_completions_releases_before_nonstreaming_create():
 
     source = _source(proxy_chat_completions)
     create_pos = source.find("provider.client.chat.completions.create(**params)")
-    assert create_pos != -1, (
-        "proxy_chat_completions must have a non-streaming create(**params) call"
-    )
+    assert create_pos != -1, "proxy_chat_completions must have a non-streaming create(**params) call"
     release = "await release_db_connection_before_loop("
     assert source.rfind(release, 0, create_pos) != -1, (
-        "proxy_chat_completions must release the pooled DB connection BEFORE "
-        "the non-streaming upstream completion call"
+        "proxy_chat_completions must release the pooled DB connection BEFORE the non-streaming upstream completion call"
     )
 
 
@@ -103,9 +92,7 @@ def test_proxy_anthropic_messages_releases_before_nonstreaming_post():
 
     source = _source(proxy_anthropic_messages)
     post_pos = source.find("client.post(url, headers=headers, content=body)")
-    assert post_pos != -1, (
-        "proxy_anthropic_messages must have a non-streaming client.post call"
-    )
+    assert post_pos != -1, "proxy_anthropic_messages must have a non-streaming client.post call"
     release = "await release_db_connection_before_loop("
     assert source.rfind(release, 0, post_pos) != -1, (
         "proxy_anthropic_messages must release the pooled DB connection "
@@ -161,12 +148,10 @@ def test_store_knowledge_embeds_between_sessions():
     embed_pos = source.find("embedding_provider.embed(")
     write_pos = source.find("as kb_db")
     assert cfg_pos != -1 and embed_pos != -1 and write_pos != -1, (
-        "store_knowledge must keep the phase A (config) / phase B (embed) / "
-        "phase C (write) structure"
+        "store_knowledge must keep the phase A (config) / phase B (embed) / phase C (write) structure"
     )
     assert cfg_pos < embed_pos < write_pos, (
-        "store_knowledge must embed chunks AFTER the config session closes "
-        "and BEFORE the write session opens"
+        "store_knowledge must embed chunks AFTER the config session closes and BEFORE the write session opens"
     )
 
 
@@ -183,8 +168,7 @@ def test_consolidation_releases_before_merge_llm_call():
     llm_pos = source.find("await llm.chat(")
     assert commit_pos != -1 and llm_pos != -1
     assert commit_pos < llm_pos, (
-        "consolidate_agent_facts must commit-release the session before the "
-        "per-scope merge LLM call"
+        "consolidate_agent_facts must commit-release the session before the per-scope merge LLM call"
     )
 
 
@@ -196,8 +180,7 @@ def test_reembed_releases_before_page_embeds():
     embed_pos = source.find("provider.embed(")
     assert commit_pos != -1 and embed_pos != -1
     assert commit_pos < embed_pos, (
-        "reembed_stale_memories must commit-release the session before each "
-        "page's embedding round-trips"
+        "reembed_stale_memories must commit-release the session before each page's embedding round-trips"
     )
 
 
@@ -220,9 +203,7 @@ def _release_call_positions(source: str) -> list[int]:
     names = {_RELEASE}
     for m in re.finditer(rf"{_RELEASE}\s+as\s+(\w+)", source):
         names.add(m.group(1))
-    pattern = re.compile(
-        r"await\s+(?:" + "|".join(re.escape(n) for n in sorted(names)) + r")\("
-    )
+    pattern = re.compile(r"await\s+(?:" + "|".join(re.escape(n) for n in sorted(names)) + r")\(")
     return [m.start() for m in pattern.finditer(source)]
 
 
@@ -240,9 +221,7 @@ def test_ws_chat_releases_before_compaction_llm_call():
     its transaction across it."""
     from app.api.v1.chat import run_chat_connection
 
-    _assert_release_before(
-        _source(run_chat_connection), "await _manage_ws(", "run_chat_connection"
-    )
+    _assert_release_before(_source(run_chat_connection), "await _manage_ws(", "run_chat_connection")
 
 
 def test_rest_chat_releases_before_compaction_llm_call():
@@ -256,7 +235,8 @@ def test_rest_chat_releases_before_compaction_llm_call():
 
 
 def test_chat_releases_before_title_llm_calls():
-    from app.api.v1.chat import _generate_title_after_done, run_chat_connection, send_message
+    from app.api.v1.chat import (_generate_title_after_done,
+                                 run_chat_connection, send_message)
 
     _assert_release_before(
         _source(send_message),
@@ -295,8 +275,7 @@ def test_public_chat_releases_before_compaction():
             break
         found += 1
         assert any(prev_end <= pos < call_pos for pos in release_positions), (
-            f"public_chat compaction call #{found} lacks a preceding "
-            "connection release"
+            f"public_chat compaction call #{found} lacks a preceding connection release"
         )
         prev_end = call_pos + len(call)
     # Both widget endpoints compact through ``_compact_public_history``, which
@@ -332,8 +311,7 @@ def test_load_mcp_tools_releases_before_uncached_connect():
     connect_pos = source.find("mcp_manager.connect_server(rt)")
     assert connect_pos != -1
     assert any(pos < connect_pos for pos in _release_call_positions(source)), (
-        "load_mcp_tools must release the caller's pooled connection before "
-        "the uncached network connect gather"
+        "load_mcp_tools must release the caller's pooled connection before the uncached network connect gather"
     )
 
 
@@ -347,8 +325,7 @@ def test_inline_oauth_refresh_releases_before_network():
     lock_pos = source.find("acquire_refresh_lock(")
     assert release_positions and lock_pos != -1
     assert release_positions[0] < lock_pos, (
-        "_refresh_inline must release the caller's pooled connection "
-        "before the lock-wait / token-endpoint HTTP flow"
+        "_refresh_inline must release the caller's pooled connection before the lock-wait / token-endpoint HTTP flow"
     )
 
 
@@ -400,7 +377,8 @@ def test_locked_mcp_refresh_releases_before_the_token_request():
 
 
 def test_event_poller_releases_before_provider_poll():
-    from app.services.event_poller import _dispatch_poll_page, poll_integration_events
+    from app.services.event_poller import (_dispatch_poll_page,
+                                           poll_integration_events)
 
     # The provider is polled page after page by ``_dispatch_poll_page``;
     # every page after the first follows a dispatch, whose commit released the
@@ -432,12 +410,10 @@ def test_evaluation_entries_release_before_agent_and_judge():
     judge_pos = source.find("await score_result(")
     assert exec_pos != -1 and judge_pos != -1
     assert any(pos < exec_pos for pos in release_positions), (
-        "execute_evaluation_run must release before the per-entry agent "
-        "execution"
+        "execute_evaluation_run must release before the per-entry agent execution"
     )
     assert any(exec_pos < pos < judge_pos for pos in release_positions), (
-        "execute_evaluation_run must release again before the judge LLM "
-        "call"
+        "execute_evaluation_run must release again before the judge LLM call"
     )
 
 
@@ -454,12 +430,10 @@ def test_consult_agent_is_bounded_by_semaphore():
     chat_src = inspect.getsource(run_agent_chat)
     engine_src = inspect.getsource(engine_module)
     assert "async with _consult_sem, _session_factory() as consult_db:" in chat_src, (
-        "agent_chat._consult_agent must acquire the per-run consult "
-        "semaphore before opening its session"
+        "agent_chat._consult_agent must acquire the per-run consult semaphore before opening its session"
     )
     assert "async with _consult_sem, async_session() as consult_db:" in engine_src, (
-        "assignment_engine._consult_agent must acquire the per-run consult "
-        "semaphore before opening its session"
+        "assignment_engine._consult_agent must acquire the per-run consult semaphore before opening its session"
     )
 
 
@@ -469,10 +443,8 @@ def test_persistent_context_load_supports_provider_preresolution():
     embedding never runs on a pinned request connection."""
     import inspect as _inspect
 
-    from app.services.persistent_memory import (
-        load_persistent_context,
-        load_persistent_entries,
-    )
+    from app.services.persistent_memory import (load_persistent_context,
+                                                load_persistent_entries)
 
     for loader in (load_persistent_context, load_persistent_entries):
         sig = _inspect.signature(loader)
@@ -490,10 +462,7 @@ def test_persistent_context_load_supports_provider_preresolution():
         call_pos = src.find(call)
         assert call_pos != -1, f"{name} no longer calls {call[:-1]}"
         window = src[call_pos : call_pos + 600]
-        assert "release_before_embed=True" in window, (
-            f"{name} must pass release_before_embed=True to "
-            f"{call[:-1]}"
-        )
+        assert "release_before_embed=True" in window, f"{name} must pass release_before_embed=True to {call[:-1]}"
 
 
 def test_pool_warning_is_debounced_and_names_holders():

@@ -13,8 +13,8 @@ from typing import Any
 
 import pytest
 from pytest import MonkeyPatch
-
-from tests.test_ctem_case_tools import _REMEDIATION_OPTIONS, AGENT, SUMMARY, env  # noqa: F401 - fixture
+from tests.test_ctem_case_tools import (  # noqa: F401 - fixture
+    _REMEDIATION_OPTIONS, AGENT, SUMMARY, env)
 
 OWNER = str(uuid.uuid4())
 CALLER = uuid.uuid4()
@@ -26,7 +26,8 @@ def _fleets(
     """The owner of the case, the caller's home fleet and their levels, faked; no threshold set."""
     from app.services import ctem_case_routing, fleet_autonomy, fleet_runs
     from app.services import work_item as work_item_module
-    from app.services.inventory import opencrq_primary_assets as organization_context_opencrq
+    from app.services.inventory import \
+        opencrq_primary_assets as organization_context_opencrq
     from app.services.organization import profile as organization_context
 
     levels = {OWNER: owner_level, str(CALLER): caller_level}

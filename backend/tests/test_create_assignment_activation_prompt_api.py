@@ -12,13 +12,12 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
 from app.api import deps
 from app.api.deps import require_agentic_ai
 from app.api.v1 import assignments as assignments_api
 from app.core.database import get_db
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 
 class _CapturingDb:

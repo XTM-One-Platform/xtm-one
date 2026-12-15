@@ -4,19 +4,16 @@ import json
 from typing import Any
 
 import pytest
-
 from app.api.v1 import platform as platform_api
-from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse, ContextOverflowError
+from app.llm.base import (BaseLLMProvider, ChatMessage, ChatResponse,
+                          ContextOverflowError)
 from app.tools import agent_loop as al
 from app.tools.base import CompositeToolExecutor, FileContext
-from app.tools.session_input import (
-    INPUT_INLINE_MAX_CHARS,
-    INPUT_MOUNT_NAME,
-    detach_input_document,
-    input_reference_block,
-    locate_input_document,
-    oversize_input_chars,
-)
+from app.tools.session_input import (INPUT_INLINE_MAX_CHARS, INPUT_MOUNT_NAME,
+                                     detach_input_document,
+                                     input_reference_block,
+                                     locate_input_document,
+                                     oversize_input_chars)
 
 _INSTRUCTIONS = "Enrich the report.\n\n--- STIX BUNDLE ---\n"
 

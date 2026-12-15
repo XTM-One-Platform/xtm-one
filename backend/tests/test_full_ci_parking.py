@@ -11,8 +11,8 @@ from __future__ import annotations
 from unittest.mock import AsyncMock, patch
 
 import pytest
-
-from app.integrations.providers.github.pr_events import parse_github_pull_request_event
+from app.integrations.providers.github.pr_events import \
+    parse_github_pull_request_event
 from app.integrations.pull_request_events import PullRequestEvent
 from app.services import full_ci_parking
 

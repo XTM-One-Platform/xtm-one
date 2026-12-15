@@ -20,7 +20,6 @@ from typing import Any
 from urllib.parse import quote
 
 import httpx
-
 from app.integrations.http import safe_request
 
 PROVIDER = "1Password"
@@ -167,15 +166,9 @@ def find_field(item: dict, ref: str) -> tuple[dict | None, str | None]:
         return by_label[0], None
     if len(by_label) > 1:
         ids = ", ".join(f"'{f.get('label')}' (id={f.get('id')})" for f in by_label)
-        return None, (
-            f"Error: field label '{ref_s}' is ambiguous on this item - "
-            f"matches: {ids}. Use the field id."
-        )
+        return None, (f"Error: field label '{ref_s}' is ambiguous on this item - matches: {ids}. Use the field id.")
     available = ", ".join(f"'{field_label(f)}'" for f in fields[:20])
-    return None, (
-        f"Error: no field matching '{ref_s}' on this item. Available "
-        f"fields: {available or 'none'}."
-    )
+    return None, (f"Error: no field matching '{ref_s}' on this item. Available fields: {available or 'none'}.")
 
 
 @dataclass(frozen=True)
@@ -216,7 +209,9 @@ class ConnectAPI:
         self._request = request or safe_request
         self._max_total_seconds = max_total_seconds
 
-    async def _get(self, path: str, action: str, *, params: dict[str, str] | None = None) -> tuple[Any, ConnectFailure | None]:
+    async def _get(
+        self, path: str, action: str, *, params: dict[str, str] | None = None
+    ) -> tuple[Any, ConnectFailure | None]:
         kwargs: dict[str, Any] = {"headers": self.headers, "expected_statuses": set()}
         if params:
             kwargs["params"] = params
@@ -233,7 +228,9 @@ class ConnectAPI:
             return None, ConnectFailure(jerr, "not_json")
         return data, None
 
-    async def _get_list(self, path: str, action: str, *, params: dict[str, str] | None = None) -> tuple[list[dict], ConnectFailure | None]:
+    async def _get_list(
+        self, path: str, action: str, *, params: dict[str, str] | None = None
+    ) -> tuple[list[dict], ConnectFailure | None]:
         data, failure = await self._get(path, action, params=params)
         if failure:
             return [], failure

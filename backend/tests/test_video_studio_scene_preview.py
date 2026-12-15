@@ -27,22 +27,14 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
 from app.models.user import User
-from app.models.video_studio import JOB_PENDING, JOB_READY, VideoProject, VideoRender
-from app.services.video_studio import (
-    assets,
-    compositor,
-    encoder,
-    jobs,
-    projects,
-    render,
-    render_checks,
-    render_retention,
-    timeline,
-    voice,
-)
-from app.services.video_studio.spec import VideoSpecError, parse_video_spec, validate_video_spec
+from app.models.video_studio import (JOB_PENDING, JOB_READY, VideoProject,
+                                     VideoRender)
+from app.services.video_studio import (assets, compositor, encoder, jobs,
+                                       projects, render, render_checks,
+                                       render_retention, timeline, voice)
+from app.services.video_studio.spec import (VideoSpecError, parse_video_spec,
+                                            validate_video_spec)
 
 TRACK = "00000000-0000-0000-0000-00000000a0a1"
 
@@ -131,9 +123,7 @@ def test_a_longer_video_previews_a_scene_with_its_neighbours_and_its_music_in_pl
         {
             "title": "Longer",
             "freestyle": True,
-            "scenes": [
-                {"id": f"s{i}", "type": "statement", "lines": [f"Line {i}"], "duration": 4} for i in range(5)
-            ],
+            "scenes": [{"id": f"s{i}", "type": "statement", "lines": [f"Line {i}"], "duration": 4} for i in range(5)],
             "music": {"music_id": TRACK, "start": 2.0, "ending": "natural"},
         }
     )
@@ -185,7 +175,9 @@ def preview(monkeypatch, tmp_path):
     effective = _two_scenes()
     maker = User(id=uuid.uuid4(), email="maker@example.com", role="user")
     current = uuid.uuid4()
-    project = VideoProject(id=uuid.uuid4(), title="Synthetic preview", spec=effective, revision=3, latest_render_id=current)
+    project = VideoProject(
+        id=uuid.uuid4(), title="Synthetic preview", spec=effective, revision=3, latest_render_id=current
+    )
     row = VideoRender(
         id=uuid.uuid4(), project_id=project.id, user_id=maker.id, status=JOB_PENDING, quality="draft", scene_id="claim"
     )
@@ -239,7 +231,9 @@ def preview(monkeypatch, tmp_path):
 
     async def probe(_path):
         first, last = world.drawn["range"]
-        return SimpleNamespace(duration=(last - first) / 30, width=1280, height=720, has_audio=True, frame_count=last - first)
+        return SimpleNamespace(
+            duration=(last - first) / 30, width=1280, height=720, has_audio=True, frame_count=last - first
+        )
 
     async def extract_still(_path, *, at, out_path, max_side, crop_to=None):
         world.stills = [*getattr(world, "stills", []), at]
@@ -366,10 +360,18 @@ def test_previews_have_their_own_days_and_are_never_the_newest_ready_render():
     now = datetime.now(UTC)
     project = VideoProject(id=uuid.uuid4(), latest_render_id=None)
     preview = VideoRender(
-        id=uuid.uuid4(), status=JOB_READY, scene_id="s1", quality="standard", created_at=now - timedelta(days=2),
-        finished_at=now - timedelta(days=2), keep=False, frame_file_ids=[str(uuid.uuid4())],
+        id=uuid.uuid4(),
+        status=JOB_READY,
+        scene_id="s1",
+        quality="standard",
+        created_at=now - timedelta(days=2),
+        finished_at=now - timedelta(days=2),
+        keep=False,
+        frame_file_ids=[str(uuid.uuid4())],
     )
-    held = render_retention.standing_of(project, [preview], public_link=False, policy=render_retention.Policy(), now=now)
+    held = render_retention.standing_of(
+        project, [preview], public_link=False, policy=render_retention.Policy(), now=now
+    )
     # A video's only ready preview is no render of its quality to keep: its own rule decides, its frames go with it.
     assert held.latest_ready == {}
     assert render_retention.expires_at(preview, held) == preview.finished_at + timedelta(days=7)
@@ -390,7 +392,8 @@ def test_the_sweep_query_judges_previews_apart():
 
 def test_the_tool_and_the_route_preview_a_scene():
     from app.api.v1 import video_studio as api
-    from app.services.builtin_tools.video_studio import _definitions, build_video_studio_tools
+    from app.services.builtin_tools.video_studio import (
+        _definitions, build_video_studio_tools)
 
     tool = next(d for d in _definitions(["high"]) if d.name == "render_video_scene")
     assert tool.input_schema["required"] == ["video_id", "scene"]

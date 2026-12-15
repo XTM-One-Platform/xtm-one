@@ -715,7 +715,9 @@ async def momentary_loudness(path: str) -> list[tuple[float, float]]:
     return blocks
 
 
-_FRAME_PEAK_RE = re.compile(r"\bt:\s*(\d+(?:\.\d+)?)\s+TARGET:.*?\bTPK:\s*((?:-?(?:inf|nan|\d+(?:\.\d+)?)\s*)+)dBFS", re.I)
+_FRAME_PEAK_RE = re.compile(
+    r"\bt:\s*(\d+(?:\.\d+)?)\s+TARGET:.*?\bTPK:\s*((?:-?(?:inf|nan|\d+(?:\.\d+)?)\s*)+)dBFS", re.I
+)
 _TRUE_PEAK_RE = re.compile(r"True peak:\s*Peak:\s*(-?(?:inf|\d+(?:\.\d+)?))\s*dBFS", re.I | re.S)
 
 
@@ -798,7 +800,13 @@ async def condition_voice(source_path: str, out_path: str, *, tempo: float = 1.0
 
 
 def bed_segments(
-    length: float, duration: float, *, start: float = 0.0, loop: bool = True, ending: str = "fade", crossfade: float = 2.0
+    length: float,
+    duration: float,
+    *,
+    start: float = 0.0,
+    loop: bool = True,
+    ending: str = "fade",
+    crossfade: float = 2.0,
 ) -> list[tuple[float, float]]:
     """The parts of a track, in source seconds, that crossfaded one into the next make a bed of *duration*.
 
@@ -845,7 +853,13 @@ def bed_crossfade(length: float, crossfade: float = 2.0) -> float:
 
 
 def bed_repeat(
-    length: float, duration: float, *, start: float = 0.0, loop: bool = True, ending: str = "fade", crossfade: float = 2.0
+    length: float,
+    duration: float,
+    *,
+    start: float = 0.0,
+    loop: bool = True,
+    ending: str = "fade",
+    crossfade: float = 2.0,
 ) -> tuple[float, float, float] | None:
     """Where the bed :func:`prepare_bed` makes of a *length* seconds track first repeats itself.
 
@@ -898,7 +912,9 @@ def bed_filter(
             chains.append(f"{head(i)},atrim=start={a:.3f}:end={b:.3f},asetpts=PTS-STARTPTS[g{i}]")
         current = "g0"
         for i in range(1, len(segments)):
-            chains.append(f"[{current}][g{i}]acrossfade=d={_crossfade_of(segments, i, crossfade):.3f}:c1=qsin:c2=qsin[x{i}]")
+            chains.append(
+                f"[{current}][g{i}]acrossfade=d={_crossfade_of(segments, i, crossfade):.3f}:c1=qsin:c2=qsin[x{i}]"
+            )
             current = f"x{i}"
         joined = f"[{current}]anull"
     ends = min(duration, joined_seconds(segments, crossfade))
@@ -948,7 +964,21 @@ async def decode_pcm(path: str, out_path: str, *, rate: int, channels: int) -> N
     samples are the decoder's, as every decode of the file gives them.
     """
     await ffmpeg(
-        ["-i", path, "-map", "0:a:0", "-ar", str(rate), "-ac", str(channels), "-c:a", "pcm_f32le", "-f", "f32le", out_path],
+        [
+            "-i",
+            path,
+            "-map",
+            "0:a:0",
+            "-ar",
+            str(rate),
+            "-ac",
+            str(channels),
+            "-c:a",
+            "pcm_f32le",
+            "-f",
+            "f32le",
+            out_path,
+        ],
         timeout=600,
     )
 
@@ -964,14 +994,24 @@ async def encode_pcm(raw_path: str, out_path: str, *, rate: int, channels: int, 
 async def encode_preview_bed(bed_path: str, out_path: str) -> None:
     """A prepared bed for a browser player: AAC, its peaks held under full scale."""
     await ffmpeg(
-        ["-i", bed_path, "-af", "alimiter=limit=0.95:level=false", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", out_path],
+        [
+            "-i",
+            bed_path,
+            "-af",
+            "alimiter=limit=0.95:level=false",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "160k",
+            "-movflags",
+            "+faststart",
+            out_path,
+        ],
         timeout=900,
     )
 
 
-def merge_windows(
-    windows: Sequence[tuple[float, float]], *, bridge: float = DUCK_BRIDGE
-) -> list[tuple[float, float]]:
+def merge_windows(windows: Sequence[tuple[float, float]], *, bridge: float = DUCK_BRIDGE) -> list[tuple[float, float]]:
     """*windows* in time order, those closer than *bridge* joined: the music stays down between two sentences."""
     merged: list[tuple[float, float]] = []
     for start, end in sorted((float(a), float(b)) for a, b in windows if b > a):
@@ -1006,9 +1046,7 @@ def duck_points(
     times = {0.0, duration}
     for start, end in merged:
         times.update((start - DUCK_LEAD, start, end, end + DUCK_RELEASE))
-    return [
-        (round(t, 3), round(_duck_gain(t, merged, dip), 4)) for t in sorted(times) if 0.0 <= t <= duration
-    ]
+    return [(round(t, 3), round(_duck_gain(t, merged, dip), 4)) for t in sorted(times) if 0.0 <= t <= duration]
 
 
 def duck_expression(windows: Sequence[tuple[float, float]], *, depth_db: float) -> str | None:
@@ -1235,7 +1273,23 @@ async def decode_mono(path: str, *, rate: int) -> bytes:
     """The first sound track of *path* decoded as mono 32-bit float samples at *rate* (little-endian)."""
     stdout, _ = await run(
         ffmpeg_path(),
-        ["-hide_banner", "-nostdin", "-v", "error", "-i", path, "-map", "0:a:0", "-ac", "1", "-ar", str(rate), "-f", "f32le", "-"],
+        [
+            "-hide_banner",
+            "-nostdin",
+            "-v",
+            "error",
+            "-i",
+            path,
+            "-map",
+            "0:a:0",
+            "-ac",
+            "1",
+            "-ar",
+            str(rate),
+            "-f",
+            "f32le",
+            "-",
+        ],
         timeout=900,
     )
     return stdout
@@ -1304,7 +1358,9 @@ async def mux(*, video_path: str, audio_path: str, out_path: str) -> None:
 
 async def without_sound(video_path: str, out_path: str) -> None:
     """*video_path* with its sound tracks dropped, the picture copied as it is."""
-    await ffmpeg(["-i", video_path, "-map", "0:v", "-c:v", "copy", "-an", "-movflags", "+faststart", out_path], timeout=300)
+    await ffmpeg(
+        ["-i", video_path, "-map", "0:v", "-c:v", "copy", "-an", "-movflags", "+faststart", out_path], timeout=300
+    )
 
 
 async def iter_rgb_frames(
@@ -1498,9 +1554,7 @@ def select_expression(run: Sequence[int]) -> str:
             ranges[-1][1] = frame
         else:
             ranges.append([frame, frame])
-    return "+".join(
-        f"eq(n\\,{a - first})" if a == b else f"between(n\\,{a - first}\\,{b - first})" for a, b in ranges
-    )
+    return "+".join(f"eq(n\\,{a - first})" if a == b else f"between(n\\,{a - first}\\,{b - first})" for a, b in ranges)
 
 
 async def extract_frames(video_path: str, frames: Sequence[int], *, fps: float, out_dir: str) -> dict[int, str]:

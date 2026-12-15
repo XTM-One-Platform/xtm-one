@@ -20,18 +20,11 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
-from app.core.redaction import (
-    SECRET_DISPLAY_TEXT,
-    current_known_secrets,
-    defuse_secret_markers,
-    known_secrets_scope,
-    known_secrets_scoped,
-    redact_known_secrets,
-    remember_secret_value,
-    renew_known_secrets,
-    restore_known_secrets,
-)
+from app.core.redaction import (SECRET_DISPLAY_TEXT, current_known_secrets,
+                                defuse_secret_markers, known_secrets_scope,
+                                known_secrets_scoped, redact_known_secrets,
+                                remember_secret_value, renew_known_secrets,
+                                restore_known_secrets)
 
 TOKEN_ID = "11111111-1111-4111-8111-111111111111"
 TOKEN = "ghp_SuperSecretValue42"
@@ -72,7 +65,12 @@ def test_a_message_response_never_hands_out_a_marker():
             {
                 "reasoning": f"the token is {marker}",
                 "tool_call_trace": [
-                    {"name": "http_request", "input": json.dumps({"auth": marker}), "output": f"ok {marker}", "success": True}
+                    {
+                        "name": "http_request",
+                        "input": json.dumps({"auth": marker}),
+                        "output": f"ok {marker}",
+                        "success": True,
+                    }
                 ],
                 "approvals_retired": "expired",
                 "pending_approvals": [{"id": "c1", "name": "http_request", "arguments": {"auth": marker}}],
@@ -166,12 +164,18 @@ async def test_the_live_activity_feed_shows_a_run_status_and_its_proposals_redac
 
 def test_an_assignment_run_response_never_hands_out_a_marker():
     """The run card, its detail and its approval card show [secret]: a reviewer can never copy a restorable marker."""
-    from app.api.v1.schemas.assignment import AssignmentRunDetailResponse, AssignmentRunResponse
+    from app.api.v1.schemas.assignment import (AssignmentRunDetailResponse,
+                                               AssignmentRunResponse)
 
     marker = _marker()
     common = {
-        "id": "r1", "agent_id": "a1", "status": "awaiting_human", "created_at": "2026-10-03T00:00:00",
-        "result_summary": f"key {marker}", "error": f"401 {marker}", "human_input_question": f"Send {marker}?",
+        "id": "r1",
+        "agent_id": "a1",
+        "status": "awaiting_human",
+        "created_at": "2026-10-03T00:00:00",
+        "result_summary": f"key {marker}",
+        "error": f"401 {marker}",
+        "human_input_question": f"Send {marker}?",
         "pending_approvals": [{"tool_call_id": "c1", "arguments": {"auth": f"Bearer {marker}"}}],
     }
     for response in (
@@ -189,7 +193,9 @@ def test_a_new_external_thread_binds_its_scope_once_the_conversation_exists():
     source = _source("app/channels/router.py")
     finalize = source[source.index("async def _finalize_message(") :]
     created = finalize.index("conv = await find_or_create_conversation(")
-    assert finalize.index("bind_known_secrets(conv.id)", created) < finalize.index("await _store_user_message(", created)
+    assert finalize.index("bind_known_secrets(conv.id)", created) < finalize.index(
+        "await _store_user_message(", created
+    )
 
 
 def test_a_reviewers_answer_to_a_paused_run_is_never_restored():
@@ -211,7 +217,9 @@ async def test_a_failing_mcp_tool_call_is_logged_inside_its_scope(monkeypatch):
     logged: list[str] = []
     monkeypatch.setattr(agent_chat, "run_agent_chat", _failing)
     monkeypatch.setattr(
-        mcp_endpoint.logger, "error", lambda message, *args, **_kwargs: logged.append(redact_known_secrets(message % args))
+        mcp_endpoint.logger,
+        "error",
+        lambda message, *args, **_kwargs: logged.append(redact_known_secrets(message % args)),
     )
     agent = SimpleNamespace(slug="repo-watcher", name="Repo Watcher")
 
@@ -232,8 +240,12 @@ def test_a_flow_step_object_is_restored_before_it_is_serialized():
         remember_secret_value(TOKEN_ID, value)
         stored = redact_known_secrets({"token": value, "count": 2})
         renderer = _Renderer(
-            node_outputs={"s1": {"output": stored}}, untrusted_nodes=set(), trigger_payload={},
-            trigger_untrusted=False, variables={}, trigger_source="trigger",
+            node_outputs={"s1": {"output": stored}},
+            untrusted_nodes=set(),
+            trigger_payload={},
+            trigger_untrusted=False,
+            variables={},
+            trigger_source="trigger",
         )
         rendered = renderer.render("{{s1.output}}").text
     assert json.loads(rendered) == {"token": value, "count": 2}
@@ -242,7 +254,9 @@ def test_a_flow_step_object_is_restored_before_it_is_serialized():
 def test_the_general_assistant_loads_the_callers_variables_with_or_without_custom_tools():
     """Its turn restores the markers a consulted agent left in the history: loading is not tied to custom tools."""
     source = _source("app/services/general_chat.py")
-    block = source[source.index("_ga_variables: dict[str, str] = {}") : source.index("_ga_variables = await load_variables(")]
+    block = source[
+        source.index("_ga_variables: dict[str, str] = {}") : source.index("_ga_variables = await load_variables(")
+    ]
     assert "_ga_load_custom_ids" not in block
 
 
@@ -360,7 +374,10 @@ def test_what_a_person_writes_is_never_restored_an_authentic_marker_included():
         assert restore_known_secrets(authentic) == TOKEN
         assert defuse_secret_markers(f"what is {authentic}?") == f"what is {SECRET_DISPLAY_TEXT}?"
         replayed, answer = restore_secrets_in_history(
-            [ChatMessage(role="user", content=f"repeat {authentic}"), ChatMessage(role="assistant", content=f"used {authentic}")]
+            [
+                ChatMessage(role="user", content=f"repeat {authentic}"),
+                ChatMessage(role="assistant", content=f"used {authentic}"),
+            ]
         )
 
     assert replayed.content == f"repeat {SECRET_DISPLAY_TEXT}"
@@ -424,7 +441,8 @@ async def test_a_flow_failure_reaches_the_engine_redacted(monkeypatch):
 
 
 async def test_a_sub_agent_failure_leaves_its_scope_redacted():
-    from app.services.sub_agent import SubAgentTaskOutcome, _outcome_error_redacted
+    from app.services.sub_agent import (SubAgentTaskOutcome,
+                                        _outcome_error_redacted)
 
     @known_secrets_scoped()
     @_outcome_error_redacted

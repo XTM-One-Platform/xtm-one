@@ -18,9 +18,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
 from app.api import deps
 from app.api.v1 import chat as chat_api
 from app.api.v1 import helpers as api_helpers
@@ -28,6 +25,8 @@ from app.core.database import get_db
 from app.models.agent import Agent
 from app.models.knowledge_base import KnowledgeBase
 from app.models.user import User
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 OWNER_ID = uuid.uuid4()
 OTHER_ID = uuid.uuid4()
@@ -120,9 +119,7 @@ async def test_the_gate_lets_an_owner_write_an_unlocked_knowledge_base():
         ({"owner": OTHER_ID}, False, "not_permitted", "don't have permission"),
     ],
 )
-async def test_the_gate_refuses_every_lock_for_a_non_admin(
-    kb_kwargs, package, reason, wording
-):
+async def test_the_gate_refuses_every_lock_for_a_non_admin(kb_kwargs, package, reason, wording):
     kb = _kb(**kb_kwargs)
     db = _Db(package_ids=[kb.id] if package else [])
 
@@ -166,10 +163,7 @@ async def test_the_read_only_lock_is_reported_only_to_someone_who_could_lift_it(
 async def test_an_agent_write_skips_the_rights_but_not_the_locks():
     """``user=None`` is an agent writing under its own grant: a company-managed
     KB is fine, a read-only one is not."""
-    assert (
-        await api_helpers.knowledge_base_write_refusal(_Db(), _kb(company_managed=True))
-        is None
-    )
+    assert await api_helpers.knowledge_base_write_refusal(_Db(), _kb(company_managed=True)) is None
     refusal = await api_helpers.knowledge_base_write_refusal(_Db(), _kb(read_only=True))
     assert refusal is not None and refusal.reason == "read_only"
 
@@ -185,9 +179,7 @@ async def test_upload_uses_the_first_knowledge_base_the_uploader_may_write():
     writable = _kb("Writable")
     agent = _agent(locked, writable, write=(locked, writable))
 
-    kb, refusal = await chat_api._resolve_upload_knowledge_base(
-        _Db([locked, writable]), _user(), agent
-    )
+    kb, refusal = await chat_api._resolve_upload_knowledge_base(_Db([locked, writable]), _user(), agent)
 
     assert kb is writable
     assert refusal is None
@@ -199,9 +191,7 @@ async def test_upload_never_writes_a_knowledge_base_without_a_write_grant():
     kb = _kb()
     agent = _agent(kb)
 
-    target, refusal = await chat_api._resolve_upload_knowledge_base(
-        _Db([kb]), _user(), agent
-    )
+    target, refusal = await chat_api._resolve_upload_knowledge_base(_Db([kb]), _user(), agent)
 
     assert target is None
     assert refusal.reason == chat_api.KB_UPLOAD_NO_WRITE_GRANT
@@ -233,18 +223,14 @@ async def test_an_admin_upload_reaches_a_company_managed_knowledge_base():
     kb = _kb(company_managed=True)
     agent = _agent(kb, write=(kb,))
 
-    target, refusal = await chat_api._resolve_upload_knowledge_base(
-        _Db([kb]), _user(admin=True), agent
-    )
+    target, refusal = await chat_api._resolve_upload_knowledge_base(_Db([kb]), _user(admin=True), agent)
 
     assert target is kb and refusal is None
 
 
 @pytest.mark.asyncio
 async def test_an_agent_without_knowledge_bases_reports_nothing_skipped():
-    target, refusal = await chat_api._resolve_upload_knowledge_base(
-        _Db(), _user(), _agent()
-    )
+    target, refusal = await chat_api._resolve_upload_knowledge_base(_Db(), _user(), _agent())
     assert target is None and refusal is None
 
 
@@ -290,9 +276,7 @@ def _upload(monkeypatch, resolved):
         return SimpleNamespace(id=uuid.uuid4())
 
     monkeypatch.setattr(chat_api, "store_message", _store_message)
-    monkeypatch.setattr(
-        chat_api, "_resolve_upload_knowledge_base", AsyncMock(return_value=resolved)
-    )
+    monkeypatch.setattr(chat_api, "_resolve_upload_knowledge_base", AsyncMock(return_value=resolved))
     monkeypatch.setattr(
         "app.services.file_storage.file_storage.upload",
         AsyncMock(return_value="chat/key"),
@@ -325,9 +309,7 @@ def _upload(monkeypatch, resolved):
 
 
 def test_a_refused_copy_still_attaches_the_file_and_says_why(monkeypatch):
-    refusal = api_helpers.KnowledgeBaseWriteRefusal(
-        "read_only", "'Notes' is read-only: its content is locked."
-    )
+    refusal = api_helpers.KnowledgeBaseWriteRefusal("read_only", "'Notes' is read-only: its content is locked.")
     resp, db, stored, enqueue = _upload(monkeypatch, (None, refusal))
 
     assert resp.status_code == 200

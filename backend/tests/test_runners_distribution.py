@@ -25,11 +25,10 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
-from fastapi.routing import APIRoute
-
 from app.api.v1 import runners as r
 from app.core.config import settings
+from fastapi import HTTPException
+from fastapi.routing import APIRoute
 
 RUNNER_VERSION = "1.260816.0"
 
@@ -188,24 +187,16 @@ async def test_manifest_advertises_embedded_artifacts(dist_dir):
     assert out["platforms"]["windows"]["installer_url"] == (
         "http://testserver/api/v1/runners/dist/xtm-one-runner-windows-x64-setup.exe"
     )
-    assert out["platforms"]["linux"]["formats"]["deb"].endswith(
-        "/dist/xtm-one-runner-linux-x64.deb"
-    )
+    assert out["platforms"]["linux"]["formats"]["deb"].endswith("/dist/xtm-one-runner-linux-x64.deb")
     win = out["artifacts"]["windows"]["x64"]
     assert win["url"].endswith("/dist/xtm-one-runner-windows-x64.zip")
     assert win["sha256_url"].endswith(".sha256")
     assert win["signature_url"].endswith(".minisig")
     # The universal macOS archive serves both architectures.
-    assert out["artifacts"]["macos"]["arm64"]["url"].endswith(
-        "xtm-one-runner-macos-universal.tar.gz"
-    )
+    assert out["artifacts"]["macos"]["arm64"]["url"].endswith("xtm-one-runner-macos-universal.tar.gz")
     # Headless install scripts are advertised for the UI's CLI instructions.
-    assert out["install_scripts"]["sh"] == (
-        "http://testserver/api/v1/runners/dist/xtm-one-runner-installer.sh"
-    )
-    assert out["install_scripts"]["ps1"].endswith(
-        "/dist/xtm-one-runner-installer.ps1"
-    )
+    assert out["install_scripts"]["sh"] == ("http://testserver/api/v1/runners/dist/xtm-one-runner-installer.sh")
+    assert out["install_scripts"]["ps1"].endswith("/dist/xtm-one-runner-installer.ps1")
 
 
 async def test_manifest_target_update_decision(dist_dir):
@@ -232,9 +223,7 @@ async def test_manifest_never_offers_an_unsigned_update(dist_dir):
     assert out["target"]["update_available"] is False
 
 
-async def test_manifest_target_needs_update_uses_protocol_floor(
-    dist_dir, monkeypatch
-):
+async def test_manifest_target_needs_update_uses_protocol_floor(dist_dir, monkeypatch):
     _stage_full_dist(dist_dir)
     monkeypatch.setattr(settings, "runner_min_supported_version", "1.260501.0")
     out = await r.update_manifest(_request(), "linux", "x64", "1.260101.0")
@@ -250,9 +239,7 @@ async def test_download_redirects_to_the_dist_asset(dist_dir):
     _stage_full_dist(dist_dir)
     resp = await r.download_runner("windows")
     assert resp.status_code == 307
-    assert resp.headers["location"] == (
-        "/api/v1/runners/dist/xtm-one-runner-windows-x64-setup.exe"
-    )
+    assert resp.headers["location"] == ("/api/v1/runners/dist/xtm-one-runner-windows-x64-setup.exe")
     resp = await r.download_runner_format("linux", "deb")
     assert resp.headers["location"].endswith("xtm-one-runner-linux-x64.deb")
     resp = await r.download_runner_format("macos", "arm64")
@@ -288,9 +275,7 @@ async def test_download_serves_arm64_builds(dist_dir):
     resp = await r.download_runner("linux", arch="arm64")
     assert resp.headers["location"].endswith("xtm-one-runner-linux-arm64.AppImage")
     resp = await r.download_runner("windows", arch="arm64")
-    assert resp.headers["location"].endswith(
-        "xtm-one-runner-windows-arm64-setup.exe"
-    )
+    assert resp.headers["location"].endswith("xtm-one-runner-windows-arm64-setup.exe")
     # ?arch= also selects the alternate Linux package formats.
     resp = await r.download_runner_format("linux", "deb", arch="arm64")
     assert resp.headers["location"].endswith("xtm-one-runner-linux-arm64.deb")
@@ -314,9 +299,9 @@ async def test_manifest_exposes_per_architecture_downloads(dist_dir):
     arm = linux["architectures"]["arm64"]
     assert arm["installer_url"].endswith("xtm-one-runner-linux-arm64.AppImage")
     assert arm["formats"]["rpm"].endswith("xtm-one-runner-linux-arm64.rpm")
-    assert out["platforms"]["windows"]["architectures"]["arm64"][
-        "installer_url"
-    ].endswith("xtm-one-runner-windows-arm64-setup.exe")
+    assert out["platforms"]["windows"]["architectures"]["arm64"]["installer_url"].endswith(
+        "xtm-one-runner-windows-arm64-setup.exe"
+    )
     # One universal binary for every Mac: the UI must not offer it twice.
     assert out["platforms"]["macos"]["universal"] is True
     # Bare archives for the headless installer + daemon self-updater.
@@ -334,13 +319,9 @@ async def test_download_serves_the_headless_flavor(dist_dir):
     """A server takes the build that links no desktop stack."""
     _stage_full_dist(dist_dir)
     resp = await r.download_runner_format("linux", "headless")
-    assert resp.headers["location"].endswith(
-        "xtm-one-runner-linux-x64-headless.tar.gz"
-    )
+    assert resp.headers["location"].endswith("xtm-one-runner-linux-x64-headless.tar.gz")
     resp = await r.download_runner_format("linux", "headless", arch="arm64")
-    assert resp.headers["location"].endswith(
-        "xtm-one-runner-linux-arm64-headless.tar.gz"
-    )
+    assert resp.headers["location"].endswith("xtm-one-runner-linux-arm64-headless.tar.gz")
     with pytest.raises(HTTPException) as exc:
         await r.download_runner_format("linux", "headless", arch="riscv64")
     assert exc.value.status_code == 404
@@ -355,19 +336,13 @@ async def test_manifest_keeps_a_headless_runner_on_headless_builds(dist_dir):
     entry = out["artifacts"]["linux"]["arm64"]
     # The flavors hang off one (os, arch) entry: same machine, other build.
     assert entry["url"].endswith("xtm-one-runner-linux-arm64.tar.gz")
-    assert entry["headless"]["url"].endswith(
-        "xtm-one-runner-linux-arm64-headless.tar.gz"
-    )
+    assert entry["headless"]["url"].endswith("xtm-one-runner-linux-arm64-headless.tar.gz")
     assert entry["headless"]["signature_url"].endswith(".minisig")
 
-    headless = await r.update_manifest(
-        _request(), "linux", "x64", "1.260101.0", "headless"
-    )
+    headless = await r.update_manifest(_request(), "linux", "x64", "1.260101.0", "headless")
     assert headless["target"]["flavor"] == "headless"
     assert headless["target"]["update_available"] is True
-    assert headless["target"]["url"].endswith(
-        "xtm-one-runner-linux-x64-headless.tar.gz"
-    )
+    assert headless["target"]["url"].endswith("xtm-one-runner-linux-x64-headless.tar.gz")
     # An unqualified check still means the desktop build.
     desktop = await r.update_manifest(_request(), "linux", "x64", "1.260101.0")
     assert desktop["target"]["flavor"] == "desktop"
@@ -382,9 +357,7 @@ async def test_manifest_never_offers_a_desktop_build_to_a_headless_runner(dist_d
     """
     _stage_full_dist(dist_dir)
     (dist_dir / "xtm-one-runner-linux-x64-headless.tar.gz").unlink()
-    out = await r.update_manifest(
-        _request(), "linux", "x64", "1.260101.0", "headless"
-    )
+    out = await r.update_manifest(_request(), "linux", "x64", "1.260101.0", "headless")
     assert out["target"]["url"] is None
     assert out["target"]["update_available"] is False
     assert "headless" not in out["artifacts"]["linux"]["x64"]
@@ -442,9 +415,7 @@ async def test_updater_manifest_from_signed_artifacts(dist_dir):
     assert entry["url"].endswith("xtm-one-runner-linux-x64.AppImage")
     # The ARM leg is advertised under its own Tauri target key, so a runner
     # on an arm64 box self-updates instead of being offered an x86_64 build.
-    assert out["platforms"]["linux-aarch64"]["url"].endswith(
-        "xtm-one-runner-linux-arm64.AppImage"
-    )
+    assert out["platforms"]["linux-aarch64"]["url"].endswith("xtm-one-runner-linux-arm64.AppImage")
     # Only the platform whose .sig exists is advertised.
     assert "windows-x86_64" not in out["platforms"]
     assert "windows-aarch64" not in out["platforms"]
@@ -573,24 +544,16 @@ def test_external_base_survives_a_malformed_configured_base(monkeypatch):
     assert r._external_base(req) == "http://xtm.example.com"
 
 
-async def test_manifest_urls_are_https_behind_a_tls_terminating_proxy(
-    dist_dir, monkeypatch
-):
+async def test_manifest_urls_are_https_behind_a_tls_terminating_proxy(dist_dir, monkeypatch):
     """End to end: the manifest a TLS-terminated deployment serves
     (plain-http request, https BASE_URL, proxy headers untrusted) advertises
     https URLs everywhere - installers, bare archives and install scripts."""
     _stage_full_dist(dist_dir)
     monkeypatch.setattr(settings, "trust_proxy_headers", False)
     monkeypatch.setattr(settings, "base_url", "https://xtm.example.com")
-    out = await r.update_manifest(
-        _request("http://xtm.example.com/"), None, None, None
-    )
-    assert out["platforms"]["windows"]["installer_url"].startswith(
-        "https://xtm.example.com/api/v1/runners/dist/"
-    )
-    assert out["artifacts"]["linux"]["x64"]["url"].startswith(
-        "https://xtm.example.com/"
-    )
+    out = await r.update_manifest(_request("http://xtm.example.com/"), None, None, None)
+    assert out["platforms"]["windows"]["installer_url"].startswith("https://xtm.example.com/api/v1/runners/dist/")
+    assert out["artifacts"]["linux"]["x64"]["url"].startswith("https://xtm.example.com/")
     assert out["install_scripts"]["sh"].startswith("https://xtm.example.com/")
 
 
@@ -615,9 +578,8 @@ def test_download_surface_has_unique_openapi_operation_ids() -> None:
     routed apart and left out of the schema."""
     import warnings
 
-    from fastapi import FastAPI
-
     from app.api.v1 import relays
+    from fastapi import FastAPI
 
     app = FastAPI()
     app.include_router(r.router, prefix="/api/v1/runners")

@@ -16,11 +16,8 @@ import json
 import uuid
 from collections.abc import Awaitable, Callable
 
-import pytest
-from fastapi import HTTPException
-from sqlalchemy import select
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
+import pytest
 from app.api.deps import AfterCommit
 from app.api.v1 import integrations as integration_routes
 from app.api.v1 import mcp_servers as mcp_routes
@@ -31,6 +28,8 @@ from app.models.integration import Integration
 from app.models.mcp_server import MCPServer
 from app.models.user import User
 from app.services.vault.resolver import SecretResolver, set_resolver
+from fastapi import HTTPException
+from sqlalchemy import select
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.test_vault_references import FakeVault
 
@@ -119,7 +118,11 @@ async def test_an_mcp_server_repoint_waits_for_an_admin_reference_and_is_refused
         async with db.sessions() as admin_session, db.sessions() as editor_session:
             await _race(
                 lambda: mcp_routes.update_mcp_server(
-                    server_id, MCPServerUpdate(headers={"Authorization": _REFERENCE}), None, user=admin, db=admin_session
+                    server_id,
+                    MCPServerUpdate(headers={"Authorization": _REFERENCE}),
+                    None,
+                    user=admin,
+                    db=admin_session,
                 ),
                 lambda: mcp_routes.update_mcp_server(
                     server_id, MCPServerUpdate(url="https://mcp.editor.test/mcp"), None, user=editor, db=editor_session

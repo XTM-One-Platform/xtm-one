@@ -7,9 +7,10 @@ Driven through ``run_agent_chat`` on PostgreSQL with the model side stubbed
 from __future__ import annotations
 
 import pytest
-
 from app.llm.base import FileRef
-from app.services.content_safety import UNTRUSTED_CONTENT_POLICY, UNTRUSTED_HEADER, untrusted_block_spans
+from app.services.content_safety import (UNTRUSTED_CONTENT_POLICY,
+                                         UNTRUSTED_HEADER,
+                                         untrusted_block_spans)
 from app.services.prompt_guard import build_security_policy
 from app.tools.base import FILE_SECTION_HEADER, FileContext
 from tests.test_memory_quarantine_chat_postgres import _system_prompt

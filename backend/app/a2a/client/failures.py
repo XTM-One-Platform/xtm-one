@@ -34,15 +34,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from app.models.a2a import (
-    FAILURE_DURABLE,
-    FAILURE_TRANSIENT,
-    UNUSABLE_CARD_UNFETCHABLE,
-    UNUSABLE_CREDENTIAL_NO_TOKEN,
-    UNUSABLE_CREDENTIAL_REJECTED,
-    UNUSABLE_REASONS,
-    UNUSABLE_REQUEST_REJECTED,
-)
+from app.models.a2a import (FAILURE_DURABLE, FAILURE_TRANSIENT,
+                            UNUSABLE_CARD_UNFETCHABLE,
+                            UNUSABLE_CREDENTIAL_NO_TOKEN,
+                            UNUSABLE_CREDENTIAL_REJECTED, UNUSABLE_REASONS,
+                            UNUSABLE_REQUEST_REJECTED)
 
 
 @dataclass(frozen=True)

@@ -17,11 +17,11 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.agents import builtin_agents as ba
 from app.services import ctem_exposure_rescan as rescan
 from tests.test_ctem_case_tools import env  # noqa: F401 (fixture)
-from tests.test_ctem_exposure_rescan_4301 import HOST, INTEGRATION, NOW, _case, _Session
+from tests.test_ctem_exposure_rescan_4301 import (HOST, INTEGRATION, NOW,
+                                                  _case, _Session)
 
 # --- Acceptance 1: the plan prescribes a UDP-capable check -----------------------
 

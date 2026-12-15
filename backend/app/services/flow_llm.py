@@ -39,9 +39,8 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.llm.base import BaseLLMProvider
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -87,25 +86,18 @@ class LlmSettings:
                 # step: fall back to the platform's own resolution. The
                 # validator surfaces the dangling reference while authoring.
                 logger.warning(
-                    "Flow LLM node names an unreadable provider %r — "
-                    "falling back to the platform default.",
+                    "Flow LLM node names an unreadable provider %r — falling back to the platform default.",
                     raw_provider,
                 )
 
         temperature: float | None = None
         raw_temperature = config.get("temperature")
-        if isinstance(raw_temperature, (int, float)) and not isinstance(
-            raw_temperature, bool
-        ):
-            temperature = min(
-                max(float(raw_temperature), _TEMPERATURE_MIN), _TEMPERATURE_MAX
-            )
+        if isinstance(raw_temperature, (int, float)) and not isinstance(raw_temperature, bool):
+            temperature = min(max(float(raw_temperature), _TEMPERATURE_MIN), _TEMPERATURE_MAX)
 
         max_tokens: int | None = None
         raw_max_tokens = config.get("max_tokens")
-        if isinstance(raw_max_tokens, (int, float)) and not isinstance(
-            raw_max_tokens, bool
-        ):
+        if isinstance(raw_max_tokens, (int, float)) and not isinstance(raw_max_tokens, bool):
             max_tokens = min(max(int(raw_max_tokens), 1), _MAX_TOKENS_CEILING)
 
         effort = _clean_str(config.get("reasoning_effort"))
@@ -128,9 +120,7 @@ class LlmSettings:
         condition wants a handful of tokens, an argument object wants room —
         and an explicit node setting overrides it.
         """
-        kwargs: dict[str, Any] = {
-            "max_tokens": self.max_tokens or default_max_tokens
-        }
+        kwargs: dict[str, Any] = {"max_tokens": self.max_tokens or default_max_tokens}
         if self.temperature is not None:
             kwargs["temperature"] = self.temperature
         if self.reasoning_effort:
@@ -169,9 +159,7 @@ async def resolve_llm(
         user_id,
         model_override=settings.model or fallback_model or None,
         provider_id_override=(
-            settings.provider_id
-            if node_pins_model or settings.provider_id
-            else fallback_provider_id
+            settings.provider_id if node_pins_model or settings.provider_id else fallback_provider_id
         ),
     )
 

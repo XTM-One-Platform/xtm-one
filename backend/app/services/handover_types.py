@@ -108,9 +108,7 @@ def is_legacy_handover_map(type_map: Mapping[str, str] | None) -> bool:
     return not type_map
 
 
-def runs_every_handover_type(
-    target_ids: Collection[object], type_map: Mapping[str, str] | None
-) -> bool:
+def runs_every_handover_type(target_ids: Collection[object], type_map: Mapping[str, str] | None) -> bool:
     """Targets saved without a type, each running every handover type."""
     return bool(target_ids) and is_legacy_handover_map(type_map)
 

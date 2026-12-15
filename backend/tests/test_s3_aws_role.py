@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 import pytest
-from minio.credentials import IamAwsProvider
-
 from app.core.config import settings
 from app.services import file_storage as fs
+from minio.credentials import IamAwsProvider
 
 
 @pytest.fixture

@@ -16,13 +16,15 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.integrations.providers import microsoft as ms
 from app.integrations.providers.microsoft import build_tools
 from app.integrations.providers.microsoft.tasks import appended_body, task_line
 from app.services import agent_posts, event_poller
-from app.services.graph_event_subscriptions import parse_todo_resource, subscription_plan
-from app.services.integration_event_filters import FILTER_SIGNALS_KEY, event_filter_reason, todo_list_matches
+from app.services.graph_event_subscriptions import (parse_todo_resource,
+                                                    subscription_plan)
+from app.services.integration_event_filters import (FILTER_SIGNALS_KEY,
+                                                    event_filter_reason,
+                                                    todo_list_matches)
 from app.tools.base import CallableToolExecutor, ToolCall
 
 LIST_ID = "AAMkADY0" + "x" * 60

@@ -8,7 +8,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import roi_subjects
 from app.services.builtin_tools import roi as roi_tools
 
@@ -156,7 +155,8 @@ def test_a_refusal_from_the_service_ends_as_a_sentence_before_nothing_was_saved(
 
 
 def test_the_alias_registry_grants_exactly_the_suite():
-    from app.services.builtin_tool_wiring import sub_suite_functions, sub_suite_group
+    from app.services.builtin_tool_wiring import (sub_suite_functions,
+                                                  sub_suite_group)
 
     assert sub_suite_group("roi") == "platform"
     assert tuple(sub_suite_functions("roi")) == roi_tools.ROI_FUNCTIONS
@@ -237,9 +237,8 @@ async def test_an_unmanageable_subject_is_a_403(monkeypatch):
 
 
 async def test_the_api_maps_a_subject_refusal_to_its_status(monkeypatch):
-    from fastapi import HTTPException
-
     from app.api.v1 import roi as roi_api
+    from fastapi import HTTPException
 
     async def refuse(*_a: Any) -> uuid.UUID:
         raise roi_subjects.RoiSubjectError(403, "You cannot manage this agent.")

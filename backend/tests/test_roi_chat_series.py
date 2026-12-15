@@ -8,7 +8,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import roi, roi_chat, roi_chat_series
 from app.services.builtin_tools import roi as roi_tools
 
@@ -168,9 +167,8 @@ async def test_an_administrator_still_reads_every_line(monkeypatch):
 )
 async def test_only_the_person_or_an_administrator_corrects_a_line(monkeypatch, who, is_admin, allowed):
     """Acceptance 3: a non-administrator's PUT on someone else's chat record answers 404."""
-    from fastapi import HTTPException
-
     from app.api.v1 import roi as roi_api
+    from fastapi import HTTPException
 
     row = _row(user_id=B_USER, agent_id=SHARED_AGENT)
     audits: list[dict[str, Any]] = []

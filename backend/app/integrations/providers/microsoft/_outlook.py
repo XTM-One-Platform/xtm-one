@@ -11,20 +11,12 @@ from urllib.parse import quote as _url_encode
 from urllib.parse import unquote as _url_decode
 
 from app.core.egress import egress_client
-from app.integrations.file_content import (
-    file_id_list,
-    kilobytes,
-)
+from app.integrations.file_content import file_id_list, kilobytes
 from app.integrations.http import AutoRefreshClient
 from app.tools.base import FileContext
 
-from ._common import (
-    _BASE_URL,
-    _PROVIDER,
-    MicrosoftContext,
-    _is_placeholder_id,
-    _resolve_platform_file,
-)
+from ._common import (_BASE_URL, _PROVIDER, MicrosoftContext,
+                      _is_placeholder_id, _resolve_platform_file)
 
 # Outlook attachments: a file under 3 MB is POSTed whole; a larger one
 # goes through an upload session, in chunks that stay under Graph's 4 MB
@@ -143,8 +135,7 @@ def _validate_message_id(
     mid = message_id.strip() if isinstance(message_id, str) else ""
     if _is_placeholder_id(mid, _INVALID_MESSAGE_ID_PLACEHOLDERS):
         return (
-            f"Error: {field_name} is missing or invalid ({message_id!r}). "
-            f"{recovery_hint} before calling {tool_name}."
+            f"Error: {field_name} is missing or invalid ({message_id!r}). {recovery_hint} before calling {tool_name}."
         )
     if len(mid) < _MIN_MESSAGE_ID_LENGTH:
         return (
@@ -173,6 +164,7 @@ def _calendar_url(calendar_id: str, suffix: str) -> str:
     if cid:
         return f"{_BASE_URL}/me/calendars/{_url_encode(cid, safe='')}/{suffix}"
     return f"{_BASE_URL}/me/{suffix}"
+
 
 # Microsoft Graph ``$search`` on ``/me/messages`` requires the *entire* search
 # value to be wrapped in double quotes — including AQS/KQL field restrictions
@@ -252,6 +244,7 @@ def _build_email_search_query(query: str) -> str:
         return raw
     escaped = raw.replace("\\", "\\\\").replace('"', '\\"')
     return f'"{escaped}"'
+
 
 # ---------------------------------------------------------------------------
 # Signature extraction helper
@@ -339,9 +332,8 @@ def signature_block(html: str) -> str:
     ``email_signatures.signature_markup``; a signature already in such a
     block keeps one block. Empty when there is nothing to show.
     """
-    from bs4 import BeautifulSoup
-
     from app.services.email_signatures import signature_markup
+    from bs4 import BeautifulSoup
 
     markup = signature_markup(html)
     if not markup:
@@ -351,6 +343,7 @@ def signature_block(html: str) -> str:
     if existing is not None:
         existing.unwrap()
     return f'<div id="Signature">{soup.decode().strip()}</div>'
+
 
 # ── Outlook attachments (emails and calendar events) ───────────────
 
@@ -381,10 +374,7 @@ def _format_outlook_attachments(attachments: list[dict], how_to_read: str) -> st
             details.append(kind)
         if att.get("isInline"):
             details.append("inline")
-        lines.append(
-            f"- {att.get('name') or 'attachment'} ({', '.join(details)}) - "
-            f"attachment_id: {att.get('id', '')}"
-        )
+        lines.append(f"- {att.get('name') or 'attachment'} ({', '.join(details)}) - attachment_id: {att.get('id', '')}")
     lines.append(how_to_read)
     return "\n".join(lines)
 
@@ -448,8 +438,10 @@ async def settle_message_attachments(ctx: MicrosoftContext, client: AutoRefreshC
             files += 1
             continue
         removed += 1
-    dropped = f", {removed} duplicate copy removed" if removed == 1 else (
-        f", {removed} duplicate copies removed" if removed else ""
+    dropped = (
+        f", {removed} duplicate copy removed"
+        if removed == 1
+        else (f", {removed} duplicate copies removed" if removed else "")
     )
     return (
         f" Read back: {files} file attachment(s), {inline} inline image(s){dropped}; "

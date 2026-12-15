@@ -10,9 +10,9 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.core.config import settings
-from app.services import ctem_case_loop, ctem_code_findings, ctem_scope_gate_store, ctem_signals
+from app.services import (ctem_case_loop, ctem_code_findings,
+                          ctem_scope_gate_store, ctem_signals)
 
 ORG = uuid.uuid4()
 

@@ -14,7 +14,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.services import exposure_distribution as distribution
 from app.services.inventory import outbound_opencti as cti
 from app.services.organization import profile as oc

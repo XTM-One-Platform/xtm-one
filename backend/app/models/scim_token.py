@@ -13,11 +13,10 @@ credential. Revoking it (``revoked_at``) refuses it on the next call.
 import uuid
 from datetime import UTC, datetime
 
+from app.core.database import Base
 from sqlalchemy import DateTime, ForeignKey, String
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.core.database import Base
 
 #: The prefix every raw SCIM token starts with, so a leaked one is recognisable.
 SCIM_TOKEN_PREFIX = "scim-"  # noqa: S105 - a public prefix, not a secret

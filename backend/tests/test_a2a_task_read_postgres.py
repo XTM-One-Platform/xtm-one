@@ -21,17 +21,17 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
-import pytest
-from sqlalchemy import select
-
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+import pytest
 from app.a2a import protocol as proto
 from app.a2a import tasks as task_svc
 from app.models.a2a import A2AContext, A2AExposure, A2ATask
 from app.models.agent import Agent
 from app.models.assignment import AssignmentRun
 from app.models.user import User
-from tests.scratch_database import ALL_TABLES, ScratchDatabase, scratch_database
+from sqlalchemy import select
+from tests.scratch_database import (ALL_TABLES, ScratchDatabase,
+                                    scratch_database)
 
 pytestmark = pytest.mark.integration
 
@@ -145,9 +145,7 @@ class TestAPollLandingAcrossTheTerminalWrite:
                 task = await task_svc.get_task(partner, task_id, _CLIENT_ID)
                 assert task is not None and task.responding_agent_id is None
 
-                await _terminal_write(
-                    db, task_id, run_id, summary="Stage answer.", responding_agent_id=peer_id
-                )
+                await _terminal_write(db, task_id, run_id, summary="Stage answer.", responding_agent_id=peer_id)
 
                 assert await task_svc.resolve_state(partner, task) is proto.A2AState.COMPLETED
                 agent = (await partner.execute(select(Agent).where(Agent.id == agent_id))).scalar_one()

@@ -36,7 +36,6 @@ Create Date: 2026-08-08 10:00:00.000000
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-
 from alembic import op
 from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
 
@@ -88,9 +87,7 @@ def upgrade() -> None:
     set_lock_timeout(conn)
     for column, ddl_type in _COLUMNS:
         if column in missing:
-            op.execute(
-                f"ALTER TABLE {_USERS} ADD COLUMN IF NOT EXISTS {column} {ddl_type}"
-            )
+            op.execute(f"ALTER TABLE {_USERS} ADD COLUMN IF NOT EXISTS {column} {ddl_type}")
 
 
 def downgrade() -> None:

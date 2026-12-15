@@ -14,12 +14,12 @@ import uuid
 from types import SimpleNamespace
 from typing import Any
 
-import pytest
-
 import app.integrations.providers.microsoft as ms
+import pytest
 from app.integrations.file_delivery import FetchedFile
 from app.integrations.providers.microsoft import mail
-from app.integrations.providers.microsoft._raw_markup import RAW_WINDOW_CHARS, raw_markup_report
+from app.integrations.providers.microsoft._raw_markup import (
+    RAW_WINDOW_CHARS, raw_markup_report)
 from app.services.email_signatures import EmailSignature, SignaturePlan
 from app.tools.base import CallableToolExecutor, ToolCall
 
@@ -97,7 +97,11 @@ async def test_a_signed_draft_says_an_outlook_add_in_may_sign_it_again(graph):
 
 async def test_a_draft_without_signature_carries_no_block_no_image_and_says_how_it_gets_signed(graph):
     answer = await _run(
-        _outlook(), "create_microsoft_draft_email", to="bob@example.com", subject="S", body="Hello",
+        _outlook(),
+        "create_microsoft_draft_email",
+        to="bob@example.com",
+        subject="S",
+        body="Hello",
         include_signature=False,
     )
     content = graph.created["body"]["content"]
@@ -111,8 +115,12 @@ async def test_a_draft_without_signature_carries_no_block_no_image_and_says_how_
 
 async def test_a_draft_without_signature_when_signatures_are_off_adds_no_note(graph):
     answer = await _run(
-        _outlook(SignaturePlan(enabled=False)), "create_microsoft_draft_email", to="bob@example.com", subject="S",
-        body="Hello", include_signature=False,
+        _outlook(SignaturePlan(enabled=False)),
+        "create_microsoft_draft_email",
+        to="bob@example.com",
+        subject="S",
+        body="Hello",
+        include_signature=False,
     )
     assert "carries no signature" not in answer and "add-in" not in answer
 
@@ -142,17 +150,34 @@ async def test_get_email_include_raw_reports_blocks_markers_cids_and_attachment_
         },
     }
     graph.attachments = [
-        {"id": "B", "name": "image001.png", "size": 9, "isInline": True,
-         "lastModifiedDateTime": "2026-11-02T14:00:00Z", "_cid": "image001.png@01DB"},
-        {"id": "A", "name": "sig-a.png", "size": 9, "isInline": True,
-         "lastModifiedDateTime": "2026-11-02T13:36:15Z", "_cid": "<sig-a@xtm-one>"},
-        {"id": "C", "name": "lsi-attach-effects_1.png", "size": 9, "isInline": True,
-         "lastModifiedDateTime": "2026-11-02T14:00:01Z", "_cid": "lsi-1"},
-        {"id": "P", "name": "memo.pdf", "size": 13, "isInline": False,
-         "lastModifiedDateTime": "2026-11-02T13:36:16Z"},
+        {
+            "id": "B",
+            "name": "image001.png",
+            "size": 9,
+            "isInline": True,
+            "lastModifiedDateTime": "2026-11-02T14:00:00Z",
+            "_cid": "image001.png@01DB",
+        },
+        {
+            "id": "A",
+            "name": "sig-a.png",
+            "size": 9,
+            "isInline": True,
+            "lastModifiedDateTime": "2026-11-02T13:36:15Z",
+            "_cid": "<sig-a@xtm-one>",
+        },
+        {
+            "id": "C",
+            "name": "lsi-attach-effects_1.png",
+            "size": 9,
+            "isInline": True,
+            "lastModifiedDateTime": "2026-11-02T14:00:01Z",
+            "_cid": "lsi-1",
+        },
+        {"id": "P", "name": "memo.pdf", "size": 13, "isInline": False, "lastModifiedDateTime": "2026-11-02T13:36:16Z"},
     ]
     full = await _run(_outlook(), "get_microsoft_email", message_id=MESSAGE_ID, include_raw=True)
-    answer = full[full.index("Raw markup (include_raw):"):]
+    answer = full[full.index("Raw markup (include_raw):") :]
     assert "Signature blocks: 2" in answer
     assert 'class="elementToProof"' in answer
     assert "lsi x1" in answer and "elementtoproof x1" in answer

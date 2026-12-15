@@ -15,12 +15,9 @@ from typing import Any
 
 import httpx
 import pytest
-
 from app.integrations.providers import cybersixgill as csg
-from app.integrations.providers.cybersixgill import (
-    build_tools,
-    cybersixgill_api_base,
-)
+from app.integrations.providers.cybersixgill import (build_tools,
+                                                     cybersixgill_api_base)
 from app.tools.base import CallableToolExecutor, ToolCall
 from tests.integration_file_fakes import fake_api
 
@@ -52,9 +49,7 @@ class _Recorder:
         return _StubResponse(payload), None
 
 
-def _build(
-    monkeypatch, payloads: list[Any], token: str = _TOKEN
-) -> tuple[CallableToolExecutor, _Recorder]:
+def _build(monkeypatch, payloads: list[Any], token: str = _TOKEN) -> tuple[CallableToolExecutor, _Recorder]:
     recorder = _Recorder(payloads)
     monkeypatch.setattr(csg, "safe_request", recorder)
 
@@ -143,9 +138,7 @@ async def test_client_secret_may_contain_delimiter(monkeypatch):
     captured: dict[str, Any] = {}
 
     async def _capture(base_url, client_id, client_secret):
-        captured.update(
-            base_url=base_url, client_id=client_id, client_secret=client_secret
-        )
+        captured.update(base_url=base_url, client_id=client_id, client_secret=client_secret)
         return None, 0
 
     monkeypatch.setattr(csg, "_request_access_token", _capture)
@@ -165,12 +158,8 @@ async def test_client_secret_may_contain_delimiter(monkeypatch):
 
 def test_cybersixgill_api_base_defaults_and_normalises():
     assert cybersixgill_api_base("") == "https://api.cybersixgill.com"
-    assert cybersixgill_api_base("https://api.cybersixgill.com/") == (
-        "https://api.cybersixgill.com"
-    )
-    assert cybersixgill_api_base("http://api.cybersixgill.com") == (
-        "https://api.cybersixgill.com"
-    )
+    assert cybersixgill_api_base("https://api.cybersixgill.com/") == ("https://api.cybersixgill.com")
+    assert cybersixgill_api_base("http://api.cybersixgill.com") == ("https://api.cybersixgill.com")
     assert cybersixgill_api_base("api.example.com") == "https://api.example.com"
 
 
@@ -181,9 +170,7 @@ def test_cybersixgill_api_base_defaults_and_normalises():
 
 @pytest.mark.asyncio
 async def test_enrich_cve_builds_get_and_sends_channel_header(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, [{"score": {"value": 8.4, "date": "2026-01-01"}}]
-    )
+    executor, recorder = _build(monkeypatch, [{"score": {"value": 8.4, "date": "2026-01-01"}}])
     result = await executor.execute_tool(
         ToolCall(
             id="c1",
@@ -218,9 +205,7 @@ async def test_enrich_cve_rejects_malformed_cve_id(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_cve_remediation_uses_remediation_path(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, [{"Solutions": ["Upgrade to 2.17.0", "Remove JndiLookup"]}]
-    )
+    executor, recorder = _build(monkeypatch, [{"Solutions": ["Upgrade to 2.17.0", "Remove JndiLookup"]}])
     result = await executor.execute_tool(
         ToolCall(
             id="c1",
@@ -281,9 +266,7 @@ async def test_enrich_actor_uses_sixgill_field(monkeypatch):
         "sixgill_field_value": "pbscybsec",
         "skip": 0,
     }
-    assert "No Cybersixgill intelligence found for actor 'pbscybsec'" in str(
-        result.content
-    )
+    assert "No Cybersixgill intelligence found for actor 'pbscybsec'" in str(result.content)
 
 
 @pytest.mark.asyncio
@@ -365,9 +348,7 @@ async def test_advanced_search_builds_date_range_and_scroll(monkeypatch):
 async def test_intel_items_next_requires_scroll_id(monkeypatch):
     executor, recorder = _build(monkeypatch, [])
     result = await executor.execute_tool(
-        ToolCall(
-            id="c1", name="get_cybersixgill_intel_items_next", arguments={"scroll_id": ""}
-        )
+        ToolCall(id="c1", name="get_cybersixgill_intel_items_next", arguments={"scroll_id": ""})
     )
     assert "scroll_id is required" in str(result.content)
     assert recorder.calls == []
@@ -375,9 +356,7 @@ async def test_intel_items_next_requires_scroll_id(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_intel_items_next_posts_scroll_id(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, [{"intel_items": [{"title": "Next", "id": "p3"}]}]
-    )
+    executor, recorder = _build(monkeypatch, [{"intel_items": [{"title": "Next", "id": "p3"}]}])
     await executor.execute_tool(
         ToolCall(
             id="c1",
@@ -437,9 +416,7 @@ async def test_list_alerts_rejects_bad_threat_level(monkeypatch):
 @pytest.mark.asyncio
 async def test_list_alerts_injects_mssp_org_id(monkeypatch):
     executor, recorder = _build(monkeypatch, [[]], token=_TOKEN_MSSP)
-    await executor.execute_tool(
-        ToolCall(id="c1", name="list_cybersixgill_alerts", arguments={})
-    )
+    await executor.execute_tool(ToolCall(id="c1", name="list_cybersixgill_alerts", arguments={}))
     assert recorder.calls[0]["params"]["organization_id"] == "org-9"
 
 
@@ -466,9 +443,7 @@ async def test_update_alert_builds_status_body_and_consumer(monkeypatch):
 async def test_update_alert_requires_a_field(monkeypatch):
     executor, recorder = _build(monkeypatch, [])
     result = await executor.execute_tool(
-        ToolCall(
-            id="c1", name="update_cybersixgill_alert", arguments={"alert_id": "a1"}
-        )
+        ToolCall(id="c1", name="update_cybersixgill_alert", arguments={"alert_id": "a1"})
     )
     assert "provide at least one field" in str(result.content)
     assert recorder.calls == []
@@ -499,9 +474,7 @@ async def test_get_alert_formats_detail_without_echoed_id(monkeypatch):
         [{"title": "Leaked creds", "threat_level": "imminent", "status": {"name": "in_treatment"}}],
         token=_TOKEN_MSSP,
     )
-    result = await executor.execute_tool(
-        ToolCall(id="c1", name="get_cybersixgill_alert", arguments={"alert_id": "a1"})
-    )
+    result = await executor.execute_tool(ToolCall(id="c1", name="get_cybersixgill_alert", arguments={"alert_id": "a1"}))
     assert recorder.calls[0]["url"].endswith("/alerts/actionable_alert/a1")
     content = str(result.content)
     assert "Actionable alert #a1" in content
@@ -535,15 +508,7 @@ async def test_update_alert_tolerates_garbage_aggregate_alert_id(monkeypatch):
 async def test_alert_content_unwraps_items(monkeypatch):
     executor, recorder = _build(
         monkeypatch,
-        [
-            {
-                "content": {
-                    "items": [
-                        {"_source": {"title": "Post", "creator": "actor", "site": "forum"}}
-                    ]
-                }
-            }
-        ],
+        [{"content": {"items": [{"_source": {"title": "Post", "creator": "actor", "site": "forum"}}]}}],
     )
     result = await executor.execute_tool(
         ToolCall(
@@ -563,14 +528,8 @@ async def test_alert_content_unwraps_items(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_list_reports_posts_body(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, [{"reports": [{"id": "r1", "title": "APT report"}]}]
-    )
-    await executor.execute_tool(
-        ToolCall(
-            id="c1", name="list_cybersixgill_reports", arguments={"limit": 5}
-        )
-    )
+    executor, recorder = _build(monkeypatch, [{"reports": [{"id": "r1", "title": "APT report"}]}])
+    await executor.execute_tool(ToolCall(id="c1", name="list_cybersixgill_reports", arguments={"limit": 5}))
     call = recorder.calls[0]
     assert call["method"] == "post"
     assert call["url"].endswith("/reports/reports")
@@ -585,14 +544,8 @@ async def test_report_tools_inject_mssp_org_id(monkeypatch):
         [{"reports": []}, {"id": "r1", "title": "T"}],
         token=_TOKEN_MSSP,
     )
-    await executor.execute_tool(
-        ToolCall(id="c1", name="list_cybersixgill_reports", arguments={})
-    )
-    await executor.execute_tool(
-        ToolCall(
-            id="c2", name="get_cybersixgill_report", arguments={"report_id": "r1"}
-        )
-    )
+    await executor.execute_tool(ToolCall(id="c1", name="list_cybersixgill_reports", arguments={}))
+    await executor.execute_tool(ToolCall(id="c2", name="get_cybersixgill_report", arguments={"report_id": "r1"}))
     # The rendered report is streamed as a file (fetch_file), not a JSON call.
     with fake_api(lambda _r: httpx.Response(200, content=b"<html>report</html>")) as sent:
         await executor.execute_tool(
@@ -615,9 +568,7 @@ def test_manage_org_assets_schema_accepts_object_or_string():
     """The declared schema matches the accepted inputs (dict or JSON string)."""
     executor = CallableToolExecutor()
     tools = build_tools(token=_TOKEN, executor=executor)
-    schema = next(
-        t for t in tools if t.name == "manage_cybersixgill_organization_assets"
-    ).input_schema
+    schema = next(t for t in tools if t.name == "manage_cybersixgill_organization_assets").input_schema
     assert schema["properties"]["assets"]["type"] == ["object", "string"]
 
 

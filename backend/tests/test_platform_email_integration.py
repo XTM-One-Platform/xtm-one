@@ -9,21 +9,20 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from fastapi import HTTPException
-
-from app.api.v1.integration_catalog import PROVIDER_CATALOG, invalid_extra_fields, normalize_typed_extra_fields
+from app.api.v1.integration_catalog import (PROVIDER_CATALOG,
+                                            invalid_extra_fields,
+                                            normalize_typed_extra_fields)
 from app.api.v1.integrations import _require_catalog_creation_rules
 from app.integrations.connectivity import ProbeContext
 from app.integrations.providers import platform_email
-from app.integrations.providers.platform_email import (
-    build_tools,
-    check_connectivity,
-    parse_token,
-    platform_email_token,
-    refused_addresses,
-)
+from app.integrations.providers.platform_email import (build_tools,
+                                                       check_connectivity,
+                                                       parse_token,
+                                                       platform_email_token,
+                                                       refused_addresses)
 from app.services import email as email_service
 from app.tools.base import CallableToolExecutor, ToolCall
+from fastapi import HTTPException
 
 
 class _Sent:

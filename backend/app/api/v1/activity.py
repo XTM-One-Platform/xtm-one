@@ -9,31 +9,21 @@ import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 
+from app.api.deps import get_current_user, resolve_session_jwt
+from app.api.v1.helpers import (get_user_group_ids, resolve_owner_names,
+                                run_visible_filter, user_visible_filter)
+from app.core.database import get_db, release_db_connection_before_loop
+from app.core.phase_log import PhaseLog
+from app.core.redis import close_pubsub, open_pubsub, redis_pubsub_client
+from app.core.sessions import (SESSION_EXPIRED_CODE, SESSION_RECHECK_SECONDS,
+                               SessionEndedError, WebSession, recheck_session)
+from app.models.activity import Activity
+from app.models.user import User
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.api.deps import get_current_user, resolve_session_jwt
-from app.api.v1.helpers import (
-    get_user_group_ids,
-    resolve_owner_names,
-    run_visible_filter,
-    user_visible_filter,
-)
-from app.core.database import get_db, release_db_connection_before_loop
-from app.core.phase_log import PhaseLog
-from app.core.redis import close_pubsub, open_pubsub, redis_pubsub_client
-from app.core.sessions import (
-    SESSION_EXPIRED_CODE,
-    SESSION_RECHECK_SECONDS,
-    SessionEndedError,
-    WebSession,
-    recheck_session,
-)
-from app.models.activity import Activity
-from app.models.user import User
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -78,14 +68,10 @@ async def list_activity(
         # Deduplicated and capped: the value is caller-supplied, and while
         # ``in_()`` binds it safely, an unbounded list is still a query the
         # database has to plan.
-        wanted = list(
-            dict.fromkeys(t.strip() for t in activity_type.split(",") if t.strip())
-        )[:20]
+        wanted = list(dict.fromkeys(t.strip() for t in activity_type.split(",") if t.strip()))[:20]
         if wanted:
             query = query.where(Activity.activity_type.in_(wanted))
-    result = await db.execute(
-        query.order_by(Activity.created_at.desc()).limit(limit).offset(offset)
-    )
+    result = await db.execute(query.order_by(Activity.created_at.desc()).limit(limit).offset(offset))
     return [
         ActivityResponse(
             id=str(a.id),
@@ -121,9 +107,7 @@ async def dashboard_stats(
     """
     # scope=platform requires admin privileges
     if scope == "platform" and not user.is_admin:
-        raise HTTPException(
-            status_code=403, detail="Platform scope requires admin privileges"
-        )
+        raise HTTPException(status_code=403, detail="Platform scope requires admin privileges")
 
     from app.models.agent import Agent
     from app.models.agent_skill import AgentSkill
@@ -182,9 +166,7 @@ async def dashboard_stats(
     _agent_q = select(
         func.count().label("total"),
         func.count().filter(Agent.enabled.is_(True)).label("active"),
-        func.count()
-        .filter(Agent.enabled.is_(True), Agent.created_at < month_ago)
-        .label("active_prev_month"),
+        func.count().filter(Agent.enabled.is_(True), Agent.created_at < month_ago).label("active_prev_month"),
     ).select_from(Agent)
     if not _platform:
         _agent_q = _agent_q.where(_agent_vis)
@@ -198,9 +180,7 @@ async def dashboard_stats(
     _wf_q = select(
         func.count().label("total"),
         func.count().filter(Assignment.enabled.is_(True)).label("active"),
-        func.count()
-        .filter(Assignment.enabled.is_(True), Assignment.created_at < month_ago)
-        .label("active_prev_month"),
+        func.count().filter(Assignment.enabled.is_(True), Assignment.created_at < month_ago).label("active_prev_month"),
     ).select_from(Assignment)
     if not _platform:
         _wf_q = _wf_q.where(Assignment.agent_id.in_(_visible_agent_ids))
@@ -216,9 +196,7 @@ async def dashboard_stats(
         func.count().filter(AssignmentRun.status == "completed").label("completed"),
         func.count().filter(AssignmentRun.status == "failed").label("failed"),
         func.count().filter(AssignmentRun.created_at >= today_start).label("today"),
-        func.count()
-        .filter(AssignmentRun.status.in_(["pending", "running", "delayed"]))
-        .label("running"),
+        func.count().filter(AssignmentRun.status.in_(["pending", "running", "delayed"])).label("running"),
         func.count()
         .filter(
             AssignmentRun.created_at >= yesterday_start,
@@ -248,13 +226,9 @@ async def dashboard_stats(
         )
         .label("prev_month_count"),
         # prev-month snapshots for total / completed / failed
+        func.count().filter(AssignmentRun.created_at < month_ago).label("total_prev_month"),
         func.count()
-        .filter(AssignmentRun.created_at < month_ago)
-        .label("total_prev_month"),
-        func.count()
-        .filter(
-            AssignmentRun.status == "completed", AssignmentRun.created_at < month_ago
-        )
+        .filter(AssignmentRun.status == "completed", AssignmentRun.created_at < month_ago)
         .label("completed_prev_month"),
         func.count()
         .filter(AssignmentRun.status == "failed", AssignmentRun.created_at < month_ago)
@@ -276,9 +250,7 @@ async def dashboard_stats(
     runs_total_prev_month = run_stats.total_prev_month or 0
     runs_completed_prev_month = run_stats.completed_prev_month or 0
     runs_failed_prev_month = run_stats.failed_prev_month or 0
-    success_rate_yesterday = round(
-        runs_completed_yesterday / max(runs_yesterday, 1) * 100, 1
-    )
+    success_rate_yesterday = round(runs_completed_yesterday / max(runs_yesterday, 1) * 100, 1)
 
     _phases.lap("runs")
     # --- Consolidated integration count ---
@@ -296,9 +268,7 @@ async def dashboard_stats(
         .label("connected_prev_month"),
     ).select_from(Integration)
     if not _platform:
-        _integ_q = _integ_q.where(
-            user_visible_filter(Integration, user.id, user_group_ids)
-        )
+        _integ_q = _integ_q.where(user_visible_filter(Integration, user.id, user_group_ids))
     integ_stats = (await db.execute(_integ_q)).one()
     integrations_connected = integ_stats.connected or 0
     integrations_prev_month = integ_stats.connected_prev_month or 0
@@ -313,9 +283,7 @@ async def dashboard_stats(
     kbs_total = await db.scalar(_kb_q) or 0
     _doc_q = select(
         func.count().label("total"),
-        func.count()
-        .filter(KnowledgeDocument.created_at < month_ago)
-        .label("prev_month"),
+        func.count().filter(KnowledgeDocument.created_at < month_ago).label("prev_month"),
     ).select_from(KnowledgeDocument)
     if not _platform:
         _doc_q = _doc_q.where(KnowledgeDocument.knowledge_base_id.in_(_visible_kb_ids))
@@ -330,9 +298,7 @@ async def dashboard_stats(
         func.count().filter(CustomTool.created_at < month_ago).label("prev_month"),
     ).select_from(CustomTool)
     if not _platform:
-        _tool_q = _tool_q.where(
-            user_visible_filter(CustomTool, user.id, user_group_ids)
-        )
+        _tool_q = _tool_q.where(user_visible_filter(CustomTool, user.id, user_group_ids))
     tool_stats = (await db.execute(_tool_q)).one()
     custom_tool_count = tool_stats.total or 0
     custom_tools_prev_month = tool_stats.prev_month or 0
@@ -352,9 +318,7 @@ async def dashboard_stats(
         func.count().filter(AgentSkill.created_at < month_ago).label("prev_month"),
     ).select_from(AgentSkill)
     if not _platform:
-        _skill_q = _skill_q.where(
-            user_visible_filter(AgentSkill, user.id, user_group_ids)
-        )
+        _skill_q = _skill_q.where(user_visible_filter(AgentSkill, user.id, user_group_ids))
     skill_stats = (await db.execute(_skill_q)).one()
     skill_count = skill_stats.total or 0
     skills_prev_month = skill_stats.prev_month or 0
@@ -364,9 +328,7 @@ async def dashboard_stats(
         func.count().filter(Prompt.created_at < month_ago).label("prev_month"),
     ).select_from(Prompt)
     if not _platform:
-        _prompt_q = _prompt_q.where(
-            user_visible_filter(Prompt, user.id, user_group_ids)
-        )
+        _prompt_q = _prompt_q.where(user_visible_filter(Prompt, user.id, user_group_ids))
     prompt_stats = (await db.execute(_prompt_q)).one()
     prompt_count = prompt_stats.total or 0
     prompts_prev_month = prompt_stats.prev_month or 0
@@ -377,9 +339,7 @@ async def dashboard_stats(
         await db.execute(
             select(
                 func.count().label("total"),
-                func.count()
-                .filter(UserModel.created_at < month_ago)
-                .label("prev_month"),
+                func.count().filter(UserModel.created_at < month_ago).label("prev_month"),
             )
         )
     ).one()
@@ -389,9 +349,7 @@ async def dashboard_stats(
     # --- Group count (user groups — always global) ---
     from app.models.group import Group as GroupModel
 
-    group_count_result = (
-        await db.execute(select(func.count()).select_from(GroupModel))
-    ).scalar() or 0
+    group_count_result = (await db.execute(select(func.count()).select_from(GroupModel))).scalar() or 0
 
     _phases.lap("users")
     # --- Conversation counts ---
@@ -402,9 +360,7 @@ async def dashboard_stats(
         await db.execute(
             select(
                 func.count().label("total"),
-                func.count()
-                .filter(Conversation.created_at < month_ago)
-                .label("prev_month"),
+                func.count().filter(Conversation.created_at < month_ago).label("prev_month"),
             ).where(*_conv_where)
         )
     ).one()
@@ -414,12 +370,7 @@ async def dashboard_stats(
     _phases.lap("conversations")
     # --- Message counts ---
     _msg_conv_ids = select(Conversation.id).where(*_conv_where)
-    message_count = (
-        await db.scalar(
-            select(func.count()).where(Message.conversation_id.in_(_msg_conv_ids))
-        )
-        or 0
-    )
+    message_count = await db.scalar(select(func.count()).where(Message.conversation_id.in_(_msg_conv_ids))) or 0
 
     _phases.lap("messages")
     # --- Notification count — runs today that sent a notification ---
@@ -434,9 +385,7 @@ async def dashboard_stats(
     _phases.lap("notifications")
     # --- Per-agent summary (batch queries to avoid N+1) ---
     _agent_sum_q = (
-        select(Agent)
-        .where(Agent.enabled.is_(True), Agent.is_sandbox.is_(False))
-        .order_by(Agent.updated_at.desc())
+        select(Agent).where(Agent.enabled.is_(True), Agent.is_sandbox.is_(False)).order_by(Agent.updated_at.desc())
     )
     if not _platform:
         _agent_sum_q = _agent_sum_q.where(_agent_vis)
@@ -465,9 +414,7 @@ async def dashboard_stats(
         if not _platform:
             _runs_week_where.append(_run_vis)
         runs_week_result = await db.execute(
-            select(AssignmentRun.agent_id, func.count())
-            .where(*_runs_week_where)
-            .group_by(AssignmentRun.agent_id)
+            select(AssignmentRun.agent_id, func.count()).where(*_runs_week_where).group_by(AssignmentRun.agent_id)
         )
         runs_week_map = dict(runs_week_result.all())
     _phases.lap("agent_counts")
@@ -582,10 +529,7 @@ async def dashboard_stats(
     if not _platform:
         _failed_where.append(_run_vis)
     failed_result = await db.execute(
-        select(AssignmentRun)
-        .where(*_failed_where)
-        .order_by(AssignmentRun.created_at.desc())
-        .limit(5)
+        select(AssignmentRun).where(*_failed_where).order_by(AssignmentRun.created_at.desc()).limit(5)
     )
     failed_runs_list = failed_result.scalars().all()
 
@@ -601,9 +545,7 @@ async def dashboard_stats(
 
     digest_wf_map: dict = {}
     if digest_wf_ids:
-        result = await db.execute(
-            select(Assignment).where(Assignment.id.in_(digest_wf_ids))
-        )
+        result = await db.execute(select(Assignment).where(Assignment.id.in_(digest_wf_ids)))
         digest_wf_map = {w.id: w for w in result.scalars().all()}
 
     recent_digests = []
@@ -640,14 +582,10 @@ async def dashboard_stats(
 
     _phases.lap("failed_runs")
     # --- Top active users (by conversations + assignment runs) ---
-    _conv_user_q = select(Conversation.user_id, func.count().label("cnt")).where(
-        Conversation.user_id.isnot(None)
-    )
+    _conv_user_q = select(Conversation.user_id, func.count().label("cnt")).where(Conversation.user_id.isnot(None))
     if activity_cutoff is not None:
         _conv_user_q = _conv_user_q.where(Conversation.created_at >= activity_cutoff)
-    top_users_conv = (
-        await db.execute(_conv_user_q.group_by(Conversation.user_id))
-    ).all()
+    top_users_conv = (await db.execute(_conv_user_q.group_by(Conversation.user_id))).all()
     _run_user_q = select(AssignmentRun.user_id, func.count().label("cnt")).where(
         AssignmentRun.user_id.isnot(None),
         # Exclude company-managed automation so "top active users" reflects
@@ -657,9 +595,7 @@ async def dashboard_stats(
     )
     if activity_cutoff is not None:
         _run_user_q = _run_user_q.where(AssignmentRun.created_at >= activity_cutoff)
-    top_users_runs = (
-        await db.execute(_run_user_q.group_by(AssignmentRun.user_id))
-    ).all()
+    top_users_runs = (await db.execute(_run_user_q.group_by(AssignmentRun.user_id))).all()
     user_activity: dict[uuid.UUID, int] = {}
     for uid, cnt in top_users_conv:
         user_activity[uid] = user_activity.get(uid, 0) + cnt
@@ -670,88 +606,57 @@ async def dashboard_stats(
     user_names_map: dict[uuid.UUID, str] = {}
     if top_user_ids:
         user_rows = await db.execute(
-            select(UserModel.id, UserModel.full_name, UserModel.email).where(
-                UserModel.id.in_(top_user_ids)
-            )
+            select(UserModel.id, UserModel.full_name, UserModel.email).where(UserModel.id.in_(top_user_ids))
         )
         user_names_map = {r.id: r.full_name or r.email for r in user_rows.all()}
-    top_users = [
-        {"name": user_names_map.get(uid, "Unknown"), "value": cnt}
-        for uid, cnt in sorted_users
-    ]
+    top_users = [{"name": user_names_map.get(uid, "Unknown"), "value": cnt} for uid, cnt in sorted_users]
 
     _phases.lap("top_users")
     # --- Top active agents (by conversations + assignment runs) ---
     _conv_agent_where = [Conversation.agent_id.isnot(None)]
     if not _platform:
         _conv_agent_where.append(Conversation.agent_id.in_(_visible_agent_ids))
-    _conv_agent_q = select(Conversation.agent_id, func.count().label("cnt")).where(
-        *_conv_agent_where
-    )
+    _conv_agent_q = select(Conversation.agent_id, func.count().label("cnt")).where(*_conv_agent_where)
     if activity_cutoff is not None:
         _conv_agent_q = _conv_agent_q.where(Conversation.created_at >= activity_cutoff)
-    top_agents_conv = (
-        await db.execute(_conv_agent_q.group_by(Conversation.agent_id))
-    ).all()
+    top_agents_conv = (await db.execute(_conv_agent_q.group_by(Conversation.agent_id))).all()
     _run_agent_where = [AssignmentRun.agent_id.isnot(None)]
     if not _platform:
         _run_agent_where.append(_run_vis)
-    _run_agent_q = select(AssignmentRun.agent_id, func.count().label("cnt")).where(
-        *_run_agent_where
-    )
+    _run_agent_q = select(AssignmentRun.agent_id, func.count().label("cnt")).where(*_run_agent_where)
     if activity_cutoff is not None:
         _run_agent_q = _run_agent_q.where(AssignmentRun.created_at >= activity_cutoff)
-    top_agents_runs = (
-        await db.execute(_run_agent_q.group_by(AssignmentRun.agent_id))
-    ).all()
+    top_agents_runs = (await db.execute(_run_agent_q.group_by(AssignmentRun.agent_id))).all()
     agent_activity: dict[uuid.UUID, int] = {}
     for aid, cnt in top_agents_conv:
         agent_activity[aid] = agent_activity.get(aid, 0) + cnt
     for aid, cnt in top_agents_runs:
         agent_activity[aid] = agent_activity.get(aid, 0) + cnt
-    sorted_agents = sorted(agent_activity.items(), key=lambda x: x[1], reverse=True)[
-        :10
-    ]
+    sorted_agents = sorted(agent_activity.items(), key=lambda x: x[1], reverse=True)[:10]
     top_agent_ids = [aid for aid, _ in sorted_agents]
     agent_names_map: dict[uuid.UUID, str] = {}
     if top_agent_ids:
-        agent_rows = await db.execute(
-            select(Agent.id, Agent.name).where(Agent.id.in_(top_agent_ids))
-        )
+        agent_rows = await db.execute(select(Agent.id, Agent.name).where(Agent.id.in_(top_agent_ids)))
         agent_names_map = {r.id: r.name for r in agent_rows.all()}
-    top_agents = [
-        {"name": agent_names_map.get(aid, "Unknown"), "value": cnt}
-        for aid, cnt in sorted_agents
-    ]
+    top_agents = [{"name": agent_names_map.get(aid, "Unknown"), "value": cnt} for aid, cnt in sorted_agents]
 
     _phases.lap("top_agents")
     # --- Top active assignments (by runs) ---
     _run_wf_where = [AssignmentRun.assignment_id.isnot(None)]
     if not _platform:
         _run_wf_where.append(_run_vis)
-    _run_wf_q = select(AssignmentRun.assignment_id, func.count().label("cnt")).where(
-        *_run_wf_where
-    )
+    _run_wf_q = select(AssignmentRun.assignment_id, func.count().label("cnt")).where(*_run_wf_where)
     if activity_cutoff is not None:
         _run_wf_q = _run_wf_q.where(AssignmentRun.created_at >= activity_cutoff)
     top_wf_result = (
-        await db.execute(
-            _run_wf_q.group_by(AssignmentRun.assignment_id)
-            .order_by(func.count().desc())
-            .limit(10)
-        )
+        await db.execute(_run_wf_q.group_by(AssignmentRun.assignment_id).order_by(func.count().desc()).limit(10))
     ).all()
     top_wf_ids = [wid for wid, _ in top_wf_result]
     wf_names_map: dict[uuid.UUID, str] = {}
     if top_wf_ids:
-        wf_rows = await db.execute(
-            select(Assignment.id, Assignment.name).where(Assignment.id.in_(top_wf_ids))
-        )
+        wf_rows = await db.execute(select(Assignment.id, Assignment.name).where(Assignment.id.in_(top_wf_ids)))
         wf_names_map = {r.id: r.name for r in wf_rows.all()}
-    top_assignments = [
-        {"name": wf_names_map.get(wid, "Unknown"), "value": cnt}
-        for wid, cnt in top_wf_result
-    ]
+    top_assignments = [{"name": wf_names_map.get(wid, "Unknown"), "value": cnt} for wid, cnt in top_wf_result]
 
     _phases.lap("top_assignments")
     # --- Top API key users (by total request count) ---
@@ -768,18 +673,14 @@ async def dashboard_stats(
         _apikey_q = _apikey_q.where(UserApiKey.last_used_at >= activity_cutoff)
     _apikey_result = (
         await db.execute(
-            _apikey_q.group_by(UserApiKey.user_id)
-            .order_by(func.sum(UserApiKey.request_count).desc())
-            .limit(10)
+            _apikey_q.group_by(UserApiKey.user_id).order_by(func.sum(UserApiKey.request_count).desc()).limit(10)
         )
     ).all()
     _apikey_user_ids = [row.user_id for row in _apikey_result]
     _apikey_user_names: dict[uuid.UUID, str] = {}
     if _apikey_user_ids:
         _apikey_users = await db.execute(
-            select(UserModel.id, UserModel.full_name, UserModel.email).where(
-                UserModel.id.in_(_apikey_user_ids)
-            )
+            select(UserModel.id, UserModel.full_name, UserModel.email).where(UserModel.id.in_(_apikey_user_ids))
         )
         _apikey_user_names = {r.id: r.full_name or r.email for r in _apikey_users.all()}
     top_api_key_users = [
@@ -803,16 +704,9 @@ async def dashboard_stats(
     if activity_cutoff is not None:
         _int_q = _int_q.where(_IntModel.last_called_at >= activity_cutoff)
     _int_result = (
-        await db.execute(
-            _int_q.group_by(_IntModel.provider)
-            .order_by(func.sum(_IntModel.call_count).desc())
-            .limit(10)
-        )
+        await db.execute(_int_q.group_by(_IntModel.provider).order_by(func.sum(_IntModel.call_count).desc()).limit(10))
     ).all()
-    top_integrations = [
-        {"name": row.provider or "unknown", "value": row.cnt or 0}
-        for row in _int_result
-    ]
+    top_integrations = [{"name": row.provider or "unknown", "value": row.cnt or 0} for row in _int_result]
 
     _phases.lap("top_integrations")
     # --- Top active channels (by message count) ---
@@ -825,11 +719,7 @@ async def dashboard_stats(
         _ch_q = _ch_q.where(Message.conversation_id.in_(_ch_conv_ids))
     if activity_cutoff is not None:
         _ch_q = _ch_q.where(Message.created_at >= activity_cutoff)
-    _ch_result = (
-        await db.execute(
-            _ch_q.group_by(Message.channel).order_by(func.count().desc()).limit(10)
-        )
-    ).all()
+    _ch_result = (await db.execute(_ch_q.group_by(Message.channel).order_by(func.count().desc()).limit(10))).all()
     top_channels = [{"name": row.channel, "value": row.cnt} for row in _ch_result]
     _phases.lap("top_channels")
     _phases.log(logger)
@@ -906,9 +796,7 @@ async def adoption_timeseries(
                  12 weeks, default), ``1m`` (monthly, 12 months).
     """
     if not user.is_admin:
-        raise HTTPException(
-            status_code=403, detail="Platform adoption data requires admin privileges"
-        )
+        raise HTTPException(status_code=403, detail="Platform adoption data requires admin privileges")
 
     from app.models.agent import Agent
     from app.models.assignment import AssignmentRun
@@ -942,10 +830,7 @@ async def adoption_timeseries(
             .order_by(_msg_bucket)
         )
     ).all()
-    messages_over_time = [
-        {"date": row.bucket.strftime("%Y-%m-%d"), "value": row.cnt}
-        for row in msg_result
-    ]
+    messages_over_time = [{"date": row.bucket.strftime("%Y-%m-%d"), "value": row.cnt} for row in msg_result]
 
     # ── Agentic executions over time ──────────────────────────────────
     _exec_bucket = func.date_trunc(trunc, AssignmentRun.created_at)
@@ -957,17 +842,12 @@ async def adoption_timeseries(
             .order_by(_exec_bucket)
         )
     ).all()
-    executions_over_time = [
-        {"date": row.bucket.strftime("%Y-%m-%d"), "value": row.cnt}
-        for row in exec_result
-    ]
+    executions_over_time = [{"date": row.bucket.strftime("%Y-%m-%d"), "value": row.cnt} for row in exec_result]
 
     # ── Agents cumulative over time ───────────────────────────────────
     base_count = (
         await db.scalar(
-            select(func.count())
-            .select_from(Agent)
-            .where(Agent.created_at < cutoff, Agent.is_sandbox.is_(False))
+            select(func.count()).select_from(Agent).where(Agent.created_at < cutoff, Agent.is_sandbox.is_(False))
         )
         or 0
     )
@@ -982,14 +862,10 @@ async def adoption_timeseries(
     ).all()
 
     running = base_count
-    agents_over_time: list[dict] = [
-        {"date": cutoff.strftime("%Y-%m-%d"), "value": running}
-    ]
+    agents_over_time: list[dict] = [{"date": cutoff.strftime("%Y-%m-%d"), "value": running}]
     for row in agent_result:
         running += row.cnt
-        agents_over_time.append(
-            {"date": row.bucket.strftime("%Y-%m-%d"), "value": running}
-        )
+        agents_over_time.append({"date": row.bucket.strftime("%Y-%m-%d"), "value": running})
     if len(agents_over_time) == 1:
         agents_over_time.append({"date": now.strftime("%Y-%m-%d"), "value": running})
 
@@ -1015,14 +891,10 @@ async def adoption_timeseries(
         bucket_str = bucket_dt.strftime("%Y-%m-%d")
         val = 0
         if row_data and isinstance(row_data, dict):
-            val = int(row_data.get("api_key_requests") or 0) + int(
-                row_data.get("messages") or 0
-            )
+            val = int(row_data.get("api_key_requests") or 0) + int(row_data.get("messages") or 0)
         api_by_bucket[bucket_str] = api_by_bucket.get(bucket_str, 0) + val
 
-    api_key_calls_over_time = [
-        {"date": d, "value": v} for d, v in sorted(api_by_bucket.items())
-    ]
+    api_key_calls_over_time = [{"date": d, "value": v} for d, v in sorted(api_by_bucket.items())]
 
     return {
         "messages_over_time": messages_over_time,
@@ -1074,9 +946,7 @@ async def platform_traces(
 
     assignments_map: dict = {}
     if assignment_ids:
-        result = await db.execute(
-            select(Assignment).where(Assignment.id.in_(assignment_ids))
-        )
+        result = await db.execute(select(Assignment).where(Assignment.id.in_(assignment_ids)))
         assignments_map = {w.id: w for w in result.scalars().all()}
 
     traces: list[dict] = []
@@ -1343,10 +1213,7 @@ async def activity_stream(
                 # liveness probes — and (b) let a stream authenticated once
                 # at connect time outlive its JWT indefinitely. Reconnecting
                 # re-validates the token and lands on a live worker.
-                if (
-                    asyncio.get_running_loop().time() - started_at
-                    >= SSE_MAX_LIFETIME_SECONDS
-                ):
+                if asyncio.get_running_loop().time() - started_at >= SSE_MAX_LIFETIME_SECONDS:
                     break
                 # The session's absolute lifetime and idle timeout:
                 # the stream ends with an event the web app signs out on,
@@ -1360,9 +1227,7 @@ async def activity_stream(
                         break
                     if await _locked():
                         break
-                message = await pubsub.get_message(
-                    ignore_subscribe_messages=True, timeout=1.0
-                )
+                message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
                 if message and message["type"] == "message":
                     yield f"data: {message['data']}\n\n"
                     idle_ticks = 0

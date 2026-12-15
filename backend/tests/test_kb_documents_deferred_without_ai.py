@@ -20,11 +20,10 @@ from typing import Any, cast
 from unittest.mock import AsyncMock
 
 import pytest
-from sqlalchemy.dialects import postgresql
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.knowledge_base import KnowledgeDocument
 from app.services import kb_helpers
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.ext.asyncio import AsyncSession
 
 
 def _sql(statement: Any) -> str:

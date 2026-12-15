@@ -16,12 +16,9 @@ from types import SimpleNamespace
 import app.core.database as database
 import app.services.audit as audit_module
 import app.services.builtin_tools as builtin_tools_module
-from tests.test_agent_builder_crud_tools import (
-    _admin_caller,
-    _call,
-    _session_factory,
-    _stub_writable_agent,
-)
+from tests.test_agent_builder_crud_tools import (_admin_caller, _call,
+                                                 _session_factory,
+                                                 _stub_writable_agent)
 from tests.test_catalog_personal_tools_download import _download, _published
 
 build_agent_builder_tool = builtin_tools_module.build_agent_builder_tool
@@ -96,9 +93,7 @@ async def test_a_non_admin_cannot_change_it_on_a_company_managed_agent(monkeypat
     result, created = await _update(monkeypatch, agent, catalog_include_personal_tools="true")
 
     # The REST route's refusal, word for word.
-    assert "Only admins can change the catalog settings of company-managed entities" in (
-        result.content
-    )
+    assert "Only admins can change the catalog settings of company-managed entities" in (result.content)
     assert agent.catalog_include_personal_tools is False
     assert all(c.commits == 0 for c in created)
     assert entries == []

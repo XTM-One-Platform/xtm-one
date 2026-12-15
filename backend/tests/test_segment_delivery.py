@@ -47,34 +47,21 @@ from app.api.v1 import chat as chat_module
 from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse
 from app.tools import agent_loop as al
 from app.tools import wait_policy as wp
-from app.tools.base import (
-    CallableToolExecutor,
-    CompositeToolExecutor,
-    ToolCall,
-    ToolDefinition,
-)
-
+from app.tools.base import (CallableToolExecutor, CompositeToolExecutor,
+                            ToolCall, ToolDefinition)
 # The send tests reuse the real-connection harness from the steering suite
 # (same precedent as test_chat_turn_singleflight.py).  The fixtures must be
 # imported under their own names for pytest to resolve them; the F811 noqas
 # on the test signatures cover the fixture-as-parameter shadowing.
-from tests.test_chat_web_steering import (  # noqa: F401
-    _FakeConnection,
-    _run_connection,
-    _send,
-    _steer,
-    _wait_for_frame,
-    fake_rl,
-    ws_env,
-)
+from tests.test_chat_web_steering import (_FakeConnection,  # noqa: F401
+                                          _run_connection, _send, _steer,
+                                          _wait_for_frame, fake_rl, ws_env)
 
 _TASK_ID = "11111111-1111-4111-8111-111111111111"
 
 # Long enough to overflow the hold-back window so the text streams live
 # (``_answer_flushed`` True) before the continuation decision is made.
-REPORT = (
-    "Task 1 finished - here is the detailed intermediate report. " * 20
-)  # ~1220 chars
+REPORT = "Task 1 finished - here is the detailed intermediate report. " * 20  # ~1220 chars
 assert len(REPORT) > al._PREAMBLE_HOLDBACK_CHARS
 FINAL_ANSWER = "All delegations finished - here is the final synthesis."
 
@@ -98,9 +85,7 @@ class _ScriptedStreamLLM(BaseLLMProvider):
 
     # Signature mirrors ``BaseLLMProvider.chat_stream_with_tools`` (optional
     # ``tools``, keyword-only ``on_token``).
-    async def chat_stream_with_tools(
-        self, messages, tools=None, *, on_token=None, model=None, **kwargs
-    ):
+    async def chat_stream_with_tools(self, messages, tools=None, *, on_token=None, model=None, **kwargs):
         response = self._next()
         if on_token and response.content:
             step = 40
@@ -160,19 +145,11 @@ def _statuses(events: list[dict]) -> list[str]:
 
 
 def _segments(events: list[dict]) -> list[str]:
-    return [
-        str(e.get("content") or "")
-        for e in events
-        if e.get("status") == "segment_complete"
-    ]
+    return [str(e.get("content") or "") for e in events if e.get("status") == "segment_complete"]
 
 
 def _thinking_text(events: list[dict]) -> str:
-    return "".join(
-        str(e.get("content") or "")
-        for e in events
-        if e.get("status") == "thinking_text"
-    )
+    return "".join(str(e.get("content") or "") for e in events if e.get("status") == "thinking_text")
 
 
 def _wait_call(until: str = _TASK_ID) -> ChatResponse:
@@ -209,11 +186,7 @@ def _spawned_messages() -> list[ChatMessage]:
             role="tool",
             name="spawn_background_task",
             tool_call_id="s1",
-            content=(
-                "Background task spawned successfully.\n"
-                f"Task ID: {_TASK_ID}\n"
-                "Target agent: x\nStatus: pending\n"
-            ),
+            content=(f"Background task spawned successfully.\nTask ID: {_TASK_ID}\nTarget agent: x\nStatus: pending\n"),
         ),
     ]
 
@@ -282,8 +255,7 @@ async def test_wait_only_flushed_report_is_delivered_as_a_segment(monkeypatch):
     assert _segments(events) == [REPORT]
     assert "stream_retract" not in _statuses(events)
     assert REPORT[:60] not in _thinking_text(events), (
-        "a delivered segment is a real message — it must not be re-emitted "
-        "as reasoning prose"
+        "a delivered segment is a real message — it must not be re-emitted as reasoning prose"
     )
     assert response.content == FINAL_ANSWER
     assert llm.call_count == 2
@@ -355,8 +327,7 @@ async def test_flushed_answer_with_non_wait_tool_is_delivered_as_a_segment(
     assert _segments(events) == [REPORT]
     assert "stream_retract" not in _statuses(events)
     assert REPORT[:60] not in _thinking_text(events), (
-        "a delivered segment is a real message — it must not scroll through "
-        "the reasoning pane a second time"
+        "a delivered segment is a real message — it must not scroll through the reasoning pane a second time"
     )
     assert response.content == FINAL_ANSWER
     # The segment streamed live once and the final answer streamed after it;
@@ -497,9 +468,7 @@ async def test_stall_guard_keeps_flushed_narration_as_a_segment(monkeypatch):
     assert _segments(events) == [STALL_NARRATION]
     assert "stream_retract" not in statuses
     stall_idx = next(
-        i
-        for i, e in enumerate(events)
-        if e.get("status") == "composing" and e.get("reason") == "stall_continuation"
+        i for i, e in enumerate(events) if e.get("status") == "composing" and e.get("reason") == "stall_continuation"
     )
     assert statuses.index("segment_complete") < stall_idx
     assert response.content == FINAL_ANSWER
@@ -606,9 +575,7 @@ async def test_spent_wait_budget_park_delivers_segment_and_streams_park_message(
     async def _still_running(ids):
         return False, {ids[0]: "running"}
 
-    llm = _ScriptedStreamLLM(
-        [ChatResponse(content=REPORT, model="stub", stop_reason="stop")]
-    )
+    llm = _ScriptedStreamLLM([ChatResponse(content=REPORT, model="stub", stop_reason="stop")])
     response, events, streamed = await _run_loop(
         llm,
         messages=_spawned_messages(),
@@ -625,12 +592,9 @@ async def test_spent_wait_budget_park_delivers_segment_and_streams_park_message(
     assert _TASK_ID not in (response.content or "")
     assert '**x** - "go"' in (response.content or "")
     assert REPORT[:60] not in (response.content or ""), (
-        "the park message is the turn's own content — the delivered segment "
-        "must not be duplicated into it"
+        "the park message is the turn's own content — the delivered segment must not be duplicated into it"
     )
-    assert streamed.endswith(response.content), (
-        "the park message must still stream live after the segment"
-    )
+    assert streamed.endswith(response.content), "the park message must still stream live after the segment"
     assert llm.call_count == 1
 
 
@@ -642,9 +606,7 @@ async def test_spent_wait_budget_park_still_retracts_by_default(monkeypatch):
     async def _still_running(ids):
         return False, {ids[0]: "running"}
 
-    llm = _ScriptedStreamLLM(
-        [ChatResponse(content=REPORT, model="stub", stop_reason="stop")]
-    )
+    llm = _ScriptedStreamLLM([ChatResponse(content=REPORT, model="stub", stop_reason="stop")])
     response, events, _streamed = await _run_loop(
         llm,
         messages=_spawned_messages(),
@@ -738,7 +700,8 @@ def _patch_general_chat(monkeypatch, stub) -> None:
 
 
 async def test_segment_complete_persists_and_sends_done_then_thinking(
-    monkeypatch, ws_env  # noqa: F811
+    monkeypatch,
+    ws_env,  # noqa: F811
 ):
     """A ``segment_complete`` event mid-turn must persist the segment as an
     assistant message and send the steering-fold-in frame contract: ``done``
@@ -748,9 +711,7 @@ async def test_segment_complete_persists_and_sends_done_then_thinking(
 
     async def _run(_db, _uid, _history, _content, **kwargs):
         seen_kwargs.update(kwargs)
-        await kwargs["on_event"](
-            {"status": "segment_complete", "content": SEGMENT_TEXT}
-        )
+        await kwargs["on_event"]({"status": "segment_complete", "content": SEGMENT_TEXT})
         return ("final answer", None)
 
     _patch_general_chat(monkeypatch, _run)
@@ -763,30 +724,18 @@ async def test_segment_complete_persists_and_sends_done_then_thinking(
 
     done_frames = [f for f in conn.sent if f.get("type") == "done"]
     assert [f["content"] for f in done_frames] == [SEGMENT_TEXT, "final answer"]
-    assert done_frames[0].get("message_id"), (
-        "the segment done frame must carry the stored message id"
-    )
+    assert done_frames[0].get("message_id"), "the segment done frame must carry the stored message id"
     # The segment was persisted as its own assistant row, before the final
     # answer's row.
-    assert ws_env.stored.index(("assistant", SEGMENT_TEXT)) < ws_env.stored.index(
-        ("assistant", "final answer")
-    )
+    assert ws_env.stored.index(("assistant", SEGMENT_TEXT)) < ws_env.stored.index(("assistant", "final answer"))
     # Frame order on the stream: done(segment) -> thinking -> done(final).
     sent_frames = [e[1] for e in ws_env.timeline if e[0] == "sent"]
     seg_done_idx = next(
-        i
-        for i, f in enumerate(sent_frames)
-        if f.get("type") == "done" and f.get("content") == SEGMENT_TEXT
+        i for i, f in enumerate(sent_frames) if f.get("type") == "done" and f.get("content") == SEGMENT_TEXT
     )
-    rearm_idx = next(
-        i
-        for i, f in enumerate(sent_frames)
-        if i > seg_done_idx and f.get("type") == "thinking"
-    )
+    rearm_idx = next(i for i, f in enumerate(sent_frames) if i > seg_done_idx and f.get("type") == "thinking")
     final_done_idx = next(
-        i
-        for i, f in enumerate(sent_frames)
-        if f.get("type") == "done" and f.get("content") == "final answer"
+        i for i, f in enumerate(sent_frames) if f.get("type") == "done" and f.get("content") == "final answer"
     )
     assert seg_done_idx < rearm_idx < final_done_idx
     # The persist must precede the segment's done frame (a reload must
@@ -795,15 +744,14 @@ async def test_segment_complete_persists_and_sends_done_then_thinking(
     seg_done_timeline_idx = next(
         i
         for i, e in enumerate(ws_env.timeline)
-        if e[0] == "sent"
-        and e[1].get("type") == "done"
-        and e[1].get("content") == SEGMENT_TEXT
+        if e[0] == "sent" and e[1].get("type") == "done" and e[1].get("content") == SEGMENT_TEXT
     )
     assert persist_idx < seg_done_timeline_idx
 
 
 async def test_intermediate_frames_are_flagged_and_final_done_is_not(
-    monkeypatch, ws_env  # noqa: F811
+    monkeypatch,
+    ws_env,  # noqa: F811
 ):
     """Wire contract: the segment's ``done`` and its ``thinking``
     re-arm frame both carry ``intermediate: True`` (a segment-aware client
@@ -811,32 +759,27 @@ async def test_intermediate_frames_are_flagged_and_final_done_is_not(
     turn's final ``done`` never does."""
 
     async def _run(_db, _uid, _history, _content, **kwargs):
-        await kwargs["on_event"](
-            {"status": "segment_complete", "content": SEGMENT_TEXT}
-        )
+        await kwargs["on_event"]({"status": "segment_complete", "content": SEGMENT_TEXT})
         return ("final answer", None)
 
     _patch_general_chat(monkeypatch, _run)
     conn = await _send(ws_env, {"content": "run the delegations"})
 
     frames = conn.sent
-    seg_done = next(
-        f for f in frames if f.get("type") == "done" and f["content"] == SEGMENT_TEXT
-    )
+    seg_done = next(f for f in frames if f.get("type") == "done" and f["content"] == SEGMENT_TEXT)
     assert seg_done.get("intermediate") is True
     rearm = frames[frames.index(seg_done) + 1]
     # Both name the turn they belong to.
     assert rearm == {"type": "thinking", "intermediate": True, "turn_id": seg_done["turn_id"]}
-    final_done = next(
-        f for f in frames if f.get("type") == "done" and f["content"] == "final answer"
-    )
+    final_done = next(f for f in frames if f.get("type") == "done" and f["content"] == "final answer")
     assert "intermediate" not in final_done
     # The initial ack of the turn is a plain (unflagged) ``thinking``.
     assert frames[0].get("type") == "thinking" and "intermediate" not in frames[0]
 
 
 async def test_steering_fold_in_segment_uses_the_same_flagged_frames(
-    monkeypatch, ws_env  # noqa: F811
+    monkeypatch,
+    ws_env,  # noqa: F811
 ):
     """The steering fold-in's intermediate segment goes through the SAME
     helper as ``segment_complete`` — flagged ``done`` + flagged ``thinking``
@@ -876,7 +819,8 @@ async def test_steering_fold_in_segment_uses_the_same_flagged_frames(
 
 
 async def test_reasoning_does_not_duplicate_text_rescued_into_the_reply(
-    monkeypatch, ws_env  # noqa: F811
+    monkeypatch,
+    ws_env,  # noqa: F811
 ):
     """Held-back pre-tool text (under the hold-back window) reaches the web
     chat send as ``thinking_text``; when the deliverable rescue then
@@ -925,7 +869,8 @@ def test_strip_reasoning_echoed_in_reply_contract():
 
 
 async def test_segment_persist_failure_still_finalizes_the_bubble(
-    monkeypatch, ws_env  # noqa: F811
+    monkeypatch,
+    ws_env,  # noqa: F811
 ):
     """A failed segment persist must never break the running turn: the
     ``done`` frame still goes out (without ``message_id``) so the text the
@@ -933,9 +878,7 @@ async def test_segment_persist_failure_still_finalizes_the_bubble(
     ws_env.fail_persist_for.add(SEGMENT_TEXT)
 
     async def _run(_db, _uid, _history, _content, **kwargs):
-        await kwargs["on_event"](
-            {"status": "segment_complete", "content": SEGMENT_TEXT}
-        )
+        await kwargs["on_event"]({"status": "segment_complete", "content": SEGMENT_TEXT})
         return ("final answer", None)
 
     _patch_general_chat(monkeypatch, _run)
@@ -961,13 +904,12 @@ async def test_empty_segment_is_ignored(monkeypatch, ws_env):  # noqa: F811
 
     done_frames = [f for f in conn.sent if f.get("type") == "done"]
     assert [f["content"] for f in done_frames] == ["final answer"]
-    assert [r for r in ws_env.stored if r[0] == "assistant"] == [
-        ("assistant", "final answer")
-    ]
+    assert [r for r in ws_env.stored if r[0] == "assistant"] == [("assistant", "final answer")]
 
 
 async def test_segment_content_is_persisted_verbatim(
-    monkeypatch, ws_env  # noqa: F811
+    monkeypatch,
+    ws_env,  # noqa: F811
 ):
     """The persisted segment and its ``done`` frame must carry the text
     byte-identical to what streamed: strip() is used only for the blank
@@ -977,9 +919,7 @@ async def test_segment_content_is_persisted_verbatim(
     indented = "    scan_result = run()\n    print(scan_result)\n\nDone.\n"
 
     async def _run(_db, _uid, _history, _content, **kwargs):
-        await kwargs["on_event"](
-            {"status": "segment_complete", "content": indented}
-        )
+        await kwargs["on_event"]({"status": "segment_complete", "content": indented})
         return ("final answer", None)
 
     _patch_general_chat(monkeypatch, _run)
@@ -1004,8 +944,7 @@ async def test_segment_content_is_persisted_verbatim(
 
 async def _no_resolve() -> list[str]:  # pragma: no cover - must not be called
     raise AssertionError(
-        "base URLs must not be resolved for a segment that never passes "
-        "the /dashboard + kill-switch gates"
+        "base URLs must not be resolved for a segment that never passes the /dashboard + kill-switch gates"
     )
 
 
@@ -1046,9 +985,8 @@ async def test_finalize_segment_failure_leaves_charts_for_the_final_answer(
     the shared list must be left UNdrained, so the post-loop final-answer
     injection can still attach the charts instead of losing them from both
     messages."""
-    import pytest
-
     import app.services.code_interpreter as ci
+    import pytest
     from app.services.segment_finalize import finalize_segment_content
 
     async def _boom_store(*_a, **_k):
@@ -1077,10 +1015,8 @@ async def test_finalize_segment_guards_platform_urls_and_resolves_once(
     guardable segment in the same turn reuses the cached resolution instead
     of re-scanning integrations."""
     import app.services.url_guard as ug
-    from app.services.segment_finalize import (
-        finalize_segment_content,
-        make_lazy_base_url_resolver,
-    )
+    from app.services.segment_finalize import (finalize_segment_content,
+                                               make_lazy_base_url_resolver)
 
     seen: dict = {}
     resolve_calls = 0
@@ -1176,10 +1112,8 @@ async def test_finalize_segment_resolves_for_a_later_guardable_segment(
     empty-list sentinel), so a later guardable segment in the same turn
     still triggers the one-time resolution."""
     import app.services.url_guard as ug
-    from app.services.segment_finalize import (
-        finalize_segment_content,
-        make_lazy_base_url_resolver,
-    )
+    from app.services.segment_finalize import (finalize_segment_content,
+                                               make_lazy_base_url_resolver)
 
     monkeypatch.setattr(ug, "guard_urls", lambda text, _urls, **_k: text)
 
@@ -1292,9 +1226,7 @@ class _FakeGuardSession:
             elif value is not None:
                 ids.append(value)
         self._queried.extend(ids)
-        return _FakeScalarResult(
-            [self._rows_by_id[i] for i in ids if i in self._rows_by_id]
-        )
+        return _FakeScalarResult([self._rows_by_id[i] for i in ids if i in self._rows_by_id])
 
 
 def _patch_guard_session(monkeypatch, rows_by_id, url_by_row):
@@ -1302,12 +1234,8 @@ def _patch_guard_session(monkeypatch, rows_by_id, url_by_row):
     import app.services.integration_tools as it
 
     queried: list = []
-    monkeypatch.setattr(
-        core_db, "async_session", lambda: _FakeGuardSession(rows_by_id, queried)
-    )
-    monkeypatch.setattr(
-        it, "get_integration_public_url", lambda integ, _platform=None: url_by_row[id(integ)]
-    )
+    monkeypatch.setattr(core_db, "async_session", lambda: _FakeGuardSession(rows_by_id, queried))
+    monkeypatch.setattr(it, "get_integration_public_url", lambda integ, _platform=None: url_by_row[id(integ)])
     return queried
 
 
@@ -1394,9 +1322,7 @@ async def test_resolver_includes_suffixed_multi_instance_bindings(monkeypatch):
         },
     )
 
-    urls = await resolve_binding_base_urls(
-        {"opencti": str(first_octi), "opencti#2": str(second_octi)}
-    )
+    urls = await resolve_binding_base_urls({"opencti": str(first_octi), "opencti#2": str(second_octi)})
 
     assert sorted(urls.urls) == [
         "https://octi-one.example.com",
@@ -1427,11 +1353,9 @@ async def test_guardable_segment_guards_session_platform_url(monkeypatch):
     from types import SimpleNamespace
 
     import app.services.url_guard as ug
-    from app.services.segment_finalize import (
-        finalize_segment_content,
-        make_lazy_base_url_resolver,
-        resolve_binding_base_urls,
-    )
+    from app.services.segment_finalize import (finalize_segment_content,
+                                               make_lazy_base_url_resolver,
+                                               resolve_binding_base_urls)
 
     session_octi = _uuid.uuid4()
     octi_row = SimpleNamespace(provider="opencti")

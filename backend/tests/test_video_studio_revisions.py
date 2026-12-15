@@ -6,9 +6,10 @@ import copy
 import json
 
 import pytest
-
-from app.services.video_studio.projects import apply_operations, restored_revisions
-from app.services.video_studio.revisions import RevisionLine, changed_paths, restore_scene
+from app.services.video_studio.projects import (apply_operations,
+                                                restored_revisions)
+from app.services.video_studio.revisions import (RevisionLine, changed_paths,
+                                                 restore_scene)
 from app.services.video_studio.spec import VideoSpecError
 
 

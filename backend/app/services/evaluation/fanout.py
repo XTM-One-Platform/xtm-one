@@ -57,7 +57,4 @@ def evaluation_has_runs[AgentId](
     could be resolved, so an evaluation containing only ``skip_llm`` agents must
     not be rejected with "No models could be resolved".
     """
-    return any(
-        (aid in skip_llm_agent_ids) or bool(agent_model_map.get(aid, (None, []))[1])
-        for aid in agent_ids
-    )
+    return any((aid in skip_llm_agent_ids) or bool(agent_model_map.get(aid, (None, []))[1]) for aid in agent_ids)

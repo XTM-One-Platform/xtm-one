@@ -24,13 +24,13 @@ import uuid
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import select
-
 from app.models.agent import Agent
 from app.models.assignment import AssignmentRun
 from app.services.health import consent, identity
-from app.services.health.budget import BudgetRefusedError, Reservation, charge, release, remaining, reserve
+from app.services.health.budget import (BudgetRefusedError, Reservation,
+                                        charge, release, remaining, reserve)
 from app.services.health.sandbox import dry_run
+from sqlalchemy import select
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -138,7 +138,9 @@ async def book_usage(
     if cycle_id is None:
         logger.info("Memory Steward model call on %s outside a Platform Health cycle: %s", model, usage)
         return
-    from app.services.tracing.cost_calculator import input_output_tokens, price_usage, resolve_model_price_any
+    from app.services.tracing.cost_calculator import (input_output_tokens,
+                                                      price_usage,
+                                                      resolve_model_price_any)
 
     tokens = sum(input_output_tokens(usage))
     if tokens == 0 and reservation is not None:

@@ -7,9 +7,9 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from app.services.inventory import platform_import as imp
-from app.services.inventory.asset_identity import BUILTIN_SOURCE_CLASSES, dedupe_section
+from app.services.inventory.asset_identity import (BUILTIN_SOURCE_CLASSES,
+                                                   dedupe_section)
 from app.services.inventory.asset_store import ENDPOINT_SOFTWARE_FORMATS
 from app.services.inventory.connectors import azure, wiz
 from app.services.inventory.sources import DISPLAY_NAMES

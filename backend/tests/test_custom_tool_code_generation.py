@@ -14,7 +14,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.llm.base import ChatResponse
 from app.services import custom_tool_code_generation as ccg
 from app.services._sandbox_utils import BLOCKED_MODULES
@@ -88,7 +87,7 @@ def test_inputs_are_named_as_the_executor_binds_them():
     )
 
     _, js = _messages("javascript", *params)
-    assert "`$my_query` (string, required) - parameter \"my-query\": the search text" in js
+    assert '`$my_query` (string, required) - parameter "my-query": the search text' in js
     assert "`$class` (integer, optional)" in js
     assert "`$_files` (array, always passed" in js
 
@@ -100,7 +99,8 @@ def test_inputs_are_named_as_the_executor_binds_them():
 
 
 def test_bindings_follow_the_executor_in_declared_order():
-    from app.services.custom_tool_executor import _build_js_script, _build_python_script
+    from app.services.custom_tool_executor import (_build_js_script,
+                                                   _build_python_script)
 
     names = ["a-b", "a_b", "_xtm_json", "$files"]
     inputs = dict.fromkeys(names, 1)
@@ -323,12 +323,11 @@ async def test_a_provider_failure_is_refused_with_a_plain_sentence():
 
 
 def _client(monkeypatch, llm):
-    from fastapi import FastAPI
-    from fastapi.testclient import TestClient
-
     from app.api import deps
     from app.api.v1 import custom_tools
     from app.core.database import get_db
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
 
     async def _llm_for_user(*_args, **_kwargs):
         return llm, None

@@ -11,7 +11,8 @@ import asyncio
 from unittest.mock import MagicMock
 
 import app.services.chat_suggestions as chat_suggestions
-from app.services.chat_suggestions import MAX_SUGGESTIONS, _clean, resolve_chat_suggestions
+from app.services.chat_suggestions import (MAX_SUGGESTIONS, _clean,
+                                           resolve_chat_suggestions)
 
 
 def test_no_generic_set_stands_in_for_the_agent():

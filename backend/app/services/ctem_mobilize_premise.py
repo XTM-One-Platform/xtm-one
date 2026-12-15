@@ -220,9 +220,8 @@ def open_mobilize_decisions_query() -> Any:
     leaves (still refused) moves behind the others, so more than
     :data:`SWEEP_LIMIT` open cards are all reached in turn.
     """
-    from sqlalchemy import or_
-
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
+    from sqlalchemy import or_
 
     checked_at = WorkItem.payload[(PREMISE_KEY, "checked_at")].as_string()
     return (

@@ -44,14 +44,11 @@ import logging
 import uuid
 from typing import Any
 
+from app.services.assignment_dispatch import (MAX_CONCURRENCY_CAP,
+                                              MAX_CONCURRENT_RUNS_KEY,
+                                              WORK_ITEM_MAX_CONCURRENT_RUNS)
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.services.assignment_dispatch import (
-    MAX_CONCURRENCY_CAP,
-    MAX_CONCURRENT_RUNS_KEY,
-    WORK_ITEM_MAX_CONCURRENT_RUNS,
-)
 
 logger = logging.getLogger(__name__)
 

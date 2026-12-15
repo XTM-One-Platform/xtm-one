@@ -22,25 +22,14 @@ What is proven here, on synthetic keyframes:
 from __future__ import annotations
 
 import numpy as np
-from PIL import Image
-
 from app.services.video_studio import scroll_pacing
-from tests.test_video_studio_paced_bands_7033 import (
-    FRAME,
-    LOG_FROM,
-    LOG_TO,
-    PAINT_FPS,
-    RATIO,
-    S_END,
-    SUB_CSS,
-    TOP_BAR_CSS,
-    _decoded,
-    _list_take,
-    _offset,
-    _page,
-    _sub_header,
-    _view_list,
-)
+from PIL import Image
+from tests.test_video_studio_paced_bands_7033 import (FRAME, LOG_FROM, LOG_TO,
+                                                      PAINT_FPS, RATIO, S_END,
+                                                      SUB_CSS, TOP_BAR_CSS,
+                                                      _decoded, _list_take,
+                                                      _offset, _page,
+                                                      _sub_header, _view_list)
 
 # ── pinned_bands and on_the_page, on grey keyframes ──────────────────────
 
@@ -245,7 +234,9 @@ def test_no_band_is_composited_once_the_scroll_settled(tmp_path):
             continue
         # The keyframe painted at or before it, as the browser painted it.
         source = max((kt, kn) for kt, kn in keyframes if kt <= t + 1e-6)
-        assert np.abs(_decoded(tmp_path / name) - _decoded(tmp_path / source[1])).mean() < 1.5, f"a band composited at {t:.3f} s"
+        assert np.abs(_decoded(tmp_path / name) - _decoded(tmp_path / source[1])).mean() < 1.5, (
+            f"a band composited at {t:.3f} s"
+        )
         checked += 1
     assert checked >= 3
     # The band held during the scroll is unlike what the page painted once settled: the take says so.

@@ -22,7 +22,6 @@ from typing import Any
 
 import httpx
 import pytest
-
 from app.integrations.providers import intune
 from app.tools.base import CallableToolExecutor, ToolCall, ToolResult
 

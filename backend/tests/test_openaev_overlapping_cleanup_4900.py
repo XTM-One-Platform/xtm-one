@@ -15,13 +15,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-
 from app.integrations.providers.openaev import build_tools, simulations
 from app.integrations.providers.openaev._common import (
-    command_paths,
-    overlapping_cleanup_roots,
-    recursive_cleanup_roots,
-)
+    command_paths, overlapping_cleanup_roots, recursive_cleanup_roots)
 from app.tools.base import CallableToolExecutor, ToolCall
 
 TOKEN = "https://demo.openaev.io||test-token"

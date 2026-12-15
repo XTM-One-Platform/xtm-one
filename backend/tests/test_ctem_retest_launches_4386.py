@@ -10,11 +10,10 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 from app.agents.openaev_detection_desk import LAUNCH_PREFIX
 from app.services import ctem_retest_launches as launches
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 NOW = datetime(2026, 12, 8, 22, 0, tzinfo=UTC)
 KEY = f"{LAUNCH_PREFIX}scenario-s:asset-h"

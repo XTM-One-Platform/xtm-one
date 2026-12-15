@@ -17,9 +17,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-
 from app.channels.base import ChannelType, InboundMessage, OutboundMessage
-from tests.test_channel_routing_logs import _adapter, _bot, _request, _route, _run, _user
+from tests.test_channel_routing_logs import (_adapter, _bot, _request, _route,
+                                             _run, _user)
 
 CHANNEL = "C0SHARED"
 ALICE, BOB = "U0ALICE", "U0BOB"
@@ -150,7 +150,8 @@ async def test_a_queued_message_is_answered_in_its_channel_not_to_its_sender(mon
 @pytest.mark.asyncio
 async def test_a_queued_message_naming_no_channel_is_undeliverable(monkeypatch):
     from app.channels import slack
-    from app.services.channel_continuation import QueuedMessageUndeliverableError
+    from app.services.channel_continuation import \
+        QueuedMessageUndeliverableError
 
     monkeypatch.setattr(slack, "_get_slack_bot_creds", AsyncMock(return_value=("xoxb-token", "signing")))
     send = AsyncMock()

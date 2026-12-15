@@ -3,7 +3,6 @@
 from datetime import UTC, datetime, timedelta
 
 import pytest
-
 from app.services import roi, roi_chat
 
 T0 = datetime(2026, 11, 1, 9, 0, tzinfo=UTC)

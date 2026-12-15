@@ -12,10 +12,9 @@ from __future__ import annotations
 import uuid
 from types import SimpleNamespace
 
-import pytest
-
 import app.services.work_item as wi_service
 import app.services.work_item_files as wi_files
+import pytest
 from app.services import coordination_scope
 
 AGENT = str(uuid.uuid4())

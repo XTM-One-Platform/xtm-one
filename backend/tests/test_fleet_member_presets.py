@@ -13,7 +13,6 @@ import asyncio
 import uuid
 
 import pytest
-
 from app.api import deps
 from app.api.v1 import fleet_member_presets as api
 from app.services import fleet_member_presets as presets

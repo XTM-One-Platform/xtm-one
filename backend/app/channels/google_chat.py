@@ -39,28 +39,18 @@ from dataclasses import dataclass
 from typing import Any
 
 import httpx
-from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse
-
-from app.channels.base import (
-    CHANNEL_MAX_CHARS,
-    DECRYPT_FAILED_CREDENTIAL,
-    FILE_ONLY_PLACEHOLDER,
-    BaseChannel,
-    ChannelType,
-    InboundFileAttachment,
-    InboundMessage,
-    OutboundMessage,
-    chunk_message,
-    get_channel_bot,
-    spawn_channel_task,
-    typing_keepalive,
-    warn_unauthenticated_once,
-)
+from app.channels.base import (CHANNEL_MAX_CHARS, DECRYPT_FAILED_CREDENTIAL,
+                               FILE_ONLY_PLACEHOLDER, BaseChannel, ChannelType,
+                               InboundFileAttachment, InboundMessage,
+                               OutboundMessage, chunk_message, get_channel_bot,
+                               spawn_channel_task, typing_keepalive,
+                               warn_unauthenticated_once)
 from app.channels.router import handle_message
 from app.core.utils import format_exception_message, markdown_to_slack
 from app.services.channel_notices import notice, notice_language
 from app.services.vault import reveal_field, reveal_json_field
+from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -89,16 +79,12 @@ class GoogleChatChannel(BaseChannel):
         a hash of the credentials) — otherwise every single message pays a
         full JWT-grant token exchange.
         """
-        from app.integrations.http import (
-            app_token_cache_key,
-            get_cached_app_token,
-            set_cached_app_token,
-        )
+        from app.integrations.http import (app_token_cache_key,
+                                           get_cached_app_token,
+                                           set_cached_app_token)
 
         creds_str = (
-            self.credentials_json
-            if isinstance(self.credentials_json, str)
-            else json.dumps(self.credentials_json)
+            self.credentials_json if isinstance(self.credentials_json, str) else json.dumps(self.credentials_json)
         )
         cache_key = app_token_cache_key("googlechat_bot", creds_str)
         cached = get_cached_app_token(cache_key)
@@ -109,9 +95,7 @@ class GoogleChatChannel(BaseChannel):
             import jwt as pyjwt
 
             creds = (
-                json.loads(self.credentials_json)
-                if isinstance(self.credentials_json, str)
-                else self.credentials_json
+                json.loads(self.credentials_json) if isinstance(self.credentials_json, str) else self.credentials_json
             )
 
             now = int(time.time())
@@ -136,9 +120,7 @@ class GoogleChatChannel(BaseChannel):
                 if resp.status_code == 200:
                     token_data = resp.json()
                     token = token_data["access_token"]
-                    set_cached_app_token(
-                        cache_key, token, token_data.get("expires_in", 3600)
-                    )
+                    set_cached_app_token(cache_key, token, token_data.get("expires_in", 3600))
                     return token
                 logger.error("Google Chat OAuth failed: %s", resp.text[:500])
         except ImportError:
@@ -390,9 +372,7 @@ async def googlechat_webhook(request: Request) -> JSONResponse:
     if project_number:
         auth_header = request.headers.get("Authorization", "")
         token = auth_header.removeprefix("Bearer ").strip()
-        if not token or not await asyncio.to_thread(
-            _verify_google_chat_jwt, token, project_number
-        ):
+        if not token or not await asyncio.to_thread(_verify_google_chat_jwt, token, project_number):
             logger.warning("Google Chat webhook rejected: invalid bearer JWT")
             return JSONResponse({"error": "Unauthorized"}, status_code=401)
     else:
@@ -584,9 +564,7 @@ async def _process_googlechat_message(
                 )
                 await channel.send_message(error_msg)
             except Exception as send_exc:
-                logger.debug(
-                    "Failed to send error message to Google Chat: %s", format_exception_message(send_exc)
-                )
+                logger.debug("Failed to send error message to Google Chat: %s", format_exception_message(send_exc))
 
 
 # ── Decision cards (#842, S11) ───────────────────────────────────────────────
@@ -594,7 +572,8 @@ async def _process_googlechat_message(
 
 async def _click_user(db: Any, user: dict[str, Any]) -> Any:
     """The platform user behind a Chat clicker: by email, else by the linked channel identity."""
-    from app.channels.router import resolve_user_by_channel_identity, resolve_user_by_email
+    from app.channels.router import (resolve_user_by_channel_identity,
+                                     resolve_user_by_email)
 
     email = str(user.get("email") or "")
     if email:

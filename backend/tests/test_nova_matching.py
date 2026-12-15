@@ -31,10 +31,11 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import nova_matching
-from app.services.nova_guard import NovaMatch, NovaRuleError, evaluate, parse_rule
-from app.services.nova_matching import EngineRule, KeywordRule, RuleFailed, Unparseable
+from app.services.nova_guard import (NovaMatch, NovaRuleError, evaluate,
+                                     parse_rule)
+from app.services.nova_matching import (EngineRule, KeywordRule, RuleFailed,
+                                        Unparseable)
 from tests import nova_matching_worker_helpers
 from tests.nova_engine_stub import install_nova_stub, remove_nova_stub
 from tests.test_nova_engine import _rule as _engine_test_rule
@@ -502,7 +503,9 @@ async def test_a_cancelled_caller_takes_the_worker_with_it(fresh_worker, monkeyp
     await nova_matching.match_keyword_rules("warm", [KeywordRule("Good", _DANGER, "log")])
     worker, process = _worker_process()
 
-    task = asyncio.ensure_future(nova_matching.match_keyword_rules(_HOSTILE, [KeywordRule("Slow", _BACKTRACKING, "log")]))
+    task = asyncio.ensure_future(
+        nova_matching.match_keyword_rules(_HOSTILE, [KeywordRule("Slow", _BACKTRACKING, "log")])
+    )
     await _running_new_job(worker)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):

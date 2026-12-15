@@ -14,9 +14,9 @@ Driven through ``run_agent_chat`` on PostgreSQL with the model side stubbed
 from __future__ import annotations
 
 import pytest
-
 import tests.test_memory_quarantine_chat_postgres as chat_prompt
-from app.llm.system_prompt_split import SYSTEM_VOLATILE_TAIL_MARKER, split_system_prompt
+from app.llm.system_prompt_split import (SYSTEM_VOLATILE_TAIL_MARKER,
+                                         split_system_prompt)
 
 pytestmark = pytest.mark.integration
 

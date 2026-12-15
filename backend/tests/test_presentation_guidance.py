@@ -16,29 +16,19 @@ import uuid
 from pathlib import Path
 
 import pytest
-
 from app.services import presentation_guidance as guidance
 from app.services.presentation_layout import FindingKind, Severity
 
 #: The v1 layout ids retired by #5257 (migration u5257presv101 rewrote the stored ones).
 RETIRED_LAYOUTS: tuple[str, ...] = ("two_columns", "comparison", "generic")
-from app.services.presentation_spec import (
-    BLOCK_TYPES,
-    DEFAULT_SLIDE_CAP,
-    FILL_BLOCK_TYPES,
-    MAX_BLOCKS_PER_SLIDE,
-    MAX_LIST_ITEMS,
-    MAX_SLIDE_CAP,
-    MAX_TABLE_COLUMNS,
-    MAX_TABLE_ROWS,
-    SLIDE_LAYOUTS,
-    ContentSlide,
-    Hero,
-    TitleSlide,
-    Tone,
-    spec_reference,
-    validate_spec,
-)
+from app.services.presentation_spec import (BLOCK_TYPES, DEFAULT_SLIDE_CAP,
+                                            FILL_BLOCK_TYPES,
+                                            MAX_BLOCKS_PER_SLIDE,
+                                            MAX_LIST_ITEMS, MAX_SLIDE_CAP,
+                                            MAX_TABLE_COLUMNS, MAX_TABLE_ROWS,
+                                            SLIDE_LAYOUTS, ContentSlide, Hero,
+                                            TitleSlide, Tone, spec_reference,
+                                            validate_spec)
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 SKILL_PATH = BACKEND_ROOT / "app/agents/seed_data/skill_content/presentation-design.md"
@@ -91,7 +81,9 @@ def test_the_arr_bridge_example_validates_adds_up_and_is_taught():
     description = guidance.build_generate_presentation_description()
     assert json.dumps(example, ensure_ascii=False, separators=(",", ":")) in description
     charts = next(part for part in description.split("\n\n") if part.startswith("CHARTS:"))
-    assert "/ waterfall / butterfly / map)" in charts and "`totals`" in charts and "refused with the gap named" in charts
+    assert (
+        "/ waterfall / butterfly / map)" in charts and "`totals`" in charts and "refused with the gap named" in charts
+    )
 
 
 def test_the_butterfly_example_is_the_issue_s_pyramid_and_validates_where_a_deck_puts_it():
@@ -159,7 +151,10 @@ def test_the_map_example_validates_and_the_tool_says_the_pptx_carries_a_picture(
     assert guidance._compact(example) in charts
     assert "ISO 3166-1 alpha-2 codes" in charts and "region europe / americas / apac" in charts
     assert "refused with its index named" in charts
-    assert "the PPTX carries the map as a picture with its title, caption and legend as text - not an editable chart" in charts
+    assert (
+        "the PPTX carries the map as a picture with its title, caption and legend as text - not an editable chart"
+        in charts
+    )
     # The stepped legend and the markers switch, one sentence.
     assert "legend_style classes trades the ramp for at most five flat classes listed beside the map" in charts
     assert "(classes 2-7 forces the count)" in charts and "markers false drops the dot" in charts
@@ -176,7 +171,11 @@ def test_the_frontend_chart_catalog_draws_every_chart_example_the_tool_teaches()
     catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
     taught = {"chart": guidance.BLOCK_EXAMPLES["chart"]}
     taught.update(
-        {name.removesuffix("_EXAMPLE").lower(): value for name, value in vars(guidance).items() if name.endswith("_CHART_EXAMPLE")}
+        {
+            name.removesuffix("_EXAMPLE").lower(): value
+            for name, value in vars(guidance).items()
+            if name.endswith("_CHART_EXAMPLE")
+        }
     )
     assert {"waterfall_chart", "dual_axis_chart", "butterfly_chart", "map_chart"} <= taught.keys()
     assert catalog == taught
@@ -303,7 +302,7 @@ def test_the_description_is_built_from_the_reference_plus_every_section():
     # layout and block and how to read their fields, and no longer carries them.
     assert spec_reference() not in description
     assert guidance.format_block_examples() not in description
-    assert 'get_presentation(reference=' in description
+    assert "get_presentation(reference=" in description
     for name in (*SLIDE_LAYOUTS, *BLOCK_TYPES):
         assert name in description, name
     assert guidance.format_layout_examples() in description
@@ -357,7 +356,8 @@ def test_the_reference_answers_named_layouts_blocks_and_types_with_their_example
 
 
 async def test_get_presentation_serves_the_reference_without_a_deck():
-    from app.services.builtin_tools.presentation import build_presentation_tools
+    from app.services.builtin_tools.presentation import \
+        build_presentation_tools
 
     defs, executor = build_presentation_tools(None, "user")
     get = next(d for d in defs if d.name == "get_presentation")
@@ -384,7 +384,8 @@ def test_the_examples_are_compact_single_line_json():
 
 
 def test_the_tool_definition_uses_the_built_description_and_v2_schema():
-    from app.services.builtin_tools.presentation import build_presentation_tools
+    from app.services.builtin_tools.presentation import \
+        build_presentation_tools
 
     defs, _executor = build_presentation_tools(None, "user")
     generate = next(d for d in defs if d.name == "generate_presentation")

@@ -24,10 +24,8 @@ from dataclasses import dataclass
 from typing import Any
 from unittest.mock import AsyncMock
 
-import pytest
-from sqlalchemy import DateTime, select
-
 import app.models  # noqa: F401 - registers every table on Base.metadata
+import pytest
 from app.api.v1 import agents as agents_api
 from app.core.database import Base
 from app.models.agent import Agent
@@ -41,7 +39,9 @@ from app.models.user import User
 from app.services import agent_memory, kb_helpers
 from app.services.builtin_tools import build_agent_builder_tool
 from app.tools.base import ToolCall
-from tests.scratch_database import ALL_TABLES, ScratchDatabase, scratch_copy, scratch_database
+from sqlalchemy import DateTime, select
+from tests.scratch_database import (ALL_TABLES, ScratchDatabase, scratch_copy,
+                                    scratch_database)
 
 pytestmark = pytest.mark.integration
 
@@ -80,7 +80,9 @@ async def _seed(sessions, *, shared: bool) -> None:
         db.add_all(
             [
                 *(
-                    KnowledgeDocument(id=doc_id, knowledge_base_id=SYSTEM_KB, filename=f"{doc_id}.md", source_type="text")
+                    KnowledgeDocument(
+                        id=doc_id, knowledge_base_id=SYSTEM_KB, filename=f"{doc_id}.md", source_type="text"
+                    )
                     for doc_id in SYSTEM_DOCS
                 ),
                 KnowledgeDocument(id=PLAIN_DOC, knowledge_base_id=PLAIN_KB, filename="notes.md", source_type="text"),
@@ -127,7 +129,11 @@ async def _seed(sessions, *, shared: bool) -> None:
         await db.flush()
         owner.default_agent_id = DOOMED
         owner.favorite_agent_ids = [str(DOOMED), str(PEER)]
-        db.add(Assignment(id=ASSIGNMENT, agent_id=DOOMED, user_id=OWNER, name="Nightly", trigger_type="manual", prompt="go"))
+        db.add(
+            Assignment(
+                id=ASSIGNMENT, agent_id=DOOMED, user_id=OWNER, name="Nightly", trigger_type="manual", prompt="go"
+            )
+        )
         await db.flush()
         db.add(AssignmentRun(id=RUN, agent_id=DOOMED, assignment_id=ASSIGNMENT, user_id=OWNER, status="running"))
         await db.flush()
@@ -201,7 +207,11 @@ async def _state(scratch: ScratchDatabase, known: set[str] | None = None) -> dic
 
 
 def _known_ids(state: dict[str, list[str]]) -> set[str]:
-    return set(re.findall(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", "".join(map("".join, state.values()))))
+    return set(
+        re.findall(
+            r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", "".join(map("".join, state.values()))
+        )
+    )
 
 
 # ── The two paths ────────────────────────────────────────────────────────────
@@ -247,7 +257,9 @@ async def _delete_with(path, scratch: ScratchDatabase, known: set[str], monkeypa
 @pytest.mark.asyncio
 @pytest.mark.parametrize("shared", [False, True], ids=["own-system-kb", "system-kb-another-agent-binds"])
 async def test_the_rest_route_and_the_agent_builder_tool_leave_the_same_database_behind(monkeypatch, shared):
-    async with scratch_database("agentdel", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True) as rest_db:
+    async with scratch_database(
+        "agentdel", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True
+    ) as rest_db:
         await _seed(rest_db.sessions, shared=shared)
         known = _known_ids(await _state(rest_db))
         async with scratch_copy(rest_db) as builder_db:
@@ -267,7 +279,9 @@ async def test_the_rest_route_and_the_agent_builder_tool_leave_the_same_database
         # A system-managed knowledge base another agent binds is theirs too: it stays.
         assert bool([row for row in rows["knowledge_bases"] if str(SYSTEM_KB) in row]) is shared
         assert [row for row in rows["knowledge_bases"] if str(PLAIN_KB) in row] != []
-        assert {doc for doc in (*SYSTEM_DOCS, PLAIN_DOC) if any(str(doc) in row for row in rows["knowledge_documents"])} == kept_docs
+        assert {
+            doc for doc in (*SYSTEM_DOCS, PLAIN_DOC) if any(str(doc) in row for row in rows["knowledge_documents"])
+        } == kept_docs
         assert len(rows["embeddings"]) == len(kept_docs)
         assert rows["assignments"] == [] and rows["assignment_runs"] == []
         assert "'state': 'cancelled'" in rows["orchestration_executions"][0]

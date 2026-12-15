@@ -167,9 +167,8 @@ async def note_impact_routed(db: AsyncSession, item: Any, *, previous_status: st
     targets = impacted_agent_ids(item)
     if not targets:
         return
-    from sqlalchemy import select
-
     from app.models.agent import Agent
+    from sqlalchemy import select
 
     ids = [uuid.UUID(t) for t in targets]
     rows = (await db.execute(select(Agent.id, Agent.name).where(Agent.id.in_(ids)))).all()

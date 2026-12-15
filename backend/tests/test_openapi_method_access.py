@@ -6,16 +6,16 @@ import json
 from types import SimpleNamespace
 
 import pytest
-
 from app.services.integration_read_only import withhold_write_tools
 from app.services.openapi_import.builder_tools import tools_line
-from app.services.openapi_import.document import OpenAPIImportError, parse_spec_document
-from app.services.openapi_import.operations import analyze_spec, auth_url_base, method_access
-from app.services.openapi_import.service import (
-    imported_operations,
-    operation_table,
-    resolve_auth_option,
-)
+from app.services.openapi_import.document import (OpenAPIImportError,
+                                                  parse_spec_document)
+from app.services.openapi_import.operations import (analyze_spec,
+                                                    auth_url_base,
+                                                    method_access)
+from app.services.openapi_import.service import (imported_operations,
+                                                 operation_table,
+                                                 resolve_auth_option)
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 

@@ -14,13 +14,13 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from app.core.redaction import known_secrets_scope, redact_known_secrets
 from app.core.security import encrypt_value
 from app.services import vault
 from app.services.declarative_http_executor import _resolve_auth
 from app.services.vault import variable_refs
-from app.services.vault.errors import VAULT_UNAVAILABLE_DETAIL, SecretUnavailableError
+from app.services.vault.errors import (VAULT_UNAVAILABLE_DETAIL,
+                                       SecretUnavailableError)
 from app.services.vault.failures import SecretOwner
 
 _VAULTED_VAR = str(uuid.UUID(int=0xA1))
@@ -74,7 +74,9 @@ def _variable(plain: str, *, is_secret: bool = True) -> SimpleNamespace:
 
 
 def test_placeholders_are_found_in_order_once_each_and_only_in_strings():
-    text = f"users API-Key {{{{var_id.{_VAULTED_VAR.upper()}}}}} {{{{var_id.{_VAULTED_VAR}}}}} {{{{var_id.{_PLAIN_VAR}}}}}"
+    text = (
+        f"users API-Key {{{{var_id.{_VAULTED_VAR.upper()}}}}} {{{{var_id.{_VAULTED_VAR}}}}} {{{{var_id.{_PLAIN_VAR}}}}}"
+    )
     assert variable_refs.variable_ids_in(text) == [_VAULTED_VAR, _PLAIN_VAR]
     assert variable_refs.variable_ids_in("plain-key") == []
     assert variable_refs.variable_ids_in(None) == []
@@ -223,9 +225,8 @@ async def test_a_variable_the_owner_cannot_see_is_refused(monkeypatch):
 
 
 async def test_the_rest_guard_answers_400_naming_the_field(monkeypatch):
-    from fastapi import HTTPException
-
     from app.api.v1.schemas import vault_references
+    from fastapi import HTTPException
 
     _flags(monkeypatch, {_CALLER: {}})
     with pytest.raises(HTTPException) as exc:

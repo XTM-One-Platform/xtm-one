@@ -59,17 +59,18 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from app.core.security import decrypt_value, encrypt_value, hash_token
+from app.core.security_options import security_option
+from app.models.custom_dashboard import (CustomDashboard,
+                                         CustomDashboardPublicLink)
+from app.models.user import User
+from app.services.dashboard_tokens import starting_tokens
+from app.services.presentation_public_links import (mint_token,
+                                                    well_formed_token)
 from cryptography.fernet import InvalidToken
 from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.core.security import decrypt_value, encrypt_value, hash_token
-from app.core.security_options import security_option
-from app.models.custom_dashboard import CustomDashboard, CustomDashboardPublicLink
-from app.models.user import User
-from app.services.dashboard_tokens import starting_tokens
-from app.services.presentation_public_links import mint_token, well_formed_token
 
 logger = logging.getLogger(__name__)
 
@@ -138,7 +139,9 @@ async def load_public_link(db: AsyncSession, dashboard_id: uuid.UUID) -> CustomD
     return result.scalar_one_or_none()
 
 
-async def resolve_publisher(db: AsyncSession, dashboard: CustomDashboard, link: CustomDashboardPublicLink) -> User | None:
+async def resolve_publisher(
+    db: AsyncSession, dashboard: CustomDashboard, link: CustomDashboardPublicLink
+) -> User | None:
     """The link's publisher while they may still edit the dashboard (manage its link), else ``None``."""
     from app.services.custom_dashboards import load_dashboard_for
 
@@ -263,7 +266,11 @@ async def enable_public_link(
 
 
 async def set_link_options(
-    db: AsyncSession, dashboard_id: uuid.UUID, *, refresh_minutes: int | None = None, marking_ceiling: list[str] | None = None
+    db: AsyncSession,
+    dashboard_id: uuid.UUID,
+    *,
+    refresh_minutes: int | None = None,
+    marking_ceiling: list[str] | None = None,
 ) -> bool | None:
     """How often the snapshot is read again, and its marking ceiling (a new one drops the snapshot kept: the next
     visit reads it under the ceiling); ``None`` without a link. Commits nothing."""
@@ -294,8 +301,6 @@ async def disable_public_link(db: AsyncSession, dashboard_id: uuid.UUID) -> bool
 
 
 # ── The snapshot ──────────────────────────────────────────────────────────────
-
-
 
 
 #: The keys a closed shape keeps a link under: a row's ``_url``, an item's, an event's, an outcome's or an action's ``link``.
@@ -348,11 +353,16 @@ def held_to_ceiling(definition: dict, source_id: str) -> bool:
 
 
 async def read_snapshot(
-    db: AsyncSession, definition: dict, dashboard_id: uuid.UUID, user_id: uuid.UUID, marking_ceiling: tuple[str, ...] = ()
+    db: AsyncSession,
+    definition: dict,
+    dashboard_id: uuid.UUID,
+    user_id: uuid.UUID,
+    marking_ceiling: tuple[str, ...] = (),
 ) -> dict:
     """Every source's result as *user_id* reads it now, and each visualization's (its primary source's); under a
     *marking_ceiling*, OpenCTI's data marked above it left out, and an agent's answer not kept at all."""
     from app.services.dashboard_sources import read_source
+
     try:
         tokens = starting_tokens(definition)
     except ValueError:
@@ -365,7 +375,16 @@ async def read_snapshot(
             sources[sid] = dict(_NOT_KEPT)
             continue
         try:
-            read = await read_source(db, user_id, definition, sid, None, dashboard_id=dashboard_id, tokens=tokens, marking_ceiling=marking_ceiling)
+            read = await read_source(
+                db,
+                user_id,
+                definition,
+                sid,
+                None,
+                dashboard_id=dashboard_id,
+                tokens=tokens,
+                marking_ceiling=marking_ceiling,
+            )
             data = _without_links(read)
         except Exception:  # one source that cannot be read leaves the others
             logger.warning("Published dashboard %s: source %r could not be read", dashboard_id, sid[:60], exc_info=True)
@@ -383,11 +402,18 @@ async def read_snapshot(
 def _stale(dashboard: CustomDashboard, link: CustomDashboardPublicLink, now: datetime) -> bool:
     if link.snapshot is None or link.snapshot_at is None or link.snapshot_revision != dashboard.revision:
         return True
-    return link.snapshot_at < now - timedelta(minutes=max(link.refresh_minutes or DEFAULT_REFRESH_MINUTES, REFRESH_CHOICES[0]))
+    return link.snapshot_at < now - timedelta(
+        minutes=max(link.refresh_minutes or DEFAULT_REFRESH_MINUTES, REFRESH_CHOICES[0])
+    )
 
 
 async def current_snapshot(
-    db: AsyncSession, dashboard: CustomDashboard, link: CustomDashboardPublicLink, publisher: User, *, force: bool = False
+    db: AsyncSession,
+    dashboard: CustomDashboard,
+    link: CustomDashboardPublicLink,
+    publisher: User,
+    *,
+    force: bool = False,
 ) -> tuple[dict, datetime | None]:
     """The link's snapshot, read again first when stale (or *force*) and no other request is reading it.
 
@@ -409,7 +435,9 @@ async def current_snapshot(
         if not await client.set(lock, "1", nx=True, ex=REFRESH_LOCK_SECONDS):
             return kept
     except Exception:
-        logger.warning("Published dashboard %s: the refresh lock could not be taken; serving the snapshot kept", dashboard.id)
+        logger.warning(
+            "Published dashboard %s: the refresh lock could not be taken; serving the snapshot kept", dashboard.id
+        )
         return kept
     try:
         definition = upgrade(dashboard.spec)
@@ -449,7 +477,11 @@ def public_definition(definition: dict, snapshot: dict) -> dict:
     }
     expressions = definition.get("expressions") or {}
     return {
-        **{k: v for k, v in definition.items() if k in ("version", "title", "description", "theme", "defaults", "applicationProperties")},
+        **{
+            k: v
+            for k, v in definition.items()
+            if k in ("version", "title", "description", "theme", "defaults", "applicationProperties")
+        },
         "dataSources": sources,
         "visualizations": visualizations,
         "inputs": {},
@@ -458,7 +490,9 @@ def public_definition(definition: dict, snapshot: dict) -> dict:
     }
 
 
-async def public_payload(db: AsyncSession, dashboard: CustomDashboard, link: CustomDashboardPublicLink, publisher: User) -> dict:
+async def public_payload(
+    db: AsyncSession, dashboard: CustomDashboard, link: CustomDashboardPublicLink, publisher: User
+) -> dict:
     """What a visit receives: the title, the definition reduced to what draws, the snapshot and when it was read."""
     from app.services.dashboard_definition import upgrade
 

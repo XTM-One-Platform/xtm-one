@@ -15,20 +15,14 @@ import uuid
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from redis.exceptions import ConnectionError as RedisConnectionError
-
 from app.core.config import settings
 from app.services import ai_hold
 from app.services.agentic_gate import AgenticVerdict
 from app.services.attempt_charges import QUOTA_ATTEMPT_FENCE_KEY
-from tests.test_background_edition_gate import (
-    AI_SWITCHED_OFF,
-    ENTERPRISE,
-    _pin,
-    _Result,
-    _run_stubs,
-    _Session,
-)
+from redis.exceptions import ConnectionError as RedisConnectionError
+from tests.test_background_edition_gate import (AI_SWITCHED_OFF, ENTERPRISE,
+                                                _pin, _Result, _run_stubs,
+                                                _Session)
 
 REPLACED = {"type": "schedule", QUOTA_ATTEMPT_FENCE_KEY: [0, 2]}
 
@@ -126,9 +120,7 @@ async def test_a_replaced_attempts_ai_hold_writes_nothing(monkeypatch):
 async def test_a_live_attempts_ai_hold_is_unchanged(monkeypatch, status):
     _pin(monkeypatch, **AI_SWITCHED_OFF)
     run, assignment, agent = _stale_run(status)
-    session = _RowSession(
-        [run, assignment, agent], row_status=status, row_context={"type": "schedule"}
-    )
+    session = _RowSession([run, assignment, agent], row_status=status, row_context={"type": "schedule"})
     engine, _spies = _engine(monkeypatch, session)
 
     outcome = await engine.execute_assignment_run(str(run.id), hold=True, attempt=1)
@@ -172,9 +164,7 @@ async def test_a_hold_after_a_lost_worker_leaves_the_next_attempt_live(monkeypat
     run.trigger_context = dict(fenced)
     session = _RowSession([run, assignment, agent], row_status="pending", row_context=fenced)
     engine, _spies = _engine(monkeypatch, session)
-    assert await engine.execute_assignment_run(str(run.id), hold=True, attempt=2) == (
-        engine.RunHeld(held)
-    )
+    assert await engine.execute_assignment_run(str(run.id), hold=True, attempt=2) == (engine.RunHeld(held))
     assert attempt_fence(run.trigger_context) == (1, 0)
     assert session.commits == 2, "its place, then the hold"
     # Both reads were answered by the row, not by the queue behind them.
@@ -186,9 +176,9 @@ async def test_a_hold_after_a_lost_worker_leaves_the_next_attempt_live(monkeypat
     run2.trigger_context = dict(after)
     session2 = _RowSession([run2, assignment2, agent2], row_status="pending", row_context=after)
     engine, _spies = _engine(monkeypatch, session2)
-    assert await engine.execute_assignment_run(str(run2.id), hold=True, attempt=1) == (
-        engine.RunHeld(held)
-    ), "the restored attempt 1 is live"
+    assert await engine.execute_assignment_run(str(run2.id), hold=True, attempt=1) == (engine.RunHeld(held)), (
+        "the restored attempt 1 is live"
+    )
     assert session2.commits == 0, "held as before: nothing new to write"
     assert len(session2.guard_reads) == 1 and session2.context_reads == []
 
@@ -218,9 +208,7 @@ def xtm_one(monkeypatch):
 
 
 def _store_down(monkeypatch):
-    check = AsyncMock(
-        side_effect=RedisConnectionError("Error 111 connecting to redis:6379. Connection refused.")
-    )
+    check = AsyncMock(side_effect=RedisConnectionError("Error 111 connecting to redis:6379. Connection refused."))
     monkeypatch.setattr("app.services.quota.check_agentic_quota", check)
     return check
 
@@ -244,9 +232,7 @@ async def test_a_replaced_attempts_quota_hold_writes_nothing(monkeypatch, xtm_on
 @pytest.mark.asyncio
 async def test_a_live_attempts_quota_hold_is_unchanged(monkeypatch, xtm_one):
     run, assignment, agent = _stale_run("pending")
-    session = _RowSession(
-        [run, assignment, agent], row_status="pending", row_context={"type": "schedule"}
-    )
+    session = _RowSession([run, assignment, agent], row_status="pending", row_context={"type": "schedule"})
     engine, _spies = _engine(monkeypatch, session)
     _store_down(monkeypatch)
 
@@ -280,9 +266,7 @@ async def test_a_first_attempt_checks_under_the_lock_before_any_write(monkeypatc
     before its first commit, so the lock is taken before that commit."""
     _pin(monkeypatch, **AI_SWITCHED_OFF)
     run, assignment, agent = _stale_run("pending")
-    session = _RowSession(
-        [run, assignment, agent], row_status="pending", row_context={"type": "schedule"}
-    )
+    session = _RowSession([run, assignment, agent], row_status="pending", row_context={"type": "schedule"})
     engine, _spies = _engine(monkeypatch, session)
 
     await engine.execute_assignment_run(str(run.id), hold=True, attempt=1)
@@ -372,14 +356,12 @@ async def test_a_live_task_attempts_hold_is_unchanged():
 def test_the_task_fence_keeps_the_attempt_a_bare_number_and_opens_an_epoch_on_deferral():
     """The previous release reads ``orchestration_attempt`` as a bare number
     only: it stays one, and the epoch has a key of its own."""
-    from app.services.sub_agent_files import (
-        TASK_ATTEMPT_EPOCH_KEY,
-        TASK_ATTEMPT_KEY,
-        task_attempt_fence,
-        task_attempt_place,
-        task_fence_for_deferral,
-        with_task_attempt_fence,
-    )
+    from app.services.sub_agent_files import (TASK_ATTEMPT_EPOCH_KEY,
+                                              TASK_ATTEMPT_KEY,
+                                              task_attempt_fence,
+                                              task_attempt_place,
+                                              task_fence_for_deferral,
+                                              with_task_attempt_fence)
 
     assert task_attempt_fence({}) == (0, 0)
     assert task_attempt_fence({TASK_ATTEMPT_KEY: 2}) == (0, 2), "a row written before epochs"
@@ -405,7 +387,8 @@ async def test_a_task_hold_after_a_lost_worker_leaves_the_next_attempt_live():
     """Attempt 2 re-ran the task and fenced it, then held; the deferral
     restores the count, so the next claim is attempt 1 again - live."""
     from app.services import sub_agent
-    from app.services.sub_agent_files import TASK_ATTEMPT_KEY, task_attempt_fence
+    from app.services.sub_agent_files import (TASK_ATTEMPT_KEY,
+                                              task_attempt_fence)
 
     task = _task({TASK_ATTEMPT_KEY: 2})
     task.status = "pending"
